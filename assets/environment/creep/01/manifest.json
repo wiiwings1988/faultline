@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "width": 1024,
+  "height": 896,
+  "channels": {
+    "field": {
+      "r": "growth arrival",
+      "g": "relief",
+      "b": "feeding strands",
+      "a": "opaque"
+    },
+    "vesicles": {
+      "r": "vesicles",
+      "a": "opaque"
+    }
+  },
+  "source": "tools/art/environment/creep/bio-field.mjs",
+  "sourceSha256": "dbd9916d4faf7952d1e9b092f7b8b8f5b711755d6c32d7a10f5d74e757755582",
+  "assetSha256": "4e94e75cff4d22da127012d071165dba588a751843e96421ecbd88596b833534",
+  "provenance": "Project-owned Weather-02 bioField generator, retained morphology; Three.js material port uses training world coordinates"
+}

@@ -1,0 +1,129 @@
+import { W, H, HZ, homes, bays, ores, type Command, type DamageKind, type Pos, type Kind, type Frame, type Scenario, type MapId } from './shared.ts'
+import type { Actor } from './actor.ts'
+import { World } from './world.ts'
+import { Movement } from './movement.ts'
+import { Economy } from './economy.ts'
+import { Combat } from './combat.ts'
+import { Orders } from './orders.ts'
+import { Observer } from './observer.ts'
+import { Opponent } from './opponent.ts'
+import {setupStorm} from './storm-setup.ts'
+import {setupLocal} from './local-setup.ts'
+import {setupCoastal} from './coastal-setup.ts'
+
+/** Single clock, fixed order of operations. No rule depends on display frame rate. */
+export class Sim {
+  private debugLoss=false
+  private readonly world:World
+  private readonly movement:Movement
+  private readonly economy:Economy
+  private readonly combat:Combat
+  private readonly orders:Orders
+  private readonly observer = new Observer()
+  private readonly opponent = new Opponent()
+
+  constructor(scenario: Scenario = 'classic',map:MapId='training') {
+    this.world=new World(map)
+    this.movement=new Movement(this.world)
+    this.economy=new Economy(this.world,this.movement)
+    this.combat=new Combat(this.world,this.movement)
+    this.orders=new Orders(this.world,this.economy,this.movement)
+    if(map==='local'){setupLocal(this.world,this.economy,scenario);return}
+    if(map==='storm'){setupStorm(this.world,this.economy,scenario);this.refresh();return}
+    if(map==='coastal'){setupCoastal(this.world,this.economy,scenario);this.refresh();return}
+    const fields = ores.map(p => this.add('ore',2,p))
+    for (const team of [0,1]) {
+      const local = (x: number,y: number) => team ? {x:W-x,y:H-y} : {x,y}
+      const h = homes[team]
+      this.add('hq',team,h)
+      this.add('bay',team,bays[team])
+      for (let j = 0; j < 5; j++) {
+        const ore = fields[2*j + team]
+        const worker = this.add('worker',team,{x:(ore.x+h.x)*.5,y:(ore.y+h.y)*.5})
+        this.economy.harvest(worker,ore)
+      }
+      this.add('striker',team,local(720,1170)).angle = team ? -2.51 : .63
+      this.add('striker',team,local(799,1152)).angle = team ? -2.51 : .63
+      this.add('ranger',team,local(764,1208)).angle = team ? -2.51 : .63
+    }
+    if (scenario === 'training') {
+      for (const y of [1080,1140,1200]) this.add('firebat',0,{x:900,y}).angle = 0
+    }
+    this.refresh()
+  }
+
+  get tick(): number { return this.world.tick }
+  get winner(): number | null { return this.world.winner }
+
+  command(c: Command, team = 0): void { this.orders.issue(c,team) }
+  frame(team = 0): Frame { return this.observer.frame(this.world,team) }
+
+  // Local GM action only. It is deliberately outside the player/AI order
+  // protocol. Resolve on the next fixed step so tick zero remains a reset.
+  debugDeath(ids:readonly number[],cause:DamageKind):void {
+    if(this.winner!==null || !Array.isArray(ids) || !['impact','fire','explosive'].includes(cause)) return
+    const selected=new Set(ids)
+    for(const actor of this.world.actors) {
+      if(!selected.has(actor.id) || actor.hp<=0 || actor.team===2 || actor.damage>=actor.hp) continue
+      if(actor.team!==0 && !this.world.sees(0,actor)) continue
+      actor.accumulateDamage(actor.hp,cause)
+      this.debugLoss=true
+    }
+  }
+
+  // Scenario setup only. The command protocol cannot spawn entities or bypass production.
+  private add(kind: Kind, team: number, p: Pos): Actor { return this.world.add(kind,team,p) }
+  private refresh(): void { this.world.refresh() }
+
+  step(): void {
+    if (this.world.winner !== null) return
+    this.world.tick++
+    if(this.debugLoss) {
+      this.debugLoss=false
+      this.resolve()
+      if(this.world.winner!==null) return
+    }
+    if (this.world.tick % HZ === 0) this.opponent.think(this.world,this.orders)
+    // Units spawned while processing factories act for the first time next tick.
+    for (const e of this.world.actors.slice()) {
+      if (e.hp > 0) this.update(e)
+    }
+    this.movement.separate()
+    this.resolve()
+  }
+
+  private update(e: Actor): void {
+    e.moving = false
+    e.flash = Math.max(0,e.flash-1)
+    e.cooldown = Math.max(0,e.cooldown-1)
+    if (!e.ready) return this.economy.construct(e)
+    if (!e.mobile) {
+      if (e.kind === 'turret') this.combat.engage(e)
+      else if (e.factory) this.economy.produce(e)
+      return
+    }
+    const action = e.order?.action
+    if (action === 'harvest' || action === 'build') return this.economy.work(e)
+    if (action === 'move' && !e.firebat) return this.movement.moveToOrder(e)
+    this.combat.engage(e)
+  }
+
+  private resolve(): void {
+    const w = this.world
+    let refresh = false
+    for (const e of w.actors) {
+      e.hp -= e.damage
+      e.damage = 0
+      if (e.hp > 0) continue
+      if (!e.mobile) refresh = true
+      if (e.team === 2) continue
+      w.kills[1-e.team]++
+      w.emit('blast',e)
+      if (e.harvester) this.economy.abandon(e)
+    }
+    w.actors = w.actors.filter(e => e.hp > 0)
+    if (refresh) this.refresh()
+    const alive = [0,1].map(t => w.actors.some(e => e.team === t && e.kind === 'hq' && e.started))
+    if (!alive[0] || !alive[1]) w.winner = alive[0] ? 0 : 1
+  }
+}

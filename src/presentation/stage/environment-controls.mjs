@@ -1,0 +1,230 @@
+import {DeathControl} from './gm-death.mjs'
+import {hasRelief,stormRegion} from '../../domain/shared.ts'
+
+/** Environment settings and separate, explicitly labelled match actions. */
+export class EnvironmentControls {
+  opened=false
+  blocked=false
+  disposed=false
+  constructor(parent,configure,snapshot,selectMap,overview,debugDeath,focusStorm,inspectMap){
+    this.snapshot=snapshot;this.configure=configure
+    this.selectMap=selectMap
+    this.root=document.createElement('section')
+    this.root.id='environment-controls'
+    this.root.setAttribute('aria-label','GM 单位与场景控制')
+    this.root.innerHTML=`<style>
+#environment-controls{position:fixed;right:14px;top:calc(var(--top,44px) + 10px);z-index:31;color:#e3e4d8;font:12px/1.45 "PingFang SC","Microsoft YaHei",system-ui,sans-serif;user-select:none}
+#environment-controls *{box-sizing:border-box}
+#environment-controls[hidden],#environment-controls [hidden]{display:none!important}
+#environment-controls button,#environment-controls select{font:inherit;color:inherit;cursor:pointer}
+#environment-controls button:focus-visible,#environment-controls select:focus-visible,#environment-controls input:focus-visible{outline:2px solid #dfc88e;outline-offset:3px}
+#gm-toggle{display:flex;align-items:center;gap:9px;margin-left:auto;min-height:32px;padding:5px 11px;border:1px solid #697974;background:linear-gradient(#35433f,#1c2929);box-shadow:0 2px 8px #0005;color:#f2dfaa;letter-spacing:.08em}
+#gm-toggle[aria-expanded=true]{background:#202b29;border-color:#c5ab70}
+#gm-toggle strong{font-size:12px;letter-spacing:.12em}
+#gm-summary{font-size:11px;color:#c5cdc2;letter-spacing:0;font-weight:400}
+#gm-panel{width:302px;max-width:calc(100vw - 28px);max-height:calc(100vh - var(--top,44px) - var(--bottom,148px) - 62px);overflow:auto;overscroll-behavior:contain;margin-top:7px;border:1px solid #6d7b73;background:#142124f5;box-shadow:0 5px 22px #0007;padding:12px}
+#gm-panel header{display:flex;align-items:center;gap:10px;margin:0 0 11px;padding:0 0 9px;border-bottom:1px solid #556157}
+#gm-panel h2{font-size:14px;letter-spacing:.10em;margin:0;color:#e7d39e}
+#gm-panel header span{font-size:11px;color:#9faa9d}
+#gm-close{margin-left:auto;width:25px;height:25px;padding:0;border:1px solid #53645c;background:#263630;color:#ccd4ca;font-size:18px;line-height:1}
+#gm-panel .environment-options{display:grid;grid-template-columns:62px minmax(0,1fr);gap:9px 10px;align-items:center}
+#gm-panel select{width:100%;min-height:29px;padding:4px 6px;border:1px solid #62736c;background:#253337}
+#gm-panel .gm-range{display:grid;grid-template-columns:minmax(0,1fr) 36px;gap:6px;align-items:center;min-width:0}
+#environment-map-enter{grid-column:1/-1;min-height:30px;border:1px solid #8c7b55;background:#3b3d2b;color:#f2dfa2}
+#environment-map-load{grid-column:1/-1;min-height:29px;border:1px solid #62736c;background:#253337}
+#environment-map-info{grid-column:1/-1;white-space:normal;overflow-wrap:anywhere;color:#c6d6c6;font-size:11px}
+#environment-map-info[data-error=true]{color:#ffc3a4}
+#environment-map-status{grid-column:1/-1;white-space:normal;text-align:left;color:#b8c8c0;font-size:11px;margin-bottom:3px}
+#environment-map-overview{grid-column:1/-1;min-height:28px;border:1px solid #52645f;background:#253a3e}
+#environment-storm-views{grid-column:1/-1;display:flex;gap:5px}
+#environment-storm-views button{flex:1;padding:6px 0;border:1px solid #52645f;background:#253a3e}
+#environment-map-panel{border-bottom:1px solid #556157;margin-bottom:11px;padding-bottom:8px}
+#environment-map-panel summary{cursor:pointer;color:#d8c395;min-height:23px}
+#environment-map-panel summary span{float:right;color:#aab7a8;font-size:11px}
+#environment-map-panel[open] summary{margin-bottom:9px}
+#gm-panel input[type=range]{width:100%;min-width:0;margin:0;accent-color:#c7ad72;cursor:pointer}
+#gm-panel output{font-size:11px;font-variant-numeric:tabular-nums;color:#e0cf9e;text-align:right;white-space:nowrap}
+#gm-panel fieldset{border:0;border-top:1px solid #556157;margin:12px 0 0;padding:10px 0 0}
+#gm-panel legend{float:left;padding:0;font-size:11px;color:#aab7a8;letter-spacing:.06em;width:100%;margin-bottom:7px}
+#gm-panel .gm-switches{display:grid;grid-template-columns:1fr 1fr;gap:7px 10px;clear:both}
+#gm-panel .gm-switches label{display:flex;align-items:center;gap:5px;min-height:23px;cursor:pointer;white-space:nowrap}
+#gm-panel input[type=checkbox]{accent-color:#d2b676;margin:0;width:14px;height:14px;cursor:pointer}
+#environment-message{display:block;margin:10px 0 0;padding-top:9px;border-top:1px solid #44564d;font-size:11px;line-height:1.6;color:#aebdaf;text-align:left!important;white-space:normal!important}
+#environment-message[data-error=true]{color:#f2bb93}
+@media(max-width:720px){#environment-controls{right:9px}#gm-panel{width:278px;padding:10px}#gm-summary{max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#gm-panel .environment-options{grid-template-columns:58px minmax(0,1fr);gap:8px}}
+</style>
+<button id="gm-toggle" type="button" aria-label="打开 GM 面板" aria-controls="gm-panel" aria-expanded="false"><strong>GM</strong><span id="gm-summary"></span></button>
+<div id="gm-panel" role="region" aria-labelledby="gm-title" hidden>
+  <header><h2 id="gm-title">GM 面板</h2><span>单位与场景</span><button id="gm-close" type="button" aria-label="关闭 GM 面板">×</button></header>
+  <details id="environment-map-panel"><summary>地图演练<span>进入将开启新局</span></summary><div class="environment-options">
+    <label for="environment-map">地图演练</label><select id="environment-map"><option value="training">原训练矿区</option><option value="coastal">断潮矿湾 · 双基地演练</option><option value="storm">风暴矿脊 · 四高台</option></select>
+    <button type="button" id="environment-map-load">选择本地地图…</button>
+    <input id="environment-map-file" type="file" accept=".scm,.scx,.json,application/json" hidden>
+    <output id="environment-map-info" aria-live="polite">SCM、SCX 或 JSON · 2–8 个出生点 · 风暴矿脊风貌</output>
+    <button id="environment-map-enter" type="button">进入所选地图（新局）</button><button id="environment-map-overview" type="button">地形总览</button><output id="environment-map-status"></output>
+    <div id="environment-storm-views" hidden aria-label="地貌定位"><button type="button" data-focus="base">主矿</button><button type="button" data-focus="pass">坡口</button><button type="button" data-focus="river">河湾</button><button type="button" data-focus="ford">中路</button></div>
+  </div></details><div class="environment-options">
+    <label for="environment-scene">场景风貌</label><select id="environment-scene"><option value="whitebox">坐标白盒</option><option value="terrain">矿区地表</option></select>
+    <label for="environment-weather">天气</label><select id="environment-weather"><option value="clear">晴天</option><option value="rain">降雨</option><option value="snow">降雪</option><option value="sand">沙尘暴</option><option value="wind">阵风</option></select>
+    <label for="environment-wind">全局风力</label><div class="gm-range"><input id="environment-wind" aria-label="全局风力" type="range" min="0" max="100" step="1" aria-describedby="environment-wind-value"><output id="environment-wind-value" for="environment-wind"></output></div>
+    <label for="environment-direction">风向</label><div class="gm-range"><input id="environment-direction" aria-label="全局风向" type="range" min="-180" max="180" step="1" aria-describedby="environment-direction-value"><output id="environment-direction-value" for="environment-direction"></output></div>
+    <label for="environment-intensity">雨雪沙量</label><div class="gm-range"><input id="environment-intensity" aria-label="天气强度" type="range" min="0" max="100" step="1" aria-describedby="environment-intensity-value"><output id="environment-intensity-value" for="environment-intensity"></output></div>
+    <label id="environment-snow-depth-label" for="environment-snow-depth" hidden>积雪厚度</label><div id="environment-snow-depth-row" class="gm-range" hidden><input id="environment-snow-depth" type="range" min="0" max="150" step="5" value="100" aria-describedby="environment-snow-depth-value" title="调到 0% 时只下雪，地面不积雪"><output id="environment-snow-depth-value" for="environment-snow-depth">100%</output></div>
+    <label for="environment-thunder">雷暴</label><div class="gm-range"><input id="environment-thunder" aria-label="独立雷暴" type="range" min="0" max="100" step="1" aria-describedby="environment-thunder-value"><output id="environment-thunder-value" for="environment-thunder"></output></div>
+  </div>
+  <fieldset><legend>显示内容</legend><div class="gm-switches">
+    <label><input id="environment-weather-visible" type="checkbox">天气特效</label>
+    <label><input id="environment-vegetation" type="checkbox">植被与破旗</label>
+    <label><input id="environment-creep" type="checkbox">菌毯</label>
+    <label><input id="environment-fog" type="checkbox">地形迷雾</label>
+  </div></fieldset>
+  <output id="environment-message" aria-live="polite"></output>
+</div>`
+    parent.append(this.root)
+    this.toggle=this.root.querySelector('#gm-toggle')
+    this.panel=this.root.querySelector('#gm-panel')
+    this.close=this.root.querySelector('#gm-close')
+    this.abort=new AbortController();const options={signal:this.abort.signal}
+    if(debugDeath) this.death=new DeathControl(this.panel,debugDeath,options)
+    this.toggle.addEventListener('click',()=>this.setOpen(!this.opened),options)
+    this.close.addEventListener('click',()=>this.setOpen(false),options)
+    this.pendingMap=snapshot().map??'training'
+    const mapControl=id=>this.root.querySelector('#environment-map'+id)
+    const menu=mapControl(''),file=mapControl('-file'),load=mapControl('-load'),enter=mapControl('-enter')
+    const info=mapControl('-info'),hint=info.textContent
+    const tell=(message,error=false)=>{info.textContent=message;info.dataset.error=String(error)}
+    menu.addEventListener('change',()=>{
+      this.pendingMap=menu.value
+      tell(menu.value==='local'?this.localSummary:hint)
+      this.refresh()
+    },options)
+    load.addEventListener('click',()=>file.click(),options)
+    file.addEventListener('change',async ()=>{
+      const next=file.files?.[0]
+      if(!next)return
+      file.value=''
+      menu.disabled=load.disabled=enter.disabled=true
+      tell('正在读取 '+next.name+'…')
+      try{
+        const summary=await inspectMap(next)
+        let entry=menu.querySelector('[value="local"]')
+        if(!entry){entry=document.createElement('option');entry.value='local';menu.append(entry)}
+        entry.textContent='本地 · '+next.name
+        this.pendingMap='local'
+        this.localSummary=summary
+        tell(summary)
+      }catch(error){
+        tell('未切换地图。'+(error.message||'请检查文件格式'),true)
+      }finally{
+        menu.disabled=load.disabled=enter.disabled=false
+        this.refresh()
+      }
+    },options)
+    enter.disabled=!selectMap
+    enter.addEventListener('click',async ()=>{
+      const map=this.pendingMap
+      menu.disabled=load.disabled=enter.disabled=true
+      if(map==='local')tell('正在读取地形并安排出生区…')
+      try{
+        await selectMap(map)
+        if(map==='local')tell(this.localSummary)
+      }catch(error){
+        tell(error.message||'地图无法打开，请选择其他文件',true)
+      }finally{
+        menu.disabled=load.disabled=enter.disabled=false
+        this.refresh()
+      }
+    },options)
+    this.root.querySelector('#environment-map-overview').addEventListener('click',()=>{overview?.();this.refresh()},options)
+    for(const button of this.root.querySelectorAll('[data-focus]')){
+      button.addEventListener('click',()=>focusStorm?.(button.dataset.focus),options)
+    }
+    // The global game shortcuts listen on window. Handle Escape before them
+    // even when the player has returned focus to the battlefield, but keep all
+    // native select/range behaviour for other keys.
+    window.addEventListener('keydown',event=>{
+      if(!this.opened||this.blocked||event.isComposing||event.key!=='Escape')return
+      event.preventDefault();event.stopImmediatePropagation()
+      this.consumeEscapeUp=true
+      this.setOpen(false)
+    },{...options,capture:true})
+    window.addEventListener('keyup',event=>{
+      if(event.key==='Escape'&&this.consumeEscapeUp){event.stopImmediatePropagation();this.consumeEscapeUp=false}
+    },{...options,capture:true})
+    // Keydown can issue commands and is isolated. Keyup must still release a
+    // pan/B chord that began on the battlefield before focus moved into GM.
+    // The existing input adapter only releases held state on keyup; Escape's
+    // own release is consumed above together with the close gesture.
+    for(const event of ['keydown','pointerdown','pointerup'])this.root.addEventListener(event,e=>e.stopPropagation(),options)
+    const bind=(id,event,key,read)=>this.root.querySelector('#'+id).addEventListener(event,e=>{configure({[key]:read(e.target)});this.refresh()},options)
+    bind('environment-scene','change','scene',e=>e.value)
+    bind('environment-weather','change','weather',e=>e.value)
+    bind('environment-wind','input','windStrength',e=>Number(e.value)*.03)
+    bind('environment-direction','input','windDirection',e=>Number(e.value))
+    bind('environment-intensity','input','intensity',e=>Number(e.value)/100)
+    bind('environment-snow-depth','input','snowDepth',e=>Number(e.value)/100)
+    bind('environment-thunder','input','thunder',e=>Number(e.value)/100)
+    bind('environment-weather-visible','change','weatherVisible',e=>e.checked)
+    bind('environment-vegetation','change','vegetation',e=>e.checked)
+    bind('environment-creep','change','creep',e=>e.checked)
+    bind('environment-fog','change','fogVisible',e=>e.checked)
+    this.refresh()
+  }
+  openMaps(){
+    this.root.querySelector('#environment-map-panel').open=true
+    this.setOpen(true,false)
+  }
+  setOpen(open,focus=true){
+    if(this.disposed)return
+    this.opened=!!open&&!this.blocked
+    this.panel.hidden=!this.opened
+    this.toggle.setAttribute('aria-expanded',String(this.opened))
+    this.toggle.setAttribute('aria-label',this.opened?'收起 GM 面板':'打开 GM 面板')
+    if(this.opened){
+      this.refresh()
+      this.panel.scrollTop=0
+      if(focus)this.root.querySelector('#environment-scene').focus({preventScroll:true})
+    }
+    else if(focus&&!this.blocked)this.toggle.focus()
+  }
+  refresh(){
+    const s=this.snapshot(),q=id=>this.root.querySelector('#environment-'+id)
+    const map=s.map??'training'
+    if(this.lastMap!==map){this.pendingMap=map;this.lastMap=map}
+    q('map').value=this.pendingMap
+    q('map-status').textContent=map==='storm'?'风暴矿脊 · 双方各两座基地。下方定位会关闭地形迷雾，敌军仍需侦察。':map==='coastal'?'当前：断潮矿湾。两队各合控两座基地；巨兽/营地/泵站仅作场景标记。':'当前：原训练矿区。风貌切换不重开；地图演练按钮会开启新局。'
+    const relief=hasRelief(map)
+    if(map==='local')q('map-status').textContent='本地布局 · 风暴矿脊风貌。定位会关闭地形迷雾，敌军仍需侦察。'
+    q('storm-views').hidden=!relief
+    if(relief)for(const button of q('storm-views').querySelectorAll('button')){
+      button.disabled=!stormRegion(map).views[button.dataset.focus]
+    }
+    q('creep').disabled=map!=='training'
+    q('scene').querySelector('[value="terrain"]').textContent=relief?'风暴矿脊':map==='coastal'?'海岸地表':'矿区地表'
+    const scene=s.scene==='terrain'?(map==='local'?'本地布局':map==='storm'?'风暴矿脊':map==='coastal'?'断潮矿湾':'矿区地表'):'坐标白盒'
+    const weather={clear:'晴天',rain:'降雨',snow:'降雪',sand:'沙尘暴',wind:'阵风'}[s.weather]??'晴天'
+    q('scene').value=s.scene;q('weather').value=s.weather
+    q('snow-depth-label').hidden=q('snow-depth-row').hidden=s.weather!=='snow'
+    const depth=Math.round((s.snowDepth??1)*100)
+    q('snow-depth').value=depth
+    q('snow-depth-value').textContent=depth+'%'
+    q('snow-depth').setAttribute('aria-valuetext',depth===0?'0%，地面无积雪':depth+'%')
+    const wind=Math.round((s.windStrength??.75)/3*100),direction=Math.round(s.windDirection??-18),intensity=Math.round((s.intensity??.75)*100),thunder=Math.round((s.thunder??0)*100)
+    for(const [id,value,text] of [['wind',wind,wind+'%'],['direction',direction,direction+'°'],['intensity',intensity,intensity+'%'],['thunder',thunder,thunder+'%']]){q(id).value=value;q(id+'-value').textContent=text}
+    q('weather-visible').checked=s.weatherVisible!==false
+    q('vegetation').checked=s.vegetation!==false
+    q('creep').checked=!!s.creep
+    q('fog').checked=s.fogVisible!==false
+    this.root.querySelector('#gm-summary').textContent=s.scene==='whitebox'?scene:scene+' · '+(s.weatherVisible===false?'天气已隐藏':weather)
+    q('message').dataset.error=String(!!s.error)
+    q('message').textContent=s.error?'正式地表加载失败，已保留坐标白盒。':s.scene==='whitebox'?'白盒里可调风力和风向观察排烟。切换地表可查看天气、植被与菌毯。':'场景显示即时生效。雷暴仅在降雨时呈现。'
+  }
+  render(blocked,view){
+    if(this.opened && view) this.death?.render(view)
+    const next=!!blocked
+    if(next&&!this.blocked){this.blocked=true;this.setOpen(false,false)}
+    else this.blocked=next
+    this.root.hidden=next
+  }
+  dispose(){if(this.disposed)return;this.disposed=true;this.abort.abort();this.root.remove()}
+}

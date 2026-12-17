@@ -1,0 +1,35 @@
+{
+  "gl": [
+    {
+      "error": 0,
+      "plants": {
+        "tufts": 1380,
+        "blades": 21535,
+        "flags": 8,
+        "vertices": 241882,
+        "triangles": 201494
+      }
+    },
+    {
+      "error": 0,
+      "plants": {
+        "tufts": 1380,
+        "blades": 21535,
+        "flags": 8,
+        "vertices": 241882,
+        "triangles": 201494
+      }
+    },
+    {
+      "error": 0,
+      "plants": {
+        "tufts": 1380,
+        "blades": 21535,
+        "flags": 8,
+        "vertices": 241882,
+        "triangles": 201494
+      }
+    }
+  ],
+  "errors": []
+}

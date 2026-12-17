@@ -1,0 +1,90 @@
+import { Group, Vector3 } from 'three'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import bytes from '../../../../assets/units/firebat/07/Firebat-07-Low.glb'
+import { SuitAsset } from './asset.mjs'
+import { Suit } from './suit.mjs'
+import { Fall } from './fall.mjs'
+import { VolumeAsset } from '../../effects/volume-asset.mjs'
+import { Exhaust, UNITS_PER_METRE } from './exhaust.mjs'
+
+const up = new Vector3(0,1,0)
+
+class FirebatView {
+  root = new Group()
+  // A broad contact decal bridges the gap between the two moving boots.
+  contactDecal = false
+  #drift = new Vector3()
+  #suit
+  #exhaust
+
+  constructor(asset,volume,team) {
+    const tint = team === 0 ? 0x1265ff : 0xff3419
+    const local = new Group()
+    local.scale.setScalar(UNITS_PER_METRE)
+    this.root.name = 'firebat.07'
+    this.root.add(local)
+    this.#suit = new Suit(asset,tint)
+    local.add(this.#suit.mesh)
+    this.#exhaust = new Exhaust(volume,this.#suit.rig,tint,local)
+  }
+
+  get ventTail() { return this.#exhaust.ventTail }
+
+  /** @param {import('../../../domain/shared.ts').Entity} entity @param {number} timeSeconds
+   * @param {(x:number,z:number)=>{x:number,z:number,gust:number}|undefined} [windAt] */
+  update(entity,timeSeconds,windAt) {
+    const age = this.#suit.update(entity,timeSeconds)
+    // Both outlets share one world-space gust. Only the smoke uses this
+    // displacement in suit-local metres, with a soft cap for blast pulses.
+    const sampling = entity.firebat.mode==='vent' || this.#exhaust.drifting
+    const wind = sampling ? windAt?.(entity.x,entity.y) : undefined
+    this.#drift.set(0,0,0)
+    if(wind?.gust>0) {
+      const distance = 3.55*(1-Math.exp(-wind.gust))
+      this.#drift.set(wind.x,0,wind.z).applyAxisAngle(up,-this.root.rotation.y).multiplyScalar(distance)
+    }
+    this.#exhaust.update(entity,timeSeconds,age,this.#drift,wind)
+  }
+
+  fall(event,time) {
+    return new Fall(this.#suit,this.#exhaust,event,time)
+  }
+
+  dispose() {
+    this.#exhaust.dispose()
+    this.#suit.dispose()
+    this.root.removeFromParent()
+    this.root.clear()
+  }
+}
+
+// Geometry, textures and palette are owned here. A unit owns only its pose,
+// attachment transforms and effect uniforms. Release views before the factory.
+export class FirebatFactory {
+  #asset
+  #volume
+
+  constructor(volume) {
+    this.#volume=volume
+    this.ownsVolume=!volume
+  }
+
+  async load() {
+    if (this.#asset) return
+    const gltf = await new GLTFLoader().parseAsync(bytes.buffer,'')
+    this.#asset = new SuitAsset(gltf)
+    this.#volume ??= new VolumeAsset()
+  }
+
+  create(kind,team) {
+    if (kind !== 'firebat' || !this.#asset) throw new Error('FirebatFactory requires a loaded firebat asset')
+    return new FirebatView(this.#asset,this.#volume,team)
+  }
+
+  dispose() {
+    this.#asset?.dispose()
+    if(this.ownsVolume) this.#volume?.dispose()
+    this.#asset = null
+    if(this.ownsVolume) this.#volume = null
+  }
+}

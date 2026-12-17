@@ -1,0 +1,17 @@
+{
+  "source": "experiments/environment-03/review/r3/Faultline-Environment-03.html",
+  "sourceSha256": "5c1f8d49d97372fe0d8e3d6466ac3a92c5b94ba138a54ad9bb8de2df2f4f5787",
+  "operation": "Exact base64 asset extraction; no resizing, cropping or recolouring",
+  "files": [
+    {
+      "file": "land-source.png",
+      "sourceKey": "land",
+      "sha256": "60b2fe303cb251e92f33ff09a1a9bb14cc77f422cbe3c2bbf5c8344dbcad3f99"
+    },
+    {
+      "file": "apron-source.jpg",
+      "sourceKey": "apron",
+      "sha256": "422a0f65cf4d47f7e74ffdcdd32095da8de483b4d49585e5a8e5d31d873a1192"
+    }
+  ]
+}

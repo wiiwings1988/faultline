@@ -1,0 +1,33 @@
+{
+  "name": "faultline-training",
+  "private": true,
+  "version": "0.2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "node node_modules/typescript/bin/tsc --noEmit && node scripts/check-architecture.mjs && node scripts/check-soldier.mjs",
+    "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "browser": "node tests/training.browser.mjs",
+    "browser:hud": "node tests/hud.browser.mjs && node tests/dispatch.browser.mjs",
+    "smoke": "node tests/smoke.browser.mjs",
+    "verify": "npm run check && npm test && npm run build && npm run browser && npm run check:rig && npm run browser:environment && npm run browser:hud && npm run browser:gm && npm run browser:coastal",
+    "pack:source": "node scripts/package.mjs",
+    "check:rig": "node tests/visual/check.mjs",
+    "assets:firebat": "node tools/art/firebat/07/model/export.mjs && node tools/art/firebat/07/icons/render.mjs && node scripts/check-soldier.mjs",
+    "browser:environment": "node tests/environment.browser.mjs",
+    "browser:gm": "node tests/environment-gm.browser.mjs",
+    "browser:coastal": "node tests/environment-coastal.browser.mjs"
+  },
+  "dependencies": {
+    "three": "0.170.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.9",
+    "playwright": "1.64.1",
+    "typescript": "5.9.3",
+    "@napi-rs/canvas": "0.1.96"
+  }
+}

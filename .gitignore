@@ -1,0 +1,34 @@
+# Local dependencies, application output and QA captures
+node_modules/
+out/
+.work/
+dist/
+.DS_Store
+*.log
+# Historical studies remain in the original workspace, outside the active training project.
+/archive/
+/experiments/
+/generated_images/
+/library-read-*/
+/lore/
+/sites/
+# Private local reference collection and installed games are never source assets.
+/map/
+/参考/
+/0239星际争霸2 世纪珍藏整合中文版/
+# Local credentials (including voice tools) must never enter version control.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+# Keep the Weather-02 build notes discoverable without including its study files.
+/tmp/*
+!/tmp/hud-sketch/
+/tmp/hud-sketch/*
+!/tmp/hud-sketch/operations2/
+/tmp/hud-sketch/operations2/*
+!/tmp/hud-sketch/operations2/README.md
+/docs/*.pdf

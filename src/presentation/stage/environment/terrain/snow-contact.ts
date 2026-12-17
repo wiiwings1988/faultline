@@ -1,0 +1,64 @@
+import type {Entity} from '../../../../domain/shared.ts'
+import {smooth} from './surface.ts'
+
+// Body-local X is across the chassis, +Z points forward. Poses contain only
+// values. The snow surface never reaches into the model hierarchy or skeleton.
+export type Sole = {x:number,z:number,width:number,length:number,cut:number,
+  yaw?:number,heel?:number,toe?:number}
+export type SnowPose = Entity & {soles?:readonly Sole[]}
+const plate=(x:number,z:number,width:number,length:number,cut:number):Sole=>({x,z,width,length,cut})
+const pair=(x:number,z:number,width:number,length:number,cut:number)=>
+  [plate(-x,z,width,length,cut),plate(x,z,width,length,cut)]
+const foundation=(width:number,length:number)=>plate(0,0,width,length,width*.2)
+
+// The dimensions are those of the actual underside plates in the industrial
+// blueprints. No combat radius or selection radius enters a snow impression.
+const soles:Record<Entity['kind'],Sole[]>={
+  firebat:[{...plate(-6.4,2.5,7.3,11,1.8),yaw:-.095},{...plate(6.6,-.55,7.3,11,1.8),yaw:.321}],
+  striker:pair(7.1,.7,9.7,14.2,2.2),
+  worker:pair(10.5,-1,8.5,27,3),
+  ranger:pair(11.4,0,8.7,34,2.5),
+  hq:[foundation(165,142),plate(0,63,48,34,6)],
+  bay:[foundation(131,109),plate(8,48,59,34,6)],
+  relay:[foundation(77,60)],
+  turret:[foundation(70,62)],
+  ore:[plate(0,0,58,58,0)]
+}
+
+// Nine faces around the mineral seam's stone footing.
+const faces=Array.from({length:9},(_,i)=>{
+  const a=(i+.5)*Math.PI*2/9
+  return {x:Math.cos(a),z:Math.sin(a)}
+})
+function seam(x:number,z:number){
+  let d=-Infinity
+  for(const v of faces)d=Math.max(d,v.x*x+v.z*z)
+  return d-29*Math.cos(Math.PI/9)
+}
+
+export function pressSnow(e:SnowPose,contact:Float32Array,columns:number,rows:number,cell:number){
+  const mobile=e.kind==='worker'||e.kind==='ranger'||e.kind==='striker'||e.kind==='firebat'
+  // The turret head turns independently of its stationary bottom plate.
+  const yaw=mobile?Math.PI/2-e.angle:e.kind==='ore'?e.id*1.725:0
+  const c=Math.cos(yaw),s=Math.sin(yaw)
+  for(const foot of e.soles??soles[e.kind]){
+    const cx=e.x+c*foot.x+s*foot.z,cz=e.y-s*foot.x+c*foot.z
+    const a=yaw+(foot.yaw??0),ux=Math.cos(a),uz=Math.sin(a)
+    const w=foot.width*.5,l=foot.length*.5,edge=cell*(mobile?.45:.7)
+    const rx=Math.abs(ux)*w+Math.abs(uz)*l+edge,rz=Math.abs(uz)*w+Math.abs(ux)*l+edge
+    const x0=Math.max(0,Math.ceil((cx-rx)/cell)),x1=Math.min(columns-1,Math.floor((cx+rx)/cell))
+    const z0=Math.max(0,Math.ceil((cz-rz)/cell)),z1=Math.min(rows-1,Math.floor((cz+rz)/cell))
+    const heel=foot.heel??0,toe=foot.toe??0
+    if(Math.min(heel,toe)>=1.6)continue
+    for(let j=z0;j<=z1;j++)for(let i=x0;i<=x1;i++){
+      const dx=i*cell-cx,dz=j*cell-cz,x=dx*ux-dz*uz,z=dz*ux+dx*uz
+      const u=Math.abs(x)-w,v=Math.abs(z)-l
+      const distance=e.kind==='ore'?seam(x,z):Math.max(u,v,(u+v+foot.cut)*Math.SQRT1_2)
+      if(distance>=edge)continue
+      const t=Math.max(0,Math.min(1,.5+z/foot.length))
+      const load=1-smooth(.25,1.6,heel+(toe-heel)*t)
+      const k=j*columns+i
+      contact[k]=Math.max(contact[k],load*(1-smooth(-.4,edge,distance)))
+    }
+  }
+}

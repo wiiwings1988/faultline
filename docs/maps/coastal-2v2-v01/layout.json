@@ -1,0 +1,575 @@
+{
+  "title": "断潮矿湾",
+  "version": "01",
+  "status": "讨论稿·非实机",
+  "coordinateSystem": {
+    "units": "schematic design units, not game world units",
+    "width": 1000,
+    "height": 800,
+    "north": "up"
+  },
+  "teams": {
+    "west": [
+      "A1",
+      "A2"
+    ],
+    "east": [
+      "B1",
+      "B2"
+    ]
+  },
+  "nodes": [
+    {
+      "id": "A1",
+      "x": 170,
+      "y": 225,
+      "kind": "base"
+    },
+    {
+      "id": "A2",
+      "x": 170,
+      "y": 575,
+      "kind": "base"
+    },
+    {
+      "id": "B1",
+      "x": 830,
+      "y": 225,
+      "kind": "base"
+    },
+    {
+      "id": "B2",
+      "x": 830,
+      "y": 575,
+      "kind": "base"
+    },
+    {
+      "id": "AN1",
+      "x": 300,
+      "y": 280,
+      "kind": "natural"
+    },
+    {
+      "id": "AN2",
+      "x": 300,
+      "y": 520,
+      "kind": "natural"
+    },
+    {
+      "id": "BN1",
+      "x": 700,
+      "y": 280,
+      "kind": "natural"
+    },
+    {
+      "id": "BN2",
+      "x": 700,
+      "y": 520,
+      "kind": "natural"
+    },
+    {
+      "id": "WTop",
+      "x": 240,
+      "y": 300,
+      "kind": "junction"
+    },
+    {
+      "id": "WMid",
+      "x": 240,
+      "y": 450,
+      "kind": "junction"
+    },
+    {
+      "id": "WBottom",
+      "x": 240,
+      "y": 500,
+      "kind": "junction"
+    },
+    {
+      "id": "ETop",
+      "x": 760,
+      "y": 300,
+      "kind": "junction"
+    },
+    {
+      "id": "EMid",
+      "x": 760,
+      "y": 450,
+      "kind": "junction"
+    },
+    {
+      "id": "EBottom",
+      "x": 760,
+      "y": 500,
+      "kind": "junction"
+    },
+    {
+      "id": "NW",
+      "x": 350,
+      "y": 330,
+      "kind": "junction"
+    },
+    {
+      "id": "NC",
+      "x": 500,
+      "y": 330,
+      "kind": "junction"
+    },
+    {
+      "id": "NE",
+      "x": 650,
+      "y": 330,
+      "kind": "junction"
+    },
+    {
+      "id": "MW",
+      "x": 380,
+      "y": 450,
+      "kind": "junction"
+    },
+    {
+      "id": "MC",
+      "x": 500,
+      "y": 450,
+      "kind": "junction"
+    },
+    {
+      "id": "ME",
+      "x": 620,
+      "y": 450,
+      "kind": "junction"
+    },
+    {
+      "id": "SW",
+      "x": 290,
+      "y": 680,
+      "kind": "junction"
+    },
+    {
+      "id": "SC",
+      "x": 500,
+      "y": 680,
+      "kind": "junction"
+    },
+    {
+      "id": "SE",
+      "x": 710,
+      "y": 680,
+      "kind": "junction"
+    },
+    {
+      "id": "WG",
+      "x": 290,
+      "y": 620,
+      "kind": "junction"
+    },
+    {
+      "id": "EG",
+      "x": 710,
+      "y": 620,
+      "kind": "junction"
+    },
+    {
+      "id": "MineW",
+      "x": 360,
+      "y": 625,
+      "kind": "exposed-expansion"
+    },
+    {
+      "id": "MineE",
+      "x": 640,
+      "y": 625,
+      "kind": "exposed-expansion"
+    },
+    {
+      "id": "Boss",
+      "x": 500,
+      "y": 180,
+      "kind": "boss"
+    },
+    {
+      "id": "BossW",
+      "x": 390,
+      "y": 210,
+      "kind": "boss-approach"
+    },
+    {
+      "id": "BossE",
+      "x": 610,
+      "y": 210,
+      "kind": "boss-approach"
+    },
+    {
+      "id": "BossS",
+      "x": 500,
+      "y": 270,
+      "kind": "boss-approach"
+    },
+    {
+      "id": "Camp1",
+      "x": 325,
+      "y": 160,
+      "kind": "camp"
+    },
+    {
+      "id": "Camp2",
+      "x": 675,
+      "y": 160,
+      "kind": "camp"
+    },
+    {
+      "id": "Camp3",
+      "x": 190,
+      "y": 455,
+      "kind": "camp"
+    },
+    {
+      "id": "Camp4",
+      "x": 810,
+      "y": 455,
+      "kind": "camp"
+    }
+  ],
+  "edges": [
+    {
+      "from": "A1",
+      "to": "WTop",
+      "route": "common"
+    },
+    {
+      "from": "A2",
+      "to": "WBottom",
+      "route": "common"
+    },
+    {
+      "from": "B1",
+      "to": "ETop",
+      "route": "common"
+    },
+    {
+      "from": "B2",
+      "to": "EBottom",
+      "route": "common"
+    },
+    {
+      "from": "WTop",
+      "to": "WMid",
+      "route": "common"
+    },
+    {
+      "from": "WMid",
+      "to": "WBottom",
+      "route": "common"
+    },
+    {
+      "from": "ETop",
+      "to": "EMid",
+      "route": "common"
+    },
+    {
+      "from": "EMid",
+      "to": "EBottom",
+      "route": "common"
+    },
+    {
+      "from": "AN1",
+      "to": "WTop",
+      "route": "common"
+    },
+    {
+      "from": "AN2",
+      "to": "WBottom",
+      "route": "common"
+    },
+    {
+      "from": "BN1",
+      "to": "ETop",
+      "route": "common"
+    },
+    {
+      "from": "BN2",
+      "to": "EBottom",
+      "route": "common"
+    },
+    {
+      "from": "WTop",
+      "to": "NW",
+      "route": "common"
+    },
+    {
+      "from": "ETop",
+      "to": "NE",
+      "route": "common"
+    },
+    {
+      "from": "WMid",
+      "to": "MW",
+      "route": "common"
+    },
+    {
+      "from": "EMid",
+      "to": "ME",
+      "route": "common"
+    },
+    {
+      "from": "WBottom",
+      "to": "WG",
+      "route": "common"
+    },
+    {
+      "from": "EBottom",
+      "to": "EG",
+      "route": "common"
+    },
+    {
+      "from": "WG",
+      "to": "SW",
+      "route": "common"
+    },
+    {
+      "from": "EG",
+      "to": "SE",
+      "route": "common"
+    },
+    {
+      "from": "MineW",
+      "to": "WG",
+      "route": "common"
+    },
+    {
+      "from": "MineE",
+      "to": "EG",
+      "route": "common"
+    },
+    {
+      "from": "NW",
+      "to": "NC",
+      "route": "north"
+    },
+    {
+      "from": "NC",
+      "to": "NE",
+      "route": "north"
+    },
+    {
+      "from": "MW",
+      "to": "MC",
+      "route": "middle"
+    },
+    {
+      "from": "MC",
+      "to": "ME",
+      "route": "middle"
+    },
+    {
+      "from": "SW",
+      "to": "SC",
+      "route": "south"
+    },
+    {
+      "from": "SC",
+      "to": "SE",
+      "route": "south"
+    },
+    {
+      "from": "AN1",
+      "to": "BossW",
+      "route": "boss"
+    },
+    {
+      "from": "BN1",
+      "to": "BossE",
+      "route": "boss"
+    },
+    {
+      "from": "BossW",
+      "to": "Boss",
+      "route": "boss"
+    },
+    {
+      "from": "BossE",
+      "to": "Boss",
+      "route": "boss"
+    },
+    {
+      "from": "Boss",
+      "to": "BossS",
+      "route": "boss"
+    },
+    {
+      "from": "BossS",
+      "to": "NC",
+      "route": "boss"
+    },
+    {
+      "from": "WTop",
+      "to": "Camp1",
+      "route": "camp"
+    },
+    {
+      "from": "ETop",
+      "to": "Camp2",
+      "route": "camp"
+    },
+    {
+      "from": "WMid",
+      "to": "Camp3",
+      "route": "camp"
+    },
+    {
+      "from": "EMid",
+      "to": "Camp4",
+      "route": "camp"
+    }
+  ],
+  "waterways": {
+    "lagoon": {
+      "north": 365,
+      "south": 625,
+      "west": 410,
+      "east": 590
+    },
+    "seaOutlet": {
+      "west": 475,
+      "east": 525,
+      "north": 625,
+      "south": 800
+    },
+    "permanentCrossings": [
+      {
+        "id": "north",
+        "kind": "land around northern head",
+        "y": 330
+      },
+      {
+        "id": "middle",
+        "kind": "wide bridge above lagoon",
+        "y": 450
+      },
+      {
+        "id": "south",
+        "kind": "continuous dyke top; water culvert below road",
+        "y": 680
+      }
+    ]
+  },
+  "boss": {
+    "center": [
+      500,
+      180
+    ],
+    "illustrativeAlertRadius": 84,
+    "alertRadiusStatus": "not a gameplay range, requires playtest",
+    "access": [
+      "BossW",
+      "BossE",
+      "BossS"
+    ],
+    "normalThroughRoad": "north road y=330 does not enter the illustrated alert circle"
+  },
+  "optionalSites": [
+    {
+      "id": "pump",
+      "position": [
+        560,
+        650
+      ],
+      "enabled": false,
+      "notes": "Facility interface only, does not gate the dyke road"
+    },
+    {
+      "id": "shoal",
+      "position": [
+        500,
+        375
+      ],
+      "enabled": false,
+      "notes": "Later route experiment, not counted as a permanent route"
+    }
+  ],
+  "validation": {
+    "scope": "design graph only; no navmesh, traffic, balance or mechanics implementation",
+    "checks": [
+      {
+        "name": "A1→B1 经north永久路",
+        "pass": true,
+        "distance": 733.22
+      },
+      {
+        "name": "A1→B2 经north永久路",
+        "pass": true,
+        "distance": 933.22
+      },
+      {
+        "name": "A2→B1 经north永久路",
+        "pass": true,
+        "distance": 933.22
+      },
+      {
+        "name": "A2→B2 经north永久路",
+        "pass": true,
+        "distance": 1133.22
+      },
+      {
+        "name": "A1→B1 经middle永久路",
+        "pass": true,
+        "distance": 1025.18
+      },
+      {
+        "name": "A1→B2 经middle永久路",
+        "pass": true,
+        "distance": 925.18
+      },
+      {
+        "name": "A2→B1 经middle永久路",
+        "pass": true,
+        "distance": 925.18
+      },
+      {
+        "name": "A2→B2 经middle永久路",
+        "pass": true,
+        "distance": 825.18
+      },
+      {
+        "name": "A1→B1 经south永久路",
+        "pass": true,
+        "distance": 1405.18
+      },
+      {
+        "name": "A1→B2 经south永久路",
+        "pass": true,
+        "distance": 1205.18
+      },
+      {
+        "name": "A2→B1 经south永久路",
+        "pass": true,
+        "distance": 1205.18
+      },
+      {
+        "name": "A2→B2 经south永久路",
+        "pass": true,
+        "distance": 1005.18
+      },
+      {
+        "name": "A1/B1 至巨兽设计线长镜像",
+        "pass": true,
+        "left": 393.87,
+        "right": 393.87,
+        "delta": 0
+      },
+      {
+        "name": "A2/B2 至巨兽设计线长镜像",
+        "pass": true,
+        "left": 593.87,
+        "right": 593.87,
+        "delta": 0
+      }
+    ],
+    "allPass": true,
+    "notes": [
+      "Three permanent routes exist with all boss nodes removed.",
+      "Pump and shoal are not graph edges; their removal cannot disconnect the base map.",
+      "Boss access lengths are mirrored on this design graph, not measured gameplay arrival times."
+    ]
+  }
+}

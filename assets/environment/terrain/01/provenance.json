@@ -1,0 +1,16 @@
+{
+  "source": "out/Faultline-Weather-02.html / sources.land",
+  "sourceSha256": "83b4c5b86d192bec67c2d426adb6026e1c9802eed919fc59953fa1d898b33462",
+  "crop": [
+    630,
+    310,
+    510,
+    380
+  ],
+  "size": 512,
+  "operation": "playable-soil crop with periodic mirror-seam blend; no painted skyline or objects",
+  "author": "project-owned environment study",
+  "runtime": "versioned PNG only; no dependency on source HTML",
+  "rebuildSource": "tools/art/environment/terrain/source-soil.png",
+  "rebuildSourceSha256": "663028c578e3d25cdb0e59a13e7b745e53be715c9da4a9d78000d957875575db"
+}

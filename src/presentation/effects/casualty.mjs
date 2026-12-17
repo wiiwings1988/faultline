@@ -1,0 +1,68 @@
+import {Group,MathUtils,Vector3} from 'three'
+import {Remains} from './remains.mjs'
+import {Rupture} from './rupture.mjs'
+
+// A unit can provide a fall pose with sockets and timed audio cues. The
+// surface treatment and volumetric burst are independent of its skeleton.
+export class Casualty {
+  previous=-1
+  opacity=1
+  constructor(actor,event,start,style,height,asset) {
+    const {body,base,shadow}=actor
+    this.actor=actor
+    this.event=event
+    this.start=start
+    this.explode=style==='explode'
+    this.motion=body.fall?.(event,start)
+    const pose=this.motion
+    this.impact=this.explode?0:pose?.impact??0
+    this.failure=this.explode?'blast':pose?.failureSound
+    this.charred=style==='char'
+    this.life=this.explode?1.7:this.charred?6.4:3.45
+    this.finish=new Remains(pose?.skin??body.root,this.charred)
+    if(shadow) shadow.material=shadow.material.clone()
+    if(style!=='collapse'||pose?.origin) {
+      const local=new Group()
+      local.rotation.y=body.root.rotation.y
+      local.scale.setScalar(pose?.scale??height/3)
+      base.add(local)
+      this.effects=local
+      this.burst=new Rupture(asset,local,event.subject.id,
+        pose?.origin??new Vector3(0,1.48,0),
+        this.impact?pose.contact:new Vector3(0,.055,0),this.impact,style)
+    }
+  }
+
+  update(time,windAt,playAt,ended) {
+    // A match ending on the fatal tick has no later draw at which to show
+    // the lost HQ or collapsed suit. Keep the end screen on an impact pose.
+    const age=Math.max(ended?(this.explode ? .37 : .96):0,time-this.start)
+    if(age>=this.life) return false
+    if(age===this.previous) return true
+    const {event,actor,motion,impact}=this
+    if(this.previous<0 && age<.5) {
+      if(this.failure) playAt?.(this.failure,event)
+      if(this.charred) playAt?.('burnout',event)
+    }
+    if(impact>0 && this.previous<impact && age>=impact && age<impact+.3 && motion.landingSound)
+      playAt?.(motion.landingSound,event)
+    const wind=actor.body.ventTail || this.burst?.active ? windAt?.(event.x,event.y) : undefined
+    motion?.update(age,wind)
+    this.burst?.update(age,wind)
+    this.opacity=this.explode ? 1-MathUtils.smoothstep(age,.055,.31) : 1-MathUtils.smoothstep(age,this.life-.9,this.life)
+    this.finish.update(age,this.opacity)
+    if(actor.shadow) actor.shadow.material.opacity=this.opacity
+    if(!this.opacity) (motion?.skin??actor.body.root).visible=false
+    this.previous=age
+    return true
+  }
+
+  dispose() {
+    this.burst?.dispose()
+    this.effects?.removeFromParent()
+    this.finish.dispose()
+    this.actor.shadow?.material.dispose()
+    this.actor.body.dispose()
+    this.actor.base.removeFromParent()
+  }
+}

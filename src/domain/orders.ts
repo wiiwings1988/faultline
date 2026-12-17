@@ -1,0 +1,82 @@
+import { groupPushYaw } from '../units/firebat.ts'
+import { D, type Command, type Pos } from './shared.ts'
+import { clamp, type Movement } from './movement.ts'
+import type { Actor } from './actor.ts'
+import type { World } from './world.ts'
+import type { Economy } from './economy.ts'
+
+/** Both human and computer commands must pass ownership, visibility and capability checks. */
+export class Orders {
+  private readonly world: World
+  private readonly economy: Economy
+  private readonly movement: Movement
+  constructor(world: World, economy: Economy, movement: Movement) {
+    this.world = world
+    this.economy = economy
+    this.movement = movement
+  }
+
+  issue(c: Command, team: number): void {
+    if (this.world.winner !== null || (team !== 0 && team !== 1)) return
+    const units = this.world.actors.filter(e => e.team === team && e.hp > 0 && c.ids.includes(e.id))
+    if (!units.length) return
+    const {action,kind} = c
+    const p = Number.isFinite(c.x) && Number.isFinite(c.y)
+      ? {x:clamp(c.x!, this.world.nav.width), y:clamp(c.y!, this.world.nav.height)} : undefined
+    const report = (message?: string) => {
+      if (team === 0 && message) this.world.note = message
+    }
+    switch (action) {
+      case 'train':
+        if (kind && Object.hasOwn(D,kind) && !D[kind].building) report(this.economy.enqueue(team,units,kind))
+        return
+      case 'build':
+        if (kind && p && D[kind]?.building && kind !== 'ore') {
+          report(this.economy.reserve(team,units,kind,p,c.append))
+        }
+        return
+      case 'cancel': return this.economy.cancel(units)
+      case 'rally':
+        if (p) for (const u of units) if (u.factory) u.factory.rally = p
+        return
+      case 'push':
+        if (p) this.push(units,{x:c.x!, y:c.y!})
+        return
+      case 'cease':
+        for (const u of units) u.firebat?.cease()
+        return
+      case 'attack': case 'advance': case 'move': case 'hold': case 'stop': case 'harvest':
+        break
+      default: return
+    }
+
+    const group = units.filter(u => u.mobile)
+    if (!group.length) return
+    const target = this.world.find(c.target)
+    if (action === 'attack' && (!target || target.team !== 1-team || !this.world.sees(team,target))) return
+    if (action === 'harvest' && target?.kind !== 'ore') return
+    const travel = action === 'move' || action === 'advance'
+    if (travel && !p) return
+    const slots = travel && p ? this.movement.formation(group,p) : []
+    for (const [index,e] of group.entries()) {
+      if (action === 'harvest' && !e.harvester) continue
+      if (!c.append || e.order?.action === 'harvest' || action === 'stop') {
+        if (e.harvester) this.economy.interrupt(e)
+        else e.finish(true)
+      }
+      if (action === 'stop' || e.busy) continue
+      if (action === 'harvest') this.economy.harvest(e,target)
+      else e.enqueue({action, target:c.target, ...slots[index]})
+    }
+  }
+
+  private push(units: Actor[], p: Pos): void {
+    const yaw = groupPushYaw(units,p.x,p.y)
+    if (yaw === null) return
+    for (const u of units) {
+      if (!u.firebat) continue
+      u.firebat.push(yaw)
+      if (u.firebat.mode === 'push') u.angle = u.firebat.yaw
+    }
+  }
+}

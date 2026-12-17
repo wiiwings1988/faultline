@@ -1,0 +1,280 @@
+// node scripts/check-soldier.mjs [src/units/<id>.spec.json ...]
+// Gate for the field renderer's rigid, indexed, tightly packed GLBs. The model
+// exporter still owns fidelity comparisons with source meshes and animated poses.
+import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
+import {readFileSync, readdirSync} from 'node:fs'
+import {basename, isAbsolute, relative, resolve} from 'node:path'
+import {fileURLToPath} from 'node:url'
+import ts from 'typescript'
+
+const root = fileURLToPath(new URL('../', import.meta.url))
+const positive = n => Number.isFinite(n) && n > 0
+const triple = v => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite)
+const idPattern = /^[a-z][a-z0-9_-]*$/
+
+function names(items, field) {
+  assert(Array.isArray(items) && items.length && items.every(s => typeof s === 'string' && s.trim()), field)
+  assert.equal(new Set(items).size, items.length, 'duplicate ' + field)
+}
+
+function projectFile(path, suffix) {
+  assert(!isAbsolute(path) && !relative(root, resolve(root, path)).startsWith('..') && path.endsWith(suffix),
+    'expected project-relative ' + suffix + ' path')
+  return resolve(root, path)
+}
+
+export function checkSpec({id, name, version, simulation, abilities, model: m}) {
+  assert(typeof id === 'string' && idPattern.test(id), 'unit id')
+  assert(typeof name === 'string' && /\p{Script=Han}/u.test(name), 'Chinese name')
+  assert(Number.isInteger(version) && version > 0, 'version')
+  projectFile(simulation.path, '.ts')
+  names(simulation.exports, 'simulation exports')
+  assert(Array.isArray(abilities), 'abilities')
+  const keys = new Set(), actions = new Set()
+  for (const a of abilities) {
+    assert(typeof a.id === 'string' && idPattern.test(a.id) && !actions.has(a.id), 'ability id')
+    assert(typeof a.hotkey === 'string' && /^[A-Z0-9]$/.test(a.hotkey) && !keys.has(a.hotkey), 'ability hotkey')
+    keys.add(a.hotkey)
+    actions.add(a.id)
+  }
+  assert.deepEqual([m.unit, m.heightAxis, m.faceAxis], ['metre', '+Y', '+Z'], 'model axes')
+  const {High, Low} = m.lods
+  for (const level of [High, Low]) projectFile(level.path, '.glb')
+  assert(High.path !== Low.path && High.maxTriangles > Low.maxTriangles, 'LOD ordering')
+  for (const n of [High.maxTriangles, Low.maxTriangles, m.maxMeshes, m.maxMaterials, m.textureSize]) {
+    assert(Number.isInteger(n) && n > 0, 'model budget')
+  }
+  names(m.teamChannels, 'teamChannels')
+  names(m.anchors, 'anchors')
+  names(Object.keys(m.clips), 'clips')
+  assert(Object.values(m.clips).every(positive), 'clip duration')
+  const {min, max, tolerance} = m.bounds
+  assert(triple(min) && triple(max) && positive(tolerance) && min[1] === 0 &&
+    min.every((n, i) => max[i] - n > tolerance), 'bind bounds')
+}
+
+// Only a direct-use lint, not a sandbox or a transitive dependency audit.
+const ambient = new Set(['window', 'document', 'Date', 'performance', 'requestAnimationFrame',
+  'setTimeout', 'setInterval', 'setImmediate'])
+
+function checkPure(node, parent) {
+  if (ts.isTypeNode(node)) return
+  if (ts.isIdentifier(node) && ambient.has(node.text) && parent?.name !== node) {
+    assert.fail('simulation cannot depend on ' + node.text)
+  }
+  if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+    const field = node.name?.text ?? node.argumentExpression?.text
+    const owner = node.expression.text
+    if ((owner === 'Math' && field === 'random') || (owner === 'globalThis' && ambient.has(field))) {
+      assert.fail('simulation cannot depend on ' + owner + '.' + field)
+    }
+  }
+  ts.forEachChild(node, child => checkPure(child, node))
+}
+
+// Parse the TypeScript surface without executing the file named in the manifest.
+export function checkSimulation({path, exports}, source) {
+  const unit = ts.createSourceFile(path, source, ts.ScriptTarget.Latest)
+  assert(!unit.parseDiagnostics.length, 'invalid TypeScript in ' + path)
+  checkPure(unit)
+  const exposed = new Set()
+  for (const stmt of unit.statements) {
+    if (ts.isExportDeclaration(stmt) && !stmt.isTypeOnly && stmt.exportClause && ts.isNamedExports(stmt.exportClause)) {
+      for (const item of stmt.exportClause.elements) if (!item.isTypeOnly) exposed.add(item.name.text)
+    }
+    if (!stmt.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) continue
+    if (stmt.modifiers.some(m => m.kind === ts.SyntaxKind.DefaultKeyword)) continue
+    if (ts.isFunctionDeclaration(stmt) && stmt.body && stmt.name) exposed.add(stmt.name.text)
+    if (ts.isVariableStatement(stmt)) {
+      for (const d of stmt.declarationList.declarations) if (ts.isIdentifier(d.name)) exposed.add(d.name.text)
+    }
+  }
+  for (const key of exports) assert(exposed.has(key), path + ' missing export ' + key)
+}
+
+function unpack(bytes) {
+  assert(bytes.length >= 28 && bytes.toString('ascii', 0, 4) === 'glTF' && bytes.readUInt32LE(4) === 2 &&
+    bytes.readUInt32LE(8) === bytes.length, 'GLB 2 header')
+  const end = 20 + bytes.readUInt32LE(12)
+  assert(end + 8 <= bytes.length && bytes.readUInt32LE(16) === 0x4e4f534a &&
+    bytes.readUInt32LE(end + 4) === 0x004e4942 && end + 8 + bytes.readUInt32LE(end) === bytes.length, 'GLB chunks')
+  const g = JSON.parse(bytes.toString('utf8', 20, end))
+  const bin = bytes.subarray(end + 8)
+  const size = g.buffers[0].byteLength
+  assert(g.buffers.length === 1 && !g.buffers[0].uri && size <= bin.length && bin.length - size < 4, 'embedded buffer')
+  function view(index) {
+    const {buffer, byteOffset: start = 0, byteLength: length} = g.bufferViews[index]
+    assert(buffer === 0 && start >= 0 && length > 0 && start + length <= size, 'buffer view bounds')
+    return bin.subarray(start, start + length)
+  }
+  function values(index, type, indices = false) {
+    const a = g.accessors[index]
+    const ArrayType = indices ? {5121: Uint8Array, 5123: Uint16Array, 5125: Uint32Array}[a?.componentType] : Float32Array
+    assert(a && ArrayType && (indices || a.componentType === 5126) && type === a.type &&
+      Number.isInteger(a.count) && a.count > 0 && !a.sparse, 'invalid ' + type + ' accessor ' + index)
+    const data = view(a.bufferView), offset = a.byteOffset ?? 0
+    const width = {SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4}[type]
+    const step = width * ArrayType.BYTES_PER_ELEMENT
+    assert((g.bufferViews[a.bufferView].byteStride ?? step) === step &&
+      offset >= 0 && offset + a.count * step <= data.length, 'packed accessor bounds')
+    const result = new ArrayType(data.buffer, data.byteOffset + offset, width * a.count)
+    if (!indices) assert(result.every(Number.isFinite), 'nonfinite values')
+    return result
+  }
+  return {g, view, values}
+}
+
+// Column-major glTF TRS. Compute the bind AABB from real positions in scene
+// space, not accessor min/max (which are mesh-local and may be stale).
+function worldMatrix(parent, node) {
+  const [x, y, z, w] = node.rotation ?? [0, 0, 0, 1]
+  const [a, b, c] = node.scale ?? [1, 1, 1]
+  const local = node.matrix ?? [
+    a*(1-2*y*y-2*z*z), a*2*(x*y+z*w), a*2*(x*z-y*w), 0,
+    b*2*(x*y-z*w), b*(1-2*x*x-2*z*z), b*2*(y*z+x*w), 0,
+    c*2*(x*z+y*w), c*2*(y*z-x*w), c*(1-2*x*x-2*y*y), 0,
+    ...(node.translation ?? [0, 0, 0]), 1
+  ]
+  assert(local.length === 16 && local.every(Number.isFinite), 'node transform')
+  if (!parent) return local
+  return local.map((_, i) => {
+    const row = i % 4, col = i - row
+    return parent[row]*local[col] + parent[row+4]*local[col+1] +
+      parent[row+8]*local[col+2] + parent[row+12]*local[col+3]
+  })
+}
+
+function checkGeometry({g, values}, sceneRoot, model, level) {
+  const min = [Infinity, Infinity, Infinity], max = min.map(n => -n)
+  const seen = new Set(), materials = new Set()
+  let triangles = 0, meshes = 0
+  function visit(index, parent) {
+    assert(g.nodes[index] && !seen.has(index), 'invalid scene tree')
+    seen.add(index)
+    const node = g.nodes[index], matrix = worldMatrix(parent, node)
+    for (const child of node.children ?? []) visit(child, matrix)
+    if (node.mesh === undefined) return
+    for (const p of g.meshes[node.mesh].primitives) {
+      assert((p.mode ?? 4) === 4 && g.materials[p.material], 'expected triangles with material')
+      materials.add(g.materials[p.material])
+      meshes++
+      const attr = p.attributes, xyz = values(attr.POSITION, 'VEC3'), count = xyz.length / 3
+      assert(values(attr.NORMAL, 'VEC3').length === xyz.length &&
+        values(attr.COLOR_0, 'VEC3').length === xyz.length &&
+        values(attr.TEXCOORD_0, 'VEC2').length === 2*count, 'vertex attribute count')
+      const ix = values(p.indices, 'SCALAR', true)
+      assert(ix.length % 3 === 0 && ix.every(n => n < count), 'triangle indices')
+      triangles += ix.length / 3
+      for (let i = 0; i < xyz.length; i += 3) {
+        for (let k = 0; k < 3; k++) {
+          const v = matrix[k]*xyz[i] + matrix[k+4]*xyz[i+1] + matrix[k+8]*xyz[i+2] + matrix[k+12]
+          min[k] = Math.min(v, min[k])
+          max[k] = Math.max(v, max[k])
+        }
+      }
+    }
+  }
+  visit(sceneRoot)
+  assert.equal(seen.size, g.nodes.length, 'unreachable nodes')
+  assert(meshes && meshes <= model.maxMeshes, 'mesh budget ' + meshes)
+  assert(triangles <= model.lods[level].maxTriangles, 'triangle budget ' + triangles)
+  const bounds = [...min, ...max], expected = [...model.bounds.min, ...model.bounds.max]
+  assert(bounds.every((v, i) => Math.abs(v - expected[i]) <= model.bounds.tolerance), 'bind bounds ' + bounds)
+  return {bounds, materials: [...materials], meshes, triangles}
+}
+
+function checkPalette({g, view}, materials, model, hash) {
+  assert(g.materials.length <= model.maxMaterials, 'material budget')
+  for (const name of model.teamChannels) assert(materials.some(m => m.name === name), 'unused team channel ' + name)
+  const atlas = materials.find(m => m.pbrMetallicRoughness?.baseColorTexture)
+  const pbr = atlas?.pbrMetallicRoughness
+  const maps = [pbr?.baseColorTexture, pbr?.metallicRoughnessTexture, atlas?.normalTexture]
+  const sources = maps.map(map => g.textures?.[map?.index]?.source)
+  assert(sources.every(i => g.images?.[i]) && new Set(sources).size === 3 && g.images.length === 3, 'PBR atlas')
+  for (const i of sources) {
+    const image = g.images[i]
+    assert(image.mimeType === 'image/png' && !image.uri, 'embedded PNG')
+    const png = view(image.bufferView)
+    assert(png.length > 24 && png.subarray(0, 8).toString('hex') === '89504e470d0a1a0a' &&
+      png.readUInt32BE(16) === model.textureSize && png.readUInt32BE(20) === model.textureSize, 'PNG dimensions')
+    hash.update(png)
+  }
+  hash.update(JSON.stringify(g.materials))
+}
+
+function checkMotion({g, values}, model, hash) {
+  for (const name of model.anchors) {
+    const matches = g.nodes.filter(n => n.name === name)
+    const dir = matches[0]?.extras?.fxDirection
+    assert(matches.length === 1 && triple(dir) && Math.hypot(...dir) > 0, 'missing or invalid anchor ' + name)
+  }
+  assert.deepEqual((g.animations ?? []).map(a => a.name).sort(), Object.keys(model.clips).sort(), 'clip names')
+  for (const clip of g.animations) {
+    let duration = 0
+    hash.update(clip.name)
+    for (const {sampler, target} of clip.channels) {
+      const s = clip.samplers[sampler]
+      const type = {translation: 'VEC3', rotation: 'VEC4', scale: 'VEC3'}[target.path]
+      assert(g.nodes[target.node] && type && (s.interpolation ?? 'LINEAR') === 'LINEAR', 'animation target')
+      const time = values(s.input, 'SCALAR'), output = values(s.output, type)
+      assert(time[0] >= 0 && time.every((v, i) => !i || v > time[i-1]) &&
+        time.length === g.accessors[s.output].count, 'animation keyframes')
+      duration = Math.max(duration, time.at(-1))
+      hash.update(JSON.stringify(target)).update(time).update(output)
+    }
+    assert(Math.abs(duration - model.clips[clip.name]) < 1e-5, clip.name + ' duration ' + duration)
+  }
+}
+
+export function checkModel(bytes, model, level) {
+  const file = unpack(bytes), {g} = file
+  const roots = g.scenes[g.scene ?? 0].nodes
+  assert.equal(roots.length, 1, 'single soldier root')
+  const meta = g.nodes[roots[0]].extras
+  assert.equal(meta?.level, level, 'LOD label')
+  for (const field of ['unit', 'heightAxis', 'faceAxis', 'teamChannels']) {
+    assert.deepEqual(meta[field], model[field], 'root ' + field)
+  }
+  const {materials, ...stats} = checkGeometry(file, roots[0], model, level)
+  const hash = createHash('sha256')
+  hash.update(JSON.stringify(g.nodes.map(({name, children, translation, rotation, scale, matrix, extras}) =>
+    [name, children, translation, rotation, scale, matrix, extras?.fxDirection])))
+  checkMotion(file, model, hash)
+  checkPalette(file, materials, model, hash)
+  return {...stats, signature: hash.digest('hex')}
+}
+
+export function checkPair(high, low, model) {
+  assert(low.triangles < high.triangles, 'Low must reduce triangles')
+  assert.equal(low.signature, high.signature, 'LOD rig, clips, palette or textures differ')
+  assert(high.bounds.every((v, i) => Math.abs(v - low.bounds[i]) <= model.bounds.tolerance), 'LOD bounds mismatch')
+}
+
+function run(paths) {
+  const dir = resolve(root, 'src/units')
+  if (!paths.length) paths = readdirSync(dir).filter(f => f.endsWith('.spec.json')).sort().map(f => resolve(dir, f))
+  assert(paths.length, 'no soldier manifests')
+  const ids = new Set()
+  for (const path of paths) {
+    const spec = JSON.parse(readFileSync(path, 'utf8')), m = spec.model
+    checkSpec(spec)
+    assert(!ids.has(spec.id) && basename(path) === spec.id + '.spec.json', 'unit id conflict ' + path)
+    ids.add(spec.id)
+    checkSimulation(spec.simulation, readFileSync(projectFile(spec.simulation.path, '.ts'), 'utf8'))
+    function inspect(level) {
+      const glb = projectFile(m.lods[level].path, '.glb')
+      try { return checkModel(readFileSync(glb), m, level) }
+      catch (err) { throw new Error(basename(glb) + ' — ' + err.message) }
+    }
+    const high = inspect('High'), low = inspect('Low')
+    checkPair(high, low, m)
+    console.log(spec.id, spec.name, 'v' + spec.version, 'High/Low', high.triangles + '/' + low.triangles,
+      'triangles,', high.meshes + '/' + low.meshes, 'meshes,', Object.keys(m.clips).join(', '))
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try { run(process.argv.slice(2)) }
+  catch (err) { console.error('Soldier check failed — ' + err.message); process.exitCode = 1 }
+}

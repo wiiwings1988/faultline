@@ -1,0 +1,26 @@
+{
+  "id": "firebat",
+  "name": "火蝠",
+  "version": 7,
+  "abilities": [{ "id": "push", "hotkey": "Q" }],
+  "simulation": {
+    "path": "src/units/firebat.ts",
+    "exports": ["FIREBAT", "makeFirebat", "stepFirebat", "startPush", "stopPush", "groupPushYaw", "fireProfile", "inFlame"]
+  },
+  "model": {
+    "unit": "metre",
+    "heightAxis": "+Y",
+    "faceAxis": "+Z",
+    "lods": {
+      "High": { "path": "assets/units/firebat/07/Firebat-07-High.glb", "maxTriangles": 150000 },
+      "Low": { "path": "assets/units/firebat/07/Firebat-07-Low.glb", "maxTriangles": 16000 }
+    },
+    "maxMeshes": 144,
+    "maxMaterials": 24,
+    "textureSize": 1024,
+    "teamChannels": ["team", "Player • heat"],
+    "anchors": ["Flare_R", "Flare_L", "Vent_R", "Vent_L"],
+    "clips": { "Idle": 2, "Basic": 1, "Push": 1, "Vent": 2 },
+    "bounds": { "min": [-1.59, 0, -0.90], "max": [1.54, 3.22, 0.64], "tolerance": 0.03 }
+  }
+}

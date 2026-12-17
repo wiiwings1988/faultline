@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>断层前线 · 训练场 01</title>
+<style>
+html,body{margin:0;background:#202731;color:#eee;overflow:hidden;height:100%;user-select:none}
+#arena,#labels{position:absolute;left:0;top:var(--top);width:100%;height:calc(100% - var(--top) - var(--bottom));touch-action:none}
+#labels,#marquee{pointer-events:none}
+#marquee{position:fixed;background:#087ced26;border:1px solid #1165bc;box-shadow:inset 0 0 0 1px #ffffff9c}
+#loading{position:absolute;inset:0;background:#182027;display:grid;place-items:center;font:16px system-ui;letter-spacing:.1em}
+#loading[hidden]{display:none}
+</style>
+</head>
+<body>
+<canvas id="arena" aria-label="三维坐标训练场"></canvas>
+<canvas id="labels" aria-hidden="true"></canvas>
+<div id="marquee" hidden></div>
+<div id="hud"></div>
+<div id="loading">断层前线　／　正在装载三维训练场…</div>
+<script>
+{
+  const start=document.createElement('script')
+  const root=/\/StarCraft3\.html$/i.test(location.pathname)
+  // Refresh the small manifest on launch. Its module URLs are content-versioned.
+  start.src=(root?'out/':'')+'runtime/start.js?boot='+Date.now()
+  start.onerror=()=>{document.getElementById('loading').textContent='训练场启动文件缺失，请保留完整的 out 目录。'}
+  document.head.append(start)
+}
+</script>
+</body></html>

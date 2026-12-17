@@ -1,0 +1,38 @@
+name: Training field
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run smoke
+      - run: npm run verify
+      - run: npm run pack:source
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: training-checks
+          include-hidden-files: true
+          if-no-files-found: warn
+          path: |
+            .work/smoke/*/*.log
+            .work/smoke/*/*.png
+            .work/hud19/*.png
+            .work/browser3/*.json
+            .work/browser3/*.jpg
+            .work/environment-integration/browser-report.json
+            .work/gm-panel/browser-report.json
+            out/Faultline-Training-01.html
+            out/runtime/**
