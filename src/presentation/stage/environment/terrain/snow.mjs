@@ -1,5 +1,6 @@
 import * as T from 'three'
 import {SnowField,snowHeightScale} from './snow-state.ts'
+import {groundSnow} from './snowpack.ts'
 import {groundGeometry} from './geometry.mjs'
 
 export class SnowSurface {
@@ -44,10 +45,11 @@ float snowGrain(vec2 p){return .48*snowNoise(p)+.27*snowNoise(p*2.45)+.16*snowNo
   root.add(this.mesh)
  }
  update(time,settings,poses){
-  const {snowDepth=1,windDirection=-18,windStrength=.75}=settings
-  const snow=settings.weather==='snow'
-  this.mesh.visible=snow&&snowDepth>0
-  if(!snow){
+  const {windDirection=-18,windStrength=.75}=settings
+  const snowDepth=groundSnow(settings)
+  const falling=settings.weather==='snow'?(settings.intensity??settings.weatherIntensity??.75):0
+  this.mesh.visible=snowDepth>0
+  if(!this.mesh.visible&&!(settings.snowDepth===0&&falling>0)){
    if(this.active)this.reset()
    return
   }
@@ -55,7 +57,7 @@ float snowGrain(vec2 p){return .48*snowNoise(p)+.27*snowNoise(p*2.45)+.16*snowNo
   this.state.configure(snowDepth,windDirection,windStrength)
   const angle=windDirection*Math.PI/180
   this.uniforms.snowWind.value.set(Math.cos(angle),Math.sin(angle))
-  if(this.state.update(time,settings.intensity??settings.weatherIntensity??.75,poses))this.texture.needsUpdate=true
+  if(this.state.update(time,falling,poses))this.texture.needsUpdate=true
  }
  reset(){this.active=false;this.state.reset()}
  heightAt(x,z){return this.state.heightAt(x,z)}

@@ -10,6 +10,7 @@ import {CoastalShore} from './shore.mjs'
 import {CoastalSnowBed} from './snow-bed.ts'
 import {CoastalSnowCaps} from './snow-caps.mjs'
 import {coastalPowder} from './powder.mjs'
+import {createPuddles} from './puddles.mjs'
 
 /** Coastal visual scene. No entities, match clock, camera or rules live here. */
 export class CoastalTerrain {
@@ -24,6 +25,8 @@ export class CoastalTerrain {
   this.materials.surface.soil.defines.COASTAL_SNOW_BED=1
   this.materials.surface.rock.defines.COASTAL_SNOW_BED=1
   this.floor=new T.Mesh(landGeometry(),this.materials.surface.soil);this.floor.position.y=-.18;this.floor.receiveShadow=true;this.floor.name='coastal.actual-land-mask';this.root.add(this.floor)
+  this.pools=createPuddles(this.materials)
+  this.root.add(this.pools)
   const relief=createCoastalRelief()
   this.cliffs=new T.Mesh(relief.shore,this.materials.surface.rock);this.cliffs.castShadow=this.cliffs.receiveShadow=true;this.cliffs.name='coastal.original-grotto-shores';this.root.add(this.cliffs)
   this.rocks=new T.Mesh(relief.rocks,this.materials.surface.rock);this.rocks.castShadow=this.rocks.receiveShadow=true;this.rocks.name='coastal.public-blocking-ridges';this.root.add(this.rocks)
@@ -50,6 +53,7 @@ export class CoastalTerrain {
  update(time,settings={},poses=[]){
   if(this.disposed)return
   this.materials.update(time,settings)
+  this.pools.visible=this.materials.uniforms.standingWater.value>.012
   const w=this.wind.sample(time)
   this.oceanUniforms.coastalTime.value=time;this.oceanUniforms.coastalWind.value.set(w.x,w.z,w.strength)
   this.oceanUniforms.coastalWet.value=this.materials.uniforms.terrainWet.value;this.oceanUniforms.coastalSnow.value=this.materials.uniforms.coastalSnow.value

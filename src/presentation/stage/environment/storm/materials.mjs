@@ -1,6 +1,7 @@
 import * as T from 'three'
 import {coastalSurfaceSampling} from '../coastal/materials.mjs'
 import {driftVertex,snowProfile,snowRelief} from './snowdrift.mjs'
+import {filmUniforms} from '../wet-film.mjs'
 
 // The original 03.3 shelf supplies the wet-rock and soil response. The field
 // that locates it is unique to this map. Packing the four neighbouring hash
@@ -172,6 +173,7 @@ const snowDetail=`
 export function makeStormMaterials(coastal,field,snow,size){
  const parent=coastal.materials
  const uniforms={
+  ...filmUniforms(),
   landMap:parent.uniforms.landMap,noiseMap:parent.uniforms.noiseMap,
   coastalMapSize:{value:new T.Vector2(size.width,size.height)},stormField:{value:field},
   terrainTime:{value:0},terrainWet:{value:0},coastalSnow:{value:0},stormTracks:snow.uniform,stormSnowArea:snow.area,

@@ -1,6 +1,7 @@
 import * as T from 'three'
 import {W,H,coastalTerrain,coastalToWorld,coastalWalkable,mapLayout} from '../../../../domain/shared.ts'
 import {shoreline} from './geometry.mjs'
+import {groundSnow} from '../terrain/snowpack.ts'
 import {createWindUniforms,updateWindUniforms,windShader} from '../weather/wind-shader.mjs'
 const random=seed=>()=>((seed=Math.imul(seed,1664525)+1013904223|0)>>>0)/4294967296
 const tau=Math.PI*2
@@ -139,7 +140,11 @@ export class CoastalShore {
   this.metalMaterial=new T.MeshStandardMaterial({vertexColors:true,roughness:.65,metalness:.58});this.masts=new T.Mesh(solid.geometry(false),this.metalMaterial);this.masts.castShadow=this.masts.receiveShadow=true;this.root.add(this.masts)
   this.counts={tufts,blades,flags,vertices:b.p.length/3,triangles:b.ix.length/3}
  }
- update(time,settings={}){this.root.visible=settings.vegetation!==false;this.uniforms.shoreArid.value=settings.weather==='snow'||settings.weather==='sand'?1:0;updateWindUniforms(this.uniforms,this.wind,time)}
+ update(time,settings={}){
+  this.root.visible=settings.vegetation!==false
+  this.uniforms.shoreArid.value=settings.weather==='sand'?1:Math.min(1,groundSnow(settings))
+  updateWindUniforms(this.uniforms,this.wind,time)
+ }
  stats(){return {...this.counts}}
  dispose(){if(this.disposed)return;this.disposed=true;this.mesh.geometry.dispose();this.mesh.material.dispose();this.mesh.customDepthMaterial.dispose();this.masts.geometry.dispose();this.metalMaterial.dispose();this.root.removeFromParent();this.root.clear()}
 }

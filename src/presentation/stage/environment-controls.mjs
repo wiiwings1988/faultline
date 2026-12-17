@@ -69,7 +69,7 @@ export class EnvironmentControls {
     <label for="environment-wind">全局风力</label><div class="gm-range"><input id="environment-wind" aria-label="全局风力" type="range" min="0" max="100" step="1" aria-describedby="environment-wind-value"><output id="environment-wind-value" for="environment-wind"></output></div>
     <label for="environment-direction">风向</label><div class="gm-range"><input id="environment-direction" aria-label="全局风向" type="range" min="-180" max="180" step="1" aria-describedby="environment-direction-value"><output id="environment-direction-value" for="environment-direction"></output></div>
     <label for="environment-intensity">雨雪沙量</label><div class="gm-range"><input id="environment-intensity" aria-label="天气强度" type="range" min="0" max="100" step="1" aria-describedby="environment-intensity-value"><output id="environment-intensity-value" for="environment-intensity"></output></div>
-    <label id="environment-snow-depth-label" for="environment-snow-depth" hidden>积雪厚度</label><div id="environment-snow-depth-row" class="gm-range" hidden><input id="environment-snow-depth" type="range" min="0" max="150" step="5" value="100" aria-describedby="environment-snow-depth-value" title="调到 0% 时只下雪，地面不积雪"><output id="environment-snow-depth-value" for="environment-snow-depth">100%</output></div>
+    <label id="environment-snow-depth-label" for="environment-snow-depth" hidden>积雪厚度</label><div id="environment-snow-depth-row" class="gm-range" hidden><input id="environment-snow-depth" type="range" min="0" max="150" step="5" value="100" aria-describedby="environment-snow-depth-value" title="调节积雪厚度上限。积雪随降雪量和时间增加，雨雪沙量调到 0% 后逐渐融化。"><output id="environment-snow-depth-value" for="environment-snow-depth">100%</output></div>
     <label for="environment-thunder">雷暴</label><div class="gm-range"><input id="environment-thunder" aria-label="独立雷暴" type="range" min="0" max="100" step="1" aria-describedby="environment-thunder-value"><output id="environment-thunder-value" for="environment-thunder"></output></div>
   </div>
   <fieldset><legend>显示内容</legend><div class="gm-switches">
@@ -208,7 +208,7 @@ export class EnvironmentControls {
     const depth=Math.round((s.snowDepth??1)*100)
     q('snow-depth').value=depth
     q('snow-depth-value').textContent=depth+'%'
-    q('snow-depth').setAttribute('aria-valuetext',depth===0?'0%，地面无积雪':depth+'%')
+    q('snow-depth').setAttribute('aria-valuetext',depth===0?'0%，隐藏地面积雪':'积雪厚度上限 '+depth+'%')
     const wind=Math.round((s.windStrength??.75)/3*100),direction=Math.round(s.windDirection??-18),intensity=Math.round((s.intensity??.75)*100),thunder=Math.round((s.thunder??0)*100)
     for(const [id,value,text] of [['wind',wind,wind+'%'],['direction',direction,direction+'°'],['intensity',intensity,intensity+'%'],['thunder',thunder,thunder+'%']]){q(id).value=value;q(id+'-value').textContent=text}
     q('weather-visible').checked=s.weatherVisible!==false

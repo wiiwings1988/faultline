@@ -3,6 +3,7 @@ import atlasUri from '../../../../../assets/environment/creep/01/field.png'
 import vesicleUri from '../../../../../assets/environment/creep/01/vesicles.png'
 import {D,W,H} from '../../../../domain/shared.ts'
 import {CreepState} from './state.ts'
+import {groundSnow} from '../terrain/snowpack.ts'
 import {disposeTree} from '../resources.mjs'
 
 // The inherited atlas preserves the old branching growth, feeding cords and
@@ -17,6 +18,7 @@ export class Creep {
     this.root.name='creep-surface'
     scene.add(this.root)
     this.uniforms={uTissue:{value:null},uVesicles:{value:null},uTime:{value:0},uColonized:{value:0},uRain:{value:0},uSnow:{value:0},uSnowMap:{value:null},uSnowScale:{value:0},uFieldSize:{value:new T.Vector2(W,H)},uOrigin:{value:this.origin},uExtent:{value:this.extent},uContactCount:{value:0},uContacts:{value:Array.from({length:32},()=>new T.Vector3())}}
+    this.uniforms.uSinceFall={value:0}
     const geo=new T.PlaneGeometry(this.extent.x,this.extent.y,256,224).rotateX(-Math.PI/2)
     const p=geo.attributes.position,uv=geo.attributes.uv
     for(let i=0;i<p.count;i++)uv.setXY(i,(p.getX(i)+this.extent.x/2)/this.extent.x,(p.getZ(i)+this.extent.y/2)/this.extent.y)
@@ -61,9 +63,12 @@ export class Creep {
   update(time,settings,poses){
     const state=this.state.update(time,settings),u=this.uniforms
     this.root.visible=settings.scene==='terrain'&&settings.creep
-    u.uTime.value=time;u.uColonized.value=state.colonized;u.uRain.value=state.rain;u.uSnow.value=state.snow*Math.min(1,settings.snowDepth??1)
+    const cover=groundSnow(settings)
+    u.uTime.value=time;u.uColonized.value=state.colonized;u.uRain.value=state.rain
+    u.uSinceFall.value=state.sinceFall
+    u.uSnow.value=state.snow*Math.min(1,cover*6,settings.snowDepth??1)
     u.uSnowMap.value=this.terrain.snowTexture||this.atlas
-    u.uSnowScale.value=settings.weather==='snow'&&(settings.snowDepth??1)>0?this.terrain.snowSize.heightScale:0
+    u.uSnowScale.value=cover>0?this.terrain.snowSize.heightScale:0
     const contacts=poses.filter(e=>e.kind!=='ore'&&e.x>this.origin.x-80&&e.x<this.origin.x+this.extent.x+80&&e.y>this.origin.y-80&&e.y<this.origin.y+this.extent.y+80).slice(0,32)
     u.uContactCount.value=contacts.length
     contacts.forEach((e,i)=>u.uContacts.value[i].set(e.x,e.y,D[e.kind].r*1.50))
@@ -110,7 +115,7 @@ transformed.y=snowBed.r*uSnowScale+tissueHeight(tissue)*(1.-contact)+.06;
 `
 const fragmentCommon=`
 uniform sampler2D uTissue,uVesicles;
-uniform float uTime,uColonized,uRain,uSnow;
+uniform float uTime,uColonized,uRain,uSnow,uSinceFall;
 varying vec2 vTissueUv,vTissueXZ;
 vec4 tissueSample(vec2 p){vec4 q=texture2D(uTissue,p);q.a=texture2D(uVesicles,p).r;return q;}
 float vWetFilm=0.;
@@ -148,6 +153,7 @@ vec3 snowPatchesB(vec2 p){
    vec2 id=cell+vec2(float(i),float(j));
    float seed=hashB(id),period=7.2+2.1*seed;
    float age=mod(uTime+seed*21.3,period);
+   if(age<uSinceFall)continue;
    float cycle=floor((uTime+seed*21.3)/period);
    float random=hashB(id+cycle*.731);
    // Retain only 28% of the old candidate population. The gate changes only

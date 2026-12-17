@@ -1,8 +1,12 @@
 import {W,H,rocks,hasRelief,stormRegion} from '../../../domain/shared.ts'
 import {EnvironmentState} from './state.ts'
 export {Lighting} from './lighting.mjs'
-export {coastalSurfaceSampling} from './coastal/materials.mjs'
+import {coastalSurfaceSampling} from './coastal/materials.mjs'
+export {coastalSurfaceSampling}
 import {Terrain} from './terrain/index.mjs'
+import {Snowpack} from './terrain/snowpack.ts'
+import {mineralWetSampling} from './terrain/materials.mjs'
+import {PuddleState,setFilmDrift} from './wet-film.mjs'
 import {WindField} from './weather/wind-field.mjs'
 import {Weather} from './weather/index.mjs'
 import {Vegetation} from './vegetation/index.mjs'
@@ -14,6 +18,8 @@ export {stormSurfaceSampling} from './storm/ground.mjs'
 /** Composes visual scene components. It never owns the match or its rules. */
 export class Environment {
   state=new EnvironmentState()
+  puddles=new PuddleState()
+  snowpack=new Snowpack()
   time=0
   map='training'
   constructor(root,{scene=root}={}){
@@ -21,7 +27,9 @@ export class Environment {
     this.terrain=new Terrain(root,{width:W,height:H,rocks})
     this.wind=new WindField()
     this.coastal=new CoastalTerrain(root,{wind:this.wind})
-    this.weather=this.localWeather=new Weather(root,this.wind,{width:W,height:H,sourceScene:scene})
+    this.weather=this.localWeather=new Weather(root,this.wind,{width:W,height:H,sourceScene:scene,
+      wetSurface:{sampling:mineralWetSampling+coastalSurfaceSampling,uniforms:this.coastal.materials.uniforms,
+        mask:'coastalSurface>.5?coastalWetMask(p.xz):standingWater*mineralPuddle(p.xz)'}})
     this.vegetation=new Vegetation(root,this.wind,{width:W,height:H,rocks})
     this.creep=new Creep(root,this.terrain)
     this.select()
@@ -39,7 +47,7 @@ export class Environment {
     this.weather.root.visible=false
     this.map=map
     this.weather=region?this.storm.weather:this.localWeather
-    this.localWeather.impacts.setSurface(map==='coastal'?this.coastal.shoreMask:null,this.coastal.seaLevel)
+    this.localWeather.setSurface(map==='coastal'?this.coastal.shoreMask:null,this.coastal.seaLevel)
     this.reset()
     this.select()
   }
@@ -60,7 +68,7 @@ export class Environment {
   }
   configure(patch){
     const before=this.state.snapshot(),settings=this.state.configure(patch)
-    if(before.scene!==settings.scene||before.weather!==settings.weather){this.weather.reset();this.surface.reset()}
+    if(before.scene!==settings.scene||before.weather!==settings.weather)this.weather.reset()
     this.wind.configure(settings)
     this.select();return settings
   }
@@ -68,12 +76,22 @@ export class Environment {
   update(time,poses,camera){
     this.time=time
     const settings=this.state.snapshot(),formal=settings.scene==='terrain'
+    const water=this.puddles.update(time,settings)
+    // Integrate continuously. Quantise only the visual height so that
+    // rebuilding a large snow mesh is independent of the render rate.
+    const depth=this.snowpack.update(time,settings)
+    const surfaceSettings={...settings,snowCover:Math.round(depth*240)/240}
     this.wind.configure(settings)
     if(formal){
-      this.surface.update(time,settings,poses,camera)
-      this.weather.precipitation.setBaseHeight(this.map==='coastal'?this.coastal.seaLevel:0)
+      const uniforms=this.composition()??this.terrain.materials.uniforms
+      uniforms.standingWater.value=water
+      // The local rain contact shader shares its uniforms with the bay,
+      // including while the active ground is the training mineral field.
+      if(this.map==='training')this.coastal.materials.uniforms.standingWater.value=water
+      this.surface.update(time,surfaceSettings,poses,camera)
       this.weather.update(time,settings,camera)
-      if(this.map==='training'){this.vegetation.update(time,settings);this.creep.update(time,settings,poses)}
+      if(water>0||settings.weather==='rain')setFilmDrift(uniforms,settings,this.wind.sample(time).travel)
+      if(this.map==='training'){this.vegetation.update(time,settings);this.creep.update(time,surfaceSettings,poses)}
     }
   }
   get flash(){return this.root.visible&&this.weather.root.visible?this.weather.flash:0}
@@ -81,11 +99,16 @@ export class Environment {
     if(!this.root.visible)return null
     return hasRelief(this.map)?this.storm.uniforms:this.map==='coastal'?this.coastal.materials.uniforms:null
   }
+  puddleCasters(){
+    const bay=this.coastal
+    if(this.map!=='coastal'||!this.root.visible||!bay.pools.visible)return null
+    return [bay.rocks,bay.decor,bay.vegetationRoot]
+  }
   get revision(){return this.state.revision}
   // The grid hides terrain and weather geometry, not the air moving unit FX.
   // Only the terrain view accepts local blast events. Switching resets them.
   windAt(x,z,time=this.time){return this.wind.sample(time,[x,z])}
-  get snowActive(){return this.root.visible&&this.state.snapshot().weather==='snow'}
+  get snowActive(){return this.root.visible&&(this.snowpack.covered||this.state.snapshot().weather==='snow')}
   snowTop(x,z,radius){
     const height=this.surface.snow.state.selectionHeight?.(x,z,radius)??0
     return height+(this.map==='training'?this.creep.ringClearance(x,z,radius):0)
@@ -94,7 +117,7 @@ export class Environment {
   requiresDepth(){return this.root.visible&&this.weather.root.visible&&this.weather.volume.mesh.visible&&this.weather.intensity>0}
   withOpaqueScene(draw){const visible=this.weather.root.visible;this.weather.root.visible=false;try{return draw()}finally{this.weather.root.visible=visible}}
   setDepth(texture,width,height){this.weather.setDepth(texture,width,height)}
-  reset(){this.wind.reset();this.weather.reset();this.terrain.reset();this.coastal.reset();this.storm?.reset();this.creep.reset();this.time=0}
+  reset(){this.snowpack.reset();this.puddles.reset();this.wind.reset();this.weather.reset();this.terrain.reset();this.coastal.reset();this.storm?.reset();this.creep.reset();this.time=0}
   snapshot(){
     const vegetation=this.map==='training'?this.vegetation.root:this.surface.vegetationRoot
     return {...this.state.snapshot(),map:this.map,revision:this.state.revision,diagnostics:{

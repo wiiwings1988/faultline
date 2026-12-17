@@ -2,6 +2,7 @@ import {D,type Entity} from '../../../../domain/shared.ts'
 import {snowBase,saturate,smooth} from './surface.ts'
 import {pressSnow,type SnowPose} from './snow-contact.ts'
 import {shapeSnow,type SnowSite} from './snow-drift.ts'
+import {snowfall} from './snowpack.ts'
 
 // R is snow height in tenths of a world unit. One scale for the CPU, the
 // depth and colour passes, the selection rings and snow under the colony.
@@ -60,7 +61,7 @@ export class SnowField {
   // A paused change needs new elevations, not new tracks or snowfall.
   this.lastRaster=-Infinity
  }
- reset():void {this.marks.length=0;this.motion.clear();this.mass=0;this.lastTime=null;this.lastRaster=-Infinity;this.version++}
+ reset():void {this.marks.length=0;this.motion.clear();this.mass=0;this.lastTime=null;this.lastRaster=-Infinity;this.data.fill(0);this.version++}
  private trace(entity:Entity,time:number):void {
   if(D[entity.kind].building||entity.hp<=0)return
   const car=entity.kind==='worker'||entity.kind==='ranger',gap=car?3.8:14.5,p=this.motion.get(entity.id)
@@ -84,10 +85,7 @@ export class SnowField {
   if(this.lastTime!==null&&time<this.lastTime)this.reset()
   if(this.lastTime===time&&this.lastRaster===time)return false
   const before=this.lastTime??time
-  // Analytic integral of the original Weather-02 snow flux, scaled by the
-  // current precipitation amount. Zero snowfall never refills old footprints.
-  const integral=(t:number)=>t+(.39/.45)*(1-Math.cos(.45*t))+(.14/1.2)*Math.sin(1.2*t)
-  this.mass+=Math.max(0,integral(time)-integral(before))*saturate(intensity)
+  this.mass+=snowfall(before,time,intensity)
   for(const entity of entities)this.trace(entity,time)
   this.lastTime=time
   for(const [id,p]of this.motion)if(time-p.time>1)this.motion.delete(id)
@@ -116,7 +114,7 @@ export class SnowField {
    const h=(loose*(1-.94*depression)+berm*Math.min(4,loose*.6))*(1-press)
    // Historical imprints survive a GM change, but a footprint cannot
    // paint white snow back onto a bare steel plate or wind-scoured soil.
-   const cover=settled?smooth(0,1.2,loose):1
+   const cover=this.site?smooth(0,1.2,loose):1
    this.data[i*4]=Math.round(Math.max(0,Math.min(255,h/unitsPerByte)))
    this.data[i*4+1]=Math.round(255*press*cover)
    this.data[i*4+2]=Math.round(255*depression*cover)

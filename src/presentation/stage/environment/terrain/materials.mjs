@@ -1,6 +1,7 @@
 import * as T from 'three'
 import {W,H,rocks,ores,homes,bays} from '../../../../domain/shared.ts'
 import basaltURL from '../../../../../assets/environment/terrain/01/basalt-albedo.png'
+import {filmUniforms,waterFilm} from '../wet-film.mjs'
 
 // Static public map data bakes presentation masks only. It does not inspect
 // hidden entities, alter paths, or add geometry above the ground plane.
@@ -20,13 +21,19 @@ function layoutTexture(){
  }
  const texture=new T.DataTexture(data,columns,rows,T.RGBAFormat);texture.minFilter=texture.magFilter=T.LinearFilter;texture.needsUpdate=true;return texture
 }
+export const mineralWetSampling=`
+float terrainHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float terrainNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(terrainHash(i),terrainHash(i+vec2(1.,0.)),f.x),mix(terrainHash(i+vec2(0.,1.)),terrainHash(i+vec2(1.)),f.x),f.y);}
+float mineralPuddle(vec2 p){return smoothstep(.57,.80,terrainNoise(p*.014));}
+`
 const detail=`
 uniform sampler2D terrainAlbedo,terrainLayout;
 uniform float terrainTime,terrainWet;
 uniform vec2 terrainMapSize;
 varying vec3 terrainWorld,terrainWorldNormal;
-float terrainHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
-float terrainNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(terrainHash(i),terrainHash(i+vec2(1.,0.)),f.x),mix(terrainHash(i+vec2(0.,1.)),terrainHash(i+vec2(1.)),f.x),f.y);}
+${mineralWetSampling}
+float wetNoise(vec2 p){return terrainNoise(p);}
+${waterFilm}
 float terrainGrain(vec2 p){return .51*terrainNoise(p*.11)+.29*terrainNoise(p*.39)+.20*terrainNoise(p*1.21);}
 vec3 terrainTriPlanar(vec3 p,vec3 n){
  vec3 w=pow(abs(n),vec3(4.));w/=max(.0001,w.x+w.y+w.z);
@@ -36,7 +43,7 @@ vec3 terrainTriPlanar(vec3 p,vec3 n){
 export class GroundMaterials {
  constructor(){
   this.layout=layoutTexture()
-  this.uniforms={terrainAlbedo:{value:null},terrainLayout:{value:this.layout},terrainMapSize:{value:new T.Vector2(W,H)},terrainTime:{value:0},terrainWet:{value:0}}
+  this.uniforms={...filmUniforms(),terrainAlbedo:{value:null},terrainLayout:{value:this.layout},terrainMapSize:{value:new T.Vector2(W,H)},terrainTime:{value:0},terrainWet:{value:0}}
   const loader=new T.TextureLoader()
   this.ready=loader.loadAsync(basaltURL).then(texture=>{
    if(this.disposed){texture.dispose();return}
@@ -58,9 +65,9 @@ export class GroundMaterials {
     vec3 worldN=normalize(terrainWorldNormal);
     vec3 mineral=terrainTriPlanar(terrainWorld,worldN);
     vec4 site=texture2D(terrainLayout,clamp(terrainWorld.xz/terrainMapSize,vec2(0.),vec2(1.)));
-    float grain=terrainGrain(terrainWorld.xz),sheet=terrainNoise(terrainWorld.xz*.014);
+    float grain=terrainGrain(terrainWorld.xz);
     float fracture=1.-smoothstep(.025,.067,abs(terrainNoise(terrainWorld.xz*.069+grain)-.5));
-    float puddle=terrainWet*smoothstep(.57,.80,sheet)*smoothstep(.72,.98,worldN.y);
+    float puddle=standingWater*mineralPuddle(terrainWorld.xz)*smoothstep(.72,.98,worldN.y);
     diffuseColor.rgb*=min(vec3(1.3),${vertexColors?'mineral*1.0+vec3(.36)':'mineral*2.45+vec3(.07)'})*(.85+.24*grain);
     diffuseColor.rgb*=1.-fracture*.22;
     ${vertexColors?`
@@ -80,7 +87,7 @@ export class GroundMaterials {
     diffuseColor.rgb+=vec3(.014,.034,.042)*shard;
     `}
 
-    diffuseColor.rgb*=1.-.20*terrainWet;
+    diffuseColor.rgb*=1.-.14*terrainWet;
     diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.05,.085,.105),puddle*.47);
    `)
    shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
@@ -95,6 +102,19 @@ export class GroundMaterials {
     vec3 grainNormal=mat3(viewMatrix)*vec3(-dx*.44,-dy*.23*(1.-abs(worldN.y)),-dz*.44);
     normal=normalize(normal+grainNormal*(1.-puddle*.87));
    `)
+   shader.fragmentShader=shader.fragmentShader
+    .replace('#include <shadowmap_pars_fragment>','#include <shadowmap_pars_fragment>\n#include <shadowmask_pars_fragment>')
+    .replace('#include <opaque_fragment>',`
+     #if NUM_DIR_LIGHTS > 0
+      if(max(terrainWet,puddle)>.001){
+       vec3 n=inverseTransformDirection(normal,viewMatrix);
+       vec3 eye=inverseTransformDirection(vec3(0.,0.,1.),viewMatrix);
+       vec3 sun=inverseTransformDirection(directionalLights[0].direction,viewMatrix);
+       vec2 cover=vec2(terrainWet*(.33+.46*grain),puddle);
+       outgoingLight+=rainSky(terrainWorld.xz,n,eye,sun,getShadowMask(),cover)*(.33+.26*puddle);
+      }
+     #endif
+     #include <opaque_fragment>`)
   }
   material.customProgramCacheKey=()=>`faultline.terrain.basalt.2.${vertexColors}`
   return material

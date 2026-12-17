@@ -2,9 +2,10 @@ import * as T from 'three'
 import {mapSize,stormRegion} from '../../../../domain/shared.ts'
 import {landingPadGeometry} from '../coastal/landing-pad.mjs'
 import {Weather} from '../weather/index.mjs'
-import {StormGround} from './ground.mjs'
+import {StormGround,stormSurfaceSampling} from './ground.mjs'
 import {StormProps} from './props.mjs'
 import {addWellheads} from './wellheads.mjs'
+import {wetDeck} from '../wet-film.mjs'
 
 // Everything here belongs to the shared stage. The map is mounted on first
 // use, after the coastal source charts have finished loading.
@@ -22,7 +23,7 @@ export class StormTerrain {
     this.uniforms=this.ground.uniforms
     this.seaLevel=this.ground.seaLevel
     this.pad=landingPadGeometry()
-    this.metal=new T.MeshStandardMaterial({vertexColors:true,roughness:.71,metalness:.32,side:T.DoubleSide})
+    this.metal=wetDeck(new T.MeshStandardMaterial({vertexColors:true,roughness:.71,metalness:.32,side:T.DoubleSide}),this.uniforms)
     for(const site of region.layout.starts){
       const mesh=new T.Mesh(this.pad,this.metal)
       mesh.name='storm.apron.'+site.id
@@ -32,7 +33,8 @@ export class StormTerrain {
       this.root.add(mesh)
     }
     this.wells=addWellheads(this.root,region)
-    this.weather=new Weather(parent,wind,{...size,sourceScene:scene})
+    this.weather=new Weather(parent,wind,{...size,sourceScene:scene,
+      wetSurface:{sampling:stormSurfaceSampling,uniforms:this.uniforms,mask:'stormWetMask(p)'}})
     this.weather.setRelief(this.ground.shoreMask,this.seaLevel)
     parent.add(this.root)
   }

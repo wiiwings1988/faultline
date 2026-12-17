@@ -3,6 +3,7 @@ import {smooth} from '../terrain/surface.ts'
 import {makeStormMaterials} from './materials.mjs'
 import {StormRiver} from './river.mjs'
 import {StormSnow} from './ground-snow.mjs'
+import {groundSnow} from '../terrain/snowpack.ts'
 export {stormSurfaceSampling} from './materials.mjs'
 
 const STEP=16,BLOCK=64
@@ -167,20 +168,22 @@ export class StormGround {
   parent.add(this.root)
  }
  update(time,settings={},poses=[],camera){
-  const snow=settings.weather==='snow',intensity=settings.intensity??.75
-  if(snow)this.snow.update(time,intensity,poses,camera)
-  else if(this.wasSnowing)this.snow.reset()
-  this.wasSnowing=snow
+  const intensity=settings.intensity??.75
+  const depth=T.MathUtils.clamp(groundSnow(settings),0,1.5)
+  const falling=settings.weather==='snow'?intensity:0
+  const active=depth>0||(settings.snowDepth===0&&falling>0)
+  if(active)this.snow.update(time,falling,poses,camera)
+  else if(this.hadPack)this.snow.reset()
+  this.hadPack=active
   this.uniforms.terrainTime.value=time
   this.uniforms.terrainWet.value=settings.weather==='rain'?intensity:0
-  const depth=snow?T.MathUtils.clamp(settings.snowDepth??1,0,1.5):0
   this.uniforms.stormPackDepth.value=depth
   this.uniforms.coastalSnow.value=smooth(0,.58,depth)
   const angle=(settings.windDirection??-18)*Math.PI/180
   this.uniforms.stormPrevailing.value.set(Math.cos(angle),Math.sin(angle),smooth(0,2,settings.windStrength??.75))
   this.river.update(time,this.uniforms)
  }
- reset(){this.snow.reset()}
+ reset(){this.hadPack=false;this.snow.reset()}
  surfaceHeightAt(x,z){return this.region.heightAt(x,z)}
  dispose(){
   if(this.disposed)return

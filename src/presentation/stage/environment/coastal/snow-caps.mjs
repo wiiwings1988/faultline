@@ -1,6 +1,7 @@
 import * as T from 'three'
 import {W,H} from '../../../../domain/shared.ts'
 import {smooth,wave} from '../terrain/surface.ts'
+import {groundSnow} from '../terrain/snowpack.ts'
 
 // Only the upward-facing triangles of the actual rock mesh catch powder.
 // Sampling the rendered ledges also includes loose stones and the joins
@@ -73,8 +74,10 @@ export class CoastalSnowCaps {
   this.root=root
   this.rocks=rockGeometry
  }
- update({weather,snowDepth=1,windDirection=-18,windStrength=.75}){
-  if(weather!=='snow'||snowDepth<=0){
+ update(settings){
+  const {windDirection=-18,windStrength=.75}=settings
+  const snowDepth=groundSnow(settings)
+  if(snowDepth<=0){
    if(this.mesh)this.mesh.visible=false
    return
   }

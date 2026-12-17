@@ -8,6 +8,14 @@
 
 兵种录音按 `units/<id>/<两位版本号>/voice/zh-CN/` 存放，每句一个文件。事件、触发时机和导入示例见[兵种语音接入](../src/presentation/voice/README.md)。
 
+## 人族阵营标志
+
+[共用配置](../src/presentation/human-crest.mjs)的 `activeId` 同时控制 HUD 标题和火蝠胸徽的导出。只登记原版 `classic`，平面草案保留在设计卡。兵种肩章、编号和队色独立维护。
+
+定稿后在 `profiles` 登记两种画法。`hud` 为 24×24 的 SVG 路径，`plates` 为以挂点为原点、Y 轴向上的实心多边形列表，镂空用分片留出。模型负责比例、角度、厚度和贴合。
+
+在已登记版本之间切换只改 `activeId`。胸徽已合入模型，切换后依次执行 `npm run assets:firebat` 和 `npm run build`，让模型、图集和 HUD 同步更新。普通构建不重写已入库模型。
+
 ## 第一件资产
 
 | 路径 | 用途 |

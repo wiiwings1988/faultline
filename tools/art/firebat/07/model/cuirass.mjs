@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {humanCrest} from '../../../../../src/presentation/human-crest.mjs'
 import {group,mesh,plate,loft,box,cyl,pipe,ring,surface,spow,rod,ball} from './geo.mjs'
 const {PI,cos,sin}=Math
 // Ribs drawn as a shaped wrap. X, sagittal depth, vertical drop at front and armpits.
@@ -67,14 +68,7 @@ function louvres(p,m,s){
 function insignia(p,m,hull){
  const mark=group(p,'Faultline • cast crest',.316,2.208,.442)
  mark.rotation.order='YXZ';mark.rotation.set(-.28,.34,.274)
- const pieces=[
- [[-13,-9],[-2,10],[2,10],[-9,-9]],
- [[-7,-9],[3,8],[13,-9],[1,-9],[-1,-5],[6,-5],[3,.2],[-2.5,-9]],
- [[-26,5],[-12,5],[-14.4,1],[-23,1]],
- [[-22,-1],[-15.5,-1],[-18,-5],[-19.2,-5]],
- [[6.9,5],[25.5,5],[22.7,1],[9.1,1]],
- [[10.4,-1],[21.3,-1],[18.1,-5],[12.7,-5]]]
- for(const a of pieces)plate(mark,m.badge,a.map(([x,y])=>[x*.004,y*.004]),-.004,.018,.0028)
+ for(const a of humanCrest.plates)plate(mark,m.badge,a.map(([x,y])=>[x*.004,y*.004]),-.004,.018,.0028)
  // Conform each embossed vertex to the actual chest facets, in suit space.
  mark.updateMatrix()
  const ray=new T.Raycaster(),q=new T.Vector3(),r=new T.Vector3(0,0,-1)

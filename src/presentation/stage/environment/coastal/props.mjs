@@ -1,6 +1,7 @@
 import * as T from 'three'
 import {W,H,coastalTerrain,coastalToWorld,mapLayout,coastalWalkable} from '../../../../domain/shared.ts'
 import {landingPadGeometry,bridgeDeckGeometry} from './landing-pad.mjs'
+import {wetDeck} from '../wet-film.mjs'
 
 function mesh(root,geometry,material,x,y,z){const m=new T.Mesh(geometry,material);m.position.set(x,y,z);m.castShadow=m.receiveShadow=true;root.add(m);return m}
 function box(root,material,x,y,z,w,h,d){return mesh(root,new T.BoxGeometry(w,h,d),material,x,y,z)}
@@ -27,7 +28,7 @@ export function createLandmarks(root,mats){
  return group
 }
 export function addBasePads(root,mats){
- const geo=landingPadGeometry(),mat=new T.MeshStandardMaterial({vertexColors:true,roughness:.73,metalness:.22,side:T.DoubleSide})
+ const geo=landingPadGeometry(),mat=wetDeck(new T.MeshStandardMaterial({vertexColors:true,roughness:.73,metalness:.22,side:T.DoubleSide}),mats.uniforms)
  for(const site of coastalTerrain.bases){
   const p=coastalToWorld(site.x,site.y),pad=mesh(root,geo,mat,p.x,0,p.y)
   pad.name='coastal.original-03-3-landing-apron-'+site.id;pad.castShadow=false
@@ -36,6 +37,7 @@ export function addBasePads(root,mats){
 export function addCrossings(root,mats){
  const bridge=coastalTerrain.bridge,origin=coastalToWorld(bridge.x,bridge.y),p={x:origin.x+72,y:origin.y},w=bridge.w*W/1000-144,d=bridge.h*H/800
  const deck=mats.bridge.clone();deck.color.setHex(0xffffff);deck.vertexColors=true;deck.side=T.DoubleSide;deck.onBeforeCompile=mats.bridge.onBeforeCompile;deck.customProgramCacheKey=()=> 'coastal.03.3.forged-deck'
+ wetDeck(deck,mats.uniforms)
  const b=mesh(root,bridgeDeckGeometry(w,d),deck,p.x+w/2,0,p.y+d/2);b.name='coastal.permanent-wide-bridge'
  // Deck joints, low side bearings and piers below the rules' Y=0 surface.
  for(let x=14;x<w;x+=76)box(root,mats.steel,p.x+x,.08,p.y+d/2,1.2,.08,d-10)

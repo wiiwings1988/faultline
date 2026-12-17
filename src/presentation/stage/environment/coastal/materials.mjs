@@ -4,6 +4,8 @@ import landURL from '../../../../../assets/environment/coastal/02/land-source.pn
 import apronURL from '../../../../../assets/environment/coastal/02/apron-source.jpg'
 import {oceanWaveShader} from '../water-surface.mjs'
 import {coastalGrit} from './powder.mjs'
+import {filmUniforms,waterFilm} from '../wet-film.mjs'
+import {groundSnow} from '../terrain/snowpack.ts'
 const smooth=(a,b,x)=>{const t=Math.max(0,Math.min(1,(x-a)/(b-a)));return t*t*(3-2*t)}
 function layoutTexture(){
  const columns=641,rows=417,data=new Uint8Array(columns*rows*4),map=mapLayout('coastal')
@@ -52,6 +54,8 @@ vec2 legacyXZ(vec2 world){return vec2(world.x,world.y-coastalMapSize.y*.5);}
 float cN(vec2 p){return texture2D(noiseMap,p/256.).r;}
 float cFB(vec2 p){return cN(p)*.48+cN(p*2.41)*.26+cN(p*5.73)*.15+cN(p*13.)*.11;}
 float cBand(float d,float a,float b){return 1.-smoothstep(a,b,abs(d));}
+float wetNoise(vec2 p){return cN(p);}
+${waterFilm}
 void cChart(vec2 origin,float side,vec2 world,inout float best,inout vec2 chart,inout float gate){
  float d=length(world-origin);if(d<best){best=d;chart=vec2((world.x-origin.x)*side,(world.y-origin.y))+vec2(333.,25.);gate=1.-smoothstep(260.,465.,d);}
 }
@@ -69,11 +73,36 @@ vec3 coastalApron(vec2 world){
  #endif
  return vec3(mix(.502,atlas.r,gate),atlas.g*gate,max(atlas.b*gate,clamp(site.a*.45+site.r*.24,0.,1.)));
 }
+// The actual bay has a surveyed depth atlas. Other consumers of this
+// material (including the independent soil study) keep the original mask.
+#define BAY_PUDDLES
+uniform sampler2D bayDepth;
+bool hasPits(){return textureSize(bayDepth,0).x>1;}
+float pitAt(vec2 p){
+ return texture2D(bayDepth,(p+1.)/(coastalMapSize+2.)).r;
+}
+float pitLevel(vec2 p,float level){
+ // At low water only the deepest pockets break the surface. Preserve the
+ // established bank shape at full heavy rain and at storm levels.
+ float dry=1.-level;
+ float edge=.07+.28*dry+.23*dry*dry+.39*(1.-smoothstep(0.,.44,level));
+ // Keep fine gravel on the bank; it should not cut pixels out of the water.
+ float grain=.013*(cN(p*.065)-.5);
+ return pitAt(p)-edge+grain;
+}
+float pitFill(float level){return smoothstep(.012,.31,level);}
 float coastalWetMask(vec2 world){
+ if(standingWater<=.012)return 0.;
+ #ifdef BAY_PUDDLES
+  if(hasPits()){
+   float rain=standingWater;
+   return pitFill(rain)*smoothstep(.004,.105,pitLevel(world,rain));
+  }
+ #endif
  vec2 p=legacyXZ(world);float v=cFB(p*.009+vec2(.06,-.04)),crust=cFB(p*.034),grit=cFB(p*.157),road=coastalApron(world).b;
  float pits=.63*crust+.22*grit+.15*v;
- float film=terrainWet*smoothstep(.45,.54,pits),pool=terrainWet*smoothstep(.528,.575,pits+.012*road);
- return .73*pool+.27*film;
+ vec3 coat=rainCover(world,pits,road);
+ return .93*coat.y+.07*coat.x;
 }
 `
 const materialCode=`${coastalSurfaceSampling}
@@ -91,17 +120,39 @@ vec3 coastalColour(vec3 world,vec3 N,vec3 eye,vec3 light,float rockLit,float roc
  vec2 siteChart=coastalSiteChart(world.xz);
  vec3 grain=texture2D(landMap,clamp(vec2(siteChart.x/1152.,.5+siteChart.y/842.),vec2(0.),vec2(1.))).rgb,signs=coastalApron(world.xz);
  float road=signs.b,paint=signs.g,stone=smoothstep(.28,.72,.68*crustMix+.32*v),sandy=smoothstep(.42,.67,v*.6+.4*crustMix);
- float pits=.63*crustMix+.22*grit+.15*v,film=rainy*smoothstep(.45,.54,pits),pool=rainy*smoothstep(.528,.575,pits+.012*road);
+ float pits=.63*crustMix+.22*grit+.15*v;
+ vec3 coat;
+ #ifdef BAY_PUDDLES
+ if(hasPits()){
+  // The ground stays granular between pools. Dark wet soil extends just
+  // beyond each waterline; the separate level water mesh covers its centre.
+  float rain=standingWater;
+  float line=pitLevel(world.xz,rain);
+  float margin=smoothstep(-.106,-.015,line)*(1.-smoothstep(.01,.12,line));
+  coat=vec3(rainy*(.24+.40*smoothstep(.33,.62,pits)),0.,1.92*margin*pitFill(rain));
+ }else
+ #endif
+ {coat=rainCover(world.xz,pits,road);}
+ float film=coat.x,pool=coat.y*smoothstep(.78,.98,N.y);
  vec3 bed=mix(vec3(.238,.248,.256),vec3(.348,.311,.267),sandy)*mix(.79,1.14,stone);
  bed=mix(bed,vec3(.349,.353,.361)*(.88+.22*crustMix),.78*road);
  bed*=.69+min(.41,1.16*dot(grain,vec3(.234,.658,.108)))+.20*grit+.12*(fine-.5);
  bed*=.74+1.26*(signs.r-.302);bed=mix(bed,vec3(.81,.61,.285),paint*(.51+.29*grit));
- float crack=abs(cFB(p*.026+.51*grit)-.485);bed*=1.-.13*cBand(crack,.001,.012)*(1.-.72*road);bed*=1.-.184*rainy-.192*film;
+ float crack=abs(cFB(p*.026+.51*grit)-.485);bed*=1.-.13*cBand(crack,.001,.012)*(1.-.72*road);bed*=1.-.12*rainy-.086*film;
  vec3 asphalt=bed*(skyC*.643+key*(.78*nl*rockLit*sunbeam))*(.641+.352*rockLit);
  float dome=cBand(siteChart.x-.56*siteChart.y+55.*(crustMix-.46)-574.,12.,192.),glow=cBand(siteChart.x+.18*siteChart.y-941.,23.,137.),scatter=cFB(vec2(.074,.37)*p+vec2(-terrainTime*.042,terrainTime*.10));
  vec3 reflection=mix(vec3(.12,.18,.241),vec3(.42,.53,.59),dome*.86)+vec3(.47,.17,.036)*glow*(.36+.7*stone)+vec3(.15,.24,.28)*cBand(p.x-.31*p.y-161.,11.,56.);
  float bright=clamp(.79+.43*scatter+.15*(fine-.5),.42,1.26);
- asphalt=mix(asphalt,reflection*bright,(.43*pool+.185*film)*(.38+.62*rockLit));
+ // The damp margin separates glassy shallows from porous ground. Preserve
+ // the mineral texture under the water, including when the sky clears.
+ asphalt*=1.-.16*coat.z;
+ asphalt=mix(asphalt,reflection*bright,(.18*pool+.105*film)*(.38+.62*rockLit));
+ if(max(film,pool)>.001&&rockMode<.5){
+  vec3 toEye=inverseTransformDirection(vec3(0.,0.,1.),viewMatrix);
+  vec2 water=vec2(film*(.72+.28*stone),pool);
+  vec3 returnLight=rainSky(world.xz,N,toEye,light,rockLit,water);
+  asphalt+=returnLight*(.83+.19*road+.09*stone);
+ }
  asphalt+=vec3(.127,.19,.24)*rainy*clamp((scatter-.49)*3.8,0.,1.)*film*(.34+dome)*rockLit;
  asphalt+=vec3(.078,.091,.094)*sunbeam*rockLit*smoothstep(.74,.94,fine)*crustMix;
  // Actual crane-lamp positions from public map props, not screen tint.
@@ -111,6 +162,10 @@ vec3 coastalColour(vec3 world,vec3 N,vec3 eye,vec3 light,float rockLit,float roc
  float fault=abs(cFB(g*vec2(.034,.043))-.524),strata=.5+.5*sin(world.y*.25+cFB(p*.045)*4.);
  vec3 rock=vec3(.086,.106,.14)*(.22+.87*grit+.55*fine)*(.40+.54*sky+.89*nl*rockLit);
  rock+=vec3(.105,.14,.176)*cLobe(dot(N,H),.33)*(.21+.59*rainy)*rockLit;
+ if(rainy>.001){
+  float ridgeLight=pow(clamp(dot(N,H),0.,1.),44.);
+  rock+=vec3(.13,.185,.23)*rainy*rockLit*ridgeLight*(.46+.82*grit);
+ }
  rock+=vec3(.039,.068,.096)*pow(1.-nv,2.)*sky;
  rock+=vec3(.08,.59,.81)*smoothstep(11.,71.,-world.y)*(.045+.18*crustMix);
  rock*=.84+.22*strata;rock*=1.-.18*cBand(fault,.001,.017);
@@ -130,7 +185,7 @@ vec3 coastalColour(vec3 world,vec3 N,vec3 eye,vec3 light,float rockLit,float roc
  vec3 afternoon=mix(colour,moss*(.6+.38*rockLit)*(.5+sky),cover*.61);
  afternoon*=mix(vec3(.657,.81,1.024),vec3(1.32,1.122,.86),sun*(.37+.63*rockLit));
  afternoon+=vec3(1.,.792,.444)*.21*nl*rockLit*sun;
- colour=mix(colour,afternoon,clearWeather);
+ colour=mix(colour,afternoon,clearWeather*(1.-.72*pool*(1.-rockMode)));
  if(coastalSnow>.001){
   float flurry=cFB(p*vec2(.016,.047)+vec2(.52,.13)*cFB(p*.024)),drift=cFB(vec2(.0048,.013)*p+.28*flurry),rim=cFB(p*.085),dusting=smoothstep(.27,.65,.38*drift+.36*flurry+.26*v);
   float amount=smoothstep(.27,.875,N.y+.54*(.54*flurry+.19*drift+.19*rim-.52))*.87*(1.-.76*smoothstep(3.,32.,-world.y));
@@ -182,13 +237,14 @@ function hookSurface(material,uniforms,rock){
    #include <opaque_fragment>
   `)
  }
- material.customProgramCacheKey=()=> 'coastal.03.3.surface.physical-scale.3.'+rock
+ material.customProgramCacheKey=()=> 'coastal.03.3.surface.physical-scale.4.'+rock
  return material
 }
 export class CoastalMaterials {
  constructor(){
   const layout=layoutTexture(),noise=noiseTexture(),placeholder=new T.DataTexture(new Uint8Array([128,128,128,255]),1,1,T.RGBAFormat);placeholder.needsUpdate=true
-  this.uniforms={noiseMap:{value:noise},landMap:{value:placeholder},apronMap:{value:placeholder},coastalLayout:{value:layout},coastalMapSize:{value:new T.Vector2(W,H)},terrainTime:{value:0},terrainWet:{value:0},coastalSnow:{value:0}}
+  this.uniforms={...filmUniforms(),noiseMap:{value:noise},landMap:{value:placeholder},apronMap:{value:placeholder},coastalLayout:{value:layout},coastalMapSize:{value:new T.Vector2(W,H)},terrainTime:{value:0},terrainWet:{value:0},coastalSnow:{value:0}}
+  this.uniforms.bayDepth={value:placeholder}
   this.surface={uniforms:this.uniforms,layout,soil:hookSurface(new T.MeshStandardMaterial({color:0xffffff,roughness:.83,metalness:.08}),this.uniforms,false),rock:hookSurface(new T.MeshStandardMaterial({color:0xffffff,roughness:.75,metalness:.08,vertexColors:true}),this.uniforms,true)}
   this.noise=noise;this.placeholder=placeholder;this.textures=[]
   const loader=new T.TextureLoader()
@@ -226,7 +282,11 @@ export class CoastalMaterials {
   this.ochre=new T.MeshStandardMaterial({color:0x85694b,roughness:.77,metalness:.49})
   this.rail=new T.MeshStandardMaterial({color:0xaaa58c,roughness:.64,metalness:.54})
  }
- update(time,settings){this.uniforms.terrainTime.value=time;this.uniforms.terrainWet.value=settings.weather==='rain'?(settings.intensity??.75):0;this.uniforms.coastalSnow.value=settings.weather==='snow'?Math.min(1,settings.snowDepth??1):0}
+ update(time,settings){
+  this.uniforms.terrainTime.value=time
+  this.uniforms.terrainWet.value=settings.weather==='rain'?(settings.intensity??.75):0
+  this.uniforms.coastalSnow.value=Math.min(1,groundSnow(settings))
+ }
  dispose(){if(this.disposed)return;this.disposed=true;for(const m of [this.surface.soil,this.surface.rock,this.concrete,this.bridge,this.steel,this.ochre,this.rail])m.dispose();for(const t of [this.surface.layout,this.noise,this.placeholder,...this.textures])t.dispose()}
 }
 export function oceanMaterial(mask){

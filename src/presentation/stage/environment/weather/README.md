@@ -4,11 +4,13 @@
 
 - `wind-field.mjs`：纯场景逻辑。有限空气脉冲、粒子出生后的介质阻尼积分、附着草旗的恢复力。实例隔离，不访问DOM、GPU、随机全局或墙钟。
 - `wind-shader.mjs`：相同脉冲与积分方程的GPU实现及显式uniform适配；降水、沙尘、草旗色彩/阴影共用。
-- `precipitation.mjs`：世界空间雨线/雪片。头尾使用同一出生历史与参考位置；不是相机前粒子层。
-- `rain-impacts.mjs`：同一雨滴在落地时固定的涟漪，后续气流不拖动地面落点。
+- `flight.mjs` 提供雨雪与落点共用的种子、出生时刻、风向、世界空间轨迹和海陆高度采样。每次出生固定个体参数，邻近粒子共享局部变化。全局风力为零时雨滴竖落，雪花保留轻摆。局部冲击沿用 `envParticle` 的出生后积分。
+- `precipitation.mjs` 用实例化四边形绘制雨丝，头尾取同一轨迹的两个时刻，随粒子改变线宽、曝光长度、侧偏和明暗。雪片按速度方向拉伸，随翻转改变可见面积和轮廓。两者共用场景时间和深度遮挡。
+- `rain-impacts.mjs` 与可见雨丝共用种子顺序、数量、着地时刻和轨迹。落地后先出现短促亮点，较重的雨滴按入射方向溅出一到三颗水珠，沿抛物线回落。水洼和水面有较长的断续波纹，水面随波高升降。雨滴落点保留世界坐标，使用舞台深度遮挡。
+- 环境组合层传入地面材质的湿润度采样函数。训练矿区用 `mineralPuddle`，断潮矿湾用 `coastalWetMask`，高低地用 `stormWetMask`。开放水域由海陆数据独立判断。落点基于地表与水面，未做屋顶或单位外壳碰撞。
 - `sand-volume.mjs`：世界空间盒内三维积分，包含主沙墙、冠卷、破口、贴地流与强雪悬浮层。用共享相机的opaque深度截断，不用全屏色罩；统一方向与光照来自共享scene。
 - `index.mjs`：只读可见快照中的blast驱动局部风；独立thunder计算`flash`，共享Lighting决定真实受光，不创建专用环境灯。
 
-`Weather.update(time,settings,camera)`后，在最终render前调用`prepare(renderer,scene,camera)`。它只在需要体积时使用同一个renderer/scene/camera做深度前传，不替换材质，尊重Visibility/引导圈等原材质的`depthWrite:false`；不另建战场或渲染器。`dispose/reset/stats`提供资源与重开边界。
+`Weather.update(time,settings,camera)` 与主舞台同步。雨雪直接读取当前渲染尺寸。需要体积效果时由舞台做不透明场景深度前传，通过 `setDepth` 交给体积材质。资源释放、重开与计数分别由 `dispose`、`reset` 和 `stats` 负责。
 
 配置字段为`weather, intensity, windStrength, windDirection, thunder`，纯视觉，不修改速度、命中、生命或生产。暂停和重开由主舞台统一驱动。动态复杂交火可读性、性能及最终美术接受仍需主工程浏览器实测；独立shader检查不能替代它们。

@@ -13,4 +13,9 @@ export type VoiceBank = Partial<Record<Kind, VoiceSet>>
 
 // Import approved local clips here, one module per unit. An empty bank
 // disables speech and leaves all existing sound effects in place.
-export const voiceBank: VoiceBank = {}
+// PLACEHOLDER_SC2: Temporary Firebat Mandarin voice set authorized for prototyping.
+import {placeholderSc2Firebat} from './placeholder-sc2-firebat.ts'
+
+export const voiceBank: VoiceBank = {
+  firebat: placeholderSc2Firebat,
+}

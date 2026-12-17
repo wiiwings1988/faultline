@@ -6,7 +6,7 @@
 
 ## 地表与天气
 
-在[断潮矿湾雪景](StarCraft3.html?map=coastal&scene=terrain&weather=snow&fog=0)打开 GM，调 **积雪厚度** 比较薄雪和风积雪。默认 100%，范围 0%–150%。**雨雪沙量** 控制降雪强度和足迹回填，地面厚度单独调整。
+在[断潮矿湾雪景](StarCraft3.html?map=coastal&scene=terrain&weather=snow&fog=0)点击“开始演练”，观察裸地逐渐积雪。在 GM 面板调 **雨雪沙量** 控制降雪速度与足迹回填，调到 0% 观察融雪。**积雪厚度** 设置厚度上限，默认 100%，范围 0%–150%。
 
 [本地地图收藏](map/README.md) 中的 [Lost-Temple.scm](map/Lost-Temple.scm) 是旧工程所用的四起点原件副本。更多地图可按尺寸、起点数和解析状态筛选[地图索引](map/地图索引.csv)。
 
@@ -88,7 +88,7 @@ npm run verify
 - `npm run browser:coastal`从根目录验证海岸新局、真实三路行军、拒水建造、原生产/采矿、环境切换和返回训练场。验收记录保存在 `.work/coastal-01/`。
 - `npm run browser:gm`从根目录入口验证默认白盒与收起面板、GM开关/Esc、风向与真实组显隐、同局/暂停/键盘隔离以及受保护源码；已纳入统一`verify`。
 - `npm run browser:hud` 在构建后验证战斗与生产面板、五档窗口、快捷键、手动下单、预设、自动补员和重开，截图保存在 `.work/hud19/`。该项已包含在 `npm run verify`。
-- `npm run assets:firebat` 从模型和图标源文件重新生成两档 GLB 与头像、技能图标，会更新对应版本目录。日常构建不需重烘。
+- `npm run assets:firebat` 从模型和图标源文件重新生成两档 GLB 与头像、技能图标，会更新对应版本目录。日常构建不需重烘。换标见[人族阵营标志](assets/README.md#人族阵营标志)。
 - `node scripts/hud-film.mjs` 通过实际按键和鼠标在构建好的页面上录制人族调度操作，输出 `out/Faultline-Training-HUD-19.mp4`。需要 FFmpeg。无声，生产段以两倍对局步速播放。
 - `node scripts/film.mjs` 需要 FFmpeg，录制 12.95 秒无声的操作剪辑，含采集、建造、加速生产、跳至电脑进攻和锁向移动。只驱动按键、鼠标和模拟时钟。
 - `npm run pack:source` 需要 Git 和 zip，在临时目录建立无远程仓库的可移植快照，核对工程、兵种、设计卡与地形资料。不会提交当前工作目录或把本机依赖、个人配置、旧实验打包。CI 在 `npm run verify` 后执行此检查。
@@ -104,6 +104,8 @@ npm run verify
 标准开局仅有原始部队，训练开局额外提供三名火蝠。当前挂机败局 3,035 步、经营胜局 2,798 步，已固化为两个公开帧摘要。火蝠每名 100 辉晶、8 秒、2 人口是起测参数。白盒中的机械单位与建筑是首轮集成模型，火蝠使用已交付低模。地表、天气、植被和菌毯已接为独立表现组件，不改变单位属性；英雄与联机未接入。大兵力性能、浏览器矩阵和正式数值平衡仍需实测。
 
 <!-- LOCAL REFERENCES -->
+
+[一、二代参考与临时占位资产手册](docs/Classic-Reference-Assets.md)　本机 [`参考/`](参考/README.md) 归档 1 代（1.16.1）与 2 代（3.1.4）全量单位数值总表 `catalog.json`、透明 PNG 图标/序列帧、中英语音音效及 CASC 按需提取工具，仅作开发对照与临时 Placeholder。
 
 [火蝠动作和射程实录](out/Firebat-Weight.mp4)　同一白盒路线对照着地、停步、单臂普攻和双臂平推，片中单列半速回看。
 

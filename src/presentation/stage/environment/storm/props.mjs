@@ -1,5 +1,6 @@
 import * as T from 'three'
 import {smooth} from '../terrain/surface.ts'
+import {groundSnow} from '../terrain/snowpack.ts'
 import {createWindUniforms,updateWindUniforms} from '../weather/wind-shader.mjs'
 import {addBanners} from './props-banner.mjs'
 import {addGrass,bladeMaterials} from './props-grass.mjs'
@@ -131,7 +132,7 @@ export class StormProps {
   update(time,settings,poses,camera){
     if(this.disposed)return
     this.vegetationRoot.visible=settings.vegetation!==false
-    this.uniforms.shoreArid.value=settings.weather==='snow'||settings.weather==='sand'?1:0
+    this.uniforms.shoreArid.value=settings.weather==='sand'?1:Math.min(1,groundSnow(settings))
     updateWindUniforms(this.uniforms,this.wind,time)
     const factor=camera?.factor??1
     if(!this.populate(camera)&&factor===this.factor)return

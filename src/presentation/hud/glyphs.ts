@@ -1,7 +1,9 @@
+import {humanCrest} from '../human-crest.mjs'
+
 // Shared stamp dies, authored on a 24 × 24 grid. The instruments use these
 // silhouettes in buttons as well as the large non-animated inspection screen.
 const symbols: Record<string, string> = {
-  logo: '<path fill="currentColor" stroke="none" d="M0 21 10 3h5L5 21zm7 0 9-16 8 14h-5l-3-5-4 7z"/><path fill="#cfd4cc" stroke="none" d="m14 21 2-4 2 4z"/>',
+  logo: humanCrest.hud,
   ore: '<path fill="#137194" stroke="#5dcee9" d="M2 11 5 6l4 3 5-7 5 6-1 4 4-2-1 7-9 5-8-4Z"/><path fill="#61d9ff" stroke="none" d="m5 7 4 3 2 11-5-7zm9-4 4 5-6 13L9 10zM21 12l-2 5-5 3z"/><path fill="#cff5ff" stroke="none" d="m14 4-2 16-2-10z"/>',
   pop: '<path d="M7 20v-5l5-2 5 2v5ZM4 9a2 2 0 1 0 .01 0ZM20 9a2 2 0 1 0 .01 0ZM4 19H1v-4l3-1M20 19h3v-4l-3-1"/><circle cx="12" cy="7" r="3.5"/>',
   advance: '<circle cx="12" cy="12" r="7"/><path d="M12 1v7m0 8v7M1 12h7m8 0h7"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/>',
