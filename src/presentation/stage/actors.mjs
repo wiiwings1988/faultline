@@ -63,7 +63,10 @@ export class ActorLayer {
 
   async load() {
     this.sc2.vfx.ensureLoaded()
-    await Promise.all(Object.values(this.infantry).map(factory => factory.load()))
+    await Promise.all([
+      this.sc2.preloadBuildRigs(),
+      ...Object.values(this.infantry).map(factory => factory.load()),
+    ])
   }
   [Symbol.iterator]() { return this.actors.values() }
 
@@ -87,7 +90,7 @@ export class ActorLayer {
   #createBody(e) {
     const sc2Key = sc2ModelKeyForEntity(e.kind, this.skinMode)
     if (sc2Key) {
-      return {tag: 'sc2:' + sc2Key, body: this.sc2.create(sc2Key, e.kind, e.team, e.id), soleKind: e.kind}
+      return {tag: 'sc2:' + sc2Key, body: this.sc2.create(sc2Key, e.kind, e.team, e.id, e), soleKind: e.kind}
     }
     if (e.kind === 'firebat' || e.kind === 'sc2_firebat') {
       return {tag: 'native:firebat', body: this.firebat.create('firebat', e.team), soleKind: 'firebat'}
@@ -110,14 +113,19 @@ export class ActorLayer {
       shadow.scale.setScalar(D[e.kind].r * 1.46)
       shadow.position.y = .48
       shadow.renderOrder = 2
+      shadow.visible = e.started !== false
       base.add(shadow)
     }
     const ring = new T.Mesh(relief ? this.ring.clone() : this.ring, this.colors[e.team] ?? this.colors[2])
     ring.scale.setScalar(D[e.kind].r * 1.22)
     ring.position.y = .77
     base.add(ring)
+    const actor = {modelTag: tag, body, base, ring, shadow, e, relief, soles: readSoles(body.root, soleKind)}
+    if (e.x !== undefined && e.y !== undefined) {
+      this.place(actor, e.x, e.y, heading(e))
+    }
     this.scene.add(base)
-    this.actors.set(e.id, {modelTag: tag, body, base, ring, shadow, e, relief, soles: readSoles(body.root, soleKind)})
+    this.actors.set(e.id, actor)
   }
 
   #refreshBodyIfChanged(a, e) {
@@ -296,6 +304,7 @@ export class ActorLayer {
       this.#refreshBodyIfChanged(a, e)
       a.e = e
       this.place(a, e.x, e.y, heading(e))
+      if (a.shadow) a.shadow.visible = !snow && e.started !== false
       // SC2 structures have real Build A-D scaffolding animations; only procedural legacy buildings squash Y.
       a.body.root.scale.y = a.modelTag.startsWith('sc2:') ? 1 : .075 + .925 * (e.build ?? 1)
       a.ring.visible = selection.has(e.id)

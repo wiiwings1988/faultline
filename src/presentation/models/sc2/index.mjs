@@ -11,7 +11,7 @@ import {
 import {
   sc2AttackActorForWeapon, sc2DataActorForKind, sc2DataUnitForKind,
 } from '../../../units/sc2-gamedata.generated.ts'
-import {SC2_MODEL_PACKS} from '../../sc2/manifest.ts'
+import {SC2_MODEL_PACKS, SC2_PLACEMENT_MODELS} from '../../sc2/manifest.ts'
 import {Sc2VfxRuntime} from '../../sc2/vfx-runtime.mjs'
 
 const TEAM_COLORS = [
@@ -95,12 +95,142 @@ function compileTeamMaterial(sourceMat, team, cloaked = false, kind = '') {
         float sc2TeamMask = clamp(1.0 - diffuseColor.a, 0.0, 1.0);
         float sc2Lum = max(dot(diffuseColor.rgb, vec3(0.3333)), 0.18);
         diffuseColor.rgb = mix(diffuseColor.rgb, sc2Lum * uSc2TeamColor * 1.38, sc2TeamMask);
-        diffuseColor.a = ${cloaked ? '0.36' : '1.0'};`,
+        diffuseColor.a = opacity;`,
       )
     }
-    mat.customProgramCacheKey = () => `sc2-team-${team}-${cloaked ? 1 : 0}`
+    mat.customProgramCacheKey = () => `sc2-team-${team}`
   }
   return mat
+}
+
+function compileHologramMaterial(origMat, kind) {
+  const isZerg = isSc2ZergKind(kind)
+  const isProtoss = isSc2ProtossKind(kind)
+  // Authentic static SC2 Placement PBR material:
+  // - Uses the *Placement.m3's own diffuse (Terran dark military holo green, Protoss blue-cyan holo, Zerg natural organic diffuse)
+  // - Uses the *Placement.m3's own normalMap + scene lighting for crisp 3D architectural bevels & creases
+  // - Strips UV1 scanline emissiveMap so no sideways/flowing stripes ever appear!
+  const validEmissive = isProtoss ? 0x09203d : isZerg ? 0x120d0c : 0x0b1410
+  const baseOpacity = isProtoss ? 0.58 : 0.56
+  const mat = new T.MeshStandardMaterial({
+    color: 0xffffff,
+    map: origMat?.map ?? null,
+    normalMap: origMat?.normalMap ?? null,
+    roughness: 0.52,
+    metalness: 0.14,
+    emissive: new T.Color(validEmissive),
+    emissiveIntensity: 0.16,
+    transparent: true,
+    opacity: baseOpacity,
+    depthWrite: false,
+    depthTest: true,
+    depthFunc: T.LessEqualDepth,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+    side: T.FrontSide,
+  })
+  mat.userData.validEmissive = validEmissive
+  mat.userData.baseOpacity = baseOpacity
+  return mat
+}
+
+function createSc2HologramRig(gltf, kind, packKey) {
+  const holder = new T.Group()
+  const cloned = SkeletonUtils.clone(gltf.scene)
+  cloned.scale.setScalar(SC2_SCALE)
+  const info = SC2_MODEL_PACKS[packKey]
+  if (info && info.minY < -0.08) {
+    cloned.position.y = Math.min(8, -info.minY * SC2_SCALE * 0.35)
+  }
+  holder.add(cloned)
+
+  const ownedMaterials = []
+  const holoMaterials = []
+  const meshNodes = []
+  cloned.traverse(node => {
+    if (node.isMesh) meshNodes.push(node)
+  })
+
+  for (const node of meshNodes) {
+    const origMat = Array.isArray(node.material) ? node.material[0] : node.material
+    const depthMat = new T.MeshBasicMaterial({
+      colorWrite: false,
+      depthWrite: true,
+      depthTest: true,
+      side: T.FrontSide,
+    })
+    ownedMaterials.push(depthMat)
+    node.material = depthMat
+    node.renderOrder = 14
+    node.castShadow = false
+    node.receiveShadow = false
+    node.frustumCulled = false
+
+    const holoMat = compileHologramMaterial(origMat, kind)
+    ownedMaterials.push(holoMat)
+    holoMaterials.push(holoMat)
+
+    let holoMesh
+    if (node.isSkinnedMesh) {
+      holoMesh = new T.SkinnedMesh(node.geometry, holoMat)
+      holoMesh.bindMode = node.bindMode
+      holoMesh.bind(node.skeleton, node.bindMatrix)
+    } else {
+      holoMesh = new T.Mesh(node.geometry, holoMat)
+    }
+    holoMesh.position.copy(node.position)
+    holoMesh.quaternion.copy(node.quaternion)
+    holoMesh.scale.copy(node.scale)
+    holoMesh.renderOrder = 15
+    holoMesh.castShadow = false
+    holoMesh.receiveShadow = false
+    holoMesh.frustumCulled = false
+    ;(node.parent ?? cloned).add(holoMesh)
+  }
+
+  let mixer = null
+  const clips = gltf.animations ?? []
+  if (clips.length) {
+    mixer = new T.AnimationMixer(cloned)
+    const stand = chooseClip(clips, ['Stand Placement', 'Stand', 'Stand D', 'Stand Attached', 'Stand Work']) ?? clips[0]
+    if (stand) {
+      mixer.clipAction(stand).play()
+      mixer.update(0)
+    }
+  }
+
+  let lastInvalid = false
+  return {
+    root: holder,
+    modelRoot: cloned,
+    update({dt = 0, opacity = null, invalid = false, scaleRatio = 1}) {
+      cloned.scale.setScalar(SC2_SCALE * scaleRatio)
+      const invalidChanged = invalid !== lastInvalid
+      lastInvalid = invalid
+      for (const m of holoMaterials) {
+        if (invalidChanged) {
+          if (invalid) {
+            m.color.setHex(0xff3b2f)
+            m.emissive.setHex(0x9e140c)
+            m.emissiveIntensity = 0.65
+          } else {
+            m.color.setHex(0xffffff)
+            m.emissive.setHex(m.userData.validEmissive)
+            m.emissiveIntensity = 0.16
+          }
+        }
+        m.opacity = opacity !== null ? opacity : m.userData.baseOpacity
+      }
+      if (mixer && dt > 0) mixer.update(dt)
+    },
+    dispose() {
+      mixer?.stopAllAction()
+      for (const m of ownedMaterials) m.dispose()
+      holder.removeFromParent()
+      holder.clear()
+    },
+  }
 }
 
 function chooseClip(clips, names) {
@@ -117,11 +247,43 @@ function chooseClip(clips, names) {
 
 function selectClipCandidates(modelKey, entity) {
   const build = entity.build ?? 1
-  if (build < 0.999 && D[entity.kind]?.building) {
-    if (build < 0.25) return {key: 'build_a', names: ['Build A Stand', 'Build A Start', 'Stand']}
-    if (build < 0.50) return {key: 'build_b', names: ['Build B Stand', 'Build B Start', 'Stand']}
-    if (build < 0.75) return {key: 'build_c', names: ['Build C Stand', 'Build C Start', 'Stand']}
-    return {key: 'build_d', names: ['Build D Stand Jump', 'Build D Start', 'Build C Stand', 'Stand']}
+  if (build < 0.999 && D[entity.kind]?.building && entity.kind !== 'sc2_mineral' && entity.kind !== 'sc2_geyser') {
+    if (entity.started === false) {
+      const full = selectClipCandidates(modelKey, {
+        ...entity,
+        build: 1,
+        started: true,
+        order: 'idle',
+        queue: undefined,
+        activeGas: false,
+        workers: 0,
+        powered: true,
+      })
+      return {key: 'ghost:' + full.key, names: ['Stand Placement', ...full.names], instant: true}
+    }
+    if (isSc2ProtossKind(entity.kind)) {
+      const full = selectClipCandidates(modelKey, {
+        ...entity,
+        build: 1,
+        started: true,
+        order: 'idle',
+        queue: undefined,
+        activeGas: false,
+        workers: 0,
+        powered: true,
+      })
+      return {key: 'protoss_warp:' + full.key, names: full.names, instant: true}
+    }
+    if (build < 0.25) {
+      return {key: 'build_a', names: ['Build A Start', 'Build A Stand', 'Stand'], loopNames: ['Build A Stand', 'Stand'], instant: true}
+    }
+    if (build < 0.50) {
+      return {key: 'build_b', names: ['Build B Start', 'Build B Stand', 'Stand'], loopNames: ['Build B Stand', 'Stand'], instant: true}
+    }
+    if (build < 0.75) {
+      return {key: 'build_c', names: ['Build C Start', 'Build C Stand', 'Stand'], loopNames: ['Build C Stand', 'Stand'], instant: true}
+    }
+    return {key: 'build_d', names: ['Build D Stand Jump', 'Build D Start', 'Build C Stand', 'Stand'], loopNames: null, once: true, instant: true}
   }
   if (entity.spell) {
     return {key: 'spell:' + entity.spell, names: [entity.spell, 'Spell A', 'Spell', 'Attack']}
@@ -352,7 +514,11 @@ class Sc2ActorView {
   #idleSeconds = 0
   #fidgetUntil = 0
   #fidgetCount = 0
-  #ghosted = false
+  #ghostMode = 'none'
+  #ghostOpacity = 1
+  #lastEntity = null
+  #stageLoopClip = null
+  #stageLoopRemain = 0
   #hardpointNode = null
   #carryKey = ''
   #carryHolder = null
@@ -363,37 +529,73 @@ class Sc2ActorView {
   #buildRigMixer = null
   #buildRigAction = null
   #buildRigClips = []
+  #buildRigLoopClip = null
+  #buildRigLoopRemain = 0
+  #placementRig = null
+  #placementRigKey = ''
   #workToolNodes = []
   #workToolCursor = 0
   #smokeBones = []
   #smokeCursor = 0
   #nextSmokeAt = 0
 
-  constructor(modelKey, kind, team, assetPromise, factory, onReady) {
+  constructor(modelKey, kind, team, resolvedGltf, assetPromise, factory, onReady, initialEntity = null) {
     this.#modelKey = modelKey
     this.#kind = kind
     this.#team = team
     this.#factory = factory
+    this.#lastEntity = initialEntity
     // SC2 ActorData.xml MineralField: <UnitFlags index="ShowBlobShadow" value="0" />
     this.contactDecal = kind !== 'sc2_mineral'
     this.root.name = 'sc2.' + modelKey
 
-    const r = D[kind]?.r ?? 18
-    const h = isSc2Kind(kind) && SC2_TERRAN_STATS[kind].building ? r * 0.9 : r * 1.3
-    const geo = new T.CylinderGeometry(r * 0.62, r * 0.72, Math.max(10, h), 10)
-    geo.translate(0, Math.max(5, h * 0.5), 0)
-    const mat = new T.MeshStandardMaterial({
-      color: team === 1 ? 0x8f3326 : team === 2 ? 0x3b8ea8 : 0x2b579a,
-      roughness: 0.65,
-      metalness: 0.25,
-    })
-    this.#fallback = new T.Mesh(geo, mat)
-    this.#fallback.castShadow = true
-    this.#fallback.receiveShadow = true
-    this.root.add(this.#fallback)
+    if (resolvedGltf) {
+      this.#mount(modelKey, kind, resolvedGltf)
+      return
+    }
+
+    const isBuildingUnderConstruction = Boolean(D[kind]?.building) &&
+      kind !== 'sc2_mineral' &&
+      kind !== 'sc2_geyser' &&
+      (initialEntity?.build ?? 1) < 0.999
+
+    if (isBuildingUnderConstruction) {
+      if (initialEntity) {
+        // Mount preloaded race foundation OR cached CASC *Placement.m3 hologram on Frame 0!
+        this.#syncBuildRig(initialEntity, 0, 0)
+      }
+      if (!this.#placementRig && !this.#buildRigHolder && initialEntity?.started === false) {
+        // Flat translucent placement footprint pad only while first-time placement GLB streams in
+        const r = D[kind]?.r ?? 28
+        const geo = new T.CylinderGeometry(r * 0.78, r * 0.78, 1.2, 24)
+        geo.translate(0, 0.65, 0)
+        const mat = new T.MeshBasicMaterial({
+          color: 0x24e098,
+          transparent: true,
+          opacity: 0.22,
+          depthWrite: false,
+        })
+        this.#fallback = new T.Mesh(geo, mat)
+        this.root.add(this.#fallback)
+      }
+    } else {
+      const r = D[kind]?.r ?? 18
+      const h = isSc2Kind(kind) && SC2_TERRAN_STATS[kind].building ? r * 0.9 : r * 1.3
+      const geo = new T.CylinderGeometry(r * 0.62, r * 0.72, Math.max(10, h), 10)
+      geo.translate(0, Math.max(5, h * 0.5), 0)
+      const mat = new T.MeshStandardMaterial({
+        color: team === 1 ? 0x8f3326 : team === 2 ? 0x3b8ea8 : 0x2b579a,
+        roughness: 0.65,
+        metalness: 0.25,
+      })
+      this.#fallback = new T.Mesh(geo, mat)
+      this.#fallback.castShadow = true
+      this.#fallback.receiveShadow = true
+      this.root.add(this.#fallback)
+    }
 
     assetPromise.then(gltf => {
-      if (this.#disposed || !gltf) return
+      if (this.#disposed || !gltf || this.#modelRoot) return
       this.#mount(modelKey, kind, gltf)
       onReady?.()
     }).catch(() => {})
@@ -483,21 +685,13 @@ class Sc2ActorView {
           this.#coverAction.play()
         }
       }
-      // Immediately evaluate the default idle/variant clip so compound M3 models
-      // (Orbital / Planetary / TechLab / Reactor / Lowered Depot / MineralField) hide unused submeshes on frame 0!
-      const initChoice = selectClipCandidates(modelKey, {kind, build: 1, hp: D[kind]?.hp, maxHp: D[kind]?.hp})
-      const initClip = initChoice.names.length ? chooseClip(this.#clips, initChoice.names) : null
-      if (initClip) {
-        this.#activeKey = initChoice.key
-        this.#activeAction = this.#mixer.clipAction(initClip)
-        this.#activeAction.play()
-        if (initChoice.freezeStart) {
-          this.#activeAction.paused = true
-          this.#activeAction.time = 0
-        }
-        this.#mixer.update(0)
-      }
+      // Immediately evaluate the entity's exact current clip (construction / ghost / variant / idle)
+      // so compound M3 models & under-construction structures NEVER flash Stand on frame 0!
+      const seedEntity = this.#lastEntity ?? {id: 0, kind, build: 1, started: true, hp: D[kind]?.hp, maxHp: D[kind]?.hp}
+      this.#applyPrimaryClip(seedEntity, 0, 0, false, true)
     }
+    const seedForRig = this.#lastEntity ?? {id: 0, kind, build: 1, started: true, hp: D[kind]?.hp, maxHp: D[kind]?.hp}
+    this.#syncBuildRig(seedForRig, 0, 0)
     this.#tryMountMuzzleLaunch()
   }
 
@@ -605,6 +799,7 @@ class Sc2ActorView {
     if (deathType === 'timeout' || deathType === 'salvage' || deathType === 'under_construction') {
       this.#dying = true
       this.#disposeCarryPod()
+      this.#disposePlacementRig()
       if (this.#muzzleHolder) this.#muzzleHolder.visible = false
       if (this.#mixer && deathType === 'under_construction') {
         // Freeze scaffolding at its exact unfinished Build A-D stage while collapsing into dust
@@ -635,6 +830,9 @@ class Sc2ActorView {
             const shrink = 1 - u * 0.18
             this.#modelRoot.scale.setScalar(SC2_SCALE * shrink)
           }
+          if (this.#buildRigHolder) {
+            this.#buildRigHolder.position.y = -sink
+          }
         },
       }
     }
@@ -656,6 +854,7 @@ class Sc2ActorView {
       if (deathGltf) {
         this.#dying = true
         this.#disposeCarryPod()
+        this.#disposePlacementRig()
         this.#disposeBuildRig()
         this.#mixer?.stopAllAction()
         if (this.#muzzleHolder) this.#muzzleHolder.visible = false
@@ -790,27 +989,57 @@ class Sc2ActorView {
     })
   }
 
-  #setBlueprintGhost(ghosted) {
-    if (this.#ghosted === ghosted || !this.#modelRoot) return
-    this.#ghosted = ghosted
-    this.#modelRoot.traverse(node => {
-      if (!node.isMesh || !this.#sourceMaterials.has(node)) return
-      const mats = Array.isArray(node.material) ? node.material : [node.material]
-      for (const m of mats) {
-        if (!m) continue
-        if (ghosted) {
-          m.transparent = true
-          m.opacity = 0.36
-          m.depthWrite = false
-        } else {
-          const orig = this.#sourceMaterials.get(node)
-          const srcMat = Array.isArray(orig) ? orig[0] : orig
-          m.transparent = Boolean(srcMat?.transparent) || this.#cloaked
-          m.opacity = this.#cloaked ? 0.36 : (srcMat?.opacity ?? 1)
-          m.depthWrite = !m.transparent
-        }
+  #setGhostMode(mode, opacity = 1) {
+    if (!this.#modelRoot) return
+    if (this.#ghostMode === mode) {
+      if (mode !== 'none' && Math.abs(this.#ghostOpacity - opacity) > 0.008) {
+        this.#ghostOpacity = opacity
+        this.#modelRoot.traverse(node => {
+          if (!node.isMesh || !this.#sourceMaterials.has(node)) return
+          const mats = Array.isArray(node.material) ? node.material : [node.material]
+          for (const m of mats) {
+            if (m) m.opacity = opacity
+          }
+        })
       }
-      node.castShadow = !ghosted && !this.#cloaked
+      return
+    }
+    this.#ghostMode = mode
+    this.#ghostOpacity = opacity
+    this.#modelRoot.traverse(node => {
+      if (!node.isMesh) return
+      const orig = this.#sourceMaterials.get(node)
+      if (!orig) return
+      if (Array.isArray(node.material)) node.material.forEach(m => m?.dispose())
+      else node.material?.dispose()
+
+      const buildMat = src => {
+        const compiled = compileTeamMaterial(src, this.#team, this.#cloaked, this.#kind)
+        if (mode === 'placement') {
+          compiled.transparent = true
+          compiled.opacity = opacity
+          compiled.depthWrite = false
+          if (compiled.color) compiled.color.lerp(new T.Color(0x28f0a0), 0.55)
+          if (compiled.emissive) {
+            compiled.emissive.setHex(0x16b878)
+            compiled.emissiveIntensity = 0.55
+          }
+        } else if (mode === 'protoss_warp') {
+          compiled.transparent = true
+          compiled.opacity = opacity
+          compiled.depthWrite = false
+          if (compiled.color) compiled.color.lerp(new T.Color(0x52d4ff), 0.45)
+          if (compiled.emissive) {
+            compiled.emissive.setHex(0x28a8ff)
+            compiled.emissiveIntensity = 0.75
+          }
+        }
+        return compiled
+      }
+
+      node.material = Array.isArray(orig) ? orig.map(buildMat) : buildMat(orig)
+      const firstMat = Array.isArray(node.material) ? node.material[0] : node.material
+      node.castShadow = mode === 'none' && !this.#cloaked && !firstMat?.transparent
     })
   }
 
@@ -888,12 +1117,45 @@ class Sc2ActorView {
     }
   }
 
+  #disposePlacementRig() {
+    if (!this.#placementRig) return
+    this.#placementRig.dispose()
+    this.#placementRig = null
+    this.#placementRigKey = ''
+  }
+
+  #ensurePlacementRig() {
+    if (!this.#factory) return null
+    const info = SC2_PLACEMENT_MODELS[this.#kind]
+    const plKey = info?.modelKey ?? this.#modelKey
+    const dedicated = info?.dedicated ?? false
+    if (this.#placementRig && this.#placementRigKey === plKey) return this.#placementRig
+    const gltf = this.#factory.getResolvedGltf(plKey)
+    if (!gltf) {
+      this.#factory.loadGltf(plKey).catch(() => {})
+      return null
+    }
+    if (this.#fallback) {
+      this.root.remove(this.#fallback)
+      this.#fallback.geometry.dispose()
+      this.#fallback.material.dispose()
+      this.#fallback = null
+    }
+    this.#disposePlacementRig()
+    this.#placementRig = createSc2HologramRig(gltf, this.#kind, plKey, dedicated)
+    this.#placementRigKey = plKey
+    this.root.add(this.#placementRig.root)
+    return this.#placementRig
+  }
+
   #disposeBuildRig() {
     if (!this.#buildRigHolder) return
     this.#buildRigMixer?.stopAllAction()
     this.#buildRigMixer = null
     this.#buildRigAction = null
     this.#buildRigClips = []
+    this.#buildRigLoopClip = null
+    this.#buildRigLoopRemain = 0
     this.#buildRigHolder.traverse(node => {
       if (!node.isMesh) return
       if (Array.isArray(node.material)) node.material.forEach(m => m?.dispose())
@@ -905,16 +1167,33 @@ class Sc2ActorView {
     this.#buildRigClipKey = ''
   }
 
-  #syncBuildRig(entity, dt) {
+  #syncBuildRig(entity, dt, timeSeconds = 0) {
     if (!D[this.#kind]?.building || this.#kind === 'sc2_mineral' || this.#kind === 'sc2_geyser' || !this.#factory) {
       return
     }
     const build = entity.build ?? 1
     const unstarted = build < 0.999 && entity.started === false
-    this.#setBlueprintGhost(unstarted)
 
-    if (build >= 0.999 || unstarted) {
+    if (unstarted) {
       if (this.#buildRigHolder) this.#disposeBuildRig()
+      const holo = this.#ensurePlacementRig()
+      if (holo) {
+        if (this.#modelRoot) this.#modelRoot.visible = false
+        holo.update({dt, opacity: null, invalid: false, scaleRatio: 1})
+      } else {
+        this.#setGhostMode('placement', 0.28)
+        if (this.#modelRoot) {
+          this.#modelRoot.visible = true
+          this.#modelRoot.scale.setScalar(SC2_SCALE)
+        }
+      }
+      return
+    }
+
+    if (build >= 0.999) {
+      if (this.#placementRig) this.#disposePlacementRig()
+      if (this.#buildRigHolder) this.#disposeBuildRig()
+      this.#setGhostMode('none', 1)
       if (this.#modelRoot) {
         this.#modelRoot.visible = true
         this.#modelRoot.scale.setScalar(SC2_SCALE)
@@ -926,8 +1205,52 @@ class Sc2ActorView {
       ? 'zerg_build'
       : isSc2ProtossKind(this.#kind)
         ? 'protoss_build'
-        : (this.#kind !== 'sc2_tech_lab' && this.#kind !== 'sc2_reactor' ? 'terran_build' : '')
-    if (!wantedRig) return
+        : 'terran_build'
+
+    // Apply #modelRoot visibility, scale, and CASC warp hologram BEFORE any async rig check
+    // so an unfinished building can NEVER flash at full opaque Stand pose!
+    if (wantedRig === 'terran_build') {
+      if (this.#placementRig) this.#disposePlacementRig()
+      this.#setGhostMode('none', 1)
+      if (this.#modelRoot) {
+        // Terran Stages A & B (0..50%) show only TerranBuild excavation & lower crane scaffolding;
+        // at Stage C (50%), Build C Start smoothly raises Bone_Link_Object out of the foundation!
+        this.#modelRoot.visible = build >= 0.50
+        this.#modelRoot.scale.setScalar(SC2_SCALE)
+      }
+    } else if (wantedRig === 'zerg_build') {
+      if (this.#placementRig) this.#disposePlacementRig()
+      this.#setGhostMode('none', 1)
+      if (this.#modelRoot) {
+        // Zerg structures morph inside the pulsating biological cocoon until bursting forth at 85%..100%!
+        this.#modelRoot.visible = build >= 0.85
+        this.#modelRoot.scale.setScalar(SC2_SCALE)
+      }
+    } else if (wantedRig === 'protoss_build') {
+      if (build < 0.15) {
+        if (this.#placementRig) this.#disposePlacementRig()
+        if (this.#modelRoot) this.#modelRoot.visible = false
+      } else {
+        const warpProgress = T.MathUtils.clamp((build - 0.15) / 0.85, 0, 1)
+        const holo = this.#ensurePlacementRig()
+        if (holo) {
+          if (this.#modelRoot) this.#modelRoot.visible = false
+          holo.update({
+            timeSeconds,
+            dt,
+            opacity: 0.28 + 0.66 * warpProgress,
+            invalid: false,
+            scaleRatio: 0.44 + 0.56 * warpProgress,
+          })
+        } else {
+          this.#setGhostMode('protoss_warp', 0.18 + 0.70 * warpProgress)
+          if (this.#modelRoot) {
+            this.#modelRoot.visible = true
+            this.#modelRoot.scale.setScalar(SC2_SCALE * (0.42 + 0.58 * warpProgress))
+          }
+        }
+      }
+    }
 
     if (this.#buildRigKey !== wantedRig) {
       const gltf = this.#factory.getResolvedGltf(wantedRig)
@@ -939,7 +1262,7 @@ class Sc2ActorView {
       const rig = SkeletonUtils.clone(gltf.scene)
       const r = D[this.#kind]?.r ?? 48
       const refR = wantedRig === 'protoss_build' ? 40 : 56
-      rig.scale.setScalar(SC2_SCALE * Math.max(0.55, r / refR))
+      rig.scale.setScalar(SC2_SCALE * Math.max(0.48, r / refR))
       rig.traverse(node => {
         if (!node.isMesh) return
         const orig = node.material
@@ -968,62 +1291,214 @@ class Sc2ActorView {
       }
     }
 
-    if (this.#modelRoot) {
-      if (wantedRig === 'zerg_build') {
-        // Zerg structures morph inside the pulsating biological cocoon until bursting forth at 85%..100%!
-        this.#modelRoot.visible = build >= 0.85
-      } else if (wantedRig === 'protoss_build') {
-        this.#modelRoot.visible = true
-        this.#modelRoot.scale.setScalar(SC2_SCALE * (0.38 + 0.62 * build))
-      } else {
-        this.#modelRoot.visible = true
-        this.#modelRoot.scale.setScalar(SC2_SCALE)
-      }
-    }
-
     if (this.#buildRigMixer && this.#buildRigClips.length) {
       let stageChoice
       if (wantedRig === 'terran_build') {
         stageChoice = build < 0.25
-          ? {key: 'tb_a', names: ['Birth A Stand', 'Birth A Start']}
+          ? {key: 'tb_a', startNames: ['Birth A Start'], loopNames: ['Birth A Stand']}
           : build < 0.50
-            ? {key: 'tb_b', names: ['Birth B Stand', 'Birth B Start']}
+            ? {key: 'tb_b', startNames: ['Birth B Start'], loopNames: ['Birth B Stand']}
             : build < 0.75
-              ? {key: 'tb_c', names: ['Birth C Stand', 'Birth C Start']}
-              : {key: 'tb_d', names: ['Birth D Start', 'Birth C Stand']}
+              ? {key: 'tb_c', startNames: ['Birth C Start'], loopNames: ['Birth C Stand']}
+              : {key: 'tb_d', startNames: ['Birth D Start'], loopNames: null, once: true}
       } else if (wantedRig === 'zerg_build') {
         stageChoice = build < 0.28
-          ? {key: 'zb_a', names: ['Build A Stand', 'Build A Start']}
+          ? {key: 'zb_a', startNames: ['Build A Start'], loopNames: ['Build A Stand']}
           : build < 0.58
-            ? {key: 'zb_b', names: ['Build B Stand', 'Build B Start']}
-            : build < 0.86
-              ? {key: 'zb_c', names: ['Build C Stand', 'Build C Start']}
-              : {key: 'zb_d', names: ['Build D Start', 'Build C Stand']}
+            ? {key: 'zb_b', startNames: ['Build B Start'], loopNames: ['Build B Stand']}
+            : build < 0.85
+              ? {key: 'zb_c', startNames: ['Build C Start'], loopNames: ['Build C Stand']}
+              : {key: 'zb_d', startNames: ['Build D Start'], loopNames: null, once: true}
       } else {
         stageChoice = build < 0.18
-          ? {key: 'pb_a', names: ['Stand Build Start', 'Stand Build']}
+          ? {key: 'pb_a', startNames: ['Stand Build Start'], loopNames: ['Stand Build']}
           : build < 0.86
-            ? {key: 'pb_b', names: ['Stand Build']}
-            : {key: 'pb_c', names: ['Stand Build End', 'Stand Build']}
+            ? {key: 'pb_b', startNames: null, loopNames: ['Stand Build']}
+            : {key: 'pb_c', startNames: ['Stand Build End'], loopNames: null, once: true}
       }
+
+      const rigDt = entity.halted ? 0 : dt
       if (stageChoice.key !== this.#buildRigClipKey) {
         this.#buildRigClipKey = stageChoice.key
-        const clip = chooseClip(this.#buildRigClips, stageChoice.names)
-        if (clip) {
-          const next = this.#buildRigMixer.clipAction(clip)
-          if (next !== this.#buildRigAction) {
-            next.reset().fadeIn(0.15).play()
-            if (this.#buildRigAction) this.#buildRigAction.fadeOut(0.15)
-            this.#buildRigAction = next
+        const startClip = stageChoice.startNames ? chooseClip(this.#buildRigClips, stageChoice.startNames) : null
+        const loopClip = stageChoice.loopNames ? chooseClip(this.#buildRigClips, stageChoice.loopNames) : null
+        const initialClip = startClip ?? loopClip
+        if (initialClip) {
+          this.#buildRigMixer.stopAllAction()
+          const next = this.#buildRigMixer.clipAction(initialClip)
+          next.reset()
+          if (stageChoice.once || (startClip && loopClip && startClip !== loopClip)) {
+            next.setLoop(T.LoopOnce, 1)
+            next.clampWhenFinished = true
+            this.#buildRigLoopClip = stageChoice.once ? null : loopClip
+            this.#buildRigLoopRemain = initialClip.duration
+          } else {
+            next.setLoop(T.LoopRepeat, Infinity)
+            next.clampWhenFinished = false
+            this.#buildRigLoopClip = null
+            this.#buildRigLoopRemain = 0
+          }
+          next.play()
+          this.#buildRigAction = next
+          this.#buildRigMixer.update(0)
+        }
+      } else if (this.#buildRigLoopClip && this.#buildRigLoopRemain > 0) {
+        this.#buildRigLoopRemain -= rigDt
+        if (this.#buildRigLoopRemain <= 0) {
+          const loopAct = this.#buildRigMixer.clipAction(this.#buildRigLoopClip)
+          this.#buildRigMixer.stopAllAction()
+          loopAct.reset()
+          loopAct.setLoop(T.LoopRepeat, Infinity)
+          loopAct.clampWhenFinished = false
+          loopAct.play()
+          this.#buildRigAction = loopAct
+          this.#buildRigLoopClip = null
+          this.#buildRigMixer.update(0)
+        }
+      }
+      this.#buildRigMixer.update(rigDt)
+    }
+  }
+
+  #applyPrimaryClip(entity, dt, timeSeconds, hasCombatShield = false, forceInstant = false) {
+    if (!this.#mixer || !this.#clips.length) return
+    const shielded = entity.shielded !== undefined ? entity.shielded : hasCombatShield
+    this.#lastShielded = shielded
+    if (this.#coverAction) {
+      this.#coverAction.setEffectiveWeight(shielded ? 0 : 1)
+    }
+    let wanted = selectClipCandidates(this.#modelKey, entity)
+
+    // Out-of-combat CUnit.Fidget: desynchronize Stand breathing across squads and periodically play Fidget / Stand 01
+    if (wanted.key === 'stand' && !D[entity.kind]?.building) {
+      if (!this.#idleSeeded && this.#activeAction && this.#activeKey === 'stand') {
+        this.#idleSeeded = true
+        const dur = this.#activeAction.getClip()?.duration ?? 2.0
+        if (dur > 0.2) this.#activeAction.time = ((entity.id * 0.73) % dur)
+      }
+      if (timeSeconds < this.#fidgetUntil) {
+        const useAlt = (this.#fidgetCount + entity.id) % 2 === 1
+        wanted = {key: 'fidget', names: useAlt ? ['Stand 01', 'Fidget', 'Stand'] : ['Fidget', 'Stand 01', 'Stand']}
+      } else {
+        this.#idleSeconds += dt
+        const dataUnit = sc2DataUnitForKind(entity.kind)
+        const minD = (dataUnit?.fidgetDelayMin ?? 10) / 1.4
+        const spanD = Math.max(4, ((dataUnit?.fidgetDelayMax ?? 26) - (dataUnit?.fidgetDelayMin ?? 10)) / 1.4)
+        const nextFidgetAt = minD + ((entity.id * 7 + this.#fidgetCount * 13) % Math.round(spanD))
+        if (this.#idleSeconds >= nextFidgetAt) {
+          this.#idleSeconds = 0
+          this.#fidgetCount++
+          const useAlt = (this.#fidgetCount + entity.id) % 2 === 1
+          const fClip = chooseClip(this.#clips, useAlt ? ['Stand 01', 'Fidget'] : ['Fidget', 'Stand 01'])
+          if (fClip) {
+            this.#fidgetUntil = timeSeconds + Math.max(1.2, fClip.duration)
+            wanted = {key: 'fidget', names: [fClip.name]}
           }
         }
       }
-      this.#buildRigMixer.update(entity.halted ? 0 : dt)
+    } else {
+      this.#idleSeconds = 0
+      this.#fidgetUntil = 0
     }
+
+    const prevKey = this.#activeKey
+    const snapInstant = forceInstant ||
+      Boolean(wanted.instant) ||
+      prevKey.startsWith('build_') ||
+      prevKey.startsWith('ghost:') ||
+      prevKey.startsWith('protoss_warp:')
+
+    if (wanted.key !== prevKey) {
+      this.#activeKey = wanted.key
+      this.#stageLoopClip = null
+      this.#stageLoopRemain = 0
+      const clip = wanted.names.length ? chooseClip(this.#clips, wanted.names) : null
+      if (clip) {
+        const loopClip = wanted.loopNames ? chooseClip(this.#clips, wanted.loopNames) : null
+        const playOnce = Boolean(wanted.once) || Boolean(loopClip && loopClip !== clip)
+        if (snapInstant) {
+          this.#mixer.stopAllAction()
+          if (this.#coverAction) {
+            this.#coverAction.play()
+            this.#coverAction.setEffectiveWeight(shielded ? 0 : 1)
+          }
+          const nextAction = this.#mixer.clipAction(clip)
+          nextAction.reset()
+          nextAction.paused = false
+          if (playOnce) {
+            nextAction.setLoop(T.LoopOnce, 1)
+            nextAction.clampWhenFinished = true
+            this.#stageLoopClip = wanted.once ? null : loopClip
+            this.#stageLoopRemain = clip.duration
+          } else {
+            nextAction.setLoop(T.LoopRepeat, Infinity)
+            nextAction.clampWhenFinished = false
+          }
+          nextAction.play()
+          this.#activeAction = nextAction
+          if (wanted.freezeStart) {
+            nextAction.time = 0
+            nextAction.paused = true
+          }
+          this.#mixer.update(0)
+        } else {
+          const nextAction = this.#mixer.clipAction(clip)
+          nextAction.paused = false
+          nextAction.setLoop(T.LoopRepeat, Infinity)
+          nextAction.clampWhenFinished = false
+          if (nextAction !== this.#activeAction) {
+            // Crisp 55ms blend on Walk <-> Attack transitions for razor-sharp stutter-step visual snap
+            const blend = (wanted.key === 'walk' || wanted.key.startsWith('attack')) ? 0.055 : 0.14
+            nextAction.reset().fadeIn(blend).play()
+            if (wanted.key === 'stand' && !D[entity.kind]?.building && clip.duration > 0.2) {
+              nextAction.time = ((entity.id * 0.73) % clip.duration)
+              this.#idleSeeded = true
+            }
+            if (this.#activeAction) this.#activeAction.fadeOut(blend)
+            this.#activeAction = nextAction
+          }
+          if (wanted.freezeStart) {
+            nextAction.time = 0
+            nextAction.paused = true
+          }
+        }
+      } else if (this.#activeAction && entity.kind === 'sc2_mineral') {
+        this.#mixer.stopAllAction()
+        this.#activeAction = null
+      }
+    } else if (wanted.freezeStart && this.#activeAction) {
+      this.#activeAction.time = 0
+      this.#activeAction.paused = true
+    } else if (this.#stageLoopClip && this.#stageLoopRemain > 0) {
+      const stageDt = entity.halted ? 0 : dt
+      this.#stageLoopRemain -= stageDt
+      if (this.#stageLoopRemain <= 0) {
+        const loopAct = this.#mixer.clipAction(this.#stageLoopClip)
+        this.#mixer.stopAllAction()
+        loopAct.reset()
+        loopAct.setLoop(T.LoopRepeat, Infinity)
+        loopAct.clampWhenFinished = false
+        loopAct.play()
+        this.#activeAction = loopAct
+        this.#stageLoopClip = null
+        this.#mixer.update(0)
+      }
+    }
+
+    const defaultStimRate = entity.stimTicks || entity.stimmed ? 1.5 : 1
+    const rate = entity.halted
+      ? 0
+      : this.#activeKey === 'walk' || this.#activeKey === 'walk_gather'
+        ? (entity.moveRate ?? defaultStimRate)
+        : this.#activeKey.startsWith('attack')
+          ? (entity.attackRate ?? defaultStimRate)
+          : defaultStimRate
+    if (dt > 0) this.#mixer.update(dt * rate)
   }
 
   update(entity, timeSeconds, _windAt, hasCombatShield = false) {
     if (this.#dying) return
+    this.#lastEntity = entity
     this.#setCloaked(!!entity.cloaked)
     if (this.#modelRoot) {
       this.#modelRoot.position.y = (entity.burrowed && this.#modelKey !== 'widow_mine') ? -12 : this.#baseY
@@ -1072,88 +1547,9 @@ class Sc2ActorView {
     }
 
     this.#syncCarryPod(entity, dt, timeSeconds)
-    this.#syncBuildRig(entity, dt)
-
-    if (this.#mixer && this.#clips.length) {
-      const shielded = entity.shielded !== undefined ? entity.shielded : hasCombatShield
-      this.#lastShielded = shielded
-      if (this.#coverAction) {
-        this.#coverAction.setEffectiveWeight(shielded ? 0 : 1)
-      }
-      let wanted = selectClipCandidates(this.#modelKey, entity)
-
-      // Out-of-combat CUnit.Fidget: desynchronize Stand breathing across squads and periodically play Fidget / Stand 01
-      if (wanted.key === 'stand' && !D[entity.kind]?.building) {
-        if (!this.#idleSeeded && this.#activeAction && this.#activeKey === 'stand') {
-          this.#idleSeeded = true
-          const dur = this.#activeAction.getClip()?.duration ?? 2.0
-          if (dur > 0.2) this.#activeAction.time = ((entity.id * 0.73) % dur)
-        }
-        if (timeSeconds < this.#fidgetUntil) {
-          const useAlt = (this.#fidgetCount + entity.id) % 2 === 1
-          wanted = {key: 'fidget', names: useAlt ? ['Stand 01', 'Fidget', 'Stand'] : ['Fidget', 'Stand 01', 'Stand']}
-        } else {
-          this.#idleSeconds += dt
-          const dataUnit = sc2DataUnitForKind(entity.kind)
-          const minD = (dataUnit?.fidgetDelayMin ?? 10) / 1.4
-          const spanD = Math.max(4, ((dataUnit?.fidgetDelayMax ?? 26) - (dataUnit?.fidgetDelayMin ?? 10)) / 1.4)
-          const nextFidgetAt = minD + ((entity.id * 7 + this.#fidgetCount * 13) % Math.round(spanD))
-          if (this.#idleSeconds >= nextFidgetAt) {
-            this.#idleSeconds = 0
-            this.#fidgetCount++
-            const useAlt = (this.#fidgetCount + entity.id) % 2 === 1
-            const fClip = chooseClip(this.#clips, useAlt ? ['Stand 01', 'Fidget'] : ['Fidget', 'Stand 01'])
-            if (fClip) {
-              this.#fidgetUntil = timeSeconds + Math.max(1.2, fClip.duration)
-              wanted = {key: 'fidget', names: [fClip.name]}
-            }
-          }
-        }
-      } else {
-        this.#idleSeconds = 0
-        this.#fidgetUntil = 0
-      }
-
-      if (wanted.key !== this.#activeKey) {
-        this.#activeKey = wanted.key
-        const clip = wanted.names.length ? chooseClip(this.#clips, wanted.names) : null
-        if (clip) {
-          const nextAction = this.#mixer.clipAction(clip)
-          nextAction.paused = false
-          if (nextAction !== this.#activeAction) {
-            // Crisp 55ms blend on Walk <-> Attack transitions for razor-sharp stutter-step visual snap
-            const blend = (wanted.key === 'walk' || wanted.key.startsWith('attack')) ? 0.055 : 0.14
-            nextAction.reset().fadeIn(blend).play()
-            if (wanted.key === 'stand' && !D[entity.kind]?.building && clip.duration > 0.2) {
-              nextAction.time = ((entity.id * 0.73) % clip.duration)
-              this.#idleSeeded = true
-            }
-            if (this.#activeAction) this.#activeAction.fadeOut(blend)
-            this.#activeAction = nextAction
-          }
-          if (wanted.freezeStart) {
-            nextAction.time = 0
-            nextAction.paused = true
-          }
-        } else if (this.#activeAction && entity.kind === 'sc2_mineral') {
-          this.#mixer.stopAllAction()
-          this.#activeAction = null
-        }
-      } else if (wanted.freezeStart && this.#activeAction) {
-        this.#activeAction.time = 0
-        this.#activeAction.paused = true
-      }
-
-      const defaultStimRate = entity.stimTicks || entity.stimmed ? 1.5 : 1
-      const rate = entity.halted
-        ? 0
-        : this.#activeKey === 'walk' || this.#activeKey === 'walk_gather'
-          ? (entity.moveRate ?? defaultStimRate)
-          : this.#activeKey.startsWith('attack')
-            ? (entity.attackRate ?? defaultStimRate)
-            : defaultStimRate
-      this.#mixer.update(dt * rate)
-    }
+    // Pose #modelRoot atomically BEFORE #syncBuildRig toggles visibility/ghost state!
+    this.#applyPrimaryClip(entity, dt, timeSeconds, hasCombatShield, false)
+    this.#syncBuildRig(entity, dt, timeSeconds)
 
     if (this.#muzzleHolder && this.#muzzleTimer > 0) {
       this.#muzzleTimer -= dt
@@ -1181,6 +1577,7 @@ class Sc2ActorView {
   dispose() {
     this.#disposed = true
     this.#disposeCarryPod()
+    this.#disposePlacementRig()
     this.#disposeBuildRig()
     this.#mixer?.stopAllAction()
     this.#muzzleMixer?.stopAllAction()
@@ -1253,6 +1650,8 @@ export class Sc2ModelFactory {
     if (D[kind]?.building && kind !== 'sc2_mineral' && kind !== 'sc2_geyser') {
       const bk = isSc2ZergKind(kind) ? 'zerg_build' : isSc2ProtossKind(kind) ? 'protoss_build' : 'terran_build'
       if (SC2_MODEL_PACKS[bk]) this.loadGltf(bk).catch(() => {})
+      const plKey = SC2_PLACEMENT_MODELS[kind]?.modelKey
+      if (plKey && SC2_MODEL_PACKS[plKey]) this.loadGltf(plKey).catch(() => {})
     }
     const actorData = sc2DataActorForKind(kind)
     if (actorData?.deaths) {
@@ -1278,7 +1677,36 @@ export class Sc2ModelFactory {
     }
   }
 
-  create(modelKey, kind, team, entityId = 0) {
+  hasPlacementModel(kind) {
+    const plKey = SC2_PLACEMENT_MODELS[kind]?.modelKey
+    return Boolean(plKey && SC2_MODEL_PACKS[plKey])
+  }
+
+  createPlacementHologram(kind, onReady) {
+    const info = SC2_PLACEMENT_MODELS[kind]
+    if (!info || !SC2_MODEL_PACKS[info.modelKey]) return null
+    const gltf = this.getResolvedGltf(info.modelKey)
+    if (!gltf) {
+      this.loadGltf(info.modelKey).then(loaded => {
+        if (loaded) {
+          this.revision++
+          onReady?.()
+        }
+      }).catch(() => {})
+      return null
+    }
+    return createSc2HologramRig(gltf, kind, info.modelKey, info.dedicated)
+  }
+
+  preloadBuildRigs() {
+    return Promise.all(
+      ['terran_build', 'zerg_build', 'protoss_build']
+        .filter(k => Boolean(SC2_MODEL_PACKS[k]))
+        .map(k => this.loadGltf(k).catch(() => null)),
+    )
+  }
+
+  create(modelKey, kind, team, entityId = 0, initialEntity = null) {
     this.#prewarmActorAssets(kind)
     let resolvedKey = modelKey
     if (kind === 'sc2_mineral' && modelKey === 'mineral_field') {
@@ -1286,7 +1714,16 @@ export class Sc2ModelFactory {
       const pick = variants[Math.abs(entityId) % variants.length]
       if (SC2_MODEL_PACKS[pick]) resolvedKey = pick
     }
-    return new Sc2ActorView(resolvedKey, kind, team, this.loadGltf(resolvedKey), this, () => { this.revision++ })
+    return new Sc2ActorView(
+      resolvedKey,
+      kind,
+      team,
+      this.getResolvedGltf(resolvedKey),
+      this.loadGltf(resolvedKey),
+      this,
+      () => { this.revision++ },
+      initialEntity,
+    )
   }
 
   dispose() {

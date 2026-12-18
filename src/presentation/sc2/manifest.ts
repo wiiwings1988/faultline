@@ -4202,6 +4202,284 @@ export const SC2_MODEL_PACKS: Record<string, Sc2ModelPackInfo> = {
       "Birth 01"
     ],
     "pack": "presentation/sc2/packs/model-viking_assault_attack_launch.js"
+  },
+  "placement_armory": {
+    "minY": 0.011,
+    "maxY": 2.254,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_armory.js"
+  },
+  "placement_assimilator": {
+    "minY": -0.0,
+    "maxY": 2.246,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_assimilator.js"
+  },
+  "placement_auto_turret": {
+    "minY": -0.001,
+    "maxY": 1.134,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_auto_turret.js"
+  },
+  "placement_baneling_nest": {
+    "minY": -0.071,
+    "maxY": 3.343,
+    "animations": [
+      "Stand"
+    ],
+    "pack": "presentation/sc2/packs/model-placement_baneling_nest.js"
+  },
+  "placement_barracks": {
+    "minY": 0.005,
+    "maxY": 2.696,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_barracks.js"
+  },
+  "placement_bunker": {
+    "minY": -0.027,
+    "maxY": 0.838,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_bunker.js"
+  },
+  "placement_command_center": {
+    "minY": -0.077,
+    "maxY": 3.713,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_command_center.js"
+  },
+  "placement_creep_tumor": {
+    "minY": -0.002,
+    "maxY": 0.462,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_creep_tumor.js"
+  },
+  "placement_cybernetics_core": {
+    "minY": -0.256,
+    "maxY": 1.917,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_cybernetics_core.js"
+  },
+  "placement_dark_shrine": {
+    "minY": -0.017,
+    "maxY": 5.282,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_dark_shrine.js"
+  },
+  "placement_engineering_bay": {
+    "minY": 0.017,
+    "maxY": 2.22,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_engineering_bay.js"
+  },
+  "placement_evolution_chamber": {
+    "minY": -0.073,
+    "maxY": 1.53,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_evolution_chamber.js"
+  },
+  "placement_extractor": {
+    "minY": -0.051,
+    "maxY": 3.665,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_extractor.js"
+  },
+  "placement_factory": {
+    "minY": -0.051,
+    "maxY": 3.918,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_factory.js"
+  },
+  "placement_fleet_beacon": {
+    "minY": -0.021,
+    "maxY": 2.599,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_fleet_beacon.js"
+  },
+  "placement_forge": {
+    "minY": -0.008,
+    "maxY": 1.681,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_forge.js"
+  },
+  "placement_fusion_core": {
+    "minY": -0.474,
+    "maxY": 1.822,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_fusion_core.js"
+  },
+  "placement_gateway": {
+    "minY": -0.328,
+    "maxY": 3.775,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_gateway.js"
+  },
+  "placement_ghost_academy": {
+    "minY": 0.002,
+    "maxY": 3.26,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_ghost_academy.js"
+  },
+  "placement_hatchery": {
+    "minY": -1.288,
+    "maxY": 3.381,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_hatchery.js"
+  },
+  "placement_hydralisk_den": {
+    "minY": -0.057,
+    "maxY": 3.126,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_hydralisk_den.js"
+  },
+  "placement_infestation_pit": {
+    "minY": -0.02,
+    "maxY": 1.008,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_infestation_pit.js"
+  },
+  "placement_missile_turret": {
+    "minY": -0.016,
+    "maxY": 1.744,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_missile_turret.js"
+  },
+  "placement_nexus": {
+    "minY": 0.0,
+    "maxY": 3.652,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_nexus.js"
+  },
+  "placement_nydus_network": {
+    "minY": -0.763,
+    "maxY": 2.398,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_nydus_network.js"
+  },
+  "placement_orbital_command": {
+    "minY": -0.077,
+    "maxY": 4.693,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_orbital_command.js"
+  },
+  "placement_photon_cannon": {
+    "minY": -0.009,
+    "maxY": 0.537,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_photon_cannon.js"
+  },
+  "placement_pylon": {
+    "minY": -0.008,
+    "maxY": 2.698,
+    "animations": [
+      "Stand"
+    ],
+    "pack": "presentation/sc2/packs/model-placement_pylon.js"
+  },
+  "placement_reactor": {
+    "minY": -0.01,
+    "maxY": 2.349,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_reactor.js"
+  },
+  "placement_refinery": {
+    "minY": -0.0,
+    "maxY": 2.859,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_refinery.js"
+  },
+  "placement_roach_warren": {
+    "minY": -0.0,
+    "maxY": 2.477,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_roach_warren.js"
+  },
+  "placement_robotics_bay": {
+    "minY": -0.025,
+    "maxY": 1.722,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_robotics_bay.js"
+  },
+  "placement_robotics_facility": {
+    "minY": -0.007,
+    "maxY": 2.414,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_robotics_facility.js"
+  },
+  "placement_sensor_tower": {
+    "minY": -0.007,
+    "maxY": 2.993,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_sensor_tower.js"
+  },
+  "placement_spawning_pool": {
+    "minY": -0.061,
+    "maxY": 1.382,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_spawning_pool.js"
+  },
+  "placement_spine_crawler": {
+    "minY": -0.403,
+    "maxY": 3.319,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_spine_crawler.js"
+  },
+  "placement_spire": {
+    "minY": -0.144,
+    "maxY": 3.622,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_spire.js"
+  },
+  "placement_spore_crawler": {
+    "minY": -0.348,
+    "maxY": 1.691,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_spore_crawler.js"
+  },
+  "placement_stargate": {
+    "minY": 0.472,
+    "maxY": 3.84,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_stargate.js"
+  },
+  "placement_starport": {
+    "minY": 0.037,
+    "maxY": 2.736,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_starport.js"
+  },
+  "placement_supply_depot": {
+    "minY": -0.045,
+    "maxY": 1.333,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_supply_depot.js"
+  },
+  "placement_tech_lab": {
+    "minY": -0.01,
+    "maxY": 1.915,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_tech_lab.js"
+  },
+  "placement_templar_archive": {
+    "minY": -0.004,
+    "maxY": 2.073,
+    "animations": [
+      "Stand"
+    ],
+    "pack": "presentation/sc2/packs/model-placement_templar_archive.js"
+  },
+  "placement_twilight_council": {
+    "minY": -0.001,
+    "maxY": 3.418,
+    "animations": [],
+    "pack": "presentation/sc2/packs/model-placement_twilight_council.js"
+  },
+  "placement_ultralisk_cavern": {
+    "minY": -0.029,
+    "maxY": 2.478,
+    "animations": [
+      "Stand"
+    ],
+    "pack": "presentation/sc2/packs/model-placement_ultralisk_cavern.js"
   }
 }
 
@@ -4319,5 +4597,221 @@ export const SC2_VOICE_PACKS: Record<'zh' | 'en', Record<string, string>> = {
     "widow_mine": "presentation/sc2/packs/voice-en-widow_mine.js",
     "zealot": "presentation/sc2/packs/voice-en-zealot.js",
     "zergling": "presentation/sc2/packs/voice-en-zergling.js"
+  }
+}
+
+export interface Sc2PlacementModelInfo {
+  readonly modelKey: string
+  readonly dedicated: boolean
+}
+
+export const SC2_PLACEMENT_MODELS: Record<string, Sc2PlacementModelInfo> = {
+  "sc2_armory": {
+    "modelKey": "placement_armory",
+    "dedicated": true
+  },
+  "sc2_assimilator": {
+    "modelKey": "placement_assimilator",
+    "dedicated": true
+  },
+  "sc2_auto_turret": {
+    "modelKey": "placement_auto_turret",
+    "dedicated": true
+  },
+  "sc2_baneling_nest": {
+    "modelKey": "placement_baneling_nest",
+    "dedicated": true
+  },
+  "sc2_barracks": {
+    "modelKey": "placement_barracks",
+    "dedicated": true
+  },
+  "sc2_bunker": {
+    "modelKey": "placement_bunker",
+    "dedicated": true
+  },
+  "sc2_command_center": {
+    "modelKey": "placement_command_center",
+    "dedicated": true
+  },
+  "sc2_creep_tumor": {
+    "modelKey": "placement_creep_tumor",
+    "dedicated": true
+  },
+  "sc2_cybernetics_core": {
+    "modelKey": "placement_cybernetics_core",
+    "dedicated": true
+  },
+  "sc2_dark_shrine": {
+    "modelKey": "placement_dark_shrine",
+    "dedicated": true
+  },
+  "sc2_engineering_bay": {
+    "modelKey": "placement_engineering_bay",
+    "dedicated": true
+  },
+  "sc2_evolution_chamber": {
+    "modelKey": "placement_evolution_chamber",
+    "dedicated": true
+  },
+  "sc2_extractor": {
+    "modelKey": "placement_extractor",
+    "dedicated": true
+  },
+  "sc2_factory": {
+    "modelKey": "placement_factory",
+    "dedicated": true
+  },
+  "sc2_fleet_beacon": {
+    "modelKey": "placement_fleet_beacon",
+    "dedicated": true
+  },
+  "sc2_forge": {
+    "modelKey": "placement_forge",
+    "dedicated": true
+  },
+  "sc2_fusion_core": {
+    "modelKey": "placement_fusion_core",
+    "dedicated": true
+  },
+  "sc2_gateway": {
+    "modelKey": "placement_gateway",
+    "dedicated": true
+  },
+  "sc2_ghost_academy": {
+    "modelKey": "placement_ghost_academy",
+    "dedicated": true
+  },
+  "sc2_greater_spire": {
+    "modelKey": "placement_spire",
+    "dedicated": true
+  },
+  "sc2_hatchery": {
+    "modelKey": "placement_hatchery",
+    "dedicated": true
+  },
+  "sc2_hive": {
+    "modelKey": "placement_hatchery",
+    "dedicated": true
+  },
+  "sc2_hydralisk_den": {
+    "modelKey": "placement_hydralisk_den",
+    "dedicated": true
+  },
+  "sc2_infestation_pit": {
+    "modelKey": "placement_infestation_pit",
+    "dedicated": true
+  },
+  "sc2_lair": {
+    "modelKey": "placement_hatchery",
+    "dedicated": true
+  },
+  "sc2_lurker_den": {
+    "modelKey": "lurker_den",
+    "dedicated": false
+  },
+  "sc2_missile_turret": {
+    "modelKey": "placement_missile_turret",
+    "dedicated": true
+  },
+  "sc2_nexus": {
+    "modelKey": "placement_nexus",
+    "dedicated": true
+  },
+  "sc2_nydus_network": {
+    "modelKey": "placement_nydus_network",
+    "dedicated": true
+  },
+  "sc2_orbital_command": {
+    "modelKey": "placement_orbital_command",
+    "dedicated": true
+  },
+  "sc2_photon_cannon": {
+    "modelKey": "placement_photon_cannon",
+    "dedicated": true
+  },
+  "sc2_planetary_fortress": {
+    "modelKey": "placement_command_center",
+    "dedicated": true
+  },
+  "sc2_pylon": {
+    "modelKey": "placement_pylon",
+    "dedicated": true
+  },
+  "sc2_reactor": {
+    "modelKey": "placement_reactor",
+    "dedicated": true
+  },
+  "sc2_refinery": {
+    "modelKey": "placement_refinery",
+    "dedicated": true
+  },
+  "sc2_roach_warren": {
+    "modelKey": "placement_roach_warren",
+    "dedicated": true
+  },
+  "sc2_robotics_bay": {
+    "modelKey": "placement_robotics_bay",
+    "dedicated": true
+  },
+  "sc2_robotics_facility": {
+    "modelKey": "placement_robotics_facility",
+    "dedicated": true
+  },
+  "sc2_sensor_tower": {
+    "modelKey": "placement_sensor_tower",
+    "dedicated": true
+  },
+  "sc2_spawning_pool": {
+    "modelKey": "placement_spawning_pool",
+    "dedicated": true
+  },
+  "sc2_spine_crawler": {
+    "modelKey": "placement_spine_crawler",
+    "dedicated": true
+  },
+  "sc2_spire": {
+    "modelKey": "placement_spire",
+    "dedicated": true
+  },
+  "sc2_spore_crawler": {
+    "modelKey": "placement_spore_crawler",
+    "dedicated": true
+  },
+  "sc2_stargate": {
+    "modelKey": "placement_stargate",
+    "dedicated": true
+  },
+  "sc2_starport": {
+    "modelKey": "placement_starport",
+    "dedicated": true
+  },
+  "sc2_supply_depot": {
+    "modelKey": "placement_supply_depot",
+    "dedicated": true
+  },
+  "sc2_supply_depot_lowered": {
+    "modelKey": "placement_supply_depot",
+    "dedicated": true
+  },
+  "sc2_tech_lab": {
+    "modelKey": "placement_tech_lab",
+    "dedicated": true
+  },
+  "sc2_templar_archive": {
+    "modelKey": "placement_templar_archive",
+    "dedicated": true
+  },
+  "sc2_twilight_council": {
+    "modelKey": "placement_twilight_council",
+    "dedicated": true
+  },
+  "sc2_ultralisk_cavern": {
+    "modelKey": "placement_ultralisk_cavern",
+    "dedicated": true
+  },
+  "sc2_warpgate": {
+    "modelKey": "placement_gateway",
+    "dedicated": true
   }
 }

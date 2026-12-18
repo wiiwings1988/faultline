@@ -35,7 +35,7 @@ export class Stage {
     this.surfaceHeightAt=(x,z)=>this.environment?.surfaceHeightAt(x,z)??this.groundHeightAt(x,z)
     this.actors=new ActorLayer(this.scene,(x,z,time)=>this.environment?.windAt(x,z,time),this.surfaceHeightAt,chunkLoader)
     this.snowTop=(x,z,r)=>this.environment.snowTop(x,z,r)
-    this.guides=new Guides(this.scene)
+    this.guides=new Guides(this.scene,this.actors.sc2)
     this.effects=new Effects(
       this.scene,
       this.groundHeightAt,

@@ -32,6 +32,7 @@ export class Observer {
     }
     if (Math.abs(hullAngle - angle) > 1e-3) view.hullAngle = hullAngle
     if (world.scenario === 'sc2') {
+      if (!e.started) view.started = false
       view.maxHp = e.maxHp
       if (e.maxShields > 0) {
         view.shields = Math.ceil(e.shields)
@@ -160,7 +161,7 @@ export class Observer {
   frame(world: World, team: number): Frame {
     const coveredGeyserIds = new Set<number>()
     for (const a of world.actors) {
-      if (a.hp <= 0 || !isGasExtractorKind(a.kind)) continue
+      if (a.hp <= 0 || (world.scenario === 'sc2' && !a.started) || !isGasExtractorKind(a.kind)) continue
       if (a.hostGeyserId !== undefined) {
         coveredGeyserIds.add(a.hostGeyserId)
       } else {
@@ -174,6 +175,7 @@ export class Observer {
     const entities: Entity[] = []
     for (const e of world.actors) {
       if (e.hp <= 0 || e.garrisonId !== undefined) continue
+      if (world.scenario === 'sc2' && !e.started && e.team !== team) continue
       if (e.kind === 'sc2_geyser' && coveredGeyserIds.has(e.id)) continue
       if (e.team !== team && e.team !== 2) {
         if (!world.sees(team, e)) continue

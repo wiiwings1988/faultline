@@ -111,12 +111,90 @@ export class Effects {
 /** Footprints and directions use the same data and ground axes as the rules. */
 export class Guides {
   lines = new T.Group()
-  constructor(scene) {
+  #previewKind = ''
+  #previewHolo = null
+  #lastPreviewTime = null
+
+  constructor(scene, sc2Factory = null) {
+    this.scene = scene
+    this.sc2 = sc2Factory
     this.push = new PushGuide(scene)
     scene.add(this.lines)
-    this.disc = new T.Mesh(new T.RingGeometry(.09, 1, 48, 10), new T.MeshBasicMaterial({transparent: true, opacity: .42, depthWrite: false}))
+    this.disc = new T.Mesh(
+      new T.RingGeometry(.09, 1, 48, 10),
+      new T.MeshBasicMaterial({transparent: true, opacity: .42, depthWrite: false}),
+    )
     this.disc.rotation.x = -Math.PI / 2
     scene.add(this.disc)
+
+    this.gridPad = new T.Mesh(
+      new T.PlaneGeometry(2, 2).rotateX(-Math.PI / 2),
+      new T.MeshBasicMaterial({transparent: true, opacity: 0.16, depthWrite: false}),
+    )
+    this.gridPad.renderOrder = 12
+    this.gridPad.visible = false
+    scene.add(this.gridPad)
+  }
+
+  #clearHoloPreview() {
+    if (this.#previewHolo) {
+      this.#previewHolo.dispose()
+      this.#previewHolo = null
+    }
+    this.#previewKind = ''
+    this.#lastPreviewTime = null
+  }
+
+  #syncHoloPreview(kind, pos, allowed, time) {
+    if (!this.sc2 || !this.sc2.hasPlacementModel(kind)) {
+      this.#clearHoloPreview()
+      return false
+    }
+    if (this.#previewKind !== kind) {
+      this.#clearHoloPreview()
+      this.#previewKind = kind
+    }
+    if (!this.#previewHolo) {
+      this.#previewHolo = this.sc2.createPlacementHologram(kind)
+      if (this.#previewHolo) {
+        this.scene.add(this.#previewHolo.root)
+      }
+    }
+    const groundY = this.heightAt?.(pos.x, pos.y) ?? 0
+    if (this.#previewHolo) {
+      const dt = this.#lastPreviewTime === null ? 0.016 : Math.max(0, Math.min(0.1, time - this.#lastPreviewTime))
+      this.#lastPreviewTime = time
+      this.#previewHolo.root.position.set(pos.x, groundY, pos.y)
+      this.#previewHolo.update({
+        dt,
+        opacity: allowed ? null : 0.68,
+        invalid: !allowed,
+        scaleRatio: 1,
+      })
+    }
+
+    const r = D[kind]?.r ?? 40
+    const gridColor = allowed ? 0x16df84 : 0xee2c1d
+    this.gridPad.visible = true
+    this.gridPad.position.set(pos.x, 0.9 + groundY, pos.y)
+    this.gridPad.scale.setScalar(r)
+    this.gridPad.material.color.setHex(gridColor)
+
+    const cells = Math.max(2, Math.min(6, Math.round((r * 2) / 30)))
+    const step = (r * 2) / cells
+    const segs = this.relief ? 6 : 1
+    for (let i = 0; i <= cells; i++) {
+      const offset = -r + i * step
+      this.line(
+        Array.from({length: segs + 1}, (_, s) => [pos.x - r + (2 * r * s) / segs, pos.y + offset]),
+        gridColor,
+      )
+      this.line(
+        Array.from({length: segs + 1}, (_, s) => [pos.x + offset, pos.y - r + (2 * r * s) / segs]),
+        gridColor,
+      )
+    }
+    return true
   }
   line(points, color) {
     let line = this.lines.children[this.n++]
@@ -149,6 +227,8 @@ export class Guides {
     this.relief = hasRelief(frame.map)
     this.n = 0
     this.disc.visible = false
+    this.gridPad.visible = false
+    let usedHoloPreview = false
     for (const e of selection) if (e.rally) {
       const dx = e.rally.x - e.x, dz = e.rally.y - e.y
       const n = this.relief ? Math.max(1, Math.ceil(Math.hypot(dx, dz) / 8)) : 1
@@ -175,7 +255,8 @@ export class Guides {
       const kind = mode.slice(6), r = D[kind].r
       const snappedGeyser = isGasExtractorKind(kind) ? findOpenGeyser(cursor, frame.entities) : undefined
       const previewPos = snappedGeyser ?? cursor
-      const color = siteAllowed(kind, cursor, frame.entities, 0, frame.map) ? 0x098758 : 0xcf2a19
+      const allowed = siteAllowed(kind, cursor, frame.entities, 0, frame.map)
+      const color = allowed ? 0x098758 : 0xcf2a19
       // Show friendly Pylon power fields when placing Protoss structures, or Creep rings when placing Zerg structures!
       if (isSc2ProtossKind(kind) && kind !== 'sc2_nexus' && kind !== 'sc2_pylon' && kind !== 'sc2_assimilator') {
         for (const e of frame.entities) {
@@ -192,13 +273,16 @@ export class Guides {
           }
         }
       }
-      this.disc.visible = true
-      this.disc.position.set(previewPos.x, 1 + (this.heightAt?.(previewPos.x, previewPos.y) ?? 0), previewPos.y)
-      this.disc.scale.setScalar(r)
-      if (this.relief || this.discRaised) fitRing(this.disc, this.relief ? heightAt : () => 0)
-      this.discRaised = this.relief
-      this.disc.material.color.setHex(color)
-      this.circle(previewPos, r, color)
+      usedHoloPreview = this.#syncHoloPreview(kind, previewPos, allowed, time)
+      if (!usedHoloPreview) {
+        this.disc.visible = true
+        this.disc.position.set(previewPos.x, 1 + (this.heightAt?.(previewPos.x, previewPos.y) ?? 0), previewPos.y)
+        this.disc.scale.setScalar(r)
+        if (this.relief || this.discRaised) fitRing(this.disc, this.relief ? heightAt : () => 0)
+        this.discRaised = this.relief
+        this.disc.material.color.setHex(color)
+        this.circle(previewPos, r, color)
+      }
       if (
         kind === 'turret' || kind === 'sc2_missile_turret' || kind === 'sc2_planetary_fortress' ||
         kind === 'sc2_photon_cannon' || kind === 'sc2_spine_crawler' || kind === 'sc2_spore_crawler'
@@ -213,15 +297,23 @@ export class Guides {
       else if (mode === 'ability:land_building' && selection[0]) {
         const kind = selection[0].kind, r = D[kind].r
         const ok = siteAllowed(kind, cursor, frame.entities.filter(a => a.id !== selection[0].id), 0, frame.map)
-        this.circle(cursor, r, ok ? 0x098758 : 0xcf2a19)
+        usedHoloPreview = this.#syncHoloPreview(kind, cursor, ok, time)
+        if (!usedHoloPreview) {
+          this.circle(cursor, r, ok ? 0x098758 : 0xcf2a19)
+        }
       }
+    }
+    if (!usedHoloPreview && this.#previewKind) {
+      this.#clearHoloPreview()
     }
     this.push.draw(selection, mode === 'push' ? cursor : null, time, heightAt)
     for (const line of this.lines.children.slice(this.n)) line.visible = false
   }
   dispose() {
+    this.#clearHoloPreview()
     this.push.dispose()
     release(this.disc)
+    release(this.gridPad)
     for (const line of [...this.lines.children]) release(line)
     this.lines.removeFromParent()
   }
