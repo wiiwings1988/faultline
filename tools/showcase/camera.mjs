@@ -6,8 +6,9 @@ export function resetCamera(s){
   const burst=s.id==='marine'&&s.clip===2
   const vent=s.id==='firebat'&&s.clip===4
   const unit=units[s.id]
-  s.angle=s.field?.38:shot?1.13:burst?.84:vent?.7:unit.angle
-  s.elevation=s.field?.83:shot?.35:burst?.28:vent?.45:unit.elevation
+  const part=unit.parts?.[s.part]
+  s.angle=s.field?.38:shot?1.13:burst?.84:vent?.7:(part?.angle??unit.angle)
+  s.elevation=s.field?.83:shot?.35:burst?.28:vent?.45:(part?.elevation??unit.elevation)
   s.zoom=1;s.spin=false
 }
 
@@ -20,6 +21,14 @@ export function resize(stage,s){
   const bottom=small?115:h<=585?83:Math.max(116,h*.14)
   s.fit=clamp((h-top-bottom)/(.764*h),.41,1)
   s.rise=clamp((bottom-top)*.5/h,-.08,.09)
+  if(units[s.id].still&&s.reference){
+    const crop=document.querySelector('#art .artcrop').getBoundingClientRect()
+    const panel=host.getBoundingClientRect()
+    if(crop.height&&panel.height){
+      s.fit=crop.height/panel.height
+      s.rise=.5-(crop.top-panel.top+crop.height/2)/panel.height
+    }
+  }
   const scale=Math.min(devicePixelRatio||1,Math.sqrt((s.field?2220000:3800000)/(w*h)),2.2)
   stage.resize(Math.max(2,Math.round(w*scale)),Math.max(2,Math.round(h*scale)))
 }
@@ -50,7 +59,7 @@ export function cameraControls(host,s,refresh){
     if(dist){zoom(distance()/dist);return}
     const gain=4.5/Math.max(480,Math.min(innerWidth,innerHeight))
     s.angle-=(e.x-last.x)*gain
-    s.elevation=clamp(s.elevation+(e.y-last.y)*gain,.035,1.5)
+    s.elevation=clamp(s.elevation+(e.y-last.y)*gain,Math.min(.035,units[s.id].elevation),1.5)
     refresh()
   }
   host.onpointerup=host.onpointercancel=host.onlostpointercapture=e=>pointers.delete(e.pointerId)

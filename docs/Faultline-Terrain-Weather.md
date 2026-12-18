@@ -224,7 +224,7 @@ node test/browser.mjs
 | --- | --- | --- | --- |
 | [断潮矿湾雨地](../StarCraft3.html?map=coastal&scene=terrain&weather=rain&fog=0&rev=bay-pools04) | 水面、涟漪和倒影跟随[随时间变化的积水量](../src/presentation/stage/environment/README.md#雨地水膜)，地面水膜独立 | 主工程构建完成，已补充积水时序用例 | 未跑测试。积水和退水节奏、暂停、动态倒影与性能待验收 |
 | 断潮矿湾[雨景](../StarCraft3.html?map=coastal&scene=terrain&weather=rain&fog=0&rev=impact01)与[雪景](../StarCraft3.html?map=coastal&scene=terrain&weather=snow&fog=0&rev=flight01) | 雨滴落地后在岩土上短促飞溅，在水洼与水域扩散。见[天气组件](../src/presentation/stage/environment/weather/README.md) | 主工程构建完成。制作人认可雪花观感 | 未跑测试。海陆落点、飞溅可读性、强风与局部冲击、暂停及性能待验收 |
-| [兵种制作规范 2.0](Soldier-Production.md) | 收录各兵种共用的场景光照、队色、真实投影、脚底接触、雪迹和天气对照方法 | [火蝠](units/firebat/README.md)胸徽导出与 HUD 共用原版标志。[机枪兵](units/marine/README.md)采用 05 A3 低背包，取消推进器和喷气。08 左臂盾和面罩队色待评审 | 选标暂缓。机枪兵尚未建模或接入场景 |
+| [兵种制作规范 2.0](Soldier-Production.md) | 收录各兵种共用的场景光照、队色、真实投影、脚底接触、雪迹和天气对照方法 | [火蝠](units/firebat/README.md)胸徽与 HUD 共用原标志。[机枪兵 08](units/marine/README.md)带左臂盾与队色面罩，GM 可投放蓝红双方，已接入场景光照、真实投影、雪地接触与脚印 | 已构建，未测试。队色、盾板、步态、射击和性能待实机验收 |
 | [断潮矿湾积雪与融雪](../StarCraft3.html?map=coastal&scene=terrain&weather=snow&fog=0&rev=snowpack01) | [累计雪量](../src/presentation/stage/environment/README.md#积雪厚度)驱动地面、草根遮埋、岩帽和残雪接触。保留薄雪露土与足迹回填 | 主工程已构建。制作人此前认可道路薄雪边缘与雪花观感 | 未跑测试。积雪、融雪、残雪足迹、换天气与性能待验收 |
 | [雪地接触](../StarCraft3.html?map=coastal&scene=terrain&weather=snow&fog=0) | 取消整圈压雪和雪地径向阴影贴片。脚底随动画，履带与底座按实际轮廓取样，保留模型投影和历史印迹 | 主工程构建完成，打开海岸开局画面。选中圈按局部雪面高度留净空 | 未跑测试。行走、转向、坡地、菌毯交叠、回填与性能待验收 |
 | [火蝠装甲与投影](../src/presentation/models/firebat/asset.mjs) | 沿用统一场景光。战场铸铁外甲稍提亮、调暖，火蝠关闭圆形接触阴影贴片，保留模型投影和选中圈 | 制作人确认上版半透感消失。本轮已独立静态复核并构建 | 本轮未自测。雨地轮廓、贴地感、坡地行走和阵亡待实机复查 |
@@ -355,6 +355,7 @@ node test/browser.mjs
 | 2026-12-17 | 制作人认可机枪兵上一版外形，要求避免背包持续喷火 | [制作卡](units/marine/README.md)记录起步短喷和兴奋剂生效后首次蹬地加强的提案，具体时机待确认。未改运行时，未构建、未测试。 |
 | 2026-12-17 | 制作人认为背包推进器削弱兵种层级差异，取消机枪兵助推设计 | 回到[05 右列 A3](units/marine/Marine-05-RTS.png)，保留肩甲和背包顶盖队色。兴奋剂机制不变，06 喷气稿仅存档。只更新设计记录，未构建、未测试。 |
 | 2026-12-17 | 制作人要求按 A3 对照战斗护盾升级前后，并试画玩家色面罩 | [08 正面](units/marine/Marine-08.png)与[红蓝斜俯视](units/marine/Marine-08-RTS.png)均从基础型起加入透明队色镀膜，升级后左前臂加盾。盾板尺寸和镀膜深浅待评审。仅概念图，未建模、未构建、未测试。 |
+| 2026-12-17 | 制作人要求装上手盾，查看本地二代模型与特效后制作局内样兵 | [机枪兵 08](units/marine/README.md)已生成两档 GLB、头像、枪口效果和低模离线静帧。通过原入口 GM 投放，使用独立的临时对局参数。未改默认阵容、科技和生产，未引入二代机枪兵资产。构建成功，未跑测试及实机验收，未更新验收基线。 |
 | 2026-12-17 | 在 SC2 人族迁移分支中，制作人要求建立 `UIManager` 与“每页一套独立文件”的按需加载 UI 框架，并将主菜单独立出来、把原版两军对垒背景场景完整归口至主菜单目录下 | 新增 `src/presentation/ui/`（`UIManager` + `pages/main-menu`、`pages/campaign`、`pages/versus-lobby`、`pages/battle-hud`）；由 `tools/ui/build_main_menu_scene.mjs` 从 `experiments/firebat-field/` 无损提取原版 WebGL2+2D FX 半岛对垒场景与二进制资产（`assets/ui/main-menu/scene/`）至 `src/presentation/ui/pages/main-menu/scene/`，仅在 `UIManager` 加载 `main-menu` 时按需挂载与驱动，离开主菜单即休眠拆卸，局内 `Stage` 与 `hud/style.css`（还原 331 行纯局内样式）完全解耦。仅构建，按约定未自测，待制作人验收。 |
 
 ## LT独立复刻 · 当前快速迭代

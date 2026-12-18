@@ -32,8 +32,12 @@
   }))
   async function bytes(id,level){
     const file='assets/'+id+'-'+level+'.js'
-    if(!manifest.assets[file])throw Error('未登记模型 '+id)
-    const {payload}=await script(file,manifest.assets[file])
+    const local=manifest.local?.[file]
+    if(!local&&!manifest.assets[file]){
+      if(id==='PLACEHOLDER_SC2')throw Error('缺少本地机枪兵参考，请按 tools/showcase/README.md 准备模型并重新构建展示。')
+      throw Error('未登记模型 '+id)
+    }
+    const {payload}=await script(local?.file??file,local?.revision??manifest.assets[file])
     if(Uint8Array.fromBase64)return Uint8Array.fromBase64(payload)
     const data=atob(payload),array=new Uint8Array(data.length)
     for(let i=0;i<data.length;i++)array[i]=data.charCodeAt(i)

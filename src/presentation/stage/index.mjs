@@ -65,7 +65,7 @@ export class Stage {
     this.previousDraw=null
     this.controls?.refresh()
   }
-  mountEnvironmentControls(parent,selectMap,debugDeath,inspectMap,gmUnits,debugMarine){
+  mountEnvironmentControls(parent,selectMap,debugDeath,inspectMap,gmUnits,debugMarine,voicePack){
     const trigger=debugDeath && ((cause,preview,deathType)=>{
       const ids=debugDeath(cause,deathType)
       if(preview) this.actors.previewExplosion(ids,preview)
@@ -75,7 +75,7 @@ export class Stage {
         this.configureEnvironment({fogVisible:false})
         this.focusStorm(place)
         this.controls.refresh()
-      },inspectMap,gmUnits,debugMarine)
+      },inspectMap,gmUnits,debugMarine,voicePack)
   }
   focusStorm(place){
     const point=this.region?.views[place]

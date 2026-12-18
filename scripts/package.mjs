@@ -24,7 +24,7 @@ try {
     'docs/Soldier-Production.md','docs/Soldier-Engineering.md','docs/Combat-Feedback.md',...unitDocs]
   mkdirSync(join(repo,'docs'),{recursive:true})
   const files=['.github','.gitignore','.gitattributes','package.json','package-lock.json','tsconfig.json','build.mjs',
-    'src','tests','scripts','tools','assets',...requiredDocs]
+    'UnitShowcase.html','src','tests','scripts','tools','assets',...requiredDocs]
   for(const file of files) cpSync(file,join(repo,file),{recursive:true,filter:p=>!skip.has(basename(p))})
   // Preserve the same relative launcher even before the first build in a clean checkout.
   const entry='StarCraft3.html'

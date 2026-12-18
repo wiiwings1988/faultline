@@ -46,22 +46,28 @@ function hold(n,ready,swing,breath,fall,kick){
   }
 }
 
-function step(n,side,phase,walk,ready,fall,buckle){
+// Keep the heel in contact while the pelvis moves back. Solve the two leg
+// segments once from the ankle target, then undo their rotation at the boot.
+function step(n,side,phase,walk,ready,loss,t){
   const suffix=side<0?'_R':'_L'
   const thigh=n['Thigh'+suffix],shin=n['Shin'+suffix],boot=n['Boot'+suffix]
   const stride=phase+(side<0?0:.5),u=stride%1
   const pass=Math.max(0,-sin(tau*u))
-  const dz=walk*.319*cos(tau*u)+side*(.072+.064*ready)*(1-walk)
-  const dy=n.Pelvis.position.y-.205-walk*.174*pass*pass
-  const dx=side*(.078-.038*walk)-n.Pelvis.position.x
+  const slide=loss*smoothstep(t,.30+side*.045,.85+side*.04)
+  const pitch=-1.28*slide
+  const ankle=.205*cos(pitch)-.224*sin(pitch)
+  const planted=walk*.319*cos(tau*u)+side*(.072+.064*ready)*(1-walk)
+  const dz=lerp(planted-loss*n.Pelvis.position.z,.75-side*.023,slide)
+  const dy=n.Pelvis.position.y-ankle-walk*.174*pass*pass
+  const dx=side*(.078-.038*walk+.076*slide)-n.Pelvis.position.x
   const d=Math.min(.8349,Math.hypot(dy,dx,dz))
   const knee=Math.acos(T.MathUtils.clamp((d*d-.45*.45-.385*.385)/(2*.45*.385),-1,1))
   const hip=Math.atan2(.385*sin(knee),.45+.385*cos(knee))+Math.atan2(dz,Math.hypot(dy,dx))
   const sweep=Math.atan2(dx,dy)
-  thigh.rotation.set(lerp(-hip,-1.45+side*.074,fall),0,sweep+fall*side*.195,'ZXY')
-  shin.rotation.x=lerp(knee,.204,fall)
-  boot.rotation.set(hip-knee+pass*walk*.35+fall*.22,side*(.13-.07*walk),-sweep,'XZY')
-  if(buckle>0)boot.rotation.x+=buckle*.11
+  thigh.rotation.set(-hip,0,sweep,'ZXY')
+  shin.rotation.x=knee
+  boot.rotation.set(hip-knee+pass*walk*.35,side*(.13-.07*walk),-sweep,'XZY')
+  if(slide)boot.rotateX(pitch)
 }
 
 // Coordinate origin is on the floor, hips carry the whole upper body.
@@ -72,18 +78,22 @@ export function pose(n,name,t){
   const ready=shot
   const breathe=sin(a)*(1-walk)*(1-loss),swing=sin(a)*walk
   const buckle=loss*smoothstep(t,.045,.39),fall=loss*smoothstep(t,.23,.77)
-  const hit=fall*(1-smoothstep(t,.78,1.05))*Math.sin((t-.77)*32)
+  // The pack hits once at .77 s. Its weight stays planted while the helmet
+  // and the braced forearms finish settling. No vibration in free fall.
+  const settle=loss*smoothstep(t,.77,.99)
+  const brace=loss*smoothstep(t,.34,.89)
   let kick=0
   if(shot)for(const peak of RIFLE_PULSES)kick+=Math.exp(-(((t-peak-.018)/.027)**2))
-  n.Pelvis.position.set(.036*swing+.055*fall,.995-.028*ready-walk*(.062+.027*cos(a*2))-.203*buckle-.396*fall+.026*hit,-.062*ready-.14*buckle)
+  n.Pelvis.position.set(.036*swing+.045*fall,.995-.028*ready-walk*(.062+.027*cos(a*2))-.203*buckle-.366*fall-.012*settle,-.062*ready-.14*buckle-.154*fall)
   n.Pelvis.rotation.set(0,0,walk*.039*sin(a))
-  n.Chassis.rotation.set(.013*breathe+.125*walk+.107*ready-.05*kick-1.52*fall+.18*buckle-.065*hit,
-    -.09*swing-.078*ready+.34*fall,-.041*swing-.13*fall)
-  n.Chassis.position.y=.045+.009*breathe
-  n.Helmet.rotation.set(-.044+.073*ready-.05*walk-.027*swing+.41*fall,
+  n.Chassis.rotation.set(.013*breathe+.125*walk+.107*ready-.05*kick-1.45*fall+.14*buckle+.026*settle,
+    -.09*swing-.078*ready+.11*fall,-.041*swing-.085*fall)
+  // Clearance for the two steel latches on the back of the pack.
+  n.Chassis.position.y=.045+.009*breathe+.016*fall
+  n.Helmet.rotation.set(-.044+.073*ready-.05*walk-.027*swing+.39*fall-.105*settle,
     -.168*(1-ready)+.123*ready+.112*swing+.099*breathe-.26*fall,.02*swing-.25*fall)
-  for(const side of [-1,1])step(n,side,phase,walk,ready,fall,buckle)
-  hold(n,ready,swing,breathe,fall,kick)
+  for(const side of [-1,1])step(n,side,phase,walk,ready,loss,t)
+  hold(n,ready,swing,breathe,brace,kick)
 }
 
 export function clips({nodes,bones}){

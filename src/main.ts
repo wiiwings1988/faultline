@@ -4,7 +4,7 @@ import {Session} from './application/session.ts'
 import {WorkerMatch} from './platform/match.ts'
 import {Sound} from './platform/sound.ts'
 import {UnitVoices} from './presentation/voice/index.ts'
-import {voiceBank} from './presentation/voice/bank.ts'
+import {defaultVoicePack,voicePacks,type VoicePackId} from './presentation/voice/bank.ts'
 import {createSound} from './platform/heat.mjs'
 import {Stage} from './presentation/stage/index.mjs'
 import {BattlefieldInput} from './presentation/input.ts'
@@ -45,7 +45,6 @@ async function boot() {
   const stage = new Stage(arena, document.querySelector<HTMLCanvasElement>('#labels')!, chunkLoader)
   stage.setSkinMode(initialSkin)
   await stage.load()
-
   const requested = visual.get('map')
   const initialMap: MapId = requested === 'storm' || requested === 'coastal' ? requested : 'training'
   stage.configureEnvironment({
@@ -58,7 +57,8 @@ async function boot() {
   const sound = new Sound(), exhaust = createSound()
   sound.bindSc2Sfx(chunkLoader)
   const match = new WorkerMatch(manual, accept, fail)
-  const voices = new UnitVoices(voiceBank, sound.voice, point => {
+  let currentVoicePack: VoicePackId = visual.get('voice') === 'sc1' ? 'sc1' : defaultVoicePack
+  const voices = new UnitVoices(voicePacks[currentVoicePack], sound.voice, point => {
     const {x, y, w, h} = stage.camera.bounds()
     return point.x >= x && point.x <= x + w && point.y >= y && point.y <= y + h
   }, chunkLoader)
@@ -173,6 +173,14 @@ async function boot() {
     (team: 0 | 1) => {
       desk.close()
       session.debugMarine(team)
+    },
+    {
+      get: () => currentVoicePack,
+      set: (pack: string) => {
+        if (pack !== 'sc1' && pack !== 'sc2') return
+        currentVoicePack = pack
+        voices.setBank(voicePacks[pack])
+      },
     },
   )
 

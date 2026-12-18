@@ -5,6 +5,7 @@ out/
 dist/
 .DS_Store
 *.log
+__pycache__/
 # Historical studies remain in the original workspace, outside the active training project.
 /archive/
 /experiments/

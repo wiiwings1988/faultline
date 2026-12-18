@@ -1,4 +1,4 @@
-// Separate from the live HUD reel. Build both team palettes once, so opening
+// Build both team palettes once, so opening
 // the showcase from file:// never requires readback from a tainted canvas.
 import {createCanvas,loadImage} from '@napi-rs/canvas'
 import {writeFile} from 'node:fs/promises'
@@ -33,3 +33,13 @@ ctx.putImageData(red,half,0)
 const out=atlas.encodeSync('webp',91)
 await writeFile(new URL('assets/units/marine/08/comms.webp',root),out)
 console.log('comms.webp · 2 palettes · 18 cels per palette ·',out.length,'bytes')
+
+// The live display occupies 95 CSS pixels. Ship a smaller atlas for it and
+// leave the 400-pixel originals out of the match's offline module graph.
+const hud=createCanvas(960,960)
+const small=hud.getContext('2d')
+small.imageSmoothingQuality='high'
+small.drawImage(atlas,0,0,960,960)
+const reel=hud.encodeSync('webp',90)
+await writeFile(new URL('assets/units/marine/08/comms-hud.webp',root),reel)
+console.log('comms-hud.webp · 160 px per cel ·',reel.length,'bytes')

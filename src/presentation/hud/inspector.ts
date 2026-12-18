@@ -2,7 +2,7 @@ import {D, HZ, isGasExtractorKind, type Entity, type SkinMode} from '../../domai
 import {SC2_TERRAN_STATS, SC2_UPGRADES, isSc2Kind, isSc2ProtossKind, isSc2WorkerKind, isSc2ZergKind} from '../../units/sc2-terran.ts'
 import type {HudView} from '../../application/contracts.ts'
 import firebatReel from '../../../assets/units/firebat/07/portrait.webp'
-import marineReel from '../../../assets/units/marine/08/portrait.webp'
+import {MarinePortrait} from './marine-portrait.ts'
 import {glyph} from './glyphs.ts'
 import {icon, resolveWireframeUrl} from './icons.ts'
 import {wire} from './scanner.mjs'
@@ -22,10 +22,8 @@ const orders: Record<string, string> = {
 }
 const bands = {
   idle: [0, 24], basic: [24, 8], push: [32, 12], vent: [44, 24],
-  ready: [0, 32], march: [32, 8], salvo: [40, 12],
 } as const
 const percent = (value: number) => Math.round(Math.max(0, Math.min(1, value)) * 100) + '%'
-
 const status = (e: Entity) => {
   if (e.team !== 0) return e.team === 1 ? '敌方' : '中立'
   if ((e.build ?? 1) < 1) {
@@ -46,11 +44,10 @@ const status = (e: Entity) => {
   return orders[e.order ?? ''] ?? '就绪'
 }
 
-/** Supports Firebat 07 & Marine 08 baked 16-column atlases, Striker wireframe, and SC2 dynamic wireframes. */
+/** Supports Firebat 07 reel, Marine 047 expressive comms receiver, Striker scanner, and SC2 dynamic wireframes. */
 class Portrait {
   private readonly firebatImg = new Image()
-  private readonly marineImg = new Image()
-  private image = this.firebatImg
+  private readonly marine: MarinePortrait
   private screen: HTMLElement
   private canvas: HTMLCanvasElement
   private mode = ''
@@ -61,27 +58,29 @@ class Portrait {
   constructor(screen: HTMLElement) {
     this.screen = screen
     this.canvas = screen.querySelector('canvas')!
-    this.firebatImg.onload = this.marineImg.onload = () => this.paint()
+    this.marine = new MarinePortrait(this.canvas.getContext('2d')!)
+    this.firebatImg.onload = () => this.paint()
     this.firebatImg.src = firebatReel
-    this.marineImg.src = marineReel
   }
   private paint(): void {
     const n = this.index
-    if (!this.mode || n < 0 || !this.image.complete || !this.image.naturalWidth) return
+    if (!this.mode || n < 0 || !this.firebatImg.complete || !this.firebatImg.naturalWidth) return
     const ctx = this.canvas.getContext('2d')!
     ctx.clearRect(0, 0, 128, 128)
-    ctx.drawImage(this.image, n % 16 * 128, Math.floor(n / 16) * 128, 128, 128, 0, 0, 128, 128)
+    ctx.drawImage(this.firebatImg, n % 16 * 128, Math.floor(n / 16) * 128, 128, 128, 0, 0, 128, 128)
   }
-  render(e: Entity | undefined, tick: number, skinMode: SkinMode): void {
-    const useCustomFirebatAtlas = (e?.kind === 'firebat' || e?.kind === 'sc2_firebat') && skinMode === 'custom'
-    const useCustomMarineAtlas = (e?.kind === 'marine' || e?.kind === 'sc2_marine') && skinMode === 'custom'
-    const wfUrl = e ? resolveWireframeUrl(e.kind, skinMode, e.wireframeKey) : undefined
-    const identity = `${e?.id}:${e?.kind}:${e?.team}:${skinMode}:${e?.wireframeKey ?? ''}`
+  render(e: Entity | undefined, frame: HudView['frame'], skinMode: SkinMode): void {
+    const {tick} = frame
+    const comms = this.marine.render(e, frame, skinMode === 'custom')
+    const useCustomFirebatAtlas = !comms && (e?.kind === 'firebat' || e?.kind === 'sc2_firebat') && skinMode === 'custom'
+    const wfUrl = !comms && e ? resolveWireframeUrl(e.kind, skinMode, e.wireframeKey) : undefined
+    const identity = comms && !e
+      ? `signal-loss:${skinMode}`
+      : `${e?.id}:${e?.kind}:${e?.team}:${skinMode}:${comms ? 'comms' : (e?.wireframeKey ?? '')}`
     if (identity !== this.identity) {
       this.identity = identity
       this.screen.dataset.team = String(e?.team ?? 0)
-      this.canvas.hidden = !useCustomFirebatAtlas && !useCustomMarineAtlas && e?.kind !== 'striker'
-      this.image = useCustomMarineAtlas ? this.marineImg : this.firebatImg
+      this.canvas.hidden = !comms && !useCustomFirebatAtlas && e?.kind !== 'striker'
       const slot = this.screen.querySelector('i')!
       if (this.canvas.hidden) {
         if (wfUrl) {
@@ -105,6 +104,7 @@ class Portrait {
       }
       return
     }
+    if (comms) return
     if (e?.kind === 'striker') {
       if (this.index !== tick) {
         wire(this.canvas.getContext('2d'), 0, 0, 128, 128, e.hp / D[e.kind].hp, tick / HZ)
@@ -112,20 +112,15 @@ class Portrait {
       }
       return
     }
-    const isMarine = useCustomMarineAtlas
-    const burstActive = this.mode === 'salvo' && tick >= this.born && tick - this.born < bands.salvo[1] * HZ / 20
-    const mode = isMarine
-      ? (e?.firing || (!e?.moving && burstActive) ? 'salvo' : e?.moving ? 'march' : 'ready')
-      : (e?.firebat?.mode ?? (e?.firing ? 'basic' : 'idle'))
+    const mode = e?.firebat?.mode ?? (e?.firing ? 'basic' : 'idle')
     if (mode !== this.mode || this.born > tick) {
       this.mode = mode
       this.born = tick
     }
     const [start, count] = bands[mode]
-    const step = Math.floor((tick - this.born) * (mode === 'salvo' ? 20 : 12) / HZ)
+    const step = Math.floor((tick - this.born) * 12 / HZ)
     const pose = mode === 'basic' ? [0, 1, 2, 1][step % 4] : mode === 'vent' ? Math.min(count - 1, step) : step % count
-    const perTeam = isMarine ? 52 : 68
-    const index = (e?.team === 1 ? perTeam : 0) + start + pose
+    const index = (e?.team === 1 ? 68 : 0) + start + pose
     if (this.index === index) return
     this.index = index
     this.paint()
@@ -254,7 +249,7 @@ export class Inspector {
 
   render({selection, frame, skinMode}: HudView): void {
     const e = selection.find(s => s.kind === 'firebat' || s.kind === 'sc2_firebat') ?? selection[0]
-    this.portrait.render(e, frame.tick, skinMode)
+    this.portrait.render(e, frame, skinMode)
     const signature = skinMode + '|' + (selection.map(s => s.id + ':' + s.kind).join(',') || '-')
     if (this.lastSelection !== signature) {
       this.lastSelection = signature

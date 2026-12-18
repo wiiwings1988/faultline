@@ -31,7 +31,7 @@ export class UnitVoices implements UnitVoicePort {
   private tick = -1
   private clicks?: {id: number, tick: number, count: number}
   private lang: VoiceLang = 'zh'
-  private readonly bank: VoiceBank
+  private bank: VoiceBank
   private readonly channel: Channel
   private readonly inView: (p: Pos) => boolean
   private readonly loader?: ChunkLoaderPort
@@ -53,6 +53,14 @@ export class UnitVoices implements UnitVoicePort {
     if (this.lang === lang) return
     this.lang = lang
     this.silence()
+  }
+
+  setBank(bank:VoiceBank) {
+    if (this.bank===bank) return
+    this.silence()
+    this.bank=bank
+    this.last.clear()
+    this.variants.clear()
   }
 
   silence() {
@@ -78,7 +86,8 @@ export class UnitVoices implements UnitVoicePort {
   }
 
   private resolveSet(kind: Entity['kind']): VoiceSet | undefined {
-    // Use eager bank for zh firebat immediately if present; lazy pack for en firebat or any SC2 unit!
+    // Eager bank holds active custom Firebat voice pack (SC2 Mandarin or SC1 Classic English)
+    if (kind === 'firebat' && this.bank.firebat) return this.bank.firebat
     if (this.lang === 'zh' && this.bank[kind]) return this.bank[kind]
     const vkey = sc2VoiceKeyForKind(kind)
     if (!vkey) return this.bank[kind]

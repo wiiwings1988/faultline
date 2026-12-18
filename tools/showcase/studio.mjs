@@ -2,21 +2,32 @@ import * as T from 'three'
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import {Lighting} from './lighting.mjs'
 import {MarineStage} from './units/marine.mjs'
+import {Marine09Stage} from './units/marine09.mjs'
+import {Marine10Stage} from './units/marine10.mjs'
+import {Marine11Stage} from './units/marine11.mjs'
+import {createCandidate} from './units/candidate.mjs'
 import {FirebatStage} from './units/firebat.mjs'
 import {classicStage} from './units/classic.mjs'
 import {units} from './catalog.mjs'
 
-const adapters={marine:MarineStage,firebat:FirebatStage}
+const adapters={marine:MarineStage,marine09:Marine09Stage,marine10:Marine10Stage,
+  marine11:Marine11Stage,firebat:FirebatStage}
 export async function createStage(s,bytes){
   const canvas=document.createElement('canvas')
   const {id,team,field}=s
   canvas.setAttribute('aria-label',units[id].title+'三维模型，拖动旋转，滚轮缩放')
+  if(s.preview){
+    const asset=await createCandidate(bytes.buffer)
+    const stage=new Studio(canvas,asset,false,0,id)
+    stage.triangles=asset.triangles
+    return stage
+  }
   if(units[id].classic)return Object.assign(classicStage(id,canvas,bytes),{canvas})
   const gltf=await new GLTFLoader().parseAsync(bytes.buffer,'')
   let triangles=0
-  gltf.scene.traverse(o=>{if(o.isMesh)triangles+=o.geometry.index.count/3})
+  gltf.scene.traverse(o=>{if(o.isMesh)triangles+=(o.geometry.index?.count??o.geometry.attributes.position.count)/3})
   const Adapter=adapters[id]
-  const stage=new Studio(canvas,new Adapter(gltf),field,team,id)
+  const stage=new Studio(canvas,new Adapter(gltf),field,id==='marine11'?s.team11:team,id)
   stage.triangles=triangles
   return stage
 }
@@ -39,13 +50,15 @@ class Studio {
     this.light=new Lighting(this.scene,renderer,field,firebat)
     this.instances=Array.from({length:field?12:1},(_,i)=>{
       const item=asset.create(team,i)
-      if(field)item.root.position.set((i%4-1.5)*(firebat?4.3:2.17),0,(Math.floor(i/4)-1)*(firebat?4:2.27))
+      if(field)item.root.position.set((i%4-1.5)*(firebat?4.3:id==='marine09'?2.76:2.17),0,
+        (Math.floor(i/4)-1)*(firebat?4:id==='marine09'?2.86:2.27))
       this.scene.add(item.root)
       return item
     })
+    if(id==='marine11')this.setTeam=this.instances[0].setTeam
   }
   resize(w,h){this.renderer.setSize(w,h,false)}
-  duration(s){return units[this.id].clips[s.clip].duration}
+  duration(s){return units[this.id].still?0:units[this.id].clips[s.clip].duration}
   frame(s){
     const {camera,canvas,center}=this
     const {angle,elevation,field,clip,zoom}=s
@@ -59,6 +72,31 @@ class Studio {
     if(fire){center.z=5.75;w=17.6;h=7.4+7*Math.sin(elevation)*Math.abs(Math.cos(angle))}
     if(venting){center.z=-.6;w=7.6;h=5.9}
     if(fallen){center.y*=.81;center.z=-.4;h*=1.16;w*=1.29}
+    if(this.id==='marine09'){
+      center.z=s.preview?0:fallen?-.42:firing?.54:.24
+      w=fallen?4.8:firing?4.35:3.42
+    }
+    const aligned=units[this.id].still&&s.reference
+    if(this.id==='marine10'){
+      // The 1030 × 941 art crop and the model share the same projection.
+      // In compare mode fit comes from the actual crop height in the page.
+      center.set(0,(889-941/2)/370,0)
+      h=aligned?941/370:2.92
+      w=aligned?0:3.1
+    }
+    if(this.id==='marine11'){
+      const focus=this.asset.select(s.part)
+      if(focus){
+        center.copy(focus.center)
+        w=1.19*focus.width
+        h=1.2*(focus.height*Math.cos(elevation)+focus.width*Math.sin(elevation))
+      }else{
+        // The square S01-C drawing uses 500 pixels per metre.
+        center.set(0,1.188,0)
+        h=aligned?1254/500:2.94
+        w=aligned?0:3.08
+      }
+    }
     if(field){
       w=heavy?(fire?39:27):13.2
       h=heavy?(fire?34:23):11.5
@@ -66,7 +104,7 @@ class Studio {
     }
     const height=Math.max(h,w/aspect)/zoom/s.fit
     // Offset the optical centre a little right of the information column.
-    const off=s.compact||field?0:.035
+    const off=aligned||s.compact||field?0:.035
     camera.left=height*aspect*(-.5-off)
     camera.right=height*aspect*(.5-off)
     camera.top=height*(.5-s.rise)
@@ -80,6 +118,7 @@ class Studio {
     this.light.floor.material.uniforms.stride.value=s.stride
     for(const [i,instance] of this.instances.entries()){
       const phase=i===0?s.phase:(s.phase+i*.381966)%1
+      instance.inspect?.(s.inspection)
       instance.sample(s.clip,phase*this.duration(s),s.effects)
     }
     this.renderer.render(this.scene,this.camera)

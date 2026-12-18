@@ -1,11 +1,36 @@
 const study=id=>({high:'assets/showcase/'+id+'/high.glb',low:'assets/showcase/'+id+'/low.glb'})
 const clip=(name,duration,peak,repeat=1)=>({name,duration,peak,repeat})
+const marineArt='docs/units/marine/Marine-09-Study.png'
 export const units={
   marine:{
     title:'机枪兵',call:'MARINE',serial:'08',type:'人族',role:'基础步兵',gear:'前臂战斗护盾',
     models:{high:'assets/units/marine/08/Marine-08-High.glb',low:'assets/units/marine/08/Marine-08-Low.glb'},
     angle:.055,elevation:.143,stride:1.28,
     clips:[clip('待机',2.8),clip('行进',.68,null,3),clip('点射',.85,.167,3),clip('倒地',1.1,.77)]
+  },
+  marine09:{
+    title:'机枪兵 09',call:'MARINE',serial:'09',type:'人族',role:'高肩重甲',gear:'腰际持枪',
+    models:{high:'assets/units/marine/09/Marine-09-High.glb',low:'assets/units/marine/09/Marine-09-Low.glb'},
+    art:marineArt,
+    angle:-.96,elevation:.114,stride:2.113,
+    clips:[clip('待机',2.8),clip('持枪跑动',.667,null,3),clip('点射',.85,.167,3),clip('倒地',1.8,1.09)]
+  },
+  marine10:{
+    title:'机枪兵 10',call:'MARINE',serial:'10',type:'人族',role:'高肩重甲',gear:'静态高模',
+    models:{high:'assets/units/marine/10/Marine-10-High.glb'},
+    art:marineArt,angle:0,elevation:Math.atan(.082),still:true,clips:[]
+  },
+  marine11:{
+    title:'机枪兵 11',call:'MARINE',serial:'11',type:'人族',role:'左臂装配',gear:'静态高模',
+    models:{high:'assets/units/marine/11/Marine-11-High.glb'},
+    art:'docs/units/marine/Marine-S01-Carry.png',angle:0,elevation:.015,still:true,clips:[],
+    parts:{
+      all:{label:'整身'},bare:{label:'卸盾'},
+      arm:{label:'左臂',angle:.86,elevation:.29,show:['L1','L2','L3','SupportGlove']},
+      split:{label:'拆解',angle:.57,elevation:.18,show:['L1','L2','L3']},
+      outer:{label:'盾外',angle:1.45,elevation:.09,show:['L3']},
+      inner:{label:'盾背',angle:1.45-Math.PI,elevation:.045,show:['L3']}
+    }
   },
   firebat:{
     title:'火蝠',call:'FIREBAT',serial:'07',type:'人族',role:'重装步兵',gear:'双臂喷火器',

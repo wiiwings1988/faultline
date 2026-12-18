@@ -5,6 +5,9 @@ import {units} from './catalog.mjs'
 export const byId=id=>document.getElementById(id)
 export const pressed=(el,on)=>el.setAttribute('aria-pressed',String(Boolean(on)))
 const button=(name,id,label)=>'<button data-'+name+'="'+id+'">'+label+'</button>'
+export const teamButtons=`
+  <button data-team="0" title="蓝队" aria-label="蓝队"></button>
+  <button data-team="1" title="红队" aria-label="红队"></button>`
 const frame=`<div id="stage"></div>
 <div class="wrap" id="shell">
 <header><div class="brand"><svg viewBox="0 0 45 36"><path d="M1 32 18 3h8L9 32zM14 32l9-15 4 7-5 8zM26 12l4-7 15 27h-9z"/></svg><div><strong>断层前线</strong><small>FAULTLINE</small></div></div>
@@ -20,21 +23,39 @@ const frame=`<div id="stage"></div>
  <h1 id="name"></h1>
  <div class="latin" id="latin"></div>
  <div class="role" id="role"></div>
- <div id="teams" role="group" aria-label="队色">
-  <span>队色</span>
-  <button data-team="0" title="蓝队" aria-label="蓝队"></button>
-  <button data-team="1" title="红队" aria-label="红队"></button>
+ <div id="teams" class="team-swatches" role="group" aria-label="队色">
+  <span>队色</span>${teamButtons}
  </div>
  <div id="variants" class="switch" aria-label="挥镰动作版本">
   <button data-cut="old">原挥镰</button><button data-cut="new">强化挥镰</button>
  </div>
  <div class="inspection"><button id="reference" title="同屏查看 A3 定稿 (A)">
  <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="9" r="2"/><path d="M4 17l5-4 3 3 4-5 5 6"/></svg>原画对照</button>
+ <button id="inspectSuit" title="循环切换材质、三角网格和蒙皮权重 (W)" hidden>显示线框</button>
+ <button id="motionCompare" title="查看动作对照 (C)" aria-haspopup="dialog"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M12 4v16M6 10l3 2-3 2zM16 10l3 2-3 2z"/></svg>动作对照</button>
  <button id="comms" title="查看通讯头像 (H)" aria-haspopup="dialog"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><circle cx="12" cy="10" r="3"/><path d="M6 18q6-9 12 0"/></svg>通讯头像</button></div>
+ <div id="influenceKey" hidden>蓝灰　单骨　 · 　金　双骨　 · 　橙　三骨</div>
+ <button id="chooseModels" title="仅在本机读取，不会上传文件" hidden>对照本地 GLB</button>
+ <input id="localFiles" type="file" accept=".glb" multiple hidden>
 </section>
+<nav id="assemblies" hidden aria-label="机枪兵左臂装配与观察方向">
+ <span id="assemblyKey" hidden>L1　前臂甲　 ·　 L2　盾座　 ·　 L3　盾板</span>
+ <div id="partList" class="switch" role="group" aria-label="查看分件"></div>
+ <div class="switch" role="group" aria-label="左侧机位">
+  <button data-side="left" title="角色左前侧 (X)">左前侧</button>
+  <button data-side="profile" title="角色正左侧 (Shift + X)">正左侧</button>
+ </div>
+</nav>
+<nav id="localReview" hidden aria-label="本地三维候选件">
+ <button id="previousFile" title="上一件">‹</button>
+ <div><small id="localPosition"></small><strong id="localName"></strong></div>
+ <button id="nextFile" title="下一件">›</button>
+ <button id="compareDrawing">对照原画</button>
+ <button id="leavePreview">返回 09</button>
+</nav>
 <aside id="art" hidden>
  <div class="artcrop"><img src="docs/units/marine/Marine-08.png" alt="A3 持盾定稿"></div>
- <div>原画　/　A3 持盾版</div><button id="closeArt" aria-label="收起原画">×</button>
+ <div id="artCaption">原画　/　A3 持盾版</div><button id="closeArt" aria-label="收起原画">×</button>
 </aside>
 <div class="tools">
 <button id="spin" title="自动环绕 (R)" aria-label="自动环绕" aria-pressed="false"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="4.2" ry="4.2"/><path d="M4 8C1 10 1 14 4 16c4 3 12 3 16 0 3-2 3-6-1-8l-2-1m0 0 1 4m-1-4 4-1"/></svg></button>
@@ -72,22 +93,66 @@ export function identity(id){
   byId('name').textContent=u.title
   byId('latin').textContent=u.call
   byId('role').innerHTML=u.role+'<span>/</span>'+u.gear
-  byId('teams').hidden=Boolean(u.classic)
+  byId('shell').classList.toggle('still',!!u.still)
+  byId('stage').classList.toggle('still',!!u.still)
+  byId('shell').classList.toggle('parts-view',!!u.parts)
+  byId('assemblies').hidden=!u.parts
+  byId('partList').innerHTML=Object.entries(u.parts??{}).map(([key,part])=>button('part',key,part.label)).join('')
+  for(const panel of document.querySelectorAll('#shell .modes,#shell .transport,#shell .demos'))panel.hidden=!!u.still
+  const s01=id==='marine11',teams=byId('teams')
+  teams.hidden=Boolean(u.classic||u.still&&!s01)
   byId('variants').hidden=id!=='crown'
-  byId('reference').hidden=id!=='marine'
+  byId('reference').hidden=id!=='marine'&&!u.art
+  byId('reference').title=s01?'同屏对照 S01 持枪正面 (A)':u.art?'同屏对照 09 方向图 (A)':'同屏查看 A3 定稿 (A)'
+  byId('art').classList.toggle('hero09',!!u.art&&!s01)
+  byId('stage').classList.toggle('hero09',!!u.art&&!s01)
+  byId('artCaption').textContent=s01?'S01　/　持枪正面':u.art?'方向图 09　/　高肩低持枪':'原画　/　A3 持盾版'
+  if(id==='marine'){
+    const img=byId('art').querySelector('img')
+    img.src='docs/units/marine/Marine-08.png'
+    img.alt='A3 持盾定稿'
+  }
+  const motion=byId('motionCompare')
+  // Drawing comparison hides the identity column. Keep 11's motion
+  // entry in the free header slot even while the drawing is open.
+  if(s01)byId('shell').querySelector('header').append(teams,motion)
+  else{
+    byId('variants').before(teams)
+    byId('comms').before(motion)
+  }
+  motion.hidden=id!=='marine'&&id!=='marine09'&&!s01
+  motion.lastChild.textContent=s01?'SC2 动画':'动作对照'
+  motion.title=s01?'用本地 SC2 动作驱动机枪兵 11 (C)':'查看动作对照 (C)'
+  byId('inspectSuit').hidden=id!=='marine09'
+  byId('chooseModels').hidden=id!=='marine09'
   byId('comms').hidden=id!=='marine'
   byId('tracks').innerHTML=u.clips.map((clip,i)=>button('clip',i,clip.name)).join('')
   for(const [i,b] of [...byId('tracks').children].entries())b.title=u.clips[i].name+' ('+(i+1)+')'
 }
 
 export function reflect(s,stage){
+  byId('shell').classList.toggle('local-preview',!!s.preview)
+  byId('localReview').hidden=!s.preview
+  if(s.preview){
+    const {items,index}=s.preview
+    byId('localName').textContent=items[index].name
+    byId('localName').title=items[index].name
+    byId('localPosition').textContent='本地静态模型　'+(index+1)+' / '+items.length
+    byId('previousFile').disabled=byId('nextFile').disabled=items.length<2
+    byId('compareDrawing').textContent=s.reference?'收起原画':'对照原画'
+  }
   for(const b of byId('roster').children)pressed(b,b.dataset.unit===s.id)
+  for(const b of byId('partList').children)pressed(b,b.dataset.part===s.part)
+  byId('assemblyKey').hidden=s.part!=='split'
   for(const b of document.querySelectorAll('[data-mode]'))pressed(b,b.dataset.mode===(s.field?'squad':s.level))
-  for(const b of document.querySelectorAll('[data-team]'))pressed(b,+b.dataset.team===s.team)
+  const team=s.id==='marine11'?s.team11:s.team
+  for(const b of byId('teams').querySelectorAll('[data-team]'))pressed(b,+b.dataset.team===team)
   for(const b of document.querySelectorAll('[data-cut]'))pressed(b,s.classic===(b.dataset.cut==='old'))
   for(const b of byId('tracks').children)pressed(b,+b.dataset.clip===s.clip)
   for(const id of ['tour','effects','spin','reference'])pressed(byId(id),s[id])
   byId('art').hidden=!s.reference
+  byId('influenceKey').hidden=s.id!=='marine09'||s.inspection!==2
+  byId('inspectSuit').textContent=['W　显示线框','W　显示权重','W　恢复材质'][s.inspection??0]
   byId('shell').classList.toggle('compare',s.reference)
   byId('stage').classList.toggle('compare',s.reference)
   byId('effects').disabled=s.id==='crown'&&s.classic
@@ -95,8 +160,8 @@ export function reflect(s,stage){
   byId('play').setAttribute('aria-label',s.playing?'暂停':'播放')
   byId('speed').textContent=s.rate+'×'
   if(stage){
-    byId('tris').textContent=(stage.triangles*(s.field?12:1)).toLocaleString('en-US')+' 三角面'
+    byId('tris').textContent=(units[s.id].parts?'整身 ':'')+(stage.triangles*(s.field?12:1)).toLocaleString('en-US')+' 三角面'
     byId('duration').textContent=stage.duration(s).toFixed(2)+'s'
-    byId('impact').lastChild.textContent=s.id==='marine'?'枪口帧':s.id==='firebat'?'红温帧':'命中帧'
+    byId('impact').lastChild.textContent=s.id.startsWith('marine')?'枪口帧':s.id==='firebat'?'红温帧':'命中帧'
   }
 }

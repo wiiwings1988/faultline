@@ -3,11 +3,12 @@ import {readFile,writeFile,rename,mkdir} from 'node:fs/promises'
 import {dirname,relative,resolve,sep} from 'node:path'
 import {createHash} from 'node:crypto'
 import {units} from './catalog.mjs'
+import {PLACEHOLDER_SC2} from './units/sc2-reference.mjs'
 
 // Independent of the match graph. In particular none of the high models or
 // archival renderers are reachable from StarCraft3.html.
 const target=resolve('out/showcase')
-const manifest={code:{},assets:{}}
+const manifest={code:{},assets:{},local:{}}
 const hash=value=>createHash('sha256').update(value).digest('hex').slice(0,16)
 const portable=file=>file.split(sep).join('/')
 const moduleId=path=>path.replace(/^node_modules\//,'vendor/').replace(/\.(mjs|ts|js)$/,'.js')
@@ -42,12 +43,22 @@ for(const file of outputFiles){
   await publish(key,code)
 }
 for(const [id,unit] of Object.entries(units)){
-  for(const level of ['high','low']){
-    const data=await readFile(unit.models[level])
+  const sources=unit.art?{...unit.models,art:unit.art}:unit.models
+  for(const [level,path] of Object.entries(sources)){
+    const data=await readFile(path)
     const key='assets/'+id+'-'+level+'.js'
     manifest.assets[key]=hash(data)
     await publish(key,'document.currentScript.payload="'+data.toString('base64')+'"\n')
   }
 }
+// file:// cannot fetch GLBs. Keep the optional script wrappers alongside the
+// artist's source GLBs, outside both the repository output and the game.
+for(const [level,source] of Object.entries(PLACEHOLDER_SC2)){
+  const data=await readFile(source).catch(error=>{if(error.code!=='ENOENT')throw error})
+  if(!data)continue
+  const file=portable(relative(target,resolve(source+'.js')))
+  await publish(file,'document.currentScript.payload="'+data.toString('base64')+'"\n')
+  manifest.local['assets/PLACEHOLDER_SC2-'+level+'.js']={file,revision:hash(data)}
+}
 await publish('manifest.js','document.currentScript.manifest='+JSON.stringify(manifest)+'\n')
-console.log('UnitShowcase.html ·',modules.length,'modules ·',Object.keys(manifest.assets).length,'models')
+console.log('UnitShowcase.html ·',modules.length,'modules ·',Object.keys(manifest.assets).length,'assets')

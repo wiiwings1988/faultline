@@ -18,7 +18,7 @@
 | [`参考/sc1-placeholder/`](../参考/sc1-placeholder/) | **94 MB** | **1 代（母巢之战 1.16.1）即用包**：<br>• `data/catalog.json`：228 单位与 130 武器一站式关联总表<br>• `png/`：**867 张**透明背景 `.png` 序列帧表（含三族单位/建筑/弹道爆炸、金色指令卡 `cmdicons.png`、线框图 `wirefram.png`）<br>• `raw/sound/`：**1,148 条**标准 PCM `.wav` 单位语音与武器/界面音效<br>• `raw/arr/`、`raw/rez/`、`raw/tileset/`：原始 `.dat` / `.tbl` / 8 套地形图块 |
 | [`参考/sc2-placeholder/`](../参考/sc2-placeholder/) | **248 MB** | **2 代（虚空之遗 3.1.4）即用包**（已合并 `core → liberty → swarm → void → voidmulti` 继承链）：<br>• `data/catalog.json`：**686 个单位**（含 **364 个标准对战 Melee 单位/建筑**）与 **106 种武器**中英双语总表<br>• `glb/`：由 `.m3` 离线转出、Three.js `GLTFLoader` 可直读的三维模型（已预转三族典型单位、建筑与树木共 11 个 `.glb` 及渲染总览 `preview.png`，其余 23,924 个 `.m3` 可随时一键转出）<br>• `png/textures/`：**1,856 张**由 `.dds` 转码好的透明 `.png` 按钮图标（`btn-*`）与线框图（`wireframe-*`）<br>• `raw/`：**2,144 条**对战单位中英文语音与武器音效（`.ogg` / `.wav`）及全套 `gamedata/*.xml`、`gamestrings.txt`<br>• `data/casc_all_files.txt`：本地可用 **184,977 个** CASC 原始资产全路径清单 |
 | [`参考/sc2-casc/`](../参考/sc2-casc/) | 26.07 GB | 2 代纯净原始 CASC 数据仓（`SC2Data/` + `.build.info`，不含任何 `.exe`），供按需秒级提取或转换 `.m3` 三维模型与 `.dds` 材质贴图 |
-| [`参考/tools/`](../参考/tools/) | 6 个工具 | `m3_to_glb.py`（2 代 `.m3 → .glb` 离线转换器）、`query_sc1.py`、`query_sc2.py`、`extract_sc1_mpq.py`、`extract_sc2_casc.py`、`casc_tool`（Mac 原生 `arm64` CASC 提取器） |
+| [`参考/tools/`](../参考/tools/) | 7 个工具 | `m3_to_glb.py`（2 代 `.m3 → .glb` 离线转换器）、`query_sc1.py`、`query_sc2.py`、`extract_sc1_mpq.py`、`extract_sc2_casc.py`、`mpq_tool`（Mac 原生 `arm64` StormLib MPQ 解码提取器，支持 Huffman + ADPCM 音频解压）、`casc_tool`（Mac 原生 `arm64` CASC 提取器） |
 | [`map/`](../map/README.md) | 358 MB | 已整理去重的 **3,270 张** 1 代 `.scm` / `.scx` 经典地图与 `地图索引.csv` |
 
 ---
@@ -125,4 +125,4 @@ python3 参考/tools/m3_to_glb.py "assets/doodads/belshirtree/belshirtree_00.m3"
    grep -rnE "PLACEHOLDER_SC[12]|sc[12]-placeholder|sc2-casc" src/ experiments/ assets/
    ```
    输出为空，方可确认经典占位资产已完全退场。
-3. **脚本重建入口**：若需重新生成占位目录或刷新 `catalog.json`，分别运行 `python3 参考/tools/extract_sc1_mpq.py` 与 `python3 参考/tools/extract_sc2_casc.py`。
+3. **脚本重建入口**：若需重新生成占位目录或刷新 `catalog.json`，分别运行 `python3 参考/tools/extract_sc1_mpq.py`（随后运行 `./参考/tools/mpq_tool repair-sounds experiments/lost-temple-hd/reference/source 参考/sc1-placeholder/raw/sound` 完整解压 MPQ `0x41`/`0x81` Huffman+ADPCM 音频扇区）与 `python3 参考/tools/extract_sc2_casc.py`。

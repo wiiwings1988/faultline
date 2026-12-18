@@ -5,6 +5,8 @@
 | 产物 | 用途 |
 | --- | --- |
 | `assets/units/marine/08/portrait.png` | 256 × 256 蓝队图标，供编队与混编选中列表使用 |
-| `assets/units/marine/08/portrait.webp` | 2048 × 896，16 列、7 行，每格 128 × 128。前 52 格蓝队，接下来的 52 格红队 |
+| `assets/units/marine/08/portrait.webp` | 保留原有高模烘焙版本，每队 52 格，供制作对照 |
+| `assets/units/marine/08/comms.webp` | 机枪兵展示页，400 像素一格 |
+| `assets/units/marine/08/comms-hud.webp` | 正式场景 HUD，160 像素一格 |
 
-每队第 0–31 帧待机，第 32–39 帧行军，第 40–51 帧开火。待机与行军每秒 12 帧，开火每秒 20 帧。渲染时序由 [inspector.ts](../../../../../src/presentation/hud/inspector.ts) 读取快照的移动、开火状态和模拟时钟。画面受暂停控制，头像的反光不在战场上加灯，也不触发伤害或语音。
+通讯头像单独运行 `node tools/art/marine/08/icons/comms.mjs` 生成，已纳入 `npm run assets:marine`。两张图集均为 6 列 × 6 行，蓝队在左三列，红队在右三列，每队上三行是表情，下三行是转头。[局内控制器](../../../../../src/presentation/hud/marine-portrait.ts) 只读取可见快照和模拟时钟，受暂停控制。头像反光不在战场上加灯，也不触发伤害或语音。

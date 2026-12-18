@@ -1,7 +1,7 @@
 import * as T from 'three'
 
 // Each indexed batch is local to one joint. Share a single rigidly skinned
-// opaque draw across every plate of the suit, plus a separate glass draw.
+// opaque draw across the suit. Only the older 08 uses an extra glass draw.
 function specialise(root) {
   const parts=[],joints=[]
   let total=0,glass,maps
@@ -36,7 +36,7 @@ function specialise(root) {
     color.set(a.color.array,3*base)
     uv.set(a.uv.array,2*base)
     for(const i of g.index.array)indices.push(i+base)
-    const type=channel==='team'?1:channel==='worklight'?2:channel==='pilot'?3:0
+    const type=channel==='team'?1:channel==='worklight'?2:channel==='pilot'?3:channel==='gold'?4:0
     for(let i=0;i<a.position.count;i++){
       const k=4*(base+i)
       alloy[k]=a._alloy.getX(i)
@@ -52,7 +52,7 @@ function specialise(root) {
   return {geometry,rig,maps,glass}
 }
 
-function surfaces(maps,team){
+function surfaces(maps,team,glass){
   const suit=new T.MeshStandardMaterial({...maps,vertexColors:true,roughness:1,metalness:1,side:T.DoubleSide})
   suit.onBeforeCompile=shader=>{
     shader.uniforms.playerColor={value:new T.Color(team)}
@@ -66,19 +66,22 @@ function surfaces(maps,team){
         }else if(coating.w<2.5){
           diffuseColor.rgb*=vec3(1.,.57,.21);
           totalEmissiveRadiance=vec3(1.52,.53,.064);
+        }else if(coating.w>3.5){
+          totalEmissiveRadiance=vec3(.011,.003,.0003);
         }
       `)
       .replace('#include <metalnessmap_fragment>',`
         #include <metalnessmap_fragment>
         roughnessFactor = clamp(roughnessFactor*coating.x,.23,.9);
         metalnessFactor *= coating.y*.81;
-        if(coating.w>1.5){roughnessFactor=coating.x;metalnessFactor=0.;}
+        if(coating.w>1.5){roughnessFactor=coating.x;metalnessFactor=coating.w>3.5?coating.y:0.;}
       `)
       .replace('#include <normal_fragment_maps>',`
         vec3 bump=texture2D(normalMap,vNormalMapUv).xyz*2.-1.;
-        normal=normalize(tbn*vec3(bump.xy*coating.z,bump.z));
+        if(coating.w<3.5)normal=normalize(tbn*vec3(bump.xy*coating.z,bump.z));
       `)
   }
+  if(!glass)return {suit}
   // Only the pressure dome is translucent. Grazing reflections carry more
   // player tint while the central field of view keeps the pilot's complexion.
   const visor=new T.MeshStandardMaterial({color:team,transparent:true,opacity:.21,
@@ -106,14 +109,14 @@ export class MarineAsset {
     this.clips=animations
   }
   palette(team){
-    if(!this.palettes.has(team))this.palettes.set(team,surfaces(this.maps,team?0xff3419:0x1265ff))
+    if(!this.palettes.has(team))this.palettes.set(team,surfaces(this.maps,team?0xff3419:0x1265ff,this.glass))
     return this.palettes.get(team)
   }
   dispose(){
-    for(const {suit,visor} of this.palettes.values()){suit.dispose();visor.dispose()}
+    for(const {suit,visor} of this.palettes.values()){suit.dispose();visor?.dispose()}
     this.palettes.clear()
     this.geometry.dispose()
-    this.glass.dispose()
+    this.glass?.dispose()
     for(const t of new Set(Object.values(this.maps))){t.dispose();t.image.close?.()}
   }
 }

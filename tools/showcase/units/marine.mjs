@@ -11,7 +11,12 @@ export class MarineStage {
     const {Idle,Walk,Basic,Fall}=view.actions
     const tracks=[Idle,Walk,Basic,Fall]
     return {
-      root:view.root,
+      root:view.root,rig:view.rig,
+      addPreview(build){
+        const clip=build(Walk.getClip())
+        const action=view.mixer.clipAction(clip).setEffectiveWeight(0).play()
+        return tracks.push(action)-1
+      },
       sample(clip,t,effects){
         for(const [i,track] of tracks.entries()){
           track.setEffectiveWeight(Number(i===clip))

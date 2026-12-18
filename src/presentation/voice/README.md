@@ -1,6 +1,6 @@
 # 兵种语音接入
 
-所有可移动的己方兵种共用下表。每个时机可以挂一条、多条或留空。空位保持安静，原有界面提示音、喷射、泄压和机械撞击独立播放。火蝠当前经制作人指令挂载 `PLACEHOLDER_SC2` 临时中文占位语音（见 [placeholder-sc2-firebat.ts](placeholder-sc2-firebat.ts) 与 [`assets/placeholder-sc2/README.md`](../../../assets/placeholder-sc2/README.md)），其余兵种留空；正式发布前须替换为自有原创录音并清零占位标记。
+所有可移动的己方兵种共用下表。每个时机可以挂一条、多条或留空。空位保持安静，原有界面提示音、喷射、泄压和机械撞击独立播放。火蝠当前经制作人指令**默认挂载 1 代原版占位语音（`PLACEHOLDER_SC1`，见 [placeholder-sc1-firebat.ts](placeholder-sc1-firebat.ts) 与 [`assets/placeholder-sc1/README.md`](../../../assets/placeholder-sc1/README.md)）**，并可在右上角 GM 面板「单位语音」下拉框中即时切换为 **2 代中文占位语音（`PLACEHOLDER_SC2`，见 [placeholder-sc2-firebat.ts](placeholder-sc2-firebat.ts)）**，其余兵种留空；正式发布前须替换为自有原创录音并清零占位标记。
 
 ## 什么时候播
 
@@ -31,6 +31,8 @@
 
 ## 配音准备好后
 
+机枪兵 08 已在 [bank.ts](bank.ts) 登记空音组。选中、连点、移动、攻击、停止、坚守、受击和三种阵亡共用上表时机。手盾随身装备，没有施放语音。录音就绪后在此目录添加 `marine.ts`，导入 `assets/units/marine/08/voice/zh-CN/` 下的单句并替换空音组。
+
 将定稿的单句音频放在 `assets/units/<兵种>/<版本>/voice/zh-CN/`。建议用单声道 WAV 或 MP3，另支持 OGG，实际解码格式取决于浏览器。开发过程的干声、不同读法和 API 配置都不打入游戏。
 
 例如在本目录创建 `firebat.ts`，按实际文件名导入。以下为接入示例，未附带录音。
@@ -44,3 +46,8 @@ export const firebat = {skillStart:[push], skillExhausted:[vent]} satisfies Voic
 ```
 
 在 [bank.ts](bank.ts) 中导入该组并将 `firebat` 加入 `voiceBank`。执行 `npm run build` 后从原入口进入。运行时只播放本地嵌入数据，不访问合成服务。
+
+## 并行会话待合并记录（2026-12-18）
+
+- 当前主工作树在 [bank.ts](bank.ts) 维护 `voicePacks`（默认 `sc1` 1 代原版英文，`sc2` 为 2 代中文），由 [UnitVoices.setBank()](index.ts) 与 GM 面板 `#gm-voice-pack` 驱动即时切换。
+- **待 Merge 项**：另一并行会话已接入 **2 代英文（`enus`）** 语音。合并时保留 `defaultVoicePack = 'sc1'`、`UnitVoices.setBank()` 与 GM 切换通路，将另一会话的 2 代英文音组并入 `voicePacks` 及 `#gm-voice-pack` 选项（如 `sc1` / `sc2-en` / `sc2-zh`，或按制作人定夺替换 `sc2`），避免直接覆盖丢失任一侧改动。详细文件摘要见 `.work/unit-voice/integration.md`。

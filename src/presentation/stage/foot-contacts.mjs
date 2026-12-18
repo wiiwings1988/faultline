@@ -28,9 +28,10 @@ export function readSoles(root,kind){
     const boots=['Boot_R','Boot_L'].map(name=>skin.skeleton.getBoneByName(name))
     const a=new Vector3(),b=new Vector3()
     return ()=>boots.map(foot=>{
-      a.set(0,-.205,-.22).applyMatrix4(foot.matrixWorld).multiplyScalar(scale)
-      b.set(0,-.205,.37).applyMatrix4(foot.matrixWorld).multiplyScalar(scale)
-      return {x:(a.x+b.x)/2,z:(a.z+b.z)/2,width:.42*scale,cut:1.1,
+      const [height,heel,toe,width]=foot.userData?.sole??[.205,-.22,.37,.42]
+      a.set(0,-height,heel).applyMatrix4(foot.matrixWorld).multiplyScalar(scale)
+      b.set(0,-height,toe).applyMatrix4(foot.matrixWorld).multiplyScalar(scale)
+      return {x:(a.x+b.x)/2,z:(a.z+b.z)/2,width:width*scale,cut:1.1,
         length:Math.hypot(b.x-a.x,b.z-a.z),yaw:Math.atan2(b.x-a.x,b.z-a.z),
         heel:a.y,toe:b.y}
     })

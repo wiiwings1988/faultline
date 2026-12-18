@@ -1,4 +1,4 @@
-import {drawComms,COMMS_DURATIONS,commsMode} from './comms-painter.mjs'
+import {drawComms,COMMS_DURATIONS,commsMode} from '../../src/presentation/hud/comms-painter.mjs'
 import {pressed} from './panel.mjs'
 
 const modes={demo:'自动演示',idle:'待命',select:'选中',ack:'应答',fire:'开火',stim:'兴奋剂',critical:'重伤',lost:'断线'}
