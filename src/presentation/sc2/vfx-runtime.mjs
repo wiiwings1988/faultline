@@ -1590,7 +1590,7 @@ export class Sc2VfxRuntime {
   }
 
   /** Create GooSplat_3.dds + green corrosive vapor rig for Disintegrate (MarineDeathAcid.m3). */
-  createAcidDeathRig(parentGroup) {
+  createAcidDeathRig(parentGroup, anchor) {
     this.ensureLoaded()
     const gooFrames = this.getFrames('goosplat_3', 1, 1) ?? this.getFrames('bloodsquirtrandom_r1', 2, 2)
     const smokeFrames = this.getFrames('smokewispy9green', 1, 1) ?? this.getFrames('smokelit', 1, 1)
@@ -1599,6 +1599,7 @@ export class Sc2VfxRuntime {
     const holder = new T.Group()
     parentGroup.add(holder)
     const blobs = []
+    const mount = new T.Vector3()
     if (gooFrames?.length) {
       for (let i = 0; i < 4; i++) {
         const mat = new T.SpriteMaterial({
@@ -1639,6 +1640,10 @@ export class Sc2VfxRuntime {
             bodyY + (1 - cyc) * 6,
             Math.sin(b.phase + age * 2.4) * rad,
           )
+          if (anchor) {
+            b.sp.position.y -= bodyY
+            b.sp.position.add(anchor(mount, i))
+          }
           const sc = (10 + cyc * 9) * (0.65 + 0.35 * fade)
           b.sp.scale.set(sc, sc * 0.9, 1)
           b.mat.opacity = Math.max(0, (1 - cyc * 0.65) * fade * 0.85)
@@ -1646,6 +1651,10 @@ export class Sc2VfxRuntime {
         if (vapor) {
           const vcyc = (age * 1.05) % 1
           vapor.position.set(Math.sin(age * 2.5) * 3, bodyY + 6 + vcyc * 18, 0)
+          if (anchor) {
+            vapor.position.y -= bodyY
+            vapor.position.add(anchor(mount, 2))
+          }
           const vsc = 14 + vcyc * 16
           vapor.scale.set(vsc, vsc, 1)
           vapor.material.opacity = (1 - vcyc) * fade * 0.44
@@ -1660,7 +1669,7 @@ export class Sc2VfxRuntime {
   }
 
   /** Create high-voltage cyan electric arc rig for Electrocute deaths. */
-  createElectrocuteDeathRig(parentGroup) {
+  createElectrocuteDeathRig(parentGroup, anchor) {
     this.ensureLoaded()
     const sparkFrames = this.getFrames('sparks4', 2, 2) ?? this.getFrames('glow_yellow1', 1, 1)
     if (!sparkFrames?.length) return null
@@ -1668,6 +1677,7 @@ export class Sc2VfxRuntime {
     const holder = new T.Group()
     parentGroup.add(holder)
     const arcs = []
+    const mount = new T.Vector3()
     for (let i = 0; i < 4; i++) {
       const mat = new T.SpriteMaterial({
         map: sparkFrames[i % sparkFrames.length],
@@ -1694,6 +1704,10 @@ export class Sc2VfxRuntime {
             bodyY + Math.cos(age * 23 + a.phase) * 5,
             Math.cos(age * 27 + a.phase) * 5,
           )
+          if (anchor) {
+            a.sp.position.y -= bodyY
+            a.sp.position.add(anchor(mount, i))
+          }
           const sc = (12 + 7 * Math.sin(age * 38 + i)) * active
           a.sp.scale.set(sc, sc, 1)
           a.mat.opacity = active * 0.95

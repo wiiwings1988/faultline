@@ -53,12 +53,18 @@ export class Remains {
   bindings=[]
   coverage={value:1}
 
-  constructor(root,charred) {
+  constructor(root,charred,surface) {
+    this.surface=surface
     this.depth=new MeshDepthMaterial({depthPacking:RGBADepthPacking,alphaHash:true})
+    this.depth.customProgramCacheKey=()=>'remains-depth-v2|'+(surface?.key??'standard')
     this.depth.onBeforeCompile=shader=>{
       shader.uniforms.wreckCoverage=this.coverage
       shader.fragmentShader='uniform float wreckCoverage;\n'+shader.fragmentShader.replace(
         '#include <alphahash_fragment>','diffuseColor.a *= wreckCoverage;\n#include <alphahash_fragment>')
+      if(surface){
+        shader.fragmentShader=field+shader.fragmentShader
+        surface.compile(shader,true)
+      }
     }
     let radius=0
     root.traverse(mesh=>{
@@ -77,17 +83,19 @@ export class Remains {
   copy(live) {
     const mat=live.clone()
     mat.alphaHash=true
-    mat.customProgramCacheKey=()=>live.customProgramCacheKey()+'|remains-v1'
+    mat.customProgramCacheKey=()=>live.customProgramCacheKey()+'|remains-v2|'+(this.surface?.key??'standard')
     mat.onBeforeCompile=(shader,renderer)=>{
       live.onBeforeCompile(shader,renderer)
       shader.uniforms.wreckState=this.state
       shader.fragmentShader=field+shader.fragmentShader.replace('#include <opaque_fragment>',finish)
+      this.surface?.compile(shader,false)
     }
     return mat
   }
 
   update(age,opacity) {
     this.state.value.x=age
+    if(this.surface)this.surface.age.value=age
     this.coverage.value=opacity
     for(const [live,mat] of this.surfaces) mat.opacity=live.opacity*opacity
   }

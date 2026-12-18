@@ -8,12 +8,12 @@
   },
   "scripts": {
     "build": "node build.mjs",
-    "build:marine-review": "node build.mjs --marine-review",
     "build:showcase": "node tools/showcase/build.mjs",
     "assets:marine09": "node tools/art/marine/09/model/export.mjs",
     "assets:marine10": "python3 -B tools/art/marine/10/export.py",
     "assets:marine11": "python3 -B tools/art/marine/11/build.py",
     "assets:marine11:field": "python3 -B tools/art/marine/11/field.py",
+    "assets:marine12:motion": "node tools/art/marine/12/field-motion.mjs --write",
     "render:marine11:field": "blender --factory-startup --background --python-exit-code 1 --python tools/art/marine/11/studio.py -- --field",
     "render:marine11": "blender --factory-startup --background --python-exit-code 1 --python tools/art/marine/11/studio.py -- --parts && blender --factory-startup --background --python-exit-code 1 --python tools/art/marine/11/studio.py -- --all",
     "render:marine10": "blender --factory-startup --background --python-exit-code 1 --python tools/art/marine/10/studio.py -- --views",

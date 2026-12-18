@@ -4,11 +4,11 @@
 
 **统一试玩入口**　用桌面浏览器打开项目根目录的 [StarCraft3.html](StarCraft3.html)。首次从源码运行或更新代码后，先执行 `npm run build`。根目录链接始终指向正式构建产物 `out/Faultline-Training-01.html`。正常打开默认进入开始画面（前厅）：可查看战役章节档案（当前剧情暂未开放）、进入自定义对战大厅选择种族（人类已开放，异虫与星灵暂未开放）与战场地图（内置三图或导入本地 `.scm/.scx/.json` 地图），或直接点击前厅 **快速测试** 一键进入默认训练矿区；进入单局后直接启动时钟开局。局内按 `H` 查看手册，按 `P` 或 `Esc` 打开战术暂停菜单（支持返回、重开、切换编制、投降结算及退回对战大厅或主菜单）；胜负决出或投降后进入战绩结算画面。带 `?direct=1` 或地图/环境查询参数可直达战场。旧版二维客户端已停用，根构建无二维回退。
 
-**[单位展示](UnitShowcase.html)**　用 `npm run build:showcase` 构建。[机枪兵 11](UnitShowcase.html?art=11#marine11) 可对照 S01 原画、切换[红蓝队色](UnitShowcase.html?team=red#marine11)，按 C [试放本地 SC2 动作](UnitShowcase.html#marine11-motion)，查看[左前侧](UnitShowcase.html?view=left#marine11)或[拆解左臂](UnitShowcase.html?part=split#marine11)。展示台保留 08、09、10、火蝠、铁卫·砧式与冕镰虫。[操作与接入](tools/showcase/README.md)
+**[单位展示](UnitShowcase.html)**　用 `npm run build:showcase` 构建。[12 B2 原画与模型](UnitShowcase.html?variant=b2&art=12#marine12)支持新旧小腿甲切换。[历史机枪兵 11](UnitShowcase.html?art=11#marine11) 可对照 S01 原画、切换[红蓝队色](UnitShowcase.html?team=red#marine11)，按 C [试放本地 SC2 动作](UnitShowcase.html#marine11-motion)，查看[左前侧](UnitShowcase.html?view=left#marine11)或[拆解左臂](UnitShowcase.html?part=split#marine11)。展示台保留 08、09、10、火蝠、铁卫·砧式与冕镰虫。[操作与接入](tools/showcase/README.md)
 
 **[图生 3D 候选件](tools/art/generation/README.md)**　用 `npm run model:3d -- prepare` 离线准备送样图与参数。机枪兵 09 展示页可选择多个本地 GLB 对照。未配置凭据也能使用这两项功能。
 
-**[机枪兵 11](docs/units/marine/README.md)**　进入训练场，把镜头对准己方可见空地。GM 顶部点「投放机枪兵（持盾）」选中蓝队样兵，点「投放红队陪练」观察交火。样兵参与当前对局，不进入原有开局和生产队列。制作人看样可用 `npm run build:marine-review` 在同一入口加载完整展示高模。普通 `npm run build` 恢复战场低模。
+**[机枪兵 12 B2](docs/units/marine/README.md)**　主工程的自有机枪兵随普通 `npm run build` 加载 B2 和四段 SC2 原版动作（`PLACEHOLDER_SC2`）。[风暴矿脊人族开局](StarCraft3.html?map=storm&scenario=sc2&race=terran&ai=terran&roster=custom&skin=custom)无需机枪兵专用参数。选「新做兵种优先」可从兵营训练或在 GM 投放。仍可手动切换全原版外观。历史装配请到[单位展示台](UnitShowcase.html?variant=b2&clip=walk#marine12-motion)对照。
 
 ## 地表与天气
 
@@ -30,7 +30,7 @@
 
 ## 第一局
 
-选中目标后，在右上角 **GM → 单位调试** 点「死亡」「烧死」「爆炸」「人体爆裂」或「虫壳崩解」。多选会使整组选中目标在本局阵亡。初始待命时点击会直接开局。详见[死亡调试说明](docs/Combat-Feedback.md#gm)。
+选中目标后，在右上角 **GM → 单位调试** 选择九种战斗死因或两项额外碎片演示。选用「新做兵种优先」，镜头对准己方可见空地，点「投放己方火蝠」可补一名[火蝠 07](docs/units/firebat/README.md#death-coverage)。多选会使整组选中目标在本局阵亡。初始待命时点击会直接开局。详见[死亡调试说明](docs/Combat-Feedback.md#gm)。
 
 火蝠普通阵亡会先屈膝再倒地。用火蝠击杀敌人时，目标立即变成焦炭。单选一名士兵点「人体爆裂」，再选另一名点「虫壳崩解」，可以对比肢体、武器碎块与虫爪、甲片的落地表现。兵种接入和未实装项见[受击与阵亡表现矩阵](docs/Combat-Feedback.md)。
 
@@ -103,7 +103,7 @@ npm run verify
 
 从[单位制作流程](docs/Soldier-Production.md)和[设定集模板](docs/units/template/Template.md)开始。每个单位先定信息、属性、多视图和关键部件关系，确认后按需分件制作、试装，再做整身。接入时看[兵种开发规范](docs/Soldier-Engineering.md)、[训练场架构](docs/Training-Architecture.md)和[资产入库](assets/README.md)。
 
-[机枪兵设定集草案](docs/units/marine/README.md)示范建模前资料与退回问题的记录。整局机枪兵仍为 GM 样兵，尚未加入可生产阵容。[火蝠 07](docs/units/firebat/README.md)保留为工程接入样本。
+[机枪兵设定集草案](docs/units/marine/README.md)示范建模前资料与退回问题的记录。整局机枪兵仍为 GM 样兵，尚未加入可生产阵容。[火蝠 07](docs/units/firebat/README.md)保留为工程接入样本。人族步兵、机械和建筑的配色、旧化、贴图及审阅见[人族工业材质标准](docs/units/Human-Materials.md)。
 
 ## 已验范围
 

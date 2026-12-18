@@ -2,7 +2,9 @@ import { Group, Vector3 } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import bytes from '../../../../assets/units/firebat/07/Firebat-07-Low.glb'
 import { SuitAsset } from './asset.mjs'
-import { Suit } from './suit.mjs'
+import { FieldSuit } from './field-suit.mjs'
+import { ForefootAsset } from './forefoot.mjs'
+import { prepareDeathSurface } from './death-surface.mjs'
 import { Fall } from './fall.mjs'
 import { VolumeAsset } from '../../effects/volume-asset.mjs'
 import { Exhaust, UNITS_PER_METRE } from './exhaust.mjs'
@@ -17,13 +19,13 @@ class FirebatView {
   #suit
   #exhaust
 
-  constructor(asset,volume,team) {
+  constructor(asset,volume,team,forefeet) {
     const tint = team === 0 ? 0x1265ff : 0xff3419
     const local = new Group()
     local.scale.setScalar(UNITS_PER_METRE)
     this.root.name = 'firebat.07'
     this.root.add(local)
-    this.#suit = new Suit(asset,tint)
+    this.#suit = new FieldSuit(asset,tint,forefeet)
     local.add(this.#suit.mesh)
     this.#exhaust = new Exhaust(volume,this.#suit.rig,tint,local)
   }
@@ -46,8 +48,9 @@ class FirebatView {
     this.#exhaust.update(entity,timeSeconds,age,this.#drift,wind)
   }
 
-  fall(event,time) {
-    return new Fall(this.#suit,this.#exhaust,event,time)
+  fall(event,time,style) {
+    this.#suit.prepareFall()
+    return new Fall(this.#suit,this.#exhaust,event,time,style)
   }
 
   dispose() {
@@ -62,6 +65,7 @@ class FirebatView {
 // attachment transforms and effect uniforms. Release views before the factory.
 export class FirebatFactory {
   #asset
+  #forefeet
   #volume
 
   constructor(volume) {
@@ -73,15 +77,22 @@ export class FirebatFactory {
     if (this.#asset) return
     const gltf = await new GLTFLoader().parseAsync(bytes.buffer,'')
     this.#asset = new SuitAsset(gltf)
+    const bones=[]
+    this.#asset.rig.traverse(b=>{if(b!==this.#asset.rig)bones.push(b)})
+    this.#forefeet = new ForefootAsset(this.#asset.geometry,bones)
+    this.#asset.rig.updateMatrixWorld(true)
+    prepareDeathSurface(this.#asset.geometry,bones)
     this.#volume ??= new VolumeAsset()
   }
 
   create(kind,team) {
     if (kind !== 'firebat' || !this.#asset) throw new Error('FirebatFactory requires a loaded firebat asset')
-    return new FirebatView(this.#asset,this.#volume,team)
+    return new FirebatView(this.#asset,this.#volume,team,this.#forefeet)
   }
 
   dispose() {
+    this.#forefeet?.dispose()
+    this.#forefeet = null
     this.#asset?.dispose()
     if(this.ownsVolume) this.#volume?.dispose()
     this.#asset = null

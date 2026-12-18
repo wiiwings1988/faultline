@@ -1,4 +1,4 @@
-import {units} from './catalog.mjs'
+import {units,referenceOnly,assetKey,edition} from './catalog.mjs'
 import {mount,identity,reflect,byId} from './panel.mjs'
 import {cameraControls,resetCamera,resize} from './camera.mjs'
 import {createStage} from './studio.mjs'
@@ -10,7 +10,8 @@ export async function showcase(bytes){
   mount()
   const params=new URLSearchParams(location.search)
   const s={id:'marine',clip:0,level:'high',field:false,team:0,phase:0,stride:0,classic:false,
-    team11:Number(params.get('team')==='red'),
+    variant:params.get('variant')==='b2'?'b2':'b',
+    reviewTeam:Number(params.get('team')==='red'),
     rate:1,spin:false,time:0,playing:true,effects:true,tour:false,reference:false}
   const host=byId('stage'),status=byId('status'),slider=document.querySelector('.clipinfo input')
   let stage,loadId=0,dirty=true,last=0,frames=0,start=0,cycles=0,prior='high'
@@ -22,25 +23,26 @@ export async function showcase(bytes){
     console.error(e)
     status.hidden=false
     status.classList.add('error')
-    status.textContent='无法展示'+units[s.id].title+' · '+e.message
+    status.textContent='无法展示'+edition(s.id,s.variant).title+' · '+e.message
   }
   async function load(){
     const token=++loadId
     stage?.dispose();stage=null
     host.replaceChildren()
-    status.textContent='正在装载'+units[s.id].title+'…'
+    status.textContent='正在装载'+edition(s.id,s.variant).title+'…'
     status.hidden=false
     status.classList.remove('error')
     refresh()
     try{
       const file=s.preview?.items[s.preview.index]
       if(file&&(!/\.glb$/i.test(file.name)||file.size>maxGlbBytes))throw Error('请选择不超过 128 MB 的 GLB')
-      const buffer=file?new Uint8Array(await file.arrayBuffer()):await bytes(s.id,s.level)
+      const buffer=file?new Uint8Array(await file.arrayBuffer()):await bytes(assetKey(s.id,s.variant),s.level)
       if(token!==loadId)return
       const next=await createStage({...s},buffer)
       if(token!==loadId){next.dispose();return}
       stage=next
-      if(s.id==='marine11')stage.setTeam(s.team11)
+      if(s.id==='marine12')stage.canvas.setAttribute('aria-label',edition(s.id,s.variant).title+'三维模型，拖动旋转，滚轮缩放')
+      if(referenceOnly(s.id))stage.setTeam(s.reviewTeam)
       host.append(stage.canvas)
       if(stage.overlay)host.append(stage.overlay)
       stage.canvas.addEventListener('webglcontextlost',event=>{
@@ -63,7 +65,7 @@ export async function showcase(bytes){
     s.phase=s.stride=cycles=0;s.playing=!units[id].still
     if(units[id].still){s.field=false;s.level='high'}
     s.transition=null
-    identity(id)
+    identity(id,s.variant)
     resetCamera(s)
     return load()
   }
@@ -123,28 +125,42 @@ export async function showcase(bytes){
     s.zoom=1;s.spin=false
     refresh()
   }
-  async function reference(){
+  function changeVersion(variant){
+    if(s.id!=='marine12'||variant===s.variant)return
+    s.variant=variant
+    identity(s.id,s.variant)
+    load()
+    if(s.reference)loadArt(false)
+  }
+  async function loadArt(reset){
+    const id=s.id,key=assetKey(id,s.variant)
+    const current=()=>s.reference&&key===assetKey(s.id,s.variant)
+    const img=byId('art').querySelector('img')
+    try{
+      if(!artUrls.has(key)){
+        img.removeAttribute('src')
+        const picture=await bytes(key,'art')
+        if(!current())return
+        if(!artUrls.has(key))artUrls.set(key,URL.createObjectURL(new Blob([picture],{type:'image/png'})))
+      }
+      img.src=artUrls.get(key)
+      img.alt=id==='marine12'?edition(id,s.variant).title+' 主原画':id==='marine11'?'机枪兵 S01 持枪正面':'机枪兵 09 方向图正面'
+      if(reset){
+        if(units[id].parts)s.part='all'
+        resetCamera(s)
+      }
+    }catch(e){
+      if(!current())return
+      s.reference=false
+      error(e)
+    }
+    refresh();fit()
+  }
+  function reference(){
     const id=s.id
     if(id!=='marine'&&!units[id].art)return
     s.reference=!s.reference
-    if(s.reference&&units[id].art){
-      try{
-        if(!artUrls.has(id)){
-          const picture=await bytes(id,'art')
-          if(s.id!==id||!s.reference)return
-          artUrls.set(id,URL.createObjectURL(new Blob([picture],{type:'image/png'})))
-        }
-        const img=byId('art').querySelector('img')
-        img.src=artUrls.get(id)
-        img.alt=id==='marine11'?'机枪兵 S01 持枪正面':'机枪兵 09 方向图正面'
-        if(units[id].parts)s.part='all'
-        resetCamera(s)
-      }catch(e){
-        if(s.id!==id)return
-        s.reference=false
-        error(e)
-      }
-    }
+    if(s.reference&&units[id].art)return loadArt(true)
     refresh();fit()
   }
   function scrub(phase){
@@ -164,24 +180,36 @@ export async function showcase(bytes){
     if(s.tour&&++cycles>=clipInfo().repeat)motion((s.clip+1)%units[s.id].clips.length,true)
   }
   const camera=cameraControls(host,s,refresh)
-  function returnToModel(){
+  function returnToModel(variant,firebatTeam){
     last=start=frames=0
+    if(s.id==='firebat'&&firebatTeam!==undefined&&s.team!==firebatTeam){
+      s.team=firebatTeam
+      if(stage)return load()
+    }
+    if(s.id==='marine12'&&variant&&s.variant!==variant){
+      if(stage)return changeVersion(variant)
+      s.variant=variant
+    }
     if(!stage)change(s.id)
     else fit()
   }
   const portrait=createComms(returnToModel)
-  function chooseTeam11(team){
-    if(s.id!=='marine11'||team===s.team11)return
-    s.team11=team
+  function chooseReviewTeam(team){
+    if(!referenceOnly(s.id)||team===s.reviewTeam)return
+    s.reviewTeam=team
     stage?.setTeam(team)
     refresh()
   }
-  const comparison=createMotion(bytes,returnToModel,chooseTeam11)
+  const comparison=createMotion(bytes,returnToModel,chooseReviewTeam)
   function comms(){
     if(s.id==='marine')portrait.show(s.team)
   }
   function motionCompare(){
-    if(s.id==='marine'||s.id==='marine09'||s.id==='marine11')comparison.show(s.id,s.level,s.team11)
+    if(s.id==='firebat'){
+      const pose=stage&&!s.playing&&s.clip<2?{clip:s.clip,seconds:s.phase*stage.duration(s)}:null
+      return comparison.show(s.id,s.level,s.team,s.variant,pose)
+    }
+    if(s.id==='marine'||s.id==='marine09'||referenceOnly(s.id))comparison.show(s.id,s.level,s.reviewTeam,s.variant)
   }
   const pick=byId('localFiles')
   pick.onchange=()=>{
@@ -216,9 +244,10 @@ export async function showcase(bytes){
     if(!b)return
     const {unit,mode:view,team,clip,cut,part,side}=b.dataset
     if(unit&&(unit!==s.id||!stage||s.preview))change(unit)
+    if(b.dataset.variant)changeVersion(b.dataset.variant)
     if(part)choosePart(part)
     if(side)leftView(side==='profile')
-    if(team!==undefined&&s.id==='marine11')chooseTeam11(+team)
+    if(team!==undefined&&referenceOnly(s.id))chooseReviewTeam(+team)
     if(s.preview||units[s.id].still)return
     if(view)mode(view)
     if(team!==undefined&&s.team!==+team){s.team=+team;load()}
@@ -239,7 +268,7 @@ export async function showcase(bytes){
       if(key==='['||key===']'){selectFile(key==='['?-1:1);return}
     }
     if(s.preview||units[s.id].still){
-      const opensMotion=s.id==='marine11'&&key==='c'
+      const opensMotion=referenceOnly(s.id)&&key==='c'
       if(!opensMotion&&!['a','r','v','0','escape','+','=','-','arrowleft','arrowright'].includes(key))return
     }
     if(e.target===slider&&key.startsWith('arrow'))return
@@ -274,7 +303,7 @@ export async function showcase(bytes){
       slider.value=String(Math.round(s.phase*1000))
       slider.style.setProperty('--v',s.phase*100+'%')
       byId('elapsed').textContent=(s.phase*stage.duration(s)).toFixed(2)
-      if(!s.playing&&!s.spin){byId('fps').textContent=units[s.id].still?'静态高模':'已暂停';start=frames=0}
+      if(!s.playing&&!s.spin){byId('fps').textContent=s.id==='marine12'?'基础模型':units[s.id].still?'静态高模':'已暂停';start=frames=0}
       else if(!start){start=now;frames=0}
       else if(++frames&&now-start>=850){
         byId('fps').textContent=Math.round(1000*frames/(now-start))+' FPS'
@@ -286,8 +315,12 @@ export async function showcase(bytes){
   const id=location.hash.slice(1)
   if(id==='marine-comms'){status.hidden=true;comms();return}
   if(id==='marine-motion'){status.hidden=true;motionCompare();return}
-  if(id==='marine09-motion'||id==='marine11-motion'){
+  if(id==='marine09-motion'||id==='marine11-motion'||id==='marine12-motion'||id==='firebat-motion'){
     s.id=id.split('-')[0]
+    if(s.id==='firebat'){
+      s.level=params.get('level')==='high'?'high':'low'
+      s.team=Number(params.get('team')==='red')
+    }
     status.hidden=true
     motionCompare()
     return
@@ -296,8 +329,8 @@ export async function showcase(bytes){
   const art=params.get('art')
   if(s.id!==id)return
   if((id==='marine09'&&art==='09')||(id==='marine10'&&['09','10'].includes(art))||
-    (id==='marine11'&&art==='11'))await reference()
-  else if(id==='marine11'){
+    (id==='marine11'&&art==='11')||(id==='marine12'&&art==='12'))await reference()
+  else if(referenceOnly(id)){
     choosePart(params.get('part')??'all')
     const view=params.get('view')
     if(view==='left'||view==='profile')leftView(view==='profile')

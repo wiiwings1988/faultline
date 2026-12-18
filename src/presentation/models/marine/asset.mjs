@@ -54,11 +54,17 @@ function specialise(root) {
 
 function surfaces(maps,team,glass){
   const suit=new T.MeshStandardMaterial({...maps,vertexColors:true,roughness:1,metalness:1,side:T.DoubleSide})
+  if(!glass)suit.defines.MARINE_FIELD_ENAMEL=1
   suit.onBeforeCompile=shader=>{
     shader.uniforms.playerColor={value:new T.Color(team)}
+    // Min/max roughness, metallic gain and team enamel fill. Match Firebat
+    // 07's metal response but keep the broader paint areas under its lamp level.
+    // The glass-equipped 08 inspection model retains the original treatment.
+    shader.uniforms.finishProfile={value:glass
+      ?new T.Vector4(.23,.90,.81,0):new T.Vector4(.16,.94,.72,.06)}
     shader.vertexShader='attribute vec4 alloy; varying vec4 coating;\n'+shader.vertexShader
       .replace('#include <color_vertex>','#include <color_vertex>\ncoating=alloy;')
-    shader.fragmentShader='uniform vec3 playerColor; varying vec4 coating;\n'+shader.fragmentShader
+    shader.fragmentShader='uniform vec3 playerColor; uniform vec4 finishProfile; varying vec4 coating;\n'+shader.fragmentShader
       .replace('#include <map_fragment>', `
         if(coating.w<1.5) {
           #include <map_fragment>
@@ -72,8 +78,19 @@ function surfaces(maps,team,glass){
       `)
       .replace('#include <metalnessmap_fragment>',`
         #include <metalnessmap_fragment>
-        roughnessFactor = clamp(roughnessFactor*coating.x,.23,.9);
-        metalnessFactor *= coating.y*.81;
+        roughnessFactor = clamp(roughnessFactor*coating.x,finishProfile.x,finishProfile.y);
+        metalnessFactor *= coating.y*finishProfile.z;
+        #if defined(MARINE_FIELD_ENAMEL) && defined(USE_METALNESSMAP)
+          if(coating.w>.5 && coating.w<1.5){
+            // R tracks small breaks in the team finish. Use neutral warm
+            // steel at the cut and keep player-colour fill off the metal.
+            float chip=texelMetalness.r;
+            totalEmissiveRadiance+=finishProfile.w*diffuseColor.rgb*(1.-chip);
+            diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.4452,.3968,.3231)*vColor.rgb,chip);
+            roughnessFactor=mix(roughnessFactor,.32,chip);
+            metalnessFactor=mix(metalnessFactor,.93*finishProfile.z,chip);
+          }
+        #endif
         if(coating.w>1.5){roughnessFactor=coating.x;metalnessFactor=coating.w>3.5?coating.y:0.;}
       `)
       .replace('#include <normal_fragment_maps>',`

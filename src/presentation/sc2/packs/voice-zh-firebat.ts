@@ -31,5 +31,6 @@ export default {
   hold: [c_15],
   skillStart: [c_16, c_17],
   skillPeak: [c_18],
+  skillExhausted: [c_10],
   skillReady: [c_19],
 }

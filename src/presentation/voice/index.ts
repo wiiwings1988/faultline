@@ -85,19 +85,29 @@ export class UnitVoices implements UnitVoicePort {
     return undefined
   }
 
+  private hasAuthoredClips(kind: Entity['kind']): boolean {
+    const set = this.bank[kind]
+    return !!set && Object.values(set).some(clips => clips && clips.length > 0)
+  }
+
   private resolveSet(kind: Entity['kind']): VoiceSet | undefined {
-    // Eager bank holds active custom Firebat voice pack (SC2 Mandarin or SC1 Classic English)
-    if (kind === 'firebat' && this.bank.firebat) return this.bank.firebat
-    if (this.lang === 'zh' && this.bank[kind]) return this.bank[kind]
+    if (this.lang === 'zh' && this.hasAuthoredClips(kind)) return this.bank[kind]
     const vkey = sc2VoiceKeyForKind(kind)
-    if (!vkey) return this.bank[kind]
-    return this.ensurePack(vkey, this.lang)
+    if (vkey && this.loader) return this.ensurePack(vkey, this.lang)
+    return this.hasAuthoredClips(kind) ? this.bank[kind] : undefined
+  }
+
+  private pickClips(set: VoiceSet | undefined, cue: VoiceCue): readonly string[] | undefined {
+    if (!set) return undefined
+    if (set[cue]?.length) return set[cue]
+    if (cue === 'harvest' || cue === 'build') return set.move
+    if (cue === 'burnt' || cue === 'exploded') return set.death
+    return undefined
   }
 
   private candidate(owner: Speaker, cue: VoiceCue): Line | undefined {
     const set = this.resolveSet(owner.kind)
-    const fallbackMove = (cue === 'harvest' || cue === 'build') ? set?.move : undefined
-    const clips = set?.[cue]?.length ? set[cue] : fallbackMove
+    const clips = this.pickClips(set, cue)
     if (!clips?.length) {
       // Warm pack asynchronously and play immediately if this was a direct user click/command
       const vkey = sc2VoiceKeyForKind(owner.kind)
@@ -105,7 +115,7 @@ export class UnitVoices implements UnitVoicePort {
         const reqLang = this.lang
         this.ensurePack(vkey, reqLang, loaded => {
           if (this.lang !== reqLang) return
-          const c = loaded[cue]?.length ? loaded[cue] : ((cue === 'harvest' || cue === 'build') ? loaded.move : undefined)
+          const c = this.pickClips(loaded, cue)
           if (c?.length && this.tick - (this.last.get(cue) ?? -Infinity) >= HZ * (gap[cue] ?? .32)) {
             this.say({owner, cue, clips: c})
           }

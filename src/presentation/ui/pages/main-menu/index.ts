@@ -21,6 +21,8 @@ export class MainMenuPage implements UIPage {
   private pointerY = 0
   private panYaw = 0
   private dragging?: {x: number, yaw: number, id: number}
+  private renderSig = ''
+  private gateTimer = 0
 
   mount(container: HTMLElement, ctx: UIPageContext): void {
     this.container = container
@@ -41,7 +43,14 @@ export class MainMenuPage implements UIPage {
 
   onStateChange(ctx: UIPageContext): void {
     this.ctx = ctx
-    this.render()
+    const sig = this.computeSig(ctx)
+    if (!ctx.state.bgmLocked && this.uiLayer?.dataset.bootGate === 'locked') {
+      this.dismissBootGate(false)
+      if (sig === this.renderSig) return
+    }
+    if (sig !== this.renderSig || (!!ctx.state.bgmLocked && !ctx.services.isMuted() && !this.uiLayer?.dataset.bootGate)) {
+      this.render()
+    }
   }
 
   tick(now: number): void {
@@ -57,9 +66,12 @@ export class MainMenuPage implements UIPage {
   }
 
   unmount(): void {
+    window.clearTimeout(this.gateTimer)
+    this.gateTimer = 0
     this.abort?.abort()
     this.abort = undefined
     this.dragging = undefined
+    this.renderSig = ''
     this.sceneHost?.pauseAndDetach()
     this.uiLayer?.remove()
     this.uiLayer = undefined
@@ -72,9 +84,37 @@ export class MainMenuPage implements UIPage {
     this.sceneHost = undefined
   }
 
+  private computeSig(ctx: UIPageContext): string {
+    return [
+      ctx.state.mainMenuWeather,
+      ctx.state.mainMenuCloseup,
+      ctx.services.isMuted(),
+      ctx.state.guideOpen,
+    ].join(':')
+  }
+
   private render(): void {
     if (!this.uiLayer || !this.ctx) return
+    window.clearTimeout(this.gateTimer)
+    this.gateTimer = 0
+    this.renderSig = this.computeSig(this.ctx)
+    const locked = !!this.ctx.state.bgmLocked && !this.ctx.services.isMuted()
+    if (locked) this.uiLayer.dataset.bootGate = 'locked'
+    else delete this.uiLayer.dataset.bootGate
     this.uiLayer.innerHTML = renderMainMenuView(this.ctx)
+  }
+
+  private dismissBootGate(playChime: boolean): void {
+    const layer = this.uiLayer
+    if (!layer || layer.dataset.bootGate !== 'locked') return
+    layer.dataset.bootGate = 'opening'
+    if (playChime) this.ctx?.services.playSound('nav')
+    window.clearTimeout(this.gateTimer)
+    this.gateTimer = window.setTimeout(() => {
+      layer.querySelector('.home-boot-gate')?.remove()
+      if (layer.dataset.bootGate === 'opening') delete layer.dataset.bootGate
+      this.gateTimer = 0
+    }, 280)
   }
 
   private bindEvents(): void {
@@ -85,6 +125,20 @@ export class MainMenuPage implements UIPage {
     const opts = {signal: this.abort.signal}
 
     layer.addEventListener('click', e => {
+      const gate = (e.target as Element).closest<HTMLElement>('.home-boot-gate')
+      if (gate) {
+        e.preventDefault()
+        e.stopPropagation()
+        this.dismissBootGate(true)
+        return
+      }
+      if (layer.dataset.bootGate === 'locked') {
+        e.preventDefault()
+        e.stopPropagation()
+        this.dismissBootGate(true)
+        return
+      }
+
       const btn = (e.target as Element).closest<HTMLButtonElement>('button:not(:disabled)')
       if (!btn || !this.ctx || this.ctx.state.busy) return
 
@@ -105,13 +159,31 @@ export class MainMenuPage implements UIPage {
         this.ctx.patchState({mainMenuWeather: next})
         return
       }
+      if (cmd === 'random-weather') {
+        const cur = this.ctx.state.mainMenuWeather
+        const pool = weatherOrder.filter(w => w !== cur)
+        const next = pool[Math.floor(Math.random() * pool.length)] ?? 'clear'
+        this.ctx.services.playSound('click')
+        this.ctx.patchState({mainMenuWeather: next})
+        return
+      }
       if (cmd === 'toggle-camera') {
         this.ctx.services.playSound('click')
         this.ctx.patchState({mainMenuCloseup: !this.ctx.state.mainMenuCloseup})
       }
     }, opts)
 
+    window.addEventListener('keydown', e => {
+      if (layer.dataset.bootGate !== 'locked' || e.isComposing) return
+      if (e.metaKey || e.ctrlKey || e.altKey || /^F\d+$/i.test(e.key)) return
+      if (e.key === 'Meta' || e.key === 'Control' || e.key === 'Alt' || e.key === 'Shift') return
+      e.preventDefault()
+      e.stopPropagation()
+      this.dismissBootGate(true)
+    }, {...opts, capture: true})
+
     layer.addEventListener('pointerdown', e => {
+      if (layer.dataset.bootGate === 'locked') return
       const viewport = (e.target as Element).closest<HTMLElement>('.home-stage-viewport')
       if (!viewport || (e.target as Element).closest('button')) return
       e.preventDefault()

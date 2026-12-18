@@ -12,23 +12,8 @@ export type VoiceSet = Partial<Record<VoiceCue, readonly string[]>>
 export type VoiceBank = Partial<Record<Kind, VoiceSet>>
 
 // Import approved local clips here, one module per unit. An empty bank
-// disables speech and leaves all existing sound effects in place.
-// PLACEHOLDER_SC1 / PLACEHOLDER_SC2: Temporary Firebat voice packs (default SC1, GM switchable to SC2).
-import {placeholderSc1Firebat} from './placeholder-sc1-firebat.ts'
-import {placeholderSc2Firebat} from './placeholder-sc2-firebat.ts'
-
-export type VoicePackId = 'sc1' | 'sc2'
-export const defaultVoicePack: VoicePackId = 'sc2'
-
-export const voicePacks: Record<VoicePackId, VoiceBank> = {
-  sc1: {
-    firebat: placeholderSc1Firebat,
-    marine: {}, // Common selection, orders, damage and death cues await original recordings.
-  },
-  sc2: {
-    firebat: placeholderSc2Firebat,
-    marine: {},
-  },
+// disables authored speech overrides and defers to lazy language voice packs.
+export const voiceBank: VoiceBank = {
+  firebat: {},
+  marine: {},
 }
-
-export const voiceBank: VoiceBank = voicePacks[defaultVoicePack]

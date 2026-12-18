@@ -28,10 +28,12 @@ export class ConsoleInput {
   private opening=true
   private quick?:{since:number,used:boolean}
   private orders:Orders
+  private playSound?:(cue:string)=>void
   readonly port:InputPort
-  constructor(port:InputPort,orders:Orders) {
+  constructor(port:InputPort,orders:Orders,playSound?:(cue:string)=>void) {
     this.port=port
     this.orders=orders
+    this.playSound=playSound
     if (port.ready) this.accept(port.frame)
   }
   accept(frame:Frame):boolean {
@@ -84,32 +86,40 @@ export class ConsoleInput {
     if (this.tab && !save && /^[1-4]$/.test(n)) {
       if (this.quick) this.quick.used=true
       this.settings.confirm=false
-      this.tab=this.tabs[Number(n)-1]
+      const next=this.tabs[Number(n)-1]
+      if (next && next!==this.tab) this.playSound?.('uiTab')
+      else this.playSound?.('click')
+      this.tab=next
       return
     }
     if (!save) this.close()
     this.port.group(n,save,twice)
   }
   use(id:string,shift=false):void {
-    if (id==='menu') { this.leave(); this.navigate?.('home'); return }
-    if (id==='lobby') { this.leave(); this.navigate?.('versus'); return }
+    if (id==='menu') { this.playSound?.('uiNav'); this.leave(); this.navigate?.('home'); return }
+    if (id==='lobby') { this.playSound?.('uiNav'); this.leave(); this.navigate?.('versus'); return }
     if (id==='restart'||id==='scenario') { this.close(); this.opening=true }
     if (this.port.modal) return this.port.use(id)
     if (id==='production') {
       this.port.use('clear')
-      if (this.tab) return this.close()
+      if (this.tab) { this.playSound?.('uiClose'); return this.close() }
       const tabs=this.tabs
       const e=this.port.chosen[0]
       this.tab=tabs.find(k=>e?.team===0&&matchTab(e,k))??tabs[0]
+      this.playSound?.('uiTab')
       return
     }
     if (this.tab && id.startsWith('plan:')) {
+      this.playSound?.('click')
       const plan=this.settings.edit(id,this.tab,this.port.frame.tick,shift)
       if (plan) this.orders.configure(plan)
       return
     }
     if (this.tab && id.startsWith('production:')) {
       if (this.quick) this.quick.used=true
+      if (!id.startsWith('production:build:')) {
+        this.playSound?.(id==='production:cancel'?'uiClose':'uiCmd')
+      }
       this.orders.dispatch(this.tab,id)
       if (this.port.mode)this.close()
       return

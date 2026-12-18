@@ -1,10 +1,19 @@
 {
   "id": "marine",
   "name": "机枪兵",
-  "version": 11,
+  "version": 12,
   "abilities": [],
   "simulation": {"path": "src/domain/shared.ts", "exports": ["D"]},
+  "runtime": {
+    "variant": "12 B2",
+    "geometry": "assets/units/marine/12/Marine-12-B2.glb",
+    "motion": "assets/units/marine/12/Marine-12-B2-Motion.json",
+    "motionSource": "PLACEHOLDER_SC2",
+    "clips": ["Stand", "Walk", "Attack", "Death"]
+  },
   "model": {
+    "role": "legacy-lod-pair",
+    "version": 11,
     "unit": "metre", "heightAxis": "+Y", "faceAxis": "+Z",
     "lods": {
       "High": {"path": "assets/units/marine/11/Marine-11-Field-High.glb", "maxTriangles": 65000},

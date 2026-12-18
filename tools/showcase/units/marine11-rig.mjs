@@ -145,7 +145,17 @@ export function bindMarine11(asset){
     contacts.set(bone,list)
   }
   const shield=[nodes.get('L2'),nodes.get('L3')]
-  function bottom(bone){
+  const bottom=contactReader(contacts)
+  return {...profile,root,bottom,dispose:instance.dispose,
+    setPlayerColor:instance.setPlayerColor,setTeam:instance.setTeam,
+    bare(value){for(const part of shield)part.visible=!value}}
+}
+
+
+// Both the split sculpt and the field GLB feed this reader positions
+// local to each joint. Do not apply the sculpt inverse twice to the LOD.
+export function contactReader(contacts){
+  return function bottom(bone){
     const m=bone.matrixWorld.elements
     let y=Infinity
     for(const {part,chunks} of contacts.get(bone)??[]){
@@ -156,7 +166,4 @@ export function bindMarine11(asset){
     }
     return y+m[13]
   }
-  return {...profile,root,bottom,dispose:instance.dispose,
-    setPlayerColor:instance.setPlayerColor,setTeam:instance.setTeam,
-    bare(value){for(const part of shield)part.visible=!value}}
 }

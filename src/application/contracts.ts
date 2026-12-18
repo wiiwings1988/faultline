@@ -34,7 +34,7 @@ export interface MatchPort {
   reset(scenario: Scenario, map?: MapId, rosterMode?: RosterMode, playerRace?: Sc2Race, aiRace?: Sc2Race): void
   command(command: Command): void
   debugDeath(ids: number[], cause: DamageKind, deathType?: DeathType): void
-  debugMarine?(team: 0 | 1, at: Pos): void
+  debugMarine?(team: 0 | 1, at: Pos, kind?: 'firebat'): void
   surrender?(): void
   rate(speed: number): void
 }
@@ -64,7 +64,7 @@ export type Request =
   | {type: 'reset', scenario: Scenario, manual: boolean, map?: MapId, rosterMode?: RosterMode, playerRace?: Sc2Race, aiRace?: Sc2Race}
   | {type: 'command', command: Command}
   | {type: 'debug-death', ids: number[], cause: DamageKind, deathType?: DeathType}
-  | {type: 'debug-marine', team: 0 | 1, at: Pos}
+  | {type: 'debug-marine', team: 0 | 1, at: Pos, kind?: 'firebat'}
   | {type: 'surrender'}
   | {type: 'rate', speed: number}
   | {type: 'step', ticks: number, request: number}

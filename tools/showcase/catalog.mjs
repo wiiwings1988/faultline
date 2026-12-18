@@ -1,6 +1,8 @@
 const study=id=>({high:'assets/showcase/'+id+'/high.glb',low:'assets/showcase/'+id+'/low.glb'})
 const clip=(name,duration,peak,repeat=1)=>({name,duration,peak,repeat})
 const marineArt='docs/units/marine/Marine-09-Study.png'
+// The regular 07 display loops two strides. The paired view compares one.
+export const firebatStrideSeconds=.6
 export const units={
   marine:{
     title:'机枪兵',call:'MARINE',serial:'08',type:'人族',role:'基础步兵',gear:'前臂战斗护盾',
@@ -32,11 +34,17 @@ export const units={
       inner:{label:'盾背',angle:1.45-Math.PI,elevation:.045,show:['L3']}
     }
   },
+  marine12:{
+    title:'机枪兵 12 B',call:'MARINE',serial:'12 B',type:'人族',role:'基础模型',gear:'左臂短盾',
+    models:{high:'assets/units/marine/12/Marine-12-B.glb'},
+    art:'docs/units/marine/Marine-12-Concept-B.png',angle:.39,elevation:.135,still:true,clips:[],
+    parts:{all:{label:'整身'},bare:{label:'卸盾'}}
+  },
   firebat:{
     title:'火蝠',call:'FIREBAT',serial:'07',type:'人族',role:'重装步兵',gear:'双臂喷火器',
     models:{high:'assets/units/firebat/07/Firebat-07-High.glb',low:'assets/units/firebat/07/Firebat-07-Low.glb'},
     angle:.35,elevation:.22,stride:2.35,
-    clips:[clip('待机',2),clip('行进',1.2,null,2),clip('普攻',2.4,.52),clip('平推 Q',6,4.7),
+    clips:[clip('待机',2),clip('行进',2*firebatStrideSeconds,null,2),clip('普攻',2.4,.52),clip('平推 Q',6,4.7),
       clip('散热',2,.72),clip('倒地',1.2,.66)]
   },
   anvil:{
@@ -50,3 +58,16 @@ export const units={
     clips:[clip('待机'),clip('奔行',null,null,2),clip('挥镰',null,null,3)]
   }
 }
+
+// These studies have a static drawing desk and a separate SC2-only motion desk.
+export const referenceOnly=id=>id==='marine11'||id==='marine12'
+
+// Variants are not roster entries. Keep the original marine12 keys stable
+// for offline drawing and measurement scripts that read the catalog.
+export const showcaseAssets={...units,marine12b2:{
+  ...units.marine12,title:'机枪兵 12 B2',serial:'12 B2',
+  models:{high:'assets/units/marine/12/Marine-12-B2.glb'},
+  art:'docs/units/marine/Marine-12-B2-Hero.png'
+}}
+export const assetKey=(id,variant)=>id==='marine12'&&variant==='b2'?'marine12b2':id
+export const edition=(id,variant)=>showcaseAssets[assetKey(id,variant)]

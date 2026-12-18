@@ -1,6 +1,8 @@
 import type {ConsoleView as HudView} from '../console.ts'
 import {D, HZ, type Kind} from '../../domain/shared.ts'
-import {isSc2TerranBuilding, isSc2TerranUnit} from '../../units/sc2-terran.ts'
+import {
+  isSc2Kind, isSc2ProtossKind, isSc2WorkerKind, isSc2ZergKind,
+} from '../../units/sc2-terran.ts'
 import {Housing} from './housing.mjs'
 import {Communications} from './communications.ts'
 import {CommandDeck, key} from './controls.ts'
@@ -10,8 +12,8 @@ import {dispatchStatus} from './dispatch.ts'
 import {glyph, stamps} from './glyphs.ts'
 import {Inspector} from './inspector.ts'
 import {Radar, type MapInput} from './radar.ts'
-// PLACEHOLDER_SC2: Authentic SC2 Terran victory splash, category icons & skin variables
-import {installSc2UiSkin, sc2UiArt} from '../sc2/ui-art.ts'
+import {v19UiArt} from '../ui/shared/v19-art.ts'
+import {installV19Foundry} from '../ui/shared/v19-foundry.ts'
 
 function timer(tick: number): string {
   const seconds = Math.floor(tick / HZ)
@@ -20,7 +22,7 @@ function timer(tick: number): string {
 
 const shell = `${stamps}
 <header class="hud-top">
-  <div class="logo">${glyph('logo')}<b>断层前线</b><span>训练场 01</span></div>
+  <div class="logo">${glyph('logo')}<b>星际争霸</b><span>灰潮回响</span></div>
   ${key('enemy', '定位敌营', 'V　查看敌方出生点', glyph('advance') + '摧毁敌方中枢')}
   ${key('alarm', '交战区', 'J　定位最近遇袭位置', '交战区 <kbd>J</kbd>')}
   ${key('send', '全军进攻敌营', '全军向敌营攻击移动', glyph('advance') + '全军进攻')}
@@ -113,147 +115,173 @@ class Dialog {
     const swap = scenario === 'training' ? '切换至标准开局' : scenario === 'classic' ? '切换至星际 II 人族' : '切换至训练场 01'
     if (modal === 'help') {
       const manualHtml = scenario === 'sc2' ? sc2Help : legacyHelp
-      this.root.innerHTML = `<section role="dialog" aria-modal="true" aria-label="指挥手册">
-        <h2>指挥手册</h2><dl>${manualHtml}</dl>
-        <div>${key('scenario', swap, '更改阵容会重开本局', swap + ' · 重开')}
-        ${key('close', '返回战场', 'Esc　返回战场', '返回战场')}</div>
-      </section>`
-      return
-    }
-    const resLabel = frame.gas !== undefined
-      ? `晶矿　${Math.floor(frame.money)}　　 瓦斯　${Math.floor(frame.gas)}`
-      : `辉晶　${Math.floor(frame.money)}`
-    if (modal === 'pause') {
-      const stats = `用时　${timer(frame.tick)}　　 歼敌　${frame.kills}　　 ${resLabel}　　 人口　${frame.pop}/${frame.cap}`
-      this.root.innerHTML = `<section role="dialog" aria-modal="true" class="pause-dialog sc2-frame-box" aria-label="演练暂停">
-        <h2>战术菜单 · 暂停</h2>
-        <p class="pause-stats">${stats}</p>
+      this.root.innerHTML = `<section role="dialog" aria-modal="true" class="pause-dialog v19-boiler-hazard" aria-label="指挥手册">
+        <div class="v19-modal-titleplate v19-plate-box"><h2>战地指挥手册</h2></div>
+        <div class="pause-crt v19-crt"><dl class="hud-help-dl">${manualHtml}</dl></div>
         <div class="pause-grid">
-          ${key('close', '返回战场', 'Esc / P　继续当前对局', '返回战场', 'pause-primary')}
-          ${key('restart', '重开本局', '按当前地图与编制重新开始', glyph('restart') + '重开本局')}
-          ${key('scenario', swap, '更改阵容会重开本局', swap + ' · 重开')}
-          ${frame.winner === null ? key('surrender', '投降', '主动结束本局并进入战绩结算', '投降并结算', 'pause-danger') : ''}
-          ${key('lobby', '返回对战大厅', '退出当前对局，返回选族与选图大厅', '返回对战大厅')}
-          ${key('menu', '返回主菜单', '退出当前对局，回到开始画面', '返回主菜单')}
+          <div class="v19-hazard-collar">
+            ${key('close', '返回战场', 'Esc　返回战场', '返回战场', 'v19-btn amber')}
+          </div>
+          ${key('scenario', swap, '更改阵容会重开本局', swap, 'v19-btn')}
         </div>
       </section>`
       return
     }
+    if (modal === 'pause') {
+      return void (this.root.innerHTML = `<section role="dialog" aria-modal="true" class="pause-dialog v19-boiler-hazard" aria-label="演练暂停">
+        <div class="v19-modal-titleplate v19-plate-box"><h2>战术终端 · 暂停</h2></div>
+        <div class="pause-crt v19-crt">
+          <div class="crt-kpis">
+            <div><span>用时</span><b>${timer(frame.tick)}</b></div>
+            <div><span>歼敌</span><b>${frame.kills}</b></div>
+            <div><span>${frame.gas !== undefined ? '晶矿' : '辉晶'}</span><b>${Math.floor(frame.money)}</b></div>
+            <div><span>人口</span><b>${frame.pop}/${frame.cap}</b></div>
+          </div>
+        </div>
+        <div class="pause-grid">
+          <div class="v19-hazard-collar pause-primary-span">
+            ${key('close', '返回战场', 'Esc / P　继续当前对局', '返回战场', 'v19-btn amber pause-primary')}
+          </div>
+          ${key('restart', '重开本局', '按当前地图与编制重新开始', '重开本局', 'v19-btn')}
+          ${key('scenario', swap, '更改阵容会重开本局', swap, 'v19-btn')}
+          ${frame.winner === null ? key('surrender', '投降', '主动结束本局并进入战绩结算', '投降并结算', 'v19-btn pause-danger') : ''}
+          ${key('lobby', '返回对战大厅', '退出当前对局，返回选族与选图大厅', '返回大厅', 'v19-btn')}
+          ${key('menu', '返回主菜单', '退出当前对局，回到开始画面', '返回主页', 'v19-btn')}
+        </div>
+      </section>`)
+    }
 
     const win = frame.winner === 0
     const title = win ? '战区胜利' : '中枢陷落'
-    const subtitle = win
-      ? '敌方指挥中枢与战区设施已全部摧毁 · 控制权确立'
-      : v.surrendered
-      ? '指挥官主动下令撤离 · 本局按投降结算'
-      : '己方基地全部失守 · 前线防线崩溃'
     const allies = frame.entities.filter(e => e.team === 0 && e.hp > 0 && e.started !== false)
+    const enemies = frame.entities.filter(e => e.team === 1)
     const liveCount = (k: Kind) => allies.filter(e => e.kind === k).length
     const peakCount = (k: Kind) => Math.max(liveCount(k), v.peaks?.[k] ?? 0)
+
+    const playerRace = scenario === 'sc2'
+      ? (frame.playerRace ?? (allies.some(e => isSc2ZergKind(e.kind)) ? 'zerg' : allies.some(e => isSc2ProtossKind(e.kind)) ? 'protoss' : 'terran'))
+      : 'terran'
+    const playerRaceCn = playerRace === 'zerg' ? '异虫' : playerRace === 'protoss' ? '星灵' : '人类'
 
     let units: Kind[]
     let facilities: Kind[]
     if (scenario === 'sc2') {
-      const seenKeys = new Set<Kind>([
+      const seenKeys = [...new Set<Kind>([
         ...(Object.keys(v.peaks ?? {}) as Kind[]),
         ...allies.map(e => e.kind),
-      ])
-      units = [...seenKeys].filter(k => isSc2TerranUnit(k) || k === 'firebat' || k === 'marine')
-      if (!units.length) units = ['sc2_scv', 'sc2_marine', 'firebat']
-      facilities = [...seenKeys].filter(k => isSc2TerranBuilding(k))
-      if (!facilities.length) facilities = ['sc2_command_center', 'sc2_supply_depot', 'sc2_barracks']
+      ])].filter(k =>
+        k !== 'ore' && k !== 'sc2_mineral' && k !== 'sc2_geyser' && k !== 'sc2_larva' && k !== 'sc2_egg' &&
+        (isSc2Kind(k) || k === 'firebat' || k === 'marine'),
+      )
+      units = seenKeys.filter(k => !D[k]?.building)
+      facilities = seenKeys.filter(k => !!D[k]?.building)
+      if (!units.length) {
+        units = playerRace === 'zerg'
+          ? ['sc2_drone', 'sc2_zergling', 'sc2_hydralisk']
+          : playerRace === 'protoss'
+            ? ['sc2_probe', 'sc2_zealot', 'sc2_stalker']
+            : ['sc2_scv', 'sc2_marine', 'firebat']
+      }
+      if (!facilities.length) {
+        facilities = playerRace === 'zerg'
+          ? ['sc2_hatchery', 'sc2_spawning_pool']
+          : playerRace === 'protoss'
+            ? ['sc2_nexus', 'sc2_pylon', 'sc2_gateway']
+            : ['sc2_command_center', 'sc2_supply_depot', 'sc2_barracks']
+      }
     } else {
       units = (v.peaks?.marine || liveCount('marine')) ? [...legacyUnitRoster, 'marine'] : [...legacyUnitRoster]
       facilities = [...legacyFacilityRoster]
     }
 
-    const isWorkerKind = (k: Kind) => k === 'worker' || k === 'sc2_scv' || k === 'sc2_mule'
-    const workerKind: Kind = scenario === 'sc2' ? 'sc2_scv' : 'worker'
+    const isWorkerKind = (k: Kind) => k === 'worker' || isSc2WorkerKind(k) || k === 'sc2_mule'
+    const workerKinds: readonly Kind[] = scenario === 'sc2'
+      ? (playerRace === 'zerg' ? ['sc2_drone'] : playerRace === 'protoss' ? ['sc2_probe'] : ['sc2_scv'])
+      : ['worker']
     const combatLive = units.filter(k => !isWorkerKind(k)).reduce((s, k) => s + liveCount(k), 0)
     const combatPeak = units.filter(k => !isWorkerKind(k)).reduce((s, k) => s + peakCount(k), 0)
+    const workerLive = workerKinds.reduce((s, k) => s + liveCount(k), 0)
+    const workerPeak = workerKinds.reduce((s, k) => s + peakCount(k), 0)
     const structLive = facilities.reduce((s, k) => s + liveCount(k), 0)
     const structPeak = facilities.reduce((s, k) => s + peakCount(k), 0)
 
+    const aiRaceCn = enemies.some(e => isSc2ZergKind(e.kind))
+      ? '异虫'
+      : enemies.some(e => isSc2ProtossKind(e.kind))
+        ? '星灵'
+        : '人类'
+
+    const renderSegBar = (live: number, peak: number, cells = 16) => {
+      const lit = peak > 0 ? Math.max(live > 0 ? 1 : 0, Math.min(cells, Math.round((live / peak) * cells))) : 0
+      let html = ''
+      for (let i = 0; i < cells; i++) html += `<i${i < lit ? ' class="lit"' : ''}></i>`
+      return `<span class="v19-seg-bar" aria-hidden="true">${html}</span>`
+    }
+
     const renderRows = (list: readonly Kind[]) => list.map(k => {
       const live = liveCount(k), peak = peakCount(k)
-      const ratio = peak > 0 ? Math.round((live / peak) * 100) : 0
       return `<li>
         <span class="score-unit">${icon(k, skinMode) || glyph(k)}<b>${D[k].name}</b></span>
-        <span class="score-bar"><i style="width:${ratio}%"></i></span>
-        <span class="score-num"><b>${live}</b><i>／峰值 ${peak}</i></span>
+        ${renderSegBar(live, peak, 10)}
+        <span class="score-num"><b>${live}</b><i>/${peak}</i></span>
       </li>`
     }).join('')
 
-    const resSummary = frame.gas !== undefined
-      ? `${Math.floor(frame.money)} 矿 / ${Math.floor(frame.gas)} 气`
-      : String(Math.floor(frame.money))
-    const factionLabel = scenario === 'sc2'
-      ? (v.rosterMode === 'custom' ? '星际 II 人族 · 融合自研兵种' : '星际 II 人族 · 纯原版编制')
-      : (scenario === 'training' ? '人类 · 火蝠训练编制' : '人类 · 标准对战开局')
-
-    const summaryBody = `<div class="score-kpis">
-        <div><span>战场用时</span><b>${timer(frame.tick)}</b></div>
-        <div><span>确认歼敌</span><b>${frame.kills}</b></div>
-        <div><span>剩余资源</span><b>${resSummary}</b></div>
-        <div><span>终局人口</span><b>${frame.pop} / ${frame.cap}</b></div>
+    const playerOutcome = win ? '胜利' : v.surrendered ? '投降' : '战败'
+    const summaryCrt = `<div class="crt-kpis">
+        <div><span>用时</span><b>${timer(frame.tick)}</b></div>
+        <div><span>歼敌</span><b>${frame.kills}</b></div>
+        <div><span>${frame.gas !== undefined ? '晶矿' : '辉晶'}</span><b>${Math.floor(frame.money)}</b></div>
+        <div><span>人口</span><b>${frame.pop}/${frame.cap}</b></div>
       </div>
-      <div class="score-matchup">
-        <div class="matchup-row ${win ? 'winner' : 'loser'}">
-          <span class="team-pill team-0">队伍 1</span>
-          <b>指挥官（玩家）</b>
-          <span>${factionLabel}</span>
-          <em class="outcome-tag">${win ? '胜利' : v.surrendered ? '投降' : '战败'}</em>
+      <div class="crt-matchup" aria-label="${escapeText(mapTitle(frame.map ?? v.map, v.mapName))}">
+        <div class="crt-side-row ${win ? 'winner' : 'loser'}">
+          <b>指挥官 · ${playerRaceCn}</b>
+          <em class="crt-outcome">${win ? '❖ ' : ''}${playerOutcome}</em>
         </div>
-        <div class="matchup-row ${!win ? 'winner' : 'loser'}">
-          <span class="team-pill team-1">队伍 2</span>
-          <b>战术电脑（AI）</b>
-          <span>${scenario === 'sc2' ? '星际 II 人族 · 全科技运营 AI' : '人类 · 标准运营波次 AI'}</span>
-          <em class="outcome-tag">${!win ? '胜利' : '战败'}</em>
+        <div class="crt-side-row ${!win ? 'winner' : 'loser'}">
+          <b>电脑 AI · ${aiRaceCn}</b>
+          <em class="crt-outcome">${!win ? '❖ 胜利' : '战败'}</em>
         </div>
       </div>
-      <div class="score-highlights">
-        <div><img class="score-cat-icon" alt="" src="${sc2UiArt.score_cat_unit}"><span>现存作战部队 / 峰值</span><b>${combatLive} / ${combatPeak}</b></div>
-        <div><img class="score-cat-icon" alt="" src="${sc2UiArt.score_cat_resource}"><span>现存工程单位 / 峰值</span><b>${liveCount(workerKind)} / ${peakCount(workerKind)}</b></div>
-        <div><img class="score-cat-icon" alt="" src="${sc2UiArt.score_cat_building}"><span>现存战区设施 / 峰值</span><b>${structLive} / ${structPeak}</b></div>
+      <div class="crt-meters">
+        <div class="crt-meter-row"><span>作战部队</span>${renderSegBar(combatLive, combatPeak, 16)}<b>${combatLive}/${combatPeak}</b></div>
+        <div class="crt-meter-row"><span>工程单位</span>${renderSegBar(workerLive, workerPeak, 16)}<b>${workerLive}/${workerPeak}</b></div>
+        <div class="crt-meter-row"><span>战区设施</span>${renderSegBar(structLive, structPeak, 16)}<b>${structLive}/${structPeak}</b></div>
       </div>`
 
-    const unitsBody = `<div class="score-breakdown">
+    const unitsCrt = `<div class="score-breakdown">
         <div class="score-col">
-          <h3>作战与工程部队（现存 / 本局峰值）</h3>
+          <h3>作战与工程部队（现存/峰值）</h3>
           <ul>${renderRows(units)}</ul>
         </div>
         <div class="score-col">
-          <h3>战区建筑设施（现存 / 本局峰值）</h3>
+          <h3>战区建筑设施（现存/峰值）</h3>
           <ul>${renderRows(facilities)}</ul>
         </div>
       </div>`
 
-    this.root.innerHTML = `<section role="dialog" aria-modal="true" class="score-dialog sc2-frame-box" data-outcome="${win ? 'victory' : 'defeat'}" aria-label="${title}">
-      <header class="score-banner">
-        <img class="score-splash-bg" alt="" src="${win ? sc2UiArt.score_splash_victory : sc2UiArt.score_splash_defeat}">
-        <span class="score-splash-scrim" aria-hidden="true"></span>
-        <div class="score-crest"><img class="sc2-crest-img" alt="" src="${sc2UiArt.victory_terran}"></div>
-        <div class="score-banner-copy">
-          <small>${win ? 'VICTORY · 作战目标达成' : 'DEFEAT · 作战行动终止'}</small>
-          <h2>${title}</h2>
-          <img class="score-ornament" alt="" src="${sc2UiArt.score_ornament}">
-          <p>${subtitle}</p>
-        </div>
-        <div class="score-meta">
-          <b>${escapeText(mapTitle(frame.map ?? v.map, v.mapName))}</b>
-          <span>用时 ${timer(frame.tick)} · 20 Hz 权威结算</span>
-        </div>
-      </header>
+    this.root.innerHTML = `<section role="dialog" aria-modal="true" class="score-dialog v19-boiler-hazard" data-outcome="${win ? 'victory' : 'defeat'}" aria-label="${title}">
+      <div class="score-crown" aria-hidden="true">
+        <img class="v19-crest-img" alt="" src="${v19UiArt.victoryCrest}">
+      </div>
+      <div class="v19-modal-titleplate v19-plate-box">
+        <h2>${title}</h2>
+      </div>
       <nav class="score-tabs" aria-label="战绩分页">
-        ${key('score-tab:summary', '战绩总览', '查看对局核心指标与双方结果', '战绩总览', this.tab === 'summary' ? 'active' : '')}
-        ${key('score-tab:units', '部队与设施', '查看各兵种与建筑现存及峰值统计', '部队与设施明细', this.tab === 'units' ? 'active' : '')}
+        ${key('score-tab:summary', '战绩总览', '查看对局核心指标与双方结果', '战绩总览', 'v19-btn' + (this.tab === 'summary' ? ' active amber' : ''))}
+        ${key('score-tab:units', '部队明细', '查看各兵种与建筑现存及峰值统计', '部队明细', 'v19-btn' + (this.tab === 'units' ? ' active amber' : ''))}
       </nav>
-      ${this.tab === 'summary' ? summaryBody : unitsBody}
+      <div class="score-crt-well v19-crt">
+        ${this.tab === 'summary' ? summaryCrt : unitsCrt}
+      </div>
       <div class="score-actions">
-        ${key('restart', '再战一局', 'Enter　同地图与编制立即重开一局', glyph('restart') + '再战一局', 'score-primary')}
-        ${key('close', '查看战场', 'Esc　返回冻结战场自由移动镜头观察残局', '查看战场')}
-        ${key('lobby', '返回对战大厅', '回到选族与选图大厅重新配置', '返回对战大厅')}
-        ${key('menu', '返回主菜单', '回到断层前线开始画面', '返回主菜单')}
+        <div class="v19-hazard-collar">
+          ${key('restart', '再战一局', 'Enter　同地图与编制立即重开一局', '再战一局', 'v19-btn amber score-primary')}
+        </div>
+        ${key('close', '查看战场', 'Esc　返回冻结战场自由移动镜头观察残局', '查看战场', 'v19-btn')}
+        ${key('lobby', '返回大厅', '回到选族与选图大厅重新配置', '返回大厅', 'v19-btn')}
+        ${key('menu', '返回主页', '回到断层前线主菜单画面', '返回主页', 'v19-btn')}
       </div>
     </section>`
   }
@@ -278,16 +306,27 @@ export class Hud {
   private groupKey = ''
   private tip: HTMLElement
   private activeTip?: HTMLElement
+  private hoverButton?: HTMLButtonElement
+  private currentMode = ''
   private head = ''
 
-  constructor(host: HTMLElement, use: (id: string, shift?: boolean) => void, map: MapInput) {
-    installSc2UiSkin()
+  constructor(
+    host: HTMLElement,
+    use: (id: string, shift?: boolean) => void,
+    map: MapInput,
+    uiSound?: (cue: string) => void,
+  ) {
+    installV19Foundry()
     this.root = host
     host.innerHTML = shell
     this.housing = new Housing(host)
     this.radio = new Communications(host.querySelector('.radio canvas')!)
     this.production = new ProductionPanel(host)
-    this.radar = new Radar(host.querySelector('#minimap')!, map)
+    this.radar = new Radar(host.querySelector('#minimap')!, map, () => {
+      if (!this.currentMode || this.currentMode.startsWith('build:') || this.currentMode.startsWith('menu:')) {
+        uiSound?.('uiMinimap')
+      }
+    })
     this.inspector = new Inspector(host.querySelector('.inspector')!)
     this.commands = new CommandDeck(host.querySelector('.hud-actions')!)
     this.dialog = new Dialog(host.querySelector('.hud-modal')!)
@@ -324,6 +363,7 @@ export class Hud {
       if (!id || (repeated && e.detail && /^plan:(inc|dec):/.test(id))) return
       this.tooltip()
       if (id.startsWith('score-tab:')) {
+        uiSound?.('uiTab')
         this.dialog.setTab(id.slice(10) === 'units' ? 'units' : 'summary')
         return
       }
@@ -331,8 +371,22 @@ export class Hud {
       else use(id, e.shiftKey)
     }
     host.oncontextmenu = e => e.preventDefault()
-    host.onpointerover = e => this.tooltip((e.target as Element).closest<HTMLElement>('[data-tip]') ?? undefined)
-    host.onpointerout = e => { if (!e.relatedTarget || !host.contains(e.relatedTarget as Node)) this.tooltip() }
+    host.onpointerover = e => {
+      const target = e.target as Element
+      const btn = target.closest<HTMLButtonElement>('button:not(:disabled)')
+      if (btn && btn !== this.hoverButton) {
+        this.hoverButton = btn
+        uiSound?.('uiHover')
+      }
+      this.tooltip(target.closest<HTMLElement>('[data-tip]') ?? undefined)
+    }
+    host.onpointerout = e => {
+      const btn = (e.target as Element).closest<HTMLButtonElement>('button')
+      if (btn && btn === this.hoverButton && (!e.relatedTarget || !btn.contains(e.relatedTarget as Node))) {
+        this.hoverButton = undefined
+      }
+      if (!e.relatedTarget || !host.contains(e.relatedTarget as Node)) this.tooltip()
+    }
   }
 
   private tooltip(el?: HTMLElement): void {
@@ -403,6 +457,7 @@ export class Hud {
   }
 
   render(v: HudView): void {
+    this.currentMode = v.mode
     this.housing.render(!!v.production, v.production?.quick)
     this.header(v)
     this.radar.render(v)

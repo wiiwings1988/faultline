@@ -1,513 +1,255 @@
 /* ============================================================================
- * Page 3: Versus Lobby (`versus`)
+ * Page 3: Versus Lobby (`versus`) — Open 3D Industrial Hangar + Left/Right V19
+ * Symmetrical Cast-Iron Columns (Zero Center/Head/Torso Occlusion)
  * ============================================================================ */
 
 #game-shell[data-ui-page="versus"] {
-  background:
-    linear-gradient(180deg,#03080ef2 0%,#050d16c8 18%,#050d16d4 84%,#03070cf6 100%),
-    var(--sc2-space-nebula) 50% 48% / cover no-repeat,
-    #04080e;
-}
-
-#game-shell :is(.versus-left,.versus-center,.versus-right) {
-  pointer-events:auto;
-}
-
-#game-shell .opponent-box,
-#game-shell .unit-card,
-#game-shell button.lobby-map-item {
-  position:relative;
-  isolation:isolate;
+  /* Keep shell transparent so `#arena` renders the live 3D LobbyHangar underneath */
   background:none;
-  border:0;
-  box-shadow:none;
-}
-#game-shell .opponent-box::before,
-#game-shell .unit-card::before,
-#game-shell button.lobby-map-item::before {
-  content:"";
-  position:absolute;
-  inset:0;
-  z-index:-1;
-  pointer-events:none;
-  border-style:solid;
-  border-color:transparent;
-  border-width:12px;
-  border-image-source:var(--sc2-listitem-up);
-  border-image-slice:14 14 14 14 fill;
-}
-#game-shell button.lobby-map-item:hover:not(:disabled)::before {
-  border-image-source:var(--sc2-listitem-over);
-}
-#game-shell button.lobby-map-item.active::before {
-  border-image-source:var(--sc2-listitem-sel);
 }
 
 #game-shell .shell-stage-versus {
+  position:relative;
   flex:1;
   min-height:0;
-  display:grid;
-  grid-template-columns:352px minmax(260px,1fr) 364px;
-  gap:16px;
-  padding:16px 22px 20px;
-  align-items:stretch;
+  overflow:hidden;
 }
-#game-shell .versus-left,
-#game-shell .versus-center,
-#game-shell .versus-right {
+
+/* Interactive Drag-to-Rotate 3D Hero Stage Viewport */
+#game-shell .versus-hero-viewport {
+  position:absolute;
+  inset:0;
+  z-index:1;
+  pointer-events:auto;
+  touch-action:none;
+  cursor:var(--v19-cursor,default);
+}
+
+/* Left Symmetrical Bolted Command Column (Faction Rack + Launch Console) */
+#game-shell .versus-left-column {
+  position:absolute;
+  left:16px;
+  top:18px;
+  bottom:16px;
+  z-index:4;
+  width:min(300px,24.5vw);
+  min-width:248px;
   display:flex;
   flex-direction:column;
-  gap:11px;
-  padding:18px 20px;
-  box-shadow:0 16px 38px #000c;
-  overflow:auto;
-}
-#game-shell .versus-panel-head {
-  display:flex;
-  align-items:center;
   justify-content:space-between;
-  gap:8px;
-  padding-bottom:9px;
-  border-bottom:1px solid #2b4c60;
-}
-#game-shell .versus-panel-head small {
-  display:block;
-  font:700 10.5px/1.2 var(--sh-mono);
-  letter-spacing:2px;
-  color:var(--sh-cyan);
-}
-#game-shell .versus-panel-head h2 {
-  margin:2px 0 0;
-  font-size:18px;
-  letter-spacing:2px;
-  color:#f5efe0;
-}
-
-#game-shell .sc2-race-list {
-  display:grid;
-  gap:8px;
-}
-#game-shell button.sc2-race-plate {
-  position:relative;
-  isolation:isolate;
-  overflow:hidden;
-  justify-content:flex-start;
-  text-align:left;
-  min-height:60px;
-  padding:10px 14px;
-  gap:12px;
-}
-#game-shell button.sc2-race-plate::after {
-  content:"";
-  position:absolute;
-  inset:0;
-  z-index:3;
-  pointer-events:none;
-  border-style:solid;
-  border-color:transparent;
-  border-width:14px;
-  border-image-source:var(--sc2-listitem-up);
-  border-image-slice:14 14 14 14;
-}
-#game-shell button.sc2-race-plate.active::after {
-  border-width:14px 28px;
-  border-image-source:var(--sc2-btn-blue-med-sel);
-  border-image-slice:20 46 20 46;
-}
-#game-shell .race-plate-art {
-  position:absolute;
-  top:2px;
-  right:2px;
-  bottom:2px;
-  width:68%;
-  height:calc(100% - 4px);
-  object-fit:cover;
-  object-position:center 24%;
-  z-index:-2;
-  opacity:.72;
-}
-#game-shell button.sc2-race-plate.locked .race-plate-art {
-  filter:grayscale(.55) brightness(.68);
-  opacity:.46;
-}
-#game-shell .race-plate-scrim {
-  position:absolute;
-  inset:2px;
-  z-index:-1;
-  background:linear-gradient(90deg,#07131df7 0%,#081622e6 42%,#08162266 76%,#08162233 100%);
-}
-#game-shell .race-icon {
-  width:40px;
-  height:40px;
-  display:grid;
-  place-items:center;
-  flex:none;
-}
-#game-shell .race-icon .sc2-crest-img {
-  width:38px;
-  height:38px;
-  filter:drop-shadow(0 0 8px #5fd5f855);
-}
-#game-shell .race-text {
-  display:grid;
-  gap:2px;
-}
-#game-shell .race-text b {
-  font-size:14.5px;
-  letter-spacing:1.4px;
-  text-shadow:0 2px 6px #000;
-}
-#game-shell .race-text small {
-  font-size:11.5px;
-  font-weight:400;
-  color:var(--sh-green);
-}
-#game-shell .sc2-race-plate.locked .race-text small {
-  color:#e4a57e;
-}
-
-#game-shell .versus-block {
-  display:grid;
-  gap:6px;
-}
-#game-shell .block-label {
-  font-size:11.5px;
-  color:#95bad0;
-  letter-spacing:.4px;
-}
-#game-shell .roster-toggle {
-  display:grid;
-  grid-template-columns:1fr 1fr;
-  gap:8px;
-}
-#game-shell .roster-toggle button {
-  flex-direction:column;
-  align-items:flex-start;
-  text-align:left;
-  gap:2px;
-  padding:9px 12px;
-}
-#game-shell .roster-toggle button b {
-  font-size:12.5px;
-}
-#game-shell .roster-toggle button small {
-  font-size:10.5px;
-  font-weight:400;
-  color:#a5c0cf;
-}
-#game-shell .roster-toggle button.active small {
-  color:#d9f4ff;
-}
-
-#game-shell .opponent-box {
-  padding:11px 13px;
-}
-#game-shell .opponent-row {
-  display:flex;
-  align-items:center;
-  gap:10px;
-}
-#game-shell .opponent-row .sc2-crest-img,
-#game-shell .red-tint .sc2-crest-img {
-  width:30px;
-  height:30px;
-  flex:none;
-  filter:hue-rotate(155deg) saturate(1.3);
-}
-#game-shell .opponent-row b {
-  display:block;
-  font-size:13px;
-  color:#ecf3f8;
-}
-#game-shell .opponent-row small {
-  display:block;
-  font-size:11px;
-  color:#92b1c2;
-}
-
-#game-shell .versus-launch-dock {
-  margin-top:auto;
-  display:grid;
-  gap:10px;
-  padding-top:6px;
-}
-#game-shell .versus-sub-actions {
-  display:grid;
-  grid-template-columns:1fr 1fr;
-  gap:8px;
-}
-
-/* Center Matchup Banner & Active Roster Showcase */
-#game-shell .matchup-hero {
-  position:relative;
-  isolation:isolate;
-  overflow:hidden;
-  min-height:198px;
-  display:flex;
-  align-items:flex-end;
-  padding:18px 22px;
-  border:1px solid #355a72;
-  box-shadow:inset 0 0 0 1px #7dd8ff1c;
-}
-#game-shell .matchup-hero-art {
-  position:absolute;
-  inset:0;
-  width:100%;
-  height:100%;
-  object-fit:cover;
-  object-position:center 22%;
-  z-index:-2;
-  opacity:.78;
-}
-#game-shell .matchup-hero-scrim {
-  position:absolute;
-  inset:0;
-  z-index:-1;
-  background:
-    linear-gradient(180deg,#040a1140 0%,#050d17a8 52%,#040910f2 100%),
-    linear-gradient(90deg,#061524d8 0%,transparent 50%,#1d0a0ad8 100%);
-}
-#game-shell .matchup-sides {
-  width:100%;
-  display:grid;
-  grid-template-columns:1fr auto 1fr;
-  align-items:center;
   gap:14px;
+  pointer-events:none;
 }
-#game-shell .matchup-side {
+
+#game-shell .versus-faction-plaques {
+  pointer-events:auto;
+  padding:20px 18px 20px 22px;
+  display:grid;
+  gap:9px;
+  box-shadow:0 20px 44px #000f;
+}
+
+#game-shell button.versus-plaque {
+  width:100%;
+  min-height:68px;
+  padding:10px 13px 10px 11px;
   display:flex;
+  flex-direction:row;
   align-items:center;
   gap:12px;
+  text-align:left;
+  background:linear-gradient(180deg,#1d201e 0%,#111312 100%);
+  box-shadow:0 8px 20px #000c;
 }
-#game-shell .matchup-side.red {
-  justify-content:flex-end;
-  text-align:right;
+#game-shell button.versus-plaque:not(.active) {
+  filter:brightness(.9);
 }
-#game-shell .side-crest {
+#game-shell button.versus-plaque:hover:not(.active) {
+  filter:brightness(1.07);
+  transform:translateX(2px);
+}
+#game-shell button.versus-plaque.active {
+  background:linear-gradient(180deg,#2e2517 0%,#18150f 100%);
+  box-shadow:0 0 22px rgba(235,168,62,0.3),0 10px 24px #000e;
+}
+
+#game-shell .plaque-medallion {
+  flex:0 0 48px;
   width:48px;
   height:48px;
-  flex:none;
   display:grid;
   place-items:center;
+  background:radial-gradient(circle at 50% 48%,#27241e 0%,#0c0e0d 82%);
+  border:1px solid #3c3b33;
+  box-shadow:inset 0 0 10px #000e;
 }
-#game-shell .side-crest .sc2-crest-img {
-  width:46px;
-  height:46px;
+#game-shell button.versus-plaque.active .plaque-medallion {
+  background:radial-gradient(circle at 50% 48%,#4a371b 0%,#13100b 84%);
+  border-color:#9b7435;
 }
-#game-shell .matchup-side small {
-  display:block;
-  font:700 10.5px/1.2 var(--sh-mono);
-  letter-spacing:1.8px;
-  color:var(--sh-cyan);
-}
-#game-shell .matchup-side.red small {
-  color:#f59e88;
-}
-#game-shell .matchup-side b {
-  display:block;
-  font-size:16px;
-  color:#faf2e2;
-  letter-spacing:1.2px;
-  text-shadow:0 2px 8px #000;
-}
-#game-shell .matchup-side span:not(.side-crest) {
-  font-size:11.5px;
-  color:#a8c5d6;
-}
-#game-shell .matchup-vs {
-  font:800 22px/1 var(--sh-mono);
-  letter-spacing:3px;
-  color:var(--sh-gold);
-  padding:8px 14px;
-  border:1px solid #8a6b38;
-  background:#121820cc;
-  text-shadow:0 0 14px #f4cd8266;
+#game-shell .plaque-medallion .v19-crest-img {
+  width:38px;
+  height:38px;
+  filter:drop-shadow(0 3px 6px #000e);
 }
 
-#game-shell .roster-showcase {
+#game-shell .plaque-meta {
   flex:1;
-  display:flex;
-  flex-direction:column;
-  gap:12px;
-  padding-top:4px;
-}
-#game-shell .roster-showcase-head {
-  display:flex;
-  align-items:center;
-  justify-content:space-between;
-  gap:10px;
-  padding-bottom:8px;
-  border-bottom:1px solid #29495d;
-}
-#game-shell .roster-showcase-head small {
-  display:block;
-  font:700 10.5px/1.2 var(--sh-mono);
-  letter-spacing:2px;
-  color:var(--sh-cyan);
-}
-#game-shell .roster-showcase-head h3 {
-  margin:2px 0 0;
-  font-size:16px;
-  color:var(--sh-gold);
-  letter-spacing:1.5px;
-}
-#game-shell .unit-card-grid {
-  display:grid;
-  grid-template-columns:repeat(auto-fill,minmax(168px,1fr));
-  gap:9px;
-}
-#game-shell .unit-card {
-  display:flex;
-  align-items:center;
-  gap:10px;
-  padding:10px 12px;
-}
-#game-shell .unit-card-icon {
-  width:36px;
-  height:36px;
-  flex:none;
-  display:grid;
-  place-items:center;
-  background:#07121acc;
-  border:1px solid #2e5268;
-}
-#game-shell .unit-card-icon img {
-  width:30px;
-  height:30px;
-  object-fit:contain;
-}
-#game-shell .unit-card-icon .stamp {
-  width:22px;
-  height:22px;
-  color:var(--sh-cyan);
-}
-#game-shell .unit-card-copy {
-  display:grid;
-  gap:2px;
   min-width:0;
-}
-#game-shell .unit-card-copy b {
-  font-size:13px;
-  color:#eef5f9;
-}
-#game-shell .unit-card-copy small {
-  font-size:11px;
-  color:#92b3c4;
+  display:grid;
+  gap:4px;
 }
 
-/* Right Map Pool & Tactical Radar Container */
-#game-shell .radar-card {
+#game-shell .plaque-head {
+  position:relative;
+  height:26px;
+  padding:0 10px;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  background:linear-gradient(180deg,#252724,#161816);
+  border:1px solid #49483e;
+  box-shadow:inset 0 1px 0 rgba(230,218,186,0.16);
+}
+#game-shell button.versus-plaque.active .plaque-head {
+  background:linear-gradient(180deg,#3a2e1b,#1e1912);
+  border-color:#9b7435;
+}
+#game-shell .plaque-head b {
+  font-size:14.5px;
+  letter-spacing:3.5px;
+  color:#ece5d2;
+}
+#game-shell .plaque-led {
+  flex:0 0 8px;
+  width:8px;
+  height:8px;
+  border-radius:50%;
+  background:#9ef47a;
+  box-shadow:0 0 8px #8cf069,inset 0 1px 1px #fff;
+}
+#game-shell .plaque-sub {
+  display:block;
+  padding-left:2px;
+  font-size:11px;
+  letter-spacing:.8px;
+  color:#a8b39e;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+#game-shell button.versus-plaque.active .plaque-sub {
+  color:#d9c394;
+}
+
+/* Bottom-Left Bolted Cast-Iron Launch Console */
+#game-shell .versus-launch-console {
+  pointer-events:auto;
+  width:100%;
+  padding:20px 20px 20px 24px;
   display:grid;
   gap:10px;
+  box-shadow:0 22px 48px #000f;
 }
-#game-shell .radar-map-frame {
-  position:relative;
-  isolation:isolate;
-  padding:8px;
-}
-#game-shell .radar-map-frame::after {
-  content:"";
-  position:absolute;
-  inset:0;
-  z-index:3;
-  pointer-events:none;
-  border-style:solid;
-  border-color:transparent;
-  border-width:24px;
-  border-image-source:var(--sc2-map-frame);
-  border-image-slice:34 34 34 34;
-}
-#game-shell .shell-map-canvas {
-  width:100%;
-  height:auto;
-  display:block;
-  background:#050b10;
-  clip-path:polygon(20px 0,100% 0,100% 100%,0 100%,0 20px);
-}
-#game-shell .radar-title-row {
-  display:flex;
-  align-items:baseline;
-  justify-content:space-between;
+#game-shell .launch-switches {
+  display:grid;
   gap:8px;
 }
-#game-shell .radar-title-row h3 {
-  margin:0;
-  font-size:15.5px;
-  color:var(--sh-gold);
+#game-shell .launch-switch-pair {
+  display:grid;
+  grid-template-columns:1fr 1.15fr;
+  gap:8px;
 }
-#game-shell .radar-title-row span {
-  font:700 12px var(--sh-mono);
-  color:var(--sh-cyan);
+#game-shell button.launch-switch-key {
+  min-height:36px;
+  padding:0 8px;
 }
-#game-shell .radar-pills {
+#game-shell button.launch-switch-key b {
+  font-size:12px;
+  letter-spacing:1px;
+  color:#dfdcca;
+}
+#game-shell button.versus-start-trigger {
+  min-height:52px;
+}
+#game-shell button.versus-start-trigger b {
+  font-size:20px;
+  font-weight:850;
+  letter-spacing:5px;
+  text-indent:5px;
+}
+
+/* Right Bolted V19 Octagonal CRT Radar & Map Key Bank */
+#game-shell .versus-radar-console {
+  position:absolute;
+  right:16px;
+  top:18px;
+  bottom:16px;
+  z-index:4;
+  pointer-events:none;
+  width:min(300px,24.5vw);
+  min-width:248px;
   display:flex;
-  flex-wrap:wrap;
+  flex-direction:column;
+  justify-content:center;
+  gap:0;
+}
+
+#game-shell .radar-bezel-housing {
+  pointer-events:auto;
+  padding:24px 24px 26px;
+  box-shadow:0 20px 46px #000f;
+}
+#game-shell .radar-crt-screen {
+  padding:10px 10px 12px;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
   gap:6px;
 }
-#game-shell .radar-pills span {
-  font-size:11px;
-  padding:2px 8px;
-  background:#0c1e2be6;
-  border:1px solid #31566d;
-  color:#b9dced;
+#game-shell .radar-screen-title {
+  font-size:15px;
+  font-weight:800;
+  letter-spacing:3px;
+  text-indent:3px;
+  color:var(--v19-green-hi);
+  text-shadow:0 0 10px rgba(174,218,148,0.45);
 }
-#game-shell .radar-specs p {
-  margin:4px 0 0;
-  font-size:11.5px;
-  line-height:1.48;
-  color:#a5bfd0;
+#game-shell .shell-map-canvas {
+  display:block;
+  width:100%;
+  max-width:232px;
+  height:auto;
+  aspect-ratio:236 / 206;
 }
 
-#game-shell .lobby-map-list {
+#game-shell .radar-key-bank {
+  pointer-events:auto;
+  margin:-10px 12px 0;
+  padding:20px 18px 20px 22px;
   display:grid;
-  gap:7px;
-  overflow:auto;
-  min-height:0;
+  gap:8px;
+  box-shadow:0 20px 44px #000f;
 }
-#game-shell button.lobby-map-item {
-  justify-content:space-between;
-  text-align:left;
-  padding:10px 13px;
+#game-shell button.versus-map-key {
+  width:100%;
+  min-height:38px;
 }
-#game-shell button.lobby-map-item div {
-  display:grid;
-  gap:2px;
-}
-#game-shell button.lobby-map-item b {
+#game-shell button.versus-map-key b {
   font-size:13.5px;
-  color:#f0f6fa;
+  letter-spacing:2.5px;
+  text-indent:2.5px;
 }
-#game-shell button.lobby-map-item small {
-  font-size:11px;
-  color:#8fb0c1;
-  font-weight:400;
-}
-#game-shell button.lobby-map-item span {
-  font:600 11.5px var(--sh-mono);
-  color:var(--sh-green);
-  text-align:right;
-}
-#game-shell button.lobby-map-item.active b {
-  color:#fff4d8;
-}
-#game-shell .lobby-map-note {
-  margin:auto 0 0;
-  font-size:11px;
-  color:#9dc0d0;
-  padding:6px 9px;
-  background:#07121ae6;
-  border-left:2px solid var(--sh-cyan);
-}
-#game-shell .lobby-map-note[data-error="true"] {
-  color:#ffc2aa;
-  border-left-color:#e46d50;
-  background:#261210eb;
+#game-shell .versus-error-crt {
+  padding:6px 10px;
+  font-size:11.5px;
+  color:#f0a98e;
+  text-align:center;
 }
 
-@media(max-width:1120px) {
-  #game-shell .shell-stage-versus {grid-template-columns:1fr 1fr;grid-template-rows:auto 1fr}
-  #game-shell .versus-center {grid-column:1/-1;order:-1}
-}
-@media(max-width:780px) {
-  #game-shell .shell-stage-versus {grid-template-columns:1fr}
+@media(max-width:980px) {
+  #game-shell .versus-left-column {width:236px;min-width:220px;left:10px}
+  #game-shell .versus-radar-console {width:236px;min-width:220px;right:10px}
+  #game-shell .plaque-sub {display:none}
+  #game-shell button.versus-plaque {min-height:56px;padding:8px 10px}
 }

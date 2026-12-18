@@ -242,6 +242,9 @@ class Finish:
         self.charts=layout(records,size)
         depth,labels=project(records,self.charts,size)
         self.maps,damage=maps(depth,labels)
+        # Retain the projected chip field for the tactical atlas, where the
+        # exposed flecks must survive without the inspection model's extra faces.
+        self.enamel_wear=(labels==slots['blue'])*sat((damage-.47)*3.65)
         self.chips=list(spalls(self.charts,depth,labels,damage))
 
     def unwrap(self,name,p,n,f):

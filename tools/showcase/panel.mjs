@@ -1,10 +1,14 @@
-import {units} from './catalog.mjs'
+import {units,referenceOnly,edition} from './catalog.mjs'
 
 // Preserve the controls from the Anvil viewer. The roster and animation
 // tracks come from the selected actor, not from the HTML shell.
 export const byId=id=>document.getElementById(id)
 export const pressed=(el,on)=>el.setAttribute('aria-pressed',String(Boolean(on)))
 const button=(name,id,label)=>'<button data-'+name+'="'+id+'">'+label+'</button>'
+export const versionSwitch=`<div class="switch marine-version" role="group" aria-label="机枪兵 12 版本" hidden>
+  <button data-variant="b" title="切换到 12 B">B</button>
+  <button data-variant="b2" title="切换到 12 B2">B2</button>
+</div>`
 export const teamButtons=`
   <button data-team="0" title="蓝队" aria-label="蓝队"></button>
   <button data-team="1" title="红队" aria-label="红队"></button>`
@@ -40,6 +44,7 @@ const frame=`<div id="stage"></div>
 </section>
 <nav id="assemblies" hidden aria-label="机枪兵左臂装配与观察方向">
  <span id="assemblyKey" hidden>L1　前臂甲　 ·　 L2　盾座　 ·　 L3　盾板</span>
+ ${versionSwitch}
  <div id="partList" class="switch" role="group" aria-label="查看分件"></div>
  <div class="switch" role="group" aria-label="左侧机位">
   <button data-side="left" title="角色左前侧 (X)">左前侧</button>
@@ -87,8 +92,12 @@ export function mount(){
   byId('roster').innerHTML=Object.entries(units).map(([key,u])=>button('unit',key,u.title)).join('')
 }
 
-export function identity(id){
-  const u=units[id]
+export function identity(id,variant){
+  const u=edition(id,variant)
+  byId('roster').querySelector('[data-unit="marine12"]').textContent=edition('marine12',variant).title
+  const versions=byId('assemblies').querySelector('.marine-version')
+  versions.hidden=id!=='marine12'
+  for(const b of versions.children)pressed(b,b.dataset.variant===variant)
   byId('serial').textContent=u.type+'   /   '+u.serial
   byId('name').textContent=u.title
   byId('latin').textContent=u.call
@@ -99,30 +108,32 @@ export function identity(id){
   byId('assemblies').hidden=!u.parts
   byId('partList').innerHTML=Object.entries(u.parts??{}).map(([key,part])=>button('part',key,part.label)).join('')
   for(const panel of document.querySelectorAll('#shell .modes,#shell .transport,#shell .demos'))panel.hidden=!!u.still
-  const s01=id==='marine11',teams=byId('teams')
-  teams.hidden=Boolean(u.classic||u.still&&!s01)
+  const study=referenceOnly(id),teams=byId('teams')
+  teams.hidden=Boolean(u.classic||u.still&&!study)
   byId('variants').hidden=id!=='crown'
   byId('reference').hidden=id!=='marine'&&!u.art
-  byId('reference').title=s01?'同屏对照 S01 持枪正面 (A)':u.art?'同屏对照 09 方向图 (A)':'同屏查看 A3 定稿 (A)'
-  byId('art').classList.toggle('hero09',!!u.art&&!s01)
-  byId('stage').classList.toggle('hero09',!!u.art&&!s01)
-  byId('artCaption').textContent=s01?'S01　/　持枪正面':u.art?'方向图 09　/　高肩低持枪':'原画　/　A3 持盾版'
+  byId('reference').title=id==='marine12'?'同屏对照 '+u.serial+' 主原画 (A)':study?'同屏对照 S01 持枪正面 (A)':u.art?'同屏对照 09 方向图 (A)':'同屏查看 A3 定稿 (A)'
+  byId('art').classList.toggle('hero09',!!u.art&&!study)
+  byId('stage').classList.toggle('hero09',!!u.art&&!study)
+  byId('artCaption').textContent=id==='marine12'?u.serial+'　/　主原画':study?'S01　/　持枪正面':u.art?'方向图 09　/　高肩低持枪':'原画　/　A3 持盾版'
   if(id==='marine'){
     const img=byId('art').querySelector('img')
     img.src='docs/units/marine/Marine-08.png'
     img.alt='A3 持盾定稿'
   }
   const motion=byId('motionCompare')
-  // Drawing comparison hides the identity column. Keep 11's motion
+  // Drawing comparison hides the identity column. Keep the motion
   // entry in the free header slot even while the drawing is open.
-  if(s01)byId('shell').querySelector('header').append(teams,motion)
+  if(study)byId('shell').querySelector('header').append(teams,motion)
   else{
     byId('variants').before(teams)
     byId('comms').before(motion)
   }
-  motion.hidden=id!=='marine'&&id!=='marine09'&&!s01
-  motion.lastChild.textContent=s01?'SC2 动画':'动作对照'
-  motion.title=s01?'用本地 SC2 动作驱动机枪兵 11 (C)':'查看动作对照 (C)'
+  motion.hidden=id!=='marine'&&id!=='marine09'&&id!=='firebat'&&!study
+  motion.classList.toggle('firebat-compare',id==='firebat')
+  motion.lastChild.textContent=id==='firebat'?'SC2 换骨对照':study?'SC2 动画':'动作对照'
+  motion.title=id==='firebat'?'对照火蝠 07 旧动作和局内 SC2 步态 (C)':
+    study?'用本地 SC2 动作驱动'+u.title+' (C)':'查看动作对照 (C)'
   byId('inspectSuit').hidden=id!=='marine09'
   byId('chooseModels').hidden=id!=='marine09'
   byId('comms').hidden=id!=='marine'
@@ -145,7 +156,7 @@ export function reflect(s,stage){
   for(const b of byId('partList').children)pressed(b,b.dataset.part===s.part)
   byId('assemblyKey').hidden=s.part!=='split'
   for(const b of document.querySelectorAll('[data-mode]'))pressed(b,b.dataset.mode===(s.field?'squad':s.level))
-  const team=s.id==='marine11'?s.team11:s.team
+  const team=referenceOnly(s.id)?s.reviewTeam:s.team
   for(const b of byId('teams').querySelectorAll('[data-team]'))pressed(b,+b.dataset.team===team)
   for(const b of document.querySelectorAll('[data-cut]'))pressed(b,s.classic===(b.dataset.cut==='old'))
   for(const b of byId('tracks').children)pressed(b,+b.dataset.clip===s.clip)

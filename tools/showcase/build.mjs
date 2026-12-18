@@ -2,7 +2,7 @@ import {build} from 'esbuild'
 import {readFile,writeFile,rename,mkdir} from 'node:fs/promises'
 import {dirname,relative,resolve,sep} from 'node:path'
 import {createHash} from 'node:crypto'
-import {units} from './catalog.mjs'
+import {showcaseAssets} from './catalog.mjs'
 import {PLACEHOLDER_SC2} from './units/sc2-reference.mjs'
 
 // Independent of the match graph. In particular none of the high models or
@@ -42,7 +42,7 @@ for(const file of outputFiles){
   manifest.code[key]=hash(code)
   await publish(key,code)
 }
-for(const [id,unit] of Object.entries(units)){
+for(const [id,unit] of Object.entries(showcaseAssets)){
   const sources=unit.art?{...unit.models,art:unit.art}:unit.models
   for(const [level,path] of Object.entries(sources)){
     const data=await readFile(path)
@@ -50,6 +50,14 @@ for(const [id,unit] of Object.entries(units)){
     manifest.assets[key]=hash(data)
     await publish(key,'document.currentScript.payload="'+data.toString('base64')+'"\n')
   }
+}
+// The same bounded PLACEHOLDER_SC2 profile as the match. The comparison
+// page loads it on demand, without a second import of the source GLB.
+{
+  const data=await readFile('assets/units/firebat/07/Firebat-07-Motion.json')
+  const key='assets/PLACEHOLDER_SC2-firebat.js'
+  manifest.assets[key]=hash(data)
+  await publish(key,'document.currentScript.payload="'+data.toString('base64')+'"\n')
 }
 // file:// cannot fetch GLBs. Keep the optional script wrappers alongside the
 // artist's source GLBs, outside both the repository output and the game.

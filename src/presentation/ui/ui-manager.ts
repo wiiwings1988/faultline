@@ -3,13 +3,20 @@ import type {
   MapId, RosterMode, Scenario, SkinMode, VoiceLang,
 } from '../../domain/shared.ts'
 import type {ConsoleView} from '../console.ts'
-// PLACEHOLDER_SC2: Inject 64 SC2 Battle.net Glue CSS variables once on UIManager boot
-import {installSc2UiSkin} from '../sc2/ui-art.ts'
+import {stamps} from '../hud/glyphs.ts'
 import {DEFAULT_UI_PAGES} from './registry.ts'
 import {renderGuideModal} from './shared/guide-modal.ts'
+import {installV19Foundry} from './shared/v19-foundry.ts'
 import type {
-  LocalMapSummary, RaceId, UIPage, UIPageContext, UIPageDescriptor, UIPageId, UIPageModule, UIServices, UISharedState,
+  LocalMapSummary, MainMenuWeather, RaceId, UIPage, UIPageContext, UIPageDescriptor, UIPageId, UIPageModule, UIServices, UISharedState,
 } from './types.ts'
+
+const MAIN_MENU_WEATHERS: readonly MainMenuWeather[] = ['clear', 'rain', 'snow', 'wind', 'sand']
+
+function pickRandomMainMenuWeather(exclude?: MainMenuWeather): MainMenuWeather {
+  const pool = exclude ? MAIN_MENU_WEATHERS.filter(w => w !== exclude) : MAIN_MENU_WEATHERS
+  return pool[Math.floor(Math.random() * pool.length)] ?? 'clear'
+}
 
 function resolvePageFactory(mod: UIPageModule): (() => UIPage) {
   if (typeof mod?.createPage === 'function') return mod.createPage
@@ -27,6 +34,7 @@ export type UIManagerInit = {
   initialAiRace?: RaceId
   initialSkin?: SkinMode
   initialLang?: VoiceLang
+  initialMenuWeather?: MainMenuWeather
   pages?: readonly UIPageDescriptor[]
 }
 
@@ -53,10 +61,12 @@ export class UIManager {
   private currentDescriptor?: UIPageDescriptor
   private hoverButton?: HTMLButtonElement
   private navToken = 0
+  private readonly lockedMenuWeather?: MainMenuWeather
 
   constructor(init: UIManagerInit) {
-    installSc2UiSkin()
+    installV19Foundry()
     this.services = init.services
+    this.lockedMenuWeather = init.initialMenuWeather
 
     const initialSkin = init.initialSkin ?? 'custom'
     this.state = {
@@ -72,7 +82,7 @@ export class UIManager {
       busy: false,
       lobbyNotice: '支持导入星际原版 SCM / SCX 与 JSON 地图（64–256 格，自动生成三维高台、矿点与气泉）',
       lobbyError: false,
-      mainMenuWeather: 'clear',
+      mainMenuWeather: init.initialMenuWeather ?? pickRandomMainMenuWeather(),
       mainMenuCloseup: false,
     }
 
@@ -84,13 +94,18 @@ export class UIManager {
     this.shellRoot.id = 'game-shell'
     this.shellRoot.hidden = true
     this.shellRoot.setAttribute('role', 'region')
-    this.shellRoot.setAttribute('aria-label', '断层前线界面系统')
+    this.shellRoot.setAttribute('aria-label', '星际争霸：灰潮回响界面系统')
+
+    const stampsDefs = document.createElement('div')
+    stampsDefs.className = 'v19-stamps-defs'
+    stampsDefs.setAttribute('aria-hidden', 'true')
+    stampsDefs.innerHTML = stamps
 
     this.pageMount = document.createElement('div')
     this.pageMount.className = 'ui-page-mount'
     this.overlayMount = document.createElement('div')
     this.overlayMount.className = 'ui-overlay-mount'
-    this.shellRoot.append(this.pageMount, this.overlayMount)
+    this.shellRoot.append(stampsDefs, this.pageMount, this.overlayMount)
     init.parent.append(this.shellRoot)
 
     this.bindGlobalShellEvents()
@@ -123,6 +138,9 @@ export class UIManager {
     if (sync?.scenario) this.state.scenario = sync.scenario
     if (sync?.map && (sync.map !== 'local' || this.state.localMap)) {
       this.state.selectedMap = sync.map
+    }
+    if (pageId === 'main-menu' && this.currentId && this.currentId !== 'main-menu' && !this.lockedMenuWeather) {
+      this.state.mainMenuWeather = pickRandomMainMenuWeather(this.state.mainMenuWeather)
     }
     this.state.guideOpen = false
     this.state.busy = false
@@ -157,13 +175,18 @@ export class UIManager {
     this.shellRoot.dataset.uiPage = pageId
     document.documentElement.classList.toggle('shell-active', descriptor.outOfGame)
     this.services.onPageChange?.(pageId, descriptor.outOfGame)
+    this.services.syncMenuMusic?.(this.state.mainMenuWeather, descriptor.outOfGame, pageId === 'main-menu')
 
     const ctx = this.createContext(pageId)
     await page.mount(this.pageMount, ctx)
   }
 
   patchState(patch: Partial<UISharedState>): void {
+    const prevWeather = this.state.mainMenuWeather
     Object.assign(this.state, patch)
+    if (this.state.mainMenuWeather !== prevWeather && this.currentDescriptor) {
+      this.services.syncMenuMusic?.(this.state.mainMenuWeather, this.isOutOfGame, this.currentId === 'main-menu')
+    }
     this.renderOverlays()
     if (this.currentPage && this.currentId) {
       this.currentPage.onStateChange?.(this.createContext(this.currentId))

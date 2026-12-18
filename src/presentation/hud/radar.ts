@@ -48,7 +48,7 @@ export class Radar {
   private ridge?:HTMLCanvasElement
   private layout?:MapLayout
 
-  constructor(canvas: HTMLCanvasElement, input: MapInput) {
+  constructor(canvas: HTMLCanvasElement, input: MapInput, onJumpClick?: () => void) {
     this.canvas = canvas
     const {width:W,height:H}=mapSize()
     this.history.width = canvas.width = W / 5
@@ -65,7 +65,10 @@ export class Radar {
       if (e.button !== 0 && e.button !== 2) return
       e.preventDefault()
       this.dragging = e.button === 0
-      if (this.dragging) canvas.setPointerCapture(e.pointerId)
+      if (this.dragging) {
+        canvas.setPointerCapture(e.pointerId)
+        onJumpClick?.()
+      }
       send(e)
     }
     canvas.onpointermove = e => { if (this.dragging) send(e) }

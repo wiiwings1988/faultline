@@ -4,7 +4,8 @@ import {
   type Scenario, type MapId, type RosterMode, type SkinMode, type VoiceLang, type Sc2Race,
 } from '../domain/shared.ts'
 import {
-  SC2_ABILITIES, SC2_TERRAN_STATS, isSc2Kind, isSc2ProtossKind, isSc2WorkerKind, isSc2ZergKind, sc2TrainList,
+  SC2_ABILITIES, SC2_TERRAN_STATS, SC2_UPGRADES, isSc2Kind, isSc2ProtossKind, isSc2WorkerKind, isSc2ZergKind,
+  sc2PrereqMet, sc2TrainList,
 } from '../units/sc2-terran.ts'
 import {controls} from './actions.ts'
 import {Selection} from './selection.ts'
@@ -12,6 +13,86 @@ import type {CameraPort, Feedback, HudView, MatchPort, Modal, UnitVoicePort} fro
 
 const quick = ['hq', 'army', 'bay', 'workers', 'firebat']
 const cameraStart = {x: 625, y: 1070}
+
+const BUILDING_SELECT_CUE: Partial<Record<Kind, string>> = {
+  // Faultline facilities
+  hq: 'bldg:command_center',
+  bay: 'bldg:factory',
+  relay: 'bldg:supply_depot',
+  turret: 'bldg:missile_turret',
+  // SC2 Terran facilities
+  sc2_command_center: 'bldg:command_center',
+  sc2_orbital_command: 'bldg:orbital_command',
+  sc2_planetary_fortress: 'bldg:planetary_fortress',
+  sc2_supply_depot: 'bldg:supply_depot',
+  sc2_supply_depot_lowered: 'bldg:supply_depot',
+  sc2_refinery: 'bldg:refinery',
+  sc2_barracks: 'bldg:barracks',
+  sc2_engineering_bay: 'bldg:engineering_bay',
+  sc2_bunker: 'bldg:bunker',
+  sc2_missile_turret: 'bldg:missile_turret',
+  sc2_sensor_tower: 'bldg:sensor_tower',
+  sc2_ghost_academy: 'bldg:ghost_academy',
+  sc2_factory: 'bldg:factory',
+  sc2_armory: 'bldg:armory',
+  sc2_starport: 'bldg:starport',
+  sc2_fusion_core: 'bldg:fusion_core',
+  sc2_tech_lab: 'bldg:tech_lab',
+  sc2_reactor: 'bldg:reactor',
+  sc2_auto_turret: 'bldg:auto_turret',
+  // SC2 Zerg structures
+  sc2_hatchery: 'bldg:hatchery',
+  sc2_lair: 'bldg:lair',
+  sc2_hive: 'bldg:hive',
+  sc2_extractor: 'bldg:extractor',
+  sc2_spawning_pool: 'bldg:spawning_pool',
+  sc2_evolution_chamber: 'bldg:evolution_chamber',
+  sc2_roach_warren: 'bldg:roach_warren',
+  sc2_baneling_nest: 'bldg:baneling_nest',
+  sc2_spine_crawler: 'bldg:spine_crawler',
+  sc2_spore_crawler: 'bldg:spore_crawler',
+  sc2_hydralisk_den: 'bldg:hydralisk_den',
+  sc2_lurker_den: 'bldg:lurker_den',
+  sc2_infestation_pit: 'bldg:infestation_pit',
+  sc2_spire: 'bldg:spire',
+  sc2_greater_spire: 'bldg:greater_spire',
+  sc2_nydus_network: 'bldg:nydus_network',
+  sc2_ultralisk_cavern: 'bldg:ultralisk_cavern',
+  sc2_creep_tumor: 'bldg:creep_tumor',
+  // SC2 Protoss structures
+  sc2_nexus: 'bldg:nexus',
+  sc2_pylon: 'bldg:pylon',
+  sc2_assimilator: 'bldg:assimilator',
+  sc2_gateway: 'bldg:gateway',
+  sc2_warpgate: 'bldg:warpgate',
+  sc2_forge: 'bldg:forge',
+  sc2_photon_cannon: 'bldg:photon_cannon',
+  sc2_cybernetics_core: 'bldg:cybernetics_core',
+  sc2_twilight_council: 'bldg:twilight_council',
+  sc2_templar_archive: 'bldg:templar_archive',
+  sc2_dark_shrine: 'bldg:dark_shrine',
+  sc2_robotics_facility: 'bldg:robotics_facility',
+  sc2_robotics_bay: 'bldg:robotics_bay',
+  sc2_stargate: 'bldg:stargate',
+  sc2_fleet_beacon: 'bldg:fleet_beacon',
+}
+
+function buildingSelectCue(e: Entity, entities: readonly Entity[]): string | undefined {
+  if (e.team !== 0 || e.hp <= 0 || !D[e.kind]?.building) return undefined
+  if ((e.build ?? 1) < 1) {
+    if (isSc2ZergKind(e.kind)) return 'bldg:zerg_construct'
+    if (isSc2ProtossKind(e.kind)) return 'bldg:protoss_construct'
+    return 'bldg:terran_construct'
+  }
+  if (
+    isSc2ProtossKind(e.kind) &&
+    e.kind !== 'sc2_nexus' && e.kind !== 'sc2_pylon' && e.kind !== 'sc2_assimilator' &&
+    !isInSc2PowerMatrix(e, entities, e.team)
+  ) {
+    return 'bldg:protoss_unpowered'
+  }
+  return BUILDING_SELECT_CUE[e.kind]
+}
 
 /** UI state only. Ownership, resources, order validity and damage belong to the simulation. */
 export class Session {
@@ -34,7 +115,7 @@ export class Session {
   private ended = false
   private peaks: Partial<Record<Kind, number>> = {}
   private opening = true
-  private selectDrop = false
+  private selectDrop: false | 'default' | 'firebat' = false
   private message = ''
   private remaining = 0
   private alarm?: Pos & {tick: number}
@@ -156,7 +237,7 @@ export class Session {
       }
     } else if (this.selectDrop && previous) {
       const deployed = this.allies.filter(
-        e => (
+        e => (this.selectDrop === 'firebat' ? e.kind === 'firebat' :
           e.kind === 'marine' || e.kind === 'sc2_marine' ||
           e.kind === 'sc2_zergling' || e.kind === 'sc2_zealot'
         ) && !previous.entities.some(p => p.id === e.id),
@@ -241,6 +322,8 @@ export class Session {
     if (modal) {
       this.voices?.silence()
       this.feedback.play(modal === 'end' ? 'uiScore' : 'uiPopup')
+    } else if (this.modal) {
+      this.feedback.play('uiClose')
     }
     this.modal = modal; this.mode = ''; this.sync()
   }
@@ -253,12 +336,23 @@ export class Session {
     this.selection.box(es, this.frame.entities, add, workers)
     this.selected(es)
   }
+  private panFor(point: Pos): number {
+    if (typeof this.camera.bounds !== 'function') return 0
+    const {x, w} = this.camera.bounds()
+    return w > 0 ? Math.max(-1, Math.min(1, (point.x - x) * 2 / w - 1)) : 0
+  }
   private selected(es: Entity[]) {
     this.mode = ''
     if (es.length) this.feedback.play('select')
-    if (this.opening || this.modal || this.muted || !this.voices) return
+    if (this.opening || this.modal || this.muted) return
     const picked = new Set(es.map(e => e.id))
-    this.voices.input('select', this.chosen.filter(e => picked.has(e.id)))
+    const active = this.chosen.filter(e => picked.has(e.id))
+    const primary = active[0]
+    if (primary) {
+      const bldgCue = buildingSelectCue(primary, this.frame.entities)
+      if (bldgCue) this.feedback.play(bldgCue, this.panFor(primary))
+    }
+    this.voices?.input('select', active)
   }
 
   private matchesQuick(e: Entity, id: string): boolean {
@@ -282,19 +376,24 @@ export class Session {
 
   private quick(id: string) {
     let all = this.allies.filter(e => this.matchesQuick(e, id))
-    if (!all.length) return this.say('没有可用单位')
+    if (!all.length) {
+      this.feedback.play('error')
+      return this.say('没有可用单位')
+    }
     if (id === 'workers') all = [all.find(e => e.order === 'idle') ?? all.find(e => e.order !== 'build') ?? all[0]]
     const {x, y, w, h} = this.camera.bounds()
     const first = all[0]
     const visible = first.x > x + 55 && first.y > y + 90 && first.x < x + w - 55 && first.y < y + h - 60
     const focus = this.selection.includes(first) || id === 'hq' || (id !== 'army' && !visible)
     this.choose(all)
+    if (id === 'workers') this.feedback.play('uiIdleWorker')
     if (focus) this.camera.look(all[0])
   }
 
   group(key: string, save: boolean, double = false) {
     if (save) {
       this.selection.save(key, this.frame.entities)
+      this.feedback.play('uiGroup')
       return this.say('编队 ' + key + ' 已保存')
     }
     const items = this.selection.group(key, this.frame.entities)
@@ -303,14 +402,15 @@ export class Session {
     this.choose(items)
   }
 
-  debugMarine(team: 0 | 1): void {
+  debugMarine(team: 0 | 1, kind?: 'firebat'): void {
     if (this.opening || this.modal || this.frame.winner !== null || (team !== 0 && team !== 1)) return
+    if (kind !== undefined && (kind !== 'firebat' || team !== 0)) return
     const {x, y, w, h} = this.camera.bounds()
     const offset = team === 1 ? Math.min(128, w * .32, h * .5) : 0
     this.start(false)
     this.mode = ''
-    if (team === 0) this.selectDrop = true
-    this.match.debugMarine?.(team, {x: x + w / 2 - offset, y: y + h / 2 - offset * .5})
+    if (team === 0) this.selectDrop = kind ?? 'default'
+    this.match.debugMarine?.(team, {x: x + w / 2 - offset, y: y + h / 2 - offset * .5}, kind)
   }
 
   debugDeath(cause: DamageKind, deathType?: DeathType): number[] {
@@ -335,19 +435,82 @@ export class Session {
     this.mode = ''
   }
 
+  private actionLockReason(id: string): string {
+    const f = this.frame
+    if (!f || typeof f.money !== 'number') return ''
+    const owned = new Set(f.entities.filter(e => e.team === 0 && (e.build ?? 1) >= 1).map(e => e.kind))
+    const ups = new Set(f.upgrades ?? [])
+
+    if (id.startsWith('research:')) {
+      const up = SC2_UPGRADES[id.slice(9)]
+      if (!up) return ''
+      if (up.prereqBuilding && !sc2PrereqMet([up.prereqBuilding], owned)) return '需' + D[up.prereqBuilding].name
+      if (up.cost > f.money) return '晶矿不足'
+      if (up.gas > (f.gas ?? 0)) return '高能瓦斯不足'
+      return ''
+    }
+
+    if (id.startsWith('ability:')) {
+      const abId = id.slice(8)
+      const ab = SC2_ABILITIES[abId]
+      if (!ab) return ''
+      if (ab.reqUpgrade && !ups.has(ab.reqUpgrade)) return '需先研发' + (SC2_UPGRADES[ab.reqUpgrade]?.name ?? ab.reqUpgrade)
+      if (ab.reqBuilding && !sc2PrereqMet([ab.reqBuilding], owned)) return '需' + D[ab.reqBuilding].name
+      const sel = this.chosen
+      if (sel.length > 0 && sel.every(u => (u.cooldowns?.[abId] ?? 0) > 0)) return '技能冷却中'
+      if (ab.energy && sel.length > 0 && !sel.some(u => (u.energy ?? 0) >= ab.energy!)) return '能量不足'
+      if (ab.id === 'morph_orbital' && f.money < 150) return '晶矿不足'
+      if (ab.id === 'morph_planetary' && (f.money < 150 || (f.gas ?? 0) < 150)) return '资源不足'
+      if (ab.id === 'build_tech_lab' && (f.money < 50 || (f.gas ?? 0) < 25)) return '资源不足'
+      if (ab.id === 'build_reactor' && (f.money < 50 || (f.gas ?? 0) < 50)) return '资源不足'
+      return ''
+    }
+
+    if (id.startsWith('train:')) {
+      const kind = id.slice(6) as Kind
+      const d = D[kind]
+      if (!d) return ''
+      if (kind === 'ranger' && !owned.has('relay')) return '需供能塔'
+      if (isSc2Kind(kind)) {
+        const spec = SC2_TERRAN_STATS[kind]
+        if (!sc2PrereqMet(spec.prereq, owned)) return '缺少前置建筑'
+        if (spec.needsTechLab) {
+          const hasTl = this.chosen.some(b => {
+            if (b.addonId === undefined) return false
+            const ad = f.entities.find(x => x.id === b.addonId)
+            return ad?.kind === 'sc2_tech_lab' && (ad.build ?? 1) >= 1
+          })
+          if (!hasTl) return '需加挂科技实验室'
+        }
+        if (typeof f.pop === 'number' && typeof f.cap === 'number' && d.pop > 0 && f.pop + d.pop > f.cap) return '补给不足'
+        if (d.cost > f.money) return '晶矿不足'
+        if (spec.gas > (f.gas ?? 0)) return '高能瓦斯不足'
+        return ''
+      }
+      if (kind === 'firebat' && f.gas !== undefined && 25 > f.gas) return '高能瓦斯不足'
+      if (typeof f.pop === 'number' && typeof f.cap === 'number' && d.pop > 0 && f.pop + d.pop > f.cap) return '人口不足'
+      if (d.cost > f.money) return f.gas !== undefined ? '晶矿不足' : '辉晶不足'
+    }
+    return ''
+  }
+
   use(id: string) {
     if (id === 'mute') {
       this.muted = !this.muted
       if (this.muted) this.voices?.silence()
-      return this.feedback.mute(this.muted)
+      this.feedback.mute(this.muted)
+      if (!this.muted) this.feedback.play('click')
+      return
     }
-    if (id === 'restart') return this.reset()
+    if (id === 'restart') { this.feedback.play('uiNav'); return this.reset() }
     if (id === 'scenario') {
+      this.feedback.play('uiNav')
       const next: Scenario = this.scenario === 'training' ? 'classic' : this.scenario === 'classic' ? 'sc2' : 'training'
       return this.reset(next)
     }
     if (id === 'surrender') {
       if (this.frame?.winner !== null) return
+      this.feedback.play('uiClose')
       this.surrendered = true
       this.modal = ''
       this.mode = ''
@@ -365,8 +528,12 @@ export class Session {
     }
     if (this.frame?.winner !== null) {
       if (id === 'pause' || id === 'help') return this.show('end')
-      if (id === 'enemy') return this.camera.look(mapLayout(this.mapId).homes[1])
-      if (id === 'alarm') { if (this.alarm) this.camera.look(this.alarm); return }
+      if (id === 'enemy') { this.feedback.play('uiMinimap'); return this.camera.look(mapLayout(this.mapId).homes[1]) }
+      if (id === 'alarm') {
+        if (this.alarm) { this.feedback.play('uiMinimap'); this.camera.look(this.alarm) }
+        else this.feedback.play('error')
+        return
+      }
       if (id === 'hq') return this.quick('hq')
       return
     }
@@ -375,15 +542,26 @@ export class Session {
     if (id === 'pause') return this.modal ? this.show('') : !this.playing ? this.start() : this.show('pause')
     if (this.modal) return
     if (id === 'start') return this.start()
-    if (id === 'speed') { this.speed = this.speed === 1 ? 1.5 : this.speed === 1.5 ? 2 : 1; return this.sync() }
-    if (id === 'enemy') return this.camera.look(mapLayout(this.mapId).homes[1])
-    if (id === 'alarm') { if (this.alarm) this.camera.look(this.alarm); return }
+    if (id === 'speed') {
+      this.speed = this.speed === 1 ? 1.5 : this.speed === 1.5 ? 2 : 1
+      this.feedback.play('click')
+      return this.sync()
+    }
+    if (id === 'enemy') { this.feedback.play('uiMinimap'); return this.camera.look(mapLayout(this.mapId).homes[1]) }
+    if (id === 'alarm') {
+      if (this.alarm) { this.feedback.play('uiMinimap'); this.camera.look(this.alarm) }
+      else this.feedback.play('error')
+      return
+    }
     if (quick.includes(id)) return this.quick(id)
     if (id.startsWith('group:')) {
       const key = id.slice(6), first = this.selection.group(key, this.frame.entities)[0]
       return this.group(key, false, first && this.selection.includes(first))
     }
-    if (id.startsWith('focus:')) return this.choose(this.frame.entities.filter(e => e.id === Number(id.slice(6))))
+    if (id.startsWith('focus:')) {
+      this.feedback.play('uiSubselect')
+      return this.choose(this.frame.entities.filter(e => e.id === Number(id.slice(6))))
+    }
     if (id === 'send') {
       this.quick('army')
       if (this.chosen.some(military)) {
@@ -393,33 +571,76 @@ export class Session {
       }
       return
     }
-    if (id === 'clear') { this.mode = ''; return }
-    if (id === 'menu:basic' || id === 'menu:advanced') { this.mode = id; return }
+    if (id === 'clear') {
+      if (this.mode) { this.mode = ''; this.feedback.play('uiClose') }
+      return
+    }
+    if (id === 'menu:basic' || id === 'menu:advanced') {
+      this.mode = id
+      this.feedback.play('uiCmd')
+      return
+    }
     if (id === 'stop' || id === 'hold' || id === 'cancel' || id === 'return_cargo' || id === 'halt_build') {
+      this.feedback.play(id === 'cancel' ? 'uiClose' : 'uiCmd')
       return this.issue({action: id})
     }
-    if (id === 'push' && this.chosen.some(e => e.firebat?.mode === 'push')) return this.issue({action: 'cease'})
+    if (id === 'push' && this.chosen.some(e => e.firebat?.mode === 'push')) {
+      this.feedback.play('uiCmd')
+      return this.issue({action: 'cease'})
+    }
     if (id.startsWith('research:')) {
+      const lock = this.actionLockReason(id)
+      if (lock) { this.feedback.play('error'); this.say(lock) }
+      else this.feedback.play('uiAction')
       return this.issue({action: 'research', upgrade: id.slice(9)})
     }
     if (id.startsWith('ability:')) {
       const abilityId = id.slice(8)
       const spec = SC2_ABILITIES[abilityId]
       if (!spec) return
+      const lock = this.actionLockReason(id)
       if (spec.targeting === 'instant') {
+        if (lock) { this.feedback.play('error'); this.say(lock) }
+        else this.feedback.play('uiAction')
         return this.issue({action: 'ability', ability: abilityId})
       }
+      if (lock && this.mode !== id) {
+        this.feedback.play('error')
+        return this.say(lock)
+      }
       this.mode = this.mode === id ? '' : id
+      this.feedback.play(this.mode ? 'uiAction' : 'uiClose')
       return
     }
     const kind = id.split(':')[1] as Kind
-    if (id.startsWith('train:')) return this.issue({action: 'train', kind})
-    if (id.startsWith('build:')) {
-      if (D[kind].cost > this.frame.money) return this.say(this.scenario === 'sc2' ? '晶矿不足' : '辉晶不足')
-      const gasReq = isSc2Kind(kind) ? SC2_TERRAN_STATS[kind].gas : 0
-      if (gasReq > (this.frame.gas ?? 0)) return this.say('高能瓦斯不足')
+    if (id.startsWith('train:')) {
+      const lock = this.actionLockReason(id)
+      if (lock) { this.feedback.play('error'); this.say(lock) }
+      else this.feedback.play('uiCmd')
+      return this.issue({action: 'train', kind})
     }
-    if (this.activeControls().some(c => c.id === id)) this.mode = this.mode === id ? '' : id
+    if (id.startsWith('build:')) {
+      if (D[kind].cost > this.frame.money) {
+        this.feedback.play('error')
+        return this.say(this.scenario === 'sc2' ? '晶矿不足' : '辉晶不足')
+      }
+      const gasReq = isSc2Kind(kind) ? SC2_TERRAN_STATS[kind].gas : 0
+      if (gasReq > (this.frame.gas ?? 0)) {
+        this.feedback.play('error')
+        return this.say('高能瓦斯不足')
+      }
+      if (isSc2Kind(kind) && typeof this.frame.money === 'number') {
+        const owned = new Set(this.frame.entities.filter(e => e.team === 0 && (e.build ?? 1) >= 1).map(e => e.kind))
+        if (!sc2PrereqMet(SC2_TERRAN_STATS[kind].prereq, owned)) {
+          this.feedback.play('error')
+          return this.say('缺少前置建筑')
+        }
+      }
+    }
+    if (this.activeControls().some(c => c.id === id)) {
+      this.mode = this.mode === id ? '' : id
+      this.feedback.play(this.mode ? 'uiCmd' : 'uiClose')
+    }
   }
 
   map(p: Pos, right: boolean, append: boolean) {
@@ -432,7 +653,7 @@ export class Session {
   }
 
   target(p: Pos, right: boolean, append: boolean, hit?: Entity) {
-    if (right && this.mode) { this.mode = ''; return }
+    if (right && this.mode) { this.mode = ''; this.feedback.play('uiClose'); return }
     const selected = this.chosen, first = selected[0]
     if (!first || first.team !== 0 || this.modal || this.frame.winner !== null) return
     let mode = this.mode
@@ -537,6 +758,7 @@ export class Session {
         !(hit && isGasExtractorKind(hit.kind) && hit.team === 0) &&
         !(hit && hit.team === 0 && (hit.build ?? 1) < 1)
       ) {
+        this.feedback.play('error')
         return this.say(this.scenario === 'sc2' ? '请点选晶矿簇或瓦斯采集建筑' : '请点选辉晶矿')
       }
       if (mode === 'advance' && hit?.team === 1) mode = 'attack'
@@ -546,7 +768,13 @@ export class Session {
         append,
         target: mode === 'attack' || mode === 'harvest' || mode === 'repair' || mode === 'load' ? hit?.id : undefined,
       })
-      this.feedback.play(mode === 'attack' || mode === 'advance' ? 'attack' : 'move')
+      this.feedback.play(
+        mode === 'attack' || mode === 'advance' || mode === 'push'
+          ? 'attack'
+          : mode === 'rally'
+            ? 'rally'
+            : 'move',
+      )
     }
     this.ping = {...p, age: 0, bad: ['advance', 'attack', 'push'].includes(mode) || mode.startsWith('ability:')}
   }

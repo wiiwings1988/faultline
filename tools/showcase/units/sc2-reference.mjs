@@ -1,6 +1,9 @@
-// PLACEHOLDER_SC2. Only read the local reference library for the motion desk.
-// Never put the binary payloads in a showcase distribution or a match bundle.
+// PLACEHOLDER_SC2. Local motion desk and offline native track export.
+// The authored B2 suit uses the exported motion JSON, not these full GLBs.
 export const PLACEHOLDER_SC2={
   live:'参考/sc2-placeholder/glb/Marine.glb',
   fall:'参考/sc2-placeholder/glb/MarineDeathEx1.glb'
 }
+
+// PLACEHOLDER_SC2. Only the Stand/Walk armature goes to the motion desk.
+export const FIREBAT_REFERENCE='assets/placeholder-sc2/terran/models/firebat.glb'

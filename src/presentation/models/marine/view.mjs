@@ -1,10 +1,8 @@
 import * as T from 'three'
 import {HZ} from '../../../domain/shared.ts'
 import {RIFLE_PULSES} from './flash.mjs'
-import {grip11} from './grip11.mjs'
 export const MARINE_SCALE=14
 const {smoothstep,clamp}=T.MathUtils
-const blending=action=>action.getEffectiveWeight()>0&&action.getEffectiveWeight()<1
 
 // The only time input is interpolated match time. Sampling all motions on one
 // rig keeps the shield, transparent lens and muzzle locked through blends.
@@ -17,15 +15,16 @@ export class MarineView {
   walking=0
   constructor(asset,flashes,team){
     const {suit,visor,additional}=asset.palette(team)
-    this.root.name=asset.glass?'marine.08':'marine.11'
+    this.root.name=asset.variant?'marine.'+asset.variant:'marine.08'
     this.root.add(this.local)
     this.local.scale.setScalar(MARINE_SCALE)
     this.rig=asset.rig.clone()
+    this.native=asset.bindNative?.(this.rig)
     const joints=[]
-    this.rig.traverse(node=>joints.push(node))
+    if(!this.native)this.rig.traverse(node=>joints.push(node))
     this.body=new T.SkinnedMesh(asset.geometry,suit)
     this.body.bindMode=T.DetachedBindMode
-    this.body.bind(new T.Skeleton(joints,joints.map(()=>new T.Matrix4())),new T.Matrix4())
+    this.body.bind(this.native?.skin??new T.Skeleton(joints,joints.map(()=>new T.Matrix4())),new T.Matrix4())
     this.body.boundingSphere=new T.Sphere(new T.Vector3(0,1,0),2.55)
     this.body.castShadow=this.body.receiveShadow=true
     this.helmet=this.rig.getObjectByName('Helmet')
@@ -33,7 +32,7 @@ export class MarineView {
     this.mount=new T.Group()
     this.mount.matrixAutoUpdate=false
     this.local.add(this.body,this.mount)
-    // The inspection build has separate PBR layers. They share the
+    // B2 has separate PBR layers. They share the
     // detached skeleton, shot clock and shadow pose of the first batch.
     if(additional)for(const {geometry,material} of additional){
       const layer=new T.SkinnedMesh(geometry,material)
@@ -49,6 +48,7 @@ export class MarineView {
       this.local.add(this.lens)
     }
     this.flash=flashes.create(this.mount)
+    if(this.native)this.muzzleWorld=()=>this.mount.getWorldPosition(new T.Vector3())
     this.mixer=new T.AnimationMixer(this.rig)
     this.actions={}
     for(const clip of asset.clips){
@@ -57,9 +57,7 @@ export class MarineView {
       this.actions[clip.name]=action.setLoop(T.LoopOnce,1).play()
     }
     this.sample(0,0,0)
-    if(!asset.glass){
-      // 11's Idle frame zero is the assembled, closed two-hand bind.
-      this.grip=grip11(this.rig)
+    if(this.native){
       this.raiseFrom=0
       this.lowerFrom=0
       this.lowerAt=-Infinity
@@ -70,7 +68,7 @@ export class MarineView {
     Idle.time=idle%Idle.getClip().duration
     Walk.time=this.stride*Walk.getClip().duration
     Basic.time=clamp(age,0,Basic.getClip().duration)
-    const walk=this.grip?smoothstep(this.walking,0,1):this.walking
+    const walk=this.native?smoothstep(this.walking,0,1):this.walking
     Idle.setEffectiveWeight((1-attack)*(1-walk))
     Walk.setEffectiveWeight((1-attack)*walk)
     Basic.setEffectiveWeight(attack)
@@ -78,32 +76,35 @@ export class MarineView {
     this.apply()
   }
   apply(){
-    this.grip?.restore()
     this.mixer.update(0)
     this.rig.updateMatrixWorld(true)
-    if(this.grip){
-      const {Idle,Walk,Basic,Fall}=this.actions
-      if(blending(Idle)||blending(Walk)||blending(Basic)||blending(Fall))this.grip.lock()
-    }
+    this.native?.toes?.update(this.actions.Walk.getEffectiveWeight())
     if(this.lens){
       this.lens.matrix.copy(this.helmet.matrixWorld)
       this.lens.matrixWorldNeedsUpdate=true
     }
-    this.mount.matrix.copy(this.socket.matrixWorld)
+    // The source socket carries its parent's conversion to metres. Effects
+    // already use metres, so only take the muzzle position and orientation.
+    if(this.native)this.mount.matrix.extractRotation(this.socket.matrixWorld).copyPosition(this.socket.matrixWorld)
+    else this.mount.matrix.copy(this.socket.matrixWorld)
     this.mount.matrixWorldNeedsUpdate=true
   }
   fire(time){
-    if(this.grip&&this.lastShot!==time)this.raiseFrom=this.actions.Basic.getEffectiveWeight()
+    if(this.native&&this.lastShot!==time)this.raiseFrom=this.actions.Basic.getEffectiveWeight()
     this.lastShot=time
   }
   update(e,time){
-    const dt=clamp(time-(this.previous??time),0,.15)
+    const elapsed=Math.max(0,time-(this.previous??time))
+    const dt=Math.min(elapsed,.15)
     this.previous=time
     const distance=this.x===undefined?0:Math.hypot(e.x-this.x,e.y-this.z)
     this.x=e.x;this.z=e.y
     if(e.moving){
-      this.stride=(this.stride+distance/43)%1
-      if(this.grip&&this.lastShot!==-Infinity){
+      // Walk on the same source clock as the review desk. The merged
+      // three-race simulation supplies movement modifiers (e.g. stim).
+      const phase=this.native?elapsed*(e.moveRate??1)/this.actions.Walk.getClip().duration:distance/43
+      this.stride=(this.stride+phase)%1
+      if(this.native&&this.lastShot!==-Infinity){
         this.lowerFrom=this.actions.Basic.getEffectiveWeight()
         this.lowerAt=time
       }
@@ -111,14 +112,15 @@ export class MarineView {
     }
     this.walking+=clamp((e.moving?1:0)-this.walking,-dt*8,dt*8)
     const age=Math.max(0,time-this.lastShot)
-    if(this.grip){
+    if(this.native){
       // A shot is known when the snapshot arrives. The interpolated pose
       // still has one tick to get there. Use it for the lift, keeping recoil
       // and flashes on the unmodified event clock. Keep the rifle up between
       // bursts, and ease out of the current pose when movement interrupts.
       const active=this.lastShot!==-Infinity
+      const hold=this.actions.Basic.getClip().duration
       const attack=active?
-        T.MathUtils.lerp(this.raiseFrom,1,smoothstep(time-this.lastShot,-1/HZ,RIFLE_PULSES[0]-.007))*(1-smoothstep(age,.88,1.12)):
+        T.MathUtils.lerp(this.raiseFrom,1,smoothstep(time-this.lastShot,-1/HZ,RIFLE_PULSES[0]-.007))*(1-smoothstep(age,hold,hold+.24)):
         this.lowerFrom*(1-smoothstep(time-this.lowerAt,0,.18))
       this.sample(time+e.id*.319,attack,active?age:this.actions.Basic.time)
       this.flash.update(age,e.id)
@@ -134,6 +136,9 @@ export class MarineView {
   }
   fall(event){
     this.flash.update(Infinity,event.subject.id)
+    // All material layers share this skeleton. The original death take
+    // has its own Root basis and starts at source frame zero.
+    this.native?.fall()
     const {Fall,...base}=this.actions
     const weights=Object.values(base).map(action=>[action,action.getEffectiveWeight()])
     // The aimed rifle has further to travel than the low carry. Ease out of
@@ -148,7 +153,7 @@ export class MarineView {
         const t=clamp(age,0,duration)
         if(t<=last)return
         last=t
-        const blend=smoothstep(t,0,release)
+        const blend=this.native?1:smoothstep(t,0,release)
         for(const [action,initial] of weights)action.setEffectiveWeight(initial*(1-blend))
         Fall.time=t
         Fall.setEffectiveWeight(blend)

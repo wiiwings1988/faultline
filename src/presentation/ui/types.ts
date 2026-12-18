@@ -31,6 +31,7 @@ export type UISharedState = {
   lobbyError: boolean
   mainMenuWeather: MainMenuWeather
   mainMenuCloseup: boolean
+  bgmLocked?: boolean
 }
 
 export type UILaunchConfig = {
@@ -56,7 +57,17 @@ export type UIServices = {
   playSound(cue: UISoundCue): void
   renderBattleHud(view: ConsoleView): void
   setBattleHudVisible(visible: boolean): void
+  drawLobbyHangar?(args: {
+    playerRace: RaceId
+    skinMode: SkinMode
+    scenario: Scenario
+    yaw: number
+    pointerX: number
+    pointerY: number
+    now: number
+  }): void
   onPageChange?(pageId: UIPageId, isOutOfGame: boolean): void
+  syncMenuMusic?(weather: MainMenuWeather, outOfGame: boolean, onMainMenu: boolean): void
 }
 
 export interface UIPageContext {

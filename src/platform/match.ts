@@ -106,7 +106,9 @@ export class WorkerMatch implements MatchPort {
   debugDeath(ids: number[], cause: DamageKind, deathType?: DeathType) {
     this.send({type: 'debug-death', ids, cause, ...(deathType ? {deathType} : {})})
   }
-  debugMarine(team: 0 | 1, at: Pos) { this.send({type: 'debug-marine', team, at}) }
+  debugMarine(team: 0 | 1, at: Pos, kind?: 'firebat') {
+    this.send({type: 'debug-marine', team, at, ...(kind === undefined ? {} : {kind})})
+  }
   surrender() { this.send({type: 'surrender'}) }
   plan(value: ProductionPlanValue) { this.send({type: 'plan', value}) }
   step(ticks: number) {

@@ -6,6 +6,7 @@ import { Suit } from '../../../src/presentation/models/firebat/suit.mjs'
 import { Exhaust } from '../../../src/presentation/models/firebat/exhaust.mjs'
 import { Collapse } from '../../../src/presentation/models/firebat/collapse.mjs'
 import { buildLegs } from '../../art/firebat/07/model/legs.mjs'
+import { firebatStrideSeconds } from '../catalog.mjs'
 
 // The shipping leg-parts map is indexed by the reduced mesh. Recover the
 // high-detail binding from the same authored plates at their bind positions,
@@ -80,7 +81,7 @@ class FirebatPreview {
       mode==='push' ? Math.min(1,seconds/FIREBAT.heatSeconds) : 0
     entity.moving = suit.march.moving = moving
     suit.march.strength = Number(moving)
-    suit.march.phase = moving ? 2*Math.PI*seconds/.6 : 0
+    suit.march.phase = moving ? 2*Math.PI*seconds/firebatStrideSeconds : 0
     suit.lastMode = mode
     suit.since = 0
     suit.update(entity,seconds)

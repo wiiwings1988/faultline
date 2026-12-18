@@ -5,13 +5,14 @@ import {MarineStage} from './units/marine.mjs'
 import {Marine09Stage} from './units/marine09.mjs'
 import {Marine10Stage} from './units/marine10.mjs'
 import {Marine11Stage} from './units/marine11.mjs'
+import {Marine12Stage} from './units/marine12.mjs'
 import {createCandidate} from './units/candidate.mjs'
 import {FirebatStage} from './units/firebat.mjs'
 import {classicStage} from './units/classic.mjs'
-import {units} from './catalog.mjs'
+import {units,referenceOnly} from './catalog.mjs'
 
 const adapters={marine:MarineStage,marine09:Marine09Stage,marine10:Marine10Stage,
-  marine11:Marine11Stage,firebat:FirebatStage}
+  marine11:Marine11Stage,marine12:Marine12Stage,firebat:FirebatStage}
 export async function createStage(s,bytes){
   const canvas=document.createElement('canvas')
   const {id,team,field}=s
@@ -27,7 +28,7 @@ export async function createStage(s,bytes){
   let triangles=0
   gltf.scene.traverse(o=>{if(o.isMesh)triangles+=(o.geometry.index?.count??o.geometry.attributes.position.count)/3})
   const Adapter=adapters[id]
-  const stage=new Studio(canvas,new Adapter(gltf),field,id==='marine11'?s.team11:team,id)
+  const stage=new Studio(canvas,new Adapter(gltf),field,referenceOnly(id)?s.reviewTeam:team,id)
   stage.triangles=triangles
   return stage
 }
@@ -55,7 +56,7 @@ class Studio {
       this.scene.add(item.root)
       return item
     })
-    if(id==='marine11')this.setTeam=this.instances[0].setTeam
+    if(referenceOnly(id))this.setTeam=this.instances[0].setTeam
   }
   resize(w,h){this.renderer.setSize(w,h,false)}
   duration(s){return units[this.id].still?0:units[this.id].clips[s.clip].duration}
@@ -84,7 +85,12 @@ class Studio {
       h=aligned?941/370:2.92
       w=aligned?0:3.1
     }
-    if(this.id==='marine11'){
+    if(this.id==='marine12'){
+      this.asset.select(s.part)
+      center.set(.07,1.15,.10)
+      h=aligned?2.65:2.97
+      w=aligned?0:3.12
+    }else if(this.id==='marine11'){
       const focus=this.asset.select(s.part)
       if(focus){
         center.copy(focus.center)

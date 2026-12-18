@@ -20,7 +20,8 @@ sys.path.insert(1,str(here.parent/'10'))
 from sculpt import unit
 from export import GLB
 from field_shoulders import shoulders
-from finish11 import Finish, coats, slots, png, linear, srgb
+from finish11 import Finish, slots, png, linear, srgb
+from field_finish import field_finish, surfaces
 
 dest=here.parents[3]/'assets/units/marine/11'
 # Share the face budget by silhouette, not the tessellation of the sculpt.
@@ -145,10 +146,14 @@ def texture_set(finish):
     grain,orm,normal=finish.maps
     def pixels(raw):
         return np.array(Image.open(io.BytesIO(raw)).resize((1024,1024),Image.Resampling.LANCZOS),dtype='f')
-    # Bake recess dirt into albedo for the single-UV battlefield shader.
-    # A narrow trough and a raised lip preserve the long scratches at LOD.
     detail=pixels(orm)
-    base=228+.55*(pixels(grain)-228)+.51*(detail[:,:,0]-234)
+    # Put the strongest contrast on scuffs. Contact occlusion is already
+    # present in vertex colours and should not swamp the broad steel faces.
+    base=235+.76*(pixels(grain)-228)+.36*(detail[:,:,0]-237)
+    # R stores exposed-metal coverage in the field shader only. The
+    # original 2K inspection map still carries its occlusion in R.
+    wear=finish.enamel_wear.reshape(1024,2,1024,2).mean(axis=(1,3))
+    detail[:,:,0]=255*wear
     return (png(np.repeat(base[:,:,None],3,axis=2)),png(detail),png(pixels(normal)))
 
 
@@ -173,7 +178,10 @@ class Field(GLB):
                 brdf.update(baseColorTexture={'index':0},metallicRoughnessTexture={'index':1})
                 mat['normalTexture']={'index':2,'scale':.54}
             if label=='team':
-                brdf['baseColorFactor']=[*linear(srgb('blue')).tolist(),1.]
+                _,metal,rough,strength=surfaces['team']
+                brdf.update(baseColorFactor=[*linear(srgb('blue')).tolist(),1.],
+                            metallicFactor=metal,roughnessFactor=rough)
+                mat['normalTexture']['scale']=strength
                 mat['extras']={'playerColor':True}
             self.materials[label]=len(self.obj['materials'])
             self.obj['materials'].append(mat)
@@ -230,10 +238,10 @@ class Field(GLB):
             world=local@bind[:3,:3]+bind[3,:3]
             low=np.minimum(low,world.min(0))
             high=np.maximum(high,world.max(0))
-            _,metal,rough,strength=coats[mat]
+            paint,(metal,rough,strength)=field_finish(name,mat,c[src])
             alloy=np.tile([rough,metal,strength,0],(len(local),1))
             channel='team' if mat=='blue' else 'gold' if mat=='gold' else 'plating'
-            batches.setdefault((joint,channel),[]).append((local,normal,c[src],uv,alloy,idx))
+            batches.setdefault((joint,channel),[]).append((local,normal,paint,uv,alloy,idx))
         for (joint,channel),items in batches.items():
             name=joint+'_'+channel
             offsets=np.cumsum([0]+[len(a[0]) for a in items[:-1]])

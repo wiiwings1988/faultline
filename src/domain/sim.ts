@@ -21,7 +21,7 @@ import { setupCoastal } from './coastal-setup.ts'
 /** Single clock, fixed order of operations. No rule depends on display frame rate. */
 export class Sim {
   private debugLoss = false
-  private readonly drops: {team: 0 | 1, at: Pos}[] = []
+  private readonly drops: {team: 0 | 1, at: Pos, kind?: 'firebat'}[] = []
   private readonly world: World
   private readonly movement: Movement
   private readonly economy: Economy
@@ -91,15 +91,16 @@ export class Sim {
     if (this.world.winner === null && (team === 0 || team === 1)) this.world.winner = 1 - team
   }
 
-  debugMarine(team: 0 | 1, at: Pos): void {
+  debugMarine(team: 0 | 1, at: Pos, kind?: 'firebat'): void {
     if (this.winner !== null || (team !== 0 && team !== 1) || !Number.isFinite(at?.x) || !Number.isFinite(at?.y)) return
-    this.drops.push({team, at: {x: at.x, y: at.y}})
+    if (kind !== undefined && (kind !== 'firebat' || team !== 0)) return
+    this.drops.push({team, at: {x: at.x, y: at.y}, kind})
   }
 
-  private deployMarine(team: 0 | 1, at: Pos): void {
+  private deployMarine(team: 0 | 1, at: Pos, requested?: 'firebat'): void {
     const w = this.world
     const race = w.teamRaces[team]
-    const kind: Kind = w.scenario === 'sc2'
+    const kind: Kind = requested === 'firebat' ? 'firebat' : w.scenario === 'sc2'
       ? (race === 'zerg' ? 'sc2_zergling' : race === 'protoss' ? 'sc2_zealot' : 'sc2_marine')
       : 'marine'
     const p = this.movement.spawn(kind, team, {...at})
@@ -140,7 +141,7 @@ export class Sim {
       this.resolve()
       if (this.world.winner !== null) return
     }
-    for (const drop of this.drops) this.deployMarine(drop.team, drop.at)
+    for (const drop of this.drops) this.deployMarine(drop.team, drop.at, drop.kind)
     this.drops.length = 0
     if (this.sc2Engine && this.sc2Combat && this.sc2Opponent) {
       this.sc2Engine.stepTimers()

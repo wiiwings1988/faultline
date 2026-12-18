@@ -63,8 +63,7 @@ function clearMuzzle(gun,wrist,tip){
 }
 
 export class Marine11Motion extends ReboundMarine {
-  constructor(asset,reference){
-    const fit=bindMarine11(asset)
+  constructor(asset,reference,fit=bindMarine11(asset)){
     super(null,reference,fit)
     this.rest=fit.orientation
     // Only the live file contains the weapon socket. Its transformation
@@ -143,7 +142,7 @@ export class Marine11Motion extends ReboundMarine {
     else this.ground(source,fall)
     this.hands(source,fall)
     for(const s of ['R','L']){
-      const pad=this.b['Shoulder_'+s],pose=pauldron11(this.b,s,this.rest,!bare)
+      const pad=this.b['Shoulder_'+s],pose=pauldron11(this.b,s,this.rest,!bare,this.fitting.width)
       pad.position.copy(pose.position)
       pad.quaternion.copy(pose.quaternion)
     }

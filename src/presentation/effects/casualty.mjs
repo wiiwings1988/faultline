@@ -12,14 +12,14 @@ export class Casualty {
     this.actor=actor
     this.event=event
     this.start=start
-    this.motion=body.fall?.(event,start)
+    this.motion=body.fall?.(event,start,style)
     const pose=this.motion
     this.explode=style==='explode' && !pose?.fullSequence
     this.impact=this.explode?0:pose?.impact??0
     this.failure=pose?.failureSound ?? (this.explode?'blast':undefined)
     this.charred=style==='char' && !pose?.keepColors
     this.life=pose?.duration ?? (this.explode?1.7:this.charred?6.4:3.45)
-    this.finish=new Remains(pose?.skin??body.root,this.charred)
+    this.finish=new Remains(pose?.skin??body.root,this.charred,pose?.surface)
     if(shadow) shadow.material=shadow.material.clone()
     if((style!=='collapse'||pose?.origin) && !pose?.noRupture) {
       const local=new Group()
@@ -39,7 +39,7 @@ export class Casualty {
   update(time,windAt,playAt,ended) {
     // A match ending on the fatal tick has no later draw at which to show
     // the lost HQ or collapsed suit. Keep the end screen on an impact pose.
-    const age=Math.max(ended?(this.explode ? .37 : .96):0,time-this.start)
+    const age=Math.max(ended?(this.explode ? .37 : this.motion?.endPoseTime??.96):0,time-this.start)
     if(age>=this.life) return false
     if(age===this.previous) return true
     const {event,actor,motion,impact}=this
@@ -66,6 +66,7 @@ export class Casualty {
     this.extraRig?.dispose()
     this.effects?.removeFromParent()
     this.finish.dispose()
+    this.motion?.dispose?.()
     this.actor.shadow?.material.dispose()
     this.actor.body.dispose()
     this.actor.base.removeFromParent()

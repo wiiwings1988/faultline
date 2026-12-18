@@ -1,6 +1,8 @@
 # 单位展示
 
-从仓库根目录运行 `npm run build:showcase`，双击 [UnitShowcase.html](../../UnitShowcase.html)。默认展示 A3 机枪兵。可在地址尾部加 `#marine`、`#anvil`、`#crown` 或 `#firebat` 直接定位。整局由 `npm run build` 独立构建，仍使用 [StarCraft3.html](../../StarCraft3.html)。
+从仓库根目录运行 `npm run build:showcase`，双击 [UnitShowcase.html](../../UnitShowcase.html)。展示台默认展示 A3 机枪兵，也可直接进入 [12 B2](../../UnitShowcase.html?variant=b2#marine12) 或 [B 与 B2 动作对照](../../UnitShowcase.html?variant=b2&clip=stand&view=pair#marine12-motion)。
+
+**整局入口。** 运行 `npm run build`，打开 [StarCraft3.html](../../StarCraft3.html)。人族「新做兵种优先」统一使用 12 B2 与 SC2 原生动作，无需额外的机枪兵构建或版本参数。展示台切换模型与动作只影响当前展示。要复看早期自制片段可选 [08](../../UnitShowcase.html#marine) 或 [09](../../UnitShowcase.html#marine09)。
 
 - 顶部选单位和高模、战场低模或 12 人编队。切换精度时沿用当前镜头和动作进度。机枪兵和火蝠可在左侧切队色。机枪兵的原画对照展示 08 右侧持盾版，关闭用 Esc。
 - 拖动旋转，滚轮或双指缩放，双击复位。V 切到 40° 俯视，R 自动环绕，G 切换编队，L 切换精度。
@@ -9,13 +11,39 @@
 
 - [机枪兵通讯头像](../../UnitShowcase.html#marine-comms)也可从机枪兵展示页按 H 进入，空格暂停或继续，拖动进度可停在单帧，Esc 返回。头像为独立展示，离线搬运还需保留 `assets/units/marine/08/comms.webp`。素材与编译步骤见[制作卡](../../docs/units/marine/README.md)。
 
+## 火蝠 07 · 换骨对照
+
+[行走 · 原速同秒](../../UnitShowcase.html?clip=walk#firebat-motion) · [行走 · 同进度](../../UnitShowcase.html?clip=walk&sync=phase#firebat-motion) · [待机](../../UnitShowcase.html?clip=stand#firebat-motion) · [高模侧视 · 暂停](../../UnitShowcase.html?clip=walk&level=high&camera=side&poseFrame=12#firebat-motion)
+
+- 两侧使用同一档火蝠 07。左侧保留 07 旧动作，右侧与整局共用 SC2 火蝠待机、行走及前掌绑定。展示台上的切换不改整局。
+- 从[火蝠展示](../../UnitShowcase.html#firebat)点「SC2 换骨对照」或按 **C**，沿用当前模型精度与队色。待机或行进时暂停再进入，会保留左侧姿势。直达链接默认战场低模、蓝队、并排行走。可加 `level=high`、`team=red` 或 `view=solo`。红蓝按钮同时给两侧换色。
+- **1** 待机，**2** 行走。默认 1× 原速同秒，两侧按各自周期循环。选「同进度」按较长片段同步动作百分比，切换时保留左侧姿势。按空格暂停或拖进度条定位，左右键每次移动 1/30 秒。链接加 `poseFrame=N` 停在展示时钟第 N/60 秒。
+- **D** 独看右侧或恢复并排，**B** 叠骨架。拖动旋转，滚轮缩放，选「侧面」看迈步，**V** 看战场俯视，**0** 复位。链接可指定 `camera=front|side|field`。**Esc** 返回火蝠常规展示。
+- **T** 同帧切换右侧原整靴和实时前掌，**F** 切脚部近景。行走默认开启，`toe=0` 关闭。待机回正。可从[右脚蹬地帧](../../UnitShowcase.html?clip=walk&view=solo&camera=feet&poseFrame=26&toe=1#firebat-motion)打开，按 **B** 查看踝部到前掌的骨段。展示台按模型局部平地处理，不改整局骨骼。
+- 运行 `blender --factory-startup --background --python-exit-code 1 --python tools/art/firebat/08/toe-plate.py` 重建[左右靴同帧开关对照](../../docs/units/firebat/Firebat-08-Toes.png)。每只脚各取一个弯折最大的展示帧，按实际蒙皮顶点绘制，保留同一地线与缩放比例。
+- 展示构建与整局共用[火蝠动作数据](../../assets/units/firebat/07/Firebat-07-Motion.json)，由 `node tools/art/firebat/08/field-motion.mjs --write` 从[本地火蝠参考](units/sc2-reference.mjs)提取骨架、绑定矩阵和五段本体原轨道，并附上 07 战场低模的倒地接触数据和酸蚀时的手臂方向。对照页只播放 `Stand` 和 `Walk`。分臂普攻和普通死亡看主工程，常规展示保留 07 自制动画。进入对照页才加载生成的 `PLACEHOLDER_SC2-firebat.js`。右侧[实时映射](units/firebat-motion.mjs)按 07 的肢段长度和靴底高度解算，保留原片段关键帧。原版网格和贴图不进入火蝠对照页。
+- 从仓库根目录执行 `blender --factory-startup --background --python-exit-code 1 --python tools/art/firebat/08/plate.py` 可重新生成[离线姿势图](../../docs/units/firebat/Firebat-08-Motion.png)。上下两排共用 07 低模和原贴图，使用 Blender 摄影棚灯光与近似材质参数。时间取自展示台播放头，图中靴底数值为蒙皮后顶点最低点相对地面的高度。
+
+## 机枪兵 12 B 与 B2 · 原骨架动作
+
+[B2 待机并排](../../UnitShowcase.html?variant=b2&clip=stand&view=pair#marine12-motion) · [B2 持枪跑动](../../UnitShowcase.html?variant=b2&clip=walk#marine12-motion) · [B2 点射](../../UnitShowcase.html?variant=b2&clip=shot#marine12-motion) · [B2 中弹倒地](../../UnitShowcase.html?variant=b2&clip=fall#marine12-motion) · [B2 原画对照](../../UnitShowcase.html?variant=b2&art=12#marine12)
+
+[B 待机并排](../../UnitShowcase.html?clip=stand&view=pair#marine12-motion) · [B 持枪跑动](../../UnitShowcase.html?clip=walk#marine12-motion) · [B 点射](../../UnitShowcase.html?clip=shot#marine12-motion) · [B 中弹倒地](../../UnitShowcase.html?clip=fall#marine12-motion) · [B 原画对照](../../UnitShowcase.html?art=12#marine12)
+
+- 保留 `#marine12` 和 `#marine12-motion` 默认的 B 版。用 `variant=b2` 指定 B2。静态页下方和动作页模型名旁可点选 B 或 B2，当前版本以页面所示为准。要分享指定版本请使用上方对应链接。
+- [B2 实时前掌 · 跑动近景](../../UnitShowcase.html?variant=b2&toe=1&clip=walk&camera=feet#marine12-motion)。普通 B2 链接默认原脚，`toe=1` 开启试装，`camera=feet` 指定靴子斜侧近景。按 **T** 或点「实时前掌」切换，按 **F** 在近景和全身间切换。可拖动旋转、滚轮缩放、调播放倍率，用空格暂停或拖进度条后按 T 同帧对照。宽屏显示角色左右前掌转角。切到 B 保留机位、停用试装，切回 B2 恢复选择。实时计算只在 B2 的 Walk 片段生效。另可在[主工程](../../StarCraft3.html?map=storm&scenario=sc2&race=terran&roster=custom&skin=custom&toe=1)用同名参数开启，两个入口的开关互不影响。
+- 检查点 5 的动作链接可加 `poseFrame=N`，打开时停在片段第 N/60 秒，超出范围时停在片段末尾，原动作数据不变。`camera=side` 看左侧，`front` 和 `field` 分别为正面和战场视角。按空格恢复播放，S 切换盾板，B 叠加骨架。[深屈膝](../../UnitShowcase.html?variant=b2&clip=walk&poseFrame=10&camera=side#marine12-motion) · [盾与枪](../../UnitShowcase.html?variant=b2&clip=walk&poseFrame=20&camera=side#marine12-motion) · [点射靴口](../../UnitShowcase.html?variant=b2&clip=shot&poseFrame=11#marine12-motion) · [倒地肩盾](../../UnitShowcase.html?variant=b2&clip=fall&poseFrame=36&camera=side#marine12-motion)
+- 按 C 播动作，1–4 选片段，D 切换并排，S 卸装短盾，键盘 B 看关节，V 俯视，空格暂停，左右键逐帧。暂停后点 B / B2 可在同一帧看差异，沿用当前机位、倍率、关节、带盾和队色选择。Esc 回到当前版本的静态模型，A 对照该版原画，X 看左前侧。
+- [两版蒙皮](units/marine12.mjs)分别用自身逆绑定矩阵，共享本地原骨骼对象和[原片段播放器](units/reference-motion.mjs)，不调用 11 的姿态修正。倒地保留整个 Death 片段，含落地停留。两份原始 GLB 依赖见下方本地参考准备。缺少参考时提示补齐，不会改用自制动画。静态模型可独立打开。
+- 展示构建从[目录](catalog.mjs)分别打包 [B 模型](../../assets/units/marine/12/Marine-12-B.glb)和 [B2 模型](../../assets/units/marine/12/Marine-12-B2.glb)，以及 [B 原画](../../docs/units/marine/Marine-12-Concept-B.png)和 [B2 原画](../../docs/units/marine/Marine-12-B2-Hero.png)。既有量测脚本的 `units.marine12.models.high` 仍指向 B。模型重新导出后运行 `npm run build:showcase`。[模型制作说明](../art/marine/12/README.md)。
+
 ## 机枪兵 11 · S01 装配与 SC2 动作试放
 
 从 11 版模型页按 C 或点击「SC2 动画」。也可以直接进入[持枪跑动](../../UnitShowcase.html?clip=walk#marine11-motion)、[待机](../../UnitShowcase.html?clip=stand#marine11-motion)、[点射对照](../../UnitShowcase.html?clip=shot&view=pair#marine11-motion)或[中弹倒地](../../UnitShowcase.html?clip=fall#marine11-motion)。
 
 - 静态页顶栏和动作页的机枪兵 11 标题旁可切换红蓝。直接进[红队模型](../../UnitShowcase.html?team=red#marine11)或[红队跑动](../../UnitShowcase.html?team=red&clip=walk#marine11-motion)。选择随 Esc 返回模型，只影响本作样兵。实例的 `setPlayerColor(0xRRGGBB)` 也可传入 `#RRGGBB` 字符串，传 `null` 恢复初始蓝色。材质标记见[导出说明](../art/marine/11/README.md)。
 - 1–4 依次选待机、跑动、点射、倒地。默认 1× 单看，D 切到同步并排，S 切换带盾和卸盾，B 看关节，空格暂停，左右键逐帧，Esc 返回模型。11 的动画页只提供原版驱动。
-- 依赖下方本地参考库的两份 GLB，沿用 `PLACEHOLDER_SC2` 集中登记。整身仍读取 11 高模。[分件绑定](units/marine11-rig.mjs)在当前实例建立临时骨架，[动作适配](units/marine11-motion.mjs)直接使用同一时刻的原版姿势，并按 11 版的臂展、握点和靴底调整。倒地截取前 1.8 秒，略去长时间停尸。肩甲通过[共用解算](../../src/presentation/models/marine/pauldron11.mjs)跟随上臂并为前臂、盾沿及头盔留位。参考动作和临时队色不写回 GLB。整局加载另行导出的 11 战场低模和自制动作。
+- 依赖下方本地参考库的两份 GLB，沿用 `PLACEHOLDER_SC2` 集中登记。整身仍读取 11 高模。[分件绑定](units/marine11-rig.mjs)在当前实例建立临时骨架，[动作适配](units/marine11-motion.mjs)直接使用同一时刻的原版姿势，并按 11 版的臂展、握点和靴底调整。倒地截取前 1.8 秒，略去长时间停尸。肩甲通过[共用解算](../../src/presentation/models/marine/pauldron11.mjs)跟随上臂并为前臂、盾沿及头盔留位。参考动作和临时队色不写回 GLB。11 版的两档战场资产及自制动作见[历史记录](../art/marine/11/README.md#战场高低模)。
 - 静态装配与原画对照无需参考库。若缺本地参考，按下方说明准备文件并重新构建展示。动作页不降级到其他片段。
 
 [整身与原画](../../UnitShowcase.html?art=11#marine11) · [左前侧](../../UnitShowcase.html?view=left#marine11) · [正左侧](../../UnitShowcase.html?view=profile#marine11) · [单看左臂](../../UnitShowcase.html?part=arm#marine11) · [拆解](../../UnitShowcase.html?part=split#marine11)
@@ -59,4 +87,4 @@ npm run build:showcase
 
 1. 在 [catalog.mjs](catalog.mjs) 登记稳定 ID、名称、两档模型路径、动作和默认镜头。GLB 沿用正式资产路径。铁卫和冕镰虫源自本项目早期的 Anvil-3D 与 Crown-3D-v2，原模型移入 `assets/showcase/`，渲染与特效源码放在 `classic/`，旧单文件成品仅供追溯。
 2. 在 `units/` 实现展示适配器，在 [studio.mjs](studio.mjs) 注册。构造器接已加载的 GLTF，`create(team, index)` 返回以米为单位、Y 向上、+Z 向前的 `root`、按秒采样的 `sample(clip, seconds, effects)` 和 `dispose()`。适配器负责释放共享资源，优先复用正式动画、材质与特效。不要引入对局或复制伤害判定。
-3. 正式兵种改造型后先重新生成资产。机枪兵 11 的静态整身用 `npm run assets:marine11`，战场版另见[重建说明](../art/marine/11/README.md)。08 历史资产与 HUD 用 `npm run assets:marine`。执行展示构建更新 `out/showcase/`。桌面离线加载器按版本读独立脚本，按需读取当前模型的一档数据。新单位无需改 HTML。离线搬运须保留入口、`tools/showcase/start.js`、`tools/showcase/style.css`、`out/showcase/`、`docs/units/marine/Marine-08.png` 的相对位置。
+3. 正式兵种改造型后先重新生成资产。当前机枪兵见 [12 B2 重建说明](../art/marine/12/README.md#fit)。复现 11 静态整身用 `npm run assets:marine11`，08 历史资产与 HUD 用 `npm run assets:marine`。执行展示构建更新 `out/showcase/`。桌面离线加载器按版本读独立脚本，按需读取当前模型的一档数据。新单位无需改 HTML。离线搬运须保留入口、`tools/showcase/start.js`、`tools/showcase/style.css`、`out/showcase/`、`docs/units/marine/Marine-08.png` 的相对位置。

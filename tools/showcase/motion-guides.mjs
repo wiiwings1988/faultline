@@ -31,9 +31,9 @@ export class JointOverlay {
     this.live=joints(reference.live.root,true)
     this.fall=joints(reference.fall.root,true)
     this.marine=marine?joints(marine.rig,marine.rig.name==='Root'):null
-    this.rebound=joints(rebound.rig,true)
+    this.rebound=rebound.sharedSkeleton?null:joints(rebound.rig,true)
   }
-  draw(state,camera,screen){
+  draw(state,camera,screen,toes){
     const canvas=this.canvas
     canvas.hidden=!state.bones
     if(!state.bones)return
@@ -45,14 +45,15 @@ export class JointOverlay {
     const w=canvas.width/(state.solo?1:2),h=canvas.height,px=canvas.width/Math.max(1,screen.clientWidth)
     ctx.clearRect(0,0,canvas.width,h)
     ctx.save()
+    const source=state.clip===3?this.fall:this.live
     if(!state.solo){
-      this.drawRig(ctx,camera,state.clip===3?this.fall:this.live,w,h,px)
+      this.drawRig(ctx,camera,source,w,h,px)
       ctx.translate(w,0)
     }
-    this.drawRig(ctx,camera,state.drive==='full'||!this.marine?this.rebound:this.marine,w,h,px)
+    this.drawRig(ctx,camera,state.drive==='full'||!this.marine?(this.rebound??source):this.marine,w,h,px,toes)
     ctx.restore()
   }
-  drawRig(ctx,camera,rig,w,h,px){
+  drawRig(ctx,camera,rig,w,h,px,toes){
     ctx.save()
     ctx.beginPath();ctx.rect(0,0,w,h);ctx.clip()
     const {pelvis,head,limbs,spine,muzzle}=rig
@@ -78,6 +79,16 @@ export class JointOverlay {
     for(const [i,[hip,knee,foot,shoulder,elbow,hand]] of limbs.entries()){
       const color=i?'#62f2dd':'#ffc16b'
       path(color,pelvis,hip,knee,foot)
+      if(toes){
+        const toe=toes[i?'L':'R']
+        const marker=point=>{
+          const p=point.clone().project(camera)
+          p.x=(1+p.x)*w/2
+          p.y=(1-p.y)*h/2
+          return {p}
+        }
+        path(color,foot,marker(toe.pivot),marker(toe.tip))
+      }
       path(color,chest,shoulder,elbow,hand)
     }
     path('#fff',pelvis,...(spine.length?spine:[chest]),head)

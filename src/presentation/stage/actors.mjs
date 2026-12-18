@@ -211,9 +211,10 @@ export class ActorLayer {
         if (isBiologicalKind(kind)) {
           if (dt === 'eviscerate') {
             this.sc2.vfx.emitBloodSquirt(this.scene, f.x, groundY + 16, f.y, id, time, 14)
-          } else if (isSc2Kind(kind) && (dt === 'normal' || dt === 'blast' || dt === 'squish' || dt === 'eat')) {
+          } else if (isSc2Kind(kind) && (dt === 'normal' || dt === 'blast' || dt === 'squish' || dt === 'eat') &&
+            !(this.skinMode === 'custom' && kind === 'sc2_firebat' && (dt === 'squish' || dt === 'eat'))) {
             this.sc2.vfx.emitBloodSquirt(this.scene, f.x, groundY + 16, f.y, id, time, dt === 'blast' ? 9 : 6)
-          } else if (isSc2Kind(kind) && dt === 'silentkill') {
+          } else if ((isSc2Kind(kind) || kind === 'firebat') && dt === 'silentkill') {
             this.sc2.vfx.emitBloodSquirt(this.scene, f.x, groundY + 18, f.y, id, time, 2)
           }
         }
@@ -249,19 +250,21 @@ export class ActorLayer {
     const casualty = new Casualty(a, event, time, style, height, this.volume)
     // Attach corrosive acid or high-voltage arc rig even on bespoke custom units without dedicated SC2 Death*.m3
     if (!a.modelTag.startsWith('sc2:') && !casualty.extraRig) {
+      const anchor=casualty.motion?.anchor
+      const cue=name=>{if (casualty.failure!==name)playAt?.(name,event)}
       if (event.deathType === 'disintegrate') {
         this.sc2.vfx.ensureLoaded()
-        casualty.extraRig = this.sc2.vfx.createAcidDeathRig(a.body.root)
-        playAt?.('sc2:death_acid', event)
+        casualty.extraRig = this.sc2.vfx.createAcidDeathRig(a.body.root,anchor)
+        cue('sc2:death_acid')
       } else if (event.deathType === 'electrocute') {
         this.sc2.vfx.ensureLoaded()
-        casualty.extraRig = this.sc2.vfx.createElectrocuteDeathRig(a.body.root)
+        casualty.extraRig = this.sc2.vfx.createElectrocuteDeathRig(a.body.root,anchor)
       } else if (event.deathType === 'eviscerate') {
-        playAt?.('sc2:death_eviscerate', event)
+        cue('sc2:death_eviscerate')
       } else if (event.deathType === 'silentkill') {
-        playAt?.('sc2:death_silent', event)
+        cue('sc2:death_silent')
       } else if (event.deathType === 'eat') {
-        playAt?.('sc2:death_eat', event)
+        cue('sc2:death_eat')
       }
     }
     this.fallen.set(id, casualty)
@@ -334,7 +337,18 @@ export class ActorLayer {
         this.releaseFootprint(loss.actor)
         loss.dispose()
         this.fallen.delete(id)
-      } else this.ventTail = Math.max(this.ventTail, loss.actor.body.ventTail ?? 0)
+      } else {
+        this.ventTail = Math.max(this.ventTail, loss.actor.body.ventTail ?? 0)
+        const burst=loss.motion?.splatter
+        if(burst&&!loss.emittedSplatter&&loss.previous>=burst.at){
+          loss.emittedSplatter=true
+          if(loss.previous-burst.at<.32){
+            const point=new T.Vector3().setFromMatrixPosition(burst.bone.matrixWorld)
+            loss.motion.skin.localToWorld(point)
+            this.sc2.vfx.emitBloodSquirt(this.scene,point.x,point.y,point.z,id,time,burst.count)
+          }
+        }
+      }
     }
   }
 

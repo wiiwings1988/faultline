@@ -1,7 +1,7 @@
 import {D} from '../../domain/shared.ts'
 
-// Clicking a button is the only path that sends an action. Covers the complete
-// SC2 / Faultline DeathType standard plus Faultline organic burst previews.
+// Nine combat death types, followed by two GM-only fragment previews.
+// Clicking a button is the only path that sends an action.
 const actions=[
   ['死亡','impact',null,'normal','标准枪击/近战阵亡（Normal）'],
   ['烧死','fire',null,'fire','烈焰焚烧倒地 / 碳化焦炭（Fire）'],
@@ -11,6 +11,7 @@ const actions=[
   ['无声狙杀','impact',null,'silentkill','幽灵狙击闷声毙命、抑制惨叫（Silentkill）'],
   ['电击过载','impact',null,'electrocute','高能电弧麻痹倒地（Electrocute）'],
   ['吞噬残骸','impact',null,'eat','异虫吞噬残骸（Eat）'],
+  ['碾压','impact',null,'squish','重物碾压致死（Squish）'],
   ['人体爆裂','explosive','rupture','blast','预览肢体、头盔和武器碎片飞散'],
   ['虫壳崩解','explosive','shatter','blast','预览镰爪、颚钳、甲壳和体液飞散']
 ]
@@ -27,7 +28,7 @@ export class DeathControl {
 #gm-unit #gm-death-target[data-hq=true]{color:#f3bb88}
 #gm-unit .gm-deaths{display:grid;grid-template-columns:repeat(6,1fr);gap:5px;margin-top:7px}
 #gm-unit .gm-deaths button{grid-column:span 2;min-height:27px;padding:2px 4px;border:1px solid #987356;color:#f3d7ab;background:linear-gradient(#544337,#322b25)}
-#gm-unit .gm-deaths button:nth-child(n+7){grid-column:span 3}
+#gm-unit .gm-deaths button:nth-last-child(-n+2){grid-column:span 3}
 #gm-unit #gm-death{border-color:#bb7c5e;background:linear-gradient(#734032,#47251f);color:#ffdcba;font-weight:600}
 #gm-unit .gm-deaths button:hover:enabled{border-color:#f5b582;background:#804431}
 #gm-unit .gm-deaths button:disabled{cursor:default;filter:grayscale(.75);opacity:.5}

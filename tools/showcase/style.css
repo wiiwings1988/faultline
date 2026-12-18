@@ -66,7 +66,8 @@ input::-moz-range-thumb{background:#91f0e2;width:9px;height:9px;border:0;border-
 #stage{position:fixed;inset:0;background:radial-gradient(ellipse at 53% 44%,#33404e 0%,#192430 34%,#0c131c 62%,#05090e 90%)}
 #stage canvas{position:absolute}
 #stage.compare{left:43%}
-#roster{display:flex}
+#roster{display:flex;min-width:0;overflow-x:auto}
+#roster button{flex-shrink:0}
 #roster button,.modes button{padding:0 clamp(10px,1.25vw,23px)}
 #roster button[aria-pressed=true]{color:#ffd693;background:#42351f70;box-shadow:inset 0 -2px #f0b35f;border-radius:2px}
 #tracks{display:flex;gap:3px}
@@ -248,9 +249,10 @@ input::-moz-range-thumb{background:#91f0e2;width:9px;height:9px;border:0;border-
 #motionCompare{height:34px;padding:0 11px;font-size:12px;color:var(--gold);background:#0e2829cf;border:1px solid #50c6bd58}
 #motionCompare:hover{background:#174c4ba8}
 #motionCompare svg{width:16px;height:16px}
+#motionCompare.firebat-compare{margin-top:16px}
 #shell.parts-view header #motionCompare{border-color:#70daca91;background:#12363b}
 #shell.parts-view header #motionCompare:hover{background:#185152}
-#shell.parts-view header #motionCompare:after{content:'C';font:11px var(--mono);padding:1px 4px;
+#shell.parts-view header #motionCompare:after,#motionCompare.firebat-compare:after{content:'C';font:11px var(--mono);padding:1px 4px;
   border:1px solid #70daca65;border-radius:3px}
 #shell.parts-view header #teams{margin:0;padding:6px}
 @media(max-width:880px){
@@ -387,6 +389,16 @@ input::-moz-range-thumb{background:#91f0e2;width:9px;height:9px;border:0;border-
 .motion-11 .motion-layout [data-guard][aria-pressed=true]{background:var(--gold);color:#0b282a}
 .motion-11 .motion-sources>div+div{flex-wrap:wrap}
 .motion-11 .team-swatches{margin-inline:3px}
+.motion-firebat .motion-sources>div{flex-wrap:wrap;row-gap:6px}
+.motion-firebat .team-swatches{margin-inline:3px}
+@media(max-width:1000px){
+  .motion-firebat:not(.solo) .motion-sources small{order:1;width:100%;padding-left:9px}
+}
+@media(max-width:740px){
+  .motion-firebat:not(.solo) .motion-sources span{order:2;width:100%;padding-left:9px}
+  .motion-firebat .team-swatches{gap:8px}
+  .motion-firebat .team-swatches button{width:15px;height:15px}
+}
 @media(max-width:520px){
   .motion-view.motion-11 .motion-heading h2{display:none}
 }
@@ -409,6 +421,33 @@ input::-moz-range-thumb{background:#91f0e2;width:9px;height:9px;border:0;border-
 @media(max-width:430px){
   .motion-view .motion-layout button{padding-inline:4px}
   .motion-view .motion-sources .motion-drive button{font-size:10px}
+}
+.motion-feet{margin-inline:auto}
+.motion-feet:not([hidden])+span{display:none}
+.motion-feet kbd{font:11px var(--mono);opacity:.7}
+.motion-feet [data-action="toe"]{color:#f3bc78}
+.motion-feet [data-action="toe"][aria-pressed=true]{background:#f3bc78;color:#201709}
+.motion-feet small{width:128px;text-align:center;font:12px var(--mono);white-space:pre;color:var(--pale)}
+@media(max-width:1150px){
+  .motion-feet small{display:none}
+}
+@media(max-width:980px){
+  .motion-bar:has(.motion-feet:not([hidden])) kbd{display:none}
+  .motion-view .motion-bar:has(.motion-feet:not([hidden])) .switch button{padding-inline:6px}
+}
+@media(max-width:620px){
+  .motion-view .motion-bar:has(.motion-feet:not([hidden])) .switch button{padding-inline:3px}
+  .motion-view .motion-bar .motion-feet{flex:0 0 auto}
+}
+/* The two-clip Firebat desk has room for live toe angles. Keep the two
+   shortcuts and their readout on a dedicated row on narrow displays. */
+.motion-firebat .motion-bar .motion-feet kbd{display:inline}
+.motion-firebat .motion-feet small{display:block}
+@media(max-width:740px){
+  .motion-firebat .motion-bar{flex-wrap:wrap}
+  .motion-firebat .motion-bar .motion-tracks{flex:1 1 auto}
+  .motion-firebat .motion-bar .motion-feet{order:1;flex:1 0 100%}
+  .motion-firebat .motion-feet button{flex:1}
 }
 #inspectSuit{margin-top:16px;height:32px;font-size:12px;color:#9cebdc;border:1px solid #6acdbc57;background:#152526bc}
 #influenceKey{font-size:11px;color:#f3d4a6;margin-top:10px;letter-spacing:.01em}
@@ -466,6 +505,16 @@ input::-moz-range-thumb{background:#91f0e2;width:9px;height:9px;border:0;border-
   display:flex;align-items:center;gap:8px}
 #assemblies button{font-size:13px;padding-inline:clamp(8px,1vw,14px);height:34px}
 #assemblies [data-side]{color:#f6c488}
+.motion-sources .marine-version{padding:2px;gap:2px}
+.motion-view .motion-sources .marine-version button{height:25px;padding-inline:8px}
+.marine-version button[aria-pressed=true]{background:var(--gold);color:#0b282a;font-weight:650}
+@media(max-width:1080px){
+  .motion-view:not(.solo) .motion-sources>div:has(.marine-version:not([hidden])) small{display:none}
+}
+@media(max-width:450px){
+  .motion-view .motion-sources>div:has(.marine-version:not([hidden])){gap:6px}
+  .motion-view .motion-sources .marine-version button{padding-inline:5px}
+}
 #assemblyKey{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(100% + 7px);
   white-space:nowrap;font-size:12px;color:#c2d3df;text-shadow:0 1px 4px #000}
 #shell.parts-view.compare :is(.hint,.metrics){display:none}

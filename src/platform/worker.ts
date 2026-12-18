@@ -55,7 +55,7 @@ class MatchClock {
       if (this.rate > 0) this.sim.debugDeath(r.ids, r.cause, r.deathType)
     }
     else if (r.type === 'debug-marine') {
-      if (this.rate > 0) this.sim.debugMarine(r.team, r.at)
+      if (this.rate > 0) this.sim.debugMarine(r.team, r.at, r.kind)
     }
     else if (r.type === 'surrender') {
       this.sim.surrender(0)

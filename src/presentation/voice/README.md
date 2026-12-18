@@ -1,6 +1,6 @@
 # 兵种语音接入
 
-所有可移动的己方兵种共用下表。每个时机可以挂一条、多条或留空。空位保持安静，原有界面提示音、喷射、泄压和机械撞击独立播放。火蝠当前经制作人指令**默认挂载 1 代原版占位语音（`PLACEHOLDER_SC1`，见 [placeholder-sc1-firebat.ts](placeholder-sc1-firebat.ts) 与 [`assets/placeholder-sc1/README.md`](../../../assets/placeholder-sc1/README.md)）**，并可在右上角 GM 面板「单位语音」下拉框中即时切换为 **2 代中文占位语音（`PLACEHOLDER_SC2`，见 [placeholder-sc2-firebat.ts](placeholder-sc2-firebat.ts)）**，其余兵种留空；正式发布前须替换为自有原创录音并清零占位标记。
+所有可移动的己方兵种共用下表。每个时机可以挂一条、多条或留空。火蝠（`firebat` / `sc2_firebat`）已取消单独语音下拉项，与机枪兵及三族所有兵种统一跟随大厅及 GM 面板的**「全局配音（中文配音 / 英文原声）」**（`voiceLang`，按需加载 [voice-zh-firebat.ts](../sc2/packs/voice-zh-firebat.ts) 与 [voice-en-firebat.ts](../sc2/packs/voice-en-firebat.ts)，带 `PLACEHOLDER_SC2` 隔离标记）；[bank.ts](bank.ts) 仅保留自研原创录音覆盖槽位，正式发布前替换为自有原创录音并清零占位标记。
 
 ## 什么时候播
 
@@ -47,7 +47,10 @@ export const firebat = {skillStart:[push], skillExhausted:[vent]} satisfies Voic
 
 在 [bank.ts](bank.ts) 中导入该组并将 `firebat` 加入 `voiceBank`。执行 `npm run build` 后从原入口进入。运行时只播放本地嵌入数据，不访问合成服务。
 
-## 并行会话待合并记录（2026-12-18）
+## 火蝠喷火、界面、点击操作与建筑点选音效（与兵种语音分离）
 
-- 当前主工作树在 [bank.ts](bank.ts) 维护 `voicePacks`（默认 `sc1` 1 代原版英文，`sc2` 为 2 代中文），由 [UnitVoices.setBank()](index.ts) 与 GM 面板 `#gm-voice-pack` 驱动即时切换。
-- **待 Merge 项**：另一并行会话已接入 **2 代英文（`enus`）** 语音。合并时保留 `defaultVoicePack = 'sc1'`、`UnitVoices.setBank()` 与 GM 切换通路，将另一会话的 2 代英文音组并入 `voicePacks` 及 `#gm-voice-pack` 选项（如 `sc1` / `sc2-en` / `sc2-zh`，或按制作人定夺替换 `sc2`），避免直接覆盖丢失任一侧改动。详细文件摘要见 `.work/unit-voice/integration.md`。
+- **火蝠普攻与 `Q` 技能喷火原版音效**：自研火蝠 07 的单臂普攻（`basic`）与双臂定向平推 `Q` 技能（`push`）现统一由 [sound.ts](../../platform/sound.ts) 的 `updateFirebats()` 复用原版火蝠火焰喷射采样（`firebat_attack_launch` 双变体无缝叠接循环，随温升微调声压与音高，停火/进强制散热/暂停时 `0.15s` 干净收尾）、火焰灼烧命中采样（`firebat_attack_impact`）及阵亡油箱殉爆采样（`firebat_explode`）；[heat.mjs](../../platform/heat.mjs) 已关闭旧的白噪合成喷火声，仅保留满热 `2s` 背部强制排汽（`vent`）蒸汽泄压声。
+- 兵种语音（[index.ts](index.ts)）仅负责可移动己方作战/工程单位的无线电台词；**建筑点选音、点击操作准星音与局内 HUD 交互音效**统一走 [sound.ts](../../platform/sound.ts) 音频总线与懒加载包 [sfx-interaction.ts](../sc2/packs/sfx-interaction.ts)（`PLACEHOLDER_SC2`）：
+  - **建筑点选（`bldg:*`）**：选中己方建筑（含《断层前线》`hq` / `bay` / `relay` / `turret` 与星际 II 人/虫/神三族全部 51 种设施）时，按镜头横坐标立体声声像播放对应建筑标志性点选音；建造/孵化/折跃中的未完工建筑播放对应种族施工点选音，脱离水晶塔灵能矩阵的星灵设施播放断电提示音。建筑点选走独立单通道，快速切换建筑或改选部队时自动以 35ms 平滑淡出上一座建筑余音，不叠音混浊。
+  - **战场与小地图点击操作**：左键点选/框选（`select`）、右键地面移动/采集/返航/修理/装载（`move`）、右键设置建筑集结点（`rally`）、攻击/A 地板/定向技能确认（`attack`）、右键或 `Esc` 取消瞄准/建造预览（`uiClose`）均已绑定独立采样与首帧合成兜底。
+  - **局内 UI 与指令卡**：HUD 顶栏与底部按钮悬停（`uiHover`）、指令卡下单/子菜单（`uiCmd`）、主动技能与科技研发（`uiAction`）、编队保存（`uiGroup`）、信息栏子单位焦点切换（`uiSubselect`）、空闲工人定位（`uiIdleWorker`）、小地图与警报/敌营跳转（`uiMinimap`）、生产调度台与战绩分页切换（`uiTab`）、弹窗/面板收起与撤销队列（`uiClose`）、资源/人口/前置/冷却不足拦截提示（`error`）及右上角 GM 面板交互均已接通。

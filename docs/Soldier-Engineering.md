@@ -1,6 +1,6 @@
 # 断层前线 · 3D 兵种开发规范
 
-工作版 2.0 · 2026-12-17 · 对应根工程 Three.js 三维整局
+工作版 2.2 · 2026-12-18 · 对应根工程 Three.js 三维整局
 
 [制作顺序](Soldier-Production.md) · [制作卡](units/template/Template.md) · [整局架构](Training-Architecture.md) · [资产目录](../assets/README.md) · [火蝠样本](units/firebat/README.md)
 
@@ -36,17 +36,25 @@
 | 交战 | 用秒、世界单位和弧度。持续伤害按本步有效时间结算，覆盖边界考虑目标半径。瞄准、范围提示与命中复用纯查询。多束视觉效果不能意外重复扣血。不同施法者分开算，同步结算阵亡。演出阈值与技能结束条件分开 |
 | 移动 | 明确移动能否打断普攻或技能，是否保留锁向。站定者不让位，移动者绕行。检查急停、反向、窄口、坡地与出口。镜头和网格尺寸不能反推碰撞范围 |
 | HUD 与声音 | `hud/icons.ts`、`glyphs.ts`、`inspector.ts` 登记图标、状态、头像及混编显示。`stage/vitals.mjs` 按本帧头部与肩背投影定位血条，核对新骨骼名。技能语音在 `voice/skills.ts` 按状态变化触发，录音按[语音表](../src/presentation/voice/README.md)登记，素材空缺保持静音 |
-| 受击与退场 | 在 [responses.mjs](../src/presentation/effects/responses.mjs) 登记表面与可见高度，后者还影响点选。按[反馈矩阵](Combat-Feedback.md)接入 `hit`、`blast`、`subject` 和 `cause`。`blast` 代表确认阵亡，是否爆炸由矩阵决定。先移交阵亡实例，再同步活体。GM 走已有调试消息，禁止混入玩家订单 |
+| 受击与退场 | 在 [responses.mjs](../src/presentation/effects/responses.mjs) 登记表面与可见高度，后者还影响点选。按[全死因契约](#death-routing)接入事件、模型、声画、计分和释放。GM 走已有调试消息，禁止混入玩家订单 |
 
 ## 3　造型、姿态和地面
+
+人族步兵、机械和建筑的色卡、分区、贴图通道与战场材质处理见[人族工业材质标准](units/Human-Materials.md)。在制作卡分别记录源材质系数、顶点色含义和战场覆盖值，注明队色、遮蔽和自发光在哪一步生效。
 
 1. **坐标。** 模拟 `(x,y)` 对应场景 `(x,地高,y)`。移动角色的 Y 轴旋转为 `π/2 − angle`。GLB 单位为米，+Y 向上，+Z 向前，脚底贴地，左右以角色自身为准。记录每个模型的尺度和量取起点。火蝠每米 13 战场单位，程序化载具直接使用战场单位。
 2. **资源。** 建模源与图标源分目录。先提交高低模、绑定数据与实际规则，再登记[清单](../src/units/firebat.spec.json)。检查脚本会扫描全部 `*.spec.json`，不用空文件占位。无主动能力可用空 `abilities`。清单只声明接口与预算，游戏属性仍从公共数据和规则读取。
 3. **现有 GLB 格式。** 单根节点的 `extras` 记录档位、单位、轴向及队色通道。保留索引三角形、紧密排列的 `POSITION`、`NORMAL`、`COLOR_0`、`TEXCOORD_0`。嵌入底色、金属度与粗糙度、法线三张 PNG。底色按 sRGB 转换一次，数据贴图按线性处理。挂点名称唯一，`extras.fxDirection` 非零。两档保留节点、动作、材质、队色、贴图与挂点的一致性。不同绑定格式另立契约与用例。
-4. **预算。** 各自记录高低模面数上限、实际面数、网格、材质、贴图尺寸、动作秒数、绑定包围盒和容差。火蝠两档上限 150,000 / 16,000 面仅作样例。普通整局构建只引入低模，`build.mjs` 拦截高模 GLB，检查火蝠与机枪兵低模依赖。新增兵种时同步登记。制作人 2026-12-18 指定在局内看机枪兵完整高模，[单独的看样构建](../tools/art/marine/11/README.md#完整高模局内看样)仅允许机枪兵 11 的指定高模，仍保留低模依赖和正式清单预算。
-5. **视图。** 在 [ActorLayer](../src/presentation/stage/actors.mjs) 接入工厂的加载、创建与释放，避免新类型落到默认工业模型。`create(kind,team)` 返回 `root`、`update(entity,timeSeconds,windAt)`、`dispose()`，按需提供 `fall(event,start)` 和 `contactDecal = false`。工厂共享网格、图集和同色材质。每人独立骨架、动作时钟与特效，阵亡只改本实例。
+4. **预算。** 各自记录高低模面数上限、实际面数、网格、材质、贴图尺寸、动作秒数、绑定包围盒和容差。火蝠两档上限 150,000 / 16,000 面仅作样例。整局默认选择战场低模，`build.mjs` 继续拦截 `-High.glb` 并检查火蝠低模依赖。2026-12-18 制作人明确指定自有机枪兵使用 12 B2 单档基础模型与 SC2 原动作。普通构建按[机枪兵清单](../src/units/marine.spec.json)的 `runtime` 指向唯一自有 GLB 及原动作资产。旧 `model` 记录 11 版双档历史校验，B2 尚未完成减面和性能验收。
+5. **视图。** 在 [ActorLayer](../src/presentation/stage/actors.mjs) 接入工厂的加载、创建与释放，避免新类型落到默认工业模型。`create(kind,team)` 返回 `root`、`update(entity,timeSeconds,windAt)`、`dispose()`，按需提供 `fall(event,start,style)` 和 `contactDecal = false`。工厂共享网格、图集和同色材质。每人独立骨架、动作时钟与特效，阵亡只改本实例。
 6. **落地。** 舞台管理位置、坡度、投影与选圈。用 `stage/foot-contacts.mjs` 取当前姿态的鞋跟与鞋尖，或定义底盘。核对 `stage/environment/terrain/snow-contact.ts` 的 `soles`、移动朝向和 `snow-state.ts` 的步距、步宽或履带。地表只接收数值。脚印、碰撞、圆形阴影贴片和选中圈互相独立。
 7. **时间。** 对局暂停时冻结动画和离体余效。持续特效从挂点脱离后在世界坐标中运动，按需读取舞台风场。中断和强制退出要清理绑定、循环声及残留。失去视野不能当成阵亡。重开时清理单位实例、残骸和瞬态效果，销毁舞台时由工厂释放共享资源。
+
+### 实时扩展骨骼（可选试行）
+
+采用[局部实时驱动](Soldier-Production.md#runtime-bones)时，在原动作采样和混合后计算子骨。保留父骨原变换、骨序、缩放与逆绑定，新增骨只影响声明的分件和过渡区。只读姿势与舞台提供的输入，沿用对局时钟，不能把表现修正写回移动、碰撞或命中规则。
+
+同版角色可共享初始化得到的几何和权重，每个实例独立管理骨骼变换。明确暂停、拖帧、变速、动作中断、切到阵亡骨架和关闭扩展时的处理。足部改动另记地面参照、落点与脚印取点是否同步。普通构建保持同一套模型和原动作，使用同一帧的开关对照审阅。实现样例见[机枪兵前掌](../tools/art/marine/12/README.md#forefoot)。
 
 ## 4　交付与测试
 
@@ -76,16 +84,35 @@
 | 混编子组排序 | [selection.ts](../src/application/selection.ts) 与 [actions.ts](../src/application/actions.ts) | 按 `CUnit.subgroupPriority` 稳定降序排列混编队伍（施法兵种 > 主力战斗兵 > 工程兵），防止混入农民时劫持指令卡，同时合并混编可用主动技能 |
 | 表现与粒子运行时 | [models/sc2/index.mjs](../src/presentation/models/sc2/index.mjs) 与 [vfx-runtime.mjs](../src/presentation/sc2/vfx-runtime.mjs) | 驱动 `WalkAnimMoveSpeed` 步频、55ms 走射切换混合、待机错峰与 `Fidget`、`Stand Ready`、`Attack Superior`、`Cover` 子网格权重、`Ref_Weapon` 枪口模型/曳光/抛壳、兴奋剂起止特效及独立死亡模型替换 |
 
-### `DeathType` 全链路裁决契约
+<a id="death-routing"></a>
+### 5.1　`DeathType` 全链路裁决契约
 
-1. **枚举定义**：[shared.ts](../src/domain/shared.ts) 统一定义 13 类 `DeathType`：
-   - **战斗致死（9 类）**：`'normal' | 'blast' | 'fire' | 'disintegrate' | 'eviscerate' | 'silentkill' | 'electrocute' | 'eat' | 'squish'`。
-   - **系统与生命周期退场（4 类）**：`'timeout' | 'under_construction' | 'salvage' | 'remove'`。
-2. **致死跨阈锁定**：`Actor.accumulateDamage(amount, cause, deathType?)` 在同一模拟步汇总伤害时，于**首次跨过致死线（`previous < hp && damage >= hp`）**锁定 `fatalCause` 与 `fatalDeathType`，同帧后续溢出伤害不覆盖致死原因。
-3. **计分与退场隔离（[sim.ts](../src/domain/sim.ts) `resolve()`）**：
-   - 限时召唤物到期（矿骡、自动机炮台 `timedLifeTicks <= 0`）标记 `noKillCredit = true` 与 `'timeout'`：**严禁给敌方增加击杀数（`w.kills`）**，严禁播放爆炸火球与士兵惨叫。
-   - 建筑回收（地堡 `salvage_bunker`）发送 `'salvage'` 拆解退场，**不计敌方击杀**；取消建造（`scrap` / `'remove'`）静默移除，不产残骸、不计击杀。
-   - 未完工建筑被击毁（`!e.ready && e.build < 1`）自动归类为 `'under_construction'`，冻结在当前 `Build A–D` 脚手架进度原地下沉坍塌，严禁跳变为完整建筑再爆炸。
-4. **声画与生前状态继承**：
-   - `'silentkill'`（如幽灵 `snipe` 狙杀）优先播放死亡模型内的 `'Death Silentkill'` 动作与消音闷响，并在 [UnitVoices](../src/presentation/voice/index.ts) 中**强制抑制阵亡惨叫**。
-   - 独立死亡模型实例化时，必须通过快照 `event.subject.shielded` 继承生前 `Cover` 升级状态（未研发防弹盾牌前隐藏尸体盾牌，研发后尸体同步保留盾牌）与队伍颜色。
+自有模型、原数据模型和自研状态机都遵守本节。枚举及缺省映射以 [shared.ts](../src/domain/shared.ts) 为准。按[全死因制作流程](Soldier-Production.md#death-workflow)和[声画矩阵](Combat-Feedback.md#death-taxonomy)逐一登记 9 种战斗死亡与 4 种生命周期退场。模型可替换，模拟结论保持一致。
+
+**从致死判定到画面**
+
+1. 武器、技能和持续效果把伤害类别 `cause` 与具体 `deathType` 送入 [Actor.accumulateDamage](../src/domain/actor.ts)。扣除屏障吸收后，同一步累计伤害首次满足 `previous < hp + shields && damage >= hp + shields` 时锁定 `fatalCause` 和 `fatalDeathType`。后续过量伤害不改写。仅在未指定死因时按 `impact / fire / explosive` 映射到 `normal / fire / blast`。
+2. [Sim.resolve](../src/domain/sim.ts) 处理计分、移除和建造状态。限时到期 `timeout` 和回收 `salvage` 不计敌方击杀，不发爆风。未完工建筑被击毁时按 `under_construction` 计击杀，从当时的施工阶段垮塌。取消建造等 `remove` 静默清理，不发阵亡事件、不留残骸。运输载员等联动损失独立核对，避免漏算或重复计分。
+3. [World.emit](../src/domain/world.ts) 把裁决写入玩家可见事件。**`FX.type = blast` 表示确认损失，`FX.deathType = blast` 才指定爆炸死因。** 使用 `subject` 的编号、类型、朝向、装备及建造进度和事件队伍。目标离开视野、换外观或换模型时不触发死亡。
+4. [ActorLayer](../src/presentation/stage/actors.mjs) 在同步活体前交接阵亡实例。同一目标同一步只播一次，阵亡优先于受击。以具体死因选动作，按[表面矩阵](../src/presentation/effects/responses.mjs)与外观决定残骸、特效和是否有爆风。GM 的人体爆裂和虫壳崩解只覆盖所选实例本次表现。
+
+**资产、时间与回退**
+
+- 分别查当前外观的本体轨道、独立模型及变体、分件绑定、粒子、音效与语音。开发期优先复用同源同死因片段与分件轨道，按实际结构区分倒地、断开和碎裂。自有外观的 `fire` 优先执行首帧焦化。沿用 `PLACEHOLDER_SC2` 时按[参考资产手册](Classic-Reference-Assets.md)记录来源、导出命令和替换范围。
+- 先按模型、形态与死因筛选可用变体，再按单位编号等可复现条件选定本次播放项。变体包含独立文件和同文件内不同片段。按选中的变体记录起止、落点与音效时刻，不能把通用 `Normal` 回退当作命中了专属资源。未加载和不存在分别记录。
+- 缺少专属资源时，依次考虑兼容的同源片段配合本作分件或局部驱动、共用材质与退场表现。写明具体替代、触发条件与仍缺的效果。缺片回退不可替代焦化、静默移除、禁播惨叫和计分语义。必需资源加载失败应报告具体资源，禁止静默改播普通倒地并标作专属已接入。
+- [Casualty](../src/presentation/effects/casualty.mjs) 与模型约定谁持有主动作和附加效果。由受击时姿势交接，停止发射并处理在途余效，释放步行锁脚等约束。继承朝向、队色、建造进度和 `subject.shielded` 对应的 `Cover` 显隐，保留焦化等明确覆盖。按实际战场模型量触地点和撞地时间，换绑定、缩放或分件时重算。依对局时钟处理撞击、消隐、暂停及结算定格。
+- 对齐音效与[角色语音](../src/presentation/voice/index.ts)。`silentkill` 优先用专属动作和消音闷响，禁止惨叫及爆风。生命周期退场不播人员惨叫，`remove` 全程静音。单个事件只触发一次对应声音，混编限制叠音。残骸不保留选圈、碰撞或视野，实例释放时清理独立材质、骨架、粒子及声音，避免污染存活同伴。
+
+### 5.2　制作人发起退场验收时
+
+按[制作卡](units/template/Template.md#death-coverage)记录实际构建、场景、单位外观、触发路径与证据。日常不自行执行。
+
+| 范围 | 核对重点 |
+| --- | --- |
+| 规则与事件 | 屏障、护盾、同一步不同来源先后致死、持续伤害、未完工与取消、到期和回收。核对可见性、事件唯一性、击杀、人口、选择与胜负 |
+| 主入口 GM | 逐项点可用按钮，核对单体与混编、暂停和非法目标，记录实际播放的变体与回退。无对应按钮时注明，材质预览单列 |
+| 实际游戏 | 分别走武器或技能击杀、生命周期自然结束和主动操作。比较待机、移动、开火、施法中途、不同装备和外观，核对触地、阴影、断喷、声画、终局最后一击与重开释放 |
+| 回归 | 对相关死因保留正常路径和拒绝、打断或清理路径。已有用例见第 4 节。改动触地或其他基线时记录前后差异和需求依据，单独审查 |
+
+构建、静态证据、GM、实战、自动测试与制作人结论分栏记录。仅有调试路径的死因标明缺少实际来源，不能报作实战通过。

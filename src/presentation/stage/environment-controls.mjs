@@ -7,7 +7,7 @@ export class EnvironmentControls {
   opened=false
   blocked=false
   disposed=false
-  constructor(parent,configure,snapshot,selectMap,overview,debugDeath,focusStorm,inspectMap,gmUnits,debugMarine,voicePack){
+  constructor(parent,configure,snapshot,selectMap,overview,debugDeath,focusStorm,inspectMap,gmUnits,debugMarine){
     this.snapshot=snapshot;this.configure=configure
     this.selectMap=selectMap
     this.gmUnits=gmUnits
@@ -61,9 +61,8 @@ export class EnvironmentControls {
 <div id="gm-panel" role="region" aria-labelledby="gm-title" hidden>
   <header><h2 id="gm-title">GM 面板</h2><span>单位与场景</span><button id="gm-close" type="button" aria-label="关闭 GM 面板">×</button></header>
   <details id="gm-roster-panel" open><summary>兵种与配音<span>外观与配音实时切换</span></summary><div class="environment-options">
-    <label for="gm-skin-mode">兵种版本</label><select id="gm-skin-mode"><option value="custom">新做兵种优先（火蝠 07 / 机枪兵 11）</option><option value="sc2">星际 II 原版兵种模型</option></select>
+    <label for="gm-skin-mode">兵种版本</label><select id="gm-skin-mode"><option value="custom">新做兵种优先（火蝠 07 / 机枪兵 12 B2）</option><option value="sc2">星际 II 原版兵种模型</option></select>
     <label for="gm-voice-lang">全局配音</label><select id="gm-voice-lang"><option value="zh">中文配音（默认）</option><option value="en">英文原声</option></select>
-    <label for="gm-voice-pack">火蝠语音</label><select id="gm-voice-pack" aria-label="自研火蝠语音版本"><option value="sc2">2 代中文（默认）</option><option value="sc1">1 代原版英文</option></select>
     <label for="gm-player-race">我方种族</label><select id="gm-player-race"><option value="terran">人类 Terran</option><option value="zerg">异虫 Zerg</option><option value="protoss">星灵 Protoss</option></select>
     <label for="gm-ai-race">敌方种族</label><select id="gm-ai-race"><option value="terran">电脑 AI · 人类</option><option value="zerg">电脑 AI · 异虫</option><option value="protoss">电脑 AI · 星灵</option></select>
     <label for="gm-roster-rule">对局规则</label><select id="gm-roster-rule"><option value="sc2:custom">星际 II 三族 · 融合新做火蝠 07</option><option value="sc2:sc2">星际 II 三族 · 纯原版兵种规则</option><option value="training:custom">断层前线 · 训练场 01</option><option value="classic:custom">断层前线 · 标准开局</option></select>
@@ -101,12 +100,6 @@ export class EnvironmentControls {
     this.abort=new AbortController();const options={signal:this.abort.signal}
     if(debugDeath) this.death=new DeathControl(this.panel,debugDeath,options)
     if(debugMarine) this.marine=new MarineControl(this.panel,debugMarine,options)
-    this.voicePack=voicePack
-    this.voiceSelect=this.root.querySelector('#gm-voice-pack')
-    if(this.voiceSelect){
-      this.voiceSelect.disabled=!this.voicePack
-      this.voiceSelect.addEventListener('change',e=>{this.voicePack?.set(e.target.value);this.refresh()},options)
-    }
     this.toggle.addEventListener('click',()=>this.setOpen(!this.opened),options)
     this.close.addEventListener('click',()=>this.setOpen(false),options)
     const skinSelect=this.root.querySelector('#gm-skin-mode')
@@ -254,7 +247,6 @@ export class EnvironmentControls {
   }
   refresh(){
     const s=this.snapshot(),q=id=>this.root.querySelector('#environment-'+id)
-    if(this.voiceSelect&&this.voicePack)this.voiceSelect.value=this.voicePack.get()
     const us=this.gmUnits?.state?.()
     if(us){
       const activeRule=`${us.scenario}:${us.scenario==='sc2'?us.rosterMode:'custom'}`
@@ -272,7 +264,7 @@ export class EnvironmentControls {
       const ruleText=us.scenario==='sc2'
         ?`当前：星际 II ${raceTitle[activePR]||'人类'} vs AI ${raceTitle[activeAR]||'人类'}（${us.rosterMode==='custom'?'保留自研火蝠 07':'纯原版规则'}）。`
         :(us.scenario==='classic'?'当前：断层前线标准开局。':'当前：断层前线训练场 01。')
-      const skinText=us.skinMode==='sc2'?'外观：全星际 II 原版模型':'外观：新做兵种优先（火蝠 07 / 机枪兵 11）'
+      const skinText=us.skinMode==='sc2'?'外观：全星际 II 原版模型':'自有外观 · 火蝠 07 / 机枪兵 12 B2（SC2 原版动作）'
       const langText=us.voiceLang==='en'?'英文配音':'中文配音'
       this.root.querySelector('#gm-roster-status').textContent=`${ruleText} ${skinText} · ${langText}。`
     }

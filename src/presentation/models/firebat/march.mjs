@@ -86,12 +86,15 @@ export class March {
       b.scale.copy(s)
     }
   }
-  update({x,y,angle,moving,firebat,id},time,age,returning) {
+  capture() {
     for(const {b,p,q,s} of this.pose){
       p.copy(b.position)
       q.copy(b.quaternion)
       s.copy(b.scale)
     }
+  }
+  update({x,y,angle,moving,firebat,id},time,age,returning) {
+    this.capture()
     const dx=x-(this.x??x),dy=y-(this.y??y),distance=Math.hypot(dx,dy)
     const dt=Math.max(0,time-(this.time??time))
     this.x=x

@@ -182,7 +182,7 @@ export class ReboundMarine {
       const axis=source.axis('BoneHip'+s).applyQuaternion(waist)
       hip.quaternion.copy(align(s==='R'?V(-1,0,0):X,axis))
       hip.position.copy(pivot)
-      if(this.fitting)hip.position.x+=(s==='R'?-1:1)*.107
+      if(this.fitting)hip.position.x+=(s==='R'?-1:1)*.107*(this.fitting.width??1)
       const clavicle=b['BoneShoulder'+s]
       const direction=source.axis('BoneShoulder'+s).applyQuaternion(inverse(rotation(b.BoneSpine02)))
       clavicle.quaternion.copy(align(s==='R'?V(-1,0,0):X,direction))

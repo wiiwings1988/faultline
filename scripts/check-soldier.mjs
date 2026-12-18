@@ -269,7 +269,8 @@ function run(paths) {
     }
     const high = inspect('High'), low = inspect('Low')
     checkPair(high, low, m)
-    console.log(spec.id, spec.name, 'v' + spec.version, 'High/Low', high.triangles + '/' + low.triangles,
+    console.log(spec.id, spec.name, 'v' + (m.version ?? spec.version),
+      m.role === 'legacy-lod-pair' ? 'archived High/Low' : 'High/Low', high.triangles + '/' + low.triangles,
       'triangles,', high.meshes + '/' + low.meshes, 'meshes,', Object.keys(m.clips).join(', '))
   }
 }

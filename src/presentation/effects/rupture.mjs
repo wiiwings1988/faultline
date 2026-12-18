@@ -114,7 +114,11 @@ export class Rupture {
       n++
     }
     publish(this.smoke,n)
-    if(age>(this.charred?2.5:1.65)) this.active=false
+    // Landing dust is born at the model's actual impact, which can be
+    // later than the old cut-off. Retire only after emitting an empty frame.
+    if(age>Math.max(this.impact,this.charred?2.5:1.65)&&!this.smoke.visible&&!this.sparks?.visible){
+      this.active=false
+    }
   }
   dispose() {
     for(const mesh of [this.smoke,this.sparks]) {

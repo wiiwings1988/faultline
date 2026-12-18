@@ -110,34 +110,19 @@ export function createSound() {
       quiet()
       return
     }
-    let push = 0, basic = 0, vent = 0, heat = 0, pressure = 0
+    let vent = 0, pressure = 0
     for (const unit of group) {
-      if (unit.mode === 'push') {
-        push++
-        heat = Math.max(heat, unit.heat)
-      } else if (unit.mode === 'basic') basic++
-      else if (unit.mode === 'vent') {
+      if (unit.mode === 'vent') {
         vent++
         pressure = Math.max(pressure, unit.heat)
       }
     }
-    const now = context.currentTime
-    if (push > pushing) tick(157, 38, .24, .28)
-    if (basic > firing && now - lastBurst > .08) {
-      tick(202, 68, .12, .14)
-      lastBurst = now
-    }
     if (vent > venting) tick(620, 186, .09, .095)
-    pushing = push
-    firing = basic
     venting = vent
-    // Additional soldiers add some weight without multiplying peak loudness.
-    const weight = 1 + .1 * Math.min(3, Math.max(0, push + basic - 1))
-    const level = weight * (push ? .86 + .32 * heat : basic ? .52 : 0)
-    body(level, 280 + 185 * heat, .028)
-    jet(level * (.21 + .06 * heat), 820 + 980 * heat, .018)
-    // Continue the existing voice without retriggering the opening sound.
-    // The renderer supplies the fraction of life left in the newest puff.
+    // Flamethrower ignition and continuous push/basic flame roar now reuse original
+    // Firebat flamethrower samples via Sound.updateFirebats; keep only overheat steam vent here.
+    body(0)
+    jet(0)
     const fade = ventTail * ventTail * (3 - 2 * ventTail)
     steam(vent ? .05 + .22 * pressure : .05 * fade, 1400 + 2500 * pressure, .012)
   }

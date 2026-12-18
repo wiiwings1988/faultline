@@ -3,6 +3,28 @@
   "name": "火蝠",
   "version": 7,
   "abilities": [{ "id": "push", "hotkey": "Q" }],
+  "runtime": {
+    "variant": "07",
+    "geometry": "assets/units/firebat/07/Firebat-07-Low.glb",
+    "motion": "assets/units/firebat/07/Firebat-07-Motion.json",
+    "motionSource": "PLACEHOLDER_SC2",
+    "clips": ["Stand", "Walk", "Attack", "Death", "Death Silentkill"],
+    "basic": {"body": "Attack", "rightShoulder": "Stand", "emitter": "Flare_L"},
+    "forefeet": ["Forefoot_R", "Forefoot_L"],
+    "suitClips": ["Push", "Vent"],
+    "deaths": {
+      "normal": {"clip": "Death", "contact": "landing"},
+      "blast": {"motion": "assets/units/firebat/07/Firebat-07-Blast.json", "clips": ["Death", "Death 01", "Death 02"], "parts": 13},
+      "fire": {"controller": "Collapse", "surface": "char"},
+      "disintegrate": {"clip": "Death", "armLayer": "acidArms", "surface": "disintegrate"},
+      "eviscerate": {"motion": "assets/units/firebat/07/Firebat-07-Sever.json", "clip": "Death Eviscerate"},
+      "silentkill": {"clip": "Death Silentkill", "contact": "silentLanding", "voice": false},
+      "electrocute": {"clip": "Death", "overlay": "shock"},
+      "eat": {"clip": "Death", "surface": "eat"},
+      "squish": {"clip": "Death", "overlay": "compression"}
+    },
+    "lifecycle": {"timeout": "not-applicable", "under_construction": "not-applicable", "salvage": "not-applicable", "remove": "silent"}
+  },
   "simulation": {
     "path": "src/units/firebat.ts",
     "exports": ["FIREBAT", "makeFirebat", "stepFirebat", "startPush", "stopPush", "groupPushYaw", "fireProfile", "inFlame"]

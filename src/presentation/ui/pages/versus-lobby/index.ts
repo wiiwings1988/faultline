@@ -1,7 +1,9 @@
-import type {MapId, VoiceLang} from '../../../../domain/shared.ts'
+import type {MapId} from '../../../../domain/shared.ts'
 import type {RaceId, UIPage, UIPageContext} from '../../types.ts'
 import {drawMapPreview} from './map-preview.ts'
 import {renderVersusLobbyView} from './view.ts'
+
+const aiCycleOrder: readonly (RaceId | 'random')[] = ['random', 'terran', 'zerg', 'protoss']
 
 export class VersusLobbyPage implements UIPage {
   readonly id = 'versus' as const
@@ -9,6 +11,10 @@ export class VersusLobbyPage implements UIPage {
   private ctx?: UIPageContext
   private fileInput?: HTMLInputElement
   private abort?: AbortController
+  private heroYaw = 0
+  private pointerX = 0
+  private pointerY = 0
+  private dragging?: {x: number, yaw: number, id: number}
 
   mount(container: HTMLElement, ctx: UIPageContext): void {
     this.container = container
@@ -32,9 +38,23 @@ export class VersusLobbyPage implements UIPage {
     this.render()
   }
 
+  tick(now: number): void {
+    if (!this.ctx) return
+    this.ctx.services.drawLobbyHangar?.({
+      playerRace: this.ctx.state.playerRace,
+      skinMode: this.ctx.state.skinMode,
+      scenario: this.ctx.state.scenario,
+      yaw: this.heroYaw,
+      pointerX: this.pointerX,
+      pointerY: this.pointerY,
+      now,
+    })
+  }
+
   unmount(): void {
     this.abort?.abort()
     this.abort = undefined
+    this.dragging = undefined
     this.container?.replaceChildren()
     this.container = undefined
   }
@@ -63,6 +83,30 @@ export class VersusLobbyPage implements UIPage {
 
     this.fileInput?.addEventListener('change', () => void this.handleFileSelect(), opts)
 
+    root.addEventListener('pointerdown', e => {
+      const viewport = (e.target as Element).closest<HTMLElement>('.versus-hero-viewport')
+      if (!viewport || (e.target as Element).closest('button')) return
+      e.preventDefault()
+      viewport.setPointerCapture(e.pointerId)
+      this.dragging = {x: e.clientX, yaw: this.heroYaw, id: e.pointerId}
+    }, opts)
+
+    root.addEventListener('pointermove', e => {
+      this.pointerX = Math.max(-1, Math.min(1, (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1))
+      this.pointerY = Math.max(-1, Math.min(1, 1 - (e.clientY / Math.max(1, window.innerHeight)) * 2))
+      if (this.dragging && e.pointerId === this.dragging.id) {
+        this.heroYaw = this.dragging.yaw + (e.clientX - this.dragging.x) * 0.01
+      }
+    }, opts)
+
+    const stopDrag = (e: PointerEvent) => {
+      if (this.dragging && e.pointerId === this.dragging.id) {
+        this.dragging = undefined
+      }
+    }
+    root.addEventListener('pointerup', stopDrag, opts)
+    root.addEventListener('pointercancel', stopDrag, opts)
+
     root.addEventListener('click', e => {
       const btn = (e.target as Element).closest<HTMLButtonElement>('button:not(:disabled)')
       if (!btn || !this.ctx || this.ctx.state.busy) return
@@ -78,47 +122,54 @@ export class VersusLobbyPage implements UIPage {
       const playerRace = btn.dataset.lobbyRace as RaceId | undefined
       if (playerRace === 'terran' || playerRace === 'zerg' || playerRace === 'protoss') {
         this.ctx.services.playSound('click')
-        this.ctx.patchState({playerRace, scenario: 'sc2'})
+        this.heroYaw = 0
+        if (playerRace !== 'terran' && this.ctx.state.scenario !== 'sc2') {
+          this.ctx.patchState({playerRace, scenario: 'sc2'})
+        } else {
+          this.ctx.patchState({playerRace})
+        }
         return
       }
 
-      const aiRace = btn.dataset.lobbyAiRace as (RaceId | 'random') | undefined
-      if (aiRace === 'terran' || aiRace === 'zerg' || aiRace === 'protoss' || aiRace === 'random') {
-        this.ctx.services.playSound('click')
-        this.ctx.patchState({aiRace})
-        return
-      }
-
-      const mode = btn.dataset.lobbyMode
-      if (mode) {
-        if (mode === 'sc2-custom') {
-          this.ctx.services.setSkinMode('custom')
-          this.ctx.patchState({scenario: 'sc2', rosterMode: 'custom', skinMode: 'custom'})
-        } else if (mode === 'sc2-pure') {
+      const cmd = btn.dataset.lobbyCmd
+      if (cmd === 'cycle-roster' && this.ctx.state.playerRace === 'terran') {
+        const {scenario, skinMode} = this.ctx.state
+        if (scenario === 'sc2' && skinMode === 'custom') {
           this.ctx.services.setSkinMode('sc2')
           this.ctx.patchState({scenario: 'sc2', rosterMode: 'sc2', skinMode: 'sc2'})
-        } else if (mode === 'training') {
+        } else if (scenario === 'sc2' && skinMode === 'sc2') {
           this.ctx.services.setSkinMode('custom')
           this.ctx.patchState({scenario: 'training', rosterMode: 'custom', skinMode: 'custom'})
+        } else {
+          this.ctx.services.setSkinMode('custom')
+          this.ctx.patchState({scenario: 'sc2', rosterMode: 'custom', skinMode: 'custom'})
         }
         this.ctx.services.playSound('click')
         return
       }
 
-      const lang = btn.dataset.lobbyLang as VoiceLang | undefined
-      if (lang === 'zh' || lang === 'en') {
-        this.ctx.services.setVoiceLang(lang)
+      if (cmd === 'cycle-lang') {
+        const nextLang = this.ctx.state.voiceLang === 'zh' ? 'en' : 'zh'
+        this.ctx.services.setVoiceLang(nextLang)
         this.ctx.services.playSound('click')
-        this.ctx.patchState({voiceLang: lang})
+        this.ctx.patchState({voiceLang: nextLang})
         return
       }
 
-      const cmd = btn.dataset.lobbyCmd
+      if (cmd === 'cycle-ai') {
+        const idx = aiCycleOrder.indexOf(this.ctx.state.aiRace)
+        const nextAi = aiCycleOrder[(idx + 1) % aiCycleOrder.length]
+        this.ctx.services.playSound('click')
+        this.ctx.patchState({aiRace: nextAi})
+        return
+      }
+
       if (cmd === 'load-map') {
         this.ctx.services.playSound('popup')
         this.fileInput?.click()
         return
       }
+
       if (cmd === 'launch-match') {
         void this.handleLaunch()
       }
@@ -150,7 +201,7 @@ export class VersusLobbyPage implements UIPage {
       this.ctx.patchState({
         busy: false,
         lobbyError: true,
-        lobbyNotice: '本地地图未能载入：' + (error instanceof Error ? error.message : String(error)),
+        lobbyNotice: '本地地图载入失败：' + (error instanceof Error ? error.message : String(error)),
       })
     }
   }
@@ -162,7 +213,7 @@ export class VersusLobbyPage implements UIPage {
       services.playSound('error')
       this.ctx.patchState({
         lobbyError: true,
-        lobbyNotice: '请先导入一张有效的本地 SCM、SCX 或 JSON 地图',
+        lobbyNotice: '请先导入一张有效的 SCM / SCX / JSON 地图',
       })
       return
     }
@@ -170,16 +221,19 @@ export class VersusLobbyPage implements UIPage {
     const resolvedAiRace: RaceId = state.aiRace === 'random'
       ? (['terran', 'zerg', 'protoss'] as const)[Math.floor(Math.random() * 3)]
       : state.aiRace
+    const launchScenario = state.playerRace !== 'terran' ? 'sc2' : state.scenario
+    const launchRoster = state.playerRace !== 'terran' ? 'sc2' : state.rosterMode
+    const launchSkin = state.playerRace !== 'terran' ? 'sc2' : state.skinMode
     services.playSound('play')
     this.ctx.patchState({busy: true, lobbyError: false})
     try {
       await services.launchMatch({
         map: state.selectedMap,
-        scenario: state.scenario,
-        rosterMode: state.rosterMode,
+        scenario: launchScenario,
+        rosterMode: launchRoster,
         playerRace: state.playerRace,
         aiRace: resolvedAiRace,
-        skinMode: state.skinMode,
+        skinMode: launchSkin,
         voiceLang: state.voiceLang,
         mapName: state.selectedMap === 'local' && state.localMap ? '本地 · ' + state.localMap.name : undefined,
       })

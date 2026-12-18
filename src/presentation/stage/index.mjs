@@ -11,6 +11,7 @@ import {Range} from './range.mjs'
 import {FieldDepth} from './depth.mjs'
 import {EnvironmentControls} from './environment-controls.mjs'
 import {Effects,Guides} from './feedback.mjs'
+import {LobbyHangar} from './lobby-hangar.mjs'
 
 export class Stage {
   scene=new T.Scene()
@@ -33,6 +34,7 @@ export class Stage {
     this.visibility=new Visibility(this.scene)
     this.groundHeightAt=(x,z)=>this.region?.heightAt(x,z)??0
     this.surfaceHeightAt=(x,z)=>this.environment?.surfaceHeightAt(x,z)??this.groundHeightAt(x,z)
+    this.chunkLoader=chunkLoader
     this.actors=new ActorLayer(this.scene,(x,z,time)=>this.environment?.windAt(x,z,time),this.surfaceHeightAt,chunkLoader)
     this.snowTop=(x,z,r)=>this.environment.snowTop(x,z,r)
     this.guides=new Guides(this.scene,this.actors.sc2)
@@ -65,7 +67,7 @@ export class Stage {
     this.previousDraw=null
     this.controls?.refresh()
   }
-  mountEnvironmentControls(parent,selectMap,debugDeath,inspectMap,gmUnits,debugMarine,voicePack){
+  mountEnvironmentControls(parent,selectMap,debugDeath,inspectMap,gmUnits,debugMarine){
     const trigger=debugDeath && ((cause,preview,deathType)=>{
       const ids=debugDeath(cause,deathType)
       if(preview) this.actors.previewExplosion(ids,preview)
@@ -75,7 +77,7 @@ export class Stage {
         this.configureEnvironment({fogVisible:false})
         this.focusStorm(place)
         this.controls.refresh()
-      },inspectMap,gmUnits,debugMarine,voicePack)
+      },inspectMap,gmUnits,debugMarine)
   }
   focusStorm(place){
     const point=this.region?.views[place]
@@ -144,6 +146,11 @@ export class Stage {
     this.controls?.render(outOfGame)
     this.previousDraw=null
   }
+  drawLobbyHangar(args){
+    this.lobbyHangar??=new LobbyHangar(this.chunkLoader)
+    this.lobbyHangar.draw(this.renderer,args)
+    this.previousDraw=null
+  }
   draw(view,ping,now,live,playAt) {
     // UI updates do not require another GPU pass for a stationary, paused field.
     const key=[view.view.x,view.view.y,view.view.w,view.mode,
@@ -183,6 +190,7 @@ export class Stage {
   }
   dispose(){
     if(this.disposed)return;this.disposed=true
+    this.lobbyHangar?.dispose()
     this.effects.reset()
     this.actors.dispose()
     this.guides.dispose()

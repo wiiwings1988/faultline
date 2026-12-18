@@ -2,9 +2,10 @@ import {ProductionOrders} from './application/production.ts'
 import {ConsoleInput} from './presentation/console.ts'
 import {Session} from './application/session.ts'
 import {WorkerMatch} from './platform/match.ts'
+import {MenuMusic, type MenuWeatherId} from './platform/bgm.ts'
 import {Sound} from './platform/sound.ts'
 import {UnitVoices} from './presentation/voice/index.ts'
-import {defaultVoicePack,voicePacks,type VoicePackId} from './presentation/voice/bank.ts'
+import {voiceBank} from './presentation/voice/bank.ts'
 import {createSound} from './platform/heat.mjs'
 import {Stage} from './presentation/stage/index.mjs'
 import {BattlefieldInput} from './presentation/input.ts'
@@ -27,6 +28,7 @@ function fail(message: string) {
 }
 
 async function boot() {
+  document.title = '星际争霸：灰潮回响 · StarCraft: Ashen Echoes'
   const visual = new URLSearchParams(location.search)
   const manual = visual.get('test') === '1'
   const requestedScenario = visual.get('scenario')
@@ -54,11 +56,25 @@ async function boot() {
     fogVisible: visual.get('fog') !== '0',
   })
 
+  let uiManager: UIManager | undefined
+  let lockTimer = 0
   const sound = new Sound(), exhaust = createSound()
+  const bgm = new MenuMusic(chunkLoader, locked => {
+    window.clearTimeout(lockTimer)
+    if (locked) {
+      uiManager?.patchState({bgmLocked: true})
+    } else {
+      // Short 50ms defer lets the gate's own click/keydown handler play the wake chime first
+      lockTimer = window.setTimeout(() => uiManager?.patchState({bgmLocked: false}), 50)
+    }
+  })
   sound.bindSc2Sfx(chunkLoader)
+  const unlock = () => { sound.unlock(); exhaust.unlock(); bgm.unlock() }
+  for (const evt of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend', 'click', 'keydown'] as const) {
+    window.addEventListener(evt, unlock, true)
+  }
   const match = new WorkerMatch(manual, accept, fail)
-  let currentVoicePack: VoicePackId = visual.get('voice') === 'sc1' ? 'sc1' : defaultVoicePack
-  const voices = new UnitVoices(voicePacks[currentVoicePack], sound.voice, point => {
+  const voices = new UnitVoices(voiceBank, sound.voice, point => {
     const {x, y, w, h} = stage.camera.bounds()
     return point.x >= x && point.x <= x + w && point.y >= y && point.y <= y + h
   }, chunkLoader)
@@ -71,14 +87,19 @@ async function boot() {
   session.setSkinMode(initialSkin)
   session.setVoiceLang(initialLang)
 
-  const desk = new ConsoleInput(session, new ProductionOrders(session, match))
+  const playUi = (cue: string) => sound.play(cue)
+  const desk = new ConsoleInput(session, new ProductionOrders(session, match), playUi)
   const input = new BattlefieldInput(arena, desk, stage.camera, p => stage.pick(p), document.getElementById('marquee')!)
   const hudHost = document.getElementById('hud')!
-  const hud = new Hud(hudHost, (id, shift) => desk.use(id, shift), (p, right, append) => session.map(p, right, append))
+  const hud = new Hud(
+    hudHost,
+    (id, shift) => desk.use(id, shift),
+    (p, right, append) => session.map(p, right, append),
+    playUi,
+  )
 
   let pendingLayout: LocalData | undefined
   let pendingLocalName = ''
-  let uiManager: UIManager | undefined
 
   async function inspectLocalFile(file: File) {
     const data = await readLocalMap(file, terrainIndex)
@@ -170,23 +191,50 @@ async function boot() {
         session.applyRosterMode(rosterMode, scenario)
       },
     },
-    (team: 0 | 1) => {
+    (team: 0 | 1, kind?: 'firebat') => {
       desk.close()
-      session.debugMarine(team)
-    },
-    {
-      get: () => currentVoicePack,
-      set: (pack: string) => {
-        if (pack !== 'sc1' && pack !== 'sc2') return
-        currentVoicePack = pack
-        voices.setBank(voicePacks[pack])
-      },
+      session.debugMarine(team, kind)
     },
   )
+
+  const gmRoot = document.getElementById('environment-controls')
+  if (gmRoot) {
+    let gmHover: Element | null = null
+    gmRoot.addEventListener('pointerover', e => {
+      const el = (e.target as Element).closest('button:not(:disabled), summary')
+      if (el && el !== gmHover) {
+        gmHover = el
+        sound.play('uiHover')
+      }
+    })
+    gmRoot.addEventListener('pointerout', e => {
+      const el = (e.target as Element).closest('button, summary')
+      if (el && el === gmHover && (!e.relatedTarget || !el.contains(e.relatedTarget as Node))) gmHover = null
+    })
+    gmRoot.addEventListener('click', e => {
+      const el = (e.target as Element).closest<HTMLElement>('button:not(:disabled), summary')
+      if (!el) return
+      if (el.id === 'gm-toggle') sound.play(el.getAttribute('aria-expanded') === 'true' ? 'uiPopup' : 'uiClose')
+      else if (el.id === 'gm-close') sound.play('uiClose')
+      else if (el.tagName === 'SUMMARY') sound.play('uiTab')
+      else if (el.id === 'gm-roster-enter' || el.id === 'environment-map-enter') sound.play('uiNav')
+      else sound.play('click')
+    })
+    gmRoot.addEventListener('change', e => {
+      const el = e.target as HTMLElement
+      if (el.matches('select, input[type="checkbox"]')) sound.play('click')
+    })
+  }
 
   const directKeys = ['map', 'scene', 'weather', 'creep', 'fog', 'maps', 'overview', 'direct', 'scenario', 'race']
   const openMenu = visual.get('menu') === '1' || (!manual && !directKeys.some(k => visual.has(k)))
   const initialPage: UIPageId = openMenu ? 'main-menu' : 'battle'
+  const reqMenuWeather = visual.get('menuWeather')
+  const initialMenuWeather: MenuWeatherId | undefined =
+    reqMenuWeather === 'clear' || reqMenuWeather === 'rain' || reqMenuWeather === 'snow' ||
+    reqMenuWeather === 'wind' || reqMenuWeather === 'sand'
+      ? reqMenuWeather
+      : undefined
 
   const cueMap: Record<UISoundCue, string> = {
     click: 'click',
@@ -205,6 +253,7 @@ async function boot() {
     initialAiRace,
     initialSkin,
     initialLang,
+    initialMenuWeather,
     services: {
       chunkLoader,
       async launchMatch({map, scenario, rosterMode, playerRace, aiRace, skinMode, voiceLang, mapName}) {
@@ -232,17 +281,26 @@ async function boot() {
       setVoiceLang: (lang: VoiceLang) => {
         session.setVoiceLang(lang)
       },
-      toggleMute: () => session.use('mute'),
+      toggleMute: () => {
+        session.use('mute')
+        bgm.mute(session.muted)
+      },
       isMuted: () => session.muted,
       playSound: (cue: UISoundCue) => sound.play(cueMap[cue]),
       renderBattleHud: view => hud.render(view),
       setBattleHudVisible: visible => { hudHost.hidden = !visible },
+      drawLobbyHangar: args => stage.drawLobbyHangar(args),
       onPageChange: (_pageId, isOutOfGame) => {
         desk.shelled = isOutOfGame
         hudHost.hidden = isOutOfGame
         if (isOutOfGame) input.clear()
+        bgm.mute(session.muted)
         stage.setOutOfGame(isOutOfGame)
         stage.resize()
+      },
+      syncMenuMusic: (weather, outOfGame, onMainMenu) => {
+        bgm.mute(session.muted)
+        bgm.sync(weather, outOfGame, onMainMenu)
       },
     },
   })
@@ -268,7 +326,14 @@ async function boot() {
     if (fresh && hasRelief(frame.map)) stage.focusStorm('base')
     if (fresh && frame.map === initialMap && frame.map !== 'training' && visual.get('overview') === '1') stage.overview()
     for (const event of frame.fx) {
-      if (event.type === 'hurt') continue
+      if (event.type === 'hurt') {
+        if (event.cause === 'fire') playAt('sc2:firebat_attack_impact', event)
+        continue
+      }
+      if (event.type === 'blast' && event.subject?.kind === 'firebat') {
+        playAt('sc2:firebat_explode', event)
+        continue
+      }
       if (event.type === 'blast' && session.scenario === 'sc2') {
         const dataActor = event.subject ? sc2DataActorForKind(event.subject.kind) : undefined
         if (dataActor) {
@@ -299,12 +364,10 @@ async function boot() {
     }
   }
 
-  const unlock = () => { sound.unlock(); exhaust.unlock() }
   const silence = () => voices?.silence()
+  const onVisibility = () => { silence(); bgm.setHidden(document.hidden) }
   window.addEventListener('blur', silence)
-  window.addEventListener('visibilitychange', silence)
-  window.addEventListener('pointerdown', unlock, true)
-  window.addEventListener('keydown', unlock, true)
+  window.addEventListener('visibilitychange', onVisibility)
   window.addEventListener('resize', () => { stage.resize(); uiManager?.resize() })
   arena.addEventListener('webglcontextlost', () => fail('图形上下文已丢失，请重新打开页面。'))
 
@@ -318,12 +381,18 @@ async function boot() {
       session.advance(dt)
       if (desk.shelled) {
         uiManager?.tick(now, dt)
+        sound.updateFirebats([], false, {x: 0, y: 0, w: 1, h: 1})
         exhaust.update([], true, 0)
       } else {
         const v = state()
         stage.draw(v, session.ping, now, !manual && session.running, session.running ? playAt : undefined)
         uiManager?.tick(now, dt, v)
-        exhaust.update(v.frame.entities.flatMap(e => e.firebat ? [e.firebat] : []), !session.running || session.muted, stage.ventTail)
+        const liveAudio = session.running && !session.muted
+        const firebats = v.frame.entities.flatMap(e => e.firebat && e.hp > 0
+          ? [{id: e.id, x: e.x, y: e.y, mode: e.firebat.mode, heat: e.firebat.heat}]
+          : [])
+        sound.updateFirebats(firebats, liveAudio, v.view)
+        exhaust.update(firebats, !liveAudio, stage.ventTail)
       }
       loading.hidden = true
     }
@@ -341,7 +410,8 @@ async function boot() {
     silence()
     if (event.persisted) return
     window.removeEventListener('blur', silence)
-    window.removeEventListener('visibilitychange', silence)
+    window.removeEventListener('visibilitychange', onVisibility)
+    bgm.dispose()
     sound.voice.dispose()
     cancelAnimationFrame(id)
     uiManager?.dispose()

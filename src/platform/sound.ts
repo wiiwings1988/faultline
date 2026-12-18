@@ -3,13 +3,16 @@ import type {ChunkLoaderPort} from '../application/contracts.ts'
 
 // All times below are in AudioContext seconds. Audio never drives the simulation.
 const spacing: Record<string, number> = {
-  click: .045, select: .09, move: .085, attack: .12, build: .22,
-  ready: .38, error: .32, alarm: 3.4, mine: .48, shot: .067,
+  click: .045, select: .075, move: .075, rally: .075, attack: .09, build: .22,
+  ready: .38, error: .26, alarm: 3.4, mine: .48, shot: .067,
   hit: .076, blast: .145, win: 2.5, loss: 2.5, start: 1,
   firebatFail: .16, firebatFall: .19, burnout: .23,
-  uiHover: .05, uiNav: .08, uiPlay: .25, uiPopup: .12, uiScore: .25,
+  uiHover: .045, uiNav: .07, uiPlay: .22, uiPopup: .10, uiScore: .25,
+  uiCmd: .04, uiAction: .045, uiGroup: .05, uiSubselect: .045,
+  uiIdleWorker: .06, uiMinimap: .06, uiTab: .05, uiClose: .05,
   'sc2:gauss': .055, 'sc2:grenade': .09, 'sc2:kd8': .14,
   'sc2:flame': .11, 'sc2:blue_flame': .11, 'sc2:cannon': .09,
+  'sc2:firebat_attack_launch': .11, 'sc2:firebat_attack_impact': .42, 'sc2:firebat_explode': .14,
   'sc2:siege': .14, 'sc2:missile': .08, 'sc2:anti_armor': .14,
   'sc2:laser': .065, 'sc2:heal': .28, 'sc2:stimpack': .18,
   'sc2:snipe': .14, 'sc2:emp': .18, 'sc2:yamato': .22,
@@ -25,12 +28,24 @@ const spacing: Record<string, number> = {
 
 const sc2SfxMap: Record<string, {clip: string, gain: number}> = {
   click: {clip: 'ui_click', gain: .44},
-  error: {clip: 'ui_error', gain: .52},
-  uiHover: {clip: 'ui_hover', gain: .28},
+  error: {clip: 'ui_ingame_error', gain: .52},
+  select: {clip: 'order_select', gain: .42},
+  move: {clip: 'order_move', gain: .46},
+  rally: {clip: 'order_rally', gain: .48},
+  attack: {clip: 'order_attack', gain: .50},
+  uiHover: {clip: 'ui_hover', gain: .26},
   uiNav: {clip: 'ui_nav', gain: .46},
   uiPlay: {clip: 'ui_play', gain: .58},
   uiPopup: {clip: 'ui_popup', gain: .46},
   uiScore: {clip: 'ui_score', gain: .54},
+  uiCmd: {clip: 'ui_cmd', gain: .48},
+  uiAction: {clip: 'ui_action', gain: .50},
+  uiGroup: {clip: 'ui_group', gain: .46},
+  uiSubselect: {clip: 'ui_subselect', gain: .45},
+  uiIdleWorker: {clip: 'ui_idle_worker', gain: .48},
+  uiMinimap: {clip: 'ui_minimap', gain: .46},
+  uiTab: {clip: 'ui_tab', gain: .46},
+  uiClose: {clip: 'ui_close', gain: .46},
   'sc2:gauss': {clip: 'rifle', gain: .38},
   'sc2:bullet_impact': {clip: 'bullet_impact', gain: .34},
   'sc2:death_blood': {clip: 'death_blood', gain: .46},
@@ -43,6 +58,9 @@ const sc2SfxMap: Record<string, {clip: string, gain: number}> = {
   'sc2:kd8': {clip: 'grenade', gain: .52},
   'sc2:flame': {clip: 'flame', gain: .44},
   'sc2:blue_flame': {clip: 'flame', gain: .46},
+  'sc2:firebat_attack_launch': {clip: 'firebat_attack_launch', gain: .50},
+  'sc2:firebat_attack_impact': {clip: 'firebat_attack_impact', gain: .44},
+  'sc2:firebat_explode': {clip: 'firebat_explode', gain: .54},
   'sc2:cannon': {clip: 'tank', gain: .48},
   'sc2:siege': {clip: 'siege', gain: .58},
   'sc2:missile': {clip: 'missile', gain: .44},
@@ -87,17 +105,35 @@ export class Sound {
   private chunkLoader?: ChunkLoaderPort
   private samples = new Map<string, AudioBuffer[]>()
   private variantCursor = new Map<string, number>()
-  private sfxLoading = false
+  private loadedPacks = new Set<string>()
+  private activeBldg?: {src: AudioBufferSourceNode, gain: GainNode}
+  private firebatStates = new Map<number, {mode: string, nextAt: number}>()
+  private activeFlames: Array<{owner: number, src: AudioBufferSourceNode, gain: GainNode, endAt: number}> = []
+  private lastFlameAt = -Infinity
 
   bindSc2Sfx(loader: ChunkLoaderPort): void {
     this.chunkLoader = loader
   }
 
-  private ensureSc2Samples(): void {
-    if (this.sfxLoading || !this.chunkLoader || !this.ctx || this.ctx.state === 'closed') return
-    this.sfxLoading = true
+  private stopActiveBldg(): void {
+    const prev = this.activeBldg
+    if (!prev) return
+    this.activeBldg = undefined
+    const c = this.ctx
+    if (!c || c.state === 'closed') return
+    try {
+      const t = c.currentTime
+      prev.gain.gain.cancelScheduledValues(t)
+      prev.gain.gain.setTargetAtTime(0, t, .012)
+      prev.src.stop(t + .045)
+    } catch { /* already stopped */ }
+  }
+
+  private loadPack(packId: string): void {
+    if (this.loadedPacks.has(packId) || !this.chunkLoader || !this.ctx || this.ctx.state === 'closed') return
+    this.loadedPacks.add(packId)
     const ctx = this.ctx
-    this.chunkLoader.loadVoiceSet('presentation/sc2/packs/sfx-terran.js').then(async pack => {
+    this.chunkLoader.loadVoiceSet(packId).then(async pack => {
       for (const [key, urls] of Object.entries(pack)) {
         if (!urls?.length || this.samples.has(key)) continue
         const buffers: AudioBuffer[] = []
@@ -115,7 +151,13 @@ export class Sound {
         }
         if (buffers.length) this.samples.set(key, buffers)
       }
-    }).catch(() => { this.sfxLoading = false })
+    }).catch(() => { this.loadedPacks.delete(packId) })
+  }
+
+  private ensureSc2Samples(): void {
+    // Load small tactical UI/order/building interaction pack first so initial clicks decode immediately
+    this.loadPack('presentation/sc2/packs/sfx-interaction.js')
+    this.loadPack('presentation/sc2/packs/sfx-terran.js')
   }
 
   // Call from a user gesture. A missing or blocked audio device must not stop play.
@@ -159,9 +201,128 @@ export class Sound {
     } catch { /* silent fallback */ }
   }
 
+  private stopFlames(owner?: number): void {
+    if (!this.activeFlames.length) return
+    const c = this.ctx
+    const keep: typeof this.activeFlames = []
+    for (const f of this.activeFlames) {
+      if (owner !== undefined && f.owner !== owner) {
+        keep.push(f)
+        continue
+      }
+      if (c && c.state !== 'closed') {
+        try {
+          const t = c.currentTime
+          f.gain.gain.cancelScheduledValues(t)
+          f.gain.gain.setTargetAtTime(0, t, .038)
+          f.src.stop(t + .16)
+        } catch { /* already ended */ }
+      }
+    }
+    this.activeFlames = keep
+  }
+
+  private spawnFirebatFlame(owner: number, mode: string, heat: number, pan: number): void {
+    const c = this.ctx
+    if (!c || this.muted || c.state !== 'running') return
+    const now = c.currentTime
+    if (now - this.lastFlameAt < .045) return
+    this.activeFlames = this.activeFlames.filter(f => f.endAt > now)
+    if (this.activeFlames.length >= 4) return
+
+    const pool = this.samples.get('firebat_attack_launch') ?? this.samples.get('flame')
+    if (!pool || !pool.length) {
+      this.ensureSc2Samples()
+      return
+    }
+    this.lastFlameAt = now
+    const prevIdx = this.variantCursor.get('firebat_attack_launch') ?? -1
+    const nextIdx = pool.length === 1 ? 0 : (prevIdx + 1) % pool.length
+    this.variantCursor.set('firebat_attack_launch', nextIdx)
+    const buf = pool[nextIdx]
+
+    const out = c.createStereoPanner ? c.createStereoPanner() : c.createGain()
+    if ('pan' in out) out.pan.value = Math.max(-1, Math.min(1, pan || 0)) * .76
+    const gain = c.createGain()
+    const targetGain = mode === 'push' ? .48 + .10 * Math.max(0, Math.min(1, heat)) : .44
+    gain.gain.setValueAtTime(targetGain, now)
+
+    const src = c.createBufferSource()
+    src.buffer = buf
+    src.playbackRate.value = mode === 'push'
+      ? .97 + .07 * Math.max(0, Math.min(1, heat)) + .03 * Math.random()
+      : .97 + .06 * Math.random()
+
+    src.connect(gain)
+    gain.connect(out)
+    out.connect(this.master ?? this.bus!)
+    const entry = {owner, src, gain, endAt: now + buf.duration / src.playbackRate.value}
+    this.activeFlames.push(entry)
+    src.onended = () => {
+      const idx = this.activeFlames.indexOf(entry)
+      if (idx >= 0) this.activeFlames.splice(idx, 1)
+      src.disconnect(); gain.disconnect(); out.disconnect()
+    }
+    src.start(now + .002)
+  }
+
+  /**
+   * Drives custom Firebat 07's basic attack and continuous `Q` (`push`) skill
+   * using authentic original StarCraft Firebat flamethrower samples (`firebat_attack_launch`),
+   * overlapping seamlessly while spraying and fading out in 150ms when flames stop.
+   */
+  updateFirebats(
+    units: ReadonlyArray<{id: number, x: number, y: number, mode: string, heat: number}>,
+    active: boolean,
+    bounds: {x: number, y: number, w: number, h: number},
+  ): void {
+    const c = this.ctx
+    if (!active || this.muted || !c || c.state !== 'running' || globalThis.document?.hidden) {
+      if (this.firebatStates.size) this.firebatStates.clear()
+      this.stopFlames()
+      return
+    }
+    const now = c.currentTime
+    const margin = 160
+    const seen = new Set<number>()
+
+    for (const u of units) {
+      const firing = u.mode === 'push' || u.mode === 'basic'
+      const audible = u.x >= bounds.x - margin && u.x <= bounds.x + bounds.w + margin &&
+        u.y >= bounds.y - margin && u.y <= bounds.y + bounds.h + margin
+      if (!firing || !audible) {
+        if (this.firebatStates.delete(u.id)) this.stopFlames(u.id)
+        continue
+      }
+      seen.add(u.id)
+      const pan = bounds.w > 0 ? (u.x - bounds.x) * 2 / bounds.w - 1 : 0
+      const prev = this.firebatStates.get(u.id)
+      const interval = (u.mode === 'push' ? .86 : 1.06) + Math.random() * .07
+      if (!prev || prev.mode !== u.mode) {
+        if (prev && prev.mode !== u.mode) this.stopFlames(u.id)
+        this.spawnFirebatFlame(u.id, u.mode, u.heat, pan)
+        this.firebatStates.set(u.id, {mode: u.mode, nextAt: now + interval})
+      } else if (now >= prev.nextAt) {
+        this.spawnFirebatFlame(u.id, u.mode, u.heat, pan)
+        prev.nextAt = now + interval
+      }
+    }
+
+    for (const id of [...this.firebatStates.keys()]) {
+      if (!seen.has(id)) {
+        this.firebatStates.delete(id)
+        this.stopFlames(id)
+      }
+    }
+  }
+
   mute(muted: boolean): void {
     this.muted = muted
     this.voice.mute(muted)
+    if (muted) {
+      this.stopActiveBldg()
+      this.stopFlames()
+    }
     if (!this.master || !this.ctx || this.ctx.state === 'closed') return
     const t = this.ctx.currentTime
     this.master.gain.cancelScheduledValues(t)
@@ -172,10 +333,12 @@ export class Sound {
     const c = this.ctx, bus = this.bus, buffer = this.noise
     if (!c || !bus || !buffer || this.muted || c.state === 'closed') return
     const isSc2Battle = name.startsWith('sc2:')
-    const gap = spacing[name] ?? (isSc2Battle ? .065 : undefined)
+    const isBldg = name.startsWith('bldg:')
+    const gap = spacing[name] ?? (isBldg ? .08 : isSc2Battle ? .065 : undefined)
     if (typeof gap !== 'number') return
     const now = c.currentTime
     if (now - (this.last.get(name) ?? -Infinity) < gap) return
+    if (name === 'select' || isBldg) this.stopActiveBldg()
     // Animation cues have independent limits. A full hit queue
     // must not silence either one, or a second failure mask a landing.
     const loss = name === 'firebatFail' || name === 'firebatFall' || name === 'burnout'
@@ -189,8 +352,11 @@ export class Sound {
     }
     this.last.set(name, now)
 
-    const sfxEntry = sc2SfxMap[name] ?? (isSc2Battle ? {clip: name.slice(4), gain: .44} : undefined)
-    const pool = sfxEntry ? this.samples.get(sfxEntry.clip) : undefined
+    const sfxEntry = sc2SfxMap[name]
+      ?? (isBldg ? {clip: 'bldg_' + name.slice(5), gain: .52} : undefined)
+      ?? (isSc2Battle ? {clip: name.slice(4), gain: .44} : undefined)
+    let pool = sfxEntry ? this.samples.get(sfxEntry.clip) : undefined
+    if (!pool?.length && name === 'error') pool = this.samples.get('ui_error')
     if (pool && pool.length > 0) {
       const prevIdx = this.variantCursor.get(sfxEntry!.clip) ?? -1
       const nextIdx = pool.length === 1
@@ -208,13 +374,22 @@ export class Sound {
       src.connect(gain)
       gain.connect(out)
       out.connect(this.master ?? bus)
-      src.onended = () => { src.disconnect(); gain.disconnect(); out.disconnect() }
+      if (isBldg) this.activeBldg = {src, gain}
+      src.onended = () => {
+        if (this.activeBldg?.src === src) this.activeBldg = undefined
+        src.disconnect(); gain.disconnect(); out.disconnect()
+      }
       src.start(now + .002)
       return
     }
     if (isSc2Battle) {
-      // Fallback before async SFX pack finishes decoding on first click
-      name = name === 'sc2:explode' || name === 'sc2:siege' ? 'blast' : 'shot'
+      // Death previews can be the first click, before the sample pool
+      // has decoded. Never replace a suppressed kill with a gunshot.
+      if (name === 'sc2:death_silent') return
+      if (name.startsWith('sc2:death_')) name = 'hit'
+      else name = name === 'sc2:explode' || name === 'sc2:siege' || name === 'sc2:firebat_explode' ? 'blast' : 'shot'
+    } else if (isBldg) {
+      name = 'bldg'
     }
 
     const out = c.createStereoPanner ? c.createStereoPanner() : c.createGain()
@@ -271,8 +446,43 @@ export class Sound {
 
     switch (name) {
       case 'click':
+      case 'uiCmd':
+      case 'uiSubselect':
+      case 'uiMinimap':
         air(2800, 1350, 0, .047, .14)
         tone('triangle', 1010, 640, 0, .055, .065)
+        break
+      case 'uiHover':
+        tone('sine', 1420, 1680, 0, .028, .035, .002)
+        break
+      case 'uiAction':
+      case 'uiGroup':
+      case 'uiIdleWorker':
+        air(2600, 1200, 0, .052, .15)
+        tone('triangle', 740, 980, 0, .068, .085)
+        break
+      case 'uiNav':
+      case 'uiTab':
+        air(2100, 950, 0, .065, .13)
+        tone('sine', 520, 780, 0, .078, .075)
+        break
+      case 'uiPopup':
+        air(1750, 880, 0, .095, .14)
+        tone('triangle', 392, 587.33, 0, .11, .095)
+        break
+      case 'uiClose':
+        air(1900, 720, 0, .062, .13)
+        tone('triangle', 587.33, 370, 0, .075, .085)
+        break
+      case 'uiPlay':
+      case 'uiScore':
+        bell(440, 0, .085, .28)
+        bell(659.25, .07, .095, .36)
+        break
+      case 'bldg':
+        air(980, 320, 0, .24, .18, .9, true)
+        tone('triangle', 132, 98, 0, .28, .14, .012)
+        tone('sine', 264, 330, .04, .22, .07, .015)
         break
       case 'select':
         air(1650, 810, 0, .105, .19)
@@ -280,6 +490,7 @@ export class Sound {
         tone('sine', 494, 588, .038, .122, .076)
         break
       case 'move':
+      case 'rally':
         tone('triangle', 314, 423, 0, .079, .106)
         tone('sine', 587, 586, .051, .101, .068)
         break
