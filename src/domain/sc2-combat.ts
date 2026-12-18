@@ -1,0 +1,562 @@
+import type { Actor } from './actor.ts'
+import type { Movement } from './movement.ts'
+import { distance } from './path.ts'
+import { D, HZ, military, type DamageKind, type DeathType, type Pos } from './shared.ts'
+import {
+  SC2_SCALE, SC2_TERRAN_STATS, isSc2Kind, isSc2ZergKind, type Sc2Attribute, type Sc2WeaponSpec,
+} from '../units/sc2-terran.ts'
+import type { World } from './world.ts'
+
+const ALERT_INTERVAL = 7 * HZ
+const ENGAGE_RANGE = 220
+
+export class Sc2Combat {
+  private readonly world: World
+  private readonly movement: Movement
+  private lastAlert = -999
+
+  constructor(world: World, movement: Movement) {
+    this.world = world
+    this.movement = movement
+  }
+
+  speedFactor(e: Actor): number {
+    let f = 1
+    if (e.firebat) f *= e.firebat.mobility
+    if (e.stimTicks > 0) f *= 1.5
+    if (e.afterburnerTicks > 0) f *= 1.7
+    if (e.slowTicks > 0) f *= 0.5
+    return f
+  }
+
+  private targetAttributes(target: Actor): readonly Sc2Attribute[] {
+    if (isSc2Kind(target.kind)) return SC2_TERRAN_STATS[target.kind].attributes
+    if (target.kind === 'firebat') return ['Armored', 'Biological']
+    return D[target.kind].building ? ['Armored', 'Mechanical', 'Structure'] : ['Armored', 'Mechanical']
+  }
+
+  private targetArmor(target: Actor): number {
+    if (target.sc2Data) return this.world.sc2Data.armorOf(target) ?? 0
+    if (!isSc2Kind(target.kind)) return target.kind === 'firebat' ? 1 : 0
+    const spec = SC2_TERRAN_STATS[target.kind]
+    let arm = spec.armor
+    const ups = (target.team === 0 || target.team === 1) ? this.world.upgrades[target.team] : undefined
+    if (ups) {
+      if (spec.armorGroup === 'infantry') {
+        arm += (ups.has('infantry_armor_1') ? 1 : 0) + (ups.has('infantry_armor_2') ? 1 : 0) + (ups.has('infantry_armor_3') ? 1 : 0)
+      } else if (spec.armorGroup === 'vehicle_ship') {
+        arm += (ups.has('vehicle_plating_1') ? 1 : 0) + (ups.has('vehicle_plating_2') ? 1 : 0) + (ups.has('vehicle_plating_3') ? 1 : 0)
+      } else if (spec.armorGroup === 'building' && ups.has('building_armor')) {
+        arm += 2
+      }
+    }
+    if (target.armorDebuffTicks > 0) arm -= 3
+    return arm
+  }
+
+  private weaponLevel(team: number, group: Sc2WeaponSpec['upgradeGroup']): number {
+    if (team !== 0 && team !== 1) return 0
+    const ups = this.world.upgrades[team]
+    if (group === 'infantry') {
+      return (ups.has('infantry_weapons_1') ? 1 : 0) + (ups.has('infantry_weapons_2') ? 1 : 0) + (ups.has('infantry_weapons_3') ? 1 : 0)
+    }
+    if (group === 'vehicle') {
+      return (ups.has('vehicle_weapons_1') ? 1 : 0) + (ups.has('vehicle_weapons_2') ? 1 : 0) + (ups.has('vehicle_weapons_3') ? 1 : 0)
+    }
+    if (group === 'ship') {
+      return (ups.has('ship_weapons_1') ? 1 : 0) + (ups.has('ship_weapons_2') ? 1 : 0) + (ups.has('ship_weapons_3') ? 1 : 0)
+    }
+    return 0
+  }
+
+  private extraRange(attacker: Actor, rangeBonus = 0): number {
+    let bonus = rangeBonus
+    if ((attacker.team === 0 || attacker.team === 1) && this.world.upgrades[attacker.team].has('hisec_autotracking')) {
+      if (
+        attacker.kind === 'sc2_missile_turret' ||
+        attacker.kind === 'sc2_planetary_fortress' ||
+        attacker.kind === 'sc2_auto_turret'
+      ) {
+        bonus += SC2_SCALE
+      }
+    }
+    return bonus
+  }
+
+  private matchesLayer(w: Sc2WeaponSpec, target: Actor): boolean {
+    if (w.target === 'both') return true
+    return w.target === 'air' ? target.flying : !target.flying
+  }
+
+  private pickWeapon(attacker: Actor, target: Actor): {weapon: Sc2WeaponSpec; airSlot: boolean} | null {
+    if (!isSc2Kind(attacker.kind)) return null
+    const list = SC2_TERRAN_STATS[attacker.kind].weapons
+    for (let i = 0; i < list.length; i++) {
+      if (this.matchesLayer(list[i], target)) {
+        return {weapon: list[i], airSlot: i > 0}
+      }
+    }
+    return null
+  }
+
+  private computeHitDamage(attacker: Actor, weapon: Sc2WeaponSpec, target: Actor, fraction = 1): number {
+    const attrs = this.targetAttributes(target)
+    const lvl = this.weaponLevel(attacker.team, weapon.upgradeGroup)
+    let perHit = weapon.damage + lvl * (weapon.upgradePerLevel ?? 1)
+    if (weapon.bonus) {
+      for (const a of attrs) {
+        if (weapon.bonus[a]) perHit += weapon.bonus[a]! + lvl
+      }
+    }
+    // Infernal Pre-Igniter (Blue Flame) bonus vs Light for Hellion (+5) & Hellbat (+12)
+    if (
+      (attacker.team === 0 || attacker.team === 1) &&
+      this.world.upgrades[attacker.team].has('infernal_preigniter') &&
+      attrs.includes('Light')
+    ) {
+      if (attacker.kind === 'sc2_hellion') perHit += 5
+      else if (attacker.kind === 'sc2_hellbat') perHit += 12
+    }
+    const reduced = Math.max(0.5, perHit * fraction - this.targetArmor(target))
+    return reduced * weapon.attacks
+  }
+
+  private deathSpecFor(attacker: Actor, weapon: Sc2WeaponSpec, target: Actor): {cause: DamageKind; deathType: DeathType} {
+    if (
+      attacker.kind === 'sc2_hellion' || attacker.kind === 'sc2_hellbat' ||
+      attacker.kind === 'sc2_firebat' || attacker.kind === 'firebat' ||
+      (attacker.kind === 'sc2_battlecruiser' && !target.flying)
+    ) {
+      return {cause: 'fire', deathType: 'fire'}
+    }
+    if (
+      attacker.kind === 'sc2_marauder' ||
+      attacker.kind === 'sc2_siege_tank' ||
+      attacker.kind === 'sc2_siege_tank_sieged' ||
+      attacker.kind === 'sc2_planetary_fortress' ||
+      attacker.kind === 'sc2_liberator_ag' ||
+      (weapon.splash && weapon.splash.length > 0)
+    ) {
+      return {cause: 'explosive', deathType: 'blast'}
+    }
+    return {cause: 'impact', deathType: 'normal'}
+  }
+
+  private notifyHurt(victim: Actor): void {
+    if (victim.team === 0 && this.world.tick - this.lastAlert > ALERT_INTERVAL) {
+      this.world.emit('hurt', victim)
+      this.lastAlert = this.world.tick
+    }
+  }
+
+  private shotStyleFor(attacker: Actor, weapon: Sc2WeaponSpec): string {
+    const k = attacker.kind
+    if (k === 'sc2_hellion' || k === 'sc2_hellbat' || k === 'sc2_firebat') {
+      const blue = (k === 'sc2_hellion' || k === 'sc2_hellbat') &&
+        (attacker.team === 0 || attacker.team === 1) &&
+        this.world.upgrades[attacker.team].has('infernal_preigniter')
+      return blue ? 'blue_flame' : 'flame'
+    }
+    if (k === 'sc2_siege_tank_sieged' || k === 'sc2_planetary_fortress' || k === 'sc2_liberator_ag') return 'siege'
+    if (k === 'sc2_siege_tank' || k === 'sc2_viking_assault') return 'cannon'
+    if (k === 'sc2_thor') return weapon.target === 'air' ? 'missile' : 'cannon'
+    if (k === 'sc2_marauder' || k === 'sc2_reaper') return 'grenade'
+    if (k === 'sc2_viking_fighter' || k === 'sc2_banshee' || k === 'sc2_missile_turret' || k === 'sc2_cyclone' || k === 'sc2_liberator') return 'missile'
+    if (k === 'sc2_battlecruiser' || k === 'sc2_ghost') return 'laser'
+    return 'gauss'
+  }
+
+  private dealWeaponHit(attacker: Actor, origin: Pos, weapon: Sc2WeaponSpec, primary: Actor): void {
+    const {cause, deathType} = this.deathSpecFor(attacker, weapon, primary)
+    const style = this.shotStyleFor(attacker, weapon)
+    const splashR = weapon.splash?.length ? weapon.splash[weapon.splash.length - 1].radius : undefined
+    this.world.emit('shot', attacker, primary, cause, style, splashR)
+
+    const hitTarget = (victim: Actor, frac: number) => {
+      const dmg = this.computeHitDamage(attacker, weapon, victim, frac)
+      victim.accumulateDamage(dmg, cause, deathType)
+      if (
+        weapon.slows &&
+        (attacker.team === 0 || attacker.team === 1) &&
+        this.world.upgrades[attacker.team].has('concussive_shells') &&
+        !this.targetAttributes(victim).includes('Massive') &&
+        !D[victim.kind].building
+      ) {
+        victim.slowTicks = Math.max(victim.slowTicks, Math.round(1.5 * HZ))
+      }
+      this.notifyHurt(victim)
+    }
+
+    hitTarget(primary, 1)
+    this.world.emit('hit', primary, undefined, cause)
+
+    // Radial splash (Siege Tank, Planetary Fortress, Thor AA, Liberator AA)
+    if (weapon.splash && weapon.splash.length) {
+      const outer = weapon.splash[weapon.splash.length - 1].radius
+      for (const other of this.world.actors) {
+        if (other === primary || other.hp <= 0 || other.team === 2 || other.garrisonId !== undefined) continue
+        if (!this.matchesLayer(weapon, other)) continue
+        // Friendly fire applies only to Siege Tank Crucio Shock Cannon in SC2!
+        if (other.team === attacker.team && attacker.kind !== 'sc2_siege_tank_sieged') continue
+        const edge = Math.max(0, distance(primary, other) - D[other.kind].r)
+        if (edge > outer) continue
+        let frac = 0
+        for (const ring of weapon.splash) {
+          if (edge <= ring.radius) { frac = ring.fraction; break }
+        }
+        if (frac > 0) hitTarget(other, frac)
+      }
+    }
+
+    // Line splash (Hellion flamethrower)
+    if (weapon.lineSplashWidth) {
+      const yaw = Math.atan2(primary.y - origin.y, primary.x - origin.x)
+      const cos = Math.cos(yaw), sin = Math.sin(yaw)
+      const maxLen = weapon.range + 28
+      for (const other of this.world.actors) {
+        if (other === primary || other.hp <= 0 || other.team === attacker.team || other.team === 2 || other.flying || other.garrisonId !== undefined) continue
+        const dx = other.x - origin.x, dy = other.y - origin.y
+        const along = dx * cos + dy * sin
+        const perp = Math.abs(-dx * sin + dy * cos)
+        if (along > 0 && along <= maxLen + D[other.kind].r && perp <= weapon.lineSplashWidth + D[other.kind].r * 0.6) {
+          hitTarget(other, 1)
+        }
+      }
+    }
+
+    // Cone splash (Hellbat / SC2 Firebat)
+    if (weapon.coneSplashAngle) {
+      const yaw = Math.atan2(primary.y - origin.y, primary.x - origin.x)
+      const maxLen = weapon.range + 28
+      for (const other of this.world.actors) {
+        if (other === primary || other.hp <= 0 || other.team === attacker.team || other.team === 2 || other.flying || other.garrisonId !== undefined) continue
+        const d = distance(origin, other) - D[other.kind].r
+        if (d > maxLen) continue
+        let diff = Math.atan2(other.y - origin.y, other.x - origin.x) - yaw
+        while (diff > Math.PI) diff -= Math.PI * 2
+        while (diff < -Math.PI) diff += Math.PI * 2
+        if (Math.abs(diff) <= weapon.coneSplashAngle) {
+          hitTarget(other, 1)
+        }
+      }
+    }
+  }
+
+  private acquireSc2(e: Actor, origin: Pos, rangeBonus = 0, pinned = false): Actor | undefined {
+    if (e.kind === 'sc2_scv' || e.kind === 'sc2_mule') return
+    if (!isSc2Kind(e.kind)) return
+    const spec = SC2_TERRAN_STATS[e.kind]
+    if (!spec.weapons.length) return
+
+    // Liberator Defender Mode only acquires non-building ground enemies inside its deployed circle!
+    if (e.kind === 'sc2_liberator_ag') {
+      const zone = e.liberatorZone
+      if (!zone) return
+      let best: Actor | undefined
+      let bestScore = Infinity
+      for (const t of this.world.actors) {
+        if (t.team === e.team || t.team === 2 || t.flying || D[t.kind].building) continue
+        if (!this.world.canTarget(e.team, t)) continue
+        const dZone = distance(zone, t)
+        if (dZone > zone.r + D[t.kind].r * 0.5) continue
+        if (dZone < bestScore) { bestScore = dZone; best = t }
+      }
+      return best
+    }
+
+    let best: Actor | undefined
+    let bestScore = Infinity
+    for (const t of this.world.actors) {
+      if (t.team === e.team || t.team === 2) continue
+      if (!this.world.canTarget(e.team, t)) continue
+      const picked = this.pickWeapon(e, t)
+      if (!picked) continue
+      const wRange = picked.weapon.range + this.extraRange(e, rangeBonus)
+      const minR = picked.weapon.minRange ?? 0
+      const dist = distance(origin, t)
+      const edge = dist - D[t.kind].r
+      if (minR > 0 && edge < minR) continue
+      const scanLimit = pinned ? wRange : Math.max(wRange, ENGAGE_RANGE, D[e.kind].sight * 0.85)
+      if (dist > Math.max(D[e.kind].sight, wRange + 40) || edge > scanLimit) continue
+      const priority = military(t) || D[t.kind].damage > 0 ? 0 : !D[t.kind].building ? 90 : 140
+      const score = edge - (e.focus === t.id ? 24 : 0) + priority
+      if (score < bestScore) { bestScore = score; best = t }
+    }
+    return best
+  }
+
+  stepSpecialPassives(e: Actor): void {
+    // 0a. Zerg passive biological regeneration (+0.38 HP/sec across all Zerg units & buildings)
+    if (isSc2ZergKind(e.kind) && e.hp > 0 && e.hp < e.maxHp) {
+      e.hp = Math.min(e.maxHp, e.hp + 0.3828 / HZ)
+    }
+
+    // 0b. Protoss plasma shield regeneration (after ~7.14s / 10 game-s out of combat, +2.8 Shields/sec)
+    if (e.maxShields > 0 && e.shields < e.maxShields && e.outOfCombatTicks >= Math.round((10 / 1.4) * HZ)) {
+      e.shields = Math.min(e.maxShields, e.shields + 2.8 / HZ)
+    }
+
+    // 0c. Protoss Mothership Cloaking Field (cloaks nearby friendly units & structures within 5.0 grids)
+    if (e.kind === 'sc2_mothership' && e.ready) {
+      const r = 5 * SC2_SCALE
+      for (const ally of this.world.actors) {
+        if (ally === e || ally.team !== e.team || ally.hp <= 0 || ally.kind === 'sc2_mothership') continue
+        if (distance(e, ally) <= r + D[ally.kind].r) {
+          ally.fieldCloakTicks = 6
+        }
+      }
+    }
+
+    // 0d. Protoss Carrier Interceptor tether & automatic return-to-hangar orbit when target dies
+    if (e.kind === 'sc2_interceptor' && e.parentId !== undefined) {
+      const carrier = this.world.find(e.parentId)
+      if (!carrier) {
+        e.noKillCredit = true
+        e.accumulateDamage(e.hp + e.shields + 999, 'impact', 'remove')
+        return
+      }
+      if (distance(e, carrier) > 13 * SC2_SCALE || (e.focus === undefined && !e.order)) {
+        const ang = ((this.world.tick * 0.08) + e.id * 0.8) % (Math.PI * 2)
+        const orbit = {x: carrier.x + Math.cos(ang) * 44, y: carrier.y + Math.sin(ang) * 44}
+        if (e.sc2Data) this.world.sc2Data.physics.stepMoveTo(e, orbit, 10)
+      }
+    }
+
+    // 1. Reaper out-of-combat Combat Drugs regeneration (after 10s out of combat, +20 HP/sec)
+    if (e.kind === 'sc2_reaper' && e.hp < e.maxHp && e.outOfCombatTicks >= 10 * HZ) {
+      e.hp = Math.min(e.maxHp, e.hp + 20 / HZ)
+    }
+
+    // 2. Medivac automatic biological healing beam
+    if (e.kind === 'sc2_medivac' && e.energy >= 1 && e.order?.action !== 'move') {
+      let patient: Actor | undefined
+      let lowestRatio = 1
+      for (const ally of this.world.actors) {
+        if (ally.team !== e.team || ally.hp <= 0 || ally.hp >= ally.maxHp || ally.garrisonId !== undefined || ally.flying) continue
+        const attrs = this.targetAttributes(ally)
+        if (!attrs.includes('Biological') || D[ally.kind].building) continue
+        if (distance(e, ally) > 4.5 * SC2_SCALE) continue
+        const ratio = ally.hp / ally.maxHp
+        if (ratio < lowestRatio) { lowestRatio = ratio; patient = ally }
+      }
+      if (patient) {
+        const heal = Math.min(patient.maxHp - patient.hp, 12.6 / HZ)
+        patient.hp += heal
+        e.energy = Math.max(0, e.energy - heal / 3)
+        e.angle = Math.atan2(patient.y - e.y, patient.x - e.x)
+        if (this.world.tick % 4 === 0) this.world.emit('shot', e, patient, 'impact', 'heal')
+      }
+    }
+
+    // 3. Widow Mine burrowed Sentinel Missile
+    if (e.kind === 'sc2_widow_mine' && e.burrowed) {
+      const cdLeft = e.abilityCds.get('sentinel_missile') ?? 0
+      if (cdLeft <= 0) {
+        let victim: Actor | undefined
+        let bestD = 5 * SC2_SCALE
+        for (const foe of this.world.actors) {
+          if (foe.team === e.team || foe.team === 2 || D[foe.kind].building) continue
+          if (!this.world.canTarget(e.team, foe)) continue
+          const edge = distance(e, foe) - D[foe.kind].r
+          if (edge <= bestD) { bestD = edge; victim = foe }
+        }
+        if (victim) {
+          e.abilityCds.set('sentinel_missile', 29 * HZ)
+          e.empRevealTicks = Math.max(e.empRevealTicks, 3 * HZ) // revealed while reloading if seen? In LotV Widow Mine reveals until Armory Drilling Claws!
+          this.world.emit('shot', e, victim, 'explosive', 'missile', 1.75 * SC2_SCALE)
+          victim.accumulateDamage(125, 'explosive', 'blast')
+          this.world.emit('hit', victim, undefined, 'explosive')
+          this.notifyHurt(victim)
+          for (const other of this.world.actors) {
+            if (other === victim || other.team === 2 || other.hp <= 0 || D[other.kind].building || other.garrisonId !== undefined) continue
+            if (distance(victim, other) - D[other.kind].r <= 1.75 * SC2_SCALE) {
+              other.accumulateDamage(40, 'explosive', 'blast')
+              this.notifyHurt(other)
+            }
+          }
+        }
+      }
+    }
+
+    // 4. Cyclone Lock-On tracking missile stream while moving!
+    if (e.kind === 'sc2_cyclone' && e.lockTicks > 0 && e.lockTargetId !== undefined) {
+      const locked = this.world.find(e.lockTargetId)
+      if (!locked || distance(e, locked) > 14 * SC2_SCALE || !this.world.canTarget(e.team, locked)) {
+        e.lockTicks = 0
+        e.lockTargetId = undefined
+      } else {
+        e.lockTicks--
+        e.angle = Math.atan2(locked.y - e.y, locked.x - e.x)
+        if (this.world.tick % 10 === 0) {
+          this.world.emit('shot', e, locked, 'explosive', 'missile')
+          locked.accumulateDamage(14, 'explosive', 'blast')
+          this.notifyHurt(locked)
+        }
+      }
+    }
+
+    // 5. Bunker garrisoned infantry fire out from Bunker position with +1 grid range!
+    if (e.kind === 'sc2_bunker' && e.ready && e.cargoIds.length > 0) {
+      for (const cid of e.cargoIds) {
+        const soldier = this.world.findAny(cid)
+        if (!soldier) continue
+        if (this.world.sc2Data.stepGarrisoned(soldier, e)) continue
+        soldier.x = e.x
+        soldier.y = e.y
+        soldier.cooldown = Math.max(0, soldier.cooldown - 1)
+        if (soldier.firebat) {
+          // Garrisoned custom firebat uses basic flame stream out of bunker
+          let nearFoe: Actor | undefined
+          let minD = 180
+          for (const f of this.world.actors) {
+            if (f.team === e.team || f.team === 2 || f.flying || !this.world.canTarget(e.team, f)) continue
+            const d = distance(e, f) - D[f.kind].r
+            if (d < minD) { minD = d; nearFoe = f }
+          }
+          const yaw = nearFoe ? Math.atan2(nearFoe.y - e.y, nearFoe.x - e.x) : null
+          const dmg = soldier.firebat.step(1 / HZ, yaw)
+          if (dmg > 0 && nearFoe) {
+            nearFoe.accumulateDamage(dmg, 'fire')
+            e.flash = 4
+            this.notifyHurt(nearFoe)
+          }
+          continue
+        }
+        const target = this.acquireSc2(soldier, e, SC2_SCALE, true)
+        if (!target) continue
+        const picked = this.pickWeapon(soldier, target)
+        if (!picked || soldier.cooldown > 0) continue
+        const cdFactor = soldier.stimTicks > 0 ? 1 / 1.5 : 1
+        soldier.cooldown = Math.max(1, Math.round(picked.weapon.cd * cdFactor * HZ))
+        e.flash = 4
+        this.dealWeaponHit(soldier, e, picked.weapon, target)
+      }
+    }
+  }
+
+  engage(e: Actor): void {
+    if (e.sc2Data) {
+      this.world.sc2Data.weapons.engage(e)
+      return
+    }
+    // Custom Firebat-07 inside SC2 match!
+    if (e.firebat) {
+      return this.engageCustomFirebat(e)
+    }
+
+    const order = e.order
+    const explicit = order?.action === 'attack'
+    let target = explicit ? this.world.find(order.target) : undefined
+    if (explicit && (!target || !this.world.canTarget(e.team, target))) {
+      e.finish()
+      return
+    }
+
+    // Patrol order pauses to fight nearby enemies, otherwise shuttles between origin and destination
+    const patrolling = order?.action === 'patrol'
+    const pinned = order?.action === 'hold' || (!e.flying && D[e.kind].speed <= 0)
+    target ??= this.acquireSc2(e, e, 0, pinned)
+
+    if (!target) {
+      e.focus = undefined
+      if (order?.action === 'advance') {
+        this.movement.moveToOrder(e, this.speedFactor(e))
+      } else if (patrolling && order.x !== undefined && order.y !== undefined) {
+        if (this.movement.go(e, {x: order.x, y: order.y}, 14, this.speedFactor(e))) {
+          const ox = order.originX ?? e.x, oy = order.originY ?? e.y
+          order.originX = order.x
+          order.originY = order.y
+          order.x = ox
+          order.y = oy
+          e.route.reset()
+        }
+      }
+      return
+    }
+
+    const picked = this.pickWeapon(e, target)
+    if (!picked) {
+      if (explicit) e.finish()
+      return
+    }
+
+    e.focus = target.id
+    const wRange = picked.weapon.range + this.extraRange(e)
+    const minR = picked.weapon.minRange ?? 0
+    const edge = distance(e, target) - D[target.kind].r
+
+    if (edge > wRange || (minR > 0 && edge < minR)) {
+      if (!pinned && edge > wRange) {
+        this.movement.go(e, target, D[target.kind].r + Math.max(12, wRange - 4), this.speedFactor(e))
+      }
+      // Battlecruiser fires while moving if another target is in range, or chases until in range
+      return
+    }
+
+    // Battlecruiser can keep moving on move/patrol/advance while firing; normal units stop to shoot
+    if (!picked.weapon.fireWhileMoving) {
+      e.route.reset()
+    } else if ((order?.action === 'advance' || patrolling) && order.x !== undefined && order.y !== undefined) {
+      this.movement.go(e, {x: order.x, y: order.y}, 14, this.speedFactor(e))
+    }
+
+    e.angle = Math.atan2(target.y - e.y, target.x - e.x)
+    const cdField = picked.airSlot ? 'cooldownAir' : 'cooldown'
+    if (e[cdField] > 0) return
+    const cdFactor = e.stimTicks > 0 ? 1 / 1.5 : 1
+    e[cdField] = Math.max(1, Math.round(picked.weapon.cd * cdFactor * HZ))
+    e.flash = 4
+    this.dealWeaponHit(e, e, picked.weapon, target)
+  }
+
+  private engageCustomFirebat(e: Actor): void {
+    const state = e.firebat!
+    const order = e.order
+    const explicit = order?.action === 'attack'
+    let target = explicit ? this.world.find(order.target) : undefined
+    if (explicit && (!target || !this.world.canTarget(e.team, target) || target.flying)) {
+      e.finish()
+      return
+    }
+    if (!target && order?.action !== 'move') {
+      let bestScore = Infinity
+      for (const t of this.world.actors) {
+        if (t.team === e.team || t.team === 2 || t.flying || !this.world.canTarget(e.team, t)) continue
+        const d = distance(e, t)
+        const edge = d - D[t.kind].r
+        const limit = order?.action === 'hold' ? D.firebat.range : Math.max(D.firebat.range, ENGAGE_RANGE)
+        if (d > D.firebat.sight || edge > limit) continue
+        const score = edge - (e.focus === t.id ? 24 : 0) + (military(t) ? 0 : 100)
+        if (score < bestScore) { bestScore = score; target = t }
+      }
+    }
+    e.focus = target?.id
+    const near = !!target && order?.action !== 'move' && distance(e, target) - D[target.kind].r <= D.firebat.range
+    const basic = near && target ? Math.atan2(target.y - e.y, target.x - e.x) : null
+    const damage = state.step(1 / HZ, basic)
+    const speed = state.mobility * this.speedFactor(e)
+    const pushing = state.mode === 'push'
+    if (speed > 0) {
+      if (order?.action === 'move' || (order?.action === 'advance' && (!near || state.mode !== 'idle'))) {
+        this.movement.moveToOrder(e, speed)
+      } else if (order?.action === 'patrol' && (!near || state.mode !== 'idle') && order.x !== undefined && order.y !== undefined) {
+        if (this.movement.go(e, {x: order.x, y: order.y}, 14, speed)) {
+          const ox = order.originX ?? e.x, oy = order.originY ?? e.y
+          order.originX = order.x; order.originY = order.y
+          order.x = ox; order.y = oy
+        }
+      } else if (target && order?.action !== 'hold' && (pushing || !near)) {
+        this.movement.go(e, target, D[target.kind].r + (pushing ? 26 : D.firebat.range - 3), speed)
+      }
+    }
+    if (state.firing) e.angle = state.yaw
+    if (damage <= 0) return
+    const lvlBonus = 1 + 0.12 * this.weaponLevel(e.team, 'infantry')
+    for (const enemy of this.world.actors) {
+      if (enemy.team === e.team || enemy.team === 2 || enemy.hp <= 0 || enemy.flying || enemy.garrisonId !== undefined) continue
+      if (!state.covers(enemy.x - e.x, enemy.y - e.y, D[enemy.kind].r)) continue
+      enemy.accumulateDamage(damage * lvlBonus, 'fire')
+      this.notifyHurt(enemy)
+    }
+  }
+}

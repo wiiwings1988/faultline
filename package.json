@@ -8,6 +8,7 @@
   },
   "scripts": {
     "build": "node build.mjs",
+    "build:showcase": "node tools/showcase/build.mjs",
     "check": "node node_modules/typescript/bin/tsc --noEmit && node scripts/check-architecture.mjs && node scripts/check-soldier.mjs",
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
     "browser": "node tests/training.browser.mjs",
@@ -17,6 +18,7 @@
     "pack:source": "node scripts/package.mjs",
     "check:rig": "node tests/visual/check.mjs",
     "assets:firebat": "node tools/art/firebat/07/model/export.mjs && node tools/art/firebat/07/icons/render.mjs && node scripts/check-soldier.mjs",
+    "assets:marine": "node tools/art/marine/08/model/export.mjs && node tools/art/marine/08/icons/render.mjs",
     "browser:environment": "node tests/environment.browser.mjs",
     "browser:gm": "node tests/environment-gm.browser.mjs",
     "browser:coastal": "node tests/environment-coastal.browser.mjs"

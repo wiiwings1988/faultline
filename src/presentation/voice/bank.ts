@@ -18,4 +18,5 @@ import {placeholderSc2Firebat} from './placeholder-sc2-firebat.ts'
 
 export const voiceBank: VoiceBank = {
   firebat: placeholderSc2Firebat,
+  marine: {},
 }

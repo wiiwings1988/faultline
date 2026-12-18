@@ -16,6 +16,17 @@ const environmentEntry = new Set([environment + 'index.mjs', environment + 'inde
 // Outside the rules, grant named access only to data, queries and types.
 const queries = new Map([
   ['src/units/firebat.ts', new Set(['FIREBAT', 'fireProfile', 'groupPushYaw', 'inFlame'])],
+  ['src/units/sc2-terran.ts', new Set([
+    'SC2_SCALE', 'SC2_TERRAN_KINDS', 'SC2_TERRAN_STATS', 'SC2_UPGRADES',
+    'SC2_ABILITIES', 'isSc2Kind', 'isSc2TerranUnit', 'isSc2TerranBuilding',
+    'isSc2ZergKind', 'isSc2ProtossKind', 'isSc2WorkerKind', 'sc2RaceForKind',
+    'sc2TrainList', 'sc2BuildList', 'sc2ResearchList', 'sc2UnitAbilities',
+    'sc2PrereqMet', 'sc2ModelKeyForEntity', 'sc2VoiceKeyForKind',
+  ])],
+  ['src/units/sc2-gamedata.generated.ts', new Set([
+    'SC2_FASTER', 'SC2_GRID_SCALE', 'SC2_GAMEDATA',
+    'sc2DataUnitForKind', 'isSc2DataDrivenKind', 'sc2DataActorForKind', 'sc2AttackActorForWeapon',
+  ])],
 ])
 
 function layer(file) {
@@ -65,7 +76,7 @@ function permits(source, target, node) {
   return from === to || (from === 'domain' && to === 'units') || target === shared
 }
 
-const transport = new Set(['Worker', 'SharedWorker', 'importScripts', 'postMessage', 'WORKER_CODE'])
+const transport = new Set(['Worker', 'SharedWorker', 'importScripts', 'postMessage', 'WORKER_CODE', 'LOAD_CHUNK'])
 const ambient = new Set([
   ...transport, 'window', 'self', 'globalThis', 'global', 'process', 'document', 'navigator',
   'Date', 'performance', 'crypto', 'requestAnimationFrame', 'setInterval', 'setTimeout',

@@ -1,0 +1,325 @@
+import type {StyleHandle} from '../../application/contracts.ts'
+import type {
+  MapId, RosterMode, Scenario, SkinMode, VoiceLang,
+} from '../../domain/shared.ts'
+import type {ConsoleView} from '../console.ts'
+// PLACEHOLDER_SC2: Inject 64 SC2 Battle.net Glue CSS variables once on UIManager boot
+import {installSc2UiSkin} from '../sc2/ui-art.ts'
+import {DEFAULT_UI_PAGES} from './registry.ts'
+import {renderGuideModal} from './shared/guide-modal.ts'
+import type {
+  LocalMapSummary, RaceId, UIPage, UIPageContext, UIPageDescriptor, UIPageId, UIPageModule, UIServices, UISharedState,
+} from './types.ts'
+
+function resolvePageFactory(mod: UIPageModule): (() => UIPage) {
+  if (typeof mod?.createPage === 'function') return mod.createPage
+  if (typeof mod?.default === 'function') return mod.default
+  if (mod?.default && typeof mod.default.createPage === 'function') return mod.default.createPage
+  throw new Error('UI 页面模块未导出 createPage() 工厂函数')
+}
+
+export type UIManagerInit = {
+  parent: HTMLElement
+  services: UIServices
+  initialMap?: MapId
+  initialScenario?: Scenario
+  initialRace?: RaceId
+  initialAiRace?: RaceId
+  initialSkin?: SkinMode
+  initialLang?: VoiceLang
+  pages?: readonly UIPageDescriptor[]
+}
+
+/**
+ * Central UI System Manager:
+ * - Maintains the declarative UI page registry (`main-menu`, `campaign`, `versus`, `battle`)
+ * - Dynamically loads only the requested page's JS bundle & CSS stylesheet on demand
+ * - Enforces single-active-page lifecycle (`mount` -> `tick` / `onStateChange` -> `unmount` / `dispose`)
+ * - Isolates per-page stylesheets by disabling inactive page `<link>` tags
+ */
+export class UIManager {
+  readonly shellRoot: HTMLElement
+  private readonly pageMount: HTMLElement
+  private readonly overlayMount: HTMLElement
+  private readonly services: UIServices
+  private readonly descriptors = new Map<UIPageId, UIPageDescriptor>()
+  private readonly instances = new Map<UIPageId, UIPage>()
+  private readonly loadedStyles = new Map<string, StyleHandle>()
+  private readonly abort = new AbortController()
+
+  private state: UISharedState
+  private currentId?: UIPageId
+  private currentPage?: UIPage
+  private currentDescriptor?: UIPageDescriptor
+  private hoverButton?: HTMLButtonElement
+  private navToken = 0
+
+  constructor(init: UIManagerInit) {
+    installSc2UiSkin()
+    this.services = init.services
+
+    const initialSkin = init.initialSkin ?? 'custom'
+    this.state = {
+      selectedMap: init.initialMap ?? 'training',
+      scenario: init.initialScenario ?? 'sc2',
+      rosterMode: initialSkin === 'sc2' ? 'sc2' : 'custom',
+      playerRace: init.initialRace ?? 'terran',
+      aiRace: init.initialAiRace ?? 'terran',
+      skinMode: initialSkin,
+      voiceLang: init.initialLang ?? 'zh',
+      campaignRace: 'terran',
+      guideOpen: false,
+      busy: false,
+      lobbyNotice: '支持导入星际原版 SCM / SCX 与 JSON 地图（64–256 格，自动生成三维高台、矿点与气泉）',
+      lobbyError: false,
+      mainMenuWeather: 'clear',
+      mainMenuCloseup: false,
+    }
+
+    for (const def of init.pages ?? DEFAULT_UI_PAGES) {
+      this.register(def)
+    }
+
+    this.shellRoot = document.createElement('div')
+    this.shellRoot.id = 'game-shell'
+    this.shellRoot.hidden = true
+    this.shellRoot.setAttribute('role', 'region')
+    this.shellRoot.setAttribute('aria-label', '断层前线界面系统')
+
+    this.pageMount = document.createElement('div')
+    this.pageMount.className = 'ui-page-mount'
+    this.overlayMount = document.createElement('div')
+    this.overlayMount.className = 'ui-overlay-mount'
+    this.shellRoot.append(this.pageMount, this.overlayMount)
+    init.parent.append(this.shellRoot)
+
+    this.bindGlobalShellEvents()
+  }
+
+  register(descriptor: UIPageDescriptor): void {
+    this.descriptors.set(descriptor.id, descriptor)
+  }
+
+  get activePageId(): UIPageId | undefined {
+    return this.currentId
+  }
+
+  get isOutOfGame(): boolean {
+    return this.currentDescriptor?.outOfGame ?? false
+  }
+
+  get sharedState(): Readonly<UISharedState> {
+    return this.state
+  }
+
+  /** Choose and dynamically load a registered UI page by ID. */
+  async open(
+    pageId: UIPageId,
+    sync?: {scenario?: Scenario, map?: MapId},
+  ): Promise<void> {
+    const descriptor = this.descriptors.get(pageId)
+    if (!descriptor) throw new Error('未注册的 UI 页面：' + pageId)
+
+    if (sync?.scenario) this.state.scenario = sync.scenario
+    if (sync?.map && (sync.map !== 'local' || this.state.localMap)) {
+      this.state.selectedMap = sync.map
+    }
+    this.state.guideOpen = false
+    this.state.busy = false
+    this.hoverButton = undefined
+
+    const token = ++this.navToken
+    const [page] = await Promise.all([
+      this.ensurePageInstance(descriptor),
+      this.activatePageStyles(descriptor.styles),
+    ])
+    if (token !== this.navToken) return
+
+    // Unmount previous active page before mounting the next one
+    if (this.currentPage) {
+      const prevPage = this.currentPage
+      const prevDef = this.currentDescriptor
+      prevPage.unmount()
+      if (prevDef && !prevDef.keepAlive) {
+        prevPage.dispose()
+        this.instances.delete(prevDef.id)
+      }
+    }
+
+    this.pageMount.replaceChildren()
+    this.renderOverlays()
+
+    this.currentId = pageId
+    this.currentDescriptor = descriptor
+    this.currentPage = page
+
+    this.shellRoot.hidden = !descriptor.outOfGame
+    this.shellRoot.dataset.uiPage = pageId
+    document.documentElement.classList.toggle('shell-active', descriptor.outOfGame)
+    this.services.onPageChange?.(pageId, descriptor.outOfGame)
+
+    const ctx = this.createContext(pageId)
+    await page.mount(this.pageMount, ctx)
+  }
+
+  patchState(patch: Partial<UISharedState>): void {
+    Object.assign(this.state, patch)
+    this.renderOverlays()
+    if (this.currentPage && this.currentId) {
+      this.currentPage.onStateChange?.(this.createContext(this.currentId))
+    }
+  }
+
+  syncLocalMap(local: LocalMapSummary): void {
+    this.patchState({
+      localMap: local,
+      lobbyNotice: local.summary,
+      lobbyError: false,
+    })
+  }
+
+  syncPrefs(
+    skinMode: SkinMode,
+    voiceLang: VoiceLang,
+    scenario?: Scenario,
+    rosterMode?: RosterMode,
+    playerRace?: RaceId,
+    aiRace?: RaceId,
+  ): void {
+    const patch: Partial<UISharedState> = {skinMode, voiceLang}
+    if (scenario) patch.scenario = scenario
+    if (rosterMode) patch.rosterMode = rosterMode
+    if (playerRace) patch.playerRace = playerRace
+    if (aiRace) patch.aiRace = aiRace
+    this.patchState(patch)
+  }
+
+  tick(now: number, dt: number, hudView?: ConsoleView): void {
+    this.currentPage?.tick?.(now, dt, hudView)
+  }
+
+  resize(): void {
+    this.currentPage?.resize?.()
+  }
+
+  dispose(): void {
+    this.navToken++
+    this.currentPage?.unmount()
+    for (const page of this.instances.values()) {
+      page.dispose()
+    }
+    this.instances.clear()
+    document.documentElement.classList.remove('shell-active')
+    this.abort.abort()
+    this.shellRoot.remove()
+  }
+
+  private createContext(pageId: UIPageId): UIPageContext {
+    return {
+      pageId,
+      state: this.state,
+      services: this.services,
+      navigate: target => this.open(target),
+      patchState: patch => this.patchState(patch),
+      toggleGuide: force => {
+        const next = force ?? !this.state.guideOpen
+        this.services.playSound(next ? 'popup' : 'click')
+        this.patchState({guideOpen: next})
+      },
+    }
+  }
+
+  private async ensurePageInstance(descriptor: UIPageDescriptor): Promise<UIPage> {
+    const cached = this.instances.get(descriptor.id)
+    if (cached) return cached
+    if (!this.services.chunkLoader.loadModule) {
+      throw new Error('ChunkLoaderPort 未实现 loadModule，无法按需加载 UI 页面 ' + descriptor.id)
+    }
+    const mod = await this.services.chunkLoader.loadModule<UIPageModule>(descriptor.modulePath)
+    const factory = resolvePageFactory(mod)
+    const instance = factory()
+    this.instances.set(descriptor.id, instance)
+    return instance
+  }
+
+  private async activatePageStyles(wantedStyles: readonly string[]): Promise<void> {
+    const loader = this.services.chunkLoader.loadStyle
+    if (!loader) return
+    const wantedSet = new Set(wantedStyles)
+    await Promise.all(wantedStyles.map(async stylePath => {
+      if (this.loadedStyles.has(stylePath)) return
+      const link = await loader(stylePath)
+      this.loadedStyles.set(stylePath, link)
+    }))
+    for (const [stylePath, link] of this.loadedStyles) {
+      link.disabled = !wantedSet.has(stylePath)
+    }
+  }
+
+  private renderOverlays(): void {
+    this.overlayMount.innerHTML = renderGuideModal(this.state.guideOpen)
+  }
+
+  private bindGlobalShellEvents(): void {
+    const opts = {signal: this.abort.signal}
+
+    this.shellRoot.addEventListener('pointerover', e => {
+      const btn = (e.target as Element).closest<HTMLButtonElement>('button:not(:disabled)')
+      if (btn && btn !== this.hoverButton) {
+        this.hoverButton = btn
+        this.services.playSound('hover')
+      }
+    }, opts)
+
+    this.shellRoot.addEventListener('pointerout', e => {
+      const btn = (e.target as Element).closest<HTMLButtonElement>('button')
+      if (btn && btn === this.hoverButton && (!e.relatedTarget || !btn.contains(e.relatedTarget as Node))) {
+        this.hoverButton = undefined
+      }
+    }, opts)
+
+    this.shellRoot.addEventListener('click', e => {
+      const btn = (e.target as Element).closest<HTMLButtonElement>('button:not(:disabled)')
+      if (!btn || this.state.busy) return
+
+      const navTarget = btn.dataset.uiNav as UIPageId | undefined
+      if (navTarget && this.descriptors.has(navTarget)) {
+        if (navTarget !== this.currentId) {
+          this.services.playSound('nav')
+          void this.open(navTarget)
+        }
+        return
+      }
+
+      const cmd = btn.dataset.uiCmd
+      if (cmd === 'toggle-guide') {
+        const next = !this.state.guideOpen
+        this.services.playSound(next ? 'popup' : 'click')
+        this.patchState({guideOpen: next})
+        return
+      }
+      if (cmd === 'toggle-mute') {
+        this.services.toggleMute()
+        this.services.playSound('click')
+        if (this.currentPage && this.currentId) {
+          this.currentPage.onStateChange?.(this.createContext(this.currentId))
+        }
+      }
+    }, opts)
+
+    window.addEventListener('keydown', e => {
+      if (!this.isOutOfGame || e.isComposing) return
+      if (e.key === 'Escape') {
+        if (this.state.guideOpen) {
+          e.preventDefault()
+          this.services.playSound('click')
+          this.patchState({guideOpen: false})
+        } else if (this.currentId && this.currentId !== 'main-menu' && !this.state.busy) {
+          e.preventDefault()
+          this.services.playSound('nav')
+          void this.open('main-menu')
+        }
+      }
+    }, opts)
+  }
+}

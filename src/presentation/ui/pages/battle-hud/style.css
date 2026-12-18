@@ -1,0 +1,454 @@
+/* ============================================================================
+ * Page 4: Battle HUD Page (`battle`) — SC2 Pause Tactical Menu, Two-Tab
+ * Post-Match Score Screen & SC2 Cooldown / Reactor / Transport HUD Helpers
+ * ============================================================================ */
+
+#hud .hud-modal .score-kpis > div,
+#hud .hud-modal .score-highlights > div,
+#hud .hud-modal .matchup-row,
+#hud .hud-modal .score-col,
+#hud .hud-modal .pause-stats {
+  position:relative;
+  isolation:isolate;
+  background:none;
+  border:0;
+  box-shadow:none;
+}
+#hud .hud-modal .score-kpis > div::before,
+#hud .hud-modal .score-highlights > div::before,
+#hud .hud-modal .matchup-row::before,
+#hud .hud-modal .score-col::before,
+#hud .hud-modal .pause-stats::before {
+  content:"";
+  position:absolute;
+  inset:0;
+  z-index:-1;
+  pointer-events:none;
+  border-style:solid;
+  border-color:transparent;
+  border-width:12px;
+  border-image-source:var(--sc2-listitem-up);
+  border-image-slice:14 14 14 14 fill;
+}
+#hud .hud-modal .matchup-row.winner::before {
+  border-image-source:var(--sc2-listitem-sel);
+}
+
+#hud .hud-modal section.pause-dialog,
+#hud .hud-modal section.score-dialog {
+  background:none;
+  border:0;
+  outline:none;
+  box-shadow:0 22px 58px #000e;
+}
+#hud .hud-modal .pause-dialog {
+  width:min(548px,94vw);
+  padding:26px 30px 28px;
+}
+#hud .hud-modal .pause-dialog h2 {
+  letter-spacing:3px;
+  color:#f4cf86;
+  text-shadow:0 2px 10px #000;
+}
+#hud .hud-modal .pause-stats {
+  margin:0 0 18px;
+  padding:13px 16px;
+  font:600 14px/1.4 var(--mono);
+  color:#8fe5b2;
+}
+#hud .hud-modal .pause-dialog > .pause-grid {
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:11px;
+}
+#hud .hud-modal .pause-grid button,
+#hud .hud-modal .score-tabs button,
+#hud .hud-modal .score-actions button {
+  position:relative;
+  isolation:isolate;
+  background:none;
+  border:0;
+  outline:none;
+  box-shadow:none;
+  color:#e8f2f8;
+}
+#hud .hud-modal .pause-grid button {
+  min-height:44px;
+  width:100%;
+  justify-content:center;
+}
+#hud .hud-modal .pause-grid button:not(.pause-primary)::before,
+#hud .hud-modal .score-tabs button::before,
+#hud .hud-modal .score-actions button:not(.score-primary)::before {
+  content:"";
+  position:absolute;
+  inset:-2px -3px;
+  z-index:-1;
+  pointer-events:none;
+  border-style:solid;
+  border-color:transparent;
+  border-width:14px 30px;
+  border-image-source:var(--sc2-btn-blue-med-up);
+  border-image-slice:20 46 20 46 fill;
+}
+#hud .hud-modal .pause-grid button:not(.pause-primary):hover::before,
+#hud .hud-modal .score-tabs button:hover::before,
+#hud .hud-modal .score-actions button:not(.score-primary):hover::before {
+  border-image-source:var(--sc2-btn-blue-med-over);
+}
+#hud .hud-modal .pause-grid button:not(.pause-primary):active::before,
+#hud .hud-modal .score-tabs button:active::before,
+#hud .hud-modal .score-actions button:not(.score-primary):active::before {
+  border-image-source:var(--sc2-btn-blue-med-down);
+}
+#hud .hud-modal .score-tabs button.active::before {
+  border-image-source:var(--sc2-btn-blue-med-sel);
+  filter:drop-shadow(0 0 10px #45c8ff55);
+}
+#hud .hud-modal .pause-grid button.pause-primary,
+#hud .hud-modal .score-actions button.score-primary {
+  color:#fff3d6;
+  font-size:15.5px;
+  letter-spacing:1.5px;
+  text-shadow:0 2px 6px #000c;
+}
+#hud .hud-modal .pause-grid button.pause-primary {
+  grid-column:1/-1;
+  min-height:50px;
+}
+#hud .hud-modal .pause-grid button.pause-primary::before,
+#hud .hud-modal .score-actions button.score-primary::before {
+  content:"";
+  position:absolute;
+  inset:-3px -4px;
+  z-index:-1;
+  pointer-events:none;
+  border-style:solid;
+  border-color:transparent;
+  border-width:18px 42px;
+  border-image-source:var(--sc2-btn-orange-up);
+  border-image-slice:24 56 24 56 fill;
+}
+#hud .hud-modal .pause-grid button.pause-primary:hover::before,
+#hud .hud-modal .score-actions button.score-primary:hover::before {
+  border-image-source:var(--sc2-btn-orange-over);
+  filter:drop-shadow(0 0 12px #ff9d2e66);
+}
+#hud .hud-modal .pause-grid button.pause-primary:active::before,
+#hud .hud-modal .score-actions button.score-primary:active::before {
+  border-image-source:var(--sc2-btn-orange-down);
+}
+#hud .hud-modal .pause-grid button.pause-danger {
+  color:#ffb199;
+}
+
+#hud .hud-modal .score-dialog {
+  width:min(890px,95vw);
+  padding:24px 28px 26px;
+}
+#hud .hud-modal .score-banner {
+  position:relative;
+  isolation:isolate;
+  overflow:hidden;
+  display:grid;
+  grid-template-columns:136px minmax(0,1fr) auto;
+  align-items:center;
+  gap:18px;
+  padding:18px 22px;
+  margin-bottom:14px;
+  border:1px solid #3c627a;
+  box-shadow:inset 0 0 0 1px #7dd8ff22,0 8px 22px #000a;
+}
+#hud .hud-modal .score-dialog[data-outcome="defeat"] .score-banner {
+  border-color:#7d483b;
+}
+#hud .hud-modal .score-splash-bg {
+  position:absolute;
+  inset:0;
+  width:100%;
+  height:100%;
+  object-fit:cover;
+  object-position:center 28%;
+  z-index:-2;
+  opacity:.72;
+}
+#hud .hud-modal .score-splash-scrim {
+  position:absolute;
+  inset:0;
+  z-index:-1;
+  background:
+    linear-gradient(90deg,#050c14f0 0%,#06101bcc 46%,#06101b88 76%,#050c14eb 100%),
+    linear-gradient(180deg,#04080db3 0%,transparent 40%,#04080de6 100%);
+}
+#hud .hud-modal .score-crest {
+  width:132px;
+  height:56px;
+  display:grid;
+  place-items:center;
+}
+#hud .hud-modal .score-crest .sc2-crest-img {
+  width:132px;
+  height:56px;
+  object-fit:contain;
+  filter:drop-shadow(0 0 10px #4ef2a155);
+}
+#hud .hud-modal .score-banner small {
+  display:block;
+  font:700 11px/1.2 var(--mono);
+  letter-spacing:2.4px;
+  color:#7cd6f8;
+  margin-bottom:2px;
+}
+#hud .hud-modal .score-banner h2 {
+  margin:0;
+  text-align:left;
+  font-size:26px;
+  letter-spacing:4px;
+  color:#f8d284;
+  text-shadow:0 2px 12px #000;
+}
+#hud .hud-modal .score-dialog[data-outcome="defeat"] .score-banner h2 {
+  color:#f29d85;
+}
+#hud .hud-modal .score-ornament {
+  display:block;
+  width:210px;
+  height:20px;
+  object-fit:contain;
+  object-position:left center;
+  margin:2px 0;
+  opacity:.9;
+}
+#hud .hud-modal .score-banner p {
+  margin:2px 0 0;
+  padding:0;
+  text-align:left;
+  font-size:13px;
+  color:#c8dae4;
+}
+#hud .hud-modal .score-meta {
+  display:grid;
+  gap:4px;
+  text-align:right;
+  font-size:12px;
+  color:#9bb6c5;
+}
+#hud .hud-modal .score-meta b {
+  font-size:14.5px;
+  color:#f0f6fa;
+}
+
+#hud .hud-modal .score-tabs {
+  display:flex;
+  gap:10px;
+  margin-bottom:14px;
+  padding-bottom:6px;
+}
+#hud .hud-modal .score-tabs button {
+  min-width:158px;
+  min-height:42px;
+  padding:8px 18px;
+  color:#a8c1cf;
+}
+#hud .hud-modal .score-tabs button.active {
+  color:#fff4d8;
+}
+
+#hud .hud-modal .score-dialog > .score-kpis {
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:10px;
+  margin-bottom:12px;
+}
+#hud .hud-modal .score-kpis > div {
+  display:grid;
+  gap:5px;
+  padding:13px 15px;
+  text-align:left;
+}
+#hud .hud-modal .score-kpis span {
+  font-size:12px;
+  color:#95b1c0;
+}
+#hud .hud-modal .score-kpis b {
+  font:700 22px/1.1 var(--mono);
+  color:#8fe6ff;
+}
+
+#hud .hud-modal .score-dialog > .score-matchup {
+  display:grid;
+  gap:8px;
+  margin-bottom:12px;
+}
+#hud .hud-modal .matchup-row {
+  display:grid;
+  grid-template-columns:72px 154px minmax(0,1fr) auto;
+  align-items:center;
+  gap:12px;
+  padding:11px 16px;
+  font-size:13px;
+  color:#9fb8c6;
+}
+#hud .hud-modal .matchup-row.loser {
+  opacity:.88;
+}
+#hud .hud-modal .matchup-row b {
+  color:#eef5f9;
+}
+#hud .hud-modal .team-pill {
+  text-align:center;
+  padding:2px 6px;
+  font:700 11px/1.3 var(--mono);
+  color:#fff;
+}
+#hud .hud-modal .team-pill.team-0 {
+  background:#18457e;
+  border:1px solid #6db2ff;
+}
+#hud .hud-modal .team-pill.team-1 {
+  background:#73241c;
+  border:1px solid #f27b67;
+}
+#hud .hud-modal .outcome-tag {
+  font-style:normal;
+  font:700 13px/1 var(--mono);
+  letter-spacing:1.5px;
+  color:#f7cf80;
+}
+#hud .hud-modal .matchup-row.loser .outcome-tag {
+  color:#cc9080;
+}
+
+#hud .hud-modal .score-dialog > .score-highlights {
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:10px;
+  margin-bottom:18px;
+}
+#hud .hud-modal .score-highlights > div {
+  display:grid;
+  grid-template-columns:38px minmax(0,1fr) auto;
+  align-items:center;
+  gap:10px;
+  padding:10px 14px;
+  font-size:12px;
+  color:#9eb7c5;
+}
+#hud .hud-modal .score-cat-icon {
+  width:36px;
+  height:32px;
+  object-fit:contain;
+  filter:drop-shadow(0 2px 6px #000a);
+}
+#hud .hud-modal .score-highlights b {
+  font:700 16px var(--mono);
+  color:#eef5f9;
+}
+
+#hud .hud-modal .score-dialog > .score-breakdown {
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:12px;
+  margin-bottom:18px;
+}
+#hud .hud-modal .score-col {
+  padding:14px 16px;
+}
+#hud .hud-modal .score-col h3 {
+  margin:0 0 10px;
+  padding-bottom:7px;
+  border-bottom:1px solid #2b4a5e;
+  font-size:13px;
+  color:#f4cd81;
+  letter-spacing:1px;
+}
+#hud .hud-modal .score-col ul {
+  list-style:none;
+  margin:0;
+  padding:0;
+  display:grid;
+  gap:6px;
+  max-height:260px;
+  overflow:auto;
+}
+#hud .hud-modal .score-col li {
+  display:grid;
+  grid-template-columns:120px minmax(0,1fr) 94px;
+  align-items:center;
+  gap:8px;
+  padding:5px 9px;
+  background:#09131bcc;
+  border:1px solid #223b4c;
+  font-size:12px;
+  color:#9bb4c2;
+}
+#hud .hud-modal .score-unit {
+  display:inline-flex;
+  align-items:center;
+  gap:7px;
+  color:#ecf3f8;
+}
+#hud .hud-modal .score-unit img {
+  width:22px;
+  height:22px;
+  object-fit:contain;
+}
+#hud .hud-modal .score-unit .stamp {
+  width:19px;
+  height:19px;
+  color:#79d9ff;
+}
+#hud .hud-modal .score-bar {
+  height:7px;
+  background:#050b10;
+  border:1px solid #2c4c63;
+  overflow:hidden;
+}
+#hud .hud-modal .score-bar i {
+  display:block;
+  height:100%;
+  background:linear-gradient(90deg,#2fa7e8,#7ce7ff);
+  box-shadow:0 0 8px #50d2ff88;
+}
+#hud .hud-modal .score-num {
+  text-align:right;
+}
+#hud .hud-modal .score-num b {
+  font:700 14px var(--mono);
+  color:#8be4ff;
+  margin-right:2px;
+}
+#hud .hud-modal .score-num i {
+  font-style:normal;
+  color:#7e98a7;
+}
+#hud .hud-modal .score-dialog > .score-actions {
+  display:flex;
+  flex-wrap:wrap;
+  gap:12px;
+  justify-content:flex-end;
+}
+#hud .hud-modal .score-actions button {
+  min-height:46px;
+  padding:9px 20px;
+}
+#hud .hud-modal .score-actions button.score-primary {
+  margin-right:auto;
+  min-width:172px;
+}
+
+#hud .tile i .cd-tag {position:absolute;inset:0;display:grid;place-items:center;background:#050b10bf;color:#ffd37a;font:700 13px/1 var(--mono);font-style:normal;pointer-events:none}
+#hud .reactor-dual {display:grid;gap:3px}
+#hud .reactor-dual .meter {height:5px}
+#hud .passenger-strip {display:flex;flex-wrap:wrap;gap:3px;margin-top:2px}
+#hud .passenger-strip img {width:20px;height:20px;object-fit:contain;background:#0a1316;border:1px solid #3c5259}
+
+@media(max-width:740px) {
+  #hud .hud-modal .score-banner {grid-template-columns:96px 1fr}
+  #hud .hud-modal .score-meta {grid-column:1/-1;text-align:left}
+  #hud .hud-modal .score-dialog > .score-kpis,
+  #hud .hud-modal .score-dialog > .score-highlights,
+  #hud .hud-modal .score-dialog > .score-breakdown {grid-template-columns:1fr}
+  #hud .hud-modal .matchup-row {grid-template-columns:60px 1fr auto}
+  #hud .hud-modal .matchup-row > span:nth-child(3) {grid-column:1/-1}
+}

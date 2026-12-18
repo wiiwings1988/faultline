@@ -7,3 +7,4 @@ declare module '*.ogg' { const uri: string; export default uri }
 declare module '*.glb' { const bytes: Uint8Array; export default bytes }
 declare module '*.bin' { const bytes: Uint8Array; export default bytes }
 declare const WORKER_CODE: string
+declare const LOAD_CHUNK: (id: string) => Promise<{ default?: unknown }>

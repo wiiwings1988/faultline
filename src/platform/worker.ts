@@ -1,71 +1,83 @@
 import {Sim} from '../domain/sim.ts'
 import {ProductionPlan} from '../domain/production-plan.ts'
-import {HZ,installLocalRegion,type FX} from '../domain/shared.ts'
+import {HZ, installLocalRegion, type FX} from '../domain/shared.ts'
 import {makeLocalRegion} from '../domain/field-layout.ts'
 import type {Reply} from '../application/contracts.ts'
 import type {MatchRequest} from './match.ts'
 
 // Commands and fixed steps share one FIFO. A test driver may replace the clock only.
 class MatchClock {
-  private sim!:Sim
+  private sim!: Sim
   private plan = new ProductionPlan()
-  private rate=0
-  private last=0
-  private fraction=0
-  private manual=false
+  private rate = 0
+  private last = 0
+  private fraction = 0
+  private manual = false
 
-  private advance(count:number, request?:number) {
-    // Observer drains events and notices. Keep them in order until the one batch reply.
-    const fx:FX[] = []
-    let note:string|undefined
-    for (let i=0;i<count && this.sim.winner===null;i++) {
+  private advance(count: number, request?: number) {
+    const fx: FX[] = []
+    let note: string | undefined
+    for (let i = 0; i < count && this.sim.winner === null; i++) {
       if (this.plan.due(this.sim.tick)) {
-        const view=this.sim.frame()
+        const view = this.sim.frame()
         fx.push(...view.fx)
-        note=view.note ?? note
+        note = view.note ?? note
         for (const order of this.plan.orders(view)) this.sim.command(order)
       }
       this.sim.step()
     }
-    const frame=this.sim.frame()
-    if (fx.length) frame.fx=fx.concat(frame.fx)
+    const frame = this.sim.frame()
+    if (fx.length) frame.fx = fx.concat(frame.fx)
     frame.note ??= note
-    if (frame.winner!==null) this.rate=0
-    postMessage({frame,request} satisfies Reply)
+    if (frame.winner !== null) this.rate = 0
+    postMessage({frame, request} satisfies Reply)
   }
-  receive(r:MatchRequest) {
-    if (r.type==='reset') {
-      this.rate=0
-      this.fraction=0
-      this.manual=r.manual
-      if(r.map==='local'){
-        if(!r.layout)throw Error('缺少本地地图数据')
+  receive(r: MatchRequest) {
+    if (r.type === 'reset') {
+      this.rate = 0
+      this.fraction = 0
+      this.manual = r.manual
+      if (r.map === 'local') {
+        if (!r.layout) throw Error('缺少本地地图数据')
         installLocalRegion(makeLocalRegion(r.layout))
       }
-      this.sim=new Sim(r.scenario,r.map)
-      this.plan=new ProductionPlan()
+      this.sim = new Sim(
+        r.scenario,
+        r.map,
+        r.rosterMode ?? 'custom',
+        r.playerRace ?? 'terran',
+        r.aiRace ?? 'terran',
+      )
+      this.plan = new ProductionPlan()
       this.advance(0)
-    } else if (r.type==='command') this.sim.command(r.command)
-    else if (r.type==='debug-death') {
-      if(this.rate>0) this.sim.debugDeath(r.ids,r.cause)
+    } else if (r.type === 'command') this.sim.command(r.command)
+    else if (r.type === 'debug-death') {
+      if (this.rate > 0) this.sim.debugDeath(r.ids, r.cause, r.deathType)
     }
-    else if (r.type==='plan') this.plan.configure(r.value)
-    else if (r.type==='rate') { this.rate=r.speed; this.last=performance.now() }
-    else if (r.type==='step' && this.manual) {
-      this.advance(this.rate?r.ticks:0,r.request)
+    else if (r.type === 'debug-marine') {
+      if (this.rate > 0) this.sim.debugMarine(r.team, r.at)
+    }
+    else if (r.type === 'surrender') {
+      this.sim.surrender(0)
+      this.advance(0)
+    }
+    else if (r.type === 'plan') this.plan.configure(r.value)
+    else if (r.type === 'rate') { this.rate = r.speed; this.last = performance.now() }
+    else if (r.type === 'step' && this.manual) {
+      this.advance(this.rate ? r.ticks : 0, r.request)
     }
   }
   pump() {
     if (!this.rate || this.manual) return
-    const now=performance.now()
-    this.fraction+=Math.min(now-this.last,200)*HZ*this.rate/1000
-    this.last=now
-    const whole=Math.floor(this.fraction)
+    const now = performance.now()
+    this.fraction += Math.min(now - this.last, 200) * HZ * this.rate / 1000
+    this.last = now
+    const whole = Math.floor(this.fraction)
     if (!whole) return
-    this.fraction-=whole
+    this.fraction -= whole
     this.advance(whole)
   }
 }
-const clock=new MatchClock()
-onmessage=(event:MessageEvent<MatchRequest>)=>clock.receive(event.data)
-setInterval(()=>clock.pump(),12)
+const clock = new MatchClock()
+onmessage = (event: MessageEvent<MatchRequest>) => clock.receive(event.data)
+setInterval(() => clock.pump(), 12)

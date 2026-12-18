@@ -81,6 +81,21 @@ export class Visibility {
       old.arc(x,y,r,0,Math.PI*2)
       old.fill()
     }
+    if(f.sweeps) {
+      for(const s of f.sweeps) {
+        if(s.team!==0) continue
+        const r=s.r/this.resolution, x=s.x/this.resolution, y=s.y/this.resolution
+        const fade=g.createRadialGradient(x,y,r*.87,x,y,r*1.075)
+        fade.addColorStop(0,'white')
+        fade.addColorStop(1,'rgba(255,255,255,0)')
+        g.fillStyle=fade
+        g.fillRect(x-r*1.1,y-r*1.1,r*2.2,r*2.2)
+        old.fillStyle='white'
+        old.beginPath()
+        old.arc(x,y,r,0,Math.PI*2)
+        old.fill()
+      }
+    }
     g.globalCompositeOperation='source-over'
     this.mesh.material.map.needsUpdate=true
   }

@@ -27,8 +27,6 @@ import death02 from '../../../assets/placeholder-sc2/units/firebat/voice/zh/deat
 import burnt01 from '../../../assets/placeholder-sc2/units/firebat/voice/zh/burnt-01.mp3'
 import burnt02 from '../../../assets/placeholder-sc2/units/firebat/voice/zh/burnt-02.mp3'
 import exploded01 from '../../../assets/placeholder-sc2/units/firebat/voice/zh/exploded-01.mp3'
-import type {VoiceSet} from './bank.ts'
-
 export const placeholderSc2Firebat = {
   ready: [ready01],
   select: [select01, select02, select03, select04],
@@ -44,4 +42,4 @@ export const placeholderSc2Firebat = {
   death: [death01, death02],
   burnt: [burnt01, burnt02],
   exploded: [exploded01],
-} satisfies VoiceSet
+} as const

@@ -1,0 +1,146 @@
+import type {MainMenuWeather, UIPage, UIPageContext} from '../../types.ts'
+import {MainMenuSceneHost} from './scene/scene-host.ts'
+import {renderMainMenuView} from './view.ts'
+
+const weatherOrder: readonly MainMenuWeather[] = ['clear', 'rain', 'snow', 'wind', 'sand']
+
+/**
+ * Independent Main Menu Page (`main-menu`):
+ * - Co-locates and directly manages its own two-army peninsula clash scene (`./scene/`)
+ * - Renders the Main Menu spotlight dock, quick-start CTA (`[data-action="start"]`), and mode tiles
+ * - Automatically pauses & detaches its background scene when leaving the Main Menu
+ */
+export class MainMenuPage implements UIPage {
+  readonly id = 'main-menu' as const
+  private container?: HTMLElement
+  private uiLayer?: HTMLElement
+  private ctx?: UIPageContext
+  private sceneHost?: MainMenuSceneHost
+  private abort?: AbortController
+  private pointerX = 0
+  private pointerY = 0
+  private panYaw = 0
+  private dragging?: {x: number, yaw: number, id: number}
+
+  mount(container: HTMLElement, ctx: UIPageContext): void {
+    this.container = container
+    this.ctx = ctx
+
+    // Lazily create and attach Main Menu's dedicated two-army background scene
+    this.sceneHost ??= new MainMenuSceneHost(ctx.services.chunkLoader)
+    this.sceneHost.attach(container)
+
+    const uiLayer = document.createElement('div')
+    uiLayer.className = 'main-menu-ui-layer'
+    container.append(uiLayer)
+    this.uiLayer = uiLayer
+
+    this.render()
+    this.bindEvents()
+  }
+
+  onStateChange(ctx: UIPageContext): void {
+    this.ctx = ctx
+    this.render()
+  }
+
+  tick(now: number): void {
+    if (!this.ctx || !this.sceneHost) return
+    this.sceneHost.tick({
+      weather: this.ctx.state.mainMenuWeather,
+      closeup: this.ctx.state.mainMenuCloseup,
+      panYaw: this.panYaw,
+      pointerX: this.pointerX,
+      pointerY: this.pointerY,
+      now,
+    })
+  }
+
+  unmount(): void {
+    this.abort?.abort()
+    this.abort = undefined
+    this.dragging = undefined
+    this.sceneHost?.pauseAndDetach()
+    this.uiLayer?.remove()
+    this.uiLayer = undefined
+    this.container = undefined
+  }
+
+  dispose(): void {
+    this.unmount()
+    this.sceneHost?.dispose()
+    this.sceneHost = undefined
+  }
+
+  private render(): void {
+    if (!this.uiLayer || !this.ctx) return
+    this.uiLayer.innerHTML = renderMainMenuView(this.ctx)
+  }
+
+  private bindEvents(): void {
+    this.abort?.abort()
+    this.abort = new AbortController()
+    const layer = this.uiLayer
+    if (!layer) return
+    const opts = {signal: this.abort.signal}
+
+    layer.addEventListener('click', e => {
+      const btn = (e.target as Element).closest<HTMLButtonElement>('button:not(:disabled)')
+      if (!btn || !this.ctx || this.ctx.state.busy) return
+
+      if (btn.dataset.action === 'start') {
+        this.ctx.patchState({busy: true})
+        this.ctx.services.playSound('play')
+        void this.ctx.services.quickStart()
+          .then(() => this.ctx?.navigate('battle'))
+          .finally(() => this.ctx?.patchState({busy: false}))
+        return
+      }
+
+      const cmd = btn.dataset.menuCmd
+      if (cmd === 'cycle-weather') {
+        const cur = this.ctx.state.mainMenuWeather
+        const next = weatherOrder[(weatherOrder.indexOf(cur) + 1) % weatherOrder.length]
+        this.ctx.services.playSound('click')
+        this.ctx.patchState({mainMenuWeather: next})
+        return
+      }
+      if (cmd === 'toggle-camera') {
+        this.ctx.services.playSound('click')
+        this.ctx.patchState({mainMenuCloseup: !this.ctx.state.mainMenuCloseup})
+      }
+    }, opts)
+
+    layer.addEventListener('pointerdown', e => {
+      const viewport = (e.target as Element).closest<HTMLElement>('.home-stage-viewport')
+      if (!viewport || (e.target as Element).closest('button')) return
+      e.preventDefault()
+      viewport.setPointerCapture(e.pointerId)
+      viewport.dataset.dragging = 'true'
+      this.dragging = {x: e.clientX, yaw: this.panYaw, id: e.pointerId}
+    }, opts)
+
+    layer.addEventListener('pointermove', e => {
+      this.pointerX = Math.max(-1, Math.min(1, (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1))
+      this.pointerY = Math.max(-1, Math.min(1, 1 - (e.clientY / Math.max(1, window.innerHeight)) * 2))
+      if (this.dragging && e.pointerId === this.dragging.id) {
+        this.panYaw = this.dragging.yaw + (e.clientX - this.dragging.x) * 0.011
+      }
+    }, opts)
+
+    const stopDrag = (e: PointerEvent) => {
+      if (!this.dragging || e.pointerId !== this.dragging.id) return
+      this.dragging = undefined
+      const viewport = layer.querySelector<HTMLElement>('.home-stage-viewport[data-dragging="true"]')
+      if (viewport) delete viewport.dataset.dragging
+    }
+    layer.addEventListener('pointerup', stopDrag, opts)
+    layer.addEventListener('pointercancel', stopDrag, opts)
+  }
+}
+
+export function createPage(): UIPage {
+  return new MainMenuPage()
+}
+
+export default {createPage}

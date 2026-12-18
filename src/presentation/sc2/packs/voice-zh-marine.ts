@@ -1,0 +1,35 @@
+// PLACEHOLDER_SC2: Lazy zh voice pack for marine
+import c_0 from '../../../../assets/placeholder-sc2/terran/voices/zh/marine/ready-01.mp3'
+import c_1 from '../../../../assets/placeholder-sc2/terran/voices/zh/marine/select-01.mp3'
+import c_2 from '../../../../assets/placeholder-sc2/terran/voices/zh/marine/select-02.mp3'
+import c_3 from '../../../../assets/placeholder-sc2/terran/voices/zh/marine/select-03.mp3'
+import c_4 from '../../../../assets/placeholder-sc2/terran/voices/zh/marine/move-01.mp3'
+import c_5 from '../../../../assets/placeholder-sc2/terran/voices/zh/marine/move-02.mp3'
+import c_6 from '../../../../assets/placeholder-sc2/terran/voices/zh/marine/move-03.mp3'
+import c_7 from '../../../../assets/placeholder-sc2/terran/voices/zh/marine/attack-01.mp3'
+import c_8 from '../../../../assets/placeholder-sc2/terran/voices/zh/marine/attack-02.mp3'
+import c_9 from '../../../../assets/placeholder-sc2/terran/voices/zh/marine/attack-03.mp3'
+import c_10 from '../../../../assets/placeholder-sc2/terran/voices/zh/marine/repeat-01.mp3'
+import c_11 from '../../../../assets/placeholder-sc2/terran/voices/zh/marine/repeat-02.mp3'
+import c_12 from '../../../../assets/placeholder-sc2/terran/voices/zh/marine/select-01.mp3'
+import c_13 from '../../../../assets/placeholder-sc2/terran/voices/zh/marine/select-03.mp3'
+
+import d_0 from '../../../../assets/placeholder-sc2/terran/voices/zh/marine/death-01.mp3'
+import d_1 from '../../../../assets/placeholder-sc2/terran/voices/zh/marine/death-02.mp3'
+import d_2 from '../../../../assets/placeholder-sc2/terran/voices/zh/marine/death-03.mp3'
+import d_3 from '../../../../assets/placeholder-sc2/terran/voices/zh/marine/death-04.mp3'
+import d_4 from '../../../../assets/placeholder-sc2/terran/voices/zh/marine/death-05.mp3'
+import d_5 from '../../../../assets/placeholder-sc2/terran/voices/zh/marine/death-06.mp3'
+
+export default {
+  ready: [c_0],
+  select: [c_1, c_2, c_3],
+  move: [c_4, c_5, c_6],
+  attack: [c_7, c_8, c_9],
+  repeat: [c_10, c_11],
+  stop: [c_12],
+  hold: [c_13],
+  death: [d_0, d_1, d_2, d_3, d_4, d_5],
+  burnt: [d_0, d_1, d_2, d_3, d_4, d_5],
+  exploded: [d_0, d_1, d_2, d_3, d_4, d_5],
+}

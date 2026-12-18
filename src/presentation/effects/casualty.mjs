@@ -12,16 +12,16 @@ export class Casualty {
     this.actor=actor
     this.event=event
     this.start=start
-    this.explode=style==='explode'
     this.motion=body.fall?.(event,start)
     const pose=this.motion
+    this.explode=style==='explode' && !pose?.fullSequence
     this.impact=this.explode?0:pose?.impact??0
-    this.failure=this.explode?'blast':pose?.failureSound
-    this.charred=style==='char'
-    this.life=this.explode?1.7:this.charred?6.4:3.45
+    this.failure=pose?.failureSound ?? (this.explode?'blast':undefined)
+    this.charred=style==='char' && !pose?.keepColors
+    this.life=pose?.duration ?? (this.explode?1.7:this.charred?6.4:3.45)
     this.finish=new Remains(pose?.skin??body.root,this.charred)
     if(shadow) shadow.material=shadow.material.clone()
-    if(style!=='collapse'||pose?.origin) {
+    if((style!=='collapse'||pose?.origin) && !pose?.noRupture) {
       const local=new Group()
       local.rotation.y=body.root.rotation.y
       local.scale.setScalar(pose?.scale??height/3)
@@ -30,6 +30,9 @@ export class Casualty {
       this.burst=new Rupture(asset,local,event.subject.id,
         pose?.origin??new Vector3(0,1.48,0),
         this.impact?pose.contact:new Vector3(0,.055,0),this.impact,style)
+    }
+    if(pose?.extraRig) {
+      this.extraRig=pose.extraRig
     }
   }
 
@@ -49,6 +52,7 @@ export class Casualty {
     const wind=actor.body.ventTail || this.burst?.active ? windAt?.(event.x,event.y) : undefined
     motion?.update(age,wind)
     this.burst?.update(age,wind)
+    this.extraRig?.update(age,this.life)
     this.opacity=this.explode ? 1-MathUtils.smoothstep(age,.055,.31) : 1-MathUtils.smoothstep(age,this.life-.9,this.life)
     this.finish.update(age,this.opacity)
     if(actor.shadow) actor.shadow.material.opacity=this.opacity
@@ -59,6 +63,7 @@ export class Casualty {
 
   dispose() {
     this.burst?.dispose()
+    this.extraRig?.dispose()
     this.effects?.removeFromParent()
     this.finish.dispose()
     this.actor.shadow?.material.dispose()

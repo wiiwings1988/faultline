@@ -355,6 +355,7 @@ node test/browser.mjs
 | 2026-12-17 | 制作人认可机枪兵上一版外形，要求避免背包持续喷火 | [制作卡](units/marine/README.md)记录起步短喷和兴奋剂生效后首次蹬地加强的提案，具体时机待确认。未改运行时，未构建、未测试。 |
 | 2026-12-17 | 制作人认为背包推进器削弱兵种层级差异，取消机枪兵助推设计 | 回到[05 右列 A3](units/marine/Marine-05-RTS.png)，保留肩甲和背包顶盖队色。兴奋剂机制不变，06 喷气稿仅存档。只更新设计记录，未构建、未测试。 |
 | 2026-12-17 | 制作人要求按 A3 对照战斗护盾升级前后，并试画玩家色面罩 | [08 正面](units/marine/Marine-08.png)与[红蓝斜俯视](units/marine/Marine-08-RTS.png)均从基础型起加入透明队色镀膜，升级后左前臂加盾。盾板尺寸和镀膜深浅待评审。仅概念图，未建模、未构建、未测试。 |
+| 2026-12-17 | 在 SC2 人族迁移分支中，制作人要求建立 `UIManager` 与“每页一套独立文件”的按需加载 UI 框架，并将主菜单独立出来、把原版两军对垒背景场景完整归口至主菜单目录下 | 新增 `src/presentation/ui/`（`UIManager` + `pages/main-menu`、`pages/campaign`、`pages/versus-lobby`、`pages/battle-hud`）；由 `tools/ui/build_main_menu_scene.mjs` 从 `experiments/firebat-field/` 无损提取原版 WebGL2+2D FX 半岛对垒场景与二进制资产（`assets/ui/main-menu/scene/`）至 `src/presentation/ui/pages/main-menu/scene/`，仅在 `UIManager` 加载 `main-menu` 时按需挂载与驱动，离开主菜单即休眠拆卸，局内 `Stage` 与 `hud/style.css`（还原 331 行纯局内样式）完全解耦。仅构建，按约定未自测，待制作人验收。 |
 
 ## LT独立复刻 · 当前快速迭代
 

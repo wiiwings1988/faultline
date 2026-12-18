@@ -1,4 +1,5 @@
 import {VoiceChannel} from './voice.ts'
+import type {ChunkLoaderPort} from '../application/contracts.ts'
 
 // All times below are in AudioContext seconds. Audio never drives the simulation.
 const spacing: Record<string, number> = {
@@ -6,6 +7,72 @@ const spacing: Record<string, number> = {
   ready: .38, error: .32, alarm: 3.4, mine: .48, shot: .067,
   hit: .076, blast: .145, win: 2.5, loss: 2.5, start: 1,
   firebatFail: .16, firebatFall: .19, burnout: .23,
+  uiHover: .05, uiNav: .08, uiPlay: .25, uiPopup: .12, uiScore: .25,
+  'sc2:gauss': .055, 'sc2:grenade': .09, 'sc2:kd8': .14,
+  'sc2:flame': .11, 'sc2:blue_flame': .11, 'sc2:cannon': .09,
+  'sc2:siege': .14, 'sc2:missile': .08, 'sc2:anti_armor': .14,
+  'sc2:laser': .065, 'sc2:heal': .28, 'sc2:stimpack': .18,
+  'sc2:snipe': .14, 'sc2:emp': .18, 'sc2:yamato': .22,
+  'sc2:scanner': .25, 'sc2:explode': .12,
+  'sc2:bullet_impact': .048, 'sc2:death_blood': .09, 'sc2:death_fire': .12,
+  'sc2:death_acid': .11, 'sc2:death_eviscerate': .09, 'sc2:death_silent': .09, 'sc2:death_eat': .12,
+  'sc2:scv_mine': .38, 'sc2:mule_mine': .45, 'sc2:drone_mine': .42, 'sc2:probe_mine': .42,
+  'sc2:scv_weld': .34, 'sc2:gas_terran': .55, 'sc2:gas_zerg': .55, 'sc2:gas_protoss': .55,
+  'sc2:terran_build_place': .16, 'sc2:terran_build_start': .25, 'sc2:terran_build_stage': .35, 'sc2:terran_build_end': .28,
+  'sc2:zerg_build_place': .16, 'sc2:zerg_build_start': .25, 'sc2:zerg_build_end': .28,
+  'sc2:protoss_build_place': .16, 'sc2:protoss_build_start': .25, 'sc2:protoss_build_end': .28,
+}
+
+const sc2SfxMap: Record<string, {clip: string, gain: number}> = {
+  click: {clip: 'ui_click', gain: .44},
+  error: {clip: 'ui_error', gain: .52},
+  uiHover: {clip: 'ui_hover', gain: .28},
+  uiNav: {clip: 'ui_nav', gain: .46},
+  uiPlay: {clip: 'ui_play', gain: .58},
+  uiPopup: {clip: 'ui_popup', gain: .46},
+  uiScore: {clip: 'ui_score', gain: .54},
+  'sc2:gauss': {clip: 'rifle', gain: .38},
+  'sc2:bullet_impact': {clip: 'bullet_impact', gain: .34},
+  'sc2:death_blood': {clip: 'death_blood', gain: .46},
+  'sc2:death_fire': {clip: 'death_fire', gain: .48},
+  'sc2:death_acid': {clip: 'death_acid', gain: .50},
+  'sc2:death_eviscerate': {clip: 'death_eviscerate', gain: .52},
+  'sc2:death_silent': {clip: 'death_silent', gain: .48},
+  'sc2:death_eat': {clip: 'death_eat', gain: .48},
+  'sc2:grenade': {clip: 'grenade', gain: .46},
+  'sc2:kd8': {clip: 'grenade', gain: .52},
+  'sc2:flame': {clip: 'flame', gain: .44},
+  'sc2:blue_flame': {clip: 'flame', gain: .46},
+  'sc2:cannon': {clip: 'tank', gain: .48},
+  'sc2:siege': {clip: 'siege', gain: .58},
+  'sc2:missile': {clip: 'missile', gain: .44},
+  'sc2:anti_armor': {clip: 'missile', gain: .50},
+  'sc2:laser': {clip: 'laser', gain: .40},
+  'sc2:heal': {clip: 'heal', gain: .28},
+  'sc2:stimpack': {clip: 'stimpack', gain: .52},
+  'sc2:snipe': {clip: 'snipe', gain: .55},
+  'sc2:emp': {clip: 'emp', gain: .56},
+  'sc2:yamato': {clip: 'yamato', gain: .64},
+  'sc2:scanner': {clip: 'scanner', gain: .50},
+  'sc2:explode': {clip: 'explode', gain: .52},
+  'sc2:scv_mine': {clip: 'scv_mine', gain: .28},
+  'sc2:mule_mine': {clip: 'mule_mine', gain: .30},
+  'sc2:drone_mine': {clip: 'drone_mine', gain: .30},
+  'sc2:probe_mine': {clip: 'probe_mine', gain: .28},
+  'sc2:scv_weld': {clip: 'scv_weld', gain: .34},
+  'sc2:gas_terran': {clip: 'gas_terran', gain: .32},
+  'sc2:gas_zerg': {clip: 'gas_zerg', gain: .32},
+  'sc2:gas_protoss': {clip: 'gas_protoss', gain: .32},
+  'sc2:terran_build_place': {clip: 'terran_build_place', gain: .52},
+  'sc2:terran_build_start': {clip: 'terran_build_start', gain: .48},
+  'sc2:terran_build_stage': {clip: 'terran_build_stage', gain: .42},
+  'sc2:terran_build_end': {clip: 'terran_build_end', gain: .54},
+  'sc2:zerg_build_place': {clip: 'zerg_build_place', gain: .52},
+  'sc2:zerg_build_start': {clip: 'zerg_build_start', gain: .50},
+  'sc2:zerg_build_end': {clip: 'zerg_build_end', gain: .54},
+  'sc2:protoss_build_place': {clip: 'protoss_build_place', gain: .52},
+  'sc2:protoss_build_start': {clip: 'protoss_build_start', gain: .50},
+  'sc2:protoss_build_end': {clip: 'protoss_build_end', gain: .56},
 }
 
 export class Sound {
@@ -17,6 +84,39 @@ export class Sound {
   private muted = false
   private last = new Map<string, number>()
   private impacts: number[] = []
+  private chunkLoader?: ChunkLoaderPort
+  private samples = new Map<string, AudioBuffer[]>()
+  private variantCursor = new Map<string, number>()
+  private sfxLoading = false
+
+  bindSc2Sfx(loader: ChunkLoaderPort): void {
+    this.chunkLoader = loader
+  }
+
+  private ensureSc2Samples(): void {
+    if (this.sfxLoading || !this.chunkLoader || !this.ctx || this.ctx.state === 'closed') return
+    this.sfxLoading = true
+    const ctx = this.ctx
+    this.chunkLoader.loadVoiceSet('presentation/sc2/packs/sfx-terran.js').then(async pack => {
+      for (const [key, urls] of Object.entries(pack)) {
+        if (!urls?.length || this.samples.has(key)) continue
+        const buffers: AudioBuffer[] = []
+        for (const dataUrl of urls) {
+          if (!dataUrl) continue
+          try {
+            const comma = dataUrl.indexOf(',')
+            const b64 = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl
+            const bin = atob(b64)
+            const bytes = new Uint8Array(bin.length)
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+            const decoded = await ctx.decodeAudioData(bytes.buffer.slice(0))
+            buffers.push(decoded)
+          } catch { /* ignore individual decode error */ }
+        }
+        if (buffers.length) this.samples.set(key, buffers)
+      }
+    }).catch(() => { this.sfxLoading = false })
+  }
 
   // Call from a user gesture. A missing or blocked audio device must not stop play.
   unlock(): void {
@@ -55,6 +155,7 @@ export class Sound {
         this.impacts.length = 0
       }
       if (this.ctx.state !== 'running') void this.ctx.resume().catch(() => {})
+      this.ensureSc2Samples()
     } catch { /* silent fallback */ }
   }
 
@@ -70,7 +171,8 @@ export class Sound {
   play(name: string, pan = 0): void {
     const c = this.ctx, bus = this.bus, buffer = this.noise
     if (!c || !bus || !buffer || this.muted || c.state === 'closed') return
-    const gap = spacing[name]
+    const isSc2Battle = name.startsWith('sc2:')
+    const gap = spacing[name] ?? (isSc2Battle ? .065 : undefined)
     if (typeof gap !== 'number') return
     const now = c.currentTime
     if (now - (this.last.get(name) ?? -Infinity) < gap) return
@@ -78,14 +180,42 @@ export class Sound {
     // must not silence either one, or a second failure mask a landing.
     const loss = name === 'firebatFail' || name === 'firebatFall' || name === 'burnout'
     if (loss && (c.state !== 'running' || globalThis.document?.hidden)) return
-    const battle = name === 'mine' || name === 'shot' || name === 'hit' || name === 'blast'
+    const battle = isSc2Battle || name === 'mine' || name === 'shot' || name === 'hit' || name === 'blast'
     if (battle) {
       // Keep command feedback audible even with many simultaneous impacts.
       this.impacts = this.impacts.filter(end => end > now)
-      if (this.impacts.length >= 9) return
-      this.impacts.push(now + (name === 'blast' ? .95 : .25))
+      if (this.impacts.length >= 12) return
+      this.impacts.push(now + (name === 'blast' || name === 'sc2:explode' ? .75 : .24))
     }
     this.last.set(name, now)
+
+    const sfxEntry = sc2SfxMap[name] ?? (isSc2Battle ? {clip: name.slice(4), gain: .44} : undefined)
+    const pool = sfxEntry ? this.samples.get(sfxEntry.clip) : undefined
+    if (pool && pool.length > 0) {
+      const prevIdx = this.variantCursor.get(sfxEntry!.clip) ?? -1
+      const nextIdx = pool.length === 1
+        ? 0
+        : (prevIdx + 1 + Math.floor(Math.random() * (pool.length - 1))) % pool.length
+      this.variantCursor.set(sfxEntry!.clip, nextIdx)
+      const sampleBuf = pool[nextIdx]
+      const out = c.createStereoPanner ? c.createStereoPanner() : c.createGain()
+      if ('pan' in out) out.pan.value = Math.max(-1, Math.min(1, pan || 0)) * .76
+      const gain = c.createGain()
+      gain.gain.value = sfxEntry!.gain
+      const src = c.createBufferSource()
+      src.buffer = sampleBuf
+      if (isSc2Battle) src.playbackRate.value = .96 + .08 * Math.random()
+      src.connect(gain)
+      gain.connect(out)
+      out.connect(this.master ?? bus)
+      src.onended = () => { src.disconnect(); gain.disconnect(); out.disconnect() }
+      src.start(now + .002)
+      return
+    }
+    if (isSc2Battle) {
+      // Fallback before async SFX pack finishes decoding on first click
+      name = name === 'sc2:explode' || name === 'sc2:siege' ? 'blast' : 'shot'
+    }
 
     const out = c.createStereoPanner ? c.createStereoPanner() : c.createGain()
     if ('pan' in out) out.pan.value = Math.max(-1, Math.min(1, pan || 0)) * .76

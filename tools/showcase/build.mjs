@@ -1,0 +1,53 @@
+import {build} from 'esbuild'
+import {readFile,writeFile,rename,mkdir} from 'node:fs/promises'
+import {dirname,relative,resolve,sep} from 'node:path'
+import {createHash} from 'node:crypto'
+import {units} from './catalog.mjs'
+
+// Independent of the match graph. In particular none of the high models or
+// archival renderers are reachable from StarCraft3.html.
+const target=resolve('out/showcase')
+const manifest={code:{},assets:{}}
+const hash=value=>createHash('sha256').update(value).digest('hex').slice(0,16)
+const portable=file=>file.split(sep).join('/')
+const moduleId=path=>path.replace(/^node_modules\//,'vendor/').replace(/\.(mjs|ts|js)$/,'.js')
+async function publish(file,text){
+  const path=resolve(target,file)
+  await mkdir(dirname(path),{recursive:true})
+  const old=await readFile(path,'utf8').catch(e=>{if(e.code!=='ENOENT')throw e})
+  if(old===text)return
+  const temp=path+'.'+process.pid+'.tmp'
+  await writeFile(temp,text)
+  await rename(temp,path)
+}
+const options={write:false,bundle:true,minify:true,charset:'utf8',target:'es2022',format:'cjs'}
+const {metafile:{inputs}}=await build({...options,metafile:true,entryPoints:['tools/showcase/main.mjs']})
+const modules=Object.keys(inputs).filter(file=>/\.(mjs|ts|js)$/.test(file))
+const separate={name:'showcase-modules',setup(api){
+  api.onResolve({filter:/.*/},args=>{
+    if(args.kind==='entry-point')return
+    const importer=portable(relative('.',args.importer))
+    const dep=inputs[importer]?.imports.find(edge=>edge.original===args.path)
+    if(!dep)throw Error('Missing dependency in '+importer+' '+args.path)
+    if(!/\.(mjs|ts|js)$/.test(dep.path))return
+    return {path:moduleId(dep.path),external:true}
+  })
+}}
+const {outputFiles}=await build({...options,plugins:[separate],outdir:target,
+  entryPoints:modules.map(path=>({in:path,out:moduleId(path).slice(0,-3)}))})
+for(const file of outputFiles){
+  const key=portable(relative(target,file.path))
+  const code='document.currentScript.factory=function(module,exports,require){\n'+file.text+'\n}\n'
+  manifest.code[key]=hash(code)
+  await publish(key,code)
+}
+for(const [id,unit] of Object.entries(units)){
+  for(const level of ['high','low']){
+    const data=await readFile(unit.models[level])
+    const key='assets/'+id+'-'+level+'.js'
+    manifest.assets[key]=hash(data)
+    await publish(key,'document.currentScript.payload="'+data.toString('base64')+'"\n')
+  }
+}
+await publish('manifest.js','document.currentScript.manifest='+JSON.stringify(manifest)+'\n')
+console.log('UnitShowcase.html ·',modules.length,'modules ·',Object.keys(manifest.assets).length,'models')

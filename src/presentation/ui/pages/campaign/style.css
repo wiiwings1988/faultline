@@ -1,0 +1,221 @@
+/* ============================================================================
+ * Page 2: Campaign Trilogy Selection (`campaign`)
+ * ============================================================================ */
+
+#game-shell[data-ui-page="campaign"] {
+  background:
+    linear-gradient(180deg,#040910f0 0%,#050b13b8 24%,#050b13c4 76%,#03070df8 100%),
+    var(--sc2-space-nebula) 50% 42% / cover no-repeat,
+    #04080e;
+}
+
+#game-shell :is(.campaign-triptych,.campaign-dock) {
+  pointer-events:auto;
+}
+
+#game-shell .shell-stage-campaign {
+  flex:1;
+  min-height:0;
+  display:flex;
+  flex-direction:column;
+  gap:14px;
+  padding:16px 26px 20px;
+}
+#game-shell .campaign-triptych {
+  flex:1;
+  min-height:260px;
+  display:flex;
+  gap:14px;
+  align-items:stretch;
+}
+#game-shell button.campaign-pillar {
+  position:relative;
+  isolation:isolate;
+  overflow:hidden;
+  flex:1;
+  flex-direction:column;
+  align-items:stretch;
+  justify-content:space-between;
+  text-align:left;
+  padding:20px 22px 22px;
+  box-shadow:0 16px 40px #000c;
+  transition:flex .28s ease,box-shadow .2s;
+}
+#game-shell button.campaign-pillar::after {
+  content:"";
+  position:absolute;
+  inset:0;
+  z-index:4;
+  pointer-events:none;
+  border-style:solid;
+  border-color:transparent;
+  border-width:20px;
+  border-image-source:var(--sc2-portrait-frame);
+  border-image-slice:26 26 26 26;
+}
+#game-shell button.campaign-pillar:hover,
+#game-shell button.campaign-pillar.active {
+  flex:1.36;
+}
+#game-shell button.campaign-pillar:hover::after,
+#game-shell button.campaign-pillar.active::after {
+  border-image-source:var(--sc2-panel-border-glow);
+}
+#game-shell button.campaign-pillar.race-terran.active,
+#game-shell button.campaign-pillar.race-terran:hover {
+  box-shadow:0 0 32px #e89b3840,0 16px 40px #000c;
+}
+#game-shell button.campaign-pillar.race-zerg.active,
+#game-shell button.campaign-pillar.race-zerg:hover {
+  box-shadow:0 0 32px #a44df045,0 16px 40px #000c;
+}
+#game-shell button.campaign-pillar.race-protoss.active,
+#game-shell button.campaign-pillar.race-protoss:hover {
+  box-shadow:0 0 32px #42d8ff45,0 16px 40px #000c;
+}
+#game-shell .pillar-bg-art {
+  position:absolute;
+  inset:3px;
+  width:calc(100% - 6px);
+  height:calc(100% - 6px);
+  object-fit:cover;
+  object-position:center 20%;
+  z-index:-3;
+  opacity:.72;
+  transition:transform .35s ease,opacity .25s ease;
+}
+#game-shell button.campaign-pillar:hover .pillar-bg-art,
+#game-shell button.campaign-pillar.active .pillar-bg-art {
+  transform:scale(1.05);
+  opacity:.92;
+}
+#game-shell .pillar-top-art {
+  position:absolute;
+  top:3px;
+  left:3px;
+  right:3px;
+  width:calc(100% - 6px);
+  height:116px;
+  object-fit:cover;
+  object-position:right top;
+  z-index:-2;
+  opacity:.58;
+  mask-image:linear-gradient(180deg,#000 35%,transparent 100%);
+  -webkit-mask-image:linear-gradient(180deg,#000 35%,transparent 100%);
+}
+#game-shell .pillar-scrim {
+  position:absolute;
+  inset:3px;
+  z-index:-1;
+  background:linear-gradient(180deg,#050b13cc 0%,#050b1345 36%,#050b13bd 72%,#040910f5 100%);
+}
+#game-shell .pillar-header {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  width:100%;
+}
+#game-shell .pillar-header small {
+  font:700 11.5px var(--sh-mono);
+  letter-spacing:2.4px;
+  color:#a6d6ec;
+  text-shadow:0 2px 6px #000;
+}
+#game-shell .pillar-floating {
+  align-self:center;
+  display:grid;
+  justify-items:center;
+  text-align:center;
+  gap:5px;
+  width:100%;
+  padding:18px 10px;
+  background:var(--sc2-camp-aura) 50% 50% / 300px 150px no-repeat;
+}
+#game-shell .pillar-emblem {
+  width:84px;
+  height:84px;
+  display:grid;
+  place-items:center;
+}
+#game-shell .pillar-emblem .sc2-crest-img {
+  width:78px;
+  height:78px;
+  filter:drop-shadow(0 0 16px #5fd5f870);
+}
+#game-shell .pillar-act {
+  font-size:12px;
+  letter-spacing:1.5px;
+  color:var(--sh-cyan);
+  text-shadow:0 2px 8px #000;
+}
+#game-shell .pillar-floating h2 {
+  margin:0;
+  font-size:24px;
+  letter-spacing:3px;
+  color:#faf2e1;
+  text-shadow:0 3px 14px #000;
+}
+#game-shell .pillar-divider {
+  width:min(280px,90%);
+  height:12px;
+  object-fit:contain;
+}
+#game-shell .pillar-body p {
+  margin:0;
+  font-size:12.5px;
+  line-height:1.56;
+  color:#d0e0e9;
+  font-weight:400;
+  text-shadow:0 2px 6px #000;
+}
+
+#game-shell .campaign-dock {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:18px;
+  padding:18px 26px;
+  box-shadow:0 16px 38px #000c;
+}
+#game-shell .campaign-dock-info {
+  flex:1;
+  min-width:260px;
+}
+#game-shell .campaign-dock-info small {
+  color:var(--sh-cyan);
+  font-size:12px;
+}
+#game-shell .campaign-dock-info h3 {
+  margin:3px 0 6px;
+  font-size:19px;
+  color:#faf2e1;
+  letter-spacing:1.5px;
+}
+#game-shell .campaign-dock-info h3 span {
+  display:inline-block;
+  margin-left:10px;
+  padding:2px 8px;
+  font-size:11px;
+  background:#2b1911;
+  border:1px solid #94623e;
+  color:#f5be91;
+  vertical-align:middle;
+}
+#game-shell .campaign-dock-info p {
+  margin:0;
+  font-size:12.5px;
+  color:#c6d7e0;
+  line-height:1.55;
+}
+#game-shell .campaign-dock-actions {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:12px;
+}
+
+@media(max-width:780px) {
+  #game-shell .campaign-triptych {flex-direction:column}
+}

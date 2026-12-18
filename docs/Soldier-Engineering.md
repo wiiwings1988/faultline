@@ -61,3 +61,31 @@
 | 出现差异 | 留下复现步骤、日志、旧记录和预期变化。核对是否为本次需求造成，基线单独审查，禁止删用例、降阈值或吞掉错误 |
 
 可复用的用例见 `tests/` 下的 `firebat.test.mjs`、`domain-firebat.test.mjs`、`standing-units.test.mjs`、`production-plan.test.mjs`、`hud-production.test.mjs`、`soldier-gates.test.mjs`、`vitals.test.mjs`、`unit-voice.test.mjs`、`gm-death.test.mjs`、`damage-feedback.test.mjs` 和 `environment-snow-geometry.test.mjs`。动作与整局操作分别参考 `tests/visual/` 和 `tests/*.browser.mjs`。这些文件提供示例，不会自动覆盖新兵种。
+
+<a id="data-driven"></a>
+
+## 5　原数据驱动管线与 `DeathType` 工程契约
+
+除自研状态机兵种（如 [firebat.ts](../src/units/firebat.ts)）外，标准作战兵种走统一的**离线数据编译 + 20 Hz 确定性数据运行时 + Actor 声画驱动**管线：
+
+| 层级 | 模块位置 | 工程契约 |
+| --- | --- | --- |
+| 离线数据编译 | [compile_sc2_gamedata.py](../tools/sc2/compile_sc2_gamedata.py) → [sc2-gamedata.generated.ts](../src/units/sc2-gamedata.generated.ts) | 解析 `Unit / Weapon / Effect / Abil / Behavior / Validator / Requirement / Upgrade / Actor / AttackActor` 闭包；`check-architecture.mjs` 的 `queries` 仅白名单开放只读查询函数 |
+| 离线资产打包 | [build_actor_vfx_packs.py](../tools/sc2/build_actor_vfx_packs.py) → `src/presentation/sc2/packs/` | 转换主模型、各死因独立 `.glb`（含多模型变体 `_alt` 与 STC 动画帧裁剪）、CASC 粒子贴图图集、多变体 `.mp3` 音效池与中英双语台词/惨叫包，按需懒加载 |
+| 20 Hz 数据内核 | [src/domain/sc2-data/](../src/domain/sc2-data/index.ts)（`state` / `team-catalog` / `physics` / `weapons` / `effects`） | 固定步长 `DT_REAL = 0.05s`、`SC2_FASTER = 1.4`（`DT_GAME = 0.07` 游戏秒）、`SC2_GRID_SCALE = 32`；严禁 `Math.random`，统一用 `deterministicUnitFloat(tick, actorId, seq)`；无循环依赖 |
+| 混编子组排序 | [selection.ts](../src/application/selection.ts) 与 [actions.ts](../src/application/actions.ts) | 按 `CUnit.subgroupPriority` 稳定降序排列混编队伍（施法兵种 > 主力战斗兵 > 工程兵），防止混入农民时劫持指令卡，同时合并混编可用主动技能 |
+| 表现与粒子运行时 | [models/sc2/index.mjs](../src/presentation/models/sc2/index.mjs) 与 [vfx-runtime.mjs](../src/presentation/sc2/vfx-runtime.mjs) | 驱动 `WalkAnimMoveSpeed` 步频、55ms 走射切换混合、待机错峰与 `Fidget`、`Stand Ready`、`Attack Superior`、`Cover` 子网格权重、`Ref_Weapon` 枪口模型/曳光/抛壳、兴奋剂起止特效及独立死亡模型替换 |
+
+### `DeathType` 全链路裁决契约
+
+1. **枚举定义**：[shared.ts](../src/domain/shared.ts) 统一定义 13 类 `DeathType`：
+   - **战斗致死（9 类）**：`'normal' | 'blast' | 'fire' | 'disintegrate' | 'eviscerate' | 'silentkill' | 'electrocute' | 'eat' | 'squish'`。
+   - **系统与生命周期退场（4 类）**：`'timeout' | 'under_construction' | 'salvage' | 'remove'`。
+2. **致死跨阈锁定**：`Actor.accumulateDamage(amount, cause, deathType?)` 在同一模拟步汇总伤害时，于**首次跨过致死线（`previous < hp && damage >= hp`）**锁定 `fatalCause` 与 `fatalDeathType`，同帧后续溢出伤害不覆盖致死原因。
+3. **计分与退场隔离（[sim.ts](../src/domain/sim.ts) `resolve()`）**：
+   - 限时召唤物到期（矿骡、自动机炮台 `timedLifeTicks <= 0`）标记 `noKillCredit = true` 与 `'timeout'`：**严禁给敌方增加击杀数（`w.kills`）**，严禁播放爆炸火球与士兵惨叫。
+   - 建筑回收（地堡 `salvage_bunker`）发送 `'salvage'` 拆解退场，**不计敌方击杀**；取消建造（`scrap` / `'remove'`）静默移除，不产残骸、不计击杀。
+   - 未完工建筑被击毁（`!e.ready && e.build < 1`）自动归类为 `'under_construction'`，冻结在当前 `Build A–D` 脚手架进度原地下沉坍塌，严禁跳变为完整建筑再爆炸。
+4. **声画与生前状态继承**：
+   - `'silentkill'`（如幽灵 `snipe` 狙杀）优先播放死亡模型内的 `'Death Silentkill'` 动作与消音闷响，并在 [UnitVoices](../src/presentation/voice/index.ts) 中**强制抑制阵亡惨叫**。
+   - 独立死亡模型实例化时，必须通过快照 `event.subject.shielded` 继承生前 `Cover` 升级状态（未研发防弹盾牌前隐藏尸体盾牌，研发后尸体同步保留盾牌）与队伍颜色。

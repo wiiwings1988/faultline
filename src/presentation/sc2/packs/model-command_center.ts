@@ -1,0 +1,3 @@
+// PLACEHOLDER_SC2: Lazy 3D GLB pack for command_center
+import bytes from '../../../../assets/placeholder-sc2/terran/models/command_center.glb'
+export default bytes

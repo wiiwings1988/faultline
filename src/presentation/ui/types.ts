@@ -1,0 +1,93 @@
+import type {ChunkLoaderPort} from '../../application/contracts.ts'
+import type {
+  MapId, RosterMode, Scenario, SkinMode, TerrainRegion, VoiceLang,
+} from '../../domain/shared.ts'
+import type {ConsoleView} from '../console.ts'
+
+export type UIPageId = 'main-menu' | 'campaign' | 'versus' | 'battle'
+export type RaceId = 'terran' | 'zerg' | 'protoss'
+export type MainMenuWeather = 'clear' | 'rain' | 'snow' | 'wind' | 'sand'
+export type UISoundCue = 'click' | 'error' | 'hover' | 'nav' | 'play' | 'popup'
+
+export type LocalMapSummary = {
+  name: string
+  summary: string
+  region: TerrainRegion
+}
+
+export type UISharedState = {
+  selectedMap: MapId
+  scenario: Scenario
+  rosterMode: RosterMode
+  playerRace: RaceId
+  aiRace: RaceId | 'random'
+  skinMode: SkinMode
+  voiceLang: VoiceLang
+  localMap?: LocalMapSummary
+  campaignRace: RaceId
+  guideOpen: boolean
+  busy: boolean
+  lobbyNotice: string
+  lobbyError: boolean
+  mainMenuWeather: MainMenuWeather
+  mainMenuCloseup: boolean
+}
+
+export type UILaunchConfig = {
+  map: MapId
+  scenario: Scenario
+  rosterMode: RosterMode
+  playerRace?: RaceId
+  aiRace?: RaceId
+  skinMode: SkinMode
+  voiceLang: VoiceLang
+  mapName?: string
+}
+
+export type UIServices = {
+  readonly chunkLoader: ChunkLoaderPort
+  launchMatch(config: UILaunchConfig): Promise<void>
+  quickStart(): Promise<void>
+  loadLocalMap(file: File): Promise<LocalMapSummary>
+  setSkinMode(mode: SkinMode): void
+  setVoiceLang(lang: VoiceLang): void
+  toggleMute(): void
+  isMuted(): boolean
+  playSound(cue: UISoundCue): void
+  renderBattleHud(view: ConsoleView): void
+  setBattleHudVisible(visible: boolean): void
+  onPageChange?(pageId: UIPageId, isOutOfGame: boolean): void
+}
+
+export interface UIPageContext {
+  readonly pageId: UIPageId
+  readonly state: Readonly<UISharedState>
+  readonly services: UIServices
+  navigate(target: UIPageId): Promise<void>
+  patchState(patch: Partial<UISharedState>): void
+  toggleGuide(force?: boolean): void
+}
+
+export interface UIPage {
+  readonly id: UIPageId
+  mount(container: HTMLElement, ctx: UIPageContext): void | Promise<void>
+  onStateChange?(ctx: UIPageContext): void
+  tick?(now: number, dt: number, hudView?: ConsoleView): void
+  resize?(): void
+  unmount(): void
+  dispose(): void
+}
+
+export type UIPageModule = {
+  createPage?: () => UIPage
+  default?: {createPage?: () => UIPage} | (() => UIPage)
+}
+
+export type UIPageDescriptor = {
+  readonly id: UIPageId
+  readonly title: string
+  readonly outOfGame: boolean
+  readonly modulePath: string
+  readonly styles: readonly string[]
+  readonly keepAlive?: boolean
+}

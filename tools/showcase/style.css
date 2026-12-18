@@ -1,0 +1,244 @@
+*{box-sizing:border-box}
+:root{color-scheme:dark;--edge:clamp(20px,4vw,82px);--gold:#74e1d4;--txt:#efe9df;--line:#b9ced52b;--pale:#9daebd;--mono:'SFMono-Regular',Consolas,'Liberation Mono',monospace}
+body{margin:0;overflow:hidden;background:#050b0e;color:var(--txt);font:14px -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;user-select:none}
+canvas{width:100%;height:100%;position:fixed;inset:0;touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}
+#fx{pointer-events:none}
+svg{display:block;width:19px;height:19px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.55}
+button{cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;background:transparent;color:var(--pale);border:0;border-radius:4px;font:inherit;letter-spacing:.06em;white-space:nowrap;height:38px;padding:0 16px;transition:background .15s,color .15s}
+button:hover{color:white;background:#9cb9ce20}
+button:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+button[aria-pressed=true]{color:var(--gold);background:#2daca822;box-shadow:inset 0 0 0 1px #4abfb657}
+.wrap{position:fixed;inset:0;pointer-events:none;background:linear-gradient(#05080d8c,transparent 18%,transparent 77%,#030609cc)}
+nav,.tools,.transport,button,input{pointer-events:auto}
+header,.brand,.switch,.tools,.transport,.actions,.hint,.metrics,.clipinfo{display:flex;align-items:center}
+header{position:absolute;left:var(--edge);right:var(--edge);top:clamp(16px,3.8vh,52px);justify-content:space-between}
+.brand{gap:13px;color:#e1ded5}
+.brand svg{width:41px;height:34px;fill:#ffc16a;stroke:none}
+.brand strong{font-size:17px;letter-spacing:.28em;font-weight:700}
+.brand small{display:block;margin-top:2px;font:9px var(--mono);letter-spacing:.45em;color:#9eaaa9}
+.switch{gap:3px;padding:3px;border:1px solid var(--line);background:#0d151dc9;border-radius:7px}
+.switch button{font-size:13px;height:36px}
+.switch svg{width:17px;height:17px}
+.demos{display:flex;position:absolute;left:50%;transform:translateX(-50%);gap:10px}
+.demos button{font-size:13px;height:36px;padding:0 16px}
+#tour{display:flex; align-self:center; border:1px solid var(--line); border-radius:5px}
+#effects{align-self:center;border-radius:5px;gap:7px;padding:0 13px;box-shadow:inset 0 0 0 1px var(--line)}
+#effects svg{width:17px;height:17px}
+#effects[aria-pressed=true]{color:#ffc877;box-shadow:inset 0 0 0 1px #dc9e4659;background:#f1af4e1c}
+#effects:disabled{cursor:default;background:transparent;opacity:.4;color:var(--pale)}
+.identity{position:absolute;top:clamp(100px,20vh,285px);left:var(--edge);text-shadow:0 2px 8px #02050a}
+.index{color:#fac071;font:11px var(--mono);letter-spacing:.17em;display:flex;align-items:center;gap:10px}
+.index:before{content:'';width:23px;height:1px;background:currentColor}
+h1{font:760 clamp(27px,3.0vw,50px)/1.15 'PingFang SC','Microsoft YaHei',sans-serif;margin:15px 0 9px;letter-spacing:.06em}
+.latin{font:11px var(--mono);letter-spacing:.24em;color:#b9c1c7}
+.role{color:#bbc6ce;margin-top:24px;letter-spacing:.12em;font-size:13px}
+.role span{color:#eaac60;padding:0 8px}
+.tools{position:absolute;top:48%;right:var(--edge);transform:translateY(-50%);flex-direction:column;padding:4px;border-radius:6px;gap:4px;background:#10161eca;border:1px solid var(--line)}
+.tools button{padding:0;width:36px;height:36px}
+.tools button[aria-pressed=true]{box-shadow:none}
+.tools hr{height:1px;border:0;background:var(--line);width:22px;margin:0 auto}
+.transport{position:absolute;bottom:clamp(20px,4vh,55px);left:50%;transform:translateX(-50%);justify-content:center;flex-direction:column;gap:10px}
+.actions{background:linear-gradient(#182932ed,#091318ed);padding:6px;border-radius:8px;border:1px solid #aab8c444;box-shadow:0 10px 30px #0004;gap:4px}
+.actions button{font-weight:500;min-width:84px}
+.actions button[aria-pressed=true]{box-shadow:0 0 15px #55ddc41a,inset 0 0 0 1px #89ffed;background:linear-gradient(125deg,#91f0e2,#4ac7bd);color:#071e21;font-weight:650}
+.actions #play,.actions #speed{min-width:43px;padding:0 5px;color:#e5edf2}
+.actions #speed{font:600 13px var(--mono);min-width:56px;letter-spacing:0}
+.sep{height:20px;width:1px;background:var(--line);margin:0 3px}
+.clipinfo{width:100%;gap:14px;font:11px var(--mono);color:var(--pale);letter-spacing:.03em}
+#impact{height:24px;font:12px -apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif;padding:0 7px;gap:5px;color:var(--gold);background:#0a0e14b3;border:1px solid #4abfb65f}
+#impact:hover{background:#174c4ba8}
+#impact svg{width:14px;height:14px}
+input{flex:1;min-width:0;appearance:none;-webkit-appearance:none;margin:0;height:15px;cursor:pointer;background:linear-gradient(90deg,var(--gold) var(--v,0%),#75859580 var(--v,0%)) center/100% 2px no-repeat;touch-action:none}
+input::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;border-radius:50%;background:#91f0e2;width:9px;height:9px;box-shadow:0 0 7px #86e5dc5d}
+input::-moz-range-thumb{background:#91f0e2;width:9px;height:9px;border:0;border-radius:50%}
+.metrics,.hint{position:absolute;bottom:calc(clamp(20px,4vh,55px) + 11px);font:12px var(--mono);color:var(--pale);gap:12px}
+.metrics{left:var(--edge);flex-wrap:wrap;max-width:200px}
+#fps{display:flex;align-items:center;color:#adc5cc;gap:8px}
+#fps:before{content:'';width:5px;height:5px;background:#6fd9bf;border-radius:50%;box-shadow:0 0 7px #68c8ab7a}
+.hint{right:var(--edge);font:12px -apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif;gap:8px}
+.hint svg{width:16px;height:16px}
+.hint i{width:3px;height:3px;background:#88949b;border-radius:50%;margin:0 3px}
+#status{position:fixed;inset:0;display:grid;place-items:center;color:var(--gold);text-align:center;line-height:2;letter-spacing:.08em;background:#080e16;padding:32px;white-space:pre-wrap}
+[hidden]{display:none!important}
+
+/* Unit selection and the inspection modes share the original transport. */
+#stage{position:fixed;inset:0;background:radial-gradient(ellipse at 53% 44%,#33404e 0%,#192430 34%,#0c131c 62%,#05090e 90%)}
+#stage canvas{position:absolute}
+#stage.compare{left:43%}
+#roster{display:flex}
+#roster button,.modes button{padding:0 clamp(10px,1.25vw,23px)}
+#roster button[aria-pressed=true]{color:#ffd693;background:#42351f70;box-shadow:inset 0 -2px #f0b35f;border-radius:2px}
+#tracks{display:flex;gap:3px}
+.demos{left:var(--edge);bottom:clamp(90px,17vh,190px);transform:none;gap:8px}
+.demos button,#reference,#variants button{padding:0 11px;font-size:12px;height:34px;background-color:#0d151d9c}
+.demos button svg,#reference svg{width:15px;height:15px}
+#reference{margin-top:20px;border:1px solid var(--line);color:#c8d4db}
+#teams{display:flex;align-items:center;gap:12px;color:#9daebd;letter-spacing:.1em;font-size:12px;margin-top:24px}
+#teams button{width:19px;height:19px;border-radius:3px;padding:0;background:linear-gradient(125deg,#76b4ff,#2658cc 54%,#25469d);box-shadow:inset 0 0 0 1px #ffffff42}
+#teams [data-team="1"]{background:linear-gradient(125deg,#ff9a76,#d6402a 54%,#912317)}
+#teams button[aria-pressed=true]{outline:1px solid #ffdaa0;outline-offset:3px}
+#variants{display:flex;margin-top:20px}
+#art{position:absolute;left:4%;top:48%;transform:translateY(-50%);width:min(38%,51vh);text-align:center;border:1px solid #ffd08a45;background:#0f141a;box-shadow:0 18px 60px #0006;color:#d7c6ae;font-size:12px;letter-spacing:.14em;line-height:2.5}
+#art .artcrop{width:100%;aspect-ratio:3/4;overflow:hidden}
+#art img{width:200%;margin-left:-100%;display:block}
+#closeArt{position:absolute;top:7px;right:7px;font-size:23px;width:33px;height:33px;padding:0;color:white;background:#10171bc9}
+#shell.compare .identity,#shell.compare .demos{display:none}
+#status{pointer-events:none;z-index:3}
+#status.error{inset:auto 12px 5%;background:#402921;padding:14px;color:#fbce99}
+#showcase{height:100dvh}
+@media(max-width:1100px){
+  :root{--edge:24px}
+  .hint,.role{display:none}
+  .demos{bottom:130px;flex-direction:column}
+  .metrics{flex-direction:column;align-items:start;gap:6px;font-size:11px}
+  .actions button{min-width:0;padding:0 12px}
+  .identity{top:16vh}
+  .brand svg{width:30px}
+  .brand{gap:7px}
+  .brand strong{font-size:14px}
+  .brand small{font-size:8px}
+}
+@media(max-width:900px){
+  .brand{display:none}
+  .actions button{padding:0 9px}
+  .metrics{display:none}
+  .index{font-size:10px}
+  .role{display:none}
+  #teams,#reference{margin-top:16px}
+  .identity h1{font-size:26px;margin:9px 0}
+  .demos{bottom:122px}
+  #variants{flex-direction:column;width:fit-content;gap:2px}
+}
+@media(max-width:715px),(max-aspect-ratio:4/5){
+  :root{--edge:15px}
+  header{top:12px;flex-wrap:wrap;gap:7px;justify-content:center}
+  .switch button{font-size:12px;height:30px}
+  #roster{width:100%;justify-content:space-evenly}
+  #roster button{flex:1;letter-spacing:0;padding:0 5px}
+  #roster button,.modes button{font-size:12px}
+  .identity{top:115px}
+  .identity .latin,.identity .index,.brand,.hint,.metrics,.actions .sep,#teams span{display:none}
+  .identity h1{font-size:22px}
+  .tools{top:45%;right:7px;gap:0}
+  .tools button{height:31px;width:30px}
+  .actions,.transport{width:96vw}
+  .transport{bottom:14px;gap:6px}
+  .actions{padding:4px;gap:3px}
+  .actions button{height:34px;font-size:12px;letter-spacing:0;padding:0;min-width:0}
+  .actions #play,.actions #speed{min-width:32px}
+  #tracks{flex:1;gap:1px}
+  #tracks button{flex:1}
+  .demos{bottom:96px;gap:4px;flex-direction:row}
+  .demos button,#reference,#variants button{font-size:11px;height:29px;padding:0 7px}
+  #variants{margin-top:8px}
+  #art{left:1%;width:40%}
+  #stage.compare{right:20px}
+  .clipinfo{padding:0 7px;gap:8px}
+}
+@media(max-height:585px){
+  :root{--edge:15px}
+  header{top:9px}
+  .switch button{height:28px;font-size:12px}
+  .identity{top:66px}
+  .identity h1{font-size:22px;margin:8px 0}
+  .index,.role,.metrics,.hint,.latin{display:none}
+  .transport{bottom:9px;gap:3px}
+  .actions button{height:30px}
+  .demos{bottom:88px;flex-direction:column;gap:4px}
+  .tools{right:9px}
+  .tools button{height:30px;width:30px}
+  #teams,#reference,#variants{margin-top:10px}
+  #art{width:min(37%,43vh)}
+}
+@media(max-width:715px) and (max-height:585px){
+  .identity{top:88px}
+  .identity h1,#teams,#variants button svg,.demos button svg,#reference svg{display:none}
+  #teams{display:flex}
+  .tools hr,#zoomIn,#zoomOut{display:none}
+}
+
+/* Marine communications. The display and the HUD inset share one frame. */
+.inspection{display:flex;align-items:flex-end;gap:7px}
+#comms{height:34px;padding:0 11px;font-size:12px;color:#ffce87;border:1px solid #d299504f;background:#281f139e}
+#comms:hover{background:#654928a8}
+#comms svg{width:16px;height:16px}
+.radio-view{
+  --gold:#ffcc86;--screen:clamp(278px,min(49vw,55dvh),356px);
+  position:fixed;inset:0;width:100%;height:100dvh;max-width:none;max-height:none;
+  margin:0;padding:24px 16px;border:none;color:var(--txt);
+  background:radial-gradient(ellipse at 36% 43%,#28323a 0%,#111a22 40%,#080e14 74%,#05090d);
+  overflow:auto
+}
+.radio-view[open]{display:flex}
+.radio-view::backdrop{background:#060a0e}
+.radio{margin:auto;width:min(100%,calc(var(--screen) + 314px));--metal:linear-gradient(140deg,#555d60,#353b3e 22%,#272e33 66%,#3b4346 90%,#252d31)}
+.radio-heading,.radio-controls,.radio-preview,.radio-team{display:flex;align-items:center}
+.radio-heading{justify-content:space-between;margin-bottom:24px}
+.radio h2{margin:9px 0 0;font-size:25px;font-weight:620;letter-spacing:.07em}
+.radio-back{gap:6px;padding:0 12px;color:#c2cdd3;border:1px solid #93a7b348;font-size:13px}
+.radio-back svg{width:16px}
+.radio-deck{display:grid;grid-template-columns:auto 1fr;align-items:stretch;gap:34px}
+.radio-monitor{
+  --rim:19px;--pin:9px;--screw:radial-gradient(circle,#171c1e 1.5px,#4f5455 2px,#22272a 3px,#0c1012 3.6px,#858580 4.1px,transparent 5px);
+  position:relative;align-self:center;padding:var(--rim);border:1px solid #13181c;border-radius:14px;
+  background:var(--screw) left var(--pin) top var(--pin) / 10px 10px no-repeat,
+    var(--screw) right var(--pin) top var(--pin) / 10px 10px no-repeat,
+    var(--screw) left var(--pin) bottom var(--pin) / 10px 10px no-repeat,
+    var(--screw) right var(--pin) bottom var(--pin) / 10px 10px no-repeat,
+    repeating-linear-gradient(#a4afa808 0 1px,#0001 1px 2px,transparent 2px 4px),var(--metal);
+  box-shadow:inset 0 2px 1px #ffffff40,inset 2px 0 2px #ffffff16,inset 0 -4px 3px #0008,0 3px 0 #080b0d,0 16px 35px #0006
+}
+.radio-deck>.radio-monitor{--pin:6px;padding-bottom:29px}
+.radio-tube{
+  padding:8px;border-radius:12px;background:linear-gradient(150deg,#0e1215,#101519 46%,#4c5253 98%);
+  box-shadow:0 1px 0 #96999880,0 -1px 1px #0e1315,inset 0 1px 5px #000d;position:relative
+}
+.radio-tube:after{content:'';position:absolute;inset:7px;pointer-events:none;border:1px solid #080c0e;border-radius:9px;box-shadow:inset 0 2px 8px 2px #000b}
+.radio-view canvas{display:block;position:static;width:var(--screen);height:auto;aspect-ratio:1;cursor:default;touch-action:auto;border-radius:8px;background:#070b0e}
+.radio-tube [role=status]{position:absolute;inset:20px;display:grid;place-items:center;font-size:13px;color:#bcc8cd}
+.radio-grille{position:absolute;bottom:11px;left:calc(50% - 53px);width:106px;height:7px;border-radius:2px;background:repeating-linear-gradient(110deg,#0d1114 0 4px,#51585c 5px,#30373a 6px 9px)}
+.radio-inputs{display:flex;flex-direction:column;justify-content:space-between;gap:18px}
+.radio-preview{gap:23px;padding-bottom:18px;border-bottom:1px solid #8ca4b337}
+.radio-preview .radio-monitor{--rim:8px;--pin:-1px;--screw:radial-gradient(circle,#0c1216 1px,#879293 2px,transparent 2.5px);border-radius:8px}
+.radio-preview .radio-tube{padding:4px;border-radius:6px}
+.radio-preview .radio-tube:after{inset:3px;border-radius:5px;box-shadow:inset 0 1px 3px #0009}
+.radio-preview canvas{width:95px;border-radius:4px}
+.radio-scale{color:#d1dbe0;letter-spacing:.07em;font-weight:550;font-size:13px}
+.radio-scale small{display:block;font:11px var(--mono);margin-top:7px;color:#9bafbd;letter-spacing:0}
+.radio-team{gap:16px;margin:20px 0 0 4px}
+.radio-team button{width:21px;height:21px;padding:0;border-radius:3px;border:1px solid #ffffff30}
+.radio-team [data-color=blue]{background:linear-gradient(140deg,#76b4ff,#2658cc 55%,#25469d)}
+.radio-team [data-color=red]{background:linear-gradient(140deg,#ff9a76,#d6402a 55%,#912317)}
+.radio-team button[aria-pressed=true]{outline:1px solid var(--gold);outline-offset:3px}
+.radio-clips{display:grid;grid-template-columns:1fr 1fr;gap:8px;flex:1}
+.radio-clips .on-air{position:relative;color:#fbd096}
+.radio-clips .on-air:after{content:'';position:absolute;left:9%;width:5px;height:5px;border-radius:50%;background:#ffbd68;box-shadow:0 0 7px #ffab4e}
+.radio-clips button,.radio-play{height:auto;min-height:32px;color:#bdcbd3;border:1px solid #4c5b6580;background:linear-gradient(#222e38,#162029);box-shadow:inset 0 1px 0 #ffffff0d,0 2px 3px #0005}
+.radio-clips button:hover,.radio-play:hover{color:white;border-color:#94a2a9;background:#2a3842}
+.radio-clips button[aria-pressed=true]{color:#ffcf8c;border-color:#b8884c;background:linear-gradient(#4d3a24,#312619);box-shadow:inset 0 1px 0 #fbd19330,0 2px 3px #0006}
+.radio-controls{gap:16px;margin-top:24px}
+.radio-play{width:39px;height:34px;padding:0;flex:none;color:var(--gold)}
+.radio-controls output{min-width:109px;text-align:right;font:12px var(--mono);color:#b6c5ce}
+.radio-controls input::-webkit-slider-thumb{background:#ffce88;box-shadow:0 0 7px #e2a55155}
+.radio-controls input::-moz-range-thumb{background:#ffce88}
+@media(max-width:715px),(max-aspect-ratio:4/5){
+  #comms{height:29px;font-size:11px;padding:0 7px}
+}
+@media(max-width:680px){
+  .radio-view{--screen:min(calc(100vw - 88px),39dvh,326px);padding:18px 16px}
+  .radio{width:min(100%,392px)}
+  .radio-heading{margin-bottom:15px}
+  .radio h2{font-size:20px;margin-top:5px}
+  .radio-heading .index{display:flex;font-size:10px}
+  .radio-deck{display:flex;flex-direction:column;gap:18px}
+  .radio-inputs{display:grid;grid-template-columns:121px 1fr;gap:14px}
+  .radio-preview{flex-direction:column;gap:9px;border:none;padding:0}
+  .radio-scale{display:flex;flex-direction:column;align-items:center;font-size:11px}
+  .radio-scale small{display:none}
+  .radio-team{margin:9px 0 2px}
+  .radio-team button{height:16px;width:21px}
+  .radio-clips{gap:6px}
+  .radio-clips button{padding:0 3px;font-size:12px;letter-spacing:0}
+  .radio-controls{margin-top:16px;gap:10px}
+}

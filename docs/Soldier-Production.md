@@ -66,3 +66,23 @@
 4. **退场。** 从主入口 GM 选中单位，对照普通、烧死、爆炸及适用的材质预览。再看真实战斗触发。检查同伴材质、人口、语音和残骸回收。
 
 每次只把已发生的事情写进卡片。单独列明设计确认、工程接入、构建结果、自动测试、实机观感和待办。一次针对某个问题的确认只覆盖那项。
+
+## 5　原数据驱动手感与全死因制作标准
+
+为保证RTS微操手感与战场视听反馈达到一线标准，所有新制与迁入单位均以**原数据驱动（Data-Driven）**与**全死因退场（Multi-Cause Death）**作为统一制作标准，不再用硬编码近似替代：
+
+1. **运动学与编队挤压手感**
+   - 移动参数分离：明确配置最高移速 `Speed`、起步加速度 `Acceleration`、急停减速度 `Deceleration`、移动转向角速度 `TurningRate` 与原地转向角速度 `StationaryTurningRate`。
+   - 双半径与推挤优先级：建筑通行硬碰撞半径 `Radius` 与单位间软分离半径 `SeparationRadius` 分开，配合 `PushPriority` 实现人群柔和挤开与停步自动散成凹弧射击阵（不重叠成单点）。
+   - 编队走位：远距离右键移动保持队形平行平移（支持 Magic Box 齐射甩枪不散阵），近距离点地收拢队形。
+2. **武器节奏与走 A（Stutter-Step）微操**
+   - 射程与索敌：统一按**边缘到边缘**计算 `Range` 与追击宽容度 `RangeSlop`；区分自动索敌半径 `MinScanRange`、友军遇袭 3 格呼救协防 `CallForHelp` 与目标威胁优先级 `AttackTargetPriority`。
+   - 前摇、可取消后摇与独立冷却：射击循环严格拆为转向入弧（`Arc + ArcSlop`）→ 极短开火前摇 `DamagePoint` → 结算命中/发射投射物 → **可被移动指令立即取消的收枪后摇 `Backswing`**；武器周期 `Period` 在后台持续倒计时并结转子帧余数，站桩不丢理论 DPS，走 A 零滑步。
+   - 冷却锁向与齐射错峰：配置 `FaceTargetWhileInCooldown`（冷却期持续对准目标）与确定性微抖动 `RandomDelayMin / RandomDelayMax`（20 名同兵种齐射自然错开弹幕与枪声，不叠成单声爆音）。
+3. **技能、增益与科技突变**
+   - 明确区分 `Transient` 瞬发技能（如兴奋剂：不打断移动、不重置武器前摇）与打断型施法技能；扣血类技能严格非致死（生命不足拒绝施放）。
+   - 升级与 Buff 走每队独立数据目录突变（生命上限、攻防等级、射程、HUD 线框图与模型 `Cover` 升级部件显隐同步生效）。
+4. **动作细节、挂点声画与 13 类全死因标准**
+   - 动作绑定：`Walk` 播放速率按 `实时移速 / WalkAnimMoveSpeed` 动态缩放；待机呼吸相位按个体错峰，脱战定期触发 `Fidget` / `Stand 01` 环顾小动作；攻击冷却间隙保持 `Stand Ready` 端枪戒备姿，对空/高地切换 `Attack Superior` 仰射姿。
+   - 开火与受击：从真实骨骼 `Ref_Weapon` 触发枪口火光网格、高速曳光弹与重力抛壳落地；受击按目标材质 `ImpactMap` 区分甲面火星硝烟与生物肉体飙血；开火、受击、技能与死亡音效均配置**多变体随机池**（相邻不重样）。
+   - **全死因退场标准**：每个作战单位须完整接入 **9 种战斗死亡**（`normal` 普通、`blast` 爆炸破片、`fire` 烈焰焚烧、`disintegrate` 强酸/毒爆溶解、`eviscerate` 利刃/镰爪腰斩、`silentkill` 无声狙杀且抑制惨叫、`electrocute` 电击过载、`eat` 吞噬、`squish` 碾压）与 **4 种生命周期退场**（`timeout` 限时到期、`under_construction` 施工中坍塌、`salvage` 回收拆解、`remove` 取消静默移除）。阵亡模型须继承生前科技外观（如防弹盾牌显隐）。详见[受击与阵亡表现矩阵](Combat-Feedback.md#death-taxonomy)与[工程契约](Soldier-Engineering.md#data-driven)。

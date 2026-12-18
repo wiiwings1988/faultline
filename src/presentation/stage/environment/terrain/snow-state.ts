@@ -64,7 +64,8 @@ export class SnowField {
  reset():void {this.marks.length=0;this.motion.clear();this.mass=0;this.lastTime=null;this.lastRaster=-Infinity;this.data.fill(0);this.version++}
  private trace(entity:Entity,time:number):void {
   if(D[entity.kind].building||entity.hp<=0)return
-  const car=entity.kind==='worker'||entity.kind==='ranger',gap=car?3.8:14.5,p=this.motion.get(entity.id)
+  const car=entity.kind==='worker'||entity.kind==='ranger',marine=entity.kind==='marine'
+  const gap=car?3.8:marine?21.5:14.5,p=this.motion.get(entity.id)
   const fresh=()=>this.motion.set(entity.id,{x:entity.x,z:entity.y,time,left:gap*.4,side:(entity.id&1)?-1:1})
   if(!p||time-p.time>1||time<p.time)return void fresh()
   const dx=entity.x-p.x,dz=entity.y-p.z,d=Math.hypot(dx,dz),dt=time-p.time
@@ -73,8 +74,8 @@ export class SnowField {
   if(d<.1)return
   const c=dx/d,s=dz/d
   for(;p.left<=d;p.left+=gap){
-   const x=p.x+c*p.left,z=p.z+s*p.left,side=p.side,offset=entity.kind==='worker'?10.5:entity.kind==='ranger'?11.4:entity.kind==='firebat'?6.5:7.1
-   const add=(b:number)=>this.marks.push({x:x-s*b,z:z+c*b,c,s,width:car?3.6:4.3,length:car?6.5:7.1,mass:this.mass,depth:car?.82:.92,fill:car?11.8:9.5})
+   const x=p.x+c*p.left,z=p.z+s*p.left,side=p.side,offset=entity.kind==='worker'?10.5:entity.kind==='ranger'?11.4:entity.kind==='firebat'?6.5:marine?4.2:7.1
+   const add=(b:number)=>this.marks.push({x:x-s*b,z:z+c*b,c,s,width:car?3.6:marine?3.3:4.3,length:car?6.5:marine?5.65:7.1,mass:this.mass,depth:car?.82:.92,fill:car?11.8:9.5})
    if(car){add(offset);add(-offset)}else add(side*offset)
    p.side=-p.side
   }

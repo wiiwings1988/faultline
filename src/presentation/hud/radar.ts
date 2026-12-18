@@ -142,10 +142,22 @@ export class Radar {
       c.fill()
     }
     for (const e of frame.entities) {
-      const size = (e.kind === 'hq' ? 86 : D[e.kind].building ? 52 : 36)*(storm?(e.kind==='ore'?1.6:2.6):1)
-      c.fillStyle = e.team === 2 ? '#52d9f7' : e.team === 1 ? '#ff5f4c'
+      const isTown = e.kind === 'hq' || e.kind === 'sc2_command_center' || e.kind === 'sc2_orbital_command' || e.kind === 'sc2_planetary_fortress'
+      const isRes = e.kind === 'ore' || e.kind === 'sc2_mineral' || e.kind === 'sc2_geyser'
+      const size = (isTown ? 86 : D[e.kind].building ? 52 : 36)*(storm?(isRes?1.6:2.6):1)
+      c.fillStyle = e.kind === 'sc2_geyser' ? '#48e582' : e.team === 2 ? '#52d9f7' : e.team === 1 ? '#ff5f4c'
         : selection.some(s => s.id === e.id) ? '#fff9d4' : '#87acff'
       c.fillRect(e.x-size/2,e.y-size/2,size,size)
+    }
+    if (frame.sweeps) {
+      c.strokeStyle = '#52f2c4'
+      c.lineWidth = 10 * (storm ? 2.2 : 1)
+      for (const s of frame.sweeps) {
+        if (s.team !== 0) continue
+        c.beginPath()
+        c.arc(s.x, s.y, s.r, 0, Math.PI * 2)
+        c.stroke()
+      }
     }
     const marker=storm?2.3:1
     c.lineWidth = 16*marker

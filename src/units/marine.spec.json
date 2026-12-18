@@ -1,0 +1,18 @@
+{
+  "id": "marine",
+  "name": "机枪兵",
+  "version": 8,
+  "abilities": [],
+  "simulation": {"path": "src/domain/shared.ts", "exports": ["D"]},
+  "model": {
+    "unit": "metre", "heightAxis": "+Y", "faceAxis": "+Z",
+    "lods": {
+      "High": {"path": "assets/units/marine/08/Marine-08-High.glb", "maxTriangles": 65000},
+      "Low": {"path": "assets/units/marine/08/Marine-08-Low.glb", "maxTriangles": 14000}
+    },
+    "maxMeshes": 32, "maxMaterials": 8, "textureSize": 1024,
+    "teamChannels": ["team", "visor"], "anchors": ["Muzzle"],
+    "clips": {"Idle": 2.8, "Walk": 0.68, "Basic": 0.85, "Fall": 1.1},
+    "bounds": {"min": [-0.787, 0, -0.565], "max": [0.765, 2.325, 0.924], "tolerance": 0.015}
+  }
+}

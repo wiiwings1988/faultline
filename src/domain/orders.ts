@@ -28,7 +28,7 @@ export class Orders {
     }
     switch (action) {
       case 'train':
-        if (kind && Object.hasOwn(D,kind) && !D[kind].building) report(this.economy.enqueue(team,units,kind))
+        if (kind && Object.hasOwn(D,kind) && !D[kind].building && D[kind].time>0) report(this.economy.enqueue(team,units,kind))
         return
       case 'build':
         if (kind && p && D[kind]?.building && kind !== 'ore') {

@@ -1,0 +1,210 @@
+/* ============================================================================
+ * Page 1: Main Menu (`main-menu`) & Co-located Two-Army Peninsula Clash Scene
+ * ============================================================================ */
+
+#game-shell[data-ui-page="main-menu"] .main-menu-scene-stage {
+  position:fixed;
+  inset:0;
+  z-index:0;
+  pointer-events:none;
+  background:#0c1418;
+  overflow:hidden;
+}
+#game-shell[data-ui-page="main-menu"] .main-menu-scene-stage::after {
+  content:"";
+  position:absolute;
+  inset:0;
+  pointer-events:none;
+  background:
+    linear-gradient(180deg,#03070cc8 0%,transparent 9%,transparent 89%,#03070cd4 100%),
+    linear-gradient(90deg,#040a12b8 0%,#050c1545 24%,transparent 42%);
+}
+#game-shell[data-ui-page="main-menu"] .main-menu-scene-gl,
+#game-shell[data-ui-page="main-menu"] .main-menu-scene-fx {
+  position:absolute;
+  inset:0;
+  width:100%;
+  height:100%;
+  display:block;
+}
+
+#game-shell .main-menu-ui-layer {
+  position:relative;
+  z-index:3;
+  flex:1;
+  min-height:0;
+  display:flex;
+  flex-direction:column;
+}
+
+#game-shell .shell-stage-home {
+  flex:1;
+  min-height:0;
+  display:flex;
+  align-items:stretch;
+  justify-content:space-between;
+  padding:24px 30px 24px;
+  position:relative;
+}
+#game-shell :is(.home-dock,.home-stage-viewport) {
+  pointer-events:auto;
+}
+#game-shell .home-dock {
+  width:min(468px,92vw);
+  flex:none;
+  display:flex;
+  flex-direction:column;
+  justify-content:space-between;
+  gap:16px;
+}
+#game-shell .home-stage-viewport {
+  flex:1;
+  min-width:0;
+  display:flex;
+  align-items:flex-end;
+  justify-content:flex-end;
+  cursor:grab;
+  touch-action:none;
+}
+#game-shell .home-stage-viewport[data-dragging="true"] {
+  cursor:grabbing;
+}
+#game-shell .home-spotlight {
+  padding:22px 26px 26px;
+  box-shadow:0 18px 44px #000c;
+}
+#game-shell .home-sc2-logo {
+  display:block;
+  width:min(286px,82%);
+  height:auto;
+  margin:0 0 8px -4px;
+  filter:drop-shadow(0 6px 18px #000d);
+}
+#game-shell .shell-kicker {
+  display:inline-block;
+  font:700 11px/1.3 var(--sh-mono);
+  letter-spacing:2.4px;
+  color:var(--sh-cyan);
+  margin-bottom:4px;
+}
+#game-shell .home-spotlight h1 {
+  margin:0 0 10px;
+  font-size:clamp(28px,3vw,38px);
+  letter-spacing:6px;
+  color:#faf2e1;
+  text-shadow:0 3px 16px #000,0 0 24px #5fd5f82e;
+}
+#game-shell .home-spotlight p {
+  margin:0 0 18px;
+  font-size:13.5px;
+  line-height:1.62;
+  color:#c6d8e2;
+}
+#game-shell .home-cta-row {
+  display:grid;
+  grid-template-columns:1.08fr 1fr;
+  gap:12px;
+}
+
+#game-shell .home-tiles {
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:12px;
+}
+#game-shell button.home-tile {
+  position:relative;
+  isolation:isolate;
+  overflow:hidden;
+  min-height:132px;
+  flex-direction:column;
+  align-items:flex-start;
+  justify-content:space-between;
+  text-align:left;
+  padding:13px 15px 14px;
+  box-shadow:0 12px 28px #000b;
+}
+#game-shell button.home-tile::after {
+  content:"";
+  position:absolute;
+  inset:0;
+  z-index:3;
+  pointer-events:none;
+  border-style:solid;
+  border-color:transparent;
+  border-width:18px;
+  border-image-source:var(--sc2-portrait-frame);
+  border-image-slice:26 26 26 26;
+}
+#game-shell button.home-tile:hover::after,
+#game-shell button.home-tile.active-tile::after {
+  border-image-source:var(--sc2-panel-border-glow);
+}
+#game-shell .home-tile-art {
+  position:absolute;
+  inset:2px;
+  width:calc(100% - 4px);
+  height:calc(100% - 4px);
+  object-fit:cover;
+  object-position:center 22%;
+  z-index:-2;
+  transition:transform .28s ease,filter .22s ease;
+}
+#game-shell button.home-tile:hover .home-tile-art {
+  transform:scale(1.06);
+  filter:brightness(1.14);
+}
+#game-shell .home-tile-scrim {
+  position:absolute;
+  inset:2px;
+  z-index:-1;
+  background:linear-gradient(180deg,#050b1259 0%,#050c14b8 54%,#040a11f5 100%);
+}
+#game-shell .home-tile-copy {
+  display:grid;
+  gap:3px;
+}
+#game-shell .tile-tag {
+  display:inline-flex;
+  align-items:center;
+  font:700 10px/1.35 var(--sh-mono);
+  padding:2px 7px;
+  letter-spacing:1px;
+  background:#0e212ee8;
+  border:1px solid #446f88;
+  color:#abe0f7;
+}
+#game-shell .tile-tag.locked {
+  background:#2b1810eb;
+  border-color:#986440;
+  color:#f5bf93;
+}
+#game-shell .tile-tag.live {
+  background:#142d1beb;
+  border-color:#5fa368;
+  color:#c8f4c2;
+}
+#game-shell .home-tile b {
+  font-size:14.5px;
+  color:#f6f1e4;
+  text-shadow:0 2px 8px #000;
+}
+#game-shell .home-tile small {
+  font-size:11.5px;
+  font-weight:400;
+  color:#b6ccd8;
+  line-height:1.38;
+}
+
+#game-shell .home-scene-caption {
+  align-self:flex-end;
+  margin-left:auto;
+  padding:9px 18px;
+  color:#a8d2e6;
+  font:600 11.5px/1.3 var(--sh-mono);
+  letter-spacing:1.1px;
+}
+
+@media(max-width:780px) {
+  #game-shell .shell-stage-home {flex-direction:column;padding:16px}
+  #game-shell .home-cta-row, #game-shell .home-tiles {grid-template-columns:1fr}
+}

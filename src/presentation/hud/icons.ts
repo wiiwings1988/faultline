@@ -2,6 +2,7 @@ import worker from '../../../assets/hud/19/icons/worker.png'
 import striker from '../../../assets/hud/19/icons/striker.png'
 import ranger from '../../../assets/hud/19/icons/ranger.png'
 import firebat from '../../../assets/units/firebat/07/portrait.png'
+import marine from '../../../assets/units/marine/08/portrait.png'
 import push from '../../../assets/units/firebat/07/push.png'
 import move from '../../../assets/hud/19/icons/move.png'
 import stop from '../../../assets/hud/19/icons/stop.png'
@@ -13,13 +14,55 @@ import captain from '../../../assets/hud/19/icons/captain.png'
 import cancel from '../../../assets/hud/19/icons/cancel.png'
 import rally from '../../../assets/hud/19/icons/rally.png'
 import harvest from '../../../assets/hud/19/icons/harvest.png'
+import type {SkinMode} from '../../domain/shared.ts'
+import {SC2_TERRAN_STATS, isSc2Kind} from '../../units/sc2-terran.ts'
+// PLACEHOLDER_SC2: SC2 Terran icon & wireframe table
+import {sc2Icons, sc2Wireframes} from '../sc2/icons.ts'
 
-// Labels and input are owned by the surrounding HUD control.
-const images: Record<string,string> = {
-  worker, striker, ranger, firebat, push,
-  move, stop, advance, hold, army, center, captain, cancel, clear:cancel, rally, harvest
+const images: Record<string, string> = {
+  worker, striker, ranger, firebat, marine, push,
+  move, stop, advance, hold, army, center, captain, cancel, clear: cancel, rally, harvest,
 }
 
-export function icon(id:string):string {
-  return Object.hasOwn(images,id) ? '<img class="tile-art" alt="" src="' + images[id] + '">' : ''
+export function resolveIconUrl(id: string, skinMode: SkinMode = 'custom'): string | undefined {
+  if (id === 'firebat' || id === 'sc2_firebat') {
+    return skinMode === 'sc2' ? (sc2Icons.firebat ?? firebat) : firebat
+  }
+  if (id === 'marine' || id === 'sc2_marine') {
+    return skinMode === 'sc2' ? (sc2Icons.marine ?? marine) : marine
+  }
+  if (isSc2Kind(id)) {
+    const key = SC2_TERRAN_STATS[id].modelKey
+    return sc2Icons[key]
+  }
+  if (Object.hasOwn(images, id)) return images[id]
+  if (Object.hasOwn(sc2Icons, id)) return sc2Icons[id]
+  return undefined
+}
+
+export function resolveWireframeUrl(
+  kind: string,
+  skinMode: SkinMode = 'custom',
+  wireframeKey?: string,
+): string | undefined {
+  if (kind === 'firebat' || kind === 'sc2_firebat') {
+    return skinMode === 'sc2' ? sc2Wireframes.firebat : undefined
+  }
+  if (kind === 'marine' || kind === 'sc2_marine') {
+    if (skinMode !== 'sc2') return undefined
+    if (wireframeKey && sc2Wireframes[wireframeKey]) return sc2Wireframes[wireframeKey]
+    return sc2Wireframes.marine
+  }
+  if (wireframeKey && sc2Wireframes[wireframeKey]) {
+    return sc2Wireframes[wireframeKey]
+  }
+  if (isSc2Kind(kind)) {
+    return sc2Wireframes[SC2_TERRAN_STATS[kind].modelKey]
+  }
+  return undefined
+}
+
+export function icon(id: string, skinMode: SkinMode = 'custom'): string {
+  const url = resolveIconUrl(id, skinMode)
+  return url ? '<img class="tile-art" alt="" src="' + url + '">' : ''
 }

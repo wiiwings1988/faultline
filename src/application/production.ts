@@ -1,4 +1,5 @@
 import {D,type Entity,type Kind} from '../domain/shared.ts'
+import {isSc2WorkerKind} from '../units/sc2-terran.ts'
 import type {Control,InputPort,MatchPort} from './contracts.ts'
 import {controls} from './actions.ts'
 
@@ -20,14 +21,38 @@ export class ProductionOrders {
     if (value.enabled) this.port.use('start')
   }
   private sites(tab:Kind):Entity[] {
-    return this.port.frame.entities.filter(e=>e.team===0 && e.kind===tab && (e.build??1)>=1)
+    return this.port.frame.entities.filter(e=>e.team===0 && !e.flying && (e.build??1)>=1 && (
+      tab==='sc2_command_center'
+        ?(e.kind==='sc2_command_center'||e.kind==='sc2_orbital_command'||e.kind==='sc2_planetary_fortress')
+        :tab==='sc2_hatchery'
+          ?(e.kind==='sc2_hatchery'||e.kind==='sc2_lair'||e.kind==='sc2_hive')
+          :tab==='sc2_gateway'
+            ?(e.kind==='sc2_gateway'||e.kind==='sc2_warpgate')
+            :e.kind===tab
+    ))
   }
   actions(tab:Kind):Control[] {
-    const actions=controls(this.sites(tab)).filter(a=>a.id.startsWith('train:')||a.id==='cancel')
-    const worker=this.port.frame.entities.find(e=>e.team===0 && e.kind==='worker')
-    const build=worker && controls([worker]).find(a=>a.kind===tab)
-    // The worker shortcut can coincide with a product key at a completed factory.
-    if (build) actions.push({...build,key:actions.length?'G':build.key,label:'建造'+D[tab].name})
+    const f=this.port.frame
+    const actions=controls(this.sites(tab),this.port.scenario,f.rosterMode??this.port.rosterMode,'',f.entities,f.upgrades??[])
+      .filter(a=>a.id.startsWith('train:')||a.id==='cancel')
+    if (this.port.scenario==='sc2' && D[tab].building) {
+      const worker=f.entities.find(e=>e.team===0 && isSc2WorkerKind(e.kind))
+      if (worker) {
+        const spec=D[tab]
+        actions.push({
+          id:'build:'+tab,
+          key:actions.length?'G':'Q',
+          kind:tab,
+          label:'建造'+spec.name,
+          tip:`${spec.cost} 晶矿${spec.gas?' · '+spec.gas+' 瓦斯':''} · 调遣工人前往建造`,
+        })
+      }
+    } else {
+      const worker=f.entities.find(e=>e.team===0 && e.kind==='worker')
+      const build=worker && controls([worker]).find(a=>a.kind===tab)
+      // The worker shortcut can coincide with a product key at a completed factory.
+      if (build) actions.push({...build,key:actions.length?'G':build.key,label:'建造'+D[tab].name})
+    }
     return actions.map(a=>({...a,id:'production:'+a.id}))
   }
   dispatch(tab:Kind,id:string):void {
@@ -35,7 +60,8 @@ export class ProductionOrders {
     const a=this.actions(tab).find(item=>item.id===id)
     if (!a)return
     if (id.startsWith('production:build:')) {
-      if (this.port.frame.money>=D[tab].cost)this.port.use('workers')
+      const gasOk=(this.port.frame.gas??0)>=(D[tab].gas??0)
+      if (this.port.frame.money>=D[tab].cost && gasOk) this.port.use('workers')
       this.port.use('build:'+tab)
       return
     }

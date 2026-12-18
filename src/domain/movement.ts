@@ -1,4 +1,5 @@
-import { D, HZ, type Kind, type Pos } from './shared.ts'
+import { D, HZ, mapSize, type Kind, type Pos } from './shared.ts'
+import { SC2_TERRAN_STATS, isSc2Kind } from '../units/sc2-terran.ts'
 import { clearOf, distance, type Disk } from './path.ts'
 import { point, type World } from './world.ts'
 import type { Actor } from './actor.ts'
@@ -74,9 +75,9 @@ export class Movement {
   private standing(e: Actor): Disk[] {
     const disks: Disk[] = []
     for (const other of this.world.actors) {
-      if (other === e || !other.mobile || other.hp <= 0) continue
+      if (other === e || !other.mobile || other.hp <= 0 || other.flying || other.garrisonId !== undefined) continue
       const action = other.order?.action
-      const working = !other.moving && (other.focus !== undefined || action === 'harvest')
+      const working = !other.moving && (other.focus !== undefined || action === 'harvest' || action === 'repair')
       if (action && action !== 'hold' && !working) continue
       if (other.team !== e.team && distance(e,other) > D[e.kind].sight) continue
       disks.push({x:other.x, y:other.y, r:spacing(e,other)})
@@ -99,7 +100,31 @@ export class Movement {
     return goal
   }
 
+  private flyGo(e: Actor, p: Pos, reach: number, speedFactor: number): boolean {
+    const d = distance(e, p)
+    if (d <= reach + 1) { e.route.reset(); return true }
+    const baseSpeed = D[e.kind].speed || (D[e.kind].building ? 48 : 100)
+    const step = baseSpeed * speedFactor / HZ
+    if (d > .1) {
+      e.angle = Math.atan2(p.y - e.y, p.x - e.x)
+      e.hullAngle = e.angle
+    }
+    const ratio = Math.min(1, step / Math.max(.001, d))
+    e.x += (p.x - e.x) * ratio
+    e.y += (p.y - e.y) * ratio
+    const {width, height} = mapSize(this.world.map)
+    const margin = D[e.kind].r + 16
+    e.x = Math.max(margin, Math.min(width - margin, e.x))
+    e.y = Math.max(margin, Math.min(height - margin, e.y))
+    e.moving = true
+    return distance(e, p) <= reach + 4
+  }
+
   go(e: Actor, p: Pos, reach: number, speedFactor = 1): boolean {
+    if (e.burrowed || (!e.flying && D[e.kind].speed <= 0)) return distance(e, p) <= reach + 4
+    if (e.flying || (isSc2Kind(e.kind) && SC2_TERRAN_STATS[e.kind].cliffWalk)) {
+      return this.flyGo(e, p, reach, speedFactor)
+    }
     const nav = this.world.nav, route = e.route
     const d = distance(e, p)
     if (d <= reach+1) { route.path = []; route.goal = undefined; return true }
@@ -129,7 +154,10 @@ export class Movement {
     }
     const ratio = Math.min(1, step / Math.max(.001,delta))
     const old = point(e)
-    if (delta > .1) e.angle = Math.atan2(pt.y-e.y,pt.x-e.x)
+    if (delta > .1) {
+      e.angle = Math.atan2(pt.y-e.y,pt.x-e.x)
+      e.hullAngle = e.angle
+    }
     e.x += (pt.x-e.x)*ratio
     e.y += (pt.y-e.y)*ratio
     nav.constrain(e)
@@ -147,7 +175,10 @@ export class Movement {
   }
 
   separate(): void {
-    const units = this.world.actors.filter(e => e.mobile)
+    // Run SC2 SeparationRadius + PushPriority soft crowd pushing for data-driven units first
+    this.world.sc2Data.stepCrowdSeparation()
+
+    const units = this.world.actors.filter(e => e.mobile && !e.flying && e.garrisonId === undefined && !e.burrowed)
     // Crowds can squeeze a moving unit between two neighbours and a wall.
     // Split corrections between walkers, but never translate a stationary unit.
     for (let pass=0; pass<3; pass++) {
@@ -156,6 +187,7 @@ export class Movement {
         const a=units[i]
         for (let j=0;j<i;j++) {
           const b=units[j]
+          if (a.sc2Data || b.sc2Data) continue
           if (!a.moving && !b.moving) continue
           const dx = a.x-b.x, dy = a.y-b.y, dd = dx*dx+dy*dy
           const limit = spacing(a,b)
@@ -170,6 +202,27 @@ export class Movement {
       }
       if (!contact) break
       for (const a of units) if (a.moving) this.world.nav.constrain(a)
+    }
+    // Gentle air-layer separation so squadrons fan out without clipping terrain obstacles.
+    const flyers = this.world.actors.filter(e => e.flying && e.hp > 0)
+    if (flyers.length > 1) {
+      const {width, height} = mapSize(this.world.map)
+      for (let i = 0; i < flyers.length; i++) {
+        const a = flyers[i]
+        for (let j = 0; j < i; j++) {
+          const b = flyers[j]
+          const dx = a.x - b.x, dy = a.y - b.y, dd = dx * dx + dy * dy
+          const limit = (D[a.kind].r + D[b.kind].r) * 0.78
+          if (dd >= limit * limit) continue
+          const d = Math.sqrt(dd)
+          const push = (limit - d) * 0.35
+          const ux = (dd ? dx / d : 1) * push, uy = (dd ? dy / d : 0) * push
+          a.x = Math.max(40, Math.min(width - 40, a.x + ux))
+          a.y = Math.max(40, Math.min(height - 40, a.y + uy))
+          b.x = Math.max(40, Math.min(width - 40, b.x - ux))
+          b.y = Math.max(40, Math.min(height - 40, b.y - uy))
+        }
+      }
     }
   }
 }

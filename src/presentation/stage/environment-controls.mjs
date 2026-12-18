@@ -1,4 +1,5 @@
 import {DeathControl} from './gm-death.mjs'
+import {MarineControl} from './gm-marine.mjs'
 import {hasRelief,stormRegion} from '../../domain/shared.ts'
 
 /** Environment settings and separate, explicitly labelled match actions. */
@@ -6,9 +7,10 @@ export class EnvironmentControls {
   opened=false
   blocked=false
   disposed=false
-  constructor(parent,configure,snapshot,selectMap,overview,debugDeath,focusStorm,inspectMap){
+  constructor(parent,configure,snapshot,selectMap,overview,debugDeath,focusStorm,inspectMap,gmUnits,debugMarine){
     this.snapshot=snapshot;this.configure=configure
     this.selectMap=selectMap
+    this.gmUnits=gmUnits
     this.root=document.createElement('section')
     this.root.id='environment-controls'
     this.root.setAttribute('aria-label','GM 单位与场景控制')
@@ -38,10 +40,12 @@ export class EnvironmentControls {
 #environment-map-overview{grid-column:1/-1;min-height:28px;border:1px solid #52645f;background:#253a3e}
 #environment-storm-views{grid-column:1/-1;display:flex;gap:5px}
 #environment-storm-views button{flex:1;padding:6px 0;border:1px solid #52645f;background:#253a3e}
-#environment-map-panel{border-bottom:1px solid #556157;margin-bottom:11px;padding-bottom:8px}
-#environment-map-panel summary{cursor:pointer;color:#d8c395;min-height:23px}
-#environment-map-panel summary span{float:right;color:#aab7a8;font-size:11px}
-#environment-map-panel[open] summary{margin-bottom:9px}
+#environment-map-panel,#gm-roster-panel{border-bottom:1px solid #556157;margin-bottom:11px;padding-bottom:8px}
+#environment-map-panel summary,#gm-roster-panel summary{cursor:pointer;color:#d8c395;min-height:23px}
+#environment-map-panel summary span,#gm-roster-panel summary span{float:right;color:#aab7a8;font-size:11px}
+#environment-map-panel[open] summary,#gm-roster-panel[open] summary{margin-bottom:9px}
+#gm-roster-enter{grid-column:1/-1;min-height:30px;border:1px solid #8c7b55;background:#3b3d2b;color:#f2dfa2}
+#gm-roster-status{grid-column:1/-1;white-space:normal;text-align:left;color:#b8c8c0;font-size:11px}
 #gm-panel input[type=range]{width:100%;min-width:0;margin:0;accent-color:#c7ad72;cursor:pointer}
 #gm-panel output{font-size:11px;font-variant-numeric:tabular-nums;color:#e0cf9e;text-align:right;white-space:nowrap}
 #gm-panel fieldset{border:0;border-top:1px solid #556157;margin:12px 0 0;padding:10px 0 0}
@@ -56,6 +60,15 @@ export class EnvironmentControls {
 <button id="gm-toggle" type="button" aria-label="打开 GM 面板" aria-controls="gm-panel" aria-expanded="false"><strong>GM</strong><span id="gm-summary"></span></button>
 <div id="gm-panel" role="region" aria-labelledby="gm-title" hidden>
   <header><h2 id="gm-title">GM 面板</h2><span>单位与场景</span><button id="gm-close" type="button" aria-label="关闭 GM 面板">×</button></header>
+  <details id="gm-roster-panel" open><summary>兵种与配音<span>外观与配音实时切换</span></summary><div class="environment-options">
+    <label for="gm-skin-mode">兵种版本</label><select id="gm-skin-mode"><option value="custom">新做兵种优先（保留火蝠 07）</option><option value="sc2">星际 II 原版兵种模型</option></select>
+    <label for="gm-voice-lang">语音配音</label><select id="gm-voice-lang"><option value="zh">中文配音（默认）</option><option value="en">英文原声</option></select>
+    <label for="gm-player-race">我方种族</label><select id="gm-player-race"><option value="terran">人类 Terran</option><option value="zerg">异虫 Zerg</option><option value="protoss">星灵 Protoss</option></select>
+    <label for="gm-ai-race">敌方种族</label><select id="gm-ai-race"><option value="terran">电脑 AI · 人类</option><option value="zerg">电脑 AI · 异虫</option><option value="protoss">电脑 AI · 星灵</option></select>
+    <label for="gm-roster-rule">对局规则</label><select id="gm-roster-rule"><option value="sc2:custom">星际 II 三族 · 融合新做火蝠 07</option><option value="sc2:sc2">星际 II 三族 · 纯原版兵种规则</option><option value="training:custom">断层前线 · 训练场 01</option><option value="classic:custom">断层前线 · 标准开局</option></select>
+    <button id="gm-roster-enter" type="button">切换所选种族与规则（新局）</button>
+    <output id="gm-roster-status" aria-live="polite"></output>
+  </div></details>
   <details id="environment-map-panel"><summary>地图演练<span>进入将开启新局</span></summary><div class="environment-options">
     <label for="environment-map">地图演练</label><select id="environment-map"><option value="training">原训练矿区</option><option value="coastal">断潮矿湾 · 双基地演练</option><option value="storm">风暴矿脊 · 四高台</option></select>
     <button type="button" id="environment-map-load">选择本地地图…</button>
@@ -86,8 +99,53 @@ export class EnvironmentControls {
     this.close=this.root.querySelector('#gm-close')
     this.abort=new AbortController();const options={signal:this.abort.signal}
     if(debugDeath) this.death=new DeathControl(this.panel,debugDeath,options)
+    if(debugMarine) this.marine=new MarineControl(this.panel,debugMarine,options)
     this.toggle.addEventListener('click',()=>this.setOpen(!this.opened),options)
     this.close.addEventListener('click',()=>this.setOpen(false),options)
+    const skinSelect=this.root.querySelector('#gm-skin-mode')
+    const langSelect=this.root.querySelector('#gm-voice-lang')
+    const pRaceSelect=this.root.querySelector('#gm-player-race')
+    const aiRaceSelect=this.root.querySelector('#gm-ai-race')
+    const ruleSelect=this.root.querySelector('#gm-roster-rule')
+    const ruleEnter=this.root.querySelector('#gm-roster-enter')
+    const unitState=this.gmUnits?.state?.()
+    this.pendingRule=unitState?`${unitState.scenario}:${unitState.scenario==='sc2'?unitState.rosterMode:'custom'}`:'sc2:custom'
+    this.pendingPlayerRace=unitState?.playerRace??'terran'
+    this.pendingAiRace=unitState?.aiRace??'terran'
+    skinSelect.disabled=!this.gmUnits?.onSkinMode
+    langSelect.disabled=!this.gmUnits?.onVoiceLang
+    pRaceSelect.disabled=aiRaceSelect.disabled=ruleSelect.disabled=ruleEnter.disabled=!this.gmUnits?.onApplyRoster
+    skinSelect.addEventListener('change',()=>{
+      this.gmUnits?.onSkinMode?.(skinSelect.value)
+      this.refresh()
+    },options)
+    langSelect.addEventListener('change',()=>{
+      this.gmUnits?.onVoiceLang?.(langSelect.value)
+      this.refresh()
+    },options)
+    pRaceSelect.addEventListener('change',()=>{
+      this.pendingPlayerRace=pRaceSelect.value
+      this.refresh()
+    },options)
+    aiRaceSelect.addEventListener('change',()=>{
+      this.pendingAiRace=aiRaceSelect.value
+      this.refresh()
+    },options)
+    ruleSelect.addEventListener('change',()=>{
+      this.pendingRule=ruleSelect.value
+      this.refresh()
+    },options)
+    ruleEnter.addEventListener('click',async ()=>{
+      if(!this.gmUnits?.onApplyRoster)return
+      const [scenario,rosterMode]=this.pendingRule.split(':')
+      pRaceSelect.disabled=aiRaceSelect.disabled=ruleSelect.disabled=ruleEnter.disabled=true
+      try{
+        await this.gmUnits.onApplyRoster(scenario,rosterMode||'custom',this.pendingPlayerRace,this.pendingAiRace)
+      }finally{
+        pRaceSelect.disabled=aiRaceSelect.disabled=ruleSelect.disabled=ruleEnter.disabled=false
+        this.refresh()
+      }
+    },options)
     this.pendingMap=snapshot().map??'training'
     const mapControl=id=>this.root.querySelector('#environment-map'+id)
     const menu=mapControl(''),file=mapControl('-file'),load=mapControl('-load'),enter=mapControl('-enter')
@@ -189,6 +247,27 @@ export class EnvironmentControls {
   }
   refresh(){
     const s=this.snapshot(),q=id=>this.root.querySelector('#environment-'+id)
+    const us=this.gmUnits?.state?.()
+    if(us){
+      const activeRule=`${us.scenario}:${us.scenario==='sc2'?us.rosterMode:'custom'}`
+      if(this.lastActiveRule!==activeRule){this.pendingRule=activeRule;this.lastActiveRule=activeRule}
+      const activePR=us.playerRace??'terran'
+      const activeAR=us.aiRace??'terran'
+      if(this.lastActivePR!==activePR){this.pendingPlayerRace=activePR;this.lastActivePR=activePR}
+      if(this.lastActiveAR!==activeAR){this.pendingAiRace=activeAR;this.lastActiveAR=activeAR}
+      this.root.querySelector('#gm-skin-mode').value=us.skinMode??'custom'
+      this.root.querySelector('#gm-voice-lang').value=us.voiceLang??'zh'
+      this.root.querySelector('#gm-player-race').value=this.pendingPlayerRace
+      this.root.querySelector('#gm-ai-race').value=this.pendingAiRace
+      this.root.querySelector('#gm-roster-rule').value=this.pendingRule
+      const raceTitle={terran:'人类',zerg:'异虫',protoss:'星灵'}
+      const ruleText=us.scenario==='sc2'
+        ?`当前：星际 II ${raceTitle[activePR]||'人类'} vs AI ${raceTitle[activeAR]||'人类'}（${us.rosterMode==='custom'?'保留自研火蝠 07':'纯原版规则'}）。`
+        :(us.scenario==='classic'?'当前：断层前线标准开局。':'当前：断层前线训练场 01。')
+      const skinText=us.skinMode==='sc2'?'外观：全星际 II 原版模型':'外观：新做火蝠 07 优先'
+      const langText=us.voiceLang==='en'?'英文配音':'中文配音'
+      this.root.querySelector('#gm-roster-status').textContent=`${ruleText} ${skinText} · ${langText}。`
+    }
     const map=s.map??'training'
     if(this.lastMap!==map){this.pendingMap=map;this.lastMap=map}
     q('map').value=this.pendingMap
@@ -220,7 +299,10 @@ export class EnvironmentControls {
     q('message').textContent=s.error?'正式地表加载失败，已保留坐标白盒。':s.scene==='whitebox'?'白盒里可调风力和风向观察排烟。切换地表可查看天气、植被与菌毯。':'场景显示即时生效。雷暴仅在降雨时呈现。'
   }
   render(blocked,view){
-    if(this.opened && view) this.death?.render(view)
+    if(this.opened && view) {
+      this.death?.render(view)
+      this.marine?.render(view)
+    }
     const next=!!blocked
     if(next&&!this.blocked){this.blocked=true;this.setOpen(false,false)}
     else this.blocked=next

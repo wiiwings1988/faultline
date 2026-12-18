@@ -1,4 +1,4 @@
-import type {Entity} from '../../../../domain/shared.ts'
+import {D, type Entity} from '../../../../domain/shared.ts'
 import {smooth} from './surface.ts'
 
 // Body-local X is across the chassis, +Z points forward. Poses contain only
@@ -13,8 +13,9 @@ const foundation=(width:number,length:number)=>plate(0,0,width,length,width*.2)
 
 // The dimensions are those of the actual underside plates in the industrial
 // blueprints. No combat radius or selection radius enters a snow impression.
-const soles:Record<Entity['kind'],Sole[]>={
+const soles:Partial<Record<Entity['kind'],Sole[]>>={
   firebat:[{...plate(-6.4,2.5,7.3,11,1.8),yaw:-.095},{...plate(6.6,-.55,7.3,11,1.8),yaw:.321}],
+  marine:pair(4.45,1.05,5.88,8.26,1.1),
   striker:pair(7.1,.7,9.7,14.2,2.2),
   worker:pair(10.5,-1,8.5,27,3),
   ranger:pair(11.4,0,8.7,34,2.5),
@@ -37,11 +38,14 @@ function seam(x:number,z:number){
 }
 
 export function pressSnow(e:SnowPose,contact:Float32Array,columns:number,rows:number,cell:number){
-  const mobile=e.kind==='worker'||e.kind==='ranger'||e.kind==='striker'||e.kind==='firebat'
+  if(e.flying)return
+  const spec=D[e.kind]
+  const mobile=!spec.building
   // The turret head turns independently of its stationary bottom plate.
-  const yaw=mobile?Math.PI/2-e.angle:e.kind==='ore'?e.id*1.725:0
+  const yaw=mobile?Math.PI/2-e.angle:(e.kind==='ore'||e.kind==='sc2_mineral')?e.id*1.725:0
   const c=Math.cos(yaw),s=Math.sin(yaw)
-  for(const foot of e.soles??soles[e.kind]){
+  const fallback=spec.building?[foundation(spec.r*1.65,spec.r*1.5)]:pair(spec.r*.36,0,spec.r*.38,spec.r*.62,spec.r*.1)
+  for(const foot of e.soles??soles[e.kind]??fallback){
     const cx=e.x+c*foot.x+s*foot.z,cz=e.y-s*foot.x+c*foot.z
     const a=yaw+(foot.yaw??0),ux=Math.cos(a),uz=Math.sin(a)
     const w=foot.width*.5,l=foot.length*.5,edge=cell*(mobile?.45:.7)

@@ -1,0 +1,1960 @@
+// PLACEHOLDER_SC2: Universal data-driven StarCraft II CASC 3D Missile, RIB_ Beam & PAR_ Flipbook VFX Runtime.
+// Consumes 135 parsed M3 PAR_/RIB_ emitter groups, 120 official CASC DDS->PNG sprite atlases, and 20+ 3D .m3->.glb projectiles.
+// Never uses untextured primitive spheres, cones, cylinders, or icosahedrons for SC2 effects.
+import * as T from 'three'
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js'
+import {D} from '../../domain/shared.ts'
+import {SC2_SCALE, SC2_TERRAN_STATS, isSc2Kind, isSc2ProtossKind, isSc2ZergKind} from '../../units/sc2-terran.ts'
+import {sc2AttackActorForWeapon, sc2DataUnitForKind} from '../../units/sc2-gamedata.generated.ts'
+import {SC2_MODEL_PACKS} from './manifest.ts'
+
+export function isBiologicalKind(kind) {
+  const dataUnit = sc2DataUnitForKind(kind)
+  if (dataUnit) return dataUnit.attributes.includes('Biological')
+  if (isSc2Kind(kind)) return SC2_TERRAN_STATS[kind].attributes.includes('Biological')
+  return kind === 'firebat' || kind === 'marine'
+}
+
+function buildAtlasQuadrants(baseTex, cols, rows) {
+  if (!baseTex) return []
+  if (cols <= 1 && rows <= 1) return [baseTex]
+  const out = []
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const sub = baseTex.clone()
+      sub.repeat.set(1 / cols, 1 / rows)
+      sub.offset.set(c / cols, 1 - (r + 1) / rows)
+      sub.needsUpdate = true
+      out.push(sub)
+    }
+  }
+  return out
+}
+
+const AXIS_Z = new T.Vector3(0, 0, 1)
+
+/** Build a crossed 2-plane (XZ horizontal + YZ vertical) geometry whose long axis runs along +Z [zMin..zMax]
+ *  and maps texture V (0..1, the 128px/256px long axis of SC2 CASC gunflash1 / firestreak7 / lazerbeam1 / lazerbolt1)
+ *  along +Z, and texture U (0..1, width) across X and Y. Visible from all 360° camera azimuths & pitches. */
+function createAxialCrossGeometry(zMin = -0.5, zMax = 0.5) {
+  const positions = new Float32Array([
+    // Plane 1: Horizontal XZ sheet
+    -0.5, 0, zMin,   0.5, 0, zMin,   0.5, 0, zMax,
+    -0.5, 0, zMin,   0.5, 0, zMax,  -0.5, 0, zMax,
+    // Plane 2: Vertical YZ fin
+    0, -0.5, zMin,   0, 0.5, zMin,   0, 0.5, zMax,
+    0, -0.5, zMin,   0, 0.5, zMax,   0, -0.5, zMax,
+  ])
+  const uvs = new Float32Array([
+    0, 0,  1, 0,  1, 1,
+    0, 0,  1, 1,  0, 1,
+    0, 0,  1, 0,  1, 1,
+    0, 0,  1, 1,  0, 1,
+  ])
+  const geo = new T.BufferGeometry()
+  geo.setAttribute('position', new T.BufferAttribute(positions, 3))
+  geo.setAttribute('uv', new T.BufferAttribute(uvs, 2))
+  geo.computeBoundingSphere()
+  return geo
+}
+
+// Weapon effectId -> 3D .glb missile key (or textured CASC bolt spec)
+const WEAPON_MISSILE_SPECS = {
+  PunisherGrenadesLaunchSet: {glb: 'missile_marauder', scale: 1.5, speed: 460, arc: 14, impact: 'impact:PunisherGrenadesLaunchSet', trail: 'smokelit', wakeHex: 0xff8c24, wakeLen: 26},
+  BacklashRockets: {glb: 'missile_banshee', scale: 2.2, speed: 520, arc: 8, impact: 'impact:BacklashRockets', trail: 'newsmoke01', wakeHex: 0xff6e1a, wakeLen: 30},
+  LanzerTorpedoes: {glb: 'missile_viking', scale: 1.9, speed: 540, arc: 6, impact: 'impact:LanzerTorpedoes', trail: 'smoke2', wakeHex: 0xff9d2e, wakeLen: 28},
+  LongboltMissile: {glb: 'missile_thor_aa', scale: 2.2, speed: 600, arc: 10, impact: 'impact:LongboltMissile', trail: 'smoke4', wakeHex: 0xff821c, wakeLen: 30},
+  JavelinMissileLaunchersPersistent: {glb: 'missile_thor_aa', scale: 2.1, speed: 560, arc: 16, impact: 'impact:JavelinMissileLaunchersPersistent', trail: 'smokelit', wakeHex: 0xff8a24, wakeLen: 28},
+  CycloneAttackWeaponLaunchMissileSwitch: {glb: 'missile_cyclone', scale: 2.1, speed: 560, arc: 10, impact: 'impact:CycloneAttackWeaponLaunchMissileSwitch', trail: 'smoke4', wakeHex: 0xff7b1c, wakeLen: 28},
+  LiberatorMissileBurstPersistent: {glb: 'missile_liberator', scale: 1.9, speed: 560, arc: 8, impact: 'impact:LiberatorMissileBurstPersistent', trail: 'smoketile4', wakeHex: 0xff9c38, wakeLen: 26},
+  NeedleSpinesLaunchMissile: {glb: 'missile_hydralisk', scale: 2.7, speed: 600, arc: 4, impact: 'impact:NeedleSpinesLaunchMissile', wakeTex: 'firestreak7', wakeHex: 0xa6e22e, wakeLen: 26, wakeNormal: true},
+  AcidSpinesLM: {glb: 'missile_hydralisk', scale: 2.5, speed: 540, arc: 5, impact: 'impact:AcidSpinesLM', wakeTex: 'firestreak7', wakeHex: 0x8cf028, wakeLen: 24, wakeNormal: true},
+  TalonsMissileBurst: {glb: 'missile_hydralisk', scale: 2.5, speed: 560, arc: 5, impact: 'impact:TalonsMissileBurst', wakeTex: 'firestreak7', wakeHex: 0x9cf534, wakeLen: 24, wakeNormal: true},
+  GlaiveWurm: {glb: 'missile_mutalisk', scale: 1.85, speed: 470, arc: 3, spinY: 18, impact: 'impact:GlaiveWurm', trail: 'gooball_1'},
+  ParasiteSporeLaunchMissile: {glb: 'missile_corruptor', scale: 1.6, speed: 480, arc: 6, impact: 'impact:ParasiteSporeLaunchMissile', trail: 'gooball_1', wakeHex: 0x7be032, wakeLen: 24, wakeNormal: true},
+  RavagerWeaponLM: {glb: 'missile_ravager', scale: 1.6, speed: 480, arc: 12, impact: 'impact:RavagerWeaponLM', trail: 'glow_orange1', wakeHex: 0xff6e18, wakeLen: 28},
+  LocustMPLM: {glb: 'missile_locust', scale: 1.5, speed: 450, arc: 10, impact: 'impact:LocustMPLM', wakeHex: 0x94eb2c, wakeLen: 22, wakeNormal: true},
+  AdeptLM: {glb: 'missile_adept', scale: 1.75, speed: 470, arc: 2, spinY: 16, impact: 'impact:AdeptLM', trail: 'flare1_blue'},
+  TempestLaunchMissile: {glb: 'missile_tempest_air', scale: 1.15, speed: 520, arc: 4, impact: 'impact:TempestLaunchMissile', trail: 'flare1_blue'},
+  TempestLaunchMissileGround: {glb: 'missile_tempest_ground', scale: 1.15, speed: 520, arc: 4, impact: 'impact:TempestLaunchMissileGround', trail: 'flare1_blue'},
+  // CASC Ribbon / Energy Bolt Projectiles (dual-layer high-contrast axial bolts)
+  ParticleDisruptors: {boltTex: 'lazerbolt1_blue_lines1', boltHex: 0x26b4ff, coreHex: 0xdff8ff, width: 12, len: 42, speed: 660, impact: 'impact:ParticleDisruptors'},
+  PhotonCannonLM: {boltTex: 'lazerbolt1_blue_lines1', boltHex: 0x2ec4ff, coreHex: 0xe8fbff, width: 16, len: 34, speed: 560, impact: 'impact:PhotonCannonLM'},
+  IonCannons: {boltTex: 'lazerbolt1_blue_lines1', boltHex: 0x2cbfff, coreHex: 0xe2f9ff, width: 13, len: 36, speed: 680, impact: 'impact:IonCannons'},
+  InterceptorBeamPersistent: {boltTex: 'lazerbolt1_blue_lines1', boltHex: 0x38ccff, coreHex: 0xeafbff, width: 10, len: 32, speed: 720, impact: 'impact:InterceptorBeamPersistent'},
+  ATALaserBatteryLM: {boltTex: 'firestreak7', boltHex: 0xff3b14, coreHex: 0xffe6a8, width: 13, len: 44, speed: 720, impact: 'impact:ATALaserBatteryLM'},
+  ATSLaserBatteryLM: {boltTex: 'firestreak7', boltHex: 0xff4e18, coreHex: 0xffe9b0, width: 14, len: 44, speed: 700, impact: 'impact:ATSLaserBatteryLM'},
+  AcidSalivaLM: {boltTex: 'newgoosculpted_diffuse', boltHex: 0x76db18, coreHex: 0xd8ff6e, additive: false, width: 15, len: 28, speed: 510, arc: 8, impact: 'impact:AcidSalivaLM'},
+  SporeCrawler: {boltTex: 'gooball_1_yellow', boltHex: 0x86e61c, coreHex: 0xe6ff7a, additive: false, width: 16, len: 26, speed: 530, arc: 10, impact: 'impact:SporeCrawler'},
+  BroodlingEscortDamage: {boltTex: 'smokelit', boltHex: 0x7a5c3c, additive: false, width: 14, len: 24, speed: 520, impact: 'impact:BroodlingEscortDamage'},
+}
+
+const STYLE_MISSILE_SPECS = {
+  grenade: {glb: 'missile_marauder', scale: 1.55, speed: 430, arc: 18, impact: 'impact:PunisherGrenadesLaunchSet', trail: 'smokelit', wakeHex: 0xff8c24, wakeLen: 26},
+  kd8: {glb: 'missile_marauder', scale: 1.65, speed: 340, arc: 36, impact: 'impact:SiegeTankAttack', trail: 'glow_orange1', wakeHex: 0xff7018, wakeLen: 26},
+  missile: {glb: 'missile_viking', scale: 1.95, speed: 520, arc: 10, impact: 'impact:LanzerTorpedoes', trail: 'smokelit', wakeHex: 0xff9428, wakeLen: 28},
+  anti_armor: {glb: 'missile_widow_mine', scale: 2.5, speed: 480, arc: 18, impact: 'impact:BansheeAttack', trail: 'glow_orange1', wakeHex: 0xff4814, wakeLen: 32},
+  emp: {glb: 'missile_emp', scale: 1.85, speed: 560, arc: 14, impact: 'emp_impact', trail: 'flare1_blue', wakeTex: 'lazerbolt1_blue_lines1', wakeHex: 0x38d0ff, wakeLen: 30},
+  yamato: {glb: 'missile_yamato', scale: 1.55, speed: 580, arc: 0, impact: 'yamato_impact', trail: 'glow_orange1', wakeHex: 0xff7b18, wakeLen: 46},
+  glaive: {glb: 'missile_adept', scale: 1.75, speed: 470, arc: 2, spinY: 16, impact: 'impact:AdeptLM', trail: 'flare1_blue'},
+  plasma: {boltTex: 'lazerbolt1_blue_lines1', boltHex: 0x26beff, coreHex: 0xe6fbff, width: 13, len: 36, speed: 620, impact: 'impact:ParticleDisruptors'},
+}
+
+function makeRng(seed, time) {
+  let state = (Math.imul((seed || 1) | 0, 2654435761) ^ Math.round(time * 1000)) >>> 0
+  return () => ((state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296)
+}
+
+export class Sc2VfxRuntime {
+  #loader
+  #modelFactory
+  #loading = false
+  #ready = false
+  #textures = {}
+  #quadrants = {}
+  #emitters = {}
+  #particles = []
+  #tracers = []
+  #beams = []
+  #missiles = []
+  #casings = []
+  #texLoader = new T.TextureLoader()
+  #casingGeo = new T.BoxGeometry(0.85, 0.85, 2.4)
+  #casingMat = new T.MeshStandardMaterial({
+    color: 0xffcf56,
+    roughness: 0.28,
+    metalness: 0.85,
+    emissive: 0x6e4408,
+  })
+  #planeGeo = new T.PlaneGeometry(1, 1)
+  #axialCenterGeo = createAxialCrossGeometry(-0.5, 0.5)
+  #axialForwardGeo = createAxialCrossGeometry(0.0, 1.0)
+
+  constructor(chunkLoader, modelFactory = null) {
+    this.#loader = chunkLoader
+    this.#modelFactory = modelFactory
+  }
+
+  get ready() {
+    return this.#ready
+  }
+
+  ensureLoaded() {
+    if (this.#ready || this.#loading || !this.#loader) return
+    this.#loading = true
+    this.#loader.loadModule('presentation/sc2/packs/vfx-terran.js').then(mod => {
+      const pack = mod?.default ?? mod
+      if (!pack?.textures) return
+      this.#emitters = pack.emitters ?? {}
+      for (const [key, url] of Object.entries(pack.textures)) {
+        const tex = this.#texLoader.load(url, loaded => {
+          for (const [qk, arr] of Object.entries(this.#quadrants)) {
+            if (qk === key || qk.startsWith(key + ':')) {
+              for (const sub of arr) {
+                if (sub !== loaded) {
+                  sub.source = loaded.source
+                  sub.needsUpdate = true
+                }
+              }
+            }
+          }
+        })
+        tex.colorSpace = T.SRGBColorSpace
+        this.#textures[key] = tex
+      }
+      // Pre-slice common atlases
+      this.getFrames('sparks4', 2, 2)
+      this.getFrames('bloodsquirtrandom_r1', 2, 2)
+      this.getFrames('flame3_r1', 2, 2)
+      this.#ready = true
+    }).catch(() => {
+      this.#loading = false
+    })
+
+    // Prewarm common 3D missile GLBs asynchronously
+    if (this.#modelFactory) {
+      for (const mk of [
+        'missile_marauder', 'missile_banshee', 'missile_viking', 'missile_thor_aa', 'missile_cyclone',
+        'missile_hydralisk', 'missile_mutalisk', 'missile_ravager', 'missile_adept',
+        'marine_attack_launch', 'tank_attack_launch',
+      ]) {
+        if (SC2_MODEL_PACKS[mk]) this.#modelFactory.loadGltf(mk).catch(() => {})
+      }
+    }
+  }
+
+  getFrames(texKey, cols = 1, rows = 1) {
+    this.ensureLoaded()
+    const base = this.#textures[texKey]
+    if (!base) return null
+    const c = Math.max(1, cols | 0)
+    const r = Math.max(1, rows | 0)
+    const cacheKey = `${texKey}:${c}x${r}`
+    if (!this.#quadrants[cacheKey]) {
+      this.#quadrants[cacheKey] = buildAtlasQuadrants(base, c, r)
+      if (c === 1 && r === 1) this.#quadrants[texKey] = this.#quadrants[cacheKey]
+    }
+    return this.#quadrants[cacheKey]
+  }
+
+  quadrantsFor(texKey) {
+    return this.getFrames(texKey, texKey === 'sparks4' || texKey === 'flame3_r1' || texKey === 'bloodsquirtrandom_r1' ? 2 : 1, texKey === 'sparks4' || texKey === 'flame3_r1' || texKey === 'bloodsquirtrandom_r1' ? 2 : 1)
+  }
+
+  #spawnSpriteParticle(scene, cfg) {
+    const mat = new T.SpriteMaterial({
+      map: cfg.frames[cfg.frame0 ?? 0],
+      color: cfg.colorHex ?? 0xffffff,
+      transparent: true,
+      depthWrite: false,
+      toneMapped: false,
+      blending: cfg.additive ? T.AdditiveBlending : T.NormalBlending,
+      rotation: cfg.rotation ?? 0,
+    })
+    const sp = new T.Sprite(mat)
+    sp.position.set(cfg.x, cfg.y, cfg.z)
+    sp.scale.set(cfg.size0, cfg.size0, 1)
+    scene.add(sp)
+    this.#particles.push({
+      sprite: sp,
+      mat,
+      frames: cfg.frames,
+      flipbook: Boolean(cfg.flipbook && cfg.frames.length > 1),
+      x: cfg.x,
+      y: cfg.y,
+      z: cfg.z,
+      vx: cfg.vx ?? 0,
+      vy: cfg.vy ?? 0,
+      vz: cfg.vz ?? 0,
+      gravity: cfg.gravity ?? 0,
+      size0: cfg.size0,
+      sizeMid: cfg.sizeMid ?? ((cfg.size0 + cfg.size1) * 0.5),
+      size1: cfg.size1,
+      alpha0: cfg.alpha0 ?? 0.9,
+      rot0: cfg.rotation ?? 0,
+      rotSpeed: cfg.rotSpeed ?? 0,
+      c0: cfg.c0 ?? null,
+      c1: cfg.c1 ?? null,
+      c2: cfg.c2 ?? null,
+      born: cfg.born,
+      life: Math.max(0.05, cfg.life),
+    })
+  }
+
+  /** Execute any parsed SC2 M3 PAR_/RIB_ emitter group from `vfx-terran.ts`. */
+  emitM3Group(scene, groupKey, x, y, z, seed, time, scaleMul = 1, endVec = null) {
+    this.ensureLoaded()
+    if (!this.#ready) return false
+    const specs = this.#emitters[groupKey]
+    if (!specs?.length) return false
+    const next = makeRng(seed, time)
+    let emitted = false
+    let hasNormalContrast = false
+
+    for (let sIdx = 0; sIdx < Math.min(specs.length, 6); sIdx++) {
+      const sp = specs[sIdx]
+      if (sp.kind === 'rib') {
+        if (endVec) {
+          this.#spawnTexturedBeam(
+            scene,
+            new T.Vector3(x, y, z),
+            endVec,
+            sp.texture,
+            0xffffff,
+            Math.max(9.0, (sp.width ?? 0.25) * SC2_SCALE * 2.2),
+            0.22,
+            time,
+            sp.additive !== false,
+          )
+          emitted = true
+        }
+        continue
+      }
+
+      const cols = sp.cols ?? 1
+      const rows = sp.rows ?? 1
+      const frames = this.getFrames(sp.texture, cols, rows)
+      if (!frames?.length) continue
+      const isFlipbook = cols * rows >= 8
+      if (!sp.additive) hasNormalContrast = true
+      const count = isFlipbook ? 1 : Math.min(6, Math.max(3, Math.round((sp.maxParticles ?? 10) * 0.26)))
+      const szArr = sp.sizes ?? [0.28, 0.42, 0.20]
+      const cs = sp.colorStart ?? [255, 255, 255, 240]
+      const cm = sp.colorMid ?? cs
+      const ce = sp.colorEnd ?? cm
+      // Boost dim STC-animated initial colors so sprites read vividly against bright whitebox & dark terrain
+      const boostRgb = c => {
+        const peak = Math.max(c[0], c[1], c[2])
+        if (peak > 0 && peak < 150 && sp.additive) {
+          const k = 220 / peak
+          return new T.Color(Math.min(1, (c[0] * k) / 255), Math.min(1, (c[1] * k) / 255), Math.min(1, (c[2] * k) / 255))
+        }
+        return new T.Color(c[0] / 255, c[1] / 255, c[2] / 255)
+      }
+      const c0 = boostRgb(cs)
+      const c1 = boostRgb(cm)
+      const c2 = sp.additive ? c1 : boostRgb(ce)
+
+      for (let i = 0; i < count; i++) {
+        const ang = next() * Math.PI * 2
+        const spdM3 = isFlipbook ? 0.12 : ((sp.speedMin ?? 0.6) + next() * Math.max(0, (sp.speedMax ?? 1.6) - (sp.speedMin ?? 0.6)))
+        const spd = Math.min(190, spdM3 * SC2_SCALE * 0.72)
+        const life = Math.min(
+          isFlipbook ? 0.56 : 0.78,
+          Math.max(0.16, ((sp.lifeMin ?? 0.22) + next() * Math.max(0, (sp.lifeMax ?? 0.38) - (sp.lifeMin ?? 0.22))) * 0.65),
+        )
+        // SC2 M3 particleSizes1 is half-extent (radius); multiply by 2.2 * SC2_SCALE for full diameter at 40° RTS camera
+        const sMul = SC2_SCALE * 2.2 * scaleMul * (isFlipbook ? 1.35 : 1.0)
+        const minBase = isFlipbook ? 34 * scaleMul : 13 * Math.min(1.3, scaleMul)
+        const size0 = Math.max(minBase, Math.min(155, szArr[0] * sMul * (0.88 + next() * 0.26)))
+        const sizeMid = Math.max(minBase * 1.25, Math.min(175, szArr[1] * sMul))
+        const size1 = Math.max(isFlipbook ? minBase * 1.1 : 5.0, Math.min(185, szArr[2] * sMul))
+
+        this.#spawnSpriteParticle(scene, {
+          frames,
+          frame0: isFlipbook ? 0 : ((i + Math.floor(next() * frames.length)) % frames.length),
+          flipbook: isFlipbook,
+          additive: Boolean(sp.additive),
+          x: x + (next() - 0.5) * 5,
+          y: y + (isFlipbook ? 5 : (next() - 0.3) * 5),
+          z: z + (next() - 0.5) * 5,
+          vx: Math.cos(ang) * spd,
+          vy: (0.25 + next() * 0.75) * spd + (sp.additive ? 8 : 14),
+          vz: Math.sin(ang) * spd,
+          gravity: Math.max(-18, Math.min(260, (sp.gravity ?? 0) * SC2_SCALE)),
+          size0,
+          sizeMid,
+          size1,
+          alpha0: sp.additive ? 1.0 : 0.86,
+          rotation: next() * Math.PI * 2,
+          rotSpeed: isFlipbook ? 0 : (next() - 0.5) * 2.4,
+          c0,
+          c1,
+          c2,
+          born: time,
+          life,
+        })
+        emitted = true
+      }
+    }
+
+    // Add a subtle NormalBlending dark smoke/scorch backing behind pure-additive blasts so they pop on bright whitebox floors
+    if (emitted && !hasNormalContrast && (groupKey.startsWith('impact:') || groupKey.includes('_impact') || groupKey === 'psistorm')) {
+      const smokeFrames = this.getFrames('smokelit', 1, 1)
+      if (smokeFrames?.length) {
+        this.#spawnSpriteParticle(scene, {
+          frames: smokeFrames,
+          additive: false,
+          colorHex: groupKey.includes('psi') || groupKey.includes('emp') || groupKey.includes('blink') ? 0x1b4c80 : 0x3b2c22,
+          x,
+          y: y + 2,
+          z,
+          vy: 14,
+          size0: 18 * scaleMul,
+          sizeMid: 28 * scaleMul,
+          size1: 34 * scaleMul,
+          alpha0: 0.48,
+          rotation: next() * Math.PI * 2,
+          born: time,
+          life: 0.34,
+        })
+      }
+    }
+    return emitted
+  }
+
+  #spawnTexturedBeam(scene, startVec, endVec, texKey, colorHex, width, life, time, additive = true, coreHex = 0xffffff) {
+    const tex = this.#textures[texKey] ?? this.#textures.lazerbeam1_blue1_blend7b ?? this.#textures.lazerbolt1_blue_lines1 ?? this.#textures.glow_yellow1
+    if (!tex) return false
+    const delta = endVec.clone().sub(startVec)
+    const len = delta.length()
+    if (len < 1) return false
+    const dir = delta.clone().divideScalar(len)
+    const mid = startVec.clone().addScaledVector(delta, 0.5)
+
+    // True axial crossed 2-plane beam aligned along +Z -> dir (V runs along length, U across width)
+    const group = new T.Group()
+    group.position.copy(mid)
+    group.quaternion.setFromUnitVectors(AXIS_Z, dir)
+
+    // Outer saturated NormalBlending layer guarantees high contrast on bright whitebox/snow floors
+    const outerMat = new T.MeshBasicMaterial({
+      map: tex,
+      color: colorHex,
+      transparent: true,
+      depthWrite: false,
+      toneMapped: false,
+      blending: T.NormalBlending,
+      side: T.DoubleSide,
+    })
+    const outerMesh = new T.Mesh(this.#axialCenterGeo, outerMat)
+    outerMesh.scale.set(width * 1.25, width * 1.25, len)
+    group.add(outerMesh)
+
+    const mats = [outerMat]
+    let coreMesh = null
+    if (additive) {
+      const coreMat = new T.MeshBasicMaterial({
+        map: tex,
+        color: coreHex,
+        transparent: true,
+        depthWrite: false,
+        toneMapped: false,
+        blending: T.AdditiveBlending,
+        side: T.DoubleSide,
+      })
+      coreMesh = new T.Mesh(this.#axialCenterGeo, coreMat)
+      coreMesh.scale.set(width * 0.68, width * 0.68, len)
+      group.add(coreMesh)
+      mats.push(coreMat)
+    }
+
+    scene.add(group)
+    this.#beams.push({group, outerMesh, coreMesh, mats, born: time, life, width, len})
+    return true
+  }
+
+  /** Spawn a directional muzzle flash cone anchored at `startVec` and pointing strictly along `dir` toward the target. */
+  #spawnDirectionalMuzzleCone(scene, startVec, dir, colorHex, width, length, life, time) {
+    const tex = this.#textures.gunflash1 ?? this.#textures.gunflash1_r1 ?? this.#textures.firestreak7
+    if (!tex) return
+    const group = new T.Group()
+    group.position.copy(startVec)
+    group.quaternion.setFromUnitVectors(AXIS_Z, dir)
+
+    const outerMat = new T.MeshBasicMaterial({
+      map: tex,
+      color: colorHex,
+      transparent: true,
+      depthWrite: false,
+      toneMapped: false,
+      blending: T.NormalBlending,
+      side: T.DoubleSide,
+    })
+    const outerMesh = new T.Mesh(this.#axialForwardGeo, outerMat)
+    outerMesh.scale.set(width, width, length)
+
+    const coreMat = new T.MeshBasicMaterial({
+      map: tex,
+      color: 0xfff8dc,
+      transparent: true,
+      depthWrite: false,
+      toneMapped: false,
+      blending: T.AdditiveBlending,
+      side: T.DoubleSide,
+    })
+    const coreMesh = new T.Mesh(this.#axialForwardGeo, coreMat)
+    coreMesh.scale.set(width * 0.62, width * 0.62, length * 0.85)
+
+    group.add(outerMesh, coreMesh)
+    scene.add(group)
+    this.#beams.push({group, outerMesh, coreMesh, mats: [outerMat, coreMat], born: time, life, width, len: length, isCone: true})
+  }
+
+  #spawnTravellingMissile(scene, spec, startVec, endVec, seed, time) {
+    const dist = Math.max(8, startVec.distanceTo(endVec))
+    const speed = spec.speed ?? 520
+    const life = Math.max(0.11, Math.min(0.90, dist / speed))
+
+    let root = null
+    const matsToDispose = []
+    if (spec.glb && this.#modelFactory) {
+      const gltf = this.#modelFactory.getResolvedGltf(spec.glb)
+      if (gltf) {
+        root = new T.Group()
+        const model = SkeletonUtils.clone(gltf.scene)
+        model.scale.setScalar(SC2_SCALE * (spec.scale ?? 1.5))
+        model.traverse(n => {
+          if (!n.isMesh) return
+          n.castShadow = false
+          n.receiveShadow = false
+          n.frustumCulled = false
+        })
+        root.add(model)
+
+        // Attach axial rocket flame / spine wake extending backward along -Z behind the 3D warhead
+        if (spec.wakeHex || spec.wakeLen) {
+          const wakeTex = this.#textures[spec.wakeTex || 'firestreak7'] ?? this.#textures.lazerbolt1_blue_lines1
+          if (wakeTex) {
+            const wLen = spec.wakeLen ?? 26
+            const wWidth = Math.max(10, wLen * 0.42)
+            const wakeMat = new T.MeshBasicMaterial({
+              map: wakeTex,
+              color: spec.wakeHex ?? 0xff8a24,
+              transparent: true,
+              depthWrite: false,
+              toneMapped: false,
+              blending: T.NormalBlending,
+              side: T.DoubleSide,
+            })
+            const wakeMesh = new T.Mesh(this.#axialForwardGeo, wakeMat)
+            // Place tail at -wLen..0 so v=0 (tapered tail) is at -wLen and v=1 (bright head) meets the warhead at z=0
+            wakeMesh.position.z = -wLen * 0.92
+            wakeMesh.scale.set(wWidth, wWidth, wLen)
+            root.add(wakeMesh)
+            matsToDispose.push(wakeMat)
+          }
+        }
+      } else if (SC2_MODEL_PACKS[spec.glb]) {
+        this.#modelFactory.loadGltf(spec.glb).catch(() => {})
+      }
+    }
+
+    if (!root) {
+      const texKey = spec.boltTex || 'firestreak7'
+      const tex = this.#textures[texKey] ?? this.#textures.lazerbolt1_blue_lines1 ?? this.#textures.glow_yellow1
+      if (!tex) return false
+      root = new T.Group()
+      const w = spec.width ?? 13
+      const l = spec.len ?? 34
+      // High-contrast NormalBlending outer body + bright core, both strictly aligned along +Z flight direction
+      const outerMat = new T.MeshBasicMaterial({
+        map: tex,
+        color: spec.boltHex ?? 0xff7b1c,
+        transparent: true,
+        depthWrite: false,
+        toneMapped: false,
+        blending: T.NormalBlending,
+        side: T.DoubleSide,
+      })
+      const outerBolt = new T.Mesh(this.#axialCenterGeo, outerMat)
+      outerBolt.scale.set(w, w, l)
+      root.add(outerBolt)
+      matsToDispose.push(outerMat)
+
+      if (spec.additive !== false) {
+        const coreMat = new T.MeshBasicMaterial({
+          map: tex,
+          color: spec.coreHex ?? 0xffffff,
+          transparent: true,
+          depthWrite: false,
+          toneMapped: false,
+          blending: T.AdditiveBlending,
+          side: T.DoubleSide,
+        })
+        const coreBolt = new T.Mesh(this.#axialCenterGeo, coreMat)
+        coreBolt.scale.set(w * 0.58, w * 0.58, l * 0.92)
+        root.add(coreBolt)
+        matsToDispose.push(coreMat)
+      }
+    }
+
+    root.position.copy(startVec)
+    root.lookAt(endVec)
+    scene.add(root)
+    this.#missiles.push({
+      scene,
+      root,
+      matsToDispose,
+      start: startVec.clone(),
+      end: endVec.clone(),
+      arc: spec.arc ?? 0,
+      spinY: spec.spinY ?? 0,
+      trail: spec.trail ?? null,
+      nextTrailAt: time + 0.03,
+      impact: spec.impact ?? null,
+      seed,
+      born: time,
+      life,
+    })
+    return true
+  }
+
+  /** Emit authentic Star2Part* chimney Vespene gas smoke (SmokeWispy9Green.dds / geysersteam_diffuse.dds). */
+  emitVespeneSmoke(scene, x, y, z, kind, seed, time, pumping = true) {
+    this.ensureLoaded()
+    if (!this.#ready || !scene) return false
+    const texKey = kind === 'sc2_geyser' ? 'geysersteam_diffuse' : 'smokewispy9green'
+    const frames = this.getFrames(texKey, 1, 1) ?? this.getFrames('smokelit', 1, 1)
+    if (!frames?.length) return false
+    const next = makeRng(seed, time)
+    const isAssimilator = kind === 'sc2_assimilator'
+    // SmokeWispy9Green.dds has maxAlpha=0.47 baked into its alpha channel; use full alpha0 (0.85..1.0) + 2 wisps!
+    const puffs = pumping ? 2 : 1
+    for (let i = 0; i < puffs; i++) {
+      this.#spawnSpriteParticle(scene, {
+        frames,
+        frame0: 0,
+        additive: false,
+        colorHex: isAssimilator ? 0x3ce88f : (kind === 'sc2_geyser' ? 0x5be03e : 0x44dc4e),
+        x: x + (next() - 0.5) * 5,
+        y: y + 2 + i * 4,
+        z: z + (next() - 0.5) * 5,
+        vx: (next() - 0.5) * 9,
+        vy: (pumping ? 18 : 12) + next() * 8,
+        vz: (next() - 0.5) * 9,
+        gravity: -4,
+        size0: kind === 'sc2_geyser' ? 16 + next() * 5 : 19 + next() * 5,
+        sizeMid: kind === 'sc2_geyser' ? 30 : 35,
+        size1: kind === 'sc2_geyser' ? 42 : 48,
+        alpha0: pumping ? 0.96 : 0.78,
+        rotation: next() * Math.PI * 2,
+        rotSpeed: (i % 2 === 0 ? 1 : -1) * (0.4 + next() * 0.5),
+        born: time + i * 0.05,
+        life: 1.55 + next() * 0.45,
+      })
+    }
+    return true
+  }
+
+  /** Emit authentic SCV/MULE fusion-cutter sparks, Probe LazerBeam1_Blue1_Blend7b beam, and Drone crystal chips. */
+  emitWorkEffect(scene, f, startVec, endFloor, time) {
+    this.ensureLoaded()
+    if (!this.#ready) return false
+    const style = f.style || 'scv_mine'
+    const next = makeRng((f.shooterId || 3) ^ Math.round(f.x), time)
+
+    // Probe mining: CASC ProbeBeam.m3 (LazerBeam1_Blue1_Blend7b.dds) + ProbeImpact.m3
+    if (style === 'probe_mine' && f.tx !== undefined) {
+      const crystalFace = new T.Vector3(
+        f.x + (f.tx - f.x) * 0.66,
+        endFloor + 14,
+        f.y + (f.ty - f.y) * 0.66,
+      )
+      this.#spawnTexturedBeam(scene, startVec, crystalFace, 'lazerbeam1_blue1_blend7b', 0x1cb8ff, 12.5, 0.28, time, true, 0xe6fbff)
+      const flareFrames = this.getFrames('flare1_blue', 1, 1) ?? this.getFrames('sparks4', 2, 2)
+      if (flareFrames?.length) {
+        this.#spawnSpriteParticle(scene, {
+          frames: flareFrames,
+          additive: false,
+          colorHex: 0x24c6ff,
+          x: crystalFace.x,
+          y: crystalFace.y,
+          z: crystalFace.z,
+          size0: 18,
+          size1: 8,
+          alpha0: 0.92,
+          rotation: next() * Math.PI * 2,
+          born: time,
+          life: 0.22,
+        })
+      }
+      this.emitM3Group(scene, 'probe_impact', crystalFace.x, crystalFace.y, crystalFace.z, f.shooterId || 5, time, 1.0)
+      return true
+    }
+
+    // Drone mining: melee mandible chomp -> vivid sapphire crystal chips (NO beam!)
+    if (style === 'drone_mine' && f.tx !== undefined) {
+      const cx = f.x + (f.tx - f.x) * 0.60
+      const cz = f.y + (f.ty - f.y) * 0.60
+      const cy = endFloor + 13
+      const backAng = Math.atan2(f.y - f.ty, f.x - f.tx)
+      const sparkFrames = this.getFrames('sparks4', 2, 2)
+      if (sparkFrames?.length) {
+        for (let i = 0; i < 6; i++) {
+          const ang = backAng + (next() - 0.5) * 2.1
+          this.#spawnSpriteParticle(scene, {
+            frames: sparkFrames,
+            frame0: i % sparkFrames.length,
+            additive: false,
+            colorHex: i % 2 === 0 ? 0x0e78ff : 0x52c8ff,
+            x: cx,
+            y: cy,
+            z: cz,
+            vx: Math.cos(ang) * (26 + next() * 32),
+            vy: 24 + next() * 26,
+            vz: Math.sin(ang) * (26 + next() * 32),
+            gravity: 240,
+            size0: 12.5,
+            size1: 4.5,
+            alpha0: 0.96,
+            rotation: next() * Math.PI * 2,
+            born: time,
+            life: 0.26,
+          })
+        }
+      }
+      return true
+    }
+
+    // Terran SCV / MULE mining & construction welding: SCVWorkAttachment.m3 right at drill-crystal contact face!
+    const isWeld = style === 'scv_weld'
+    const isMule = style === 'mule_mine'
+    const dx = f.tx !== undefined ? f.tx - f.x : 0
+    const dz = f.ty !== undefined ? f.ty - f.y : 0
+    const dLen = Math.hypot(dx, dz) || 1
+    // Step slightly forward from the drill tip onto the crystal/hull contact point
+    const wx = startVec.x + (dx / dLen) * 5
+    const wy = Math.max(endFloor + 12, startVec.y)
+    const wz = startVec.z + (dz / dLen) * 5
+
+    const flashFrames = this.getFrames('flare1_orange4', 1, 1) ?? this.getFrames('glow_orange1', 1, 1)
+    if (flashFrames?.length) {
+      this.#spawnSpriteParticle(scene, {
+        frames: flashFrames,
+        frame0: 0,
+        additive: false,
+        colorHex: isWeld ? 0xff9a1f : 0xff8414,
+        x: wx,
+        y: wy,
+        z: wz,
+        size0: isMule ? 20 : 16,
+        size1: 6.0,
+        alpha0: 0.95,
+        rotation: next() * Math.PI * 2,
+        born: time,
+        life: 0.16,
+      })
+    }
+
+    const sparkFrames = this.getFrames('sparks4', 2, 2)
+    if (sparkFrames?.length) {
+      const count = isMule ? 8 : 6
+      const backAng = Math.atan2(-dz / dLen, -dx / dLen)
+      for (let i = 0; i < count; i++) {
+        const ang = backAng + (next() - 0.5) * 1.9
+        const spd = 34 + next() * 52
+        const isCrystalChip = !isWeld && i % 3 === 2
+        this.#spawnSpriteParticle(scene, {
+          frames: sparkFrames,
+          frame0: (i + Math.floor(next() * 4)) % sparkFrames.length,
+          additive: false,
+          colorHex: isCrystalChip ? 0x1482ff : (i % 2 === 0 ? 0xff9e18 : 0xff5a08),
+          x: wx,
+          y: wy,
+          z: wz,
+          vx: Math.cos(ang) * spd,
+          vy: 24 + next() * 36,
+          vz: Math.sin(ang) * spd,
+          gravity: 260,
+          size0: isCrystalChip ? 11.5 : (13.0 + next() * 4.5),
+          size1: 4.0,
+          alpha0: 0.98,
+          rotation: next() * Math.PI * 2,
+          born: time,
+          life: 0.22 + next() * 0.10,
+        })
+      }
+    }
+    return true
+  }
+
+  /** Unified stage entry point for ALL SC2 field events (`shot`, `mine`, `ready`). */
+  emitFieldEvent(scene, f, startVec, endVec, time, groundHeightAt) {
+    this.ensureLoaded()
+    if (!this.#ready) return false
+    const style = f.style || ''
+    const floor = groundHeightAt ? groundHeightAt(f.x, f.y) : 0
+    const endFloor = f.tx !== undefined && groundHeightAt ? groundHeightAt(f.tx, f.ty) : floor
+    const seed = (f.shooterId || 1) ^ Math.round((f.tx ?? f.x) * 7 + (f.ty ?? f.y) * 13)
+
+    // 1. Worker mining & SCV construction/repair welding
+    if (f.type === 'mine') {
+      if (
+        style === 'scv_mine' || style === 'mule_mine' || style === 'probe_mine' ||
+        style === 'drone_mine' || style === 'scv_weld'
+      ) {
+        return this.emitWorkEffect(scene, f, startVec, endFloor, time)
+      }
+      return false
+    }
+
+    // 2. Gas worker exit puff: subtle single smokewispy9green wisp at top chimney (not belly spheres!)
+    if (style === 'gas_terran' || style === 'gas_zerg' || style === 'gas_protoss') {
+      const kind = style === 'gas_zerg' ? 'sc2_extractor' : style === 'gas_protoss' ? 'sc2_assimilator' : 'sc2_refinery'
+      return this.emitVespeneSmoke(scene, f.x, floor + 62, f.y, kind, seed, time, true)
+    }
+
+    // 3. 3-Race Construction Start, Stage & Finish CASC sprite bursts
+    if (
+      style === 'terran_build_start' || style === 'terran_build_stage' || style === 'terran_build_end' ||
+      style === 'zerg_build_start' || style === 'zerg_build_end' ||
+      style === 'protoss_build_start' || style === 'protoss_build_end'
+    ) {
+      const r = f.radius ?? 46
+      const next = makeRng(seed, time)
+      if (style.startsWith('protoss_')) {
+        this.emitM3Group(scene, 'blink_in', f.x, floor + 14, f.y, seed, time, Math.max(0.9, r / 36))
+      } else if (style.startsWith('zerg_')) {
+        const gooFrames = this.getFrames('gooball_1', 1, 1) ?? this.getFrames('goosplat_3', 1, 1)
+        const smokeFrames = this.getFrames('smokewispy9green', 1, 1) ?? this.getFrames('smokelit', 1, 1)
+        if (gooFrames?.length) {
+          for (let i = 0; i < 6; i++) {
+            const ang = (i / 6) * Math.PI * 2 + next() * 0.5
+            this.#spawnSpriteParticle(scene, {
+              frames: gooFrames,
+              additive: false,
+              colorHex: i % 2 === 0 ? 0x8fd934 : 0x8f2d4f,
+              x: f.x + Math.cos(ang) * r * 0.35,
+              y: floor + 10,
+              z: f.y + Math.sin(ang) * r * 0.35,
+              vx: Math.cos(ang) * (24 + next() * 24),
+              vy: 22 + next() * 22,
+              vz: Math.sin(ang) * (24 + next() * 24),
+              gravity: 190,
+              size0: 9,
+              size1: 4,
+              alpha0: 0.78,
+              rotation: next() * Math.PI * 2,
+              born: time,
+              life: 0.38,
+            })
+          }
+        }
+        if (smokeFrames?.length) {
+          this.#spawnSpriteParticle(scene, {
+            frames: smokeFrames,
+            additive: false,
+            colorHex: 0x72b84a,
+            x: f.x,
+            y: floor + 14,
+            z: f.y,
+            vy: 16,
+            size0: r * 0.5,
+            size1: r * 0.95,
+            alpha0: 0.42,
+            born: time,
+            life: 0.55,
+          })
+        }
+      } else {
+        const sparkFrames = this.getFrames('sparks4', 2, 2)
+        const smokeFrames = this.getFrames('smokelit', 1, 1)
+        if (sparkFrames?.length) {
+          for (let i = 0; i < 6; i++) {
+            const ang = (i / 6) * Math.PI * 2 + next() * 0.4
+            this.#spawnSpriteParticle(scene, {
+              frames: sparkFrames,
+              frame0: i % sparkFrames.length,
+              additive: true,
+              colorHex: 0xffc862,
+              x: f.x + Math.cos(ang) * r * 0.55,
+              y: floor + 12,
+              z: f.y + Math.sin(ang) * r * 0.55,
+              vx: Math.cos(ang) * 28,
+              vy: 24 + next() * 18,
+              vz: Math.sin(ang) * 28,
+              gravity: 240,
+              size0: 8,
+              size1: 2,
+              alpha0: 0.9,
+              rotation: next() * Math.PI * 2,
+              born: time,
+              life: 0.25,
+            })
+          }
+        }
+        if (smokeFrames?.length) {
+          this.#spawnSpriteParticle(scene, {
+            frames: smokeFrames,
+            additive: false,
+            colorHex: 0xb8c0c8,
+            x: f.x,
+            y: floor + 8,
+            z: f.y,
+            vy: 14,
+            size0: r * 0.45,
+            size1: r * 0.85,
+            alpha0: 0.34,
+            born: time,
+            life: 0.48,
+          })
+        }
+      }
+      return true
+    }
+
+    // 4. Active Abilities & Ready FX (`psi_storm`, `blink`, `purification_nova`, `psionic_shock`, `acid_burst`, `stimpack`, `pod`, `jump`, `scanner`)
+    if (style === 'stimpack' || style === 'stimpack_end') {
+      return this.emitStimpackImpact(scene, f.x, floor, f.y, style === 'stimpack_end', time)
+    }
+    if (style === 'blink') {
+      this.emitM3Group(scene, 'blink_out', f.x, floor + 14, f.y, seed, time, 1.0)
+      if (f.tx !== undefined) {
+        this.emitM3Group(scene, 'blink_in', f.tx, endFloor + 14, f.ty, seed + 7, time, 1.0)
+      }
+      return true
+    }
+    if (style === 'psi_storm') {
+      const px = f.tx ?? f.x, pz = f.ty ?? f.y, pf = f.tx !== undefined ? endFloor : floor
+      return this.emitM3Group(scene, 'psistorm', px, pf + 18, pz, seed, time, 1.35) ||
+        this.emitM3Group(scene, 'psistorm_impact', px, pf + 12, pz, seed, time, 1.25)
+    }
+    if (style === 'purification_nova' || style === 'psionic_shock') {
+      const px = f.tx ?? f.x, pz = f.ty ?? f.y, pf = f.tx !== undefined ? endFloor : floor
+      return this.emitM3Group(scene, 'purification_nova_impact', px, pf + 12, pz, seed, time, 1.3)
+    }
+    if (style === 'acid_burst') {
+      const px = f.tx ?? f.x, pz = f.ty ?? f.y, pf = f.tx !== undefined ? endFloor : floor
+      return this.emitM3Group(scene, 'corrosive_bile_impact', px, pf + 10, pz, seed, time, 1.25) ||
+        this.emitM3Group(scene, 'fungal_growth_impact', px, pf + 10, pz, seed, time, 1.2)
+    }
+    if (style === 'pod' || style === 'jump' || style === 'scanner') {
+      const px = f.tx ?? f.x, pz = f.ty ?? f.y, pf = f.tx !== undefined ? endFloor : floor
+      if (style === 'pod') {
+        const smokeFrames = this.getFrames('smokelit', 1, 1)
+        const sparkFrames = this.getFrames('sparks4', 2, 2)
+        if (smokeFrames?.length) {
+          for (let i = 0; i < 3; i++) {
+            this.#spawnSpriteParticle(scene, {
+              frames: smokeFrames,
+              additive: false,
+              colorHex: 0xc2cbd4,
+              x: px + (i - 1) * 7,
+              y: pf + 8,
+              z: pz,
+              vy: 18,
+              size0: 14,
+              size1: 30,
+              alpha0: 0.45,
+              born: time,
+              life: 0.52,
+            })
+          }
+        }
+        if (sparkFrames?.length) {
+          this.#spawnSpriteParticle(scene, {
+            frames: sparkFrames,
+            additive: true,
+            colorHex: 0xffd175,
+            x: px,
+            y: pf + 10,
+            z: pz,
+            vy: 15,
+            size0: 16,
+            size1: 4,
+            alpha0: 0.9,
+            born: time,
+            life: 0.22,
+          })
+        }
+        return true
+      }
+      return this.emitM3Group(scene, 'blink_in', px, pf + 16, pz, seed, time, style === 'scanner' ? 1.5 : 1.2)
+    }
+
+    // 5. Continuous / Instant Textured Beams & Flamethrowers
+    if ((style === 'void_beam' || style === 'thermal_lance') && f.tx !== undefined) {
+      const isThermal = style === 'thermal_lance'
+      this.#spawnTexturedBeam(
+        scene,
+        startVec,
+        endVec,
+        isThermal ? 'lazerbolt1_orange_lines1' : 'lazerbeam1_blue1_blend7b',
+        isThermal ? 0xff4e14 : 0x18b4ff,
+        isThermal ? 16.0 : 14.5,
+        isThermal ? 0.34 : 0.28,
+        time,
+        true,
+        isThermal ? 0xfff0c2 : 0xe8fbff,
+      )
+      this.emitM3Group(
+        scene,
+        isThermal ? 'colossus_beam_impact' : 'voidray_beam',
+        endVec.x,
+        endVec.y,
+        endVec.z,
+        seed,
+        time,
+        1.25,
+      )
+      return true
+    }
+
+    if (style === 'heal' && f.tx !== undefined) {
+      this.#spawnTexturedBeam(scene, startVec, endVec, 'lazerbeam1_blue1_blend7b', 0x18d96e, 11.0, 0.26, time, true, 0xd8ffea)
+      const boltFrames = this.getFrames('stimboltgreen', 1, 1) ?? this.getFrames('glow_yellow1', 1, 1)
+      if (boltFrames?.length) {
+        this.#spawnSpriteParticle(scene, {
+          frames: boltFrames,
+          additive: false,
+          colorHex: 0x26e878,
+          x: endVec.x,
+          y: endVec.y + 4,
+          z: endVec.z,
+          vy: 22,
+          size0: 18,
+          size1: 26,
+          alpha0: 0.92,
+          born: time,
+          life: 0.36,
+        })
+      }
+      return true
+    }
+
+    if ((style === 'flame' || style === 'blue_flame') && f.tx !== undefined) {
+      const isBlue = style === 'blue_flame'
+      // Directional flame tongue stretching cleanly from nozzle startVec straight along dir to endVec
+      this.#spawnTexturedBeam(
+        scene,
+        startVec,
+        endVec,
+        isBlue ? 'firestreak7blue' : 'lazerbolt1_orange_lines1',
+        isBlue ? 0x1478ff : 0xff5410,
+        18.0,
+        0.26,
+        time,
+        true,
+        isBlue ? 0xdcf6ff : 0xffe8a6,
+      )
+      const frames = isBlue
+        ? (this.getFrames('fireball_6_blue', 1, 1) ?? this.getFrames('flame3blue_r1', 2, 2) ?? this.getFrames('flame3_r1', 2, 2))
+        : (this.getFrames('flame4saturated', 1, 1) ?? this.getFrames('flame3_r1', 2, 2))
+      const smokeFrames = this.getFrames('smokelit', 1, 1)
+      if (!frames?.length) return true
+      const delta = endVec.clone().sub(startVec)
+      const next = makeRng(seed, time)
+      for (let i = 0; i < 8; i++) {
+        const frac = (i + 1) / 8
+        const life = 0.22 + frac * 0.12
+        // Travel smoothly from nozzle to target along delta without overshooting
+        const travel = 0.72 / life
+        this.#spawnSpriteParticle(scene, {
+          frames,
+          frame0: i % frames.length,
+          additive: false,
+          colorHex: isBlue ? (i < 4 ? 0x3eb8ff : 0x1468ff) : (i < 4 ? 0xff9d24 : 0xff420e),
+          x: startVec.x + delta.x * frac * 0.28,
+          y: startVec.y,
+          z: startVec.z + delta.z * frac * 0.28,
+          vx: delta.x * frac * travel + (next() - 0.5) * 14,
+          vy: 8 + i * 2.2,
+          vz: delta.z * frac * travel + (next() - 0.5) * 14,
+          size0: 14 + i * 2.2,
+          sizeMid: 24 + i * 3.6,
+          size1: 30 + i * 4.0,
+          alpha0: 0.92,
+          rotation: next() * Math.PI * 2,
+          rotSpeed: (next() - 0.5) * 3.2,
+          born: time,
+          life,
+        })
+      }
+      if (smokeFrames?.length) {
+        this.#spawnSpriteParticle(scene, {
+          frames: smokeFrames,
+          additive: false,
+          colorHex: 0x342c28,
+          x: endVec.x,
+          y: endVec.y + 4,
+          z: endVec.z,
+          vy: 20,
+          size0: 18,
+          size1: 34,
+          alpha0: 0.45,
+          rotation: next() * Math.PI * 2,
+          born: time,
+          life: 0.42,
+        })
+      }
+      return true
+    }
+
+    if (style === 'snipe' && f.tx !== undefined) {
+      this.#spawnTexturedBeam(scene, startVec, endVec, 'firestreak8red', 0xe61938, 10.5, 0.24, time, true, 0xffe0e6)
+      this.emitM3Group(scene, 'impact:C10CanisterRifle', endVec.x, endVec.y, endVec.z, seed, time, 1.35)
+      return true
+    }
+
+    if (style === 'spine' && f.tx !== undefined) {
+      // Lurker subterranean Seismic Spines cascading dust & chitin bursts along line
+      const dirtFrames = this.getFrames('dirtdebris1', 2, 2) ?? this.getFrames('smokelit', 1, 1)
+      const sparkFrames = this.getFrames('sparks4', 2, 2)
+      const next = makeRng(seed, time)
+      ;[0.28, 0.52, 0.76, 1.0].forEach((frac, idx) => {
+        const px = f.x + (f.tx - f.x) * frac
+        const pz = f.y + (f.ty - f.y) * frac
+        const pf = groundHeightAt ? groundHeightAt(px, pz) : floor
+        const delay = idx * 0.045
+        this.emitM3Group(scene, 'impact:SeismicSpinesDamage', px, pf + 6, pz, seed + idx * 13, time + delay, 0.95)
+        if (dirtFrames?.length) {
+          this.#spawnSpriteParticle(scene, {
+            frames: dirtFrames,
+            frame0: idx % dirtFrames.length,
+            additive: false,
+            colorHex: 0x9c8262,
+            x: px,
+            y: pf + 5,
+            z: pz,
+            vy: 28 + next() * 14,
+            gravity: 160,
+            size0: 10,
+            sizeMid: 18,
+            size1: 22,
+            alpha0: 0.75,
+            rotation: next() * Math.PI * 2,
+            born: time + delay,
+            life: 0.28,
+          })
+        }
+        if (sparkFrames?.length) {
+          this.#spawnSpriteParticle(scene, {
+            frames: sparkFrames,
+            frame0: idx % sparkFrames.length,
+            additive: true,
+            colorHex: 0xe6c48a,
+            x: px,
+            y: pf + 8,
+            z: pz,
+            vy: 38,
+            gravity: 260,
+            size0: 11,
+            size1: 4,
+            alpha0: 0.88,
+            rotation: next() * Math.PI * 2,
+            born: time + delay,
+            life: 0.22,
+          })
+        }
+      })
+      return true
+    }
+
+    // 6. Heavy Direct-Fire Artillery (`siege`, `cannon`)
+    if ((style === 'siege' || style === 'cannon') && f.tx !== undefined) {
+      const isSiege = style === 'siege'
+      const wKey = f.weaponEffect || (isSiege ? 'CrucioShockCannonSwitch' : '90mmCannons')
+      const dir = endVec.clone().sub(startVec)
+      if (dir.lengthSq() > 1) {
+        dir.normalize()
+        this.#spawnDirectionalMuzzleCone(scene, startVec, dir, 0xff8a1c, isSiege ? 24 : 18, isSiege ? 38 : 28, 0.14, time)
+      }
+      this.emitM3Group(scene, `launch:${wKey}`, startVec.x, startVec.y, startVec.z, seed, time, isSiege ? 1.2 : 1.0)
+      this.#spawnTexturedBeam(scene, startVec, endVec, 'firestreak7', 0xff8e20, isSiege ? 13.0 : 9.5, 0.13, time, true, 0xfff3c4)
+      this.emitM3Group(scene, `impact:${wKey}`, endVec.x, endFloor + 8, endVec.z, seed + 11, time, isSiege ? 1.45 : 1.15)
+      // High-visibility CASC 8x8 ExplosionA1_Orange fireball + shockwave ring for Siege Tank / Thor / Planetary shells
+      const boomFrames = this.getFrames('explosiona1_orange', 8, 8) ?? this.getFrames('fireblast09anim', 8, 4)
+      if (boomFrames?.length) {
+        const blastD = isSiege ? 68 : 42
+        this.#spawnSpriteParticle(scene, {
+          frames: boomFrames,
+          flipbook: boomFrames.length > 1,
+          additive: false,
+          colorHex: 0xffa84c,
+          x: endVec.x,
+          y: endFloor + 14,
+          z: endVec.z,
+          vy: 10,
+          size0: blastD * 0.55,
+          sizeMid: blastD,
+          size1: blastD * 1.15,
+          alpha0: 0.96,
+          born: time,
+          life: isSiege ? 0.48 : 0.36,
+        })
+      }
+      return true
+    }
+
+    // 7. 3D `.m3 -> .glb` Travelling Missiles & CASC Energy Bolts (driven by weaponEffect OR style!)
+    if (f.tx !== undefined) {
+      if (f.weaponEffect === 'PsionicShockwaveDamage') {
+        this.#spawnTexturedBeam(scene, startVec, endVec, 'lazerbeam1_blue1_blend7b', 0x38b8ff, 18, 0.24, time, true, 0xf0fcff)
+        this.emitM3Group(scene, 'impact:PsionicShockwaveDamage', endVec.x, endVec.y, endVec.z, seed, time, 1.35)
+        return true
+      }
+      if (f.weaponEffect === 'DisruptionBeam' || f.weaponEffect === 'OracleWeaponCreatePersistent') {
+        this.#spawnTexturedBeam(scene, startVec, endVec, 'lazerbeam1_blue1_blend7b', 0x26c4ff, 13.5, 0.24, time, true, 0xe8fbff)
+        return true
+      }
+      if (f.weaponEffect && WEAPON_MISSILE_SPECS[f.weaponEffect]) {
+        const mSpec = WEAPON_MISSILE_SPECS[f.weaponEffect]
+        const dir = endVec.clone().sub(startVec)
+        if (dir.lengthSq() > 1) {
+          dir.normalize()
+          this.#spawnDirectionalMuzzleCone(scene, startVec, dir, mSpec.wakeHex ?? 0xff9428, 14, 22, 0.11, time)
+        }
+        this.emitM3Group(scene, `launch:${f.weaponEffect}`, startVec.x, startVec.y, startVec.z, seed, time, 1.0)
+        return this.#spawnTravellingMissile(scene, mSpec, startVec, endVec, seed, time)
+      }
+      if (style === 'acid' && f.type === 'shot') {
+        const bile = (f.radius ?? 0) >= 30
+        return this.#spawnTravellingMissile(
+          scene,
+          bile
+            ? {glb: 'missile_bile', scale: 1.55, speed: 340, arc: 46, impact: 'corrosive_bile_impact', trail: 'glow_orange1', wakeHex: 0xff7b1c, wakeLen: 30}
+            : WEAPON_MISSILE_SPECS.AcidSalivaLM,
+          startVec,
+          endVec,
+          seed,
+          time,
+        )
+      }
+      if (STYLE_MISSILE_SPECS[style]) {
+        return this.#spawnTravellingMissile(scene, STYLE_MISSILE_SPECS[style], startVec, endVec, seed, time)
+      }
+      if (f.weaponEffect) {
+        return this.emitLaunch(scene, startVec, endVec, f.weaponEffect, f.shooterId, time, groundHeightAt)
+      }
+      if (style === 'gauss' || style === 'laser') {
+        return this.#spawnTexturedBeam(
+          scene,
+          startVec,
+          endVec,
+          'firestreak7',
+          style === 'laser' ? 0xff4818 : 0xff9820,
+          style === 'laser' ? 11.0 : 8.5,
+          0.13,
+          time,
+          true,
+          0xfff6d0,
+        )
+      }
+    }
+
+    return false
+  }
+
+  /** Emit CActorAction weapon launch streaks, directional muzzle cone, supersonic tracer & ejecting brass shell casing. */
+  emitLaunch(scene, startVec, endVec, weaponEffect, seed, time, groundHeightAt) {
+    this.ensureLoaded()
+    if (!this.#ready) return false
+    const act = sc2AttackActorForWeapon(weaponEffect)
+    if (!act) return false
+
+    if (WEAPON_MISSILE_SPECS[weaponEffect]) {
+      this.emitM3Group(scene, `launch:${weaponEffect}`, startVec.x, startVec.y, startVec.z, seed, time, 1.0)
+      return this.#spawnTravellingMissile(scene, WEAPON_MISSILE_SPECS[weaponEffect], startVec, endVec, seed || 1, time)
+    }
+
+    const next = makeRng(seed || 1, time)
+    const dir = endVec.clone().sub(startVec)
+    const dist = Math.max(1, dir.length())
+    dir.normalize()
+
+    // 1. Crisp directional CASC gunflash1 muzzle flash cone pointing straight along `dir` toward the enemy!
+    this.#spawnDirectionalMuzzleCone(scene, startVec, dir, 0xff941c, 14.5, 24, 0.10, time)
+
+    // 2. High-contrast crossed-plane supersonic rifle tracer (`firestreak7`, v=0 tail -> v=1 bright leading head)
+    const streakTex = this.#textures.firestreak7 ?? this.#textures.lazerbolt1_orange_lines1 ?? this.#textures.glow_yellow1
+    if (streakTex) {
+      const group = new T.Group()
+      const segLen = Math.min(dist * 0.72, 96)
+      const outerMat = new T.MeshBasicMaterial({
+        map: streakTex,
+        color: 0xff8c18,
+        transparent: true,
+        depthWrite: false,
+        toneMapped: false,
+        blending: T.NormalBlending,
+        side: T.DoubleSide,
+      })
+      const outerMesh = new T.Mesh(this.#axialCenterGeo, outerMat)
+      outerMesh.scale.set(9.5, 9.5, segLen)
+
+      const coreMat = new T.MeshBasicMaterial({
+        map: streakTex,
+        color: 0xfff8d6,
+        transparent: true,
+        depthWrite: false,
+        toneMapped: false,
+        blending: T.AdditiveBlending,
+        side: T.DoubleSide,
+      })
+      const coreMesh = new T.Mesh(this.#axialCenterGeo, coreMat)
+      coreMesh.scale.set(5.2, 5.2, segLen * 0.92)
+
+      group.add(outerMesh, coreMesh)
+      group.quaternion.setFromUnitVectors(AXIS_Z, dir)
+      group.position.lerpVectors(startVec, endVec, 0.3)
+      scene.add(group)
+      this.#tracers.push({
+        mesh: group,
+        mats: [outerMat, coreMat],
+        start: startVec.clone(),
+        end: endVec.clone(),
+        dir: dir.clone(),
+        dist,
+        segLen,
+        born: time,
+        life: 0.125,
+      })
+    }
+
+    this.emitM3Group(scene, act.launchModelKey || `launch:${weaponEffect}`, startVec.x, startVec.y, startVec.z, seed, time, 1.0)
+
+    // Eject spinning brass shell casing for Terran ballistic firearms
+    if (
+      weaponEffect === 'GuassRifle' || weaponEffect === 'AutoTurret' ||
+      weaponEffect === 'TwinGatlingCannons' || weaponEffect === 'P38ScytheGuassPistolBurst'
+    ) {
+      const rightX = -dir.z
+      const rightZ = dir.x
+      const casing = new T.Mesh(this.#casingGeo, this.#casingMat)
+      casing.position.copy(startVec)
+      scene.add(casing)
+      const groundY = groundHeightAt ? groundHeightAt(startVec.x, startVec.z) : 0
+      this.#casings.push({
+        mesh: casing,
+        x: startVec.x + rightX * 2.2,
+        y: startVec.y - 1.5,
+        z: startVec.z + rightZ * 2.2,
+        vx: rightX * (22 + next() * 18) - dir.x * (6 + next() * 8),
+        vy: 34 + next() * 18,
+        vz: rightZ * (22 + next() * 18) - dir.z * (6 + next() * 8),
+        rx: next() * 6,
+        ry: next() * 6,
+        spinX: (next() - 0.5) * 26,
+        spinY: (next() - 0.5) * 26,
+        groundY,
+        born: time,
+        life: 0.72,
+      })
+    }
+
+    return true
+  }
+
+  /** Emit CActorAction ImpactMap[None] (parsed M3 PAR_ flipbooks/sparks) and ImpactMap[Flesh] (BloodSquirtRandom_R1). */
+  emitImpact(scene, f, time, groundY = 0) {
+    this.ensureLoaded()
+    if (!this.#ready || !f.subject) return false
+    const weaponEffect = f.weaponEffect
+    const act = weaponEffect ? sc2AttackActorForWeapon(weaponEffect) : null
+
+    const victimKind = f.subject.kind
+    const radius = D[victimKind]?.r ?? 14
+    const isFlesh = isBiologicalKind(victimKind) && (!act || !!act.fleshModelKey || f.cause === 'impact')
+
+    const next = makeRng(f.subject.id || 1, time)
+    const hitAngle = (next() - 0.5) * Math.PI * 1.4
+    const hitX = f.x + Math.cos(hitAngle) * radius * 0.45
+    const hitZ = f.y + Math.sin(hitAngle) * radius * 0.45
+    const hitY = groundY + Math.max(11, radius * 0.85) + (next() - 0.5) * 6
+
+    let handled = false
+    if (weaponEffect) {
+      handled = this.emitM3Group(
+        scene,
+        act?.impactModelKey || `impact:${weaponEffect}`,
+        hitX,
+        hitY,
+        hitZ,
+        f.subject.id,
+        time,
+        1.0,
+      )
+    }
+
+    if (!handled) {
+      handled = this.emitM3Group(
+        scene,
+        f.cause === 'explosive' ? 'impact:SiegeTankAttack' : 'marine_attack_impact',
+        hitX,
+        hitY,
+        hitZ,
+        f.subject.id,
+        time,
+        f.cause === 'explosive' ? 0.9 : 0.85,
+      )
+    }
+
+    if (isFlesh && f.cause !== 'fire') {
+      this.emitBloodSquirt(scene, hitX, hitY, hitZ, f.subject.id, time, 5)
+    } else if (f.cause !== 'fire') {
+      // Crisp high-contrast radial metal sparks on armored/mechanical/shielded targets
+      const sparkFrames = this.getFrames('sparks4', 2, 2)
+      if (sparkFrames?.length) {
+        const isProtoss = isSc2ProtossKind(victimKind)
+        for (let i = 0; i < 4; i++) {
+          const ang = hitAngle + (next() - 0.5) * 2.0
+          const spd = 28 + next() * 44
+          this.#spawnSpriteParticle(scene, {
+            frames: sparkFrames,
+            frame0: i % sparkFrames.length,
+            additive: false,
+            colorHex: isProtoss ? 0x2ec8ff : (i % 2 === 0 ? 0xffa61c : 0xff5a0c),
+            x: hitX,
+            y: hitY,
+            z: hitZ,
+            vx: Math.cos(ang) * spd,
+            vy: 20 + next() * 28,
+            vz: Math.sin(ang) * spd,
+            gravity: 240,
+            size0: 14,
+            size1: 5,
+            alpha0: 0.96,
+            rotation: next() * Math.PI * 2,
+            born: time,
+            life: 0.22,
+          })
+        }
+      }
+    }
+    return handled || isFlesh
+  }
+
+  /** Emit authentic SC2 Ref_Damage building fire / psionic plasma / bio smoke (replaces ConeGeometry). */
+  emitBuildingDamageFire(scene, x, y, z, kind, seed, time) {
+    this.ensureLoaded()
+    if (!this.#ready) return
+    const next = makeRng(seed, time)
+    if (isSc2ProtossKind(kind)) {
+      const zapFrames = this.getFrames('lightningzap4_r1cyan', 2, 2) ?? this.getFrames('flare1_blue', 1, 1)
+      if (zapFrames?.length) {
+        this.#spawnSpriteParticle(scene, {
+          frames: zapFrames,
+          frame0: Math.floor(next() * zapFrames.length),
+          additive: true,
+          colorHex: 0x62e2ff,
+          x: x + (next() - 0.5) * 4,
+          y: y + 2,
+          z: z + (next() - 0.5) * 4,
+          vy: 14 + next() * 10,
+          size0: 10,
+          size1: 18,
+          alpha0: 0.85,
+          rotation: next() * Math.PI * 2,
+          born: time,
+          life: 0.26,
+        })
+      }
+      return
+    }
+    if (isSc2ZergKind(kind)) {
+      const gooFrames = this.getFrames('bloodsquirtrandom_r1', 2, 2) ?? this.getFrames('smokelit', 1, 1)
+      if (gooFrames?.length) {
+        this.#spawnSpriteParticle(scene, {
+          frames: gooFrames,
+          frame0: Math.floor(next() * gooFrames.length),
+          additive: false,
+          colorHex: 0x7a1f1b,
+          x,
+          y: y + 2,
+          z,
+          vx: (next() - 0.5) * 14,
+          vy: 16 + next() * 12,
+          vz: (next() - 0.5) * 14,
+          gravity: 95,
+          size0: 8,
+          size1: 15,
+          alpha0: 0.72,
+          rotation: next() * Math.PI * 2,
+          born: time,
+          life: 0.34,
+        })
+      }
+      return
+    }
+    if (!this.emitM3Group(scene, 'terran_building_fire', x, y, z, seed, time, 0.85)) {
+      const fireFrames = this.getFrames('flame4saturated', 1, 1) ?? this.getFrames('flame3_r1', 2, 2)
+      const smokeFrames = this.getFrames('smokelit', 1, 1)
+      if (fireFrames?.length) {
+        this.#spawnSpriteParticle(scene, {
+          frames: fireFrames,
+          frame0: Math.floor(next() * fireFrames.length),
+          additive: true,
+          colorHex: 0xff8a2b,
+          x: x + (next() - 0.5) * 3,
+          y: y + 2,
+          z: z + (next() - 0.5) * 3,
+          vy: 18 + next() * 10,
+          size0: 9,
+          sizeMid: 14,
+          size1: 6,
+          alpha0: 0.88,
+          rotation: next() * Math.PI * 2,
+          born: time,
+          life: 0.32,
+        })
+      }
+      if (smokeFrames?.length) {
+        this.#spawnSpriteParticle(scene, {
+          frames: smokeFrames,
+          additive: false,
+          colorHex: 0x2c3036,
+          x,
+          y: y + 7,
+          z,
+          vx: 5 + (next() - 0.5) * 6,
+          vy: 22 + next() * 8,
+          vz: (next() - 0.5) * 6,
+          size0: 10,
+          size1: 24,
+          alpha0: 0.42,
+          rotation: next() * Math.PI * 2,
+          born: time,
+          life: 0.65,
+        })
+      }
+    }
+  }
+
+  /** Emit authentic SC2 CASC explosion flipbook when a mechanical unit or structure is destroyed. */
+  emitUnitDeathExplosion(scene, kind, x, groundY, z, seed, time, deathType) {
+    if (
+      deathType === 'salvage' || deathType === 'timeout' ||
+      deathType === 'under_construction' || deathType === 'silentkill'
+    ) {
+      return
+    }
+    this.ensureLoaded()
+    if (!this.#ready) return
+    const r = D[kind]?.r ?? 22
+    const scale = Math.max(0.85, Math.min(2.2, r / 26))
+    if (isSc2ProtossKind(kind)) {
+      this.emitM3Group(scene, 'impact:TempestLaunchMissile', x, groundY + 14, z, seed, time, scale)
+      const boom = this.getFrames('newboom1_blue', 4, 4) ?? this.getFrames('flare1_blue', 1, 1)
+      if (boom?.length) {
+        this.#spawnSpriteParticle(scene, {
+          frames: boom,
+          flipbook: boom.length > 1,
+          additive: true,
+          colorHex: 0x74e4ff,
+          x,
+          y: groundY + 16,
+          z,
+          vy: 8,
+          size0: 18 * scale,
+          sizeMid: 38 * scale,
+          size1: 46 * scale,
+          alpha0: 0.94,
+          born: time,
+          life: 0.44,
+        })
+      }
+      return
+    }
+    if (isSc2ZergKind(kind)) {
+      this.emitBloodSquirt(scene, x, groundY + 14, z, seed, time, D[kind]?.building ? 14 : 8)
+      return
+    }
+    this.emitM3Group(scene, 'impact:CrucioShockCannonSwitch', x, groundY + 14, z, seed, time, scale)
+    const boom = this.getFrames('explosiona1_orange', 8, 8) ?? this.getFrames('fireblast09anim', 4, 4)
+    if (boom?.length) {
+      this.#spawnSpriteParticle(scene, {
+        frames: boom,
+        flipbook: boom.length > 1,
+        additive: true,
+        colorHex: 0xffb86c,
+        x,
+        y: groundY + 16,
+        z,
+        vy: 10,
+        size0: 20 * scale,
+        sizeMid: 42 * scale,
+        size1: 52 * scale,
+        alpha0: 0.95,
+        born: time,
+        life: 0.48,
+      })
+    }
+  }
+
+  /** Emit authentic SC2 BloodSquirtRandom_R1.dds 2x2 blood burst (used on biological hit & gunshot death). */
+  emitBloodSquirt(scene, x, y, z, seed, time, count = 6) {
+    this.ensureLoaded()
+    const bloodFrames = this.getFrames('bloodsquirtrandom_r1', 2, 2)
+    if (!bloodFrames?.length) return
+    const next = makeRng(seed || 7, time)
+
+    for (let i = 0; i < count; i++) {
+      const ang = next() * Math.PI * 2
+      const spd = 22 + next() * 46
+      this.#spawnSpriteParticle(scene, {
+        frames: bloodFrames,
+        frame0: (i + Math.floor(next() * 4)) % bloodFrames.length,
+        additive: false,
+        colorHex: i % 2 === 0 ? 0xe01922 : 0x960910,
+        x,
+        y,
+        z,
+        vx: Math.cos(ang) * spd,
+        vy: 18 + next() * 38,
+        vz: Math.sin(ang) * spd,
+        gravity: 220,
+        size0: 13.5 + next() * 6.5,
+        size1: 22.0 + next() * 6.5,
+        alpha0: 0.96,
+        rotation: next() * Math.PI * 2,
+        born: time,
+        life: 0.32 + next() * 0.16,
+      })
+    }
+  }
+
+  /** Emit authentic SC2 StimpackStartImpact.m3 (StimBoltGreen.dds) / StimpackEndImpact.m3 (StimBoltOrange.dds). */
+  emitStimpackImpact(scene, x, groundY, z, isEnd, time) {
+    this.ensureLoaded()
+    const texKey = isEnd ? 'stimboltorange' : 'stimboltgreen'
+    const boltFrames = this.getFrames(texKey, 1, 1) ?? this.getFrames('glow_yellow1', 1, 1)
+    if (!boltFrames?.length) return false
+
+    const tint = isEnd ? 0xff7b18 : 0x1ee65a
+    this.#spawnSpriteParticle(scene, {
+      frames: boltFrames,
+      additive: false,
+      colorHex: tint,
+      x,
+      y: groundY + 26,
+      z,
+      vy: isEnd ? -12 : 24,
+      size0: 22,
+      size1: 32,
+      alpha0: 0.98,
+      born: time,
+      life: 0.56,
+    })
+    return true
+  }
+
+  /** Create GooSplat_3.dds + green corrosive vapor rig for Disintegrate (MarineDeathAcid.m3). */
+  createAcidDeathRig(parentGroup) {
+    this.ensureLoaded()
+    const gooFrames = this.getFrames('goosplat_3', 1, 1) ?? this.getFrames('bloodsquirtrandom_r1', 2, 2)
+    const smokeFrames = this.getFrames('smokewispy9green', 1, 1) ?? this.getFrames('smokelit', 1, 1)
+    if (!gooFrames?.length && !smokeFrames?.length) return null
+
+    const holder = new T.Group()
+    parentGroup.add(holder)
+    const blobs = []
+    if (gooFrames?.length) {
+      for (let i = 0; i < 4; i++) {
+        const mat = new T.SpriteMaterial({
+          map: gooFrames[i % gooFrames.length],
+          color: i % 2 === 0 ? 0x7aff2b : 0x35c918,
+          transparent: true,
+          depthWrite: false,
+          blending: T.AdditiveBlending,
+        })
+        const sp = new T.Sprite(mat)
+        holder.add(sp)
+        blobs.push({sp, mat, phase: i * 1.57})
+      }
+    }
+    let vapor = null
+    if (smokeFrames?.length) {
+      const vmat = new T.SpriteMaterial({
+        map: smokeFrames[0],
+        color: 0x5ce62e,
+        transparent: true,
+        depthWrite: false,
+        opacity: 0.45,
+      })
+      vapor = new T.Sprite(vmat)
+      holder.add(vapor)
+    }
+
+    return {
+      update: (age, totalLife) => {
+        const fade = 1 - T.MathUtils.smoothstep(age, totalLife * 0.55, totalLife)
+        const bodyY = T.MathUtils.lerp(15, 3.0, T.MathUtils.clamp(age / 1.4, 0, 1))
+        for (let i = 0; i < blobs.length; i++) {
+          const b = blobs[i]
+          const cyc = (age * 1.9 + i * 0.25) % 1
+          const rad = 3.5 + age * 2.2
+          b.sp.position.set(
+            Math.cos(b.phase + age * 2.4) * rad,
+            bodyY + (1 - cyc) * 6,
+            Math.sin(b.phase + age * 2.4) * rad,
+          )
+          const sc = (10 + cyc * 9) * (0.65 + 0.35 * fade)
+          b.sp.scale.set(sc, sc * 0.9, 1)
+          b.mat.opacity = Math.max(0, (1 - cyc * 0.65) * fade * 0.85)
+        }
+        if (vapor) {
+          const vcyc = (age * 1.05) % 1
+          vapor.position.set(Math.sin(age * 2.5) * 3, bodyY + 6 + vcyc * 18, 0)
+          const vsc = 14 + vcyc * 16
+          vapor.scale.set(vsc, vsc, 1)
+          vapor.material.opacity = (1 - vcyc) * fade * 0.44
+        }
+      },
+      dispose: () => {
+        holder.removeFromParent()
+        for (const b of blobs) b.mat.dispose()
+        if (vapor) vapor.material.dispose()
+      },
+    }
+  }
+
+  /** Create high-voltage cyan electric arc rig for Electrocute deaths. */
+  createElectrocuteDeathRig(parentGroup) {
+    this.ensureLoaded()
+    const sparkFrames = this.getFrames('sparks4', 2, 2) ?? this.getFrames('glow_yellow1', 1, 1)
+    if (!sparkFrames?.length) return null
+
+    const holder = new T.Group()
+    parentGroup.add(holder)
+    const arcs = []
+    for (let i = 0; i < 4; i++) {
+      const mat = new T.SpriteMaterial({
+        map: sparkFrames[i % sparkFrames.length],
+        color: i % 2 === 0 ? 0xd9fbff : 0x2fd8ff,
+        transparent: true,
+        depthWrite: false,
+        blending: T.AdditiveBlending,
+      })
+      const sp = new T.Sprite(mat)
+      holder.add(sp)
+      arcs.push({sp, mat, phase: i * 1.61})
+    }
+
+    return {
+      update: (age, totalLife) => {
+        const active = 1 - T.MathUtils.smoothstep(age, 0.45, Math.min(1.6, totalLife * 0.6))
+        const bodyY = T.MathUtils.lerp(17, 5, T.MathUtils.clamp(age / 0.95, 0, 1))
+        for (let i = 0; i < arcs.length; i++) {
+          const a = arcs[i]
+          a.mat.map = sparkFrames[(Math.floor(age * 28) + i) % sparkFrames.length]
+          a.mat.rotation = (age * 19 + a.phase) % (Math.PI * 2)
+          a.sp.position.set(
+            Math.sin(age * 31 + a.phase) * 5,
+            bodyY + Math.cos(age * 23 + a.phase) * 5,
+            Math.cos(age * 27 + a.phase) * 5,
+          )
+          const sc = (12 + 7 * Math.sin(age * 38 + i)) * active
+          a.sp.scale.set(sc, sc, 1)
+          a.mat.opacity = active * 0.95
+        }
+      },
+      dispose: () => {
+        holder.removeFromParent()
+        for (const a of arcs) a.mat.dispose()
+      },
+    }
+  }
+
+  /** Create animated Flame3_R1.dds + smokeLit.dds burning attachment for MarineDeathFire.m3. */
+  createFireDeathRig(parentGroup) {
+    this.ensureLoaded()
+    const flameFrames = this.getFrames('flame3_r1', 2, 2)
+    const smokeFrames = this.getFrames('smokelit', 1, 1)
+    if (!flameFrames?.length) return null
+
+    const holder = new T.Group()
+    parentGroup.add(holder)
+    const flames = []
+    for (let i = 0; i < 4; i++) {
+      const mat = new T.SpriteMaterial({
+        map: flameFrames[i % flameFrames.length],
+        color: i < 2 ? 0xffc46b : 0xff5e19,
+        transparent: true,
+        depthWrite: false,
+        blending: T.AdditiveBlending,
+      })
+      const sp = new T.Sprite(mat)
+      holder.add(sp)
+      flames.push({sp, mat, phase: i * 1.57})
+    }
+    let smoke = null
+    if (smokeFrames?.length) {
+      const smat = new T.SpriteMaterial({
+        map: smokeFrames[0],
+        color: 0x2a2625,
+        transparent: true,
+        depthWrite: false,
+        opacity: 0.5,
+      })
+      smoke = new T.Sprite(smat)
+      holder.add(smoke)
+    }
+
+    return {
+      update: (age, totalLife) => {
+        const fade = 1 - T.MathUtils.smoothstep(age, totalLife * 0.55, totalLife)
+        const bodyY = T.MathUtils.lerp(18, 5.5, T.MathUtils.clamp(age / 1.35, 0, 1))
+        for (let i = 0; i < flames.length; i++) {
+          const fl = flames[i]
+          const frameIdx = (Math.floor(age * 16) + i) % flameFrames.length
+          fl.mat.map = flameFrames[frameIdx]
+          const cyc = (age * 2.6 + i * 0.25) % 1
+          const wob = Math.sin(age * 14 + fl.phase) * 3.5
+          fl.sp.position.set(wob, bodyY + cyc * 11, Math.cos(age * 11 + fl.phase) * 3.5)
+          const sc = (14 + 7 * Math.sin(cyc * Math.PI)) * (0.7 + 0.3 * fade)
+          fl.sp.scale.set(sc, sc * 1.25, 1)
+          fl.mat.opacity = Math.max(0, (1 - cyc * 0.7) * fade * 0.92)
+        }
+        if (smoke) {
+          const scyc = (age * 1.1) % 1
+          smoke.position.set(Math.sin(age * 3) * 4, bodyY + 10 + scyc * 22, 0)
+          const ssc = 15 + scyc * 18
+          smoke.scale.set(ssc, ssc, 1)
+          smoke.material.opacity = (1 - scyc) * fade * 0.48
+        }
+      },
+      dispose: () => {
+        holder.removeFromParent()
+        for (const fl of flames) fl.mat.dispose()
+        if (smoke) smoke.material.dispose()
+      },
+    }
+  }
+
+  draw(time) {
+    const tmpCur = new T.Vector3()
+    const tmpNxt = new T.Vector3()
+
+    // 1. 3D `.m3 -> .glb` Travelling Missiles & Textured Energy Bolts
+    for (let i = this.#missiles.length - 1; i >= 0; i--) {
+      const m = this.#missiles[i]
+      const u = (time - m.born) / m.life
+      if (u < 0) continue
+      if (u >= 1) {
+        if (m.impact) {
+          this.emitM3Group(m.scene, m.impact, m.end.x, m.end.y, m.end.z, m.seed, time, 1.15)
+        }
+        m.root.removeFromParent()
+        for (const mt of m.matsToDispose ?? []) mt.dispose()
+        this.#missiles.splice(i, 1)
+        continue
+      }
+      tmpCur.lerpVectors(m.start, m.end, u)
+      if (m.arc > 0) tmpCur.y += Math.sin(u * Math.PI) * m.arc
+      m.root.position.copy(tmpCur)
+
+      if (m.spinY) {
+        m.root.rotation.y = (time - m.born) * m.spinY
+      } else {
+        const u2 = Math.min(1, u + 0.05)
+        tmpNxt.lerpVectors(m.start, m.end, u2)
+        if (m.arc > 0) tmpNxt.y += Math.sin(u2 * Math.PI) * m.arc
+        if (tmpNxt.distanceToSquared(tmpCur) > 0.01) m.root.lookAt(tmpNxt)
+      }
+
+      if (m.trail && time >= m.nextTrailAt) {
+        m.nextTrailAt = time + 0.035
+        const tFrames = this.getFrames(m.trail, 1, 1) ?? this.getFrames('smokelit', 1, 1)
+        if (tFrames?.length) {
+          const isGlow = m.trail.startsWith('glow_') || m.trail.startsWith('flare')
+          this.#spawnSpriteParticle(m.scene, {
+            frames: tFrames,
+            additive: false,
+            colorHex: isGlow ? (m.trail.includes('blue') ? 0x38c8ff : 0xff9424) : 0x606670,
+            x: tmpCur.x,
+            y: tmpCur.y,
+            z: tmpCur.z,
+            size0: 11,
+            size1: 20,
+            alpha0: isGlow ? 0.85 : 0.55,
+            born: time,
+            life: 0.28,
+          })
+        }
+      }
+    }
+
+    // 2. Crossed Textured CASC Beams & Directional Muzzle Cones
+    for (let i = this.#beams.length - 1; i >= 0; i--) {
+      const b = this.#beams[i]
+      const u = (time - b.born) / b.life
+      if (u < 0) continue
+      if (u >= 1) {
+        b.group.removeFromParent()
+        for (const mt of b.mats ?? []) mt.dispose()
+        this.#beams.splice(i, 1)
+        continue
+      }
+      const pulse = 1 - u * u
+      for (const mt of b.mats ?? []) mt.opacity = pulse * 0.96
+      const w = b.width * (b.isCone ? (1.05 - 0.35 * u) : (0.82 + 0.32 * Math.sin(u * Math.PI)))
+      if (b.outerMesh) b.outerMesh.scale.set(b.isCone ? w : w * 1.25, b.isCone ? w : w * 1.25, b.len)
+      if (b.coreMesh) b.coreMesh.scale.set(w * 0.65, w * 0.65, b.isCone ? b.len * 0.85 : b.len)
+    }
+
+    // 3. Crossed Axial Supersonic Rifle Tracers
+    for (let i = this.#tracers.length - 1; i >= 0; i--) {
+      const tr = this.#tracers[i]
+      const u = (time - tr.born) / tr.life
+      if (u < 0) continue
+      if (u >= 1) {
+        tr.mesh.removeFromParent()
+        for (const mt of tr.mats ?? []) mt.dispose()
+        this.#tracers.splice(i, 1)
+        continue
+      }
+      const travel = Math.min(1, u * 1.25)
+      tr.mesh.position.lerpVectors(tr.start, tr.end, 0.18 + travel * 0.68)
+      const op = (1 - u * u) * 0.98
+      for (const mt of tr.mats ?? []) mt.opacity = op
+    }
+
+    // 4. M3 PAR_ Flipbook & Sprite Particles
+    for (let i = this.#particles.length - 1; i >= 0; i--) {
+      const p = this.#particles[i]
+      const age = time - p.born
+      if (age < 0) continue
+      if (age >= p.life) {
+        p.sprite.removeFromParent()
+        p.mat.dispose()
+        this.#particles.splice(i, 1)
+        continue
+      }
+      const u = age / p.life
+      if (p.flipbook && p.frames.length > 1) {
+        p.mat.map = p.frames[Math.min(p.frames.length - 1, Math.floor(u * p.frames.length))]
+      }
+      if (p.rotSpeed) {
+        p.mat.rotation = p.rot0 + p.rotSpeed * age
+      }
+      if (p.c0 && p.c1 && p.c2) {
+        if (u < 0.5) p.mat.color.copy(p.c0).lerp(p.c1, u * 2)
+        else p.mat.color.copy(p.c1).lerp(p.c2, (u - 0.5) * 2)
+      }
+      p.sprite.position.set(
+        p.x + p.vx * age,
+        p.y + p.vy * age - 0.5 * p.gravity * age * age,
+        p.z + p.vz * age,
+      )
+      const sz = u < 0.5
+        ? p.size0 + (p.sizeMid - p.size0) * (u * 2)
+        : p.sizeMid + (p.size1 - p.sizeMid) * ((u - 0.5) * 2)
+      p.sprite.scale.set(sz, sz, 1)
+      p.mat.opacity = p.alpha0 * (1 - u * u)
+    }
+
+    // 5. Ejecting Rifle Shell Casings
+    for (let i = this.#casings.length - 1; i >= 0; i--) {
+      const c = this.#casings[i]
+      const age = time - c.born
+      if (age < 0) continue
+      if (age >= c.life) {
+        c.mesh.removeFromParent()
+        this.#casings.splice(i, 1)
+        continue
+      }
+      const y = c.y + c.vy * age - 0.5 * 240 * age * age
+      if (y <= c.groundY + 0.5) {
+        c.mesh.position.set(c.x + c.vx * 0.28, c.groundY + 0.5, c.z + c.vz * 0.28)
+        c.mesh.rotation.set(0, c.ry, Math.PI * 0.5)
+      } else {
+        c.mesh.position.set(c.x + c.vx * age, y, c.z + c.vz * age)
+        c.mesh.rotation.set(c.rx + c.spinX * age, c.ry + c.spinY * age, age * 12)
+      }
+    }
+  }
+
+  reset() {
+    for (const m of this.#missiles) {
+      m.root.removeFromParent()
+      for (const mt of m.matsToDispose ?? []) mt.dispose()
+    }
+    this.#missiles.length = 0
+    for (const b of this.#beams) {
+      b.group.removeFromParent()
+      for (const mt of b.mats ?? []) mt.dispose()
+    }
+    this.#beams.length = 0
+    for (const tr of this.#tracers) {
+      tr.mesh.removeFromParent()
+      for (const mt of tr.mats ?? []) mt.dispose()
+    }
+    this.#tracers.length = 0
+    for (const p of this.#particles) {
+      p.sprite.removeFromParent()
+      p.mat.dispose()
+    }
+    this.#particles.length = 0
+    for (const c of this.#casings) {
+      c.mesh.removeFromParent()
+    }
+    this.#casings.length = 0
+  }
+
+  dispose() {
+    this.reset()
+    this.#casingGeo.dispose()
+    this.#casingMat.dispose()
+    this.#planeGeo.dispose()
+    this.#axialCenterGeo.dispose()
+    this.#axialForwardGeo.dispose()
+    for (const list of Object.values(this.#quadrants)) {
+      for (const tex of list) tex?.dispose()
+    }
+    for (const tex of Object.values(this.#textures)) tex?.dispose()
+    this.#quadrants = {}
+    this.#textures = {}
+    this.#ready = false
+  }
+}

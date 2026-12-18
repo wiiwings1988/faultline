@@ -5,6 +5,7 @@ import {humanCrest} from '../human-crest.mjs'
 const symbols: Record<string, string> = {
   logo: humanCrest.hud,
   ore: '<path fill="#137194" stroke="#5dcee9" d="M2 11 5 6l4 3 5-7 5 6-1 4 4-2-1 7-9 5-8-4Z"/><path fill="#61d9ff" stroke="none" d="m5 7 4 3 2 11-5-7zm9-4 4 5-6 13L9 10zM21 12l-2 5-5 3z"/><path fill="#cff5ff" stroke="none" d="m14 4-2 16-2-10z"/>',
+  gas: '<path fill="#177844" stroke="#58eb96" d="M5 19V9l3-4h8l3 4v10Z"/><path fill="#52e890" stroke="none" d="M8 7h8l1 3H7Zm-1 5h10v5H7Z"/><path stroke="#b9ffd4" d="M10 3h4m-2 0v2"/>',
   pop: '<path d="M7 20v-5l5-2 5 2v5ZM4 9a2 2 0 1 0 .01 0ZM20 9a2 2 0 1 0 .01 0ZM4 19H1v-4l3-1M20 19h3v-4l-3-1"/><circle cx="12" cy="7" r="3.5"/>',
   advance: '<circle cx="12" cy="12" r="7"/><path d="M12 1v7m0 8v7M1 12h7m8 0h7"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/>',
   kills: '<path d="M8 6V4h8v2M4 9l3 8 3 1 2 3 2-3 3-1 3-8M9 13 7 9l4 3m4 1 2-4-4 3M2 4l4 4m16-4-4 4M3 21l4-4m14 4-4-4"/>',
@@ -25,6 +26,7 @@ const symbols: Record<string, string> = {
   striker: '<path fill="#415158" d="m9 4 3-2 3 2v3l-3 2-3-2ZM3 6h4l5 5 5-5h4l2 7-6-1-2 5H9l-2-5-6 1z"/><path d="M3 15v5h3v-5m15 0v5h-3v-5M9 19l-1 3m7-3 1 3M10 5h4"/><path stroke="#eeb76c" d="M11 13h2"/>',
   ranger: '<path fill="#34464e" d="m2 9 4-3 1 13-5 2zm20 0-4-3-1 13 5 2zM8 8l4-3 4 3v9l-4 4-4-4Z"/><path d="M3 13h3m12 0h3M3 17h3m12 0h3M11 9V2h2v7"/><path stroke="#eeb76c" d="M10 14h4"/>',
   firebat: '<path fill="#394952" d="m2 12 2-6 4-1 4 4 4-4 4 1 2 6-3 5-2-5-2 5-3 5-3-5-2-5-2 5Z"/><path d="M3 4h3M18 4h3m-11 0 2-2 2 2"/><path fill="#eeb76c" stroke="none" d="M12 15q-4-2-2-7l2 3 2-4q2 6-2 8Z"/>',
+  marine: '<path fill="#34464e" d="M2 14V9l3-3 4 1 3 3 4-4 5 2 1 6-3 5-5-2-4 2-5-3Z"/><circle cx="11.5" cy="6.5" r="4" fill="#235486"/><path d="M3 11h3m11 0 4 1-1 5-4-1Z"/><path stroke="#eeb76c" stroke-width="3" d="m5 14 16 7"/>',
   hq: '<path fill="#384b52" d="m5 7 3-3h8l3 3v4l3 3v6H2v-6l3-3Z"/><path d="M8 8h8M9 20v-6h6v6M5 8H2V3m17 5h3V3M4 14v4m16-4v4"/><path stroke="#eeb76c" d="M10 11h4"/>',
   bay: '<path fill="#34444c" d="M2 20V9l6-3 8 3V4h4v7l2 2v7Z"/><path d="M6 20v-8h10v8M3 6V4h9v4M8 17h6m-6-2h6"/><path stroke="#eeb76c" d="M18 6v5"/>',
   turret: '<path d="m5 20 2-6-3-4 3-4h10l3 4-3 4 2 6Z"/><path d="M9 10V2m6 8V2M3 20h18M9 17h6"/><path stroke="#eeb76c" d="M10 13h4"/>',

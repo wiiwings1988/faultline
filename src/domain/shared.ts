@@ -1,14 +1,24 @@
 // The simulation plane has two world axes. No camera or pixel scale enters a rule.
 import { FIREBAT, type FirebatState } from '../units/firebat.ts'
+import {
+  SC2_TERRAN_KINDS, SC2_TERRAN_STATS, isSc2Kind, isSc2ProtossKind, isSc2ZergKind,
+  type Sc2Race, type Sc2TerranKind,
+} from '../units/sc2-terran.ts'
+
+export type { Sc2Race }
 
 export const W = 2560, H = 1664, HZ = 20
-export type Scenario = 'classic' | 'training'
+export type Scenario = 'classic' | 'training' | 'sc2'
+export type RosterMode = 'custom' | 'sc2'
+export type SkinMode = 'custom' | 'sc2'
+export type VoiceLang = 'zh' | 'en'
 export type MapId = 'training' | 'coastal' | 'storm' | 'local'
 export function hasRelief(map?:MapId):map is 'storm'|'local'{return map==='storm'||map==='local'}
 const standardSize=Object.freeze({width:W,height:H})
 const stormSize=Object.freeze({width:128*64,height:128*64})
 export function mapSize(map:MapId='training'){return map==='local'?localRegion().size:map==='storm'?stormSize:standardSize}
-export type Kind = 'worker' | 'striker' | 'ranger' | 'firebat' | 'hq' | 'bay' | 'relay' | 'turret' | 'ore'
+export type LegacyKind = 'worker' | 'striker' | 'ranger' | 'firebat' | 'marine' | 'hq' | 'bay' | 'relay' | 'turret' | 'ore'
+export type Kind = LegacyKind | Sc2TerranKind
 export type Pos = { x: number, y: number }
 export type Rock = Pos & { r: number }
 export const rocks: Rock[] = [
@@ -25,7 +35,7 @@ export const ores: Pos[] = [
 
 // Time and cooldown in seconds. Range measures distance to the target's edge.
 export type Stat = {
-  name: string, r: number, hp: number, cost: number, time: number, pop: number, cap: number,
+  name: string, r: number, hp: number, cost: number, gas?: number, time: number, pop: number, cap: number,
   speed: number, range: number, damage: number, cd: number, sight: number, building: boolean
 }
 type Stats = Pick<Stat, 'r' | 'hp'> & Partial<Omit<Stat, 'name' | 'building' | 'r' | 'hp'>>
@@ -36,6 +46,19 @@ function stat(name: string, spec: Stats): Stat {
     range:0, damage:0, cd:0, sight:0, ...spec
   }
 }
+const sc2StatEntries = Object.fromEntries(
+  SC2_TERRAN_KINDS.map(k => {
+    const s = SC2_TERRAN_STATS[k]
+    const w = s.weapons[0]
+    return [k, {
+      name: s.name, r: s.r, hp: s.hp, cost: s.cost, gas: s.gas, time: s.time,
+      pop: s.pop, cap: s.cap, speed: s.speed,
+      range: w ? w.range : 0, damage: w ? w.damage * w.attacks : 0, cd: w ? w.cd : 0,
+      sight: s.sight, building: s.building,
+    } satisfies Stat]
+  }),
+) as Record<Sc2TerranKind, Stat>
+
 export const D: Record<Kind, Stat> = {
   worker: stat('采掘车', {
     r:15, hp:70, cost:50, time:5, pop:1, speed:94, range:25, damage:4, cd:1, sight:270
@@ -46,72 +69,202 @@ export const D: Record<Kind, Stat> = {
   ranger: stat('游隼战车', {
     r:17, hp:108, cost:95, time:7, pop:2, speed:87, range:178, damage:18, cd:.9, sight:325
   }),
-  firebat: stat('火蝠', {
+  firebat: stat('火蝠 07', {
     r:22, hp:240, cost:100, time:8, pop:2, speed:86, sight:290, range:FIREBAT.basicReach,
     // One second of continuous fire for the shared stats display.
     damage:FIREBAT.basicDps, cd:1
+  }),
+  // Shield-equipped GM sample. No production slot or supply reservation.
+  marine: stat('机枪兵', {
+    r:14, hp:55, speed:100, sight:300, range:160, damage:6, cd:.85
   }),
   hq: stat('指挥中枢', {r:82, hp:1350, cost:300, time:20, cap:22, sight:520}),
   bay: stat('铸造厂', {r:65, hp:710, cost:140, time:12, sight:375}),
   relay: stat('供能塔', {r:39, hp:370, cost:85, time:7, cap:16, sight:290}),
   turret: stat('哨戒塔', {r:36, hp:455, cost:130, time:11, range:215, damage:19, cd:.65, sight:340}),
   ore: stat('辉晶矿', {r:32, hp:6000}),
+  ...sc2StatEntries,
 }
 
-export type Action = 'move' | 'attack' | 'advance' | 'harvest' | 'build' | 'train' |
-  'stop' | 'hold' | 'rally' | 'cancel' | 'push' | 'cease'
+export type Action = 'move' | 'attack' | 'advance' | 'harvest' | 'return_cargo' | 'build' | 'halt_build' | 'train' |
+  'stop' | 'hold' | 'rally' | 'cancel' | 'push' | 'cease' |
+  'patrol' | 'research' | 'ability' | 'repair' | 'load'
 export type Command = {
-  ids: number[], action: Action, x?: number, y?: number, target?: number, kind?: Kind, append?: boolean
+  ids: number[], action: Action, x?: number, y?: number, target?: number,
+  kind?: Kind, append?: boolean, ability?: string, upgrade?: string
 }
 // Detached snapshot. Build and progress are 0..1. Angle in radians from +x toward +y.
 export type Entity = Pos & {
-  id: number, kind: Kind, team: number, hp: number, angle: number, moving?: boolean,
-  cargo?: number, firing?: boolean, order?: string, target?: number, build?: number,
-  queue?: Kind[], progress?: number, rally?: Pos, firebat?: FirebatState, started?: boolean
+  id: number, kind: Kind, team: number, hp: number, maxHp?: number, angle: number, hullAngle?: number, moving?: boolean,
+  cargo?: number, gasCargo?: number, reserve?: number, activeGas?: boolean, halted?: boolean, gathering?: boolean,
+  firing?: boolean, order?: string, target?: number, build?: number,
+  queue?: Kind[], progress?: number, reactorJob?: Kind, reactorProgress?: number, rally?: Pos, firebat?: FirebatState, started?: boolean,
+  energy?: number, maxEnergy?: number, shields?: number, maxShields?: number, powered?: boolean, armor?: number, flying?: boolean,
+  cloaked?: boolean, detected?: boolean, burrowed?: boolean, stimmed?: boolean,
+  combatReady?: boolean, aimAir?: boolean, shielded?: boolean, wireframeKey?: string,
+  moveRate?: number, attackRate?: number,
+  cargoCount?: number, cargoCap?: number, passengers?: Kind[], addonId?: number, parentId?: number,
+  research?: string, liberatorZone?: {x: number, y: number, r: number},
+  spell?: string, lifeRatio?: number, cooldowns?: Record<string, number>,
+  workers?: number, workersMax?: number
 }
 export type DamageKind = 'impact' | 'fire' | 'explosive'
+export type DeathType =
+  | 'normal'
+  | 'blast'
+  | 'fire'
+  | 'disintegrate'
+  | 'eviscerate'
+  | 'silentkill'
+  | 'electrocute'
+  | 'eat'
+  | 'squish'
+  | 'timeout'
+  | 'under_construction'
+  | 'salvage'
+  | 'remove'
+
+export const ALL_DEATH_TYPES: readonly DeathType[] = [
+  'normal', 'blast', 'fire', 'disintegrate', 'eviscerate', 'silentkill',
+  'electrocute', 'eat', 'squish', 'timeout', 'under_construction', 'salvage', 'remove',
+]
+
+export function defaultDeathTypeForCause(cause: DamageKind): DeathType {
+  if (cause === 'fire') return 'fire'
+  if (cause === 'explosive') return 'blast'
+  return 'normal'
+}
+
 export type FX = Pos & {
   type: 'shot' | 'hit' | 'blast' | 'mine' | 'ready' | 'hurt', tx?: number, ty?: number, team: number
+  shooterId?: number, style?: string, radius?: number, weaponEffect?: string
   // Hit and loss snapshots identify only the victim. A blast reports a
   // confirmed loss independently of the damage that caused it.
-  subject?: Pick<Entity,'id'|'kind'|'angle'>
+  subject?: Pick<Entity,'id'|'kind'|'angle'|'shielded'|'build'>
   cause?: DamageKind
+  deathType?: DeathType
 }
+export type ScannerZone = { x: number, y: number, r: number, team: number }
 export type Frame = {
-  tick: number, entities: Entity[], money: number, pop: number, cap: number,
-  winner: number | null, fx: FX[], note?: string, kills: number, map?:MapId
+  tick: number, entities: Entity[], money: number, gas?: number, pop: number, cap: number,
+  winner: number | null, fx: FX[], note?: string, kills: number, map?:MapId,
+  upgrades?: string[], rosterMode?: RosterMode, sweeps?: ScannerZone[],
+  playerRace?: Sc2Race, aiRace?: Sc2Race
 }
 
 export function military(e: Pick<Entity, 'kind'>): boolean {
-  return !D[e.kind].building && e.kind !== 'worker'
+  return !D[e.kind].building &&
+    e.kind !== 'worker' && e.kind !== 'sc2_scv' && e.kind !== 'sc2_mule' &&
+    e.kind !== 'sc2_drone' && e.kind !== 'sc2_probe' &&
+    e.kind !== 'sc2_larva' && e.kind !== 'sc2_egg' &&
+    e.kind !== 'sc2_overlord' && e.kind !== 'sc2_queen' && e.kind !== 'sc2_interceptor'
 }
 
-type Footprint = Pick<Entity, 'kind' | 'x' | 'y' | 'team' | 'hp' | 'started' | 'build'>
+type Footprint = Pick<Entity, 'kind' | 'x' | 'y' | 'team' | 'hp' | 'started' | 'build' | 'flying'>
 export function sightRadius(e: Footprint): number {
   if (e.hp <= 0 || e.started === false) return 0
   return (e.build ?? 1) >= 1 ? D[e.kind].sight : 110
 }
-export function visibleTo(team: number, p: Pos, entities: readonly Footprint[]): boolean {
+export function visibleTo(
+  team: number,
+  p: Pos,
+  entities: readonly Footprint[],
+  map?: MapId,
+  sweeps?: readonly ScannerZone[],
+): boolean {
+  if (sweeps?.some(s => s.team === team && (s.x - p.x) ** 2 + (s.y - p.y) ** 2 <= s.r ** 2)) return true
+  const checkElevation = map && hasRelief(map) && entities.some(e => isSc2Kind(e.kind))
+  const targetH = checkElevation ? stormRegion(map).heightAt(p.x, p.y) : 0
   return entities.some(e => {
     if (e.team !== team) return false
     const radius = sightRadius(e)
-    return radius > 0 && (e.x - p.x) ** 2 + (e.y - p.y) ** 2 <= radius ** 2
+    if (radius <= 0 || (e.x - p.x) ** 2 + (e.y - p.y) ** 2 > radius ** 2) return false
+    if (!checkElevation) return true
+    const flying = e.flying ?? (isSc2Kind(e.kind) ? SC2_TERRAN_STATS[e.kind].flying : false)
+    if (flying) return true
+    const viewerH = stormRegion(map).heightAt(e.x, e.y)
+    return targetH <= viewerH + 24
   })
+}
+
+export function isGasExtractorKind(kind: Kind): boolean {
+  return kind === 'sc2_refinery' || kind === 'sc2_extractor' || kind === 'sc2_assimilator'
+}
+
+export function isOnSc2Creep(p: Pos, entities: readonly Footprint[]): boolean {
+  for (const e of entities) {
+    if (e.hp <= 0 || e.started === false || (e.build ?? 1) < 1) continue
+    if (e.kind === 'sc2_hatchery' || e.kind === 'sc2_lair' || e.kind === 'sc2_hive') {
+      if ((e.x - p.x) ** 2 + (e.y - p.y) ** 2 <= 336 ** 2) return true
+    } else if (e.kind === 'sc2_creep_tumor') {
+      if ((e.x - p.x) ** 2 + (e.y - p.y) ** 2 <= 296 ** 2) return true
+    }
+  }
+  return false
+}
+
+export function isInSc2PowerMatrix(p: Pos, entities: readonly Footprint[], team: number): boolean {
+  for (const e of entities) {
+    if (e.team !== team || e.hp <= 0 || e.started === false || (e.build ?? 1) < 1) continue
+    if (e.kind === 'sc2_pylon') {
+      if ((e.x - p.x) ** 2 + (e.y - p.y) ** 2 <= 212 ** 2) return true
+    } else if (e.kind === 'sc2_warp_prism_phasing') {
+      if ((e.x - p.x) ** 2 + (e.y - p.y) ** 2 <= 132 ** 2) return true
+    }
+  }
+  return false
+}
+
+export function findOpenGeyser(p: Pos, entities: readonly Footprint[], maxDist = 76): Footprint | undefined {
+  let best: Footprint | undefined
+  let bestD = maxDist
+  for (const e of entities) {
+    if (e.kind !== 'sc2_geyser' || e.hp <= 0) continue
+    const d = Math.hypot(e.x - p.x, e.y - p.y)
+    if (d > bestD) continue
+    const taken = entities.some(
+      b => isGasExtractorKind(b.kind) && b.hp > 0 && Math.hypot(b.x - e.x, b.y - e.y) < 32,
+    )
+    if (!taken) { best = e; bestD = d }
+  }
+  return best
 }
 
 // The preview sees only known entities. The authoritative check also sees hidden blockers.
 export function siteAllowed(kind: Kind, p: Pos, entities: readonly Footprint[], team = 0, map:MapId = 'training'): boolean {
-  if (!D[kind]?.building || kind === 'ore') return false
+  if (!D[kind]?.building || kind === 'ore' || kind === 'sc2_mineral' || kind === 'sc2_geyser') return false
+  if (isGasExtractorKind(kind)) {
+    const geyser = findOpenGeyser(p, entities)
+    return !!geyser && visibleTo(team, geyser, entities, map)
+  }
+  if (
+    isSc2ZergKind(kind) &&
+    kind !== 'sc2_hatchery' && kind !== 'sc2_extractor' && kind !== 'sc2_creep_tumor' &&
+    !isOnSc2Creep(p, entities)
+  ) {
+    return false
+  }
+  if (
+    isSc2ProtossKind(kind) &&
+    kind !== 'sc2_nexus' && kind !== 'sc2_pylon' && kind !== 'sc2_assimilator' &&
+    !isInSc2PowerMatrix(p, entities, team)
+  ) {
+    return false
+  }
   const r = D[kind].r
   const blocked = (q: Pos, radius: number) => Math.hypot(q.x - p.x, q.y - p.y) < r + radius + 12
   const {width,height}=mapSize(map)
+  const sc2Mode = isSc2Kind(kind)
+  const rocksToCheck = sc2Mode && map === 'local'
+    ? mapLayout(map).rocks.filter(rk => !localRegion().vents.some(v => Math.hypot(v.x - rk.x, v.y - rk.y) < 16))
+    : mapLayout(map).rocks
   return p.x >= r + 16 && p.y >= r + 16 && p.x <= width - r - 16 && p.y <= height - r - 16
-    && visibleTo(team, p, entities)
+    && visibleTo(team, p, entities, map)
     && (map !== 'storm' || stormBuildable(p,r+12))
     && (map !== 'local' || localRegion().buildable(p,r+12))
     && (map !== 'coastal' || coastalWalkable(p,r+12))
-    && !mapLayout(map).rocks.some(b => blocked(b, b.r))
-    && !entities.some(e => e.hp > 0 && D[e.kind].building && blocked(e, D[e.kind].r))
+    && !rocksToCheck.some(b => blocked(b, b.r))
+    && !entities.some(e => e.hp > 0 && !(e.flying) && D[e.kind].building && blocked(e, D[e.kind].r))
 }
 
 

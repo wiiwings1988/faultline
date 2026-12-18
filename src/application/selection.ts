@@ -1,10 +1,27 @@
 import {D, military, type Entity} from '../domain/shared.ts'
+import {sc2DataUnitForKind} from '../units/sc2-gamedata.generated.ts'
+
+function subgroupPriorityOf(e: Entity): number {
+  const dataUnit = sc2DataUnitForKind(e.kind)
+  if (dataUnit) return dataUnit.subgroupPriority
+  if (e.kind === 'firebat') return 82
+  if (e.kind === 'sc2_ghost' || e.kind === 'sc2_raven') return 89
+  if (military(e)) return 60
+  if (!D[e.kind].building) return 12
+  return 5
+}
 
 export class Selection {
   private ids = new Set<number>()
   readonly groups = new Map<string,number[]>()
 
-  current(entities:Entity[]) { return entities.filter(e=>this.ids.has(e.id)) }
+  current(entities:Entity[]) {
+    const out = entities.filter(e=>this.ids.has(e.id))
+    if (out.length > 1 && out.some(e => e.kind.startsWith('sc2_'))) {
+      out.sort((a, b) => subgroupPriorityOf(b) - subgroupPriorityOf(a))
+    }
+    return out
+  }
   includes(e:Entity) { return this.ids.has(e.id) }
 
   choose(items:Entity[], entities:Entity[], append=false) {

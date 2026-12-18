@@ -1,9 +1,14 @@
 import { FirebatCycle } from './firebat-cycle.ts'
-import { D, HZ, type Action, type DamageKind, type Kind, type Pos } from './shared.ts'
+import type { Sc2ActorRuntimeState } from './sc2-data/state.ts'
+import { SC2_TERRAN_STATS, isSc2Kind } from '../units/sc2-terran.ts'
+import {
+  D, HZ, defaultDeathTypeForCause, isGasExtractorKind,
+  type Action, type DamageKind, type DeathType, type Kind, type Pos,
+} from './shared.ts'
 
 export type Order = {
-  action: Extract<Action, 'move' | 'advance' | 'attack' | 'hold' | 'harvest' | 'build'>
-  x?: number, y?: number, target?: number
+  action: Extract<Action, 'move' | 'advance' | 'attack' | 'hold' | 'harvest' | 'return_cargo' | 'build' | 'patrol' | 'repair' | 'load' | 'ability'>
+  x?: number, y?: number, target?: number, originX?: number, originY?: number, ability?: string, buildKind?: Kind
 }
 
 export class Route {
@@ -22,19 +27,27 @@ export class Route {
   }
 }
 
-/** Only workers carry ore. An interruption clears work progress, never the cargo. */
+/** Workers carry minerals or vespene gas. Interruption clears work progress, never carried cargo. */
 export class Harvester {
   mine?: number
   cargo?: number
+  gasCargo = 0
+  gasInsideTicks = 0
+  activelyWorking = false
   private ticks = 0
 
   reset(): void { this.ticks = 0 }
 
-  extract(ore: Actor): boolean {
+  extract(ore: Actor, yieldAmount = 8, durationSec = 1.45): boolean {
     const pulse = this.ticks % 5 === 0
-    if (++this.ticks >= Math.round(HZ*1.45)) {
-      this.cargo = Math.min(ore.hp,8)
-      ore.hp -= this.cargo
+    if (++this.ticks >= Math.round(HZ * durationSec)) {
+      if (isGasExtractorKind(ore.kind)) {
+        this.gasCargo = Math.min(ore.geyserReserve, yieldAmount)
+        ore.geyserReserve = Math.max(0, ore.geyserReserve - this.gasCargo)
+      } else {
+        this.cargo = Math.min(ore.hp, yieldAmount)
+        ore.hp -= this.cargo
+      }
       this.reset()
     }
     return pulse
@@ -46,59 +59,163 @@ export class Harvester {
     this.reset()
     return delivered
   }
+
+  unloadGas(): number {
+    const delivered = this.gasCargo
+    this.gasCargo = 0
+    this.reset()
+    return delivered
+  }
 }
 
 /** Production belongs to the building. The queue reserves supply until spawn or cancellation. */
 export class ProductionQueue {
   private readonly queue: Kind[] = []
   progress = 0
+  /** Second parallel slot unlocked when attached to an SC2 Reactor. */
+  reactorJob?: Kind
+  reactorProgress = 0
   rally?: Pos
 
   get jobs(): readonly Kind[] { return this.queue }
   get full(): boolean { return this.queue.length >= 5 }
 
-  enqueue(kind: Kind): void {
-    if (!this.full) this.queue.push(kind)
+  enqueue(kind: Kind, maxQueue = 5): boolean {
+    if (this.queue.length >= maxQueue) return false
+    this.queue.push(kind)
+    return true
   }
 
   cancel(): Kind | undefined {
+    if (this.reactorJob && this.queue.length === 0) {
+      const r = this.reactorJob
+      this.reactorJob = undefined
+      this.reactorProgress = 0
+      return r
+    }
     const last = this.queue.pop()
     if (!this.jobs.length) this.progress = 0
     return last
   }
 
-  step(): Kind | undefined {
+  step(rate = 1): Kind | undefined {
     const job = this.jobs[0]
     if (!job) return
-    this.progress = Math.min(1, this.progress + 1 / (D[job].time * HZ))
+    this.progress = Math.min(1, this.progress + rate / (Math.max(1, D[job].time) * HZ))
     if (this.progress < .999999) return
     this.progress = 0
     return this.queue.shift()
+  }
+
+  stepWithReactor(hasReactor: boolean, rate = 1): Kind[] {
+    const finished: Kind[] = []
+    if (hasReactor && !this.reactorJob && this.queue.length >= 2) {
+      const second = this.queue[1]
+      const reactorEligible = !isSc2Kind(second) || !SC2_TERRAN_STATS[second].needsTechLab
+      if (reactorEligible) {
+        this.reactorJob = second
+        this.queue.splice(1, 1)
+        this.reactorProgress = 0
+      }
+    }
+    const primary = this.step(rate)
+    if (primary) finished.push(primary)
+    if (this.reactorJob) {
+      this.reactorProgress = Math.min(1, this.reactorProgress + rate / (Math.max(1, D[this.reactorJob].time) * HZ))
+      if (this.reactorProgress >= .999999) {
+        finished.push(this.reactorJob)
+        this.reactorJob = undefined
+        this.reactorProgress = 0
+      }
+    }
+    return finished
   }
 }
 
 export class Actor {
   readonly id: number
-  readonly kind: Kind
+  kind: Kind
   readonly team: number
   x: number
   y: number
   angle: number
+  hullAngle: number
   hp: number
+  maxHp: number
   build = 1
   started = true
   moving = false
   damage = 0
   fatalCause: DamageKind = 'impact'
+  fatalDeathType: DeathType = 'normal'
+  noKillCredit = false
+  helpTargetId?: number
+  helpTicks = 0
   flash = 0
   cooldown = 0
+  cooldownAir = 0
   focus?: number
+
+  // SC2 extended state
+  shields = 0
+  maxShields = 0
+  energy = 0
+  maxEnergy = 0
+  flying = false
+  cloaked = false
+  fieldCloakTicks = 0
+  burrowed = false
+  stimTicks = 0
+  afterburnerTicks = 0
+  slowTicks = 0
+  armorDebuffTicks = 0
+  empRevealTicks = 0
+  chronoTicks = 0
+  guardianShieldTicks = 0
+  prismaticTicks = 0
+  barrierTicks = 0
+  barrierHp = 0
+  larvaTicks = 120
+  injectTicks = 0
+  eggTarget?: Kind
+  eggCount = 1
+  readonly interceptorIds: number[] = []
+  outOfCombatTicks = 200
+  timedLifeTicks = 0
+  timedLifeMax = 0
+  spellAnim?: string
+  spellTicks = 0
+  extraSupply = false
+  geyserReserve = 2250
+  hostGeyserId?: number
+  activeMinerId?: number
+  builderId?: number
+  buildSpotIdx = 0
+  buildRoamTicks = 0
+  addonId?: number
+  parentId?: number
+  garrisonId?: number
+  readonly cargoIds: number[] = []
+  researchJob?: string
+  researchProgress = 0
+  morphTarget?: Kind
+  morphTicks = 0
+  morphTotal = 0
+  readonly abilityCds = new Map<string, number>()
+  lockTargetId?: number
+  lockTicks = 0
+  castAbility?: string
+  castTargetId?: number
+  castPoint?: Pos
+  castTicks = 0
+  liberatorZone?: {x: number, y: number, r: number}
 
   readonly harvester?: Harvester
   readonly route = new Route()
   private readonly commands: Order[] = []
   readonly factory?: ProductionQueue
-  readonly firebat?: FirebatCycle
+  firebat?: FirebatCycle
+  sc2Data?: Sc2ActorRuntimeState
 
   constructor(id: number, kind: Kind, team: number, p: Pos) {
     this.id = id
@@ -107,24 +224,101 @@ export class Actor {
     this.x = p.x
     this.y = p.y
     this.angle = team ? 2.5 : -.64
+    this.hullAngle = this.angle
     this.hp = D[kind].hp
-    if (kind === 'worker') this.harvester = new Harvester()
-    if (kind === 'hq' || kind === 'bay') this.factory = new ProductionQueue()
+    this.maxHp = D[kind].hp
+    if (
+      kind === 'worker' || kind === 'sc2_scv' || kind === 'sc2_mule' ||
+      kind === 'sc2_drone' || kind === 'sc2_probe'
+    ) {
+      this.harvester = new Harvester()
+    }
+    if (
+      kind === 'hq' || kind === 'bay' ||
+      kind === 'sc2_command_center' || kind === 'sc2_orbital_command' || kind === 'sc2_planetary_fortress' ||
+      kind === 'sc2_barracks' || kind === 'sc2_factory' || kind === 'sc2_starport' ||
+      kind === 'sc2_hatchery' || kind === 'sc2_lair' || kind === 'sc2_hive' ||
+      kind === 'sc2_nexus' || kind === 'sc2_gateway' || kind === 'sc2_warpgate' ||
+      kind === 'sc2_robotics_facility' || kind === 'sc2_stargate'
+    ) {
+      this.factory = new ProductionQueue()
+    }
     if (kind === 'firebat') this.firebat = new FirebatCycle()
+    if (isSc2Kind(kind)) {
+      const spec = SC2_TERRAN_STATS[kind]
+      this.flying = spec.flying
+      if (spec.shields) {
+        this.maxShields = spec.shields
+        this.shields = spec.shields
+      }
+      if (spec.permanentCloak) this.cloaked = true
+      if (spec.energyMax) {
+        this.maxEnergy = spec.energyMax
+        this.energy = spec.energyStart ?? 50
+      }
+    }
+  }
+
+  morphKind(next: Kind): void {
+    const ratio = this.maxHp > 0 ? Math.min(1, this.hp / this.maxHp) : 1
+    const shieldRatio = this.maxShields > 0 ? Math.min(1, this.shields / this.maxShields) : 1
+    this.kind = next
+    this.maxHp = D[next].hp
+    this.hp = Math.max(1, Math.round(this.maxHp * ratio))
+    if (isSc2Kind(next)) {
+      const spec = SC2_TERRAN_STATS[next]
+      this.flying = spec.flying
+      this.cloaked = Boolean(spec.permanentCloak)
+      if (spec.shields) {
+        this.maxShields = spec.shields
+        this.shields = Math.round(this.maxShields * shieldRatio)
+      } else {
+        this.maxShields = 0
+        this.shields = 0
+      }
+      if (spec.energyMax && this.maxEnergy === 0) {
+        this.maxEnergy = spec.energyMax
+        this.energy = spec.energyStart ?? 50
+      }
+      if (
+        !this.factory && (
+          next === 'sc2_lair' || next === 'sc2_hive' ||
+          next === 'sc2_orbital_command' || next === 'sc2_planetary_fortress' ||
+          next === 'sc2_gateway' || next === 'sc2_warpgate'
+        )
+      ) {
+        ;(this as {factory?: ProductionQueue}).factory = new ProductionQueue()
+      }
+    }
   }
 
   get ready(): boolean { return this.build >= 1 && this.hp > 0 }
-  get mobile(): boolean { return !D[this.kind].building }
+  get mobile(): boolean { return this.flying || !D[this.kind].building }
   get orders(): readonly Order[] { return this.commands }
   get busy(): boolean { return this.commands.length >= 32 }
   get order(): Order | undefined { return this.orders[0] }
 
   // Sim resolves all damage together. Capture the first lethal crossing,
   // even if this particular hit has no visual event on the current tick.
-  accumulateDamage(amount: number, cause: DamageKind): void {
+  accumulateDamage(amount: number, cause: DamageKind, deathType?: DeathType): void {
+    let remaining = amount
+    if (this.barrierTicks > 0 && this.barrierHp > 0) {
+      const blocked = Math.min(this.barrierHp, remaining)
+      this.barrierHp -= blocked
+      remaining -= blocked
+      if (remaining <= 0) {
+        this.outOfCombatTicks = 0
+        return
+      }
+    }
     const previous = this.damage
-    this.damage += amount
-    if (previous < this.hp && this.damage >= this.hp) this.fatalCause = cause
+    this.damage += remaining
+    this.outOfCombatTicks = 0
+    const totalVitals = this.hp + this.shields
+    if (previous < totalVitals && this.damage >= totalVitals) {
+      this.fatalCause = cause
+      this.fatalDeathType = deathType ?? defaultDeathTypeForCause(cause)
+    }
   }
 
   enqueue(order: Order): void {
