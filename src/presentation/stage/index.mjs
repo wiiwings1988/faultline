@@ -11,6 +11,7 @@ import {Range} from './range.mjs'
 import {FieldDepth} from './depth.mjs'
 import {EnvironmentControls} from './environment-controls.mjs'
 import {Effects,Guides} from './feedback.mjs'
+import {MenuDiorama} from './menu-diorama.mjs'
 
 export class Stage {
   scene=new T.Scene()
@@ -56,7 +57,7 @@ export class Stage {
     if(this.whitebox.root.visible&&this.region)this.whitebox.setMap(this.map)
     return settings
   }
-  mountEnvironmentControls(parent,selectMap,debugDeath,inspectMap){
+  mountEnvironmentControls(parent,selectMap,debugDeath,inspectMap,debugMarine,voicePack=undefined){
     const trigger=debugDeath && ((cause,preview)=>{
       const ids=debugDeath(cause)
       if(preview) this.actors.previewExplosion(ids,preview)
@@ -66,7 +67,7 @@ export class Stage {
         this.configureEnvironment({fogVisible:false})
         this.focusStorm(place)
         this.controls.refresh()
-      },inspectMap)
+      },inspectMap,debugMarine,voicePack)
   }
   focusStorm(place){
     const point=this.region?.views[place]
@@ -111,8 +112,12 @@ export class Stage {
     const time=frame.tick/HZ
     // Transfer an existing pose before sync releases units removed by the snapshot.
     this.actors.respond(frame.fx,time,playAt,frame.winner!=null)
-    for(const f of frame.fx) if(!f.subject) this.effects.add(f,time)
     this.actors.sync(frame.entities)
+    // A shooter can arrive and fire on its very first visible simulation step.
+    for(const f of frame.fx) {
+      if(f.type==='shot' && f.shooterId!==undefined)this.actors.fire(f.shooterId,time)
+      else if(!f.subject)this.effects.add(f,time)
+    }
     this.previous=new Map(this.current.map(e=>[e.id,e]))
     this.current=frame.entities
     if(frame.tick!==this.progressTick || frame.tick===0)this.frameProgress=0
@@ -126,6 +131,12 @@ export class Stage {
   }
   get ventTail(){return this.actors.ventTail}
   pick(p){return this.actors.pick(p,this.camera)}
+  drawMenu(state,now) {
+    this.controls?.render(true)
+    this.previousDraw=null
+    this.menuDiorama??=new MenuDiorama(this.actors)
+    this.menuDiorama.draw(this.renderer,this.camera.rect,state,now)
+  }
   draw(view,ping,now,live,playAt) {
     // UI updates do not require another GPU pass for a stationary, paused field.
     const key=[view.view.x,view.view.y,view.view.w,view.mode,
@@ -165,6 +176,7 @@ export class Stage {
   }
   dispose(){
     if(this.disposed)return;this.disposed=true
+    this.menuDiorama?.dispose()
     this.effects.reset()
     this.actors.dispose()
     this.guides.dispose()

@@ -1,6 +1,6 @@
 # 资产入库与版本
 
-从[兵种制作卡](../docs/units/template/Template.md)追溯设计版本。方向图与审阅材料放在 `docs/units/<id>/`，随源码包交接。原始外部参考单独留档。制作人确认造型后再按图建立高低模，具体格式见[兵种开发规范](../docs/Soldier-Engineering.md)。战场只加载正式运行资源。
+从[单位设定集与制作卡](../docs/units/template/Template.md)追溯设计版本。多视图、部件图与审阅材料放在 `docs/units/<id>/`，随源码包交接。原始外部参考单独留档。制作人确认造型后再按图建立高低模，具体格式见[兵种开发规范](../docs/Soldier-Engineering.md)。战场只加载正式运行资源。
 
 模型和图集按 `assets/units/<id>/<两位版本号>/` 放置，源文件在 `tools/art/<id>/<两位版本号>/`。一件资产只有一个正式资源目录。复审改版另开版本，检查清单和运行时导入必须指向同一版本。不要加载个人路径、符号链接、网络地址或旧演练页。版本化 GLB 与图集随源码保存。
 
@@ -10,13 +10,33 @@
 
 ## 人族阵营标志
 
-[共用配置](../src/presentation/human-crest.mjs)的 `activeId` 同时控制 HUD 标题和火蝠胸徽的导出。只登记原版 `classic`，平面草案保留在设计卡。兵种肩章、编号和队色独立维护。
+[共用配置](../src/presentation/human-crest.mjs)的 `activeId` 同时控制 HUD 标题、火蝠胸徽和机枪兵 11 左肩徽的导出。只登记原版 `classic`，平面草案保留在设计卡。兵种肩章、编号和队色独立维护。
 
 定稿后在 `profiles` 登记两种画法。`hud` 为 24×24 的 SVG 路径，`plates` 为以挂点为原点、Y 轴向上的实心多边形列表，镂空用分片留出。模型负责比例、角度、厚度和贴合。
 
-在已登记版本之间切换只改 `activeId`。胸徽已合入模型，切换后依次执行 `npm run assets:firebat` 和 `npm run build`，让模型、图集和 HUD 同步更新。普通构建不重写已入库模型。
+在已登记版本之间切换只改 `activeId`。胸徽已合入模型，切换后依次执行 `npm run assets:firebat` 和 `npm run build`，让模型、图集和 HUD 同步更新。机枪兵肩徽按下节顺序重建并更新两个入口。普通构建不重写已入库模型。
 
-## 第一件资产
+## 机枪兵 11 · S01 装配与队色
+
+[整身高模](units/marine/11/Marine-11-High.glb)保留三个左臂分件，并提供[原位总成](units/marine/11/Marine-11-Arm.glb)以及 [L1](units/marine/11/Marine-11-L1.glb)、[L2](units/marine/11/Marine-11-L2.glb)、[L3](units/marine/11/Marine-11-L3.glb) 单件。使用 `npm run assets:marine11` 导出，再以 `npm run build:showcase` 更新[展示台](../UnitShowcase.html?part=split#marine11)。详见[建模说明](../tools/art/marine/11/README.md)。
+
+整局和前厅读取 [11 战场低模](units/marine/11/Marine-11-Field-Low.glb)。在整身高模导出后运行 `npm run assets:marine11:field`，生成同骨架、同贴图的[战场高模](units/marine/11/Marine-11-Field-High.glb)和低模。再运行 `npm run build`。见[当期预算](../src/units/marine.spec.json)。展示用原版动作不进入战场资产。
+
+## 机枪兵 10 · 静态造型
+
+[Marine-10-High.glb](units/marine/10/Marine-10-High.glb) 仅用于[同屏看样](../UnitShowcase.html?art=10#marine10)。执行 `npm run assets:marine10` 从 Python 曲面源导出，再用 `npm run build:showcase` 刷新展示。单一高模不进入整局。依赖与离线出图见[制作说明](../tools/art/marine/10/README.md)。
+
+## 机枪兵 09 · 展示样兵
+
+[高模](units/marine/09/Marine-09-High.glb)与[低模](units/marine/09/Marine-09-Low.glb)均为带标准蒙皮和内嵌动画的独立 GLB。重建、关节权重和动作来源见[建模说明](../tools/art/marine/09/README.md)。当前只接入[单位展示](../UnitShowcase.html#marine09)，整局资产和预算见 11。
+
+## 机枪兵 08
+
+[制作卡](../docs/units/marine/README.md)保留 08 的历史接入记录。从根目录执行 `npm run assets:marine` 由同一套模型源生成高低模和两队 HUD 头像。导出器将独立关节的颜色、表面参数与三张贴图装入 GLB。08 两档供旧版展示使用，HUD 图标和通讯头像仍沿用 08。玻璃与实心装甲分开渲染，面罩、肩甲、盾板和背包共同变色。
+
+用 `node tools/art/marine/08/studio/field.mjs` 输出低模待机图，追加 `--aim` 输出举枪俯视图。两张静帧留在制作卡目录。普通构建使用已经导出的资产。
+
+## 火蝠 07 与工业单位
 
 | 路径 | 用途 |
 | --- | --- |

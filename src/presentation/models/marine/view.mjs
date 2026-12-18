@@ -1,0 +1,168 @@
+import * as T from 'three'
+import {HZ} from '../../../domain/shared.ts'
+import {RIFLE_PULSES} from './flash.mjs'
+import {grip11} from './grip11.mjs'
+export const MARINE_SCALE=14
+const {smoothstep,clamp}=T.MathUtils
+const blending=action=>action.getEffectiveWeight()>0&&action.getEffectiveWeight()<1
+
+// The only time input is interpolated match time. Sampling all motions on one
+// rig keeps the shield, transparent lens and muzzle locked through blends.
+export class MarineView {
+  root=new T.Group()
+  local=new T.Group()
+  contactDecal=false
+  lastShot=-Infinity
+  stride=0
+  walking=0
+  constructor(asset,flashes,team){
+    const {suit,visor,additional}=asset.palette(team)
+    this.root.name=asset.glass?'marine.08':'marine.11'
+    this.root.add(this.local)
+    this.local.scale.setScalar(MARINE_SCALE)
+    this.rig=asset.rig.clone()
+    const joints=[]
+    this.rig.traverse(node=>joints.push(node))
+    this.body=new T.SkinnedMesh(asset.geometry,suit)
+    this.body.bindMode=T.DetachedBindMode
+    this.body.bind(new T.Skeleton(joints,joints.map(()=>new T.Matrix4())),new T.Matrix4())
+    this.body.boundingSphere=new T.Sphere(new T.Vector3(0,1,0),2.55)
+    this.body.castShadow=this.body.receiveShadow=true
+    this.helmet=this.rig.getObjectByName('Helmet')
+    this.socket=this.rig.getObjectByName('Muzzle')
+    this.mount=new T.Group()
+    this.mount.matrixAutoUpdate=false
+    this.local.add(this.body,this.mount)
+    // The inspection build has separate PBR layers. They share the
+    // detached skeleton, shot clock and shadow pose of the first batch.
+    if(additional)for(const {geometry,material} of additional){
+      const layer=new T.SkinnedMesh(geometry,material)
+      layer.bindMode=T.DetachedBindMode
+      layer.bind(this.body.skeleton,new T.Matrix4())
+      layer.boundingSphere=this.body.boundingSphere
+      layer.castShadow=layer.receiveShadow=true
+      this.local.add(layer)
+    }
+    if(asset.glass){
+      this.lens=new T.Mesh(asset.glass,visor)
+      this.lens.matrixAutoUpdate=false
+      this.local.add(this.lens)
+    }
+    this.flash=flashes.create(this.mount)
+    this.mixer=new T.AnimationMixer(this.rig)
+    this.actions={}
+    for(const clip of asset.clips){
+      const action=this.mixer.clipAction(clip)
+      action.clampWhenFinished=true
+      this.actions[clip.name]=action.setLoop(T.LoopOnce,1).play()
+    }
+    this.sample(0,0,0)
+    if(!asset.glass){
+      // 11's Idle frame zero is the assembled, closed two-hand bind.
+      this.grip=grip11(this.rig)
+      this.raiseFrom=0
+      this.lowerFrom=0
+      this.lowerAt=-Infinity
+    }
+  }
+  sample(idle,attack,age){
+    const {Idle,Walk,Basic,Fall}=this.actions
+    Idle.time=idle%Idle.getClip().duration
+    Walk.time=this.stride*Walk.getClip().duration
+    Basic.time=clamp(age,0,Basic.getClip().duration)
+    const walk=this.grip?smoothstep(this.walking,0,1):this.walking
+    Idle.setEffectiveWeight((1-attack)*(1-walk))
+    Walk.setEffectiveWeight((1-attack)*walk)
+    Basic.setEffectiveWeight(attack)
+    Fall.setEffectiveWeight(0)
+    this.apply()
+  }
+  apply(){
+    this.grip?.restore()
+    this.mixer.update(0)
+    this.rig.updateMatrixWorld(true)
+    if(this.grip){
+      const {Idle,Walk,Basic,Fall}=this.actions
+      if(blending(Idle)||blending(Walk)||blending(Basic)||blending(Fall))this.grip.lock()
+    }
+    if(this.lens){
+      this.lens.matrix.copy(this.helmet.matrixWorld)
+      this.lens.matrixWorldNeedsUpdate=true
+    }
+    this.mount.matrix.copy(this.socket.matrixWorld)
+    this.mount.matrixWorldNeedsUpdate=true
+  }
+  fire(time){
+    if(this.grip&&this.lastShot!==time)this.raiseFrom=this.actions.Basic.getEffectiveWeight()
+    this.lastShot=time
+  }
+  update(e,time){
+    const dt=clamp(time-(this.previous??time),0,.15)
+    this.previous=time
+    const distance=this.x===undefined?0:Math.hypot(e.x-this.x,e.y-this.z)
+    this.x=e.x;this.z=e.y
+    if(e.moving){
+      this.stride=(this.stride+distance/43)%1
+      if(this.grip&&this.lastShot!==-Infinity){
+        this.lowerFrom=this.actions.Basic.getEffectiveWeight()
+        this.lowerAt=time
+      }
+      this.lastShot=-Infinity
+    }
+    this.walking+=clamp((e.moving?1:0)-this.walking,-dt*8,dt*8)
+    const age=Math.max(0,time-this.lastShot)
+    if(this.grip){
+      // A shot is known when the snapshot arrives. The interpolated pose
+      // still has one tick to get there. Use it for the lift, keeping recoil
+      // and flashes on the unmodified event clock. Keep the rifle up between
+      // bursts, and ease out of the current pose when movement interrupts.
+      const active=this.lastShot!==-Infinity
+      const attack=active?
+        T.MathUtils.lerp(this.raiseFrom,1,smoothstep(time-this.lastShot,-1/HZ,RIFLE_PULSES[0]-.007))*(1-smoothstep(age,.88,1.12)):
+        this.lowerFrom*(1-smoothstep(time-this.lowerAt,0,.18))
+      this.sample(time+e.id*.319,attack,active?age:this.actions.Basic.time)
+      this.flash.update(age,e.id)
+      return
+    }
+    // Stay shouldered between consecutive bursts. Only release the stance
+    // after a full interval with no further command to fire.
+    const attack=this.raised?smoothstep(1.12-age,0,.24):
+      smoothstep(age,0,.045)*(1-smoothstep(age,.88,1.12))
+    this.raised=attack===1
+    this.sample(time+e.id*.319,attack,age)
+    this.flash.update(age,e.id)
+  }
+  fall(event){
+    this.flash.update(Infinity,event.subject.id)
+    const {Fall,...base}=this.actions
+    const weights=Object.values(base).map(action=>[action,action.getEffectiveWeight()])
+    // The aimed rifle has further to travel than the low carry. Ease out of
+    // the frozen live pose without firing again or snapping the shield across.
+    const release=.18+.18*base.Basic.getEffectiveWeight()
+    const duration=Fall.getClip().duration
+    let last=-1
+    return {
+      skin:this.local,scale:MARINE_SCALE,impact:.77,
+      origin:new T.Vector3(0,1.55,.08),contact:new T.Vector3(0,.035,-.84),
+      update:age=>{
+        const t=clamp(age,0,duration)
+        if(t<=last)return
+        last=t
+        const blend=smoothstep(t,0,release)
+        for(const [action,initial] of weights)action.setEffectiveWeight(initial*(1-blend))
+        Fall.time=t
+        Fall.setEffectiveWeight(blend)
+        this.apply()
+      }
+    }
+  }
+  dispose(){
+    this.flash.dispose()
+    this.mixer.stopAllAction()
+    this.mixer.uncacheRoot(this.rig)
+    this.body.skeleton.dispose()
+    this.root.removeFromParent()
+    this.root.clear()
+  }
+}
+

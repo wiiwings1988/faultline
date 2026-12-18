@@ -1,4 +1,5 @@
 import {DeathControl} from './gm-death.mjs'
+import {MarineControl} from './gm-marine.mjs'
 import {hasRelief,stormRegion} from '../../domain/shared.ts'
 
 /** Environment settings and separate, explicitly labelled match actions. */
@@ -6,7 +7,7 @@ export class EnvironmentControls {
   opened=false
   blocked=false
   disposed=false
-  constructor(parent,configure,snapshot,selectMap,overview,debugDeath,focusStorm,inspectMap){
+  constructor(parent,configure,snapshot,selectMap,overview,debugDeath,focusStorm,inspectMap,debugMarine,voicePack=undefined){
     this.snapshot=snapshot;this.configure=configure
     this.selectMap=selectMap
     this.root=document.createElement('section')
@@ -39,6 +40,7 @@ export class EnvironmentControls {
 #environment-storm-views{grid-column:1/-1;display:flex;gap:5px}
 #environment-storm-views button{flex:1;padding:6px 0;border:1px solid #52645f;background:#253a3e}
 #environment-map-panel{border-bottom:1px solid #556157;margin-bottom:11px;padding-bottom:8px}
+#gm-voice{border-bottom:1px solid #556157;margin-bottom:10px;padding-bottom:10px}
 #environment-map-panel summary{cursor:pointer;color:#d8c395;min-height:23px}
 #environment-map-panel summary span{float:right;color:#aab7a8;font-size:11px}
 #environment-map-panel[open] summary{margin-bottom:9px}
@@ -86,6 +88,17 @@ export class EnvironmentControls {
     this.close=this.root.querySelector('#gm-close')
     this.abort=new AbortController();const options={signal:this.abort.signal}
     if(debugDeath) this.death=new DeathControl(this.panel,debugDeath,options)
+    if(debugMarine) this.marine=new MarineControl(this.panel,debugMarine,options)
+    if(voicePack){
+      this.voicePack=voicePack
+      const voice=document.createElement('div')
+      voice.id='gm-voice'
+      voice.className='environment-options'
+      voice.innerHTML='<label for="gm-voice-pack">单位语音</label><select id="gm-voice-pack" aria-label="单位语音版本"><option value="sc1">1 代原版（默认）</option><option value="sc2">2 代中文</option></select>'
+      this.voiceSelect=voice.querySelector('#gm-voice-pack')
+      this.voiceSelect.addEventListener('change',e=>{this.voicePack.set(e.target.value);this.refresh()},options)
+      this.panel.querySelector('#environment-map-panel').before(voice)
+    }
     this.toggle.addEventListener('click',()=>this.setOpen(!this.opened),options)
     this.close.addEventListener('click',()=>this.setOpen(false),options)
     this.pendingMap=snapshot().map??'training'
@@ -189,6 +202,7 @@ export class EnvironmentControls {
   }
   refresh(){
     const s=this.snapshot(),q=id=>this.root.querySelector('#environment-'+id)
+    if(this.voiceSelect&&this.voicePack)this.voiceSelect.value=this.voicePack.get()
     const map=s.map??'training'
     if(this.lastMap!==map){this.pendingMap=map;this.lastMap=map}
     q('map').value=this.pendingMap
@@ -220,7 +234,10 @@ export class EnvironmentControls {
     q('message').textContent=s.error?'正式地表加载失败，已保留坐标白盒。':s.scene==='whitebox'?'白盒里可调风力和风向观察排烟。切换地表可查看天气、植被与菌毯。':'场景显示即时生效。雷暴仅在降雨时呈现。'
   }
   render(blocked,view){
-    if(this.opened && view) this.death?.render(view)
+    if(this.opened && view) {
+      this.death?.render(view)
+      this.marine?.render(view)
+    }
     const next=!!blocked
     if(next&&!this.blocked){this.blocked=true;this.setOpen(false,false)}
     else this.blocked=next

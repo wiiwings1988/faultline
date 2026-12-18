@@ -1,5 +1,5 @@
 import type {Control,HudView,InputPort} from '../application/contracts.ts'
-import type {Kind,Entity,Pos,Frame,MapId} from '../domain/shared.ts'
+import type {Kind,Entity,Pos,Frame,MapId,Scenario} from '../domain/shared.ts'
 import {ProductionSettings,type Plan,type PlanView} from './production-settings.ts'
 
 type Orders = {actions(tab:Kind):Control[], dispatch(tab:Kind,id:string):void, configure(value:Plan):void}
@@ -10,6 +10,8 @@ const tabs:Kind[]=['bay','hq','relay','turret']
 
 /** Routes both keyboard and button gestures according to the visible panel. */
 export class ConsoleInput {
+  shelled=false
+  navigate?:(target:'home'|'versus')=>void
   private tab?:Kind
   private settings=new ProductionSettings()
   private opening=true
@@ -31,6 +33,16 @@ export class ConsoleInput {
   get open():boolean { return !!this.tab }
   close():void { this.tab=undefined; this.quick=undefined; this.settings.confirm=false }
   selectMap(map:MapId):void {this.close();this.opening=true;this.port.selectMap(map)}
+  launch(scenario:Scenario,map:MapId,mapName=''):void {
+    this.close()
+    this.opening=true
+    if (this.port.launch) this.port.launch(scenario,map,mapName)
+    else this.port.selectMap(map)
+  }
+  leave():void {
+    this.close()
+    this.port.leave?.()
+  }
 
   // A tap pins the full panel. A held B chord only borrows the bottom command deck.
   pressProduction(time:number):void {
@@ -61,6 +73,8 @@ export class ConsoleInput {
     this.port.group(n,save,twice)
   }
   use(id:string,shift=false):void {
+    if (id==='menu') { this.leave(); this.navigate?.('home'); return }
+    if (id==='lobby') { this.leave(); this.navigate?.('versus'); return }
     if (id==='restart'||id==='scenario') { this.close(); this.opening=true }
     if (this.port.modal) return this.port.use(id)
     if (id==='production') {

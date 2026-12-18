@@ -31,7 +31,7 @@ export class BattlefieldInput {
     arena.addEventListener('pointerleave',()=>{this.pointer=null},options)
     arena.addEventListener('wheel',e=>{
       e.preventDefault()
-      if (!this.port.modal) camera.zoom(point(e),e.deltaY)
+      if (!this.desk.shelled && !this.port.modal) camera.zoom(point(e),e.deltaY)
     },{...options,passive:false})
     window.addEventListener('keydown',e=>this.key(e),options)
     window.addEventListener('keyup',e=>{
@@ -55,7 +55,7 @@ export class BattlefieldInput {
   }
   update(dt:number) {
     this.arena.style.cursor=this.pan?'grabbing':this.port.mode?'crosshair':'default'
-    if (this.port.modal) { this.clear(); return }
+    if (this.desk.shelled || this.port.modal) { this.clear(); return }
     if (this.drag||this.pan) return
     const rect=this.camera.rect, p=this.pointer, keys=this.held
     const dx=+(keys.has('arrowright')||!!p&&p.x>rect.right-6) - +(keys.has('arrowleft')||!!p&&p.x<rect.left+6)
@@ -69,7 +69,7 @@ export class BattlefieldInput {
     return repeat
   }
   private down(e:PointerEvent) {
-    if (!this.port.ready||this.port.modal) return
+    if (this.desk.shelled||!this.port.ready||this.port.modal) return
     if (this.desk.open && e.button!==1) {
       this.desk.close()
       if (e.button===2)return
@@ -118,13 +118,21 @@ export class BattlefieldInput {
     this.port.choose(items,e.shiftKey)
   }
   private key(e:KeyboardEvent) {
-    if (e.isComposing||!this.port.ready) return
+    if (this.desk.shelled||e.isComposing||!this.port.ready) return
     const key=e.key.toLowerCase(), digit=/^\d$/.test(key)
     if ((e.ctrlKey||e.metaKey)&&!digit) return
     if (bindings[key]||key.startsWith('arrow')||digit||key==='escape') e.preventDefault()
     if (e.repeat) return
     const use=(id:string)=>this.desk.use(id)
-    if (this.port.modal==='end') { if (key==='enter') use('restart'); return }
+    if (this.port.modal==='end') {
+      if (key==='enter') use('restart')
+      else if (key==='escape') use('close')
+      return
+    }
+    if (this.port.frame.winner!==null && ['escape','enter','p'].includes(key)) {
+      use(key==='enter'?'restart':'score')
+      return
+    }
     if (this.port.modal) { if (['escape','enter','p','h',' '].includes(key)) use('close'); return }
     if (key==='b') { this.desk.pressProduction(e.timeStamp); return }
     if (key==='escape') { use(this.desk.open?'production':this.port.mode?'clear':'pause'); return }

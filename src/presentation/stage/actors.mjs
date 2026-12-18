@@ -1,6 +1,7 @@
 import * as T from 'three'
 import {D} from '../../domain/shared.ts'
 import {FirebatFactory} from '../models/firebat/index.mjs'
+import {MarineFactory} from '../models/marine/index.mjs'
 import {IndustrialFactory} from '../models/industrial/index.mjs'
 import {VolumeAsset} from '../effects/volume-asset.mjs'
 import {Casualty} from '../effects/casualty.mjs'
@@ -30,6 +31,8 @@ export class ActorLayer {
   industrial=new IndustrialFactory()
   volume=new VolumeAsset()
   firebat=new FirebatFactory(this.volume)
+  marine=new MarineFactory()
+  infantry={firebat:this.firebat,marine:this.marine}
   actors=new Map()
   fallen=new Map()
   ventTail=0
@@ -51,10 +54,10 @@ export class ActorLayer {
     this.contact=new T.PlaneGeometry(2,2).rotateX(-Math.PI/2)
     this.shade=new T.MeshBasicMaterial({map:new T.CanvasTexture(canvas),transparent:true,depthWrite:false})
   }
-  async load(){ await this.firebat.load() }
+  async load(){ await Promise.all(Object.values(this.infantry).map(factory=>factory.load())) }
   [Symbol.iterator]() { return this.actors.values() }
   add(e) {
-    const factory=e.kind==='firebat'?this.firebat:this.industrial
+    const factory=this.infantry[e.kind]??this.industrial
     const body=factory.create(e.kind,e.team)
     const relief=!!this.groundHeightAt
     const base=new T.Group()
@@ -156,6 +159,9 @@ export class ActorLayer {
     this.place(a,event.x,event.y,heading(event.subject))
     this.fallen.set(id,new Casualty(a,event,time,style,height,this.volume))
   }
+  fire(id,time) {
+    this.actors.get(id)?.body.fire?.(time)
+  }
   sync(entities) {
     const alive=new Set(entities.map(e=>e.id))
     for (const id of this.actors.keys()) if (!alive.has(id)) this.remove(id)
@@ -227,7 +233,7 @@ export class ActorLayer {
   dispose() {
     this.reset()
     this.industrial.dispose()
-    this.firebat.dispose()
+    for(const factory of Object.values(this.infantry))factory.dispose()
     this.volume.dispose()
     this.impacts.dispose()
     this.ring.dispose()

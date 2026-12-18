@@ -11,12 +11,18 @@ export class Session {
   frame!: Frame
   scenario:Scenario = 'training'
   mapId:MapId = 'training'
+  mapName = ''
+  autoStart = false
   playing = false
   modal:Modal = ''
   speed = 1
   muted = false
   mode = ''
+  surrendered = false
+  private ended=false
+  private peaks:Partial<Record<Kind,number>> = {}
   private opening=true
+  private selectDrop=false
   private message = ''
   private remaining = 0
   private alarm?:Pos & {tick:number}
@@ -38,9 +44,15 @@ export class Session {
   get chosen() { return this.selection.current(this.frame.entities) }
   private get allies() { return this.frame.entities.filter(e=>e.team===0) }
 
-  reset(scenario=this.scenario,map=this.mapId) {
+  reset(scenario=this.scenario,map=this.mapId,autoStart=this.autoStart) {
     this.voices?.silence()
+    this.autoStart=autoStart
+    if (map!=='local') this.mapName=''
     this.opening=true
+    this.ended=false
+    this.surrendered=false
+    this.peaks={}
+    this.selectDrop=false
     this.scenario=scenario
     this.mapId=map
     this.playing=false
@@ -52,14 +64,38 @@ export class Session {
     if(map==='training')this.match.reset(scenario)
     else this.match.reset(scenario,map)
   }
-  selectMap(map:MapId){this.reset(this.scenario,map)}
+  selectMap(map:MapId){this.reset(this.scenario,map,false)}
+  launch(scenario:Scenario,map:MapId,mapName=''){
+    this.mapName=map==='local'?mapName:''
+    this.reset(scenario,map,true)
+  }
+  leave(){
+    this.voices?.silence()
+    this.playing=false
+    this.mode=this.modal=this.message=''
+    this.ping=undefined
+    this.sync()
+  }
 
   accept(frame:Frame) {
+    const previous=this.frame
     this.frame=frame
+    const counts:Partial<Record<Kind,number>> = {}
+    for (const e of frame.entities) {
+      if (e.team===0 && e.hp>0 && e.started!==false) counts[e.kind]=(counts[e.kind]??0)+1
+    }
+    for (const [k,n] of Object.entries(counts) as [Kind,number][]) {
+      if (n>(this.peaks[k]??0)) this.peaks[k]=n
+    }
     if (!frame.tick) {
       this.choose(this.allies.filter(e=>e.kind===(this.scenario==='training'?'firebat':'hq')))
+    } else if (this.selectDrop) {
+      const deployed=this.allies.filter(e=>e.kind==='marine' && !previous.entities.some(p=>p.id===e.id))
+      if(deployed.length || frame.note) this.selectDrop=false
+      if(deployed.length) this.choose(deployed)
     }
     this.opening=false
+    if (!frame.tick && this.autoStart && frame.winner===null) this.start()
     this.voices?.accept(frame,this.running && !this.muted)
     this.selection.prune(frame.entities)
     if (!this.chosen.length) this.mode=''
@@ -71,7 +107,8 @@ export class Session {
         this.feedback.play('alarm')
       }
     }
-    if (frame.winner!==null && this.modal!=='end') {
+    if (frame.winner!==null && !this.ended) {
+      this.ended=true
       this.show('end')
       this.feedback.play(frame.winner===0?'win':'loss')
     }
@@ -86,7 +123,9 @@ export class Session {
     const selection=this.chosen
     return {frame:this.frame,selection,groups:this.selection.groups,actions:controls(selection),
       scenario:this.scenario,alarm:this.alarm,modal:this.modal,playing:this.playing,muted:this.muted,
-      mode:this.mode,message:this.message,speed:this.speed,view:this.camera.bounds(),cursor,...(this.mapId!=='training'?{map:this.mapId}:{})}
+      mode:this.mode,message:this.message,speed:this.speed,view:this.camera.bounds(),cursor,
+      peaks:{...this.peaks},...(this.surrendered?{surrendered:true}:{}),...(this.mapName?{mapName:this.mapName}:{}),
+      ...(this.mapId!=='training'?{map:this.mapId}:{})}
   }
 
   private say(text:string) { this.message=text; this.remaining=2.3 }
@@ -142,6 +181,17 @@ export class Session {
     this.choose(items)
   }
 
+  debugMarine(team:0|1):void {
+    if(this.opening || this.modal || this.frame.winner!==null || (team!==0 && team!==1)) return
+    const {x,y,w,h}=this.camera.bounds()
+    // Keep the opposing rifleman in view at close zoom and off the base ramp.
+    const offset=team===1 ? Math.min(128,w*.32,h*.5) : 0
+    this.start(false)
+    this.mode=''
+    if(team===0) this.selectDrop=true
+    this.match.debugMarine(team,{x:x+w/2-offset,y:y+h/2-offset*.5})
+  }
+
   debugDeath(cause:DamageKind):number[] {
     if(this.opening || this.modal || this.frame.winner!==null) return []
     if(cause!=='impact' && cause!=='fire' && cause!=='explosive') return []
@@ -157,7 +207,7 @@ export class Session {
   private issue(command:Omit<Command,'ids'>) {
     const units=this.chosen.filter(e=>e.team===0)
     const ids=units.map(e=>e.id)
-    if (!ids.length || this.modal) return
+    if (!ids.length || this.modal || this.frame.winner!==null) return
     this.start()
     this.match.command({...command,ids})
     if (!this.muted) this.voices?.input(command.action,units)
@@ -172,7 +222,30 @@ export class Session {
     }
     if (id==='restart') return this.reset()
     if (id==='scenario') return this.reset(this.scenario==='training'?'classic':'training')
-    if (this.modal==='end') return
+    if (id==='surrender') {
+      if (this.frame?.winner!==null) return
+      this.surrendered=true
+      this.modal=''
+      this.mode=''
+      this.voices?.silence()
+      this.match.surrender?.()
+      return
+    }
+    if (id==='score') {
+      if (this.frame?.winner!==null) this.show('end')
+      return
+    }
+    if (this.modal==='end') {
+      if (id==='close') this.show('')
+      return
+    }
+    if (this.frame?.winner!==null) {
+      if (id==='pause'||id==='help') return this.show('end')
+      if (id==='enemy') return this.camera.look(mapLayout(this.mapId).homes[1])
+      if (id==='alarm') { if (this.alarm) this.camera.look(this.alarm); return }
+      if (id==='hq') return this.quick('hq')
+      return
+    }
     if (id==='help') return this.show(this.modal==='help'?'':'help')
     if (id==='close') return this.show('')
     if (id==='pause') return this.modal?this.show(''):!this.playing?this.start():this.show('pause')
@@ -203,14 +276,14 @@ export class Session {
 
   map(p:Pos,right:boolean,append:boolean) {
     if (this.modal) return
-    if (right || (this.mode && !this.mode.startsWith('build:'))) this.target(p,right,append)
-    else this.camera.look(p)
+    if (this.frame.winner===null && (right || (this.mode && !this.mode.startsWith('build:')))) this.target(p,right,append)
+    else if (!right) this.camera.look(p)
   }
 
   target(p:Pos,right:boolean,append:boolean,hit?:Entity) {
     if (right && this.mode) { this.mode=''; return }
     const selected=this.chosen, first=selected[0]
-    if (!first || first.team!==0 || this.modal) return
+    if (!first || first.team!==0 || this.modal || this.frame.winner!==null) return
     let mode=this.mode
     if (!mode) {
       if (D[first.kind].building) {

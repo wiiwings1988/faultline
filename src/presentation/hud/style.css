@@ -311,3 +311,539 @@
   #hud .hud-top {gap:3px}
   #hud .hud-top :is([data-action="pause"],[data-action="start"]) {width:85px}
 }
+
+/* Full-bleed WebGL diorama canvas while the SC2 front-end shell is open */
+html.shell-active {
+  --top:0px;
+  --bottom:0px;
+}
+html.shell-active #labels {
+  display:none;
+}
+
+/* In-game pause tactical menu & SC2 multi-tab post-match score screen */
+#hud .hud-modal .pause-dialog {
+  width:min(540px,94vw);padding:24px 28px 26px;
+}
+#hud .hud-modal .pause-stats {
+  margin:0 0 18px;padding:12px 16px;background:#0c1211;box-shadow:var(--well);font:600 14px/1.4 var(--mono);color:var(--green);
+}
+#hud .hud-modal .pause-dialog > .pause-grid {
+  display:grid;grid-template-columns:1fr 1fr;gap:10px;
+}
+#hud .hud-modal .pause-grid button {
+  min-height:40px;width:100%;justify-content:center;color:var(--chalk);
+}
+#hud .hud-modal .pause-grid button.pause-primary {
+  grid-column:1/-1;min-height:44px;color:var(--gold);font-size:15px;
+}
+#hud .hud-modal .pause-grid button.pause-danger {
+  color:#f0a388;
+}
+
+#hud .hud-modal .score-dialog {
+  width:min(860px,95vw);padding:22px 26px 24px;
+}
+#hud .hud-modal .score-banner {
+  display:grid;grid-template-columns:56px minmax(0,1fr) auto;align-items:center;gap:16px;
+  padding:14px 18px;margin-bottom:12px;background:linear-gradient(100deg,#0c1618,#142228);box-shadow:var(--well);
+  border-left:4px solid var(--gold);
+}
+#hud .hud-modal .score-dialog[data-outcome="defeat"] .score-banner {
+  border-left-color:#d86a51;background:linear-gradient(100deg,#1c1110,#15181d);
+}
+#hud .hud-modal .score-crest {
+  width:54px;height:54px;display:grid;place-items:center;background:#080d0f;border:1px solid #596764;
+}
+#hud .hud-modal .score-crest .stamp {width:36px;height:36px;color:var(--gold)}
+#hud .hud-modal .score-dialog[data-outcome="defeat"] .score-crest .stamp {color:#e58b73}
+#hud .hud-modal .score-banner small {
+  display:block;font:700 11px/1.2 var(--mono);letter-spacing:2px;color:#8cc8dc;margin-bottom:3px;
+}
+#hud .hud-modal .score-banner h2 {
+  margin:0;text-align:left;font-size:24px;letter-spacing:3px;color:var(--gold);
+}
+#hud .hud-modal .score-dialog[data-outcome="defeat"] .score-banner h2 {color:#f09c84}
+#hud .hud-modal .score-banner p {
+  margin:4px 0 0;padding:0;text-align:left;font-size:13px;color:var(--steel);
+}
+#hud .hud-modal .score-meta {
+  display:grid;gap:4px;text-align:right;font-size:12px;color:var(--steel);
+}
+#hud .hud-modal .score-meta b {font-size:14px;color:var(--chalk)}
+
+#hud .hud-modal .score-tabs {
+  display:flex;gap:6px;margin-bottom:14px;border-bottom:1px solid #3c4845;padding-bottom:8px;
+}
+#hud .hud-modal .score-tabs button {
+  min-width:144px;padding:7px 16px;color:var(--steel);
+}
+#hud .hud-modal .score-tabs button.active {
+  color:var(--gold);
+}
+
+#hud .hud-modal .score-dialog > .score-kpis {
+  display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:12px;
+}
+#hud .hud-modal .score-kpis > div {
+  display:grid;gap:5px;padding:12px 14px;background:#0a1112;box-shadow:var(--well);text-align:left;
+}
+#hud .hud-modal .score-kpis span {font-size:12px;color:var(--steel)}
+#hud .hud-modal .score-kpis b {font:700 23px/1.1 var(--mono);color:var(--green)}
+
+#hud .hud-modal .score-dialog > .score-matchup {
+  display:grid;gap:7px;margin-bottom:12px;
+}
+#hud .hud-modal .matchup-row {
+  display:grid;grid-template-columns:68px 150px minmax(0,1fr) auto;align-items:center;gap:12px;
+  padding:10px 14px;background:#0c1415;box-shadow:var(--well);font-size:13px;color:var(--steel);
+}
+#hud .hud-modal .matchup-row.winner {border-left:3px solid var(--gold)}
+#hud .hud-modal .matchup-row.loser {border-left:3px solid #59615f;opacity:.88}
+#hud .hud-modal .matchup-row b {color:var(--chalk)}
+#hud .hud-modal .team-pill {
+  text-align:center;padding:2px 6px;font:700 11px/1.3 var(--mono);color:#fff;
+}
+#hud .hud-modal .team-pill.team-0 {background:#1e4d8c;border:1px solid #6ba7ff}
+#hud .hud-modal .team-pill.team-1 {background:#73261e;border:1px solid #ef7864}
+#hud .hud-modal .outcome-tag {
+  font-style:normal;font:700 13px/1 var(--mono);letter-spacing:1.5px;color:var(--gold);
+}
+#hud .hud-modal .matchup-row.loser .outcome-tag {color:#c78e7f}
+
+#hud .hud-modal .score-dialog > .score-highlights {
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:18px;
+}
+#hud .hud-modal .score-highlights > div {
+  display:flex;align-items:center;justify-content:space-between;padding:9px 14px;background:#0a1010;box-shadow:var(--well);
+  font-size:12px;color:var(--steel);
+}
+#hud .hud-modal .score-highlights b {font:700 16px var(--mono);color:var(--chalk)}
+
+#hud .hud-modal .score-dialog > .score-breakdown {
+  display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:18px;
+}
+#hud .hud-modal .score-col {
+  background:#0b1110;box-shadow:var(--well);padding:12px 14px;
+}
+#hud .hud-modal .score-col h3 {
+  margin:0 0 9px;padding-bottom:6px;border-bottom:1px solid #3f4842;font-size:13px;color:var(--gold);letter-spacing:1px;
+}
+#hud .hud-modal .score-col ul {
+  list-style:none;margin:0;padding:0;display:grid;gap:6px;
+}
+#hud .hud-modal .score-col li {
+  display:grid;grid-template-columns:116px minmax(0,1fr) 92px;align-items:center;gap:8px;
+  padding:5px 8px;background:#101817;font-size:12px;color:var(--steel);
+}
+#hud .hud-modal .score-unit {
+  display:inline-flex;align-items:center;gap:7px;color:var(--chalk);
+}
+#hud .hud-modal .score-unit img {width:22px;height:22px;object-fit:contain}
+#hud .hud-modal .score-unit .stamp {width:19px;height:19px;color:var(--green)}
+#hud .hud-modal .score-bar {
+  height:6px;background:#070c0b;border:1px solid #2b3835;overflow:hidden;
+}
+#hud .hud-modal .score-bar i {
+  display:block;height:100%;background:linear-gradient(90deg,#59b8d9,#a8d08d);
+}
+#hud .hud-modal .score-num {text-align:right}
+#hud .hud-modal .score-num b {font:700 14px var(--mono);color:var(--green);margin-right:2px}
+#hud .hud-modal .score-num i {font-style:normal;color:#8e9991}
+#hud .hud-modal .score-dialog > .score-actions {
+  display:flex;flex-wrap:wrap;gap:10px;justify-content:flex-end;
+}
+#hud .hud-modal .score-actions button {min-height:42px;padding:8px 18px;color:var(--chalk)}
+#hud .hud-modal .score-actions button.score-primary {
+  margin-right:auto;min-width:156px;color:#ffebc4;font-size:15px;
+  background:linear-gradient(180deg,#8b5e20,#4e3310);outline:1px solid #dfb067;
+}
+@media(max-width:740px) {
+  #hud .hud-modal .score-banner {grid-template-columns:48px 1fr}
+  #hud .hud-modal .score-meta {grid-column:1/-1;text-align:left}
+  #hud .hud-modal .score-dialog > .score-kpis,
+  #hud .hud-modal .score-dialog > .score-highlights,
+  #hud .hud-modal .score-dialog > .score-breakdown {grid-template-columns:1fr}
+  #hud .hud-modal .matchup-row {grid-template-columns:60px 1fr auto}
+  #hud .hud-modal .matchup-row > span:nth-child(3) {grid-column:1/-1}
+}
+
+/* StarCraft II open-stage front-end shell over live 3D WebGL diorama */
+#game-shell {
+  --sh-gold:#f0c67a;
+  --sh-amber:#e29534;
+  --sh-chalk:#e9ecf0;
+  --sh-muted:#97adb8;
+  --sh-cyan:#5fd5f8;
+  --sh-green:#a8cf97;
+  --sh-glass:linear-gradient(165deg,#0c1721d9,#070f16eb);
+  --sh-border:#335368;
+  --sh-mono:"DIN Alternate","Arial Narrow",Arial,sans-serif;
+  position:fixed;inset:0;z-index:50;display:flex;flex-direction:column;overflow:hidden;
+  color:var(--sh-chalk);font:500 13px/1.45 "PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+  /* Keep center and right crystal clear so the live 3D WebGL diorama breathes */
+  background:
+    linear-gradient(180deg,#04090ee0 0%,transparent 13%,transparent 82%,#04080ce8 100%),
+    linear-gradient(90deg,#050b12e3 0%,#060d1599 30%,transparent 58%);
+  pointer-events:none;user-select:none;
+}
+#game-shell[data-screen="versus"] {
+  background:
+    linear-gradient(180deg,#04090ee6 0%,transparent 14%,transparent 84%,#04080ceb 100%),
+    linear-gradient(90deg,#050c14eb 0%,transparent 28%,transparent 72%,#050c14eb 100%);
+}
+#game-shell[data-screen="campaign"] {
+  background:linear-gradient(180deg,#050a10eb 0%,#060c1378 25%,#060c1388 75%,#04080df5 100%);
+}
+#game-shell[hidden], #game-shell [hidden] {display:none!important}
+#game-shell *, #game-shell *::before, #game-shell *::after {box-sizing:border-box}
+#game-shell :is(.shell-header,.home-dock,.campaign-triptych,.campaign-dock,.versus-left,.versus-right,.versus-stage,.shell-guide-backdrop) {
+  pointer-events:auto;
+}
+
+#game-shell button {
+  appearance:none;display:inline-flex;align-items:center;justify-content:center;gap:8px;
+  padding:8px 16px;border:1px solid #3c5d72;background:linear-gradient(180deg,#182b38e6,#0d1922f2);
+  color:var(--sh-chalk);font:600 13px/1.3 inherit;cursor:pointer;
+  box-shadow:0 4px 14px #0009,inset 0 1px #8ad8ff24;
+  transition:filter .14s,border-color .14s,box-shadow .14s,transform .06s;
+}
+#game-shell button:hover:not(:disabled), #game-shell button:focus-visible {
+  filter:brightness(1.18);border-color:var(--sh-cyan);color:#fff;
+  box-shadow:0 0 14px #45c7f538,inset 0 1px #b6ecff45;outline:none;
+}
+#game-shell button:active:not(:disabled) {transform:translateY(1px)}
+#game-shell button:disabled {
+  cursor:not-allowed;opacity:.58;filter:grayscale(.42);color:#7e9099;border-color:#2b3b45;box-shadow:none;
+}
+#game-shell .stamp, #game-shell .shell-emblem {
+  width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:1.75;
+}
+#game-shell .shell-emblem {stroke:none}
+#game-shell .shell-lock {width:13px;height:13px;flex:none;margin-right:4px;vertical-align:-2px}
+
+/* SC2 Signature Orange-Gold Play CTA & Cyan Quick-Launch CTA */
+#game-shell button.sc2-play-btn {
+  min-height:56px;padding:10px 22px;justify-content:flex-start;text-align:left;gap:12px;
+  background:linear-gradient(180deg,#c57b1e 0%,#8f5110 52%,#613408 100%);
+  border:1px solid #ffd184;color:#fff5df;
+  box-shadow:0 0 22px #e88e2545,0 6px 18px #000c,inset 0 1px #ffe9bf80;
+}
+#game-shell button.sc2-play-btn:hover:not(:disabled), #game-shell button.sc2-play-btn:focus-visible {
+  border-color:#fff0cb;box-shadow:0 0 28px #ffaa3b75,0 6px 20px #000d,inset 0 1px #fff;
+}
+#game-shell button.sc2-play-btn.full {width:100%;justify-content:center}
+#game-shell button.sc2-play-btn .stamp {width:22px;height:22px;color:#ffe4a8}
+#game-shell button.sc2-play-btn span, #game-shell button.sc2-quick-btn span {display:grid;gap:2px}
+#game-shell button.sc2-play-btn b, #game-shell button.sc2-quick-btn b {font-size:17px;letter-spacing:1.5px}
+#game-shell button.sc2-play-btn small, #game-shell button.sc2-quick-btn small {font-size:11px;font-weight:500;opacity:.88}
+
+#game-shell button.sc2-quick-btn {
+  min-height:56px;padding:10px 18px;justify-content:flex-start;text-align:left;gap:10px;
+  background:linear-gradient(180deg,#1c4f66 0%,#103244 55%,#0a202c 100%);
+  border:1px solid #6ad7fa;color:#e6fbff;
+  box-shadow:0 0 18px #38b9e836,0 6px 18px #000b,inset 0 1px #b3efff55;
+}
+#game-shell button.sc2-sub-btn {
+  background:linear-gradient(180deg,#203b4a,#12242f);border-color:#5699b8;color:#dff5ff;
+}
+
+/* SC2 Top Battle.net Navigation Chrome */
+#game-shell .shell-header {
+  display:flex;align-items:center;gap:16px;height:56px;padding:0 22px;flex:none;
+  background:linear-gradient(180deg,#0c1620f2,#070e15d9);
+  border-bottom:1px solid #2d4c61;box-shadow:0 4px 20px #000a,inset 0 -1px #5fd5f81c;
+  backdrop-filter:blur(6px);
+}
+#game-shell .shell-brand {display:flex;align-items:center;gap:10px;margin-right:8px}
+#game-shell .shell-brand .shell-emblem {width:30px;height:30px;color:var(--sh-gold);filter:drop-shadow(0 0 6px #f0c67a55)}
+#game-shell .shell-brand b {display:block;font-size:16px;letter-spacing:3px;color:#f5efe0}
+#game-shell .shell-brand small {display:block;font:700 9.5px/1 var(--sh-mono);letter-spacing:2.2px;color:#7fa3b5}
+
+#game-shell .shell-nav {display:flex;align-items:stretch;gap:4px;height:100%}
+#game-shell .shell-tab {
+  flex-direction:column;gap:2px;min-width:116px;height:100%;border:0;border-bottom:3px solid transparent;
+  background:transparent;box-shadow:none;padding:0 18px;
+}
+#game-shell .shell-tab b {font-size:14.5px;letter-spacing:2px}
+#game-shell .shell-tab small {font:700 9.5px/1 var(--sh-mono);letter-spacing:1.8px;color:#7998a8}
+#game-shell .shell-tab:hover:not(:disabled) {
+  background:linear-gradient(180deg,transparent,#4bc7f31a);border-bottom-color:#5fd5f880;box-shadow:none;
+}
+#game-shell .shell-tab.active {
+  border-bottom-color:var(--sh-gold);
+  background:radial-gradient(ellipse at 50% 100%,#f0c67a36 0%,transparent 72%);
+  color:#fff2d4;box-shadow:none;
+}
+#game-shell .shell-tab.active small {color:var(--sh-gold)}
+
+#game-shell .shell-tools {margin-left:auto;display:flex;align-items:center;gap:8px}
+#game-shell .shell-util {min-height:32px;padding:5px 11px;font-size:12px;background:#101f2ad9}
+#game-shell .shell-profile {
+  display:flex;align-items:center;gap:8px;padding:4px 10px 4px 6px;margin-left:4px;
+  background:#0b161fe0;border:1px solid #2e4b5e;
+}
+#game-shell .profile-avatar {
+  width:28px;height:28px;display:grid;place-items:center;background:#132838;border:1px solid #579ab8;color:var(--sh-cyan);
+}
+#game-shell .profile-avatar .shell-emblem {width:18px;height:18px}
+#game-shell .shell-profile b {display:block;font-size:12px;line-height:1.15;color:#e7f2f8}
+#game-shell .shell-profile small {display:block;font-size:10px;color:#7d9cad}
+
+#game-shell .shell-badge {
+  display:inline-flex;align-items:center;padding:2px 8px;font:700 11px/1.4 var(--sh-mono);
+  letter-spacing:1px;border:1px solid #3f6378;background:#10222ee6;color:#bde3f2;
+}
+#game-shell .shell-badge.locked {border-color:#94623f;background:#261710eb;color:#f5bc8e}
+
+/* Screen 1: SC2 Home (Open 3D Hero Stage + Left Floating Dock) */
+#game-shell .shell-stage-home {
+  flex:1;min-height:0;display:flex;align-items:stretch;justify-content:space-between;
+  padding:28px 32px 26px;position:relative;
+}
+#game-shell .home-dock {
+  width:min(436px,92vw);display:flex;flex-direction:column;justify-content:space-between;gap:18px;
+}
+#game-shell .home-spotlight {
+  padding:24px 26px;background:var(--sh-glass);border:1px solid var(--sh-border);
+  border-left:3px solid var(--sh-cyan);
+  box-shadow:0 14px 38px #000b,inset 0 1px #9be4ff1f;backdrop-filter:blur(7px);
+}
+#game-shell .shell-kicker {
+  display:inline-block;font:700 11px/1.3 var(--sh-mono);letter-spacing:2.4px;color:var(--sh-cyan);margin-bottom:6px;
+}
+#game-shell .home-spotlight h1 {
+  margin:0 0 10px;font-size:clamp(30px,3.4vw,42px);letter-spacing:6px;color:#f9f2e2;
+  text-shadow:0 3px 16px #000,0 0 24px #5fd5f826;
+}
+#game-shell .home-spotlight p {
+  margin:0 0 20px;font-size:13.5px;line-height:1.65;color:#bfd1db;
+}
+#game-shell .home-cta-row {
+  display:grid;grid-template-columns:1.1fr 1fr;gap:10px;
+}
+
+#game-shell .home-tiles {
+  display:grid;grid-template-columns:1fr 1fr;gap:10px;
+}
+#game-shell button.home-tile {
+  flex-direction:column;align-items:flex-start;justify-content:flex-start;text-align:left;
+  gap:5px;padding:13px 15px;background:var(--sh-glass);border-color:#2e4a5d;backdrop-filter:blur(6px);
+}
+#game-shell button.home-tile.active-tile {border-color:#688c64}
+#game-shell .tile-tag {
+  font:700 10px/1.3 var(--sh-mono);padding:1px 6px;letter-spacing:1px;
+  background:#172a36;border:1px solid #3f647a;color:#9fd7ee;
+}
+#game-shell .tile-tag.locked {background:#2b1911;border-color:#8c5d3c;color:#f2b88b}
+#game-shell .tile-tag.live {background:#192e1b;border-color:#699968;color:#c3eab9}
+#game-shell .home-tile b {font-size:14px;color:#f1ece0}
+#game-shell .home-tile small {font-size:11.5px;font-weight:400;color:var(--sh-muted);line-height:1.4}
+
+#game-shell .home-scene-caption {
+  align-self:flex-end;margin-left:auto;padding:6px 14px;
+  background:#071119bf;border:1px solid #2b4759;color:#8fb4c7;
+  font:600 11.5px/1.3 var(--sh-mono);letter-spacing:1px;
+}
+
+/* Screen 2: SC2 Three-Pillar Campaign Triptych */
+#game-shell .shell-stage-campaign {
+  flex:1;min-height:0;display:flex;flex-direction:column;gap:14px;padding:18px 28px 22px;
+}
+#game-shell .campaign-triptych {
+  flex:1;min-height:240px;display:flex;gap:14px;align-items:stretch;
+}
+#game-shell button.campaign-pillar {
+  flex:1;flex-direction:column;align-items:stretch;justify-content:space-between;text-align:left;
+  padding:20px 22px;background:linear-gradient(180deg,#0b1620cc 0%,#08111985 45%,#070e15eb 100%);
+  border:1px solid #335063;backdrop-filter:blur(4px);
+  transition:flex .26s ease,border-color .18s,box-shadow .18s,background .2s;
+}
+#game-shell button.campaign-pillar:hover, #game-shell button.campaign-pillar.active {
+  flex:1.38;
+}
+#game-shell button.campaign-pillar.race-terran.active, #game-shell button.campaign-pillar.race-terran:hover {
+  border-color:#f0b35e;box-shadow:0 0 28px #e89b3833,inset 0 0 32px #4cc4ff1c;
+}
+#game-shell button.campaign-pillar.race-zerg.active, #game-shell button.campaign-pillar.race-zerg:hover {
+  border-color:#b86ef5;box-shadow:0 0 28px #9e47eb38,inset 0 0 32px #58de891c;
+}
+#game-shell button.campaign-pillar.race-protoss.active, #game-shell button.campaign-pillar.race-protoss:hover {
+  border-color:#56e1ff;box-shadow:0 0 28px #3ed6ff3b,inset 0 0 32px #f5cf6e1f;
+}
+#game-shell .pillar-header {display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%}
+#game-shell .pillar-header small {font:700 11px var(--sh-mono);letter-spacing:2px;color:#8ab1c4}
+#game-shell .pillar-emblem {
+  align-self:center;margin:auto 0;width:76px;height:76px;display:grid;place-items:center;
+  border-radius:50%;background:radial-gradient(circle,#ffffff14,#0000 70%);
+}
+#game-shell .pillar-emblem .shell-emblem {width:54px;height:54px;color:var(--sh-gold);filter:drop-shadow(0 0 12px currentColor)}
+#game-shell .race-zerg .pillar-emblem .shell-emblem {color:#c785ff}
+#game-shell .race-protoss .pillar-emblem .shell-emblem {color:#6ae5ff}
+#game-shell .pillar-body {display:grid;gap:5px}
+#game-shell .pillar-act {font-size:12px;color:var(--sh-cyan)}
+#game-shell .pillar-body h2 {margin:0;font-size:24px;letter-spacing:3px;color:#f8f1e1}
+#game-shell .pillar-body p {margin:0;font-size:12.5px;line-height:1.55;color:#b8cad4;font-weight:400}
+
+#game-shell .campaign-dock {
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:18px;
+  padding:16px 22px;background:var(--sh-glass);border:1px solid var(--sh-border);backdrop-filter:blur(8px);
+}
+#game-shell .campaign-dock-info {flex:1;min-width:260px}
+#game-shell .campaign-dock-info small {color:var(--sh-cyan);font-size:12px}
+#game-shell .campaign-dock-info h3 {margin:3px 0 6px;font-size:19px;color:var(--sh-gold)}
+#game-shell .campaign-dock-info h3 span {
+  font-size:11.5px;padding:2px 8px;margin-left:10px;background:#2b1911;border:1px solid #8f5f3d;color:#f3ba8d;vertical-align:middle;
+}
+#game-shell .campaign-dock-info p {margin:0;font-size:12.5px;color:#bfd0d9;line-height:1.55}
+#game-shell .campaign-dock-actions {display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+#game-shell .campaign-dock-actions > button:not(.sc2-play-btn) {min-height:46px}
+
+/* Screen 3: SC2 Versus 3-Zone Open Podium & Map Pool */
+#game-shell .shell-stage-versus {
+  flex:1;min-height:0;display:grid;grid-template-columns:338px minmax(200px,1fr) 354px;
+  gap:16px;padding:16px 22px 20px;align-items:stretch;
+}
+#game-shell .versus-left, #game-shell .versus-right {
+  display:flex;flex-direction:column;gap:11px;padding:16px 18px;
+  background:var(--sh-glass);border:1px solid var(--sh-border);
+  box-shadow:0 12px 32px #000b;backdrop-filter:blur(8px);overflow:auto;
+}
+#game-shell .versus-panel-head {
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding-bottom:9px;border-bottom:1px solid #294456;
+}
+#game-shell .versus-panel-head small {display:block;font:700 10.5px/1.2 var(--sh-mono);letter-spacing:2px;color:var(--sh-cyan)}
+#game-shell .versus-panel-head h2 {margin:2px 0 0;font-size:18px;letter-spacing:2px;color:#f4eee0}
+
+#game-shell .sc2-race-list {display:grid;gap:7px}
+#game-shell button.sc2-race-plate {
+  justify-content:flex-start;text-align:left;padding:10px 13px;gap:12px;
+  background:linear-gradient(90deg,#0f202ce6,#0b1720d9);border-color:#304e61;
+}
+#game-shell button.sc2-race-plate.active {
+  border-color:var(--sh-gold);
+  background:linear-gradient(90deg,#2d2717eb,#122634e6);
+  box-shadow:0 0 18px #f0c67a29,inset 0 0 0 1px #f0c67a59;
+}
+#game-shell .race-icon {
+  width:38px;height:38px;display:grid;place-items:center;flex:none;
+  background:#09131b;border:1px solid #45687d;color:var(--sh-gold);
+}
+#game-shell .sc2-race-plate.locked .race-icon {border-color:#34434d;color:#788994}
+#game-shell .race-icon .shell-emblem {width:24px;height:24px}
+#game-shell .race-text {display:grid;gap:2px}
+#game-shell .race-text b {font-size:14px;letter-spacing:1.2px}
+#game-shell .race-text small {font-size:11.5px;font-weight:400;color:var(--sh-green)}
+#game-shell .sc2-race-plate.locked .race-text small {color:#df9f78}
+
+#game-shell .versus-block {display:grid;gap:6px}
+#game-shell .block-label {font-size:11.5px;color:#8eb0c2;letter-spacing:.5px}
+#game-shell .roster-toggle {display:grid;grid-template-columns:1fr 1fr;gap:7px}
+#game-shell .roster-toggle button {
+  flex-direction:column;align-items:flex-start;text-align:left;gap:2px;padding:8px 10px;
+}
+#game-shell .roster-toggle button.active {
+  border-color:var(--sh-cyan);background:linear-gradient(180deg,#16384a,#0d222e);color:#fff;
+  box-shadow:inset 0 0 0 1px #5fd5f84d;
+}
+#game-shell .roster-toggle button b {font-size:13px}
+#game-shell .roster-toggle button small {font-size:10.5px;font-weight:400;color:var(--sh-muted)}
+
+#game-shell .opponent-box {
+  padding:10px 12px;background:#09131bd9;border:1px solid #284152;
+}
+#game-shell .opponent-row {display:flex;align-items:center;gap:10px}
+#game-shell .opponent-row .shell-emblem {width:26px;height:26px;color:#ec836b}
+#game-shell .opponent-row b {display:block;font-size:13px;color:#e8eef2}
+#game-shell .opponent-row small {display:block;font-size:11px;color:#89a6b5}
+
+#game-shell .versus-launch-dock {margin-top:auto;display:grid;gap:8px;padding-top:6px}
+#game-shell .versus-sub-actions {display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#game-shell .versus-sub-actions button {min-height:36px;font-size:12px;padding:6px 10px}
+
+/* Center Transparent 3D Turntable Viewport */
+#game-shell .versus-stage {
+  display:flex;flex-direction:column;justify-content:flex-end;align-items:center;
+  cursor:grab;padding-bottom:6px;position:relative;touch-action:none;
+}
+#game-shell .versus-stage[data-dragging="true"] {cursor:grabbing}
+#game-shell .podium-hud {
+  display:grid;gap:8px;justify-items:center;text-align:center;
+  padding:10px 18px;background:#07121acc;border:1px solid #2e5066;backdrop-filter:blur(5px);
+  max-width:100%;
+}
+#game-shell .podium-title b {display:block;font-size:14px;color:var(--sh-gold);letter-spacing:1.5px}
+#game-shell .podium-title small {display:block;font-size:11px;color:#8bb0c4}
+#game-shell .podium-units {display:flex;flex-wrap:wrap;justify-content:center;gap:6px}
+#game-shell .unit-chip {
+  display:inline-flex;align-items:center;gap:5px;padding:3px 8px;
+  background:#0d1e2ae6;border:1px solid #325469;font-size:11.5px;
+}
+#game-shell .unit-chip img {width:19px;height:19px;object-fit:contain}
+#game-shell .unit-chip .stamp {width:16px;height:16px;color:var(--sh-cyan)}
+#game-shell .unit-chip b {font-weight:500;color:#dce8ef}
+
+/* Right Map Pool & Tactical Radar Column */
+#game-shell .lobby-upload {font-size:11.5px;padding:5px 10px;min-height:30px}
+#game-shell .radar-card {
+  display:grid;gap:9px;padding:10px;background:#08121ad9;border:1px solid #2c485a;
+}
+#game-shell .shell-map-canvas {
+  width:100%;height:auto;display:block;border:1px solid #3c6075;background:#060c10;
+}
+#game-shell .radar-title-row {display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+#game-shell .radar-title-row h3 {margin:0;font-size:15px;color:var(--sh-gold)}
+#game-shell .radar-title-row span {font:700 12px var(--sh-mono);color:var(--sh-cyan)}
+#game-shell .radar-pills {display:flex;flex-wrap:wrap;gap:6px}
+#game-shell .radar-pills span {
+  font-size:11px;padding:1px 7px;background:#10222e;border:1px solid #2f4e61;color:#b2d4e4;
+}
+#game-shell .radar-specs p {margin:4px 0 0;font-size:11.5px;line-height:1.48;color:#9eb7c4}
+
+#game-shell .lobby-map-list {display:grid;gap:6px;overflow:auto;min-height:0}
+#game-shell button.lobby-map-item {
+  justify-content:space-between;text-align:left;padding:9px 11px;background:#0c1822e6;border-color:#2c4759;
+}
+#game-shell button.lobby-map-item div {display:grid;gap:1px}
+#game-shell button.lobby-map-item b {font-size:13.5px;color:#edf3f7}
+#game-shell button.lobby-map-item small {font-size:11px;color:#87a6b6;font-weight:400}
+#game-shell button.lobby-map-item span {font:600 11.5px var(--sh-mono);color:var(--sh-green);text-align:right}
+#game-shell button.lobby-map-item.active {
+  border-color:var(--sh-gold);background:linear-gradient(90deg,#2b2617eb,#102330eb);
+}
+#game-shell .lobby-map-note {
+  margin:auto 0 0;font-size:11px;color:#95b6c5;padding:5px 8px;background:#081219;border-left:2px solid var(--sh-cyan);
+}
+#game-shell .lobby-map-note[data-error="true"] {color:#ffc1a8;border-left-color:#e06b4f;background:#241210}
+
+/* Command Manual Modal inside Shell */
+#game-shell .shell-guide-backdrop {
+  position:fixed;inset:0;z-index:60;display:grid;place-items:center;background:#04080cd9;padding:20px;
+}
+#game-shell .shell-guide-dialog {
+  width:min(680px,94vw);max-height:86vh;overflow:auto;padding:22px 26px;background:var(--sh-glass);
+  border:1px solid var(--sh-gold);box-shadow:0 16px 40px #000c;backdrop-filter:blur(10px);
+}
+#game-shell .shell-guide-dialog header {
+  display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid #304e61;
+}
+#game-shell .shell-guide-dialog h2 {margin:0;font-size:19px;color:var(--sh-gold);letter-spacing:2px}
+#game-shell .shell-guide-dialog dl {
+  margin:0;display:grid;grid-template-columns:auto 1fr;gap:10px 18px;font-size:13px;
+}
+#game-shell .shell-guide-dialog dt {color:var(--sh-cyan);font-weight:700}
+#game-shell .shell-guide-dialog dd {margin:0;color:#d2e0e8}
+
+@media(max-width:1080px) {
+  #game-shell .shell-stage-versus {grid-template-columns:1fr 1fr;grid-template-rows:auto 1fr}
+  #game-shell .versus-stage {grid-column:1/-1;order:-1;min-height:170px}
+}
+@media(max-width:780px) {
+  #game-shell .shell-header {padding:0 12px;gap:8px}
+  #game-shell .shell-brand small, #game-shell .shell-util span, #game-shell .shell-profile {display:none}
+  #game-shell .shell-tab {min-width:74px;padding:0 10px}
+  #game-shell .shell-stage-home {flex-direction:column;padding:16px}
+  #game-shell .home-cta-row, #game-shell .home-tiles, #game-shell .shell-stage-versus {grid-template-columns:1fr}
+  #game-shell .campaign-triptych {flex-direction:column}
+}

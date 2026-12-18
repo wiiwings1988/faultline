@@ -1,6 +1,7 @@
 import {D, HZ, type Entity, type Kind} from '../../domain/shared.ts'
 import type {HudView} from '../../application/contracts.ts'
-import portrait from '../../../assets/units/firebat/07/portrait.webp'
+import firebatReel from '../../../assets/units/firebat/07/portrait.webp'
+import {MarinePortrait} from './marine-portrait.ts'
 import {glyph} from './glyphs.ts'
 import {icon} from './icons.ts'
 import {wire} from './scanner.mjs'
@@ -12,11 +13,14 @@ const descriptions: Record<Kind,string> = {
   relay:'增加人口上限，解锁游隼战车', ore:'选中采掘车后右键采集',
   worker:'采集辉晶或建造设施', ranger:'后排远程支援', striker:'前排近战拦截',
   firebat:'普攻移动即停，平推可移动',
+  marine:'已装备战斗护盾，机枪远程射击',
 }
 const orders: Record<string,string> = {
   harvest:'采矿', build:'建造', hold:'坚守', advance:'推进', attack:'交战', move:'移动',
 }
-const bands = {idle:[0,24], basic:[24,8], push:[32,12], vent:[44,24]} as const
+const bands = {
+  idle:[0,24], basic:[24,8], push:[32,12], vent:[44,24],
+} as const
 const percent = (value: number) => Math.round(Math.max(0,Math.min(1,value))*100) + '%'
 const status = (e: Entity) => {
   if (e.team !== 0) return e.team === 1 ? '敌方' : '中立'
@@ -28,9 +32,10 @@ const status = (e: Entity) => {
   return orders[e.order ?? ''] ?? '就绪'
 }
 
-/** Firebat 07's baked 16-column atlas. Animation follows simulation time only. */
+/** The firebat, Marine comms and striker scanner share a single console. */
 class Portrait {
-  private image = new Image()
+  private readonly firebat = new Image()
+  private readonly marine: MarinePortrait
   private screen: HTMLElement
   private canvas: HTMLCanvasElement
   private mode = ''
@@ -41,25 +46,28 @@ class Portrait {
   constructor(screen: HTMLElement) {
     this.screen = screen
     this.canvas = screen.querySelector('canvas')!
-    this.image.src = portrait
-    this.image.onload = () => this.paint()
+    this.marine = new MarinePortrait(this.canvas.getContext('2d')!)
+    this.firebat.onload = () => this.paint()
+    this.firebat.src = firebatReel
   }
   private paint(): void {
     const n = this.index
-    if (!this.mode || n < 0 || !this.image.complete || !this.image.naturalWidth) return
-    this.canvas.getContext('2d')!.drawImage(this.image,n%16*128,Math.floor(n/16)*128,128,128,0,0,128,128)
+    if (!this.mode || n < 0 || !this.firebat.naturalWidth) return
+    this.canvas.getContext('2d')!.drawImage(this.firebat,n%16*128,Math.floor(n/16)*128,128,128,0,0,128,128)
   }
-  render(e: Entity | undefined, tick: number): void {
-    const identity = e?.id + ':' + e?.kind
+  render(e: Entity | undefined, frame: HudView['frame']): void {
+    const {tick} = frame
+    const comms = this.marine.render(e,frame)
+    const identity = comms && !e ? 'signal-loss' : e?.id + ':' + e?.kind + ':' + e?.team
     if (identity !== this.identity) {
       this.identity = identity
       this.screen.dataset.team = String(e?.team ?? 0)
-      this.canvas.hidden = e?.kind !== 'firebat' && e?.kind !== 'striker'
+      this.canvas.hidden = !comms && e?.kind !== 'firebat' && e?.kind !== 'striker'
       this.screen.querySelector('i')!.innerHTML = this.canvas.hidden ? ((e?.team===0 && icon(e.kind))||glyph(e?.kind ?? 'logo')) : ''
       this.index = -1
       this.mode = ''
     }
-    if (this.canvas.hidden) return
+    if (this.canvas.hidden || comms) return
     if (e?.kind==='striker') {
       if (this.index!==tick) {
         wire(this.canvas.getContext('2d'),0,0,128,128,e.hp/D[e.kind].hp,tick/HZ)
@@ -150,7 +158,7 @@ export class Inspector {
 
   render({selection,frame}: HudView): void {
     const e = selection.find(s => s.kind === 'firebat') ?? selection[0]
-    this.portrait.render(e,frame.tick)
+    this.portrait.render(e,frame)
     const signature = selection.map(s => s.id+':'+s.kind).join(',') || '-'
     if (this.lastSelection !== signature) {
       this.lastSelection = signature

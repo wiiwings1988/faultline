@@ -57,6 +57,7 @@ export class World {
   emit(type: FX['type'], e: Actor, target?: Pos, cause: DamageKind = 'impact'): void {
     if (this.events.length >= 150) this.events.shift()
     const event: FX = {type, team:e.team, ...point(e)}
+    if (type==='shot' && e.kind==='marine') event.shooterId=e.id
     if (type==='hit' || type==='blast') {
       event.subject = {id:e.id, kind:e.kind, angle:e.angle}
       event.cause = type==='blast' ? e.fatalCause : cause

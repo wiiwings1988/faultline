@@ -26,13 +26,21 @@ export class UnitVoices implements UnitVoicePort {
   private variants=new Map<readonly string[],number>()
   private tick=-1
   private clicks?:{id:number, tick:number, count:number}
-  private readonly bank:VoiceBank
+  private bank:VoiceBank
   private readonly channel:Channel
   private readonly inView:(p:Pos)=>boolean
   constructor(bank:VoiceBank,channel:Channel,inView:(p:Pos)=>boolean) {
     this.bank=bank
     this.channel=channel
     this.inView=inView
+  }
+
+  setBank(bank:VoiceBank) {
+    if (this.bank===bank) return
+    this.silence()
+    this.bank=bank
+    this.last.clear()
+    this.variants.clear()
   }
 
   silence() {

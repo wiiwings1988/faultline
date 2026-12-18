@@ -8,7 +8,7 @@ export function hasRelief(map?:MapId):map is 'storm'|'local'{return map==='storm
 const standardSize=Object.freeze({width:W,height:H})
 const stormSize=Object.freeze({width:128*64,height:128*64})
 export function mapSize(map:MapId='training'){return map==='local'?localRegion().size:map==='storm'?stormSize:standardSize}
-export type Kind = 'worker' | 'striker' | 'ranger' | 'firebat' | 'hq' | 'bay' | 'relay' | 'turret' | 'ore'
+export type Kind = 'worker' | 'striker' | 'ranger' | 'firebat' | 'marine' | 'hq' | 'bay' | 'relay' | 'turret' | 'ore'
 export type Pos = { x: number, y: number }
 export type Rock = Pos & { r: number }
 export const rocks: Rock[] = [
@@ -51,6 +51,10 @@ export const D: Record<Kind, Stat> = {
     // One second of continuous fire for the shared stats display.
     damage:FIREBAT.basicDps, cd:1
   }),
+  // Shield-equipped GM sample. No production slot or supply reservation.
+  marine: stat('机枪兵', {
+    r:14, hp:55, speed:100, sight:300, range:160, damage:6, cd:.85
+  }),
   hq: stat('指挥中枢', {r:82, hp:1350, cost:300, time:20, cap:22, sight:520}),
   bay: stat('铸造厂', {r:65, hp:710, cost:140, time:12, sight:375}),
   relay: stat('供能塔', {r:39, hp:370, cost:85, time:7, cap:16, sight:290}),
@@ -72,6 +76,7 @@ export type Entity = Pos & {
 export type DamageKind = 'impact' | 'fire' | 'explosive'
 export type FX = Pos & {
   type: 'shot' | 'hit' | 'blast' | 'mine' | 'ready' | 'hurt', tx?: number, ty?: number, team: number
+  shooterId?: number
   // Hit and loss snapshots identify only the victim. A blast reports a
   // confirmed loss independently of the damage that caused it.
   subject?: Pick<Entity,'id'|'kind'|'angle'>

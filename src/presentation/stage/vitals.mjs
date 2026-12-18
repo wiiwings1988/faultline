@@ -7,7 +7,7 @@ import {elevation} from './camera.mjs'
 const point=new Vector3(),view=new Matrix4()
 const profiles=new WeakMap()
 const roofs=new WeakMap()
-const suitTop=new Set(['Chassis','Helmet','Cobalt_shell','Cast_iron_shell'])
+const suitTop=new Set(['Chassis','Helmet','Cobalt_shell','Cast_iron_shell','Shoulder_L','Shoulder_R'])
 
 // Project onto the camera's up axis. Translation doesn't affect the local
 // maximum, so static roofs and moving parts only rescan on rotation or scale.

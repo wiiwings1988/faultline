@@ -1,4 +1,4 @@
-import type {Command, DamageKind, Frame, Scenario, MapId} from '../domain/shared.ts'
+import type {Command, DamageKind, Frame, Scenario, MapId, Pos} from '../domain/shared.ts'
 import type {ProductionPlanValue} from '../domain/production-plan.ts'
 import type {Request, Reply, MatchPort} from '../application/contracts.ts'
 import type {LocalData} from '../domain/field-layout.ts'
@@ -61,6 +61,8 @@ export class WorkerMatch implements MatchPort {
   rate(speed:number) { this.send({type:'rate',speed}) }
   command(command:Command) { this.send({type:'command',command}) }
   debugDeath(ids:number[],cause:DamageKind) { this.send({type:'debug-death',ids,cause}) }
+  debugMarine(team:0|1,at:Pos) { this.send({type:'debug-marine',team,at}) }
+  surrender() { this.send({type:'surrender'}) }
   plan(value:ProductionPlanValue) { this.send({type:'plan',value}) }
   step(ticks:number) {
     return new Promise<void>(resolve=>{

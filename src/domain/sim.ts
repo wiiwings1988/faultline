@@ -1,4 +1,5 @@
-import { W, H, HZ, homes, bays, ores, type Command, type DamageKind, type Pos, type Kind, type Frame, type Scenario, type MapId } from './shared.ts'
+import { W, H, HZ, D, homes, bays, ores, type Command, type DamageKind, type Pos, type Kind, type Frame, type Scenario, type MapId } from './shared.ts'
+import {distance} from './path.ts'
 import type { Actor } from './actor.ts'
 import { World } from './world.ts'
 import { Movement } from './movement.ts'
@@ -14,6 +15,7 @@ import {setupCoastal} from './coastal-setup.ts'
 /** Single clock, fixed order of operations. No rule depends on display frame rate. */
 export class Sim {
   private debugLoss=false
+  private readonly drops:{team:0|1, at:Pos}[]=[]
   private readonly world:World
   private readonly movement:Movement
   private readonly economy:Economy
@@ -57,6 +59,9 @@ export class Sim {
 
   command(c: Command, team = 0): void { this.orders.issue(c,team) }
   frame(team = 0): Frame { return this.observer.frame(this.world,team) }
+  surrender(team = 0): void {
+    if (this.world.winner === null && (team === 0 || team === 1)) this.world.winner = 1 - team
+  }
 
   // Local GM action only. It is deliberately outside the player/AI order
   // protocol. Resolve on the next fixed step so tick zero remains a reset.
@@ -71,6 +76,24 @@ export class Sim {
     }
   }
 
+  debugMarine(team:0|1,at:Pos):void {
+    if(this.winner!==null || (team!==0 && team!==1) || !Number.isFinite(at?.x) || !Number.isFinite(at?.y)) return
+    this.drops.push({team,at:{x:at.x,y:at.y}})
+  }
+
+  private deployMarine(team:0|1,at:Pos):void {
+    const w=this.world
+    // A factory can redirect a blocked exit. A GM preview must stay in sight,
+    // close to the requested point and free even if the slot search fell back.
+    const p=this.movement.spawn('marine',team,{...at})
+    if(!w.sees(0,at) || !w.sees(0,p) || distance(at,p)>112 || !w.nav.clear(p,p) ||
+       w.actors.some(e=>e.hp>0 && distance(e,p)<D[e.kind].r+D.marine.r)) {
+      w.note='请将镜头移到己方视野内的空地'
+      return
+    }
+    w.add('marine',team,p).angle=team ? -Math.PI/2 : Math.PI*.4
+  }
+
   // Scenario setup only. The command protocol cannot spawn entities or bypass production.
   private add(kind: Kind, team: number, p: Pos): Actor { return this.world.add(kind,team,p) }
   private refresh(): void { this.world.refresh() }
@@ -83,6 +106,8 @@ export class Sim {
       this.resolve()
       if(this.world.winner!==null) return
     }
+    for (const drop of this.drops) this.deployMarine(drop.team,drop.at)
+    this.drops.length=0
     if (this.world.tick % HZ === 0) this.opponent.think(this.world,this.orders)
     // Units spawned while processing factories act for the first time next tick.
     for (const e of this.world.actors.slice()) {

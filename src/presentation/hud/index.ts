@@ -3,6 +3,7 @@ import {D, HZ, type Kind} from '../../domain/shared.ts'
 import {Housing} from './housing.mjs'
 import {Communications} from './communications.ts'
 import {CommandDeck,key} from './controls.ts'
+import {icon} from './icons.ts'
 import {ProductionPanel} from './production.ts'
 import {dispatchStatus} from './dispatch.ts'
 import {glyph,stamps} from './glyphs.ts'
@@ -68,25 +69,155 @@ const help = [
   ['时间','Tab 切换倍速，P 暂停。发出首条命令也可启动演练。'],
 ].map(([title,text]) => '<dt>' + title + '</dt><dd>' + text + '</dd>').join('')
 
+const unitRoster: readonly Kind[] = ['worker','striker','ranger','firebat']
+const facilityRoster: readonly Kind[] = ['hq','bay','relay','turret']
+
+function mapTitle(map: HudView['frame']['map'], custom?: string): string {
+  if (custom) return custom
+  return map === 'local' ? '本地导入地图' : map === 'storm' ? '风暴矿脊' : map === 'coastal' ? '断潮矿湾' : '原训练矿区'
+}
+
 class Dialog {
   private root: HTMLElement
   private current = ''
+  private tab: 'summary' | 'units' = 'summary'
+  private lastView?: HudView
   constructor(root: HTMLElement) { this.root = root }
-  render({modal,frame,scenario}: HudView): void {
-    if (modal === this.current) return
-    this.current = modal
+  setTab(next: 'summary' | 'units'): void {
+    if (this.tab === next) return
+    this.tab = next
+    this.current = ''
+    if (this.lastView) this.render(this.lastView)
+  }
+  render(v: HudView): void {
+    this.lastView = v
+    const {modal,frame,scenario} = v
+    if (!modal) this.tab = 'summary'
+    const sig = modal ? [modal,this.tab,frame.winner,frame.tick,scenario,!!v.surrendered,v.mapName].join(':') : ''
+    if (sig === this.current) return
+    this.current = sig
     this.root.hidden = !modal
     if (!modal) { this.root.replaceChildren(); return }
-    const end = modal === 'end'
-    const title = end ? (frame.winner === 0 ? '战区胜利' : '中枢陷落') : modal === 'help' ? '指挥手册' : '演练暂停'
-    const stats = '用时　' + timer(frame.tick) + '　　 歼敌　' + frame.kills + '　　 辉晶　' + frame.money
     const swap = scenario === 'training' ? '切换至标准开局' : '增援三名火蝠'
-    this.root.innerHTML = `<section role="dialog" aria-modal="true" aria-label="${title}">
-      <h2>${title}</h2>${modal === 'help' ? '<dl>' + help + '</dl>' : '<p>' + stats + '</p>'}
-      <div>${end ? '' : key('scenario',swap,'更改阵容会重开本局',swap + ' · 重开')}
-      ${end ? key('restart','再战一局','Enter　再战一局','再战一局') : key('close','返回战场','Esc　返回战场','返回战场')}</div>
+    if (modal === 'help') {
+      this.root.innerHTML = `<section role="dialog" aria-modal="true" aria-label="指挥手册">
+        <h2>指挥手册</h2><dl>${help}</dl>
+        <div>${key('scenario',swap,'更改阵容会重开本局',swap + ' · 重开')}
+        ${key('close','返回战场','Esc　返回战场','返回战场')}</div>
+      </section>`
+      return
+    }
+    if (modal === 'pause') {
+      const stats = '用时　' + timer(frame.tick) + '　　 歼敌　' + frame.kills + '　　 辉晶　' + frame.money + '　　 人口　' + frame.pop + '/' + frame.cap
+      this.root.innerHTML = `<section role="dialog" aria-modal="true" class="pause-dialog" aria-label="演练暂停">
+        <h2>战术菜单 · 暂停</h2>
+        <p class="pause-stats">${stats}</p>
+        <div class="pause-grid">
+          ${key('close','返回战场','Esc / P　继续当前对局','返回战场','pause-primary')}
+          ${key('restart','重开本局','按当前地图与编制重新开始',glyph('restart') + '重开本局')}
+          ${key('scenario',swap,'更改阵容会重开本局',swap + ' · 重开')}
+          ${frame.winner === null ? key('surrender','投降','主动结束本局并进入战绩结算','投降并结算','pause-danger') : ''}
+          ${key('lobby','返回对战大厅','退出当前对局，返回选族与选图大厅','返回对战大厅')}
+          ${key('menu','返回主菜单','退出当前对局，回到开始画面','返回主菜单')}
+        </div>
+      </section>`
+      return
+    }
+
+    const win = frame.winner === 0
+    const title = win ? '战区胜利' : '中枢陷落'
+    const subtitle = win
+      ? '敌方指挥中枢已全部摧毁 · 战区控制权确立'
+      : v.surrendered
+      ? '指挥官主动下令撤离 · 本局按投降结算'
+      : '己方指挥中枢全部失守 · 前线防线崩溃'
+    const allies = frame.entities.filter(e => e.team === 0 && e.hp > 0 && e.started !== false)
+    const liveCount = (k: Kind) => allies.filter(e => e.kind === k).length
+    const peakCount = (k: Kind) => Math.max(liveCount(k), v.peaks?.[k] ?? 0)
+    const units: Kind[] = (v.peaks?.marine || liveCount('marine')) ? [...unitRoster,'marine'] : [...unitRoster]
+    const combatLive = units.filter(k => k !== 'worker').reduce((s, k) => s + liveCount(k), 0)
+    const combatPeak = units.filter(k => k !== 'worker').reduce((s, k) => s + peakCount(k), 0)
+    const structLive = facilityRoster.reduce((s, k) => s + liveCount(k), 0)
+    const structPeak = facilityRoster.reduce((s, k) => s + peakCount(k), 0)
+
+    const renderRows = (list: readonly Kind[]) => list.map(k => {
+      const live = liveCount(k), peak = peakCount(k)
+      const ratio = peak > 0 ? Math.round((live / peak) * 100) : 0
+      return `<li>
+        <span class="score-unit">${icon(k) || glyph(k)}<b>${D[k].name}</b></span>
+        <span class="score-bar"><i style="width:${ratio}%"></i></span>
+        <span class="score-num"><b>${live}</b><i>／峰值 ${peak}</i></span>
+      </li>`
+    }).join('')
+
+    const summaryBody = `<div class="score-kpis">
+        <div><span>战场用时</span><b>${timer(frame.tick)}</b></div>
+        <div><span>确认歼敌</span><b>${frame.kills}</b></div>
+        <div><span>剩余辉晶</span><b>${frame.money}</b></div>
+        <div><span>终局人口</span><b>${frame.pop} / ${frame.cap}</b></div>
+      </div>
+      <div class="score-matchup">
+        <div class="matchup-row ${win ? 'winner' : 'loser'}">
+          <span class="team-pill team-0">队伍 1</span>
+          <b>指挥官（玩家）</b>
+          <span>人类 · ${scenario === 'training' ? '火蝠训练编制' : '标准对战开局'}</span>
+          <em class="outcome-tag">${win ? '胜利' : v.surrendered ? '投降' : '战败'}</em>
+        </div>
+        <div class="matchup-row ${!win ? 'winner' : 'loser'}">
+          <span class="team-pill team-1">队伍 2</span>
+          <b>战术电脑（AI）</b>
+          <span>人类 · 标准运营波次 AI</span>
+          <em class="outcome-tag">${!win ? '胜利' : '战败'}</em>
+        </div>
+      </div>
+      <div class="score-highlights">
+        <div><span>现存作战部队 / 峰值</span><b>${combatLive} / ${combatPeak}</b></div>
+        <div><span>现存采掘工程车 / 峰值</span><b>${liveCount('worker')} / ${peakCount('worker')}</b></div>
+        <div><span>现存战区设施 / 峰值</span><b>${structLive} / ${structPeak}</b></div>
+      </div>`
+
+    const unitsBody = `<div class="score-breakdown">
+        <div class="score-col">
+          <h3>作战与工程部队（现存 / 本局峰值）</h3>
+          <ul>${renderRows(units)}</ul>
+        </div>
+        <div class="score-col">
+          <h3>战区建筑设施（现存 / 本局峰值）</h3>
+          <ul>${renderRows(facilityRoster)}</ul>
+        </div>
+      </div>`
+
+    this.root.innerHTML = `<section role="dialog" aria-modal="true" class="score-dialog" data-outcome="${win ? 'victory' : 'defeat'}" aria-label="${title}">
+      <header class="score-banner">
+        <div class="score-crest">${glyph('logo')}</div>
+        <div>
+          <small>${win ? 'VICTORY · 作战目标达成' : 'DEFEAT · 作战行动终止'}</small>
+          <h2>${title}</h2>
+          <p>${subtitle}</p>
+        </div>
+        <div class="score-meta">
+          <b>${escapeText(mapTitle(frame.map ?? v.map, v.mapName))}</b>
+          <span>用时 ${timer(frame.tick)} · 20 Hz 权威结算</span>
+        </div>
+      </header>
+      <nav class="score-tabs" aria-label="战绩分页">
+        ${key('score-tab:summary','战绩总览','查看对局核心指标与双方结果','战绩总览',this.tab === 'summary' ? 'active' : '')}
+        ${key('score-tab:units','部队与设施','查看各兵种与建筑现存及峰值统计','部队与设施明细',this.tab === 'units' ? 'active' : '')}
+      </nav>
+      ${this.tab === 'summary' ? summaryBody : unitsBody}
+      <div class="score-actions">
+        ${key('restart','再战一局','Enter　同地图与编制立即重开一局',glyph('restart') + '再战一局','score-primary')}
+        ${key('close','查看战场','Esc　返回冻结战场自由移动镜头观察残局','查看战场')}
+        ${key('lobby','返回对战大厅','回到选族与选图大厅重新配置','返回对战大厅')}
+        ${key('menu','返回主菜单','回到断层前线开始画面','返回主菜单')}
+      </div>
     </section>`
   }
+}
+
+function escapeText(text: string): string {
+  return text.replace(/[&<>"']/g, ch =>
+    ch === '&' ? '&amp;' : ch === '<' ? '&lt;' : ch === '>' ? '&gt;' : ch === '"' ? '&quot;' : '&#39;')
 }
 
 /** Read-only HUD adapter. Every action is routed through the same command port as the keyboard. */
@@ -148,6 +279,10 @@ export class Hud {
       const id = (e.target as Element).closest('button')?.dataset.action
       if (!id || (repeated && e.detail && /^plan:(inc|dec):/.test(id))) return
       this.tooltip()
+      if (id.startsWith('score-tab:')) {
+        this.dialog.setTab(id.slice(10) === 'units' ? 'units' : 'summary')
+        return
+      }
       if ((e.ctrlKey||e.metaKey) && id.startsWith('group:') && host.dataset.panel==='combat') use('save:'+id.slice(6))
       else use(id,e.shiftKey)
     }
@@ -171,8 +306,9 @@ export class Hud {
 
   private header(v: HudView): void {
     const f = v.frame
+    const ended = f.winner !== null
     const clock = timer(f.tick)
-    const head = [f.map,f.money,f.pop,f.cap,f.kills,clock,v.muted,v.speed,v.playing,v.alarm?.x,v.scenario].join()
+    const head = [f.map,v.mapName,f.money,f.pop,f.cap,f.kills,clock,v.muted,v.speed,v.playing,ended,v.alarm?.x,v.scenario].join()
     if (head === this.head) return
     this.head = head
     const text = (selector:string,value:string|number) => {
@@ -184,11 +320,13 @@ export class Hud {
     text('#hud-kills',f.kills)
     text('#hud-time',clock)
     text('[data-action="speed"]',v.speed + '×')
-    text('.logo span',f.map==='local'?'本地地图':f.map==='storm'?'风暴矿脊':v.scenario === 'training' ? '训练场 01' : '标准开局')
+    text('.logo span',v.mapName || (f.map==='local'?'本地地图':f.map==='storm'?'风暴矿脊':f.map==='coastal'?'断潮矿湾':v.scenario === 'training' ? '训练场 01' : '标准开局'))
     this.root.querySelector('#hud-pop')!.classList.toggle('low',f.pop >= f.cap)
     this.root.querySelector('[data-action="mute"]')!.innerHTML = glyph(v.muted ? 'mute' : 'sound')
-    this.root.querySelector<HTMLElement>('[data-action="pause"]')!.hidden = !v.playing
-    this.root.querySelector<HTMLElement>('[data-action="start"]')!.hidden = v.playing
+    const pauseBtn = this.root.querySelector<HTMLElement>('[data-action="pause"]')!
+    pauseBtn.hidden = !v.playing && !ended
+    pauseBtn.innerHTML = ended ? glyph('kills') + '战绩结算' : glyph('pause') + '暂停'
+    this.root.querySelector<HTMLElement>('[data-action="start"]')!.hidden = v.playing || ended
     this.root.querySelector<HTMLButtonElement>('[data-action="alarm"]')!.disabled = !v.alarm
   }
 

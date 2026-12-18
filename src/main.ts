@@ -4,12 +4,13 @@ import {Session} from './application/session.ts'
 import {WorkerMatch} from './platform/match.ts'
 import {Sound} from './platform/sound.ts'
 import {UnitVoices} from './presentation/voice/index.ts'
-import {voiceBank} from './presentation/voice/bank.ts'
+import {defaultVoicePack,voicePacks,type VoicePackId} from './presentation/voice/bank.ts'
 import {createSound} from './platform/heat.mjs'
 import {Stage} from './presentation/stage/index.mjs'
 import {BattlefieldInput} from './presentation/input.ts'
 import {Hud} from './presentation/hud/index.ts'
-import {mapLayout,installLocalRegion,hasRelief,type Frame,type MapId,type Pos,type DamageKind} from './domain/shared.ts'
+import {GameShell,type ShellScreen} from './presentation/shell/index.ts'
+import {mapLayout,installLocalRegion,hasRelief,type Frame,type MapId,type Pos,type DamageKind,type Scenario} from './domain/shared.ts'
 import {makeLocalRegion,type LocalData} from './domain/field-layout.ts'
 import {readLocalMap} from './platform/local-map.ts'
 import {terrainIndex} from './presentation/map-logic.ts'
@@ -32,33 +33,86 @@ async function boot() {
     weather:['clear','rain','snow','sand','wind'].includes(visual.get('weather')??'')?visual.get('weather'):'clear',creep:visual.get('creep')==='1',fogVisible:visual.get('fog')!=='0'})
   const sound=new Sound(), exhaust=createSound()
   const match=new WorkerMatch(manual,accept,fail)
-  const voices=Object.keys(voiceBank).length ? new UnitVoices(voiceBank,sound.voice,point=>{
+  let currentVoicePack:VoicePackId=visual.get('voice')==='sc2'?'sc2':defaultVoicePack
+  const hasVoices=Object.values(voicePacks).some(bank=>Object.keys(bank).length>0)
+  const voices=hasVoices ? new UnitVoices(voicePacks[currentVoicePack],sound.voice,point=>{
     const {x,y,w,h}=stage.camera.bounds()
     return point.x>=x && point.x<=x+w && point.y>=y && point.y<=y+h
   }) : undefined
   const session=new Session(match,stage.camera,sound,voices)
   const desk=new ConsoleInput(session,new ProductionOrders(session,match))
   const input=new BattlefieldInput(arena,desk,stage.camera,p=>stage.pick(p),document.getElementById('marquee')!)
-  const hud=new Hud(document.getElementById('hud')!,(id,shift)=>desk.use(id,shift),(p,right,append)=>session.map(p,right,append))
+  const hudHost=document.getElementById('hud')!
+  const hud=new Hud(hudHost,(id,shift)=>desk.use(id,shift),(p,right,append)=>session.map(p,right,append))
   let pendingLayout:LocalData|undefined
-  stage.mountEnvironmentControls(document.body,async (map:MapId)=>{
+  let pendingLocalName=''
+  let shell:GameShell|undefined
+
+  async function inspectLocalFile(file:File) {
+    const data=await readLocalMap(file,terrainIndex)
+    const region=makeLocalRegion(data)
+    pendingLayout=data
+    pendingLocalName=file.name
+    const summary=[(data.columns??512)/4+' × '+(data.rows??512)/4,data.starts.length+' 个出生点',
+      data.minerals.length+' 处矿点',data.vents.length+' 处气井'].join(' · ')
+    const loaded={name:file.name,summary,region}
+    shell?.syncLocal(loaded)
+    return loaded
+  }
+
+  async function startMatch(map:MapId,scenario:Scenario,autoStart:boolean,mapName='') {
     if(map==='local'){
       if(!pendingLayout)throw Error('请先选择一张本地地图')
       const data=pendingLayout
       const region=makeLocalRegion(data)
-      await match.prepareLocal(data,session.scenario)
+      await match.prepareLocal(data,scenario)
       installLocalRegion(region)
     }
     input.clear()
     if(map!=='training')stage.configureEnvironment({scene:'terrain',creep:false})
-    desk.selectMap(map)
+    const label=mapName||(map==='local'&&pendingLocalName?'本地 · '+pendingLocalName:'')
+    if(autoStart)desk.launch(scenario,map,label)
+    else{
+      session.mapName=label
+      desk.selectMap(map)
+    }
+  }
+
+  stage.mountEnvironmentControls(document.body,async (map:MapId)=>{
+    await startMatch(map,session.scenario,false)
   },(cause:DamageKind)=>session.debugDeath(cause),async (file:File)=>{
-    const data=await readLocalMap(file,terrainIndex)
-    pendingLayout=data
-    return [(data.columns??512)/4+' × '+(data.rows??512)/4,data.starts.length+' 个出生点',
-      data.minerals.length+' 处矿点',data.vents.length+' 处气井'].join(' · ')
+    return (await inspectLocalFile(file)).summary
+  },(team:0|1)=>{
+    desk.close()
+    session.debugMarine(team)
+  },{
+    get:()=>currentVoicePack,
+    set:(pack:string)=>{
+      if(pack!=='sc1'&&pack!=='sc2')return
+      currentVoicePack=pack
+      voices?.setBank(voicePacks[pack])
+    }
   })
-  if(visual.get('maps')==='1')stage.controls.openMaps()
+  const directKeys=['map','scene','weather','creep','fog','maps','overview','direct']
+  const openMenu=visual.get('menu')==='1'||(!manual&&!directKeys.some(k=>visual.has(k)))
+  const initialScreen:ShellScreen=openMenu?'home':'battle'
+  shell=new GameShell(document.body,{
+    async launch({map,scenario,mapName}){await startMatch(map,scenario,true,mapName)},
+    async quickTest(){await startMatch('training','training',true)},
+    loadLocal:inspectLocalFile,
+    toggleMute:()=>session.use('mute'),
+    isMuted:()=>session.muted,
+    playClick:(error=false)=>sound.play(error?'error':'click'),
+    onScreenChange:(screen:ShellScreen)=>{
+      const shelled=screen!=='battle'
+      desk.shelled=shelled
+      hudHost.hidden=shelled
+      if(shelled)input.clear()
+      stage.resize()
+    }
+  },initialScreen,initialMap,session.scenario)
+  desk.navigate=target=>shell?.open(target,session.scenario,session.mapId)
+  if(!openMenu&&visual.get('maps')==='1')stage.controls.openMaps()
 
   function playAt(name:string,point:Pos) {
     const {x,y,w,h}=stage.camera.bounds()
@@ -96,10 +150,15 @@ async function boot() {
     if (session.ready) {
       input.update(dt)
       session.advance(dt)
-      const v=state()
-      stage.draw(v,session.ping,now,!manual && session.running,session.running ? playAt : undefined)
-      hud.render(v)
-      exhaust.update(v.frame.entities.flatMap(e=>e.firebat?[e.firebat]:[]),!session.running||session.muted,stage.ventTail)
+      if (desk.shelled && shell) {
+        stage.drawMenu(shell.dioramaState,now)
+        exhaust.update([],true,0)
+      } else {
+        const v=state()
+        stage.draw(v,session.ping,now,!manual && session.running,session.running ? playAt : undefined)
+        hud.render(v)
+        exhaust.update(v.frame.entities.flatMap(e=>e.firebat?[e.firebat]:[]),!session.running||session.muted,stage.ventTail)
+      }
       loading.hidden=true
     }
     id=requestAnimationFrame(render)
@@ -117,6 +176,7 @@ async function boot() {
     document.removeEventListener('visibilitychange',silence)
     sound.voice.dispose()
     cancelAnimationFrame(id)
+    shell?.dispose()
     input.dispose()
     match.dispose()
     stage.dispose()

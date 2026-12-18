@@ -49,6 +49,13 @@ class MatchClock {
     else if (r.type==='debug-death') {
       if(this.rate>0) this.sim.debugDeath(r.ids,r.cause)
     }
+    else if (r.type==='debug-marine') {
+      if(this.rate>0) this.sim.debugMarine(r.team,r.at)
+    }
+    else if (r.type==='surrender') {
+      this.sim.surrender(0)
+      this.advance(0)
+    }
     else if (r.type==='plan') this.plan.configure(r.value)
     else if (r.type==='rate') { this.rate=r.speed; this.last=performance.now() }
     else if (r.type==='step' && this.manual) {

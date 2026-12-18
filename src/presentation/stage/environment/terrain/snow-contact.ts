@@ -16,6 +16,7 @@ const foundation=(width:number,length:number)=>plate(0,0,width,length,width*.2)
 const soles:Record<Entity['kind'],Sole[]>={
   firebat:[{...plate(-6.4,2.5,7.3,11,1.8),yaw:-.095},{...plate(6.6,-.55,7.3,11,1.8),yaw:.321}],
   striker:pair(7.1,.7,9.7,14.2,2.2),
+  marine:pair(4.45,1.05,5.88,8.26,1.1),
   worker:pair(10.5,-1,8.5,27,3),
   ranger:pair(11.4,0,8.7,34,2.5),
   hq:[foundation(165,142),plate(0,63,48,34,6)],
@@ -37,7 +38,7 @@ function seam(x:number,z:number){
 }
 
 export function pressSnow(e:SnowPose,contact:Float32Array,columns:number,rows:number,cell:number){
-  const mobile=e.kind==='worker'||e.kind==='ranger'||e.kind==='striker'||e.kind==='firebat'
+  const mobile=e.kind==='worker'||e.kind==='ranger'||e.kind==='striker'||e.kind==='firebat'||e.kind==='marine'
   // The turret head turns independently of its stationary bottom plate.
   const yaw=mobile?Math.PI/2-e.angle:e.kind==='ore'?e.id*1.725:0
   const c=Math.cos(yaw),s=Math.sin(yaw)

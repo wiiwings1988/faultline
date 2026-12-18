@@ -3,6 +3,7 @@
 // means a loss, not necessarily explosive damage.
 export const profiles={
   firebat:{surface:'armour',height:42},
+  marine:{surface:'armour',height:33},
   worker:{surface:'machine',height:19},
   striker:{surface:'machine',height:38},
   ranger:{surface:'machine',height:27},

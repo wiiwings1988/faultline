@@ -19,11 +19,16 @@ export type HudView = {
   alarm?: Pos
   scenario: Scenario
   map?: MapId
+  mapName?: string
+  surrendered?: boolean
+  peaks?: Partial<Record<Kind, number>>
 }
 export interface MatchPort {
   reset(scenario: Scenario, map?:MapId): void
   command(command: Command): void
   debugDeath(ids:number[], cause:DamageKind): void
+  debugMarine(team:0|1, at:Pos): void
+  surrender?(): void
   rate(speed: number): void
 }
 export interface Feedback {
@@ -44,6 +49,8 @@ export type Request =
   | {type:'reset', scenario:Scenario, manual:boolean, map?:MapId}
   | {type:'command', command:Command}
   | {type:'debug-death', ids:number[], cause:DamageKind}
+  | {type:'debug-marine', team:0|1, at:Pos}
+  | {type:'surrender'}
   | {type:'rate', speed:number}
   | {type:'step', ticks:number, request:number}
 export type Reply = {frame: Frame, request?:number}
@@ -61,4 +68,6 @@ export interface InputPort {
   view(cursor:Pos|null):HudView
   pause():void
   selectMap(map:MapId):void
+  launch?(scenario:Scenario,map:MapId,mapName?:string):void
+  leave?():void
 }
