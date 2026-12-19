@@ -111,18 +111,27 @@ async function compile(){
   }}
 
   const outdir=resolve('runtime')
-  const [compiled,compiledPages,compiledPacks]=await Promise.all([
+  const [compiled,compiledPages]=await Promise.all([
     build({...common,loader,outdir,format:'cjs',plugins:[separate],
       entryPoints:files.filter(f=>!f.startsWith('assets/')).map(input=>({in:input,out:modulePath(input).slice(0,-3)}))}),
     uiPages.length ? build({...common,loader,outdir,format:'cjs',plugins:[externalShared],
       entryPoints:uiPages.map(input=>({in:input,out:modulePath(input).slice(0,-3)}))}) : Promise.resolve({outputFiles:[]}),
-    packs.length ? build({...common,loader,outdir,format:'cjs',
-      entryPoints:packs.map(input=>({in:input,out:modulePath(input).slice(0,-3)}))}) : Promise.resolve({outputFiles:[]})
   ])
   const output=new Map()
-  for(const file of [...compiled.outputFiles,...compiledPages.outputFiles,...compiledPacks.outputFiles]){
-    const path=relative(outdir,file.path).split(sep).join('/')
-    output.set(path,'document.currentScript.factory=function(module,exports,require,WORKER_CODE,LOAD_CHUNK){\n'+file.text+'\n}\n')
+  const collectOutputs=files=>{
+    for(const file of files){
+      const path=relative(outdir,file.path).split(sep).join('/')
+      output.set(path,'document.currentScript.factory=function(module,exports,require,WORKER_CODE,LOAD_CHUNK){\n'+file.text+'\n}\n')
+    }
+  }
+  collectOutputs(compiled.outputFiles)
+  collectOutputs(compiledPages.outputFiles)
+  // Compile lazy binary asset packs in bounded batches so esbuild's 32-bit IPC packet never overflows 2 GiB.
+  for(let i=0;i<packs.length;i+=48){
+    const batch=packs.slice(i,i+48)
+    const res=await build({...common,loader,outdir,format:'cjs',
+      entryPoints:batch.map(input=>({in:input,out:modulePath(input).slice(0,-3)}))})
+    collectOutputs(res.outputFiles)
   }
   // Keep the simulation in a dedicated Blob worker, including under file://.
   output.set('platform/worker.js','document.currentScript.factory=module=>{module.exports='+JSON.stringify(worker.outputFiles[0].text)+'}\n')

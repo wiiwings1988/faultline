@@ -104,7 +104,7 @@ export type Entity = Pos & {
   combatReady?: boolean, aimAir?: boolean, shielded?: boolean, wireframeKey?: string,
   moveRate?: number, attackRate?: number,
   cargoCount?: number, cargoCap?: number, passengers?: Kind[], addonId?: number, parentId?: number,
-  research?: string, liberatorZone?: {x: number, y: number, r: number},
+  research?: string, morphTarget?: Kind, morphProgress?: number, liberatorZone?: {x: number, y: number, r: number},
   spell?: string, lifeRatio?: number, cooldowns?: Record<string, number>,
   workers?: number, workersMax?: number
 }

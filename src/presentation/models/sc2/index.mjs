@@ -15,8 +15,8 @@ import {SC2_MODEL_PACKS, SC2_PLACEMENT_MODELS} from '../../sc2/manifest.ts'
 import {Sc2VfxRuntime} from '../../sc2/vfx-runtime.mjs'
 
 const TEAM_COLORS = [
-  new T.Color(0x1465ff), // Team 0 Blue
-  new T.Color(0xff3419), // Team 1 Red
+  new T.Color().setRGB(0.015, 0.082, 0.52, T.LinearSRGBColorSpace), // Team 0 Deep Royal Cobalt (matches Marine-12-B2)
+  new T.Color().setRGB(0.76, 0.036, 0.016, T.LinearSRGBColorSpace), // Team 1 Deep Crimson (matches Marine-12-B2 0xe43724)
   new T.Color(0x4fd4ff), // Team 2 Neutral
 ]
 
@@ -30,10 +30,82 @@ const TURRET_BONES = {
   thor: 'Bone_Torso',
 }
 
+const SHARED_MORPH_FAMILIES = [
+  new Set(['command_center', 'orbital_command', 'planetary_fortress']),
+  new Set(['supply_depot', 'supply_depot_lowered']),
+  new Set(['hatchery', 'lair', 'hive']),
+  new Set(['gateway', 'warpgate']),
+]
+
+function sharesCompoundMorphMesh(a, b) {
+  return a === b || SHARED_MORPH_FAMILIES.some(fam => fam.has(a) && fam.has(b))
+}
+
+function gltfHasVisibleMesh(scene) {
+  let found = false
+  scene?.traverse(node => {
+    if (node.isMesh && !isSc2HiddenPassMaterial(node.material)) found = true
+  })
+  return found
+}
+
+// Authentic SC2 LotV 3.1.4 `UnitData.xml` <Facing> degrees for structures (0 = authored M3 pose; 315 = -45° isometric 3/4 placement)
+const SC2_BUILDING_FACING_DEG = {
+  // Terran
+  sc2_command_center: 315,
+  sc2_orbital_command: 315,
+  sc2_planetary_fortress: 315,
+  sc2_supply_depot: 315,
+  sc2_supply_depot_lowered: 315,
+  sc2_barracks: 315,
+  sc2_refinery: 315,
+  sc2_bunker: 315,
+  sc2_engineering_bay: 315,
+  sc2_sensor_tower: 315,
+  sc2_ghost_academy: 315,
+  sc2_factory: 315,
+  sc2_starport: 315,
+  sc2_fusion_core: 315,
+  sc2_tech_lab: 315,
+  sc2_reactor: 315,
+  // Protoss
+  sc2_nexus: 315,
+  sc2_gateway: 315,
+  sc2_warpgate: 315,
+  sc2_assimilator: 315,
+  sc2_forge: 315,
+  sc2_cybernetics_core: 315,
+  sc2_photon_cannon: 45,
+  sc2_robotics_facility: 315,
+  sc2_stargate: 315,
+  sc2_twilight_council: 315,
+  sc2_templar_archive: 45,
+  sc2_fleet_beacon: 315,
+  // Zerg
+  sc2_baneling_nest: 315,
+  sc2_evolution_chamber: 330,
+  sc2_extractor: 330,
+  sc2_greater_spire: 340,
+  sc2_hydralisk_den: 333,
+  sc2_infestation_pit: 330,
+  sc2_lurker_den: 30,
+  sc2_nydus_network: 345,
+  sc2_roach_warren: 327,
+  sc2_spine_crawler: 315,
+  sc2_spire: 315,
+  sc2_spore_crawler: 315,
+  sc2_ultralisk_cavern: 30,
+}
+
+export function sc2BuildingFacingYaw(kind) {
+  const deg = SC2_BUILDING_FACING_DEG[kind] ?? 0
+  return deg === 0 ? 0 : normalizeAngle((deg * Math.PI) / 180)
+}
+
 export function sc2ChassisHeading(e) {
   if (e.kind === 'ore' || e.kind === 'sc2_mineral') return e.id * 1.725
   if (e.kind === 'sc2_geyser') return 0
-  if (D[e.kind]?.building && e.kind !== 'turret') return 0
+  if (D[e.kind]?.building && e.kind !== 'turret') return sc2BuildingFacingYaw(e.kind)
   if (
     e.kind === 'sc2_siege_tank' || e.kind === 'sc2_siege_tank_sieged' ||
     e.kind === 'sc2_cyclone' || e.kind === 'sc2_thor' || e.kind === 'sc2_liberator_ag'
@@ -49,56 +121,594 @@ function normalizeAngle(a) {
   return a
 }
 
+function isSc2HiddenPassMaterial(mat) {
+  const m = Array.isArray(mat) ? mat[0] : mat
+  if (!m) return false
+  const nm = m.name || ''
+  // M3 non-standard engine passes (DIS_ heat-refraction distortion pancakes under CommandCenter/Barracks/Factory/Starport,
+  // VOL_ volume spheres, CREP/STBM terrain bakes) export without maps as synthetic `Material_<mrefIdx>`.
+  if (!m.map && !m.emissiveMap && /^Material_\d+$/.test(nm)) return true
+  // Flat baked terrain splat cards (`Splat_Reactor` on `terran_build`, etc.) & shadow-only helper shells
+  if (/^(splat_|shadowonly)/i.test(nm)) return true
+  return false
+}
+
+let _sc2PrivateEnvMap = null
+let _mineralBasaltFooting = null
+
+const _dummyTransparentDecal = (() => {
+  const t = new T.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1, T.RGBAFormat)
+  t.wrapS = T.ClampToEdgeWrapping
+  t.wrapT = T.ClampToEdgeWrapping
+  t.flipY = false
+  t.needsUpdate = true
+  return t
+})()
+
+const _sc2DecalUniforms = {
+  terran: {value: _dummyTransparentDecal},
+  protoss: {value: _dummyTransparentDecal},
+}
+
+function scaleNormalMap(mat, s) {
+  if (!mat.normalMap) return
+  const signY = (mat.normalScale?.y ?? 1) < 0 ? -1 : 1
+  mat.normalScale = new T.Vector2(s, s * signY)
+}
+
+function extractEvioSphereLayer(mat, sourceMat) {
+  const evioBright = Number(sourceMat.userData?.sc2Evio ?? 0)
+  const evioTex = evioBright > 0.01 ? (mat.sheenColorMap ?? null) : null
+  if (mat.sheenColorMap !== undefined) mat.sheenColorMap = null
+  if (mat.sheen !== undefined) mat.sheen = 0
+  return evioTex ? {tex: evioTex, bright: evioBright} : null
+}
+
+// Procedural dark faceted basalt rubble footing ring under Mineral Crystals (mirrors Main Menu `makeOre()` `rubble()` in `faultline-03-diorama.js:1167-1187`).
+function getMineralBasaltFooting() {
+  if (_mineralBasaltFooting) return _mineralBasaltFooting
+  let seed = 0x91e9430b
+  const rand = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    return seed / 4294967296
+  }
+  const positions = []
+  const colors = []
+  const pushTri = (a, b, c, rgb) => {
+    positions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2])
+    for (let k = 0; k < 3; k++) colors.push(rgb[0], rgb[1], rgb[2])
+  }
+  const tmpCol = new T.Color()
+  const srgb3 = (r255, g255, b255) => {
+    tmpCol.setRGB(r255 / 255, g255 / 255, b255 / 255, T.SRGBColorSpace)
+    return [tmpCol.r, tmpCol.g, tmpCol.b]
+  }
+  const addRubble = (cx0, cz0, rad, h) => {
+    const sides = 5
+    const off = rand() * Math.PI * 2
+    const cx = cx0 + rad * (rand() - 0.5) * 0.28
+    const cz = cz0 + rad * (rand() - 0.5) * 0.28
+    const ring = []
+    const top = []
+    for (let i = 0; i < sides; i++) {
+      const ang = off + (i * Math.PI * 2) / sides
+      const k = rad * (0.76 + rand() * 0.30)
+      const ux = Math.cos(ang) * k
+      const vz = Math.sin(ang) * k
+      ring.push([cx0 + ux, -0.35, cz0 + vz])
+      top.push([cx + ux * 0.76, h * (0.38 + 0.38 * rand()), cz + vz * 0.76])
+    }
+    const innerGlow = Math.max(0, 1 - Math.hypot(cx0, cz0) / 21) * 0.34
+    for (let i = 0; i < sides; i++) {
+      const j = (i + 1) % sides
+      const t = rand() * 0.78 + innerGlow
+      const sideCol = srgb3(14 + 18 * t, 21 + 28 * t, 33 + 44 * t)
+      const capCol = srgb3(20 + 24 * t, 31 + 42 * t, 45 + 58 * t)
+      pushTri(ring[i], ring[j], top[i], sideCol)
+      pushTri(top[i], ring[j], top[j], sideCol)
+      pushTri(top[i], top[j], [cx, h, cz], capCol)
+    }
+  }
+  addRubble(0, 0, 17.5, 3.8)
+  for (let i = 0; i < 24; i++) {
+    const ang = (i * Math.PI * 2) / 24
+    const major = i % 3 === 0
+    const dist = (major ? 14.5 : 18.5) + rand() * (major ? 2.5 : 5.0)
+    addRubble(
+      Math.cos(ang) * dist,
+      Math.sin(ang) * dist * 0.92,
+      major ? 6.8 : 1.8 + 3.4 * rand(),
+      major ? 4.2 + rand() * 2.4 : 1.1 + rand() * 2.2,
+    )
+  }
+  const geo = new T.BufferGeometry()
+  geo.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
+  geo.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
+  geo.computeVertexNormals()
+  geo.computeBoundingSphere()
+  const mat = new T.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.76,
+    metalness: 0.14,
+    flatShading: true,
+  })
+  _mineralBasaltFooting = {geo, mat}
+  return _mineralBasaltFooting
+}
+
+// Private procedural Sky-Sun-Horizon equirectangular reflection texture for SC2 PBR materials.
+// Attached ONLY to SC2 `mat.envMap` (never `scene.environment`) so approved terrain, water, Firebat-07 & Marine-12-B2 remain untouched,
+// while Protoss 22k Khalai gold, faceted Mineral/Psionic crystals, and wet Zerg chitin receive authentic specular sky/sun reflections.
+function getSc2EnvMap() {
+  if (_sc2PrivateEnvMap) return _sc2PrivateEnvMap
+  const w = 64
+  const h = 32
+  const data = new Uint8Array(w * h * 4)
+  // Match stage key light direction `[-860, 1450, -620]` & cool fill `[760, 920, 740]`
+  const keyLen = Math.hypot(-860, 1450, -620)
+  const kx = -860 / keyLen, ky = 1450 / keyLen, kz = -620 / keyLen
+  const fillLen = Math.hypot(760, 920, 740)
+  const fx = 760 / fillLen, fy = 920 / fillLen, fz = 740 / fillLen
+
+  for (let y = 0; y < h; y++) {
+    // Row y=0 is bottom (-pi/2) or top (+pi/2) depending on flipY=false; DataTexture flipY defaults to false (v=0 at row 0 = bottom nadir)
+    const v = (y + 0.5) / h
+    const theta = (1.0 - v) * Math.PI // v=1 -> zenith (theta=0, dy=+1); v=0 -> nadir (theta=pi, dy=-1)
+    const sinT = Math.sin(theta)
+    const dy = Math.cos(theta)
+    for (let x = 0; x < w; x++) {
+      const u = (x + 0.5) / w
+      const phi = (u - 0.5) * Math.PI * 2.0
+      const dx = -sinT * Math.sin(phi)
+      const dz = -sinT * Math.cos(phi)
+
+      let r, g, b
+      if (dy >= 0) {
+        const tSky = Math.pow(dy, 0.62)
+        // Warm daylight horizon [218, 224, 232] -> crisp azure zenith [166, 210, 250]
+        r = 218 * (1 - tSky) + 166 * tSky
+        g = 224 * (1 - tSky) + 210 * tSky
+        b = 232 * (1 - tSky) + 250 * tSky
+      } else {
+        const tGnd = Math.min(1, Math.pow(-dy, 0.55))
+        // Horizon [156, 154, 150] -> grounded slate bounce [52, 56, 64]
+        r = 156 * (1 - tGnd) + 52 * tGnd
+        g = 154 * (1 - tGnd) + 56 * tGnd
+        b = 150 * (1 - tGnd) + 64 * tGnd
+      }
+
+      const dotKey = Math.max(0, dx * kx + dy * ky + dz * kz)
+      const sunDisk = Math.pow(dotKey, 28) * 165 + Math.pow(dotKey, 5) * 58
+      const dotFill = Math.max(0, dx * fx + dy * fy + dz * fz)
+      const coolBounce = Math.pow(dotFill, 4) * 34
+
+      const idx = (y * w + x) * 4
+      data[idx] = Math.min(255, Math.round(r + sunDisk * 1.05 + coolBounce * 0.72))
+      data[idx + 1] = Math.min(255, Math.round(g + sunDisk * 0.98 + coolBounce * 0.90))
+      data[idx + 2] = Math.min(255, Math.round(b + sunDisk * 0.84 + coolBounce * 1.08))
+      data[idx + 3] = 255
+    }
+  }
+  const tex = new T.DataTexture(data, w, h, T.RGBAFormat)
+  tex.mapping = T.EquirectangularReflectionMapping
+  tex.colorSpace = T.SRGBColorSpace
+  tex.magFilter = T.LinearFilter
+  tex.minFilter = T.LinearFilter
+  tex.needsUpdate = true
+  _sc2PrivateEnvMap = tex
+  return tex
+}
+
+function attachCrystalShader(mat, evioLayer = null, rimStrength = 0.48, cacheTag = 'res') {
+  mat.onBeforeCompile = shader => {
+    if (evioLayer) {
+      shader.uniforms.uSc2EvioMap = {value: evioLayer.tex}
+      shader.uniforms.uSc2EvioBright = {value: evioLayer.bright}
+    }
+    const header = evioLayer
+      ? 'uniform sampler2D uSc2EvioMap;\nuniform float uSc2EvioBright;\n'
+      : ''
+    const evioLogic = evioLayer
+      ? `vec3 sc2ReflV = reflect(-normalize(vViewPosition), normal);
+         vec2 sc2EvioUv = clamp(sc2ReflV.xy * vec2(0.5, -0.5) + vec2(0.5), vec2(0.02), vec2(0.98));
+         vec3 sc2EvioCol = texture2D(uSc2EvioMap, sc2EvioUv).rgb;
+         float sc2EvioMask = 1.0;
+         #ifdef USE_SPECULAR_COLORMAP
+           sc2EvioMask = texture2D(specularColorMap, vSpecularColorMapUv).a;
+         #endif
+         totalEmissiveRadiance += sc2EvioCol * (sc2EvioMask * uSc2EvioBright * 0.85);`
+      : ''
+    shader.fragmentShader = header + shader.fragmentShader.replace(
+      '#include <emissivemap_fragment>',
+      `#include <emissivemap_fragment>
+      ${evioLogic}
+      float sc2CrysFres = pow(1.0 - clamp(abs(dot(normal, normalize(vViewPosition))), 0.0, 1.0), 2.5);
+      totalEmissiveRadiance += vec3(0.18, 0.76, 1.0) * (sc2CrysFres * ${rimStrength.toFixed(3)});`,
+    )
+  }
+  mat.customProgramCacheKey = () => `sc2-crystal-v3-${cacheTag}-${evioLayer ? 'ev' : 'noev'}`
+}
+
 function compileResourceMaterial(sourceMat, kind) {
   const mat = sourceMat.clone()
+  const evioLayer = extractEvioSphereLayer(mat, sourceMat)
   if (kind === 'sc2_mineral' || kind === 'carry_mineral') {
     mat.transparent = false
     mat.opacity = 1
     mat.depthWrite = true
-    mat.roughness = 0.16
-    mat.metalness = 0.12
-    if (mat.emissive) {
-      mat.emissive.setHex(0x0b3d8c)
-      mat.emissiveIntensity = Math.max(mat.emissiveIntensity ?? 0, 0.42)
+    mat.roughness = mat.roughnessMap ? 1.0 : 0.14
+    mat.metalness = mat.metalnessMap ? 1.0 : 0.08
+    mat.envMap = getSc2EnvMap()
+    mat.envMapIntensity = 2.05
+    scaleNormalMap(mat, 1.65)
+    if (mat.emissiveMap) {
+      mat.emissive.setHex(0xffffff)
+      mat.emissiveIntensity = 0.64
+    } else if (mat.emissive) {
+      mat.emissive.setHex(0x0a3882)
+      mat.emissiveIntensity = 0.32
     }
+    attachCrystalShader(mat, evioLayer, 0.46, 'mineral')
     return mat
   }
   if (kind === 'sc2_geyser') {
+    if (sourceMat.userData?.sc2Additive) {
+      mat.transparent = true
+      mat.depthWrite = false
+      mat.blending = T.AdditiveBlending
+      mat.opacity = 0.68
+      mat.toneMapped = false
+      mat.side = T.DoubleSide
+      return mat
+    }
     if (sourceMat.transparent) {
       mat.transparent = true
       mat.depthWrite = false
       mat.blending = T.NormalBlending
       mat.side = T.DoubleSide
+      return mat
+    }
+    mat.envMap = getSc2EnvMap()
+    mat.envMapIntensity = 0.68
+    scaleNormalMap(mat, 1.45)
+    if (mat.emissiveMap) {
+      mat.emissive.setHex(0xffffff)
+      mat.emissiveIntensity = 1.15
     }
     return mat
   }
   return mat
 }
 
+function evalPiecewiseCurve(pts, t, fallback) {
+  if (!pts?.length) return fallback
+  if (t <= pts[0][0]) return pts[0][1]
+  const last = pts[pts.length - 1]
+  if (t >= last[0]) return last[1]
+  for (let i = 1; i < pts.length; i++) {
+    const [t0, v0] = pts[i - 1]
+    const [t1, v1] = pts[i]
+    if (t <= t1 + 1e-5) {
+      const u = t1 <= t0 + 1e-5 ? 0 : (t - t0) / (t1 - t0)
+      return v0 + (v1 - v0) * u
+    }
+  }
+  return last[1]
+}
+
+function buildDissolveUvSnippets(spec) {
+  const tx = (spec.uvTiling?.[0] ?? 1).toFixed(4)
+  const ty = (spec.uvTiling?.[1] ?? 1).toFixed(4)
+  const ox = (spec.uvOffset?.[0] ?? 0).toFixed(4)
+  const oy = (spec.uvOffset?.[1] ?? 0).toFixed(4)
+  const rz = spec.uvRotZ ?? 0
+  const cosR = Math.cos(rz).toFixed(5)
+  const sinR = Math.sin(rz).toFixed(5)
+  const srcAttr = spec.uvSource === 1 ? 'sc2BaseUv1' : 'uv'
+  const decl = spec.uvSource === 1
+    ? 'varying vec2 vSc2DissolveUv;\n#ifndef USE_UV1\nattribute vec2 uv1;\n#endif\n'
+    : 'varying vec2 vSc2DissolveUv;\n'
+  const calc = spec.uvSource === 1
+    ? `vec2 sc2BaseUv1 = uv1;\nvec2 sc2CenteredUv = (${srcAttr} - vec2(0.5)) * vec2(${tx}, ${ty});\nvSc2DissolveUv = vec2(sc2CenteredUv.x * ${cosR} - sc2CenteredUv.y * ${sinR}, sc2CenteredUv.x * ${sinR} + sc2CenteredUv.y * ${cosR}) + vec2(0.5) + vec2(${ox}, ${oy});`
+    : `vec2 sc2CenteredUv = (uv - vec2(0.5)) * vec2(${tx}, ${ty});\nvSc2DissolveUv = vec2(sc2CenteredUv.x * ${cosR} - sc2CenteredUv.y * ${sinR}, sc2CenteredUv.x * ${sinR} + sc2CenteredUv.y * ${cosR}) + vec2(0.5) + vec2(${ox}, ${oy});`
+  return {decl, calc, key: `${spec.uvSource}:${tx}:${ty}:${ox}:${oy}:${rz.toFixed(3)}:${spec.blend ?? 0}`}
+}
+
+function createSc2DissolveDepthMaterial(dissolveState) {
+  const {spec, params, tex} = dissolveState
+  const uvSnip = buildDissolveUvSnippets(spec)
+  const depth = new T.MeshDepthMaterial({depthPacking: T.RGBADepthPacking})
+  depth.onBeforeCompile = shader => {
+    shader.uniforms.uSc2DissolveMap = {value: tex}
+    shader.uniforms.uSc2DissolveParams = params
+    shader.vertexShader = uvSnip.decl + shader.vertexShader.replace(
+      '#include <uv_vertex>',
+      `#include <uv_vertex>\n${uvSnip.calc}`,
+    )
+    shader.fragmentShader =
+      'uniform sampler2D uSc2DissolveMap;\nuniform vec3 uSc2DissolveParams;\nvarying vec2 vSc2DissolveUv;\n' +
+      shader.fragmentShader.replace(
+        'void main() {',
+        `void main() {
+        float sc2DMask = texture2D(uSc2DissolveMap, vSc2DissolveUv).r;
+        float sc2DA = sc2DMask * uSc2DissolveParams.y + uSc2DissolveParams.x;
+        if (sc2DA < uSc2DissolveParams.z) discard;`,
+      )
+  }
+  depth.customProgramCacheKey = () => `sc2-dissolve-depth-${uvSnip.key}`
+  return depth
+}
+
+const SC2_MICRO_NOISE_GLSL = `
+float sc2Hash21(vec2 p) {
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+float sc2Noise21(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(sc2Hash21(i), sc2Hash21(i + vec2(1.0, 0.0)), f.x),
+    mix(sc2Hash21(i + vec2(0.0, 1.0)), sc2Hash21(i + vec2(1.0, 1.0)), f.x),
+    f.y
+  );
+}
+float sc2Fbm21(vec2 p) {
+  return 0.56 * sc2Noise21(p) + 0.30 * sc2Noise21(p * 2.37) + 0.14 * sc2Noise21(p * 5.71);
+}
+`
+
 function compileTeamMaterial(sourceMat, team, cloaked = false, kind = '') {
   if (kind === 'sc2_mineral' || kind === 'sc2_geyser' || kind === 'carry_mineral') {
     return compileResourceMaterial(sourceMat, kind)
   }
   const mat = sourceMat.clone()
+  const evioLayer = extractEvioSphereLayer(mat, sourceMat)
   const tint = TEAM_COLORS[team] ?? TEAM_COLORS[0]
+  const isZerg = isSc2ZergKind(kind)
+  const isProtoss = isSc2ProtossKind(kind)
+  const isTerran = !isZerg && !isProtoss
+  const isStructure = Boolean(D[kind]?.building && kind !== 'sc2_mineral' && kind !== 'sc2_geyser')
+  const isCrystal = Boolean(sourceMat.userData?.sc2Crystal)
+  const isAdditive = Boolean(sourceMat.userData?.sc2Additive)
+  const decalKind = sourceMat.userData?.sc2Decal ?? ''
+  const decalUniform = decalKind === 'terran'
+    ? _sc2DecalUniforms.terran
+    : (decalKind === 'protoss' ? _sc2DecalUniforms.protoss : null)
+  const teamMetal = isZerg ? 0.04 : (isProtoss ? 0.34 : 0.38)
+
+  if (isAdditive && !cloaked) {
+    mat.transparent = true
+    mat.blending = T.AdditiveBlending
+    mat.depthWrite = false
+    mat.toneMapped = false
+  } else {
+    mat.envMap = getSc2EnvMap()
+    if (isCrystal) {
+      mat.envMapIntensity = 2.05
+      scaleNormalMap(mat, 1.55)
+      if (mat.emissiveMap) {
+        mat.emissive.setHex(0xffffff)
+        mat.emissiveIntensity = 1.25
+      }
+    } else if (isProtoss) {
+      mat.envMapIntensity = 1.32
+      scaleNormalMap(mat, 1.45)
+      if (mat.emissiveMap) {
+        mat.emissiveIntensity = Math.max(mat.emissiveIntensity ?? 1.0, 1.35)
+      }
+    } else if (isZerg) {
+      mat.envMapIntensity = 1.05
+      scaleNormalMap(mat, 1.32)
+      if (mat.emissiveMap) {
+        mat.emissiveIntensity = Math.max(mat.emissiveIntensity ?? 1.0, 1.25)
+      }
+    } else {
+      mat.envMapIntensity = 0.62
+      scaleNormalMap(mat, 1.50)
+    }
+  }
+
   if (cloaked) {
     mat.transparent = true
     mat.opacity = 0.36
     mat.depthWrite = false
   }
-  if (!sourceMat.transparent && !(sourceMat.alphaTest > 0) && mat.map) {
-    mat.onBeforeCompile = shader => {
-      shader.uniforms.uSc2TeamColor = {value: tint}
-      shader.fragmentShader = 'uniform vec3 uSc2TeamColor;\n' + shader.fragmentShader.replace(
-        '#include <map_fragment>',
-        `#include <map_fragment>
-        float sc2TeamMask = clamp(1.0 - diffuseColor.a, 0.0, 1.0);
-        float sc2Lum = max(dot(diffuseColor.rgb, vec3(0.3333)), 0.18);
-        diffuseColor.rgb = mix(diffuseColor.rgb, sc2Lum * uSc2TeamColor * 1.38, sc2TeamMask);
-        diffuseColor.a = opacity;`,
-      )
+
+  const dissolveSpec = sourceMat.userData?.sc2Dissolve ?? null
+  let dissolveState = null
+  if (dissolveSpec && mat.aoMap) {
+    const dissolveTex = mat.aoMap
+    dissolveTex.wrapS = T.RepeatWrapping
+    dissolveTex.wrapT = T.RepeatWrapping
+    mat.aoMap = null
+    const params = {
+      value: new T.Vector3(
+        dissolveSpec.initMid ?? 0,
+        dissolveSpec.initBright ?? 1,
+        dissolveSpec.cutout ?? 0.015,
+      ),
     }
-    mat.customProgramCacheKey = () => `sc2-team-${team}`
+    dissolveState = {spec: dissolveSpec, params, tex: dissolveTex}
+    mat.userData.sc2DissolveState = dissolveState
+    if ((dissolveSpec.blend ?? 0) >= 1) {
+      mat.transparent = true
+      mat.depthWrite = false
+    }
+  }
+
+  const isOpaqueBody = !isAdditive && !sourceMat.transparent && !(sourceMat.alphaTest > 0) && ((dissolveSpec?.blend ?? 0) === 0)
+  const applyTeamTint = !isCrystal && isOpaqueBody && Boolean(mat.map)
+  if (isOpaqueBody || applyTeamTint || dissolveState || isCrystal || evioLayer) {
+    const uvSnip = dissolveState ? buildDissolveUvSnippets(dissolveState.spec) : null
+    const isBlendDissolve = Boolean(dissolveState && (dissolveState.spec.blend ?? 0) >= 1)
+    const needUv1Attr = Boolean(decalUniform && (!uvSnip || dissolveState?.spec.uvSource !== 1))
+
+    mat.onBeforeCompile = shader => {
+      if (applyTeamTint) {
+        shader.uniforms.uSc2TeamColor = {value: tint}
+        shader.uniforms.uSc2TeamMetal = {value: teamMetal}
+      }
+      if (decalUniform) {
+        shader.uniforms.uSc2DecalMap = decalUniform
+      }
+      if (evioLayer) {
+        shader.uniforms.uSc2EvioMap = {value: evioLayer.tex}
+        shader.uniforms.uSc2EvioBright = {value: evioLayer.bright}
+      }
+      if (dissolveState && uvSnip) {
+        shader.uniforms.uSc2DissolveMap = {value: dissolveState.tex}
+        shader.uniforms.uSc2DissolveParams = dissolveState.params
+      }
+
+      let vertHeader = 'varying vec3 vSc2LocalPos;\n'
+      if (decalUniform) {
+        vertHeader += 'varying vec2 vSc2DecalUv1;\n'
+        if (needUv1Attr) vertHeader += '#ifndef USE_UV1\nattribute vec2 uv1;\n#endif\n'
+      }
+      if (uvSnip) vertHeader += uvSnip.decl
+
+      let vert = vertHeader + shader.vertexShader.replace(
+        '#include <project_vertex>',
+        'vSc2LocalPos = transformed;\n#include <project_vertex>',
+      )
+      if (uvSnip || decalUniform) {
+        const uvExtras = [
+          uvSnip ? uvSnip.calc : '',
+          decalUniform ? 'vSc2DecalUv1 = uv1;' : '',
+        ].filter(Boolean).join('\n')
+        vert = vert.replace('#include <uv_vertex>', `#include <uv_vertex>\n${uvExtras}`)
+      }
+      shader.vertexShader = vert
+
+      let fragHeader = 'varying vec3 vSc2LocalPos;\n' + SC2_MICRO_NOISE_GLSL
+      if (applyTeamTint) fragHeader += 'uniform vec3 uSc2TeamColor;\nuniform float uSc2TeamMetal;\n'
+      if (decalUniform) fragHeader += 'varying vec2 vSc2DecalUv1;\nuniform sampler2D uSc2DecalMap;\n'
+      if (evioLayer) fragHeader += 'uniform sampler2D uSc2EvioMap;\nuniform float uSc2EvioBright;\n'
+      if (dissolveState) fragHeader += 'uniform sampler2D uSc2DissolveMap;\nuniform vec3 uSc2DissolveParams;\nvarying vec2 vSc2DissolveUv;\n'
+
+      let frag = fragHeader + shader.fragmentShader
+      const microScale = isStructure ? '13.5' : '22.0'
+      const teamSat = isZerg ? '0.84' : '0.74'
+
+      if (applyTeamTint) {
+        const roughTarget = isZerg
+          ? 'clamp(roughnessFactor * 0.78, 0.22, 0.38)'
+          : 'clamp(roughnessFactor * 0.86, 0.33, 0.46)'
+        const decalSnippet = decalUniform
+          ? `if (vSc2DecalUv1.x > 0.015 && vSc2DecalUv1.x < 0.985 && vSc2DecalUv1.y > 0.015 && vSc2DecalUv1.y < 0.985) {
+               vec4 sc2Dec = texture2D(uSc2DecalMap, vSc2DecalUv1);
+               float sc2DecLum = dot(sc2Dec.rgb, vec3(0.3333));
+               vec3 sc2DecTint = mix(sc2TeamDye * 1.15, vec3(0.55, 0.52, 0.45), smoothstep(0.05, 0.28, sc2DecLum));
+               diffuseColor.rgb = mix(diffuseColor.rgb, sc2DecTint, sc2Dec.a * 0.68 * (1.0 - sc2Chip * 0.7));
+             }`
+          : ''
+        const structGroundSnippet = isStructure
+          ? `float sc2TopW = smoothstep(0.02, 1.10, vSc2LocalPos.y);
+             float sc2SoilW = (1.0 - smoothstep(0.02, 0.44, vSc2LocalPos.y)) * (0.30 + 0.44 * (1.0 - sc2Grain));
+             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.042, 0.031, 0.024), sc2SoilW * 0.44);
+             diffuseColor.rgb *= mix(0.72, 1.0, sc2TopW);`
+          : ''
+        frag = frag
+          .replace(
+            '#include <map_fragment>',
+            `#include <map_fragment>
+            vec2 sc2MicroUv = vec2(vSc2LocalPos.x + 0.51 * vSc2LocalPos.y, vSc2LocalPos.z - 0.413 * vSc2LocalPos.y) * ${microScale};
+            float sc2Grain = sc2Fbm21(sc2MicroUv);
+            float sc2Wear = sc2Fbm21(sc2MicroUv * 2.13 + vec2(4.7, 9.1));
+            float sc2RawMask = clamp(1.0 - diffuseColor.a, 0.0, 1.0);
+            float sc2PaintCover = smoothstep(0.06, 0.19, sc2RawMask);
+            float sc2RawLum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+            float sc2PanelTone = clamp(sc2RawLum * (0.58 + 0.85 * sc2RawMask), 0.0, 1.0);
+            // Main-Menu benchmark livery: desaturate ~25% into weathered industrial primer + procedural chipped bare-metal edges
+            vec3 sc2TeamDye = mix(vec3(0.056, 0.060, 0.065), uSc2TeamColor, ${teamSat});
+            float sc2PaintShade = clamp(0.04 + pow(sc2PanelTone, 0.80) * 1.14, 0.04, 1.08);
+            vec3 sc2TeamPaint = sc2PaintShade * sc2TeamDye;
+            float sc2Chip = ${isTerran ? '1.0' : (isProtoss ? '0.35' : '0.0')} * sc2PaintCover * smoothstep(0.68, 0.85, sc2Wear) * smoothstep(0.34, 0.76, sc2PanelTone);
+            diffuseColor.rgb = mix(diffuseColor.rgb, sc2TeamPaint, sc2PaintCover);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.33, 0.30, 0.26) * (0.65 + 0.55 * sc2PanelTone), sc2Chip * 0.82);
+            diffuseColor.rgb *= 0.94 + 0.12 * sc2Grain;
+            ${decalSnippet}
+            ${structGroundSnippet}
+            diffuseColor.a = opacity;`,
+          )
+          .replace(
+            '#include <metalnessmap_fragment>',
+            `#include <metalnessmap_fragment>
+            roughnessFactor = clamp(roughnessFactor + (sc2Grain - 0.5) * 0.08, 0.08, 0.94);
+            roughnessFactor = mix(roughnessFactor, ${roughTarget}, sc2PaintCover);
+            roughnessFactor = mix(roughnessFactor, 0.28, sc2Chip);
+            metalnessFactor = mix(metalnessFactor, uSc2TeamMetal, sc2PaintCover);
+            metalnessFactor = mix(metalnessFactor, 0.68, sc2Chip);`,
+          )
+      } else if (isOpaqueBody && !isCrystal) {
+        const structGroundOnly = isStructure
+          ? `float sc2TopW = smoothstep(0.02, 1.10, vSc2LocalPos.y);
+             diffuseColor.rgb *= mix(0.74, 1.0, sc2TopW);`
+          : ''
+        frag = frag.replace(
+          '#include <map_fragment>',
+          `#include <map_fragment>
+          vec2 sc2MicroUv = vec2(vSc2LocalPos.x + 0.51 * vSc2LocalPos.y, vSc2LocalPos.z - 0.413 * vSc2LocalPos.y) * ${microScale};
+          float sc2Grain = sc2Fbm21(sc2MicroUv);
+          diffuseColor.rgb *= 0.95 + 0.10 * sc2Grain;
+          ${structGroundOnly}`,
+        )
+      }
+
+      // Spherical `evioLayer` reflection/refraction + Main-Menu back-side silhouette rim & Zerg thin-film sky sheen
+      const emisExtras = []
+      if (applyTeamTint) {
+        emisExtras.push('totalEmissiveRadiance += sc2TeamDye * (0.012 * sc2PaintCover * smoothstep(0.10, 0.32, sc2PanelTone));')
+      }
+      if (evioLayer) {
+        emisExtras.push(
+          `vec3 sc2ReflV = reflect(-normalize(vViewPosition), normal);
+           vec2 sc2EvioUv = clamp(sc2ReflV.xy * vec2(0.5, -0.5) + vec2(0.5), vec2(0.02), vec2(0.98));
+           vec3 sc2EvioCol = texture2D(uSc2EvioMap, sc2EvioUv).rgb;
+           float sc2EvioMask = 1.0;
+           #ifdef USE_SPECULAR_COLORMAP
+             sc2EvioMask = texture2D(specularColorMap, vSpecularColorMapUv).a;
+           #endif
+           totalEmissiveRadiance += sc2EvioCol * (sc2EvioMask * uSc2EvioBright * 0.85);`,
+        )
+      }
+      if (isCrystal) {
+        emisExtras.push(
+          `float sc2CrysFres = pow(1.0 - clamp(abs(dot(normal, normalize(vViewPosition))), 0.0, 1.0), 2.5);
+           totalEmissiveRadiance += vec3(0.18, 0.76, 1.0) * (sc2CrysFres * 0.48);`,
+        )
+      } else if (isOpaqueBody) {
+        const rimTone = isZerg
+          ? 'vec3(0.095, 0.175, 0.245)'  // Crown Reaper cool sky thin-film wet carapace rim
+          : (isProtoss ? 'vec3(0.085, 0.145, 0.215)' : 'vec3(0.070, 0.110, 0.155)')
+        emisExtras.push(
+          `float sc2SilRim = pow(1.0 - clamp(abs(dot(normal, normalize(vViewPosition))), 0.0, 1.0), 2.85);
+           float sc2UpBias = clamp(normal.y * 0.5 + 0.65, 0.15, 1.0);
+           totalEmissiveRadiance += ${rimTone} * (sc2SilRim * sc2UpBias);`,
+        )
+      }
+      if (emisExtras.length) {
+        frag = frag.replace(
+          '#include <emissivemap_fragment>',
+          `#include <emissivemap_fragment>\n${emisExtras.join('\n')}`,
+        )
+      }
+
+      if (dissolveState) {
+        const dissolveLogic = isBlendDissolve
+          ? `float sc2DMask = texture2D(uSc2DissolveMap, vSc2DissolveUv).r;
+             float sc2DA = clamp(sc2DMask * uSc2DissolveParams.y + uSc2DissolveParams.x, 0.0, 1.0);
+             if (sc2DA < uSc2DissolveParams.z) discard;
+             diffuseColor.a *= sc2DA;`
+          : `float sc2DMask = texture2D(uSc2DissolveMap, vSc2DissolveUv).r;
+             float sc2DA = sc2DMask * uSc2DissolveParams.y + uSc2DissolveParams.x;
+             if (sc2DA < uSc2DissolveParams.z) discard;`
+        frag = frag.replace('#include <map_fragment>', `#include <map_fragment>\n${dissolveLogic}`)
+      }
+      shader.fragmentShader = frag
+    }
+    mat.customProgramCacheKey = () =>
+      `sc2-team-pbr5-${applyTeamTint ? team : 'nt'}-${isZerg ? 'z' : (isProtoss ? 'p' : 't')}-${isStructure ? 'st' : 'u'}-${isCrystal ? 'cr' : 'nc'}-${decalKind || 'nd'}-${evioLayer ? 'ev' : 'noev'}-${uvSnip ? uvSnip.key : 'nodis'}`
   }
   return mat
 }
@@ -154,6 +764,12 @@ function createSc2HologramRig(gltf, kind, packKey) {
 
   for (const node of meshNodes) {
     const origMat = Array.isArray(node.material) ? node.material[0] : node.material
+    if (isSc2HiddenPassMaterial(origMat)) {
+      node.visible = false
+      node.castShadow = false
+      node.receiveShadow = false
+      continue
+    }
     const depthMat = new T.MeshBasicMaterial({
       colorWrite: false,
       depthWrite: true,
@@ -245,7 +861,7 @@ function chooseClip(clips, names) {
   return null
 }
 
-function selectClipCandidates(modelKey, entity) {
+function selectClipCandidates(modelKey, entity, transition = null) {
   const build = entity.build ?? 1
   if (build < 0.999 && D[entity.kind]?.building && entity.kind !== 'sc2_mineral' && entity.kind !== 'sc2_geyser') {
     if (entity.started === false) {
@@ -327,35 +943,75 @@ function selectClipCandidates(modelKey, entity) {
   }
 
   const working = entity.order === 'harvest' || entity.order === 'build' || entity.order === 'repair' ||
-    !!entity.research || (entity.queue?.length ?? 0) > 0
+    !!entity.research || (entity.queue?.length ?? 0) > 0 ||
+    (modelKey === 'bunker' && (entity.cargoCount ?? 0) > 0)
+
+  // Active timed building upgrades (CActorUnit AbilMorph.*.Start -> Morph A/B, Hatchery->Lair->Hive, Spire->GreaterSpire)
+  if (entity.morphTarget) {
+    const mp = entity.morphProgress ?? 0
+    if (entity.morphTarget === 'sc2_orbital_command') {
+      return {key: 'cc_morph_oc', names: ['Morph B', 'Stand B'], scrubProgress: mp}
+    }
+    if (entity.morphTarget === 'sc2_planetary_fortress') {
+      return {key: 'cc_morph_pf', names: ['Morph A', 'Stand A'], scrubProgress: mp}
+    }
+    if (entity.morphTarget === 'sc2_lair') {
+      return mp >= 0.84
+        ? {key: 'hatch_morph_lair_end', names: ['Morph End A', 'Stand B'], loopNames: ['Stand B']}
+        : {key: 'hatch_morph_lair', names: ['Morph Start A', 'Stand Morph A'], loopNames: ['Stand Morph A', 'Stand B']}
+    }
+    if (entity.morphTarget === 'sc2_hive') {
+      return mp >= 0.84
+        ? {key: 'lair_morph_hive_end', names: ['Morph End B', 'Stand C'], loopNames: ['Stand C']}
+        : {key: 'lair_morph_hive', names: ['Morph Start B', 'Stand Morph B'], loopNames: ['Stand Morph B', 'Stand C']}
+    }
+    if (entity.morphTarget === 'sc2_greater_spire') {
+      return {key: 'spire_morph_gs', names: ['Morph', 'Stand Work'], scrubProgress: mp}
+    }
+  }
 
   switch (modelKey) {
+    // CASC ActorData.xml: OrbitalCommand = AnimGroup B (Comsat dish); PlanetaryFortress = AnimGroup A (Ibiks cannons)
     case 'orbital_command':
-      if (entity.flying) return entity.moving
-        ? {key: 'oc_fly_walk', names: ['Fly Walk A', 'Fly Stand A', 'Fly Walk']}
-        : {key: 'oc_fly_stand', names: ['Fly Stand A', 'Stand A']}
-      return working
-        ? {key: 'oc_work', names: ['Stand Work A', 'Stand A']}
-        : {key: 'oc_stand', names: ['Stand A', 'Stand']}
+      if (entity.flying) {
+        if (entity.moving) return {key: 'oc_fly_walk', names: ['Fly Walk B', 'Fly Stand B', 'Fly Walk']}
+        return transition?.liftOff
+          ? {key: 'oc_fly_stand', names: ['Fly Start B', 'Fly Stand B'], loopNames: ['Fly Stand B', 'Stand B']}
+          : {key: 'oc_fly_stand', names: ['Fly Stand B', 'Stand B']}
+      }
+      if (working) return {key: 'oc_work', names: ['Stand Work B', 'Stand B']}
+      return transition?.landed
+        ? {key: 'oc_stand', names: ['Fly End B', 'Stand B'], loopNames: ['Stand B', 'Stand']}
+        : {key: 'oc_stand', names: ['Stand B', 'Stand']}
     case 'planetary_fortress':
-      if (entity.firing) return {key: 'pf_atk', names: ['Attack', 'Stand B']}
+      if (entity.firing) return {key: 'pf_atk', names: ['Attack', 'Stand A']}
       return working
-        ? {key: 'pf_work', names: ['Stand Work B', 'Stand B']}
-        : {key: 'pf_stand', names: ['Stand B', 'Stand']}
+        ? {key: 'pf_work', names: ['Stand Work A', 'Stand A']}
+        : {key: 'pf_stand', names: ['Stand A', 'Stand']}
     case 'command_center':
-      if (entity.flying) return entity.moving
-        ? {key: 'cc_fly_walk', names: ['Fly Walk', 'Fly Stand']}
-        : {key: 'cc_fly_stand', names: ['Fly Stand', 'Stand']}
-      return working
-        ? {key: 'cc_work', names: ['Stand Work', 'Stand']}
+      if (entity.flying) {
+        if (entity.moving) return {key: 'cc_fly_walk', names: ['Fly Walk', 'Fly Stand']}
+        return transition?.liftOff
+          ? {key: 'cc_fly_stand', names: ['Fly Start', 'Fly Stand'], loopNames: ['Fly Stand', 'Stand']}
+          : {key: 'cc_fly_stand', names: ['Fly Stand', 'Stand']}
+      }
+      if (working) return {key: 'cc_work', names: ['Stand Work', 'Stand']}
+      return transition?.landed
+        ? {key: 'cc_stand', names: ['Fly End', 'Stand'], loopNames: ['Stand']}
         : {key: 'cc_stand', names: ['Stand']}
     case 'tech_lab':
     case 'reactor':
       return working
         ? {key: 'addon_work', names: ['Stand Attached Work', 'Stand Attached']}
         : {key: 'addon_stand', names: ['Stand Attached', 'Stand Attached Start']}
+    case 'supply_depot':
+      return transition?.morphedFrom === 'supply_depot_lowered'
+        ? {key: 'depot_up', names: ['Unburrow', 'Stand'], loopNames: ['Stand', 'Stand 01']}
+        : {key: 'depot_up', names: ['Stand', 'Stand 01']}
     case 'supply_depot_lowered':
-      return {key: 'depot_low', names: ['Stand Burrow', 'Burrow', 'Stand']}
+      return transition?.morphedFrom === 'supply_depot'
+        ? {key: 'depot_low', names: ['Burrow', 'Stand Burrow'], loopNames: ['Stand Burrow', 'Stand']}
+        : {key: 'depot_low', names: ['Stand Burrow', 'Burrow', 'Stand']}
     case 'refinery':
     case 'extractor':
     case 'assimilator': {
@@ -368,6 +1024,11 @@ function selectClipCandidates(modelKey, entity) {
     }
     case 'engineering_bay':
       return {key: 'ebay', names: ['Stand Work', 'Fly Stand']}
+    case 'bunker':
+      if (working) return {key: 'bunker_occupied', names: ['Stand Work Start', 'Stand'], once: true}
+      return transition?.workStopped
+        ? {key: 'bunker_stand', names: ['Stand Work End', 'Stand'], loopNames: ['Stand']}
+        : {key: 'bunker_stand', names: ['Stand']}
     case 'liberator_ag':
       return entity.firing
         ? {key: 'lib_ag_atk', names: ['Attack A', 'Stand Work']}
@@ -418,13 +1079,24 @@ function selectClipCandidates(modelKey, entity) {
     // Protoss compound morphs & power state
     case 'gateway':
       if (entity.powered === false) return {key: 'gw_unpow', names: ['Stand Unpowered', 'Stand']}
-      return working
-        ? {key: 'gw_work', names: ['Stand Work', 'Stand']}
+      if (working) return {key: 'gw_work', names: ['Stand Work Start', 'Stand Work'], loopNames: ['Stand Work', 'Stand']}
+      return transition?.workStopped
+        ? {key: 'gw_stand', names: ['Stand Work End', 'Stand'], loopNames: ['Stand']}
         : {key: 'gw_stand', names: ['Stand']}
     case 'warpgate':
       if (entity.powered === false) return {key: 'wg_unpow', names: ['Stand Unpowered', 'Stand Superior']}
-      return working
-        ? {key: 'wg_work', names: ['Stand Superior Work', 'Stand Superior']}
+      if (transition?.morphedFrom === 'gateway') {
+        return {key: 'wg_stand', names: ['Morph', 'Morph End', 'Stand Superior'], loopNames: ['Stand Superior', 'Morph End', 'Stand']}
+      }
+      if (working) {
+        return {
+          key: 'wg_work',
+          names: ['Stand Superior Work Start', 'Stand Superior Work'],
+          loopNames: ['Stand Superior Work', 'Stand Superior'],
+        }
+      }
+      return transition?.workStopped
+        ? {key: 'wg_stand', names: ['Stand Superior Work End', 'Stand Superior'], loopNames: ['Stand Superior', 'Morph End', 'Stand']}
         : {key: 'wg_stand', names: ['Stand Superior', 'Morph End', 'Stand']}
     case 'warp_prism':
       return entity.moving
@@ -439,10 +1111,26 @@ function selectClipCandidates(modelKey, entity) {
       break
   }
 
-  if (D[entity.kind]?.building && entity.flying) {
-    return entity.moving
-      ? {key: 'fly_walk', names: ['Fly Walk', 'Fly Stand', 'Walk', 'Stand']}
-      : {key: 'fly_stand', names: ['Fly Stand', 'Stand']}
+  if (D[entity.kind]?.building) {
+    if (entity.flying) {
+      if (entity.moving) return {key: 'fly_walk', names: ['Fly Walk', 'Fly Stand', 'Walk', 'Stand']}
+      return transition?.liftOff
+        ? {key: 'fly_stand', names: ['Fly Start', 'Fly Stand'], loopNames: ['Fly Stand', 'Stand']}
+        : {key: 'fly_stand', names: ['Fly Stand', 'Stand']}
+    }
+    if (entity.firing) {
+      return {key: 'attack', names: ['Attack', 'Attack 01', 'Attack Superior', 'Stand']}
+    }
+    if (working) {
+      return {key: 'bldg_work', names: ['Stand Work Start', 'Stand Work', 'Work', 'Stand'], loopNames: ['Stand Work', 'Work', 'Stand']}
+    }
+    if (transition?.landed) {
+      return {key: 'stand', names: ['Fly End', 'Stand'], loopNames: ['Stand', 'Stand 01', 'GLstand']}
+    }
+    if (transition?.workStopped) {
+      return {key: 'stand', names: ['Stand Work End', 'Stand', 'Stand 01', 'GLstand'], loopNames: ['Stand', 'Stand 01', 'GLstand']}
+    }
+    return {key: 'stand', names: ['Stand', 'Stand 01', 'GLstand']}
   }
   // Stutter-step right-click Move immediately cuts Backswing into Walk (zero skating!)
   if (entity.moving && modelKey !== 'battlecruiser') {
@@ -480,7 +1168,7 @@ const tmpVec = new T.Vector3()
 
 class Sc2ActorView {
   root = new T.Group()
-  contactDecal = true
+  contactDecal = false
   #modelKey
   #kind
   #mixer = null
@@ -538,6 +1226,11 @@ class Sc2ActorView {
   #smokeBones = []
   #smokeCursor = 0
   #nextSmokeAt = 0
+  #groundSplat = null
+  #lastGroundFit = null
+  #justMorphedFrom = ''
+  #wasFlying = null
+  #wasWorking = null
 
   constructor(modelKey, kind, team, resolvedGltf, assetPromise, factory, onReady, initialEntity = null) {
     this.#modelKey = modelKey
@@ -545,9 +1238,10 @@ class Sc2ActorView {
     this.#team = team
     this.#factory = factory
     this.#lastEntity = initialEntity
-    // SC2 ActorData.xml MineralField: <UnitFlags index="ShowBlobShadow" value="0" />
-    this.contactDecal = kind !== 'sc2_mineral'
+    // Align with FirebatView & MarineView: rely on real 2048² directional shadows, no fake dark circular blob pad
+    this.contactDecal = false
     this.root.name = 'sc2.' + modelKey
+    this.#ensureGroundSplat(initialEntity)
 
     if (resolvedGltf) {
       this.#mount(modelKey, kind, resolvedGltf)
@@ -648,6 +1342,12 @@ class Sc2ActorView {
       }
       if (!node.isMesh) return
       const orig = node.material
+      if (isSc2HiddenPassMaterial(orig)) {
+        node.visible = false
+        node.castShadow = false
+        node.receiveShadow = false
+        return
+      }
       this.#sourceMaterials.set(node, orig)
       node.material = Array.isArray(orig)
         ? orig.map(m => compileTeamMaterial(m, this.#team, this.#cloaked, kind))
@@ -675,6 +1375,14 @@ class Sc2ActorView {
 
     this.#modelRoot = cloned
     this.root.add(cloned)
+    if (kind === 'sc2_mineral') {
+      const footing = getMineralBasaltFooting()
+      const rubbleMesh = new T.Mesh(footing.geo, footing.mat)
+      rubbleMesh.name = 'sc2.mineral.rubble'
+      rubbleMesh.castShadow = true
+      rubbleMesh.receiveShadow = true
+      this.root.add(rubbleMesh)
+    }
     this.#clips = gltf.animations ?? []
     if (this.#clips.length) {
       this.#mixer = new T.AnimationMixer(cloned)
@@ -790,34 +1498,58 @@ class Sc2ActorView {
     return null
   }
 
+  retargetMorph(nextModelKey, nextKind) {
+    if (this.#dying || !sharesCompoundMorphMesh(this.#modelKey, nextModelKey)) return false
+    this.#justMorphedFrom = this.#modelKey
+    this.#modelKey = nextModelKey
+    this.#kind = nextKind
+    this.#activeKey = ''
+    this.root.name = 'sc2.' + nextModelKey
+    this.#factory?.prewarmKind?.(nextKind)
+    if (this.#modelRoot) {
+      const tb = TURRET_BONES[nextModelKey]
+      this.#turretBone = tb ? (this.#modelRoot.getObjectByName(tb) ?? null) : null
+      this.#tryMountMuzzleLaunch()
+    }
+    if (this.#groundSplat) {
+      this.#groundSplat.geometry.dispose()
+      this.root.remove(this.#groundSplat)
+      this.#groundSplat = null
+      this.#lastGroundFit = null
+    }
+    return true
+  }
+
   fall(event) {
     const cause = event?.cause ?? 'impact'
     const deathType = event?.deathType ?? (cause === 'fire' ? 'fire' : cause === 'explosive' ? 'blast' : 'normal')
+    const actorData = sc2DataActorForKind(this.#kind)
+    const deathKey = DEATH_TYPE_TO_ACTOR_KEY[deathType] ?? 'Normal'
+    const deathSpec = actorData?.deaths?.[deathKey] ?? actorData?.deaths?.Normal
+    const isStructure = Boolean(D[this.#kind]?.building)
+    const r = D[this.#kind]?.r ?? 22
+    const resolvedFailureSound = deathSpec?.soundKey || (deathType === 'blast' || isStructure ? 'sc2:explode' : undefined)
+    const secondaryCollapseSound = (isStructure && r >= 44 && deathType !== 'under_construction' && deathType !== 'salvage')
+      ? (isSc2ZergKind(this.#kind) ? 'sc2:zerg_explosion_medium' : isSc2ProtossKind(this.#kind) ? 'sc2:pylon_explode' : 'sc2:terran_explosion_small')
+      : undefined
 
     // 0. Non-combat lifecycle dismantle (Timeout: MULE/Auto-Turret expire; Salvage: Bunker recycle)
-    //    & UnderConstruction unfinished building scaffolding collapse!
-    if (deathType === 'timeout' || deathType === 'salvage' || deathType === 'under_construction') {
+    if (deathType === 'timeout' || deathType === 'salvage') {
       this.#dying = true
       this.#disposeCarryPod()
       this.#disposePlacementRig()
+      this.#disposeBuildRig()
       if (this.#muzzleHolder) this.#muzzleHolder.visible = false
-      if (this.#mixer && deathType === 'under_construction') {
-        // Freeze scaffolding at its exact unfinished Build A-D stage while collapsing into dust
-        if (this.#activeAction) this.#activeAction.paused = true
-        if (this.#buildRigAction) this.#buildRigAction.paused = true
-      } else {
-        this.#disposeBuildRig()
-        this.#mixer?.stopAllAction()
-      }
+      this.#mixer?.stopAllAction()
       const startY = this.#modelRoot ? this.#modelRoot.position.y : 0
-      const r = D[this.#kind]?.r ?? 22
-      const dur = deathType === 'under_construction' ? 1.15 : 0.85
+      const dur = 0.85
       return {
         skin: this.root,
         fullSequence: true,
         keepColors: true,
-        noRupture: deathType !== 'under_construction',
+        noRupture: true,
         duration: dur,
+        failureSound: deathType === 'salvage' ? deathSpec?.soundKey : undefined,
         scale: Math.max(8, r * 0.45),
         impact: 0,
         origin: new T.Vector3(0, 0.8, 0),
@@ -830,19 +1562,16 @@ class Sc2ActorView {
             const shrink = 1 - u * 0.18
             this.#modelRoot.scale.setScalar(SC2_SCALE * shrink)
           }
-          if (this.#buildRigHolder) {
-            this.#buildRigHolder.position.y = -sink
+          if (this.#groundSplat) {
+            this.#groundSplat.material.opacity = Math.max(0, 1 - u)
           }
         },
       }
     }
 
     // 1. Data-driven CActorUnit.DeathArray independent death .m3 model swap
-    //    (Normal / Blast / Fire / Disintegrate / Eviscerate / Silentkill / Electrocute / Eat / Squish)
-    const actorData = sc2DataActorForKind(this.#kind)
+    //    (Normal / Blast / Fire / Disintegrate / Eviscerate / Silentkill / Electrocute / Eat / Squish / UnderConstruction)
     if (actorData?.deaths && this.#factory) {
-      const deathKey = DEATH_TYPE_TO_ACTOR_KEY[deathType] ?? 'Normal'
-      const deathSpec = actorData.deaths[deathKey] ?? actorData.deaths.Normal
       const varKeys = deathSpec?.variationModelKeys?.length
         ? deathSpec.variationModelKeys
         : (deathSpec?.modelKey ? [deathSpec.modelKey] : [])
@@ -851,7 +1580,7 @@ class Sc2ActorView {
         : null
       const deathGltf = (pickedModelKey && this.#factory.getResolvedGltf(pickedModelKey))
         || (deathSpec?.modelKey ? this.#factory.getResolvedGltf(deathSpec.modelKey) : null)
-      if (deathGltf) {
+      if (deathGltf && gltfHasVisibleMesh(deathGltf.scene)) {
         this.#dying = true
         this.#disposeCarryPod()
         this.#disposePlacementRig()
@@ -864,15 +1593,33 @@ class Sc2ActorView {
         const deathRoot = SkeletonUtils.clone(deathGltf.scene)
         deathRoot.scale.setScalar(SC2_SCALE)
         deathRoot.position.y = this.#baseY
+        const activeDissolves = []
         deathRoot.traverse(node => {
           if (!node.isMesh) return
           const orig = node.material
-          node.material = Array.isArray(orig)
-            ? orig.map(m => compileTeamMaterial(m, this.#team, false))
-            : compileTeamMaterial(orig, this.#team, false)
-          node.castShadow = !node.material.transparent
+          if (isSc2HiddenPassMaterial(orig)) {
+            node.visible = false
+            node.castShadow = false
+            node.receiveShadow = false
+            return
+          }
+          const compiled = Array.isArray(orig)
+            ? orig.map(m => compileTeamMaterial(m, this.#team, false, this.#kind))
+            : compileTeamMaterial(orig, this.#team, false, this.#kind)
+          node.material = compiled
+          const primaryMat = Array.isArray(compiled) ? compiled[0] : compiled
+          node.castShadow = Boolean(primaryMat && !primaryMat.transparent)
           node.receiveShadow = true
           node.frustumCulled = false
+          const mats = Array.isArray(compiled) ? compiled : [compiled]
+          for (const cm of mats) {
+            if (cm?.userData?.sc2DissolveState) {
+              activeDissolves.push(cm.userData.sc2DissolveState)
+              if (node.castShadow && !node.customDepthMaterial) {
+                node.customDepthMaterial = createSc2DissolveDepthMaterial(cm.userData.sc2DissolveState)
+              }
+            }
+          }
         })
         this.root.add(deathRoot)
 
@@ -914,9 +1661,21 @@ class Sc2ActorView {
 
         // SC2 Faster plays M3 death sequences at 1.4x game speed
         const playbackRate = 1.4
-        const maxActive = (deathType === 'fire' || deathType === 'disintegrate') ? 3.8 : 2.8
+        const maxActive = isStructure ? 4.6 : ((deathType === 'fire' || deathType === 'disintegrate') ? 3.8 : 2.8)
         const activeCollapseSec = Math.min(clipDur / playbackRate, maxActive)
-        const totalLife = activeCollapseSec + 1.5
+        const totalLife = activeCollapseSec + 1.4
+        const seqName = chosen?.name || 'Death'
+        const syncDissolves = animTime => {
+          for (let i = 0; i < activeDissolves.length; i++) {
+            const ds = activeDissolves[i]
+            const curve = ds.spec.seqs?.[seqName] ?? ds.spec.seqs?.Death ?? null
+            const mid = evalPiecewiseCurve(curve?.mid, animTime, ds.spec.initMid ?? 0)
+            const br = evalPiecewiseCurve(curve?.bright, animTime, ds.spec.initBright ?? 1)
+            ds.params.value.set(mid, br, ds.spec.cutout ?? 0.015)
+          }
+        }
+        syncDissolves(0)
+
         if (deathType === 'fire') {
           this.#deathExtra = this.#factory.vfx.createFireDeathRig(this.root)
         } else if (deathType === 'disintegrate') {
@@ -925,50 +1684,129 @@ class Sc2ActorView {
           this.#deathExtra = this.#factory.vfx.createElectrocuteDeathRig(this.root)
         }
 
+        const soundTimeline = isStructure
+          ? this.#factory.vfx.getBuildingDeathSoundTimeline(
+              pickedModelKey || deathSpec?.modelKey,
+              this.#kind,
+              resolvedFailureSound,
+              playbackRate,
+            )
+          : null
+
         const keepColors = deathType === 'fire' || deathType === 'disintegrate' || deathType === 'electrocute'
         return {
           skin: this.root,
           fullSequence: true,
           keepColors,
+          keepLighting: isStructure,
           noRupture: true,
           duration: totalLife,
-          failureSound: deathSpec.soundKey || (deathType === 'blast' ? 'sc2:explode' : undefined),
-          scale: Math.max(8, (D[this.#kind]?.r ?? 18) * 0.55),
-          impact: Math.min(0.75, (clipDur / playbackRate) * 0.35),
+          soundTimeline,
+          failureSound: resolvedFailureSound,
+          landingSound: secondaryCollapseSound,
+          scale: Math.max(8, r * 0.55),
+          impact: Math.min(0.75, (clipDur / playbackRate) * 0.42),
           origin: new T.Vector3(0, 1.15, 0),
           contact: new T.Vector3(0, 0.05, 0),
           update: age => {
-            if (act) act.time = Math.min(age * playbackRate, clipDur)
+            const animTime = Math.min(age * playbackRate, clipDur)
+            if (act) act.time = animTime
             dMixer.update(0)
+            if (activeDissolves.length) syncDissolves(animTime)
             this.#deathExtra?.update(age, totalLife)
+            if (this.#groundSplat) {
+              this.#groundSplat.visible = true
+              this.#groundSplat.material.opacity = Math.max(0, 1 - age / Math.max(0.5, totalLife))
+            }
           },
         }
       }
     }
 
-    // 2. Fallback: embedded Death clip inside the primary unit GLB
+    // 1b. Under-construction collapse when race UC death M3 is particle-only
+    //     (Terran scaffolding buckle inside `bdeath_terran_uc_*` or Protoss warp-sphere shatter inside `bdeath_protoss_uc`)
+    if (deathType === 'under_construction') {
+      this.#dying = true
+      this.#disposeCarryPod()
+      this.#disposePlacementRig()
+      if (this.#muzzleHolder) this.#muzzleHolder.visible = false
+      if (this.#activeAction) this.#activeAction.paused = true
+      if (this.#buildRigAction) this.#buildRigAction.paused = true
+      const isProtossUc = isSc2ProtossKind(this.#kind)
+      const dur = isProtossUc ? 0.52 : 0.78
+      const startY = this.#modelRoot ? this.#modelRoot.position.y : 0
+      const tiltSign = ((event?.subject?.id ?? 1) % 2 === 0) ? 1 : -1
+      return {
+        skin: this.root,
+        fullSequence: true,
+        keepColors: true,
+        noRupture: true,
+        duration: dur,
+        failureSound: resolvedFailureSound,
+        scale: Math.max(8, r * 0.5),
+        impact: 0,
+        origin: new T.Vector3(0, 0.8, 0),
+        contact: new T.Vector3(0, 0.05, 0),
+        update: age => {
+          const u = T.MathUtils.clamp(age / dur, 0, 1)
+          const collapse = u * u
+          if (isProtossUc) {
+            const shrink = Math.max(0.05, 1 - collapse * 0.88)
+            if (this.#modelRoot) this.#modelRoot.scale.setScalar(SC2_SCALE * shrink)
+            if (this.#buildRigHolder) this.#buildRigHolder.scale.setScalar(SC2_SCALE * (1 + u * 0.35) * (1 - collapse * 0.85))
+          } else {
+            const sink = collapse * Math.max(16, r * 0.85)
+            if (this.#modelRoot) {
+              this.#modelRoot.position.y = startY - sink
+              this.#modelRoot.rotation.z = tiltSign * collapse * 0.22
+              this.#modelRoot.scale.setScalar(SC2_SCALE * (1 - collapse * 0.24))
+            }
+            if (this.#buildRigHolder) {
+              this.#buildRigHolder.position.y = -sink * 0.92
+              this.#buildRigHolder.rotation.z = -tiltSign * collapse * 0.18
+            }
+          }
+          if (this.#groundSplat) {
+            this.#groundSplat.material.opacity = Math.max(0, 1 - u)
+          }
+        },
+      }
+    }
+
+    // 2. Fallback: embedded Death clip inside the primary unit/structure GLB (e.g. SpineCrawler)
     if (!this.#mixer || !this.#clips.length) return null
     const deathClip = chooseClip(this.#clips, ['Death', 'Death Silentkill', 'Flail'])
     if (!deathClip) return null
     this.#dying = true
+    this.#disposeCarryPod()
+    this.#disposePlacementRig()
+    this.#disposeBuildRig()
     this.#mixer.stopAllAction()
     const act = this.#mixer.clipAction(deathClip)
     act.reset()
     act.setLoop(T.LoopOnce, 1)
     act.clampWhenFinished = true
     act.play()
-    const dur = Math.max(0.1, deathClip.duration)
+    const dur = Math.max(0.2, deathClip.duration / 1.4)
+    const totalLife = dur + 1.2
     return {
       skin: this.root,
       fullSequence: true,
       noRupture: true,
-      scale: Math.max(8, (D[this.#kind]?.r ?? 18) * 0.55),
-      impact: Math.min(0.75, dur * 0.65),
+      duration: totalLife,
+      failureSound: resolvedFailureSound,
+      landingSound: secondaryCollapseSound,
+      scale: Math.max(8, r * 0.55),
+      impact: Math.min(0.75, dur * 0.45),
       origin: new T.Vector3(0, 1.2, 0),
       contact: new T.Vector3(0, 0.05, 0),
       update: age => {
-        act.time = Math.min(age, dur)
+        act.time = Math.min(age * 1.4, deathClip.duration)
         this.#mixer.update(0)
+        if (this.#groundSplat) {
+          this.#groundSplat.visible = true
+          this.#groundSplat.material.opacity = Math.max(0, 1 - age / Math.max(0.5, totalLife))
+        }
       },
     }
   }
@@ -1057,6 +1895,71 @@ class Sc2ActorView {
     this.#carryKey = ''
   }
 
+  #ensureGroundSplat(entity = null) {
+    if (this.#groundSplat || this.#disposed || !this.#factory) return
+    if (!D[this.#kind]?.building || this.#kind === 'sc2_mineral') return
+    const spec = this.#factory.getBuildingSplat(this.#kind)
+    if (!spec) {
+      this.#factory.loadBuildingSplats()
+      return
+    }
+    const geo = new T.PlaneGeometry(spec.w, spec.d, 10, 10).rotateX(-Math.PI / 2)
+    const pos = geo.attributes.position
+    const restXZ = new Float32Array(pos.count * 2)
+    for (let i = 0; i < pos.count; i++) {
+      restXZ[i * 2] = pos.getX(i)
+      restXZ[i * 2 + 1] = pos.getZ(i)
+      pos.setY(i, 0.36)
+    }
+    geo.userData.restXZ = restXZ
+    const mat = new T.MeshBasicMaterial({
+      map: spec.tex,
+      transparent: true,
+      opacity: 1,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -2,
+    })
+    const mesh = new T.Mesh(geo, mat)
+    mesh.name = 'sc2.splat.' + this.#modelKey
+    mesh.renderOrder = 2
+    mesh.frustumCulled = false
+    const show = !this.#dying && entity?.started !== false && !entity?.flying
+    mesh.visible = show
+    if (show && entity) {
+      const b = T.MathUtils.clamp(entity.build ?? 1, 0, 1)
+      mat.opacity = 0.38 + 0.62 * b
+    }
+    this.root.add(mesh)
+    this.#groundSplat = mesh
+    if (this.#lastGroundFit) {
+      const {x, baseY, z, yaw, sample} = this.#lastGroundFit
+      this.fitGround(x, baseY, z, yaw, sample)
+    }
+  }
+
+  fitGround(x, baseY, z, yaw, sample) {
+    if (!sample) return
+    this.#lastGroundFit = {x, baseY, z, yaw, sample}
+    if (!this.#groundSplat) return
+    const geo = this.#groundSplat.geometry
+    const restXZ = geo.userData.restXZ
+    if (!restXZ) return
+    const pos = geo.attributes.position
+    const c = Math.cos(yaw)
+    const s = Math.sin(yaw)
+    for (let i = 0; i < pos.count; i++) {
+      const lx = restXZ[i * 2]
+      const lz = restXZ[i * 2 + 1]
+      const wx = x + lx * c + lz * s
+      const wz = z - lx * s + lz * c
+      pos.setY(i, sample(wx, wz) - baseY + 0.36)
+    }
+    pos.needsUpdate = true
+    geo.computeBoundingSphere()
+  }
+
   #syncCarryPod(entity, dt, timeSeconds) {
     if (!this.#hardpointNode || !this.#factory) return
     const wanted = (entity.cargo ?? 0) > 0
@@ -1087,6 +1990,15 @@ class Sc2ActorView {
         const tune = m => {
           if (wanted === 'carry_mineral') return compileResourceMaterial(m, 'carry_mineral')
           const c = m.clone()
+          if (m.userData?.sc2Additive) {
+            c.transparent = true
+            c.blending = T.AdditiveBlending
+            c.depthWrite = false
+            c.toneMapped = false
+            return c
+          }
+          c.envMap = getSc2EnvMap()
+          c.envMapIntensity = 1.15
           if (wanted === 'carry_gas_protoss' && c.emissive) {
             c.emissive.setHex(0x2eff75)
             c.emissiveIntensity = 0.85
@@ -1266,6 +2178,12 @@ class Sc2ActorView {
       rig.traverse(node => {
         if (!node.isMesh) return
         const orig = node.material
+        if (isSc2HiddenPassMaterial(orig)) {
+          node.visible = false
+          node.castShadow = false
+          node.receiveShadow = false
+          return
+        }
         const cloneMat = m => {
           const c = compileTeamMaterial(m, this.#team, false, this.#kind)
           if (wantedRig === 'protoss_build') {
@@ -1367,7 +2285,23 @@ class Sc2ActorView {
     if (this.#coverAction) {
       this.#coverAction.setEffectiveWeight(shielded ? 0 : 1)
     }
-    let wanted = selectClipCandidates(this.#modelKey, entity)
+    const nowFlying = Boolean(entity.flying)
+    const nowWorking = entity.order === 'harvest' || entity.order === 'build' || entity.order === 'repair' ||
+      !!entity.research || (entity.queue?.length ?? 0) > 0 ||
+      (this.#modelKey === 'bunker' && (entity.cargoCount ?? 0) > 0)
+    const transition = forceInstant
+      ? null
+      : {
+          morphedFrom: this.#justMorphedFrom,
+          liftOff: this.#wasFlying === false && nowFlying,
+          landed: this.#wasFlying === true && !nowFlying,
+          workStopped: this.#wasWorking === true && !nowWorking,
+        }
+    this.#wasFlying = nowFlying
+    this.#wasWorking = nowWorking
+    if (!forceInstant) this.#justMorphedFrom = ''
+
+    let wanted = selectClipCandidates(this.#modelKey, entity, transition)
 
     // Out-of-combat CUnit.Fidget: desynchronize Stand breathing across squads and periodically play Fidget / Stand 01
     if (wanted.key === 'stand' && !D[entity.kind]?.building) {
@@ -1439,13 +2373,23 @@ class Sc2ActorView {
           if (wanted.freezeStart) {
             nextAction.time = 0
             nextAction.paused = true
+          } else if (wanted.scrubProgress !== undefined) {
+            nextAction.time = T.MathUtils.clamp(wanted.scrubProgress, 0, 0.999) * clip.duration
+            nextAction.paused = true
           }
           this.#mixer.update(0)
         } else {
           const nextAction = this.#mixer.clipAction(clip)
           nextAction.paused = false
-          nextAction.setLoop(T.LoopRepeat, Infinity)
-          nextAction.clampWhenFinished = false
+          if (playOnce) {
+            nextAction.setLoop(T.LoopOnce, 1)
+            nextAction.clampWhenFinished = true
+            this.#stageLoopClip = wanted.once ? null : loopClip
+            this.#stageLoopRemain = clip.duration
+          } else {
+            nextAction.setLoop(T.LoopRepeat, Infinity)
+            nextAction.clampWhenFinished = false
+          }
           if (nextAction !== this.#activeAction) {
             // Crisp 55ms blend on Walk <-> Attack transitions for razor-sharp stutter-step visual snap
             const blend = (wanted.key === 'walk' || wanted.key.startsWith('attack')) ? 0.055 : 0.14
@@ -1456,9 +2400,14 @@ class Sc2ActorView {
             }
             if (this.#activeAction) this.#activeAction.fadeOut(blend)
             this.#activeAction = nextAction
+          } else if (playOnce) {
+            nextAction.reset().play()
           }
           if (wanted.freezeStart) {
             nextAction.time = 0
+            nextAction.paused = true
+          } else if (wanted.scrubProgress !== undefined) {
+            nextAction.time = T.MathUtils.clamp(wanted.scrubProgress, 0, 0.999) * clip.duration
             nextAction.paused = true
           }
         }
@@ -1468,6 +2417,10 @@ class Sc2ActorView {
       }
     } else if (wanted.freezeStart && this.#activeAction) {
       this.#activeAction.time = 0
+      this.#activeAction.paused = true
+    } else if (wanted.scrubProgress !== undefined && this.#activeAction) {
+      const dur = this.#activeAction.getClip()?.duration ?? 1
+      this.#activeAction.time = T.MathUtils.clamp(wanted.scrubProgress, 0, 0.999) * dur
       this.#activeAction.paused = true
     } else if (this.#stageLoopClip && this.#stageLoopRemain > 0) {
       const stageDt = entity.halted ? 0 : dt
@@ -1546,6 +2499,16 @@ class Sc2ActorView {
       }
     }
 
+    this.#ensureGroundSplat(entity)
+    if (this.#groundSplat) {
+      const showSplat = !this.#dying && entity.started !== false && !entity.flying
+      this.#groundSplat.visible = showSplat
+      if (showSplat) {
+        const b = T.MathUtils.clamp(entity.build ?? 1, 0, 1)
+        this.#groundSplat.material.opacity = 0.38 + 0.62 * b
+      }
+    }
+
     this.#syncCarryPod(entity, dt, timeSeconds)
     // Pose #modelRoot atomically BEFORE #syncBuildRig toggles visibility/ghost state!
     this.#applyPrimaryClip(entity, dt, timeSeconds, hasCombatShield, false)
@@ -1588,6 +2551,11 @@ class Sc2ActorView {
       this.#fallback.material.dispose()
       this.#fallback = null
     }
+    if (this.#groundSplat) {
+      this.#groundSplat.geometry.dispose()
+      this.#groundSplat = null
+    }
+    this.#lastGroundFit = null
     this.root.traverse(node => {
       if (!node.isMesh) return
       if (Array.isArray(node.material)) node.material.forEach(m => m?.dispose())
@@ -1611,12 +2579,57 @@ export class Sc2ModelFactory {
   vfx
   #loader
   #gltfLoader = new GLTFLoader()
+  #texLoader = new T.TextureLoader()
   #cache = new Map()
   #resolved = new Map()
+  #splatPack = null
+  #splatPromise = null
+  #splatTextures = new Map()
 
   constructor(chunkLoader) {
     this.#loader = chunkLoader
     this.vfx = new Sc2VfxRuntime(chunkLoader, this)
+  }
+
+  loadBuildingSplats() {
+    if (this.#splatPromise) return this.#splatPromise
+    if (!this.#loader) return Promise.resolve(null)
+    this.#splatPromise = this.#loader.loadModule('presentation/sc2/packs/building-splats.js').then(mod => {
+      this.#splatPack = mod?.SC2_BUILDING_SPLATS ?? mod?.default ?? null
+      if (mod?.SC2_HULL_DECALS) {
+        for (const raceKey of ['terran', 'protoss']) {
+          const url = mod.SC2_HULL_DECALS[raceKey]
+          if (url && _sc2DecalUniforms[raceKey].value === _dummyTransparentDecal) {
+            const dt = this.#texLoader.load(url)
+            dt.colorSpace = T.SRGBColorSpace
+            dt.wrapS = T.ClampToEdgeWrapping
+            dt.wrapT = T.ClampToEdgeWrapping
+            dt.flipY = false
+            dt.anisotropy = 4
+            _sc2DecalUniforms[raceKey].value = dt
+          }
+        }
+      }
+      if (this.#splatPack) this.revision++
+      return this.#splatPack
+    }).catch(() => {
+      this.#splatPromise = null
+      return null
+    })
+    return this.#splatPromise
+  }
+
+  getBuildingSplat(kind) {
+    const entry = this.#splatPack?.[kind]
+    if (!entry) return null
+    let tex = this.#splatTextures.get(entry.tex)
+    if (!tex) {
+      tex = this.#texLoader.load(entry.tex)
+      tex.colorSpace = T.SRGBColorSpace
+      tex.anisotropy = 4
+      this.#splatTextures.set(entry.tex, tex)
+    }
+    return {tex, w: entry.w, d: entry.d}
   }
 
   getResolvedGltf(modelKey) {
@@ -1638,6 +2651,10 @@ export class Sc2ModelFactory {
     })
     this.#cache.set(modelKey, promise)
     return promise
+  }
+
+  prewarmKind(kind) {
+    this.#prewarmActorAssets(kind)
   }
 
   #prewarmActorAssets(kind) {
@@ -1682,6 +2699,10 @@ export class Sc2ModelFactory {
     return Boolean(plKey && SC2_MODEL_PACKS[plKey])
   }
 
+  buildingFacingYaw(kind) {
+    return sc2BuildingFacingYaw(kind)
+  }
+
   createPlacementHologram(kind, onReady) {
     const info = SC2_PLACEMENT_MODELS[kind]
     if (!info || !SC2_MODEL_PACKS[info.modelKey]) return null
@@ -1699,11 +2720,12 @@ export class Sc2ModelFactory {
   }
 
   preloadBuildRigs() {
-    return Promise.all(
-      ['terran_build', 'zerg_build', 'protoss_build']
+    return Promise.all([
+      this.loadBuildingSplats(),
+      ...['terran_build', 'zerg_build', 'protoss_build']
         .filter(k => Boolean(SC2_MODEL_PACKS[k]))
         .map(k => this.loadGltf(k).catch(() => null)),
-    )
+    ])
   }
 
   create(modelKey, kind, team, entityId = 0, initialEntity = null) {
@@ -1746,6 +2768,12 @@ export class Sc2ModelFactory {
         })
       }).catch(() => {})
     }
+    for (const tex of this.#splatTextures.values()) {
+      tex.dispose()
+    }
+    this.#splatTextures.clear()
+    this.#splatPack = null
+    this.#splatPromise = null
     this.#cache.clear()
     this.#resolved.clear()
   }

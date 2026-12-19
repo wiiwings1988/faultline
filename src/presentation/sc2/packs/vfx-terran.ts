@@ -4,121 +4,165 @@ import tex_1 from '../../../../assets/placeholder-sc2/terran/vfx/animgoosplat1.p
 import tex_2 from '../../../../assets/placeholder-sc2/terran/vfx/animgoosplat1_white.png'
 import tex_3 from '../../../../assets/placeholder-sc2/terran/vfx/animgoosplat1_yellow.png'
 import tex_4 from '../../../../assets/placeholder-sc2/terran/vfx/assimilator_diffuse.png'
-import tex_5 from '../../../../assets/placeholder-sc2/terran/vfx/bloodsquirtrandom_r1.png'
-import tex_6 from '../../../../assets/placeholder-sc2/terran/vfx/bloodterrantilegreen.png'
-import tex_7 from '../../../../assets/placeholder-sc2/terran/vfx/cloudsa1.png'
-import tex_8 from '../../../../assets/placeholder-sc2/terran/vfx/dirtdebris1.png'
-import tex_9 from '../../../../assets/placeholder-sc2/terran/vfx/dirttendril.png'
-import tex_10 from '../../../../assets/placeholder-sc2/terran/vfx/dust3.png'
-import tex_11 from '../../../../assets/placeholder-sc2/terran/vfx/energyring3.png'
-import tex_12 from '../../../../assets/placeholder-sc2/terran/vfx/explosiona1_orange.png'
-import tex_13 from '../../../../assets/placeholder-sc2/terran/vfx/fireball_1.png'
-import tex_14 from '../../../../assets/placeholder-sc2/terran/vfx/fireball_1hot.png'
-import tex_15 from '../../../../assets/placeholder-sc2/terran/vfx/fireball_6_blue.png'
-import tex_16 from '../../../../assets/placeholder-sc2/terran/vfx/fireblast09anim.png'
-import tex_17 from '../../../../assets/placeholder-sc2/terran/vfx/fireboom1.png'
-import tex_18 from '../../../../assets/placeholder-sc2/terran/vfx/firestreak7.png'
-import tex_19 from '../../../../assets/placeholder-sc2/terran/vfx/firestreak7blue.png'
-import tex_20 from '../../../../assets/placeholder-sc2/terran/vfx/firestreak8red.png'
-import tex_21 from '../../../../assets/placeholder-sc2/terran/vfx/firetile7.png'
-import tex_22 from '../../../../assets/placeholder-sc2/terran/vfx/flame2.png'
-import tex_23 from '../../../../assets/placeholder-sc2/terran/vfx/flame3_r1.png'
-import tex_24 from '../../../../assets/placeholder-sc2/terran/vfx/flame3blue_r1.png'
-import tex_25 from '../../../../assets/placeholder-sc2/terran/vfx/flame4saturated.png'
-import tex_26 from '../../../../assets/placeholder-sc2/terran/vfx/flare1_blue.png'
-import tex_27 from '../../../../assets/placeholder-sc2/terran/vfx/flare1_orange4.png'
-import tex_28 from '../../../../assets/placeholder-sc2/terran/vfx/flare1_tc.png'
-import tex_29 from '../../../../assets/placeholder-sc2/terran/vfx/flare1_tc_512.png'
-import tex_30 from '../../../../assets/placeholder-sc2/terran/vfx/flare2.png'
-import tex_31 from '../../../../assets/placeholder-sc2/terran/vfx/flowinggoo_greenyellow.png'
-import tex_32 from '../../../../assets/placeholder-sc2/terran/vfx/geysersteam_diffuse.png'
-import tex_33 from '../../../../assets/placeholder-sc2/terran/vfx/glow_blue1.png'
-import tex_34 from '../../../../assets/placeholder-sc2/terran/vfx/glow_blue2.png'
-import tex_35 from '../../../../assets/placeholder-sc2/terran/vfx/glow_blue3.png'
-import tex_36 from '../../../../assets/placeholder-sc2/terran/vfx/glow_emmisivesam.png'
-import tex_37 from '../../../../assets/placeholder-sc2/terran/vfx/glow_grey1.png'
-import tex_38 from '../../../../assets/placeholder-sc2/terran/vfx/glow_haze1.png'
-import tex_39 from '../../../../assets/placeholder-sc2/terran/vfx/glow_haze1grey.png'
-import tex_40 from '../../../../assets/placeholder-sc2/terran/vfx/glow_hot_blue1.png'
-import tex_41 from '../../../../assets/placeholder-sc2/terran/vfx/glow_low1.png'
-import tex_42 from '../../../../assets/placeholder-sc2/terran/vfx/glow_orange1.png'
-import tex_43 from '../../../../assets/placeholder-sc2/terran/vfx/glow_orange3.png'
-import tex_44 from '../../../../assets/placeholder-sc2/terran/vfx/glow_purple1.png'
-import tex_45 from '../../../../assets/placeholder-sc2/terran/vfx/glow_red1.png'
-import tex_46 from '../../../../assets/placeholder-sc2/terran/vfx/glow_white1.png'
-import tex_47 from '../../../../assets/placeholder-sc2/terran/vfx/glow_yellow1.png'
-import tex_48 from '../../../../assets/placeholder-sc2/terran/vfx/gooball_1.png'
-import tex_49 from '../../../../assets/placeholder-sc2/terran/vfx/gooball_1_red.png'
-import tex_50 from '../../../../assets/placeholder-sc2/terran/vfx/gooball_1_yellow.png'
-import tex_51 from '../../../../assets/placeholder-sc2/terran/vfx/goosplat_3.png'
-import tex_52 from '../../../../assets/placeholder-sc2/terran/vfx/gootailssculpted_orange.png'
-import tex_53 from '../../../../assets/placeholder-sc2/terran/vfx/gootailsstickysculpted_diffuse.png'
-import tex_54 from '../../../../assets/placeholder-sc2/terran/vfx/gootrailsculpted_diffuse.png'
-import tex_55 from '../../../../assets/placeholder-sc2/terran/vfx/gunflash1.png'
-import tex_56 from '../../../../assets/placeholder-sc2/terran/vfx/gunflash1_r1.png'
-import tex_57 from '../../../../assets/placeholder-sc2/terran/vfx/gunflashsmoke1.png'
-import tex_58 from '../../../../assets/placeholder-sc2/terran/vfx/largesmoke1.png'
-import tex_59 from '../../../../assets/placeholder-sc2/terran/vfx/largesmoke1b.png'
-import tex_60 from '../../../../assets/placeholder-sc2/terran/vfx/largesmoke2.png'
-import tex_61 from '../../../../assets/placeholder-sc2/terran/vfx/lazerbeam1_blue1_blend7b.png'
-import tex_62 from '../../../../assets/placeholder-sc2/terran/vfx/lazerbeam1_orange1_blend6.png'
-import tex_63 from '../../../../assets/placeholder-sc2/terran/vfx/lazerbolt1_blue_lines1.png'
-import tex_64 from '../../../../assets/placeholder-sc2/terran/vfx/lazerbolt1_orange_lines1.png'
-import tex_65 from '../../../../assets/placeholder-sc2/terran/vfx/lightcone4.png'
-import tex_66 from '../../../../assets/placeholder-sc2/terran/vfx/lightcone5.png'
-import tex_67 from '../../../../assets/placeholder-sc2/terran/vfx/lightning3.png'
-import tex_68 from '../../../../assets/placeholder-sc2/terran/vfx/lightning3_orange.png'
-import tex_69 from '../../../../assets/placeholder-sc2/terran/vfx/lightning4b_purple.png'
-import tex_70 from '../../../../assets/placeholder-sc2/terran/vfx/lightning_10b_swarm.png'
-import tex_71 from '../../../../assets/placeholder-sc2/terran/vfx/lightning_8.png'
-import tex_72 from '../../../../assets/placeholder-sc2/terran/vfx/lightningblue4x2.png'
-import tex_73 from '../../../../assets/placeholder-sc2/terran/vfx/lightningzap4_r1.png'
-import tex_74 from '../../../../assets/placeholder-sc2/terran/vfx/lightningzap4_r1cyan.png'
-import tex_75 from '../../../../assets/placeholder-sc2/terran/vfx/lightningzap6.png'
-import tex_76 from '../../../../assets/placeholder-sc2/terran/vfx/magicgun_flash01.png'
-import tex_77 from '../../../../assets/placeholder-sc2/terran/vfx/newboom1.png'
-import tex_78 from '../../../../assets/placeholder-sc2/terran/vfx/newboom1_blue.png'
-import tex_79 from '../../../../assets/placeholder-sc2/terran/vfx/newgoosculpted_diffuse.png'
-import tex_80 from '../../../../assets/placeholder-sc2/terran/vfx/newsmoke01.png'
-import tex_81 from '../../../../assets/placeholder-sc2/terran/vfx/photonenergyanim1.png'
-import tex_82 from '../../../../assets/placeholder-sc2/terran/vfx/photonswirls1b.png'
-import tex_83 from '../../../../assets/placeholder-sc2/terran/vfx/photonwisps_anim1.png'
-import tex_84 from '../../../../assets/placeholder-sc2/terran/vfx/plasma_bolt1_blue.png'
-import tex_85 from '../../../../assets/placeholder-sc2/terran/vfx/plasmaanimx1__blue_blend.png'
-import tex_86 from '../../../../assets/placeholder-sc2/terran/vfx/plasmaburn_blue_orange1.png'
-import tex_87 from '../../../../assets/placeholder-sc2/terran/vfx/plasmafield1.png'
-import tex_88 from '../../../../assets/placeholder-sc2/terran/vfx/shockwave1_burn1.png'
-import tex_89 from '../../../../assets/placeholder-sc2/terran/vfx/shockwave1_warp1green.png'
-import tex_90 from '../../../../assets/placeholder-sc2/terran/vfx/shockwave_blur1.png'
-import tex_91 from '../../../../assets/placeholder-sc2/terran/vfx/shockwave_fx_3b.png'
-import tex_92 from '../../../../assets/placeholder-sc2/terran/vfx/shockwave_fx_3x_yellow.png'
-import tex_93 from '../../../../assets/placeholder-sc2/terran/vfx/shockwave_fx_6.png'
-import tex_94 from '../../../../assets/placeholder-sc2/terran/vfx/shockwave_sunblast2.png'
-import tex_95 from '../../../../assets/placeholder-sc2/terran/vfx/smoke1.png'
-import tex_96 from '../../../../assets/placeholder-sc2/terran/vfx/smoke1_blend.png'
-import tex_97 from '../../../../assets/placeholder-sc2/terran/vfx/smoke2.png'
-import tex_98 from '../../../../assets/placeholder-sc2/terran/vfx/smoke4.png'
-import tex_99 from '../../../../assets/placeholder-sc2/terran/vfx/smoke_tendril2.png'
-import tex_100 from '../../../../assets/placeholder-sc2/terran/vfx/smoke_wispy9.png'
-import tex_101 from '../../../../assets/placeholder-sc2/terran/vfx/smokelit.png'
-import tex_102 from '../../../../assets/placeholder-sc2/terran/vfx/smoketile4.png'
-import tex_103 from '../../../../assets/placeholder-sc2/terran/vfx/smokewispy01c.png'
-import tex_104 from '../../../../assets/placeholder-sc2/terran/vfx/smokewispy1.png'
-import tex_105 from '../../../../assets/placeholder-sc2/terran/vfx/smokewispy10.png'
-import tex_106 from '../../../../assets/placeholder-sc2/terran/vfx/smokewispy4b.png'
-import tex_107 from '../../../../assets/placeholder-sc2/terran/vfx/smokewispy9.png'
-import tex_108 from '../../../../assets/placeholder-sc2/terran/vfx/smokewispy9green.png'
-import tex_109 from '../../../../assets/placeholder-sc2/terran/vfx/sparks4.png'
-import tex_110 from '../../../../assets/placeholder-sc2/terran/vfx/star1_blue.png'
-import tex_111 from '../../../../assets/placeholder-sc2/terran/vfx/stimboltgreen.png'
-import tex_112 from '../../../../assets/placeholder-sc2/terran/vfx/stimboltorange.png'
-import tex_113 from '../../../../assets/placeholder-sc2/terran/vfx/storm_gooball_1yellow.png'
-import tex_114 from '../../../../assets/placeholder-sc2/terran/vfx/storm_lightning_ball_orange.png'
-import tex_115 from '../../../../assets/placeholder-sc2/terran/vfx/storm_lightningzap4_r1.png'
-import tex_116 from '../../../../assets/placeholder-sc2/terran/vfx/tendrilstreak5c.png'
-import tex_117 from '../../../../assets/placeholder-sc2/terran/vfx/tronsquare1_aqua.png'
-import tex_118 from '../../../../assets/placeholder-sc2/terran/vfx/void_fireexplosion01.png'
-import tex_119 from '../../../../assets/placeholder-sc2/terran/vfx/zerg_egg_pod.png'
+import tex_5 from '../../../../assets/placeholder-sc2/terran/vfx/blood_trailsculpted_diffuse.png'
+import tex_6 from '../../../../assets/placeholder-sc2/terran/vfx/bloodsquirtrandom_r1.png'
+import tex_7 from '../../../../assets/placeholder-sc2/terran/vfx/bloodsquirtrandom_r1sculpted.png'
+import tex_8 from '../../../../assets/placeholder-sc2/terran/vfx/bloodsquirtrandom_r2.png'
+import tex_9 from '../../../../assets/placeholder-sc2/terran/vfx/bloodterrantile.png'
+import tex_10 from '../../../../assets/placeholder-sc2/terran/vfx/bloodterrantilegreen.png'
+import tex_11 from '../../../../assets/placeholder-sc2/terran/vfx/blueboom1.png'
+import tex_12 from '../../../../assets/placeholder-sc2/terran/vfx/cloudsa1.png'
+import tex_13 from '../../../../assets/placeholder-sc2/terran/vfx/crystal_debrisr1.png'
+import tex_14 from '../../../../assets/placeholder-sc2/terran/vfx/crystalsculpted_diffuse.png'
+import tex_15 from '../../../../assets/placeholder-sc2/terran/vfx/darkenergy2.png'
+import tex_16 from '../../../../assets/placeholder-sc2/terran/vfx/dirtdebris1.png'
+import tex_17 from '../../../../assets/placeholder-sc2/terran/vfx/dirttendril.png'
+import tex_18 from '../../../../assets/placeholder-sc2/terran/vfx/dust3.png'
+import tex_19 from '../../../../assets/placeholder-sc2/terran/vfx/dustdots2.png'
+import tex_20 from '../../../../assets/placeholder-sc2/terran/vfx/emergytrail.png'
+import tex_21 from '../../../../assets/placeholder-sc2/terran/vfx/energyring3.png'
+import tex_22 from '../../../../assets/placeholder-sc2/terran/vfx/energywave1_blue6.png'
+import tex_23 from '../../../../assets/placeholder-sc2/terran/vfx/explosiona1_orange.png'
+import tex_24 from '../../../../assets/placeholder-sc2/terran/vfx/fireball_1.png'
+import tex_25 from '../../../../assets/placeholder-sc2/terran/vfx/fireball_1hot.png'
+import tex_26 from '../../../../assets/placeholder-sc2/terran/vfx/fireball_6_blue.png'
+import tex_27 from '../../../../assets/placeholder-sc2/terran/vfx/fireblast09anim.png'
+import tex_28 from '../../../../assets/placeholder-sc2/terran/vfx/fireboom1.png'
+import tex_29 from '../../../../assets/placeholder-sc2/terran/vfx/firestreak7.png'
+import tex_30 from '../../../../assets/placeholder-sc2/terran/vfx/firestreak7blue.png'
+import tex_31 from '../../../../assets/placeholder-sc2/terran/vfx/firestreak8red.png'
+import tex_32 from '../../../../assets/placeholder-sc2/terran/vfx/firetile7.png'
+import tex_33 from '../../../../assets/placeholder-sc2/terran/vfx/flame2.png'
+import tex_34 from '../../../../assets/placeholder-sc2/terran/vfx/flame3_r1.png'
+import tex_35 from '../../../../assets/placeholder-sc2/terran/vfx/flame3blue_r1.png'
+import tex_36 from '../../../../assets/placeholder-sc2/terran/vfx/flame4.png'
+import tex_37 from '../../../../assets/placeholder-sc2/terran/vfx/flame4saturated.png'
+import tex_38 from '../../../../assets/placeholder-sc2/terran/vfx/flare1_blue.png'
+import tex_39 from '../../../../assets/placeholder-sc2/terran/vfx/flare1_orange4.png'
+import tex_40 from '../../../../assets/placeholder-sc2/terran/vfx/flare1_tc.png'
+import tex_41 from '../../../../assets/placeholder-sc2/terran/vfx/flare1_tc_512.png'
+import tex_42 from '../../../../assets/placeholder-sc2/terran/vfx/flare1_tc_512_blue2.png'
+import tex_43 from '../../../../assets/placeholder-sc2/terran/vfx/flare2.png'
+import tex_44 from '../../../../assets/placeholder-sc2/terran/vfx/flare2b.png'
+import tex_45 from '../../../../assets/placeholder-sc2/terran/vfx/flare2c.png'
+import tex_46 from '../../../../assets/placeholder-sc2/terran/vfx/flare2d_blend.png'
+import tex_47 from '../../../../assets/placeholder-sc2/terran/vfx/flare3_blue2.png'
+import tex_48 from '../../../../assets/placeholder-sc2/terran/vfx/flowinggoo_greenyellow.png'
+import tex_49 from '../../../../assets/placeholder-sc2/terran/vfx/fusioncoreooze_diff.png'
+import tex_50 from '../../../../assets/placeholder-sc2/terran/vfx/geysersteam_diffuse.png'
+import tex_51 from '../../../../assets/placeholder-sc2/terran/vfx/glasssculpted_diffuse.png'
+import tex_52 from '../../../../assets/placeholder-sc2/terran/vfx/glow_blue1.png'
+import tex_53 from '../../../../assets/placeholder-sc2/terran/vfx/glow_blue2.png'
+import tex_54 from '../../../../assets/placeholder-sc2/terran/vfx/glow_blue3.png'
+import tex_55 from '../../../../assets/placeholder-sc2/terran/vfx/glow_blue3tail.png'
+import tex_56 from '../../../../assets/placeholder-sc2/terran/vfx/glow_emmisivesam.png'
+import tex_57 from '../../../../assets/placeholder-sc2/terran/vfx/glow_emmisivesamtca.png'
+import tex_58 from '../../../../assets/placeholder-sc2/terran/vfx/glow_green4.png'
+import tex_59 from '../../../../assets/placeholder-sc2/terran/vfx/glow_grey1.png'
+import tex_60 from '../../../../assets/placeholder-sc2/terran/vfx/glow_haze1.png'
+import tex_61 from '../../../../assets/placeholder-sc2/terran/vfx/glow_haze1grey.png'
+import tex_62 from '../../../../assets/placeholder-sc2/terran/vfx/glow_hot_blue1.png'
+import tex_63 from '../../../../assets/placeholder-sc2/terran/vfx/glow_hot_yellow1.png'
+import tex_64 from '../../../../assets/placeholder-sc2/terran/vfx/glow_low1.png'
+import tex_65 from '../../../../assets/placeholder-sc2/terran/vfx/glow_orange1.png'
+import tex_66 from '../../../../assets/placeholder-sc2/terran/vfx/glow_orange3.png'
+import tex_67 from '../../../../assets/placeholder-sc2/terran/vfx/glow_purple1.png'
+import tex_68 from '../../../../assets/placeholder-sc2/terran/vfx/glow_red1.png'
+import tex_69 from '../../../../assets/placeholder-sc2/terran/vfx/glow_white1.png'
+import tex_70 from '../../../../assets/placeholder-sc2/terran/vfx/glow_yellow1.png'
+import tex_71 from '../../../../assets/placeholder-sc2/terran/vfx/glowblue2.png'
+import tex_72 from '../../../../assets/placeholder-sc2/terran/vfx/gooball_1.png'
+import tex_73 from '../../../../assets/placeholder-sc2/terran/vfx/gooball_1_red.png'
+import tex_74 from '../../../../assets/placeholder-sc2/terran/vfx/gooball_1_yellow.png'
+import tex_75 from '../../../../assets/placeholder-sc2/terran/vfx/goosplat_3.png'
+import tex_76 from '../../../../assets/placeholder-sc2/terran/vfx/gootailssculpted_orange.png'
+import tex_77 from '../../../../assets/placeholder-sc2/terran/vfx/gootailsstickysculpted_diffuse.png'
+import tex_78 from '../../../../assets/placeholder-sc2/terran/vfx/gootrailsculpted_diffuse.png'
+import tex_79 from '../../../../assets/placeholder-sc2/terran/vfx/gunflash1.png'
+import tex_80 from '../../../../assets/placeholder-sc2/terran/vfx/gunflash1_r1.png'
+import tex_81 from '../../../../assets/placeholder-sc2/terran/vfx/gunflashsmoke1.png'
+import tex_82 from '../../../../assets/placeholder-sc2/terran/vfx/largesmoke1.png'
+import tex_83 from '../../../../assets/placeholder-sc2/terran/vfx/largesmoke1b.png'
+import tex_84 from '../../../../assets/placeholder-sc2/terran/vfx/largesmoke2.png'
+import tex_85 from '../../../../assets/placeholder-sc2/terran/vfx/lazerbeam1_blue1_blend7b.png'
+import tex_86 from '../../../../assets/placeholder-sc2/terran/vfx/lazerbeam1_orange1_blend6.png'
+import tex_87 from '../../../../assets/placeholder-sc2/terran/vfx/lazerbolt1_blue_lines1.png'
+import tex_88 from '../../../../assets/placeholder-sc2/terran/vfx/lazerbolt1_orange_lines1.png'
+import tex_89 from '../../../../assets/placeholder-sc2/terran/vfx/lightcone4.png'
+import tex_90 from '../../../../assets/placeholder-sc2/terran/vfx/lightcone5.png'
+import tex_91 from '../../../../assets/placeholder-sc2/terran/vfx/lightning3.png'
+import tex_92 from '../../../../assets/placeholder-sc2/terran/vfx/lightning3_orange.png'
+import tex_93 from '../../../../assets/placeholder-sc2/terran/vfx/lightning4b_purple.png'
+import tex_94 from '../../../../assets/placeholder-sc2/terran/vfx/lightning_10b_swarm.png'
+import tex_95 from '../../../../assets/placeholder-sc2/terran/vfx/lightning_7.png'
+import tex_96 from '../../../../assets/placeholder-sc2/terran/vfx/lightning_8.png'
+import tex_97 from '../../../../assets/placeholder-sc2/terran/vfx/lightningblue4x2.png'
+import tex_98 from '../../../../assets/placeholder-sc2/terran/vfx/lightningzap4_r1.png'
+import tex_99 from '../../../../assets/placeholder-sc2/terran/vfx/lightningzap4_r1cyan.png'
+import tex_100 from '../../../../assets/placeholder-sc2/terran/vfx/lightningzap6.png'
+import tex_101 from '../../../../assets/placeholder-sc2/terran/vfx/magicgun_flash01.png'
+import tex_102 from '../../../../assets/placeholder-sc2/terran/vfx/newboom1.png'
+import tex_103 from '../../../../assets/placeholder-sc2/terran/vfx/newboom1_blue.png'
+import tex_104 from '../../../../assets/placeholder-sc2/terran/vfx/newgoosculpted_diffuse.png'
+import tex_105 from '../../../../assets/placeholder-sc2/terran/vfx/newsmoke01.png'
+import tex_106 from '../../../../assets/placeholder-sc2/terran/vfx/orbittech.png'
+import tex_107 from '../../../../assets/placeholder-sc2/terran/vfx/photonelectroshock_anim1.png'
+import tex_108 from '../../../../assets/placeholder-sc2/terran/vfx/photonenergyanim1.png'
+import tex_109 from '../../../../assets/placeholder-sc2/terran/vfx/photonswirls1b.png'
+import tex_110 from '../../../../assets/placeholder-sc2/terran/vfx/photonwisps_anim1.png'
+import tex_111 from '../../../../assets/placeholder-sc2/terran/vfx/plasma_bolt1_blue.png'
+import tex_112 from '../../../../assets/placeholder-sc2/terran/vfx/plasmaanimx1__blue_blend.png'
+import tex_113 from '../../../../assets/placeholder-sc2/terran/vfx/plasmaburn_blue_orange1.png'
+import tex_114 from '../../../../assets/placeholder-sc2/terran/vfx/plasmafield1.png'
+import tex_115 from '../../../../assets/placeholder-sc2/terran/vfx/protossdebrisbits1.png'
+import tex_116 from '../../../../assets/placeholder-sc2/terran/vfx/protossdebrissculpted_diffuse.png'
+import tex_117 from '../../../../assets/placeholder-sc2/terran/vfx/shockwave1_burn1.png'
+import tex_118 from '../../../../assets/placeholder-sc2/terran/vfx/shockwave1_burn1blue1.png'
+import tex_119 from '../../../../assets/placeholder-sc2/terran/vfx/shockwave1_warp1green.png'
+import tex_120 from '../../../../assets/placeholder-sc2/terran/vfx/shockwave1_white.png'
+import tex_121 from '../../../../assets/placeholder-sc2/terran/vfx/shockwave_blur1.png'
+import tex_122 from '../../../../assets/placeholder-sc2/terran/vfx/shockwave_blur1_blue.png'
+import tex_123 from '../../../../assets/placeholder-sc2/terran/vfx/shockwave_fx_3b.png'
+import tex_124 from '../../../../assets/placeholder-sc2/terran/vfx/shockwave_fx_3x_yellow.png'
+import tex_125 from '../../../../assets/placeholder-sc2/terran/vfx/shockwave_fx_6.png'
+import tex_126 from '../../../../assets/placeholder-sc2/terran/vfx/shockwave_sunblast2.png'
+import tex_127 from '../../../../assets/placeholder-sc2/terran/vfx/smoke1.png'
+import tex_128 from '../../../../assets/placeholder-sc2/terran/vfx/smoke1_blend.png'
+import tex_129 from '../../../../assets/placeholder-sc2/terran/vfx/smoke2.png'
+import tex_130 from '../../../../assets/placeholder-sc2/terran/vfx/smoke4.png'
+import tex_131 from '../../../../assets/placeholder-sc2/terran/vfx/smoke_tendril1.png'
+import tex_132 from '../../../../assets/placeholder-sc2/terran/vfx/smoke_tendril2.png'
+import tex_133 from '../../../../assets/placeholder-sc2/terran/vfx/smoke_wispy9.png'
+import tex_134 from '../../../../assets/placeholder-sc2/terran/vfx/smokecloud1.png'
+import tex_135 from '../../../../assets/placeholder-sc2/terran/vfx/smokelit.png'
+import tex_136 from '../../../../assets/placeholder-sc2/terran/vfx/smoketile4.png'
+import tex_137 from '../../../../assets/placeholder-sc2/terran/vfx/smokewetalpha.png'
+import tex_138 from '../../../../assets/placeholder-sc2/terran/vfx/smokewispy01c.png'
+import tex_139 from '../../../../assets/placeholder-sc2/terran/vfx/smokewispy1.png'
+import tex_140 from '../../../../assets/placeholder-sc2/terran/vfx/smokewispy10.png'
+import tex_141 from '../../../../assets/placeholder-sc2/terran/vfx/smokewispy4b.png'
+import tex_142 from '../../../../assets/placeholder-sc2/terran/vfx/smokewispy9.png'
+import tex_143 from '../../../../assets/placeholder-sc2/terran/vfx/smokewispy9green.png'
+import tex_144 from '../../../../assets/placeholder-sc2/terran/vfx/sparks4.png'
+import tex_145 from '../../../../assets/placeholder-sc2/terran/vfx/star1_blue.png'
+import tex_146 from '../../../../assets/placeholder-sc2/terran/vfx/stimboltgreen.png'
+import tex_147 from '../../../../assets/placeholder-sc2/terran/vfx/stimboltorange.png'
+import tex_148 from '../../../../assets/placeholder-sc2/terran/vfx/storm_gooball_1yellow.png'
+import tex_149 from '../../../../assets/placeholder-sc2/terran/vfx/storm_lightning_ball_orange.png'
+import tex_150 from '../../../../assets/placeholder-sc2/terran/vfx/storm_lightningzap4_r1.png'
+import tex_151 from '../../../../assets/placeholder-sc2/terran/vfx/tendrilstreak5c.png'
+import tex_152 from '../../../../assets/placeholder-sc2/terran/vfx/terrandebrissculpted_diffuse.png'
+import tex_153 from '../../../../assets/placeholder-sc2/terran/vfx/tesla_particle01.png'
+import tex_154 from '../../../../assets/placeholder-sc2/terran/vfx/test3.png'
+import tex_155 from '../../../../assets/placeholder-sc2/terran/vfx/troncube3d.png'
+import tex_156 from '../../../../assets/placeholder-sc2/terran/vfx/tronhex1_blue_add.png'
+import tex_157 from '../../../../assets/placeholder-sc2/terran/vfx/tronsquare1_aqua.png'
+import tex_158 from '../../../../assets/placeholder-sc2/terran/vfx/void_fireexplosion01.png'
+import tex_159 from '../../../../assets/placeholder-sc2/terran/vfx/zerg_blood_gutribbon1.png'
+import tex_160 from '../../../../assets/placeholder-sc2/terran/vfx/zerg_egg_pod.png'
+import tex_161 from '../../../../assets/placeholder-sc2/terran/vfx/zerg_guts2.png'
+import tex_162 from '../../../../assets/placeholder-sc2/terran/vfx/zergsculptedcarapacered_diffuse.png'
+import tex_163 from '../../../../assets/placeholder-sc2/terran/vfx/zergsculptedcarapaceyellow_diffuse.png'
 
 export default {
   textures: {
@@ -127,121 +171,165 @@ export default {
     "animgoosplat1_white": tex_2,
     "animgoosplat1_yellow": tex_3,
     "assimilator_diffuse": tex_4,
-    "bloodsquirtrandom_r1": tex_5,
-    "bloodterrantilegreen": tex_6,
-    "cloudsa1": tex_7,
-    "dirtdebris1": tex_8,
-    "dirttendril": tex_9,
-    "dust3": tex_10,
-    "energyring3": tex_11,
-    "explosiona1_orange": tex_12,
-    "fireball_1": tex_13,
-    "fireball_1hot": tex_14,
-    "fireball_6_blue": tex_15,
-    "fireblast09anim": tex_16,
-    "fireboom1": tex_17,
-    "firestreak7": tex_18,
-    "firestreak7blue": tex_19,
-    "firestreak8red": tex_20,
-    "firetile7": tex_21,
-    "flame2": tex_22,
-    "flame3_r1": tex_23,
-    "flame3blue_r1": tex_24,
-    "flame4saturated": tex_25,
-    "flare1_blue": tex_26,
-    "flare1_orange4": tex_27,
-    "flare1_tc": tex_28,
-    "flare1_tc_512": tex_29,
-    "flare2": tex_30,
-    "flowinggoo_greenyellow": tex_31,
-    "geysersteam_diffuse": tex_32,
-    "glow_blue1": tex_33,
-    "glow_blue2": tex_34,
-    "glow_blue3": tex_35,
-    "glow_emmisivesam": tex_36,
-    "glow_grey1": tex_37,
-    "glow_haze1": tex_38,
-    "glow_haze1grey": tex_39,
-    "glow_hot_blue1": tex_40,
-    "glow_low1": tex_41,
-    "glow_orange1": tex_42,
-    "glow_orange3": tex_43,
-    "glow_purple1": tex_44,
-    "glow_red1": tex_45,
-    "glow_white1": tex_46,
-    "glow_yellow1": tex_47,
-    "gooball_1": tex_48,
-    "gooball_1_red": tex_49,
-    "gooball_1_yellow": tex_50,
-    "goosplat_3": tex_51,
-    "gootailssculpted_orange": tex_52,
-    "gootailsstickysculpted_diffuse": tex_53,
-    "gootrailsculpted_diffuse": tex_54,
-    "gunflash1": tex_55,
-    "gunflash1_r1": tex_56,
-    "gunflashsmoke1": tex_57,
-    "largesmoke1": tex_58,
-    "largesmoke1b": tex_59,
-    "largesmoke2": tex_60,
-    "lazerbeam1_blue1_blend7b": tex_61,
-    "lazerbeam1_orange1_blend6": tex_62,
-    "lazerbolt1_blue_lines1": tex_63,
-    "lazerbolt1_orange_lines1": tex_64,
-    "lightcone4": tex_65,
-    "lightcone5": tex_66,
-    "lightning3": tex_67,
-    "lightning3_orange": tex_68,
-    "lightning4b_purple": tex_69,
-    "lightning_10b_swarm": tex_70,
-    "lightning_8": tex_71,
-    "lightningblue4x2": tex_72,
-    "lightningzap4_r1": tex_73,
-    "lightningzap4_r1cyan": tex_74,
-    "lightningzap6": tex_75,
-    "magicgun_flash01": tex_76,
-    "newboom1": tex_77,
-    "newboom1_blue": tex_78,
-    "newgoosculpted_diffuse": tex_79,
-    "newsmoke01": tex_80,
-    "photonenergyanim1": tex_81,
-    "photonswirls1b": tex_82,
-    "photonwisps_anim1": tex_83,
-    "plasma_bolt1_blue": tex_84,
-    "plasmaanimx1__blue_blend": tex_85,
-    "plasmaburn_blue_orange1": tex_86,
-    "plasmafield1": tex_87,
-    "shockwave1_burn1": tex_88,
-    "shockwave1_warp1green": tex_89,
-    "shockwave_blur1": tex_90,
-    "shockwave_fx_3b": tex_91,
-    "shockwave_fx_3x_yellow": tex_92,
-    "shockwave_fx_6": tex_93,
-    "shockwave_sunblast2": tex_94,
-    "smoke1": tex_95,
-    "smoke1_blend": tex_96,
-    "smoke2": tex_97,
-    "smoke4": tex_98,
-    "smoke_tendril2": tex_99,
-    "smoke_wispy9": tex_100,
-    "smokelit": tex_101,
-    "smoketile4": tex_102,
-    "smokewispy01c": tex_103,
-    "smokewispy1": tex_104,
-    "smokewispy10": tex_105,
-    "smokewispy4b": tex_106,
-    "smokewispy9": tex_107,
-    "smokewispy9green": tex_108,
-    "sparks4": tex_109,
-    "star1_blue": tex_110,
-    "stimboltgreen": tex_111,
-    "stimboltorange": tex_112,
-    "storm_gooball_1yellow": tex_113,
-    "storm_lightning_ball_orange": tex_114,
-    "storm_lightningzap4_r1": tex_115,
-    "tendrilstreak5c": tex_116,
-    "tronsquare1_aqua": tex_117,
-    "void_fireexplosion01": tex_118,
-    "zerg_egg_pod": tex_119,
+    "blood_trailsculpted_diffuse": tex_5,
+    "bloodsquirtrandom_r1": tex_6,
+    "bloodsquirtrandom_r1sculpted": tex_7,
+    "bloodsquirtrandom_r2": tex_8,
+    "bloodterrantile": tex_9,
+    "bloodterrantilegreen": tex_10,
+    "blueboom1": tex_11,
+    "cloudsa1": tex_12,
+    "crystal_debrisr1": tex_13,
+    "crystalsculpted_diffuse": tex_14,
+    "darkenergy2": tex_15,
+    "dirtdebris1": tex_16,
+    "dirttendril": tex_17,
+    "dust3": tex_18,
+    "dustdots2": tex_19,
+    "emergytrail": tex_20,
+    "energyring3": tex_21,
+    "energywave1_blue6": tex_22,
+    "explosiona1_orange": tex_23,
+    "fireball_1": tex_24,
+    "fireball_1hot": tex_25,
+    "fireball_6_blue": tex_26,
+    "fireblast09anim": tex_27,
+    "fireboom1": tex_28,
+    "firestreak7": tex_29,
+    "firestreak7blue": tex_30,
+    "firestreak8red": tex_31,
+    "firetile7": tex_32,
+    "flame2": tex_33,
+    "flame3_r1": tex_34,
+    "flame3blue_r1": tex_35,
+    "flame4": tex_36,
+    "flame4saturated": tex_37,
+    "flare1_blue": tex_38,
+    "flare1_orange4": tex_39,
+    "flare1_tc": tex_40,
+    "flare1_tc_512": tex_41,
+    "flare1_tc_512_blue2": tex_42,
+    "flare2": tex_43,
+    "flare2b": tex_44,
+    "flare2c": tex_45,
+    "flare2d_blend": tex_46,
+    "flare3_blue2": tex_47,
+    "flowinggoo_greenyellow": tex_48,
+    "fusioncoreooze_diff": tex_49,
+    "geysersteam_diffuse": tex_50,
+    "glasssculpted_diffuse": tex_51,
+    "glow_blue1": tex_52,
+    "glow_blue2": tex_53,
+    "glow_blue3": tex_54,
+    "glow_blue3tail": tex_55,
+    "glow_emmisivesam": tex_56,
+    "glow_emmisivesamtca": tex_57,
+    "glow_green4": tex_58,
+    "glow_grey1": tex_59,
+    "glow_haze1": tex_60,
+    "glow_haze1grey": tex_61,
+    "glow_hot_blue1": tex_62,
+    "glow_hot_yellow1": tex_63,
+    "glow_low1": tex_64,
+    "glow_orange1": tex_65,
+    "glow_orange3": tex_66,
+    "glow_purple1": tex_67,
+    "glow_red1": tex_68,
+    "glow_white1": tex_69,
+    "glow_yellow1": tex_70,
+    "glowblue2": tex_71,
+    "gooball_1": tex_72,
+    "gooball_1_red": tex_73,
+    "gooball_1_yellow": tex_74,
+    "goosplat_3": tex_75,
+    "gootailssculpted_orange": tex_76,
+    "gootailsstickysculpted_diffuse": tex_77,
+    "gootrailsculpted_diffuse": tex_78,
+    "gunflash1": tex_79,
+    "gunflash1_r1": tex_80,
+    "gunflashsmoke1": tex_81,
+    "largesmoke1": tex_82,
+    "largesmoke1b": tex_83,
+    "largesmoke2": tex_84,
+    "lazerbeam1_blue1_blend7b": tex_85,
+    "lazerbeam1_orange1_blend6": tex_86,
+    "lazerbolt1_blue_lines1": tex_87,
+    "lazerbolt1_orange_lines1": tex_88,
+    "lightcone4": tex_89,
+    "lightcone5": tex_90,
+    "lightning3": tex_91,
+    "lightning3_orange": tex_92,
+    "lightning4b_purple": tex_93,
+    "lightning_10b_swarm": tex_94,
+    "lightning_7": tex_95,
+    "lightning_8": tex_96,
+    "lightningblue4x2": tex_97,
+    "lightningzap4_r1": tex_98,
+    "lightningzap4_r1cyan": tex_99,
+    "lightningzap6": tex_100,
+    "magicgun_flash01": tex_101,
+    "newboom1": tex_102,
+    "newboom1_blue": tex_103,
+    "newgoosculpted_diffuse": tex_104,
+    "newsmoke01": tex_105,
+    "orbittech": tex_106,
+    "photonelectroshock_anim1": tex_107,
+    "photonenergyanim1": tex_108,
+    "photonswirls1b": tex_109,
+    "photonwisps_anim1": tex_110,
+    "plasma_bolt1_blue": tex_111,
+    "plasmaanimx1__blue_blend": tex_112,
+    "plasmaburn_blue_orange1": tex_113,
+    "plasmafield1": tex_114,
+    "protossdebrisbits1": tex_115,
+    "protossdebrissculpted_diffuse": tex_116,
+    "shockwave1_burn1": tex_117,
+    "shockwave1_burn1blue1": tex_118,
+    "shockwave1_warp1green": tex_119,
+    "shockwave1_white": tex_120,
+    "shockwave_blur1": tex_121,
+    "shockwave_blur1_blue": tex_122,
+    "shockwave_fx_3b": tex_123,
+    "shockwave_fx_3x_yellow": tex_124,
+    "shockwave_fx_6": tex_125,
+    "shockwave_sunblast2": tex_126,
+    "smoke1": tex_127,
+    "smoke1_blend": tex_128,
+    "smoke2": tex_129,
+    "smoke4": tex_130,
+    "smoke_tendril1": tex_131,
+    "smoke_tendril2": tex_132,
+    "smoke_wispy9": tex_133,
+    "smokecloud1": tex_134,
+    "smokelit": tex_135,
+    "smoketile4": tex_136,
+    "smokewetalpha": tex_137,
+    "smokewispy01c": tex_138,
+    "smokewispy1": tex_139,
+    "smokewispy10": tex_140,
+    "smokewispy4b": tex_141,
+    "smokewispy9": tex_142,
+    "smokewispy9green": tex_143,
+    "sparks4": tex_144,
+    "star1_blue": tex_145,
+    "stimboltgreen": tex_146,
+    "stimboltorange": tex_147,
+    "storm_gooball_1yellow": tex_148,
+    "storm_lightning_ball_orange": tex_149,
+    "storm_lightningzap4_r1": tex_150,
+    "tendrilstreak5c": tex_151,
+    "terrandebrissculpted_diffuse": tex_152,
+    "tesla_particle01": tex_153,
+    "test3": tex_154,
+    "troncube3d": tex_155,
+    "tronhex1_blue_add": tex_156,
+    "tronsquare1_aqua": tex_157,
+    "void_fireexplosion01": tex_158,
+    "zerg_blood_gutribbon1": tex_159,
+    "zerg_egg_pod": tex_160,
+    "zerg_guts2": tex_161,
+    "zergsculptedcarapacered_diffuse": tex_162,
+    "zergsculptedcarapaceyellow_diffuse": tex_163,
   },
   emitters: {
   "marine_attack_launch": [
@@ -17778,6 +17866,5134 @@ export default {
       ],
       "gravity": 0.0,
       "maxParticles": 42
+    }
+  ],
+  "bdeath_protoss_hq": [
+    {
+      "kind": "par",
+      "texture": "smoke_tendril1",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 6.02,
+      "speedMax": 7.78,
+      "lifeMin": 0.25,
+      "lifeMax": 0.35,
+      "sizes": [
+        0.33,
+        0.08,
+        0.08
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        245
+      ],
+      "colorMid": [
+        146,
+        247,
+        248,
+        186
+      ],
+      "colorEnd": [
+        146,
+        247,
+        248,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 34
+    },
+    {
+      "kind": "par",
+      "texture": "glow_blue3tail",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 5.96,
+      "speedMax": 10.11,
+      "lifeMin": 0.25,
+      "lifeMax": 0.4,
+      "sizes": [
+        0.07,
+        0.02,
+        0.01
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        179
+      ],
+      "colorMid": [
+        146,
+        247,
+        248,
+        132
+      ],
+      "colorEnd": [
+        146,
+        247,
+        248,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 36
+    },
+    {
+      "kind": "par",
+      "texture": "protossdebrissculpted_diffuse",
+      "additive": false,
+      "cols": 3,
+      "rows": 3,
+      "speedMin": 1.96,
+      "speedMax": 4.1,
+      "lifeMin": 0.5,
+      "lifeMax": 1.4,
+      "sizes": [
+        0.08,
+        0.08,
+        0.08
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 3.33,
+      "maxParticles": 23
+    },
+    {
+      "kind": "par",
+      "texture": "blueboom1",
+      "additive": false,
+      "cols": 8,
+      "rows": 8,
+      "speedMin": 0.94,
+      "speedMax": 1.22,
+      "lifeMin": 0.5,
+      "lifeMax": 0.8,
+      "sizes": [
+        0.47,
+        0.82,
+        0.82
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        178
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 31
+    },
+    {
+      "kind": "par",
+      "texture": "smoke_wispy9",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 0.04,
+      "speedMax": 0.28,
+      "lifeMin": 3.0,
+      "lifeMax": 4.0,
+      "sizes": [
+        1.4,
+        1.93,
+        1.93
+      ],
+      "colorStart": [
+        223,
+        234,
+        225,
+        0
+      ],
+      "colorMid": [
+        49,
+        154,
+        227,
+        63
+      ],
+      "colorEnd": [
+        65,
+        110,
+        192,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "lightningzap4_r1",
+      "additive": true,
+      "cols": 2,
+      "rows": 1,
+      "speedMin": 0.0,
+      "speedMax": 0.2,
+      "lifeMin": 0.1,
+      "lifeMax": 0.2,
+      "sizes": [
+        0.93,
+        0.93,
+        0.93
+      ],
+      "colorStart": [
+        223,
+        234,
+        225,
+        0
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        91
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 16
+    },
+    {
+      "kind": "par",
+      "texture": "glow_orange1",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 10.13,
+      "speedMax": 14.6,
+      "lifeMin": 2.5,
+      "lifeMax": 4.0,
+      "sizes": [
+        0.5,
+        0.3,
+        0.3
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 10.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "photonwisps_anim1",
+      "additive": true,
+      "cols": 8,
+      "rows": 4,
+      "speedMin": 0.0,
+      "speedMax": 0.2,
+      "lifeMin": 0.45,
+      "lifeMax": 0.75,
+      "sizes": [
+        0.93,
+        1.15,
+        1.15
+      ],
+      "colorStart": [
+        223,
+        234,
+        225,
+        0
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 18
+    },
+    {
+      "kind": "par",
+      "texture": "blueboom1",
+      "additive": false,
+      "cols": 8,
+      "rows": 8,
+      "speedMin": 0.11,
+      "speedMax": 0.44,
+      "lifeMin": 0.4,
+      "lifeMax": 1.1,
+      "sizes": [
+        0.25,
+        0.91,
+        0.91
+      ],
+      "colorStart": [
+        63,
+        162,
+        238,
+        223
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "colorEnd": [
+        65,
+        65,
+        65,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "blueboom1",
+      "additive": false,
+      "cols": 8,
+      "rows": 8,
+      "speedMin": 2.21,
+      "speedMax": 3.83,
+      "lifeMin": 0.8,
+      "lifeMax": 0.379,
+      "sizes": [
+        1.2,
+        3.34,
+        3.34
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        79,
+        79,
+        79,
+        0
+      ],
+      "gravity": -1.6,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "glow_blue3",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 16.0,
+      "speedMax": 17.0,
+      "lifeMin": 1.0,
+      "lifeMax": 2.6,
+      "sizes": [
+        0.08,
+        0.02,
+        0.01
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        214
+      ],
+      "colorEnd": [
+        196,
+        232,
+        249,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "flare1_tc",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 0.5,
+      "speedMax": 1.0,
+      "lifeMin": 0.15,
+      "lifeMax": 0.3,
+      "sizes": [
+        7.01,
+        2.27,
+        2.27
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        155
+      ],
+      "colorMid": [
+        196,
+        232,
+        249,
+        255
+      ],
+      "colorEnd": [
+        196,
+        232,
+        249,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 31
+    },
+    {
+      "kind": "par",
+      "texture": "shockwave1_burn1blue1",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 0.01,
+      "speedMax": 1.0,
+      "lifeMin": 0.87,
+      "lifeMax": 4.0,
+      "sizes": [
+        0.8,
+        10.0,
+        10.0
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        69,
+        90,
+        197,
+        132
+      ],
+      "colorEnd": [
+        69,
+        90,
+        197,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 33
+    },
+    {
+      "kind": "par",
+      "texture": "firestreak7blue",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 9.32,
+      "speedMax": 17.01,
+      "lifeMin": 0.454,
+      "lifeMax": 0.682,
+      "sizes": [
+        0.1,
+        0.08,
+        0.08
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        196,
+        232,
+        249,
+        200
+      ],
+      "colorEnd": [
+        196,
+        232,
+        249,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "glow_blue3",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 14.88,
+      "speedMax": 17.51,
+      "lifeMin": 3.095,
+      "lifeMax": 4.0,
+      "sizes": [
+        0.03,
+        0.02,
+        0.01
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        225
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 12.22,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "glow_blue3",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 0.72,
+      "speedMax": 1.3,
+      "lifeMin": 1.0,
+      "lifeMax": 2.0,
+      "sizes": [
+        0.06,
+        0.02,
+        0.01
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        49,
+        82,
+        225,
+        153
+      ],
+      "colorEnd": [
+        49,
+        82,
+        225,
+        0
+      ],
+      "gravity": -0.9,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "protossdebrissculpted_diffuse",
+      "additive": false,
+      "cols": 3,
+      "rows": 3,
+      "speedMin": 8.159,
+      "speedMax": 13.439,
+      "lifeMin": 2.0,
+      "lifeMax": 4.0,
+      "sizes": [
+        0.15,
+        0.15,
+        0.15
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 10.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "glow_blue3",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 6.05,
+      "speedMax": 10.18,
+      "lifeMin": 0.3,
+      "lifeMax": 1.5,
+      "sizes": [
+        0.18,
+        0.05,
+        0.05
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "colorEnd": [
+        58,
+        40,
+        103,
+        0
+      ],
+      "gravity": 6.0,
+      "maxParticles": 35
+    },
+    {
+      "kind": "par",
+      "texture": "photonwisps_anim1",
+      "additive": true,
+      "cols": 8,
+      "rows": 4,
+      "speedMin": 0.01,
+      "speedMax": 0.53,
+      "lifeMin": 1.6,
+      "lifeMax": 2.5,
+      "sizes": [
+        3.51,
+        6.85,
+        6.85
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "crystalsculpted_diffuse",
+      "additive": false,
+      "cols": 3,
+      "rows": 3,
+      "speedMin": 10.3,
+      "speedMax": 20.32,
+      "lifeMin": 3.5,
+      "lifeMax": 4.0,
+      "sizes": [
+        0.15,
+        0.15,
+        0.15
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 13.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "rib",
+      "texture": "energywave1_blue6",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "width": 0.11,
+      "colorStart": [
+        89,
+        154,
+        252,
+        29
+      ]
+    },
+    {
+      "kind": "rib",
+      "texture": "energywave1_blue6",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "width": 0.1,
+      "colorStart": [
+        255,
+        255,
+        255,
+        0
+      ]
+    },
+    {
+      "kind": "rib",
+      "texture": "glow_blue3tail",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "width": 1.26,
+      "colorStart": [
+        255,
+        255,
+        255,
+        151
+      ]
+    },
+    {
+      "kind": "rib",
+      "texture": "energywave1_blue6",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "width": 0.11,
+      "colorStart": [
+        255,
+        255,
+        255,
+        32
+      ]
+    }
+  ],
+  "bdeath_protoss_med": [
+    {
+      "kind": "par",
+      "texture": "blueboom1",
+      "additive": false,
+      "cols": 8,
+      "rows": 8,
+      "speedMin": 2.09,
+      "speedMax": 4.61,
+      "lifeMin": 0.7,
+      "lifeMax": 1.02,
+      "sizes": [
+        1.25,
+        3.73,
+        3.73
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "glow_blue3",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 16.0,
+      "speedMax": 17.0,
+      "lifeMin": 1.0,
+      "lifeMax": 2.6,
+      "sizes": [
+        0.12,
+        0.02,
+        0.016
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        67,
+        154,
+        235,
+        202
+      ],
+      "colorEnd": [
+        67,
+        154,
+        235,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "flare2",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 0.5,
+      "speedMax": 1.0,
+      "lifeMin": 0.15,
+      "lifeMax": 0.3,
+      "sizes": [
+        3.33,
+        1.69,
+        1.69
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        113
+      ],
+      "colorMid": [
+        196,
+        232,
+        249,
+        255
+      ],
+      "colorEnd": [
+        196,
+        232,
+        249,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 31
+    },
+    {
+      "kind": "par",
+      "texture": "shockwave_blur1_blue",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 0.01,
+      "speedMax": 1.0,
+      "lifeMin": 0.87,
+      "lifeMax": 4.0,
+      "sizes": [
+        0.8,
+        10.0,
+        10.0
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 37
+    },
+    {
+      "kind": "par",
+      "texture": "glow_blue3tail",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 9.49,
+      "speedMax": 14.44,
+      "lifeMin": 0.346,
+      "lifeMax": 0.548,
+      "sizes": [
+        0.08,
+        0.03,
+        0.03
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        67,
+        140,
+        229,
+        200
+      ],
+      "colorEnd": [
+        196,
+        232,
+        249,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "glow_blue3",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 14.88,
+      "speedMax": 17.51,
+      "lifeMin": 2.245,
+      "lifeMax": 4.0,
+      "sizes": [
+        0.1,
+        0.02,
+        0.01
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        225
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "gravity": 12.22,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "glow_blue3",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 0.72,
+      "speedMax": 1.3,
+      "lifeMin": 1.0,
+      "lifeMax": 2.0,
+      "sizes": [
+        0.06,
+        0.02,
+        0.01
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        49,
+        82,
+        225,
+        153
+      ],
+      "colorEnd": [
+        49,
+        82,
+        225,
+        0
+      ],
+      "gravity": -0.9,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "protossdebrisbits1",
+      "additive": false,
+      "cols": 2,
+      "rows": 2,
+      "speedMin": 9.492,
+      "speedMax": 15.002,
+      "lifeMin": 2.0,
+      "lifeMax": 4.0,
+      "sizes": [
+        0.15,
+        0.15,
+        0.15
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 19.99,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "crystal_debrisr1",
+      "additive": false,
+      "cols": 2,
+      "rows": 2,
+      "speedMin": 8.14,
+      "speedMax": 13.42,
+      "lifeMin": 2.0,
+      "lifeMax": 4.0,
+      "sizes": [
+        0.08,
+        0.08,
+        0.08
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        100
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        100
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 19.99,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "blueboom1",
+      "additive": false,
+      "cols": 8,
+      "rows": 8,
+      "speedMin": 7.63,
+      "speedMax": 7.63,
+      "lifeMin": 0.5,
+      "lifeMax": 0.6,
+      "sizes": [
+        1.46,
+        1.52,
+        1.52
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        203
+      ],
+      "colorEnd": [
+        79,
+        79,
+        79,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "tesla_particle01",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 6.62,
+      "speedMax": 8.13,
+      "lifeMin": 0.5,
+      "lifeMax": 0.8,
+      "sizes": [
+        0.87,
+        0.67,
+        0.2
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        153
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        114
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "blueboom1",
+      "additive": false,
+      "cols": 8,
+      "rows": 8,
+      "speedMin": 7.98,
+      "speedMax": 7.98,
+      "lifeMin": 0.5,
+      "lifeMax": 0.6,
+      "sizes": [
+        1.46,
+        1.52,
+        1.52
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        203
+      ],
+      "colorEnd": [
+        79,
+        79,
+        79,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "flame3blue_r1",
+      "additive": true,
+      "cols": 2,
+      "rows": 2,
+      "speedMin": 0.26,
+      "speedMax": 0.5,
+      "lifeMin": 0.5,
+      "lifeMax": 0.7,
+      "sizes": [
+        0.49,
+        0.3,
+        0.3
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        197
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        185
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": -2.33,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "largesmoke2",
+      "additive": false,
+      "cols": 8,
+      "rows": 8,
+      "speedMin": 7.12,
+      "speedMax": 10.07,
+      "lifeMin": 2.5,
+      "lifeMax": 3.5,
+      "sizes": [
+        0.89,
+        1.58,
+        1.58
+      ],
+      "colorStart": [
+        231,
+        227,
+        220,
+        130
+      ],
+      "colorMid": [
+        97,
+        109,
+        147,
+        64
+      ],
+      "colorEnd": [
+        97,
+        109,
+        147,
+        0
+      ],
+      "gravity": -0.4,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "flare1_blue",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 0.01,
+      "speedMax": 1.0,
+      "lifeMin": 0.5,
+      "lifeMax": 4.0,
+      "sizes": [
+        1.44,
+        10.0,
+        7.09
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 28
+    },
+    {
+      "kind": "par",
+      "texture": "glow_blue3",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 8.94,
+      "speedMax": 15.51,
+      "lifeMin": 3.5,
+      "lifeMax": 4.0,
+      "sizes": [
+        0.02,
+        0.02,
+        0.02
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        111
+      ],
+      "colorMid": [
+        67,
+        154,
+        235,
+        111
+      ],
+      "colorEnd": [
+        67,
+        154,
+        235,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "rib",
+      "texture": "lightning_7",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "width": 0.15,
+      "colorStart": [
+        255,
+        255,
+        255,
+        200
+      ]
+    },
+    {
+      "kind": "rib",
+      "texture": "lightning_7",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "width": 0.15,
+      "colorStart": [
+        255,
+        255,
+        255,
+        111
+      ]
+    }
+  ],
+  "bdeath_protoss_uc": [
+    {
+      "kind": "par",
+      "texture": "tronhex1_blue_add",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 8.8,
+      "speedMax": 10.87,
+      "lifeMin": 1.0,
+      "lifeMax": 2.0,
+      "sizes": [
+        0.11,
+        0.06,
+        0.06
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        188
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "tronhex1_blue_add",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 0.001,
+      "speedMax": 1.0,
+      "lifeMin": 0.3,
+      "lifeMax": 0.55,
+      "sizes": [
+        0.79,
+        10.0,
+        10.0
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "tronhex1_blue_add",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 7.77,
+      "speedMax": 8.88,
+      "lifeMin": 1.7,
+      "lifeMax": 2.2,
+      "sizes": [
+        0.4,
+        0.4,
+        0.4
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "troncube3d",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 0.01,
+      "speedMax": 7.82,
+      "lifeMin": 1.2,
+      "lifeMax": 1.5,
+      "sizes": [
+        0.15,
+        0.15,
+        0.15
+      ],
+      "colorStart": [
+        96,
+        146,
+        239,
+        150
+      ],
+      "colorMid": [
+        112,
+        102,
+        244,
+        150
+      ],
+      "colorEnd": [
+        112,
+        102,
+        244,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "troncube3d",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 0.11,
+      "speedMax": 0.33,
+      "lifeMin": 3.5,
+      "lifeMax": 4.0,
+      "sizes": [
+        0.15,
+        0.15,
+        0.15
+      ],
+      "colorStart": [
+        96,
+        146,
+        239,
+        150
+      ],
+      "colorMid": [
+        112,
+        102,
+        244,
+        150
+      ],
+      "colorEnd": [
+        112,
+        102,
+        244,
+        0
+      ],
+      "gravity": 6.65,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "troncube3d",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 0.11,
+      "speedMax": 0.33,
+      "lifeMin": 3.5,
+      "lifeMax": 4.0,
+      "sizes": [
+        0.15,
+        0.15,
+        0.15
+      ],
+      "colorStart": [
+        96,
+        146,
+        239,
+        150
+      ],
+      "colorMid": [
+        112,
+        102,
+        244,
+        150
+      ],
+      "colorEnd": [
+        112,
+        102,
+        244,
+        0
+      ],
+      "gravity": 6.65,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "troncube3d",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 0.01,
+      "speedMax": 7.82,
+      "lifeMin": 1.2,
+      "lifeMax": 1.5,
+      "sizes": [
+        0.15,
+        0.15,
+        0.15
+      ],
+      "colorStart": [
+        96,
+        146,
+        239,
+        150
+      ],
+      "colorMid": [
+        112,
+        102,
+        244,
+        150
+      ],
+      "colorEnd": [
+        112,
+        102,
+        244,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 48
+    }
+  ],
+  "bdeath_terran_hq": [
+    {
+      "kind": "par",
+      "texture": "glow_yellow1",
+      "additive": true,
+      "cols": 8,
+      "rows": 8,
+      "speedMin": 4.1,
+      "speedMax": 6.72,
+      "lifeMin": 0.25,
+      "lifeMax": 0.45,
+      "sizes": [
+        0.06,
+        0.02,
+        0.01
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        162
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        176
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 1.22,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "shockwave_blur1",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 0.4,
+      "speedMax": 0.7,
+      "lifeMin": 0.25,
+      "lifeMax": 0.33,
+      "sizes": [
+        0.42,
+        2.18,
+        2.18
+      ],
+      "colorStart": [
+        228,
+        184,
+        50,
+        112
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 22
+    },
+    {
+      "kind": "par",
+      "texture": "explosiona1_orange",
+      "additive": false,
+      "cols": 8,
+      "rows": 8,
+      "speedMin": 2.44,
+      "speedMax": 3.33,
+      "lifeMin": 0.5,
+      "lifeMax": 1.6,
+      "sizes": [
+        0.86,
+        1.84,
+        1.84
+      ],
+      "colorStart": [
+        233,
+        56,
+        8,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        39,
+        39,
+        39,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 42
+    },
+    {
+      "kind": "par",
+      "texture": "glow_haze1",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 0.01,
+      "speedMax": 0.2,
+      "lifeMin": 0.3,
+      "lifeMax": 0.4,
+      "sizes": [
+        0.35,
+        2.25,
+        0.37
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        222
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 0.5,
+      "maxParticles": 18
+    },
+    {
+      "kind": "par",
+      "texture": "smoke1",
+      "additive": false,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 4.81,
+      "speedMax": 6.56,
+      "lifeMin": 1.0,
+      "lifeMax": 2.0,
+      "sizes": [
+        0.65,
+        1.12,
+        1.12
+      ],
+      "colorStart": [
+        107,
+        107,
+        107,
+        127
+      ],
+      "colorMid": [
+        34,
+        34,
+        34,
+        129
+      ],
+      "colorEnd": [
+        34,
+        34,
+        34,
+        0
+      ],
+      "gravity": -2.77,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "terrandebrissculpted_diffuse",
+      "additive": false,
+      "cols": 3,
+      "rows": 3,
+      "speedMin": -0.09,
+      "speedMax": 5.24,
+      "lifeMin": 1.7,
+      "lifeMax": 2.4,
+      "sizes": [
+        0.09,
+        0.09,
+        0.09
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 10.0,
+      "maxParticles": 24
+    },
+    {
+      "kind": "par",
+      "texture": "flare2",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 0.4,
+      "speedMax": 0.7,
+      "lifeMin": 0.15,
+      "lifeMax": 0.25,
+      "sizes": [
+        2.92,
+        8.0,
+        8.0
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        220
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 18
+    },
+    {
+      "kind": "par",
+      "texture": "explosiona1_orange",
+      "additive": false,
+      "cols": 8,
+      "rows": 8,
+      "speedMin": 4.61,
+      "speedMax": 6.16,
+      "lifeMin": 1.0,
+      "lifeMax": 0.5,
+      "sizes": [
+        1.32,
+        3.2,
+        3.2
+      ],
+      "colorStart": [
+        251,
+        228,
+        193,
+        218
+      ],
+      "colorMid": [
+        215,
+        175,
+        106,
+        170
+      ],
+      "colorEnd": [
+        151,
+        96,
+        60,
+        0
+      ],
+      "gravity": -2.22,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "glow_orange1",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 15.0,
+      "speedMax": 19.0,
+      "lifeMin": 3.0,
+      "lifeMax": 4.0,
+      "sizes": [
+        0.3,
+        0.2,
+        0.2
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 11.11,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "smokelit",
+      "additive": false,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 0.11,
+      "speedMax": 0.44,
+      "lifeMin": 1.7,
+      "lifeMax": 2.2,
+      "sizes": [
+        0.29,
+        0.19,
+        0.19
+      ],
+      "colorStart": [
+        214,
+        205,
+        186,
+        150
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "colorEnd": [
+        133,
+        133,
+        133,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "smokewetalpha",
+      "additive": false,
+      "cols": 2,
+      "rows": 2,
+      "speedMin": 1.17,
+      "speedMax": 2.03,
+      "lifeMin": 2.7,
+      "lifeMax": 4.0,
+      "sizes": [
+        0.5,
+        0.9,
+        0.9
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "colorMid": [
+        81,
+        81,
+        81,
+        210
+      ],
+      "colorEnd": [
+        81,
+        81,
+        81,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "smoke_tendril2",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 8.78,
+      "speedMax": 11.07,
+      "lifeMin": 0.5,
+      "lifeMax": 0.8,
+      "sizes": [
+        0.71,
+        2.09,
+        2.09
+      ],
+      "colorStart": [
+        255,
+        247,
+        190,
+        255
+      ],
+      "colorMid": [
+        218,
+        218,
+        218,
+        238
+      ],
+      "colorEnd": [
+        218,
+        218,
+        218,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 31
+    },
+    {
+      "kind": "par",
+      "texture": "glow_orange1",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 6.0,
+      "speedMax": 10.0,
+      "lifeMin": 1.0,
+      "lifeMax": 2.0,
+      "sizes": [
+        0.08,
+        0.02,
+        0.01
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 3.0,
+      "maxParticles": 16
+    },
+    {
+      "kind": "par",
+      "texture": "glow_orange1",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 12.86,
+      "speedMax": 14.85,
+      "lifeMin": 1.5,
+      "lifeMax": 3.0,
+      "sizes": [
+        0.08,
+        0.04,
+        0.01
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 14.44,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "terrandebrissculpted_diffuse",
+      "additive": false,
+      "cols": 3,
+      "rows": 3,
+      "speedMin": 3.0,
+      "speedMax": 10.0,
+      "lifeMin": 2.5,
+      "lifeMax": 4.0,
+      "sizes": [
+        0.18,
+        0.18,
+        0.18
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 10.0,
+      "maxParticles": 46
+    },
+    {
+      "kind": "par",
+      "texture": "dustdots2",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 0.73,
+      "speedMax": 1.0,
+      "lifeMin": 1.0,
+      "lifeMax": 2.2,
+      "sizes": [
+        0.35,
+        0.55,
+        0.55
+      ],
+      "colorStart": [
+        244,
+        100,
+        30,
+        174
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        121
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 29
+    },
+    {
+      "kind": "par",
+      "texture": "shockwave1_burn1",
+      "additive": false,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 0.4,
+      "speedMax": 0.7,
+      "lifeMin": 0.8,
+      "lifeMax": 1.0,
+      "sizes": [
+        0.5,
+        7.89,
+        10.0
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 29
+    },
+    {
+      "kind": "par",
+      "texture": "glow_orange1",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 17.7,
+      "speedMax": 22.98,
+      "lifeMin": 2.5,
+      "lifeMax": 4.0,
+      "sizes": [
+        0.4,
+        0.2,
+        0.2
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 22.22,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "smokewetalpha",
+      "additive": false,
+      "cols": 2,
+      "rows": 2,
+      "speedMin": 7.12,
+      "speedMax": 10.07,
+      "lifeMin": 2.5,
+      "lifeMax": 3.5,
+      "sizes": [
+        1.0,
+        1.5,
+        1.5
+      ],
+      "colorStart": [
+        149,
+        129,
+        99,
+        255
+      ],
+      "colorMid": [
+        116,
+        116,
+        116,
+        192
+      ],
+      "colorEnd": [
+        97,
+        97,
+        97,
+        0
+      ],
+      "gravity": -0.4,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "lightcone4",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 5.67,
+      "speedMax": 8.14,
+      "lifeMin": 0.4,
+      "lifeMax": 0.7,
+      "sizes": [
+        0.4,
+        0.55,
+        0.55
+      ],
+      "colorStart": [
+        254,
+        248,
+        183,
+        32
+      ],
+      "colorMid": [
+        255,
+        242,
+        203,
+        96
+      ],
+      "colorEnd": [
+        255,
+        242,
+        203,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "rib",
+      "texture": "glow_yellow1",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "width": 4.2,
+      "colorStart": [
+        255,
+        255,
+        255,
+        0
+      ]
+    }
+  ],
+  "bdeath_terran_med": [
+    {
+      "kind": "par",
+      "texture": "glow_yellow1",
+      "additive": true,
+      "cols": 8,
+      "rows": 8,
+      "speedMin": 4.1,
+      "speedMax": 6.72,
+      "lifeMin": 0.25,
+      "lifeMax": 0.45,
+      "sizes": [
+        0.06,
+        0.02,
+        0.01
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        162
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        176
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 1.22,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "shockwave_blur1",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 0.4,
+      "speedMax": 0.7,
+      "lifeMin": 0.25,
+      "lifeMax": 0.33,
+      "sizes": [
+        0.42,
+        2.18,
+        2.18
+      ],
+      "colorStart": [
+        228,
+        184,
+        50,
+        112
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 22
+    },
+    {
+      "kind": "par",
+      "texture": "explosiona1_orange",
+      "additive": false,
+      "cols": 8,
+      "rows": 8,
+      "speedMin": 2.44,
+      "speedMax": 3.33,
+      "lifeMin": 0.5,
+      "lifeMax": 1.6,
+      "sizes": [
+        0.86,
+        1.84,
+        1.84
+      ],
+      "colorStart": [
+        233,
+        56,
+        8,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        39,
+        39,
+        39,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 42
+    },
+    {
+      "kind": "par",
+      "texture": "glow_haze1",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 0.01,
+      "speedMax": 0.2,
+      "lifeMin": 0.3,
+      "lifeMax": 0.4,
+      "sizes": [
+        0.35,
+        2.25,
+        0.37
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        222
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 0.5,
+      "maxParticles": 18
+    },
+    {
+      "kind": "par",
+      "texture": "smoke1",
+      "additive": false,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 4.81,
+      "speedMax": 6.56,
+      "lifeMin": 1.0,
+      "lifeMax": 2.0,
+      "sizes": [
+        0.65,
+        1.12,
+        1.12
+      ],
+      "colorStart": [
+        107,
+        107,
+        107,
+        127
+      ],
+      "colorMid": [
+        34,
+        34,
+        34,
+        129
+      ],
+      "colorEnd": [
+        34,
+        34,
+        34,
+        0
+      ],
+      "gravity": -2.77,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "terrandebrissculpted_diffuse",
+      "additive": false,
+      "cols": 3,
+      "rows": 3,
+      "speedMin": 3.0,
+      "speedMax": 5.0,
+      "lifeMin": 1.7,
+      "lifeMax": 2.4,
+      "sizes": [
+        0.09,
+        0.09,
+        0.09
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 10.0,
+      "maxParticles": 24
+    },
+    {
+      "kind": "par",
+      "texture": "shockwave1_burn1",
+      "additive": false,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 0.4,
+      "speedMax": 0.7,
+      "lifeMin": 0.8,
+      "lifeMax": 1.0,
+      "sizes": [
+        0.5,
+        8.0,
+        10.0
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        100
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 29
+    },
+    {
+      "kind": "par",
+      "texture": "glow_orange1",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 17.7,
+      "speedMax": 22.98,
+      "lifeMin": 2.5,
+      "lifeMax": 4.0,
+      "sizes": [
+        0.4,
+        0.2,
+        0.2
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 22.22,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "smokewetalpha",
+      "additive": false,
+      "cols": 2,
+      "rows": 2,
+      "speedMin": 7.12,
+      "speedMax": 10.07,
+      "lifeMin": 2.5,
+      "lifeMax": 3.5,
+      "sizes": [
+        1.0,
+        1.5,
+        1.5
+      ],
+      "colorStart": [
+        149,
+        129,
+        99,
+        255
+      ],
+      "colorMid": [
+        116,
+        116,
+        116,
+        192
+      ],
+      "colorEnd": [
+        97,
+        97,
+        97,
+        0
+      ],
+      "gravity": -0.4,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "glow_emmisivesam",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 0.4,
+      "speedMax": 0.7,
+      "lifeMin": 0.2,
+      "lifeMax": 0.3,
+      "sizes": [
+        5.43,
+        1.28,
+        1.28
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        142
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 18
+    },
+    {
+      "kind": "par",
+      "texture": "explosiona1_orange",
+      "additive": false,
+      "cols": 8,
+      "rows": 8,
+      "speedMin": 1.0,
+      "speedMax": 3.0,
+      "lifeMin": 0.5,
+      "lifeMax": 0.886,
+      "sizes": [
+        1.32,
+        3.2,
+        3.2
+      ],
+      "colorStart": [
+        251,
+        228,
+        193,
+        218
+      ],
+      "colorMid": [
+        215,
+        175,
+        106,
+        170
+      ],
+      "colorEnd": [
+        151,
+        96,
+        60,
+        0
+      ],
+      "gravity": -2.22,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "glow_orange1",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 15.0,
+      "speedMax": 21.54,
+      "lifeMin": 3.0,
+      "lifeMax": 4.0,
+      "sizes": [
+        0.3,
+        0.2,
+        0.2
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 11.11,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "largesmoke1",
+      "additive": false,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 1.16,
+      "speedMax": 2.08,
+      "lifeMin": 2.2,
+      "lifeMax": 3.5,
+      "sizes": [
+        0.5,
+        0.84,
+        0.84
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "colorMid": [
+        81,
+        81,
+        81,
+        136
+      ],
+      "colorEnd": [
+        81,
+        81,
+        81,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "smoke_tendril2",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 8.78,
+      "speedMax": 11.07,
+      "lifeMin": 0.5,
+      "lifeMax": 0.8,
+      "sizes": [
+        0.71,
+        1.84,
+        1.84
+      ],
+      "colorStart": [
+        255,
+        247,
+        190,
+        255
+      ],
+      "colorMid": [
+        218,
+        218,
+        218,
+        238
+      ],
+      "colorEnd": [
+        218,
+        218,
+        218,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 31
+    },
+    {
+      "kind": "par",
+      "texture": "glow_orange1",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 6.0,
+      "speedMax": 10.0,
+      "lifeMin": 1.0,
+      "lifeMax": 2.0,
+      "sizes": [
+        0.08,
+        0.03,
+        0.01
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 3.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "glow_orange1",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 12.86,
+      "speedMax": 14.85,
+      "lifeMin": 1.5,
+      "lifeMax": 3.2,
+      "sizes": [
+        0.08,
+        0.04,
+        0.01
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 14.44,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "terrandebrissculpted_diffuse",
+      "additive": false,
+      "cols": 3,
+      "rows": 3,
+      "speedMin": 5.0,
+      "speedMax": 13.0,
+      "lifeMin": 2.5,
+      "lifeMax": 4.0,
+      "sizes": [
+        0.3,
+        0.3,
+        0.3
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 10.0,
+      "maxParticles": 46
+    },
+    {
+      "kind": "par",
+      "texture": "dustdots2",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 0.73,
+      "speedMax": 1.18,
+      "lifeMin": 1.0,
+      "lifeMax": 2.5,
+      "sizes": [
+        0.35,
+        0.55,
+        0.55
+      ],
+      "colorStart": [
+        244,
+        100,
+        30,
+        157
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 31
+    },
+    {
+      "kind": "par",
+      "texture": "explosiona1_orange",
+      "additive": false,
+      "cols": 8,
+      "rows": 8,
+      "speedMin": 0.11,
+      "speedMax": 0.22,
+      "lifeMin": 0.4,
+      "lifeMax": 0.6,
+      "sizes": [
+        1.34,
+        0.88,
+        0.88
+      ],
+      "colorStart": [
+        251,
+        228,
+        193,
+        218
+      ],
+      "colorMid": [
+        215,
+        175,
+        106,
+        170
+      ],
+      "colorEnd": [
+        151,
+        96,
+        60,
+        0
+      ],
+      "gravity": -2.22,
+      "maxParticles": 42
+    },
+    {
+      "kind": "par",
+      "texture": "smokelit",
+      "additive": false,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 0.11,
+      "speedMax": 0.44,
+      "lifeMin": 1.7,
+      "lifeMax": 2.2,
+      "sizes": [
+        0.39,
+        0.81,
+        0.81
+      ],
+      "colorStart": [
+        238,
+        234,
+        226,
+        119
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "colorEnd": [
+        176,
+        176,
+        176,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "rib",
+      "texture": "glow_yellow1",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "width": 3.9,
+      "colorStart": [
+        255,
+        255,
+        255,
+        0
+      ]
+    }
+  ],
+  "bdeath_terran_uc_lg": [
+    {
+      "kind": "par",
+      "texture": "glow_hot_yellow1",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 0.4,
+      "speedMax": 0.7,
+      "lifeMin": 0.15,
+      "lifeMax": 0.25,
+      "sizes": [
+        2.92,
+        8.15,
+        4.44
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        207,
+        156,
+        67,
+        0
+      ],
+      "colorEnd": [
+        207,
+        156,
+        67,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 17
+    },
+    {
+      "kind": "par",
+      "texture": "largesmoke2",
+      "additive": false,
+      "cols": 8,
+      "rows": 8,
+      "speedMin": 7.12,
+      "speedMax": 10.07,
+      "lifeMin": 2.5,
+      "lifeMax": 3.5,
+      "sizes": [
+        0.57,
+        1.37,
+        1.37
+      ],
+      "colorStart": [
+        149,
+        129,
+        99,
+        171
+      ],
+      "colorMid": [
+        116,
+        116,
+        116,
+        102
+      ],
+      "colorEnd": [
+        97,
+        97,
+        97,
+        0
+      ],
+      "gravity": -0.4,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "explosiona1_orange",
+      "additive": false,
+      "cols": 8,
+      "rows": 8,
+      "speedMin": 4.61,
+      "speedMax": 6.16,
+      "lifeMin": 1.0,
+      "lifeMax": 0.5,
+      "sizes": [
+        1.32,
+        2.5,
+        2.5
+      ],
+      "colorStart": [
+        251,
+        228,
+        193,
+        218
+      ],
+      "colorMid": [
+        215,
+        175,
+        106,
+        170
+      ],
+      "colorEnd": [
+        151,
+        96,
+        60,
+        0
+      ],
+      "gravity": -2.22,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "glow_orange1",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 13.72,
+      "speedMax": 19.0,
+      "lifeMin": 3.0,
+      "lifeMax": 4.0,
+      "sizes": [
+        0.3,
+        0.2,
+        0.2
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 11.11,
+      "maxParticles": 45
+    },
+    {
+      "kind": "par",
+      "texture": "smokelit",
+      "additive": false,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 0.11,
+      "speedMax": 0.44,
+      "lifeMin": 1.7,
+      "lifeMax": 2.2,
+      "sizes": [
+        0.29,
+        0.19,
+        0.19
+      ],
+      "colorStart": [
+        214,
+        205,
+        186,
+        150
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "colorEnd": [
+        133,
+        133,
+        133,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "largesmoke1",
+      "additive": false,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 1.4,
+      "speedMax": 1.8,
+      "lifeMin": 2.7,
+      "lifeMax": 3.5,
+      "sizes": [
+        0.5,
+        0.9,
+        0.9
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "colorMid": [
+        81,
+        81,
+        81,
+        210
+      ],
+      "colorEnd": [
+        81,
+        81,
+        81,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "smoke_tendril2",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 8.78,
+      "speedMax": 11.07,
+      "lifeMin": 0.5,
+      "lifeMax": 0.8,
+      "sizes": [
+        0.71,
+        2.09,
+        2.09
+      ],
+      "colorStart": [
+        255,
+        247,
+        190,
+        255
+      ],
+      "colorMid": [
+        218,
+        218,
+        218,
+        238
+      ],
+      "colorEnd": [
+        218,
+        218,
+        218,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 31
+    },
+    {
+      "kind": "par",
+      "texture": "glow_orange1",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 12.86,
+      "speedMax": 14.85,
+      "lifeMin": 1.5,
+      "lifeMax": 3.0,
+      "sizes": [
+        0.08,
+        0.04,
+        0.01
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 14.44,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "terrandebrissculpted_diffuse",
+      "additive": false,
+      "cols": 3,
+      "rows": 3,
+      "speedMin": 16.58,
+      "speedMax": 21.16,
+      "lifeMin": 2.2,
+      "lifeMax": 3.9,
+      "sizes": [
+        0.25,
+        0.25,
+        0.25
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 15.55,
+      "maxParticles": 36
+    },
+    {
+      "kind": "par",
+      "texture": "dustdots2",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 0.73,
+      "speedMax": 1.0,
+      "lifeMin": 1.0,
+      "lifeMax": 2.2,
+      "sizes": [
+        0.35,
+        0.55,
+        0.55
+      ],
+      "colorStart": [
+        244,
+        100,
+        30,
+        174
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        121
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 29
+    },
+    {
+      "kind": "par",
+      "texture": "glow_orange1",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 17.7,
+      "speedMax": 22.98,
+      "lifeMin": 2.5,
+      "lifeMax": 4.0,
+      "sizes": [
+        0.4,
+        0.2,
+        0.2
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 22.22,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "shockwave1_burn1",
+      "additive": false,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 0.0,
+      "speedMax": 1.0,
+      "lifeMin": 0.6,
+      "lifeMax": 4.0,
+      "sizes": [
+        1.0,
+        8.0,
+        10.0
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": -0.4,
+      "maxParticles": 17
+    },
+    {
+      "kind": "rib",
+      "texture": "glow_hot_yellow1",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "width": 3.9,
+      "colorStart": [
+        255,
+        255,
+        255,
+        0
+      ]
+    }
+  ],
+  "bdeath_terran_uc_sm": [
+    {
+      "kind": "par",
+      "texture": "glow_hot_yellow1",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 0.4,
+      "speedMax": 0.7,
+      "lifeMin": 0.15,
+      "lifeMax": 0.25,
+      "sizes": [
+        2.92,
+        8.15,
+        4.44
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        207,
+        156,
+        67,
+        0
+      ],
+      "colorEnd": [
+        207,
+        156,
+        67,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 17
+    },
+    {
+      "kind": "par",
+      "texture": "largesmoke2",
+      "additive": false,
+      "cols": 8,
+      "rows": 8,
+      "speedMin": 7.12,
+      "speedMax": 10.07,
+      "lifeMin": 2.5,
+      "lifeMax": 3.5,
+      "sizes": [
+        0.57,
+        1.37,
+        1.37
+      ],
+      "colorStart": [
+        149,
+        129,
+        99,
+        171
+      ],
+      "colorMid": [
+        116,
+        116,
+        116,
+        102
+      ],
+      "colorEnd": [
+        97,
+        97,
+        97,
+        0
+      ],
+      "gravity": -0.4,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "explosiona1_orange",
+      "additive": false,
+      "cols": 8,
+      "rows": 8,
+      "speedMin": 4.61,
+      "speedMax": 6.16,
+      "lifeMin": 1.0,
+      "lifeMax": 0.5,
+      "sizes": [
+        1.32,
+        2.5,
+        2.5
+      ],
+      "colorStart": [
+        251,
+        228,
+        193,
+        218
+      ],
+      "colorMid": [
+        215,
+        175,
+        106,
+        170
+      ],
+      "colorEnd": [
+        151,
+        96,
+        60,
+        0
+      ],
+      "gravity": -2.22,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "glow_orange1",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 13.72,
+      "speedMax": 19.0,
+      "lifeMin": 3.0,
+      "lifeMax": 4.0,
+      "sizes": [
+        0.3,
+        0.2,
+        0.2
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 11.11,
+      "maxParticles": 45
+    },
+    {
+      "kind": "par",
+      "texture": "smokelit",
+      "additive": false,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 0.11,
+      "speedMax": 0.44,
+      "lifeMin": 1.7,
+      "lifeMax": 2.2,
+      "sizes": [
+        0.29,
+        0.19,
+        0.19
+      ],
+      "colorStart": [
+        214,
+        205,
+        186,
+        150
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "colorEnd": [
+        133,
+        133,
+        133,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "largesmoke1",
+      "additive": false,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 1.4,
+      "speedMax": 1.8,
+      "lifeMin": 2.7,
+      "lifeMax": 3.5,
+      "sizes": [
+        0.5,
+        0.9,
+        0.9
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "colorMid": [
+        81,
+        81,
+        81,
+        210
+      ],
+      "colorEnd": [
+        81,
+        81,
+        81,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "smoke_tendril2",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 8.78,
+      "speedMax": 11.07,
+      "lifeMin": 0.5,
+      "lifeMax": 0.8,
+      "sizes": [
+        0.71,
+        2.09,
+        2.09
+      ],
+      "colorStart": [
+        255,
+        247,
+        190,
+        255
+      ],
+      "colorMid": [
+        218,
+        218,
+        218,
+        238
+      ],
+      "colorEnd": [
+        218,
+        218,
+        218,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 31
+    },
+    {
+      "kind": "par",
+      "texture": "glow_orange1",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 12.86,
+      "speedMax": 14.85,
+      "lifeMin": 1.5,
+      "lifeMax": 3.0,
+      "sizes": [
+        0.08,
+        0.04,
+        0.01
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 14.44,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "terrandebrissculpted_diffuse",
+      "additive": false,
+      "cols": 3,
+      "rows": 3,
+      "speedMin": 16.58,
+      "speedMax": 21.16,
+      "lifeMin": 2.2,
+      "lifeMax": 3.9,
+      "sizes": [
+        0.25,
+        0.25,
+        0.25
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 15.55,
+      "maxParticles": 36
+    },
+    {
+      "kind": "par",
+      "texture": "dustdots2",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 0.73,
+      "speedMax": 1.0,
+      "lifeMin": 1.0,
+      "lifeMax": 2.2,
+      "sizes": [
+        0.35,
+        0.55,
+        0.55
+      ],
+      "colorStart": [
+        244,
+        100,
+        30,
+        174
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        121
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 29
+    },
+    {
+      "kind": "rib",
+      "texture": "glow_hot_yellow1",
+      "additive": true,
+      "cols": 1,
+      "rows": 1,
+      "width": 3.9,
+      "colorStart": [
+        255,
+        255,
+        255,
+        0
+      ]
+    }
+  ],
+  "bdeath_zerg_hq": [
+    {
+      "kind": "par",
+      "texture": "bloodsquirtrandom_r1sculpted",
+      "additive": false,
+      "cols": 2,
+      "rows": 2,
+      "speedMin": 8.91,
+      "speedMax": 13.24,
+      "lifeMin": 2.0,
+      "lifeMax": 4.0,
+      "sizes": [
+        0.2,
+        0.2,
+        0.2
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        192
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        192
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 12.22,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "bloodsquirtrandom_r1sculpted",
+      "additive": false,
+      "cols": 2,
+      "rows": 2,
+      "speedMin": 4.78,
+      "speedMax": 8.64,
+      "lifeMin": 1.0,
+      "lifeMax": 2.0,
+      "sizes": [
+        0.83,
+        0.86,
+        0.86
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        192
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 5.55,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "bloodterrantile",
+      "additive": false,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 0.0,
+      "speedMax": 1.0,
+      "lifeMin": 3.5,
+      "lifeMax": 4.0,
+      "sizes": [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "zergsculptedcarapacered_diffuse",
+      "additive": false,
+      "cols": 2,
+      "rows": 2,
+      "speedMin": 10.282,
+      "speedMax": 18.711,
+      "lifeMin": 2.5,
+      "lifeMax": 4.0,
+      "sizes": [
+        0.25,
+        0.25,
+        0.25
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 20.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "bloodterrantile",
+      "additive": false,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 2.0,
+      "speedMax": 10.75,
+      "lifeMin": 1.5,
+      "lifeMax": 3.0,
+      "sizes": [
+        1.49,
+        3.17,
+        3.17
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        64
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 1.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "blood_trailsculpted_diffuse",
+      "additive": false,
+      "cols": 2,
+      "rows": 1,
+      "speedMin": 2.06,
+      "speedMax": 4.525,
+      "lifeMin": 0.35,
+      "lifeMax": 0.5,
+      "sizes": [
+        0.49,
+        0.3,
+        0.3
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        128
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        128
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "bloodsquirtrandom_r1sculpted",
+      "additive": false,
+      "cols": 2,
+      "rows": 2,
+      "speedMin": 9.24,
+      "speedMax": 12.52,
+      "lifeMin": 1.0,
+      "lifeMax": 2.0,
+      "sizes": [
+        0.86,
+        0.92,
+        0.92
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        192
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        192
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 4.44,
+      "maxParticles": 48
+    }
+  ],
+  "bdeath_zerg_med": [
+    {
+      "kind": "par",
+      "texture": "bloodterrantilegreen",
+      "additive": true,
+      "cols": 2,
+      "rows": 2,
+      "speedMin": 2.0,
+      "speedMax": 5.0,
+      "lifeMin": 1.0,
+      "lifeMax": 1.5,
+      "sizes": [
+        0.4,
+        0.8,
+        0.8
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        96
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 10.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "bloodterrantile",
+      "additive": false,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 0.0,
+      "speedMax": 1.0,
+      "lifeMin": 3.5,
+      "lifeMax": 4.0,
+      "sizes": [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "bloodsquirtrandom_r1sculpted",
+      "additive": false,
+      "cols": 2,
+      "rows": 2,
+      "speedMin": 3.0,
+      "speedMax": 6.0,
+      "lifeMin": 1.5,
+      "lifeMax": 2.5,
+      "sizes": [
+        0.6,
+        0.6,
+        0.6
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        192
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 5.55,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "zergsculptedcarapacered_diffuse",
+      "additive": false,
+      "cols": 2,
+      "rows": 2,
+      "speedMin": 6.0,
+      "speedMax": 10.0,
+      "lifeMin": 2.5,
+      "lifeMax": 4.0,
+      "sizes": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 11.11,
+      "maxParticles": 46
+    },
+    {
+      "kind": "par",
+      "texture": "bloodterrantile",
+      "additive": false,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 7.0,
+      "speedMax": 10.0,
+      "lifeMin": 1.5,
+      "lifeMax": 3.0,
+      "sizes": [
+        1.49,
+        3.17,
+        3.17
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        64
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 1.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "bloodterrantile",
+      "additive": false,
+      "cols": 2,
+      "rows": 1,
+      "speedMin": 2.06,
+      "speedMax": 4.525,
+      "lifeMin": 0.35,
+      "lifeMax": 0.5,
+      "sizes": [
+        0.49,
+        0.19,
+        0.19
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        240
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        97
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "bloodsquirtrandom_r1sculpted",
+      "additive": false,
+      "cols": 2,
+      "rows": 2,
+      "speedMin": 8.91,
+      "speedMax": 13.24,
+      "lifeMin": 0.5,
+      "lifeMax": 1.0,
+      "sizes": [
+        0.2,
+        0.4,
+        0.4
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        192
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 12.22,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "bloodsquirtrandom_r1sculpted",
+      "additive": false,
+      "cols": 2,
+      "rows": 2,
+      "speedMin": 4.0,
+      "speedMax": 6.0,
+      "lifeMin": 0.5,
+      "lifeMax": 1.0,
+      "sizes": [
+        0.2,
+        0.4,
+        0.4
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        192
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 12.22,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "bloodsquirtrandom_r1sculpted",
+      "additive": false,
+      "cols": 2,
+      "rows": 2,
+      "speedMin": 4.0,
+      "speedMax": 6.0,
+      "lifeMin": 0.5,
+      "lifeMax": 1.0,
+      "sizes": [
+        0.2,
+        0.4,
+        0.4
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        192
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 12.22,
+      "maxParticles": 48
+    },
+    {
+      "kind": "rib",
+      "texture": "zerg_blood_gutribbon1",
+      "additive": false,
+      "cols": 1,
+      "rows": 1,
+      "width": 0.02,
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ]
+    },
+    {
+      "kind": "rib",
+      "texture": "zerg_blood_gutribbon1",
+      "additive": false,
+      "cols": 1,
+      "rows": 1,
+      "width": 0.02,
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ]
+    },
+    {
+      "kind": "rib",
+      "texture": "zerg_blood_gutribbon1",
+      "additive": false,
+      "cols": 1,
+      "rows": 1,
+      "width": 0.02,
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ]
+    }
+  ],
+  "bdeath_zerg_uc_lg": [
+    {
+      "kind": "par",
+      "texture": "bloodsquirtrandom_r1sculpted",
+      "additive": false,
+      "cols": 2,
+      "rows": 2,
+      "speedMin": 8.91,
+      "speedMax": 13.24,
+      "lifeMin": 0.8,
+      "lifeMax": 1.2,
+      "sizes": [
+        0.2,
+        0.2,
+        0.2
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        192
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        192
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 12.22,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "bloodsquirtrandom_r1sculpted",
+      "additive": false,
+      "cols": 2,
+      "rows": 2,
+      "speedMin": 4.78,
+      "speedMax": 8.64,
+      "lifeMin": 1.0,
+      "lifeMax": 2.0,
+      "sizes": [
+        0.83,
+        0.86,
+        0.86
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        192
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 5.55,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "bloodterrantile",
+      "additive": false,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 0.0,
+      "speedMax": 1.0,
+      "lifeMin": 3.5,
+      "lifeMax": 4.0,
+      "sizes": [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "zergsculptedcarapacered_diffuse",
+      "additive": false,
+      "cols": 2,
+      "rows": 2,
+      "speedMin": 12.0,
+      "speedMax": 18.0,
+      "lifeMin": 2.5,
+      "lifeMax": 4.0,
+      "sizes": [
+        0.25,
+        0.25,
+        0.25
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 10.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "bloodterrantile",
+      "additive": false,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 8.24,
+      "speedMax": 10.75,
+      "lifeMin": 1.5,
+      "lifeMax": 3.0,
+      "sizes": [
+        1.49,
+        3.17,
+        3.17
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        64
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 1.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "blood_trailsculpted_diffuse",
+      "additive": false,
+      "cols": 2,
+      "rows": 1,
+      "speedMin": 2.06,
+      "speedMax": 4.525,
+      "lifeMin": 0.35,
+      "lifeMax": 0.5,
+      "sizes": [
+        0.49,
+        0.19,
+        0.19
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        128
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        128
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "bloodsquirtrandom_r1sculpted",
+      "additive": false,
+      "cols": 2,
+      "rows": 2,
+      "speedMin": 0.01,
+      "speedMax": 6.24,
+      "lifeMin": 0.4,
+      "lifeMax": 1.5,
+      "sizes": [
+        0.36,
+        0.34,
+        0.34
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        192
+      ],
+      "colorMid": [
+        143,
+        29,
+        29,
+        192
+      ],
+      "colorEnd": [
+        143,
+        29,
+        29,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "bloodterrantile",
+      "additive": false,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 9.86,
+      "speedMax": 24.6,
+      "lifeMin": 2.0,
+      "lifeMax": 3.5,
+      "sizes": [
+        2.42,
+        3.87,
+        3.87
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        210
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        108
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "rib",
+      "texture": "zerg_blood_gutribbon1",
+      "additive": false,
+      "cols": 1,
+      "rows": 1,
+      "width": 0.02,
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ]
+    }
+  ],
+  "bdeath_zerg_uc_sm": [
+    {
+      "kind": "par",
+      "texture": "bloodsquirtrandom_r1sculpted",
+      "additive": false,
+      "cols": 2,
+      "rows": 2,
+      "speedMin": 8.91,
+      "speedMax": 13.24,
+      "lifeMin": 0.8,
+      "lifeMax": 1.2,
+      "sizes": [
+        0.2,
+        0.2,
+        0.2
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        192
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        192
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 12.22,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "bloodsquirtrandom_r1sculpted",
+      "additive": false,
+      "cols": 2,
+      "rows": 2,
+      "speedMin": 4.78,
+      "speedMax": 8.64,
+      "lifeMin": 1.0,
+      "lifeMax": 2.0,
+      "sizes": [
+        0.83,
+        0.86,
+        0.86
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        192
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 5.55,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "bloodterrantile",
+      "additive": false,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 0.0,
+      "speedMax": 1.0,
+      "lifeMin": 3.5,
+      "lifeMax": 4.0,
+      "sizes": [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "zergsculptedcarapacered_diffuse",
+      "additive": false,
+      "cols": 2,
+      "rows": 2,
+      "speedMin": 12.0,
+      "speedMax": 18.0,
+      "lifeMin": 2.5,
+      "lifeMax": 4.0,
+      "sizes": [
+        0.25,
+        0.25,
+        0.25
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 10.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "bloodterrantile",
+      "additive": false,
+      "cols": 1,
+      "rows": 1,
+      "speedMin": 8.24,
+      "speedMax": 10.75,
+      "lifeMin": 1.5,
+      "lifeMax": 3.0,
+      "sizes": [
+        1.49,
+        3.17,
+        3.17
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        64
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 1.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "blood_trailsculpted_diffuse",
+      "additive": false,
+      "cols": 2,
+      "rows": 1,
+      "speedMin": 2.06,
+      "speedMax": 4.525,
+      "lifeMin": 0.35,
+      "lifeMax": 0.5,
+      "sizes": [
+        0.49,
+        0.19,
+        0.19
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        128
+      ],
+      "colorMid": [
+        255,
+        255,
+        255,
+        128
+      ],
+      "colorEnd": [
+        255,
+        255,
+        255,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "par",
+      "texture": "bloodsquirtrandom_r1sculpted",
+      "additive": false,
+      "cols": 2,
+      "rows": 2,
+      "speedMin": 0.01,
+      "speedMax": 6.24,
+      "lifeMin": 0.4,
+      "lifeMax": 1.5,
+      "sizes": [
+        0.36,
+        0.34,
+        0.34
+      ],
+      "colorStart": [
+        255,
+        255,
+        255,
+        128
+      ],
+      "colorMid": [
+        143,
+        29,
+        29,
+        128
+      ],
+      "colorEnd": [
+        143,
+        29,
+        29,
+        0
+      ],
+      "gravity": 0.0,
+      "maxParticles": 48
+    },
+    {
+      "kind": "rib",
+      "texture": "zerg_blood_gutribbon1",
+      "additive": false,
+      "cols": 1,
+      "rows": 1,
+      "width": 0.02,
+      "colorStart": [
+        255,
+        255,
+        255,
+        255
+      ]
     }
   ]
 },

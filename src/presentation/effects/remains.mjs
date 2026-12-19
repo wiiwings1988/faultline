@@ -53,8 +53,9 @@ export class Remains {
   bindings=[]
   coverage={value:1}
 
-  constructor(root,charred,surface) {
+  constructor(root,charred,surface,keepLighting=false) {
     this.surface=surface
+    this.keepLighting=Boolean(keepLighting && !charred)
     this.depth=new MeshDepthMaterial({depthPacking:RGBADepthPacking,alphaHash:true})
     this.depth.customProgramCacheKey=()=>'remains-depth-v2|'+(surface?.key??'standard')
     this.depth.onBeforeCompile=shader=>{
@@ -75,7 +76,7 @@ export class Remains {
       this.bindings.push({mesh,live,depth:mesh.customDepthMaterial})
       if(!this.surfaces.has(live)) this.surfaces.set(live,this.copy(live))
       mesh.material=this.surfaces.get(live)
-      if(mesh.castShadow) mesh.customDepthMaterial=this.depth
+      if(mesh.castShadow && !(this.keepLighting && mesh.customDepthMaterial)) mesh.customDepthMaterial=this.depth
     })
     this.state={value:new Vector3(0,4/(radius||1),charred?1:0)}
   }
@@ -83,6 +84,16 @@ export class Remains {
   copy(live) {
     const mat=live.clone()
     mat.alphaHash=true
+    if(this.keepLighting) {
+      mat.customProgramCacheKey=()=>(live.customProgramCacheKey?.()??'std')+'|remains-lit-v2'
+      mat.onBeforeCompile=(shader,renderer)=>{
+        live.onBeforeCompile?.(shader,renderer)
+        shader.uniforms.wreckCoverage=this.coverage
+        shader.fragmentShader='uniform float wreckCoverage;\n'+shader.fragmentShader.replace(
+          '#include <alphahash_fragment>','diffuseColor.a *= wreckCoverage;\n#include <alphahash_fragment>')
+      }
+      return mat
+    }
     mat.customProgramCacheKey=()=>live.customProgramCacheKey()+'|remains-v2|'+(this.surface?.key??'standard')
     mat.onBeforeCompile=(shader,renderer)=>{
       live.onBeforeCompile(shader,renderer)
@@ -98,6 +109,11 @@ export class Remains {
     if(this.surface)this.surface.age.value=age
     this.coverage.value=opacity
     for(const [live,mat] of this.surfaces) mat.opacity=live.opacity*opacity
+    if(this.keepLighting && opacity<0.985) {
+      for(const {mesh,depth} of this.bindings) {
+        if(mesh.castShadow && depth && mesh.customDepthMaterial===depth) mesh.customDepthMaterial=this.depth
+      }
+    }
   }
 
   dispose() {

@@ -5,7 +5,7 @@ import * as T from 'three'
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js'
 import {D} from '../../domain/shared.ts'
 import {SC2_SCALE, SC2_TERRAN_STATS, isSc2Kind, isSc2ProtossKind, isSc2ZergKind} from '../../units/sc2-terran.ts'
-import {sc2AttackActorForWeapon, sc2DataUnitForKind} from '../../units/sc2-gamedata.generated.ts'
+import {sc2AttackActorForWeapon, sc2DataActorForKind, sc2DataUnitForKind} from '../../units/sc2-gamedata.generated.ts'
 import {SC2_MODEL_PACKS} from './manifest.ts'
 
 export function isBiologicalKind(kind) {
@@ -113,6 +113,7 @@ export class Sc2VfxRuntime {
   #textures = {}
   #quadrants = {}
   #emitters = {}
+  #buildingDeaths = null
   #particles = []
   #tracers = []
   #beams = []
@@ -142,6 +143,10 @@ export class Sc2VfxRuntime {
   ensureLoaded() {
     if (this.#ready || this.#loading || !this.#loader) return
     this.#loading = true
+    this.#loader.loadModule('presentation/sc2/packs/building-death-vfx.js').then(mod => {
+      this.#buildingDeaths = mod?.SC2_BUILDING_DEATH_TIMELINES ?? mod?.default ?? null
+    }).catch(() => {})
+
     this.#loader.loadModule('presentation/sc2/packs/vfx-terran.js').then(mod => {
       const pack = mod?.default ?? mod
       if (!pack?.textures) return
@@ -201,6 +206,8 @@ export class Sc2VfxRuntime {
     return this.getFrames(texKey, texKey === 'sparks4' || texKey === 'flame3_r1' || texKey === 'bloodsquirtrandom_r1' ? 2 : 1, texKey === 'sparks4' || texKey === 'flame3_r1' || texKey === 'bloodsquirtrandom_r1' ? 2 : 1)
   }
 
+  #lastDrawTime = 0
+
   #spawnSpriteParticle(scene, cfg) {
     const mat = new T.SpriteMaterial({
       map: cfg.frames[cfg.frame0 ?? 0],
@@ -214,6 +221,9 @@ export class Sc2VfxRuntime {
     const sp = new T.Sprite(mat)
     sp.position.set(cfg.x, cfg.y, cfg.z)
     sp.scale.set(cfg.size0, cfg.size0, 1)
+    if (this.#lastDrawTime > 0 && cfg.born > this.#lastDrawTime + 1e-4) {
+      sp.visible = false
+    }
     scene.add(sp)
     this.#particles.push({
       sprite: sp,
@@ -564,30 +574,70 @@ export class Sc2VfxRuntime {
   emitVespeneSmoke(scene, x, y, z, kind, seed, time, pumping = true) {
     this.ensureLoaded()
     if (!this.#ready || !scene) return false
-    const texKey = kind === 'sc2_geyser' ? 'geysersteam_diffuse' : 'smokewispy9green'
+    const isGeyser = kind === 'sc2_geyser'
+    const texKey = isGeyser ? 'geysersteam_diffuse' : 'smokewispy9green'
     const frames = this.getFrames(texKey, 1, 1) ?? this.getFrames('smokelit', 1, 1)
     if (!frames?.length) return false
     const next = makeRng(seed, time)
     const isAssimilator = kind === 'sc2_assimilator'
-    // SmokeWispy9Green.dds has maxAlpha=0.47 baked into its alpha channel; use full alpha0 (0.85..1.0) + 2 wisps!
+    // Raw CASC `geysersteam_diffuse` / `smokewispy9green` store dark olive sRGB (~0.35..0.49 = ~0.10..0.20 linear)
+    // because M3 pairs `diffuseLayer + emissiveLayer` with `emisMult`. Use HDR linear `c0 -> c1 -> c2` so Vespene
+    // gas reads as luminous emerald vapor on BOTH bright Whitebox and dark volcanic/soil terrain!
+    const c0 = isAssimilator
+      ? new T.Color(0.36, 2.35, 1.25)
+      : (isGeyser ? new T.Color(0.56, 2.30, 0.40) : new T.Color(0.52, 2.55, 0.56))
+    const c1 = isAssimilator
+      ? new T.Color(0.26, 1.80, 0.96)
+      : (isGeyser ? new T.Color(0.42, 1.82, 0.30) : new T.Color(0.40, 2.00, 0.44))
+    const c2 = isAssimilator
+      ? new T.Color(0.18, 1.15, 0.64)
+      : (isGeyser ? new T.Color(0.28, 1.20, 0.22) : new T.Color(0.26, 1.30, 0.30))
+
+    if (isGeyser || pumping) {
+      // Pressurized additive emerald glow right at the crater/chimney throat
+      this.#spawnSpriteParticle(scene, {
+        frames,
+        frame0: 0,
+        additive: true,
+        colorHex: isAssimilator ? 0x38f29e : 0x52eb34,
+        x: x + (next() - 0.5) * 3.5,
+        y: y + 1.5,
+        z: z + (next() - 0.5) * 3.5,
+        vx: (next() - 0.5) * 5,
+        vy: 10 + next() * 6,
+        vz: (next() - 0.5) * 5,
+        size0: isGeyser ? 14 : 16,
+        sizeMid: isGeyser ? 21 : 24,
+        size1: isGeyser ? 26 : 30,
+        alpha0: isGeyser ? 0.44 : 0.38,
+        rotation: next() * Math.PI * 2,
+        rotSpeed: (next() - 0.5) * 0.7,
+        born: time,
+        life: 0.75 + next() * 0.25,
+      })
+    }
+
     const puffs = pumping ? 2 : 1
     for (let i = 0; i < puffs; i++) {
       this.#spawnSpriteParticle(scene, {
         frames,
         frame0: 0,
         additive: false,
-        colorHex: isAssimilator ? 0x3ce88f : (kind === 'sc2_geyser' ? 0x5be03e : 0x44dc4e),
+        colorHex: 0xffffff,
+        c0,
+        c1,
+        c2,
         x: x + (next() - 0.5) * 5,
         y: y + 2 + i * 4,
         z: z + (next() - 0.5) * 5,
         vx: (next() - 0.5) * 9,
-        vy: (pumping ? 18 : 12) + next() * 8,
+        vy: (pumping ? 19 : 13) + next() * 8,
         vz: (next() - 0.5) * 9,
         gravity: -4,
-        size0: kind === 'sc2_geyser' ? 16 + next() * 5 : 19 + next() * 5,
-        sizeMid: kind === 'sc2_geyser' ? 30 : 35,
-        size1: kind === 'sc2_geyser' ? 42 : 48,
-        alpha0: pumping ? 0.96 : 0.78,
+        size0: isGeyser ? 17 + next() * 5 : 19 + next() * 5,
+        sizeMid: isGeyser ? 31 : 35,
+        size1: isGeyser ? 44 : 48,
+        alpha0: pumping ? 0.92 : 0.78,
         rotation: next() * Math.PI * 2,
         rotSpeed: (i % 2 === 0 ? 1 : -1) * (0.4 + next() * 0.5),
         born: time + i * 0.05,
@@ -1472,16 +1522,36 @@ export class Sc2VfxRuntime {
   }
 
   /** Emit authentic SC2 CASC explosion flipbook when a mechanical unit or structure is destroyed. */
-  emitUnitDeathExplosion(scene, kind, x, groundY, z, seed, time, deathType) {
+  getBuildingDeathSoundTimeline(deathModelKey, kind, mainSoundKey, playbackRate = 1.4) {
+    const entry = deathModelKey ? this.#buildingDeaths?.[deathModelKey] : null
+    if (!entry?.sounds?.length) return null
+    const preCue = isSc2ZergKind(kind)
+      ? 'sc2:death_blood'
+      : isSc2ProtossKind(kind)
+        ? 'sc2:probe_explode'
+        : 'sc2:terran_explosion_small'
+    const mainCue = mainSoundKey || 'sc2:explode'
+    return entry.sounds.map(([tM3, role]) => [
+      Math.max(0, tM3 / Math.max(0.5, playbackRate)),
+      role === 'pre' ? preCue : mainCue,
+    ])
+  }
+
+  emitUnitDeathExplosion(scene, kind, x, groundY, z, seed, time, deathType, yaw = 0) {
+    const isBuilding = Boolean(D[kind]?.building)
     if (
-      deathType === 'salvage' || deathType === 'timeout' ||
-      deathType === 'under_construction' || deathType === 'silentkill'
+      deathType === 'salvage' || deathType === 'timeout' || deathType === 'silentkill' ||
+      (deathType === 'under_construction' && !isBuilding)
     ) {
       return
     }
     this.ensureLoaded()
     if (!this.#ready) return
     const r = D[kind]?.r ?? 22
+    if (isBuilding) {
+      this.#emitStructureDeathExplosion(scene, kind, r, x, groundY, z, seed, time, deathType === 'under_construction', yaw)
+      return
+    }
     const scale = Math.max(0.85, Math.min(2.2, r / 26))
     if (isSc2ProtossKind(kind)) {
       this.emitM3Group(scene, 'impact:TempestLaunchMissile', x, groundY + 14, z, seed, time, scale)
@@ -1507,7 +1577,7 @@ export class Sc2VfxRuntime {
       return
     }
     if (isSc2ZergKind(kind)) {
-      this.emitBloodSquirt(scene, x, groundY + 14, z, seed, time, D[kind]?.building ? 14 : 8)
+      this.emitBloodSquirt(scene, x, groundY + 14, z, seed, time, 8)
       return
     }
     this.emitM3Group(scene, 'impact:CrucioShockCannonSwitch', x, groundY + 14, z, seed, time, scale)
@@ -1528,6 +1598,486 @@ export class Sc2VfxRuntime {
         alpha0: 0.95,
         born: time,
         life: 0.48,
+      })
+    }
+  }
+
+  #emitStructureDeathExplosion(scene, kind, r, x, groundY, z, seed, time, isUc, yaw = 0) {
+    const actorData = sc2DataActorForKind(kind)
+    const deathSpec = actorData?.deaths?.[isUc ? 'UnderConstruction' : 'Normal'] ?? actorData?.deaths?.Normal
+    const varKeys = deathSpec?.variationModelKeys?.length
+      ? deathSpec.variationModelKeys
+      : (deathSpec?.modelKey ? [deathSpec.modelKey] : [])
+    const pickedKey = varKeys.length ? varKeys[Math.abs(seed | 0) % varKeys.length] : deathSpec?.modelKey
+    const m3Timeline = (pickedKey && this.#buildingDeaths?.[pickedKey])
+      || (deathSpec?.modelKey && this.#buildingDeaths?.[deathSpec.modelKey])
+      || null
+
+    if (m3Timeline?.emitters?.length) {
+      this.#emitAuthenticM3BuildingDeath(scene, kind, r, x, groundY, z, seed, time, isUc, yaw, m3Timeline)
+      return
+    }
+
+    const next = makeRng(seed ^ 0x5bd1e995, time)
+    const bScale = Math.max(1.15, Math.min(3.4, r / 24))
+    const waves = isUc ? 2 : (r >= 64 ? 4 : r >= 42 ? 3 : 2)
+    const spread = r * 0.56
+
+    if (isSc2ProtossKind(kind)) {
+      const m3Key = isUc ? 'bdeath_protoss_uc' : (r >= 58 ? 'bdeath_protoss_hq' : 'bdeath_protoss_med')
+      this.emitM3Group(scene, m3Key, x, groundY + 18, z, seed, time, bScale * 0.95)
+      const boom = this.getFrames('blueboom1', 4, 4) ?? this.getFrames('newboom1_blue', 4, 4) ?? this.getFrames('flare1_blue', 1, 1)
+      const shock = this.getFrames('shockwave1_burn1blue1', 1, 1) ?? this.getFrames('flare1_blue', 1, 1)
+      const zap = this.getFrames('lightningzap4_r1', 2, 2) ?? this.getFrames('flame3blue_r1', 2, 2)
+      const smoke = this.getFrames('largesmoke1', 1, 1) ?? this.getFrames('smokelit', 1, 1)
+      for (let w = 0; w < waves; w++) {
+        const isFinal = w === waves - 1
+        const t0 = time + (isUc ? w * 0.12 : w * 0.22)
+        const ox = isFinal ? 0 : (next() - 0.5) * spread * 1.25
+        const oz = isFinal ? 0 : (next() - 0.5) * spread * 1.25
+        const oy = groundY + 16 + (isFinal ? r * 0.26 : next() * r * 0.35)
+        const wMul = isFinal ? bScale * 1.22 : bScale * (0.72 + next() * 0.25)
+        if (w > 0) this.emitM3Group(scene, m3Key, x + ox, oy, z + oz, seed + w * 31, t0, wMul * 0.72)
+        if (boom?.length) {
+          this.#spawnSpriteParticle(scene, {
+            frames: boom,
+            flipbook: boom.length > 1,
+            additive: true,
+            colorHex: isFinal ? 0x9cf0ff : 0x56d4ff,
+            x: x + ox,
+            y: oy,
+            z: z + oz,
+            vy: 10,
+            size0: 26 * wMul,
+            sizeMid: 56 * wMul,
+            size1: 72 * wMul,
+            alpha0: 0.96,
+            rotation: next() * Math.PI * 2,
+            born: t0,
+            life: isFinal ? 0.58 : 0.44,
+          })
+        }
+        if (zap?.length) {
+          for (let j = 0; j < 2; j++) {
+            this.#spawnSpriteParticle(scene, {
+              frames: zap,
+              frame0: (w + j) % zap.length,
+              additive: true,
+              colorHex: 0x84ebff,
+              x: x + ox + (next() - 0.5) * r * 0.4,
+              y: oy + (next() - 0.5) * 12,
+              z: z + oz + (next() - 0.5) * r * 0.4,
+              size0: 22 * wMul,
+              size1: 38 * wMul,
+              alpha0: 0.92,
+              rotation: next() * Math.PI * 2,
+              rotSpeed: (next() - 0.5) * 6,
+              born: t0 + j * 0.05,
+              life: 0.26,
+            })
+          }
+        }
+        if (smoke?.length && !isUc) {
+          this.#spawnSpriteParticle(scene, {
+            frames: smoke,
+            additive: false,
+            colorHex: 0x26384d,
+            x: x + ox * 0.7,
+            y: oy + 6,
+            z: z + oz * 0.7,
+            vx: (next() - 0.5) * 12,
+            vy: 18 + next() * 10,
+            vz: (next() - 0.5) * 12,
+            size0: 26 * wMul,
+            sizeMid: 52 * wMul,
+            size1: 76 * wMul,
+            alpha0: 0.52,
+            rotation: next() * Math.PI * 2,
+            rotSpeed: (next() - 0.5) * 0.8,
+            born: t0 + 0.06,
+            life: 1.25 + next() * 0.4,
+          })
+        }
+      }
+      if (shock?.length) {
+        this.#spawnSpriteParticle(scene, {
+          frames: shock,
+          additive: true,
+          colorHex: 0x7ce6ff,
+          x,
+          y: groundY + 14,
+          z,
+          size0: r * 0.65,
+          sizeMid: r * 1.85,
+          size1: r * 2.35,
+          alpha0: 0.88,
+          born: time + (waves - 1) * (isUc ? 0.12 : 0.22),
+          life: 0.38,
+        })
+      }
+      return
+    }
+
+    if (isSc2ZergKind(kind)) {
+      const m3Key = isUc
+        ? (r >= 52 ? 'bdeath_zerg_uc_lg' : 'bdeath_zerg_uc_sm')
+        : (r >= 58 ? 'bdeath_zerg_hq' : 'bdeath_zerg_med')
+      this.emitM3Group(scene, m3Key, x, groundY + 18, z, seed, time, bScale)
+      const blood = this.getFrames('bloodsquirtrandom_r1', 2, 2) ?? this.getFrames('goosplat_3', 1, 1)
+      const goo = this.getFrames('goosplat_3', 1, 1) ?? blood
+      const mist = this.getFrames('smokewetalpha', 1, 1) ?? this.getFrames('largesmoke1', 1, 1) ?? this.getFrames('smokelit', 1, 1)
+      const burstCount = Math.round(14 + bScale * 7)
+      for (let i = 0; i < burstCount; i++) {
+        const ang = (i / burstCount) * Math.PI * 2 + (next() - 0.5) * 0.45
+        const spd = (36 + next() * 68) * Math.min(1.65, 0.75 + bScale * 0.32)
+        const waveDelay = (i % waves) * (isUc ? 0.08 : 0.16)
+        const isIchor = i % 4 === 0
+        const frames = isIchor ? goo : blood
+        if (frames?.length) {
+          this.#spawnSpriteParticle(scene, {
+            frames,
+            frame0: i % frames.length,
+            additive: false,
+            colorHex: isIchor ? 0x7aa828 : (i % 2 === 0 ? 0x8f181c : 0x5c1114),
+            x: x + Math.cos(ang) * r * 0.28 * next(),
+            y: groundY + 12 + next() * r * 0.32,
+            z: z + Math.sin(ang) * r * 0.28 * next(),
+            vx: Math.cos(ang) * spd,
+            vy: 38 + next() * 54,
+            vz: Math.sin(ang) * spd,
+            gravity: 210,
+            size0: (13 + next() * 9) * Math.min(1.9, 0.8 + bScale * 0.38),
+            sizeMid: (24 + next() * 12) * Math.min(1.9, 0.8 + bScale * 0.38),
+            size1: (18 + next() * 10) * Math.min(1.9, 0.8 + bScale * 0.38),
+            alpha0: 0.94,
+            rotation: next() * Math.PI * 2,
+            rotSpeed: (next() - 0.5) * 4.5,
+            born: time + waveDelay,
+            life: 0.48 + next() * 0.26,
+          })
+        }
+      }
+      if (mist?.length) {
+        for (let w = 0; w < waves + 1; w++) {
+          const ang = next() * Math.PI * 2
+          const dist = w === waves ? 0 : next() * spread * 0.7
+          this.#spawnSpriteParticle(scene, {
+            frames: mist,
+            additive: false,
+            colorHex: w % 3 === 1 ? 0x4b5e1f : 0x631619,
+            x: x + Math.cos(ang) * dist,
+            y: groundY + 16 + w * 4,
+            z: z + Math.sin(ang) * dist,
+            vx: Math.cos(ang) * 14,
+            vy: 16 + next() * 12,
+            vz: Math.sin(ang) * 14,
+            size0: 26 * bScale,
+            sizeMid: 52 * bScale,
+            size1: 74 * bScale,
+            alpha0: 0.68,
+            rotation: next() * Math.PI * 2,
+            rotSpeed: (next() - 0.5) * 0.9,
+            born: time + w * 0.14,
+            life: 1.05 + next() * 0.38,
+          })
+        }
+      }
+      return
+    }
+
+    // Terran Structures: Multi-wave secondary hull detonations + engulfing fireball + dark billowing smoke plumes
+    const m3Key = isUc
+      ? (r >= 52 ? 'bdeath_terran_uc_lg' : 'bdeath_terran_uc_sm')
+      : (r >= 58 ? 'bdeath_terran_hq' : 'bdeath_terran_med')
+    this.emitM3Group(scene, m3Key, x, groundY + 18, z, seed, time, bScale * 0.95)
+    const boom = this.getFrames('explosiona1_orange', 8, 8) ?? this.getFrames('fireblast09anim', 4, 4)
+    const smoke = this.getFrames('largesmoke1', 1, 1) ?? this.getFrames('largesmoke2', 1, 1) ?? this.getFrames('smokelit', 1, 1)
+    const shock = this.getFrames('shockwave1_burn1', 1, 1)
+    const sparks = this.getFrames('sparks4', 2, 2)
+
+    for (let w = 0; w < waves; w++) {
+      const isFinal = w === waves - 1
+      const t0 = time + (isUc ? w * 0.14 : w * 0.24)
+      const ox = isFinal ? 0 : (next() - 0.5) * spread * 1.3
+      const oz = isFinal ? 0 : (next() - 0.5) * spread * 1.3
+      const oy = groundY + 15 + (isFinal ? r * 0.28 : next() * r * 0.38)
+      const wMul = isFinal ? bScale * 1.28 : bScale * (0.74 + next() * 0.26)
+      if (w > 0) this.emitM3Group(scene, m3Key, x + ox, oy, z + oz, seed + w * 37, t0, wMul * 0.72)
+
+      if (boom?.length && (!isUc || w === 0)) {
+        this.#spawnSpriteParticle(scene, {
+          frames: boom,
+          flipbook: boom.length > 1,
+          additive: true,
+          colorHex: isFinal ? 0xffcb7d : 0xff9d48,
+          x: x + ox,
+          y: oy,
+          z: z + oz,
+          vy: 12,
+          size0: 26 * wMul,
+          sizeMid: 58 * wMul,
+          size1: 74 * wMul,
+          alpha0: 0.96,
+          rotation: next() * Math.PI * 2,
+          born: t0,
+          life: isFinal ? 0.62 : 0.46,
+        })
+      }
+      if (smoke?.length) {
+        const smokeCount = isFinal ? 2 : 1
+        for (let s = 0; s < smokeCount; s++) {
+          this.#spawnSpriteParticle(scene, {
+            frames: smoke,
+            additive: false,
+            colorHex: isUc ? 0x6b655c : (s === 0 ? 0x24282e : 0x383c42),
+            x: x + ox + (next() - 0.5) * r * 0.3,
+            y: oy + 6,
+            z: z + oz + (next() - 0.5) * r * 0.3,
+            vx: 6 + (next() - 0.5) * 14,
+            vy: 20 + next() * 14,
+            vz: (next() - 0.5) * 14,
+            size0: 28 * wMul,
+            sizeMid: 58 * wMul,
+            size1: 86 * wMul,
+            alpha0: isUc ? 0.62 : 0.72,
+            rotation: next() * Math.PI * 2,
+            rotSpeed: (next() - 0.5) * 0.85,
+            born: t0 + 0.05 + s * 0.08,
+            life: 1.45 + next() * 0.55,
+          })
+        }
+      }
+      if (sparks?.length) {
+        for (let k = 0; k < 4; k++) {
+          const ang = next() * Math.PI * 2
+          const spd = 45 + next() * 75
+          this.#spawnSpriteParticle(scene, {
+            frames: sparks,
+            frame0: (w + k) % sparks.length,
+            additive: true,
+            colorHex: 0xffc668,
+            x: x + ox,
+            y: oy,
+            z: z + oz,
+            vx: Math.cos(ang) * spd,
+            vy: 42 + next() * 48,
+            vz: Math.sin(ang) * spd,
+            gravity: 230,
+            size0: 11 * Math.min(1.6, bScale * 0.7),
+            size1: 3,
+            alpha0: 0.95,
+            rotation: next() * Math.PI * 2,
+            born: t0,
+            life: 0.36 + next() * 0.18,
+          })
+        }
+      }
+    }
+    if (shock?.length && !isUc) {
+      this.#spawnSpriteParticle(scene, {
+        frames: shock,
+        additive: true,
+        colorHex: 0xffae52,
+        x,
+        y: groundY + 12,
+        z,
+        size0: r * 0.7,
+        sizeMid: r * 1.9,
+        size1: r * 2.45,
+        alpha0: 0.84,
+        born: time + (waves - 1) * 0.24,
+        life: 0.38,
+      })
+    }
+  }
+
+  #emitAuthenticM3BuildingDeath(scene, kind, r, x, groundY, z, seed, time, isUc, yaw, timeline) {
+    const next = makeRng(seed ^ 0x6c8e9cf5, time)
+    const playbackRate = 1.4
+    const cosY = Math.cos(yaw)
+    const sinY = Math.sin(yaw)
+    const isProt = isSc2ProtossKind(kind)
+    const isZerg = isSc2ZergKind(kind)
+
+    const boostRgb = (c, additive) => {
+      const peak = Math.max(c[0], c[1], c[2])
+      if (peak > 0 && peak < 155 && additive) {
+        const k = 230 / peak
+        return new T.Color(Math.min(1, (c[0] * k) / 255), Math.min(1, (c[1] * k) / 255), Math.min(1, (c[2] * k) / 255))
+      }
+      return new T.Color(c[0] / 255, c[1] / 255, c[2] / 255)
+    }
+
+    for (let eIdx = 0; eIdx < timeline.emitters.length; eIdx++) {
+      const em = timeline.emitters[eIdx]
+      const cols = em.cols ?? 1
+      const rows = em.rows ?? 1
+      const frames = this.getFrames(em.tex, cols, rows)
+      if (!frames?.length) continue
+      const isFlipbook = cols * rows >= 8
+      const c0 = boostRgb(em.c0 ?? [255, 255, 255, 240], em.add)
+      const c1 = boostRgb(em.c1 ?? em.c0 ?? [255, 255, 255, 220], em.add)
+      const c2 = em.add ? c1 : boostRgb(em.c2 ?? em.c1 ?? [255, 255, 255, 0], false)
+      const szArr = em.sz ?? [0.35, 0.55, 0.25]
+      const spdMin = em.spd?.[0] ?? 0.6
+      const spdSpan = Math.max(0, (em.spd?.[1] ?? 1.6) - spdMin)
+      const lifeMin = em.life?.[0] ?? 0.32
+      const lifeSpan = Math.max(0, (em.life?.[1] ?? 0.68) - lifeMin)
+      const grav = (em.grav ?? 0) * SC2_SCALE * 0.42
+      const alpha0 = em.add ? 0.94 : Math.max(0.54, Math.min(0.92, ((em.c0?.[3] ?? 220) / 255) * 0.95))
+
+      for (let bIdx = 0; bIdx < em.bursts.length; bIdx++) {
+        const [tM3, count, bPos] = em.bursts[bIdx]
+        const born = time + tM3 / playbackRate
+        const lx = (bPos?.[0] ?? 0) * SC2_SCALE
+        const ly = Math.max(6, (bPos?.[1] ?? 0.4) * SC2_SCALE)
+        const lz = (bPos?.[2] ?? 0) * SC2_SCALE
+        const wx = x + cosY * lx + sinY * lz
+        const wy = groundY + ly
+        const wz = z - sinY * lx + cosY * lz
+
+        for (let i = 0; i < count; i++) {
+          const ang = next() * Math.PI * 2
+          const elev = (next() - 0.18) * 0.95
+          const spdM3 = isFlipbook ? 0.15 : (spdMin + next() * spdSpan)
+          const spd = Math.min(210, Math.max(0, spdM3) * SC2_SCALE * 0.68)
+          const rawLife = (lifeMin + next() * lifeSpan) / 1.25
+          const life = Math.max(0.22, Math.min(isFlipbook ? 0.72 : 2.6, rawLife))
+          const sMul = SC2_SCALE * 2.15 * (isFlipbook ? 1.28 : 1.0)
+          const minSz = isFlipbook ? 38 : 12
+          const size0 = Math.max(minSz, Math.min(185, szArr[0] * sMul * (0.86 + next() * 0.28)))
+          const sizeMid = Math.max(minSz * 1.2, Math.min(215, szArr[1] * sMul))
+          const size1 = Math.max(6, Math.min(225, szArr[2] * sMul))
+
+          this.#spawnSpriteParticle(scene, {
+            frames,
+            frame0: isFlipbook ? 0 : Math.floor(next() * frames.length),
+            flipbook: isFlipbook,
+            additive: Boolean(em.add),
+            c0,
+            c1,
+            c2,
+            x: wx + (next() - 0.5) * (isFlipbook ? 8 : 12),
+            y: wy + (next() - 0.5) * 6,
+            z: wz + (next() - 0.5) * (isFlipbook ? 8 : 12),
+            vx: Math.cos(ang) * Math.cos(elev) * spd,
+            vy: Math.max(6, Math.sin(elev) * spd + (em.add ? 10 : 18)),
+            vz: Math.sin(ang) * Math.cos(elev) * spd,
+            gravity: grav,
+            size0,
+            sizeMid,
+            size1,
+            alpha0,
+            rotation: next() * Math.PI * 2,
+            rotSpeed: isFlipbook ? 0 : (next() - 0.5) * 1.8,
+            born,
+            life,
+          })
+        }
+      }
+    }
+
+    // Anchor main detonation moment (`main` sound event timestamp, e.g. 0.933s on Barracks, 1.63s on CommandCenter)
+    // with a crisp flipbook core + NormalBlending smoke/ichor contrast plume so additive glows read vividly on whitebox terrain.
+    const mainCue = timeline.sounds?.find(s => s[1] === 'main')
+    const mainM3Sec = mainCue ? mainCue[0] : 0.0
+    const mainBorn = time + mainM3Sec / playbackRate
+    const bScale = Math.max(1.1, Math.min(3.2, r / 26))
+
+    if (isZerg) {
+      const blood = this.getFrames('bloodsquirtrandom_r1', 2, 2) ?? this.getFrames('goosplat_3', 1, 1)
+      const mist = this.getFrames('smokewetalpha', 1, 1) ?? this.getFrames('largesmoke1', 1, 1)
+      if (blood?.length) {
+        const cnt = Math.round(10 + bScale * 5)
+        for (let i = 0; i < cnt; i++) {
+          const ang = (i / cnt) * Math.PI * 2 + (next() - 0.5) * 0.4
+          const spd = 38 + next() * 64
+          this.#spawnSpriteParticle(scene, {
+            frames: blood,
+            frame0: i % blood.length,
+            additive: false,
+            colorHex: i % 3 === 0 ? 0x6f9624 : 0x7c1519,
+            x: x + Math.cos(ang) * r * 0.24,
+            y: groundY + 14 + next() * r * 0.25,
+            z: z + Math.sin(ang) * r * 0.24,
+            vx: Math.cos(ang) * spd,
+            vy: 36 + next() * 48,
+            vz: Math.sin(ang) * spd,
+            gravity: 210,
+            size0: 14 * Math.min(1.8, 0.8 + bScale * 0.35),
+            size1: 20 * Math.min(1.8, 0.8 + bScale * 0.35),
+            alpha0: 0.92,
+            rotation: next() * Math.PI * 2,
+            born: mainBorn + (i % 3) * 0.05,
+            life: 0.48 + next() * 0.22,
+          })
+        }
+      }
+      if (mist?.length) {
+        this.#spawnSpriteParticle(scene, {
+          frames: mist,
+          additive: false,
+          colorHex: 0x5c1417,
+          x,
+          y: groundY + 18,
+          z,
+          vy: 18,
+          size0: 28 * bScale,
+          sizeMid: 54 * bScale,
+          size1: 76 * bScale,
+          alpha0: 0.65,
+          rotation: next() * Math.PI * 2,
+          born: mainBorn,
+          life: 1.25,
+        })
+      }
+      return
+    }
+
+    const smoke = this.getFrames('largesmoke1', 1, 1) ?? this.getFrames('smokelit', 1, 1)
+    const boom = isProt
+      ? (this.getFrames('blueboom1', 4, 4) ?? this.getFrames('newboom1_blue', 4, 4))
+      : (this.getFrames('explosiona1_orange', 8, 8) ?? this.getFrames('fireblast09anim', 4, 4))
+    if (smoke?.length && !isUc) {
+      for (let s = 0; s < 2; s++) {
+        this.#spawnSpriteParticle(scene, {
+          frames: smoke,
+          additive: false,
+          colorHex: isProt ? 0x24364a : (s === 0 ? 0x22262c : 0x363a40),
+          x: x + (next() - 0.5) * r * 0.35,
+          y: groundY + 18 + s * 8,
+          z: z + (next() - 0.5) * r * 0.35,
+          vx: 5 + (next() - 0.5) * 12,
+          vy: 22 + s * 6,
+          vz: (next() - 0.5) * 12,
+          size0: 28 * bScale,
+          sizeMid: 58 * bScale,
+          size1: 88 * bScale,
+          alpha0: isProt ? 0.52 : 0.68,
+          rotation: next() * Math.PI * 2,
+          rotSpeed: (s === 0 ? 1 : -1) * 0.45,
+          born: mainBorn + 0.04 + s * 0.14,
+          life: 1.65 + s * 0.35,
+        })
+      }
+    }
+    if (boom?.length) {
+      this.#spawnSpriteParticle(scene, {
+        frames: boom,
+        flipbook: boom.length > 1,
+        additive: true,
+        colorHex: isProt ? 0x8cecff : 0xffc675,
+        x,
+        y: groundY + 18 + r * 0.22,
+        z,
+        vy: 10,
+        size0: 30 * bScale,
+        sizeMid: 66 * bScale,
+        size1: 84 * bScale,
+        alpha0: 0.95,
+        rotation: next() * Math.PI * 2,
+        born: mainBorn,
+        life: 0.56,
       })
     }
   }
@@ -1787,6 +2337,7 @@ export class Sc2VfxRuntime {
   }
 
   draw(time) {
+    this.#lastDrawTime = time
     const tmpCur = new T.Vector3()
     const tmpNxt = new T.Vector3()
 
@@ -1878,7 +2429,11 @@ export class Sc2VfxRuntime {
     for (let i = this.#particles.length - 1; i >= 0; i--) {
       const p = this.#particles[i]
       const age = time - p.born
-      if (age < 0) continue
+      if (age < 0) {
+        p.sprite.visible = false
+        continue
+      }
+      if (!p.sprite.visible) p.sprite.visible = true
       if (age >= p.life) {
         p.sprite.removeFromParent()
         p.mat.dispose()

@@ -1725,6 +1725,25 @@ def _compile_from_catalogs(
                 }
 
             normal_death = deaths_out.get("Normal", {})
+            if not normal_death.get("soundKey"):
+                uc_death = deaths_out.get("UnderConstruction", {})
+                if uc_death.get("soundKey"):
+                    normal_death["soundLink"] = uc_death.get("soundLink")
+                    normal_death["soundKey"] = uc_death.get("soundKey")
+                    normal_death["soundFiles"] = uc_death.get("soundFiles", [])
+                else:
+                    morph_sound_fallbacks = {
+                        "OrbitalCommand": "CommandCenter_Explode",
+                        "Lair": "Hatchery_Explode",
+                        "Hive": "Hatchery_Explode",
+                    }
+                    cand_slink = morph_sound_fallbacks.get(actor_lookup_uid, f"{actor_lookup_uid}_Explode")
+                    cand_sfiles = resolve_csound_files(cand_slink)
+                    if cand_sfiles:
+                        normal_death["soundLink"] = cand_slink
+                        normal_death["soundKey"] = sound_engine_key(cand_slink, cand_sfiles)
+                        normal_death["soundFiles"] = cand_sfiles
+
             for d_idx, d_rec in deaths_out.items():
                 if d_idx == "Normal":
                     continue

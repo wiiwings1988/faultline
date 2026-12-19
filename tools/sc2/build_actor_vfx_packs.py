@@ -769,7 +769,7 @@ def main() -> None:
 
     for rkey, rcasc in EXTRA_RESOURCE_AND_BUILD_M3_JOBS.items():
         resolved_cp = resolve_any_m3(rcasc)
-        if resolved_cp:
+        if resolved_cp and rkey not in m3_jobs:
             m3_jobs[rkey] = resolved_cp
             alias_to_glb_stem[rkey] = rkey
             casc_to_canonical_stem[resolved_cp] = rkey
@@ -881,6 +881,18 @@ def main() -> None:
             "spore_bolt": "mods/liberty.sc2mod/base.sc2assets/assets/effects/zerg/sporecolonymissile/sporecolonymissile.m3",
             "corrosive_bile_impact": "mods/swarm.sc2mod/base.sc2assets/assets/effects/zerg/corrosivebileimpact/corrosivebileimpact.m3",
             "fungal_growth_impact": "mods/liberty.sc2mod/base.sc2assets/assets/effects/zerg/fungalgrowthmissileimpact/fungalgrowthmissileimpact.m3",
+            # 3-Race Building Collapse & Under-Construction Destruction M3 PAR_ Emitter Groups
+            "bdeath_terran_hq": "mods/swarm.sc2mod/base.sc2assets/assets/buildings/terran/commandcenterdeathex1/commandcenterdeathex1.m3",
+            "bdeath_terran_med": "mods/swarm.sc2mod/base.sc2assets/assets/buildings/terran/barracksdeathex1/barracksdeathex1.m3",
+            "bdeath_terran_uc_lg": "mods/swarm.sc2mod/base.sc2assets/assets/buildings/terran/terranlargebuildingdeathex1/terranlargebuildingdeathex1.m3",
+            "bdeath_terran_uc_sm": "mods/swarm.sc2mod/base.sc2assets/assets/buildings/terran/terranbuildingdeathex1/terranbuildingdeathex1.m3",
+            "bdeath_protoss_hq": "mods/liberty.sc2mod/base.sc2assets/assets/buildings/protoss/nexusdeathex1/nexusdeathex1.m3",
+            "bdeath_protoss_med": "mods/liberty.sc2mod/base.sc2assets/assets/buildings/protoss/gatewaydeath/gatewaydeath.m3",
+            "bdeath_protoss_uc": "mods/liberty.sc2mod/base.sc2assets/assets/buildings/protoss/warpindeath/warpindeath.m3",
+            "bdeath_zerg_hq": "mods/liberty.sc2mod/base.sc2assets/assets/buildings/zerg/hatcherydeathex1/hatcherydeathex1.m3",
+            "bdeath_zerg_med": "mods/swarm.sc2mod/base.sc2assets/assets/buildings/zerg/spawningpooldeathex1/spawningpooldeathex1.m3",
+            "bdeath_zerg_uc_lg": "mods/swarm.sc2mod/base.sc2assets/assets/buildings/zerg/zerglargebuildingdeathex1/zerglargebuildingdeathex1.m3",
+            "bdeath_zerg_uc_sm": "mods/swarm.sc2mod/base.sc2assets/assets/buildings/zerg/zergbuildingdeathex1/zergbuildingdeathex1.m3",
         }
 
         # Automatically enroll ALL 60 compiled CActorAction launchModelM3 & impactModelM3 entries!

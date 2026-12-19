@@ -19,7 +19,9 @@ export class Casualty {
     this.failure=pose?.failureSound ?? (this.explode?'blast':undefined)
     this.charred=style==='char' && !pose?.keepColors
     this.life=pose?.duration ?? (this.explode?1.7:this.charred?6.4:3.45)
-    this.finish=new Remains(pose?.skin??body.root,this.charred,pose?.surface)
+    this.soundTimeline=pose?.soundTimeline ?? null
+    this.soundCursor=0
+    this.finish=new Remains(pose?.skin??body.root,this.charred,pose?.surface,pose?.keepLighting)
     if(shadow) shadow.material=shadow.material.clone()
     if((style!=='collapse'||pose?.origin) && !pose?.noRupture) {
       const local=new Group()
@@ -43,12 +45,20 @@ export class Casualty {
     if(age>=this.life) return false
     if(age===this.previous) return true
     const {event,actor,motion,impact}=this
-    if(this.previous<0 && age<.5) {
-      if(this.failure) playAt?.(this.failure,event)
-      if(this.charred) playAt?.('burnout',event)
+    if(this.soundTimeline?.length) {
+      while(this.soundCursor<this.soundTimeline.length && age>=this.soundTimeline[this.soundCursor][0]) {
+        const [cueAt,cue]=this.soundTimeline[this.soundCursor++]
+        if(cue && (age-cueAt<.55 || (ended && this.soundCursor===this.soundTimeline.length))) playAt?.(cue,event)
+      }
+      if(this.previous<0 && age<.5 && this.charred) playAt?.('burnout',event)
+    } else {
+      if(this.previous<0 && age<.5) {
+        if(this.failure) playAt?.(this.failure,event)
+        if(this.charred) playAt?.('burnout',event)
+      }
+      if(impact>0 && this.previous<impact && age>=impact && age<impact+.3 && motion.landingSound)
+        playAt?.(motion.landingSound,event)
     }
-    if(impact>0 && this.previous<impact && age>=impact && age<impact+.3 && motion.landingSound)
-      playAt?.(motion.landingSound,event)
     const wind=actor.body.ventTail || this.burst?.active ? windAt?.(event.x,event.y) : undefined
     motion?.update(age,wind)
     this.burst?.update(age,wind)

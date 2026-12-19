@@ -105,6 +105,10 @@ export class Observer {
       }
       if (e.addonId !== undefined) view.addonId = e.addonId
       if (e.parentId !== undefined) view.parentId = e.parentId
+      if (e.morphTarget && e.morphTotal > 0) {
+        view.morphTarget = e.morphTarget
+        view.morphProgress = Math.min(1, Math.max(0, 1 - e.morphTicks / e.morphTotal))
+      }
       if (e.liberatorZone) view.liberatorZone = {...e.liberatorZone}
     }
     if (e.firebat) {

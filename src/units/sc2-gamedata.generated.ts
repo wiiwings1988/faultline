@@ -41697,10 +41697,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "thor_death_alt"
           ],
           "animProps": "Death",
-          "soundLink": "ThorDeath",
-          "soundKey": null,
+          "soundLink": "Thor_Explode",
+          "soundKey": "sc2:thor_explode",
           "voiceLink": "ThorDeathVoice",
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "UnderConstruction": {
           "modelLink": "ThorDeath",
@@ -41711,10 +41722,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "thor_death_alt"
           ],
           "animProps": "Death",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Thor_Explode",
+          "soundKey": "sc2:thor_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Eat": {
           "modelLink": "ThorDeath",
@@ -41725,10 +41747,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "thor_death_alt"
           ],
           "animProps": "Death,Eat",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Thor_Explode",
+          "soundKey": "sc2:thor_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Eviscerate": {
           "modelLink": "ThorDeath",
@@ -41739,10 +41772,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "thor_death_alt"
           ],
           "animProps": "Death,Eviscerate",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Thor_Explode",
+          "soundKey": "sc2:thor_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Fire": {
           "modelLink": "ThorDeath",
@@ -41753,10 +41797,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "thor_death_alt"
           ],
           "animProps": "Death,Fire",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Thor_Explode",
+          "soundKey": "sc2:thor_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Silentkill": {
           "modelLink": "ThorDeath",
@@ -41767,10 +41822,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "thor_death_alt"
           ],
           "animProps": "Death,Silentkill",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Thor_Explode",
+          "soundKey": "sc2:thor_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Squish": {
           "modelLink": "ThorDeath",
@@ -41781,10 +41847,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "thor_death_alt"
           ],
           "animProps": "Death,Squish",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Thor_Explode",
+          "soundKey": "sc2:thor_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         }
       }
     },
@@ -43334,10 +43411,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "command_center_death"
           ],
           "animProps": "Death",
-          "soundLink": "CommandCenterDeath",
-          "soundKey": null,
+          "soundLink": "CommandCenter_Explode",
+          "soundKey": "sc2:command_center_explode",
           "voiceLink": "CommandCenterDeathVoice",
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "UnderConstruction": {
           "modelLink": "TerranLargeBuildingDeath",
@@ -43371,10 +43459,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "command_center_death"
           ],
           "animProps": "Death,Eat",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "CommandCenter_Explode",
+          "soundKey": "sc2:command_center_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Eviscerate": {
           "modelLink": "CommandCenterDeath",
@@ -43384,10 +43483,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "command_center_death"
           ],
           "animProps": "Death,Eviscerate",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "CommandCenter_Explode",
+          "soundKey": "sc2:command_center_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Fire": {
           "modelLink": "CommandCenterDeath",
@@ -43397,10 +43507,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "command_center_death"
           ],
           "animProps": "Death,Fire",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "CommandCenter_Explode",
+          "soundKey": "sc2:command_center_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Silentkill": {
           "modelLink": "CommandCenterDeath",
@@ -43410,10 +43531,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "command_center_death"
           ],
           "animProps": "Death,Silentkill",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "CommandCenter_Explode",
+          "soundKey": "sc2:command_center_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Squish": {
           "modelLink": "CommandCenterDeath",
@@ -43423,10 +43555,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "command_center_death"
           ],
           "animProps": "Death,Squish",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "CommandCenter_Explode",
+          "soundKey": "sc2:command_center_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         }
       }
     },
@@ -43449,10 +43592,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "orbital_command_death"
           ],
           "animProps": "Death",
-          "soundLink": "OrbitalCommandDeath",
-          "soundKey": null,
+          "soundLink": "CommandCenter_Explode",
+          "soundKey": "sc2:command_center_explode",
           "voiceLink": "OrbitalCommandDeathVoice",
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "UnderConstruction": {
           "modelLink": "TerranLargeBuildingDeath",
@@ -43462,10 +43616,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "terran_large_building_death"
           ],
           "animProps": "Death",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "CommandCenter_Explode",
+          "soundKey": "sc2:command_center_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Eat": {
           "modelLink": "OrbitalCommandDeath",
@@ -43475,10 +43640,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "orbital_command_death"
           ],
           "animProps": "Death,Eat",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "CommandCenter_Explode",
+          "soundKey": "sc2:command_center_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Eviscerate": {
           "modelLink": "OrbitalCommandDeath",
@@ -43488,10 +43664,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "orbital_command_death"
           ],
           "animProps": "Death,Eviscerate",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "CommandCenter_Explode",
+          "soundKey": "sc2:command_center_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Fire": {
           "modelLink": "OrbitalCommandDeath",
@@ -43501,10 +43688,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "orbital_command_death"
           ],
           "animProps": "Death,Fire",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "CommandCenter_Explode",
+          "soundKey": "sc2:command_center_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Silentkill": {
           "modelLink": "OrbitalCommandDeath",
@@ -43514,10 +43712,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "orbital_command_death"
           ],
           "animProps": "Death,Silentkill",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "CommandCenter_Explode",
+          "soundKey": "sc2:command_center_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Squish": {
           "modelLink": "OrbitalCommandDeath",
@@ -43527,10 +43736,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "orbital_command_death"
           ],
           "animProps": "Death,Squish",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "CommandCenter_Explode",
+          "soundKey": "sc2:command_center_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         }
       }
     },
@@ -43553,10 +43773,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "planetary_fortress_death"
           ],
           "animProps": "Death",
-          "soundLink": "PlanetaryFortressDeath",
-          "soundKey": null,
+          "soundLink": "PlanetaryFortress_Explode",
+          "soundKey": "sc2:planetary_fortress_explode",
           "voiceLink": "PlanetaryFortressDeathVoice",
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "UnderConstruction": {
           "modelLink": "TerranLargeBuildingDeath",
@@ -43590,10 +43821,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "planetary_fortress_death"
           ],
           "animProps": "Death,Eat",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "PlanetaryFortress_Explode",
+          "soundKey": "sc2:planetary_fortress_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Eviscerate": {
           "modelLink": "PlanetaryFortressDeath",
@@ -43603,10 +43845,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "planetary_fortress_death"
           ],
           "animProps": "Death,Eviscerate",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "PlanetaryFortress_Explode",
+          "soundKey": "sc2:planetary_fortress_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Fire": {
           "modelLink": "PlanetaryFortressDeath",
@@ -43616,10 +43869,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "planetary_fortress_death"
           ],
           "animProps": "Death,Fire",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "PlanetaryFortress_Explode",
+          "soundKey": "sc2:planetary_fortress_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Silentkill": {
           "modelLink": "PlanetaryFortressDeath",
@@ -43629,10 +43893,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "planetary_fortress_death"
           ],
           "animProps": "Death,Silentkill",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "PlanetaryFortress_Explode",
+          "soundKey": "sc2:planetary_fortress_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Squish": {
           "modelLink": "PlanetaryFortressDeath",
@@ -43642,10 +43917,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "planetary_fortress_death"
           ],
           "animProps": "Death,Squish",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "PlanetaryFortress_Explode",
+          "soundKey": "sc2:planetary_fortress_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         }
       }
     },
@@ -44037,10 +44323,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "refinery_death"
           ],
           "animProps": "Death",
-          "soundLink": "RefineryDeath",
-          "soundKey": null,
+          "soundLink": "Refinery_Explode",
+          "soundKey": "sc2:refinery_explode",
           "voiceLink": "RefineryDeathVoice",
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "UnderConstruction": {
           "modelLink": "TerranBuildingDeath",
@@ -44074,10 +44371,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "refinery_death"
           ],
           "animProps": "Death,Eat",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Refinery_Explode",
+          "soundKey": "sc2:refinery_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Eviscerate": {
           "modelLink": "RefineryDeath",
@@ -44087,10 +44395,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "refinery_death"
           ],
           "animProps": "Death,Eviscerate",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Refinery_Explode",
+          "soundKey": "sc2:refinery_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Fire": {
           "modelLink": "RefineryDeath",
@@ -44100,10 +44419,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "refinery_death"
           ],
           "animProps": "Death,Fire",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Refinery_Explode",
+          "soundKey": "sc2:refinery_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Silentkill": {
           "modelLink": "RefineryDeath",
@@ -44113,10 +44443,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "refinery_death"
           ],
           "animProps": "Death,Silentkill",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Refinery_Explode",
+          "soundKey": "sc2:refinery_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Squish": {
           "modelLink": "RefineryDeath",
@@ -44126,10 +44467,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "refinery_death"
           ],
           "animProps": "Death,Squish",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Refinery_Explode",
+          "soundKey": "sc2:refinery_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         }
       }
     },
@@ -44152,10 +44504,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "barracks_death"
           ],
           "animProps": "Death",
-          "soundLink": "BarracksDeath",
-          "soundKey": null,
+          "soundLink": "Barracks_Explode",
+          "soundKey": "sc2:barracks_explode",
           "voiceLink": "BarracksDeathVoice",
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "UnderConstruction": {
           "modelLink": "TerranLargeBuildingDeath",
@@ -44189,10 +44552,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "barracks_death"
           ],
           "animProps": "Death,Eat",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Barracks_Explode",
+          "soundKey": "sc2:barracks_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Eviscerate": {
           "modelLink": "BarracksDeath",
@@ -44202,10 +44576,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "barracks_death"
           ],
           "animProps": "Death,Eviscerate",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Barracks_Explode",
+          "soundKey": "sc2:barracks_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Fire": {
           "modelLink": "BarracksDeath",
@@ -44215,10 +44600,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "barracks_death"
           ],
           "animProps": "Death,Fire",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Barracks_Explode",
+          "soundKey": "sc2:barracks_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Silentkill": {
           "modelLink": "BarracksDeath",
@@ -44228,10 +44624,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "barracks_death"
           ],
           "animProps": "Death,Silentkill",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Barracks_Explode",
+          "soundKey": "sc2:barracks_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Squish": {
           "modelLink": "BarracksDeath",
@@ -44241,10 +44648,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "barracks_death"
           ],
           "animProps": "Death,Squish",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Barracks_Explode",
+          "soundKey": "sc2:barracks_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         }
       }
     },
@@ -44267,10 +44685,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "engineering_bay_death"
           ],
           "animProps": "Death",
-          "soundLink": "EngineeringBayDeath",
-          "soundKey": null,
+          "soundLink": "EngineeringBay_Explode",
+          "soundKey": "sc2:engineering_bay_explode",
           "voiceLink": "EngineeringBayDeathVoice",
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "UnderConstruction": {
           "modelLink": "TerranBuildingDeath",
@@ -44304,10 +44733,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "engineering_bay_death"
           ],
           "animProps": "Death,Eat",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "EngineeringBay_Explode",
+          "soundKey": "sc2:engineering_bay_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Eviscerate": {
           "modelLink": "EngineeringBayDeath",
@@ -44317,10 +44757,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "engineering_bay_death"
           ],
           "animProps": "Death,Eviscerate",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "EngineeringBay_Explode",
+          "soundKey": "sc2:engineering_bay_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Fire": {
           "modelLink": "EngineeringBayDeath",
@@ -44330,10 +44781,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "engineering_bay_death"
           ],
           "animProps": "Death,Fire",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "EngineeringBay_Explode",
+          "soundKey": "sc2:engineering_bay_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Silentkill": {
           "modelLink": "EngineeringBayDeath",
@@ -44343,10 +44805,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "engineering_bay_death"
           ],
           "animProps": "Death,Silentkill",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "EngineeringBay_Explode",
+          "soundKey": "sc2:engineering_bay_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Squish": {
           "modelLink": "EngineeringBayDeath",
@@ -44356,10 +44829,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "engineering_bay_death"
           ],
           "animProps": "Death,Squish",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "EngineeringBay_Explode",
+          "soundKey": "sc2:engineering_bay_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         }
       }
     },
@@ -44382,10 +44866,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "bunker_death"
           ],
           "animProps": "Death",
-          "soundLink": "BunkerDeath",
-          "soundKey": null,
+          "soundLink": "Bunker_Explode",
+          "soundKey": "sc2:bunker_explode",
           "voiceLink": "BunkerDeathVoice",
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium9.wav"
+          ]
         },
         "UnderConstruction": {
           "modelLink": "TerranBuildingDeath",
@@ -44419,10 +44914,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "bunker_death"
           ],
           "animProps": "Death,Eat",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Bunker_Explode",
+          "soundKey": "sc2:bunker_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium9.wav"
+          ]
         },
         "Eviscerate": {
           "modelLink": "BunkerDeath",
@@ -44432,10 +44938,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "bunker_death"
           ],
           "animProps": "Death,Eviscerate",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Bunker_Explode",
+          "soundKey": "sc2:bunker_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium9.wav"
+          ]
         },
         "Fire": {
           "modelLink": "BunkerDeath",
@@ -44445,10 +44962,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "bunker_death"
           ],
           "animProps": "Death,Fire",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Bunker_Explode",
+          "soundKey": "sc2:bunker_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium9.wav"
+          ]
         },
         "Silentkill": {
           "modelLink": "BunkerDeath",
@@ -44458,10 +44986,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "bunker_death"
           ],
           "animProps": "Death,Silentkill",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Bunker_Explode",
+          "soundKey": "sc2:bunker_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium9.wav"
+          ]
         },
         "Squish": {
           "modelLink": "BunkerDeath",
@@ -44471,10 +45010,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "bunker_death"
           ],
           "animProps": "Death,Squish",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Bunker_Explode",
+          "soundKey": "sc2:bunker_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium9.wav"
+          ]
         }
       }
     },
@@ -44497,10 +45047,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "missile_turret_death"
           ],
           "animProps": "Death",
-          "soundLink": "MissileTurretDeath",
-          "soundKey": null,
+          "soundLink": "MissileTurret_Explode",
+          "soundKey": "sc2:missile_turret_explode",
           "voiceLink": "MissileTurretDeathVoice",
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium9.wav"
+          ]
         },
         "UnderConstruction": {
           "modelLink": "TerranBuildingDeath",
@@ -44534,10 +45095,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "missile_turret_death"
           ],
           "animProps": "Death,Eat",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "MissileTurret_Explode",
+          "soundKey": "sc2:missile_turret_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium9.wav"
+          ]
         },
         "Eviscerate": {
           "modelLink": "MissileTurretDeath",
@@ -44547,10 +45119,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "missile_turret_death"
           ],
           "animProps": "Death,Eviscerate",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "MissileTurret_Explode",
+          "soundKey": "sc2:missile_turret_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium9.wav"
+          ]
         },
         "Fire": {
           "modelLink": "MissileTurretDeath",
@@ -44560,10 +45143,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "missile_turret_death"
           ],
           "animProps": "Death,Fire",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "MissileTurret_Explode",
+          "soundKey": "sc2:missile_turret_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium9.wav"
+          ]
         },
         "Silentkill": {
           "modelLink": "MissileTurretDeath",
@@ -44573,10 +45167,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "missile_turret_death"
           ],
           "animProps": "Death,Silentkill",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "MissileTurret_Explode",
+          "soundKey": "sc2:missile_turret_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium9.wav"
+          ]
         },
         "Squish": {
           "modelLink": "MissileTurretDeath",
@@ -44586,10 +45191,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "missile_turret_death"
           ],
           "animProps": "Death,Squish",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "MissileTurret_Explode",
+          "soundKey": "sc2:missile_turret_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionMedium9.wav"
+          ]
         }
       }
     },
@@ -44612,10 +45228,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "factory_death"
           ],
           "animProps": "Death",
-          "soundLink": "FactoryDeath",
-          "soundKey": null,
+          "soundLink": "Factory_Explode",
+          "soundKey": "sc2:factory_explode",
           "voiceLink": "FactoryDeathVoice",
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "UnderConstruction": {
           "modelLink": "TerranBuildingDeath",
@@ -44649,10 +45276,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "factory_death"
           ],
           "animProps": "Death,Eat",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Factory_Explode",
+          "soundKey": "sc2:factory_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Eviscerate": {
           "modelLink": "FactoryDeath",
@@ -44662,10 +45300,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "factory_death"
           ],
           "animProps": "Death,Eviscerate",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Factory_Explode",
+          "soundKey": "sc2:factory_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Fire": {
           "modelLink": "FactoryDeath",
@@ -44675,10 +45324,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "factory_death"
           ],
           "animProps": "Death,Fire",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Factory_Explode",
+          "soundKey": "sc2:factory_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Silentkill": {
           "modelLink": "FactoryDeath",
@@ -44688,10 +45348,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "factory_death"
           ],
           "animProps": "Death,Silentkill",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Factory_Explode",
+          "soundKey": "sc2:factory_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Squish": {
           "modelLink": "FactoryDeath",
@@ -44701,10 +45372,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "factory_death"
           ],
           "animProps": "Death,Squish",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Factory_Explode",
+          "soundKey": "sc2:factory_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         }
       }
     },
@@ -44727,10 +45409,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "armory_death"
           ],
           "animProps": "Death",
-          "soundLink": "ArmoryDeath",
-          "soundKey": null,
+          "soundLink": "Armory_Explode",
+          "soundKey": "sc2:armory_explode",
           "voiceLink": "ArmoryDeathVoice",
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "UnderConstruction": {
           "modelLink": "TerranLargeBuildingDeath",
@@ -44764,10 +45457,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "armory_death"
           ],
           "animProps": "Death,Eat",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Armory_Explode",
+          "soundKey": "sc2:armory_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Eviscerate": {
           "modelLink": "ArmoryDeath",
@@ -44777,10 +45481,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "armory_death"
           ],
           "animProps": "Death,Eviscerate",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Armory_Explode",
+          "soundKey": "sc2:armory_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Fire": {
           "modelLink": "ArmoryDeath",
@@ -44790,10 +45505,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "armory_death"
           ],
           "animProps": "Death,Fire",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Armory_Explode",
+          "soundKey": "sc2:armory_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Silentkill": {
           "modelLink": "ArmoryDeath",
@@ -44803,10 +45529,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "armory_death"
           ],
           "animProps": "Death,Silentkill",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Armory_Explode",
+          "soundKey": "sc2:armory_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Squish": {
           "modelLink": "ArmoryDeath",
@@ -44816,10 +45553,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "armory_death"
           ],
           "animProps": "Death,Squish",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Armory_Explode",
+          "soundKey": "sc2:armory_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         }
       }
     },
@@ -44842,10 +45590,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "starport_death"
           ],
           "animProps": "Death",
-          "soundLink": "StarportDeath",
-          "soundKey": null,
+          "soundLink": "Starport_Explode",
+          "soundKey": "sc2:starport_explode",
           "voiceLink": "StarportDeathVoice",
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "UnderConstruction": {
           "modelLink": "TerranBuildingDeath",
@@ -44879,10 +45638,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "starport_death"
           ],
           "animProps": "Death,Eat",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Starport_Explode",
+          "soundKey": "sc2:starport_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Eviscerate": {
           "modelLink": "StarportDeath",
@@ -44892,10 +45662,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "starport_death"
           ],
           "animProps": "Death,Eviscerate",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Starport_Explode",
+          "soundKey": "sc2:starport_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Fire": {
           "modelLink": "StarportDeath",
@@ -44905,10 +45686,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "starport_death"
           ],
           "animProps": "Death,Fire",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Starport_Explode",
+          "soundKey": "sc2:starport_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Silentkill": {
           "modelLink": "StarportDeath",
@@ -44918,10 +45710,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "starport_death"
           ],
           "animProps": "Death,Silentkill",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Starport_Explode",
+          "soundKey": "sc2:starport_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Squish": {
           "modelLink": "StarportDeath",
@@ -44931,10 +45734,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "starport_death"
           ],
           "animProps": "Death,Squish",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Starport_Explode",
+          "soundKey": "sc2:starport_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         }
       }
     },
@@ -44957,10 +45771,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "fusion_core_death"
           ],
           "animProps": "Death",
-          "soundLink": "FusionCoreDeath",
-          "soundKey": null,
+          "soundLink": "FusionCore_Explode",
+          "soundKey": "sc2:fusion_core_explode",
           "voiceLink": "FusionCoreDeathVoice",
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "UnderConstruction": {
           "modelLink": "TerranBuildingDeath",
@@ -44994,10 +45819,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "fusion_core_death"
           ],
           "animProps": "Death,Eat",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "FusionCore_Explode",
+          "soundKey": "sc2:fusion_core_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Eviscerate": {
           "modelLink": "FusionCoreDeath",
@@ -45007,10 +45843,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "fusion_core_death"
           ],
           "animProps": "Death,Eviscerate",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "FusionCore_Explode",
+          "soundKey": "sc2:fusion_core_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Fire": {
           "modelLink": "FusionCoreDeath",
@@ -45020,10 +45867,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "fusion_core_death"
           ],
           "animProps": "Death,Fire",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "FusionCore_Explode",
+          "soundKey": "sc2:fusion_core_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Silentkill": {
           "modelLink": "FusionCoreDeath",
@@ -45033,10 +45891,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "fusion_core_death"
           ],
           "animProps": "Death,Silentkill",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "FusionCore_Explode",
+          "soundKey": "sc2:fusion_core_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Squish": {
           "modelLink": "FusionCoreDeath",
@@ -45046,10 +45915,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "fusion_core_death"
           ],
           "animProps": "Death,Squish",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "FusionCore_Explode",
+          "soundKey": "sc2:fusion_core_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         }
       }
     },
@@ -45072,10 +45952,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "ghost_academy_death"
           ],
           "animProps": "Death",
-          "soundLink": "GhostAcademyDeath",
-          "soundKey": null,
+          "soundLink": "GhostAcademy_Explode",
+          "soundKey": "sc2:ghost_academy_explode",
           "voiceLink": "GhostAcademyDeathVoice",
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "UnderConstruction": {
           "modelLink": "TerranBuildingDeath",
@@ -45109,10 +46000,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "ghost_academy_death"
           ],
           "animProps": "Death,Eat",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "GhostAcademy_Explode",
+          "soundKey": "sc2:ghost_academy_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Eviscerate": {
           "modelLink": "GhostAcademyDeath",
@@ -45122,10 +46024,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "ghost_academy_death"
           ],
           "animProps": "Death,Eviscerate",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "GhostAcademy_Explode",
+          "soundKey": "sc2:ghost_academy_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Fire": {
           "modelLink": "GhostAcademyDeath",
@@ -45135,10 +46048,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "ghost_academy_death"
           ],
           "animProps": "Death,Fire",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "GhostAcademy_Explode",
+          "soundKey": "sc2:ghost_academy_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Silentkill": {
           "modelLink": "GhostAcademyDeath",
@@ -45148,10 +46072,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "ghost_academy_death"
           ],
           "animProps": "Death,Silentkill",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "GhostAcademy_Explode",
+          "soundKey": "sc2:ghost_academy_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         },
         "Squish": {
           "modelLink": "GhostAcademyDeath",
@@ -45161,10 +46096,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "ghost_academy_death"
           ],
           "animProps": "Death,Squish",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "GhostAcademy_Explode",
+          "soundKey": "sc2:ghost_academy_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge0.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge1.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge2.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge3.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge4.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge5.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge6.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge7.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge8.wav",
+            "Assets/Sounds/Terran/SharedEffects/Explosions/Terran_ExplosionLarge9.wav"
+          ]
         }
       }
     },
@@ -49044,10 +49990,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "hatchery_death"
           ],
           "animProps": "Death",
-          "soundLink": "HatcheryDeath",
-          "soundKey": null,
+          "soundLink": "Hatchery_Explode",
+          "soundKey": "sc2:hatchery_explode",
           "voiceLink": "HatcheryDeathVoice",
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         },
         "UnderConstruction": {
           "modelLink": "ZergLargeBuildingDeath",
@@ -49076,10 +50028,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "hatchery_death"
           ],
           "animProps": "Death,Eat",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Hatchery_Explode",
+          "soundKey": "sc2:hatchery_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         },
         "Eviscerate": {
           "modelLink": "HatcheryDeath",
@@ -49089,10 +50047,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "hatchery_death"
           ],
           "animProps": "Death,Eviscerate",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Hatchery_Explode",
+          "soundKey": "sc2:hatchery_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         },
         "Fire": {
           "modelLink": "HatcheryDeath",
@@ -49102,10 +50066,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "hatchery_death"
           ],
           "animProps": "Death,Fire",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Hatchery_Explode",
+          "soundKey": "sc2:hatchery_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         },
         "Silentkill": {
           "modelLink": "HatcheryDeath",
@@ -49115,10 +50085,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "hatchery_death"
           ],
           "animProps": "Death,Silentkill",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Hatchery_Explode",
+          "soundKey": "sc2:hatchery_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         },
         "Squish": {
           "modelLink": "HatcheryDeath",
@@ -49128,10 +50104,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "hatchery_death"
           ],
           "animProps": "Death,Squish",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Hatchery_Explode",
+          "soundKey": "sc2:hatchery_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         }
       }
     },
@@ -49154,10 +50136,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "lair_death"
           ],
           "animProps": "Death",
-          "soundLink": "LairDeath",
-          "soundKey": null,
+          "soundLink": "Hatchery_Explode",
+          "soundKey": "sc2:hatchery_explode",
           "voiceLink": "LairDeathVoice",
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         },
         "UnderConstruction": {
           "modelLink": "LairDeath",
@@ -49167,10 +50155,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "lair_death"
           ],
           "animProps": "Death",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Hatchery_Explode",
+          "soundKey": "sc2:hatchery_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         },
         "Eat": {
           "modelLink": "LairDeath",
@@ -49180,10 +50174,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "lair_death"
           ],
           "animProps": "Death,Eat",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Hatchery_Explode",
+          "soundKey": "sc2:hatchery_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         },
         "Eviscerate": {
           "modelLink": "LairDeath",
@@ -49193,10 +50193,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "lair_death"
           ],
           "animProps": "Death,Eviscerate",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Hatchery_Explode",
+          "soundKey": "sc2:hatchery_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         },
         "Fire": {
           "modelLink": "LairDeath",
@@ -49206,10 +50212,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "lair_death"
           ],
           "animProps": "Death,Fire",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Hatchery_Explode",
+          "soundKey": "sc2:hatchery_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         },
         "Silentkill": {
           "modelLink": "LairDeath",
@@ -49219,10 +50231,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "lair_death"
           ],
           "animProps": "Death,Silentkill",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Hatchery_Explode",
+          "soundKey": "sc2:hatchery_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         },
         "Squish": {
           "modelLink": "LairDeath",
@@ -49232,10 +50250,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "lair_death"
           ],
           "animProps": "Death,Squish",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Hatchery_Explode",
+          "soundKey": "sc2:hatchery_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         }
       }
     },
@@ -49258,10 +50282,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "hive_death"
           ],
           "animProps": "Death",
-          "soundLink": "HiveDeath",
-          "soundKey": null,
+          "soundLink": "Hatchery_Explode",
+          "soundKey": "sc2:hatchery_explode",
           "voiceLink": "HiveDeathVoice",
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         },
         "UnderConstruction": {
           "modelLink": "HiveDeath",
@@ -49271,10 +50301,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "hive_death"
           ],
           "animProps": "Death",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Hatchery_Explode",
+          "soundKey": "sc2:hatchery_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         },
         "Eat": {
           "modelLink": "HiveDeath",
@@ -49284,10 +50320,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "hive_death"
           ],
           "animProps": "Death,Eat",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Hatchery_Explode",
+          "soundKey": "sc2:hatchery_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         },
         "Eviscerate": {
           "modelLink": "HiveDeath",
@@ -49297,10 +50339,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "hive_death"
           ],
           "animProps": "Death,Eviscerate",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Hatchery_Explode",
+          "soundKey": "sc2:hatchery_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         },
         "Fire": {
           "modelLink": "HiveDeath",
@@ -49310,10 +50358,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "hive_death"
           ],
           "animProps": "Death,Fire",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Hatchery_Explode",
+          "soundKey": "sc2:hatchery_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         },
         "Silentkill": {
           "modelLink": "HiveDeath",
@@ -49323,10 +50377,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "hive_death"
           ],
           "animProps": "Death,Silentkill",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Hatchery_Explode",
+          "soundKey": "sc2:hatchery_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         },
         "Squish": {
           "modelLink": "HiveDeath",
@@ -49336,10 +50396,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "hive_death"
           ],
           "animProps": "Death,Squish",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Hatchery_Explode",
+          "soundKey": "sc2:hatchery_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         }
       }
     },
@@ -49508,10 +50574,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "spawning_pool_death"
           ],
           "animProps": "Death",
-          "soundLink": "SpawningPoolDeath",
-          "soundKey": null,
+          "soundLink": "SpawningPool_Explode",
+          "soundKey": "sc2:spawning_pool_explode",
           "voiceLink": "SpawningPoolDeathVoice",
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         },
         "UnderConstruction": {
           "modelLink": "ZergBuildingDeath",
@@ -49540,10 +50612,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "spawning_pool_death"
           ],
           "animProps": "Death,Eat",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "SpawningPool_Explode",
+          "soundKey": "sc2:spawning_pool_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         },
         "Eviscerate": {
           "modelLink": "SpawningPoolDeath",
@@ -49553,10 +50631,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "spawning_pool_death"
           ],
           "animProps": "Death,Eviscerate",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "SpawningPool_Explode",
+          "soundKey": "sc2:spawning_pool_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         },
         "Fire": {
           "modelLink": "SpawningPoolDeath",
@@ -49566,10 +50650,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "spawning_pool_death"
           ],
           "animProps": "Death,Fire",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "SpawningPool_Explode",
+          "soundKey": "sc2:spawning_pool_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         },
         "Silentkill": {
           "modelLink": "SpawningPoolDeath",
@@ -49579,10 +50669,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "spawning_pool_death"
           ],
           "animProps": "Death,Silentkill",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "SpawningPool_Explode",
+          "soundKey": "sc2:spawning_pool_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         },
         "Squish": {
           "modelLink": "SpawningPoolDeath",
@@ -49592,10 +50688,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "spawning_pool_death"
           ],
           "animProps": "Death,Squish",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "SpawningPool_Explode",
+          "soundKey": "sc2:spawning_pool_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         }
       }
     },
@@ -49764,10 +50866,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "roach_warren_death"
           ],
           "animProps": "Death",
-          "soundLink": "RoachWarrenDeath",
-          "soundKey": null,
+          "soundLink": "RoachWarren_Explode",
+          "soundKey": "sc2:roach_warren_explode",
           "voiceLink": "RoachWarrenDeathVoice",
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         },
         "UnderConstruction": {
           "modelLink": "ZergBuildingDeath",
@@ -49796,10 +50904,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "roach_warren_death"
           ],
           "animProps": "Death,Eat",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "RoachWarren_Explode",
+          "soundKey": "sc2:roach_warren_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         },
         "Eviscerate": {
           "modelLink": "RoachWarrenDeath",
@@ -49809,10 +50923,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "roach_warren_death"
           ],
           "animProps": "Death,Eviscerate",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "RoachWarren_Explode",
+          "soundKey": "sc2:roach_warren_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         },
         "Fire": {
           "modelLink": "RoachWarrenDeath",
@@ -49822,10 +50942,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "roach_warren_death"
           ],
           "animProps": "Death,Fire",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "RoachWarren_Explode",
+          "soundKey": "sc2:roach_warren_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         },
         "Silentkill": {
           "modelLink": "RoachWarrenDeath",
@@ -49835,10 +50961,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "roach_warren_death"
           ],
           "animProps": "Death,Silentkill",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "RoachWarren_Explode",
+          "soundKey": "sc2:roach_warren_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         },
         "Squish": {
           "modelLink": "RoachWarrenDeath",
@@ -49848,10 +50980,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "roach_warren_death"
           ],
           "animProps": "Death,Squish",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "RoachWarren_Explode",
+          "soundKey": "sc2:roach_warren_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         }
       }
     },
@@ -50620,10 +51758,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "spire_death"
           ],
           "animProps": "Death",
-          "soundLink": "SpireDeath",
-          "soundKey": null,
+          "soundLink": "Spire_Explode",
+          "soundKey": "sc2:spire_explode",
           "voiceLink": "SpireDeathVoice",
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         },
         "UnderConstruction": {
           "modelLink": "ZergBuildingDeath",
@@ -50652,10 +51796,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "spire_death"
           ],
           "animProps": "Death,Eat",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Spire_Explode",
+          "soundKey": "sc2:spire_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         },
         "Eviscerate": {
           "modelLink": "SpireDeath",
@@ -50665,10 +51815,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "spire_death"
           ],
           "animProps": "Death,Eviscerate",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Spire_Explode",
+          "soundKey": "sc2:spire_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         },
         "Fire": {
           "modelLink": "SpireDeath",
@@ -50678,10 +51834,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "spire_death"
           ],
           "animProps": "Death,Fire",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Spire_Explode",
+          "soundKey": "sc2:spire_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         },
         "Silentkill": {
           "modelLink": "SpireDeath",
@@ -50691,10 +51853,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "spire_death"
           ],
           "animProps": "Death,Silentkill",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Spire_Explode",
+          "soundKey": "sc2:spire_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         },
         "Squish": {
           "modelLink": "SpireDeath",
@@ -50704,10 +51872,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "spire_death"
           ],
           "animProps": "Death,Squish",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Spire_Explode",
+          "soundKey": "sc2:spire_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         }
       }
     },
@@ -50730,10 +51904,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "greater_spire_death"
           ],
           "animProps": "Death",
-          "soundLink": "GreaterSpireDeath",
-          "soundKey": null,
+          "soundLink": "GreaterSpire_Explode",
+          "soundKey": "sc2:greater_spire_explode",
           "voiceLink": "GreaterSpireDeathVoice",
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         },
         "UnderConstruction": {
           "modelLink": "ZergBuildingDeath",
@@ -50762,10 +51942,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "greater_spire_death"
           ],
           "animProps": "Death,Eat",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "GreaterSpire_Explode",
+          "soundKey": "sc2:greater_spire_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         },
         "Eviscerate": {
           "modelLink": "GreaterSpireDeath",
@@ -50775,10 +51961,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "greater_spire_death"
           ],
           "animProps": "Death,Eviscerate",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "GreaterSpire_Explode",
+          "soundKey": "sc2:greater_spire_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         },
         "Fire": {
           "modelLink": "GreaterSpireDeath",
@@ -50788,10 +51980,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "greater_spire_death"
           ],
           "animProps": "Death,Fire",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "GreaterSpire_Explode",
+          "soundKey": "sc2:greater_spire_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         },
         "Silentkill": {
           "modelLink": "GreaterSpireDeath",
@@ -50801,10 +51999,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "greater_spire_death"
           ],
           "animProps": "Death,Silentkill",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "GreaterSpire_Explode",
+          "soundKey": "sc2:greater_spire_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         },
         "Squish": {
           "modelLink": "GreaterSpireDeath",
@@ -50814,10 +52018,16 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "greater_spire_death"
           ],
           "animProps": "Death,Squish",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "GreaterSpire_Explode",
+          "soundKey": "sc2:greater_spire_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge0.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge1.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge2.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge3.wav",
+            "Assets/Sounds/Zerg/SharedEffects/Explosions/Zerg_ExplosionLarge4.wav"
+          ]
         }
       }
     },
@@ -54931,10 +56141,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "nexus_death"
           ],
           "animProps": "Death",
-          "soundLink": "NexusDeath",
-          "soundKey": null,
+          "soundLink": "Nexus_Explode",
+          "soundKey": "sc2:nexus_explode",
           "voiceLink": "NexusDeathVoice",
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge0.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge1.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge2.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge3.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge4.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge5.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge6.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge7.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge8.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge9.wav"
+          ]
         },
         "UnderConstruction": {
           "modelLink": "ProtossWarpInDeath",
@@ -54968,10 +56189,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "nexus_death"
           ],
           "animProps": "Death,Eat",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Nexus_Explode",
+          "soundKey": "sc2:nexus_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge0.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge1.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge2.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge3.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge4.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge5.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge6.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge7.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge8.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge9.wav"
+          ]
         },
         "Eviscerate": {
           "modelLink": "NexusDeath",
@@ -54981,10 +56213,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "nexus_death"
           ],
           "animProps": "Death,Eviscerate",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Nexus_Explode",
+          "soundKey": "sc2:nexus_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge0.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge1.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge2.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge3.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge4.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge5.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge6.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge7.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge8.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge9.wav"
+          ]
         },
         "Fire": {
           "modelLink": "NexusDeath",
@@ -54994,10 +56237,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "nexus_death"
           ],
           "animProps": "Death,Fire",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Nexus_Explode",
+          "soundKey": "sc2:nexus_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge0.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge1.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge2.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge3.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge4.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge5.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge6.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge7.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge8.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge9.wav"
+          ]
         },
         "Silentkill": {
           "modelLink": "NexusDeath",
@@ -55007,10 +56261,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "nexus_death"
           ],
           "animProps": "Death,Silentkill",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Nexus_Explode",
+          "soundKey": "sc2:nexus_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge0.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge1.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge2.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge3.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge4.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge5.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge6.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge7.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge8.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge9.wav"
+          ]
         },
         "Squish": {
           "modelLink": "NexusDeath",
@@ -55020,10 +56285,21 @@ export const SC2_GAMEDATA: Sc2CompiledCatalog = {
             "nexus_death"
           ],
           "animProps": "Death,Squish",
-          "soundLink": null,
-          "soundKey": null,
+          "soundLink": "Nexus_Explode",
+          "soundKey": "sc2:nexus_explode",
           "voiceLink": null,
-          "soundFiles": []
+          "soundFiles": [
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge0.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge1.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge2.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge3.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge4.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge5.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge6.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge7.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge8.wav",
+            "Assets/Sounds/Protoss/SharedEffects/Explosions/Protoss_ExplosionLarge9.wav"
+          ]
         }
       }
     },

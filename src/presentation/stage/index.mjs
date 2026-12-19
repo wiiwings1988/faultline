@@ -183,9 +183,8 @@ export class Stage {
       const depth=this.environment.withOpaqueScene(()=>this.depth.capture(this.renderer,this.scene,this.camera.camera))
       this.environment.setDepth(depth.texture,depth.width,depth.height)
     }
-    const composition=this.environment?.composition()
-    if(composition)this.composite.render(this.renderer,this.scene,this.camera.camera,composition,this.environment.puddleCasters(),this.actors)
-    else this.renderer.render(this.scene,this.camera.camera)
+    const composition=this.environment?.composition()??null
+    this.composite.render(this.renderer,this.scene,this.camera.camera,composition,composition?this.environment.puddleCasters():null,this.actors,Boolean(this.whitebox?.root?.visible))
     this.labels.draw(this.camera,this.actors,selected)
   }
   dispose(){

@@ -120,7 +120,7 @@ export class ActorLayer {
     ring.scale.setScalar(D[e.kind].r * 1.22)
     ring.position.y = .77
     base.add(ring)
-    const actor = {modelTag: tag, body, base, ring, shadow, e, relief, soles: readSoles(body.root, soleKind)}
+    const actor = {modelTag: tag, body, base, ring, shadow, e, relief, soles: readSoles(body.root, soleKind), flyLift: e.flying ? FLY_ELEVATION : 0}
     if (e.x !== undefined && e.y !== undefined) {
       this.place(actor, e.x, e.y, heading(e))
     }
@@ -131,6 +131,14 @@ export class ActorLayer {
   #refreshBodyIfChanged(a, e) {
     const wantedTag = this.#wantedTag(e)
     if (a.modelTag === wantedTag) return
+    if (a.modelTag.startsWith('sc2:') && wantedTag.startsWith('sc2:') && a.body.retargetMorph?.(wantedTag.slice(4), e.kind)) {
+      a.modelTag = wantedTag
+      a.ring.scale.setScalar(D[e.kind].r * 1.22)
+      if (a.shadow) a.shadow.scale.setScalar(D[e.kind].r * 1.46)
+      a.soles = readSoles(a.body.root, e.kind)
+      a.placed = false
+      return
+    }
     a.body.dispose()
     const {tag, body, soleKind} = this.#createBody(e)
     a.modelTag = tag
@@ -150,6 +158,7 @@ export class ActorLayer {
       p.set(x, sample(x, z), z)
       if (a.shadow) fitFootprint(a.shadow, p, sample)
       fitFootprint(a.ring, p, sample)
+      a.body.fitGround?.(x, p.y, z, yaw, sample)
       a.placed = true
       if (!flying && D[a.e.kind].speed) {
         const d = D[a.e.kind].r * .68
@@ -160,7 +169,15 @@ export class ActorLayer {
       }
     }
     if (!a.relief) p.set(x, 0, z)
-    a.body.root.position.y = flying ? FLY_ELEVATION : 0
+    if (D[a.e.kind]?.building && a.flyLift !== undefined) {
+      const targetLift = flying ? FLY_ELEVATION : 0
+      if (Math.abs(targetLift - a.flyLift) < 0.35) a.flyLift = targetLift
+      else a.flyLift += (targetLift - a.flyLift) * 0.14
+      a.body.root.position.y = a.flyLift
+    } else {
+      a.flyLift = flying ? FLY_ELEVATION : 0
+      a.body.root.position.y = a.flyLift
+    }
     const rotation = a.body.root.rotation
     if (a.dx === undefined || flying) rotation.set(0, yaw, 0)
     else {
@@ -219,7 +236,7 @@ export class ActorLayer {
           }
         }
         if (isSc2Kind(kind) && (!isBiologicalKind(kind) || D[kind]?.building)) {
-          this.sc2.vfx.emitUnitDeathExplosion(this.scene, kind, f.x, groundY, f.y, id, time, dt)
+          this.sc2.vfx.emitUnitDeathExplosion(this.scene, kind, f.x, groundY, f.y, id, time, dt, heading(f.subject))
         }
         this.fall(f, time, style, height, playAt)
       } else {
