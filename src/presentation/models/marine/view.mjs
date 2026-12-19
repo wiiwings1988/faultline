@@ -1,5 +1,6 @@
 import * as T from 'three'
 import {HZ} from '../../../domain/shared.ts'
+import {RENDER_ORDER} from '../../render-order.mjs'
 import {RIFLE_PULSES} from './flash.mjs'
 export const MARINE_SCALE=14
 const {smoothstep,clamp}=T.MathUtils
@@ -44,6 +45,7 @@ export class MarineView {
     }
     if(asset.glass){
       this.lens=new T.Mesh(asset.glass,visor)
+      this.lens.renderOrder=RENDER_ORDER.MODEL_TRANSPARENT
       this.lens.matrixAutoUpdate=false
       this.local.add(this.lens)
     }

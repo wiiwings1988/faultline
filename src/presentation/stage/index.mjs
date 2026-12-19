@@ -176,7 +176,8 @@ export class Stage {
     const surfacePoses=this.actors.animate(poses,time,selected,snow)
     this.environment?.update(time,surfacePoses,this.camera)
     this.lighting.update(this.camera.center,this.environmentSnapshot(),this.environment?.flash??0,this.camera.bounds())
-    this.actors.finish(time,playAt,view.frame.winner!=null,snow?this.snowTop:undefined)
+    const needSurfaceLift=snow||this.environment?.creepActive
+    this.actors.finish(time,playAt,view.frame.winner!=null,needSurfaceLift?this.snowTop:undefined)
     this.guides.draw(view,ping,this.surfaceHeightAt,time)
     this.effects.draw(time)
     if(this.environment?.requiresDepth()){

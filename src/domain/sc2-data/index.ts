@@ -165,6 +165,24 @@ export class Sc2DataRuntime {
     }
 
     const ord = e.order
+    // Uprooted Zerg Spine / Spore Crawlers walk using their uprooted speed without firing rooted tentacles/spores
+    if (e.uprooted) {
+      state.cancelWeaponSwing()
+      e.focus = undefined
+      if (ord?.action === 'ability' && ord.ability === 'root_crawler') return false
+      if ((ord?.action === 'move' || ord?.action === 'advance' || ord?.action === 'patrol') && ord.x !== undefined && ord.y !== undefined) {
+        if (this.physics.stepMoveTo(e, {x: ord.x, y: ord.y})) {
+          if (ord.action === 'patrol' && ord.originX !== undefined && ord.originY !== undefined) {
+            const ox = ord.originX, oy = ord.originY
+            ord.originX = ord.x; ord.originY = ord.y
+            ord.x = ox; ord.y = oy
+          } else {
+            e.finish()
+          }
+        }
+      }
+      return true
+    }
     // Delegate economic & transport orders back to Sc2Engine while keeping CUnit buffs/cooldowns updated
     if (
       ord?.action === 'harvest' || ord?.action === 'return_cargo' ||

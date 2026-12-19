@@ -1,6 +1,6 @@
 // PLACEHOLDER_SC2: Per-actor runtime state & deterministic helpers for SC2 XML data-driven units.
 import type { Navigation } from '../path.ts'
-import { HZ, type DamageKind, type FX, type Kind, type MapId, type Pos } from '../shared.ts'
+import { HZ, type CreepFieldLike, type DamageKind, type FX, type Kind, type MapId, type Pos } from '../shared.ts'
 import {
   SC2_FASTER, SC2_GAMEDATA, SC2_GRID_SCALE,
   type Sc2BehaviorData, type Sc2UnitData,
@@ -15,6 +15,7 @@ export interface Sc2WorldHost<TActor = unknown> {
   readonly tick: number
   readonly map: MapId
   readonly nav: Navigation
+  readonly creep: CreepFieldLike & { hasCreepAt(x: number, y: number): boolean }
   readonly upgrades: readonly [Set<string>, Set<string>]
   actors: TActor[]
   add(kind: Kind, team: number, p: Pos): TActor

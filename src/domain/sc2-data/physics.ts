@@ -214,8 +214,11 @@ export class Sc2Physics {
       ? this.teamCatalogs[e.team].unitSpeed(unit.id)
       : unit.speed
     let gameSpeed = Math.max(0, baseSpeed * state.moveSpeedMultiplier + state.moveSpeedBonus)
-    // Zerg ground units receive their compiled CUnit.SpeedMultiplierCreep on creep (e.g. 1.3x / 2.67x Queen)
-    if (!e.flying && unit.speedMultiplierCreep > 1 && isOnSc2Creep(e, this.world.actors)) {
+    // Uprooted Spine / Spore Crawlers walk at CUnit.Speed = 1.0 (2.5x on Zerg creep)
+    if (e.uprooted && (e.kind === 'sc2_spine_crawler' || e.kind === 'sc2_spore_crawler')) {
+      gameSpeed = this.world.creep.hasCreepAt(e.x, e.y) ? 2.5 : 1.0
+    } else if (!e.flying && unit.speedMultiplierCreep > 1 && isOnSc2Creep(e, this.world.actors, this.world.creep)) {
+      // Zerg ground units receive their compiled CUnit.SpeedMultiplierCreep on creep (e.g. 1.3x / 2.67x Queen)
       gameSpeed *= unit.speedMultiplierCreep
     }
     // Protoss Zealot Charge sprint when closing on an enemy with Charge researched

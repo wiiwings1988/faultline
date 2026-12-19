@@ -1,5 +1,5 @@
 import {
-  D, HZ, isGasExtractorKind, isInSc2PowerMatrix, isOnSc2Creep, mapLayout, military, siteAllowed, ALL_DEATH_TYPES,
+  D, HZ, footprintTouchesSc2Creep, isGasExtractorKind, isInSc2PowerMatrix, isOnSc2Creep, mapLayout, military, siteAllowed, ALL_DEATH_TYPES,
   type Command, type DamageKind, type DeathType, type Entity, type Frame, type Kind, type Pos,
   type Scenario, type MapId, type RosterMode, type SkinMode, type VoiceLang, type Sc2Race,
 } from '../domain/shared.ts'
@@ -710,11 +710,15 @@ export class Session {
 
     if (mode.startsWith('build:')) {
       const kind = mode.slice(6) as Kind
-      if (!siteAllowed(kind, p, this.frame.entities, 0, this.frame.map)) {
+      if (!siteAllowed(kind, p, this.frame.entities, 0, this.frame.map, this.frame.creep)) {
         this.feedback.play('error')
+        const r = D[kind].r
         if (isGasExtractorKind(kind)) return this.say('请点选可见的空闲高能瓦斯泉')
-        if (isSc2ZergKind(kind) && kind !== 'sc2_hatchery' && !isOnSc2Creep(p, this.frame.entities)) {
+        if (isSc2ZergKind(kind) && kind !== 'sc2_hatchery' && !isOnSc2Creep(p, this.frame.entities, this.frame.creep)) {
           return this.say('异虫建筑必须放置在菌毯范围内')
+        }
+        if (isSc2Kind(kind) && !isSc2ZergKind(kind as string) && !isGasExtractorKind(kind) && footprintTouchesSc2Creep(p, r, this.frame.entities, this.frame.creep)) {
+          return this.say('无法在异虫菌毯上建造建筑')
         }
         if (isSc2ProtossKind(kind) && kind !== 'sc2_nexus' && kind !== 'sc2_pylon' && !isInSc2PowerMatrix(p, this.frame.entities, 0)) {
           return this.say('星灵建筑必须放置在水晶塔灵能矩阵内')

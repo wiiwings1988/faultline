@@ -1,4 +1,5 @@
 import {Color, DynamicDrawUsage, InstancedMesh, MeshBasicMaterial, Object3D, Vector3} from 'three'
+import {RENDER_ORDER} from '../render-order.mjs'
 import {cloudMaterial} from './cloud.mjs'
 
 const up=new Vector3(0,1,0)
@@ -42,8 +43,10 @@ export class Rupture {
     parent.updateWorldMatrix(true,false)
     this.toLocal=parent.matrixWorld.clone().invert()
     this.smoke=batch(parent,asset.box,'Soot',cloudMaterial(asset,this.charred?0x5c5652:0x302c29,this.states,style),clouds)
+    this.smoke.renderOrder=RENDER_ORDER.VFX_SMOKE
     if(this.charred) return
     this.sparks=batch(parent,asset.box,'HotFragments',new MeshBasicMaterial({toneMapped:false}),sparkCount)
+    this.sparks.renderOrder=RENDER_ORDER.VFX_GLOW
     this.traces=Array.from({length:sparkCount},(_,i)=>{
       const low=i>=burstCount, source=low?this.contact:port
       const seed=(id*.131+i*.618034)%1

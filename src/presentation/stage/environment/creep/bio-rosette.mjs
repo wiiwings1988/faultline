@@ -1,0 +1,482 @@
+import * as T from 'three'
+
+export const ROSETTE_ATLAS_SIZE = 2048
+export const ROSETTE_TILE_SIZE = 1024
+export const ROSETTE_WORLD_EXTENT = 460
+
+const EDT_INF = 1e9
+
+function edt1d(f, n, out, v, z) {
+  let k = 0
+  v[0] = 0
+  z[0] = -1e20
+  z[1] = 1e20
+  for (let q = 1; q < n; q++) {
+    const fq = f[q] + q * q
+    let vk = v[k]
+    let s = (fq - (f[vk] + vk * vk)) / (2 * (q - vk))
+    while (s <= z[k]) {
+      k--
+      vk = v[k]
+      s = (fq - (f[vk] + vk * vk)) / (2 * (q - vk))
+    }
+    k++
+    v[k] = q
+    z[k] = s
+    z[k + 1] = 1e20
+  }
+  k = 0
+  for (let q = 0; q < n; q++) {
+    while (z[k + 1] < q) k++
+    const dx = q - v[k]
+    out[q] = dx * dx + f[v[k]]
+  }
+}
+
+/**
+ * Bake a 2048x2048 RGBA8 4-quadrant (4 x 1024x1024) procedural branching vascular atlas,
+ * ported directly from Environment-03.3's bio-field.mjs (tapered multi-generation arteries,
+ * adhesive membrane collars, and clustered clear vesicles).
+ * Channels:
+ *   R = crisp rounded arterial & root tendril mask (0..1)
+ *   G = soft adhesive membrane collar bed (0..1)
+ *   B = 3D vascular relief height profile (0..1)
+ *   A = clustered translucent vesicles (0..1)
+ */
+export function bakeVascularRosetteAtlas() {
+  const {sqrt, max, min, sin, cos, round, floor, ceil, PI} = Math
+  const S = ROSETTE_ATLAS_SIZE
+  const TILE = ROSETTE_TILE_SIZE
+  const EXT = ROSETTE_WORLD_EXTENT
+  const scale = TILE / (2 * EXT) // ~1.113 texels per world unit
+  const pixels = new Uint8Array(S * S * 4)
+
+  const tilePixels = TILE * TILE
+  const tubes = new Float32Array(tilePixels)
+  const diam = new Float32Array(tilePixels)
+  const buds = new Float32Array(tilePixels)
+  const under = new Float32Array(tilePixels)
+  const sat = x => max(0, min(1, x))
+  const sq = x => x * x
+
+  for (let quad = 0; quad < 4; quad++) {
+    tubes.fill(0)
+    diam.fill(0)
+    buds.fill(0)
+    under.fill(0)
+
+    let seed = (954033 + quad * 131071) | 0
+    const rand = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) | 0) >>> 0) / 4294967296
+
+    const dab = (wx, wz, r, seedBody = false) => {
+      const u = (wx + EXT) * scale
+      const v = (wz + EXT) * scale
+      const rad = r * scale
+      const extent = 2.35 * rad
+      const left = max(8, floor(u - extent))
+      const right = min(TILE - 9, ceil(u + extent))
+      const top = max(8, floor(v - extent))
+      const bot = min(TILE - 9, ceil(v + extent))
+      const invR2 = 1 / (rad * rad)
+      for (let y = top; y <= bot; y++) {
+        const dy2 = sq(y - v)
+        const rowOff = y * TILE
+        for (let x = left; x <= right; x++) {
+          const d = (sq(x - u) + dy2) * invR2
+          if (d > 5.52) continue
+          const i = rowOff + x
+          const mound = max(0, 1 - d)
+          if (seedBody) {
+            const b = sqrt(mound)
+            if (b > buds[i]) buds[i] = b
+          } else {
+            const rounded = mound * (1.52 - 0.52 * mound)
+            if (rounded > tubes[i]) {
+              tubes[i] = rounded
+              diam[i] = r
+            }
+          }
+          const col = (seedBody ? 0.72 : 1.0) * sq(1 - d / 5.52)
+          if (col > under[i]) under[i] = col
+        }
+      }
+    }
+
+    const vesicles = (wx, wz, r) => {
+      dab(wx, wz, r, true)
+      for (let k = 0; k < 7; k++) {
+        const a = rand() * PI * 2
+        const dist = r * (1.12 + rand() * 1.25)
+        dab(wx + cos(a) * dist, wz + sin(a) * dist, max(1.05, r * (0.18 + 0.36 * rand())), true)
+      }
+    }
+
+    const vessel = (wx, wz, bearing, length, r, gen) => {
+      let a = bearing
+      let tx = wx
+      let tz = wz
+      let lean = 0
+      let split = (0.11 + 0.09 * rand()) * length
+      let bleb = (0.05 + 0.25 * rand()) * length
+      const wobble = rand() * 6.28
+      const wiggle = rand() * 6.28
+      const step = 0.52
+      let hand = rand() > 0.5 ? 1 : -1
+      for (let d = 0; d < length; d += step) {
+        const u = d / length
+        const turn = 0.29 * sin(wobble + d * 0.081) + 0.17 * cos(wiggle + d * 0.149) + 0.28 * lean
+        // Keep tip radius >= 1.08 world units (~2.4 texels full width) so bilinear filtering stays razor-smooth
+        const rr = (1.08 + (r - 1.08) * (1 - u)) * (0.91 + 0.11 * cos(0.39 * d + wobble) + 0.08 * sin(d * 0.15))
+        a += (bearing + turn - a) * 0.134
+        lean = 0.924 * lean + rand() * 0.264 - 0.132
+        tx += cos(a) * step
+        tz += sin(a) * step
+        if (tx * tx + tz * tz > 448 * 448) break
+        dab(tx, tz, rr, false)
+        if (rr > 1.55 && d > bleb) {
+          if (rand() > 0.38) {
+            vesicles(tx + sin(a) * rr * hand, tz - cos(a) * rr * hand, 1.1 + rand() * min(3.6, rr * 1.05))
+          }
+          bleb += 24 + 48 * rand()
+        }
+        if (gen > 0 && d > split) {
+          const childLen = min((1.16 - u) * length * (0.24 + 0.38 * rand()), gen === 2 ? 142 : 46)
+          const childR = max(1.10, rr * (0.55 + 0.28 * rand()))
+          vessel(tx, tz, a + hand * (0.33 + rand() * 0.88), childLen, childR, gen - 1)
+          hand = -hand
+          split += gen === 2 ? 22 + rand() * 32 : 12 + rand() * 18
+        }
+      }
+    }
+
+    // 26 primary branching arterial trunks from source nexus out to the perimeter
+    const primaryCount = 26
+    for (let j = 0; j < primaryCount; j++) {
+      const a = ((j + 0.38 * rand()) / primaryCount) * PI * 2
+      const reach = (398 + 46 * rand()) * (0.92 + 0.12 * sin(a * 3 + quad * 1.7))
+      vessel(0, 0, a, reach, 3.2 + rand() * 2.8, 2)
+    }
+
+    // 18 mid-ring intercalated arteries filling angular gaps at larger radii (135..438 world units)
+    const secondaryCount = 18
+    for (let j = 0; j < secondaryCount; j++) {
+      const a = ((j + 0.5 + 0.35 * rand()) / secondaryCount) * PI * 2
+      const rStart = 128 + 86 * rand()
+      vessel(cos(a) * rStart, sin(a) * rStart, a + (rand() - 0.5) * 0.28, 295 - rStart * 0.42 + 45 * rand(), 2.25 + rand() * 1.35, 1)
+    }
+
+    // Central colony vascular nexus + scattered mucosal blister clusters
+    vesicles(0, 0, 9.2)
+    for (let j = 0; j < 96; j++) {
+      const ang = rand() * PI * 2
+      const rad = 28 + 365 * sqrt(rand())
+      vesicles(cos(ang) * rad, sin(ang) * rad, 1.15 + rand() * 2.85)
+    }
+
+    const qOffX = (quad & 1) * TILE
+    const qOffY = (quad >> 1) * TILE
+    const invScale = 1 / scale
+    for (let y = 0; y < TILE; y++) {
+      const wz = (y + 0.5) * invScale - EXT
+      const wz2 = wz * wz
+      const srcRow = y * TILE
+      const dstRow = (qOffY + y) * S + qOffX
+      for (let x = 0; x < TILE; x++) {
+        const i = srcRow + x
+        const uVal = under[i]
+        const tVal = tubes[i]
+        const bVal = buds[i]
+        if (uVal <= 0.0005 && tVal <= 0.0005 && bVal <= 0.0005) continue
+        const wx = (x + 0.5) * invScale - EXT
+        const dist = sqrt(wx * wx + wz2)
+        const rim = sat((446 - dist) / 28)
+        if (rim <= 0) continue
+        const relief = sat((0.18 * uVal + tVal * (0.36 + 0.11 * min(4.5, diam[i])) + 0.50 * bVal) * rim)
+        const o = (dstRow + x) * 4
+        pixels[o] = round(255 * sat(tVal * rim))
+        pixels[o + 1] = round(255 * sat(uVal * rim))
+        pixels[o + 2] = round(255 * relief)
+        pixels[o + 3] = round(255 * sat(bVal * rim))
+      }
+    }
+  }
+
+  const tex = new T.DataTexture(pixels, S, S, T.RGBAFormat)
+  tex.wrapS = T.ClampToEdgeWrapping
+  tex.wrapT = T.ClampToEdgeWrapping
+  tex.minFilter = T.LinearFilter
+  tex.magFilter = T.LinearFilter
+  tex.flipY = false
+  tex.generateMipmaps = false
+  tex.needsUpdate = true
+  return tex
+}
+
+/**
+ * Allocation-free 2D Euclidean Signed Distance Field + separable Gaussian smoother
+ * producing HalfFloat RGBA16F DataTexture payloads for dynamic creep rendering.
+ */
+export class CreepSdfWorkspace {
+  texCols = 0
+  texRows = 0
+
+  ensure(texCols, texRows, waterMask) {
+    if (this.texCols === texCols && this.texRows === texRows) return
+    this.texCols = texCols
+    this.texRows = texRows
+    const n = texCols * texRows
+    const maxDim = Math.max(texCols, texRows)
+
+    this.interpMass = new Float32Array(n)
+    this.distField = new Float32Array(n)
+    this.vigorField = new Float32Array(n)
+    this.sdf = new Float32Array(n)
+    this.tmp = new Float32Array(n)
+    this.tmpG = new Float32Array(n)
+    this.tmpA = new Float32Array(n)
+    this.distOutSq = new Float32Array(n)
+    this.distInSq = new Float32Array(n)
+    this.shoreSmooth = new Float32Array(n)
+
+    this.edtF = new Float64Array(maxDim)
+    this.edtD = new Float64Array(maxDim)
+    this.edtV = new Int32Array(maxDim)
+    this.edtZ = new Float64Array(maxDim + 1)
+
+    // Pre-smooth water/cliff mask so root tendrils retract naturally near shorelines
+    for (let i = 0; i < n; i++) this.shoreSmooth[i] = waterMask[i] ? 1.0 : 0.0
+    this.blurScalar(this.shoreSmooth, 3)
+  }
+
+  blurScalar(buf, passes) {
+    const {texCols, texRows, tmp} = this
+    const w0 = 1 / 16, w1 = 4 / 16, w2 = 6 / 16
+    for (let pass = 0; pass < passes; pass++) {
+      for (let y = 0; y < texRows; y++) {
+        const off = y * texCols
+        for (let x = 0; x < texCols; x++) {
+          const xm2 = off + Math.max(0, x - 2)
+          const xm1 = off + Math.max(0, x - 1)
+          const x0 = off + x
+          const xp1 = off + Math.min(texCols - 1, x + 1)
+          const xp2 = off + Math.min(texCols - 1, x + 2)
+          tmp[x0] = (buf[xm2] + buf[xp2]) * w0 + (buf[xm1] + buf[xp1]) * w1 + buf[x0] * w2
+        }
+      }
+      for (let x = 0; x < texCols; x++) {
+        for (let y = 0; y < texRows; y++) {
+          const ym2 = Math.max(0, y - 2) * texCols + x
+          const ym1 = Math.max(0, y - 1) * texCols + x
+          const y0 = y * texCols + x
+          const yp1 = Math.min(texRows - 1, y + 1) * texCols + x
+          const yp2 = Math.min(texRows - 1, y + 2) * texCols + x
+          buf[y0] = (tmp[ym2] + tmp[yp2]) * w0 + (tmp[ym1] + tmp[yp1]) * w1 + tmp[y0] * w2
+        }
+      }
+    }
+  }
+
+  runEdt2d(gridSq) {
+    const {texCols, texRows, edtF, edtD, edtV, edtZ} = this
+    // 1D EDT along rows
+    for (let y = 0; y < texRows; y++) {
+      const off = y * texCols
+      for (let x = 0; x < texCols; x++) edtF[x] = gridSq[off + x]
+      edt1d(edtF, texCols, edtD, edtV, edtZ)
+      for (let x = 0; x < texCols; x++) gridSq[off + x] = edtD[x]
+    }
+    // 1D EDT along columns
+    for (let x = 0; x < texCols; x++) {
+      for (let y = 0; y < texRows; y++) edtF[y] = gridSq[y * texCols + x]
+      edt1d(edtF, texRows, edtD, edtV, edtZ)
+      for (let y = 0; y < texRows; y++) gridSq[y * texCols + x] = edtD[y]
+    }
+  }
+
+  /**
+   * Build HalfFloat RGBA16F field data and populate active 1024x1024 chunk keys.
+   */
+  build({
+    raw,
+    cols,
+    rows,
+    upsample,
+    texelWorld,
+    waterMask,
+    zergPads,
+    outHalf,
+    chunkWorld,
+    chunksX,
+    chunksZ,
+    activeChunks,
+  }) {
+    const {texCols, texRows, interpMass, distField, vigorField, sdf, distOutSq, distInSq, shoreSmooth, tmpG, tmpA} = this
+    const invUp = 1 / upsample
+
+    // 1. Bilinearly upsample cell mass (0..1), source distance (0..1), and fed vigor (0.28..1.0)
+    for (let ty = 0; ty < texRows; ty++) {
+      const gy = (ty + 0.5) * invUp - 0.5
+      const y0 = Math.max(0, Math.min(rows - 1, Math.floor(gy)))
+      const y1 = Math.max(0, Math.min(rows - 1, y0 + 1))
+      const fy = Math.max(0, Math.min(1, gy - y0))
+      const wy0 = 1 - fy
+      const r0 = y0 * cols
+      const r1 = y1 * cols
+      const tRow = ty * texCols
+
+      for (let tx = 0; tx < texCols; tx++) {
+        const idx = tRow + tx
+        if (waterMask[idx] === 0) {
+          interpMass[idx] = 0
+          distField[idx] = 1
+          vigorField[idx] = 0.28
+          distOutSq[idx] = EDT_INF
+          distInSq[idx] = 0
+          continue
+        }
+        const gx = (tx + 0.5) * invUp - 0.5
+        const x0 = Math.max(0, Math.min(cols - 1, Math.floor(gx)))
+        const x1 = Math.max(0, Math.min(cols - 1, x0 + 1))
+        const fx = Math.max(0, Math.min(1, gx - x0))
+        const wx0 = 1 - fx
+
+        const p00 = raw[r0 + x0]
+        const p10 = raw[r0 + x1]
+        const p01 = raw[r1 + x0]
+        const p11 = raw[r1 + x1]
+
+        const m00 = (p00 & 63) / 63
+        const m10 = (p10 & 63) / 63
+        const m01 = (p01 & 63) / 63
+        const m11 = (p11 & 63) / 63
+
+        const w00 = wx0 * wy0
+        const w10 = fx * wy0
+        const w01 = wx0 * fy
+        const w11 = fx * fy
+
+        const m = m00 * w00 + m10 * w10 + m01 * w01 + m11 * w11
+        interpMass[idx] = m
+
+        const mw00 = w00 * (0.02 + m00)
+        const mw10 = w10 * (0.02 + m10)
+        const mw01 = w01 * (0.02 + m01)
+        const mw11 = w11 * (0.02 + m11)
+        const mwSum = mw00 + mw10 + mw01 + mw11
+
+        const d00 = p00 ? ((p00 >> 7) & 63) / 63 : 1
+        const d10 = p10 ? ((p10 >> 7) & 63) / 63 : 1
+        const d01 = p01 ? ((p01 >> 7) & 63) / 63 : 1
+        const d11 = p11 ? ((p11 >> 7) & 63) / 63 : 1
+
+        const v00 = p00 ? (((p00 >> 6) & 1) ? 1.0 : 0.28) : 0.28
+        const v10 = p10 ? (((p10 >> 6) & 1) ? 1.0 : 0.28) : 0.28
+        const v01 = p01 ? (((p01 >> 6) & 1) ? 1.0 : 0.28) : 0.28
+        const v11 = p11 ? (((p11 >> 6) & 1) ? 1.0 : 0.28) : 0.28
+
+        distField[idx] = (d00 * mw00 + d10 * mw10 + d01 * mw01 + d11 * mw11) / mwSum
+        vigorField[idx] = (v00 * mw00 + v10 * mw10 + v01 * mw01 + v11 * mw11) / mwSum
+
+        const inside = m >= 0.42
+        distOutSq[idx] = inside ? 0 : EDT_INF
+        distInSq[idx] = inside ? EDT_INF : 0
+      }
+    }
+
+    // 2. Exact 2D Euclidean Distance Transform for outside and inside masks
+    this.runEdt2d(distOutSq)
+    this.runEdt2d(distInSq)
+
+    const n = texCols * texRows
+    for (let i = 0; i < n; i++) {
+      const m = interpMass[i]
+      const inside = waterMask[i] !== 0 && m >= 0.42
+      let d = inside
+        ? (Math.sqrt(distInSq[i]) - 0.5) * texelWorld
+        : -(Math.sqrt(distOutSq[i]) - 0.5) * texelWorld
+      // Sub-texel continuous glide during 1.0s birth blend and 4.0s edge decay
+      if (Math.abs(d) < texelWorld * 1.75 && waterMask[i] !== 0) {
+        d += (m - 0.42) * texelWorld * 0.92
+      }
+      sdf[i] = Math.max(-140, Math.min(220, d))
+    }
+
+    // 3. Organically wrap grounded Zerg structures sitting on/near creep so base claws never overhang bare dirt
+    if (zergPads && zergPads.length > 0) {
+      for (let k = 0; k < zergPads.length; k++) {
+        const pad = zergPads[k]
+        const ctx = Math.max(0, Math.min(texCols - 1, Math.floor(pad.x / texelWorld)))
+        const cty = Math.max(0, Math.min(texRows - 1, Math.floor(pad.y / texelWorld)))
+        if (sdf[cty * texCols + ctx] < -26) continue
+        const reach = pad.r + 28
+        const margin = reach + 42
+        const minX = Math.max(0, Math.floor((pad.x - margin) / texelWorld))
+        const maxX = Math.min(texCols - 1, Math.ceil((pad.x + margin) / texelWorld))
+        const minY = Math.max(0, Math.floor((pad.y - margin) / texelWorld))
+        const maxY = Math.min(texRows - 1, Math.ceil((pad.y + margin) / texelWorld))
+        for (let ty = minY; ty <= maxY; ty++) {
+          const wz = (ty + 0.5) * texelWorld
+          const rowOff = ty * texCols
+          for (let tx = minX; tx <= maxX; tx++) {
+            const idx = rowOff + tx
+            if (waterMask[idx] === 0) continue
+            const wx = (tx + 0.5) * texelWorld
+            const padSdf = reach - Math.hypot(wx - pad.x, wz - pad.y)
+            if (padSdf > sdf[idx]) sdf[idx] = padSdf
+          }
+        }
+      }
+    }
+
+    // 4. 3-pass separable 5-tap Gaussian contour smoothing — erases all 32-unit grid staircases into C2 curves
+    this.blurScalar(sdf, 3)
+
+    // Lightly smooth distField & vigorField (1 pass)
+    tmpG.set(distField)
+    tmpA.set(vigorField)
+    this.blurScalar(tmpG, 1)
+    this.blurScalar(tmpA, 1)
+
+    // 5. Pack HalfFloat RGBA16F and mark active 1024x1024 terrain chunks
+    const toHalf = T.DataUtils.toHalfFloat
+    const zeroHalf = toHalf(0)
+    const oneHalf = toHalf(1)
+    const lowVigorHalf = toHalf(0.28)
+    const blockedSdfHalf = toHalf(-28)
+
+    for (let y = 0; y < texRows; y++) {
+      const wz = (y + 0.5) * texelWorld
+      const rowOff = y * texCols
+      for (let x = 0; x < texCols; x++) {
+        const idx = rowOff + x
+        const o = idx * 4
+        if (waterMask[idx] === 0) {
+          outHalf[o] = blockedSdfHalf
+          outHalf[o + 1] = oneHalf
+          outHalf[o + 2] = zeroHalf
+          outHalf[o + 3] = lowVigorHalf
+          continue
+        }
+        const d = Math.max(-110, Math.min(190, sdf[idx]))
+        outHalf[o] = toHalf(d)
+        outHalf[o + 1] = toHalf(Math.max(0, Math.min(1, tmpG[idx])))
+        outHalf[o + 2] = toHalf(Math.max(0, Math.min(1, shoreSmooth[idx])))
+        outHalf[o + 3] = toHalf(Math.max(0.24, Math.min(1, tmpA[idx])))
+
+        // Root tendrils can reach up to +36 world units beyond sdf = 0
+        if (d > -44) {
+          const wx = (x + 0.5) * texelWorld
+          const minCkX = Math.max(0, Math.floor((wx - 56) / chunkWorld))
+          const maxCkX = Math.min(chunksX - 1, Math.floor((wx + 56) / chunkWorld))
+          const minCkZ = Math.max(0, Math.floor((wz - 56) / chunkWorld))
+          const maxCkZ = Math.min(chunksZ - 1, Math.floor((wz + 56) / chunkWorld))
+          for (let cz = minCkZ; cz <= maxCkZ; cz++) {
+            for (let cx = minCkX; cx <= maxCkX; cx++) {
+              activeChunks.add(cz * 1024 + cx)
+            }
+          }
+        }
+      }
+    }
+  }
+}

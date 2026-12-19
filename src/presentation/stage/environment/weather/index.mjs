@@ -18,7 +18,7 @@ export class Weather {
   const vertices=[];let x=width*.65,z=height*.34
   for(let y=700;y>20;y-=35){const nx=x+Math.sin(y*1.37)*24,nz=z+Math.cos(y*.83)*12;vertices.push(x,y,z,nx,y-35,nz);x=nx;z=nz}
   const geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(vertices,3))
-  this.bolt=new T.LineSegments(geo,new T.LineBasicMaterial({color:0xe0ebff,transparent:true,depthWrite:false}));this.bolt.visible=false;this.root.add(this.bolt)
+  this.bolt=new T.LineSegments(geo,new T.LineBasicMaterial({color:0xe0ebff,transparent:true,depthWrite:false}));this.bolt.renderOrder=26;this.bolt.visible=false;this.root.add(this.bolt)
  }
  setSurface(mask,seaLevel){
   this.flight.surfaceMask.value=mask

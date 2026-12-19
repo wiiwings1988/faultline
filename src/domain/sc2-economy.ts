@@ -3,7 +3,7 @@ import type { Movement } from './movement.ts'
 import { distance } from './path.ts'
 import { groupPushYaw } from '../units/firebat.ts'
 import {
-  D, HZ, findOpenGeyser, hasRelief, isGasExtractorKind, isInSc2PowerMatrix, isOnSc2Creep,
+  D, HZ, findOpenGeyser, footprintTouchesSc2Creep, hasRelief, isGasExtractorKind, isInSc2PowerMatrix, isOnSc2Creep,
   mapLayout, mapSize, siteAllowed, stormRegion,
   type Command, type Kind, type Pos,
 } from './shared.ts'
@@ -601,11 +601,13 @@ export class Sc2Engine {
     const gasCost = isSc2Kind(kind) ? SC2_TERRAN_STATS[kind].gas : 0
     if (this.world.money[team] < minCost) { this.fail(team, '晶矿不足'); return }
     if (this.world.gas[team] < gasCost) { this.fail(team, '高能瓦斯不足'); return }
-    if (!siteAllowed(kind, p, this.world.actors, team, this.world.map)) {
+    if (!siteAllowed(kind, p, this.world.actors, team, this.world.map, this.world.creep)) {
       if (isGasExtractorKind(kind)) {
         this.fail(team, '瓦斯采集建筑必须建在可见的高能瓦斯泉上')
-      } else if (isSc2ZergKind(kind) && kind !== 'sc2_hatchery' && !isOnSc2Creep(p, this.world.actors)) {
+      } else if (isSc2ZergKind(kind) && kind !== 'sc2_hatchery' && !isOnSc2Creep(p, this.world.actors, this.world.creep)) {
         this.fail(team, '异虫建筑必须建造在菌毯范围内')
+      } else if (!isSc2ZergKind(kind) && !isGasExtractorKind(kind) && footprintTouchesSc2Creep(p, D[kind].r, this.world.actors, this.world.creep)) {
+        this.fail(team, '无法在异虫菌毯上建造建筑')
       } else if (isSc2ProtossKind(kind) && kind !== 'sc2_nexus' && kind !== 'sc2_pylon' && !isInSc2PowerMatrix(p, this.world.actors, team)) {
         this.fail(team, '星灵建筑必须放置在水晶塔灵能矩阵内')
       } else {
@@ -1138,8 +1140,8 @@ export class Sc2Engine {
             this.fail(team, '资源不足，无法建造挂件'); break
           }
           const addonPos = {x: e.x + ADDON_DX, y: e.y + ADDON_DY}
-          if (!siteAllowed(addonKind, addonPos, this.world.actors.filter(a => a !== e), team, this.world.map)) {
-            this.fail(team, '建筑右侧空间不足，可先起飞换位再降落'); break
+          if (!siteAllowed(addonKind, addonPos, this.world.actors.filter(a => a !== e), team, this.world.map, this.world.creep)) {
+            this.fail(team, '建筑右侧空间不足或受菌毯阻挡，可先起飞换位再降落'); break
           }
           this.world.money[team] -= mCost
           this.world.gas[team] -= gCost
@@ -1279,17 +1281,82 @@ export class Sc2Engine {
         }
         case 'build_creep_tumor': {
           if (e.kind !== 'sc2_queen' || !p) break
-          if (!isOnSc2Creep(p, this.world.actors)) {
+          if (!this.world.sees(team, p)) {
+            this.fail(team, '需要在己方视野内铺设菌毯肿瘤'); break
+          }
+          if (!isOnSc2Creep(p, this.world.actors, this.world.creep)) {
             this.fail(team, '菌毯肿瘤必须铺设在已有菌毯上'); break
           }
-          if (!this.world.nav.clear(p, p)) {
+          if (!this.world.nav.clear(p, p) || this.world.actors.some(a => a.hp > 0 && !a.flying && D[a.kind].building && distance(a, p) < D[a.kind].r + 18)) {
             this.fail(team, '此处地形受阻'); break
           }
           e.energy -= 25
           e.spellAnim = 'Spell'; e.spellTicks = 14
           const tumor = this.world.add('sc2_creep_tumor', team, p)
+          tumor.hp = 50
+          tumor.build = 0
+          tumor.started = true
           tumor.burrowed = true
+          tumor.cloaked = true
           this.world.emit('ready', tumor, undefined, 'impact', 'acid')
+          fired = true
+          break
+        }
+        case 'spread_creep_tumor': {
+          if (e.kind !== 'sc2_creep_tumor' || !e.ready || e.tumorSpent || !p) break
+          if (distance(e, p) > (spec.range ?? 320) + 20) {
+            this.fail(team, '超出菌毯肿瘤繁殖射程'); break
+          }
+          if (!this.world.sees(team, p)) {
+            this.fail(team, '只能在当前视野内繁殖子菌毯肿瘤'); break
+          }
+          if (!isOnSc2Creep(p, this.world.actors, this.world.creep)) {
+            this.fail(team, '子菌毯肿瘤必须落在已有菌毯上'); break
+          }
+          if (!this.world.nav.clear(p, p) || this.world.actors.some(a => a.hp > 0 && !a.flying && D[a.kind].building && distance(a, p) < D[a.kind].r + 18)) {
+            this.fail(team, '目标位置受阻'); break
+          }
+          e.tumorSpent = true
+          e.spellAnim = 'Cover Spell'; e.spellTicks = 16
+          const daughter = this.world.add('sc2_creep_tumor', team, p)
+          daughter.hp = 50
+          daughter.build = 0
+          daughter.started = true
+          daughter.burrowed = true
+          daughter.cloaked = true
+          this.world.emit('shot', e, p, 'impact', 'acid')
+          this.world.emit('ready', daughter, undefined, 'impact', 'acid')
+          fired = true
+          break
+        }
+        case 'generate_creep': {
+          if (e.kind !== 'sc2_overlord' && e.kind !== 'sc2_overseer') break
+          e.generatingCreep = true
+          fired = true
+          break
+        }
+        case 'stop_generate_creep': {
+          if (e.kind !== 'sc2_overlord' && e.kind !== 'sc2_overseer') break
+          e.generatingCreep = false
+          e.creepRings = 0
+          e.creepTickAcc = 0
+          fired = true
+          break
+        }
+        case 'uproot_crawler': {
+          if ((e.kind !== 'sc2_spine_crawler' && e.kind !== 'sc2_spore_crawler') || !e.ready || e.uprooted) break
+          e.uprooted = true
+          e.offCreepTicks = 0
+          e.spellAnim = 'Unburrow'; e.spellTicks = Math.round(1.6 * HZ)
+          e.finish(true)
+          this.world.refresh()
+          fired = true
+          break
+        }
+        case 'root_crawler': {
+          if ((e.kind !== 'sc2_spine_crawler' && e.kind !== 'sc2_spore_crawler') || !e.uprooted || !p) break
+          e.finish(true)
+          e.enqueue({action: 'ability', ability: 'root_crawler', x: p.x, y: p.y})
           fired = true
           break
         }
@@ -1707,14 +1774,15 @@ export class Sc2Engine {
         const dest = {x: ord.x, y: ord.y}
         if (this.movement.go(e, dest, 10, 1)) {
           const others = this.world.actors.filter(a => a !== e)
-          if (siteAllowed(e.kind, dest, others, e.team, this.world.map)) {
+          if (siteAllowed(e.kind, dest, others, e.team, this.world.map, this.world.creep)) {
             e.x = dest.x; e.y = dest.y
             e.flying = false
             e.finish(true)
             this.attachNearbyAddon(e)
             this.world.refresh()
           } else {
-            this.fail(e.team, '降落点受阻，无法降落')
+            const onCreep = footprintTouchesSc2Creep(dest, D[e.kind].r, others, this.world.creep)
+            this.fail(e.team, onCreep ? '异虫菌毯阻挡，无法降落建筑' : '降落点受阻，无法降落')
             e.finish(true)
           }
         }
@@ -1726,6 +1794,23 @@ export class Sc2Engine {
 
     // Ground / Static structures
     if (!e.mobile) {
+      // SC2 Zerg off-creep building bleed (~3 HP/s when all supporting creep beneath a non-townhall structure decays)
+      if (
+        e.ready &&
+        isSc2ZergKind(e.kind) &&
+        D[e.kind].building &&
+        e.kind !== 'sc2_hatchery' && e.kind !== 'sc2_lair' && e.kind !== 'sc2_hive' &&
+        e.kind !== 'sc2_extractor' && e.kind !== 'sc2_creep_tumor' && e.kind !== 'sc2_nydus_network'
+      ) {
+        if (!this.world.creep.footprintTouchesCreep(e, D[e.kind].r)) {
+          e.offCreepTicks++
+          if (e.offCreepTicks > HZ) {
+            e.accumulateDamage(3 / HZ, 'impact', 'normal')
+          }
+        } else {
+          e.offCreepTicks = 0
+        }
+      }
       if (isGasExtractorKind(e.kind) && e.ready) {
         this.stepGasChamber(e)
       }
@@ -1741,6 +1826,27 @@ export class Sc2Engine {
 
     // Mobile unit orders: data-driven SC2 XML units step through Sc2DataRuntime
     const action = e.order?.action
+    if (e.uprooted && action === 'ability' && e.order?.ability === 'root_crawler' && e.order.x !== undefined && e.order.y !== undefined) {
+      const dest = {x: e.order.x, y: e.order.y}
+      const creepMult = this.world.creep.hasCreepAt(e.x, e.y) ? 2.5 : 1.0
+      if (distance(e, dest) <= 10 || (e.sc2Data ? this.world.sc2Data.physics.stepMoveTo(e, dest) : this.movement.go(e, dest, 10, creepMult))) {
+        const others = this.world.actors.filter(a => a !== e)
+        if (isOnSc2Creep(dest, others, this.world.creep) && siteAllowed(e.kind, dest, others, e.team, this.world.map, this.world.creep)) {
+          e.x = dest.x
+          e.y = dest.y
+          e.uprooted = false
+          e.offCreepTicks = 0
+          e.spellAnim = 'Burrow'
+          e.spellTicks = Math.round(1.8 * HZ)
+          e.finish(true)
+          this.world.refresh()
+        } else {
+          this.fail(e.team, !isOnSc2Creep(dest, others, this.world.creep) ? '爬虫必须在异虫菌毯上扎根' : '目标点受阻，无法扎根')
+          e.finish(true)
+        }
+      }
+      return
+    }
     if (e.sc2Data && this.world.sc2Data.stepActor(e)) return
     if (action === 'harvest' || action === 'return_cargo' || action === 'build') { this.stepWorker(e); return }
     if (action === 'repair') { this.stepRepair(e); return }

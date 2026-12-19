@@ -2,6 +2,7 @@ import {
   Color, Matrix4, Mesh, ShaderMaterial, Vector3, Vector4
 } from 'three'
 import {fireProfile,FIREBAT} from '../../../units/firebat.ts'
+import {RENDER_ORDER} from '../../render-order.mjs'
 import {volumeVS,volumeFS} from './volume.mjs'
 import {VaporTrail} from './vapor-trail.mjs'
 
@@ -35,6 +36,7 @@ class Embers {
     }
     this.mesh = new Mesh(live.geometry,volumeMaterial(this.inputs))
     this.mesh.name = live.name.replace('Plume_', 'Embers_')
+    this.mesh.renderOrder = RENDER_ORDER.VFX_FLAME
     this.mesh.matrixAutoUpdate = false
     this.mesh.raycast = ()=>{}
     live.parent.add(this.mesh)
@@ -100,6 +102,7 @@ class Stream {
     this.flame = volumeMaterial(this.inputs)
     this.vapor = volumeMaterial({...this.inputs,ventDrift:{value:this.ventDrift}},true)
     this.mesh = new Mesh(asset.box,this.flame)
+    this.mesh.renderOrder = RENDER_ORDER.VFX_FLAME
     this.mesh.matrixAutoUpdate = false
     this.mesh.visible = false
     this.mesh.name = 'Plume_'+suffix
@@ -144,6 +147,7 @@ class Stream {
     if(!this.mesh.visible) return
     const u = this.inputs
     this.mesh.material = steam ? this.vapor : this.flame
+    this.mesh.renderOrder = steam ? RENDER_ORDER.VFX_SMOKE : RENDER_ORDER.VFX_FLAME
     u.clock.value = clock
     u.seed.value = this.side*.47+(steam ? .63 : 0)+entity.id*.113
     // A fast first surge, then a visibly widening front. Only the shader

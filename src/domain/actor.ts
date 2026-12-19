@@ -209,6 +209,12 @@ export class Actor {
   castPoint?: Pos
   castTicks = 0
   liberatorZone?: {x: number, y: number, r: number}
+  creepRings = 0
+  creepTickAcc = 0
+  tumorSpent = false
+  generatingCreep = false
+  uprooted = false
+  offCreepTicks = 0
 
   readonly harvester?: Harvester
   readonly route = new Route()
@@ -293,7 +299,7 @@ export class Actor {
   }
 
   get ready(): boolean { return this.build >= 1 && this.hp > 0 }
-  get mobile(): boolean { return this.flying || !D[this.kind].building }
+  get mobile(): boolean { return this.flying || this.uprooted || !D[this.kind].building }
   get orders(): readonly Order[] { return this.commands }
   get busy(): boolean { return this.commands.length >= 32 }
   get order(): Order | undefined { return this.orders[0] }

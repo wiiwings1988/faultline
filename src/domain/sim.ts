@@ -51,6 +51,7 @@ export class Sim {
       this.sc2Combat = new Sc2Combat(this.world, this.movement)
       this.sc2Opponent = new Sc2Opponent()
       this.sc2Engine.setupMatch()
+      this.world.creep.seedOpeningSources(this.world.actors)
       return
     }
 
@@ -144,6 +145,7 @@ export class Sim {
     for (const drop of this.drops) this.deployMarine(drop.team, drop.at, drop.kind)
     this.drops.length = 0
     if (this.sc2Engine && this.sc2Combat && this.sc2Opponent) {
+      this.world.creep.step(this.world.actors)
       this.sc2Engine.stepTimers()
       if (this.world.tick % HZ === 0) this.sc2Opponent.think(this.world, this.sc2Engine)
       const stepCombat = (a: Actor) => this.sc2Combat!.engage(a)

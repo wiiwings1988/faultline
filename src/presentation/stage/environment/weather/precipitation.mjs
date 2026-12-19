@@ -129,7 +129,7 @@ export class Precipitation {
   }
   this.rain.name='environment.rain.world';this.snow.name='environment.snow.world'
   this.rain.frustumCulled=this.snow.frustumCulled=false
-  this.rain.renderOrder=this.snow.renderOrder=4;root.add(this.rain,this.snow)
+  this.rain.renderOrder=this.snow.renderOrder=24;root.add(this.rain,this.snow)
  }
  update(kind,intensity){
   const amount=Math.pow(intensity,1.2)

@@ -1,5 +1,6 @@
 import {DynamicDrawUsage,InstancedMesh,Matrix4,Vector3} from 'three'
 import {cloudMaterial} from '../../effects/cloud.mjs'
+import {RENDER_ORDER} from '../../render-order.mjs'
 
 // One draw per venting suit. Alternate outlets and reuse a bounded pool.
 // Positions and velocities are in battlefield units, independent of the rig.
@@ -24,6 +25,7 @@ export class VaporTrail {
     const material = cloudMaterial(asset,tint,this.states)
     this.mesh = new InstancedMesh(asset.box,material,capacity)
     this.mesh.name = 'VentTrail'
+    this.mesh.renderOrder = RENDER_ORDER.VFX_SMOKE
     this.mesh.instanceMatrix.setUsage(DynamicDrawUsage)
     this.mesh.raycast = ()=>{}
     this.mesh.count = 0

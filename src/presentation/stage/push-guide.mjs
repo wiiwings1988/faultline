@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {RENDER_ORDER} from '../render-order.mjs'
 import {FIREBAT,fireProfile,groupPushYaw} from '../../units/firebat.ts'
 
 // One common bearing, individual origins and heat. A basic attack has a shorter
@@ -120,7 +121,7 @@ export class PushGuide {
       transparent:true,depthWrite:false})
     this.mesh=new T.Mesh(new T.BufferGeometry(),material)
     this.mesh.name='firebat.push-preview'
-    this.mesh.renderOrder=3
+    this.mesh.renderOrder=RENDER_ORDER.GROUND_GUIDE
     this.mesh.visible=this.mesh.frustumCulled=false
     scene.add(this.mesh)
   }

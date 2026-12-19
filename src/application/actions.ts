@@ -124,6 +124,9 @@ export function controls(
 
   // --- StarCraft II Terran Command Card ---
   const completedSet = new Set(upgrades)
+  const hasLair = allEntities.some(
+    a => a.team === 0 && a.hp > 0 && (a.build ?? 1) >= 1 && (a.kind === 'sc2_lair' || a.kind === 'sc2_hive'),
+  )
 
   // Worker 2-page build submenus (Terran SCV / Zerg Drone / Protoss Probe)
   if (isSc2WorkerKind(first.kind)) {
@@ -169,8 +172,8 @@ export function controls(
     return [cancel]
   }
 
-  // SC2 Terran Structures
-  if (D[first.kind].building && !first.flying) {
+  // SC2 Structures (uprooted Spine / Spore Crawlers act as mobile units!)
+  if (D[first.kind].building && !first.flying && !first.uprooted) {
     const usedKeys = new Set<string>()
     const out: Control[] = []
 
@@ -182,7 +185,10 @@ export function controls(
     const addon = first.addonId !== undefined ? allEntities.find(a => a.id === first.addonId) : undefined
     const parent = first.parentId !== undefined ? allEntities.find(a => a.id === first.parentId) : undefined
 
-    for (const ab of sc2UnitAbilities(first.kind, !!first.flying, !!first.burrowed, !!addon, first.cargoCount ?? 0, completedSet)) {
+    for (const ab of sc2UnitAbilities(
+      first.kind, !!first.flying, !!first.burrowed, !!addon, first.cargoCount ?? 0, completedSet,
+      {tumorSpent: first.tumorSpent, generatingCreep: first.generatingCreep, uprooted: first.uprooted, hasLair},
+    )) {
       out.push(abilityControl(ab, usedKeys))
     }
 
@@ -250,7 +256,10 @@ export function controls(
 
   const seenAbilities = new Set<string>()
   for (const unit of selection) {
-    for (const ab of sc2UnitAbilities(unit.kind, !!unit.flying, !!unit.burrowed, false, unit.cargoCount ?? 0, completedSet)) {
+    for (const ab of sc2UnitAbilities(
+      unit.kind, !!unit.flying, !!unit.burrowed, false, unit.cargoCount ?? 0, completedSet,
+      {tumorSpent: unit.tumorSpent, generatingCreep: unit.generatingCreep, uprooted: unit.uprooted, hasLair},
+    )) {
       if (seenAbilities.has(ab.id)) continue
       seenAbilities.add(ab.id)
       abilityButtons.push(abilityControl(ab, usedKeys))

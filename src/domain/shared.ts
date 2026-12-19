@@ -7,7 +7,7 @@ import {
 
 export type { Sc2Race }
 
-export const W = 2560, H = 1664, HZ = 20
+export const W = 2560, H = 1664, HZ = 20, CREEP_CELL = 32
 export type Scenario = 'classic' | 'training' | 'sc2'
 export type RosterMode = 'custom' | 'sc2'
 export type SkinMode = 'custom' | 'sc2'
@@ -106,7 +106,8 @@ export type Entity = Pos & {
   cargoCount?: number, cargoCap?: number, passengers?: Kind[], addonId?: number, parentId?: number,
   research?: string, morphTarget?: Kind, morphProgress?: number, liberatorZone?: {x: number, y: number, r: number},
   spell?: string, lifeRatio?: number, cooldowns?: Record<string, number>,
-  workers?: number, workersMax?: number
+  workers?: number, workersMax?: number,
+  tumorSpent?: boolean, generatingCreep?: boolean, uprooted?: boolean
 }
 export type DamageKind = 'impact' | 'fire' | 'explosive'
 export type DeathType =
@@ -145,11 +146,25 @@ export type FX = Pos & {
   deathType?: DeathType
 }
 export type ScannerZone = { x: number, y: number, r: number, team: number }
+export type CreepSnapshot = {
+  cols: number
+  rows: number
+  cell: number
+  revision: number
+  runs: number[]
+}
+export type CreepFieldLike =
+  | CreepSnapshot
+  | {
+      hasCreepAt(x: number, y: number): boolean
+      footprintTouchesCreep(p: Pos, radius: number): boolean
+    }
 export type Frame = {
   tick: number, entities: Entity[], money: number, gas?: number, pop: number, cap: number,
   winner: number | null, fx: FX[], note?: string, kills: number, map?:MapId,
   upgrades?: string[], rosterMode?: RosterMode, sweeps?: ScannerZone[],
-  playerRace?: Sc2Race, aiRace?: Sc2Race
+  playerRace?: Sc2Race, aiRace?: Sc2Race,
+  creep?: CreepSnapshot
 }
 
 export function military(e: Pick<Entity, 'kind'>): boolean {
@@ -191,7 +206,28 @@ export function isGasExtractorKind(kind: Kind): boolean {
   return kind === 'sc2_refinery' || kind === 'sc2_extractor' || kind === 'sc2_assimilator'
 }
 
-export function isOnSc2Creep(p: Pos, entities: readonly Footprint[]): boolean {
+export function sampleCreepSnapshotPacked(creep: CreepSnapshot, cx: number, cy: number): number {
+  if (cx < 0 || cy < 0 || cx >= creep.cols || cy >= creep.rows) return 0
+  const target = cy * creep.cols + cx
+  const runs = creep.runs
+  let i = 0
+  while (i < runs.length) {
+    const start = runs[i]
+    const len = runs[i + 1]
+    if (target < start) return 0
+    if (target < start + len) return runs[i + 2 + (target - start)]
+    i += 2 + len
+  }
+  return 0
+}
+
+export function isOnSc2Creep(p: Pos, entities: readonly Footprint[], creep?: CreepFieldLike): boolean {
+  if (creep) {
+    if ('hasCreepAt' in creep) return creep.hasCreepAt(p.x, p.y)
+    const cx = Math.floor(p.x / creep.cell)
+    const cy = Math.floor(p.y / creep.cell)
+    return (sampleCreepSnapshotPacked(creep, cx, cy) & 63) >= 16
+  }
   for (const e of entities) {
     if (e.hp <= 0 || e.started === false || (e.build ?? 1) < 1) continue
     if (e.kind === 'sc2_hatchery' || e.kind === 'sc2_lair' || e.kind === 'sc2_hive') {
@@ -201,6 +237,34 @@ export function isOnSc2Creep(p: Pos, entities: readonly Footprint[]): boolean {
     }
   }
   return false
+}
+
+export function footprintTouchesSc2Creep(
+  p: Pos,
+  radius: number,
+  entities: readonly Footprint[],
+  creep?: CreepFieldLike,
+): boolean {
+  if (creep) {
+    if ('footprintTouchesCreep' in creep) return creep.footprintTouchesCreep(p, radius)
+    const pad = Math.max(12, radius - 6)
+    const minCx = Math.max(0, Math.floor((p.x - pad) / creep.cell))
+    const maxCx = Math.min(creep.cols - 1, Math.floor((p.x + pad) / creep.cell))
+    const minCy = Math.max(0, Math.floor((p.y - pad) / creep.cell))
+    const maxCy = Math.min(creep.rows - 1, Math.floor((p.y + pad) / creep.cell))
+    const r2 = (pad + creep.cell * 0.35) ** 2
+    for (let cy = minCy; cy <= maxCy; cy++) {
+      const y = (cy + 0.5) * creep.cell
+      for (let cx = minCx; cx <= maxCx; cx++) {
+        const x = (cx + 0.5) * creep.cell
+        if ((x - p.x) ** 2 + (y - p.y) ** 2 <= r2) {
+          if ((sampleCreepSnapshotPacked(creep, cx, cy) & 63) >= 16) return true
+        }
+      }
+    }
+    return false
+  }
+  return isOnSc2Creep(p, entities)
 }
 
 export function isInSc2PowerMatrix(p: Pos, entities: readonly Footprint[], team: number): boolean {
@@ -231,8 +295,16 @@ export function findOpenGeyser(p: Pos, entities: readonly Footprint[], maxDist =
 }
 
 // The preview sees only known entities. The authoritative check also sees hidden blockers.
-export function siteAllowed(kind: Kind, p: Pos, entities: readonly Footprint[], team = 0, map:MapId = 'training'): boolean {
+export function siteAllowed(
+  kind: Kind,
+  p: Pos,
+  entities: readonly Footprint[],
+  team = 0,
+  map: MapId = 'training',
+  creep?: CreepFieldLike,
+): boolean {
   if (!D[kind]?.building || kind === 'ore' || kind === 'sc2_mineral' || kind === 'sc2_geyser') return false
+  const r = D[kind].r
   if (isGasExtractorKind(kind)) {
     const geyser = findOpenGeyser(p, entities)
     return !!geyser && visibleTo(team, geyser, entities, map)
@@ -240,7 +312,17 @@ export function siteAllowed(kind: Kind, p: Pos, entities: readonly Footprint[], 
   if (
     isSc2ZergKind(kind) &&
     kind !== 'sc2_hatchery' && kind !== 'sc2_extractor' && kind !== 'sc2_creep_tumor' &&
-    !isOnSc2Creep(p, entities)
+    !isOnSc2Creep(p, entities, creep)
+  ) {
+    return false
+  }
+  // SC2 CFootprint default Negative=Creep: non-Zerg structures (except gas extractors) cannot be built or landed on creep
+  if (
+    isSc2Kind(kind) &&
+    !isSc2ZergKind(kind as string) &&
+    !isGasExtractorKind(kind) &&
+    creep !== undefined &&
+    footprintTouchesSc2Creep(p, r, entities, creep)
   ) {
     return false
   }
@@ -251,7 +333,6 @@ export function siteAllowed(kind: Kind, p: Pos, entities: readonly Footprint[], 
   ) {
     return false
   }
-  const r = D[kind].r
   const blocked = (q: Pos, radius: number) => Math.hypot(q.x - p.x, q.y - p.y) < r + radius + 12
   const {width,height}=mapSize(map)
   const sc2Mode = isSc2Kind(kind)

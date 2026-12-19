@@ -6,6 +6,7 @@ import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js'
 import {D} from '../../domain/shared.ts'
 import {SC2_SCALE, SC2_TERRAN_STATS, isSc2Kind, isSc2ProtossKind, isSc2ZergKind} from '../../units/sc2-terran.ts'
 import {sc2AttackActorForWeapon, sc2DataActorForKind, sc2DataUnitForKind} from '../../units/sc2-gamedata.generated.ts'
+import {RENDER_ORDER} from '../render-order.mjs'
 import {SC2_MODEL_PACKS} from './manifest.ts'
 
 export function isBiologicalKind(kind) {
@@ -219,6 +220,7 @@ export class Sc2VfxRuntime {
       rotation: cfg.rotation ?? 0,
     })
     const sp = new T.Sprite(mat)
+    sp.renderOrder = cfg.renderOrder ?? (cfg.additive ? RENDER_ORDER.VFX_GLOW : RENDER_ORDER.VFX_SMOKE)
     sp.position.set(cfg.x, cfg.y, cfg.z)
     sp.scale.set(cfg.size0, cfg.size0, 1)
     if (this.#lastDrawTime > 0 && cfg.born > this.#lastDrawTime + 1e-4) {
@@ -398,6 +400,7 @@ export class Sc2VfxRuntime {
       side: T.DoubleSide,
     })
     const outerMesh = new T.Mesh(this.#axialCenterGeo, outerMat)
+    outerMesh.renderOrder = RENDER_ORDER.VFX_PROJECTILE
     outerMesh.scale.set(width * 1.25, width * 1.25, len)
     group.add(outerMesh)
 
@@ -414,6 +417,7 @@ export class Sc2VfxRuntime {
         side: T.DoubleSide,
       })
       coreMesh = new T.Mesh(this.#axialCenterGeo, coreMat)
+      coreMesh.renderOrder = RENDER_ORDER.VFX_GLOW
       coreMesh.scale.set(width * 0.68, width * 0.68, len)
       group.add(coreMesh)
       mats.push(coreMat)
@@ -442,6 +446,7 @@ export class Sc2VfxRuntime {
       side: T.DoubleSide,
     })
     const outerMesh = new T.Mesh(this.#axialForwardGeo, outerMat)
+    outerMesh.renderOrder = RENDER_ORDER.VFX_PROJECTILE
     outerMesh.scale.set(width, width, length)
 
     const coreMat = new T.MeshBasicMaterial({
@@ -454,6 +459,7 @@ export class Sc2VfxRuntime {
       side: T.DoubleSide,
     })
     const coreMesh = new T.Mesh(this.#axialForwardGeo, coreMat)
+    coreMesh.renderOrder = RENDER_ORDER.VFX_GLOW
     coreMesh.scale.set(width * 0.62, width * 0.62, length * 0.85)
 
     group.add(outerMesh, coreMesh)
@@ -498,6 +504,7 @@ export class Sc2VfxRuntime {
               side: T.DoubleSide,
             })
             const wakeMesh = new T.Mesh(this.#axialForwardGeo, wakeMat)
+            wakeMesh.renderOrder = RENDER_ORDER.VFX_PROJECTILE
             // Place tail at -wLen..0 so v=0 (tapered tail) is at -wLen and v=1 (bright head) meets the warhead at z=0
             wakeMesh.position.z = -wLen * 0.92
             wakeMesh.scale.set(wWidth, wWidth, wLen)
@@ -528,6 +535,7 @@ export class Sc2VfxRuntime {
         side: T.DoubleSide,
       })
       const outerBolt = new T.Mesh(this.#axialCenterGeo, outerMat)
+      outerBolt.renderOrder = RENDER_ORDER.VFX_PROJECTILE
       outerBolt.scale.set(w, w, l)
       root.add(outerBolt)
       matsToDispose.push(outerMat)
@@ -543,6 +551,7 @@ export class Sc2VfxRuntime {
           side: T.DoubleSide,
         })
         const coreBolt = new T.Mesh(this.#axialCenterGeo, coreMat)
+        coreBolt.renderOrder = RENDER_ORDER.VFX_GLOW
         coreBolt.scale.set(w * 0.58, w * 0.58, l * 0.92)
         root.add(coreBolt)
         matsToDispose.push(coreMat)
@@ -1025,11 +1034,16 @@ export class Sc2VfxRuntime {
 
     if ((style === 'flame' || style === 'blue_flame') && f.tx !== undefined) {
       const isBlue = style === 'blue_flame'
-      // Directional flame tongue stretching cleanly from nozzle startVec straight along dir to endVec
+      // Lift & bias flame endpoint slightly toward the camera (+Y, +Z) so flamethrowers engulfing tall 3/4 structures
+      // wash visibly across the building face instead of plunging into the opaque center at y=16
+      const flameEnd = endVec.clone()
+      flameEnd.y += 14
+      flameEnd.z += 12
+      // Directional flame tongue stretching cleanly from nozzle startVec straight along dir to flameEnd
       this.#spawnTexturedBeam(
         scene,
         startVec,
-        endVec,
+        flameEnd,
         isBlue ? 'firestreak7blue' : 'lazerbolt1_orange_lines1',
         isBlue ? 0x1478ff : 0xff5410,
         18.0,
@@ -1043,7 +1057,7 @@ export class Sc2VfxRuntime {
         : (this.getFrames('flame4saturated', 1, 1) ?? this.getFrames('flame3_r1', 2, 2))
       const smokeFrames = this.getFrames('smokelit', 1, 1)
       if (!frames?.length) return true
-      const delta = endVec.clone().sub(startVec)
+      const delta = flameEnd.clone().sub(startVec)
       const next = makeRng(seed, time)
       for (let i = 0; i < 8; i++) {
         const frac = (i + 1) / 8
@@ -1054,10 +1068,11 @@ export class Sc2VfxRuntime {
           frames,
           frame0: i % frames.length,
           additive: false,
+          renderOrder: RENDER_ORDER.VFX_FLAME,
           colorHex: isBlue ? (i < 4 ? 0x3eb8ff : 0x1468ff) : (i < 4 ? 0xff9d24 : 0xff420e),
           x: startVec.x + delta.x * frac * 0.28,
-          y: startVec.y,
-          z: startVec.z + delta.z * frac * 0.28,
+          y: startVec.y + frac * 6,
+          z: startVec.z + delta.z * frac * 0.28 + frac * 8,
           vx: delta.x * frac * travel + (next() - 0.5) * 14,
           vy: 8 + i * 2.2,
           vz: delta.z * frac * travel + (next() - 0.5) * 14,
@@ -1281,6 +1296,7 @@ export class Sc2VfxRuntime {
         side: T.DoubleSide,
       })
       const outerMesh = new T.Mesh(this.#axialCenterGeo, outerMat)
+      outerMesh.renderOrder = RENDER_ORDER.VFX_PROJECTILE
       outerMesh.scale.set(9.5, 9.5, segLen)
 
       const coreMat = new T.MeshBasicMaterial({
@@ -1293,6 +1309,7 @@ export class Sc2VfxRuntime {
         side: T.DoubleSide,
       })
       const coreMesh = new T.Mesh(this.#axialCenterGeo, coreMat)
+      coreMesh.renderOrder = RENDER_ORDER.VFX_GLOW
       coreMesh.scale.set(5.2, 5.2, segLen * 0.92)
 
       group.add(outerMesh, coreMesh)
@@ -1358,10 +1375,16 @@ export class Sc2VfxRuntime {
     const isFlesh = isBiologicalKind(victimKind) && (!act || !!act.fleshModelKey || f.cause === 'impact')
 
     const next = makeRng(f.subject.id || 1, time)
-    const hitAngle = (next() - 0.5) * Math.PI * 1.4
-    const hitX = f.x + Math.cos(hitAngle) * radius * 0.45
-    const hitZ = f.y + Math.sin(hitAngle) * radius * 0.45
-    const hitY = groundY + Math.max(11, radius * 0.85) + (next() - 0.5) * 6
+    const isLargeHull = Boolean(D[victimKind]?.building) || radius >= 30
+    // Bias structure impacts onto the camera-facing front/outer shell (+Z South, +Y upper armor)
+    // so the building's own opaque 3D hull never occludes bullet sparks or scorching fire bursts
+    const hitAngle = isLargeHull
+      ? Math.PI * 0.5 + (next() - 0.5) * Math.PI * 0.85
+      : (next() - 0.5) * Math.PI * 1.4
+    const shellReach = isLargeHull ? radius * 0.72 : radius * 0.45
+    const hitX = f.x + Math.cos(hitAngle) * shellReach
+    const hitZ = f.y + Math.sin(hitAngle) * shellReach
+    const hitY = groundY + (isLargeHull ? Math.max(22, radius * 0.74) : Math.max(11, radius * 0.85)) + (next() - 0.5) * 6
 
     let handled = false
     if (weaponEffect) {
@@ -2160,6 +2183,7 @@ export class Sc2VfxRuntime {
           blending: T.AdditiveBlending,
         })
         const sp = new T.Sprite(mat)
+        sp.renderOrder = RENDER_ORDER.VFX_GLOW
         holder.add(sp)
         blobs.push({sp, mat, phase: i * 1.57})
       }
@@ -2174,6 +2198,7 @@ export class Sc2VfxRuntime {
         opacity: 0.45,
       })
       vapor = new T.Sprite(vmat)
+      vapor.renderOrder = RENDER_ORDER.VFX_SMOKE
       holder.add(vapor)
     }
 
@@ -2237,6 +2262,7 @@ export class Sc2VfxRuntime {
         blending: T.AdditiveBlending,
       })
       const sp = new T.Sprite(mat)
+      sp.renderOrder = RENDER_ORDER.VFX_GLOW
       holder.add(sp)
       arcs.push({sp, mat, phase: i * 1.61})
     }
@@ -2289,6 +2315,7 @@ export class Sc2VfxRuntime {
         blending: T.AdditiveBlending,
       })
       const sp = new T.Sprite(mat)
+      sp.renderOrder = RENDER_ORDER.VFX_FLAME
       holder.add(sp)
       flames.push({sp, mat, phase: i * 1.57})
     }
@@ -2302,6 +2329,7 @@ export class Sc2VfxRuntime {
         opacity: 0.5,
       })
       smoke = new T.Sprite(smat)
+      smoke.renderOrder = RENDER_ORDER.VFX_SMOKE
       holder.add(smoke)
     }
 

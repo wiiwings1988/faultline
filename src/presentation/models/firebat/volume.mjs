@@ -391,6 +391,12 @@ void main(){
   // object in front must not be covered by the empty bounding box.
   float sampleIndex=firstSurface<0.?float(N)*.5:firstSurface;
   vec3 surface=entry-vec3(0.,0.,.5)+dir*(start+(sampleIndex+offset)*stepSize);
+#ifndef VAPOR
+  // Pull burning attack-flame depth toward the camera along -dir past target building hulls
+  // (up to ~166 world units = 12.8 suit metres) so tall 3/4 structures being torched never
+  // swallow or cover the flame jet from any angle, while keeping z~0 anchored at the gauntlets.
+  surface-=dir*(smoothstep(.03,.18,mid.z)*12.8);
+#endif
   vec4 clip=projectionMatrix*modelViewMatrix*vec4(surface,1.);
   gl_FragDepth=clamp(.5+.5*clip.z/clip.w,0.,1.);
 #ifdef VAPOR

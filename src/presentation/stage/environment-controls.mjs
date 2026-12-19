@@ -224,7 +224,15 @@ export class EnvironmentControls {
     bind('environment-thunder','input','thunder',e=>Number(e.value)/100)
     bind('environment-weather-visible','change','weatherVisible',e=>e.checked)
     bind('environment-vegetation','change','vegetation',e=>e.checked)
-    bind('environment-creep','change','creep',e=>e.checked)
+    this.root.querySelector('#environment-creep').addEventListener('change',e=>{
+      const s=this.snapshot(),checked=e.target.checked
+      if(s.diagnostics?.liveCreep){
+        configure({liveCreep:checked})
+      }else{
+        configure({creep:checked,liveCreep:checked})
+      }
+      this.refresh()
+    },options)
     bind('environment-fog','change','fogVisible',e=>e.checked)
     this.refresh()
   }
@@ -278,7 +286,9 @@ export class EnvironmentControls {
     if(relief)for(const button of q('storm-views').querySelectorAll('button')){
       button.disabled=!stormRegion(map).views[button.dataset.focus]
     }
-    q('creep').disabled=map!=='training'
+    const hasLiveCreep=!!s.diagnostics?.liveCreep
+    const sc2Capable=!!s.diagnostics?.sc2CreepCapable
+    q('creep').disabled=map!=='training'&&!hasLiveCreep&&!sc2Capable
     q('scene').querySelector('[value="terrain"]').textContent=relief?'风暴矿脊':map==='coastal'?'海岸地表':'矿区地表'
     const scene=s.scene==='terrain'?(map==='local'?'本地布局':map==='storm'?'风暴矿脊':map==='coastal'?'断潮矿湾':'矿区地表'):'坐标白盒'
     const weather={clear:'晴天',rain:'降雨',snow:'降雪',sand:'沙尘暴',wind:'阵风'}[s.weather]??'晴天'
@@ -292,7 +302,7 @@ export class EnvironmentControls {
     for(const [id,value,text] of [['wind',wind,wind+'%'],['direction',direction,direction+'°'],['intensity',intensity,intensity+'%'],['thunder',thunder,thunder+'%']]){q(id).value=value;q(id+'-value').textContent=text}
     q('weather-visible').checked=s.weatherVisible!==false
     q('vegetation').checked=s.vegetation!==false
-    q('creep').checked=!!s.creep
+    q('creep').checked=hasLiveCreep?s.diagnostics.liveCreepVisible!==false:!!s.creep
     q('fog').checked=s.fogVisible!==false
     this.root.querySelector('#gm-summary').textContent=s.scene==='whitebox'?scene:scene+' · '+(s.weatherVisible===false?'天气已隐藏':weather)
     q('message').dataset.error=String(!!s.error)

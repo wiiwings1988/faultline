@@ -75,7 +75,7 @@ export class SandVolume {
   const uniforms={...windUniforms,noiseMap:{value:noiseTexture()},sceneDepth:{value:null},inverseProjection:{value:new T.Matrix4()},cameraWorld:{value:new T.Matrix4()},viewport:{value:new T.Vector2(1920,1080)},extent:{value:new T.Vector2(width,height)},rayDirection:{value:new T.Vector3(0,-.64,-.76)},sunDirection:{value:new T.Vector3(-.4,.8,-.3)},sunColor:{value:new T.Color(1,1,1)},intensity:{value:.72},snowMode:{value:0},hasDepth:{value:0}}
   this.material=new T.ShaderMaterial({uniforms,vertexShader:vs,fragmentShader:fs,transparent:true,depthWrite:false,depthTest:false,toneMapped:false})
   uniforms.reliefSize={value:new T.Vector2()};uniforms.reliefMap={value:null}
-  this.mesh=new T.Mesh(new T.BoxGeometry(width+240,440,height+240),this.material);this.mesh.position.set(width*.5,220,height*.5);this.mesh.renderOrder=3;this.mesh.name='environment.weather.volume';root.add(this.mesh)
+  this.mesh=new T.Mesh(new T.BoxGeometry(width+240,440,height+240),this.material);this.mesh.position.set(width*.5,220,height*.5);this.mesh.renderOrder=25;this.mesh.name='environment.weather.volume';root.add(this.mesh)
  }
  update(kind,intensity,camera,scene){
   const u=this.material.uniforms;this.mesh.visible=kind==='sand'||kind==='snow'&&intensity>.6;u.intensity.value=intensity;u.snowMode.value=kind==='snow'?1:0

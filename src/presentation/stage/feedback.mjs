@@ -1,6 +1,7 @@
 import * as T from 'three'
-import {D, findOpenGeyser, isGasExtractorKind, siteAllowed, hasRelief} from '../../domain/shared.ts'
+import {D, findOpenGeyser, isGasExtractorKind, isOnSc2Creep, siteAllowed, hasRelief} from '../../domain/shared.ts'
 import {SC2_ABILITIES, isSc2ProtossKind, isSc2ZergKind} from '../../units/sc2-terran.ts'
+import {RENDER_ORDER} from '../render-order.mjs'
 import {PushGuide} from './push-guide.mjs'
 
 function ribbon(a, b, r, color) {
@@ -79,6 +80,7 @@ export class Effects {
       mesh.position.set(f.x, floor + (ready ? 2 : 16), f.y)
       if (ready) mesh.rotation.x = -Math.PI / 2
     }
+    mesh.renderOrder = ready ? RENDER_ORDER.GROUND_GUIDE : RENDER_ORDER.VFX_PROJECTILE
     this.#pushItem({
       mesh, t, ready,
       life: blast ? .48 : ready ? .5 : mine ? .22 : .14,
@@ -119,11 +121,13 @@ export class Guides {
     this.scene = scene
     this.sc2 = sc2Factory
     this.push = new PushGuide(scene)
+    this.lines.renderOrder = RENDER_ORDER.GROUND_GUIDE
     scene.add(this.lines)
     this.disc = new T.Mesh(
       new T.RingGeometry(.09, 1, 48, 10),
       new T.MeshBasicMaterial({transparent: true, opacity: .42, depthWrite: false}),
     )
+    this.disc.renderOrder = RENDER_ORDER.GROUND_GUIDE
     this.disc.rotation.x = -Math.PI / 2
     scene.add(this.disc)
 
@@ -131,7 +135,7 @@ export class Guides {
       new T.PlaneGeometry(2, 2).rotateX(-Math.PI / 2),
       new T.MeshBasicMaterial({transparent: true, opacity: 0.16, depthWrite: false}),
     )
-    this.gridPad.renderOrder = 12
+    this.gridPad.renderOrder = RENDER_ORDER.PLACEMENT_PAD
     this.gridPad.visible = false
     scene.add(this.gridPad)
   }
@@ -165,6 +169,7 @@ export class Guides {
       const dt = this.#lastPreviewTime === null ? 0.016 : Math.max(0, Math.min(0.1, time - this.#lastPreviewTime))
       this.#lastPreviewTime = time
       this.#previewHolo.root.position.set(pos.x, groundY, pos.y)
+      this.#previewHolo.root.rotation.y = this.sc2.buildingFacingYaw?.(kind) ?? 0
       this.#previewHolo.update({
         dt,
         opacity: allowed ? null : 0.68,
@@ -202,6 +207,7 @@ export class Guides {
       const geo = new T.BufferGeometry()
       geo.setAttribute('position', new T.BufferAttribute(new Float32Array(3 * 66), 3))
       line = new T.Line(geo, new T.LineBasicMaterial())
+      line.renderOrder = RENDER_ORDER.GROUND_GUIDE
       line.frustumCulled = false
       this.lines.add(line)
     }
@@ -255,21 +261,14 @@ export class Guides {
       const kind = mode.slice(6), r = D[kind].r
       const snappedGeyser = isGasExtractorKind(kind) ? findOpenGeyser(cursor, frame.entities) : undefined
       const previewPos = snappedGeyser ?? cursor
-      const allowed = siteAllowed(kind, cursor, frame.entities, 0, frame.map)
+      const allowed = siteAllowed(kind, cursor, frame.entities, 0, frame.map, frame.creep)
       const color = allowed ? 0x098758 : 0xcf2a19
-      // Show friendly Pylon power fields when placing Protoss structures, or Creep rings when placing Zerg structures!
+      // Show friendly Pylon power fields when placing Protoss structures!
       if (isSc2ProtossKind(kind) && kind !== 'sc2_nexus' && kind !== 'sc2_pylon' && kind !== 'sc2_assimilator') {
         for (const e of frame.entities) {
           if (e.team === 0 && e.hp > 0 && (e.build ?? 1) >= 1) {
             if (e.kind === 'sc2_pylon') this.circle(e, 212, 0x2fb9ff)
             else if (e.kind === 'sc2_warp_prism_phasing') this.circle(e, 132, 0x2fb9ff)
-          }
-        }
-      } else if (isSc2ZergKind(kind) && kind !== 'sc2_hatchery' && kind !== 'sc2_extractor') {
-        for (const e of frame.entities) {
-          if (e.hp > 0 && (e.build ?? 1) >= 1) {
-            if (e.kind === 'sc2_hatchery' || e.kind === 'sc2_lair' || e.kind === 'sc2_hive') this.circle(e, 336, 0x8b4fe8)
-            else if (e.kind === 'sc2_creep_tumor') this.circle(e, 296, 0x8b4fe8)
           }
         }
       }
@@ -294,12 +293,23 @@ export class Guides {
     } else if (cursor && mode.startsWith('ability:')) {
       const ab = SC2_ABILITIES[mode.slice(8)]
       if (ab?.radius) this.circle(cursor, ab.radius, 0x45c8ff)
-      else if (mode === 'ability:land_building' && selection[0]) {
+      else if ((mode === 'ability:land_building' || mode === 'ability:root_crawler') && selection[0]) {
         const kind = selection[0].kind, r = D[kind].r
-        const ok = siteAllowed(kind, cursor, frame.entities.filter(a => a.id !== selection[0].id), 0, frame.map)
+        const others = frame.entities.filter(a => a.id !== selection[0].id)
+        const ok = siteAllowed(kind, cursor, others, 0, frame.map, frame.creep) &&
+          (mode !== 'ability:root_crawler' || isOnSc2Creep(cursor, others, frame.creep))
         usedHoloPreview = this.#syncHoloPreview(kind, cursor, ok, time)
         if (!usedHoloPreview) {
           this.circle(cursor, r, ok ? 0x098758 : 0xcf2a19)
+        }
+      } else if ((mode === 'ability:build_creep_tumor' || mode === 'ability:spread_creep_tumor') && selection[0]) {
+        const range = ab?.range ?? 320
+        this.circle(selection[0], range, 0x9b5cf6)
+        const ok = isOnSc2Creep(cursor, frame.entities, frame.creep) &&
+          (mode !== 'ability:spread_creep_tumor' || Math.hypot(cursor.x - selection[0].x, cursor.y - selection[0].y) <= range + 20)
+        usedHoloPreview = this.#syncHoloPreview('sc2_creep_tumor', cursor, ok, time)
+        if (!usedHoloPreview) {
+          this.circle(cursor, D.sc2_creep_tumor.r, ok ? 0x098758 : 0xcf2a19)
         }
       }
     }

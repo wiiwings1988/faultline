@@ -779,7 +779,7 @@ export const SC2_TERRAN_STATS: Record<Sc2TerranKind, Sc2UnitSpec> = {
     r: 48, cost: 150, gas: 200, building: true, prereq: ['sc2_hive'],
   }),
   sc2_creep_tumor: xmlUnitSpec('sc2_creep_tumor', 'CreepTumorBurrowed', '菌毯肿瘤', 'zerg', {
-    r: 20, cost: 0, gas: 0, building: true, permanentCloak: true,
+    r: 20, cost: 0, gas: 0, time: 15, sight: G(11), building: true, permanentCloak: true,
   }),
 
   // --- Protoss Units, Morphs & Summons ---
@@ -1033,6 +1033,11 @@ export const SC2_ABILITIES: Record<string, Sc2AbilitySpec> = {
   spawn_larva: {id: 'spawn_larva', name: '孵化幼虫 (+3幼虫)', icon: 'larva', key: 'V', targeting: 'unit', energy: 25, range: G(4)},
   transfusion: {id: 'transfusion', name: '输血 (+125生物生命)', icon: 'queen', key: 'T', targeting: 'unit', energy: 50, range: G(7)},
   build_creep_tumor: {id: 'build_creep_tumor', name: '铺设菌毯肿瘤', icon: 'creep_tumor', key: 'C', targeting: 'point', energy: 25, range: G(10)},
+  spread_creep_tumor: {id: 'spread_creep_tumor', name: '繁殖子菌毯肿瘤（单次消耗）', icon: 'creep_tumor', key: 'C', targeting: 'point', range: G(10)},
+  generate_creep: {id: 'generate_creep', name: '排泄菌毯（静止时铺毯）', icon: 'overlord', key: 'C', targeting: 'instant', reqBuilding: 'sc2_lair'},
+  stop_generate_creep: {id: 'stop_generate_creep', name: '停止排泄菌毯', icon: 'overlord', key: 'C', targeting: 'instant'},
+  uproot_crawler: {id: 'uproot_crawler', name: '拔根移动（毯上2.5倍移速）', icon: 'spine_crawler', key: 'R', targeting: 'instant'},
+  root_crawler: {id: 'root_crawler', name: '扎根菌毯（恢复攻击形态）', icon: 'spine_crawler', key: 'R', targeting: 'point'},
   corrosive_bile: {id: 'corrosive_bile', name: '腐蚀胆汁 (60范围伤害)', icon: 'ravager', key: 'C', targeting: 'point', cd: 7, range: G(9), radius: 34},
   spawn_locusts: {id: 'spawn_locusts', name: '孵化蝗虫 x2', icon: 'locust', key: 'C', targeting: 'point', cd: 28, range: G(14)},
   fungal_growth: {id: 'fungal_growth', name: '真菌增生 (减速+30伤害)', icon: 'infestor', key: 'F', targeting: 'point', energy: 75, range: G(10), radius: 72},
@@ -1388,6 +1393,7 @@ export function sc2UnitAbilities(
   hasAddon: boolean,
   cargoCount: number,
   completedUpgrades: ReadonlySet<string>,
+  opts?: {tumorSpent?: boolean; generatingCreep?: boolean; uprooted?: boolean; hasLair?: boolean},
 ): readonly Sc2AbilitySpec[] {
   switch (kind) {
     // Terran
@@ -1466,14 +1472,26 @@ export function sc2UnitAbilities(
       return [SC2_ABILITIES.burrow_lurker]
     case 'sc2_lurker_burrowed':
       return [SC2_ABILITIES.unburrow_lurker]
-    case 'sc2_overlord':
-      return cargoCount > 0
-        ? [SC2_ABILITIES.morph_overseer, SC2_ABILITIES.unload_all]
-        : [SC2_ABILITIES.morph_overseer]
+    case 'sc2_overlord': {
+      const list: Sc2AbilitySpec[] = [SC2_ABILITIES.morph_overseer]
+      if (opts?.generatingCreep) list.push(SC2_ABILITIES.stop_generate_creep)
+      else if (opts?.hasLair !== false) list.push(SC2_ABILITIES.generate_creep)
+      if (cargoCount > 0) list.push(SC2_ABILITIES.unload_all)
+      return list
+    }
+    case 'sc2_overseer':
+      return opts?.generatingCreep
+        ? [SC2_ABILITIES.stop_generate_creep]
+        : [SC2_ABILITIES.generate_creep]
     case 'sc2_corruptor':
       return [SC2_ABILITIES.morph_brood_lord]
     case 'sc2_queen':
       return [SC2_ABILITIES.spawn_larva, SC2_ABILITIES.transfusion, SC2_ABILITIES.build_creep_tumor]
+    case 'sc2_creep_tumor':
+      return opts?.tumorSpent ? [] : [SC2_ABILITIES.spread_creep_tumor]
+    case 'sc2_spine_crawler':
+    case 'sc2_spore_crawler':
+      return [opts?.uprooted ? SC2_ABILITIES.root_crawler : SC2_ABILITIES.uproot_crawler]
     case 'sc2_swarm_host':
       return [SC2_ABILITIES.spawn_locusts]
     case 'sc2_infestor':

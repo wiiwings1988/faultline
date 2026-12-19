@@ -110,6 +110,9 @@ export class Observer {
         view.morphProgress = Math.min(1, Math.max(0, 1 - e.morphTicks / e.morphTotal))
       }
       if (e.liberatorZone) view.liberatorZone = {...e.liberatorZone}
+      if (e.tumorSpent) view.tumorSpent = true
+      if (e.generatingCreep) view.generatingCreep = true
+      if (e.uprooted) view.uprooted = true
     }
     if (e.firebat) {
       view.firebat = e.firebat.snapshot()
@@ -213,6 +216,8 @@ export class Observer {
       if (world.sweeps.length) {
         base.sweeps = world.sweeps.map(s => ({x: s.x, y: s.y, r: s.r, team: s.team}))
       }
+      const creepSnap = world.creep.projectForTeam(team, world.actors, world.sweeps)
+      if (creepSnap) base.creep = creepSnap
     }
     return base
   }

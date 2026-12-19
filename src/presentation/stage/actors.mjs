@@ -12,6 +12,7 @@ import {Casualty} from '../effects/casualty.mjs'
 import {Impacts} from '../effects/impacts.mjs'
 import {profiles, response} from '../effects/responses.mjs'
 import {readSoles} from './foot-contacts.mjs'
+import {RENDER_ORDER} from '../render-order.mjs'
 
 export const FLY_ELEVATION = 62
 
@@ -112,7 +113,7 @@ export class ActorLayer {
       shadow = new T.Mesh(relief ? new T.PlaneGeometry(2, 2, steps, steps).rotateX(-Math.PI / 2) : this.contact, this.shade)
       shadow.scale.setScalar(D[e.kind].r * 1.46)
       shadow.position.y = .48
-      shadow.renderOrder = 2
+      shadow.renderOrder = RENDER_ORDER.GROUND_DECAL
       shadow.visible = e.started !== false
       base.add(shadow)
     }

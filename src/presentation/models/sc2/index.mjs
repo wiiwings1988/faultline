@@ -12,6 +12,7 @@ import {
   sc2AttackActorForWeapon, sc2DataActorForKind, sc2DataUnitForKind,
 } from '../../../units/sc2-gamedata.generated.ts'
 import {SC2_MODEL_PACKS, SC2_PLACEMENT_MODELS} from '../../sc2/manifest.ts'
+import {RENDER_ORDER} from '../../render-order.mjs'
 import {Sc2VfxRuntime} from '../../sc2/vfx-runtime.mjs'
 
 const TEAM_COLORS = [
@@ -105,7 +106,7 @@ export function sc2BuildingFacingYaw(kind) {
 export function sc2ChassisHeading(e) {
   if (e.kind === 'ore' || e.kind === 'sc2_mineral') return e.id * 1.725
   if (e.kind === 'sc2_geyser') return 0
-  if (D[e.kind]?.building && e.kind !== 'turret') return sc2BuildingFacingYaw(e.kind)
+  if (D[e.kind]?.building && e.kind !== 'turret' && !e.uprooted) return sc2BuildingFacingYaw(e.kind)
   if (
     e.kind === 'sc2_siege_tank' || e.kind === 'sc2_siege_tank_sieged' ||
     e.kind === 'sc2_cyclone' || e.kind === 'sc2_thor' || e.kind === 'sc2_liberator_ag'
@@ -470,6 +471,7 @@ function compileTeamMaterial(sourceMat, team, cloaked = false, kind = '') {
   const isStructure = Boolean(D[kind]?.building && kind !== 'sc2_mineral' && kind !== 'sc2_geyser')
   const isCrystal = Boolean(sourceMat.userData?.sc2Crystal)
   const isAdditive = Boolean(sourceMat.userData?.sc2Additive)
+  const isTeamEmissive = Boolean(sourceMat.userData?.sc2TeamEmissive)
   const decalKind = sourceMat.userData?.sc2Decal ?? ''
   const decalUniform = decalKind === 'terran'
     ? _sc2DecalUniforms.terran
@@ -505,6 +507,11 @@ function compileTeamMaterial(sourceMat, team, cloaked = false, kind = '') {
     } else {
       mat.envMapIntensity = 0.62
       scaleNormalMap(mat, 1.50)
+    }
+    if (isTeamEmissive && mat.emissiveMap) {
+      // M3 emisBlendType=4 (TeamColorEmissiveAdd): tint crane indicator LEDs & team-colored bioluminescent sacs by player color
+      mat.emissive.copy(tint).lerp(new T.Color(0xffffff), 0.16)
+      mat.emissiveIntensity = isZerg ? 0.45 : 0.85
     }
   }
 
@@ -778,7 +785,7 @@ function createSc2HologramRig(gltf, kind, packKey) {
     })
     ownedMaterials.push(depthMat)
     node.material = depthMat
-    node.renderOrder = 14
+    node.renderOrder = RENDER_ORDER.HOLO_DEPTH_PREPASS
     node.castShadow = false
     node.receiveShadow = false
     node.frustumCulled = false
@@ -798,7 +805,7 @@ function createSc2HologramRig(gltf, kind, packKey) {
     holoMesh.position.copy(node.position)
     holoMesh.quaternion.copy(node.quaternion)
     holoMesh.scale.copy(node.scale)
-    holoMesh.renderOrder = 15
+    holoMesh.renderOrder = RENDER_ORDER.HOLO_SHELL
     holoMesh.castShadow = false
     holoMesh.receiveShadow = false
     holoMesh.frustumCulled = false
@@ -1071,9 +1078,23 @@ function selectClipCandidates(modelKey, entity, transition = null) {
         : {key: 'lk_idle', names: ['Attack Burrow', 'Burrow'], freezeStart: true}
     case 'spine_crawler':
     case 'spore_crawler':
+      if (entity.uprooted) {
+        return entity.moving
+          ? {key: 'crawler_walk', names: ['Walk', 'Walk A', 'Stand']}
+          : {key: 'crawler_up_stand', names: ['Stand']}
+      }
       return entity.firing
         ? {key: 'crawler_atk', names: ['Attack', 'Attack Burrow 01', 'Stand Burrow']}
         : {key: 'crawler_stand', names: ['Stand Burrow', 'Stand']}
+    case 'creep_tumor':
+      return entity.tumorSpent
+        ? {key: 'tumor_spent', names: ['Cover', 'Stand']}
+        : {key: 'tumor_active', names: ['Stand', 'Cover']}
+    case 'overlord':
+      if (entity.generatingCreep && !entity.moving) {
+        return {key: 'ov_creep', names: ['Stand Work', 'Stand']}
+      }
+      break
     case 'egg':
       return {key: 'egg_work', names: ['Stand Work', 'Stand']}
     // Protoss compound morphs & power state
@@ -1352,7 +1373,9 @@ class Sc2ActorView {
       node.material = Array.isArray(orig)
         ? orig.map(m => compileTeamMaterial(m, this.#team, this.#cloaked, kind))
         : compileTeamMaterial(orig, this.#team, this.#cloaked, kind)
-      node.castShadow = !node.material.transparent
+      const firstMat = Array.isArray(node.material) ? node.material[0] : node.material
+      node.renderOrder = firstMat?.transparent ? RENDER_ORDER.MODEL_TRANSPARENT : RENDER_ORDER.OPAQUE_WORLD
+      node.castShadow = !firstMat?.transparent
       node.receiveShadow = true
       node.frustumCulled = false
     })
@@ -1877,6 +1900,7 @@ class Sc2ActorView {
 
       node.material = Array.isArray(orig) ? orig.map(buildMat) : buildMat(orig)
       const firstMat = Array.isArray(node.material) ? node.material[0] : node.material
+      node.renderOrder = firstMat?.transparent ? RENDER_ORDER.MODEL_TRANSPARENT : RENDER_ORDER.OPAQUE_WORLD
       node.castShadow = mode === 'none' && !this.#cloaked && !firstMat?.transparent
     })
   }
@@ -1923,9 +1947,9 @@ class Sc2ActorView {
     })
     const mesh = new T.Mesh(geo, mat)
     mesh.name = 'sc2.splat.' + this.#modelKey
-    mesh.renderOrder = 2
+    mesh.renderOrder = RENDER_ORDER.GROUND_DECAL
     mesh.frustumCulled = false
-    const show = !this.#dying && entity?.started !== false && !entity?.flying
+    const show = !this.#dying && entity?.started !== false && !entity?.flying && !entity?.uprooted
     mesh.visible = show
     if (show && entity) {
       const b = T.MathUtils.clamp(entity.build ?? 1, 0, 1)
@@ -2501,7 +2525,7 @@ class Sc2ActorView {
 
     this.#ensureGroundSplat(entity)
     if (this.#groundSplat) {
-      const showSplat = !this.#dying && entity.started !== false && !entity.flying
+      const showSplat = !this.#dying && entity.started !== false && !entity.flying && !entity.uprooted
       this.#groundSplat.visible = showSplat
       if (showSplat) {
         const b = T.MathUtils.clamp(entity.build ?? 1, 0, 1)

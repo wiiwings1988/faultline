@@ -19,7 +19,7 @@ export class Sc2Opponent {
           y: Math.round(anchor.y + Math.sin(ang) * dist),
         }
         if (distance(cand, worker) > 950) continue
-        if (siteAllowed(kind, cand, world.actors, 1, world.map)) return cand
+        if (siteAllowed(kind, cand, world.actors, 1, world.map, world.creep)) return cand
       }
     }
     return undefined
@@ -98,9 +98,35 @@ export class Sc2Opponent {
       engine.issue({action: 'train', kind: 'sc2_drone', ids: [home.id]}, 1)
     }
     const queens = own.filter(e => e.kind === 'sc2_queen' && e.ready)
+    const tumors = own.filter(e => e.kind === 'sc2_creep_tumor')
     for (const q of queens) {
       if (q.energy >= 25 && home.injectTicks <= 0) {
         engine.issue({action: 'ability', ability: 'spawn_larva', target: home.id, ids: [q.id]}, 1)
+      } else if (q.energy >= 50 && tumors.length < 6) {
+        const {width, height} = mapSize(world.map)
+        const dir = Math.atan2(height / 2 - home.y, width / 2 - home.x)
+        const spot = {
+          x: Math.round(home.x + Math.cos(dir) * 260),
+          y: Math.round(home.y + Math.sin(dir) * 260),
+        }
+        if (world.creep.hasCreepAt(spot.x, spot.y) && world.nav.clear(spot, spot)) {
+          engine.issue({action: 'ability', ability: 'build_creep_tumor', x: spot.x, y: spot.y, ids: [q.id]}, 1)
+        }
+      }
+    }
+    const activeTumor = tumors.find(tm => tm.ready && !tm.tumorSpent)
+    if (activeTumor && tumors.length < 8) {
+      const {width, height} = mapSize(world.map)
+      const dir = Math.atan2(height / 2 - activeTumor.y, width / 2 - activeTumor.x)
+      for (const dist of [270, 210, 150]) {
+        const nextSpot = {
+          x: Math.round(activeTumor.x + Math.cos(dir) * dist),
+          y: Math.round(activeTumor.y + Math.sin(dir) * dist),
+        }
+        if (world.creep.hasCreepAt(nextSpot.x, nextSpot.y) && world.sees(1, nextSpot) && world.nav.clear(nextSpot, nextSpot)) {
+          engine.issue({action: 'ability', ability: 'spread_creep_tumor', x: nextSpot.x, y: nextSpot.y, ids: [activeTumor.id]}, 1)
+          break
+        }
       }
     }
 

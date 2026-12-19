@@ -1,4 +1,5 @@
 import {BoxGeometry, InstancedBufferGeometry, Matrix4, Mesh, ShaderMaterial} from 'three'
+import {RENDER_ORDER} from '../../render-order.mjs'
 
 // The recoil rig reads the same peaks. These are the flashes of one burst,
 // not additional attacks. All local distances are in muzzle-space metres.
@@ -137,6 +138,7 @@ export class RifleFlashes {
     })
     const mesh = new Mesh(this.geometry,material)
     mesh.name = 'RifleFlash'
+    mesh.renderOrder = RENDER_ORDER.VFX_PROJECTILE
     mesh.visible = false
     mesh.raycast = ()=>{}
     parent.add(mesh)

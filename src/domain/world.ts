@@ -1,4 +1,5 @@
 import { Actor } from './actor.ts'
+import { CreepGrid } from './creep-grid.ts'
 import { Sc2DataRuntime } from './sc2-data/index.ts'
 import { isSc2Kind, SC2_TERRAN_STATS } from '../units/sc2-terran.ts'
 import {
@@ -25,6 +26,7 @@ export class World {
   readonly upgrades: [Set<string>, Set<string>] = [new Set(), new Set()]
   readonly sweeps: ActiveSweep[] = []
   readonly sc2Data: Sc2DataRuntime
+  readonly creep: CreepGrid
   readonly nav: Navigation
   readonly map: MapId
   readonly events: FX[] = []
@@ -44,6 +46,7 @@ export class World {
     this.rosterMode = rosterMode
     this.teamRaces = [playerRace, aiRace]
     this.sc2Data = new Sc2DataRuntime(this)
+    this.creep = new CreepGrid(map)
     const {width, height} = mapSize(map)
     this.nav = new Navigation(
       width,

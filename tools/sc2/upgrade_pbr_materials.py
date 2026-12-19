@@ -897,15 +897,18 @@ def build_pbr_emissive_png(
     extracted_dds: dict[str, Path],
     race: str,
     allow_zero_bright: bool = False,
-) -> bytes | None:
+    emis_blend_type: int = 2,
+) -> tuple[bytes | None, bool]:
     """
-    Properly honors M3 `emissiveLayer` + `emissive2Layer` `colorChannelSetting`:
+    Properly honors M3 `emissiveLayer` + `emissive2Layer` `colorChannelSetting` & `LAYR.flags` `invertColor` (`0x10`):
       - Filters out `Decal_*` clan decals and `Crystal_Enviorment*` / `EnviroTest*` spherical reflection maps.
-      - `chan == 2` reads ALPHA ONLY (with >0.16 noise floor so `Hatchery_Specular.dds` / `Zealot_Specular.dds`
-        RGB never floods the entire creature/soldier body with unlit pink/beige glow!).
+      - Honors `LAYR.flags & 0x10` (`invertColor`), preventing `TerranBuild_Diffuse.dds` (98.7% alpha=1) and
+        `GreaterSpire_Diffuse.dds` (97.3% alpha=1) from flooding the entire mesh with solid cyan/orange glow.
+      - `chan == 2` reads ALPHA ONLY (with >0.16 noise floor); when `invertColor` + `emisBlendType == 4`
+        (`TeamColorEmissiveAdd`) is active, outputs a grayscale mask tagged `sc2TeamEmissive` for runtime team tinting.
       - `chan == 0/1` reads RGB emissive (`Nexus_Emissive.dds`, `SpawningPool_Emissive.dds`, etc.).
     """
-    valid_layers: list[tuple[Path, int, float]] = []
+    valid_layers: list[tuple[Path, int, float, bool]] = []
     for entry in (e1_entry, e2_entry):
         if not entry or _is_ignored_emissive_tex(entry[0]):
             continue
@@ -917,22 +920,27 @@ def build_pbr_emissive_png(
         if not allow_zero_bright and br <= 0.02:
             continue
         chan = int(getattr(lay, "colorChannelSetting", 0) or 0)
-        valid_layers.append((p, chan, max(0.25, min(1.8, br if br > 0.02 else 1.0))))
+        inv = bool(int(getattr(lay, "flags", 0) or 0) & 0x10)
+        valid_layers.append((p, chan, max(0.25, min(1.8, br if br > 0.02 else 1.0)), inv))
 
     if not valid_layers:
-        return None
+        return None, False
+
+    is_team_emis = (emis_blend_type == 4) and any(inv and chan == 2 for _, chan, _, inv in valid_layers)
 
     target_hw: tuple[int, int] | None = None
     accum: np.ndarray | None = None
 
-    if race == "protoss":
+    if is_team_emis:
+        alpha_tint = np.array([1.00, 1.00, 1.00], dtype=np.float32)  # runtime tinted by player team color
+    elif race == "protoss":
         alpha_tint = np.array([0.22, 0.80, 1.00], dtype=np.float32)  # psionic cyan
     elif race == "zerg":
         alpha_tint = np.array([0.96, 0.48, 0.10], dtype=np.float32)  # bioluminescent amber-orange
     else:
         alpha_tint = np.array([0.38, 0.84, 1.00], dtype=np.float32)  # Terran visor/lamp cyan
 
-    for p, chan, br in valid_layers:
+    for p, chan, br, inv in valid_layers:
         rgba = np.array(_resize_max_hq(Image.open(p).convert("RGBA"), 512), dtype=np.float32) / 255.0
         if target_hw is None:
             target_hw = rgba.shape[:2]
@@ -941,23 +949,27 @@ def build_pbr_emissive_png(
             rgba = _resize_float(rgba, target_hw)
 
         if chan == 2:
-            # Alpha-only glow mask (eyes, bioluminescent pustules, psionic suit vents)
-            mask = (np.clip((rgba[:, :, 3] - 0.16) / 0.68, 0.0, 1.0) ** 1.35) * br
+            # Alpha-only glow mask (eyes, crane indicator LEDs, bioluminescent pustules, psionic suit vents)
+            raw_a = (1.0 - rgba[:, :, 3]) if inv else rgba[:, :, 3]
+            mask = (np.clip((raw_a - 0.16) / 0.68, 0.0, 1.0) ** 1.35) * br
             contrib = mask[:, :, None] * alpha_tint[None, None, :]
         elif chan in (3, 4, 5):
             ch_v = rgba[:, :, chan - 3]
+            if inv:
+                ch_v = 1.0 - ch_v
             mask = (np.clip((ch_v - 0.12) / 0.75, 0.0, 1.0) ** 1.25) * br
             contrib = mask[:, :, None] * alpha_tint[None, None, :]
         else:
-            contrib = rgba[:, :, :3] * min(1.35, br)
+            rgb_v = (1.0 - rgba[:, :, :3]) if inv else rgba[:, :, :3]
+            contrib = rgb_v * min(1.35, br)
 
         assert accum is not None
         accum = np.maximum(accum, np.clip(contrib, 0.0, 1.0))
 
     if accum is None or float(accum.max()) < 0.04:
-        return None
+        return None, False
     u8 = np.clip(np.rint(accum * 255.0), 0, 255).astype(np.uint8)
-    return _png_bytes(u8, "RGB", 512)
+    return _png_bytes(u8, "RGB", 512), is_team_emis
 
 
 def build_dissolve_mask_png(mask_path: Path, chan_setting: int, invert: bool) -> bytes:
@@ -1493,20 +1505,36 @@ def convert_m3_with_calibrated_pbr(
                 gmat["emissiveTexture"] = {"index": tex_cache[ekey]}
                 gmat["emissiveFactor"] = [1.0, 1.0, 1.0]
         elif e1_entry or e2_entry:
-            e1_key = f"{e1_entry[0]}:{getattr(e1_entry[1], 'colorChannelSetting', 0)}:{getattr(e1_entry[1].brightMult, 'initValue', 1.0):.2f}" if e1_entry else ""
-            e2_key = f"{e2_entry[0]}:{getattr(e2_entry[1], 'colorChannelSetting', 0)}:{getattr(e2_entry[1].brightMult, 'initValue', 1.0):.2f}" if e2_entry else ""
-            ekey = f"emis2:{e1_key}|{e2_key}|{race}|{int(diff_entry is None)}"
+            emis_bt = int(getattr(smat, "emisBlendType", 2) or 2)
+            e1_key = (
+                f"{e1_entry[0]}:{getattr(e1_entry[1], 'colorChannelSetting', 0)}:"
+                f"{int(getattr(e1_entry[1], 'flags', 0) or 0) & 0x10}:"
+                f"{getattr(e1_entry[1].brightMult, 'initValue', 1.0):.2f}"
+                if e1_entry else ""
+            )
+            e2_key = (
+                f"{e2_entry[0]}:{getattr(e2_entry[1], 'colorChannelSetting', 0)}:"
+                f"{int(getattr(e2_entry[1], 'flags', 0) or 0) & 0x10}:"
+                f"{getattr(e2_entry[1].brightMult, 'initValue', 1.0):.2f}"
+                if e2_entry else ""
+            )
+            ekey = f"emis2:{e1_key}|{e2_key}|{race}|{int(diff_entry is None)}|{emis_bt}"
             if ekey not in tex_cache:
-                em_b = build_pbr_emissive_png(
-                    e1_entry, e2_entry, extracted_dds, race, allow_zero_bright=(diff_entry is None),
+                em_b, is_team_em = build_pbr_emissive_png(
+                    e1_entry, e2_entry, extracted_dds, race,
+                    allow_zero_bright=(diff_entry is None),
+                    emis_blend_type=emis_bt,
                 )
                 emis_name = Path((e2_entry or e1_entry)[0]).stem + "_emissive"  # type: ignore[index]
-                tex_cache[ekey] = add_png_tex(em_b, emis_name) if em_b is not None else None
-            if tex_cache[ekey] is not None:
-                gmat["emissiveTexture"] = {"index": tex_cache[ekey]}
+                tex_cache[ekey] = (add_png_tex(em_b, emis_name), is_team_em) if em_b is not None else (None, False)
+            em_tex_idx, is_team_em = tex_cache[ekey]
+            if em_tex_idx is not None:
+                gmat["emissiveTexture"] = {"index": em_tex_idx}
                 em_mult = float(getattr(smat, "emisMult", 1.0) or 1.0)
                 fac = 1.0 if is_prot_crystal_mat else min(1.0, max(0.75, em_mult * 0.72))
                 gmat["emissiveFactor"] = [fac, fac, fac]
+                if is_team_em:
+                    gmat.setdefault("extras", {})["sc2TeamEmissive"] = True
 
         extras_obj: dict[str, Any] = dict(gmat.get("extras") or {})
         if int(smat.blendMode) in (2, 3):
@@ -1527,7 +1555,7 @@ def convert_m3_with_calibrated_pbr(
 
         if has_dynamic_dissolve and amask_entry is not None and amask_path is not None:
             aml = amask_entry[1]
-            inv_flag = bool(int(getattr(aml, "flags", 0) or 0) & 1)
+            inv_flag = bool(int(getattr(aml, "flags", 0) or 0) & 0x10)
             dkey = f"dissolve:{amask_entry[0]}:{amask_chan}:{int(inv_flag)}"
             if dkey not in tex_cache:
                 dm_b = build_dissolve_mask_png(amask_path, amask_chan, inv_flag)
