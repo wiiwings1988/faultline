@@ -12,7 +12,7 @@ import {
   sc2AttackActorForWeapon, sc2DataActorForKind, sc2DataUnitForKind,
 } from '../../../units/sc2-gamedata.generated.ts'
 import {SC2_MODEL_PACKS, SC2_PLACEMENT_MODELS} from '../../sc2/manifest.ts'
-import {parseSc2Gltf} from '../../sc2/shared-textures.ts'
+import {parseSc2Gltf, pumpHdTextureSwaps} from '../../sc2/shared-textures.ts'
 import {RENDER_ORDER} from '../../render-order.mjs'
 import {Remains} from '../../effects/remains.mjs'
 import {Sc2VfxRuntime} from '../../sc2/vfx-runtime.mjs'
@@ -2787,6 +2787,9 @@ export class Sc2ModelFactory {
   #deathCompileQueue = []
   #queuedDeathJobs = new Set()
   #compilingDeathJob = false
+  #liveShaderQueue = []
+  #queuedLiveShaders = new Set()
+  #compilingLiveShader = false
   #readyDeathPool = new Map()
   #envMapUploaded = false
 
@@ -2840,16 +2843,23 @@ export class Sc2ModelFactory {
     return this.#resolved.get(modelKey) ?? null
   }
 
-  loadGltf(modelKey) {
+  loadGltf(modelKey, lane = 'live') {
     if (this.#cache.has(modelKey)) return this.#cache.get(modelKey)
     const info = SC2_MODEL_PACKS[modelKey]
     if (!info || !this.#loader) return Promise.resolve(null)
-    const promise = this.#loader.loadBinary(info.pack)
-      .then(bytes => parseSc2Gltf(bytes, this.#loader))
+    const loadBytes = lane === 'idle' && this.#loader.loadLowPriorityBinary
+      ? this.#loader.loadLowPriorityBinary(info.pack)
+      : this.#loader.loadBinary(info.pack)
+    const promise = loadBytes
+      .then(bytes => parseSc2Gltf(bytes, this.#loader, () => { this.revision++ }))
       .then(gltf => {
         if (gltf) {
           this.#resolved.set(modelKey, gltf)
           this.#enqueueGltfTextures(modelKey, gltf)
+          if (lane === 'live' && !modelKey.includes('_death') && !this.#queuedLiveShaders.has(modelKey)) {
+            this.#queuedLiveShaders.add(modelKey)
+            this.#liveShaderQueue.push(modelKey)
+          }
         }
         return gltf
       })
@@ -2928,24 +2938,64 @@ export class Sc2ModelFactory {
     return this.#buildCompiledDeathRig(deathGltf, team, kind)
   }
 
-  /** Amortized idle GPU texture upload + parallel KHR_parallel_shader_compile prewarming for VFX & death models. */
-  pumpGpuPrewarm(renderer, stageScene, stageCamera) {
+  /** Amortized idle GPU texture upload + parallel KHR_parallel_shader_compile prewarming for live, VFX & death models. */
+  pumpGpuPrewarm(renderer, stageScene, stageCamera, frameDtMs = 16) {
     if (!renderer) return
     if (!this.#envMapUploaded) {
       this.#envMapUploaded = true
       const env = getSc2EnvMap()
       if (env) renderer.initTexture(env)
     }
-    this.vfx.pumpGpuPrewarm(renderer, 4)
+    // 1. Frame-budgeted Mip-0 -> HD WebP texture swap (max 1 HD upload/frame, yields on heavy >24ms combat spikes)
+    pumpHdTextureSwaps(renderer, frameDtMs, 1)
+
+    this.vfx.pumpGpuPrewarm(renderer, frameDtMs > 22 ? 1 : 2)
 
     let texUploaded = 0
-    while (texUploaded < 3 && this.#gpuTexQueue.length > 0) {
+    const texBudget = frameDtMs > 22 ? 1 : 2
+    while (texUploaded < texBudget && this.#gpuTexQueue.length > 0) {
       const tex = this.#gpuTexQueue.shift()
       if (!tex || this.#gpuUploadedTex.has(tex)) continue
       if (!tex.image) continue
       this.#gpuUploadedTex.add(tex)
       renderer.initTexture(tex)
       texUploaded++
+    }
+
+    // 2. Parallel KHR_parallel_shader_compile pre-warm for newly streamed live unit materials before they spawn
+    if (!this.#compilingLiveShader && !this.#compilingDeathJob && this.#liveShaderQueue.length > 0 && stageScene && stageCamera) {
+      const modelKey = this.#liveShaderQueue.shift()
+      const gltf = modelKey ? this.getResolvedGltf(modelKey) : null
+      if (gltf?.scene && gltfHasVisibleMesh(gltf.scene)) {
+        const clone = SkeletonUtils.clone(gltf.scene)
+        const inferredKind = 'sc2_' + modelKey
+        const tempMats = []
+        clone.traverse(node => {
+          if (!node.isMesh) return
+          if (isSc2HiddenPassMaterial(node.material)) {
+            node.visible = false
+            return
+          }
+          const compiled = Array.isArray(node.material)
+            ? node.material.map(m => compileTeamMaterial(m, 0, false, inferredKind))
+            : compileTeamMaterial(node.material, 0, false, inferredKind)
+          node.material = compiled
+          if (Array.isArray(compiled)) tempMats.push(...compiled)
+          else if (compiled) tempMats.push(compiled)
+        })
+        this.#compilingLiveShader = true
+        const doneLive = () => {
+          for (const m of tempMats) m?.dispose()
+          this.#compilingLiveShader = false
+        }
+        if (typeof renderer.compileAsync === 'function') {
+          renderer.compileAsync(clone, stageCamera, stageScene).then(doneLive, doneLive)
+        } else {
+          renderer.compile(clone, stageCamera, stageScene)
+          doneLive()
+        }
+        return
+      }
     }
 
     if (!this.#compilingDeathJob && this.#deathCompileQueue.length > 0 && stageScene && stageCamera) {
@@ -3010,6 +3060,8 @@ export class Sc2ModelFactory {
   }
 
   prewarmKind(kind, team = 0) {
+    const modelKey = kind.startsWith('sc2_') ? kind.slice(4) : kind
+    if (SC2_MODEL_PACKS[modelKey]) this.loadGltf(modelKey, 'live').catch(() => {})
     this.#prewarmActorAssets(kind, team)
   }
 
@@ -3017,18 +3069,18 @@ export class Sc2ModelFactory {
     this.vfx.ensureLoaded()
     if (!includeMorphPeers) {
       const peerModelKey = kind.startsWith('sc2_') ? kind.slice(4) : kind
-      if (SC2_MODEL_PACKS[peerModelKey]) this.loadGltf(peerModelKey).catch(() => {})
+      if (SC2_MODEL_PACKS[peerModelKey]) this.loadGltf(peerModelKey, 'idle').catch(() => {})
     }
     if (isSc2WorkerKind(kind) || kind === 'sc2_mule') {
       for (const ck of ['carry_mineral', 'carry_gas_terran', 'carry_gas_protoss', 'carry_gas_zerg']) {
-        if (SC2_MODEL_PACKS[ck]) this.loadGltf(ck).catch(() => {})
+        if (SC2_MODEL_PACKS[ck]) this.loadGltf(ck, 'idle').catch(() => {})
       }
     }
     if (D[kind]?.building && kind !== 'sc2_mineral' && kind !== 'sc2_geyser') {
       const bk = isSc2ZergKind(kind) ? 'zerg_build' : isSc2ProtossKind(kind) ? 'protoss_build' : 'terran_build'
-      if (SC2_MODEL_PACKS[bk]) this.loadGltf(bk).catch(() => {})
+      if (SC2_MODEL_PACKS[bk]) this.loadGltf(bk, 'live').catch(() => {})
       const plKey = SC2_PLACEMENT_MODELS[kind]?.modelKey
-      if (plKey && SC2_MODEL_PACKS[plKey]) this.loadGltf(plKey).catch(() => {})
+      if (plKey && SC2_MODEL_PACKS[plKey]) this.loadGltf(plKey, 'idle').catch(() => {})
     }
     const actorData = sc2DataActorForKind(kind)
     if (actorData?.deaths) {
@@ -3039,7 +3091,7 @@ export class Sc2ModelFactory {
           : (entry?.modelKey ? [entry.modelKey] : [])
         for (const mk of keys) {
           if (mk && SC2_MODEL_PACKS[mk]) {
-            this.loadGltf(mk).then(gltf => {
+            this.loadGltf(mk, 'idle').then(gltf => {
               if (gltf && (dType === 'Normal' || dType === 'Blast' || dType === 'UnderConstruction')) {
                 this.#enqueueDeathPrecompile(mk, tSlot, kind)
               }
@@ -3053,13 +3105,13 @@ export class Sc2ModelFactory {
       for (const w of unitData.weapons) {
         const atk = sc2AttackActorForWeapon(w.weapon)
         if (atk?.launchModelKey && SC2_MODEL_PACKS[atk.launchModelKey]) {
-          this.loadGltf(atk.launchModelKey).catch(() => {})
+          this.loadGltf(atk.launchModelKey, 'idle').catch(() => {})
         }
       }
     }
     const dedicatedMorphKey = MORPH_DEDICATED_MODEL_FOR_KIND[kind]
     if (dedicatedMorphKey && SC2_MODEL_PACKS[dedicatedMorphKey]) {
-      this.loadGltf(dedicatedMorphKey).catch(() => {})
+      this.loadGltf(dedicatedMorphKey, 'idle').catch(() => {})
     }
     if (includeMorphPeers && MORPH_PREWARM_PEERS[kind]) {
       for (const peerKind of MORPH_PREWARM_PEERS[kind]) {
@@ -3093,13 +3145,16 @@ export class Sc2ModelFactory {
     return createSc2HologramRig(gltf, kind, info.modelKey, info.dedicated)
   }
 
-  preloadBuildRigs() {
-    return Promise.all([
-      this.loadBuildingSplats(),
-      ...['terran_build', 'zerg_build', 'protoss_build']
+  preloadBuildRigs(races) {
+    void this.loadBuildingSplats()
+    const wanted = Array.isArray(races) && races.length
+      ? races.map(r => `${r}_build`)
+      : ['terran_build', 'zerg_build', 'protoss_build']
+    return Promise.all(
+      wanted
         .filter(k => Boolean(SC2_MODEL_PACKS[k]))
-        .map(k => this.loadGltf(k).catch(() => null)),
-    ])
+        .map(k => this.loadGltf(k, 'live').catch(() => null)),
+    )
   }
 
   create(modelKey, kind, team, entityId = 0, initialEntity = null) {

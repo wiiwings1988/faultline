@@ -81,7 +81,7 @@ export class UIManager {
       skinMode: initialSkin,
       voiceLang: init.initialLang ?? 'zh',
       hotkeyPreset: init.initialHotkeyPreset ?? 'grid',
-      assetLoadMode: init.initialAssetLoadMode ?? 'full',
+      assetLoadMode: init.initialAssetLoadMode ?? 'stream',
       campaignRace: 'terran',
       guideOpen: false,
       settingsOpen: false,
@@ -364,7 +364,7 @@ export class UIManager {
         return
       }
       if (cmd === 'set-asset-load-mode') {
-        const nextMode: AssetLoadPolicy = btn.dataset.loadMode === 'stream' ? 'stream' : 'full'
+        const nextMode: AssetLoadPolicy = btn.dataset.loadMode === 'full' ? 'full' : 'stream'
         this.services.setAssetLoadMode?.(nextMode)
         this.services.playSound('click')
         this.patchState({assetLoadMode: nextMode})

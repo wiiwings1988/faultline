@@ -4,6 +4,7 @@ import {UIManager, type UIPageId, type UISoundCue} from './presentation/ui/index
 import {BattleLoaderOverlay} from './presentation/ui/shared/battle-loader-overlay.ts'
 import {chunkLoader, runtimeAssetLoader, type PreloadSnapshot} from './platform/chunk-loader.ts'
 import {
+  TechTreeStreamDirector,
   readStoredAssetLoadMode,
   resolveFullClientTargets,
   resolveLobbyIdlePrefetchTargets,
@@ -117,7 +118,7 @@ async function boot() {
   let hangarInitJob: Promise<HangarHostLike> | undefined
 
   let idleAbort: AbortController | undefined
-  let streamAbort: AbortController | undefined
+  const techStreamDirector = new TechTreeStreamDirector()
   let fullCacheActive = false
   let fullCachePct = 0
 
@@ -207,10 +208,13 @@ async function boot() {
     return loaded
   }
 
-  async function ensureBattleRuntime(authoredKeys?: readonly AuthoredUnitKey[]): Promise<BattleRuntime> {
+  async function ensureBattleRuntime(authoredKeys?: readonly AuthoredUnitKey[], races?: readonly Sc2Race[]): Promise<BattleRuntime> {
     if (battle) {
       if (authoredKeys?.length) {
         await Promise.all(authoredKeys.map(k => battle!.stage.actors.ensureAuthored(k)))
+      }
+      if (races?.length) {
+        await battle.stage.actors.sc2.preloadBuildRigs(races)
       }
       return battle
     }
@@ -246,9 +250,9 @@ async function boot() {
         hangarHost = undefined
         hangarInitJob = undefined
 
-        const stage = new Stage(arena, document.querySelector<HTMLCanvasElement>('#labels')!, chunkLoader, existingRenderer)
+        const stage = new Stage(arena, document.querySelector<HTMLCanvasElement>('#labels')!, chunkLoader, existingRenderer as never)
         stage.setSkinMode(curSkin)
-        await stage.load(authoredKeys ? {authoredKeys} : undefined)
+        await stage.load({authoredKeys, races})
         stage.configureEnvironment({
           scene: visual.get('scene') === 'terrain' || (!isWhiteboxMap(initialMap) && visual.get('scene') !== 'whitebox') ? 'terrain' : 'whitebox',
           weather: ['clear', 'rain', 'snow', 'sand', 'wind'].includes(visual.get('weather') ?? '') ? visual.get('weather') : 'clear',
@@ -355,6 +359,13 @@ async function boot() {
             firstFrameWaiters = []
             for (const w of waiters) w()
           }
+
+          if (!manual) {
+            techStreamDirector.observeFrame(frame, session.voiceLang, session.skinMode, {
+              ensureAuthored: key => { void stage.actors.ensureAuthored(key) },
+              prewarmSc2Kind: (kind, team) => { stage.actors.sc2?.prewarmKind?.(kind, team) },
+            })
+          }
         }
 
         const match = new WorkerMatch(manual, accept, fail)
@@ -404,7 +415,7 @@ async function boot() {
         input = new BattlefieldInput(arena, desk, stage.camera, (p: Pos) => stage.pick(p), document.getElementById('marquee')!)
         const hud = new Hud(
           hudHost,
-          (id: string, shift: boolean) => desk.use(id, shift),
+          (id: string, shift?: boolean) => desk.use(id, Boolean(shift)),
           (p: Pos, right: boolean, append: boolean) => session.map(p, right, append),
           playUi,
         )
@@ -539,38 +550,10 @@ async function boot() {
     if (authoredKeys?.length) {
       await Promise.all(authoredKeys.map(k => resolved.stage.actors.ensureAuthored(k)))
     }
-    return resolved
-  }
-
-  function startBackgroundStream(targets: readonly string[], authoredKeys: readonly AuthoredUnitKey[]): void {
-    streamAbort?.abort()
-    const snap0 = runtimeAssetLoader.inspectGroup(targets)
-    if (snap0.doneFiles >= snap0.totalFiles) {
-      battleLoader.hideStreamPill()
-      if (battle) {
-        for (const k of authoredKeys) void battle.stage.actors.ensureAuthored(k)
-      }
-      return
+    if (races?.length) {
+      await resolved.stage.actors.sc2.preloadBuildRigs(races)
     }
-    const ctrl = new AbortController()
-    streamAbort = ctrl
-    battleLoader.updateStreamPill(snap0.loadedBytes, snap0.totalBytes, false)
-    void runtimeAssetLoader.preloadGroup(targets, {
-      priority: 'predictive',
-      concurrency: 2,
-      signal: ctrl.signal,
-      onProgress: snap => {
-        if (!ctrl.signal.aborted) {
-          battleLoader.updateStreamPill(snap.loadedBytes, snap.totalBytes, snap.doneFiles >= snap.totalFiles)
-        }
-      },
-    }).then(() => {
-      if (ctrl.signal.aborted) return
-      battleLoader.updateStreamPill(1, 1, true)
-      if (battle) {
-        for (const k of authoredKeys) void battle.stage.actors.ensureAuthored(k)
-      }
-    }).catch(() => {})
+    return resolved
   }
 
   async function preloadAndStartMatch(
@@ -590,7 +573,7 @@ async function boot() {
     }
 
     idleAbort?.abort()
-    streamAbort?.abort()
+    techStreamDirector.reset()
     battleLoader.hideStreamPill()
 
     curScenario = scenario
@@ -622,22 +605,30 @@ async function boot() {
     const cacheSummary = runtimeAssetLoader.getCacheSummary()
     const playInit = runtimeAssetLoader.inspectGroup(plan.playableTargets)
     const optInit = runtimeAssetLoader.inspectGroup(plan.optimalTargets)
-    const totalGoalBytes = Math.max(1, optInit.totalBytes)
-    const playableGoalBytes = Math.min(totalGoalBytes, Math.max(1, playInit.totalBytes))
+    const isDefaultStream = curAssetLoadMode === 'stream'
+    const playableGoalBytes = Math.max(1, playInit.totalBytes)
+    const totalGoalBytes = isDefaultStream ? playableGoalBytes : Math.max(playableGoalBytes, optInit.totalBytes)
 
     const matchTitle = quickSandbox
       ? `${RACE_NAMES[playerRace]}快速演练 · ${mapName || MAP_TITLES[map]}`
       : aiProfile === 'none'
       ? `${RACE_NAMES[playerRace]}单人演练 · ${mapName || MAP_TITLES[map]}`
       : `${RACE_NAMES[playerRace]} vs ${aiWasRandom ? '随机阵营' : RACE_NAMES[aiRace]} · ${mapName || MAP_TITLES[map]}`
-    const matchSubtitle = quickSandbox
-      ? '轻量快速试玩微包 · 基地、采集与核心步兵即刻投入战斗'
-      : '正式对战完整科技树 · 含参战阵营建筑、兵种、全死因与配音'
+    const matchSubtitle = isDefaultStream
+      ? '微缩底图极速进场 · 科技树与高清材质将在后台子线程无感流式热替换'
+      : (quickSandbox
+        ? '轻量快速试玩微包 · 基地、采集与核心步兵即刻投入战斗'
+        : '正式对战完整科技树 · 含参战阵营建筑、兵种、全死因与配音')
 
     let overlayShown = false
     let playableReady = playInit.doneFiles >= playInit.totalFiles
-    let enteredEarly = false
+    let enteredEarly = isDefaultStream
+    let manualEarlyClick = false
     let triggerEarly: (() => void) | undefined
+
+    const inspectActiveGoal = () => runtimeAssetLoader.inspectGroup(
+      isDefaultStream ? plan.playableTargets : plan.optimalTargets,
+    )
 
     const makeView = (snap: PreloadSnapshot, phaseText: string) => ({
       title: matchTitle,
@@ -658,32 +649,32 @@ async function boot() {
       overlayShown = true
       loading.hidden = true
       battleLoader.show(
-        makeView(runtimeAssetLoader.inspectGroup(plan.optimalTargets), '正在装载战场核心与地形…'),
+        makeView(inspectActiveGoal(), '正在装载战场核心与地形…'),
         () => triggerEarly?.(),
       )
     }, 150)
 
     try {
-      // Stage 1: Reach Playable Threshold (Terrain + HUD + Match Engine + Opening Base & Workers)
+      // Stage 1: Reach Playable Threshold (Terrain + HUD + Match Engine + Opening Micro-Mip Base & Workers)
       await runtimeAssetLoader.preloadGroup(plan.playableTargets, {
         priority: 'blocking',
         concurrency: 6,
         onProgress: () => {
           if (!overlayShown) return
-          const snap = runtimeAssetLoader.inspectGroup(plan.optimalTargets)
-          battleLoader.update(makeView(snap, '正在装载战场核心、地形与开局基地…'))
+          battleLoader.update(makeView(inspectActiveGoal(), '正在装载战场核心、地形与开局基地…'))
         },
       })
       playableReady = true
 
-      // Stage 2: In Mode 2 (`full`, default), load remaining faction tech tree unless user clicks Early Entry
-      if (curAssetLoadMode === 'full') {
+      // Stage 2: Only block if user explicitly chose 'full' upfront preload in Settings
+      if (!isDefaultStream) {
         const remainCheck = runtimeAssetLoader.inspectGroup(plan.optimalTargets)
         if (remainCheck.doneFiles < remainCheck.totalFiles) {
           const fullAbort = new AbortController()
           const earlyPromise = new Promise<'early'>(resolve => {
             triggerEarly = () => {
               enteredEarly = true
+              manualEarlyClick = true
               fullAbort.abort()
               resolve('early')
             }
@@ -704,17 +695,14 @@ async function boot() {
 
           await Promise.race([fullPromise, earlyPromise])
         }
-      } else {
-        enteredEarly = true
       }
 
       if (overlayShown) {
-        const snap = runtimeAssetLoader.inspectGroup(plan.optimalTargets)
-        battleLoader.update(makeView(snap, '正在初始化三维舞台与模拟线程…'))
+        battleLoader.update(makeView(inspectActiveGoal(), '正在初始化三维舞台与模拟线程…'))
       }
 
       const initialAuthored = enteredEarly ? plan.playableAuthoredKeys : plan.optimalAuthoredKeys
-      const rt = await ensureBattleRuntime(initialAuthored)
+      const rt = await ensureBattleRuntime(initialAuthored, plan.races)
 
       if (map === 'local' && pendingLayout) {
         const data = pendingLayout
@@ -747,7 +735,13 @@ async function boot() {
       await waitFrame
 
       if (enteredEarly) {
-        startBackgroundStream(plan.optimalTargets, plan.optimalAuthoredKeys)
+        // Default stream mode runs 100% invisibly; only show corner pill if user manually clicked early-entry from Full mode
+        techStreamDirector.startMatchWaves(plan, {
+          ensureAuthored: key => { void rt.stage.actors.ensureAuthored(key) },
+          onProgress: manualEarlyClick
+            ? (loaded, total, done) => battleLoader.updateStreamPill(loaded, total, done)
+            : undefined,
+        })
       }
     } finally {
       window.clearTimeout(revealTimer)
@@ -981,7 +975,7 @@ async function boot() {
     silence()
     if (event.persisted) return
     idleAbort?.abort()
-    streamAbort?.abort()
+    techStreamDirector.dispose()
     window.removeEventListener('blur', silence)
     window.removeEventListener('visibilitychange', onVisibility)
     bgm.dispose()

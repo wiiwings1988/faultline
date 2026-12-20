@@ -6,6 +6,7 @@ import {isBiologicalKind} from '../sc2/vfx-runtime.mjs'
 import {RecoveryAura} from '../models/medic/recovery.mjs'
 import {IndustrialFactory} from '../models/industrial/index.mjs'
 import {Sc2ModelFactory, sc2ChassisHeading, sc2MorphModelKeyForTarget} from '../models/sc2/index.mjs'
+import {upgradeHumanEnamelMaps} from '../sc2/shared-textures.ts'
 import {VolumeAsset} from '../effects/volume-asset.mjs'
 import {Casualty} from '../effects/casualty.mjs'
 import {Impacts} from '../effects/impacts.mjs'
@@ -65,6 +66,7 @@ export class ActorLayer {
     this.scene = scene
     this.crispVfx = crispVfx
     this.surfaceHeightAt = surfaceHeightAt
+    this.chunkLoader = chunkLoader
     this.authored = []
     this.sc2 = new Sc2ModelFactory(chunkLoader)
     this.sc2.vfx.setCrispVfx(crispVfx)
@@ -124,6 +126,11 @@ export class ActorLayer {
       }
       this[key] = factory
       this.authored.push(factory)
+      if (key === 'firebat' || key === 'medic' || key === 'scv' || key === 'reaper') {
+        upgradeHumanEnamelMaps(factory.maps ?? factory.asset?.maps, this.chunkLoader, () => {
+          this.#skinRevision++
+        })
+      }
       this.#skinRevision++
       const listeners = this.#authoredListeners.get(key)
       if (listeners) {
@@ -139,10 +146,10 @@ export class ActorLayer {
     return job
   }
 
-  async load(authoredKeys = ALL_AUTHORED_KEYS) {
+  async load(authoredKeys = ALL_AUTHORED_KEYS, races = undefined) {
     this.sc2.vfx.ensureLoaded()
     await Promise.all([
-      this.sc2.preloadBuildRigs(),
+      this.sc2.preloadBuildRigs(races),
       ...authoredKeys.map(key => this.ensureAuthored(key)),
     ])
   }
@@ -701,8 +708,8 @@ export class ActorLayer {
     this.ventTail = 0
   }
 
-  pumpGpuPrewarm(renderer, camera) {
-    this.sc2?.pumpGpuPrewarm(renderer, this.scene, camera)
+  pumpGpuPrewarm(renderer, camera, frameDtMs = 16) {
+    this.sc2?.pumpGpuPrewarm(renderer, this.scene, camera, frameDtMs)
   }
 
   dispose() {

@@ -4,8 +4,13 @@ import {setTimeout as wait} from 'node:timers/promises'
 import {buildHash} from './build-hash.mjs'
 
 async function replaceChanged(path,content) {
-  const previous=await readFile(path,'utf8').catch(e=>{if(e.code!=='ENOENT')throw e})
-  if(previous===content)return 0
+  if (Buffer.isBuffer(content)) {
+    const previous=await readFile(path).catch(e=>{if(e.code!=='ENOENT')throw e})
+    if(previous&&previous.equals(content))return 0
+  } else {
+    const previous=await readFile(path,'utf8').catch(e=>{if(e.code!=='ENOENT')throw e})
+    if(previous===content)return 0
+  }
   await mkdir(dirname(path),{recursive:true})
   const temp=path+'.'+process.pid+'.tmp'
   try{
@@ -37,12 +42,14 @@ export async function publish(directory,compile){
     for(const [file,content] of output){
       changed+=await replaceChanged(join(runtime,file),content)
     }
-    // Retire only generated scripts no longer referenced by the new loader.
+    // Retire only generated scripts/binaries no longer referenced by the new loader.
     for(const item of await readdir(runtime,{recursive:true,withFileTypes:true})){
-      if(!item.isFile() || !item.name.endsWith('.js'))continue
+      if(!item.isFile())continue
+      const isJs=item.name.endsWith('.js'), isBin=item.name.endsWith('.glb.bin')||item.name.endsWith('.tex.bin')
+      if(!isJs&&!isBin)continue
       const path=join(item.parentPath,item.name)
       if(output.has(relative(runtime,path).split(sep).join('/')))continue
-      if(!(await readFile(path,'utf8')).startsWith('document.currentScript.factory='))continue
+      if(isJs&&!(await readFile(path,'utf8')).startsWith('document.currentScript.factory='))continue
       await rm(path)
       removed++
     }

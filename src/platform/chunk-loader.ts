@@ -35,6 +35,7 @@ interface GlobalFaultlineLoader {
   preloadGroup(targets: readonly string[], options?: PreloadOptions): Promise<void>
   getCacheSummary(): RuntimeCacheSummary
   initCache(): Promise<unknown>
+  decodeDataUrlsToBitmaps?(record: Record<string, unknown>): Promise<Record<string, TexImageSource>>
 }
 
 function getNativeLoader(): GlobalFaultlineLoader | undefined {
@@ -43,6 +44,16 @@ function getNativeLoader(): GlobalFaultlineLoader | undefined {
 
 export const chunkLoader: ChunkLoaderPort = {
   async loadBinary(packId: string): Promise<Uint8Array> {
+    const mod = await LOAD_CHUNK(packId)
+    const data = mod?.default
+    if (!(data instanceof Uint8Array)) throw new Error('无效三维资源包 ' + packId)
+    return data
+  },
+  async loadLowPriorityBinary(packId: string): Promise<Uint8Array> {
+    const loader = getNativeLoader()
+    if (loader) {
+      await loader.preloadGroup([packId], {priority: 'idle', concurrency: 1})
+    }
     const mod = await LOAD_CHUNK(packId)
     const data = mod?.default
     if (!(data instanceof Uint8Array)) throw new Error('无效三维资源包 ' + packId)
@@ -61,6 +72,26 @@ export const chunkLoader: ChunkLoaderPort = {
     const link = await LOAD_CHUNK(styleId)
     if (!(link instanceof HTMLLinkElement)) throw new Error('无效样式资源包 ' + styleId)
     return link
+  },
+  async decodeTextures(record: Record<string, unknown>): Promise<Record<string, TexImageSource>> {
+    const loader = getNativeLoader()
+    if (loader?.decodeDataUrlsToBitmaps) {
+      return loader.decodeDataUrlsToBitmaps(record)
+    }
+    const out: Record<string, TexImageSource> = {}
+    await Promise.all(Object.entries(record).map(async ([k, val]) => {
+      if (typeof val !== 'string') {
+        if (val) out[k] = val as TexImageSource
+        return
+      }
+      await new Promise<void>(resolve => {
+        const img = new Image()
+        img.onload = () => { out[k] = img; resolve() }
+        img.onerror = () => resolve()
+        img.src = val
+      })
+    }))
+    return out
   },
 }
 

@@ -1,22 +1,42 @@
 // Loaded as classic scripts so the same build works from file:// without a server
-// and from https:// (GitHub Pages) with persistent CacheStorage + byte-level progress.
+// and from https:// (GitHub Pages) with raw binary transfer, persistent CacheStorage,
+// and off-main-thread AssetDecodeWorker (zero-copy ArrayBuffer + ImageBitmap).
 ;(() => {
   const base = document.currentScript.src
   const isHttp = /^https?:$/i.test(location.protocol)
-  const CACHE_NAME = 'faultline-runtime-v1'
+  const CACHE_NAME = 'faultline-runtime-v2'
   const modules = new Map()
   const bootEntries = /* MODULES */[]
   const rawLazy = /* LAZY */{}
 
-  // Normalize manifests: boot=[file, rev, size], lazy={ [file]: [rev, size, deps] }
+  // Normalize manifests:
+  // boot = [file, rev, size]
+  // lazy = { [logicalFile]: [rev, size, deps, binKind?, binFile?] }
   const catalog = new Map()
   for (const item of bootEntries) {
     const [file, rev, size = 0] = item
-    catalog.set(file, {file, rev, size, deps: [], boot: true, url: new URL(file + '?v=' + rev, base).href})
+    catalog.set(file, {
+      file,
+      rev,
+      size,
+      deps: [],
+      boot: true,
+      binKind: null,
+      url: new URL(file + '?v=' + rev, base).href,
+    })
   }
   for (const [file, info] of Object.entries(rawLazy)) {
-    const [rev, size = 0, deps = []] = Array.isArray(info) ? info : [info, 0, []]
-    catalog.set(file, {file, rev, size, deps, boot: false, url: new URL(file + '?v=' + rev, base).href})
+    const [rev, size = 0, deps = [], binKind = null, binFile = null] = Array.isArray(info) ? info : [info, 0, []]
+    const physical = binFile || file
+    catalog.set(file, {
+      file,
+      rev,
+      size,
+      deps,
+      boot: false,
+      binKind,
+      url: new URL(physical + '?v=' + rev, base).href,
+    })
   }
 
   const inFlight = new Map()
@@ -27,7 +47,6 @@
   let cacheHandle = null
   let blockingJobs = 0
 
-  // Rolling throughput meter (bytes/sec over last 1.5s window)
   const speedSamples = []
   let currentSpeedBps = 0
   function recordNetworkBytes(bytes) {
@@ -58,6 +77,191 @@
     else setTimeout(flush, 16)
   }
 
+  // Dedicated Background AssetDecodeWorker:
+  // Handles binary fetch + CacheStorage + GLB slicing + createImageBitmap off the main thread.
+  const WORKER_SRC = `
+    const CACHE_NAME = '${CACHE_NAME}';
+    let cachePromise = null;
+    function getCache() {
+      if (typeof caches === 'undefined') return Promise.resolve(null);
+      if (!cachePromise) cachePromise = caches.open(CACHE_NAME).catch(() => null);
+      return cachePromise;
+    }
+    async function fetchBuffer(id, url, expectedSize) {
+      const cache = await getCache();
+      if (cache) {
+        const hit = await cache.match(url).catch(() => null);
+        if (hit) {
+          const buf = await hit.arrayBuffer();
+          self.postMessage({type: 'progress', id, loaded: expectedSize || buf.byteLength, fromCache: true});
+          return buf;
+        }
+      }
+      const res = await fetch(url);
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      let buf;
+      if (res.body && typeof res.body.getReader === 'function') {
+        const reader = res.body.getReader();
+        const chunks = [];
+        let total = 0;
+        for (;;) {
+          const {done, value} = await reader.read();
+          if (done) break;
+          if (value && value.byteLength) {
+            chunks.push(value);
+            total += value.byteLength;
+            self.postMessage({type: 'progress', id, delta: value.byteLength, loaded: total, fromCache: false});
+          }
+        }
+        const out = new Uint8Array(total);
+        let pos = 0;
+        for (const c of chunks) { out.set(c, pos); pos += c.byteLength; }
+        buf = out.buffer;
+      } else {
+        buf = await res.arrayBuffer();
+        self.postMessage({type: 'progress', id, delta: buf.byteLength, loaded: buf.byteLength, fromCache: false});
+      }
+      if (cache) {
+        cache.put(url, new Response(buf.slice(0), {headers: {'content-type': 'application/octet-stream'}})).catch(() => {});
+      }
+      return buf;
+    }
+    async function decodeBitmap(blob) {
+      if (typeof createImageBitmap !== 'function') return null;
+      try {
+        return await createImageBitmap(blob, {premultiplyAlpha: 'none', colorSpaceConversion: 'none'});
+      } catch {
+        return await createImageBitmap(blob);
+      }
+    }
+    self.onmessage = async (e) => {
+      const msg = e.data;
+      try {
+        if (msg.cmd === 'load-glb') {
+          const buf = await fetchBuffer(msg.id, msg.url, msg.size);
+          self.postMessage({type: 'done', id: msg.id, kind: 'glb', buffer: buf}, [buf]);
+        } else if (msg.cmd === 'load-tex') {
+          const buf = await fetchBuffer(msg.id, msg.url, msg.size);
+          const dv = new DataView(buf);
+          const headerLen = dv.getUint32(0, true);
+          const headerJson = new TextDecoder().decode(new Uint8Array(buf, 4, headerLen));
+          const entries = JSON.parse(headerJson);
+          const dataStart = 4 + headerLen;
+          const bitmaps = {};
+          const transfer = [];
+          await Promise.all(entries.map(async ([key, off, len, mime]) => {
+            const slice = buf.slice(dataStart + off, dataStart + off + len);
+            const bmp = await decodeBitmap(new Blob([slice], {type: mime}));
+            if (bmp) {
+              bitmaps[key] = bmp;
+              transfer.push(bmp);
+            }
+          }));
+          self.postMessage({type: 'done', id: msg.id, kind: 'tex', bitmaps}, transfer);
+        } else if (msg.cmd === 'decode-dataurls') {
+          const bitmaps = {};
+          const transfer = [];
+          const pairs = Object.entries(msg.record || {});
+          await Promise.all(pairs.map(async ([key, dataUrl]) => {
+            if (typeof dataUrl !== 'string') return;
+            const res = await fetch(dataUrl);
+            const blob = await res.blob();
+            const bmp = await decodeBitmap(blob);
+            if (bmp) {
+              bitmaps[key] = bmp;
+              transfer.push(bmp);
+            }
+          }));
+          self.postMessage({type: 'done', id: msg.id, kind: 'bitmaps', bitmaps}, transfer);
+        }
+      } catch (err) {
+        self.postMessage({type: 'error', id: msg.id, message: err && err.message ? err.message : String(err)});
+      }
+    };
+  `
+
+  let decodeWorker = null
+  let nextWorkerReqId = 1
+  const workerJobs = new Map()
+
+  function getDecodeWorker() {
+    if (!isHttp || typeof Worker === 'undefined' || typeof Blob === 'undefined') return null
+    if (decodeWorker) return decodeWorker
+    try {
+      const blobUrl = URL.createObjectURL(new Blob([WORKER_SRC], {type: 'text/javascript'}))
+      const w = new Worker(blobUrl)
+      URL.revokeObjectURL(blobUrl)
+      w.onmessage = e => {
+        const msg = e.data
+        const job = workerJobs.get(msg.id)
+        if (!job) return
+        if (msg.type === 'progress') {
+          if (!msg.fromCache && msg.delta) recordNetworkBytes(msg.delta)
+          if (msg.fromCache && job.meta) cachedUrls.add(job.meta.url)
+          if (job.meta) {
+            const cap = job.meta.size || msg.loaded
+            fileLoadedBytes.set(job.meta.file, Math.min(cap, msg.loaded))
+            notifyProgress(job.meta.file)
+          }
+          return
+        }
+        workerJobs.delete(msg.id)
+        if (msg.type === 'done') {
+          if (job.meta) {
+            cachedUrls.add(job.meta.url)
+            fileLoadedBytes.set(job.meta.file, job.meta.size)
+            notifyProgress(job.meta.file)
+          }
+          job.resolve(msg)
+        } else {
+          job.reject(Error(msg.message || 'Worker decode failed'))
+        }
+      }
+      decodeWorker = w
+      return w
+    } catch {
+      return null
+    }
+  }
+
+  function callDecodeWorker(payload, meta) {
+    const w = getDecodeWorker()
+    if (!w) return Promise.reject(Error('AssetDecodeWorker unavailable'))
+    const id = nextWorkerReqId++
+    return new Promise((resolve, reject) => {
+      workerJobs.set(id, {resolve, reject, meta})
+      w.postMessage({...payload, id})
+    })
+  }
+
+  async function decodeDataUrlsToBitmaps(record) {
+    if (!record || typeof record !== 'object') return {}
+    // If already decoded by binary 'tex' worker into ImageBitmaps, return directly!
+    const vals = Object.values(record)
+    if (vals.length && typeof ImageBitmap !== 'undefined' && vals[0] instanceof ImageBitmap) {
+      return record
+    }
+    const w = getDecodeWorker()
+    if (w) {
+      try {
+        const res = await callDecodeWorker({cmd: 'decode-dataurls', record}, null)
+        if (res.bitmaps && Object.keys(res.bitmaps).length) return res.bitmaps
+      } catch {}
+    }
+    // Main-thread fallback (e.g. file:// mode)
+    const out = {}
+    await Promise.all(Object.entries(record).map(async ([k, url]) => {
+      if (typeof url !== 'string') return
+      await new Promise(resolve => {
+        const img = new Image()
+        img.onload = () => { out[k] = img; resolve() }
+        img.onerror = () => resolve()
+        img.src = url
+      })
+    }))
+    return out
+  }
+
   function initCache() {
     if (!isHttp || typeof caches === 'undefined') return Promise.resolve(null)
     if (cacheReadyPromise) return cacheReadyPromise
@@ -65,13 +269,14 @@
       cacheHandle = cache
       const keys = await cache.keys()
       for (const req of keys) cachedUrls.add(req.url)
-      // Idle GC: evict obsolete revisions from previous builds after startup settles
       setTimeout(() => {
         const validUrls = new Set()
         for (const meta of catalog.values()) validUrls.add(meta.url)
         for (const req of keys) {
           if (!validUrls.has(req.url)) cache.delete(req).catch(() => {})
         }
+        // Clean up legacy v1 cache once v2 is active
+        caches.delete('faultline-runtime-v1').catch(() => {})
       }, 10000)
       return cache
     }).catch(() => null)
@@ -136,6 +341,20 @@
         await loadStylesheet(meta)
         return
       }
+
+      // Fast path 1: Off-main-thread raw binary GLB / WebP Texture Pack via AssetDecodeWorker!
+      if (isHttp && meta.binKind === 'glb') {
+        const res = await callDecodeWorker({cmd: 'load-glb', url: meta.url, size: meta.size}, meta)
+        const bytes = new Uint8Array(res.buffer)
+        modules.set(file, {exports: {default: bytes, __esModule: true}})
+        return
+      }
+      if (isHttp && meta.binKind === 'tex') {
+        const res = await callDecodeWorker({cmd: 'load-tex', url: meta.url, size: meta.size}, meta)
+        modules.set(file, {exports: {default: res.bitmaps, __esModule: true}})
+        return
+      }
+
       if (!isHttp || typeof fetch !== 'function') {
         await execClassicScriptFromUrl(file, meta.url, false)
         fileLoadedBytes.set(file, meta.size)
@@ -183,7 +402,6 @@
           blob = new Blob([buf], {type: 'text/javascript;charset=utf-8'})
         }
       } catch {
-        // Fallback to native <script> tag if streaming fetch fails
         await execClassicScriptFromUrl(file, meta.url, false)
         fileLoadedBytes.set(file, meta.size)
         notifyProgress(file)
@@ -208,7 +426,6 @@
     return job
   }
 
-  // Expand transitive static dependencies (dependencies ordered before dependents)
   function expandClosure(targets) {
     const visited = new Set()
     const ordered = []
@@ -268,7 +485,7 @@
 
   async function preloadGroup(targets, options = {}) {
     const priority = options.priority || 'predictive'
-    const concurrency = options.concurrency || (priority === 'blocking' ? 6 : priority === 'predictive' ? 2 : 1)
+    const concurrency = options.concurrency || (priority === 'blocking' ? 6 : priority === 'predictive' ? 3 : 1)
     const signal = options.signal
     const onProgress = options.onProgress
 
@@ -307,7 +524,8 @@
       const poolSize = Math.max(1, Math.min(concurrency, missing.length))
       await Promise.all(Array.from({length: poolSize}, () => worker()))
       if (onProgress && !signal?.aborted) {
-        onProgress({...snapshotGroup(closure), loadedBytes: snapshotGroup(closure).totalBytes, doneFiles: closure.length})
+        const endSnap = snapshotGroup(closure)
+        onProgress({...endSnap, loadedBytes: endSnap.totalBytes, doneFiles: closure.length})
       }
     } finally {
       if (priority === 'blocking') blockingJobs = Math.max(0, blockingJobs - 1)
@@ -351,7 +569,6 @@
     return {totalRuntimeBytes, cachedBytes, loadedBytes, persistentSupported: Boolean(cacheHandle), allLazyFiles}
   }
 
-  // Expose structured loader API for platform/chunk-loader.ts
   window.__FAULTLINE_LOADER__ = {
     hasFile: file => catalog.has(file),
     isLoaded: file => modules.has(file),
@@ -359,9 +576,9 @@
     preloadGroup,
     getCacheSummary,
     initCache,
+    decodeDataUrlsToBitmaps,
   }
 
-  // Render sleek Stage-0 boot progress bar inside #loading while fetching ~1 MB menu shell
   const loadingEl = document.getElementById('loading')
   let updateBootUi = null
   if (loadingEl && isHttp) {

@@ -10,14 +10,14 @@ export function renderSettingsModal(
   preset: HotkeyPreset,
   voiceLang: VoiceLang,
   muted: boolean,
-  assetLoadMode: AssetLoadPolicy = 'full',
+  assetLoadMode: AssetLoadPolicy = 'stream',
   cacheStatus?: AssetCacheStatus,
 ): string {
   if (!open) return ''
   const isGrid = preset === 'grid'
   const isStd = preset === 'standard'
-  const isFullLoad = assetLoadMode !== 'stream'
-  const isStreamLoad = assetLoadMode === 'stream'
+  const isStreamLoad = assetLoadMode !== 'full'
+  const isFullLoad = assetLoadMode === 'full'
 
   const cacheBlock = cacheStatus && cacheStatus.totalBytes > 0
     ? `<div class="settings-cache-bar" style="margin-top:10px;padding:9px 12px;border:1px solid #3c4b46;background:#0c1317d9;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px">
@@ -53,25 +53,10 @@ export function renderSettingsModal(
         <div class="settings-section">
           <div class="settings-sec-head">
             <b>战场资产装载策略</b>
-            <span>默认启用完整预载（模式 2）· 已下资产永久写入浏览器缓存</span>
+            <span>默认启用丝滑流式进局 · 已下模块永久写入浏览器持久缓存</span>
           </div>
 
           <div class="settings-preset-grid" role="radiogroup" aria-label="资产装载策略选择">
-            <button
-              type="button"
-              role="radio"
-              aria-checked="${isFullLoad}"
-              class="settings-preset-card${isFullLoad ? ' active' : ''}"
-              data-ui-cmd="set-asset-load-mode"
-              data-load-mode="full"
-            >
-              <div class="preset-card-top">
-                <b>完整阵营预载（模式 2）</b>
-                <em>${isFullLoad ? '当前启用 · 默认推荐' : '默认推荐'}</em>
-              </div>
-              <p class="preset-card-sub">战前将本局参战阵营整包一次装载落盘，进局后 100% 零网络请求、零模型延迟、零解码掉帧；读条过「可开局线」后亦支持手动提前进场</p>
-            </button>
-
             <button
               type="button"
               role="radio"
@@ -81,10 +66,25 @@ export function renderSettingsModal(
               data-load-mode="stream"
             >
               <div class="preset-card-top">
-                <b>流式极速进局（模式 1）</b>
-                <em>${isStreamLoad ? '当前启用' : '慢网极速'}</em>
+                <b>丝滑流式进局（默认推荐）</b>
+                <em>${isStreamLoad ? '当前启用 · 默认推荐' : '默认推荐'}</em>
               </div>
-              <p class="preset-card-sub">战前仅装载地形、界面与开局基地工人（约 13 MB）即刻进场开打，中后期科技树兵种与特效在后台空闲通道流式静默补齐</p>
+              <p class="preset-card-sub">战前仅装载地形与开局轻量微缩底图包即刻开局，全科技兵种按建造与生产信号提前在后台子线程解码、每帧微预算无感热替换高清贴图</p>
+            </button>
+
+            <button
+              type="button"
+              role="radio"
+              aria-checked="${isFullLoad}"
+              class="settings-preset-card${isFullLoad ? ' active' : ''}"
+              data-ui-cmd="set-asset-load-mode"
+              data-load-mode="full"
+            >
+              <div class="preset-card-top">
+                <b>战前完整预载（离线整包）</b>
+                <em>${isFullLoad ? '当前启用' : '一次拉满'}</em>
+              </div>
+              <p class="preset-card-sub">战前将本局参战阵营全科技树、高清贴图与全死因残骸 100% 装载落盘后再开局；读条过「可开局线」后亦支持手动提前进场</p>
             </button>
           </div>
           ${cacheBlock}

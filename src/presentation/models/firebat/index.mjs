@@ -79,6 +79,8 @@ export class FirebatFactory {
     this.ownsVolume=!volume
   }
 
+  get maps() { return this.#asset?.maps }
+
   async load() {
     if (this.#asset) return
     const gltf = await new GLTFLoader().parseAsync(bytes.buffer,'')

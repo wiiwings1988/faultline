@@ -167,11 +167,11 @@ export class BattleLoaderOverlay {
 
     this.titleEl.textContent = view.title
     this.subEl.textContent = view.subtitle
-    this.modeTagEl.textContent = view.mode === 'stream' ? '模式 1 · 流式极速进局' : '模式 2 · 完整阵营预载'
+    this.modeTagEl.textContent = view.mode === 'stream' ? '默认模式 · 丝滑流式进局' : '完整模式 · 阵营整包预载'
     this.pctEl.textContent = pct + '%'
     this.fillEl.style.width = Math.max(1, pct) + '%'
 
-    const showDualMark = playRatio < 0.86
+    const showDualMark = view.mode === 'full' && playRatio < 0.86
     this.markEl.style.display = showDualMark ? 'block' : 'none'
     this.markLabelEl.style.display = showDualMark ? 'block' : 'none'
     this.markEl.style.left = playPct + '%'

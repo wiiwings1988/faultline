@@ -1,12 +1,15 @@
-// Logical 5-tier asset pack planner supporting Mode 2 (Default Full Faction Preload)
-// and Mode 1 (Streaming Playable-Mark Early Entry).
-import type {AiProfile, DebugInfantry, MapId, RosterMode, Sc2Race, Scenario, SkinMode, VoiceLang} from '../domain/shared.ts'
+// Logical 5-tier asset pack planner + 3-Level Predictive Tech-Tree Stream Director.
+// Default mode is 'stream' (Silky-Smooth Mip-Streaming + Predictive Tech-Tree Prefetch);
+// 'full' (Upfront Full Faction Preload) remains selectable in Settings.
+import type {
+  AiProfile, DebugInfantry, Frame, MapId, RosterMode, Sc2Race, Scenario, SkinMode, VoiceLang,
+} from '../domain/shared.ts'
 import {runtimeAssetLoader} from './chunk-loader.ts'
 
-export type AssetLoadMode = 'full' | 'stream'
+export type AssetLoadMode = 'stream' | 'full'
 export type AuthoredUnitKey = 'firebat' | 'marine' | 'scv' | 'medic' | 'reaper'
 
-const LOAD_MODE_STORAGE_KEY = 'sc3.assetLoadMode'
+const LOAD_MODE_STORAGE_KEY = 'sc3.assetLoadMode.v2'
 
 export function readStoredAssetLoadMode(urlOverride?: string | null): AssetLoadMode {
   if (urlOverride === 'stream' || urlOverride === 'full') return urlOverride
@@ -14,7 +17,7 @@ export function readStoredAssetLoadMode(urlOverride?: string | null): AssetLoadM
     const saved = localStorage.getItem(LOAD_MODE_STORAGE_KEY)
     if (saved === 'stream' || saved === 'full') return saved
   } catch { /* restricted storage */ }
-  return 'full'
+  return 'stream'
 }
 
 export function writeStoredAssetLoadMode(mode: AssetLoadMode): void {
@@ -45,6 +48,43 @@ const AUTHORED_PACK_BY_KEY: Record<AuthoredUnitKey, string> = {
   reaper: 'presentation/models/reaper/index.js',
 }
 
+// Tech-tree building -> unlocked unit/morph model stems (30-50s early foundation prefetch)
+const TECH_BUILDING_UNLOCKS: Readonly<Record<string, readonly string[]>> = {
+  sc2_command_center: ['scv', 'mule', 'orbital_command', 'planetary_fortress', 'supply_depot', 'refinery', 'barracks'],
+  sc2_barracks: ['marine', 'firebat', 'medic', 'marauder', 'reaper', 'ghost', 'bunker', 'tech_lab', 'reactor'],
+  sc2_engineering_bay: ['missile_turret', 'sensor_tower', 'planetary_fortress'],
+  sc2_ghost_academy: ['ghost'],
+  sc2_factory: ['hellion', 'hellbat', 'hellion_morph', 'widow_mine', 'siege_tank', 'siege_tank_sieged', 'siege_tank_morph', 'cyclone', 'thor', 'armory'],
+  sc2_armory: ['thor', 'hellbat'],
+  sc2_starport: ['viking_fighter', 'viking_assault', 'viking_morph', 'medivac', 'liberator', 'liberator_ag', 'raven', 'auto_turret', 'banshee', 'battlecruiser', 'fusion_core'],
+  sc2_fusion_core: ['battlecruiser'],
+
+  sc2_hatchery: ['drone', 'overlord', 'larva', 'egg', 'queen', 'zergling', 'spawning_pool', 'extractor', 'creep_tumor', 'lair'],
+  sc2_spawning_pool: ['zergling', 'queen', 'spine_crawler', 'spore_crawler', 'baneling_nest', 'roach_warren'],
+  sc2_baneling_nest: ['baneling'],
+  sc2_roach_warren: ['roach', 'ravager'],
+  sc2_lair: ['overseer', 'hydralisk_den', 'spire', 'infestation_pit', 'nydus_network', 'nydus_canal'],
+  sc2_hydralisk_den: ['hydralisk', 'lurker', 'lurker_den'],
+  sc2_spire: ['mutalisk', 'corruptor', 'greater_spire'],
+  sc2_infestation_pit: ['infestor', 'swarm_host', 'locust', 'hive'],
+  sc2_hive: ['viper', 'ultralisk_cavern', 'greater_spire'],
+  sc2_greater_spire: ['brood_lord', 'broodling'],
+  sc2_ultralisk_cavern: ['ultralisk'],
+
+  sc2_nexus: ['probe', 'pylon', 'gateway', 'assimilator', 'forge'],
+  sc2_gateway: ['zealot', 'stalker', 'sentry', 'adept', 'warp_gate', 'cybernetics_core'],
+  sc2_warp_gate: ['zealot', 'stalker', 'sentry', 'adept', 'high_templar', 'dark_templar'],
+  sc2_forge: ['photon_cannon', 'shield_battery'],
+  sc2_cybernetics_core: ['stalker', 'sentry', 'adept', 'twilight_council', 'stargate', 'robotics_facility'],
+  sc2_twilight_council: ['templar_archives', 'dark_shrine', 'archon'],
+  sc2_templar_archives: ['high_templar', 'archon'],
+  sc2_dark_shrine: ['dark_templar', 'archon'],
+  sc2_robotics_facility: ['observer', 'warp_prism', 'immortal', 'robotics_bay'],
+  sc2_robotics_bay: ['colossus', 'disruptor'],
+  sc2_stargate: ['phoenix', 'oracle', 'void_ray', 'fleet_beacon'],
+  sc2_fleet_beacon: ['carrier', 'interceptor', 'tempest', 'mothership'],
+}
+
 const ZERG_PACK_PATTERN = /(?:model|placement|voice-(?:zh|en))-(?:hatchery|lair|hive|spawning_pool|roach|hydralisk|mutalisk|zergling|baneling|ultralisk|queen|drone|overlord|overseer|corruptor|brood_lord|infestor|infestation|viper|swarm_host|lurker|ravager|spine_crawler|spore_crawler|nydus|extractor|evolution_chamber|spire|greater_spire|creep_tumor|larva|egg|cocoon|broodling|locust|zerg)/i
 
 const PROTOSS_PACK_PATTERN = /(?:model|placement|voice-(?:zh|en))-(?:nexus|pylon|gateway|warp_gate|cybernetics|forge|photon_cannon|shield_battery|twilight|templar|dark_shrine|stargate|robotics|fleet_beacon|probe|zealot|stalker|sentry|adept|high_templar|dark_templar|archon|immortal|colossus|disruptor|observer|warp_prism|phoenix|void_ray|oracle|carrier|tempest|mothership|interceptor|assimilator|protoss)/i
@@ -53,7 +93,6 @@ const STORYMODE_HERO_PATTERN = /model-sm(?:_|x\d_)/i
 
 function classifyPackRace(file: string): Sc2Race | 'common' | 'ignore' {
   if (STORYMODE_HERO_PATTERN.test(file) || file.includes('faultline-03-diorama')) return 'ignore'
-  if (file.startsWith('presentation/sc2/packs/shared-tex-')) return 'ignore' // pulled automatically via GLB dep graph
   if (ZERG_PACK_PATTERN.test(file)) return 'zerg'
   if (PROTOSS_PACK_PATTERN.test(file)) return 'protoss'
   if (file.startsWith('presentation/sc2/packs/model-mineral_field') ||
@@ -95,6 +134,7 @@ export type MatchPlanInput = {
 
 export type MatchAssetPlan = {
   readonly playableTargets: readonly string[]
+  readonly liveMeshWaveTargets: readonly string[]
   readonly optimalTargets: readonly string[]
   readonly playableAuthoredKeys: readonly AuthoredUnitKey[]
   readonly optimalAuthoredKeys: readonly AuthoredUnitKey[]
@@ -115,7 +155,7 @@ export function resolveMatchAssetPlan(input: MatchPlanInput): MatchAssetPlan {
   const playableAuthored = new Set<AuthoredUnitKey>()
   const optimalAuthored = new Set<AuthoredUnitKey>()
 
-  // Opening field resources & UI click SFX for tick=0 readiness
+  // Frame-0 opening field resources (with embedded 64px micro-mips, ~1.1 MiB total!)
   for (const commonPack of [
     'presentation/sc2/packs/model-mineral_field.js',
     'presentation/sc2/packs/model-vespene_geyser.js',
@@ -129,9 +169,8 @@ export function resolveMatchAssetPlan(input: MatchPlanInput): MatchAssetPlan {
     optimalAuthored.add('firebat')
     playable.add(AUTHORED_PACK_BY_KEY.firebat)
   } else if (input.scenario === 'classic') {
-    // Legacy industrial procedural rigs require 0 external GLB packs
+    // Procedural industrial rigs only
   } else {
-    // SC2 3-race scenario
     for (const race of races) {
       if (race === 'terran') {
         if (input.skinMode === 'custom') {
@@ -144,11 +183,8 @@ export function resolveMatchAssetPlan(input: MatchPlanInput): MatchAssetPlan {
             playableAuthored.add('reaper')
             playable.add(AUTHORED_PACK_BY_KEY.reaper)
           }
-          for (const k of ['scv', 'marine', 'firebat', 'medic'] as const) {
+          for (const k of ['scv', 'marine', 'firebat', 'medic', 'reaper'] as const) {
             optimalAuthored.add(k)
-          }
-          if (!input.quickSandbox || input.previewDrop === 'sc2_reaper') {
-            optimalAuthored.add('reaper')
           }
         } else {
           playable.add('presentation/sc2/packs/model-scv.js')
@@ -178,58 +214,49 @@ export function resolveMatchAssetPlan(input: MatchPlanInput): MatchAssetPlan {
     }
   }
 
-  const optimal = new Set<string>(playable)
-  for (const p of [
-    'presentation/sc2/packs/building-splats.js',
-    'presentation/sc2/packs/vfx-terran.js',
-    'presentation/sc2/packs/sfx-terran.js',
-  ]) optimal.add(p)
-  for (const k of optimalAuthored) optimal.add(AUTHORED_PACK_BY_KEY[k])
+  // Wave 1 (Live Mesh + Micro-Mip Tech Tree): all non-death live unit/building 3D rigs of participating races!
+  // Averages ~500 KB per model, so the ENTIRE 2-race tech tree's live 3D bodies stream in seconds during early mining.
+  const liveMeshWave = new Set<string>(playable)
+  for (const k of optimalAuthored) liveMeshWave.add(AUTHORED_PACK_BY_KEY[k])
+  if (optimalAuthored.size > 0) liveMeshWave.add('presentation/models/human-enamel-hd.js')
+  liveMeshWave.add('presentation/sc2/packs/vfx-terran.js')
+  liveMeshWave.add('presentation/sc2/packs/sfx-terran.js')
+  liveMeshWave.add('presentation/sc2/packs/building-splats.js')
 
+  const optimal = new Set<string>(liveMeshWave)
   const {allLazyFiles} = runtimeAssetLoader.getCacheSummary()
   const wrongVoicePrefix = `presentation/sc2/packs/voice-${input.voiceLang === 'zh' ? 'en' : 'zh'}-`
 
-  if (input.quickSandbox && input.scenario === 'sc2') {
-    // Quick-Start micro-pack (~25-30 MiB Gzip): fast starter kit for immediate hands-on combat
-    const quickStems = input.playerRace === 'terran'
-      ? ['scv', 'marine', 'firebat', 'medic', 'marauder', 'command_center', 'orbital_command',
-         'supply_depot', 'supply_depot_lowered', 'refinery', 'barracks', 'bunker', 'engineering_bay',
-         'missile_turret', 'tech_lab', 'reactor', 'terran_build']
-      : input.playerRace === 'zerg'
-      ? ['drone', 'overlord', 'larva', 'egg', 'zergling', 'baneling', 'queen', 'roach',
-         'hatchery', 'spawning_pool', 'extractor', 'evolution_chamber', 'spine_crawler', 'creep_tumor', 'zerg_build']
-      : ['probe', 'zealot', 'stalker', 'sentry', 'adept', 'nexus', 'pylon', 'gateway', 'warp_gate',
-         'assimilator', 'cybernetics_core', 'forge', 'photon_cannon', 'shield_battery', 'protoss_build']
-
-    optimal.add('presentation/sc2/packs/building-death-vfx.js')
-    optimal.add('presentation/effects/packs/flipbooks-explosion-01.js')
-    optimal.add('presentation/effects/packs/flipbooks-fire-smoke-01.js')
-    for (const stem of quickStems) {
-      optimal.add(`presentation/sc2/packs/model-${stem}.js`)
-      optimal.add(`presentation/sc2/packs/model-${stem}_death.js`)
-      optimal.add(`presentation/sc2/packs/voice-${input.voiceLang}-${stem}.js`)
-    }
-  } else if (input.scenario === 'sc2') {
-    // Full Faction Pack (Mode 2 Default): 100% of participating races' tech trees, deaths, VFX & active-language voices
+  if (input.scenario === 'sc2') {
     for (const file of allLazyFiles) {
       if (file.startsWith(wrongVoicePrefix)) continue
       if (file.startsWith('presentation/effects/packs/')) {
         optimal.add(file)
         continue
       }
+      if (file.startsWith('presentation/sc2/packs/shared-tex-')) {
+        if (!input.quickSandbox) optimal.add(file)
+        continue
+      }
       const cls = classifyPackRace(file)
       if (cls === 'common' || (cls !== 'ignore' && racesSet.has(cls))) {
-        optimal.add(file)
+        const isDeath = file.includes('_death')
+        if (!isDeath && file.startsWith('presentation/sc2/packs/model-')) {
+          liveMeshWave.add(file)
+        }
+        if (!input.quickSandbox || !isDeath) {
+          optimal.add(file)
+        }
       }
     }
   } else {
-    // Classic / Training scenario optimal set
     optimal.add('presentation/effects/packs/flipbooks-explosion-01.js')
     optimal.add('presentation/effects/packs/flipbooks-fire-smoke-01.js')
   }
 
   return {
     playableTargets: filterExisting(playable),
+    liveMeshWaveTargets: filterExisting(liveMeshWave),
     optimalTargets: filterExisting(optimal),
     playableAuthoredKeys: [...playableAuthored],
     optimalAuthoredKeys: [...optimalAuthored],
@@ -263,9 +290,145 @@ export function resolveFullClientTargets(voiceLang: VoiceLang): readonly string[
   for (const key of Object.keys(AUTHORED_PACK_BY_KEY) as AuthoredUnitKey[]) {
     targets.add(AUTHORED_PACK_BY_KEY[key])
   }
+  targets.add('presentation/models/human-enamel-hd.js')
   for (const file of allLazyFiles) {
     if (file.startsWith(wrongVoicePrefix)) continue
     targets.add(file)
   }
   return filterExisting(targets)
+}
+
+/**
+ * 3-Level Predictive Tech-Tree Stream Director:
+ * Observes live read-only `Frame` snapshots once per second and pre-streams
+ * unlocked units, voices, HD textures, and shaders 15-50s BEFORE units finish training.
+ */
+export class TechTreeStreamDirector {
+  private readonly seenTechStructures = new Set<string>()
+  private readonly seenUnitStems = new Set<string>()
+  private lastSampleTick = -999
+  private abort = new AbortController()
+
+  reset(): void {
+    this.abort.abort()
+    this.abort = new AbortController()
+    this.seenTechStructures.clear()
+    this.seenUnitStems.clear()
+    this.lastSampleTick = -999
+  }
+
+  dispose(): void {
+    this.abort.abort()
+  }
+
+  startMatchWaves(
+    plan: MatchAssetPlan,
+    hooks: {
+      ensureAuthored: (key: AuthoredUnitKey) => void
+      onProgress?: (loaded: number, total: number, done: boolean) => void
+    },
+  ): void {
+    this.reset()
+    const signal = this.abort.signal
+
+    // Immediately warm authored infantry micro-mip rigs in background
+    for (const key of plan.optimalAuthoredKeys) {
+      hooks.ensureAuthored(key)
+    }
+
+    // Wave 1: All live non-death 3D meshes + micro-mips of participating races (concurrency 2)
+    // Wave 2: Quiet idle sweep of HD flipbooks, voices & casualty death rigs (concurrency 1)
+    void (async () => {
+      await runtimeAssetLoader.preloadGroup(plan.liveMeshWaveTargets, {
+        priority: 'predictive',
+        concurrency: 2,
+        signal,
+        onProgress: hooks.onProgress
+          ? () => {
+              const s = runtimeAssetLoader.inspectGroup(plan.optimalTargets)
+              hooks.onProgress!(s.loadedBytes, s.totalBytes, s.doneFiles >= s.totalFiles)
+            }
+          : undefined,
+      })
+      if (signal.aborted) return
+      await runtimeAssetLoader.preloadGroup(plan.optimalTargets, {
+        priority: 'idle',
+        concurrency: 1,
+        signal,
+        onProgress: hooks.onProgress
+          ? snap => hooks.onProgress!(snap.loadedBytes, snap.totalBytes, snap.doneFiles >= snap.totalFiles)
+          : undefined,
+      })
+      if (!signal.aborted) hooks.onProgress?.(1, 1, true)
+    })().catch(() => {})
+  }
+
+  observeFrame(
+    frame: Frame,
+    voiceLang: VoiceLang,
+    skinMode: SkinMode,
+    hooks: {
+      ensureAuthored: (key: AuthoredUnitKey) => void
+      prewarmSc2Kind: (kind: string, team: number) => void
+    },
+  ): void {
+    // Sample every 20 ticks (1.0 second at 20 Hz)
+    if (frame.tick >= this.lastSampleTick && frame.tick - this.lastSampleTick < 20) return
+    this.lastSampleTick = frame.tick
+
+    const urgentPacks: string[] = []
+    const enqueueStem = (stem: string, includeDeath: boolean, team: number) => {
+      const key = `${stem}:${includeDeath ? 'full' : 'live'}`
+      if (this.seenUnitStems.has(key)) return
+      this.seenUnitStems.add(key)
+
+      if (skinMode === 'custom') {
+        if (stem === 'marine') hooks.ensureAuthored('marine')
+        else if (stem === 'firebat') hooks.ensureAuthored('firebat')
+        else if (stem === 'medic') hooks.ensureAuthored('medic')
+        else if (stem === 'reaper') hooks.ensureAuthored('reaper')
+        else if (stem === 'scv') hooks.ensureAuthored('scv')
+      }
+
+      urgentPacks.push(`presentation/sc2/packs/model-${stem}.js`)
+      urgentPacks.push(`presentation/sc2/packs/voice-${voiceLang}-${stem}.js`)
+      if (includeDeath) {
+        urgentPacks.push(`presentation/sc2/packs/model-${stem}_death.js`)
+      }
+      hooks.prewarmSc2Kind('sc2_' + stem, team)
+    }
+
+    for (const e of frame.entities) {
+      // Signal 1: Building foundation placed or enemy structure scouted -> 30-50s early unlock prefetch!
+      const unlocked = TECH_BUILDING_UNLOCKS[e.kind]
+      if (unlocked && !this.seenTechStructures.has(e.kind)) {
+        this.seenTechStructures.add(e.kind)
+        for (const stem of unlocked) enqueueStem(stem, false, e.team)
+      }
+
+      // Signal 2: Active production queue or unit morph -> 12-25s urgent prefetch incl. voice & death!
+      const queue = (e as {queue?: ReadonlyArray<{kind?: string}>}).queue
+      if (Array.isArray(queue)) {
+        for (const item of queue) {
+          if (typeof item?.kind === 'string') {
+            const stem = item.kind.startsWith('sc2_') ? item.kind.slice(4) : item.kind
+            enqueueStem(stem, true, e.team)
+          }
+        }
+      }
+      if (typeof e.morphTarget === 'string' && e.morphTarget.length > 0) {
+        const stem = e.morphTarget.startsWith('sc2_') ? e.morphTarget.slice(4) : e.morphTarget
+        enqueueStem(stem, true, e.team)
+      }
+    }
+
+    const validUrgent = filterExisting(urgentPacks).filter(f => !runtimeAssetLoader.isLoaded(f))
+    if (validUrgent.length > 0) {
+      void runtimeAssetLoader.preloadGroup(validUrgent, {
+        priority: 'predictive',
+        concurrency: 3,
+        signal: this.abort.signal,
+      }).catch(() => {})
+    }
+  }
 }

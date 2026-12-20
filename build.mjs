@@ -7,12 +7,14 @@ import {checkVoiceDelivery, printVoiceReport} from './scripts/check-voices.mjs'
 import {voiceReport} from './scripts/voice-report.mjs'
 import {checkVoiceOutput} from './scripts/voice-pack.mjs'
 
+const WEB_BINARY = process.env.FAULTLINE_WEB_BINARY === '1'
 const common={bundle:true,write:false,minify:true,charset:'utf8',target:'es2022',metafile:true}
 const loader={'.glb':'binary','.bin':'binary','.webp':'dataurl','.png':'dataurl','.jpg':'dataurl',
   '.wav':'dataurl','.mp3':'dataurl','.ogg':'dataurl'}
 const read=path=>readFile(path,'utf8')
 
 const isAlwaysLazy=file=>
+  file === 'presentation/models/human-enamel-hd.js' ||
   file.startsWith('presentation/effects/packs/') ||
   file.startsWith('presentation/sc2/packs/') ||
   file.startsWith('presentation/ui/pages/') ||
@@ -39,7 +41,8 @@ async function discoverPacks(){
   const vfxPacks=await listDirFiles('src/presentation/effects/packs',(_full,name)=>/\.(ts|mjs|js)$/.test(name))
   const sc2Packs=await listDirFiles('src/presentation/sc2/packs',(full,name)=>/\.(ts|mjs|js)$/.test(name)&&!full.includes('/ui/'))
   const scenePacks=await listDirFiles('src/presentation/ui/pages/main-menu/scene/packs',(_full,name)=>/\.(ts|mjs|js)$/.test(name))
-  return [...vfxPacks,...sc2Packs,...scenePacks]
+  const extraPacks=['src/presentation/models/human-enamel-hd.ts']
+  return [...vfxPacks,...sc2Packs,...scenePacks,...extraPacks]
 }
 
 async function discoverUiPages(){
@@ -60,21 +63,122 @@ async function discoverUiStyles(){
   return listDirFiles('src/presentation/ui',(_full,name)=>name.endsWith('.css'))
 }
 
-async function readGlbSharedTexPacks(glbPath){
-  const buf=await readFile(glbPath).catch(()=>null)
-  if(!buf||buf.byteLength<28)return []
-  if(buf.readUInt32LE(0)!==0x46546c67||buf.readUInt32LE(4)!==2)return []
-  const jsonLen=buf.readUInt32LE(12)
-  if(20+jsonLen>buf.byteLength||buf.readUInt32LE(16)!==0x4e4f534a)return []
-  const text=buf.toString('utf8',20,20+jsonLen)
-  if(!text.includes('"sc2SharedTexPacks"'))return []
-  try{
-    const parsed=JSON.parse(text)
-    const list=parsed?.extras?.sc2SharedTexPacks
-    return Array.isArray(list)?list.filter(x=>typeof x==='string'&&x.length>0):[]
-  }catch{
-    return []
+// Replace the 3 shared 5.73 MiB PNGs in authored Low GLBs with 128px Micro-WebP (~35 KiB total)
+// in memory during bundling, leaving assets/units/**/*.glb untouched on disk for check-soldier.mjs.
+function injectAuthoredMicroMips(glbBuf, microByIdx){
+  if(glbBuf.readUInt32LE(0)!==0x46546c67||glbBuf.readUInt32LE(4)!==2)return glbBuf
+  const jlen=glbBuf.readUInt32LE(12)
+  const gltf=JSON.parse(glbBuf.toString('utf8',20,20+jlen))
+  const boff=20+jlen
+  const blen=glbBuf.readUInt32LE(boff)
+  const binChunk=glbBuf.subarray(boff+8,boff+8+blen)
+  const images=gltf.images??[]
+  if(images.length!==3)return glbBuf
+
+  const oldBvs=gltf.bufferViews??[]
+  const imgBvToIdx=new Map()
+  images.forEach((im,idx)=>{if(im.bufferView!==undefined)imgBvToIdx.set(im.bufferView,idx)})
+
+  const newBvs=[]
+  const chunks=[]
+  let bytePos=0
+  const oldToNew=new Map()
+
+  const appendChunk=buf=>{
+    const pad=(4-(bytePos%4))%4
+    if(pad){chunks.push(Buffer.alloc(pad));bytePos+=pad}
+    const start=bytePos
+    chunks.push(buf)
+    bytePos+=buf.length
+    return start
   }
+
+  oldBvs.forEach((bv,oldIdx)=>{
+    if(imgBvToIdx.has(oldIdx))return
+    const off=bv.byteOffset??0
+    const slice=binChunk.subarray(off,off+bv.byteLength)
+    const start=appendChunk(slice)
+    oldToNew.set(oldIdx,newBvs.length)
+    newBvs.push({...bv,buffer:0,byteOffset:start,byteLength:slice.length})
+  })
+
+  for(const acc of gltf.accessors??[]){
+    if(acc.bufferView!==undefined)acc.bufferView=oldToNew.get(acc.bufferView)
+  }
+
+  const newImages=images.map((im,idx)=>{
+    const micro=microByIdx[idx]
+    const start=appendChunk(micro)
+    const bvIdx=newBvs.length
+    newBvs.push({buffer:0,byteOffset:start,byteLength:micro.length})
+    const out={bufferView:bvIdx,mimeType:'image/webp'}
+    if(im.name)out.name=im.name
+    return out
+  })
+
+  const padEnd=(4-(bytePos%4))%4
+  if(padEnd){chunks.push(Buffer.alloc(padEnd));bytePos+=padEnd}
+  const newBin=Buffer.concat(chunks,bytePos)
+
+  gltf.bufferViews=newBvs
+  gltf.images=newImages
+  if(gltf.buffers?.[0])gltf.buffers[0].byteLength=newBin.length
+
+  let jsonBuf=Buffer.from(JSON.stringify(gltf),'utf8')
+  const jpad=(4-(jsonBuf.length%4))%4
+  if(jpad)jsonBuf=Buffer.concat([jsonBuf,Buffer.alloc(jpad,0x20)])
+
+  const total=12+8+jsonBuf.length+8+newBin.length
+  const hdr=Buffer.alloc(20)
+  hdr.write('glTF',0,'ascii')
+  hdr.writeUInt32LE(2,4)
+  hdr.writeUInt32LE(total,8)
+  hdr.writeUInt32LE(jsonBuf.length,12)
+  hdr.writeUInt32LE(0x4e4f534a,16)
+  const bhdr=Buffer.alloc(8)
+  bhdr.writeUInt32LE(newBin.length,0)
+  bhdr.writeUInt32LE(0x004e4942,4)
+  return Buffer.concat([hdr,jsonBuf,bhdr,newBin],total)
+}
+
+// Parse a pure shared-texture pack .ts file to build a compact binary .tex.bin container for HTTPS Worker decode
+async function tryBuildBinaryPack(tsPath){
+  const src=await read(tsPath)
+  // Case 1: Pure single-GLB binary pack (export default bytes)
+  const glbMatch=src.match(/^\/\/[^\n]*\nimport\s+bytes\s+from\s+'([^']+\.glb)'\s*\nexport\s+default\s+bytes\s*$/)
+  if(glbMatch){
+    const glbFile=resolve(join(tsPath,'..',glbMatch[1]))
+    const raw=await readFile(glbFile)
+    return {kind:'glb',ext:'.glb.bin',buffer:raw}
+  }
+  // Case 2: Texture dictionary pack (shared-tex-*.ts or human-enamel-hd.ts)
+  if(!tsPath.includes('/shared-tex-')&&!tsPath.endsWith('/human-enamel-hd.ts'))return null
+  const importMap=new Map()
+  for(const m of src.matchAll(/^import\s+(\w+)\s+from\s+'([^']+\.(?:webp|png|jpg))'\s*$/gm)){
+    importMap.set(m[1],resolve(join(tsPath,'..',m[2])))
+  }
+  if(!importMap.size)return null
+  const entries=[]
+  for(const m of src.matchAll(/['"]?([^'":,\s]+)['"]?\s*:\s*(\w+)/g)){
+    const key=m[1],ident=m[2]
+    if(importMap.has(ident))entries.push([key,importMap.get(ident)])
+  }
+  if(!entries.length)return null
+
+  const meta=[]
+  const blobs=[]
+  let offset=0
+  for(const [key,absFile] of entries){
+    const buf=await readFile(absFile)
+    const mime=absFile.endsWith('.webp')?'image/webp':absFile.endsWith('.jpg')?'image/jpeg':'image/png'
+    meta.push([key,offset,buf.length,mime])
+    blobs.push(buf)
+    offset+=buf.length
+  }
+  const headerJson=Buffer.from(JSON.stringify(meta),'utf8')
+  const lenBuf=Buffer.alloc(4)
+  lenBuf.writeUInt32LE(headerJson.length,0)
+  return {kind:'tex',ext:'.tex.bin',buffer:Buffer.concat([lenBuf,headerJson,...blobs],4+headerJson.length+offset)}
 }
 
 function collectBootModules(inputs, entry='src/main.ts'){
@@ -100,9 +204,14 @@ function collectBootModules(inputs, entry='src/main.ts'){
 
 async function compile(){
   const voices=checkVoiceDelivery()
-  // Let esbuild discover the actual graph, including aliases, type erasure
-  // and third-party dependencies. No shared list for feature owners to edit.
-  const [packs,uiPages,uiStyles]=await Promise.all([discoverPacks(),discoverUiPages(),discoverUiStyles()])
+  const [packs,uiPages,uiStyles,micro0,micro1,micro2]=await Promise.all([
+    discoverPacks(),
+    discoverUiPages(),
+    discoverUiStyles(),
+    readFile('assets/units/human-enamel-hd/micro-0.webp'),
+    readFile('assets/units/human-enamel-hd/micro-1.webp'),
+    readFile('assets/units/human-enamel-hd/micro-2.webp'),
+  ])
   const [worker,client]=await Promise.all([
     build({...common,entryPoints:['src/platform/worker.ts'],format:'iife'}),
     build({...common,entryPoints:['src/main.ts'],loader,format:'iife'})
@@ -130,17 +239,21 @@ async function compile(){
   console.log('Marine '+runtime.variant+' · '+motion.motionSource+' · '+runtime.clips.join(' / '))
 
   const bootSet=collectBootModules(inputs,'src/main.ts')
+  const microMips=[micro0,micro1,micro2]
 
-  // Retain one output per reachable module. Each import uses its stable path,
-  // so a change to a leaf does not invalidate its parent modules.
+  const authoredMicroPlugin={name:'authored-micro-mips',setup(api){
+    api.onLoad({filter:/(?:SCV-01-Low|Reaper-01M-Field|Medic-01C-Low|Firebat-07-Low)\.glb$/},async args=>{
+      const raw=await readFile(args.path)
+      return {contents:injectAuthoredMicroMips(raw,microMips),loader:'binary'}
+    })
+  }}
+
   const separate={name:'local-modules',setup(api){
     api.onResolve({filter:/.*/},args=>{
       if(args.kind==='entry-point')return
       const key=relative('.',args.importer).split(sep).join('/')
       const edge=inputs[key]?.imports.find(i=>i.original===args.path)
       if(!edge||!inputs[edge.path])throw Error('Unresolved dependency '+key+' -> '+args.path)
-      // Keep binary and data-URL imports with their direct owner. Treating
-      // Uint8Array as a JS namespace would enumerate every byte on startup.
       if(edge.path.startsWith('assets/'))return
       const target=modulePath(edge.path)
       if(args.kind==='dynamic-import')return {path:'__dyn__:'+target,external:true}
@@ -148,8 +261,6 @@ async function compile(){
     })
   }}
 
-  // Lazy UI pages bundle their private view/controller modules while reusing
-  // shared modules already loaded in the main client graph (zero duplication).
   const coreModuleSet=new Set(files.filter(f=>!f.startsWith('assets/')))
   const externalShared={name:'external-shared-modules',setup(api){
     api.onResolve({filter:/^\./},args=>{
@@ -167,7 +278,7 @@ async function compile(){
 
   const outdir=resolve('runtime')
   const [compiled,compiledPages]=await Promise.all([
-    build({...common,loader,outdir,format:'cjs',plugins:[separate],
+    build({...common,loader,outdir,format:'cjs',plugins:[authoredMicroPlugin,separate],
       entryPoints:files.filter(f=>!f.startsWith('assets/')).map(input=>({in:input,out:modulePath(input).slice(0,-3)}))}),
     uiPages.length ? build({...common,loader,outdir,format:'cjs',plugins:[externalShared],
       entryPoints:uiPages.map(input=>({in:input,out:modulePath(input).slice(0,-3)}))}) : Promise.resolve({outputFiles:[],metafile:{outputs:{}}}),
@@ -195,6 +306,8 @@ async function compile(){
   addDep('platform/match.js','platform/worker.js')
 
   const output=new Map()
+  const binaryMeta=new Map() // logicalJsPath -> { kind: 'glb' | 'tex', binFile: string }
+
   const collectOutputs=outFiles=>{
     for(const file of outFiles){
       const path=relative(outdir,file.path).split(sep).join('/')
@@ -205,41 +318,53 @@ async function compile(){
   collectOutputs(compiled.outputFiles)
   collectOutputs(compiledPages.outputFiles)
 
-  // Compile lazy binary asset packs in bounded batches so esbuild's 32-bit IPC packet never overflows 2 GiB.
-  for(let i=0;i<packs.length;i+=48){
-    const batch=packs.slice(i,i+48)
+  const jsPacks=[]
+  if(WEB_BINARY){
+    for(const packSrc of packs){
+      const binRes=await tryBuildBinaryPack(packSrc)
+      if(binRes){
+        const logicalId=modulePath(packSrc)
+        const binFile=logicalId.slice(0,-3)+binRes.ext
+        output.set(binFile,binRes.buffer)
+        binaryMeta.set(logicalId,{kind:binRes.kind,binFile})
+      }else{
+        jsPacks.push(packSrc)
+      }
+    }
+  }else{
+    jsPacks.push(...packs)
+  }
+
+  for(let i=0;i<jsPacks.length;i+=48){
+    const batch=jsPacks.slice(i,i+48)
     const res=await build({...common,loader,outdir,format:'cjs',
       entryPoints:batch.map(input=>({in:input,out:modulePath(input).slice(0,-3)}))})
     collectOutputs(res.outputFiles)
-    for(const [inKey,inInfo] of Object.entries(res.metafile?.inputs??{})){
-      if(!inKey.startsWith('src/presentation/sc2/packs/'))continue
-      const packId=modulePath(inKey)
-      for(const imp of inInfo.imports??[]){
-        if(imp.path?.startsWith('assets/placeholder-sc2/terran/models/')&&imp.path.endsWith('.glb')){
-          for(const sharedPack of await readGlbSharedTexPacks(imp.path)){
-            addDep(packId,sharedPack)
-          }
-        }
-      }
-    }
   }
 
-  // Keep the simulation in a dedicated Blob worker, including under file://.
   output.set('platform/worker.js','document.currentScript.factory=module=>{module.exports='+JSON.stringify(worker.outputFiles[0].text)+'}\n')
   output.set('presentation/hud/style.css',await read('src/presentation/hud/style.css'))
   for(const cssFile of uiStyles){
     output.set(relative('src',cssFile).split(sep).join('/'),await read(cssFile))
   }
 
-  // Stable module IDs for require(), content-specific URLs for the browser.
-  // A cached model must not silently load an incompatible effect module.
-  const hashOf=file=>createHash('sha256').update(output.get(file)).digest('hex').slice(0,16)
-  const sizeOf=file=>Buffer.byteLength(output.get(file),'utf8')
-  const allKeys=[...output.keys()].sort()
-  const isBoot=file=>bootSet.has(file)&&!isAlwaysLazy(file)
-  const modules=allKeys.filter(isBoot).map(file=>[file,hashOf(file),sizeOf(file)])
-  const lazy=Object.fromEntries(allKeys.filter(f=>!isBoot(f)).map(file=>{
-    const deps=[...(depGraph.get(file)??[])].filter(d=>output.has(d)&&!isBoot(d)).sort()
+  const bytesOf=val=>Buffer.isBuffer(val)?val:Buffer.from(val,'utf8')
+  const hashOf=file=>createHash('sha256').update(bytesOf(output.get(file))).digest('hex').slice(0,16)
+  const sizeOf=file=>bytesOf(output.get(file)).byteLength
+
+  // Logical module keys (excluding raw .bin storage keys which are referenced via binaryMeta)
+  const binStorageSet=new Set([...binaryMeta.values()].map(v=>v.binFile))
+  const allLogicalKeys=[...output.keys(),...binaryMeta.keys()].filter(k=>!binStorageSet.has(k)).sort()
+  const uniqueLogicalKeys=[...new Set(allLogicalKeys)]
+  const isBoot=file=>bootSet.has(file)&&!isAlwaysLazy(file)&&!binaryMeta.has(file)
+
+  const modules=uniqueLogicalKeys.filter(isBoot).map(file=>[file,hashOf(file),sizeOf(file)])
+  const lazy=Object.fromEntries(uniqueLogicalKeys.filter(f=>!isBoot(f)).map(file=>{
+    const deps=[...(depGraph.get(file)??[])].filter(d=>(output.has(d)||binaryMeta.has(d))&&!isBoot(d)).sort()
+    const bm=binaryMeta.get(file)
+    if(bm){
+      return [file,[hashOf(bm.binFile),sizeOf(bm.binFile),deps,bm.kind,bm.binFile]]
+    }
     return [file,[hashOf(file),sizeOf(file),deps]]
   }))
 

@@ -53,9 +53,11 @@ export interface MatchPort {
 export type StyleHandle = {disabled: boolean}
 export interface ChunkLoaderPort {
   loadBinary(packId: string): Promise<Uint8Array>
+  loadLowPriorityBinary?(packId: string): Promise<Uint8Array>
   loadVoiceSet(packId: string): Promise<Partial<Record<string, readonly string[]>>>
   loadModule?<T = unknown>(packId: string): Promise<T>
   loadStyle?(styleId: string): Promise<StyleHandle>
+  decodeTextures?(record: Record<string, unknown>): Promise<Record<string, TexImageSource>>
 }
 export interface Feedback {
   play(name: string, pan?: number): void

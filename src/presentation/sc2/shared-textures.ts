@@ -1,76 +1,258 @@
-// PLACEHOLDER_SC2: Shared WebP texture bank resolver for deduplicated SC2 placeholder GLBs.
+// PLACEHOLDER_SC2: Progressive Mip-0 -> HD WebP texture streaming & frame-budgeted GPU hot-swap.
+// Models parse and render on Frame 0 using embedded 64px/128px micro-WebP mips; full-res HD
+// bitmaps decode off-main-thread in AssetDecodeWorker and swap 1 texture/frame via initTexture().
 import * as T from 'three'
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import type {GLTF} from 'three/addons/loaders/GLTFLoader.js'
 import type {ChunkLoaderPort} from '../../application/contracts.ts'
 
-const sharedUrlMap = new Map<string, string>()
-const loadedPackPromises = new Map<string, Promise<void>>()
-
-const sharedManager = new T.LoadingManager()
-sharedManager.setURLModifier((url: string) => {
-  const clean = url.replace(/^(?:\.\/)+/, '')
-  return sharedUrlMap.get(clean) ?? url
-})
-
-const sharedGltfLoader = new GLTFLoader(sharedManager)
-const utf8Decoder = new TextDecoder()
-
-function readRequiredTexPacks(bytes: Uint8Array): readonly string[] {
-  if (bytes.byteLength < 28) return []
-  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  if (dv.getUint32(0, true) !== 0x46546c67 || dv.getUint32(4, true) !== 2) return []
-  const jsonLen = dv.getUint32(12, true)
-  if (20 + jsonLen > bytes.byteLength || dv.getUint32(16, true) !== 0x4e4f534a) return []
-  const jsonText = utf8Decoder.decode(bytes.subarray(20, 20 + jsonLen))
-  if (!jsonText.includes('"sc2SharedTexPacks"')) return []
-  try {
-    const parsed = JSON.parse(jsonText) as {extras?: {sc2SharedTexPacks?: unknown}}
-    const packs = parsed?.extras?.sc2SharedTexPacks
-    if (Array.isArray(packs)) {
-      return packs.filter((p): p is string => typeof p === 'string' && p.length > 0)
-    }
-  } catch {
-    // Let GLTFLoader surface any malformed JSON diagnostics.
-  }
-  return []
+type HdImageSpec = {
+  readonly hdUri: string
+  readonly hdPack: string
 }
 
-async function ensureSharedTexPacks(
-  packs: readonly string[],
-  chunkLoader?: ChunkLoaderPort | null,
-): Promise<void> {
-  if (!packs.length || !chunkLoader?.loadModule) return
-  await Promise.all(packs.map(packId => {
-    let job = loadedPackPromises.get(packId)
-    if (!job) {
-      job = chunkLoader.loadModule<{default?: Record<string, string>} | Record<string, string>>(packId).then(mod => {
-        const record = (mod && typeof mod === 'object' && 'default' in mod && mod.default && typeof mod.default === 'object')
-          ? mod.default
-          : (mod as Record<string, string> | undefined)
-        if (record && typeof record === 'object') {
-          for (const [uri, dataUrl] of Object.entries(record)) {
-            if (typeof dataUrl === 'string') sharedUrlMap.set(uri, dataUrl)
-          }
-        }
-      }).catch(err => {
-        loadedPackPromises.delete(packId)
-        throw err
-      })
-      loadedPackPromises.set(packId, job)
+type SwapJob = {
+  readonly tex: T.Texture
+  readonly bitmap: TexImageSource
+  readonly onDone?: () => void
+}
+
+const gltfLoader = new GLTFLoader()
+const utf8Decoder = new TextDecoder()
+
+const hdBitmapCache = new Map<string, TexImageSource>()
+const sharedBitmaps = new WeakSet<object>()
+const waitingByUri = new Map<string, Array<{tex: T.Texture, onDone?: () => void}>>()
+const packJobs = new Map<string, Promise<void>>()
+const upgradedTextures = new WeakSet<T.Texture>()
+const queuedTextures = new WeakSet<T.Texture>()
+const hdSwapQueue: SwapJob[] = []
+let skippedHeavyFrames = 0
+
+let humanEnamelJob: Promise<Record<string, TexImageSource> | null> | null = null
+
+const MATERIAL_TEX_KEYS = [
+  'map',
+  'normalMap',
+  'roughnessMap',
+  'metalnessMap',
+  'emissiveMap',
+  'aoMap',
+  'alphaMap',
+  'specularIntensityMap',
+  'specularColorMap',
+  'sheenColorMap',
+  'sheenRoughnessMap',
+] as const
+
+function enqueueSwap(tex: T.Texture, bitmap: TexImageSource, onDone?: () => void): void {
+  if (upgradedTextures.has(tex) || queuedTextures.has(tex)) return
+  queuedTextures.add(tex)
+  hdSwapQueue.push({tex, bitmap, onDone})
+}
+
+function readGlbHdImageMap(bytes: Uint8Array): {
+  readonly imageSpecs: ReadonlyMap<number, HdImageSpec>
+  readonly textureToImage: ReadonlyMap<number, number>
+} | null {
+  if (bytes.byteLength < 28) return null
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  if (dv.getUint32(0, true) !== 0x46546c67 || dv.getUint32(4, true) !== 2) return null
+  const jsonLen = dv.getUint32(12, true)
+  if (20 + jsonLen > bytes.byteLength || dv.getUint32(16, true) !== 0x4e4f534a) return null
+  const jsonText = utf8Decoder.decode(bytes.subarray(20, 20 + jsonLen))
+  if (!jsonText.includes('"hdUri"')) return null
+  try {
+    const parsed = JSON.parse(jsonText) as {
+      images?: Array<{extras?: {hdUri?: unknown, hdPack?: unknown}}>
+      textures?: Array<{source?: unknown}>
     }
-    return job
-  }))
+    const imageSpecs = new Map<number, HdImageSpec>()
+    parsed.images?.forEach((im, idx) => {
+      const hdUri = im?.extras?.hdUri
+      const hdPack = im?.extras?.hdPack
+      if (typeof hdUri === 'string' && typeof hdPack === 'string') {
+        imageSpecs.set(idx, {hdUri, hdPack})
+      }
+    })
+    if (!imageSpecs.size) return null
+    const textureToImage = new Map<number, number>()
+    parsed.textures?.forEach((t, tIdx) => {
+      if (typeof t?.source === 'number') textureToImage.set(tIdx, t.source)
+    })
+    return {imageSpecs, textureToImage}
+  } catch {
+    return null
+  }
+}
+
+function ensureHdPackLoaded(packId: string, chunkLoader: ChunkLoaderPort): void {
+  const loadModule = chunkLoader.loadModule
+  if (packJobs.has(packId) || !loadModule) return
+  const job = (async () => {
+    const mod = await loadModule<{default?: Record<string, unknown>} | Record<string, unknown>>(packId)
+    const rawRecord: Record<string, unknown> | undefined =
+      (mod && typeof mod === 'object' && 'default' in mod && mod.default && typeof mod.default === 'object')
+        ? (mod.default as Record<string, unknown>)
+        : (mod as Record<string, unknown> | undefined)
+    if (!rawRecord || typeof rawRecord !== 'object') return
+
+    const decoded = chunkLoader.decodeTextures
+      ? await chunkLoader.decodeTextures(rawRecord)
+      : (rawRecord as Record<string, TexImageSource>)
+
+    for (const [uri, bmp] of Object.entries(decoded)) {
+      if (!bmp) continue
+      if (typeof bmp === 'object') sharedBitmaps.add(bmp as object)
+      hdBitmapCache.set(uri, bmp)
+      const waiters = waitingByUri.get(uri)
+      if (waiters) {
+        waitingByUri.delete(uri)
+        for (const w of waiters) enqueueSwap(w.tex, bmp, w.onDone)
+      }
+    }
+  })().catch(() => {
+    packJobs.delete(packId)
+  })
+  packJobs.set(packId, job)
 }
 
 export async function parseSc2Gltf(
   bytes: Uint8Array,
   chunkLoader?: ChunkLoaderPort | null,
+  onTextureUpgraded?: () => void,
 ): Promise<GLTF> {
-  const packs = readRequiredTexPacks(bytes)
-  if (packs.length) await ensureSharedTexPacks(packs, chunkLoader)
+  const hdMeta = readGlbHdImageMap(bytes)
   const ab = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
     ? (bytes.buffer as ArrayBuffer)
     : (bytes.slice().buffer as ArrayBuffer)
-  return sharedGltfLoader.parseAsync(ab, '')
+
+  // Instant Frame-0 parse using embedded 64px micro-WebP mips (zero network wait)
+  const gltf = await gltfLoader.parseAsync(ab, '')
+
+  if (hdMeta && chunkLoader?.loadModule) {
+    const associations = (gltf.parser as unknown as {associations?: Map<unknown, {textures?: number}>})?.associations
+    const seenTex = new Set<T.Texture>()
+    const neededPacks = new Set<string>()
+
+    gltf.scene.traverse((node: {isMesh?: boolean; material?: unknown}) => {
+      if (!node.isMesh || !node.material) return
+      const mats = Array.isArray(node.material) ? node.material : [node.material]
+      for (const mat of mats) {
+        const rec = mat as Record<string, unknown>
+        for (const key of MATERIAL_TEX_KEYS) {
+          const tex = rec[key]
+          if (!(tex instanceof T.Texture) || seenTex.has(tex)) continue
+          seenTex.add(tex)
+          const gltfTexIdx = associations?.get(tex)?.textures
+          if (gltfTexIdx === undefined) continue
+          const imgIdx = hdMeta.textureToImage.get(gltfTexIdx)
+          if (imgIdx === undefined) continue
+          const spec = hdMeta.imageSpecs.get(imgIdx)
+          if (!spec) continue
+
+          const readyBmp = hdBitmapCache.get(spec.hdUri)
+          if (readyBmp) {
+            enqueueSwap(tex, readyBmp, onTextureUpgraded)
+          } else {
+            const list = waitingByUri.get(spec.hdUri) ?? []
+            list.push({tex, onDone: onTextureUpgraded})
+            waitingByUri.set(spec.hdUri, list)
+            neededPacks.add(spec.hdPack)
+          }
+        }
+      }
+    })
+
+    for (const packId of neededPacks) {
+      ensureHdPackLoaded(packId, chunkLoader)
+    }
+  }
+
+  return gltf
+}
+
+export function upgradeHumanEnamelMaps(
+  maps: {
+    map?: T.Texture | null
+    roughnessMap?: T.Texture | null
+    metalnessMap?: T.Texture | null
+    normalMap?: T.Texture | null
+  } | null | undefined,
+  chunkLoader?: ChunkLoaderPort | null,
+  onUpgraded?: () => void,
+): void {
+  const loadModule = chunkLoader?.loadModule
+  if (!maps || !loadModule) return
+  if (!humanEnamelJob) {
+    humanEnamelJob = (async () => {
+      const mod = await loadModule<{default?: Record<string, unknown>} | Record<string, unknown>>(
+        'presentation/models/human-enamel-hd.js',
+      )
+      const rawRecord: Record<string, unknown> | undefined =
+        (mod && typeof mod === 'object' && 'default' in mod && mod.default && typeof mod.default === 'object')
+          ? (mod.default as Record<string, unknown>)
+          : (mod as Record<string, unknown> | undefined)
+      if (!rawRecord) return null
+      const decoded = chunkLoader.decodeTextures
+        ? await chunkLoader.decodeTextures(rawRecord)
+        : (rawRecord as Record<string, TexImageSource>)
+      for (const bmp of Object.values(decoded)) {
+        if (bmp && typeof bmp === 'object') sharedBitmaps.add(bmp as object)
+      }
+      return decoded
+    })().catch(() => {
+      humanEnamelJob = null
+      return null
+    })
+  }
+
+  void humanEnamelJob.then(decoded => {
+    if (!decoded) return
+    if (maps.map && decoded.base) enqueueSwap(maps.map, decoded.base, onUpgraded)
+    if (maps.roughnessMap && decoded.mr) enqueueSwap(maps.roughnessMap, decoded.mr, onUpgraded)
+    if (maps.metalnessMap && maps.metalnessMap !== maps.roughnessMap && decoded.mr) {
+      enqueueSwap(maps.metalnessMap, decoded.mr, onUpgraded)
+    }
+    if (maps.normalMap && decoded.normal) enqueueSwap(maps.normalMap, decoded.normal, onUpgraded)
+  })
+}
+
+/**
+ * Frame-budgeted GPU texture hot-swapper:
+ * Deallocates old 64px/128px immutable texStorage2D handle via `tex.dispose()`,
+ * swaps in a fresh `THREE.Source(hdBitmap)`, and pre-initializes on GPU (max 1/frame in combat).
+ */
+export function pumpHdTextureSwaps(
+  renderer: T.WebGLRenderer | null | undefined,
+  frameDtMs = 16,
+  maxUploads = 1,
+): number {
+  if (!renderer || hdSwapQueue.length === 0) return 0
+  if (frameDtMs > 24 && skippedHeavyFrames < 3) {
+    skippedHeavyFrames++
+    return 0
+  }
+  skippedHeavyFrames = 0
+
+  let uploaded = 0
+  while (uploaded < maxUploads && hdSwapQueue.length > 0) {
+    const job = hdSwapQueue.shift()!
+    const {tex, bitmap, onDone} = job
+    if (upgradedTextures.has(tex)) continue
+    upgradedTextures.add(tex)
+
+    const prevData = tex.source?.data as {close?: () => void} | undefined
+    tex.dispose()
+    tex.source = new T.Source(bitmap)
+    tex.needsUpdate = true
+    renderer.initTexture(tex)
+
+    if (prevData && prevData !== (bitmap as unknown) && !sharedBitmaps.has(prevData as object) && typeof prevData.close === 'function') {
+      try { prevData.close() } catch {}
+    }
+    onDone?.()
+    uploaded++
+  }
+  return uploaded
 }

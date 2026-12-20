@@ -55,7 +55,7 @@ export class Stage {
     this.resize()
   }
   async load(options){
-    await Promise.all([this.actors.load(options?.authoredKeys),this.environment.load().catch(error=>{
+    await Promise.all([this.actors.load(options?.authoredKeys,options?.races),this.environment.load().catch(error=>{
       this.environmentError=String(error)
       this.failedEnvironment={...this.environment.snapshot(),scene:'whitebox',error:this.environmentError}
       this.environment.dispose();this.environment=null
@@ -259,7 +259,9 @@ export class Stage {
     const composition=this.environment?.composition()??null
     this.composite.render(this.renderer,this.scene,this.camera.camera,composition,composition?this.environment.puddleCasters():null,this.actors,Boolean(this.whitebox?.root?.visible),this.visibility.fogState(mapRevealed))
     this.labels.draw(this.camera,this.actors,selected)
-    this.actors.pumpGpuPrewarm(this.renderer,this.camera.camera)
+    const dtMs=this.lastGpuPumpAt?Math.max(0,now-this.lastGpuPumpAt):16
+    this.lastGpuPumpAt=now
+    this.actors.pumpGpuPrewarm(this.renderer,this.camera.camera,dtMs)
   }
   dispose(){
     if(this.disposed)return;this.disposed=true
