@@ -138,14 +138,16 @@ export type MatchAssetPlan = {
   readonly optimalTargets: readonly string[]
   readonly playableAuthoredKeys: readonly AuthoredUnitKey[]
   readonly optimalAuthoredKeys: readonly AuthoredUnitKey[]
+  readonly playableSc2ModelKeys: readonly string[]
   readonly races: readonly Sc2Race[]
 }
 
 export function resolveMatchAssetPlan(input: MatchPlanInput): MatchAssetPlan {
   const racesSet = new Set<Sc2Race>()
   if (input.scenario === 'sc2') {
+    // Both Team 0 and Team 1 spawn their opening base & troops on Frame 0 (even when aiProfile === 'none')
     racesSet.add(input.playerRace)
-    if (input.aiProfile !== 'none') racesSet.add(input.aiRace)
+    racesSet.add(input.aiRace)
   } else {
     racesSet.add('terran')
   }
@@ -154,15 +156,25 @@ export function resolveMatchAssetPlan(input: MatchPlanInput): MatchAssetPlan {
   const playable = new Set<string>(BATTLE_CORE_TARGETS)
   const playableAuthored = new Set<AuthoredUnitKey>()
   const optimalAuthored = new Set<AuthoredUnitKey>()
-
-  // Frame-0 opening field resources (with embedded 64px micro-mips, ~1.1 MiB total!)
-  for (const commonPack of [
-    'presentation/sc2/packs/model-mineral_field.js',
-    'presentation/sc2/packs/model-vespene_geyser.js',
-    'presentation/sc2/packs/sfx-interaction.js',
-  ]) {
-    playable.add(commonPack)
+  const playableSc2Models = new Set<string>()
+  const addOpeningSc2Model = (modelKey: string) => {
+    playableSc2Models.add(modelKey)
+    playable.add(`presentation/sc2/packs/model-${modelKey}.js`)
   }
+
+  // Frame-0 opening field resources (including all 5 mineral variants so 0 mineral patches show placeholders!)
+  for (const mk of [
+    'mineral_field',
+    'mineral_field_alt1',
+    'mineral_field_alt2',
+    'mineral_field_alt3',
+    'mineral_field_alt4',
+    'vespene_geyser',
+    'carry_mineral',
+  ]) {
+    addOpeningSc2Model(mk)
+  }
+  playable.add('presentation/sc2/packs/sfx-interaction.js')
 
   if (input.scenario === 'training') {
     playableAuthored.add('firebat')
@@ -173,9 +185,15 @@ export function resolveMatchAssetPlan(input: MatchPlanInput): MatchAssetPlan {
   } else {
     for (const race of races) {
       if (race === 'terran') {
+        for (const mk of ['command_center', 'supply_depot', 'barracks', 'terran_build', 'carry_gas_terran']) {
+          addOpeningSc2Model(mk)
+        }
         if (input.skinMode === 'custom') {
-          playableAuthored.add('scv')
-          playable.add(AUTHORED_PACK_BY_KEY.scv)
+          // Opening Terran camp spawns SCVs + 4 Marines + 2 Firebats on Frame 0
+          for (const k of ['scv', 'marine', 'firebat'] as const) {
+            playableAuthored.add(k)
+            playable.add(AUTHORED_PACK_BY_KEY[k])
+          }
           if (input.previewDrop === 'medic') {
             playableAuthored.add('medic')
             playable.add(AUTHORED_PACK_BY_KEY.medic)
@@ -187,29 +205,45 @@ export function resolveMatchAssetPlan(input: MatchPlanInput): MatchAssetPlan {
             optimalAuthored.add(k)
           }
         } else {
-          playable.add('presentation/sc2/packs/model-scv.js')
+          for (const mk of ['scv', 'marine', 'firebat']) addOpeningSc2Model(mk)
         }
-        playable.add('presentation/sc2/packs/model-command_center.js')
-        playable.add('presentation/sc2/packs/model-terran_build.js')
-        playable.add(`presentation/sc2/packs/voice-${input.voiceLang}-scv.js`)
+        for (const vk of ['scv', 'marine', 'firebat']) {
+          playable.add(`presentation/sc2/packs/voice-${input.voiceLang}-${vk}.js`)
+        }
       } else if (race === 'zerg') {
-        for (const p of [
-          'presentation/sc2/packs/model-drone.js',
-          'presentation/sc2/packs/model-hatchery.js',
-          'presentation/sc2/packs/model-overlord.js',
-          'presentation/sc2/packs/model-larva.js',
-          'presentation/sc2/packs/model-egg.js',
-          'presentation/sc2/packs/model-zerg_build.js',
-          `presentation/sc2/packs/voice-${input.voiceLang}-drone.js`,
-          `presentation/sc2/packs/voice-${input.voiceLang}-overlord.js`,
-        ]) playable.add(p)
+        for (const mk of [
+          'hatchery',
+          'spawning_pool',
+          'overlord',
+          'larva',
+          'egg',
+          'drone',
+          'zergling',
+          'queen',
+          'zerg_build',
+          'carry_gas_zerg',
+        ]) {
+          addOpeningSc2Model(mk)
+        }
+        for (const vk of ['drone', 'overlord', 'zergling', 'queen']) {
+          playable.add(`presentation/sc2/packs/voice-${input.voiceLang}-${vk}.js`)
+        }
       } else if (race === 'protoss') {
-        for (const p of [
-          'presentation/sc2/packs/model-probe.js',
-          'presentation/sc2/packs/model-nexus.js',
-          'presentation/sc2/packs/model-protoss_build.js',
-          `presentation/sc2/packs/voice-${input.voiceLang}-probe.js`,
-        ]) playable.add(p)
+        for (const mk of [
+          'nexus',
+          'pylon',
+          'gateway',
+          'probe',
+          'zealot',
+          'stalker',
+          'protoss_build',
+          'carry_gas_protoss',
+        ]) {
+          addOpeningSc2Model(mk)
+        }
+        for (const vk of ['probe', 'zealot', 'stalker']) {
+          playable.add(`presentation/sc2/packs/voice-${input.voiceLang}-${vk}.js`)
+        }
       }
     }
   }
@@ -260,6 +294,7 @@ export function resolveMatchAssetPlan(input: MatchPlanInput): MatchAssetPlan {
     optimalTargets: filterExisting(optimal),
     playableAuthoredKeys: [...playableAuthored],
     optimalAuthoredKeys: [...optimalAuthored],
+    playableSc2ModelKeys: [...playableSc2Models],
     races,
   }
 }

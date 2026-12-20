@@ -1358,20 +1358,6 @@ class Sc2ActorView {
         this.#fallback = new T.Mesh(geo, mat)
         this.root.add(this.#fallback)
       }
-    } else {
-      const r = D[kind]?.r ?? 18
-      const h = isSc2Kind(kind) && SC2_TERRAN_STATS[kind].building ? r * 0.9 : r * 1.3
-      const geo = new T.CylinderGeometry(r * 0.62, r * 0.72, Math.max(10, h), 10)
-      geo.translate(0, Math.max(5, h * 0.5), 0)
-      const mat = new T.MeshStandardMaterial({
-        color: team === 1 ? 0x8f3326 : team === 2 ? 0x3b8ea8 : 0x2b579a,
-        roughness: 0.65,
-        metalness: 0.25,
-      })
-      this.#fallback = new T.Mesh(geo, mat)
-      this.#fallback.castShadow = true
-      this.#fallback.receiveShadow = true
-      this.root.add(this.#fallback)
     }
 
     assetPromise.then(gltf => {
@@ -3152,6 +3138,15 @@ export class Sc2ModelFactory {
       : ['terran_build', 'zerg_build', 'protoss_build']
     return Promise.all(
       wanted
+        .filter(k => Boolean(SC2_MODEL_PACKS[k]))
+        .map(k => this.loadGltf(k, 'live').catch(() => null)),
+    )
+  }
+
+  preloadModels(modelKeys) {
+    if (!Array.isArray(modelKeys) || !modelKeys.length) return Promise.resolve([])
+    return Promise.all(
+      modelKeys
         .filter(k => Boolean(SC2_MODEL_PACKS[k]))
         .map(k => this.loadGltf(k, 'live').catch(() => null)),
     )

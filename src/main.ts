@@ -208,14 +208,18 @@ async function boot() {
     return loaded
   }
 
-  async function ensureBattleRuntime(authoredKeys?: readonly AuthoredUnitKey[], races?: readonly Sc2Race[]): Promise<BattleRuntime> {
+  async function ensureBattleRuntime(
+    authoredKeys?: readonly AuthoredUnitKey[],
+    races?: readonly Sc2Race[],
+    sc2ModelKeys?: readonly string[],
+  ): Promise<BattleRuntime> {
     if (battle) {
-      if (authoredKeys?.length) {
-        await Promise.all(authoredKeys.map(k => battle!.stage.actors.ensureAuthored(k)))
-      }
-      if (races?.length) {
-        await battle.stage.actors.sc2.preloadBuildRigs(races)
-      }
+      await Promise.all([
+        ...(authoredKeys?.length ? authoredKeys.map(k => battle!.stage.actors.ensureAuthored(k)) : []),
+        races?.length ? battle.stage.actors.sc2.preloadBuildRigs(races) : Promise.resolve(),
+        sc2ModelKeys?.length ? battle.stage.actors.sc2.preloadModels(sc2ModelKeys) : Promise.resolve(),
+      ])
+      await battle.stage.flushLocalHdSwaps?.()
       return battle
     }
     if (!battleInitJob) {
@@ -252,7 +256,7 @@ async function boot() {
 
         const stage = new Stage(arena, document.querySelector<HTMLCanvasElement>('#labels')!, chunkLoader, existingRenderer as never)
         stage.setSkinMode(curSkin)
-        await stage.load({authoredKeys, races})
+        await stage.load({authoredKeys, races, sc2ModelKeys})
         stage.configureEnvironment({
           scene: visual.get('scene') === 'terrain' || (!isWhiteboxMap(initialMap) && visual.get('scene') !== 'whitebox') ? 'terrain' : 'whitebox',
           weather: ['clear', 'rain', 'snow', 'sand', 'wind'].includes(visual.get('weather') ?? '') ? visual.get('weather') : 'clear',
@@ -547,12 +551,12 @@ async function boot() {
       })
     }
     const resolved = await battleInitJob
-    if (authoredKeys?.length) {
-      await Promise.all(authoredKeys.map(k => resolved.stage.actors.ensureAuthored(k)))
-    }
-    if (races?.length) {
-      await resolved.stage.actors.sc2.preloadBuildRigs(races)
-    }
+    await Promise.all([
+      ...(authoredKeys?.length ? authoredKeys.map(k => resolved.stage.actors.ensureAuthored(k)) : []),
+      races?.length ? resolved.stage.actors.sc2.preloadBuildRigs(races) : Promise.resolve(),
+      sc2ModelKeys?.length ? resolved.stage.actors.sc2.preloadModels(sc2ModelKeys) : Promise.resolve(),
+    ])
+    await resolved.stage.flushLocalHdSwaps?.()
     return resolved
   }
 
@@ -602,10 +606,13 @@ async function boot() {
       previewDrop,
     })
 
+    const isDefaultStream = curAssetLoadMode === 'stream'
+    const activeGoalTargets = isDefaultStream ? plan.playableTargets : plan.optimalTargets
+    const alreadyLocal = await runtimeAssetLoader.isGroupLocalOrCached(activeGoalTargets)
+
     const cacheSummary = runtimeAssetLoader.getCacheSummary()
     const playInit = runtimeAssetLoader.inspectGroup(plan.playableTargets)
     const optInit = runtimeAssetLoader.inspectGroup(plan.optimalTargets)
-    const isDefaultStream = curAssetLoadMode === 'stream'
     const playableGoalBytes = Math.max(1, playInit.totalBytes)
     const totalGoalBytes = isDefaultStream ? playableGoalBytes : Math.max(playableGoalBytes, optInit.totalBytes)
 
@@ -644,18 +651,20 @@ async function boot() {
       persistentCache: cacheSummary.persistentSupported,
     })
 
-    // Only reveal the loading overlay if network fetch takes > 150ms (0ms flash on cache hit / file://)
-    const revealTimer = window.setTimeout(() => {
-      overlayShown = true
-      loading.hidden = true
-      battleLoader.show(
-        makeView(inspectActiveGoal(), '正在装载战场核心与地形…'),
-        () => triggerEarly?.(),
-      )
-    }, 150)
+    // Never show any streaming/download overlay when assets are already local (file://) or cached in CacheStorage/RAM!
+    let revealTimer = alreadyLocal
+      ? 0
+      : window.setTimeout(() => {
+          overlayShown = true
+          loading.hidden = true
+          battleLoader.show(
+            makeView(inspectActiveGoal(), '正在装载战场核心与地形…'),
+            () => triggerEarly?.(),
+          )
+        }, 160)
 
     try {
-      // Stage 1: Reach Playable Threshold (Terrain + HUD + Match Engine + Opening Micro-Mip Base & Workers)
+      // Stage 1: Reach Playable Threshold (Terrain + HUD + Match Engine + Full Frame-0 Base, Resources & Opening Troops)
       await runtimeAssetLoader.preloadGroup(plan.playableTargets, {
         priority: 'blocking',
         concurrency: 6,
@@ -697,12 +706,18 @@ async function boot() {
         }
       }
 
+      // Network asset download finished: cancel revealTimer immediately so Three.js shader compilation never pops a download bar
+      if (revealTimer) {
+        window.clearTimeout(revealTimer)
+        revealTimer = 0
+      }
+
       if (overlayShown) {
         battleLoader.update(makeView(inspectActiveGoal(), '正在初始化三维舞台与模拟线程…'))
       }
 
       const initialAuthored = enteredEarly ? plan.playableAuthoredKeys : plan.optimalAuthoredKeys
-      const rt = await ensureBattleRuntime(initialAuthored, plan.races)
+      const rt = await ensureBattleRuntime(initialAuthored, plan.races, plan.playableSc2ModelKeys)
 
       if (map === 'local' && pendingLayout) {
         const data = pendingLayout

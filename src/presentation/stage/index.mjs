@@ -15,6 +15,7 @@ import {Effects,Guides} from './feedback.mjs'
 import {BattlefieldLightPool} from '../effects/battle-lights.mjs'
 import {CrispCombatVfx} from '../effects/crisp-combat-vfx.mjs'
 import {LobbyHangar} from './lobby-hangar.mjs'
+import {awaitPendingLocalHdPacks, pumpHdTextureSwaps} from '../sc2/shared-textures.ts'
 import {ReaperDesk} from '../models/reaper/desk.mjs'
 
 export class Stage {
@@ -55,12 +56,17 @@ export class Stage {
     this.resize()
   }
   async load(options){
-    await Promise.all([this.actors.load(options?.authoredKeys,options?.races),this.environment.load().catch(error=>{
+    await Promise.all([this.actors.load(options?.authoredKeys,options?.races,options?.sc2ModelKeys),this.environment.load().catch(error=>{
       this.environmentError=String(error)
       this.failedEnvironment={...this.environment.snapshot(),scene:'whitebox',error:this.environmentError}
       this.environment.dispose();this.environment=null
       this.whitebox.root.visible=true;this.previousDraw=null
     })])
+    pumpHdTextureSwaps(this.renderer,0,128)
+  }
+  async flushLocalHdSwaps(){
+    await awaitPendingLocalHdPacks()
+    pumpHdTextureSwaps(this.renderer,0,128)
   }
   configureEnvironment(patch){
     this.previousDraw=null

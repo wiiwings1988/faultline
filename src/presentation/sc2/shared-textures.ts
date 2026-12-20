@@ -24,12 +24,28 @@ const hdBitmapCache = new Map<string, TexImageSource>()
 const sharedBitmaps = new WeakSet<object>()
 const waitingByUri = new Map<string, Array<{tex: T.Texture, onDone?: () => void}>>()
 const packJobs = new Map<string, Promise<void>>()
+const localFastJobs = new Set<Promise<unknown>>()
 const upgradedTextures = new WeakSet<T.Texture>()
 const queuedTextures = new WeakSet<T.Texture>()
 const hdSwapQueue: SwapJob[] = []
 let skippedHeavyFrames = 0
 
 let humanEnamelJob: Promise<Record<string, TexImageSource> | null> | null = null
+
+function trackLocalFastJob(job: Promise<unknown>, packId: string, chunkLoader?: ChunkLoaderPort | null): void {
+  if (!chunkLoader?.isLocalOrCached?.(packId)) return
+  localFastJobs.add(job)
+  void job.finally(() => {
+    localFastJobs.delete(job)
+  })
+}
+
+export async function awaitPendingLocalHdPacks(): Promise<void> {
+  while (localFastJobs.size > 0) {
+    const batch = [...localFastJobs]
+    await Promise.allSettled(batch)
+  }
+}
 
 const MATERIAL_TEX_KEYS = [
   'map',
@@ -115,6 +131,7 @@ function ensureHdPackLoaded(packId: string, chunkLoader: ChunkLoaderPort): void 
     packJobs.delete(packId)
   })
   packJobs.set(packId, job)
+  trackLocalFastJob(job, packId, chunkLoader)
 }
 
 export async function parseSc2Gltf(
@@ -205,6 +222,7 @@ export function upgradeHumanEnamelMaps(
       humanEnamelJob = null
       return null
     })
+    trackLocalFastJob(humanEnamelJob, 'presentation/models/human-enamel-hd.js', chunkLoader)
   }
 
   void humanEnamelJob.then(decoded => {

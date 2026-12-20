@@ -569,9 +569,27 @@
     return {totalRuntimeBytes, cachedBytes, loadedBytes, persistentSupported: Boolean(cacheHandle), allLazyFiles}
   }
 
+  function isFileLocalOrCached(file) {
+    if (!isHttp) return true
+    if (modules.has(file)) return true
+    const meta = catalog.get(file)
+    return Boolean(meta && cachedUrls.has(meta.url))
+  }
+
+  function isGroupLocalOrCached(targets) {
+    if (!isHttp) return true
+    const closure = expandClosure(targets)
+    for (const f of closure) {
+      if (!isFileLocalOrCached(f)) return false
+    }
+    return true
+  }
+
   window.__FAULTLINE_LOADER__ = {
     hasFile: file => catalog.has(file),
     isLoaded: file => modules.has(file),
+    isFileLocalOrCached,
+    isGroupLocalOrCached,
     inspectGroup: targets => snapshotGroup(expandClosure(targets)),
     preloadGroup,
     getCacheSummary,
@@ -580,35 +598,48 @@
   }
 
   const loadingEl = document.getElementById('loading')
+  const bootFiles = bootEntries.map(x => x[0])
   let updateBootUi = null
+  let bootBarTimer = 0
   if (loadingEl && isHttp) {
-    loadingEl.innerHTML =
-      '<div style="width:min(420px,84vw);display:grid;gap:10px;padding:20px 24px;border:1px solid #4d5a53;background:linear-gradient(180deg,#172026f2,#0d1317f8);box-shadow:0 14px 40px #000b">' +
-      '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px">' +
-      '<strong style="font:600 14px/1.3 system-ui;color:#ecd9a4;letter-spacing:.12em">星际争霸：灰潮回响</strong>' +
-      '<span id="boot-pct" style="font:600 12px/1 monospace;color:#8fd8c8;letter-spacing:.04em">0%</span>' +
-      '</div>' +
-      '<div style="height:6px;background:#0a0f12;border:1px solid #384642;overflow:hidden">' +
-      '<div id="boot-bar" style="height:100%;width:2%;background:linear-gradient(90deg,#c79c4e,#e8cf8c);transition:width 80ms linear"></div>' +
-      '</div>' +
-      '<div id="boot-sub" style="font:11px/1.4 system-ui;color:#9eb0a8;letter-spacing:.05em;display:flex;justify-content:space-between">' +
-      '<span>正在装载主界面模块…</span><span id="boot-mb"></span>' +
-      '</div></div>'
-    const barEl = document.getElementById('boot-bar')
-    const pctEl = document.getElementById('boot-pct')
-    const mbEl = document.getElementById('boot-mb')
-    updateBootUi = snap => {
-      if (!snap.totalBytes) return
+    loadingEl.textContent = ''
+    let barEl = null, pctEl = null, mbEl = null, latestSnap = null
+    const renderSnap = snap => {
+      if (!snap || !snap.totalBytes || !barEl) return
       const pct = Math.min(100, Math.round((snap.loadedBytes / snap.totalBytes) * 100))
-      if (barEl) barEl.style.width = Math.max(2, pct) + '%'
+      barEl.style.width = Math.max(2, pct) + '%'
       if (pctEl) pctEl.textContent = pct + '%'
       if (mbEl) mbEl.textContent = (snap.loadedBytes / 1048576).toFixed(1) + ' / ' + (snap.totalBytes / 1048576).toFixed(1) + ' MB'
     }
+    bootBarTimer = setTimeout(() => {
+      bootBarTimer = 0
+      if (isGroupLocalOrCached(bootFiles)) return
+      loadingEl.innerHTML =
+        '<div style="width:min(420px,84vw);display:grid;gap:10px;padding:20px 24px;border:1px solid #4d5a53;background:linear-gradient(180deg,#172026f2,#0d1317f8);box-shadow:0 14px 40px #000b">' +
+        '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px">' +
+        '<strong style="font:600 14px/1.3 system-ui;color:#ecd9a4;letter-spacing:.12em">星际争霸：灰潮回响</strong>' +
+        '<span id="boot-pct" style="font:600 12px/1 monospace;color:#8fd8c8;letter-spacing:.04em">0%</span>' +
+        '</div>' +
+        '<div style="height:6px;background:#0a0f12;border:1px solid #384642;overflow:hidden">' +
+        '<div id="boot-bar" style="height:100%;width:2%;background:linear-gradient(90deg,#c79c4e,#e8cf8c);transition:width 80ms linear"></div>' +
+        '</div>' +
+        '<div id="boot-sub" style="font:11px/1.4 system-ui;color:#9eb0a8;letter-spacing:.05em;display:flex;justify-content:space-between">' +
+        '<span>正在装载主界面模块…</span><span id="boot-mb"></span>' +
+        '</div></div>'
+      barEl = document.getElementById('boot-bar')
+      pctEl = document.getElementById('boot-pct')
+      mbEl = document.getElementById('boot-mb')
+      renderSnap(latestSnap)
+    }, 150)
+    updateBootUi = snap => {
+      latestSnap = snap
+      renderSnap(snap)
+    }
   }
 
-  const bootFiles = bootEntries.map(x => x[0])
   preloadGroup(bootFiles, {priority: 'blocking', concurrency: 6, onProgress: updateBootUi || undefined})
     .then(() => {
+      if (bootBarTimer) { clearTimeout(bootBarTimer); bootBarTimer = 0 }
       if (modules.has('platform/worker.js')) workerCode = require('platform/worker.js')
       require('main.js')
     })

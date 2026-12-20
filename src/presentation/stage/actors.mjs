@@ -6,7 +6,7 @@ import {isBiologicalKind} from '../sc2/vfx-runtime.mjs'
 import {RecoveryAura} from '../models/medic/recovery.mjs'
 import {IndustrialFactory} from '../models/industrial/index.mjs'
 import {Sc2ModelFactory, sc2ChassisHeading, sc2MorphModelKeyForTarget} from '../models/sc2/index.mjs'
-import {upgradeHumanEnamelMaps} from '../sc2/shared-textures.ts'
+import {awaitPendingLocalHdPacks, upgradeHumanEnamelMaps} from '../sc2/shared-textures.ts'
 import {VolumeAsset} from '../effects/volume-asset.mjs'
 import {Casualty} from '../effects/casualty.mjs'
 import {Impacts} from '../effects/impacts.mjs'
@@ -146,12 +146,14 @@ export class ActorLayer {
     return job
   }
 
-  async load(authoredKeys = ALL_AUTHORED_KEYS, races = undefined) {
+  async load(authoredKeys = ALL_AUTHORED_KEYS, races = undefined, sc2ModelKeys = undefined) {
     this.sc2.vfx.ensureLoaded()
     await Promise.all([
       this.sc2.preloadBuildRigs(races),
+      this.sc2.preloadModels(sc2ModelKeys),
       ...authoredKeys.map(key => this.ensureAuthored(key)),
     ])
+    await awaitPendingLocalHdPacks()
   }
   [Symbol.iterator]() { return this.actors.values() }
 

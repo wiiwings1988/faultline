@@ -31,6 +31,8 @@ export type RuntimeCacheSummary = {
 interface GlobalFaultlineLoader {
   hasFile(file: string): boolean
   isLoaded(file: string): boolean
+  isFileLocalOrCached?(file: string): boolean
+  isGroupLocalOrCached?(targets: readonly string[]): boolean
   inspectGroup(targets: readonly string[]): PreloadSnapshot
   preloadGroup(targets: readonly string[], options?: PreloadOptions): Promise<void>
   getCacheSummary(): RuntimeCacheSummary
@@ -93,6 +95,11 @@ export const chunkLoader: ChunkLoaderPort = {
     }))
     return out
   },
+  isLocalOrCached(packId: string): boolean {
+    const loader = getNativeLoader()
+    if (loader?.isFileLocalOrCached) return loader.isFileLocalOrCached(packId)
+    return typeof location !== 'undefined' && location.protocol === 'file:'
+  },
 }
 
 export const runtimeAssetLoader = {
@@ -101,6 +108,14 @@ export const runtimeAssetLoader = {
   },
   isLoaded(file: string): boolean {
     return getNativeLoader()?.isLoaded(file) ?? false
+  },
+  async isGroupLocalOrCached(targets: readonly string[]): Promise<boolean> {
+    const loader = getNativeLoader()
+    if (!loader) return true
+    await loader.initCache()
+    if (loader.isGroupLocalOrCached) return loader.isGroupLocalOrCached(targets)
+    const snap = loader.inspectGroup(targets)
+    return snap.doneFiles >= snap.totalFiles || (snap.totalBytes > 0 && snap.cachedBytes >= snap.totalBytes)
   },
   inspectGroup(targets: readonly string[]): PreloadSnapshot {
     const loader = getNativeLoader()

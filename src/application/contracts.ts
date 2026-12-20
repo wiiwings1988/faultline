@@ -58,6 +58,7 @@ export interface ChunkLoaderPort {
   loadModule?<T = unknown>(packId: string): Promise<T>
   loadStyle?(styleId: string): Promise<StyleHandle>
   decodeTextures?(record: Record<string, unknown>): Promise<Record<string, TexImageSource>>
+  isLocalOrCached?(packId: string): boolean
 }
 export interface Feedback {
   play(name: string, pan?: number): void
