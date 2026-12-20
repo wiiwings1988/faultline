@@ -6,6 +6,7 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import {clone as cloneSkeleton} from 'three/addons/utils/SkeletonUtils.js'
 import hangarUrl from '../../../assets/ui/v19/hangar-backdrop.webp'
 import {STORYMODE_UI_HEROES} from '../sc2/storymode-ui-manifest.ts'
+import {parseSc2Gltf} from '../sc2/shared-textures.ts'
 import {LobbyHangarDeck} from './lobby-hangar-deck.mjs'
 
 const SPARK_COUNT = 54
@@ -476,8 +477,7 @@ export class LobbyHangar {
     if (!cached) {
       cached = (async () => {
         const bytes = await this.chunkLoader.loadBinary(spec.packPath)
-        const ab = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
-        return this.gltfLoader.parseAsync(ab, '')
+        return parseSc2Gltf(bytes, this.chunkLoader)
       })()
       this.gltfCache.set(spec.id, cached)
     }

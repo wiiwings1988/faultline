@@ -12,6 +12,7 @@ import {
   sc2AttackActorForWeapon, sc2DataActorForKind, sc2DataUnitForKind,
 } from '../../../units/sc2-gamedata.generated.ts'
 import {SC2_MODEL_PACKS, SC2_PLACEMENT_MODELS} from '../../sc2/manifest.ts'
+import {parseSc2Gltf} from '../../sc2/shared-textures.ts'
 import {RENDER_ORDER} from '../../render-order.mjs'
 import {Remains} from '../../effects/remains.mjs'
 import {Sc2VfxRuntime} from '../../sc2/vfx-runtime.mjs'
@@ -2843,18 +2844,15 @@ export class Sc2ModelFactory {
     if (this.#cache.has(modelKey)) return this.#cache.get(modelKey)
     const info = SC2_MODEL_PACKS[modelKey]
     if (!info || !this.#loader) return Promise.resolve(null)
-    const promise = this.#loader.loadBinary(info.pack).then(bytes => {
-      const copy = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
-        ? bytes.buffer
-        : bytes.slice().buffer
-      return this.#gltfLoader.parseAsync(copy, '')
-    }).then(gltf => {
-      if (gltf) {
-        this.#resolved.set(modelKey, gltf)
-        this.#enqueueGltfTextures(modelKey, gltf)
-      }
-      return gltf
-    })
+    const promise = this.#loader.loadBinary(info.pack)
+      .then(bytes => parseSc2Gltf(bytes, this.#loader))
+      .then(gltf => {
+        if (gltf) {
+          this.#resolved.set(modelKey, gltf)
+          this.#enqueueGltfTextures(modelKey, gltf)
+        }
+        return gltf
+      })
     this.#cache.set(modelKey, promise)
     return promise
   }

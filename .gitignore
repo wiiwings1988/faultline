@@ -34,3 +34,4 @@ __pycache__/
 /tmp/hud-sketch/operations2/*
 !/tmp/hud-sketch/operations2/README.md
 /docs/*.pdf
+/waveletNoiseTile.bin
