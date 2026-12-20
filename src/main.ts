@@ -312,9 +312,15 @@ async function boot() {
   }
   if (!openMenu && visual.get('maps') === '1') stage.controls.openMaps()
 
-  function playAt(name: string, point: Pos) {
+  function playAt(
+    name: string,
+    point: Pos,
+    opts?: {rate?: number, delay?: number, offset?: number, ownerId?: number, fieldShooter?: boolean, maxDuration?: number},
+  ) {
     const {x, y, w, h} = stage.camera.bounds()
-    if (point.x >= x && point.x <= x + w && point.y >= y && point.y <= y + h) sound.play(name, (point.x - x) * 2 / w - 1)
+    if (point.x >= x && point.x <= x + w && point.y >= y && point.y <= y + h) {
+      sound.play(name, (point.x - x) * 2 / w - 1, opts)
+    }
   }
 
   function accept(frame: Frame) {
@@ -325,6 +331,7 @@ async function boot() {
     if (fresh && frame.map === 'coastal') stage.camera.look(mapLayout('coastal').homes[0])
     if (fresh && hasRelief(frame.map)) stage.focusStorm('base')
     if (fresh && frame.map === initialMap && frame.map !== 'training' && visual.get('overview') === '1') stage.overview()
+    sound.syncRifleShooters(frame.entities, session.running && !session.muted)
     for (const event of frame.fx) {
       if (event.type === 'hurt') {
         if (event.cause === 'fire') playAt('sc2:firebat_attack_impact', event)
@@ -346,15 +353,29 @@ async function boot() {
       if (event.weaponEffect) {
         const atkActor = sc2AttackActorForWeapon(event.weaponEffect)
         if (event.type === 'shot' && atkActor?.launchSoundKey) {
-          playAt(atkActor.launchSoundKey, event)
+          if (event.weaponEffect !== 'GuassRifle') {
+            playAt(atkActor.launchSoundKey, event)
+          }
           continue
         }
         if (event.type === 'hit' && atkActor?.impactSoundKey) {
-          playAt(atkActor.impactSoundKey, event)
+          playAt(
+            atkActor.impactSoundKey,
+            event,
+            event.weaponEffect === 'GuassRifle'
+              ? {delay: 0.075 / Math.max(0.5, Math.min(2, session.speed || 1))}
+              : undefined,
+          )
           continue
         }
       }
       if (event.subject) continue
+      if (event.type === 'shot' && !event.style && event.shooterId !== undefined) {
+        const shooter = frame.entities.find(e => e.id === event.shooterId)
+        if (shooter?.kind === 'marine' || shooter?.kind === 'sc2_marine') {
+          continue
+        }
+      }
       if (event.style) {
         playAt('sc2:' + event.style, event)
         continue
@@ -382,12 +403,14 @@ async function boot() {
       if (desk.shelled) {
         uiManager?.tick(now, dt)
         sound.updateFirebats([], false, {x: 0, y: 0, w: 1, h: 1})
+        sound.syncRifleShooters([], false)
         exhaust.update([], true, 0)
       } else {
         const v = state()
         stage.draw(v, session.ping, now, !manual && session.running, session.running ? playAt : undefined)
         uiManager?.tick(now, dt, v)
         const liveAudio = session.running && !session.muted
+        if (!liveAudio) sound.syncRifleShooters([], false)
         const firebats = v.frame.entities.flatMap(e => e.firebat && e.hp > 0
           ? [{id: e.id, x: e.x, y: e.y, mode: e.firebat.mode, heat: e.firebat.heat}]
           : [])

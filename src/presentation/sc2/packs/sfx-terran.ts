@@ -486,6 +486,10 @@ import sfx_483 from '../../../../assets/placeholder-sc2/terran/sfx/zergling_deat
 import sfx_484 from '../../../../assets/placeholder-sc2/terran/sfx/zergling_death_fx_fire_1.mp3'
 import sfx_485 from '../../../../assets/placeholder-sc2/terran/sfx/zergling_explode_0.mp3'
 import sfx_486 from '../../../../assets/placeholder-sc2/terran/sfx/zergling_explode_1.mp3'
+import sfx_487 from '../../../../assets/placeholder-sc2/terran/sfx/siege_morph_to_siege_0.mp3'
+import sfx_488 from '../../../../assets/placeholder-sc2/terran/sfx/siege_morph_to_tank_0.mp3'
+import sfx_489 from '../../../../assets/placeholder-sc2/terran/sfx/viking_morph_to_assault_0.mp3'
+import sfx_490 from '../../../../assets/placeholder-sc2/terran/sfx/viking_morph_to_fighter_0.mp3'
 
 export default {
   acid_spines_attack_impact: [sfx_0, sfx_1],
@@ -729,4 +733,8 @@ export default {
   zergling_death_fx_eviscerate: [sfx_481, sfx_482],
   zergling_death_fx_fire: [sfx_483, sfx_484],
   zergling_explode: [sfx_485, sfx_486],
+  siege_morph_to_siege: [sfx_487],
+  siege_morph_to_tank: [sfx_488],
+  viking_morph_to_assault: [sfx_489],
+  viking_morph_to_fighter: [sfx_490],
 }

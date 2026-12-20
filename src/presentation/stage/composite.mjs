@@ -1,6 +1,7 @@
 import * as T from 'three'
 import {coastalSurfaceSampling,stormSurfaceSampling} from './environment/index.mjs'
 import {PuddleReflection} from './puddle-reflection.mjs'
+import {lolFogShaderChunk} from './visibility.mjs'
 
 // Environment-03.3 / Main-Menu benchmark filmFrag: twelve-tap depth occlusion,
 // soft-knee highlight compression, restrained bloom, metal-seam reconstruction,
@@ -24,6 +25,7 @@ vec3 filmLinear(vec3 v){v=max(v,vec3(0.));return mix(v/12.92,pow((v+.055)/1.055,
 vec3 filmSoftKnee(vec3 d){return min(d,vec3(.68))+.32*(1.-exp(-max(vec3(0.),d-.68)*2.75));}
 vec3 filmSample(vec2 uv){return filmSoftKnee(filmDisplay(texture2D(imageMap,clamp(uv,vec2(0.),vec2(1.))).rgb));}
 vec3 filmWorld(vec2 uv,float z){vec4 p=inverseProjection*vec4(uv*2.-1.,z*2.-1.,1.);return (cameraWorld*vec4(p.xyz/p.w,1.)).xyz;}
+${lolFogShaderChunk}
 ${base?'':`vec3 filmPuddle(vec3 color,vec3 P,float mask){
  vec2 chop=waterSlope(P.xz);
  if(mirrorActive){
@@ -103,6 +105,7 @@ void main(){
  c+=clamp(d*.12,vec3(-.026),vec3(.026))-d*smoothstep(.22,.61,abs(filmLum(d)))*.25;
  c=max(vec3(0.),(c-.193)*1.102+.193);c=mix(vec3(filmLum(c)),c,1.055);
  float v=dot(screenUv-.5,screenUv-.5);c*=1.-vignetteStrength*v;c+=vec3(.011,.018,.023);
+ if(fogActive)c=applyLoLFog(c,screenUv,h);
  gl_FragColor=vec4(filmLinear(c),1.);
  #include <colorspace_fragment>
 }`
@@ -115,12 +118,17 @@ export class EnvironmentComposite {
   this.uniforms.mirrorMap={value:null}
   this.uniforms.mirrorProjection={value:this.mirror.matrix}
   this.uniforms.mirrorActive={value:false}
+  this.uniforms.fogActive={value:false}
+  this.uniforms.fogMap={value:null}
+  this.uniforms.fogTexSize={value:new T.Vector2(640,416)}
+  this.uniforms.fogMapSize={value:new T.Vector2(2560,1664)}
+  this.uniforms.fogTime={value:0}
   const vs='varying vec2 screenUv;void main(){screenUv=uv;gl_Position=vec4(position.xy,0.,1.);}'
   this.material=new T.ShaderMaterial({uniforms:this.uniforms,vertexShader:vs,fragmentShader:filmFragment('coastal'),depthTest:false,depthWrite:false,toneMapped:false})
   this.baseMaterial=new T.ShaderMaterial({uniforms:this.uniforms,vertexShader:vs,fragmentShader:filmFragment('base'),depthTest:false,depthWrite:false,toneMapped:false})
   this.scene=new T.Scene();this.quad=new T.Mesh(new T.PlaneGeometry(2,2),this.material);this.quad.frustumCulled=false;this.scene.add(this.quad);this.camera=new T.Camera();this.size=new T.Vector2()
  }
- render(renderer,scene,camera,surfaceUniforms=null,casters=null,actors=[],whitebox=false){
+ render(renderer,scene,camera,surfaceUniforms=null,casters=null,actors=[],whitebox=false,fog=null){
   if(surfaceUniforms?.stormField&&!this.stormMaterial){
    this.stormMaterial=new T.ShaderMaterial({uniforms:this.uniforms,vertexShader:this.material.vertexShader,
      fragmentShader:filmFragment('storm'),depthTest:false,depthWrite:false,toneMapped:false})
@@ -131,6 +139,13 @@ export class EnvironmentComposite {
   else if(this.target.width!==width||this.target.height!==height)this.target.setSize(width,height)
   if(surfaceUniforms)Object.assign(this.uniforms,surfaceUniforms)
   this.uniforms.vignetteStrength.value=whitebox?.22:.56
+  this.uniforms.fogActive.value=Boolean(fog?.active&&fog.map)
+  if(fog?.active&&fog.map){
+   this.uniforms.fogMap.value=fog.map
+   this.uniforms.fogTexSize.value.copy(fog.texSize)
+   this.uniforms.fogMapSize.value.copy(fog.mapSize)
+   this.uniforms.fogTime.value=fog.time
+  }
   this.uniforms.imageMap.value=this.target.texture;this.uniforms.zMap.value=this.target.depthTexture;this.uniforms.px.value.set(1/width,1/height)
   this.uniforms.inverseProjection.value.copy(camera.projectionMatrixInverse);this.uniforms.cameraWorld.value.copy(camera.matrixWorld);this.uniforms.viewProjection.value.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);camera.getWorldDirection(this.uniforms.viewDirection.value);this.uniforms.depthRange.value=camera.far-camera.near
   const previous=renderer.getRenderTarget(),prevTone=renderer.toneMapping

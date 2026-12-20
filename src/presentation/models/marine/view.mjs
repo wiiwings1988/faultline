@@ -1,7 +1,7 @@
 import * as T from 'three'
 import {HZ} from '../../../domain/shared.ts'
 import {RENDER_ORDER} from '../../render-order.mjs'
-import {RIFLE_PULSES} from './flash.mjs'
+import {MARINE_BURST_PULSES,MARINE_CLIP_FASTER,RIFLE_PULSES,marineRecoilPoseAge} from './flash.mjs'
 export const MARINE_SCALE=14
 const {smoothstep,clamp}=T.MathUtils
 
@@ -29,6 +29,7 @@ export class MarineView {
     this.body.boundingSphere=new T.Sphere(new T.Vector3(0,1,0),2.55)
     this.body.castShadow=this.body.receiveShadow=true
     this.helmet=this.rig.getObjectByName('Helmet')
+    this.chest=this.rig.getObjectByName('Chassis')
     this.socket=this.rig.getObjectByName('Muzzle')
     this.mount=new T.Group()
     this.mount.matrixAutoUpdate=false
@@ -49,8 +50,11 @@ export class MarineView {
       this.lens.matrixAutoUpdate=false
       this.local.add(this.lens)
     }
-    this.flash=flashes.create(this.mount)
-    if(this.native)this.muzzleWorld=()=>this.mount.getWorldPosition(new T.Vector3())
+    this.flash=flashes.create(this.mount,this.native?MARINE_BURST_PULSES:RIFLE_PULSES)
+    if(this.native)this.muzzleWorld=()=>{
+      this.mount.updateWorldMatrix(true,false)
+      return this.mount.getWorldPosition(new T.Vector3())
+    }
     this.mixer=new T.AnimationMixer(this.rig)
     this.actions={}
     for(const clip of asset.clips){
@@ -63,6 +67,8 @@ export class MarineView {
       this.raiseFrom=0
       this.lowerFrom=0
       this.lowerAt=-Infinity
+      this.clipAge=0
+      this.shotClock=-Infinity
     }
   }
   sample(idle,attack,age){
@@ -91,8 +97,16 @@ export class MarineView {
     else this.mount.matrix.copy(this.socket.matrixWorld)
     this.mount.matrixWorldNeedsUpdate=true
   }
+  healingPoint(out){
+    if(!this.chest)return this.local.localToWorld(out.set(0,1.4,0))
+    return this.local.localToWorld(out.setFromMatrixPosition(this.chest.matrixWorld))
+  }
   fire(time){
-    if(this.native&&this.lastShot!==time)this.raiseFrom=this.actions.Basic.getEffectiveWeight()
+    if(this.native&&this.lastShot!==time){
+      this.raiseFrom=this.actions.Basic.getEffectiveWeight()
+      this.clipAge=0
+      this.shotClock=time
+    }
     this.lastShot=time
   }
   update(e,time){
@@ -115,17 +129,30 @@ export class MarineView {
     this.walking+=clamp((e.moving?1:0)-this.walking,-dt*8,dt*8)
     const age=Math.max(0,time-this.lastShot)
     if(this.native){
-      // A shot is known when the snapshot arrives. The interpolated pose
-      // still has one tick to get there. Use it for the lift, keeping recoil
-      // and flashes on the unmodified event clock. Keep the rifle up between
-      // bursts, and ease out of the current pose when movement interrupts.
+      // A shot is known when the snapshot arrives. Lift onto the shoulder in
+      // the pre-shot tick, then drive 3 evenly-paced damped recoil kicks
+      // locked 1:1 to the 3 thick Gauss tracers across the 0.615s cycle.
       const active=this.lastShot!==-Infinity
+      const rawAtkRate=e.attackRate??(e.stimmed?1.5:1)
+      const clipRate=MARINE_CLIP_FASTER*Math.max(1,rawAtkRate)
+      if(active){
+        if(time<=this.lastShot){
+          this.clipAge=0
+          this.shotClock=this.lastShot
+        }else{
+          const step=Math.max(0,time-Math.max(this.shotClock,this.lastShot))
+          this.clipAge+=Math.min(step,.15)*clipRate
+          this.shotClock=time
+        }
+      }
       const hold=this.actions.Basic.getClip().duration
+      const holdWindow=e.combatReady?hold+.35:hold
+      const poseAge=marineRecoilPoseAge(this.clipAge)
       const attack=active?
-        T.MathUtils.lerp(this.raiseFrom,1,smoothstep(time-this.lastShot,-1/HZ,RIFLE_PULSES[0]-.007))*(1-smoothstep(age,hold,hold+.24)):
+        T.MathUtils.lerp(this.raiseFrom,1,smoothstep(time-this.lastShot,-1/HZ,.012))*(1-smoothstep(this.clipAge,holdWindow,holdWindow+.26)):
         this.lowerFrom*(1-smoothstep(time-this.lowerAt,0,.18))
-      this.sample(time+e.id*.319,attack,active?age:this.actions.Basic.time)
-      this.flash.update(age,e.id)
+      this.sample(time+e.id*.319,attack,active?poseAge:this.actions.Basic.time)
+      this.flash.update(active&&time>=this.lastShot?this.clipAge:Infinity,e.id)
       return
     }
     // Stay shouldered between consecutive bursts. Only release the stance

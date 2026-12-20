@@ -7,6 +7,7 @@ import {D} from '../../domain/shared.ts'
 import {SC2_SCALE, SC2_TERRAN_STATS, isSc2Kind, isSc2ProtossKind, isSc2ZergKind} from '../../units/sc2-terran.ts'
 import {sc2AttackActorForWeapon, sc2DataActorForKind, sc2DataUnitForKind} from '../../units/sc2-gamedata.generated.ts'
 import {RENDER_ORDER} from '../render-order.mjs'
+import {MARINE_BURST_PULSES, MARINE_CLIP_FASTER} from '../models/marine/flash.mjs'
 import {SC2_MODEL_PACKS} from './manifest.ts'
 
 export function isBiologicalKind(kind) {
@@ -16,20 +17,169 @@ export function isBiologicalKind(kind) {
   return kind === 'firebat' || kind === 'marine'
 }
 
-function buildAtlasQuadrants(baseTex, cols, rows) {
+const FIRE_SMOKE_TEX_SET = new Set([
+  'explosiona1_orange',
+  'fireboom1',
+  'blueboom1',
+  'greenboom1',
+  'newboom1',
+  'newboom1_blue',
+  'void_fireexplosion01',
+  'fireblast09anim',
+  'plasmaburn_blue_orange1',
+  'plasmaburn_blue_orange1blur',
+])
+
+const PRIORITY_VFX_TEX_KEYS = [
+  'explosiona1_orange',
+  'fireboom1',
+  'largesmoke1',
+  'largesmoke1b',
+  'largesmoke2',
+  'smokelit',
+  'smoke1',
+  'smoke2',
+  'smoke4',
+  'newsmoke01',
+  'smokewetalpha',
+  'sparks4',
+  'glow_orange1',
+  'glow_yellow1',
+  'glow_haze1',
+  'glow_haze1grey',
+  'shockwave1_burn1',
+  'shockwave_blur1',
+  'terrandebrissculpted_diffuse',
+  'dirtdebris1',
+  'animfireghost4_2',
+  'fireblast09anim',
+  'firestreak7',
+  'gunflash1',
+  'blueboom1',
+  'newboom1_blue',
+]
+
+/** Build lightweight UV sub-rect descriptors sharing ONE single GPU `T.Texture` (zero `Texture.clone()` uploads).
+ *  Applies a 1.2% half-texel / mipmap safety inset on multi-cell grids so trilinear filtering never bleeds neighboring cells. */
+function buildAtlasQuadrants(baseTex, cols, rows, texKey = '') {
   if (!baseTex) return []
-  if (cols <= 1 && rows <= 1) return [baseTex]
+  const cMax = Math.max(1, cols | 0)
+  const rMax = Math.max(1, rows | 0)
+  if (cMax === 1 && rMax === 1) {
+    return [Object.freeze({tex: baseTex, key: texKey, rx: 1, ry: 1, ox: 0, oy: 0})]
+  }
+  const rx = 1 / cMax
+  const ry = 1 / rMax
+  const padX = rx * 0.012
+  const padY = ry * 0.012
+  const irx = rx - padX * 2
+  const iry = ry - padY * 2
   const out = []
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const sub = baseTex.clone()
-      sub.repeat.set(1 / cols, 1 / rows)
-      sub.offset.set(c / cols, 1 - (r + 1) / rows)
-      sub.needsUpdate = true
-      out.push(sub)
+  for (let r = 0; r < rMax; r++) {
+    for (let c = 0; c < cMax; c++) {
+      out.push(Object.freeze({
+        tex: baseTex,
+        key: texKey,
+        rx: irx,
+        ry: iry,
+        ox: c * rx + padX,
+        oy: 1 - (r + 1) * ry + padY,
+      }))
     }
   }
   return out
+}
+
+function createVfxSpriteMaterial(mode = 'normal', initialFrame = null, colorHex = 0xffffff, opacity = 1) {
+  const isAdd = mode === 'additive'
+  const isFireSmoke = mode === 'firesmoke'
+  const isPremult = mode === 'premult'
+  const useAssocBlend = isFireSmoke || isPremult
+  const subUv = {value: new T.Vector4(1, 1, 0, 0)}
+  const subUvNext = {value: new T.Vector4(1, 1, 0, 0)}
+  const frameMix = {value: 0}
+  const mat = new T.SpriteMaterial({
+    map: initialFrame ? (initialFrame.tex ?? initialFrame) : null,
+    color: colorHex,
+    opacity,
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    blending: useAssocBlend ? T.CustomBlending : (isAdd ? T.AdditiveBlending : T.NormalBlending),
+  })
+  if (useAssocBlend) {
+    mat.blendEquation = T.AddEquation
+    mat.blendSrc = T.OneFactor
+    mat.blendDst = T.OneMinusSrcAlphaFactor
+    mat.blendSrcAlpha = T.OneFactor
+    mat.blendDstAlpha = T.OneMinusSrcAlphaFactor
+  }
+  mat.userData.subUv = subUv
+  mat.userData.subUvNext = subUvNext
+  mat.userData.frameMix = frameMix
+  mat.userData.vfxMode = mode
+  if (initialFrame) {
+    subUv.value.set(initialFrame.rx ?? 1, initialFrame.ry ?? 1, initialFrame.ox ?? 0, initialFrame.oy ?? 0)
+    subUvNext.value.copy(subUv.value)
+  }
+  mat.onBeforeCompile = shader => {
+    shader.uniforms.uSc2SubUv = subUv
+    shader.uniforms.uSc2SubUvNext = subUvNext
+    shader.uniforms.uSc2FrameMix = frameMix
+    shader.vertexShader =
+      'uniform vec4 uSc2SubUv;\nuniform vec4 uSc2SubUvNext;\n#ifdef USE_MAP\nvarying vec2 vMapUvNext;\n#endif\n' +
+      shader.vertexShader.replace(
+        '#include <uv_vertex>',
+        '#include <uv_vertex>\n#ifdef USE_MAP\n  vMapUv = uv * uSc2SubUv.xy + uSc2SubUv.zw;\n  vMapUvNext = uv * uSc2SubUvNext.xy + uSc2SubUvNext.zw;\n#endif',
+      )
+    shader.fragmentShader =
+      'uniform float uSc2FrameMix;\n#ifdef USE_MAP\nvarying vec2 vMapUvNext;\n#endif\n' +
+      shader.fragmentShader.replace(
+        '#include <map_fragment>',
+        `#ifdef USE_MAP
+          vec4 sampledDiffuseColor = texture2D( map, vMapUv );
+          if ( uSc2FrameMix > 0.001 ) {
+            sampledDiffuseColor = mix( sampledDiffuseColor, texture2D( map, vMapUvNext ), uSc2FrameMix );
+          }
+          diffuseColor *= sampledDiffuseColor;
+        #endif`,
+      )
+    if (isFireSmoke) {
+      // Associative premultiplied fire-to-smoke (`diffuse AlphaBlend + emissive Add`):
+      // bright fireball frames emit HDR light without double-alpha dark halos, while dark frames absorb background light as smoke.
+      // Gate near-zero alpha boundary so lossy texture codecs never leak rectangular RGB blocks outside the plume silhouette.
+      shader.fragmentShader = shader.fragmentShader.replace(
+        'outgoingLight = diffuseColor.rgb;',
+        `float sc2EdgeGate = smoothstep(0.0, 0.015, diffuseColor.a);
+         float sc2FirePeak = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)) * sc2EdgeGate;
+         float sc2FireEmis = mix(1.0, 1.85, smoothstep(0.035, 0.26, sc2FirePeak));
+         outgoingLight = diffuseColor.rgb * (opacity * sc2FireEmis * sc2EdgeGate);`,
+      )
+    } else if (isPremult) {
+      // Hardware-exact premultiplied alpha (`One + Dst*(1 - SrcAlpha)`) for HD blood, acid, 3D PBR debris & smoke flipbooks:
+      // prevents double-alpha edge darkening during trilinear mipmap & dual-frame crossfade interpolation.
+      shader.fragmentShader = shader.fragmentShader.replace(
+        'outgoingLight = diffuseColor.rgb;',
+        `float sc2EdgeGate = smoothstep(0.0, 0.015, diffuseColor.a);
+         outgoingLight = diffuseColor.rgb * (opacity * sc2EdgeGate);`,
+      )
+    }
+  }
+  mat.customProgramCacheKey = () => `sc2-vfx-sp3-${mode}`
+  return mat
+}
+
+function applySpriteFrame(mat, frame, nextFrame = null, mix = 0) {
+  if (!mat || !frame) return
+  const tex = frame.tex ?? frame
+  if (mat.map !== tex) mat.map = tex
+  mat.userData.subUv?.value.set(frame.rx ?? 1, frame.ry ?? 1, frame.ox ?? 0, frame.oy ?? 0)
+  if (nextFrame && mix > 0.001) {
+    mat.userData.subUvNext?.value.set(nextFrame.rx ?? 1, nextFrame.ry ?? 1, nextFrame.ox ?? 0, nextFrame.oy ?? 0)
+    if (mat.userData.frameMix) mat.userData.frameMix.value = mix
+  } else if (mat.userData.frameMix) {
+    mat.userData.frameMix.value = 0
+  }
 }
 
 const AXIS_Z = new T.Vector3(0, 0, 1)
@@ -62,7 +212,7 @@ function createAxialCrossGeometry(zMin = -0.5, zMax = 0.5) {
 // Weapon effectId -> 3D .glb missile key (or textured CASC bolt spec)
 const WEAPON_MISSILE_SPECS = {
   PunisherGrenadesLaunchSet: {glb: 'missile_marauder', scale: 1.5, speed: 460, arc: 14, impact: 'impact:PunisherGrenadesLaunchSet', trail: 'smokelit', wakeHex: 0xff8c24, wakeLen: 26},
-  BacklashRockets: {glb: 'missile_banshee', scale: 2.2, speed: 520, arc: 8, impact: 'impact:BacklashRockets', trail: 'newsmoke01', wakeHex: 0xff6e1a, wakeLen: 30},
+  BacklashRockets: {glb: 'missile_banshee', scale: 2.2, speed: 520, arc: 8, impact: 'impact:BacklashRockets', trail: 'smokelit', wakeHex: 0xff6e1a, wakeLen: 30},
   LanzerTorpedoes: {glb: 'missile_viking', scale: 1.9, speed: 540, arc: 6, impact: 'impact:LanzerTorpedoes', trail: 'smoke2', wakeHex: 0xff9d2e, wakeLen: 28},
   LongboltMissile: {glb: 'missile_thor_aa', scale: 2.2, speed: 600, arc: 10, impact: 'impact:LongboltMissile', trail: 'smoke4', wakeHex: 0xff821c, wakeLen: 30},
   JavelinMissileLaunchersPersistent: {glb: 'missile_thor_aa', scale: 2.1, speed: 560, arc: 16, impact: 'impact:JavelinMissileLaunchersPersistent', trail: 'smokelit', wakeHex: 0xff8a24, wakeLen: 28},
@@ -116,10 +266,18 @@ export class Sc2VfxRuntime {
   #emitters = {}
   #buildingDeaths = null
   #particles = []
+  #spritePools = {normal: [], premult: [], additive: [], firesmoke: []}
+  #gpuTexQueue = []
+  #gpuQueued = new Set()
+  #gpuUploaded = new Set()
+  #shadersPrewarmed = false
+  #warmScene = null
+  #warmCamera = null
   #tracers = []
   #beams = []
   #missiles = []
   #casings = []
+  #marineBursts = []
   #texLoader = new T.TextureLoader()
   #casingGeo = new T.BoxGeometry(0.85, 0.85, 2.4)
   #casingMat = new T.MeshStandardMaterial({
@@ -152,26 +310,23 @@ export class Sc2VfxRuntime {
       const pack = mod?.default ?? mod
       if (!pack?.textures) return
       this.#emitters = pack.emitters ?? {}
+      const prioritySet = new Set(PRIORITY_VFX_TEX_KEYS)
       for (const [key, url] of Object.entries(pack.textures)) {
         const tex = this.#texLoader.load(url, loaded => {
-          for (const [qk, arr] of Object.entries(this.#quadrants)) {
-            if (qk === key || qk.startsWith(key + ':')) {
-              for (const sub of arr) {
-                if (sub !== loaded) {
-                  sub.source = loaded.source
-                  sub.needsUpdate = true
-                }
-              }
-            }
-          }
+          if (this.#gpuUploaded.has(loaded)) return
+          if (prioritySet.has(key)) this.#gpuTexQueue.unshift(loaded)
+          else this.#gpuTexQueue.push(loaded)
         })
         tex.colorSpace = T.SRGBColorSpace
         this.#textures[key] = tex
       }
-      // Pre-slice common atlases
+      // Pre-slice common atlases (zero-cost UV sub-rect descriptors)
       this.getFrames('sparks4', 2, 2)
       this.getFrames('bloodsquirtrandom_r1', 2, 2)
       this.getFrames('flame3_r1', 2, 2)
+      this.getFrames('explosiona1_orange', 8, 8)
+      this.getFrames('fireboom1', 8, 8)
+      this.getFrames('blueboom1', 8, 8)
       this.#ready = true
     }).catch(() => {
       this.#loading = false
@@ -193,14 +348,83 @@ export class Sc2VfxRuntime {
     this.ensureLoaded()
     const base = this.#textures[texKey]
     if (!base) return null
+    if (base.image && !this.#gpuUploaded.has(base) && !this.#gpuQueued.has(base)) {
+      this.#gpuQueued.add(base)
+      this.#gpuTexQueue.push(base)
+    }
     const c = Math.max(1, cols | 0)
     const r = Math.max(1, rows | 0)
     const cacheKey = `${texKey}:${c}x${r}`
     if (!this.#quadrants[cacheKey]) {
-      this.#quadrants[cacheKey] = buildAtlasQuadrants(base, c, r)
+      this.#quadrants[cacheKey] = buildAtlasQuadrants(base, c, r, texKey)
       if (c === 1 && r === 1) this.#quadrants[texKey] = this.#quadrants[cacheKey]
     }
     return this.#quadrants[cacheKey]
+  }
+
+  /** Amortized idle GPU texture pre-upload + 3-mode sprite shader pre-compile so first explosions never stall. */
+  pumpGpuPrewarm(renderer, budget = 4) {
+    if (!renderer) return 0
+    let work = 0
+    if (!this.#shadersPrewarmed && this.#ready) {
+      const dummyFrame = this.getFrames('explosiona1_orange', 8, 8)?.[0] ?? this.getFrames('sparks4', 2, 2)?.[0]
+      if (dummyFrame?.tex?.image) {
+        this.#shadersPrewarmed = true
+        this.#warmScene ??= new T.Scene()
+        this.#warmCamera ??= new T.PerspectiveCamera(45, 1, 0.1, 100)
+        this.#warmCamera.position.set(0, 0, 10)
+        const tempSprites = []
+        for (const mode of ['normal', 'premult', 'additive', 'firesmoke']) {
+          const item = this.#acquireSprite(mode, dummyFrame, 0xffffff)
+          item.sprite.position.set(0, 0, 0)
+          this.#warmScene.add(item.sprite)
+          tempSprites.push({mode, ...item})
+        }
+        renderer.initTexture(dummyFrame.tex)
+        this.#gpuUploaded.add(dummyFrame.tex)
+        renderer.compile(this.#warmScene, this.#warmCamera)
+        for (const ts of tempSprites) {
+          ts.sprite.removeFromParent()
+          this.#spritePools[ts.mode].push({sprite: ts.sprite, mat: ts.mat})
+        }
+        work += 2
+      }
+    }
+    while (work < budget && this.#gpuTexQueue.length > 0) {
+      const tex = this.#gpuTexQueue.shift()
+      if (!tex || this.#gpuUploaded.has(tex)) continue
+      if (!tex.image) continue
+      this.#gpuUploaded.add(tex)
+      renderer.initTexture(tex)
+      work++
+    }
+    return work
+  }
+
+  #acquireSprite(mode, firstFrame, colorHex = 0xffffff) {
+    const pool = this.#spritePools[mode]
+    if (pool && pool.length > 0) {
+      const item = pool.pop()
+      applySpriteFrame(item.mat, firstFrame)
+      item.mat.color.setHex(colorHex)
+      item.mat.opacity = 1
+      item.mat.rotation = 0
+      item.sprite.visible = true
+      return item
+    }
+    const mat = createVfxSpriteMaterial(mode, firstFrame, colorHex, 1)
+    const sprite = new T.Sprite(mat)
+    return {sprite, mat}
+  }
+
+  #releaseParticle(p) {
+    p.sprite.removeFromParent()
+    const pool = this.#spritePools[p.mode]
+    if (pool && pool.length < 320) {
+      pool.push({sprite: p.sprite, mat: p.mat})
+    } else {
+      p.mat.dispose()
+    }
   }
 
   quadrantsFor(texKey) {
@@ -210,26 +434,26 @@ export class Sc2VfxRuntime {
   #lastDrawTime = 0
 
   #spawnSpriteParticle(scene, cfg) {
-    const mat = new T.SpriteMaterial({
-      map: cfg.frames[cfg.frame0 ?? 0],
-      color: cfg.colorHex ?? 0xffffff,
-      transparent: true,
-      depthWrite: false,
-      toneMapped: false,
-      blending: cfg.additive ? T.AdditiveBlending : T.NormalBlending,
-      rotation: cfg.rotation ?? 0,
-    })
-    const sp = new T.Sprite(mat)
-    sp.renderOrder = cfg.renderOrder ?? (cfg.additive ? RENDER_ORDER.VFX_GLOW : RENDER_ORDER.VFX_SMOKE)
+    const firstFrame = cfg.frames[cfg.frame0 ?? 0]
+    const isFireSmoke = Boolean(
+      cfg.fireSmoke || (!cfg.additive && firstFrame?.key && FIRE_SMOKE_TEX_SET.has(firstFrame.key))
+    )
+    const isPremultHd = Boolean(!isFireSmoke && !cfg.additive && firstFrame?.tex?.userData?.premultipliedHd)
+    const mode = isFireSmoke ? 'firesmoke' : (cfg.additive ? 'additive' : (isPremultHd ? 'premult' : 'normal'))
+    const {sprite: sp, mat} = this.#acquireSprite(mode, firstFrame, cfg.colorHex ?? 0xffffff)
+    mat.rotation = cfg.rotation ?? 0
+    sp.renderOrder = cfg.renderOrder ?? (isFireSmoke ? RENDER_ORDER.VFX_FLAME : (cfg.additive ? RENDER_ORDER.VFX_GLOW : RENDER_ORDER.VFX_SMOKE))
     sp.position.set(cfg.x, cfg.y, cfg.z)
     sp.scale.set(cfg.size0, cfg.size0, 1)
     if (this.#lastDrawTime > 0 && cfg.born > this.#lastDrawTime + 1e-4) {
       sp.visible = false
     }
     scene.add(sp)
+    const hasAlphaCurve = cfg.a0 !== undefined && cfg.a1 !== undefined
     this.#particles.push({
       sprite: sp,
       mat,
+      mode,
       frames: cfg.frames,
       flipbook: Boolean(cfg.flipbook && cfg.frames.length > 1),
       x: cfg.x,
@@ -243,6 +467,10 @@ export class Sc2VfxRuntime {
       sizeMid: cfg.sizeMid ?? ((cfg.size0 + cfg.size1) * 0.5),
       size1: cfg.size1,
       alpha0: cfg.alpha0 ?? 0.9,
+      hasAlphaCurve,
+      a0: hasAlphaCurve ? cfg.a0 : 0,
+      a1: hasAlphaCurve ? cfg.a1 : 0,
+      a2: hasAlphaCurve ? (cfg.a2 ?? 0) : 0,
       rot0: cfg.rotation ?? 0,
       rotSpeed: cfg.rotSpeed ?? 0,
       c0: cfg.c0 ?? null,
@@ -254,7 +482,7 @@ export class Sc2VfxRuntime {
   }
 
   /** Execute any parsed SC2 M3 PAR_/RIB_ emitter group from `vfx-terran.ts`. */
-  emitM3Group(scene, groupKey, x, y, z, seed, time, scaleMul = 1, endVec = null) {
+  emitM3Group(scene, groupKey, x, y, z, seed, time, scaleMul = 1, endVec = null, maxSpecs = 7) {
     this.ensureLoaded()
     if (!this.#ready) return false
     const specs = this.#emitters[groupKey]
@@ -263,7 +491,7 @@ export class Sc2VfxRuntime {
     let emitted = false
     let hasNormalContrast = false
 
-    for (let sIdx = 0; sIdx < Math.min(specs.length, 6); sIdx++) {
+    for (let sIdx = 0; sIdx < Math.min(specs.length, maxSpecs); sIdx++) {
       const sp = specs[sIdx]
       if (sp.kind === 'rib') {
         if (endVec) {
@@ -288,13 +516,14 @@ export class Sc2VfxRuntime {
       const frames = this.getFrames(sp.texture, cols, rows)
       if (!frames?.length) continue
       const isFlipbook = cols * rows >= 8
+      const isFireSmoke = Boolean(sp.fireSmoke || FIRE_SMOKE_TEX_SET.has(sp.texture))
       if (!sp.additive) hasNormalContrast = true
-      const count = isFlipbook ? 1 : Math.min(6, Math.max(3, Math.round((sp.maxParticles ?? 10) * 0.26)))
+      const count = isFlipbook ? 1 : Math.min(5, Math.max(2, Math.round((sp.maxParticles ?? 10) * 0.22)))
       const szArr = sp.sizes ?? [0.28, 0.42, 0.20]
       const cs = sp.colorStart ?? [255, 255, 255, 240]
       const cm = sp.colorMid ?? cs
       const ce = sp.colorEnd ?? cm
-      // Boost dim STC-animated initial colors so sprites read vividly against bright whitebox & dark terrain
+      // Boost dim STC-animated initial colors so additive glows read vividly without washing out neutral grey smoke
       const boostRgb = c => {
         const peak = Math.max(c[0], c[1], c[2])
         if (peak > 0 && peak < 150 && sp.additive) {
@@ -307,17 +536,28 @@ export class Sc2VfxRuntime {
       const c1 = boostRgb(cm)
       const c2 = sp.additive ? c1 : boostRgb(ce)
 
+      // Authentic M3 3-point alpha envelope (colorStart.a -> colorMid.a -> colorEnd.a)
+      const rawA0 = (cs[3] ?? 240) / 255
+      const rawA1 = (cm[3] ?? 200) / 255
+      const rawA2 = (ce[3] ?? 0) / 255
+      const peakA = Math.max(rawA0, rawA1, rawA2)
+      const alphaGain = sp.additive || isFireSmoke ? 1.0 : 0.78
+      const a0 = peakA > 0.02 ? rawA0 * alphaGain : 0.0
+      const a1 = peakA > 0.02 ? Math.max(rawA1, rawA0 * 0.42) * alphaGain : (sp.additive ? 0.84 : 0.46)
+      const a2 = peakA > 0.02 ? rawA2 * 0.18 * alphaGain : 0.0
+
       for (let i = 0; i < count; i++) {
         const ang = next() * Math.PI * 2
         const spdM3 = isFlipbook ? 0.12 : ((sp.speedMin ?? 0.6) + next() * Math.max(0, (sp.speedMax ?? 1.6) - (sp.speedMin ?? 0.6)))
         const spd = Math.min(190, spdM3 * SC2_SCALE * 0.72)
+        const maxLife = isFlipbook ? 0.64 : (sp.additive ? 0.82 : 1.45)
         const life = Math.min(
-          isFlipbook ? 0.56 : 0.78,
-          Math.max(0.16, ((sp.lifeMin ?? 0.22) + next() * Math.max(0, (sp.lifeMax ?? 0.38) - (sp.lifeMin ?? 0.22))) * 0.65),
+          maxLife,
+          Math.max(0.18, ((sp.lifeMin ?? 0.22) + next() * Math.max(0, (sp.lifeMax ?? 0.38) - (sp.lifeMin ?? 0.22))) * 0.72),
         )
         // SC2 M3 particleSizes1 is half-extent (radius); multiply by 2.2 * SC2_SCALE for full diameter at 40° RTS camera
         const sMul = SC2_SCALE * 2.2 * scaleMul * (isFlipbook ? 1.35 : 1.0)
-        const minBase = isFlipbook ? 34 * scaleMul : 13 * Math.min(1.3, scaleMul)
+        const minBase = isFlipbook ? 34 * scaleMul : 12 * Math.min(1.3, scaleMul)
         const size0 = Math.max(minBase, Math.min(155, szArr[0] * sMul * (0.88 + next() * 0.26)))
         const sizeMid = Math.max(minBase * 1.25, Math.min(175, szArr[1] * sMul))
         const size1 = Math.max(isFlipbook ? minBase * 1.1 : 5.0, Math.min(185, szArr[2] * sMul))
@@ -327,6 +567,7 @@ export class Sc2VfxRuntime {
           frame0: isFlipbook ? 0 : ((i + Math.floor(next() * frames.length)) % frames.length),
           flipbook: isFlipbook,
           additive: Boolean(sp.additive),
+          fireSmoke: isFireSmoke,
           x: x + (next() - 0.5) * 5,
           y: y + (isFlipbook ? 5 : (next() - 0.3) * 5),
           z: z + (next() - 0.5) * 5,
@@ -337,9 +578,11 @@ export class Sc2VfxRuntime {
           size0,
           sizeMid,
           size1,
-          alpha0: sp.additive ? 1.0 : 0.86,
+          a0,
+          a1,
+          a2,
           rotation: next() * Math.PI * 2,
-          rotSpeed: isFlipbook ? 0 : (next() - 0.5) * 2.4,
+          rotSpeed: isFlipbook ? 0 : (next() - 0.5) * 2.1,
           c0,
           c1,
           c2,
@@ -791,11 +1034,14 @@ export class Sc2VfxRuntime {
   /** Unified stage entry point for ALL SC2 field events (`shot`, `mine`, `ready`). */
   emitFieldEvent(scene, f, startVec, endVec, time, groundHeightAt) {
     this.ensureLoaded()
+    const seed = (f.shooterId || 1) ^ Math.round((f.tx ?? f.x) * 7 + (f.ty ?? f.y) * 13)
+    if (f.tx !== undefined && (f.weaponEffect === 'GuassRifle' || f.isMarineBurst)) {
+      return this.#scheduleMarineBurst(scene, f, startVec, endVec, seed, time, groundHeightAt)
+    }
     if (!this.#ready) return false
     const style = f.style || ''
     const floor = groundHeightAt ? groundHeightAt(f.x, f.y) : 0
     const endFloor = f.tx !== undefined && groundHeightAt ? groundHeightAt(f.tx, f.ty) : floor
-    const seed = (f.shooterId || 1) ^ Math.round((f.tx ?? f.x) * 7 + (f.ty ?? f.y) * 13)
 
     // 1. Worker mining & SCV construction/repair welding
     if (f.type === 'mine') {
@@ -1054,7 +1300,7 @@ export class Sc2VfxRuntime {
       )
       const frames = isBlue
         ? (this.getFrames('fireball_6_blue', 1, 1) ?? this.getFrames('flame3blue_r1', 2, 2) ?? this.getFrames('flame3_r1', 2, 2))
-        : (this.getFrames('flame4saturated', 1, 1) ?? this.getFrames('flame3_r1', 2, 2))
+        : (this.getFrames('flame4saturated', 2, 2) ?? this.getFrames('flame3_r1', 2, 2))
       const smokeFrames = this.getFrames('smokelit', 1, 1)
       if (!frames?.length) return true
       const delta = flameEnd.clone().sub(startVec)
@@ -1114,7 +1360,7 @@ export class Sc2VfxRuntime {
 
     if (style === 'spine' && f.tx !== undefined) {
       // Lurker subterranean Seismic Spines cascading dust & chitin bursts along line
-      const dirtFrames = this.getFrames('dirtdebris1', 2, 2) ?? this.getFrames('smokelit', 1, 1)
+      const dirtFrames = this.getFrames('dirtdebris1', 1, 1) ?? this.getFrames('smokelit', 1, 1)
       const sparkFrames = this.getFrames('sparks4', 2, 2)
       const next = makeRng(seed, time)
       ;[0.28, 0.52, 0.76, 1.0].forEach((frac, idx) => {
@@ -1186,7 +1432,8 @@ export class Sc2VfxRuntime {
           frames: boomFrames,
           flipbook: boomFrames.length > 1,
           additive: false,
-          colorHex: 0xffa84c,
+          fireSmoke: true,
+          colorHex: 0xffd29e,
           x: endVec.x,
           y: endFloor + 14,
           z: endVec.z,
@@ -1196,7 +1443,7 @@ export class Sc2VfxRuntime {
           size1: blastD * 1.15,
           alpha0: 0.96,
           born: time,
-          life: isSiege ? 0.48 : 0.36,
+          life: isSiege ? 0.54 : 0.40,
         })
       }
       return true
@@ -1239,6 +1486,9 @@ export class Sc2VfxRuntime {
       if (STYLE_MISSILE_SPECS[style]) {
         return this.#spawnTravellingMissile(scene, STYLE_MISSILE_SPECS[style], startVec, endVec, seed, time)
       }
+      if (f.weaponEffect === 'GuassRifle' || f.isMarineBurst) {
+        return this.#scheduleMarineBurst(scene, f, startVec, endVec, seed, time, groundHeightAt)
+      }
       if (f.weaponEffect) {
         return this.emitLaunch(scene, startVec, endVec, f.weaponEffect, f.shooterId, time, groundHeightAt)
       }
@@ -1259,6 +1509,252 @@ export class Sc2VfxRuntime {
     }
 
     return false
+  }
+
+  #scheduleMarineBurst(scene, f, startVec, endVec, seed, time, groundHeightAt) {
+    if (f.shooterId !== undefined && !f.isMultiShooterContainer) {
+      for (let i = this.#marineBursts.length - 1; i >= 0; i--) {
+        if (this.#marineBursts[i].shooterId === f.shooterId) {
+          this.#marineBursts.splice(i, 1)
+        }
+      }
+    }
+    this.#marineBursts.push({
+      scene,
+      shooterId: f.shooterId,
+      targetId: f.targetId,
+      hadFieldShooter: Boolean(f.hadFieldShooter && !f.isMultiShooterContainer),
+      victimKind: f.victimKind ?? null,
+      emitFirstImpact: Boolean(f.emitFirstImpact),
+      fallbackStart: startVec.clone(),
+      fallbackEnd: endVec.clone(),
+      shotTime: time,
+      clipAge: 0,
+      clock: time,
+      nextPulse: 0,
+      seed: seed || 1,
+      groundHeightAt,
+    })
+    return true
+  }
+
+  #emitMarineBurstRound(burst, pulseIdx, startVec, endVec, victimKind, rawAtkRate, time, playAt, simSpeed = 1) {
+    const {scene, seed, groundHeightAt} = burst
+    const roundSeed = (seed ^ Math.imul(pulseIdx + 1, 2246822519)) >>> 0
+    const next = makeRng(roundSeed, time)
+    const jitter = pulseIdx === 0 ? 0 : 1.6
+    const targetPt = jitter > 0
+      ? new T.Vector3(
+          endVec.x + (next() - 0.5) * jitter * 2,
+          endVec.y + (next() - 0.5) * jitter * 1.4,
+          endVec.z + (next() - 0.5) * jitter * 2,
+        )
+      : endVec
+    const dir = targetPt.clone().sub(startVec)
+    const dist = Math.max(1, dir.length())
+    dir.normalize()
+
+    // 0. 1:1 per-round heavy single Gauss rifle shot report fired on the exact visual discharge frame
+    if (playAt) {
+      const safeSim = Math.max(0.5, Math.min(2, simSpeed || 1))
+      const playbackRate = Math.min(1.55, (1 + (Math.max(1, rawAtkRate) - 1) * 0.16) * safeSim)
+      playAt(
+        'sc2:gauss',
+        {x: startVec.x, y: startVec.z},
+        {
+          offset: 0.012,
+          rate: playbackRate,
+          maxDuration: 0.086 / playbackRate,
+          ownerId: burst.hadFieldShooter ? burst.shooterId : undefined,
+          fieldShooter: burst.hadFieldShooter,
+        },
+      )
+    }
+
+    // 1. Original CASC directional gunflash1 cone + MarineAttackLaunch M3 particles aligned on the shouldered muzzle
+    if (this.#ready) {
+      this.#spawnDirectionalMuzzleCone(scene, startVec, dir, 0xff941c, 14.5, 24, 0.095, time)
+      const act = sc2AttackActorForWeapon('GuassRifle')
+      this.emitM3Group(scene, act?.launchModelKey || 'launch:GuassRifle', startVec.x, startVec.y, startVec.z, roundSeed, time, 1.0)
+    }
+
+    // 2. Original thick, high-contrast crossed-plane supersonic Gauss tracer (`firestreak7`)
+    const streakTex = this.#textures.firestreak7 ?? this.#textures.lazerbolt1_orange_lines1 ?? this.#textures.glow_yellow1
+    const flightLife = 0.115 / Math.sqrt(Math.max(1, rawAtkRate))
+    if (streakTex) {
+      const group = new T.Group()
+      const segLen = Math.min(dist * 0.72, 96)
+      const outerMat = new T.MeshBasicMaterial({
+        map: streakTex,
+        color: 0xff8c18,
+        transparent: true,
+        depthWrite: false,
+        toneMapped: false,
+        blending: T.NormalBlending,
+        side: T.DoubleSide,
+      })
+      const outerMesh = new T.Mesh(this.#axialCenterGeo, outerMat)
+      outerMesh.renderOrder = RENDER_ORDER.VFX_PROJECTILE
+      outerMesh.scale.set(9.5, 9.5, segLen)
+
+      const coreMat = new T.MeshBasicMaterial({
+        map: streakTex,
+        color: 0xfff8d6,
+        transparent: true,
+        depthWrite: false,
+        toneMapped: false,
+        blending: T.AdditiveBlending,
+        side: T.DoubleSide,
+      })
+      const coreMesh = new T.Mesh(this.#axialCenterGeo, coreMat)
+      coreMesh.renderOrder = RENDER_ORDER.VFX_GLOW
+      coreMesh.scale.set(5.2, 5.2, segLen * 0.92)
+
+      group.add(outerMesh, coreMesh)
+      group.quaternion.setFromUnitVectors(AXIS_Z, dir)
+      group.position.lerpVectors(startVec, targetPt, 0.18)
+      scene.add(group)
+      this.#tracers.push({
+        mesh: group,
+        mats: [outerMat, coreMat],
+        start: startVec.clone(),
+        end: targetPt.clone(),
+        dir: dir.clone(),
+        dist,
+        segLen,
+        born: time,
+        life: flightLife,
+      })
+    }
+
+    // 3. Ejecting brass shell casing per thick tracer bolt
+    const rightX = -dir.z
+    const rightZ = dir.x
+    const casing = new T.Mesh(this.#casingGeo, this.#casingMat)
+    casing.position.copy(startVec)
+    scene.add(casing)
+    const groundY = groundHeightAt ? groundHeightAt(startVec.x, startVec.z) : 0
+    this.#casings.push({
+      mesh: casing,
+      x: startVec.x + rightX * 2.2,
+      y: startVec.y - 1.5,
+      z: startVec.z + rightZ * 2.2,
+      vx: rightX * (22 + next() * 18) - dir.x * (6 + next() * 8),
+      vy: 34 + next() * 18,
+      vz: rightZ * (22 + next() * 18) - dir.z * (6 + next() * 8),
+      rx: next() * 6,
+      ry: next() * 6,
+      spinX: (next() - 0.5) * 26,
+      spinY: (next() - 0.5) * 26,
+      groundY,
+      born: time,
+      life: 0.68,
+    })
+
+    if (this.#ready && (pulseIdx > 0 || burst.emitFirstImpact)) {
+      const arrivalDelay = Math.min(0.044, dist / 2400)
+      const impactAt = time + arrivalDelay
+      if (pulseIdx > 0 && playAt) {
+        const safeSim = Math.max(0.5, Math.min(2, simSpeed || 1))
+        playAt('sc2:bullet_impact', {x: targetPt.x, y: targetPt.z}, {delay: arrivalDelay / safeSim})
+      }
+      const radius = victimKind ? (D[victimKind]?.r ?? 14) : 14
+      const isFlesh = victimKind ? isBiologicalKind(victimKind) : false
+      const isLarge = Boolean(victimKind && D[victimKind]?.building) || radius >= 30
+      const hitAng = isLarge
+        ? Math.PI * 0.5 + (next() - 0.5) * Math.PI * 0.85
+        : Math.atan2(startVec.z - targetPt.z, startVec.x - targetPt.x) + (next() - 0.5) * 1.15
+      const reach = isLarge ? radius * 0.72 : radius * 0.45
+      const endGround = groundHeightAt ? groundHeightAt(targetPt.x, targetPt.z) : 0
+      const hx = targetPt.x + Math.cos(hitAng) * reach
+      const hz = targetPt.z + Math.sin(hitAng) * reach
+      const hy = endGround + (isLarge ? Math.max(20, radius * 0.70) : Math.max(11, radius * 0.85)) + (next() - 0.5) * 5
+      if (isFlesh) {
+        this.emitBloodSquirt(scene, hx, hy, hz, roundSeed, impactAt, 3)
+      } else {
+        const sparkFrames = this.getFrames('sparks4', 2, 2)
+        if (sparkFrames?.length) {
+          const isProtoss = Boolean(victimKind && isSc2ProtossKind(victimKind))
+          for (let s = 0; s < 3; s++) {
+            const sAng = hitAng + (next() - 0.5) * 1.9
+            const spd = 26 + next() * 38
+            this.#spawnSpriteParticle(scene, {
+              frames: sparkFrames,
+              frame0: (pulseIdx + s) % sparkFrames.length,
+              additive: false,
+              colorHex: isProtoss ? 0x2ec8ff : (s % 2 === 0 ? 0xffa61c : 0xff5a0c),
+              x: hx,
+              y: hy,
+              z: hz,
+              vx: Math.cos(sAng) * spd,
+              vy: 18 + next() * 24,
+              vz: Math.sin(sAng) * spd,
+              gravity: 240,
+              size0: 12,
+              size1: 4,
+              alpha0: 0.95,
+              rotation: next() * Math.PI * 2,
+              born: impactAt,
+              life: 0.19,
+            })
+          }
+        }
+      }
+    }
+  }
+
+  #stepMarineBursts(time, getActor, playAt = null, simSpeed = 1) {
+    if (!this.#marineBursts.length) return
+    const liveStart = new T.Vector3()
+    const liveEnd = new T.Vector3()
+    for (let i = this.#marineBursts.length - 1; i >= 0; i--) {
+      const b = this.#marineBursts[i]
+      const shooter = b.shooterId !== undefined ? getActor?.(b.shooterId) : null
+      if (b.hadFieldShooter && (!shooter || shooter.e.moving)) {
+        this.#marineBursts.splice(i, 1)
+        continue
+      }
+      if (time < b.shotTime) {
+        b.clipAge = 0
+        b.clock = b.shotTime
+        continue
+      }
+      const rawAtkRate = shooter?.e.attackRate ?? (shooter?.e.stimmed ? 1.5 : 1)
+      const clipRate = MARINE_CLIP_FASTER * Math.max(1, rawAtkRate)
+      const step = Math.min(0.15, Math.max(0, time - Math.max(b.clock, b.shotTime)))
+      b.clipAge += step * clipRate
+      b.clock = time
+
+      while (b.nextPulse < MARINE_BURST_PULSES.length && b.clipAge >= MARINE_BURST_PULSES[b.nextPulse]) {
+        const pulseIdx = b.nextPulse++
+        if (shooter && shooter.modelTag !== 'native:marine' && pulseIdx > 0) {
+          shooter.body.pulseMuzzle?.()
+        }
+        const m = shooter?.body.muzzleWorld?.()
+        if (m) liveStart.set(m.x, m.y, m.z)
+        else liveStart.copy(b.fallbackStart)
+
+        const victim = b.targetId !== undefined ? getActor?.(b.targetId) : null
+        let vKind = b.victimKind
+        if (victim) {
+          const vx = victim.base.position.x
+          const vz = victim.base.position.z
+          const vf = b.groundHeightAt ? b.groundHeightAt(vx, vz) : victim.base.position.y
+          liveEnd.set(vx, vf + 16, vz)
+          b.fallbackEnd.copy(liveEnd)
+          vKind = victim.e.kind
+          b.victimKind = vKind
+        } else {
+          liveEnd.copy(b.fallbackEnd)
+        }
+
+        this.#emitMarineBurstRound(b, pulseIdx, liveStart, liveEnd, vKind, rawAtkRate, time, playAt, simSpeed)
+      }
+
+      if (b.nextPulse >= MARINE_BURST_PULSES.length) {
+        this.#marineBursts.splice(i, 1)
+      }
+    }
   }
 
   /** Emit CActorAction weapon launch streaks, directional muzzle cone, supersonic tracer & ejecting brass shell casing. */
@@ -1454,7 +1950,7 @@ export class Sc2VfxRuntime {
     if (!this.#ready) return
     const next = makeRng(seed, time)
     if (isSc2ProtossKind(kind)) {
-      const zapFrames = this.getFrames('lightningzap4_r1cyan', 2, 2) ?? this.getFrames('flare1_blue', 1, 1)
+      const zapFrames = this.getFrames('lightningzap4_r1cyan', 2, 1) ?? this.getFrames('flare1_blue', 1, 1)
       if (zapFrames?.length) {
         this.#spawnSpriteParticle(scene, {
           frames: zapFrames,
@@ -1501,7 +1997,7 @@ export class Sc2VfxRuntime {
       return
     }
     if (!this.emitM3Group(scene, 'terran_building_fire', x, y, z, seed, time, 0.85)) {
-      const fireFrames = this.getFrames('flame4saturated', 1, 1) ?? this.getFrames('flame3_r1', 2, 2)
+      const fireFrames = this.getFrames('flame4saturated', 2, 2) ?? this.getFrames('flame3_r1', 2, 2)
       const smokeFrames = this.getFrames('smokelit', 1, 1)
       if (fireFrames?.length) {
         this.#spawnSpriteParticle(scene, {
@@ -1576,15 +2072,23 @@ export class Sc2VfxRuntime {
       return
     }
     const scale = Math.max(0.85, Math.min(2.2, r / 26))
+    if (isSc2ZergKind(kind)) {
+      this.emitBloodSquirt(scene, x, groundY + 14, z, seed, time, 8)
+      return
+    }
+    const usedAuthenticUnitDeath = this.emitM3Group(scene, `udeath:${kind}`, x, groundY + 12, z, seed, time, scale, null, 11)
     if (isSc2ProtossKind(kind)) {
-      this.emitM3Group(scene, 'impact:TempestLaunchMissile', x, groundY + 14, z, seed, time, scale)
-      const boom = this.getFrames('newboom1_blue', 4, 4) ?? this.getFrames('flare1_blue', 1, 1)
+      if (!usedAuthenticUnitDeath) {
+        this.emitM3Group(scene, 'impact:TempestLaunchMissile', x, groundY + 14, z, seed, time, scale)
+      }
+      const boom = this.getFrames('blueboom1', 8, 8) ?? this.getFrames('newboom1_blue', 8, 4) ?? this.getFrames('flare1_blue', 1, 1)
       if (boom?.length) {
         this.#spawnSpriteParticle(scene, {
           frames: boom,
           flipbook: boom.length > 1,
-          additive: true,
-          colorHex: 0x74e4ff,
+          additive: boom.length <= 1,
+          fireSmoke: boom.length > 1,
+          colorHex: 0xa6f0ff,
           x,
           y: groundY + 16,
           z,
@@ -1594,33 +2098,32 @@ export class Sc2VfxRuntime {
           size1: 46 * scale,
           alpha0: 0.94,
           born: time,
-          life: 0.44,
+          life: 0.48,
         })
       }
       return
     }
-    if (isSc2ZergKind(kind)) {
-      this.emitBloodSquirt(scene, x, groundY + 14, z, seed, time, 8)
-      return
+    if (!usedAuthenticUnitDeath) {
+      this.emitM3Group(scene, 'impact:CrucioShockCannonSwitch', x, groundY + 14, z, seed, time, scale)
     }
-    this.emitM3Group(scene, 'impact:CrucioShockCannonSwitch', x, groundY + 14, z, seed, time, scale)
-    const boom = this.getFrames('explosiona1_orange', 8, 8) ?? this.getFrames('fireblast09anim', 4, 4)
+    const boom = this.getFrames('explosiona1_orange', 8, 8) ?? this.getFrames('fireblast09anim', 8, 4)
     if (boom?.length) {
       this.#spawnSpriteParticle(scene, {
         frames: boom,
         flipbook: boom.length > 1,
-        additive: true,
-        colorHex: 0xffb86c,
+        additive: false,
+        fireSmoke: true,
+        colorHex: 0xffd6a4,
         x,
         y: groundY + 16,
         z,
         vy: 10,
         size0: 20 * scale,
         sizeMid: 42 * scale,
-        size1: 52 * scale,
+        size1: 54 * scale,
         alpha0: 0.95,
         born: time,
-        life: 0.48,
+        life: 0.56,
       })
     }
   }
@@ -1649,9 +2152,9 @@ export class Sc2VfxRuntime {
     if (isSc2ProtossKind(kind)) {
       const m3Key = isUc ? 'bdeath_protoss_uc' : (r >= 58 ? 'bdeath_protoss_hq' : 'bdeath_protoss_med')
       this.emitM3Group(scene, m3Key, x, groundY + 18, z, seed, time, bScale * 0.95)
-      const boom = this.getFrames('blueboom1', 4, 4) ?? this.getFrames('newboom1_blue', 4, 4) ?? this.getFrames('flare1_blue', 1, 1)
+      const boom = this.getFrames('blueboom1', 8, 8) ?? this.getFrames('newboom1_blue', 8, 4) ?? this.getFrames('flare1_blue', 1, 1)
       const shock = this.getFrames('shockwave1_burn1blue1', 1, 1) ?? this.getFrames('flare1_blue', 1, 1)
-      const zap = this.getFrames('lightningzap4_r1', 2, 2) ?? this.getFrames('flame3blue_r1', 2, 2)
+      const zap = this.getFrames('lightningzap4_r1', 2, 1) ?? this.getFrames('flame3blue_r1', 2, 2)
       const smoke = this.getFrames('largesmoke1', 1, 1) ?? this.getFrames('smokelit', 1, 1)
       for (let w = 0; w < waves; w++) {
         const isFinal = w === waves - 1
@@ -1665,8 +2168,9 @@ export class Sc2VfxRuntime {
           this.#spawnSpriteParticle(scene, {
             frames: boom,
             flipbook: boom.length > 1,
-            additive: true,
-            colorHex: isFinal ? 0x9cf0ff : 0x56d4ff,
+            additive: boom.length <= 1,
+            fireSmoke: boom.length > 1,
+            colorHex: isFinal ? 0xb4f4ff : 0x7cdeff,
             x: x + ox,
             y: oy,
             z: z + oz,
@@ -1813,7 +2317,7 @@ export class Sc2VfxRuntime {
       ? (r >= 52 ? 'bdeath_terran_uc_lg' : 'bdeath_terran_uc_sm')
       : (r >= 58 ? 'bdeath_terran_hq' : 'bdeath_terran_med')
     this.emitM3Group(scene, m3Key, x, groundY + 18, z, seed, time, bScale * 0.95)
-    const boom = this.getFrames('explosiona1_orange', 8, 8) ?? this.getFrames('fireblast09anim', 4, 4)
+    const boom = this.getFrames('explosiona1_orange', 8, 8) ?? this.getFrames('fireblast09anim', 8, 4)
     const smoke = this.getFrames('largesmoke1', 1, 1) ?? this.getFrames('largesmoke2', 1, 1) ?? this.getFrames('smokelit', 1, 1)
     const shock = this.getFrames('shockwave1_burn1', 1, 1)
     const sparks = this.getFrames('sparks4', 2, 2)
@@ -1831,8 +2335,9 @@ export class Sc2VfxRuntime {
         this.#spawnSpriteParticle(scene, {
           frames: boom,
           flipbook: boom.length > 1,
-          additive: true,
-          colorHex: isFinal ? 0xffcb7d : 0xff9d48,
+          additive: false,
+          fireSmoke: true,
+          colorHex: isFinal ? 0xffddb0 : 0xffbe7a,
           x: x + ox,
           y: oy,
           z: z + oz,
@@ -1938,6 +2443,7 @@ export class Sc2VfxRuntime {
       const frames = this.getFrames(em.tex, cols, rows)
       if (!frames?.length) continue
       const isFlipbook = cols * rows >= 8
+      const isFireSmoke = Boolean(em.fs || FIRE_SMOKE_TEX_SET.has(em.tex))
       const c0 = boostRgb(em.c0 ?? [255, 255, 255, 240], em.add)
       const c1 = boostRgb(em.c1 ?? em.c0 ?? [255, 255, 255, 220], em.add)
       const c2 = em.add ? c1 : boostRgb(em.c2 ?? em.c1 ?? [255, 255, 255, 0], false)
@@ -1947,7 +2453,14 @@ export class Sc2VfxRuntime {
       const lifeMin = em.life?.[0] ?? 0.32
       const lifeSpan = Math.max(0, (em.life?.[1] ?? 0.68) - lifeMin)
       const grav = (em.grav ?? 0) * SC2_SCALE * 0.42
-      const alpha0 = em.add ? 0.94 : Math.max(0.54, Math.min(0.92, ((em.c0?.[3] ?? 220) / 255) * 0.95))
+      const rawA0 = (em.c0?.[3] ?? 220) / 255
+      const rawA1 = (em.c1?.[3] ?? 200) / 255
+      const rawA2 = (em.c2?.[3] ?? 0) / 255
+      const peakA = Math.max(rawA0, rawA1, rawA2)
+      const alphaGain = em.add || isFireSmoke ? 0.96 : 0.78
+      const a0 = peakA > 0.02 ? rawA0 * alphaGain : 0.0
+      const a1 = peakA > 0.02 ? Math.max(rawA1, rawA0 * 0.42) * alphaGain : (em.add ? 0.88 : 0.50)
+      const a2 = peakA > 0.02 ? rawA2 * 0.18 * alphaGain : 0.0
 
       for (let bIdx = 0; bIdx < em.bursts.length; bIdx++) {
         const [tM3, count, bPos] = em.bursts[bIdx]
@@ -1977,6 +2490,7 @@ export class Sc2VfxRuntime {
             frame0: isFlipbook ? 0 : Math.floor(next() * frames.length),
             flipbook: isFlipbook,
             additive: Boolean(em.add),
+            fireSmoke: isFireSmoke,
             c0,
             c1,
             c2,
@@ -1990,7 +2504,9 @@ export class Sc2VfxRuntime {
             size0,
             sizeMid,
             size1,
-            alpha0,
+            a0,
+            a1,
+            a2,
             rotation: next() * Math.PI * 2,
             rotSpeed: isFlipbook ? 0 : (next() - 0.5) * 1.8,
             born,
@@ -2059,8 +2575,8 @@ export class Sc2VfxRuntime {
 
     const smoke = this.getFrames('largesmoke1', 1, 1) ?? this.getFrames('smokelit', 1, 1)
     const boom = isProt
-      ? (this.getFrames('blueboom1', 4, 4) ?? this.getFrames('newboom1_blue', 4, 4))
-      : (this.getFrames('explosiona1_orange', 8, 8) ?? this.getFrames('fireblast09anim', 4, 4))
+      ? (this.getFrames('blueboom1', 8, 8) ?? this.getFrames('newboom1_blue', 8, 4))
+      : (this.getFrames('explosiona1_orange', 8, 8) ?? this.getFrames('fireblast09anim', 8, 4))
     if (smoke?.length && !isUc) {
       for (let s = 0; s < 2; s++) {
         this.#spawnSpriteParticle(scene, {
@@ -2088,8 +2604,9 @@ export class Sc2VfxRuntime {
       this.#spawnSpriteParticle(scene, {
         frames: boom,
         flipbook: boom.length > 1,
-        additive: true,
-        colorHex: isProt ? 0x8cecff : 0xffc675,
+        additive: false,
+        fireSmoke: true,
+        colorHex: isProt ? 0xa6f2ff : 0xffd8a6,
         x,
         y: groundY + 18 + r * 0.22,
         z,
@@ -2175,13 +2692,12 @@ export class Sc2VfxRuntime {
     const mount = new T.Vector3()
     if (gooFrames?.length) {
       for (let i = 0; i < 4; i++) {
-        const mat = new T.SpriteMaterial({
-          map: gooFrames[i % gooFrames.length],
-          color: i % 2 === 0 ? 0x7aff2b : 0x35c918,
-          transparent: true,
-          depthWrite: false,
-          blending: T.AdditiveBlending,
-        })
+        const mat = createVfxSpriteMaterial(
+          'additive',
+          gooFrames[i % gooFrames.length],
+          i % 2 === 0 ? 0x7aff2b : 0x35c918,
+          1,
+        )
         const sp = new T.Sprite(mat)
         sp.renderOrder = RENDER_ORDER.VFX_GLOW
         holder.add(sp)
@@ -2190,13 +2706,7 @@ export class Sc2VfxRuntime {
     }
     let vapor = null
     if (smokeFrames?.length) {
-      const vmat = new T.SpriteMaterial({
-        map: smokeFrames[0],
-        color: 0x5ce62e,
-        transparent: true,
-        depthWrite: false,
-        opacity: 0.45,
-      })
+      const vmat = createVfxSpriteMaterial('normal', smokeFrames[0], 0x5ce62e, 0.45)
       vapor = new T.Sprite(vmat)
       vapor.renderOrder = RENDER_ORDER.VFX_SMOKE
       holder.add(vapor)
@@ -2254,13 +2764,12 @@ export class Sc2VfxRuntime {
     const arcs = []
     const mount = new T.Vector3()
     for (let i = 0; i < 4; i++) {
-      const mat = new T.SpriteMaterial({
-        map: sparkFrames[i % sparkFrames.length],
-        color: i % 2 === 0 ? 0xd9fbff : 0x2fd8ff,
-        transparent: true,
-        depthWrite: false,
-        blending: T.AdditiveBlending,
-      })
+      const mat = createVfxSpriteMaterial(
+        'additive',
+        sparkFrames[i % sparkFrames.length],
+        i % 2 === 0 ? 0xd9fbff : 0x2fd8ff,
+        1,
+      )
       const sp = new T.Sprite(mat)
       sp.renderOrder = RENDER_ORDER.VFX_GLOW
       holder.add(sp)
@@ -2273,7 +2782,7 @@ export class Sc2VfxRuntime {
         const bodyY = T.MathUtils.lerp(17, 5, T.MathUtils.clamp(age / 0.95, 0, 1))
         for (let i = 0; i < arcs.length; i++) {
           const a = arcs[i]
-          a.mat.map = sparkFrames[(Math.floor(age * 28) + i) % sparkFrames.length]
+          applySpriteFrame(a.mat, sparkFrames[(Math.floor(age * 28) + i) % sparkFrames.length])
           a.mat.rotation = (age * 19 + a.phase) % (Math.PI * 2)
           a.sp.position.set(
             Math.sin(age * 31 + a.phase) * 5,
@@ -2307,13 +2816,12 @@ export class Sc2VfxRuntime {
     parentGroup.add(holder)
     const flames = []
     for (let i = 0; i < 4; i++) {
-      const mat = new T.SpriteMaterial({
-        map: flameFrames[i % flameFrames.length],
-        color: i < 2 ? 0xffc46b : 0xff5e19,
-        transparent: true,
-        depthWrite: false,
-        blending: T.AdditiveBlending,
-      })
+      const mat = createVfxSpriteMaterial(
+        'additive',
+        flameFrames[i % flameFrames.length],
+        i < 2 ? 0xffc46b : 0xff5e19,
+        1,
+      )
       const sp = new T.Sprite(mat)
       sp.renderOrder = RENDER_ORDER.VFX_FLAME
       holder.add(sp)
@@ -2321,13 +2829,7 @@ export class Sc2VfxRuntime {
     }
     let smoke = null
     if (smokeFrames?.length) {
-      const smat = new T.SpriteMaterial({
-        map: smokeFrames[0],
-        color: 0x2a2625,
-        transparent: true,
-        depthWrite: false,
-        opacity: 0.5,
-      })
+      const smat = createVfxSpriteMaterial('normal', smokeFrames[0], 0x2a2625, 0.5)
       smoke = new T.Sprite(smat)
       smoke.renderOrder = RENDER_ORDER.VFX_SMOKE
       holder.add(smoke)
@@ -2340,7 +2842,7 @@ export class Sc2VfxRuntime {
         for (let i = 0; i < flames.length; i++) {
           const fl = flames[i]
           const frameIdx = (Math.floor(age * 16) + i) % flameFrames.length
-          fl.mat.map = flameFrames[frameIdx]
+          applySpriteFrame(fl.mat, flameFrames[frameIdx])
           const cyc = (age * 2.6 + i * 0.25) % 1
           const wob = Math.sin(age * 14 + fl.phase) * 3.5
           fl.sp.position.set(wob, bodyY + cyc * 11, Math.cos(age * 11 + fl.phase) * 3.5)
@@ -2364,8 +2866,9 @@ export class Sc2VfxRuntime {
     }
   }
 
-  draw(time) {
+  draw(time, getActor = null, playAt = null, simSpeed = 1) {
     this.#lastDrawTime = time
+    this.#stepMarineBursts(time, getActor, playAt, simSpeed)
     const tmpCur = new T.Vector3()
     const tmpNxt = new T.Vector3()
 
@@ -2373,7 +2876,11 @@ export class Sc2VfxRuntime {
     for (let i = this.#missiles.length - 1; i >= 0; i--) {
       const m = this.#missiles[i]
       const u = (time - m.born) / m.life
-      if (u < 0) continue
+      if (u < 0) {
+        m.root.visible = false
+        continue
+      }
+      if (!m.root.visible) m.root.visible = true
       if (u >= 1) {
         if (m.impact) {
           this.emitM3Group(m.scene, m.impact, m.end.x, m.end.y, m.end.z, m.seed, time, 1.15)
@@ -2422,7 +2929,11 @@ export class Sc2VfxRuntime {
     for (let i = this.#beams.length - 1; i >= 0; i--) {
       const b = this.#beams[i]
       const u = (time - b.born) / b.life
-      if (u < 0) continue
+      if (u < 0) {
+        b.group.visible = false
+        continue
+      }
+      if (!b.group.visible) b.group.visible = true
       if (u >= 1) {
         b.group.removeFromParent()
         for (const mt of b.mats ?? []) mt.dispose()
@@ -2440,7 +2951,11 @@ export class Sc2VfxRuntime {
     for (let i = this.#tracers.length - 1; i >= 0; i--) {
       const tr = this.#tracers[i]
       const u = (time - tr.born) / tr.life
-      if (u < 0) continue
+      if (u < 0) {
+        tr.mesh.visible = false
+        continue
+      }
+      if (!tr.mesh.visible) tr.mesh.visible = true
       if (u >= 1) {
         tr.mesh.removeFromParent()
         for (const mt of tr.mats ?? []) mt.dispose()
@@ -2463,14 +2978,17 @@ export class Sc2VfxRuntime {
       }
       if (!p.sprite.visible) p.sprite.visible = true
       if (age >= p.life) {
-        p.sprite.removeFromParent()
-        p.mat.dispose()
+        this.#releaseParticle(p)
         this.#particles.splice(i, 1)
         continue
       }
       const u = age / p.life
       if (p.flipbook && p.frames.length > 1) {
-        p.mat.map = p.frames[Math.min(p.frames.length - 1, Math.floor(u * p.frames.length))]
+        const maxIdx = p.frames.length - 1
+        const fPos = Math.max(0, Math.min(maxIdx, u * maxIdx))
+        const i0 = fPos | 0
+        const i1 = i0 < maxIdx ? i0 + 1 : maxIdx
+        applySpriteFrame(p.mat, p.frames[i0], p.frames[i1], fPos - i0)
       }
       if (p.rotSpeed) {
         p.mat.rotation = p.rot0 + p.rotSpeed * age
@@ -2488,14 +3006,26 @@ export class Sc2VfxRuntime {
         ? p.size0 + (p.sizeMid - p.size0) * (u * 2)
         : p.sizeMid + (p.size1 - p.sizeMid) * ((u - 0.5) * 2)
       p.sprite.scale.set(sz, sz, 1)
-      p.mat.opacity = p.alpha0 * (1 - u * u)
+      if (p.hasAlphaCurve) {
+        const tailFade = 1 - T.MathUtils.smoothstep(u, 0.82, 1.0)
+        const curveA = u < 0.5
+          ? p.a0 + (p.a1 - p.a0) * (u * 2)
+          : p.a1 + (p.a2 - p.a1) * ((u - 0.5) * 2)
+        p.mat.opacity = curveA * tailFade
+      } else {
+        p.mat.opacity = p.alpha0 * (1 - u * u)
+      }
     }
 
     // 5. Ejecting Rifle Shell Casings
     for (let i = this.#casings.length - 1; i >= 0; i--) {
       const c = this.#casings[i]
       const age = time - c.born
-      if (age < 0) continue
+      if (age < 0) {
+        c.mesh.visible = false
+        continue
+      }
+      if (!c.mesh.visible) c.mesh.visible = true
       if (age >= c.life) {
         c.mesh.removeFromParent()
         this.#casings.splice(i, 1)
@@ -2529,29 +3059,35 @@ export class Sc2VfxRuntime {
     }
     this.#tracers.length = 0
     for (const p of this.#particles) {
-      p.sprite.removeFromParent()
-      p.mat.dispose()
+      this.#releaseParticle(p)
     }
     this.#particles.length = 0
     for (const c of this.#casings) {
       c.mesh.removeFromParent()
     }
     this.#casings.length = 0
+    this.#marineBursts.length = 0
   }
 
   dispose() {
     this.reset()
+    for (const pool of Object.values(this.#spritePools)) {
+      for (const item of pool) item.mat.dispose()
+      pool.length = 0
+    }
+    this.#gpuTexQueue.length = 0
+    this.#gpuQueued.clear()
+    this.#gpuUploaded.clear()
+    this.#shadersPrewarmed = false
     this.#casingGeo.dispose()
     this.#casingMat.dispose()
     this.#planeGeo.dispose()
     this.#axialCenterGeo.dispose()
     this.#axialForwardGeo.dispose()
-    for (const list of Object.values(this.#quadrants)) {
-      for (const tex of list) tex?.dispose()
-    }
     for (const tex of Object.values(this.#textures)) tex?.dispose()
     this.#quadrants = {}
     this.#textures = {}
+    this.#loading = false
     this.#ready = false
   }
 }

@@ -65,6 +65,9 @@ export class Effects {
       this.onSc2Event(f, startVec, endVec, t)
       return
     }
+    if (f.type === 'shot' && this.onSc2Event && this.onSc2Event(f, startVec, endVec, t)) {
+      return
+    }
 
     // --- Legacy Faultline Classic / Training Archetypes Only ---
     const mine = f.type === 'mine', blast = f.type === 'blast', ready = f.type === 'ready'

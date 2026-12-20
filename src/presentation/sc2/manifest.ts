@@ -273,6 +273,33 @@ export const SC2_MODEL_PACKS: Record<string, Sc2ModelPackInfo> = {
     ],
     "pack": "presentation/sc2/packs/model-siege_tank_sieged.js"
   },
+  "siege_tank_morph": {
+    "minY": -0.001,
+    "maxY": 1.273,
+    "animations": [
+      "Morph Start",
+      "Morph End"
+    ],
+    "pack": "presentation/sc2/packs/model-siege_tank_morph.js"
+  },
+  "viking_morph": {
+    "minY": -0.867,
+    "maxY": 0.9,
+    "animations": [
+      "Morph Start",
+      "Morph End"
+    ],
+    "pack": "presentation/sc2/packs/model-viking_morph.js"
+  },
+  "hellion_morph": {
+    "minY": -0.042,
+    "maxY": 1.299,
+    "animations": [
+      "Stand Morph Start",
+      "Stand Morph End"
+    ],
+    "pack": "presentation/sc2/packs/model-hellion_morph.js"
+  },
   "cyclone": {
     "minY": -0.044,
     "maxY": 1.578,

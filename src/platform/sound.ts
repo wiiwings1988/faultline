@@ -10,7 +10,7 @@ const spacing: Record<string, number> = {
   uiHover: .045, uiNav: .07, uiPlay: .22, uiPopup: .10, uiScore: .25,
   uiCmd: .04, uiAction: .045, uiGroup: .05, uiSubselect: .045,
   uiIdleWorker: .06, uiMinimap: .06, uiTab: .05, uiClose: .05,
-  'sc2:gauss': .055, 'sc2:grenade': .09, 'sc2:kd8': .14,
+  'sc2:gauss': .036, 'sc2:grenade': .09, 'sc2:kd8': .14,
   'sc2:flame': .11, 'sc2:blue_flame': .11, 'sc2:cannon': .09,
   'sc2:firebat_attack_launch': .11, 'sc2:firebat_attack_impact': .42, 'sc2:firebat_explode': .14,
   'sc2:siege': .14, 'sc2:missile': .08, 'sc2:anti_armor': .14,
@@ -24,6 +24,7 @@ const spacing: Record<string, number> = {
   'sc2:terran_build_place': .16, 'sc2:terran_build_start': .25, 'sc2:terran_build_stage': .35, 'sc2:terran_build_end': .28,
   'sc2:zerg_build_place': .16, 'sc2:zerg_build_start': .25, 'sc2:zerg_build_end': .28,
   'sc2:protoss_build_place': .16, 'sc2:protoss_build_start': .25, 'sc2:protoss_build_end': .28,
+  'sc2:siege_morph': .20, 'sc2:tank_morph': .20, 'sc2:viking_land': .20, 'sc2:viking_lift': .20,
 }
 
 const sc2SfxMap: Record<string, {clip: string, gain: number}> = {
@@ -46,7 +47,7 @@ const sc2SfxMap: Record<string, {clip: string, gain: number}> = {
   uiMinimap: {clip: 'ui_minimap', gain: .46},
   uiTab: {clip: 'ui_tab', gain: .46},
   uiClose: {clip: 'ui_close', gain: .46},
-  'sc2:gauss': {clip: 'rifle', gain: .38},
+  'sc2:gauss': {clip: 'rifle', gain: .42},
   'sc2:bullet_impact': {clip: 'bullet_impact', gain: .34},
   'sc2:death_blood': {clip: 'death_blood', gain: .46},
   'sc2:death_fire': {clip: 'death_fire', gain: .48},
@@ -91,6 +92,10 @@ const sc2SfxMap: Record<string, {clip: string, gain: number}> = {
   'sc2:protoss_build_place': {clip: 'protoss_build_place', gain: .52},
   'sc2:protoss_build_start': {clip: 'protoss_build_start', gain: .50},
   'sc2:protoss_build_end': {clip: 'protoss_build_end', gain: .56},
+  'sc2:siege_morph': {clip: 'siege_morph_to_siege', gain: .56},
+  'sc2:tank_morph': {clip: 'siege_morph_to_tank', gain: .56},
+  'sc2:viking_land': {clip: 'viking_morph_to_assault', gain: .52},
+  'sc2:viking_lift': {clip: 'viking_morph_to_fighter', gain: .52},
 }
 
 export class Sound {
@@ -109,6 +114,7 @@ export class Sound {
   private activeBldg?: {src: AudioBufferSourceNode, gain: GainNode}
   private firebatStates = new Map<number, {mode: string, nextAt: number}>()
   private activeFlames: Array<{owner: number, src: AudioBufferSourceNode, gain: GainNode, endAt: number}> = []
+  private activeRifleBursts = new Map<number, {src: AudioBufferSourceNode, gain: GainNode, endAt: number, fieldShooter: boolean}>()
   private lastFlameAt = -Infinity
 
   bindSc2Sfx(loader: ChunkLoaderPort): void {
@@ -222,6 +228,55 @@ export class Sound {
     this.activeFlames = keep
   }
 
+  private stopRifleBursts(ownerId?: number): void {
+    if (!this.activeRifleBursts.size) return
+    const c = this.ctx
+    const stopEntry = (entry: {src: AudioBufferSourceNode, gain: GainNode}) => {
+      if (c && c.state !== 'closed') {
+        try {
+          const t = c.currentTime
+          entry.gain.gain.cancelScheduledValues(t)
+          entry.gain.gain.setTargetAtTime(0, t, .010)
+          entry.src.stop(t + .038)
+        } catch { /* already ended */ }
+      }
+    }
+    if (ownerId !== undefined) {
+      const prev = this.activeRifleBursts.get(ownerId)
+      if (prev) {
+        this.activeRifleBursts.delete(ownerId)
+        stopEntry(prev)
+      }
+      return
+    }
+    for (const entry of this.activeRifleBursts.values()) stopEntry(entry)
+    this.activeRifleBursts.clear()
+  }
+
+  syncRifleShooters(
+    entities: ReadonlyArray<{id: number, hp: number, moving?: boolean}>,
+    active: boolean,
+  ): void {
+    const c = this.ctx
+    if (!active || this.muted || !c || c.state !== 'running' || globalThis.document?.hidden) {
+      this.stopRifleBursts()
+      return
+    }
+    if (!this.activeRifleBursts.size) return
+    const now = c.currentTime
+    for (const [ownerId, entry] of [...this.activeRifleBursts.entries()]) {
+      if (entry.endAt <= now) {
+        this.activeRifleBursts.delete(ownerId)
+        continue
+      }
+      if (!entry.fieldShooter) continue
+      const live = entities.find(e => e.id === ownerId && e.hp > 0)
+      if (!live || live.moving) {
+        this.stopRifleBursts(ownerId)
+      }
+    }
+  }
+
   private spawnFirebatFlame(owner: number, mode: string, heat: number, pan: number): void {
     const c = this.ctx
     if (!c || this.muted || c.state !== 'running') return
@@ -322,6 +377,7 @@ export class Sound {
     if (muted) {
       this.stopActiveBldg()
       this.stopFlames()
+      this.stopRifleBursts()
     }
     if (!this.master || !this.ctx || this.ctx.state === 'closed') return
     const t = this.ctx.currentTime
@@ -329,7 +385,11 @@ export class Sound {
     this.master.gain.setTargetAtTime(muted ? 0 : .66, t, .009)
   }
 
-  play(name: string, pan = 0): void {
+  play(
+    name: string,
+    pan = 0,
+    opts?: {rate?: number, delay?: number, offset?: number, ownerId?: number, fieldShooter?: boolean, maxDuration?: number},
+  ): void {
     const c = this.ctx, bus = this.bus, buffer = this.noise
     if (!c || !bus || !buffer || this.muted || c.state === 'closed') return
     const isSc2Battle = name.startsWith('sc2:')
@@ -337,6 +397,7 @@ export class Sound {
     const gap = spacing[name] ?? (isBldg ? .08 : isSc2Battle ? .065 : undefined)
     if (typeof gap !== 'number') return
     const now = c.currentTime
+    if (opts?.ownerId !== undefined) this.stopRifleBursts(opts.ownerId)
     if (now - (this.last.get(name) ?? -Infinity) < gap) return
     if (name === 'select' || isBldg) this.stopActiveBldg()
     // Animation cues have independent limits. A full hit queue
@@ -367,25 +428,53 @@ export class Sound {
       const out = c.createStereoPanner ? c.createStereoPanner() : c.createGain()
       if ('pan' in out) out.pan.value = Math.max(-1, Math.min(1, pan || 0)) * .76
       const gain = c.createGain()
-      gain.gain.value = sfxEntry!.gain
+      const startAt = now + Math.max(.002, opts?.delay ?? .002)
+      gain.gain.setValueAtTime(sfxEntry!.gain, startAt)
       const src = c.createBufferSource()
       src.buffer = sampleBuf
-      if (isSc2Battle) src.playbackRate.value = .96 + .08 * Math.random()
+      if (opts?.rate !== undefined) {
+        src.playbackRate.value = opts.rate * (.98 + .04 * Math.random())
+      } else if (isSc2Battle) {
+        src.playbackRate.value = .96 + .08 * Math.random()
+      }
       src.connect(gain)
       gain.connect(out)
       out.connect(this.master ?? bus)
       if (isBldg) this.activeBldg = {src, gain}
+      const rawOffset = Math.max(0, Math.min(opts?.offset ?? 0, Math.max(0, sampleBuf.duration - 0.05)))
+      const naturalDur = (sampleBuf.duration - rawOffset) / Math.max(0.25, src.playbackRate.value)
+      let endAt = startAt + naturalDur
+      if (opts?.maxDuration !== undefined && opts.maxDuration > 0.045 && opts.maxDuration + 0.04 < naturalDur) {
+        const holdUntil = startAt + opts.maxDuration
+        gain.gain.setValueAtTime(sfxEntry!.gain, holdUntil)
+        gain.gain.linearRampToValueAtTime(0.0001, holdUntil + 0.036)
+        endAt = holdUntil + 0.040
+      }
+      if (opts?.ownerId !== undefined) {
+        this.activeRifleBursts.set(opts.ownerId, {
+          src,
+          gain,
+          endAt,
+          fieldShooter: Boolean(opts.fieldShooter),
+        })
+      }
       src.onended = () => {
         if (this.activeBldg?.src === src) this.activeBldg = undefined
+        if (opts?.ownerId !== undefined && this.activeRifleBursts.get(opts.ownerId)?.src === src) {
+          this.activeRifleBursts.delete(opts.ownerId)
+        }
         src.disconnect(); gain.disconnect(); out.disconnect()
       }
-      src.start(now + .002)
+      src.start(startAt, rawOffset)
+      if (endAt < startAt + naturalDur) {
+        src.stop(endAt)
+      }
       return
     }
     if (isSc2Battle) {
       // Death previews can be the first click, before the sample pool
-      // has decoded. Never replace a suppressed kill with a gunshot.
-      if (name === 'sc2:death_silent') return
+      // has decoded. Never use a gunshot for a silent kill or a healing pulse.
+      if (name === 'sc2:death_silent' || name === 'sc2:heal' || name.endsWith('_morph') || name.startsWith('sc2:viking_')) return
       if (name.startsWith('sc2:death_')) name = 'hit'
       else name = name === 'sc2:explode' || name === 'sc2:siege' || name === 'sc2:firebat_explode' ? 'blast' : 'shot'
     } else if (isBldg) {

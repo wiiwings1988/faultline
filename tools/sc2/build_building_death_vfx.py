@@ -79,6 +79,7 @@ def _eval_quat_track(pairs: list[tuple[float, list[float]]], t_ms: float) -> lis
 def parse_timed_building_death_m3(
     m3_file: Path,
     discovered_dds: dict[str, tuple[str, bool, int]],
+    mask_registry: dict[str, list[tuple[str, int]]] | None = None,
 ) -> list[dict[str, Any]]:
     model = m3.loadModel(str(m3_file))
     mats = getattr(model, "standardMaterials", []) or []
@@ -171,22 +172,45 @@ def parse_timed_building_death_m3(
         if smat is None:
             continue
         blend_mode = int(bvp.m3_scalar(getattr(smat, "blendMode", 0), 0))
-        tex_path = ""
-        for lyr_name in ("diffuseLayer", "emissiveLayer"):
-            lyr = getattr(smat, lyr_name, None)
-            if lyr and getattr(lyr[0], "imagePath", ""):
-                tex_path = str(lyr[0].imagePath)
-                break
-        if not tex_path:
+        diff_list = getattr(smat, "diffuseLayer", None)
+        emis_list = getattr(smat, "emissiveLayer", None)
+        am1_list = getattr(smat, "alphaMaskLayer", None)
+        am2_list = getattr(smat, "alphaMask2Layer", None)
+        diff_l = diff_list[0] if (diff_list and getattr(diff_list[0], "imagePath", "")) else None
+        emis_l = emis_list[0] if (emis_list and getattr(emis_list[0], "imagePath", "")) else None
+        am1_l = am1_list[0] if (am1_list and getattr(am1_list[0], "imagePath", "")) else None
+        am2_l = am2_list[0] if (am2_list and getattr(am2_list[0], "imagePath", "")) else None
+        primary_l = diff_l or emis_l
+        if primary_l is None:
             continue
+        tex_path = str(primary_l.imagePath)
         tex_stem = Path(tex_path.replace("\\", "/")).stem.lower()
-        cols = max(1, int(bvp.m3_scalar(getattr(ps, "numberOfColumns", 1), 1)))
-        rows = max(1, int(bvp.m3_scalar(getattr(ps, "numberOfRows", 1), 1)))
+        uses_flipbook_uv = (
+            int(getattr(primary_l, "uvSource", 0) or 0) == 6
+            or (emis_l is not None and int(getattr(emis_l, "uvSource", 0) or 0) == 6)
+            or (am1_l is not None and int(getattr(am1_l, "uvSource", 0) or 0) == 6)
+        )
+        cols = max(1, int(bvp.m3_scalar(getattr(ps, "numberOfColumns", 1), 1))) if uses_flipbook_uv else 1
+        rows = max(1, int(bvp.m3_scalar(getattr(ps, "numberOfRows", 1), 1))) if uses_flipbook_uv else 1
         is_add = blend_mode in (2, 3)
+        fire_smoke = (blend_mode in (0, 1)) and (diff_l is not None) and (emis_l is not None)
         max_side = 256 if (cols >= 4 or rows >= 4) else 128
         prev = discovered_dds.get(tex_stem)
         if prev is None or max_side > prev[2]:
             discovered_dds[tex_stem] = (tex_path, is_add, max_side)
+        if mask_registry is not None and tex_stem not in mask_registry:
+            mspecs: list[tuple[str, int]] = []
+            for ml in (am1_l, am2_l):
+                if ml is None:
+                    continue
+                mp = str(ml.imagePath)
+                mstem = Path(mp.replace("\\", "/")).stem.lower()
+                muv = int(getattr(ml, "uvSource", 0) or 0)
+                mchan = int(getattr(ml, "colorChannelSetting", 2) or 2)
+                if muv in (0, 6) and (mstem != tex_stem or mchan in (3, 4, 5)):
+                    mspecs.append((mp, mchan))
+            if mspecs:
+                mask_registry[tex_stem] = mspecs
 
         b_idx = int(getattr(ps, "bone", getattr(ps, "boneIndex", 0)))
         max_p = int(max(1, min(60, bvp.m3_scalar(getattr(ps, "maxParticles", 12), 12))))
@@ -254,7 +278,7 @@ def parse_timed_building_death_m3(
         c_end = bvp._m3_rgba(getattr(ps, "finalColor1", None), 0)
         z_acc = bvp.m3_scalar(getattr(ps, "zAcceleration", 0.0), 0.0)
 
-        out_emitters.append({
+        em_rec: dict[str, Any] = {
             "tex": tex_stem,
             "add": is_add,
             "cols": cols,
@@ -267,7 +291,10 @@ def parse_timed_building_death_m3(
             "c2": c_end,
             "grav": round(-z_acc, 3),
             "bursts": [[t_b, c_b, pos_b] for t_b, c_b, pos_b in bursts[:14]],
-        })
+        }
+        if fire_smoke:
+            em_rec["fs"] = True
+        out_emitters.append(em_rec)
 
     return out_emitters
 
@@ -340,24 +367,26 @@ def main() -> None:
                     death_targets.setdefault(vk, (vcp, dlink))
 
     discovered_dds: dict[str, tuple[str, bool, int]] = {}
+    mask_registry: dict[str, list[tuple[str, int]]] = {}
     timelines: dict[str, dict[str, Any]] = {}
 
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
         for dkey, (casc_cp, model_link) in sorted(death_targets.items()):
             local_m3 = bvp.extract_casc_file(casc_cp, tmp)
-            emitters = parse_timed_building_death_m3(local_m3, discovered_dds)
+            emitters = parse_timed_building_death_m3(local_m3, discovered_dds, mask_registry)
             sounds = extract_model_sound_events(cmodels.get(model_link))
             timelines[dkey] = {
                 "sounds": sounds,
                 "emitters": emitters,
             }
 
-        # Convert any newly discovered DDS textures into VFX_OUT and update vfx-terran.ts imports!
+        # Convert any newly discovered or mask-baked DDS textures into VFX_OUT and update vfx-terran.ts imports!
         new_pngs = 0
         for tstem, (raw_tpath, is_add, max_s) in sorted(discovered_dds.items()):
             out_png = bvp.VFX_OUT / f"{tstem}.png"
-            if out_png.exists():
+            needs_mask_bake = tstem in mask_registry
+            if out_png.exists() and not needs_mask_bake:
                 continue
             rel_dds = raw_tpath.replace("\\", "/").lower()
             if "/base.sc2assets/" in rel_dds:
@@ -366,7 +395,15 @@ def main() -> None:
             if not hit_d:
                 continue
             dds_file = bvp.extract_casc_file(hit_d[1], tmp)
-            bvp.convert_vfx_dds_to_png(dds_file, out_png, is_add, max_s)
+            resolved_masks: list[tuple[Path, int]] = []
+            for raw_mp, m_ch in mask_registry.get(tstem, []):
+                low_m = raw_mp.replace("\\", "/").lower()
+                if "/base.sc2assets/" in low_m:
+                    low_m = low_m.split("/base.sc2assets/", 1)[1]
+                hit_m = by_rel.get(("base.sc2assets", low_m))
+                if hit_m:
+                    resolved_masks.append((bvp.extract_casc_file(hit_m[1], tmp), m_ch))
+            bvp.convert_vfx_dds_to_png(dds_file, out_png, is_add, max_s, resolved_masks or None)
             new_pngs += 1
 
     if new_pngs > 0:

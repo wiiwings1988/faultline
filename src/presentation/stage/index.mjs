@@ -177,16 +177,18 @@ export class Stage {
     this.environment?.update(time,surfacePoses,this.camera)
     this.lighting.update(this.camera.center,this.environmentSnapshot(),this.environment?.flash??0,this.camera.bounds())
     const needSurfaceLift=snow||this.environment?.creepActive
-    this.actors.finish(time,playAt,view.frame.winner!=null,needSurfaceLift?this.snowTop:undefined)
+    this.actors.finish(time,playAt,view.frame.winner!=null,needSurfaceLift?this.snowTop:undefined,view.speed)
     this.guides.draw(view,ping,this.surfaceHeightAt,time)
     this.effects.draw(time)
+    if(this.visibility.mesh.visible)this.visibility.draw(this.renderer,poses,view.frame,time,now)
     if(this.environment?.requiresDepth()){
       const depth=this.environment.withOpaqueScene(()=>this.depth.capture(this.renderer,this.scene,this.camera.camera))
       this.environment.setDepth(depth.texture,depth.width,depth.height)
     }
     const composition=this.environment?.composition()??null
-    this.composite.render(this.renderer,this.scene,this.camera.camera,composition,composition?this.environment.puddleCasters():null,this.actors,Boolean(this.whitebox?.root?.visible))
+    this.composite.render(this.renderer,this.scene,this.camera.camera,composition,composition?this.environment.puddleCasters():null,this.actors,Boolean(this.whitebox?.root?.visible),this.visibility.fogState())
     this.labels.draw(this.camera,this.actors,selected)
+    this.actors.pumpGpuPrewarm(this.renderer,this.camera.camera)
   }
   dispose(){
     if(this.disposed)return;this.disposed=true

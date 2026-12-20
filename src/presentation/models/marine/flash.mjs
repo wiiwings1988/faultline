@@ -4,6 +4,23 @@ import {RENDER_ORDER} from '../../render-order.mjs'
 // The recoil rig reads the same peaks. These are the flashes of one burst,
 // not additional attacks. All local distances are in muzzle-space metres.
 export const RIFLE_PULSES = Object.freeze([.045, .165, .290, .430])
+// Steady 3-round automatic Gauss rifle cadence across each ~0.615s cooldown (~200ms/round = ~4.9 rounds/sec,
+// ~7.3 rounds/sec under Stimpack): every pulse drives 1 recoil kick, 1 muzzle flash, 1 thick tracer & 1 gunshot.
+export const MARINE_BURST_PULSES = Object.freeze([.020, .218, .416])
+export const MARINE_CLIP_FASTER = 1.0
+
+export function marineRecoilPoseAge(clipAge) {
+  for (let i = MARINE_BURST_PULSES.length - 1; i >= 0; i--) {
+    const local = clipAge - (MARINE_BURST_PULSES[i] - .020)
+    if (local >= 0) {
+      if (local <= .056) return (local / .056) * .066
+      if (local >= .188) return 0
+      const u = (local - .056) / (.188 - .056)
+      return .066 * (1 - u * u * (3 - 2 * u))
+    }
+  }
+  return 0
+}
 const lead = .014, trail = .36
 const lanes = 11 // 2 puffs, 3 sparks, a corona, 4 ports and the hot core
 
@@ -121,22 +138,32 @@ void main() {
 
 export class RifleFlashes {
   constructor() {
-    this.geometry = new InstancedBufferGeometry().copy(new BoxGeometry())
-    this.geometry.instanceCount = RIFLE_PULSES.length*lanes
+    this.box = new BoxGeometry()
+    this.geometries = new Map()
   }
 
-  create(parent) {
-    const releasePose = RIFLE_PULSES.map(()=>new Matrix4())
+  #geometryFor(count) {
+    let geo = this.geometries.get(count)
+    if (!geo) {
+      geo = new InstancedBufferGeometry().copy(this.box)
+      geo.instanceCount = count * lanes
+      this.geometries.set(count, geo)
+    }
+    return geo
+  }
+
+  create(parent, pulses = RIFLE_PULSES) {
+    const releasePose = pulses.map(()=>new Matrix4())
     const uniforms = {
-      releasePose:{value:releasePose}, peaks:{value:RIFLE_PULSES},
+      releasePose:{value:releasePose}, peaks:{value:pulses},
       age:{value:0}, seed:{value:0}
     }
     const material = new ShaderMaterial({
-      defines:{PULSES:RIFLE_PULSES.length, LANES:lanes, LEAD:lead, TAIL:trail},
+      defines:{PULSES:pulses.length, LANES:lanes, LEAD:lead, TAIL:trail},
       vertexShader, fragmentShader, uniforms,
       transparent:true, depthWrite:false, toneMapped:false
     })
-    const mesh = new Mesh(this.geometry,material)
+    const mesh = new Mesh(this.#geometryFor(pulses.length),material)
     mesh.name = 'RifleFlash'
     mesh.renderOrder = RENDER_ORDER.VFX_PROJECTILE
     mesh.visible = false
@@ -146,17 +173,17 @@ export class RifleFlashes {
     return {
       update(age,id) {
         if (disposed) return
-        mesh.visible = age>=RIFLE_PULSES[0]-lead && age<RIFLE_PULSES.at(-1)+trail
+        mesh.visible = age>=pulses[0]-lead && age<pulses.at(-1)+trail
         if (!mesh.visible || age<previous) captured = 0
         previous = age
         if (!mesh.visible) return
         // Freeze only detached particles. A later turn or a cycling barrel
         // must not drag the previous spark and smoke cloud around with it.
-        if (captured<releasePose.length && age>=RIFLE_PULSES[captured]) {
+        if (captured<releasePose.length && age>=pulses[captured]) {
           parent.updateWorldMatrix(true,false)
           do {
             releasePose[captured++].copy(parent.matrixWorld)
-          } while (captured<releasePose.length && age>=RIFLE_PULSES[captured])
+          } while (captured<releasePose.length && age>=pulses[captured])
         }
         uniforms.age.value = age
         uniforms.seed.value = (id%4093)*.137
@@ -171,7 +198,9 @@ export class RifleFlashes {
   }
 
   dispose() {
-    this.geometry?.dispose()
-    this.geometry = null
+    for (const geo of this.geometries.values()) geo.dispose()
+    this.geometries.clear()
+    this.box?.dispose()
+    this.box = null
   }
 }

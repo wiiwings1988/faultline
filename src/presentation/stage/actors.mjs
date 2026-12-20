@@ -6,7 +6,7 @@ import {isBiologicalKind} from '../sc2/vfx-runtime.mjs'
 import {FirebatFactory} from '../models/firebat/index.mjs'
 import {MarineFactory} from '../models/marine/index.mjs'
 import {IndustrialFactory} from '../models/industrial/index.mjs'
-import {Sc2ModelFactory, sc2ChassisHeading} from '../models/sc2/index.mjs'
+import {Sc2ModelFactory, sc2ChassisHeading, sc2MorphModelKeyForTarget} from '../models/sc2/index.mjs'
 import {VolumeAsset} from '../effects/volume-asset.mjs'
 import {Casualty} from '../effects/casualty.mjs'
 import {Impacts} from '../effects/impacts.mjs'
@@ -81,6 +81,8 @@ export class ActorLayer {
   }
 
   #wantedTag(e) {
+    const morphKey = e.morphTarget ? sc2MorphModelKeyForTarget(e.morphTarget) : null
+    if (morphKey) return 'sc2:' + morphKey
     const sc2Key = sc2ModelKeyForEntity(e.kind, this.skinMode)
     if (sc2Key) return 'sc2:' + sc2Key
     if (e.kind === 'firebat' || e.kind === 'sc2_firebat') return 'native:firebat'
@@ -89,7 +91,8 @@ export class ActorLayer {
   }
 
   #createBody(e) {
-    const sc2Key = sc2ModelKeyForEntity(e.kind, this.skinMode)
+    const morphKey = e.morphTarget ? sc2MorphModelKeyForTarget(e.morphTarget) : null
+    const sc2Key = morphKey ?? sc2ModelKeyForEntity(e.kind, this.skinMode)
     if (sc2Key) {
       return {tag: 'sc2:' + sc2Key, body: this.sc2.create(sc2Key, e.kind, e.team, e.id, e), soleKind: e.kind}
     }
@@ -121,7 +124,7 @@ export class ActorLayer {
     ring.scale.setScalar(D[e.kind].r * 1.22)
     ring.position.y = .77
     base.add(ring)
-    const actor = {modelTag: tag, body, base, ring, shadow, e, relief, soles: readSoles(body.root, soleKind), flyLift: e.flying ? FLY_ELEVATION : 0}
+    const actor = {modelTag: tag, body, base, ring, shadow, e, relief, soles: readSoles(body.root, soleKind), flyLift: e.flying ? FLY_ELEVATION : 0, lastMorphTarget: e.morphTarget ?? ''}
     if (e.x !== undefined && e.y !== undefined) {
       this.place(actor, e.x, e.y, heading(e))
     }
@@ -132,13 +135,22 @@ export class ActorLayer {
   #refreshBodyIfChanged(a, e) {
     const wantedTag = this.#wantedTag(e)
     if (a.modelTag === wantedTag) return
-    if (a.modelTag.startsWith('sc2:') && wantedTag.startsWith('sc2:') && a.body.retargetMorph?.(wantedTag.slice(4), e.kind)) {
-      a.modelTag = wantedTag
-      a.ring.scale.setScalar(D[e.kind].r * 1.22)
-      if (a.shadow) a.shadow.scale.setScalar(D[e.kind].r * 1.46)
-      a.soles = readSoles(a.body.root, e.kind)
-      a.placed = false
-      return
+    if (wantedTag.startsWith('sc2:')) {
+      const wantedSc2Key = wantedTag.slice(4)
+      if (!this.sc2.getResolvedGltf(wantedSc2Key)) {
+        this.sc2.loadGltf(wantedSc2Key).then(loaded => {
+          if (loaded) this.#skinRevision++
+        }).catch(() => {})
+        return
+      }
+      if (a.modelTag.startsWith('sc2:') && a.body.retargetMorph?.(wantedSc2Key, e.kind)) {
+        a.modelTag = wantedTag
+        a.ring.scale.setScalar(D[e.kind].r * 1.22)
+        if (a.shadow) a.shadow.scale.setScalar(D[e.kind].r * 1.46)
+        a.soles = readSoles(a.body.root, e.kind)
+        a.placed = false
+        return
+      }
     }
     a.body.dispose()
     const {tag, body, soleKind} = this.#createBody(e)
@@ -174,6 +186,12 @@ export class ActorLayer {
       const targetLift = flying ? FLY_ELEVATION : 0
       if (Math.abs(targetLift - a.flyLift) < 0.35) a.flyLift = targetLift
       else a.flyLift += (targetLift - a.flyLift) * 0.14
+      a.body.root.position.y = a.flyLift
+    } else if (a.e.morphTarget === 'sc2_viking_assault') {
+      a.flyLift = FLY_ELEVATION * (1 - T.MathUtils.smoothstep(a.e.morphProgress ?? 0, 0.12, 0.92))
+      a.body.root.position.y = a.flyLift
+    } else if (a.e.morphTarget === 'sc2_viking_fighter') {
+      a.flyLift = FLY_ELEVATION * T.MathUtils.smoothstep(a.e.morphProgress ?? 0, 0.08, 0.88)
       a.body.root.position.y = a.flyLift
     } else {
       a.flyLift = flying ? FLY_ELEVATION : 0
@@ -241,7 +259,7 @@ export class ActorLayer {
         }
         this.fall(f, time, style, height, playAt)
       } else {
-        const birth = ended && loss ? time - .2 : time
+        const birth = ended && loss ? time - .2 : (!loss && f.weaponEffect === 'GuassRifle' ? time + .064 : time)
         const atkActor = !loss && f.weaponEffect ? sc2AttackActorForWeapon(f.weaponEffect) : undefined
         const usedSc2Vfx = !loss && (atkActor || isSc2Kind(kind))
           ? this.sc2.vfx.emitImpact(this.scene, f, birth, groundY)
@@ -341,15 +359,63 @@ export class ActorLayer {
   }
 
   emitFieldEvent(f, startVec, endVec, time, groundHeightAt) {
+    if (f.type === 'shot') {
+      const shooter = f.shooterId !== undefined ? this.actors.get(f.shooterId) : null
+      const isMarineShot = f.weaponEffect === 'GuassRifle' ||
+        (!f.weaponEffect && !f.style && (shooter?.e.kind === 'marine' || shooter?.e.kind === 'sc2_marine'))
+      if (isMarineShot) {
+        let victim = shooter?.e.target !== undefined ? this.actors.get(shooter.e.target) : null
+        if (!victim && f.tx !== undefined && f.ty !== undefined) {
+          let bestD = Infinity
+          for (const cand of this.actors.values()) {
+            if (cand.e.id === f.shooterId) continue
+            const d = Math.hypot(cand.e.x - f.tx, cand.e.y - f.ty)
+            if (d <= (D[cand.e.kind]?.r ?? 16) + 18 && d < bestD) {
+              bestD = d
+              victim = cand
+            }
+          }
+        }
+        return this.sc2.vfx.emitFieldEvent(
+          this.scene,
+          {
+            ...f,
+            isMarineBurst: true,
+            hadFieldShooter: Boolean(shooter),
+            isMultiShooterContainer: shooter?.e.kind === 'sc2_bunker',
+            emitFirstImpact: !f.weaponEffect,
+            targetId: victim?.e.id,
+            victimKind: victim?.e.kind,
+          },
+          startVec,
+          endVec,
+          time,
+          groundHeightAt,
+        )
+      }
+    }
     return this.sc2.vfx.emitFieldEvent(this.scene, f, startVec, endVec, time, groundHeightAt)
   }
 
-  finish(time, playAt, ended, selectionHeight) {
-    if (selectionHeight) for (const {ring, e, relief} of this.actors.values()) {
-      if (ring.visible && !relief) ring.position.y = selectionHeight(e.x, e.y, ring.scale.x) + .77
+  finish(time, playAt, ended, selectionHeight, simSpeed = 1) {
+    for (const a of this.actors.values()) {
+      const {ring, e, relief} = a
+      if (selectionHeight && ring.visible && !relief) {
+        ring.position.y = selectionHeight(e.x, e.y, ring.scale.x) + .77
+      }
+      const mt = e.morphTarget ?? ''
+      if (mt !== a.lastMorphTarget) {
+        if (mt && (e.morphProgress ?? 0) < 0.38) {
+          if (mt === 'sc2_siege_tank_sieged') playAt?.('sc2:siege_morph', e)
+          else if (mt === 'sc2_siege_tank') playAt?.('sc2:tank_morph', e)
+          else if (mt === 'sc2_viking_assault') playAt?.('sc2:viking_land', e)
+          else if (mt === 'sc2_viking_fighter') playAt?.('sc2:viking_lift', e)
+        }
+        a.lastMorphTarget = mt
+      }
     }
     this.impacts.draw(time)
-    this.sc2.vfx.draw(time)
+    this.sc2.vfx.draw(time, id => this.actors.get(id), playAt, simSpeed)
     for (const [id, loss] of this.fallen) {
       if (!loss.update(time, this.windAt, playAt, ended)) {
         this.releaseFootprint(loss.actor)
@@ -396,6 +462,10 @@ export class ActorLayer {
     this.impacts.reset()
     this.sc2.vfx.reset()
     this.ventTail = 0
+  }
+
+  pumpGpuPrewarm(renderer, camera) {
+    this.sc2?.pumpGpuPrewarm(renderer, this.scene, camera)
   }
 
   dispose() {

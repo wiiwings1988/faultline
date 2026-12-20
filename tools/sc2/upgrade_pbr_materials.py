@@ -20,6 +20,7 @@ Key V2 upgrades driven by side-by-side in-engine pixel measurements against Fire
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
 import json
 import struct
@@ -67,8 +68,11 @@ PILOT_STEMS: list[str] = [
     "marauder",
     "hellion",
     "hellbat",
+    "hellion_morph",
     "siege_tank",
     "siege_tank_sieged",
+    "siege_tank_morph",
+    "viking_morph",
     "medivac",
     # Protoss opening base & squad sample
     "nexus",
@@ -1305,8 +1309,12 @@ def convert_m3_with_calibrated_pbr(
     new_images: list[dict[str, Any]] = []
     new_textures: list[dict[str, Any]] = []
     tex_cache: dict[str, Any] = {}
+    png_hash_to_tex: dict[str, int] = {}
 
     def add_png_tex(png_bytes: bytes, name: str) -> int:
+        digest = hashlib.sha256(png_bytes).hexdigest()
+        if digest in png_hash_to_tex:
+            return png_hash_to_tex[digest]
         pad = (4 - (len(new_bin) % 4)) % 4
         if pad:
             new_bin.extend(b"\x00" * pad)
@@ -1317,6 +1325,7 @@ def convert_m3_with_calibrated_pbr(
         new_images.append({"name": name, "mimeType": "image/png", "bufferView": bv_idx})
         tex_idx = len(new_textures)
         new_textures.append({"sampler": 0, "source": img_idx, "name": name})
+        png_hash_to_tex[digest] = tex_idx
         return tex_idx
 
     default_metal = 0.06 if race == "zerg" else (0.48 if race == "protoss" else 0.42)
@@ -1707,6 +1716,143 @@ def collect_all_m3_jobs() -> dict[str, str]:
     return m3_jobs
 
 
+def deduplicate_existing_glb_images(glb_path: Path) -> tuple[int, int, int, int]:
+    """Losslessly deduplicate byte-identical embedded PNG images & textures inside an existing GLB v2."""
+    raw = glb_path.read_bytes()
+    if len(raw) < 28:
+        return (0, 0, len(raw), len(raw))
+    jlen = struct.unpack_from("<I", raw, 12)[0]
+    g = json.loads(raw[20 : 20 + jlen])
+    images = g.get("images") or []
+    textures = g.get("textures") or []
+    bvs = g.get("bufferViews") or []
+    if len(images) <= 1 or not textures:
+        return (len(images), len(images), len(raw), len(raw))
+
+    old_bin = raw[20 + jlen + 8 :]
+    img_bv_set = {img["bufferView"] for img in images if "bufferView" in img}
+
+    # Check whether any duplicate image payloads exist before rewriting
+    img_hashes: list[str] = []
+    img_payloads: list[bytes] = []
+    for img in images:
+        bv = bvs[img["bufferView"]]
+        off = bv.get("byteOffset", 0)
+        chunk = old_bin[off : off + bv["byteLength"]]
+        img_payloads.append(chunk)
+        img_hashes.append(hashlib.sha256(chunk).hexdigest())
+
+    if len(set(img_hashes)) == len(images):
+        return (len(images), len(images), len(raw), len(raw))
+
+    new_bin = bytearray()
+    new_bvs: list[dict[str, Any]] = []
+    old_to_new_bv: dict[int, int] = {}
+
+    for old_idx, bv in enumerate(bvs):
+        if old_idx in img_bv_set:
+            continue
+        pad = (4 - (len(new_bin) % 4)) % 4
+        if pad:
+            new_bin.extend(b"\x00" * pad)
+        off = bv.get("byteOffset", 0)
+        chunk = old_bin[off : off + bv["byteLength"]]
+        nbv: dict[str, Any] = {"buffer": 0, "byteOffset": len(new_bin), "byteLength": len(chunk)}
+        for k in ("target", "byteStride", "name"):
+            if k in bv:
+                nbv[k] = bv[k]
+        new_bin.extend(chunk)
+        old_to_new_bv[old_idx] = len(new_bvs)
+        new_bvs.append(nbv)
+
+    for acc in g.get("accessors") or []:
+        if "bufferView" in acc:
+            acc["bufferView"] = old_to_new_bv[acc["bufferView"]]
+        if "sparse" in acc:
+            sp = acc["sparse"]
+            if "indices" in sp and "bufferView" in sp["indices"]:
+                sp["indices"]["bufferView"] = old_to_new_bv[sp["indices"]["bufferView"]]
+            if "values" in sp and "bufferView" in sp["values"]:
+                sp["values"]["bufferView"] = old_to_new_bv[sp["values"]["bufferView"]]
+
+    hash_to_new_img: dict[str, int] = {}
+    old_to_new_img: dict[int, int] = {}
+    new_images: list[dict[str, Any]] = []
+    for old_img_idx, (img, h, payload) in enumerate(zip(images, img_hashes, img_payloads)):
+        if h in hash_to_new_img:
+            old_to_new_img[old_img_idx] = hash_to_new_img[h]
+            continue
+        pad = (4 - (len(new_bin) % 4)) % 4
+        if pad:
+            new_bin.extend(b"\x00" * pad)
+        bv_idx = len(new_bvs)
+        new_bvs.append({"buffer": 0, "byteOffset": len(new_bin), "byteLength": len(payload)})
+        new_bin.extend(payload)
+        new_img_idx = len(new_images)
+        nimg: dict[str, Any] = {"mimeType": img.get("mimeType", "image/png"), "bufferView": bv_idx}
+        if "name" in img:
+            nimg["name"] = img["name"]
+        new_images.append(nimg)
+        hash_to_new_img[h] = new_img_idx
+        old_to_new_img[old_img_idx] = new_img_idx
+
+    key_to_new_tex: dict[tuple[Any, Any], int] = {}
+    old_to_new_tex: dict[int, int] = {}
+    new_textures: list[dict[str, Any]] = []
+    for old_tex_idx, tex in enumerate(textures):
+        new_src = old_to_new_img[tex["source"]]
+        samp = tex.get("sampler")
+        tkey = (new_src, samp)
+        if tkey in key_to_new_tex:
+            old_to_new_tex[old_tex_idx] = key_to_new_tex[tkey]
+            continue
+        ntex: dict[str, Any] = {"source": new_src}
+        if samp is not None:
+            ntex["sampler"] = samp
+        if "name" in tex:
+            ntex["name"] = tex["name"]
+        new_tex_idx = len(new_textures)
+        new_textures.append(ntex)
+        key_to_new_tex[tkey] = new_tex_idx
+        old_to_new_tex[old_tex_idx] = new_tex_idx
+
+    def remap_tex_refs(obj: Any) -> None:
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                if k.endswith("Texture") and isinstance(v, dict) and "index" in v:
+                    v["index"] = old_to_new_tex[v["index"]]
+                else:
+                    remap_tex_refs(v)
+        elif isinstance(obj, list):
+            for item in obj:
+                remap_tex_refs(item)
+
+    remap_tex_refs(g.get("materials") or [])
+    g["bufferViews"] = new_bvs
+    g["images"] = new_images
+    g["textures"] = new_textures
+
+    pad = (4 - (len(new_bin) % 4)) % 4
+    if pad:
+        new_bin.extend(b"\x00" * pad)
+    g["buffers"] = [{"byteLength": len(new_bin)}]
+
+    json_bytes = json.dumps(g, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    jpad = (4 - (len(json_bytes) % 4)) % 4
+    if jpad:
+        json_bytes += b" " * jpad
+
+    total_len = 12 + 8 + len(json_bytes) + 8 + len(new_bin)
+    out = bytearray()
+    out += struct.pack("<III", 0x46546C67, 2, total_len)
+    out += struct.pack("<II", len(json_bytes), 0x4E4F534A)
+    out += json_bytes
+    out += struct.pack("<II", len(new_bin), 0x004E4942)
+    out += new_bin
+    glb_path.write_bytes(bytes(out))
+    return (len(images), len(new_images), len(raw), len(out))
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="Upgrade SC2 GLB PBR materials (V2) toward Human-Materials.md")
     ap.add_argument("stems", nargs="*", help="Explicit model stems to upgrade")
@@ -1714,7 +1860,29 @@ def main() -> None:
     ap.add_argument("--buildings", action="store_true", help="Upgrade ALL 3-race live structures, build rigs & building death GLBs")
     ap.add_argument("--zp-resources", action="store_true", help="Upgrade ALL Zerg & Protoss units/structures/deaths + Mineral & Vespene resources")
     ap.add_argument("--all", action="store_true", help="Upgrade all unit, building, resource & death GLBs")
+    ap.add_argument("--dedup-existing", action="store_true", help="Losslessly deduplicate identical embedded PNG images in existing GLBs")
     args = ap.parse_args()
+
+    if args.dedup_existing:
+        changed = 0
+        before_total = 0
+        after_total = 0
+        imgs_before = 0
+        imgs_after = 0
+        for gp in sorted(MODEL_OUT.glob("*.glb")):
+            ib, ia, sb, sa = deduplicate_existing_glb_images(gp)
+            before_total += sb
+            after_total += sa
+            imgs_before += ib
+            imgs_after += ia
+            if ia < ib:
+                changed += 1
+        print(
+            f"[Dedup GLBs] Deduped {changed} GLBs | images: {imgs_before} -> {imgs_after} | "
+            f"disk: {before_total / 1024 / 1024:.2f} MB -> {after_total / 1024 / 1024:.2f} MB "
+            f"(saved {(before_total - after_total) / 1024 / 1024:.2f} MB)"
+        )
+        return
 
     m3_jobs = collect_all_m3_jobs()
     skip_projectiles = {"marine_attack_launch"}

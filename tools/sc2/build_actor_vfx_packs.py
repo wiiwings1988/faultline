@@ -377,7 +377,26 @@ def transcode_audio_mp3(src: Path, dst: Path, volume_db: float = -4.0, pitch_rat
     )
 
 
-def convert_vfx_dds_to_png(src_dds: Path, dst_png: Path, additive_luma_alpha: bool, max_side: int = 256) -> None:
+def _extract_m3_mask_channel(arr: np.ndarray, chan_setting: int) -> np.ndarray:
+    a = arr[:, :, 3]
+    if chan_setting == 2:
+        return a if float(a.std()) > 0.005 else np.max(arr[:, :, :3], axis=2)
+    if chan_setting == 3:
+        return arr[:, :, 0]
+    if chan_setting == 4:
+        return arr[:, :, 1]
+    if chan_setting == 5:
+        return arr[:, :, 2]
+    return a if float(a.std()) > 0.01 else np.max(arr[:, :, :3], axis=2)
+
+
+def convert_vfx_dds_to_png(
+    src_dds: Path,
+    dst_png: Path,
+    additive_luma_alpha: bool,
+    max_side: int = 256,
+    mask_specs: list[tuple[Path, int]] | None = None,
+) -> None:
     dst_png.parent.mkdir(parents=True, exist_ok=True)
     im = _resize_max(Image.open(src_dds).convert("RGBA"), max_side)
     arr = np.array(im, dtype=np.float32) / 255.0
@@ -388,6 +407,28 @@ def convert_vfx_dds_to_png(src_dds: Path, dst_png: Path, additive_luma_alpha: bo
         out_a = np.clip(luma * 1.15, 0.0, 1.0) if float(a.min()) > 0.95 else np.clip(a * luma * 1.15, 0.0, 1.0)
     else:
         out_a = a if float(a.std()) > 0.01 else np.clip(np.max(rgb, axis=2), 0.0, 1.0)
+
+    # Bake M3 alphaMaskLayer / alphaMask2Layer silhouette masks onto tileable noise/splat sheets
+    # whose raw borders are non-transparent (e.g. SmokeWetAlpha + SmokeWetSilhouetteAlpha, bloodTerranTile + gen_splat3).
+    if mask_specs:
+        border_max = max(
+            float(out_a[0, :].mean()),
+            float(out_a[-1, :].mean()),
+            float(out_a[:, 0].mean()),
+            float(out_a[:, -1].mean()),
+            float(out_a[0, 0]),
+            float(out_a[0, -1]),
+            float(out_a[-1, 0]),
+            float(out_a[-1, -1]),
+        )
+        if border_max > 0.04:
+            h_px, w_px = out_a.shape
+            for m_path, m_chan in mask_specs:
+                if m_path.exists():
+                    m_im = Image.open(m_path).convert("RGBA").resize((w_px, h_px), Image.Resampling.BILINEAR)
+                    m_arr = np.array(m_im, dtype=np.float32) / 255.0
+                    out_a = np.clip(out_a * _extract_m3_mask_channel(m_arr, m_chan), 0.0, 1.0)
+
     out = np.empty((arr.shape[0], arr.shape[1], 4), dtype=np.uint8)
     out[:, :, :3] = np.clip(np.rint(rgb * 255.0), 0, 255).astype(np.uint8)
     out[:, :, 3] = np.clip(np.rint(out_a * 255.0), 0, 255).astype(np.uint8)
@@ -432,6 +473,7 @@ def _m3_vec3(vec_ref: Any, default_xyz: tuple[float, float, float] = (0.22, 0.30
 def parse_m3_particle_emitters(
     m3_file: Path,
     discovered_dds: dict[str, tuple[str, bool, int]] | None = None,
+    mask_registry: dict[str, list[tuple[str, int]]] | None = None,
 ) -> list[dict[str, Any]]:
     model = m3.loadModel(str(m3_file))
     mats = getattr(model, "standardMaterials", []) or []
@@ -440,35 +482,65 @@ def parse_m3_particle_emitters(
 
     for ps in getattr(model, "particles", []) or []:
         mref_idx = int(m3_scalar(getattr(ps, "materialReferenceIndex", 0), 0))
-        mat_idx = int(mrefs[mref_idx].materialIndex) if mref_idx < len(mrefs) else 0
-        smat = mats[mat_idx] if mat_idx < len(mats) else None
-        tex_path = ""
-        blend_mode = 0
-        if smat is not None:
-            blend_mode = int(m3_scalar(getattr(smat, "blendMode", 0), 0))
-            for lyr_name in ("diffuseLayer", "emissiveLayer"):
-                lyr = getattr(smat, lyr_name, None)
-                if lyr and getattr(lyr[0], "imagePath", ""):
-                    tex_path = str(lyr[0].imagePath)
-                    break
-        if not tex_path:
+        if mref_idx >= len(mrefs) or mrefs[mref_idx].materialType != 1:
             continue
+        mat_idx = int(mrefs[mref_idx].materialIndex)
+        smat = mats[mat_idx] if mat_idx < len(mats) else None
+        if smat is None:
+            continue
+        blend_mode = int(m3_scalar(getattr(smat, "blendMode", 0), 0))
+        diff_list = getattr(smat, "diffuseLayer", None)
+        emis_list = getattr(smat, "emissiveLayer", None)
+        am1_list = getattr(smat, "alphaMaskLayer", None)
+        am2_list = getattr(smat, "alphaMask2Layer", None)
+        diff_l = diff_list[0] if (diff_list and getattr(diff_list[0], "imagePath", "")) else None
+        emis_l = emis_list[0] if (emis_list and getattr(emis_list[0], "imagePath", "")) else None
+        am1_l = am1_list[0] if (am1_list and getattr(am1_list[0], "imagePath", "")) else None
+        am2_l = am2_list[0] if (am2_list and getattr(am2_list[0], "imagePath", "")) else None
+        primary_l = diff_l or emis_l
+        if primary_l is None:
+            continue
+        tex_path = str(primary_l.imagePath)
         tex_stem = Path(tex_path.replace("\\", "/")).stem.lower()
-        cols = max(1, int(m3_scalar(getattr(ps, "numberOfColumns", 1), 1)))
-        rows = max(1, int(m3_scalar(getattr(ps, "numberOfRows", 1), 1)))
+
+        # SC2 M3 ONLY enables sub-cell flipbook UV slicing when layer uvSource == 6 (AnimatedParticleUV);
+        # uvSource == 0 maps full [0..1] across the single sprite even if stale cols/rows remain in PAR_.
+        uses_flipbook_uv = (
+            int(getattr(primary_l, "uvSource", 0) or 0) == 6
+            or (emis_l is not None and int(getattr(emis_l, "uvSource", 0) or 0) == 6)
+            or (am1_l is not None and int(getattr(am1_l, "uvSource", 0) or 0) == 6)
+        )
+        cols = max(1, int(m3_scalar(getattr(ps, "numberOfColumns", 1), 1))) if uses_flipbook_uv else 1
+        rows = max(1, int(m3_scalar(getattr(ps, "numberOfRows", 1), 1))) if uses_flipbook_uv else 1
         is_add = blend_mode in (2, 3)
+        fire_smoke = (blend_mode in (0, 1)) and (diff_l is not None) and (emis_l is not None)
+
         if discovered_dds is not None:
             max_side = 256 if (cols >= 4 or rows >= 4) else 128
             prev = discovered_dds.get(tex_stem)
             if prev is None or max_side > prev[2]:
                 discovered_dds[tex_stem] = (tex_path, is_add, max_side)
 
+        if mask_registry is not None and tex_stem not in mask_registry:
+            mspecs: list[tuple[str, int]] = []
+            for ml in (am1_l, am2_l):
+                if ml is None:
+                    continue
+                mp = str(ml.imagePath)
+                mstem = Path(mp.replace("\\", "/")).stem.lower()
+                muv = int(getattr(ml, "uvSource", 0) or 0)
+                mchan = int(getattr(ml, "colorChannelSetting", 2) or 2)
+                if muv in (0, 6) and (mstem != tex_stem or mchan in (3, 4, 5)):
+                    mspecs.append((mp, mchan))
+            if mspecs:
+                mask_registry[tex_stem] = mspecs
+
         sizes = _m3_vec3(getattr(ps, "particleSizes1", None))
         c_start = _m3_rgba(getattr(ps, "initialColor1", None), 240)
         c_mid = _m3_rgba(getattr(ps, "middleColor1", None), 220)
         c_end = _m3_rgba(getattr(ps, "finalColor1", None), 0)
         z_acc = m3_scalar(getattr(ps, "zAcceleration", 0.0), 0.0)
-        out.append({
+        rec: dict[str, Any] = {
             "kind": "par",
             "texture": tex_stem,
             "additive": is_add,
@@ -484,7 +556,10 @@ def parse_m3_particle_emitters(
             "colorEnd": c_end,
             "gravity": round(-z_acc, 3),
             "maxParticles": int(max(3, min(48, m3_scalar(getattr(ps, "maxParticles", 12), 12)))),
-        })
+        }
+        if fire_smoke:
+            rec["fireSmoke"] = True
+        out.append(rec)
 
     for rib in getattr(model, "ribbons", []) or []:
         mref_idx = int(m3_scalar(getattr(rib, "materialReferenceIndex", 0), 0))
@@ -646,6 +721,10 @@ EXTRA_RESOURCE_AND_BUILD_M3_JOBS: dict[str, str] = {
     "terran_build": "mods/liberty.sc2mod/base.sc2assets/assets/buildings/terran/terranbuild/terranbuild.m3",
     "zerg_build": "mods/liberty.sc2mod/base.sc2assets/assets/buildings/zerg/zergbuild/zergbuild.m3",
     "protoss_build": "mods/liberty.sc2mod/base.sc2assets/assets/buildings/protoss/protossbuild/protossbuild.m3",
+    # Dedicated 3D Transformation / Morph Models (Siege Tank, Viking, Hellion/Hellbat)
+    "siege_tank_morph": "mods/liberty.sc2mod/base.sc2assets/assets/units/terran/siegetankmorph/siegetankmorph.m3",
+    "viking_morph": "mods/liberty.sc2mod/base.sc2assets/assets/units/terran/vikingmorph/vikingmorph.m3",
+    "hellion_morph": "mods/swarm.sc2mod/base.sc2assets/assets/units/terran/hellionex1morph/hellionex1morph.m3",
     # 3D Travelling Missiles & Muzzle Launches across Terran, Zerg & Protoss
     "missile_marauder": "mods/liberty.sc2mod/base.sc2assets/assets/effects/terran/maraudermissile/maraudermissile.m3",
     "missile_banshee": "mods/liberty.sc2mod/base.sc2assets/assets/effects/terran/bansheemissile/bansheemissile.m3",
@@ -844,8 +923,12 @@ def main() -> None:
 
         # 2. Universal SC2 M3 PAR_/RIB_ VFX Emitter Parser + Flipbook DDS Sprite Sheet Pack
         discovered_dds: dict[str, tuple[str, bool, int]] = {}
+        mask_registry: dict[str, list[tuple[str, int]]] = {}
         vfx_m3_registry: dict[str, str] = {
             "marine_attack_launch": "mods/liberty.sc2mod/base.sc2assets/assets/effects/terran/marineweaponlaunch/marineweaponlaunch.m3",
+            "marine_death_fire": "mods/liberty.sc2mod/base.sc2assets/assets/units/terran/marinedeathfire/marinedeathfire.m3",
+            "marine_death_acid": "mods/liberty.sc2mod/base.sc2assets/assets/units/terran/marinedeathacid/marinedeathacid.m3",
+            "marine_death_eviscerate": "mods/swarm.sc2mod/base.sc2assets/assets/units/terran/marinedeatheviscerate/marinedeatheviscerate_00.m3",
             "marine_attack_impact": "mods/liberty.sc2mod/base.sc2assets/assets/effects/terran/marineweaponimpact/marineweaponimpact.m3",
             "blood_target_impact": "mods/liberty.sc2mod/base.sc2assets/assets/effects/other/bloodtargetimpact/bloodtargetimpact.m3",
             "stimpack_start_impact": "mods/liberty.sc2mod/base.sc2assets/assets/effects/terran/stimpackstartimpact/stimpackstartimpact.m3",
@@ -912,6 +995,17 @@ def main() -> None:
                     vfx_m3_registry[ikey] = cp
                     vfx_m3_registry[f"impact:{wid}"] = cp
 
+        # Enroll Mechanical non-structure unit death M3s (`udeath:<engineKind>`, e.g. Siege Tank, Thor, Cyclone, Stalker, Colossus)
+        for uid, u in gamedata["units"].items():
+            attrs = u.get("attributes", [])
+            if "Mechanical" in attrs and "Structure" not in attrs:
+                ek = str(u["engineKind"])
+                dn = gamedata["actors"].get(uid, {}).get("deaths", {}).get("Normal")
+                if dn and dn.get("modelM3"):
+                    cp = resolve_m3_single(dn["modelM3"])
+                    if cp:
+                        vfx_m3_registry[f"udeath:{ek}"] = cp
+
         parsed_by_casc: dict[str, list[dict[str, Any]]] = {}
         for pkey, raw_pm3 in sorted(vfx_m3_registry.items()):
             pm3 = resolve_any_m3(raw_pm3)
@@ -919,7 +1013,7 @@ def main() -> None:
                 continue
             if pm3 not in parsed_by_casc:
                 local_pm3 = extract_casc_file(pm3, tmp)
-                parsed_by_casc[pm3] = parse_m3_particle_emitters(local_pm3, discovered_dds)
+                parsed_by_casc[pm3] = parse_m3_particle_emitters(local_pm3, discovered_dds, mask_registry)
             if parsed_by_casc[pm3]:
                 parsed_vfx_emitters[pkey] = parsed_by_casc[pm3]
 
@@ -946,7 +1040,8 @@ def main() -> None:
 
         for vkey, (raw_casc_dds, is_add, max_s) in sorted(vfx_dds_targets.items()):
             out_png = VFX_OUT / f"{vkey}.png"
-            if not out_png.exists():
+            needs_mask_bake = vkey in mask_registry
+            if not out_png.exists() or needs_mask_bake:
                 low_dds = raw_casc_dds.replace("\\", "/").lower()
                 if "/base.sc2assets/" in low_dds:
                     low_dds = low_dds.split("/base.sc2assets/", 1)[1]
@@ -954,7 +1049,15 @@ def main() -> None:
                 if not hit_d:
                     continue
                 dds_file = extract_casc_file(hit_d[1], tmp)
-                convert_vfx_dds_to_png(dds_file, out_png, is_add, max_s)
+                resolved_masks: list[tuple[Path, int]] = []
+                for raw_mp, m_ch in mask_registry.get(vkey, []):
+                    low_m = raw_mp.replace("\\", "/").lower()
+                    if "/base.sc2assets/" in low_m:
+                        low_m = low_m.split("/base.sc2assets/", 1)[1]
+                    hit_m = by_rel.get(("base.sc2assets", low_m))
+                    if hit_m:
+                        resolved_masks.append((extract_casc_file(hit_m[1], tmp), m_ch))
+                convert_vfx_dds_to_png(dds_file, out_png, is_add, max_s, resolved_masks or None)
         print(f"[3-Race VFX] Parsed emitter groups={len(parsed_vfx_emitters)}, CASC VFX textures={len(vfx_dds_targets)}")
 
         vfx_imports = []
@@ -1062,6 +1165,18 @@ def main() -> None:
             ],
             "death_eat": [
                 ("mods/liberty.sc2mod/base.sc2assets/assets/sounds/uni/deaths/uni_deathfxeat0.wav", -4.0, 1.0),
+            ],
+            "siege_morph_to_siege": [
+                ("mods/liberty.sc2mod/base.sc2assets/assets/sounds/terran/siegetank/siegetank_morphtosiege.wav", -4.0, 1.0),
+            ],
+            "siege_morph_to_tank": [
+                ("mods/liberty.sc2mod/base.sc2assets/assets/sounds/terran/siegetank/siegetank_morphtotank.wav", -4.0, 1.0),
+            ],
+            "viking_morph_to_assault": [
+                ("mods/liberty.sc2mod/base.sc2assets/assets/sounds/terran/viking/viking_morphtoassault0.wav", -4.5, 1.0),
+            ],
+            "viking_morph_to_fighter": [
+                ("mods/liberty.sc2mod/base.sc2assets/assets/sounds/terran/viking/viking_morphtofighter0.wav", -4.5, 1.0),
             ],
             # Economy: Mineral Mining, Welding & Vespene Gas Extraction
             "scv_mine": [
@@ -1408,5 +1523,188 @@ def main() -> None:
     )
 
 
+def rebuild_vfx_only() -> None:
+    """Regenerate ONLY CASC VFX PNG sprite sheets + `vfx-terran.ts` without touching GLBs, icons, voices, or manifest.ts."""
+    VFX_OUT.mkdir(parents=True, exist_ok=True)
+    PACK_SRC_OUT.mkdir(parents=True, exist_ok=True)
+    by_rel, _ = build_casc_lookup()
+    gamedata = load_compiled_gamedata()
+
+    def resolve_m3_single(rel_m3: str) -> str | None:
+        norm = rel_m3.replace("\\", "/").lower()
+        hit = by_rel.get(("base.sc2assets", norm))
+        if hit:
+            return hit[1]
+        hit0 = by_rel.get(("base.sc2assets", f"{norm[:-3]}_00.m3"))
+        return hit0[1] if hit0 else None
+
+    def resolve_any_m3(raw_path: str) -> str | None:
+        low = raw_path.replace("\\", "/").lower()
+        if "/base.sc2assets/" in low:
+            low = low.split("/base.sc2assets/", 1)[1]
+        return resolve_m3_single(low)
+
+    discovered_dds: dict[str, tuple[str, bool, int]] = {}
+    mask_registry: dict[str, list[tuple[str, int]]] = {}
+    parsed_vfx_emitters: dict[str, list[dict[str, Any]]] = {}
+    vfx_m3_registry: dict[str, str] = {
+        "marine_attack_launch": "mods/liberty.sc2mod/base.sc2assets/assets/effects/terran/marineweaponlaunch/marineweaponlaunch.m3",
+        "marine_death_fire": "mods/liberty.sc2mod/base.sc2assets/assets/units/terran/marinedeathfire/marinedeathfire.m3",
+        "marine_death_acid": "mods/liberty.sc2mod/base.sc2assets/assets/units/terran/marinedeathacid/marinedeathacid.m3",
+        "marine_death_eviscerate": "mods/swarm.sc2mod/base.sc2assets/assets/units/terran/marinedeatheviscerate/marinedeatheviscerate_00.m3",
+        "marine_attack_impact": "mods/liberty.sc2mod/base.sc2assets/assets/effects/terran/marineweaponimpact/marineweaponimpact.m3",
+        "blood_target_impact": "mods/liberty.sc2mod/base.sc2assets/assets/effects/other/bloodtargetimpact/bloodtargetimpact.m3",
+        "stimpack_start_impact": "mods/liberty.sc2mod/base.sc2assets/assets/effects/terran/stimpackstartimpact/stimpackstartimpact.m3",
+        "stimpack_end_impact": "mods/liberty.sc2mod/base.sc2assets/assets/effects/terran/stimpackendimpact/stimpackendimpact.m3",
+        "scv_work": "mods/liberty.sc2mod/base.sc2assets/assets/effects/terran/scvworkattachment/scvworkattachment.m3",
+        "probe_beam": "mods/liberty.sc2mod/base.sc2assets/assets/effects/protoss/probebeam/probebeam.m3",
+        "probe_impact": "mods/liberty.sc2mod/base.sc2assets/assets/effects/protoss/probeimpact/probeimpact.m3",
+        "vespene_geyser_smoke": "mods/liberty.sc2mod/base.sc2assets/assets/buildings/resources/vespenegeyserlow/vespenegeyserlow.m3",
+        "refinery_smoke": "mods/liberty.sc2mod/base.sc2assets/assets/buildings/terran/refinery/refinery.m3",
+        "extractor_smoke": "mods/liberty.sc2mod/base.sc2assets/assets/buildings/zerg/extractor/extractor.m3",
+        "assimilator_smoke": "mods/liberty.sc2mod/base.sc2assets/assets/buildings/protoss/assimilator/assimilator.m3",
+        "hellion_beam": "mods/liberty.sc2mod/base.sc2assets/assets/effects/terran/hellionbeam/hellionbeam.m3",
+        "hellion_beam_impact": "mods/liberty.sc2mod/base.sc2assets/assets/effects/terran/hellionbeamimpact/hellionbeamimpact.m3",
+        "hellion_blue_impact": "mods/liberty.sc2mod/base.sc2assets/assets/effects/terran/hellionbeamupgradeimpact/hellionbeamupgradeimpact.m3",
+        "emp_impact": "mods/liberty.sc2mod/base.sc2assets/assets/effects/terran/empimpact/empimpact.m3",
+        "yamato_impact": "mods/liberty.sc2mod/base.sc2assets/assets/effects/terran/yamatomissileimpact/yamatomissileimpact.m3",
+        "bc_laser_bolt": "mods/liberty.sc2mod/base.sc2assets/assets/effects/terran/battlecruisermissile/battlecruisermissile.m3",
+        "stalker_bolt": "mods/liberty.sc2mod/base.sc2assets/assets/effects/protoss/stalkermissile/stalkermissile.m3",
+        "photon_cannon_bolt": "mods/liberty.sc2mod/base.sc2assets/assets/effects/protoss/phasecannonmissile/phasecannonmissile.m3",
+        "phoenix_bolt": "mods/liberty.sc2mod/base.sc2assets/assets/effects/protoss/phoenixmissile/phoenixmissile.m3",
+        "voidray_beam": "mods/swarm.sc2mod/base.sc2assets/assets/effects/protoss/voidraycenterbeam/voidraycenterbeam.m3",
+        "colossus_beam": "mods/liberty.sc2mod/base.sc2assets/assets/effects/protoss/colossusbeam/colossusbeam.m3",
+        "colossus_beam_impact": "mods/liberty.sc2mod/base.sc2assets/assets/effects/protoss/colossusbeamimpact/colossusbeamimpact.m3",
+        "archon_beam": "mods/liberty.sc2mod/base.sc2assets/assets/effects/protoss/archonbeam/archonbeam.m3",
+        "psistorm": "mods/liberty.sc2mod/base.sc2assets/assets/effects/protoss/psistorm/psistorm.m3",
+        "psistorm_impact": "mods/liberty.sc2mod/base.sc2assets/assets/effects/protoss/psistormimpact/psistormimpact.m3",
+        "blink_in": "mods/liberty.sc2mod/base.sc2assets/assets/effects/protoss/blinkin/blinkin.m3",
+        "blink_out": "mods/liberty.sc2mod/base.sc2assets/assets/effects/protoss/blinkout/blinkout.m3",
+        "purification_nova_impact": "mods/void.sc2mod/base.sc2assets/assets/effects/protoss/disruptor_purificationnova_impact/disruptor_purificationnova_impact.m3",
+        "roach_acid_bolt": "mods/swarm.sc2mod/base.sc2assets/assets/effects/zerg/roachmissileex1/roachmissileex1.m3",
+        "spore_bolt": "mods/liberty.sc2mod/base.sc2assets/assets/effects/zerg/sporecolonymissile/sporecolonymissile.m3",
+        "corrosive_bile_impact": "mods/swarm.sc2mod/base.sc2assets/assets/effects/zerg/corrosivebileimpact/corrosivebileimpact.m3",
+        "fungal_growth_impact": "mods/liberty.sc2mod/base.sc2assets/assets/effects/zerg/fungalgrowthmissileimpact/fungalgrowthmissileimpact.m3",
+        "bdeath_terran_hq": "mods/swarm.sc2mod/base.sc2assets/assets/buildings/terran/commandcenterdeathex1/commandcenterdeathex1.m3",
+        "bdeath_terran_med": "mods/swarm.sc2mod/base.sc2assets/assets/buildings/terran/barracksdeathex1/barracksdeathex1.m3",
+        "bdeath_terran_uc_lg": "mods/swarm.sc2mod/base.sc2assets/assets/buildings/terran/terranlargebuildingdeathex1/terranlargebuildingdeathex1.m3",
+        "bdeath_terran_uc_sm": "mods/swarm.sc2mod/base.sc2assets/assets/buildings/terran/terranbuildingdeathex1/terranbuildingdeathex1.m3",
+        "bdeath_protoss_hq": "mods/liberty.sc2mod/base.sc2assets/assets/buildings/protoss/nexusdeathex1/nexusdeathex1.m3",
+        "bdeath_protoss_med": "mods/liberty.sc2mod/base.sc2assets/assets/buildings/protoss/gatewaydeath/gatewaydeath.m3",
+        "bdeath_protoss_uc": "mods/liberty.sc2mod/base.sc2assets/assets/buildings/protoss/warpindeath/warpindeath.m3",
+        "bdeath_zerg_hq": "mods/liberty.sc2mod/base.sc2assets/assets/buildings/zerg/hatcherydeathex1/hatcherydeathex1.m3",
+        "bdeath_zerg_med": "mods/swarm.sc2mod/base.sc2assets/assets/buildings/zerg/spawningpooldeathex1/spawningpooldeathex1.m3",
+        "bdeath_zerg_uc_lg": "mods/swarm.sc2mod/base.sc2assets/assets/buildings/zerg/zerglargebuildingdeathex1/zerglargebuildingdeathex1.m3",
+        "bdeath_zerg_uc_sm": "mods/swarm.sc2mod/base.sc2assets/assets/buildings/zerg/zergbuildingdeathex1/zergbuildingdeathex1.m3",
+    }
+    for wid, aact in gamedata["attackActors"].items():
+        lm3 = aact.get("launchModelM3")
+        if lm3:
+            cp = resolve_m3_single(lm3)
+            if cp:
+                lkey = aact.get("launchModelKey") or f"launch:{wid}"
+                vfx_m3_registry[lkey] = cp
+                vfx_m3_registry[f"launch:{wid}"] = cp
+        im3 = aact.get("impactModelM3")
+        if im3:
+            cp = resolve_m3_single(im3)
+            if cp:
+                ikey = aact.get("impactModelKey") or f"impact:{wid}"
+                vfx_m3_registry[ikey] = cp
+                vfx_m3_registry[f"impact:{wid}"] = cp
+
+    for uid, u in gamedata["units"].items():
+        attrs = u.get("attributes", [])
+        if "Mechanical" in attrs and "Structure" not in attrs:
+            ek = str(u["engineKind"])
+            dn = gamedata["actors"].get(uid, {}).get("deaths", {}).get("Normal")
+            if dn and dn.get("modelM3"):
+                cp = resolve_m3_single(dn["modelM3"])
+                if cp:
+                    vfx_m3_registry[f"udeath:{ek}"] = cp
+
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        parsed_by_casc: dict[str, list[dict[str, Any]]] = {}
+        for pkey, raw_pm3 in sorted(vfx_m3_registry.items()):
+            pm3 = resolve_any_m3(raw_pm3)
+            if not pm3:
+                continue
+            if pm3 not in parsed_by_casc:
+                local_pm3 = extract_casc_file(pm3, tmp)
+                parsed_by_casc[pm3] = parse_m3_particle_emitters(local_pm3, discovered_dds, mask_registry)
+            if parsed_by_casc[pm3]:
+                parsed_vfx_emitters[pkey] = parsed_by_casc[pm3]
+
+        vfx_dds_targets: dict[str, tuple[str, bool, int]] = {
+            "fireball_1hot": ("mods/liberty.sc2mod/base.sc2assets/assets/textures/fireball_1hot.dds", True, 128),
+            "flame3_r1": ("mods/liberty.sc2mod/base.sc2assets/assets/textures/flame3_r1.dds", True, 256),
+            "glow_yellow1": ("mods/liberty.sc2mod/base.sc2assets/assets/textures/glow_yellow1.dds", True, 128),
+            "sparks4": ("mods/liberty.sc2mod/base.sc2assets/assets/textures/sparks4.dds", True, 256),
+            "smokelit": ("mods/liberty.sc2mod/base.sc2assets/assets/textures/smokelit.dds", False, 128),
+            "bloodsquirtrandom_r1": ("mods/liberty.sc2mod/base.sc2assets/assets/textures/bloodsquirtrandom_r1.dds", False, 256),
+            "goosplat_3": ("mods/liberty.sc2mod/base.sc2assets/assets/textures/goosplat_3.dds", False, 128),
+            "stimboltgreen": ("mods/liberty.sc2mod/base.sc2assets/assets/textures/stimboltgreen.dds", True, 128),
+            "stimboltorange": ("mods/liberty.sc2mod/base.sc2assets/assets/textures/stimboltorange.dds", True, 128),
+            "smokewispy9green": ("mods/liberty.sc2mod/base.sc2assets/assets/textures/smokewispy9green.dds", False, 192),
+            "geysersteam_diffuse": ("mods/liberty.sc2mod/base.sc2assets/assets/textures/geysersteam_diffuse.dds", False, 128),
+        }
+        for tstem, (raw_tpath, is_add, max_s) in sorted(discovered_dds.items()):
+            if tstem in vfx_dds_targets:
+                continue
+            rel_dds = raw_tpath.replace("\\", "/").lower()
+            hit_dds = by_rel.get(("base.sc2assets", rel_dds))
+            if hit_dds:
+                vfx_dds_targets[tstem] = (hit_dds[1], is_add, max_s)
+
+        baked_masks = 0
+        for vkey, (raw_casc_dds, is_add, max_s) in sorted(vfx_dds_targets.items()):
+            out_png = VFX_OUT / f"{vkey}.png"
+            needs_mask_bake = vkey in mask_registry
+            if not out_png.exists() or needs_mask_bake:
+                low_dds = raw_casc_dds.replace("\\", "/").lower()
+                if "/base.sc2assets/" in low_dds:
+                    low_dds = low_dds.split("/base.sc2assets/", 1)[1]
+                hit_d = by_rel.get(("base.sc2assets", low_dds))
+                if not hit_d:
+                    continue
+                dds_file = extract_casc_file(hit_d[1], tmp)
+                resolved_masks: list[tuple[Path, int]] = []
+                for raw_mp, m_ch in mask_registry.get(vkey, []):
+                    low_m = raw_mp.replace("\\", "/").lower()
+                    if "/base.sc2assets/" in low_m:
+                        low_m = low_m.split("/base.sc2assets/", 1)[1]
+                    hit_m = by_rel.get(("base.sc2assets", low_m))
+                    if hit_m:
+                        resolved_masks.append((extract_casc_file(hit_m[1], tmp), m_ch))
+                convert_vfx_dds_to_png(dds_file, out_png, is_add, max_s, resolved_masks or None)
+                if resolved_masks:
+                    baked_masks += 1
+
+    all_vkeys = sorted(p.stem for p in VFX_OUT.glob("*.png"))
+    vfx_imports = [
+        f"import tex_{idx} from '../../../../assets/placeholder-sc2/terran/vfx/{vkey}.png'"
+        for idx, vkey in enumerate(all_vkeys)
+    ]
+    vfx_map_lines = [f"    {json.dumps(vkey)}: tex_{idx}," for idx, vkey in enumerate(all_vkeys)]
+    (PACK_SRC_OUT / "vfx-terran.ts").write_text(
+        "// PLACEHOLDER_SC2: Authentic SC2 CASC VFX sprite atlases & parsed M3 PAR_ emitter definitions\n"
+        + "\n".join(vfx_imports)
+        + "\n\nexport default {\n  textures: {\n"
+        + "\n".join(vfx_map_lines)
+        + "\n  },\n  emitters: "
+        + json.dumps(parsed_vfx_emitters, indent=2)
+        + ",\n}\n",
+        encoding="utf-8",
+    )
+    print(
+        f"[VFX-Only] Emitter groups={len(parsed_vfx_emitters)}, VFX PNGs={len(all_vkeys)}, "
+        f"mask-baked PNGs={baked_masks}"
+    )
+
+
 if __name__ == "__main__":
-    main()
+    if "--vfx-only" in sys.argv:
+        rebuild_vfx_only()
+    else:
+        main()

@@ -255,7 +255,10 @@ def _rasterize_glb_ground_silhouette(
     im = Image.new("L", (size, size), 0)
     dr = ImageDraw.Draw(im)
     tri_min_y = pts[tris, 1].min(axis=1)
-    y_cut = 0.55 if np.count_nonzero(tri_min_y < 0.55) >= 8 else float(np.percentile(tri_min_y, 35))
+    if splat_key == "vespene_geyser":
+        y_cut = 0.26 if np.count_nonzero(tri_min_y < 0.26) >= 8 else 0.55
+    else:
+        y_cut = 0.55 if np.count_nonzero(tri_min_y < 0.55) >= 8 else float(np.percentile(tri_min_y, 35))
 
     for ti in np.where(tri_min_y <= y_cut)[0]:
         i0, i1, i2 = tris[ti]
@@ -416,22 +419,35 @@ def main() -> None:
             halo_wide = _blur_mask(sil, 11.5)
             organic_fringe = 0.58 + 0.58 * goo_tex * (0.78 + 0.40 * grain)
 
-            max_a = 0.52 if race == "geyser" else 0.56
-            alpha = np.clip(
-                tight * 0.44 + halo_mid * 0.19 * organic_fringe + halo_wide * 0.09 * organic_fringe,
-                0.0,
-                max_a,
-            )
-            alpha *= border_fade
-
-            fringe = np.clip(halo_wide - tight * 0.65, 0.0, 1.0)
-            rgb = np.zeros((OUT_SIZE, OUT_SIZE, 3), dtype=np.float32)
             if race == "geyser":
-                # Volcanic earthy basalt skirt around Vespene Geyser
-                rgb[:, :, 0] = (26.0 + 30.0 * fringe) / 255.0
-                rgb[:, :, 1] = (23.0 + 25.0 * fringe) / 255.0
-                rgb[:, :, 2] = (19.0 + 18.0 * fringe) / 255.0
+                seam = _blur_mask(sil, 1.2)
+                tight_g = _blur_mask(sil, 2.8)
+                halo_mid_g = _blur_mask(sil, 6.6)
+                halo_wide_g = _blur_mask(sil, 13.5)
+                alpha = np.clip(
+                    seam * 0.68
+                    + tight_g * 0.26
+                    + halo_mid_g * 0.20 * organic_fringe
+                    + halo_wide_g * 0.10 * organic_fringe,
+                    0.0,
+                    0.88,
+                )
+                alpha *= border_fade
+                fringe = np.clip(halo_wide_g - seam * 0.78, 0.0, 1.0)
+                rgb = np.zeros((OUT_SIZE, OUT_SIZE, 3), dtype=np.float32)
+                # Deep black building-grade contact-occlusion seam transitioning to dark volcanic soot umbra
+                rgb[:, :, 0] = (6.0 + 13.0 * fringe) / 255.0
+                rgb[:, :, 1] = (7.0 + 12.0 * fringe) / 255.0
+                rgb[:, :, 2] = (9.0 + 11.0 * fringe) / 255.0
             else:
+                alpha = np.clip(
+                    tight * 0.44 + halo_mid * 0.19 * organic_fringe + halo_wide * 0.09 * organic_fringe,
+                    0.0,
+                    0.56,
+                )
+                alpha *= border_fade
+                fringe = np.clip(halo_wide - tight * 0.65, 0.0, 1.0)
+                rgb = np.zeros((OUT_SIZE, OUT_SIZE, 3), dtype=np.float32)
                 # Zerg dark organic maroon-creep contact shadow (hugs true base without grey blotches)
                 rgb[:, :, 0] = (28.0 + 18.0 * fringe) / 255.0
                 rgb[:, :, 1] = (14.0 + 12.0 * fringe) / 255.0
