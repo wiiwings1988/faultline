@@ -18,6 +18,13 @@ function clampCoord(n: number, max: number): number {
   return Math.max(16, Math.min(n, max - 16))
 }
 
+/** StarCraft "Mineral Walk": workers actively gathering or returning cargo ignore unit-vs-unit collision. */
+export function isMineralWalking(e: Actor): boolean {
+  if (!e.harvester) return false
+  const act = e.order?.action
+  return act === 'harvest' || act === 'return_cargo'
+}
+
 function sepRadiusWorld(e: Actor): number {
   if (e.sc2Data) {
     const u = SC2_GAMEDATA.units[e.sc2Data.unitId]
@@ -34,12 +41,19 @@ function pushPriorityOf(e: Actor): number {
   return 10
 }
 
-function isPinnedStance(e: Actor): boolean {
-  if (!e.mobile || e.order?.action === 'hold') return true
-  if (!e.moving && (e.order?.action === 'harvest' || e.order?.action === 'build' || e.order?.action === 'repair')) {
-    return true
+/** True when `other` is planted on the ground (idle, holding, shooting, or working) and must be pathed around. */
+function isStationaryBlocker(other: Actor): boolean {
+  if (isMineralWalking(other)) return false
+  if (other.moving) return false
+  const act = other.order?.action
+  if (
+    (act === 'move' || act === 'advance' || act === 'patrol') &&
+    other.focus === undefined &&
+    other.route.stuck === 0
+  ) {
+    return false
   }
-  return false
+  return true
 }
 
 export class Sc2Physics {
@@ -136,7 +150,25 @@ export class Sc2Physics {
     }
     cx /= group.length
     cy /= group.length
-    const avgDiameter = (sumSep / group.length) * 2 * 1.06
+    const avgSep = sumSep / group.length
+    const avgDiameter = avgSep * 2 * 1.06
+
+    const groupIds = new Set(group.map(e => e.id))
+    const outsideBlockers: Disk[] = this.world.actors
+      .filter(
+        o => !groupIds.has(o.id) && o.hp > 0 && o.mobile && !o.flying &&
+          !o.burrowed && o.garrisonId === undefined && isStationaryBlocker(o),
+      )
+      .map(o => ({x: o.x, y: o.y, r: avgSep + sepRadiusWorld(o)}))
+
+    const isSlotOpen = (cand: Pos, assigned: readonly Pos[]): boolean => {
+      if (this.world.nav.obstacles.some(b => (cand.x - b.x) ** 2 + (cand.y - b.y) ** 2 < (b.r + 16) ** 2)) return false
+      if (this.world.map !== 'training' && !this.world.nav.clear(cand, cand)) return false
+      if (!clearOf(cand, cand, outsideBlockers)) return false
+      const minSq = (avgDiameter * 0.9) ** 2
+      if (assigned.some(q => (cand.x - q.x) ** 2 + (cand.y - q.y) ** 2 < minSq)) return false
+      return true
+    }
 
     let maxSpread = 0
     for (const e of group) {
@@ -150,20 +182,39 @@ export class Sc2Physics {
     // Cohesive parallel translation when kiting / marching further than cluster radius
     if (clickDist > Math.max(76, compactRadius * 1.15)) {
       const compress = maxSpread > compactRadius * 1.25 ? (compactRadius * 1.25) / maxSpread : 1
+      const assigned: Pos[] = []
       return group.map(e => {
         const px = clampCoord(target.x + (e.x - cx) * compress, width)
         const py = clampCoord(target.y + (e.y - cy) * compress, height)
-        const p = {x: px, y: py}
-        if (this.world.map !== 'training' && !this.world.nav.clear(p, p)) {
-          this.world.nav.constrain(p)
+        let p: Pos = {x: px, y: py}
+        if (!isSlotOpen(p, assigned)) {
+          let found: Pos | undefined
+          for (let ring = 1; ring <= 18 && !found; ring++) {
+            const count = ring * 6
+            const rad = ring * avgDiameter * 0.96
+            for (let j = 0; j < count; j++) {
+              const ang = (j * 2 * Math.PI) / count + (ring % 2) * 0.26
+              const cand = {
+                x: clampCoord(p.x + rad * Math.cos(ang), width),
+                y: clampCoord(p.y + rad * Math.sin(ang), height),
+              }
+              if (isSlotOpen(cand, assigned)) {
+                found = cand
+                break
+              }
+            }
+          }
+          if (found) p = found
+          else if (this.world.map !== 'training' && !this.world.nav.clear(p, p)) this.world.nav.constrain(p)
         }
+        assigned.push(p)
         return p
       })
     }
 
     // Convergent hex-ring packing when clicking close to gather the ball
     const slots: Pos[] = []
-    for (let ring = 0; slots.length < group.length && ring < 24; ring++) {
+    for (let ring = 0; slots.length < group.length && ring < 32; ring++) {
       const count = ring === 0 ? 1 : ring * 6
       const rad = ring * avgDiameter
       for (let j = 0; j < count && slots.length < group.length; j++) {
@@ -172,10 +223,7 @@ export class Sc2Physics {
           x: clampCoord(target.x + rad * Math.cos(ang), width),
           y: clampCoord(target.y + rad * Math.sin(ang), height),
         }
-        if (this.world.nav.obstacles.some(b => (cand.x - b.x) ** 2 + (cand.y - b.y) ** 2 < (b.r + 16) ** 2)) {
-          continue
-        }
-        if (this.world.map !== 'training' && !this.world.nav.clear(cand, cand)) continue
+        if (!isSlotOpen(cand, slots)) continue
         slots.push(cand)
       }
     }
@@ -250,6 +298,11 @@ export class Sc2Physics {
   stepMoveTo(e: Actor, p: Pos, reach = MOVE_ARRIVE_RADIUS): boolean {
     const state = e.sc2Data
     if (!state) return false
+    state.preStepX = e.x
+    state.preStepY = e.y
+    state.stepDirX = 0
+    state.stepDirY = 0
+    state.settleTicks = 0
     const unit: Sc2UnitData | undefined = SC2_GAMEDATA.units[state.unitId]
     if (!unit || e.burrowed) return distance(e, p) <= reach + 4
 
@@ -274,7 +327,6 @@ export class Sc2Physics {
     if (d <= reach + 1) {
       route.reset()
       this.decelerateOnStop(state, unit)
-      state.settleTicks = Math.max(state.settleTicks, 10)
       return true
     }
 
@@ -311,7 +363,6 @@ export class Sc2Physics {
         if (reach === MOVE_ARRIVE_RADIUS && d < 64) {
           route.reset()
           this.decelerateOnStop(state, unit)
-          state.settleTicks = Math.max(state.settleTicks, 10)
           return true
         }
         route.stuck = 18
@@ -342,9 +393,11 @@ export class Sc2Physics {
     nav.constrain(e)
 
     if (delta <= step + 0.1) route.path.shift()
-    e.moving = distance(prev, e) > 0.05
+    const moved = distance(prev, e)
+    e.moving = moved > 0.05
     if (e.moving) {
-      state.settleTicks = 10
+      state.stepDirX = (e.x - prev.x) / moved
+      state.stepDirY = (e.y - prev.y) / moved
       if (route.stuck < 18) route.stuck = 0
     } else {
       route.stuck++
@@ -363,34 +416,33 @@ export class Sc2Physics {
     return blockers.some(q => distance(q, p) + MOVE_ARRIVE_RADIUS < q.r) && nav.clear(e, e, blockers)
   }
 
-  /** Execute SC2 SeparationRadius + PushPriority soft crowd pushing and concave firing-arc fan-out. */
+  /** Execute StarCraft non-penetration & walker separation:
+   *  1. Stationary / firing / holding units (`!moving`) are 100% immovable (`weight = 0`) — never pushed along.
+   *  2. Harvesting workers use Mineral Walk (`isMineralWalking`) and never collide with or push soldiers.
+   *  3. Between two actively moving units, forward push along a front walker's velocity vector is clamped `<= 0`
+   *     so rear or faster units brake/steer laterally around front ranks instead of pushing them forward. */
   stepCrowdSeparation(): void {
     const units = this.world.actors.filter(
-      e => e.hp > 0 && e.mobile && !e.flying && e.garrisonId === undefined && !e.burrowed,
+      e => e.hp > 0 && e.mobile && !e.flying && e.sc2Data?.cliffJumpTicks === 0 &&
+        e.garrisonId === undefined && !e.burrowed && !isMineralWalking(e),
     )
-    if (units.length <= 1) {
-      for (const u of units) if (u.sc2Data && !u.moving && u.sc2Data.settleTicks > 0) u.sc2Data.settleTicks--
-      return
-    }
+    if (units.length <= 1) return
 
     const hasAnyDataDriven = units.some(u => !!u.sc2Data)
     if (!hasAnyDataDriven) return
 
-    for (let pass = 0; pass < 3; pass++) {
+    for (let pass = 0; pass < 4; pass++) {
       let anyContact = false
       for (let i = 0; i < units.length; i++) {
         const a = units[i]
-        const aActive = a.moving || (a.sc2Data ? a.sc2Data.settleTicks > 0 : false)
         for (let j = 0; j < i; j++) {
           const b = units[j]
-          const bActive = b.moving || (b.sc2Data ? b.sc2Data.settleTicks > 0 : false)
-          if (!aActive && !bActive) continue
-          // Only apply soft SC2 push solver when at least one participant is data-driven
+          if (!a.moving && !b.moving) continue
           if (!a.sc2Data && !b.sc2Data) continue
 
           const ra = sepRadiusWorld(a)
           const rb = sepRadiusWorld(b)
-          const minDist = (ra + rb) * (a.team === b.team ? 0.98 : 1.03)
+          const minDist = (ra + rb) * (a.team === b.team ? 0.96 : 1.02)
           const dx = a.x - b.x
           const dy = a.y - b.y
           const dd = dx * dx + dy * dy
@@ -409,116 +461,131 @@ export class Sc2Physics {
             ny = Math.sin(seedAng)
           }
 
-          const [wa, wb] = this.pushWeights(a, b)
-          if (wa === 0 && wb === 0) continue
+          // Case A: One walker against one stationary unit -> stationary unit moves 0, walker slides out & around
+          if (a.moving !== b.moving) {
+            const mover = a.moving ? a : b
+            const anchor = a.moving ? b : a
+            const outSign = a.moving ? 1 : -1
+            const pen = (minDist - d) * 0.88
+            let mx = nx * outSign * pen
+            let my = ny * outSign * pen
 
-          // Capped, critically damped overlap impulse per sub-pass -> zero jitter in choke points
-          const overlap = Math.min(minDist - d, 5.2) * 0.46
+            if (mover.team === anchor.team) {
+              const goalPt = mover.focus !== undefined
+                ? this.world.find(mover.focus)
+                : mover.route.path[0]
+              if (goalPt) {
+                const gx = goalPt.x - anchor.x
+                const gy = goalPt.y - anchor.y
+                const gd = Math.hypot(gx, gy)
+                if (gd > 1) {
+                  const px = -gy / gd
+                  const py = gx / gd
+                  const relDot = (mover.x - anchor.x) * px + (mover.y - anchor.y) * py
+                  const side = Math.abs(relDot) > 0.4 ? (relDot > 0 ? 1 : -1) : (mover.id % 2 === 0 ? 1 : -1)
+                  const slide = Math.min(minDist - d, 4.2) * 0.34 * side
+                  mx += px * slide
+                  my += py * slide
+                }
+              }
+            }
+            mover.x += mx
+            mover.y += my
+            continue
+          }
+
+          // Case B: Both units are actively walking -> brake rear walker & part laterally; NEVER push front walker forward
+          const [wa, wb] = this.pushWeights(a, b)
+          const overlap = Math.min(minDist - d, 5.0) * 0.52
           let ax = nx * overlap * wa
           let ay = ny * overlap * wa
           let bx = -nx * overlap * wb
           let by = -ny * overlap * wb
 
-          // Concave firing-arc wrap: when a rear attacker bumps into a front teammate already engaging,
-          // add a gentle tangential slide around the front rank so squads naturally form a crescent arc.
-          if (a.team === b.team && (a.focus !== undefined || b.focus !== undefined)) {
-            const mover = a.moving && !b.moving ? a : b.moving && !a.moving ? b : undefined
-            const anchor = mover === a ? b : mover === b ? a : undefined
-            const focusId = mover?.focus ?? anchor?.focus
-            const foe = focusId !== undefined ? this.world.find(focusId) : undefined
-            if (mover && anchor && foe) {
-              const tx = foe.x - anchor.x
-              const ty = foe.y - anchor.y
-              const td = Math.hypot(tx, ty)
-              if (td > 1) {
-                // Perpendicular tangent to the enemy line of fire
-                const px = -ty / td
-                const py = tx / td
-                const relX = mover.x - anchor.x
-                const relY = mover.y - anchor.y
-                const sideDot = relX * px + relY * py
-                const sign = Math.abs(sideDot) > 0.5 ? (sideDot > 0 ? 1 : -1) : (mover.id % 2 === 0 ? 1 : -1)
-                const slide = overlap * 0.38 * sign
-                if (mover === a) {
-                  ax += px * slide
-                  ay += py * slide
-                } else {
-                  bx += px * slide
-                  by += py * slide
-                }
-              }
+          const vax = a.sc2Data ? a.sc2Data.stepDirX : Math.cos(a.angle)
+          const vay = a.sc2Data ? a.sc2Data.stepDirY : Math.sin(a.angle)
+          const vbx = b.sc2Data ? b.sc2Data.stepDirX : Math.cos(b.angle)
+          const vby = b.sc2Data ? b.sc2Data.stepDirY : Math.sin(b.angle)
+
+          const rawDotA = ax * vax + ay * vay
+          const rawDotB = bx * vbx + by * vby
+          if (rawDotA > 0) {
+            ax -= rawDotA * vax
+            ay -= rawDotA * vay
+          }
+          if (rawDotB > 0) {
+            bx -= rawDotB * vbx
+            by -= rawDotB * vby
+          }
+
+          // Collinear same-direction march: peel the trailing walker laterally so columns fan into side lanes
+          if (a.team === b.team && vax * vbx + vay * vby > 0.55) {
+            if (rawDotA < -0.05 && rawDotB > 0.05) {
+              const side = ((a.id + b.id) % 2 === 0) ? 1 : -1
+              ax += (-vay) * overlap * 0.34 * side
+              ay += vax * overlap * 0.34 * side
+            } else if (rawDotB < -0.05 && rawDotA > 0.05) {
+              const side = ((a.id + b.id) % 2 === 0) ? 1 : -1
+              bx += (-vby) * overlap * 0.34 * side
+              by += vbx * overlap * 0.34 * side
             }
           }
 
-          if (wa > 0) {
-            a.x += ax
-            a.y += ay
-            if (a.sc2Data && !a.moving) a.sc2Data.settleTicks = Math.max(a.sc2Data.settleTicks, 5)
-          }
-          if (wb > 0) {
-            b.x += bx
-            b.y += by
-            if (b.sc2Data && !b.moving) b.sc2Data.settleTicks = Math.max(b.sc2Data.settleTicks, 5)
-          }
+          a.x += ax
+          a.y += ay
+          b.x += bx
+          b.y += by
         }
       }
       if (!anyContact) break
       for (const u of units) {
-        if (u.moving || (u.sc2Data && u.sc2Data.settleTicks > 0)) {
+        if (u.moving) {
           this.world.nav.constrain(u)
         }
       }
     }
 
+    // Prevent treadmill walking-in-place when blocked by stationary units; trigger immediate A* reroute
     for (const u of units) {
-      if (u.sc2Data && !u.moving && u.sc2Data.settleTicks > 0) {
-        u.sc2Data.settleTicks--
+      if (u.moving && u.sc2Data) {
+        const net = Math.hypot(u.x - u.sc2Data.preStepX, u.y - u.sc2Data.preStepY)
+        if (net < 0.25) {
+          u.moving = false
+          u.route.stuck += 2
+        }
       }
     }
   }
 
   private pushWeights(a: Actor, b: Actor): [number, number] {
-    const aPinned = isPinnedStance(a) || (a.sc2Data?.weapons.some(w => w.phase === 'preswing') ?? false)
-    const bPinned = isPinnedStance(b) || (b.sc2Data?.weapons.some(w => w.phase === 'preswing') ?? false)
-
-    // Enemy collisions never push stationary/holding enemies backward
-    if (a.team !== b.team) {
-      if (!a.moving && !b.moving) return [0, 0]
-      if (a.moving && !b.moving) return [1, 0]
-      if (!a.moving && b.moving) return [0, 1]
-      return [0.5, 0.5]
-    }
-
-    if (aPinned && bPinned) return [0, 0]
-    if (aPinned) return [0, 1]
-    if (bPinned) return [1, 0]
+    if (!a.moving && !b.moving) return [0, 0]
+    if (a.moving && !b.moving) return [1, 0]
+    if (!a.moving && b.moving) return [0, 1]
+    if (a.team !== b.team) return [0.5, 0.5]
 
     const pa = pushPriorityOf(a)
     const pb = pushPriorityOf(b)
-    if (pa > pb) return [0.18, 0.82]
-    if (pb > pa) return [0.82, 0.18]
-
-    // Equal PushPriority friendly teammates: moving soldier nudges idle teammate aside!
-    if (a.moving && !b.moving) return [0.28, 0.72]
-    if (!a.moving && b.moving) return [0.72, 0.28]
+    if (pa > pb) return [0.25, 0.75]
+    if (pb > pa) return [0.75, 0.25]
     return [0.5, 0.5]
   }
 
-  /** Only pinned teammates (Hold Position / actively harvesting) and visible stationary enemies
-   *  block A* pathing; yieldable friendly soldiers are pushed smoothly by stepCrowdSeparation(). */
+  /** All stationary ground units (friendly idle, holding, shooting, working, and visible stationary enemies)
+   *  occupy pathfinding disks so moving soldiers steer cleanly around them instead of pushing them. */
   private hardObstaclesFor(e: Actor, unit: Sc2UnitData): Disk[] {
+    if (isMineralWalking(e)) return []
     const myRadius = gridToWorld(unit.separationRadius)
-    const myPrio = unit.pushPriority
+    const sightWorld = gridToWorld(unit.sight)
     const disks: Disk[] = []
     for (const other of this.world.actors) {
-      if (other === e || !other.mobile || other.hp <= 0 || other.flying || other.garrisonId !== undefined) continue
-      if (other.team === e.team) {
-        const otherYields = !isPinnedStance(other) && pushPriorityOf(other) <= myPrio
-        if (otherYields) continue
-      } else {
-        if (other.moving) continue
-        if (distance(e, other) > gridToWorld(unit.sight)) continue
+      if (
+        other === e || !other.mobile || other.hp <= 0 || other.flying ||
+        (other.sc2Data?.cliffJumpTicks ?? 0) > 0 || other.garrisonId !== undefined || other.burrowed
+      ) {
+        continue
       }
+      if (!isStationaryBlocker(other)) continue
+      if (other.team !== e.team && distance(e, other) > sightWorld) continue
       disks.push({x: other.x, y: other.y, r: myRadius + sepRadiusWorld(other)})
     }
     return disks

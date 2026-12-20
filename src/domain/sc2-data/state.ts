@@ -96,8 +96,13 @@ export class Sc2ActorRuntimeState {
   /** Damped soft-separation velocity for smooth crowd push & concave firing arc fan-out. */
   pushVx = 0
   pushVy = 0
-  /** Keeps soft separation active briefly after stopping so squads settle into an unstacked arc. */
-  settleTicks = 8
+  /** Zero passive post-stop drift: stationary units remain planted per StarCraft movement rules. */
+  settleTicks = 0
+  /** Pre-step position and normalized voluntary step direction for the current tick. */
+  preStepX = 0
+  preStepY = 0
+  stepDirX = 0
+  stepDirY = 0
   /** Remaining ticks of active ReaperJump cliff vault across relief ledges. */
   cliffJumpTicks = 0
 

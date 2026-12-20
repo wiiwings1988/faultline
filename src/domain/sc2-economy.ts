@@ -1899,7 +1899,7 @@ export class Sc2Engine {
       const nearMin = this.nearestMineral(hatch ?? unit)
       if (nearMin) this.assignHarvest(unit, nearMin)
     } else if (rally && unit.kind !== 'sc2_overlord') {
-      const dest = unit.flying ? rally : this.movement.slot(rally.x, rally.y)
+      const dest = unit.flying ? rally : this.movement.rallySlot(unit.kind, unit.team, rally)
       unit.enqueue({action: 'advance', x: dest.x, y: dest.y})
     }
   }
@@ -2073,7 +2073,7 @@ export class Sc2Engine {
           if (nearMin) this.assignHarvest(unit, nearMin)
         }
       } else if (rally) {
-        const dest = unit.flying ? rally : this.movement.slot(rally.x, rally.y)
+        const dest = unit.flying ? rally : this.movement.rallySlot(unit.kind, unit.team, rally)
         unit.enqueue({action: 'advance', x: dest.x, y: dest.y})
       }
     }

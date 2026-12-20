@@ -362,7 +362,9 @@ export class Sc2WeaponRuntime {
       if (!fireWhileSlowing || unit.deceleration <= 0) {
         state.currentSpeed = 0
       }
-      if (!e.flying) state.settleTicks = Math.max(state.settleTicks, 8)
+      state.stepDirX = 0
+      state.stepDirY = 0
+      state.settleTicks = 0
     } else if ((order?.action === 'advance' || patrolling) && order.x !== undefined && order.y !== undefined) {
       this.physics.stepMoveTo(e, {x: order.x, y: order.y}, 14)
     }

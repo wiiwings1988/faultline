@@ -156,7 +156,7 @@ export class Economy {
       if (ore) this.harvest(unit,ore)
       else {
         const q = rally ?? {x:p.x + Math.cos(angle)*55, y:p.y + Math.sin(angle)*55}
-        unit.enqueue({action:'advance', ...this.movement.slot(q.x,q.y)})
+        unit.enqueue({action:'advance', ...this.movement.rallySlot(kind, e.team, q)})
       }
     }
     this.world.emit('ready', unit)

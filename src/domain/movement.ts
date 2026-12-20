@@ -1,6 +1,7 @@
 import { D, HZ, mapSize, type Kind, type Pos } from './shared.ts'
 import { SC2_TERRAN_STATS, isSc2Kind } from '../units/sc2-terran.ts'
 import { clearOf, distance, type Disk } from './path.ts'
+import { isMineralWalking } from './sc2-data/physics.ts'
 import { point, type World } from './world.ts'
 import type { Actor } from './actor.ts'
 
@@ -41,6 +42,15 @@ export class Movement {
     return clearOf(p,p,occupied) ? p : this.slot(p.x,p.y,[],occupied)
   }
 
+  /** Pick the nearest open ground slot around a building rally flag so newly trained soldiers
+   *  assemble in formation without marching onto already-parked teammates. */
+  rallySlot(kind: Kind, team: number, p: Pos): Pos {
+    const occupied = this.world.actors
+      .filter(e => e.mobile && e.hp > 0 && !e.flying && !e.burrowed && e.garrisonId === undefined && !isMineralWalking(e))
+      .map(e => ({x: e.x, y: e.y, r: spacing({kind, team}, e)}))
+    return this.slot(p.x, p.y, [], occupied)
+  }
+
   /** Give the trailing units the near slots. Otherwise the front rank stops
    * across the entrance before the rear can pass. Keep Q lanes parallel. */
   formation(group: Actor[], p: Pos): Pos[] {
@@ -73,12 +83,13 @@ export class Movement {
   /** Only stationary bodies occupy the route. A new move order releases a
    * formation immediately, even before its last member has taken a step. */
   private standing(e: Actor): Disk[] {
+    if (isMineralWalking(e)) return []
     const disks: Disk[] = []
     for (const other of this.world.actors) {
-      if (other === e || !other.mobile || other.hp <= 0 || other.flying || other.garrisonId !== undefined) continue
+      if (other === e || !other.mobile || other.hp <= 0 || other.flying || other.burrowed || other.garrisonId !== undefined || isMineralWalking(other)) continue
       const action = other.order?.action
-      const working = !other.moving && (other.focus !== undefined || action === 'harvest' || action === 'repair')
-      if (action && action !== 'hold' && !working) continue
+      const working = !other.moving && (other.focus !== undefined || action === 'build' || action === 'repair')
+      if (action && action !== 'hold' && !working && (other.moving || other.route.stuck === 0)) continue
       if (other.team !== e.team && distance(e,other) > D[e.kind].sight) continue
       disks.push({x:other.x, y:other.y, r:spacing(e,other)})
     }
@@ -178,9 +189,12 @@ export class Movement {
     // Run SC2 SeparationRadius + PushPriority soft crowd pushing for data-driven units first
     this.world.sc2Data.stepCrowdSeparation()
 
-    const units = this.world.actors.filter(e => e.mobile && !e.flying && e.garrisonId === undefined && !e.burrowed)
+    const units = this.world.actors.filter(
+      e => e.mobile && !e.flying && e.garrisonId === undefined && !e.burrowed && !isMineralWalking(e),
+    )
     // Crowds can squeeze a moving unit between two neighbours and a wall.
-    // Split corrections between walkers, but never translate a stationary unit.
+    // Split corrections between walkers, never translate a stationary unit,
+    // and never push a front walker forward along its own movement direction.
     for (let pass=0; pass<3; pass++) {
       let contact = false
       for (let i=0;i<units.length;i++) {
@@ -195,28 +209,43 @@ export class Movement {
           contact = true
           const d = Math.sqrt(dd)
           const strength = (limit-d) / (a.moving && b.moving ? 2 : 1)
-          const x = (dd ? dx/d : 1) * strength, y = (dd ? dy/d : 0) * strength
-          if (a.moving) { a.x += x; a.y += y }
-          if (b.moving) { b.x -= x; b.y -= y }
+          let ax = (dd ? dx/d : 1) * strength, ay = (dd ? dy/d : 0) * strength
+          let bx = -ax, by = -ay
+          if (a.moving && b.moving) {
+            const vax = Math.cos(a.angle), vay = Math.sin(a.angle)
+            const vbx = Math.cos(b.angle), vby = Math.sin(b.angle)
+            const dotA = ax * vax + ay * vay
+            const dotB = bx * vbx + by * vby
+            if (dotA > 0) { ax -= dotA * vax; ay -= dotA * vay }
+            if (dotB > 0) { bx -= dotB * vbx; by -= dotB * vby }
+          }
+          if (a.moving) { a.x += ax; a.y += ay }
+          if (b.moving) { b.x += bx; b.y += by }
         }
       }
       if (!contact) break
       for (const a of units) if (a.moving) this.world.nav.constrain(a)
     }
-    // Gentle air-layer separation so squadrons fan out without clipping terrain obstacles.
-    const flyers = this.world.actors.filter(e => e.flying && e.hp > 0)
+    // StarCraft air-layer "magic box" rest separation: moving flyers pass freely over stationary units
+    // without pushing them; only co-located idle friendly mobile flyers gently fan out so each remains clickable.
+    const flyers = this.world.actors.filter(
+      e => e.flying && e.hp > 0 && e.mobile && !D[e.kind].building && !e.moving && e.order?.action !== 'hold',
+    )
     if (flyers.length > 1) {
       const {width, height} = mapSize(this.world.map)
       for (let i = 0; i < flyers.length; i++) {
         const a = flyers[i]
         for (let j = 0; j < i; j++) {
           const b = flyers[j]
+          if (a.team !== b.team) continue
           const dx = a.x - b.x, dy = a.y - b.y, dd = dx * dx + dy * dy
-          const limit = (D[a.kind].r + D[b.kind].r) * 0.78
+          const limit = (D[a.kind].r + D[b.kind].r) * 0.45
           if (dd >= limit * limit) continue
           const d = Math.sqrt(dd)
-          const push = (limit - d) * 0.35
-          const ux = (dd ? dx / d : 1) * push, uy = (dd ? dy / d : 0) * push
+          const push = (limit - d) * 0.28
+          const seedAng = ((a.id * 73 + b.id * 37) % 360) * (Math.PI / 180)
+          const ux = (d > 0.01 ? dx / d : Math.cos(seedAng)) * push
+          const uy = (d > 0.01 ? dy / d : Math.sin(seedAng)) * push
           a.x = Math.max(40, Math.min(width - 40, a.x + ux))
           a.y = Math.max(40, Math.min(height - 40, a.y + uy))
           b.x = Math.max(40, Math.min(width - 40, b.x - ux))
