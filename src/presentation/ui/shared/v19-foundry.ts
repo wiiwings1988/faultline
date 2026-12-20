@@ -1,4 +1,4 @@
-import plateUrl from './terran-plate.ts'
+import {terranPlateUrl as plateUrl} from './terran-plate.ts'
 import {installHdCursors} from './cursors.ts'
 
 let installed = false

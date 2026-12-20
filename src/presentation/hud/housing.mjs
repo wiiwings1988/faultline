@@ -1,6 +1,6 @@
 // V19 photorealistic casting dies and fixed gameplay projection across Terran, Zerg, and Protoss.
 // All three races share the exact V19 photorealistic plate-stamping & micro-patina pipeline — zero flat vector shapes.
-import terranPlateUrl from '../ui/shared/terran-plate.ts'
+import {terranPlateUrl} from '../ui/shared/terran-plate.ts'
 import zergPlateUrl from '../../../assets/hud/19/plate-zerg.webp'
 import protossPlateUrl from '../../../assets/hud/19/plate-protoss.webp'
 import zergNestLeftUrl from '../../../assets/hud/19/zerg-nest-left.webp'
