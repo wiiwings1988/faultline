@@ -1,0 +1,45 @@
+Required Notice: Copyright (c) 2026 wiiwings1988 — 《断层前线》(Faultline) (https://github.com/wiiwings1988/faultline). Noncommercial use and derivative works are permitted under PolyForm-Noncommercial-1.0.0 (code) and CC BY-NC-SA 4.0 (original assets/docs) only; any distribution or derivative work must retain this notice and clearly credit the original project and URL.
+
+================================================================================
+《断层前线》(Faultline) 产权分层、署名规范与临时占位资产隔离声明 (NOTICE)
+================================================================================
+
+本仓库包含三类权利归属不同的内容，适用范围严格分层如下：
+
+1. 自研引擎、模拟逻辑与工具源码（非商用二创许可）
+   - 范围：`src/`（不含下方第 3 项列明的占位数据包）、`scripts/`、`tools/`、`tests/`、`build.mjs`
+   - 协议：**PolyForm Noncommercial License 1.0.0**（全文见根目录 `LICENSE`）
+   - 要点：**禁止任何商业用途**；允许个人研究、教学及非商业修改与二创分发，分发源码、构建产物或二创版本时**必须保留上方 `Required Notice:` 原文并标明原始出处**。
+
+2. 自有原创美术、三维模型、地形天气资产与世界观设定（非商用二创同享许可）
+   - 范围：`assets/units/`、`assets/environment/`、`assets/ui/`、`assets/hud/`、`assets/vfx/`、`assets/showcase/` 及 `docs/` 下的全部自有原创设计、模型、贴图与设定文档
+   - 协议：**CC BY-NC-SA 4.0**（署名-非商业性使用-相同方式共享 4.0 国际许可协议，详见 `LICENSE-ASSETS.md`）
+   - 商标与名称保留：《断层前线》《Faultline》项目名称与阵营徽记归原作者所有；二创作品请注明“基于《断层前线》的非商业二创”，不得作为官方版本发布。
+
+3. 开发期临时占位资产排除声明（不纳入开源/二创授权范围）
+   - 范围：`assets/placeholder-sc1/`、`assets/placeholder-sc2/`、`src/presentation/sc2/packs/` 以及源码中标注 `PLACEHOLDER_SC1` 或 `PLACEHOLDER_SC2` 的经典对照与临时占位资源
+   - 权利声明：**上述临时占位目录与文件不适用本项目的 `LICENSE` 或 `LICENSE-ASSETS.md` 授权。**其中涉及的《星际争霸》(StarCraft)、《母巢之战》(Brood War)、《星际争霸Ⅱ》(StarCraft II) 相关商标、原始模型、图标与音频知识产权均归 **Blizzard Entertainment, Inc.** 所有。
+   - 退场约束：该部分资源仅在早期非商业技术研发阶段作数值兼容对照与临时占位（Placeholder）研究，本仓库不向任何第三方授予该部分资产的再分发或商业使用许可，并将按工程路线图全量替换为自有原创资产后清零移除。
+
+--------------------------------------------------------------------------------
+二创标记出处标准模板（Attribution Template）
+--------------------------------------------------------------------------------
+
+如果您基于本项目的代码、原创模型或世界观制作了非商业二创作品、Mod、演示视频或衍生仓库，请在项目简介、README、制作人员名单或视频简介中显著附上以下出处声明（中英文任选其一）：
+
+【中文出处模板】
+本项目为基于《断层前线》(Faultline，作者：wiiwings1988) 的非商业二创作品。
+原项目地址：https://github.com/wiiwings1988/faultline
+源码遵循 PolyForm-Noncommercial-1.0.0 协议，原创美术与设定遵循 CC BY-NC-SA 4.0 协议（禁止任何商业用途）。
+
+[English Attribution Template]
+This is a non-commercial derivative work based on Faultline (《断层前线》) by wiiwings1988.
+Original repository: https://github.com/wiiwings1988/faultline
+Source code licensed under PolyForm-Noncommercial-1.0.0; original art and documentation licensed under CC BY-NC-SA 4.0 (Non-Commercial use only).
+
+--------------------------------------------------------------------------------
+第三方开源软件致谢 (Third-Party Open Source Notices)
+--------------------------------------------------------------------------------
+
+- Three.js (v0.170.0) — https://threejs.org/
+  Copyright (c) 2010-2024 Three.js authors. Licensed under the MIT License (see `assets/THREE-LICENSE.txt`).

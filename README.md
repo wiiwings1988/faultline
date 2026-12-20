@@ -113,6 +113,14 @@ npm run verify
 
 标准开局仅有原始部队，训练开局额外提供三名火蝠。当前挂机败局 3,035 步、经营胜局 2,798 步，已固化为两个公开帧摘要。火蝠每名 100 辉晶、8 秒、2 人口是起测参数。白盒中的机械单位与建筑是首轮集成模型，火蝠使用已交付低模。地表、天气、植被和菌毯已接为独立表现组件，不改变单位属性；英雄与联机未接入。大兵力性能、浏览器矩阵和正式数值平衡仍需实测。
 
+## 许可与二创协议
+
+本项目奉行 **「禁止任何商业用途、欢迎非商业二创、必须标记出处」** 的分层授权规则，完整权利边界与二创署名模板见 [NOTICE](NOTICE)：
+
+- **自研引擎、模拟逻辑与工具源码**（`src/`、`scripts/`、`tools/`、`tests/`、[build.mjs](build.mjs)，不含占位数据包）：采用 **[PolyForm Noncommercial License 1.0.0](LICENSE)**。允许个人研究与非商业修改、分发二创版本，须保留 [NOTICE](NOTICE) 中的 `Required Notice:` 原项目出处，严禁任何形式商用。
+- **自有原创美术、三维模型、地形天气与世界观文档**（`assets/` 自有目录与 `docs/`）：采用 **[CC BY-NC-SA 4.0](LICENSE-ASSETS.md)**（署名-非商业性使用-相同方式共享 4.0 国际许可协议）。二创请显著标明原作者 `wiiwings1988` 与原仓库地址 `https://github.com/wiiwings1988/faultline`，并说明修改情况，不得冒充官方发布或用于商业变现。
+- **开发期临时占位与第三方组件隔离**：仓库内标记 `PLACEHOLDER_SC1` / `PLACEHOLDER_SC2` 的早期开发临时占位目录（`assets/placeholder-sc1/`、`assets/placeholder-sc2/`、`src/presentation/sc2/packs/`）**排除在开源与二创授权之外**，相关经典商标与原始参考资产权利归 Blizzard Entertainment, Inc. 所有，仅作非商业开发期兼容对照并将按计划全量替换为自有原创资产；运行时依赖 Three.js 遵循 [MIT 协议](assets/THREE-LICENSE.txt)。
+
 <!-- LOCAL REFERENCES -->
 
 [一、二代参考与临时占位资产手册](docs/Classic-Reference-Assets.md)　本机 [`参考/`](参考/README.md) 归档 1 代（1.16.1）与 2 代（3.1.4）全量单位数值总表 `catalog.json`、透明 PNG 图标/序列帧、中英语音音效及 CASC 按需提取工具，仅作开发对照与临时 Placeholder。

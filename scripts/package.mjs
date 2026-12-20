@@ -23,7 +23,7 @@ try {
   const requiredDocs=['AGENTS.md','docs/Training-Architecture.md','docs/Faultline-Terrain-Weather.md',weatherNotes,
     'docs/Soldier-Production.md','docs/Soldier-Engineering.md','docs/Combat-Feedback.md',...unitDocs]
   mkdirSync(join(repo,'docs'),{recursive:true})
-  const files=['.github','.gitignore','.gitattributes','package.json','package-lock.json','tsconfig.json','build.mjs',
+  const files=['.github','.gitignore','.gitattributes','LICENSE','LICENSE-ASSETS.md','NOTICE','package.json','package-lock.json','tsconfig.json','build.mjs',
     'UnitShowcase.html','src','tests','scripts','tools','assets',...requiredDocs]
   for(const file of files) cpSync(file,join(repo,file),{recursive:true,filter:p=>!skip.has(basename(p))})
   // Preserve the same relative launcher even before the first build in a clean checkout.
