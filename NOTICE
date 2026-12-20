@@ -1,7 +1,7 @@
-Required Notice: Copyright (c) 2026 wiiwings1988 — 《断层前线》(Faultline) (https://github.com/wiiwings1988/faultline). Noncommercial use and derivative works are permitted under PolyForm-Noncommercial-1.0.0 (code) and CC BY-NC-SA 4.0 (original assets/docs) only; any distribution or derivative work must retain this notice and clearly credit the original project and URL.
+Required Notice: Copyright (c) 2026 wiiwings1988 — 《星际争霸：灰潮回响》(StarCraft: Ashen Echoes) (https://github.com/wiiwings1988/faultline). Noncommercial use and derivative works are permitted under PolyForm-Noncommercial-1.0.0 (code) and CC BY-NC-SA 4.0 (original assets/docs) only; any distribution or derivative work must retain this notice and clearly credit the original project and URL.
 
 ================================================================================
-《断层前线》(Faultline) 产权分层、署名规范与临时占位资产隔离声明 (NOTICE)
+《星际争霸：灰潮回响》(StarCraft: Ashen Echoes) 产权分层、署名规范与临时占位资产隔离声明 (NOTICE)
 ================================================================================
 
 本仓库包含三类权利归属不同的内容，适用范围严格分层如下：
@@ -14,7 +14,7 @@ Required Notice: Copyright (c) 2026 wiiwings1988 — 《断层前线》(Faultlin
 2. 自有原创美术、三维模型、地形天气资产与世界观设定（非商用二创同享许可）
    - 范围：`assets/units/`、`assets/environment/`、`assets/ui/`、`assets/hud/`、`assets/vfx/`、`assets/showcase/` 及 `docs/` 下的全部自有原创设计、模型、贴图与设定文档
    - 协议：**CC BY-NC-SA 4.0**（署名-非商业性使用-相同方式共享 4.0 国际许可协议，详见 `LICENSE-ASSETS.md`）
-   - 商标与名称保留：《断层前线》《Faultline》项目名称与阵营徽记归原作者所有；二创作品请注明“基于《断层前线》的非商业二创”，不得作为官方版本发布。
+   - 商标与名称说明：《灰潮回响》《Ashen Echoes》原创副标题、设定及自有徽记归原作者所有（`StarCraft` / `星际争霸` 注册商标归 Blizzard Entertainment, Inc. 所有）；二创作品请注明“基于《星际争霸：灰潮回响》的非商业二创”，不得作为官方版本发布。
 
 3. 开发期临时占位资产排除声明（不纳入开源/二创授权范围）
    - 范围：`assets/placeholder-sc1/`、`assets/placeholder-sc2/`、`src/presentation/sc2/packs/` 以及源码中标注 `PLACEHOLDER_SC1` 或 `PLACEHOLDER_SC2` 的经典对照与临时占位资源
@@ -28,12 +28,12 @@ Required Notice: Copyright (c) 2026 wiiwings1988 — 《断层前线》(Faultlin
 如果您基于本项目的代码、原创模型或世界观制作了非商业二创作品、Mod、演示视频或衍生仓库，请在项目简介、README、制作人员名单或视频简介中显著附上以下出处声明（中英文任选其一）：
 
 【中文出处模板】
-本项目为基于《断层前线》(Faultline，作者：wiiwings1988) 的非商业二创作品。
+本项目为基于《星际争霸：灰潮回响》(StarCraft: Ashen Echoes，作者：wiiwings1988) 的非商业二创作品。
 原项目地址：https://github.com/wiiwings1988/faultline
 源码遵循 PolyForm-Noncommercial-1.0.0 协议，原创美术与设定遵循 CC BY-NC-SA 4.0 协议（禁止任何商业用途）。
 
 [English Attribution Template]
-This is a non-commercial derivative work based on Faultline (《断层前线》) by wiiwings1988.
+This is a non-commercial derivative work based on StarCraft: Ashen Echoes (《星际争霸：灰潮回响》) by wiiwings1988.
 Original repository: https://github.com/wiiwings1988/faultline
 Source code licensed under PolyForm-Noncommercial-1.0.0; original art and documentation licensed under CC BY-NC-SA 4.0 (Non-Commercial use only).
 

@@ -1,10 +1,10 @@
-# 《断层前线》原创美术、模型与世界观设定许可协议 (CC BY-NC-SA 4.0)
+# 《星际争霸：灰潮回响》(StarCraft: Ashen Echoes) 原创美术、模型与世界观设定许可协议 (CC BY-NC-SA 4.0)
 
 SPDX-License-Identifier: `CC-BY-NC-SA-4.0`
 
 除根目录 [NOTICE](NOTICE) 中明确排除的第三方组件及开发期临时占位资产（`PLACEHOLDER_SC1` / `PLACEHOLDER_SC2`）外，本仓库内的**自有原创美术资产、三维模型、材质贴图、地形与天气视觉资源、界面设计、音效以及世界观与设计设定文档**（包括但不限于 `assets/units/`、`assets/environment/`、`assets/ui/`、`assets/hud/`、`assets/vfx/`、`assets/showcase/` 及 `docs/` 目录下的原创内容），均采用 **知识共享 署名-非商业性使用-相同方式共享 4.0 国际许可协议（Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International）** 进行授权。
 
-版权所有 Copyright (c) 2026 wiiwings1988（《断层前线》/ Faultline 项目组）。保留一切未明示授予的权利。
+版权所有 Copyright (c) 2026 wiiwings1988（《星际争霸：灰潮回响》/ StarCraft: Ashen Echoes 项目组）。保留一切未明示授予的权利。
 
 ---
 
@@ -16,7 +16,7 @@ SPDX-License-Identifier: `CC-BY-NC-SA-4.0`
 
 ### 2. 必须遵守的条件
 - **标记出处（署名 / Attribution — `BY`）**：
-  - 您必须给出清晰、显著的原始出处署名，包含项目名称 **《断层前线》（Faultline）**、原作者 **`wiiwings1988`** 以及官方仓库链接 <https://github.com/wiiwings1988/faultline>；
+  - 您必须给出清晰、显著的原始出处署名，包含项目名称 **《星际争霸：灰潮回响》（StarCraft: Ashen Echoes）**、原作者 **`wiiwings1988`** 以及官方仓库链接 <https://github.com/wiiwings1988/faultline>；
   - 提供本许可协议链接（<https://creativecommons.org/licenses/by-nc-sa/4.0/>），并**明确说明您是否对原始作品作出了修改**；
   - 二创作品须标注“非官方同人/二创”，不得暗示原作者为您或您的使用背书，亦不得冒充官方正版发布。
 - **禁止任何商用行为（非商业性使用 / NonCommercial — `NC`）**：
