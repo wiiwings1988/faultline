@@ -1,5 +1,8 @@
+import {AiDebugControl} from './gm-ai.mjs'
+import {CheatControl} from './gm-cheats.mjs'
 import {DeathControl} from './gm-death.mjs'
 import {MarineControl} from './gm-marine.mjs'
+import {ReaperControl} from './gm-reaper.mjs'
 import {hasRelief,stormRegion} from '../../domain/shared.ts'
 
 /** Environment settings and separate, explicitly labelled match actions. */
@@ -7,7 +10,7 @@ export class EnvironmentControls {
   opened=false
   blocked=false
   disposed=false
-  constructor(parent,configure,snapshot,selectMap,overview,debugDeath,focusStorm,inspectMap,gmUnits,debugMarine){
+  constructor(parent,configure,snapshot,selectMap,overview,debugDeath,focusStorm,inspectMap,gmUnits,debugMarine,reaperDesk,debugAi,debugCheat){
     this.snapshot=snapshot;this.configure=configure
     this.selectMap=selectMap
     this.gmUnits=gmUnits
@@ -61,16 +64,16 @@ export class EnvironmentControls {
 <div id="gm-panel" role="region" aria-labelledby="gm-title" hidden>
   <header><h2 id="gm-title">GM 面板</h2><span>单位与场景</span><button id="gm-close" type="button" aria-label="关闭 GM 面板">×</button></header>
   <details id="gm-roster-panel" open><summary>兵种与配音<span>外观与配音实时切换</span></summary><div class="environment-options">
-    <label for="gm-skin-mode">兵种版本</label><select id="gm-skin-mode"><option value="custom">新做兵种优先（火蝠 07 / 机枪兵 12 B2）</option><option value="sc2">星际 II 原版兵种模型</option></select>
+    <label for="gm-skin-mode">兵种版本</label><select id="gm-skin-mode"><option value="custom">新做兵种优先（含死神 01M）</option><option value="sc2">星际 II 原版兵种模型</option></select>
     <label for="gm-voice-lang">全局配音</label><select id="gm-voice-lang"><option value="zh">中文配音（默认）</option><option value="en">英文原声</option></select>
     <label for="gm-player-race">我方种族</label><select id="gm-player-race"><option value="terran">人类 Terran</option><option value="zerg">异虫 Zerg</option><option value="protoss">星灵 Protoss</option></select>
-    <label for="gm-ai-race">敌方种族</label><select id="gm-ai-race"><option value="terran">电脑 AI · 人类</option><option value="zerg">电脑 AI · 异虫</option><option value="protoss">电脑 AI · 星灵</option></select>
+    <label for="gm-ai-race">敌方电脑</label><select id="gm-ai-race"><option value="none">无电脑 AI（训练待命）</option><option value="terran">电脑 AI · 人类</option><option value="zerg">电脑 AI · 异虫</option><option value="protoss">电脑 AI · 星灵</option></select>
     <label for="gm-roster-rule">对局规则</label><select id="gm-roster-rule"><option value="sc2:custom">星际 II 三族 · 融合新做火蝠 07</option><option value="sc2:sc2">星际 II 三族 · 纯原版兵种规则</option><option value="training:custom">断层前线 · 训练场 01</option><option value="classic:custom">断层前线 · 标准开局</option></select>
     <button id="gm-roster-enter" type="button">切换所选种族与规则（新局）</button>
     <output id="gm-roster-status" aria-live="polite"></output>
   </div></details>
   <details id="environment-map-panel"><summary>地图演练<span>进入将开启新局</span></summary><div class="environment-options">
-    <label for="environment-map">地图演练</label><select id="environment-map"><option value="training">原训练矿区</option><option value="coastal">断潮矿湾 · 双基地演练</option><option value="storm">风暴矿脊 · 四高台</option></select>
+    <label for="environment-map">地图演练</label><select id="environment-map"><option value="ashes">灰烬之地 · 双人白盒训练场</option><option value="coastal">断潮矿湾 · 双基地演练</option><option value="storm">风暴矿脊 · 四高台</option><option value="training">原训练矿区 · 旧平地基线</option></select>
     <button type="button" id="environment-map-load">选择本地地图…</button>
     <input id="environment-map-file" type="file" accept=".scm,.scx,.json,application/json" hidden>
     <output id="environment-map-info" aria-live="polite">SCM、SCX 或 JSON · 2–8 个出生点 · 风暴矿脊风貌</output>
@@ -100,6 +103,10 @@ export class EnvironmentControls {
     this.abort=new AbortController();const options={signal:this.abort.signal}
     if(debugDeath) this.death=new DeathControl(this.panel,debugDeath,options)
     if(debugMarine) this.marine=new MarineControl(this.panel,debugMarine,options)
+    this.controlOptions=options
+    if(reaperDesk)this.attachReaperDesk(reaperDesk)
+    if(debugAi)this.aiDebug=new AiDebugControl(this.panel,debugAi,options)
+    if(debugCheat)this.cheats=new CheatControl(this.panel,debugCheat,options)
     this.toggle.addEventListener('click',()=>this.setOpen(!this.opened),options)
     this.close.addEventListener('click',()=>this.setOpen(false),options)
     const skinSelect=this.root.querySelector('#gm-skin-mode')
@@ -111,7 +118,7 @@ export class EnvironmentControls {
     const unitState=this.gmUnits?.state?.()
     this.pendingRule=unitState?`${unitState.scenario}:${unitState.scenario==='sc2'?unitState.rosterMode:'custom'}`:'sc2:custom'
     this.pendingPlayerRace=unitState?.playerRace??'terran'
-    this.pendingAiRace=unitState?.aiRace??'terran'
+    this.pendingAiRace=unitState?.aiProfile==='none'?'none':(unitState?.aiRace??'terran')
     skinSelect.disabled=!this.gmUnits?.onSkinMode
     langSelect.disabled=!this.gmUnits?.onVoiceLang
     pRaceSelect.disabled=aiRaceSelect.disabled=ruleSelect.disabled=ruleEnter.disabled=!this.gmUnits?.onApplyRoster
@@ -236,13 +243,27 @@ export class EnvironmentControls {
     bind('environment-fog','change','fogVisible',e=>e.checked)
     this.refresh()
   }
+  attachReaperDesk(reaperDesk){
+    if(this.disposed||this.reaper||!reaperDesk)return
+    this.reaper=new ReaperControl(this.panel,reaperDesk,this.controlOptions)
+    const before=this.aiDebug?.root??this.cheats?.root??this.panel.querySelector('#gm-roster-panel')
+    if(before&&before.parentElement===this.panel)this.panel.insertBefore(this.reaper.root,before)
+    this.refresh()
+  }
   openMaps(){
     this.root.querySelector('#environment-map-panel').open=true
     this.setOpen(true,false)
   }
+  openReaper(){
+    this.setOpen(true,false)
+    if(!this.opened||!this.reaper)return
+    this.reaper.root.open=true
+    this.panel.scrollTop=this.reaper.root.getBoundingClientRect().top-this.panel.getBoundingClientRect().top-8
+  }
   setOpen(open,focus=true){
     if(this.disposed)return
     this.opened=!!open&&!this.blocked
+    if(!this.opened)this.reaper?.close()
     this.panel.hidden=!this.opened
     this.toggle.setAttribute('aria-expanded',String(this.opened))
     this.toggle.setAttribute('aria-label',this.opened?'收起 GM 面板':'打开 GM 面板')
@@ -260,7 +281,7 @@ export class EnvironmentControls {
       const activeRule=`${us.scenario}:${us.scenario==='sc2'?us.rosterMode:'custom'}`
       if(this.lastActiveRule!==activeRule){this.pendingRule=activeRule;this.lastActiveRule=activeRule}
       const activePR=us.playerRace??'terran'
-      const activeAR=us.aiRace??'terran'
+      const activeAR=us.aiProfile==='none'?'none':(us.aiRace??'terran')
       if(this.lastActivePR!==activePR){this.pendingPlayerRace=activePR;this.lastActivePR=activePR}
       if(this.lastActiveAR!==activeAR){this.pendingAiRace=activeAR;this.lastActiveAR=activeAR}
       this.root.querySelector('#gm-skin-mode').value=us.skinMode??'custom'
@@ -269,17 +290,20 @@ export class EnvironmentControls {
       this.root.querySelector('#gm-ai-race').value=this.pendingAiRace
       this.root.querySelector('#gm-roster-rule').value=this.pendingRule
       const raceTitle={terran:'人类',zerg:'异虫',protoss:'星灵'}
+      const enemySummary=us.aiProfile==='none'
+        ?`无电脑 AI（${raceTitle[us.aiRace]||'人类'}待命）`
+        :`AI ${raceTitle[us.aiRace]||'人类'}`
       const ruleText=us.scenario==='sc2'
-        ?`当前：星际 II ${raceTitle[activePR]||'人类'} vs AI ${raceTitle[activeAR]||'人类'}（${us.rosterMode==='custom'?'保留自研火蝠 07':'纯原版规则'}）。`
+        ?`当前：星际 II ${raceTitle[activePR]||'人类'} vs ${enemySummary}（${us.rosterMode==='custom'?'保留自研火蝠 07':'纯原版规则'}）。`
         :(us.scenario==='classic'?'当前：断层前线标准开局。':'当前：断层前线训练场 01。')
-      const skinText=us.skinMode==='sc2'?'外观：全星际 II 原版模型':'自有外观 · 火蝠 07 / 机枪兵 12 B2（SC2 原版动作）'
+      const skinText=us.skinMode==='sc2'?'外观：全星际 II 原版模型':'自有外观 · 火蝠 07 / 机枪兵 12 B2 / 死神 01M'
       const langText=us.voiceLang==='en'?'英文配音':'中文配音'
       this.root.querySelector('#gm-roster-status').textContent=`${ruleText} ${skinText} · ${langText}。`
     }
     const map=s.map??'training'
     if(this.lastMap!==map){this.pendingMap=map;this.lastMap=map}
     q('map').value=this.pendingMap
-    q('map-status').textContent=map==='storm'?'风暴矿脊 · 双方各两座基地。下方定位会关闭地形迷雾，敌军仍需侦察。':map==='coastal'?'当前：断潮矿湾。两队各合控两座基地；巨兽/营地/泵站仅作场景标记。':'当前：原训练矿区。风貌切换不重开；地图演练按钮会开启新局。'
+    q('map-status').textContent=map==='ashes'?'当前：灰烬之地（64×64 双人白盒训练场）。双主矿与中央高台坡口，默认坐标白盒。':map==='storm'?'风暴矿脊 · 双方各两座基地。下方定位会关闭地形迷雾，敌军仍需侦察。':map==='coastal'?'当前：断潮矿湾。两队各合控两座基地；巨兽/营地/泵站仅作场景标记。':'当前：原训练矿区。风貌切换不重开；地图演练按钮会开启新局。'
     const relief=hasRelief(map)
     if(map==='local')q('map-status').textContent='本地布局 · 风暴矿脊风貌。定位会关闭地形迷雾，敌军仍需侦察。'
     q('storm-views').hidden=!relief
@@ -290,7 +314,7 @@ export class EnvironmentControls {
     const sc2Capable=!!s.diagnostics?.sc2CreepCapable
     q('creep').disabled=map!=='training'&&!hasLiveCreep&&!sc2Capable
     q('scene').querySelector('[value="terrain"]').textContent=relief?'风暴矿脊':map==='coastal'?'海岸地表':'矿区地表'
-    const scene=s.scene==='terrain'?(map==='local'?'本地布局':map==='storm'?'风暴矿脊':map==='coastal'?'断潮矿湾':'矿区地表'):'坐标白盒'
+    const scene=s.scene==='terrain'?(map==='local'?'本地布局':map==='ashes'?'灰烬之地':map==='storm'?'风暴矿脊':map==='coastal'?'断潮矿湾':'矿区地表'):'坐标白盒'
     const weather={clear:'晴天',rain:'降雨',snow:'降雪',sand:'沙尘暴',wind:'阵风'}[s.weather]??'晴天'
     q('scene').value=s.scene;q('weather').value=s.weather
     q('snow-depth-label').hidden=q('snow-depth-row').hidden=s.weather!=='snow'
@@ -312,11 +336,14 @@ export class EnvironmentControls {
     if(this.opened && view) {
       this.death?.render(view)
       this.marine?.render(view)
+      this.aiDebug?.render(view)
+      this.cheats?.render(view)
+      this.reaper?.render()
     }
     const next=!!blocked
     if(next&&!this.blocked){this.blocked=true;this.setOpen(false,false)}
     else this.blocked=next
     this.root.hidden=next
   }
-  dispose(){if(this.disposed)return;this.disposed=true;this.abort.abort();this.root.remove()}
+  dispose(){if(this.disposed)return;this.reaper?.close();this.disposed=true;this.abort.abort();this.root.remove()}
 }

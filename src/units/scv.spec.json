@@ -1,0 +1,78 @@
+{
+  "id": "scv",
+  "name": "SCV 工程车",
+  "version": 1,
+  "abilities": [],
+  "simulation": {
+    "path": "src/units/sc2-terran.ts",
+    "exports": ["SC2_TERRAN_STATS", "sc2ModelKeyForEntity", "sc2VoiceKeyForKind"]
+  },
+  "runtime": {
+    "kind": "sc2_scv",
+    "variant": "01B",
+    "geometry": "assets/units/sc2_scv/01/SCV-01-Low.glb",
+    "motionSource": "PLACEHOLDER_SC2",
+    "motion": "embedded",
+    "unitsPerMetre": 12.6,
+    "drill": {"length": 0.90, "diameter": 0.524, "anchor": "DrillTip"},
+    "treads": {"offset": 0.69, "width": 0.45, "length": 1.14, "centerZ": -0.121},
+    "icon": "assets/units/sc2_scv/01/portrait.png",
+    "blast": "assets/units/sc2_scv/01/SCV-01-Blast.json",
+    "deaths": {
+      "normal": "Death 03",
+      "blast": ["Death 01", "Death 02", "Death 04"],
+      "fire": "Death 03 + char",
+      "disintegrate": "Death 03 + acid",
+      "eviscerate": "blast + separation",
+      "silentkill": "Death 03 + silent",
+      "electrocute": "Death 03 + shock",
+      "eat": "Death 03 + bite",
+      "squish": "Death 03 + compression"
+    },
+    "lifecycle": {"timeout": "not-applicable", "under_construction": "not-applicable", "salvage": "not-applicable", "remove": "silent"}
+  },
+  "voice": {
+    "kinds": ["sc2_scv"],
+    "key": "scv",
+    "source": "PLACEHOLDER_SC2",
+    "locales": {"zh": "zhTW", "en": "enUS"},
+    "events": {
+      "select": 3,
+      "repeat": 2,
+      "ready": 1,
+      "move": 3,
+      "attack": 3,
+      "stop": {"reuse": "select"},
+      "hold": {"reuse": "select"},
+      "build": {"fallback": "move"},
+      "harvest": {"fallback": "move"},
+      "skillStart": {"notApplicable": "采集、施工、维修按作业指令应答，没有独立施法起手阶段。"},
+      "skillPeak": {"notApplicable": "工程作业没有二次强化阈值。"},
+      "skillCancel": {"notApplicable": "中止施工沿用停止指令应答，没有独立施法取消阶段。"},
+      "skillExhausted": {"notApplicable": "工程车没有技能能量池或强制散热状态。"},
+      "skillReady": {"notApplicable": "工程作业没有技能冷却就绪阶段。"},
+      "enterBunker": {"notApplicable": "SCV 不在地堡允许驻载的步兵列表中。"},
+      "exitBunker": {"notApplicable": "SCV 无法进驻地堡，没有地堡撤出事件。"},
+      "hurt": 3,
+      "death": 5,
+      "burnt": {"reuse": "death"},
+      "exploded": {"reuse": "death"}
+    }
+  },
+  "model": {
+    "unit": "metre",
+    "heightAxis": "+Y",
+    "faceAxis": "+Z",
+    "lods": {
+      "High": {"path": "assets/units/sc2_scv/01/SCV-01-High.glb", "maxTriangles": 140000},
+      "Low": {"path": "assets/units/sc2_scv/01/SCV-01-Low.glb", "maxTriangles": 19000}
+    },
+    "maxMeshes": 640,
+    "maxMaterials": 21,
+    "textureSize": 1024,
+    "teamChannels": ["team"],
+    "anchors": ["DrillTip","WeldTip","Carry"],
+    "clips": {"Stand":2,"Walk":0.999,"Work":1.333,"Walk Gather":0.999,"Stand Gather":2,"Attack":0.999,"Stand 01":1.999,"Fidget":2.999,"Fidget Gather":2.999,"Death 03":3.45},
+    "bounds": {"min":[-1.484,0,-0.950],"max":[1.479,2.68,1.168],"tolerance":0.02}
+  }
+}

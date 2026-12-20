@@ -1,9 +1,24 @@
-import {D, type Kind, type Entity, type RosterMode, type Scenario} from '../domain/shared.ts'
+import {D, MEDIC, type CheatSnapshot, type Kind, type Entity, type HotkeyPreset, type RosterMode, type Scenario} from '../domain/shared.ts'
 import {
-  SC2_TERRAN_STATS, isSc2Kind, isSc2WorkerKind, sc2BuildList, sc2RaceForKind, sc2ResearchList, sc2TrainList, sc2UnitAbilities,
-  type Sc2AbilitySpec,
+  SC2_TERRAN_STATS, SC2_UPGRADES, isSc2Kind, isSc2WorkerKind, sc2BuildList, sc2RaceForKind, sc2ResearchList, sc2TrainList, sc2UnitAbilities,
+  type Sc2AbilitySpec, type Sc2UpgradeSpec,
 } from '../units/sc2-terran.ts'
 import type {Control} from './contracts.ts'
+import {
+  allocateUniqueKey,
+  buildSubmenuKey,
+  buildingAbilityKey,
+  combatOrdersForPreset,
+  medicHealKey,
+  medicOrdersForPreset,
+  orderUnitAbilities,
+  rallyKeyForPreset,
+  researchSlotKey,
+  trainSlotKey,
+  unitAbilityKey,
+  workerOrdersForPreset,
+  workerRootKeys,
+} from './hotkeys.ts'
 
 const orders: Control[] = [
   {key: 'A', id: 'advance', label: '攻击移动', tip: '向目标前进，沿途迎敌'},
@@ -17,6 +32,12 @@ const sc2CombatOrders: Control[] = [
 ]
 const cancel: Control = {key: 'X', id: 'cancel', label: '撤销', tip: '取消施工、研发或撤回队列末项', iconKey: 'cancel'}
 const rally: Control = {key: 'R', id: 'rally', label: '集结点', tip: '设置新单位的集合位置', iconKey: 'rally'}
+const heal: Control = {
+  key: 'Y', id: 'heal', label: '优先治疗',
+  tip: `自动救治受伤的友方地面生物和飞行死神。左键指定优先目标，每秒恢复 ${MEDIC.healingPerSecond} 生命，每 ${MEDIC.hpPerEnergy} 生命消耗 1 能量`,
+}
+
+const FALLBACK_KEYS = ['Q', 'W', 'E', 'R', 'T', 'A', 'S', 'D', 'F', 'G', 'Z', 'C', 'V', 'B', 'Y', 'U', 'I', 'O', 'K', 'N', 'L'] as const
 
 function product(key: string, kind: Kind, info: string): Control {
   const spec = D[kind]
@@ -38,10 +59,13 @@ function product(key: string, kind: Kind, info: string): Control {
   }
 }
 
-function sc2TrainControl(key: string, kind: Kind): Control {
+function sc2TrainControl(key: string, kind: Kind, preset?: HotkeyPreset): Control {
   const spec = D[kind]
-  const gas = isSc2Kind(kind) ? SC2_TERRAN_STATS[kind].gas : (kind === 'firebat' ? 25 : 0)
-  const techHint = isSc2Kind(kind) && SC2_TERRAN_STATS[kind].needsTechLab ? '需科技实验室' : (kind === 'firebat' ? '自研 07 版 · Q 定向平推' : '')
+  const gas = isSc2Kind(kind) ? SC2_TERRAN_STATS[kind].gas : (kind === 'firebat' ? 25 : spec.gas)
+  const medicKey = preset ? medicHealKey(preset) : 'Y'
+  const techHint = isSc2Kind(kind) && SC2_TERRAN_STATS[kind].needsTechLab ? '需科技实验室'
+    : kind === 'firebat' ? '自研 07 版 · Q 定向平推'
+    : kind === 'medic' ? `自动治疗友方地面生物和飞行死神 · ${medicKey} 指定优先目标` : ''
   return {
     key,
     kind,
@@ -58,19 +82,35 @@ function sc2TrainControl(key: string, kind: Kind): Control {
   }
 }
 
-function abilityControl(ab: Sc2AbilitySpec, usedKeys: Set<string>): Control {
-  let k = ab.key
-  if (usedKeys.has(k)) {
-    for (const alt of ['T', 'E', 'F', 'C', 'Z', 'Y', 'G', 'L']) {
-      if (!usedKeys.has(alt)) { k = alt; break }
-    }
+function researchControl(key: string, up: Sc2UpgradeSpec): Control {
+  return {
+    key, id: 'research:' + up.id, label: up.name, iconKey: up.icon,
+    tip: [up.name, up.description, up.cost + ' 晶矿', up.gas + ' 瓦斯', up.time + ' 秒'].filter(Boolean).join(' · '),
   }
-  usedKeys.add(k)
+}
+
+function abilityControl(
+  ab: Sc2AbilitySpec,
+  usedKeys: Set<string>,
+  casters: readonly Entity[],
+  preferredKey = ab.key,
+  freeCast = false,
+): Control {
+  const k = allocateUniqueKey(
+    preferredKey,
+    usedKeys,
+    ['T', 'E', 'F', 'C', 'Z', 'Y', 'G', 'L', 'U', 'I', 'O', 'K', 'N'],
+  )
+  // One eligible unit must satisfy both conditions. A medic's energy cannot fund a Ghost.
+  const cooldown = (u: Entity) => freeCast ? 0 : (u.cooldowns?.[ab.id] ?? 0)
+  const ready = casters.filter(u => cooldown(u) <= 0)
   return {
     key: k,
     id: 'ability:' + ab.id,
     label: ab.name,
     iconKey: ab.icon,
+    ...(!ready.length ? {cooldownSeconds: Math.min(...casters.map(cooldown))}
+      : !freeCast && ab.energy && !ready.some(u => (u.energy ?? 0) >= ab.energy!) ? {energyShortfall: true} : {}),
     tip: [
       ab.name,
       ab.energy ? ab.energy + ' 能量' : '',
@@ -78,6 +118,323 @@ function abilityControl(ab: Sc2AbilitySpec, usedKeys: Set<string>): Control {
       ab.targeting === 'point' ? '左键选择地点' : ab.targeting === 'unit' ? '左键选择目标单位' : '立即生效',
     ].filter(Boolean).join(' · '),
   }
+}
+
+const FREE_TECH_ABILITY_UPGRADES = [
+  'personal_cloaking',
+  'cloaking_field',
+  'warpgate_research',
+  'blink_tech',
+  'psi_storm_tech',
+] as const
+
+function assignBuildingAbilitySlot(abilityId: string, taken: Set<number>): number {
+  const claim = (preferred: number, rowStart = 10): number => {
+    if (!taken.has(preferred)) { taken.add(preferred); return preferred }
+    for (let s = rowStart; s < 15; s++) {
+      if (!taken.has(s)) { taken.add(s); return s }
+    }
+    for (let s = 0; s < 15; s++) {
+      if (!taken.has(s)) { taken.add(s); return s }
+    }
+    return preferred
+  }
+  if (abilityId === 'lift_off' || abilityId === 'land_building') return claim(14, 10)
+  if (abilityId === 'build_tech_lab' || abilityId === 'morph_orbital') return claim(10, 10)
+  if (abilityId === 'build_reactor' || abilityId === 'morph_planetary') return claim(11, 10)
+  if (
+    abilityId === 'morph_lair' || abilityId === 'morph_hive' || abilityId === 'morph_greater_spire' ||
+    abilityId === 'morph_warpgate' || abilityId === 'morph_gateway' ||
+    abilityId === 'lower_depot' || abilityId === 'raise_depot' ||
+    abilityId === 'salvage_bunker' || abilityId === 'uproot_crawler' || abilityId === 'root_crawler'
+  ) {
+    return claim(10, 10)
+  }
+  if (
+    abilityId === 'calldown_mule' || abilityId === 'extra_supplies' ||
+    abilityId === 'scanner_sweep' || abilityId === 'chrono_boost'
+  ) {
+    return claim(5, 5)
+  }
+  return claim(0, 0)
+}
+
+function controlsForPreset(
+  selection: Entity[],
+  rosterMode: RosterMode,
+  mode: string,
+  allEntities: readonly Entity[],
+  upgrades: readonly string[],
+  preset: HotkeyPreset,
+  activeSubgroup?: Kind,
+  cheats?: CheatSnapshot,
+): Control[] {
+  const first = selection[0]
+  if (!first || first.team !== 0) return []
+  if ((first.build ?? 1) < 1) return [cancel]
+
+  if (selection.every(e => e.kind === 'medic')) {
+    return [
+      {...heal, key: medicHealKey(preset), slot: 0},
+      ...medicOrdersForPreset(preset),
+    ]
+  }
+
+  const freeTech = Boolean(cheats?.freeTech)
+  const freeCast = Boolean(cheats?.freeCast)
+  const completedSet = new Set(upgrades)
+  const abilityUpgradeSet = freeTech
+    ? new Set([...upgrades, ...FREE_TECH_ABILITY_UPGRADES])
+    : completedSet
+  const hasLair = freeTech || allEntities.some(
+    a => a.team === 0 && a.hp > 0 && (a.build ?? 1) >= 1 && (a.kind === 'sc2_lair' || a.kind === 'sc2_hive'),
+  )
+
+  // Worker 2-page build submenus (Terran SCV / Zerg Drone / Protoss Probe)
+  if (isSc2WorkerKind(first.kind)) {
+    const race = sc2RaceForKind(first.kind)
+    if (mode === 'menu:basic' || mode === 'menu:advanced') {
+      const list = sc2BuildList(mode === 'menu:basic' ? 'basic' : 'advanced', race)
+      const buildDesc = race === 'zerg'
+        ? '工蜂变异为异虫建筑'
+        : race === 'protoss'
+          ? '探机折跃召唤星灵建筑（放下信标即可离开）'
+          : 'SCV 前往选定地点施工焊接'
+      const used = new Set<string>(['X'])
+      return [
+        ...list.map((item, idx) => {
+          const k = allocateUniqueKey(buildSubmenuKey(item.kind, idx, preset, item.key), used, FALLBACK_KEYS)
+          // Row 1 holds idx 0..3 (Q W E R in Grid), Row 2 holds idx 4..7 (A S D F in Grid)
+          const slot = idx < 4 ? idx : 5 + (idx - 4)
+          return {...product(k, item.kind, buildDesc), slot}
+        }),
+        {key: 'X', id: 'clear', label: '返回上级', tip: '退出建造子菜单（亦可按 Esc）', iconKey: 'cancel'},
+      ]
+    }
+    const wk = workerRootKeys(preset)
+    const basicIcon = race === 'zerg' ? 'hatchery' : race === 'protoss' ? 'nexus' : 'command_center'
+    const advIcon = race === 'zerg' ? 'spire' : race === 'protoss' ? 'robotics_facility' : 'factory'
+    const hasCargo = selection.some(e => (e.cargo ?? 0) > 0 || (e.gasCargo ?? 0) > 0)
+    const isWeldingBuild = first.kind === 'sc2_scv' && selection.some(e => e.order === 'build')
+    return [
+      {key: wk.basic, id: 'menu:basic', slot: 0, label: race === 'zerg' ? '变异基础建筑' : race === 'protoss' ? '折跃基础建筑' : '建造基础建筑', tip: '展开基础经济、补给与兵营/传送门/分裂池建造页', iconKey: basicIcon},
+      {key: wk.advanced, id: 'menu:advanced', slot: 1, label: race === 'zerg' ? '变异高级建筑' : race === 'protoss' ? '折跃高级建筑' : '建造高级建筑', tip: '展开高阶科技与重型单位生产建筑页', iconKey: advIcon},
+      {key: wk.gather, id: 'harvest', slot: 2, label: '采集晶矿/瓦斯', tip: '左键指定晶矿簇或已建成的瓦斯采集建筑', iconKey: 'gather'},
+      ...(first.kind === 'sc2_scv'
+        ? [{key: wk.repair, id: 'ability:repair_target', slot: 3, label: '维修', tip: '左键指定受损机械单位或己方建筑进行维修', iconKey: 'repair'} satisfies Control]
+        : []),
+      ...(isWeldingBuild
+        ? [{key: wk.halt, id: 'halt_build', slot: 4, label: '暂停施工', tip: '让 SCV 脱离当前建筑脚手架，后续可派任意 SCV 右键继续建造', iconKey: 'halt_build'} satisfies Control]
+        : []),
+      ...(hasCargo
+        ? [{key: wk.cargo, id: 'return_cargo', slot: 5, label: '送回资源', tip: '立即将携带的晶矿或高能瓦斯送回最近主基地', iconKey: 'return_cargo'} satisfies Control]
+        : []),
+      ...workerOrdersForPreset(preset),
+    ]
+  }
+
+  // Zerg Larva Morph Menu & Zerg Egg Cancel (prioritize remaining Larvae when rapid-morphing a group!)
+  const hasLarvaInGroup = selection.some(e => e.kind === 'sc2_larva')
+  if (first.kind === 'sc2_larva' || (first.kind === 'sc2_egg' && hasLarvaInGroup && activeSubgroup !== 'sc2_egg')) {
+    const used = new Set<string>(['X'])
+    const morphCards = sc2TrainList('sc2_larva', rosterMode).map((item, idx) => {
+      const k = allocateUniqueKey(trainSlotKey('sc2_larva', item.kind, idx, preset, item.key), used, FALLBACK_KEYS)
+      return {...sc2TrainControl(k, item.kind, preset), slot: idx}
+    })
+    return selection.some(e => e.kind === 'sc2_egg') ? [...morphCards, cancel] : morphCards
+  }
+  if (first.kind === 'sc2_egg') {
+    return [cancel]
+  }
+
+  // Authentic StarCraft II Zerg Hatchery / Lair / Hive Command Card (`方向甲`: Select Larva -> Morph Units)
+  if (
+    (first.kind === 'sc2_hatchery' || first.kind === 'sc2_lair' || first.kind === 'sc2_hive') &&
+    !first.flying
+  ) {
+    const usedKeys = new Set<string>(['X'])
+    const out: Control[] = []
+    const selectedHatches = selection.filter(
+      e => e.kind === 'sc2_hatchery' || e.kind === 'sc2_lair' || e.kind === 'sc2_hive',
+    )
+    const nearbyLarvae = allEntities.filter(
+      a => a.team === 0 && a.kind === 'sc2_larva' && a.hp > 0 &&
+        selectedHatches.some(h => Math.hypot(a.x - h.x, a.y - h.y) < 240),
+    )
+    const allLarvae = allEntities.filter(a => a.team === 0 && a.kind === 'sc2_larva' && a.hp > 0)
+    const larvaCount = nearbyLarvae.length || allLarvae.length
+    const larvaKey = allocateUniqueKey(preset === 'standard' ? 'S' : 'Q', usedKeys, FALLBACK_KEYS)
+    out.push({
+      key: larvaKey,
+      id: 'select_larva',
+      label: '选中幼虫',
+      iconKey: 'sc2_larva',
+      slot: 0,
+      badge: larvaCount,
+      ...(larvaCount === 0 ? {disabledReason: '暂无可用幼虫'} : {}),
+      tip: `选中主巢周边全部幼虫以变异虫群部队（当前可用 ${larvaCount} 只）`,
+    })
+    const queenKey = allocateUniqueKey(preset === 'standard' ? 'Q' : 'W', usedKeys, FALLBACK_KEYS)
+    out.push({...sc2TrainControl(queenKey, 'sc2_queen', preset), slot: 1})
+
+    if (!completedSet.has('pneumatized_carapace') && SC2_UPGRADES.pneumatized_carapace) {
+      const ovSpeedKey = allocateUniqueKey(preset === 'standard' ? 'P' : 'A', usedKeys, FALLBACK_KEYS)
+      out.push({...researchControl(ovSpeedKey, SC2_UPGRADES.pneumatized_carapace), slot: 5})
+    }
+
+    const takenSlots = new Set<number>([0, 1, 5])
+    for (const ab of sc2UnitAbilities(
+      first.kind, false, false, false, 0, abilityUpgradeSet, {hasLair},
+    )) {
+      const pref = preset === 'standard'
+        ? buildingAbilityKey(ab.id, preset, ab.key)
+        : (ab.id === 'morph_lair' || ab.id === 'morph_hive' ? 'Z' : buildingAbilityKey(ab.id, preset, ab.key))
+      const slot = assignBuildingAbilitySlot(ab.id, takenSlots)
+      out.push({...abilityControl(ab, usedKeys, selectedHatches, pref, freeCast), slot})
+    }
+
+    const rk = rallyKeyForPreset(preset, usedKeys)
+    out.push({...rally, key: rk})
+    const hasActiveWork = selection.some(e => (e.queue?.length ?? 0) > 0 || !!e.research || e.order === 'morph')
+    if (hasActiveWork) out.push(cancel)
+    return out
+  }
+
+  // SC2 Structures (uprooted Spine / Spore Crawlers act as mobile units!)
+  if (D[first.kind].building && !first.flying && !first.uprooted) {
+    const usedKeys = new Set<string>(['X'])
+    const takenSlots = new Set<number>()
+    const out: Control[] = []
+
+    const trainItems = sc2TrainList(first.kind, rosterMode)
+    trainItems.forEach((item, idx) => {
+      const k = allocateUniqueKey(trainSlotKey(first.kind, item.kind, idx, preset, item.key), usedKeys, FALLBACK_KEYS)
+      const slot = Math.min(9, idx)
+      takenSlots.add(slot)
+      out.push({...sc2TrainControl(k, item.kind, preset), slot})
+    })
+
+    const addon = first.addonId !== undefined ? allEntities.find(a => a.id === first.addonId) : undefined
+    const parent = first.parentId !== undefined ? allEntities.find(a => a.id === first.parentId) : undefined
+
+    // Authentic StarCraft II Separation (`方向甲`): Tech Lab researches live ONLY on `sc2_tech_lab` itself,
+    // never crowded onto the parent Barracks / Factory / Starport command card.
+    const researches = first.kind === 'sc2_tech_lab'
+      ? sc2ResearchList('sc2_tech_lab', parent?.kind, completedSet, rosterMode)
+      : !SC2_TERRAN_STATS[first.kind as keyof typeof SC2_TERRAN_STATS]?.canHaveAddon
+        ? sc2ResearchList(first.kind, undefined, completedSet, rosterMode)
+        : []
+    researches.forEach((up, idx) => {
+      const pref = researchSlotKey(first.kind, up.id, idx, false, preset, up.key)
+      const rk = allocateUniqueKey(pref, usedKeys, FALLBACK_KEYS)
+      let slot = idx
+      while (takenSlots.has(slot) && slot < 10) slot++
+      takenSlots.add(slot)
+      out.push({...researchControl(rk, up), slot})
+    })
+
+    for (const ab of sc2UnitAbilities(
+      first.kind, !!first.flying, !!first.burrowed, !!addon, first.cargoCount ?? 0, abilityUpgradeSet,
+      {tumorSpent: first.tumorSpent, generatingCreep: first.generatingCreep, uprooted: first.uprooted, hasLair},
+    )) {
+      const pref = buildingAbilityKey(ab.id, preset, ab.key)
+      const slot = assignBuildingAbilitySlot(ab.id, takenSlots)
+      out.push({...abilityControl(ab, usedKeys, selection.filter(u => u.kind === first.kind && !u.flying), pref, freeCast), slot})
+    }
+
+    if (trainItems.length > 0) {
+      const rk = rallyKeyForPreset(preset, usedKeys)
+      out.push({...rally, key: rk})
+    }
+    const armedStructure = isSc2Kind(first.kind) &&
+      (SC2_TERRAN_STATS[first.kind].weapons.length > 0 || (first.kind === 'sc2_bunker' && (first.cargoCount ?? 0) > 0))
+    if (armedStructure) {
+      const ak = allocateUniqueKey('A', usedKeys, FALLBACK_KEYS)
+      const sk = allocateUniqueKey('S', usedKeys, FALLBACK_KEYS)
+      out.push(
+        {key: ak, id: 'advance', label: '攻击', tip: '指定集火目标（亦可强行攻击己方单位或建筑）', iconKey: 'advance'},
+        {key: sk, id: 'stop', label: '停止', tip: '停止当前指定目标，恢复自动迎敌', iconKey: 'stop'},
+      )
+    }
+    const hasActiveWork = selection.some(
+      e => (e.queue?.length ?? 0) > 0 || !!e.research || e.order === 'morph' ||
+        (addon && (addon.build ?? 1) < 1),
+    )
+    if (hasActiveWork) out.push(cancel)
+    return out
+  }
+
+  // Lifted-off flying Terran building
+  if (D[first.kind].building && first.flying) {
+    const moveKey = preset === 'standard' ? 'M' : 'G'
+    const landKey = buildingAbilityKey('land_building', preset, 'L')
+    const usedKeys = new Set<string>([moveKey, 'S'])
+    return [
+      {
+        ...abilityControl(
+          {id: 'land_building', name: '建筑降落', icon: 'land', key: landKey, targeting: 'point'},
+          usedKeys,
+          [first],
+          landKey,
+        ),
+        slot: 14,
+      },
+      {key: moveKey, id: 'move', label: '飞行移动', tip: '飞往指定空域或空闲挂件旁'},
+      {key: 'S', id: 'stop', label: '悬停', tip: '在当前位置悬停'},
+    ]
+  }
+
+  // SC2 Combat & Caster Units — Active Subgroup Card (`Tab` / `Shift + Tab` cycles subgroups)
+  const combatOrders = combatOrdersForPreset(preset)
+  const usedKeys = new Set<string>([...combatOrders.map(o => o.key), 'X'])
+  const focusKind = activeSubgroup && selection.some(e => e.kind === activeSubgroup) ? activeSubgroup : first.kind
+  const focusUnits = selection.filter(e => e.kind === focusKind)
+  const abilityButtons: Control[] = []
+
+  if (focusKind === 'firebat' && focusUnits.some(e => e.firebat)) {
+    const active = focusUnits.some(e => e.firebat?.mode === 'push')
+    const pk = allocateUniqueKey('Q', usedKeys, FALLBACK_KEYS)
+    abilityButtons.push({
+      key: pk,
+      id: 'push',
+      slot: 0,
+      label: active ? '停火' : '定向平推',
+      tip: active ? '提前停火，避免过热' : '火蝠 07 自研技能：左键锁定方向推进，满热强制散热',
+    })
+  } else if (focusKind === 'medic') {
+    const hk = allocateUniqueKey(medicHealKey(preset), usedKeys, FALLBACK_KEYS)
+    abilityButtons.push({...heal, key: hk, slot: 0})
+  } else {
+    // Collect distinct abilities belonging to the active subgroup, while allowing all co-selected
+    // units that share that ability (e.g. Marine + Marauder sharing Stimpack) to count as casters.
+    const focusAbilitySpecs = new Map<string, Sc2AbilitySpec>()
+    for (const unit of focusUnits) {
+      for (const ab of sc2UnitAbilities(
+        unit.kind, !!unit.flying, !!unit.burrowed, false, unit.cargoCount ?? 0, abilityUpgradeSet,
+        {tumorSpent: unit.tumorSpent, generatingCreep: unit.generatingCreep, uprooted: unit.uprooted, hasLair},
+      )) {
+        if (!focusAbilitySpecs.has(ab.id)) focusAbilitySpecs.set(ab.id, ab)
+      }
+    }
+    const orderedSpecs = orderUnitAbilities([...focusAbilitySpecs.values()])
+    orderedSpecs.forEach((ab, slotIdx) => {
+      const casters = selection.filter(unit =>
+        sc2UnitAbilities(
+          unit.kind, !!unit.flying, !!unit.burrowed, false, unit.cargoCount ?? 0, abilityUpgradeSet,
+          {tumorSpent: unit.tumorSpent, generatingCreep: unit.generatingCreep, uprooted: unit.uprooted, hasLair},
+        ).some(item => item.id === ab.id),
+      )
+      const pref = unitAbilityKey(ab.id, slotIdx, preset, ab.key)
+      const k = allocateUniqueKey(pref, usedKeys, FALLBACK_KEYS)
+      const ctrl = abilityControl(ab, new Set<string>(), casters.length ? casters : focusUnits, k, freeCast)
+      abilityButtons.push({...ctrl, key: k, slot: Math.min(14, slotIdx)})
+    })
+  }
+
+  if (selection.some(e => e.order === 'morph')) {
+    return [...abilityButtons, cancel]
+  }
+  return [...abilityButtons, ...combatOrders]
 }
 
 // Both keyboard and HUD consume the same action list.
@@ -88,6 +445,9 @@ export function controls(
   mode = '',
   allEntities: readonly Entity[] = [],
   upgrades: readonly string[] = [],
+  preset?: HotkeyPreset,
+  activeSubgroup?: Kind,
+  cheats?: CheatSnapshot,
 ): Control[] {
   const first = selection[0]
   if (!first || first.team !== 0) return []
@@ -95,6 +455,17 @@ export function controls(
 
   // Legacy Faultline scenarios remain byte-for-byte unchanged
   if (scenario !== 'sc2' && !isSc2Kind(first.kind)) {
+    const support = selection.some(e => e.kind === 'medic') ? [heal] : []
+    if (selection.every(e => e.kind === 'medic')) {
+      return [
+        heal,
+        {key: 'A', id: 'advance', label: '推进', tip: '向指定地点推进，沿途停下救治伤员'},
+        {key: 'M', id: 'move', label: '移动', tip: '移动到指定位置'},
+        {key: 'S', id: 'stop', label: '停止', tip: '停止移动，清除优先目标，恢复自动治疗'},
+        {key: 'D', id: 'hold', label: '坚守', tip: '留在原地，自动治疗范围内的友军'},
+        {key: 'G', id: 'patrol', label: '巡逻', tip: '在起点与目标点之间往返救治'},
+      ]
+    }
     if (first.kind === 'bay' || first.kind === 'hq') {
       const products = first.kind === 'hq'
         ? [product('Q', 'worker', '采集和建造')]
@@ -107,7 +478,7 @@ export function controls(
       return [{
         key: 'Q', id: 'push', label: active ? '停火' : '定向平推',
         tip: active ? '提前停火，避免过热' : '左键确定方向，可空喷预热。右键移动时保持方向',
-      }, ...orders]
+      }, ...support, ...orders]
     }
     if (first.kind === 'worker') {
       return [
@@ -116,19 +487,36 @@ export function controls(
         product('E', 'turret', '自动迎击来敌'),
         product('R', 'hq', '建立新基地'),
         {key: 'G', id: 'harvest', label: '采集', tip: '左键指定辉晶矿'},
+        ...support,
         ...orders.slice(1),
       ]
     }
-    return orders
+    return [...support, ...orders]
   }
 
-  // --- StarCraft II Terran Command Card ---
+  // Modern Dual-Preset SC2 Command Card (`'grid'` = 方案 A 默认 / `'standard'` = 方案 B 星际 II 标准)
+  if (preset) {
+    return controlsForPreset(selection, rosterMode, mode, allEntities, upgrades, preset, activeSubgroup, cheats)
+  }
+
+  // Headless unit-test fallback when no preset was configured on Session
+  const support = selection.some(e => e.kind === 'medic') ? [heal] : []
+  if (selection.every(e => e.kind === 'medic')) {
+    return [
+      heal,
+      {key: 'A', id: 'advance', label: '推进', tip: '向指定地点推进，沿途停下救治伤员'},
+      {key: 'M', id: 'move', label: '移动', tip: '移动到指定位置'},
+      {key: 'S', id: 'stop', label: '停止', tip: '停止移动，清除优先目标，恢复自动治疗'},
+      {key: 'D', id: 'hold', label: '坚守', tip: '留在原地，自动治疗范围内的友军'},
+      {key: 'G', id: 'patrol', label: '巡逻', tip: '在起点与目标点之间往返救治'},
+    ]
+  }
+
   const completedSet = new Set(upgrades)
   const hasLair = allEntities.some(
     a => a.team === 0 && a.hp > 0 && (a.build ?? 1) >= 1 && (a.kind === 'sc2_lair' || a.kind === 'sc2_hive'),
   )
 
-  // Worker 2-page build submenus (Terran SCV / Zerg Drone / Protoss Probe)
   if (isSc2WorkerKind(first.kind)) {
     const race = sc2RaceForKind(first.kind)
     if (mode === 'menu:basic' || mode === 'menu:advanced') {
@@ -160,11 +548,11 @@ export function controls(
       ...(hasCargo
         ? [{key: 'C', id: 'return_cargo', label: '送回资源', tip: '立即将携带的晶矿或高能瓦斯送回最近主基地', iconKey: 'return_cargo'} satisfies Control]
         : []),
+      ...support,
       ...orders.slice(1),
     ]
   }
 
-  // Zerg Larva Morph Menu & Zerg Egg Cancel
   if (first.kind === 'sc2_larva') {
     return sc2TrainList('sc2_larva', rosterMode).map(item => sc2TrainControl(item.key, item.kind))
   }
@@ -172,7 +560,6 @@ export function controls(
     return [cancel]
   }
 
-  // SC2 Structures (uprooted Spine / Spore Crawlers act as mobile units!)
   if (D[first.kind].building && !first.flying && !first.uprooted) {
     const usedKeys = new Set<string>()
     const out: Control[] = []
@@ -189,29 +576,22 @@ export function controls(
       first.kind, !!first.flying, !!first.burrowed, !!addon, first.cargoCount ?? 0, completedSet,
       {tumorSpent: first.tumorSpent, generatingCreep: first.generatingCreep, uprooted: first.uprooted, hasLair},
     )) {
-      out.push(abilityControl(ab, usedKeys))
+      out.push(abilityControl(ab, usedKeys, selection.filter(u => u.kind === first.kind && !u.flying)))
     }
 
-    // Research upgrades (either on this building or its attached Tech Lab)
     const researchHostKind = addon?.kind === 'sc2_tech_lab' ? first.kind : parent?.kind
     const researches = (first.kind === 'sc2_tech_lab' || addon?.kind === 'sc2_tech_lab' || !SC2_TERRAN_STATS[first.kind as keyof typeof SC2_TERRAN_STATS]?.canHaveAddon)
-      ? sc2ResearchList(addon?.kind === 'sc2_tech_lab' ? 'sc2_tech_lab' : first.kind, researchHostKind, completedSet)
+      ? sc2ResearchList(addon?.kind === 'sc2_tech_lab' ? 'sc2_tech_lab' : first.kind, researchHostKind, completedSet, rosterMode)
       : []
     for (const up of researches) {
       let rk = up.key
       if (usedKeys.has(rk)) {
-        for (const alt of ['Z', 'C', 'V', 'G', 'T', 'Y']) {
+        for (const alt of ['Z', 'C', 'G', 'T', 'Y', 'U']) {
           if (!usedKeys.has(alt)) { rk = alt; break }
         }
       }
       usedKeys.add(rk)
-      out.push({
-        key: rk,
-        id: 'research:' + up.id,
-        label: up.name,
-        iconKey: up.icon,
-        tip: `${up.name} · ${up.cost} 晶矿 · ${up.gas} 瓦斯 · ${up.time} 秒`,
-      })
+      out.push(researchControl(rk, up))
     }
 
     if (sc2TrainList(first.kind, rosterMode).length > 0 && !usedKeys.has('R')) {
@@ -226,21 +606,19 @@ export function controls(
     return out
   }
 
-  // Lifted-off flying Terran building
   if (D[first.kind].building && first.flying) {
     const usedKeys = new Set<string>(['M', 'S'])
     return [
       abilityControl(
         {id: 'land_building', name: '建筑降落', icon: 'land', key: 'L', targeting: 'point'},
-        usedKeys,
+        usedKeys, [first],
       ),
       {key: 'M', id: 'move', label: '飞行移动', tip: '飞往指定空域或空闲挂件旁'},
       {key: 'S', id: 'stop', label: '悬停', tip: '在当前位置悬停'},
     ]
   }
 
-  // SC2 Combat & Support Units (including mixed custom Firebat-07 + SC2 Marines/Marauders!)
-  const usedKeys = new Set<string>(['A', 'M', 'S', 'D', 'G'])
+  const usedKeys = new Set<string>(['A', 'M', 'S', 'D', 'G', ...support.map(a => a.key)])
   const abilityButtons: Control[] = []
 
   if (selection.some(e => e.firebat)) {
@@ -254,17 +632,19 @@ export function controls(
     })
   }
 
-  const seenAbilities = new Set<string>()
+  abilityButtons.push(...support)
+  const abilities = new Map<Sc2AbilitySpec, Entity[]>()
   for (const unit of selection) {
     for (const ab of sc2UnitAbilities(
       unit.kind, !!unit.flying, !!unit.burrowed, false, unit.cargoCount ?? 0, completedSet,
       {tumorSpent: unit.tumorSpent, generatingCreep: unit.generatingCreep, uprooted: unit.uprooted, hasLair},
     )) {
-      if (seenAbilities.has(ab.id)) continue
-      seenAbilities.add(ab.id)
-      abilityButtons.push(abilityControl(ab, usedKeys))
+      const casters = abilities.get(ab)
+      if (casters) casters.push(unit)
+      else abilities.set(ab, [unit])
     }
   }
+  for (const [ab, casters] of abilities) abilityButtons.push(abilityControl(ab, usedKeys, casters))
 
   if (selection.some(e => e.order === 'morph')) {
     return [...abilityButtons, cancel]

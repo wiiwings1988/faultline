@@ -4,6 +4,19 @@
   --bottom:min(267.3px,17.522124vw,24.75vh);
   --panel-width:min(572.4px,37.522124vw,53vh);
 }
+html[data-edge-scroll="1"], html[data-edge-scroll="1"] * {
+  cursor:var(--sc-cursor-edge-scroll)!important;
+}
+#environment-controls, #gm-panel {
+  cursor:var(--sc-cursor-arrow,default);
+}
+#environment-controls :is(button:not(:disabled),select,summary,label),
+#gm-panel :is(button:not(:disabled),select,summary,label,input[type="range"],input[type="checkbox"]) {
+  cursor:var(--sc-cursor-hand,pointer)!important;
+}
+#environment-controls button:disabled, #gm-panel button:disabled {
+  cursor:var(--sc-cursor-arrow,default)!important;
+}
 #hud {
   --gold:#ebc586;
   --chalk:#dbdac8;
@@ -16,12 +29,13 @@
   position:absolute;inset:0;pointer-events:none;user-select:none;white-space:nowrap;
   font:600 13px/1.35 "PingFang SC","Microsoft YaHei",system-ui,sans-serif;
   font-variant-numeric:tabular-nums;color:var(--chalk);text-shadow:0 1px 2px #000;
+  cursor:var(--sc-cursor-arrow,default);
 }
 #hud *, #hud *::before, #hud *::after {box-sizing:border-box}
 #hud [hidden] {display:none!important}
 #hud button {
   appearance:none;display:inline-flex;position:relative;align-items:center;justify-content:center;
-  gap:6px;padding:0 10px;border:0;color:inherit;cursor:pointer;font:inherit;text-shadow:inherit;
+  gap:6px;padding:0 10px;border:0;color:inherit;cursor:var(--sc-cursor-hand,pointer);font:inherit;text-shadow:inherit;
   background:#2e2c29 var(--paint) center/100% 100% no-repeat;
   box-shadow:0 2px #090909,0 3px #141514,1px 3px 3px #000a;
   touch-action:manipulation;
@@ -31,13 +45,13 @@
 }
 #hud button.active {box-shadow:inset 0 0 25px #be732845,inset 0 -3px 0 #b68444,0 2px #060705;color:var(--gold)}
 #hud button:active:not(:disabled) {transform:translateY(2px);box-shadow:inset 0 2px 8px #000}
-#hud button:disabled {cursor:default;color:#878575}
+#hud button:disabled {cursor:var(--sc-cursor-arrow,default);color:#878575}
 #hud .stamp {
   width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.75;
   stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 1px 1px #000c);pointer-events:none;
 }
 #hud kbd {font:700 12px/1.3 var(--mono);color:var(--gold);background:#070c09cc;min-width:16px;text-align:center}
-#hud :is(.hud-top,.hud-deck,.hud-modal,.extra-groups button,.factory-panel) {pointer-events:auto}
+#hud :is(.hud-top,.hud-deck,.hud-modal,.hud-left-rail,.extra-groups button,.factory-panel) {pointer-events:auto}
 #hud .hud-top {
   position:absolute;left:0;right:0;top:0;height:var(--top);display:flex;align-items:center;gap:5px;
   padding:0 12px 3px;background:linear-gradient(#191a1bbd,#0a0c0de6),var(--case) center/cover;
@@ -45,6 +59,8 @@
 }
 #hud .logo {display:flex;align-items:center;gap:9px;margin-right:7px}
 #hud .logo .stamp {width:30px;height:30px;color:var(--gold)}
+#hud .logo .hud-race-crest {width:32px;height:32px;object-fit:contain;flex:none;filter:drop-shadow(0 1px 3px #000d);pointer-events:none}
+#hud #hud-pop-glyph {display:inline-flex;align-items:center;justify-content:center}
 #hud .logo b {font-size:17px;letter-spacing:3px;font-weight:850;color:#eee5cf}
 #hud .logo span {color:var(--gold);padding:1px 8px;border-left:1px solid #6d6e60;letter-spacing:1px}
 #hud .hud-top button {height:33px;min-width:35px}
@@ -65,6 +81,7 @@
   transform-origin:left bottom;isolation:isolate;
 }
 #hud .housing {position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:-1}
+#hud .housing-fg {display:none;position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:4}
 #hud .glass {position:absolute;overflow:hidden;background:#050b09;clip-path:polygon(6% 0,96% 0,100% 5%,100% 94%,94% 100%,4% 100%,0 95%,0 6%)}
 #hud .glass canvas {display:block;width:100%;height:100%}
 #hud .glass::after {
@@ -73,8 +90,8 @@
     repeating-linear-gradient(#02070349 0 1px,#0000 1px 3px),radial-gradient(ellipse,#c9d3b00d,#37453808 49%,#05090558 80%,#020406dc);
   box-shadow:inset 0 0 12px #010302dc,inset 0 0 0 1.5px #7b7e60;
 }
-#hud .radar {left:26px;top:27px;width:162px;height:164px;cursor:crosshair}
-#hud #minimap {touch-action:none}
+#hud .radar {left:26px;top:27px;width:162px;height:164px;display:flex;align-items:center;justify-content:center;cursor:var(--sc-cursor-arrow,crosshair)}
+#hud #minimap {width:100%;height:auto;max-width:100%;max-height:100%;flex:0 0 auto;box-shadow:0 0 0 1px #5c6e5259;touch-action:none}
 #hud .hud-groups {position:absolute;top:41px;left:227px;right:607px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:3px}
 #hud .hud-groups button {height:30px;justify-content:space-between;padding:0 8px;gap:3px}
 #hud .hud-groups button b {font:700 13px var(--mono);min-width:12px;text-align:right}
@@ -86,6 +103,115 @@
 #hud.compact[data-panel="production"] .inspector {display:none}
 #hud .extra-groups {position:absolute;left:14px;bottom:calc(var(--bottom) * 1.2 + 8px);display:flex;gap:4px}
 #hud .extra-groups button {height:28px}
+
+/* Top-Left Screen Compact Rail (~ Production Drawer + Tab/Backspace Base + 1..0 Control Groups) */
+#hud[data-scenario="sc2"] :is(.hud-groups,.extra-groups) {
+  display:none!important;
+}
+#hud[data-scenario="sc2"]:not([data-race="zerg"]) .inspector section {
+  top:-27px;
+}
+#hud[data-scenario="sc2"] .inspector-body.squad {
+  overflow:hidden;
+}
+#hud .hud-left-rail {
+  position:absolute;
+  top:calc(var(--top) + 12px);
+  left:12px;
+  z-index:6;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  gap:6px;
+}
+#hud .hud-left-rail .rail-divider {
+  display:block;
+  width:28px;
+  height:1px;
+  margin:2px 0;
+  background:linear-gradient(90deg,transparent,#868371,transparent);
+  pointer-events:none;
+}
+#hud .hud-left-rail button.rail-btn {
+  width:44px;
+  height:44px;
+  padding:0;
+  background-image:var(--square-cast);
+}
+#hud .hud-left-rail .rail-btn i {
+  width:36px;
+  height:36px;
+  padding:3px;
+  background:linear-gradient(#30312b,#0c0e0a);
+  border:1px solid #54544a;
+  display:grid;
+  place-items:center;
+  overflow:hidden;
+}
+#hud .hud-left-rail .rail-btn img {
+  width:100%;
+  height:100%;
+  display:block;
+  object-fit:contain;
+}
+#hud .hud-left-rail .rail-btn .stamp {
+  width:23px;
+  height:23px;
+  color:var(--green);
+}
+#hud .hud-left-rail .rail-btn.empty {
+  opacity:.62;
+}
+#hud .hud-left-rail .rail-btn kbd {
+  position:absolute;
+  left:3px;
+  top:3px;
+  min-width:14px;
+  height:14px;
+  padding:0 2px;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  background:#070c09e6;
+  border:1px solid #6b6e58;
+  color:var(--gold);
+  font:700 10.5px/1 var(--mono);
+  pointer-events:none;
+}
+#hud .hud-left-rail .rail-btn b {
+  position:absolute;
+  right:3px;
+  bottom:3px;
+  min-width:15px;
+  height:15px;
+  padding:0 3px;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  background:#070b08ee;
+  border:1px solid #6b6e58;
+  color:var(--chalk);
+  font:700 11px/1 var(--mono);
+  pointer-events:none;
+}
+#hud .hud-left-rail .rail-btn.active b {
+  background:#3c270bf0;
+  border-color:var(--gold);
+  color:#fff1ca;
+}
+/* Auto-compact when 7+ control groups exist so 1280x800 laptops never touch the bottom-left minimap */
+#hud .hud-left-rail:has(> button:nth-of-type(9)) {
+  gap:3px;
+}
+#hud .hud-left-rail:has(> button:nth-of-type(9)) button.rail-btn {
+  width:36px;
+  height:36px;
+}
+#hud .hud-left-rail:has(> button:nth-of-type(9)) .rail-btn i {
+  width:29px;
+  height:29px;
+  padding:2px;
+}
 #hud .inspector {position:absolute;top:72px;height:125px;left:227px;right:607px}
 #hud .console-screen {left:9px;top:8px;width:95px;height:95px}
 #hud .console-screen i {position:absolute;inset:0;display:grid;place-items:center}
@@ -99,14 +225,19 @@
 #hud .hud-title {display:flex;justify-content:space-between;align-items:center;color:var(--green);height:24px;border-top:1px solid #474941;padding:4px 6px 0}
 #hud .hud-title b {font-size:13px;letter-spacing:1px}
 #hud .hud-title span {color:var(--steel)}
-#hud .totals {position:absolute;left:-111px;bottom:8px;width:98px;text-align:center;color:var(--green);font:700 13px/1 var(--mono);background:#050805}
+#hud .totals {position:absolute;left:-111px;bottom:6px;width:98px;text-align:center;color:var(--green);font:700 12.5px/1 var(--mono);background:#050805}
+#hud .totals label {display:flex;align-items:center;justify-content:center;gap:2px}
+#hud .totals label .sh-readout {font-style:normal;color:#62e0ff}
+#hud .totals label i {font-style:normal;opacity:.55}
 #hud .meter {height:6px;background:#060906;box-shadow:0 1px #354039;position:relative}
 #hud .meter::after {content:"";position:absolute;inset:0;background:repeating-linear-gradient(90deg,#0000 0 8px,#08111299 8px 10px)}
 #hud .meter i {display:block;height:100%;background:linear-gradient(#c4d79f,#71965a)}
 #hud .totals .meter {height:4px;margin-top:2px;outline:1px solid #040605}
+#hud .totals .shield-meter i {background:linear-gradient(#a8f2ff,#2bb6f6)!important}
 #hud .totals .meter i {background-image:linear-gradient(#ffffff47,transparent 35%,#00200044)}
 #hud .totals .meter::after {background:repeating-linear-gradient(90deg,transparent 0 9px,#040605 9px 10px)}
 #hud .meter.heat i {background:linear-gradient(#ffd28e,#cb873e)}
+#hud .meter.energy i {background:linear-gradient(#e2c5ff,#9c78ed)}
 #hud .meter.heat.red-hot i {background:linear-gradient(#ff8a70,#ff3928 48%,#bb201c)}
 #hud .inspector-body {min-height:0;flex:1;display:grid;align-content:center;gap:9px;padding:8px}
 #hud .inspector-body strong {color:var(--gold);font-size:14px}
@@ -118,9 +249,50 @@
 #hud .squad button {width:41px;height:41px;flex:none;background:#0d1511;border:1px solid #424936;box-shadow:none;padding:0}
 #hud .squad button img {height:100%;width:100%;opacity:.92}
 #hud .squad button i {position:absolute;bottom:4px;left:4%;height:3px;width:92%}
+#hud .squad button i.shield {bottom:8px;height:2.5px;outline:1px solid #020810;background:repeating-linear-gradient(90deg,transparent 0 calc(12.5% - 1px),#020810 calc(12.5% - 1px) 12.5%),linear-gradient(90deg,#44d8ff var(--sh,0%),#05111e var(--sh,0%))}
 #hud .squad button i.life {outline:1px solid #040605;background:repeating-linear-gradient(90deg,transparent 0 calc(12.5% - 1px),#040605 calc(12.5% - 1px) 12.5%),linear-gradient(#ffffff47,transparent 35%,#00200044),linear-gradient(90deg,var(--life) var(--hp),#080e09 var(--hp))}
 #hud .squad button i.temp {bottom:0;background:linear-gradient(90deg,var(--heat-color,var(--gold)) var(--heat),#080e09 var(--heat))}
 #hud .squad button.red-hot {--heat-color:#ff3928}
+#hud .squad button.medic,#hud .squad button.caster {--heat-color:#bd99ff}
+#hud .squad button.subgroup-active {
+  border-color:var(--gold);
+  box-shadow:inset 0 0 0 1px var(--gold),0 0 7px rgba(235,176,74,0.34);
+}
+#hud .squad.stacked {
+  gap:4px 5px;
+  padding:3px 4px;
+}
+#hud .squad.stacked button.stack-card {
+  width:42px;
+  height:42px;
+}
+#hud .squad.dense-stacks button.stack-card {
+  width:34px;
+  height:34px;
+}
+#hud .squad button.stack-card em.stack-count {
+  position:absolute;
+  top:1px;
+  right:1px;
+  font-style:normal;
+  padding:0 3px;
+  background:rgba(5,9,7,0.9);
+  border:1px solid rgba(154,148,116,0.55);
+  color:var(--gold);
+  font:700 10.5px/1.2 var(--mono);
+  pointer-events:none;
+}
+#hud[data-race="zerg"] .squad button.stack-card em.stack-count {
+  background:rgba(20,8,10,0.94);
+  border-color:rgba(176,112,76,0.62);
+  border-radius:5px;
+  color:#f5cc8e;
+}
+#hud[data-race="protoss"] .squad button.stack-card em.stack-count {
+  background:rgba(5,12,24,0.92);
+  border-color:rgba(146,122,68,0.65);
+  color:#f3d68e;
+}
 #hud .squad.fireteam {flex-wrap:nowrap;gap:4px;padding:2px;align-items:center}
 #hud .squad.fireteam button {height:80px;flex:1;min-width:0;background:linear-gradient(135deg,#171e18,#090e0b);align-items:start}
 #hud .squad.fireteam img {width:41px;height:41px;margin-top:3px}
@@ -146,14 +318,70 @@
 #hud .order:disabled i {opacity:.38}
 #hud .order.active i {border-color:var(--gold)}
 #hud .functions {width:251px;display:grid;grid-template-rows:81px 32px 30px;gap:5px}
+#hud .functions.sc2-functions {
+  width:251px;
+  height:153px;
+  display:block;
+}
+#hud .sc2-card-grid {
+  width:251px;
+  height:153px;
+  display:grid;
+  grid-template-columns:repeat(5,47px);
+  grid-template-rows:repeat(3,47px);
+  gap:6px 4px;
+}
+#hud .sc2-card-grid button.tile {
+  display:flex;
+  padding:0;
+  width:47px;
+  height:47px;
+  background:none;
+  box-shadow:none;
+}
+#hud .sc2-card-grid .tile span {display:none}
+#hud .sc2-card-grid .tile i {
+  width:47px;
+  height:47px;
+  padding:4px;
+}
+#hud .sc2-card-grid .tile kbd {
+  top:3px;
+  left:4px;
+  font-size:11px;
+}
+#hud .sc2-card-grid .tile i small {
+  bottom:3px;
+  right:3px;
+  font-size:11px;
+}
+#hud .sc2-card-grid .tile i small.count-tag {
+  background:#2d1f09eb;
+  border:1px solid #caa464;
+  color:#ffeab8;
+  padding:0 3px;
+}
+#hud .card-slot-empty,
+#hud .order-slot-empty {
+  display:block;
+  width:100%;
+  height:100%;
+  background:rgba(4,7,6,0.52);
+  border:1px solid rgba(72,74,64,0.34);
+  box-shadow:inset 0 2px 6px rgba(0,0,0,0.72);
+  pointer-events:none;
+}
 #hud .functions nav {display:grid;grid-template-columns:1.1fr 1fr;gap:4px}
 #hud .functions nav button {font-size:14px;justify-content:space-around}
 #hud .telemetry [hidden] {display:none !important}
 #hud .special {display:flex;gap:4px;align-items:center;justify-content:space-evenly}
 #hud .special.dense {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:3px;align-content:center;padding:0 2px}
+#hud .special.dense:has(> .tile:nth-child(11)) {grid-template-columns:repeat(6,minmax(0,1fr))}
+#hud .special.dense:has(> .tile:nth-child(13)) {grid-template-columns:repeat(7,minmax(0,1fr));gap:2px}
 #hud .special.dense button.tile {width:100%;gap:0}
 #hud .special.dense .tile span {display:none}
 #hud .special.dense .tile i {width:38px;height:38px;padding:3px;margin:0 auto}
+#hud .special.dense:has(> .tile:nth-child(13)) .tile i {width:34px;height:34px;padding:3px}
 #hud .special.dense .tile kbd {top:2px;left:3px;font-size:10px}
 #hud .special.dense .tile i small {bottom:1px;right:2px;font-size:10px}
 #hud .sc2-wireframe {width:102px;height:102px;object-fit:contain}
@@ -179,6 +407,7 @@
 #hud .factory-dock header {display:grid;grid-template-columns:130px 1fr;gap:4px}
 #hud .factory-dock .special>span {font-size:12px;color:var(--green);line-height:1.8}
 #hud .factory-dock .special>.add-site {height:44px}
+#hud .factory-dock .special:has(> .tile:nth-child(6)) button.tile {width:52px}
 #hud .factory-panel {
   position:absolute;right:0;bottom:0;height:var(--panel-height);width:424px;
   transform:scale(var(--scale));transform-origin:right bottom;background:#272925 var(--case) center/100% 100%;
@@ -197,6 +426,7 @@
 #hud :is(.factory-panel,.factory-dock) nav kbd {position:absolute;left:5px;top:7px}
 #hud :is(.factory-panel,.factory-dock) nav button {padding-left:17px}
 #hud .catalog {min-height:0;flex:none}
+#hud .catalog:has(> .product-row:nth-child(7)) {max-height:calc(var(--panel-height) - 300px);overflow-y:auto;scrollbar-width:thin}
 #hud .catalog p,#hud .facilities p {background:#0c0f0c;box-shadow:var(--well);padding:16px;margin:0;white-space:normal;color:var(--green)}
 #hud .columns,#hud .product-row {
   display:grid;grid-template-columns:minmax(0,1fr) 46px 115px 42px;align-items:center;
@@ -275,6 +505,87 @@
   max-width:calc(100% - var(--panel-width) - 280px);white-space:normal;text-align:center;
 }
 #hud .hud-message:empty {display:none}
+#hud .hud-cheat-bar {
+  position:absolute;
+  left:50%;
+  bottom:calc(var(--bottom) + 46px);
+  transform:translateX(-50%);
+  z-index:33;
+  display:flex;
+  flex-direction:column;
+  align-items:stretch;
+  gap:6px;
+  width:min(620px,calc(100vw - 36px));
+  padding:8px 13px 9px;
+  background:linear-gradient(180deg,rgba(18,24,26,0.96),rgba(10,14,16,0.98));
+  border:1px solid #9e8250;
+  box-shadow:0 8px 24px rgba(0,0,0,0.75),inset 0 0 0 1px rgba(235,197,134,0.18);
+  pointer-events:auto;
+  user-select:none;
+}
+#hud[data-panel="production"]:not(.quick) .hud-cheat-bar {
+  left:calc((100% - var(--panel-width) - 264px) / 2);
+}
+#hud .hud-cheat-suggest {
+  display:flex;
+  flex-wrap:wrap;
+  gap:5px;
+}
+#hud .hud-cheat-suggest:empty {display:none}
+#hud .hud-cheat-bar .cheat-pill {
+  min-height:22px;
+  padding:2px 8px;
+  border:1px solid rgba(154,132,86,0.52);
+  background:rgba(28,38,40,0.88);
+  box-shadow:none;
+  color:#e2ddca;
+  font-size:11.5px;
+  font-weight:500;
+  border-radius:3px;
+}
+#hud .hud-cheat-bar .cheat-pill:first-child {
+  border-color:#cfa556;
+  color:#ffe4a8;
+}
+#hud .hud-cheat-row {
+  display:flex;
+  align-items:center;
+  gap:10px;
+}
+#hud .hud-cheat-bar .cheat-tag {
+  color:var(--gold);
+  font-weight:700;
+  letter-spacing:.06em;
+  flex-shrink:0;
+}
+#hud .hud-cheat-input {
+  flex:1;
+  min-width:0;
+  border:0;
+  outline:0;
+  background:transparent;
+  color:#f6f1e3;
+  font:600 13.5px/1.35 "DIN Alternate","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+  letter-spacing:.03em;
+  user-select:text;
+  cursor:text!important;
+}
+#hud .hud-cheat-input::placeholder {
+  color:rgba(184,188,176,0.62);
+  font-weight:400;
+}
+#hud .hud-cheat-bar .cheat-hint {
+  color:var(--steel);
+  font-size:11.5px;
+  flex-shrink:0;
+}
+#hud .hud-cheat-bar .cheat-hint kbd {
+  padding:1px 5px;
+  border:1px solid rgba(212,174,114,0.36);
+  background:rgba(8,10,10,0.75);
+  color:var(--gold);
+  font-size:11px;
+}
 #hud .hud-tip {max-width:min(560px,96vw);white-space:normal;z-index:3;color:#e6ddcc}
 #hud .hud-modal {position:absolute;inset:0;display:grid;place-items:center;background:#0b1017a8}
 #hud .hud-modal section {
@@ -328,4 +639,666 @@ html.shell-active {
 html.shell-active #labels {
   display:none;
 }
+
+/* ============================================================================
+ * DISCIPLINED FLAT-TOPPED ZERG BROOD CONSOLE (`#hud[data-race="zerg"]`)
+ * - 1:1 non-stretching horizontal carapace body + 9-slice chitin tablet buttons
+ * - 100% opaque coverage below `#arena` cutoff (`y = 36px`) -> zero grey blocks
+ * - Strict `100x100` (`1:1`) Izsha advisor portrait -> zero face distortion
+ * - Preserved horned Leviathan minimap brood-nest on the left wing
+ * ============================================================================ */
+#hud[data-race="zerg"] {
+  --gold:#e4b370;
+  --chalk:#e3d8cc;
+  --steel:#b29f99;
+  --green:#d4aa74;
+  --well:inset 0 3px 10px #000e,inset 0 0 14px #050103,0 1px 0 rgba(132,84,70,0.32);
+}
+#hud[data-race="zerg"] :is(.housing,.housing-fg) {
+  display:block;
+  inset:-68px 0 0;
+  height:302px;
+}
+
+/* Flat, 100% opaque 1:1 tiled Zerg carapace top bar with subtle lower chitin scale rim */
+#hud[data-race="zerg"] .hud-top {
+  background:#13090b var(--zerg-top-tile,none) 0 0 / 128px 128px repeat;
+  box-shadow:0 3px 8px #000c;
+  isolation:isolate;
+}
+#hud[data-race="zerg"] .hud-top::after {
+  content:"";
+  position:absolute;
+  left:0;
+  right:0;
+  top:19px;
+  height:36px;
+  z-index:-1;
+  pointer-events:none;
+  background:var(--zerg-top-trim,none) 0 0 / 512px 36px repeat-x;
+  filter:drop-shadow(0 3px 5px #000c);
+}
+#hud[data-race="zerg"] .logo b {color:#f0e4d6;text-shadow:0 2px 5px #000}
+#hud[data-race="zerg"] .logo span {border-left-color:rgba(142,96,80,0.32)}
+#hud[data-race="zerg"] .telemetry span+span {border-left-color:rgba(128,84,72,0.28)}
+
+/* Non-stretching 9-slice chitin tablet buttons (`border-image-repeat: round`) */
+#hud[data-race="zerg"] :is(.hud-top,.hud-deck,.extra-groups,.factory-panel) button:not(.order):not(.tile):not(.product):not(.facility):not(.priority) {
+  background:none;
+  box-shadow:none;
+  border:0;
+  outline:none;
+  isolation:isolate;
+  padding-inline:10px;
+  filter:drop-shadow(0 2px 3px #000d);
+}
+#hud[data-race="zerg"] :is(.hud-top,.hud-deck,.extra-groups,.factory-panel) button:not(.order):not(.tile):not(.product):not(.facility):not(.priority)::before {
+  content:"";
+  position:absolute;
+  inset:0;
+  z-index:-1;
+  pointer-events:none;
+  border-style:solid;
+  border-color:transparent;
+  border-width:9px 15px;
+  border-image:var(--zerg-btn-slice,none) 24 34 fill / 9px 15px / 0 round;
+}
+#hud[data-race="zerg"] .hud-groups button {padding-inline:9px}
+#hud[data-race="zerg"] button:hover:not(:disabled),
+#hud[data-race="zerg"] button:focus-visible,
+#hud[data-race="zerg"] button.active {
+  outline:none;
+  box-shadow:none;
+  filter:brightness(1.22) drop-shadow(0 0 6px rgba(232,138,52,0.48));
+  color:#fce4c4;
+}
+#hud[data-race="zerg"] button.active {
+  filter:brightness(1.28) saturate(1.12) drop-shadow(0 0 8px rgba(242,148,54,0.68));
+  color:var(--gold);
+}
+#hud[data-race="zerg"] button:active:not(:disabled) {
+  transform:translateY(1.5px);
+  box-shadow:none;
+}
+#hud[data-race="zerg"] button:disabled {
+  color:#7e6b69;
+  filter:brightness(0.76) saturate(0.75) drop-shadow(0 2px 3px #000b);
+}
+#hud[data-race="zerg"] kbd {
+  background:rgba(12,5,7,0.82);
+  color:#e8b774;
+  border-radius:4px;
+  padding:0 2px;
+}
+
+/* 1:1 square beetle-carapace command pods (never stretched!) */
+#hud[data-race="zerg"] :is(button.order,.hud-left-rail button.rail-btn,.stepper button,.priority) {
+  background:transparent var(--zerg-pod-cast,var(--square-cast)) center / 100% 100% no-repeat;
+  box-shadow:none;
+  outline:none;
+  filter:drop-shadow(0 2px 3px #000d);
+}
+#hud[data-race="zerg"] .priority.active {
+  background-color:transparent;
+  background-blend-mode:normal;
+  color:#ffd694;
+  filter:brightness(1.3) saturate(1.18) drop-shadow(0 0 7px rgba(242,146,52,0.72));
+}
+#hud[data-race="zerg"] :is(.order,.hud-left-rail .rail-btn) i {
+  width:35px;
+  height:35px;
+  border-radius:36% 42% 38% 40% / 40% 36% 42% 38%;
+  background:radial-gradient(circle at 48% 42%,#241115 0%,#090305 100%);
+  border:1px solid rgba(122,78,68,0.44);
+  overflow:hidden;
+}
+#hud[data-race="zerg"] .hud-left-rail .rail-btn b {
+  background:rgba(20,8,10,0.94);
+  border-color:rgba(168,108,74,0.62);
+  border-radius:5px;
+  color:#f4c98a;
+}
+#hud[data-race="zerg"] .hud-left-rail .rail-btn .stamp {color:#e0b278}
+#hud[data-race="zerg"] :is(.card-slot-empty,.order-slot-empty) {
+  background:rgba(8,3,5,0.46);
+  border-color:rgba(116,74,64,0.26);
+  border-radius:13px 16px 14px 12px;
+}
+#hud[data-race="zerg"] .order img {width:31px;height:31px;border-radius:7px}
+#hud[data-race="zerg"] .order kbd {top:3px;left:3px}
+#hud[data-race="zerg"] .order.active i {border-color:#e4b370}
+
+#hud[data-race="zerg"] :is(.special button.tile,.sc2-card-grid button.tile,button.product) {
+  background:none!important;
+  box-shadow:none!important;
+  filter:none!important;
+}
+#hud[data-race="zerg"] :is(.special button.tile,.sc2-card-grid button.tile,button.product)::before {
+  display:none!important;
+}
+#hud[data-race="zerg"] :is(.tile i,.product i) {
+  background:transparent var(--zerg-pod-cast,var(--bezel-cast)) center / 100% 100% no-repeat;
+  box-shadow:none;
+  padding:7px;
+  filter:drop-shadow(0 2px 4px #000d);
+}
+#hud[data-race="zerg"] .sc2-card-grid .tile i {padding:6px}
+#hud[data-race="zerg"] .special.dense .tile i {padding:5px}
+#hud[data-race="zerg"] .special.dense:has(> .tile:nth-child(13)) .tile i {width:34px;height:34px;padding:4px}
+#hud[data-race="zerg"] :is(.tile i,.product i) img {border-radius:28% 34% 30% 26%}
+#hud[data-race="zerg"] .tile.active i {
+  box-shadow:none;
+  filter:brightness(1.26) saturate(1.12) drop-shadow(0 0 8px rgba(242,148,54,0.72));
+}
+
+/* Organic ocular sockets — strict 100x100 1:1 Izsha portrait & approved left minimap socket */
+#hud[data-race="zerg"] .glass {
+  clip-path:none;
+  background:#070304;
+}
+#hud[data-race="zerg"] .glass::after {
+  background:
+    radial-gradient(ellipse at 36% 28%,rgba(232,190,152,0.10) 0%,transparent 44%),
+    repeating-linear-gradient(rgba(10,3,5,0.26) 0 1px,transparent 1px 3px),
+    radial-gradient(ellipse,#d8b38c08,#3c1d1c0a 52%,#09030572 80%,#030102ec 100%);
+  box-shadow:inset 0 0 16px 3px #040102ee;
+}
+#hud[data-race="zerg"] .radar {
+  border-radius:38% 42% 40% 36% / 36% 40% 38% 42%;
+}
+#hud[data-race="zerg"] #minimap {
+  box-shadow:none;
+  border-radius:14px;
+}
+#hud[data-race="zerg"] .radio {
+  top:44px;
+  right:480px;
+  width:120px;
+}
+#hud[data-race="zerg"] .radio .glass {
+  left:10px;
+  top:0;
+  width:100px;
+  height:100px;
+  border-radius:26px;
+}
+#hud[data-race="zerg"] .pilot-light {display:none}
+#hud[data-race="zerg"] .radio .readout {
+  margin:124px 5px 0;
+  height:28px;
+  font-size:13px;
+  letter-spacing:1px;
+  border-radius:10px 13px 12px 9px;
+  background:radial-gradient(ellipse,rgba(22,9,12,0.92),rgba(8,3,5,0.96));
+  box-shadow:inset 0 2px 7px #000e,0 1px 0 rgba(138,90,74,0.34);
+}
+#hud[data-race="zerg"] .console-screen {
+  border-radius:22px;
+  box-shadow:inset 0 0 14px #000f,0 0 0 1.5px rgba(104,64,56,0.48);
+}
+#hud[data-race="zerg"] .console-screen .stamp {color:#cfa674}
+#hud[data-race="zerg"] .console-screen img:not(.sc2-wireframe) {filter:sepia(.48) hue-rotate(-14deg) saturate(.95)}
+
+/* Clean recessed brood cavities */
+#hud[data-race="zerg"] .inspector section {
+  background:radial-gradient(ellipse at 50% 45%,rgba(20,9,12,0.88) 0%,rgba(8,3,5,0.94) 100%);
+  border-radius:12px 16px 14px 11px;
+  padding:5px 8px;
+}
+#hud[data-race="zerg"] .hud-title {border-top-color:rgba(116,74,66,0.38)}
+#hud[data-race="zerg"] .totals {
+  background:rgba(9,4,6,0.88);
+  border-radius:8px 10px 9px 8px;
+  padding:2px 4px;
+}
+#hud[data-race="zerg"] .meter {background:#090406;box-shadow:0 1px rgba(102,64,58,0.55);border-radius:3px;overflow:hidden}
+#hud[data-race="zerg"] .meter:not(.hull-meter):not(.shield-meter) i {background:linear-gradient(#e2b87c,#9e562a)}
+#hud[data-race="zerg"] .meter.heat:not(.red-hot) i {background:linear-gradient(#ebc082,#aa5d2b)}
+
+#hud[data-race="zerg"] .squad:not(.fireteam) button {
+  background:transparent var(--zerg-pod-cast,none) center / 100% 100% no-repeat;
+  border:0;
+  padding:5px;
+  border-radius:12px;
+}
+#hud[data-race="zerg"] .squad:not(.fireteam) button::before {display:none!important}
+#hud[data-race="zerg"] .squad:not(.fireteam) button img {border-radius:7px}
+#hud[data-race="zerg"] .squad.fireteam button {
+  background:radial-gradient(ellipse at 50% 35%,#221115 0%,#0a0406 100%);
+  border:1px solid rgba(122,76,68,0.42);
+  border-radius:12px 15px 13px 11px;
+  box-shadow:inset 0 3px 10px #000d;
+}
+#hud[data-race="zerg"] .squad.fireteam button::before {display:none!important}
+
+#hud[data-race="zerg"] :is(.readout,.hud-guide,.quick-queue,.facility,.catalog p,.facilities p,.stepper) {
+  background:rgba(11,5,7,0.92);
+  border-radius:10px 14px 12px 9px;
+}
+#hud[data-race="zerg"] button.facility:hover:not(:disabled) {
+  box-shadow:var(--well);
+}
+#hud[data-race="zerg"] .product-row {
+  background:radial-gradient(ellipse at 40% 50%,rgba(24,11,14,0.92),rgba(9,4,6,0.95));
+  border-radius:12px 15px 13px 10px;
+}
+
+/* Disciplined 1:1 tiled Zerg carapace `B` Brood Drawer (100% pipe-free bone-vertebrae edge) */
+#hud[data-race="zerg"] .factory-panel {
+  background:#13090c var(--zerg-top-tile,none) 0 0 / 128px 128px repeat;
+  box-shadow:-8px 0 20px #000e;
+}
+#hud[data-race="zerg"] .factory-panel::before {
+  content:"";
+  position:absolute;
+  left:-10px;
+  top:0;
+  bottom:0;
+  width:24px;
+  pointer-events:none;
+  background:var(--zerg-rib-edge,none) center top / 24px 256px repeat-y;
+  filter:drop-shadow(-3px 1px 5px #000d);
+}
+#hud[data-race="zerg"] .factory-panel header {
+  background:rgba(10,4,6,0.92);
+  border-radius:11px 14px 12px 10px;
+}
+#hud[data-race="zerg"] .factory-panel header i {
+  background:linear-gradient(90deg,#d89650 25%,#1b0f10 25% 40%,#a8482c 40% 65%,#170c0d 65% 78%,#7c2b2c 78%);
+  box-shadow:0 0 0 4px #150b0c;
+  border-radius:3px;
+}
+#hud[data-race="zerg"] :is(.factory-panel h3,.plan-controls) {
+  border-top-color:rgba(132,86,74,0.38);
+}
+#hud[data-race="zerg"] :is(.hud-message,.hud-tip) {
+  background:rgba(18,8,11,0.95);
+  border:1px solid rgba(138,88,74,0.52);
+  border-radius:10px 14px 12px 9px;
+  box-shadow:0 5px 14px #000c,inset 0 0 10px #060203;
+  color:#efd2aa;
+}
+/* Zerg In-Game Pause / Manual / Score Modal Overrides (100% pipe-free organic carapace & bone) */
+#hud[data-race="zerg"] .hud-modal {background:rgba(9, 4, 6, 0.78)}
+#hud[data-race="zerg"] :is(.pause-dialog,.score-dialog).v19-boiler-hazard::before {
+  inset:16px;
+  background:#13080b var(--zerg-top-tile,var(--hud-modal-tile,none)) 0 0 / 128px 128px repeat;
+  box-shadow:inset 0 0 34px #040102,inset 0 0 14px #000;
+  border-radius:10px;
+}
+#hud[data-race="zerg"] :is(.pause-dialog,.score-dialog).v19-boiler-hazard::after {
+  border-width:40px;
+  border-image-source:var(--zerg-modal-frame,var(--hud-modal-frame,var(--v19-die-boiler)));
+  border-image-slice:128 128 128 128;
+  border-image-repeat:round;
+}
+#hud[data-race="zerg"] .hud-modal .score-dialog {
+  padding:24px 42px 42px;
+}
+#hud[data-race="zerg"] .hud-modal .score-crown {
+  width:92px;
+  height:92px;
+  padding:12px;
+  margin:-64px auto 10px;
+  border-radius:50%;
+  display:grid;
+  place-items:center;
+  background:
+    var(--zerg-advisor-ring,none) center / 100% 100% no-repeat,
+    radial-gradient(circle,#190b0f 0%,#0b0406 68%,transparent 71%);
+  filter:drop-shadow(0 8px 18px #000f);
+}
+#hud[data-race="zerg"] .hud-modal .score-crown .v19-crest-img {
+  filter:sepia(.38) saturate(1.45) brightness(1.72) contrast(1.12) drop-shadow(0 2px 5px #000f);
+}
+#hud[data-race="zerg"] .hud-modal .score-dialog[data-outcome="defeat"] .score-crown {
+  filter:drop-shadow(0 8px 18px #000f);
+}
+#hud[data-race="zerg"] .hud-modal .score-dialog[data-outcome="victory"] .score-crown .v19-crest-img {
+  filter:sepia(.55) saturate(1.9) brightness(2.05) contrast(1.14) drop-shadow(0 0 12px rgba(244,172,72,0.65));
+}
+#hud[data-race="zerg"] .hud-modal .v19-modal-titleplate {
+  min-height:56px;
+  padding:12px 26px;
+  margin:0 auto 12px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+}
+#hud[data-race="zerg"] .hud-modal .v19-modal-titleplate h2 {
+  margin:0;
+  line-height:1.15;
+}
+#hud[data-race="zerg"] .v19-modal-titleplate.v19-plate-box::before {
+  inset:8px;
+  background:#110709 var(--zerg-top-tile,var(--hud-modal-tile,none)) 0 0 / 180px 180px repeat;
+  box-shadow:inset 0 3px 14px #020001,inset 0 0 8px #000;
+}
+#hud[data-race="zerg"] .v19-modal-titleplate.v19-plate-box::after {
+  border-width:12px 16px;
+  border-image-source:var(--hud-modal-plate,var(--v19-die-plate));
+  border-image-slice:84 84 84 84;
+}
+#hud[data-race="zerg"] .hud-modal .v19-crt {
+  clip-path:none;
+  border-radius:14px 18px 16px 13px;
+  background:linear-gradient(165deg,#0a0406 0%,#14090c 54%,#080304 100%);
+  color:#dfb47c;
+  box-shadow:inset 0 0 20px #040102f5,inset 0 0 0 1.5px rgba(126,86,70,0.62);
+}
+#hud[data-race="zerg"] .hud-modal .v19-crt::after {
+  border-radius:inherit;
+  background:
+    linear-gradient(138deg,rgba(224,192,158,0.09) 0%,rgba(255,236,210,0.02) 28%,transparent 29%),
+    repeating-linear-gradient(180deg,rgba(8,3,4,0.32) 0 1px,transparent 1px 3px),
+    radial-gradient(ellipse at 50% 48%,rgba(218,154,88,0.06) 0%,transparent 60%,rgba(6,2,3,0.78) 100%);
+  box-shadow:inset 0 0 16px #040102ee;
+}
+#hud[data-race="zerg"] .hud-modal .crt-kpis > div {
+  border-inline-color:rgba(214,158,98,0.42);
+  background:
+    linear-gradient(90deg,rgba(214,158,98,0.42) 0 7px,transparent 7px calc(100% - 7px),rgba(214,158,98,0.42) calc(100% - 7px) 100%) 0 0 / 100% 1.5px no-repeat,
+    linear-gradient(90deg,rgba(214,158,98,0.42) 0 7px,transparent 7px calc(100% - 7px),rgba(214,158,98,0.42) calc(100% - 7px) 100%) 0 100% / 100% 1.5px no-repeat,
+    rgba(22,9,12,0.52);
+}
+#hud[data-race="zerg"] .hud-modal .crt-kpis span {color:#d8ad78}
+#hud[data-race="zerg"] .hud-modal .crt-kpis b {
+  color:#fae5c4;
+  text-shadow:0 0 10px rgba(236,166,86,0.38);
+}
+#hud[data-race="zerg"] .hud-modal .crt-side-row {
+  border-color:rgba(178,122,86,0.34);
+  background:rgba(24,10,13,0.58);
+}
+#hud[data-race="zerg"] .hud-modal .crt-side-row:not(.winner) b {color:#ead7c2}
+#hud[data-race="zerg"] .hud-modal .crt-side-row:not(.winner) .crt-outcome {color:#d49e6a}
+#hud[data-race="zerg"] .hud-modal .crt-meter-row {color:#d8ad78}
+#hud[data-race="zerg"] .hud-modal .crt-meter-row b {color:#f4dcc0}
+#hud[data-race="zerg"] .hud-modal .v19-seg-bar {
+  border-color:rgba(176,122,86,0.4);
+  background:rgba(10,4,6,0.78);
+}
+#hud[data-race="zerg"] .hud-modal .v19-seg-bar i {
+  border-color:rgba(148,98,70,0.28);
+  background:rgba(36,16,18,0.48);
+}
+#hud[data-race="zerg"] .hud-modal .v19-seg-bar i.lit {
+  background:linear-gradient(180deg,#f2be78 0%,#b45b28 100%);
+  border-color:#f8d49c;
+  box-shadow:0 0 6px rgba(236,154,68,0.46);
+}
+#hud[data-race="zerg"] .hud-modal .score-col h3 {border-bottom-color:rgba(182,126,88,0.3)}
+#hud[data-race="zerg"] .hud-modal .score-col ul {scrollbar-color:#7c5240 #0b0406}
+#hud[data-race="zerg"] .hud-modal .score-col li {
+  background:rgba(22,9,12,0.6);
+  border-color:rgba(164,112,80,0.24);
+}
+#hud[data-race="zerg"] .hud-modal .hud-help-dl dd {color:#edd6ba}
+#hud[data-race="zerg"] .hud-modal .v19-hazard-collar {
+  background:radial-gradient(ellipse,rgba(78,30,18,0.48),rgba(18,7,9,0.72));
+  border:1px solid rgba(164,102,68,0.42);
+  border-radius:11px 14px 12px 10px;
+}
+#hud[data-race="zerg"] .hud-modal .v19-btn::before {
+  border-width:10px 16px;
+  border-image-source:var(--zerg-btn-slice,var(--hud-key-base,var(--v19-key-iron)));
+  border-image-slice:24 34 fill;
+  border-image-repeat:round;
+  background:none;
+  box-shadow:none;
+  filter:drop-shadow(0 3px 6px #000d);
+}
+#hud[data-race="zerg"] .hud-modal .v19-btn:hover:not(:disabled)::before,
+#hud[data-race="zerg"] .hud-modal .v19-btn:focus-visible::before {
+  filter:brightness(1.18) drop-shadow(0 0 7px rgba(232,142,58,0.45));
+}
+#hud[data-race="zerg"] .hud-modal .v19-btn:is(.amber,.active)::before {
+  border-image-source:var(--zerg-btn-amber,var(--hud-key-accent,var(--v19-key-amber)));
+  border-image-slice:24 34 fill;
+  background:none;
+  box-shadow:none;
+  filter:drop-shadow(0 0 10px rgba(226,136,54,0.38)) drop-shadow(0 3px 7px #000e);
+}
+#hud[data-race="zerg"] .hud-modal .v19-btn:is(.amber,.active):hover:not(:disabled)::before {
+  filter:brightness(1.14) drop-shadow(0 0 12px rgba(242,154,62,0.55));
+}
+
+/* ============================================================================
+ * PROTOSS AIUR FORGED-GOLD & KHAYDARIN CRYSTAL V19 HUD THEME (`#hud[data-race="protoss"]`)
+ * ============================================================================ */
+#hud[data-race="protoss"] {
+  --gold:#e5c57e;
+  --chalk:#dde3ea;
+  --steel:#a2aebc;
+  --green:#8cd0e6;
+  --well:inset 0 0 0 1px #7c683d,inset 0 0 0 3px #080d16,inset 0 3px 9px #000d,0 1px #bba062,0 -1px #04070c;
+}
+#hud[data-race="protoss"] button {
+  background-color:#181f2b;
+  box-shadow:0 2px #04070c,0 3px #0b111c,1px 3px 4px #000c;
+}
+#hud[data-race="protoss"] button:hover:not(:disabled),
+#hud[data-race="protoss"] button:focus-visible,
+#hud[data-race="protoss"] button.active {
+  filter:brightness(1.20);
+  outline:1px solid #dec07a;
+  color:#fff2cf;
+}
+#hud[data-race="protoss"] button.active {
+  box-shadow:inset 0 0 24px #44a8dc3d,inset 0 -3px 0 #d4b268,0 2px #03060b;
+  color:var(--gold);
+}
+#hud[data-race="protoss"] button:disabled {color:#6f7b8a}
+#hud[data-race="protoss"] kbd {background:#060c16d6;color:#e8c882}
+#hud[data-race="protoss"] .hud-top {
+  background:linear-gradient(#131924c8,#070b13eb),var(--case) center/cover;
+  box-shadow:0 2px 8px #02050a88,inset 0 -1px #927944;
+}
+#hud[data-race="protoss"] .logo b {color:#f4ead2}
+#hud[data-race="protoss"] .logo span {border-left-color:#7e693c;color:var(--gold)}
+#hud[data-race="protoss"] .coordinates {color:#c5b082}
+#hud[data-race="protoss"] .telemetry span+span {border-left-color:#3f4b5c}
+#hud[data-race="protoss"] .glass {background:#040912}
+#hud[data-race="protoss"] .glass::after {
+  background:
+    linear-gradient(140deg,#c8e6f822,#e8f8ff08 29%,#fff0 29.5%),
+    repeating-linear-gradient(#0208104f 0 1px,#0000 1px 3px),
+    radial-gradient(ellipse,#9cd8f00d,#1c385208 49%,#03081260 80%,#01040ae2);
+  box-shadow:inset 0 0 13px #01040ae8,inset 0 0 0 1.5px #8e7745;
+}
+#hud[data-race="protoss"] #minimap {box-shadow:0 0 0 1px #7c6a3e66}
+#hud[data-race="protoss"] .console-screen .stamp {color:#8cd0e6}
+#hud[data-race="protoss"] .console-screen img:not(.sc2-wireframe) {filter:sepia(.25) hue-rotate(155deg) saturate(.95)}
+#hud[data-race="protoss"] .inspector section {background:linear-gradient(105deg,#050a13,#0c1422)}
+#hud[data-race="protoss"] .hud-title {border-top-color:#6e5b34}
+#hud[data-race="protoss"] .totals {background:#040810}
+#hud[data-race="protoss"] .meter {background:#040912;box-shadow:0 1px #32465c}
+#hud[data-race="protoss"] .meter:not(.hull-meter):not(.shield-meter) i {background:linear-gradient(#a6e4f8,#3b96c4)}
+#hud[data-race="protoss"] .meter.heat:not(.red-hot) i {background:linear-gradient(#edd08a,#a8823c)}
+#hud[data-race="protoss"] .squad button {background:#09111d;border-color:#5f5539}
+#hud[data-race="protoss"] .squad.fireteam button {background:linear-gradient(135deg,#111c2e,#070c16)}
+#hud[data-race="protoss"] .pilot-light {
+  box-shadow:0 0 0 2px #03060c;
+  background:repeating-linear-gradient(90deg,#5daec9 0 6px,#07101c 6px 7px);
+}
+#hud[data-race="protoss"] :is(.readout,.hud-guide,.quick-queue,.facility,.catalog p,.facilities p,.stepper) {
+  background:#060c16;
+}
+#hud[data-race="protoss"] .product-row {background:linear-gradient(110deg,#050a13,#0e1828)}
+#hud[data-race="protoss"] :is(.order,.hud-left-rail .rail-btn) i {background:linear-gradient(#1b2535,#080d17);border-color:#7d683b}
+#hud[data-race="protoss"] .hud-left-rail .rail-btn b {
+  background:#060d18f0;
+  border-color:#8c7442;
+  color:#f0d28c;
+}
+#hud[data-race="protoss"] :is(.card-slot-empty,.order-slot-empty) {
+  background:rgba(4,9,18,0.52);
+  border-color:rgba(124,104,60,0.32);
+}
+#hud[data-race="protoss"] .tile i, #hud[data-race="protoss"] .product i {
+  background-color:#09111c;
+  box-shadow:1px 3px 4px #02050a;
+}
+#hud[data-race="protoss"] .factory-panel {background-color:#151c28}
+#hud[data-race="protoss"] .factory-panel header {background:#060b14}
+#hud[data-race="protoss"] .factory-panel header i {
+  background:linear-gradient(90deg,#76cde8 28%,#0c1524 28% 44%,#dfc07a 44% 68%,#0c1524 68% 80%,#3c88b5 80%);
+  box-shadow:0 0 0 4px #09111e;
+}
+#hud[data-race="protoss"] :is(.hud-message,.hud-tip) {
+  background:#08101cf2;
+  border-color:#8a7240;
+  color:#f2e4c2;
+}
+#hud[data-race="zerg"] .hud-cheat-bar {
+  background:linear-gradient(180deg,rgba(26,11,14,0.96),rgba(12,5,7,0.98));
+  border-color:#a86a48;
+  box-shadow:0 8px 24px rgba(0,0,0,0.78),inset 0 0 0 1px rgba(228,154,88,0.22);
+}
+#hud[data-race="zerg"] .hud-cheat-bar .cheat-pill {
+  background:rgba(40,18,22,0.9);
+  border-color:rgba(168,106,72,0.52);
+  color:#ead7c8;
+}
+#hud[data-race="zerg"] .hud-cheat-bar .cheat-pill:first-child {
+  border-color:#e4a862;
+  color:#ffe2b8;
+}
+#hud[data-race="protoss"] .hud-cheat-bar {
+  background:linear-gradient(180deg,rgba(8,18,32,0.96),rgba(4,10,20,0.98));
+  border-color:#9e8349;
+  box-shadow:0 8px 24px rgba(0,0,0,0.78),inset 0 0 0 1px rgba(122,208,246,0.24);
+}
+#hud[data-race="protoss"] .hud-cheat-bar .cheat-pill {
+  background:rgba(14,28,48,0.9);
+  border-color:rgba(124,186,218,0.45);
+  color:#d9f0fa;
+}
+#hud[data-race="protoss"] .hud-cheat-bar .cheat-pill:first-child {
+  border-color:#dfc07a;
+  color:#fff2cc;
+}
+/* Protoss In-Game Pause / Manual / Score Modal Overrides */
+#hud[data-race="protoss"] .hud-modal {background:rgba(3, 7, 15, 0.78)}
+#hud[data-race="protoss"] :is(.pause-dialog,.score-dialog).v19-boiler-hazard::before {
+  inset:14px;
+  background:#0d131e var(--hud-modal-tile,none) 0 0 / 216px 216px repeat;
+}
+#hud[data-race="protoss"] :is(.pause-dialog,.score-dialog).v19-boiler-hazard::after {
+  border-width:36px;
+  border-image-source:var(--hud-modal-frame,var(--v19-die-boiler));
+  border-image-slice:136 136 136 136;
+  border-image-repeat:round;
+}
+#hud[data-race="protoss"] .hud-modal .score-dialog {
+  padding:24px 42px 42px;
+}
+#hud[data-race="protoss"] .hud-modal .score-crown {
+  width:92px;
+  height:92px;
+  padding:11px;
+  margin:-64px auto 10px;
+  border-radius:50%;
+  display:grid;
+  place-items:center;
+  background:radial-gradient(circle,#142238 0%,#08101c 68%,#8e7642 70%,#3a2d15 74%,transparent 76%);
+  filter:drop-shadow(0 8px 18px #000f);
+}
+#hud[data-race="protoss"] .hud-modal .score-dialog[data-outcome="defeat"] .score-crown {
+  filter:brightness(.95) drop-shadow(0 8px 18px #000f);
+}
+#hud[data-race="protoss"] .hud-modal .score-dialog[data-outcome="victory"] .score-crown .v19-crest-img {
+  filter:brightness(1.25) drop-shadow(0 0 12px rgba(132,216,255,0.6));
+}
+#hud[data-race="protoss"] .hud-modal .v19-modal-titleplate {
+  min-height:56px;
+  padding:12px 26px;
+  margin:0 auto 12px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+}
+#hud[data-race="protoss"] .hud-modal .v19-modal-titleplate h2 {
+  margin:0;
+  line-height:1.15;
+}
+#hud[data-race="protoss"] .v19-modal-titleplate.v19-plate-box::before {
+  inset:8px;
+  background:#0b1220 var(--hud-modal-tile,none) 0 0 / 180px 180px repeat;
+}
+#hud[data-race="protoss"] .v19-modal-titleplate.v19-plate-box::after {
+  border-width:12px 16px;
+  border-image-source:var(--hud-modal-plate,var(--v19-die-plate));
+  border-image-slice:84 84 84 84;
+}
+#hud[data-race="protoss"] .hud-modal .crt-kpis > div {
+  border-inline-color:rgba(132,208,236,0.42);
+  background:
+    linear-gradient(90deg,rgba(132,208,236,0.42) 0 7px,transparent 7px calc(100% - 7px),rgba(132,208,236,0.42) calc(100% - 7px) 100%) 0 0 / 100% 1.5px no-repeat,
+    linear-gradient(90deg,rgba(132,208,236,0.42) 0 7px,transparent 7px calc(100% - 7px),rgba(132,208,236,0.42) calc(100% - 7px) 100%) 0 100% / 100% 1.5px no-repeat,
+    rgba(6,16,30,0.52);
+}
+#hud[data-race="protoss"] .hud-modal .crt-kpis span {color:#94d4ea}
+#hud[data-race="protoss"] .hud-modal .crt-kpis b {
+  color:#e4f7ff;
+  text-shadow:0 0 10px rgba(124,212,248,0.42);
+}
+#hud[data-race="protoss"] .hud-modal .crt-side-row {
+  border-color:rgba(124,186,218,0.34);
+  background:rgba(7,18,32,0.58);
+}
+#hud[data-race="protoss"] .hud-modal .crt-side-row:not(.winner) b {color:#d8ecf6}
+#hud[data-race="protoss"] .hud-modal .crt-side-row:not(.winner) .crt-outcome {color:#86c6de}
+#hud[data-race="protoss"] .hud-modal .crt-meter-row {color:#94d4ea}
+#hud[data-race="protoss"] .hud-modal .crt-meter-row b {color:#dff5ff}
+#hud[data-race="protoss"] .hud-modal .v19-seg-bar {
+  border-color:rgba(118,184,216,0.4);
+  background:rgba(3,9,18,0.78);
+}
+#hud[data-race="protoss"] .hud-modal .v19-seg-bar i {
+  border-color:rgba(98,162,196,0.28);
+  background:rgba(12,32,52,0.48);
+}
+#hud[data-race="protoss"] .hud-modal .v19-seg-bar i.lit {
+  background:linear-gradient(180deg,#a8ecff 0%,#3c98ca 100%);
+  border-color:#cff5ff;
+  box-shadow:0 0 6px rgba(116,212,250,0.48);
+}
+#hud[data-race="protoss"] .hud-modal .score-col h3 {border-bottom-color:rgba(126,192,224,0.3)}
+#hud[data-race="protoss"] .hud-modal .score-col ul {scrollbar-color:#427394 #050c16}
+#hud[data-race="protoss"] .hud-modal .score-col li {
+  background:rgba(7,18,32,0.6);
+  border-color:rgba(112,176,208,0.24);
+}
+#hud[data-race="protoss"] .hud-modal .hud-help-dl dd {color:#d8f0fa}
+#hud[data-race="protoss"] .hud-modal .v19-crt {
+  background:linear-gradient(165deg,#030812 0%,#081324 54%,#030710 100%);
+  color:#92d4e8;
+  box-shadow:inset 0 0 18px #01050cf2,inset 0 0 0 1.5px #826d3e;
+}
+#hud[data-race="protoss"] .hud-modal .v19-crt::after {
+  background:
+    linear-gradient(138deg,rgba(200,232,248,0.11) 0%,rgba(236,248,255,0.02) 28%,transparent 29%),
+    repeating-linear-gradient(180deg,rgba(2,7,15,0.34) 0 1px,transparent 1px 3px),
+    radial-gradient(ellipse at 50% 48%,rgba(120,204,236,0.06) 0%,transparent 62%,rgba(2,5,12,0.76) 100%);
+  box-shadow:inset 0 0 14px #01040bee,inset 0 0 0 1.5px #8c7543;
+}
+#hud[data-race="protoss"] .hud-modal .v19-hazard-collar {
+  background:linear-gradient(90deg,#121a28,#243248,#121a28);
+  border-color:#9e8349;
+}
+#hud[data-race="protoss"] .hud-modal .v19-btn::before {
+  border-image-source:var(--hud-key-base,var(--v19-key-iron));
+  background:#151d2a;
+}
+#hud[data-race="protoss"] .hud-modal .v19-btn:is(.amber,.active)::before {
+  border-image-source:var(--hud-key-accent,var(--v19-key-amber));
+  background:#5c451a;
+  box-shadow:0 0 14px rgba(226,188,102,0.24),0 3px 8px #000d;
+}
+#hud[data-race="protoss"] .hud-modal .v19-btn:is(.amber,.active) {
+  color:#fff4d4;
+  text-shadow:0 1px 4px #181003,0 0 10px rgba(235,198,112,0.35);
+}
+
 

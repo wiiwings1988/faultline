@@ -61,6 +61,7 @@ export class FieldSurvey {
   readonly rampPoint?:Point
   readonly riverPoint?:Point
   private readonly walk:Uint8Array
+  private readonly flooded:Uint8Array
   private readonly build?:Uint8Array
   private readonly ramps:Uint8Array
   private readonly levels:Uint8Array
@@ -90,6 +91,7 @@ export class FieldSurvey {
     this.rock=new Float32Array(vertices)
     this.direction=new Float32Array(vertices)
     this.walk=data.walk.slice()
+    this.flooded=data.water.slice()
     this.build=data.build?.slice()
     this.ramps=data.ramps.slice()
     this.levels=data.elevation.slice()
@@ -172,7 +174,7 @@ export class FieldSurvey {
 
   fieldAt(x:number,z:number){
     const i=cell(z,this.rows)*this.columns+cell(x,this.columns),a=this.sample(this.direction,x,z)
-    return {bed:this.sample(this.bed,x,z),water,flowX:Math.cos(a),flowZ:Math.sin(a),
+    return {bed:this.sample(this.bed,x,z),water,flooded:!!this.flooded[i],flowX:Math.cos(a),flowZ:Math.sin(a),
       rock:this.sample(this.rock,x,z),grass:this.sample(this.grass,x,z),
       walk:!!this.walk[i],ramp:!!this.ramps[i]}
   }

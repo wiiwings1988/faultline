@@ -1,5 +1,6 @@
-import {D, HZ, isGasExtractorKind, type Entity, type SkinMode} from '../../domain/shared.ts'
-import {SC2_TERRAN_STATS, SC2_UPGRADES, isSc2Kind, isSc2ProtossKind, isSc2WorkerKind, isSc2ZergKind} from '../../units/sc2-terran.ts'
+import {D, HZ, MEDIC, REAPER_AIR_RANGE, isGasExtractorKind, military, type Entity, type Kind, type SkinMode} from '../../domain/shared.ts'
+import {sc2DataUnitForKind} from '../../units/sc2-gamedata.generated.ts'
+import {SC2_SCALE, SC2_TERRAN_STATS, SC2_UPGRADES, isSc2Kind, isSc2ProtossKind, isSc2WorkerKind, isSc2ZergKind} from '../../units/sc2-terran.ts'
 import type {HudView} from '../../application/contracts.ts'
 import firebatReel from '../../../assets/units/firebat/07/portrait.webp'
 import {MarinePortrait} from './marine-portrait.ts'
@@ -34,6 +35,11 @@ const status = (e: Entity) => {
   if (e.powered === false) return '断电'
   if (e.order === 'morph') return '改造'
   if (e.research) return '研发'
+  if (e.kind === 'sc2_reaper' && e.flying) {
+    if (e.aimAir) return '浮游炮对空'
+    if (e.firing) return '双枪俯射'
+    return e.moving ? '飞行' : '悬停'
+  }
   if (e.queue?.length) return '生产'
   if (e.cloaked) return '隐形'
   if (e.burrowed) return '潜地'
@@ -41,7 +47,21 @@ const status = (e: Entity) => {
   if (e.firebat?.mode === 'vent') return '散热'
   if (e.firebat?.mode === 'push') return '平推'
   if (e.firebat?.mode === 'basic') return '连喷'
+  if (e.kind === 'medic') {
+    if (e.healingTarget !== undefined) return '治疗中'
+    if (e.medicTarget !== undefined) return e.moving ? '接近目标' : (e.energy ?? 0) < 1 ? '等待回能' : '优先治疗'
+  }
   return orders[e.order ?? ''] ?? '就绪'
+}
+
+function medicAssignment(e: Entity, frame: HudView['frame']): string {
+  const id = e.healingTarget ?? e.medicTarget
+  const target = id !== undefined && frame.entities.find(u => u.id === id && u.team === e.team)
+  if (target) {
+    const label = e.healingTarget !== undefined ? '治疗' : '优先'
+    return `${label} · ${D[target.kind].name}　${Math.ceil(target.hp)}/${target.maxHp ?? D[target.kind].hp}`
+  }
+  return `自动治疗 · 范围 ${MEDIC.range} · 每秒 ${MEDIC.healingPerSecond}`
 }
 
 /** Supports Firebat 07 reel, Marine 047 expressive comms receiver, Striker scanner, and SC2 dynamic wireframes. */
@@ -128,6 +148,7 @@ class Portrait {
 }
 
 function unitDescription(e: Entity): string {
+  if (e.kind === 'sc2_reaper' && e.flying) return '飞羽系统 · 轻甲 · 生物 · 护甲 ' + (e.armor ?? 0)
   if (descriptions[e.kind]) return descriptions[e.kind]
   if (!isSc2Kind(e.kind)) return ''
   const spec = SC2_TERRAN_STATS[e.kind]
@@ -142,6 +163,10 @@ function unitDescription(e: Entity): string {
 
 function readout(e: Entity): string {
   const d = D[e.kind]
+  if (e.kind === 'sc2_reaper' && e.flying) {
+    return '对地 ' + d.range / SC2_SCALE + ' 格　对空 ' + REAPER_AIR_RANGE / SC2_SCALE + ' 格'
+  }
+  if (e.kind === 'medic') return `能量 ${Math.floor(e.energy ?? 0)} / ${e.maxEnergy ?? MEDIC.energyMax}`
   if (e.firebat) {
     const timer = e.firebat.mode === 'vent' ? ' · ' + e.firebat.timer.toFixed(1) + 's' : ''
     if (heatBar(e.firebat) === 1) return '满热 100%' + timer
@@ -165,7 +190,7 @@ function readout(e: Entity): string {
   return '战术待命'
 }
 
-function detail(e: Entity, skinMode: SkinMode): string {
+function detail(e: Entity, skinMode: SkinMode, frame: HudView['frame']): string {
   const pct = e.build ?? 1
   const queue = e.queue ?? []
   if (pct < 1) {
@@ -207,6 +232,11 @@ function detail(e: Entity, skinMode: SkinMode): string {
     const pIcons = e.passengers.map(k => icon(k, skinMode)).join('')
     return '<strong>' + readout(e) + '</strong><div class="passenger-strip">' + pIcons + '</div>'
   }
+  if (e.kind === 'medic') {
+    const energy = percent((e.energy ?? 0) / (e.maxEnergy ?? MEDIC.energyMax))
+    return '<strong>' + readout(e) + '</strong><div class="meter energy"><i style="width:' + energy +
+      '"></i></div><small>' + medicAssignment(e, frame) + '</small>'
+  }
   if (e.firebat) {
     const hot = isRedHot(e.firebat.heat) ? 'red-hot' : ''
     return '<strong class="' + hot + '">' + readout(e) + '</strong>' +
@@ -215,12 +245,35 @@ function detail(e: Entity, skinMode: SkinMode): string {
   return '<strong>' + readout(e) + '</strong><small>' + unitDescription(e) + '</small>'
 }
 
-function unitButton(e: Entity, i: number, detailed: boolean, skinMode: SkinMode): string {
+function stableKindRank(kind: Kind): number {
+  const dataUnit = sc2DataUnitForKind(kind)
+  if (dataUnit) return dataUnit.subgroupPriority
+  if (kind === 'firebat') return 82
+  if (kind === 'medic') return 78
+  if (kind === 'sc2_ghost' || kind === 'sc2_raven') return 89
+  if (military({kind})) return 60
+  if (!D[kind].building) return 12
+  return 5
+}
+
+function unitButton(e: Entity, i: number, detailed: boolean, skinMode: SkinMode, subgroupActive = false): string {
   const name = D[e.kind].name + ' ' + (i + 1)
   const text = detailed ? '<span>0' + (i + 1) + '</span><b></b><small></small>' : ''
-  return '<button data-action="focus:' + e.id + '" aria-label="' + name + '">' +
-    (icon(e.kind, skinMode) || glyph(e.kind)) + text + '<i class="life"></i><i class="temp"></i></button>'
+  const cls = [e.kind === 'medic' ? 'medic' : '', subgroupActive ? 'subgroup-active' : ''].filter(Boolean).join(' ')
+  return '<button data-action="focus:' + e.id + '" aria-label="' + name + '"' + (cls ? ' class="' + cls + '"' : '') + '>' +
+    (icon(e.kind, skinMode) || glyph(e.kind)) + text + '<i class="shield" hidden></i><i class="life"></i><i class="temp"></i></button>'
 }
+
+function stackButton(kind: Kind, count: number, skinMode: SkinMode, subgroupActive = false): string {
+  const name = D[kind].name
+  const tip = `${name} × ${count}　单击切换该兵种技能卡 · 双击或 Ctrl+单击单独选中 · Shift+单击剔除此兵种`
+  const cls = ['stack-card', kind === 'medic' ? 'medic' : '', subgroupActive ? 'subgroup-active' : ''].filter(Boolean).join(' ')
+  return `<button data-action="stack:${kind}" aria-label="${name} × ${count}" data-tip="${tip}" class="${cls}">` +
+    (icon(kind, skinMode) || glyph(kind)) +
+    `<em class="stack-count">×${count}</em><i class="shield" hidden></i><i class="life"></i><i class="temp" hidden></i></button>`
+}
+
+const STACK_THRESHOLD = 14
 
 export class Inspector {
   private portrait: Portrait
@@ -230,83 +283,176 @@ export class Inspector {
   private lastSelection = ''
   private lastDetail = ''
   private buttons: HTMLButtonElement[] = []
+  private stackKinds: Kind[] = []
   private bars: HTMLElement
   private health: HTMLElement
+  private shieldMeter: HTMLElement
+  private shieldFill: HTMLElement
   private healthFill: HTMLElement
 
   constructor(host: HTMLElement) {
     host.innerHTML = '<div class="console-screen glass"><canvas width="128" height="128"></canvas><i></i></div>' +
       '<section><div class="hud-title"><b></b><span></span></div><div class="totals"><label></label>' +
-      '<div class="meter"><i></i></div></div><div class="inspector-body"></div></section>'
+      '<div class="meter shield-meter" hidden><i></i></div><div class="meter hull-meter"><i></i></div></div><div class="inspector-body"></div></section>'
     this.portrait = new Portrait(host.querySelector('.console-screen')!)
     this.title = host.querySelector('b')!
     this.state = host.querySelector('span')!
     this.stats = host.querySelector('.inspector-body')!
     this.bars = host.querySelector('.totals')!
     this.health = this.bars.querySelector('label')!
-    this.healthFill = this.bars.querySelector('i')!
+    this.shieldMeter = this.bars.querySelector('.shield-meter')!
+    this.shieldFill = this.bars.querySelector('.shield-meter i')!
+    this.healthFill = this.bars.querySelector('.hull-meter i')!
   }
 
-  render({selection, frame, skinMode}: HudView): void {
-    const e = selection.find(s => s.kind === 'firebat' || s.kind === 'sc2_firebat') ?? selection[0]
+  render({selection, frame, skinMode, scenario, activeSubgroup, subgroupCount}: HudView): void {
+    const mixed = (subgroupCount ?? 0) > 1
+    const stacked = scenario === 'sc2' && selection.length > STACK_THRESHOLD
+    const e = (activeSubgroup ? selection.find(s => s.kind === activeSubgroup) : undefined)
+      ?? selection.find(s => s.kind === 'firebat' || s.kind === 'sc2_firebat')
+      ?? selection[0]
     this.portrait.render(e, frame, skinMode)
-    const signature = skinMode + '|' + (selection.map(s => s.id + ':' + s.kind).join(',') || '-')
+
+    let orderedStackKinds: Kind[] = []
+    const byKind = new Map<Kind, Entity[]>()
+    if (stacked) {
+      for (const u of selection) {
+        const arr = byKind.get(u.kind)
+        if (arr) arr.push(u)
+        else byKind.set(u.kind, [u])
+      }
+      // Keep canonical priority order so clicking a stack button highlights it in place without jumping under the cursor
+      orderedStackKinds = [...byKind.keys()].sort((a, b) => stableKindRank(b) - stableKindRank(a) || a.localeCompare(b))
+    }
+
+    const sigBody = stacked
+      ? 'stack:' + orderedStackKinds.map(k => `${k}:${byKind.get(k)!.length}`).join(',')
+      : selection.map(s => s.id + ':' + s.kind).join(',') || '-'
+    const signature = [skinMode, scenario, activeSubgroup ?? '-', sigBody].join('|')
     if (this.lastSelection !== signature) {
       this.lastSelection = signature
       this.lastDetail = ''
       const squad = selection.length > 1
       this.stats.classList.toggle('squad', squad)
-      const detailed = squad && selection.length <= 3 && selection.every(u => u.firebat)
+      this.stats.classList.toggle('stacked', stacked)
+      this.stats.classList.toggle('dense-stacks', stacked && orderedStackKinds.length > 14)
+      const detailed = !stacked && squad && selection.length <= 3 && selection.every(u => u.firebat)
       this.stats.classList.toggle('fireteam', detailed)
-      this.stats.innerHTML = squad ? selection.map((u, i) => unitButton(u, i, detailed, skinMode)).join('') : ''
+      this.stats.innerHTML = !squad
+        ? ''
+        : stacked
+          ? orderedStackKinds.map(k => stackButton(k, byKind.get(k)!.length, skinMode, k === activeSubgroup)).join('')
+          : selection.map((u, i) => unitButton(u, i, detailed, skinMode, mixed && u.kind === activeSubgroup)).join('')
       this.buttons = Array.from(this.stats.querySelectorAll('button'))
+      this.stackKinds = stacked ? orderedStackKinds : []
       this.bars.hidden = !e
-      const mixed = e && selection.some(s => s.kind !== e.kind)
+      const isMixed = e && selection.some(s => s.kind !== e.kind)
       const unitTitle = !e ? '战区待命' : (e.kind === 'firebat' && skinMode === 'sc2' ? '火蝠（原版外观）' : D[e.kind].name)
-      this.title.textContent = !e ? '战区待命' : (mixed ? '混合编队' : unitTitle) + (squad ? ' × ' + selection.length : '')
+      this.title.textContent = !e
+        ? '战区待命'
+        : isMixed
+          ? `混合编队 × ${selection.length} · ${unitTitle}`
+          : unitTitle + (squad ? ' × ' + selection.length : '')
     }
-    const next = !e ? '' : selection.length > 1 && selection.some(s => status(s) !== status(e)) ? '编队' : status(e)
+    const next = !e ? '' : mixed && scenario === 'sc2' ? 'Tab 切兵种' : selection.length > 1 && selection.some(s => status(s) !== status(e)) ? '编队' : status(e)
     if (this.state.textContent !== next) this.state.textContent = next
     if (e) {
       const hp = selection.reduce((sum, u) => sum + Math.ceil(u.hp), 0)
       const full = selection.reduce((sum, u) => sum + (u.maxHp ?? D[u.kind].hp), 0)
       const sh = selection.reduce((sum, u) => sum + Math.ceil(u.shields ?? 0), 0)
       const fullSh = selection.reduce((sum, u) => sum + (u.maxShields ?? 0), 0)
-      const label = fullSh > 0 ? `护盾 ${sh}/${fullSh} · 生命 ${hp}/${full}` : `${hp} / ${full}`
-      if (this.health.textContent !== label) this.health.textContent = label
-      const ratio = (hp + sh) / Math.max(1, full + fullSh)
-      this.healthFill.style.width = percent(ratio)
-      this.healthFill.style.backgroundColor = fullSh > 0 && sh > 0 ? '#34d2ff' : healthColor(hp / Math.max(1, full))
+      if (fullSh > 0) {
+        const html = `<em class="sh-readout">${sh}</em><i>/</i><span>${hp}</span>`
+        if (this.health.innerHTML !== html) this.health.innerHTML = html
+        this.shieldMeter.hidden = false
+        this.shieldFill.style.width = percent(sh / Math.max(1, fullSh))
+      } else {
+        const label = `${hp} / ${full}`
+        if (this.health.textContent !== label) this.health.textContent = label
+        this.shieldMeter.hidden = true
+      }
+      this.healthFill.style.width = percent(hp / Math.max(1, full))
+      this.healthFill.style.backgroundColor = healthColor(hp / Math.max(1, full))
     }
-    if (this.buttons.length) {
+    if (this.buttons.length && this.stackKinds.length) {
+      this.buttons.forEach((button, i) => {
+        const k = this.stackKinds[i]
+        const members = byKind.get(k) ?? []
+        if (!members.length) return
+        const hpSum = members.reduce((s, u) => s + Math.ceil(u.hp), 0)
+        const maxSum = members.reduce((s, u) => s + (u.maxHp ?? D[u.kind].hp), 0)
+        const shSum = members.reduce((s, u) => s + Math.ceil(u.shields ?? 0), 0)
+        const maxShSum = members.reduce((s, u) => s + (u.maxShields ?? 0), 0)
+        const hpRatio = hpSum / Math.max(1, maxSum)
+        const hpPct = percent(hpRatio)
+        const shPct = maxShSum > 0 ? percent(shSum / maxShSum) : '0%'
+        const hasHeat = members.some(u => u.firebat)
+        const hasEnergy = !hasHeat && members.some(u => (u.maxEnergy ?? 0) > 0)
+        const meter = hasHeat
+          ? heatPercent(Math.max(...members.map(u => u.firebat ? heatBar(u.firebat) : 0))) + '%'
+          : hasEnergy
+            ? percent(members.reduce((s, u) => s + (u.energy ?? 0), 0) / Math.max(1, members.reduce((s, u) => s + (u.maxEnergy ?? 0), 0)))
+            : '0%'
+        const redHot = hasHeat && members.some(u => u.firebat && isRedHot(u.firebat.heat))
+        const tag = `${members.length}:${hpSum}/${maxSum}:${shSum}/${maxShSum}:${meter}:${redHot ? 1 : 0}`
+        if (button.dataset.reading !== tag) {
+          button.dataset.reading = tag
+          button.style.setProperty('--hp', hpPct)
+          button.style.setProperty('--life', healthColor(hpRatio))
+          const shBar = button.querySelector<HTMLElement>('.shield')
+          if (shBar) {
+            shBar.hidden = maxShSum <= 0
+            if (maxShSum > 0) button.style.setProperty('--sh', shPct)
+          }
+          const tempBar = button.querySelector<HTMLElement>('.temp')
+          if (tempBar) tempBar.hidden = !hasHeat && !hasEnergy
+          button.classList.toggle('red-hot', redHot)
+          button.classList.toggle('caster', hasEnergy && k !== 'medic')
+          button.style.setProperty('--heat', meter)
+        }
+      })
+    } else if (this.buttons.length) {
       this.buttons.forEach((button, i) => {
         const u = selection[i]
         const maxU = u.maxHp ?? D[u.kind].hp
         const hp = percent(u.hp / Math.max(1, maxU))
-        const heat = u.firebat ? heatPercent(heatBar(u.firebat)) + '%' : '0%'
-        const tag = Math.ceil(u.hp) + '/' + maxU + '/' + heat
+        const maxShU = u.maxShields ?? 0
+        const shPct = maxShU > 0 ? percent((u.shields ?? 0) / maxShU) : '0%'
+        const meter = u.firebat ? heatPercent(heatBar(u.firebat)) + '%'
+          : u.kind === 'medic' ? percent((u.energy ?? 0) / (u.maxEnergy ?? MEDIC.energyMax)) : '0%'
+        const tag = Math.ceil(u.hp) + '/' + maxU + '/' + Math.ceil(u.shields ?? 0) + '/' + maxShU + '/' + meter
         if (button.dataset.reading !== tag) {
           button.dataset.reading = tag
           button.style.setProperty('--hp', hp)
           button.style.setProperty('--life', healthColor(u.hp / Math.max(1, maxU)))
-          button.querySelector<HTMLElement>('.temp')!.hidden = !u.firebat
+          const shBar = button.querySelector<HTMLElement>('.shield')
+          if (shBar) {
+            shBar.hidden = maxShU <= 0
+            if (maxShU > 0) button.style.setProperty('--sh', shPct)
+          }
+          button.querySelector<HTMLElement>('.temp')!.hidden = !u.firebat && u.kind !== 'medic'
           button.classList.toggle('red-hot', !!u.firebat && isRedHot(u.firebat.heat))
-          button.style.setProperty('--heat', heat)
+          button.style.setProperty('--heat', meter)
           const value = button.querySelector('b')
           if (value) value.textContent = String(Math.ceil(u.hp))
         }
         const temp = button.querySelector('small')
         if (temp && u.firebat) {
-          const energy = u.firebat.mode === 'vent' && heat !== '100%' ? u.firebat.timer.toFixed(1) + 's' : heat
+          const energy = u.firebat.mode === 'vent' && meter !== '100%' ? u.firebat.timer.toFixed(1) + 's' : meter
           if (temp.textContent !== energy) temp.textContent = energy
         }
-        const tip = [D[u.kind].name, status(u), Math.ceil(u.hp) + ' / ' + maxU,
-          u.firebat ? readout(u) : ''].join('　')
+        const shTip = maxShU > 0 ? `护盾 ${Math.ceil(u.shields ?? 0)}/${maxShU}` : ''
+        const tip = [D[u.kind].name, status(u), shTip, Math.ceil(u.hp) + ' / ' + maxU,
+          u.firebat || u.kind === 'medic' ? readout(u) : '',
+          u.kind === 'medic' ? medicAssignment(u, frame) : ''].filter(Boolean).join('　')
         if (button.dataset.tip !== tip) button.dataset.tip = tip
       })
       return
     }
-    const info = e ? detail(e, skinMode) : '<strong>左键点选或框选部队</strong><small>H　查看指挥手册</small>'
+    const emptyHint = scenario === 'sc2'
+      ? '<strong>左键点选或框选部队</strong><small>F12 查看指挥手册 · F10 快捷键设置</small>'
+      : '<strong>左键点选或框选部队</strong><small>H　查看指挥手册</small>'
+    const info = e ? detail(e, skinMode, frame) : emptyHint
     if (info !== this.lastDetail) {
       this.lastDetail = info
       this.stats.innerHTML = info

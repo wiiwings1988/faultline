@@ -8,11 +8,14 @@ import {Marine11Stage} from './units/marine11.mjs'
 import {Marine12Stage} from './units/marine12.mjs'
 import {createCandidate} from './units/candidate.mjs'
 import {FirebatStage} from './units/firebat.mjs'
+import {MedicStage,pairAngle} from './units/medic.mjs'
+import {ReaperStage} from './units/reaper.mjs'
+import {ScvStage} from './units/scv.mjs'
 import {classicStage} from './units/classic.mjs'
 import {units,referenceOnly} from './catalog.mjs'
 
 const adapters={marine:MarineStage,marine09:Marine09Stage,marine10:Marine10Stage,
-  marine11:Marine11Stage,marine12:Marine12Stage,firebat:FirebatStage}
+  marine11:Marine11Stage,marine12:Marine12Stage,firebat:FirebatStage,medic:MedicStage,reaper:ReaperStage,scv:ScvStage}
 export async function createStage(s,bytes){
   const canvas=document.createElement('canvas')
   const {id,team,field}=s
@@ -26,7 +29,9 @@ export async function createStage(s,bytes){
   if(units[id].classic)return Object.assign(classicStage(id,canvas,bytes),{canvas})
   const gltf=await new GLTFLoader().parseAsync(bytes.buffer,'')
   let triangles=0
-  gltf.scene.traverse(o=>{if(o.isMesh)triangles+=(o.geometry.index?.count??o.geometry.attributes.position.count)/3})
+  // Count the one displayed suit rather than counting all three rig bindings.
+  const displayed=id==='reaper'?gltf.scene.getObjectByName('ReaperGround'):gltf.scene
+  displayed.traverse(o=>{if(o.isMesh)triangles+=(o.geometry.index?.count??o.geometry.attributes.position.count)/3})
   const Adapter=adapters[id]
   const stage=new Studio(canvas,new Adapter(gltf),field,referenceOnly(id)?s.reviewTeam:team,id)
   stage.triangles=triangles
@@ -47,26 +52,30 @@ class Studio {
     renderer.shadowMap.type=T.PCFSoftShadowMap
     renderer.toneMapping=T.ACESFilmicToneMapping
     renderer.toneMappingExposure=1.05
-    const firebat=id==='firebat'
-    this.light=new Lighting(this.scene,renderer,field,firebat)
-    this.instances=Array.from({length:field?12:1},(_,i)=>{
+    const wide=id==='firebat'||id==='scv'||id==='reaper'
+    this.light=new Lighting(this.scene,renderer,field,wide)
+    const slots=units[id].formation
+    this.instances=Array.from({length:field?(slots?.length??12):1},(_,i)=>{
       const item=asset.create(team,i)
-      if(field)item.root.position.set((i%4-1.5)*(firebat?4.3:id==='marine09'?2.76:2.17),0,
-        (Math.floor(i/4)-1)*(firebat?4:id==='marine09'?2.86:2.27))
+      if(field&&slots)item.root.position.set(slots[i][0],0,slots[i][1])
+      else if(field)item.root.position.set((i%4-1.5)*(wide?4.3:id==='marine09'?2.76:2.17),0,
+        (Math.floor(i/4)-1)*(wide?4:id==='marine09'?2.86:2.27))
       this.scene.add(item.root)
       return item
     })
     if(referenceOnly(id))this.setTeam=this.instances[0].setTeam
+    else if(id==='reaper')this.setTeam=team=>asset.setTeam(team)
   }
   resize(w,h){this.renderer.setSize(w,h,false)}
-  duration(s){return units[this.id].still?0:units[this.id].clips[s.clip].duration}
+  duration(s){return units[this.id].still?0:this.asset.duration?.(s.clip)??units[this.id].clips[s.clip].duration}
   frame(s){
     const {camera,canvas,center}=this
     const {angle,elevation,field,clip,zoom}=s
     const aspect=canvas.width/canvas.height
     const heavy=this.id==='firebat',fire=heavy&&[2,3].includes(clip)&&s.effects
-    const firing=!heavy&&clip===2,venting=heavy&&clip===4&&s.effects
-    const fallen=clip===(heavy?5:3)
+    const scv=this.id==='scv',medic=this.id==='medic'
+    const firing=!heavy&&!scv&&!medic&&clip===2,venting=heavy&&clip===4&&s.effects
+    const fallen=!scv&&!medic&&clip===(heavy?5:3)
     let h=heavy?4.52:3.16,w=heavy?4.65:2.7
     center.set(0,heavy?1.58:1.145,0)
     if(firing){center.z=.76;h=3.6;w=4.15}
@@ -108,6 +117,44 @@ class Studio {
       h=heavy?(fire?34:23):11.5
       center.y=heavy?1.25:.89
     }
+    if(scv){
+      // A single crop follows the machine from empty to loaded. Leave
+      // space in front of the auger and above the rear service beacon.
+      center.set(0,1.34,.23)
+      w=field?23:4.75
+      h=field?19.8:4.04+.82*Math.sin(elevation)
+    }
+    if(medic&&!field){
+      const paired=units.medic.clips[clip].key==='heal'
+      this.light.setPaired(paired)
+      // Keep a fixed scale when switching between resting and casting.
+      // The falling pose needs room for the shield and the backward step.
+      const death=clip===4
+      const scattered=death&&['blast','eviscerate'].includes(s.death)
+      const stream=clip===2&&s.effects
+      center.set(0,death?.87:1.10,death?-.22:stream?.62:.10)
+      w=scattered?9:death?4.4:stream?4.35:2.96
+      h=scattered?7:death?3.84:3.02
+      if(paired){
+        // Allow both silhouettes to rotate through depth without the
+        // receiving suit clipping the top of an elevated projection.
+        center.set(0,1.41,0)
+        w=s.compact?9.6:11.1
+        h=4.8+4.55*Math.abs(Math.sin(angle-pairAngle))*Math.sin(elevation)
+      }
+    }
+    if(this.id==='reaper'){
+      // A common flight crop keeps both outer guns in frame while the
+      // cartridges detach, bank and return. Ground clips share a closer crop.
+      const spread=units.reaper.clips[clip].spread
+      center.set(0,field?1.45:spread?1.98:1.04,field?0:spread?-.14:.05)
+      w=field?12.4:spread?5.35:3.34
+      h=field?10.5:spread?4.95:2.96
+      if(!field&&['death','silentkill'].includes(units.reaper.clips[clip].key)){
+        center.set(0,.89,0)
+        w=4.8;h=3.65
+      }
+    }
     const height=Math.max(h,w/aspect)/zoom/s.fit
     // Offset the optical centre a little right of the information column.
     const off=aligned||s.compact||field?0:.035
@@ -123,9 +170,11 @@ class Studio {
     this.frame(s)
     this.light.floor.material.uniforms.stride.value=s.stride
     for(const [i,instance] of this.instances.entries()){
-      const phase=i===0?s.phase:(s.phase+i*.381966)%1
+      const phase=i===0||this.id==='reaper'?s.phase:(s.phase+i*.381966)%1
       instance.inspect?.(s.inspection)
-      instance.sample(s.clip,phase*this.duration(s),s.effects)
+      if(this.id==='scv')instance.sample(s.clip,phase*this.duration(s),s.effects,s.stride+i*.381966*units.scv.stride)
+      else if(this.id==='medic')instance.sample(s.clip,phase*this.duration(s),s.effects,s.death,s.field)
+      else instance.sample(s.clip,phase*this.duration(s),s.effects)
     }
     this.renderer.render(this.scene,this.camera)
   }

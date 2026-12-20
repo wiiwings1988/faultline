@@ -21,7 +21,10 @@
   pointer-events:none;
 }
 
-/* V19 9-Slice Die-Cast Housings (`plate.png` Dies 0, 1, 2, 4, 5) */
+/* V19 9-Slice Die-Cast Housings (`plate.png` Dies 0, 1, 2, 4, 5)
+ * Two-layer non-stretched architecture:
+ *  - `::before` (`z-index: -2`) tiles seamless 1:1 `--v19-gunmetal-tile` + recessed perimeter shadow;
+ *  - `::after`  (`z-index: -1`) stamps the hollow cast-iron frame at 1:1 isotropic scale via `border-image-repeat: round`. */
 .v19-boiler-box,
 .v19-boiler-hazard,
 .v19-hydraulic-box,
@@ -37,42 +40,61 @@
 .v19-radar-box::before {
   content:"";
   position:absolute;
+  inset:11px;
+  z-index:-2;
+  pointer-events:none;
+  background:#131615 var(--v19-gunmetal-tile) 0 0 / 216px 216px repeat;
+  box-shadow:inset 0 0 28px #010202,inset 0 0 10px #000;
+}
+.v19-plate-box::before {
+  inset:6px;
+  box-shadow:inset 0 0 18px #010202,inset 0 0 7px #000;
+}
+.v19-radar-box::before {
+  inset:12px;
+  background:linear-gradient(180deg,#040906 0%,#08120c 50%,#040806 100%);
+  box-shadow:inset 0 0 24px #000;
+}
+
+.v19-boiler-box::after,
+.v19-boiler-hazard::after,
+.v19-hydraulic-box::after,
+.v19-plate-box::after,
+.v19-radar-box::after {
+  content:"";
+  position:absolute;
   inset:0;
   z-index:-1;
   pointer-events:none;
   border-style:solid;
   border-color:transparent;
-  background-clip:padding-box;
+  border-image-repeat:round;
+  filter:drop-shadow(0 2px 5px rgba(0,0,0,0.88));
 }
-.v19-boiler-box::before {
-  border-width:34px 34px 36px 38px;
+.v19-boiler-box::after {
+  border-width:28px 36px 37px 36px;
   border-image-source:var(--v19-die-boiler);
-  border-image-slice:98 98 106 112 fill;
-  background:#171918;
+  border-image-slice:100 128 132 128;
 }
-.v19-boiler-hazard::before {
-  border-width:38px 38px 44px 42px;
+.v19-boiler-hazard::after {
+  border-width:28px 36px 37px 36px;
   border-image-source:var(--v19-die-boiler-hazard);
-  border-image-slice:98 98 112 112 fill;
-  background:#171918;
+  border-image-slice:100 128 132 128;
 }
-.v19-hydraulic-box::before {
-  border-width:32px;
+.v19-hydraulic-box::after {
+  border-width:30px 33px 34px 33px;
   border-image-source:var(--v19-die-hydraulic);
-  border-image-slice:98 102 106 102 fill;
-  background:#171918;
+  border-image-slice:110 122 126 122;
 }
-.v19-plate-box::before {
-  border-width:22px;
+.v19-plate-box::after {
+  border-width:18px;
   border-image-source:var(--v19-die-plate);
-  border-image-slice:72 72 72 72 fill;
-  background:#1c1e1d;
+  border-image-slice:92 92 92 92;
 }
-.v19-radar-box::before {
-  border-width:34px;
+.v19-radar-box::after {
+  border-width:31px 34px 37px 34px;
   border-image-source:var(--v19-die-radar);
-  border-image-slice:104 104 112 104 fill;
-  background:#050a07;
+  border-image-slice:116 126 138 126;
 }
 
 /* Hollow Die-2 Octagonal Brass/Iron Plaque Overlay (45° corners overlap content cleanly) */
@@ -88,9 +110,10 @@
   pointer-events:none;
   border-style:solid;
   border-color:transparent;
-  border-width:28px;
+  border-width:26px 26px 28px 26px;
   border-image-source:var(--v19-frame-plaque);
-  border-image-slice:106 106 110 106;
+  border-image-slice:114 114 124 114;
+  border-image-repeat:round;
 }
 .v19-plaque-frame.active::after,
 .v19-plaque-frame:hover:not(:disabled):not(.locked)::after {
@@ -188,6 +211,10 @@
 #game-shell button:disabled {
   cursor:var(--v19-cursor,not-allowed);
   color:#79776a;
+}
+#game-shell input[type="text"],
+#game-shell input[type="search"] {
+  cursor:var(--v19-cursor-ibeam,text);
 }
 
 .v19-btn {
@@ -388,6 +415,8 @@
 }
 #game-shell .shell-guide-dialog {
   width:min(740px,94vw);
+  max-height:92vh;
+  overflow-y:auto;
   padding:28px 32px 34px;
   box-shadow:0 24px 60px #000f;
 }
@@ -436,8 +465,182 @@
   font-weight:500;
 }
 
+/* Game Settings Modal (`shell-settings-dialog`) */
+#game-shell button.shell-settings-trigger {
+  min-height:36px;
+  height:36px;
+  padding:0 14px;
+  font-size:12.5px;
+  letter-spacing:1.4px;
+}
+#game-shell button.shell-settings-trigger b {
+  color:var(--v19-gold);
+}
+#game-shell .shell-settings-dialog {
+  width:min(820px,95vw);
+}
+#game-shell .shell-settings-crt {
+  display:grid;
+  gap:14px;
+}
+#game-shell .settings-section {
+  display:grid;
+  gap:8px;
+  padding-bottom:12px;
+  border-bottom:1px solid rgba(132,164,116,0.22);
+}
+#game-shell .settings-section:last-child {
+  padding-bottom:0;
+  border-bottom:0;
+}
+#game-shell .settings-sec-head {
+  display:flex;
+  align-items:baseline;
+  justify-content:space-between;
+  gap:10px;
+}
+#game-shell .settings-sec-head b {
+  font-size:13.5px;
+  letter-spacing:1.8px;
+  color:var(--v19-gold);
+}
+#game-shell .settings-sec-head span {
+  font-size:11.5px;
+  color:var(--v19-green);
+  opacity:.88;
+}
+#game-shell .settings-preset-grid {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+  gap:12px;
+}
+#game-shell button.settings-preset-card {
+  position:relative;
+  display:flex;
+  flex-direction:column;
+  align-items:stretch;
+  justify-content:flex-start;
+  width:100%;
+  min-width:0;
+  gap:8px;
+  padding:12px 14px;
+  text-align:left;
+  white-space:normal;
+  background:rgba(6,15,9,0.68);
+  border:1.5px solid rgba(128,166,112,0.34);
+  color:var(--v19-green-hi);
+  cursor:var(--v19-cursor-hi,pointer);
+  transition:border-color .16s ease,background-color .16s ease,box-shadow .16s ease;
+}
+#game-shell button.settings-preset-card:hover {
+  border-color:rgba(218,176,92,0.72);
+  background:rgba(12,24,15,0.82);
+}
+#game-shell button.settings-preset-card.active {
+  border-color:#e4b25c;
+  background:linear-gradient(155deg,rgba(48,37,16,0.52) 0%,rgba(12,24,14,0.85) 68%);
+  box-shadow:inset 0 0 18px rgba(235,176,72,0.18),0 0 14px rgba(235,176,72,0.16);
+}
+#game-shell .preset-card-top {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+}
+#game-shell .preset-card-top b {
+  font-size:15px;
+  letter-spacing:1.6px;
+  color:#f5ebd2;
+}
+#game-shell button.settings-preset-card.active .preset-card-top b {
+  color:#ffe3a8;
+}
+#game-shell .preset-card-top em {
+  font-style:normal;
+  font-size:11px;
+  font-weight:700;
+  letter-spacing:1px;
+  padding:2px 7px;
+  border:1px solid rgba(144,184,124,0.38);
+  background:rgba(8,20,11,0.72);
+  color:var(--v19-green-hi);
+}
+#game-shell button.settings-preset-card.active .preset-card-top em {
+  border-color:rgba(238,186,92,0.78);
+  background:rgba(88,56,18,0.72);
+  color:#ffe8b6;
+}
+#game-shell .preset-card-sub {
+  margin:0;
+  font-size:11.5px;
+  line-height:1.4;
+  color:var(--v19-green);
+}
+#game-shell .preset-keyrows {
+  display:grid;
+  gap:5px;
+  padding-top:4px;
+}
+#game-shell .preset-keyrows > div {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:4px;
+  font-size:11.5px;
+}
+#game-shell .preset-keyrows span {
+  width:32px;
+  font-weight:700;
+  color:var(--v19-gold);
+}
+#game-shell .preset-keyrows i {
+  font-style:normal;
+  margin-left:4px;
+  color:var(--v19-green-hi);
+  opacity:.92;
+}
+#game-shell .shell-settings-crt kbd {
+  display:inline-grid;
+  place-items:center;
+  min-width:21px;
+  height:20px;
+  padding:0 5px;
+  font:750 11px/1 var(--v19-mono);
+  color:#fce8be;
+  background:linear-gradient(180deg,#2c2a22,#141511);
+  border:1px solid rgba(214,174,98,0.56);
+  box-shadow:0 1.5px 0 #050605,inset 0 1px 0 rgba(255,240,200,0.18);
+}
+#game-shell .settings-global-grid {
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:6px 14px;
+  font-size:12px;
+}
+#game-shell .settings-global-grid > div {
+  display:flex;
+  align-items:center;
+  gap:7px;
+  color:var(--v19-green-hi);
+}
+#game-shell .settings-audio-grid {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+  gap:10px;
+}
+#game-shell .settings-audio-grid button {
+  width:100%;
+  min-height:38px;
+  font-size:13px;
+  letter-spacing:1.5px;
+  white-space:nowrap;
+}
+
 @media(max-width:780px) {
   #game-shell .shell-header {padding:0 8px;gap:5px}
   #game-shell .v19-top-crt {display:none}
   #game-shell button.shell-tab {min-width:68px;padding:0 10px}
+  #game-shell .settings-preset-grid,
+  #game-shell .settings-global-grid,
+  #game-shell .settings-audio-grid {grid-template-columns:1fr}
 }

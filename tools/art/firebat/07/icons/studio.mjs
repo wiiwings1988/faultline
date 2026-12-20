@@ -3,6 +3,7 @@
 import * as T from 'three'
 import {bands,colors,columns,frameIndex,fps,perTeam,size} from './frames.mjs'
 import {buildActor,stateAt} from '../model/actor.mjs'
+import {paintArmour} from '../model/enamel.mjs'
 import {noiseVolume,volumeFS} from '../model/fx.mjs'
 const V=T.Vector3,team=0x1661ff
 const canvas=size=>Object.assign(document.createElement('canvas'),{width:size,height:size})
@@ -170,6 +171,7 @@ window.renderIcons=()=>{
   renderer.toneMapping=T.ACESFilmicToneMapping
   renderer.toneMappingExposure=1
   const actor=buildActor(true)
+  paintArmour(actor.root)
   scene.add(actor.root)
   actor.team(team)
   actor.m.eyes.emissiveIntensity=8

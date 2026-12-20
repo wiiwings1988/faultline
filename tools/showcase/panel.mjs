@@ -1,10 +1,13 @@
-import {units,referenceOnly,edition} from './catalog.mjs'
+import {units,referenceOnly,edition,clipKeys} from './catalog.mjs'
 
 // Preserve the controls from the Anvil viewer. The roster and animation
 // tracks come from the selected actor, not from the HTML shell.
 export const byId=id=>document.getElementById(id)
 export const pressed=(el,on)=>el.setAttribute('aria-pressed',String(Boolean(on)))
 const button=(name,id,label)=>'<button data-'+name+'="'+id+'">'+label+'</button>'
+const reaperTracks=units.reaper.clips.map(({name,source},i)=>
+  '<option value="'+i+'">'+(source?'SC2 原轨':'原创')+' · '+name+'</option>'
+).join('')
 export const versionSwitch=`<div class="switch marine-version" role="group" aria-label="机枪兵 12 版本" hidden>
   <button data-variant="b" title="切换到 12 B">B</button>
   <button data-variant="b2" title="切换到 12 B2">B2</button>
@@ -26,10 +29,14 @@ const frame=`<div id="stage"></div>
  <div class="index" id="serial"></div>
  <h1 id="name"></h1>
  <div class="latin" id="latin"></div>
+ <button id="reaperUpdate" hidden>载入新版死神</button>
  <div class="role" id="role"></div>
  <div id="teams" class="team-swatches" role="group" aria-label="队色">
   <span>队色</span>${teamButtons}
  </div>
+ <label id="medicLoss" hidden>阵亡表现
+  <select id="medicDeath" aria-label="选择医疗兵阵亡表现">${Object.entries(units.medic.deaths).map(([id,name])=>'<option value="'+id+'">'+name+'</option>').join('')}</select>
+ </label>
  <div id="variants" class="switch" aria-label="挥镰动作版本">
   <button data-cut="old">原挥镰</button><button data-cut="new">强化挥镰</button>
  </div>
@@ -73,7 +80,9 @@ const frame=`<div id="stage"></div>
 <div class="metrics"><span id="fps">3D</span><span id="tris"></span></div>
 <div class="hint"><svg viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="7"/><path d="M12 6v4"/></svg>拖动旋转<i></i><span id="zoomTip">滚轮缩放</span></div>
 <section class="transport" aria-label="动作控制">
-<div class="clipinfo"><span id="elapsed">0.00</span><input type="range" min="0" max="1000" step="1" value="0" aria-label="动作进度"><span id="duration">0.75s</span>
+<div class="clipinfo">
+<select id="reaperTrack" aria-label="死神全部动作与来源" hidden>${reaperTracks}</select>
+<span id="elapsed">0.00</span><input type="range" min="0" max="1000" step="1" value="0" aria-label="动作进度"><span id="duration">0.75s</span>
 <button id="impact" title="暂停在命中瞬间 (F)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5"/><path d="M12 1v6m0 10v6M1 12h6m10 0h6"/></svg>命中帧</button></div>
 <div class="actions">
 <button id="play" title="暂停 / 继续 (空格)" aria-label="暂停"><svg viewBox="0 0 24 24" fill="currentColor"><path id="playIcon" d="M7 5v14M17 5v14" stroke-width="3.5"/></svg></button>
@@ -101,21 +110,36 @@ export function identity(id,variant){
   byId('serial').textContent=u.type+'   /   '+u.serial
   byId('name').textContent=u.title
   byId('latin').textContent=u.call
+  byId('reaperUpdate').hidden=true
   byId('role').innerHTML=u.role+'<span>/</span>'+u.gear
   byId('shell').classList.toggle('still',!!u.still)
   byId('stage').classList.toggle('still',!!u.still)
+  byId('shell').classList.toggle('scv',id==='scv')
+  byId('shell').classList.toggle('reaper',id==='reaper')
+  byId('shell').classList.toggle('wide-sheet',!!u.sheet)
+  byId('stage').classList.toggle('wide-sheet',!!u.sheet)
+  byId('effects').hidden=id==='scv'||id==='reaper'
+  byId('medicLoss').hidden=id!=='medic'
+  byId('reaperTrack').hidden=id!=='reaper'
+  byId('shell').querySelector('[data-mode="high"]').hidden=!u.models.high
+  const single=byId('shell').querySelector('[data-mode="low"]')
+  single.textContent=id==='reaper'?'基础模型':'战场低模'
+  single.title=id==='reaper'?u.serial+' 带动作的整身基础模型':'战场使用的低模'
+  byId('shell').querySelector('[data-mode="squad"]').textContent='编队 ×'+(u.formation?.length??12)
   byId('shell').classList.toggle('parts-view',!!u.parts)
   byId('assemblies').hidden=!u.parts
   byId('partList').innerHTML=Object.entries(u.parts??{}).map(([key,part])=>button('part',key,part.label)).join('')
-  for(const panel of document.querySelectorAll('#shell .modes,#shell .transport,#shell .demos'))panel.hidden=!!u.still
+  byId('shell').querySelector('.modes').hidden=!!u.still
+  for(const panel of document.querySelectorAll('#shell .transport,#shell .demos'))panel.hidden=!!u.still
   const study=referenceOnly(id),teams=byId('teams')
   teams.hidden=Boolean(u.classic||u.still&&!study)
   byId('variants').hidden=id!=='crown'
   byId('reference').hidden=id!=='marine'&&!u.art
-  byId('reference').title=id==='marine12'?'同屏对照 '+u.serial+' 主原画 (A)':study?'同屏对照 S01 持枪正面 (A)':u.art?'同屏对照 09 方向图 (A)':'同屏查看 A3 定稿 (A)'
-  byId('art').classList.toggle('hero09',!!u.art&&!study)
-  byId('stage').classList.toggle('hero09',!!u.art&&!study)
-  byId('artCaption').textContent=id==='marine12'?u.serial+'　/　主原画':study?'S01　/　持枪正面':u.art?'方向图 09　/　高肩低持枪':'原画　/　A3 持盾版'
+  byId('reference').title=u.sheet?'同屏对照 '+u.sheet+' (A)':id==='marine12'?'同屏对照 '+u.serial+' 主原画 (A)':study?'同屏对照 S01 持枪正面 (A)':u.art?'同屏对照 09 方向图 (A)':'同屏查看 A3 定稿 (A)'
+  const hero09=id==='marine09'||id==='marine10'
+  byId('art').classList.toggle('hero09',hero09)
+  byId('stage').classList.toggle('hero09',hero09)
+  byId('artCaption').textContent=u.sheet??(id==='marine12'?u.serial+'　/　主原画':study?'S01　/　持枪正面':u.art?'方向图 09　/　高肩低持枪':'原画　/　A3 持盾版')
   if(id==='marine'){
     const img=byId('art').querySelector('img')
     img.src='docs/units/marine/Marine-08.png'
@@ -137,8 +161,11 @@ export function identity(id,variant){
   byId('inspectSuit').hidden=id!=='marine09'
   byId('chooseModels').hidden=id!=='marine09'
   byId('comms').hidden=id!=='marine'
-  byId('tracks').innerHTML=u.clips.map((clip,i)=>button('clip',i,clip.name)).join('')
-  for(const [i,b] of [...byId('tracks').children].entries())b.title=u.clips[i].name+' ('+(i+1)+')'
+  // The compact strip keeps the original ten hotkeys, including X for recall.
+  const quick=id==='reaper'?u.clips.slice(0,clipKeys.length):u.clips
+  byId('tracks').innerHTML=quick.map((clip,i)=>button('clip',i,clip.name)).join('')
+  for(const [i,b] of [...byId('tracks').children].entries())b.title=u.clips[i].name+' ('+clipKeys[i].toUpperCase()+')'
+  byId('roster').querySelector('[data-unit="'+id+'"]').scrollIntoView({block:'nearest',inline:'nearest'})
 }
 
 export function reflect(s,stage){
@@ -159,20 +186,36 @@ export function reflect(s,stage){
   const team=referenceOnly(s.id)?s.reviewTeam:s.team
   for(const b of byId('teams').querySelectorAll('[data-team]'))pressed(b,+b.dataset.team===team)
   for(const b of document.querySelectorAll('[data-cut]'))pressed(b,s.classic===(b.dataset.cut==='old'))
-  for(const b of byId('tracks').children)pressed(b,+b.dataset.clip===s.clip)
+  for(const b of byId('tracks').children){
+    if(s.id==='medic')b.hidden=s.field&&units.medic.clips[+b.dataset.clip].key==='heal'
+    pressed(b,+b.dataset.clip===s.clip)
+  }
+  if(s.id==='reaper'){
+    const picker=byId('reaperTrack'),clip=units.reaper.clips[s.clip]
+    picker.value=String(s.clip)
+    picker.classList.toggle('authored',!clip.source)
+    const detail=clip.source?.join(' → ')??'原创飞行动作'
+    const note=clip.key==='death'?' · 仅展示前 0.4995 秒身体动画，后续特效未接入':
+      clip.key==='silentkill'?' · 仅展示身体动画':''
+    picker.title='全部动作 · '+detail+note
+  }
   for(const id of ['tour','effects','spin','reference'])pressed(byId(id),s[id])
   byId('art').hidden=!s.reference
   byId('influenceKey').hidden=s.id!=='marine09'||s.inspection!==2
   byId('inspectSuit').textContent=['W　显示线框','W　显示权重','W　恢复材质'][s.inspection??0]
   byId('shell').classList.toggle('compare',s.reference)
   byId('stage').classList.toggle('compare',s.reference)
-  byId('effects').disabled=s.id==='crown'&&s.classic
+  if(s.id==='medic')byId('medicDeath').value=s.death
+  byId('effects').disabled=byId('effects').hidden||s.id==='crown'&&s.classic
   byId('playIcon').setAttribute('d',s.playing?'M7 5v14M17 5v14':'M7 4l12 8-12 8z')
   byId('play').setAttribute('aria-label',s.playing?'暂停':'播放')
   byId('speed').textContent=s.rate+'×'
   if(stage){
-    byId('tris').textContent=(units[s.id].parts?'整身 ':'')+(stage.triangles*(s.field?12:1)).toLocaleString('en-US')+' 三角面'
+    const pair=s.id==='medic'&&!s.field&&units.medic.clips[s.clip].key==='heal'
+    const count=stage.triangles*(s.field?(units[s.id].formation?.length??12):1)+(pair?stage.asset.patientTriangles??0:0)
+    byId('tris').textContent=(pair?'双人 ':units[s.id].parts?'整身 ':'')+count.toLocaleString('en-US')+' 三角面'
     byId('duration').textContent=stage.duration(s).toFixed(2)+'s'
-    byId('impact').lastChild.textContent=s.id.startsWith('marine')?'枪口帧':s.id==='firebat'?'红温帧':'命中帧'
+    byId('impact').lastChild.textContent=s.id.startsWith('marine')?'枪口帧':s.id==='firebat'?'红温帧':s.id==='medic'?'施术帧':s.id==='reaper'?'展炮帧':'命中帧'
+    byId('impact').title=s.id==='medic'?'暂停在施术姿势 (F)':s.id==='reaper'?'暂停在双炮展开姿势 (F)':'暂停在命中瞬间 (F)'
   }
 }

@@ -1,0 +1,105 @@
+{
+  "id": "reaper",
+  "name": "死神",
+  "version": 1,
+  "abilities": [{"id": "kd8_charge", "hotkey": "E"}],
+  "simulation": {
+    "path": "src/units/sc2-terran.ts",
+    "exports": ["SC2_TERRAN_STATS", "sc2ModelKeyForEntity", "sc2VoiceKeyForKind"]
+  },
+  "runtime": {
+    "kind": "sc2_reaper",
+    "variant": "01M",
+    "geometry": "assets/units/sc2_reaper/01/Reaper-01M-Field.glb",
+    "motionSource": "PLACEHOLDER_SC2",
+    "motion": "embedded",
+    "groundMovement": {
+      "default": "01X",
+      "cliffCrossing": {"clips": ["lift", "hover"], "controller": "src/presentation/models/reaper/flight.mjs", "targetLayer": "ground"},
+      "slot": "Walk",
+      "source": "original",
+      "clip": "src/presentation/models/reaper/glide.mjs",
+      "effects": "src/presentation/models/reaper/thrusters.mjs",
+      "dust": "src/presentation/models/reaper/jet-dust.mjs",
+      "anchors": ["Live_Bone_Chest_Top", "Live_Bone_Foot_R", "Live_Bone_Foot_L"]
+    },
+    "flight": {
+      "upgrade": "reaper_flight",
+      "geometry": "assets/units/sc2_reaper/01/Reaper-01M-Air.bin",
+      "source": "original",
+      "clips": ["lift", "hover", "strafe", "intercept", "recall"],
+      "controller": "src/presentation/models/reaper/flight.mjs",
+      "wings": "src/presentation/models/reaper/wing-motion.mjs",
+      "anchors": ["R012_Pistol_R", "R074_Pistol_L", "R057_Cartridge_R", "R119_Cartridge_L", "R001_Thorax", "R007_Sole_R", "R069_Sole_L"]
+    },
+    "unitsPerMetre": 16.7,
+    "deaths": {
+      "normal": {
+        "clip": "Death Silentkill",
+        "air": "unpowered_descent",
+        "overlay": "pack_fire",
+        "controller": "src/presentation/models/reaper/power-loss.mjs"
+      },
+      "blast": {"clip": "Death", "overlay": "blast"},
+      "fire": {"clip": "Death Silentkill", "surface": "char"},
+      "disintegrate": {"clip": "Death Silentkill", "surface": "disintegrate"},
+      "eviscerate": {"clip": "Death Silentkill", "overlay": "eviscerate"},
+      "silentkill": {"clip": "Death Silentkill", "voice": false},
+      "electrocute": {"clip": "Death Silentkill", "overlay": "shock"},
+      "eat": {"clip": "Death Silentkill", "surface": "eat"},
+      "squish": {"clip": "Death Silentkill", "overlay": "compression"}
+    },
+    "lifecycle": {"timeout": "not-applicable", "under_construction": "not-applicable", "salvage": "not-applicable", "remove": "silent"}
+  },
+  "voice": {
+    "kinds": ["sc2_reaper"],
+    "key": "reaper",
+    "source": "PLACEHOLDER_SC2",
+    "locales": {"zh": "zhTW", "en": "enUS"},
+    "events": {
+      "select": 3,
+      "repeat": 2,
+      "ready": 1,
+      "move": 3,
+      "attack": 3,
+      "stop": {"reuse": "select"},
+      "hold": {"reuse": "select"},
+      "build": {"notApplicable": "死神没有建筑施工指令。"},
+      "harvest": {"notApplicable": "死神无法采集或运送资源。"},
+      "skillStart": {"missing": "KD8 接令沿用攻击应答。本地 SC2 索引的 D8Charge00 与 KD8 的台词对应关系尚未核实，死神双语包未接入投掷生效台词。"},
+      "skillPeak": {"notApplicable": "KD8 为一次投掷，没有持续强化峰值。"},
+      "skillCancel": {"notApplicable": "取消 KD8 瞄准只触发界面反馈，投出后无法撤回。"},
+      "skillExhausted": {"notApplicable": "KD8 不消耗能量，死神没有耗尽或强制散热状态。"},
+      "skillReady": {"notApplicable": "KD8 冷却结束无需独立的角色语音提示。"},
+      "enterBunker": {"missing": "死神可进驻地堡。本地 SC2 索引列有 EnterBunker01，但现有双语包和地堡入驻语音分派均未接入。"},
+      "exitBunker": {"missing": "死神可撤出地堡。本地 SC2 索引列有 ExitBunker01，但现有双语包和地堡撤出语音分派均未接入。"},
+      "hurt": {"missing": "本地 SC2 索引列有 Help00，死神现有中英文语音包均未接入存活受击声组。"},
+      "death": 5,
+      "burnt": {"reuse": "death"},
+      "exploded": {"reuse": "death"}
+    }
+  },
+  "model": {
+    "role": "field-study",
+    "unit": "metre",
+    "heightAxis": "+Y",
+    "faceAxis": "+Z",
+    "lodPolicy": "low-only",
+    "lods": {
+      "Low": {"path": "assets/units/sc2_reaper/01/Reaper-01M-Field.glb", "maxTriangles": 32000}
+    },
+    "maxMeshes": 144,
+    "maxMaterials": 13,
+    "textureSize": 1024,
+    "teamChannels": ["team", "teamDark"],
+    "anchors": ["Muzzle_R", "Muzzle_L"],
+    "clips": {
+      "Stand": 2.666, "Stand 01": 2.666, "Fidget": 2.666, "Walk": 1.332,
+      "Attack": 1.499, "Spell": 0.699,
+      "Jump Start": 0.633, "Jump": 0.999, "Jump End": 0.899,
+      "Unload": 0.032, "Unload End": 1.5,
+      "Death Silentkill": 6.333, "Death": 10
+    },
+    "bounds": {"min": [-0.8601,0,-0.8349], "max": [0.6926,2.0947,0.7190], "tolerance": 0.015}
+  }
+}

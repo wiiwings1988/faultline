@@ -21,6 +21,7 @@ const sc2Profiles = Object.fromEntries(
 export const profiles = {
   firebat: {surface: 'armour', height: 42},
   marine: {surface: 'armour', height: 33},
+  medic: {surface: 'armour', height: 31},
   worker: {surface: 'machine', height: 19},
   striker: {surface: 'machine', height: 38},
   ranger: {surface: 'machine', height: 27},
@@ -59,6 +60,7 @@ export function response(surface, cause, lethal, deathType) {
 }
 
 export function hasBlastWave(event) {
+  if(event.subject?.kind==='sc2_reaper'&&event.deathType==='normal')return false
   if (
     event.deathType === 'timeout' ||
     event.deathType === 'salvage' ||

@@ -1,4 +1,4 @@
-import {units,referenceOnly,assetKey,edition} from './catalog.mjs'
+import {units,referenceOnly,assetKey,edition,clipKeys} from './catalog.mjs'
 import {mount,identity,reflect,byId} from './panel.mjs'
 import {cameraControls,resetCamera,resize} from './camera.mjs'
 import {createStage} from './studio.mjs'
@@ -6,7 +6,7 @@ import {createComms} from './comms.mjs'
 import {createMotion} from './motion.mjs'
 import {maxGlbBytes} from '../art/generation/glb.mjs'
 
-export async function showcase(bytes){
+export async function showcase(bytes,newerAsset){
   mount()
   const params=new URLSearchParams(location.search)
   const s={id:'marine',clip:0,level:'high',field:false,team:0,phase:0,stride:0,classic:false,
@@ -19,6 +19,46 @@ export async function showcase(bytes){
   const refresh=()=>{reflect(s,stage);dirty=true}
   const fit=()=>{if(stage)resize(stage,s);dirty=true}
   const clipInfo=()=>units[s.id].clips[s.clip]
+  const updateButton=byId('reaperUpdate')
+  async function checkReaper(){
+    if(!newerAsset||document.hidden||s.id!=='reaper')return
+    const token=loadId
+    try{
+      const revision=await newerAsset('reaper','low')
+      if(token!==loadId||s.id!=='reaper')return
+      updateButton.hidden=!revision
+      updateButton.dataset.rev=revision??''
+    }catch(e){
+      // A failed freshness lookup should not destroy an already loaded model.
+      console.warn('无法读取展示台更新信息',e)
+    }
+  }
+  updateButton.onclick=()=>{
+    const url=new URL(location.href)
+    url.hash='reaper'
+    url.search=new URLSearchParams({rev:updateButton.dataset.rev,clip:clipInfo().key,
+      team:s.team?'red':'blue',view:s.field?'squad':'solo'}).toString()
+    if(!s.playing&&stage)url.searchParams.set('poseFrame',Math.round(s.phase*stage.duration(s)*60))
+    location.assign(url.href)
+  }
+  const treating=()=>s.id==='medic'&&!s.field&&clipInfo()?.key==='heal'
+  // A paired preview is the only medic shot that needs a second asset.
+  // An old load may finish after changing team, track or unit.
+  async function preparePatient(){
+    const owner=stage
+    if(!owner||!treating()||owner.asset.patient)return
+    status.hidden=false
+    status.classList.remove('error')
+    status.textContent='正在装载火蝠…'
+    try{
+      await owner.asset.loadPatient(bytes)
+      if(stage!==owner||!treating())return
+      status.hidden=true
+      refresh()
+    }catch(e){
+      if(stage===owner&&treating())error(e)
+    }
+  }
   function error(e){
     console.error(e)
     status.hidden=false
@@ -36,7 +76,8 @@ export async function showcase(bytes){
     try{
       const file=s.preview?.items[s.preview.index]
       if(file&&(!/\.glb$/i.test(file.name)||file.size>maxGlbBytes))throw Error('请选择不超过 128 MB 的 GLB')
-      const buffer=file?new Uint8Array(await file.arrayBuffer()):await bytes(assetKey(s.id,s.variant),s.level)
+      const level=s.level
+      const buffer=file?new Uint8Array(await file.arrayBuffer()):await bytes(assetKey(s.id,s.variant),level)
       if(token!==loadId)return
       const next=await createStage({...s},buffer)
       if(token!==loadId){next.dispose();return}
@@ -54,6 +95,7 @@ export async function showcase(bytes){
       start=frames=last=0
       refresh();fit()
       status.hidden=true
+      preparePatient()
     }catch(e){if(token===loadId)error(e)}
   }
   function change(id){
@@ -64,16 +106,20 @@ export async function showcase(bytes){
     s.classic=s.reference=s.tour=false
     s.phase=s.stride=cycles=0;s.playing=!units[id].still
     if(units[id].still){s.field=false;s.level='high'}
+    if(!units[id].models.high){s.level='low';prior='low'}
+    s.death='normal'
     s.transition=null
     identity(id,s.variant)
     resetCamera(s)
     return load()
   }
   function mode(value){
-    const field=value==='squad',level=field?'low':value
+    const field=value==='squad',level=field||!units[s.id].models.high?'low':value
+    if(!units[s.id].models[level])return
     if(field===s.field&&level===s.level)return
     if(field!==s.field){
       if(field)prior=s.level
+      if(field&&treating()){s.clip=units.medic.impactClip;s.phase=0}
       s.field=field
       resetCamera(s)
     }
@@ -82,11 +128,20 @@ export async function showcase(bytes){
   }
   function motion(index,auto=false){
     if(!units[s.id].clips[index])return
+    if(s.id==='medic'&&s.field&&units.medic.clips[index].key==='heal'){
+      index=auto?0:units.medic.impactClip
+    }
+    const paired=treating()
     const prev=s.clip,wasSpinning=s.spin
     s.transition=auto&&s.id==='anvil'?{clip:prev,age:0}:null
     s.clip=index;s.phase=cycles=s.stride=0
     if(!auto)s.tour=false
     s.playing=true
+    if(paired!==treating()){
+      s.zoom=1
+      if(paired&&stage)status.hidden=true
+    }
+    if(treating())preparePatient()
     if(!s.field&&((s.id==='firebat'&&(index>=2||prev>=2))||
         (s.id==='marine'&&(index===2||prev===2)))){
       resetCamera(s);s.spin=wasSpinning
@@ -95,7 +150,7 @@ export async function showcase(bytes){
   }
   function impact(){
     if(!stage)return
-    motion(s.id==='firebat'?3:2)
+    motion(treating()?s.clip:units[s.id].impactClip??(s.id==='firebat'?3:2))
     s.phase=(clipInfo().peak??stage.duration(s)*.5)/stage.duration(s)
     s.playing=false
     refresh()
@@ -144,7 +199,7 @@ export async function showcase(bytes){
         if(!artUrls.has(key))artUrls.set(key,URL.createObjectURL(new Blob([picture],{type:'image/png'})))
       }
       img.src=artUrls.get(key)
-      img.alt=id==='marine12'?edition(id,s.variant).title+' 主原画':id==='marine11'?'机枪兵 S01 持枪正面':'机枪兵 09 方向图正面'
+      img.alt=units[id].sheet??(id==='marine12'?edition(id,s.variant).title+' 主原画':id==='marine11'?'机枪兵 S01 持枪正面':'机枪兵 09 方向图正面')
       if(reset){
         if(units[id].parts)s.part='all'
         resetCamera(s)
@@ -165,7 +220,7 @@ export async function showcase(bytes){
   }
   function scrub(phase){
     if(!stage)return
-    if(s.clip===1)s.stride+=units[s.id].stride*(phase-s.phase)
+    if(s.clip===1||clipInfo()?.travel)s.stride+=units[s.id].stride*(phase-s.phase)
     s.phase=phase;s.playing=s.tour=false;s.transition=null
     refresh()
   }
@@ -173,7 +228,7 @@ export async function showcase(bytes){
     const step=elapsed/stage.duration(s)
     if(s.transition&&(s.transition.age+=elapsed)>=.12)s.transition=null
     s.time+=elapsed
-    if(s.clip===1)s.stride+=step*units[s.id].stride
+    if(s.clip===1||clipInfo()?.travel)s.stride+=step*units[s.id].stride
     s.phase+=step
     if(s.phase<1)return
     s.phase%=1
@@ -244,19 +299,35 @@ export async function showcase(bytes){
     if(!b)return
     const {unit,mode:view,team,clip,cut,part,side}=b.dataset
     if(unit&&(unit!==s.id||!stage||s.preview))change(unit)
+    if(unit==='reaper')checkReaper()
     if(b.dataset.variant)changeVersion(b.dataset.variant)
     if(part)choosePart(part)
     if(side)leftView(side==='profile')
     if(team!==undefined&&referenceOnly(s.id))chooseReviewTeam(+team)
     if(s.preview||units[s.id].still)return
     if(view)mode(view)
-    if(team!==undefined&&s.team!==+team){s.team=+team;load()}
+    if(team!==undefined&&s.team!==+team){
+      s.team=+team
+      if(stage?.setTeam){stage.setTeam(s.team);refresh()}
+      else load()
+    }
     if(clip!==undefined)motion(+clip)
     if(cut)compare(cut==='old')
   })
+  byId('medicDeath').onchange=event=>{
+    if(s.id!=='medic')return
+    s.death=event.target.value
+    motion(4)
+  }
+  byId('reaperTrack').onchange=event=>{
+    if(s.id!=='reaper')return
+    const picker=event.currentTarget
+    motion(+picker.value)
+    if(!picker.matches(':focus-visible'))picker.blur()
+  }
   slider.oninput=()=>scrub(+slider.value/1000)
   window.addEventListener('keydown',e=>{
-    if(portrait.open||comparison.open||e.metaKey||e.ctrlKey||e.altKey||!stage)return
+    if(e.target?.tagName==='SELECT'||portrait.open||comparison.open||e.metaKey||e.ctrlKey||e.altKey||!stage)return
     const key=e.key.toLowerCase()
     if(units[s.id].parts&&key==='x'){
       if(!e.repeat)leftView(e.shiftKey)
@@ -280,13 +351,15 @@ export async function showcase(bytes){
       arrowright:()=>{s.angle+=.1;s.spin=false;refresh()},
       arrowleft:()=>{s.angle-=.1;s.spin=false;refresh()},
       escape:()=>{if(s.reference)reference()}}
-    if(/^[1-6]$/.test(key))motion(+key-1)
+    const track=clipKeys.indexOf(key)
+    if(track>=0&&units[s.id].clips[track])motion(track)
     else if(Object.hasOwn(binding,key)){
       if(!e.repeat||key.startsWith('arrow'))binding[key]()
     }else return
     e.preventDefault()
   })
   window.addEventListener('resize',fit)
+  window.addEventListener('focus',checkReaper)
   document.addEventListener('visibilitychange',()=>{last=start=frames=0;dirty=true})
   function frame(now){
     requestAnimationFrame(frame)
@@ -294,11 +367,19 @@ export async function showcase(bytes){
     if(comparison.open){comparison.draw(now);return}
     if(!stage||(!dirty&&!s.playing&&!s.spin)){last=0;return}
     try{
+      if(treating()&&!stage.asset.patient){last=0;return}
       const dt=last?Math.min(.10,(now-last)/1000):0
       last=now
       if(s.spin)s.angle+=dt*.43
       if(s.playing)tick(dt*s.rate)
+      // A tour can switch to the paired track during tick().
+      if(treating()&&!stage.asset.patient)return
       stage.draw(s)
+      if(s.id==='reaper'){
+        const label=stage.instances[0].playback
+        const readout=byId('latin')
+        if(label&&readout.textContent!==label)readout.textContent=label
+      }
       dirty=false
       slider.value=String(Math.round(s.phase*1000))
       slider.style.setProperty('--v',s.phase*100+'%')
@@ -325,9 +406,30 @@ export async function showcase(bytes){
     motionCompare()
     return
   }
+  const namedClips=id==='scv'||id==='medic'||id==='reaper'
+  if(namedClips){
+    s.team=Number(params.get('team')==='red')
+    s.field=params.get('view')==='squad'
+    if(id==='scv'){
+      s.level=s.field||params.get('level')==='low'?'low':'high'
+    }
+  }
   await change(Object.hasOwn(units,id)?id:'marine')
   const art=params.get('art')
   if(s.id!==id)return
+  if(namedClips){
+    const index=units[id].clips.findIndex(c=>c.key===params.get('clip'))
+    if(id==='medic'&&Object.hasOwn(units.medic.deaths,params.get('death'))){
+      s.death=params.get('death')
+      motion(4)
+    }else if(index>=0)motion(index)
+    if(art==='01')await reference()
+    if(s.id!==id||!stage)return
+    if(params.get('camera')==='field')camera.orbit()
+    const frame=params.get('poseFrame')
+    if(/^\d{1,4}$/.test(frame??''))scrub(Math.min(1,Number(frame)/60/stage.duration(s)))
+    return
+  }
   if((id==='marine09'&&art==='09')||(id==='marine10'&&['09','10'].includes(art))||
     (id==='marine11'&&art==='11')||(id==='marine12'&&art==='12'))await reference()
   else if(referenceOnly(id)){

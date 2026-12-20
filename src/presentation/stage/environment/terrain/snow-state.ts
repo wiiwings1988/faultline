@@ -1,6 +1,6 @@
-import {D,type Entity} from '../../../../domain/shared.ts'
+import {D} from '../../../../domain/shared.ts'
 import {snowBase,saturate,smooth} from './surface.ts'
-import {pressSnow,type SnowPose} from './snow-contact.ts'
+import {pressSnow,type SnowPose,type Sole} from './snow-contact.ts'
 import {shapeSnow,type SnowSite} from './snow-drift.ts'
 import {snowfall} from './snowpack.ts'
 
@@ -8,9 +8,10 @@ import {snowfall} from './snowpack.ts'
 // depth and colour passes, the selection rings and snow under the colony.
 export const snowHeightScale=25.5
 const unitsPerByte=snowHeightScale/255
+const trackGap=3.8
 
 type Mark={x:number,z:number,c:number,s:number,width:number,length:number,mass:number,depth:number,fill:number}
-type Motion={x:number,z:number,time:number,left:number,side:number}
+type Motion={x:number,z:number,time:number,left:number,side:number,heading?:number}
 // A terrain may supply its own resting snow. It is evaluated only on a
 // preset change and always precedes the common live contacts and tracks.
 export interface SnowBed {
@@ -62,15 +63,49 @@ export class SnowField {
   this.lastRaster=-Infinity
  }
  reset():void {this.marks.length=0;this.motion.clear();this.mass=0;this.lastTime=null;this.lastRaster=-Infinity;this.data.fill(0);this.version++}
- private trace(entity:Entity,time:number):void {
+ // Use the same model-local contact strips as pressSnow. The two skins of
+ // sc2_scv share a kind, but only the tracked model supplies these strips.
+ private traceTreads(p:Motion,feet:readonly Sole[],heading:number,dx:number,dz:number,d:number):void {
+  const start=p.heading??heading
+  const turn=Math.atan2(Math.sin(heading-start),Math.cos(heading-start))
+  // Sample by travel of the outer edge, including a pivot with zero translation.
+  let radius=0
+  for(const foot of feet)radius=Math.max(radius,Math.hypot(Math.abs(foot.x)+foot.width/2,Math.abs(foot.z)+foot.length/2))
+  const travel=d+Math.abs(turn)*radius
+  if(travel<1e-6)return
+  for(;p.left<=travel;p.left+=trackGap){
+   const t=p.left/travel,a=start+t*turn,c=Math.cos(a),s=Math.sin(a)
+   const x=p.x+dx*t,z=p.z+dz*t
+   for(const foot of feet){
+    this.marks.push({x:x+s*foot.x+c*foot.z,z:z-c*foot.x+s*foot.z,c,s,
+     width:foot.width/2,length:foot.length/2,mass:this.mass,depth:.82,fill:11.8})
+   }
+  }
+  p.left-=travel
+  p.heading=heading
+ }
+ private trace(entity:SnowPose,time:number):void {
   if(D[entity.kind].building||entity.hp<=0)return
+  // An explicit empty contact set means airborne boots. Forget the last
+  // ground sample so landing cannot fill the crossing with walking tracks.
+  if(entity.soles?.length===0){
+   this.motion.delete(entity.id)
+   return
+  }
+  const treads=entity.soles?.[0]?.tread?entity.soles:undefined
   const car=entity.kind==='worker'||entity.kind==='ranger',marine=entity.kind==='marine'
-  const gap=car?3.8:marine?21.5:14.5,p=this.motion.get(entity.id)
-  const fresh=()=>this.motion.set(entity.id,{x:entity.x,z:entity.y,time,left:gap*.4,side:(entity.id&1)?-1:1})
-  if(!p||time-p.time>1||time<p.time)return void fresh()
+  const gap=car||treads?trackGap:marine?21.5:14.5,p=this.motion.get(entity.id)
+  const fresh=()=>this.motion.set(entity.id,{x:entity.x,z:entity.y,time,left:gap*.4,side:(entity.id&1)?-1:1,
+   heading:treads?entity.angle:undefined})
+  if(!p||time-p.time>1||time<p.time||Boolean(treads)!==(p.heading!==undefined))return void fresh()
   const dx=entity.x-p.x,dz=entity.y-p.z,d=Math.hypot(dx,dz),dt=time-p.time
   if(d>Math.max(8,dt*220)||d>64)return void fresh()
   p.time=time
+  if(treads){
+   this.traceTreads(p,treads,entity.angle,dx,dz,d)
+   p.x=entity.x;p.z=entity.y
+   return
+  }
   if(d<.1)return
   const c=dx/d,s=dz/d
   for(;p.left<=d;p.left+=gap){

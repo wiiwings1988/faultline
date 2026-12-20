@@ -1,4 +1,5 @@
-import plateUrl from '../../../../assets/hud/19/plate.png'
+import plateUrl from './terran-plate.ts'
+import {installHdCursors} from './cursors.ts'
 
 let installed = false
 
@@ -12,13 +13,65 @@ function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingCo
   return [c, ctx]
 }
 
-/** Punch out the pure `#000000` inner window of a 512x512 hollow die (`0`, `1`, `2`, `4`),
- *  optionally back-filling with darkened weathered gunmetal from Die `5`. */
+/** Bake a 100% seamless periodic 256x256 dark weathered gunmetal tile from Die 5 (`ox=1024, oy=512`)
+ *  using C-infinity sinusoidal 4-quadrant toroidal cross-blending (zero grid seams, zero stretch). */
+function bakeGunmetalTile(plate: HTMLImageElement): string {
+  const size = 256
+  const half = size >> 1
+  const [, sctx] = makeCanvas(size, size)
+  sctx.drawImage(plate, 1024 + 128, 512 + 128, size, size, 0, 0, size, size)
+  const src = sctx.getImageData(0, 0, size, size).data
+
+  const [c, ctx] = makeCanvas(size, size)
+  const outImg = ctx.createImageData(size, size)
+  const dst = outImg.data
+
+  const w = new Float32Array(size)
+  for (let i = 0; i < size; i++) {
+    const s = Math.sin((Math.PI * i) / size)
+    w[i] = s * s
+  }
+
+  for (let y = 0; y < size; y++) {
+    const wy = w[y]
+    const iwy = 1 - wy
+    const yShift = (y + half) & 255
+    for (let x = 0; x < size; x++) {
+      const wx = w[x]
+      const iwx = 1 - wx
+      const xShift = (x + half) & 255
+
+      const i00 = (y * size + x) * 4
+      const i10 = (y * size + xShift) * 4
+      const i01 = (yShift * size + x) * 4
+      const i11 = (yShift * size + xShift) * 4
+
+      const w00 = wx * wy
+      const w10 = iwx * wy
+      const w01 = wx * iwy
+      const w11 = iwx * iwy
+
+      const r = src[i00] * w00 + src[i10] * w10 + src[i01] * w01 + src[i11] * w11
+      const g = src[i00 + 1] * w00 + src[i10 + 1] * w10 + src[i01 + 1] * w01 + src[i11 + 1] * w11
+      const b = src[i00 + 2] * w00 + src[i10 + 2] * w10 + src[i01 + 2] * w01 + src[i11 + 2] * w11
+
+      dst[i00] = Math.min(255, Math.round(r * 0.34 + 4))
+      dst[i00 + 1] = Math.min(255, Math.round(g * 0.34 + 5))
+      dst[i00 + 2] = Math.min(255, Math.round(b * 0.34 + 5))
+      dst[i00 + 3] = 255
+    }
+  }
+  ctx.putImageData(outImg, 0, 0)
+  return `url(${c.toDataURL('image/webp', 0.9)})`
+}
+
+/** Extract a hollow 512x512 die frame (`0`, `1`, `2`, `4`, `5`) with center-seeded cavity removal
+ *  and 8px seam cross-blending across `slice` boundaries for `border-image-repeat: round`. */
 function extractDie(
   plate: HTMLImageElement,
   dieId: number,
   opts: {
-    mode: 'hollow' | 'iron-fill' | 'crt-fill'
+    slice: readonly [number, number, number, number]
     brassGlow?: boolean
     bottomHazard?: boolean
     dimOuter?: number
@@ -48,62 +101,125 @@ function extractDie(
   const frameData = ctx.getImageData(0, 0, 512, 512)
   const fd = frameData.data
 
-  // Prepare optional backing surface (Die 5 weathered gunmetal or deep CRT recess)
-  let bgData: Uint8ClampedArray | null = null
-  if (opts.mode !== 'hollow') {
-    const [, bctx] = makeCanvas(512, 512)
-    if (opts.mode === 'iron-fill') {
-      // Tile central scratched gunmetal from Die 5 (avoiding Die 5's own corner bolts)
-      bctx.drawImage(plate, 1024 + 84, 512 + 84, 344, 344, 0, 0, 512, 512)
-      bctx.fillStyle = 'rgba(7, 9, 9, 0.62)'
-      bctx.fillRect(0, 0, 512, 512)
-    } else {
-      const g = bctx.createLinearGradient(0, 64, 0, 448)
-      g.addColorStop(0, '#040906')
-      g.addColorStop(0.5, '#08120c')
-      g.addColorStop(1, '#040806')
-      bctx.fillStyle = g
-      bctx.fillRect(0, 0, 512, 512)
+  if (dieId === 5) {
+    // Die 5 is a solid bolted steel plate: hollow out interior inside the 4 corner-bolted bevel rails
+    for (let y = 90; y < 422; y++) {
+      for (let x = 90; x < 422; x++) {
+        const edgeDist = Math.min(x - 89, 422 - x, y - 89, 422 - y)
+        const i = (y * 512 + x) * 4
+        fd[i + 3] = edgeDist >= 3 ? 0 : Math.round((255 * (3 - edgeDist)) / 3)
+      }
     }
-    // Deep recessed inner cavity vignette
-    bctx.strokeStyle = '#010202'
-    bctx.lineWidth = 18
-    bctx.strokeRect(86, 72, 340, 356)
-    bgData = bctx.getImageData(0, 0, 512, 512).data
+  } else {
+    // Center-seeded BFS flood-fill from (256, 256) so dark pipe/vent shadows never get pinholes
+    const vis = new Uint8Array(512 * 512)
+    const queue = new Int32Array(512 * 512)
+    let head = 0
+    let tail = 0
+    const start = 256 * 512 + 256
+    vis[start] = 1
+    queue[tail++] = start
+
+    while (head < tail) {
+      const idx = queue[head++]
+      const p = idx * 4
+      fd[p + 3] = 0
+      const x = idx & 511
+      const y = idx >> 9
+
+      if (x > 0) {
+        const n = idx - 1
+        if (!vis[n] && fd[n * 4] + fd[n * 4 + 1] + fd[n * 4 + 2] <= 18) {
+          vis[n] = 1
+          queue[tail++] = n
+        }
+      }
+      if (x < 511) {
+        const n = idx + 1
+        if (!vis[n] && fd[n * 4] + fd[n * 4 + 1] + fd[n * 4 + 2] <= 18) {
+          vis[n] = 1
+          queue[tail++] = n
+        }
+      }
+      if (y > 0) {
+        const n = idx - 512
+        if (!vis[n] && fd[n * 4] + fd[n * 4 + 1] + fd[n * 4 + 2] <= 18) {
+          vis[n] = 1
+          queue[tail++] = n
+        }
+      }
+      if (y < 511) {
+        const n = idx + 512
+        if (!vis[n] && fd[n * 4] + fd[n * 4 + 1] + fd[n * 4 + 2] <= 18) {
+          vis[n] = 1
+          queue[tail++] = n
+        }
+      }
+    }
   }
 
   const dim = opts.dimOuter ?? 1
-  for (let y = 0; y < 512; y++) {
-    const inY = y >= 58 && y <= 452
-    for (let x = 0; x < 512; x++) {
-      const i = (y * 512 + x) * 4
-      const inWindow = inY && x >= 62 && x <= 450
-      const sum = fd[i] + fd[i + 1] + fd[i + 2]
-      if (inWindow && sum <= 15) {
-        if (opts.mode === 'hollow') {
-          fd[i + 3] = 0
-        } else if (bgData) {
-          const t = sum <= 3 ? 0 : (sum - 3) / 12
-          fd[i] = Math.round(bgData[i] * (1 - t) + fd[i] * t)
-          fd[i + 1] = Math.round(bgData[i + 1] * (1 - t) + fd[i + 1] * t)
-          fd[i + 2] = Math.round(bgData[i + 2] * (1 - t) + fd[i + 2] * t)
-          fd[i + 3] = 255
-        }
-      } else if (dim < 1) {
+  if (dim < 1) {
+    for (let i = 0; i < fd.length; i += 4) {
+      if (fd[i + 3] > 0) {
         fd[i] = Math.round(fd[i] * dim)
         fd[i + 1] = Math.round(fd[i + 1] * dim)
         fd[i + 2] = Math.round(fd[i + 2] * dim)
       }
     }
   }
+
+  // Cross-blend 8px at the 4 repeated strip ends so `border-image-repeat: round` joins invisibly
+  const [st, sr, sb, sl] = opts.slice
+  const blend = 8
+  const xL = sl
+  const xR = 512 - sr - 1
+  for (let band = 0; band < 2; band++) {
+    const y0 = band === 0 ? 0 : 512 - sb
+    const y1 = band === 0 ? st : 512
+    for (let y = y0; y < y1; y++) {
+      for (let k = 0; k < blend; k++) {
+        const t = 0.5 * (1 - k / blend)
+        const iL = (y * 512 + (xL + k)) * 4
+        const iR = (y * 512 + (xR - k)) * 4
+        for (let ch = 0; ch < 4; ch++) {
+          const vL = fd[iL + ch]
+          const vR = fd[iR + ch]
+          fd[iL + ch] = Math.round(vL * (1 - t) + vR * t)
+          fd[iR + ch] = Math.round(vR * (1 - t) + vL * t)
+        }
+      }
+    }
+  }
+
+  const yT = st
+  const yB = 512 - sb - 1
+  for (let band = 0; band < 2; band++) {
+    const x0 = band === 0 ? 0 : 512 - sr
+    const x1 = band === 0 ? sl : 512
+    for (let x = x0; x < x1; x++) {
+      for (let k = 0; k < blend; k++) {
+        const t = 0.5 * (1 - k / blend)
+        const iT = ((yT + k) * 512 + x) * 4
+        const iB = ((yB - k) * 512 + x) * 4
+        for (let ch = 0; ch < 4; ch++) {
+          const vT = fd[iT + ch]
+          const vB = fd[iB + ch]
+          fd[iT + ch] = Math.round(vT * (1 - t) + vB * t)
+          fd[iB + ch] = Math.round(vB * (1 - t) + vT * t)
+        }
+      }
+    }
+  }
+
   ctx.putImageData(frameData, 0, 0)
 
   if (opts.bottomHazard) {
-    // Weathered black-and-amber caution stripe inlaid along the lower boiler beam (y: 432..456)
-    drawCautionStrip(ctx, plate, 108, 434, 304, 18)
+    // Phase-periodic caution stripe (sl=128..384 -> width=256px = 8 * 32px exact periods!)
+    drawCautionStrip(ctx, plate, sl, 434, 512 - sl - sr, 18, 32, false)
   }
 
-  return `url(${c.toDataURL('image/webp', 0.9)})`
+  return `url(${c.toDataURL('image/webp', 0.92)})`
 }
 
 function drawCautionStrip(
@@ -113,6 +229,8 @@ function drawCautionStrip(
   y: number,
   w: number,
   h: number,
+  fixedStep?: number,
+  borderLeftRight = true,
 ): void {
   ctx.save()
   ctx.beginPath()
@@ -121,8 +239,8 @@ function drawCautionStrip(
   ctx.fillStyle = '#14140f'
   ctx.fillRect(x, y, w, h)
   ctx.fillStyle = '#b99342'
-  const step = Math.max(14, Math.round(h * 1.35))
-  for (let j = x - h * 2; j < x + w + h; j += step) {
+  const step = fixedStep ?? Math.max(14, Math.round(h * 1.35))
+  for (let j = x - step * 2; j < x + w + step * 2; j += step) {
     ctx.beginPath()
     ctx.moveTo(j, y + h)
     ctx.lineTo(j + h * 0.9, y)
@@ -132,17 +250,26 @@ function drawCautionStrip(
     ctx.fill()
   }
   // Overlay real metal wear & grime from Die 5
-  ctx.globalAlpha = 0.34
-  ctx.drawImage(plate, 1072, 560, 396, 65, x, y, w, h)
+  ctx.globalAlpha = 0.28
+  ctx.drawImage(plate, 1152, 640, 256, 48, x, y, w, h)
   ctx.globalAlpha = 1
   ctx.strokeStyle = '#050605'
   ctx.lineWidth = 2
-  ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1)
+  if (borderLeftRight) {
+    ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1)
+  } else {
+    ctx.beginPath()
+    ctx.moveTo(x, y + 0.5)
+    ctx.lineTo(x + w, y + 0.5)
+    ctx.moveTo(x, y + h - 0.5)
+    ctx.lineTo(x + w, y + h - 0.5)
+    ctx.stroke()
+  }
   ctx.strokeStyle = 'rgba(226, 204, 148, 0.28)'
   ctx.lineWidth = 1
   ctx.beginPath()
-  ctx.moveTo(x + 1, y + 1.5)
-  ctx.lineTo(x + w - 1, y + 1.5)
+  ctx.moveTo(x, y + 1.5)
+  ctx.lineTo(x + w, y + 1.5)
   ctx.stroke()
   ctx.restore()
 }
@@ -156,7 +283,7 @@ function bakeMechanicalKey(
   const [c, ctx] = makeCanvas(cw, ch)
   const xx = [0, 89, 422, 512]
   const yy = [0, 82, 421, 512]
-  const bx = 26, by = 24
+  const bx = 28, by = 24
   const dx = [0, bx, cw - bx, cw]
   const dy = [0, by, ch - by, ch]
 
@@ -269,59 +396,8 @@ function bakeTopRail(plate: HTMLImageElement): string {
 
 function bakeHazardTile(plate: HTMLImageElement): string {
   const [c, ctx] = makeCanvas(256, 22)
-  drawCautionStrip(ctx, plate, 0, 0, 256, 22)
+  drawCautionStrip(ctx, plate, 0, 0, 256, 22, 32, false)
   return `url(${c.toDataURL('image/webp', 0.9)})`
-}
-
-/** Custom cast-steel & amber-tip RTS tactical gauntlet arrow cursor (32x32). */
-function bakeTacticalCursor(active: boolean): string {
-  const [c, ctx] = makeCanvas(32, 32)
-  ctx.save()
-  ctx.shadowColor = 'rgba(0,0,0,0.85)'
-  ctx.shadowBlur = 3
-  ctx.shadowOffsetX = 1
-  ctx.shadowOffsetY = 2
-
-  // Outer heavy gunmetal arrowhead
-  ctx.beginPath()
-  ctx.moveTo(2.5, 2)
-  ctx.lineTo(25, 13.2)
-  ctx.lineTo(15.2, 16.2)
-  ctx.lineTo(19.6, 25.5)
-  ctx.lineTo(15.2, 27.6)
-  ctx.lineTo(10.8, 18.2)
-  ctx.lineTo(5.2, 24)
-  ctx.closePath()
-
-  const g = ctx.createLinearGradient(2, 2, 22, 26)
-  if (active) {
-    g.addColorStop(0, '#ffe3a1')
-    g.addColorStop(0.45, '#d69438')
-    g.addColorStop(1, '#6f4614')
-  } else {
-    g.addColorStop(0, '#dfd8c3')
-    g.addColorStop(0.38, '#8a8677')
-    g.addColorStop(1, '#30322e')
-  }
-  ctx.fillStyle = g
-  ctx.fill()
-  ctx.lineWidth = 1.4
-  ctx.strokeStyle = '#090a09'
-  ctx.stroke()
-
-  // Glowing amber tip facet
-  ctx.shadowColor = 'transparent'
-  ctx.beginPath()
-  ctx.moveTo(3.8, 3.6)
-  ctx.lineTo(14.5, 9)
-  ctx.lineTo(9.5, 11.2)
-  ctx.lineTo(4.6, 13.8)
-  ctx.closePath()
-  ctx.fillStyle = active ? '#fff1c4' : '#f0be67'
-  ctx.fill()
-  ctx.restore()
-
-  return `url(${c.toDataURL()}) 3 2, default`
 }
 
 /** Decode `assets/hud/19/plate.png` once and publish V19 cast-iron & brass CSS variables on `:root`. */
@@ -329,27 +405,23 @@ export function installV19Foundry(): void {
   if (installed) return
   installed = true
 
+  installHdCursors()
   const rootStyle = document.documentElement.style
-  rootStyle.setProperty('--v19-cursor', bakeTacticalCursor(false))
-  rootStyle.setProperty('--v19-cursor-hi', bakeTacticalCursor(true))
 
   const img = new Image()
   img.onload = () => {
-    // Full 512x512 die housings & hollow frames
-    rootStyle.setProperty('--v19-frame-radar', extractDie(img, 0, {mode: 'hollow'}))
-    rootStyle.setProperty('--v19-die-radar', extractDie(img, 0, {mode: 'crt-fill'}))
-    rootStyle.setProperty('--v19-die-hydraulic', extractDie(img, 1, {mode: 'iron-fill'}))
-    rootStyle.setProperty('--v19-frame-plaque', extractDie(img, 2, {mode: 'hollow', dimOuter: 0.78}))
-    rootStyle.setProperty('--v19-frame-plaque-lit', extractDie(img, 2, {mode: 'hollow', brassGlow: true}))
-    rootStyle.setProperty('--v19-die-boiler', extractDie(img, 4, {mode: 'iron-fill'}))
-    rootStyle.setProperty('--v19-die-boiler-hazard', extractDie(img, 4, {mode: 'iron-fill', bottomHazard: true}))
+    // Seamless periodic dark weathered gunmetal interior plate
+    rootStyle.setProperty('--v19-gunmetal-tile', bakeGunmetalTile(img))
 
-    // Solid bolted iron backing plate (Die 5)
-    const [pc, pctx] = makeCanvas(512, 512)
-    pctx.drawImage(img, 1024, 512, 512, 512, 0, 0, 512, 512)
-    pctx.fillStyle = 'rgba(8, 10, 10, 0.38)'
-    pctx.fillRect(0, 0, 512, 512)
-    rootStyle.setProperty('--v19-die-plate', `url(${pc.toDataURL('image/webp', 0.88)})`)
+    // Hollow 512x512 die frames with exact anatomical slices & seamless edge cross-blending
+    rootStyle.setProperty('--v19-frame-radar', extractDie(img, 0, {slice: [116, 126, 138, 126]}))
+    rootStyle.setProperty('--v19-die-radar', extractDie(img, 0, {slice: [116, 126, 138, 126]}))
+    rootStyle.setProperty('--v19-die-hydraulic', extractDie(img, 1, {slice: [110, 122, 126, 122]}))
+    rootStyle.setProperty('--v19-frame-plaque', extractDie(img, 2, {slice: [114, 114, 124, 114], dimOuter: 0.82}))
+    rootStyle.setProperty('--v19-frame-plaque-lit', extractDie(img, 2, {slice: [114, 114, 124, 114], brassGlow: true}))
+    rootStyle.setProperty('--v19-die-boiler', extractDie(img, 4, {slice: [100, 128, 132, 128]}))
+    rootStyle.setProperty('--v19-die-boiler-hazard', extractDie(img, 4, {slice: [100, 128, 132, 128], bottomHazard: true}))
+    rootStyle.setProperty('--v19-die-plate', extractDie(img, 5, {slice: [92, 92, 92, 92], dimOuter: 0.74}))
 
     // Pressed Die-3 mechanical keys
     rootStyle.setProperty('--v19-key-iron', bakeMechanicalKey(img, 'iron'))

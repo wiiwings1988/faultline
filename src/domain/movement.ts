@@ -1,7 +1,9 @@
 import { D, HZ, mapSize, type Kind, type Pos } from './shared.ts'
 import { SC2_TERRAN_STATS, isSc2Kind } from '../units/sc2-terran.ts'
 import { clearOf, distance, type Disk } from './path.ts'
-import { isMineralWalking } from './sc2-data/physics.ts'
+import {
+  airSepRadiusWorld, groundUnitsCollide, isFlyingReaper, obstaclePaddingFor,
+} from './sc2-data/physics.ts'
 import { point, type World } from './world.ts'
 import type { Actor } from './actor.ts'
 
@@ -15,45 +17,67 @@ export class Movement {
   constructor(world: World) { this.world = world }
 
   // Reserve a nearby traversable point if a requested slot is occupied.
-  slot(x: number, y: number, assigned: Pos[] = [], occupied: Disk[] = []): Pos {
+  slot(x: number, y: number, assigned: Pos[] = [], occupied: Disk[] = [], obsClear = 20): Pos {
     for (let ring = 0; ring < 36; ring++) {
       const count = ring * 7 || 1
       for (let j = 0; j < count; j++) {
         const a = j * 2 * Math.PI / count
         const p = {x:x + ring * 17 * Math.cos(a), y:y + ring * 17 * Math.sin(a)}
         if (p.x < 16 || p.y < 16 || p.x > this.world.nav.width - 16 || p.y > this.world.nav.height - 16) continue
-        if (this.world.nav.obstacles.some(b => (p.x-b.x)**2 + (p.y-b.y)**2 < (b.r+20)**2)) continue
-        if (this.world.map !== 'training' && !this.world.nav.clear(p,p)) continue
+        if (this.world.nav.obstacles.some(b => (p.x-b.x)**2 + (p.y-b.y)**2 < (b.r+obsClear)**2)) continue
+        if (this.world.map !== 'training' && !this.world.nav.clear(p,p,[],Math.max(16, obsClear - 2))) continue
         if (assigned.some(q => (p.x-q.x)**2 + (p.y-q.y)**2 < 34**2)) continue
         if (!clearOf(p,p,occupied)) continue
         return p
       }
     }
-    if(this.world.map!=='training'){const p={x,y};this.world.nav.constrain(p);return p}
+    if(this.world.map!=='training'){const p={x,y};this.world.nav.constrain(p,Math.max(16, obsClear - 2));return p}
     return {x,y}
   }
 
   /** New units have no movement step on their birth tick. Reserve a clear
    * position before insertion, even when the rally point is the factory exit. */
   spawn(kind: Kind, team: number, p: Pos): Pos {
-    this.world.nav.constrain(p)
-    const occupied = this.world.actors.filter(e=>e.mobile && e.hp>0)
+    const obsClear = Math.max(20, Math.min(32, Math.round(D[kind].r)))
+    this.world.nav.constrain(p, Math.max(16, obsClear - 2))
+    const isLarva = kind === 'sc2_larva'
+    const isColossus = kind === 'sc2_colossus'
+    const occupied = this.world.actors
+      .filter(e => {
+        if (!e.mobile || e.hp <= 0 || isFlyingReaper(e) || e.flying || e.burrowed || e.garrisonId !== undefined) return false
+        if (isLarva) return e.kind === 'sc2_larva'
+        if (e.kind === 'sc2_larva') return false
+        if (isColossus) return e.kind === 'sc2_colossus'
+        if (e.kind === 'sc2_colossus') return false
+        return true
+      })
       .map(e=>({x:e.x,y:e.y,r:spacing({kind,team},e)}))
-    return clearOf(p,p,occupied) ? p : this.slot(p.x,p.y,[],occupied)
+    return clearOf(p,p,occupied) ? p : this.slot(p.x,p.y,[],occupied,obsClear)
   }
 
   /** Pick the nearest open ground slot around a building rally flag so newly trained soldiers
    *  assemble in formation without marching onto already-parked teammates. */
   rallySlot(kind: Kind, team: number, p: Pos): Pos {
+    const obsClear = Math.max(20, Math.min(32, Math.round(D[kind].r)))
+    const isColossus = kind === 'sc2_colossus'
     const occupied = this.world.actors
-      .filter(e => e.mobile && e.hp > 0 && !e.flying && !e.burrowed && e.garrisonId === undefined && !isMineralWalking(e))
+      .filter(e => {
+        if (!e.mobile || e.hp <= 0 || e.flying || isFlyingReaper(e) || e.burrowed || e.garrisonId !== undefined) return false
+        if (e.kind === 'sc2_larva') return false
+        if (isColossus) return e.kind === 'sc2_colossus'
+        if (e.kind === 'sc2_colossus') return false
+        return true
+      })
       .map(e => ({x: e.x, y: e.y, r: spacing({kind, team}, e)}))
-    return this.slot(p.x, p.y, [], occupied)
+    return this.slot(p.x, p.y, [], occupied, obsClear)
   }
 
   /** Give the trailing units the near slots. Otherwise the front rank stops
    * across the entrance before the rear can pass. Keep Q lanes parallel. */
   formation(group: Actor[], p: Pos): Pos[] {
+    if (group.some(isFlyingReaper)) {
+      return this.world.sc2Data.physics.assignGroupDestinations(group, p, rest => this.formation(rest, p))
+    }
     const slots: Pos[] = []
     const width = Math.ceil(Math.sqrt(group.length))
     const parallel = group.length > 1 && group.every(e => e.firebat?.mode === 'push')
@@ -83,12 +107,12 @@ export class Movement {
   /** Only stationary bodies occupy the route. A new move order releases a
    * formation immediately, even before its last member has taken a step. */
   private standing(e: Actor): Disk[] {
-    if (isMineralWalking(e)) return []
     const disks: Disk[] = []
     for (const other of this.world.actors) {
-      if (other === e || !other.mobile || other.hp <= 0 || other.flying || other.burrowed || other.garrisonId !== undefined || isMineralWalking(other)) continue
+      if (other === e || !other.mobile || other.hp <= 0 || other.flying || other.burrowed || other.sc2Data?.cliffJump || other.garrisonId !== undefined) continue
+      if (!groundUnitsCollide(e, other)) continue
       const action = other.order?.action
-      const working = !other.moving && (other.focus !== undefined || action === 'build' || action === 'repair')
+      const working = !other.moving && (other.focus !== undefined || other.healingTarget !== undefined || action === 'build' || action === 'repair')
       if (action && action !== 'hold' && !working && (other.moving || other.route.stuck === 0)) continue
       if (other.team !== e.team && distance(e,other) > D[e.kind].sight) continue
       disks.push({x:other.x, y:other.y, r:spacing(e,other)})
@@ -97,16 +121,16 @@ export class Movement {
   }
 
   /** Pick an open approach to a mine, worksite or attack target. */
-  private approach(e: Actor, p: Pos, reach: number, occupied: Disk[]): Pos {
+  private approach(e: Actor, p: Pos, reach: number, occupied: Disk[], pad = 16): Pos {
     const d = distance(e,p)
     const ratio = (d - reach + 2) / d
     const goal = {x:e.x + (p.x-e.x)*ratio, y:e.y + (p.y-e.y)*ratio}
-    if (reach === MOVE_RADIUS || this.world.nav.clear(goal,goal,occupied)) return goal
+    if (reach === MOVE_RADIUS || this.world.nav.clear(goal,goal,occupied,pad)) return goal
     const direction = Math.atan2(e.y-p.y,e.x-p.x)
     for (let k=1;k<=24;k++) {
       const a = direction + Math.ceil(k/2)*(k%2?1:-1)*Math.PI/12
       const q = {x:p.x + (reach-2)*Math.cos(a),y:p.y + (reach-2)*Math.sin(a)}
-      if (this.world.nav.clear(q,q,occupied)) return q
+      if (this.world.nav.clear(q,q,occupied,pad)) return q
     }
     return goal
   }
@@ -133,18 +157,22 @@ export class Movement {
 
   go(e: Actor, p: Pos, reach: number, speedFactor = 1): boolean {
     if (e.burrowed || (!e.flying && D[e.kind].speed <= 0)) return distance(e, p) <= reach + 4
-    if (e.flying || (isSc2Kind(e.kind) && SC2_TERRAN_STATS[e.kind].cliffWalk)) {
+    if ((e.kind === 'sc2_reaper' || e.kind === 'sc2_colossus') && e.sc2Data) {
+      return this.world.sc2Data.physics.stepMoveTo(e, p, reach)
+    }
+    if (e.flying) {
       return this.flyGo(e, p, reach, speedFactor)
     }
     const nav = this.world.nav, route = e.route
+    const obsPad = obstaclePaddingFor(e)
     const d = distance(e, p)
     if (d <= reach+1) { route.path = []; route.goal = undefined; return true }
     const occupied = this.standing(e)
     if (!route.goal || distance(route.goal,p) > 18 || nav.version !== route.revision ||
         !route.path.length || route.stuck > 18 || !clearOf(e,route.path[0],occupied)) {
-      const goal = this.approach(e,p,reach,occupied)
+      const goal = this.approach(e,p,reach,occupied,obsPad)
       const crowded = reach === MOVE_RADIUS && occupied.some(q => distance(q,p) <= q.r + ARRIVAL_SLACK)
-      route.path = nav.route(e,goal,occupied,crowded ? ARRIVAL_SLACK : 0)
+      route.path = nav.route(e,goal,occupied,crowded ? ARRIVAL_SLACK : 0,obsPad)
       route.revision = nav.version
       route.goal = point(p)
       if (route.stuck > 18) route.stuck = 0
@@ -152,7 +180,7 @@ export class Movement {
     if (!route.path.length) return false
     const step = D[e.kind].speed * speedFactor / HZ
     // Passing a waypoint under crowd pressure is valid if the next segment is clear.
-    if (route.path.length > 1 && distance(route.path[0],e) < 32 && nav.clear(e,route.path[1],occupied)) route.path.shift()
+    if (route.path.length > 1 && distance(route.path[0],e) < 32 && nav.clear(e,route.path[1],occupied,obsPad)) route.path.shift()
     const pt = route.path[0]
     const delta = distance(pt,e)
     if ((this.world.tick + e.id) % 12 === 0) {
@@ -171,7 +199,7 @@ export class Movement {
     }
     e.x += (pt.x-e.x)*ratio
     e.y += (pt.y-e.y)*ratio
-    nav.constrain(e)
+    nav.constrain(e,obsPad)
     if (delta <= step+.1) route.path.shift()
     e.moving = distance(old,e) > .05
     if (!e.moving) route.stuck++
@@ -182,7 +210,7 @@ export class Movement {
     if (d < 85) return true
     // A settled unit can completely cover a formation slot. Only accept the
     // reachable route endpoint when no point in the arrival disk is usable.
-    return occupied.some(q => distance(q,p)+MOVE_RADIUS < q.r) && nav.clear(e,e,occupied)
+    return occupied.some(q => distance(q,p)+MOVE_RADIUS < q.r) && nav.clear(e,e,occupied,obsPad)
   }
 
   separate(): void {
@@ -190,7 +218,7 @@ export class Movement {
     this.world.sc2Data.stepCrowdSeparation()
 
     const units = this.world.actors.filter(
-      e => e.mobile && !e.flying && e.garrisonId === undefined && !e.burrowed && !isMineralWalking(e),
+      e => e.mobile && !e.flying && !e.sc2Data?.cliffJump && e.garrisonId === undefined && !e.burrowed,
     )
     // Crowds can squeeze a moving unit between two neighbours and a wall.
     // Split corrections between walkers, never translate a stationary unit,
@@ -203,6 +231,7 @@ export class Movement {
           const b=units[j]
           if (a.sc2Data || b.sc2Data) continue
           if (!a.moving && !b.moving) continue
+          if (!groundUnitsCollide(a, b)) continue
           const dx = a.x-b.x, dy = a.y-b.y, dd = dx*dx+dy*dy
           const limit = spacing(a,b)
           if (dd >= limit*limit) continue
@@ -218,16 +247,24 @@ export class Movement {
             const dotB = bx * vbx + by * vby
             if (dotA > 0) { ax -= dotA * vax; ay -= dotA * vay }
             if (dotB > 0) { bx -= dotB * vbx; by -= dotB * vby }
+            if (vax * vbx + vay * vby < -0.25) {
+              const relPerpX = -(vay - vby), relPerpY = vax - vbx
+              const existing = dx * relPerpX + dy * relPerpY
+              const side = Math.abs(existing) > 1.5 ? (existing > 0 ? 1 : -1) : 1
+              const slip = Math.min(limit - d, 5.5) * 0.25 * side
+              ax += (-vay) * slip; ay += vax * slip
+              bx += (-vby) * slip; by += vbx * slip
+            }
           }
           if (a.moving) { a.x += ax; a.y += ay }
           if (b.moving) { b.x += bx; b.y += by }
         }
       }
       if (!contact) break
-      for (const a of units) if (a.moving) this.world.nav.constrain(a)
+      for (const a of units) if (a.moving) this.world.nav.constrain(a, obstaclePaddingFor(a))
     }
-    // StarCraft air-layer "magic box" rest separation: moving flyers pass freely over stationary units
-    // without pushing them; only co-located idle friendly mobile flyers gently fan out so each remains clickable.
+    // StarCraft air-layer "magic box" rest separation: moving flyers pass freely over units
+    // without pushing them; co-located idle friendly mobile flyers fan out to CUnit.SeparationRadius.
     const flyers = this.world.actors.filter(
       e => e.flying && e.hp > 0 && e.mobile && !D[e.kind].building && !e.moving && e.order?.action !== 'hold',
     )
@@ -239,10 +276,10 @@ export class Movement {
           const b = flyers[j]
           if (a.team !== b.team) continue
           const dx = a.x - b.x, dy = a.y - b.y, dd = dx * dx + dy * dy
-          const limit = (D[a.kind].r + D[b.kind].r) * 0.45
+          const limit = (airSepRadiusWorld(a) + airSepRadiusWorld(b)) * 0.88
           if (dd >= limit * limit) continue
           const d = Math.sqrt(dd)
-          const push = (limit - d) * 0.28
+          const push = Math.min(limit - d, 6.0) * 0.28
           const seedAng = ((a.id * 73 + b.id * 37) % 360) * (Math.PI / 180)
           const ux = (d > 0.01 ? dx / d : Math.cos(seedAng)) * push
           const uy = (d > 0.01 ? dy / d : Math.sin(seedAng)) * push

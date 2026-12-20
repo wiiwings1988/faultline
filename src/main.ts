@@ -1,25 +1,56 @@
-import {ProductionOrders} from './application/production.ts'
-import {ConsoleInput} from './presentation/console.ts'
-import {Session} from './application/session.ts'
-import {WorkerMatch} from './platform/match.ts'
 import {MenuMusic, type MenuWeatherId} from './platform/bgm.ts'
 import {Sound} from './platform/sound.ts'
-import {UnitVoices} from './presentation/voice/index.ts'
-import {voiceBank} from './presentation/voice/bank.ts'
-import {createSound} from './platform/heat.mjs'
-import {Stage} from './presentation/stage/index.mjs'
-import {BattlefieldInput} from './presentation/input.ts'
-import {Hud} from './presentation/hud/index.ts'
 import {UIManager, type UIPageId, type UISoundCue} from './presentation/ui/index.ts'
-import {chunkLoader} from './platform/chunk-loader.ts'
+import {BattleLoaderOverlay} from './presentation/ui/shared/battle-loader-overlay.ts'
+import {chunkLoader, runtimeAssetLoader, type PreloadSnapshot} from './platform/chunk-loader.ts'
+import {
+  readStoredAssetLoadMode,
+  resolveFullClientTargets,
+  resolveLobbyIdlePrefetchTargets,
+  resolveMatchAssetPlan,
+  writeStoredAssetLoadMode,
+  type AssetLoadMode,
+  type AuthoredUnitKey,
+} from './platform/asset-packs.ts'
 import {
   mapLayout, installLocalRegion, hasRelief,
-  type Frame, type MapId, type Pos, type DamageKind, type DeathType, type RosterMode, type Scenario, type SkinMode, type VoiceLang, type Sc2Race,
+  type AiDebugAction, type AiProfile, type Frame, type HotkeyPreset, type Kind, type MapId, type Pos,
+  type DamageKind, type DeathType, type RosterMode, type Scenario, type SkinMode, type VoiceLang,
+  type Sc2Race, type DebugInfantry,
 } from './domain/shared.ts'
 import {makeLocalRegion, type LocalData} from './domain/field-layout.ts'
-import {sc2AttackActorForWeapon, sc2DataActorForKind} from './units/sc2-gamedata.generated.ts'
 import {readLocalMap} from './platform/local-map.ts'
 import {terrainIndex} from './presentation/map-logic.ts'
+import type {ConsoleView} from './presentation/console.ts'
+
+const HOTKEY_STORAGE_KEY = 'sc3.hotkeyPreset'
+
+const RACE_NAMES: Record<Sc2Race, string> = {
+  terran: '人类',
+  zerg: '异虫',
+  protoss: '星灵',
+}
+
+const MAP_TITLES: Record<MapId, string> = {
+  ashes: '灰烬之地 · 战术训练场',
+  coastal: '断潮矿湾 · 海岸演练',
+  storm: '风暴矿脊 · 四高台',
+  training: '断层前线 · 原训练矿区',
+  local: '本地自定义地图',
+}
+
+function readStoredHotkeyPreset(urlOverride: string | null): HotkeyPreset {
+  if (urlOverride === 'standard' || urlOverride === 'grid') return urlOverride
+  try {
+    const saved = localStorage.getItem(HOTKEY_STORAGE_KEY)
+    if (saved === 'standard' || saved === 'grid') return saved
+  } catch { /* sandboxed browser storage */ }
+  return 'grid'
+}
+
+function writeStoredHotkeyPreset(preset: HotkeyPreset): void {
+  try { localStorage.setItem(HOTKEY_STORAGE_KEY, preset) } catch { /* sandboxed browser storage */ }
+}
 
 const loading = document.getElementById('loading')!
 function fail(message: string) {
@@ -27,79 +58,138 @@ function fail(message: string) {
   loading.textContent = '训练场加载失败，请使用支持 WebGL 2 的桌面浏览器。' + message
 }
 
+type HangarHostLike = {
+  resize(): void
+  draw(args: unknown): void
+  takeRenderer(): unknown
+  dispose(): void
+}
+
+type BattleRuntime = {
+  stage: any
+  match: any
+  voices: any
+  session: any
+  desk: any
+  input: any
+  hud: any
+  exhaust: {unlock(): void, update(units: unknown[], muted: boolean, tail?: number): void}
+  playAt: (name: string, point: Pos, opts?: {rate?: number, delay?: number, offset?: number, ownerId?: number, fieldShooter?: boolean, maxDuration?: number}) => void
+  state: () => ConsoleView
+}
+
 async function boot() {
   document.title = '星际争霸：灰潮回响 · StarCraft: Ashen Echoes'
   const visual = new URLSearchParams(location.search)
   const manual = visual.get('test') === '1'
   const requestedScenario = visual.get('scenario')
-  const initialScenario: Scenario = requestedScenario === 'classic' || requestedScenario === 'training' || requestedScenario === 'sc2'
+  let curScenario: Scenario = requestedScenario === 'classic' || requestedScenario === 'training' || requestedScenario === 'sc2'
     ? requestedScenario
     : (manual ? 'training' : 'sc2')
-  const initialRoster: RosterMode = visual.get('roster') === 'sc2' ? 'sc2' : 'custom'
-  const initialSkin: SkinMode = visual.get('skin') === 'sc2' ? 'sc2' : (initialRoster === 'sc2' ? 'sc2' : 'custom')
-  const initialLang: VoiceLang = visual.get('lang') === 'en' ? 'en' : 'zh'
+  let curRoster: RosterMode = visual.get('roster') === 'sc2' ? 'sc2' : 'custom'
+  let curSkin: SkinMode = visual.get('skin') === 'sc2' ? 'sc2' : (curRoster === 'sc2' ? 'sc2' : 'custom')
+  let curLang: VoiceLang = visual.get('lang') === 'en' ? 'en' : 'zh'
+  let curHotkeyPreset: HotkeyPreset = readStoredHotkeyPreset(visual.get('hotkeys'))
+  let curAssetLoadMode: AssetLoadMode = readStoredAssetLoadMode(visual.get('loadMode'))
   const reqRace = visual.get('race')
-  const initialRace: Sc2Race = reqRace === 'zerg' || reqRace === 'protoss' ? reqRace : 'terran'
+  let curPlayerRace: Sc2Race = reqRace === 'zerg' || reqRace === 'protoss' ? reqRace : 'terran'
   const reqAiRace = visual.get('ai')
-  const initialAiRace: Sc2Race = reqAiRace === 'zerg' || reqAiRace === 'protoss' ? reqAiRace : 'terran'
+  let curAiRace: Sc2Race = reqAiRace === 'zerg' || reqAiRace === 'protoss' ? reqAiRace : 'terran'
+  let curAiProfile: AiProfile = reqAiRace === 'none' || visual.get('quick') === '1' ? 'none' : 'full'
+  let curMuted = false
+
+  const requested = visual.get('map')
+  const defaultMap: MapId = manual ? 'training' : 'ashes'
+  const initialMap: MapId =
+    requested === 'storm' || requested === 'coastal' || requested === 'ashes' || requested === 'training'
+      ? requested
+      : defaultMap
+  const isWhiteboxMap = (m: MapId) => m === 'training' || m === 'ashes'
 
   const arena = document.querySelector<HTMLCanvasElement>('#arena')!
-  const stage = new Stage(arena, document.querySelector<HTMLCanvasElement>('#labels')!, chunkLoader)
-  stage.setSkinMode(initialSkin)
-  await stage.load()
-  const requested = visual.get('map')
-  const initialMap: MapId = requested === 'storm' || requested === 'coastal' ? requested : 'training'
-  stage.configureEnvironment({
-    scene: visual.get('scene') === 'terrain' || initialMap !== 'training' && visual.get('scene') !== 'whitebox' ? 'terrain' : 'whitebox',
-    weather: ['clear', 'rain', 'snow', 'sand', 'wind'].includes(visual.get('weather') ?? '') ? visual.get('weather') : 'clear',
-    creep: visual.get('creep') === '1',
-    fogVisible: visual.get('fog') !== '0',
-  })
+  const hudHost = document.getElementById('hud')!
+  const battleLoader = new BattleLoaderOverlay(document.body)
 
   let uiManager: UIManager | undefined
+  let battle: BattleRuntime | undefined
+  let battleInitJob: Promise<BattleRuntime> | undefined
+  let hangarHost: HangarHostLike | undefined
+  let hangarInitJob: Promise<HangarHostLike> | undefined
+
+  let idleAbort: AbortController | undefined
+  let streamAbort: AbortController | undefined
+  let fullCacheActive = false
+  let fullCachePct = 0
+
+  let pendingLayout: LocalData | undefined
+  let pendingLocalName = ''
+  let previewDrop: DebugInfantry | undefined
+  let firstFrameWaiters: Array<() => void> = []
+
+  const directKeys = ['map', 'scene', 'weather', 'creep', 'fog', 'maps', 'overview', 'direct', 'scenario', 'race', 'ai', 'quick']
+  if (!manual && visual.get('menu') !== '1' && visual.get('overview') !== '1') {
+    if (visual.get('medic') === '1') previewDrop = 'medic'
+    else if (visual.get('reaper') === '1' && curScenario === 'sc2' && curPlayerRace === 'terran') previewDrop = 'sc2_reaper'
+  }
+  const openMenu = visual.get('menu') === '1' || (!manual && !previewDrop && !directKeys.some(k => visual.has(k)))
+  const initialPage: UIPageId = openMenu ? 'main-menu' : 'battle'
+
   let lockTimer = 0
-  const sound = new Sound(), exhaust = createSound()
+  const sound = new Sound()
   const bgm = new MenuMusic(chunkLoader, locked => {
     window.clearTimeout(lockTimer)
     if (locked) {
       uiManager?.patchState({bgmLocked: true})
     } else {
-      // Short 50ms defer lets the gate's own click/keydown handler play the wake chime first
       lockTimer = window.setTimeout(() => uiManager?.patchState({bgmLocked: false}), 50)
     }
   })
-  sound.bindSc2Sfx(chunkLoader)
-  const unlock = () => { sound.unlock(); exhaust.unlock(); bgm.unlock() }
+  const unlock = () => { sound.unlock(); battle?.exhaust.unlock(); bgm.unlock() }
   for (const evt of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend', 'click', 'keydown'] as const) {
     window.addEventListener(evt, unlock, true)
   }
-  const match = new WorkerMatch(manual, accept, fail)
-  const voices = new UnitVoices(voiceBank, sound.voice, point => {
-    const {x, y, w, h} = stage.camera.bounds()
-    return point.x >= x && point.x <= x + w && point.y >= y && point.y <= y + h
-  }, chunkLoader)
-  voices.setLanguage(initialLang)
 
-  const session = new Session(match, stage.camera, sound, voices, initialScenario)
-  session.rosterMode = initialRoster
-  session.playerRace = initialRace
-  session.aiRace = initialAiRace
-  session.setSkinMode(initialSkin)
-  session.setVoiceLang(initialLang)
+  function scheduleIdlePrefetch(): void {
+    idleAbort?.abort()
+    if (battle && !battle.desk.shelled) return
+    const ctrl = new AbortController()
+    idleAbort = ctrl
+    const targets = resolveLobbyIdlePrefetchTargets(curPlayerRace, curSkin, curLang)
+    void runtimeAssetLoader.preloadGroup(targets, {priority: 'idle', concurrency: 1, signal: ctrl.signal}).catch(() => {})
+  }
 
-  const playUi = (cue: string) => sound.play(cue)
-  const desk = new ConsoleInput(session, new ProductionOrders(session, match), playUi)
-  const input = new BattlefieldInput(arena, desk, stage.camera, p => stage.pick(p), document.getElementById('marquee')!)
-  const hudHost = document.getElementById('hud')!
-  const hud = new Hud(
-    hudHost,
-    (id, shift) => desk.use(id, shift),
-    (p, right, append) => session.map(p, right, append),
-    playUi,
-  )
+  function triggerFullClientCache(): void {
+    if (fullCacheActive) return
+    fullCacheActive = true
+    fullCachePct = 0
+    const targets = resolveFullClientTargets(curLang)
+    void runtimeAssetLoader.preloadGroup(targets, {
+      priority: 'predictive',
+      concurrency: 3,
+      onProgress: snap => {
+        if (snap.totalBytes > 0) {
+          fullCachePct = Math.min(100, Math.round((snap.loadedBytes / snap.totalBytes) * 100))
+        }
+        if (uiManager?.sharedState.settingsOpen) uiManager.patchState({})
+      },
+    }).finally(() => {
+      fullCacheActive = false
+      fullCachePct = 100
+      if (uiManager?.sharedState.settingsOpen) uiManager.patchState({})
+    })
+  }
 
-  let pendingLayout: LocalData | undefined
-  let pendingLocalName = ''
+  async function ensureHangarHost(): Promise<HangarHostLike> {
+    if (hangarHost) return hangarHost
+    if (!hangarInitJob) {
+      hangarInitJob = import('./presentation/stage/hangar-host.mjs').then(mod => {
+        const inst = new mod.OutOfGameHangarHost(arena, chunkLoader) as HangarHostLike
+        hangarHost = inst
+        return inst
+      })
+    }
+    return hangarInitJob
+  }
 
   async function inspectLocalFile(file: File) {
     const data = await readLocalMap(file, terrainIndex)
@@ -117,118 +207,554 @@ async function boot() {
     return loaded
   }
 
-  async function startMatch(
+  async function ensureBattleRuntime(authoredKeys?: readonly AuthoredUnitKey[]): Promise<BattleRuntime> {
+    if (battle) {
+      if (authoredKeys?.length) {
+        await Promise.all(authoredKeys.map(k => battle!.stage.actors.ensureAuthored(k)))
+      }
+      return battle
+    }
+    if (!battleInitJob) {
+      battleInitJob = (async () => {
+        const [
+          {ProductionOrders},
+          {ConsoleInput},
+          {Session},
+          {WorkerMatch},
+          {UnitVoices},
+          {voiceBank},
+          {createSound},
+          {Stage},
+          {BattlefieldInput},
+          {Hud},
+          {sc2AttackActorForWeapon, sc2DataActorForKind},
+        ] = await Promise.all([
+          import('./application/production.ts'),
+          import('./presentation/console.ts'),
+          import('./application/session.ts'),
+          import('./platform/match.ts'),
+          import('./presentation/voice/index.ts'),
+          import('./presentation/voice/bank.ts'),
+          import('./platform/heat.mjs'),
+          import('./presentation/stage/index.mjs'),
+          import('./presentation/input.ts'),
+          import('./presentation/hud/index.ts'),
+          import('./units/sc2-gamedata.generated.ts'),
+        ])
+
+        const existingRenderer = hangarHost ? hangarHost.takeRenderer() : null
+        hangarHost = undefined
+        hangarInitJob = undefined
+
+        const stage = new Stage(arena, document.querySelector<HTMLCanvasElement>('#labels')!, chunkLoader, existingRenderer)
+        stage.setSkinMode(curSkin)
+        await stage.load(authoredKeys ? {authoredKeys} : undefined)
+        stage.configureEnvironment({
+          scene: visual.get('scene') === 'terrain' || (!isWhiteboxMap(initialMap) && visual.get('scene') !== 'whitebox') ? 'terrain' : 'whitebox',
+          weather: ['clear', 'rain', 'snow', 'sand', 'wind'].includes(visual.get('weather') ?? '') ? visual.get('weather') : 'clear',
+          creep: visual.get('creep') === '1',
+          fogVisible: visual.get('fog') !== '0',
+        })
+
+        const exhaust = createSound()
+        sound.bindSc2Sfx(chunkLoader)
+
+        function playAt(
+          name: string,
+          point: Pos,
+          opts?: {rate?: number, delay?: number, offset?: number, ownerId?: number, fieldShooter?: boolean, maxDuration?: number},
+        ) {
+          const {x, y, w, h} = stage.camera.bounds()
+          if (point.x >= x && point.x <= x + w && point.y >= y && point.y <= y + h) {
+            sound.play(name, (point.x - x) * 2 / w - 1, opts)
+          }
+        }
+
+        let session: any
+        let desk: any
+        let input: any
+
+        function accept(frame: Frame) {
+          const fresh = desk.accept(frame)
+          if (fresh) { input.clear(); stage.camera.reset() }
+          session.accept(frame)
+          stage.accept(frame, performance.now(), session.running ? playAt : undefined)
+          if (fresh && frame.map === 'coastal') stage.camera.look(mapLayout('coastal').homes[0])
+          if (fresh && hasRelief(frame.map)) stage.focusStorm('base')
+          if (fresh && frame.map === initialMap && frame.map !== 'training' && visual.get('overview') === '1') stage.overview()
+          if (fresh && previewDrop) {
+            const kind = previewDrop
+            previewDrop = undefined
+            const anchor = frame.entities.find(e => e.team === 0 && (e.kind === 'firebat' || e.kind === 'sc2_firebat'))
+              ?? frame.entities.find(e => e.team === 0 && (e.kind === 'sc2_marine' || e.kind === 'striker'))
+              ?? (kind === 'sc2_reaper' ? frame.entities.find(e => e.team === 0 && e.kind === 'sc2_scv') : undefined)
+            if (anchor) {
+              const at = {x: anchor.x + Math.cos(anchor.angle) * 52, y: anchor.y + Math.sin(anchor.angle) * 52}
+              stage.camera.look(at)
+              session.debugMarine(0, kind, at)
+              if (kind === 'sc2_reaper') stage.requestReaperPreview(visual.get('reaperDebug'))
+            }
+          }
+          sound.syncRifleShooters(frame.entities, session.running && !session.muted)
+          for (const event of frame.fx) {
+            if (event.type === 'hurt') {
+              if (event.cause === 'fire') playAt('sc2:firebat_attack_impact', event)
+              continue
+            }
+            if (event.type === 'blast' && event.subject?.kind === 'firebat') {
+              playAt('sc2:firebat_explode', event)
+              continue
+            }
+            if (event.type === 'blast' && event.subject?.kind === 'medic') continue
+            if (event.type === 'blast' && event.subject?.kind === 'sc2_reaper' && session.skinMode === 'custom') continue
+            if (event.type === 'blast' && session.scenario === 'sc2') {
+              const dataActor = event.subject ? sc2DataActorForKind(event.subject.kind) : undefined
+              if (dataActor) {
+                if (event.cause === 'explosive') playAt('sc2:explode', event)
+                continue
+              }
+              playAt('sc2:explode', event)
+              continue
+            }
+            if (event.weaponEffect) {
+              const atkActor = sc2AttackActorForWeapon(event.weaponEffect)
+              if (event.type === 'shot' && atkActor?.launchSoundKey) {
+                if (event.weaponEffect !== 'GuassRifle') {
+                  playAt(atkActor.launchSoundKey, event)
+                }
+                continue
+              }
+              if (event.type === 'hit' && atkActor?.impactSoundKey) {
+                playAt(
+                  atkActor.impactSoundKey,
+                  event,
+                  event.weaponEffect === 'GuassRifle'
+                    ? {delay: 0.075 / Math.max(0.5, Math.min(2, session.speed || 1))}
+                    : undefined,
+                )
+                continue
+              }
+            }
+            if (event.subject) continue
+            if (event.type === 'shot' && !event.style && event.shooterId !== undefined) {
+              const shooter = frame.entities.find(e => e.id === event.shooterId)
+              if (shooter?.kind === 'marine' || shooter?.kind === 'sc2_marine') {
+                continue
+              }
+            }
+            if (event.style) {
+              playAt('sc2:' + event.style, event)
+              continue
+            }
+            if (event.type === 'ready') { if (event.team === 0) sound.play('ready'); continue }
+            playAt(event.type, event)
+          }
+
+          if (firstFrameWaiters.length) {
+            const waiters = firstFrameWaiters
+            firstFrameWaiters = []
+            for (const w of waiters) w()
+          }
+        }
+
+        const match = new WorkerMatch(manual, accept, fail)
+        const voices = new UnitVoices(voiceBank, sound.voice, (point: Pos) => {
+          const {x, y, w, h} = stage.camera.bounds()
+          return point.x >= x && point.x <= x + w && point.y >= y && point.y <= y + h
+        }, chunkLoader)
+        voices.setLanguage(curLang)
+
+        session = new Session(match, stage.camera, sound, voices, curScenario)
+        session.rosterMode = curRoster
+        session.playerRace = curPlayerRace
+        session.aiRace = curAiRace
+        session.aiProfile = curAiProfile
+        session.setSkinMode(curSkin)
+        session.setVoiceLang(curLang)
+        session.setHotkeyPreset(curHotkeyPreset)
+        if (curMuted !== session.muted) session.use('mute')
+
+        session.onPrefsChange = () => {
+          const preset = session.hotkeyPreset ?? 'grid'
+          curHotkeyPreset = preset
+          curSkin = session.skinMode
+          curLang = session.voiceLang
+          curScenario = session.scenario
+          curRoster = session.rosterMode
+          curPlayerRace = session.playerRace
+          curAiRace = session.aiRace
+          curMuted = session.muted
+          writeStoredHotkeyPreset(preset)
+          bgm.mute(session.muted)
+          stage.controls?.refresh?.()
+          uiManager?.syncPrefs(
+            session.skinMode,
+            session.voiceLang,
+            session.scenario,
+            session.rosterMode,
+            session.playerRace,
+            session.aiRace,
+            preset,
+          )
+        }
+
+        const playUi = (cue: string) => sound.play(cue)
+        desk = new ConsoleInput(session, new ProductionOrders(session, match), playUi)
+        desk.shelled = uiManager?.isOutOfGame ?? false
+        input = new BattlefieldInput(arena, desk, stage.camera, (p: Pos) => stage.pick(p), document.getElementById('marquee')!)
+        const hud = new Hud(
+          hudHost,
+          (id: string, shift: boolean) => desk.use(id, shift),
+          (p: Pos, right: boolean, append: boolean) => session.map(p, right, append),
+          playUi,
+        )
+        hudHost.hidden = desk.shelled
+        desk.onOpenCheatBar = () => hud.openCheatBar()
+        desk.onCloseCheatBar = () => hud.closeCheatBar()
+        desk.navigate = (target: string) => {
+          const pageId: UIPageId = target === 'versus' ? 'versus' : 'main-menu'
+          void uiManager?.open(pageId, {scenario: session.scenario, map: session.mapId})
+        }
+
+        stage.mountEnvironmentControls(
+          document.body,
+          async (map: MapId) => {
+            await preloadAndStartMatch(map, session.scenario, false, '', session.rosterMode, session.playerRace, session.aiRace, session.aiProfile, false)
+          },
+          (cause: DamageKind, deathType?: DeathType) => session.debugDeath(cause, deathType),
+          async (file: File) => (await inspectLocalFile(file)).summary,
+          {
+            state: () => ({
+              skinMode: session.skinMode,
+              voiceLang: session.voiceLang,
+              scenario: session.scenario,
+              rosterMode: session.rosterMode,
+              playerRace: session.playerRace,
+              aiRace: session.aiRace,
+              aiProfile: session.aiProfile,
+            }),
+            onSkinMode: (mode: SkinMode) => {
+              curSkin = mode
+              stage.setSkinMode(mode)
+              session.setSkinMode(mode)
+              uiManager?.syncPrefs(mode, session.voiceLang, session.scenario, session.rosterMode, session.playerRace, session.aiRace)
+            },
+            onVoiceLang: (lang: VoiceLang) => {
+              curLang = lang
+              session.setVoiceLang(lang)
+              uiManager?.syncPrefs(session.skinMode, lang, session.scenario, session.rosterMode, session.playerRace, session.aiRace)
+            },
+            onApplyRoster: async (
+              scenario: Scenario,
+              rosterMode: RosterMode,
+              playerRace: Sc2Race = session.playerRace,
+              aiChoice: Sc2Race | 'none' = session.aiRace,
+            ) => {
+              const nextAiProfile: AiProfile = aiChoice === 'none' ? 'none' : 'full'
+              const nextAiRace: Sc2Race = aiChoice === 'none' ? session.aiRace : aiChoice
+              const nextSkin: SkinMode = scenario === 'sc2' && rosterMode === 'sc2' ? 'sc2' : 'custom'
+              curSkin = nextSkin
+              curScenario = scenario
+              curRoster = rosterMode
+              curPlayerRace = playerRace
+              curAiRace = nextAiRace
+              curAiProfile = nextAiProfile
+              if (session.mapId === 'local' && pendingLayout) {
+                await match.prepareLocal(pendingLayout, scenario, rosterMode, playerRace, nextAiRace, nextAiProfile)
+              }
+              stage.setSkinMode(nextSkin)
+              session.setSkinMode(nextSkin)
+              uiManager?.syncPrefs(nextSkin, session.voiceLang, scenario, rosterMode, playerRace, nextAiRace)
+              input.clear()
+              desk.resetTab()
+              session.playerRace = playerRace
+              session.aiRace = nextAiRace
+              session.aiProfile = nextAiProfile
+              session.applyRosterMode(rosterMode, scenario)
+            },
+          },
+          (team: 0 | 1, kind?: Kind, count?: number) => {
+            desk.close()
+            session.debugMarine(team, kind, undefined, count)
+          },
+          (action: AiDebugAction) => {
+            desk.close()
+            session.debugAi(action)
+          },
+          (code: string) => {
+            desk.close()
+            session.debugCheat(code)
+          },
+        )
+        stage.setOutOfGame(desk.shelled)
+
+        const gmRoot = document.getElementById('environment-controls')
+        if (gmRoot) {
+          let gmHover: Element | null = null
+          gmRoot.addEventListener('pointerover', e => {
+            const el = (e.target as Element).closest('button:not(:disabled), summary')
+            if (el && el !== gmHover) {
+              gmHover = el
+              sound.play('uiHover')
+            }
+          })
+          gmRoot.addEventListener('pointerout', e => {
+            const el = (e.target as Element).closest('button, summary')
+            if (el && el === gmHover && (!e.relatedTarget || !el.contains(e.relatedTarget as Node))) gmHover = null
+          })
+          gmRoot.addEventListener('click', e => {
+            const el = (e.target as Element).closest<HTMLElement>('button:not(:disabled), summary')
+            if (!el) return
+            if (el.id === 'gm-toggle') sound.play(el.getAttribute('aria-expanded') === 'true' ? 'uiPopup' : 'uiClose')
+            else if (el.id === 'gm-close') sound.play('uiClose')
+            else if (el.tagName === 'SUMMARY') sound.play('uiTab')
+            else if (el.id === 'gm-roster-enter' || el.id === 'environment-map-enter' || el.id === 'gm-ai-assign-btn') sound.play('uiNav')
+            else sound.play('click')
+          })
+          gmRoot.addEventListener('change', e => {
+            const el = e.target as HTMLElement
+            if (el.matches('select, input[type="checkbox"]')) sound.play('click')
+          })
+        }
+
+        const state = () => desk.view(input.cursor)
+        if (manual) {
+          Object.assign(window, {trainingProbe: {
+            view: () => session.ready ? state() : undefined,
+            project: (x: number, y: number, h = 0) => stage.camera.project(x, y, h),
+            environment: () => stage.environmentSnapshot(),
+            step: (ticks: number) => match.step(ticks),
+          }})
+        }
+
+        const rt: BattleRuntime = {stage, match, voices, session, desk, input, hud, exhaust, playAt, state}
+        battle = rt
+        return rt
+      })().catch(err => {
+        battleInitJob = undefined
+        throw err
+      })
+    }
+    const resolved = await battleInitJob
+    if (authoredKeys?.length) {
+      await Promise.all(authoredKeys.map(k => resolved.stage.actors.ensureAuthored(k)))
+    }
+    return resolved
+  }
+
+  function startBackgroundStream(targets: readonly string[], authoredKeys: readonly AuthoredUnitKey[]): void {
+    streamAbort?.abort()
+    const snap0 = runtimeAssetLoader.inspectGroup(targets)
+    if (snap0.doneFiles >= snap0.totalFiles) {
+      battleLoader.hideStreamPill()
+      if (battle) {
+        for (const k of authoredKeys) void battle.stage.actors.ensureAuthored(k)
+      }
+      return
+    }
+    const ctrl = new AbortController()
+    streamAbort = ctrl
+    battleLoader.updateStreamPill(snap0.loadedBytes, snap0.totalBytes, false)
+    void runtimeAssetLoader.preloadGroup(targets, {
+      priority: 'predictive',
+      concurrency: 2,
+      signal: ctrl.signal,
+      onProgress: snap => {
+        if (!ctrl.signal.aborted) {
+          battleLoader.updateStreamPill(snap.loadedBytes, snap.totalBytes, snap.doneFiles >= snap.totalFiles)
+        }
+      },
+    }).then(() => {
+      if (ctrl.signal.aborted) return
+      battleLoader.updateStreamPill(1, 1, true)
+      if (battle) {
+        for (const k of authoredKeys) void battle.stage.actors.ensureAuthored(k)
+      }
+    }).catch(() => {})
+  }
+
+  async function preloadAndStartMatch(
     map: MapId,
     scenario: Scenario,
     autoStart: boolean,
-    mapName = '',
-    rosterMode: RosterMode = session.rosterMode,
-    playerRace: Sc2Race = session.playerRace,
-    aiRace: Sc2Race = session.aiRace,
-  ) {
-    if (map === 'local') {
-      if (!pendingLayout) throw Error('请先选择一张本地地图')
-      const data = pendingLayout
-      const region = makeLocalRegion(data)
-      await match.prepareLocal(data, scenario, rosterMode, playerRace, aiRace)
-      installLocalRegion(region)
+    mapName: string,
+    rosterMode: RosterMode,
+    playerRace: Sc2Race,
+    aiRace: Sc2Race,
+    aiProfile: AiProfile,
+    quickSandbox: boolean,
+    aiWasRandom = false,
+  ): Promise<void> {
+    if (map === 'local' && !pendingLayout) {
+      throw Error('请先选择一张本地地图')
     }
-    input.clear()
-    if (map !== 'training') stage.configureEnvironment({scene: 'terrain', creep: false})
-    const label = mapName || (map === 'local' && pendingLocalName ? '本地 · ' + pendingLocalName : '')
-    if (autoStart) desk.launch(scenario, map, label, rosterMode, playerRace, aiRace)
-    else {
-      session.mapName = label
-      session.rosterMode = rosterMode
-      session.playerRace = playerRace
-      session.aiRace = aiRace
-      desk.selectMap(map)
-    }
-  }
 
-  stage.mountEnvironmentControls(
-    document.body,
-    async (map: MapId) => {
-      await startMatch(map, session.scenario, false)
-    },
-    (cause: DamageKind, deathType?: DeathType) => session.debugDeath(cause, deathType),
-    async (file: File) => (await inspectLocalFile(file)).summary,
-    {
-      state: () => ({
-        skinMode: session.skinMode,
-        voiceLang: session.voiceLang,
-        scenario: session.scenario,
-        rosterMode: session.rosterMode,
-        playerRace: session.playerRace,
-        aiRace: session.aiRace,
-      }),
-      onSkinMode: (mode: SkinMode) => {
-        stage.setSkinMode(mode)
-        session.setSkinMode(mode)
-        uiManager?.syncPrefs(mode, session.voiceLang, session.scenario, session.rosterMode, session.playerRace, session.aiRace)
-      },
-      onVoiceLang: (lang: VoiceLang) => {
-        session.setVoiceLang(lang)
-        uiManager?.syncPrefs(session.skinMode, lang, session.scenario, session.rosterMode, session.playerRace, session.aiRace)
-      },
-      onApplyRoster: async (
-        scenario: Scenario,
-        rosterMode: RosterMode,
-        playerRace: Sc2Race = session.playerRace,
-        aiRace: Sc2Race = session.aiRace,
-      ) => {
-        if (session.mapId === 'local' && pendingLayout) {
-          await match.prepareLocal(pendingLayout, scenario, rosterMode, playerRace, aiRace)
+    idleAbort?.abort()
+    streamAbort?.abort()
+    battleLoader.hideStreamPill()
+
+    curScenario = scenario
+    curRoster = rosterMode
+    curPlayerRace = playerRace
+    curAiRace = aiRace
+    curAiProfile = aiProfile
+
+    if (manual) {
+      const rt = await ensureBattleRuntime(['firebat', 'marine', 'scv', 'medic', 'reaper'])
+      rt.session.reset(scenario, map, rosterMode, quickSandbox, playerRace, aiRace, aiProfile)
+      return
+    }
+
+    await runtimeAssetLoader.initCache()
+    const plan = resolveMatchAssetPlan({
+      quickSandbox,
+      map,
+      scenario,
+      rosterMode,
+      skinMode: curSkin,
+      voiceLang: curLang,
+      playerRace,
+      aiRace,
+      aiProfile,
+      previewDrop,
+    })
+
+    const cacheSummary = runtimeAssetLoader.getCacheSummary()
+    const playInit = runtimeAssetLoader.inspectGroup(plan.playableTargets)
+    const optInit = runtimeAssetLoader.inspectGroup(plan.optimalTargets)
+    const totalGoalBytes = Math.max(1, optInit.totalBytes)
+    const playableGoalBytes = Math.min(totalGoalBytes, Math.max(1, playInit.totalBytes))
+
+    const matchTitle = quickSandbox
+      ? `${RACE_NAMES[playerRace]}快速演练 · ${mapName || MAP_TITLES[map]}`
+      : aiProfile === 'none'
+      ? `${RACE_NAMES[playerRace]}单人演练 · ${mapName || MAP_TITLES[map]}`
+      : `${RACE_NAMES[playerRace]} vs ${aiWasRandom ? '随机阵营' : RACE_NAMES[aiRace]} · ${mapName || MAP_TITLES[map]}`
+    const matchSubtitle = quickSandbox
+      ? '轻量快速试玩微包 · 基地、采集与核心步兵即刻投入战斗'
+      : '正式对战完整科技树 · 含参战阵营建筑、兵种、全死因与配音'
+
+    let overlayShown = false
+    let playableReady = playInit.doneFiles >= playInit.totalFiles
+    let enteredEarly = false
+    let triggerEarly: (() => void) | undefined
+
+    const makeView = (snap: PreloadSnapshot, phaseText: string) => ({
+      title: matchTitle,
+      subtitle: matchSubtitle,
+      mode: curAssetLoadMode,
+      phaseText,
+      loadedBytes: snap.loadedBytes,
+      totalBytes: totalGoalBytes,
+      playableBytes: playableGoalBytes,
+      cachedBytes: snap.cachedBytes,
+      speedBps: snap.speedBps,
+      playableReady,
+      persistentCache: cacheSummary.persistentSupported,
+    })
+
+    // Only reveal the loading overlay if network fetch takes > 150ms (0ms flash on cache hit / file://)
+    const revealTimer = window.setTimeout(() => {
+      overlayShown = true
+      loading.hidden = true
+      battleLoader.show(
+        makeView(runtimeAssetLoader.inspectGroup(plan.optimalTargets), '正在装载战场核心与地形…'),
+        () => triggerEarly?.(),
+      )
+    }, 150)
+
+    try {
+      // Stage 1: Reach Playable Threshold (Terrain + HUD + Match Engine + Opening Base & Workers)
+      await runtimeAssetLoader.preloadGroup(plan.playableTargets, {
+        priority: 'blocking',
+        concurrency: 6,
+        onProgress: () => {
+          if (!overlayShown) return
+          const snap = runtimeAssetLoader.inspectGroup(plan.optimalTargets)
+          battleLoader.update(makeView(snap, '正在装载战场核心、地形与开局基地…'))
+        },
+      })
+      playableReady = true
+
+      // Stage 2: In Mode 2 (`full`, default), load remaining faction tech tree unless user clicks Early Entry
+      if (curAssetLoadMode === 'full') {
+        const remainCheck = runtimeAssetLoader.inspectGroup(plan.optimalTargets)
+        if (remainCheck.doneFiles < remainCheck.totalFiles) {
+          const fullAbort = new AbortController()
+          const earlyPromise = new Promise<'early'>(resolve => {
+            triggerEarly = () => {
+              enteredEarly = true
+              fullAbort.abort()
+              resolve('early')
+            }
+          })
+          if (overlayShown) {
+            battleLoader.update(makeView(remainCheck, '正在装载本局参战阵营完整科技树与音效…'))
+          }
+          const fullPromise = runtimeAssetLoader.preloadGroup(plan.optimalTargets, {
+            priority: 'blocking',
+            concurrency: 6,
+            signal: fullAbort.signal,
+            onProgress: snap => {
+              if (overlayShown && !fullAbort.signal.aborted) {
+                battleLoader.update(makeView(snap, '正在装载本局参战阵营完整科技树与音效…'))
+              }
+            },
+          }).then(() => 'full' as const)
+
+          await Promise.race([fullPromise, earlyPromise])
         }
-        const nextSkin: SkinMode = scenario === 'sc2' && rosterMode === 'sc2' ? 'sc2' : 'custom'
-        stage.setSkinMode(nextSkin)
-        session.setSkinMode(nextSkin)
-        uiManager?.syncPrefs(nextSkin, session.voiceLang, scenario, rosterMode, playerRace, aiRace)
-        input.clear()
-        desk.resetTab()
-        session.playerRace = playerRace
-        session.aiRace = aiRace
-        session.applyRosterMode(rosterMode, scenario)
-      },
-    },
-    (team: 0 | 1, kind?: 'firebat') => {
-      desk.close()
-      session.debugMarine(team, kind)
-    },
-  )
-
-  const gmRoot = document.getElementById('environment-controls')
-  if (gmRoot) {
-    let gmHover: Element | null = null
-    gmRoot.addEventListener('pointerover', e => {
-      const el = (e.target as Element).closest('button:not(:disabled), summary')
-      if (el && el !== gmHover) {
-        gmHover = el
-        sound.play('uiHover')
+      } else {
+        enteredEarly = true
       }
-    })
-    gmRoot.addEventListener('pointerout', e => {
-      const el = (e.target as Element).closest('button, summary')
-      if (el && el === gmHover && (!e.relatedTarget || !el.contains(e.relatedTarget as Node))) gmHover = null
-    })
-    gmRoot.addEventListener('click', e => {
-      const el = (e.target as Element).closest<HTMLElement>('button:not(:disabled), summary')
-      if (!el) return
-      if (el.id === 'gm-toggle') sound.play(el.getAttribute('aria-expanded') === 'true' ? 'uiPopup' : 'uiClose')
-      else if (el.id === 'gm-close') sound.play('uiClose')
-      else if (el.tagName === 'SUMMARY') sound.play('uiTab')
-      else if (el.id === 'gm-roster-enter' || el.id === 'environment-map-enter') sound.play('uiNav')
-      else sound.play('click')
-    })
-    gmRoot.addEventListener('change', e => {
-      const el = e.target as HTMLElement
-      if (el.matches('select, input[type="checkbox"]')) sound.play('click')
-    })
+
+      if (overlayShown) {
+        const snap = runtimeAssetLoader.inspectGroup(plan.optimalTargets)
+        battleLoader.update(makeView(snap, '正在初始化三维舞台与模拟线程…'))
+      }
+
+      const initialAuthored = enteredEarly ? plan.playableAuthoredKeys : plan.optimalAuthoredKeys
+      const rt = await ensureBattleRuntime(initialAuthored)
+
+      if (map === 'local' && pendingLayout) {
+        const data = pendingLayout
+        const region = makeLocalRegion(data)
+        await rt.match.prepareLocal(data, scenario, rosterMode, playerRace, aiRace, aiProfile)
+        installLocalRegion(region)
+      }
+
+      rt.input.clear()
+      if (map === 'ashes') rt.stage.configureEnvironment({scene: 'whitebox'})
+      else if (map !== 'training') rt.stage.configureEnvironment({scene: 'terrain', creep: false})
+      const label = mapName || (map === 'local' && pendingLocalName ? '本地 · ' + pendingLocalName : '')
+
+      const waitFrame = new Promise<void>(resolve => {
+        firstFrameWaiters.push(resolve)
+        window.setTimeout(resolve, 1500)
+      })
+
+      if (autoStart) {
+        rt.desk.launch(scenario, map, label, rosterMode, playerRace, aiRace, aiProfile)
+      } else {
+        rt.session.mapName = label
+        rt.session.rosterMode = rosterMode
+        rt.session.playerRace = playerRace
+        rt.session.aiRace = aiRace
+        rt.session.aiProfile = aiProfile
+        rt.desk.selectMap(map)
+      }
+      rt.stage.controls?.refresh?.()
+      await waitFrame
+
+      if (enteredEarly) {
+        startBackgroundStream(plan.optimalTargets, plan.optimalAuthoredKeys)
+      }
+    } finally {
+      window.clearTimeout(revealTimer)
+      battleLoader.hide()
+    }
   }
 
-  const directKeys = ['map', 'scene', 'weather', 'creep', 'fog', 'maps', 'overview', 'direct', 'scenario', 'race']
-  const openMenu = visual.get('menu') === '1' || (!manual && !directKeys.some(k => visual.has(k)))
-  const initialPage: UIPageId = openMenu ? 'main-menu' : 'battle'
   const reqMenuWeather = visual.get('menuWeather')
   const initialMenuWeather: MenuWeatherId | undefined =
     reqMenuWeather === 'clear' || reqMenuWeather === 'rain' || reqMenuWeather === 'snow' ||
@@ -248,203 +774,227 @@ async function boot() {
   uiManager = new UIManager({
     parent: document.body,
     initialMap,
-    initialScenario: session.scenario,
-    initialRace,
-    initialAiRace,
-    initialSkin,
-    initialLang,
+    initialScenario: curScenario,
+    initialRace: curPlayerRace,
+    initialAiRace: curAiRace,
+    initialSkin: curSkin,
+    initialLang: curLang,
+    initialHotkeyPreset: curHotkeyPreset,
+    initialAssetLoadMode: curAssetLoadMode,
     initialMenuWeather,
     services: {
       chunkLoader,
-      async launchMatch({map, scenario, rosterMode, playerRace, aiRace, skinMode, voiceLang, mapName}) {
-        stage.setSkinMode(skinMode)
-        session.setSkinMode(skinMode)
-        session.setVoiceLang(voiceLang)
-        await startMatch(
+      async launchMatch({map, scenario, rosterMode, playerRace, aiRace, skinMode, voiceLang, hotkeyPreset, mapName}) {
+        curSkin = skinMode
+        curLang = voiceLang
+        if (hotkeyPreset) {
+          curHotkeyPreset = hotkeyPreset
+          writeStoredHotkeyPreset(hotkeyPreset)
+        }
+        if (battle) {
+          battle.stage.setSkinMode(skinMode)
+          battle.session.setSkinMode(skinMode)
+          battle.session.setVoiceLang(voiceLang)
+          if (hotkeyPreset) battle.session.setHotkeyPreset(hotkeyPreset)
+        }
+        const aiWasRandom = uiManager?.sharedState.aiRace === 'random'
+        await preloadAndStartMatch(
           map,
           scenario,
           true,
-          mapName,
+          mapName ?? '',
           rosterMode,
-          playerRace ?? session.playerRace,
-          aiRace ?? session.aiRace,
+          playerRace ?? curPlayerRace,
+          aiRace ?? curAiRace,
+          'full',
+          false,
+          aiWasRandom,
         )
       },
       async quickStart() {
-        await startMatch('training', 'sc2', true, '', session.rosterMode, session.playerRace, session.aiRace)
+        await preloadAndStartMatch(
+          'ashes',
+          'sc2',
+          true,
+          '',
+          curRoster,
+          curPlayerRace,
+          curAiRace,
+          'none',
+          true,
+        )
       },
       loadLocalMap: inspectLocalFile,
       setSkinMode: (mode: SkinMode) => {
-        stage.setSkinMode(mode)
-        session.setSkinMode(mode)
+        curSkin = mode
+        if (battle) {
+          battle.stage.setSkinMode(mode)
+          battle.session.setSkinMode(mode)
+        }
+        scheduleIdlePrefetch()
       },
       setVoiceLang: (lang: VoiceLang) => {
-        session.setVoiceLang(lang)
+        curLang = lang
+        battle?.session.setVoiceLang(lang)
+        scheduleIdlePrefetch()
+      },
+      setHotkeyPreset: (preset: HotkeyPreset) => {
+        curHotkeyPreset = preset
+        battle?.session.setHotkeyPreset(preset)
+        writeStoredHotkeyPreset(preset)
+      },
+      setAssetLoadMode: (mode: AssetLoadMode) => {
+        curAssetLoadMode = mode
+        writeStoredAssetLoadMode(mode)
+      },
+      getCacheStatus: () => {
+        const s = runtimeAssetLoader.getCacheSummary()
+        return {
+          cachedBytes: s.cachedBytes,
+          totalBytes: s.totalRuntimeBytes,
+          persistent: s.persistentSupported,
+          fullCaching: fullCacheActive,
+          fullCachePct,
+        }
+      },
+      requestFullClientCache: () => {
+        triggerFullClientCache()
       },
       toggleMute: () => {
-        session.use('mute')
-        bgm.mute(session.muted)
+        if (battle) {
+          battle.session.use('mute')
+          curMuted = battle.session.muted
+        } else {
+          curMuted = !curMuted
+          sound.mute(curMuted)
+        }
+        bgm.mute(curMuted)
       },
-      isMuted: () => session.muted,
+      isMuted: () => battle ? battle.session.muted : curMuted,
       playSound: (cue: UISoundCue) => sound.play(cueMap[cue]),
-      renderBattleHud: view => hud.render(view),
+      renderBattleHud: view => battle?.hud.render(view),
       setBattleHudVisible: visible => { hudHost.hidden = !visible },
-      drawLobbyHangar: args => stage.drawLobbyHangar(args),
-      onPageChange: (_pageId, isOutOfGame) => {
-        desk.shelled = isOutOfGame
-        hudHost.hidden = isOutOfGame
-        if (isOutOfGame) input.clear()
-        bgm.mute(session.muted)
-        stage.setOutOfGame(isOutOfGame)
-        stage.resize()
+      drawLobbyHangar: args => {
+        if (battle) {
+          battle.stage.drawLobbyHangar(args)
+        } else {
+          void ensureHangarHost().then(host => host.draw(args)).catch(() => {})
+        }
+        if (args.playerRace !== curPlayerRace) {
+          curPlayerRace = args.playerRace
+          scheduleIdlePrefetch()
+        }
+      },
+      onPageChange: (pageId, isOutOfGame) => {
+        if (battle) {
+          battle.desk.shelled = isOutOfGame
+          hudHost.hidden = isOutOfGame
+          if (isOutOfGame) battle.input.clear()
+          bgm.mute(battle.session.muted)
+          battle.stage.setOutOfGame(isOutOfGame)
+          battle.stage.resize()
+        } else {
+          hudHost.hidden = true
+          bgm.mute(curMuted)
+          hangarHost?.resize()
+        }
+        if (pageId === 'versus') {
+          scheduleIdlePrefetch()
+        }
       },
       syncMenuMusic: (weather, outOfGame, onMainMenu) => {
-        bgm.mute(session.muted)
+        bgm.mute(battle ? battle.session.muted : curMuted)
         bgm.sync(weather, outOfGame, onMainMenu)
       },
     },
   })
-  await uiManager.open(initialPage)
 
-  desk.navigate = target => {
-    const pageId: UIPageId = target === 'versus' ? 'versus' : 'main-menu'
-    void uiManager?.open(pageId, {scenario: session.scenario, map: session.mapId})
-  }
-  if (!openMenu && visual.get('maps') === '1') stage.controls.openMaps()
-
-  function playAt(
-    name: string,
-    point: Pos,
-    opts?: {rate?: number, delay?: number, offset?: number, ownerId?: number, fieldShooter?: boolean, maxDuration?: number},
-  ) {
-    const {x, y, w, h} = stage.camera.bounds()
-    if (point.x >= x && point.x <= x + w && point.y >= y && point.y <= y + h) {
-      sound.play(name, (point.x - x) * 2 / w - 1, opts)
-    }
-  }
-
-  function accept(frame: Frame) {
-    const fresh = desk.accept(frame)
-    if (fresh) { input.clear(); stage.camera.reset() }
-    session.accept(frame)
-    stage.accept(frame, performance.now(), session.running ? playAt : undefined)
-    if (fresh && frame.map === 'coastal') stage.camera.look(mapLayout('coastal').homes[0])
-    if (fresh && hasRelief(frame.map)) stage.focusStorm('base')
-    if (fresh && frame.map === initialMap && frame.map !== 'training' && visual.get('overview') === '1') stage.overview()
-    sound.syncRifleShooters(frame.entities, session.running && !session.muted)
-    for (const event of frame.fx) {
-      if (event.type === 'hurt') {
-        if (event.cause === 'fire') playAt('sc2:firebat_attack_impact', event)
-        continue
-      }
-      if (event.type === 'blast' && event.subject?.kind === 'firebat') {
-        playAt('sc2:firebat_explode', event)
-        continue
-      }
-      if (event.type === 'blast' && session.scenario === 'sc2') {
-        const dataActor = event.subject ? sc2DataActorForKind(event.subject.kind) : undefined
-        if (dataActor) {
-          if (event.cause === 'explosive') playAt('sc2:explode', event)
-          continue
-        }
-        playAt('sc2:explode', event)
-        continue
-      }
-      if (event.weaponEffect) {
-        const atkActor = sc2AttackActorForWeapon(event.weaponEffect)
-        if (event.type === 'shot' && atkActor?.launchSoundKey) {
-          if (event.weaponEffect !== 'GuassRifle') {
-            playAt(atkActor.launchSoundKey, event)
-          }
-          continue
-        }
-        if (event.type === 'hit' && atkActor?.impactSoundKey) {
-          playAt(
-            atkActor.impactSoundKey,
-            event,
-            event.weaponEffect === 'GuassRifle'
-              ? {delay: 0.075 / Math.max(0.5, Math.min(2, session.speed || 1))}
-              : undefined,
-          )
-          continue
-        }
-      }
-      if (event.subject) continue
-      if (event.type === 'shot' && !event.style && event.shooterId !== undefined) {
-        const shooter = frame.entities.find(e => e.id === event.shooterId)
-        if (shooter?.kind === 'marine' || shooter?.kind === 'sc2_marine') {
-          continue
-        }
-      }
-      if (event.style) {
-        playAt('sc2:' + event.style, event)
-        continue
-      }
-      if (event.type === 'ready') { if (event.team === 0) sound.play('ready'); continue }
-      playAt(event.type, event)
-    }
+  if (openMenu) {
+    // Instant Main Menu First Paint (~0.8 MB boot shell): zero battle assets blocked!
+    await uiManager.open('main-menu')
+    loading.hidden = true
+    void runtimeAssetLoader.initCache()
+    window.setTimeout(() => {
+      if (!battle) scheduleIdlePrefetch()
+    }, 1800)
+  } else {
+    // Direct battle deep link (?test=1, ?map=storm, ?medic=1, etc.)
+    await preloadAndStartMatch(
+      initialMap,
+      curScenario,
+      !manual,
+      '',
+      curRoster,
+      curPlayerRace,
+      curAiRace,
+      curAiProfile,
+      visual.get('quick') === '1',
+    )
+    await uiManager.open('battle')
+    if (visual.get('maps') === '1') battle?.stage.controls?.openMaps()
+    if (!manual) loading.hidden = true
   }
 
-  const silence = () => voices?.silence()
+  const silence = () => battle?.voices?.silence()
   const onVisibility = () => { silence(); bgm.setHidden(document.hidden) }
   window.addEventListener('blur', silence)
   window.addEventListener('visibilitychange', onVisibility)
-  window.addEventListener('resize', () => { stage.resize(); uiManager?.resize() })
+  window.addEventListener('resize', () => {
+    battle?.stage.resize()
+    hangarHost?.resize()
+    uiManager?.resize()
+  })
   arena.addEventListener('webglcontextlost', () => fail('图形上下文已丢失，请重新打开页面。'))
 
   let last = performance.now(), id = 0
-  const state = () => desk.view(input.cursor)
   function render(now: number) {
     const dt = Math.min(0.08, Math.max(0, (now - last) / 1000))
     last = now
-    if (session.ready) {
-      input.update(dt)
-      session.advance(dt)
-      if (desk.shelled) {
+    if (!battle) {
+      uiManager?.tick(now, dt)
+    } else if (battle.session.ready) {
+      battle.input.update(dt)
+      battle.session.advance(dt)
+      if (battle.desk.shelled) {
         uiManager?.tick(now, dt)
         sound.updateFirebats([], false, {x: 0, y: 0, w: 1, h: 1})
         sound.syncRifleShooters([], false)
-        exhaust.update([], true, 0)
+        battle.exhaust.update([], true, 0)
       } else {
-        const v = state()
-        stage.draw(v, session.ping, now, !manual && session.running, session.running ? playAt : undefined)
+        const v = battle.state()
+        battle.stage.draw(v, battle.session.ping, now, !manual && battle.session.running, battle.session.running ? battle.playAt : undefined, battle.input.hoverId)
         uiManager?.tick(now, dt, v)
-        const liveAudio = session.running && !session.muted
+        const liveAudio = battle.session.running && !battle.session.muted
         if (!liveAudio) sound.syncRifleShooters([], false)
-        const firebats = v.frame.entities.flatMap(e => e.firebat && e.hp > 0
+        const firebats = v.frame.entities.flatMap((e: any) => e.firebat && e.hp > 0
           ? [{id: e.id, x: e.x, y: e.y, mode: e.firebat.mode, heat: e.firebat.heat}]
           : [])
         sound.updateFirebats(firebats, liveAudio, v.view)
-        exhaust.update(firebats, !liveAudio, stage.ventTail)
+        battle.exhaust.update(firebats, !liveAudio, battle.stage.ventTail)
       }
       loading.hidden = true
     }
     id = requestAnimationFrame(render)
   }
 
-  if (manual) Object.assign(window, {trainingProbe: {
-    view: () => session.ready ? state() : undefined,
-    project: (x: number, y: number, h = 0) => stage.camera.project(x, y, h),
-    environment: () => stage.environmentSnapshot(),
-    step: (ticks: number) => match.step(ticks),
-  }})
-
   window.addEventListener('pagehide', event => {
     silence()
     if (event.persisted) return
+    idleAbort?.abort()
+    streamAbort?.abort()
     window.removeEventListener('blur', silence)
     window.removeEventListener('visibilitychange', onVisibility)
     bgm.dispose()
     sound.voice.dispose()
     cancelAnimationFrame(id)
+    battleLoader.dispose()
     uiManager?.dispose()
-    input.dispose()
-    match.dispose()
-    stage.dispose()
+    hangarHost?.dispose()
+    battle?.input.dispose()
+    battle?.match.dispose()
+    battle?.stage.dispose()
   })
 
-  if (initialMap !== 'training') desk.selectMap(initialMap)
-  else session.reset(initialScenario, 'training', initialRoster, false, initialRace, initialAiRace)
   id = requestAnimationFrame(render)
 }
 boot().catch(error => { console.error(error); fail(String(error)) })

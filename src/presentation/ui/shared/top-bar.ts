@@ -32,5 +32,10 @@ export function renderTopBar(ctx: UIPageContext): string {
       ${tab('versus', '对战')}
     </nav>
     <div class="shell-rail-spacer" aria-hidden="true"></div>
+    <div class="shell-tools">
+      <button type="button" class="v19-btn shell-settings-trigger${ctx.state.settingsOpen ? ' active amber' : ''}" data-ui-cmd="toggle-settings" aria-expanded="${ctx.state.settingsOpen}" title="打开游戏设置（切换左手分区 / 星际 II 标准快捷键）">
+        <span>⚙ 设置 · <b>${ctx.state.hotkeyPreset === 'standard' ? '星际标准' : '左手分区'}</b></span>
+      </button>
+    </div>
   </header>`
 }

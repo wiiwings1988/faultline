@@ -29,6 +29,34 @@
     "path": "src/units/firebat.ts",
     "exports": ["FIREBAT", "makeFirebat", "stepFirebat", "startPush", "stopPush", "groupPushYaw", "fireProfile", "inFlame"]
   },
+  "voice": {
+    "kinds": ["firebat", "sc2_firebat"],
+    "key": "firebat",
+    "source": "PLACEHOLDER_SC2",
+    "locales": {"zh": "zhTW", "en": "enUS"},
+    "events": {
+      "select": 3,
+      "repeat": 2,
+      "ready": 1,
+      "move": 3,
+      "attack": 3,
+      "stop": {"reuse": "select"},
+      "hold": {"reuse": "select"},
+      "build": {"notApplicable": "火蝠没有建筑施工指令。"},
+      "harvest": {"notApplicable": "火蝠无法采集或运送资源。"},
+      "skillStart": {"reuse": "attack"},
+      "skillPeak": {"reuse": "move"},
+      "skillCancel": {"missing": "平推是本作自研技能。本地《自由之翼》火蝠中英文语音均未找到专用提前停火应答，撤离 Evac 与停止喷射含义不同。"},
+      "skillExhausted": {"reuse": "repeat"},
+      "skillReady": {"reuse": "select"},
+      "enterBunker": 1,
+      "exitBunker": 1,
+      "hurt": 1,
+      "death": 2,
+      "burnt": {"fallback": "death"},
+      "exploded": {"fallback": "death"}
+    }
+  },
   "model": {
     "unit": "metre",
     "heightAxis": "+Y",

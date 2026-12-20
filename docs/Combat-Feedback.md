@@ -34,7 +34,7 @@
 
 工程规则层（`CEffectDamage.Death` → `Actor.fatalDeathType` → `FX.deathType`）定义 9 种战斗死亡与 4 种生命周期退场，作为后续全部兵种与建筑逐项核对的范围。自研外观（`skinMode = 'custom'`，火焰致死首帧碳化焦炭）与星际 2 原数据外观（`skinMode = 'sc2'`，按 `CActorUnit.DeathArray` 切换独立死亡 `.m3/.glb` 模型与多变体声效）共用同一 `DeathType` 协议：
 
-下表列出表现目标。每个单位还要按[全死因流程](Soldier-Production.md#death-workflow)记录实际触发路径、专属资源或回退方案，详见[火蝠实例](units/firebat/README.md#death-coverage)。
+下表列出表现目标。每个单位还要按[全死因流程](Soldier-Production.md#death-workflow)记录实际触发路径、专属资源或回退方案，详见[火蝠实例](units/firebat/README.md#death-coverage)和[医疗兵单档实例](units/medic/README.md#death-coverage)。
 
 | `DeathType` | 触发武器 / 规则来源 | 视觉表现标准 | 音效与语音标准 | 计入敌方击杀 |
 | --- | --- | --- | --- | --- |

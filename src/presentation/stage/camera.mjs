@@ -3,6 +3,9 @@ import {mapSize,hasRelief,stormRegion} from '../../domain/shared.ts'
 
 export const elevation=0.70
 const sin=Math.sin(elevation), cos=Math.cos(elevation)
+// Match StarCraft II core.sc2mod CameraData.xml ZoomTable (Distance 34.0 default/max-out -> 18.0 max-in = 1.89x;
+// 1.0x normal spans ~1060x690 wu = 33x21.5 SC2 grid, matching SC2 Distance=34 vFOV=27.8° and SC1 11.6-tile depth).
+const MIN_ZOOM_FACTOR=1.0, MAX_ZOOM_FACTOR=34/18
 const clamp=(value,min,max)=>Math.max(min,Math.min(max,value))
 
 /** HUD coordinates are CSS pixels. The camera keeps the same azimuth, so
@@ -24,9 +27,12 @@ export class FieldCamera {
     const {width:W,height:H}=this.size
     const reference=Math.min(b.width/1060,b.height/(690*sin))
     this.normal=this.relief?Math.max(reference,Math.min(b.width/630,b.height/(1450*sin))):reference
-    this.minScale=this.relief?Math.min(b.width/(W+300),b.height/((H+420)*sin)):Math.max(b.width/W,b.height/(H*sin))
-    this.scale=this.fit?this.minScale:Math.max(this.minScale,this.normal*this.factor)
-    if(this.fit)this.factor=this.scale/this.normal
+    const coverScale=Math.max(b.width/W,b.height/(H*sin))
+    this.overviewScale=this.relief?Math.min(b.width/(W+300),b.height/((H+420)*sin)):coverScale
+    this.minScale=Math.max(coverScale,this.normal*MIN_ZOOM_FACTOR)
+    this.maxScale=Math.max(this.minScale,this.normal*MAX_ZOOM_FACTOR)
+    this.scale=this.fit?this.overviewScale:clamp(this.normal*this.factor,this.minScale,this.maxScale)
+    this.factor=this.scale/this.normal
     const w=b.width/this.scale,h=b.height/this.scale
     Object.assign(this.camera,{left:-w/2,right:w/2,top:h/2,bottom:-h/2})
     this.camera.updateProjectionMatrix()
@@ -51,13 +57,13 @@ export class FieldCamera {
     this.size=mapSize(map)
     this.relief=hasRelief(map)
     this.heightAt=this.relief?stormRegion(map).heightAt:undefined
-    this.margin=this.relief?220:map==='coastal'?160:0
+    this.margin=map==='coastal'?160:0
     this.camera.far=this.relief?22000:7400
     this.reset()
   }
   reset() { this.fit=false;this.factor=1; this.resize() }
   overview() {
-    this.fit=this.relief;this.factor=.38;this.resize()
+    this.fit=this.relief;this.factor=MIN_ZOOM_FACTOR;this.resize()
     this.look({x:this.size.width/2,y:this.size.height/2})
   }
   pan(dx,dy) {
@@ -66,7 +72,9 @@ export class FieldCamera {
   zoom(cursor,delta) {
     const start=this.ground(cursor)
     this.fit=false
-    this.factor=clamp(this.factor*Math.exp(-clamp(delta,-140,140)*.002),this.relief?this.minScale/this.normal:.38,4.8)
+    const minFactor=this.minScale/this.normal
+    const maxFactor=this.maxScale/this.normal
+    this.factor=clamp(this.factor*Math.exp(-clamp(delta,-140,140)*.002),minFactor,maxFactor)
     this.resize()
     if(this.relief){
       // Anchor zoom to the selected world point, including on a steep lip.

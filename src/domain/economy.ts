@@ -14,16 +14,17 @@ export class Economy {
   }
 
   enqueue(team: number, selected: Actor[], kind: Kind): string | undefined {
+    if (kind === 'medic') return '医疗兵仅由自定义编制的人族兵营训练'
     const producer = kind === 'worker' ? 'hq' : 'bay'
     const e = selected.filter(u => u.ready && u.kind === producer)
       .sort((a,b) => a.factory!.jobs.length - b.factory!.jobs.length)[0]
     if (!e?.factory) return '需要已完工的生产建筑'
     if (e.factory.full) return '生产队列已满'
-    if (kind === 'ranger' && !this.world.actors.some(u => u.team === team && u.kind === 'relay' && u.ready)) {
+    if (kind === 'ranger' && !(team === 0 && this.world.cheats.freeTech) && !this.world.actors.some(u => u.team === team && u.kind === 'relay' && u.ready)) {
       return '先建造供能塔解锁游隼战车'
     }
     const {pop,cap} = this.world.population(team)
-    if (pop + D[kind].pop > cap) return '人口已满，请建造供能塔'
+    if (!(team === 0 && this.world.cheats.ignoreSupply) && pop + D[kind].pop > cap) return '人口已满，请建造供能塔'
     if (this.world.money[team] < D[kind].cost) return '辉晶不足'
     this.world.money[team] -= D[kind].cost
     e.factory.enqueue(kind)
@@ -34,7 +35,7 @@ export class Economy {
       .sort((a,b) => distance(a,p) - distance(b,p))[0]
     if (!worker) return '请选择采掘车'
     if (this.world.money[team] < D[kind].cost) return '辉晶不足'
-    if (!siteAllowed(kind, p, this.world.actors, team,this.world.map)) return '地块被占用或超出视野'
+    if (!siteAllowed(kind, p, this.world.actors, team, this.world.map, undefined, team === 0 && this.world.cheats.mapRevealed, this.world.visionRemnants)) return '地块被占用或超出视野'
     if (append && worker.busy) return '指令队列已满'
     // Harvest repeats indefinitely. A queued construction order must supersede it.
     if (!append || worker.order?.action === 'harvest') this.interrupt(worker)
@@ -90,12 +91,13 @@ export class Economy {
   construct(e: Actor): void {
     if (!e.started) return
     const s = D[e.kind]
-    e.build = Math.min(1, e.build + 1 / (HZ*s.time))
+    const mult = e.team === 0 && this.world.cheats.fastBuild ? 20 : 1
+    e.build = Math.min(1, e.build + mult / (HZ*s.time))
     if (e.build > .999999) {
       e.build = 1
       this.world.emit('ready', e)
     }
-    e.hp = Math.min(s.hp, e.hp + s.hp*.8 / (HZ*s.time))
+    e.hp = Math.min(s.hp, e.hp + s.hp*.8 * mult / (HZ*s.time))
   }
 
   harvest(e: Actor, ore?: Actor): void {
@@ -134,7 +136,8 @@ export class Economy {
   }
 
   produce(e: Actor): void {
-    const kind = e.factory?.step()
+    const mult = e.team === 0 && this.world.cheats.fastBuild ? 20 : 1
+    const kind = e.factory?.step(mult)
     if (!kind) return
     const rally = e.factory?.rally
     const map=mapLayout(this.world.map)

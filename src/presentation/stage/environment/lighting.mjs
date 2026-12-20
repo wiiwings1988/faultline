@@ -30,7 +30,7 @@ export class Lighting {
     this.key.shadow.normalBias=storm?.24:.82
     this.key.position.set(x-860*distance,1450*distance,z-620*distance);this.key.target.position.set(x,0,z)
     const whitebox=settings.scene==='whitebox',snow=settings.weather==='snow',rain=settings.weather==='rain'
-    this.scene.background=new T.Color(whitebox?0x8d969f:snow?0x75838e:rain?0x273844:0x596d76)
+    this.scene.background=null
     this.sky.color.setHex(whitebox?0xe8f2ff:snow?0xd3e9ff:rain?0x819bad:0xa7c3db)
     this.sky.groundColor.setHex(whitebox?0xb3a396:0x66685c)
     this.sky.intensity=whitebox?1.46:rain?1.35:snow?1.65:1.45
@@ -38,7 +38,6 @@ export class Lighting {
     this.key.intensity=(whitebox?2.31:rain?1.7:2.5)+flash*4.5
     this.rim.intensity=whitebox?1.2:rain?.55:.9
     this.front.intensity=whitebox?.34:.27
-    if(flash>0)this.scene.background.lerp(new T.Color(0xc8e7ff),flash*.75)
   }
   dispose(){for(const n of [this.sky,this.key,this.key.target,this.rim,this.front])n.removeFromParent();this.key.shadow.dispose()}
 }

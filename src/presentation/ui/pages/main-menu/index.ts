@@ -90,6 +90,8 @@ export class MainMenuPage implements UIPage {
       ctx.state.mainMenuCloseup,
       ctx.services.isMuted(),
       ctx.state.guideOpen,
+      ctx.state.settingsOpen,
+      ctx.state.hotkeyPreset,
     ].join(':')
   }
 

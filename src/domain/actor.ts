@@ -1,18 +1,20 @@
 import { FirebatCycle } from './firebat-cycle.ts'
-import type { Sc2ActorRuntimeState } from './sc2-data/state.ts'
+import type { CliffJump, Sc2ActorRuntimeState } from './sc2-data/state.ts'
 import { SC2_TERRAN_STATS, isSc2Kind } from '../units/sc2-terran.ts'
 import {
-  D, HZ, defaultDeathTypeForCause, isGasExtractorKind,
+  D, HZ, MEDIC, defaultDeathTypeForCause, isGasExtractorKind,
   type Action, type DamageKind, type DeathType, type Kind, type Pos,
 } from './shared.ts'
 
 export type Order = {
-  action: Extract<Action, 'move' | 'advance' | 'attack' | 'hold' | 'harvest' | 'return_cargo' | 'build' | 'patrol' | 'repair' | 'load' | 'ability'>
+  action: Extract<Action, 'move' | 'advance' | 'attack' | 'hold' | 'harvest' | 'return_cargo' | 'build' | 'patrol' | 'repair' | 'heal' | 'load' | 'ability'>
   x?: number, y?: number, target?: number, originX?: number, originY?: number, ability?: string, buildKind?: Kind
 }
 
 export class Route {
   path: Pos[] = []
+  // Ground approach is cancellable. The committed crossing lives on sc2Data.
+  cliff?: CliffJump
   goal?: Pos
   revision = 0
   stuck = 0
@@ -21,6 +23,7 @@ export class Route {
 
   reset(): void {
     this.path = []
+    this.cliff = undefined
     this.goal = this.waypoint = undefined
     this.stuck = 0
     this.remaining = Infinity
@@ -33,6 +36,7 @@ export class Harvester {
   cargo?: number
   gasCargo = 0
   gasInsideTicks = 0
+  idleTicks = 0
   activelyWorking = false
   private ticks = 0
 
@@ -149,6 +153,7 @@ export class Actor {
   fatalCause: DamageKind = 'impact'
   fatalDeathType: DeathType = 'normal'
   noKillCredit = false
+  godMode = false
   helpTargetId?: number
   helpTicks = 0
   flash = 0
@@ -160,6 +165,7 @@ export class Actor {
   shields = 0
   maxShields = 0
   energy = 0
+  healingTarget?: number
   maxEnergy = 0
   flying = false
   cloaked = false
@@ -250,6 +256,10 @@ export class Actor {
       this.factory = new ProductionQueue()
     }
     if (kind === 'firebat') this.firebat = new FirebatCycle()
+    if (kind === 'medic') {
+      this.energy = MEDIC.energyStart
+      this.maxEnergy = MEDIC.energyMax
+    }
     if (isSc2Kind(kind)) {
       const spec = SC2_TERRAN_STATS[kind]
       this.flying = spec.flying
@@ -306,7 +316,10 @@ export class Actor {
 
   // Sim resolves all damage together. Capture the first lethal crossing,
   // even if this particular hit has no visual event on the current tick.
-  accumulateDamage(amount: number, cause: DamageKind, deathType?: DeathType): void {
+  accumulateDamage(amount: number, cause: DamageKind, deathType?: DeathType, bypassGodMode = false): void {
+    if (this.godMode && !bypassGodMode && deathType !== 'remove' && deathType !== 'timeout' && deathType !== 'salvage') {
+      return
+    }
     let remaining = amount
     if (this.barrierTicks > 0 && this.barrierHp > 0) {
       const blocked = Math.min(this.barrierHp, remaining)
@@ -328,7 +341,21 @@ export class Actor {
   }
 
   enqueue(order: Order): void {
+    if (!this.commands.length) this.healingTarget = undefined
     if (!this.busy) this.commands.push(order)
+  }
+
+  /** A passenger keeps the bunker/transport rules until its normal unload. */
+  liftReaper(): void {
+    if (this.kind !== 'sc2_reaper' || this.flying || this.hp <= 0 || this.garrisonId !== undefined) return
+    this.flying = true
+    this.sc2Data?.clearCliffJump()
+    this.route.reset()
+    // Only boarding becomes invalid. Retain the current target, KD8 and
+    // weapon clocks and the relative order of all other queued commands.
+    for (let i = this.commands.length - 1; i >= 0; i--) {
+      if (this.commands[i].action === 'load') this.commands.splice(i, 1)
+    }
   }
 
   /** Complete one order or replace the entire queue. Aim and heat stay independent. */
@@ -337,6 +364,7 @@ export class Actor {
     else this.commands.shift()
     this.route.reset()
     this.focus = undefined
+    this.healingTarget = undefined
     this.harvester?.reset()
   }
 }

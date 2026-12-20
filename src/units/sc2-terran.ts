@@ -878,6 +878,7 @@ export const SC2_TERRAN_STATS: Record<Sc2TerranKind, Sc2UnitSpec> = {
 export interface Sc2UpgradeSpec {
   readonly id: string
   readonly name: string
+  readonly description?: string
   readonly icon: string
   readonly key: string
   readonly cost: number
@@ -892,6 +893,11 @@ export const SC2_UPGRADES: Record<string, Sc2UpgradeSpec> = {
   stimpack: {id: 'stimpack', name: '兴奋剂', icon: 'stimpack', key: 'Q', cost: 100, gas: 100, time: 100},
   combat_shield: {id: 'combat_shield', name: '战斗护盾（枪兵+10生命）', icon: 'combat_shield', key: 'W', cost: 100, gas: 100, time: 79},
   concussive_shells: {id: 'concussive_shells', name: '震撼弹（劫掠者减速）', icon: 'concussive_shells', key: 'E', cost: 50, gas: 50, time: 43},
+  reaper_flight: {
+    id: 'reaper_flight', name: '飞羽系统', icon: 'reaper', key: 'N',
+    description: '需要星港。现有及新训练的死神永久升空，保留双枪对地和 KD8，下翼自动展开浮游炮对空。',
+    cost: 100, gas: 100, time: 60, prereqBuilding: 'sc2_starport',
+  },
   infernal_preigniter: {id: 'infernal_preigniter', name: '地狱预燃器（蓝火+轻甲伤害）', icon: 'infernal_preigniter', key: 'Q', cost: 100, gas: 100, time: 79},
   cloaking_field: {id: 'cloaking_field', name: '隐形力场（女妖隐形）', icon: 'cloak', key: 'Q', cost: 100, gas: 100, time: 79},
   personal_cloaking: {id: 'personal_cloaking', name: '单兵隐形（幽灵隐形）', icon: 'cloak', key: 'Q', cost: 150, gas: 150, time: 86},
@@ -1187,7 +1193,7 @@ export function sc2BuildList(
 export function sc2TrainList(
   buildingKind: string,
   rosterMode: 'custom' | 'sc2' = 'custom',
-): ReadonlyArray<{kind: Sc2TerranKind | 'firebat'; key: string}> {
+): ReadonlyArray<{kind: Sc2TerranKind | 'firebat' | 'medic'; key: string}> {
   switch (buildingKind) {
     // Terran
     case 'sc2_command_center':
@@ -1201,6 +1207,7 @@ export function sc2TrainList(
         {kind: 'sc2_reaper', key: 'W'},
         {kind: 'sc2_marauder', key: 'E'},
         {kind: 'sc2_ghost', key: 'T'},
+        ...(rosterMode === 'custom' ? [{kind: 'medic' as const, key: 'Y'}] : []),
       ]
     case 'sc2_factory':
       return [
@@ -1292,6 +1299,7 @@ export function sc2ResearchList(
   buildingKind: string,
   attachedParentKind: string | undefined,
   completedUpgrades: ReadonlySet<string>,
+  rosterMode: 'custom' | 'sc2' = 'custom',
 ): readonly Sc2UpgradeSpec[] {
   const pickNext = (chain: readonly string[]): Sc2UpgradeSpec | null => {
     for (const id of chain) {
@@ -1328,6 +1336,7 @@ export function sc2ResearchList(
       pushIfNew(out, 'stimpack')
       pushIfNew(out, 'combat_shield')
       pushIfNew(out, 'concussive_shells')
+      if (rosterMode === 'custom') pushIfNew(out, 'reaper_flight')
     } else if (host === 'sc2_factory') {
       pushIfNew(out, 'infernal_preigniter')
     } else if (host === 'sc2_starport') {
@@ -1545,6 +1554,8 @@ export function sc2UnitAbilities(
 }
 
 export function sc2ModelKeyForEntity(kind: string, skinMode: 'custom' | 'sc2'): string | null {
+  if (kind === 'sc2_scv') return skinMode === 'sc2' ? 'scv' : null
+  if (kind === 'sc2_reaper') return skinMode === 'sc2' ? 'reaper' : null
   if (kind === 'firebat' || kind === 'sc2_firebat') {
     return skinMode === 'sc2' ? 'firebat' : null // null means use bespoke Firebat-07 factory!
   }
@@ -1556,6 +1567,7 @@ export function sc2ModelKeyForEntity(kind: string, skinMode: 'custom' | 'sc2'): 
 }
 
 export function sc2VoiceKeyForKind(kind: string): string | null {
+  if (kind === 'medic') return 'medic' // PLACEHOLDER_SC2: Liberty campaign ground medic.
   if (kind === 'firebat' || kind === 'sc2_firebat') return 'firebat'
   if (kind === 'marine' || kind === 'sc2_marine') return 'marine'
   if (isSc2Kind(kind)) return SC2_TERRAN_STATS[kind].voiceKey ?? null

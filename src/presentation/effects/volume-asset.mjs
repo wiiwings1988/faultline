@@ -6,11 +6,13 @@ const clamp=T.MathUtils.clamp
 // Stamp once at load, not per flame or frame. Rounded heads point along +Z,
 // tapering tails trail behind. Wrap all three axes, including brush tips.
 function paintField(bytes,n,random){
-  const wrap=n-1
-  for(let mark=0;mark<96;mark++){
+  const wrap=n-1, s=n/64
+  for(let mark=0;mark<144;mark++){
+    const fine=mark>=96
     const x=random()*n, y=random()*n, z=Math.floor(random()*n)
-    const depth=Math.floor(10+random()*23), width=1.7+random()*4.2
-    const bend=(random()-.5)*5, pressure=.6+.4*random()
+    const depth=Math.floor((fine ? 12+random()*26 : 10+random()*23)*s)
+    const width=(fine ? .85+random()*1.65 : 1.65+random()*4.1)*s
+    const bend=(random()-.5)*5*s, pressure=(fine ? .72 : .6)+.38*random()
     for(let k=0;k<depth;k++){
       const t=k/depth
       const dz=(t-.74)/(t<.74 ? .74 : .26)
@@ -18,6 +20,7 @@ function paintField(bytes,n,random){
       const cx=x+bend*(t-.5)
       for(let j=Math.ceil(y-radius);j<=y+radius;j++)for(let i=Math.ceil(cx-radius);i<=cx+radius;i++){
         const d=((i-cx)**2+(j-y)**2)/Math.max(.001,radius*radius)
+        if(d>=1)continue
         const index=4*((i&wrap)+n*((j&wrap)+n*((z+k)&wrap)))+3
         bytes[index]=Math.max(bytes[index],255*pressure*(1-d))
       }
@@ -26,7 +29,7 @@ function paintField(bytes,n,random){
 }
 
 function noiseVolume(){
-  const n=64, cells=n**3
+  const n=128, cells=n**3
   const bytes=new Uint8Array(cells*4), lattice=new Float32Array(cells)
   let h=763193
   const random=()=>((h=Math.imul(h,1664525)+1013904223|0)>>>0)/4294967296

@@ -94,8 +94,13 @@ void main(){
  vec3 bloom=vec3(0.),soft=vec3(0.);
  for(int i=0;i<12;i++){
   float j=float(i),r=1.38+j*.89;vec2 a=vec2(cos(j*2.40),sin(j*2.40)),delta=a*px*r;
-  float dz=(h-texture2D(zMap,screenUv+delta).r)*depthRange;
-  occ+=smoothstep(1.4,4.7,dz)*(1.-smoothstep(21.,47.,dz));
+  if(h<.9998){
+   float sampleD=texture2D(zMap,screenUv+delta).r;
+   if(sampleD<.9998){
+    float dz=(h-sampleD)*depthRange;
+    occ+=smoothstep(1.4,4.7,dz)*(1.-smoothstep(21.,47.,dz));
+   }
+  }
   vec3 b=filmSample(screenUv+delta*1.12);
   bloom+=b*smoothstep(.72,.98,filmLum(b)*.54+.46*max(b.r,max(b.g,b.b)))*(.98-j*.053);
   if(i<4)soft+=filmSample(screenUv+px*a*.89);

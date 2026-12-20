@@ -1,4 +1,5 @@
 import type { FirebatCycle } from './firebat-cycle.ts'
+import { medicArmor } from './medic.ts'
 import { D, HZ, military, type DamageKind } from './shared.ts'
 import { distance } from './path.ts'
 import type { Actor } from './actor.ts'
@@ -20,6 +21,7 @@ export class Combat {
 
   /** Accumulate damage. Health is committed after every actor has had its turn. */
   private hit(target: Actor, amount: number, cause: DamageKind, continuous = false): void {
+    if (target.kind === 'medic' && !continuous) amount = Math.max(0.5, amount - medicArmor(target, this.world.upgrades))
     target.accumulateDamage(amount,cause)
     if (!continuous || this.world.tick % 4 === 0) this.world.emit('hit', target, undefined, cause)
     if (target.team === 0 && this.world.tick >= this.nextAlarm) {

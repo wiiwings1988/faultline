@@ -1,5 +1,45 @@
-// PLACEHOLDER_SC2: Platform adapter for file:// compatible on-demand script chunks.
-import type {ChunkLoaderPort} from '../application/contracts.ts'
+// Platform adapter for file:// and https:// on-demand script chunks + persistent CacheStorage scheduler.
+import type {ChunkLoaderPort, StyleHandle} from '../application/contracts.ts'
+
+export type PreloadPriority = 'blocking' | 'predictive' | 'idle'
+
+export type PreloadSnapshot = {
+  readonly totalFiles: number
+  readonly doneFiles: number
+  readonly totalBytes: number
+  readonly loadedBytes: number
+  readonly cachedBytes: number
+  readonly speedBps: number
+  readonly activeFile: string
+}
+
+export type PreloadOptions = {
+  readonly priority?: PreloadPriority
+  readonly concurrency?: number
+  readonly onProgress?: (snap: PreloadSnapshot) => void
+  readonly signal?: AbortSignal
+}
+
+export type RuntimeCacheSummary = {
+  readonly totalRuntimeBytes: number
+  readonly cachedBytes: number
+  readonly loadedBytes: number
+  readonly persistentSupported: boolean
+  readonly allLazyFiles: readonly string[]
+}
+
+interface GlobalFaultlineLoader {
+  hasFile(file: string): boolean
+  isLoaded(file: string): boolean
+  inspectGroup(targets: readonly string[]): PreloadSnapshot
+  preloadGroup(targets: readonly string[], options?: PreloadOptions): Promise<void>
+  getCacheSummary(): RuntimeCacheSummary
+  initCache(): Promise<unknown>
+}
+
+function getNativeLoader(): GlobalFaultlineLoader | undefined {
+  return (globalThis as {__FAULTLINE_LOADER__?: GlobalFaultlineLoader}).__FAULTLINE_LOADER__
+}
 
 export const chunkLoader: ChunkLoaderPort = {
   async loadBinary(packId: string): Promise<Uint8Array> {
@@ -17,9 +57,43 @@ export const chunkLoader: ChunkLoaderPort = {
   async loadModule<T = unknown>(packId: string): Promise<T> {
     return (await LOAD_CHUNK(packId)) as T
   },
-  async loadStyle(styleId: string): Promise<HTMLLinkElement> {
+  async loadStyle(styleId: string): Promise<StyleHandle> {
     const link = await LOAD_CHUNK(styleId)
     if (!(link instanceof HTMLLinkElement)) throw new Error('无效样式资源包 ' + styleId)
     return link
+  },
+}
+
+export const runtimeAssetLoader = {
+  hasFile(file: string): boolean {
+    return getNativeLoader()?.hasFile(file) ?? false
+  },
+  isLoaded(file: string): boolean {
+    return getNativeLoader()?.isLoaded(file) ?? false
+  },
+  inspectGroup(targets: readonly string[]): PreloadSnapshot {
+    const loader = getNativeLoader()
+    if (!loader) {
+      return {totalFiles: 0, doneFiles: 0, totalBytes: 0, loadedBytes: 0, cachedBytes: 0, speedBps: 0, activeFile: ''}
+    }
+    return loader.inspectGroup(targets)
+  },
+  async preloadGroup(targets: readonly string[], options?: PreloadOptions): Promise<void> {
+    const loader = getNativeLoader()
+    if (!loader) {
+      await Promise.all(targets.map(t => LOAD_CHUNK(t)))
+      return
+    }
+    await loader.preloadGroup(targets, options)
+  },
+  async initCache(): Promise<void> {
+    await getNativeLoader()?.initCache()
+  },
+  getCacheSummary(): RuntimeCacheSummary {
+    const loader = getNativeLoader()
+    if (!loader) {
+      return {totalRuntimeBytes: 0, cachedBytes: 0, loadedBytes: 0, persistentSupported: false, allLazyFiles: []}
+    }
+    return loader.getCacheSummary()
   },
 }

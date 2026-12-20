@@ -1,15 +1,25 @@
-const guideItems: readonly [string, string][] = [
-  ['胜负规则', '采集晶矿与高能瓦斯建造基地产线，摧毁敌方全部建筑即可获胜；暂停终端内可主动投降并进入战绩结算。'],
-  ['SCV 基建', 'F3 选空闲 SCV：Q 基础建筑（基地/补给站/精炼厂/兵营/工程站/地堡/防空塔），W 高级建筑（重工/军械库/星港/聚变核心/幽灵军校），F 或右键维修。'],
-  ['挂件与变形', '兵营/重工厂/星港按 Z 加挂科技实验室、C 加挂反应炉（双槽并发），按 L 起飞互换挂件；基地按 W 升星轨总部、E 升行星要塞。'],
-  ['特色兵种', '自研火蝠 07 按 Q 定向平推；陆战队员/劫掠者按 T 兴奋剂；攻城坦克/维京/恶火/解放者/寡妇雷按 E 变形；战列舰 E 大和炮 / T 战术折跃。'],
-  ['版本与配音', '对战大厅左下拨键与局内 GM 面板均支持切换「自研兵种（火蝠 07 + 机枪兵 12 B2）↔ 星际 II 原版兵种」及「中文 / 英文配音」。'],
-  ['宏观调度', '轻按 B 开关生产调度台，按住 B 配 1–4 快速切兵营 / 重工厂 / 星港 / 指挥中心补兵。'],
-  ['镜头与时间', '中键拖动或方向键平移，滚轮缩放，空格回基地，V 看敌营，J 跳交战区；Tab 切倍速，P / Esc 暂停。'],
-]
+import type {HotkeyPreset} from '../../../domain/shared.ts'
 
-export function renderGuideModal(open: boolean): string {
+export function renderGuideModal(open: boolean, preset: HotkeyPreset = 'grid'): string {
   if (!open) return ''
+  const isStd = preset === 'standard'
+  const guideItems: readonly [string, string][] = [
+    ['当前方案', isStd
+      ? '当前启用「方案 B · 星际 II 标准」——主界面「游戏设置」或局内按 F10 / Esc 暂停终端均可随时切换为「方案 A · 左手分区」。'
+      : '当前启用「方案 A · 左手分区（默认）」——主界面「游戏设置」或局内按 F10 / Esc 暂停终端均可随时切换为「方案 B · 星际 II 标准」。'],
+    ['胜负规则', '采集晶矿与高能瓦斯建造基地产线，摧毁敌方全部建筑即可获胜；暂停终端内可主动投降并进入战绩结算。'],
+    ['三族基建', isStd
+      ? 'F1 选空闲工人（Ctrl+F1 全选）：B 基础建筑、V 高级建筑（按原版首字母如 B 兵营 / S 补给站 / E 水晶塔 / G 传送门 / H 孵化所 / S 分裂池），G 采集，R 维修。'
+      : 'F1 选空闲工人（Ctrl+F1 全选）：Q 基础建筑、W 高级建筑，建造子菜单统一按两排格子 Q W E R / A S D F 盲按，E 采集，R 维修，X 返回。'],
+    ['产兵与进阶', isStd
+      ? '建筑按星际 II 原版首字母产兵（如兵营 A 枪兵 / D 劫掠 / R 死神 / G 幽灵，虫族 D 工蜂 / V 王虫 / Z 跳虫 / R 蟑螂，星灵 Z 狂热 / S 追猎 / E 哨兵）；Z 科技挂件 / C 反应炉 / L 起降。'
+      : '所有产兵建筑按格子顺序 Q W E R T A（异虫 11 项为 Q..S / D..Z）固定映射；Z 科技实验室、C 反应炉（挂件研发固定 Z / C / B），V 起降与主巢升本。'],
+    ['交火与施法', isStd
+      ? '战斗指令 A 进攻 / M 移动 / S 停止 / H 坚守 / P 巡逻；火蝠 Q 平推，枪兵 T 兴奋剂，追猎 B 闪烁，虫后 V 注卵 / C 铺瘤 / T 输血，圣堂 T 风暴 / F 反馈；Tab 切混编。'
+      : '中排 A 进攻 / S 急停 / D 坚守 / F 巡逻 / G 移动；上排统一 Q / W / E 放主动技能（火蝠平推、兴奋剂、闪烁、注卵、灵能风暴、坦克变形均在 Q）；Tab 切混编。'],
+    ['宏观调度', '波浪键 ~（数字 1 左侧）轻按开关右侧生产调度台；按住 ~ 不松配 1–4 切产线快速补兵，松开自动返回前线。'],
+    ['镜头与编队', '空格跳最近交战警报点，Backspace 循环主基地，F2 选全军，F5 看敌营；0–9 选编队、Ctrl+0–9 编组、Shift+0–9 增编；= / - 调倍速，F10 暂停设置，F12 手册。'],
+  ]
   const rows = guideItems.map(([dt, dd]) => `<div class="guide-row"><dt>${dt}</dt><dd>${dd}</dd></div>`).join('')
   return `<div class="shell-guide-backdrop" role="dialog" aria-modal="true" aria-label="指挥手册">
     <section class="shell-guide-dialog v19-boiler-hazard">

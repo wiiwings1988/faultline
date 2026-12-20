@@ -11,6 +11,34 @@
     "motionSource": "PLACEHOLDER_SC2",
     "clips": ["Stand", "Walk", "Attack", "Death"]
   },
+  "voice": {
+    "kinds": ["marine", "sc2_marine"],
+    "key": "marine",
+    "source": "PLACEHOLDER_SC2",
+    "locales": {"zh": "zhTW", "en": "enUS"},
+    "events": {
+      "select": 3,
+      "repeat": 2,
+      "ready": 1,
+      "move": 3,
+      "attack": 3,
+      "stop": {"reuse": "select"},
+      "hold": {"reuse": "select"},
+      "build": {"notApplicable": "机枪兵没有建筑施工指令。"},
+      "harvest": {"notApplicable": "机枪兵无法采集或运送资源。"},
+      "skillStart": {"notApplicable": "兴奋剂为即时技能，接令沿用攻击应答，没有单独的施法起手阶段。"},
+      "skillPeak": {"notApplicable": "兴奋剂生效期间没有二次强化阈值。"},
+      "skillCancel": {"notApplicable": "兴奋剂生效后无法主动取消。"},
+      "skillExhausted": {"notApplicable": "机枪兵没有技能能量池或强制散热状态。"},
+      "skillReady": {"notApplicable": "兴奋剂持续效果结束时没有独立的技能冷却就绪阶段。"},
+      "enterBunker": 1,
+      "exitBunker": 1,
+      "hurt": 1,
+      "death": 6,
+      "burnt": {"reuse": "death"},
+      "exploded": {"reuse": "death"}
+    }
+  },
   "model": {
     "role": "legacy-lod-pair",
     "version": 11,

@@ -1,4 +1,4 @@
-import type {Command, DamageKind, DeathType, Frame, Scenario, MapId, RosterMode, Pos, Sc2Race} from '../domain/shared.ts'
+import type {AiDebugAction, AiProfile, Command, DamageKind, DeathType, Frame, Kind, Scenario, MapId, RosterMode, Pos, Sc2Race} from '../domain/shared.ts'
 import type {ProductionPlanValue} from '../domain/production-plan.ts'
 import type {Request, Reply, MatchPort} from '../application/contracts.ts'
 import type {LocalData} from '../domain/field-layout.ts'
@@ -11,7 +11,7 @@ export class WorkerMatch implements MatchPort {
   private candidate?: {
     worker: Worker, cancel: () => void, initial?: Frame,
     layout: LocalData, scenario: Scenario, rosterMode: RosterMode,
-    playerRace?: Sc2Race, aiRace?: Sc2Race,
+    playerRace?: Sc2Race, aiRace?: Sc2Race, aiProfile?: AiProfile,
   }
   private sequence = 0
   private pending = new Map<number, () => void>()
@@ -29,6 +29,7 @@ export class WorkerMatch implements MatchPort {
     rosterMode: RosterMode = 'custom',
     playerRace: Sc2Race = 'terran',
     aiRace: Sc2Race = 'terran',
+    aiProfile: AiProfile = 'full',
   ): Promise<void> {
     this.candidate?.cancel()
     const worker = new Worker(this.source)
@@ -38,14 +39,14 @@ export class WorkerMatch implements MatchPort {
         if (this.candidate?.worker === worker) this.candidate = undefined
         reject(new Error(message))
       }
-      this.candidate = {worker, cancel, layout, scenario, rosterMode, playerRace, aiRace}
+      this.candidate = {worker, cancel, layout, scenario, rosterMode, playerRace, aiRace, aiProfile}
       worker.onerror = e => { e.preventDefault(); cancel(e.message || '地图无法开局') }
       worker.onmessage = ({data}: MessageEvent<Reply>) => {
         if (this.candidate?.worker !== worker) return
         this.candidate.initial = data.frame
         resolve()
       }
-      this.sendOpening(worker, scenario, 'local', layout, rosterMode, playerRace, aiRace)
+      this.sendOpening(worker, scenario, 'local', layout, rosterMode, playerRace, aiRace, aiProfile)
     })
   }
 
@@ -57,6 +58,7 @@ export class WorkerMatch implements MatchPort {
     rosterMode?: RosterMode,
     playerRace?: Sc2Race,
     aiRace?: Sc2Race,
+    aiProfile?: AiProfile,
   ) {
     worker.postMessage({
       type: 'reset',
@@ -67,18 +69,28 @@ export class WorkerMatch implements MatchPort {
       ...(rosterMode ? {rosterMode} : {}),
       ...(playerRace ? {playerRace} : {}),
       ...(aiRace ? {aiRace} : {}),
+      ...(aiProfile ? {aiProfile} : {}),
     } satisfies MatchRequest)
   }
 
-  reset(scenario: Scenario, map?: MapId, rosterMode?: RosterMode, playerRace?: Sc2Race, aiRace?: Sc2Race) {
+  reset(
+    scenario: Scenario,
+    map?: MapId,
+    rosterMode?: RosterMode,
+    playerRace?: Sc2Race,
+    aiRace?: Sc2Race,
+    aiProfile?: AiProfile,
+  ) {
     const rm = rosterMode ?? 'custom'
     const pr = playerRace ?? 'terran'
     const ar = aiRace ?? 'terran'
+    const ap = aiProfile ?? 'full'
     const next = map === 'local' &&
       this.candidate?.scenario === scenario &&
       this.candidate.rosterMode === rm &&
       (this.candidate.playerRace ?? 'terran') === pr &&
       (this.candidate.aiRace ?? 'terran') === ar &&
+      (this.candidate.aiProfile ?? 'full') === ap &&
       this.candidate.initial
       ? this.candidate
       : undefined
@@ -99,15 +111,27 @@ export class WorkerMatch implements MatchPort {
     }
     current.onerror = e => this.error(e.message)
     if (next?.initial) this.accept(next.initial)
-    else this.sendOpening(current, scenario, map, map === 'local' ? this.layout : undefined, rosterMode, playerRace, aiRace)
+    else this.sendOpening(current, scenario, map, map === 'local' ? this.layout : undefined, rosterMode, playerRace, aiRace, aiProfile)
   }
   rate(speed: number) { this.send({type: 'rate', speed}) }
   command(command: Command) { this.send({type: 'command', command}) }
   debugDeath(ids: number[], cause: DamageKind, deathType?: DeathType) {
     this.send({type: 'debug-death', ids, cause, ...(deathType ? {deathType} : {})})
   }
-  debugMarine(team: 0 | 1, at: Pos, kind?: 'firebat') {
-    this.send({type: 'debug-marine', team, at, ...(kind === undefined ? {} : {kind})})
+  debugMarine(team: 0 | 1, at: Pos, kind?: Kind, count?: number) {
+    this.send({
+      type: 'debug-marine',
+      team,
+      at,
+      ...(kind === undefined ? {} : {kind}),
+      ...(count === undefined || count === 1 ? {} : {count}),
+    })
+  }
+  debugAi(action: AiDebugAction) {
+    this.send({type: 'debug-ai', action})
+  }
+  debugCheat(code: string) {
+    this.send({type: 'debug-cheat', code})
   }
   surrender() { this.send({type: 'surrender'}) }
   plan(value: ProductionPlanValue) { this.send({type: 'plan', value}) }

@@ -1,7 +1,8 @@
-import {Matrix4, Vector3} from 'three'
+import {AdditiveBlending, Matrix4, Vector3} from 'three'
 import {D} from '../../domain/shared.ts'
 import {healthColor} from '../health.ts'
 import {heatBar, isRedHot} from '../firebat-heat.ts'
+import {RENDER_ORDER} from '../render-order.mjs'
 import {elevation} from './camera.mjs'
 
 const point = new Vector3(), view = new Matrix4()
@@ -42,12 +43,26 @@ function profile(mesh) {
   return indices
 }
 
+function isOverheadHullMesh(mesh) {
+  if (!mesh.isMesh) return false
+  const ro = mesh.renderOrder ?? 0
+  if ((ro >= RENDER_ORDER.GROUND_SURFACE && ro <= RENDER_ORDER.PLACEMENT_PAD) || ro >= RENDER_ORDER.VFX_SMOKE) {
+    return false
+  }
+  const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material
+  if (!mat || mat.colorWrite === false) return false
+  if (mat.transparent) {
+    if (mat.isShaderMaterial || mat.blending === AdditiveBlending || mat.opacity < 0.25) return false
+  }
+  return true
+}
+
 export function overhead(camera, root) {
   const {width, height} = camera.rect
   let center = point.setFromMatrixPosition(root.matrixWorld).applyMatrix4(camera.camera.matrixWorldInverse).x
   let top = -Infinity
   root.traverseVisible(mesh => {
-    if (!mesh.isMesh || (mesh.material.transparent && mesh.material.opacity < 0.25)) return
+    if (!isOverheadHullMesh(mesh)) return
     view.multiplyMatrices(camera.camera.matrixWorldInverse, mesh.matrixWorld)
     if (!mesh.isSkinnedMesh) {
       top = Math.max(top, roof(mesh, view.elements))

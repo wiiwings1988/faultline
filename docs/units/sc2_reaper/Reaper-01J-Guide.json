@@ -1,0 +1,548 @@
+{
+  "purpose": "01J development reference / orthographic pose measurements, no game assets",
+  "convention": "Stand 0 s / +X character left, +Y up, +Z forward / dimensions width, height, depth",
+  "reference": "PLACEHOLDER_SC2",
+  "camera": {
+    "front": [
+      -35,
+      40
+    ],
+    "rear": [
+      145,
+      40
+    ],
+    "spellFront": [
+      0,
+      0
+    ],
+    "spellRight": [
+      -90,
+      0
+    ],
+    "axes": "azimuth and elevation in degrees"
+  },
+  "scalePaths": [
+    "src/presentation/models/marine/view.mjs",
+    "src/presentation/models/sc2/index.mjs",
+    "src/units/sc2-terran.ts",
+    "src/units/sc2-gamedata.generated.ts"
+  ],
+  "marine": {
+    "skin": "custom B2 / toe=0 / Stand 0 s",
+    "scale": 14,
+    "raw": [
+      1.95533,
+      2.26834,
+      1.50464
+    ],
+    "battle": [
+      27.37464,
+      31.75675,
+      21.06492
+    ],
+    "asset": "assets/units/marine/12/Marine-12-B2.glb",
+    "clip": "Marine-12-B2-Motion.json",
+    "jointsRaw": {
+      "BoneSpine01": [
+        -0.01149,
+        1.49938,
+        -0.02532
+      ],
+      "BoneSpine02": [
+        0.01384,
+        1.58705,
+        -0.01423
+      ],
+      "BoneShoulderR": [
+        -0.00302,
+        1.97983,
+        0.05017
+      ],
+      "BoneArmR": [
+        -0.46567,
+        1.95496,
+        0.00214
+      ],
+      "BoneForeArmR": [
+        -0.62163,
+        1.64223,
+        0.07325
+      ],
+      "BoneHandR": [
+        -0.40245,
+        1.49574,
+        0.40493
+      ],
+      "Ref_Weapon": [
+        1.0921,
+        1.53113,
+        0.98945
+      ],
+      "BoneShoulderL": [
+        -0.00302,
+        1.97983,
+        0.05017
+      ],
+      "BoneArmL": [
+        0.47069,
+        1.98898,
+        0.0966
+      ],
+      "BoneForeArmL": [
+        0.54826,
+        1.63756,
+        0.17319
+      ],
+      "BoneHandL": [
+        0.54207,
+        1.39486,
+        0.52734
+      ],
+      "BoneHead": [
+        -0.01416,
+        1.99463,
+        0.2138
+      ],
+      "BoneWaist": [
+        -0.00905,
+        1.4445,
+        -0.02523
+      ],
+      "BoneHipL": [
+        -0.018,
+        1.38468,
+        -0.02535
+      ],
+      "BoneLegL": [
+        0.20857,
+        1.30523,
+        -0.03536
+      ],
+      "BoneCalfL": [
+        0.35584,
+        0.77674,
+        0.07941
+      ],
+      "BoneFootL": [
+        0.49057,
+        0.26948,
+        -0.20037
+      ],
+      "BoneHipR": [
+        -0.018,
+        1.38468,
+        -0.02535
+      ],
+      "BoneLegR": [
+        -0.25777,
+        1.37021,
+        -0.02302
+      ],
+      "BoneCalfR": [
+        -0.32879,
+        0.8421,
+        0.15099
+      ],
+      "BoneFootR": [
+        -0.27108,
+        0.26,
+        0.04306
+      ]
+    }
+  },
+  "reaper": {
+    "asset": "assets/placeholder-sc2/terran/models/reaper.glb",
+    "scale": 32,
+    "raw": [
+      1.13987,
+      1.19944,
+      0.80201
+    ],
+    "battle": [
+      36.47579,
+      38.38197,
+      25.6643
+    ],
+    "bareWithGuns": {
+      "scale": 32,
+      "raw": [
+        0.91533,
+        1.04479,
+        0.64904
+      ],
+      "battle": [
+        29.29065,
+        33.43331,
+        20.76936
+      ]
+    },
+    "hiddenByPrincipalWeight": "^(Pod_|OutterFin_|BackFin_|Bone_Back)",
+    "hDefinition": "top of head group minus lowest sole point, Stand 0 s, old pack excluded",
+    "h": 1.04479,
+    "hBattle": 33.43331,
+    "originRaw": [
+      0.08957,
+      -0.41812,
+      -0.14924
+    ],
+    "jointsRaw": {
+      "Bone_Root": [
+        0.09125,
+        0.28236,
+        -0.09602
+      ],
+      "Bone_Stomach": [
+        0.09352,
+        0.29143,
+        -0.08025
+      ],
+      "Bone_Chest_Top": [
+        0.08268,
+        0.35908,
+        -0.0233
+      ],
+      "Bone_HEAD": [
+        0.08168,
+        0.49041,
+        0.13484
+      ],
+      "Bone_Arm_R": [
+        -0.08046,
+        0.48058,
+        0.02254
+      ],
+      "Bone_4arm_R": [
+        -0.1367,
+        0.28811,
+        -0.10514
+      ],
+      "Bone_Hand_R": [
+        -0.18048,
+        0.20884,
+        -0.01465
+      ],
+      "Ref_Weapon_Right": [
+        -0.27411,
+        0.13659,
+        0.28942
+      ],
+      "Bone_Arm_L": [
+        0.24457,
+        0.48058,
+        0.02254
+      ],
+      "Bone_4arm_L": [
+        0.30314,
+        0.31149,
+        -0.13395
+      ],
+      "Bone_Hand_L": [
+        0.34947,
+        0.21454,
+        -0.06437
+      ],
+      "Ref_Weapon_Left": [
+        0.547,
+        0.20879,
+        0.19657
+      ],
+      "Bone_Back": [
+        0.07966,
+        0.63655,
+        -0.0655
+      ],
+      "Pod_L": [
+        0.29848,
+        0.6614,
+        -0.03229
+      ],
+      "Pod_R": [
+        -0.13897,
+        0.65835,
+        -0.03402
+      ],
+      "Bone_Hip": [
+        0.08957,
+        0.22188,
+        -0.14924
+      ],
+      "Bone_Leg_R": [
+        0.00764,
+        0.24214,
+        -0.14893
+      ],
+      "Bone_Shin_R": [
+        -0.0154,
+        0.07021,
+        0.00897
+      ],
+      "Bone_Foot_R": [
+        -0.02871,
+        -0.21081,
+        -0.07627
+      ],
+      "Bone_Leg_L": [
+        0.17369,
+        0.23566,
+        -0.14516
+      ],
+      "Bone_Shin_L": [
+        0.1635,
+        0.0135,
+        -0.07057
+      ],
+      "Bone_Foot_L": [
+        0.07568,
+        -0.23667,
+        -0.19754
+      ]
+    },
+    "jointsRelativeToHipGroundInH": {
+      "Bone_Root": [
+        0.00161,
+        0.67045,
+        0.05094
+      ],
+      "Bone_Stomach": [
+        0.00378,
+        0.67913,
+        0.06604
+      ],
+      "Bone_Chest_Top": [
+        -0.0066,
+        0.74388,
+        0.12055
+      ],
+      "Bone_HEAD": [
+        -0.00755,
+        0.86958,
+        0.27191
+      ],
+      "Bone_Arm_R": [
+        -0.16274,
+        0.86017,
+        0.16442
+      ],
+      "Bone_4arm_R": [
+        -0.21657,
+        0.67595,
+        0.04221
+      ],
+      "Bone_Hand_R": [
+        -0.25848,
+        0.60008,
+        0.12882
+      ],
+      "Ref_Weapon_Right": [
+        -0.34809,
+        0.53093,
+        0.41986
+      ],
+      "Bone_Arm_L": [
+        0.14836,
+        0.86017,
+        0.16442
+      ],
+      "Bone_4arm_L": [
+        0.20442,
+        0.69833,
+        0.01464
+      ],
+      "Bone_Hand_L": [
+        0.24875,
+        0.60553,
+        0.08124
+      ],
+      "Ref_Weapon_Left": [
+        0.43782,
+        0.60003,
+        0.33099
+      ],
+      "Bone_Back": [
+        -0.00948,
+        1.00946,
+        0.08016
+      ],
+      "Pod_L": [
+        0.19995,
+        1.03324,
+        0.11194
+      ],
+      "Pod_R": [
+        -0.21875,
+        1.03032,
+        0.11028
+      ],
+      "Bone_Hip": [
+        0,
+        0.61256,
+        0
+      ],
+      "Bone_Leg_R": [
+        -0.07842,
+        0.63195,
+        0.0003
+      ],
+      "Bone_Shin_R": [
+        -0.10048,
+        0.4674,
+        0.15143
+      ],
+      "Bone_Foot_R": [
+        -0.11321,
+        0.19842,
+        0.06985
+      ],
+      "Bone_Leg_L": [
+        0.08052,
+        0.62575,
+        0.00391
+      ],
+      "Bone_Shin_L": [
+        0.07075,
+        0.41312,
+        0.0753
+      ],
+      "Bone_Foot_L": [
+        -0.01329,
+        0.17367,
+        -0.04622
+      ]
+    },
+    "spell": {
+      "seconds": 0.198,
+      "jointsRaw": {
+        "Bone_Root": [
+          0.08288,
+          0.39954,
+          -0.21496
+        ],
+        "Bone_Stomach": [
+          0.08522,
+          0.41539,
+          -0.20605
+        ],
+        "Bone_Chest_Top": [
+          0.06995,
+          0.49534,
+          -0.24228
+        ],
+        "Bone_HEAD": [
+          0.06808,
+          0.67453,
+          -0.14156
+        ],
+        "Bone_Arm_R": [
+          -0.08655,
+          0.61725,
+          -0.30244
+        ],
+        "Bone_4arm_R": [
+          -0.19968,
+          0.72881,
+          -0.12561
+        ],
+        "Bone_Hand_R": [
+          -0.23207,
+          0.81009,
+          -0.03216
+        ],
+        "Ref_Weapon_Right": [
+          -0.23802,
+          1.12433,
+          0.05536
+        ],
+        "Bone_Arm_L": [
+          0.23523,
+          0.62052,
+          -0.23314
+        ],
+        "Bone_4arm_L": [
+          0.39378,
+          0.44384,
+          -0.24574
+        ],
+        "Bone_Hand_L": [
+          0.37106,
+          0.36967,
+          -0.1439
+        ],
+        "Ref_Weapon_Left": [
+          0.31791,
+          0.34671,
+          0.17826
+        ],
+        "Bone_Back": [
+          0.08214,
+          0.73931,
+          -0.38052
+        ],
+        "Pod_L": [
+          0.29753,
+          0.7744,
+          -0.33605
+        ],
+        "Pod_R": [
+          -0.13702,
+          0.77399,
+          -0.38655
+        ],
+        "Bone_Hip": [
+          0.08143,
+          0.32036,
+          -0.22991
+        ],
+        "Bone_Leg_R": [
+          -0.00049,
+          0.33736,
+          -0.24103
+        ],
+        "Bone_Shin_R": [
+          -0.03601,
+          0.25728,
+          -0.02344
+        ],
+        "Bone_Foot_R": [
+          0.00094,
+          -0.02751,
+          -0.08628
+        ],
+        "Bone_Leg_L": [
+          0.16561,
+          0.33293,
+          -0.23624
+        ],
+        "Bone_Shin_L": [
+          0.21215,
+          0.22519,
+          -0.03314
+        ],
+        "Bone_Foot_L": [
+          0.16524,
+          -0.02325,
+          -0.18311
+        ]
+      },
+      "rightMuzzleMinusLeftHeight": 0.77762,
+      "rightShoulderToMuzzle": [
+        -0.15147,
+        0.50708,
+        0.35779
+      ],
+      "sampleRange": [
+        0,
+        0.396
+      ],
+      "sampleInterval": 0.009,
+      "highestRightMuzzleSample": {
+        "seconds": 0.171,
+        "raw": [
+          -0.17293,
+          1.1608,
+          -0.0833
+        ]
+      }
+    }
+  },
+  "notes": "Per-joint projected convex hulls. Figures repositioned by translation, old rig only. No armor clearance, height adjustment, on-screen scaling or runtime playback verified."
+}

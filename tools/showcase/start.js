@@ -43,7 +43,13 @@
     for(let i=0;i<data.length;i++)array[i]=data.charCodeAt(i)
     return array
   }
-  await require('tools/showcase/main.js').showcase(bytes)
+  async function newerAsset(id,level){
+    const file='assets/'+id+'-'+level+'.js'
+    const {manifest:current}=await script('manifest.js',Date.now())
+    const latest=current.assets[file]
+    return latest&&latest!==manifest.assets[file]?latest:null
+  }
+  await require('tools/showcase/main.js').showcase(bytes,newerAsset)
 })().catch(error=>{
   const status=document.getElementById('status')
   status.hidden=false

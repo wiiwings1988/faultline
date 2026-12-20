@@ -1,24 +1,59 @@
 // The simulation plane has two world axes. No camera or pixel scale enters a rule.
 import { FIREBAT, type FirebatState } from '../units/firebat.ts'
 import {
-  SC2_TERRAN_KINDS, SC2_TERRAN_STATS, isSc2Kind, isSc2ProtossKind, isSc2ZergKind,
+  SC2_SCALE, SC2_TERRAN_KINDS, SC2_TERRAN_STATS, isSc2Kind, isSc2ProtossKind, isSc2ZergKind,
   type Sc2Race, type Sc2TerranKind,
 } from '../units/sc2-terran.ts'
 
 export type { Sc2Race }
 
 export const W = 2560, H = 1664, HZ = 20, CREEP_CELL = 32
+export const REAPER_AIR_RANGE = 4 * SC2_SCALE
+export const REAPER_VAULT_SPEED_SCALE = 0.55
 export type Scenario = 'classic' | 'training' | 'sc2'
 export type RosterMode = 'custom' | 'sc2'
 export type SkinMode = 'custom' | 'sc2'
 export type VoiceLang = 'zh' | 'en'
-export type MapId = 'training' | 'coastal' | 'storm' | 'local'
-export function hasRelief(map?:MapId):map is 'storm'|'local'{return map==='storm'||map==='local'}
+export type HotkeyPreset = 'grid' | 'standard'
+export type MapId = 'training' | 'ashes' | 'coastal' | 'storm' | 'local'
+export type ReliefMapId = 'ashes' | 'storm' | 'local'
+export function hasRelief(map?:MapId):map is ReliefMapId{return map==='ashes'||map==='storm'||map==='local'}
 const standardSize=Object.freeze({width:W,height:H})
+const ashesSize=Object.freeze({width:64*64,height:64*64})
 const stormSize=Object.freeze({width:128*64,height:128*64})
-export function mapSize(map:MapId='training'){return map==='local'?localRegion().size:map==='storm'?stormSize:standardSize}
-export type LegacyKind = 'worker' | 'striker' | 'ranger' | 'firebat' | 'marine' | 'hq' | 'bay' | 'relay' | 'turret' | 'ore'
+export function mapSize(map:MapId='training'){
+  return map==='local'?localRegion().size:map==='storm'?stormSize:map==='ashes'?ashesSize:standardSize
+}
+export type LegacyKind = 'worker' | 'striker' | 'ranger' | 'firebat' | 'marine' | 'medic' | 'hq' | 'bay' | 'relay' | 'turret' | 'ore'
 export type Kind = LegacyKind | Sc2TerranKind
+export type DebugInfantry = 'firebat' | 'medic' | 'sc2_reaper'
+export type AiProfile = 'none' | 'full' | 'aggressive' | 'tactical' | 'macro'
+export type AiDebugAction =
+  | 'toggle_tactical'
+  | 'toggle_macro'
+  | 'fill_energy'
+  | 'unlock_all_tech'
+  | 'force_attack'
+  | 'force_retreat'
+  | `set_profile:${AiProfile}`
+  | `assign_ai:${Sc2Race}:${AiProfile}`
+
+export type Sc2AiDebugSnapshot = {
+  profile: AiProfile
+  aiActive: boolean
+  aiRace: Sc2Race
+  tacticalEnabled: boolean
+  macroEnabled: boolean
+  waveState: 'gather' | 'attack' | 'retreat'
+  squadSize: number
+  armySize: number
+  enemyAirSeen: boolean
+  enemyCloakSeen: boolean
+  knownBases: number
+  techUnlocked: number
+  lastCast?: string
+  lastCastTick?: number
+}
 export type Pos = { x: number, y: number }
 export type Rock = Pos & { r: number }
 export const rocks: Rock[] = [
@@ -59,6 +94,12 @@ const sc2StatEntries = Object.fromEntries(
   }),
 ) as Record<Sc2TerranKind, Stat>
 
+// Custom infantry tuning. The beam measures centre-to-centre distance and is not a weapon.
+export const MEDIC = Object.freeze({
+  armor: 1, energyStart: 50, energyMax: 200, energyRegen: 0.7875,
+  range: 80, healingPerSecond: 12.6, hpPerEnergy: 3,
+})
+
 export const D: Record<Kind, Stat> = {
   worker: stat('采掘车', {
     r:15, hp:70, cost:50, time:5, pop:1, speed:94, range:25, damage:4, cd:1, sight:270
@@ -78,6 +119,7 @@ export const D: Record<Kind, Stat> = {
   marine: stat('机枪兵', {
     r:14, hp:55, speed:100, sight:300, range:160, damage:6, cd:.85
   }),
+  medic: stat('医疗兵', {r:13, hp:60, speed:110, sight:288, cost:50, gas:25, pop:1, time:19}),
   hq: stat('指挥中枢', {r:82, hp:1350, cost:300, time:20, cap:22, sight:520}),
   bay: stat('铸造厂', {r:65, hp:710, cost:140, time:12, sight:375}),
   relay: stat('供能塔', {r:39, hp:370, cost:85, time:7, cap:16, sight:290}),
@@ -88,7 +130,7 @@ export const D: Record<Kind, Stat> = {
 
 export type Action = 'move' | 'attack' | 'advance' | 'harvest' | 'return_cargo' | 'build' | 'halt_build' | 'train' |
   'stop' | 'hold' | 'rally' | 'cancel' | 'push' | 'cease' |
-  'patrol' | 'research' | 'ability' | 'repair' | 'load'
+  'patrol' | 'research' | 'ability' | 'repair' | 'heal' | 'load'
 export type Command = {
   ids: number[], action: Action, x?: number, y?: number, target?: number,
   kind?: Kind, append?: boolean, ability?: string, upgrade?: string
@@ -100,15 +142,37 @@ export type Entity = Pos & {
   firing?: boolean, order?: string, target?: number, build?: number,
   queue?: Kind[], progress?: number, reactorJob?: Kind, reactorProgress?: number, rally?: Pos, firebat?: FirebatState, started?: boolean,
   energy?: number, maxEnergy?: number, shields?: number, maxShields?: number, powered?: boolean, armor?: number, flying?: boolean,
+  healingTarget?: number, medicTarget?: number,
   cloaked?: boolean, detected?: boolean, burrowed?: boolean, stimmed?: boolean,
   combatReady?: boolean, aimAir?: boolean, shielded?: boolean, wireframeKey?: string,
   moveRate?: number, attackRate?: number,
-  cargoCount?: number, cargoCap?: number, passengers?: Kind[], addonId?: number, parentId?: number,
+  cargoCount?: number, cargoCap?: number, passengers?: Kind[], passengerIds?: number[], addonId?: number, parentId?: number,
   research?: string, morphTarget?: Kind, morphProgress?: number, liberatorZone?: {x: number, y: number, r: number},
   spell?: string, lifeRatio?: number, cooldowns?: Record<string, number>,
+  /** Remaining steps at current speed (estimate), and actual planar distance fraction. */
+  cliffJumpTicks?: number,
+  cliffProgress?: number,
+  cliffHeights?: readonly [number, number] | readonly [number, number, number],
   workers?: number, workersMax?: number,
   tumorSpent?: boolean, generatingCreep?: boolean, uprooted?: boolean
 }
+
+type MedicParticipant = Pick<Entity, 'id' | 'kind' | 'team' | 'hp' | 'flying'>
+
+/** Flight research changes movement and targeting, not the Reaper pilot's eligibility for care. */
+export function inTerranHealingLayer(target: Pick<Entity, 'kind' | 'flying'>): boolean {
+  return !target.flying || target.kind === 'sc2_reaper'
+}
+
+/** Shared snapshot/command eligibility. A full-health ally may still be approached. */
+export function canMedicHeal(healer: MedicParticipant, target: MedicParticipant): boolean {
+  if (healer.kind !== 'medic' || healer.hp <= 0 || healer.id === target.id ||
+      healer.team !== target.team || target.hp <= 0 || !inTerranHealingLayer(target) || D[target.kind].building) return false
+  if (!isSc2Kind(target.kind)) return target.kind === 'marine' || target.kind === 'firebat' || target.kind === 'medic'
+  const attrs = SC2_TERRAN_STATS[target.kind].attributes
+  return attrs.includes('Biological') && !attrs.includes('Mechanical')
+}
+
 export type DamageKind = 'impact' | 'fire' | 'explosive'
 export type DeathType =
   | 'normal'
@@ -138,10 +202,11 @@ export function defaultDeathTypeForCause(cause: DamageKind): DeathType {
 
 export type FX = Pos & {
   type: 'shot' | 'hit' | 'blast' | 'mine' | 'ready' | 'hurt', tx?: number, ty?: number, team: number
-  shooterId?: number, style?: string, radius?: number, weaponEffect?: string
+  shooterId?: number, healTargetId?: number, readyUnitId?: number, style?: string, radius?: number, weaponEffect?: string
   // Hit and loss snapshots identify only the victim. A blast reports a
   // confirmed loss independently of the damage that caused it.
-  subject?: Pick<Entity,'id'|'kind'|'angle'|'shielded'|'build'>
+  subject?: Pick<Entity,'id'|'kind'|'angle'|'shielded'|'build'|'flying'>
+  targetAir?: boolean
   cause?: DamageKind
   deathType?: DeathType
 }
@@ -159,12 +224,389 @@ export type CreepFieldLike =
       hasCreepAt(x: number, y: number): boolean
       footprintTouchesCreep(p: Pos, radius: number): boolean
     }
+export type CheatId =
+  | 'show_me_the_money'
+  | 'whats_mine_is_mine'
+  | 'breathe_deep'
+  | 'black_sheep_wall'
+  | 'operation_cwal'
+  | 'power_overwhelming'
+  | 'food_for_thought'
+  | 'modify_the_phase_variance'
+  | 'the_gathering'
+  | 'something_for_nothing'
+  | 'medieval_man'
+  | 'staying_alive'
+  | 'there_is_no_cow_level'
+  | 'game_over_man'
+
+export type CheatSnapshot = {
+  mapRevealed?: boolean
+  fastBuild?: boolean
+  godMode?: boolean
+  ignoreSupply?: boolean
+  freeTech?: boolean
+  freeCast?: boolean
+  stayingAlive?: boolean
+}
+
+export interface CheatSpec {
+  readonly id: CheatId
+  readonly code: string
+  readonly aliases: readonly string[]
+  readonly nameZh: string
+  readonly descZh: string
+  readonly toggleKey?: keyof CheatSnapshot
+}
+
+export const STARCRAFT_CHEATS: readonly CheatSpec[] = [
+  {
+    id: 'show_me_the_money',
+    code: 'show me the money',
+    aliases: ['smolders', 'greedisgood'],
+    nameZh: '+10000 矿气',
+    descZh: '立即获得 10,000 晶矿与 10,000 高能瓦斯',
+  },
+  {
+    id: 'whats_mine_is_mine',
+    code: 'whats mine is mine',
+    aliases: ["what's mine is mine", 'jaynestown'],
+    nameZh: '+500 晶矿',
+    descZh: '立即获得 500 晶矿 / 辉晶',
+  },
+  {
+    id: 'breathe_deep',
+    code: 'breathe deep',
+    aliases: ['realmendrilldeep'],
+    nameZh: '+500 瓦斯',
+    descZh: '立即获得 500 高能瓦斯',
+  },
+  {
+    id: 'black_sheep_wall',
+    code: 'black sheep wall',
+    aliases: ['tooktheredpill', 'took the red pill', 'iseedeadpeople'],
+    nameZh: '全图视野',
+    descZh: '开关全图迷雾透视与全图反隐（主画面 + 小地图 + 菌毯）',
+    toggleKey: 'mapRevealed',
+  },
+  {
+    id: 'operation_cwal',
+    code: 'operation cwal',
+    aliases: ['catfoodforprawnguns', 'cat food for prawn guns', 'warpten'],
+    nameZh: '极速建造',
+    descZh: '开关我方 20 倍极速建造、产兵、变形与科技研发',
+    toggleKey: 'fastBuild',
+  },
+  {
+    id: 'power_overwhelming',
+    code: 'power overwhelming',
+    aliases: ['terribleterribledamage', 'terrible terrible damage', 'whosyourdaddy'],
+    nameZh: '我方无敌',
+    descZh: '开关我方全体单位与建筑免疫伤害',
+    toggleKey: 'godMode',
+  },
+  {
+    id: 'food_for_thought',
+    code: 'food for thought',
+    aliases: ['moredotsmoredots', 'more dots more dots', 'pointbreak'],
+    nameZh: '无视补给',
+    descZh: '开关突破人口/补给上限限制（无需造补给站/王虫/水晶塔）',
+    toggleKey: 'ignoreSupply',
+  },
+  {
+    id: 'modify_the_phase_variance',
+    code: 'modify the phase variance',
+    aliases: ['sosayweall', 'so say we all', 'synergy'],
+    nameZh: '无视科技树',
+    descZh: '开关无视前置建筑、科技实验室与技能研发条件',
+    toggleKey: 'freeTech',
+  },
+  {
+    id: 'the_gathering',
+    code: 'the gathering',
+    aliases: ['hanshotfirst', 'han shot first', 'thereisnospoon'],
+    nameZh: '无限能量',
+    descZh: '开关我方施法不耗能量、技能零冷却并立即补满能量',
+    toggleKey: 'freeCast',
+  },
+  {
+    id: 'something_for_nothing',
+    code: 'something for nothing',
+    aliases: ['iamironman', 'i am iron man'],
+    nameZh: '攻防护盾 +1级',
+    descZh: '所有武器、护甲与护盾等级逐级 +1（Lv.1 → Lv.2 → Lv.3）',
+  },
+  {
+    id: 'medieval_man',
+    code: 'medieval man',
+    aliases: ['horadriccube', 'horadric cube'],
+    nameZh: '解锁全兵种技能',
+    descZh: '立即解锁全部兵种主动技能与专属被动（不改攻防等级）',
+  },
+  {
+    id: 'staying_alive',
+    code: 'staying alive',
+    aliases: ['nevergiveupneversurrender'],
+    nameZh: '锁定不结算',
+    descZh: '开关沙盒不判胜负（摧毁全部建筑后继续留在战局演练）',
+    toggleKey: 'stayingAlive',
+  },
+  {
+    id: 'there_is_no_cow_level',
+    code: 'there is no cow level',
+    aliases: ['tyuhasleftthegame', 'all your base are belong to us', 'allyourbasearebelongtous'],
+    nameZh: '直接获胜',
+    descZh: '立即判定本局战区胜利',
+  },
+  {
+    id: 'game_over_man',
+    code: 'game over man',
+    aliases: ['gg', 'somebody set up us the bomb'],
+    nameZh: '直接战败',
+    descZh: '立即判定本局战败结算',
+  },
+]
+
+function normalizeCheatKey(raw: string): string {
+  return raw.trim().toLowerCase().replace(/[\s_\-:/·.']/g, '')
+}
+
+export interface GmUpgradeChainSpec {
+  readonly key: string
+  readonly race: Sc2Race
+  readonly category: 'weapon' | 'armor' | 'shield'
+  readonly nameZh: string
+  readonly steps: readonly [string, string, string]
+  readonly aliases: readonly string[]
+}
+
+export interface GmTechAbilitySpec {
+  readonly id: string
+  readonly race: Sc2Race
+  readonly nameZh: string
+  readonly unitZh: string
+  readonly aliases: readonly string[]
+}
+
+export const GM_UPGRADE_CHAINS: readonly GmUpgradeChainSpec[] = [
+  // Terran
+  {
+    key: 'infantry_weapons', race: 'terran', category: 'weapon', nameZh: '步兵武器',
+    steps: ['infantry_weapons_1', 'infantry_weapons_2', 'infantry_weapons_3'],
+    aliases: ['infantryweapons', 'bioattack', '步兵武器', '步兵攻击'],
+  },
+  {
+    key: 'infantry_armor', race: 'terran', category: 'armor', nameZh: '步兵护甲',
+    steps: ['infantry_armor_1', 'infantry_armor_2', 'infantry_armor_3'],
+    aliases: ['infantryarmor', 'bioarmor', '步兵护甲', '步兵防御'],
+  },
+  {
+    key: 'vehicle_weapons', race: 'terran', category: 'weapon', nameZh: '战车武器',
+    steps: ['vehicle_weapons_1', 'vehicle_weapons_2', 'vehicle_weapons_3'],
+    aliases: ['vehicleweapons', 'mechattack', '战车武器', '机械攻击'],
+  },
+  {
+    key: 'ship_weapons', race: 'terran', category: 'weapon', nameZh: '星舰武器',
+    steps: ['ship_weapons_1', 'ship_weapons_2', 'ship_weapons_3'],
+    aliases: ['shipweapons', 'terranairweapons', '星舰武器', '人族空军攻击'],
+  },
+  {
+    key: 'vehicle_plating', race: 'terran', category: 'armor', nameZh: '车舰装甲',
+    steps: ['vehicle_plating_1', 'vehicle_plating_2', 'vehicle_plating_3'],
+    aliases: ['vehicleplating', 'mecharmor', 'shipplating', '车舰装甲', '战车装甲'],
+  },
+  // Zerg
+  {
+    key: 'zerg_melee', race: 'zerg', category: 'weapon', nameZh: '近战攻击',
+    steps: ['zerg_melee_1', 'zerg_melee_2', 'zerg_melee_3'],
+    aliases: ['zergmelee', 'meleeattacks', '近战攻击', '异虫近战'],
+  },
+  {
+    key: 'zerg_missile', race: 'zerg', category: 'weapon', nameZh: '远程攻击',
+    steps: ['zerg_missile_1', 'zerg_missile_2', 'zerg_missile_3'],
+    aliases: ['zergmissile', 'missileattacks', '远程攻击', '异虫远程'],
+  },
+  {
+    key: 'zerg_carapace', race: 'zerg', category: 'armor', nameZh: '地面甲壳',
+    steps: ['zerg_carapace_1', 'zerg_carapace_2', 'zerg_carapace_3'],
+    aliases: ['zergcarapace', 'groundcarapace', '地面甲壳', '异虫护甲'],
+  },
+  {
+    key: 'zerg_flyer_attack', race: 'zerg', category: 'weapon', nameZh: '飞龙空攻',
+    steps: ['zerg_flyer_attack_1', 'zerg_flyer_attack_2', 'zerg_flyer_attack_3'],
+    aliases: ['zergflyerattack', 'flyerattacks', '飞行攻击', '飞龙攻击', '异虫空攻'],
+  },
+  {
+    key: 'zerg_flyer_carapace', race: 'zerg', category: 'armor', nameZh: '飞龙甲壳',
+    steps: ['zerg_flyer_carapace_1', 'zerg_flyer_carapace_2', 'zerg_flyer_carapace_3'],
+    aliases: ['zergflyercarapace', 'flyercarapace', '飞行甲壳', '飞龙甲壳', '异虫空防'],
+  },
+  // Protoss
+  {
+    key: 'protoss_ground_weapons', race: 'protoss', category: 'weapon', nameZh: '地面武器',
+    steps: ['protoss_ground_weapons_1', 'protoss_ground_weapons_2', 'protoss_ground_weapons_3'],
+    aliases: ['protossgroundweapons', '星灵地面武器', '神族地面武器', '地面武器'],
+  },
+  {
+    key: 'protoss_ground_armor', race: 'protoss', category: 'armor', nameZh: '地面护甲',
+    steps: ['protoss_ground_armor_1', 'protoss_ground_armor_2', 'protoss_ground_armor_3'],
+    aliases: ['protossgroundarmor', '星灵地面护甲', '神族地面护甲', '地面护甲'],
+  },
+  {
+    key: 'protoss_shields', race: 'protoss', category: 'shield', nameZh: '等离子护盾',
+    steps: ['protoss_shields_1', 'protoss_shields_2', 'protoss_shields_3'],
+    aliases: ['protossshields', 'shields', '等离子护盾', '星灵护盾', '神族护盾'],
+  },
+  {
+    key: 'protoss_air_weapons', race: 'protoss', category: 'weapon', nameZh: '空中武器',
+    steps: ['protoss_air_weapons_1', 'protoss_air_weapons_2', 'protoss_air_weapons_3'],
+    aliases: ['protossairweapons', '星灵空中武器', '神族空攻', '空中武器'],
+  },
+  {
+    key: 'protoss_air_armor', race: 'protoss', category: 'armor', nameZh: '空中护甲',
+    steps: ['protoss_air_armor_1', 'protoss_air_armor_2', 'protoss_air_armor_3'],
+    aliases: ['protossairarmor', '星灵空中护甲', '神族空防', '空中护甲'],
+  },
+]
+
+export const GM_TECH_ABILITIES: readonly GmTechAbilitySpec[] = [
+  // Terran
+  {id: 'stimpack', race: 'terran', nameZh: '兴奋剂', unitZh: '枪兵/劫掠', aliases: ['stim', 'stimpack', '兴奋剂']},
+  {id: 'combat_shield', race: 'terran', nameZh: '战斗护盾', unitZh: '枪兵+10血', aliases: ['combatshield', 'shieldwall', '战斗护盾', '盾牌']},
+  {id: 'concussive_shells', race: 'terran', nameZh: '震撼弹', unitZh: '劫掠减速', aliases: ['concussive', 'concussiveshells', '震撼弹']},
+  {id: 'reaper_flight', race: 'terran', nameZh: '飞羽升空', unitZh: '死神升空', aliases: ['reaperflight', 'jetpack', '飞羽', '飞羽系统', '死神升空']},
+  {id: 'infernal_preigniter', race: 'terran', nameZh: '地狱预燃器', unitZh: '恶火蓝火', aliases: ['blueflame', 'preigniter', 'infernalpreigniter', '蓝火', '地狱预燃器']},
+  {id: 'personal_cloaking', race: 'terran', nameZh: '单兵隐形', unitZh: '幽灵隐形', aliases: ['personalcloaking', 'ghostcloak', '单兵隐形', '幽灵隐形']},
+  {id: 'cloaking_field', race: 'terran', nameZh: '隐形力场', unitZh: '女妖隐形', aliases: ['cloakingfield', 'bansheecloak', '隐形力场', '女妖隐形']},
+  {id: 'weapon_refit', race: 'terran', nameZh: '大和炮改装', unitZh: '战列巡航舰', aliases: ['yamato', 'weaponrefit', '大和炮', '武器改装']},
+  {id: 'hisec_autotracking', race: 'terran', nameZh: '高频追踪', unitZh: '防空射程+1', aliases: ['hisec', 'autotracking', 'hisecautotracking', '高频追踪', '高频自动追踪']},
+  {id: 'building_armor', race: 'terran', nameZh: '新钢装甲', unitZh: '建筑护甲+2', aliases: ['neosteel', 'buildingarmor', '新钢装甲', '建筑护甲']},
+  // Zerg
+  {id: 'metabolic_boost', race: 'zerg', nameZh: '代谢加速', unitZh: '跳虫提速', aliases: ['metabolicboost', 'zerglingspeed', 'lingspeed', '代谢加速', '跳虫提速', '狗速']},
+  {id: 'adrenal_glands', race: 'zerg', nameZh: '肾上腺素', unitZh: '狂狗攻速', aliases: ['adrenalglands', 'crackling', '肾上腺素', '狂狗']},
+  {id: 'CentrificalHooks', race: 'zerg', nameZh: '离心钩', unitZh: '毒爆提速+血', aliases: ['centrificalhooks', 'centrifugalhooks', 'banelingspeed', '离心钩', '毒爆提速']},
+  {id: 'glial_reconstitution', race: 'zerg', nameZh: '胶质重组', unitZh: '蟑螂提速', aliases: ['glialreconstitution', 'roachspeed', '胶质重组', '蟑螂提速']},
+  {id: 'grooved_spines', race: 'zerg', nameZh: '沟槽脊刺', unitZh: '刺蛇射程+1', aliases: ['groovedspines', 'hydrarange', '沟槽脊刺', '刺蛇射程']},
+  {id: 'muscular_augments', race: 'zerg', nameZh: '肌肉强化', unitZh: '刺蛇提速', aliases: ['muscularaugments', 'hydraspeed', '肌肉强化', '刺蛇提速', '刺蛇移速']},
+  {id: 'pneumatized_carapace', race: 'zerg', nameZh: '气动甲壳', unitZh: '王虫提速', aliases: ['pneumatizedcarapace', 'overlordspeed', '气动甲壳', '王虫提速']},
+  {id: 'chitinous_plating', race: 'zerg', nameZh: '几丁质甲壳', unitZh: '雷兽护甲+2', aliases: ['chitinousplating', 'ultraarmor', '几丁质甲壳', '雷兽护甲']},
+  // Protoss
+  {id: 'warpgate_research', race: 'protoss', nameZh: '折跃门科技', unitZh: '传送门折跃', aliases: ['warpgate', 'warpgateresearch', '折跃门', '折跃门科技']},
+  {id: 'charge', race: 'protoss', nameZh: '冲锋', unitZh: '狂热者突进', aliases: ['charge', 'zealotcharge', '冲锋']},
+  {id: 'blink_tech', race: 'protoss', nameZh: '闪烁', unitZh: '追猎者瞬移', aliases: ['blink', 'blinktech', '闪烁']},
+  {id: 'resonating_glaives', race: 'protoss', nameZh: '共鸣之刃', unitZh: '使徒攻速', aliases: ['glaives', 'resonatingglaives', '共鸣之刃']},
+  {id: 'psi_storm_tech', race: 'protoss', nameZh: '灵能风暴', unitZh: '高阶圣堂', aliases: ['psistorm', 'psistormtech', '灵能风暴', '闪电风暴']},
+  {id: 'extended_thermal_lance', race: 'protoss', nameZh: '加长热能射线', unitZh: '巨像射程+2', aliases: ['thermallance', 'extendedthermallance', 'colossusrange', '加长热能射线', '热能射线', '巨像射程']},
+  {id: 'ObserverGraviticBooster', race: 'protoss', nameZh: '重力助推器', unitZh: '观察者提速', aliases: ['graviticbooster', 'observerspeed', '重力助推器', '观察者提速']},
+  {id: 'GraviticDrive', race: 'protoss', nameZh: '重力驱动', unitZh: '棱镜提速', aliases: ['graviticdrive', 'prismspeed', '重力驱动', '棱镜提速']},
+]
+
+export type GmTechCommand =
+  | {kind: 'all'}
+  | {kind: 'abilities'}
+  | {kind: 'combat_step'}
+  | {kind: 'combat_max'}
+  | {kind: 'weapons_max'}
+  | {kind: 'armor_max'}
+  | {kind: 'race_all', race: Sc2Race}
+  | {kind: 'finish_active'}
+  | {kind: 'enemy_all'}
+  | {kind: 'upgrade', id: string, nameZh: string}
+  | {kind: 'chain', key: string, mode: 'step' | 'max'}
+
+const TECH_CMD_LOOKUP: ReadonlyMap<string, GmTechCommand> = (() => {
+  const m = new Map<string, GmTechCommand>()
+  const bind = (aliases: readonly string[], cmd: GmTechCommand) => {
+    for (const a of aliases) m.set(normalizeCheatKey(a), cmd)
+  }
+  bind(['tech:all', 'fulltech', 'alltech', 'maxtech', 'unlockall', '全满科技', '全科技', '解锁全科技'], {kind: 'all'})
+  bind(['tech:abilities', 'allskills', 'allabilities', '全技能', '解锁全技能', '兵种技能'], {kind: 'abilities'})
+  bind(['tech:combat_step', 'upgrade+1', 'upgrades+1', '攻防+1', '升攻防'], {kind: 'combat_step'})
+  bind(['tech:combat_max', '3/3', '33', '333', 'maxupgrades', 'fullupgrades', '满攻防', '三攻三防'], {kind: 'combat_max'})
+  bind(['tech:weapons_max', 'maxweapons', 'fullweapons', '满攻击', '满武器'], {kind: 'weapons_max'})
+  bind(['tech:armor_max', 'maxarmor', 'fullarmor', '满护甲', '满防御', '满防'], {kind: 'armor_max'})
+  bind(['tech:terran', 'terrantech', '人族科技', '人类科技'], {kind: 'race_all', race: 'terran'})
+  bind(['tech:zerg', 'zergtech', '虫族科技', '异虫科技'], {kind: 'race_all', race: 'zerg'})
+  bind(['tech:protoss', 'protosstech', '神族科技', '星灵科技'], {kind: 'race_all', race: 'protoss'})
+  bind(['tech:finish_active', 'instantfinish', 'finishbuild', 'finishresearch', '秒完', '秒完在研', '秒完建造'], {kind: 'finish_active'})
+  bind(['tech:enemy_all', 'enemytech', '敌方满科技', '电脑满科技'], {kind: 'enemy_all'})
+
+  for (const ab of GM_TECH_ABILITIES) {
+    const cmd: GmTechCommand = {kind: 'upgrade', id: ab.id, nameZh: ab.nameZh}
+    m.set(normalizeCheatKey('tech:upgrade:' + ab.id), cmd)
+    m.set(normalizeCheatKey(ab.id), cmd)
+    m.set(normalizeCheatKey('tech ' + ab.id), cmd)
+    for (const alias of ab.aliases) {
+      m.set(normalizeCheatKey(alias), cmd)
+      m.set(normalizeCheatKey('tech ' + alias), cmd)
+    }
+  }
+  for (const ch of GM_UPGRADE_CHAINS) {
+    const stepCmd: GmTechCommand = {kind: 'chain', key: ch.key, mode: 'step'}
+    const maxCmd: GmTechCommand = {kind: 'chain', key: ch.key, mode: 'max'}
+    m.set(normalizeCheatKey('tech:chain:' + ch.key + ':step'), stepCmd)
+    m.set(normalizeCheatKey('tech:chain:' + ch.key + ':max'), maxCmd)
+    m.set(normalizeCheatKey(ch.key), stepCmd)
+    for (const alias of ch.aliases) {
+      m.set(normalizeCheatKey(alias), stepCmd)
+      m.set(normalizeCheatKey(alias + '3'), maxCmd)
+      m.set(normalizeCheatKey('满' + alias), maxCmd)
+    }
+    ch.steps.forEach((stepId, idx) => {
+      const label = `${ch.nameZh} Lv.${idx + 1}`
+      m.set(normalizeCheatKey(stepId), {kind: 'upgrade', id: stepId, nameZh: label})
+      m.set(normalizeCheatKey('tech:upgrade:' + stepId), {kind: 'upgrade', id: stepId, nameZh: label})
+    })
+  }
+  return m
+})()
+
+export function parseGmTechCommand(input: string): GmTechCommand | undefined {
+  if (typeof input !== 'string') return undefined
+  const key = normalizeCheatKey(input)
+  if (!key) return undefined
+  return TECH_CMD_LOOKUP.get(key)
+}
+
+const CHEAT_LOOKUP: ReadonlyMap<string, CheatSpec> = (() => {
+  const map = new Map<string, CheatSpec>()
+  for (const spec of STARCRAFT_CHEATS) {
+    map.set(normalizeCheatKey(spec.code), spec)
+    map.set(normalizeCheatKey(spec.id), spec)
+    for (const alias of spec.aliases) {
+      map.set(normalizeCheatKey(alias), spec)
+    }
+  }
+  return map
+})()
+
+export function parseStarCraftCheat(input: string): CheatSpec | undefined {
+  if (typeof input !== 'string') return undefined
+  const key = normalizeCheatKey(input)
+  if (!key) return undefined
+  return CHEAT_LOOKUP.get(key)
+}
+
+export const DEATH_VISION_TICKS = Math.round(2.5 * HZ)
+export type VisionZone = { x: number, y: number, r: number, team: number, flying?: boolean }
+
 export type Frame = {
   tick: number, entities: Entity[], money: number, gas?: number, pop: number, cap: number,
   winner: number | null, fx: FX[], note?: string, kills: number, map?:MapId,
   upgrades?: string[], rosterMode?: RosterMode, sweeps?: ScannerZone[],
+  lingeringSight?: VisionZone[],
   playerRace?: Sc2Race, aiRace?: Sc2Race,
-  creep?: CreepSnapshot
+  creep?: CreepSnapshot,
+  aiDebug?: Sc2AiDebugSnapshot,
+  cheats?: CheatSnapshot
+}
+
+export function isDeployableUnitKind(kind: unknown): kind is Kind {
+  if (typeof kind !== 'string' || !Object.hasOwn(D, kind)) return false
+  const k = kind as Kind
+  if (D[k].building) return false
+  return k !== 'ore' && k !== 'sc2_mineral' && k !== 'sc2_geyser' &&
+    k !== 'sc2_egg' && k !== 'sc2_larva' && k !== 'sc2_interceptor'
 }
 
 export function military(e: Pick<Entity, 'kind'>): boolean {
@@ -186,18 +628,27 @@ export function visibleTo(
   entities: readonly Footprint[],
   map?: MapId,
   sweeps?: readonly ScannerZone[],
+  lingering?: readonly VisionZone[],
 ): boolean {
   if (sweeps?.some(s => s.team === team && (s.x - p.x) ** 2 + (s.y - p.y) ** 2 <= s.r ** 2)) return true
-  const checkElevation = map && hasRelief(map) && entities.some(e => isSc2Kind(e.kind))
-  const targetH = checkElevation ? stormRegion(map).heightAt(p.x, p.y) : 0
+  const relief = map && hasRelief(map) && (entities.some(e => isSc2Kind(e.kind)) || Boolean(lingering?.length))
+    ? stormRegion(map)
+    : undefined
+  const targetH = relief ? relief.heightAt(p.x, p.y) : 0
+  if (lingering?.some(v => {
+    if (v.team !== team || v.r <= 0 || (v.x - p.x) ** 2 + (v.y - p.y) ** 2 > v.r ** 2) return false
+    if (!relief || v.flying) return true
+    const viewerH = relief.heightAt(v.x, v.y)
+    return targetH <= viewerH + 24
+  })) return true
   return entities.some(e => {
     if (e.team !== team) return false
     const radius = sightRadius(e)
     if (radius <= 0 || (e.x - p.x) ** 2 + (e.y - p.y) ** 2 > radius ** 2) return false
-    if (!checkElevation) return true
+    if (!relief) return true
     const flying = e.flying ?? (isSc2Kind(e.kind) ? SC2_TERRAN_STATS[e.kind].flying : false)
     if (flying) return true
-    const viewerH = stormRegion(map).heightAt(e.x, e.y)
+    const viewerH = relief.heightAt(e.x, e.y)
     return targetH <= viewerH + 24
   })
 }
@@ -302,12 +753,14 @@ export function siteAllowed(
   team = 0,
   map: MapId = 'training',
   creep?: CreepFieldLike,
+  revealAll = false,
+  lingering?: readonly VisionZone[],
 ): boolean {
   if (!D[kind]?.building || kind === 'ore' || kind === 'sc2_mineral' || kind === 'sc2_geyser') return false
   const r = D[kind].r
   if (isGasExtractorKind(kind)) {
     const geyser = findOpenGeyser(p, entities)
-    return !!geyser && visibleTo(team, geyser, entities, map)
+    return !!geyser && (revealAll || visibleTo(team, geyser, entities, map, undefined, lingering))
   }
   if (
     isSc2ZergKind(kind) &&
@@ -336,13 +789,13 @@ export function siteAllowed(
   const blocked = (q: Pos, radius: number) => Math.hypot(q.x - p.x, q.y - p.y) < r + radius + 12
   const {width,height}=mapSize(map)
   const sc2Mode = isSc2Kind(kind)
-  const rocksToCheck = sc2Mode && map === 'local'
-    ? mapLayout(map).rocks.filter(rk => !localRegion().vents.some(v => Math.hypot(v.x - rk.x, v.y - rk.y) < 16))
+  const region = hasRelief(map) ? stormRegion(map) : undefined
+  const rocksToCheck = sc2Mode && region && region.vents.length > 0
+    ? mapLayout(map).rocks.filter(rk => !region.vents.some(v => Math.hypot(v.x - rk.x, v.y - rk.y) < 16))
     : mapLayout(map).rocks
   return p.x >= r + 16 && p.y >= r + 16 && p.x <= width - r - 16 && p.y <= height - r - 16
-    && visibleTo(team, p, entities, map)
-    && (map !== 'storm' || stormBuildable(p,r+12))
-    && (map !== 'local' || localRegion().buildable(p,r+12))
+    && (revealAll || visibleTo(team, p, entities, map, undefined, lingering))
+    && (!region || region.buildable(p,r+12))
     && (map !== 'coastal' || coastalWalkable(p,r+12))
     && !rocksToCheck.some(b => blocked(b, b.r))
     && !entities.some(e => e.hp > 0 && !(e.flying) && D[e.kind].building && blocked(e, D[e.kind].r))
@@ -432,6 +885,7 @@ const coastalLayout:MapLayout=Object.freeze({id:'coastal',rocks:Object.freeze(co
 const trainingLayout:MapLayout=Object.freeze({id:'training',rocks,homes,bays,ores,starts:[],relaySpots:[[1965,385],[2170,651],[1906,746],[2020,785],[2115,365],[1790,380]].map(([x,y])=>({x,y})),turret:{x:1845,y:487},patrol:[ores[16],ores[10],ores[11],homes[0],{x:460,y:741},{x:1580,y:1250}],workerRally:[ores[4],ores[5]]})
 export function mapLayout(id:MapId='training'):MapLayout{
   if(id==='local')return localRegion().layout
+  if(id==='ashes')return ashesLayout
   return id==='storm'?stormLayout:id==='coastal'?coastalLayout:trainingLayout
 }
 
@@ -480,7 +934,7 @@ function stoneNoise(x:number,z:number,scale:number,seed:number){
   }
   return (at(i,j)*(1-u)+at(i+1,j)*u)*(1-v)+(at(i,j+1)*(1-u)+at(i+1,j+1)*u)*v
 }
-export type StormPoint=Readonly<{bed:number,water:number,flowX:number,flowZ:number,grass:number,rock:number,walk:boolean,ramp:boolean}>
+export type StormPoint=Readonly<{bed:number,water:number,flooded?:boolean,flowX:number,flowZ:number,grass:number,rock:number,walk:boolean,ramp:boolean}>
 export type TerrainRegion=Readonly<{
   size:Readonly<{width:number,height:number}>,
   layout:MapLayout,flags:readonly Pos[],vents:readonly Pos[],
@@ -501,7 +955,9 @@ function localRegion(){
   if(!activeRegion)throw Error('请先选择本地地图文件')
   return activeRegion
 }
-export function stormRegion(map:'storm'|'local'):TerrainRegion{return map==='local'?localRegion():ridge}
+export function stormRegion(map:ReliefMapId):TerrainRegion{
+  return map==='local'?localRegion():map==='ashes'?ashesRegion():ridge
+}
 export function localHeightAt(x:number,z:number){return localRegion().heightAt(x,z)}
 export function localWalkable(p:Pos,padding=0){return localRegion().walkable(p,padding)}
 // The ridges flank the approaches and split the high and low routes. The two
@@ -581,7 +1037,7 @@ function stormVertex(x:number,z:number):StormPoint {
   const soil=.43*stoneNoise(x,z,372,913)+.36*stoneNoise(x,z,126,701)+.21*stoneNoise(x,z,34,191)
   const grass=fade(-.038,.062,soil+.07*coarse+.045*chips+.06*(1-fade(62,206,sea)))*
     (1-rock)*(1-shoulder*.9)*fade(-58,82,baseDistance)
-  return {bed,water:tide,flowX:fx/velocity,flowZ:fz/velocity,grass,rock,walk,ramp}
+  return {bed,water:tide,flooded:bed<=tide,flowX:fx/velocity,flowZ:fz/velocity,grass,rock,walk,ramp}
 }
 
 // Lazily materialise the survey only for this map. Each query reads the
@@ -625,7 +1081,8 @@ export function stormFieldAt(x:number,z:number):StormPoint {
   const ix=Math.max(0,Math.min(edge,Math.round(x/pitch))),iz=Math.max(0,Math.min(edge,Math.round(z/pitch)))
   const point=grid.vertices[iz*stride+ix]
   if(x===ix*pitch&&z===iz*pitch)return point
-  return {bed:grid.sample(x,z,'bed'),water:tide,rock:grid.sample(x,z,'rock'),grass:grid.sample(x,z,'grass'),
+  const bed=grid.sample(x,z,'bed')
+  return {bed,water:tide,flooded:bed<=tide,rock:grid.sample(x,z,'rock'),grass:grid.sample(x,z,'grass'),
     flowX:grid.sample(x,z,'flowX'),flowZ:grid.sample(x,z,'flowZ'),walk:grid.sample(x,z,'clearance')>8,ramp:point.ramp}
 }
 export function stormWalkable(p:Pos,padding=0){
@@ -641,3 +1098,219 @@ function stormBuildable(p:Pos,r:number){
   }
   return true
 }
+
+// PLACEHOLDER_SC1: Built-in 2-player 64x64 small training ground terrain decoded
+// offline from map/03-对战合集/2起点/BWMapDB/(2)Ashes to Ashes.scm
+// (SHA-256: e4a98edb3731143e81d4f0ef298a44a1d73a31fa9aa50b90ededf87b4c89159f).
+// Only numeric terrain cells and resource coordinates are retained; replace with
+// an authored original whitebox map when retiring SC1 placeholders.
+const ashesStarts=Object.freeze([
+  Object.freeze({x:3072,y:3616,id:'site-0',team:0}),
+  Object.freeze({x:896,y:416,id:'site-1',team:1}),
+])
+const ashesBays=Object.freeze([{x:2944,y:3424},{x:1024,y:608}])
+const ashesOres:readonly Pos[]=Object.freeze([
+  [2880,96],[3008,96],[3136,96],[576,96],[704,96],[832,96],[2752,160],[512,160],[1408,160],
+  [384,224],[1472,224],[320,288],[1536,288],[2624,1312],[2240,1376],[1408,1504],[832,1696],
+  [768,1760],[3072,1952],[704,1952],[3136,2016],[832,2016],[3072,2272],[2944,2336],[2368,2464],
+  [1856,2784],[1472,2912],[3328,3296],[3456,3360],[3456,3424],[3584,3808],[3456,3872],[3072,3936],
+  [3328,3936],[1088,3936],[1408,3936],[3200,4000],[2944,4000],[1280,4000],
+].map(([x,y])=>Object.freeze({x,y})))
+const ashesVents:readonly Pos[]=Object.freeze([
+  [1024,64],[1280,64],[2432,1280],[832,1856],[3008,2112],[1664,2816],[3712,3520],[3712,3648],
+].map(([x,y])=>Object.freeze({x,y})))
+const ashesRocks:readonly Rock[]=Object.freeze(ashesVents.map(p=>Object.freeze({x:p.x,y:p.y,r:48})))
+const ashesLayout:MapLayout=Object.freeze({
+  id:'ashes',
+  starts:ashesStarts,
+  homes:ashesStarts,
+  bays:ashesBays,
+  ores:ashesOres,
+  rocks:ashesRocks,
+  relaySpots:Object.freeze([[1088,448],[848,608],[1056,304],[736,512],[928,224]].map(([x,y])=>Object.freeze({x,y}))),
+  turret:Object.freeze({x:1200,y:544}),
+  workerRally:Object.freeze([{x:3072,y:3936},{x:832,y:96}]),
+  patrol:Object.freeze([{x:2552,y:904},{x:2048,y:2048},ashesStarts[0]]),
+})
+const ashesFlags:readonly Pos[]=Object.freeze([
+  {x:3273.525432638166,y:3817.525432638166},
+  {x:896.0000465682728,y:700.9999999999961},
+  {x:2395.6537899430014,y:858.3688228686698},
+  {x:1051.6537719345101,y:3317.6312206076846},
+])
+const ASHES_RLE=[
+  'D6ChB1uCeB2CsB6A3BdCsBiCsBrD4ChB20C8B6ChD6C3B5A4BbCsBoCqBpD4CdB26C2BeCdD6C4B4A4BaC5D3ChBuChD3C5B',
+  'oD4CcB2oCcD6C4BiC3D5CgBwCgD5C3BoCfB2sCdAC4BeCtBxCsBjCbB2mA5B5C2D3C8AC4BeC4D5ChB14CfD6C3BjC8B2oA7',
+  'B4C2D3C8AC4BdC5D5CdB1aCdD6C4BiC8B2oA7B4C2D5C6AC4BdC5D5CcB1cCcD6C4BiC8B2pA5B4CjBdCjB1fD3CiBjC5B31',
+  'CeD3C2BdCeD2C3B1hDC2D3CdBjCB35CeD3C2BdCeD3C2B1hDC2D3CdB3pCeD3C2BdCeD3C2B1hDC2D3CdB3qCiBdCeAC4B1i',
+  'CiB3qCiBeCdAC4B1iCiB3tCfBhCaAC4B1iCfB3yCdBjC8AC4B1iCdBoC4B3aCbBkC7AC4B1iCcBpD2C3B39C3D6C2BmC5AC4',
+  'B1iC8BtD2C3B39C2D7C2BqCACB1nC3BwD2C3B37C4D7C2B3fC5B32CiB3fC5B30CkB3fC5B2zClB31A3BbC5B2zC6D2CdB2z',
+  'A7B9C5B2uCqB2zA7B9D3C4B2sCqB3fD4C4B2qACnB3iD5C3B2oC6D2CgB3kCdB2eCsB10CaB2bCfB2bCpB13CbB2bC8D3C5B',
+  '28DCoB13DC5D2C5AB2aC8D5C3B28C6D2CgB14C5D5C6B28ClB1zCsBzC9D8C9B23ClB1yC3D6ChB12C7DcC8B22ClAB1xC3D',
+  '6CdB15AC5DiC5DB20CgD2C6B1vC3D6CcB14C6DlC5B20CtB1qCiB12C9DoC9B6CaB1iChD6C3B1qCdD3C2B12C4DC2DsC9B3',
+  'CcB1lCdD6C4B1pCdD3C3B10C5DxC8DCeDB1kCcD6C4B1pCdD3C4BzC5DzCcD4C6B1lCfAC4B1qCoBwC9DwC8D8C9B14A2BaC',
+  '4D3C8AC4B1qChD5C4BuC9DyC4DcC8B12A4B9C3D4C8AC4B1tCeD5C4BuC9D1gC7DB10A4B8C4D4C8AC4B1vCcD5C4BuC9D1i',
+  'C6B10A3B4ClAC4B1yCjBtCdD1gC9B12C3D6CcAC4B1yC2D3CeBtCdD1iC8B10C4D6CcACB21C2D3CeBwC9D1nC5DByC4D6Cc',
+  'B23C2D3CeByC6D1pC5ByCmB23CjByC5D1rC8BuCeD3C3B25CiBzC4D1uC2D2C3BtCeD3C3B25CfB12C3DfC4D1gC3BtCeD3C',
+  '3A2B23CdB14C2DfC7D1eC3BuCjB25CdB14LcD4CbD16C9BtCjB25CaB17LcD3CdD14CaBwCgB28C3B1bJ3L9D2CiDzCbByCe',
+  'B3mJ5L7DCjDyCcBzCdB3mJ7L5DCmDvCbB12CaB3nJ9L3DCnDvC5D3C2B16C3B3qJbLCpD12C2B4zJcCqD11C2B1rC9B6CaB6',
+  'C9B2gCcB3CbDvC8B1qC3D2C7B2CcB4C7D2C3B2gC6B8C2D13C9B1qC3D2ClAB2C8D2C3B2uC2D11CbB1qC3D4CcD4CcD4C3B',
+  '2uC2DzCdB1qC17B1pCaBtC9DpChB1qC17B1nCeBrCaDoChB1qC17B1mC5D6C5BqCbDmCfB1tC17B1mC3DaC3BqCcDkCeB1vC',
+  '16B1kC5DcC7BmCbDkCbB1yC16B1iC4DCDeC6BlC3D3C5DmC5D2C3B20C11B1lC4DhC5ABjAC2D13C2B23CwB1nC4DjC6BgC4',
+  'D13C2B23CgBCfB1mC9DhC9B6C9DxC8B26CaB6CaB1pCaDiC7B6C7DyC9B2aC2BeC2B1tCbDjC5AB4AC5DzCaB4lCcDkCcD10',
+  'CbB1yA3B2lCbDmC8D11CcB1yA3B2lC2D3C5DpC4D1dC2B1zA2B2kC3D2eC2B26A2B2bAC4D2eC2B26A3B25C9D29C9B24A4B',
+  '23C9D2aCaB24A4B22C8D2bCbB4aC6D2cCcB39CaBmC9D2eCbAB37CeBjC8D2hC5D3C2B37C5D3C8BgDC5D2tC2B37C3D7C6B',
+  'gC5D2uC2B2mCaB6C7DaC9B6C9D2pC9B2lCbB4C7DdC8B4C8D2qCaB2kACcD2C5DiC7D2C5D2tCbB2iC6D4CbDlCbD2tCcB2d',
+  'C9D8C8DoC8D2tCcB2dC8DcC4DsC4D35C2B2bDC5D4lC3B2aC5D4mC4AB1nCaB6C9D4oC9B1iC3D2C6B3C9D7C5D4gC2DC4B1',
+  'hC4D4C5DC5DbC7D4iC5B1gC4D5C8DdC7D4iC5B1gCgDfC5D4gC8B1gCaD4CD51C8B1gCaD56C8B1gCaD50CeB1gACbD4vChB',
+  '17A4B6C3D52ChB18A4B6C2D52CfB1lC2D4zCgB1mC9D4qCiB1nCaD4oChB1pCbD4mCeB1tCcD4kCeB1uACbD4kCcB1xC3D2C',
+  '5D4mC5D3C3B18A3BmC2D53C2B16A7BkC2D53C4B14A7BkC8D4xC9B1qC9D4yC2D2C3B4A4B1iCaD51C4B3A4B1iCbD50C4B1',
+  'pCbD4uC9B1qC2D3C5D4tCbB1qC2D50CcB1qC2D50CcB1qC7D4wCbB1qC9D4lC5D5C5D3C2B1qC9D4kC7DcC2B1qC9D4kC7Dc',
+  'C2B1qCgD4eC5D8C7B1qCkD4nC7B1sCjD4mC7B1vCgD4gCdB1vCjD4aCgB1yChD48ChB22CeD46CfB26CeD44CeB2aCcD44Cd',
+  'B2bC3D4eC5D3C4B2aC3D4oC3B2aC3D4oC4B23C9D4hCbAC3B1zC3D2C2D4fCfBDC3BtA4B10C4D4iCgBDC3BsA6BzC4D4iCg',
+  'BDC3BsA7BzC8D4aCjAC4BsA7BzC9D48CkAC4BtA5B10CaD43CoAC4BuA2B12CbD42CoAC4B1xCcD3jC5DcChB2C7AC4B1xC3',
+  'D3C5D5C3D3bC8DaCdB8C5AC4B1wC3DcC6D39C9DaCaBfCACB1yAC3DcC6D36CcD4CgB2cC8DdC5D32CzB2cC3D2C2DgC3D2y',
+  'C12B2eC3D3jC10B2iC3D3iC10B2jC8D2yC5D9CkBCfB2kC9D2tCbD7CgB8CaB2mCaD2rCcD6CfBeC2B2qCbD2qCcD4CgB37C',
+  'bD2nCxB39C2D3C5D2nCwB3bC2D2uCvB3dC2D2rCwB3eC9D2hCjBCfB3fCaD2eChB8CcB3fCeD29CfBfC6B3hCeD29CfBgC3B',
+  '3kCgD27CeB43ChD27C5D3C3B48CfD2eC3B4aCeD2dC3A2B4bCbD28C8B4dC2D2fCaB4dC2D2fCaB4dC2D2fCaB4dC7D24CfB',
+  '1yCaB26C9D22CfB1wCeB24C9D22CcB1yCgB23C9D1wCgB20C6D4C6B23CfD1nCjB1gC9B6CqB1yCfD1jCkB1iC3D2C6B5CrB',
+  '1zCdD1iChB1mC3D2C7DB2AClD2C5DB20CgD1cCgB1nC3D4CcD2CgD3C5B20CjD16CiB1oC1eB1yChD11CkBsA5BtC1gB20Ce',
+  'DzChBwA5BtC1hB20CeDyCgBxA4B5A2BnC19D2C6B21CdDvCiB10AB6A2BnC1mB1wC4D3C5DsCiB1aA3BnCqB6CqB1wC3D10C',
+  'gB25CkBeCmAB1uC4D10CgB28CgBgCgD2C6BtA2BsC7DzCiB10CaB10CeBiCsB6C5BcA4BqC7DzCfB14C3D2C7B12C8BoCoB6',
+  'C5BcA4BoDC5D11CdB16C4D2C8B13C2BvClAB4AC5BcA3BpC5D11CeB16C4D4C6B20CgD2CcD2BzC9DwChB1aCdAC3B1wCwBz',
+  'C7DyCcD3C2B1aC9D4BDC3B1yClD4C4ByAC5D10CcD3C2B1aC9D4BDC3B22ChD4C4BwC6D12CcD3C2B1aC9D4BDC3B23CgD4C',
+  '4BrC9D10CmB19CdAC4B24CnBrC3D2C2D12CmB19C2D3C8AC4B26ClBqC4D17ClB19C2D3C8AC4B2aChBqC4D18CkB19C2D3C',
+  '8AC4B2bCgBrC8D14C5BCdB19CdAC4B2eCdBrC9D14C4B3CaB1aCdAC4B2eC3D2C8BrCaDlC4DfC3B7C3B1dCdACB2hC2D3C8',
+  'BrCbDiC7DfC2B1nCdB2jC2D5C6BrCbDfCbD4LcB1nCcB2jCeBrC2D3C5DfCdD3LcB1nCaB2lCeBrC2DjCiD2L9J3B1pC4B2p',
+  'CeBrC2DjCjDL7J5B4iCeBrC7DcClDL5J7B4iACbD2BrC7DaCnDL3J9B4jC3D2C5D3BrC7DaCoLJbB4jC2DbBrCdD4CoJcB4j',
+  'C2DbBrCsBCcB4uC9D5BrCqB8C6B4vCdDBtCkB5dCeBwCgB5eCeBxCfB1wC9B3aCdBzCaB1yC3D2C5B3aCdB13C2B22C3D2C5',
+  'AB3cCaB37C3D4C6B3cC8B36CjB38C7B36CkB3bC3B36CeD2C5DB6iCeD3C5B6jCqB6eCrB6gCpDB6gCgD2C6B6hCsB2uC5B3',
+  'fChD6C3B2sC7B3jCdD6C4B2qC5D3B3kCcD6C4B2qC3D5BbA3B11CaB1yCjB2lC7D6BaA4B10C6D2C3B1yC2D3CeB2jC8D7Ba',
+  'A4ByDC7D2C4B1xC2D3CeB2iC8D8B1cC6D4C4B1xC2D4CdB2iC6DaB17CiB1xCjB2eC9DcB17C3D6C9B1xCeD3C2B2dC8DeB1',
+  '6C4D6C9B1xCeD3C2B2bDC7DgB16C4D6C9B1xCeD3C2B2bC6DiB17CiB12C8BoCdAC4B26C9DkB17CdD3C4B10C5DC4BmC2D3',
+  'C8AC4B25C8DmB17CdD4C4ByAC5DC4BmC2D3C8AC4B23DC7DoB17CdD5C3BwC6D3C4BmC2D3C8AC4B23C6DqB17CqBmCjBkCj',
+  'B1yC9DsB17ChD4C5BlCkBkCeD3C4BaA5B1gC8DuB1aCeD4C5ABiDClBkCeD4C3AB8A7B1dDC7DwB1cCcD6C6BgC6D2CeBkCe',
+  'D4C4B8A7B1dC6DyB1dCdD6C9B6CrBlCqB4A5B19C9DiC5DbC2B1dC4D3C5D9C7B5CrBmC2D3CnB1fC8DiCbD5C4B1dC3DkC5',
+  'AB2DC5D2CiBoC3D3CgD3C5B1cDC5DmCcD4C4B1cC4DmCbD3CgBoAC4D3CgD5C3B1cC5DnCcD4C4',
+].join('')
+
+function buildAshesRegion():TerrainRegion {
+  const columns=256,rows=256,cellStep=16,levelH=72,waterLevel=-36,rowStride=columns+1
+  const count=columns*rows,vertices=rowStride*(rows+1)
+  const walk=new Uint8Array(count),levels=new Uint8Array(count),ramps=new Uint8Array(count)
+  let pos=0
+  for(let i=0;i<ASHES_RLE.length;){
+    const code=ASHES_RLE.charCodeAt(i++)-65
+    let digits=''
+    while(i<ASHES_RLE.length){
+      const c=ASHES_RLE.charCodeAt(i)
+      if((c>=48&&c<=57)||(c>=97&&c<=122))digits+=ASHES_RLE[i++]
+      else break
+    }
+    const len=digits?parseInt(digits,36):1
+    for(let k=0;k<len;k++,pos++){
+      walk[pos]=code&1
+      levels[pos]=(code>>1)&3
+      ramps[pos]=walk[pos]?((code>>3)&1):0
+    }
+  }
+  const bed=new Float32Array(vertices),grass=new Float32Array(vertices)
+  const rock=new Float32Array(vertices),direction=new Float32Array(vertices)
+  const edges=new Uint8Array(vertices),free:number[]=[]
+  const clampN=(n:number,lo:number,hi:number)=>Math.max(lo,Math.min(hi,n))
+  const cellOf=(p:number,maxCount:number)=>clampN(Math.floor(p/cellStep),0,maxCount-1)
+  const smoothT=(t:number)=>t*t*(3-2*t)
+  for(let i=0;i<count;i++){
+    if(!ramps[i])continue
+    const k=i+Math.floor(i/columns)
+    edges[k]|=2|8;edges[k+1]|=1|8
+    edges[k+rowStride]|=2|4;edges[k+rowStride+1]|=1|4
+  }
+  for(let z=0;z<=rows;z++)for(let x=0;x<=columns;x++){
+    const k=z*rowStride+x,X=x*cellStep,Z=z*cellStep
+    let dry=0,fixed=0,floor=0,rockHeight=0,rockCount=0
+    for(let j=Math.max(0,z-1);j<=Math.min(rows-1,z);j++){
+      for(let i=Math.max(0,x-1);i<=Math.min(columns-1,x);i++){
+        const c=j*columns+i,h=levels[c]*levelH
+        if(walk[c]){
+          dry++
+          if(!ramps[c]){fixed++;floor+=h}
+        }else{rockHeight+=h;rockCount++}
+      }
+    }
+    const broad=stoneNoise(X,Z,310,1167),shelf=stoneNoise(X,Z,90,389),chips=stoneNoise(X,Z,25,477)
+    const broken=.50*broad+.30*shelf+.20*chips
+    if(fixed)bed[k]=floor/fixed
+    else if(edges[k]){
+      bed[k]=levels[cellOf(Z,rows)*columns+cellOf(X,columns)]*levelH
+      free.push(k)
+    }else{
+      const ridgeH=31+57*broad+44*shelf+34*chips
+      bed[k]=Math.min(200,rockHeight/rockCount+Math.max(5,ridgeH))
+    }
+    const boundary=rockCount/(dry+rockCount)
+    rock[k]=edges[k]?0:Math.min(1,boundary*1.45)
+    grass[k]=smoothT(clampN((broken+.06)*6,0,1))*(1-rock[k])*(edges[k]?.08:1)
+  }
+  for(let pass=0;pass<96;pass++){
+    let change=0
+    for(const i of free){
+      const e=edges[i]
+      let total=0,n=0
+      if(e&1){total+=bed[i-1];n++}
+      if(e&2){total+=bed[i+1];n++}
+      if(e&4){total+=bed[i-rowStride];n++}
+      if(e&8){total+=bed[i+rowStride];n++}
+      const next=total/n
+      change=Math.max(change,Math.abs(next-bed[i]))
+      bed[i]=next
+    }
+    if(change<.005)break
+  }
+  for(let z=0;z<=rows;z++)for(let x=0;x<=columns;x++){
+    direction[z*rowStride+x]=Math.atan2(1,.55+.38*Math.sin(z*.049+x*.017))
+  }
+  const sample=(layer:Float32Array,x:number,z:number)=>{
+    const i=cellOf(x,columns),j=cellOf(z,rows),k=j*rowStride+i
+    const a=clampN(x/cellStep-i,0,1),b=clampN(z/cellStep-j,0,1)
+    if(a+b<=1)return layer[k]*(1-a-b)+layer[k+1]*a+layer[k+rowStride]*b
+    return layer[k+rowStride+1]*(a+b-1)+layer[k+1]*(1-b)+layer[k+rowStride]*(1-a)
+  }
+  const heightAt=(x:number,z:number)=>Math.max(waterLevel,sample(bed,x,z))
+  const fieldAt=(x:number,z:number):StormPoint=>{
+    const i=cellOf(z,rows)*columns+cellOf(x,columns),a=sample(direction,x,z)
+    return {bed:sample(bed,x,z),water:waterLevel,flooded:false,flowX:Math.cos(a),flowZ:Math.sin(a),
+      rock:sample(rock,x,z),grass:sample(grass,x,z),walk:!!walk[i],ramp:!!ramps[i]}
+  }
+  const fits=(p:Pos,r:number,building:boolean)=>{
+    const {x,y}=p,{width,height}=ashesSize
+    if(!(r>=0&&x>=r&&x<width&&x<=width-r&&y>=r&&y<height&&y<=height-r))return false
+    const i=cellOf(y,rows)*columns+cellOf(x,columns),level=levels[i]
+    if(!walk[i]||building&&ramps[i])return false
+    if(!r)return true
+    const right=cellOf(x+r,columns),bottom=cellOf(y+r,rows)
+    for(let j=cellOf(y-r,rows);j<=bottom;j++){
+      const dz=Math.max(j*cellStep-y,y-(j+1)*cellStep,0)
+      for(let a=cellOf(x-r,columns);a<=right;a++){
+        const c=j*columns+a
+        if(walk[c]&&(!building||!ramps[c]&&levels[c]===level))continue
+        const dx=Math.max(a*cellStep-x,x-(a+1)*cellStep,0)
+        if(dx*dx+dz*dz<r*r)return false
+      }
+    }
+    return true
+  }
+  return Object.freeze({
+    layout:ashesLayout,
+    size:ashesSize,
+    flags:ashesFlags,
+    vents:ashesVents,
+    walkable:(p:Pos,padding=0)=>fits(p,padding,false),
+    buildable:(p:Pos,r:number)=>fits(p,r,true),
+    heightAt,
+    fieldAt,
+    views:Object.freeze({base:ashesStarts[0],pass:{x:1096,y:3336},river:undefined,ford:{x:2048,y:2048}}),
+  })
+}
+let cachedAshesRegion:TerrainRegion|undefined
+function ashesRegion():TerrainRegion{return cachedAshesRegion??=buildAshesRegion()}

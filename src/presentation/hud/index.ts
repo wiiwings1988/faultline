@@ -1,8 +1,12 @@
 import type {ConsoleView as HudView} from '../console.ts'
-import {D, HZ, type Kind} from '../../domain/shared.ts'
+import {
+  D, GM_TECH_ABILITIES, GM_UPGRADE_CHAINS, HZ, STARCRAFT_CHEATS, military,
+  type HotkeyPreset, type Kind, type Sc2Race,
+} from '../../domain/shared.ts'
 import {
   isSc2Kind, isSc2ProtossKind, isSc2WorkerKind, isSc2ZergKind,
 } from '../../units/sc2-terran.ts'
+import {sc2DataUnitForKind} from '../../units/sc2-gamedata.generated.ts'
 import {Housing} from './housing.mjs'
 import {Communications} from './communications.ts'
 import {CommandDeck, key} from './controls.ts'
@@ -13,6 +17,7 @@ import {glyph, stamps} from './glyphs.ts'
 import {Inspector} from './inspector.ts'
 import {Radar, type MapInput} from './radar.ts'
 import {v19UiArt} from '../ui/shared/v19-art.ts'
+import {syncBattleCursorTheme} from '../ui/shared/cursors.ts'
 import {installV19Foundry} from '../ui/shared/v19-foundry.ts'
 
 function timer(tick: number): string {
@@ -30,7 +35,7 @@ const shell = `${stamps}
   <div class="telemetry">
     <span data-tip="晶矿 / 辉晶储量">${glyph('ore')}<b id="hud-money"></b></span>
     <span id="hud-gas-box" data-tip="高能瓦斯储量" hidden>${glyph('gas')}<b id="hud-gas">0</b></span>
-    <span data-tip="已用人口 / 上限">${glyph('pop')}<b id="hud-pop"></b></span>
+    <span id="hud-pop-box" data-tip="已用人口 / 上限"><i id="hud-pop-glyph">${glyph('pop')}</i><b id="hud-pop"></b></span>
     <span data-tip="歼敌数">${glyph('kills')}<b id="hud-kills"></b></span>
     <span data-tip="战场时间">${glyph('clock')}<b id="hud-time"></b></span>
   </div>
@@ -42,9 +47,20 @@ const shell = `${stamps}
   ${key('pause', '暂停', 'P　暂停', glyph('pause') + '暂停')}
 </header>
 <aside class="hud-message" role="status"></aside>
+<form class="hud-cheat-bar" aria-label="星际秘籍指令栏" autocomplete="off" hidden>
+  <div class="hud-cheat-suggest" aria-label="快捷秘籍与科技候选"></div>
+  <div class="hud-cheat-row">
+    <span class="cheat-tag">[GM指令]</span>
+    <input class="hud-cheat-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"
+      placeholder="输入秘籍或科技名（如 show me the money / 全满科技 / 兴奋剂 / 闪烁）…" aria-label="输入星际秘籍或科技指令">
+    <span class="cheat-hint"><kbd>Tab</kbd> 补全 · <kbd>Enter</kbd> 执行 · <kbd>Esc</kbd> 关闭</span>
+  </div>
+</form>
+<nav class="hud-left-rail" aria-label="战场全局快捷栏" hidden></nav>
 <nav class="extra-groups"></nav>
 <footer class="hud-deck">
   <canvas class="housing" aria-hidden="true"></canvas>
+  <canvas class="housing-fg" aria-hidden="true"></canvas>
   <div class="radar glass"><canvas id="minimap" aria-label="战术小地图" data-tip="左键定位镜头　右键下令"></canvas></div>
   <nav class="hud-groups"></nav>
   <div class="inspector"></div>
@@ -71,24 +87,79 @@ const legacyHelp = [
   ['火蝠', 'F1 选火蝠，Q 后左键锁向，右键移动，再按 Q 停火。满热强制散热。'],
   ['镜头', '中键拖动或方向键平移，滚轮缩放。V 到敌营，J 到交战区。'],
   ['时间', 'Tab 切换倍速，P 暂停。发出首条命令也可启动演练。'],
+  ['秘籍', '对局中按 Enter 呼出秘籍栏（或点开右上 GM 面板），支持 show me the money、black sheep wall 等经典指令。'],
 ].map(([title, text]) => '<dt>' + title + '</dt><dd>' + text + '</dd>').join('')
 
-const sc2Help = [
-  ['胜负目标', '采集晶矿与高能瓦斯扩张基地，摧毁敌方全部建筑即可获胜。'],
-  ['SCV 基建', 'F3 选空闲 SCV：Q 基础建筑（基地/补给站/精炼厂/兵营/工程站/地堡/防空塔），W 高级建筑（重工/军械库/星港/聚变核心/幽灵军校），F 或右键维修机械与建筑。'],
-  ['挂件与起降', '兵营/重工厂/星港按 Z 加挂科技实验室、C 加挂反应炉（双倍并发训练），按 L 起飞互换挂件。'],
-  ['基地升级', '指挥中心按 W 升星轨总部（E 空投矿骡 / C 雷达扫描反隐 / F 额外补给），按 E 升行星要塞。'],
-  ['特色技能', '自研火蝠 07 按 Q 定向平推；陆战队员/劫掠者研发后按 T 兴奋剂；坦克/维京/恶火/解放者/寡妇雷按 E 变形架设；战列舰 E 大和炮 / T 战术折跃。'],
-  ['宏观调度', '按 B 打开生产调度台，1–4 快速切换兵营 / 重工厂 / 星港 / 指挥中心集中补兵。'],
-  ['GM 切换', '右上角 GM 面板可同局实时切换「新做兵种优先（火蝠07 + 机枪兵08） ↔ 星际 II 原版模型」及「中/英配音」。'],
-].map(([title, text]) => '<dt>' + title + '</dt><dd>' + text + '</dd>').join('')
+function buildSc2Help(race: Sc2Race, preset: HotkeyPreset): string {
+  const isStd = preset === 'standard'
+  const presetName = isStd ? '方案 B · 星际 II 标准' : '方案 A · 左手分区（默认）'
+  if (race === 'zerg') {
+    return [
+      ['当前键位', `${presetName}（按 F10 或 Esc 可随时在暂停终端内一键切换 A / B 两套方案）。`],
+      ['胜负目标', '铺展菌毯并孵化虫群吞噬矿脉，摧毁敌方全部建筑即可获胜。'],
+      ['工蜂变异', isStd
+        ? '工蜂支持自动续采（建造完毕或停步后自动回矿/补气）：B 基础建筑（H 孵化所 / E 萃取场 / S 分裂池 / V 进化腔 / R 蟑螂巢 / B 毒爆巢 / C 脊针 / A 孢子），V 高级建筑。'
+        : '工蜂支持自动续采（建造完毕或停步后自动回矿/补气）：Q 基础建筑、W 高级建筑，子菜单统一按 Q W E R / A S D F 盲按，E 采集，X 返回。'],
+      ['主巢孵化', isStd
+        ? '选中孵化所：S 选中周边全部幼虫 → D 工蜂 / V 王虫 / Z 跳虫 / R 蟑螂 / H 刺蛇 / T 飞龙 / C 腐化 / A 百生兽 / F 感染 / E 飞蛇 / U 雷兽；主巢 Q 产虫后、P 王虫提速、L 升虫穴/主巢。'
+        : '选中孵化所：Q 选中周边全部幼虫 → 按 5×3 格子顺序 Q W E R T / A S D F G / Z 变异全部虫群；主巢 W 产虫后、A 王虫提速、Z 升虫穴/主巢。'],
+      ['虫后与技能', isStd
+        ? '虫后 V 注入幼虫 / C 铺菌毯瘤 / T 输血；跳虫/刺蛇 E 变异，蟑螂 V 变破坏者（C 胆汁），感染者 F 真菌，飞蛇 D 绑架 / B 毒云；混编时 Tab 切换兵种。'
+        : '所有虫群单位主动技能统一在左手上排：虫后 Q 注卵 / W 铺菌毯瘤 / E 输血；破坏者/感染者/潜伏者/飞蛇均按 Q / W 施放；混编时 Tab 切换兵种。'],
+      ['左侧编队与空格', '屏幕左侧竖排「~ 虫群孵化 + Tab/Backspace 主巢 + 1–0 编队按钮」；底部面板超 14 单位自动按兵种叠卡；空格跳转最近事件/交战警报位置（连按回溯）。'],
+      ['星际秘籍', '局内按 Enter 呼出指令栏（或打开右上 GM 面板），支持 show me the money、black sheep wall、operation cwal、power overwhelming 等经典秘籍。'],
+    ].map(([title, text]) => '<dt>' + title + '</dt><dd>' + text + '</dd>').join('')
+  }
+  if (race === 'protoss') {
+    return [
+      ['当前键位', `${presetName}（按 F10 或 Esc 可随时在暂停终端内一键切换 A / B 两套方案）。`],
+      ['胜负目标', '构筑水晶塔灵能矩阵折跃星灵大军，摧毁敌方全部建筑即可获胜。'],
+      ['探机折跃', isStd
+        ? '探机放下折跃信标后自动回矿续采：B 基础建筑（N 枢纽 / E 水晶塔 / A 同化炉 / G 传送门 / F 锻炉 / Y 控制核心 / C 光子炮台），V 高级建筑。'
+        : '探机放下折跃信标后自动回矿续采：Q 基础建筑、W 高级建筑，子菜单按格子顺序 Q W E R / A S D F 折跃，E 采集。'],
+      ['折跃与星舰', isStd
+        ? '传送门：Z 狂热者 / S 追猎者 / E 哨兵 / H 使徒 / T 高阶圣堂 / D 暗影圣堂（G/M 切换折跃门）；星灵枢纽 C 星空加速。'
+        : '传送门/机械台/星门统一按格子顺序 Q W E R T A 生产（Z 切换折跃门）；星灵枢纽 E 星空加速。'],
+      ['灵能施法', isStd
+        ? '追猎者 B 闪烁，哨兵 G 守护盾，高阶圣堂 T 灵能风暴 / F 反馈 / C 合体执政官，干扰者 V 净化新星，折跃棱镜 E 相位模式 / D 卸载；混编时 Tab 切换兵种。'
+        : '追猎者 Q 闪烁，哨兵 Q 守护盾，高阶圣堂 Q 灵能风暴 / W 反馈 / C 合体执政官，干扰者 Q 净化新星，棱镜 Q 相位 / V 卸载；混编时 Tab 切换兵种。'],
+      ['左侧编队与空格', '屏幕左侧竖排「~ 折跃调度 + Tab/Backspace 星灵枢纽 + 1–0 编队按钮」；底部面板超 14 单位自动按兵种叠卡；空格跳转最近事件/交战警报位置（连按回溯）。'],
+      ['星际秘籍', '局内按 Enter 呼出指令栏（或打开右上 GM 面板），支持 show me the money、black sheep wall、operation cwal、power overwhelming 等经典秘籍。'],
+    ].map(([title, text]) => '<dt>' + title + '</dt><dd>' + text + '</dd>').join('')
+  }
+  return [
+    ['当前键位', `${presetName}（按 F10 或 Esc 可随时在暂停终端内一键切换 A / B 两套方案）。`],
+    ['胜负目标', '采集晶矿与高能瓦斯扩张基地，摧毁敌方全部建筑即可获胜。'],
+    ['SCV 基建', isStd
+      ? 'SCV 建造与维修完毕后自动回矿/补气：B 基础建筑（C 基地 / S 补给站 / R 精炼厂 / B 兵营 / E 工程站 / U 地堡 / T 防空塔），V 高级建筑，R 维修，G 采集。'
+      : 'SCV 建造与维修完毕后自动回矿/补气：Q 基础建筑、W 高级建筑，子菜单按格子顺序 Q W E R / A S D F 建造，E 采集，R 维修，T 暂停施工。'],
+    ['产兵与挂件', isStd
+      ? '兵营 A 枪兵 / F 火蝠 / R 死神 / D 劫掠 / G 幽灵 / E 医护；底排 Z 加挂科技实验室（点选科技实验室研发兴奋剂/盾牌/震撼弹）、C 反应堆、L 起飞降落；基地 B 升星轨、P 升行星要塞。'
+      : '兵营/重工/星港上两排按 Q W E R T / A 产兵；底排固定 Z 科技实验室、C 反应堆、V 起飞降落（点选科技实验室按 Q W E R 研发兴奋剂/盾牌等）；基地 W 升星轨、E 升要塞。'],
+    ['战术技能', isStd
+      ? '战斗指令 A 进攻 / M 移动 / S 停止 / H 坚守 / P 巡逻；火蝠 Q 平推，医护 E 治疗，枪兵/劫掠 T 兴奋剂，幽灵 R 狙击 / E EMP / C 隐形，坦克/维京/解放者 E 变形（D 解除），运输机 B 推进 / D 空投；混编时 Tab 切兵种。'
+      : '右侧战术格 A 进攻 / S 停止 / D 坚守 / F 巡逻 / G 移动；左舱上排统一放技能：火蝠 Q 平推、枪兵 Q 兴奋剂、坦克/维京/解放者 Q 变形、幽灵 Q 狙击 / W EMP / C 隐形；混编时 Tab 切兵种。'],
+    ['左侧编队与空格', '屏幕左侧竖排「~ 生产调度 + Tab/Backspace 基地 + 1–0 编队按钮」；底部面板超 14 单位自动按兵种叠卡；空格跳转最近事件/交战警报位置（连按回溯）。'],
+    ['星际秘籍', '局内按 Enter 呼出指令栏（或打开右上 GM 面板），支持 show me the money、black sheep wall、operation cwal、power overwhelming 等经典秘籍。'],
+  ].map(([title, text]) => '<dt>' + title + '</dt><dd>' + text + '</dd>').join('')
+}
+
+function resolveActiveRace(v: HudView): Sc2Race {
+  if (v.scenario !== 'sc2') return 'terran'
+  if (v.frame.playerRace) return v.frame.playerRace
+  if (v.playerRace) return v.playerRace
+  const allies = v.frame.entities.filter(e => e.team === 0)
+  if (allies.some(e => isSc2ZergKind(e.kind))) return 'zerg'
+  if (allies.some(e => isSc2ProtossKind(e.kind))) return 'protoss'
+  return 'terran'
+}
 
 const legacyUnitRoster: readonly Kind[] = ['worker', 'striker', 'ranger', 'firebat']
 const legacyFacilityRoster: readonly Kind[] = ['hq', 'bay', 'relay', 'turret']
 
 function mapTitle(map: HudView['frame']['map'], custom?: string): string {
   if (custom) return custom
-  return map === 'local' ? '本地导入地图' : map === 'storm' ? '风暴矿脊' : map === 'coastal' ? '断潮矿湾' : '原训练矿区'
+  return map === 'local' ? '本地导入地图' : map === 'ashes' ? '灰烬之地（训练场）' : map === 'storm' ? '风暴矿脊' : map === 'coastal' ? '断潮矿湾' : '原训练矿区'
 }
 
 class Dialog {
@@ -103,24 +174,30 @@ class Dialog {
     this.current = ''
     if (this.lastView) this.render(this.lastView)
   }
+
   render(v: HudView): void {
     this.lastView = v
     const {modal, frame, scenario, skinMode} = v
     if (!modal) this.tab = 'summary'
-    const sig = modal ? [modal, this.tab, frame.winner, frame.tick, scenario, skinMode, !!v.surrendered, v.mapName].join(':') : ''
+    const activeRace = resolveActiveRace(v)
+    const preset: HotkeyPreset = v.hotkeyPreset ?? 'grid'
+    const sig = modal ? [modal, this.tab, activeRace, preset, v.voiceLang, v.muted, frame.winner, frame.tick, scenario, skinMode, !!v.surrendered, v.mapName].join(':') : ''
     if (sig === this.current) return
     this.current = sig
     this.root.hidden = !modal
     if (!modal) { this.root.replaceChildren(); return }
     const swap = scenario === 'training' ? '切换至标准开局' : scenario === 'classic' ? '切换至星际 II 人族' : '切换至训练场 01'
     if (modal === 'help') {
-      const manualHtml = scenario === 'sc2' ? sc2Help : legacyHelp
-      this.root.innerHTML = `<section role="dialog" aria-modal="true" class="pause-dialog v19-boiler-hazard" aria-label="指挥手册">
-        <div class="v19-modal-titleplate v19-plate-box"><h2>战地指挥手册</h2></div>
+      const manualHtml = scenario === 'sc2'
+        ? buildSc2Help(activeRace, preset)
+        : legacyHelp
+      const manualTitle = activeRace === 'zerg' ? '虫群进化与战术手册' : activeRace === 'protoss' ? '卡拉星灵战术法典' : '战地指挥手册'
+      this.root.innerHTML = `<section role="dialog" aria-modal="true" class="pause-dialog v19-boiler-hazard" data-race="${activeRace}" aria-label="指挥手册">
+        <div class="v19-modal-titleplate v19-plate-box"><h2>${manualTitle}</h2></div>
         <div class="pause-crt v19-crt"><dl class="hud-help-dl">${manualHtml}</dl></div>
         <div class="pause-grid">
           <div class="v19-hazard-collar">
-            ${key('close', '返回战场', 'Esc　返回战场', '返回战场', 'v19-btn amber')}
+            ${key('close', '返回战场', 'Esc / F12　返回战场', '返回战场', 'v19-btn amber')}
           </div>
           ${key('scenario', swap, '更改阵容会重开本局', swap, 'v19-btn')}
         </div>
@@ -128,23 +205,55 @@ class Dialog {
       return
     }
     if (modal === 'pause') {
-      return void (this.root.innerHTML = `<section role="dialog" aria-modal="true" class="pause-dialog v19-boiler-hazard" aria-label="演练暂停">
-        <div class="v19-modal-titleplate v19-plate-box"><h2>战术终端 · 暂停</h2></div>
+      const pauseTitle = activeRace === 'zerg' ? '主巢意识 · 暂停' : activeRace === 'protoss' ? '星灵枢纽 · 暂停' : '战术终端 · 暂停'
+      const popTitle = activeRace === 'zerg' ? '控制' : activeRace === 'protoss' ? '灵能' : '人口'
+      const presetDigest = preset === 'standard'
+        ? '当前：星际 II 标准（B/V 建造 · A/M/S/H/P 战斗 · T 兴奋剂 / B 闪烁 / V 注卵 · ~ 调度台）'
+        : '当前：左手分区（QWER 技能建造 · ASDF 走位开火 · ~ 调度台 · 空格 警报 · Tab 切混编）'
+      const settingsBlock = scenario === 'sc2'
+        ? `<div class="pause-settings" role="group" aria-label="快捷键与音频设置">
+            <div class="pause-setting-head">
+              <b>快捷键方案</b>
+              <span>实时生效 · 自动保存</span>
+            </div>
+            <div class="pause-preset-row">
+              ${key('hotkey:grid', '方案 A 左手分区', '切换为方案 A：MOBA+RTS 左手三排分区热键（默认推荐）', '方案 A · 左手分区', 'v19-btn' + (preset === 'grid' ? ' active amber' : ''))}
+              ${key('hotkey:standard', '方案 B 星际 II 标准', '切换为方案 B：星际争霸 II 原版英文首字母标准热键', '方案 B · 星际 II 标准', 'v19-btn' + (preset === 'standard' ? ' active amber' : ''))}
+            </div>
+            <div class="pause-preset-digest">${presetDigest}</div>
+            <div class="pause-audio-row">
+              ${key('voice-lang', '切换单位配音', '切换单位中英文语音', '配音 · ' + (v.voiceLang === 'en' ? '英文' : '中文'), 'v19-btn')}
+              ${key('mute', '切换音效静音', '开启或关闭全局音效与配音', '音效 · ' + (v.muted ? '静音' : '开启'), 'v19-btn' + (v.muted ? '' : ' active'))}
+              ${key('help', '指挥手册', 'F12　查看当前方案完整快捷键手册', '手册 · F12', 'v19-btn')}
+            </div>
+          </div>`
+        : ''
+      const secondAction = scenario === 'sc2'
+        ? (frame.winner === null
+          ? key('surrender', '投降', '主动结束本局并进入战绩结算', '投降并结算', 'v19-btn pause-danger')
+          : key('scenario', swap, '更改阵容会重开本局', swap, 'v19-btn'))
+        : key('scenario', swap, '更改阵容会重开本局', swap, 'v19-btn')
+      const extraSurrender = scenario !== 'sc2' && frame.winner === null
+        ? key('surrender', '投降', '主动结束本局并进入战绩结算', '投降并结算', 'v19-btn pause-danger pause-primary-span')
+        : ''
+      return void (this.root.innerHTML = `<section role="dialog" aria-modal="true" class="pause-dialog v19-boiler-hazard" data-race="${activeRace}" aria-label="演练暂停">
+        <div class="v19-modal-titleplate v19-plate-box"><h2>${pauseTitle}</h2></div>
         <div class="pause-crt v19-crt">
           <div class="crt-kpis">
             <div><span>用时</span><b>${timer(frame.tick)}</b></div>
             <div><span>歼敌</span><b>${frame.kills}</b></div>
             <div><span>${frame.gas !== undefined ? '晶矿' : '辉晶'}</span><b>${Math.floor(frame.money)}</b></div>
-            <div><span>人口</span><b>${frame.pop}/${frame.cap}</b></div>
+            <div><span>${popTitle}</span><b>${frame.pop}/${frame.cap}</b></div>
           </div>
+          ${settingsBlock}
         </div>
         <div class="pause-grid">
           <div class="v19-hazard-collar pause-primary-span">
-            ${key('close', '返回战场', 'Esc / P　继续当前对局', '返回战场', 'v19-btn amber pause-primary')}
+            ${key('close', '返回战场', 'Esc / F10　继续当前对局', '返回战场', 'v19-btn amber pause-primary')}
           </div>
           ${key('restart', '重开本局', '按当前地图与编制重新开始', '重开本局', 'v19-btn')}
-          ${key('scenario', swap, '更改阵容会重开本局', swap, 'v19-btn')}
-          ${frame.winner === null ? key('surrender', '投降', '主动结束本局并进入战绩结算', '投降并结算', 'v19-btn pause-danger') : ''}
+          ${secondAction}
+          ${extraSurrender}
           ${key('lobby', '返回对战大厅', '退出当前对局，返回选族与选图大厅', '返回大厅', 'v19-btn')}
           ${key('menu', '返回主菜单', '退出当前对局，回到开始画面', '返回主页', 'v19-btn')}
         </div>
@@ -228,11 +337,14 @@ class Dialog {
     }).join('')
 
     const playerOutcome = win ? '胜利' : v.surrendered ? '投降' : '战败'
+    const popLabel = playerRace === 'zerg' ? '控制' : playerRace === 'protoss' ? '灵能' : '人口'
+    const workerLabel = playerRace === 'zerg' ? '工蜂单位' : playerRace === 'protoss' ? '探机单位' : '工程单位'
+    const facilityLabel = playerRace === 'zerg' ? '虫巢建筑' : playerRace === 'protoss' ? '星灵建筑' : '战区设施'
     const summaryCrt = `<div class="crt-kpis">
         <div><span>用时</span><b>${timer(frame.tick)}</b></div>
         <div><span>歼敌</span><b>${frame.kills}</b></div>
         <div><span>${frame.gas !== undefined ? '晶矿' : '辉晶'}</span><b>${Math.floor(frame.money)}</b></div>
-        <div><span>人口</span><b>${frame.pop}/${frame.cap}</b></div>
+        <div><span>${popLabel}</span><b>${frame.pop}/${frame.cap}</b></div>
       </div>
       <div class="crt-matchup" aria-label="${escapeText(mapTitle(frame.map ?? v.map, v.mapName))}">
         <div class="crt-side-row ${win ? 'winner' : 'loser'}">
@@ -246,8 +358,8 @@ class Dialog {
       </div>
       <div class="crt-meters">
         <div class="crt-meter-row"><span>作战部队</span>${renderSegBar(combatLive, combatPeak, 16)}<b>${combatLive}/${combatPeak}</b></div>
-        <div class="crt-meter-row"><span>工程单位</span>${renderSegBar(workerLive, workerPeak, 16)}<b>${workerLive}/${workerPeak}</b></div>
-        <div class="crt-meter-row"><span>战区设施</span>${renderSegBar(structLive, structPeak, 16)}<b>${structLive}/${structPeak}</b></div>
+        <div class="crt-meter-row"><span>${workerLabel}</span>${renderSegBar(workerLive, workerPeak, 16)}<b>${workerLive}/${workerPeak}</b></div>
+        <div class="crt-meter-row"><span>${facilityLabel}</span>${renderSegBar(structLive, structPeak, 16)}<b>${structLive}/${structPeak}</b></div>
       </div>`
 
     const unitsCrt = `<div class="score-breakdown">
@@ -261,9 +373,15 @@ class Dialog {
         </div>
       </div>`
 
-    this.root.innerHTML = `<section role="dialog" aria-modal="true" class="score-dialog v19-boiler-hazard" data-outcome="${win ? 'victory' : 'defeat'}" aria-label="${title}">
+    const crownImg = playerRace === 'zerg'
+      ? v19UiArt.crestZerg
+      : playerRace === 'protoss'
+        ? v19UiArt.crestProtoss
+        : (win ? v19UiArt.victoryCrest : v19UiArt.crestTerran)
+
+    this.root.innerHTML = `<section role="dialog" aria-modal="true" class="score-dialog v19-boiler-hazard" data-race="${playerRace}" data-outcome="${win ? 'victory' : 'defeat'}" aria-label="${title}">
       <div class="score-crown" aria-hidden="true">
-        <img class="v19-crest-img" alt="" src="${v19UiArt.victoryCrest}">
+        <img class="v19-crest-img" alt="" src="${crownImg}">
       </div>
       <div class="v19-modal-titleplate v19-plate-box">
         <h2>${title}</h2>
@@ -292,6 +410,38 @@ function escapeText(text: string): string {
     ch === '&' ? '&amp;' : ch === '<' ? '&lt;' : ch === '>' ? '&gt;' : ch === '"' ? '&quot;' : '&#39;')
 }
 
+type CheatSuggestion = {
+  readonly code: string
+  readonly label: string
+  readonly search: string
+  readonly race?: Sc2Race
+}
+
+const CHEAT_SUGGESTIONS: readonly CheatSuggestion[] = [
+  ...STARCRAFT_CHEATS.map(c => ({
+    code: c.code,
+    label: `${c.nameZh} · ${c.code}`,
+    search: [c.code, c.nameZh, c.descZh, ...c.aliases].join(' ').toLowerCase(),
+  })),
+  {code: ' full tech'.trim(), label: '全满科技 (技能+Lv.3)', search: 'full tech all tech 全满科技 解锁全科技'},
+  {code: '全技能', label: '全兵种技能 (不改攻防)', search: 'medieval man all skills 全技能 兵种技能'},
+  {code: '满攻防', label: '满级攻防护盾 Lv.3', search: '3/3 max upgrades 满攻防 三攻三防'},
+  {code: '秒完在研', label: '秒完当前建造与在研', search: 'instant finish 秒完在研 秒完建造'},
+  {code: '敌方满科技', label: '敌方 AI 全满科技', search: 'enemy tech 敌方满科技'},
+  ...GM_TECH_ABILITIES.map(a => ({
+    code: a.aliases[0],
+    label: `解锁·${a.nameZh} (${a.unitZh})`,
+    search: [a.id, a.nameZh, a.unitZh, ...a.aliases].join(' ').toLowerCase(),
+    race: a.race,
+  })),
+  ...GM_UPGRADE_CHAINS.map(ch => ({
+    code: ch.aliases[0],
+    label: `${ch.nameZh} +1级`,
+    search: [ch.key, ch.nameZh, ...ch.aliases].join(' ').toLowerCase(),
+    race: ch.race,
+  })),
+]
+
 /** Read-only HUD adapter. Every action is routed through the same command port as the keyboard. */
 export class Hud {
   private housing: Housing
@@ -302,9 +452,19 @@ export class Hud {
   private commands: CommandDeck
   private dialog: Dialog
   private root: HTMLElement
+  private leftRail: HTMLElement
+  private leftRailKey = ''
   private groups: HTMLElement
   private groupKey = ''
   private tip: HTMLElement
+  private cheatForm: HTMLFormElement
+  private cheatInput: HTMLInputElement
+  private cheatSuggest: HTMLElement
+  private currentSuggestions: CheatSuggestion[] = []
+  private activePlayerRace: Sc2Race = 'terran'
+  private cheatHistory: string[] = []
+  private cheatHistoryIdx = -1
+  private uiSound?: (cue: string) => void
   private activeTip?: HTMLElement
   private hoverButton?: HTMLButtonElement
   private currentMode = ''
@@ -330,18 +490,79 @@ export class Hud {
     this.inspector = new Inspector(host.querySelector('.inspector')!)
     this.commands = new CommandDeck(host.querySelector('.hud-actions')!)
     this.dialog = new Dialog(host.querySelector('.hud-modal')!)
+    this.leftRail = host.querySelector('.hud-left-rail')!
     this.groups = host.querySelector('.hud-groups')!
     this.tip = host.querySelector('.hud-tip')!
+    this.cheatForm = host.querySelector<HTMLFormElement>('.hud-cheat-bar')!
+    this.cheatInput = host.querySelector<HTMLInputElement>('.hud-cheat-input')!
+    this.cheatSuggest = host.querySelector<HTMLElement>('.hud-cheat-suggest')!
+    this.uiSound = uiSound
+
+    this.cheatForm.addEventListener('pointerdown', e => e.stopPropagation())
+    this.cheatForm.addEventListener('click', e => {
+      const pill = (e.target as Element).closest<HTMLButtonElement>('[data-cheat-pill]')
+      if (!pill) return
+      e.preventDefault()
+      e.stopPropagation()
+      const code = pill.dataset.cheatPill?.trim()
+      this.closeCheatBar()
+      if (code) {
+        if (this.cheatHistory[0] !== code) this.cheatHistory.unshift(code)
+        if (this.cheatHistory.length > 16) this.cheatHistory.length = 16
+        use('cheat:' + code)
+      }
+    })
+    this.cheatInput.addEventListener('input', () => this.refreshCheatSuggestions())
+    this.cheatForm.addEventListener('keydown', e => {
+      e.stopPropagation()
+      if (e.isComposing) return
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        uiSound?.('uiClose')
+        this.closeCheatBar()
+      } else if (e.key === 'Tab' && this.currentSuggestions.length > 0) {
+        e.preventDefault()
+        this.cheatInput.value = this.currentSuggestions[0].code
+        this.refreshCheatSuggestions()
+      } else if (e.key === 'ArrowUp' && this.cheatHistory.length > 0) {
+        e.preventDefault()
+        this.cheatHistoryIdx = Math.min(this.cheatHistory.length - 1, this.cheatHistoryIdx + 1)
+        this.cheatInput.value = this.cheatHistory[this.cheatHistoryIdx]
+        this.refreshCheatSuggestions()
+      } else if (e.key === 'ArrowDown' && this.cheatHistory.length > 0) {
+        e.preventDefault()
+        this.cheatHistoryIdx--
+        if (this.cheatHistoryIdx < 0) {
+          this.cheatHistoryIdx = -1
+          this.cheatInput.value = ''
+        } else {
+          this.cheatInput.value = this.cheatHistory[this.cheatHistoryIdx]
+        }
+        this.refreshCheatSuggestions()
+      }
+    })
+    this.cheatForm.addEventListener('submit', e => {
+      e.preventDefault()
+      const code = this.cheatInput.value.trim()
+      this.closeCheatBar()
+      if (code) {
+        if (this.cheatHistory[0] !== code) this.cheatHistory.unshift(code)
+        if (this.cheatHistory.length > 16) this.cheatHistory.length = 16
+        use('cheat:' + code)
+      } else {
+        uiSound?.('uiClose')
+      }
+    })
     let timerId = 0, repeated = false
     const release = () => window.clearTimeout(timerId)
     host.onpointerdown = e => {
       const button = (e.target as Element).closest('button')
       if (!button) return
-      e.preventDefault()
       release()
       repeated = false
       const id = button.dataset.action
       if (e.button !== 0 || !id || !/^plan:(inc|dec):/.test(id)) return
+      e.preventDefault()
       button.setPointerCapture(e.pointerId)
       const repeat = () => {
         if (!button.hasPointerCapture(e.pointerId) || !button.isConnected || !button.getClientRects().length ||
@@ -367,8 +588,21 @@ export class Hud {
         this.dialog.setTab(id.slice(10) === 'units' ? 'units' : 'summary')
         return
       }
+      if (id.startsWith('stack:')) {
+        const stackKind = id.slice(6)
+        if (e.shiftKey) use('stack-drop:' + stackKind)
+        else if (e.ctrlKey || e.metaKey || e.detail >= 2) use('stack-only:' + stackKind)
+        else use('stack-focus:' + stackKind)
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+        return
+      }
+      if ((e.ctrlKey || e.metaKey) && id === 'idle_worker') { use('all_idle_workers'); return }
       if ((e.ctrlKey || e.metaKey) && id.startsWith('group:') && host.dataset.panel === 'combat') use('save:' + id.slice(6))
+      else if (e.shiftKey && id.startsWith('group:') && host.dataset.panel === 'combat') use('append:' + id.slice(6))
       else use(id, e.shiftKey)
+      if (document.activeElement instanceof HTMLElement && !document.activeElement.matches('input,select,textarea')) {
+        document.activeElement.blur()
+      }
     }
     host.oncontextmenu = e => e.preventDefault()
     host.onpointerover = e => {
@@ -394,26 +628,53 @@ export class Hud {
     this.tip.hidden = !el
     if (!el) return
     const r = el.getBoundingClientRect()
-    const top = r.top < innerHeight / 2
     this.tip.textContent = el.dataset.tip ?? ''
+    if (el.closest('.hud-left-rail')) {
+      this.tip.style.bottom = 'auto'
+      const h = this.tip.offsetHeight || 28
+      this.tip.style.top = Math.max(52, Math.min(innerHeight - h - 8, r.top + (r.height - h) / 2)) + 'px'
+      this.tip.style.left = Math.min(innerWidth - this.tip.offsetWidth - 8, r.right + 10) + 'px'
+      return
+    }
+    const top = r.top < innerHeight / 2
     this.tip.style.top = top ? r.bottom + 10 + 'px' : 'auto'
     this.tip.style.bottom = top ? 'auto' : innerHeight - r.top + 10 + 'px'
     const width = this.tip.offsetWidth
     this.tip.style.left = Math.max(5, Math.min(innerWidth - width - 5, r.x + (r.width - width) / 2)) + 'px'
   }
 
-  private header(v: HudView): void {
+  private header(v: HudView, race: Sc2Race): void {
     const f = v.frame
     const ended = f.winner !== null
     const clock = timer(f.tick)
     const money = Math.floor(f.money)
     const gas = f.gas !== undefined ? Math.floor(f.gas) : undefined
-    const head = [f.map, v.mapName, money, gas, f.pop, f.cap, f.kills, clock, v.muted, v.speed, v.playing, ended, v.alarm?.x, v.scenario, v.rosterMode].join()
+    const aiActive = v.frame.aiDebug?.aiActive
+    const ignoreSupply = Boolean(f.cheats?.ignoreSupply)
+    const head = [race, f.map, v.mapName, money, gas, f.pop, f.cap, ignoreSupply, f.kills, clock, v.muted, v.speed, v.playing, ended, v.alarm?.x, v.scenario, v.rosterMode, v.hotkeyPreset, aiActive].join()
     if (head === this.head) return
     this.head = head
     const text = (selector: string, value: string | number) => {
       const el = this.root.querySelector(selector)!
       if (el.textContent !== String(value)) el.textContent = String(value)
+    }
+    const logoEl = this.root.querySelector<HTMLElement>('.logo')!
+    if (logoEl.dataset.race !== race) {
+      logoEl.dataset.race = race
+      const crestHtml = race === 'zerg'
+        ? `<img class="hud-race-crest" alt="" src="${v19UiArt.crestZerg}">`
+        : race === 'protoss'
+          ? `<img class="hud-race-crest" alt="" src="${v19UiArt.crestProtoss}">`
+          : glyph('logo')
+      const prevMode = logoEl.querySelector('span')?.textContent ?? '灰潮回响'
+      logoEl.innerHTML = `${crestHtml}<b>星际争霸</b><span>${escapeText(prevMode)}</span>`
+    }
+    const popBox = this.root.querySelector<HTMLElement>('#hud-pop-box')!
+    const popGlyph = this.root.querySelector<HTMLElement>('#hud-pop-glyph')!
+    if (popBox.dataset.race !== race) {
+      popBox.dataset.race = race
+      popBox.dataset.tip = race === 'zerg' ? '虫群控制 / 王虫上限' : race === 'protoss' ? '已用灵能 / 水晶塔上限' : '已用补给 / 上限'
+      popGlyph.innerHTML = glyph(race === 'zerg' ? 'pop_zerg' : race === 'protoss' ? 'pop_protoss' : 'pop')
     }
     text('#hud-money', money)
     const gasBox = this.root.querySelector<HTMLElement>('#hud-gas-box')!
@@ -423,17 +684,33 @@ export class Hud {
     text('#hud-kills', f.kills)
     text('#hud-time', clock)
     text('[data-action="speed"]', v.speed + '×')
+    const raceTitle = race === 'zerg' ? '异虫' : race === 'protoss' ? '星灵' : '人类'
+    const trainingTag = v.scenario === 'sc2' && aiActive === false ? ' · 无AI训练' : ''
     const modeLabel = v.mapName || (v.scenario === 'sc2'
-      ? (v.rosterMode === 'custom' ? '星际 II · 融合自研' : '星际 II · 原版规则')
-      : (f.map === 'local' ? '本地地图' : f.map === 'storm' ? '风暴矿脊' : f.map === 'coastal' ? '断潮矿湾' : v.scenario === 'training' ? '训练场 01' : '标准开局'))
+      ? `星际 II · ${raceTitle}${trainingTag}`
+      : (f.map === 'local' ? '本地地图' : f.map === 'ashes' ? '训练场 · 灰烬之地' : f.map === 'storm' ? '风暴矿脊' : f.map === 'coastal' ? '断潮矿湾' : v.scenario === 'training' ? '训练场 01' : '标准开局'))
     text('.logo span', modeLabel)
-    this.root.querySelector('#hud-pop')!.classList.toggle('low', f.pop >= f.cap)
+    this.root.querySelector('#hud-pop')!.classList.toggle('low', !ignoreSupply && f.pop >= f.cap)
     this.root.querySelector('[data-action="mute"]')!.innerHTML = glyph(v.muted ? 'mute' : 'sound')
+    const isSc2 = v.scenario === 'sc2'
+    const enemyBtn = this.root.querySelector<HTMLElement>('[data-action="enemy"]')!
+    enemyBtn.dataset.tip = isSc2 ? 'F5　查看敌方出生点' : 'V　查看敌方出生点'
+    const alarmBtn = this.root.querySelector<HTMLButtonElement>('[data-action="alarm"]')!
+    alarmBtn.hidden = isSc2
+    if (!isSc2) {
+      alarmBtn.dataset.tip = 'J　定位最近遇袭位置'
+      if (alarmBtn.innerHTML !== '交战区 <kbd>J</kbd>') alarmBtn.innerHTML = '交战区 <kbd>J</kbd>'
+      alarmBtn.disabled = !v.alarm
+    }
+    const speedBtn = this.root.querySelector<HTMLElement>('[data-action="speed"]')!
+    speedBtn.dataset.tip = isSc2 ? '= / -　调节倍速（点击循环切换）' : 'Tab　切换倍速'
+    const helpBtn = this.root.querySelector<HTMLElement>('[data-action="help"]')!
+    helpBtn.dataset.tip = isSc2 ? 'F12　指挥手册与热键指南' : 'H　指挥手册'
     const pauseBtn = this.root.querySelector<HTMLElement>('[data-action="pause"]')!
+    pauseBtn.dataset.tip = ended ? 'F10 / Esc　查看战绩结算' : (isSc2 ? 'F10 / Esc　暂停与快捷键设置' : 'P　暂停')
     pauseBtn.hidden = !v.playing && !ended
-    pauseBtn.innerHTML = ended ? glyph('kills') + '战绩结算' : glyph('pause') + '暂停'
+    pauseBtn.innerHTML = ended ? glyph('kills') + '战绩结算' : glyph('pause') + (isSc2 ? '菜单' : '暂停')
     this.root.querySelector<HTMLElement>('[data-action="start"]')!.hidden = v.playing || ended
-    this.root.querySelector<HTMLButtonElement>('[data-action="alarm"]')!.disabled = !v.alarm
   }
 
   private shortcuts(v: HudView): void {
@@ -447,7 +724,7 @@ export class Hud {
         const ids = v.groups.get(n) ?? []
         const live = ids.length > 0
         const active = live && ids.length === selected.length && selected.every(id => ids.includes(id))
-        return key((live ? 'group:' : 'save:') + n, '编队 ' + n, live ? '选择编队，再按一次定位 · Ctrl + ' + n + ' 覆盖' :
+        return key((live ? 'group:' : 'save:') + n, '编队 ' + n, live ? '选择编队，再按一次定位 · Shift + ' + n + ' 增编 · Ctrl + ' + n + ' 覆盖' :
           '点击或 Ctrl + ' + n + ' 保存当前编队', '<kbd>' + n + '</kbd><span>' + (live ? '编队' : '未编组') + '</span><b>' +
           (live ? ids.length : '−') + '</b>', active ? 'active' : '', !live && !v.selection.some(e => e.team === 0))
       }).join('')
@@ -456,10 +733,198 @@ export class Hud {
     }
   }
 
+  private refreshCheatSuggestions(): void {
+    const q = this.cheatInput.value.trim().toLowerCase()
+    const race = this.activePlayerRace
+    let list: CheatSuggestion[]
+    if (!q) {
+      const defaults = [
+        'show me the money',
+        'black sheep wall',
+        'full tech',
+        '全技能',
+        '满攻防',
+        '秒完在研',
+      ]
+      list = defaults
+        .map(code => CHEAT_SUGGESTIONS.find(s => s.code === code))
+        .filter((s): s is CheatSuggestion => Boolean(s))
+      const raceExtras = CHEAT_SUGGESTIONS.filter(s => s.race === race).slice(0, 2)
+      list.push(...raceExtras)
+    } else {
+      const compact = q.replace(/\s+/g, '')
+      list = CHEAT_SUGGESTIONS
+        .filter(s => s.search.includes(q) || s.search.replace(/\s+/g, '').includes(compact))
+        .sort((a, b) => Number(b.race === race) - Number(a.race === race))
+        .slice(0, 7)
+    }
+    this.currentSuggestions = list
+    this.cheatSuggest.innerHTML = list.map(s =>
+      `<button type="button" class="cheat-pill" data-cheat-pill="${escapeText(s.code)}">${escapeText(s.label)}</button>`,
+    ).join('')
+  }
+
+  openCheatBar(): boolean {
+    if (!this.cheatForm.hidden && document.activeElement === this.cheatInput) {
+      this.uiSound?.('uiClose')
+      this.closeCheatBar()
+      return true
+    }
+    this.cheatForm.hidden = false
+    this.cheatHistoryIdx = -1
+    this.refreshCheatSuggestions()
+    this.cheatInput.focus({preventScroll: true})
+    this.cheatInput.select()
+    this.uiSound?.('uiPopup')
+    return true
+  }
+
+  closeCheatBar(): void {
+    if (this.cheatForm.hidden) return
+    this.cheatForm.hidden = true
+    this.cheatHistoryIdx = -1
+    this.cheatInput.value = ''
+    if (document.activeElement === this.cheatInput) this.cheatInput.blur()
+  }
+
+  private renderLeftRail(v: HudView, race: Sc2Race): void {
+    const isSc2 = v.scenario === 'sc2'
+    if (this.root.dataset.scenario !== v.scenario) {
+      this.root.dataset.scenario = v.scenario
+    }
+    this.leftRail.hidden = !isSc2
+    if (!isSc2) {
+      if (this.leftRailKey) {
+        this.leftRailKey = ''
+        this.leftRail.replaceChildren()
+      }
+      return
+    }
+    const allies = v.frame.entities.filter(e => e.team === 0 && e.hp > 0 && e.started !== false)
+    const allyById = new Map<number, (typeof allies)[number]>()
+    for (const a of allies) allyById.set(a.id, a)
+
+    const hqCount = allies.filter(e => (e.build ?? 1) >= 1 && (
+      e.kind === 'sc2_command_center' || e.kind === 'sc2_orbital_command' || e.kind === 'sc2_planetary_fortress' ||
+      e.kind === 'sc2_hatchery' || e.kind === 'sc2_lair' || e.kind === 'sc2_hive' ||
+      e.kind === 'sc2_nexus'
+    )).length
+    const prodOpen = Boolean(v.production)
+    const selectedIds = new Set(v.selection.map(e => e.id))
+
+    const leadRank = (kind: Kind): number => {
+      const du = sc2DataUnitForKind(kind)
+      if (du) return du.subgroupPriority
+      if (kind === 'firebat') return 82
+      if (kind === 'medic') return 78
+      if (military({kind})) return 60
+      if (!D[kind].building) return 12
+      return 5
+    }
+
+    const groupDigits = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'] as const
+    const activeGroups: Array<{digit: string; leadKind: Kind; total: number; active: boolean; summary: string}> = []
+    for (const d of groupDigits) {
+      const ids = v.groups.get(d)
+      if (!ids || !ids.length) continue
+      const members = ids.map(id => allyById.get(id)).filter((e): e is (typeof allies)[number] => Boolean(e))
+      if (!members.length) continue
+      const counts = new Map<Kind, number>()
+      let leadKind = members[0].kind
+      let bestPrio = -1
+      for (const m of members) {
+        counts.set(m.kind, (counts.get(m.kind) ?? 0) + 1)
+        const p = leadRank(m.kind)
+        if (p > bestPrio) { bestPrio = p; leadKind = m.kind }
+      }
+      const parts = [...counts.entries()]
+        .sort((a, b) => leadRank(b[0]) - leadRank(a[0]) || b[1] - a[1])
+        .map(([k, n]) => `${D[k].name}×${n}`)
+      const summary = parts.length > 4 ? parts.slice(0, 4).join(' · ') + ` 等${parts.length}类` : parts.join(' · ')
+      const active = members.length === selectedIds.size && members.every(m => selectedIds.has(m.id))
+      const remembered = v.groupSubgroups?.get(d)
+      const avatarKind = active && v.activeSubgroup && counts.has(v.activeSubgroup)
+        ? v.activeSubgroup
+        : remembered && counts.has(remembered)
+          ? remembered
+          : leadKind
+      activeGroups.push({digit: d, leadKind: avatarKind, total: members.length, active, summary})
+    }
+
+    const sig = [
+      race, v.skinMode, hqCount, prodOpen,
+      activeGroups.map(g => `${g.digit}:${g.leadKind}:${g.total}:${g.active ? 1 : 0}:${g.summary}`).join('|'),
+    ].join(':')
+    if (sig === this.leftRailKey) return
+    this.leftRailKey = sig
+
+    const hqLabel = race === 'zerg' ? '主巢' : race === 'protoss' ? '星灵枢纽' : '基地'
+    const hqIconKey = race === 'zerg' ? 'sc2_hatchery' : race === 'protoss' ? 'sc2_nexus' : 'sc2_command_center'
+    const prodLabel = race === 'zerg' ? '虫群孵化' : race === 'protoss' ? '折跃调度' : '生产调度'
+
+    const railBtn = (
+      id: string,
+      name: string,
+      hotkey: string,
+      extra: string,
+      pic: string,
+      count?: number,
+      cls = '',
+    ) => {
+      const tip = `${name}　[${hotkey}]${extra ? ' · ' + extra : ''}`
+      const badge = count && count > 0 ? `<b>${count}</b>` : ''
+      return key(id, name, tip, `<i>${pic}</i>${badge}`, `rail-btn ${cls}`.trim())
+    }
+
+    const topButtons = [
+      railBtn(
+        'production',
+        `${prodLabel}面板`,
+        '~',
+        '按住 ~ 配 1–4 极速补兵',
+        glyph('production'),
+        undefined,
+        prodOpen ? 'active' : '',
+      ),
+      railBtn(
+        'hq',
+        `循环返回${hqLabel}`,
+        'Tab / Backspace',
+        `混编时 Tab 切兵种，平时 Tab 或 Backspace 切${hqLabel}`,
+        icon(hqIconKey, v.skinMode) || glyph('hq'),
+        hqCount > 1 ? hqCount : undefined,
+        hqCount > 0 ? '' : 'empty',
+      ),
+    ]
+
+    const groupButtons = activeGroups.map(g => {
+      const tip = `编队 ${g.digit}（共 ${g.total}：${g.summary}）　[${g.digit}] 选中 · 双击定位 · Shift+${g.digit} 增编 · Ctrl+${g.digit} 覆盖`
+      const pic = icon(g.leadKind, v.skinMode) || glyph(g.leadKind)
+      return key(
+        'group:' + g.digit,
+        '编队 ' + g.digit,
+        tip,
+        `<i>${pic}</i><kbd>${g.digit}</kbd><b>${g.total}</b>`,
+        'rail-btn rail-group' + (g.active ? ' active' : ''),
+      )
+    })
+
+    this.leftRail.innerHTML = groupButtons.length
+      ? topButtons.join('') + '<span class="rail-divider" aria-hidden="true"></span>' + groupButtons.join('')
+      : topButtons.join('')
+  }
+
   render(v: HudView): void {
+    if (!this.cheatForm.hidden && (!v.playing || v.modal || v.frame.winner !== null)) {
+      this.closeCheatBar()
+    }
     this.currentMode = v.mode
-    this.housing.render(!!v.production, v.production?.quick)
-    this.header(v)
+    const activeRace = resolveActiveRace(v)
+    this.activePlayerRace = activeRace
+    syncBattleCursorTheme(activeRace)
+    this.housing.render(!!v.production, v.production?.quick, activeRace)
+    this.header(v, activeRace)
+    this.renderLeftRail(v, activeRace)
     this.radar.render(v)
     this.inspector.render(v)
     this.production.render(v)
@@ -478,7 +943,8 @@ export class Hud {
     const msg = this.root.querySelector<HTMLElement>('.hud-message')!
     const aim = v.actions.find(a => a.id === v.mode)
     const label = aim ? aim.label : v.mode.startsWith('build:') ? D[v.mode.slice(6) as Kind]?.name : ''
-    const line = v.message || (label ? label + '　左键指定位置 · 右键取消' : '')
+    const line = v.message || (v.mode === 'heal' ? '优先治疗　左键指定友方地面生物或飞行死神 · 右键取消'
+      : label ? label + '　左键指定位置 · 右键取消' : '')
     if (msg.textContent !== line) msg.textContent = line
     if (this.activeTip && (!this.activeTip.isConnected || !this.activeTip.getClientRects().length)) this.tooltip()
     if (this.activeTip && this.activeTip.dataset.tip !== this.tip.textContent) this.tooltip(this.activeTip)

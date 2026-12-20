@@ -9,8 +9,11 @@ import assert from 'node:assert/strict'
 const script=new URL('./studio.mjs',import.meta.url)
 const dest=new URL('../../../../../assets/units/firebat/07/',import.meta.url)
 const bundle=await build({entryPoints:[fileURLToPath(script)],bundle:true,write:false,format:'iife',target:'es2021'})
-const args=['--single-process','--use-angle=swiftshader-webgl','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']
-const browser=await chromium.launch({args})
+const channel=process.env.FIREBAT_ICON_BROWSER||undefined
+const args=['--use-angle=swiftshader-webgl','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']
+// Use the installed browser's normal GPU process when selecting a channel.
+if(!channel)args.unshift('--single-process')
+const browser=await chromium.launch({args,channel})
 try {
   const page=await browser.newPage()
   const errors=[]

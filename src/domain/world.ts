@@ -1,17 +1,20 @@
 import { Actor } from './actor.ts'
+import { createCheatState, type CheatState } from './cheats.ts'
 import { CreepGrid } from './creep-grid.ts'
 import { Sc2DataRuntime } from './sc2-data/index.ts'
+import { obstaclePaddingFor } from './sc2-data/physics.ts'
 import { isSc2Kind, SC2_TERRAN_STATS } from '../units/sc2-terran.ts'
 import {
   D, isGasExtractorKind, mapSize, hasRelief, stormRegion, mapLayout, coastalWalkable, visibleTo,
   type DamageKind, type Kind, type Pos, type FX, type MapId, type Scenario,
-  type RosterMode, type ScannerZone, type Sc2Race,
+  type RosterMode, type ScannerZone, type Sc2Race, type VisionZone,
 } from './shared.ts'
-import { Navigation } from './path.ts'
+import { Navigation, distance } from './path.ts'
 
 export function point(p: Pos): Pos { return { x: p.x, y: p.y } }
 
 export type ActiveSweep = ScannerZone & { ticksLeft: number }
+export type ActiveVisionRemnant = VisionZone & { ticksLeft: number }
 
 /** Match-local state shared by rule components. No references to input or rendering. */
 export class World {
@@ -25,6 +28,8 @@ export class World {
   readonly kills = [0, 0]
   readonly upgrades: [Set<string>, Set<string>] = [new Set(), new Set()]
   readonly sweeps: ActiveSweep[] = []
+  readonly visionRemnants: ActiveVisionRemnant[] = []
+  readonly cheats: CheatState = createCheatState()
   readonly sc2Data: Sc2DataRuntime
   readonly creep: CreepGrid
   readonly nav: Navigation
@@ -59,9 +64,37 @@ export class World {
     )
   }
 
+  /** Production, combat drops and GM placement must agree on the movement layer. */
+  spawnsFlying(kind: Kind, team: number): boolean {
+    if (kind === 'sc2_reaper') {
+      return this.rosterMode === 'custom' && (team === 0 || team === 1) && this.upgrades[team].has('reaper_flight')
+    }
+    return isSc2Kind(kind) && SC2_TERRAN_STATS[kind].flying
+  }
+
+  /** Share the GM air-drop spacing with simultaneous winged spawns and unloads. */
+  airSpawn(kind: Kind, at: Pos): Pos {
+    const minAirSep = Math.max(18, D[kind].r * 1.35)
+    const bounded = (x: number, y: number): Pos => ({
+      x: Math.max(32, Math.min(this.nav.width - 32, x)),
+      y: Math.max(32, Math.min(this.nav.height - 32, y)),
+    })
+    for (let ring = 0; ring < 12; ring++) {
+      const slots = ring * 6 || 1
+      for (let j = 0; j < slots; j++) {
+        const angle = (j * 2 * Math.PI) / slots
+        const p = bounded(at.x + ring * 26 * Math.cos(angle), at.y + ring * 26 * Math.sin(angle))
+        if (!this.actors.some(e => e.hp > 0 && e.flying && distance(e, p) < minAirSep)) return p
+      }
+    }
+    return bounded(at.x, at.y)
+  }
+
   add(kind: Kind, team: number, p: Pos): Actor {
     const actor = new Actor(this.nextId++, kind, team, p)
     this.sc2Data.initActor(actor)
+    if (team === 0 && this.cheats.godMode) actor.godMode = true
+    if (kind === 'sc2_reaper' && this.spawnsFlying(kind, team)) actor.liftReaper()
     this.actors.push(actor)
     return actor
   }
@@ -88,18 +121,20 @@ export class World {
           e.kind !== 'sc2_supply_depot_lowered' && e.kind !== 'sc2_creep_tumor',
       )
       .map(e => ({ ...point(e), r: D[e.kind].r }))
-    const baseRocks = this.scenario === 'sc2' && this.map === 'local'
-      ? mapLayout(this.map).rocks.filter(rk => !stormRegion('local').vents.some(v => Math.hypot(v.x - rk.x, v.y - rk.y) < 16))
+    const relief = hasRelief(this.map) ? stormRegion(this.map) : undefined
+    const baseRocks = this.scenario === 'sc2' && relief && relief.vents.length > 0
+      ? mapLayout(this.map).rocks.filter(rk => !relief.vents.some(v => Math.hypot(v.x - rk.x, v.y - rk.y) < 16))
       : mapLayout(this.map).rocks
     this.nav.reset([...baseRocks, ...blockers])
     for (const e of this.actors) {
-      if (e.mobile && !e.flying && e.garrisonId === undefined) {
-        this.nav.constrain(e)
+      if (e.mobile && !e.flying && !e.sc2Data?.cliffJumpTicks && e.garrisonId === undefined) {
+        this.nav.constrain(e, obstaclePaddingFor(e))
       }
     }
   }
 
   isDetected(viewerTeam: number, target: Actor): boolean {
+    if (viewerTeam === 0 && this.cheats.mapRevealed) return true
     if (!target.cloaked && target.fieldCloakTicks <= 0 && !target.burrowed) return true
     if (target.empRevealTicks > 0) return true
     for (const s of this.sweeps) {
@@ -116,12 +151,14 @@ export class World {
   }
 
   sees(team: number, p: Pos): boolean {
+    if (team === 0 && this.cheats.mapRevealed) return true
     return visibleTo(
       team,
       p,
       this.actors.filter(e => e.garrisonId === undefined),
       this.scenario === 'sc2' ? this.map : undefined,
       this.sweeps,
+      this.visionRemnants,
     )
   }
 
@@ -164,6 +201,10 @@ export class World {
     if (this.events.length >= 150) this.events.shift()
     const event: FX = {type, team: e.team, ...point(e)}
     if (type === 'shot' || type === 'mine') event.shooterId = e.id
+    if (type === 'shot' && target instanceof Actor && target.flying &&
+        (e.kind === 'sc2_reaper' || target.kind === 'sc2_reaper')) event.targetAir = true
+    if (type === 'ready' && !style && !D[e.kind].building) event.readyUnitId = e.id
+    if (style === 'heal' && e.kind === 'medic' && target instanceof Actor) event.healTargetId = target.id
     if (style) event.style = style
     if (radius) event.radius = radius
     if (weaponEffect) event.weaponEffect = weaponEffect
@@ -175,6 +216,7 @@ export class World {
         id: e.id,
         kind: e.kind,
         angle: e.angle,
+        ...(e.kind === 'sc2_reaper' && e.flying ? {flying: true} : {}),
         ...(shielded !== undefined ? {shielded} : {}),
         ...(e.build < 1 ? {build: e.build} : {}),
       }

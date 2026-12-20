@@ -3,6 +3,8 @@ import striker from '../../../assets/hud/19/icons/striker.png'
 import ranger from '../../../assets/hud/19/icons/ranger.png'
 import firebat from '../../../assets/units/firebat/07/portrait.png'
 import marine from '../../../assets/units/marine/08/portrait.png'
+import scv from '../../../assets/units/sc2_scv/01/portrait.png'
+import medic from '../../../assets/units/medic/01/portrait.png'
 import push from '../../../assets/units/firebat/07/push.png'
 import move from '../../../assets/hud/19/icons/move.png'
 import stop from '../../../assets/hud/19/icons/stop.png'
@@ -20,11 +22,13 @@ import {SC2_TERRAN_STATS, isSc2Kind} from '../../units/sc2-terran.ts'
 import {sc2Icons, sc2Wireframes} from '../sc2/icons.ts'
 
 const images: Record<string, string> = {
-  worker, striker, ranger, firebat, marine, push,
+  worker, striker, ranger, firebat, marine, medic, push,
   move, stop, advance, hold, army, center, captain, cancel, clear: cancel, rally, harvest,
 }
 
 export function resolveIconUrl(id: string, skinMode: SkinMode = 'custom'): string | undefined {
+  // Unit cards use the simulation kind. The worker shortcut uses the model key.
+  if (skinMode === 'custom' && (id === 'sc2_scv' || id === 'scv')) return scv
   if (id === 'firebat' || id === 'sc2_firebat') {
     return skinMode === 'sc2' ? (sc2Icons.firebat ?? firebat) : firebat
   }
@@ -45,6 +49,8 @@ export function resolveWireframeUrl(
   skinMode: SkinMode = 'custom',
   wireframeKey?: string,
 ): string | undefined {
+  if (skinMode === 'custom' && kind === 'sc2_scv') return scv
+  if (kind === 'medic') return medic
   if (kind === 'firebat' || kind === 'sc2_firebat') {
     return skinMode === 'sc2' ? sc2Wireframes.firebat : undefined
   }

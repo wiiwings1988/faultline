@@ -368,6 +368,104 @@ def transcode_mp3(job: tuple[Path, Path]) -> int:
     return dst.stat().st_size
 
 
+def write_voice_packs(voice_pack_clips):
+    voice_manifest: dict[str, dict[str, str]] = {"zh": {}, "en": {}}
+    for (lang, vkey), cues in sorted(voice_pack_clips.items()):
+        lines = [f"// PLACEHOLDER_SC2: Lazy {lang} voice pack for {vkey}"]
+        imports = []
+        obj_lines = ["export default {"]
+        idx = 0
+        for cue, rels in cues.items():
+            vars_for_cue = []
+            for rel in rels:
+                vname = f"c_{idx}"
+                idx += 1
+                imports.append(f"import {vname} from '{rel}'")
+                vars_for_cue.append(vname)
+            obj_lines.append(f"  {cue}: [{', '.join(vars_for_cue)}],")
+        obj_lines.append("}")
+        pack_file = PACK_SRC_OUT / f"voice-{lang}-{vkey}.ts"
+        pack_file.write_text("\n".join(lines + imports + [""] + obj_lines) + "\n")
+        voice_manifest[lang][vkey] = f"presentation/sc2/packs/voice-{lang}-{vkey}.js"
+
+    return voice_manifest
+
+
+# PLACEHOLDER_SC2: only the supplied Liberty campaign ground Medic. The
+# general substring matcher would also pick up Neural Parasite and other
+# characters stored alongside her in the shared reference folder.
+MEDIC_CUES = {
+    "ready": ("ready", 1), "select": ("what", 6), "move": ("yes", 6),
+    "attack": ("attack", 7), "repeat": ("pissed", 13), "death": ("death", 6),
+    "skillStart": ("heal", 2), "skillExhausted": ("energylow", 1),
+    "hurt": ("help", 1), "enterBunker": ("entbunk", 1), "exitBunker": ("exitbunk", 1),
+}
+
+
+# Local PLACEHOLDER_SC2 source sets supplied with this project. "Help" is
+# the unit's alert while alive. Evac is not a cancel cue for the custom push.
+BUNKER_CUES = {"enterBunker": ("enterbunker", 1), "exitBunker": ("exitbunker", 1)}
+FIELD_CUES = {
+    "firebat": {**BUNKER_CUES, "hurt": ("help", 1)},
+    "marine": {**BUNKER_CUES, "hurt": ("help", 1)},
+    "scv": {"hurt": ("help", 3)},
+}
+
+
+def local_voice_clips(resolver, groups):
+    result, requests = {}, {}
+    for lang, locale in (("zh", "zhtw"), ("en", "enus")):
+        for key, mapping in groups.items():
+            if key in ("medic", "firebat"):
+                base = (f"campaigns/liberty.sc2campaign/{locale}.sc2assets/localizeddata/"
+                        "sounds/terranvo/campaignunits/")
+            else:
+                base = f"mods/liberty.sc2mod/{locale}.sc2assets/localizeddata/sounds/terranunitvo/"
+            cues = result[lang, key] = {}
+            for cue, (stem, count) in mapping.items():
+                cues[cue] = []
+                ext = "wav" if stem == "death" else "ogg"
+                for n in range(count):
+                    source = resolver.by_lower_path[f"{base}{key}/{key}_{stem}{n:02d}.{ext}"]
+                    dst = VOICE_OUT / lang / key / f"{cue}-{n + 1:02d}.mp3"
+                    requests[source] = dst
+                    cues[cue].append("../../../../" + dst.relative_to(ROOT).as_posix())
+
+    previous = m3_to_glb.CACHE_DIR
+    with tempfile.TemporaryDirectory(prefix="terran-voice-") as folder:
+        try:
+            m3_to_glb.CACHE_DIR = Path(folder)
+            inputs = resolver.ensure_extracted(list(requests))
+            jobs = [(inputs[source], dst) for source, dst in requests.items()]
+            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                size = sum(pool.map(transcode_mp3, jobs))
+        finally:
+            m3_to_glb.CACHE_DIR = previous
+    print(f"[PLACEHOLDER_SC2] {', '.join(groups)} zhTW/enUS: {len(requests)} local clips, {size} bytes")
+    return result
+
+
+def medic_voice_clips(resolver):
+    result = local_voice_clips(resolver, {"medic": MEDIC_CUES})
+    for cues in result.values():
+        cues["stop"] = cues["select"][:1]
+        cues["hold"] = cues["select"][-1:]
+    return result
+
+
+def build_medic_voices():
+    # Leave all unrelated entries (including placement and VFX) intact.
+    entries = write_voice_packs(medic_voice_clips(m3_to_glb.CascAssetResolver()))
+    path = SC2_PRES_OUT / "manifest.ts"
+    text = path.read_text()
+    start = text.index(" = ", text.index("export const SC2_VOICE_PACKS:")) + 3
+    manifest, length = json.JSONDecoder().raw_decode(text[start:])
+    for lang, packs in entries.items():
+        manifest[lang].update(packs)
+        manifest[lang] = dict(sorted(manifest[lang].items()))
+    path.write_text(text[:start] + json.dumps(manifest, indent=2) + text[start + length:])
+
+
 def main() -> None:
     MODEL_OUT.mkdir(parents=True, exist_ok=True)
     ICON_OUT.mkdir(parents=True, exist_ok=True)
@@ -617,6 +715,8 @@ def main() -> None:
                 if vkey == "firebat":
                     if "attack" in cues_out:
                         cues_out["skillStart"] = cues_out["attack"][:2]
+                    if "repeat" in cues_out:
+                        cues_out["skillExhausted"] = cues_out["repeat"][:1]
                     if "move" in cues_out:
                         cues_out["skillPeak"] = cues_out["move"][:1]
                     if "select" in cues_out:
@@ -628,25 +728,10 @@ def main() -> None:
         for sz in pool.map(transcode_mp3, mp3_jobs):
             total_vo_bytes += sz
 
-    voice_manifest: dict[str, dict[str, str]] = {"zh": {}, "en": {}}
-    for (lang, vkey), cues in sorted(voice_pack_clips.items()):
-        lines = [f"// PLACEHOLDER_SC2: Lazy {lang} voice pack for {vkey}"]
-        imports = []
-        obj_lines = ["export default {"]
-        idx = 0
-        for cue, rels in cues.items():
-            vars_for_cue = []
-            for rel in rels:
-                vname = f"c_{idx}"
-                idx += 1
-                imports.append(f"import {vname} from '{rel}'")
-                vars_for_cue.append(vname)
-            obj_lines.append(f"  {cue}: [{', '.join(vars_for_cue)}],")
-        obj_lines.append("}")
-        pack_file = PACK_SRC_OUT / f"voice-{lang}-{vkey}.ts"
-        pack_file.write_text("\n".join(lines + imports + [""] + obj_lines) + "\n")
-        voice_manifest[lang][vkey] = f"presentation/sc2/packs/voice-{lang}-{vkey}.js"
-
+    voice_pack_clips.update(medic_voice_clips(resolver))
+    for identity, cues in local_voice_clips(resolver, FIELD_CUES).items():
+        voice_pack_clips[identity].update(cues)
+    voice_manifest = write_voice_packs(voice_pack_clips)
     print(
         f"[VOICES] Ready: {len(mp3_jobs)} clips ({len(voice_manifest['zh'])} zh packs, "
         f"{len(voice_manifest['en'])} en packs), total {total_vo_bytes / 1024 / 1024:.2f} MB"
@@ -674,4 +759,12 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--medic-voices"]:
+        build_medic_voices()
+    elif sys.argv[1:] == ["--field-voices"]:
+        # Rebuild these recordings only; keep existing death groups and other modules untouched.
+        local_voice_clips(m3_to_glb.CascAssetResolver(), FIELD_CUES)
+    elif not sys.argv[1:]:
+        main()
+    else:
+        raise SystemExit("usage: build_terran_packs.py [--medic-voices | --field-voices]")

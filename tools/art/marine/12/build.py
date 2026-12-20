@@ -88,6 +88,7 @@ def ambient(batches):
 class Assembly(GLB):
     def __init__(self, anatomy):
         super().__init__()
+        self.finish=FINISH.copy()
         doc=self.obj
         del doc['images'],doc['textures']
         doc['asset']['generator']='Faultline | Marine 12 B | fitting model'
@@ -106,7 +107,7 @@ class Assembly(GLB):
     def material(self, name):
         if name in self.materials:
             return self.materials[name]
-        hexcode,metal,rough=FINISH[name]
+        hexcode,metal,rough=self.finish[name]
         color=linear(np.frombuffer(bytes.fromhex(hexcode),np.uint8)/255.)
         pbr=dict(baseColorFactor=color.tolist()+[1],metallicFactor=metal,roughnessFactor=rough)
         mat=dict(name=name,pbrMetallicRoughness=pbr)
@@ -166,6 +167,8 @@ def build(b2=False):
     target=TARGET
     if b2:
         from b2_greave import greave
+        # B2 uses silver grey on the main plates. Keep B's original warm finish.
+        asset.finish['armor']=('a9b8c4', *FINISH['armor'][1:])
         # Preserve the B lighting bake on all unchanged pieces. New shin
         # occlusion uses the full B2 assembly, including the existing boots.
         fixed={(part,mat):ao for (part,_,mat,*_),ao in zip(batches,occlusion)

@@ -4,6 +4,8 @@
 
 **当前整局只用 12 B2 自有机枪兵和 SC2 原生动作。** 从项目根运行 `npm run build`，打开 [StarCraft3.html](../../../../StarCraft3.html)。无需指定机枪兵版本。要看动作定帧、旧版 B 或 B2 同帧换装，请用[单位展示台](../../../../UnitShowcase.html?variant=b2&clip=stand&view=pair#marine12-motion)。[地图操作](#地图看样)与下面的模型制作、离线返图各自独立。
 
+**2026-12-19 · 主甲分色**　B2 单独覆盖 `armor` 主漆为 `#A9B8C4`，保留旧版 B 暖灰。重做检查点 5 的离线资料时，先运行 `node tools/art/marine/12/cp5-upper.mjs` 再运行 `node tools/art/marine/12/cp5-master.mjs`，让挂点记录与 GLB 版本相符。日常构建不使用这些离线记录。
+
 <a id="forefoot"></a>
 ## B2 实时前掌 · 可选扩展骨骼
 

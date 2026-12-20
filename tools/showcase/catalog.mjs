@@ -1,5 +1,17 @@
 const study=id=>({high:'assets/showcase/'+id+'/high.glb',low:'assets/showcase/'+id+'/low.glb'})
 const clip=(name,duration,peak,repeat=1)=>({name,duration,peak,repeat})
+const scvClip=(name,key,action,duration,payload='',peak)=>({
+  ...clip(name,duration,peak,duration<1?3:1),key,action,payload,
+  travel:action==='Walk'||action==='Walk Gather'
+})
+const medicClip=(name,key,action,duration,peak)=>({
+  ...clip(name,duration,peak,action==='Walk'?3:1),key,action
+})
+// Preserve source names and the order of chained tracks. Flight clips are
+// authored for the new pack and use their own keys in the display asset.
+const reaperClip=(name,key,...source)=>({name,key,source,repeat:1})
+const flightClip=(name,key,peak)=>({name,key,spread:true,peak,repeat:1})
+export const clipKeys='123456789x'
 const marineArt='docs/units/marine/Marine-09-Study.png'
 // The regular 07 display loops two strides. The paired view compares one.
 export const firebatStrideSeconds=.6
@@ -46,6 +58,57 @@ export const units={
     angle:.35,elevation:.22,stride:2.35,
     clips:[clip('待机',2),clip('行进',2*firebatStrideSeconds,null,2),clip('普攻',2.4,.52),clip('平推 Q',6,4.7),
       clip('散热',2,.72),clip('倒地',1.2,.66)]
+  },
+  medic:{
+    title:'医疗兵',call:'MEDIC',serial:'01C',type:'人族',role:'战地救护',gear:'右盾左治疗器',
+    models:{low:'assets/units/medic/01/Medic-01C-Low.glb'},
+    deaths:{normal:'普通',blast:'爆炸',fire:'焦化',disintegrate:'酸蚀',eviscerate:'腰斩',
+      silentkill:'狙杀',electrocute:'触电',eat:'吞食',squish:'碾压'},
+    art:'docs/units/medic/Medic-01C-Design.png',sheet:'医疗兵 01C　/　长盾与护目镜',
+    angle:.27,elevation:.13,stride:1.28,impactClip:2,
+    clips:[
+      medicClip('待机','stand','Stand',2.666),
+      medicClip('行进','walk','Walk',.666),
+      medicClip('施术','spell','Spell',1.133,.30),
+      medicClip('闲置','idle','Fidget',3),
+      medicClip('阵亡','death','Death',3.45),
+      medicClip('治疗火蝠','heal','Spell',4*1.133,.30)
+    ]
+  },
+  reaper:{
+    title:'死神 01M',call:'REAPER',serial:'01M',type:'人族',role:'基础模型',gear:'四翼猎鹰',
+    models:{low:'assets/showcase/reaper/Reaper-01M.glb'},
+    art:'docs/units/sc2_reaper/Reaper-01J-Modes.png',sheet:'死神 01J　/　地面收翼与空中悬停',
+    angle:-.34,elevation:.23,stride:2.8,impactClip:8,
+    // Leave room for the guns beyond the lower wingtips. Use three copies
+    // until the battlefield mesh replaces this articulated assembly.
+    formation:[[0,1.78],[-2.34,-1.42],[2.34,-1.42]],
+    clips:[
+      reaperClip('待机','stand','Stand'),reaperClip('跑动','walk','Walk'),
+      reaperClip('双枪','attack','Attack'),reaperClip('投弹','spell','Spell'),
+      {...reaperClip('越崖','jump','Jump Start','Jump','Jump End'),spread:true},
+      flightClip('升空','lift'),flightClip('悬停','hover'),flightClip('俯射','strafe'),
+      flightClip('对空','intercept',2),flightClip('回收','recall'),
+      reaperClip('备用待机','stand01','Stand 01'),reaperClip('闲置','fidget','Fidget'),
+      reaperClip('出舱','unload','Unload','Unload End'),
+      reaperClip('狙杀','silentkill','Death Silentkill'),reaperClip('普通阵亡前段','death','Death')
+    ]
+  },
+  scv:{
+    title:'SCV 工程车',call:'SCV',serial:'01B',type:'人族',role:'履带式维修机',gear:'右钻左钳',
+    models:{high:'assets/units/sc2_scv/01/SCV-01-High.glb',low:'assets/units/sc2_scv/01/SCV-01-Low.glb'},
+    art:'docs/units/sc2_scv/SCV-01B-Turnaround.png',sheet:'SCV 01B　/　装配与多视图',
+    angle:-.52,elevation:.22,stride:9.36*.999,impactClip:5,
+    clips:[
+      scvClip('待机','stand','Stand',2),
+      scvClip('行驶','walk','Walk',.999),
+      scvClip('作业','work','Work',1.333),
+      scvClip('抱矿','mineral','Walk Gather',.999,'mineral'),
+      scvClip('运瓦斯','gas','Walk Gather',.999,'gas'),
+      scvClip('近战','attack','Attack',.999,'',.43),
+      scvClip('闲置','fidget','Fidget',2.999),
+      scvClip('阵亡','death','Death 03',3.45)
+    ]
   },
   anvil:{
     title:'铁卫·砧式',call:'ANVIL',serial:'07',type:'人族',role:'重型步行机甲',gear:'近战冲击',

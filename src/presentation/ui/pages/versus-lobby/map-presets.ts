@@ -10,11 +10,11 @@ export type MapPreset = {
 
 export const MAP_PRESETS: readonly MapPreset[] = [
   {
-    id: 'training',
-    name: '原训练矿区',
-    tag: '1v1 标准对抗',
-    players: '2 出生点（西南 vs 东北）',
-    brief: '对称双矿盆地，主矿与高能瓦斯泉紧贴指挥中心，中路与侧翼分布分矿与环形岩障。',
+    id: 'ashes',
+    name: '训练场 · 灰烬之地',
+    tag: '64×64 双人白盒训练场',
+    players: '2 出生点（东南 vs 西北）',
+    brief: '源自经典 64×64 双人小地图地形，保持三维坐标白盒；双主矿连接中央高地台地、对称坡口与可越崖岩壁。',
   },
   {
     id: 'coastal',

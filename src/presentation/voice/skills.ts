@@ -18,4 +18,10 @@ const firebat:SkillTransition = (before,after)=>{
   if (from.mode==='vent' && to.mode!=='vent') return 'skillReady'
 }
 
-export const skillTransitions:Partial<Record<Kind,SkillTransition>> = {firebat}
+// Only the transition into actual treatment can trigger a radio line.
+const medic:SkillTransition = (before,after)=>{
+  if ((before.energy ?? 0) >= 1 && (after.energy ?? 1) < 1 &&
+      (before.healingTarget !== undefined || after.healingTarget !== undefined)) return 'skillExhausted'
+  if (before.healingTarget === undefined && after.healingTarget !== undefined) return 'skillStart'
+}
+export const skillTransitions:Partial<Record<Kind,SkillTransition>> = {firebat,medic}

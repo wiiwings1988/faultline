@@ -3,6 +3,7 @@ import * as T from 'three'
 import {GLTFExporter} from 'three/addons/exporters/GLTFExporter.js'
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import {buildActor,durations} from './actor.mjs'
+import {paintArmour} from './enamel.mjs'
 import {writeLegParts} from './leg-parts.mjs'
 import {EFFECT_SPAN} from './fx.mjs'
 import {keyframes,sampleRate} from './clips.mjs'
@@ -37,6 +38,7 @@ async function build(level){
   const {simplifyActor}=await import('./low.mjs')
   simplifyActor(actor)
  }
+ paintArmour(root)
  actor.team(0x1354ff)
  const clips=keyframes(actor)
  prune(root)

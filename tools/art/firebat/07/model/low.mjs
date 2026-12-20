@@ -162,7 +162,7 @@ function shinDetails(materials, meshes) {
   return parts
 }
 
-function reduce(meshes, budget, materials) {
+export function reduce(meshes, budget, materials) {
   const fixed = materials ? shinDetails(materials,meshes) : null
 
   const points = new Map(), parts = [], u = new T.Vector3(), v = new T.Vector3()

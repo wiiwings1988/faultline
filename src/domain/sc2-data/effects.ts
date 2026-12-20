@@ -1,6 +1,7 @@
 // PLACEHOLDER_SC2: Universal SC2 CValidator, CEffect (Damage, Set, Switch, Persistent, EnumArea, LaunchMissile),
 // 20 Hz deterministic projectile flight queue, timed multi-shot salvo scheduler, and CAbilEffectInstant executor.
 import type { Actor } from '../actor.ts'
+import { medicArmor } from '../medic.ts'
 import { distance } from '../path.ts'
 import { D, HZ, type DamageKind, type DeathType, type Pos } from '../shared.ts'
 import { SC2_TERRAN_STATS, isSc2Kind } from '../../units/sc2-terran.ts'
@@ -52,6 +53,7 @@ export function actorAttributes(target: Actor): readonly string[] {
   }
   if (isSc2Kind(target.kind)) return SC2_TERRAN_STATS[target.kind].attributes
   if (target.kind === 'firebat') return ['Armored', 'Biological']
+  if (target.kind === 'medic') return ['Light', 'Biological']
   return D[target.kind].building ? ['Armored', 'Mechanical', 'Structure'] : ['Armored', 'Mechanical']
 }
 
@@ -65,6 +67,7 @@ export function effectiveTargetArmor(
     if (target.armorDebuffTicks > 0) arm -= 3
     return arm
   }
+  if (target.kind === 'medic') return medicArmor(target, world.upgrades)
   if (!isSc2Kind(target.kind)) return target.kind === 'firebat' ? 1 : 0
   const spec = SC2_TERRAN_STATS[target.kind]
   let arm = spec.armor
@@ -514,9 +517,12 @@ export class Sc2EffectExecutor {
     }
     if (!instantPairs.length) return {handled: false, fired: false}
 
+    const freeTech = team === 0 && Boolean(this.world.cheats?.freeTech)
+    const freeCast = team === 0 && Boolean(this.world.cheats?.freeCast)
+    const godMode = team === 0 && Boolean(this.world.cheats?.godMode)
     const firstAbil = SC2_GAMEDATA.abilities[instantPairs[0].abilId]!
     const reqCheck = this.teamCatalogs[team].evalRequirement(firstAbil.requirement, ownedXmlUnits)
-    if (!reqCheck.allowed) {
+    if (!freeTech && !reqCheck.allowed) {
       return {
         handled: true,
         fired: false,
@@ -528,14 +534,14 @@ export class Sc2EffectExecutor {
     for (const {caster, abilId} of instantPairs) {
       const abil = SC2_GAMEDATA.abilities[abilId]!
       const state = caster.sc2Data!
-      if ((state.abilCooldownGameSec.get(abilId) ?? 0) > 0) continue
+      if (!freeCast && (state.abilCooldownGameSec.get(abilId) ?? 0) > 0) continue
       // SC2 Vital.Life costs are strictly non-lethal (hp must remain > 0)
-      if (abil.costLife > 0 && caster.hp <= abil.costLife) continue
-      if (abil.costEnergy > 0 && caster.energy < abil.costEnergy) continue
+      if (!godMode && abil.costLife > 0 && caster.hp <= abil.costLife) continue
+      if (!freeCast && abil.costEnergy > 0 && caster.energy < abil.costEnergy) continue
 
-      if (abil.costLife > 0) caster.hp -= abil.costLife
-      if (abil.costEnergy > 0) caster.energy -= abil.costEnergy
-      if (abil.cooldown > 0) {
+      if (!godMode && abil.costLife > 0) caster.hp -= abil.costLife
+      if (!freeCast && abil.costEnergy > 0) caster.energy -= abil.costEnergy
+      if (!freeCast && abil.cooldown > 0) {
         state.abilCooldownGameSec.set(abilId, abil.cooldown)
         caster.abilityCds.set(abil.engineKey, Math.round((abil.cooldown / SC2_FASTER) * HZ))
       }
@@ -571,7 +577,7 @@ export class Sc2EffectExecutor {
         if (eff.noKillCredit) selfVictim.noKillCredit = true
         selfVictim.barrierTicks = 0
         selfVictim.barrierHp = 0
-        selfVictim.accumulateDamage(selfVictim.hp + selfVictim.shields + 999, 'explosive', eff.deathType ?? 'disintegrate')
+        selfVictim.accumulateDamage(selfVictim.hp + selfVictim.shields + 999, 'explosive', eff.deathType ?? 'disintegrate', true)
       }
       return
     }
@@ -619,8 +625,13 @@ export class Sc2EffectExecutor {
         victim.abilityCds.set('barrier', 32 * HZ)
       }
 
+      const prevDmg = victim.damage
+      const totalVitals = victim.hp + victim.shields
       victim.accumulateDamage(finalDmg, cause, deathType)
-      if (victim.team === 0 && this.world.tick - this.lastHurtAlert > 7 * HZ) {
+      if (attacker.team === victim.team && prevDmg < totalVitals && victim.damage >= totalVitals) {
+        victim.noKillCredit = true
+      }
+      if (victim.team === 0 && attacker.team !== 0 && !victim.godMode && this.world.tick - this.lastHurtAlert > 7 * HZ) {
         this.world.emit('hurt', victim)
         this.lastHurtAlert = this.world.tick
       }
@@ -655,9 +666,12 @@ export class Sc2EffectExecutor {
       const friendlySplash = eff.id.startsWith('CrucioShockCannon')
       for (const other of this.world.actors) {
         if ((!eff.excludeOuter && other === primary) || other.hp <= 0 || other.team === 2 || other.garrisonId !== undefined) continue
-        if (!friendlySplash && other.team === attacker.team) continue
+        if (!friendlySplash && other.team === attacker.team && other !== primary) continue
         if (eff.searchFilters) {
-          if (!matchesTargetFilters(eff.searchFilters, attacker.team, other, this.world, attacker.id)) continue
+          const filtersToCheck = other === primary && eff.excludeOuter
+            ? {...eff.searchFilters, excluded: eff.searchFilters.excluded.filter(x => x !== 'Player' && x !== 'Ally')}
+            : eff.searchFilters
+          if (!matchesTargetFilters(filtersToCheck, attacker.team, other, this.world, attacker.id)) continue
         } else if (other.flying !== primary.flying) {
           continue
         }

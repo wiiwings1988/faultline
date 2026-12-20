@@ -1,19 +1,30 @@
 import * as T from 'three'
-import {D, findOpenGeyser, isGasExtractorKind, isOnSc2Creep, siteAllowed, hasRelief} from '../../domain/shared.ts'
+import {D, MEDIC, findOpenGeyser, isGasExtractorKind, isOnSc2Creep, siteAllowed, hasRelief} from '../../domain/shared.ts'
 import {SC2_ABILITIES, isSc2ProtossKind, isSc2ZergKind} from '../../units/sc2-terran.ts'
 import {RENDER_ORDER} from '../render-order.mjs'
 import {PushGuide} from './push-guide.mjs'
+import {OrderFeedbackRig} from './selection-rings.mjs'
+
+const UTILITY_AOE_ABILITIES = new Set(['scanner_sweep', 'blinding_cloud', 'guardian_shield'])
 
 function ribbon(a, b, r, color) {
   const d = b.clone().sub(a)
   const len = Math.max(0.1, d.length())
-  const mesh = new T.Mesh(
-    new T.CylinderGeometry(r, r, len, 6),
-    new T.MeshBasicMaterial({color, transparent: true, depthWrite: false, blending: T.AdditiveBlending}),
+  const dir = d.normalize()
+  const group = new T.Group()
+  group.position.lerpVectors(a, b, .5)
+  group.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), dir)
+  const outer = new T.Mesh(
+    new T.CylinderGeometry(r, r, len, 8),
+    new T.MeshBasicMaterial({color, transparent: true, depthWrite: false, toneMapped: false, blending: T.AdditiveBlending}),
   )
-  mesh.position.lerpVectors(a, b, .5)
-  mesh.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), d.normalize())
-  return mesh
+  const core = new T.Mesh(
+    new T.CylinderGeometry(r * 0.36, r * 0.36, len, 6),
+    new T.MeshBasicMaterial({color: 0xffffff, transparent: true, depthWrite: false, toneMapped: false, blending: T.AdditiveBlending}),
+  )
+  group.add(outer, core)
+  group.userData.mats = [outer.material, core.material]
+  return group
 }
 
 function release(node) {
@@ -39,10 +50,11 @@ function fitRing(mesh, heightAt) {
 /** Short-lived combat & SC2 weapon/ability visuals anchored in space and aged in match time. */
 export class Effects {
   active = []
-  constructor(scene, groundHeightAt = () => 0, onSc2Event = null) {
+  constructor(scene, groundHeightAt = () => 0, onSc2Event = null, onHeroBlast = null) {
     this.scene = scene
     this.groundHeightAt = groundHeightAt
     this.onSc2Event = onSc2Event
+    this.onHeroBlast = onHeroBlast
   }
 
   #pushItem(item) {
@@ -71,6 +83,9 @@ export class Effects {
 
     // --- Legacy Faultline Classic / Training Archetypes Only ---
     const mine = f.type === 'mine', blast = f.type === 'blast', ready = f.type === 'ready'
+    if (blast && f.tx === undefined && this.onHeroBlast?.(f.x, floor + 14, f.y, Math.max(0.85, (f.radius ?? 28) / 28), t)) {
+      return
+    }
     let mesh
     if (f.tx !== undefined) {
       const b = new T.Vector3(f.tx, endFloor + 15, f.ty)
@@ -99,7 +114,12 @@ export class Effects {
       if (step) {
         step(u)
       } else {
-        mesh.material.opacity = 1 - u * u
+        const op = 1 - u * u
+        if (mesh.userData.mats) {
+          for (const m of mesh.userData.mats) m.opacity = op
+        } else if (mesh.material) {
+          mesh.material.opacity = op
+        }
         if (size) mesh.scale.setScalar(size * (.2 + u))
         if (ready) fitRing(mesh, this.groundHeightAt)
       }
@@ -124,6 +144,7 @@ export class Guides {
     this.scene = scene
     this.sc2 = sc2Factory
     this.push = new PushGuide(scene)
+    this.orderRig = new OrderFeedbackRig(scene)
     this.lines.renderOrder = RENDER_ORDER.GROUND_GUIDE
     scene.add(this.lines)
     this.disc = new T.Mesh(
@@ -231,18 +252,24 @@ export class Guides {
     const n = this.relief ? Math.max(64, Math.ceil(Math.PI * r / 4)) : 64
     this.line(Array.from({length: n + 1}, (_, i) => [p.x + r * Math.cos(i * 2 * Math.PI / n), p.y + r * Math.sin(i * 2 * Math.PI / n)]), color)
   }
-  draw({mode, cursor, selection, frame}, ping, heightAt, time) {
+  hasActivePings() {
+    return this.orderRig.hasActivePings()
+  }
+  draw({mode, cursor, selection, frame, scenario, playerRace}, ping, heightAt, time, nowSec = time, poses = null) {
     this.heightAt = heightAt
     this.relief = hasRelief(frame.map)
     this.n = 0
     this.disc.visible = false
     this.gridPad.visible = false
     let usedHoloPreview = false
+    const race = scenario === 'sc2' ? (frame.playerRace ?? playerRace ?? 'terran') : 'terran'
+    const rallyPoints = []
+    let aoe = null
     for (const e of selection) if (e.rally) {
       const dx = e.rally.x - e.x, dz = e.rally.y - e.y
       const n = this.relief ? Math.max(1, Math.ceil(Math.hypot(dx, dz) / 8)) : 1
-      this.line(Array.from({length: n + 1}, (_, i) => [e.x + dx * i / n, e.y + dz * i / n]), 0x2f87bf)
-      this.circle(e.rally, 12, 0x137cc3)
+      this.line(Array.from({length: n + 1}, (_, i) => [e.x + dx * i / n, e.y + dz * i / n]), 0x3aa8e8)
+      rallyPoints.push(e.rally)
     }
     // Render active Liberator Defender Circles & Orbital Scanner Sweeps (with rotating radar arm!)
     for (const e of frame.entities) {
@@ -259,12 +286,11 @@ export class Guides {
         }
       }
     }
-    if (ping) this.circle(ping, 7 + 28 * ping.age, ping.bad ? 0xf44923 : 0x088954)
     if (cursor && mode.startsWith('build:')) {
       const kind = mode.slice(6), r = D[kind].r
       const snappedGeyser = isGasExtractorKind(kind) ? findOpenGeyser(cursor, frame.entities) : undefined
       const previewPos = snappedGeyser ?? cursor
-      const allowed = siteAllowed(kind, cursor, frame.entities, 0, frame.map, frame.creep)
+      const allowed = siteAllowed(kind, cursor, frame.entities, 0, frame.map, frame.creep, Boolean(frame.cheats?.mapRevealed), frame.lingeringSight)
       const color = allowed ? 0x098758 : 0xcf2a19
       // Show friendly Pylon power fields when placing Protoss structures!
       if (isSc2ProtossKind(kind) && kind !== 'sc2_nexus' && kind !== 'sc2_pylon' && kind !== 'sc2_assimilator') {
@@ -293,13 +319,18 @@ export class Guides {
       }
       if (kind === 'sc2_pylon') this.circle(previewPos, 212, 0x38d0ff)
       if (kind === 'sc2_bunker') this.circle(previewPos, 6 * 32, color)
+    } else if (mode === 'heal') {
+      for (const e of selection) {
+        if (e.kind === 'medic' && e.team === 0) this.circle(e, MEDIC.range, 0x76e4da)
+      }
     } else if (cursor && mode.startsWith('ability:')) {
       const ab = SC2_ABILITIES[mode.slice(8)]
-      if (ab?.radius) this.circle(cursor, ab.radius, 0x45c8ff)
-      else if ((mode === 'ability:land_building' || mode === 'ability:root_crawler') && selection[0]) {
+      if (ab?.radius) {
+        aoe = {pos: cursor, radius: ab.radius, offensive: !UTILITY_AOE_ABILITIES.has(ab.id)}
+      } else if ((mode === 'ability:land_building' || mode === 'ability:root_crawler') && selection[0]) {
         const kind = selection[0].kind, r = D[kind].r
         const others = frame.entities.filter(a => a.id !== selection[0].id)
-        const ok = siteAllowed(kind, cursor, others, 0, frame.map, frame.creep) &&
+        const ok = siteAllowed(kind, cursor, others, 0, frame.map, frame.creep, Boolean(frame.cheats?.mapRevealed), frame.lingeringSight) &&
           (mode !== 'ability:root_crawler' || isOnSc2Creep(cursor, others, frame.creep))
         usedHoloPreview = this.#syncHoloPreview(kind, cursor, ok, time)
         if (!usedHoloPreview) {
@@ -319,12 +350,24 @@ export class Guides {
     if (!usedHoloPreview && this.#previewKind) {
       this.#clearHoloPreview()
     }
+    this.orderRig.update({
+      ping,
+      race,
+      nowSec,
+      time,
+      heightAt,
+      relief: this.relief,
+      poses: poses ?? frame.entities,
+      rallyPoints,
+      aoe,
+    })
     this.push.draw(selection, mode === 'push' ? cursor : null, time, heightAt)
     for (const line of this.lines.children.slice(this.n)) line.visible = false
   }
   dispose() {
     this.#clearHoloPreview()
     this.push.dispose()
+    this.orderRig.dispose()
     release(this.disc)
     release(this.gridPad)
     for (const line of [...this.lines.children]) release(line)

@@ -32,6 +32,12 @@ class FirebatView {
 
   get ventTail() { return this.#exhaust.ventTail }
 
+  healingPoint(out) {
+    // The detached Chassis pivot is at the belt. Aim between the pauldrons.
+    out.set(0,.63,0).applyMatrix4(this.#suit.pose.chest.matrixWorld)
+    return this.#suit.mesh.localToWorld(out)
+  }
+
   /** @param {import('../../../domain/shared.ts').Entity} entity @param {number} timeSeconds
    * @param {(x:number,z:number)=>{x:number,z:number,gust:number}|undefined} [windAt] */
   update(entity,timeSeconds,windAt) {

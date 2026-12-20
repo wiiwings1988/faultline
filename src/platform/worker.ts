@@ -47,6 +47,7 @@ class MatchClock {
         r.rosterMode ?? 'custom',
         r.playerRace ?? 'terran',
         r.aiRace ?? 'terran',
+        r.aiProfile ?? 'full',
       )
       this.plan = new ProductionPlan()
       this.advance(0)
@@ -55,7 +56,15 @@ class MatchClock {
       if (this.rate > 0) this.sim.debugDeath(r.ids, r.cause, r.deathType)
     }
     else if (r.type === 'debug-marine') {
-      if (this.rate > 0) this.sim.debugMarine(r.team, r.at, r.kind)
+      if (this.rate > 0) this.sim.debugMarine(r.team, r.at, r.kind, r.count)
+    }
+    else if (r.type === 'debug-ai') {
+      this.sim.debugAi(r.action)
+      this.advance(0)
+    }
+    else if (r.type === 'debug-cheat') {
+      this.sim.debugCheat(r.code)
+      this.advance(0)
     }
     else if (r.type === 'surrender') {
       this.sim.surrender(0)

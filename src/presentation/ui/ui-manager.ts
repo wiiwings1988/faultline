@@ -1,14 +1,15 @@
 import type {StyleHandle} from '../../application/contracts.ts'
 import type {
-  MapId, RosterMode, Scenario, SkinMode, VoiceLang,
+  HotkeyPreset, MapId, RosterMode, Scenario, SkinMode, VoiceLang,
 } from '../../domain/shared.ts'
 import type {ConsoleView} from '../console.ts'
 import {stamps} from '../hud/glyphs.ts'
 import {DEFAULT_UI_PAGES} from './registry.ts'
 import {renderGuideModal} from './shared/guide-modal.ts'
+import {renderSettingsModal} from './shared/settings-modal.ts'
 import {installV19Foundry} from './shared/v19-foundry.ts'
 import type {
-  LocalMapSummary, MainMenuWeather, RaceId, UIPage, UIPageContext, UIPageDescriptor, UIPageId, UIPageModule, UIServices, UISharedState,
+  AssetLoadPolicy, LocalMapSummary, MainMenuWeather, RaceId, UIPage, UIPageContext, UIPageDescriptor, UIPageId, UIPageModule, UIServices, UISharedState,
 } from './types.ts'
 
 const MAIN_MENU_WEATHERS: readonly MainMenuWeather[] = ['clear', 'rain', 'snow', 'wind', 'sand']
@@ -34,6 +35,8 @@ export type UIManagerInit = {
   initialAiRace?: RaceId
   initialSkin?: SkinMode
   initialLang?: VoiceLang
+  initialHotkeyPreset?: HotkeyPreset
+  initialAssetLoadMode?: AssetLoadPolicy
   initialMenuWeather?: MainMenuWeather
   pages?: readonly UIPageDescriptor[]
 }
@@ -70,15 +73,18 @@ export class UIManager {
 
     const initialSkin = init.initialSkin ?? 'custom'
     this.state = {
-      selectedMap: init.initialMap ?? 'training',
+      selectedMap: init.initialMap === 'training' || !init.initialMap ? 'ashes' : init.initialMap,
       scenario: init.initialScenario ?? 'sc2',
       rosterMode: initialSkin === 'sc2' ? 'sc2' : 'custom',
       playerRace: init.initialRace ?? 'terran',
       aiRace: init.initialAiRace ?? 'terran',
       skinMode: initialSkin,
       voiceLang: init.initialLang ?? 'zh',
+      hotkeyPreset: init.initialHotkeyPreset ?? 'grid',
+      assetLoadMode: init.initialAssetLoadMode ?? 'full',
       campaignRace: 'terran',
       guideOpen: false,
+      settingsOpen: false,
       busy: false,
       lobbyNotice: '支持导入星际原版 SCM / SCX 与 JSON 地图（64–256 格，自动生成三维高台、矿点与气泉）',
       lobbyError: false,
@@ -137,12 +143,13 @@ export class UIManager {
 
     if (sync?.scenario) this.state.scenario = sync.scenario
     if (sync?.map && (sync.map !== 'local' || this.state.localMap)) {
-      this.state.selectedMap = sync.map
+      this.state.selectedMap = sync.map === 'training' ? 'ashes' : sync.map
     }
     if (pageId === 'main-menu' && this.currentId && this.currentId !== 'main-menu' && !this.lockedMenuWeather) {
       this.state.mainMenuWeather = pickRandomMainMenuWeather(this.state.mainMenuWeather)
     }
     this.state.guideOpen = false
+    this.state.settingsOpen = false
     this.state.busy = false
     this.hoverButton = undefined
 
@@ -208,12 +215,14 @@ export class UIManager {
     rosterMode?: RosterMode,
     playerRace?: RaceId,
     aiRace?: RaceId,
+    hotkeyPreset?: HotkeyPreset,
   ): void {
     const patch: Partial<UISharedState> = {skinMode, voiceLang}
     if (scenario) patch.scenario = scenario
     if (rosterMode) patch.rosterMode = rosterMode
     if (playerRace) patch.playerRace = playerRace
     if (aiRace) patch.aiRace = aiRace
+    if (hotkeyPreset) patch.hotkeyPreset = hotkeyPreset
     this.patchState(patch)
   }
 
@@ -247,7 +256,12 @@ export class UIManager {
       toggleGuide: force => {
         const next = force ?? !this.state.guideOpen
         this.services.playSound(next ? 'popup' : 'click')
-        this.patchState({guideOpen: next})
+        this.patchState({guideOpen: next, ...(next ? {settingsOpen: false} : {})})
+      },
+      toggleSettings: force => {
+        const next = force ?? !this.state.settingsOpen
+        this.services.playSound(next ? 'popup' : 'click')
+        this.patchState({settingsOpen: next, ...(next ? {guideOpen: false} : {})})
       },
     }
   }
@@ -280,7 +294,16 @@ export class UIManager {
   }
 
   private renderOverlays(): void {
-    this.overlayMount.innerHTML = renderGuideModal(this.state.guideOpen)
+    this.overlayMount.innerHTML =
+      renderSettingsModal(
+        this.state.settingsOpen,
+        this.state.hotkeyPreset,
+        this.state.voiceLang,
+        this.services.isMuted(),
+        this.state.assetLoadMode,
+        this.state.settingsOpen ? this.services.getCacheStatus?.() : undefined,
+      ) +
+      renderGuideModal(this.state.guideOpen, this.state.hotkeyPreset)
   }
 
   private bindGlobalShellEvents(): void {
@@ -302,7 +325,13 @@ export class UIManager {
     }, opts)
 
     this.shellRoot.addEventListener('click', e => {
-      const btn = (e.target as Element).closest<HTMLButtonElement>('button:not(:disabled)')
+      const target = e.target as Element
+      if (target.classList.contains('shell-guide-backdrop') && !this.state.busy) {
+        this.services.playSound('click')
+        this.patchState({guideOpen: false, settingsOpen: false})
+        return
+      }
+      const btn = target.closest<HTMLButtonElement>('button:not(:disabled)')
       if (!btn || this.state.busy) return
 
       const navTarget = btn.dataset.uiNav as UIPageId | undefined
@@ -318,12 +347,46 @@ export class UIManager {
       if (cmd === 'toggle-guide') {
         const next = !this.state.guideOpen
         this.services.playSound(next ? 'popup' : 'click')
-        this.patchState({guideOpen: next})
+        this.patchState({guideOpen: next, ...(next ? {settingsOpen: false} : {})})
+        return
+      }
+      if (cmd === 'toggle-settings') {
+        const next = !this.state.settingsOpen
+        this.services.playSound(next ? 'popup' : 'click')
+        this.patchState({settingsOpen: next, ...(next ? {guideOpen: false} : {})})
+        return
+      }
+      if (cmd === 'set-hotkey-preset') {
+        const nextPreset: HotkeyPreset = btn.dataset.preset === 'standard' ? 'standard' : 'grid'
+        this.services.setHotkeyPreset(nextPreset)
+        this.services.playSound('click')
+        this.patchState({hotkeyPreset: nextPreset})
+        return
+      }
+      if (cmd === 'set-asset-load-mode') {
+        const nextMode: AssetLoadPolicy = btn.dataset.loadMode === 'stream' ? 'stream' : 'full'
+        this.services.setAssetLoadMode?.(nextMode)
+        this.services.playSound('click')
+        this.patchState({assetLoadMode: nextMode})
+        return
+      }
+      if (cmd === 'cache-full-client') {
+        this.services.playSound('click')
+        this.services.requestFullClientCache?.()
+        this.renderOverlays()
+        return
+      }
+      if (cmd === 'toggle-voice-lang') {
+        const nextLang: VoiceLang = this.state.voiceLang === 'zh' ? 'en' : 'zh'
+        this.services.setVoiceLang(nextLang)
+        this.services.playSound('click')
+        this.patchState({voiceLang: nextLang})
         return
       }
       if (cmd === 'toggle-mute') {
         this.services.toggleMute()
         this.services.playSound('click')
+        this.renderOverlays()
         if (this.currentPage && this.currentId) {
           this.currentPage.onStateChange?.(this.createContext(this.currentId))
         }
@@ -333,10 +396,10 @@ export class UIManager {
     window.addEventListener('keydown', e => {
       if (!this.isOutOfGame || e.isComposing) return
       if (e.key === 'Escape') {
-        if (this.state.guideOpen) {
+        if (this.state.settingsOpen || this.state.guideOpen) {
           e.preventDefault()
           this.services.playSound('click')
-          this.patchState({guideOpen: false})
+          this.patchState({guideOpen: false, settingsOpen: false})
         } else if (this.currentId && this.currentId !== 'main-menu' && !this.state.busy) {
           e.preventDefault()
           this.services.playSound('nav')

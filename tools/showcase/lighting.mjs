@@ -96,11 +96,22 @@ export class Lighting {
     const floor=this.floor=new T.Mesh(geometry,deck())
     const shade=this.shade=new T.Mesh(geometry,new T.ShadowMaterial({opacity:.68,depthWrite:false}))
     floor.material.uniforms.radius.value=field?r*.58:firebat?1.96:1.12
+    this.singleExtent=r
+    this.singleRadius=floor.material.uniforms.radius.value
     floor.material.uniforms.many.value=Number(field)
     shade.receiveShadow=true
     floor.renderOrder=-3
     shade.renderOrder=-2
     scene.add(floor,shade)
+  }
+  setPaired(active){
+    if(!!this.paired===active)return
+    this.paired=active
+    const extent=active?5.3:this.singleExtent
+    const camera=this.sun.shadow.camera
+    Object.assign(camera,{left:-extent,right:extent,bottom:-extent,top:extent})
+    camera.updateProjectionMatrix()
+    this.floor.material.uniforms.radius.value=active?3.55:this.singleRadius
   }
   dispose(){
     this.sun.shadow.dispose()

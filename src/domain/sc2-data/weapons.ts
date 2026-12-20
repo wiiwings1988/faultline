@@ -2,7 +2,8 @@
 // (TurnToArc -> DamagePoint -> Effect / LaunchMissile / Persistent -> Cancellable Backswing).
 import type { Actor } from '../actor.ts'
 import { distance } from '../path.ts'
-import { D, HZ, military, type DamageKind, type Pos } from '../shared.ts'
+import { D, HZ, REAPER_AIR_RANGE, military, type DamageKind, type Pos } from '../shared.ts'
+import { SC2_SCALE } from '../../units/sc2-terran.ts'
 import {
   SC2_GAMEDATA, type Sc2UnitData, type Sc2WeaponData,
 } from '../../units/sc2-gamedata.generated.ts'
@@ -16,10 +17,34 @@ import type { Sc2TeamCatalog } from './team-catalog.ts'
 
 type WorldRef = Sc2WorldHost<Actor>
 
+// Flight changes the existing weapon's reach and filters against air only.
+// Use one slot for the period, attack sequence and infantry damage upgrades.
+// The twin cannon effect is strictly the presentation cue, not a second hit.
+export const REAPER_WING_EFFECT = 'TwinGatlingCannons'
+const pistol = SC2_GAMEDATA.weapons.P38ScytheGuassPistol
+const wingCannon: Sc2WeaponData = {
+  ...pistol,
+  range: REAPER_AIR_RANGE / SC2_SCALE,
+  targetFilters: {...pistol.targetFilters, layer: 'air', required: ['Air', 'Visible']},
+}
+
+function weaponForSlot(attacker: Actor, slot: Sc2WeaponSlotState, air: boolean): Sc2WeaponData {
+  const weapon = SC2_GAMEDATA.weapons[slot.weaponId]
+  return air && attacker.flying && attacker.kind === 'sc2_reaper' &&
+    attacker.garrisonId === undefined && weapon === pistol ? wingCannon : weapon
+}
+
+function effectiveRange(weapon: Sc2WeaponData, cat: Sc2TeamCatalog | undefined): number {
+  return weapon === wingCannon || !cat ? weapon.range : cat.weaponRange(weapon.id)
+}
+
 function targetRadiusWorld(target: Actor): number {
   if (target.sc2Data) {
     const u = SC2_GAMEDATA.units[target.sc2Data.unitId]
-    if (u) return gridToWorld(u.radius)
+    if (u) {
+      const xmlR = gridToWorld(u.radius)
+      return D[target.kind].building ? Math.max(xmlR, D[target.kind].r) : xmlR
+    }
   }
   return D[target.kind].r
 }
@@ -151,7 +176,24 @@ export class Sc2WeaponRuntime {
     soldier.x = bunker.x
     soldier.y = bunker.y
 
-    const target = this.acquireTarget(
+    const explicit = bunker.order?.action === 'attack'
+    let target = explicit ? this.world.find(bunker.order?.target) : undefined
+    if (explicit && (!target || target.id === bunker.id || !this.world.canTarget(soldier.team, target))) {
+      bunker.finish()
+      target = undefined
+    }
+    if (target) {
+      const checkPicked = this.pickWeaponSlot(soldier, target)
+      if (!checkPicked) {
+        target = undefined
+      } else {
+        const catCheck = (soldier.team === 0 || soldier.team === 1) ? this.teamCatalogs[soldier.team] : undefined
+        const maxRange = gridToWorld(effectiveRange(checkPicked.weapon, catCheck) + bonusRangeGrids)
+        const edge = distance(bunker, target) - D[bunker.kind].r - targetRadiusWorld(target)
+        if (edge > maxRange) target = undefined
+      }
+    }
+    target ??= this.acquireTarget(
       soldier,
       unit,
       bunker,
@@ -236,12 +278,12 @@ export class Sc2WeaponRuntime {
 
     // 1. Advance active preswing / backswing phases
     for (const slot of state.weapons) {
-      const weapon = SC2_GAMEDATA.weapons[slot.weaponId]
+      const weapon = weaponForSlot(e, slot, slot.aimAir)
       if (!weapon) continue
 
       if (slot.phase === 'preswing') {
         const tgt = this.world.find(slot.targetId)
-        const baseRange = cat ? cat.weaponRange(weapon.id) : weapon.range
+        const baseRange = effectiveRange(weapon, cat)
         const maxSlopWorld = gridToWorld(baseRange + weapon.rangeSlop)
         if (
           !tgt ||
@@ -284,7 +326,7 @@ export class Sc2WeaponRuntime {
 
     // 2. Acquire or validate target
     let target: Actor | undefined = explicit ? this.world.find(order.target) : undefined
-    if (explicit && (!target || !this.world.canTarget(e.team, target))) {
+    if (explicit && (!target || target.id === e.id || !this.world.canTarget(e.team, target))) {
       state.cancelWeaponSwing()
       e.finish()
       return
@@ -336,8 +378,11 @@ export class Sc2WeaponRuntime {
     }
     const {slot, weapon} = picked
     e.focus = target.id
+    // Start deploying the pair on an actual air lock, even on approach.
+    // Swapping back to a ground target must retract them during cooldown.
+    if (e.kind === 'sc2_reaper') slot.aimAir = target.flying
 
-    const rangeGrids = cat ? cat.weaponRange(weapon.id) : weapon.range
+    const rangeGrids = effectiveRange(weapon, cat)
     const rangeWorld = gridToWorld(rangeGrids)
     const minRangeWorld = gridToWorld(weapon.minRange)
     const tgtRadius = targetRadiusWorld(target)
@@ -428,11 +473,12 @@ export class Sc2WeaponRuntime {
     const hasBlueFlame = !!cat && cat.hasXmlUpgrade('HighCapacityBarrels')
     const {style, cause} = shotStyleForWeapon(weapon.id, hasBlueFlame)
     const splashWorld = estimateSplashWorld(weapon)
+    const visualEffect = weapon === wingCannon ? REAPER_WING_EFFECT : weapon.effect
 
     attacker.flash = 4
     slot.targetId = target.id
     slot.aimAir = target.flying
-    this.world.emit('shot', attacker, target, cause, style, splashWorld, weapon.effect)
+    this.world.emit('shot', attacker, target, cause, style, splashWorld, visualEffect)
     void origin
 
     // Brood Lord magazine weapon: spawns 2 timed-life Broodlings alongside BroodlingStrike impact!
@@ -477,7 +523,7 @@ export class Sc2WeaponRuntime {
       target,
       cause,
       wLevel,
-      weapon.effect,
+      visualEffect,
       {style, splashWorld},
     )
   }
@@ -489,7 +535,7 @@ export class Sc2WeaponRuntime {
     const state = attacker.sc2Data
     if (!state) return undefined
     for (const slot of state.weapons) {
-      const weapon = SC2_GAMEDATA.weapons[slot.weaponId]
+      const weapon = weaponForSlot(attacker, slot, target.flying)
       if (!weapon || weapon.hidden) continue
       if (matchesTargetFilters(weapon.targetFilters, attacker.team, target, this.world, attacker.id)) {
         return {slot, weapon}
@@ -544,7 +590,7 @@ export class Sc2WeaponRuntime {
       const picked = this.pickWeaponSlot(attacker, foe)
       if (!picked) continue
       const {weapon} = picked
-      const rangeGrids = (cat ? cat.weaponRange(weapon.id) : weapon.range) + bonusRangeGrids
+      const rangeGrids = effectiveRange(weapon, cat) + bonusRangeGrids
       const rangeWorld = gridToWorld(rangeGrids)
       const minRangeWorld = gridToWorld(weapon.minRange)
       const scanGrids = Math.max(rangeGrids, weapon.minScanRange)

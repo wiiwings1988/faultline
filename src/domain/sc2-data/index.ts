@@ -1,6 +1,6 @@
 // PLACEHOLDER_SC2: Unified runtime coordinator for SC2 XML data-driven units (physics, weapons, effects, buffs, upgrades).
 import type { Actor } from '../actor.ts'
-import type { Pos } from '../shared.ts'
+import { REAPER_VAULT_SPEED_SCALE, type Pos } from '../shared.ts'
 import { SC2_TERRAN_STATS, isSc2Kind } from '../../units/sc2-terran.ts'
 import {
   SC2_GAMEDATA, sc2DataUnitForKind,
@@ -49,7 +49,7 @@ export class Sc2DataRuntime {
     const unit = sc2DataUnitForKind(actor.kind)
     if (!unit) return
     actor.sc2Data = new Sc2ActorRuntimeState(unit)
-    actor.flying = unit.plane === 'air'
+    actor.flying = unit.plane === 'air' || (actor.kind === 'sc2_reaper' && actor.flying)
     if (unit.energyMax > 0) {
       actor.maxEnergy = unit.energyMax
       actor.energy = (actor.team === 0 || actor.team === 1)
@@ -90,7 +90,7 @@ export class Sc2DataRuntime {
     }
     nextState.recomputeModifiers()
     actor.sc2Data = nextState
-    actor.flying = unit.plane === 'air'
+    actor.flying = unit.plane === 'air' || (actor.kind === 'sc2_reaper' && actor.flying)
     if (unit.energyMax > 0 && actor.maxEnergy === 0) {
       actor.maxEnergy = unit.energyMax
       actor.energy = unit.energyStart
@@ -162,6 +162,13 @@ export class Sc2DataRuntime {
     const expired = state.stepBehaviorsAndCooldowns()
     if (expired.includes('Stimpack') || expired.includes('StimpackMarauder')) {
       this.world.emit('ready', e, undefined, 'impact', 'stimpack_end')
+    }
+
+    // New orders, target loss and entering weapon range cannot strand a
+    // ground unit between the two ledges. Cooldowns still tick in flight.
+    if (state.cliffJump) {
+      this.physics.advanceCliffJump(e)
+      return true
     }
 
     const ord = e.order
@@ -240,13 +247,19 @@ export class Sc2DataRuntime {
 
     const baseWalkSpeed = gameSpeedToWorld(actorSpec?.walkAnimMoveSpeed || unit?.speed || 2.25)
     const curWalkSpeed = e.moving && state.currentSpeed > 0
-      ? state.currentSpeed
+      ? state.currentSpeed * (e.kind === 'sc2_reaper' && state.cliffJump ? REAPER_VAULT_SPEED_SCALE : 1)
       : this.physics.effectiveMaxWorldSpeed(e)
     const moveSpeedRatio = baseWalkSpeed > 1 ? Math.max(0.4, Math.min(2.4, curWalkSpeed / baseWalkSpeed)) : 1
 
     const firing = !e.moving && (state.isSwinging || e.flash > 0)
-    const combatReady = !e.moving && Boolean(actorSpec?.hasReadyStance) && state.isCombatReady
-    const aimAir = !e.moving && Boolean(actorSpec?.hasElevationAttack) && state.isAimingAir
+    // The custom Reaper can hold a ready pose across short pursuit steps.
+    // Its air lock follows the current engagement, not the source animation
+    // flags or a stale shot while the pilot has been ordered to retreat.
+    const reaper = e.kind === 'sc2_reaper'
+    const combatReady = state.isCombatReady && (reaper || (!e.moving && Boolean(actorSpec?.hasReadyStance)))
+    const aimAir = reaper
+      ? e.flying && e.focus !== undefined && state.weapons.some(slot => slot.aimAir)
+      : !e.moving && Boolean(actorSpec?.hasElevationAttack) && state.isAimingAir
     const stimmed = state.hasBehavior('Stimpack') || state.hasBehavior('StimpackMarauder') || e.stimTicks > 0
     const shielded = cat ? cat.actorCoverCleared(state.unitId) : false
     const wireframeKey = cat ? cat.actorWireframe(state.unitId) : actorSpec?.wireframe

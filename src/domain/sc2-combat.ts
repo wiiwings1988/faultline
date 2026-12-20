@@ -1,14 +1,20 @@
 import type { Actor } from './actor.ts'
+import { medicArmor } from './medic.ts'
 import type { Movement } from './movement.ts'
 import { distance } from './path.ts'
-import { D, HZ, military, type DamageKind, type DeathType, type Pos } from './shared.ts'
+import { D, HZ, REAPER_AIR_RANGE, inTerranHealingLayer, military, type DamageKind, type DeathType, type Pos } from './shared.ts'
 import {
   SC2_SCALE, SC2_TERRAN_STATS, isSc2Kind, isSc2ZergKind, type Sc2Attribute, type Sc2WeaponSpec,
 } from '../units/sc2-terran.ts'
+import { REAPER_WING_EFFECT } from './sc2-data/weapons.ts'
 import type { World } from './world.ts'
 
 const ALERT_INTERVAL = 7 * HZ
 const ENGAGE_RANGE = 220
+const reaperWingCannon: Sc2WeaponSpec = {
+  ...SC2_TERRAN_STATS.sc2_reaper.weapons[0],
+  id: 'reaper_wing_cannon', name: '飞羽双炮', target: 'air', range: REAPER_AIR_RANGE,
+}
 
 export class Sc2Combat {
   private readonly world: World
@@ -32,10 +38,12 @@ export class Sc2Combat {
   private targetAttributes(target: Actor): readonly Sc2Attribute[] {
     if (isSc2Kind(target.kind)) return SC2_TERRAN_STATS[target.kind].attributes
     if (target.kind === 'firebat') return ['Armored', 'Biological']
+    if (target.kind === 'medic') return ['Light', 'Biological']
     return D[target.kind].building ? ['Armored', 'Mechanical', 'Structure'] : ['Armored', 'Mechanical']
   }
 
   private targetArmor(target: Actor): number {
+    if (target.kind === 'medic') return medicArmor(target, this.world.upgrades)
     if (target.sc2Data) return this.world.sc2Data.armorOf(target) ?? 0
     if (!isSc2Kind(target.kind)) return target.kind === 'firebat' ? 1 : 0
     const spec = SC2_TERRAN_STATS[target.kind]
@@ -90,6 +98,10 @@ export class Sc2Combat {
 
   private pickWeapon(attacker: Actor, target: Actor): {weapon: Sc2WeaponSpec; airSlot: boolean} | null {
     if (!isSc2Kind(attacker.kind)) return null
+    if (attacker.kind === 'sc2_reaper' && attacker.flying && attacker.garrisonId === undefined && target.flying) {
+      // airSlot selects a separate cooldown, which the two wing cannons never get.
+      return {weapon: reaperWingCannon, airSlot: false}
+    }
     const list = SC2_TERRAN_STATS[attacker.kind].weapons
     for (let i = 0; i < list.length; i++) {
       if (this.matchesLayer(list[i], target)) {
@@ -151,6 +163,7 @@ export class Sc2Combat {
 
   private shotStyleFor(attacker: Actor, weapon: Sc2WeaponSpec): string {
     const k = attacker.kind
+    if (weapon === reaperWingCannon) return 'gauss'
     if (k === 'sc2_hellion' || k === 'sc2_hellbat' || k === 'sc2_firebat') {
       const blue = (k === 'sc2_hellion' || k === 'sc2_hellbat') &&
         (attacker.team === 0 || attacker.team === 1) &&
@@ -169,12 +182,18 @@ export class Sc2Combat {
   private dealWeaponHit(attacker: Actor, origin: Pos, weapon: Sc2WeaponSpec, primary: Actor): void {
     const {cause, deathType} = this.deathSpecFor(attacker, weapon, primary)
     const style = this.shotStyleFor(attacker, weapon)
+    const visualEffect = weapon === reaperWingCannon ? REAPER_WING_EFFECT : undefined
     const splashR = weapon.splash?.length ? weapon.splash[weapon.splash.length - 1].radius : undefined
-    this.world.emit('shot', attacker, primary, cause, style, splashR)
+    this.world.emit('shot', attacker, primary, cause, style, splashR, visualEffect)
 
     const hitTarget = (victim: Actor, frac: number) => {
       const dmg = this.computeHitDamage(attacker, weapon, victim, frac)
+      const prevDmg = victim.damage
+      const totalVitals = victim.hp + victim.shields
       victim.accumulateDamage(dmg, cause, deathType)
+      if (attacker.team === victim.team && prevDmg < totalVitals && victim.damage >= totalVitals) {
+        victim.noKillCredit = true
+      }
       if (
         weapon.slows &&
         (attacker.team === 0 || attacker.team === 1) &&
@@ -184,11 +203,11 @@ export class Sc2Combat {
       ) {
         victim.slowTicks = Math.max(victim.slowTicks, Math.round(1.5 * HZ))
       }
-      this.notifyHurt(victim)
+      if (attacker.team !== victim.team) this.notifyHurt(victim)
     }
 
     hitTarget(primary, 1)
-    this.world.emit('hit', primary, undefined, cause)
+    this.world.emit('hit', primary, undefined, cause, undefined, undefined, visualEffect)
 
     // Radial splash (Siege Tank, Planetary Fortress, Thor AA, Liberator AA)
     if (weapon.splash && weapon.splash.length) {
@@ -332,7 +351,7 @@ export class Sc2Combat {
       let patient: Actor | undefined
       let lowestRatio = 1
       for (const ally of this.world.actors) {
-        if (ally.team !== e.team || ally.hp <= 0 || ally.hp >= ally.maxHp || ally.garrisonId !== undefined || ally.flying) continue
+        if (ally.team !== e.team || ally.hp <= 0 || ally.hp >= ally.maxHp || ally.garrisonId !== undefined || !inTerranHealingLayer(ally)) continue
         const attrs = this.targetAttributes(ally)
         if (!attrs.includes('Biological') || D[ally.kind].building) continue
         if (distance(e, ally) > 4.5 * SC2_SCALE) continue
@@ -447,7 +466,7 @@ export class Sc2Combat {
     const order = e.order
     const explicit = order?.action === 'attack'
     let target = explicit ? this.world.find(order.target) : undefined
-    if (explicit && (!target || !this.world.canTarget(e.team, target))) {
+    if (explicit && (!target || target.id === e.id || !this.world.canTarget(e.team, target))) {
       e.finish()
       return
     }
@@ -514,7 +533,7 @@ export class Sc2Combat {
     const order = e.order
     const explicit = order?.action === 'attack'
     let target = explicit ? this.world.find(order.target) : undefined
-    if (explicit && (!target || !this.world.canTarget(e.team, target) || target.flying)) {
+    if (explicit && (!target || target.id === e.id || !this.world.canTarget(e.team, target) || target.flying)) {
       e.finish()
       return
     }
@@ -552,11 +571,17 @@ export class Sc2Combat {
     if (state.firing) e.angle = state.yaw
     if (damage <= 0) return
     const lvlBonus = 1 + 0.12 * this.weaponLevel(e.team, 'infantry')
-    for (const enemy of this.world.actors) {
-      if (enemy.team === e.team || enemy.team === 2 || enemy.hp <= 0 || enemy.flying || enemy.garrisonId !== undefined) continue
-      if (!state.covers(enemy.x - e.x, enemy.y - e.y, D[enemy.kind].r)) continue
-      enemy.accumulateDamage(damage * lvlBonus, 'fire')
-      this.notifyHurt(enemy)
+    for (const victim of this.world.actors) {
+      const isForceAlly = explicit && target !== undefined && victim.id === target.id && victim.id !== e.id
+      if ((victim.team === e.team && !isForceAlly) || victim.team === 2 || victim.hp <= 0 || victim.flying || victim.garrisonId !== undefined) continue
+      if (!state.covers(victim.x - e.x, victim.y - e.y, D[victim.kind].r)) continue
+      const prevDmg = victim.damage
+      const totalVitals = victim.hp + victim.shields
+      victim.accumulateDamage(damage * lvlBonus, 'fire')
+      if (victim.team === e.team && prevDmg < totalVitals && victim.damage >= totalVitals) {
+        victim.noKillCredit = true
+      }
+      if (victim.team !== e.team) this.notifyHurt(victim)
     }
   }
 }

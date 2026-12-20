@@ -20,12 +20,19 @@ import c_17 from '../../../../assets/placeholder-sc2/terran/voices/zh/firebat/at
 import c_18 from '../../../../assets/placeholder-sc2/terran/voices/zh/firebat/move-01.mp3'
 import c_19 from '../../../../assets/placeholder-sc2/terran/voices/zh/firebat/select-01.mp3'
 
+import enterBunker_1 from '../../../../assets/placeholder-sc2/terran/voices/zh/firebat/enterBunker-01.mp3'
+import exitBunker_1 from '../../../../assets/placeholder-sc2/terran/voices/zh/firebat/exitBunker-01.mp3'
+import hurt_1 from '../../../../assets/placeholder-sc2/terran/voices/zh/firebat/hurt-01.mp3'
+
 export default {
   ready: [c_0],
   select: [c_1, c_2, c_3],
   move: [c_4, c_5, c_6],
   attack: [c_7, c_8, c_9],
   repeat: [c_10, c_11],
+  enterBunker: [enterBunker_1],
+  exitBunker: [exitBunker_1],
+  hurt: [hurt_1],
   death: [c_12, c_13],
   stop: [c_14],
   hold: [c_15],

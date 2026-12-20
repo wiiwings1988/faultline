@@ -7,3 +7,9 @@ export const PLACEHOLDER_SC2={
 
 // PLACEHOLDER_SC2. Only the Stand/Walk armature goes to the motion desk.
 export const FIREBAT_REFERENCE='assets/placeholder-sc2/terran/models/firebat.glb'
+
+// PLACEHOLDER_SC2. Offline rig sources only. Never include reference meshes.
+export const REAPER_REFERENCE={
+  live:'assets/placeholder-sc2/terran/models/reaper.glb',
+  death:'assets/placeholder-sc2/terran/models/reaper_death.glb'
+}

@@ -11,12 +11,26 @@ export class Opponent {
   private nextTrain = 9
   private built = 0
   private scoutIndex = 0
+  private startTick = 0
+  private started = false
   private lastKnown: Pos = point(homes[0])
 
+  constructor(initiallyActive = true) {
+    this.started = initiallyActive
+  }
+
+  activateAt(nowTick: number): void {
+    if (!this.started) {
+      this.started = true
+      this.startTick = nowTick
+    }
+  }
+
   think(world: World, orders: Orders): void {
+    if (!this.started) this.activateAt(world.tick)
     const layout=mapLayout(world.map)
-    if(world.map!=='training'&&world.tick===HZ)this.lastKnown=point(layout.homes[0])
-    const t = world.tick / HZ
+    if(world.map!=='training'&&(world.tick-this.startTick)<=HZ)this.lastKnown=point(layout.homes[0])
+    const t = Math.max(0, (world.tick - this.startTick) / HZ)
     const own = world.actors.filter(e => e.team === 1 && e.hp > 0)
     const workers = own.filter(e => e.kind === 'worker')
     const hq = own.find(e => e.kind === 'hq' && e.ready)

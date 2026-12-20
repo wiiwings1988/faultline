@@ -38,6 +38,13 @@ export class VersusLobbyPage implements UIPage {
     this.render()
   }
 
+  resize(): void {
+    const canvas = this.container?.querySelector<HTMLCanvasElement>('.shell-map-canvas')
+    if (canvas && this.ctx) {
+      drawMapPreview(canvas, this.ctx.state.selectedMap, this.ctx.state.localMap?.region)
+    }
+  }
+
   tick(now: number): void {
     if (!this.ctx) return
     this.ctx.services.drawLobbyHangar?.({
@@ -88,6 +95,7 @@ export class VersusLobbyPage implements UIPage {
       if (!viewport || (e.target as Element).closest('button')) return
       e.preventDefault()
       viewport.setPointerCapture(e.pointerId)
+      viewport.dataset.dragging = 'true'
       this.dragging = {x: e.clientX, yaw: this.heroYaw, id: e.pointerId}
     }, opts)
 
@@ -102,6 +110,8 @@ export class VersusLobbyPage implements UIPage {
     const stopDrag = (e: PointerEvent) => {
       if (this.dragging && e.pointerId === this.dragging.id) {
         this.dragging = undefined
+        const viewport = root.querySelector<HTMLElement>('.versus-hero-viewport[data-dragging="true"]')
+        if (viewport) delete viewport.dataset.dragging
       }
     }
     root.addEventListener('pointerup', stopDrag, opts)
@@ -235,6 +245,7 @@ export class VersusLobbyPage implements UIPage {
         aiRace: resolvedAiRace,
         skinMode: launchSkin,
         voiceLang: state.voiceLang,
+        hotkeyPreset: state.hotkeyPreset,
         mapName: state.selectedMap === 'local' && state.localMap ? '本地 · ' + state.localMap.name : undefined,
       })
       await this.ctx.navigate('battle')

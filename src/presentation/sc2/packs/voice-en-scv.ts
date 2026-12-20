@@ -20,6 +20,10 @@ import d_2 from '../../../../assets/placeholder-sc2/terran/voices/en/scv/death-0
 import d_3 from '../../../../assets/placeholder-sc2/terran/voices/en/scv/death-04.mp3'
 import d_4 from '../../../../assets/placeholder-sc2/terran/voices/en/scv/death-05.mp3'
 
+import hurt_1 from '../../../../assets/placeholder-sc2/terran/voices/en/scv/hurt-01.mp3'
+import hurt_2 from '../../../../assets/placeholder-sc2/terran/voices/en/scv/hurt-02.mp3'
+import hurt_3 from '../../../../assets/placeholder-sc2/terran/voices/en/scv/hurt-03.mp3'
+
 export default {
   ready: [c_0],
   select: [c_1, c_2, c_3],
@@ -28,6 +32,7 @@ export default {
   repeat: [c_10, c_11],
   stop: [c_12],
   hold: [c_13],
+  hurt: [hurt_1, hurt_2, hurt_3],
   death: [d_0, d_1, d_2, d_3, d_4],
   burnt: [d_0, d_1, d_2, d_3, d_4],
   exploded: [d_0, d_1, d_2, d_3, d_4],

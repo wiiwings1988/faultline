@@ -7,7 +7,10 @@ const symbols: Record<string, string> = {
   ore: '<path fill="#137194" stroke="#5dcee9" d="M2 11 5 6l4 3 5-7 5 6-1 4 4-2-1 7-9 5-8-4Z"/><path fill="#61d9ff" stroke="none" d="m5 7 4 3 2 11-5-7zm9-4 4 5-6 13L9 10zM21 12l-2 5-5 3z"/><path fill="#cff5ff" stroke="none" d="m14 4-2 16-2-10z"/>',
   gas: '<path fill="#177844" stroke="#58eb96" d="M5 19V9l3-4h8l3 4v10Z"/><path fill="#52e890" stroke="none" d="M8 7h8l1 3H7Zm-1 5h10v5H7Z"/><path stroke="#b9ffd4" d="M10 3h4m-2 0v2"/>',
   pop: '<path d="M7 20v-5l5-2 5 2v5ZM4 9a2 2 0 1 0 .01 0ZM20 9a2 2 0 1 0 .01 0ZM4 19H1v-4l3-1M20 19h3v-4l-3-1"/><circle cx="12" cy="7" r="3.5"/>',
+  pop_zerg: '<path fill="#5a1e28" stroke="#ff9f45" d="M12 3C7 3 4 7 4 11.5c0 2.8 1.5 5 3.5 6.2L6 21l3.5-2h5L18 21l-1.5-3.3c2-1.2 3.5-3.4 3.5-6.2C20 7 17 3 12 3Z"/><circle cx="9.2" cy="10.5" r="1.4" fill="#ffd480" stroke="none"/><circle cx="14.8" cy="10.5" r="1.4" fill="#ffd480" stroke="none"/><path stroke="#ffbe6b" d="M9 6.8q3 2 6 0M10 14.5q2 1.4 4 0"/>',
+  pop_protoss: '<path fill="#104978" stroke="#68e3ff" d="M12 2 18.5 12 12 22 5.5 12Z"/><path fill="#8cebff" stroke="none" d="M12 4.4 15.8 12 12 19.6 9.6 12Z"/><path stroke="#f3d27a" d="M3.5 8.5 2 12l1.5 3.5M20.5 8.5 22 12l-1.5 3.5"/>',
   advance: '<circle cx="12" cy="12" r="7"/><path d="M12 1v7m0 8v7M1 12h7m8 0h7"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/>',
+  heal: '<path fill="#314654" stroke="#e4c079" d="m12 2 9 3v7q0 6-9 10-9-4-9-10V5Z"/><path fill="#fffbeb" stroke="none" d="M10 6h4v4h4v4h-4v4h-4v-4H6v-4h4Z"/>',
   kills: '<path d="M8 6V4h8v2M4 9l3 8 3 1 2 3 2-3 3-1 3-8M9 13 7 9l4 3m4 1 2-4-4 3M2 4l4 4m16-4-4 4M3 21l4-4m14 4-4-4"/>',
   clock: '<circle cx="12" cy="13" r="8"/><path d="M12 8v5l4 2M10 2h4m3 3 2-2"/>',
   army: '<path stroke-width="2.5" d="m3 9 9-5 9 5M3 14l9-5 9 5M3 19l9-5 9 5"/>',
@@ -29,6 +32,7 @@ const symbols: Record<string, string> = {
   marine: '<path fill="#34464e" d="M2 14V9l3-3 4 1 3 3 4-4 5 2 1 6-3 5-5-2-4 2-5-3Z"/><circle cx="11.5" cy="6.5" r="4" fill="#235486"/><path d="M3 11h3m11 0 4 1-1 5-4-1Z"/><path stroke="#eeb76c" stroke-width="3" d="m5 14 16 7"/>',
   hq: '<path fill="#384b52" d="m5 7 3-3h8l3 3v4l3 3v6H2v-6l3-3Z"/><path d="M8 8h8M9 20v-6h6v6M5 8H2V3m17 5h3V3M4 14v4m16-4v4"/><path stroke="#eeb76c" d="M10 11h4"/>',
   bay: '<path fill="#34444c" d="M2 20V9l6-3 8 3V4h4v7l2 2v7Z"/><path d="M6 20v-8h10v8M3 6V4h9v4M8 17h6m-6-2h6"/><path stroke="#eeb76c" d="M18 6v5"/>',
+  production: '<rect x="3" y="3" width="7.5" height="7.5" rx="1.2" fill="#364850"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.2" fill="#364850"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.2" fill="#364850"/><path stroke="#eeb76c" stroke-width="2.2" d="M17.25 13.5v7.5M13.5 17.25h7.5"/>',
   turret: '<path d="m5 20 2-6-3-4 3-4h10l3 4-3 4 2 6Z"/><path d="M9 10V2m6 8V2M3 20h18M9 17h6"/><path stroke="#eeb76c" d="M10 13h4"/>',
   relay: '<path d="M4 21h16m-14 0 3-8-3-9 6-2 6 2-3 9 3 8M5 7l-3 4 3 4m14-8 3 4-3 4"/><path stroke="#eeb76c" d="m13 5-3 4h4l-3 4"/>',
 }

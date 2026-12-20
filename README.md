@@ -69,7 +69,7 @@
 
 ## 开发和验证
 
-各兵种共用[语音时机与接入说明](src/presentation/voice/README.md)。角色配音清单目前留空，实际对局沿用现有效果音。本地 WAV、MP3 或 OGG 定稿后，可按兵种接入并重建同一入口。
+[兵种语音](docs/Soldier-Production.md#voice-workflow)与动画、全死因适配同为必交项。`npm run build` 在更新主工程前按[语音契约](docs/Soldier-Engineering.md#voice-contract)核对中英文配音。漏报、引用失效或声明矛盾会阻止构建。确实缺少录音或不适用时，必须登记具体原因。事件与播放规则见[语音接入说明](src/presentation/voice/README.md)，实机试听由制作人发起。 构建后查看[语音交付报告](out/Voice-Coverage.md)，可按兵种定位双语声组、复用来源和缺口原因。
 
 使用 Node.js 24。在干净副本内执行以下命令，首次获取依赖需要联网。整局可双击离线运行。移动工程时请一并保留根目录入口链接、`out/Faultline-Training-01.html` 和 `out/runtime/`。单独复制 HTML 无法启动。
 
@@ -101,7 +101,11 @@ npm run verify
 
 ## 新增兵种
 
-从[单位制作流程](docs/Soldier-Production.md)和[设定集模板](docs/units/template/Template.md)开始。每个单位先定信息、属性、多视图和关键部件关系，确认后按需分件制作、试装，再做整身。接入时看[兵种开发规范](docs/Soldier-Engineering.md)、[训练场架构](docs/Training-Architecture.md)和[资产入库](assets/README.md)。
+人族设计先读[第四文明与高维接触](docs/Faultline-Civ04-03.md)、[人族篇 04 · 谁还有资格出港](docs/Faultline-Human-04.md)和[人族兵种大盘 04](docs/Human-Roster-04.md)。[一页总览](docs/Human-Roster-04.png)分列出厂配置、科技换装和志愿接入。大盘是评议稿，具体生产与技能仍以当前工程为准。
+
+[死神 01X 多形态制作卡样板](docs/units/sc2_reaper/README.md#field-card)展示了如何把[四层动画](docs/Soldier-Production.md#animation-principles)和[五项制作要求](docs/Soldier-Production.md#dynamic-workflow)落到同一张卡，区分已确认设计、试装规则和实机结论。
+
+从[单位制作流程](docs/Soldier-Production.md)和[设定集模板](docs/units/template/Template.md)开始。每个单位先定信息、属性、多视图和关键部件关系，确认后按需分件制作、试装，默认直接做战场低模。完整高模仅在制作人针对该单位另行通知时制作。接入时看[兵种开发规范](docs/Soldier-Engineering.md)、[训练场架构](docs/Training-Architecture.md)和[资产入库](assets/README.md)。
 
 [机枪兵设定集草案](docs/units/marine/README.md)示范建模前资料与退回问题的记录。整局机枪兵仍为 GM 样兵，尚未加入可生产阵容。[火蝠 07](docs/units/firebat/README.md)保留为工程接入样本。人族步兵、机械和建筑的配色、旧化、贴图及审阅见[人族工业材质标准](docs/units/Human-Materials.md)。
 
@@ -130,6 +134,10 @@ npm run verify
 旧样本的[复现步骤](experiments/firebat-play/README.md)只适用于该版本。当前规则与工程以文首训练场为准。
 
 ## 人族单位造型
+
+[医疗兵 01C](docs/units/medic/README.md)是单档战场低模样例。[主工程自定义人族](StarCraft3.html?map=storm&scenario=sc2&race=terran&roster=custom&skin=custom&medic=1)首次开局尝试投放一名，常规对局由兵营按 Y 训练。右键友军指定治疗，[展示台](UnitShowcase.html?clip=spell#medic)可看队色、动作和九类阵亡。
+
+[SCV 01B 履带式维修机](docs/units/sc2_scv/README.md)已接入人族「新做兵种优先」的[主工程](StarCraft3.html?map=storm&scenario=sc2&race=terran&roster=custom&skin=custom)。右臂矿钻、左钳抱矿、背部低工具箱。可从[展示台](UnitShowcase.html?level=low&clip=mineral#scv)查看高低模、动作和队色。保留原版 SC2 外观与旧训练场的采掘车。
 
 [火蝠 07 肩徽居中版](out/Firebat-Field-v2.html) 沿用上一版的机位与队形。可对照[肩徽调整前后](out/Firebat-Field-v2-Placement.jpg)，查看[战场短片](out/Firebat-Field-v2.mp4)，或取用[两档模型与源码](out/Firebat-Field-v2-Kit.zip)。
 

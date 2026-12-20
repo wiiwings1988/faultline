@@ -98,3 +98,18 @@ test('LOD matching includes socket orientation, not just mesh counts', () => {
   }))
   assert.throws(() => checkPair(high, mirrored, model), /LOD rig/)
 })
+
+test('field-only medic still requires its declared geometry, attributes, palette, motion and rules', () => {
+  const medic = JSON.parse(read('src/units/medic.spec.json'))
+  const m = medic.model
+  checkSpec(medic)
+  assert.equal(medic.runtime.geometry, m.lods.Low.path)
+  checkSimulation(medic.simulation, read(medic.simulation.path).toString())
+  const bytes = read(m.lods.Low.path)
+  const stats = checkModel(bytes, m, 'Low')
+  assert.throws(() => checkModel(bytes, {...m, anchors: ['missingEmitter']}, 'Low'), /anchor/)
+  assert.throws(() => checkModel(bytes, {...m, lods: {Low: {maxTriangles: stats.triangles - 1}}}, 'Low'), /triangle budget/)
+  assert.throws(() => checkSpec({...medic, model: {...m, lods: {}}}), /LOD inventory/)
+  assert.throws(() => checkSpec({...medic, model: {...m, lodPolicy: undefined}}), /LOD inventory/)
+  assert.throws(() => checkSpec({...spec, model: {...model, lodPolicy: 'low-only'}}), /LOD inventory/)
+})

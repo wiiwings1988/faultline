@@ -1,6 +1,6 @@
 import type {ChunkLoaderPort} from '../../application/contracts.ts'
 import type {
-  MapId, RosterMode, Scenario, SkinMode, TerrainRegion, VoiceLang,
+  HotkeyPreset, MapId, RosterMode, Scenario, SkinMode, TerrainRegion, VoiceLang,
 } from '../../domain/shared.ts'
 import type {ConsoleView} from '../console.ts'
 
@@ -8,6 +8,15 @@ export type UIPageId = 'main-menu' | 'campaign' | 'versus' | 'battle'
 export type RaceId = 'terran' | 'zerg' | 'protoss'
 export type MainMenuWeather = 'clear' | 'rain' | 'snow' | 'wind' | 'sand'
 export type UISoundCue = 'click' | 'error' | 'hover' | 'nav' | 'play' | 'popup'
+export type AssetLoadPolicy = 'full' | 'stream'
+
+export type AssetCacheStatus = {
+  readonly cachedBytes: number
+  readonly totalBytes: number
+  readonly persistent: boolean
+  readonly fullCaching: boolean
+  readonly fullCachePct: number
+}
 
 export type LocalMapSummary = {
   name: string
@@ -23,9 +32,12 @@ export type UISharedState = {
   aiRace: RaceId | 'random'
   skinMode: SkinMode
   voiceLang: VoiceLang
+  hotkeyPreset: HotkeyPreset
+  assetLoadMode: AssetLoadPolicy
   localMap?: LocalMapSummary
   campaignRace: RaceId
   guideOpen: boolean
+  settingsOpen: boolean
   busy: boolean
   lobbyNotice: string
   lobbyError: boolean
@@ -42,6 +54,7 @@ export type UILaunchConfig = {
   aiRace?: RaceId
   skinMode: SkinMode
   voiceLang: VoiceLang
+  hotkeyPreset?: HotkeyPreset
   mapName?: string
 }
 
@@ -52,6 +65,10 @@ export type UIServices = {
   loadLocalMap(file: File): Promise<LocalMapSummary>
   setSkinMode(mode: SkinMode): void
   setVoiceLang(lang: VoiceLang): void
+  setHotkeyPreset(preset: HotkeyPreset): void
+  setAssetLoadMode?(mode: AssetLoadPolicy): void
+  getCacheStatus?(): AssetCacheStatus
+  requestFullClientCache?(): void
   toggleMute(): void
   isMuted(): boolean
   playSound(cue: UISoundCue): void
@@ -77,6 +94,7 @@ export interface UIPageContext {
   navigate(target: UIPageId): Promise<void>
   patchState(patch: Partial<UISharedState>): void
   toggleGuide(force?: boolean): void
+  toggleSettings(force?: boolean): void
 }
 
 export interface UIPage {

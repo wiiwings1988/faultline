@@ -21,7 +21,13 @@ function boot(skeleton,side){
 // Resolve attachment points once. Only the current numeric measurements
 // are passed to the terrain, relative to the unit centre for tiled snow.
 export function readSoles(root,kind){
-  if(kind==='marine'){
+  if(kind==='scv'){
+    const scale=root.getObjectByName('SCV_Hull').parent.scale.x
+    const strips=[-1,1].map(side=>({tread:true,x:side*.69*scale,z:-.121*scale,
+      width:.45*scale,length:1.14*scale,cut:1.55,heel:0,toe:0,yaw:0}))
+    return ()=>strips
+  }
+  if(kind==='marine'||kind==='medic'){
     const skin=root.getObjectByProperty('isSkinnedMesh',true)
     if(!skin)return
     const scale=skin.parent.scale.x

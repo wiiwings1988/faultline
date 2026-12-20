@@ -1,11 +1,11 @@
 // PLACEHOLDER_SC2: SC2 CUnit kinematics (Speed, Acceleration, TurningRate) & PushPriority soft separation.
 import type { Actor } from '../actor.ts'
 import { clearOf, distance, type Disk } from '../path.ts'
-import { D, HZ, hasRelief, isOnSc2Creep, mapSize, stormRegion, type Pos } from '../shared.ts'
+import { D, HZ, REAPER_VAULT_SPEED_SCALE, hasRelief, isOnSc2Creep, mapSize, stormRegion, type Pos } from '../shared.ts'
 import { SC2_GAMEDATA, type Sc2TurretData, type Sc2UnitData } from '../../units/sc2-gamedata.generated.ts'
 import {
   DT_REAL, copyPos, gameAccelToWorld, gameSpeedToWorld, gameTurnToRadPerTick, gridToWorld, wrapAngle,
-  type Sc2WorldHost,
+  type CliffJump, type Sc2WorldHost,
 } from './state.ts'
 import type { Sc2TeamCatalog } from './team-catalog.ts'
 
@@ -13,24 +13,61 @@ type WorldRef = Sc2WorldHost<Actor>
 
 const MOVE_ARRIVE_RADIUS = 9
 const CROWD_ARRIVAL_SLACK = 54
+const FOOTPRINT = 16 // Navigation's full ground clearance, including both ledges.
+const PROBE = 8 // Half a survey cell.
+const MAX_VAULT = 320 // A Storm shelf has a ~154-wide lip before clearance and obliquity.
 
-function clampCoord(n: number, max: number): number {
-  return Math.max(16, Math.min(n, max - 16))
+function clampCoord(n: number, max: number, margin = 16): number {
+  return Math.max(margin, Math.min(n, max - margin))
 }
 
-/** StarCraft "Mineral Walk": workers actively gathering or returning cargo ignore unit-vs-unit collision. */
-export function isMineralWalking(e: Actor): boolean {
-  if (!e.harvester) return false
-  const act = e.order?.action
-  return act === 'harvest' || act === 'return_cargo'
+export function isFlyingReaper(e: Actor): boolean {
+  return e.kind === 'sc2_reaper' && e.flying
 }
 
-function sepRadiusWorld(e: Actor): number {
+export function sepRadiusWorld(e: Actor): number {
+  if (e.kind === 'sc2_larva') return D.sc2_larva.r * 0.85
   if (e.sc2Data) {
     const u = SC2_GAMEDATA.units[e.sc2Data.unitId]
-    if (u) return gridToWorld(u.separationRadius)
+    if (u) {
+      const xmlR = gridToWorld(u.radius)
+      return e.harvester ? Math.max(xmlR, D[e.kind].r * 0.96) : xmlR
+    }
   }
   return D[e.kind].r * 0.93
+}
+
+export function airSepRadiusWorld(e: Actor): number {
+  if (e.sc2Data) {
+    const u = SC2_GAMEDATA.units[e.sc2Data.unitId]
+    if (u) return gridToWorld(u.separationRadius || u.radius)
+  }
+  return D[e.kind].r * 0.9
+}
+
+export function obstaclePaddingFor(e: Actor): number {
+  const r = sepRadiusWorld(e)
+  return Math.max(12, Math.min(30, Math.round(r * 0.94)))
+}
+
+const GROUND_COLLIDE_LAYERS = ['Ground', 'Colossus', 'Larva', 'Locust'] as const
+const DEFAULT_GROUND_COLLIDE: readonly string[] = ['Ground', 'Locust']
+
+function groundCollideFlags(e: Actor): readonly string[] {
+  if (e.sc2Data) {
+    const u = SC2_GAMEDATA.units[e.sc2Data.unitId]
+    if (u && u.collide.length > 0) return u.collide
+  }
+  return DEFAULT_GROUND_COLLIDE
+}
+
+export function groundUnitsCollide(a: Actor, b: Actor): boolean {
+  const ca = groundCollideFlags(a)
+  const cb = groundCollideFlags(b)
+  for (const layer of GROUND_COLLIDE_LAYERS) {
+    if (ca.includes(layer) && cb.includes(layer)) return true
+  }
+  return false
 }
 
 function pushPriorityOf(e: Actor): number {
@@ -43,7 +80,6 @@ function pushPriorityOf(e: Actor): number {
 
 /** True when `other` is planted on the ground (idle, holding, shooting, or working) and must be pathed around. */
 function isStationaryBlocker(other: Actor): boolean {
-  if (isMineralWalking(other)) return false
   if (other.moving) return false
   const act = other.order?.action
   if (
@@ -137,9 +173,29 @@ export class Sc2Physics {
    *  - Long-distance move / stutter-step kite preserves tight relative bio-ball offsets ("magic box")
    *    so every unit moves immediately in parallel without crossing paths.
    *  - Short-distance click packs units into compact SeparationRadius rings around the cursor. */
-  assignGroupDestinations(group: readonly Actor[], target: Pos): Pos[] {
-    if (group.length <= 1) return [copyPos(target)]
+  assignGroupDestinations(group: readonly Actor[], target: Pos, otherFormation?: (others: Actor[]) => Pos[]): Pos[] {
+    // A research-enabled wing may converge over a cliff, building or mineral
+    // patch. Never give one of its unconstrained destinations to a ground unit.
+    const air = group.filter(isFlyingReaper)
+    if (air.length && air.length !== group.length) {
+      const rest = group.filter(e => !isFlyingReaper(e))
+      const airborne = this.assignGroupDestinations(air, target)
+      const other = otherFormation ? otherFormation(rest) : this.assignGroupDestinations(rest, target)
+      // The legacy formation routine sorts its input before returning slots.
+      const slots = new Map<Actor, Pos>()
+      air.forEach((e, i) => slots.set(e, airborne[i]))
+      rest.forEach((e, i) => slots.set(e, other[i]))
+      return group.map(e => slots.get(e)!)
+    }
+    const freeFlight = air.length > 0
+    if (group.length <= 1 && !freeFlight) return [copyPos(target)]
     const {width, height} = mapSize(this.world.map)
+    const margin = freeFlight ? D.sc2_reaper.r + 16 : 16
+    const slot = (x: number, y: number): Pos => ({
+      x: clampCoord(x, width, margin),
+      y: clampCoord(y, height, margin),
+    })
+    if (group.length === 1) return [slot(target.x, target.y)]
     let cx = 0
     let cy = 0
     let sumSep = 0
@@ -154,16 +210,21 @@ export class Sc2Physics {
     const avgDiameter = avgSep * 2 * 1.06
 
     const groupIds = new Set(group.map(e => e.id))
-    const outsideBlockers: Disk[] = this.world.actors
-      .filter(
-        o => !groupIds.has(o.id) && o.hp > 0 && o.mobile && !o.flying &&
-          !o.burrowed && o.garrisonId === undefined && isStationaryBlocker(o),
-      )
-      .map(o => ({x: o.x, y: o.y, r: avgSep + sepRadiusWorld(o)}))
+    const outsideBlockers: Disk[] = freeFlight
+      ? []
+      : this.world.actors
+          .filter(
+            o => !groupIds.has(o.id) && o.hp > 0 && o.mobile && !o.flying &&
+              !o.burrowed && !o.sc2Data?.cliffJump && o.garrisonId === undefined &&
+              isStationaryBlocker(o) && group.some(g => groundUnitsCollide(g, o)),
+          )
+          .map(o => ({x: o.x, y: o.y, r: avgSep + sepRadiusWorld(o)}))
 
+    const maxPad = freeFlight ? 16 : Math.max(16, ...group.map(obstaclePaddingFor))
     const isSlotOpen = (cand: Pos, assigned: readonly Pos[]): boolean => {
-      if (this.world.nav.obstacles.some(b => (cand.x - b.x) ** 2 + (cand.y - b.y) ** 2 < (b.r + 16) ** 2)) return false
-      if (this.world.map !== 'training' && !this.world.nav.clear(cand, cand)) return false
+      if (freeFlight) return true
+      if (this.world.nav.obstacles.some(b => (cand.x - b.x) ** 2 + (cand.y - b.y) ** 2 < (b.r + maxPad) ** 2)) return false
+      if (this.world.map !== 'training' && !this.world.nav.clear(cand, cand, [], maxPad)) return false
       if (!clearOf(cand, cand, outsideBlockers)) return false
       const minSq = (avgDiameter * 0.9) ** 2
       if (assigned.some(q => (cand.x - q.x) ** 2 + (cand.y - q.y) ** 2 < minSq)) return false
@@ -184,20 +245,15 @@ export class Sc2Physics {
       const compress = maxSpread > compactRadius * 1.25 ? (compactRadius * 1.25) / maxSpread : 1
       const assigned: Pos[] = []
       return group.map(e => {
-        const px = clampCoord(target.x + (e.x - cx) * compress, width)
-        const py = clampCoord(target.y + (e.y - cy) * compress, height)
-        let p: Pos = {x: px, y: py}
-        if (!isSlotOpen(p, assigned)) {
+        let p = slot(target.x + (e.x - cx) * compress, target.y + (e.y - cy) * compress)
+        if (!freeFlight && !isSlotOpen(p, assigned)) {
           let found: Pos | undefined
           for (let ring = 1; ring <= 18 && !found; ring++) {
             const count = ring * 6
             const rad = ring * avgDiameter * 0.96
             for (let j = 0; j < count; j++) {
               const ang = (j * 2 * Math.PI) / count + (ring % 2) * 0.26
-              const cand = {
-                x: clampCoord(p.x + rad * Math.cos(ang), width),
-                y: clampCoord(p.y + rad * Math.sin(ang), height),
-              }
+              const cand = slot(p.x + rad * Math.cos(ang), p.y + rad * Math.sin(ang))
               if (isSlotOpen(cand, assigned)) {
                 found = cand
                 break
@@ -219,17 +275,14 @@ export class Sc2Physics {
       const rad = ring * avgDiameter
       for (let j = 0; j < count && slots.length < group.length; j++) {
         const ang = (j * 2 * Math.PI) / count + (ring % 2) * 0.26
-        const cand = {
-          x: clampCoord(target.x + rad * Math.cos(ang), width),
-          y: clampCoord(target.y + rad * Math.sin(ang), height),
-        }
+        const cand = slot(target.x + rad * Math.cos(ang), target.y + rad * Math.sin(ang))
         if (!isSlotOpen(cand, slots)) continue
         slots.push(cand)
       }
     }
     while (slots.length < group.length) {
-      const fallback = {x: clampCoord(target.x, width), y: clampCoord(target.y, height)}
-      if (this.world.map !== 'training') this.world.nav.constrain(fallback)
+      const fallback = slot(target.x, target.y)
+      if (!freeFlight && this.world.map !== 'training') this.world.nav.constrain(fallback)
       slots.push(fallback)
     }
 
@@ -303,6 +356,10 @@ export class Sc2Physics {
     state.stepDirX = 0
     state.stepDirY = 0
     state.settleTicks = 0
+    if (state.cliffJump) {
+      this.advanceCliffJump(e)
+      return false
+    }
     const unit: Sc2UnitData | undefined = SC2_GAMEDATA.units[state.unitId]
     if (!unit || e.burrowed) return distance(e, p) <= reach + 4
 
@@ -316,11 +373,6 @@ export class Sc2Physics {
       return this.stepAirMove(e, unit, p, reach, maxSpeed)
     }
 
-    // Reaper CBehaviorJump ('ReaperJump'): vault directly up/down relief cliffs when path crosses a cliff ledge!
-    if (unit.cliffJump && hasRelief(this.world.map) && this.tryStepCliffJump(e, unit, p, maxSpeed)) {
-      return distance(e, p) <= reach + 4
-    }
-
     const nav = this.world.nav
     const route = e.route
     const d = distance(e, p)
@@ -330,29 +382,48 @@ export class Sc2Physics {
       return true
     }
 
+    const obsPad = obstaclePaddingFor(e)
     const blockers = this.hardObstaclesFor(e, unit)
+    const canCrossCliffs = (unit.cliffJump && e.kind === 'sc2_reaper') || e.kind === 'sc2_colossus'
     if (
       !route.goal ||
       distance(route.goal, p) > 18 ||
       nav.version !== route.revision ||
-      !route.path.length ||
+      (!route.path.length && !route.cliff) ||
       route.stuck > 16 ||
-      !clearOf(e, route.path[0], blockers)
+      (route.path.length > 0 && !clearOf(e, route.path[0], blockers)) ||
+      (route.cliff && !clearOf(route.cliff.end, route.cliff.end, blockers))
     ) {
-      const goal = this.approachPoint(e, p, reach, blockers)
-      const crowded = reach === MOVE_ARRIVE_RADIUS && blockers.some(q => distance(q, p) <= q.r + CROWD_ARRIVAL_SLACK)
-      route.path = nav.route(e, goal, blockers, crowded ? CROWD_ARRIVAL_SLACK : 0)
+      // Look for a valid link BEFORE ordinary ground A* turns toward a ramp.
+      const plan = canCrossCliffs ? this.cliffApproach(e, p, blockers) : undefined
+      route.cliff = plan?.jump
+      if (plan) {
+        route.path = plan.path
+      } else {
+        const goal = this.approachPoint(e, p, reach, blockers, obsPad)
+        const crowded = reach === MOVE_ARRIVE_RADIUS && blockers.some(q => distance(q, p) <= q.r + CROWD_ARRIVAL_SLACK)
+        route.path = nav.route(e, goal, blockers, crowded ? CROWD_ARRIVAL_SLACK : 0, obsPad)
+      }
       route.revision = nav.version
       route.goal = copyPos(p)
       if (route.stuck > 16) route.stuck = 0
     }
 
+    if (route.cliff && distance(e, route.cliff.start) <= .2) {
+      state.cliffJump = route.cliff
+      route.reset()
+      this.advanceCliffJump(e)
+      return false
+    }
     if (!route.path.length) {
+      // Another unit can push a pilot off its launch point on the last
+      // approach tick. Replan from there rather than launching from space.
+      if (route.cliff) route.reset()
       this.decelerateOnStop(state, unit)
       return false
     }
 
-    if (route.path.length > 1 && distance(route.path[0], e) < 28 && nav.clear(e, route.path[1], blockers)) {
+    if (route.path.length > 1 && distance(route.path[0], e) < 28 && nav.clear(e, route.path[1], blockers, obsPad)) {
       route.path.shift()
     }
 
@@ -360,7 +431,7 @@ export class Sc2Physics {
     const delta = distance(pt, e)
     if ((this.world.tick + e.id) % 12 === 0) {
       if (route.waypoint && distance(route.waypoint, pt) < 1 && delta > route.remaining - 3) {
-        if (reach === MOVE_ARRIVE_RADIUS && d < 64) {
+        if (!route.cliff && reach === MOVE_ARRIVE_RADIUS && d < 64) {
           route.reset()
           this.decelerateOnStop(state, unit)
           return true
@@ -390,11 +461,19 @@ export class Sc2Physics {
     const prev = copyPos(e)
     e.x += (pt.x - e.x) * ratio
     e.y += (pt.y - e.y) * ratio
-    nav.constrain(e)
+    nav.constrain(e, obsPad)
 
     if (delta <= step + 0.1) route.path.shift()
     const moved = distance(prev, e)
     e.moving = moved > 0.05
+    // A launch point can lie between two physics steps. Spend the unused
+    // part of this step on the crossing without applying acceleration twice.
+    if (route.cliff && !route.path.length && distance(e,route.cliff.start)<.001 && step>moved) {
+      state.cliffJump=route.cliff
+      route.reset()
+      this.advanceCliffJump(e,step-moved)
+      return false
+    }
     if (e.moving) {
       state.stepDirX = (e.x - prev.x) / moved
       state.stepDirY = (e.y - prev.y) / moved
@@ -403,7 +482,7 @@ export class Sc2Physics {
       route.stuck++
     }
 
-    if (route.path.length) return false
+    if (route.cliff || route.path.length) return false
     if (distance(e, p) < reach + 4) {
       this.decelerateOnStop(state, unit)
       return true
@@ -413,18 +492,18 @@ export class Sc2Physics {
       this.decelerateOnStop(state, unit)
       return true
     }
-    return blockers.some(q => distance(q, p) + MOVE_ARRIVE_RADIUS < q.r) && nav.clear(e, e, blockers)
+    return blockers.some(q => distance(q, p) + MOVE_ARRIVE_RADIUS < q.r) && nav.clear(e, e, blockers, obsPad)
   }
 
   /** Execute StarCraft non-penetration & walker separation:
-   *  1. Stationary / firing / holding units (`!moving`) are 100% immovable (`weight = 0`) — never pushed along.
-   *  2. Harvesting workers use Mineral Walk (`isMineralWalking`) and never collide with or push soldiers.
-   *  3. Between two actively moving units, forward push along a front walker's velocity vector is clamped `<= 0`
-   *     so rear or faster units brake/steer laterally around front ranks instead of pushing them forward. */
+   *  1. Stationary / firing / holding / mining units (`!moving`) are 100% immovable (`weight = 0`) — never pushed along.
+   *  2. Moving workers and soldiers all carry real physical hull collision and slide around stationary blockers.
+   *  3. Between two actively moving units, forward push along a front walker's velocity vector is clamped `<= 0`,
+   *     while opposing traffic parts laterally shoulder-past-shoulder without deadlocking. */
   stepCrowdSeparation(): void {
     const units = this.world.actors.filter(
-      e => e.hp > 0 && e.mobile && !e.flying && e.sc2Data?.cliffJumpTicks === 0 &&
-        e.garrisonId === undefined && !e.burrowed && !isMineralWalking(e),
+      e => e.hp > 0 && e.mobile && !e.flying && !e.sc2Data?.cliffJump &&
+        e.garrisonId === undefined && !e.burrowed,
     )
     if (units.length <= 1) return
 
@@ -439,10 +518,11 @@ export class Sc2Physics {
           const b = units[j]
           if (!a.moving && !b.moving) continue
           if (!a.sc2Data && !b.sc2Data) continue
+          if (!groundUnitsCollide(a, b)) continue
 
           const ra = sepRadiusWorld(a)
           const rb = sepRadiusWorld(b)
-          const minDist = (ra + rb) * (a.team === b.team ? 0.96 : 1.02)
+          const minDist = (ra + rb) * (a.team === b.team ? 0.98 : 1.02)
           const dx = a.x - b.x
           const dy = a.y - b.y
           const dd = dx * dx + dy * dy
@@ -466,27 +546,25 @@ export class Sc2Physics {
             const mover = a.moving ? a : b
             const anchor = a.moving ? b : a
             const outSign = a.moving ? 1 : -1
-            const pen = (minDist - d) * 0.88
+            const pen = (minDist - d) * 0.9
             let mx = nx * outSign * pen
             let my = ny * outSign * pen
 
-            if (mover.team === anchor.team) {
-              const goalPt = mover.focus !== undefined
-                ? this.world.find(mover.focus)
-                : mover.route.path[0]
-              if (goalPt) {
-                const gx = goalPt.x - anchor.x
-                const gy = goalPt.y - anchor.y
-                const gd = Math.hypot(gx, gy)
-                if (gd > 1) {
-                  const px = -gy / gd
-                  const py = gx / gd
-                  const relDot = (mover.x - anchor.x) * px + (mover.y - anchor.y) * py
-                  const side = Math.abs(relDot) > 0.4 ? (relDot > 0 ? 1 : -1) : (mover.id % 2 === 0 ? 1 : -1)
-                  const slide = Math.min(minDist - d, 4.2) * 0.34 * side
-                  mx += px * slide
-                  my += py * slide
-                }
+            const goalPt = mover.focus !== undefined
+              ? this.world.find(mover.focus)
+              : (mover.route.path[0] ?? mover.route.goal)
+            if (goalPt) {
+              const gx = goalPt.x - anchor.x
+              const gy = goalPt.y - anchor.y
+              const gd = Math.hypot(gx, gy)
+              if (gd > 1) {
+                const px = -gy / gd
+                const py = gx / gd
+                const relDot = (mover.x - anchor.x) * px + (mover.y - anchor.y) * py
+                const side = Math.abs(relDot) > 0.4 ? (relDot > 0 ? 1 : -1) : (mover.id % 2 === 0 ? 1 : -1)
+                const slide = Math.min(minDist - d, 4.5) * 0.36 * side
+                mx += px * slide
+                my += py * slide
               }
             }
             mover.x += mx
@@ -496,16 +574,18 @@ export class Sc2Physics {
 
           // Case B: Both units are actively walking -> brake rear walker & part laterally; NEVER push front walker forward
           const [wa, wb] = this.pushWeights(a, b)
-          const overlap = Math.min(minDist - d, 5.0) * 0.52
+          const overlap = Math.min(minDist - d, 5.5) * 0.58
           let ax = nx * overlap * wa
           let ay = ny * overlap * wa
           let bx = -nx * overlap * wb
           let by = -ny * overlap * wb
 
-          const vax = a.sc2Data ? a.sc2Data.stepDirX : Math.cos(a.angle)
-          const vay = a.sc2Data ? a.sc2Data.stepDirY : Math.sin(a.angle)
-          const vbx = b.sc2Data ? b.sc2Data.stepDirX : Math.cos(b.angle)
-          const vby = b.sc2Data ? b.sc2Data.stepDirY : Math.sin(b.angle)
+          const aHasStep = Boolean(a.sc2Data && (a.sc2Data.stepDirX !== 0 || a.sc2Data.stepDirY !== 0))
+          const bHasStep = Boolean(b.sc2Data && (b.sc2Data.stepDirX !== 0 || b.sc2Data.stepDirY !== 0))
+          const vax = aHasStep ? a.sc2Data!.stepDirX : Math.cos(a.angle)
+          const vay = aHasStep ? a.sc2Data!.stepDirY : Math.sin(a.angle)
+          const vbx = bHasStep ? b.sc2Data!.stepDirX : Math.cos(b.angle)
+          const vby = bHasStep ? b.sc2Data!.stepDirY : Math.sin(b.angle)
 
           const rawDotA = ax * vax + ay * vay
           const rawDotB = bx * vbx + by * vby
@@ -518,17 +598,29 @@ export class Sc2Physics {
             by -= rawDotB * vby
           }
 
+          const vDot = vax * vbx + vay * vby
           // Collinear same-direction march: peel the trailing walker laterally so columns fan into side lanes
-          if (a.team === b.team && vax * vbx + vay * vby > 0.55) {
+          if (a.team === b.team && vDot > 0.55) {
             if (rawDotA < -0.05 && rawDotB > 0.05) {
               const side = ((a.id + b.id) % 2 === 0) ? 1 : -1
-              ax += (-vay) * overlap * 0.34 * side
-              ay += vax * overlap * 0.34 * side
+              ax += (-vay) * overlap * 0.36 * side
+              ay += vax * overlap * 0.36 * side
             } else if (rawDotB < -0.05 && rawDotA > 0.05) {
               const side = ((a.id + b.id) % 2 === 0) ? 1 : -1
-              bx += (-vby) * overlap * 0.34 * side
-              by += vbx * overlap * 0.34 * side
+              bx += (-vby) * overlap * 0.36 * side
+              by += vbx * overlap * 0.36 * side
             }
+          } else if (vDot < -0.25) {
+            // Opposing / head-on traffic (e.g. shuttling workers): steer laterally past each other with zero forward push
+            const relPerpX = -(vay - vby)
+            const relPerpY = vax - vbx
+            const existing = dx * relPerpX + dy * relPerpY
+            const side = Math.abs(existing) > 1.5 ? (existing > 0 ? 1 : -1) : 1
+            const slip = overlap * 0.44
+            ax += (-vay) * slip * wa * 2 * side
+            ay += vax * slip * wa * 2 * side
+            bx += (-vby) * slip * wb * 2 * side
+            by += vbx * slip * wb * 2 * side
           }
 
           a.x += ax
@@ -540,7 +632,7 @@ export class Sc2Physics {
       if (!anyContact) break
       for (const u of units) {
         if (u.moving) {
-          this.world.nav.constrain(u)
+          this.world.nav.constrain(u, obstaclePaddingFor(u))
         }
       }
     }
@@ -571,19 +663,19 @@ export class Sc2Physics {
   }
 
   /** All stationary ground units (friendly idle, holding, shooting, working, and visible stationary enemies)
-   *  occupy pathfinding disks so moving soldiers steer cleanly around them instead of pushing them. */
+   *  occupy pathfinding disks so moving units steer cleanly around them instead of pushing them. */
   private hardObstaclesFor(e: Actor, unit: Sc2UnitData): Disk[] {
-    if (isMineralWalking(e)) return []
-    const myRadius = gridToWorld(unit.separationRadius)
+    const myRadius = sepRadiusWorld(e) || gridToWorld(unit.radius)
     const sightWorld = gridToWorld(unit.sight)
     const disks: Disk[] = []
     for (const other of this.world.actors) {
       if (
         other === e || !other.mobile || other.hp <= 0 || other.flying ||
-        (other.sc2Data?.cliffJumpTicks ?? 0) > 0 || other.garrisonId !== undefined || other.burrowed
+        other.sc2Data?.cliffJump || other.garrisonId !== undefined || other.burrowed
       ) {
         continue
       }
+      if (!groundUnitsCollide(e, other)) continue
       if (!isStationaryBlocker(other)) continue
       if (other.team !== e.team && distance(e, other) > sightWorld) continue
       disks.push({x: other.x, y: other.y, r: myRadius + sepRadiusWorld(other)})
@@ -591,17 +683,17 @@ export class Sc2Physics {
     return disks
   }
 
-  private approachPoint(e: Actor, p: Pos, reach: number, blockers: Disk[]): Pos {
+  private approachPoint(e: Actor, p: Pos, reach: number, blockers: Disk[], pad = FOOTPRINT): Pos {
     const d = distance(e, p)
     if (d <= 0.001) return copyPos(p)
     const ratio = (d - reach + 2) / d
     const goal = {x: e.x + (p.x - e.x) * ratio, y: e.y + (p.y - e.y) * ratio}
-    if (reach === MOVE_ARRIVE_RADIUS || this.world.nav.clear(goal, goal, blockers)) return goal
+    if (reach === MOVE_ARRIVE_RADIUS || this.world.nav.clear(goal, goal, blockers, pad)) return goal
     const dir = Math.atan2(e.y - p.y, e.x - p.x)
     for (let k = 1; k <= 24; k++) {
       const a = dir + Math.ceil(k / 2) * (k % 2 ? 1 : -1) * (Math.PI / 12)
       const q = {x: p.x + (reach - 2) * Math.cos(a), y: p.y + (reach - 2) * Math.sin(a)}
-      if (this.world.nav.clear(q, q, blockers)) return q
+      if (this.world.nav.clear(q, q, blockers, pad)) return q
     }
     return goal
   }
@@ -638,60 +730,157 @@ export class Sc2Physics {
     }
   }
 
-  /** Reaper cliff jump across relief elevation transitions on Storm Ridge / Local maps. */
-  private tryStepCliffJump(e: Actor, unit: Sc2UnitData, goal: Pos, maxSpeed: number): boolean {
-    const state = e.sc2Data!
-    if (!hasRelief(this.world.map)) return false
+  /** Locate a single dry ledge along the order, not an arbitrary shortcut
+   * across nav blockers. Only the approach uses ground pathfinding. */
+  private cliffApproach(e: Actor, goal: Pos, blockers: Disk[]): {jump: CliffJump, path: Pos[]} | undefined {
+    if (!hasRelief(this.world.map)) return
     const reg = stormRegion(this.world.map)
-    const distToGoal = distance(e, goal)
-    if (distToGoal < 12) return false
-    const yaw = Math.atan2(goal.y - e.y, goal.x - e.x)
-    const probeNear = {x: e.x + Math.cos(yaw) * 24, y: e.y + Math.sin(yaw) * 24}
-    // Only engage cliff vault when normal ground walkability ahead is blocked by a cliff wall
-    if (reg.walkable(probeNear, 12) && state.cliffJumpTicks <= 0) return false
+    const nav = this.world.nav
+    const length = distance(e, goal)
+    if (length < 2 * FOOTPRINT || !reg.walkable(e, FOOTPRINT)) return
+    const dx = (goal.x - e.x) / length, dy = (goal.y - e.y) / length
+    const at = (d: number, offset: number): Pos => ({x:e.x+dx*d-dy*offset, y:e.y+dy*d+dx*offset})
+    // Find the last fully supported sample before the first break in the
+    // terrain. A clear line (including a normal ramp) needs no jump.
+    let edge = 0
+    while (edge + PROBE <= length && reg.walkable(at(edge + PROBE, 0), FOOTPRINT)) edge += PROBE
+    if (edge + PROBE > length) return
+    const tier = this.world.map === 'storm' ? 88 : 72
+    const yaw = Math.atan2(dy, dx)
 
-    if (state.cliffJumpTicks <= 0) {
-      const hHere = reg.heightAt(e.x, e.y)
-      let foundLanding = false
-      for (const span of [56, 80, 104, 128]) {
-        if (span > distToGoal + 32) break
-        const land = {x: e.x + Math.cos(yaw) * span, y: e.y + Math.sin(yaw) * span}
-        const hLand = reg.heightAt(land.x, land.y)
-        if (Math.abs(hLand - hHere) >= 18 && reg.walkable(land, 12)) {
-          const blockedByBuilding = this.world.actors.some(
-            b => b.hp > 0 && !b.mobile && distance(b, land) < D[b.kind].r + 16,
-          )
-          if (!blockedByBuilding) {
-            foundLanding = true
-            break
+    const cliffObsPad = Math.max(FOOTPRINT, obstaclePaddingFor(e))
+    // On jagged rims and around mines the nearest perpendicular crossing
+    // may be slightly to one side. Prefer the original bearing and only
+    // consider a dry crossing that actually brings us closer to the order.
+    approaches: for (const offset of [0, 48, -48, 96, -96, 144, -144]) {
+      let d = edge
+      while (d >= 0 && d >= edge - 144 && !reg.walkable(at(d,offset), FOOTPRINT)) d -= PROBE
+      if (d < 0 || d < edge - 144) continue
+      while (d < edge + 144 && d < length && reg.walkable(at(d+PROBE,offset), FOOTPRINT)) d += PROBE
+      if (d >= edge + 144 || d >= length) continue
+      const start = at(d,offset)
+      const top = reg.fieldAt(start.x,start.y)
+      if (top.ramp || top.flooded || !nav.clear(start,start,blockers,cliffObsPad)) continue
+      const remaining = distance(start,goal)
+      for (const angle of [0, 15, -15, 30, -30, 45, -45, 60, -60]) {
+        const a = yaw + angle * Math.PI/180, ux = Math.cos(a), uy = Math.sin(a)
+        let gap = false, farSide = false, landSpan = 0
+        let peak = top.bed, trough = top.bed
+        for (let span=PROBE; span<=Math.min(MAX_VAULT,remaining+48); span+=PROBE) {
+          const end = {x:start.x+ux*span, y:start.y+uy*span}
+          const cell = reg.fieldAt(end.x,end.y)
+          if (cell.flooded || cell.ramp || (farSide && !cell.walk)) break
+          if (cell.bed > peak) peak = cell.bed
+          if (cell.bed < trough) trough = cell.bed
+          if (!cell.walk) gap = true
+          else if (gap) {
+            farSide = true
+            if (!landSpan) landSpan = span
           }
+          if (!reg.walkable(end, FOOTPRINT)) continue
+          if (!gap && span <= 2*FOOTPRINT) continue
+          const rise = Math.abs(cell.bed - top.bed)
+          const relief = Math.max(peak - Math.min(top.bed, cell.bed), Math.max(top.bed, cell.bed) - trough)
+          const minStep = e.kind === 'sc2_reaper' ? relief : rise
+          if (!gap || rise > tier*1.35 ||
+            distance(end,goal) > remaining - PROBE ||
+            !clearOf(start,end,nav.obstacles,cliffObsPad)) break
+          if (minStep < tier*.65) continue
+          if (!clearOf(end,end,blockers)) {
+            if (landSpan && span - landSpan > 56) break
+            continue
+          }
+          // Check the edges of the crossing as well. A diagonal ray can
+          // otherwise miss the corner of a flooded 16-unit survey cell.
+          let dry = true
+          for (let q=PROBE; q<span; q+=PROBE) {
+            const x=start.x+ux*q, y=start.y+uy*q
+            if (reg.fieldAt(x-uy*PROBE,y+ux*PROBE).flooded || reg.fieldAt(x+uy*PROBE,y-ux*PROBE).flooded) {
+              dry = false
+              break
+            }
+          }
+          if (!dry) break
+          const path = nav.route(e,start,blockers,0,cliffObsPad)
+          const last = path.at(-1)
+          if (last && distance(last,start) < .1) return {jump:{start,end},path}
+          // Pathfinding can return the nearest reachable point instead.
+          // Another bearing from this unreachable start cannot help.
+          continue approaches
         }
       }
-      if (!foundLanding) return false
-      state.cliffJumpTicks = 10
-      e.route.reset()
     }
+  }
 
-    state.cliffJumpTicks--
-    this.turnToward(e, yaw, false)
-    state.currentSpeed = maxSpeed * 1.15
-    const step = Math.min(distToGoal, state.currentSpeed * DT_REAL)
-    const {width, height} = mapSize(this.world.map)
-    const nx = clampCoord(e.x + Math.cos(yaw) * step, width)
-    const ny = clampCoord(e.y + Math.sin(yaw) * step, height)
-    const hitBuilding = this.world.actors.some(
-      b => b.hp > 0 && !b.mobile && Math.hypot(b.x - nx, b.y - ny) < D[b.kind].r + gridToWorld(unit.radius),
-    )
-    if (hitBuilding) {
-      state.cliffJumpTicks = 0
-      return false
+  /** The crossing is atomic, even on a stop order or loss of the target.
+   * Newly built structures can invalidate it; return to the dry side in
+   * that case. The next step sees whatever order is now current. */
+  advanceCliffJump(e: Actor, unusedStep?: number): void {
+    const state = e.sc2Data
+    if (!state?.cliffJump) return
+    const {start,end} = state.cliffJump
+    const nav = this.world.nav
+    if (e.flying || e.hp <= 0) {
+      state.clearCliffJump()
+      return
     }
-    e.x = nx
-    e.y = ny
+    const cliffObsPad = Math.max(FOOTPRINT, obstaclePaddingFor(e))
+    if (!clearOf(e,end,nav.obstacles,cliffObsPad)) {
+      e.x = start.x
+      e.y = start.y
+      nav.constrain(e, obstaclePaddingFor(e))
+      state.currentSpeed = 0
+      state.clearCliffJump()
+      e.route.reset()
+      return
+    }
+    const dx=end.x-start.x, dy=end.y-start.y
+    const span=Math.hypot(dx,dy)
+    const unit=SC2_GAMEDATA.units[state.unitId]
+    const vaultScale=e.kind==='sc2_reaper'?REAPER_VAULT_SPEED_SCALE:1
+    if(unusedStep===undefined){
+      state.preStepX=e.x
+      state.preStepY=e.y
+      const maxSpeed=this.effectiveMaxWorldSpeed(e)
+      // A committed crossing cannot park over rock. Under total movement
+      // lock carry the last launch momentum until a safe landing.
+      if(maxSpeed>0)state.currentSpeed=Math.min(maxSpeed,state.currentSpeed+gameAccelToWorld(unit.acceleration)*DT_REAL)
+    }
+    const stride=state.currentSpeed*vaultScale*DT_REAL
+    const budget=unusedStep!==undefined?unusedStep*vaultScale:stride
+    const left=span*(1-state.cliffProgress)
+    const landed=left<=budget+1e-7
+    const t=landed?1:state.cliffProgress+budget/span
+    this.turnToward(e,Math.atan2(dy,dx),false)
+    state.stepDirX=dx/span
+    state.stepDirY=dy/span
+    e.x = start.x+dx*t
+    e.y = start.y+dy*t
     e.moving = true
-    if (state.cliffJumpTicks === 0 && !reg.walkable(e, 10)) {
-      this.world.nav.constrain(e)
+    if(!landed){
+      state.cliffProgress=t
+      state.cliffJumpTicks=Math.ceil((left-budget)/stride)
+      return
     }
-    return true
+    e.x=end.x
+    e.y=end.y
+    state.settleTicks=0
+    state.clearCliffJump()
+    e.route.reset()
+    // Allow uninterrupted movement beyond the lip only on clear ground,
+    // converting the remaining airborne tick fraction back to ground stride.
+    const extra=(budget-left)/vaultScale,order=e.order
+    if(extra>0 && (order?.action==='move'||order?.action==='advance'||order?.action==='patrol') &&
+       order.x!==undefined && order.y!==undefined){
+      const x=order.x-end.x,y=order.y-end.y,d=Math.hypot(x,y)
+      if(d>MOVE_ARRIVE_RADIUS && x*dx+y*dy>0){
+        const ratio=Math.min(extra/d,1)
+        const next={x:end.x+x*ratio,y:end.y+y*ratio}
+        if(nav.clear(end,next,this.hardObstaclesFor(e,unit),obstaclePaddingFor(e))){
+          e.x=next.x
+          e.y=next.y
+        }
+      }
+    }
   }
 }

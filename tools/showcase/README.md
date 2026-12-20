@@ -4,12 +4,43 @@
 
 **整局入口。** 运行 `npm run build`，打开 [StarCraft3.html](../../StarCraft3.html)。人族「新做兵种优先」统一使用 12 B2 与 SC2 原生动作，无需额外的机枪兵构建或版本参数。展示台切换模型与动作只影响当前展示。要复看早期自制片段可选 [08](../../UnitShowcase.html#marine) 或 [09](../../UnitShowcase.html#marine09)。
 
-- 顶部选单位和高模、战场低模或 12 人编队。切换精度时沿用当前镜头和动作进度。机枪兵和火蝠可在左侧切队色。机枪兵的原画对照展示 08 右侧持盾版，关闭用 Esc。
+- 顶部选单位。具备两档模型的单位可切换高模、战场低模或 12 人编队，沿用当前镜头和动作进度。机枪兵、火蝠、医疗兵、死神和 SCV 工程车可在左侧切队色。机枪兵的原画对照展示 08 右侧持盾版，关闭用 Esc。
 - 拖动旋转，滚轮或双指缩放，双击复位。V 切到 40° 俯视，R 自动环绕，G 切换编队，L 切换精度。
 - 数字键选动作，空格暂停，拖动进度条看单帧，F 停在攻击关键帧。E 开关特效，T 轮播，C 切换冕镰虫的两版挥镰。动作按展示时钟回放，未模拟目标受伤、生产和研究。
 - 展示灯光、镜头、队列间距由展示台控制。战场低模使用实际 GLB。火蝠与机枪兵需 WebGL 2。原有冕镰虫与铁卫保留各自的材质、特效和软件绘制路径。
 
 - [机枪兵通讯头像](../../UnitShowcase.html#marine-comms)也可从机枪兵展示页按 H 进入，空格暂停或继续，拖动进度可停在单帧，Esc 返回。头像为独立展示，离线搬运还需保留 `assets/units/marine/08/comms.webp`。素材与编译步骤见[制作卡](../../docs/units/marine/README.md)。
+
+## 死神 01M · SC2 原轨与原创飞行
+
+角色名下方显示从 GLB 读取的版号、动作来源和播放器实际选中的片段名。[越崖定帧](../../UnitShowcase.html?rev=01M-7c75c26f&clip=jump&poseFrame=50#reaper)应显示 `01M · SC2 · Jump`。从此版本起，切回窗口或重新选择死神时会读取最新资产清单。如果展示包中的死神模型有变，点「载入新版死神」可保留所选动作、队色、编队模式与暂停帧。旧页面需先完整重载一次。
+
+[单人待机](../../UnitShowcase.html#reaper) · [与 01J 对照升空](../../UnitShowcase.html?clip=lift&art=01#reaper) · [展炮定帧](../../UnitShowcase.html?clip=intercept&poseFrame=120#reaper) · [撤收](../../UnitShowcase.html?clip=recall#reaper) · [红队三人悬停俯视](../../UnitShowcase.html?clip=hover&camera=field&view=squad&team=red#reaper) · [制作卡](../../docs/units/sc2_reaper/README.md)
+
+- 进度条左边的下拉框列出全部 15 项，当前动作标为「SC2 原轨」或「原创」。**1–5** 依次选待机、跑动、双枪、投弹、越崖，对应 `clip=stand|walk|attack|spell|jump`。越崖依次播放 Jump Start、Jump 和 Jump End。
+- 另外五项 SC2 原轨可从下拉框选择，也可直达[备用待机](../../UnitShowcase.html?clip=stand01#reaper)、[闲置](../../UnitShowcase.html?clip=fidget#reaper)、[出舱](../../UnitShowcase.html?clip=unload#reaper)、[狙杀](../../UnitShowcase.html?clip=silentkill#reaper)与[普通阵亡前段](../../UnitShowcase.html?clip=death#reaper)。出舱依次播放 Unload 和 Unload End。两种阵亡仅展示身体动作。普通阵亡的身体在原轨第 0.50 秒缩至不可见，展示台只播放前 0.4995 秒，保留原轨数据，后续特效尚未接入。
+- **6–9** 依次选原创升空、悬停、俯射、对空，**X** 选回收，对应 `clip=lift|hover|strafe|intercept|recall`。片段循环播放，按 **F** 暂停在对空第 2 秒，拖动进度条可前后查看。**0** 复位镜头，**A** 对照地空原画。
+- **G** 切换三人编队，同步播放以观察相邻翼尖与浮游炮。**V** 切到约 40° 斜俯视。红蓝切换只换叶轮和短副羽，保留动作进度与人族徽记颜色。
+- [展示适配器](units/reaper.mjs)按[动作目录](catalog.mjs)驱动 [01M 整身基础模型](../../assets/showcase/reaper/Reaper-01M.glb)。展示构建按单档打包，在切到死神时加载。此阶段仅展示外观和动作，不接入整局、研究、伤害或阵亡规则。
+
+## 医疗兵 01C · 战场低模
+
+[护士治疗火蝠 · 战场俯视](../../UnitShowcase.html?clip=heal&camera=field#medic) · [双人治疗定帧](../../UnitShowcase.html?clip=heal&camera=field&poseFrame=18#medic)
+
+[全身待机](../../UnitShowcase.html#medic) · [原画与头部对照](../../UnitShowcase.html?art=01#medic) · [战场俯视施术帧](../../UnitShowcase.html?clip=spell&camera=field&poseFrame=18#medic) · [红队行进](../../UnitShowcase.html?clip=walk&team=red#medic)
+
+- **1–5** 依次为待机、行进、施术、闲置和阵亡，对应 `clip=stand|walk|spell|idle|death`。**F** 定位到施术第 0.30 秒，**V** 切战场俯视，**A** 显示长盾和护目镜原画。可用空格暂停、拖进度条或以 `poseFrame=N` 打开第 N/60 秒。
+- [展示适配器](units/medic.mjs)使用主工程同一份[战场低模](../../assets/units/medic/01/Medic-01C-Low.glb)，可切[红蓝队与十二人编队](../../UnitShowcase.html?view=squad&team=red#medic)。单档单位仅登记 `models.low`，隐藏高模按钮。
+- 单人档按 **6** 切换到「治疗火蝠」。按需读取已登记的火蝠 07 战场低模与待机动作，按局内比例缩放至 13/14。左臂喷流跟随火蝠胸甲，受疗效果围绕火蝠。**E** 同步开关两处特效，**F** 保留双人构图暂停。切换到十二人编队时回到第 3 项施术，喷流指向展示点。展示台不结算治疗和能量。
+- 选「阵亡表现」可切换九类动作和表面变化，如[狙杀](../../UnitShowcase.html?death=silentkill#medic)、[爆炸](../../UnitShowcase.html?death=blast#medic)。E 控制退场表面效果。场景粒子、声音、残骸消隐与实际治疗目标在主工程查看。
+
+## SCV 工程车 01B · 履带式维修机
+
+[高模](../../UnitShowcase.html#scv) · [装配图对照](../../UnitShowcase.html?art=01#scv) · [低模抱矿](../../UnitShowcase.html?level=low&clip=mineral#scv) · [红队载气编队](../../UnitShowcase.html?team=red&view=squad&clip=gas#scv) · [近战定帧](../../UnitShowcase.html?clip=attack&poseFrame=26#scv) · [制作卡](../../docs/units/sc2_scv/README.md)
+
+- **1–8** 依次查看待机、行驶、作业、抱矿、运瓦斯、近战、闲置和普通阵亡。链接对应 `clip=stand|walk|work|mineral|gas|attack|fidget|death`。抱矿和运瓦斯共用负重行驶动作，货物随左钳移动。
+- **A** 展开装配多视图，**Esc** 收起。空格暂停，拖动进度条定位。**F** 停在近战第 0.43 秒。链接可加 `poseFrame=N` 停在展示时间第 N/60 秒，或加 `camera=field` 使用战场俯视角。**L** 切精度，**G** 切 12 人编队。
+- [展示适配器](units/scv.mjs)使用正式 SCV 模型和履带驱动。动作独立回放，未模拟采集结算、命中和作业粒子。特殊死因由整局按致死事件选择。
 
 ## 火蝠 07 · 换骨对照
 

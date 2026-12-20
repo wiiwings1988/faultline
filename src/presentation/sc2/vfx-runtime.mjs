@@ -14,7 +14,7 @@ export function isBiologicalKind(kind) {
   const dataUnit = sc2DataUnitForKind(kind)
   if (dataUnit) return dataUnit.attributes.includes('Biological')
   if (isSc2Kind(kind)) return SC2_TERRAN_STATS[kind].attributes.includes('Biological')
-  return kind === 'firebat' || kind === 'marine'
+  return kind === 'firebat' || kind === 'marine' || kind === 'medic'
 }
 
 const FIRE_SMOKE_TEX_SET = new Set([
@@ -28,6 +28,18 @@ const FIRE_SMOKE_TEX_SET = new Set([
   'fireblast09anim',
   'plasmaburn_blue_orange1',
   'plasmaburn_blue_orange1blur',
+])
+
+// Low-res 64~128px legacy glow/shockwave blobs skipped on detonations when CrispCombatVfx provides
+// razor-sharp `fwidth()` 1.5px Mach shockwaves, 3D terrain-bouncing sparks, and real 3D PointLight illumination.
+const LEGACY_BLUR_OVERLAY_TEX = new Set([
+  'glow_orange1',
+  'glow_yellow1',
+  'glow_haze1',
+  'glow_haze1grey',
+  'shockwave1_burn1',
+  'shockwave1_burn1blue1',
+  'shockwave_blur1',
 ])
 
 const PRIORITY_VFX_TEX_KEYS = [
@@ -57,6 +69,14 @@ const PRIORITY_VFX_TEX_KEYS = [
   'gunflash1',
   'blueboom1',
   'newboom1_blue',
+]
+
+const HD_FLIPBOOK_PACK_MODULES = [
+  'presentation/effects/packs/flipbooks-explosion-01.js',
+  'presentation/effects/packs/flipbooks-flame-01.js',
+  'presentation/effects/packs/flipbooks-bio-01.js',
+  'presentation/effects/packs/flipbooks-debris-01.js',
+  'presentation/effects/packs/flipbooks-plasma-01.js',
 ]
 
 /** Build lightweight UV sub-rect descriptors sharing ONE single GPU `T.Texture` (zero `Texture.clone()` uploads).
@@ -259,9 +279,12 @@ function makeRng(seed, time) {
 export class Sc2VfxRuntime {
   #loader
   #modelFactory
+  #crispVfx = null
   #loading = false
   #ready = false
   #textures = {}
+  #hdOverrideKeys = new Set()
+  #hdGridSpecs = {}
   #quadrants = {}
   #emitters = {}
   #buildingDeaths = null
@@ -295,6 +318,44 @@ export class Sc2VfxRuntime {
     this.#modelFactory = modelFactory
   }
 
+  setCrispVfx(crispVfx) {
+    this.#crispVfx = crispVfx
+  }
+
+  /** Emit a 512px Mantaflow fluid detonation + 3D bouncing sparks + `fwidth` Mach shockwave + 3D PointLight (shared by SC2 & Default Training Range). */
+  emitHeroExplosion(scene, x, y, z, scale = 1.0, palette = 'orange', seed = 1, time = 0) {
+    this.ensureLoaded()
+    this.#crispVfx?.emitDetonation(x, y, z, scale, palette, seed, time)
+    const texKey = palette === 'blue'
+      ? 'blueboom1'
+      : palette === 'dual'
+        ? 'plasmaburn_blue_orange1'
+        : ((Math.abs(seed | 0) & 1) === 0 ? 'explosiona1_orange' : 'fireboom1')
+    const boom = this.getFrames(texKey, 8, 4) ?? this.getFrames('explosiona1_orange', 8, 4)
+    if (!boom?.length || !scene) return Boolean(this.#crispVfx)
+    const next = makeRng(seed, time)
+    const s = Math.max(0.55, Math.min(3.2, scale))
+    this.#spawnSpriteParticle(scene, {
+      frames: boom,
+      flipbook: boom.length > 1,
+      additive: false,
+      fireSmoke: true,
+      colorHex: 0xffffff,
+      x,
+      y: y + 4 * s,
+      z,
+      vy: 10,
+      size0: 32 * s,
+      sizeMid: 62 * s,
+      size1: 76 * s,
+      alpha0: 0.98,
+      rotation: (next() - 0.5) * 0.55,
+      born: time,
+      life: Math.min(0.62, 0.44 + 0.08 * s),
+    })
+    return true
+  }
+
   get ready() {
     return this.#ready
   }
@@ -306,12 +367,50 @@ export class Sc2VfxRuntime {
       this.#buildingDeaths = mod?.SC2_BUILDING_DEATH_TIMELINES ?? mod?.default ?? null
     }).catch(() => {})
 
+    for (const packPath of HD_FLIPBOOK_PACK_MODULES) {
+      this.#loader.loadModule(packPath).then(mod => {
+        const hd = mod?.default ?? Object.values(mod ?? {}).find(v => v?.textures)
+        if (!hd?.textures) return
+        for (const [key, entry] of Object.entries(hd.textures)) {
+          const url = typeof entry === 'string' ? entry : entry?.url
+          if (!url) continue
+          this.#hdOverrideKeys.add(key)
+          if (entry?.cols && entry?.rows) {
+            this.#hdGridSpecs[key] = {cols: entry.cols | 0, rows: entry.rows | 0}
+          }
+          const prevTex = this.#textures[key]
+          const tex = this.#texLoader.load(url, loaded => {
+            if (!entry?.prewarm || this.#gpuUploaded.has(loaded) || this.#gpuQueued.has(loaded)) return
+            this.#gpuQueued.add(loaded)
+            this.#gpuTexQueue.unshift(loaded)
+          })
+          tex.colorSpace = T.SRGBColorSpace
+          tex.anisotropy = 4
+          tex.userData.premultipliedHd = true
+          this.#textures[key] = tex
+          if (prevTex && prevTex !== tex) prevTex.dispose()
+          for (const qk of Object.keys(this.#quadrants)) {
+            if (qk === key || qk.startsWith(`${key}:`)) delete this.#quadrants[qk]
+          }
+          if (entry?.cols && entry?.rows) {
+            const fresh = this.getFrames(key, entry.cols, entry.rows)
+            if (fresh?.length) {
+              for (const p of this.#particles) {
+                if (p.frames?.[0]?.key === key) p.frames = fresh
+              }
+            }
+          }
+        }
+      }).catch(() => {})
+    }
+
     this.#loader.loadModule('presentation/sc2/packs/vfx-terran.js').then(mod => {
       const pack = mod?.default ?? mod
       if (!pack?.textures) return
       this.#emitters = pack.emitters ?? {}
       const prioritySet = new Set(PRIORITY_VFX_TEX_KEYS)
       for (const [key, url] of Object.entries(pack.textures)) {
+        if (this.#hdOverrideKeys.has(key)) continue
         const tex = this.#texLoader.load(url, loaded => {
           if (this.#gpuUploaded.has(loaded)) return
           if (prioritySet.has(key)) this.#gpuTexQueue.unshift(loaded)
@@ -352,8 +451,9 @@ export class Sc2VfxRuntime {
       this.#gpuQueued.add(base)
       this.#gpuTexQueue.push(base)
     }
-    const c = Math.max(1, cols | 0)
-    const r = Math.max(1, rows | 0)
+    const hdGrid = this.#hdGridSpecs[texKey]
+    const c = hdGrid ? hdGrid.cols : Math.max(1, cols | 0)
+    const r = hdGrid ? hdGrid.rows : Math.max(1, rows | 0)
     const cacheKey = `${texKey}:${c}x${r}`
     if (!this.#quadrants[cacheKey]) {
       this.#quadrants[cacheKey] = buildAtlasQuadrants(base, c, r, texKey)
@@ -490,9 +590,20 @@ export class Sc2VfxRuntime {
     const next = makeRng(seed, time)
     let emitted = false
     let hasNormalContrast = false
+    const isDetonationGroup = Boolean(
+      this.#crispVfx && (
+        groupKey.startsWith('impact:') || groupKey.startsWith('udeath:') ||
+        groupKey.startsWith('bdeath_') || groupKey === 'yamato_impact' ||
+        groupKey === 'emp_impact' || groupKey === 'purification_nova_impact' ||
+        groupKey === 'corrosive_bile_impact'
+      )
+    )
+    const canStripBlurOverlays = isDetonationGroup &&
+      specs.some(s => s.kind !== 'rib' && !LEGACY_BLUR_OVERLAY_TEX.has(s.texture))
 
     for (let sIdx = 0; sIdx < Math.min(specs.length, maxSpecs); sIdx++) {
       const sp = specs[sIdx]
+      if (canStripBlurOverlays && sp.kind !== 'rib' && LEGACY_BLUR_OVERLAY_TEX.has(sp.texture)) continue
       if (sp.kind === 'rib') {
         if (endVec) {
           this.#spawnTexturedBeam(
@@ -649,6 +760,7 @@ export class Sc2VfxRuntime {
 
     const mats = [outerMat]
     let coreMesh = null
+    let razorMesh = null
     if (additive) {
       const coreMat = new T.MeshBasicMaterial({
         map: tex,
@@ -661,13 +773,28 @@ export class Sc2VfxRuntime {
       })
       coreMesh = new T.Mesh(this.#axialCenterGeo, coreMat)
       coreMesh.renderOrder = RENDER_ORDER.VFX_GLOW
-      coreMesh.scale.set(width * 0.68, width * 0.68, len)
+      coreMesh.scale.set(width * 0.62, width * 0.62, len)
       group.add(coreMesh)
       mats.push(coreMat)
+
+      // Untextured surgical HDR core filament so beams/lasers stay razor-sharp at 4K Retina zoom
+      const razorMat = new T.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        depthWrite: false,
+        toneMapped: false,
+        blending: T.AdditiveBlending,
+        side: T.DoubleSide,
+      })
+      razorMesh = new T.Mesh(this.#axialCenterGeo, razorMat)
+      razorMesh.renderOrder = RENDER_ORDER.VFX_GLOW + 1
+      razorMesh.scale.set(Math.max(1.1, width * 0.16), Math.max(1.1, width * 0.16), len * 0.98)
+      group.add(razorMesh)
+      mats.push(razorMat)
     }
 
     scene.add(group)
-    this.#beams.push({group, outerMesh, coreMesh, mats, born: time, life, width, len})
+    this.#beams.push({group, outerMesh, coreMesh, razorMesh, mats, born: time, life, width, len})
     return true
   }
 
@@ -1177,10 +1304,12 @@ export class Sc2VfxRuntime {
     }
     if (style === 'purification_nova' || style === 'psionic_shock') {
       const px = f.tx ?? f.x, pz = f.ty ?? f.y, pf = f.tx !== undefined ? endFloor : floor
+      this.#crispVfx?.emitDetonation(px, pf + 12, pz, 1.35, 'dual', seed, time)
       return this.emitM3Group(scene, 'purification_nova_impact', px, pf + 12, pz, seed, time, 1.3)
     }
     if (style === 'acid_burst') {
       const px = f.tx ?? f.x, pz = f.ty ?? f.y, pf = f.tx !== undefined ? endFloor : floor
+      this.#crispVfx?.emitDetonation(px, pf + 10, pz, 1.15, 'orange', seed, time)
       return this.emitM3Group(scene, 'corrosive_bile_impact', px, pf + 10, pz, seed, time, 1.25) ||
         this.emitM3Group(scene, 'fungal_growth_impact', px, pf + 10, pz, seed, time, 1.2)
     }
@@ -1285,6 +1414,16 @@ export class Sc2VfxRuntime {
       const flameEnd = endVec.clone()
       flameEnd.y += 14
       flameEnd.z += 12
+      this.#crispVfx?.emitMuzzleFlashLight(
+        (startVec.x + flameEnd.x) * 0.5,
+        startVec.y + 10,
+        (startVec.z + flameEnd.z) * 0.5,
+        isBlue ? 0x28a4ff : 0xff7818,
+        8.6,
+        136,
+        time,
+        0.24,
+      )
       // Directional flame tongue stretching cleanly from nozzle startVec straight along dir to flameEnd
       this.#spawnTexturedBeam(
         scene,
@@ -1422,28 +1561,30 @@ export class Sc2VfxRuntime {
         this.#spawnDirectionalMuzzleCone(scene, startVec, dir, 0xff8a1c, isSiege ? 24 : 18, isSiege ? 38 : 28, 0.14, time)
       }
       this.emitM3Group(scene, `launch:${wKey}`, startVec.x, startVec.y, startVec.z, seed, time, isSiege ? 1.2 : 1.0)
+      this.#crispVfx?.emitMuzzleFlashLight(startVec.x, startVec.y + 4, startVec.z, 0xff8e24, isSiege ? 8.8 : 5.6, isSiege ? 118 : 86, time, 0.11)
       this.#spawnTexturedBeam(scene, startVec, endVec, 'firestreak7', 0xff8e20, isSiege ? 13.0 : 9.5, 0.13, time, true, 0xfff3c4)
       this.emitM3Group(scene, `impact:${wKey}`, endVec.x, endFloor + 8, endVec.z, seed + 11, time, isSiege ? 1.45 : 1.15)
-      // High-visibility CASC 8x8 ExplosionA1_Orange fireball + shockwave ring for Siege Tank / Thor / Planetary shells
+      this.#crispVfx?.emitDetonation(endVec.x, endFloor + 12, endVec.z, isSiege ? 1.45 : 0.95, 'orange', seed + 11, time)
+      // High-visibility 512px Mantaflow ExplosionA1_Orange fireball for Siege Tank / Thor / Planetary shells
       const boomFrames = this.getFrames('explosiona1_orange', 8, 8) ?? this.getFrames('fireblast09anim', 8, 4)
       if (boomFrames?.length) {
-        const blastD = isSiege ? 68 : 42
+        const blastD = isSiege ? 72 : 46
         this.#spawnSpriteParticle(scene, {
           frames: boomFrames,
           flipbook: boomFrames.length > 1,
           additive: false,
           fireSmoke: true,
-          colorHex: 0xffd29e,
+          colorHex: 0xffffff,
           x: endVec.x,
           y: endFloor + 14,
           z: endVec.z,
           vy: 10,
-          size0: blastD * 0.55,
+          size0: blastD * 0.58,
           sizeMid: blastD,
-          size1: blastD * 1.15,
-          alpha0: 0.96,
+          size1: blastD * 1.16,
+          alpha0: 0.98,
           born: time,
-          life: isSiege ? 0.54 : 0.40,
+          life: isSiege ? 0.54 : 0.42,
         })
       }
       return true
@@ -1572,6 +1713,9 @@ export class Sc2VfxRuntime {
     }
 
     // 1. Original CASC directional gunflash1 cone + MarineAttackLaunch M3 particles aligned on the shouldered muzzle
+    if (pulseIdx === 0 || pulseIdx === 2) {
+      this.#crispVfx?.emitMuzzleFlashLight(startVec.x, startVec.y + 3, startVec.z, 0xff962c, 3.8, 70, time, 0.055)
+    }
     if (this.#ready) {
       this.#spawnDirectionalMuzzleCone(scene, startVec, dir, 0xff941c, 14.5, 24, 0.095, time)
       const act = sc2AttackActorForWeapon('GuassRifle')
@@ -1672,9 +1816,10 @@ export class Sc2VfxRuntime {
       if (isFlesh) {
         this.emitBloodSquirt(scene, hx, hy, hz, roundSeed, impactAt, 3)
       } else {
+        const isProtoss = Boolean(victimKind && isSc2ProtossKind(victimKind))
+        this.#crispVfx?.emitSparkSpray(hx, hy, hz, Math.cos(hitAng), Math.sin(hitAng), 4, isProtoss ? 'blue' : 'orange', roundSeed, impactAt, pulseIdx === 0 ? 2.2 : 0)
         const sparkFrames = this.getFrames('sparks4', 2, 2)
         if (sparkFrames?.length) {
-          const isProtoss = Boolean(victimKind && isSc2ProtossKind(victimKind))
           for (let s = 0; s < 3; s++) {
             const sAng = hitAng + (next() - 0.5) * 1.9
             const spd = 26 + next() * 38
@@ -1775,6 +1920,7 @@ export class Sc2VfxRuntime {
     dir.normalize()
 
     // 1. Crisp directional CASC gunflash1 muzzle flash cone pointing straight along `dir` toward the enemy!
+    this.#crispVfx?.emitMuzzleFlashLight(startVec.x, startVec.y + 3, startVec.z, 0xff962c, 4.2, 74, time, 0.065)
     this.#spawnDirectionalMuzzleCone(scene, startVec, dir, 0xff941c, 14.5, 24, 0.10, time)
 
     // 2. High-contrast crossed-plane supersonic rifle tracer (`firestreak7`, v=0 tail -> v=1 bright leading head)
@@ -1909,13 +2055,19 @@ export class Sc2VfxRuntime {
       )
     }
 
+    if (f.cause === 'explosive') {
+      this.#crispVfx?.emitDetonation(hitX, hitY, hitZ, isLargeHull ? 1.15 : 0.82, isSc2ProtossKind(victimKind) ? 'blue' : 'orange', f.subject.id, time)
+    }
     if (isFlesh && f.cause !== 'fire') {
       this.emitBloodSquirt(scene, hitX, hitY, hitZ, f.subject.id, time, 5)
     } else if (f.cause !== 'fire') {
+      const isProtoss = isSc2ProtossKind(victimKind)
+      if (f.cause !== 'explosive') {
+        this.#crispVfx?.emitSparkSpray(hitX, hitY, hitZ, Math.cos(hitAngle), Math.sin(hitAngle), isLargeHull ? 8 : 5, isProtoss ? 'blue' : 'orange', f.subject.id, time, 2.5)
+      }
       // Crisp high-contrast radial metal sparks on armored/mechanical/shielded targets
       const sparkFrames = this.getFrames('sparks4', 2, 2)
       if (sparkFrames?.length) {
-        const isProtoss = isSc2ProtossKind(victimKind)
         for (let i = 0; i < 4; i++) {
           const ang = hitAngle + (next() - 0.5) * 2.0
           const spd = 28 + next() * 44
@@ -2078,6 +2230,7 @@ export class Sc2VfxRuntime {
     }
     const usedAuthenticUnitDeath = this.emitM3Group(scene, `udeath:${kind}`, x, groundY + 12, z, seed, time, scale, null, 11)
     if (isSc2ProtossKind(kind)) {
+      this.#crispVfx?.emitDetonation(x, groundY + 14, z, scale, 'blue', seed, time)
       if (!usedAuthenticUnitDeath) {
         this.emitM3Group(scene, 'impact:TempestLaunchMissile', x, groundY + 14, z, seed, time, scale)
       }
@@ -2088,21 +2241,22 @@ export class Sc2VfxRuntime {
           flipbook: boom.length > 1,
           additive: boom.length <= 1,
           fireSmoke: boom.length > 1,
-          colorHex: 0xa6f0ff,
+          colorHex: 0xffffff,
           x,
           y: groundY + 16,
           z,
           vy: 8,
-          size0: 18 * scale,
-          sizeMid: 38 * scale,
-          size1: 46 * scale,
-          alpha0: 0.94,
+          size0: 22 * scale,
+          sizeMid: 44 * scale,
+          size1: 52 * scale,
+          alpha0: 0.98,
           born: time,
           life: 0.48,
         })
       }
       return
     }
+    this.#crispVfx?.emitDetonation(x, groundY + 14, z, scale, 'orange', seed, time)
     if (!usedAuthenticUnitDeath) {
       this.emitM3Group(scene, 'impact:CrucioShockCannonSwitch', x, groundY + 14, z, seed, time, scale)
     }
@@ -2113,17 +2267,17 @@ export class Sc2VfxRuntime {
         flipbook: boom.length > 1,
         additive: false,
         fireSmoke: true,
-        colorHex: 0xffd6a4,
+        colorHex: 0xffffff,
         x,
         y: groundY + 16,
         z,
         vy: 10,
-        size0: 20 * scale,
-        sizeMid: 42 * scale,
-        size1: 54 * scale,
-        alpha0: 0.95,
+        size0: 24 * scale,
+        sizeMid: 48 * scale,
+        size1: 60 * scale,
+        alpha0: 0.98,
         born: time,
-        life: 0.56,
+        life: 0.54,
       })
     }
   }
@@ -2226,7 +2380,8 @@ export class Sc2VfxRuntime {
           })
         }
       }
-      if (shock?.length) {
+      this.#crispVfx?.emitDetonation(x, groundY + 18, z, bScale * 1.15, 'blue', seed, time)
+      if (!this.#crispVfx && shock?.length) {
         this.#spawnSpriteParticle(scene, {
           frames: shock,
           additive: true,
@@ -2401,7 +2556,8 @@ export class Sc2VfxRuntime {
         }
       }
     }
-    if (shock?.length && !isUc) {
+    this.#crispVfx?.emitDetonation(x, groundY + 18, z, bScale * 1.2, 'orange', seed, time)
+    if (!this.#crispVfx && shock?.length && !isUc) {
       this.#spawnSpriteParticle(scene, {
         frames: shock,
         additive: true,
@@ -2438,6 +2594,7 @@ export class Sc2VfxRuntime {
 
     for (let eIdx = 0; eIdx < timeline.emitters.length; eIdx++) {
       const em = timeline.emitters[eIdx]
+      if (this.#crispVfx && !isZerg && LEGACY_BLUR_OVERLAY_TEX.has(em.tex)) continue
       const cols = em.cols ?? 1
       const rows = em.rows ?? 1
       const frames = this.getFrames(em.tex, cols, rows)
@@ -2573,6 +2730,12 @@ export class Sc2VfxRuntime {
       return
     }
 
+    if (!isZerg) {
+      this.#crispVfx?.emitDetonation(x, groundY + 18, z, bScale * 0.9, isProt ? 'blue' : 'orange', seed, time)
+      if (mainBorn > time + 0.08) {
+        this.#crispVfx?.emitDetonation(x, groundY + 20, z, bScale * 1.25, isProt ? 'blue' : 'orange', seed ^ 0x9e37, mainBorn)
+      }
+    }
     const smoke = this.getFrames('largesmoke1', 1, 1) ?? this.getFrames('smokelit', 1, 1)
     const boom = isProt
       ? (this.getFrames('blueboom1', 8, 8) ?? this.getFrames('newboom1_blue', 8, 4))
@@ -2606,15 +2769,15 @@ export class Sc2VfxRuntime {
         flipbook: boom.length > 1,
         additive: false,
         fireSmoke: true,
-        colorHex: isProt ? 0xa6f2ff : 0xffd8a6,
+        colorHex: 0xffffff,
         x,
         y: groundY + 18 + r * 0.22,
         z,
         vy: 10,
-        size0: 30 * bScale,
-        sizeMid: 66 * bScale,
-        size1: 84 * bScale,
-        alpha0: 0.95,
+        size0: 34 * bScale,
+        sizeMid: 72 * bScale,
+        size1: 90 * bScale,
+        alpha0: 0.98,
         rotation: next() * Math.PI * 2,
         born: mainBorn,
         life: 0.56,
@@ -2884,6 +3047,24 @@ export class Sc2VfxRuntime {
       if (u >= 1) {
         if (m.impact) {
           this.emitM3Group(m.scene, m.impact, m.end.x, m.end.y, m.end.z, m.seed, time, 1.15)
+          const imp = m.impact
+          const isBlueImp = imp.includes('emp') || imp.includes('Photon') || imp.includes('Particle') ||
+            imp.includes('Tempest') || imp.includes('Adept') || imp.includes('Ion') || imp.includes('Interceptor')
+          const isGreenImp = imp.includes('Acid') || imp.includes('Spore') || imp.includes('Needle') ||
+            imp.includes('Glaive') || imp.includes('Parasite') || imp.includes('Locust')
+          if (isGreenImp) {
+            this.#crispVfx?.emitSparkSpray(m.end.x, m.end.y, m.end.z, 0, 0, 7, 'green', m.seed, time, 2.4)
+          } else {
+            this.#crispVfx?.emitDetonation(
+              m.end.x,
+              m.end.y,
+              m.end.z,
+              imp === 'yamato_impact' ? 1.85 : (imp === 'emp_impact' ? 1.4 : 0.92),
+              isBlueImp ? 'blue' : 'orange',
+              m.seed,
+              time,
+            )
+          }
         }
         m.root.removeFromParent()
         for (const mt of m.matsToDispose ?? []) mt.dispose()
@@ -2944,7 +3125,8 @@ export class Sc2VfxRuntime {
       for (const mt of b.mats ?? []) mt.opacity = pulse * 0.96
       const w = b.width * (b.isCone ? (1.05 - 0.35 * u) : (0.82 + 0.32 * Math.sin(u * Math.PI)))
       if (b.outerMesh) b.outerMesh.scale.set(b.isCone ? w : w * 1.25, b.isCone ? w : w * 1.25, b.len)
-      if (b.coreMesh) b.coreMesh.scale.set(w * 0.65, w * 0.65, b.isCone ? b.len * 0.85 : b.len)
+      if (b.coreMesh) b.coreMesh.scale.set(w * 0.62, w * 0.62, b.isCone ? b.len * 0.85 : b.len)
+      if (b.razorMesh) b.razorMesh.scale.set(Math.max(1.0, w * 0.16), Math.max(1.0, w * 0.16), b.len * 0.98)
     }
 
     // 3. Crossed Axial Supersonic Rifle Tracers
@@ -2987,8 +3169,13 @@ export class Sc2VfxRuntime {
         const maxIdx = p.frames.length - 1
         const fPos = Math.max(0, Math.min(maxIdx, u * maxIdx))
         const i0 = fPos | 0
-        const i1 = i0 < maxIdx ? i0 + 1 : maxIdx
-        applySpriteFrame(p.mat, p.frames[i0], p.frames[i1], fPos - i0)
+        if (p.frames.length >= 24) {
+          // 32-frame & 64-frame HD fluid flipbooks run natively at ~60Hz: disable cross-frame blend ghosting!
+          applySpriteFrame(p.mat, p.frames[i0], null, 0)
+        } else {
+          const i1 = i0 < maxIdx ? i0 + 1 : maxIdx
+          applySpriteFrame(p.mat, p.frames[i0], p.frames[i1], fPos - i0)
+        }
       }
       if (p.rotSpeed) {
         p.mat.rotation = p.rot0 + p.rotSpeed * age
@@ -3078,6 +3265,8 @@ export class Sc2VfxRuntime {
     this.#gpuTexQueue.length = 0
     this.#gpuQueued.clear()
     this.#gpuUploaded.clear()
+    this.#hdOverrideKeys.clear()
+    this.#hdGridSpecs = {}
     this.#shadersPrewarmed = false
     this.#casingGeo.dispose()
     this.#casingMat.dispose()

@@ -1,8 +1,10 @@
 # 资产入库与版本
 
-从[单位设定集与制作卡](../docs/units/template/Template.md)追溯设计版本。多视图、部件图与审阅材料放在 `docs/units/<id>/`，随源码包交接。原始外部参考单独留档。制作人确认造型后再按图建立高低模，具体格式见[兵种开发规范](../docs/Soldier-Engineering.md)。战场只加载正式运行资源。
+从[单位设定集与制作卡](../docs/units/template/Template.md)追溯设计版本。多视图、部件图与审阅材料放在 `docs/units/<id>/`，随源码包交接。原始外部参考单独留档。制作人确认结构后默认直接制作战场低模，高模只按单独通知制作，具体格式见[兵种开发规范](../docs/Soldier-Engineering.md)。战场只加载正式运行资源。
 
 模型和图集按 `assets/units/<id>/<两位版本号>/` 放置，源文件在 `tools/art/<id>/<两位版本号>/`。一件资产只有一个正式资源目录。复审改版另开版本，检查清单和运行时导入必须指向同一版本。不要加载个人路径、符号链接、网络地址或旧演练页。版本化 GLB 与图集随源码保存。
+
+死神 01N 动作基于 [01M 单档战场资产](units/sc2_reaper/01/Reaper-01M-Field.glb)，默认外观由[制作清单](../src/units/reaper.spec.json)和[表现工厂](../src/presentation/models/reaper/index.mjs)对应。展示台保留完整试装模型，局内 GM 另用[空中动作压缩包](units/sc2_reaper/01/Reaper-01M-Air.bin)，仅用于调试。地面原轨标为 `PLACEHOLDER_SC2`。见[制作卡](../docs/units/sc2_reaper/README.md)和[重建说明](../tools/art/sc2_reaper/01/README.md#motion-01n)。
 
 地表及环境运行资源放在 `assets/environment/<id>/<两位版本号>/`，重建脚本与源文件放在 `tools/art/environment/`。随版本记录来源、尺度、贴图用途和重建命令。地表组件不直接引用兵种资产。接入方式见[工程规范第 3.1 节](../docs/Training-Architecture.md#environment)。
 
@@ -17,6 +19,12 @@
 定稿后在 `profiles` 登记两种画法。`hud` 为 24×24 的 SVG 路径，`plates` 为以挂点为原点、Y 轴向上的实心多边形列表，镂空用分片留出。模型负责比例、角度、厚度和贴合。
 
 在已登记版本之间切换只改 `activeId`。胸徽已合入模型，切换后依次执行 `npm run assets:firebat` 和 `npm run build`，让模型、图集和 HUD 同步更新。机枪兵肩徽按下节顺序重建并更新两个入口。普通构建不重写已入库模型。
+
+当前[人族装甲分色](../docs/units/Human-Materials.md#role-paint)以各自版本原有的材质分区为准。火蝠 07 仅换右肩、背罐骨白面，单独更新现有高低模运行 `node tools/art/firebat/07/model/paint.mjs --write`。全量导出在减面后应用同一方案，避免影响减面选点。刷新火蝠头像、图集和技能图标用 `node tools/art/firebat/07/icons/render.mjs`。使用本机安装的 Chrome 时可加环境变量 `FIREBAT_ICON_BROWSER=chrome`。四个单位同框图通过 `blender --factory-startup --background --python-exit-code 1 --python tools/art/human/lineup.py` 重建。
+
+## 医疗兵 01C · 单档战场低模
+
+[战场低模](units/medic/01/Medic-01C-Low.glb)、[退场数据](units/medic/01/Medic-01C-Death.json)和 [HUD 头像](units/medic/01/portrait.png)由[同一份模型源](../tools/art/medic/01/README.md)导出。按[单档清单](../src/units/medic.spec.json)执行几何、材质和动作检查。早期 Base 仅留作试装历史。两入口使用同一低模，动作参考标注 `PLACEHOLDER_SC2`。来源和替换范围见[制作卡](../docs/units/medic/README.md)。
 
 ## 机枪兵 12 B2 · 主工程默认
 
@@ -41,6 +49,17 @@
 [制作卡](../docs/units/marine/README.md)保留 08 的历史接入记录。从根目录执行 `npm run assets:marine` 由同一套模型源生成高低模和两队 HUD 头像。导出器将独立关节的颜色、表面参数与三张贴图装入 GLB。08 两档供旧版展示使用，HUD 图标和通讯头像仍沿用 08。玻璃与实心装甲分开渲染，面罩、肩甲、盾板和背包共同变色。
 
 用 `node tools/art/marine/08/studio/field.mjs` 输出低模待机图，追加 `--aim` 输出举枪俯视图。两张静帧留在制作卡目录。普通构建使用已经导出的资产。
+
+## SCV 01B 履带式维修机
+
+模型版本目录为 [units/sc2_scv/01](units/sc2_scv/01)。[清单](../src/units/scv.spec.json)登记模型短名 `scv` 和原有单位 `sc2_scv` 的对应关系。普通构建使用战场低模、独立飞散数据与 384 × 384 透明头像。展示台还包含高模及装配方向图。源工程、临时动作引用与替换方法见[重建说明](../tools/art/sc2_scv/01/README.md)。
+
+| 文件 | 角色 |
+| --- | --- |
+| `SCV-01-High.glb` | 展示用，132,593 个三角面 |
+| `SCV-01-Low.glb` | 整局用，18,711 个三角面，十个重定向片段和独立双履带运动 |
+| `SCV-01-Blast.json` | 从本地 `PLACEHOLDER_SC2` 的 `scv_death.glb` 提取的三组分件轨迹 |
+| `portrait.png` | 自有外观的生产图标与选中头像 |
 
 ## 火蝠 07 与工业单位
 
@@ -75,3 +94,8 @@ Three.js 许可见同目录 `THREE-LICENSE.txt`。新增外部资源时一并保
 ## 环境资源
 
 主工程地表、菌毯材质和离线源工程已按[环境目录说明](environment/README.md)入库。运行时由统一Three.js舞台装配，不读取旧HTML或实验目录，不变更单位资产版本。
+
+## 高清特效序列帧 01 / 02 与三维锐利战斗微特效
+
+- `vfx/flipbooks/01/` 存放全量重制的 **70 张**自有原创高清特效序列帧（单格基准 `256 × 256` 像素，`VP8L -exact` 无宏块 `.webp`），覆盖爆炸浓烟、星灵/高能等离子与电弧、烈焰火星余烬、生物血液与异虫强酸、以及三族三维实体 PBR 装甲/晶矿/虫壳残片五大类。清单与重建命令见[序列帧烘焙说明 01](../tools/art/vfx/01/README.md)。
+- `vfx/flipbooks/02/` 存放由 `Blender 5.2 Mantaflow` 真实 Navier-Stokes 气体燃烧流体 + `176³` OpenVDB 小波湍流解算烘焙的 **4 张 `512 × 512/格`**（`8×4` 共 32 帧，`4096 × 2048` `.webp`，原生 60Hz 零双帧叠影）大尺度主爆轰母板（`explosiona1_orange`、`fireboom1`、`blueboom1`、`plasmaburn_blue_orange1`），经 `src/presentation/effects/packs/flipbooks-*-01.ts` 懒加载分包接入整局，并与 `crisp-combat-vfx.mjs`（三维地形二段跳 HDR 火星 + `fwidth` 1.5px 刀锋马赫激波环）及 `battle-lights.mjs`（8 槽位零重编译实时战场动态点光源池）协同驱动默认训练场与三族战场。详见[流体爆轰与微特效说明 02](../tools/art/vfx/02/README.md)。

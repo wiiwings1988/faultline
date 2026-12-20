@@ -31,7 +31,7 @@ export function renderCampaignView(ctx: UIPageContext): string {
   </div>
   <main class="shell-stage-campaign">
     <div class="campaign-triptych" role="group" aria-label="三部曲战役选择">${pillars}</div>
-    <footer class="campaign-dock v19-boiler-box" aria-label="战役指令台">
+    <footer class="campaign-dock v19-plate-box" aria-label="战役指令台">
       <button type="button" class="campaign-locked-btn v19-btn" disabled>
         ${lockSvg}<b>开始战役</b>
       </button>

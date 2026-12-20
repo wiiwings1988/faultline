@@ -128,37 +128,90 @@ function surveyMaterial(width,height) {
   return material
 }
 
+function plinthSkirtGeometry(width,height,step,topAt,baseY=-156) {
+  const positions=[],normals=[],colors=[]
+  const rimHi=new T.Color(0x7c8a97),rimLo=new T.Color(0x556473)
+  const wallHi=new T.Color(0x414f5e),wallLo=new T.Color(0x161f2a)
+  const ribHi=new T.Color(0x637384),ribLo=new T.Color(0x243140)
+  const pushQuad=(ax,ay,az,bx,by,bz,cx,cy,cz,dx,dy,dz,nx,ny,nz,cTopA,cBot,cTopD)=>{
+    positions.push(ax,ay,az, bx,by,bz, cx,cy,cz, ax,ay,az, cx,cy,cz, dx,dy,dz)
+    for(let i=0;i<6;i++)normals.push(nx,ny,nz)
+    colors.push(
+      cTopA.r,cTopA.g,cTopA.b, cBot.r,cBot.g,cBot.b, cBot.r,cBot.g,cBot.b,
+      cTopA.r,cTopA.g,cTopA.b, cBot.r,cBot.g,cBot.b, cTopD.r,cTopD.g,cTopD.b
+    )
+  }
+  const addSegment=(x0,z0,x1,z1,nx,nz,coord0,coord1)=>{
+    const t0=topAt(x0,z0),t1=topAt(x1,z1)
+    const lip0=Math.max(baseY+18,t0-14),lip1=Math.max(baseY+18,t1-14)
+    const rib=Math.abs(((coord0+coord1)*.5)%major)<step*.75
+    pushQuad(x0,t0,z0, x0,lip0,z0, x1,lip1,z1, x1,t1,z1, nx,0,nz, rimHi,rimLo,rimHi)
+    pushQuad(x0,lip0,z0, x0,baseY,z0, x1,baseY,z1, x1,lip1,z1, nx,0,nz,
+      rib?ribHi:wallHi, rib?ribLo:wallLo, rib?ribHi:wallHi)
+  }
+  // South (+Z), North (-Z), East (+X), West (-X) with outward CCW winding
+  for(let x=0;x<width;x+=step) addSegment(x,height,x+step,height,0,1,x,x+step)
+  for(let x=width;x>0;x-=step) addSegment(x,0,x-step,0,0,-1,x,x-step)
+  for(let z=height;z>0;z-=step) addSegment(width,z,width,z-step,1,0,z,z-step)
+  for(let z=0;z<height;z+=step) addSegment(0,z,0,z+step,-1,0,z,z+step)
+  const geo=new T.BufferGeometry()
+  geo.setAttribute('position',new T.Float32BufferAttribute(positions,3))
+  geo.setAttribute('normal',new T.Float32BufferAttribute(normals,3))
+  geo.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+  return geo
+}
+
+function plinthMesh(width,height,step,topAt,baseY=-156) {
+  const mat=new T.MeshStandardMaterial({vertexColors:true,roughness:.82,metalness:.14})
+  const mesh=new T.Mesh(plinthSkirtGeometry(width,height,step,topAt,baseY),mat)
+  mesh.name='whitebox.plinth'
+  mesh.receiveShadow=true
+  mesh.castShadow=true
+  return mesh
+}
+
 function surveyRange(region) {
   const {width,height}=mapSize(region.layout.id),step=16
   const nx=width/step,nz=height/step
   const root=new T.Group(),material=surveyMaterial(width,height)
   const low=new T.Color(0xb8c3c2),high=new T.Color(0xe1e4e6),ramp=new T.Color(0xe3bd76)
   const blocked=new T.Color(0x697987),water=new T.Color(0x397d99)
+  const waterLevel=region.fieldAt(0,0).water
   root.name='storm.survey'
   // PlaneGeometry splits each cell along the same NE–SW diagonal used by
   // the elevation query. Keep the bed below the water for an exact shore.
   const ground=new T.PlaneGeometry(width,height,nx,nz)
   const p=ground.attributes.position,colors=new Float32Array(p.count*3)
+  let hasWater=false
   for(let i=0;i<p.count;i++) {
     const v=region.fieldAt(i%(nx+1)*step,Math.floor(i/(nx+1))*step)
     p.setZ(i,v.bed)
+    if(v.flooded||v.bed<=waterLevel+.5)hasWater=true
     const shade=!v.walk?blocked:v.ramp?ramp:v.bed>44?high:low
     shade.toArray(colors,3*i)
   }
   ground.setAttribute('color',new T.BufferAttribute(colors,3))
   ground.computeVertexNormals()
-  const flood=new T.PlaneGeometry(width,height,width/major,height/major)
-  const blue=new Float32Array(flood.attributes.position.count*3)
-  for(let i=0;i<blue.length;i+=3)water.toArray(blue,i)
-  flood.setAttribute('color',new T.BufferAttribute(blue,3))
-  for(const geo of [ground,flood]) {
-    const mesh=new T.Mesh(geo,material)
-    mesh.rotation.x=-Math.PI/2
-    mesh.position.set(width/2,geo===flood?region.fieldAt(0,0).water:0,height/2)
-    mesh.receiveShadow=true
-    mesh.castShadow=geo===ground
-    root.add(mesh)
+  const groundMesh=new T.Mesh(ground,material)
+  groundMesh.rotation.x=-Math.PI/2
+  groundMesh.position.set(width/2,0,height/2)
+  groundMesh.receiveShadow=true
+  groundMesh.castShadow=true
+  root.add(groundMesh)
+
+  if(hasWater) {
+    const flood=new T.PlaneGeometry(width-4,height-4,Math.max(1,Math.round(width/major)),Math.max(1,Math.round(height/major)))
+    const blue=new Float32Array(flood.attributes.position.count*3)
+    for(let i=0;i<blue.length;i+=3)water.toArray(blue,i)
+    flood.setAttribute('color',new T.BufferAttribute(blue,3))
+    const floodMesh=new T.Mesh(flood,material)
+    floodMesh.rotation.x=-Math.PI/2
+    floodMesh.position.set(width/2,waterLevel,height/2)
+    floodMesh.receiveShadow=true
+    root.add(floodMesh)
   }
+
+  root.add(plinthMesh(width,height,step,(x,z)=>region.fieldAt(x,z).bed,-156))
   return root
 }
 
@@ -173,7 +226,15 @@ export class Range {
     const floor=plane(new T.MeshStandardMaterial({map:floorMap(),roughness:.84}))
     floor.receiveShadow=true
     scene.add(floor)
+    scene.add(plinthMesh(W,H,64,()=>0,-120))
     this.blocks(scene)
+  }
+  showReliefBlocks=true
+  setReliefBlocksVisible(visible){
+    const next=!!visible
+    if(this.showReliefBlocks===next)return
+    this.showReliefBlocks=next
+    if(this.stormBlocks)this.stormBlocks.visible=next
   }
   setMap(map='training'){
     if(map==='coastal'&&!this.coastal){
@@ -186,6 +247,7 @@ export class Range {
       const geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(positions,3));geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2));geo.computeVertexNormals()
       const ground=new T.Mesh(geo,new T.MeshStandardMaterial({map:floorMap('coastal'),roughness:.84}));ground.receiveShadow=true;root.add(ground)
       const water=plane(new T.MeshBasicMaterial({color:0x16424e}));water.position.y=-2;root.add(water)
+      root.add(plinthMesh(W,H,64,()=>-2,-120))
       this.blocks(root,mapLayout('coastal').rocks,false)
     }
     const region=hasRelief(map)?stormRegion(map):undefined
@@ -201,7 +263,13 @@ export class Range {
       }
       this.region=region
       this.storm=surveyRange(region)
-      if(region.layout.rocks.length)this.blocks(this.storm,region.layout.rocks,false,region.heightAt)
+      this.stormBlocks=null
+      if(region.layout.rocks.length){
+        this.stormBlocks=new T.Group()
+        this.stormBlocks.visible=this.showReliefBlocks
+        this.blocks(this.stormBlocks,region.layout.rocks,false,region.heightAt)
+        this.storm.add(this.stormBlocks)
+      }
       this.root.add(this.storm)
     }
     this.training.visible=map==='training'

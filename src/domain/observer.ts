@@ -1,6 +1,8 @@
 import type { Actor } from './actor.ts'
+import { snapshotCheats } from './cheats.ts'
+import { medicArmor } from './medic.ts'
 import { SC2_TERRAN_STATS, isSc2Kind, isSc2ProtossKind, isSc2WorkerKind, sc2RaceForKind } from '../units/sc2-terran.ts'
-import { D, isGasExtractorKind, isInSc2PowerMatrix, type Entity, type Frame } from './shared.ts'
+import { D, hasRelief, stormRegion, isGasExtractorKind, isInSc2PowerMatrix, type Entity, type Frame } from './shared.ts'
 import { point, type World } from './world.ts'
 
 /** Snapshot projection is the visibility and ownership boundary. Returned objects are detached. */
@@ -31,6 +33,10 @@ export class Observer {
       team: e.team, ...point(e), firing: e.flash > 0,
     }
     if (Math.abs(hullAngle - angle) > 1e-3) view.hullAngle = hullAngle
+    if (e.maxEnergy > 0) {
+      view.energy = Math.floor(e.energy)
+      view.maxEnergy = e.maxEnergy
+    }
     if (world.scenario === 'sc2') {
       if (!e.started) view.started = false
       view.maxHp = e.maxHp
@@ -64,10 +70,6 @@ export class Observer {
           activeBuilder.order.target === e.id
         if (!hasWelder) view.halted = true
       }
-      if (e.maxEnergy > 0) {
-        view.energy = Math.floor(e.energy)
-        view.maxEnergy = e.maxEnergy
-      }
       const dataHints = world.sc2Data.describePresentation(e)
       if (dataHints) {
         view.firing = dataHints.firing
@@ -93,6 +95,26 @@ export class Observer {
       if (e.burrowed) view.burrowed = true
       if ((e.cloaked || e.fieldCloakTicks > 0 || e.burrowed) && e.team !== team) view.detected = true
       if (e.spellAnim && e.spellTicks > 0) view.spell = e.spellAnim
+      if (kind === 'sc2_reaper' && !e.flying && moving && e.sc2Data && e.sc2Data.cliffJumpTicks > 0) {
+        view.cliffJumpTicks = e.sc2Data.cliffJumpTicks
+        view.cliffProgress = e.sc2Data.cliffProgress
+        const jump=e.sc2Data.cliffJump
+        if (jump && hasRelief(world.map)) {
+          const region=stormRegion(world.map)
+          const fromH=region.heightAt(jump.start.x,jump.start.y)
+          const toH=region.heightAt(jump.end.x,jump.end.y)
+          let peakH=Math.max(fromH,toH)
+          for (let s=1; s<8; s++) {
+            const q=s/8
+            const h=region.heightAt(
+              jump.start.x+(jump.end.x-jump.start.x)*q,
+              jump.start.y+(jump.end.y-jump.start.y)*q,
+            )
+            if (h>peakH) peakH=h
+          }
+          view.cliffHeights=[fromH,toH,peakH]
+        }
+      }
       if (e.timedLifeMax > 0 && e.timedLifeTicks > 0) {
         view.lifeRatio = Math.max(0, Math.min(1, e.timedLifeTicks / e.timedLifeMax))
       }
@@ -100,6 +122,7 @@ export class Observer {
         view.cargoCount = e.cargoIds.length
         view.cargoCap = SC2_TERRAN_STATS[kind].cargoCap
         if (e.team === team && e.cargoIds.length > 0) {
+          if (kind === 'sc2_bunker') view.passengerIds = e.cargoIds.slice()
           view.passengers = e.cargoIds.map(cid => world.findAny(cid)?.kind).filter((k): k is Entity['kind'] => !!k)
         }
       }
@@ -117,6 +140,11 @@ export class Observer {
     if (e.firebat) {
       view.firebat = e.firebat.snapshot()
       view.firing = e.firebat.firing
+    }
+    if (kind === 'medic') {
+      view.armor = medicArmor(e, world.upgrades)
+      if (e.healingTarget !== undefined) view.healingTarget = e.healingTarget
+      if (e.team === team && e.order?.action === 'heal') view.medicTarget = e.order.target
     }
     if (e.team === team) {
       if (!e.started) view.started = false
@@ -191,7 +219,19 @@ export class Observer {
       }
       entities.push(this.describe(e, team, world))
     }
-    const fx = world.events.filter(f => (f.team === team || world.sees(team, f)) &&
+    // Distance-based vision alone is insufficient for cloaked, loaded or lost patients.
+    const visible = new Set(entities.map(e => e.id))
+    for (const e of entities) {
+      if (e.healingTarget !== undefined && !visible.has(e.healingTarget)) delete e.healingTarget
+      if (e.medicTarget !== undefined && !visible.has(e.medicTarget)) {
+        delete e.medicTarget
+        delete e.target
+      }
+    }
+    const fx = world.events.filter(f =>
+      (f.readyUnitId === undefined || visible.has(f.readyUnitId)) &&
+      (f.healTargetId === undefined || (visible.has(f.shooterId!) && visible.has(f.healTargetId))) &&
+      (f.team === team || world.sees(team, f)) &&
       (f.tx === undefined || world.sees(team, {x: f.tx, y: f.ty!})))
     const note = world.note
     world.events.length = 0
@@ -207,6 +247,20 @@ export class Observer {
       note,
       kills: world.kills[team],
     }
+    if (team === 0) {
+      const cheatSnap = snapshotCheats(world.cheats)
+      if (cheatSnap) base.cheats = cheatSnap
+    }
+    const teamLingering = world.visionRemnants.filter(v => v.team === team)
+    if (teamLingering.length) {
+      base.lingeringSight = teamLingering.map(v => ({
+        x: v.x,
+        y: v.y,
+        r: v.r,
+        team: v.team,
+        ...(v.flying ? {flying: true} : {}),
+      }))
+    }
     if (world.scenario === 'sc2') {
       base.gas = world.gas[team]
       base.upgrades = [...world.upgrades[team]]
@@ -216,7 +270,13 @@ export class Observer {
       if (world.sweeps.length) {
         base.sweeps = world.sweeps.map(s => ({x: s.x, y: s.y, r: s.r, team: s.team}))
       }
-      const creepSnap = world.creep.projectForTeam(team, world.actors, world.sweeps)
+      const creepSnap = world.creep.projectForTeam(
+        team,
+        world.actors,
+        world.sweeps,
+        team === 0 && world.cheats.mapRevealed,
+        world.visionRemnants,
+      )
       if (creepSnap) base.creep = creepSnap
     }
     return base

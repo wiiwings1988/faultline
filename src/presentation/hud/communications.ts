@@ -1,54 +1,247 @@
-import captain from '../../../assets/hud/19/captain.jpg'
+import captain from '../../../assets/hud/19/advisor-terran.webp'
+import zergAdvisorUrl from '../../../assets/hud/19/advisor-zerg.webp'
+import protossAdvisorUrl from '../../../assets/hud/19/advisor-protoss.webp'
 import reel from '../../../assets/hud/19/clips.json'
-import {HZ} from '../../domain/shared.ts'
+import {HZ, type Sc2Race} from '../../domain/shared.ts'
+import {isSc2ProtossKind, isSc2ZergKind} from '../../units/sc2-terran.ts'
 import type {HudView} from '../../application/contracts.ts'
 
 type Clip = keyof typeof reel.ranges
 
-/** V19 radio animation. Acknowledgements follow observed state changes, never unconfirmed clicks. */
+const ADVISOR_LABELS: Record<Sc2Race, string> = {
+  terran: '前线通讯',
+  zerg: '虫群意志',
+  protoss: '卡拉链接',
+}
+
+// Hand-timed discrete cel schedules on the 3x3 (9-frame) photorealistic CGI sheets (ZERO alpha cross-fading!):
+// Row 0: [0] neutral frontal, [1] blink/meditate, [2] tactical side glance
+// Row 1: [3] speech/Khala A,  [4] speech/Khala B, [5] speech/Khala C
+// Row 2: [6] alert lean,      [7] fierce command, [8] full psionic/bio surge
+const RACIAL_KEYS: Record<Clip, ReadonlyArray<readonly [number, number]>> = {
+  idle: [
+    [0.00, 0], [1.45, 1], [1.58, 0], [2.90, 2], [3.65, 0],
+    [4.85, 1], [4.97, 0], [6.10, 6], [6.75, 0],
+  ],
+  select: [
+    [0.00, 6], [0.16, 3], [0.30, 4], [0.44, 5], [0.58, 3],
+    [0.74, 4], [0.90, 3], [1.08, 6], [1.30, 0],
+  ],
+  ready: [
+    [0.00, 6], [0.14, 4], [0.28, 3], [0.42, 5], [0.56, 4],
+    [0.72, 3], [0.88, 5], [1.06, 3], [1.26, 1], [1.40, 0],
+  ],
+  move: [
+    [0.00, 2], [0.15, 3], [0.29, 5], [0.43, 4], [0.58, 3],
+    [0.74, 5], [0.90, 0], [1.12, 2], [1.34, 0],
+  ],
+  cast: [
+    [0.00, 6], [0.12, 8], [0.38, 7], [0.68, 8], [0.96, 7],
+    [1.22, 4], [1.42, 6], [1.62, 0],
+  ],
+}
+
+const RACIAL_DURATIONS: Record<Clip, number> = {
+  idle: 7.40,
+  select: 1.48,
+  ready: 1.56,
+  move: 1.50,
+  cast: 1.78,
+}
+
+function resolveHudRace(v: HudView): Sc2Race {
+  if (v.scenario !== 'sc2') return 'terran'
+  if (v.frame.playerRace) return v.frame.playerRace
+  if (v.playerRace) return v.playerRace
+  const allies = v.frame.entities.filter(e => e.team === 0)
+  if (allies.some(e => isSc2ZergKind(e.kind))) return 'zerg'
+  if (allies.some(e => isSc2ProtossKind(e.kind))) return 'protoss'
+  return 'terran'
+}
+
+/**
+ * V19 Racial Comms / Advisor monitor (Terran Captain, Zerg Bio-Neural Adjutant, Protoss High Executor).
+ * Uses discrete frame-stepped photorealistic CGI cels (never alpha cross-fading) + damped breathing & CRT/optical pass.
+ */
 export class Communications {
-  private atlas = new Image()
+  private terranAtlas = new Image()
+  private zergAtlas?: HTMLImageElement
+  private protossAtlas?: HTMLImageElement
   private index = -1
   private since = 0
-  private clip:Clip = 'idle'
+  private clip: Clip = 'idle'
   private last = ''
   private signal = ''
-  private ctx:CanvasRenderingContext2D
+  private lastRace: Sc2Race = 'terran'
+  private lastRacialTick = -1
+  private ctx: CanvasRenderingContext2D
 
-  constructor(canvas:HTMLCanvasElement) {
-    canvas.width=canvas.height=reel.S
-    this.ctx=canvas.getContext('2d')!
-    this.atlas.src=captain
+  private readoutEl: HTMLElement | null
+
+  constructor(canvas: HTMLCanvasElement) {
+    canvas.width = canvas.height = reel.S
+    this.ctx = canvas.getContext('2d')!
+    this.readoutEl = canvas.closest('.radio')?.querySelector<HTMLElement>('.readout') ?? null
+    this.terranAtlas.src = captain
   }
 
-  render({frame,selection}:HudView):void {
-    const tick=frame.tick
-    const ids=selection.map(e=>e.id).join(',')
-    const signal=selection.some(e=>!e.team && e.firebat?.mode==='push')?'cast':
-      selection.some(e=>!e.team && e.moving)?'move':''
-    const clip=ids!==this.last?'select':signal!==this.signal && signal?signal:
-      frame.fx.some(event=>!event.team && event.type==='ready')?'ready':undefined
-    if (!tick || this.since>tick) {
-      this.since=0
-      this.clip='idle'
-    } else if (clip && (clip!=='ready'||tick-this.since>=HZ)) {
-      this.clip=clip
-      this.since=tick
+  private ensureRacialAtlas(race: 'zerg' | 'protoss'): HTMLImageElement {
+    if (race === 'zerg') {
+      if (!this.zergAtlas) {
+        this.zergAtlas = new Image()
+        this.zergAtlas.onload = () => { this.lastRacialTick = -1 }
+        this.zergAtlas.src = zergAdvisorUrl
+      }
+      return this.zergAtlas
     }
-    this.last=ids
-    this.signal=signal
-    let [base,count]=reel.ranges[this.clip]
-    let offset=Math.floor((tick-this.since)*reel.fps/HZ)
-    if (this.clip!=='idle' && offset>=count) {
-      this.since+=count*HZ/reel.fps
-      offset-=count
-      this.clip='idle'
-      ;[base,count]=reel.ranges.idle
+    if (!this.protossAtlas) {
+      this.protossAtlas = new Image()
+      this.protossAtlas.onload = () => { this.lastRacialTick = -1 }
+      this.protossAtlas.src = protossAdvisorUrl
     }
-    const i=base+offset%count
-    if (i===this.index || !this.atlas.naturalWidth) return
-    this.index=i
-    const {S,cols}=reel
-    this.ctx.drawImage(this.atlas,i%cols*S+1,Math.floor(i/cols)*S+1,S-2,S-2,0,0,S,S)
+    return this.protossAtlas
+  }
+
+  render(v: HudView): void {
+    const {frame, selection} = v
+    const race = resolveHudRace(v)
+    if (race !== this.lastRace) {
+      this.lastRace = race
+      this.index = -1
+      this.lastRacialTick = -1
+    }
+    const label = ADVISOR_LABELS[race]
+    if (this.readoutEl && this.readoutEl.textContent !== label) {
+      this.readoutEl.textContent = label
+    }
+
+    const tick = frame.tick
+    const ids = selection.map(e => e.id).join(',')
+    const signal = selection.some(e => !e.team && (e.firebat?.mode === 'push' || e.stimmed || e.order === 'attack'))
+      ? 'cast'
+      : selection.some(e => !e.team && (e.moving || e.order === 'harvest'))
+        ? 'move'
+        : ''
+    const clip = ids !== this.last
+      ? 'select'
+      : signal !== this.signal && signal
+        ? signal
+        : frame.fx.some(event => !event.team && event.type === 'ready')
+          ? 'ready'
+          : undefined
+
+    if (!tick || this.since > tick) {
+      this.since = 0
+      this.clip = 'idle'
+    } else if (clip && (clip !== 'ready' || tick - this.since >= HZ)) {
+      this.clip = clip
+      this.since = tick
+    }
+    this.last = ids
+    this.signal = signal
+
+    if (race !== 'terran') {
+      this.renderRacialAdvisor(race, tick)
+      return
+    }
+
+    let [base, count] = reel.ranges[this.clip]
+    let offset = Math.floor((tick - this.since) * reel.fps / HZ)
+    if (this.clip !== 'idle' && offset >= count) {
+      this.since += count * HZ / reel.fps
+      offset -= count
+      this.clip = 'idle'
+      ;[base, count] = reel.ranges.idle
+    }
+    const i = base + offset % count
+    if (i === this.index || !this.terranAtlas.naturalWidth) return
+    this.index = i
+    const {S, cols} = reel
+    this.ctx.drawImage(this.terranAtlas, i % cols * S + 1, Math.floor(i / cols) * S + 1, S - 2, S - 2, 0, 0, S, S)
+  }
+
+  private renderRacialAdvisor(race: 'zerg' | 'protoss', tick: number): void {
+    const img = this.ensureRacialAtlas(race)
+    if (!img.naturalWidth) return
+
+    let age = (tick - this.since) / HZ
+    if (this.clip !== 'idle' && age >= RACIAL_DURATIONS[this.clip]) {
+      this.clip = 'idle'
+      this.since = tick
+      age = 0
+    }
+    if (tick === this.lastRacialTick) return
+    this.lastRacialTick = tick
+
+    const localT = this.clip === 'idle' ? age % RACIAL_DURATIONS.idle : age
+    const schedule = RACIAL_KEYS[this.clip]
+    let cel = schedule[0][1]
+    for (let i = 0; i < schedule.length; i++) {
+      if (localT >= schedule[i][0]) cel = schedule[i][1]
+      else break
+    }
+
+    const S = reel.S // 160
+    const cellW = img.naturalWidth / 3
+    const cellH = img.naturalHeight / 3
+    const cx = (cel % 3) * cellW
+    const cy = Math.floor(cel / 3) * cellH
+
+    // Fixed focal plane with tiny overscan breathing (matching V19 `comms-painter.mjs`)
+    const clock = tick / HZ
+    const breathing = Math.sin(clock * 2.42 - 0.68) + 0.22 * Math.sin(clock * 4.84)
+    const kick = this.clip === 'cast' ? Math.exp(-(((age - 0.14) / 0.09) ** 2)) : 0
+    const ox = 0.85 * Math.sin(2.9 * clock) - kick * 1.8
+    const oy = 1.35 * breathing + kick * 1.6
+    const pad = cellW * 0.032
+
+    const ctx = this.ctx
+    ctx.save()
+    ctx.fillStyle = race === 'zerg' ? '#050303' : '#02060b'
+    ctx.fillRect(0, 0, S, S)
+
+    ctx.drawImage(
+      img,
+      cx + pad - ox,
+      cy + pad - oy,
+      cellW - pad * 2,
+      cellH - pad * 2,
+      0,
+      0,
+      S,
+      S,
+    )
+
+    // Subtle console-monitor optical lens pass (ties portrait cleanly into `.radio .glass`)
+    const isActive = this.clip !== 'idle'
+    ctx.globalCompositeOperation = 'screen'
+    if (race === 'zerg') {
+      const glow = (this.clip === 'cast' ? 0.20 : isActive ? 0.11 : 0.05) + 0.025 * Math.sin(clock * 3.2)
+      const g = ctx.createRadialGradient(S * 0.5, S * 0.44, 6, S * 0.5, S * 0.5, S * 0.62)
+      g.addColorStop(0, `rgba(232, 142, 56, ${glow})`)
+      g.addColorStop(1, 'rgba(20, 6, 4, 0)')
+      ctx.fillStyle = g
+      ctx.fillRect(0, 0, S, S)
+    } else {
+      const glow = (this.clip === 'cast' ? 0.22 : isActive ? 0.12 : 0.05) + 0.025 * Math.sin(clock * 3.6)
+      const g = ctx.createRadialGradient(S * 0.5, S * 0.42, 6, S * 0.5, S * 0.5, S * 0.62)
+      g.addColorStop(0, `rgba(116, 214, 248, ${glow})`)
+      g.addColorStop(1, 'rgba(4, 14, 26, 0)')
+      ctx.fillStyle = g
+      ctx.fillRect(0, 0, S, S)
+    }
+
+    // Recessed monitor corner falloff & subtle 3px micro-scanline matching Terran `captain.jpg` monitor feel
+    ctx.globalCompositeOperation = 'source-over'
+    ctx.fillStyle = 'rgba(2, 5, 7, 0.14)'
+    for (let y = 1; y < S; y += 3) ctx.fillRect(0, y, S, 1)
+
+    const falloff = ctx.createRadialGradient(S * 0.5, S * 0.46, S * 0.30, S * 0.5, S * 0.5, S * 0.76)
+    falloff.addColorStop(0, 'rgba(0, 0, 0, 0)')
+    falloff.addColorStop(1, race === 'zerg' ? 'rgba(8, 3, 4, 0.64)' : 'rgba(2, 6, 13, 0.62)')
+    ctx.fillStyle = falloff
+    ctx.fillRect(0, 0, S, S)
+
+    ctx.restore()
   }
 }

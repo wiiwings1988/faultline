@@ -21,6 +21,10 @@ import d_3 from '../../../../assets/placeholder-sc2/terran/voices/zh/marine/deat
 import d_4 from '../../../../assets/placeholder-sc2/terran/voices/zh/marine/death-05.mp3'
 import d_5 from '../../../../assets/placeholder-sc2/terran/voices/zh/marine/death-06.mp3'
 
+import enterBunker_1 from '../../../../assets/placeholder-sc2/terran/voices/zh/marine/enterBunker-01.mp3'
+import exitBunker_1 from '../../../../assets/placeholder-sc2/terran/voices/zh/marine/exitBunker-01.mp3'
+import hurt_1 from '../../../../assets/placeholder-sc2/terran/voices/zh/marine/hurt-01.mp3'
+
 export default {
   ready: [c_0],
   select: [c_1, c_2, c_3],
@@ -29,6 +33,9 @@ export default {
   repeat: [c_10, c_11],
   stop: [c_12],
   hold: [c_13],
+  enterBunker: [enterBunker_1],
+  exitBunker: [exitBunker_1],
+  hurt: [hurt_1],
   death: [d_0, d_1, d_2, d_3, d_4, d_5],
   burnt: [d_0, d_1, d_2, d_3, d_4, d_5],
   exploded: [d_0, d_1, d_2, d_3, d_4, d_5],

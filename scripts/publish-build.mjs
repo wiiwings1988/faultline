@@ -31,7 +31,7 @@ export async function publish(directory,compile){
     }
   }
   try{
-    const {html,output}=await compile()
+    const {html,output,voiceReport}=await compile()
     let changed=0,removed=0
     const runtime=join(directory,'runtime')
     for(const [file,content] of output){
@@ -48,7 +48,10 @@ export async function publish(directory,compile){
     }
     const entry=join(directory,'Faultline-Training-01.html')
     const shell=await replaceChanged(entry,html)
-    console.log(entry,shell?'updated':'unchanged',changed+'/'+output.size,'runtime files updated,',removed,'removed',await buildHash(directory))
+    const hash=await buildHash(directory)
+    // Keep the report outside the game and publish it under the same lock.
+    if(voiceReport)await replaceChanged(join(directory,'Voice-Coverage.md'),voiceReport+'\n构建摘要 `'+hash+'`\n')
+    console.log(entry,shell?'updated':'unchanged',changed+'/'+output.size,'runtime files updated,',removed,'removed',hash)
   }finally{
     await rmdir(lock)
   }

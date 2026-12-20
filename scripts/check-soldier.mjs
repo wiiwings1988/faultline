@@ -7,6 +7,7 @@ import {readFileSync, readdirSync} from 'node:fs'
 import {basename, isAbsolute, relative, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import ts from 'typescript'
+import {checkVoiceSpec,checkVoiceDelivery,printVoiceReport} from './check-voices.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const positive = n => Number.isFinite(n) && n > 0
@@ -24,7 +25,8 @@ function projectFile(path, suffix) {
   return resolve(root, path)
 }
 
-export function checkSpec({id, name, version, simulation, abilities, model: m}) {
+export function checkSpec(spec) {
+  const {id, name, version, simulation, abilities, model: m} = spec
   assert(typeof id === 'string' && idPattern.test(id), 'unit id')
   assert(typeof name === 'string' && /\p{Script=Han}/u.test(name), 'Chinese name')
   assert(Number.isInteger(version) && version > 0, 'version')
@@ -38,11 +40,18 @@ export function checkSpec({id, name, version, simulation, abilities, model: m}) 
     keys.add(a.hotkey)
     actions.add(a.id)
   }
+  checkVoiceSpec(spec)
   assert.deepEqual([m.unit, m.heightAxis, m.faceAxis], ['metre', '+Y', '+Z'], 'model axes')
   const {High, Low} = m.lods
-  for (const level of [High, Low]) projectFile(level.path, '.glb')
-  assert(High.path !== Low.path && High.maxTriangles > Low.maxTriangles, 'LOD ordering')
-  for (const n of [High.maxTriangles, Low.maxTriangles, m.maxMeshes, m.maxMaterials, m.textureSize]) {
+  // Unmarked manifests retain the legacy two-asset contract. A missing High
+  // must never silently convert an existing pair into a field-only model.
+  const single = m.lodPolicy === 'low-only'
+  assert(single || m.lodPolicy === undefined, 'unknown LOD policy')
+  assert.deepEqual(Object.keys(m.lods).sort(), single ? ['Low'] : ['High', 'Low'], 'LOD inventory')
+  const levels = single ? [Low] : [High, Low]
+  for (const level of levels) projectFile(level.path, '.glb')
+  if (!single) assert(High.path !== Low.path && High.maxTriangles > Low.maxTriangles, 'LOD ordering')
+  for (const n of [...levels.map(l => l.maxTriangles), m.maxMeshes, m.maxMaterials, m.textureSize]) {
     assert(Number.isInteger(n) && n > 0, 'model budget')
   }
   names(m.teamChannels, 'teamChannels')
@@ -252,6 +261,7 @@ export function checkPair(high, low, model) {
 }
 
 function run(paths) {
+  if (!paths.length) printVoiceReport(checkVoiceDelivery())
   const dir = resolve(root, 'src/units')
   if (!paths.length) paths = readdirSync(dir).filter(f => f.endsWith('.spec.json')).sort().map(f => resolve(dir, f))
   assert(paths.length, 'no soldier manifests')
@@ -267,7 +277,14 @@ function run(paths) {
       try { return checkModel(readFileSync(glb), m, level) }
       catch (err) { throw new Error(basename(glb) + ' — ' + err.message) }
     }
-    const high = inspect('High'), low = inspect('Low')
+    const low = inspect('Low')
+    if (m.lodPolicy === 'low-only') {
+      assert.equal(spec.runtime?.geometry, m.lods.Low.path, 'runtime must use the declared Low')
+      console.log(spec.id, spec.name, 'v' + spec.version, 'Low', low.triangles,
+        'triangles,', low.meshes, 'meshes,', Object.keys(m.clips).join(', '))
+      continue
+    }
+    const high = inspect('High')
     checkPair(high, low, m)
     console.log(spec.id, spec.name, 'v' + (m.version ?? spec.version),
       m.role === 'legacy-lod-pair' ? 'archived High/Low' : 'High/Low', high.triangles + '/' + low.triangles,

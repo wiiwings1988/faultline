@@ -56,12 +56,15 @@
   touch-action:none;
   cursor:var(--v19-cursor,default);
 }
+#game-shell .home-stage-viewport[data-dragging="true"] {
+  cursor:var(--v19-cursor-grip-closed,grabbing);
+}
 
 /* Top-Left Column: Logo & Main Menu share the exact same horizontal center axis */
 #game-shell .home-left-stack {
   position:relative;
   z-index:3;
-  width:min(388px,calc(100vw - 36px));
+  width:min(404px,calc(100vw - 36px));
   max-height:100%;
   display:flex;
   flex-direction:column;
@@ -72,7 +75,7 @@
 
 #game-shell .home-brand-logo {
   display:block;
-  width:min(362px,95%);
+  width:min(374px,94%);
   height:auto;
   margin:0 0 -8px 0;
   filter:drop-shadow(0 12px 26px #000f) drop-shadow(0 0 22px rgba(242,164,52,0.24));
@@ -84,13 +87,10 @@
   pointer-events:auto;
   width:100%;
   margin:0;
-  padding:22px 22px 22px 22px;
+  padding:27px 31px 33px 34px;
   display:grid;
   gap:9px;
   box-shadow:0 24px 56px #000f;
-}
-#game-shell .home-command-mount.v19-boiler-box::before {
-  border-width:34px 36px 36px 36px;
 }
 
 /* Large Illustrated 2D-Character Banner Buttons */
@@ -280,7 +280,17 @@
 #game-shell .home-tactical-grid {
   display:grid;
   grid-template-columns:1fr 1fr;
-  gap:8px;
+  gap:7px;
+}
+
+#game-shell button.home-settings-btn {
+  grid-column:1 / -1;
+  min-height:40px;
+  font-size:13px;
+  letter-spacing:1.6px;
+}
+#game-shell button.home-settings-btn b {
+  color:var(--v19-gold);
 }
 
 #game-shell button.home-tactical-btn {
@@ -312,10 +322,11 @@
 
 @media(max-height:760px) {
   #game-shell .shell-stage-home {padding:10px 20px 12px 20px}
-  #game-shell .home-brand-logo {width:min(306px,88%);margin-bottom:-10px}
-  #game-shell .home-command-mount {padding:18px 18px;gap:7px}
-  #game-shell button.home-hero-btn {min-height:62px;padding:9px 14px 9px 16px}
-  #game-shell .v19-hazard-collar > button.home-hero-btn {min-height:66px}
+  #game-shell .home-brand-logo {width:min(314px,88%);margin-bottom:-10px}
+  #game-shell .home-command-mount {padding:22px 25px 27px 28px;gap:7px}
+  #game-shell .home-command-mount.v19-boiler-box::after {border-width:22px 29px 30px 29px}
+  #game-shell button.home-hero-btn {min-height:60px;padding:8px 14px 8px 16px}
+  #game-shell .v19-hazard-collar > button.home-hero-btn {min-height:64px}
   #game-shell .hero-btn-copy b {font-size:17px}
   #game-shell button.home-hero-btn.tone-amber .hero-btn-copy b {font-size:18px}
   #game-shell button.home-tactical-btn {min-height:36px}
@@ -374,7 +385,7 @@
 }
 
 #game-shell .home-boot-plate {
-  padding:14px 20px;
+  padding:16px 22px;
   box-shadow:0 18px 44px #000f;
 }
 

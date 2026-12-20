@@ -6,6 +6,20 @@
 
 [试行流程和推广条件](HD-Pilot.md) · [头肩结构复盘与草图](Shoulder-Study-01.md) · [人族工业材质标准](../Human-Materials.md)
 
+### 12 B2 · 银灰主甲
+
+2026-12-19，按[人族分色标准](../Human-Materials.md#role-paint)，B2 的 `armor` 主甲由暖灰 `#A49E94` 调为银灰白 `#A9B8C4`，与冷瓷白医疗兵和暖铁灰火蝠区分。蓝红队漆、枪身、金色面罩、徽章、金属度和粗糙度保持原样。当前 [B2 模型](../../../assets/units/marine/12/Marine-12-B2.glb)与[重建源](../../../tools/art/marine/12/build.py)同步，历史 B 与 11 保持原色。旧结构图保留当时配色。主工程与展示台已构建，未运行测试或实机验收。此前看样结论只覆盖原有体型和动作。
+
+<a id="voice-coverage"></a>
+### 12 B2 · 语音交付
+
+[必交项](../../Soldier-Production.md#voice-workflow) · [工程约定](../../Soldier-Engineering.md#voice-contract) · [清单 `voice`](../../../src/units/marine.spec.json) · [中文 zhTW](../../../src/presentation/sc2/packs/voice-zh-marine.ts) · [英文 enUS](../../../src/presentation/sc2/packs/voice-en-marine.ts)
+
+- 运行单位 `marine` 和 `sc2_marine` 共用语音键 `marine`。两包均有出兵、选中、移动、攻击、连点和普通阵亡。GM 投放不触发出兵台词。
+- 停止与坚守复用选中录音。烧死和爆炸在包内均指向普通阵亡录音。兴奋剂指令沿用技能接令的攻击应答，未单独登记技能阶段台词。机枪兵没有火蝠的平推、热量和散热阶段，也不执行采集或施工。
+- **2026-12-19 补齐三项。** 本地 Liberty 的 Marine 中英文各一条 `EnterBunker00`、`ExitBunker00` 和 `Help00`，分别用于确认进堡、出堡和画面内存活受击求援。兵营训练的 `sc2_marine` 可进地堡，原训练场的 `marine` 共用声组，沿用各模式的驻载规则。[整局构建报告](../../../out/Voice-Coverage.md)已更新，未运行测试或试听。
+- **禁播与验收**　狙杀、到期、施工中被毁、回收和静默移除均不播阵亡人声。两包随全局配音切换，来源为开发期占位 `PLACEHOLDER_SC2`。按源码登记，双语实机试听与混编验收待进行。
+
 ### 主工程默认版本 · 12 B2 与 SC2 原版动画
 
 2026-12-18，制作人指定自有机枪兵默认使用 [12 B2](../../../assets/units/marine/12/Marine-12-B2.glb) 和 [SC2 原生动作数据](../../../assets/units/marine/12/Marine-12-B2-Motion.json)。[整局](../../../StarCraft3.html)和[风暴矿脊](../../../StarCraft3.html?map=storm&scenario=sc2&race=terran&ai=terran&roster=custom&skin=custom)均用 `npm run build`。大厅机库、开局、训练和 GM 投放共用同一工厂。已撤销机枪兵专项构建和 `marine` 参数选模。手选全原版外观时仍走原版单位工厂。旧版对照保留在[展示台](../../../UnitShowcase.html?variant=b2&clip=stand#marine12-motion)。
@@ -381,7 +395,7 @@
 | 动作 | 待机 2.8 秒，步态周期 0.68 秒并按位移采样，单轮射击 0.85 秒，倒地 1.1 秒。双手随枪，手盾单独挂在 `Shield_L`，姿态按左肘与托枪手的位置解算 |
 | 交火 | 普通瞬时命中。每轮 1 次伤害，枪口挂点 `Muzzle` 带动 [4 次短闪、火星及余烟](../../../src/presentation/models/marine/flash.mjs)，后坐共用同一组脉冲时点。命中与退场走共用装甲反馈，移动收枪 |
 | 临时参数 | 持盾生命 55，单轮伤害 6，间隔 0.85 模拟秒，射程 160，速度 100，视野 300，半径 14。样兵不占人口。数值仅用于观察，未定平衡。未接训练队列、研究、自动补员或兴奋剂 |
-| HUD 与声音 | [编队图标](../../../tools/art/marine/08/icons/README.md)由高模烘焙，通讯头像用单独绘制的 18 帧双队色图集。使用通用射击与命中音效。语音组已登记，未配音 |
+| HUD 与声音 | [编队图标](../../../tools/art/marine/08/icons/README.md)由高模烘焙，通讯头像用单独绘制的 18 帧双队色图集。使用通用射击与命中音效。08 版当时只登记了空语音组。现版见[12 B2 语音交付](#voice-coverage) |
 
 ## 倒地动作修订
 

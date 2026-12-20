@@ -29,7 +29,7 @@ export function renderMainMenuView(ctx: UIPageContext): string {
   const bootGate = locked ? `<div class="home-boot-gate" role="button" tabindex="0" aria-label="点击任意处或按任意键接入指挥终端">
     <div class="home-boot-center">
       <img class="home-boot-logo" src="${v19UiArt.starcraftLogo}" alt="StarCraft: Ashen Echoes">
-      <div class="home-boot-plate v19-boiler-box">
+      <div class="home-boot-plate v19-plate-box">
         <div class="home-boot-crt v19-crt">
           <span class="boot-telemetry">气象·${weatherLabels[weather]}　／　♪ ${bgm.title}</span>
           <b class="boot-prompt">点击任意处或按任意键接入终端</b>
@@ -62,8 +62,8 @@ export function renderMainMenuView(ctx: UIPageContext): string {
             <img src="${v19UiArt.menuCardQuick}" alt="">
           </span>
           <span class="hero-btn-copy">
-            <b>快速开战</b>
-            <small>即刻空降单局实战演练</small>
+            <b>快速训练</b>
+            <small>默认无电脑 AI · GM 面板可指派对手</small>
           </span>
         </button>
 
@@ -89,7 +89,10 @@ export function renderMainMenuView(ctx: UIPageContext): string {
 
         <div class="home-tactical-divider" aria-hidden="true"></div>
 
-        <div class="home-tactical-grid" role="group" aria-label="主界面环境与音频控制">
+        <div class="home-tactical-grid" role="group" aria-label="主界面设置、环境与音频控制">
+          <button type="button" class="home-tactical-btn home-settings-btn v19-btn${ctx.state.settingsOpen ? ' active amber' : ''}" data-ui-cmd="toggle-settings" aria-expanded="${ctx.state.settingsOpen}" title="打开游戏设置：切换左手分区 (A) 与星际 II 标准 (B) 两套快捷键">
+            <span>⚙ 游戏设置 · <b>${ctx.state.hotkeyPreset === 'standard' ? '星际 II 标准 (B)' : '左手分区 (A)'}</b></span>
+          </button>
           <button type="button" class="home-tactical-btn v19-crt" data-menu-cmd="cycle-weather" title="按序切换主界面天气与对应配乐">
             <span>气象 · <b>${weatherLabels[weather]}</b></span>
           </button>

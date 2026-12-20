@@ -2,7 +2,7 @@ import type { Actor } from './actor.ts'
 import { isSc2Kind, SC2_TERRAN_STATS } from '../units/sc2-terran.ts'
 import {
   CREEP_CELL, D, HZ, coastalWalkable, hasRelief, mapLayout, mapSize, sightRadius, stormRegion,
-  type CreepSnapshot, type MapId, type Pos, type ScannerZone,
+  type CreepSnapshot, type MapId, type Pos, type ScannerZone, type VisionZone,
 } from './shared.ts'
 
 // SC2 LotV (voidmulti.sc2mod) CBehaviorCreepSource & CGame parameters:
@@ -44,6 +44,8 @@ export class CreepGrid {
   private readonly sourceCache = new Map<number, CachedSource>()
   private readonly explored: [Uint8Array, Uint8Array]
   private readonly memory: [Uint16Array, Uint16Array]
+  private readonly revealedMemory: [Uint16Array, Uint16Array]
+  private readonly lastRevealAll: [boolean, boolean] = [false, false]
   private readonly snapshots: [CreepSnapshot | undefined, CreepSnapshot | undefined] = [undefined, undefined]
   private readonly revisions: [number, number] = [0, 0]
   private activeCount = 0
@@ -66,14 +68,15 @@ export class CreepGrid {
     this.bfsQueue = new Int32Array(this.size)
     this.explored = [new Uint8Array(this.size), new Uint8Array(this.size)]
     this.memory = [new Uint16Array(this.size), new Uint16Array(this.size)]
+    this.revealedMemory = [new Uint16Array(this.size), new Uint16Array(this.size)]
     this.rebuildPassable()
   }
 
   private rebuildPassable(): void {
     const {cols, rows, width, height, map} = this
     const relief = hasRelief(map) ? stormRegion(map) : undefined
-    const baseRocks = map === 'local'
-      ? mapLayout(map).rocks.filter(rk => !stormRegion('local').vents.some(v => Math.hypot(v.x - rk.x, v.y - rk.y) < 16))
+    const baseRocks = relief && relief.vents.length > 0
+      ? mapLayout(map).rocks.filter(rk => !relief.vents.some(v => Math.hypot(v.x - rk.x, v.y - rk.y) < 16))
       : mapLayout(map).rocks
     for (let cy = 0; cy < rows; cy++) {
       const y = (cy + 0.5) * CREEP_CELL
@@ -146,6 +149,39 @@ export class CreepGrid {
       }
     }
     return false
+  }
+
+  /** Clear creep cells within worldRadius around center (used when GM hot-swaps enemy faction). */
+  clearRadius(center: Pos, worldRadius: number): void {
+    const minCx = Math.max(0, Math.floor((center.x - worldRadius) / CREEP_CELL))
+    const maxCx = Math.min(this.cols - 1, Math.ceil((center.x + worldRadius) / CREEP_CELL))
+    const minCy = Math.max(0, Math.floor((center.y - worldRadius) / CREEP_CELL))
+    const maxCy = Math.min(this.rows - 1, Math.ceil((center.y + worldRadius) / CREEP_CELL))
+    const r2 = worldRadius * worldRadius
+    let changed = false
+    for (let cy = minCy; cy <= maxCy; cy++) {
+      const y = (cy + 0.5) * CREEP_CELL
+      for (let cx = minCx; cx <= maxCx; cx++) {
+        const x = (cx + 0.5) * CREEP_CELL
+        if ((x - center.x) ** 2 + (y - center.y) ** 2 > r2) continue
+        const idx = cy * this.cols + cx
+        if (this.mass[idx] > 0 || this.fed[idx] > 0) {
+          this.mass[idx] = 0
+          this.prevMass[idx] = 0
+          this.fed[idx] = 0
+          this.dist[idx] = 255
+          this.memory[0][idx] = 0
+          this.memory[1][idx] = 0
+          changed = true
+        }
+      }
+    }
+    if (changed) {
+      this.snapshots[0] = undefined
+      this.snapshots[1] = undefined
+      this.revisions[0]++
+      this.revisions[1]++
+    }
   }
 
   /** Seed starting melee Hatcheries immediately with full grown Footprint8x6CreepSourceGrown. */
@@ -398,12 +434,16 @@ export class CreepGrid {
     team: number,
     actors: readonly Actor[],
     sweeps: readonly ScannerZone[],
+    revealAll = false,
+    lingering?: readonly VisionZone[],
   ): CreepSnapshot | undefined {
     const slot = team === 1 ? 1 : 0
     const mem = this.memory[slot]
     const exp = this.explored[slot]
+    const modeFlipped = this.lastRevealAll[slot] !== revealAll
+    this.lastRevealAll[slot] = revealAll
 
-    if (this.activeCount === 0 && !this.snapshots[slot]) return undefined
+    if (this.activeCount === 0 && !this.snapshots[slot] && !modeFlipped) return undefined
 
     // Pre-collect living viewers for fast cell-visibility checks
     const relief = hasRelief(this.map) ? stormRegion(this.map) : undefined
@@ -416,6 +456,14 @@ export class CreepGrid {
       const flying = e.flying || (isSc2Kind(e.kind) ? SC2_TERRAN_STATS[e.kind].flying : false)
       const h = checkElevation && !flying ? relief!.heightAt(e.x, e.y) : 0
       viewers.push({x: e.x, y: e.y, r2: r * r, flying, h})
+    }
+    if (lingering) {
+      for (const v of lingering) {
+        if (v.team !== slot || v.r <= 0) continue
+        const flying = Boolean(v.flying)
+        const h = checkElevation && !flying ? relief!.heightAt(v.x, v.y) : 0
+        viewers.push({x: v.x, y: v.y, r2: v.r * v.r, flying, h})
+      }
     }
     const teamSweeps = sweeps.filter(s => s.team === slot)
 
@@ -463,6 +511,52 @@ export class CreepGrid {
         if (mem[idx] !== 0) anyKnown = true
       }
     }
+
+    if (revealAll) {
+      const revMem = this.revealedMemory[slot]
+      let revChanged = modeFlipped
+      let anyLive = false
+      for (let idx = 0; idx < this.size; idx++) {
+        const m = mass[idx]
+        const packed = m === 0 ? 0 : (Math.max(1, m >> 2) | (fed[idx] << 6) | ((dist[idx] & 63) << 7))
+        if (packed !== 0) anyLive = true
+        if (revMem[idx] !== packed) {
+          revMem[idx] = packed
+          revChanged = true
+        }
+      }
+      if (!anyLive) {
+        if (this.snapshots[slot] !== undefined) {
+          this.revisions[slot]++
+          this.snapshots[slot] = undefined
+        }
+        return undefined
+      }
+      if (!revChanged && this.snapshots[slot]) return this.snapshots[slot]
+      this.revisions[slot]++
+      const runs: number[] = []
+      let idx = 0
+      const total = this.size
+      while (idx < total) {
+        if (revMem[idx] === 0) { idx++; continue }
+        const start = idx
+        while (idx < total && revMem[idx] !== 0) idx++
+        const len = idx - start
+        runs.push(start, len)
+        for (let k = start; k < idx; k++) runs.push(revMem[k])
+      }
+      const snap: CreepSnapshot = {
+        cols,
+        rows,
+        cell: CREEP_CELL,
+        revision: this.revisions[slot],
+        runs,
+      }
+      this.snapshots[slot] = snap
+      return snap
+    }
+
+    if (modeFlipped) changed = true
 
     if (!anyKnown) {
       if (this.snapshots[slot] !== undefined) {

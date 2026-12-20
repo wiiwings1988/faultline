@@ -1,12 +1,14 @@
 import type {ChunkLoaderPort, UnitVoicePort} from '../../application/contracts.ts'
-import {D, HZ, type Command, type Entity, type Frame, type Pos, type VoiceLang} from '../../domain/shared.ts'
+import {D, HZ, MEDIC, type Command, type Entity, type Frame, type Pos, type VoiceLang} from '../../domain/shared.ts'
 import {isSc2WorkerKind, sc2VoiceKeyForKind} from '../../units/sc2-terran.ts'
 import {SC2_VOICE_PACKS} from '../sc2/manifest.ts'
 import {priority, type VoiceBank, type VoiceCue, type VoiceSet} from './bank.ts'
+import {bunkerSpeakers, silentDeaths, voiceFallback} from './events.ts'
 import {skillTransitions} from './skills.ts'
 
 type Speaker = Pick<Entity, 'id' | 'kind'>
-type Line = {owner: Speaker, cue: VoiceCue, clips: readonly string[]}
+type Loading = Promise<VoiceSet | undefined>
+type Line = {owner: Speaker, cue: VoiceCue} & ({clips: readonly string[]} | {loading: Loading})
 type Channel = {
   play(owner: number, source: string, priority: number): boolean
   stop(owner?: number): void
@@ -15,7 +17,7 @@ const orders: Partial<Record<Command['action'], VoiceCue>> = {
   move: 'move', attack: 'attack', advance: 'attack', patrol: 'move',
   hold: 'hold', stop: 'stop', build: 'build', halt_build: 'stop',
   harvest: 'harvest', return_cargo: 'move',
-  repair: 'move', load: 'move', ability: 'attack',
+  repair: 'move', load: 'move', heal: 'move', ability: 'attack',
 }
 const gap: Partial<Record<VoiceCue, number>> = {
   ready: 1.2, select: .45, repeat: 10, hurt: 4, death: .8, burnt: .8, exploded: .8,
@@ -26,7 +28,10 @@ const ally = (e: Entity) => e.team === 0 && e.hp > 0 && !D[e.kind].building
 /** A single radio response per gesture or snapshot. Supports live zh/en switching via lazy SC2 packs. */
 export class UnitVoices implements UnitVoicePort {
   private previous = new Map<number, Entity>()
-  private last = new Map<VoiceCue, number>()
+  private last = new Map<string, number>()
+  private bunkers = new Map<number, readonly number[]>()
+  private depleted = new Set<number>()
+  private pending?: Line
   private variants = new Map<readonly string[], number>()
   private tick = -1
   private clicks?: {id: number, tick: number, count: number}
@@ -39,7 +44,7 @@ export class UnitVoices implements UnitVoicePort {
     zh: new Map(),
     en: new Map(),
   }
-  private readonly loading = new Set<string>()
+  private readonly loading = new Map<string, Loading>()
 
   constructor(bank: VoiceBank, channel: Channel, inView: (p: Pos) => boolean, loader?: ChunkLoaderPort) {
     this.bank = bank
@@ -53,6 +58,7 @@ export class UnitVoices implements UnitVoicePort {
     if (this.lang === lang) return
     this.lang = lang
     this.silence()
+    this.last.clear()
   }
 
   setBank(bank:VoiceBank) {
@@ -64,25 +70,30 @@ export class UnitVoices implements UnitVoicePort {
   }
 
   silence() {
+    this.pending = undefined
     this.channel.stop()
     this.clicks = undefined
   }
 
-  private ensurePack(vkey: string, lang = this.lang, onLoaded?: (set: VoiceSet) => void): VoiceSet | undefined {
+  // Prefetch and a simultaneous first gesture must join the same request.
+  private ensurePack(vkey: string, lang = this.lang): VoiceSet | Loading | undefined {
     const cached = this.lazyCache[lang].get(vkey)
     if (cached) return cached
     const packId = SC2_VOICE_PACKS[lang]?.[vkey]
     if (!packId || !this.loader) return undefined
-    const inflightKey = lang + ':' + vkey
-    if (!this.loading.has(inflightKey)) {
-      this.loading.add(inflightKey)
-      this.loader.loadVoiceSet(packId).then(raw => {
-        const set = raw as VoiceSet
-        this.lazyCache[lang].set(vkey, set)
-        onLoaded?.(set)
-      }).catch(() => {}).finally(() => this.loading.delete(inflightKey))
-    }
-    return undefined
+    const key = lang + ':' + vkey
+    const pending = this.loading.get(key)
+    if (pending) return pending
+    const loading = this.loader.loadVoiceSet(packId).then(raw => {
+      const set = raw as VoiceSet
+      this.lazyCache[lang].set(vkey, set)
+      return set
+    }).catch(error => {
+      console.warn('无法加载本地语音包', packId, error)
+      return undefined
+    }).finally(() => this.loading.delete(key))
+    this.loading.set(key, loading)
+    return loading
   }
 
   private hasAuthoredClips(kind: Entity['kind']): boolean {
@@ -90,7 +101,7 @@ export class UnitVoices implements UnitVoicePort {
     return !!set && Object.values(set).some(clips => clips && clips.length > 0)
   }
 
-  private resolveSet(kind: Entity['kind']): VoiceSet | undefined {
+  private resolveSet(kind: Entity['kind']): VoiceSet | Loading | undefined {
     if (this.lang === 'zh' && this.hasAuthoredClips(kind)) return this.bank[kind]
     const vkey = sc2VoiceKeyForKind(kind)
     if (vkey && this.loader) return this.ensurePack(vkey, this.lang)
@@ -100,44 +111,53 @@ export class UnitVoices implements UnitVoicePort {
   private pickClips(set: VoiceSet | undefined, cue: VoiceCue): readonly string[] | undefined {
     if (!set) return undefined
     if (set[cue]?.length) return set[cue]
-    if (cue === 'harvest' || cue === 'build') return set.move
-    if (cue === 'burnt' || cue === 'exploded') return set.death
-    return undefined
+    const fallback = voiceFallback[cue]
+    return fallback ? set[fallback] : undefined
+  }
+
+  // Do not share the medic's automatic treatment intervals with Firebat Q.
+  private cueKey(owner: Speaker, cue: VoiceCue) {
+    return owner.kind === 'medic' && cue.startsWith('skill') ? 'medic.' + cue : cue
   }
 
   private candidate(owner: Speaker, cue: VoiceCue): Line | undefined {
+    const key = this.cueKey(owner, cue)
+    const interval = key === 'medic.skillStart' ? 5 : key === 'medic.skillExhausted' ? 10 : gap[cue] ?? .32
+    if (this.tick - (this.last.get(key) ?? -Infinity) < HZ * interval) return undefined
     const set = this.resolveSet(owner.kind)
+    if (set instanceof Promise) return {owner, cue, loading: set}
     const clips = this.pickClips(set, cue)
-    if (!clips?.length) {
-      // Warm pack asynchronously and play immediately if this was a direct user click/command
-      const vkey = sc2VoiceKeyForKind(owner.kind)
-      if (vkey) {
-        const reqLang = this.lang
-        this.ensurePack(vkey, reqLang, loaded => {
-          if (this.lang !== reqLang) return
-          const c = this.pickClips(loaded, cue)
-          if (c?.length && this.tick - (this.last.get(cue) ?? -Infinity) >= HZ * (gap[cue] ?? .32)) {
-            this.say({owner, cue, clips: c})
-          }
-        })
-      }
-      return undefined
-    }
-    if (this.tick - (this.last.get(cue) ?? -Infinity) < HZ * (gap[cue] ?? .32)) return undefined
-    return {owner, cue, clips}
+    return clips?.length ? {owner, cue, clips} : undefined
   }
 
-  private say({owner, cue, clips}: Line) {
+  private say(line: Line) {
+    const {owner, cue} = line
+    if (this.pending && priority[this.pending.cue] > priority[cue]) return
+    this.pending = undefined
+    if ('loading' in line) {
+      // Only the winning speaker may respond. Cancel on silence, death,
+      // replacement, reset or language change, and never replay stale orders.
+      this.pending = line
+      const tick = this.tick
+      void line.loading.then(set => {
+        if (this.pending !== line) return
+        this.pending = undefined
+        const clips = this.pickClips(set, cue)
+        if (clips?.length && this.tick - tick <= HZ) this.say({owner, cue, clips})
+      })
+      return
+    }
+    const {clips} = line
     const index = this.variants.get(clips) ?? 0
     if (!this.channel.play(owner.id, clips[index], priority[cue])) return
     this.variants.set(clips, (index + 1) % clips.length)
-    this.last.set(cue, this.tick)
+    this.last.set(this.cueKey(owner, cue), this.tick)
   }
 
-  input(action: 'select' | Command['action'], units: readonly Entity[]) {
+  input(action: 'select' | Command['action'], units: readonly Entity[], targetId?: number) {
     const group = units.filter(ally)
     const single = group.length === 1 ? group[0] : undefined
-    if (action === 'select' && single && single.order === 'idle' && !single.firing && !single.moving) {
+    if (action === 'select' && single && single.order === 'idle' && !single.firing && !single.moving && single.healingTarget === undefined) {
       const prev = this.clicks
       const count = prev?.id === single.id && this.tick - prev.tick <= HZ ? prev.count + 1 : 1
       this.clicks = {id: single.id, tick: this.tick, count}
@@ -149,7 +169,12 @@ export class UnitVoices implements UnitVoicePort {
     } else this.clicks = undefined
     const cue = action === 'select' ? 'select' : orders[action]
     if (!cue) return
+    const patient = action === 'heal' && targetId !== undefined ? this.previous.get(targetId) : undefined
     for (const unit of group) {
+      // A remote order starts with movement. In range, wait for actual healing.
+      if (action === 'heal' && (unit.kind !== 'medic' || !patient ||
+          Math.hypot(unit.x - patient.x, unit.y - patient.y) <= MEDIC.range)) continue
+      if (unit.kind === 'medic' && (action === 'attack' || action === 'ability')) continue
       if ((cue === 'harvest' || cue === 'build') && unit.kind !== 'worker' && !isSc2WorkerKind(unit.kind)) continue
       const line = this.candidate(unit, cue)
       if (line) return this.say(line)
@@ -162,29 +187,74 @@ export class UnitVoices implements UnitVoicePort {
       this.last.clear()
       this.variants.clear()
       this.previous.clear()
+      this.depleted.clear()
+      this.bunkers.clear()
     } else if (frame.tick === this.tick) return
     this.tick = frame.tick
     const current = new Map<number, Entity>()
+    const bunkers = new Map<number, readonly number[]>()
     for (const e of frame.entities) {
       if (ally(e)) current.set(e.id, e)
+      if (e.team === 0 && e.kind === 'sc2_bunker' && e.hp > 0) bunkers.set(e.id, e.passengerIds ?? [])
       if (e.hp > 0 && !D[e.kind].building) {
         const vk = sc2VoiceKeyForKind(e.kind)
         if (vk) this.ensurePack(vk, this.lang)
       }
     }
     const before = this.previous
+    const previousBunkers = this.bunkers
+    this.bunkers = bunkers
     this.previous = current
+    for (const id of this.depleted) {
+      // Fractional regen near zero can allow a single pulse every few ticks.
+      if (!current.has(id) || (current.get(id)?.energy ?? 0) >= 5) this.depleted.delete(id)
+    }
     if (!frame.tick || !audible || frame.winner !== null) return this.silence()
 
     let best: Line | undefined
     const offer = (owner: Speaker, cue: VoiceCue) => {
       if (!best || priority[cue] > priority[best.cue]) best = this.candidate(owner, cue) ?? best
     }
+    const stopUnit = (id: number) => {
+      if (this.pending?.owner.id === id) this.pending = undefined
+      this.channel.stop(id)
+    }
+    const leftField = (id: number) => {
+      const unit = before.get(id)
+      return unit && bunkerSpeakers.has(unit.kind) && !current.has(id)
+    }
+    for (const id of before.keys()) if (leftField(id)) stopUnit(id)
+    // Match the same living allied bunker in both snapshots. A load order,
+    // a transport pickup and forced ejection on destruction are not cues.
+    for (const [host, passengers] of bunkers) {
+      const previous = previousBunkers.get(host)
+      if (!previous) continue
+      for (const id of passengers) {
+        const who = before.get(id)
+        if (who && leftField(id) && !previous.includes(id)) offer(who, 'enterBunker')
+      }
+      for (const id of previous) {
+        const who = current.get(id)
+        if (who && bunkerSpeakers.has(who.kind) && !before.has(id) && !passengers.includes(id)) {
+          stopUnit(id)
+          offer(who, 'exitBunker')
+        }
+      }
+    }
+    const produced = new Set<number>()
+    const pulses = new Map<number, number>()
+    let legacyReady = false
     for (const f of frame.fx) {
+      if (f.type === 'ready' && f.team === 0) {
+        if (f.readyUnitId !== undefined) produced.add(f.readyUnitId)
+        else if (!f.style) legacyReady = true
+      }
+      if (f.team === 0 && f.type === 'shot' && f.style === 'heal' &&
+          f.healTargetId !== undefined && f.shooterId !== undefined) pulses.set(f.shooterId, f.healTargetId)
       if ((f.team !== 0 && f.team !== 1) || f.type !== 'blast' || !f.subject || D[f.subject.kind].building) continue
-      this.channel.stop(f.subject.id)
+      if (!leftField(f.subject.id)) stopUnit(f.subject.id)
       const dt = f.deathType
-      if (dt === 'silentkill' || dt === 'timeout' || dt === 'salvage' || dt === 'remove' || dt === 'under_construction') {
+      if (dt && silentDeaths.has(dt)) {
         continue
       }
       if (this.inView(f)) {
@@ -196,15 +266,20 @@ export class UnitVoices implements UnitVoicePort {
         offer(f.subject, cue)
       }
     }
-    const produced = frame.fx.some(f => f.team === 0 && f.type === 'ready')
     for (const e of current.values()) {
       const prior = before.get(e.id)
       if (!prior) {
-        if (produced) offer(e, 'ready')
+        if (produced.has(e.id) || (legacyReady && e.kind !== 'medic' &&
+            ![...previousBunkers.values()].some(ids => ids.includes(e.id)))) offer(e, 'ready')
         continue
       }
-      const cue = skillTransitions[e.kind]?.(prior, e)
-      if (cue) offer(e, cue)
+      // A one-tick top-up can finish and clear the command before snapshot.
+      const pulse = e.kind === 'medic' && e.healingTarget === undefined ? pulses.get(e.id) : undefined
+      const cue = skillTransitions[e.kind]?.(prior, pulse === undefined ? e : {...e, healingTarget: pulse})
+      if (cue && !this.depleted.has(e.id)) {
+        if (e.kind === 'medic' && cue === 'skillExhausted') this.depleted.add(e.id)
+        offer(e, cue)
+      }
       if (e.hp < prior.hp && this.inView(e)) offer(e, 'hurt')
     }
     if (best) this.say(best)

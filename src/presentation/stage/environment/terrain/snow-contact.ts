@@ -4,7 +4,7 @@ import {smooth} from './surface.ts'
 // Body-local X is across the chassis, +Z points forward. Poses contain only
 // values. The snow surface never reaches into the model hierarchy or skeleton.
 export type Sole = {x:number,z:number,width:number,length:number,cut:number,
-  yaw?:number,heel?:number,toe?:number}
+  yaw?:number,heel?:number,toe?:number,tread?:boolean}
 export type SnowPose = Entity & {soles?:readonly Sole[]}
 const plate=(x:number,z:number,width:number,length:number,cut:number):Sole=>({x,z,width,length,cut})
 const pair=(x:number,z:number,width:number,length:number,cut:number)=>

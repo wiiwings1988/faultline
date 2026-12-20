@@ -1,6 +1,7 @@
 import { groupPushYaw } from '../units/firebat.ts'
 import { D, type Command, type Pos } from './shared.ts'
 import { clamp, type Movement } from './movement.ts'
+import { orderHeal } from './medic.ts'
 import type { Actor } from './actor.ts'
 import type { World } from './world.ts'
 import type { Economy } from './economy.ts'
@@ -45,20 +46,22 @@ export class Orders {
       case 'cease':
         for (const u of units) u.firebat?.cease()
         return
-      case 'attack': case 'advance': case 'move': case 'hold': case 'stop': case 'harvest':
+      case 'heal': return orderHeal(units, this.world.find(c.target), c.append)
+      case 'attack': case 'advance': case 'move': case 'hold': case 'stop': case 'harvest': case 'patrol':
         break
       default: return
     }
 
-    const group = units.filter(u => u.mobile)
+    const group = units.filter(u => u.mobile && (action !== 'patrol' || u.kind === 'medic'))
     if (!group.length) return
     const target = this.world.find(c.target)
     if (action === 'attack' && (!target || target.team !== 1-team || !this.world.sees(team,target))) return
     if (action === 'harvest' && target?.kind !== 'ore') return
-    const travel = action === 'move' || action === 'advance'
+    const travel = action === 'move' || action === 'advance' || action === 'patrol'
     if (travel && !p) return
     const slots = travel && p ? this.movement.formation(group,p) : []
     for (const [index,e] of group.entries()) {
+      if (action === 'attack' && e.kind === 'medic') continue
       if (action === 'harvest' && !e.harvester) continue
       if (!c.append || e.order?.action === 'harvest' || action === 'stop') {
         if (e.harvester) this.economy.interrupt(e)
@@ -66,6 +69,7 @@ export class Orders {
       }
       if (action === 'stop' || e.busy) continue
       if (action === 'harvest') this.economy.harvest(e,target)
+      else if (action === 'patrol') e.enqueue({action, ...slots[index], originX:e.x, originY:e.y})
       else e.enqueue({action, target:c.target, ...slots[index]})
     }
   }

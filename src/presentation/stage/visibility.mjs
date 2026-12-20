@@ -173,22 +173,21 @@ vec3 lolFog_shroudPlanePos(vec2 screenUv) {
 }
 
 vec3 applyLoLFog(vec3 sceneCol, vec2 screenUv, float rawDepth) {
-  // Smooth depth-independent Y=0 ray-plane intersection for unexplored shroud clouds
-  // so hidden 3D cliffs, props, wellheads, and off-mesh borders never tear or silhouette through unexplored fog.
-  vec3 shroudPos = lolFog_shroudPlanePos(screenUv);
+  // Off-platform pixels look past the floating tactical slab into the 3D orbital skybox.
   bool hasGeometry = rawDepth < 0.9998;
-  vec3 worldPos = hasGeometry ? filmWorld(screenUv, rawDepth) : shroudPos;
-
-  // Roll vision & history smoothly to 0 inside the outer 38-unit playable mesh rim [1.5..38] before geometry ends,
-  // keeping edge-adjacent base minerals clear (>=64 wu) while eliminating hard straight-line cuts at Z=0 / X=0 / X=W / Z=H.
-  vec2 borderDist = min(worldPos.xz, fogMapSize - worldPos.xz);
-  float inBounds = hasGeometry ? smoothstep(1.5, 38.0, min(borderDist.x, borderDist.y)) : 0.0;
+  if (!hasGeometry) {
+    return sceneCol;
+  }
+  // Smooth depth-independent Y=0 ray-plane intersection for unexplored shroud clouds
+  // so hidden 3D cliffs, props, and wellheads never tear or silhouette through unexplored fog.
+  vec3 shroudPos = lolFog_shroudPlanePos(screenUv);
+  vec3 worldPos = filmWorld(screenUv, rawDepth);
 
   vec2 baseUv = vec2(worldPos.x / fogMapSize.x, 1.0 - worldPos.z / fogMapSize.y);
-  vec2 raw0 = lolFog_sampleBicubicRG(fogMap, clamp(baseUv, 0.0, 1.0), fogTexSize) * inBounds;
+  vec2 raw0 = lolFog_sampleBicubicRG(fogMap, clamp(baseUv, 0.0, 1.0), fogTexSize);
 
   // 100% untouched sunlit battlefield inside active vision core
-  if (raw0.x >= 0.996 && inBounds >= 0.999) {
+  if (raw0.x >= 0.996) {
     return sceneCol;
   }
 
@@ -209,7 +208,7 @@ vec3 applyLoLFog(vec3 sceneCol, vec2 screenUv, float rawDepth) {
     4.0 * raw0.y * (1.0 - raw0.y) * (1.0 - raw0.x)
   );
   vec2 warpedUv = clamp(baseUv + warp * (22.0 / max(fogMapSize, vec2(1.0))) * edgeMask0, 0.0, 1.0);
-  vec2 rawFog = mix(raw0, lolFog_sampleBicubicRG(fogMap, warpedUv, fogTexSize) * inBounds, min(1.0, edgeMask0 * 1.25));
+  vec2 rawFog = mix(raw0, lolFog_sampleBicubicRG(fogMap, warpedUv, fogTexSize), min(1.0, edgeMask0 * 1.25));
 
   float rawVis  = clamp(rawFog.x, 0.0, 1.0);
   float rawHist = clamp(max(rawFog.y, rawVis), 0.0, 1.0);
@@ -360,8 +359,11 @@ export class Visibility {
   #blurRgMat = null
 
   #clearRequested = true
+  #snapDecay = false
+  #lastTick = 0
   #historyQueue = []
   #lastSweeps = []
+  #lastLingering = []
   #hasSc2Units = false
   #lastDrawNow = null
 
@@ -509,7 +511,7 @@ export class Visibility {
     this.#lastDrawNow = null
   }
 
-  #packCasters(entities, sweeps, checkElevation) {
+  #packCasters(entities, sweeps, lingering, checkElevation) {
     let count = 0
     const buf = this.#stampBuf
     const region = this.region
@@ -526,6 +528,20 @@ export class Visibility {
         buf[o] = e.x
         buf[o + 1] = e.y
         buf[o + 2] = r
+        buf[o + 3] = viewerH
+        count++
+      }
+    }
+
+    if (lingering) {
+      for (let i = 0; i < lingering.length && count < MAX_CASTERS; i++) {
+        const v = lingering[i]
+        if (v.team !== 0 || !(v.r > 0)) continue
+        const viewerH = checkElevation && !v.flying && region ? region.heightAt(v.x, v.y) : 99999
+        const o = count * 4
+        buf[o] = v.x
+        buf[o + 1] = v.y
+        buf[o + 2] = v.r
         buf[o + 3] = viewerH
         count++
       }
@@ -550,14 +566,19 @@ export class Visibility {
   /** Record simulation tick snapshot (preserves exploration history across ticks even at 2x speed). */
   update(f) {
     this.setMap(f.map ?? 'training')
-    if (f.tick === 0) {
+    if (f.tick === 0 || f.tick < this.#lastTick) {
       this.#clearRequested = true
+      this.#snapDecay = false
       this.#historyQueue.length = 0
+    } else if (f.tick - this.#lastTick > 10) {
+      this.#snapDecay = true
     }
+    this.#lastTick = f.tick
     this.#lastSweeps = f.sweeps ?? []
-    this.#hasSc2Units = f.entities.some(e => isSc2Kind(e.kind))
+    this.#lastLingering = f.lingeringSight ?? []
+    this.#hasSc2Units = f.gas !== undefined || f.entities.some(e => isSc2Kind(e.kind))
     if (this.#historyQueue.length < 48) {
-      this.#historyQueue.push({entities: f.entities, sweeps: this.#lastSweeps})
+      this.#historyQueue.push({entities: f.entities, sweeps: this.#lastSweeps, lingering: this.#lastLingering})
     }
   }
 
@@ -566,7 +587,8 @@ export class Visibility {
     if (!this.mesh || !this.#rawVisionTarget || !this.#rawHistoryTarget || !this.#blurredFogTarget) return
     if (frame) {
       this.setMap(frame.map ?? 'training')
-      this.#lastSweeps = frame.sweeps ?? this.#lastSweeps
+      this.#lastSweeps = frame.sweeps ?? []
+      this.#lastLingering = frame.lingeringSight ?? []
     }
 
     this.#time = time
@@ -596,7 +618,8 @@ export class Visibility {
         }
         renderer.setClearColor(prevColor, prevAlpha)
       } else {
-        const step = dt > 0 ? Math.max(2 / 255, Math.min(1, dt / 0.24)) : 0
+        const step = this.#snapDecay ? 1 : (dt > 0 ? Math.max(2 / 255, Math.min(1, dt / 0.24)) : 0)
+        this.#snapDecay = false
         if (step > 0) {
           this.#decayMat.uniforms.uDecayStep.value = step
           renderer.setRenderTarget(this.#rawVisionTarget)
@@ -610,7 +633,7 @@ export class Visibility {
         this.#stampMat.uniforms.uInnerRatio.value = 0.90
         this.#stampMat.uniforms.uOuterRatio.value = 1.02
         for (const snap of this.#historyQueue) {
-          const n = this.#packCasters(snap.entities, snap.sweeps, checkElevation)
+          const n = this.#packCasters(snap.entities, snap.sweeps, snap.lingering, checkElevation)
           if (n > 0) {
             this.#stampGeo.instanceCount = n
             this.#stampAttr.needsUpdate = true
@@ -622,7 +645,7 @@ export class Visibility {
 
       // 3. Stamp 60/120 FPS interpolated unit poses into BOTH active vision and persistent history
       const activeEntities = poses ?? frame?.entities ?? []
-      const liveCount = this.#packCasters(activeEntities, this.#lastSweeps, checkElevation)
+      const liveCount = this.#packCasters(activeEntities, this.#lastSweeps, this.#lastLingering, checkElevation)
       if (liveCount > 0) {
         this.#stampGeo.instanceCount = liveCount
         this.#stampAttr.needsUpdate = true
@@ -672,9 +695,9 @@ export class Visibility {
   }
 
   /** Fog state payload consumed by `EnvironmentComposite` across all battle maps (terrain & whitebox). */
-  fogState() {
+  fogState(forceReveal = false) {
     return {
-      active: Boolean(this.mesh?.visible && this.#blurredFogTarget),
+      active: Boolean(!forceReveal && this.mesh?.visible && this.#blurredFogTarget),
       map: this.#blurredFogTarget?.texture ?? null,
       texSize: this.#texSize,
       mapSize: this.#mapSize,

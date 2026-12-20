@@ -1,6 +1,6 @@
 # 《断层前线》地形、材质与天气要求
 
-更新于 2026-12-19。**异虫多源动态菌毯已合并标杆三维厚活组织表现与 SC2 原版网格蔓延/对战规则**，在坐标白盒与全部正式地表、高低差地图上贴地生效，保留雨滴涟漪与落雪渐化。降雪从裸地开始，随落雪量和对局时间积起，停雪后融化；积水和积雪各自记录状态，暂停时不推进。本轮已构建，未跑测试。
+更新于 2026-12-20。**相机已对齐《星际争霸》原版对战镜头设计：收紧水平 `XY` 平面地图边界钳制，并将垂直 `Z` 轴滚轮缩放锁定为 `1.00×–1.89×`（开局默认 `1.00×` 即实战最远视距，对应 SC2 `CameraData.xml` 的 `Distance 34.0 → 18.0` 五档比例与 SC1 约 `11.6` 格纵深，仅允许滚轮拉近特写、禁止拉远缩成微缩蚂蚁），同时保留纯着色器代码实现的零贴图兜底天空盒（`stage/skybox.mjs`）与白盒台地侧壁**；**训练场默认试玩地图已替换为 64×64 双人小地图地形 `ashes`（源自 `map/03-对战合集/2起点/BWMapDB/(2)Ashes to Ashes.scm`，4096×4096 世界单位，标注 `PLACEHOLDER_SC1`），保持三维坐标白盒呈现**；原 2560×1664 平地 `training` 基线保留供 `?test=1`、GM 切换与历史回放对账。本轮已构建，未跑测试。
 
 此前工程阶段：地表、材质、天气、植被与菌毯已接入Three.js主工程，统一入口为根目录`StarCraft3.html`。默认训练白盒，右上GM默认收起，可切风貌和环境显隐。《断潮矿湾》首轮海岸地图已通过独立“新局”入口接入；最终smoke与完整verify通过，原环境/GM各29项、海岸40项通过。整体美术、4玩家独立经济与复杂交火仍待验收。
 
@@ -13,7 +13,7 @@
 - 依最新`AGENTS.md`与`docs/Training-Architecture.md`第3.1节落地；2D版本不参与运行、构建或回退。统一试玩入口为根目录`StarCraft3.html`（相对链接到正式构建），默认训练白盒，右上GM面板默认收起，可切矿区地表/天气/菌毯。`StarCraft3.html?scene=terrain&weather=snow&creep=1`为同一根入口的组合看样选项。
 - 单一Three.js场景、40.1°正交相机、照明、阴影、20Hz快照时间和探索历史。舞台保有白盒与深度通道，环境组件仅消费玩家可见数据；加载失败释放自有资源并保留白盒。
 - 岩土/分层岩脊/雪迹、出生历史风响应、草旗回摆、世界体积沙墙及组织融雪分别组件化。资源及可重建源已入库；不把旧演练HTML或坐标换算作为主工程依赖。机动/菌毯规则数值没有接入本轮。
-- 训练与断潮矿湾保持 2560×1664 和平地行军面。风暴矿脊采用 8192×8192 世界范围和可走坡道。三张地图共用主入口，保留原训练白盒默认开局。
+- 旧平地训练与断潮矿湾保持 2560×1664 和平地行军面；新默认训练场 `ashes` 采用 4096×4096（64×64 格）双主矿与中央高台坡口地形并默认保持坐标白盒；风暴矿脊采用 8192×8192 世界范围和可走坡道。四张内置地图共用主入口。
 - 实现说明见[环境组件README](../src/presentation/stage/environment/README.md)，本轮证据见[交付记录](../src/presentation/stage/environment/INTEGRATION.md)。以下旧演练版本记录保留各自的技术事实，不再代表主工程运行栈。
 
 - 项目是原创太空矿区题材网页 RTS，暂名《断层前线》。制作人分步看画面、讨论体验和取舍；默认回复按渐进式披露，详细材料留在文档中。
@@ -39,6 +39,8 @@
 制作人随后要求“做一版看看”，现接入根目录 `StarCraft3.html` 的 GM 地图演练入口：明确点击“新局”后切换到海岸地图；风貌/天气仍维持同局。四基地沿用原两队账本，海陆通行、拒水建造、北路/主桥/南堤已落规则数据；巨兽/营地/泵站仅为明确场景标记。行军面保持Y=0，没有高地视野、四玩家经济或中立目标收益。当前类型/架构、地图逻辑及旧parity通过，最终根入口海岸40项交互、完整verify与smoke通过；整包与源码前后稳定。不能用概念图或图论检查代替真实部队行军和视觉接受。
 
 ## 2. 当前已确认的设计决定
+
+2026-12-18，制作人指定履带式人族 SCV 在雪地留下两条连续车辙。按实际外观的接地结构决定痕迹，原版双足模型继续使用交替足印。
 
 依据为 2026-12-16 本轮制作人讨论；下表不代表代码已实现。
 
@@ -178,6 +180,7 @@
 | --- | --- | --- |
 | 构建总入口 | [`weather.mjs`](../tmp/hud-sketch/operations2/weather.mjs) | 读取 `out/Faultline-Command-v19.html`，装入雪、岸草、沙、菌毯，生成 `out/Faultline-Weather-02.html`；断言不含极光 |
 | 地形 | [`lib/art/basin.js`](../tmp/hud-sketch/operations2/lib/art/basin.js) | 不规则台地、岩壁、前缘岸线和低位水体；不等于 Basin-View 的双高台地图 |
+| 整局履带历史 | [snow-state.ts](../src/presentation/stage/environment/terrain/snow-state.ts) | SCV 01B 从舞台接收履带接地带与朝向，按平移和转动弧长同步采样。风暴矿脊分块与常规雪面共用，详见[雪地接触](../src/presentation/stage/environment/README.md#雪地接触) |
 | 路径与回填 | [`tracks.js`](../tmp/hud-sketch/operations2/tracks.js) | 按世界距离采样不同单位压痕，落雪通量解析积分；不同压痕存留时间，暂停与瞬移边界处理 |
 | 厚雪 | [`powder.js`](../tmp/hud-sketch/operations2/powder.js)、[`powder.vert`](../tmp/hud-sketch/operations2/powder.vert)、[`powder.frag`](../tmp/hud-sketch/operations2/powder.frag) | 1152×512 纹理存高度、接触阴影、压实和扬雪；顶点位移、法线、沟底与雪堆受光 |
 | 雪/雨/沙/风中粒子 | [`air.js`](../tmp/hud-sketch/operations2/air.js) | 世界空间细雪、近镜头雪团、共享落雪强度、飞叶与沙粒；雨调用喷溅和雷电表现 |
@@ -222,10 +225,16 @@ node test/browser.mjs
 
 | 内容 | 实现状态 | 已有证据/本轮复查 | 尚未证明 |
 | --- | --- | --- | --- |
+| [纯代码兜底天空盒与相机三轴限位](../src/presentation/stage/skybox.mjs) | 零新增贴图、零 `PMREM`/渲染目标，全部用 GLSL 代码实现远平面星穹大气兜底；`FieldCamera` 收紧水平 `XY` 视口不越出 `[0, W] × [0, H]`（`coastal` 保留 160 海面外缘），垂直 `Z` 轴滚轮缩放对齐 SC2 `CameraData.xml`（`Distance 34 → 18`）锁定为 `1.00×–1.89×`（默认 `1.00×` 即实战最远高度，不再允许向下缩小，仅 GM「地形总览」进入观察者全图视角）；白盒四边保留立体台地侧壁 | 依赖边界核查与主工程 `npm run build` 构建通过 | 未运行测试，未做不同分辨率/天气切换下的实机画面与性能验收 |
+| [双人白盒训练场 `ashes`](../StarCraft3.html?map=ashes&scene=whitebox) | 从 `map/03-对战合集/2起点/BWMapDB/(2)Ashes to Ashes.scm`（64×64，SHA-256 `e4a98edb…`）离线解码高低地、双坡口、39 矿点与 8 气泉为 `PLACEHOLDER_SC1` 纯值地形；作为主界面「快速训练」与「对战大厅」默认地图并保持 `whitebox` 坐标白盒（SC2 模式下隐藏气泉占位圆柱以避免遮挡真实气泉模型），旧 2560×1664 平地 `training` 保留 | 66,049 个采样顶点与原图零误差核对，主工程 `npm run build` 构建通过（`a2775ed6…`） | 未运行测试，未做实机全图行军、三族扩建、越崖与性能验收 |
+| [死神 01X](units/sc2_reaper/README.md#motion-transitions) 越崖短飞 | 合法单层崖壁才可触发。按实际跨度与移速确定进度，收翼落地，仍按地面受击 | 主工程构建成功 | 不同跨度、坡面过渡和中途变速未实机复核 |
+| [死神 01V](units/sc2_reaper/README.md) 越崖 | 风暴矿脊与本地布局区分干燥崖边和水格，按两端高差播放越崖姿态 | 主工程已构建 | 不同崖段、转向和落地未实机复核 |
+| [死神 01P](units/sc2_reaper/README.md) 雪地滑行 | 靴底离地时中断连续步印，落地后重新采样 | 主工程已构建 | 雪面实机效果与快速启停未测 |
 | [断潮矿湾雨地](../StarCraft3.html?map=coastal&scene=terrain&weather=rain&fog=0&rev=bay-pools04) | 水面、涟漪和倒影跟随[随时间变化的积水量](../src/presentation/stage/environment/README.md#雨地水膜)，地面水膜独立 | 主工程构建完成，已补充积水时序用例 | 未跑测试。积水和退水节奏、暂停、动态倒影与性能待验收 |
 | 断潮矿湾[雨景](../StarCraft3.html?map=coastal&scene=terrain&weather=rain&fog=0&rev=impact01)与[雪景](../StarCraft3.html?map=coastal&scene=terrain&weather=snow&fog=0&rev=flight01) | 雨滴落地后在岩土上短促飞溅，在水洼与水域扩散。见[天气组件](../src/presentation/stage/environment/weather/README.md) | 主工程构建完成。制作人认可雪花观感 | 未跑测试。海陆落点、飞溅可读性、强风与局部冲击、暂停及性能待验收 |
 | [兵种制作规范 2.0](Soldier-Production.md) | 收录各兵种共用的场景光照、队色、真实投影、脚底接触、雪迹和天气对照方法 | [火蝠](units/firebat/README.md)胸徽与 HUD 共用原标志。[机枪兵 08](units/marine/README.md)带左臂盾与队色面罩，GM 可投放蓝红双方，已接入场景光照、真实投影、雪地接触与脚印 | 已构建，未测试。队色、盾板、步态、射击和性能待实机验收 |
 | [断潮矿湾积雪与融雪](../StarCraft3.html?map=coastal&scene=terrain&weather=snow&fog=0&rev=snowpack01) | [累计雪量](../src/presentation/stage/environment/README.md#积雪厚度)驱动地面、草根遮埋、岩帽和残雪接触。保留薄雪露土与足迹回填 | 主工程已构建。制作人此前认可道路薄雪边缘与雪花观感 | 未跑测试。积雪、融雪、残雪足迹、换天气与性能待验收 |
+| [人族 SCV 01B 双履带](../StarCraft3.html?map=storm&scenario=sc2&race=terran&roster=custom&skin=custom&scene=terrain&weather=snow) | 自有履带外观已改为成对留辙，车身回转时沿短弧补印，原版双足分开处理 | 主工程构建成功，已添加[专项用例](../tests/environment-scv-tracks.test.mjs) | 未运行测试，未做局内雪地动态、近远视距与性能验收 |
 | [雪地接触](../StarCraft3.html?map=coastal&scene=terrain&weather=snow&fog=0) | 取消整圈压雪和雪地径向阴影贴片。脚底随动画，履带与底座按实际轮廓取样，保留模型投影和历史印迹 | 主工程构建完成，打开海岸开局画面。选中圈按局部雪面高度留净空 | 未跑测试。行走、转向、坡地、菌毯交叠、回填与性能待验收 |
 | [火蝠装甲与投影](../src/presentation/models/firebat/asset.mjs) | 沿用统一场景光。战场铸铁外甲稍提亮、调暖，火蝠关闭圆形接触阴影贴片，保留模型投影和选中圈 | 制作人确认上版半透感消失。本轮已独立静态复核并构建 | 本轮未自测。雨地轮廓、贴地感、坡地行走和阵亡待实机复查 |
 | [本地地图收藏](../map/README.md) | 工程根目录 map 下保留 LT 原件副本、赛事与社区地图，按文件内容去重 | 3,270 份文件，2,463 份可读布局。索引含 2,102 种不同的逻辑布局 | 807 份文件暂不兼容。没有逐图开局或验证玩法 |
@@ -274,8 +283,12 @@ node test/browser.mjs
 
 | 日期 | 变更 | 依据与限制 |
 | --- | --- | --- |
+| 2026-12-20 | [01X 展翼跨越](../tools/art/sc2_reaper/01/README.md)按实际路程驱动飞行片段，保留两端地面高度与合法落点 | 制作人要求移除固定时长。地形、可通行区域和飞羽研究条件不变。未测试 |
+| 2026-12-20 | [地面死神越崖](../src/domain/sc2-data/physics.ts)先选定可达的起落点。本地布局读取原水格，风暴矿脊按地床和水面判断 | 解决旧探距小于崖带宽度的问题。地貌、地表渲染和其它地面兵种的通行条件不变，未测试 |
+| 2026-12-20 | [雪地接触](../src/presentation/stage/environment/README.md#雪地接触)收到明确的空鞋底数组时清除移动采样起点，保留地上已有压痕 | 配合死神 01P 贴地滑行。未改降雪、通行和战斗规则，未测试 |
 | 2026-12-19 | 修复制作人指出的动态菌毯边缘梳齿摩尔纹、八边形平边阶梯、外溢紫屑与内部鳞片格问题：`src/domain/creep-grid.ts` 升级为视线锚点真欧氏测地圆周（孵化场满额半径对齐至 13 格 / 416 世界单位）；新增 `environment/creep/bio-rosette.mjs` 并在 `live-creep.mjs` 中改为 `HalfFloat` 二维精确欧氏有向距离场（双线性亚像素推进 + 虫族建筑基座边缘包覆 + 3 遍高斯平滑）叠加 `Environment-03.3` 原版 `bio-field` 四象限 2048² 放射分叉动脉树图集与连通根须探出 | 主入口 `npm run build` 构建通过，按项目规则未运行自测。实机边缘过渡、多菌瘤血管融合与性能待制作人复核 |
 | 2026-12-19 | 按制作人确认方案合并标杆三维厚菌毯与 SC2 原版菌毯机制。新增 `src/domain/creep-grid.ts`（32 单位半格多菌源 0.42s/0.50s 蔓延、水岸与岩壁阻断、4.0s 外缘剥落萎缩、视野与探索记忆过滤、非虫族禁盖菌毯、菌瘤 15s 生长与单次子瘤繁殖、虫族建筑断毯失血、脊针/孢子爬虫拔根移动及二本王虫静止铺毯，预留 `ignoresSnowSlowAt` 免雪地减速接口）与 `environment/creep/live-creep.mjs`（平滑有向距离场、1024² 按需活跃分块、贴合高低差坡道、无重复脉络/边缘放射根须/囊泡、雨滴微波流光及错峰附雪渐化），坐标白盒与正式地表共用，保留无菌源时的原 GM 材质看样 | 主入口 `npm run build` 构建通过，按项目规则未运行自测。普通雪地基础减速数值尚未定案入模拟；多基地超大面积菌毯实机帧率与近景细节待制作人验收 |
+| 2026-12-18 | 制作人反馈自有 SCV 在矿线留下脚印。舞台接地数据添加履带标记，历史压痕读取同一对接地带，按实际宽度和朝向留辙。更新[制作卡](units/sc2_scv/README.md) | 主工程与展示台已构建。新增用例未运行，未开页面。积雪、回填、暂停和对局规则不变 |
 | 2026-12-17 | 制作人要求降雪随强度与时间累积、停雪缓慢消融。`terrain/snowpack.ts` 与压痕共用降雪量积分，停雪保留地面雪层，岩帽和高低地跟随雪深 | 仅改变表现。已构建，`tests/environment-snowpack-time.test.mjs` 未运行。尚未做融水径流或机动规则 |
 | 2026-12-17 | 制作人要求持续大雨后才积水、转小雨后逐渐退水。`environment/wet-film.mjs` 按对局时间累计雨水，`coastal/materials.mjs` 调整浅水阶段的水线，替代调低雨量立即清空的旧行为 | 默认雨量从干地约 4 秒开始蓄水，约 14 秒达到目标。仅为视觉模拟，未实现真实水流。已构建，`tests/environment-puddle-time.test.mjs` 未运行 |
 | 2026-12-17 | 制作人反馈小雨也有水坑，要求限于大雨和暴雨。`environment/wet-film.mjs` 统一分段，水面和倒影不再直接读取雨量 | 默认 75% 属于大雨。降雨模式调低立即收水，直接转晴保留退水。已构建，未测试 |

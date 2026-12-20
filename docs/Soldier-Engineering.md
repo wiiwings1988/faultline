@@ -1,6 +1,6 @@
 # 断层前线 · 3D 兵种开发规范
 
-工作版 2.2 · 2026-12-18 · 对应根工程 Three.js 三维整局
+工作版 2.4 · 2026-12-20 · 对应根工程 Three.js 三维整局
 
 [制作顺序](Soldier-Production.md) · [制作卡](units/template/Template.md) · [整局架构](Training-Architecture.md) · [资产目录](../assets/README.md) · [火蝠样本](units/firebat/README.md)
 
@@ -35,17 +35,60 @@
 | 指令与状态 | `Orders` 复查存活、归属、目标可见性、合法方向和当前状态。分开定义移动、攻击移动、停步、坚守与停止技能。暂停面板拦截战场发令。`Actor`、`Observer` 导出必要状态的值拷贝，HUD 看不到隐藏目标 |
 | 交战 | 用秒、世界单位和弧度。持续伤害按本步有效时间结算，覆盖边界考虑目标半径。瞄准、范围提示与命中复用纯查询。多束视觉效果不能意外重复扣血。不同施法者分开算，同步结算阵亡。演出阈值与技能结束条件分开 |
 | 移动 | 明确移动能否打断普攻或技能，是否保留锁向。站定者不让位，移动者绕行。检查急停、反向、窄口、坡地与出口。镜头和网格尺寸不能反推碰撞范围 |
-| HUD 与声音 | `hud/icons.ts`、`glyphs.ts`、`inspector.ts` 登记图标、状态、头像及混编显示。`stage/vitals.mjs` 按本帧头部与肩背投影定位血条，核对新骨骼名。技能语音在 `voice/skills.ts` 按状态变化触发，录音按[语音表](../src/presentation/voice/README.md)登记，素材空缺保持静音 |
+| HUD 与声音 | `hud/icons.ts`、`glyphs.ts`、`inspector.ts` 登记图标、状态、头像及混编显示。`stage/vitals.mjs` 按本帧头部与肩背投影定位血条，核对新骨骼名。技能语音在 `voice/skills.ts` 按状态变化触发，录音按[语音交付契约](#voice-contract)登记，缺口必须写明原因 |
 | 受击与退场 | 在 [responses.mjs](../src/presentation/effects/responses.mjs) 登记表面与可见高度，后者还影响点选。按[全死因契约](#death-routing)接入事件、模型、声画、计分和释放。GM 走已有调试消息，禁止混入玩家订单 |
+
+<a id="voice-contract"></a>
+### 2.1　兵种语音交付与构建检查
+
+语音与动画、全死因适配同为必交项。按[制作流程](Soldier-Production.md#voice-workflow)整理双语来源和适用场景，在 `src/units/<id>.spec.json` 顶层登记 `voice`。制作卡记录听感和决策，清单记录构建可以核对的事实。参考[护士](../src/units/medic.spec.json)、[火蝠](../src/units/firebat.spec.json)和[SCV](../src/units/scv.spec.json)。
+
+| 字段 | 填写方式 |
+| --- | --- |
+| `kinds` | 所有共用这份声明的实际运行 ID，含形态和别名。须包含 `runtime.kind` 或缺省的 `id`。例如工程车使用 `sc2_scv` |
+| `key`、`source` | 与 `sc2VoiceKeyForKind` 及双语包清单一致。来源使用 `original`、`PLACEHOLDER_SC1` 或 `PLACEHOLDER_SC2`，占位资源单独标明替换范围 |
+| `locales` | 同时登记 `zh`、`en` 的实际语种，例如 `zhTW`、`enUS`。某语种整包缺失时仅在该语言填 `{"missing":"核对过的来源与具体原因"}`，另一语种照常检查 |
+| `events` | 完整覆盖[共用语音事件](../src/presentation/voice/events.ts)。两种语言一致时合写，存在差异时使用 `{"zh": 2, "en": 1}` 等分语言声明 |
+
+**每个事件只用一种声明方式。**
+
+| 写法 | 语义与检查 |
+| --- | --- |
+| 正整数 | 最少需要多少条不同路径的录音，实际组不得为空 |
+| `{"reuse":"select"}` | 包内显式引用另一声组的全部或部分录音，逐条核对实际路径 |
+| `{"fallback":"death"}` | 当前事件没有独立声组，由共用播放逻辑回退到已存在的声组。例如护士的烧死与爆炸人声回退到普通阵亡 |
+| `{"missing":"…"}` | 玩法适用，查过的版本缺录音或尚未接入。写明单位、缺哪种事件、来源和实际原因，登记后会在报告中列出 |
+| `{"notApplicable":"…"}` | 玩法没有该行为或角色无需说话，写明原因。狙杀及四类生命周期退场由共用禁播规则另行约束 |
+
+确实整兵无录音时，保留 `voice.kinds` 并在 `voice` 对象中与 `kinds` 并列填写 `missing` 或 `notApplicable` 的具体原因。已注册的语音包不能用整兵例外跳过。禁止用空串、空数组、TODO 或只写「无」代替说明。上线前须替换开发期占位录音。
+
+**接入时核对实际播放路径。** [语音模块](../src/presentation/voice/README.md)按全局配音和运行单位选择声组。两语种按需包由 [manifest.ts](../src/presentation/sc2/manifest.ts) 注册为 `presentation/sc2/packs/voice-<lang>-<key>.js`，源码为对应的 TS 模块。采用静态音频导入和声组数组。若 [voiceBank](../src/presentation/voice/bank.ts) 给某运行 ID 提供了自有录音，须按有效的中文覆盖组完整登记。技能台词依实际生效、消耗和退出条件挂到 [skills.ts](../src/presentation/voice/skills.ts)，音效不能抵作人物台词。
+
+**构建与试听分开。** `npm run build` 在写入整局前检查[语音声明与阵容](../scripts/check-voices.mjs)、[音频引用和构建产物](../scripts/voice-pack.mjs)。缺兵种、缺事件、语种错配、无说明、无效回退、音频缺失或未打入对应运行模块都会阻止本次更新。已有完整说明的缺口可通过，仍须保留在报告。输出目录的 [Voice-Coverage.md](../out/Voice-Coverage.md) 与同次构建摘要对应，失败时之前的报告仅代表上一次成功构建。检查覆盖 `D` 中非建筑、非资源的单位与形态，按 [历史阵容登记](../src/units/voice-legacy.json) 逐项核对尚无独立清单的旧单位。新制或改型时迁回独立清单，同一运行 ID 只登记一处。
+
+构建只核对静态关系和录音文件，不判断台词内容、响度或播放时机。制作人发起试听后，在[制作卡](units/template/Template.md#voice-coverage)记录中英文切换、混编单人应答、首次加载、暂停与静音、技能限频及死亡打断。未试听须明确标为未验。
+
+<a id="dynamic-integration"></a>
+### 2.2　逐形态接入动作与交互
+
+沿用[五项制作要求](Soldier-Production.md#dynamic-workflow)和[四层动画原则](Soldier-Production.md#animation-principles)。从[制作卡的交互矩阵](units/template/Template.md#form-matrix)选一行，沿下表追到实装。具体示范见[死神 01X](units/sc2_reaper/README.md#field-card)。
+
+| 查哪里 | 接入时应留下的依据 |
+| --- | --- |
+| 规则与命令 | 由模拟决定切换生效步、目标资格、路径、命中、资源和冷却。列出哪些状态继承、清除或推迟，覆盖正常生产、已有单位、在舱或排队者。区分实际切层和外观位移 |
+| 相关单位与操作入口 | 从施加者和接受者两端复查攻击、治疗、装载及其例外。手动、自动、AI、指挥卡和目标提示采用一致的资格条件；各有差异时记录原因。若改了目标类别，检查混编和反向指令 |
+| 玩家快照与动作 | 只读取允许玩家看到的状态和事件。逐动作注明来源、播放部位和驱动顺序。局部瞄准或短停缓冲不得更改武器结算。记录重采样、暂停、变速、改令、切形态和退场时如何恢复姿势及释放部件 |
+| 挂点与特效 | 标明坐标系、真实发出端和命中端、每一形态的高度、接触面与离体方向。对照规则事件次数与演出次数。治疗光束、光环、投影、血条、选圈各自跟随正确对象 |
+| 交付 | 列出正常操作与拒绝或中断用例。按[记录表](units/template/Template.md#dynamic-review)区分源码、构建、专项调试与正常对局，制作人发起后再执行测试。发生规则变化时同步相关单位制作卡及适用的回归用例 |
 
 ## 3　造型、姿态和地面
 
 人族步兵、机械和建筑的色卡、分区、贴图通道与战场材质处理见[人族工业材质标准](units/Human-Materials.md)。在制作卡分别记录源材质系数、顶点色含义和战场覆盖值，注明队色、遮蔽和自发光在哪一步生效。
 
 1. **坐标。** 模拟 `(x,y)` 对应场景 `(x,地高,y)`。移动角色的 Y 轴旋转为 `π/2 − angle`。GLB 单位为米，+Y 向上，+Z 向前，脚底贴地，左右以角色自身为准。记录每个模型的尺度和量取起点。火蝠每米 13 战场单位，程序化载具直接使用战场单位。
-2. **资源。** 建模源与图标源分目录。先提交高低模、绑定数据与实际规则，再登记[清单](../src/units/firebat.spec.json)。检查脚本会扫描全部 `*.spec.json`，不用空文件占位。无主动能力可用空 `abilities`。清单只声明接口与预算，游戏属性仍从公共数据和规则读取。
-3. **现有 GLB 格式。** 单根节点的 `extras` 记录档位、单位、轴向及队色通道。保留索引三角形、紧密排列的 `POSITION`、`NORMAL`、`COLOR_0`、`TEXCOORD_0`。嵌入底色、金属度与粗糙度、法线三张 PNG。底色按 sRGB 转换一次，数据贴图按线性处理。挂点名称唯一，`extras.fxDirection` 非零。两档保留节点、动作、材质、队色、贴图与挂点的一致性。不同绑定格式另立契约与用例。
-4. **预算。** 各自记录高低模面数上限、实际面数、网格、材质、贴图尺寸、动作秒数、绑定包围盒和容差。火蝠两档上限 150,000 / 16,000 面仅作样例。整局默认选择战场低模，`build.mjs` 继续拦截 `-High.glb` 并检查火蝠低模依赖。2026-12-18 制作人明确指定自有机枪兵使用 12 B2 单档基础模型与 SC2 原动作。普通构建按[机枪兵清单](../src/units/marine.spec.json)的 `runtime` 指向唯一自有 GLB 及原动作资产。旧 `model` 记录 11 版双档历史校验，B2 尚未完成减面和性能验收。
+2. **资源。** 建模源与图标源分目录。先提交战场低模、绑定数据与实际规则，再登记[清单](../src/units/firebat.spec.json)。检查脚本会扫描全部 `*.spec.json`，不用空文件占位。无主动能力可用空 `abilities`。清单只声明接口与预算，游戏属性仍从公共数据和规则读取。
+3. **现有 GLB 格式。** 单根节点的 `extras` 记录档位、单位、轴向及队色通道。保留索引三角形、紧密排列的 `POSITION`、`NORMAL`、`COLOR_0`、`TEXCOORD_0`。嵌入底色、金属度与粗糙度、法线三张 PNG。底色按 sRGB 转换一次，数据贴图按线性处理。挂点名称唯一，`extras.fxDirection` 非零。默认按[医疗兵清单](../src/units/medic.spec.json)声明 `model.lodPolicy = "low-only"`，仅包含 `lods.Low`。制作人另行指定高模时登记完整双档，沿用双档契约。已有双档和未声明单档策略的清单继续校验两档，保留节点、动作、材质、队色、贴图与挂点的一致性。不同绑定格式另立契约与用例。
+4. **预算。** 每个已交付档位记录面数上限、实际面数、网格、材质、贴图尺寸、动作秒数、绑定包围盒和容差。火蝠两档上限 150,000 / 16,000 面仅作样例。整局默认选择战场低模，`build.mjs` 继续拦截 `-High.glb` 并检查火蝠低模依赖。2026-12-18 制作人明确指定自有机枪兵使用 12 B2 单档基础模型与 SC2 原动作。普通构建按[机枪兵清单](../src/units/marine.spec.json)的 `runtime` 指向唯一自有 GLB 及原动作资产。旧 `model` 记录 11 版双档历史校验，B2 尚未完成减面和性能验收。
 5. **视图。** 在 [ActorLayer](../src/presentation/stage/actors.mjs) 接入工厂的加载、创建与释放，避免新类型落到默认工业模型。`create(kind,team)` 返回 `root`、`update(entity,timeSeconds,windAt)`、`dispose()`，按需提供 `fall(event,start,style)` 和 `contactDecal = false`。工厂共享网格、图集和同色材质。每人独立骨架、动作时钟与特效，阵亡只改本实例。
 6. **落地。** 舞台管理位置、坡度、投影与选圈。用 `stage/foot-contacts.mjs` 取当前姿态的鞋跟与鞋尖，或定义底盘。核对 `stage/environment/terrain/snow-contact.ts` 的 `soles`、移动朝向和 `snow-state.ts` 的步距、步宽或履带。地表只接收数值。脚印、碰撞、圆形阴影贴片和选中圈互相独立。
 7. **时间。** 对局暂停时冻结动画和离体余效。持续特效从挂点脱离后在世界坐标中运动，按需读取舞台风场。中断和强制退出要清理绑定、循环声及残留。失去视野不能当成阵亡。重开时清理单位实例、残骸和瞬态效果，销毁舞台时由工厂释放共享资源。
@@ -82,7 +125,7 @@
 | 统一回归 | 接到指令的会话依次运行 `npm run smoke` 和 `npm run verify`。现有 CI 保持原触发。源码交接另用 `npm run pack:source` |
 | 出现差异 | 留下复现步骤、日志、旧记录和预期变化。核对是否为本次需求造成，基线单独审查，禁止删用例、降阈值或吞掉错误 |
 
-可复用的用例见 `tests/` 下的 `firebat.test.mjs`、`domain-firebat.test.mjs`、`standing-units.test.mjs`、`production-plan.test.mjs`、`hud-production.test.mjs`、`soldier-gates.test.mjs`、`vitals.test.mjs`、`unit-voice.test.mjs`、`gm-death.test.mjs`、`damage-feedback.test.mjs` 和 `environment-snow-geometry.test.mjs`。动作与整局操作分别参考 `tests/visual/` 和 `tests/*.browser.mjs`。这些文件提供示例，不会自动覆盖新兵种。
+可复用的用例见 `tests/` 下的 `voice-delivery.test.mjs`、`unit-voice.test.mjs`、`medic-voice.test.mjs`、 `firebat.test.mjs`、`domain-firebat.test.mjs`、`standing-units.test.mjs`、`production-plan.test.mjs`、`hud-production.test.mjs`、`soldier-gates.test.mjs`、`vitals.test.mjs`、`unit-voice.test.mjs`、`gm-death.test.mjs`、`damage-feedback.test.mjs` 和 `environment-snow-geometry.test.mjs`。动作与整局操作分别参考 `tests/visual/` 和 `tests/*.browser.mjs`。这些文件提供示例，不会自动覆盖新兵种。
 
 <a id="data-driven"></a>
 
@@ -96,7 +139,7 @@
 | 离线资产打包 | [build_actor_vfx_packs.py](../tools/sc2/build_actor_vfx_packs.py) → `src/presentation/sc2/packs/` | 转换主模型、各死因独立 `.glb`（含多模型变体 `_alt` 与 STC 动画帧裁剪）、CASC 粒子贴图图集、多变体 `.mp3` 音效池与中英双语台词/惨叫包，按需懒加载 |
 | 20 Hz 数据内核 | [src/domain/sc2-data/](../src/domain/sc2-data/index.ts)（`state` / `team-catalog` / `physics` / `weapons` / `effects`） | 固定步长 `DT_REAL = 0.05s`、`SC2_FASTER = 1.4`（`DT_GAME = 0.07` 游戏秒）、`SC2_GRID_SCALE = 32`；严禁 `Math.random`，统一用 `deterministicUnitFloat(tick, actorId, seq)`；无循环依赖 |
 | 混编子组排序 | [selection.ts](../src/application/selection.ts) 与 [actions.ts](../src/application/actions.ts) | 按 `CUnit.subgroupPriority` 稳定降序排列混编队伍（施法兵种 > 主力战斗兵 > 工程兵），防止混入农民时劫持指令卡，同时合并混编可用主动技能 |
-| 表现与粒子运行时 | [models/sc2/index.mjs](../src/presentation/models/sc2/index.mjs) 与 [vfx-runtime.mjs](../src/presentation/sc2/vfx-runtime.mjs) | 驱动 `WalkAnimMoveSpeed` 步频、55ms 走射切换混合、待机错峰与 `Fidget`、`Stand Ready`、`Attack Superior`、`Cover` 子网格权重、`Ref_Weapon` 枪口模型/曳光/抛壳、兴奋剂起止特效及独立死亡模型替换 |
+| 表现与粒子运行时 | [models/sc2/index.mjs](../src/presentation/models/sc2/index.mjs) 与 [vfx-runtime.mjs](../src/presentation/sc2/vfx-runtime.mjs) | 此适配器使用 `WalkAnimMoveSpeed` 步频、55 ms 走射混合、待机错峰、`Fidget`、`Stand Ready`、`Attack Superior`、`Cover`、`Ref_Weapon`、兴奋剂起止特效和独立死亡模型。自有单位按各自的动作表确定时序与挂点 |
 
 <a id="death-routing"></a>
 ### 5.1　`DeathType` 全链路裁决契约

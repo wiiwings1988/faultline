@@ -1,144 +1,427 @@
-import {D, type Entity, type Pos} from '../domain/shared.ts'
+import {D, type Entity, type Pos, type Sc2Race} from '../domain/shared.ts'
+import type {GroupAction} from '../application/contracts.ts'
 import type {ConsoleInput} from './console.ts'
 import type {FieldCamera} from './stage/camera.mjs'
+import {
+  getCursorAtlasRevision,
+  getCursorCss,
+  installHdCursors,
+  resolveBattlefieldCursorKey,
+  setEdgeScrollCursor,
+  syncBattleCursorTheme,
+  type CursorKey,
+} from './ui/shared/cursors.ts'
 
-type Picking = (p:Pos)=>Entity|undefined
-const bindings:Record<string,string> = {
-  ' ':'hq',f1:'firebat',f2:'army',f3:'workers',f4:'bay',h:'help',p:'pause',enter:'start',
-  j:'alarm',v:'enemy',tab:'speed',b:'production'
+type Picking = (p: Pos) => Entity | undefined
+const legacyBindings: Record<string, string> = {
+  ' ': 'hq', f1: 'firebat', f2: 'army', f3: 'workers', f4: 'bay', h: 'help', p: 'pause', enter: 'start',
+  j: 'alarm', v: 'enemy', tab: 'speed', b: 'production',
 }
-const point=(e:MouseEvent)=>({x:e.clientX,y:e.clientY})
+const sc2PreventKeys = new Set([
+  ' ', 'tab', 'backspace', 'escape', 'enter', 'pause',
+  'f1', 'f2', 'f3', 'f4', 'f5', 'f10', 'f12', '=', '+', '-', '_', '/', '?',
+])
+const point = (e: MouseEvent) => ({x: e.clientX, y: e.clientY})
+const isBackquoteKey = (e: KeyboardEvent) =>
+  e.code === 'Backquote' || e.key === '`' || e.key === '~' || e.key === '·'
+const digitFromEvent = (e: KeyboardEvent): string => {
+  if (/^\d$/.test(e.key)) return e.key
+  const m = /^Digit(\d)$/.exec(e.code)
+  return m ? m[1] : ''
+}
 
 /** Turns device events into selections, camera gestures or typed orders. */
 export class BattlefieldInput {
-  private pointer:Pos|null=null
-  private drag?:Pos
-  private pan?:Pos
-  private lastKey=''
-  private lastTime=0
-  private held=new Set<string>()
-  private abort=new AbortController()
+  private pointer: Pos | null = null
+  private edgePointer: Pos | null = null
+  private edgeOutside = false
+  private prevClient: Pos | null = null
+  private lastClient: Pos | null = null
+  private pointerDirty = false
+  private hoverHit?: Entity
+  private hoverTick = -1
+  private lastCursorKey?: CursorKey
+  private lastCursorRev = -1
+  private drag?: Pos
+  private pan?: Pos
+  private lastKey = ''
+  private lastTime = 0
+  private held = new Set<string>()
+  private abort = new AbortController()
 
   private get port() { return this.desk.port }
-  constructor(private arena:HTMLCanvasElement, private desk:ConsoleInput, private camera:FieldCamera,
-              private pick:Picking,private marquee:HTMLElement) {
-    const options={signal:this.abort.signal}
-    arena.addEventListener('contextmenu',e=>e.preventDefault(),options)
-    arena.addEventListener('pointerdown',e=>this.down(e),options)
-    arena.addEventListener('pointermove',e=>this.move(e),options)
-    arena.addEventListener('pointerup',e=>this.up(e),options)
-    arena.addEventListener('pointercancel',()=>this.clear(),options)
-    arena.addEventListener('pointerleave',()=>{this.pointer=null},options)
-    arena.addEventListener('wheel',e=>{
+  constructor(
+    private arena: HTMLCanvasElement,
+    private desk: ConsoleInput,
+    private camera: FieldCamera,
+    private pick: Picking,
+    private marquee: HTMLElement,
+  ) {
+    installHdCursors()
+    const options = {signal: this.abort.signal}
+    arena.addEventListener('contextmenu', e => e.preventDefault(), options)
+    arena.addEventListener('pointerdown', e => this.down(e), options)
+    arena.addEventListener('pointermove', e => this.move(e), options)
+    arena.addEventListener('pointerup', e => this.up(e), options)
+    arena.addEventListener('pointercancel', () => this.clear(), options)
+    arena.addEventListener('pointerleave', () => { this.pointer = null; this.hoverHit = undefined }, options)
+    window.addEventListener('pointermove', e => this.trackViewportPointer(e), {...options, capture: true})
+    window.addEventListener('mousemove', e => this.trackViewportPointer(e), {...options, capture: true})
+    document.documentElement.addEventListener('pointerenter', e => this.trackViewportPointer(e), options)
+    document.documentElement.addEventListener('mouseenter', e => this.trackViewportPointer(e), options)
+    window.addEventListener('pointerdown', e => {
+      if (!(e.target as Element | null)?.closest?.('#arena')) {
+        this.edgePointer = null
+        this.edgeOutside = false
+      }
+    }, options)
+    document.documentElement.addEventListener('pointerleave', e => this.handleViewportLeave(e), options)
+    document.documentElement.addEventListener('mouseleave', e => this.handleViewportLeave(e), options)
+    window.addEventListener('resize', () => this.dropOutsideEdge(), options)
+    arena.addEventListener('wheel', e => {
       e.preventDefault()
-      if (!this.desk.shelled && !this.port.modal) camera.zoom(point(e),e.deltaY)
-    },{...options,passive:false})
-    window.addEventListener('keydown',e=>this.key(e),options)
-    window.addEventListener('keyup',e=>{
-      const key=e.key.toLowerCase()
+      if (!this.desk.shelled && !this.port.modal) camera.zoom(point(e), e.deltaY)
+    }, {...options, passive: false})
+    // Intercept Enter in capture phase during active play so a focused #gm-toggle or
+    // stray toolbar button never hijacks Enter to pop open the GM menu instead of the cheat bar.
+    window.addEventListener('keydown', e => {
+      if (e.key !== 'Enter' || e.isComposing || this.desk.shelled || !this.port.ready) return
+      if (!this.port.playing || this.port.modal || this.port.frame.winner !== null) return
+      const active = (e.target as Element | null) ?? document.activeElement
+      if (active?.matches?.('input,select,textarea')) return
+      if (active?.closest?.('#gm-panel:not([hidden]),.hud-modal:not([hidden]),.hud-cheat-bar:not([hidden])')) return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+      if (!e.repeat) this.desk.openCheatBar()
+    }, {...options, capture: true})
+    window.addEventListener('keydown', e => this.key(e), options)
+    window.addEventListener('keyup', e => {
+      const key = e.key.toLowerCase()
       this.held.delete(key)
-      if (key==='b') this.desk.releaseProduction(e.timeStamp)
-    },options)
-    window.addEventListener('blur',()=>this.clear(),options)
-    document.addEventListener('visibilitychange',()=>{
+      if (key === 'b' || isBackquoteKey(e)) this.desk.releaseProduction(e.timeStamp)
+    }, options)
+    window.addEventListener('blur', () => this.clear(), options)
+    document.addEventListener('visibilitychange', () => {
       if (document.hidden) { this.clear(); this.port.pause() }
-    },options)
+    }, options)
   }
-  get cursor():Pos|null { return this.pointer?this.camera.ground(this.pointer):null }
-  dispose() { this.abort.abort() }
+  private get activeRace(): Sc2Race {
+    return this.port.scenario === 'sc2' ? (this.port.frame?.playerRace ?? 'terran') : 'terran'
+  }
+  get hoverId(): number | undefined {
+    return !this.pan && !this.drag ? this.hoverHit?.id : undefined
+  }
+  get cursor(): Pos | null { return this.pointer ? this.camera.ground(this.pointer) : null }
+  dispose() { setEdgeScrollCursor(this.activeRace, 0, 0); this.abort.abort() }
   clear() {
     this.desk.releaseProduction()
     this.held.clear()
-    this.pointer=null
-    this.pan=this.drag=undefined
-    this.marquee.hidden=true
+    this.pointer = null
+    this.edgePointer = null
+    this.edgeOutside = false
+    this.hoverHit = undefined
+    this.pan = this.drag = undefined
+    this.marquee.hidden = true
+    setEdgeScrollCursor(this.activeRace, 0, 0)
   }
-  update(dt:number) {
-    this.arena.style.cursor=this.pan?'grabbing':this.port.mode?'crosshair':'default'
-    if (this.desk.shelled || this.port.modal) { this.clear(); return }
-    if (this.drag||this.pan) return
-    const rect=this.camera.rect, p=this.pointer, keys=this.held
-    const dx=+(keys.has('arrowright')||!!p&&p.x>rect.right-6) - +(keys.has('arrowleft')||!!p&&p.x<rect.left+6)
-    const dy=+(keys.has('arrowdown')||!!p&&p.y>rect.bottom-6) - +(keys.has('arrowup')||!!p&&p.y<rect.top+6)
-    if (dx||dy) this.camera.pan(dx*dt*680,dy*dt*550)
+  private dropOutsideEdge() {
+    if (!this.edgeOutside) return
+    this.edgePointer = null
+    this.edgeOutside = false
   }
-  private twice(key:string) {
-    const now=performance.now(), repeat=key===this.lastKey && now-this.lastTime<380
-    this.lastKey=key
-    this.lastTime=now
+  private trackViewportPointer(e: MouseEvent) {
+    const p = point(e)
+    if (this.lastClient && Math.hypot(p.x - this.lastClient.x, p.y - this.lastClient.y) >= 2) {
+      this.prevClient = this.lastClient
+    }
+    this.lastClient = p
+    this.edgeOutside = false
+    if (this.desk.shelled || this.port.modal || this.drag || this.pan || e.buttons !== 0) {
+      this.edgePointer = null
+      return
+    }
+    const el = e.target as Element | null
+    if (el?.closest?.('#environment-controls,#gm-panel,.hud-modal,.hud-cheat-bar,.hud-left-rail')) {
+      this.edgePointer = null
+      return
+    }
+    this.edgePointer = p
+  }
+  private handleViewportLeave(e: MouseEvent) {
+    if (
+      this.desk.shelled ||
+      this.port.modal ||
+      this.drag ||
+      this.pan ||
+      e.buttons !== 0 ||
+      document.hidden ||
+      document.querySelector('#gm-panel:not([hidden]),.hud-cheat-bar:not([hidden])')
+    ) {
+      this.edgePointer = null
+      this.edgeOutside = false
+      return
+    }
+    const vw = window.innerWidth, vh = window.innerHeight
+    if (vw <= 0 || vh <= 0) return
+    const raw = point(e)
+    let p = raw.x === 0 && raw.y === 0 && this.lastClient && Math.hypot(this.lastClient.x, this.lastClient.y) > 96
+      ? this.lastClient
+      : raw
+    // If a fast wrist flick across the 234px bottom HUD sampled its last coordinate inside the viewport,
+    // project along the cursor velocity ray onto `[0, vw] x [0, vh]` to lock the true exit edge.
+    if (p.x > 2 && p.x < vw - 2 && p.y > 2 && p.y < vh - 2 && this.prevClient) {
+      const vx = p.x - this.prevClient.x, vy = p.y - this.prevClient.y
+      if (Math.hypot(vx, vy) > 2) {
+        const tx = vx > 0 ? (vw - p.x) / vx : vx < 0 ? -p.x / vx : Infinity
+        const ty = vy > 0 ? (vh - p.y) / vy : vy < 0 ? -p.y / vy : Infinity
+        const t = Math.min(tx, ty)
+        if (Number.isFinite(t) && t >= 0) {
+          p = {x: p.x + vx * t, y: p.y + vy * t}
+        }
+      }
+    }
+    const dLeft = p.x, dRight = vw - p.x, dTop = p.y, dBottom = vh - p.y
+    const minDist = Math.min(dLeft, dRight, dTop, dBottom)
+    const m = 8, cornerSnap = 32
+    const outLeft = dLeft <= dRight && (dLeft <= cornerSnap || dLeft === minDist)
+    const outRight = dRight < dLeft && (dRight <= cornerSnap || dRight === minDist)
+    const outTop = dTop <= dBottom && (dTop <= cornerSnap || dTop === minDist)
+    const outBottom = dBottom < dTop && (dBottom <= cornerSnap || dBottom === minDist)
+    this.edgePointer = {
+      x: outLeft ? 0 : outRight ? vw : Math.max(m + 1, Math.min(vw - m - 1, p.x)),
+      y: outTop ? 0 : outBottom ? vh : Math.max(m + 1, Math.min(vh - m - 1, p.y)),
+    }
+    this.edgeOutside = true
+  }
+  update(dt: number) {
+    const race = this.activeRace
+    syncBattleCursorTheme(race)
+    if (this.desk.shelled || this.port.modal) {
+      this.clear()
+      this.applyArenaCursor(`arrow-${race}`)
+      return
+    }
+    if (this.edgeOutside && document.hidden) this.dropOutsideEdge()
+    const draggingBox = !!this.drag && !!this.pointer && Math.hypot(this.drag.x - this.pointer.x, this.drag.y - this.pointer.y) >= 6
+    let dx = 0, dy = 0
+    if (!this.drag && !this.pan) {
+      // Edge-scroll strictly at the outer browser viewport perimeter (0..m / innerWidth-m / innerHeight-m),
+      // NEVER at `#arena`'s inner boundary against `.hud-top`, `.hud-deck`, or `.factory-panel`.
+      const vw = window.innerWidth, vh = window.innerHeight
+      const p = this.edgePointer ?? this.pointer, keys = this.held, m = 8
+      dx = +(keys.has('arrowright') || (!!p && p.x >= vw - m)) - +(keys.has('arrowleft') || (!!p && p.x <= m))
+      dy = +(keys.has('arrowdown') || (!!p && p.y >= vh - m)) - +(keys.has('arrowup') || (!!p && p.y <= m))
+    }
+    setEdgeScrollCursor(race, dx, dy)
+
+    if (this.pointer && !this.pan && !draggingBox && !dx && !dy) {
+      const tick = this.port.frame?.tick ?? -1
+      if (this.pointerDirty || tick !== this.hoverTick) {
+        this.hoverHit = this.pick(this.pointer)
+        this.pointerDirty = false
+        this.hoverTick = tick
+      }
+    } else if (!this.pointer) {
+      this.hoverHit = undefined
+    }
+
+    const cursorKey = resolveBattlefieldCursorKey({
+      race,
+      panning: !!this.pan,
+      draggingBox,
+      edgeDx: dx,
+      edgeDy: dy,
+      mode: this.port.mode,
+      ground: this.cursor,
+      hit: this.hoverHit,
+      chosen: this.port.chosen,
+      frame: this.port.frame,
+    })
+    this.applyArenaCursor(cursorKey)
+
+    if (!this.drag && !this.pan && (dx || dy)) this.camera.pan(dx * dt * 680, dy * dt * 550)
+  }
+  private applyArenaCursor(key: CursorKey) {
+    const rev = getCursorAtlasRevision()
+    if (key === this.lastCursorKey && rev === this.lastCursorRev) return
+    this.lastCursorKey = key
+    this.lastCursorRev = rev
+    this.arena.style.cursor = getCursorCss(key)
+  }
+  private twice(key: string) {
+    const now = performance.now(), repeat = key === this.lastKey && now - this.lastTime < 380
+    this.lastKey = key
+    this.lastTime = now
     return repeat
   }
-  private down(e:PointerEvent) {
-    if (this.desk.shelled||!this.port.ready||this.port.modal) return
-    if (this.desk.open && e.button!==1) {
-      this.desk.close()
-      if (e.button===2)return
+  private down(e: PointerEvent) {
+    if (this.desk.shelled || !this.port.ready || this.port.modal) return
+    this.desk.closeCheatBar()
+    if (document.activeElement instanceof HTMLElement && !document.activeElement.matches('input,select,textarea')) {
+      document.activeElement.blur()
     }
-    const p=this.pointer=point(e)
+    if (this.desk.open && e.button !== 1) {
+      this.desk.close()
+      if (e.button === 2) return
+    }
+    const p = this.pointer = point(e)
+    this.pointerDirty = true
     this.arena.setPointerCapture(e.pointerId)
-    if (e.button===1) { e.preventDefault(); this.pan=p; return }
-    if (e.button===2||this.port.mode) {
-      this.port.target(this.camera.ground(p),e.button===2,e.shiftKey,this.pick(p))
+    if (e.button === 1) { e.preventDefault(); this.pan = p; return }
+    if (e.button === 2 || this.port.mode) {
+      this.port.target(this.camera.ground(p), e.button === 2, e.shiftKey, this.pick(p))
       return
     }
-    this.drag=p
+    this.drag = p
   }
-  private move(e:PointerEvent) {
-    const end=this.pointer=point(e)
+  private move(e: PointerEvent) {
+    const end = this.pointer = point(e)
+    this.pointerDirty = true
     if (this.pan) {
-      this.camera.pan(this.pan.x-end.x,this.pan.y-end.y)
-      this.pan=end
+      this.camera.pan(this.pan.x - end.x, this.pan.y - end.y)
+      this.pan = end
     }
     if (this.drag) {
-      const a=this.drag, w=Math.abs(a.x-end.x),h=Math.abs(a.y-end.y)
-      this.marquee.hidden=w+h<6
-      Object.assign(this.marquee.style,{left:Math.min(end.x,a.x)+'px',top:Math.min(end.y,a.y)+'px',width:w+'px',height:h+'px'})
+      const a = this.drag, w = Math.abs(a.x - end.x), h = Math.abs(a.y - end.y)
+      this.marquee.hidden = w + h < 6
+      Object.assign(this.marquee.style, {left: Math.min(end.x, a.x) + 'px', top: Math.min(end.y, a.y) + 'px', width: w + 'px', height: h + 'px'})
     }
   }
-  private up(e:PointerEvent) {
-    this.pan=undefined
-    this.marquee.hidden=true
-    const start=this.drag,end=point(e)
-    this.drag=undefined
-    if (!start||this.port.modal) return
-    const inside=(a:Pos,b:Pos,item:Entity)=>{
-      const p=this.camera.project(item.x,item.y,10)
-      return (p.x-a.x)*(p.x-b.x)<=0 && (p.y-a.y)*(p.y-b.y)<=0
+  private up(e: PointerEvent) {
+    this.pan = undefined
+    this.marquee.hidden = true
+    const start = this.drag, end = point(e)
+    this.drag = undefined
+    if (!start || this.port.modal) return
+    const inside = (a: Pos, b: Pos, item: Entity) => {
+      const p = this.camera.project(item.x, item.y, 10)
+      return (p.x - a.x) * (p.x - b.x) <= 0 && (p.y - a.y) * (p.y - b.y) <= 0
     }
-    if (Math.hypot(start.x-end.x,start.y-end.y)>6) {
-      this.port.box(this.port.frame.entities.filter(item=>inside(start,end,item)),e.shiftKey,e.altKey)
+    if (Math.hypot(start.x - end.x, start.y - end.y) > 6) {
+      this.port.box(this.port.frame.entities.filter(item => inside(start, end, item)), e.shiftKey, e.altKey)
       return
     }
-    const hit=this.pick(end)
-    if (!hit) { if (!e.shiftKey) this.port.choose([],false); return }
-    const {left,top,right,bottom}=this.camera.rect
-    const same=this.twice('entity'+hit.id)&&hit.team===0&&!D[hit.kind].building
-    const items=same?this.port.frame.entities.filter(item=>item.team===0&&item.kind===hit.kind&&
-      inside({x:left,y:top},{x:right,y:bottom},item)):[hit]
-    this.port.choose(items,e.shiftKey)
+    const hit = this.pick(end)
+    if (!hit) { if (!e.shiftKey) this.port.choose([], false); return }
+    const {left, top, right, bottom} = this.camera.rect
+    const same = this.twice('entity' + hit.id) && hit.team === 0 && !D[hit.kind].building
+    const items = same ? this.port.frame.entities.filter(item => item.team === 0 && item.kind === hit.kind &&
+      inside({x: left, y: top}, {x: right, y: bottom}, item)) : [hit]
+    this.port.choose(items, e.shiftKey)
   }
-  private key(e:KeyboardEvent) {
-    if (this.desk.shelled||e.isComposing||!this.port.ready) return
-    const key=e.key.toLowerCase(), digit=/^\d$/.test(key)
-    if ((e.ctrlKey||e.metaKey)&&!digit) return
-    if (bindings[key]||key.startsWith('arrow')||digit||key==='escape') e.preventDefault()
+  private key(e: KeyboardEvent) {
+    if (this.desk.shelled || e.isComposing || !this.port.ready) return
+    const target = e.target as Element | null
+    if (target?.matches?.('input,select,textarea')) return
+    if (this.port.scenario === 'sc2') {
+      this.sc2Key(e)
+      return
+    }
+    const key = e.key.toLowerCase(), digit = digitFromEvent(e)
+    if ((e.ctrlKey || e.metaKey) && !digit) return
+    if (legacyBindings[key] || key.startsWith('arrow') || digit || key === 'escape') e.preventDefault()
     if (e.repeat) return
-    const use=(id:string)=>this.desk.use(id)
-    if (this.port.modal==='end') {
-      if (key==='enter') use('restart')
-      else if (key==='escape') use('close')
+    const use = (id: string) => this.desk.use(id)
+    if (this.port.modal === 'end') {
+      if (key === 'enter') use('restart')
+      else if (key === 'escape') use('close')
       return
     }
-    if (this.port.frame.winner!==null && ['escape','enter','p'].includes(key)) {
-      use(key==='enter'?'restart':'score')
+    if (this.port.frame.winner !== null && ['escape', 'enter', 'p'].includes(key)) {
+      use(key === 'enter' ? 'restart' : 'score')
       return
     }
-    if (this.port.modal) { if (['escape','enter','p','h',' '].includes(key)) use('close'); return }
-    if (key==='b') { this.desk.pressProduction(e.timeStamp); return }
-    if (key==='escape') { use(this.desk.open?'production':this.port.mode?'clear':'pause'); return }
-    if (digit) { this.desk.group(key,e.ctrlKey||e.metaKey,this.twice(key)); return }
-    if (key.startsWith('arrow')) { this.held.add(key); return }
-    const id=bindings[key]??this.desk.view(null).actions.find(item=>item.key===key.toUpperCase())?.id
+    if (this.port.modal) { if (['escape', 'enter', 'p', 'h', ' '].includes(key)) use('close'); return }
+    if (key === 'b') { this.desk.pressProduction(e.timeStamp); return }
+    if (key === 'escape') { use(this.desk.open ? 'production' : this.port.mode ? 'clear' : 'pause'); return }
+    if (digit) {
+      const grpMode: GroupAction = (e.ctrlKey || e.metaKey) ? true : e.shiftKey ? 'append' : false
+      const focus = grpMode === false && this.twice(digit)
+      if (focus) this.dropOutsideEdge()
+      this.desk.group(digit, grpMode, focus)
+      return
+    }
+    if (key.startsWith('arrow')) { this.dropOutsideEdge(); this.held.add(key); return }
+    if (key === 'enter' && this.port.playing && !this.port.modal && this.port.frame.winner === null) {
+      if (this.desk.openCheatBar()) return
+    }
+    const id = legacyBindings[key] ?? this.desk.view(null).actions.find(item => item.key === key.toUpperCase())?.id
+    if (id) use(id)
+  }
+
+  private sc2Key(e: KeyboardEvent) {
+    const key = e.key.toLowerCase()
+    const digit = digitFromEvent(e)
+    const hasCtrl = e.ctrlKey || e.metaKey
+    const backquote = isBackquoteKey(e)
+    const space = key === ' ' || e.code === 'Space'
+    if (hasCtrl && !digit && key !== 'f1') return
+    if (e.altKey && !digit && !space) return
+    if (sc2PreventKeys.has(key) || backquote || space || key.startsWith('arrow') || digit) {
+      e.preventDefault()
+    }
+    if (e.repeat) return
+    const use = (id: string) => this.desk.use(id)
+
+    if (this.port.modal === 'end') {
+      if (key === 'enter') use('restart')
+      else if (key === 'escape' || key === 'f10') use('close')
+      return
+    }
+    if (this.port.frame.winner !== null && (key === 'escape' || key === 'enter' || key === 'f10' || key === 'pause')) {
+      use(key === 'enter' ? 'restart' : 'score')
+      return
+    }
+    if (this.port.modal) {
+      if (key === 'f12' && this.port.modal === 'pause') { use('help'); return }
+      if (['escape', 'f10', 'pause'].includes(key)) { use('close'); return }
+      if (this.port.modal === 'help' && (key === 'f12' || key === 'enter' || space || key === '/' || key === '?')) {
+        use('close')
+      }
+      return
+    }
+
+    if (backquote) { this.desk.pressProduction(e.timeStamp); return }
+    if (key === 'escape') {
+      use(this.port.mode ? 'clear' : this.desk.open ? 'production' : 'pause')
+      return
+    }
+    if (digit) {
+      const grpMode: GroupAction = hasCtrl ? 'save' : e.altKey ? 'steal' : e.shiftKey ? 'append' : 'select'
+      const focus = grpMode === 'select' && this.twice('digit' + digit)
+      if (focus) this.dropOutsideEdge()
+      this.desk.group(digit, grpMode, focus)
+      return
+    }
+    if (key.startsWith('arrow')) { this.dropOutsideEdge(); this.held.add(key); return }
+    if (key === 'tab') { this.dropOutsideEdge(); this.desk.cycleTabOrSubgroup(e.shiftKey); return }
+    if (key === 'f1') { this.dropOutsideEdge(); use(hasCtrl ? 'all_idle_workers' : 'idle_worker'); return }
+    if (key === 'f2') {
+      const focus = this.twice('f2')
+      if (focus) this.dropOutsideEdge()
+      use(focus ? 'army_focus' : 'army')
+      return
+    }
+    if (key === 'f3') { this.dropOutsideEdge(); use('workers'); return }
+    if (key === 'f4') { this.dropOutsideEdge(); use('bay'); return }
+    if (key === 'f5') { this.dropOutsideEdge(); use('enemy'); return }
+    if (key === 'f10' || key === 'pause') { use('pause'); return }
+    if (key === 'f12' || key === '?' || key === '/') { use('help'); return }
+    if (key === '=' || key === '+' || e.code === 'Equal' || e.code === 'NumpadAdd') { use('speedUp'); return }
+    if (key === '-' || key === '_' || e.code === 'Minus' || e.code === 'NumpadSubtract') { use('speedDown'); return }
+    if (key === 'backspace') { this.dropOutsideEdge(); use('hq'); return }
+    if (space) { this.dropOutsideEdge(); use(e.altKey ? 'hq' : 'space_jump'); return }
+    if (key === 'enter') {
+      if (this.port.playing && !this.port.modal && this.port.frame.winner === null && this.desk.openCheatBar()) return
+      use('start')
+      return
+    }
+
+    const actions = this.desk.view(null).actions
+    let id = actions.find(item => item.key === key.toUpperCase())?.id
+    if (!id && key === 'm') id = actions.find(item => item.id === 'move')?.id
+    if (!id && key === 'x' && this.port.mode) id = 'clear'
     if (id) use(id)
   }
 }

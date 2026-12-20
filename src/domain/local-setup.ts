@@ -1,4 +1,4 @@
-import { D, localHeightAt, localWalkable, mapLayout, type Kind, type Pos, type Scenario } from './shared.ts'
+import { D, stormRegion, type Kind, type Pos, type ReliefMapId, type Scenario, type TerrainRegion } from './shared.ts'
 import { clearOf, distance, type Disk } from './path.ts'
 import type { World } from './world.ts'
 import type { Economy } from './economy.ts'
@@ -8,15 +8,15 @@ const facing=(a:Pos,b:Pos)=>Math.atan2(b.y-a.y,b.x-a.x)
 
 // Flood from the unloading ring, after the actual mines, rocks and buildings
 // have been registered. A nearby shelf across a cliff is not part of the base.
-function apron(world:World,home:Pos):Pos[] {
-  const {nav}=world,h=localHeightAt(home.x,home.y)
+function apron(world:World,region:TerrainRegion,home:Pos):Pos[] {
+  const {nav}=world,h=region.heightAt(home.x,home.y)
   const seen=new Uint8Array(nav.free.length), queue:number[]=[], points:Pos[]=[]
   function visit(i:number,from?:Pos) {
     if(!nav.free[i] || seen[i])return
     const p=nav.point(i)
-    if(from && !localWalkable({x:(from.x+p.x)/2,y:(from.y+p.y)/2},16))return
+    if(from && !region.walkable({x:(from.x+p.x)/2,y:(from.y+p.y)/2},16))return
     seen[i]=1
-    if(distance(home,p)>960 || Math.abs(localHeightAt(p.x,p.y)-h)>8)return
+    if(distance(home,p)>960 || Math.abs(region.heightAt(p.x,p.y)-h)>8)return
     queue.push(i)
     points.push(p)
   }
@@ -33,9 +33,10 @@ function apron(world:World,home:Pos):Pos[] {
   return points
 }
 
-/** Only the opening formation is fitted to a user-provided layout. */
-export function setupLocal(world:World,economy:Economy,scenario:Scenario):void {
-  const layout=mapLayout('local')
+/** Only the opening formation is fitted to a surveyed layout. */
+export function setupLocal(world:World,economy:Economy,scenario:Scenario,enemyActive=true):void {
+  const mapId:ReliefMapId=world.map==='ashes'?'ashes':'local'
+  const region=stormRegion(mapId),{layout}=region
   const mines=layout.ores.map(p=>world.add('ore',2,p))
   const bases=layout.starts.map((p,i)=>({
     home:world.add('hq',p.team,p), bay:world.add('bay',p.team,layout.bays[i])
@@ -44,9 +45,9 @@ export function setupLocal(world:World,economy:Economy,scenario:Scenario):void {
   const {nav}=world,center={x:nav.width/2,y:nav.height/2}
   const occupied:Disk[]=[],lanes:Disk[]=[]
   for(const [i,{home,bay}] of bases.entries()){
-    const open=apron(world,home)
+    const open=apron(world,region,home)
     const nearest=mines.filter(m=>distance(m,home)<960 &&
-        Math.abs(localHeightAt(m.x,m.y)-localHeightAt(home.x,home.y))<8 &&
+        Math.abs(region.heightAt(m.x,m.y)-region.heightAt(home.x,home.y))<8 &&
         open.some(p=>distance(m,p)<=D.ore.r+23))
       .sort((a,b)=>distance(home,a)-distance(home,b)).slice(0,5)
     const forward=facing(home,center)
@@ -55,7 +56,7 @@ export function setupLocal(world:World,economy:Economy,scenario:Scenario):void {
     for(let k=0;k<36;k++){
       const yaw=facing(bay,center)+Math.ceil(k/2)*(k%2?1:-1)*Math.PI/18
       const exit=offset(bay,yaw,D.bay.r+28),dest=offset(bay,yaw,D.bay.r+114)
-      if(!nav.clear(exit,dest,occupied) || !localWalkable(exit,D.firebat.r) ||
+      if(!nav.clear(exit,dest,occupied) || !region.walkable(exit,D.firebat.r) ||
         !clearOf(exit,dest,nav.obstacles,D.firebat.r) ||
         !open.some(p=>distance(p,dest)<16))continue
       bay.factory!.rally=dest
@@ -69,7 +70,7 @@ export function setupLocal(world:World,economy:Economy,scenario:Scenario):void {
       let best:Pos|undefined,score=Infinity
       for(const p of open){
         const d=distance(p,target)
-        if(d>=score || !clearOf(p,p,occupied,radius+4) || !localWalkable(p,radius+2) ||
+        if(d>=score || !clearOf(p,p,occupied,radius+4) || !region.walkable(p,radius+2) ||
           !clearOf(p,p,nav.obstacles,radius+2))continue
         // On tight aprons prefer keeping lanes free, while enforcing actual
         // body, building and terrain clearance even on the fallback slots.
@@ -91,7 +92,7 @@ export function setupLocal(world:World,economy:Economy,scenario:Scenario):void {
       const mine=nearest.length?nearest[j%nearest.length]:undefined
       const yaw=mine?facing(home,mine):forward+Math.PI+j*.36
       const worker=deploy('worker',offset(home,yaw,mine?Math.min(210,distance(home,mine)*.56):135))
-      if(mine)economy.harvest(worker,mine)
+      if(mine && (home.team===0 || enemyActive))economy.harvest(worker,mine)
     }
     const formation=(kind:Kind,depth:number,side:number)=>
       deploy(kind,offset(offset(home,forward,depth),forward+Math.PI/2,side))

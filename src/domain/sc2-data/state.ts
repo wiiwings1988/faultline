@@ -1,6 +1,6 @@
 // PLACEHOLDER_SC2: Per-actor runtime state & deterministic helpers for SC2 XML data-driven units.
 import type { Navigation } from '../path.ts'
-import { HZ, type CreepFieldLike, type DamageKind, type FX, type Kind, type MapId, type Pos } from '../shared.ts'
+import { HZ, type CheatSnapshot, type CreepFieldLike, type DamageKind, type FX, type Kind, type MapId, type Pos } from '../shared.ts'
 import {
   SC2_FASTER, SC2_GAMEDATA, SC2_GRID_SCALE,
   type Sc2BehaviorData, type Sc2UnitData,
@@ -10,6 +10,8 @@ export function copyPos(p: Pos): Pos {
   return {x: p.x, y: p.y}
 }
 
+export type CliffJump = {start: Pos, end: Pos}
+
 /** Acyclic structural view of World consumed by sc2-data runtime modules. */
 export interface Sc2WorldHost<TActor = unknown> {
   readonly tick: number
@@ -17,6 +19,7 @@ export interface Sc2WorldHost<TActor = unknown> {
   readonly nav: Navigation
   readonly creep: CreepFieldLike & { hasCreepAt(x: number, y: number): boolean }
   readonly upgrades: readonly [Set<string>, Set<string>]
+  readonly cheats?: Readonly<CheatSnapshot>
   actors: TActor[]
   add(kind: Kind, team: number, p: Pos): TActor
   find(id?: number): TActor | undefined
@@ -103,8 +106,16 @@ export class Sc2ActorRuntimeState {
   preStepY = 0
   stepDirX = 0
   stepDirY = 0
-  /** Remaining ticks of active ReaperJump cliff vault across relief ledges. */
+  /** Estimated remaining steps for legacy consumers. Distance owns landing. */
   cliffJumpTicks = 0
+  cliffProgress = 0
+  cliffJump?: CliffJump
+
+  clearCliffJump(): void {
+    this.cliffJump = undefined
+    this.cliffJumpTicks = 0
+    this.cliffProgress = 0
+  }
 
   readonly behaviors: Sc2ActiveBehavior[] = []
   readonly weapons: Sc2WeaponSlotState[] = []

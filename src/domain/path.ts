@@ -55,26 +55,27 @@ export class Navigation {
           if((x*STEP-b.x)**2+(y*STEP-b.y)**2 < r*r) grid[y*this.nx+x]=0
     }
   }
-  constrain(a:Point) {
+  constrain(a:Point, pad=BORDER) {
     for(const b of this.obstacles){
-      const dx=a.x-b.x, dy=a.y-b.y, r=b.r+BORDER, dd=dx*dx+dy*dy
+      const dx=a.x-b.x, dy=a.y-b.y, r=b.r+pad, dd=dx*dx+dy*dy
       if(dd>=r*r) continue
       const ratio=(r+0.01)/Math.sqrt(dd || 1)
       a.x=b.x+(dd===0?r:dx*ratio); a.y=b.y+dy*ratio
     }
-    a.x=clamp(a.x,BORDER,this.width-BORDER)
-    a.y=clamp(a.y,BORDER,this.height-BORDER)
+    const edgePad=Math.max(BORDER,pad)
+    a.x=clamp(a.x,edgePad,this.width-edgePad)
+    a.y=clamp(a.y,edgePad,this.height-edgePad)
     if(this.terrain&&!this.terrain(a,BORDER)){
       const node=this.node(a)
       if(node>=0)Object.assign(a,this.point(node))
     }
   }
-  clear(a:Point,b:Point,occupied:readonly Disk[]=[]) {
+  clear(a:Point,b:Point,occupied:readonly Disk[]=[],pad=BORDER) {
     if(this.terrain){
       const steps=Math.max(1,Math.ceil(distance(a,b)/8))
       for(let i=0;i<=steps;i++){const q=i/steps;if(!this.terrain({x:a.x+(b.x-a.x)*q,y:a.y+(b.y-a.y)*q},BORDER))return false}
     }
-    return clearOf(a,b,this.obstacles,BORDER) && clearOf(a,b,occupied)
+    return clearOf(a,b,this.obstacles,pad) && clearOf(a,b,occupied)
   }
   // Search outward when a control point was issued inside a cliff or a building.
   node(p: Point,free=this.free){
@@ -96,13 +97,14 @@ export class Navigation {
     return -1
   }
   point(i:number){return {x:(i%this.nx)*STEP,y:Math.floor(i/this.nx)*STEP}}
-  route(a:Point,target:Point,occupied:readonly Disk[]=[],slack=0){
+  route(a:Point,target:Point,occupied:readonly Disk[]=[],slack=0,pad=BORDER){
     const b={x:target.x,y:target.y}
-    this.constrain(b)
-    if(this.clear(a,b,occupied)) return [b]
+    this.constrain(b,pad)
+    if(this.clear(a,b,occupied,pad)) return [b]
     // Overlay this mover's clearances without invalidating the building grid.
-    const free=occupied.length ? this.free.slice() : this.free
-    this.block(free,occupied,0)
+    const free=(occupied.length || pad>BORDER) ? this.free.slice() : this.free
+    if(pad>BORDER) this.block(free,this.obstacles,pad)
+    if(occupied.length) this.block(free,occupied,0)
     const start=this.node(a,free), end=this.node(b,free)
     if(end<0||start<0) return []
     const goal=this.point(end)
@@ -165,15 +167,15 @@ export class Navigation {
     }
     const path:Point[]=[]
     // Collapse corners while keeping full collision clearance.
-    if(nearest===end&&this.clear(goal,b,occupied))path.push(b)
+    if(nearest===end&&this.clear(goal,b,occupied,pad))path.push(b)
     else path.push(this.point(nearest))
     let prev=this.point(nearest)
     for(let n=nearest;n!==start;n=this.parent[n]){
       const p=this.point(n)
-      if(!this.clear(p,path[path.length-1],occupied))path.push(prev)
+      if(!this.clear(p,path[path.length-1],occupied,pad))path.push(prev)
       prev=p
     }
-    if(!this.clear(a,path[path.length-1],occupied))path.push(prev)
+    if(!this.clear(a,path[path.length-1],occupied,pad))path.push(prev)
     return path.reverse()
   }
 }

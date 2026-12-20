@@ -7,6 +7,15 @@ import {
 export function drawMapPreview(canvas: HTMLCanvasElement, map: MapId, local?: TerrainRegion): void {
   const ctx = canvas.getContext('2d')
   if (!ctx) return
+  const rect = canvas.getBoundingClientRect()
+  if (rect.width >= 40 && rect.height >= 40) {
+    const rw = Math.round(rect.width)
+    const rh = Math.round(rect.height)
+    if (canvas.width !== rw || canvas.height !== rh) {
+      canvas.width = rw
+      canvas.height = rh
+    }
+  }
   const region = map === 'local' ? local : hasRelief(map) ? stormRegion(map) : undefined
   const cw = canvas.width, ch = canvas.height
   ctx.clearRect(0, 0, cw, ch)

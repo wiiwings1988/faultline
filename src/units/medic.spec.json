@@ -1,0 +1,72 @@
+{
+  "id": "medic",
+  "name": "医疗兵",
+  "version": 1,
+  "abilities": [{ "id": "heal", "hotkey": "Y" }],
+  "runtime": {
+    "variant": "01C",
+    "geometry": "assets/units/medic/01/Medic-01C-Low.glb",
+    "motionSource": "PLACEHOLDER_SC2",
+    "deathData": "assets/units/medic/01/Medic-01C-Death.json",
+    "deaths": {
+      "normal": {"clip": "Death"},
+      "blast": {"motion": "blast", "parts": ["Chest", "Pelvis", "RescueShield"]},
+      "fire": {"clip": "Death", "surface": "char"},
+      "disintegrate": {"clip": "Death", "surface": "disintegrate"},
+      "eviscerate": {"motion": "eviscerate", "parts": ["Chest", "Pelvis"]},
+      "silentkill": {"clip": "Death Silentkill", "voice": false},
+      "electrocute": {"clip": "Death", "overlay": "shock"},
+      "eat": {"clip": "Death", "surface": "eat"},
+      "squish": {"clip": "Death", "overlay": "compression"}
+    },
+    "lifecycle": {"timeout": "not-applicable", "under_construction": "not-applicable", "salvage": "not-applicable", "remove": "silent"}
+  },
+  "simulation": {
+    "path": "src/domain/medic.ts",
+    "exports": ["orderHeal", "stepMedic", "medicArmor"]
+  },
+  "voice": {
+    "kinds": ["medic"],
+    "key": "medic",
+    "source": "PLACEHOLDER_SC2",
+    "locales": {"zh": "zhTW", "en": "enUS"},
+    "events": {
+      "select": 6,
+      "repeat": 13,
+      "ready": 1,
+      "move": 6,
+      "attack": 7,
+      "stop": {"reuse": "select"},
+      "hold": {"reuse": "select"},
+      "build": {"notApplicable": "医疗兵没有建筑施工指令。"},
+      "harvest": {"notApplicable": "医疗兵无法采集或运送资源。"},
+      "skillStart": 2,
+      "skillPeak": {"notApplicable": "持续治疗没有强化阈值或爆发阶段。"},
+      "skillCancel": {"notApplicable": "治疗由移动或停止指令打断，沿用对应接令应答，没有独立的取消指令。"},
+      "skillExhausted": 1,
+      "skillReady": {"notApplicable": "能量自然恢复后可继续治疗，没有固定冷却结束事件。"},
+      "enterBunker": 1,
+      "exitBunker": 1,
+      "hurt": 1,
+      "death": 6,
+      "burnt": {"fallback": "death"},
+      "exploded": {"fallback": "death"}
+    }
+  },
+  "model": {
+    "unit": "metre",
+    "heightAxis": "+Y",
+    "faceAxis": "+Z",
+    "lodPolicy": "low-only",
+    "lods": {
+      "Low": { "path": "assets/units/medic/01/Medic-01C-Low.glb", "maxTriangles": 16000 }
+    },
+    "maxMeshes": 160,
+    "maxMaterials": 26,
+    "textureSize": 1024,
+    "teamChannels": ["team", "teal", "medDark"],
+    "anchors": ["HealEmitter"],
+    "clips": {"Stand": 2.666, "Walk": 0.666, "Spell": 1.133, "Stand 01": 2.666, "Fidget": 3, "Death": 3.45, "Death Silentkill": 3.45},
+    "bounds": {"min": [-1.019, 0, -0.469], "max": [0.814, 2.136, 0.668], "tolerance": 0.015}
+  }
+}

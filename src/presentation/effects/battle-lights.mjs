@@ -1,0 +1,170 @@
+import * as T from 'three'
+
+const POOL_SIZE = 8
+const PARK_Y = -9000
+
+/**
+ * Zero-recompilation 8-light transient & frame-pulsed battlefield PointLight pool.
+ *
+ * All 8 lights stay permanently mounted and `visible = true` (parked at `intensity = 0` when idle)
+ * so Three.js `NUM_POINT_LIGHTS` never changes mid-battle and never triggers a shader recompile hitch.
+ * Uses `decay = 0` so Three.js's `(1 - (d / distance)^4)^2` window matches `DirectionalLight(2.31)` lux directly.
+ */
+export class BattlefieldLightPool {
+  #lights = []
+  #slots = []
+  #frameCursor = 0
+
+  constructor(scene) {
+    for (let i = 0; i < POOL_SIZE; i++) {
+      const light = new T.PointLight(0xffffff, 0, 0.01, 0)
+      light.castShadow = false
+      light.position.set(0, PARK_Y, 0)
+      scene.add(light)
+      this.#lights.push(light)
+      this.#slots.push({
+        active: false,
+        frameOnly: false,
+        born: 0,
+        life: 0.25,
+        peak: 0,
+        radius: 100,
+        x: 0,
+        y: PARK_Y,
+        z: 0,
+        colorHex: 0xffffff,
+      })
+    }
+  }
+
+  /** Spawn a short-lived detonation / muzzle / impact illumination flash in match time. */
+  flash(x, y, z, colorHex, peakIntensity, radius, time, duration = 0.30) {
+    if (peakIntensity <= 0.05 || radius <= 1) return
+    // Reserve last 2 slots preferentially for continuous frame lights (Firebat / Medic) unless needed
+    let bestIdx = -1
+    let lowestScore = Infinity
+    for (let i = 0; i < POOL_SIZE; i++) {
+      const s = this.#slots[i]
+      if (!s.active) {
+        bestIdx = i
+        break
+      }
+      const age = Math.max(0, time - s.born)
+      const rem = s.frameOnly ? 0.15 : Math.max(0, 1 - age / Math.max(0.05, s.life))
+      const score = s.peak * rem + (i >= POOL_SIZE - 2 ? 4.0 : 0)
+      if (score < lowestScore) {
+        lowestScore = score
+        bestIdx = i
+      }
+    }
+    if (bestIdx < 0) return
+    const slot = this.#slots[bestIdx]
+    slot.active = true
+    slot.frameOnly = false
+    slot.born = time
+    slot.life = Math.max(0.05, duration)
+    slot.peak = peakIntensity
+    slot.radius = radius
+    slot.x = x
+    slot.y = y
+    slot.z = z
+    slot.colorHex = colorHex
+  }
+
+  /** Emit a single-frame continuous light (e.g. active Firebat flamethrower stream or Medic beam). */
+  pulseFrame(x, y, z, colorHex, intensity, radius) {
+    if (intensity <= 0.05 || radius <= 1) return
+    // Prefer dedicated tail slots [6, 7] first, then borrow any idle transient slot [0..5] for multi-Firebat flame walls
+    const n = this.#frameCursor++
+    let idx = -1
+    if (n < 2) {
+      idx = POOL_SIZE - 2 + n
+    } else {
+      for (let i = 0; i < POOL_SIZE - 2; i++) {
+        if (!this.#slots[i].active) {
+          idx = i
+          break
+        }
+      }
+      if (idx < 0) return
+    }
+    const slot = this.#slots[idx]
+    slot.active = true
+    slot.frameOnly = true
+    slot.peak = intensity
+    slot.radius = radius
+    slot.x = x
+    slot.y = y
+    slot.z = z
+    slot.colorHex = colorHex
+  }
+
+  update(time) {
+    this.#frameCursor = 0
+    for (let i = 0; i < POOL_SIZE; i++) {
+      const s = this.#slots[i]
+      const light = this.#lights[i]
+      if (!s.active) {
+        if (light.intensity !== 0) {
+          light.intensity = 0
+          light.distance = 0.01
+          light.position.y = PARK_Y
+        }
+        continue
+      }
+      if (s.frameOnly) {
+        light.color.setHex(s.colorHex)
+        light.position.set(s.x, s.y, s.z)
+        light.distance = s.radius
+        light.intensity = s.peak
+        // Auto-clear after this draw pass unless refreshed next frame
+        s.active = false
+        s.frameOnly = false
+        continue
+      }
+      const age = time - s.born
+      if (age < -0.002) {
+        light.intensity = 0
+        continue
+      }
+      if (age >= s.life) {
+        s.active = false
+        light.intensity = 0
+        light.distance = 0.01
+        light.position.y = PARK_Y
+        continue
+      }
+      const u = Math.max(0, age) / s.life
+      // Fast 18ms ignition ramp -> punchy supersonic spike + smooth exponential ember tail
+      const attack = Math.min(1, Math.max(0, age) / 0.018)
+      const spike = Math.exp(-u * 7.5) * 0.55
+      const body = (1 - u) * (1 - u) * 0.65
+      const jitter = 0.94 + 0.06 * Math.sin(age * 95 + i * 2.1)
+      light.color.setHex(s.colorHex)
+      light.position.set(s.x, s.y, s.z)
+      light.distance = s.radius * (0.88 + 0.18 * Math.min(1, u * 3))
+      light.intensity = s.peak * attack * Math.min(1.15, spike + body) * jitter
+    }
+  }
+
+  reset() {
+    this.#frameCursor = 0
+    for (let i = 0; i < POOL_SIZE; i++) {
+      this.#slots[i].active = false
+      this.#slots[i].frameOnly = false
+      this.#lights[i].intensity = 0
+      this.#lights[i].distance = 0.01
+      this.#lights[i].position.set(0, PARK_Y, 0)
+    }
+  }
+
+  dispose() {
+    this.reset()
+    for (const light of this.#lights) {
+      light.removeFromParent()
+      light.dispose?.()
+    }
+    this.#lights.length = 0
+    this.#slots.length = 0
+  }
+}

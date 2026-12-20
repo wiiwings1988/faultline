@@ -4,7 +4,7 @@
  * ============================================================================ */
 
 #hud .hud-modal {
-  cursor:var(--v19-cursor,default);
+  cursor:var(--sc-cursor-arrow,var(--v19-cursor,default));
 }
 
 #hud .hud-modal section.pause-dialog,
@@ -17,17 +17,24 @@
   box-shadow:0 28px 68px #000f;
 }
 
-/* Override default `#hud button` background so Die-3 `.v19-btn::before` renders cleanly */
+/* Override default `#hud button` & `:last-child` color so Die-3 `.v19-btn::before` renders cleanly */
 #hud .hud-modal button.v19-btn {
   background:none;
   box-shadow:none;
   outline:none;
   min-height:40px;
-  padding:0 18px;
+  padding:0 16px;
   font-weight:750;
   letter-spacing:2px;
+  white-space:nowrap;
   color:#e2dfd0;
-  cursor:var(--v19-cursor-hi,pointer);
+  cursor:var(--sc-cursor-hand,var(--v19-cursor-hi,pointer));
+}
+#hud .hud-modal button.v19-btn:last-child:not(.amber):not(.active):not(.pause-danger) {
+  color:#e2dfd0;
+}
+#hud .hud-modal button.v19-btn:disabled {
+  cursor:var(--sc-cursor-arrow,var(--v19-cursor,default));
 }
 #hud .hud-modal button.v19-btn:hover:not(:disabled),
 #hud .hud-modal button.v19-btn:focus-visible,
@@ -82,19 +89,106 @@
 
 /* Pause Tactical Console */
 #hud .hud-modal .pause-dialog {
-  width:min(540px,94vw);
-  padding:28px 34px 40px 38px;
+  width:min(584px,94vw);
+  padding:26px 34px 36px 38px;
+}
+#hud .hud-modal .pause-dialog .v19-modal-titleplate {
+  width:min(340px,84%);
 }
 #hud .hud-modal .pause-dialog .v19-modal-titleplate h2 {
   font-size:21px;
   letter-spacing:3.5px;
 }
-#hud .hud-modal .pause-crt {
-  padding:14px 16px;
+#hud .hud-modal section.pause-dialog > div.pause-crt {
+  display:flex;
+  flex-direction:column;
+  align-items:stretch;
+  justify-content:flex-start;
+  gap:12px;
+  padding:15px 18px;
   margin-bottom:14px;
+}
+#hud .hud-modal .pause-crt > .crt-kpis {
+  width:100%;
+}
+#hud .hud-modal .pause-settings {
+  width:100%;
+  padding-top:11px;
+  border-top:1px solid rgba(144,186,128,0.26);
+  display:flex;
+  flex-direction:column;
+  align-items:stretch;
+  gap:8px;
+}
+#hud[data-race="zerg"] .hud-modal .pause-settings {
+  border-top-color:rgba(182,126,88,0.3);
+}
+#hud[data-race="protoss"] .hud-modal .pause-settings {
+  border-top-color:rgba(116,184,228,0.3);
+}
+#hud .hud-modal .pause-setting-head {
+  display:flex;
+  align-items:baseline;
+  justify-content:space-between;
+  gap:8px;
+}
+#hud .hud-modal .pause-setting-head b {
+  font-size:13px;
+  letter-spacing:2px;
+  color:var(--v19-gold);
+}
+#hud .hud-modal .pause-setting-head span {
+  font-size:11.5px;
+  opacity:.82;
+}
+#hud .hud-modal .pause-preset-row {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+  gap:8px;
+}
+#hud .hud-modal .pause-audio-row {
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:8px;
+}
+#hud .hud-modal .pause-preset-row button,
+#hud .hud-modal .pause-audio-row button {
+  width:100%;
+  min-width:0;
+  min-height:38px;
+  padding:0 10px;
+  font-size:12.5px;
+  letter-spacing:1.2px;
+  white-space:nowrap;
+  justify-content:center;
+}
+#hud .hud-modal .pause-preset-digest {
+  margin:0;
+  padding:7px 11px;
+  font-size:11.5px;
+  line-height:1.45;
+  text-align:left;
+  white-space:normal;
+  border:1px solid rgba(144,186,128,0.24);
+  background:rgba(4,12,7,0.52);
+  color:var(--v19-green-hi);
+}
+#hud[data-race="zerg"] .hud-modal .pause-preset-digest {
+  border-color:rgba(176,122,86,0.3);
+  background:rgba(18,7,9,0.58);
+  color:#f0d7b8;
+}
+#hud[data-race="protoss"] .hud-modal .pause-preset-digest {
+  border-color:rgba(112,182,226,0.3);
+  background:rgba(6,16,28,0.58);
+  color:#d7eeff;
 }
 #hud .hud-modal .hud-help-dl {
   margin:0;
+  padding:2px 4px;
+  width:100%;
+  background:none;
+  box-shadow:none;
   display:grid;
   grid-template-columns:auto 1fr;
   gap:8px 14px;
