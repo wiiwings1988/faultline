@@ -203,7 +203,7 @@ npm run build
 - **快捷战场直达参数**：
   - [风暴矿脊 · 自定义人族新兵种开局](StarCraft3.html?map=storm&scenario=sc2&race=terran&ai=terran&roster=custom&skin=custom)
   - [风暴矿脊 · 主矿雷雨实景](StarCraft3.html?map=storm&scene=terrain&weather=rain&fog=0) · [断潮矿湾 · 雪景与动态积雪](StarCraft3.html?map=coastal&scene=terrain&weather=snow&fog=0) · [矿区雪地与活体菌毯](StarCraft3.html?scene=terrain&weather=snow&creep=1)
-  - [地图演练 · 导入本地 SCM/SCX/JSON 地图](StarCraft3.html?map=storm&maps=1&weather=rain&fog=0)（支持 64–256 格、2–8 出生点经典地图，收藏索引见 [map/README.md](map/README.md)）
+  - [地图演练 · 导入本地 SCM/SCX/JSON 地图](StarCraft3.html?map=storm&maps=1&weather=rain&fog=0)（支持 64–256 格、2–8 出生点经典地图，格式边界见 [本地布局说明](docs/Training-Architecture.md#local-layout)）
 
 #### 新增兵种与设定集资料
 
@@ -239,7 +239,7 @@ npm run pack:source # 导出无远端信息的可移植 Git 源码快照包
 <details>
 <summary><b>本地完整工作区归档与历史审片入口（离线研发专用）</b></summary>
 
-- [一、二代参考与临时占位资产手册](docs/Classic-Reference-Assets.md)　本机 [`参考/`](参考/README.md) 归档 1 代（1.16.1）与 2 代（3.1.4）全量单位数值总表 `catalog.json`、透明 PNG 图标/序列帧、中英语音音效及 CASC 按需提取工具，仅作开发对照与临时 Placeholder。
+- [一、二代参考与临时占位资产手册](docs/Classic-Reference-Assets.md)　本机 [`参考/`](参考/README.md) 归档 1 代（1.16.1）与 2 代（3.1.4）全量单位数值总表 `catalog.json`、透明 PNG 图标/序列帧、中英语音音效及 CASC 按需提取工具，本机经典地图收藏见 [`map/README.md`](map/README.md)，均仅作开发对照与临时 Placeholder。
 - **地形与材质样片**：实时天气基线见 [Weather-02](out/Faultline-Weather-02.html) 及 [源码说明](tmp/hud-sketch/operations2/README.md)；候选效果见 [Environment-03.5 单兵试爆网页](out/Faultline-Environment-03.html)、[18 秒雨雪试爆短片](out/Faultline-Soldier-Gust-01.mp4)、[03.3 的 60 秒天气总览](out/Faultline-Environment-03.mp4) 及 [实现说明](experiments/environment-03/README.md)。单一母材与草土过渡看样见 [海岸裸土预览](out/Coastal-Soil-01.html)（[说明](experiments/coastal-soil-study/README.md)）与 [草地裸土过渡样片](out/Grass-Soil-01.html)（[说明](experiments/grass-soil-study/README.md)）。
 - **火蝠独立历史样本**：[火蝠动作和射程实录](out/Firebat-Weight.mp4) · [火蝠 07 三维战斗试玩](out/Firebat-07-Play.html)（[短片](out/Firebat-07-Play.mp4) / [源码包](out/Firebat-07-Kit.zip) / [复现说明](experiments/firebat-play/README.md)） · [火蝠 07 肩徽居中版](out/Firebat-Field-v2.html)（[对照](out/Firebat-Field-v2-Placement.jpg) / [短片](out/Firebat-Field-v2.mp4)） · [火蝠 07 高低模对照](out/Firebat-Field.html)（[对比图](out/Firebat-Field-Compare.jpg) / [说明](experiments/firebat-field/README.md)） · [火蝠 07 V3 交互版](out/Firebat-07-v3.html)（[同机位对比](out/Firebat-07-v3-Compare.jpg) / [说明](experiments/firebat07-v3/README.md)）。
 
