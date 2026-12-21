@@ -276,7 +276,7 @@ npm run build
 
 #### 新增兵种与设定集资料
 
-人族设计先读[第四文明与高维接触](docs/Faultline-Civ04-03.md)、[人族篇 04 · 谁还有资格出港](docs/Faultline-Human-04.md)和[人族兵种大盘 04](docs/Human-Roster-04.md)。[一页总览](docs/Human-Roster-04.png)分列出厂配置、科技换装和志愿接入。大盘是评议稿，具体生产与技能仍以当前工程为准。
+人族设计先读[第四文明与高维接触](docs/Faultline-Civ04-03.md)、[人族篇 04 · 谁还有资格出港](docs/Faultline-Human-04.md)和[人族兵种大盘 05](docs/Human-Roster-05.md)。[一页总览](docs/Human-Roster-05J.png)分列一代、原生二代、科技改装和志愿接入。劫掠者以镜面装甲强化前排承伤。其余兵种取舍见评议稿，具体生产与技能以当前工程为准。
 
 [死神 01X 多形态制作卡样板](docs/units/sc2_reaper/README.md#field-card)展示了如何把[四层动画](docs/Soldier-Production.md#animation-principles)和[五项制作要求](docs/Soldier-Production.md#dynamic-workflow)落到同一张卡。新兵种从[单位制作流程](docs/Soldier-Production.md)和[设定集模板](docs/units/template/Template.md)起步，语音契约与双语声组覆盖报告见[语音接入说明](src/presentation/voice/README.md)。
 

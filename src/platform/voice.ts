@@ -79,6 +79,11 @@ export class VoiceChannel {
     }
   }
 
+  clearClips():void {
+    this.stop()
+    this.clips?.clear()
+  }
+
   dispose():void {
     this.stop()
     this.clips = undefined

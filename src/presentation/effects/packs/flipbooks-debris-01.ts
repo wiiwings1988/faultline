@@ -16,13 +16,13 @@ export const HD_DEBRIS_FLIPBOOKS_01 = {
   textures: {
     terrandebrissculpted_diffuse: {url: terranDebrisDiffuse, cols: 3, rows: 3, prewarm: true},
     terrandebrissculpted_specular: {url: terranDebrisSpecular, cols: 3, rows: 3},
-    falling_junk_diffuse: {url: fallingJunk, cols: 4, rows: 1},
-    protossdebrissculpted_diffuse: {url: protossDebrisDiffuse, cols: 3, rows: 3},
+    falling_junk_diffuse: {url: fallingJunk, cols: 4, rows: 1, prewarm: true},
+    protossdebrissculpted_diffuse: {url: protossDebrisDiffuse, cols: 3, rows: 3, prewarm: true},
     protossdebrisbits1: {url: protossDebrisBits, cols: 2, rows: 2},
-    crystalsculpted_diffuse: {url: crystalSculpted, cols: 3, rows: 3},
+    crystalsculpted_diffuse: {url: crystalSculpted, cols: 3, rows: 3, prewarm: true},
     crystal_debrisr1: {url: crystalDebrisR1, cols: 2, rows: 2},
     glasssculpted_diffuse: {url: glassSculpted, cols: 3, rows: 3},
-    zergsculptedcarapacered_diffuse: {url: zergCarapaceRed, cols: 2, rows: 2},
+    zergsculptedcarapacered_diffuse: {url: zergCarapaceRed, cols: 2, rows: 2, prewarm: true},
     zergsculptedcarapaceyellow_diffuse: {url: zergCarapaceYellow, cols: 2, rows: 2},
   },
 }

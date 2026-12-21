@@ -6,7 +6,7 @@ import {humanParts} from './human.mjs'
 import {chitinParts} from './chitin.mjs'
 
 const recipes={rupture:humanParts,shatter:chitinParts}
-const limit=48, gravity=304, tau=Math.PI*2
+const limit=96, gravity=304, tau=Math.PI*2
 
 // Like intact remains, fragments dissolve at full size. The same local-space
 // pattern cuts out their shadows, and separate deaths can fade independently.
@@ -41,27 +41,29 @@ class PartBatch {
     this.reset()
     scene.add(mesh)
   }
-  throwPart(point,scale,height,time,angle,next,ground) {
+  throwPart(point,scale,height,time,angle,next,ground,spread=0,delay=0,sizeMul=1) {
     const p=this.pieces[this.cursor++%limit]??={}
-    p.born=time
+    p.born=time+delay
     p.ground=ground
-    p.size=scale*(.95+.24*next())
+    p.size=scale*sizeMul*(.84+.38*next())
     p.floor=this.floor*p.size+.17
     p.dx=Math.cos(angle)
     p.dz=Math.sin(angle)
-    p.x=point.x+p.dx*scale*5
-    p.z=point.y+p.dz*scale*5
-    p.rise=Math.max(2,height*(.38+.39*next())-p.floor)
-    p.vy=(37+next()*56)*scale
-    p.speed=(this.hard?79:54)*(1+next()*.52)*scale
+    const radial=scale*4.5+spread*(.25+.75*next())
+    p.x=point.x+p.dx*radial
+    p.z=point.y+p.dz*radial
+    p.rise=Math.max(2,height*(.32+.52*next())-p.floor)
+    p.vy=(42+next()*78)*Math.min(1.45,Math.sqrt(scale))
+    p.speed=(this.hard?86:56)*(.78+next()*.78)*Math.min(1.5, .68+.42*scale)
     const impact=Math.sqrt(p.vy*p.vy+2*gravity*p.rise)
     p.hit=(p.vy+impact)/gravity
-    p.hop=2*impact*(this.hard ? .23+.12*next() : .06+.04*next())/gravity
-    p.skid=this.hard ? .19+.12*next() : .08
-    p.end=p.hit+p.hop+p.skid+3.1+next()*.8
+    p.hop=2*impact*(this.hard ? .26+.14*next() : .07+.04*next())/gravity
+    p.hop2=this.hard ? p.hop*(.42+.16*next()) : 0
+    p.skid=this.hard ? .24+.16*next() : .09
+    p.end=p.hit+p.hop+p.hop2+p.skid+3.4+next()*1.1
     p.yaw=tau*next()
-    p.twist=(next()-.5)*8
-    p.spin=(next()<.5?-1:1)*(this.hard?13+8*next():7+6*next())
+    p.twist=(next()-.5)*9.5
+    p.spin=(next()<.5?-1:1)*(this.hard?14+10*next():7+6*next())
   }
   draw(time,surfaceHeightAt) {
     const {mesh,pose}=this
@@ -71,13 +73,18 @@ class PartBatch {
       if(age<0 || age>=p.end) continue
       const t=Math.min(age,p.hit)
       const hop=MathUtils.clamp(age-p.hit,0,p.hop)
-      const slide=MathUtils.clamp(age-p.hit-p.hop,0,p.skid)
+      const hop2=MathUtils.clamp(age-p.hit-p.hop,0,p.hop2)
+      const slide=MathUtils.clamp(age-p.hit-p.hop-p.hop2,0,p.skid)
       // Ground friction brings the last slide to rest with zero velocity.
-      const drift=hop+slide*(1-.5*slide/p.skid)
-      const distance=p.speed*(t*(1-.14*t/p.hit)+(this.hard ? .42 : .18)*drift)
-      const arc=age<p.hit ? p.rise+t*(p.vy-.5*gravity*t) : .5*gravity*hop*(p.hop-hop)
-      const roll=p.spin*(t-p.hit+.12*(hop-p.hop))
-      const yaw=p.yaw+p.twist*(t+.4*drift)
+      const drift=hop+.55*hop2+slide*(1-.5*slide/p.skid)
+      const distance=p.speed*(t*(1-.14*t/p.hit)+(this.hard ? .44 : .18)*drift)
+      const arc=age<p.hit
+        ? p.rise+t*(p.vy-.5*gravity*t)
+        : age<p.hit+p.hop
+          ? .5*gravity*hop*(p.hop-hop)
+          : .5*gravity*hop2*(p.hop2-hop2)
+      const roll=p.spin*(t-p.hit+.14*(hop-p.hop)+.06*(hop2-p.hop2))
+      const yaw=p.yaw+p.twist*(t+.42*drift)
       // All moulds rest flat along local X. Bound the tipped end against
       // the floor during contact, then settle exactly onto the lowest face.
       const support=p.size*(this.floor*Math.abs(Math.cos(roll))+this.halfLength*Math.abs(Math.sin(roll)))
@@ -115,17 +122,22 @@ export class Fragments {
     this.depth=new MeshDepthMaterial({depthPacking:RGBADepthPacking,alphaHash:true})
     this.surface.onBeforeCompile=this.depth.onBeforeCompile=coverage
   }
-  emit(style,point,scale,height,time,next,ground=0) {
+  emit(style,point,scale,height,time,next,ground=0,rounds=1,spread=0,waveInterval=0) {
+    if(!Object.hasOwn(recipes,style)) return
     let parts=this.batches.get(style)
     if(!parts) {
       parts=recipes[style]().map(part=>new PartBatch(this.scene,part,this.surface,this.depth))
       this.batches.set(style,parts)
     }
-    // Give every large piece its own sector. A different phase and winding
-    // per casualty keeps adjacent squad members from scattering in lockstep.
-    const phase=next()*tau, step=(next()<.5?-1:1)*tau/parts.length
-    for(let i=0;i<parts.length;i++)
-      parts[i].throwPart(point,scale,height,time,phase+(i+.52*next())*step,next,ground)
+    const waves=Math.max(1,rounds|0)
+    for(let w=0;w<waves;w++) {
+      const phase=next()*tau, step=(next()<.5?-1:1)*tau/parts.length
+      const delay=w*waveInterval+next()*.025
+      const sizeMul=w===0 ? 1 : Math.max(.65, .92-w*.08)
+      for(let i=0;i<parts.length;i++) {
+        parts[i].throwPart(point,scale,height,time,phase+(i+.52*next())*step,next,ground,spread,delay,sizeMul)
+      }
+    }
   }
   draw(time,surfaceHeightAt) {
     for(const parts of this.batches.values()) for(const batch of parts) batch.draw(time,surfaceHeightAt)

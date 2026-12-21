@@ -157,6 +157,7 @@ try{
   report.switchDiagnostics=await run.environment()
   record('重复切换不增加已分配几何纹理或事件',JSON.stringify(resourceBaseline)===JSON.stringify(report.switchDiagnostics.diagnostics.rendererMemory)&&report.switchDiagnostics.diagnostics.windEvents===0,{before:resourceBaseline,after:report.switchDiagnostics.diagnostics})
   await run.page.keyboard.press('p')
+  await run.page.locator('#hud [data-action="battle-menu"]').click()
   await run.page.locator('[data-action="restart"]:visible').first().click()
   await run.page.waitForFunction(()=>window.trainingProbe.view().frame.tick===0)
   await waitPaint(run.page)

@@ -36,7 +36,7 @@ export function renderVersusLobbyView(ctx: UIPageContext): string {
       ? '星灵全科技'
       : state.scenario === 'training'
         ? '训练编制'
-        : state.skinMode === 'sc2'
+        : state.rosterMode === 'sc2'
           ? '原版兵种'
           : '自研兵种'
 

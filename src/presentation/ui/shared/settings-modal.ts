@@ -10,7 +10,7 @@ export function renderSettingsModal(
   preset: HotkeyPreset,
   voiceLang: VoiceLang,
   muted: boolean,
-  assetLoadMode: AssetLoadPolicy = 'stream',
+  assetLoadMode: AssetLoadPolicy = 'full',
   cacheStatus?: AssetCacheStatus,
 ): string {
   if (!open) return ''
@@ -53,25 +53,10 @@ export function renderSettingsModal(
         <div class="settings-section">
           <div class="settings-sec-head">
             <b>战场资产装载策略</b>
-            <span>默认启用丝滑流式进局 · 已下模块永久写入浏览器持久缓存</span>
+            <span>默认启用战前完整预载 · 后台读满并完成首帧渲染后再揭开画面</span>
           </div>
 
           <div class="settings-preset-grid" role="radiogroup" aria-label="资产装载策略选择">
-            <button
-              type="button"
-              role="radio"
-              aria-checked="${isStreamLoad}"
-              class="settings-preset-card${isStreamLoad ? ' active' : ''}"
-              data-ui-cmd="set-asset-load-mode"
-              data-load-mode="stream"
-            >
-              <div class="preset-card-top">
-                <b>丝滑流式进局（默认推荐）</b>
-                <em>${isStreamLoad ? '当前启用 · 默认推荐' : '默认推荐'}</em>
-              </div>
-              <p class="preset-card-sub">战前仅装载地形与开局轻量微缩底图包即刻开局，全科技兵种按建造与生产信号提前在后台子线程解码、每帧微预算无感热替换高清贴图</p>
-            </button>
-
             <button
               type="button"
               role="radio"
@@ -81,10 +66,25 @@ export function renderSettingsModal(
               data-load-mode="full"
             >
               <div class="preset-card-top">
-                <b>战前完整预载（离线整包）</b>
-                <em>${isFullLoad ? '当前启用' : '一次拉满'}</em>
+                <b>战前完整预载（默认推荐）</b>
+                <em>${isFullLoad ? '当前启用 · 默认推荐' : '默认推荐'}</em>
               </div>
-              <p class="preset-card-sub">战前将本局参战阵营全科技树、高清贴图与全死因残骸 100% 装载落盘后再开局；读条过「可开局线」后亦支持手动提前进场</p>
+              <p class="preset-card-sub">战前将本局参战阵营完整科技树、种族界面底板与高清贴图 100% 装载并渲染首帧后再进入战场，局内零延迟、零贴图跳变</p>
+            </button>
+
+            <button
+              type="button"
+              role="radio"
+              aria-checked="${isStreamLoad}"
+              class="settings-preset-card${isStreamLoad ? ' active' : ''}"
+              data-ui-cmd="set-asset-load-mode"
+              data-load-mode="stream"
+            >
+              <div class="preset-card-top">
+                <b>快速流式进局</b>
+                <em>${isStreamLoad ? '当前启用' : '弱网极速'}</em>
+              </div>
+              <p class="preset-card-sub">达成开局基地线即进入战场，后续科技兵种在后台子线程预取流式补齐</p>
             </button>
           </div>
           ${cacheBlock}

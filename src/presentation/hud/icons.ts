@@ -5,6 +5,7 @@ import firebat from '../../../assets/units/firebat/07/portrait.png'
 import marine from '../../../assets/units/marine/08/portrait.png'
 import scv from '../../../assets/units/sc2_scv/01/portrait.png'
 import medic from '../../../assets/units/medic/01/portrait.png'
+import mirrorArmor from '../../../assets/units/sc2_marauder/01/mirror-armor.png'
 import push from '../../../assets/units/firebat/07/push.png'
 import move from '../../../assets/hud/19/icons/move.png'
 import stop from '../../../assets/hud/19/icons/stop.png'
@@ -23,6 +24,7 @@ import {sc2Icons, sc2Wireframes} from '../sc2/icons.ts'
 
 const images: Record<string, string> = {
   worker, striker, ranger, firebat, marine, medic, push,
+  marauder_mirror_armor: mirrorArmor,
   move, stop, advance, hold, army, center, captain, cancel, clear: cancel, rally, harvest,
 }
 

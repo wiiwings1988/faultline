@@ -5,7 +5,6 @@
     "ranger": {"missing": "旧训练场游隼战车没有自有中英文录音，voiceBank 和按需语音包清单都没有对应条目。"},
 
     "sc2_mule": "mule",
-    "sc2_marauder": "marauder",
     "sc2_ghost": "ghost",
     "sc2_hellion": "hellion",
     "sc2_hellbat": "hellbat",
@@ -50,7 +49,7 @@
     "sc2_zealot": "zealot",
     "sc2_stalker": "stalker",
     "sc2_sentry": "sentry",
-    "sc2_adept": {"missing": "使徒可从星灵传送门生产。三族占位资源工具登记了 adept 检索名，但当前 SC2_VOICE_PACKS 中英文清单均缺该单位的语音模块。"},
+    "sc2_adept": "adept",
     "sc2_high_templar": "high_templar",
     "sc2_dark_templar": "dark_templar",
     "sc2_archon": "archon",

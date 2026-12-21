@@ -1,6 +1,6 @@
 // Logical 5-tier asset pack planner + 3-Level Predictive Tech-Tree Stream Director.
-// Default mode is 'stream' (Silky-Smooth Mip-Streaming + Predictive Tech-Tree Prefetch);
-// 'full' (Upfront Full Faction Preload) remains selectable in Settings.
+// Default mode is 'full' (Upfront Participating-Faction Preload + Full First-Frame Reveal);
+// 'stream' (Early Entry + Background Tech-Tree Prefetch) remains selectable in Settings.
 import type {
   AiProfile, DebugInfantry, Frame, MapId, RosterMode, Sc2Race, Scenario, SkinMode, VoiceLang,
 } from '../domain/shared.ts'
@@ -9,7 +9,7 @@ import {runtimeAssetLoader} from './chunk-loader.ts'
 export type AssetLoadMode = 'stream' | 'full'
 export type AuthoredUnitKey = 'firebat' | 'marine' | 'scv' | 'medic' | 'reaper'
 
-const LOAD_MODE_STORAGE_KEY = 'sc3.assetLoadMode.v2'
+const LOAD_MODE_STORAGE_KEY = 'sc3.assetLoadMode.v3'
 
 export function readStoredAssetLoadMode(urlOverride?: string | null): AssetLoadMode {
   if (urlOverride === 'stream' || urlOverride === 'full') return urlOverride
@@ -17,7 +17,7 @@ export function readStoredAssetLoadMode(urlOverride?: string | null): AssetLoadM
     const saved = localStorage.getItem(LOAD_MODE_STORAGE_KEY)
     if (saved === 'stream' || saved === 'full') return saved
   } catch { /* restricted storage */ }
-  return 'stream'
+  return 'full'
 }
 
 export function writeStoredAssetLoadMode(mode: AssetLoadMode): void {
@@ -92,7 +92,15 @@ const PROTOSS_PACK_PATTERN = /(?:model|placement|voice-(?:zh|en))-(?:nexus|pylon
 const STORYMODE_HERO_PATTERN = /model-sm(?:_|x\d_)/i
 
 function classifyPackRace(file: string): Sc2Race | 'common' | 'ignore' {
-  if (STORYMODE_HERO_PATTERN.test(file) || file.includes('faultline-03-diorama')) return 'ignore'
+  if (
+    STORYMODE_HERO_PATTERN.test(file) ||
+    file.includes('faultline-03-diorama') ||
+    file === 'presentation/sc2/packs/sfx-ambience.js' ||
+    file.startsWith('presentation/sc2/packs/music-') ||
+    file.startsWith('presentation/sc2/packs/advisor-')
+  ) {
+    return 'ignore'
+  }
   if (ZERG_PACK_PATTERN.test(file)) return 'zerg'
   if (PROTOSS_PACK_PATTERN.test(file)) return 'protoss'
   if (file.startsWith('presentation/sc2/packs/model-mineral_field') ||
@@ -185,6 +193,10 @@ export function resolveMatchAssetPlan(input: MatchPlanInput): MatchAssetPlan {
   } else {
     for (const race of races) {
       if (race === 'terran') {
+        if (input.previewDrop === 'sc2_marauder') {
+          addOpeningSc2Model('marauder')
+          if (input.skinMode === 'custom') playable.add('presentation/sc2/packs/model-marauder-01b3.js')
+        }
         for (const mk of ['command_center', 'supply_depot', 'barracks', 'terran_build', 'carry_gas_terran']) {
           addOpeningSc2Model(mk)
         }
@@ -255,21 +267,30 @@ export function resolveMatchAssetPlan(input: MatchPlanInput): MatchAssetPlan {
   if (optimalAuthored.size > 0) liveMeshWave.add('presentation/models/human-enamel-hd.js')
   liveMeshWave.add('presentation/sc2/packs/vfx-terran.js')
   liveMeshWave.add('presentation/sc2/packs/sfx-terran.js')
+  liveMeshWave.add('presentation/sc2/packs/sfx-abilities.js')
   liveMeshWave.add('presentation/sc2/packs/building-splats.js')
 
   const optimal = new Set<string>(liveMeshWave)
+  if (input.scenario === 'sc2') {
+    optimal.add(`presentation/sc2/packs/advisor-${input.voiceLang}-${input.playerRace}.js`)
+  }
   const {allLazyFiles} = runtimeAssetLoader.getCacheSummary()
   const wrongVoicePrefix = `presentation/sc2/packs/voice-${input.voiceLang === 'zh' ? 'en' : 'zh'}-`
+  const wrongAdvisorPrefix = `presentation/sc2/packs/advisor-${input.voiceLang === 'zh' ? 'en' : 'zh'}-`
 
   if (input.scenario === 'sc2') {
     for (const file of allLazyFiles) {
-      if (file.startsWith(wrongVoicePrefix)) continue
+      if (file.startsWith(wrongVoicePrefix) || file.startsWith(wrongAdvisorPrefix)) continue
       if (file.startsWith('presentation/effects/packs/')) {
+        if (input.quickSandbox) continue
+        if (file.includes('flipbooks-bio-') && !racesSet.has('zerg')) continue
+        if (file.includes('flipbooks-plasma-') && !racesSet.has('protoss')) continue
         optimal.add(file)
         continue
       }
       if (file.startsWith('presentation/sc2/packs/shared-tex-')) {
-        if (!input.quickSandbox) optimal.add(file)
+        // Exact model-referenced shared-tex-* packs are loaded & awaited via `awaitAllPendingHdPacks()`
+        // instead of blindly pulling all 342 packs across non-participating races and StoryMode rigs.
         continue
       }
       const cls = classifyPackRace(file)
@@ -321,13 +342,14 @@ export function resolveLobbyIdlePrefetchTargets(
 export function resolveFullClientTargets(voiceLang: VoiceLang): readonly string[] {
   const {allLazyFiles} = runtimeAssetLoader.getCacheSummary()
   const wrongVoicePrefix = `presentation/sc2/packs/voice-${voiceLang === 'zh' ? 'en' : 'zh'}-`
+  const wrongAdvisorPrefix = `presentation/sc2/packs/advisor-${voiceLang === 'zh' ? 'en' : 'zh'}-`
   const targets = new Set<string>(BATTLE_CORE_TARGETS)
   for (const key of Object.keys(AUTHORED_PACK_BY_KEY) as AuthoredUnitKey[]) {
     targets.add(AUTHORED_PACK_BY_KEY[key])
   }
   targets.add('presentation/models/human-enamel-hd.js')
   for (const file of allLazyFiles) {
-    if (file.startsWith(wrongVoicePrefix)) continue
+    if (file.startsWith(wrongVoicePrefix) || file.startsWith(wrongAdvisorPrefix)) continue
     targets.add(file)
   }
   return filterExisting(targets)

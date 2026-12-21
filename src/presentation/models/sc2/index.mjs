@@ -15,9 +15,21 @@ import {SC2_MODEL_PACKS, SC2_PLACEMENT_MODELS} from '../../sc2/manifest.ts'
 import {parseSc2Gltf, pumpHdTextureSwaps} from '../../sc2/shared-textures.ts'
 import {RENDER_ORDER} from '../../render-order.mjs'
 import {Remains} from '../../effects/remains.mjs'
-import {Sc2VfxRuntime} from '../../sc2/vfx-runtime.mjs'
+import {Sc2VfxRuntime, isBiologicalKind} from '../../sc2/vfx-runtime.mjs'
+import {
+  disposeAuthenticShrapnelCache,
+  extractAuthenticShrapnelSpec,
+  hasCachedShrapnelSpec,
+  measureDeathClipBurstSec,
+  mountAuthenticDeathShrapnel,
+} from './death-shrapnel.mjs'
 import {marineRecoilPoseAge} from '../marine/flash.mjs'
+import {MirrorShoulders} from '../marauder/mirror-shoulders.mjs'
+import {MarauderField} from '../marauder/field.mjs'
+import {MarauderWeight} from '../marauder/weight.mjs'
+import {selectMarauderDeath} from '../marauder/death.mjs'
 import {buildMineralHostRockOutcrop} from './mineral-outcrop.mjs'
+import {buildProtossWarpRig} from './protoss-warp.mjs'
 
 const TEAM_COLORS = [
   new T.Color().setRGB(0.015, 0.082, 0.52, T.LinearSRGBColorSpace), // Team 0 Deep Royal Cobalt (matches Marine-12-B2)
@@ -460,25 +472,33 @@ function collectGltfTextures(scene) {
 function createSc2DissolveDepthMaterial(dissolveState) {
   const {spec, params, tex} = dissolveState
   const uvSnip = buildDissolveUvSnippets(spec)
-  const depth = new T.MeshDepthMaterial({depthPacking: T.RGBADepthPacking})
+  const wreckCoverage = {value: 1}
+  const depth = new T.MeshDepthMaterial({depthPacking: T.RGBADepthPacking, alphaHash: true})
+  depth.userData.wreckCoverage = wreckCoverage
   depth.onBeforeCompile = shader => {
     shader.uniforms.uSc2DissolveMap = {value: tex}
     shader.uniforms.uSc2DissolveParams = params
+    shader.uniforms.wreckCoverage = wreckCoverage
     shader.vertexShader = uvSnip.decl + shader.vertexShader.replace(
       '#include <uv_vertex>',
       `#include <uv_vertex>\n${uvSnip.calc}`,
     )
     shader.fragmentShader =
-      'uniform sampler2D uSc2DissolveMap;\nuniform vec3 uSc2DissolveParams;\nvarying vec2 vSc2DissolveUv;\n' +
-      shader.fragmentShader.replace(
-        'void main() {',
-        `void main() {
+      'uniform sampler2D uSc2DissolveMap;\nuniform vec3 uSc2DissolveParams;\nuniform float wreckCoverage;\nvarying vec2 vSc2DissolveUv;\n' +
+      shader.fragmentShader
+        .replace(
+          'void main() {',
+          `void main() {
         float sc2DMask = texture2D(uSc2DissolveMap, vSc2DissolveUv).r;
         float sc2DA = sc2DMask * uSc2DissolveParams.y + uSc2DissolveParams.x;
         if (sc2DA < uSc2DissolveParams.z) discard;`,
-      )
+        )
+        .replace(
+          '#include <alphahash_fragment>',
+          'diffuseColor.a *= wreckCoverage;\n#include <alphahash_fragment>',
+        )
   }
-  depth.customProgramCacheKey = () => `sc2-dissolve-depth-${uvSnip.key}`
+  depth.customProgramCacheKey = () => `sc2-dissolve-depth-v2-${uvSnip.key}`
   return depth
 }
 
@@ -757,7 +777,7 @@ function compileTeamMaterial(sourceMat, team, cloaked = false, kind = '') {
       shader.fragmentShader = frag
     }
     mat.customProgramCacheKey = () =>
-      `sc2-team-pbr5-${applyTeamTint ? team : 'nt'}-${isZerg ? 'z' : (isProtoss ? 'p' : 't')}-${isStructure ? 'st' : 'u'}-${isCrystal ? 'cr' : 'nc'}-${decalKind || 'nd'}-${evioLayer ? 'ev' : 'noev'}-${uvSnip ? uvSnip.key : 'nodis'}`
+      `sc2-team-pbr5-${applyTeamTint ? 'tm' : 'nt'}-${isZerg ? 'z' : (isProtoss ? 'p' : 't')}-${isStructure ? 'st' : 'u'}-${isCrystal ? 'cr' : 'nc'}-${decalKind || 'nd'}-${evioLayer ? 'ev' : 'noev'}-${uvSnip ? uvSnip.key : 'nodis'}`
   }
   return mat
 }
@@ -910,7 +930,23 @@ function chooseClip(clips, names) {
   return null
 }
 
-function selectClipCandidates(modelKey, entity, transition = null) {
+// Marauder's side-specific ready clips only contain the waist and legs.
+// Match the upper-body breathing cycle to the side stance period. Never
+// rescale the source tracks shared with the ordinary suit.
+const marauderReady = new WeakMap()
+function marauderReadyClip(stance, clips) {
+  if (marauderReady.has(stance)) return marauderReady.get(stance)
+  const base = clips.find(c => c.name === 'Stand Ready')
+  if (!base || base === stance) return stance
+  const used = new Set(stance.tracks.map(t => t.name))
+  const upper = base.tracks.filter(t => !used.has(t.name))
+    .map(t => t.clone().scale(stance.duration / base.duration))
+  const ready = new T.AnimationClip(stance.name, stance.duration, [...stance.tracks, ...upper])
+  marauderReady.set(stance, ready)
+  return ready
+}
+
+function selectClipCandidates(modelKey, entity, transition = null, mirrorSide = null) {
   const build = entity.build ?? 1
   if (build < 0.999 && D[entity.kind]?.building && entity.kind !== 'sc2_mineral' && entity.kind !== 'sc2_geyser') {
     if (entity.started === false) {
@@ -1217,6 +1253,9 @@ function selectClipCandidates(modelKey, entity, transition = null) {
     return {key: 'walk', names: ['Walk', 'Walk A', 'Fly Walk']}
   }
   if (entity.firing) {
+    if (mirrorSide) {
+      return {key: 'attack_mirror_' + mirrorSide, names: [mirrorSide === 'left' ? 'Attack Left' : 'Attack Right']}
+    }
     if (entity.aimAir) {
       return {key: 'attack_air', names: ['Attack Superior', 'Attack', 'Attack 01', 'Attack A']}
     }
@@ -1225,6 +1264,10 @@ function selectClipCandidates(modelKey, entity, transition = null) {
   if (entity.moving) return {key: 'walk', names: ['Walk', 'Walk A', 'Fly Walk']}
   if (working) return {key: 'work', names: ['Stand Gather', 'Work', 'Stand Work', 'Gather', 'Stand']}
   // CActorUnit Abil.attack.ReadyStart -> holds rifle aimed at shoulder during weapon cooldown!
+  if (entity.combatReady && mirrorSide) {
+    const ready = mirrorSide === 'left' ? 'Stand Left Ready' : 'Stand Right Ready'
+    return {key: 'stand_mirror_' + mirrorSide, names: [ready, 'Stand Ready', 'Stand'], sideReady: true}
+  }
   if (entity.combatReady) return {key: 'stand_ready', names: ['Stand Ready', 'Stand 01', 'Stand']}
   return {key: 'stand', names: ['Stand', 'Stand 01', 'Stand Ready', 'GLstand']}
 }
@@ -1273,6 +1316,11 @@ class Sc2ActorView {
   #dying = false
   #factory = null
   #lastShielded = false
+  #mirrorShoulders = null
+  #lowBack = false
+  #suitBody = null
+  #marauderWeight = null
+  #pendingAbsorb = null
   #muzzleHolder = null
   #muzzleMixer = null
   #muzzleClips = []
@@ -1299,6 +1347,8 @@ class Sc2ActorView {
   #buildRigClips = []
   #buildRigLoopClip = null
   #buildRigLoopRemain = 0
+  #protossWarpCtrl = null
+  #wasWarpingIn = false
   #placementRig = null
   #placementRigKey = ''
   #workToolNodes = []
@@ -1318,7 +1368,9 @@ class Sc2ActorView {
   #lastFireAt = -Infinity
   #lastTimeSeconds = 0
 
-  constructor(modelKey, kind, team, resolvedGltf, assetPromise, factory, onReady, initialEntity = null) {
+  constructor(modelKey, kind, team, resolvedGltf, assetPromise, factory, onReady, initialEntity = null, lowBack = false) {
+    this.#lowBack = lowBack
+    if (lowBack) this.soles = () => this.#marauderWeight?.soles() ?? []
     this.#modelKey = modelKey
     this.#kind = kind
     this.#team = team
@@ -1361,10 +1413,12 @@ class Sc2ActorView {
     }
 
     assetPromise.then(gltf => {
-      if (this.#disposed || !gltf || this.#modelRoot) return
+      if (this.#disposed || !gltf || this.#modelRoot || (this.#dying && kind === 'sc2_marauder')) return
       this.#mount(modelKey, kind, gltf)
       onReady?.()
-    }).catch(() => {})
+    }).catch(err => {
+      if (this.#lowBack) console.error('Marauder 01B3 mount failed', err)
+    })
   }
 
   #mount(modelKey, kind, gltf) {
@@ -1444,6 +1498,14 @@ class Sc2ActorView {
       node.frustumCulled = false
     })
 
+    if (this.#lowBack) {
+      const {body, sockets} = this.#factory.marauderField.mount(cloned, getSc2EnvMap(), this.#team, this.#cloaked)
+      this.#sourceMaterials.delete(body)
+      this.#suitBody = body
+      this.#marauderWeight = new MarauderWeight(body.skeleton, SC2_SCALE)
+      this.#weaponNodes = [sockets.right, sockets.left]
+    }
+
     if (!this.#hardpointNode && (isSc2WorkerKind(kind) || kind === 'sc2_mule')) {
       const fallbackHp = new T.Group()
       fallbackHp.position.set(0, 0.42, 0.38)
@@ -1506,6 +1568,7 @@ class Sc2ActorView {
     }
     const seedForRig = this.#lastEntity ?? {id: 0, kind, build: 1, started: true, hp: D[kind]?.hp, maxHp: D[kind]?.hp}
     this.#syncBuildRig(seedForRig, 0, 0)
+    if (kind === 'sc2_marauder') this.syncMirror(seedForRig.mirrorArmor)
     this.#tryMountMuzzleLaunch()
   }
 
@@ -1553,13 +1616,20 @@ class Sc2ActorView {
     }
   }
 
+  // Only fire() advances this cursor. Posing, launch VFX and projectile
+  // origin must all query the same side, even when read more than once.
+  get #marauderSide() { return this.#weaponCursor % 2 ? 'left' : 'right' }
+
+  #weaponSocket() {
+    return this.#mirrorShoulders?.muzzles[this.#marauderSide] ??
+      (this.#weaponNodes.length ? this.#weaponNodes[this.#weaponCursor % this.#weaponNodes.length] : null)
+  }
+
   pulseMuzzle() {
     this.#tryMountMuzzleLaunch()
     if (this.#muzzleHolder) {
-      if (this.#weaponNodes.length > 1) {
-        const host = this.#weaponNodes[this.#weaponCursor % this.#weaponNodes.length]
-        if (this.#muzzleHolder.parent !== host) host.add(this.#muzzleHolder)
-      }
+      const host = this.#weaponSocket()
+      if (host && this.#muzzleHolder.parent !== host) host.add(this.#muzzleHolder)
       this.#muzzleHolder.visible = true
       this.#muzzleTimer = 0.095
       if (this.#muzzleMixer && this.#muzzleClips.length) {
@@ -1576,11 +1646,20 @@ class Sc2ActorView {
   }
 
   fire(time) {
+    if ((this.#lowBack || this.#mirrorShoulders) && this.#dying) return
     this.#weaponCursor++
     this.#lastFireAt = typeof time === 'number' ? time : this.#lastTimeSeconds
     // Pulse recoil animation back to DamagePoint frame on every actual bullet discharge
     if (this.#activeAction && this.#activeKey.startsWith('attack')) {
       this.#activeAction.time = 0
+    }
+    // Shot events precede interpolation. Evaluate the firing forearm at
+    // release before the stage samples its moving launch socket.
+    if ((this.#lowBack || this.#mirrorShoulders) && this.#mixer) {
+      this.#marauderWeight?.fire(this.#marauderSide, this.#lastFireAt)
+      this.#applyPrimaryClip({...this.#lastEntity, kind:this.#kind, mirrorArmor:!!this.#mirrorShoulders,
+        firing:true, moving:false, spell:undefined}, 0, this.#lastFireAt, false, true)
+      if (!this.#marauderWeight) this.#mixer.update(0)
     }
     this.pulseMuzzle()
   }
@@ -1596,8 +1675,9 @@ class Sc2ActorView {
   }
 
   muzzleWorld() {
-    if (this.#weaponNodes.length > 0) {
-      const node = this.#weaponNodes[this.#weaponCursor % this.#weaponNodes.length]
+    if ((this.#lowBack || this.#mirrorShoulders) && this.#dying) return null
+    const node = this.#weaponSocket()
+    if (node) {
       node.updateWorldMatrix(true, false)
       node.getWorldPosition(tmpVec)
       return {x: tmpVec.x, y: tmpVec.y, z: tmpVec.z}
@@ -1632,7 +1712,38 @@ class Sc2ActorView {
     return true
   }
 
+  absorb(time, side) {
+    if (this.#mirrorShoulders) this.#mirrorShoulders.absorb(time, side)
+    else this.#pendingAbsorb = {time, side}
+  }
+
+  syncMirror(equipped) {
+    if (this.#kind !== 'sc2_marauder' || !this.#modelRoot || this.#dying || this.#disposed) return
+    if (equipped) {
+      this.#mirrorShoulders ??= new MirrorShoulders(this.#modelRoot, getSc2EnvMap(), this.#team, false, this.#lastEntity?.id)
+      if (this.#pendingAbsorb) {
+        this.#mirrorShoulders.absorb(this.#pendingAbsorb.time, this.#pendingAbsorb.side)
+        this.#pendingAbsorb = null
+      }
+    } else if (this.#mirrorShoulders || this.#pendingAbsorb) this.#releaseMirror()
+  }
+
+  #releaseMirror() {
+    this.#pendingAbsorb = null
+    if (!this.#mirrorShoulders) return
+    const {left, right} = this.#mirrorShoulders.muzzles
+    if (this.#muzzleHolder && (this.#muzzleHolder.parent === left || this.#muzzleHolder.parent === right)) {
+      this.#muzzleHolder.visible = false
+      this.#muzzleTimer = 0
+      this.#muzzleMixer?.stopAllAction()
+      this.#weaponNodes[0].add(this.#muzzleHolder)
+    }
+    this.#mirrorShoulders.dispose()
+    this.#mirrorShoulders = null
+  }
+
   fall(event) {
+    if (event?.subject?.mirrorArmor) this.syncMirror(true)
     const cause = event?.cause ?? 'impact'
     const deathType = event?.deathType ?? (cause === 'fire' ? 'fire' : cause === 'explosive' ? 'blast' : 'normal')
     const actorData = sc2DataActorForKind(this.#kind)
@@ -1704,7 +1815,7 @@ class Sc2ActorView {
         if (this.#modelRoot) this.#modelRoot.visible = false
         if (this.#fallback) this.#fallback.visible = false
 
-        const {deathRoot, activeDissolves} = this.#factory.acquireDeathRig(
+        const {deathRoot, activeDissolves, shrapnelRig: pooledShrapnel} = this.#factory.acquireDeathRig(
           resolvedDeathKey,
           deathGltf,
           this.#team,
@@ -1712,6 +1823,13 @@ class Sc2ActorView {
         )
         deathRoot.position.y = this.#baseY
         this.root.add(deathRoot)
+        const useSuit = this.#lowBack && !!this.#factory.marauderField
+        if (useSuit) this.#factory.marauderField.mount(deathRoot, getSc2EnvMap(), this.#team, false, true)
+        if (this.#mirrorShoulders || (this.#kind === 'sc2_marauder' && event?.subject?.mirrorArmor)) {
+          this.#releaseMirror()
+          this.#mirrorShoulders = new MirrorShoulders(deathRoot, getSc2EnvMap(), this.#team, true, event?.subject?.id ?? this.#lastEntity?.id)
+          this.#mirrorShoulders.update(this.#lastTimeSeconds, false)
+        }
 
         const dClips = deathGltf.animations ?? []
         const dMixer = new T.AnimationMixer(deathRoot)
@@ -1724,11 +1842,11 @@ class Sc2ActorView {
           covAct.setEffectiveWeight(shielded ? 0 : 1)
         }
 
-        let chosen = null
-        if (deathType === 'silentkill') {
+        let chosen = useSuit ? selectMarauderDeath(dClips, deathType, event?.subject?.id) : null
+        if (!useSuit && deathType === 'silentkill') {
           chosen = chooseClip(dClips, ['Death Silentkill'])
         }
-        if (!chosen) {
+        if (!useSuit && !chosen) {
           const variants = dClips.filter(c => {
             const low = c.name.toLowerCase()
             return low !== 'cover' && (deathType === 'silentkill' || low !== 'death silentkill')
@@ -1749,12 +1867,49 @@ class Sc2ActorView {
         }
         dMixer.update(0)
 
-        // SC2 Faster plays M3 death sequences at 1.4x game speed
-        const playbackRate = 1.4
-        const maxActive = isStructure ? 4.6 : ((deathType === 'fire' || deathType === 'disintegrate') ? 3.8 : 2.8)
+        // Play authored M3 rigid-body death sequences at 1.0x real-time physics speed (3ds Max 30fps g=9.8m/s^2)
+        const playbackRate = 1.0
+        const maxActive = isStructure ? 6.2 : ((deathType === 'fire' || deathType === 'disintegrate') ? 4.4 : 4.2)
         const activeCollapseSec = Math.min(clipDur / playbackRate, maxActive)
-        const totalLife = activeCollapseSec + 1.4
+        const totalLife = activeCollapseSec + 1.5
         const seqName = chosen?.name || 'Death'
+        const isResource = this.#kind === 'sc2_mineral' || this.#kind === 'sc2_geyser'
+        const shouldBurstShrapnel = !isResource &&
+          deathType !== 'silentkill' && deathType !== 'fire' && deathType !== 'disintegrate' &&
+          deathType !== 'electrocute' && deathType !== 'eat' && deathType !== 'squish' &&
+          deathType !== 'under_construction' &&
+          (isStructure || !isBiologicalKind(this.#kind) || deathType === 'blast' || deathType === 'eviscerate' || this.#kind === 'sc2_baneling')
+        const buildingMainSec = isStructure
+          ? this.#factory.vfx.getBuildingMainDetonationSec(pickedModelKey || deathSpec?.modelKey)
+          : undefined
+        let shrapnelRig = null
+        if (shouldBurstShrapnel) {
+          if (pooledShrapnel) {
+            const effectiveBurst = buildingMainSec !== undefined
+              ? buildingMainSec
+              : measureDeathClipBurstSec(resolvedDeathKey, chosen)
+            pooledShrapnel.attach(this.root, event?.subject?.id ?? 1, effectiveBurst)
+            shrapnelRig = pooledShrapnel
+          } else {
+            const shrapnelSpec = extractAuthenticShrapnelSpec(resolvedDeathKey, deathGltf, chosen, isSc2HiddenPassMaterial)
+            shrapnelRig = shrapnelSpec
+              ? mountAuthenticDeathShrapnel({
+                  parentRoot: this.root,
+                  spec: shrapnelSpec,
+                  team: this.#team,
+                  kind: this.#kind,
+                  radius: r,
+                  isStructure,
+                  seed: event?.subject?.id ?? 1,
+                  overrideBurstSec: buildingMainSec,
+                  compileMaterial: compileTeamMaterial,
+                  surfaceHeightAt: this.#factory.surfaceHeightAt,
+                })
+              : null
+          }
+        } else if (pooledShrapnel) {
+          pooledShrapnel.dispose()
+        }
         const syncDissolves = animTime => {
           for (let i = 0; i < activeDissolves.length; i++) {
             const ds = activeDissolves[i]
@@ -1783,7 +1938,7 @@ class Sc2ActorView {
             )
           : null
 
-        const keepColors = deathType === 'fire' || deathType === 'disintegrate' || deathType === 'electrocute'
+        const keepColors = (!useSuit && deathType === 'fire') || deathType === 'disintegrate' || deathType === 'electrocute'
         return {
           skin: this.root,
           fullSequence: true,
@@ -1803,6 +1958,7 @@ class Sc2ActorView {
             if (act) act.time = animTime
             dMixer.update(0)
             if (activeDissolves.length) syncDissolves(animTime)
+            shrapnelRig?.update(age)
             this.#deathExtra?.update(age, totalLife)
             if (this.#groundSplat) {
               this.#groundSplat.visible = true
@@ -1877,8 +2033,8 @@ class Sc2ActorView {
     act.setLoop(T.LoopOnce, 1)
     act.clampWhenFinished = true
     act.play()
-    const dur = Math.max(0.2, deathClip.duration / 1.4)
-    const totalLife = dur + 1.2
+    const dur = Math.max(0.2, deathClip.duration)
+    const totalLife = dur + 1.4
     return {
       skin: this.root,
       fullSequence: true,
@@ -1891,7 +2047,7 @@ class Sc2ActorView {
       origin: new T.Vector3(0, 1.2, 0),
       contact: new T.Vector3(0, 0.05, 0),
       update: age => {
-        act.time = Math.min(age * 1.4, deathClip.duration)
+        act.time = Math.min(age, deathClip.duration)
         this.#mixer.update(0)
         if (this.#groundSplat) {
           this.#groundSplat.visible = true
@@ -1904,6 +2060,15 @@ class Sc2ActorView {
   #setCloaked(cloaked) {
     if (this.#cloaked === cloaked || !this.#modelRoot) return
     this.#cloaked = cloaked
+    if (this.#suitBody) {
+      const body = this.#suitBody
+      body.material.transparent = cloaked
+      body.material.opacity = cloaked ? .36 : 1
+      body.material.depthWrite = !cloaked
+      body.material.needsUpdate = true
+      body.castShadow = !cloaked
+      body.renderOrder = cloaked ? RENDER_ORDER.MODEL_TRANSPARENT : RENDER_ORDER.OPAQUE_WORLD
+    }
     this.#modelRoot.traverse(node => {
       if (!node.isMesh) return
       const orig = this.#sourceMaterials.get(node)
@@ -1967,9 +2132,6 @@ class Sc2ActorView {
 
       node.material = Array.isArray(orig) ? orig.map(buildMat) : buildMat(orig)
       const firstMat = Array.isArray(node.material) ? node.material[0] : node.material
-      if (kind === 'sc2_mineral' && !primaryCrystalMat && firstMat) {
-        primaryCrystalMat = firstMat
-      }
       node.renderOrder = firstMat?.transparent ? RENDER_ORDER.MODEL_TRANSPARENT : RENDER_ORDER.OPAQUE_WORLD
       node.castShadow = mode === 'none' && !this.#cloaked && !firstMat?.transparent
     })
@@ -2192,17 +2354,23 @@ class Sc2ActorView {
 
   #disposeBuildRig() {
     if (!this.#buildRigHolder) return
+    if (this.#protossWarpCtrl) {
+      this.#protossWarpCtrl.dispose()
+      this.#protossWarpCtrl = null
+    }
     this.#buildRigMixer?.stopAllAction()
     this.#buildRigMixer = null
     this.#buildRigAction = null
     this.#buildRigClips = []
     this.#buildRigLoopClip = null
     this.#buildRigLoopRemain = 0
-    this.#buildRigHolder.traverse(node => {
-      if (!node.isMesh) return
-      if (Array.isArray(node.material)) node.material.forEach(m => m?.dispose())
-      else node.material?.dispose()
-    })
+    if (this.#buildRigKey !== 'protoss_build') {
+      this.#buildRigHolder.traverse(node => {
+        if (!node.isMesh) return
+        if (Array.isArray(node.material)) node.material.forEach(m => m?.dispose())
+        else node.material?.dispose()
+      })
+    }
     this.#buildRigHolder.removeFromParent()
     this.#buildRigHolder = null
     this.#buildRigKey = ''
@@ -2217,6 +2385,7 @@ class Sc2ActorView {
     const unstarted = build < 0.999 && entity.started === false
 
     if (unstarted) {
+      this.#wasWarpingIn = false
       if (this.#buildRigHolder) this.#disposeBuildRig()
       const holo = this.#ensurePlacementRig()
       if (holo) {
@@ -2233,6 +2402,16 @@ class Sc2ActorView {
     }
 
     if (build >= 0.999) {
+      if (this.#wasWarpingIn && isSc2ProtossKind(this.#kind)) {
+        this.#wasWarpingIn = false
+        const sceneRoot = this.root.parent?.parent
+        if (sceneRoot) {
+          const wx = this.root.parent?.position?.x ?? this.root.position.x
+          const wy = (this.root.parent?.position?.y ?? 0) + this.root.position.y
+          const wz = this.root.parent?.position?.z ?? this.root.position.z
+          this.#factory.vfx.emitProtossWarpComplete(sceneRoot, wx, wy, wz, D[this.#kind]?.r ?? 32, entity.id || 1, timeSeconds)
+        }
+      }
       if (this.#placementRig) this.#disposePlacementRig()
       if (this.#buildRigHolder) this.#disposeBuildRig()
       this.#setGhostMode('none', 1)
@@ -2269,27 +2448,43 @@ class Sc2ActorView {
         this.#modelRoot.scale.setScalar(SC2_SCALE)
       }
     } else if (wantedRig === 'protoss_build') {
-      if (build < 0.15) {
+      this.#wasWarpingIn = true
+      // Authentic SC2 Protoss warp-in: pure psionic singularity & warp sphere during 0..86% (no miniature building inside!);
+      // during 86..100% (`Stand Build End` collapse), materialize the finished structure at 100% full architectural scale!
+      if (build < 0.86) {
         if (this.#placementRig) this.#disposePlacementRig()
+        this.#setGhostMode('none', 1)
         if (this.#modelRoot) this.#modelRoot.visible = false
-      } else {
-        const warpProgress = T.MathUtils.clamp((build - 0.15) / 0.85, 0, 1)
+      } else if (build < 0.945) {
+        const matProgress = T.MathUtils.clamp((build - 0.86) / 0.085, 0, 1)
         const holo = this.#ensurePlacementRig()
         if (holo) {
           if (this.#modelRoot) this.#modelRoot.visible = false
           holo.update({
             timeSeconds,
             dt,
-            opacity: 0.28 + 0.66 * warpProgress,
+            opacity: 0.24 + 0.72 * matProgress,
             invalid: false,
-            scaleRatio: 0.44 + 0.56 * warpProgress,
+            scaleRatio: 1.0,
           })
         } else {
-          this.#setGhostMode('protoss_warp', 0.18 + 0.70 * warpProgress)
+          this.#setGhostMode('protoss_warp', 0.28 + 0.62 * matProgress)
           if (this.#modelRoot) {
             this.#modelRoot.visible = true
-            this.#modelRoot.scale.setScalar(SC2_SCALE * (0.42 + 0.58 * warpProgress))
+            this.#modelRoot.scale.setScalar(SC2_SCALE)
           }
+        }
+      } else {
+        if (this.#placementRig) this.#disposePlacementRig()
+        const settle = T.MathUtils.clamp((build - 0.945) / 0.054, 0, 1)
+        if (settle < 0.85) {
+          this.#setGhostMode('protoss_warp', 0.76 + 0.24 * settle)
+        } else {
+          this.#setGhostMode('none', 1)
+        }
+        if (this.#modelRoot) {
+          this.#modelRoot.visible = true
+          this.#modelRoot.scale.setScalar(SC2_SCALE)
         }
       }
     }
@@ -2303,40 +2498,52 @@ class Sc2ActorView {
       this.#disposeBuildRig()
       const rig = SkeletonUtils.clone(gltf.scene)
       const r = D[this.#kind]?.r ?? 48
-      const refR = wantedRig === 'protoss_build' ? 40 : 56
-      rig.scale.setScalar(SC2_SCALE * Math.max(0.48, r / refR))
-      rig.traverse(node => {
-        if (!node.isMesh) return
-        const orig = node.material
-        if (isSc2HiddenPassMaterial(orig)) {
-          node.visible = false
-          node.castShadow = false
-          node.receiveShadow = false
-          return
-        }
-        const cloneMat = m => {
-          const c = compileTeamMaterial(m, this.#team, false, this.#kind)
-          if (wantedRig === 'protoss_build') {
-            c.transparent = true
-            c.depthWrite = false
-            c.blending = T.AdditiveBlending
-            c.side = T.DoubleSide
-            if (c.emissiveMap && !c.map) c.map = c.emissiveMap
+      const refR = wantedRig === 'protoss_build' ? 38 : 56
+      rig.scale.setScalar(SC2_SCALE * Math.max(0.52, r / refR))
+      if (wantedRig === 'protoss_build') {
+        this.#protossWarpCtrl = buildProtossWarpRig(rig, gltf.animations ?? [])
+        this.root.add(rig)
+        this.#buildRigHolder = rig
+        this.#buildRigKey = wantedRig
+        this.#buildRigClips = []
+        this.#buildRigMixer = null
+      } else {
+        rig.traverse(node => {
+          if (!node.isMesh) return
+          const orig = node.material
+          if (isSc2HiddenPassMaterial(orig)) {
+            node.visible = false
+            node.castShadow = false
+            node.receiveShadow = false
+            return
           }
-          return c
+          const cloneMat = m => compileTeamMaterial(m, this.#team, false, this.#kind)
+          node.material = Array.isArray(orig) ? orig.map(cloneMat) : cloneMat(orig)
+          node.castShadow = !node.material.transparent
+          node.receiveShadow = true
+          node.frustumCulled = false
+        })
+        this.root.add(rig)
+        this.#buildRigHolder = rig
+        this.#buildRigKey = wantedRig
+        this.#buildRigClips = gltf.animations ?? []
+        if (this.#buildRigClips.length) {
+          this.#buildRigMixer = new T.AnimationMixer(rig)
         }
-        node.material = Array.isArray(orig) ? orig.map(cloneMat) : cloneMat(orig)
-        node.castShadow = wantedRig !== 'protoss_build' && !node.material.transparent
-        node.receiveShadow = wantedRig !== 'protoss_build'
-        node.frustumCulled = false
-      })
-      this.root.add(rig)
-      this.#buildRigHolder = rig
-      this.#buildRigKey = wantedRig
-      this.#buildRigClips = gltf.animations ?? []
-      if (this.#buildRigClips.length) {
-        this.#buildRigMixer = new T.AnimationMixer(rig)
       }
+    }
+
+    if (wantedRig === 'protoss_build' && this.#protossWarpCtrl) {
+      this.#protossWarpCtrl.update({
+        build,
+        dt: entity.halted ? 0 : dt,
+        timeSeconds,
+        entityId: entity.id,
+        root: this.root,
+        vfx: this.#factory.vfx,
+        radius: D[this.#kind]?.r ?? 36,
+      })
+      return
     }
 
     if (this.#buildRigMixer && this.#buildRigClips.length) {
@@ -2410,6 +2617,7 @@ class Sc2ActorView {
 
   #applyPrimaryClip(entity, dt, timeSeconds, hasCombatShield = false, forceInstant = false) {
     if (!this.#mixer || !this.#clips.length) return
+    this.#marauderWeight?.restore()
     const shielded = entity.shielded !== undefined ? entity.shielded : hasCombatShield
     this.#lastShielded = shielded
     if (this.#coverAction) {
@@ -2431,7 +2639,13 @@ class Sc2ActorView {
     this.#wasWorking = nowWorking
     if (!forceInstant) this.#justMorphedFrom = ''
 
-    let wanted = selectClipCandidates(this.#modelKey, entity, transition)
+    const mirrorSide = this.#modelKey === 'marauder' && (this.#lowBack || entity.mirrorArmor) ? this.#marauderSide : null
+    let wanted = selectClipCandidates(this.#modelKey, entity, transition, mirrorSide)
+    // The authored 01B3 pass supplies locomotion after the mixer. Sample a
+    // neutral pose for the untouched joints, never the legacy running legs.
+    if (this.#marauderWeight && wanted.key === 'walk') {
+      wanted = {key:'walk', names:['Stand'], freezeStart:true}
+    }
 
     // Out-of-combat CUnit.Fidget: desynchronize Stand breathing across squads and periodically play Fidget / Stand 01
     if (wanted.key === 'stand' && !D[entity.kind]?.building) {
@@ -2476,7 +2690,8 @@ class Sc2ActorView {
       this.#activeKey = wanted.key
       this.#stageLoopClip = null
       this.#stageLoopRemain = 0
-      const clip = wanted.names.length ? chooseClip(this.#clips, wanted.names) : null
+      let clip = wanted.names.length ? chooseClip(this.#clips, wanted.names) : null
+      if (clip && wanted.sideReady) clip = marauderReadyClip(clip, this.#clips)
       if (clip) {
         const loopClip = wanted.loopNames ? chooseClip(this.#clips, wanted.loopNames) : null
         const playOnce = Boolean(wanted.once) || Boolean(loopClip && loopClip !== clip)
@@ -2601,7 +2816,11 @@ class Sc2ActorView {
       this.#mixer.update(0)
     } else if (dt > 0) {
       this.#mixer.update(dt * rate)
+    } else if (this.#marauderWeight && forceInstant) {
+      // Sample the actual launch frame before applying the two-gun brace.
+      this.#mixer.update(0)
     }
+    this.#marauderWeight?.apply(entity, timeSeconds, this.#activeKey, this.#activeAction, forceInstant)
   }
 
   update(entity, timeSeconds, _windAt, hasCombatShield = false) {
@@ -2664,11 +2883,14 @@ class Sc2ActorView {
 
     this.#ensureGroundSplat(entity)
     if (this.#groundSplat) {
-      const showSplat = !this.#dying && entity.started !== false && !entity.flying && !entity.uprooted
+      const b = T.MathUtils.clamp(entity.build ?? 1, 0, 1)
+      const isProtBuild = isSc2ProtossKind(this.#kind)
+      const showSplat = !this.#dying && entity.started !== false && !entity.flying && !entity.uprooted && (!isProtBuild || b >= 0.86)
       this.#groundSplat.visible = showSplat
       if (showSplat) {
-        const b = T.MathUtils.clamp(entity.build ?? 1, 0, 1)
-        this.#groundSplat.material.opacity = 0.38 + 0.62 * b
+        this.#groundSplat.material.opacity = isProtBuild
+          ? T.MathUtils.smoothstep(b, 0.86, 1.0)
+          : 0.38 + 0.62 * b
       }
     }
 
@@ -2676,6 +2898,10 @@ class Sc2ActorView {
     // Pose #modelRoot atomically BEFORE #syncBuildRig toggles visibility/ghost state!
     this.#applyPrimaryClip(entity, dt, timeSeconds, hasCombatShield, false)
     this.#syncBuildRig(entity, dt, timeSeconds)
+    if (this.#kind === 'sc2_marauder') {
+      this.syncMirror(entity.mirrorArmor)
+      this.#mirrorShoulders?.update(timeSeconds, this.#cloaked)
+    }
 
     if (this.#muzzleHolder && this.#muzzleTimer > 0) {
       this.#muzzleTimer -= dt
@@ -2702,6 +2928,8 @@ class Sc2ActorView {
 
   dispose() {
     this.#disposed = true
+    this.#marauderWeight = null
+    this.#releaseMirror()
     this.#disposeCarryPod()
     this.#disposePlacementRig()
     this.#disposeBuildRig()
@@ -2774,14 +3002,46 @@ export class Sc2ModelFactory {
   #queuedDeathJobs = new Set()
   #compilingDeathJob = false
   #liveShaderQueue = []
+  #warmShoulders = null
+  #fieldJob = null
+  marauderField = null
   #queuedLiveShaders = new Set()
   #compilingLiveShader = false
   #readyDeathPool = new Map()
+  #pinnedDeathRemains = new Map()
+  #pinnedProtossWarp = null
   #envMapUploaded = false
 
-  constructor(chunkLoader) {
+  constructor(chunkLoader, surfaceHeightAt = null) {
     this.#loader = chunkLoader
+    this.surfaceHeightAt = surfaceHeightAt
     this.vfx = new Sc2VfxRuntime(chunkLoader, this)
+  }
+
+  /** Return the 1.0x M3 shatter delay (seconds) for a unit's death clip so VFX & model shatter fire as one single wave. */
+  getUnitDeathBurstDelay(kind, seed = 0, deathType = 'normal') {
+    const actorData = sc2DataActorForKind(kind)
+    if (!actorData?.deaths) return 0
+    const deathKey = DEATH_TYPE_TO_ACTOR_KEY[deathType] ?? 'Normal'
+    const deathSpec = actorData.deaths[deathKey] ?? actorData.deaths.Normal
+    const varKeys = deathSpec?.variationModelKeys?.length
+      ? deathSpec.variationModelKeys
+      : (deathSpec?.modelKey ? [deathSpec.modelKey] : [])
+    const pickedModelKey = varKeys.length ? varKeys[Math.abs(seed | 0) % varKeys.length] : null
+    const resolvedDeathKey = (pickedModelKey && this.getResolvedGltf(pickedModelKey))
+      ? pickedModelKey
+      : (deathSpec?.modelKey ?? null)
+    const deathGltf = resolvedDeathKey ? this.getResolvedGltf(resolvedDeathKey) : null
+    if (!deathGltf?.animations?.length) return 0
+    const dClips = deathGltf.animations
+    const variants = dClips.filter(c => {
+      const low = c.name.toLowerCase()
+      return low !== 'cover' && (deathType === 'silentkill' || low !== 'death silentkill')
+    })
+    const chosen = variants.length
+      ? variants[Math.abs(seed | 0) % variants.length]
+      : (dClips.find(c => c.name.toLowerCase() !== 'cover') ?? null)
+    return measureDeathClipBurstSec(resolvedDeathKey, chosen)
   }
 
   loadBuildingSplats() {
@@ -2829,6 +3089,18 @@ export class Sc2ModelFactory {
     return this.#resolved.get(modelKey) ?? null
   }
 
+  loadMarauderField() {
+    this.#fieldJob ??= MarauderField.load(this.#loader, () => { this.revision++ }).then(field => {
+      this.marauderField = field
+      this.revision++
+      return field
+    }).catch(err => {
+      this.#fieldJob = null
+      throw err
+    })
+    return this.#fieldJob
+  }
+
   loadGltf(modelKey, lane = 'live') {
     if (this.#cache.has(modelKey)) return this.#cache.get(modelKey)
     const info = SC2_MODEL_PACKS[modelKey]
@@ -2853,7 +3125,27 @@ export class Sc2ModelFactory {
     return promise
   }
 
-  #buildCompiledDeathRig(deathGltf, team, kind) {
+  #pickDefaultDeathClip(deathGltf) {
+    const dClips = deathGltf?.animations ?? []
+    return (
+      dClips.find(c => {
+        const low = c.name.toLowerCase()
+        return low !== 'cover' && low !== 'death silentkill'
+      }) ??
+      dClips.find(c => c.name.toLowerCase() !== 'cover') ??
+      null
+    )
+  }
+
+  #kindCanBurstShrapnel(kind) {
+    const isResource = kind === 'sc2_mineral' || kind === 'sc2_geyser'
+    if (isResource) return false
+    const isStructure = Boolean(D[kind]?.building)
+    if (isStructure || !isBiologicalKind(kind) || kind === 'sc2_baneling') return true
+    return Boolean(sc2DataActorForKind(kind)?.deaths?.Blast)
+  }
+
+  #buildCompiledDeathRig(modelKey, deathGltf, team, kind) {
     const deathRoot = SkeletonUtils.clone(deathGltf.scene)
     deathRoot.scale.setScalar(SC2_SCALE)
     const activeDissolves = []
@@ -2884,7 +3176,27 @@ export class Sc2ModelFactory {
         }
       }
     })
-    return {deathRoot, activeDissolves, warmRemains: null}
+
+    let shrapnelRig = null
+    if (modelKey && this.#kindCanBurstShrapnel(kind)) {
+      const defaultClip = this.#pickDefaultDeathClip(deathGltf)
+      const spec = extractAuthenticShrapnelSpec(modelKey, deathGltf, defaultClip, isSc2HiddenPassMaterial)
+      if (spec?.templates?.length) {
+        const isStructure = Boolean(D[kind]?.building)
+        shrapnelRig = mountAuthenticDeathShrapnel({
+          parentRoot: null,
+          spec,
+          team,
+          kind,
+          radius: D[kind]?.r ?? 22,
+          isStructure,
+          seed: 1,
+          compileMaterial: compileTeamMaterial,
+          surfaceHeightAt: this.surfaceHeightAt,
+        })
+      }
+    }
+    return {deathRoot, activeDissolves, shrapnelRig}
   }
 
   #enqueueGltfTextures(modelKey, gltf) {
@@ -2911,21 +3223,15 @@ export class Sc2ModelFactory {
     const pool = this.#readyDeathPool.get(jobKey)
     if (pool && pool.length > 0) {
       const rig = pool.pop()
-      if (rig.warmRemains) {
-        const wr = rig.warmRemains
-        rig.warmRemains = null
-        // Defer disposing prewarm Remains materials until Casualty's Remains has bound & incremented WebGLProgram refcount
-        setTimeout(() => wr.dispose(), 250)
-      }
       // Replenish 1 pre-cloned rig in the background for subsequent deaths of this unit kind
       this.#enqueueDeathPrecompile(modelKey, team, kind, true)
       return rig
     }
-    return this.#buildCompiledDeathRig(deathGltf, team, kind)
+    return this.#buildCompiledDeathRig(modelKey, deathGltf, team, kind)
   }
 
   /** Amortized idle GPU texture upload + parallel KHR_parallel_shader_compile prewarming for live, VFX & death models. */
-  pumpGpuPrewarm(renderer, stageScene, stageCamera, frameDtMs = 16) {
+  pumpGpuPrewarm(renderer, stageScene, stageCamera, frameDtMs = 16, fieldTarget = null) {
     if (!renderer) return
     if (!this.#envMapUploaded) {
       this.#envMapUploaded = true
@@ -2935,7 +3241,7 @@ export class Sc2ModelFactory {
     // 1. Frame-budgeted Mip-0 -> HD WebP texture swap (max 1 HD upload/frame, yields on heavy >24ms combat spikes)
     pumpHdTextureSwaps(renderer, frameDtMs, 1)
 
-    this.vfx.pumpGpuPrewarm(renderer, frameDtMs > 22 ? 1 : 2)
+    this.vfx.pumpGpuPrewarm(renderer, frameDtMs > 22 ? 1 : 2, fieldTarget)
 
     let texUploaded = 0
     const texBudget = frameDtMs > 22 ? 1 : 2
@@ -2954,42 +3260,73 @@ export class Sc2ModelFactory {
       const gltf = modelKey ? this.getResolvedGltf(modelKey) : null
       if (gltf?.scene && gltfHasVisibleMesh(gltf.scene)) {
         const clone = SkeletonUtils.clone(gltf.scene)
-        const inferredKind = 'sc2_' + modelKey
         const tempMats = []
-        clone.traverse(node => {
-          if (!node.isMesh) return
-          if (isSc2HiddenPassMaterial(node.material)) {
-            node.visible = false
-            return
+        if (modelKey === 'protoss_build') {
+          const warpCtrl = buildProtossWarpRig(clone, gltf.animations ?? [])
+          if (!this.#pinnedProtossWarp) {
+            this.#pinnedProtossWarp = warpCtrl
+          } else {
+            tempMats.push(...warpCtrl.ownedMats)
           }
-          const compiled = Array.isArray(node.material)
-            ? node.material.map(m => compileTeamMaterial(m, 0, false, inferredKind))
-            : compileTeamMaterial(node.material, 0, false, inferredKind)
-          node.material = compiled
-          if (Array.isArray(compiled)) tempMats.push(...compiled)
-          else if (compiled) tempMats.push(compiled)
-        })
+        } else {
+          const inferredKind = 'sc2_' + modelKey
+          clone.traverse(node => {
+            if (!node.isMesh) return
+            if (isSc2HiddenPassMaterial(node.material)) {
+              node.visible = false
+              return
+            }
+            const compiled = Array.isArray(node.material)
+              ? node.material.map(m => compileTeamMaterial(m, 0, false, inferredKind))
+              : compileTeamMaterial(node.material, 0, false, inferredKind)
+            node.material = compiled
+            if (Array.isArray(compiled)) tempMats.push(...compiled)
+            else if (compiled) tempMats.push(compiled)
+          })
+          const primeMercury = modelKey === 'marauder' && !this.#warmShoulders
+          if (primeMercury) {
+            if (this.marauderField) {
+              const {body} = this.marauderField.mount(clone, getSc2EnvMap(), 0)
+              tempMats.push(body.material)
+            }
+            this.#warmShoulders = new MirrorShoulders(clone, getSc2EnvMap(), 0)
+          }
+        }
         this.#compilingLiveShader = true
         const doneLive = () => {
           for (const m of tempMats) m?.dispose()
           this.#compilingLiveShader = false
         }
-        if (typeof renderer.compileAsync === 'function') {
-          renderer.compileAsync(clone, stageCamera, stageScene).then(doneLive, doneLive)
-        } else {
-          renderer.compile(clone, stageCamera, stageScene)
-          doneLive()
+        // Field shaders render into the linear composite (`fieldTarget`, workingColorSpace = srgb-linear).
+        // Binding `fieldTarget` during `compileAsync` guarantees an exact WebGLProgram cache hit on Frame 0!
+        const prevTarget = fieldTarget ? renderer.getRenderTarget() : null
+        try {
+          if (fieldTarget) renderer.setRenderTarget(fieldTarget)
+          if (typeof renderer.compileAsync === 'function') {
+            renderer.compileAsync(clone, stageCamera, stageScene).then(doneLive, doneLive)
+          } else {
+            renderer.compile(clone, stageCamera, stageScene)
+            doneLive()
+          }
+        } finally {
+          if (fieldTarget) renderer.setRenderTarget(prevTarget)
         }
         return
       }
     }
 
     if (!this.#compilingDeathJob && this.#deathCompileQueue.length > 0 && stageScene && stageCamera) {
-      const job = this.#deathCompileQueue.shift()
-      const gltf = this.getResolvedGltf(job.modelKey)
-      if (!gltf || !gltfHasVisibleMesh(gltf.scene)) return
-      const pool = this.#readyDeathPool.get(job.jobKey)
-      if (pool && pool.length > 0) return
+      const head = this.#deathCompileQueue[0]
+      const gltf = this.getResolvedGltf(head.modelKey)
+      if (!gltf || !gltfHasVisibleMesh(gltf.scene)) {
+        this.#deathCompileQueue.shift()
+        return
+      }
+      const existingPool = this.#readyDeathPool.get(head.jobKey)
+      if (existingPool && existingPool.length > 0) {
+        this.#deathCompileQueue.shift()
+        return
+      }
 
       for (const tex of collectGltfTextures(gltf.scene)) {
         if (tex.image && !this.#gpuUploadedTex.has(tex)) {
@@ -2998,15 +3335,45 @@ export class Sc2ModelFactory {
         }
       }
 
-      const rig = this.#buildCompiledDeathRig(gltf, job.team, job.kind)
+      // Stage A (amortized idle frame): pre-slice & cache authentic shrapnel sub-meshes before building/compiling rig
+      if (this.#kindCanBurstShrapnel(head.kind)) {
+        const defaultClip = this.#pickDefaultDeathClip(gltf)
+        if (!hasCachedShrapnelSpec(head.modelKey, defaultClip)) {
+          extractAuthenticShrapnelSpec(head.modelKey, gltf, defaultClip, isSc2HiddenPassMaterial)
+          return
+        }
+      }
+
+      const job = this.#deathCompileQueue.shift()
+      const rig = this.#buildCompiledDeathRig(job.modelKey, gltf, job.team, job.kind)
+      const pinKey = `${job.modelKey}:${job.kind}`
+
+      // Fast path for refills: shaders for this `modelKey:kind` are already compiled & pinned for the whole match!
+      if (this.#pinnedDeathRemains.has(pinKey)) {
+        let list = this.#readyDeathPool.get(job.jobKey)
+        if (!list) {
+          list = []
+          this.#readyDeathPool.set(job.jobKey, list)
+        }
+        if (list.length === 0) list.push(rig)
+        return
+      }
+
       const isStructure = Boolean(D[job.kind]?.building && job.kind !== 'sc2_mineral' && job.kind !== 'sc2_geyser')
+      const compileHolder = new T.Group()
+      compileHolder.add(rig.deathRoot)
+      if (rig.shrapnelRig) {
+        rig.shrapnelRig.setPrewarmVisible(true)
+        compileHolder.add(rig.shrapnelRig.holder)
+      }
+
       const savedMeshes = []
-      rig.deathRoot.traverse(node => {
+      compileHolder.traverse(node => {
         if (node.isMesh && node.visible) {
           savedMeshes.push({node, liveMat: node.material, dissolveDepth: node.customDepthMaterial})
         }
       })
-      const tempRemains = new Remains(rig.deathRoot, false, undefined, isStructure)
+      const tempRemains = new Remains(compileHolder, false, undefined, isStructure)
       for (const item of savedMeshes) {
         const mats = Array.isArray(item.node.material) ? [...item.node.material] : [item.node.material]
         if (item.dissolveDepth) mats.push(item.dissolveDepth)
@@ -3016,13 +3383,19 @@ export class Sc2ModelFactory {
 
       this.#compilingDeathJob = true
       const finalize = () => {
-        // Detach tempRemains from rig meshes without disposing its compiled WebGLProgram references yet
+        // Detach tempRemains without disposing it; keep it pinned for the match so WebGLProgram refcount never drops to 0
         tempRemains.bindings.length = 0
         for (const item of savedMeshes) {
           item.node.material = item.liveMat
           item.node.customDepthMaterial = item.dissolveDepth
         }
-        rig.warmRemains = tempRemains
+        rig.shrapnelRig?.setPrewarmVisible(false)
+        compileHolder.clear()
+        if (!this.#pinnedDeathRemains.has(pinKey)) {
+          this.#pinnedDeathRemains.set(pinKey, tempRemains)
+        } else {
+          tempRemains.dispose()
+        }
         let list = this.#readyDeathPool.get(job.jobKey)
         if (!list) {
           list = []
@@ -3030,23 +3403,30 @@ export class Sc2ModelFactory {
         }
         if (list.length === 0) {
           list.push(rig)
-        } else {
-          tempRemains.dispose()
         }
         this.#compilingDeathJob = false
       }
 
-      if (typeof renderer.compileAsync === 'function') {
-        renderer.compileAsync(rig.deathRoot, stageCamera, stageScene).then(finalize, finalize)
-      } else {
-        renderer.compile(rig.deathRoot, stageCamera, stageScene)
-        finalize()
+      const prevTarget = fieldTarget ? renderer.getRenderTarget() : null
+      try {
+        if (fieldTarget) renderer.setRenderTarget(fieldTarget)
+        if (typeof renderer.compileAsync === 'function') {
+          renderer.compileAsync(compileHolder, stageCamera, stageScene).then(finalize, finalize)
+        } else {
+          renderer.compile(compileHolder, stageCamera, stageScene)
+          finalize()
+        }
+      } finally {
+        if (fieldTarget) renderer.setRenderTarget(prevTarget)
       }
     }
   }
 
-  prewarmKind(kind, team = 0) {
+  prewarmKind(kind, team = 0, skinMode = 'sc2') {
     const modelKey = kind.startsWith('sc2_') ? kind.slice(4) : kind
+    if (modelKey === 'marauder' && skinMode === 'custom') {
+      void this.loadMarauderField().catch(err => console.warn('01B3 preload failed, retry on spawn', err))
+    }
     if (SC2_MODEL_PACKS[modelKey]) this.loadGltf(modelKey, 'live').catch(() => {})
     this.#prewarmActorAssets(kind, team)
   }
@@ -3152,7 +3532,7 @@ export class Sc2ModelFactory {
     )
   }
 
-  create(modelKey, kind, team, entityId = 0, initialEntity = null) {
+  create(modelKey, kind, team, entityId = 0, initialEntity = null, lowBack = false) {
     this.#prewarmActorAssets(kind, team)
     let resolvedKey = modelKey
     if (kind === 'sc2_mineral' && modelKey === 'mineral_field') {
@@ -3160,41 +3540,61 @@ export class Sc2ModelFactory {
       const pick = variants[Math.abs(entityId) % variants.length]
       if (SC2_MODEL_PACKS[pick]) resolvedKey = pick
     }
+    const needsField = lowBack && !this.marauderField
+    const motion = this.loadGltf(resolvedKey)
     return new Sc2ActorView(
       resolvedKey,
       kind,
       team,
-      this.getResolvedGltf(resolvedKey),
-      this.loadGltf(resolvedKey),
+      needsField ? null : this.getResolvedGltf(resolvedKey),
+      needsField ? Promise.all([motion, this.loadMarauderField()]).then(([rig]) => rig) : motion,
       this,
       () => { this.revision++ },
       initialEntity,
+      lowBack,
     )
   }
 
   dispose() {
+    disposeAuthenticShrapnelCache()
+    this.#warmShoulders?.dispose()
+    this.#warmShoulders = null
+    this.#fieldJob?.then(asset => asset.dispose(), () => {})
+    this.#fieldJob = null
+    this.marauderField = null
     this.vfx.dispose()
-    for (const p of this.#cache.values()) {
-      p.then(gltf => {
-        gltf?.scene?.traverse(node => {
-          if (!node.isMesh) return
-          node.geometry?.dispose()
-          const mats = Array.isArray(node.material) ? node.material : [node.material]
-          for (const m of mats) {
-            if (!m) continue
-            m.map?.dispose()
-            m.normalMap?.dispose()
-            m.metalnessMap?.dispose()
-            m.roughnessMap?.dispose()
-            m.emissiveMap?.dispose()
-            m.dispose()
+    const disposedGltfs = new Set()
+    const disposeGltfAsset = gltf => {
+      if (!gltf || disposedGltfs.has(gltf)) return
+      disposedGltfs.add(gltf)
+      gltf.scene?.traverse(node => {
+        if (!node.isMesh) return
+        node.geometry?.dispose()
+        const mats = Array.isArray(node.material) ? node.material : [node.material]
+        for (const m of mats) {
+          if (!m) continue
+          for (const k of ['map', 'normalMap', 'metalnessMap', 'roughnessMap', 'emissiveMap', 'aoMap', 'alphaMap']) {
+            const tex = m[k]
+            if (!tex) continue
+            const img = tex.source?.data ?? tex.image
+            if (img && typeof img.close === 'function') {
+              try { img.close() } catch { /* ignore */ }
+            }
+            tex.dispose?.()
           }
-        })
-      }).catch(() => {})
+          m.dispose()
+        }
+      })
+    }
+    for (const gltf of this.#resolved.values()) {
+      disposeGltfAsset(gltf)
+    }
+    for (const p of this.#cache.values()) {
+      p.then(disposeGltfAsset).catch(() => {})
     }
     for (const list of this.#readyDeathPool.values()) {
       for (const rig of list) {
-        rig.warmRemains?.dispose()
+        rig.shrapnelRig?.dispose()
         rig.deathRoot?.traverse(node => {
           if (!node.isMesh) return
           const mats = Array.isArray(node.material) ? node.material : [node.material]
@@ -3204,6 +3604,10 @@ export class Sc2ModelFactory {
       }
     }
     this.#readyDeathPool.clear()
+    for (const wr of this.#pinnedDeathRemains.values()) wr?.dispose()
+    this.#pinnedDeathRemains.clear()
+    this.#pinnedProtossWarp?.dispose()
+    this.#pinnedProtossWarp = null
     this.#deathCompileQueue.length = 0
     this.#queuedDeathJobs.clear()
     this.#gpuTexQueue.length = 0

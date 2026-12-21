@@ -1,5 +1,6 @@
 import type { Actor } from './actor.ts'
 import { medicArmor } from './medic.ts'
+import { absorbedByMirror, directSpecAttack } from './mirror-armor.ts'
 import type { Movement } from './movement.ts'
 import { distance } from './path.ts'
 import { D, HZ, REAPER_AIR_RANGE, inTerranHealingLayer, military, type DamageKind, type DeathType, type Pos } from './shared.ts'
@@ -111,7 +112,7 @@ export class Sc2Combat {
     return null
   }
 
-  private computeHitDamage(attacker: Actor, weapon: Sc2WeaponSpec, target: Actor, fraction = 1): number {
+  private damagePerRound(attacker: Actor, weapon: Sc2WeaponSpec, target: Actor, fraction: number): number {
     const attrs = this.targetAttributes(target)
     const lvl = this.weaponLevel(attacker.team, weapon.upgradeGroup)
     let perHit = weapon.damage + lvl * (weapon.upgradePerLevel ?? 1)
@@ -129,8 +130,7 @@ export class Sc2Combat {
       if (attacker.kind === 'sc2_hellion') perHit += 5
       else if (attacker.kind === 'sc2_hellbat') perHit += 12
     }
-    const reduced = Math.max(0.5, perHit * fraction - this.targetArmor(target))
-    return reduced * weapon.attacks
+    return Math.max(0.5, perHit * fraction - this.targetArmor(target))
   }
 
   private deathSpecFor(attacker: Actor, weapon: Sc2WeaponSpec, target: Actor): {cause: DamageKind; deathType: DeathType} {
@@ -186,8 +186,18 @@ export class Sc2Combat {
     const splashR = weapon.splash?.length ? weapon.splash[weapon.splash.length - 1].radius : undefined
     this.world.emit('shot', attacker, primary, cause, style, splashR, visualEffect)
 
+    // Spec-only weapons group a salvo into one call. Resolve the individual
+    // rounds before summing their damage or applying the on-hit slow.
+    let hits = weapon.attacks
+    if (primary.kind === 'sc2_marauder' && directSpecAttack(weapon)) {
+      for (let i = 0; i < weapon.attacks; i++) {
+        if (absorbedByMirror(this.world, primary, attacker.team, origin)) hits--
+      }
+      if (hits === 0) return
+    }
+
     const hitTarget = (victim: Actor, frac: number) => {
-      const dmg = this.computeHitDamage(attacker, weapon, victim, frac)
+      const dmg = this.damagePerRound(attacker, weapon, victim, frac) * hits
       const prevDmg = victim.damage
       const totalVitals = victim.hp + victim.shields
       victim.accumulateDamage(dmg, cause, deathType)

@@ -15,7 +15,7 @@ const RACE_UNITS = {
       group: '星际 II · 人类部队',
       items: [
         ['sc2_marine', '兴奋剂'],
-        ['sc2_marauder', '兴奋剂 / 震撼弹'],
+        ['sc2_marauder', '震撼弹 / 镜面装甲需自研编制'],
         ['sc2_ghost', '狙击 / EMP / 隐形'],
         ['sc2_firebat', '兴奋剂'],
         ['sc2_hellion', '变形恶蝠'],
@@ -102,7 +102,7 @@ const RACE_UNITS = {
 // GM drops are separate from death previews and training orders.
 // Selecting race/unit/team/count only updates local menu state; clicking Deploy executes.
 export class MarineControl {
-  constructor(panel,deploy,options) {
+  constructor(panel,deploy,options,debugCheat) {
     this.selectedByRace={terran:'firebat',zerg:'sc2_infestor',protoss:'sc2_high_templar',classic:'firebat'}
     this.userPickedRace=false
     this.lastSyncKey=''
@@ -120,6 +120,9 @@ export class MarineControl {
 #gm-marine #gm-deploy-btn[data-team="1"]{border-color:#ad6e5b;background:linear-gradient(#643c33,#432620);color:#ffe2d4}
 #gm-marine #gm-deploy-btn:hover:enabled{filter:brightness(1.18)}
 #gm-marine #gm-deploy-btn:disabled{cursor:default;opacity:.5}
+#gm-mirror-upgrade{grid-column:1/-1;padding:6px;border:1px solid #689da8;background:#1c353d;color:#b8f3f6;cursor:pointer}
+#gm-mirror-upgrade:disabled{color:#c0cdd2;cursor:default;border-color:#435661;background:#18242a}
+#gm-mirror-upgrade[hidden]{display:none}
 </style>
 <div class="gm-deploy-head"><span>快速部署兵种</span><span>镜头中央空地</span></div>
 <div class="gm-deploy-grid">
@@ -145,6 +148,7 @@ export class MarineControl {
   <label for="gm-deploy-kind">选择兵种</label>
   <select id="gm-deploy-kind"></select>
   <button type="button" id="gm-deploy-btn" data-team="0" disabled title="在镜头中央的己方可见空地投放所选兵种">部署兵种</button>
+  <button type="button" id="gm-mirror-upgrade" hidden disabled></button>
 </div>`
 
     this.teamSelect=row.querySelector('#gm-deploy-team')
@@ -152,6 +156,11 @@ export class MarineControl {
     this.raceSelect=row.querySelector('#gm-deploy-race')
     this.kindSelect=row.querySelector('#gm-deploy-kind')
     this.deployBtn=row.querySelector('#gm-deploy-btn')
+    this.mirrorBtn=row.querySelector('#gm-mirror-upgrade')
+    this.debugCheat=debugCheat
+    this.mirrorBtn.addEventListener('click',()=>{
+      if(!this.mirrorBtn.disabled) debugCheat?.('tech:upgrade:marauder_mirror_armor')
+    },options)
 
     this.populateKinds('terran')
     this.syncButtonLabel()
@@ -231,6 +240,22 @@ export class MarineControl {
     const suffix=count>1?` ×${count}`:''
     this.deployBtn.dataset.team=String(team)
     this.deployBtn.textContent=`部署${side} · ${unitName}${suffix}`
+    this.syncMirror()
+  }
+
+  syncMirror(){
+    const b=this.mirrorBtn, v=this.lastView
+    b.hidden=!v || this.kindSelect.value!=='sc2_marauder' || !this.debugCheat
+    if(b.hidden)return
+    const custom=v.scenario==='sc2' && (v.frame?.rosterMode??v.rosterMode)==='custom'
+    const own=this.teamSelect.value==='0'
+    const equipped=v.frame?.upgrades?.includes('marauder_mirror_armor')
+    b.disabled=!custom || !own || equipped || !!v.modal || v.frame?.winner!==null
+    const label=!custom?'本局无镜甲研究 · 需用自研编制开新局'
+      :!own?'敌方投放按敌方科技生效'
+      :equipped?'己方已装备镜面装甲 · 双肩水银球'
+      :'基础型 · 点击为己方全队解锁镜面装甲'
+    if(b.textContent!==label)b.textContent=label
   }
 
   render(view) {
@@ -248,5 +273,6 @@ export class MarineControl {
       }
     }
     this.deployBtn.disabled=!!view.modal
+    this.syncMirror()
   }
 }

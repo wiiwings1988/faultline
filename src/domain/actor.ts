@@ -175,6 +175,7 @@ export class Actor {
   afterburnerTicks = 0
   slowTicks = 0
   armorDebuffTicks = 0
+  mirrorHitSeq = 0
   empRevealTicks = 0
   chronoTicks = 0
   guardianShieldTicks = 0

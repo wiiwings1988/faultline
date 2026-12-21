@@ -9,6 +9,8 @@ import {Sc2ModelFactory, sc2ChassisHeading, sc2MorphModelKeyForTarget} from '../
 import {awaitPendingLocalHdPacks, upgradeHumanEnamelMaps} from '../sc2/shared-textures.ts'
 import {VolumeAsset} from '../effects/volume-asset.mjs'
 import {Casualty} from '../effects/casualty.mjs'
+import {Remains} from '../effects/remains.mjs'
+import {Rupture} from '../effects/rupture.mjs'
 import {Impacts} from '../effects/impacts.mjs'
 import {profiles, response} from '../effects/responses.mjs'
 import {readSoles} from './foot-contacts.mjs'
@@ -18,6 +20,7 @@ import {SelectionRingKit} from './selection-rings.mjs'
 export const FLY_ELEVATION = 62
 
 const heading = e => sc2ChassisHeading(e)
+const LOW_BACK = 'sc2:marauder:01b3'
 
 function fitFootprint(mesh, base, heightAt) {
   const p = mesh.geometry.attributes.position, r = mesh.scale.x
@@ -51,6 +54,11 @@ export class ActorLayer {
   reaper = null
   #authoredJobs = new Map()
   #authoredListeners = new Map()
+  #authoredDeathQueue = ['industrial']
+  #pinnedAuthoredRemains = []
+  #pinnedRupture = null
+  #volumePrewarmed = false
+  #compilingAuthoredDeath = false
   #passengers = new Set()
   #patientPoint = new T.Vector3()
   sc2
@@ -68,7 +76,7 @@ export class ActorLayer {
     this.surfaceHeightAt = surfaceHeightAt
     this.chunkLoader = chunkLoader
     this.authored = []
-    this.sc2 = new Sc2ModelFactory(chunkLoader)
+    this.sc2 = new Sc2ModelFactory(chunkLoader, surfaceHeightAt)
     this.sc2.vfx.setCrispVfx(crispVfx)
     this.impacts = new Impacts(scene, surfaceHeightAt)
     this.windAt = (x, z) => windAt?.(x, z, this.time)
@@ -126,6 +134,7 @@ export class ActorLayer {
       }
       this[key] = factory
       this.authored.push(factory)
+      this.#authoredDeathQueue.push(key)
       if (key === 'firebat' || key === 'medic' || key === 'scv' || key === 'reaper') {
         upgradeHumanEnamelMaps(factory.maps ?? factory.asset?.maps, this.chunkLoader, () => {
           this.#skinRevision++
@@ -151,6 +160,7 @@ export class ActorLayer {
     await Promise.all([
       this.sc2.preloadBuildRigs(races),
       this.sc2.preloadModels(sc2ModelKeys),
+      sc2ModelKeys?.includes('marauder') && this.skinMode === 'custom' && this.sc2.loadMarauderField(),
       ...authoredKeys.map(key => this.ensureAuthored(key)),
     ])
     await awaitPendingLocalHdPacks()
@@ -168,6 +178,7 @@ export class ActorLayer {
 
   #wantedTag(e) {
     if (e.kind === 'medic') return 'native:medic'
+    if (e.kind === 'sc2_marauder' && this.skinMode === 'custom') return LOW_BACK
     const morphKey = e.morphTarget ? sc2MorphModelKeyForTarget(e.morphTarget) : null
     if (morphKey) return 'sc2:' + morphKey
     const sc2Key = sc2ModelKeyForEntity(e.kind, this.skinMode)
@@ -190,7 +201,9 @@ export class ActorLayer {
     const morphKey = e.morphTarget ? sc2MorphModelKeyForTarget(e.morphTarget) : null
     const sc2Key = morphKey ?? sc2ModelKeyForEntity(e.kind, this.skinMode)
     if (sc2Key) {
-      return {tag: 'sc2:' + sc2Key, body: this.sc2.create(sc2Key, e.kind, e.team, e.id, e), soleKind: e.kind}
+      const lowBack = e.kind === 'sc2_marauder' && this.skinMode === 'custom'
+      return {tag: lowBack ? LOW_BACK : 'sc2:' + sc2Key,
+        body: this.sc2.create(sc2Key, e.kind, e.team, e.id, e, lowBack), soleKind: e.kind}
     }
     if (e.kind === 'sc2_reaper') {
       if (!this.reaper) {
@@ -265,7 +278,11 @@ export class ActorLayer {
       }
     }
     if (wantedTag.startsWith('sc2:')) {
-      const wantedSc2Key = wantedTag.slice(4)
+      const wantedSc2Key = wantedTag === LOW_BACK ? 'marauder' : wantedTag.slice(4)
+      if (wantedTag === LOW_BACK && !this.sc2.marauderField) {
+        void this.sc2.loadMarauderField()
+        return
+      }
       // Keep the live unit mesh visible while a dedicated morph/target GLB finishes streaming (never flash fallback cylinder)
       if (!this.sc2.getResolvedGltf(wantedSc2Key)) {
         this.sc2.loadGltf(wantedSc2Key).then(loaded => {
@@ -273,7 +290,8 @@ export class ActorLayer {
         }).catch(() => {})
         return
       }
-      if (a.modelTag.startsWith('sc2:') && a.body.retargetMorph?.(wantedSc2Key, e.kind)) {
+      if (a.modelTag !== LOW_BACK && wantedTag !== LOW_BACK &&
+          a.modelTag.startsWith('sc2:') && a.body.retargetMorph?.(wantedSc2Key, e.kind)) {
         a.modelTag = wantedTag
         a.ringScale = this.rings.ringScaleFor(e.kind)
         a.ring.scale.set(a.ringScale, 1, a.ringScale)
@@ -368,6 +386,9 @@ export class ActorLayer {
     for (const f of events) {
       if (!f.subject) continue
       const {id, kind} = f.subject
+      // A swallowed round and a real hit can occur in the same simulation step.
+      // The mirror must not consume the normal hit/death budget for that actor.
+      if (f.type === 'mirror') continue
       const loss = f.type === 'blast'
       if (shown.has(id) || (!loss && lethal.has(id))) continue
       shown.add(id)
@@ -390,8 +411,10 @@ export class ActorLayer {
           }
         }
         const jetPackBurst = this.skinMode === 'custom' && kind === 'sc2_reaper' && dt === 'blast'
-        if (isSc2Kind(kind) && !(this.skinMode === 'custom' && style === 'char') && (!isBiologicalKind(kind) || D[kind]?.building || jetPackBurst)) {
-          this.sc2.vfx.emitUnitDeathExplosion(this.scene, kind, f.x, groundY, f.y, id, time, dt, heading(f.subject))
+        const isBuilding = Boolean(D[kind]?.building)
+        if (isSc2Kind(kind) && !(this.skinMode === 'custom' && style === 'char') && (!isBiologicalKind(kind) || isBuilding || jetPackBurst)) {
+          const burstDelay = isBuilding ? 0 : this.sc2.getUnitDeathBurstDelay(kind, id, dt)
+          this.sc2.vfx.emitUnitDeathExplosion(this.scene, kind, f.x, groundY, f.y, id, time + burstDelay, dt, heading(f.subject))
         } else if (!isSc2Kind(kind) && style === 'explode') {
           this.sc2.vfx.emitHeroExplosion(
             this.scene,
@@ -472,9 +495,16 @@ export class ActorLayer {
     this.fallen.set(id, casualty)
   }
 
+  absorb(id, time, side) {
+    this.actors.get(id)?.body.absorb?.(time, side)
+  }
+
   fire(id, time, style, targetAir) {
     const a = this.actors.get(id)
     if (!a) return null
+    // The launch sockets follow the arm bones. Resolve them against the
+    // visible firing tick, before the next frame interpolates movement.
+    if (a.e.mirrorArmor || a.modelTag === LOW_BACK) this.place(a, a.e.x, a.e.y, heading(a.e))
     if (a.modelTag === 'native:reaper') a.body.fire(time, style, targetAir)
     else a.body.fire?.(time)
     return a.body.muzzleWorld?.() ?? null
@@ -489,9 +519,16 @@ export class ActorLayer {
     if (upgrades) this.upgrades = new Set(upgrades)
     const alive = new Set(entities.map(e => e.id))
     for (const id of this.actors.keys()) if (!alive.has(id)) this.remove(id)
-    for (const e of entities) if (!this.actors.has(e.id)) {
-      this.add(e)
-      if (e.kind === 'sc2_reaper' && this.#passengers.has(e.id)) this.actors.get(e.id).body.unload?.(time)
+    for (const e of entities) {
+      if (!this.actors.has(e.id)) {
+        this.add(e)
+        if (e.kind === 'sc2_reaper' && this.#passengers.has(e.id)) this.actors.get(e.id).body.unload?.(time)
+      }
+      if (e.kind === 'sc2_marauder') {
+        const actor = this.actors.get(e.id)
+        actor.e = e
+        actor.body.syncMirror?.(e.mirrorArmor)
+      }
     }
     this.#passengers.clear()
     for (const e of entities) if (e.passengerIds) for (const id of e.passengerIds) this.#passengers.add(id)
@@ -605,7 +642,8 @@ export class ActorLayer {
       const isMarineShot = f.weaponEffect === 'GuassRifle' ||
         (!f.weaponEffect && !f.style && (shooter?.e.kind === 'marine' || shooter?.e.kind === 'sc2_marine'))
       if (isMarineShot) {
-        let victim = shooter?.e.target !== undefined ? this.actors.get(shooter.e.target) : null
+        const victimId = f.mirrorTargetId ?? shooter?.e.target
+        let victim = victimId !== undefined ? this.actors.get(victimId) : null
         if (!victim && f.tx !== undefined && f.ty !== undefined) {
           let bestD = Infinity
           for (const cand of this.actors.values()) {
@@ -710,14 +748,94 @@ export class ActorLayer {
     this.ventTail = 0
   }
 
-  pumpGpuPrewarm(renderer, camera, frameDtMs = 16) {
-    this.sc2?.pumpGpuPrewarm(renderer, this.scene, camera, frameDtMs)
+  pumpGpuPrewarm(renderer, camera, frameDtMs = 16, fieldTarget = null) {
+    if (!renderer || !camera) return
+    // Pre-upload 128^3 3D flow texture & pre-compile Rupture volumetric smoke/spark shaders against `fieldTarget`
+    if (!this.#volumePrewarmed) {
+      this.#volumePrewarmed = true
+      renderer.initTexture(this.volume.field)
+      const holder = new T.Group()
+      const rup = new Rupture(
+        this.volume,
+        holder,
+        1,
+        new T.Vector3(0, 1, 0),
+        new T.Vector3(0, 0.05, 0),
+        0,
+        'explode',
+      )
+      rup.smoke.visible = true
+      if (rup.sparks) rup.sparks.visible = true
+      this.#pinnedRupture = rup
+      const prevTarget = fieldTarget ? renderer.getRenderTarget() : null
+      try {
+        if (fieldTarget) renderer.setRenderTarget(fieldTarget)
+        if (typeof renderer.compileAsync === 'function') {
+          renderer.compileAsync(holder, camera, this.scene).catch(() => {})
+        } else {
+          renderer.compile(holder, camera, this.scene)
+        }
+      } finally {
+        if (fieldTarget) renderer.setRenderTarget(prevTarget)
+      }
+      return
+    }
+
+    // Pre-compile `Remains` + `remains-depth-v2` shaders for authored custom & industrial units (1 per idle frame)
+    if (!this.#compilingAuthoredDeath && this.#authoredDeathQueue.length > 0 && frameDtMs <= 24) {
+      const key = this.#authoredDeathQueue.shift()
+      const factory = key === 'industrial' ? this.industrial : this[key]
+      if (factory) {
+        const dummy = key === 'industrial'
+          ? factory.create('striker', 0)
+          : (key === 'firebat' || key === 'marine' ? factory.create(key, 0) : factory.create(0))
+        const saved = []
+        dummy.root.traverse(node => {
+          if (node.isMesh) saved.push({node, liveMat: node.material})
+        })
+        const warmRemains = new Remains(dummy.root, false, undefined, false)
+        for (const item of saved) {
+          const mats = Array.isArray(item.node.material) ? [...item.node.material] : [item.node.material]
+          if (warmRemains.depth) mats.push(warmRemains.depth)
+          item.node.material = mats
+        }
+        this.#compilingAuthoredDeath = true
+        const done = () => {
+          warmRemains.bindings.length = 0
+          for (const item of saved) item.node.material = item.liveMat
+          dummy.dispose()
+          if (this.disposed) warmRemains.dispose()
+          else this.#pinnedAuthoredRemains.push(warmRemains)
+          this.#compilingAuthoredDeath = false
+        }
+        const prevTarget = fieldTarget ? renderer.getRenderTarget() : null
+        try {
+          if (fieldTarget) renderer.setRenderTarget(fieldTarget)
+          if (typeof renderer.compileAsync === 'function') {
+            renderer.compileAsync(dummy.root, camera, this.scene).then(done, done)
+          } else {
+            renderer.compile(dummy.root, camera, this.scene)
+            done()
+          }
+        } finally {
+          if (fieldTarget) renderer.setRenderTarget(prevTarget)
+        }
+        return
+      }
+    }
+
+    this.sc2?.pumpGpuPrewarm(renderer, this.scene, camera, frameDtMs, fieldTarget)
   }
 
   dispose() {
     this.disposed = true
     this.#authoredListeners.clear()
+    this.#authoredDeathQueue.length = 0
     this.reset()
+    for (const wr of this.#pinnedAuthoredRemains) wr?.dispose()
+    this.#pinnedAuthoredRemains.length = 0
+    this.#pinnedRupture?.dispose()
+    this.#pinnedRupture = null
     this.industrial.dispose()
     for (const factory of this.authored) factory.dispose()
     this.sc2.dispose()

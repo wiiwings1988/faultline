@@ -5,7 +5,7 @@ import type {Control} from './contracts.ts'
 const GRID_BUILD_SLOTS = ['Q', 'W', 'E', 'R', 'A', 'S', 'D', 'F'] as const
 const GRID_TRAIN_SLOTS = ['Q', 'W', 'E', 'R', 'T', 'A'] as const
 const GRID_ZERG_TRAIN_SLOTS = ['Q', 'W', 'E', 'R', 'T', 'A', 'S', 'D', 'F', 'G', 'Z', 'C'] as const
-const GRID_RESEARCH_STANDALONE = ['Q', 'W', 'E', 'R'] as const
+const GRID_RESEARCH_STANDALONE = ['Q', 'W', 'E', 'R', 'T'] as const
 const GRID_RESEARCH_ATTACHED = ['Z', 'C', 'B', 'N'] as const
 const GRID_ABILITY_SLOTS = ['Q', 'W', 'E', 'R'] as const
 
@@ -121,6 +121,7 @@ const STANDARD_UPGRADE_KEYS: Record<string, string> = {
   combat_shield: 'S',
   concussive_shells: 'V',
   reaper_flight: 'J',
+  marauder_mirror_armor: 'M',
   infernal_preigniter: 'I',
   cloaking_field: 'F',
   personal_cloaking: 'C',

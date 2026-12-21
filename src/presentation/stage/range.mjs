@@ -84,7 +84,7 @@ function floorMap(mapId='training') {
 
 // Store only the coordinate labels in the atlas. The grid is evaluated in
 // world units so the large map needs no 16k canvas and stays crisp up close.
-function surveyMaterial(width,height) {
+function surveyMaterial(width,height,pad=0) {
   const columns=Math.ceil(width/major),rows=Math.ceil(height/major)
   const g=sheet(columns*112,rows*24)
   g.font='bold 14px monospace'
@@ -96,16 +96,20 @@ function surveyMaterial(width,height) {
   const material=new T.MeshStandardMaterial({map:atlas,vertexColors:true,roughness:.84})
   material.onBeforeCompile=shader=>{
     shader.uniforms.surveySize={value:new T.Vector2(width,height)}
+    shader.uniforms.surveySpan={value:new T.Vector2(width+2*pad,height+2*pad)}
+    shader.uniforms.surveyPad={value:pad}
     shader.fragmentShader=shader.fragmentShader
       .replace('#include <common>',`#include <common>
         uniform vec2 surveySize;
+        uniform vec2 surveySpan;
+        uniform float surveyPad;
         float surveyLine(vec2 d,vec2 pixel,float halfWidth) {
           vec2 lines=1.-smoothstep(vec2(halfWidth)-.5*pixel,vec2(halfWidth)+.5*pixel,d);
           return max(lines.x,lines.y);
         }`)
       .replace('#include <map_fragment>','')
       .replace('#include <color_fragment>',`#include <color_fragment>
-        vec2 coords=vec2(vMapUv.x,1.-vMapUv.y)*surveySize;
+        vec2 coords=vec2(vMapUv.x,1.-vMapUv.y)*surveySpan-vec2(surveyPad);
         vec2 pixel=max(fwidth(coords),vec2(.01));
         float spacing=max(pixel.x,pixel.y);
         vec2 block=mod(coords,256.);
@@ -113,13 +117,14 @@ function surveyMaterial(width,height) {
         vec2 dMinor=abs(mod(coords+32.,64.)-32.);
         vec2 tick=abs(mod(coords+8.,16.)-8.);
         float details=1.-smoothstep(1.2,3.3,spacing);
+        float inBounds=step(0.,coords.x)*step(coords.x,surveySize.x)*step(0.,coords.y)*step(coords.y,surveySize.y);
         float minor=surveyLine(dMinor,pixel,.58)*(1.-smoothstep(3.,12.,spacing));
-        float axis=surveyLine(abs(coords-.5*surveySize),pixel,2.);
+        float axis=surveyLine(abs(coords-.5*surveySize),pixel,2.)*inBounds;
         float ruler=max(surveyLine(vec2(tick.x,999.),pixel,.56)*step(dMajor.y,4.),
-                        surveyLine(vec2(tick.y,999.),pixel,.56)*step(dMajor.x,4.));
+                        surveyLine(vec2(tick.y,999.),pixel,.56)*step(dMajor.x,4.))*inBounds;
         vec2 label=(block-vec2(5.,4.))/vec2(96.,22.);
-        vec2 uv=(floor(coords/256.)+clamp(label,vec2(.01),vec2(.99)))/ceil(surveySize/256.);
-        float textInk=texture2D(map,vec2(uv.x,1.-uv.y)).a*details;
+        vec2 uv=(floor(clamp(coords,vec2(0.),surveySize-vec2(1.))/256.)+clamp(label,vec2(.01),vec2(.99)))/ceil(surveySize/256.);
+        float textInk=texture2D(map,vec2(uv.x,1.-uv.y)).a*details*inBounds;
         diffuseColor.rgb*=1.-.16*minor;
         diffuseColor.rgb*=1.-.36*surveyLine(dMajor,pixel,1.);
         diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.025,.052,.065),.78*max(ruler*details,textInk));
@@ -171,23 +176,28 @@ function plinthMesh(width,height,step,topAt,baseY=-156) {
 }
 
 function surveyRange(region) {
-  const {width,height}=mapSize(region.layout.id),step=16
-  const nx=width/step,nz=height/step
-  const root=new T.Group(),material=surveyMaterial(width,height)
+  const {width,height}=mapSize(region.layout.id),step=16,pad=256
+  const totalW=width+2*pad,totalH=height+2*pad
+  const nx=totalW/step,nz=totalH/step
+  const root=new T.Group(),material=surveyMaterial(width,height,pad)
   const low=new T.Color(0xb8c3c2),high=new T.Color(0xe1e4e6),ramp=new T.Color(0xe3bd76)
   const blocked=new T.Color(0x697987),water=new T.Color(0x397d99)
   const waterLevel=region.fieldAt(0,0).water
+  const sampleClamped=(wx,wz)=>region.fieldAt(Math.max(0,Math.min(width,wx)),Math.max(0,Math.min(height,wz)))
   root.name='storm.survey'
   // PlaneGeometry splits each cell along the same NE–SW diagonal used by
-  // the elevation query. Keep the bed below the water for an exact shore.
-  const ground=new T.PlaneGeometry(width,height,nx,nz)
+  // the elevation query. Keep the bed below the water for an exact shore,
+  // and extend a 256-unit horizontal border shelf so elevated south cliffs never expose a vertical wall.
+  const ground=new T.PlaneGeometry(totalW,totalH,nx,nz)
   const p=ground.attributes.position,colors=new Float32Array(p.count*3)
   let hasWater=false
   for(let i=0;i<p.count;i++) {
-    const v=region.fieldAt(i%(nx+1)*step,Math.floor(i/(nx+1))*step)
+    const wx=i%(nx+1)*step-pad,wz=Math.floor(i/(nx+1))*step-pad
+    const inside=wx>=0&&wx<=width&&wz>=0&&wz<=height
+    const v=sampleClamped(wx,wz)
     p.setZ(i,v.bed)
     if(v.flooded||v.bed<=waterLevel+.5)hasWater=true
-    const shade=!v.walk?blocked:v.ramp?ramp:v.bed>44?high:low
+    const shade=!inside?(!v.walk?blocked:v.bed>44?high:low):!v.walk?blocked:v.ramp?ramp:v.bed>44?high:low
     shade.toArray(colors,3*i)
   }
   ground.setAttribute('color',new T.BufferAttribute(colors,3))
@@ -200,7 +210,7 @@ function surveyRange(region) {
   root.add(groundMesh)
 
   if(hasWater) {
-    const flood=new T.PlaneGeometry(width-4,height-4,Math.max(1,Math.round(width/major)),Math.max(1,Math.round(height/major)))
+    const flood=new T.PlaneGeometry(totalW-4,totalH-4,Math.max(1,Math.round(totalW/major)),Math.max(1,Math.round(totalH/major)))
     const blue=new Float32Array(flood.attributes.position.count*3)
     for(let i=0;i<blue.length;i+=3)water.toArray(blue,i)
     flood.setAttribute('color',new T.BufferAttribute(blue,3))
@@ -211,7 +221,9 @@ function surveyRange(region) {
     root.add(floodMesh)
   }
 
-  root.add(plinthMesh(width,height,step,(x,z)=>region.fieldAt(x,z).bed,-156))
+  const plinth=plinthMesh(totalW,totalH,step,(x,z)=>sampleClamped(x-pad,z-pad).bed,-240)
+  plinth.position.set(-pad,0,-pad)
+  root.add(plinth)
   return root
 }
 

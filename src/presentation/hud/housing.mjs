@@ -9,6 +9,7 @@ import zergCocoonAdvisorUrl from '../../../assets/hud/19/zerg-cocoon-advisor.web
 import zergHoodRightUrl from '../../../assets/hud/19/zerg-hood-right.webp'
 import zergKitUrl from '../../../assets/hud/19/zerg-kit.webp'
 import {makeWallMaps} from './housing-maps.mjs'
+import {Relief} from './relief/index.mjs'
 
 const ZERG_OVER = 68
 
@@ -657,6 +658,7 @@ export class Housing {
 
   constructor(host) {
     this.host = host
+    this.relief = new Relief(host)
     this.canvas = host.querySelector('.housing')
     this.fgCanvas = host.querySelector('.housing-fg')
     this.#ensureTheme('terran')
@@ -675,6 +677,9 @@ export class Housing {
     }
     this.zergOrganic = state
     let loaded = 0
+    let resolveReady
+    const readyPromise = new Promise(r => { resolveReady = r })
+    state.readyPromise = readyPromise
     const onPart = () => {
       loaded++
       if (loaded < 5) return
@@ -689,12 +694,22 @@ export class Housing {
         this.signature = ''
         if (this.lastArgs) this.render(...this.lastArgs)
       }
+      resolveReady()
+    }
+    const onFail = () => {
+      loaded++
+      if (loaded >= 5) resolveReady()
     }
     state.nestLeft.onload = onPart
     state.cradleCenter.onload = onPart
     state.cocoonAdvisor.onload = onPart
     state.hoodRight.onload = onPart
     state.kit.onload = onPart
+    state.nestLeft.onerror = onFail
+    state.cradleCenter.onerror = onFail
+    state.cocoonAdvisor.onerror = onFail
+    state.hoodRight.onerror = onFail
+    state.kit.onerror = onFail
     state.nestLeft.src = zergNestLeftUrl
     state.cradleCenter.src = zergCradleCenterUrl
     state.cocoonAdvisor.src = zergCocoonAdvisorUrl
@@ -708,7 +723,9 @@ export class Housing {
     if (race === 'zerg') this.#ensureZergOrganic()
     if (entry) return entry
     const img = new Image()
-    entry = {plate: img, walls: null, vars: null, ready: false}
+    let resolveReady
+    const readyPromise = new Promise(r => { resolveReady = r })
+    entry = {plate: img, walls: null, vars: null, ready: false, readyPromise}
     this.themes.set(race, entry)
     img.onload = () => {
       entry.walls = makeWallMaps(img, race)
@@ -723,9 +740,22 @@ export class Housing {
         this.signature = ''
         if (this.lastArgs) this.render(...this.lastArgs)
       }
+      resolveReady()
     }
+    img.onerror = () => resolveReady()
     img.src = PLATE_URLS[race] || PLATE_URLS.terran
     return entry
+  }
+
+  async prepareRace(race = 'terran') {
+    const normRace = race === 'zerg' || race === 'protoss' ? race : 'terran'
+    const theme = this.#ensureTheme(normRace)
+    const jobs = [theme.ready ? Promise.resolve() : theme.readyPromise, this.relief.prepare(normRace)]
+    if (normRace === 'zerg') {
+      const zergOrg = this.#ensureZergOrganic()
+      if (!zergOrg.ready) jobs.push(zergOrg.readyPromise)
+    }
+    await Promise.all(jobs)
   }
 
   #applyVars(race, vars) {
@@ -736,9 +766,9 @@ export class Housing {
     }
   }
 
-  render(open, quick = false, race = 'terran') {
+  render(open, quick = false, race = 'terran', seconds = 0, pulse = 0) {
     const normRace = race === 'zerg' || race === 'protoss' ? race : 'terran'
-    this.lastArgs = [open, quick, normRace]
+    this.lastArgs = [open, quick, normRace, seconds, pulse]
     if (this.race !== normRace) {
       this.race = normRace
       this.signature = ''
@@ -757,6 +787,7 @@ export class Housing {
     const scale=min(1.35,innerWidth/1130,innerHeight/800)
     const dpr=min(2,devicePixelRatio)
     const width=innerWidth/scale-(open&&!quick?424:0)
+    this.relief.render(normRace,width,scale,open,seconds,pulse)
     const key=[normRace,theme.ready,useZergOrg,width,innerHeight,scale,dpr,open,quick,!!activeTheme?.walls].join()
     if(this.signature===key)return
     this.signature=key
@@ -812,5 +843,37 @@ export class Housing {
     const ctx=canvas.getContext('2d')
     ctx.setTransform(canvas.width/width,0,0,canvas.height/234,0,0)
     foundry(ctx,activeTheme.plate,234,open,activeTheme.walls,theme.ready?normRace:'terran').deck(width)
+  }
+
+  dispose() {
+    for (const tile of castCache.values()) {
+      if (tile) { tile.width = 0; tile.height = 0 }
+    }
+    castCache.clear()
+    for (const entry of this.themes.values()) {
+      if (entry?.plate) entry.plate.src = ''
+      entry.walls = null
+      entry.vars = null
+    }
+    this.themes.clear()
+    if (this.zergOrganic) {
+      this.zergOrganic.nestLeft.src = ''
+      this.zergOrganic.cradleCenter.src = ''
+      this.zergOrganic.cocoonAdvisor.src = ''
+      this.zergOrganic.hoodRight.src = ''
+      this.zergOrganic.kit.src = ''
+      this.zergOrganic.kitVars = null
+      this.zergOrganic = null
+    }
+    this.relief?.dispose?.()
+    if (this.canvas) {
+      this.canvas.width = 0
+      this.canvas.height = 0
+    }
+    if (this.fgCanvas) {
+      this.fgCanvas.width = 0
+      this.fgCanvas.height = 0
+    }
+    this.lastArgs = null
   }
 }

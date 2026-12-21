@@ -100,6 +100,8 @@ export interface UIPageContext {
 export interface UIPage {
   readonly id: UIPageId
   mount(container: HTMLElement, ctx: UIPageContext): void | Promise<void>
+  whenReady?(): Promise<void>
+  whenSceneReady?(): Promise<void>
   onStateChange?(ctx: UIPageContext): void
   tick?(now: number, dt: number, hudView?: ConsoleView): void
   resize?(): void

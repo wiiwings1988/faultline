@@ -185,6 +185,9 @@ vec3 applyLoLFog(vec3 sceneCol, vec2 screenUv, float rawDepth) {
 
   vec2 baseUv = vec2(worldPos.x / fogMapSize.x, 1.0 - worldPos.z / fogMapSize.y);
   vec2 raw0 = lolFog_sampleBicubicRG(fogMap, clamp(baseUv, 0.0, 1.0), fogTexSize);
+  vec2 outDelta = max(max(-worldPos.xz, worldPos.xz - fogMapSize), vec2(0.0));
+  float borderAtten = 1.0 - smoothstep(20.0, 260.0, length(outDelta));
+  raw0 *= vec2(borderAtten, mix(0.26, 1.0, borderAtten));
 
   // 100% untouched sunlit battlefield inside active vision core
   if (raw0.x >= 0.996) {

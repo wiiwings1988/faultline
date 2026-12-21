@@ -328,7 +328,10 @@ export class Session {
       this.say(frame.note)
       if (frame.note.startsWith('Cheat Enabled')) this.feedback.play('uiAction')
       else if (frame.note.startsWith('Cheat Disabled')) this.feedback.play('uiClose')
-      else this.feedback.play('error')
+      else {
+        this.feedback.play('error')
+        this.notifyErrorAdvisor(frame.note)
+      }
     }
     const prevUps = new Set(previous?.upgrades ?? [])
     const newlyCompletedUp = this.scenario === 'sc2' && frame.tick > 0
@@ -338,11 +341,25 @@ export class Session {
     for (const f of frame.fx) {
       if (f.type === 'hurt' && f.team === 0) {
         const announce = frame.tick - this.lastHurtAlarmTick > 6 * HZ
-        this.pushAlert(f.x, f.y, frame.tick, '前线遇袭', 'hurt')
+        const hitBase = frame.entities.some(
+          e => e.team === 0 && e.hp > 0 && D[e.kind]?.building && Math.hypot(e.x - f.x, e.y - f.y) <= D[e.kind].r + 28,
+        )
+        const hitWorker = !hitBase && frame.entities.some(
+          e => e.team === 0 && e.hp > 0 && isSc2WorkerKind(e.kind) && Math.hypot(e.x - f.x, e.y - f.y) <= 36,
+        )
+        const alertTitle = hitBase ? '基地遭到攻击' : hitWorker ? '矿区工人遇袭' : '前线遇袭'
+        this.pushAlert(f.x, f.y, frame.tick, alertTitle, 'hurt')
         if (announce) {
           this.lastHurtAlarmTick = frame.tick
-          this.say(this.scenario === 'sc2' ? '前线遇袭 · 按 空格 跳转' : '前线遇袭 · 按 J 跳转')
+          this.say(this.scenario === 'sc2' ? `${alertTitle} · 按 空格 跳转` : '前线遇袭 · 按 J 跳转')
           this.feedback.play('alarm')
+          if (this.scenario === 'sc2' && !this.muted) {
+            this.feedback.advisor?.(
+              this.playerRace,
+              this.voiceLang,
+              hitBase ? 'base_attack' : hitWorker ? 'economy_attack' : 'forces_attack',
+            )
+          }
         }
         continue
       }
@@ -351,6 +368,9 @@ export class Session {
       if (f.style === 'terran_build_end' || f.style === 'zerg_build_end' || f.style === 'protoss_build_end') {
         const bldg = frame.entities.find(e => e.team === 0 && D[e.kind]?.building && Math.hypot(e.x - f.x, e.y - f.y) < 14)
         this.pushAlert(f.x, f.y, frame.tick, (bldg ? D[bldg.kind].name : '建筑') + '建造完成')
+        if (!this.muted && bldg && (bldg.kind === 'sc2_tech_lab' || bldg.kind === 'sc2_reactor')) {
+          this.feedback.advisor?.(this.playerRace, this.voiceLang, 'special_done')
+        }
       } else if (f.readyUnitId !== undefined) {
         const unit = frame.entities.find(e => e.id === f.readyUnitId)
         if (
@@ -364,17 +384,30 @@ export class Session {
       } else if (f.style === 'gas_depleted') {
         this.pushAlert(f.x, f.y, frame.tick, '高能瓦斯泉已枯竭')
         this.say('高能瓦斯泉已枯竭 · 按 空格 查看')
+        if (!this.muted) this.feedback.advisor?.(this.playerRace, this.voiceLang, 'gas_depleted')
       } else if (f.style === 'mineral_depleted') {
         this.pushAlert(f.tx ?? f.x, f.ty ?? f.y, frame.tick, '晶矿簇已采空')
         this.say('一处晶矿簇已采空 · 按 空格 查看')
+        if (!this.muted) this.feedback.advisor?.(this.playerRace, this.voiceLang, 'minerals_depleted')
       } else if (!f.style && f.readyUnitId === undefined) {
         const bldg = frame.entities.find(e => e.team === 0 && D[e.kind]?.building && Math.hypot(e.x - f.x, e.y - f.y) < 14)
         if (newlyCompletedUp) {
           const upName = SC2_UPGRADES[newlyCompletedUp]?.name ?? '科技升级'
           this.pushAlert(f.x, f.y, frame.tick, upName + '研发完成')
           this.say(upName + '研发完成 · 按 空格 查看')
+          if (!this.muted) {
+            const isWeaponOrArmor = /_(?:weapons|armor|plating|carapace|melee|missile|flyer|shields)_\d$/.test(newlyCompletedUp) ||
+              newlyCompletedUp === 'building_armor'
+            this.feedback.advisor?.(this.playerRace, this.voiceLang, isWeaponOrArmor ? 'upgrade_done' : 'research_done')
+          }
         } else if (bldg) {
           this.pushAlert(f.x, f.y, frame.tick, D[bldg.kind].name + '升级完成')
+          if (!this.muted) {
+            const specialMorph =
+              bldg.kind === 'sc2_warpgate' || bldg.kind === 'sc2_lair' ||
+              bldg.kind === 'sc2_hive' || bldg.kind === 'sc2_greater_spire'
+            this.feedback.advisor?.(this.playerRace, this.voiceLang, specialMorph ? 'special_done' : 'upgrade_done')
+          }
         }
       }
     }
@@ -441,6 +474,33 @@ export class Session {
   }
 
   private say(text: string) { this.message = text; this.remaining = 2.3 }
+
+  private notifyErrorAdvisor(note: string): void {
+    if (this.scenario !== 'sc2' || this.muted) return
+    let key: string | undefined
+    if (note.includes('晶矿不足') || note.includes('晶矿或瓦斯不足') || note.includes('需要 150 晶矿') || note.includes('资源不足')) {
+      key = 'minerals'
+    } else if (note.includes('瓦斯不足')) {
+      key = 'gas'
+    } else if (note.includes('补给不足') || note.includes('人口不足')) {
+      key = 'supply'
+    } else if (note.includes('能量不足')) {
+      key = 'energy'
+    } else if (note.includes('瓦斯泉上') || note.includes('空闲高能瓦斯泉') || note.includes('空闲瓦斯泉')) {
+      key = 'place_geyser'
+    } else if (
+      note.includes('菌毯范围内') || note.includes('菌毯上扎根') ||
+      note.includes('灵能矩阵内') || note.includes('无法降落') || note.includes('不可降落')
+    ) {
+      key = 'place_rule'
+    } else if (
+      note.includes('此处无法放置') || note.includes('无法在异虫菌毯上建造') ||
+      note.includes('平坦空地') || note.includes('空间不足')
+    ) {
+      key = 'build_error'
+    }
+    if (key) this.feedback.advisor?.(this.playerRace, this.voiceLang, key)
+  }
   private sync() { this.match.rate(this.running ? this.speed : 0) }
   private start(announce = true) {
     if (this.playing) return
@@ -790,7 +850,7 @@ export class Session {
       return
     }
     if (this.frame?.winner !== null) {
-      if (id === 'pause' || id === 'help') return this.show('end')
+      if (id === 'pause' || id === 'help' || id === 'battle-menu') return this.show('end')
       if (id === 'enemy') { this.feedback.play('uiMinimap'); return this.camera.look(mapLayout(this.mapId).homes[1]) }
       if (id === 'alarm' || id === 'space_jump') {
         this.jumpToAlert()
@@ -801,14 +861,22 @@ export class Session {
     }
     if (id === 'help') return this.show(this.modal === 'help' ? '' : 'help')
     if (id === 'close') return this.show('')
+    // The battle menu may also be opened before the first order. Quick
+    // pause uses the same input and clock interlock without a settings panel.
+    if (id === 'battle-menu') return this.show('pause')
+    if (id === 'freeze') {
+      if (this.modal === 'freeze') this.show('')
+      else if (this.running) this.show('freeze')
+      return
+    }
     if (id === 'pause') return this.modal ? this.show('') : !this.playing ? this.start() : this.show('pause')
-    if (this.modal) return
-    if (id === 'start') return this.start()
-    if (id === 'speed') {
+    if (id === 'speed' && (!this.modal || this.modal === 'pause')) {
       this.speed = this.speed === 1 ? 1.5 : this.speed === 1.5 ? 2 : 1
       this.feedback.play('click')
       return this.sync()
     }
+    if (this.modal) return
+    if (id === 'start') return this.start()
     if (id === 'speedUp' || id === 'speedDown') {
       const steps = [1, 1.5, 2]
       const curIdx = steps.indexOf(this.speed)
@@ -904,7 +972,7 @@ export class Session {
     }
     if (id.startsWith('research:')) {
       const lock = this.actionLockReason(id)
-      if (lock) { this.feedback.play('error'); this.say(lock) }
+      if (lock) { this.feedback.play('error'); this.say(lock); this.notifyErrorAdvisor(lock) }
       else this.feedback.play('uiAction')
       return this.issue({action: 'research', upgrade: id.slice(9)})
     }
@@ -914,12 +982,13 @@ export class Session {
       if (!spec) return
       const lock = this.actionLockReason(id)
       if (spec.targeting === 'instant') {
-        if (lock) { this.feedback.play('error'); this.say(lock) }
+        if (lock) { this.feedback.play('error'); this.say(lock); this.notifyErrorAdvisor(lock) }
         else this.feedback.play('uiAction')
         return this.issue({action: 'ability', ability: abilityId})
       }
       if (lock && this.mode !== id) {
         this.feedback.play('error')
+        this.notifyErrorAdvisor(lock)
         return this.say(lock)
       }
       this.mode = this.mode === id ? '' : id
@@ -930,18 +999,21 @@ export class Session {
     if (id.startsWith('train:')) {
       if (kind === 'medic' && !this.activeControls().some(a => a.id === id)) return
       const lock = this.actionLockReason(id)
-      if (lock) { this.feedback.play('error'); this.say(lock) }
+      if (lock) { this.feedback.play('error'); this.say(lock); this.notifyErrorAdvisor(lock) }
       else this.feedback.play('uiCmd')
       return this.issue({action: 'train', kind})
     }
     if (id.startsWith('build:')) {
       if (D[kind].cost > this.frame.money) {
         this.feedback.play('error')
-        return this.say(this.scenario === 'sc2' ? '晶矿不足' : '辉晶不足')
+        const msg = this.scenario === 'sc2' ? '晶矿不足' : '辉晶不足'
+        this.notifyErrorAdvisor(msg)
+        return this.say(msg)
       }
       const gasReq = isSc2Kind(kind) ? SC2_TERRAN_STATS[kind].gas : 0
       if (gasReq > (this.frame.gas ?? 0)) {
         this.feedback.play('error')
+        this.notifyErrorAdvisor('高能瓦斯不足')
         return this.say('高能瓦斯不足')
       }
       if (isSc2Kind(kind) && typeof this.frame.money === 'number' && !this.frame.cheats?.freeTech) {
@@ -1044,17 +1116,17 @@ export class Session {
       if (!siteAllowed(kind, p, this.frame.entities, 0, this.frame.map, this.frame.creep, Boolean(this.frame.cheats?.mapRevealed), this.frame.lingeringSight)) {
         this.feedback.play('error')
         const r = D[kind].r
-        if (isGasExtractorKind(kind)) return this.say('请点选可见的空闲高能瓦斯泉')
-        if (isSc2ZergKind(kind) && kind !== 'sc2_hatchery' && !isOnSc2Creep(p, this.frame.entities, this.frame.creep)) {
-          return this.say('异虫建筑必须放置在菌毯范围内')
+        let msg = '请选择视野内的平坦空地'
+        if (isGasExtractorKind(kind)) msg = '请点选可见的空闲高能瓦斯泉'
+        else if (isSc2ZergKind(kind) && kind !== 'sc2_hatchery' && !isOnSc2Creep(p, this.frame.entities, this.frame.creep)) {
+          msg = '异虫建筑必须放置在菌毯范围内'
+        } else if (isSc2Kind(kind) && !isSc2ZergKind(kind as string) && !isGasExtractorKind(kind) && footprintTouchesSc2Creep(p, r, this.frame.entities, this.frame.creep)) {
+          msg = '无法在异虫菌毯上建造建筑'
+        } else if (isSc2ProtossKind(kind) && kind !== 'sc2_nexus' && kind !== 'sc2_pylon' && !isInSc2PowerMatrix(p, this.frame.entities, 0)) {
+          msg = '星灵建筑必须放置在水晶塔灵能矩阵内'
         }
-        if (isSc2Kind(kind) && !isSc2ZergKind(kind as string) && !isGasExtractorKind(kind) && footprintTouchesSc2Creep(p, r, this.frame.entities, this.frame.creep)) {
-          return this.say('无法在异虫菌毯上建造建筑')
-        }
-        if (isSc2ProtossKind(kind) && kind !== 'sc2_nexus' && kind !== 'sc2_pylon' && !isInSc2PowerMatrix(p, this.frame.entities, 0)) {
-          return this.say('星灵建筑必须放置在水晶塔灵能矩阵内')
-        }
-        return this.say('请选择视野内的平坦空地')
+        this.notifyErrorAdvisor(msg)
+        return this.say(msg)
       }
       this.issue({action: 'build', kind, ...p, append})
       const placeSound = isSc2ZergKind(kind)

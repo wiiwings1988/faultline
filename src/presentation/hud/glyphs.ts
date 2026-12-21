@@ -4,6 +4,27 @@ import {humanCrest} from '../human-crest.mjs'
 // silhouettes in buttons as well as the large non-animated inspection screen.
 const symbols: Record<string, string> = {
   logo: humanCrest.hud,
+  mineralCluster: `
+    <g stroke-width=".55" stroke-linejoin="round">
+      <path d="M3 17 1 9l3-2 5 4 2 10Z" fill="#1a9ce5" stroke="#4ce6ff"/>
+      <path d="m1 9 5 3 5 9-8-4Z" fill="#2063ae" stroke="#2082cd"/>
+      <path d="m12 21 3-11 6-5 2 4-3 8Z" fill="#49e0ff" stroke="#89fdff"/>
+      <path d="m12 21 7-11 4-1-3 8Z" fill="#1977c9" stroke="#32a5e8"/>
+      <path d="M7 6 11 1l5 5-2 15H9Z" fill="#53e6ff" stroke="#a1faff"/>
+      <path d="M11 1 7 6l4 3 5-3Z" fill="#bcffff" stroke="#ddffff"/>
+      <path d="m11 9 5-3-2 15-3 1Z" fill="#128ee2" stroke="#2fd5fa"/>
+      <path d="m7 6 4 3v13l-2-1Z" fill="#3ecbfe" stroke="#60ecff"/>
+    </g>`,
+  gasCells: `
+    <g stroke-width=".85" stroke="#477737">
+      <path d="M2 9 5 6h3l2 4v9l-4 2-4-3Zm12 1 3-4h3l2 3v9l-4 3-4-2Z" fill="#87bf34"/>
+      <path d="M3 9v8m17-8v8M5 6h2m11 0h2" stroke="#e0ff9f" stroke-width="1.8"/>
+      <path d="m7 7 2-4h6l2 4v12l-5 3-5-3Z" fill="#91db38" stroke="#193912"/>
+      <path d="M8 7h8v10H8z" fill="#aafe4d" stroke="#6ac336"/>
+      <path d="M10 4h4m-4 5v6" stroke="#f5ffbc" stroke-width="2"/>
+      <path d="M8 18h8l-4 3Z" fill="#459318"/>
+    </g>`,
+  capacity: '<path stroke-width="1.6" d="M3 7 12 2l9 5v10l-9 5-9-5Zm0 0 9 5 9-5m-9 5v10"/><path stroke-width="1" d="M7 5 12 2l5 3" stroke="#fff"/>',
   ore: '<path fill="#137194" stroke="#5dcee9" d="M2 11 5 6l4 3 5-7 5 6-1 4 4-2-1 7-9 5-8-4Z"/><path fill="#61d9ff" stroke="none" d="m5 7 4 3 2 11-5-7zm9-4 4 5-6 13L9 10zM21 12l-2 5-5 3z"/><path fill="#cff5ff" stroke="none" d="m14 4-2 16-2-10z"/>',
   gas: '<path fill="#177844" stroke="#58eb96" d="M5 19V9l3-4h8l3 4v10Z"/><path fill="#52e890" stroke="none" d="M8 7h8l1 3H7Zm-1 5h10v5H7Z"/><path stroke="#b9ffd4" d="M10 3h4m-2 0v2"/>',
   pop: '<path d="M7 20v-5l5-2 5 2v5ZM4 9a2 2 0 1 0 .01 0ZM20 9a2 2 0 1 0 .01 0ZM4 19H1v-4l3-1M20 19h3v-4l-3-1"/><circle cx="12" cy="7" r="3.5"/>',

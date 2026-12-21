@@ -42,6 +42,22 @@ const LEGACY_BLUR_OVERLAY_TEX = new Set([
   'shockwave_blur1',
 ])
 
+// Static multi-piece 3D-sculpted PBR debris atlases (pick random variant cell + tumble + bounce on ground, NOT time-morphed flipbooks!)
+const DEBRIS_CHUNK_TEX_SET = new Set([
+  'terrandebrissculpted_diffuse',
+  'terrandebrissculpted_specular',
+  'falling_junk_diffuse',
+  'protossdebrissculpted_diffuse',
+  'protossdebrisbits1',
+  'crystalsculpted_diffuse',
+  'crystal_debrisr1',
+  'glasssculpted_diffuse',
+  'zergsculptedcarapacered_diffuse',
+  'zergsculptedcarapaceyellow_diffuse',
+  'dirtdebris1',
+  'zerg_guts2',
+])
+
 const PRIORITY_VFX_TEX_KEYS = [
   'explosiona1_orange',
   'fireboom1',
@@ -75,7 +91,6 @@ const HD_FLIPBOOK_PACK_MODULES = [
   'presentation/effects/packs/flipbooks-explosion-01.js',
   'presentation/effects/packs/flipbooks-flame-01.js',
   'presentation/effects/packs/flipbooks-bio-01.js',
-  'presentation/effects/packs/flipbooks-debris-01.js',
   'presentation/effects/packs/flipbooks-plasma-01.js',
 ]
 
@@ -351,7 +366,7 @@ export class Sc2VfxRuntime {
       alpha0: 0.98,
       rotation: (next() - 0.5) * 0.55,
       born: time,
-      life: Math.min(0.62, 0.44 + 0.08 * s),
+      life: Math.min(1.22, 0.86 + 0.14 * s),
     })
     return true
   }
@@ -463,7 +478,7 @@ export class Sc2VfxRuntime {
   }
 
   /** Amortized idle GPU texture pre-upload + 3-mode sprite shader pre-compile so first explosions never stall. */
-  pumpGpuPrewarm(renderer, budget = 4) {
+  pumpGpuPrewarm(renderer, budget = 4, fieldTarget = null) {
     if (!renderer) return 0
     let work = 0
     if (!this.#shadersPrewarmed && this.#ready) {
@@ -482,7 +497,13 @@ export class Sc2VfxRuntime {
         }
         renderer.initTexture(dummyFrame.tex)
         this.#gpuUploaded.add(dummyFrame.tex)
-        renderer.compile(this.#warmScene, this.#warmCamera)
+        const prevTarget = fieldTarget ? renderer.getRenderTarget() : null
+        try {
+          if (fieldTarget) renderer.setRenderTarget(fieldTarget)
+          renderer.compile(this.#warmScene, this.#warmCamera)
+        } finally {
+          if (fieldTarget) renderer.setRenderTarget(prevTarget)
+        }
         for (const ts of tempSprites) {
           ts.sprite.removeFromParent()
           this.#spritePools[ts.mode].push({sprite: ts.sprite, mat: ts.mat})
@@ -563,6 +584,7 @@ export class Sc2VfxRuntime {
       vy: cfg.vy ?? 0,
       vz: cfg.vz ?? 0,
       gravity: cfg.gravity ?? 0,
+      bounceFloor: cfg.bounceFloor,
       size0: cfg.size0,
       sizeMid: cfg.sizeMid ?? ((cfg.size0 + cfg.size1) * 0.5),
       size1: cfg.size1,
@@ -626,10 +648,13 @@ export class Sc2VfxRuntime {
       const rows = sp.rows ?? 1
       const frames = this.getFrames(sp.texture, cols, rows)
       if (!frames?.length) continue
-      const isFlipbook = cols * rows >= 8
+      const isDebrisAtlas = DEBRIS_CHUNK_TEX_SET.has(sp.texture)
+      const isFlipbook = !isDebrisAtlas && cols * rows >= 8
       const isFireSmoke = Boolean(sp.fireSmoke || FIRE_SMOKE_TEX_SET.has(sp.texture))
       if (!sp.additive) hasNormalContrast = true
-      const count = isFlipbook ? 1 : Math.min(5, Math.max(2, Math.round((sp.maxParticles ?? 10) * 0.22)))
+      const count = isFlipbook
+        ? 1
+        : Math.min(5, Math.max(2, Math.round((sp.maxParticles ?? 10) * 0.25)))
       const szArr = sp.sizes ?? [0.28, 0.42, 0.20]
       const cs = sp.colorStart ?? [255, 255, 255, 240]
       const cm = sp.colorMid ?? cs
@@ -659,19 +684,21 @@ export class Sc2VfxRuntime {
 
       for (let i = 0; i < count; i++) {
         const ang = next() * Math.PI * 2
-        const spdM3 = isFlipbook ? 0.12 : ((sp.speedMin ?? 0.6) + next() * Math.max(0, (sp.speedMax ?? 1.6) - (sp.speedMin ?? 0.6)))
-        const spd = Math.min(190, spdM3 * SC2_SCALE * 0.72)
-        const maxLife = isFlipbook ? 0.64 : (sp.additive ? 0.82 : 1.45)
+        const spdM3 = isFlipbook
+          ? 0.12
+          : ((sp.speedMin ?? (isDebrisAtlas ? 1.1 : 0.6)) + next() * Math.max(0.3, (sp.speedMax ?? (isDebrisAtlas ? 2.8 : 1.6)) - (sp.speedMin ?? 0.6)))
+        const spd = Math.min(220, spdM3 * SC2_SCALE * (isDebrisAtlas ? 0.95 : 0.72))
+        const maxLife = isFlipbook ? 1.45 : isDebrisAtlas ? 2.6 : (sp.additive ? 1.05 : 1.95)
         const life = Math.min(
           maxLife,
-          Math.max(0.18, ((sp.lifeMin ?? 0.22) + next() * Math.max(0, (sp.lifeMax ?? 0.38) - (sp.lifeMin ?? 0.22))) * 0.72),
+          Math.max(0.24, (sp.lifeMin ?? 0.35) + next() * Math.max(0, (sp.lifeMax ?? 0.65) - (sp.lifeMin ?? 0.35))),
         )
         // SC2 M3 particleSizes1 is half-extent (radius); multiply by 2.2 * SC2_SCALE for full diameter at 40° RTS camera
-        const sMul = SC2_SCALE * 2.2 * scaleMul * (isFlipbook ? 1.35 : 1.0)
-        const minBase = isFlipbook ? 34 * scaleMul : 12 * Math.min(1.3, scaleMul)
-        const size0 = Math.max(minBase, Math.min(155, szArr[0] * sMul * (0.88 + next() * 0.26)))
-        const sizeMid = Math.max(minBase * 1.25, Math.min(175, szArr[1] * sMul))
-        const size1 = Math.max(isFlipbook ? minBase * 1.1 : 5.0, Math.min(185, szArr[2] * sMul))
+        const sMul = SC2_SCALE * 2.2 * scaleMul * (isFlipbook ? 1.35 : isDebrisAtlas ? 0.85 : 1.0)
+        const minBase = isFlipbook ? 34 * scaleMul : isDebrisAtlas ? 9.5 * Math.min(1.4, scaleMul) : 12 * Math.min(1.3, scaleMul)
+        const size0 = Math.max(minBase, Math.min(155, szArr[0] * sMul * (0.84 + next() * 0.34)))
+        const sizeMid = isDebrisAtlas ? size0 : Math.max(minBase * 1.25, Math.min(175, szArr[1] * sMul))
+        const size1 = isDebrisAtlas ? size0 : Math.max(isFlipbook ? minBase * 1.1 : 5.0, Math.min(185, szArr[2] * sMul))
 
         this.#spawnSpriteParticle(scene, {
           frames,
@@ -679,21 +706,22 @@ export class Sc2VfxRuntime {
           flipbook: isFlipbook,
           additive: Boolean(sp.additive),
           fireSmoke: isFireSmoke,
-          x: x + (next() - 0.5) * 5,
-          y: y + (isFlipbook ? 5 : (next() - 0.3) * 5),
-          z: z + (next() - 0.5) * 5,
+          x: x + (next() - 0.5) * (isDebrisAtlas ? 10 : 5),
+          y: y + (isFlipbook ? 5 : (next() - 0.2) * 8),
+          z: z + (next() - 0.5) * (isDebrisAtlas ? 10 : 5),
           vx: Math.cos(ang) * spd,
-          vy: (0.25 + next() * 0.75) * spd + (sp.additive ? 8 : 14),
+          vy: isDebrisAtlas ? (42 + next() * 78) : ((0.25 + next() * 0.75) * spd + (sp.additive ? 8 : 14)),
           vz: Math.sin(ang) * spd,
-          gravity: Math.max(-18, Math.min(260, (sp.gravity ?? 0) * SC2_SCALE)),
+          gravity: isDebrisAtlas ? 290 : Math.max(-18, Math.min(260, (sp.gravity ?? 0) * SC2_SCALE)),
+          bounceFloor: isDebrisAtlas ? Math.max(0, y - 12) : undefined,
           size0,
           sizeMid,
           size1,
-          a0,
-          a1,
-          a2,
+          a0: isDebrisAtlas ? 0.98 : a0,
+          a1: isDebrisAtlas ? 0.98 : a1,
+          a2: isDebrisAtlas ? 0.92 : a2,
           rotation: next() * Math.PI * 2,
-          rotSpeed: isFlipbook ? 0 : (next() - 0.5) * 2.1,
+          rotSpeed: isFlipbook ? 0 : isDebrisAtlas ? ((next() < 0.5 ? -1 : 1) * (5.5 + next() * 6.5)) : (next() - 0.5) * 2.1,
           c0,
           c1,
           c2,
@@ -837,7 +865,7 @@ export class Sc2VfxRuntime {
     this.#beams.push({group, outerMesh, coreMesh, mats: [outerMat, coreMat], born: time, life, width, len: length, isCone: true})
   }
 
-  #spawnTravellingMissile(scene, spec, startVec, endVec, seed, time) {
+  #spawnTravellingMissile(scene, spec, startVec, endVec, seed, time, impactByEvent = false) {
     const dist = Math.max(8, startVec.distanceTo(endVec))
     const speed = spec.speed ?? 520
     const life = Math.max(0.11, Math.min(0.90, dist / speed))
@@ -941,7 +969,7 @@ export class Sc2VfxRuntime {
       spinY: spec.spinY ?? 0,
       trail: spec.trail ?? null,
       nextTrailAt: time + 0.03,
-      impact: spec.impact ?? null,
+      impact: impactByEvent ? null : spec.impact ?? null,
       seed,
       born: time,
       life,
@@ -1290,14 +1318,18 @@ export class Sc2VfxRuntime {
     if (style === 'stimpack' || style === 'stimpack_end') {
       return this.emitStimpackImpact(scene, f.x, floor, f.y, style === 'stimpack_end', time)
     }
-    if (style === 'blink') {
-      this.emitM3Group(scene, 'blink_out', f.x, floor + 14, f.y, seed, time, 1.0)
+    if (style === 'blink' || style === 'adept_transfer' || style === 'warp_in' || style === 'chrono_boost' || style === 'guardian_shield') {
+      if (style === 'blink' || style === 'adept_transfer') {
+        this.emitM3Group(scene, 'blink_out', f.x, floor + 14, f.y, seed, time, 1.0)
+      }
       if (f.tx !== undefined) {
         this.emitM3Group(scene, 'blink_in', f.tx, endFloor + 14, f.ty, seed + 7, time, 1.0)
+      } else if (style !== 'blink' && style !== 'adept_transfer') {
+        this.emitM3Group(scene, 'blink_in', f.x, floor + 14, f.y, seed, time, style === 'guardian_shield' ? 1.3 : 1.0)
       }
       return true
     }
-    if (style === 'psi_storm') {
+    if (style === 'psi_storm' || style === 'archon_warp') {
       const px = f.tx ?? f.x, pz = f.ty ?? f.y, pf = f.tx !== undefined ? endFloor : floor
       return this.emitM3Group(scene, 'psistorm', px, pf + 18, pz, seed, time, 1.35) ||
         this.emitM3Group(scene, 'psistorm_impact', px, pf + 12, pz, seed, time, 1.25)
@@ -1307,7 +1339,7 @@ export class Sc2VfxRuntime {
       this.#crispVfx?.emitDetonation(px, pf + 12, pz, 1.35, 'dual', seed, time)
       return this.emitM3Group(scene, 'purification_nova_impact', px, pf + 12, pz, seed, time, 1.3)
     }
-    if (style === 'acid_burst') {
+    if (style === 'acid_burst' || style === 'corrosive_bile_impact' || style === 'fungal_growth') {
       const px = f.tx ?? f.x, pz = f.ty ?? f.y, pf = f.tx !== undefined ? endFloor : floor
       this.#crispVfx?.emitDetonation(px, pf + 10, pz, 1.15, 'orange', seed, time)
       return this.emitM3Group(scene, 'corrosive_bile_impact', px, pf + 10, pz, seed, time, 1.25) ||
@@ -1609,7 +1641,7 @@ export class Sc2VfxRuntime {
           this.#spawnDirectionalMuzzleCone(scene, startVec, dir, mSpec.wakeHex ?? 0xff9428, 14, 22, 0.11, time)
         }
         this.emitM3Group(scene, `launch:${f.weaponEffect}`, startVec.x, startVec.y, startVec.z, seed, time, 1.0)
-        return this.#spawnTravellingMissile(scene, mSpec, startVec, endVec, seed, time)
+        return this.#spawnTravellingMissile(scene, mSpec, startVec, endVec, seed, time, f.mirrorTargetId !== undefined)
       }
       if (style === 'acid' && f.type === 'shot') {
         const bile = (f.radius ?? 0) >= 30
@@ -1622,10 +1654,11 @@ export class Sc2VfxRuntime {
           endVec,
           seed,
           time,
+          !bile && f.mirrorTargetId !== undefined,
         )
       }
       if (STYLE_MISSILE_SPECS[style]) {
-        return this.#spawnTravellingMissile(scene, STYLE_MISSILE_SPECS[style], startVec, endVec, seed, time)
+        return this.#spawnTravellingMissile(scene, STYLE_MISSILE_SPECS[style], startVec, endVec, seed, time, f.mirrorTargetId !== undefined)
       }
       if (f.weaponEffect === 'GuassRifle' || f.isMarineBurst) {
         return this.#scheduleMarineBurst(scene, f, startVec, endVec, seed, time, groundHeightAt)
@@ -1666,6 +1699,7 @@ export class Sc2VfxRuntime {
       targetId: f.targetId,
       hadFieldShooter: Boolean(f.hadFieldShooter && !f.isMultiShooterContainer),
       victimKind: f.victimKind ?? null,
+      impactByEvent: f.mirrorTargetId !== undefined,
       emitFirstImpact: Boolean(f.emitFirstImpact),
       fallbackStart: startVec.clone(),
       fallbackEnd: endVec.clone(),
@@ -1795,7 +1829,9 @@ export class Sc2VfxRuntime {
       life: 0.68,
     })
 
-    if (this.#ready && (pulseIdx > 0 || burst.emitFirstImpact)) {
+    // The extra visual rounds must not play blood, sparks or impact audio
+    // for a shot already resolved by a hit / absorption snapshot.
+    if (this.#ready && !burst.impactByEvent && (pulseIdx > 0 || burst.emitFirstImpact)) {
       const arrivalDelay = Math.min(0.044, dist / 2400)
       const impactAt = time + arrivalDelay
       if (pulseIdx > 0 && playAt) {
@@ -2096,6 +2132,108 @@ export class Sc2VfxRuntime {
     return handled || isFlesh
   }
 
+  /** Continuous dynamic cyan PointLight + `Star2Part01lightningzaps` psionic arcs for warping-in Protoss buildings. */
+  pulseProtossWarpLight(x, y, z, radius = 32, collapseT = 0) {
+    this.#crispVfx?.pulseContinuousLight(x, y, z, 0x24c6ff, 3.2 * (1 - collapseT * 0.45), Math.max(85, radius * 2.6))
+  }
+
+  emitProtossWarpPulse(scene, x, groundY, z, radius, openT, collapseT, seed, time) {
+    this.ensureLoaded()
+    if (!this.#ready || !scene) return
+    const next = makeRng(seed, time)
+    const rScale = Math.max(0.65, radius / 36)
+    const fieldR = radius * (0.36 + 0.42 * openT) * (1.0 - collapseT * 0.55)
+    const centerY = groundY + Math.max(14, radius * 0.56) * (0.45 + 0.55 * openT)
+
+    // 1. Crackling cyan psionic lightning arc across the warp sphere (`Star2Part01lightningzaps`)
+    const zapFrames =
+      this.getFrames('lightningzap4_r1cyan', 2, 1) ??
+      this.getFrames('lightningzap4_r1', 2, 1) ??
+      this.getFrames('flare1_blue', 1, 1)
+    if (zapFrames?.length) {
+      const theta = next() * Math.PI * 2
+      const elev = (next() - 0.38) * 1.15
+      const cr = fieldR * (0.72 + 0.34 * next())
+      this.#spawnSpriteParticle(scene, {
+        frames: zapFrames,
+        frame0: Math.floor(next() * zapFrames.length),
+        additive: true,
+        colorHex: 0x6ce8ff,
+        x: x + Math.cos(theta) * Math.cos(elev) * cr,
+        y: Math.max(groundY + 5, centerY + Math.sin(elev) * cr),
+        z: z + Math.sin(theta) * Math.cos(elev) * cr,
+        vy: 6 + next() * 8,
+        size0: (14 + 8 * next()) * rScale,
+        size1: (24 + 10 * next()) * rScale,
+        alpha0: 0.92 * (1.0 - collapseT * 0.5),
+        rotation: next() * Math.PI * 2,
+        rotSpeed: (next() - 0.5) * 5.5,
+        born: time,
+        life: 0.16 + next() * 0.08,
+      })
+    }
+
+    // 2. Inward-spiraling psionic energy mote drawn into the singularity (`Star2Part01troncubesin`)
+    const flareFrames = this.getFrames('flare1_blue', 1, 1) ?? this.getFrames('sparks4', 2, 2)
+    if (flareFrames?.length && collapseT < 0.85) {
+      const ang = next() * Math.PI * 2
+      const spawnR = Math.max(14, radius * (0.88 + 0.28 * next()))
+      const sy = groundY + 4 + next() * Math.max(18, radius * 0.85)
+      const inLife = 0.28 + next() * 0.12
+      this.#spawnSpriteParticle(scene, {
+        frames: flareFrames,
+        frame0: 0,
+        additive: true,
+        colorHex: 0x3ad4ff,
+        x: x + Math.cos(ang) * spawnR,
+        y: sy,
+        z: z + Math.sin(ang) * spawnR,
+        vx: (-Math.cos(ang) * spawnR * 0.82) / inLife,
+        vy: (centerY - sy) * 1.4,
+        vz: (-Math.sin(ang) * spawnR * 0.82) / inLife,
+        size0: 9.5 * rScale,
+        sizeMid: 13 * rScale,
+        size1: 3.5 * rScale,
+        alpha0: 0.86,
+        rotation: next() * Math.PI * 2,
+        born: time,
+        life: inLife,
+      })
+    }
+  }
+
+  emitProtossWarpComplete(scene, x, groundY, z, radius, seed, time) {
+    this.ensureLoaded()
+    const scale = Math.max(0.82, Math.min(2.2, (radius || 32) / 34))
+    this.#crispVfx?.emitDetonation(x, groundY + 14, z, scale, 'blue', seed, time)
+    if (!this.#ready || !scene) return
+    const next = makeRng(seed ^ 0x2f91a3, time)
+    const zapFrames = this.getFrames('lightningzap4_r1cyan', 2, 1) ?? this.getFrames('flare1_blue', 1, 1)
+    if (zapFrames?.length) {
+      for (let i = 0; i < 4; i++) {
+        const ang = (i / 4) * Math.PI * 2 + next() * 0.6
+        const rr = radius * 0.48
+        this.#spawnSpriteParticle(scene, {
+          frames: zapFrames,
+          frame0: i % zapFrames.length,
+          additive: true,
+          colorHex: 0x9cf2ff,
+          x: x + Math.cos(ang) * rr,
+          y: groundY + 14 + next() * 14,
+          z: z + Math.sin(ang) * rr,
+          vy: 16,
+          size0: 18 * scale,
+          size1: 32 * scale,
+          alpha0: 0.95,
+          rotation: next() * Math.PI * 2,
+          rotSpeed: (next() - 0.5) * 6,
+          born: time,
+          life: 0.22,
+        })
+      }
+    }
+  }
+
   /** Emit authentic SC2 Ref_Damage building fire / psionic plasma / bio smoke (replaces ConeGeometry). */
   emitBuildingDamageFire(scene, x, y, z, kind, seed, time) {
     this.ensureLoaded()
@@ -2192,8 +2330,15 @@ export class Sc2VfxRuntime {
     }
   }
 
+  /** Return the 1.0x M3 `main` detonation timestamp (seconds) for a building death model, if defined. */
+  getBuildingMainDetonationSec(deathModelKey) {
+    const entry = deathModelKey ? this.#buildingDeaths?.[deathModelKey] : null
+    const mainCue = entry?.sounds?.find(s => s[1] === 'main')
+    return mainCue ? mainCue[0] : undefined
+  }
+
   /** Emit authentic SC2 CASC explosion flipbook when a mechanical unit or structure is destroyed. */
-  getBuildingDeathSoundTimeline(deathModelKey, kind, mainSoundKey, playbackRate = 1.4) {
+  getBuildingDeathSoundTimeline(deathModelKey, kind, mainSoundKey, playbackRate = 1.0) {
     const entry = deathModelKey ? this.#buildingDeaths?.[deathModelKey] : null
     if (!entry?.sounds?.length) return null
     const preCue = isSc2ZergKind(kind)
@@ -2251,7 +2396,7 @@ export class Sc2VfxRuntime {
           size1: 52 * scale,
           alpha0: 0.98,
           born: time,
-          life: 0.48,
+          life: 0.96,
         })
       }
       return
@@ -2277,7 +2422,7 @@ export class Sc2VfxRuntime {
         size1: 60 * scale,
         alpha0: 0.98,
         born: time,
-        life: 0.54,
+        life: 1.06,
       })
     }
   }
@@ -2380,7 +2525,8 @@ export class Sc2VfxRuntime {
           })
         }
       }
-      this.#crispVfx?.emitDetonation(x, groundY + 18, z, bScale * 1.15, 'blue', seed, time)
+      const finalBorn = time + (waves - 1) * (isUc ? 0.14 : 0.28)
+      this.#crispVfx?.emitDetonation(x, groundY + 18, z, bScale * 1.15, 'blue', seed, finalBorn)
       if (!this.#crispVfx && shock?.length) {
         this.#spawnSpriteParticle(scene, {
           frames: shock,
@@ -2503,7 +2649,7 @@ export class Sc2VfxRuntime {
           alpha0: 0.96,
           rotation: next() * Math.PI * 2,
           born: t0,
-          life: isFinal ? 0.62 : 0.46,
+          life: isFinal ? 1.12 : 0.78,
         })
       }
       if (smoke?.length) {
@@ -2556,7 +2702,8 @@ export class Sc2VfxRuntime {
         }
       }
     }
-    this.#crispVfx?.emitDetonation(x, groundY + 18, z, bScale * 1.2, 'orange', seed, time)
+    const finalBorn = time + (waves - 1) * (isUc ? 0.14 : 0.24)
+    this.#crispVfx?.emitDetonation(x, groundY + 18, z, bScale * 1.2, 'orange', seed, finalBorn)
     if (!this.#crispVfx && shock?.length && !isUc) {
       this.#spawnSpriteParticle(scene, {
         frames: shock,
@@ -2577,7 +2724,7 @@ export class Sc2VfxRuntime {
 
   #emitAuthenticM3BuildingDeath(scene, kind, r, x, groundY, z, seed, time, isUc, yaw, timeline) {
     const next = makeRng(seed ^ 0x6c8e9cf5, time)
-    const playbackRate = 1.4
+    const playbackRate = 1.0
     const cosY = Math.cos(yaw)
     const sinY = Math.sin(yaw)
     const isProt = isSc2ProtossKind(kind)
@@ -2599,7 +2746,8 @@ export class Sc2VfxRuntime {
       const rows = em.rows ?? 1
       const frames = this.getFrames(em.tex, cols, rows)
       if (!frames?.length) continue
-      const isFlipbook = cols * rows >= 8
+      const isDebrisAtlas = DEBRIS_CHUNK_TEX_SET.has(em.tex)
+      const isFlipbook = !isDebrisAtlas && cols * rows >= 8
       const isFireSmoke = Boolean(em.fs || FIRE_SMOKE_TEX_SET.has(em.tex))
       const c0 = boostRgb(em.c0 ?? [255, 255, 255, 240], em.add)
       const c1 = boostRgb(em.c1 ?? em.c0 ?? [255, 255, 255, 220], em.add)
@@ -2634,13 +2782,15 @@ export class Sc2VfxRuntime {
           const elev = (next() - 0.18) * 0.95
           const spdM3 = isFlipbook ? 0.15 : (spdMin + next() * spdSpan)
           const spd = Math.min(210, Math.max(0, spdM3) * SC2_SCALE * 0.68)
-          const rawLife = (lifeMin + next() * lifeSpan) / 1.25
-          const life = Math.max(0.22, Math.min(isFlipbook ? 0.72 : 2.6, rawLife))
-          const sMul = SC2_SCALE * 2.15 * (isFlipbook ? 1.28 : 1.0)
-          const minSz = isFlipbook ? 38 : 12
+          const rawLife = lifeMin + next() * lifeSpan
+          const life = isDebrisAtlas
+            ? Math.max(1.8, rawLife)
+            : Math.max(0.26, Math.min(isFlipbook ? 1.65 : 3.4, rawLife))
+          const sMul = SC2_SCALE * 2.15 * (isFlipbook ? 1.28 : isDebrisAtlas ? 0.86 : 1.0)
+          const minSz = isFlipbook ? 38 : isDebrisAtlas ? 9.5 : 12
           const size0 = Math.max(minSz, Math.min(185, szArr[0] * sMul * (0.86 + next() * 0.28)))
-          const sizeMid = Math.max(minSz * 1.2, Math.min(215, szArr[1] * sMul))
-          const size1 = Math.max(6, Math.min(225, szArr[2] * sMul))
+          const sizeMid = isDebrisAtlas ? size0 : Math.max(minSz * 1.2, Math.min(215, szArr[1] * sMul))
+          const size1 = isDebrisAtlas ? size0 : Math.max(6, Math.min(225, szArr[2] * sMul))
 
           this.#spawnSpriteParticle(scene, {
             frames,
@@ -2651,21 +2801,22 @@ export class Sc2VfxRuntime {
             c0,
             c1,
             c2,
-            x: wx + (next() - 0.5) * (isFlipbook ? 8 : 12),
+            x: wx + (next() - 0.5) * (isFlipbook ? 8 : 14),
             y: wy + (next() - 0.5) * 6,
-            z: wz + (next() - 0.5) * (isFlipbook ? 8 : 12),
+            z: wz + (next() - 0.5) * (isFlipbook ? 8 : 14),
             vx: Math.cos(ang) * Math.cos(elev) * spd,
-            vy: Math.max(6, Math.sin(elev) * spd + (em.add ? 10 : 18)),
+            vy: isDebrisAtlas ? (46 + next() * 82) : Math.max(6, Math.sin(elev) * spd + (em.add ? 10 : 18)),
             vz: Math.sin(ang) * Math.cos(elev) * spd,
-            gravity: grav,
+            gravity: isDebrisAtlas ? 300 : grav,
+            bounceFloor: isDebrisAtlas ? groundY : undefined,
             size0,
             sizeMid,
             size1,
-            a0,
-            a1,
-            a2,
+            a0: isDebrisAtlas ? 0.98 : a0,
+            a1: isDebrisAtlas ? 0.98 : a1,
+            a2: isDebrisAtlas ? 0.92 : a2,
             rotation: next() * Math.PI * 2,
-            rotSpeed: isFlipbook ? 0 : (next() - 0.5) * 1.8,
+            rotSpeed: isFlipbook ? 0 : isDebrisAtlas ? ((next() < 0.5 ? -1 : 1) * (6.0 + next() * 7.0)) : (next() - 0.5) * 1.8,
             born,
             life,
           })
@@ -2731,10 +2882,7 @@ export class Sc2VfxRuntime {
     }
 
     if (!isZerg) {
-      this.#crispVfx?.emitDetonation(x, groundY + 18, z, bScale * 0.9, isProt ? 'blue' : 'orange', seed, time)
-      if (mainBorn > time + 0.08) {
-        this.#crispVfx?.emitDetonation(x, groundY + 20, z, bScale * 1.25, isProt ? 'blue' : 'orange', seed ^ 0x9e37, mainBorn)
-      }
+      this.#crispVfx?.emitDetonation(x, groundY + 20, z, bScale * 1.25, isProt ? 'blue' : 'orange', seed ^ 0x9e37, mainBorn)
     }
     const smoke = this.getFrames('largesmoke1', 1, 1) ?? this.getFrames('smokelit', 1, 1)
     const boom = isProt
@@ -2780,7 +2928,7 @@ export class Sc2VfxRuntime {
         alpha0: 0.98,
         rotation: next() * Math.PI * 2,
         born: mainBorn,
-        life: 0.56,
+        life: 1.18,
       })
     }
   }
@@ -3170,19 +3318,54 @@ export class Sc2VfxRuntime {
         const fPos = Math.max(0, Math.min(maxIdx, u * maxIdx))
         const i0 = fPos | 0
         if (p.frames.length >= 24) {
-          // 32-frame & 64-frame HD fluid flipbooks run natively at ~60Hz: disable cross-frame blend ghosting!
-          applySpriteFrame(p.mat, p.frames[i0], null, 0)
+          // Keep ignition & flame tearing (u < 0.34) 100% unblended razor-sharp; smoothly crossfade late smoke drift
+          const i1 = i0 < maxIdx ? i0 + 1 : maxIdx
+          const smokeBlend = u < 0.34 ? 0 : (fPos - i0) * 0.72
+          applySpriteFrame(p.mat, p.frames[i0], p.frames[i1], smokeBlend)
         } else {
           const i1 = i0 < maxIdx ? i0 + 1 : maxIdx
           applySpriteFrame(p.mat, p.frames[i0], p.frames[i1], fPos - i0)
         }
       }
-      if (p.rotSpeed) {
-        p.mat.rotation = p.rot0 + p.rotSpeed * age
-      }
       if (p.c0 && p.c1 && p.c2) {
         if (u < 0.5) p.mat.color.copy(p.c0).lerp(p.c1, u * 2)
         else p.mat.color.copy(p.c1).lerp(p.c2, (u - 0.5) * 2)
+      }
+      if (p.bounceFloor !== undefined) {
+        const g = Math.max(180, p.gravity)
+        const h0 = Math.max(2, p.y - p.bounceFloor)
+        const vImp = Math.sqrt(p.vy * p.vy + 2 * g * h0)
+        const tHit1 = (p.vy + vImp) / g
+        const vy1 = vImp * 0.34
+        const tBounce = (2 * vy1) / g
+        const tHit2 = tHit1 + tBounce
+        if (age < tHit1) {
+          p.sprite.position.set(p.x + p.vx * age, p.y + p.vy * age - 0.5 * g * age * age, p.z + p.vz * age)
+          if (p.rotSpeed) p.mat.rotation = p.rot0 + p.rotSpeed * age
+        } else if (age < tHit2) {
+          const dt = age - tHit1
+          p.sprite.position.set(
+            p.x + p.vx * tHit1 + p.vx * 0.52 * dt,
+            p.bounceFloor + 2.2 + Math.max(0, vy1 * dt - 0.5 * g * dt * dt),
+            p.z + p.vz * tHit1 + p.vz * 0.52 * dt,
+          )
+          if (p.rotSpeed) p.mat.rotation = p.rot0 + p.rotSpeed * (tHit1 + 0.45 * dt)
+        } else {
+          const dtB = tHit2 - tHit1
+          const skid = (1 - Math.exp(-9 * (age - tHit2))) / 9
+          p.sprite.position.set(
+            p.x + p.vx * (tHit1 + 0.52 * dtB + 0.24 * skid),
+            p.bounceFloor + 2.2,
+            p.z + p.vz * (tHit1 + 0.52 * dtB + 0.24 * skid),
+          )
+          if (p.rotSpeed) p.mat.rotation = p.rot0 + p.rotSpeed * (tHit1 + 0.45 * dtB + 0.14 * skid)
+        }
+        p.sprite.scale.set(p.size0, p.size0, 1)
+        p.mat.opacity = p.alpha0 * (1 - T.MathUtils.smoothstep(u, 0.78, 1.0))
+        continue
+      }
+      if (p.rotSpeed) {
+        p.mat.rotation = p.rot0 + p.rotSpeed * age
       }
       p.sprite.position.set(
         p.x + p.vx * age,

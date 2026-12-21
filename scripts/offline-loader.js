@@ -224,6 +224,13 @@
     }
   }
 
+  function resetDecodeWorker() {
+    if (decodeWorker && workerJobs.size === 0) {
+      try { decodeWorker.terminate() } catch {}
+      decodeWorker = null
+    }
+  }
+
   function callDecodeWorker(payload, meta) {
     const w = getDecodeWorker()
     if (!w) return Promise.reject(Error('AssetDecodeWorker unavailable'))
@@ -585,6 +592,58 @@
     return true
   }
 
+  function unloadModules(matchFn) {
+    const revDeps = new Map()
+    for (const meta of catalog.values()) {
+      for (const dep of meta.deps) {
+        let s = revDeps.get(dep)
+        if (!s) { s = new Set(); revDeps.set(dep, s) }
+        s.add(meta.file)
+      }
+    }
+    const queue = []
+    const toRemove = new Set()
+    for (const file of modules.keys()) {
+      const meta = catalog.get(file)
+      if (meta?.boot || file.endsWith('.css')) continue
+      if (matchFn(file)) {
+        toRemove.add(file)
+        queue.push(file)
+      }
+    }
+    while (queue.length > 0) {
+      const cur = queue.pop()
+      const parents = revDeps.get(cur)
+      if (!parents) continue
+      for (const p of parents) {
+        if (toRemove.has(p) || !modules.has(p)) continue
+        const pMeta = catalog.get(p)
+        if (pMeta?.boot || p.endsWith('.css')) continue
+        toRemove.add(p)
+        queue.push(p)
+      }
+    }
+    let freedBytes = 0
+    for (const file of toRemove) {
+      const entry = modules.get(file)
+      const def = entry?.exports?.default
+      if (def && typeof def === 'object' && !(def instanceof Uint8Array)) {
+        for (const val of Object.values(def)) {
+          if (val && typeof val === 'object' && typeof val.close === 'function') {
+            try { val.close() } catch {}
+          }
+        }
+      }
+      if (file === 'platform/worker.js') workerCode = undefined
+      modules.delete(file)
+      fileLoadedBytes.delete(file)
+      const meta = catalog.get(file)
+      if (meta?.size) freedBytes += meta.size
+    }
+    resetDecodeWorker()
+    return {freedCount: toRemove.size, freedBytes}
+  }
+
   window.__FAULTLINE_LOADER__ = {
     hasFile: file => catalog.has(file),
     isLoaded: file => modules.has(file),
@@ -595,51 +654,18 @@
     getCacheSummary,
     initCache,
     decodeDataUrlsToBitmaps,
+    unloadModules,
   }
 
   const loadingEl = document.getElementById('loading')
   const bootFiles = bootEntries.map(x => x[0])
-  let updateBootUi = null
-  let bootBarTimer = 0
-  if (loadingEl && isHttp) {
+  if (loadingEl) {
+    loadingEl.style.background = '#080c10'
     loadingEl.textContent = ''
-    let barEl = null, pctEl = null, mbEl = null, latestSnap = null
-    const renderSnap = snap => {
-      if (!snap || !snap.totalBytes || !barEl) return
-      const pct = Math.min(100, Math.round((snap.loadedBytes / snap.totalBytes) * 100))
-      barEl.style.width = Math.max(2, pct) + '%'
-      if (pctEl) pctEl.textContent = pct + '%'
-      if (mbEl) mbEl.textContent = (snap.loadedBytes / 1048576).toFixed(1) + ' / ' + (snap.totalBytes / 1048576).toFixed(1) + ' MB'
-    }
-    bootBarTimer = setTimeout(() => {
-      bootBarTimer = 0
-      if (isGroupLocalOrCached(bootFiles)) return
-      loadingEl.innerHTML =
-        '<div style="width:min(420px,84vw);display:grid;gap:10px;padding:20px 24px;border:1px solid #4d5a53;background:linear-gradient(180deg,#172026f2,#0d1317f8);box-shadow:0 14px 40px #000b">' +
-        '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px">' +
-        '<strong style="font:600 14px/1.3 system-ui;color:#ecd9a4;letter-spacing:.12em">星际争霸：灰潮回响</strong>' +
-        '<span id="boot-pct" style="font:600 12px/1 monospace;color:#8fd8c8;letter-spacing:.04em">0%</span>' +
-        '</div>' +
-        '<div style="height:6px;background:#0a0f12;border:1px solid #384642;overflow:hidden">' +
-        '<div id="boot-bar" style="height:100%;width:2%;background:linear-gradient(90deg,#c79c4e,#e8cf8c);transition:width 80ms linear"></div>' +
-        '</div>' +
-        '<div id="boot-sub" style="font:11px/1.4 system-ui;color:#9eb0a8;letter-spacing:.05em;display:flex;justify-content:space-between">' +
-        '<span>正在装载主界面模块…</span><span id="boot-mb"></span>' +
-        '</div></div>'
-      barEl = document.getElementById('boot-bar')
-      pctEl = document.getElementById('boot-pct')
-      mbEl = document.getElementById('boot-mb')
-      renderSnap(latestSnap)
-    }, 150)
-    updateBootUi = snap => {
-      latestSnap = snap
-      renderSnap(snap)
-    }
   }
 
-  preloadGroup(bootFiles, {priority: 'blocking', concurrency: 6, onProgress: updateBootUi || undefined})
+  preloadGroup(bootFiles, {priority: 'blocking', concurrency: 6})
     .then(() => {
-      if (bootBarTimer) { clearTimeout(bootBarTimer); bootBarTimer = 0 }
       if (modules.has('platform/worker.js')) workerCode = require('platform/worker.js')
       require('main.js')
     })

@@ -1,4 +1,5 @@
 import type {ChunkLoaderPort} from '../../../../../application/contracts.ts'
+import {v19UiArt} from '../../../shared/v19-art.ts'
 import type {MainMenuWeather} from '../../../types.ts'
 
 const SCENE_PACK_ID = 'presentation/ui/pages/main-menu/scene/packs/faultline-03-diorama.js'
@@ -33,6 +34,7 @@ type ScenePackModule = {
  */
 export class MainMenuSceneHost {
   readonly element: HTMLElement
+  readonly ready: Promise<void>
   private readonly glCanvas: HTMLCanvasElement
   private readonly fxCanvas: HTMLCanvasElement
   private instance: ScenePackInstance | null = null
@@ -45,6 +47,7 @@ export class MainMenuSceneHost {
     const root = document.createElement('div')
     root.className = 'main-menu-scene-stage'
     root.setAttribute('aria-hidden', 'true')
+    root.style.background = `#080c10 url(${v19UiArt.loadingMain}) center 42% / cover no-repeat`
 
     const glCanvas = document.createElement('canvas')
     glCanvas.className = 'main-menu-scene-gl'
@@ -58,7 +61,7 @@ export class MainMenuSceneHost {
 
     if (chunkLoader.loadModule) {
       this.loading = true
-      chunkLoader.loadModule<ScenePackModule>(SCENE_PACK_ID)
+      this.ready = chunkLoader.loadModule<ScenePackModule>(SCENE_PACK_ID)
         .then(mod => {
           const factory = mod?.createMainMenuBattlefieldScene ?? mod?.default?.createMainMenuBattlefieldScene
           if (!factory || this.disposed) return null
@@ -77,6 +80,8 @@ export class MainMenuSceneHost {
           this.failed = true
           this.loading = false
         })
+    } else {
+      this.ready = Promise.resolve()
     }
   }
 
@@ -114,6 +119,14 @@ export class MainMenuSceneHost {
     this.active = false
     this.instance?.dispose()
     this.instance = null
+    try {
+      const gl = this.glCanvas.getContext('webgl2') ?? this.glCanvas.getContext('webgl')
+      gl?.getExtension('WEBGL_lose_context')?.loseContext()
+    } catch { /* ignore context teardown error */ }
+    this.glCanvas.width = 0
+    this.glCanvas.height = 0
+    this.fxCanvas.width = 0
+    this.fxCanvas.height = 0
     this.element.remove()
   }
 }

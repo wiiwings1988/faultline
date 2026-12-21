@@ -118,6 +118,7 @@ try {
   assert.ok(done.frame.fx.some(f=>f.type==='ready'&&f.team===0),'dispatch consumed a completion event')
   await shot('complete')
 
+  await button('battle-menu')
   await button('restart')
   await page.waitForFunction(()=>window.trainingProbe.view()?.frame.tick===0)
   const reset=await view()

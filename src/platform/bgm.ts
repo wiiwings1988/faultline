@@ -325,6 +325,32 @@ export class MenuMusic {
     })
   }
 
+  /** Unloads all raw MP3 bytes & decoded PCM AudioBuffers when entering In-Game Battle, while keeping MenuMusic reusable on return. */
+  unloadAssets(): void {
+    if (this.disposed) return
+    this.active = false
+    this.startingWeather = undefined
+    this.setLocked(false)
+    this.token++
+    const prev = this.current
+    this.current = undefined
+    if (prev) {
+      try {
+        prev.src.onended = null
+        prev.src.stop()
+      } catch { /* already stopped */ }
+      try { prev.src.disconnect() } catch { /* ignore */ }
+      try { prev.gain.disconnect() } catch { /* ignore */ }
+    }
+    this.rawBytes.clear()
+    this.rawInflight.clear()
+    this.buffers.clear()
+    this.decodeInflight.clear()
+    if (this.ctx && this.ctx.state === 'running') {
+      void this.ctx.suspend().catch(() => {})
+    }
+  }
+
   dispose(): void {
     if (this.disposed) return
     this.disposed = true

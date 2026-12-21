@@ -113,6 +113,7 @@ const SLOTS: Record<CursorKey, CursorSlot> = (() => {
 
 const cursorCssMap = new Map<CursorKey, string>()
 let installed = false
+let cursorReadyPromise: Promise<void> | null = null
 let atlasRevision = 0
 let currentThemeRace: Sc2Race = 'terran'
 let lastEdgeScrollSig = ''
@@ -197,8 +198,17 @@ export function installHdCursors(): void {
     atlasRevision++
     publishRootVars()
     lastEdgeScrollSig = ''
+    resolveReady()
   }
+  img.onerror = () => resolveReady()
+  let resolveReady!: () => void
+  cursorReadyPromise = new Promise<void>(resolve => { resolveReady = resolve })
   img.src = cursorAtlasUrl
+}
+
+export function whenHdCursorsReady(): Promise<void> {
+  installHdCursors()
+  return cursorReadyPromise ?? Promise.resolve()
 }
 
 export function getCursorAtlasRevision(): number {

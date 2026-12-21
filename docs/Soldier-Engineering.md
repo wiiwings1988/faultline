@@ -93,6 +93,8 @@
 6. **落地。** 舞台管理位置、坡度、投影与选圈。用 `stage/foot-contacts.mjs` 取当前姿态的鞋跟与鞋尖，或定义底盘。核对 `stage/environment/terrain/snow-contact.ts` 的 `soles`、移动朝向和 `snow-state.ts` 的步距、步宽或履带。地表只接收数值。脚印、碰撞、圆形阴影贴片和选中圈互相独立。
 7. **时间。** 对局暂停时冻结动画和离体余效。持续特效从挂点脱离后在世界坐标中运动，按需读取舞台风场。中断和强制退出要清理绑定、循环声及残留。失去视野不能当成阵亡。重开时清理单位实例、残骸和瞬态效果，销毁舞台时由工厂释放共享资源。
 
+**01B3 外置动画与自研步态**　[劫掠者](../src/units/marauder.spec.json)使用单档自有几何和三套外置骨架。模型按关节名绑定，禁止直接沿用活体骨序。清单的 `model.externalRig` 列出活体、完整阵亡与撕裂文件。原始 Walk 仍按原时长校验。自研外观的行走由 `runtime.groundMovement` 指向的实时步态接管。兵种检查按原有标准核对各文件的轨道、关键帧和时长，另核对分件索引、双炮锚点、队色与关节映射。内嵌动作的其他单位维持原契约。见[导出说明](../tools/art/sc2_marauder/01/README.md)及[专项用例](../tests/marauder-field.test.mjs)。
+
 <a id="building-grounding"></a>
 ### 建筑摆放与地表接触过渡契约
 

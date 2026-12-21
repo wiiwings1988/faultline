@@ -1,5 +1,24 @@
 import {VoiceChannel} from './voice.ts'
 import type {ChunkLoaderPort} from '../application/contracts.ts'
+import type {Sc2Race, VoiceLang} from '../domain/shared.ts'
+
+// PLACEHOLDER_SC2: Faction advisor alert keys (Terran Adjutant / Zerg Queen / Protoss Executor)
+export type AdvisorAlertKey =
+  | 'minerals'
+  | 'gas'
+  | 'supply'
+  | 'energy'
+  | 'build_error'
+  | 'place_geyser'
+  | 'place_rule'
+  | 'base_attack'
+  | 'economy_attack'
+  | 'forces_attack'
+  | 'upgrade_done'
+  | 'research_done'
+  | 'special_done'
+  | 'minerals_depleted'
+  | 'gas_depleted'
 
 // All times below are in AudioContext seconds. Audio never drives the simulation.
 const spacing: Record<string, number> = {
@@ -25,6 +44,21 @@ const spacing: Record<string, number> = {
   'sc2:zerg_build_place': .16, 'sc2:zerg_build_start': .25, 'sc2:zerg_build_end': .28,
   'sc2:protoss_build_place': .16, 'sc2:protoss_build_start': .25, 'sc2:protoss_build_end': .28,
   'sc2:siege_morph': .20, 'sc2:tank_morph': .20, 'sc2:viking_land': .20, 'sc2:viking_lift': .20,
+  // PLACEHOLDER_SC2: Weapon, ability, warp-in, burrow, cloak & transport SFX spacing
+  'sc2:thermal_lance': .10, 'sc2:colossus_attack_launch': .10, 'sc2:colossus_attack_impact': .09,
+  'sc2:acid': .075, 'sc2:acid_burst': .12, 'sc2:spine': .09, 'sc2:glaive': .075, 'sc2:melee': .065,
+  'sc2:void_beam': .10, 'sc2:psionic_shock': .14, 'sc2:plasma': .07,
+  'sc2:blink': .10, 'sc2:adept_transfer': .12, 'sc2:psi_storm': .16, 'sc2:archon_warp': .20,
+  'sc2:queen_inject': .16, 'sc2:fungal_growth': .12, 'sc2:corrosive_bile': .12, 'sc2:corrosive_bile_impact': .12,
+  'sc2:jump': .18, 'sc2:tactical_jump': .18, 'sc2:pod': .14, 'sc2:kd8_explode': .14,
+  'sc2:warp_in': .12, 'sc2:burrow_down': .12, 'sc2:burrow_up': .12,
+  'sc2:cloak_on': .14, 'sc2:cloak_off': .14,
+  'sc2:transport_load': .10, 'sc2:transport_unload': .10,
+  'sc2:overlord_load': .10, 'sc2:overlord_unload': .10,
+  'sc2:afterburners': .16, 'sc2:medivac_heal': .36,
+  'sc2:chrono_boost': .16, 'sc2:guardian_shield': .18, 'sc2:force_field': .14,
+  'sc2:void_ray_swarm_damage_boost': .18, 'sc2:prismatic_alignment': .18, 'sc2:immortal_overload': .18,
+  'sc2:stimpack_end': .20, 'sc2:mineral_depleted': .35, 'sc2:gas_depleted': .35,
 }
 
 const sc2SfxMap: Record<string, {clip: string, gain: number}> = {
@@ -56,7 +90,8 @@ const sc2SfxMap: Record<string, {clip: string, gain: number}> = {
   'sc2:death_silent': {clip: 'death_silent', gain: .48},
   'sc2:death_eat': {clip: 'death_eat', gain: .48},
   'sc2:grenade': {clip: 'grenade', gain: .46},
-  'sc2:kd8': {clip: 'grenade', gain: .52},
+  'sc2:kd8': {clip: 'kd8_launch', gain: .52},
+  'sc2:kd8_explode': {clip: 'kd8_explode', gain: .54},
   'sc2:flame': {clip: 'flame', gain: .44},
   'sc2:blue_flame': {clip: 'flame', gain: .46},
   'sc2:firebat_attack_launch': {clip: 'firebat_attack_launch', gain: .50},
@@ -65,7 +100,7 @@ const sc2SfxMap: Record<string, {clip: string, gain: number}> = {
   'sc2:cannon': {clip: 'tank', gain: .48},
   'sc2:siege': {clip: 'siege', gain: .58},
   'sc2:missile': {clip: 'missile', gain: .44},
-  'sc2:anti_armor': {clip: 'missile', gain: .50},
+  'sc2:anti_armor': {clip: 'anti_armor', gain: .52},
   'sc2:laser': {clip: 'laser', gain: .40},
   'sc2:heal': {clip: 'heal', gain: .28},
   'sc2:stimpack': {clip: 'stimpack', gain: .52},
@@ -96,22 +131,69 @@ const sc2SfxMap: Record<string, {clip: string, gain: number}> = {
   'sc2:tank_morph': {clip: 'siege_morph_to_tank', gain: .56},
   'sc2:viking_land': {clip: 'viking_morph_to_assault', gain: .52},
   'sc2:viking_lift': {clip: 'viking_morph_to_fighter', gain: .52},
+  // PLACEHOLDER_SC2: Colossus ThermalLances, Zerg/Protoss weapon styles & active ability SFX
+  'sc2:thermal_lance': {clip: 'colossus_attack_launch', gain: .50},
+  'sc2:colossus_attack_launch': {clip: 'colossus_attack_launch', gain: .50},
+  'sc2:colossus_attack_impact': {clip: 'colossus_attack_impact', gain: .46},
+  'sc2:acid': {clip: 'acid_spines_attack_launch', gain: .42},
+  'sc2:acid_burst': {clip: 'fungal_growth', gain: .52},
+  'sc2:spine': {clip: 'lurker_spine', gain: .48},
+  'sc2:glaive': {clip: 'acid_spines_attack_impact', gain: .42},
+  'sc2:melee': {clip: 'zealot_attack_impact', gain: .44},
+  'sc2:void_beam': {clip: 'void_beam', gain: .44},
+  'sc2:psionic_shock': {clip: 'psionic_shock', gain: .54},
+  'sc2:plasma': {clip: 'stalker_attack_launch', gain: .44},
+  'sc2:blink': {clip: 'blink', gain: .52},
+  'sc2:adept_transfer': {clip: 'adept_transfer', gain: .52},
+  'sc2:psi_storm': {clip: 'psi_storm', gain: .54},
+  'sc2:archon_warp': {clip: 'archon_warp', gain: .56},
+  'sc2:queen_inject': {clip: 'queen_inject', gain: .50},
+  'sc2:fungal_growth': {clip: 'fungal_growth', gain: .52},
+  'sc2:corrosive_bile': {clip: 'corrosive_bile', gain: .52},
+  'sc2:corrosive_bile_impact': {clip: 'corrosive_bile_impact', gain: .54},
+  'sc2:jump': {clip: 'tactical_jump', gain: .58},
+  'sc2:tactical_jump': {clip: 'tactical_jump', gain: .58},
+  'sc2:pod': {clip: 'auto_turret_drop', gain: .52},
+  'sc2:warp_in': {clip: 'warp_in', gain: .52},
+  'sc2:burrow_down': {clip: 'burrow_down', gain: .50},
+  'sc2:burrow_up': {clip: 'burrow_up', gain: .52},
+  'sc2:cloak_on': {clip: 'cloak_on', gain: .52},
+  'sc2:cloak_off': {clip: 'cloak_off', gain: .52},
+  'sc2:transport_load': {clip: 'medivac_load', gain: .50},
+  'sc2:transport_unload': {clip: 'medivac_unload', gain: .52},
+  'sc2:overlord_load': {clip: 'overlord_load', gain: .50},
+  'sc2:overlord_unload': {clip: 'overlord_unload', gain: .52},
+  'sc2:afterburners': {clip: 'afterburners', gain: .52},
+  'sc2:medivac_heal': {clip: 'medivac_heal', gain: .34},
+  'sc2:chrono_boost': {clip: 'chrono_boost', gain: .52},
+  'sc2:guardian_shield': {clip: 'guardian_shield', gain: .52},
+  'sc2:force_field': {clip: 'force_field', gain: .52},
+  'sc2:void_ray_swarm_damage_boost': {clip: 'void_beam', gain: .52},
+  'sc2:prismatic_alignment': {clip: 'void_beam', gain: .52},
+  'sc2:immortal_overload': {clip: 'guardian_shield', gain: .48},
+  'sc2:stimpack_end': {clip: 'ui_close', gain: .28},
+  'sc2:mineral_depleted': {clip: 'ui_popup', gain: .42},
+  'sc2:gas_depleted': {clip: 'ui_popup', gain: .42},
 }
 
 export class Sound {
   readonly voice = new VoiceChannel()
+  outcomeHandler?: (win: boolean) => boolean
+  onAdvisorSpeak?: () => void
   private ctx?: AudioContext
   private master?: GainNode
   private bus?: BiquadFilterNode
   private noise?: AudioBuffer
   private muted = false
   private last = new Map<string, number>()
+  private advisorLast = new Map<string, number>()
   private impacts: number[] = []
   private chunkLoader?: ChunkLoaderPort
   private samples = new Map<string, AudioBuffer[]>()
   private variantCursor = new Map<string, number>()
   private loadedPacks = new Set<string>()
   private activeBldg?: {src: AudioBufferSourceNode, gain: GainNode}
+  private activeAdvisor?: {src: AudioBufferSourceNode, gain: GainNode, combat: boolean, endAt: number}
   private firebatStates = new Map<number, {mode: string, nextAt: number}>()
   private activeFlames: Array<{owner: number, src: AudioBufferSourceNode, gain: GainNode, endAt: number}> = []
   private activeRifleBursts = new Map<number, {src: AudioBufferSourceNode, gain: GainNode, endAt: number, fieldShooter: boolean}>()
@@ -135,12 +217,31 @@ export class Sound {
     } catch { /* already stopped */ }
   }
 
-  private loadPack(packId: string): void {
-    if (this.loadedPacks.has(packId) || !this.chunkLoader || !this.ctx || this.ctx.state === 'closed') return
+  private stopActiveAdvisor(): void {
+    const prev = this.activeAdvisor
+    if (!prev) return
+    this.activeAdvisor = undefined
+    const c = this.ctx
+    if (!c || c.state === 'closed') return
+    try {
+      const t = c.currentTime
+      prev.gain.gain.cancelScheduledValues(t)
+      prev.gain.gain.setTargetAtTime(0, t, .015)
+      prev.src.stop(t + .05)
+    } catch { /* already stopped */ }
+  }
+
+  private loadPack(packId: string, keyPrefix = '', onDecoded?: () => void): void {
+    if (!this.chunkLoader || !this.ctx || this.ctx.state === 'closed') return
+    if (this.loadedPacks.has(packId)) {
+      onDecoded?.()
+      return
+    }
     this.loadedPacks.add(packId)
     const ctx = this.ctx
     this.chunkLoader.loadVoiceSet(packId).then(async pack => {
-      for (const [key, urls] of Object.entries(pack)) {
+      for (const [rawKey, urls] of Object.entries(pack)) {
+        const key = keyPrefix + rawKey
         if (!urls?.length || this.samples.has(key)) continue
         const buffers: AudioBuffer[] = []
         for (const dataUrl of urls) {
@@ -157,13 +258,108 @@ export class Sound {
         }
         if (buffers.length) this.samples.set(key, buffers)
       }
+      onDecoded?.()
     }).catch(() => { this.loadedPacks.delete(packId) })
   }
 
-  private ensureSc2Samples(): void {
-    // Load small tactical UI/order/building interaction pack first so initial clicks decode immediately
+  private ensureSc2Samples(includeBattle = false): void {
+    // Load small tactical UI interaction pack first so initial menu clicks decode immediately
     this.loadPack('presentation/sc2/packs/sfx-interaction.js')
-    this.loadPack('presentation/sc2/packs/sfx-terran.js')
+    if (includeBattle) {
+      this.loadPack('presentation/sc2/packs/sfx-terran.js')
+      this.loadPack('presentation/sc2/packs/sfx-abilities.js')
+    }
+  }
+
+  prepareBattlePacks(packIds: readonly string[]): void {
+    this.ensureSc2Samples(true)
+    for (const packId of packIds) {
+      if (packId.includes('/sfx-')) {
+        this.loadPack(packId)
+        continue
+      }
+      const advMatch = /\/advisor-(zh|en)-(terran|zerg|protoss)\.js$/.exec(packId)
+      if (advMatch) {
+        this.loadPack(packId, `adv_${advMatch[1]}_${advMatch[2]}_`)
+      }
+    }
+  }
+
+  unloadBattleAssets(): void {
+    this.stopActiveBldg()
+    this.stopActiveAdvisor()
+    this.stopFlames()
+    this.stopRifleBursts()
+    this.firebatStates.clear()
+    this.advisorLast.clear()
+    this.impacts.length = 0
+    this.lastFlameAt = -Infinity
+    this.voice.clearClips()
+    this.variantCursor.clear()
+    for (const key of [...this.samples.keys()]) {
+      if (!key.startsWith('ui_')) this.samples.delete(key)
+    }
+    for (const packId of [...this.loadedPacks]) {
+      if (packId !== 'presentation/sc2/packs/sfx-interaction.js') {
+        this.loadedPacks.delete(packId)
+      }
+    }
+  }
+
+  /** Plays 3-Race bilingual tactical advisor VO (Adjutant / Queen / Executor) with per-category cooldowns. */
+  advisor(race: Sc2Race, lang: VoiceLang, rawKey: string): void {
+    const c = this.ctx
+    if (!c || this.muted || c.state !== 'running' || globalThis.document?.hidden) return
+    const key = rawKey as AdvisorAlertKey
+    const isCombat = key === 'base_attack' || key === 'economy_attack' || key === 'forces_attack'
+    const isDoneOrDepleted =
+      key === 'upgrade_done' || key === 'research_done' || key === 'special_done' ||
+      key === 'minerals_depleted' || key === 'gas_depleted'
+    const cooldown = isCombat ? 11.5 : isDoneOrDepleted ? 2.4 : 4.2
+    const now = c.currentTime
+    if (now - (this.advisorLast.get(key) ?? -Infinity) < cooldown) return
+    // Never let a resource-error click interrupt an active under-attack warning
+    if (this.activeAdvisor && this.activeAdvisor.endAt > now && this.activeAdvisor.combat && !isCombat) {
+      return
+    }
+
+    const prefix = `adv_${lang}_${race}_`
+    const sampleKey = prefix + key
+    const speakFromBuffer = (buf: AudioBuffer) => {
+      if (this.muted || !this.ctx || this.ctx.state !== 'running') return
+      const t = this.ctx.currentTime
+      if (this.activeAdvisor && this.activeAdvisor.endAt > t) {
+        if (this.activeAdvisor.combat && !isCombat) return
+        this.stopActiveAdvisor()
+      }
+      this.advisorLast.set(key, t)
+      const gain = this.ctx.createGain()
+      gain.gain.setValueAtTime(.64, t)
+      const src = this.ctx.createBufferSource()
+      src.buffer = buf
+      src.connect(gain)
+      gain.connect(this.master ?? this.bus!)
+      const entry = {src, gain, combat: isCombat, endAt: t + buf.duration}
+      this.activeAdvisor = entry
+      this.onAdvisorSpeak?.()
+      src.onended = () => {
+        if (this.activeAdvisor === entry) this.activeAdvisor = undefined
+        try { src.disconnect(); gain.disconnect() } catch { /* ignore */ }
+      }
+      src.start(t + .01)
+    }
+
+    const pool = this.samples.get(sampleKey)
+    if (pool?.length) {
+      speakFromBuffer(pool[0])
+      return
+    }
+    const requestedAt = now
+    this.loadPack(`presentation/sc2/packs/advisor-${lang}-${race}.js`, prefix, () => {
+      if (!this.ctx || this.ctx.currentTime - requestedAt > .95) return
+      const loaded = this.samples.get(sampleKey)
+      if (loaded?.length) speakFromBuffer(loaded[0])
+    })
   }
 
   // Call from a user gesture. A missing or blocked audio device must not stop play.
@@ -287,7 +483,7 @@ export class Sound {
 
     const pool = this.samples.get('firebat_attack_launch') ?? this.samples.get('flame')
     if (!pool || !pool.length) {
-      this.ensureSc2Samples()
+      this.ensureSc2Samples(true)
       return
     }
     this.lastFlameAt = now
@@ -376,6 +572,7 @@ export class Sound {
     this.voice.mute(muted)
     if (muted) {
       this.stopActiveBldg()
+      this.stopActiveAdvisor()
       this.stopFlames()
       this.stopRifleBursts()
     }
@@ -418,6 +615,9 @@ export class Sound {
       ?? (isSc2Battle ? {clip: name.slice(4), gain: .44} : undefined)
     let pool = sfxEntry ? this.samples.get(sfxEntry.clip) : undefined
     if (!pool?.length && name === 'error') pool = this.samples.get('ui_error')
+    if (!pool?.length && (isSc2Battle || isBldg || battle)) {
+      this.ensureSc2Samples(true)
+    }
     if (pool && pool.length > 0) {
       const prevIdx = this.variantCursor.get(sfxEntry!.clip) ?? -1
       const nextIdx = pool.length === 1
@@ -471,10 +671,25 @@ export class Sound {
       }
       return
     }
+    if ((name === 'win' || name === 'loss') && this.outcomeHandler?.(name === 'win')) {
+      return
+    }
     if (isSc2Battle) {
-      // Death previews can be the first click, before the sample pool
-      // has decoded. Never use a gunshot for a silent kill or a healing pulse.
-      if (name === 'sc2:death_silent' || name === 'sc2:heal' || name.endsWith('_morph') || name.startsWith('sc2:viking_')) return
+      // Death previews and utility cues can be the first click, before the sample pool
+      // has decoded. Never use a gunshot for a silent kill, utility toggle, or healing pulse.
+      if (
+        name === 'sc2:death_silent' || name === 'sc2:heal' || name === 'sc2:medivac_heal' ||
+        name.endsWith('_morph') || name.startsWith('sc2:viking_') ||
+        name === 'sc2:warp_in' || name === 'sc2:cloak_on' || name === 'sc2:cloak_off' ||
+        name === 'sc2:burrow_down' || name === 'sc2:burrow_up' ||
+        name === 'sc2:transport_load' || name === 'sc2:transport_unload' ||
+        name === 'sc2:overlord_load' || name === 'sc2:overlord_unload' ||
+        name === 'sc2:chrono_boost' || name === 'sc2:guardian_shield' ||
+        name === 'sc2:afterburners' || name === 'sc2:stimpack_end' ||
+        name === 'sc2:mineral_depleted' || name === 'sc2:gas_depleted'
+      ) {
+        return
+      }
       if (name.startsWith('sc2:death_')) name = 'hit'
       else name = name === 'sc2:explode' || name === 'sc2:siege' || name === 'sc2:firebat_explode' ? 'blast' : 'shot'
     } else if (isBldg) {

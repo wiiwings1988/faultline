@@ -1,13 +1,15 @@
 import {MenuMusic, type MenuWeatherId} from './platform/bgm.ts'
+import {BattleAudio, type AmbienceWeatherId} from './platform/battle-audio.ts'
 import {Sound} from './platform/sound.ts'
 import {UIManager, type UIPageId, type UISoundCue} from './presentation/ui/index.ts'
 import {BattleLoaderOverlay} from './presentation/ui/shared/battle-loader-overlay.ts'
+import {whenV19FoundryReady} from './presentation/ui/shared/v19-foundry.ts'
+import {STORYMODE_UI_HEROES} from './presentation/sc2/storymode-ui-manifest.ts'
 import {chunkLoader, runtimeAssetLoader, type PreloadSnapshot} from './platform/chunk-loader.ts'
 import {
   TechTreeStreamDirector,
   readStoredAssetLoadMode,
   resolveFullClientTargets,
-  resolveLobbyIdlePrefetchTargets,
   resolveMatchAssetPlan,
   writeStoredAssetLoadMode,
   type AssetLoadMode,
@@ -62,6 +64,7 @@ function fail(message: string) {
 type HangarHostLike = {
   resize(): void
   draw(args: unknown): void
+  prepareRace(playerRace: Sc2Race): Promise<void>
   takeRenderer(): unknown
   dispose(): void
 }
@@ -116,6 +119,7 @@ async function boot() {
   let battleInitJob: Promise<BattleRuntime> | undefined
   let hangarHost: HangarHostLike | undefined
   let hangarInitJob: Promise<HangarHostLike> | undefined
+  let transitioningRealm = false
 
   let idleAbort: AbortController | undefined
   const techStreamDirector = new TechTreeStreamDirector()
@@ -131,12 +135,21 @@ async function boot() {
   if (!manual && visual.get('menu') !== '1' && visual.get('overview') !== '1') {
     if (visual.get('medic') === '1') previewDrop = 'medic'
     else if (visual.get('reaper') === '1' && curScenario === 'sc2' && curPlayerRace === 'terran') previewDrop = 'sc2_reaper'
+    else if (curScenario === 'sc2' && curPlayerRace === 'terran' &&
+      (visual.get('marauder') === '1' || visual.get('marauder') === 'mirror')) previewDrop = 'sc2_marauder'
   }
   const openMenu = visual.get('menu') === '1' || (!manual && !previewDrop && !directKeys.some(k => visual.has(k)))
   const initialPage: UIPageId = openMenu ? 'main-menu' : 'battle'
 
   let lockTimer = 0
   const sound = new Sound()
+  const battleAudio = new BattleAudio(chunkLoader)
+  sound.onAdvisorSpeak = () => battleAudio.duckMusic(2.4)
+  sound.outcomeHandler = win => (
+    battle?.session.scenario === 'sc2'
+      ? battleAudio.playOutcomeStinger(battle.session.playerRace, win)
+      : false
+  )
   const bgm = new MenuMusic(chunkLoader, locked => {
     window.clearTimeout(lockTimer)
     if (locked) {
@@ -145,18 +158,195 @@ async function boot() {
       lockTimer = window.setTimeout(() => uiManager?.patchState({bgmLocked: false}), 50)
     }
   })
-  const unlock = () => { sound.unlock(); battle?.exhaust.unlock(); bgm.unlock() }
+  const unlock = () => { sound.unlock(); battle?.exhaust.unlock(); bgm.unlock(); battleAudio.unlock() }
   for (const evt of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend', 'click', 'keydown'] as const) {
     window.addEventListener(evt, unlock, true)
   }
 
-  function scheduleIdlePrefetch(): void {
+  /** Lightweight Out-of-Game idle warm-up: ONLY preloads the active race's 2 hangar heroes, never In-Game battle packs. */
+  function warmOutOfGameHangar(): void {
     idleAbort?.abort()
-    if (battle && !battle.desk.shelled) return
+    if (battle || transitioningRealm) return
     const ctrl = new AbortController()
     idleAbort = ctrl
-    const targets = resolveLobbyIdlePrefetchTargets(curPlayerRace, curSkin, curLang)
+    const heroPair = STORYMODE_UI_HEROES[curPlayerRace]
+    const targets = ['presentation/stage/hangar-host.js', heroPair.left.packPath, heroPair.right.packPath]
     void runtimeAssetLoader.preloadGroup(targets, {priority: 'idle', concurrency: 1, signal: ctrl.signal}).catch(() => {})
+  }
+
+  async function purgeSharedHdTextures(): Promise<void> {
+    if (runtimeAssetLoader.isLoaded('presentation/sc2/shared-textures.js')) {
+      const st = await import('./presentation/sc2/shared-textures.ts')
+      st.purgeHdTextureCache()
+    }
+  }
+
+  /** Completely unloads all Out-of-Game 3D scenes, WebGL resources, StoryMode hero bitmaps, BGM PCM buffers & module caches. */
+  async function unloadOutOfGameRealm(): Promise<void> {
+    idleAbort?.abort()
+    bgm.unloadAssets()
+    uiManager?.unloadOutOfGamePages()
+    if (hangarHost) {
+      hangarHost.dispose()
+      hangarHost = undefined
+      hangarInitJob = undefined
+    }
+    await purgeSharedHdTextures()
+    runtimeAssetLoader.unloadOutOfGameModules()
+  }
+
+  /** Completely unloads all In-Game simulation Worker, Stage 3D VRAM, HUD WebGL/2D canvases, HD bitmaps, SFX/Voice PCM & module caches. */
+  async function unloadInGameRealm(): Promise<void> {
+    idleAbort?.abort()
+    techStreamDirector.reset()
+    battleLoader.hideStreamPill()
+    firstFrameWaiters = []
+    const rt = battle
+    battle = undefined
+    battleInitJob = undefined
+    uiManager?.unloadInGamePages()
+    if (rt) {
+      rt.voices?.dispose?.()
+      rt.exhaust.update([], true, 0)
+      sound.unloadBattleAssets()
+      battleAudio.unloadAssets()
+      rt.input.dispose()
+      rt.match.dispose()
+      rt.hud.dispose()
+      rt.stage.dispose()
+    }
+    hudHost.hidden = true
+    hudHost.replaceChildren()
+    await purgeSharedHdTextures()
+    runtimeAssetLoader.unloadInGameModules()
+  }
+
+  /** Transition B (`局内 -> 局外`): Shows full-screen Return Loading Screen, tears down 100% of In-Game assets, and reloads Out-of-Game. */
+  async function returnToOutOfGame(targetPage: 'main-menu' | 'versus'): Promise<void> {
+    if (transitioningRealm) return
+    transitioningRealm = true
+    const returnScenario: Scenario = battle?.session.scenario ?? curScenario
+    const returnMap: MapId = battle?.session.mapId ?? initialMap
+    curScenario = returnScenario
+
+    const isVersus = targetPage === 'versus'
+    const kind = isVersus ? ('hangar' as const) : ('boot' as const)
+    const title = isVersus ? '战备机库 · 三族阵营整备大厅' : '星际争霸：灰潮回响'
+    const subtitle = isVersus
+      ? '正在彻底卸载战场显存并恢复三族高模整备大厅'
+      : '正在彻底卸载战场显存并恢复主界面双军态势'
+    const heroPair = STORYMODE_UI_HEROES[curPlayerRace]
+    const outTargets = isVersus
+      ? [
+          'presentation/ui/shared/chrome.css',
+          'presentation/ui/pages/versus-lobby/index.js',
+          'presentation/ui/pages/versus-lobby/style.css',
+          'presentation/stage/hangar-host.js',
+          heroPair.left.packPath,
+          heroPair.right.packPath,
+        ]
+      : [
+          'presentation/ui/shared/chrome.css',
+          'presentation/ui/pages/main-menu/index.js',
+          'presentation/ui/pages/main-menu/style.css',
+          'presentation/ui/pages/main-menu/scene/packs/faultline-03-diorama.js',
+        ]
+
+    loading.hidden = true
+    battleLoader.show({
+      kind,
+      title,
+      subtitle,
+      phaseText: '正在卸载战场三维显存、高清贴图与模拟线程…',
+      progressPct: 5,
+    })
+
+    try {
+      // Paint the loading screen curtain before tearing down the battlefield underneath
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+      await unloadInGameRealm()
+
+      const loadPhase = isVersus ? '正在装载战备机库与阵营高模资产…' : '正在装载主界面与实时双军态势场景…'
+      const initSnap = runtimeAssetLoader.inspectGroup(outTargets)
+      battleLoader.update({
+        kind,
+        title,
+        subtitle,
+        phaseText: loadPhase,
+        progressPct: 24,
+        loadedBytes: initSnap.loadedBytes,
+        totalBytes: initSnap.totalBytes,
+      })
+
+      await runtimeAssetLoader.preloadGroup(outTargets, {
+        priority: 'blocking',
+        concurrency: 6,
+        onProgress: snap => {
+          const ratio = snap.totalBytes > 0 ? snap.loadedBytes / snap.totalBytes : 1
+          battleLoader.update({
+            kind,
+            title,
+            subtitle,
+            phaseText: loadPhase,
+            progressPct: 24 + ratio * 50,
+            loadedBytes: snap.loadedBytes,
+            totalBytes: snap.totalBytes,
+            speedBps: snap.speedBps,
+          })
+        },
+      })
+      await whenV19FoundryReady()
+
+      if (isVersus) {
+        battleLoader.update({
+          kind,
+          title,
+          subtitle,
+          phaseText: '正在解码高模高清贴图与预热机库灯光…',
+          progressPct: 78,
+        })
+        const host = await ensureHangarHost()
+        await host.prepareRace(curPlayerRace)
+        battleLoader.update({
+          kind,
+          title,
+          subtitle,
+          phaseText: '正在合成战备机库首帧画面…',
+          progressPct: 93,
+        })
+        await uiManager?.open('versus', {scenario: returnScenario, map: returnMap})
+        await uiManager?.whenCurrentPageSceneReady()
+        await battleLoader.finishAndHide('整备机库就绪')
+      } else {
+        battleLoader.update({
+          kind,
+          title,
+          subtitle,
+          phaseText: '正在初始化主界面双军半岛态势首帧…',
+          progressPct: 82,
+        })
+        await uiManager?.open('main-menu', {scenario: returnScenario, map: returnMap})
+        await uiManager?.whenCurrentPageSceneReady()
+        battleLoader.update({
+          kind,
+          title,
+          subtitle,
+          phaseText: '主界面画面合成完毕…',
+          progressPct: 97,
+        })
+        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+        await battleLoader.finishAndHide('指挥终端就绪')
+        window.setTimeout(() => {
+          if (!battle) warmOutOfGameHangar()
+        }, 600)
+      }
+    } catch (err) {
+      battleLoader.hide()
+      console.error(err)
+      await uiManager?.open(targetPage, {scenario: returnScenario, map: returnMap}).catch(() => {})
+    } finally {
+      transitioningRealm = false
+    }
   }
 
   function triggerFullClientCache(): void {
@@ -250,11 +440,13 @@ async function boot() {
           import('./units/sc2-gamedata.generated.ts'),
         ])
 
-        const existingRenderer = hangarHost ? hangarHost.takeRenderer() : null
-        hangarHost = undefined
-        hangarInitJob = undefined
+        if (hangarHost) {
+          hangarHost.dispose()
+          hangarHost = undefined
+          hangarInitJob = undefined
+        }
 
-        const stage = new Stage(arena, document.querySelector<HTMLCanvasElement>('#labels')!, chunkLoader, existingRenderer as never)
+        const stage = new Stage(arena, document.querySelector<HTMLCanvasElement>('#labels')!, chunkLoader)
         stage.setSkinMode(curSkin)
         await stage.load({authoredKeys, races, sc2ModelKeys})
         stage.configureEnvironment({
@@ -281,6 +473,7 @@ async function boot() {
         let session: any
         let desk: any
         let input: any
+        let awaitingMarauder = false
 
         function accept(frame: Frame) {
           const fresh = desk.accept(frame)
@@ -290,15 +483,27 @@ async function boot() {
           if (fresh && frame.map === 'coastal') stage.camera.look(mapLayout('coastal').homes[0])
           if (fresh && hasRelief(frame.map)) stage.focusStorm('base')
           if (fresh && frame.map === initialMap && frame.map !== 'training' && visual.get('overview') === '1') stage.overview()
+          // The worker acknowledges a cheat immediately but deploys a unit
+          // on the next tick. Wait for the selected unit to exist first.
+          if (awaitingMarauder) {
+            const unit = frame.entities.find(e => e.team === 0 && e.kind === 'sc2_marauder')
+            if (fresh || unit || frame.note) awaitingMarauder = false
+            if (!fresh && unit) {
+              stage.camera.look(unit)
+              if (visual.get('marauder') === 'mirror') session.debugCheat('tech:upgrade:marauder_mirror_armor')
+            }
+          }
           if (fresh && previewDrop) {
             const kind = previewDrop
             previewDrop = undefined
             const anchor = frame.entities.find(e => e.team === 0 && (e.kind === 'firebat' || e.kind === 'sc2_firebat'))
               ?? frame.entities.find(e => e.team === 0 && (e.kind === 'sc2_marine' || e.kind === 'striker'))
-              ?? (kind === 'sc2_reaper' ? frame.entities.find(e => e.team === 0 && e.kind === 'sc2_scv') : undefined)
+              ?? (kind === 'sc2_reaper' || kind === 'sc2_marauder'
+                ? frame.entities.find(e => e.team === 0 && e.kind === 'sc2_scv') : undefined)
             if (anchor) {
               const at = {x: anchor.x + Math.cos(anchor.angle) * 52, y: anchor.y + Math.sin(anchor.angle) * 52}
               stage.camera.look(at)
+              awaitingMarauder = kind === 'sc2_marauder'
               session.debugMarine(0, kind, at)
               if (kind === 'sc2_reaper') stage.requestReaperPreview(visual.get('reaperDebug'))
             }
@@ -322,6 +527,10 @@ async function boot() {
                 continue
               }
               playAt('sc2:explode', event)
+              continue
+            }
+            if (event.weaponEffect === 'ThermalLances') {
+              playAt(event.type === 'hit' ? 'sc2:colossus_attack_impact' : 'sc2:colossus_attack_launch', event)
               continue
             }
             if (event.weaponEffect) {
@@ -367,7 +576,7 @@ async function boot() {
           if (!manual) {
             techStreamDirector.observeFrame(frame, session.voiceLang, session.skinMode, {
               ensureAuthored: key => { void stage.actors.ensureAuthored(key) },
-              prewarmSc2Kind: (kind, team) => { stage.actors.sc2?.prewarmKind?.(kind, team) },
+              prewarmSc2Kind: (kind, team) => { stage.actors.sc2?.prewarmKind?.(kind, team, session.skinMode) },
             })
           }
         }
@@ -401,6 +610,7 @@ async function boot() {
           curMuted = session.muted
           writeStoredHotkeyPreset(preset)
           bgm.mute(session.muted)
+          battleAudio.mute(session.muted)
           stage.controls?.refresh?.()
           uiManager?.syncPrefs(
             session.skinMode,
@@ -427,8 +637,8 @@ async function boot() {
         desk.onOpenCheatBar = () => hud.openCheatBar()
         desk.onCloseCheatBar = () => hud.closeCheatBar()
         desk.navigate = (target: string) => {
-          const pageId: UIPageId = target === 'versus' ? 'versus' : 'main-menu'
-          void uiManager?.open(pageId, {scenario: session.scenario, map: session.mapId})
+          const pageId: 'main-menu' | 'versus' = target === 'versus' ? 'versus' : 'main-menu'
+          void returnToOutOfGame(pageId)
         }
 
         stage.mountEnvironmentControls(
@@ -616,18 +826,19 @@ async function boot() {
     const playableGoalBytes = Math.max(1, playInit.totalBytes)
     const totalGoalBytes = isDefaultStream ? playableGoalBytes : Math.max(playableGoalBytes, optInit.totalBytes)
 
-    const matchTitle = quickSandbox
-      ? `${RACE_NAMES[playerRace]}快速演练 · ${mapName || MAP_TITLES[map]}`
+    const matchTitle = mapName || (map === 'local' && pendingLocalName ? '本地 · ' + pendingLocalName : MAP_TITLES[map])
+    const matchSubtitle = quickSandbox
+      ? '快速训练模式 · 默认无电脑 AI（可在右上角 GM 面板随时指派对手）'
       : aiProfile === 'none'
-      ? `${RACE_NAMES[playerRace]}单人演练 · ${mapName || MAP_TITLES[map]}`
-      : `${RACE_NAMES[playerRace]} vs ${aiWasRandom ? '随机阵营' : RACE_NAMES[aiRace]} · ${mapName || MAP_TITLES[map]}`
-    const matchSubtitle = isDefaultStream
-      ? '微缩底图极速进场 · 科技树与高清材质将在后台子线程无感流式热替换'
-      : (quickSandbox
-        ? '轻量快速试玩微包 · 基地、采集与核心步兵即刻投入战斗'
-        : '正式对战完整科技树 · 含参战阵营建筑、兵种、全死因与配音')
+      ? '单人战术演练 · 全科技树与战场环境完整预载'
+      : '1v1 标准对战 · 参战阵营完整科技树、界面底板与高清材质读满后同步开战'
 
-    let overlayShown = false
+    const playerLabel = `指挥官 · ${RACE_NAMES[playerRace]}`
+    const foeRace = aiProfile === 'none' ? undefined : (aiWasRandom ? 'random' as const : aiRace)
+    const foeLabel = aiProfile === 'none'
+      ? undefined
+      : `电脑 AI · ${aiWasRandom ? '随机阵营' : RACE_NAMES[aiRace]}`
+
     let playableReady = playInit.doneFiles >= playInit.totalFiles
     let enteredEarly = isDefaultStream
     let manualEarlyClick = false
@@ -637,45 +848,60 @@ async function boot() {
       isDefaultStream ? plan.playableTargets : plan.optimalTargets,
     )
 
-    const makeView = (snap: PreloadSnapshot, phaseText: string) => ({
+    const makeView = (snap: PreloadSnapshot | null, phaseText: string, progressPct: number) => ({
+      kind: 'battle' as const,
       title: matchTitle,
       subtitle: matchSubtitle,
       mode: curAssetLoadMode,
       phaseText,
-      loadedBytes: snap.loadedBytes,
+      progressPct,
+      loadedBytes: snap?.loadedBytes ?? totalGoalBytes,
       totalBytes: totalGoalBytes,
       playableBytes: playableGoalBytes,
-      cachedBytes: snap.cachedBytes,
-      speedBps: snap.speedBps,
+      cachedBytes: snap?.cachedBytes ?? 0,
+      speedBps: snap?.speedBps ?? 0,
       playableReady,
       persistentCache: cacheSummary.persistentSupported,
+      playerRace,
+      playerLabel,
+      foeRace,
+      foeLabel,
     })
 
-    // Never show any streaming/download overlay when assets are already local (file://) or cached in CacheStorage/RAM!
-    let revealTimer = alreadyLocal
-      ? 0
-      : window.setTimeout(() => {
-          overlayShown = true
-          loading.hidden = true
-          battleLoader.show(
-            makeView(inspectActiveGoal(), '正在装载战场核心与地形…'),
-            () => triggerEarly?.(),
-          )
-        }, 160)
+    const enteringFromOutOfGame = !battle
+    const fallbackOutOfGamePage: UIPageId =
+      uiManager?.activePageId && uiManager.isOutOfGame ? uiManager.activePageId : 'main-menu'
 
+    loading.hidden = true
+    battleLoader.show(
+      makeView(
+        inspectActiveGoal(),
+        enteringFromOutOfGame ? '正在卸载局外场景显存与音频缓存…' : '正在装载战场核心、地形与开局基地…',
+        3,
+      ),
+      !alreadyLocal && !isDefaultStream ? () => triggerEarly?.() : undefined,
+    )
+
+    transitioningRealm = true
     try {
-      // Stage 1: Reach Playable Threshold (Terrain + HUD + Match Engine + Full Frame-0 Base, Resources & Opening Troops)
+      if (enteringFromOutOfGame) {
+        // Paint the Battle Loading Screen before tearing down Out-of-Game DOM & WebGL contexts
+        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+        await unloadOutOfGameRealm()
+      }
+
+      // Stage 1 (3% -> 58%): Load participating-faction modules & opening rigs into memory
+      const stage1Span = isDefaultStream ? 55 : 25
       await runtimeAssetLoader.preloadGroup(plan.playableTargets, {
         priority: 'blocking',
         concurrency: 6,
-        onProgress: () => {
-          if (!overlayShown) return
-          battleLoader.update(makeView(inspectActiveGoal(), '正在装载战场核心、地形与开局基地…'))
+        onProgress: snap => {
+          const ratio = snap.totalBytes > 0 ? snap.loadedBytes / snap.totalBytes : 0
+          battleLoader.update(makeView(inspectActiveGoal(), '正在装载战场核心、地形与开局基地…', 3 + ratio * stage1Span))
         },
       })
       playableReady = true
 
-      // Stage 2: Only block if user explicitly chose 'full' upfront preload in Settings
       if (!isDefaultStream) {
         const remainCheck = runtimeAssetLoader.inspectGroup(plan.optimalTargets)
         if (remainCheck.doneFiles < remainCheck.totalFiles) {
@@ -688,16 +914,15 @@ async function boot() {
               resolve('early')
             }
           })
-          if (overlayShown) {
-            battleLoader.update(makeView(remainCheck, '正在装载本局参战阵营完整科技树与音效…'))
-          }
+          battleLoader.update(makeView(remainCheck, '正在装载本局参战阵营完整科技树与配音…', 28))
           const fullPromise = runtimeAssetLoader.preloadGroup(plan.optimalTargets, {
             priority: 'blocking',
             concurrency: 6,
             signal: fullAbort.signal,
             onProgress: snap => {
-              if (overlayShown && !fullAbort.signal.aborted) {
-                battleLoader.update(makeView(snap, '正在装载本局参战阵营完整科技树与音效…'))
+              if (!fullAbort.signal.aborted) {
+                const ratio = snap.totalBytes > 0 ? snap.loadedBytes / snap.totalBytes : 1
+                battleLoader.update(makeView(snap, '正在装载本局参战阵营完整科技树与配音…', 28 + ratio * 30))
               }
             },
           }).then(() => 'full' as const)
@@ -706,18 +931,17 @@ async function boot() {
         }
       }
 
-      // Network asset download finished: cancel revealTimer immediately so Three.js shader compilation never pops a download bar
-      if (revealTimer) {
-        window.clearTimeout(revealTimer)
-        revealTimer = 0
-      }
-
-      if (overlayShown) {
-        battleLoader.update(makeView(inspectActiveGoal(), '正在初始化三维舞台与模拟线程…'))
-      }
-
+      // Stage 2 (58% -> 78%): Assemble 3D Stage, parse unit rigs, and bake racial HUD 9-slice plates
+      battleLoader.update(makeView(null, '正在组装三维战场舞台与参战兵种模型…', 62))
       const initialAuthored = enteredEarly ? plan.playableAuthoredKeys : plan.optimalAuthoredKeys
-      const rt = await ensureBattleRuntime(initialAuthored, plan.races, plan.playableSc2ModelKeys)
+      const [rt] = await Promise.all([
+        ensureBattleRuntime(initialAuthored, plan.races, plan.playableSc2ModelKeys),
+        whenV19FoundryReady(),
+      ])
+      sound.prepareBattlePacks(activeGoalTargets)
+
+      battleLoader.update(makeView(null, `正在烘焙${RACE_NAMES[playerRace]}战术控制台材质…`, 74))
+      await rt.hud.prepareRace(playerRace)
 
       if (map === 'local' && pendingLayout) {
         const data = pendingLayout
@@ -726,6 +950,15 @@ async function boot() {
         installLocalRegion(region)
       }
 
+      // Stage 3 (78% -> 92%): Decode & upload all pending HD unit/building textures to GPU
+      battleLoader.update(makeView(null, '正在解码高清单位贴图并上传显存…', 80))
+      await rt.stage.flushAllHdSwaps?.((done: number, total: number) => {
+        const ratio = total > 0 ? done / total : 1
+        battleLoader.update(makeView(null, '正在解码高清单位贴图并上传显存…', 80 + ratio * 12))
+      })
+
+      // Stage 4 (92% -> 100%): Wait for Sim Frame 0, mount Battle HUD, and render Frame #1 behind the curtain
+      battleLoader.update(makeView(null, '正在同步模拟线程首帧与预热战场画面…', 94))
       rt.input.clear()
       if (map === 'ashes') rt.stage.configureEnvironment({scene: 'whitebox'})
       else if (map !== 'training') rt.stage.configureEnvironment({scene: 'terrain', creep: false})
@@ -749,8 +982,15 @@ async function boot() {
       rt.stage.controls?.refresh?.()
       await waitFrame
 
+      await uiManager?.open('battle')
+      if (rt.session.ready) {
+        const v0 = rt.state()
+        rt.stage.draw(v0, rt.session.ping, performance.now(), false, undefined, undefined)
+        rt.hud.render(v0)
+      }
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+
       if (enteredEarly) {
-        // Default stream mode runs 100% invisibly; only show corner pill if user manually clicked early-entry from Full mode
         techStreamDirector.startMatchWaves(plan, {
           ensureAuthored: key => { void rt.stage.actors.ensureAuthored(key) },
           onProgress: manualEarlyClick
@@ -758,9 +998,15 @@ async function boot() {
             : undefined,
         })
       }
-    } finally {
-      window.clearTimeout(revealTimer)
+      await battleLoader.finishAndHide('战场部署完毕')
+    } catch (err) {
       battleLoader.hide()
+      if (enteringFromOutOfGame && !battle) {
+        await uiManager?.open(fallbackOutOfGamePage).catch(() => {})
+      }
+      throw err
+    } finally {
+      transitioningRealm = false
     }
   }
 
@@ -787,6 +1033,7 @@ async function boot() {
     initialRace: curPlayerRace,
     initialAiRace: curAiRace,
     initialSkin: curSkin,
+    initialRoster: curRoster,
     initialLang: curLang,
     initialHotkeyPreset: curHotkeyPreset,
     initialAssetLoadMode: curAssetLoadMode,
@@ -840,12 +1087,10 @@ async function boot() {
           battle.stage.setSkinMode(mode)
           battle.session.setSkinMode(mode)
         }
-        scheduleIdlePrefetch()
       },
       setVoiceLang: (lang: VoiceLang) => {
         curLang = lang
         battle?.session.setVoiceLang(lang)
-        scheduleIdlePrefetch()
       },
       setHotkeyPreset: (preset: HotkeyPreset) => {
         curHotkeyPreset = preset
@@ -878,6 +1123,7 @@ async function boot() {
           sound.mute(curMuted)
         }
         bgm.mute(curMuted)
+        battleAudio.mute(curMuted)
       },
       isMuted: () => battle ? battle.session.muted : curMuted,
       playSound: (cue: UISoundCue) => sound.play(cueMap[cue]),
@@ -891,7 +1137,7 @@ async function boot() {
         }
         if (args.playerRace !== curPlayerRace) {
           curPlayerRace = args.playerRace
-          scheduleIdlePrefetch()
+          warmOutOfGameHangar()
         }
       },
       onPageChange: (pageId, isOutOfGame) => {
@@ -900,6 +1146,8 @@ async function boot() {
           hudHost.hidden = isOutOfGame
           if (isOutOfGame) battle.input.clear()
           bgm.mute(battle.session.muted)
+          battleAudio.mute(battle.session.muted)
+          if (isOutOfGame) battleAudio.suspendBattlefield()
           battle.stage.setOutOfGame(isOutOfGame)
           battle.stage.resize()
         } else {
@@ -907,8 +1155,8 @@ async function boot() {
           bgm.mute(curMuted)
           hangarHost?.resize()
         }
-        if (pageId === 'versus') {
-          scheduleIdlePrefetch()
+        if (pageId === 'versus' && !battle) {
+          warmOutOfGameHangar()
         }
       },
       syncMenuMusic: (weather, outOfGame, onMainMenu) => {
@@ -919,13 +1167,13 @@ async function boot() {
   })
 
   if (openMenu) {
-    // Instant Main Menu First Paint (~0.8 MB boot shell): zero battle assets blocked!
+    // Open Main Menu immediately with zero boot loading bar
     await uiManager.open('main-menu')
     loading.hidden = true
     void runtimeAssetLoader.initCache()
     window.setTimeout(() => {
-      if (!battle) scheduleIdlePrefetch()
-    }, 1800)
+      if (!battle) warmOutOfGameHangar()
+    }, 600)
   } else {
     // Direct battle deep link (?test=1, ?map=storm, ?medic=1, etc.)
     await preloadAndStartMatch(
@@ -945,7 +1193,11 @@ async function boot() {
   }
 
   const silence = () => battle?.voices?.silence()
-  const onVisibility = () => { silence(); bgm.setHidden(document.hidden) }
+  const onVisibility = () => {
+    silence()
+    bgm.setHidden(document.hidden)
+    battleAudio.setHidden(document.hidden)
+  }
   window.addEventListener('blur', silence)
   window.addEventListener('visibilitychange', onVisibility)
   window.addEventListener('resize', () => {
@@ -969,6 +1221,7 @@ async function boot() {
         sound.updateFirebats([], false, {x: 0, y: 0, w: 1, h: 1})
         sound.syncRifleShooters([], false)
         battle.exhaust.update([], true, 0)
+        battleAudio.suspendBattlefield()
       } else {
         const v = battle.state()
         battle.stage.draw(v, battle.session.ping, now, !manual && battle.session.running, battle.session.running ? battle.playAt : undefined, battle.input.hoverId)
@@ -980,6 +1233,33 @@ async function boot() {
           : [])
         sound.updateFirebats(firebats, liveAudio, v.view)
         battle.exhaust.update(firebats, !liveAudio, battle.stage.ventTail)
+        if (!manual) {
+          const envInst = battle.stage.environment
+          const envState = envInst?.state?.snapshot?.() ?? battle.stage.failedEnvironment
+          const rawWeather = envState?.weatherVisible === false ? 'clear' : envState?.weather
+          const ambWeather: AmbienceWeatherId =
+            rawWeather === 'rain' || rawWeather === 'snow' || rawWeather === 'wind' || rawWeather === 'sand'
+              ? rawWeather
+              : 'clear'
+          battleAudio.update(now, {
+            scenario: battle.session.scenario,
+            playerRace: battle.session.playerRace,
+            tick: v.frame.tick,
+            playing: battle.session.playing,
+            paused: Boolean(battle.session.modal && battle.session.modal !== 'end'),
+            muted: battle.session.muted,
+            winner: v.frame.winner,
+            entities: v.frame.entities,
+            view: v.view,
+            env: {
+              map: battle.stage.map ?? battle.session.mapId,
+              scene: envState?.scene === 'terrain' ? 'terrain' : 'whitebox',
+              weather: ambWeather,
+              flash: envInst?.flash ?? 0,
+              creepActive: Boolean(envInst?.creepActive),
+            },
+          })
+        }
       }
       loading.hidden = true
     }
@@ -994,6 +1274,7 @@ async function boot() {
     window.removeEventListener('blur', silence)
     window.removeEventListener('visibilitychange', onVisibility)
     bgm.dispose()
+    battleAudio.dispose()
     sound.voice.dispose()
     cancelAnimationFrame(id)
     battleLoader.dispose()
@@ -1001,6 +1282,7 @@ async function boot() {
     hangarHost?.dispose()
     battle?.input.dispose()
     battle?.match.dispose()
+    battle?.hud.dispose()
     battle?.stage.dispose()
   })
 

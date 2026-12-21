@@ -1,5 +1,5 @@
 import {
-  W, H, HZ, D, MEDIC, DEATH_VISION_TICKS, homes, bays, ores, ALL_DEATH_TYPES, isDeployableUnitKind, military, parseGmTechCommand, parseStarCraftCheat,
+  W, H, HZ, D, MEDIC, DEATH_VISION_TICKS, homes, bays, ores, ALL_DEATH_TYPES, gmAllowsUpgrade, isDeployableUnitKind, military, parseGmTechCommand, parseStarCraftCheat,
   type AiDebugAction, type AiProfile, type Command, type DamageKind, type DeathType, type GmTechCommand, type Pos, type Kind, type Frame, type Scenario, type MapId, type RosterMode, type Sc2Race,
 } from './shared.ts'
 import { distance } from './path.ts'
@@ -129,6 +129,10 @@ export class Sim {
 
   private executeTechCommand(cmd: GmTechCommand): void {
     const w = this.world
+    if (cmd.kind === 'upgrade' && !gmAllowsUpgrade(cmd.id, this.sc2Engine ? w.rosterMode : undefined)) {
+      w.note = '「' + cmd.nameZh + '」仅适用于星际对局的自定义编制'
+      return
+    }
     if (!this.sc2Engine) {
       if (cmd.kind === 'finish_active') {
         let done = 0

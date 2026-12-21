@@ -9,7 +9,7 @@ export type Control = {
 }
 export type GroupAction = boolean | 'select' | 'save' | 'append' | 'steal'
 export type Rect = Pos & {w: number, h: number}
-export type Modal = '' | 'pause' | 'help' | 'end'
+export type Modal = '' | 'pause' | 'freeze' | 'help' | 'end'
 export type HudView = {
   frame: Frame
   selection: Entity[]
@@ -63,6 +63,7 @@ export interface ChunkLoaderPort {
 export interface Feedback {
   play(name: string, pan?: number): void
   mute(muted: boolean): void
+  advisor?(race: Sc2Race, lang: VoiceLang, key: string): void
 }
 /** Unit speech observes player intent and visible simulation results separately. */
 export interface UnitVoicePort {

@@ -6,7 +6,7 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import {clone as cloneSkeleton} from 'three/addons/utils/SkeletonUtils.js'
 import hangarUrl from '../../../assets/ui/v19/hangar-backdrop.webp'
 import {STORYMODE_UI_HEROES} from '../sc2/storymode-ui-manifest.ts'
-import {parseSc2Gltf, pumpHdTextureSwaps} from '../sc2/shared-textures.ts'
+import {awaitAllPendingHdPacks, parseSc2Gltf, pumpHdTextureSwaps} from '../sc2/shared-textures.ts'
 import {LobbyHangarDeck} from './lobby-hangar-deck.mjs'
 
 const SPARK_COUNT = 54
@@ -339,21 +339,28 @@ export class LobbyHangar {
   lastTimeSec = null
   leftSlot = null
   rightSlot = null
+  bgReady = Promise.resolve()
+  squadReady = Promise.resolve()
   disposed = false
 
   constructor(chunkLoader) {
     this.chunkLoader = chunkLoader
 
     const img = new Image()
-    img.onload = () => {
-      if (this.disposed) return
-      const tex = new T.Texture(img)
-      tex.colorSpace = T.SRGBColorSpace
-      tex.needsUpdate = true
-      this.bgAspect = img.width / Math.max(1, img.height)
-      this.bgTexture = tex
-      this.scene.background = tex
-    }
+    this.bgReady = new Promise(resolve => {
+      img.onload = () => {
+        if (!this.disposed) {
+          const tex = new T.Texture(img)
+          tex.colorSpace = T.SRGBColorSpace
+          tex.needsUpdate = true
+          this.bgAspect = img.width / Math.max(1, img.height)
+          this.bgTexture = tex
+          this.scene.background = tex
+        }
+        resolve()
+      }
+      img.onerror = () => resolve()
+    })
     img.src = hangarUrl
     this.scene.background = new T.Color(0x131618)
 
@@ -660,21 +667,36 @@ export class LobbyHangar {
     this.deck.setFactionAccent(race)
 
     const pair = STORYMODE_UI_HEROES[race]
-    if (!this.chunkLoader) return
+    if (!this.chunkLoader) {
+      this.squadReady = Promise.resolve()
+      return
+    }
 
-    void this.#loadStoryGltf(pair.left)
+    const leftJob = this.#loadStoryGltf(pair.left)
       .then(gltf => {
         if (this.disposed || this.loadToken !== token) return
         this.leftSlot = this.#mountStoryHero(pair.left, 'left', gltf)
       })
       .catch(err => console.error('Failed to load left StoryMode hero:', pair.left.id, err))
 
-    void this.#loadStoryGltf(pair.right)
+    const rightJob = this.#loadStoryGltf(pair.right)
       .then(gltf => {
         if (this.disposed || this.loadToken !== token) return
         this.rightSlot = this.#mountStoryHero(pair.right, 'right', gltf)
       })
       .catch(err => console.error('Failed to load right StoryMode hero:', pair.right.id, err))
+
+    this.squadReady = Promise.allSettled([leftJob, rightJob]).then(() => {})
+  }
+
+  async prepareRace(renderer, playerRace = 'terran') {
+    if (this.disposed) return
+    this.#ensureEnvironment(renderer)
+    this.#syncSquad(playerRace)
+    await Promise.all([this.bgReady, this.squadReady])
+    await awaitAllPendingHdPacks()
+    pumpHdTextureSwaps(renderer, 0, 256)
+    this.draw(renderer, {playerRace, yaw: 0, pointerX: 0, pointerY: 0, now: performance.now()})
   }
 
   draw(renderer, {playerRace = 'terran', yaw = 0, pointerX = 0, pointerY = 0, now = 0}) {
@@ -761,6 +783,29 @@ export class LobbyHangar {
     this.sparkTex.dispose()
     this.sparkMat.dispose()
     this.gantryLeftLight.shadow?.dispose()
+    const disposeGltf = gltf => {
+      gltf?.scene?.traverse(node => {
+        if (!node.isMesh) return
+        node.geometry?.dispose()
+        const mats = Array.isArray(node.material) ? node.material : [node.material]
+        for (const m of mats) {
+          if (!m) continue
+          for (const k of ['map', 'normalMap', 'metalnessMap', 'roughnessMap', 'emissiveMap', 'aoMap', 'alphaMap']) {
+            const tex = m[k]
+            if (!tex) continue
+            const img = tex.source?.data ?? tex.image
+            if (img && typeof img.close === 'function') {
+              try { img.close() } catch { /* ignore */ }
+            }
+            tex.dispose?.()
+          }
+          m.dispose?.()
+        }
+      })
+    }
+    for (const p of this.gltfCache.values()) {
+      Promise.resolve(p).then(disposeGltf).catch(() => {})
+    }
     this.gltfCache.clear()
   }
 }

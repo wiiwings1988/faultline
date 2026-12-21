@@ -102,7 +102,7 @@ export class EnvironmentControls {
     this.close=this.root.querySelector('#gm-close')
     this.abort=new AbortController();const options={signal:this.abort.signal}
     if(debugDeath) this.death=new DeathControl(this.panel,debugDeath,options)
-    if(debugMarine) this.marine=new MarineControl(this.panel,debugMarine,options)
+    if(debugMarine) this.marine=new MarineControl(this.panel,debugMarine,options,debugCheat)
     this.controlOptions=options
     if(reaperDesk)this.attachReaperDesk(reaperDesk)
     if(debugAi)this.aiDebug=new AiDebugControl(this.panel,debugAi,options)

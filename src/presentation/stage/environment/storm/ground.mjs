@@ -146,6 +146,115 @@ function block(root,data,X,Z,soil,water,depthMaterial){
  section(root,sheet,water,'storm.river',false)
 }
 
+const APRON_RINGS=[0,16,32,56,88,128,176,232,296,368,448,536,632,736]
+
+function buildOuterBorderApron(root,data,size,soil,water,depthMaterial){
+ const {bed,flow:velocity,level,stride,rows}=data
+ const W=size.width,H=size.height
+ const atCell=(ix,iz)=>bed[Math.max(0,Math.min(rows-1,iz))*stride+Math.max(0,Math.min(stride-1,ix))]
+ const sampleBed=(px,pz)=>{
+  const gx=Math.max(0,Math.min(stride-1,px/STEP)),gz=Math.max(0,Math.min(rows-1,pz/STEP))
+  const x0=Math.floor(gx),z0=Math.floor(gz)
+  const x1=Math.min(stride-1,x0+1),z1=Math.min(rows-1,z0+1)
+  const fx=gx-x0,fz=gz-z0
+  const a=atCell(x0,z0)*(1-fx)+atCell(x1,z0)*fx
+  const b=atCell(x0,z1)*(1-fx)+atCell(x1,z1)*fx
+  return a*(1-fz)+b*fz
+ }
+ const sampleFlow=(px,pz)=>{
+  const ix=Math.max(0,Math.min(stride-1,Math.round(px/STEP)))
+  const iz=Math.max(0,Math.min(rows-1,Math.round(pz/STEP)))
+  const p=(iz*stride+ix)*2
+  return [velocity[p],velocity[p+1]]
+ }
+ const heightAt=(wx,wz)=>{
+  const cx=Math.max(0,Math.min(W,wx)),cz=Math.max(0,Math.min(H,wz))
+  const outDist=Math.hypot(wx-cx,wz-cz)
+  if(outDist===0)return atCell(Math.round(cx/STEP),Math.round(cz/STEP))
+  const spread=Math.min(192,outDist*.45)
+  const h0=sampleBed(cx,cz)
+  const hA=sampleBed(Math.max(0,Math.min(W,cx-spread)),Math.max(0,Math.min(H,cz-spread)))
+  const hB=sampleBed(Math.max(0,Math.min(W,cx+spread)),Math.max(0,Math.min(H,cz+spread)))
+  const base=.5*h0+.25*(hA+hB)
+  const t=smooth(0,112,outDist)
+  const ridge=16*Math.sin(wx*.0067+wz*.0049)*Math.cos(wx*.0039-wz*.0077)+8*Math.sin(wx*.0173-wz*.0141)
+  if(base<level-1.5)return Math.min(level-2,base+t*ridge*.28)
+  return base+t*(ridge+smooth(48,480,outDist)*20)
+ }
+ const normalAt=(wx,wz)=>{
+  if(wx>=0&&wx<=W&&wz>=0&&wz<=H){
+   const ix=Math.round(wx/STEP),iz=Math.round(wz/STEP)
+   const dx=atCell(ix-1,iz)-atCell(ix+1,iz),dz=atCell(ix,iz-1)-atCell(ix,iz+1)
+   const len=Math.hypot(dx,STEP*2,dz)
+   return [dx/len,STEP*2/len,dz/len]
+  }
+  const dx=heightAt(wx-STEP,wz)-heightAt(wx+STEP,wz)
+  const dz=heightAt(wx,wz-STEP)-heightAt(wx,wz+STEP)
+  const len=Math.hypot(dx,STEP*2,dz)
+  return [dx/len,STEP*2/len,dz/len]
+ }
+ const emitStrip=(xs,zs,tag)=>{
+  const n=xs.length,m=zs.length,count=n*m
+  const positions=new Float32Array(count*3),normals=new Float32Array(count*3),heights=new Float32Array(count)
+  const room=new Uint8Array(count),land=[],channel=[]
+  for(let j=0;j<m;j++)for(let i=0;i<n;i++){
+   const a=j*n+i,k=a*3,wx=xs[i],wz=zs[j]
+   const h=heights[a]=heightAt(wx,wz)
+   const [nx,ny,nz]=normalAt(wx,wz)
+   positions[k]=wx;positions[k+1]=h;positions[k+2]=wz
+   normals[k]=nx;normals[k+1]=ny;normals[k+2]=nz
+   const cx=Math.max(0,Math.min(W,wx)),cz=Math.max(0,Math.min(H,wz))
+   const outDist=Math.hypot(wx-cx,wz-cz)
+   room[a]=outDist===0
+    ?byte(driftRoom(data,Math.round(cx/STEP),Math.round(cz/STEP),ny))
+    :byte(smooth(24,96,outDist)*smooth(.43,.9,ny)*smooth(6,29,h-level))
+  }
+  for(let j=0;j<m-1;j++)for(let i=0;i<n-1;i++){
+   const a=j*n+i,b=a+n
+   const h=heights[a],e=heights[a+1],s=heights[b],se=heights[b+1]
+   const highest=Math.max(h,e,s,se),lowest=Math.min(h,e,s,se)
+   if(highest>=level-7)land.push(a,b,a+1,a+1,b,b+1)
+   if(lowest<=level+7)channel.push(a,b,a+1,a+1,b,b+1)
+  }
+  if(land.length){
+   const skirt=geometry(positions,normals,land)
+   skirt.setAttribute('driftRoom',new T.BufferAttribute(room,1,true))
+   skirt.boundingSphere.radius+=30
+   section(root,skirt,soil,'storm.apron.'+tag,true).customDepthMaterial=depthMaterial
+  }
+  if(channel.length){
+   const surface=new Float32Array(count*3),up=new Float32Array(count*3),flow=new Float32Array(count*4)
+   for(let j=0;j<m;j++)for(let i=0;i<n;i++){
+    const a=j*n+i,wx=xs[i],wz=zs[j],depth=level-heights[a]
+    const [fx,fz]=sampleFlow(wx,wz)
+    surface[a*3]=wx;surface[a*3+1]=level;surface[a*3+2]=wz
+    up[a*3+1]=1
+    flow[a*4]=fx;flow[a*4+1]=fz;flow[a*4+2]=depth;flow[a*4+3]=smooth(0,34,depth)
+   }
+   const sheet=geometry(surface,up,channel)
+   sheet.setAttribute('current',new T.BufferAttribute(flow,4))
+   sheet.boundingSphere.radius+=7
+   section(root,sheet,water,'storm.river.apron.'+tag,false)
+  }
+ }
+ const negRings=[...APRON_RINGS].reverse().slice(0,-1).map(d=>-d)
+ const posRingsX=APRON_RINGS.slice(1).map(d=>W+d)
+ const posRingsZ=APRON_RINGS.slice(1).map(d=>H+d)
+ const innerXs=Array.from({length:stride},(_,i)=>i*STEP)
+ const innerZs=Array.from({length:rows},(_,j)=>j*STEP)
+ const fullXs=[...negRings,...innerXs,...posRingsX]
+ for(let start=0;start<fullXs.length-1;start+=256){
+  const sliceXs=fullXs.slice(start,Math.min(fullXs.length,start+257))
+  emitStrip(sliceXs,[...negRings,0],'north.'+start)
+  emitStrip(sliceXs,[H,...posRingsZ],'south.'+start)
+ }
+ for(let start=0;start<rows;start+=256){
+  const sliceZs=innerZs.slice(start,Math.min(rows,start+256)+1)
+  emitStrip([...negRings,0],sliceZs,'west.'+start)
+  emitStrip([W,...posRingsX],sliceZs,'east.'+start)
+ }
+}
+
 export class StormGround {
  constructor(parent,{wind,coastal,region,size}){
   this.root=new T.Group()
@@ -165,6 +274,7 @@ export class StormGround {
   for(let z=0;z<rows;z+=BLOCK)for(let x=0;x<cols;x+=BLOCK){
    block(this.root,data,x,z,soil,this.river.material,depth)
   }
+  buildOuterBorderApron(this.root,data,size,soil,this.river.material,depth)
   parent.add(this.root)
  }
  update(time,settings={},poses=[],camera){

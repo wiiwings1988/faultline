@@ -11,6 +11,9 @@ import menuCardVersus from '../../../../assets/ui/v19/menu-card-versus.webp'
 import menuCardQuick from '../../../../assets/ui/v19/menu-card-quick.webp'
 import menuCardCampaign from '../../../../assets/ui/v19/menu-card-campaign.webp'
 import menuCardManual from '../../../../assets/ui/v19/menu-card-manual.webp'
+import loadingMain from '../../../../assets/ui/v19/loading-main.webp'
+import loadingHangar from '../../../../assets/ui/v19/loading-hangar.webp'
+import loadingBattle from '../../../../assets/ui/v19/loading-battle.webp'
 
 /** Original StarCraft: Ashen Echoes V19 heavy-industrial UI artwork & die-cast relief emblems. */
 export const v19UiArt = {
@@ -27,4 +30,7 @@ export const v19UiArt = {
   menuCardQuick,
   menuCardCampaign,
   menuCardManual,
+  loadingMain,
+  loadingHangar,
+  loadingBattle,
 } as const

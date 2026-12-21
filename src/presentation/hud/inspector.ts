@@ -149,6 +149,7 @@ class Portrait {
 
 function unitDescription(e: Entity): string {
   if (e.kind === 'sc2_reaper' && e.flying) return '飞羽系统 · 轻甲 · 生物 · 护甲 ' + (e.armor ?? 0)
+  if (e.kind === 'sc2_marauder' && e.mirrorArmor) return '镜面装甲 · 重甲 · 生物 · 护甲 ' + (e.armor ?? 0)
   if (descriptions[e.kind]) return descriptions[e.kind]
   if (!isSc2Kind(e.kind)) return ''
   const spec = SC2_TERRAN_STATS[e.kind]
@@ -277,6 +278,7 @@ const STACK_THRESHOLD = 14
 
 export class Inspector {
   private portrait: Portrait
+  private portraitName: HTMLElement
   private title: HTMLElement
   private state: HTMLElement
   private stats: HTMLElement
@@ -291,10 +293,11 @@ export class Inspector {
   private healthFill: HTMLElement
 
   constructor(host: HTMLElement) {
-    host.innerHTML = '<div class="console-screen glass"><canvas width="128" height="128"></canvas><i></i></div>' +
+    host.innerHTML = '<div class="portrait-name"></div><div class="console-screen glass"><canvas width="128" height="128"></canvas><i></i></div>' +
       '<section><div class="hud-title"><b></b><span></span></div><div class="totals"><label></label>' +
       '<div class="meter shield-meter" hidden><i></i></div><div class="meter hull-meter"><i></i></div></div><div class="inspector-body"></div></section>'
     this.portrait = new Portrait(host.querySelector('.console-screen')!)
+    this.portraitName = host.querySelector('.portrait-name')!
     this.title = host.querySelector('b')!
     this.state = host.querySelector('span')!
     this.stats = host.querySelector('.inspector-body')!
@@ -348,6 +351,8 @@ export class Inspector {
       this.bars.hidden = !e
       const isMixed = e && selection.some(s => s.kind !== e.kind)
       const unitTitle = !e ? '战区待命' : (e.kind === 'firebat' && skinMode === 'sc2' ? '火蝠（原版外观）' : D[e.kind].name)
+      this.portraitName.textContent = e ? unitTitle : ''
+      this.portraitName.dataset.tip = unitTitle
       this.title.textContent = !e
         ? '战区待命'
         : isMixed
@@ -366,10 +371,22 @@ export class Inspector {
         if (this.health.innerHTML !== html) this.health.innerHTML = html
         this.shieldMeter.hidden = false
         this.shieldFill.style.width = percent(sh / Math.max(1, fullSh))
+        const shieldText = sh + '/' + fullSh
+        const hullText = hp + '/' + full
+        if (this.bars.dataset.shield !== shieldText || this.bars.dataset.hull !== hullText) {
+          this.bars.dataset.shield = shieldText
+          this.bars.dataset.hull = hullText
+          this.bars.dataset.tip = '护盾 ' + shieldText + '　生命 ' + hullText
+        }
       } else {
         const label = `${hp} / ${full}`
         if (this.health.textContent !== label) this.health.textContent = label
         this.shieldMeter.hidden = true
+        if (this.bars.dataset.shield) {
+          delete this.bars.dataset.shield
+          delete this.bars.dataset.hull
+          delete this.bars.dataset.tip
+        }
       }
       this.healthFill.style.width = percent(hp / Math.max(1, full))
       this.healthFill.style.backgroundColor = healthColor(hp / Math.max(1, full))
@@ -443,6 +460,7 @@ export class Inspector {
         }
         const shTip = maxShU > 0 ? `护盾 ${Math.ceil(u.shields ?? 0)}/${maxShU}` : ''
         const tip = [D[u.kind].name, status(u), shTip, Math.ceil(u.hp) + ' / ' + maxU,
+          u.mirrorArmor ? '镜面装甲' : '',
           u.firebat || u.kind === 'medic' ? readout(u) : '',
           u.kind === 'medic' ? medicAssignment(u, frame) : ''].filter(Boolean).join('　')
         if (button.dataset.tip !== tip) button.dataset.tip = tip

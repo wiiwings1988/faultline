@@ -76,7 +76,7 @@ export class Remains {
       this.bindings.push({mesh,live,depth:mesh.customDepthMaterial})
       if(!this.surfaces.has(live)) this.surfaces.set(live,this.copy(live))
       mesh.material=this.surfaces.get(live)
-      if(mesh.castShadow && !(this.keepLighting && mesh.customDepthMaterial)) mesh.customDepthMaterial=this.depth
+      if(mesh.castShadow && !mesh.customDepthMaterial) mesh.customDepthMaterial=this.depth
     })
     this.state={value:new Vector3(0,4/(radius||1),charred?1:0)}
   }
@@ -109,9 +109,10 @@ export class Remains {
     if(this.surface)this.surface.age.value=age
     this.coverage.value=opacity
     for(const [live,mat] of this.surfaces) mat.opacity=live.opacity*opacity
-    if(this.keepLighting && opacity<0.985) {
-      for(const {mesh,depth} of this.bindings) {
-        if(mesh.castShadow && depth && mesh.customDepthMaterial===depth) mesh.customDepthMaterial=this.depth
+    for(const {mesh,depth} of this.bindings) {
+      if(depth?.userData?.wreckCoverage) depth.userData.wreckCoverage.value=opacity
+      else if(this.keepLighting && opacity<0.985 && mesh.castShadow && depth && mesh.customDepthMaterial===depth) {
+        mesh.customDepthMaterial=this.depth
       }
     }
   }

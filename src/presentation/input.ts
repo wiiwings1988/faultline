@@ -35,8 +35,11 @@ export class BattlefieldInput {
   private pointer: Pos | null = null
   private edgePointer: Pos | null = null
   private edgeOutside = false
+  private overBlockedUi = false
+  private overTopBarButton = false
   private prevClient: Pos | null = null
   private lastClient: Pos | null = null
+  private lastMoveAt = 0
   private pointerDirty = false
   private hoverHit?: Entity
   private hoverTick = -1
@@ -77,6 +80,14 @@ export class BattlefieldInput {
     }, options)
     document.documentElement.addEventListener('pointerleave', e => this.handleViewportLeave(e), options)
     document.documentElement.addEventListener('mouseleave', e => this.handleViewportLeave(e), options)
+    window.addEventListener('mouseout', e => {
+      if (e.relatedTarget || (e as MouseEvent & {toElement?: Node | null}).toElement) return
+      if (e.target instanceof Node && !e.target.isConnected) return
+      const vw = window.innerWidth, vh = window.innerHeight
+      if (e.clientX <= 28 || e.clientX >= vw - 28 || e.clientY <= 28 || e.clientY >= vh - 28) {
+        this.handleViewportLeave(e)
+      }
+    }, options)
     window.addEventListener('resize', () => this.dropOutsideEdge(), options)
     arena.addEventListener('wheel', e => {
       e.preventDefault()
@@ -113,13 +124,19 @@ export class BattlefieldInput {
     return !this.pan && !this.drag ? this.hoverHit?.id : undefined
   }
   get cursor(): Pos | null { return this.pointer ? this.camera.ground(this.pointer) : null }
-  dispose() { setEdgeScrollCursor(this.activeRace, 0, 0); this.abort.abort() }
+  dispose() {
+    this.clear()
+    this.arena.style.cursor = ''
+    this.abort.abort()
+  }
   clear() {
     this.desk.releaseProduction()
     this.held.clear()
     this.pointer = null
     this.edgePointer = null
     this.edgeOutside = false
+    this.overBlockedUi = false
+    this.overTopBarButton = false
     this.hoverHit = undefined
     this.pan = this.drag = undefined
     this.marquee.hidden = true
@@ -132,23 +149,32 @@ export class BattlefieldInput {
   }
   private trackViewportPointer(e: MouseEvent) {
     const p = point(e)
+    const now = performance.now()
     if (this.lastClient && Math.hypot(p.x - this.lastClient.x, p.y - this.lastClient.y) >= 2) {
       this.prevClient = this.lastClient
+      this.lastMoveAt = now
+    } else if (!this.lastClient) {
+      this.lastMoveAt = now
     }
     this.lastClient = p
     this.edgeOutside = false
+    const el = e.target instanceof Element ? e.target : null
+    const blockedUi = Boolean(el?.closest('#environment-controls,#gm-panel,.hud-modal,.hud-cheat-bar'))
+    this.overBlockedUi = blockedUi
+    this.overTopBarButton = Boolean(el?.closest('.hud-top button'))
     if (this.desk.shelled || this.port.modal || this.drag || this.pan || e.buttons !== 0) {
       this.edgePointer = null
       return
     }
-    const el = e.target as Element | null
-    if (el?.closest?.('#environment-controls,#gm-panel,.hud-modal,.hud-cheat-bar,.hud-left-rail')) {
+    if (blockedUi || el?.closest('.hud-left-rail')) {
       this.edgePointer = null
       return
     }
     this.edgePointer = p
   }
   private handleViewportLeave(e: MouseEvent) {
+    if (e.target instanceof Node && !e.target.isConnected) return
+    const targetEl = e.target instanceof Element ? e.target : null
     if (
       this.desk.shelled ||
       this.port.modal ||
@@ -156,7 +182,8 @@ export class BattlefieldInput {
       this.pan ||
       e.buttons !== 0 ||
       document.hidden ||
-      document.querySelector('#gm-panel:not([hidden]),.hud-cheat-bar:not([hidden])')
+      this.overBlockedUi ||
+      targetEl?.closest('#environment-controls,#gm-panel,.hud-modal,.hud-cheat-bar')
     ) {
       this.edgePointer = null
       this.edgeOutside = false
@@ -168,30 +195,34 @@ export class BattlefieldInput {
     let p = raw.x === 0 && raw.y === 0 && this.lastClient && Math.hypot(this.lastClient.x, this.lastClient.y) > 96
       ? this.lastClient
       : raw
-    // If a fast wrist flick across the 234px bottom HUD sampled its last coordinate inside the viewport,
-    // project along the cursor velocity ray onto `[0, vw] x [0, vh]` to lock the true exit edge.
-    if (p.x > 2 && p.x < vw - 2 && p.y > 2 && p.y < vh - 2 && this.prevClient) {
+    const rawMinDist = Math.min(p.x, vw - p.x, p.y, vh - p.y)
+    // Only project along cursor velocity when the last in-window sample was still deep inside (> 36px from every border)
+    // during a fresh fast flick across the 234px bottom HUD or 48px top bar. Never project near-border samples,
+    // otherwise slight horizontal hand jitter near the top/bottom border shoots the ray sideways and kills vertical panning.
+    if (rawMinDist > 36 && this.prevClient && performance.now() - this.lastMoveAt <= 140) {
       const vx = p.x - this.prevClient.x, vy = p.y - this.prevClient.y
-      if (Math.hypot(vx, vy) > 2) {
+      if (Math.hypot(vx, vy) >= 6) {
         const tx = vx > 0 ? (vw - p.x) / vx : vx < 0 ? -p.x / vx : Infinity
         const ty = vy > 0 ? (vh - p.y) / vy : vy < 0 ? -p.y / vy : Infinity
         const t = Math.min(tx, ty)
-        if (Number.isFinite(t) && t >= 0) {
+        if (Number.isFinite(t) && t > 0 && t <= 28) {
           p = {x: p.x + vx * t, y: p.y + vy * t}
         }
       }
     }
     const dLeft = p.x, dRight = vw - p.x, dTop = p.y, dBottom = vh - p.y
     const minDist = Math.min(dLeft, dRight, dTop, dBottom)
-    const m = 8, cornerSnap = 32
+    if (minDist > 96) return
+    const safeInset = 20, cornerSnap = 32
     const outLeft = dLeft <= dRight && (dLeft <= cornerSnap || dLeft === minDist)
     const outRight = dRight < dLeft && (dRight <= cornerSnap || dRight === minDist)
     const outTop = dTop <= dBottom && (dTop <= cornerSnap || dTop === minDist)
     const outBottom = dBottom < dTop && (dBottom <= cornerSnap || dBottom === minDist)
     this.edgePointer = {
-      x: outLeft ? 0 : outRight ? vw : Math.max(m + 1, Math.min(vw - m - 1, p.x)),
-      y: outTop ? 0 : outBottom ? vh : Math.max(m + 1, Math.min(vh - m - 1, p.y)),
+      x: outLeft ? 0 : outRight ? vw : Math.max(safeInset, Math.min(vw - safeInset, p.x)),
+      y: outTop ? 0 : outBottom ? vh : Math.max(safeInset, Math.min(vh - safeInset, p.y)),
     }
+    this.overTopBarButton = false
     this.edgeOutside = true
   }
   update(dt: number) {
@@ -206,12 +237,13 @@ export class BattlefieldInput {
     const draggingBox = !!this.drag && !!this.pointer && Math.hypot(this.drag.x - this.pointer.x, this.drag.y - this.pointer.y) >= 6
     let dx = 0, dy = 0
     if (!this.drag && !this.pan) {
-      // Edge-scroll strictly at the outer browser viewport perimeter (0..m / innerWidth-m / innerHeight-m),
-      // NEVER at `#arena`'s inner boundary against `.hud-top`, `.hud-deck`, or `.factory-panel`.
+      // Edge-scroll strictly at the outer browser viewport perimeter (never at `#arena`'s inner boundary against `.hud-deck`).
+      // Top/bottom bands sit inside button-free outer rims so macOS Dock / Menu Bar / window-resize borders never starve dy.
       const vw = window.innerWidth, vh = window.innerHeight
-      const p = this.edgePointer ?? this.pointer, keys = this.held, m = 8
-      dx = +(keys.has('arrowright') || (!!p && p.x >= vw - m)) - +(keys.has('arrowleft') || (!!p && p.x <= m))
-      dy = +(keys.has('arrowdown') || (!!p && p.y >= vh - m)) - +(keys.has('arrowup') || (!!p && p.y <= m))
+      const p = this.edgePointer ?? this.pointer, keys = this.held
+      const mX = 10, mTop = this.overTopBarButton ? 4 : 14, mBottom = 16
+      dx = +(keys.has('arrowright') || (!!p && p.x >= vw - mX)) - +(keys.has('arrowleft') || (!!p && p.x <= mX))
+      dy = +(keys.has('arrowdown') || (!!p && p.y >= vh - mBottom)) - +(keys.has('arrowup') || (!!p && p.y <= mTop))
     }
     setEdgeScrollCursor(race, dx, dy)
 

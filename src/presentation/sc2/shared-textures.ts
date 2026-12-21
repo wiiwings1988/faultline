@@ -25,12 +25,44 @@ const sharedBitmaps = new WeakSet<object>()
 const waitingByUri = new Map<string, Array<{tex: T.Texture, onDone?: () => void}>>()
 const packJobs = new Map<string, Promise<void>>()
 const localFastJobs = new Set<Promise<unknown>>()
+const activeHdJobs = new Set<Promise<unknown>>()
 const upgradedTextures = new WeakSet<T.Texture>()
 const queuedTextures = new WeakSet<T.Texture>()
 const hdSwapQueue: SwapJob[] = []
 let skippedHeavyFrames = 0
+let cacheGeneration = 0
 
 let humanEnamelJob: Promise<Record<string, TexImageSource> | null> | null = null
+let humanEnamelResolved: Record<string, TexImageSource> | null = null
+
+function closeBitmapLike(bmp: unknown): void {
+  if (bmp && typeof bmp === 'object' && typeof (bmp as {close?: unknown}).close === 'function') {
+    try { (bmp as {close(): void}).close() } catch {}
+  }
+}
+
+export function purgeHdTextureCache(): void {
+  cacheGeneration++
+  for (const bmp of hdBitmapCache.values()) {
+    closeBitmapLike(bmp)
+  }
+  if (humanEnamelResolved) {
+    for (const bmp of Object.values(humanEnamelResolved)) {
+      closeBitmapLike(bmp)
+    }
+    humanEnamelResolved = null
+  }
+  for (const job of hdSwapQueue) {
+    closeBitmapLike(job.bitmap)
+  }
+  hdBitmapCache.clear()
+  waitingByUri.clear()
+  packJobs.clear()
+  localFastJobs.clear()
+  activeHdJobs.clear()
+  hdSwapQueue.length = 0
+  humanEnamelJob = null
+}
 
 function trackLocalFastJob(job: Promise<unknown>, packId: string, chunkLoader?: ChunkLoaderPort | null): void {
   if (!chunkLoader?.isLocalOrCached?.(packId)) return
@@ -40,10 +72,34 @@ function trackLocalFastJob(job: Promise<unknown>, packId: string, chunkLoader?: 
   })
 }
 
+function trackActiveHdJob(job: Promise<unknown>): void {
+  activeHdJobs.add(job)
+  void job.finally(() => {
+    activeHdJobs.delete(job)
+  })
+}
+
 export async function awaitPendingLocalHdPacks(): Promise<void> {
   while (localFastJobs.size > 0) {
     const batch = [...localFastJobs]
     await Promise.allSettled(batch)
+  }
+}
+
+export async function awaitAllPendingHdPacks(
+  onProgress?: (done: number, total: number) => void,
+): Promise<void> {
+  let done = 0
+  while (activeHdJobs.size > 0) {
+    const batch = [...activeHdJobs]
+    const total = done + batch.length
+    onProgress?.(done, total)
+    await Promise.allSettled(
+      batch.map(p => p.finally(() => {
+        done++
+        onProgress?.(done, Math.max(total, done + activeHdJobs.size))
+      })),
+    )
   }
 }
 
@@ -105,6 +161,7 @@ function readGlbHdImageMap(bytes: Uint8Array): {
 function ensureHdPackLoaded(packId: string, chunkLoader: ChunkLoaderPort): void {
   const loadModule = chunkLoader.loadModule
   if (packJobs.has(packId) || !loadModule) return
+  const gen = cacheGeneration
   const job = (async () => {
     const mod = await loadModule<{default?: Record<string, unknown>} | Record<string, unknown>>(packId)
     const rawRecord: Record<string, unknown> | undefined =
@@ -116,6 +173,11 @@ function ensureHdPackLoaded(packId: string, chunkLoader: ChunkLoaderPort): void 
     const decoded = chunkLoader.decodeTextures
       ? await chunkLoader.decodeTextures(rawRecord)
       : (rawRecord as Record<string, TexImageSource>)
+
+    if (gen !== cacheGeneration) {
+      for (const bmp of Object.values(decoded)) closeBitmapLike(bmp)
+      return
+    }
 
     for (const [uri, bmp] of Object.entries(decoded)) {
       if (!bmp) continue
@@ -131,6 +193,7 @@ function ensureHdPackLoaded(packId: string, chunkLoader: ChunkLoaderPort): void 
     packJobs.delete(packId)
   })
   packJobs.set(packId, job)
+  trackActiveHdJob(job)
   trackLocalFastJob(job, packId, chunkLoader)
 }
 
@@ -202,6 +265,7 @@ export function upgradeHumanEnamelMaps(
   const loadModule = chunkLoader?.loadModule
   if (!maps || !loadModule) return
   if (!humanEnamelJob) {
+    const gen = cacheGeneration
     humanEnamelJob = (async () => {
       const mod = await loadModule<{default?: Record<string, unknown>} | Record<string, unknown>>(
         'presentation/models/human-enamel-hd.js',
@@ -214,14 +278,20 @@ export function upgradeHumanEnamelMaps(
       const decoded = chunkLoader.decodeTextures
         ? await chunkLoader.decodeTextures(rawRecord)
         : (rawRecord as Record<string, TexImageSource>)
+      if (gen !== cacheGeneration) {
+        for (const bmp of Object.values(decoded)) closeBitmapLike(bmp)
+        return null
+      }
       for (const bmp of Object.values(decoded)) {
         if (bmp && typeof bmp === 'object') sharedBitmaps.add(bmp as object)
       }
+      humanEnamelResolved = decoded
       return decoded
     })().catch(() => {
       humanEnamelJob = null
       return null
     })
+    trackActiveHdJob(humanEnamelJob)
     trackLocalFastJob(humanEnamelJob, 'presentation/models/human-enamel-hd.js', chunkLoader)
   }
 

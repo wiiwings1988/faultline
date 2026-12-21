@@ -178,7 +178,11 @@ export class Movement {
       if (route.stuck > 18) route.stuck = 0
     }
     if (!route.path.length) return false
-    const step = D[e.kind].speed * speedFactor / HZ
+    // Classic training can also deploy the custom grenadier through GM.
+    const speed = e.kind === 'sc2_marauder' && this.world.rosterMode === 'custom'
+      ? this.world.sc2Data.physics.effectiveMaxWorldSpeed(e)
+      : D[e.kind].speed
+    const step = speed * speedFactor / HZ
     // Passing a waypoint under crowd pressure is valid if the next segment is clear.
     if (route.path.length > 1 && distance(route.path[0],e) < 32 && nav.clear(e,route.path[1],occupied,obsPad)) route.path.shift()
     const pt = route.path[0]

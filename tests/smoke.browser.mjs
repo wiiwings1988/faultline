@@ -200,6 +200,7 @@ try {
     return {paused:paused.frame.tick,resumed:resumed.frame.tick}
   })
   await check('点击重开并复核首帧', async () => {
+    await page.locator('#hud [data-action="battle-menu"]').click()
     await page.locator('[data-action="restart"]').click()
     await page.waitForFunction(() => window.trainingProbe.view().frame.tick===0)
     const fresh = await view()

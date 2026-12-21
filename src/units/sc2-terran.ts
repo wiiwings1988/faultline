@@ -886,7 +886,10 @@ export interface Sc2UpgradeSpec {
   readonly time: number
   readonly prereqBuilding?: Sc2TerranKind
   readonly prereqUpgrade?: string
+  readonly customOnly?: boolean
 }
+
+export const MIRROR_ARMOR_CHANCE = 0.2
 
 export const SC2_UPGRADES: Record<string, Sc2UpgradeSpec> = {
   // Terran
@@ -897,6 +900,11 @@ export const SC2_UPGRADES: Record<string, Sc2UpgradeSpec> = {
     id: 'reaper_flight', name: '飞羽系统', icon: 'reaper', key: 'N',
     description: '需要星港。现有及新训练的死神永久升空，保留双枪对地和 KD8，下翼自动展开浮游炮对空。',
     cost: 100, gas: 100, time: 60, prereqBuilding: 'sc2_starport',
+  },
+  marauder_mirror_armor: {
+    id: 'marauder_mirror_armor', name: '镜面装甲', icon: 'marauder_mirror_armor', key: 'M',
+    description: `需要军械库。现役和新训劫掠者对敌方远程直接普攻逐发判定，${MIRROR_ARMOR_CHANCE * 100}% 概率完全吸收，不反弹。近战、范围、持续、技能与自伤除外。`,
+    cost: 100, gas: 100, time: 60, prereqBuilding: 'sc2_armory', customOnly: true,
   },
   infernal_preigniter: {id: 'infernal_preigniter', name: '地狱预燃器（蓝火+轻甲伤害）', icon: 'infernal_preigniter', key: 'Q', cost: 100, gas: 100, time: 79},
   cloaking_field: {id: 'cloaking_field', name: '隐形力场（女妖隐形）', icon: 'cloak', key: 'Q', cost: 100, gas: 100, time: 79},
@@ -1308,7 +1316,8 @@ export function sc2ResearchList(
     return null
   }
   const pushIfNew = (out: Sc2UpgradeSpec[], id: string) => {
-    if (!completedUpgrades.has(id) && SC2_UPGRADES[id]) out.push(SC2_UPGRADES[id])
+    const upgrade = SC2_UPGRADES[id]
+    if (upgrade && !completedUpgrades.has(id) && (!upgrade.customOnly || rosterMode === 'custom')) out.push(upgrade)
   }
   const out: Sc2UpgradeSpec[] = []
   // Terran
@@ -1337,6 +1346,7 @@ export function sc2ResearchList(
       pushIfNew(out, 'combat_shield')
       pushIfNew(out, 'concussive_shells')
       if (rosterMode === 'custom') pushIfNew(out, 'reaper_flight')
+      pushIfNew(out, 'marauder_mirror_armor')
     } else if (host === 'sc2_factory') {
       pushIfNew(out, 'infernal_preigniter')
     } else if (host === 'sc2_starport') {

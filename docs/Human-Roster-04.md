@@ -1,6 +1,8 @@
 # 《断层前线》人族兵种大盘 04
 
-2026-12-20 · [一页总览](Human-Roster-04.png) · [二代美术标准](units/Human-Materials.md#generation) · [人族世界观](Faultline-Human-04.md) · [第四文明](Faultline-Civ04-03.md) · [上一稿](Human-Roster-03.md)
+2026-12-20 · 历史讨论稿 · [当前大盘 05](Human-Roster-05.md) · [旧版总览](Human-Roster-04.png) · [二代美术标准](units/Human-Materials.md#generation) · [人族世界观](Faultline-Human-04.md) · [第四文明](Faultline-Civ04-03.md) · [上一稿](Human-Roster-03.md)
+
+> 本版的原生二代劫掠者提案已归档。大盘 05 保留一代双榴弹炮，通过研究镜面装甲强化前排承伤。截面炮另存为新兵种构思。
 
 **制作人已定**　已完成的机枪兵、火蝠、护士、死神和 SCV 保留传统一代。二代必须带有能直接辨认的第四文明接入特征。取消 03 为护士和 SCV 拟定的隔甲救护、压缩货舱设定。护士继续使用现有治疗效果，SCV 沿用履带、钻采与夹持动作，飞羽研究仍属一代航空工程。
 

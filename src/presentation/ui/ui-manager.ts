@@ -34,6 +34,7 @@ export type UIManagerInit = {
   initialRace?: RaceId
   initialAiRace?: RaceId
   initialSkin?: SkinMode
+  initialRoster?: RosterMode
   initialLang?: VoiceLang
   initialHotkeyPreset?: HotkeyPreset
   initialAssetLoadMode?: AssetLoadPolicy
@@ -75,13 +76,13 @@ export class UIManager {
     this.state = {
       selectedMap: init.initialMap === 'training' || !init.initialMap ? 'ashes' : init.initialMap,
       scenario: init.initialScenario ?? 'sc2',
-      rosterMode: initialSkin === 'sc2' ? 'sc2' : 'custom',
+      rosterMode: init.initialRoster ?? (initialSkin === 'sc2' ? 'sc2' : 'custom'),
       playerRace: init.initialRace ?? 'terran',
       aiRace: init.initialAiRace ?? 'terran',
       skinMode: initialSkin,
       voiceLang: init.initialLang ?? 'zh',
       hotkeyPreset: init.initialHotkeyPreset ?? 'grid',
-      assetLoadMode: init.initialAssetLoadMode ?? 'stream',
+      assetLoadMode: init.initialAssetLoadMode ?? 'full',
       campaignRace: 'terran',
       guideOpen: false,
       settingsOpen: false,
@@ -141,6 +142,10 @@ export class UIManager {
     const descriptor = this.descriptors.get(pageId)
     if (!descriptor) throw new Error('未注册的 UI 页面：' + pageId)
 
+    if (pageId === 'battle' && this.currentId === 'battle' && !sync) {
+      return
+    }
+
     if (sync?.scenario) this.state.scenario = sync.scenario
     if (sync?.map && (sync.map !== 'local' || this.state.localMap)) {
       this.state.selectedMap = sync.map === 'training' ? 'ashes' : sync.map
@@ -186,6 +191,60 @@ export class UIManager {
 
     const ctx = this.createContext(pageId)
     await page.mount(this.pageMount, ctx)
+    await page.whenReady?.()
+  }
+
+  whenCurrentPageReady(): Promise<void> {
+    return this.currentPage?.whenReady?.() ?? Promise.resolve()
+  }
+
+  async whenCurrentPageSceneReady(): Promise<void> {
+    await (this.currentPage?.whenSceneReady?.() ?? this.currentPage?.whenReady?.() ?? Promise.resolve())
+  }
+
+  /** Completely disposes and unregisters all Out-of-Game page instances & scenes before entering In-Game Battle. */
+  unloadOutOfGamePages(): void {
+    this.navToken++
+    this.state.guideOpen = false
+    this.state.settingsOpen = false
+    this.state.busy = false
+    this.hoverButton = undefined
+    if (this.currentPage && this.currentDescriptor?.outOfGame) {
+      this.currentPage.unmount()
+      this.currentPage = undefined
+      this.currentId = undefined
+      this.currentDescriptor = undefined
+    }
+    this.pageMount.replaceChildren()
+    this.overlayMount.replaceChildren()
+    this.shellRoot.hidden = true
+    document.documentElement.classList.remove('shell-active')
+    for (const [id, page] of [...this.instances.entries()]) {
+      const def = this.descriptors.get(id)
+      if (def?.outOfGame) {
+        page.dispose()
+        this.instances.delete(id)
+      }
+    }
+  }
+
+  /** Completely disposes and unregisters all In-Game page instances before returning to Out-of-Game. */
+  unloadInGamePages(): void {
+    this.navToken++
+    if (this.currentPage && !this.currentDescriptor?.outOfGame) {
+      this.currentPage.unmount()
+      this.currentPage = undefined
+      this.currentId = undefined
+      this.currentDescriptor = undefined
+    }
+    this.pageMount.replaceChildren()
+    for (const [id, page] of [...this.instances.entries()]) {
+      const def = this.descriptors.get(id)
+      if (def && !def.outOfGame) {
+        page.dispose()
+        this.instances.delete(id)
+      }
+    }
   }
 
   patchState(patch: Partial<UISharedState>): void {

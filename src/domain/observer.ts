@@ -90,6 +90,7 @@ export class Observer {
         if (arm !== undefined) view.armor = arm
         if (e.stimTicks > 0) view.stimmed = true
       }
+      if (kind === 'sc2_marauder' && world.hasMirrorArmor(e)) view.mirrorArmor = true
       if (e.flying) view.flying = true
       if (e.cloaked || e.fieldCloakTicks > 0) view.cloaked = true
       if (e.burrowed) view.burrowed = true
@@ -229,10 +230,14 @@ export class Observer {
       }
     }
     const fx = world.events.filter(f =>
+      (f.type !== 'mirror' || (f.subject !== undefined && visible.has(f.subject.id))) &&
       (f.readyUnitId === undefined || visible.has(f.readyUnitId)) &&
       (f.healTargetId === undefined || (visible.has(f.shooterId!) && visible.has(f.healTargetId))) &&
       (f.team === team || world.sees(team, f)) &&
       (f.tx === undefined || world.sees(team, {x: f.tx, y: f.ty!})))
+    for (const f of fx) {
+      if (f.mirrorTargetId !== undefined && !visible.has(f.mirrorTargetId)) delete f.mirrorTargetId
+    }
     const note = world.note
     world.events.length = 0
     world.note = undefined

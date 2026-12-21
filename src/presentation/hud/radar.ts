@@ -41,6 +41,7 @@ export class Radar {
   private canvas: HTMLCanvasElement
   private host: HTMLElement
   private ink: CanvasRenderingContext2D
+  private surround: CanvasRenderingContext2D
   private history = document.createElement('canvas')
   private fog = document.createElement('canvas')
   private tick = -1
@@ -58,6 +59,14 @@ export class Radar {
   constructor(canvas: HTMLCanvasElement, input: MapInput, onJumpClick?: () => void) {
     this.canvas = canvas
     this.host = canvas.parentElement ?? canvas
+    // A low-resolution continuation of the terrain under the cutout edge.
+    // Sample before markers, so a contact or camera rectangle never doubles.
+    const underlay = document.createElement('canvas')
+    underlay.className = 'radar-surround'
+    underlay.setAttribute('aria-hidden', 'true')
+    underlay.width = underlay.height = 64
+    this.host.append(underlay)
+    this.surround = underlay.getContext('2d')!
     const {width:W,height:H}=mapSize()
     this.fog.width = this.history.width = canvas.width = W / 5
     this.fog.height = this.history.height = canvas.height = Math.round(H / 5)
@@ -74,6 +83,9 @@ export class Radar {
     }
     host.onpointerdown = e => {
       if (e.button !== 0 && e.button !== 2) return
+      // The new glass extends past the playable plot. Never issue an order
+      // from a decorative edge. Captured drags still clamp at the map limits.
+      if (e.target !== canvas && this.host.closest('[data-relief]')) return
       e.preventDefault()
       this.dragging = e.button === 0 && (!this.lastMode || this.lastMode.startsWith('menu:'))
       if (this.dragging) {
@@ -100,11 +112,13 @@ export class Radar {
   }
 
   private syncAspect(W: number, H: number): void {
-    // `.radar` well is 162 × 164: fit rectangular maps proportionally with zero stretching
+    // V20 has a square plot; preserve the legacy 162 × 164 fallback as well.
     const wide = W / Math.max(1, H) >= 162 / 164
     this.canvas.style.aspectRatio = `${W} / ${H}`
-    this.canvas.style.width = wide ? '100%' : 'auto'
-    this.canvas.style.height = wide ? 'auto' : '100%'
+    this.host.style.setProperty('--map-width', 100 * W / Math.max(W,H) + '%')
+    this.host.style.setProperty('--map-height', 100 * H / Math.max(W,H) + '%')
+    this.canvas.style.setProperty('--legacy-map-width', wide ? '100%' : 'auto')
+    this.canvas.style.setProperty('--legacy-map-height', wide ? 'auto' : '100%')
   }
 
   private context(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
@@ -255,6 +269,7 @@ export class Radar {
     }
     fog.globalCompositeOperation = 'source-over'
     if (!mapRevealed) c.drawImage(this.fog, 0, 0, W, H)
+    if (this.surround.canvas.isConnected) this.surround.drawImage(this.canvas,0,0,64,64)
     for (const e of frame.entities) {
       const isTown = e.kind === 'hq' || e.kind === 'sc2_command_center' || e.kind === 'sc2_orbital_command' || e.kind === 'sc2_planetary_fortress' ||
         e.kind === 'sc2_hatchery' || e.kind === 'sc2_lair' || e.kind === 'sc2_hive' || e.kind === 'sc2_nexus'
@@ -296,5 +311,25 @@ export class Radar {
     const inset=storm?32:8
     const x = Math.max(inset,view.x), y = Math.max(inset,view.y)
     c.strokeRect(x,y,Math.min(W-inset,view.x+view.w)-x,Math.min(H-inset,view.y+view.h)-y)
+  }
+
+  dispose(): void {
+    this.dragging = false
+    this.host.onpointerdown = null
+    this.host.onpointermove = null
+    this.host.onlostpointercapture = null
+    this.host.onpointerup = null
+    this.host.onpointercancel = null
+    this.canvas.width = this.canvas.height = 0
+    this.fog.width = this.fog.height = 0
+    this.history.width = this.history.height = 0
+    if (this.water) {
+      this.water.width = this.water.height = 0
+      this.water = undefined
+    }
+    if (this.ridge) {
+      this.ridge.width = this.ridge.height = 0
+      this.ridge = undefined
+    }
   }
 }

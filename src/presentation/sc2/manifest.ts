@@ -4512,6 +4512,7 @@ export const SC2_MODEL_PACKS: Record<string, Sc2ModelPackInfo> = {
 
 export const SC2_VOICE_PACKS: Record<'zh' | 'en', Record<string, string>> = {
   "zh": {
+    "adept": "presentation/sc2/packs/voice-zh-adept.js",
     "archon": "presentation/sc2/packs/voice-zh-archon.js",
     "auto_turret": "presentation/sc2/packs/voice-zh-auto_turret.js",
     "baneling": "presentation/sc2/packs/voice-zh-baneling.js",
@@ -4570,6 +4571,7 @@ export const SC2_VOICE_PACKS: Record<'zh' | 'en', Record<string, string>> = {
     "zergling": "presentation/sc2/packs/voice-zh-zergling.js"
   },
   "en": {
+    "adept": "presentation/sc2/packs/voice-en-adept.js",
     "archon": "presentation/sc2/packs/voice-en-archon.js",
     "auto_turret": "presentation/sc2/packs/voice-en-auto_turret.js",
     "baneling": "presentation/sc2/packs/voice-en-baneling.js",

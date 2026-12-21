@@ -33,6 +33,12 @@ export class VersusLobbyPage implements UIPage {
     this.bindEvents()
   }
 
+  async whenReady(): Promise<void> {
+    this.resize()
+    this.tick(performance.now())
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+  }
+
   onStateChange(ctx: UIPageContext): void {
     this.ctx = ctx
     this.render()
@@ -143,11 +149,11 @@ export class VersusLobbyPage implements UIPage {
 
       const cmd = btn.dataset.lobbyCmd
       if (cmd === 'cycle-roster' && this.ctx.state.playerRace === 'terran') {
-        const {scenario, skinMode} = this.ctx.state
-        if (scenario === 'sc2' && skinMode === 'custom') {
+        const {scenario, rosterMode} = this.ctx.state
+        if (scenario === 'sc2' && rosterMode === 'custom') {
           this.ctx.services.setSkinMode('sc2')
           this.ctx.patchState({scenario: 'sc2', rosterMode: 'sc2', skinMode: 'sc2'})
-        } else if (scenario === 'sc2' && skinMode === 'sc2') {
+        } else if (scenario === 'sc2' && rosterMode === 'sc2') {
           this.ctx.services.setSkinMode('custom')
           this.ctx.patchState({scenario: 'training', rosterMode: 'custom', skinMode: 'custom'})
         } else {

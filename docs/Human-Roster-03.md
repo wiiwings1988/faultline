@@ -1,6 +1,6 @@
 # 《断层前线》人族兵种大盘 03
 
-2026-12-20 · 历史讨论稿 · [当前大盘 04](Human-Roster-04.md) · [旧版总览](Human-Roster-03.png) · [人族世界观](Faultline-Human-04.md) · [第四文明](Faultline-Civ04-03.md) · [上一稿](Human-Roster-02.md)
+2026-12-20 · 历史讨论稿 · [当前大盘 05](Human-Roster-05.md) · [旧版总览](Human-Roster-03.png) · [人族世界观](Faultline-Human-04.md) · [第四文明](Faultline-Civ04-03.md) · [上一稿](Human-Roster-02.md)
 
 > 本版将护士和 SCV 归入原生二代的提议已撤回。已完成的五种单位全部沿用传统一代。二代设计按[接入特征](units/Human-Materials.md#generation)处理。
 

@@ -12,6 +12,8 @@ import type { Sc2TeamCatalog } from './team-catalog.ts'
 type WorldRef = Sc2WorldHost<Actor>
 
 const MOVE_ARRIVE_RADIUS = 9
+// Custom infantry tank. Both armour states share the same chassis speed.
+const MARAUDER_SPEED_SCALE = 2 / 3
 const CROWD_ARRIVAL_SLACK = 54
 const FOOTPRINT = 16 // Navigation's full ground clearance, including both ledges.
 const PROBE = 8 // Half a survey cell.
@@ -307,14 +309,15 @@ export class Sc2Physics {
 
   /** Effective world speed (world units / real-sec) from CUnit.Speed + upgrades + active CBehaviorBuffs + Zerg Creep / Zealot Charge. */
   effectiveMaxWorldSpeed(e: Actor): number {
+    const chassis = e.kind === 'sc2_marauder' && this.world.rosterMode === 'custom' ? MARAUDER_SPEED_SCALE : 1
     const state = e.sc2Data
-    if (!state) return D[e.kind].speed
+    if (!state) return D[e.kind].speed * chassis
     const unit = SC2_GAMEDATA.units[state.unitId]
-    if (!unit) return D[e.kind].speed
+    if (!unit) return D[e.kind].speed * chassis
     const baseSpeed = (e.team === 0 || e.team === 1)
       ? this.teamCatalogs[e.team].unitSpeed(unit.id)
       : unit.speed
-    let gameSpeed = Math.max(0, baseSpeed * state.moveSpeedMultiplier + state.moveSpeedBonus)
+    let gameSpeed = Math.max(0, baseSpeed * chassis * state.moveSpeedMultiplier + state.moveSpeedBonus)
     // Uprooted Spine / Spore Crawlers walk at CUnit.Speed = 1.0 (2.5x on Zerg creep)
     if (e.uprooted && (e.kind === 'sc2_spine_crawler' || e.kind === 'sc2_spore_crawler')) {
       gameSpeed = this.world.creep.hasCreepAt(e.x, e.y) ? 2.5 : 1.0

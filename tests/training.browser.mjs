@@ -150,6 +150,7 @@ class TrainingPage {
   }
 
   async economy() {
+    await this.button('battle-menu')
     await this.button('restart')
     await this.page.waitForFunction(() => window.trainingProbe.view().frame.tick === 0)
     await this.key('F3')

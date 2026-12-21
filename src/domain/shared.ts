@@ -1,7 +1,7 @@
 // The simulation plane has two world axes. No camera or pixel scale enters a rule.
 import { FIREBAT, type FirebatState } from '../units/firebat.ts'
 import {
-  SC2_SCALE, SC2_TERRAN_KINDS, SC2_TERRAN_STATS, isSc2Kind, isSc2ProtossKind, isSc2ZergKind,
+  SC2_SCALE, SC2_TERRAN_KINDS, SC2_TERRAN_STATS, SC2_UPGRADES, isSc2Kind, isSc2ProtossKind, isSc2ZergKind,
   type Sc2Race, type Sc2TerranKind,
 } from '../units/sc2-terran.ts'
 
@@ -26,7 +26,7 @@ export function mapSize(map:MapId='training'){
 }
 export type LegacyKind = 'worker' | 'striker' | 'ranger' | 'firebat' | 'marine' | 'medic' | 'hq' | 'bay' | 'relay' | 'turret' | 'ore'
 export type Kind = LegacyKind | Sc2TerranKind
-export type DebugInfantry = 'firebat' | 'medic' | 'sc2_reaper'
+export type DebugInfantry = 'firebat' | 'medic' | 'sc2_reaper' | 'sc2_marauder'
 export type AiProfile = 'none' | 'full' | 'aggressive' | 'tactical' | 'macro'
 export type AiDebugAction =
   | 'toggle_tactical'
@@ -144,7 +144,7 @@ export type Entity = Pos & {
   energy?: number, maxEnergy?: number, shields?: number, maxShields?: number, powered?: boolean, armor?: number, flying?: boolean,
   healingTarget?: number, medicTarget?: number,
   cloaked?: boolean, detected?: boolean, burrowed?: boolean, stimmed?: boolean,
-  combatReady?: boolean, aimAir?: boolean, shielded?: boolean, wireframeKey?: string,
+  combatReady?: boolean, aimAir?: boolean, shielded?: boolean, mirrorArmor?: boolean, wireframeKey?: string,
   moveRate?: number, attackRate?: number,
   cargoCount?: number, cargoCap?: number, passengers?: Kind[], passengerIds?: number[], addonId?: number, parentId?: number,
   research?: string, morphTarget?: Kind, morphProgress?: number, liberatorZone?: {x: number, y: number, r: number},
@@ -201,12 +201,14 @@ export function defaultDeathTypeForCause(cause: DamageKind): DeathType {
 }
 
 export type FX = Pos & {
-  type: 'shot' | 'hit' | 'blast' | 'mine' | 'ready' | 'hurt', tx?: number, ty?: number, team: number
+  type: 'shot' | 'hit' | 'mirror' | 'blast' | 'mine' | 'ready' | 'hurt', tx?: number, ty?: number, team: number
   shooterId?: number, healTargetId?: number, readyUnitId?: number, style?: string, radius?: number, weaponEffect?: string
   // Hit and loss snapshots identify only the victim. A blast reports a
   // confirmed loss independently of the damage that caused it.
-  subject?: Pick<Entity,'id'|'kind'|'angle'|'shielded'|'build'|'flying'>
+  subject?: Pick<Entity,'id'|'kind'|'angle'|'shielded'|'build'|'flying'|'mirrorArmor'>
   targetAir?: boolean
+  /** Only visible armored targets need the actual hit event to resolve shot visuals. */
+  mirrorTargetId?: number
   cause?: DamageKind
   deathType?: DeathType
 }
@@ -469,12 +471,18 @@ export const GM_UPGRADE_CHAINS: readonly GmUpgradeChainSpec[] = [
   },
 ]
 
+/** GM bypasses costs and prerequisites but honors roster-only research. */
+export function gmAllowsUpgrade(id: string, roster?: RosterMode): boolean {
+  return !SC2_UPGRADES[id]?.customOnly || roster === 'custom'
+}
+
 export const GM_TECH_ABILITIES: readonly GmTechAbilitySpec[] = [
   // Terran
   {id: 'stimpack', race: 'terran', nameZh: '兴奋剂', unitZh: '枪兵/劫掠', aliases: ['stim', 'stimpack', '兴奋剂']},
   {id: 'combat_shield', race: 'terran', nameZh: '战斗护盾', unitZh: '枪兵+10血', aliases: ['combatshield', 'shieldwall', '战斗护盾', '盾牌']},
   {id: 'concussive_shells', race: 'terran', nameZh: '震撼弹', unitZh: '劫掠减速', aliases: ['concussive', 'concussiveshells', '震撼弹']},
   {id: 'reaper_flight', race: 'terran', nameZh: '飞羽升空', unitZh: '死神升空', aliases: ['reaperflight', 'jetpack', '飞羽', '飞羽系统', '死神升空']},
+  {id: 'marauder_mirror_armor', race: 'terran', nameZh: '镜面装甲', unitZh: '劫掠者', aliases: ['mirrorarmor', '镜面装甲', '镜甲']},
   {id: 'infernal_preigniter', race: 'terran', nameZh: '地狱预燃器', unitZh: '恶火蓝火', aliases: ['blueflame', 'preigniter', 'infernalpreigniter', '蓝火', '地狱预燃器']},
   {id: 'personal_cloaking', race: 'terran', nameZh: '单兵隐形', unitZh: '幽灵隐形', aliases: ['personalcloaking', 'ghostcloak', '单兵隐形', '幽灵隐形']},
   {id: 'cloaking_field', race: 'terran', nameZh: '隐形力场', unitZh: '女妖隐形', aliases: ['cloakingfield', 'bansheecloak', '隐形力场', '女妖隐形']},

@@ -1,6 +1,6 @@
 // PLACEHOLDER_SC2: Per-actor runtime state & deterministic helpers for SC2 XML data-driven units.
 import type { Navigation } from '../path.ts'
-import { HZ, type CheatSnapshot, type CreepFieldLike, type DamageKind, type FX, type Kind, type MapId, type Pos } from '../shared.ts'
+import { HZ, type CheatSnapshot, type CreepFieldLike, type DamageKind, type FX, type Kind, type MapId, type Pos, type RosterMode } from '../shared.ts'
 import {
   SC2_FASTER, SC2_GAMEDATA, SC2_GRID_SCALE,
   type Sc2BehaviorData, type Sc2UnitData,
@@ -15,6 +15,7 @@ export type CliffJump = {start: Pos, end: Pos}
 /** Acyclic structural view of World consumed by sc2-data runtime modules. */
 export interface Sc2WorldHost<TActor = unknown> {
   readonly tick: number
+  readonly rosterMode: RosterMode
   readonly map: MapId
   readonly nav: Navigation
   readonly creep: CreepFieldLike & { hasCreepAt(x: number, y: number): boolean }
@@ -25,6 +26,7 @@ export interface Sc2WorldHost<TActor = unknown> {
   find(id?: number): TActor | undefined
   findAny(id?: number): TActor | undefined
   canTarget(viewerTeam: number, target: TActor): boolean
+  hasMirrorArmor(unit: TActor): boolean
   emit(
     type: FX['type'],
     e: TActor,

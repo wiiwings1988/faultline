@@ -1,4 +1,4 @@
-import {GM_TECH_ABILITIES, GM_UPGRADE_CHAINS, STARCRAFT_CHEATS} from '../../domain/shared.ts'
+import {GM_TECH_ABILITIES, GM_UPGRADE_CHAINS, STARCRAFT_CHEATS, gmAllowsUpgrade} from '../../domain/shared.ts'
 
 const QUICK_CHEAT_IDS = [
   'show_me_the_money',
@@ -194,12 +194,15 @@ export class CheatControl {
   }
 
   #renderRaceTechDom() {
-    if (this.renderedRace === this.selectedRace) return
+    const view = this.lastView
+    const roster = view?.scenario === 'sc2' ? view.frame?.rosterMode ?? view.rosterMode : undefined
+    if (this.renderedRace === this.selectedRace && this.renderedRoster === roster) return
     this.renderedRace = this.selectedRace
+    this.renderedRoster = roster
     for (const tabBtn of this.raceTabButtons) {
       tabBtn.dataset.selected = String(tabBtn.dataset.techRace === this.selectedRace)
     }
-    const abilities = GM_TECH_ABILITIES.filter(a => a.race === this.selectedRace)
+    const abilities = GM_TECH_ABILITIES.filter(a => a.race === this.selectedRace && gmAllowsUpgrade(a.id, roster))
     this.abilitiesHost.innerHTML = abilities.map(a => `
       <button type="button" class="gm-tech-btn" data-upgrade-id="${a.id}" title="点击立即解锁：${a.nameZh}（${a.unitZh}）· 指令：${a.aliases[0]}">
         <b>${a.nameZh}</b>
@@ -222,8 +225,8 @@ export class CheatControl {
     if (playerRace !== this.lastPlayerRace) {
       this.lastPlayerRace = playerRace
       this.selectedRace = playerRace
-      this.#renderRaceTechDom()
     }
+    this.#renderRaceTechDom()
 
     let activeCount = 0
     for (const btn of this.cheatButtons) {
@@ -243,7 +246,6 @@ export class CheatControl {
       : '局内按 Enter 呼出'
 
     const ups = new Set(view.frame?.upgrades ?? [])
-    const raceAbilities = GM_TECH_ABILITIES.filter(a => a.race === this.selectedRace)
     let unlockedSkills = 0
     for (const btn of this.abilitiesHost.querySelectorAll('[data-upgrade-id]')) {
       const id = btn.dataset.upgradeId
@@ -267,7 +269,7 @@ export class CheatControl {
       if (badge) badge.textContent = tier === 3 ? 'MAX' : `${tier}/3`
     }
 
-    const totalPossible = raceAbilities.length + raceChains.length * 3
+    const totalPossible = this.abilitiesHost.childElementCount + raceChains.length * 3
     const currentTotal = unlockedSkills + totalLevels
     this.techBadge.dataset.lit = String(currentTotal > 0)
     this.techBadge.textContent = view.scenario === 'sc2'

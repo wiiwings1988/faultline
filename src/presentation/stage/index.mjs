@@ -15,7 +15,7 @@ import {Effects,Guides} from './feedback.mjs'
 import {BattlefieldLightPool} from '../effects/battle-lights.mjs'
 import {CrispCombatVfx} from '../effects/crisp-combat-vfx.mjs'
 import {LobbyHangar} from './lobby-hangar.mjs'
-import {awaitPendingLocalHdPacks, pumpHdTextureSwaps} from '../sc2/shared-textures.ts'
+import {awaitAllPendingHdPacks, awaitPendingLocalHdPacks, pumpHdTextureSwaps} from '../sc2/shared-textures.ts'
 import {ReaperDesk} from '../models/reaper/desk.mjs'
 
 export class Stage {
@@ -67,6 +67,10 @@ export class Stage {
   async flushLocalHdSwaps(){
     await awaitPendingLocalHdPacks()
     pumpHdTextureSwaps(this.renderer,0,128)
+  }
+  async flushAllHdSwaps(onProgress){
+    await awaitAllPendingHdPacks(onProgress)
+    pumpHdTextureSwaps(this.renderer,0,512)
   }
   configureEnvironment(patch){
     this.previousDraw=null
@@ -166,6 +170,11 @@ export class Stage {
     this.actors.respond(frame.fx,time,playAt,frame.winner!=null)
     this.actors.sync(frame.entities,frame.upgrades,time)
     for(const f of frame.fx) {
+      // A passenger or a unit entering vision can absorb on its first visible tick.
+      if(f.type==='mirror') {
+        if(f.subject)this.actors.absorb(f.subject.id,time,f.style)
+        continue
+      }
       // MedicView owns both the hand spray and its moving contact glow.
       // Leave the audio pulse intact without adding a transport ray.
       if(f.style==='heal' && f.healTargetId!==undefined)continue
@@ -199,6 +208,11 @@ export class Stage {
     this.lobbyHangar??=new LobbyHangar(this.chunkLoader)
     this.lobbyHangar.draw(this.renderer,args)
     this.previousDraw=null
+  }
+  prepareLobbyHangar(playerRace){
+    this.lobbyHangar??=new LobbyHangar(this.chunkLoader)
+    this.previousDraw=null
+    return this.lobbyHangar.prepareRace(this.renderer,playerRace)
   }
   draw(view,ping,now,live,playAt,hoverId) {
     // UI updates do not require another GPU pass for a stationary, paused field.
@@ -267,7 +281,7 @@ export class Stage {
     this.labels.draw(this.camera,this.actors,selected)
     const dtMs=this.lastGpuPumpAt?Math.max(0,now-this.lastGpuPumpAt):16
     this.lastGpuPumpAt=now
-    this.actors.pumpGpuPrewarm(this.renderer,this.camera.camera,dtMs)
+    this.actors.pumpGpuPrewarm(this.renderer,this.camera.camera,dtMs,this.composite.target)
   }
   dispose(){
     if(this.disposed)return;this.disposed=true
@@ -297,6 +311,10 @@ export class Stage {
       n.material?.dispose()
       n.shadow?.dispose()
     })
+    if(this.labels?.canvas){
+      this.labels.canvas.width=0
+      this.labels.canvas.height=0
+    }
     this.renderer.dispose()
   }
 }

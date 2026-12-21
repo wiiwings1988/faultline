@@ -176,7 +176,7 @@ GM 的[死亡调试](Combat-Feedback.md#gm)只经 `Session.debugDeath`、`Worker
 
 `src/main.ts` 把 `GameShell`、`ConsoleInput`、`ProductionOrders`、`Session` 与 `WorkerMatch` 接到同一局。无战场深链参数正常打开时，默认进入 `src/presentation/shell/` 提供的前厅主界面，由同一 `Stage` 渲染器按需驱动 `src/presentation/stage/menu-diorama.mjs` 的实时 3D 微缩场景（复用法厂已装载的火蝠 07、机枪兵 12 B2 与工业装甲低模、全息投影站台及轨道行星背景，不另开 WebGL 上下文，也不污染对局场景）：主页采用大面积 3D 留白与左侧悬浮导航及「快速测试」按钮；战役页采用三联竖幅阵营画卷并联动 3D 光影（当前标注剧情暂未开放）；对战页采用左侧种族与编制栏（人类开放，异虫与星灵暂不开放）、正中可 360° 拖动旋转的实时 3D 兵种全息站台及右侧地图库（内置三图或导入本地 SCM/SCX/JSON 并预览二维战术雷达）。从前厅「快速测试」或对战页「开始游戏」进入单局后直接启动时钟开局；`?test=1`（不含 `?menu=1`）与地图/环境深链参数直达战场且不实例化菜单微缩场景。暂停菜单支持重开、切换编制、主动投降（经 `MatchPort.surrender` 写入权威胜负）以及退回对战大厅或主菜单；胜负决出后弹出分页式战绩结算画面（战绩总览 / 部队与设施对比，支持再战一局、返回冻结战场观战、返回大厅或主菜单）。
 
-战斗区和生产区共用原生按钮、快捷键及玩家快照。`src/presentation/hud/` 负责铸件外框、编队、小地图、通讯、实体检查、调度面板与局内暂停/结算弹窗。v19 资产从 `assets/hud/19/` 内嵌，运行时不引用旧页。
+战斗区和生产区共用原生按钮、快捷键及玩家快照。`src/presentation/hud/` 负责铸件外框、编队、小地图、通讯、实体检查、调度面板与局内暂停/结算弹窗。三族战斗 HUD 的[立体外壳与材质](../tools/art/hud/20/README.md)使用 `assets/hud/20/`。头像、图标、弹窗和二维回退仍复用 `assets/hud/19/`。运行时不引用旧页。
 
 - `ProductionSettings` 保存玩家所选的生产目标及本机预设。重开或切换阵容后，由新局首帧建立目标，自动生产关闭。输入接管只在面板展开或按住 B 时生效。松开长按、收起面板或离开窗口均要结束临时调度。
 - 手动插单沿用 `train`，撤销沿用 `cancel`。编辑计划经 `ProductionOrders.configure` 和 `WorkerMatch.plan` 传入同一条有序消息队列。HUD 不改实体、余额或订单。

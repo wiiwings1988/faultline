@@ -1,7 +1,8 @@
 import {terranPlateUrl as plateUrl} from './terran-plate.ts'
-import {installHdCursors} from './cursors.ts'
+import {installHdCursors, whenHdCursorsReady} from './cursors.ts'
 
 let installed = false
+let foundryReadyPromise: Promise<void> | null = null
 
 function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const c = document.createElement('canvas')
@@ -434,6 +435,18 @@ export function installV19Foundry(): void {
     // Structural top rail & hazard caution trim
     rootStyle.setProperty('--v19-rail-top', bakeTopRail(img))
     rootStyle.setProperty('--v19-hazard-strip', bakeHazardTile(img))
+    resolveReady()
   }
+  img.onerror = () => resolveReady()
+  let resolveReady!: () => void
+  foundryReadyPromise = new Promise<void>(resolve => { resolveReady = resolve })
   img.src = plateUrl
+}
+
+export async function whenV19FoundryReady(): Promise<void> {
+  installV19Foundry()
+  await Promise.all([
+    foundryReadyPromise ?? Promise.resolve(),
+    whenHdCursorsReady(),
+  ])
 }

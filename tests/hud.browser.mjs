@@ -166,6 +166,7 @@ try{
   assert.equal((await view()).mode,'build:relay')
   await point(540,1310)
   assert.equal(own(await step(1),'relay').length,1)
+  await button('battle-menu')
   await button('restart')
   await page.waitForFunction(()=>window.trainingProbe.view().frame.tick===0)
   assert.deepEqual((await view()).frame,opening.frame)

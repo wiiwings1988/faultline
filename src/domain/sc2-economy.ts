@@ -5,7 +5,7 @@ import { distance } from './path.ts'
 import { groupPushYaw } from '../units/firebat.ts'
 import {
   D, GM_TECH_ABILITIES, GM_UPGRADE_CHAINS, HZ, MEDIC, findOpenGeyser, footprintTouchesSc2Creep, hasRelief, isGasExtractorKind, isInSc2PowerMatrix, isOnSc2Creep,
-  mapLayout, mapSize, siteAllowed, stormRegion,
+  gmAllowsUpgrade, mapLayout, mapSize, siteAllowed, stormRegion,
   type Command, type Kind, type Pos, type Sc2Race,
 } from './shared.ts'
 import {
@@ -575,7 +575,7 @@ export class Sc2Engine {
       warped.hp = Math.max(10, Math.round(warped.maxHp * 0.25))
       warped.shields = Math.round(warped.maxShields * 0.25)
       if (!freeCast) wg.abilityCds.set('warpgate_cd', fastBuild ? HZ : 20 * HZ)
-      this.world.emit('ready', warped, undefined, 'impact', 'blink')
+      this.world.emit('ready', warped, undefined, 'impact', 'warp_in')
       return true
     }
 
@@ -878,7 +878,7 @@ export class Sc2Engine {
         a.finish(true)
         a.morphTarget = 'sc2_archon'
         a.morphTicks = a.morphTotal = Math.round(4.5 * HZ)
-        this.world.emit('ready', a, undefined, 'impact', 'psi_storm')
+        this.world.emit('ready', a, undefined, 'impact', 'archon_warp')
         fired = true
       }
       this.world.actors = this.world.actors.filter(a => a.hp > 0)
@@ -992,10 +992,12 @@ export class Sc2Engine {
           if (e.kind !== 'sc2_ghost' && e.kind !== 'sc2_banshee') break
           if (e.cloaked) {
             e.cloaked = false
+            this.world.emit('ready', e, undefined, 'impact', 'cloak_off')
             fired = true
           } else if (freeCast || e.energy >= 25) {
             if (!freeCast) e.energy -= 25
             e.cloaked = true
+            this.world.emit('ready', e, undefined, 'impact', 'cloak_on')
             fired = true
           }
           break
@@ -1011,10 +1013,18 @@ export class Sc2Engine {
           }
           break
         case 'burrow_mine':
-          if (e.kind === 'sc2_widow_mine') { e.burrowed = true; e.finish(true); fired = true }
+          if (e.kind === 'sc2_widow_mine') {
+            e.burrowed = true; e.finish(true)
+            this.world.emit('ready', e, undefined, 'impact', 'burrow_down')
+            fired = true
+          }
           break
         case 'unburrow_mine':
-          if (e.kind === 'sc2_widow_mine') { e.burrowed = false; fired = true }
+          if (e.kind === 'sc2_widow_mine') {
+            e.burrowed = false
+            this.world.emit('ready', e, undefined, 'impact', 'burrow_up')
+            fired = true
+          }
           break
         case 'siege_mode':
           if (e.kind === 'sc2_siege_tank' && !e.morphTarget) {
@@ -1050,6 +1060,7 @@ export class Sc2Engine {
           if (e.kind === 'sc2_medivac') {
             e.abilityCds.set(abilityId, 14 * HZ)
             e.afterburnerTicks = 6 * HZ
+            this.world.emit('ready', e, undefined, 'impact', 'afterburners')
             fired = true
           }
           break
@@ -1316,6 +1327,7 @@ export class Sc2Engine {
             e.burrowed = true
             e.morphKind('sc2_lurker_burrowed')
             this.world.sc2Data.rebindMorphedActor(e)
+            this.world.emit('ready', e, undefined, 'impact', 'burrow_down')
             fired = true
           }
           break
@@ -1324,6 +1336,7 @@ export class Sc2Engine {
             e.burrowed = false
             e.morphKind('sc2_lurker')
             this.world.sc2Data.rebindMorphedActor(e)
+            this.world.emit('ready', e, undefined, 'impact', 'burrow_up')
             fired = true
           }
           break
@@ -1344,7 +1357,7 @@ export class Sc2Engine {
             tgt.injectTicks = Math.round(18 * HZ)
           }
           this.spawnLarvaeAround(tgt, 3)
-          this.world.emit('ready', tgt, undefined, 'impact', 'acid')
+          this.world.emit('ready', tgt, undefined, 'impact', 'queen_inject')
           fired = true
           break
         }
@@ -1432,6 +1445,7 @@ export class Sc2Engine {
           e.offCreepTicks = 0
           e.spellAnim = 'Unburrow'; e.spellTicks = Math.round(1.6 * HZ)
           e.finish(true)
+          this.world.emit('ready', e, undefined, 'impact', 'burrow_up')
           this.world.refresh()
           fired = true
           break
@@ -1450,7 +1464,7 @@ export class Sc2Engine {
           e.angle = Math.atan2(p.y - e.y, p.x - e.x)
           const ticks = Math.round(1.7 * HZ)
           this.zones.push({kind: 'corrosive_bile', team, x: p.x, y: p.y, r: 34, ticksLeft: ticks, totalTicks: ticks})
-          this.world.emit('shot', e, p, 'explosive', 'acid', 34)
+          this.world.emit('shot', e, p, 'explosive', 'corrosive_bile', 34)
           fired = true
           break
         }
@@ -1517,7 +1531,7 @@ export class Sc2Engine {
           }
           e.energy -= 50
           tgt.chronoTicks = 20 * HZ
-          this.world.emit('ready', tgt, undefined, 'impact', 'blink')
+          this.world.emit('ready', tgt, undefined, 'impact', 'chrono_boost')
           fired = true
           break
         }
@@ -1552,12 +1566,13 @@ export class Sc2Engine {
           if (!this.world.nav.clear(dest, dest)) {
             this.fail(team, '目标位置地形不可通行'); break
           }
+          const transferStyle = abilityId === 'psionic_transfer' ? 'adept_transfer' : 'blink'
           e.abilityCds.set(abilityId, Math.round((abilityId === 'blink' ? 7.1 : 11) * HZ))
-          this.world.emit('ready', e, dest, 'impact', 'blink')
+          this.world.emit('ready', e, dest, 'impact', transferStyle)
           e.x = dest.x
           e.y = dest.y
           e.route.reset()
-          this.world.emit('ready', e, undefined, 'impact', 'blink')
+          this.world.emit('ready', e, undefined, 'impact', transferStyle)
           fired = true
           break
         }
@@ -1565,7 +1580,7 @@ export class Sc2Engine {
           if (e.kind === 'sc2_sentry') {
             e.energy -= 75
             e.guardianShieldTicks = 11 * HZ
-            this.world.emit('ready', e, undefined, 'impact', 'blink', Math.round(4.5 * SC2_SCALE))
+            this.world.emit('ready', e, undefined, 'impact', 'guardian_shield', Math.round(4.5 * SC2_SCALE))
             fired = true
           }
           break
@@ -1624,6 +1639,7 @@ export class Sc2Engine {
 
   unloadAllCargo(host: Actor): void {
     const ids = host.cargoIds.splice(0, host.cargoIds.length)
+    let unloaded = 0
     for (const cid of ids) {
       const passenger = this.world.findAny(cid)
       if (!passenger) continue
@@ -1636,6 +1652,13 @@ export class Sc2Engine {
       passenger.x = drop.x
       passenger.y = drop.y
       passenger.route.reset()
+      unloaded++
+    }
+    if (unloaded > 0) {
+      const style = host.kind === 'sc2_overlord' || host.kind === 'sc2_overseer'
+        ? 'overlord_unload'
+        : 'transport_unload'
+      this.world.emit('ready', host, undefined, 'impact', style)
     }
   }
 
@@ -1773,7 +1796,7 @@ export class Sc2Engine {
         }
       } else if (z.ticksLeft <= 0 && z.kind === 'corrosive_bile') {
         const anchor = this.world.actors.find(a => a.team === z.team && a.hp > 0)
-        if (anchor) this.world.emit('ready', anchor, {x: z.x, y: z.y}, 'explosive', 'acid_burst', z.r)
+        if (anchor) this.world.emit('ready', anchor, {x: z.x, y: z.y}, 'explosive', 'corrosive_bile_impact', z.r)
         for (const u of this.world.actors) {
           if (u.hp <= 0 || u.team === 2 || u.garrisonId !== undefined) continue
           if (distance(z, u) <= z.r + D[u.kind].r * 0.5) {
@@ -2027,6 +2050,7 @@ export class Sc2Engine {
           e.spellAnim = 'Burrow'
           e.spellTicks = Math.round(1.8 * HZ)
           e.finish(true)
+          this.world.emit('ready', e, undefined, 'impact', 'burrow_down')
           this.world.refresh()
         } else {
           this.fail(e.team, !isOnSc2Creep(dest, others, this.world.creep) ? '爬虫必须在异虫菌毯上扎根' : '目标点受阻，无法扎根')
@@ -2102,7 +2126,7 @@ export class Sc2Engine {
 
   /** GM debug helper: unlocks a single upgrade (auto-completing prior chain steps if needed). */
   unlockUpgradeById(team: 0 | 1, upgradeId: string): boolean {
-    if (!SC2_UPGRADES[upgradeId]) return false
+    if (!SC2_UPGRADES[upgradeId] || !gmAllowsUpgrade(upgradeId, this.world.rosterMode)) return false
     const chain = GM_UPGRADE_CHAINS.find(c => (c.steps as readonly string[]).includes(upgradeId))
     let changed = false
     if (chain) {
@@ -2126,6 +2150,7 @@ export class Sc2Engine {
     let added = 0
     for (const item of GM_TECH_ABILITIES) {
       if (race && item.race !== race) continue
+      if (!gmAllowsUpgrade(item.id, this.world.rosterMode)) continue
       if (!this.world.upgrades[team].has(item.id)) {
         if (item.id === 'reaper_flight' && this.world.rosterMode !== 'custom') continue
         this.completeUpgrade(team, item.id)
@@ -2776,5 +2801,9 @@ export class Sc2Engine {
     e.finish(true)
     e.garrisonId = host.id
     host.cargoIds.push(e.id)
+    const loadStyle = host.kind === 'sc2_overlord' || host.kind === 'sc2_overseer'
+      ? 'overlord_load'
+      : 'transport_load'
+    this.world.emit('ready', host, undefined, 'impact', loadStyle)
   }
 }

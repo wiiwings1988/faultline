@@ -41,6 +41,18 @@ export class MainMenuPage implements UIPage {
     this.bindEvents()
   }
 
+  async whenSceneReady(): Promise<void> {
+    const decodeJobs = Array.from(this.uiLayer?.querySelectorAll('img') ?? []).map(img =>
+      img.complete ? Promise.resolve() : img.decode().catch(() => {}),
+    )
+    await Promise.all([
+      this.sceneHost?.ready ?? Promise.resolve(),
+      ...decodeJobs,
+    ])
+    this.tick(performance.now())
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+  }
+
   onStateChange(ctx: UIPageContext): void {
     this.ctx = ctx
     const sig = this.computeSig(ctx)

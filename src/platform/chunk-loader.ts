@@ -38,6 +38,7 @@ interface GlobalFaultlineLoader {
   getCacheSummary(): RuntimeCacheSummary
   initCache(): Promise<unknown>
   decodeDataUrlsToBitmaps?(record: Record<string, unknown>): Promise<Record<string, TexImageSource>>
+  unloadModules?(matchFn: (file: string) => boolean): number
 }
 
 function getNativeLoader(): GlobalFaultlineLoader | undefined {
@@ -141,5 +142,38 @@ export const runtimeAssetLoader = {
       return {totalRuntimeBytes: 0, cachedBytes: 0, loadedBytes: 0, persistentSupported: false, allLazyFiles: []}
     }
     return loader.getCacheSummary()
+  },
+  unloadModules(matchFn: (file: string) => boolean): number {
+    return getNativeLoader()?.unloadModules?.(matchFn) ?? 0
+  },
+  unloadOutOfGameModules(): number {
+    return getNativeLoader()?.unloadModules?.(file =>
+      file === 'presentation/stage/hangar-host.js' ||
+      file === 'presentation/stage/lobby-hangar.js' ||
+      file.startsWith('presentation/ui/pages/main-menu/') ||
+      file.startsWith('presentation/ui/pages/versus-lobby/') ||
+      file.startsWith('presentation/ui/pages/campaign/') ||
+      file.startsWith('presentation/sc2/packs/model-sm') ||
+      file.startsWith('presentation/sc2/packs/bgm-') ||
+      file.startsWith('presentation/sc2/packs/shared-tex-'),
+    ) ?? 0
+  },
+  unloadInGameModules(): number {
+    return getNativeLoader()?.unloadModules?.(file =>
+      file === 'platform/worker.js' ||
+      file === 'platform/match.js' ||
+      file.startsWith('presentation/ui/pages/battle-hud/') ||
+      (file.startsWith('presentation/stage/') &&
+        file !== 'presentation/stage/hangar-host.js' &&
+        file !== 'presentation/stage/lobby-hangar.js') ||
+      file.startsWith('presentation/hud/') ||
+      file.startsWith('presentation/models/') ||
+      file.startsWith('presentation/effects/') ||
+      file.startsWith('presentation/voice/') ||
+      (file.startsWith('presentation/sc2/packs/') &&
+        file !== 'presentation/sc2/packs/sfx-interaction.js' &&
+        !file.startsWith('presentation/sc2/packs/bgm-') &&
+        !file.startsWith('presentation/sc2/packs/model-sm')),
+    ) ?? 0
   },
 }

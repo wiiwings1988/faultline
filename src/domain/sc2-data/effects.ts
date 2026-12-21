@@ -2,6 +2,7 @@
 // 20 Hz deterministic projectile flight queue, timed multi-shot salvo scheduler, and CAbilEffectInstant executor.
 import type { Actor } from '../actor.ts'
 import { medicArmor } from '../medic.ts'
+import { absorbedByMirror, directWeaponImpact } from '../mirror-armor.ts'
 import { distance } from '../path.ts'
 import { D, HZ, type DamageKind, type DeathType, type Pos } from '../shared.ts'
 import { SC2_TERRAN_STATS, isSc2Kind } from '../../units/sc2-terran.ts'
@@ -196,6 +197,8 @@ export class Sc2EffectExecutor {
         p.rootWeaponEffect,
         undefined,
         p.hitMarkers,
+        undefined,
+        p.attackerPos,
       )
     }
   }
@@ -264,11 +267,19 @@ export class Sc2EffectExecutor {
     shotMeta?: {style: string; splashWorld?: number},
     hitMarkers?: Set<number>,
     samplePoint?: Pos,
+    launchOrigin?: Pos,
   ): boolean {
     const eff: Sc2EffectData | undefined = SC2_GAMEDATA.effects[effectId]
     if (!eff) return false
     for (const vid of eff.validators) {
       if (!this.checkValidator(vid, caster, target)) return false
+    }
+
+    if (target.kind === 'sc2_marauder' && !hitMarkers?.has(target.id) &&
+        directWeaponImpact(rootWeaponEffect, eff) &&
+        absorbedByMirror(this.world, target, caster.team, launchOrigin ?? caster)) {
+      hitMarkers?.add(target.id)
+      return false // Shot fired, but the impact and its payload were consumed.
     }
 
     switch (eff.kind) {

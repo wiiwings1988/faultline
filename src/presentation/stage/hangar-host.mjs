@@ -28,6 +28,11 @@ export class OutOfGameHangarHost {
     this.hangar.draw(this.renderer, args)
   }
 
+  prepareRace(playerRace) {
+    if (this.transferred || !this.hangar) return Promise.resolve()
+    return this.hangar.prepareRace(this.renderer, playerRace)
+  }
+
   takeRenderer() {
     this.transferred = true
     this.hangar.dispose()

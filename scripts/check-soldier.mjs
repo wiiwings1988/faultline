@@ -8,6 +8,7 @@ import {basename, isAbsolute, relative, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import ts from 'typescript'
 import {checkVoiceSpec,checkVoiceDelivery,printVoiceReport} from './check-voices.mjs'
+import {marauderSlots} from '../src/presentation/models/marauder/rig.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const positive = n => Number.isFinite(n) && n > 0
@@ -212,12 +213,15 @@ function checkPalette({g, view}, materials, model, hash) {
   hash.update(JSON.stringify(g.materials))
 }
 
-function checkMotion({g, values}, model, hash) {
+function checkAnchors({g}, model) {
   for (const name of model.anchors) {
     const matches = g.nodes.filter(n => n.name === name)
     const dir = matches[0]?.extras?.fxDirection
     assert(matches.length === 1 && triple(dir) && Math.hypot(...dir) > 0, 'missing or invalid anchor ' + name)
   }
+}
+
+function checkMotion({g, values}, model, hash) {
   assert.deepEqual((g.animations ?? []).map(a => a.name).sort(), Object.keys(model.clips).sort(), 'clip names')
   for (const clip of g.animations) {
     let duration = 0
@@ -236,6 +240,45 @@ function checkMotion({g, values}, model, hash) {
   }
 }
 
+// The field shell uses the live, death and split armatures already loaded by
+// the actor. Archived 01B2 and current 01B3 each require their own named mesh.
+function checkMarauderRig({g, values}, meta, model, hash) {
+  const version = /^Marauder-(01B2|01B3)-Low\.glb$/.exec(basename(model.lods.Low.path))?.[1]
+  assert(version && meta.variant === 'Marauder-' + version && model.lodPolicy === 'low-only' &&
+    !g.animations?.length, 'external rig requires the matching Marauder field shell')
+  assert.equal(g.nodes[g.scenes[g.scene ?? 0].nodes[0]].name, 'Marauder' + version, 'Marauder field node')
+  const {bindings, unarmouredIndices, ports} = meta
+  names(bindings, version + ' joint names')
+  assert.deepEqual(ports.map(p => p.name), model.anchors, version + ' socket names')
+  assert.deepEqual(ports.map(p => p.side), ['right', 'left'], version + ' firing sides')
+  for (const port of ports) {
+    const anchor = g.nodes.find(node => node.name === port.name)
+    assert(bindings.includes(port.joint) && anchor.extras.joint === port.joint, version + ' socket joint')
+    assert.deepEqual(anchor.translation, port.tip, version + ' socket position')
+  }
+  const p = g.meshes[0].primitives[0], a = p.attributes
+  const bind = values(a._BIND, 'VEC3'), panel = values(a._PANEL, 'VEC4')
+  const count = g.accessors[a.POSITION].count
+  assert(bind.length === 3*count && panel.length === 4*count, version + ' surface attributes')
+  assert(unarmouredIndices > 0 && unarmouredIndices % 3 === 0 &&
+    unarmouredIndices < g.accessors[p.indices].count, version + ' detachable shoulders')
+  assert(bind.every((v, i) => i%3 === 2 ? v >= 0 && v <= 1 :
+    Number.isInteger(v) && v >= 0 && v < bindings.length), version + ' vertex bindings')
+  assert(panel.some((v, i) => i%4 === 2 && v === 1), version + ' team mask')
+  const {live, death, cut} = model.externalRig
+  for (const source of [{path:live, clips:model.clips}, death, cut]) {
+    const file = unpack(readFileSync(projectFile(source.path, '.glb')))
+    const rig = file.g.skins[0]
+    const bones = rig.joints.map(i => file.g.nodes[i])
+    assert(file.g.accessors[rig.inverseBindMatrices].count === bones.length, version + ' inverse binds')
+    assert.equal(bones.some(b => b.name === 'tanks'), source === cut, version + ' split rig')
+    marauderSlots(bones, bindings, source === cut)
+    names(Object.keys(source.clips), version + ' tracks')
+    assert(Object.values(source.clips).every(positive), version + ' track duration')
+    checkMotion(file, source, hash)
+  }
+}
+
 export function checkModel(bytes, model, level) {
   const file = unpack(bytes), {g} = file
   const roots = g.scenes[g.scene ?? 0].nodes
@@ -249,7 +292,9 @@ export function checkModel(bytes, model, level) {
   const hash = createHash('sha256')
   hash.update(JSON.stringify(g.nodes.map(({name, children, translation, rotation, scale, matrix, extras}) =>
     [name, children, translation, rotation, scale, matrix, extras?.fxDirection])))
-  checkMotion(file, model, hash)
+  checkAnchors(file, model)
+  if (model.externalRig) checkMarauderRig(file, meta, model, hash)
+  else checkMotion(file, model, hash)
   checkPalette(file, materials, model, hash)
   return {...stats, signature: hash.digest('hex')}
 }

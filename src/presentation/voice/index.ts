@@ -75,6 +75,18 @@ export class UnitVoices implements UnitVoicePort {
     this.clicks = undefined
   }
 
+  dispose() {
+    this.silence()
+    this.lazyCache.zh.clear()
+    this.lazyCache.en.clear()
+    this.loading.clear()
+    this.previous.clear()
+    this.bunkers.clear()
+    this.depleted.clear()
+    this.last.clear()
+    this.variants.clear()
+  }
+
   // Prefetch and a simultaneous first gesture must join the same request.
   private ensurePack(vkey: string, lang = this.lang): VoiceSet | Loading | undefined {
     const cached = this.lazyCache[lang].get(vkey)

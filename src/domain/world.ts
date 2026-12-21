@@ -64,6 +64,12 @@ export class World {
     )
   }
 
+  /** The observer and hit resolution both sample the defender's current team research. */
+  hasMirrorArmor(unit: Actor): boolean {
+    return unit.kind === 'sc2_marauder' && this.rosterMode === 'custom' &&
+      (unit.team === 0 || unit.team === 1) && this.upgrades[unit.team].has('marauder_mirror_armor')
+  }
+
   /** Production, combat drops and GM placement must agree on the movement layer. */
   spawnsFlying(kind: Kind, team: number): boolean {
     if (kind === 'sc2_reaper') {
@@ -201,6 +207,10 @@ export class World {
     if (this.events.length >= 150) this.events.shift()
     const event: FX = {type, team: e.team, ...point(e)}
     if (type === 'shot' || type === 'mine') event.shooterId = e.id
+    if (type === 'shot' && target instanceof Actor && this.hasMirrorArmor(target) &&
+        e.team !== target.team && (weaponEffect || style === 'grenade' || style === 'gauss')) {
+      event.mirrorTargetId = target.id
+    }
     if (type === 'shot' && target instanceof Actor && target.flying &&
         (e.kind === 'sc2_reaper' || target.kind === 'sc2_reaper')) event.targetAir = true
     if (type === 'ready' && !style && !D[e.kind].building) event.readyUnitId = e.id
@@ -208,7 +218,9 @@ export class World {
     if (style) event.style = style
     if (radius) event.radius = radius
     if (weaponEffect) event.weaponEffect = weaponEffect
-    if (type === 'hit' || type === 'blast') {
+    if (type === 'mirror') {
+      event.subject = {id: e.id, kind: e.kind, angle: e.angle}
+    } else if (type === 'hit' || type === 'blast') {
       const shielded = e.sc2Data && (e.team === 0 || e.team === 1)
         ? this.sc2Data.teamCatalogs[e.team].actorCoverCleared(e.sc2Data.unitId)
         : undefined
@@ -217,6 +229,7 @@ export class World {
         kind: e.kind,
         angle: e.angle,
         ...(e.kind === 'sc2_reaper' && e.flying ? {flying: true} : {}),
+        ...(type === 'blast' && this.hasMirrorArmor(e) ? {mirrorArmor: true} : {}),
         ...(shielded !== undefined ? {shielded} : {}),
         ...(e.build < 1 ? {build: e.build} : {}),
       }

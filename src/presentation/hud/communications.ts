@@ -244,4 +244,18 @@ export class Communications {
 
     ctx.restore()
   }
+
+  dispose(): void {
+    this.terranAtlas.src = ''
+    if (this.zergAtlas) {
+      this.zergAtlas.src = ''
+      this.zergAtlas = undefined
+    }
+    if (this.protossAtlas) {
+      this.protossAtlas.src = ''
+      this.protossAtlas = undefined
+    }
+    this.ctx.canvas.width = 0
+    this.ctx.canvas.height = 0
+  }
 }
