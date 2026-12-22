@@ -1,8 +1,11 @@
 import type {LocalData} from '../domain/field-layout.ts'
+import {FieldSurvey} from '../domain/field-survey.ts'
+import {D} from '../domain/shared.ts'
 import type {Pos} from '../domain/shared.ts'
 import {dimensions,blendBanks,parseScenario} from './scenario.ts'
 import {readScenario} from './mpq.ts'
 import {inflateBounded} from './unpack-sector.ts'
+import {jsonArt} from './field-art.ts'
 
 // A selected file supplies layout data only. No scripts, models or URLs.
 type RecordValue=Record<string,unknown>
@@ -41,11 +44,16 @@ export function parseFieldJSON(text:string):LocalData{
   const read=(v:unknown,label:string,max=1)=>cells(v,columns,rows,max,label)
   const walk=read(file.walk,'通行层'),elevation=read(file.elevation,'高度层',2),ramps=read(file.ramps,'坡道层')
   const water=file.water?read(file.water,'水域层'):new Uint8Array(walk.length)
-  if(!file.water&&file.terrain){
-    const terrain=cells(file.terrain,columns/4,rows/4,255,'地貌层',32)
+  let terrain:Uint8Array|undefined,labels:string[]|undefined
+  const hasTerrainGrid=typeof file.terrain==='object'&&Array.isArray((file.terrain as RecordValue|null)?.data)
+  if(file.terrain&&(!file.water||hasTerrainGrid)){
+    terrain=cells(file.terrain,columns/4,rows/4,255,'地貌层',32)
     const legend=record(record(file.terrain).legend??{})
-    const kind=Array.from({length:256},(_,key)=>{
-      const label=String(legend[key]??'').toLowerCase()
+    labels=Array.from({length:256},(_,key)=>String(legend[key]??''))
+  }
+  if(!file.water&&terrain&&labels){
+    const kind=labels.map(text=>{
+      const label=text.toLowerCase()
       if(/^(water|river|sea|lake|水域)$/.test(label))return 1
       return /water|shore|岸/.test(label)?2:0
     })
@@ -57,16 +65,72 @@ export function parseFieldJSON(text:string):LocalData{
   for(let i=0;i<water.length;i++)if(water[i]&&walk[i])throw Error('水域层与可通行区域重叠')
   const build=file.build?read(file.build,'建造层'):undefined
   const blocksView=file.blocksView?read(file.blocksView,'遮视层'):undefined
-  return {columns,rows,walk,elevation,ramps,water,build,blocksView,starts,minerals,vents}
+  const art=jsonArt(file,columns/4,rows/4,walk,water,terrain,labels)
+  return {columns,rows,walk,elevation,ramps,water,build,blocksView,starts,minerals,vents,art:art&&{...art,elevation}}
+}
+
+// build-map-packs uses raw DEFLATE with a variable output size. The
+// terrain property table, in contrast, is a fixed-size zlib stream.
+async function unpackLayout(bytes:Uint8Array){
+  const stream=new Blob([new Uint8Array(bytes)]).stream().pipeThrough(new DecompressionStream('deflate-raw'))
+  const reader=stream.getReader(),parts:Uint8Array[]=[]
+  let total=0
+  for(;;){
+    const {value,done}=await reader.read()
+    if(done)break
+    total+=value.byteLength
+    if(total>4*1024*1024){
+      await reader.cancel()
+      throw Error('地图布局解压后超过 4 MiB')
+    }
+    parts.push(value)
+  }
+  const result=new Uint8Array(total)
+  let offset=0
+  for(const part of parts){result.set(part,offset);offset+=part.byteLength}
+  return result
 }
 
 let lookup:Uint8Array|undefined
+// Indoor RPG markers can be closer than two full production bases. Preserve
+// both primary starts, all resources and the source layout. Fit only an
+// overlapping same-team auxiliary base within half a tile on its own floor.
+// Ordinary validation still runs for the resulting layout on both threads.
+function seatIndoorBases(data:LocalData):LocalData{
+  if(data.art?.era!==2||data.starts.length<4)return data
+  const starts=data.starts.slice(),r=D.hq.r
+  let survey:FieldSurvey|undefined
+  for(let i=2;i<starts.length;i++){
+    const p=starts[i]
+    const distance=(q:Pos)=>Math.hypot(p.x-q.x,p.y-q.y)
+    const other=starts.find((q,j)=>j<i&&i%2===j%2&&distance(q)<2*r+12)
+    if(!other||distance(other)<2*r+12-32)continue
+    survey??=new FieldSurvey(data)
+    const direction=Math.atan2(p.y-other.y,p.x-other.x)
+    const floor=survey.heightAt(p.x,p.y)
+    for(let d=Math.ceil(2*r+12-distance(other));d<=32;d++){
+      const q={x:Math.round(p.x+d*Math.cos(direction)),y:Math.round(p.y+d*Math.sin(direction))}
+      if(Math.hypot(q.x-p.x,q.y-p.y)>32||!survey.buildable(q,r)||Math.abs(survey.heightAt(q.x,q.y)-floor)>1)continue
+      if(starts.some((s,j)=>i!==j&&Math.hypot(q.x-s.x,q.y-s.y)<2*r+12))continue
+      if(data.minerals.some(s=>Math.hypot(q.x-s.x,q.y-s.y)<r+D.ore.r+12))continue
+      if(data.vents.some(s=>Math.hypot(q.x-s.x,q.y-s.y)<r+48+12))continue
+      starts[i]=q
+      break
+    }
+  }
+  return {...data,starts}
+}
+export async function readPackedScenarioMap(deflatedChk:Uint8Array,index:Uint8Array):Promise<LocalData>{
+  const scenario=await unpackLayout(deflatedChk)
+  lookup??=await inflateBounded(index,8*32768*16)
+  return seatIndoorBases(parseScenario(scenario,lookup))
+}
 export async function readLocalMap(file:File,index:Uint8Array):Promise<LocalData>{
   if(!file?.size||file.size>64*1024*1024)throw Error('请选择 64 MB 以内的本地地图')
   const suffix=file.name.split('.').pop()?.toLowerCase()
-  if(suffix==='json')return parseFieldJSON(await file.text())
+  if(suffix==='json')return seatIndoorBases(parseFieldJSON(await file.text()))
   if(suffix!=='scm'&&suffix!=='scx')throw Error('请选择 SCM、SCX 或地图 JSON')
   const scenario=await readScenario(new Uint8Array(await file.arrayBuffer()))
   lookup??=await inflateBounded(index,8*32768*16)
-  return parseScenario(scenario,lookup)
+  return seatIndoorBases(parseScenario(scenario,lookup))
 }

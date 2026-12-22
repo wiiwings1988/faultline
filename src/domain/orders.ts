@@ -64,6 +64,7 @@ export class Orders {
       if (action === 'attack' && e.kind === 'medic') continue
       if (action === 'harvest' && !e.harvester) continue
       if (!c.append || e.order?.action === 'harvest' || action === 'stop') {
+        if ((e.sc2Data?.anvil || e.sc2Data?.pods) && (action === 'stop' || action === 'move')) e.sc2Data.cancelWeaponSwing()
         if (e.harvester) this.economy.interrupt(e)
         else e.finish(true)
       }

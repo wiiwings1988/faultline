@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { attachBattleWeatherCoat } from '../weather-coat.mjs'
 
 // Rigid shell batches share a single draw and texture set. The one transparent
 // draw uses the same joint indices, even when the cab separates on death.
@@ -67,7 +68,8 @@ function pack(parts,bones,glass=false){
 }
 
 function paint(maps,tint){
-  const material=new T.MeshStandardMaterial({...maps,vertexColors:true,metalness:1,roughness:1})
+  const material=new T.MeshStandardMaterial({...maps,vertexColors:true,metalness:1,roughness:1,envMapIntensity:.78})
+  material.customProgramCacheKey=()=>'scv-01b-enamel-v2'
   material.onBeforeCompile=shader=>{
     shader.uniforms.playerTint={value:new T.Color(tint)}
     shader.vertexShader='attribute vec4 scvCoat; varying vec4 scvPanel;\n'+shader.vertexShader
@@ -88,10 +90,12 @@ function paint(maps,tint){
       `)
       .replace('#include <normal_fragment_maps>',`
         vec3 bump=texture2D(normalMap,vNormalMapUv).xyz*2.-1.;
-        normal=normalize(tbn*vec3(bump.xy*normalScale*scvPanel.z,bump.z));
+        float suitPx=max(abs(dFdx(vViewPosition.x)),abs(dFdy(vViewPosition.y)));
+        float crisp=mix(1.,.32,smoothstep(.16,.52,suitPx));
+        normal=normalize(tbn*vec3(bump.xy*normalScale*scvPanel.z*crisp,bump.z));
       `)
   }
-  return material
+  return attachBattleWeatherCoat(material,{structure:false,snowWeight:.26,wetWeight:1.0})
 }
 
 export class ScvAsset {

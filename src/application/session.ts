@@ -1,6 +1,6 @@
 import {
-  D, HZ, canMedicHeal, footprintTouchesSc2Creep, isDeployableUnitKind, isGasExtractorKind, isInSc2PowerMatrix, isOnSc2Creep, mapLayout, military, siteAllowed, ALL_DEATH_TYPES,
-  type AiDebugAction, type AiProfile, type Command, type DamageKind, type DeathType, type Entity, type Frame, type HotkeyPreset, type Kind, type Pos,
+  D, HZ, canMedicHeal, footprintTouchesSc2Creep, isDeployableUnitKind, isGasExtractorKind, isInSc2PowerMatrix, isOnSc2Creep, mapLayout, military, parseGmSceneCommand, siteAllowed, ALL_DEATH_TYPES, labSiteAt,
+  type AiDebugAction, type AiProfile, type Command, type DamageKind, type DeathType, type Entity, type Frame, type GmSceneCommand, type HotkeyPreset, type Kind, type Pos,
   type Scenario, type MapId, type RosterMode, type SkinMode, type VoiceLang, type Sc2Race,
 } from '../domain/shared.ts'
 import {
@@ -8,6 +8,8 @@ import {
   sc2PrereqMet, sc2TrainList,
 } from '../units/sc2-terran.ts'
 import {controls} from './actions.ts'
+import {ANVIL} from '../units/anvil.ts'
+import {MISSILE_PODS} from '../units/missile-pods.ts'
 import {Selection} from './selection.ts'
 import type {CameraPort, Feedback, GroupAction, HudView, MatchPort, Modal, UnitVoicePort} from './contracts.ts'
 
@@ -106,6 +108,7 @@ export class Session {
   voiceLang: VoiceLang = 'zh'
   hotkeyPreset?: HotkeyPreset
   onPrefsChange?: () => void
+  onSceneCheat?: (cmd: GmSceneCommand) => {enabled: boolean, note: string} | undefined
   mapId: MapId = 'training'
   mapName = ''
   autoStart = false
@@ -320,7 +323,7 @@ export class Session {
       if (deployed.length) this.choose(deployed)
     }
     this.opening = false
-    if (!frame.tick && this.autoStart && frame.winner === null) this.start()
+    if (!frame.tick && this.autoStart && frame.winner === null) this.start(false)
     this.voices?.accept(frame, this.running && !this.muted)
     this.selection.prune(frame.entities)
     if (!this.chosen.length || (this.mode === 'heal' && !this.chosen.some(e => e.kind === 'medic'))) this.mode = ''
@@ -379,7 +382,8 @@ export class Session {
           unit.kind !== 'sc2_broodling' && unit.kind !== 'sc2_locust' &&
           unit.kind !== 'sc2_interceptor' && unit.kind !== 'sc2_auto_turret'
         ) {
-          this.pushAlert(unit.x, unit.y, frame.tick, D[unit.kind].name + '已就绪')
+          const name = unit.podOpen != null ? MISSILE_PODS.name : unit.anvil ? ANVIL.name : D[unit.kind].name
+          this.pushAlert(unit.x, unit.y, frame.tick, name + '已就绪')
         }
       } else if (f.style === 'gas_depleted') {
         this.pushAlert(f.x, f.y, frame.tick, '高能瓦斯泉已枯竭')
@@ -535,7 +539,7 @@ export class Session {
   }
   private selected(es: Entity[]) {
     this.mode = ''
-    if (es.length) this.feedback.play('select')
+    if (!this.opening && es.length) this.feedback.play('select')
     if (this.opening || this.modal || this.muted) return
     const picked = new Set(es.map(e => e.id))
     const active = this.chosen.filter(e => picked.has(e.id))
@@ -645,6 +649,12 @@ export class Session {
     if (kind !== undefined && !isDeployableUnitKind(kind)) return
     const {x, y, w, h} = this.camera.bounds()
     const offset = team === 1 ? Math.min(128, w * .32, h * .5) : 0
+    // A landmark can frame a cliff or a pit. At that exact camera preset,
+    // use the clear approach. Free panning restores ordinary centre placement.
+    if (!at && this.mapId === 'lab') {
+      const site = labSiteAt(x+w/2,y+h/2)
+      if (site) at = site.drops[team]
+    }
     this.start(false)
     this.mode = ''
     if (team === 0) this.selectDrop = kind ?? 'default'
@@ -707,6 +717,15 @@ export class Session {
   debugCheat(code: string): void {
     const trimmed = typeof code === 'string' ? code.trim() : ''
     if (!trimmed || this.opening) return
+    const sceneCmd = parseGmSceneCommand(trimmed)
+    if (sceneCmd && this.onSceneCheat) {
+      const res = this.onSceneCheat(sceneCmd)
+      if (res) {
+        this.say(res.note)
+        this.feedback.play(res.enabled ? 'uiAction' : 'uiClose')
+      }
+      return
+    }
     this.match.debugCheat?.(trimmed)
   }
 

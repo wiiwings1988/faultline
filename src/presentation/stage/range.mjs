@@ -93,7 +93,7 @@ function surveyMaterial(width,height,pad=0) {
     g.fillText(i*major+' / '+j*major,i*112+4,j*24+18)
   const atlas=new T.CanvasTexture(g.canvas)
   atlas.anisotropy=4
-  const material=new T.MeshStandardMaterial({map:atlas,vertexColors:true,roughness:.84})
+  const material=new T.MeshStandardMaterial({map:atlas,vertexColors:true,roughness:.84,envMapIntensity:.22})
   material.onBeforeCompile=shader=>{
     shader.uniforms.surveySize={value:new T.Vector2(width,height)}
     shader.uniforms.surveySpan={value:new T.Vector2(width+2*pad,height+2*pad)}
@@ -167,7 +167,7 @@ function plinthSkirtGeometry(width,height,step,topAt,baseY=-156) {
 }
 
 function plinthMesh(width,height,step,topAt,baseY=-156) {
-  const mat=new T.MeshStandardMaterial({vertexColors:true,roughness:.82,metalness:.14})
+  const mat=new T.MeshStandardMaterial({vertexColors:true,roughness:.82,metalness:.14,envMapIntensity:.24})
   const mesh=new T.Mesh(plinthSkirtGeometry(width,height,step,topAt,baseY),mat)
   mesh.name='whitebox.plinth'
   mesh.receiveShadow=true
@@ -235,7 +235,7 @@ export class Range {
     this.training=new T.Group()
     this.root.add(this.training)
     scene=this.training
-    const floor=plane(new T.MeshStandardMaterial({map:floorMap(),roughness:.84}))
+    const floor=plane(new T.MeshStandardMaterial({map:floorMap(),roughness:.84,envMapIntensity:.22}))
     floor.receiveShadow=true
     scene.add(floor)
     scene.add(plinthMesh(W,H,64,()=>0,-120))
@@ -257,7 +257,7 @@ export class Range {
         for(const [a,b] of [[x,z],[x,z+step],[x+step,z],[x+step,z],[x,z+step],[x+step,z+step]]){positions.push(a,0,b);uv.push(a/W,1-b/H)}
       }
       const geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(positions,3));geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2));geo.computeVertexNormals()
-      const ground=new T.Mesh(geo,new T.MeshStandardMaterial({map:floorMap('coastal'),roughness:.84}));ground.receiveShadow=true;root.add(ground)
+      const ground=new T.Mesh(geo,new T.MeshStandardMaterial({map:floorMap('coastal'),roughness:.84,envMapIntensity:.22}));ground.receiveShadow=true;root.add(ground)
       const water=plane(new T.MeshBasicMaterial({color:0x16424e}));water.position.y=-2;root.add(water)
       root.add(plinthMesh(W,H,64,()=>-2,-120))
       this.blocks(root,mapLayout('coastal').rocks,false)
@@ -290,9 +290,9 @@ export class Range {
   }
   blocks(scene,obstacles=rocks,wall=true,heightAt=()=>0) {
     // Each physical circle gets a low, chamfered calibration block of the same radius.
-    const cap=new T.MeshStandardMaterial({color:0xdfe1df,roughness:.78})
-    const inset=new T.MeshStandardMaterial({color:0x697780,roughness:.85})
-    const face=new T.MeshStandardMaterial({color:0xbac3c7,roughness:.85})
+    const cap=new T.MeshStandardMaterial({color:0xdfe1df,roughness:.78,envMapIntensity:.28})
+    const inset=new T.MeshStandardMaterial({color:0x697780,roughness:.85,envMapIntensity:.24})
+    const face=new T.MeshStandardMaterial({color:0xbac3c7,roughness:.85,envMapIntensity:.26})
     for(const [top,bottom,h,y,mat] of [[1,1,.1,.05,inset],[1,1,.42,.31,face],[.92,1,.08,.56,cap]]) {
       const geo=new T.CylinderGeometry(top,bottom,h,12)
       const instances=new T.InstancedMesh(geo,mat,obstacles.length)

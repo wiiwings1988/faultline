@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {labRoadCoordinates} from '../../../../domain/shared.ts'
 import {smooth} from '../terrain/surface.ts'
 import {makeStormMaterials} from './materials.mjs'
 import {StormRiver} from './river.mjs'
@@ -33,11 +34,18 @@ function survey({fieldAt,layout,vents},stride,rows){
  const bed=new Float32Array(stride*rows),flow=new Float32Array(bed.length*2)
  const field=new Uint8Array(bed.length*4),shore=new Uint8Array(field.length)
  const protectedVertex=new Uint8Array(bed.length)
+ const deck=layout.id==='lab'?new Float32Array(bed.length):null
  const level=fieldAt(0,0).water
  for(let z=0;z<rows;z++)for(let x=0;x<stride;x++){
   const i=z*stride+x,k=i*4
   const p=fieldAt(x*STEP,z*STEP)
   bed[i]=p.bed
+  // The deck replaces the soil. Tuck its boundary under the model and
+  // retain the surveyed surface for contact, weather and navigation.
+  if(deck){
+    deck[i]=labRoadCoordinates(x*STEP,z*STEP).inset
+    bed[i]-=8*smooth(4,14,deck[i])
+  }
   protectedVertex[i]=Number(p.walk||p.ramp)
   flow[i*2]=p.flowX
   flow[i*2+1]=p.flowZ
@@ -55,7 +63,7 @@ function survey({fieldAt,layout,vents},stride,rows){
  for(const p of layout.bays)hardstand(field,stride,rows,p,157,.76)
  for(const p of layout.ores)hardstand(field,stride,rows,p,79,.36)
  for(const p of vents)hardstand(field,stride,rows,p,76,.63)
- return {bed,flow,level,stride,rows,protectedVertex,field:fieldTexture(field,stride,rows),shore:fieldTexture(shore,stride,rows)}
+ return {bed,flow,level,stride,rows,deck,protectedVertex,field:fieldTexture(field,stride,rows),shore:fieldTexture(shore,stride,rows)}
 }
 
 // A full triangle of clearance between a lifted vertex and traversable
@@ -111,6 +119,12 @@ function block(root,data,X,Z,soil,water,depthMaterial){
   normals[k+2]=dz/length
   room[a]=byte(driftRoom(data,x,z,normals[k+1]))
   if(i===n-1||j===m-1)continue
+  // Only discard fully covered quads. This opens the full-depth shaft
+  // without cutting a staircase of holes along the rotated outer edge.
+  if(data.deck){
+    const k=z*stride+x,d=data.deck
+    if(Math.min(d[k],d[k+1],d[k+stride],d[k+stride+1])>1)continue
+  }
   // This diagonal is also used by the height query and the pointer ray.
   const b=a+n,e=at(x+1,z),s=at(x,z+1),se=at(x+1,z+1)
   const highest=Math.max(h,e,s,se),lowest=Math.min(h,e,s,se)
@@ -281,13 +295,15 @@ export class StormGround {
   const intensity=settings.intensity??.75
   const depth=T.MathUtils.clamp(groundSnow(settings),0,1.5)
   const falling=settings.weather==='snow'?intensity:0
-  const active=depth>0||(settings.snowDepth===0&&falling>0)
-  if(active)this.snow.update(time,falling,poses,camera)
+  const deposited=settings.snowStored??(depth>0)
+  const active=deposited||!!settings.snowBed||(settings.snowDepth===0&&falling>0)
+  if(active)this.snow.update(time,falling,poses,camera,deposited?undefined:settings.snowBed)
   else if(this.hadPack)this.snow.reset()
   this.hadPack=active
   this.uniforms.terrainTime.value=time
   this.uniforms.terrainWet.value=settings.weather==='rain'?intensity:0
   this.uniforms.stormPackDepth.value=depth
+  this.uniforms.stormPerennial.value=!!settings.snowBed
   this.uniforms.coastalSnow.value=smooth(0,.58,depth)
   const angle=(settings.windDirection??-18)*Math.PI/180
   this.uniforms.stormPrevailing.value.set(Math.cos(angle),Math.sin(angle),smooth(0,2,settings.windStrength??.75))

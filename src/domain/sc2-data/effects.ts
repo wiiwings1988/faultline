@@ -1,6 +1,7 @@
 // PLACEHOLDER_SC2: Universal SC2 CValidator, CEffect (Damage, Set, Switch, Persistent, EnumArea, LaunchMissile),
 // 20 Hz deterministic projectile flight queue, timed multi-shot salvo scheduler, and CAbilEffectInstant executor.
 import type { Actor } from '../actor.ts'
+import { ANVIL } from '../../units/anvil.ts'
 import { medicArmor } from '../medic.ts'
 import { absorbedByMirror, directWeaponImpact } from '../mirror-armor.ts'
 import { distance } from '../path.ts'
@@ -20,6 +21,12 @@ type WorldRef = Sc2WorldHost<Actor>
 
 const EMPTY_UNITS: ReadonlySet<string> = new Set()
 
+const anvilImpact: Sc2EffectData = {
+  id: ANVIL.effect, kind: 'CEffectDamage', validators: [], damageKind: 'Melee',
+  amount: ANVIL.damage, attributeBonus: {Armored: ANVIL.armoredBonus},
+  deathType: 'normal', callForHelp: true,
+}
+
 export interface ActiveSc2Projectile {
   impactTick: number
   readonly impactEffect: string
@@ -34,6 +41,7 @@ export interface ActiveSc2Projectile {
   readonly weaponLevel: number
   readonly rootWeaponEffect?: string
   readonly hitMarkers?: Set<number>
+  readonly podAdjacency?: true
 }
 
 export interface ActiveSc2PersistentBurst {
@@ -195,7 +203,7 @@ export class Sc2EffectExecutor {
         p.causeOverride,
         p.weaponLevel,
         p.rootWeaponEffect,
-        undefined,
+        p.podAdjacency ? {style:'grenade', podAdjacency:true} : undefined,
         p.hitMarkers,
         undefined,
         p.attackerPos,
@@ -264,7 +272,7 @@ export class Sc2EffectExecutor {
     causeOverride?: DamageKind,
     weaponLevel = 0,
     rootWeaponEffect?: string,
-    shotMeta?: {style: string; splashWorld?: number},
+    shotMeta?: {style: string; splashWorld?: number; podFlight?: number; podAdjacency?: true},
     hitMarkers?: Set<number>,
     samplePoint?: Pos,
     launchOrigin?: Pos,
@@ -286,7 +294,7 @@ export class Sc2EffectExecutor {
       case 'CEffectDamage': {
         if (hitMarkers && hitMarkers.has(target.id)) return false
         if (hitMarkers) hitMarkers.add(target.id)
-        this.applyDamageEffect(eff, caster, target, causeOverride, weaponLevel, rootWeaponEffect, hitMarkers)
+        this.applyDamageEffect(eff, caster, target, causeOverride, weaponLevel, rootWeaponEffect, hitMarkers, shotMeta?.podAdjacency)
         return true
       }
       case 'CEffectApplyBehavior': {
@@ -322,6 +330,7 @@ export class Sc2EffectExecutor {
       }
       case 'CEffectSet': {
         const markers = hitMarkers ?? (
+          eff.id !== 'ThermalLances' &&
           (eff.effects ?? []).some(subId => SC2_GAMEDATA.effects[subId]?.noMarkers || SC2_GAMEDATA.effects[subId]?.periodicOffsets?.length)
             ? new Set<number>()
             : undefined
@@ -351,9 +360,11 @@ export class Sc2EffectExecutor {
         const periods = eff.periodicPeriods ?? []
         const offsets = eff.periodicOffsets
 
-        // Case A: Spatial offset sweep (Hellion 25-point linear flame jet / SC2 Firebat 4-point flame cone)
+        // Case A: Spatial offset sweep (Hellion 25-point linear flame jet / SC2 Firebat 4-point flame cone / Lurker spines / Colossus transverse Thermal Lances)
         if (offsets && offsets.length > 0) {
           const markers = hitMarkers ?? new Set<number>()
+          const targetAnchored = eff.id.startsWith('ThermalLances') || offsets.every(o => o[1] === 0 && o[0] !== 0)
+          const sweepAnchor: Pos = targetAnchored ? target : caster
           let any = false
           if (eff.initialEffect) {
             if (this.executeEffect(eff.initialEffect, caster, target, causeOverride, weaponLevel, rootWeaponEffect, shotMeta, markers)) {
@@ -373,8 +384,8 @@ export class Sc2EffectExecutor {
             const lateralWorld = gridToWorld(off[0])
             const forwardWorld = gridToWorld(-off[1])
             const pt: Pos = {
-              x: caster.x + fwdX * forwardWorld + rightX * lateralWorld,
-              y: caster.y + fwdY * forwardWorld + rightY * lateralWorld,
+              x: sweepAnchor.x + fwdX * forwardWorld + rightX * lateralWorld,
+              y: sweepAnchor.y + fwdY * forwardWorld + rightY * lateralWorld,
             }
             if (this.executeEffect(sub, caster, target, causeOverride, weaponLevel, rootWeaponEffect, shotMeta, markers, pt)) {
               any = true
@@ -443,7 +454,7 @@ export class Sc2EffectExecutor {
         const candidates: Array<{other: Actor; edge: number; rawDist: number}> = []
         for (const other of this.world.actors) {
           if (other.hp <= 0 || other.team === 2 || other.garrisonId !== undefined) continue
-          if (eff.excludeTarget && other.id === target.id) continue
+          if (eff.excludeTarget && samplePoint === undefined && other.id === target.id) continue
           if (markers && markers.has(other.id)) continue
           if (!matchesTargetFilters(eff.searchFilters, caster.team, other, this.world, caster.id)) continue
           const otherRadius = other.sc2Data
@@ -482,7 +493,9 @@ export class Sc2EffectExecutor {
         if (!eff.impactEffect) return false
         const distWorld = distance(caster, target)
         const speedWorldPerTick = Math.max(14, gameSpeedToWorld(eff.missileSpeed || 20) * DT_REAL)
-        const ticksToImpact = Math.max(1, Math.min(36, Math.round(distWorld / speedWorldPerTick)))
+        const ticksToImpact = shotMeta?.podFlight !== undefined
+          ? Math.max(1, Math.round(shotMeta.podFlight * HZ))
+          : Math.max(1, Math.min(36, Math.round(distWorld / speedWorldPerTick)))
         this.projectiles.push({
           impactTick: this.world.tick + ticksToImpact,
           impactEffect: eff.impactEffect,
@@ -497,6 +510,7 @@ export class Sc2EffectExecutor {
           weaponLevel,
           rootWeaponEffect,
           hitMarkers,
+          podAdjacency: shotMeta?.podAdjacency,
         })
         return true
       }
@@ -565,11 +579,22 @@ export class Sc2EffectExecutor {
       if (abil.effect) {
         this.executeEffect(abil.effect, caster, caster)
       }
+      if (abil.engineKey === 'guardian_shield') {
+        caster.guardianShieldTicks = 11 * HZ
+      } else if (abil.engineKey === 'prismatic_alignment') {
+        caster.prismaticTicks = Math.round((20 / SC2_FASTER) * HZ)
+      }
       this.world.emit('ready', caster, undefined, 'impact', abil.engineKey)
       fired = true
     }
 
     return {handled: true, fired}
+  }
+
+  /** Single contact, no projectile, mirror roll, slow or splash. Use the
+   * normal armor, shield, barrier, threat, and fatal hit pipeline below. */
+  strikeAnvil(attacker: Actor, target: Actor, infantryLevel: number): void {
+    this.applyDamageEffect(anvilImpact, attacker, target, 'impact', infantryLevel, ANVIL.effect)
   }
 
   private applyDamageEffect(
@@ -580,6 +605,7 @@ export class Sc2EffectExecutor {
     weaponLevel: number,
     rootWeaponEffect?: string,
     hitMarkers?: Set<number>,
+    podAdjacency?: true,
   ): void {
     // Self-sacrifice kill effect (e.g. Baneling Suicide: Flags.Kill=1, Flags.NoKillCredit=1, ImpactLocation=SourceUnit)
     if (eff.killFlag) {
@@ -593,8 +619,12 @@ export class Sc2EffectExecutor {
       return
     }
 
-    const cat = (attacker.team === 0 || attacker.team === 1) ? this.teamCatalogs[attacker.team] : undefined
-    const baseAmount = cat ? cat.effectDamageAmount(eff.id) : (eff.amount ?? 0)
+    // The fist has no XML effect. Infantry upgrades contribute one point
+    // per rank here and a further point against armored targets below.
+    const cat = eff !== anvilImpact && (attacker.team === 0 || attacker.team === 1)
+      ? this.teamCatalogs[attacker.team] : undefined
+    const baseAmount = cat ? cat.effectDamageAmount(eff.id)
+      : (eff.amount ?? 0) + (eff === anvilImpact ? weaponLevel : 0)
     const deathType: DeathType = eff.deathType ?? 'normal'
     const cause: DamageKind = causeOverride ??
       (deathType === 'fire' ? 'fire' : (deathType === 'blast' || deathType === 'disintegrate' || (eff.splash && eff.splash.length > 0)) ? 'explosive' : 'impact')
@@ -621,7 +651,7 @@ export class Sc2EffectExecutor {
       let finalDmg = Math.max(0.5, raw * fraction - victimArmor * armorScale)
 
       // Sentry Guardian Shield (-2 ranged damage within 4.5 grids)
-      const isRanged = distance(attacker, victim) > D[attacker.kind].r + D[victim.kind].r + 36
+      const isRanged = eff !== anvilImpact && distance(attacker, victim) > D[attacker.kind].r + D[victim.kind].r + 36
       if (isRanged) {
         const guarded = this.world.actors.some(
           s => s.team === victim.team && s.hp > 0 && s.guardianShieldTicks > 0 && distance(s, victim) <= gridToWorld(4.5),
@@ -649,8 +679,15 @@ export class Sc2EffectExecutor {
     }
 
     if (!eff.excludeOuter) {
+      const before = primary.damage
       hitSingle(primary, 1)
-      this.world.emit('hit', primary, undefined, cause, undefined, undefined, rootWeaponEffect ?? eff.id)
+      // A blocked round or a late hit on an already defeated target cannot
+      // claim the impact or the lethal cue.
+      const vitals = primary.hp + primary.shields
+      const landed = podAdjacency && primary.damage > before && before < vitals
+      if (landed && primary.damage >= vitals) primary.fatalPodAdjacencyTick = this.world.tick
+      this.world.emit('hit', primary, undefined, cause, undefined, undefined, rootWeaponEffect ?? eff.id,
+        landed ? {podAdjacency:true} : undefined)
     }
 
     if (eff.callForHelp && attacker.team !== primary.team && primary.team !== 2 && attacker.hp > 0) {

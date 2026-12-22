@@ -106,7 +106,14 @@ def make_micro_webp(raw_hd: bytes, is_data: bool) -> bytes:
         scale = MICRO_MAX_SIDE / float(max(w, h))
         nw = max(4, int(round(w * scale)))
         nh = max(4, int(round(h * scale)))
-        img = img.resize((nw, nh), Image.Resampling.BILINEAR)
+        if has_a:
+            # Resize RGB and A independently so A==0 team-mask pixels keep their underlying RGB shading in Frame-0 mips.
+            rgb = img.convert("RGB").resize((nw, nh), Image.Resampling.BILINEAR)
+            a = img.getchannel("A").resize((nw, nh), Image.Resampling.BILINEAR)
+            r, g, b = rgb.split()
+            img = Image.merge("RGBA", (r, g, b, a))
+        else:
+            img = img.resize((nw, nh), Image.Resampling.BILINEAR)
 
     buf = io.BytesIO()
     if is_data:

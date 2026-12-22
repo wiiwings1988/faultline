@@ -1,5 +1,5 @@
 // Bake the keyed, unlettered masters into an albedo/coverage texture and a
-// 4-pixel lattice of elevation + contractile tissue weights. No UI data here.
+// 4-pixel lattice of elevation + brood-sac weights. No UI data here.
 import {createCanvas, loadImage} from '@napi-rs/canvas'
 import {mkdir, writeFile} from 'node:fs/promises'
 import {fileURLToPath} from 'node:url'
@@ -9,22 +9,23 @@ const stride = 4
 const clamp = (v) => Math.min(1, Math.max(0, v))
 const ease = v => { const s = clamp(v); return s * s * (3 - 2 * s) }
 
-// Each muscle is anchored by two tendons. Along the long axis the envelope
-// falls to zero before the lip of an instrument or an overlapping hard plate.
-const fascicles = [
-  [182, 293, 70, 19, -.18], [318, 288, 76, 27, .23],
-  [805, 324, 144, 34, .06], [1121, 481, 128, 17, 1.53],
-  [1321, 438, 106, 18, 1.57], [1435, 323, 133, 29, .02],
-  [1946, 302, 128, 34, -.10], [1690, 661, 222, 29, .05],
-  [2002, 655, 157, 24, -.04], [650, 660, 153, 21, -.02],
-  [326, 122, 203, 10, 0], [1846, 122, 203, 10, 0],
-].map(([cx, cy, a, b, angle]) => [cx, cy, a, b, Math.cos(angle), Math.sin(angle)])
-function muscleAt(x, y) {
+// Local soft lobes under the fixed chitin ridges. The plate, portrait and
+// button recesses are rigid. UV coordinates refer to zerg-brood.png.
+const sacs = [
+  [58,466,18,36,-.32],[187,308,17,13,0],[205,300,14,12,0],[314,293,69,31,-.1],
+  [746,330,23,17,-.52],[773,343,12,10,0],[862,326,80,30,.09],
+  [1081,349,38,17,.19],[1122,502,11,26,-.14],[1323,498,12,27,.12],
+  [1481,325,27,17,.2],[1889,303,23,21,0],[1935,325,17,16,0],
+  [2014,304,69,39,0],[2117,459,15,32,.22],
+  [222,666,26,12,-.3],[298,662,32,15,-.55],[651,662,57,24,-.10],
+  [1369,661,33,24,0],[1829,662,29,17,-.45],[1916,666,54,23,0],
+].map(([cx,cy,a,b,angle]) => [cx,cy,a,b,Math.cos(angle),Math.sin(angle)])
+function sacWeight(x,y) {
   let weight = 0
-  for (const [cx, cy, a, b, c, s] of fascicles) {
-    const u = ((x - cx) * c + (y - cy) * s) / a
-    const v = ((y - cy) * c - (x - cx) * s) / b
-    weight = Math.max(weight, ease(1 - u*u - v*v))
+  for (const [cx,cy,a,b,c,s] of sacs) {
+    const u = ((x-cx)*c+(y-cy)*s)/a
+    const v = ((y-cy)*c-(x-cx)*s)/b
+    weight = Math.max(weight, ease(1-u*u-v*v))
   }
   return weight
 }
@@ -47,7 +48,8 @@ function distanceToEdge(d, w, h) {
 }
 
 async function bake(race) {
-  const img = await loadImage(fileURLToPath(new URL('masters/' + race + '.png', import.meta.url)))
+  const master = race === 'zerg' ? 'zerg-brood' : race
+  const img = await loadImage(fileURLToPath(new URL('masters/' + master + '.png', import.meta.url)))
   const {width: w, height: h} = img
   const canvas = createCanvas(w,h)
   const ctx = canvas.getContext('2d')
@@ -76,12 +78,12 @@ async function bake(race) {
     }
     const d = ridge / (stride*stride)
     const l = luminance / (stride*stride)
-    const activation = race === 'zerg' ? muscleAt(x+2,y+2) * ease(d/8) : 0
+    const activation = race === 'zerg' ? sacWeight(x+2,y+2) * ease(d/8) : 0
     // Planar milled steps for steel, compound rolled edges for the two alien materials.
     const profile = race === 'terran'
       ? .54 * ease(d/7) + .18 * ease((d-12)/6)
       : .42 * ease(d/10) + .39 * Math.sin(Math.min(1,d/42)*Math.PI/2)
-    field[k++] = Math.round(255 * clamp(profile + .20*l + .10*activation))
+    field[k++] = Math.round(255 * clamp(profile + .20*l + .18*activation))
     field[k++] = Math.round(255 * activation)
   }
   ctx.putImageData(pixels, 0, 0)

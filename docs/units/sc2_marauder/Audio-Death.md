@@ -1,36 +1,38 @@
-# 劫掠者 · 双语语音和退场
+# 劫掠者 04A · 双语语音和退场
 
-[返回制作卡](README.md) · 2026-12-20 · 自研低背双炮外观及双肩镜甲 · `sc2_marauder`
+[返回制作卡](README.md) · 2026-12-22 · 04A 导弹兵及镜面甲壳 · `sc2_marauder`
 
 <a id="voice-coverage"></a>
 ## 双语语音
 
-两套装备共用 [`marauder` 语音键](../../../src/units/sc2-terran.ts)，按[劫掠者独立清单](../../../src/units/marauder.spec.json)的顶层 `voice` 登记。[中文 zhTW](../../../src/presentation/sc2/packs/voice-zh-marauder.ts)和[英文 enUS](../../../src/presentation/sc2/packs/voice-en-marauder.ts)各有 17 个独立音频路径。下表列实际声组数量，复用不重复计数。
+两套装备共用 [`marauder` 语音键](../../../src/units/sc2-terran.ts)，按[该生产位的独立清单](../../../src/units/marauder.spec.json)的顶层 `voice` 登记。[中文 zhTW](../../../src/presentation/sc2/packs/voice-zh-marauder.ts)和[英文 enUS](../../../src/presentation/sc2/packs/voice-en-marauder.ts)各有 17 个独立音频路径。下表列实际声组数量，复用不重复计数。
 
 | 事件 | 中文 | 英文 | 接令、触发与缺口 |
 | --- | --- | --- | --- |
 | `ready`、`select`、`repeat` | 1、3、2 | 1、3、2 | 就绪按完成训练的编号匹配，GM 投放不算生产。单选闲置单位，连续五次点选的间隔均不超过一秒，申请连点台词 |
-| `move`、`attack` | 3、3 | 3、3 | 巡逻和装载接令复用移动，攻击推进和通用能力接令复用攻击。连续自动开炮不逐发应答 |
+| `move`、`attack` | 3、3 | 3、3 | 巡逻和装载接令复用移动，攻击推进和通用能力接令复用攻击。连续出拳或开炮不逐次应答 |
 | `stop`、`hold` | 选中 01、03 | 选中 01、03 | 停止与坚守各复用一条 |
 | `build`、`harvest` | 不适用 | 不适用 | 步兵无施工或采集指令 |
 | `enterBunker`、`exitBunker` | 未接入 | 未接入 | 可进出地堡。双语索引列有 EnterBunker00 和 ExitBunker00，当前语音包与[出入堡分派](../../../src/presentation/voice/events.ts)均未覆盖该单位 |
-| `skillStart` | 未接入 | 未接入 | 兴奋剂接令用攻击组，未在当前双语包找到独立生效声组，[技能状态分派](../../../src/presentation/voice/skills.ts)未登记劫掠者 |
-| `skillPeak`、`skillCancel`、`skillExhausted`、`skillReady` | 无独立事件 | 无独立事件 | 兴奋剂扣血后限时生效，没有蓄力峰值、主动撤销、能量耗尽或回能阶段。震撼弹和镜甲属被动研究，命中、吸收与水纹消退均不加台词 |
+| `skillStart` | 未接入 | 未接入 | 兴奋剂接令用攻击组，未在当前双语包找到独立生效声组，[技能状态分派](../../../src/presentation/voice/skills.ts)未登记本单位 |
+| `skillPeak`、`skillCancel`、`skillExhausted`、`skillReady` | 无独立事件 | 无独立事件 | 兴奋剂扣血后限时生效，没有蓄力峰值、主动撤销、能量耗尽或回能阶段。震撼弹与自研镜甲属被动研究，命中、吸收与水纹消退均不加台词 |
 | `hurt` | 未接入 | 未接入 | 双语索引列有 Help00，未放入存活受击声组。镜面吸收本身不扣血，不触发受击台词 |
 | `death`、`burnt`、`exploded` | 5，后两组复用 | 5，后两组复用 | 同一语言三组均引用相同五条录音。狙杀及四类生命周期退场禁播惨叫，静默移除全程无声 |
 
 按[语音调度](../../../src/presentation/voice/index.ts)，混编指令由首名有资格的己方士兵应答，一次手势或一个快照最多播一条。连点台词间隔 10 秒，阵亡各声组间隔 0.8 秒。死亡会打断本人的应答，镜头内的敌我阵亡都可申请惨叫。先过滤禁播，再根据火焰或爆炸死因及伤害类型选组。酸、电等技能即便经爆炸伤害路径选中 `exploded`，听到的仍是同组人声。
 
-**清单范围**　01B3 战场低模与三套外置动作资源在同一独立清单中登记。`sc2_marauder` 已迁出历史阵容，[语音构建检查](../../../scripts/check-voices.mjs)按本兵种核对两种语言的声组数量和复用关系。清单列出四项缺口，分别为兴奋剂生效、进驻地堡、撤出地堡和存活受击。索引依据为工作区 `参考/sc2-placeholder/data/casc_all_files.txt` 的 zhTW、enUS 劫掠者目录，仅核对文件名，未提取或试听。
+**清单范围**　04A 战场低模及三套外置动作资源在同一独立清单中登记。04A 的引导和双箱机构采用局部运动曲线与新增关节。两枚导弹各沿用原有发射、命中事件音效，连续锁定不反复播放语音。02D 与雷神 Walk 的记录见[历史清单](../../../tools/art/sc2_marauder/02/field-manifest.json)。`sc2_marauder` 已迁出历史阵容，[语音构建检查](../../../scripts/check-voices.mjs)按本兵种核对两种语言的声组数量和复用关系。清单列出四项缺口，分别为兴奋剂生效、进驻地堡、撤出地堡和存活受击。索引依据为工作区 `参考/sc2-placeholder/data/casc_all_files.txt` 的 zhTW、enUS 劫掠者目录，仅核对文件名，未提取或试听。
 
 <a id="death-coverage"></a>
 ## 九种战斗死因和四种生命周期退场
 
-受击表面为 [`armour`](../../../src/presentation/effects/responses.mjs)，沿用现有模型清单所给的表现高度 37 战场单位。两套装备共享生物、重甲、地面目标资格。命中被吸收时只处理肩球效果，未被吸收的致死伤害照常进入[统一结算](../../../src/domain/sim.ts)。下列战斗死因默认计击杀，GM 的人体爆裂和虫壳崩解只覆盖本次预览。
+04A 使用相同的普通组、特殊死亡片段与九类死因映射。退场时立即移除激光，已发导弹保留。完整尸体双箱按现场开度逐步失压回落；分离模型把左袖与右臂残件接回对应死亡关节。标为普通组回退的死因仍依赖原片叠加附属效果。实机未验。
 
-[独立死亡模型](../../../src/presentation/sc2/manifest.ts)提供六条原轨，每条文件时长 10 秒。低背版的[选片器](../../../src/presentation/models/marauder/death.mjs)按死因选专属轨。下表的“普通组”仅含 `marauder_death` 的 `Death`、`Death 01`、`Death 02`，依单位编号确定变体。原版外观仍走既有选择逻辑。
+受击表面为 [`armour`](../../../src/presentation/effects/responses.mjs)，沿用现有模型清单所给的表现高度 37 战场单位。两套装备共享生物、重甲、地面目标资格。命中被吸收时只在命中侧处理甲面波纹，未被吸收的致死伤害照常进入[统一结算](../../../src/domain/sim.ts)。下列战斗死因默认计击杀，GM 的人体爆裂和虫壳崩解只覆盖本次预览。
 
-| 死因 | 可用来源或限制 | 低背版动作和表现 | 装备音与人声 |
+[独立死亡模型](../../../src/presentation/sc2/manifest.ts)提供六条原轨，每条文件时长 10 秒。两套穿戴甲的[选片器](../../../src/presentation/models/marauder/death.mjs)按死因选专属轨。下表的“普通组”仅含 `marauder_death` 的 `Death`、`Death 01`、`Death 02`，依单位编号确定变体。原版外观仍走既有选择逻辑。
+
+| 死因 | 可用来源或限制 | 穿戴甲动作和表现 | 装备音与人声 |
 | --- | --- | --- | --- |
 | `normal` 普通 | 常规步枪伤害 | 普通组，少量溅血 | 沿用装备音，普通惨叫 |
 | `blast` 爆炸 | 坦克炮、惩罚者榴弹 | `Death Blast`，沿用碎片与爆炸反馈 | 沿用装备音，爆炸组 |
@@ -52,4 +54,4 @@
 
 **载员**　地堡被毁走卸载，其他运输载具被毁走联动损失。进出运输、换外观或离开视野不自行生成死亡动画。联动损失的击杀计数、选圈和声音还需实机检查。
 
-**来源与验收**　[武器效果](../../../src/units/sc2-gamedata.generated.ts)、[技能结算](../../../src/domain/sc2-economy.ts)、[GM 死因](../../../src/presentation/stage/gm-death.mjs)和[舞台挂载](../../../src/presentation/stage/actors.mjs)为源码依据。现用双语录音、战斗音效、外置骨架和动作均为 `PLACEHOLDER_SC2`，沿用本地按需包和[资产打包脚本](../../../tools/sc2/build_actor_vfx_packs.py)，正式发布前需替换。主工程用 `npm run build` 重建，构建状态见[制作卡](README.md)。本页只记静态依据，未做中英试听、混编和禁播检查、GM、实战、全死因回归或制作人验收。
+**来源与验收**　[武器效果](../../../src/units/sc2-gamedata.generated.ts)、[技能结算](../../../src/domain/sc2-economy.ts)、[GM 死因](../../../src/presentation/stage/gm-death.mjs)和[舞台挂载](../../../src/presentation/stage/actors.mjs)为源码依据。复用的双语录音、原版战斗音效、外置骨架和原动作均为 `PLACEHOLDER_SC2`，沿用本地按需包和[资产打包脚本](../../../tools/sc2/build_actor_vfx_packs.py)，正式发布前需替换。主工程用 `npm run build` 重建，构建状态见[制作卡](README.md)。本页只记静态依据，未做中英试听、混编和禁播检查、GM、实战、全死因回归或制作人验收。

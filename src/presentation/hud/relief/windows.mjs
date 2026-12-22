@@ -1,37 +1,4 @@
-// Each aperture has a source rectangle in atlas pixels and a destination in
-// unscaled HUD units. The live displays and the relief use the same edges.
-// X is relative to the left edge for the map and the right for the advisor.
-const chart = (l,t,r,b,north,south) => ({
-  l,t,r,b, x:17, y:20, width:180, height:180,
-  // The teeth belong to the lip. Keep all four corners of the actual
-  // tactical chart inside the uninterrupted part of the opening.
-  north,south,margin:9,
-})
-const portrait = (l,t,r,b,y,end) => ({l,t,r,b, x:-601, y, width:124, height:end-y})
-
-export const windows = {
-  zerg: {
-    radar: chart(87,335,387,637,390,579),
-    radio: portrait(1140,330,1304,632,18,205),
-  },
-  protoss: {
-    radar: chart(63,329,353,617,350,596),
-    radio: portrait(1116,307,1302,580,10,193),
-  },
-  terran: {
-    radar: chart(87,342,343,606,361,588),
-    radio: portrait(1164,360,1335,611,26,205),
-  },
-}
-
-// Remap only the surrounding glass, never the canvas holding map coordinates.
-export function glassOffset(box,y) {
-  const {t,b,height,north,south,margin}=box
-  if (!margin) return (y-t)*height/(b-t)
-  if (y<north) return (y-t)*margin/(north-t)
-  if (y>south) return height-(b-y)*margin/(b-south)
-  return margin+(y-north)*(height-2*margin)/(south-north)
-}
+import {instruments} from './layout.mjs'
 
 // The masters have black instrument cutouts. Only the connected interior is
 // glass: excluded shadows in the shell must never turn into extra pinholes.
@@ -66,29 +33,31 @@ function glassMask(image, box) {
   rgba.fill(0)
   for (let j=0;j<tail;j++) rgba[4*queue[j]+3]=255
   ctx.putImageData(pixels,0,0)
-  if (box.margin) {
-    const mask=document.createElement('canvas')
-    mask.width=w
-    mask.height=box.height*3
-    const dst=mask.getContext('2d')
-    const edges=[t,box.north,box.south,b]
-    for(let i=1;i<edges.length;i++) {
-      const start=edges[i-1], end=edges[i]
-      const y=glassOffset(box,start)*3
-      dst.drawImage(canvas,0,start-t,w,end-start,0,y,w,glassOffset(box,end)*3-y)
+  // Maximum centred unobstructed square. A bone tooth can overhang the
+  // surround, never the playable map. Work in source pixels at native aspect.
+  let half=Math.min(w,h)/2
+  for (let y=0;y<h;y++) for(let x=0;x<w;x++) {
+    if (!rgba[4*(y*w+x)+3]) {
+      half=Math.min(half,Math.max(Math.abs(x+.5-w/2),Math.abs(y+.5-h/2)))
     }
-    return 'url('+mask.toDataURL('image/png')+')'
   }
-  return 'url('+canvas.toDataURL('image/png')+')'
+  return {mask:'url('+canvas.toDataURL('image/png')+')', side:Math.floor((2*half-2)*box.width/w)}
 }
 
 export function windowStyles(race,image) {
+  const {radar,radio,unit,selection,selectionEnd,skills,orders,top,cutoff}=instruments(race)
   const vars={}
-  for (const [name,box] of Object.entries(windows[race])) {
+  for (const [name,box] of Object.entries({radar,radio})) {
     const prefix='--well-'+name+'-'
-    vars[prefix+'mask']=glassMask(image,box)
-    if (box.margin) vars[prefix+'margin']=box.margin+'px'
+    const {mask,side}=glassMask(image,box)
+    vars[prefix+'mask']=mask
+    if (name==='radar') {
+      vars[prefix+'inset']=(box.height-side)/2+'px '+(box.width-side)/2+'px'
+    }
     for (const key of ['x','y','width','height']) vars[prefix+key]=box[key]+'px'
+  }
+  for (const [name,v] of Object.entries({unit,selection,selectionEnd,skills,orders,top,cutoff})) {
+    vars['--socket-'+name]=v+'px'
   }
   return vars
 }

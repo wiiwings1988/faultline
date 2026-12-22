@@ -31,6 +31,7 @@ export class Snowpack {
   }
 
   get covered(){return this.amount>0}
+  get level(){return this.amount}
 }
 
 // Isolated component previews that don't supply a match clock still use

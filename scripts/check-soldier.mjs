@@ -8,7 +8,7 @@ import {basename, isAbsolute, relative, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import ts from 'typescript'
 import {checkVoiceSpec,checkVoiceDelivery,printVoiceReport} from './check-voices.mjs'
-import {marauderSlots} from '../src/presentation/models/marauder/rig.mjs'
+import {marauderSlots,podJoints} from '../src/presentation/models/marauder/rig.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const positive = n => Number.isFinite(n) && n > 0
@@ -240,10 +240,56 @@ function checkMotion({g, values}, model, hash) {
   }
 }
 
-// The field shell uses the live, death and split armatures already loaded by
-// the actor. Archived 01B2 and current 01B3 each require their own named mesh.
+// On 02D the upgraded suit keeps the shoulder shells. Only the receivers
+// (including their two liquid windows) are in the removable index suffix.
+function checkMirrorPlates(values, p, meta, bind, panel) {
+  const a = p.attributes, ix = values(p.indices, 'SCALAR', true)
+  const {platedCount} = meta
+  assert(meta.unarmouredIndices === undefined && Number.isInteger(platedCount) &&
+    platedCount > 0 && platedCount < ix.length && platedCount % 3 === 0, '02D plated index range')
+  assert.equal(meta.triangleCount, ix.length / 3, '02D triangle count')
+  assert.equal(meta.vertexCount, bind.length / 3, '02D vertex count')
+  assert(Number.isInteger(a._MIRROR), '02D missing _MIRROR')
+  const mirror = values(a._MIRROR, 'VEC4'), pos = values(a.POSITION, 'VEC3')
+  assert.equal(mirror.length, 4 * meta.vertexCount, '02D _MIRROR vertex count')
+  const shoulders = new Set(), windows = new Set()
+  let fixed = false, armour = false
+  for (let i = 0; i < ix.length; i++) {
+    const v = ix[i], j = 4*v, kind = mirror[j], side = mirror[j+1]
+    const base = 4*ix[i - i%3]
+    assert(kind === mirror[base] && side === mirror[base+1], '02D mixed mirror triangle')
+    assert(kind === 0 || kind === 1 || kind === 2, '02D mirror material')
+    if (!side) {
+      assert(kind !== 2 && mirror[j+2] === 0 && mirror[j+3] === 0, '02D unassigned ripple')
+      if (i < platedCount && kind === 0) fixed = true
+      if (i < platedCount && kind === 1) armour = true
+    } else {
+      assert(kind !== 0 && side === Math.sign(pos[3*v]) &&
+        meta.bindings[bind[3*v]] === 'BoneBack02', '02D shoulder side or joint')
+      if (kind === 1) shoulders.add(side)
+      else windows.add(side)
+    }
+    if (kind === 1) assert(i < platedCount, '02D mirror plate in receiver range')
+    if (kind === 2) assert(i >= platedCount, '02D liquid window in plated range')
+    if (kind !== 0) assert(panel[j+2] === 0, '02D mirror overlaps team paint, lamps or glass')
+  }
+  assert(shoulders.size === 2 && windows.size === 2, '02D needs both mirror shoulders and receivers')
+  assert(fixed && armour, '02D needs ordinary and mirror armour regions')
+}
+
+function checkThorWalk(walk, hash) {
+  assert(walk?.path === 'assets/placeholder-sc2/terran/models/thor.glb' &&
+    walk.clip === 'Walk' && positive(walk.duration), '02D Thor Walk source')
+  const file = unpack(readFileSync(projectFile(walk.path, '.glb')))
+  // The donor also includes spells, firing and morphs. Only the selected
+  // walk belongs to 02D. Reuse all the target, sample and duration checks.
+  const animations = file.g.animations.filter(clip => clip.name === walk.clip)
+  checkMotion({g: {...file.g, animations}, values: file.values}, {clips: {Walk: walk.duration}}, hash)
+}
+
+// All versions keep their own named shell and the full three external rigs.
 function checkMarauderRig({g, values}, meta, model, hash) {
-  const version = /^Marauder-(01B2|01B3)-Low\.glb$/.exec(basename(model.lods.Low.path))?.[1]
+  const version = /^Marauder-(01B2|01B3|02D|03|04A)-Low\.glb$/.exec(basename(model.lods.Low.path))?.[1]
   assert(version && meta.variant === 'Marauder-' + version && model.lodPolicy === 'low-only' &&
     !g.animations?.length, 'external rig requires the matching Marauder field shell')
   assert.equal(g.nodes[g.scenes[g.scene ?? 0].nodes[0]].name, 'Marauder' + version, 'Marauder field node')
@@ -260,11 +306,37 @@ function checkMarauderRig({g, values}, meta, model, hash) {
   const bind = values(a._BIND, 'VEC3'), panel = values(a._PANEL, 'VEC4')
   const count = g.accessors[a.POSITION].count
   assert(bind.length === 3*count && panel.length === 4*count, version + ' surface attributes')
-  assert(unarmouredIndices > 0 && unarmouredIndices % 3 === 0 &&
-    unarmouredIndices < g.accessors[p.indices].count, version + ' detachable shoulders')
   assert(bind.every((v, i) => i%3 === 2 ? v >= 0 && v <= 1 :
     Number.isInteger(v) && v >= 0 && v < bindings.length), version + ' vertex bindings')
   assert(panel.some((v, i) => i%4 === 2 && v === 1), version + ' team mask')
+  if (version === '02D' || version === '03' || version === '04A') {
+    checkMirrorPlates(values, p, meta, bind, panel)
+    if (version === '02D') checkThorWalk(model.externalRig.walk, hash)
+    else if (version === '04A') {
+      const {joints,tracks,guide,pod}=meta.mechanism
+      assert.deepEqual(joints,podJoints,'04A extension joints')
+      assert(joints.every(id=>bindings.includes(id)),'04A unbound mechanism')
+      assert.deepEqual(ports.map(p=>p.joint),['PodR','PodL'],'04A dual cases')
+      assert(pod.cells.length===4 && pod.cells.every(triple) &&
+        new Set(pod.cells.map(p=>p.join(','))).size===4,'04A four distinct cells per case')
+      assert([guide.laser,guide.grip,guide.aim,guide.elbow,guide.shoulder,guide.wrist,
+        pod.hinge,pod.tip,pod.base,pod.open,pod.stowed].every(triple),'04A mounts')
+      for (const k of ['pitch','raise','lower','lidOpen','lidClose']) {
+        const curve=tracks[k]
+        assert(curve.length>2 && curve[0]===0 && curve.at(-1)===1 &&
+          curve.every(n=>Number.isFinite(n)&&n>=0&&n<=1),'04A missing or invalid '+k)
+      }
+      assert(tracks.breathe.length>2 && tracks.breathe.every(triple),'04A steady aim')
+      hash.update(JSON.stringify(meta.mechanism))
+    } else {
+      assert.deepEqual(ports.map(p => p.joint), ['BoneForeArmR','BoneForeArmL'], '03 fist joints')
+      assert(ports.every(p => p.tip[1] < .25 && Math.abs(p.tip[0]) > .4), '03 strike faces')
+      assert(positive(model.clips.Walk), '03 base walk')
+    }
+  } else {
+    assert(meta.platedCount === undefined && unarmouredIndices > 0 && unarmouredIndices % 3 === 0 &&
+      unarmouredIndices < g.accessors[p.indices].count, version + ' detachable shoulders')
+  }
   const {live, death, cut} = model.externalRig
   for (const source of [{path:live, clips:model.clips}, death, cut]) {
     const file = unpack(readFileSync(projectFile(source.path, '.glb')))
@@ -272,7 +344,11 @@ function checkMarauderRig({g, values}, meta, model, hash) {
     const bones = rig.joints.map(i => file.g.nodes[i])
     assert(file.g.accessors[rig.inverseBindMatrices].count === bones.length, version + ' inverse binds')
     assert.equal(bones.some(b => b.name === 'tanks'), source === cut, version + ' split rig')
-    marauderSlots(bones, bindings, source === cut)
+    if (version === '04A') {
+      const required=['BoneBack02',...(source===cut?['Mesh02','BoneShoulderR','BoneArmL','BoneForeArmL']:[])]
+      assert(required.every(name=>bones.some(b=>b.name===name)),'04A missing host joint')
+      marauderSlots([...bones,...podJoints.map(name=>({name}))],bindings,source===cut)
+    } else marauderSlots(bones, bindings, source === cut)
     names(Object.keys(source.clips), version + ' tracks')
     assert(Object.values(source.clips).every(positive), version + ' track duration')
     checkMotion(file, source, hash)

@@ -232,6 +232,8 @@
 
 ### 2. 本地克隆与离线构建
 
+本地[对战大厅 05](src/presentation/ui/README.md#对战大厅-05)在右侧选择人数、添加玩家和配置电脑。1V1 对电脑可以开局，具名玩家和 2V2 至 4V4 支持本地排阵与出战预演，尚未接入多人联机。
+
 环境要求：**Node.js >= 24**。构建完成后可直接双击根目录 [StarCraft3.html](StarCraft3.html) 离线运行（仓库工程目录代号为 `faultline`，移动构建产物时须同时保留 `out/Faultline-Training-01.html` 与 `out/runtime/`）：
 
 ```sh
@@ -251,16 +253,22 @@ npm run build
 | **`B`（轻按或按住）** | 打开右侧生产调度台，支持手动补兵与设定目标兵力「自动补员」 |
 | **`Space` / `J` / `V`** | 返回己方指挥中枢 / 跳转最近交战警报点 / 查看敌方出生点 |
 | **右上角 `GM` 面板** | 实时切换白盒与正式地形、晴/雨/雪/沙尘暴/雷暴、全局风向、菌毯及九类战斗死因调试 |
+| **GM → 场景风貌** | 普通开局默认[跟随原图](src/presentation/stage/environment/README.md#跟随原图)，按实际地块与装饰坐标显示。手动换风貌后可同局切回。普通地图不铺工业道路。见[逐图风貌关联表](docs/maps/terrain-art/atlas-01/地图风貌关联.csv)。 |
+| **GM → 地貌图鉴** | [94 组 209 款](docs/maps/terrain-art/atlas-01/README.md)按类别、组和款号浏览，支持转面、材质与灰模对照。[装饰物动作](src/presentation/stage/environment/README.md#装饰物动作)可重播，选 D41-01 看光伏板，选 D16-03 看菌球喷孢子。 |
+| **GM → 地貌图鉴 → 本图可定位** | 选择已摆放的款号，按「定位此款」查看实例。各款使用范围见[战场位置表](docs/maps/terrain-art/atlas-01/Placement.md)。 |
+| **GM → 地貌测试 → 进入双区测试（新局）→ 厂区组合** | 仅样场工业区铺设车道。原厂墙、货运检修站、光伏中继站与深井机房可同局切换。共用 [StarCraft3.html](StarCraft3.html) 入口。见[看样与投兵说明](src/presentation/stage/environment/README.md#双区地貌测试) |
 | **`P` 或 `Esc` / `Tab`** | 打开战术暂停菜单（重开、投降结算、返回大厅）/ 切换对局倍速 |
 
 ---
 
 ## 工程架构与开发者文档
 
+- **玩法设计入口**：[双模式与设计进展](docs/gameplay/README.md) · [Frontier Defense（边境防线）](docs/gameplay/frontier-defense/README.md)（新模式，设计讨论阶段）。
 - **双线程确定性架构**：`src/domain/` 以 **20 Hz 固定时间步**在独立 Web Worker 内推进寻路、采集、建造、视野迷雾与伤害结算；`src/presentation/` 仅消费只读玩家快照渲染 WebGL 2 舞台与 HUD，严禁表现层反向污染模拟状态（详见[《三维训练场架构规范》](docs/Training-Architecture.md)）。
 - **渐进流式资产管线**：构建器在内存期为高模贴图注入 `64px ~ 128px` 微缩 WebP 底图，配合 `AssetDecodeWorker` 子线程零拷贝 `ImageBitmap` 解码、每帧微预算 `initTexture` 显存热替换、`KHR_parallel_shader_compile` 异步着色器预热及 `TechTreeStreamDirector` 科技树三级预测加载。
 - **核心研发规范入口**：
   - [项目施工总则 (AGENTS.md)](AGENTS.md) · [三维训练场架构](docs/Training-Architecture.md) · [地形、材质与实时天气基线](docs/Faultline-Terrain-Weather.md)
+  - [地貌美术生产与评审](docs/maps/terrain-art/production/README.md) · [资产清单](docs/maps/terrain-art/README.md) · [评分细则](docs/maps/terrain-art/production/Review.md)
   - [兵种五项制作流程](docs/Soldier-Production.md) · [兵种工程与接地/语音契约](docs/Soldier-Engineering.md) · [人族工业材质标准](docs/units/Human-Materials.md) · [受击与九类阵亡反馈矩阵](docs/Combat-Feedback.md)
 
 <details>

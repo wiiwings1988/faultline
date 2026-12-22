@@ -21,6 +21,25 @@ const ACTION_PALETTES = {
 
 const RING_R_UV = 0.90 // Nominal r=1.0 maps to 0.90 of quad half-extent so outer bloom never clips quad border
 
+/**
+ * Biases clip-space depth (`gl_Position.z`) toward the camera along the view ray without shifting screen XY,
+ * so grounded selection rings & tactical decals never get sliced by 3D Zerg Creep veins or triangle slope chords
+ * while remaining naturally occluded in 3D by unit bodies, structures, and cliff walls.
+ */
+export function applyTacticalGroundDepthBias(material, biasWorldUnits = 4.8) {
+  const tag = biasWorldUnits.toFixed(2)
+  material.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <project_vertex>',
+      `#include <project_vertex>
+      vec4 sc2BiasedClip = projectionMatrix * vec4(mvPosition.xy, min(-0.1, mvPosition.z + ${tag}), 1.0);
+      gl_Position.z = sc2BiasedClip.z * (gl_Position.w / max(0.0001, sc2BiasedClip.w));`,
+    )
+  }
+  material.customProgramCacheKey = () => `sc2-tactical-depth-bias-${tag}`
+  return material
+}
+
 function fitPlaneFootprint(mesh, baseX, baseY, baseZ, radius, heightAt) {
   const p = mesh.geometry.attributes.position
   for (let i = 0; i < p.count; i++) {
@@ -410,13 +429,16 @@ export class SelectionRingKit {
     const key = `${tier}:${t}`
     let mat = this.#solidMats.get(key)
     if (!mat) {
-      mat = new T.MeshBasicMaterial({
-        map: bakeSelectionDataTexture(tier, t, false),
-        transparent: true,
-        depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -2,
-      })
+      mat = applyTacticalGroundDepthBias(
+        new T.MeshBasicMaterial({
+          map: bakeSelectionDataTexture(tier, t, false),
+          transparent: true,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+        }),
+        4.8,
+      )
       this.#solidMats.set(key, mat)
     }
     return mat
@@ -428,13 +450,16 @@ export class SelectionRingKit {
     const key = `${tier}:${t}`
     let mat = this.#hoverMats.get(key)
     if (!mat) {
-      mat = new T.MeshBasicMaterial({
-        map: bakeSelectionDataTexture(tier, t, true),
-        transparent: true,
-        depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -2,
-      })
+      mat = applyTacticalGroundDepthBias(
+        new T.MeshBasicMaterial({
+          map: bakeSelectionDataTexture(tier, t, true),
+          transparent: true,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+        }),
+        4.8,
+      )
       this.#hoverMats.set(key, mat)
     }
     return mat
@@ -612,20 +637,26 @@ export class OrderFeedbackRig {
     const isTarget = ping.targetId !== undefined
 
     const decalGeo = relief ? this.#reliefPlane.clone() : this.#flatPlane
-    const decalMat = new T.MeshBasicMaterial({
-      map: this.#getOrderTex(race, kind),
-      transparent: true,
-      depthWrite: false,
-    })
+    const decalMat = applyTacticalGroundDepthBias(
+      new T.MeshBasicMaterial({
+        map: this.#getOrderTex(race, kind),
+        transparent: true,
+        depthWrite: false,
+      }),
+      6.8,
+    )
     const decal = new T.Mesh(decalGeo, decalMat)
     decal.renderOrder = 7
 
     const rippleGeo = relief ? this.#reliefPlane.clone() : this.#flatPlane
-    const rippleMat = new T.MeshBasicMaterial({
-      map: this.#getRippleTex(kind),
-      transparent: true,
-      depthWrite: false,
-    })
+    const rippleMat = applyTacticalGroundDepthBias(
+      new T.MeshBasicMaterial({
+        map: this.#getRippleTex(kind),
+        transparent: true,
+        depthWrite: false,
+      }),
+      6.8,
+    )
     const ripple = new T.Mesh(rippleGeo, rippleMat)
     ripple.renderOrder = 6
 
@@ -789,7 +820,10 @@ export class OrderFeedbackRig {
     while (this.#rallyPool.length < rCount) {
       const mesh = new T.Mesh(
         this.#flatPlane,
-        new T.MeshBasicMaterial({transparent: true, depthWrite: false}),
+        applyTacticalGroundDepthBias(
+          new T.MeshBasicMaterial({transparent: true, depthWrite: false}),
+          6.8,
+        ),
       )
       mesh.renderOrder = 6
       this.root.add(mesh)
@@ -836,12 +870,15 @@ export class OrderFeedbackRig {
       if (!this.#aoeMesh) {
         this.#aoeMesh = new T.Mesh(
           this.#aoeReliefPlane,
-          new T.MeshBasicMaterial({
-            transparent: true,
-            depthWrite: false,
-            polygonOffset: true,
-            polygonOffsetFactor: -2,
-          }),
+          applyTacticalGroundDepthBias(
+            new T.MeshBasicMaterial({
+              transparent: true,
+              depthWrite: false,
+              polygonOffset: true,
+              polygonOffsetFactor: -2,
+            }),
+            6.8,
+          ),
         )
         this.#aoeMesh.renderOrder = 6
         this.root.add(this.#aoeMesh)

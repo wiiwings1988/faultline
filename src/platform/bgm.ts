@@ -6,6 +6,7 @@
 // 3. When cold `file://` reload blocks unmuted autoplay, keeps `current` clean (never starting a
 //    dead pre-gesture node) and automatically starts via `statechange` on the very first gesture.
 import type {ChunkLoaderPort} from '../application/contracts.ts'
+import {loadAudioClipRecord} from './pcm-cache.ts'
 
 export type MenuWeatherId = 'clear' | 'rain' | 'snow' | 'wind' | 'sand'
 
@@ -242,12 +243,18 @@ export class MenuMusic {
     if (pending) return pending
 
     const info = MENU_BGM_TRACKS[weather]
-    const task = this.loader.loadVoiceSet(info.packId)
+    const task = loadAudioClipRecord(this.loader, info.packId)
       .then(pack => {
-        const dataUrl = pack.bgm?.[0]
-        if (!dataUrl || this.disposed) return undefined
-        const comma = dataUrl.indexOf(',')
-        const b64 = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl
+        const clip = pack.bgm?.[0]
+        if (!clip || this.disposed) return undefined
+        if (clip instanceof Uint8Array) {
+          const copy = new Uint8Array(clip.byteLength)
+          copy.set(clip)
+          this.rawBytes.set(weather, copy)
+          return copy
+        }
+        const comma = clip.indexOf(',')
+        const b64 = comma >= 0 ? clip.slice(comma + 1) : clip
         const bin = atob(b64)
         const bytes = new Uint8Array(bin.length)
         for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)

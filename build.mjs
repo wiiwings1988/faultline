@@ -2,6 +2,7 @@ import {build} from 'esbuild'
 import {createHash} from 'node:crypto'
 import {readdir,readFile} from 'node:fs/promises'
 import {join,relative,resolve,sep} from 'node:path'
+import ts from 'typescript'
 import {publish} from './scripts/publish-build.mjs'
 import {checkVoiceDelivery, printVoiceReport} from './scripts/check-voices.mjs'
 import {voiceReport} from './scripts/voice-report.mjs'
@@ -17,6 +18,7 @@ const isAlwaysLazy=file=>
   file === 'presentation/models/human-enamel-hd.js' ||
   file.startsWith('presentation/effects/packs/') ||
   file.startsWith('presentation/sc2/packs/') ||
+  file.startsWith('presentation/maps/packs/') ||
   file.startsWith('presentation/ui/pages/') ||
   (file.startsWith('presentation/ui/') && file.endsWith('.css'))
 
@@ -41,8 +43,9 @@ async function discoverPacks(){
   const vfxPacks=await listDirFiles('src/presentation/effects/packs',(_full,name)=>/\.(ts|mjs|js)$/.test(name))
   const sc2Packs=await listDirFiles('src/presentation/sc2/packs',(full,name)=>/\.(ts|mjs|js)$/.test(name)&&!full.includes('/ui/'))
   const scenePacks=await listDirFiles('src/presentation/ui/pages/main-menu/scene/packs',(_full,name)=>/\.(ts|mjs|js)$/.test(name))
+  const mapPacks=await listDirFiles('src/presentation/maps/packs',(_full,name)=>/\.(ts|mjs|js)$/.test(name))
   const extraPacks=['src/presentation/models/human-enamel-hd.ts']
-  return [...vfxPacks,...sc2Packs,...scenePacks,...extraPacks]
+  return [...vfxPacks,...sc2Packs,...scenePacks,...mapPacks,...extraPacks]
 }
 
 async function discoverUiPages(){
@@ -141,7 +144,55 @@ function injectAuthoredMicroMips(glbBuf, microByIdx){
   return Buffer.concat([hdr,jsonBuf,bhdr,newBin],total)
 }
 
-// Parse a pure shared-texture pack .ts file to build a compact binary .tex.bin container for HTTPS Worker decode
+function unwrapTsExpr(node){
+  while(node&&(ts.isAsExpression(node)||ts.isSatisfiesExpression(node)||ts.isParenthesizedExpression(node))){
+    node=node.expression
+  }
+  return node
+}
+
+function astToPlainJson(node){
+  const n=unwrapTsExpr(node)
+  if(!n)return undefined
+  if(ts.isStringLiteralLike(n))return n.text
+  if(ts.isNumericLiteral(n))return Number(n.text)
+  if(ts.isPrefixUnaryExpression(n)&&n.operator===ts.SyntaxKind.MinusToken&&ts.isNumericLiteral(n.operand)){
+    return -Number(n.operand.text)
+  }
+  if(n.kind===ts.SyntaxKind.TrueKeyword)return true
+  if(n.kind===ts.SyntaxKind.FalseKeyword)return false
+  if(n.kind===ts.SyntaxKind.NullKeyword)return null
+  if(ts.isArrayLiteralExpression(n))return n.elements.map(el=>astToPlainJson(el))
+  if(ts.isObjectLiteralExpression(n)){
+    const out={}
+    for(const prop of n.properties){
+      if(!ts.isPropertyAssignment(prop))continue
+      const k=ts.isIdentifier(prop.name)||ts.isStringLiteralLike(prop.name)?prop.name.text:null
+      if(k!==null)out[k]=astToPlainJson(prop.initializer)
+    }
+    return out
+  }
+  return undefined
+}
+
+function mimeForExt(absFile){
+  if(absFile.endsWith('.webp'))return 'image/webp'
+  if(absFile.endsWith('.jpg')||absFile.endsWith('.jpeg'))return 'image/jpeg'
+  if(absFile.endsWith('.png'))return 'image/png'
+  if(absFile.endsWith('.mp3'))return 'audio/mpeg'
+  if(absFile.endsWith('.ogg'))return 'audio/ogg'
+  if(absFile.endsWith('.wav'))return 'audio/wav'
+  return 'application/octet-stream'
+}
+
+function packHeaderAndBlobs(headerObj, blobs, totalBlobBytes){
+  const headerJson=Buffer.from(JSON.stringify(headerObj),'utf8')
+  const lenBuf=Buffer.alloc(4)
+  lenBuf.writeUInt32LE(headerJson.length,0)
+  return Buffer.concat([lenBuf,headerJson,...blobs],4+headerJson.length+totalBlobBytes)
+}
+
+// Parse pure binary/texture/flipbook/VFX/audio pack .ts files into compact binary containers for HTTPS Worker decode
 async function tryBuildBinaryPack(tsPath){
   const src=await read(tsPath)
   // Case 1: Pure single-GLB binary pack (export default bytes)
@@ -152,33 +203,166 @@ async function tryBuildBinaryPack(tsPath){
     return {kind:'glb',ext:'.glb.bin',buffer:raw}
   }
   // Case 2: Texture dictionary pack (shared-tex-*.ts or human-enamel-hd.ts)
-  if(!tsPath.includes('/shared-tex-')&&!tsPath.endsWith('/human-enamel-hd.ts'))return null
-  const importMap=new Map()
-  for(const m of src.matchAll(/^import\s+(\w+)\s+from\s+'([^']+\.(?:webp|png|jpg))'\s*$/gm)){
-    importMap.set(m[1],resolve(join(tsPath,'..',m[2])))
+  if(tsPath.includes('/shared-tex-')||tsPath.endsWith('/human-enamel-hd.ts')){
+    const importMap=new Map()
+    for(const m of src.matchAll(/^import\s+(\w+)\s+from\s+'([^']+\.(?:webp|png|jpg))'\s*$/gm)){
+      importMap.set(m[1],resolve(join(tsPath,'..',m[2])))
+    }
+    if(!importMap.size)return null
+    const entries=[]
+    for(const m of src.matchAll(/['"]?([^'":,\s]+)['"]?\s*:\s*(\w+)/g)){
+      const key=m[1],ident=m[2]
+      if(importMap.has(ident))entries.push([key,importMap.get(ident)])
+    }
+    if(!entries.length)return null
+    const meta=[]
+    const blobs=[]
+    let offset=0
+    for(const [key,absFile] of entries){
+      const buf=await readFile(absFile)
+      meta.push([key,offset,buf.length,mimeForExt(absFile)])
+      blobs.push(buf)
+      offset+=buf.length
+    }
+    return {kind:'tex',ext:'.tex.bin',buffer:packHeaderAndBlobs(meta,blobs,offset)}
   }
-  if(!importMap.size)return null
-  const entries=[]
-  for(const m of src.matchAll(/['"]?([^'":,\s]+)['"]?\s*:\s*(\w+)/g)){
-    const key=m[1],ident=m[2]
-    if(importMap.has(ident))entries.push([key,importMap.get(ident)])
-  }
-  if(!entries.length)return null
 
-  const meta=[]
+  const isFlipbook=/\/flipbooks-[^/]+\.ts$/.test(tsPath)
+  const isVfx=/\/vfx-terran\.ts$/.test(tsPath)
+  const isAudio=/\/(?:sfx-|music-|advisor-|bgm-)[^/]+\.ts$/.test(tsPath)
+  if(!isFlipbook&&!isVfx&&!isAudio)return null
+
+  const sf=ts.createSourceFile(tsPath,src,ts.ScriptTarget.Latest,false)
+  const imports=new Map()
+  let exportName=''
+  let rootObj=null
+  for(const st of sf.statements){
+    if(ts.isImportDeclaration(st)&&st.importClause?.name&&ts.isStringLiteralLike(st.moduleSpecifier)){
+      imports.set(st.importClause.name.text,resolve(join(tsPath,'..',st.moduleSpecifier.text)))
+    }else if(ts.isVariableStatement(st)&&st.modifiers?.some(m=>m.kind===ts.SyntaxKind.ExportKeyword)){
+      for(const decl of st.declarationList.declarations){
+        const init=unwrapTsExpr(decl.initializer)
+        if(ts.isIdentifier(decl.name)&&init&&ts.isObjectLiteralExpression(init)){
+          exportName=decl.name.text
+          rootObj=init
+        }
+      }
+    }else if(ts.isExportAssignment(st)&&!st.isExportEquals){
+      const expr=unwrapTsExpr(st.expression)
+      if(expr&&ts.isObjectLiteralExpression(expr)&&!rootObj)rootObj=expr
+    }
+  }
+  if(!rootObj)return null
+
+  const fileSlices=new Map()
   const blobs=[]
   let offset=0
-  for(const [key,absFile] of entries){
+  const addFileSlice=async absFile=>{
+    const hit=fileSlices.get(absFile)
+    if(hit)return hit
     const buf=await readFile(absFile)
-    const mime=absFile.endsWith('.webp')?'image/webp':absFile.endsWith('.jpg')?'image/jpeg':'image/png'
-    meta.push([key,offset,buf.length,mime])
+    const rec=[offset,buf.length,mimeForExt(absFile)]
+    fileSlices.set(absFile,rec)
     blobs.push(buf)
     offset+=buf.length
+    return rec
   }
-  const headerJson=Buffer.from(JSON.stringify(meta),'utf8')
-  const lenBuf=Buffer.alloc(4)
-  lenBuf.writeUInt32LE(headerJson.length,0)
-  return {kind:'tex',ext:'.tex.bin',buffer:Buffer.concat([lenBuf,headerJson,...blobs],4+headerJson.length+offset)}
+
+  // Case 3: HD Flipbook atlas packs (flipbooks-*.flip.bin)
+  if(isFlipbook){
+    let version='01',group='',texObj=null
+    for(const prop of rootObj.properties){
+      if(!ts.isPropertyAssignment(prop))continue
+      const k=ts.isIdentifier(prop.name)||ts.isStringLiteralLike(prop.name)?prop.name.text:''
+      const val=unwrapTsExpr(prop.initializer)
+      if(k==='version'&&val&&ts.isStringLiteralLike(val))version=val.text
+      else if(k==='group'&&val&&ts.isStringLiteralLike(val))group=val.text
+      else if(k==='textures'&&val&&ts.isObjectLiteralExpression(val))texObj=val
+    }
+    if(!texObj)return null
+    const entries=[]
+    for(const prop of texObj.properties){
+      if(!ts.isPropertyAssignment(prop))continue
+      const key=ts.isIdentifier(prop.name)||ts.isStringLiteralLike(prop.name)?prop.name.text:''
+      const val=unwrapTsExpr(prop.initializer)
+      if(!key||!val||!ts.isObjectLiteralExpression(val))continue
+      let ident='',cols=1,rows=1,prewarm=false
+      for(const sub of val.properties){
+        if(!ts.isPropertyAssignment(sub))continue
+        const sk=ts.isIdentifier(sub.name)||ts.isStringLiteralLike(sub.name)?sub.name.text:''
+        const sv=unwrapTsExpr(sub.initializer)
+        if(sk==='url'&&sv&&ts.isIdentifier(sv))ident=sv.text
+        else if(sk==='cols'&&sv&&ts.isNumericLiteral(sv))cols=Number(sv.text)
+        else if(sk==='rows'&&sv&&ts.isNumericLiteral(sv))rows=Number(sv.text)
+        else if(sk==='prewarm'&&sv)prewarm=sv.kind===ts.SyntaxKind.TrueKeyword
+      }
+      const absFile=imports.get(ident)
+      if(!absFile)return null
+      const [off,len,mime]=await addFileSlice(absFile)
+      entries.push([key,off,len,mime,cols,rows,prewarm?1:0])
+    }
+    return {
+      kind:'flip',
+      ext:'.flip.bin',
+      buffer:packHeaderAndBlobs({exportName,version,group,entries},blobs,offset),
+    }
+  }
+
+  // Case 4: CASC VFX sprite atlas + emitter pack (vfx-terran.vfx.bin)
+  if(isVfx){
+    let texObj=null,emitters=null
+    for(const prop of rootObj.properties){
+      if(!ts.isPropertyAssignment(prop))continue
+      const k=ts.isIdentifier(prop.name)||ts.isStringLiteralLike(prop.name)?prop.name.text:''
+      const val=unwrapTsExpr(prop.initializer)
+      if(k==='textures'&&val&&ts.isObjectLiteralExpression(val))texObj=val
+      else if(k==='emitters'&&val)emitters=astToPlainJson(val)
+    }
+    if(!texObj||!emitters)return null
+    const entries=[]
+    for(const prop of texObj.properties){
+      if(!ts.isPropertyAssignment(prop))continue
+      const key=ts.isIdentifier(prop.name)||ts.isStringLiteralLike(prop.name)?prop.name.text:''
+      const val=unwrapTsExpr(prop.initializer)
+      if(!key||!val||!ts.isIdentifier(val))return null
+      const absFile=imports.get(val.text)
+      if(!absFile)return null
+      const [off,len,mime]=await addFileSlice(absFile)
+      entries.push([key,off,len,mime])
+    }
+    return {
+      kind:'vfx',
+      ext:'.vfx.bin',
+      buffer:packHeaderAndBlobs({entries,emitters},blobs,offset),
+    }
+  }
+
+  // Case 5: Multi-clip Audio packs (sfx-*, music-*, advisor-*, bgm-* -> .aud.bin)
+  if(isAudio){
+    const cues={}
+    for(const prop of rootObj.properties){
+      if(!ts.isPropertyAssignment(prop))continue
+      const key=ts.isIdentifier(prop.name)||ts.isStringLiteralLike(prop.name)?prop.name.text:''
+      const val=unwrapTsExpr(prop.initializer)
+      if(!key||!val||!ts.isArrayLiteralExpression(val))return null
+      const list=[]
+      for(const el of val.elements){
+        const item=unwrapTsExpr(el)
+        if(!item||!ts.isIdentifier(item))return null
+        const absFile=imports.get(item.text)
+        if(!absFile)return null
+        const [off,len]=await addFileSlice(absFile)
+        list.push([off,len])
+      }
+      cues[key]=list
+    }
+    return {
+      kind:'aud',
+      ext:'.aud.bin',
+      buffer:packHeaderAndBlobs({cues},blobs,offset),
+    }
+  }
+  return null
 }
 
 function collectBootModules(inputs, entry='src/main.ts'){

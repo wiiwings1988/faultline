@@ -1,6 +1,7 @@
 import {Mesh, OrthographicCamera, Scene, Texture, WebGLRenderer} from 'three'
 import {makeRelief} from './geometry.mjs'
 import {surface} from './surface.mjs'
+import {headerLayout} from './layout.mjs'
 import {windowStyles} from './windows.mjs'
 import terran from '../../../../assets/hud/20/terran.webp'
 import protoss from '../../../../assets/hud/20/protoss.webp'
@@ -15,21 +16,11 @@ const plates = {
 
 function viewport(host,race) {
   const screenW=innerWidth, screenH=innerHeight
-  // Two corner pieces. Their black insets and DOM hit areas use the same
-  // dimensions. Never stretch them together across an ultrawide viewport.
-  const steel=race==='terran'
-  const port=Math.min(342,Math.max(steel ? 252 : 186,screenW*.21),screenW*.36)
-  const bank=Math.min(528,Math.max(326,screenW*.325),screenW*.63)
-  // Match the opening in the stamped metal. Keep the controls centred in the
-  // recess, not in the entire plate (the upper reinforcement is much taller).
-  const gauge=Math.min(.33,port/750,bank/750)
-  const outer=steel ? 85*gauge : Math.min(34,screenW*.021)
-  const inner=steel ? 79*gauge : Math.min(71,screenW*.044)
-  const mid=steel ? (136-43)*gauge-1 : 22
-  for (const [name,value] of Object.entries({port,bank,outer,inner,mid})) {
+  const header=headerLayout(race,screenW)
+  for (const [name,value] of Object.entries(header)) {
     host.style.setProperty('--helm-'+name,value+'px')
   }
-  return {screenW,screenH,port,bank,outer,inner,gauge}
+  return {screenW,screenH,...header}
 }
 
 // One transparent, input-free HUD layer for both bezels. Does not resize,
@@ -112,7 +103,7 @@ export class Relief {
     }
     this.clearShapes()
     for (const theme of this.themes.values()) {
-      theme.material?.uniforms?.uAtlas?.value?.dispose?.()
+      theme.material?.uniforms?.uPlate?.value?.dispose?.()
       theme.material?.dispose?.()
     }
     this.themes.clear()

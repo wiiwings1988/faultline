@@ -1,6 +1,7 @@
 import * as T from 'three'
 import {medicPaint,paintKey} from './paint.mjs'
 import {prepareDeathSurface} from '../firebat/death-surface.mjs'
+import {attachBattleWeatherCoat} from '../weather-coat.mjs'
 import {MedicFall} from './fall.mjs'
 import {RescueBeam} from './beam.mjs'
 
@@ -48,7 +49,8 @@ function batch(list,visor=false){
 }
 function enamel(maps,team,spell=false){
   const palette=medicPaint(team,spell)
-  const m=new T.MeshStandardMaterial({...maps,vertexColors:true,roughness:1,metalness:1,side:T.DoubleSide})
+  const m=new T.MeshStandardMaterial({...maps,vertexColors:true,roughness:1,metalness:1,envMapIntensity:.78,side:T.DoubleSide})
+  m.customProgramCacheKey=()=>'medic-01c-enamel-v2'
   m.onBeforeCompile=shader=>{
     shader.uniforms.medicPaint={value:channels.map(key=>palette[key][0])}
     shader.uniforms.medicGlow={value:channels.map(key=>palette[key][1])}
@@ -61,7 +63,9 @@ function enamel(maps,team,spell=false){
       `)
       .replace('#include <normal_fragment_maps>',`
         vec3 relief=texture2D(normalMap,vNormalMapUv).xyz*2.-1.;
-        normal=normalize(tbn*vec3(relief.xy*medicPanel.w,relief.z));
+        float suitPx=max(abs(dFdx(vViewPosition.x)),abs(dFdy(vViewPosition.y)));
+        float crisp=mix(1.,.32,smoothstep(.16,.52,suitPx));
+        normal=normalize(tbn*vec3(relief.xy*medicPanel.w*crisp,relief.z));
       `)
       .replace('#include <metalnessmap_fragment>',`
         #include <metalnessmap_fragment>
@@ -74,7 +78,7 @@ function enamel(maps,team,spell=false){
         }
       `)
   }
-  return m
+  return attachBattleWeatherCoat(m,{structure:false,snowWeight:.22,wetWeight:1.0})
 }
 export class MedicAsset {
   constructor({scene,animations}){

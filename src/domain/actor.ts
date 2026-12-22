@@ -152,6 +152,7 @@ export class Actor {
   damage = 0
   fatalCause: DamageKind = 'impact'
   fatalDeathType: DeathType = 'normal'
+  fatalPodAdjacencyTick?: number
   noKillCredit = false
   godMode = false
   helpTargetId?: number
@@ -298,6 +299,14 @@ export class Actor {
         this.energy = spec.energyStart ?? 50
       }
       if (
+        !this.harvester && (
+          next === 'worker' || next === 'sc2_scv' || next === 'sc2_mule' ||
+          next === 'sc2_drone' || next === 'sc2_probe'
+        )
+      ) {
+        ;(this as {harvester?: Harvester}).harvester = new Harvester()
+      }
+      if (
         !this.factory && (
           next === 'sc2_lair' || next === 'sc2_hive' ||
           next === 'sc2_orbital_command' || next === 'sc2_planetary_fortress' ||
@@ -342,7 +351,13 @@ export class Actor {
   }
 
   enqueue(order: Order): void {
-    if (!this.commands.length) this.healingTarget = undefined
+    if (!this.commands.length) {
+      this.healingTarget = undefined
+      // A repeated focus-fire order replaces the queue but keeps the same
+      // lock. Only an actual redirection cancels the unfired second round.
+      const pods = this.sc2Data?.pods
+      if (pods && (order.action !== 'attack' || order.target !== pods.targetId)) pods.interrupt()
+    }
     if (!this.busy) this.commands.push(order)
   }
 

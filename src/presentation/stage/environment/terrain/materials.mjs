@@ -56,7 +56,7 @@ export class GroundMaterials {
   this.rock=this.make(0xe1dfd6,true)
  }
  make(color,vertexColors){
-  const material=new T.MeshStandardMaterial({color,roughness:.87,metalness:.10,vertexColors})
+  const material=new T.MeshStandardMaterial({color,roughness:.87,metalness:.10,envMapIntensity:.30,vertexColors})
   material.onBeforeCompile=shader=>{
    Object.assign(shader.uniforms,this.uniforms)
    shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 terrainWorld,terrainWorldNormal;').replace('#include <begin_vertex>','#include <begin_vertex>\nterrainWorld=(modelMatrix*vec4(position,1.)).xyz;terrainWorldNormal=normalize(mat3(modelMatrix)*normal);')

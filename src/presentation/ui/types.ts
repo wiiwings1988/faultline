@@ -1,6 +1,6 @@
 import type {ChunkLoaderPort} from '../../application/contracts.ts'
 import type {
-  HotkeyPreset, MapId, RosterMode, Scenario, SkinMode, TerrainRegion, VoiceLang,
+  AiProfile, HotkeyPreset, MapId, RosterMode, Scenario, SkinMode, TerrainRegion, VoiceLang,
 } from '../../domain/shared.ts'
 import type {ConsoleView} from '../console.ts'
 
@@ -22,6 +22,13 @@ export type LocalMapSummary = {
   name: string
   summary: string
   region: TerrainRegion
+  catalogId?: string
+  sizeLabel?: string
+  starts?: number
+  minerals?: number
+  vents?: number
+  era?: string
+  categoryLabel?: string
 }
 
 export type UISharedState = {
@@ -52,6 +59,7 @@ export type UILaunchConfig = {
   rosterMode: RosterMode
   playerRace?: RaceId
   aiRace?: RaceId
+  aiProfile?: Exclude<AiProfile, 'none'>
   skinMode: SkinMode
   voiceLang: VoiceLang
   hotkeyPreset?: HotkeyPreset
@@ -63,6 +71,13 @@ export type UIServices = {
   launchMatch(config: UILaunchConfig): Promise<void>
   quickStart(): Promise<void>
   loadLocalMap(file: File): Promise<LocalMapSummary>
+  previewCatalogMap?(chunkFile: string, blobKey: string): Promise<TerrainRegion>
+  selectCatalogMap?(chunkFile: string, blobKey: string, meta: Omit<LocalMapSummary, 'region'>): Promise<LocalMapSummary>
+  downloadMapChunks?(
+    chunkFiles: readonly string[],
+    onProgress?: (pct: number, loadedBytes: number, totalBytes: number) => void,
+  ): Promise<void>
+  areMapChunksCached?(chunkFiles: readonly string[]): Promise<boolean>
   setSkinMode(mode: SkinMode): void
   setVoiceLang(lang: VoiceLang): void
   setHotkeyPreset(preset: HotkeyPreset): void
@@ -82,8 +97,16 @@ export type UIServices = {
     pointerX: number
     pointerY: number
     now: number
+    /** Hero viewport as fractions of the shared canvas. Omit to view the original pair. */
+    room?: {
+      x: number, y: number, width: number, height: number
+      cinema: boolean, replay: number, launch: boolean
+      signal: AbortSignal
+      onReady(error?: unknown): void
+    }
   }): void
   onPageChange?(pageId: UIPageId, isOutOfGame: boolean): void
+  onOutOfGameStateChange?(state: Readonly<UISharedState>): void
   syncMenuMusic?(weather: MainMenuWeather, outOfGame: boolean, onMainMenu: boolean): void
 }
 

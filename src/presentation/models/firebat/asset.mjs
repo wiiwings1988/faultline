@@ -1,5 +1,6 @@
 import { Bone, BufferAttribute, BufferGeometry, Color, Matrix4, MeshStandardMaterial } from 'three'
 import legParts from '../../../../assets/units/firebat/07/leg-parts.json'
+import { attachBattleWeatherCoat } from '../weather-coat.mjs'
 
 // Battle palette for the cast plates. Tint the base metal before wear and lighting.
 const castIron = new Color(0x948f87)
@@ -82,7 +83,8 @@ function pack(scene) {
 }
 
 function surfaceMaterial(maps, team) {
-  const material = new MeshStandardMaterial({...maps,vertexColors:true,metalness:1,roughness:1})
+  const material = new MeshStandardMaterial({...maps,vertexColors:true,metalness:1,roughness:1,envMapIntensity:.78})
+  material.customProgramCacheKey = () => 'firebat-07-enamel-v2'
   // Keep the renderer's lighting, shadow and color-management passes. Only
   // replace the scalar material inputs with each part's original GLB values.
   material.onBeforeCompile = shader => {
@@ -108,10 +110,12 @@ function surfaceMaterial(maps, team) {
       .replace('#include <normal_fragment_maps>', `
         vec2 mapScale = normalScale * surface.z;
         vec3 bump = texture2D(normalMap,vNormalMapUv).xyz*2.-1.;
-        normal = normalize(tbn * vec3(bump.xy*mapScale,bump.z));
+        float suitPx = max(abs(dFdx(vViewPosition.x)),abs(dFdy(vViewPosition.y)));
+        float relief = mix(1.,.32,smoothstep(.16,.52,suitPx));
+        normal = normalize(tbn * vec3(bump.xy*mapScale*relief,bump.z));
       `)
   }
-  return material
+  return attachBattleWeatherCoat(material, {structure:false, snowWeight:.22, wetWeight:1.0})
 }
 
 export class SuitAsset {

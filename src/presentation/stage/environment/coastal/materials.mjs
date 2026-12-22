@@ -213,9 +213,31 @@ vec3 coastalColour(vec3 world,vec3 N,vec3 eye,vec3 light,float rockLit,float roc
    colour=mix(colour*vec3(.72,.862,.973)+vec3(.072,.112,.151),crystal,amount*coastalSnow);
   #endif
  }
- colour=min(colour,vec3(.654))+.34*(1.-exp(-max(vec3(0.),colour-.654)*2.83));
  return max(vec3(.002),colour);
 }
+`
+const combatPointLights=`
+ #if NUM_POINT_LIGHTS > 0
+  {
+   vec3 combatAcc=vec3(0.);
+   vec3 cViewN=normalize(normal);
+   vec3 cViewDir=normalize(vViewPosition);
+   vec3 cAlbedo=clamp(outgoingLight*1.55+vec3(.04),vec3(.04),vec3(.86));
+   IncidentLight ptLight;
+   #pragma unroll_loop_start
+   for(int i=0;i<NUM_POINT_LIGHTS;i++){
+    getPointLightInfo(pointLights[i],-vViewPosition,ptLight);
+    if(ptLight.visible){
+     float ndl=max(0.,dot(cViewN,ptLight.direction));
+     vec3 hDir=normalize(ptLight.direction+cViewDir);
+     float spec=pow(max(0.,dot(cViewN,hDir)),28.)*.16;
+     combatAcc+=ptLight.color*(cAlbedo*ndl*.52+vec3(spec));
+    }
+   }
+   #pragma unroll_loop_end
+   outgoingLight+=combatAcc;
+  }
+ #endif
 `
 function hookSurface(material,uniforms,rock){
  material.onBeforeCompile=shader=>{
@@ -234,10 +256,11 @@ function hookSurface(material,uniforms,rock){
    #endif
    vec3 oldColour=coastalColour(coastalWorld,inverseTransformDirection(normal,viewMatrix),normalize(cameraPosition-coastalWorld),stageLight,getShadowMask(),${rock?'1.':'0.'});
    outgoingLight=pow(max(vec3(.001),oldColour*stageGain),vec3(2.2));
+   ${combatPointLights}
    #include <opaque_fragment>
   `)
  }
- material.customProgramCacheKey=()=> 'coastal.03.3.surface.physical-scale.4.'+rock
+ material.customProgramCacheKey=()=> 'coastal.03.3.surface.physical-scale.6.'+rock
  return material
 }
 export class CoastalMaterials {
@@ -330,12 +353,13 @@ export function oceanMaterial(mask){
    oldColour+=vec3(.72,.98,.985)*smoothstep(.62,.8,white)*.76*clearLight;
    oldColour+=vec3(1.,.792,.444)*.66*beam*smoothstep(.34,.748,white)*clearLight;
    oldColour*=mix(vec3(1.),vec3(.632,.752,.925),coastalWet*.57);
-   oldColour=min(oldColour,vec3(.654))+.34*(1.-exp(-max(vec3(0.),oldColour-.654)*2.83));
+   oldColour=min(oldColour,vec3(4.));
    outgoingLight=pow(max(vec3(.001),oldColour),vec3(2.2));
+   ${combatPointLights}
    #include <opaque_fragment>
   `)
  }
- material.customProgramCacheKey=()=> 'coastal.03.3.mineral-water.physical-scale.2'
+ material.customProgramCacheKey=()=> 'coastal.03.3.mineral-water.physical-scale.4'
  material.addEventListener('dispose',()=>noise.dispose())
  return {material,uniforms}
 }

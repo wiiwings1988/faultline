@@ -1,6 +1,7 @@
 import type { Actor } from './actor.ts'
 import { snapshotCheats } from './cheats.ts'
 import { medicArmor } from './medic.ts'
+import { anvilSwing } from './sc2-data/anvil.ts'
 import { SC2_TERRAN_STATS, isSc2Kind, isSc2ProtossKind, isSc2WorkerKind, sc2RaceForKind } from '../units/sc2-terran.ts'
 import { D, hasRelief, stormRegion, isGasExtractorKind, isInSc2PowerMatrix, type Entity, type Frame } from './shared.ts'
 import { point, type World } from './world.ts'
@@ -31,6 +32,17 @@ export class Observer {
     const view: Entity = {
       id, kind, hp: Math.ceil(hp), angle, moving, cargo: e.harvester?.cargo, build,
       team: e.team, ...point(e), firing: e.flash > 0,
+    }
+    const pods = e.sc2Data?.pods
+    if (pods) {
+      view.podOpen = pods.open
+      if (pods.targetId !== undefined) view.podTargetId = pods.targetId
+    }
+    if (e.sc2Data?.anvil) {
+      view.anvil = true
+      const swing = anvilSwing(e.sc2Data.weapons[0])
+      if (swing) view.anvilSwing = swing
+      if (world.scenario !== 'sc2') view.firing = !moving && (swing !== undefined || e.flash > 0)
     }
     if (Math.abs(hullAngle - angle) > 1e-3) view.hullAngle = hullAngle
     if (e.maxEnergy > 0) {
@@ -81,6 +93,9 @@ export class Observer {
         if (dataHints.wireframeKey) view.wireframeKey = dataHints.wireframeKey
         if (Math.abs(dataHints.moveSpeedRatio - 1) > 0.02) {
           view.moveRate = Number(dataHints.moveSpeedRatio.toFixed(2))
+        }
+        if (dataHints.marauderWalkRate !== undefined) {
+          view.marauderWalkRate = Number(dataHints.marauderWalkRate.toFixed(3))
         }
         if (Math.abs(dataHints.atkSpeedRatio - 1) > 0.02) {
           view.attackRate = Number(dataHints.atkSpeedRatio.toFixed(2))
@@ -137,6 +152,10 @@ export class Observer {
       if (e.tumorSpent) view.tumorSpent = true
       if (e.generatingCreep) view.generatingCreep = true
       if (e.uprooted) view.uprooted = true
+      if (e.guardianShieldTicks > 0) view.guardianShield = true
+      if (e.chronoTicks > 0) view.chronoBoosted = true
+      if (e.prismaticTicks > 0) view.prismatic = true
+      if (e.slowTicks > 0 && !D[kind].building) view.fungalSlowed = true
     }
     if (e.firebat) {
       view.firebat = e.firebat.snapshot()
@@ -223,19 +242,30 @@ export class Observer {
     // Distance-based vision alone is insufficient for cloaked, loaded or lost patients.
     const visible = new Set(entities.map(e => e.id))
     for (const e of entities) {
+      if (e.podOpen !== undefined) {
+        if (e.podTargetId !== undefined && !visible.has(e.podTargetId)) delete e.podTargetId
+        if (e.target !== undefined && !visible.has(e.target)) delete e.target
+      }
       if (e.healingTarget !== undefined && !visible.has(e.healingTarget)) delete e.healingTarget
       if (e.medicTarget !== undefined && !visible.has(e.medicTarget)) {
         delete e.medicTarget
         delete e.target
       }
     }
+    // A fired missile can still hit a cloaked or burrowed unit. Visibility
+    // of the terrain under it does not authorize the hit location or ID.
+    // Death remains a separate blast event with its own visibility rules.
+    const podRoster = world.rosterMode === 'custom' && world.marauderKit === '04A'
     const fx = world.events.filter(f =>
+      (!podRoster || f.type !== 'hit' || f.weaponEffect !== 'PunisherGrenadesLaunchSet' ||
+        (f.subject !== undefined && visible.has(f.subject.id))) &&
       (f.type !== 'mirror' || (f.subject !== undefined && visible.has(f.subject.id))) &&
       (f.readyUnitId === undefined || visible.has(f.readyUnitId)) &&
       (f.healTargetId === undefined || (visible.has(f.shooterId!) && visible.has(f.healTargetId))) &&
       (f.team === team || world.sees(team, f)) &&
       (f.tx === undefined || world.sees(team, {x: f.tx, y: f.ty!})))
     for (const f of fx) {
+      if (f.podTargetId !== undefined && !visible.has(f.podTargetId)) delete f.podTargetId
       if (f.mirrorTargetId !== undefined && !visible.has(f.mirrorTargetId)) delete f.mirrorTargetId
     }
     const note = world.note

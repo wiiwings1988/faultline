@@ -9,6 +9,7 @@ const CHUNK_WORLD = 1024
 const CHUNK_SEG = 128 // 8 world units per vertex — hugs Storm ramps & sculpts 3D vascular folds
 const GROUND_SURFACE_RENDER_ORDER = 1 // Matches RENDER_ORDER.GROUND_SURFACE in src/presentation/render-order.mjs
 const MAX_SOURCES = 20
+const MAX_CONTACTS = 96
 
 const ZERG_PAD_KINDS = new Set([
   'sc2_hatchery',
@@ -107,13 +108,14 @@ export class LiveCreep {
       uSourcePosScale: {value: Array.from({length: MAX_SOURCES}, () => new T.Vector4(0, 0, 1 / 462, 0))},
       uSourceRot: {value: Array.from({length: MAX_SOURCES}, () => new T.Vector2(1, 0))},
       uContactCount: {value: 0},
-      uContacts: {value: Array.from({length: 32}, () => new T.Vector3())},
+      uContacts: {value: Array.from({length: MAX_CONTACTS}, () => new T.Vector3())},
     }
 
     this.material = new T.MeshPhysicalMaterial({
       color: 0x573148,
       roughness: 0.41,
       metalness: 0.04,
+      envMapIntensity: 0.55,
       specularIntensity: 1.35,
       specularColor: new T.Color(0xb18cff),
       transparent: true,
@@ -123,7 +125,7 @@ export class LiveCreep {
       polygonOffsetUnits: -1,
       side: T.DoubleSide,
     })
-    this.material.customProgramCacheKey = () => 'faultline-live-creep-03'
+    this.material.customProgramCacheKey = () => 'faultline-live-creep-05'
     this.material.onBeforeCompile = shader => {
       Object.assign(shader.uniforms, this.uniforms)
       shader.vertexShader = shader.vertexShader
@@ -147,7 +149,7 @@ export class LiveCreep {
       depthPacking: T.RGBADepthPacking,
       side: T.DoubleSide,
     })
-    this.depthMaterial.customProgramCacheKey = () => 'faultline-live-creep-depth-03'
+    this.depthMaterial.customProgramCacheKey = () => 'faultline-live-creep-depth-05'
     this.depthMaterial.onBeforeCompile = shader => {
       Object.assign(shader.uniforms, this.uniforms)
       shader.vertexShader = shader.vertexShader
@@ -160,7 +162,7 @@ export class LiveCreep {
         )
         .replace(
           '#include <alphatest_fragment>',
-          '#include <alphatest_fragment>\nvec4 q = texture2D(uField, vFieldUv);\nvec4 ros = sampleVascularField(vTissueXZ);\nif (creepFrontWorld(q, ros, 0.0, vTissueXZ) <= 6.5) discard;',
+          '#include <alphatest_fragment>\n' + depthFragment,
         )
     }
 
@@ -173,6 +175,26 @@ export class LiveCreep {
     if (this.rosetteTexture) return
     this.rosetteTexture = bakeVascularRosetteAtlas()
     this.uniforms.uRosette.value = this.rosetteTexture
+  }
+
+  // Workers compress the tissue below the metal steps. Clip only the buried
+  // parts of the pad, using wetDeck's world coordinates before it writes depth.
+  coverLandingPad(material) {
+    const {root, uniforms} = this
+    const previous = material.onBeforeCompile
+    const key = material.customProgramCacheKey()
+    material.onBeforeCompile = (shader, renderer) => {
+      previous.call(material, shader, renderer)
+      // Keep the uniform objects: the field texture is replaced on map resize.
+      shader.uniforms.uField = uniforms.uField
+      shader.uniforms.uWorldSpan = uniforms.uWorldSpan
+      shader.uniforms.uCreepVisible = {get value() { return root.visible }}
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\n' + footprintGlsl + '\nuniform vec2 uWorldSpan;\nuniform bool uCreepVisible;')
+        .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+          if (uCreepVisible && creepCovers(plateWorld.xz / uWorldSpan, plateWorld.xz)) discard;`)
+    }
+    material.customProgramCacheKey = () => key + '.creep-cover.1'
   }
 
   setMap(map) {
@@ -502,7 +524,7 @@ export class LiveCreep {
     }
   }
 
-  update(time, settings, poses, surface) {
+  update(time, settings, poses, surface, camera = null, selected = null) {
     if (!this.hasData) {
       this.root.visible = false
       return
@@ -519,36 +541,64 @@ export class LiveCreep {
     u.uSnowMap.value = hasSnowTex ? surface.snowTexture : this.dummyRosette
     u.uSnowScale.value = (hasSnowTex && cover > 0 && settings.scene === 'terrain') ? surface.snowSize.heightScale : 0
 
-    // Compress living tissue underneath grounded units & structures near active creep
-    const contacts = []
+    // Compress living tissue underneath grounded units & structures on/near active creep
+    // Prioritize selected units and in-viewport units so selection rings never drown in uncompressed veins.
+    const prio = []
+    const inView = []
+    const rest = []
+    const bounds = camera?.bounds?.()
     if (poses && this.cols > 0) {
-      for (let i = 0; i < poses.length && contacts.length < 32; i++) {
+      for (let i = 0; i < poses.length; i++) {
         const e = poses[i]
         if (e.flying || e.kind === 'ore' || e.kind === 'sc2_mineral' || e.kind === 'sc2_geyser') continue
         const cx = Math.floor(e.x / this.cell)
         const cy = Math.floor(e.y / this.cell)
-        if (cx >= 0 && cy >= 0 && cx < this.cols && cy < this.rows && this.rawGrid[cy * this.cols + cx] > 0) {
-          contacts.push(e)
+        if (cx < 0 || cy < 0 || cx >= this.cols || cy >= this.rows) continue
+        const nearCreep =
+          this.rawGrid[cy * this.cols + cx] > 0 ||
+          (cx > 0 && this.rawGrid[cy * this.cols + cx - 1] > 0) ||
+          (cx + 1 < this.cols && this.rawGrid[cy * this.cols + cx + 1] > 0) ||
+          (cy > 0 && this.rawGrid[(cy - 1) * this.cols + cx] > 0) ||
+          (cy + 1 < this.rows && this.rawGrid[(cy + 1) * this.cols + cx] > 0)
+        if (!nearCreep) continue
+        if (selected?.has?.(e.id)) {
+          prio.push(e)
+        } else if (
+          bounds &&
+          e.x >= bounds.x - 96 && e.x <= bounds.x + bounds.w + 96 &&
+          e.y >= bounds.y - 96 && e.y <= bounds.y + bounds.h + 96
+        ) {
+          inView.push(e)
+        } else {
+          rest.push(e)
         }
       }
+    }
+    const contacts = []
+    for (const bucket of [prio, inView, rest]) {
+      for (let i = 0; i < bucket.length && contacts.length < MAX_CONTACTS; i++) {
+        contacts.push(bucket[i])
+      }
+      if (contacts.length >= MAX_CONTACTS) break
     }
     u.uContactCount.value = contacts.length
     for (let i = 0; i < contacts.length; i++) {
       const e = contacts[i]
-      u.uContacts.value[i].set(e.x, e.y, (D[e.kind]?.r ?? 16) * 1.42)
+      u.uContacts.value[i].set(e.x, e.y, Math.max((D[e.kind]?.r ?? 16) * 1.64 + 7, 25))
     }
   }
 
   ringClearance(x, z, r) {
     if (!this.root.visible || !this.hasData || this.cols === 0) return 0
-    const minCx = Math.max(0, Math.floor((x - r) / this.cell))
-    const maxCx = Math.min(this.cols - 1, Math.floor((x + r) / this.cell))
-    const minCy = Math.max(0, Math.floor((z - r) / this.cell))
-    const maxCy = Math.min(this.rows - 1, Math.floor((z + r) / this.cell))
+    const pad = r + 20
+    const minCx = Math.max(0, Math.floor((x - pad) / this.cell))
+    const maxCx = Math.min(this.cols - 1, Math.floor((x + pad) / this.cell))
+    const minCy = Math.max(0, Math.floor((z - pad) / this.cell))
+    const maxCy = Math.min(this.rows - 1, Math.floor((z + pad) / this.cell))
     for (let cy = minCy; cy <= maxCy; cy++) {
       const off = cy * this.cols
       for (let cx = minCx; cx <= maxCx; cx++) {
-        if ((this.rawGrid[off + cx] & 63) >= 8) return 4.6
+        if ((this.rawGrid[off + cx] & 63) > 0) return 1.2
       }
     }
     return 0
@@ -568,18 +618,11 @@ export class LiveCreep {
   }
 }
 
-const sharedVascularGlsl = `
+const footprintGlsl = `
 uniform sampler2D uField;
-uniform sampler2D uRosette;
-uniform int uSourceCount;
-uniform vec4 uSourcePosScale[${MAX_SOURCES}];
-uniform vec2 uSourceRot[${MAX_SOURCES}];
 
 float hashC(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
-}
-vec2 hash2C(vec2 p) {
-  return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)))) * 43758.5453123);
 }
 float noiseC(vec2 p) {
   vec2 i = floor(p), f = fract(p);
@@ -600,16 +643,68 @@ float fbmC(vec2 p) {
   return v;
 }
 
+// Sample along the normal to the smooth gameplay footprint. A whole strip across
+// the rim shares one scallop, so fine texture cannot punch holes in the sheet.
+const float MAX_SCALLOP = 20.0; // (25 + 11 + 3.4) / 2, rounded up
+const float BED_DEPTH = 24.0;
+const float OPAQUE_DEPTH = 6.5;
+struct CreepRim {
+  float front;
+  vec2 vesselXZ;
+  float tipScale;
+};
+CreepRim creepRim(vec2 uv, vec2 p, vec4 q) {
+  if (abs(q.r) > MAX_SCALLOP + BED_DEPTH) return CreepRim(q.r, p, 1.0);
+  vec2 texel = 1.0 / vec2(textureSize(uField, 0));
+  vec2 dx = vec2(texel.x, 0.0), dz = vec2(0.0, texel.y);
+  vec2 slope = vec2(texture2D(uField, uv + dx).r - texture2D(uField, uv - dx).r,
+                    texture2D(uField, uv + dz).r - texture2D(uField, uv - dz).r);
+  // Damp the projection where opposing fronts meet or the slope flattens.
+  vec2 inward = slope / max(8.0, length(slope));
+  vec2 foot = p - inward * q.r;
+  float bay = fbmC(foot * 0.0082 + 5.7) - 0.5;
+  float lobe = smoothstep(0.12, 0.88, noiseC(foot * 0.033 + 19.3)) - 0.5;
+  float fold = noiseC(foot * 0.094 + 7.5) - 0.5;
+  float front = q.r + q.b * (25.0 * bay + 11.0 * lobe + 3.4 * fold);
+
+  // Pull the last two units of real vessels out into curved tips. Sampling
+  // unrelated atlas pixels beyond the lip would reveal a cropped artery mesh.
+  float reach = max(2.0 - front, 0.0);
+  vec2 tangent = vec2(-inward.y, inward.x);
+  vec2 vesselXZ = p + reach * (inward + tangent * (0.5 * bay + 0.025 * reach * lobe));
+  return CreepRim(front, vesselXZ, 0.76 + 0.48 * fold);
+}
+
+// Keep thin translucent edges over the original substrate. The solid bed
+// covers the pad even when its height changes under a moving unit.
+bool creepCovers(vec2 uv, vec2 p) {
+  vec4 q = texture2D(uField, uv);
+  if (q.r <= OPAQUE_DEPTH - MAX_SCALLOP) return false;
+  if (q.r > OPAQUE_DEPTH + MAX_SCALLOP) return true;
+  return creepRim(uv, p, q).front > OPAQUE_DEPTH;
+}
+`
+
+const sharedVascularGlsl = footprintGlsl + `
+uniform sampler2D uRosette;
+uniform int uSourceCount;
+uniform vec4 uSourcePosScale[${MAX_SOURCES}];
+uniform vec2 uSourceRot[${MAX_SOURCES}];
+
+vec2 hash2C(vec2 p) {
+  return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)))) * 43758.5453123);
+}
+
 vec4 sampleRosetteQuadrant(vec2 localNorm, float quad) {
   vec2 qBase = vec2(mod(quad, 2.0), floor(quad * 0.5)) * 0.5;
   vec2 uv = qBase + clamp(localNorm * 0.5 + 0.5, 0.008, 0.992) * 0.5;
   return texture2D(uRosette, uv);
 }
 
-// Evaluate overlapping active Zerg creep sources (Hatcheries, Tumors, Overlords) with a seamless
-// world-space jittered vascular rosette fallback for unscouted fog-edge creep or 20+ tumor macro games.
+// Evaluate overlapping sources. Fallback rosettes only fill the mature bed.
 // Returns: R = arterial vessel cord (0..1), G = adhesive collar bed (0..1), B = 3D relief (0..1), A = clear vesicles (0..1)
-vec4 sampleVascularField(vec2 p) {
+vec4 sampleVascularField(CreepRim rim) {
+  vec2 p = rim.vesselXZ;
   vec4 ros = vec4(0.0);
   float knownCov = 0.0;
   for (int i = 0; i < ${MAX_SOURCES}; i++) {
@@ -622,10 +717,11 @@ vec4 sampleVascularField(vec2 p) {
       vec2 rotD = vec2(cs.x * d.x - cs.y * d.y, cs.y * d.x + cs.x * d.y);
       vec4 s = sampleRosetteQuadrant(rotD, src.w);
       ros = max(ros, s);
-      knownCov = max(knownCov, smoothstep(0.98, 0.64, sqrt(r2)));
+      knownCov = max(knownCov, 1.0 - smoothstep(0.64, 0.98, sqrt(r2)));
     }
   }
-  if (knownCov < 0.96) {
+  float fill = (1.0 - knownCov) * smoothstep(4.0, BED_DEPTH, rim.front);
+  if (fill > 0.0) {
     vec4 lat = vec4(0.0);
     vec2 baseId = floor(p / 500.0 - 0.5);
     for (int jy = 0; jy <= 1; jy++) {
@@ -643,21 +739,13 @@ vec4 sampleVascularField(vec2 p) {
         }
       }
     }
-    ros = max(ros, lat * (1.0 - knownCov));
+    ros = max(ros, lat * fill);
   }
   return ros;
 }
 
-// Strict monotonic low-gradient bay undulation (|grad| < 0.56 < 1.0 -> mathematically zero floating islands)
-// plus connected branching arterial root tendrils extending 16..35 world units ahead of scalloped bays.
-float creepFrontWorld(vec4 q, vec4 ros, float fineCap, vec2 p) {
-  float sdf = q.r;
-  float shore = q.b;
-  float macroBay = (fbmC(p * 0.0082 + 5.7) - 0.5) * 25.0
-                 + (fbmC(p * 0.0215 + 19.3) - 0.5) * 10.5
-                 + (noiseC(p * 0.145) - 0.5) * 1.7;
-  float rootOutreach = shore * (ros.g * 12.5 + ros.r * 25.5 + fineCap * 4.2);
-  return sdf + macroBay + rootOutreach;
+float tissueBody(float front) {
+  return smoothstep(-3.0, 19.0, front);
 }
 `
 
@@ -666,19 +754,18 @@ uniform sampler2D uSnowMap;
 uniform float uTime, uSnowScale;
 uniform vec2 uWorldSpan;
 uniform int uContactCount;
-uniform vec3 uContacts[32];
+uniform vec3 uContacts[${MAX_CONTACTS}];
 varying vec2 vFieldUv, vTissueXZ;
 ` + sharedVascularGlsl + `
 float liveTissueHeight(vec2 uv, vec2 p) {
   vec4 q = texture2D(uField, uv);
-  if (q.r < -56.0) return 0.0;
-  vec4 ros = sampleVascularField(p);
-  float front = creepFrontWorld(q, ros, 0.0, p);
-  float body = smoothstep(1.5, 22.0, front);
-  float rootCord = smoothstep(-1.5, 3.0, front) * ros.r;
-  if (body <= 0.0001 && rootCord <= 0.0001) return 0.0;
+  if (q.r <= -MAX_SCALLOP - 3.0) return 0.0;
+  CreepRim rim = creepRim(uv, p, q);
+  float body = tissueBody(rim.front);
+  if (body <= 0.0) return 0.0;
+  vec4 ros = sampleVascularField(rim);
   float breath = 0.08 * sin(1.48 * uTime - 16.0 * q.g) * clamp(q.a, 0.25, 1.0);
-  return body * (2.65 + 1.55 * ros.b + 0.72 * ros.a + breath) + rootCord * 1.15 * (1.0 - body);
+  return body * (2.65 + 1.55 * ros.b + 0.72 * ros.a + breath);
 }
 `
 
@@ -701,7 +788,7 @@ vec3 wPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
 vTissueXZ = wPos.xz;
 vFieldUv = vTissueXZ / uWorldSpan;
 float contact = 0.0;
-for (int i = 0; i < 32; i++) {
+for (int i = 0; i < ${MAX_CONTACTS}; i++) {
   if (i >= uContactCount) break;
   float r = uContacts[i].z;
   contact = max(contact, 1.0 - smoothstep(r * 0.88, r * 1.20, distance(vTissueXZ, uContacts[i].xy)));
@@ -715,12 +802,17 @@ if (uSnowScale > 0.0) {
   snowLift = snowBed.r * uSnowScale;
 }
 float hTissue = liveTissueHeight(vFieldUv, vTissueXZ);
-transformed.y += snowLift + hTissue * (1.0 - 0.93 * contact) + (hTissue > 0.001 ? 0.06 : 0.0);
+transformed.y += snowLift + hTissue * (1.0 - 0.93 * contact) + 0.06;
 `
 
 const depthFragmentCommon = `
 varying vec2 vFieldUv, vTissueXZ;
-` + sharedVascularGlsl
+` + footprintGlsl
+
+const depthFragment = `
+// Only the opaque bed casts a shadow. The translucent skirt lies on the ground.
+if (!creepCovers(vFieldUv, vTissueXZ)) discard;
+`
 
 const fragmentCommon = `
 uniform float uTime, uRain, uSnow, uSinceFall;
@@ -751,12 +843,25 @@ vec2 capillarySubNet(vec2 p) {
   return vec2(fine * fine, clamp(delta / 0.46, 0.0, 1.0));
 }
 
+// Only the cores of vessels meeting the membrane continue past it. Raise the
+// threshold towards the tip to narrow each strand as it loses opacity.
+const float TIP_LENGTH = 15.0;
+float rootProfile(CreepRim rim, float vessel, float shore) {
+  float t = clamp(-rim.front / (TIP_LENGTH * rim.tipScale), 0.0, 1.0);
+  float core = smoothstep(0.24 + 0.52 * t, 0.84 + 0.16 * t, vessel);
+  return shore * core * (1.0 - smoothstep(0.08, 1.0, t));
+}
+
+float tissueRelief(float body, vec4 ros, float root) {
+  float bed = 0.65 + 1.35 * ros.b + 1.10 * ros.r + 0.60 * ros.a;
+  return mix(0.36 * root, bed, body);
+}
+
 float pixelRelief(vec2 p, vec2 uv) {
   vec4 q = texture2D(uField, uv);
-  vec4 ros = sampleVascularField(p);
-  float front = creepFrontWorld(q, ros, 0.0, p);
-  float lip = smoothstep(-1.5, 16.0, front);
-  return lip * (0.65 + 1.35 * ros.b + 0.55 * ros.r + 0.60 * ros.a) + smoothstep(-1.8, 2.2, front) * ros.r * 0.55;
+  CreepRim rim = creepRim(uv, p, q);
+  vec4 ros = sampleVascularField(rim);
+  return tissueRelief(tissueBody(rim.front), ros, rootProfile(rim, ros.r, q.b));
 }
 
 vec3 rainReliefB(vec2 p) {
@@ -829,26 +934,27 @@ vec3 snowPatchesB(vec2 p) {
 
 const colorFragment = `
 vec4 q = texture2D(uField, vFieldUv);
-if (q.r < -54.0) discard;
+if (q.r <= -MAX_SCALLOP - TIP_LENGTH) discard;
+CreepRim rim = creepRim(vFieldUv, vTissueXZ, q);
+if (rim.front <= -TIP_LENGTH) discard;
 
-vec4 ros = sampleVascularField(vTissueXZ);
-vec2 cap = capillarySubNet(vTissueXZ);
-float frontWorld = creepFrontWorld(q, ros, cap.x, vTissueXZ);
-if (frontWorld <= -2.1) discard;
+vec4 ros = sampleVascularField(rim);
+float body = tissueBody(rim.front);
+float root = rootProfile(rim, ros.r, q.b);
+// A translucent collar carries each root out of the sheet. Cull the clear
+// fringe before it can write depth over the ground or the snow underneath.
+float film = smoothstep(-5.5, OPAQUE_DEPTH, rim.front + 2.6 * q.b * ros.g);
+float coverage = mix(film, 1.0, 0.72 * root);
+if (coverage < 0.012) discard;
 
-// Per-pixel 3D relief normal gradient across +/-1.4 world units (smooth curved veins & beveled flesh edge)
+vec2 cap = capillarySubNet(vTissueXZ) * body;
 float eps = 1.4;
-float hC = smoothstep(-1.5, 16.0, frontWorld) * (0.65 + 1.35 * ros.b + 0.55 * ros.r + 0.60 * ros.a)
-         + smoothstep(-1.8, 2.2, frontWorld) * ros.r * 0.55 + cap.x * 0.14;
+float hC = tissueRelief(body, ros, root) + cap.x * 0.14;
 float hX = pixelRelief(vTissueXZ + vec2(eps, 0.0), vFieldUv + vec2(eps / uWorldSpan.x, 0.0));
 float hZ = pixelRelief(vTissueXZ + vec2(0.0, eps), vFieldUv + vec2(0.0, eps / uWorldSpan.y));
 vMicroGrad = vec2((hC - hX) * 0.62, (hC - hZ) * 0.62);
 
-// Feeding strands & root tendrils directly follow Environment-03.3 bio.frag (index.mjs lines 200-209)
-float strands = clamp(0.21 * ros.g + 0.82 * ros.r + 0.25 * cap.x, 0.0, 1.0);
-float body = smoothstep(1.8, 20.5, frontWorld);
-float roots = smoothstep(0.10, 0.52, strands);
-float opacity = smoothstep(-2.1, 2.1, frontWorld) * mix(0.23 + 0.74 * roots, 0.994, body);
+float strands = mix(root, clamp(0.21 * ros.g + 0.82 * ros.r + 0.25 * cap.x, 0.0, 1.0), body);
 
 float grain = noiseC(vTissueXZ * 0.135);
 float salt = noiseC(vTissueXZ * 0.37);
@@ -860,11 +966,11 @@ float alive = 0.64 + 0.36 * vigor;
 vec3 meat = mix(vec3(0.113, 0.057, 0.121), vec3(0.269, 0.124, 0.215), clamp(0.36 * heightTex + 0.44 * grain + 0.20 * salt, 0.0, 1.0));
 vec3 cord = mix(vec3(0.188, 0.078, 0.162), vec3(0.372, 0.154, 0.256), 0.56 * strands + 0.22 * pulse);
 vec3 tissueColor = mix(meat, cord, strands * mix(0.88, 0.50, body));
-float vesicles = smoothstep(0.14, 0.78, ros.a);
+float vesicles = smoothstep(0.14, 0.78, ros.a) * body;
 tissueColor = mix(tissueColor, vec3(0.292, 0.108, 0.266) + vec3(0.102, 0.034, 0.060) * pulse, 0.46 * vesicles);
 tissueColor *= (0.91 + 0.09 * grain) * alive;
 
-vVeinGloss = clamp(strands * 0.62 + vesicles * 0.88 + (1.0 - body) * 0.28, 0.0, 1.0);
+vVeinGloss = clamp(strands * 0.62 + vesicles * 0.88 + (1.0 - body) * film * 0.28, 0.0, 1.0);
 
 if (uRain > 0.0) {
   float stream = pow(0.5 + 0.5 * sin(vTissueXZ.x * 0.16 + vTissueXZ.y * 0.13 - uTime * 4.9 + heightTex * 15.0), 7.0);
@@ -878,7 +984,7 @@ if (uSnow > 0.0) {
   vWetFilm = snow.z + 0.38 * snow.y;
 }
 diffuseColor.rgb = sRGBTransferEOTF(vec4(tissueColor, 1.0)).rgb;
-diffuseColor.a *= opacity;
+diffuseColor.a *= 0.994 * coverage;
 `
 
 const normalFragment = `

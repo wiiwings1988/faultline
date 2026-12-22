@@ -90,6 +90,9 @@ export function renderMainMenuView(ctx: UIPageContext): string {
         <div class="home-tactical-divider" aria-hidden="true"></div>
 
         <div class="home-tactical-grid" role="group" aria-label="主界面设置、环境与音频控制">
+          <button type="button" class="home-tactical-btn v19-btn" data-action="frontier" title="边境防线 · 首轮生产经营玩法原型">
+            <span>边境防线 · <b>经营原型</b></span>
+          </button>
           <button type="button" class="home-tactical-btn home-settings-btn v19-btn${ctx.state.settingsOpen ? ' active amber' : ''}" data-ui-cmd="toggle-settings" aria-expanded="${ctx.state.settingsOpen}" title="打开游戏设置：切换左手分区 (A) 与星际 II 标准 (B) 两套快捷键">
             <span>⚙ 游戏设置 · <b>${ctx.state.hotkeyPreset === 'standard' ? '星际 II 标准 (B)' : '左手分区 (A)'}</b></span>
           </button>

@@ -1,6 +1,8 @@
 # 《断层前线》地形、材质与天气要求
 
-更新于 2026-12-20。**相机已对齐《星际争霸》原版对战镜头设计：收紧水平 `XY` 平面地图边界钳制，并将垂直 `Z` 轴滚轮缩放锁定为 `1.00×–1.89×`（开局默认 `1.00×` 即实战最远视距，对应 SC2 `CameraData.xml` 的 `Distance 34.0 → 18.0` 五档比例与 SC1 约 `11.6` 格纵深，仅允许滚轮拉近特写、禁止拉远缩成微缩蚂蚁），同时保留纯着色器代码实现的零贴图兜底天空盒（`stage/skybox.mjs`）与白盒台地侧壁**；**训练场默认试玩地图已替换为 64×64 双人小地图地形 `ashes`（源自 `map/03-对战合集/2起点/BWMapDB/(2)Ashes to Ashes.scm`，4096×4096 世界单位，标注 `PLACEHOLDER_SC1`），保持三维坐标白盒呈现**；原 2560×1664 平地 `training` 基线保留供 `?test=1`、GM 切换与历史回放对账。本轮已构建，未跑测试。
+更新于 2026-12-22。GM 支持[在当前地图切换风貌](../src/presentation/stage/environment/README.md#在当前地图切换风貌)，保留[双区地貌测试](../src/presentation/stage/environment/README.md#双区地貌测试)供完整拼装看样。[动态菌毯边缘](../src/presentation/stage/environment/README.md#动态菌毯边缘)维持原验收范围。地貌工作从[原画到拼接的制作流程](maps/terrain-art/production/README.md)进入，按[资产清单](maps/terrain-art/README.md)的组号和款号维护。分组、试行评分和[丛林断崖概念稿](maps/terrain-art/jungle-01/README.md)待制作人判断。
+
+2026-12-20 的工程记录保留如下。**相机已对齐《星际争霸》原版对战镜头设计：收紧水平 `XY` 平面地图边界钳制，并将垂直 `Z` 轴滚轮缩放锁定为 `1.00×–1.89×`（开局默认 `1.00×` 即实战最远视距，对应 SC2 `CameraData.xml` 的 `Distance 34.0 → 18.0` 五档比例与 SC1 约 `11.6` 格纵深，仅允许滚轮拉近特写、禁止拉远缩成微缩蚂蚁），同时保留纯着色器代码实现的零贴图兜底天空盒（`stage/skybox.mjs`）与白盒台地侧壁**；**训练场默认试玩地图已替换为 64×64 双人小地图地形 `ashes`（源自 `map/03-对战合集/2起点/BWMapDB/(2)Ashes to Ashes.scm`，4096×4096 世界单位，标注 `PLACEHOLDER_SC1`），保持三维坐标白盒呈现**；原 2560×1664 平地 `training` 基线保留供 `?test=1`、GM 切换与历史回放对账。本轮已构建，未跑测试。
 
 此前工程阶段：地表、材质、天气、植被与菌毯已接入Three.js主工程，统一入口为根目录`StarCraft3.html`。默认训练白盒，右上GM默认收起，可切风貌和环境显隐。《断潮矿湾》首轮海岸地图已通过独立“新局”入口接入；最终smoke与完整verify通过，原环境/GM各29项、海岸40项通过。整体美术、4玩家独立经济与复杂交火仍待验收。
 
@@ -10,10 +12,34 @@
 
 ### 主工程接入现状
 
-- 依最新`AGENTS.md`与`docs/Training-Architecture.md`第3.1节落地；2D版本不参与运行、构建或回退。统一试玩入口为根目录`StarCraft3.html`（相对链接到正式构建），默认训练白盒，右上GM面板默认收起，可切矿区地表/天气/菌毯。`StarCraft3.html?scene=terrain&weather=snow&creep=1`为同一根入口的组合看样选项。
+- 2026-12-22 [对战大厅 05](../src/presentation/ui/README.md#对战大厅-05) 接入等比地形雷达与席位起点预排。仅处理局外预览，未修改地图布局、天气、通行或经济规则。
+
+- 2026-12-22 制作人要求扩查其他地图。修正斜桥两端、坡肩贴合、岸壁误刷水纹、斜崖折角、设备和岸边植被接地，以及长桥的镜头裁剪。地图库 2,463 条记录完成数据扫描，31 张导入地图和 5 个内置场景在主入口实机抽查。111 条记录未通过原有出生区校验。见[扫描记录与限制](maps/terrain-art/atlas-01/Terrain-Sweep.md)。
+
+- 2026-12-22 制作人截图中，灰烬之地切换丛林后，石拱下方的斜崖出现长条拉伸。八类图集风貌的岩壁和碎岩改为按岩面朝向混合三轴投影，保持原图分区、地表高度及装饰位置。[近景与常规视距实机对照](../.work/cliff-uv/石拱岩壁实机对照.jpg)。
+
+- 2026-12-22 根据制作人反馈修复装饰穿岩及塑料感。原图按实际墙面与坡口安装，手动风貌在原有阻挡区内为底座让出空间，切回后恢复岩面、附属物与积雪。更新三个模型包的分区材质与接地遮蔽。主入口复查范围见[装饰实机记录](maps/terrain-art/atlas-01/Prop-Review.md)。
+
+- 2026-12-22 制作人反馈雪地厚度和脚印退步、装饰喷气呈白块，发起冰雪与喷气专项。晴天原图积雪按实际分区留痕，降雪叠加后仍能读出脚印和双履带。GM「新增积雪」只控制天气覆盖。机房排气与孢子改用稳定的软边裁切。见[冰雪对照](../.work/snow-audit/雪地实机对照.jpg)和[喷气对照](../.work/snow-audit/喷气实机对照.jpg)。
+
+- 2026-12-22 按制作人要求从主入口实测八种风貌各一图，对照原始地块、静态环境精灵和装饰位置。修复 GM 初始化顺序、重复模型、半格错位、区域过渡与装饰下的多余岩包，重做斜桥定位和坡口收边。八图专项范围与限制见[复核记录](maps/terrain-art/atlas-01/Eight-Map-Review.md)。
+
+- 2026-12-22 制作人要求进入对局自动匹配原图、各区域按原图分配材质与装饰，并保留 GM 手动切换。普通对局的默认选项改为[跟随原图](../src/presentation/stage/environment/README.md#跟随原图)，取代旧版灰烬之地默认白盒的说明。GM 可选白盒、手动风貌或切回原图。工业道路仍只在双区样场工业区使用。
+
+- 2026-12-22 制作人要求继续完成尚未实装的地貌。[战场位置表](maps/terrain-art/atlas-01/Placement.md)已给 36 款地表、32 款过渡、141 款装饰登记实际使用方案。普通图新增「丛林·雨林遗址」，按现有地形布置自然交界和遗迹。双区测试的工业区保留原厂墙并增加三套厂区组合。图鉴「本图可定位」读取当前地图的已摆放实例，连续的地表与水面材质不单列坐标。
+
+- 2026-12-22 制作人要求装饰偶尔小幅活动。[装饰物动作](../src/presentation/stage/environment/README.md#装饰物动作)已接入场景风貌和 GM 地貌图鉴。光伏板沿横轴转动，菌球按株轻颤并喷出孢子。按机构扩展至雷达、风机、吊具、齿轮、排气口、发光件和其他植群。石块、骨骸与设备底座保持静止。
+
+- 2026-12-22 [地貌首件库 01](maps/terrain-art/atlas-01/README.md)按 [94 组正式目录](maps/terrain-art/production/catalog.json)交付 209 款首件。GM → 地貌图鉴提供单件转面和灰模对照。图册封面为概念方向，后附八类实际模型的离线试拼。分数和制作人结论均未代填。
+
+- 依最新`AGENTS.md`与`docs/Training-Architecture.md`第3.1节落地；2D版本不参与运行、构建或回退。统一试玩入口为根目录`StarCraft3.html`（相对链接到正式构建），普通开局跟随原图，右上GM面板默认收起，可切矿区地表/天气/菌毯。`StarCraft3.html?scene=terrain&weather=snow&creep=1`为同一根入口的组合看样选项。
 - 单一Three.js场景、40.1°正交相机、照明、阴影、20Hz快照时间和探索历史。舞台保有白盒与深度通道，环境组件仅消费玩家可见数据；加载失败释放自有资源并保留白盒。
 - 岩土/分层岩脊/雪迹、出生历史风响应、草旗回摆、世界体积沙墙及组织融雪分别组件化。资源及可重建源已入库；不把旧演练HTML或坐标换算作为主工程依赖。机动/菌毯规则数值没有接入本轮。
-- 旧平地训练与断潮矿湾保持 2560×1664 和平地行军面；新默认训练场 `ashes` 采用 4096×4096（64×64 格）双主矿与中央高台坡口地形并默认保持坐标白盒；风暴矿脊采用 8192×8192 世界范围和可走坡道。四张内置地图共用主入口。
+- 旧平地训练与断潮矿湾保持 2560×1664 和平地行军面。默认训练场 `ashes` 采用 4096×4096（64×64 格）双主矿与中央高台坡口地形，默认使用原图的熔岩地貌。风暴矿脊采用 8192×8192 世界范围和可走坡道。
+- 普通地图上，GM → 场景风貌可选择荒原、太空平台、室内设施、熔岩、丛林、沙漠、冰原、暮光及工业风纹地表。选择会直接改变当前地表与装饰，不重开、不移动镜头、不改通行建造或视野。原地表和白盒选项均可取消。定位按钮独立，点击后拉近并暂隐地形迷雾，点「返回原视角」恢复。原地图没有合适阻挡时，保留开阔通路，不强放整棵树或井口。
+- 上方「地貌测试」里的「进入双区测试（新局）」保留完整树岩三段拼装与下沉井组合。已在 `lab` 时，下拉选择仍在同局切到正式地貌并定位对应区域。
+- 丛林下按地形高差装配主根、侧根和两侧岩层，暖黄绿树冠与冷绿草地分开调色。仅在独立双区样场的工业区铺设车道与检修门槛。普通地图一律不铺路，保留建筑原底座、风纹、厂墙与设备井，矿区没有额外方格板。两者均保持原有地图与对局规则，具体见[组件说明](../src/presentation/stage/environment/README.md#在当前地图切换风貌)。
+- 4096×4096 测试图同局容纳丛林和工业区，两个区域都由己方工人提供视野。单独定位、切风貌、装饰或天气不重开。未替换大厅地图、默认白盒或本地导入地图。
 - 实现说明见[环境组件README](../src/presentation/stage/environment/README.md)，本轮证据见[交付记录](../src/presentation/stage/environment/INTEGRATION.md)。以下旧演练版本记录保留各自的技术事实，不再代表主工程运行栈。
 
 - 项目是原创太空矿区题材网页 RTS，暂名《断层前线》。制作人分步看画面、讨论体验和取舍；默认回复按渐进式披露，详细材料留在文档中。
@@ -150,12 +176,15 @@
 
 以下不是冻结要求，也不能由执行者自行扩展成已确认规则。
 
+- **地貌美术积累**。制作人希望扩展现有地图可用的地形地貌美术。首组[丛林断崖](maps/terrain-art/jungle-01/README.md)提议先做直崖、凸角和坡口，再用盘根与不同水岸区分地点。选题、造型和先后顺序待讨论，沿用 03.3 品质基线。
 - **雪落菌毯的具体过程**：助手提议“落住—边缘湿透/化薄—白芯缩小—湿润组织显露—少量融水进入沟槽”，薄雪可暂挂、根须边缘覆盖原积雪。Environment-03 已做错峰附着、暂留、渐薄、湿膜显露的视觉原型；秒数、覆盖量、融水路径和形态仍未成为制作人冻结要求。
 - **雨落菌毯的具体过程**：助手提议凸起脉络湿亮、沟槽汇流、雨滴引起轻微组织颤动；目前仍需在完整战场中看效果。普通岩面与土面应分别讨论积水、吸水变暗和溅泥，不能混成同一种表面。
 - **敌方与积雪覆盖的适用范围**：已确认不新增敌方菌毯减益、菌毯覆盖雪并取消雪地减速。此前“覆盖后所有地面单位均免该积雪减速”是助手提出的解释，没有得到单独明确回答；不能伪称已逐项定案，也不能据此添加敌方专属隐形雪地惩罚。
 - **数值仅为起测建议**：暴雨最多 -1%、积雪最多 -2%、沙尘最多 -1%、空军顺/逆风 ±1%、耐受单位影响减半、环境额外修正封顶 3%、单位耐受差距约 1 个百分点。用户确认的是“先集中在机动上”，未逐项确认这些数字、加算/乘算、阈值或单位名单。
 - **微小机动差异仍有平衡风险**：重点检查近速单位的追击、撤退、持续风筝，以及原有菌毯加速与免雪地减速的叠加。百分比小不等于已经平衡。
 - **战略与地图机制**：主桥、侧路、浅滩、工程搭桥、旧泵站改水位，以及天气战略窗口、中立目标按各自讨论稿处理。不能从已有水面或天气渲染推断机制已接入。
+- **Frontier Defense 能源与天气**（2026-12-21）：制作人认可新模式的能源产业与现有天气系统结合。以可预告的日照及全局风势影响风光发电，结合地热、储能、燃料补峰，形成工业增产及战备窗口的方向待深化。具体候选见 [能源产业与天气窗口](gameplay/frontier-defense/Energy-Weather.md)。这是 Frontier Defense 的玩法讨论，现有经典对战环境配置和天气表现仍按已记录的工程状态与验收边界维护。
+- **Frontier Defense A0 经营场地**（2026-12-21）：制作人要求经营占位原型使用正式 RTS 视角。第二版在现有风暴矿脊地表中选用 1024×768 的平坦可经营子区域（世界原点4832、6176），复用 Stage、实际正交相机、环境及地表高度查询；经营规则同步使用现有地形的建造与通行查询。原图及原对战规则未因该选址而改动，玩法说明与待验收见 [A0 原型记录](gameplay/frontier-defense/A0-Prototype-Delivery.md)。
 
 ## 5. 当前技术栈与源码归属
 
@@ -178,6 +207,7 @@
 
 | 能力 | 主要源码 | 已有实现 |
 | --- | --- | --- |
+| 整局动态菌毯 | [live-creep.mjs](../src/presentation/stage/environment/creep/live-creep.mjs)、[bio-rosette.mjs](../src/presentation/stage/environment/creep/bio-rosette.mjs) | 按玩家快照生成距离场。连续膜边控制厚度与投影，菌源脉络在膜边接出渐细的短根须，补空纹理只在膜内生效 |
 | 构建总入口 | [`weather.mjs`](../tmp/hud-sketch/operations2/weather.mjs) | 读取 `out/Faultline-Command-v19.html`，装入雪、岸草、沙、菌毯，生成 `out/Faultline-Weather-02.html`；断言不含极光 |
 | 地形 | [`lib/art/basin.js`](../tmp/hud-sketch/operations2/lib/art/basin.js) | 不规则台地、岩壁、前缘岸线和低位水体；不等于 Basin-View 的双高台地图 |
 | 整局履带历史 | [snow-state.ts](../src/presentation/stage/environment/terrain/snow-state.ts) | SCV 01B 从舞台接收履带接地带与朝向，按平移和转动弧长同步采样。风暴矿脊分块与常规雪面共用，详见[雪地接触](../src/presentation/stage/environment/README.md#雪地接触) |
@@ -225,6 +255,32 @@ node test/browser.mjs
 
 | 内容 | 实现状态 | 已有证据/本轮复查 | 尚未证明 |
 | --- | --- | --- | --- |
+| [大厅地图预览](../src/presentation/ui/pages/versus-lobby/tactical.mjs) | 地形、资源、出生点按同一比例绘制，常驻图与放大图共用布局 | 独立样片 05 获认可，主工程已构建 | 矩形地图、宽窄窗口与多席位预演待实测。预排不代表多人对局 |
+| [岩壁、坡道与水岸](maps/terrain-art/atlas-01/Terrain-Sweep.md) | 桥体按实长展开，桥端避开高台，坡肩按地面三角形贴合，水纹留在真实水面，装饰按坡面与相邻空间适配 | 1,273 张含桥坡装饰的地图完成 10,575 个锚点的几何复查。主入口进图记录和[实机对照](../.work/terrain-sweep/岩壁坡道水岸实机对照.jpg)分列 | 未逐图实机、逐兵种穿行或测帧耗。布局不合格的地图仍不能开局 |
+| [陡壁纹理](../src/presentation/stage/environment/atlas-materials.mjs) | 颜色、法线、表面属性按同一组三轴权重采样。保留页岩自带的层理 | 主入口在灰烬之地石拱处复现并同机位复查，含晴雨、远近、平移和八类手动风貌。另看八张原图和三个内置场景 | 未遍历全部地图和设备，未做帧耗对比 |
+| [装饰接地与材质](maps/terrain-art/atlas-01/Prop-Review.md) | 原图壁挂与坡面贴合、手动地标避让和恢复、172 款分区材质改版 | 主入口八图、四张内置图手动切换、三张导入图原位往返、晴雨雪和 GM 单件抽查 | 背板有意嵌墙，部分高位构件外挑。未逐图逐件、全动作或性能验收 |
+| [雪地接触与厚度](../src/presentation/stage/environment/README.md#雪地接触) | 常年雪和天气积雪分别处理。按鞋底交替承重及履带形状记录痕迹，恢复压实凹槽与两侧积雪 | 主入口 Chrome 打开 Avant Garde II，用火蝠和 SCV 在同一路段行进。固定第 1,066 步对照 0%、25%、100%、150%，停雪 5 秒留痕，恢复满强度降雪 14.5 秒后原迹回填。另看训练矿区、海岸、风暴矿脊及灰烬之地的手动冰原和原地表。37 项冰雪专项通过 | 行军面用雪面法线与压实色表现厚度，不改通行高度。未做长局性能或全图逐一验收 |
+| [装饰喷气和孢子](../src/presentation/stage/environment/decoration-particles.mjs) | 消除大角度写入浮点缓冲导致的方形轮廓。雾团旋转与边缘裁切分离 | 初版与修正版同机位对照。战场 6.75 秒复看机房双排气口，图鉴重播 D32-01、D32-02、D37-01、D37-03、D16-03、D11-03。已见柔边蒸气和分散的发光孢子 | 未覆盖全部设备和图形驱动 |
+| [菌毯覆盖出生点停机坪](../src/presentation/stage/environment/README.md#动态菌毯边缘) | 实厚菌毯覆盖的踏板与侧挡块按像素裁切，保留单位压痕和未覆盖的金属表面 | 制作人截图中的板缝、黄条及两侧挡块与作业盘几何吻合。主工程 `npm run build` 通过 | 未运行测试。工蜂交矿、菌毯退去和 GM 显隐后的实机表现待验 |
+| [八种地貌原图对照](maps/terrain-art/atlas-01/Eight-Map-Review.md) | 逐格优先匹配原始数字表，装饰对齐原占地，水域与通行冲突时以规则层为准 | 八张地图均在主入口打开。原图 859 个装饰位置，按铺装限制排除 53 处，实机登记 806 处，坐标相符。175,550 个能独立判断归属的过渡小格中 710 个保留实际水岸，非岸线差异为零 | 使用项目原创形体与材质。未逐图验收其余地图、未跑全量回归或性能测试 |
+| [原图风貌与区域装饰](maps/terrain-art/atlas-01/地图风貌关联.csv) | 8 类地貌按 ERA、MTXM 及装饰记录匹配自有美术，按地图原坐标放置。内置灰烬之地使用同源数据，其他自制地图沿用各自场景 | `npm run build:maps` 重建 2,463 个可读文件。49,884,160 格中 48,814,508 格直接匹配，登记 498,867 处去重装饰位置。4 张图有 43 条无法识别的装饰记录。按普通图不铺工业道路的要求另略过 43,163 处铺装相关件。主入口构建成功 | 原目录中 807 个不兼容文件未纳入。统计按可读文件计算，未逐图开局。未运行游戏测试，图面过渡、模型贴地、视野、GM 往返与性能待验 |
+| [首件库战场接入](maps/terrain-art/atlas-01/Placement.md) | [自然过渡](../src/presentation/stage/environment/atlas-margins.mjs)按真实岸线、坡口和干地起伏选段。[石构遗迹](../src/presentation/stage/environment/atlas-ruins.mjs)与[工业设施](../src/presentation/stage/environment/industrial-assemblies.mjs)仅使用原有阻挡区域 | `node tools/art/environment/atlas/catalog.mjs` 生成 209 款适用范围和组合登记，`npm run build` 成功。原版盘根抱石和工业干道仍可选 | 工程接入不代表每张地图都有所有款式。未运行游戏测试，实际落位、接地和穿插、光照、性能、图鉴定位及切换待制作人发起验收 |
+| [装饰物动作与粒子](../src/presentation/stage/environment/decoration-motion.mjs) | 首件库 52 款含 70 个运动节点、87 个发光节点、79 个发射点。战场按位置错开动作并共享风场。图鉴可独立重播和显示原姿 | [动件清单](maps/terrain-art/atlas-01/manifest.json)、[制作卡](maps/terrain-art/cards/D16-03/02.md)和[生产记录](maps/terrain-art/atlas-01/生产记录.xlsx)已更新，`npm run build` 成功 | 本轮未进游戏、未跑测试。幅度、频率、支点接触、喷口方向、遮挡、图鉴交互及密集场景性能待实机验收 |
+| [地貌首件库 01](maps/terrain-art/atlas-01/README.md) | 36 款材质、32 款过渡、141 款装饰。场景风貌新增七种，沿用原有丛林与工业风纹。图鉴全库按需读取 | Blender 离线组图、同机位灰模、八类组合、制作卡和清单。执行 `npm run build` 成功 | 新版游戏画面、图鉴交互、遮挡、天气与性能待制作人发起验收。离线样件未逐款定稿 |
+| GM「场景风貌」同图切换（前版） | [GM 场景控制](../src/presentation/stage/environment-controls.mjs)与[原图布置](../src/presentation/stage/environment/map-themes.mjs)按需加载战场版。落位只读取地图公开数据 | 本次专项从根入口以 Chromium 在风暴矿脊与灰烬之地推进到第 42 步，同快照对照丛林、工业和原地表，检查镜头、选择、编队、地形迷雾及定位后返回。普通时钟风暴矿脊依次为 00:04、00:05、00:06。图和记录见 `.work/terrain-scenes/take-*` | 未逐张验收导入图、复杂交战和性能 |
+| 地貌第二次局内调整 | [陡崖落根](../src/presentation/stage/environment/rooted-cliff.mjs)按上、下层落差装配根系和岩层 | 灰烬之地复看制作人截图所示崖段和相邻地表。原全图路网已按后续决定撤下 | 其他导入图与大范围地貌密度待验 |
+| 工业铺装范围 | [普通地图](../src/presentation/stage/environment/map-themes.mjs)仅挂载工业设施和风纹地表。[双区样场](../src/presentation/stage/environment/terrain-lab.mjs)单独装配干道、厂墙收边和井口踏板 | 根入口 Chromium 查看四张内置普通图及风暴矿脊全图，复看样场两处厂门、车道与井边。工作区记录在 `.work/terrain-scenes/` 下的 `plain-*`、`unpaved-wild-*`、`kerb-live-*` 和 `kerb-lab-*` | 未逐张验收本地导入图 |
+| [双区地貌测试](../src/presentation/stage/environment/README.md#双区地貌测试) | GM 独立新局，同局定位、近景、白盒、装饰、天气与三种照明。共用正式投兵、建造、战斗与玩家视野 | 从主入口进入，实际查看丛林与工业区。对照 `.work/terrain-scenes/before-*` 与 `sample-*`，降低岩脚通路草穗密度，处理两端收口 | 远景崖段与原有岩土的色差、风动、多人交火和性能待验 |
+| [工业基地干道 01](maps/terrain-art/sets/industrial-corridor/01/README.md) | 原创装甲车道、格栅、风纹、厂墙与下沉设备井。厂墙和井口在测试图禁行、禁建 | [战场版](../tools/art/environment/terrain-lab/road/README.md) 9 组网格，106,468 个三角面 | 浅色沉积物属性未确定。井边绕行、建筑落位与地面交界待验 |
+| [盘根抱石 03](maps/terrain-art/cards/D52-02/03.md) | 主根、偏冠、地被与左右崖段共同接入高台，枝冠使用舞台风场 | [战场版](../tools/art/environment/terrain-lab/tree/README.md) 13 个部件，85,686 个三角面 | 崖面接缝、树冠遮挡、风动、上坡与通行待验 |
+| [盘根抱石 D52-02 形体与材质 02](maps/terrain-art/cards/D52-02/02.md) | 调整主根弧度和低位分叉，细须单独制作，烘焙树皮、岩壁与细须贴图 | [同机位对照](maps/terrain-art/cards/D52-02/material-02/README.md)保留新旧独根、灰模、中性光材质和侧光干湿图。已导出 Blender 与 GLB | 本版只做离线看样，未定稿。未完成战场减面、相邻地表拼接、游戏天气联动与局内验收 |
+| [盘根抱石 D52-02 首件灰模](maps/terrain-art/cards/D52-02/gray-01/README.md) | Blender 独立岩壁和盘根，GLB 双物件，正交多视、同机位拆装、左右网格折剖 | 主分叉露出岩层，两支剖面保留上下空隙，短趾抬起。仅观察离线造型和局部接触 | 待制作人看样。未定型、减至战场预算、完成贴图或接入游戏。与相邻崖壁和实际通路尚未核对 |
+| [动态菌毯边缘](../StarCraft3.html) | 膜边渐薄贴地，收短外露根须，半透明边缘不投射实心阴影 | 据制作人白盒截图调整，主工程 `npm run build` 通过 | 未跑测试。白盒同机位的边缘观感、生长与退化时的连续性、多菌源交界和性能待实机验收 |
+| [盘根抱石 D52-02 原画拆分](maps/terrain-art/cards/D52-02/art-01/README.md) | 组合、分色、去根裸岩、独根、三视、侧剖、干湿材质，另补同尺度定位和底视 | [图册](maps/terrain-art/cards/D52-02/art-01/盘根抱石-原画拆分与建模交接.pdf)逐项说明判断。前后比例冲突按定位图提案解决，可供灰模放样 | 未定真实地块尺寸、接口和根脚接触深度。未建模、未试拼、未做实机验收 |
+| [地貌制作 v0.2](maps/terrain-art/production/README.md) | 94 组按 12 种建议做法建卡，按原画拆件、灰模、分层材质和两次试拼逐步评价 | [坡口分件与断面](maps/terrain-art/cards/E03-04/01.md)按风暴矿脊参数放样，[根抱石](maps/terrain-art/cards/D52-02/01.md)说明补图与装配 | 纸面提案。未补正式原画，未建模、试拼、入局或测试，名义切口宽度不等于通行净宽 |
+| [地貌排期与评审 v0.1](maps/terrain-art/production/Handoff.md) | 209 款候选目录、建卡脚本、[评审模板](maps/terrain-art/production/地貌生产与评审模板.xlsx)及[评分规则](maps/terrain-art/production/Review.md) | 已用建卡脚本整理[坡口纸面示例](maps/terrain-art/cards/E03-04/01.md)，表格已在副本核对计算和判定 | 评分参数未用实机样本校准，未在 Excel 客户端实测，未产生游戏验收结论 |
+| [地貌美术资产清单](maps/terrain-art/README.md) | 统计 83 项基础地形、75 项过渡和 1,215 项可匹配的装饰编号组合，另查 9 个补充精灵 | 读取 2,463 个地图文件，按 2,102 种布局统计覆盖范围。建议按 94 组、209 款估算 | 807 个不兼容文件未计入，6 个无名图块和 19 个未匹配编号未定款。制作量和复用性待美术核实 |
+| [丛林断崖 01](maps/terrain-art/jungle-01/README.md) | [战场构图](maps/terrain-art/jungle-01/battlefield.png)与[六处地貌拆件](maps/terrain-art/jungle-01/parts.png)均为静态概念图 | 对照 03.3 存档晴天帧和地形源码。原图标为丛林的布局占 741 / 2,102 | 未制作三维资产或接入游戏，坡口与水岸辨识度待实机确认 |
 | [纯代码兜底天空盒与相机三轴限位](../src/presentation/stage/skybox.mjs) | 零新增贴图、零 `PMREM`/渲染目标，全部用 GLSL 代码实现远平面星穹大气兜底；`FieldCamera` 收紧水平 `XY` 视口不越出 `[0, W] × [0, H]`（`coastal` 保留 160 海面外缘），垂直 `Z` 轴滚轮缩放对齐 SC2 `CameraData.xml`（`Distance 34 → 18`）锁定为 `1.00×–1.89×`（默认 `1.00×` 即实战最远高度，不再允许向下缩小，仅 GM「地形总览」进入观察者全图视角）；白盒四边保留立体台地侧壁 | 依赖边界核查与主工程 `npm run build` 构建通过 | 未运行测试，未做不同分辨率/天气切换下的实机画面与性能验收 |
 | [双人白盒训练场 `ashes`](../StarCraft3.html?map=ashes&scene=whitebox) | 从 `map/03-对战合集/2起点/BWMapDB/(2)Ashes to Ashes.scm`（64×64，SHA-256 `e4a98edb…`）离线解码高低地、双坡口、39 矿点与 8 气泉为 `PLACEHOLDER_SC1` 纯值地形；作为主界面「快速训练」与「对战大厅」默认地图并保持 `whitebox` 坐标白盒（SC2 模式下隐藏气泉占位圆柱以避免遮挡真实气泉模型），旧 2560×1664 平地 `training` 保留 | 66,049 个采样顶点与原图零误差核对，主工程 `npm run build` 构建通过（`a2775ed6…`） | 未运行测试，未做实机全图行军、三族扩建、越崖与性能验收 |
 | [死神 01X](units/sc2_reaper/README.md#motion-transitions) 越崖短飞 | 合法单层崖壁才可触发。按实际跨度与移速确定进度，收翼落地，仍按地面受击 | 主工程构建成功 | 不同跨度、坡面过渡和中途变速未实机复核 |
@@ -283,6 +339,33 @@ node test/browser.mjs
 
 | 日期 | 变更 | 依据与限制 |
 | --- | --- | --- |
+| 2026-12-22 | 对战大厅更换为三族指挥空间，保留地图库、下载和本地导入 | 制作人选定 05 版并要求界面等比，未更改局内规则。未运行本轮实机测试 |
+| 2026-12-22 | 跨图复查并修正桥侧、坡口、水线和装饰穿插。按制作人额外授权修正机枪兵和掠夺者共享动作模块的命名导入导出 | [本地扫描表](../.work/terrain-sweep/地图扫描记录.csv)及[原布局未通过项](../.work/terrain-sweep/布局未通过清单.csv)。主入口构建及专项加载完成，保留原地图和模拟规则 |
+| 2026-12-22 | 修正斜向投影与陡壁接近平行时的岩纹拉伸。低权重方向停止采样，保留地面与水域的原有纹理方向 | 主入口构建完成。灰烬之地丛林石拱 X 3096、Z 3032，[手动风貌](../.work/cliff-uv/final/)和[跟随原图](../.work/cliff-uv/source/)分别复看。回切后固定画幅内与原风貌一致 |
+| 2026-12-22 | 修复设备被旧岩石穿出、风口和门框被坡面吞没、连续换风貌残留压低岩面的情况。重制自然、设施及过渡件的材质，保留原图定位和对局规则 | 制作人指定原图与手动风貌专项。主入口构建完成，[同机位对照](../.work/prop-fit/装饰物实机对照.jpg)。未进行全库美术评审 |
+| 2026-12-22 | 修复冰原晴天缺印、白底积雪压痕不清、车辆接触和装饰喷气方块。回归中发现原地瞄准误留辙、单履带窄雪带漏印、单位离场残留即时压痕，均已修复并复测 | 主版本构建成功。专项记录位于 `.work/snow-audit/`、`.work/fx-vapor/`。仅执行制作人指定专项，未运行整局全量回归 |
+| 2026-12-22 | 制作人反馈孵化场前出现灰块。[动态菌毯](../src/presentation/stage/environment/creep/live-creep.mjs)与高低地、海岸地图的停机坪共用覆盖轮廓，解决受压处踏板穿出问题 | 只调整停机坪绘制。保留工蜂接地、菌毯生长与采矿规则。主入口已构建，未实机验收 |
+| 2026-12-22 | 八图实机发现原装饰编号误配、半格重复、残片生成整件、过渡误判及禁行区隆起。已修正并重建分包、主版本及[逐图关联表](maps/terrain-art/atlas-01/地图风貌关联.csv) | 地图库 2,463 个可读文件按新口径登记 314,036 个装饰位置，取代旧记录中的 498,867。另有 43 条未知，按普通图铺装限制略过 21,544 处。室内 RPG 的第 6 个副基地在导入时南移 18 世界单位，不改源文件。实机仅限[八图样本](maps/terrain-art/atlas-01/Eight-Map-Review.md) |
+| 2026-12-22 | 根据制作人指令贯通地图库、本地导入和开局地表。分包补存装饰锚点，修正地图分块解压。新增[数字映射表](../tools/art/environment/map-logic/README.md)和 GM「跟随原图」。同一风貌的手动与原图布置分别缓存 | 复用本项目原创材质、模型和动作。同类编号可以共用一款，未知记录留空。保留通行、高度、资源、生产和战斗数据。本轮只进行资产生产与主版本构建，未实机测试 |
+| 2026-12-22 | 补齐首件库在战场中的使用方案。增加雨林遗址、湿泥与静水、沉积砂、岸线和坡肩、厂区同局切换与图鉴实物定位。原厂墙可切换为货运检修站、光伏中继站或深井机房 | 见[组合目录](maps/terrain-art/sets/catalog.json)与[主工程使用说明](../src/presentation/stage/environment/README.md#在当前地图切换风貌)。未改变导航和建造，工业铺装仍限双区工业区。主版本构建成功，未实机验收 |
+| 2026-12-22 | 依制作人提出的太阳能板转动、蘑菇抖动和喷孢子要求，重导自然与结构装饰包，接入[动作与定位](../src/presentation/stage/environment/README.md#装饰物动作)及[粒子](../src/presentation/stage/environment/decoration-particles.mjs)。工业厂墙复用三个屋顶排气点 | 保留原姿和旧卡，另列 52 款 v02 制作卡。地标仍使用原阻挡区。普通地图不铺路。主入口已构建，未发起实机与回归测试 |
+| 2026-12-22 | 按制作人要求补齐剩余地貌。新增[七种场景风貌与地貌图鉴](../src/presentation/stage/environment/README.md#在当前地图切换风貌)，以[重建工具](../tools/art/environment/atlas/README.md)生成首件、图册、生产记录与 GM 款号。D52-02 复用既有中央件 | 本次只做艺术资产生产与整局构建，未跑游戏测试。保留普通地图不铺路的决定，不修改地图规则、兵种或经济。单件入库不表示 2,463 张地图已逐图替换或验收 |
+| 2026-12-22 | 制作人明确普通地图一律不铺设工业道路，铺装只保留在独立双区样场的工业区。移除普通地图的方格铺装与自动道路生成，样场厂墙收边贴合切角轮廓，两处门槛和检修井接主路 | 替代下方道路跨基地接续方案。并行资源到位后 `npm run build` 成功并在主入口完成指定看图。只改地貌表现，保留矿位、行军与建造规则 |
+| 2026-12-22 | 制作人指出丛林树冠与草地颜色接近、岩壁接缝和工业断路，并补充灰烬之地实景。调整冠层与地被明度和色相，沿崖顶和下层边界落根，补横向根系与相邻岩段。连接工业道路并修正急弯内沿折回 | `npm run build` 完成。主入口专项截图与普通时钟记录在 `.work/terrain-scenes/take-*`。工程侧已复看，待制作人审美判断。未运行全量回归 |
+| 2026-12-22 | 实时看图发现直接带地图参数启动时，预载阶段在帧时钟初始化前写入变量，渲染循环未启动。将 `src/main.ts` 的时钟初始化提前至选择启动方式之前 | `npm run build` 完成。主入口普通时钟风暴矿脊无电脑快速训练复看，切换期间时钟继续前进。原错误保存在 `.work/terrain-scenes/play-errors.json`，复看记录在 `live.log` 和 `live-errors.json` |
+| 2026-12-22 | 制作人要求保留当前地图并实看两套地貌。改用同局材质、地标和道路，另设可返回的定位按钮。风暴矿脊按主矿前沿与坡道弯折铺装 | 取代前一版下拉框跨图入口。风暴矿脊与灰烬之地完成指定看图和固定步前后状态对照。保留测试场的独立新局，未发起统一回归 |
+| 2026-12-21 | 按制作人要求，将「丛林·盘根抱石」「工业·基地干道」加入 GM「场景风貌」下拉框。保留上方「地貌测试」快捷入口与对照工具，见[操作说明](../src/presentation/stage/environment/README.md#双区地貌测试) | 跨图须点击所选区域的新局按钮。双区图内直接切正式地貌并定位。已构建，未运行测试 |
+| 2026-12-21 | 制作人同意在主工程开工。新增 GM 地貌测试，地图公共数据见 `src/domain/shared.ts`，战场版见 `assets/environment/terrain-lab/01/`，组装与看样见[环境组件](../src/presentation/stage/environment/README.md#双区地貌测试) | 同图双区、两处守位工人与测试图落位均为本次实施方案。已构建，未运行测试，未判定实机通过或变更既有美术基线 |
+| 2026-12-21 | 制作人提供二代对局截图并要求加入此类地貌。新增[工业基地干道](maps/terrain-art/sets/industrial-corridor/01/README.md)，按原有款号关联[组合目录](maps/terrain-art/sets/catalog.json) | 只参考地貌结构，未引用截图作贴图、未改变一代地图统计。离线出图，未构建或测试游戏 |
+| 2026-12-21 | 制作人表示第二版“ok，可以，继续”，沿用该版根系与材质方向，继续[第二次试拼](maps/terrain-art/cards/D52-02/assembly-03/README.md) | [重建源码](../tools/art/environment/d52-02/03/README.md)。新造型待看样，未构建或测试游戏 |
+| 2026-12-21 | 制作人要求树根形体先靠近原画，再上材质看效果。[第二版](maps/terrain-art/cards/D52-02/02.md)保留第一版岩体，调整主根和侧根，细须可独立隐藏 | [制作源与重建方式](../tools/art/environment/d52-02/02/README.md)。干湿为离线材质差异，未改游戏、未构建试玩、未跑游戏测试 |
+| 2026-12-21 | 由[原画交接](maps/terrain-art/cards/D52-02/art-01/README.md)继续至[首轮灰模试拼](maps/terrain-art/cards/D52-02/gray-01/README.md)。改用连续岩床，调整右支根和左脚后方岩舌 | [建模源与重建方法](../tools/art/environment/d52-02/01/README.md)。只有两件独立灰模和离线观察，未改游戏运行时，未构建或测试游戏 |
+| 2026-12-21 | 依据制作人反馈调整[动态菌毯边缘](../src/presentation/stage/environment/README.md#动态菌毯边缘)。截图中浅色地面上有交叉黑线，移除补空脉络和毛细网对外轮廓的影响，保留接在膜边的短根须 | 只改主工程表现，覆盖、蔓延、建造和移动规则不变。已构建，未测试或看样 |
+| 2026-12-21 | 制作人指定盘根抱石作为原画制作与拆件示例。[制作卡](maps/terrain-art/cards/D52-02/01.md)补记每步应出图件、可交付范围与退回条件 | 本轮仅完成原画和纸面审阅。图中落脚点和后趾抬起是建议，不代表实测或制作人定稿。未构建、未测试游戏 |
+| 2026-12-21 | 制作人纠正重点为原画、拆分建模、材质调整和拼接。将[美术制作工序](maps/terrain-art/production/README.md)放在入口，更新制作卡和分组提示 | 先判断是否需要独立模型，再做灰模和材质两次试拼。原排期表保留在交接说明。仅做文档、示意图和建卡工具，未更新或测试游戏 |
+| 2026-12-21 | 制作人要求建立标准化生产管线和评价体系。新增[七阶段交接](maps/terrain-art/production/Handoff.md)与[五维评价](maps/terrain-art/production/Review.md) | 试行参数用于排期、送审与返工，未改既有验收基线或 CI。未构建游戏、未运行游戏测试 |
+| 2026-12-21 | 制作人要求逐项列出基础地形并评估树木、岩石等装饰的复用。新增[分组及覆盖范围](maps/terrain-art/README.md) | 仅统计与估算。新制和参考改造均按建议记录。未制作运行资产、未构建、未测试 |
+| 2026-12-21 | 制作人提出扩展地貌美术积累，新增[丛林断崖图稿与复用建议](maps/terrain-art/jungle-01/README.md) | 参考既有实景帧，浏览器限制本地文件访问，未重开旧页。本次仅绘图和登记，未构建、未测试，未变更地图与通行规则。 |
 | 2026-12-20 | [01X 展翼跨越](../tools/art/sc2_reaper/01/README.md)按实际路程驱动飞行片段，保留两端地面高度与合法落点 | 制作人要求移除固定时长。地形、可通行区域和飞羽研究条件不变。未测试 |
 | 2026-12-20 | [地面死神越崖](../src/domain/sc2-data/physics.ts)先选定可达的起落点。本地布局读取原水格，风暴矿脊按地床和水面判断 | 解决旧探距小于崖带宽度的问题。地貌、地表渲染和其它地面兵种的通行条件不变，未测试 |
 | 2026-12-20 | [雪地接触](../src/presentation/stage/environment/README.md#雪地接触)收到明确的空鞋底数组时清除移动采样起点，保留地上已有压痕 | 配合死神 01P 贴地滑行。未改降雪、通行和战斗规则，未测试 |
@@ -372,6 +455,9 @@ node test/browser.mjs
 | 2026-12-17 | 制作人要求按 A3 对照战斗护盾升级前后，并试画玩家色面罩 | [08 正面](units/marine/Marine-08.png)与[红蓝斜俯视](units/marine/Marine-08-RTS.png)均从基础型起加入透明队色镀膜，升级后左前臂加盾。盾板尺寸和镀膜深浅待评审。仅概念图，未建模、未构建、未测试。 |
 | 2026-12-17 | 制作人要求装上手盾，查看本地二代模型与特效后制作局内样兵 | [机枪兵 08](units/marine/README.md)已生成两档 GLB、头像、枪口效果和低模离线静帧。通过原入口 GM 投放，使用独立的临时对局参数。未改默认阵容、科技和生产，未引入二代机枪兵资产。构建成功，未跑测试及实机验收，未更新验收基线。 |
 | 2026-12-17 | 在 SC2 人族迁移分支中，制作人要求建立 `UIManager` 与“每页一套独立文件”的按需加载 UI 框架，并将主菜单独立出来、把原版两军对垒背景场景完整归口至主菜单目录下 | 新增 `src/presentation/ui/`（`UIManager` + `pages/main-menu`、`pages/campaign`、`pages/versus-lobby`、`pages/battle-hud`）；由 `tools/ui/build_main_menu_scene.mjs` 从 `experiments/firebat-field/` 无损提取原版 WebGL2+2D FX 半岛对垒场景与二进制资产（`assets/ui/main-menu/scene/`）至 `src/presentation/ui/pages/main-menu/scene/`，仅在 `UIManager` 加载 `main-menu` 时按需挂载与驱动，离开主菜单即休眠拆卸，局内 `Stage` 与 `hud/style.css`（还原 331 行纯局内样式）完全解耦。仅构建，按约定未自测，待制作人验收。 |
+| 2026-12-22 | 制作人确认分两步升级局内材质系统，第一步先修复显性渲染 Bug 并统一全场光照与渲染一致性（第二步 SC2 占位资产 PBR 专项对齐待第一步确认后再做） | ①新增 [BattlefieldIBL](../src/presentation/stage/ibl.mjs) 为主舞台接入按风貌/天气动态烘焙的 HDR PMREM `scene.environment`，同步让图集 209 件地物、自研兵种、工业铸件与 SC2 资产共享同一环境反射场并移除 SC2 私有 64×32 LDR `envMap`；②[Lighting](../src/presentation/stage/environment/lighting.mjs) 改为按当前相机视口范围动态贴合阴影视锥（32u 量化防抖）并补齐八风貌主光/天光/地反调色；③修复风暴/雪坡黑色虚线等高线（[storm/materials.mjs](../src/presentation/stage/environment/storm/materials.mjs)、[snowdrift.mjs](../src/presentation/stage/environment/storm/snowdrift.mjs)）、16u 格子雪阶梯与火山/水域硬折线岸界（[source-ground.mjs](../src/presentation/stage/environment/source-ground.mjs)）、旗帜/植被深度轮廓双边黑晕（[composite.mjs](../src/presentation/stage/composite.mjs)），并提升图集各向异性过滤与植被透光（[atlas-assets.mjs](../src/presentation/stage/environment/atlas-assets.mjs)、[terrain-lab.mjs](../src/presentation/stage/environment/terrain-lab.mjs)）；④为海岸/风暴地表与水面补齐 `NUM_POINT_LIGHTS` 动态战斗点光并移除内层重复高光软膝（[coastal/materials.mjs](../src/presentation/stage/environment/coastal/materials.mjs)、[atlas-materials.mjs](../src/presentation/stage/environment/atlas-materials.mjs)）；⑤新增 [weather-coat.mjs](../src/presentation/models/weather-coat.mjs) 为自研兵种、工业建筑、矿石母岩与 SC2 单位/建筑接入统一雨湿/积雪/近地尘联动，同时为自研兵种法线贴图补齐 `dFdx/dFdy` 像素抗闪烁。仅运行 `npm run build` 更新主入口产物，按约定未运行测试或自行打开验收，待制作人从 [StarCraft3.html](../StarCraft3.html) 复核。 |
+| 2026-12-22 | 制作人要求将局内后处理先与主菜单场景（`main-menu` / `faultline-03-diorama.js`）对齐，并按主菜单风格压暗画面四周边缘以凸显残酷压迫感 | 在 [composite.mjs](../src/presentation/stage/composite.mjs) 与 [stage/index.mjs](../src/presentation/stage/index.mjs) 完成六项对齐：①将后处理高光软膝收口为主菜单单次 `0.654 / 0.34 / 2.83` 曲线并去掉 [coastal/materials.mjs](../src/presentation/stage/environment/coastal/materials.mjs) 内层重复压平，保证底表 `<=0.654` 零偏色且全资产单次过肩；②12-tap 深度 AO 与泛光采样步长按 1080p 逻辑比例归一化（修复 Retina/HiDPI 半径缩水），恢复主菜单 `1.4..4.7` / `0.45` 接地深度同时保留 `11..26` 上截断与轮廓锐化保护防黑晕；③补齐 3-Pass 半/四分之一分辨率真 HDR Kawase 泛光（阈值 `1.02` 线性，仅提取火焰/激光/护盾/灯源/强高光，不洗白雪地与地表）承接主菜单 2D 加法光晕观感；④将风暴/图集 SSR 雨洼倒影强度与冷灰反射色阶提至与主菜单及海岸镜像一致；⑤为地形远端上部补齐主菜单同款克制远景空气透视（前景与中央交战区及白盒为零）；⑥在战争迷雾后、HUD 之下新增对齐主菜单 `style.css` 冷黑 `#040606` 的四边/四角暗角收边与轻微冷去饱和（中央核心交战区零压暗，白盒与总览降强，独立土壤/LT 看样默认零值兼容）。仅运行 `npm run build` 更新产物，按约定未自测，待制作人复核。 |
+| 2026-12-22 | 制作人确认第一步与后处理后，启动第二步「SC2 占位资产 V3 物理 PBR 专项对齐」，消除相对自研兵种（火蝠 07 / 机枪兵 12 B2）的塑料感与渲染偏差 | ①重构 [upgrade_pbr_materials.py](../tools/sc2/upgrade_pbr_materials.py)（V3）并全量重烘 298 个三族战斗/建筑/资源/阵亡 GLB（补齐此前遗漏的 `sensor_tower` 与 `missile_turret_death*`）：将非物理 3.6×~10× `KHR_materials_specular` 压回物理介电 F0（非晶体全局 `<=1.15`）；人族校准为四档双峰金属度与火蝠同档线性底色（暗槽/胶件 `M~0.06`、漆面/队色 `M~0.18-0.22`、铸铁骨架 `M~0.72-0.80`、磨亮裸钢 `M~0.86-0.94`，外甲 `p85~0.44` 消除发白）；星灵转为真导体 22k 黄金与暗钛合金（`M 0.78..0.94` 直吃全场 HDR PMREM）；异虫转为纯介电生物肌理（`M=0.01`）并抬起过黑肉质暗部；②修复 Pillow `RGBA` 缩放默认 Alpha 预乘把 `Alpha=0` 高光图（如 `Stalker_Specular.dds`、`Hatchery_Specular.dds`）及队色微缩图底纹清零的底层缺陷，并同步在 [pack_shared_textures_webp.py](../tools/sc2/pack_shared_textures_webp.py) 改用分通道无预乘缩放重建 342 组 HD WebP 流式包（927 张独立纹理）；③重构 [sc2/index.mjs](../src/presentation/models/sc2/index.mjs) 运行时着色器：移除非物理 `sc2SilRim` 蓝白轮廓自发光，将旧版 `evioLayer` 球面反射自发光收敛到晶体专用，人族 `envMapIntensity` 对齐自研 `0.78`，为全量 SC2 实体补齐 `dFdx/dFdy` 像素足迹法线抗闪烁、队色脱漆裸钢对齐机枪兵 12 B2，并为异虫开启物理 `MeshPhysicalMaterial` 湿润黏液 `clearcoat` 与随主光驱动的暖色次表面包绕。仅运行 `npm run build` 更新主入口产物，按约定未跑测试或自行打开验收，待制作人从 [StarCraft3.html](../StarCraft3.html) 复核。 |
 
 ## LT独立复刻 · 当前快速迭代
 

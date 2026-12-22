@@ -1,4 +1,5 @@
 import {D, MEDIC, type CheatSnapshot, type Kind, type Entity, type HotkeyPreset, type RosterMode, type Scenario} from '../domain/shared.ts'
+import {MISSILE_PODS} from '../units/missile-pods.ts'
 import {
   SC2_TERRAN_STATS, SC2_UPGRADES, isSc2Kind, isSc2WorkerKind, sc2BuildList, sc2RaceForKind, sc2ResearchList, sc2TrainList, sc2UnitAbilities,
   type Sc2AbilitySpec, type Sc2UpgradeSpec,
@@ -59,8 +60,9 @@ function product(key: string, kind: Kind, info: string): Control {
   }
 }
 
-function sc2TrainControl(key: string, kind: Kind, preset?: HotkeyPreset): Control {
+function sc2TrainControl(key: string, kind: Kind, roster: RosterMode, preset?: HotkeyPreset): Control {
   const spec = D[kind]
+  const pods = kind === 'sc2_marauder' && roster === 'custom'
   const gas = isSc2Kind(kind) ? SC2_TERRAN_STATS[kind].gas : (kind === 'firebat' ? 25 : spec.gas)
   const medicKey = preset ? medicHealKey(preset) : 'Y'
   const techHint = isSc2Kind(kind) && SC2_TERRAN_STATS[kind].needsTechLab ? '需科技实验室'
@@ -69,10 +71,11 @@ function sc2TrainControl(key: string, kind: Kind, preset?: HotkeyPreset): Contro
   return {
     key,
     kind,
-    iconKey: isSc2Kind(kind) ? SC2_TERRAN_STATS[kind].modelKey : undefined,
-    label: spec.name,
+    iconKey: pods ? 'missile-pods' : isSc2Kind(kind) ? SC2_TERRAN_STATS[kind].modelKey : undefined,
+    label: pods ? MISSILE_PODS.name : spec.name,
     id: 'train:' + kind,
     tip: [
+      pods ? `${MISSILE_PODS.weapon} · 对地 ${MISSILE_PODS.range} 格。停步展开双舱，左右各发一枚，每枚对重甲额外造成 ${MISSILE_PODS.armoredBonus} 点伤害。` : '',
       techHint,
       spec.cost + ' 晶矿',
       gas ? gas + ' 瓦斯' : '',
@@ -239,7 +242,7 @@ function controlsForPreset(
     const used = new Set<string>(['X'])
     const morphCards = sc2TrainList('sc2_larva', rosterMode).map((item, idx) => {
       const k = allocateUniqueKey(trainSlotKey('sc2_larva', item.kind, idx, preset, item.key), used, FALLBACK_KEYS)
-      return {...sc2TrainControl(k, item.kind, preset), slot: idx}
+      return {...sc2TrainControl(k, item.kind, rosterMode, preset), slot: idx}
     })
     return selection.some(e => e.kind === 'sc2_egg') ? [...morphCards, cancel] : morphCards
   }
@@ -275,7 +278,7 @@ function controlsForPreset(
       tip: `选中主巢周边全部幼虫以变异虫群部队（当前可用 ${larvaCount} 只）`,
     })
     const queenKey = allocateUniqueKey(preset === 'standard' ? 'Q' : 'W', usedKeys, FALLBACK_KEYS)
-    out.push({...sc2TrainControl(queenKey, 'sc2_queen', preset), slot: 1})
+    out.push({...sc2TrainControl(queenKey, 'sc2_queen', rosterMode, preset), slot: 1})
 
     if (!completedSet.has('pneumatized_carapace') && SC2_UPGRADES.pneumatized_carapace) {
       const ovSpeedKey = allocateUniqueKey(preset === 'standard' ? 'P' : 'A', usedKeys, FALLBACK_KEYS)
@@ -311,7 +314,7 @@ function controlsForPreset(
       const k = allocateUniqueKey(trainSlotKey(first.kind, item.kind, idx, preset, item.key), usedKeys, FALLBACK_KEYS)
       const slot = Math.min(9, idx)
       takenSlots.add(slot)
-      out.push({...sc2TrainControl(k, item.kind, preset), slot})
+      out.push({...sc2TrainControl(k, item.kind, rosterMode, preset), slot})
     })
 
     const addon = first.addonId !== undefined ? allEntities.find(a => a.id === first.addonId) : undefined
@@ -554,7 +557,7 @@ export function controls(
   }
 
   if (first.kind === 'sc2_larva') {
-    return sc2TrainList('sc2_larva', rosterMode).map(item => sc2TrainControl(item.key, item.kind))
+    return sc2TrainList('sc2_larva', rosterMode).map(item => sc2TrainControl(item.key, item.kind, rosterMode))
   }
   if (first.kind === 'sc2_egg') {
     return [cancel]
@@ -566,7 +569,7 @@ export function controls(
 
     for (const item of sc2TrainList(first.kind, rosterMode)) {
       usedKeys.add(item.key)
-      out.push(sc2TrainControl(item.key, item.kind))
+      out.push(sc2TrainControl(item.key, item.kind, rosterMode))
     }
 
     const addon = first.addonId !== undefined ? allEntities.find(a => a.id === first.addonId) : undefined

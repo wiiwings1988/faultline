@@ -1,7 +1,7 @@
 {
   "id": "marauder",
   "name": "劫掠者",
-  "version": 1,
+  "version": 4,
   "abilities": [{"id": "stimpack", "hotkey": "T"}],
   "simulation": {
     "path": "src/units/sc2-terran.ts",
@@ -9,33 +9,61 @@
   },
   "runtime": {
     "kind": "sc2_marauder",
-    "variant": "01B3",
-    "geometry": "assets/units/sc2_marauder/01/Marauder-01B3-Low.glb",
+    "variant": "04A",
+    "roster": "custom",
+    "legacyField": "tools/art/sc2_marauder/03/field-manifest.json",
+    "geometry": "assets/units/sc2_marauder/04/Marauder-04A-Low.glb",
     "motionSource": "PLACEHOLDER_SC2",
     "motion": "external",
     "groundMovement": {
       "slot": "Walk",
-      "source": "original",
-      "controller": "src/presentation/models/marauder/march.mjs",
-      "phase": "interpolated-distance",
-      "stride": 3.10,
-      "plantFraction": 0.15,
-      "customRosterBaseSpeed": 67.2,
-      "basePose": "Stand"
+      "source": "PLACEHOLDER_SC2",
+      "donor": "Marine 12 B2",
+      "motion": "assets/units/marine/12/Marine-12-B2-Motion.json",
+      "controller": "src/presentation/models/marauder/infantry-run.mjs",
+      "phase": "source-clip-time",
+      "playback": "lower-body-retarget",
+      "upperBody": "Marauder Walk",
+      "cycleSeconds": 0.667,
+      "groundSpeedAt1x": 90.9,
+      "customRosterBaseSpeed": 100.8
     },
     "poseLayer": {
-      "path": "src/presentation/models/marauder/weight.mjs",
-      "skin": "custom",
-      "states": ["stand", "walk", "ready", "attack"],
+      "path": "src/presentation/models/marauder/pod-rig.mjs",
+      "states": ["stand", "walk", "deploy", "lock", "fire", "hold", "stow"],
       "soles": ["BoneFootR", "BoneFootL"],
-      "recoil": ["Object02", "BoneForeArmL"]
+      "guide": "Guide",
+      "gloves": ["GloveR", "GloveL"],
+      "helmet": "SightHelmet",
+      "carry": "right-hand carry, contralateral left swing, two-hand sighting",
+      "pivots": ["PodR", "PodL"],
+      "covers": ["LidR", "LidL"],
+      "motionBake": "tools/art/sc2_marauder/04/motion.mjs",
+      "layers": ["Marauder Stand / Walk upper body", "Marine 12 B2 Walk lower body", "Ghost Fidget Superior / Spell B", "Thor Spell A", "MercCommander Cover Start / Cover End"]
+    },
+    "loadout": {
+      "data": "src/units/missile-pods.ts",
+      "weapon": "src/domain/sc2-data/weapons.ts",
+      "effect": "PunisherGrenadesLaunchSet",
+      "contacts": ["Muzzle_R", "Muzzle_L"],
+      "cellsPerSide": 4
     },
     "unitsPerMetre": 32,
     "controller": "src/presentation/models/marauder/field.mjs",
     "mirrorArmor": {
       "upgrade": "marauder_mirror_armor",
-      "controller": "src/presentation/models/marauder/mirror-shoulders.mjs",
-      "surface": "src/presentation/models/marauder/mercury.mjs"
+      "controller": "src/presentation/models/marauder/field.mjs",
+      "surface": "src/presentation/models/marauder/mirror-plate.mjs",
+      "lids": "src/presentation/models/marauder/floating-lids.mjs",
+      "additionalTriangles": 1048,
+      "warheadVfx": {
+        "atLaunch": "podAdjacency",
+        "flight": "src/presentation/sc2/adjacency-flight.mjs",
+        "mark": "src/presentation/effects/adjacency-mark.mjs",
+        "reflection": "assets/units/sc2_marauder/04/Adjacency-Echo.png"
+      },
+      "channel": "_MIRROR",
+      "recoverySeconds": 0.44
     },
     "deaths": {
       "normal": {"clips": ["Death", "Death 01", "Death 02"]},
@@ -85,7 +113,7 @@
     "faceAxis": "+Z",
     "lodPolicy": "low-only",
     "lods": {
-      "Low": {"path": "assets/units/sc2_marauder/01/Marauder-01B3-Low.glb", "maxTriangles": 14000}
+      "Low": {"path": "assets/units/sc2_marauder/04/Marauder-04A-Low.glb", "maxTriangles": 14000}
     },
     "maxMeshes": 1,
     "maxMaterials": 1,
@@ -113,6 +141,6 @@
         "clips": {"Death Eviscerate": 10}
       }
     },
-    "bounds": {"min": [-0.603947, 0, -0.427010], "max": [0.603301, 1.045729, 0.290000], "tolerance": 0.001}
+    "bounds": {"min": [-0.393, 0, -0.434], "max": [0.393, 1.366, 0.405345], "tolerance": 0.001}
   }
 }

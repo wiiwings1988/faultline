@@ -1,5 +1,4 @@
 import type {ChunkLoaderPort} from '../../../../../application/contracts.ts'
-import {v19UiArt} from '../../../shared/v19-art.ts'
 import type {MainMenuWeather} from '../../../types.ts'
 
 const SCENE_PACK_ID = 'presentation/ui/pages/main-menu/scene/packs/faultline-03-diorama.js'
@@ -47,7 +46,7 @@ export class MainMenuSceneHost {
     const root = document.createElement('div')
     root.className = 'main-menu-scene-stage'
     root.setAttribute('aria-hidden', 'true')
-    root.style.background = `#080c10 url(${v19UiArt.loadingMain}) center 42% / cover no-repeat`
+    root.style.background = '#080c10'
 
     const glCanvas = document.createElement('canvas')
     glCanvas.className = 'main-menu-scene-gl'

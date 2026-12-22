@@ -113,7 +113,7 @@ export class Foundry {
       }
     })
   }
-  finish(){
+  finish(ambient){
     const names=[],position=[],normal=[],colors=[],coat=[],rig=[],uv=[],indices=[]
     const slot=name=>names.indexOf(name)<0?names.push(name)-1:names.indexOf(name)
     for(const {bone,paint,g} of this.parts){
@@ -129,7 +129,8 @@ export class Foundry {
         const ax=Math.abs(n.x),ay=Math.abs(n.y),az=Math.abs(n.z)
         const coords=ay>ax&&ay>az?[p.x,-p.z]:ax>az?[-p.z,p.y]:[p.x,p.y]
         uv.push(coords[0]*1.63+.5,coords[1]*1.63)
-        const occlusion=1-.16*Math.max(0,-n.y)-.11*Math.max(0,1-Math.abs(p.y-.617)/.09)
+        // Older suits use the original waist/underside approximation.
+        const occlusion=ambient?.[base+i]??(1-.16*Math.max(0,-n.y)-.11*Math.max(0,1-Math.abs(p.y-.617)/.09))
         colors.push(...tint.toArray().map(x=>x*occlusion))
         coat.push(r,m,zone,relief)
       }

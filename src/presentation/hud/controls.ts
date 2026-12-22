@@ -106,7 +106,7 @@ export function tile(
   const cdBadge = cdSec ? `<em class="cd-tag">${cdSec}s</em>` : extraBadge
   const price = priceLabel(a, frame.gas !== undefined)
   const picKey = (a.kind === 'sc2_marine' || a.kind === 'marine') ? a.kind : (a.kind ?? a.iconKey ?? a.id)
-  const picture = a.id === 'heal' ? glyph('heal') : icon(picKey, skinMode) || glyph(a.kind ?? a.id)
+  const picture = a.id === 'heal' ? glyph('heal') : icon(picKey, skinMode, frame.rosterMode) || glyph(a.kind ?? a.id)
   return key(
     a.id,
     a.label,

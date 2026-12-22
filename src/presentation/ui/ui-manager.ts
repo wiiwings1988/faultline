@@ -202,6 +202,25 @@ export class UIManager {
     await (this.currentPage?.whenSceneReady?.() ?? this.currentPage?.whenReady?.() ?? Promise.resolve())
   }
 
+  /** Pauses and detaches active Out-of-Game page DOM & 3D scenes without disposing cached page instances. */
+  suspendOutOfGamePages(): void {
+    this.navToken++
+    this.state.guideOpen = false
+    this.state.settingsOpen = false
+    this.state.busy = false
+    this.hoverButton = undefined
+    if (this.currentPage && this.currentDescriptor?.outOfGame) {
+      this.currentPage.unmount()
+      this.currentPage = undefined
+      this.currentId = undefined
+      this.currentDescriptor = undefined
+    }
+    this.pageMount.replaceChildren()
+    this.overlayMount.replaceChildren()
+    this.shellRoot.hidden = true
+    document.documentElement.classList.remove('shell-active')
+  }
+
   /** Completely disposes and unregisters all Out-of-Game page instances & scenes before entering In-Game Battle. */
   unloadOutOfGamePages(): void {
     this.navToken++
@@ -249,9 +268,14 @@ export class UIManager {
 
   patchState(patch: Partial<UISharedState>): void {
     const prevWeather = this.state.mainMenuWeather
+    const prevWarmKey = `${this.state.selectedMap}|${this.state.scenario}|${this.state.rosterMode}|${this.state.playerRace}|${this.state.aiRace}|${this.state.skinMode}|${this.state.voiceLang}`
     Object.assign(this.state, patch)
     if (this.state.mainMenuWeather !== prevWeather && this.currentDescriptor) {
       this.services.syncMenuMusic?.(this.state.mainMenuWeather, this.isOutOfGame, this.currentId === 'main-menu')
+    }
+    const nextWarmKey = `${this.state.selectedMap}|${this.state.scenario}|${this.state.rosterMode}|${this.state.playerRace}|${this.state.aiRace}|${this.state.skinMode}|${this.state.voiceLang}`
+    if (this.isOutOfGame && nextWarmKey !== prevWarmKey) {
+      this.services.onOutOfGameStateChange?.(this.state)
     }
     this.renderOverlays()
     if (this.currentPage && this.currentId) {

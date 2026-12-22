@@ -784,7 +784,7 @@ export class Housing {
     if (theme.ready) this.#applyVars(normRace, theme.vars)
     else if (useZergOrg && zergOrg.kitVars) this.#applyVars('zerg-kit', zergOrg.kitVars)
 
-    const scale=min(1.35,innerWidth/1130,innerHeight/800)
+    const scale=min(1.35,innerWidth/1280,innerHeight/800)
     const dpr=min(2,devicePixelRatio)
     const width=innerWidth/scale-(open&&!quick?424:0)
     this.relief.render(normRace,width,scale,open,seconds,pulse)
@@ -797,7 +797,7 @@ export class Housing {
     style.setProperty('--panel-height',(innerHeight-48)/scale+'px')
     this.host.dataset.panel=open?'production':'combat'
     this.host.classList.toggle('quick',quick)
-    this.host.classList.toggle('compact',width<(open?819:1220))
+    this.host.classList.toggle('compact',width<(open?960:1320))
 
     const canvas=this.canvas
     const fgCanvas=this.fgCanvas

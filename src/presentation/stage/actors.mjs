@@ -1,4 +1,6 @@
 import * as T from 'three'
+import {suitVersion} from '../models/marauder/rig.mjs'
+import {ANVIL} from '../../units/anvil.ts'
 import {D} from '../../domain/shared.ts'
 import {isSc2Kind, sc2ModelKeyForEntity} from '../../units/sc2-terran.ts'
 import {sc2AttackActorForWeapon} from '../../units/sc2-gamedata.generated.ts'
@@ -12,15 +14,21 @@ import {Casualty} from '../effects/casualty.mjs'
 import {Remains} from '../effects/remains.mjs'
 import {Rupture} from '../effects/rupture.mjs'
 import {Impacts} from '../effects/impacts.mjs'
+import {AdjacencyMarks} from '../effects/adjacency-mark.mjs'
 import {profiles, response} from '../effects/responses.mjs'
 import {readSoles} from './foot-contacts.mjs'
 import {RENDER_ORDER} from '../render-order.mjs'
-import {SelectionRingKit} from './selection-rings.mjs'
+import {SelectionRingKit, applyTacticalGroundDepthBias} from './selection-rings.mjs'
 
 export const FLY_ELEVATION = 62
 
 const heading = e => sc2ChassisHeading(e)
-const LOW_BACK = 'sc2:marauder:01b3'
+const LOW_BACK = 'sc2:marauder:02d'
+const IRON_GUARD = 'sc2:marauder:03'
+const MISSILE_SUIT = 'sc2:marauder:04a'
+// One target surface for the designator, transmitted nose and confirmed hit.
+const markHeight = kind => (profiles[kind]?.height ?? 32) + 4
+const isSuit = tag => tag === LOW_BACK || tag === IRON_GUARD || tag === MISSILE_SUIT
 
 function fitFootprint(mesh, base, heightAt) {
   const p = mesh.geometry.attributes.position, r = mesh.scale.x
@@ -46,7 +54,10 @@ function createPendingBody() {
 
 export class ActorLayer {
   industrial = new IndustrialFactory()
-  volume = new VolumeAsset()
+  #volume = null
+  get volume() {
+    return (this.#volume ??= new VolumeAsset())
+  }
   firebat = null
   marine = null
   scv = null
@@ -79,6 +90,7 @@ export class ActorLayer {
     this.sc2 = new Sc2ModelFactory(chunkLoader, surfaceHeightAt)
     this.sc2.vfx.setCrispVfx(crispVfx)
     this.impacts = new Impacts(scene, surfaceHeightAt)
+    this.adjacency = new AdjacencyMarks(scene)
     this.windAt = (x, z) => windAt?.(x, z, this.time)
     const canvas = document.createElement('canvas')
     canvas.width = canvas.height = 64
@@ -90,7 +102,10 @@ export class ActorLayer {
     ctx.fillStyle = shadow
     ctx.fillRect(0, 0, 64, 64)
     this.contact = new T.PlaneGeometry(2, 2).rotateX(-Math.PI / 2)
-    this.shade = new T.MeshBasicMaterial({map: new T.CanvasTexture(canvas), transparent: true, depthWrite: false})
+    this.shade = applyTacticalGroundDepthBias(
+      new T.MeshBasicMaterial({map: new T.CanvasTexture(canvas), transparent: true, depthWrite: false}),
+      2.2,
+    )
   }
 
   onAuthoredReady(key, callback) {
@@ -155,15 +170,38 @@ export class ActorLayer {
     return job
   }
 
-  async load(authoredKeys = ALL_AUTHORED_KEYS, races = undefined, sc2ModelKeys = undefined) {
-    this.sc2.vfx.ensureLoaded()
+  async load(authoredKeys = ALL_AUTHORED_KEYS, races = undefined, sc2ModelKeys = undefined, rosterMode = 'sc2') {
     await Promise.all([
       this.sc2.preloadBuildRigs(races),
       this.sc2.preloadModels(sc2ModelKeys),
-      sc2ModelKeys?.includes('marauder') && this.skinMode === 'custom' && this.sc2.loadMarauderField(),
+      sc2ModelKeys?.includes('marauder') && (rosterMode === 'custom' || this.skinMode === 'custom') &&
+        this.sc2.loadMarauderField(rosterMode === 'custom' ? '04A' : '02D'),
       ...authoredKeys.map(key => this.ensureAuthored(key)),
     ])
+  }
+
+  async awaitLivePendingLoads() {
+    await Promise.allSettled([...this.#authoredJobs.values()])
+    await this.sc2?.awaitLivePendingLoads?.()
+  }
+
+  async awaitPendingLoads() {
+    await Promise.allSettled([...this.#authoredJobs.values()])
+    await this.sc2?.awaitPendingLoads?.()
     await awaitPendingLocalHdPacks()
+  }
+
+  hasPendingLiveGpuPrewarm() {
+    return Boolean(this.sc2?.hasPendingLiveGpuPrewarm?.())
+  }
+
+  hasPendingGpuPrewarm() {
+    return Boolean(
+      !this.#volumePrewarmed ||
+      this.#compilingAuthoredDeath ||
+      this.#authoredDeathQueue.length > 0 ||
+      this.sc2?.hasPendingGpuPrewarm?.()
+    )
   }
   [Symbol.iterator]() { return this.actors.values() }
 
@@ -178,6 +216,8 @@ export class ActorLayer {
 
   #wantedTag(e) {
     if (e.kind === 'medic') return 'native:medic'
+    if (e.podOpen != null) return MISSILE_SUIT
+    if (e.anvil) return IRON_GUARD
     if (e.kind === 'sc2_marauder' && this.skinMode === 'custom') return LOW_BACK
     const morphKey = e.morphTarget ? sc2MorphModelKeyForTarget(e.morphTarget) : null
     if (morphKey) return 'sc2:' + morphKey
@@ -201,8 +241,8 @@ export class ActorLayer {
     const morphKey = e.morphTarget ? sc2MorphModelKeyForTarget(e.morphTarget) : null
     const sc2Key = morphKey ?? sc2ModelKeyForEntity(e.kind, this.skinMode)
     if (sc2Key) {
-      const lowBack = e.kind === 'sc2_marauder' && this.skinMode === 'custom'
-      return {tag: lowBack ? LOW_BACK : 'sc2:' + sc2Key,
+      const lowBack = e.kind === 'sc2_marauder' && (e.podOpen != null || e.anvil || this.skinMode === 'custom')
+      return {tag: lowBack ? this.#wantedTag(e) : 'sc2:' + sc2Key,
         body: this.sc2.create(sc2Key, e.kind, e.team, e.id, e, lowBack), soleKind: e.kind}
     }
     if (e.kind === 'sc2_reaper') {
@@ -278,9 +318,9 @@ export class ActorLayer {
       }
     }
     if (wantedTag.startsWith('sc2:')) {
-      const wantedSc2Key = wantedTag === LOW_BACK ? 'marauder' : wantedTag.slice(4)
-      if (wantedTag === LOW_BACK && !this.sc2.marauderField) {
-        void this.sc2.loadMarauderField()
+      const wantedSc2Key = isSuit(wantedTag) ? 'marauder' : wantedTag.slice(4)
+      if (isSuit(wantedTag) && !this.sc2.suitField(suitVersion(e))) {
+        void this.sc2.loadMarauderField(suitVersion(e))
         return
       }
       // Keep the live unit mesh visible while a dedicated morph/target GLB finishes streaming (never flash fallback cylinder)
@@ -290,7 +330,7 @@ export class ActorLayer {
         }).catch(() => {})
         return
       }
-      if (a.modelTag !== LOW_BACK && wantedTag !== LOW_BACK &&
+      if (!isSuit(a.modelTag) && !isSuit(wantedTag) &&
           a.modelTag.startsWith('sc2:') && a.body.retargetMorph?.(wantedSc2Key, e.kind)) {
         a.modelTag = wantedTag
         a.ringScale = this.rings.ringScaleFor(e.kind)
@@ -389,6 +429,16 @@ export class ActorLayer {
       // A swallowed round and a real hit can occur in the same simulation step.
       // The mirror must not consume the normal hit/death budget for that actor.
       if (f.type === 'mirror') continue
+      if (f.podAdjacency && (f.type === 'hit' || f.type === 'blast')) {
+        const floor = this.groundHeightAt?.(f.x, f.y) ?? 0
+        this.adjacency.hit(id, f.x, floor + markHeight(kind), f.y, time)
+        // Launch and impact audio are routed by weapon in main. Do not
+        // cover the silver burst with a generic explosion. Keep deaths.
+        if (f.type === 'hit') continue
+      }
+      // A fist owns its contact sound and sparks. The hit event must not
+      // also request the generic bullet effect at a random surface point.
+      if (f.type === 'hit' && f.weaponEffect === ANVIL.effect) continue
       const loss = f.type === 'blast'
       if (shown.has(id) || (!loss && lethal.has(id))) continue
       shown.add(id)
@@ -465,7 +515,8 @@ export class ActorLayer {
   fall(event, time, style, height, playAt) {
     const {id, kind} = event.subject
     if (this.fallen.has(id)) return
-    if (!this.actors.has(id)) this.add({id, kind, team: event.team, build: event.subject.build ?? 1, flying:event.subject.flying})
+    if (!this.actors.has(id)) this.add({...event.subject, team:event.team,
+      x:event.x, y:event.y, build:event.subject.build ?? 1})
     const a = this.actors.get(id)
     this.actors.delete(id)
     a.recovery?.dispose()
@@ -499,12 +550,14 @@ export class ActorLayer {
     this.actors.get(id)?.body.absorb?.(time, side)
   }
 
-  fire(id, time, style, targetAir) {
+  fire(id, time, style, targetAir, anvilSide, event) {
     const a = this.actors.get(id)
     if (!a) return null
     // The launch sockets follow the arm bones. Resolve them against the
     // visible firing tick, before the next frame interpolates movement.
-    if (a.e.mirrorArmor || a.modelTag === LOW_BACK) this.place(a, a.e.x, a.e.y, heading(a.e))
+    if (a.e.mirrorArmor || isSuit(a.modelTag)) this.place(a, a.e.x, a.e.y, heading(a.e))
+    if (a.e.podOpen != null && event?.podSide) return a.body.launchCell?.(time,event,a.e) ?? null
+    if (a.e.anvil) return a.body.strike?.(time, anvilSide ?? a.e.anvilSwing?.side ?? 'right', a.e) ?? null
     if (a.modelTag === 'native:reaper') a.body.fire(time, style, targetAir)
     else a.body.fire?.(time)
     return a.body.muzzleWorld?.() ?? null
@@ -542,7 +595,8 @@ export class ActorLayer {
   animate(entities, time, selection, snow, nowSec = time, hoverId = undefined, selectSeq = 0) {
     this.time = time
     this.ventTail = 0
-    this.shade.visible = !snow
+    const patchy = typeof snow === 'function'
+    this.shade.visible = patchy || !snow
     this.rings.beginFrame(selection, nowSec, selectSeq)
     const hasShield = this.upgrades.has('combat_shield')
     const poses = snow ? entities.slice() : entities
@@ -555,7 +609,8 @@ export class ActorLayer {
       // Only a visible treatment link in the current snapshot can re-enable it.
       if (a.recovery) a.recovery.root.visible = false
       this.place(a, e.x, e.y, heading(e))
-      if (a.shadow) a.shadow.visible = !snow && e.started !== false
+      const onSnow = patchy ? snow(e.x,e.y) : snow
+      if (a.shadow) a.shadow.visible = !onSnow && e.started !== false
       // SC2 structures have real Build A-D scaffolding animations; only procedural legacy buildings squash Y.
       a.body.root.scale.y = a.modelTag.startsWith('sc2:') ? 1 : .075 + .925 * (e.build ?? 1)
       this.rings.updateActorRing(a, e, selection.has(e.id), hoverId === e.id)
@@ -580,6 +635,28 @@ export class ActorLayer {
       }
       if (snow && a.soles && !e.flying) poses[i] = {...e, soles: a.soles()}
       this.ventTail = Math.max(this.ventTail, a.body.ventTail ?? 0)
+    }
+    // Resolve both ends after terrain placement. Use only current visible
+    // actors, including during a target change or a short loss of contact.
+    this.adjacency.begin()
+    for (const e of entities) if (e.podOpen != null) {
+      const target = e.podTargetId != null ? this.actors.get(e.podTargetId) : null
+      let point = null
+      if (target && !e.moving && e.mirrorArmor) {
+        point = this.#patientPoint.copy(target.base.position)
+        point.y += markHeight(target.e.kind)
+        this.adjacency.aim(target.e.id,point,e.podOpen)
+      } else if (target && !e.moving) {
+        point = target.body.root.getWorldPosition(this.#patientPoint)
+        point.y += (profiles[target.e.kind]?.height ?? 32) * .56
+        // Aim at the near surface. Keep the dot depth-tested so a wall
+        // between the camera and the target can still occlude it.
+        const dx=e.x-point.x, dz=e.y-point.z
+        const fraction=Math.min(.8,(D[target.e.kind].r*.87)/Math.max(.001,Math.hypot(dx,dz)))
+        point.x+=dx*fraction
+        point.z+=dz*fraction
+      }
+      this.actors.get(e.id)?.body.designate?.(point,time)
     }
     // Resolve both ends only after every visible actor has moved onto the
     // current terrain. The simulation alone chooses a patient.
@@ -633,6 +710,19 @@ export class ActorLayer {
 
   emitFieldEvent(f, startVec, endVec, time, groundHeightAt) {
     if (f.type === 'shot') {
+      if (f.weaponEffect === ANVIL.effect) {
+        // The resolved contact is already at the knuckles. No muzzle,
+        // launch flash, ribbon or second damage effect on this path.
+        const dx=endVec.x-f.x, dz=endVec.z-f.y
+        // A still-loading rig supplies the actor origin, not a live socket.
+        const at=startVec.x===f.x && startVec.z===f.y ? endVec : startVec
+        this.crispVfx?.emitSparkSpray(at.x,at.y,at.z,dx,dz,13,'orange',f.shooterId,time,4.1)
+        return true
+      }
+      if (f.podAdjacency) {
+        const kind = this.actors.get(f.podTargetId)?.e.kind
+        endVec.y = (groundHeightAt?.(endVec.x,endVec.z) ?? 0) + markHeight(kind)
+      }
       if (f.targetAir) endVec.y += FLY_ELEVATION
       const shooter = f.shooterId !== undefined ? this.actors.get(f.shooterId) : null
       // A single attack event owns both hits. Only split its visual tracers.
@@ -683,7 +773,7 @@ export class ActorLayer {
   finish(time, playAt, ended, selectionHeight, simSpeed = 1) {
     for (const a of this.actors.values()) {
       const e = a.e
-      if (selectionHeight && a.ring.visible && !a.relief) {
+      if (selectionHeight && a.ring.visible) {
         a.ring.position.y = selectionHeight(e.x, e.y, a.ringScale) + .82
       }
       const mt = e.morphTarget ?? ''
@@ -698,6 +788,7 @@ export class ActorLayer {
       }
     }
     this.impacts.draw(time)
+    this.adjacency.draw(time)
     this.sc2.vfx.draw(time, id => this.actors.get(id), playAt, simSpeed)
     for (const [id, loss] of this.fallen) {
       if (!loss.update(time, this.windAt, playAt, ended)) {
@@ -744,14 +835,15 @@ export class ActorLayer {
     }
     this.fallen.clear()
     this.impacts.reset()
+    this.adjacency.reset()
     this.sc2.vfx.reset()
     this.ventTail = 0
   }
 
-  pumpGpuPrewarm(renderer, camera, frameDtMs = 16, fieldTarget = null) {
+  pumpGpuPrewarm(renderer, camera, frameDtMs = 16, fieldTarget = null, aggressive = false) {
     if (!renderer || !camera) return
-    // Pre-upload 128^3 3D flow texture & pre-compile Rupture volumetric smoke/spark shaders against `fieldTarget`
-    if (!this.#volumePrewarmed) {
+    // Pre-upload 128^3 3D flow texture & pre-compile Rupture volumetric smoke/spark shaders against `fieldTarget` (post-reveal idle frame)
+    if (!aggressive && !this.#volumePrewarmed) {
       this.#volumePrewarmed = true
       renderer.initTexture(this.volume.field)
       const holder = new T.Group()
@@ -781,8 +873,8 @@ export class ActorLayer {
       return
     }
 
-    // Pre-compile `Remains` + `remains-depth-v2` shaders for authored custom & industrial units (1 per idle frame)
-    if (!this.#compilingAuthoredDeath && this.#authoredDeathQueue.length > 0 && frameDtMs <= 24) {
+    // Pre-compile `Remains` + `remains-depth-v2` shaders for authored custom & industrial units (1 per post-reveal idle frame)
+    if (!aggressive && !this.#compilingAuthoredDeath && this.#authoredDeathQueue.length > 0 && frameDtMs <= 24) {
       const key = this.#authoredDeathQueue.shift()
       const factory = key === 'industrial' ? this.industrial : this[key]
       if (factory) {
@@ -820,11 +912,17 @@ export class ActorLayer {
         } finally {
           if (fieldTarget) renderer.setRenderTarget(prevTarget)
         }
-        return
+        if (!aggressive) return
       }
     }
 
-    this.sc2?.pumpGpuPrewarm(renderer, this.scene, camera, frameDtMs, fieldTarget)
+    this.sc2?.pumpGpuPrewarm(renderer, this.scene, camera, frameDtMs, fieldTarget, aggressive)
+  }
+
+  /** Lightweight Out-of-Game prewarm: uploads live textures & compiles live unit shaders without synchronous 3D voxel generation. */
+  pumpLiveOnlyGpuPrewarm(renderer, camera, frameDtMs = 16, fieldTarget = null) {
+    if (!renderer || !camera) return
+    this.sc2?.pumpGpuPrewarm(renderer, this.scene, camera, frameDtMs, fieldTarget, false, true)
   }
 
   dispose() {
@@ -839,8 +937,9 @@ export class ActorLayer {
     this.industrial.dispose()
     for (const factory of this.authored) factory.dispose()
     this.sc2.dispose()
-    this.volume.dispose()
+    this.#volume?.dispose()
     this.impacts.dispose()
+    this.adjacency.dispose()
     this.rings.dispose()
     this.contact.dispose()
     this.shade.map.dispose()

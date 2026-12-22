@@ -3,7 +3,7 @@ import {wave,seeded} from '../terrain/surface.ts'
 
 const tau=Math.PI*2
 class StoneFaces {
-  p=[];c=[];ix=[]
+  p=[];c=[];ix=[];overhang=[]
   face(points,light,stain=0){
     const offset=this.p.length/3
     for(const point of points){
@@ -13,11 +13,12 @@ class StoneFaces {
     for(let j=2;j<points.length;j++)this.ix.push(offset,offset+j-1,offset+j)
   }
   mesh(parent,material,name,shadow){
-    if(!this.ix.length)return
+    if(!this.ix.length&&!this.overhang.length)return
     const g=new T.BufferGeometry()
     g.setAttribute('position',new T.Float32BufferAttribute(this.p,3))
     g.setAttribute('color',new T.Float32BufferAttribute(this.c,3))
-    g.setIndex(this.ix)
+    g.setIndex(this.overhang.length?this.ix.concat(this.overhang):this.ix)
+    if(this.overhang.length)g.userData.seatedCount=this.ix.length
     g.computeVertexNormals()
     g.computeBoundingSphere()
     const mesh=new T.Mesh(g,material)
@@ -36,6 +37,7 @@ function fragment(b,r,x,z,radius,yaw,aspect,rise,fieldAt){
   if(s.ramp||s.walk||s.bed+rise<s.water+.5)return false
   const n=5+Math.floor(3*r()),ca=Math.cos(yaw),sa=Math.sin(yaw)
   const ring=[],start=tau*r(),tilt=r()*.5-.25
+  const first=b.ix.length
   for(let j=0;j<n;j++){
     const a=start+tau*(j+r()*.24)/n,u=Math.cos(a)*radius*(.72+r()*.28),v=Math.sin(a)*radius*aspect*(.65+r()*.32)
     const dx=u*ca-v*sa,dz=u*sa+v*ca
@@ -62,6 +64,11 @@ function fragment(b,r,x,z,radius,yaw,aspect,rise,fieldAt){
   }
   const crest=[x+ca*drift,s.bed+rise*(.92+.15*r()),z+sa*drift]
   for(let j=0;j<n;j++)b.face([crest,previous[(j+1)%n],previous[j]],tone*(1.02+.2*r()),stain*.5)
+  // Keep the original set for the base map. A split over the lip can
+  // span a full height level and cut through the fitted forest wall.
+  if(ring.some(v=>Math.abs(v.foot-s.bed)>Math.max(9,radius*.76))){
+    b.overhang.push(...b.ix.splice(first))
+  }
   return true
 }
 

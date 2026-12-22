@@ -3,6 +3,7 @@ import type { Movement } from './movement.ts'
 import { orderHeal, stepMedic } from './medic.ts'
 import { distance } from './path.ts'
 import { groupPushYaw } from '../units/firebat.ts'
+import { ANVIL } from '../units/anvil.ts'
 import {
   D, GM_TECH_ABILITIES, GM_UPGRADE_CHAINS, HZ, MEDIC, findOpenGeyser, footprintTouchesSc2Creep, hasRelief, isGasExtractorKind, isInSc2PowerMatrix, isOnSc2Creep,
   gmAllowsUpgrade, mapLayout, mapSize, siteAllowed, stormRegion,
@@ -114,7 +115,7 @@ export class Sc2Engine {
           nearOres.reduce((acc, m) => acc + (m.x - s.x), 0) / nearOres.length,
         )
         for (const sign of [-1, 1]) {
-          for (const spread of [1.05, 1.25, 0.85]) {
+          for (const spread of [1.05, 1.25, 0.85, 1.48, 1.7, 1.95]) {
             const ang = meanAngle + sign * spread
             const cand = {x: Math.round(s.x + Math.cos(ang) * 230), y: Math.round(s.y + Math.sin(ang) * 230)}
             if (cand.x < 96 || cand.y < 96 || cand.x > width - 96 || cand.y > height - 96) continue
@@ -191,7 +192,11 @@ export class Sc2Engine {
       if (!teamsToSpawn.has(team)) continue
       const autoHarvest = shouldHarvest(team)
       const race = w.teamRaces[team === 1 ? 1 : 0] ?? 'terran'
-      const nearMinerals = minerals.slice().sort((a, b) => distance(a, s) - distance(b, s)).slice(0, 8)
+      const sortedMinerals = minerals.slice().sort((a, b) => distance(a, s) - distance(b, s))
+      const baseCluster = sortedMinerals[0]
+        ? sortedMinerals.filter(m => distance(m, s) < 600 && distance(m, sortedMinerals[0]) < 560)
+        : []
+      const nearMinerals = (baseCluster.length >= 3 ? baseCluster : sortedMinerals).slice(0, 8)
       const {width, height} = mapSize(w.map)
       const toCenter = Math.atan2(height / 2 - s.y, width / 2 - s.x)
       const bayPos = layout.bays[idx] ?? {
@@ -599,7 +604,8 @@ export class Sc2Engine {
         return this.fail(team, '建筑失去水晶塔灵能矩阵供能')
       }
       if (!freeTech && isSc2Kind(kind) && SC2_TERRAN_STATS[kind].needsTechLab) {
-        return this.fail(team, D[kind].name + ' 需要加挂科技实验室')
+        const name = kind === 'sc2_marauder' && this.world.rosterMode === 'custom' && this.world.marauderKit === 'anvil' ? ANVIL.name : D[kind].name
+        return this.fail(team, name + ' 需要加挂科技实验室')
       }
       return this.fail(team, '生产队列已满或建筑未就绪')
     }
@@ -639,14 +645,14 @@ export class Sc2Engine {
       if (!b.ready || b.flying || b.morphTarget) continue
       if (isSc2ProtossKind(b.kind) && b.kind !== 'sc2_nexus' && !isInSc2PowerMatrix(b, this.world.actors, team)) continue
       const parentKind = b.parentId !== undefined ? this.world.find(b.parentId)?.kind : undefined
-      if (!b.researchJob && sc2ResearchList(b.kind, parentKind, completed, this.world.rosterMode).some(r => r.id === upgradeId)) {
+      if (!b.researchJob && sc2ResearchList(b.kind, parentKind, completed, this.world.rosterMode, this.world.marauderKit).some(r => r.id === upgradeId)) {
         researcher = b
         break
       }
       const addon = this.addonOf(b)
       if (
         addon && addon.kind === 'sc2_tech_lab' && addon.ready && !addon.researchJob &&
-        sc2ResearchList(addon.kind, b.kind, completed, this.world.rosterMode).some(r => r.id === upgradeId)
+        sc2ResearchList(addon.kind, b.kind, completed, this.world.rosterMode, this.world.marauderKit).some(r => r.id === upgradeId)
       ) {
         researcher = addon
         break
@@ -1648,6 +1654,7 @@ export class Sc2Engine {
         ? this.world.airSpawn(passenger.kind, host)
         : this.movement.spawn(passenger.kind, passenger.team, {x: host.x, y: host.y + D[host.kind].r + 18})
       passenger.garrisonId = undefined
+      passenger.sc2Data?.pods?.stow()
       if (fly) passenger.liftReaper()
       passenger.x = drop.x
       passenger.y = drop.y
@@ -1685,10 +1692,10 @@ export class Sc2Engine {
 
     for (const base of bases) {
       const localMinerals = this.world.actors.filter(
-        m => (m.kind === 'sc2_mineral' || m.kind === 'ore') && m.hp > 0 && distance(m, base) <= 340,
+        m => (m.kind === 'sc2_mineral' || m.kind === 'ore') && m.hp > 0 && distance(m, base) <= 560,
       )
       const localGas = this.world.actors.filter(
-        g => isGasExtractorKind(g.kind) && g.team === worker.team && g.hp > 0 && g.ready && g.geyserReserve > 0 && distance(g, base) <= 340,
+        g => isGasExtractorKind(g.kind) && g.team === worker.team && g.hp > 0 && g.ready && g.geyserReserve > 0 && distance(g, base) <= 560,
       )
       const localMiners = localMinerals.reduce((sum, m) => sum + assignedTo(m.id), 0)
       if (localMiners >= 6 && localGas.length) {
@@ -2126,7 +2133,7 @@ export class Sc2Engine {
 
   /** GM debug helper: unlocks a single upgrade (auto-completing prior chain steps if needed). */
   unlockUpgradeById(team: 0 | 1, upgradeId: string): boolean {
-    if (!SC2_UPGRADES[upgradeId] || !gmAllowsUpgrade(upgradeId, this.world.rosterMode)) return false
+    if (!SC2_UPGRADES[upgradeId] || !gmAllowsUpgrade(upgradeId, this.world.rosterMode, this.world.marauderKit)) return false
     const chain = GM_UPGRADE_CHAINS.find(c => (c.steps as readonly string[]).includes(upgradeId))
     let changed = false
     if (chain) {
@@ -2150,7 +2157,7 @@ export class Sc2Engine {
     let added = 0
     for (const item of GM_TECH_ABILITIES) {
       if (race && item.race !== race) continue
-      if (!gmAllowsUpgrade(item.id, this.world.rosterMode)) continue
+      if (!gmAllowsUpgrade(item.id, this.world.rosterMode, this.world.marauderKit)) continue
       if (!this.world.upgrades[team].has(item.id)) {
         if (item.id === 'reaper_flight' && this.world.rosterMode !== 'custom') continue
         this.completeUpgrade(team, item.id)
@@ -2555,7 +2562,8 @@ export class Sc2Engine {
       }
 
       if (e.kind === 'sc2_drone') {
-        if (!this.moveActorTo(e, site, 16)) return
+        const droneReach = isGasExtractorKind(site.kind) ? D[site.kind].r + 22 : 16
+        if (!this.moveActorTo(e, site, droneReach)) return
         this.startFoundation(site, e)
         this.world.emit('ready', site, undefined, 'impact', 'zerg_build_start', D[site.kind].r)
         e.finish(true)
@@ -2799,6 +2807,7 @@ export class Sc2Engine {
       : this.movement.go(e, host, D[host.kind].r + 26)
     if (!reached) return
     e.finish(true)
+    e.sc2Data?.pods?.stow()
     e.garrisonId = host.id
     host.cargoIds.push(e.id)
     const loadStyle = host.kind === 'sc2_overlord' || host.kind === 'sc2_overseer'

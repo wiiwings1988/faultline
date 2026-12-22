@@ -15,3 +15,14 @@ export function marauderSlots(bones,names,split){
     return alt
   })
 }
+
+// 04A adds rigid transforms in the wearer's neutral torso coordinates.
+// Unlike donor tracks these are new, independently driven joints.
+export const podJoints=['Guide','SightHelmet',...['R','L'].flatMap(id=>[
+  'AimArm'+id,'AimForeArm'+id,'Glove'+id,'Link'+id,'Rod'+id,'Pod'+id,'Lid'+id,
+  ...[0,1,2,3].map(i=>'Nose'+id+i),
+])]
+
+// The unit kind is shared. Decide from the detached loadout marker, not
+// from the currently selected visual skin or whether a target is locked.
+export const suitVersion=entity=>entity?.podOpen!=null?'04A':entity?.anvil?'03':'02D'

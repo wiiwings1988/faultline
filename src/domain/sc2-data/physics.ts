@@ -1,5 +1,6 @@
 // PLACEHOLDER_SC2: SC2 CUnit kinematics (Speed, Acceleration, TurningRate) & PushPriority soft separation.
 import type { Actor } from '../actor.ts'
+import { ANVIL } from '../../units/anvil.ts'
 import { clearOf, distance, type Disk } from '../path.ts'
 import { D, HZ, REAPER_VAULT_SPEED_SCALE, hasRelief, isOnSc2Creep, mapSize, stormRegion, type Pos } from '../shared.ts'
 import { SC2_GAMEDATA, type Sc2TurretData, type Sc2UnitData } from '../../units/sc2-gamedata.generated.ts'
@@ -12,8 +13,9 @@ import type { Sc2TeamCatalog } from './team-catalog.ts'
 type WorldRef = Sc2WorldHost<Actor>
 
 const MOVE_ARRIVE_RADIUS = 9
-// Custom infantry tank. Both armour states share the same chassis speed.
-const MARAUDER_SPEED_SCALE = 2 / 3
+// The historical 03 melee suit has its own chassis. Both ranged loadouts
+// use the data-driven Marauder speed, including its normal modifiers.
+const ANVIL_GAME_SPEED = ANVIL.speed / gameSpeedToWorld(1)
 const CROWD_ARRIVAL_SLACK = 54
 const FOOTPRINT = 16 // Navigation's full ground clearance, including both ledges.
 const PROBE = 8 // Half a survey cell.
@@ -49,7 +51,7 @@ export function airSepRadiusWorld(e: Actor): number {
 
 export function obstaclePaddingFor(e: Actor): number {
   const r = sepRadiusWorld(e)
-  return Math.max(12, Math.min(30, Math.round(r * 0.94)))
+  return Math.max(6, Math.min(30, Math.floor(r * 0.92)))
 }
 
 const GROUND_COLLIDE_LAYERS = ['Ground', 'Colossus', 'Larva', 'Locust'] as const
@@ -309,11 +311,10 @@ export class Sc2Physics {
 
   /** Effective world speed (world units / real-sec) from CUnit.Speed + upgrades + active CBehaviorBuffs + Zerg Creep / Zealot Charge. */
   effectiveMaxWorldSpeed(e: Actor): number {
-    const chassis = e.kind === 'sc2_marauder' && this.world.rosterMode === 'custom' ? MARAUDER_SPEED_SCALE : 1
     const state = e.sc2Data
-    if (!state) return D[e.kind].speed * chassis
-    const unit = SC2_GAMEDATA.units[state.unitId]
-    if (!unit) return D[e.kind].speed * chassis
+    const unit = state && SC2_GAMEDATA.units[state.unitId]
+    if (!state || !unit) return state?.anvil ? ANVIL.speed : D[e.kind].speed
+    const chassis = state.anvil ? ANVIL_GAME_SPEED / unit.speed : 1
     const baseSpeed = (e.team === 0 || e.team === 1)
       ? this.teamCatalogs[e.team].unitSpeed(unit.id)
       : unit.speed
@@ -348,6 +349,13 @@ export class Sc2Physics {
     if (e.prismaticTicks > 0) gameSpeed *= 0.75
     const externalSlow = e.slowTicks > 0 ? 0.5 : 1
     return gameSpeedToWorld(gameSpeed) * externalSlow
+  }
+
+  // A slowed heavy can legitimately advance less than .25 per tick. Use
+  // the same progress floor for separation and the 12-tick route check.
+  private minimumProgress(e: Actor, speed: number): number {
+    if (e.kind !== 'sc2_marauder' || this.world.rosterMode !== 'custom' || speed <= 0) return 0.25
+    return Math.min(0.25, speed * DT_REAL * 0.5)
   }
 
   /** Step a data-driven unit toward destination `p` within `reach` using CUnit kinematics. */
@@ -433,7 +441,8 @@ export class Sc2Physics {
     const pt = route.path[0]
     const delta = distance(pt, e)
     if ((this.world.tick + e.id) % 12 === 0) {
-      if (route.waypoint && distance(route.waypoint, pt) < 1 && delta > route.remaining - 3) {
+      const required = 12 * this.minimumProgress(e, maxSpeed)
+      if (route.waypoint && distance(route.waypoint, pt) < 1 && delta > route.remaining - required) {
         if (!route.cliff && reach === MOVE_ARRIVE_RADIUS && d < 64) {
           route.reset()
           this.decelerateOnStop(state, unit)
@@ -525,7 +534,8 @@ export class Sc2Physics {
 
           const ra = sepRadiusWorld(a)
           const rb = sepRadiusWorld(b)
-          const minDist = (ra + rb) * (a.team === b.team ? 0.98 : 1.02)
+          const engagedPair = a.focus === b.id || b.focus === a.id
+          const minDist = (ra + rb) * (a.team === b.team ? 0.98 : engagedPair ? 1.0 : 1.02)
           const dx = a.x - b.x
           const dy = a.y - b.y
           const dd = dx * dx + dy * dy
@@ -644,7 +654,7 @@ export class Sc2Physics {
     for (const u of units) {
       if (u.moving && u.sc2Data) {
         const net = Math.hypot(u.x - u.sc2Data.preStepX, u.y - u.sc2Data.preStepY)
-        if (net < 0.25) {
+        if (net < this.minimumProgress(u, u.sc2Data.currentSpeed)) {
           u.moving = false
           u.route.stuck += 2
         }
@@ -673,7 +683,8 @@ export class Sc2Physics {
     const disks: Disk[] = []
     for (const other of this.world.actors) {
       if (
-        other === e || !other.mobile || other.hp <= 0 || other.flying ||
+        other === e || (e.focus !== undefined && other.id === e.focus) ||
+        !other.mobile || other.hp <= 0 || other.flying ||
         other.sc2Data?.cliffJump || other.garrisonId !== undefined || other.burrowed
       ) {
         continue

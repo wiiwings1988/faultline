@@ -1115,7 +1115,13 @@ export class Sc2TacticalAI {
         if (!world.nav.clear(cand, cand)) continue
         const tooCloseToTumorOrBuilding = own.some(
           a => !a.flying && D[a.kind].building &&
-            distance(a, cand) < (a.kind === 'sc2_creep_tumor' ? 145 : D[a.kind].r + 24),
+            distance(a, cand) < (
+              a.kind === 'sc2_creep_tumor'
+                ? 155
+                : (a.kind === 'sc2_hatchery' || a.kind === 'sc2_lair' || a.kind === 'sc2_hive')
+                  ? 215
+                  : D[a.kind].r + 28
+            ),
         )
         if (!tooCloseToTumorOrBuilding) return cand
       }

@@ -1,6 +1,24 @@
 import type {UIPageDescriptor} from './types.ts'
 
 const SHARED_CHROME = 'presentation/ui/shared/chrome.css'
+const VERSUS_STYLES = [
+  SHARED_CHROME,
+  'presentation/ui/pages/versus-lobby/foundry.css',
+  'presentation/ui/pages/versus-lobby/style.css',
+  'presentation/ui/pages/versus-lobby/map-console.css',
+  'presentation/ui/pages/versus-lobby/seats.css',
+]
+
+// Match the runtime's stable IDs without importing the scene on home-page boot.
+export const VERSUS_TARGETS = [
+  ...VERSUS_STYLES,
+  'presentation/ui/pages/versus-lobby/index.js',
+  'presentation/stage/command-room/index.js',
+  'presentation/sc2/packs/model-sm_firebat.js',
+  'presentation/sc2/packs/model-medivac.js',
+  'presentation/sc2/packs/model-smx1_hydralisk.js',
+  'presentation/sc2/packs/model-high_templar.js',
+]
 
 export const DEFAULT_UI_PAGES: readonly UIPageDescriptor[] = [
   {
@@ -24,8 +42,8 @@ export const DEFAULT_UI_PAGES: readonly UIPageDescriptor[] = [
     title: '对战大厅 · Versus Lobby',
     outOfGame: true,
     modulePath: 'presentation/ui/pages/versus-lobby/index.js',
-    styles: [SHARED_CHROME, 'presentation/ui/pages/versus-lobby/style.css'],
-    keepAlive: false,
+    styles: VERSUS_STYLES,
+    keepAlive: true,
   },
   {
     id: 'battle',

@@ -1,4 +1,5 @@
 import {D} from '../../domain/shared.ts'
+import {MISSILE_PODS} from '../../units/missile-pods.ts'
 
 const RACE_UNITS = {
   terran: [
@@ -15,7 +16,7 @@ const RACE_UNITS = {
       group: '星际 II · 人类部队',
       items: [
         ['sc2_marine', '兴奋剂'],
-        ['sc2_marauder', '震撼弹 / 镜面装甲需自研编制'],
+        ['sc2_marauder', '双臂榴弹炮 / 震撼弹'],
         ['sc2_ghost', '狙击 / EMP / 隐形'],
         ['sc2_firebat', '兴奋剂'],
         ['sc2_hellion', '变形恶蝠'],
@@ -156,6 +157,7 @@ export class MarineControl {
     this.raceSelect=row.querySelector('#gm-deploy-race')
     this.kindSelect=row.querySelector('#gm-deploy-kind')
     this.deployBtn=row.querySelector('#gm-deploy-btn')
+    this.locationLabel=row.querySelector('.gm-deploy-head span:last-child')
     this.mirrorBtn=row.querySelector('#gm-mirror-upgrade')
     this.debugCheat=debugCheat
     this.mirrorBtn.addEventListener('click',()=>{
@@ -206,6 +208,11 @@ export class MarineControl {
     return (r==='zerg'||r==='protoss'||r==='terran')?r:'terran'
   }
 
+  get customRoster(){
+    const v=this.lastView
+    return (v?.frame?.rosterMode??v?.rosterMode)==='custom'
+  }
+
   populateKinds(race){
     const groups=RACE_UNITS[race]??RACE_UNITS.terran
     this.kindSelect.textContent=''
@@ -220,7 +227,9 @@ export class MarineControl {
         if(!stat)continue
         const opt=document.createElement('option')
         opt.value=kind
-        opt.textContent=tag?`${stat.name} · ${tag}`:stat.name
+        opt.textContent=kind==='sc2_marauder'&&this.customRoster
+          ?`${MISSILE_PODS.name} 04A · ${MISSILE_PODS.weapon} / 镜面装甲`
+          :tag?`${stat.name} · ${tag}`:stat.name
         container.append(opt)
       }
     }
@@ -235,7 +244,7 @@ export class MarineControl {
     const team=Number(this.teamSelect.value)===1?1:0
     const kind=this.kindSelect.value
     const count=Number(this.countSelect.value)||1
-    const unitName=D[kind]?.name??kind
+    const unitName=kind==='sc2_marauder'&&this.customRoster?`${MISSILE_PODS.name} 04A`:D[kind]?.name??kind
     const side=team===1?'敌方 AI':'己方'
     const suffix=count>1?` ×${count}`:''
     this.deployBtn.dataset.team=String(team)
@@ -247,30 +256,31 @@ export class MarineControl {
     const b=this.mirrorBtn, v=this.lastView
     b.hidden=!v || this.kindSelect.value!=='sc2_marauder' || !this.debugCheat
     if(b.hidden)return
-    const custom=v.scenario==='sc2' && (v.frame?.rosterMode??v.rosterMode)==='custom'
+    const custom=v.scenario==='sc2'&&this.customRoster
     const own=this.teamSelect.value==='0'
     const equipped=v.frame?.upgrades?.includes('marauder_mirror_armor')
     b.disabled=!custom || !own || equipped || !!v.modal || v.frame?.winner!==null
     const label=!custom?'本局无镜甲研究 · 需用自研编制开新局'
       :!own?'敌方投放按敌方科技生效'
-      :equipped?'己方已装备镜面装甲 · 双肩水银球'
-      :'基础型 · 点击为己方全队解锁镜面装甲'
+      :equipped?'已装备镜面装甲 · 04A 悬浮镜盖与空间邻接弹头'
+      :'基础型 · 解锁己方镜面装甲和 04A 邻接弹头特效'
     if(b.textContent!==label)b.textContent=label
   }
 
   render(view) {
+    if(this.lastView?.frame?.map!==view.frame?.map){
+      const lab=view.frame?.map==='lab'
+      this.locationLabel.textContent=lab?'定位点附近空地':'镜头中央空地'
+      this.deployBtn.title=lab?'定位后投放到岩脚或车道，移开镜头后按视野中心投放，需有己方视野':'在镜头中央的己方可见空地投放所选兵种'
+    }
     this.lastView=view
-    const syncKey=`${view.scenario}:${view.playerRace??''}:${view.aiRace??''}`
+    const syncKey=`${view.scenario}:${view.playerRace??''}:${view.aiRace??''}:${this.customRoster}`
     if(syncKey!==this.lastSyncKey){
       this.lastSyncKey=syncKey
-      if(!this.userPickedRace){
-        const nextRace=this.defaultRaceForView(view)
-        if(nextRace!==this.raceSelect.value){
-          this.raceSelect.value=nextRace
-          this.populateKinds(nextRace)
-          this.syncButtonLabel()
-        }
-      }
+      if(!this.userPickedRace)this.raceSelect.value=this.defaultRaceForView(view)
+      // A new roster may reuse the same race and the same barracks slot.
+      this.populateKinds(this.raceSelect.value)
+      this.syncButtonLabel()
     }
     this.deployBtn.disabled=!!view.modal
     this.syncMirror()

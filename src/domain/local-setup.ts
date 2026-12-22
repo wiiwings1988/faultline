@@ -35,7 +35,7 @@ function apron(world:World,region:TerrainRegion,home:Pos):Pos[] {
 
 /** Only the opening formation is fitted to a surveyed layout. */
 export function setupLocal(world:World,economy:Economy,scenario:Scenario,enemyActive=true):void {
-  const mapId:ReliefMapId=world.map==='ashes'?'ashes':'local'
+  const mapId:ReliefMapId=world.map==='lab'||world.map==='ashes'?world.map:'local'
   const region=stormRegion(mapId),{layout}=region
   const mines=layout.ores.map(p=>world.add('ore',2,p))
   const bases=layout.starts.map((p,i)=>({

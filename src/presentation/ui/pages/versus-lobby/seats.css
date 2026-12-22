@@ -1,0 +1,184 @@
+/* A continuous V19 cast housing and two inset seat banks. None of the
+   glyphs or art is stretched to fit a row. Sizes follow the available bay. */
+#game-shell .vs-room .vs-roster{
+  --vs-frame:clamp(19px,min(1.74vw,3vh),36px);
+  --vs-key-rim:clamp(7px,1.14vh,13px);
+  --seat-pitch:clamp(38px,5.72vh,76px);
+  --pad:calc(var(--vs-frame) + .25em);
+  position:relative;isolation:isolate;display:grid;pointer-events:auto;
+  min-height:0;min-width:0;height:100%;
+  padding:calc(.86 * var(--pad)) var(--pad) calc(1.08 * var(--pad));
+  grid-template-rows:auto minmax(0,1fr) auto;
+  gap:clamp(8px,1.37vh,21px);
+  color:var(--vs-ink);text-shadow:0 2px 3px #010202;
+  filter:none;font-size:var(--vs-size)
+}
+#game-shell .vs-room .vs-roster[data-size="1"]{--seat-pitch:clamp(50px,7.88vh,94px)}
+#game-shell .vs-room .vs-roster[data-size="3"]{--seat-pitch:clamp(34px,4.91vh,63px)}
+#game-shell .vs-room .vs-roster[data-size="4"]{--seat-pitch:clamp(30px,4.18vh,57px)}
+.vs-modes{
+  display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:clamp(2px,.23vw,5px);
+  padding:5px;background:linear-gradient(#050706,#181918);
+  border-radius:3px;box-shadow:inset 0 1px 4px black,0 1px #cbb78a55,0 -1px #060606
+}
+#game-shell .vs-modes button.v19-btn{
+  padding:0;min-height:0;height:clamp(36px,4.71vh,62px);
+  font:760 clamp(14px,min(1.2vw,2.1vh),24px)/1 var(--v19-mono);
+  letter-spacing:.08em;text-indent:.08em
+}
+.vs-modes button[aria-pressed=true]::after{
+  position:absolute;content:"";bottom:3px;left:27%;right:27%;height:2px;background:#ffe7be;
+  box-shadow:0 0 5px var(--vs-glow);pointer-events:none
+}
+.vs-teams{display:flex;flex-direction:column;gap:clamp(8px,1.7vh,22px);min-height:0;overflow:auto;scrollbar-width:thin;
+  scrollbar-color:var(--vs-bevel) var(--vs-well);overscroll-behavior:contain;justify-content:safe center;padding:2px}
+.vs-ally{--team:var(--vs-blue)}
+.vs-enemy{--team:var(--vs-orange)}
+.vs-team{
+  flex:none;min-width:0;position:relative;overflow:hidden;
+  background:linear-gradient(123deg,color-mix(in srgb,var(--vs-metal) 34%,transparent),transparent 45%),var(--vs-well);
+  border:1px solid #000d;border-radius:3px;box-shadow:0 1px #e3cca944,0 -1px 1px #000,inset 0 1px 12px #000b
+}
+.vs-team-header{
+  height:clamp(39px,5.14vh,65px);display:flex;justify-content:space-between;align-items:center;gap:5px;
+  padding-inline:.88em .36em;position:relative;
+  background:linear-gradient(90deg,color-mix(in srgb,var(--team) 19%,transparent),transparent 85%),
+    linear-gradient(#ddddc714 0%,#01020161 84%,#0008),
+    var(--vs-metal) var(--v19-gunmetal-tile) center / 174px 174px repeat;
+  border-block:1px solid #050605;box-shadow:inset 0 1px #d7c39037,0 2px 4px #000b
+}
+.vs-team-header h3,.vs-sides h3{
+  margin:0;display:flex;align-items:center;gap:.62em;
+  font-size:1.06em;letter-spacing:.15em;line-height:1.22;font-weight:790;color:var(--team)
+}
+.vs-team-header h3::before,.vs-sides h3::before{
+  content:"";width:.32em;height:.92em;transform:skew(-13deg);margin-right:.25em;background:var(--team);
+  box-shadow:.43em 0 var(--team),0 0 9px color-mix(in srgb,var(--team) 58%,transparent)
+}
+#game-shell .vs-room .vs-team .vs-add{
+  --vs-key-rim:clamp(6px,.77vh,10px);min-height:0;height:80%;padding-inline:1.08em;gap:0;
+  font-size:max(12px,.9em);letter-spacing:.04em;color:var(--vs-accent)
+}
+#game-shell .vs-room .vs-add:disabled{color:var(--vs-muted);opacity:.54}
+.vs-slot,.vs-columns{
+  display:grid;align-items:center;grid-template-columns:minmax(0,1.27fr) minmax(0,1fr) minmax(0,.7fr);width:100%;
+  gap:.46em;padding-inline:.74em 1.32em;white-space:nowrap;
+}
+.vs-columns{height:clamp(26px,3.18vh,43px);color:var(--vs-muted);font-size:1em;border-bottom:1px solid var(--vs-line)}
+.vs-columns span{font-size:.83em;letter-spacing:.16em}
+.vs-columns span:nth-child(1){padding-left:.3em}
+.vs-columns span:nth-child(3),.vs-brain{text-align:center}
+.vs-slot{position:relative;min-width:0;height:var(--seat-pitch);border-bottom:1px solid color-mix(in srgb,var(--vs-line) 61%,transparent)}
+.vs-slot:last-child{border:none}
+.vs-slot:hover,.vs-slot:focus-within{background:linear-gradient(90deg,color-mix(in srgb,var(--team) 12%,transparent),#ffffff05)}
+.vs-who,.vs-species{display:flex;align-items:center;min-width:0;gap:.52em}
+.vs-player-name,.vs-species span{overflow:hidden;text-overflow:ellipsis;font-weight:570;letter-spacing:.03em}
+.vs-slot-number{
+  flex:none;display:grid;place-items:center;height:1.58em;aspect-ratio:1/1;
+  font:700 .9em/1 var(--v19-mono);color:var(--team);
+  box-shadow:inset 0 1px 2px #000,0 1px #cec8a133;border:1px solid #030404;
+  background:linear-gradient(160deg,#050908,color-mix(in srgb,var(--team) 13%,#090c0d))
+}
+.vs-slot.self .vs-player-name{color:var(--team)}
+.vs-slot.self .vs-slot-number{background:var(--team);color:#0f1e24;text-shadow:none}
+.vs-species{position:relative;height:100%;font-size:1em}
+.vs-species img,.vs-unknown{width:1.71em;height:1.71em;aspect-ratio:1;flex:none;object-fit:contain;filter:brightness(1.58) drop-shadow(0 2px 3px #000)}
+.vs-unknown{display:grid;place-items:center;font:700 1em var(--v19-mono);color:var(--vs-muted)}
+.vs-slot.empty .vs-player-name,.vs-slot.empty .vs-species,.vs-brain{color:var(--vs-muted)}
+.vs-slot.empty .vs-species{padding-left:.37em}
+.vs-slot .vs-brain{font-size:.96em}
+#game-shell .vs-slot :is(.vs-edit-slot,.vs-cycle-race){position:absolute;inset:0;z-index:1;padding:0;width:100%;height:100%;min-height:0}
+#game-shell .vs-slot .vs-cycle-race{z-index:2}
+#game-shell .vs-slot .vs-cycle-race:hover{box-shadow:inset 0 -2px var(--vs-accent);background:#efd5a416}
+#game-shell .vs-slot .vs-edit-slot::after{
+  position:absolute;right:.68em;content:"";width:.37em;height:.37em;transform:rotate(45deg);
+  border:solid var(--vs-accent);border-width:1px 1px 0 0;opacity:.62
+}
+#game-shell .vs-slot:hover .vs-edit-slot::after{opacity:1}
+.vs-bottom,.vs-summary,.vs-ignition{display:flex;align-items:center;gap:.55em}
+.vs-bottom{flex-direction:column;align-items:stretch}
+.vs-summary{justify-content:space-between}
+.vs-summary span{min-width:0;color:var(--vs-crt-hi);font-size:.89em;letter-spacing:.04em}
+#game-shell .vs-room button[data-vs-batch]{--vs-key-rim:7px;min-height:0;height:clamp(29px,3.45vh,44px);padding:0 1em;font-size:.91em;color:var(--vs-muted)}
+.vs-ignition{--trigger:clamp(39px,5.08vh,64px);gap:.5em}
+.vs-ignition>.v19-hazard-collar{flex:1.42;min-width:0}
+#game-shell .vs-room .vs-ignition button{height:var(--trigger);min-height:0;padding:0 .33em;font-size:1em;letter-spacing:.14em;text-indent:.14em}
+#game-shell .vs-ignition button[data-vs=preview]{flex:1}
+#game-shell .vs-ignition .v19-hazard-collar button{font-size:1.17em;letter-spacing:.16em}
+#game-shell .vs-planning .vs-ignition button[data-vs=preview]{font-size:1.2em;letter-spacing:.19em}
+#game-shell .vs-room dialog{pointer-events:auto;color:var(--vs-ink);font:inherit;text-shadow:0 1px 3px #000;box-shadow:0 15px 60px #000b}
+#game-shell .vs-room :is(.vs-seat-editor,.vs-plan){margin:auto;background:none;inset:0;position:fixed;padding:0;border:0;max-height:95vh;max-width:96vw}
+.vs-seat-editor{width:min(463px,94vw);overflow:auto}
+.vs-seat-editor::backdrop,.vs-plan::backdrop{background:#020509ae;backdrop-filter:blur(6px)}
+.vs-editor-body{--vs-frame:23px;display:flex;flex-direction:column;gap:16px;padding:30px}
+.vs-editor-title,.vs-editor-body footer,.vs-radio,.vs-name-field{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.vs-editor-title{padding-bottom:.67em;border-bottom:1px solid var(--vs-line)}
+.vs-editor-title h3{color:var(--vs-accent);font-size:1.28em;letter-spacing:.1em;margin:0}
+#game-shell .vs-room .vs-editor-close{min-height:0;padding:0;width:34px;height:34px;font-size:1.4em}
+.vs-option-row h4,.vs-name-field span{font-size:.94em;font-weight:590;margin:.22em 0 .48em;color:var(--vs-muted)}
+.vs-option-row+.vs-option-row,.vs-name-field{margin-top:14px}
+.vs-name-field{display:block}
+#game-shell .vs-room .vs-name-field input{
+  display:block;user-select:text;width:100%;min-width:0;height:43px;
+  border:1px solid var(--vs-bevel);background:var(--vs-glass);
+  color:var(--vs-crt-hi);font:inherit;letter-spacing:.05em;padding:0 13px;outline:none;box-shadow:inset 0 2px 8px #000c
+}
+#game-shell .vs-name-field input:focus{outline:1px solid var(--vs-accent)}
+#game-shell .vs-radio button{flex:1;min-width:0;min-height:42px;padding-inline:4px;gap:.24em;font-size:14px;--vs-key-rim:8px}
+.vs-radio img,.vs-radio .vs-unknown{object-fit:contain;width:20px;height:20px;filter:brightness(1.5)}
+.vs-editor-note,.vs-editor-error{font-size:.91em;line-height:1.7;margin:1em 0 0;color:var(--vs-crt)}
+.vs-editor-error{color:#ffae80}
+.vs-editor-note:empty,.vs-editor-error:empty{display:none}
+.vs-editor-body footer{padding-top:1em;border-top:1px solid var(--vs-line)}
+#game-shell .vs-editor-body footer button{flex:1}
+.vs-plan{width:min(1160px,94vw)}
+.vs-deployment{--vs-frame:27px;display:grid;justify-items:center;gap:3vh;padding:clamp(25px,3vw,40px)}
+.vs-plan h2{margin:0;max-width:100%;color:var(--vs-accent);text-align:center;font-size:clamp(19px,2.25vw,32px);letter-spacing:.08em;overflow-wrap:anywhere}
+.vs-sides{display:grid;align-items:center;gap:1vw;width:100%;grid-template-columns:1fr min(40vw,50vh) 1fr}
+.vs-sides h3{padding:.67em .2em;border-bottom:1px solid var(--team)}
+.vs-sides .vs-slot{height:clamp(37px,5.8vh,68px);padding-inline:.4em}
+.vs-plan-radar{position:relative;--vs-frame:clamp(16px,2vw,30px);width:100%;aspect-ratio:1/1}
+.vs-plan-radar canvas{position:absolute;inset:7%;width:86%;height:86%}
+#game-shell .vs-room [data-vs=return]{height:46px;padding-inline:2.8em}
+@media(max-height:780px),(max-width:1180px){
+  #game-shell .vs-room .vs-roster{--vs-frame:17px;gap:8px}
+  #game-shell .vs-room .vs-roster[data-size="4"]{--seat-pitch:clamp(29px,4.28vh,35px)}
+  .vs-modes{padding:3px}
+  .vs-teams{gap:8px}
+  .vs-team-header{height:34px}
+  .vs-columns{height:22px}
+  #game-shell .vs-room .vs-team .vs-add{height:27px;padding-inline:7px}
+  .vs-slot,.vs-columns{gap:3px;padding-inline:.3em 1em}
+  .vs-who,.vs-species{gap:.28em}
+  .vs-species img,.vs-unknown{width:1.48em;height:1.48em}
+  #game-shell .vs-room .vs-modes button{min-height:0;height:33px;--vs-key-rim:7px}
+  .vs-summary span{font-size:11px;letter-spacing:0}
+  .vs-bottom{gap:5px}
+}
+@media(max-height:630px){
+  #game-shell .vs-room .vs-roster{--vs-frame:14px;gap:5px}
+  #game-shell .vs-roster .vs-team-header{height:29px}
+  #game-shell .vs-room .vs-team .vs-add{height:23px;--vs-key-rim:5px}
+  .vs-columns{height:19px}
+  #game-shell .vs-room .vs-roster[data-size="4"]{--seat-pitch:26px}
+  .vs-ignition{--trigger:31px}
+}
+@media(max-width:960px),(max-aspect-ratio:6/5){
+  #game-shell .vs-room .vs-roster{height:auto;min-height:0;max-height:none;grid-template-rows:auto auto auto;padding:21px}
+  .vs-teams{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;overflow:visible}
+  .vs-ignition,.vs-modes{width:min(100%,482px);justify-self:center}
+  .vs-ignition{align-self:center}
+  .vs-sides{grid-template-columns:1fr 36vw 1fr}
+  .vs-sides .vs-species img{display:none}
+}
+@media(max-width:730px){
+  .vs-sides{grid-template-columns:1fr 1fr}
+  .vs-plan-radar{grid-area:1/1/2/3;justify-self:center;width:min(40vh,58vw)}
+  .vs-sides .vs-slot{font-size:12px}
+}
+@media(max-width:620px){
+  .vs-teams{grid-template-columns:1fr}
+  .vs-editor-body{--vs-frame:17px;padding:21px;gap:11px}
+  #game-shell .vs-room .vs-radio button{font-size:12px}
+  .vs-radio img,.vs-radio .vs-unknown{display:none}
+}

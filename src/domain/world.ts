@@ -1,12 +1,14 @@
+import type { MarauderKit } from '../units/missile-pods.ts'
 import { Actor } from './actor.ts'
 import { createCheatState, type CheatState } from './cheats.ts'
 import { CreepGrid } from './creep-grid.ts'
 import { Sc2DataRuntime } from './sc2-data/index.ts'
+import { anvilSide, anvilWeapon } from './sc2-data/anvil.ts'
 import { obstaclePaddingFor } from './sc2-data/physics.ts'
 import { isSc2Kind, SC2_TERRAN_STATS } from '../units/sc2-terran.ts'
 import {
   D, isGasExtractorKind, mapSize, hasRelief, stormRegion, mapLayout, coastalWalkable, visibleTo,
-  type DamageKind, type Kind, type Pos, type FX, type MapId, type Scenario,
+  type DamageKind, type Kind, type Pos, type FX, type MapId, type PodCue, type Scenario,
   type RosterMode, type ScannerZone, type Sc2Race, type VisionZone,
 } from './shared.ts'
 import { Navigation, distance } from './path.ts'
@@ -21,6 +23,7 @@ export class World {
   tick = 0
   winner: number | null = null
   readonly scenario: Scenario
+  readonly marauderKit: MarauderKit
   rosterMode: RosterMode = 'custom'
   readonly teamRaces: [Sc2Race, Sc2Race] = ['terran', 'terran']
   readonly money = [240, 240]
@@ -45,9 +48,11 @@ export class World {
     rosterMode: RosterMode = 'custom',
     playerRace: Sc2Race = 'terran',
     aiRace: Sc2Race = 'terran',
+    marauderKit: MarauderKit = '04A',
   ) {
     this.map = map
     this.scenario = scenario
+    this.marauderKit = marauderKit
     this.rosterMode = rosterMode
     this.teamRaces = [playerRace, aiRace]
     this.sc2Data = new Sc2DataRuntime(this)
@@ -203,11 +208,19 @@ export class World {
     style?: string,
     radius?: number,
     weaponEffect?: string,
+    pod?: PodCue,
   ): void {
     if (this.events.length >= 150) this.events.shift()
     const event: FX = {type, team: e.team, ...point(e)}
     if (type === 'shot' || type === 'mine') event.shooterId = e.id
-    if (type === 'shot' && target instanceof Actor && this.hasMirrorArmor(target) &&
+    if (type === 'shot' && pod && 'podSide' in pod) Object.assign(event, pod)
+    if (type === 'hit' && pod?.podAdjacency) event.podAdjacency = true
+    // Observer discards the hit when its victim is removed on this tick.
+    if (type === 'blast' && e.fatalPodAdjacencyTick === this.tick) event.podAdjacency = true
+    if (type === 'shot' && weaponEffect === anvilWeapon.effect && e.sc2Data?.anvil) {
+      event.anvilSide = anvilSide(e.sc2Data.weapons[0])
+      event.cause = cause
+    } else if (type === 'shot' && target instanceof Actor && this.hasMirrorArmor(target) &&
         e.team !== target.team && (weaponEffect || style === 'grenade' || style === 'gauss')) {
       event.mirrorTargetId = target.id
     }
@@ -219,7 +232,7 @@ export class World {
     if (radius) event.radius = radius
     if (weaponEffect) event.weaponEffect = weaponEffect
     if (type === 'mirror') {
-      event.subject = {id: e.id, kind: e.kind, angle: e.angle}
+      event.subject = {id: e.id, kind: e.kind, angle: e.angle, ...(e.sc2Data?.anvil ? {anvil: true} : {})}
     } else if (type === 'hit' || type === 'blast') {
       const shielded = e.sc2Data && (e.team === 0 || e.team === 1)
         ? this.sc2Data.teamCatalogs[e.team].actorCoverCleared(e.sc2Data.unitId)
@@ -228,6 +241,7 @@ export class World {
         id: e.id,
         kind: e.kind,
         angle: e.angle,
+        ...(e.sc2Data?.anvil ? {anvil: true} : {}),
         ...(e.kind === 'sc2_reaper' && e.flying ? {flying: true} : {}),
         ...(type === 'blast' && this.hasMirrorArmor(e) ? {mirrorArmor: true} : {}),
         ...(shielded !== undefined ? {shielded} : {}),
@@ -236,6 +250,7 @@ export class World {
       event.cause = type === 'blast' ? e.fatalCause : cause
       if (type === 'blast') event.deathType = e.fatalDeathType
     }
+    if (event.subject && e.sc2Data?.pods) event.subject.podOpen = e.sc2Data.pods.open
     if (target) { event.tx = target.x; event.ty = target.y }
     this.events.push(event)
   }

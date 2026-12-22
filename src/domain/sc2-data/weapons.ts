@@ -3,7 +3,7 @@
 import type { Actor } from '../actor.ts'
 import { distance } from '../path.ts'
 import { D, HZ, REAPER_AIR_RANGE, military, type DamageKind, type Pos } from '../shared.ts'
-import { SC2_SCALE } from '../../units/sc2-terran.ts'
+import { SC2_ACTIVE_HIDDEN_WEAPONS, SC2_SCALE } from '../../units/sc2-terran.ts'
 import {
   SC2_GAMEDATA, type Sc2UnitData, type Sc2WeaponData,
 } from '../../units/sc2-gamedata.generated.ts'
@@ -14,6 +14,7 @@ import {
   type Sc2WeaponSlotState, type Sc2WorldHost,
 } from './state.ts'
 import type { Sc2TeamCatalog } from './team-catalog.ts'
+import { anvilWeapon } from './anvil.ts'
 
 type WorldRef = Sc2WorldHost<Actor>
 
@@ -29,13 +30,14 @@ const wingCannon: Sc2WeaponData = {
 }
 
 function weaponForSlot(attacker: Actor, slot: Sc2WeaponSlotState, air: boolean): Sc2WeaponData {
+  if (slot.weaponId === anvilWeapon.id) return anvilWeapon
   const weapon = SC2_GAMEDATA.weapons[slot.weaponId]
   return air && attacker.flying && attacker.kind === 'sc2_reaper' &&
     attacker.garrisonId === undefined && weapon === pistol ? wingCannon : weapon
 }
 
 function effectiveRange(weapon: Sc2WeaponData, cat: Sc2TeamCatalog | undefined): number {
-  return weapon === wingCannon || !cat ? weapon.range : cat.weaponRange(weapon.id)
+  return weapon === wingCannon || weapon === anvilWeapon || !cat ? weapon.range : cat.weaponRange(weapon.id)
 }
 
 function targetRadiusWorld(target: Actor): number {
@@ -175,6 +177,11 @@ export class Sc2WeaponRuntime {
     state.stepBehaviorsAndCooldowns()
     soldier.x = bunker.x
     soldier.y = bunker.y
+    // A passenger can take cover, but cannot punch through a firing slit.
+    if (state.anvil) {
+      state.cancelWeaponSwing()
+      return
+    }
 
     const explicit = bunker.order?.action === 'attack'
     let target = explicit ? this.world.find(bunker.order?.target) : undefined
@@ -206,6 +213,10 @@ export class Sc2WeaponRuntime {
     const picked = this.pickWeaponSlot(soldier, target)
     if (!picked) return
     const {slot, weapon} = picked
+    if (state.pods) {
+      this.trackPods(soldier, bunker, weapon, slot, target)
+      return
+    }
     if (slot.cooldownGameSec > 0) return
 
     const atkDt = DT_GAME * state.attackSpeedMultiplier
@@ -255,6 +266,11 @@ export class Sc2WeaponRuntime {
   engage(e: Actor): void {
     const state = e.sc2Data
     if (!state) return
+    if (e.burrowed && e.kind !== 'sc2_lurker_burrowed') {
+      state.cancelWeaponSwing()
+      e.focus = undefined
+      return
+    }
     const unit = SC2_GAMEDATA.units[state.unitId]
     if (!unit) return
 
@@ -371,7 +387,9 @@ export class Sc2WeaponRuntime {
     }
 
     // 3. Pick matching weapon & verify range (edge-to-edge)
-    const picked = this.pickWeaponSlot(e, target)
+    const tgtRadius = targetRadiusWorld(target)
+    const edge = distance(e, target) - myRadius - tgtRadius
+    const picked = this.pickWeaponSlot(e, target, edge)
     if (!picked) {
       if (explicit) e.finish()
       return
@@ -385,8 +403,6 @@ export class Sc2WeaponRuntime {
     const rangeGrids = effectiveRange(weapon, cat)
     const rangeWorld = gridToWorld(rangeGrids)
     const minRangeWorld = gridToWorld(weapon.minRange)
-    const tgtRadius = targetRadiusWorld(target)
-    const edge = distance(e, target) - myRadius - tgtRadius
 
     if (edge > rangeWorld || (minRangeWorld > 0 && edge < minRangeWorld)) {
       if (!pinned && edge > rangeWorld) {
@@ -394,7 +410,10 @@ export class Sc2WeaponRuntime {
           slot.phase = 'idle'
           slot.phaseGameSec = 0
         }
-        this.physics.stepMoveTo(e, target, myRadius + tgtRadius + Math.max(6, rangeWorld - 3))
+        const chaseMargin = rangeWorld <= 12
+          ? Math.max(0.8, rangeWorld * 0.5)
+          : Math.max(4, rangeWorld - 3)
+        this.physics.stepMoveTo(e, target, myRadius + tgtRadius + chaseMargin)
       }
       return
     }
@@ -424,13 +443,18 @@ export class Sc2WeaponRuntime {
 
     const halfArcRad = ((weapon.arc * 0.5) + weapon.arcSlop) * (Math.PI / 180)
     if (remAngle > halfArcRad) return
-    if (slot.cooldownGameSec > 0) return
+    if (state.pods) {
+      this.trackPods(e, e, weapon, slot, target)
+      return
+    }
+    // An exact 25-tick punch must not wait another tick for roundoff.
+    if (slot.cooldownGameSec > (weapon === anvilWeapon ? 1e-6 : 0)) return
 
     // Start new weapon cycle (AttackStart -> DamagePoint -> Backswing)
     const carry = Math.max(-atkDt, Math.min(0, slot.cooldownGameSec))
     const u = deterministicUnitFloat(this.world.tick, e.id, ++slot.shotSeq)
     const randDelay = weapon.randomDelayMin + u * (weapon.randomDelayMax - weapon.randomDelayMin)
-    const basePeriod = cat ? cat.weaponPeriod(weapon.id) : weapon.period
+    const basePeriod = cat && weapon !== anvilWeapon ? cat.weaponPeriod(weapon.id) : weapon.period
     const nextCd = Math.max(atkDt, basePeriod + randDelay + carry)
 
     slot.cooldownGameSec = nextCd
@@ -444,7 +468,9 @@ export class Sc2WeaponRuntime {
     slot.targetId = target.id
     slot.aimAir = target.flying
 
-    const effectivePreswing = weapon.damagePoint + carry
+    // Carry fractional ticks on the period only. Every punch starts from
+    // the same windup pose, including after a stimulated recovery.
+    const effectivePreswing = weapon === anvilWeapon ? weapon.damagePoint : weapon.damagePoint + carry
     if (weapon.damagePoint <= 1e-5 || (carry < 0 && effectivePreswing <= 1e-6)) {
       this.fireWeapon(e, e, weapon, slot, target)
       const nextBack = weapon.backswing + Math.min(0, effectivePreswing)
@@ -461,6 +487,45 @@ export class Sc2WeaponRuntime {
     }
   }
 
+  /** Keep tracking on every valid tick, including between launches and
+   * during cooldown. There is no pending effect outside of this unit until
+   * a round has really left its rack. A bunker supplies its own exit point. */
+  private trackPods(
+    attacker: Actor,
+    host: Actor,
+    weapon: Sc2WeaponData,
+    slot: Sc2WeaponSlotState,
+    target: Actor,
+  ): void {
+    const state = attacker.sc2Data!
+    const pods = state.pods!
+    const side = pods.track(this.world.tick, target.id, slot.cooldownGameSec <= 1e-6)
+    if (!side) return
+    const cat = (attacker.team === 0 || attacker.team === 1) ? this.teamCatalogs[attacker.team] : undefined
+    const launch = pods.launch(side, target.id, distance(host, target), HZ)
+    // Even in a bunker, freeze the soldier's equipment at each release.
+    const podAdjacency: true | undefined = this.world.hasMirrorArmor(attacker) ? true : undefined
+    // Each XML child is one real missile. The parent set would fire both
+    // at once, so only pass its name for sounds, impact and mirror checks.
+    const effectId = side === 'left' ? 'PunisherGrenadesLMLeft' : 'PunisherGrenadesLMRight'
+    const launched = this.effects.executeEffect(effectId, attacker, target, 'explosive',
+      cat?.weaponLevel(weapon.id) ?? weapon.level, weapon.effect, {style:'grenade', podFlight:launch.podFlight, podAdjacency})
+    if (!launched) {
+      pods.interrupt()
+      return
+    }
+    if (side === 'left') {
+      const atkDt = DT_GAME * state.attackSpeedMultiplier
+      const carry = Math.max(-atkDt, Math.min(0, slot.cooldownGameSec))
+      slot.cooldownGameSec = (cat?.weaponPeriod(weapon.id) ?? weapon.period) + carry
+      slot.shotSeq++
+    }
+    slot.targetId = target.id
+    host.flash = 4
+    this.world.emit('shot', host, target, 'explosive', 'grenade', undefined, weapon.effect,
+      podAdjacency ? {...launch, podAdjacency} : launch)
+  }
+
   private fireWeapon(
     attacker: Actor,
     origin: Pos,
@@ -469,31 +534,16 @@ export class Sc2WeaponRuntime {
     target: Actor,
   ): void {
     const cat = (attacker.team === 0 || attacker.team === 1) ? this.teamCatalogs[attacker.team] : undefined
-    const wLevel = cat ? cat.weaponLevel(weapon.id) : weapon.level
-    const hasBlueFlame = !!cat && cat.hasXmlUpgrade('HighCapacityBarrels')
-    const {style, cause} = shotStyleForWeapon(weapon.id, hasBlueFlame)
-    const splashWorld = estimateSplashWorld(weapon)
-    const visualEffect = weapon === wingCannon ? REAPER_WING_EFFECT : weapon.effect
-
     attacker.flash = 4
     slot.targetId = target.id
     slot.aimAir = target.flying
-    this.world.emit('shot', attacker, target, cause, style, splashWorld, visualEffect)
-    void origin
-
-    // Brood Lord magazine weapon: spawns 2 timed-life Broodlings alongside BroodlingStrike impact!
-    if (weapon.id === 'BroodlingStrike') {
-      for (const offset of [-18, 18]) {
-        const ang = Math.atan2(target.y - attacker.y, target.x - attacker.x) + Math.PI * 0.5
-        const bx = target.x + Math.cos(ang) * offset
-        const by = target.y + Math.sin(ang) * offset
-        const b = this.world.add('sc2_broodling', attacker.team, {x: bx, y: by})
-        b.timedLifeTicks = b.timedLifeMax = Math.round(5.7 * HZ)
-        b.enqueue({action: 'attack', target: target.id})
-      }
+    if (weapon === anvilWeapon) {
+      this.world.emit('shot', attacker, target, 'impact', 'melee', undefined, weapon.effect)
+      this.effects.strikeAnvil(attacker, target, cat?.weaponLevel('PunisherGrenades') ?? 0)
+      return
     }
 
-    // Protoss Carrier magazine weapon: launches & directs up to 8 autonomous Interceptors!
+    // Protoss Carrier magazine weapon: launches & directs up to 8 autonomous Interceptors without firing hull tracers!
     if (weapon.id === 'InterceptorLaunch') {
       for (let i = attacker.interceptorIds.length - 1; i >= 0; i--) {
         if (!this.world.find(attacker.interceptorIds[i])) attacker.interceptorIds.splice(i, 1)
@@ -517,6 +567,26 @@ export class Sc2WeaponRuntime {
       return
     }
 
+    const wLevel = cat ? cat.weaponLevel(weapon.id) : weapon.level
+    const hasBlueFlame = !!cat && cat.hasXmlUpgrade('HighCapacityBarrels')
+    const {style, cause} = shotStyleForWeapon(weapon.id, hasBlueFlame)
+    const splashWorld = estimateSplashWorld(weapon)
+    const visualEffect = weapon === wingCannon ? REAPER_WING_EFFECT : weapon.effect
+    this.world.emit('shot', attacker, target, cause, style, splashWorld, visualEffect)
+    void origin
+
+    // Brood Lord magazine weapon: spawns 2 timed-life Broodlings alongside BroodlingStrike impact!
+    if (weapon.id === 'BroodlingStrike') {
+      for (const offset of [-18, 18]) {
+        const ang = Math.atan2(target.y - attacker.y, target.x - attacker.x) + Math.PI * 0.5
+        const bx = target.x + Math.cos(ang) * offset
+        const by = target.y + Math.sin(ang) * offset
+        const b = this.world.add('sc2_broodling', attacker.team, {x: bx, y: by})
+        b.timedLifeTicks = b.timedLifeMax = Math.round(5.7 * HZ)
+        b.enqueue({action: 'attack', target: target.id})
+      }
+    }
+
     this.effects.executeEffect(
       weapon.effect,
       attacker,
@@ -531,16 +601,38 @@ export class Sc2WeaponRuntime {
   private pickWeaponSlot(
     attacker: Actor,
     target: Actor,
+    edgeWorld?: number,
+    bonusRangeGrids = 0,
   ): {slot: Sc2WeaponSlotState; weapon: Sc2WeaponData} | undefined {
     const state = attacker.sc2Data
     if (!state) return undefined
+    const cat = (attacker.team === 0 || attacker.team === 1) ? this.teamCatalogs[attacker.team] : undefined
+    let bestInBand: {slot: Sc2WeaponSlotState; weapon: Sc2WeaponData; range: number} | undefined
+    let bestFallback: {slot: Sc2WeaponSlotState; weapon: Sc2WeaponData; range: number} | undefined
+
     for (const slot of state.weapons) {
       const weapon = weaponForSlot(attacker, slot, target.flying)
-      if (!weapon || weapon.hidden) continue
-      if (matchesTargetFilters(weapon.targetFilters, attacker.team, target, this.world, attacker.id)) {
-        return {slot, weapon}
+      if (!weapon) continue
+      if (weapon.hidden && !SC2_ACTIVE_HIDDEN_WEAPONS.has(weapon.id) && weapon.id !== 'VolatileBurstBuilding') continue
+      if (weapon.id === 'VolatileBurstBuilding' && !D[target.kind].building) continue
+      if (weapon.id === 'VolatileBurst' && D[target.kind].building && state.weapons.some(s => s.weaponId === 'VolatileBurstBuilding')) continue
+      if (!matchesTargetFilters(weapon.targetFilters, attacker.team, target, this.world, attacker.id)) continue
+
+      const maxR = gridToWorld(effectiveRange(weapon, cat) + bonusRangeGrids)
+      const minR = weapon.minRange > 0 ? gridToWorld(weapon.minRange) : -Infinity
+      if (edgeWorld !== undefined && edgeWorld >= minR && edgeWorld <= maxR) {
+        if (!bestInBand || (!weapon.hidden && bestInBand.weapon.hidden) || maxR > bestInBand.range) {
+          bestInBand = {slot, weapon, range: maxR}
+        }
+      }
+      if (edgeWorld === undefined || edgeWorld >= minR) {
+        if (!bestFallback || maxR > bestFallback.range) {
+          bestFallback = {slot, weapon, range: maxR}
+        }
       }
     }
+    if (bestInBand) return {slot: bestInBand.slot, weapon: bestInBand.weapon}
+    if (bestFallback) return {slot: bestFallback.slot, weapon: bestFallback.weapon}
     return undefined
   }
 
@@ -587,7 +679,9 @@ export class Sc2WeaponRuntime {
     for (const foe of this.world.actors) {
       if (foe.team === attacker.team || foe.team === 2) continue
       if (!this.world.canTarget(attacker.team, foe)) continue
-      const picked = this.pickWeaponSlot(attacker, foe)
+      const centerDist = distance(origin, foe)
+      const edge = centerDist - originRadiusWorld - targetRadiusWorld(foe)
+      const picked = this.pickWeaponSlot(attacker, foe, edge, bonusRangeGrids)
       if (!picked) continue
       const {weapon} = picked
       const rangeGrids = effectiveRange(weapon, cat) + bonusRangeGrids
@@ -601,15 +695,16 @@ export class Sc2WeaponRuntime {
           ? Math.max(gridToWorld(scanGrids), sightWorld * 0.92)
           : ((unit.id === 'SCV' || unit.id === 'Drone' || unit.id === 'Probe') ? gridToWorld(1.8) : gridToWorld(scanGrids))
 
-      const centerDist = distance(origin, foe)
-      const edge = centerDist - originRadiusWorld - targetRadiusWorld(foe)
       if (minRangeWorld > 0 && edge < minRangeWorld) continue
       if (centerDist > Math.max(sightWorld, rangeWorld + 40) || edge > scanWorld) continue
 
       const foeAttackPrio = foe.sc2Data
         ? (SC2_GAMEDATA.units[foe.sc2Data.unitId]?.attackTargetPriority ?? 20)
         : (military(foe) || D[foe.kind].damage > 0 ? 20 : !D[foe.kind].building ? 14 : 11)
-      const priority = Math.max(0, (20 - foeAttackPrio) * 14)
+      let priority = Math.max(0, (20 - foeAttackPrio) * 14)
+      if (unit.id === 'Baneling' && D[foe.kind].building && foeAttackPrio < 19) {
+        priority += 240
+      }
       const stickyBonus = attacker.focus === foe.id ? 24 : (helpingOnFoe ? 16 : 0)
       const score = edge - stickyBonus + priority
       if (score < bestScore) {

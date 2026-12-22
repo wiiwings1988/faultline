@@ -3,7 +3,7 @@ import {D, MEDIC, findOpenGeyser, isGasExtractorKind, isOnSc2Creep, siteAllowed,
 import {SC2_ABILITIES, isSc2ProtossKind, isSc2ZergKind} from '../../units/sc2-terran.ts'
 import {RENDER_ORDER} from '../render-order.mjs'
 import {PushGuide} from './push-guide.mjs'
-import {OrderFeedbackRig} from './selection-rings.mjs'
+import {OrderFeedbackRig, applyTacticalGroundDepthBias} from './selection-rings.mjs'
 
 const UTILITY_AOE_ABILITIES = new Set(['scanner_sweep', 'blinding_cloud', 'guardian_shield'])
 
@@ -149,7 +149,10 @@ export class Guides {
     scene.add(this.lines)
     this.disc = new T.Mesh(
       new T.RingGeometry(.09, 1, 48, 10),
-      new T.MeshBasicMaterial({transparent: true, opacity: .42, depthWrite: false}),
+      applyTacticalGroundDepthBias(
+        new T.MeshBasicMaterial({transparent: true, opacity: .42, depthWrite: false}),
+        6.8,
+      ),
     )
     this.disc.renderOrder = RENDER_ORDER.GROUND_GUIDE
     this.disc.rotation.x = -Math.PI / 2
@@ -157,7 +160,10 @@ export class Guides {
 
     this.gridPad = new T.Mesh(
       new T.PlaneGeometry(2, 2).rotateX(-Math.PI / 2),
-      new T.MeshBasicMaterial({transparent: true, opacity: 0.16, depthWrite: false}),
+      applyTacticalGroundDepthBias(
+        new T.MeshBasicMaterial({transparent: true, opacity: 0.16, depthWrite: false}),
+        6.8,
+      ),
     )
     this.gridPad.renderOrder = RENDER_ORDER.PLACEMENT_PAD
     this.gridPad.visible = false
@@ -230,7 +236,7 @@ export class Guides {
     if (!line) {
       const geo = new T.BufferGeometry()
       geo.setAttribute('position', new T.BufferAttribute(new Float32Array(3 * 66), 3))
-      line = new T.Line(geo, new T.LineBasicMaterial())
+      line = new T.Line(geo, applyTacticalGroundDepthBias(new T.LineBasicMaterial(), 6.8))
       line.renderOrder = RENDER_ORDER.GROUND_GUIDE
       line.frustumCulled = false
       this.lines.add(line)
@@ -271,21 +277,7 @@ export class Guides {
       this.line(Array.from({length: n + 1}, (_, i) => [e.x + dx * i / n, e.y + dz * i / n]), 0x3aa8e8)
       rallyPoints.push(e.rally)
     }
-    // Render active Liberator Defender Circles & Orbital Scanner Sweeps (with rotating radar arm!)
-    for (const e of frame.entities) {
-      if (e.liberatorZone) {
-        this.circle(e.liberatorZone, e.liberatorZone.r, e.team === 0 ? 0x38b6ff : 0xff5a2c)
-      }
-    }
-    if (frame.sweeps) {
-      for (const s of frame.sweeps) {
-        if (s.team === 0) {
-          this.circle(s, s.r, 0x52f2c4)
-          const armAng = time * 3.2
-          this.line([[s.x, s.y], [s.x + Math.cos(armAng) * s.r, s.y + Math.sin(armAng) * s.r]], 0x7affda)
-        }
-      }
-    }
+    // Active Liberator Defender Zones & Orbital Scanner Sweeps are rendered in 3D shader space by `TacticalFieldVfx`.
     if (cursor && mode.startsWith('build:')) {
       const kind = mode.slice(6), r = D[kind].r
       const snappedGeyser = isGasExtractorKind(kind) ? findOpenGeyser(cursor, frame.entities) : undefined

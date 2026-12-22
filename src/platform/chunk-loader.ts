@@ -148,14 +148,9 @@ export const runtimeAssetLoader = {
   },
   unloadOutOfGameModules(): number {
     return getNativeLoader()?.unloadModules?.(file =>
-      file === 'presentation/stage/hangar-host.js' ||
-      file === 'presentation/stage/lobby-hangar.js' ||
-      file.startsWith('presentation/ui/pages/main-menu/') ||
-      file.startsWith('presentation/ui/pages/versus-lobby/') ||
-      file.startsWith('presentation/ui/pages/campaign/') ||
+      file.startsWith('presentation/ui/pages/main-menu/scene/packs/') ||
       file.startsWith('presentation/sc2/packs/model-sm') ||
-      file.startsWith('presentation/sc2/packs/bgm-') ||
-      file.startsWith('presentation/sc2/packs/shared-tex-'),
+      file.startsWith('presentation/sc2/packs/bgm-'),
     ) ?? 0
   },
   unloadInGameModules(): number {

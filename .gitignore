@@ -2,6 +2,7 @@
 node_modules/
 out/
 /output/
+/outputs/
 .work/
 dist/
 .DS_Store
@@ -34,4 +35,8 @@ __pycache__/
 /tmp/hud-sketch/operations2/*
 !/tmp/hud-sketch/operations2/README.md
 /docs/*.pdf
+/docs/**/*.pdf
+/docs/maps/terrain-art/**/*.glb
+*.blend
+*.blend1
 /waveletNoiseTile.bin

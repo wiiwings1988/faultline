@@ -5,6 +5,7 @@
 // 3. Dual-layer rock fracture PBR shader (deep glowing primary split fissures + non-glowing dark dry secondary cracks with world-scale bump).
 // 4. Five variant-specific non-enclosing staggered layouts (>68% crystal perimeter directly meeting bare soil) + satellite crystal spurs.
 import * as T from 'three'
+import {attachBattleWeatherCoat} from '../weather-coat.mjs'
 
 const _outcropCache = new Map()
 const _splatTexCache = new Map()
@@ -709,13 +710,13 @@ float sc2VoronoiBorder3D(vec3 x) {
 }
 `
 
-export function getMineralHostRockMaterial(envMap) {
+export function getMineralHostRockMaterial(envMap = null) {
   if (_rockMat) return _rockMat
   const mat = new T.MeshStandardMaterial({
     color: 0xffffff,
     roughness: 0.78,
     metalness: 0.05,
-    envMap,
+    envMap: envMap ?? null,
     envMapIntensity: 0.44,
   })
 
@@ -830,6 +831,7 @@ export function getMineralHostRockMaterial(envMap) {
   }
 
   mat.customProgramCacheKey = () => 'sc2-mineral-outcrop-b2-v3'
+  attachBattleWeatherCoat(mat, {structure: true, snowWeight: 0.48, wetWeight: 0.85, groundDust: 0.22})
   _rockMat = mat
   return mat
 }

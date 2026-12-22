@@ -5,6 +5,7 @@ import {
   LinearMipmapLinearFilter, Mesh, MeshBasicMaterial, MeshStandardMaterial,
   RepeatWrapping, Vector3
 } from 'three'
+import { attachBattleWeatherCoat } from '../weather-coat.mjs'
 
 export const sides = [-1, 1]
 export const TAU = Math.PI * 2
@@ -52,9 +53,9 @@ function rolledSteel() {
 
 export class Finishes {
   constructor() {
-    this.shell = new MeshStandardMaterial({
-      vertexColors: true, metalness: .24, roughness: .61, map: rolledSteel()
-    })
+    this.shell = attachBattleWeatherCoat(new MeshStandardMaterial({
+      vertexColors: true, metalness: .24, roughness: .61, envMapIntensity: .68, map: rolledSteel()
+    }), {structure: true, snowWeight: .45, wetWeight: 1.0, groundDust: 0.0})
     this.lights = new MeshBasicMaterial({vertexColors: true, toneMapped: false})
   }
   dispose() {

@@ -2,7 +2,7 @@ import {D, type Entity, type Kind, type Sc2Race} from '../../domain/shared.ts'
 import {isSc2ProtossKind, isSc2ZergKind} from '../../units/sc2-terran.ts'
 import type {ConsoleView as HudView} from '../console.ts'
 import {key,reason,tile} from './controls.ts'
-import {icon} from './icons.ts'
+import {icon,unitName} from './icons.ts'
 import {glyph} from './glyphs.ts'
 import {stepper,priority,planControls,renderPlan} from './dispatch.ts'
 
@@ -49,7 +49,7 @@ export class ProductionPanel {
     })
     const counts=(kind:Kind)=>allies.filter(e=>e.kind===kind).length
     const queued=(kind:Kind)=>sites.reduce((sum,e)=>sum+(e.queue??[]).filter(k=>k===kind).length,0)
-    const sig=JSON.stringify([race,quick,hasPlan,skin,hotkeyPreset,tab,summary,sites.map(e=>[e.id,e.kind,e.queue,operating(e)]),
+    const sig=JSON.stringify([race,quick,hasPlan,skin,frame.rosterMode,hotkeyPreset,tab,summary,sites.map(e=>[e.id,e.kind,e.queue,operating(e)]),
       actions.map(a=>[a.id,a.key,reason(a,frame,sites),a.kind&&counts(a.kind)])])
     if (sig!==this.structure) {
       this.structure=sig
@@ -64,7 +64,7 @@ export class ProductionPanel {
         const spec=D[kind],lock=reason(a,frame,sites)
         const costBadge=spec.gas?`${spec.cost}/${spec.gas}`:String(spec.cost)
         const manual=key(a.id,a.label,a.key+'　手动加造一名　'+a.tip,
-          '<i>'+icon(a.iconKey??kind,skin)+'<kbd>'+a.key+'</kbd><small>'+costBadge+'</small></i><span><b>'+spec.name+
+          '<i>'+icon(a.iconKey??kind,skin,frame.rosterMode)+'<kbd>'+a.key+'</kbd><small>'+costBadge+'</small></i><span><b>'+a.label+
           '</b><small></small></span>','product'+(lock?' locked':''))
         if (!hasPlan) {
           const price=spec.cost+'矿'+(spec.gas?' '+spec.gas+'气':'')
@@ -75,8 +75,8 @@ export class ProductionPanel {
       }).join('')
       const list=sites.map((site,i)=>{
         const job=site.queue?.[0]
-        const order=job?D[job].name:operating(site)?'就绪':'施工'
-        const icons=site.queue?.map(k=>icon(k,skin)).join('')??''
+        const order=job?unitName(job,frame.rosterMode):operating(site)?'就绪':'施工'
+        const icons=site.queue?.map(k=>icon(k,skin,frame.rosterMode)).join('')??''
         return key('focus:'+site.id,'选中'+D[site.kind].name+(i+1),'收起面板，选中这座'+D[site.kind].name,
           '<b>'+D[site.kind].name+' '+(i+1)+'</b><span>'+order+'</span><i>'+icons+
           '</i><small></small><div class="meter"><i></i></div>','facility')

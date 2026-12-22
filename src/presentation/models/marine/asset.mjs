@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { attachBattleWeatherCoat } from '../weather-coat.mjs'
 
 // Each indexed batch is local to one joint. Share a single rigidly skinned
 // opaque draw across the suit. Only the older 08 uses an extra glass draw.
@@ -53,8 +54,9 @@ function specialise(root) {
 }
 
 function surfaces(maps,team,glass){
-  const suit=new T.MeshStandardMaterial({...maps,vertexColors:true,roughness:1,metalness:1,side:T.DoubleSide})
+  const suit=new T.MeshStandardMaterial({...maps,vertexColors:true,roughness:1,metalness:1,envMapIntensity:.78,side:T.DoubleSide})
   if(!glass)suit.defines.MARINE_FIELD_ENAMEL=1
+  suit.customProgramCacheKey=()=>glass?'marine-08-enamel-v2':'marine-12-enamel-v2'
   suit.onBeforeCompile=shader=>{
     shader.uniforms.playerColor={value:new T.Color(team)}
     // Min/max roughness, metallic gain and team enamel fill. Match Firebat
@@ -95,9 +97,12 @@ function surfaces(maps,team,glass){
       `)
       .replace('#include <normal_fragment_maps>',`
         vec3 bump=texture2D(normalMap,vNormalMapUv).xyz*2.-1.;
-        if(coating.w<3.5)normal=normalize(tbn*vec3(bump.xy*coating.z,bump.z));
+        float suitPx=max(abs(dFdx(vViewPosition.x)),abs(dFdy(vViewPosition.y)));
+        float relief=mix(1.,.32,smoothstep(.16,.52,suitPx));
+        if(coating.w<3.5)normal=normalize(tbn*vec3(bump.xy*coating.z*relief,bump.z));
       `)
   }
+  attachBattleWeatherCoat(suit,{structure:false,snowWeight:.22,wetWeight:1.0})
   if(!glass)return {suit}
   // Only the pressure dome is translucent. Grazing reflections carry more
   // player tint while the central field of view keeps the pilot's complexion.

@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 944" width="1440" height="944" role="img" aria-labelledby="title desc">
+<title id="title">风暴矿脊西南主矿东坡口，制作分工与拼接示意</title>
+<desc id="desc">中央行军面取自地图，灰蓝色崖肩沿两侧接入，橙色树根单独装配，细节通过材质完成。下方是坡面中心线的理论高程曲线。</desc>
+<defs>
+ <style>
+ text{font-family:'PingFang SC','Hiragino Sans GB','Noto Sans CJK SC',sans-serif;fill:#20383b;font-size:20px}
+ .hero{font-weight:700;font-size:34px}.head{font-weight:650;font-size:23px}
+ .part{font-size:22px;font-weight:650}.small{font-size:17px;fill:#506367}.dim{font-size:18px;fill:#26645d;font-weight:600}
+ .num{font-family:'Helvetica Neue',sans-serif;font-weight:700;font-size:17px;fill:white;text-anchor:middle}
+ .white{fill:white}.line{fill:none;stroke:#a2b0ac;stroke-width:1.5}
+ </style>
+ <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse" x="88" y="185"><path d="M0 20V0H20" fill="none" stroke="#537873" opacity=".22"/></pattern>
+ <pattern id="cross" width="9" height="9" patternUnits="userSpaceOnUse"><path d="M0 9L9 0" fill="none" stroke="#477676" stroke-width="1.3" opacity=".5"/></pattern>
+ <linearGradient id="soil"><stop stop-color="#d4be8d"/><stop offset=".52" stop-color="#f1deb0"/><stop offset="1" stop-color="#e1cfac"/></linearGradient>
+ <marker id="arr" markerWidth="7" markerHeight="7" refX="5" refY="3" orient="auto-start-reverse"><path d="M0 0L6 3L0 6Z" fill="#26645d"/></marker>
+</defs>
+<rect width="1440" height="944" fill="#f7f6f0"/>
+<text x="54" y="54" class="hero">坡口原画怎么拆</text>
+<text x="54" y="91" class="small">E03-04　/　风暴矿脊 · 西南主矿东出口　/　制作示意，非游戏截图</text>
+<text x="1380" y="55" class="dim" text-anchor="end">地貌制作　·　过渡件　01</text>
+<path d="M54 115H1386" stroke="#243b3b" stroke-width="2"/>
+<text x="54" y="153" class="head">俯视　｜　先留通路，再接两侧崖肩</text>
+<text x="842" y="153" class="small" text-anchor="end">沿 X 轴向东下坡 →</text>
+<!-- Scale 1.25px per world unit. Nominal x=1922..2311, z=6412..6636. -->
+<rect x="88" y="185" width="730" height="460" rx="4" fill="#e3eadc"/>
+<rect x="88" y="275" width="730" height="280" fill="url(#soil)"/>
+<path d="M88 275H818M88 555H818" stroke="#796544" stroke-width="2" stroke-dasharray="8 5"/>
+<path d="M142 185H765V230L689 239L620 235L551 259L467 251L397 266L327 247L234 259L184 237L142 246Z M135 645H751V598L665 581L625 591L574 571L501 581L431 567L317 586L253 565L170 580L135 575Z" fill="#486472"/>
+<path d="M142 185H765V211L654 219L577 214L528 234L424 224L374 249L300 224L217 241L142 221Z M135 645H751V620L621 603L557 615L452 591L354 607L267 590L135 608Z" fill="#73909a"/>
+<path d="M187 185L202 228L184 237M327 247L340 235L320 185M467 251L484 230L477 185M620 235L600 216L615 185M170 580L199 607L191 645M317 586L334 601L313 645M501 581L512 601L506 645M665 581L703 614L698 645" stroke="#344f59" fill="none" stroke-width="2"/>
+<path d="M157 262L234 270L331 262L393 275L475 262L560 268L647 250L744 259L698 272L568 295L515 281L461 304L310 279L228 299L154 275Z M128 554L204 543L294 537L411 546L516 530L564 544L646 534L743 555L681 570L572 556L521 569L419 554L311 572L235 555L160 568Z" fill="url(#cross)"/>
+<rect x="88" y="185" width="730" height="460" fill="url(#grid)"/>
+<g stroke="#ecaa60" stroke-linecap="round" fill="none">
+ <path d="M549 189L548 212Q527 218 523 236L502 247M547 210L568 223L581 248" stroke-width="10"/>
+ <path d="M539 220L555 238L551 252M573 234L602 228M532 223L509 224" stroke-width="4"/>
+</g>
+<path d="M210 276V555 M453 276V555 M696.25 276V555" stroke="#8a703e" stroke-dasharray="6 6" fill="none"/>
+<g text-anchor="middle"><text x="210" y="325">坡顶</text><text x="453" y="325">坡中</text><text x="696" y="325">坡脚</text></g>
+<path d="M124 415H787" stroke="#26645d" stroke-width="2.5" stroke-dasharray="11 6" marker-end="url(#arr)"/>
+<text x="436" y="395" class="head" text-anchor="middle">连续坡面</text>
+<text x="458" y="457" text-anchor="middle" class="dim">中心线 Z = 6524</text>
+<path d="M112 280V550" stroke="#26645d" stroke-width="1.8" marker-start="url(#arr)" marker-end="url(#arr)"/>
+<text transform="translate(142 415) rotate(-90)" text-anchor="middle" class="dim">名义开口 224</text>
+<g>
+ <circle cx="343" cy="387" r="17" fill="#226b60"/><text x="343" y="393" class="num">1</text>
+ <circle cx="271" cy="219" r="17" fill="#294a5a"/><text x="271" y="225" class="num">2</text>
+ <circle cx="555" cy="197" r="17" fill="#ac572a"/><text x="555" y="203" class="num">3</text>
+ <circle cx="501" cy="540" r="17" fill="#50734c"/><text x="501" y="546" class="num">4</text>
+</g>
+<path d="M861 146V864" class="line"/>
+<text x="900" y="153" class="head">分件　｜　每层只承担一种职责</text>
+<g transform="translate(912 214)">
+<circle r="17" fill="#226b60"/><text y="6" class="num">1</text><text x="34" y="7" class="part">坡面　沿用地图网格</text>
+<text x="34" y="46">按原有标高铺土，保留两端落点。</text><text x="34" y="78">不要另盖一层斜板。</text>
+</g>
+<g transform="translate(912 345)">
+<circle r="17" fill="#294a5a"/><text y="6" class="num">2</text><text x="34" y="7" class="part">崖肩　同一岩层，两侧收口</text>
+<text x="34" y="46">先接直崖与转角，再做破口与挑檐。</text><text x="34" y="78">高岩退到实际阻挡区，避开坡面。</text>
+</g>
+<g transform="translate(912 476)">
+<circle r="17" fill="#ac572a"/><text y="6" class="num">3</text><text x="34" y="7" class="part">盘根　单独补画和建模</text>
+<text x="34" y="46">先补被挡岩面，再画贴岩侧与根脚。</text><text x="34" y="78">移除盘根后，崖面应当完整。</text>
+</g>
+<g transform="translate(912 607)">
+<circle r="17" fill="#50734c"/><text y="6" class="num">4</text><text x="34" y="7" class="part">碎屑与苔痕　用遮罩过渡</text>
+<text x="34" y="46">细裂缝用法线，苔痕调颜色和粗糙度。</text><text x="34" y="78">只给有轮廓和投影的碎石做几何。</text>
+</g>
+<text x="54" y="690" class="head">纵断面　｜　中心线理论高程</text>
+<text x="818" y="690" class="small" text-anchor="end">长度与高度等比例</text>
+<path d="M88 732 H210 C372.083 732 534.167 842 696.25 842 H818 V862H88Z" fill="#e4d5b4"/>
+<path d="M88 732 H210 C372.083 732 534.167 842 696.25 842 H818" stroke="#26645d" stroke-width="4" fill="none"/>
+<path d="M210 732V862M453 787V862M696.25 842V862" stroke-dasharray="4 4" stroke="#6d7d6f" fill="none"/>
+<path d="M110 737V837" stroke="#26645d" stroke-width="1.8" marker-start="url(#arr)" marker-end="url(#arr)"/>
+<text x="125" y="794" class="dim">高差 88</text>
+<text x="210" y="885" class="small" text-anchor="middle">X = 1922</text><text x="453" y="885" class="small" text-anchor="middle">X = 2116.5</text><text x="696" y="885" class="small" text-anchor="middle">X = 2311</text>
+<path d="M899 733H1380" class="line"/>
+<text x="900" y="778" class="head">试拼顺序</text>
+<text x="900" y="819">灰模接边 → 统一材质 → 调整过渡带</text>
+<text x="900" y="851">→ 最后加盘根与碎石，单独开关复看</text>
+<text x="54" y="925" class="small">单位为世界单位。224 是切坡参数宽度，实际净宽随地图采样与单位半径变化。崖肩、盘根和遮罩为摆放建议，未实测。</text>
+</svg>

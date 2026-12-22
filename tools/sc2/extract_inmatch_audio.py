@@ -32,13 +32,10 @@ FFMPEG = Path("/opt/homebrew/bin/ffmpeg") if Path("/opt/homebrew/bin/ffmpeg").ex
 OUT_ASSETS = ROOT / "assets/placeholder-sc2"
 PACKS_DIR = ROOT / "src/presentation/sc2/packs"
 
-# 1. In-Match Racial Music & Stingers
+# 1. In-Match Victory/Defeat Stingers (in-match continuous racial BGM disabled by producer decision)
 MUSIC_SPECS: dict[str, dict[str, list[tuple[str, float | None]]]] = {
     "terran": {
-        "tracks": [
-            ("mods/liberty.sc2mod/base.sc2assets/assets/music/terransc2-01.ogg", 96.0),
-            ("mods/liberty.sc2mod/base.sc2assets/assets/music/terransc2-02.ogg", 96.0),
-        ],
+        "tracks": [],
         "victory": [
             ("mods/liberty.sc2mod/base.sc2assets/assets/music/ui_stinger_victorypanel01.ogg", 12.0),
         ],
@@ -47,10 +44,7 @@ MUSIC_SPECS: dict[str, dict[str, list[tuple[str, float | None]]]] = {
         ],
     },
     "zerg": {
-        "tracks": [
-            ("mods/liberty.sc2mod/base.sc2assets/assets/music/zergsc2-01.ogg", 92.0),
-            ("mods/liberty.sc2mod/base.sc2assets/assets/music/zergsc2-02.ogg", 96.0),
-        ],
+        "tracks": [],
         "victory": [
             ("mods/swarm.sc2mod/base.sc2assets/assets/music/zexpedition02musiccutscene_missionvictorystinger.ogg", 12.0),
         ],
@@ -59,10 +53,7 @@ MUSIC_SPECS: dict[str, dict[str, list[tuple[str, float | None]]]] = {
         ],
     },
     "protoss": {
-        "tracks": [
-            ("mods/liberty.sc2mod/base.sc2assets/assets/music/protosssc2-01.ogg", 96.0),
-            ("mods/liberty.sc2mod/base.sc2assets/assets/music/protosssc2-02.ogg", 96.0),
-        ],
+        "tracks": [],
         "victory": [
             ("mods/void.sc2mod/base.sc2assets/assets/music/void_victory_stinger_01.ogg", 12.0),
         ],

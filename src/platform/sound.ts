@@ -1,4 +1,11 @@
 import {VoiceChannel} from './voice.ts'
+import {
+  clipToArrayBufferCopy,
+  loadAudioClipRecord,
+  readCachedPackAudioBuffers,
+  writeCachedPackAudioBuffers,
+  type RawAudioClip,
+} from './pcm-cache.ts'
 import type {ChunkLoaderPort} from '../application/contracts.ts'
 import type {Sc2Race, VoiceLang} from '../domain/shared.ts'
 
@@ -25,7 +32,7 @@ const spacing: Record<string, number> = {
   click: .045, select: .075, move: .075, rally: .075, attack: .09, build: .22,
   ready: .38, error: .26, alarm: 3.4, mine: .48, shot: .067,
   hit: .076, blast: .145, win: 2.5, loss: 2.5, start: 1,
-  firebatFail: .16, firebatFall: .19, burnout: .23,
+  anvilHit: .08, firebatFail: .16, firebatFall: .19, burnout: .23,
   uiHover: .045, uiNav: .07, uiPlay: .22, uiPopup: .10, uiScore: .25,
   uiCmd: .04, uiAction: .045, uiGroup: .05, uiSubselect: .045,
   uiIdleWorker: .06, uiMinimap: .06, uiTab: .05, uiClose: .05,
@@ -71,6 +78,7 @@ const sc2SfxMap: Record<string, {clip: string, gain: number}> = {
   uiHover: {clip: 'ui_hover', gain: .26},
   uiNav: {clip: 'ui_nav', gain: .46},
   uiPlay: {clip: 'ui_play', gain: .58},
+  start: {clip: 'ui_play', gain: .54},
   uiPopup: {clip: 'ui_popup', gain: .46},
   uiScore: {clip: 'ui_score', gain: .54},
   uiCmd: {clip: 'ui_cmd', gain: .48},
@@ -192,6 +200,8 @@ export class Sound {
   private samples = new Map<string, AudioBuffer[]>()
   private variantCursor = new Map<string, number>()
   private loadedPacks = new Set<string>()
+  private pendingPacks = new Map<string, string>()
+  private openingDecodes = new Map<string, Promise<void>>()
   private activeBldg?: {src: AudioBufferSourceNode, gain: GainNode}
   private activeAdvisor?: {src: AudioBufferSourceNode, gain: GainNode, combat: boolean, endAt: number}
   private firebatStates = new Map<number, {mode: string, nextAt: number}>()
@@ -231,51 +241,118 @@ export class Sound {
     } catch { /* already stopped */ }
   }
 
-  private loadPack(packId: string, keyPrefix = '', onDecoded?: () => void): void {
-    if (!this.chunkLoader || !this.ctx || this.ctx.state === 'closed') return
+  private static decodePriority(rawKey: string): number {
+    if (
+      rawKey.startsWith('ui_') || rawKey.startsWith('order_') ||
+      rawKey.endsWith('_mine') || rawKey === 'scv_weld' || rawKey.startsWith('gas_') ||
+      rawKey === 'rifle' || rawKey === 'bullet_impact' || rawKey.endsWith('_build_place')
+    ) {
+      return 0
+    }
+    if (rawKey.startsWith('bldg_')) return 2
+    return 1
+  }
+
+  private static async decodeGroupBatch(
+    ctx: AudioContext,
+    entries: ReadonlyArray<readonly [string, readonly RawAudioClip[]]>,
+    keyPrefix: string,
+    samples: Map<string, AudioBuffer[]>,
+    packOut?: Record<string, AudioBuffer[]>,
+  ): Promise<void> {
+    const CONCURRENCY = 16
+    for (let i = 0; i < entries.length; i += CONCURRENCY) {
+      if (ctx.state === 'closed') return
+      const slice = entries.slice(i, i + CONCURRENCY)
+      await Promise.all(slice.map(async ([rawKey, clips]) => {
+        const key = keyPrefix + rawKey
+        if (!clips?.length || samples.has(key)) return
+        const decodedList = await Promise.all(clips.map(async clip => {
+          if (!clip) return undefined
+          try {
+            return await ctx.decodeAudioData(clipToArrayBufferCopy(clip))
+          } catch {
+            return undefined
+          }
+        }))
+        const buffers = decodedList.filter((b): b is AudioBuffer => Boolean(b))
+        if (buffers.length && !samples.has(key)) {
+          samples.set(key, buffers)
+          if (packOut) packOut[rawKey] = buffers
+        }
+      }))
+    }
+  }
+
+  private loadPack(packId: string, keyPrefix = '', onDecoded?: () => void): Promise<void> {
+    if (!this.chunkLoader || !this.ctx || this.ctx.state === 'closed') {
+      this.pendingPacks.set(packId, keyPrefix)
+      return Promise.resolve()
+    }
+    this.pendingPacks.delete(packId)
     if (this.loadedPacks.has(packId)) {
-      onDecoded?.()
-      return
+      const inflightOpening = this.openingDecodes.get(packId)
+      if (!inflightOpening) onDecoded?.()
+      return inflightOpening ?? Promise.resolve()
     }
     this.loadedPacks.add(packId)
+    const loader = this.chunkLoader
     const ctx = this.ctx
-    this.chunkLoader.loadVoiceSet(packId).then(async pack => {
-      for (const [rawKey, urls] of Object.entries(pack)) {
-        const key = keyPrefix + rawKey
-        if (!urls?.length || this.samples.has(key)) continue
-        const buffers: AudioBuffer[] = []
-        for (const dataUrl of urls) {
-          if (!dataUrl) continue
-          try {
-            const comma = dataUrl.indexOf(',')
-            const b64 = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl
-            const bin = atob(b64)
-            const bytes = new Uint8Array(bin.length)
-            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
-            const decoded = await ctx.decodeAudioData(bytes.buffer.slice(0))
-            buffers.push(decoded)
-          } catch { /* ignore individual decode error */ }
+    const samples = this.samples
+    let resolveOpening!: () => void
+    const openingReady = new Promise<void>(r => { resolveOpening = r })
+    this.openingDecodes.set(packId, openingReady)
+
+    ;(async () => {
+      // Fast path: restore pre-decoded 16-bit PCM directly from IndexedDB (~15-30 ms, zero MP3 decode)
+      const cached = await readCachedPackAudioBuffers(ctx, packId)
+      if (cached) {
+        for (const [rawKey, buffers] of Object.entries(cached)) {
+          const key = keyPrefix + rawKey
+          if (buffers.length && !samples.has(key)) samples.set(key, buffers)
         }
-        if (buffers.length) this.samples.set(key, buffers)
+        this.openingDecodes.delete(packId)
+        resolveOpening()
+        onDecoded?.()
+        return
       }
+
+      const pack = await loadAudioClipRecord(loader, packId)
+      const allEntries = Object.entries(pack).filter((e): e is [string, readonly RawAudioClip[]] => Array.isArray(e[1]))
+      allEntries.sort((a, b) => Sound.decodePriority(a[0]) - Sound.decodePriority(b[0]))
+      const priorityEntries = allEntries.filter(([k]) => Sound.decodePriority(k) === 0)
+      const restEntries = allEntries.filter(([k]) => Sound.decodePriority(k) !== 0)
+      const packDecoded: Record<string, AudioBuffer[]> = {}
+
+      await Sound.decodeGroupBatch(ctx, priorityEntries, keyPrefix, samples, packDecoded)
+      resolveOpening()
+      await Sound.decodeGroupBatch(ctx, restEntries, keyPrefix, samples, packDecoded)
+      writeCachedPackAudioBuffers(packId, ctx.sampleRate, packDecoded)
+      this.openingDecodes.delete(packId)
       onDecoded?.()
-    }).catch(() => { this.loadedPacks.delete(packId) })
+    })().catch(() => {
+      this.loadedPacks.delete(packId)
+      this.openingDecodes.delete(packId)
+      resolveOpening()
+    })
+    return openingReady
   }
 
-  private ensureSc2Samples(includeBattle = false): void {
+  private ensureSc2Samples(includeBattle = false): Promise<void> {
     // Load small tactical UI interaction pack first so initial menu clicks decode immediately
-    this.loadPack('presentation/sc2/packs/sfx-interaction.js')
+    const jobs = [this.loadPack('presentation/sc2/packs/sfx-interaction.js')]
     if (includeBattle) {
-      this.loadPack('presentation/sc2/packs/sfx-terran.js')
-      this.loadPack('presentation/sc2/packs/sfx-abilities.js')
+      jobs.push(this.loadPack('presentation/sc2/packs/sfx-terran.js'))
+      jobs.push(this.loadPack('presentation/sc2/packs/sfx-abilities.js'))
     }
+    return Promise.all(jobs).then(() => {})
   }
 
-  prepareBattlePacks(packIds: readonly string[]): void {
-    this.ensureSc2Samples(true)
+  prepareBattlePacks(packIds: readonly string[]): Promise<void> {
+    const jobs = [this.ensureSc2Samples(true)]
     for (const packId of packIds) {
       if (packId.includes('/sfx-')) {
-        this.loadPack(packId)
+        jobs.push(this.loadPack(packId))
         continue
       }
       const advMatch = /\/advisor-(zh|en)-(terran|zerg|protoss)\.js$/.exec(packId)
@@ -283,9 +360,11 @@ export class Sound {
         this.loadPack(packId, `adv_${advMatch[1]}_${advMatch[2]}_`)
       }
     }
+    return Promise.all(jobs).then(() => {})
   }
 
-  unloadBattleAssets(): void {
+  /** Stops active in-match sound loops while keeping decoded AudioBuffers warm in memory for instant match re-entry. */
+  suspendBattlefield(): void {
     this.stopActiveBldg()
     this.stopActiveAdvisor()
     this.stopFlames()
@@ -294,16 +373,19 @@ export class Sound {
     this.advisorLast.clear()
     this.impacts.length = 0
     this.lastFlameAt = -Infinity
+    this.voice.stop()
+  }
+
+  unloadBattleAssets(): void {
+    this.suspendBattlefield()
     this.voice.clearClips()
     this.variantCursor.clear()
+    this.pendingPacks.clear()
+    this.openingDecodes.clear()
     for (const key of [...this.samples.keys()]) {
       if (!key.startsWith('ui_')) this.samples.delete(key)
     }
-    for (const packId of [...this.loadedPacks]) {
-      if (packId !== 'presentation/sc2/packs/sfx-interaction.js') {
-        this.loadedPacks.delete(packId)
-      }
-    }
+    this.loadedPacks.clear()
   }
 
   /** Plays 3-Race bilingual tactical advisor VO (Adjutant / Queen / Executor) with per-category cooldowns. */
@@ -399,7 +481,10 @@ export class Sound {
         this.impacts.length = 0
       }
       if (this.ctx.state !== 'running') void this.ctx.resume().catch(() => {})
-      this.ensureSc2Samples()
+      void this.ensureSc2Samples()
+      for (const [packId, prefix] of [...this.pendingPacks.entries()]) {
+        void this.loadPack(packId, prefix)
+      }
     } catch { /* silent fallback */ }
   }
 
@@ -601,7 +686,7 @@ export class Sound {
     // must not silence either one, or a second failure mask a landing.
     const loss = name === 'firebatFail' || name === 'firebatFall' || name === 'burnout'
     if (loss && (c.state !== 'running' || globalThis.document?.hidden)) return
-    const battle = isSc2Battle || name === 'mine' || name === 'shot' || name === 'hit' || name === 'blast'
+    const battle = isSc2Battle || name === 'anvilHit' || name === 'mine' || name === 'shot' || name === 'hit' || name === 'blast'
     if (battle) {
       // Keep command feedback audible even with many simultaneous impacts.
       this.impacts = this.impacts.filter(end => end > now)
@@ -675,16 +760,23 @@ export class Sound {
       return
     }
     if (isSc2Battle) {
-      // Death previews and utility cues can be the first click, before the sample pool
-      // has decoded. Never use a gunshot for a silent kill, utility toggle, or healing pulse.
+      // Death previews, economy mining/construction, and utility cues can fire before
+      // the full sample pool has decoded. Never substitute a synth gunshot for them.
       if (
         name === 'sc2:death_silent' || name === 'sc2:heal' || name === 'sc2:medivac_heal' ||
+        name.endsWith('_mine') || name === 'sc2:scv_weld' || name.startsWith('sc2:gas_') ||
+        name.includes('_build_') ||
         name.endsWith('_morph') || name.startsWith('sc2:viking_') ||
         name === 'sc2:warp_in' || name === 'sc2:cloak_on' || name === 'sc2:cloak_off' ||
         name === 'sc2:burrow_down' || name === 'sc2:burrow_up' ||
         name === 'sc2:transport_load' || name === 'sc2:transport_unload' ||
         name === 'sc2:overlord_load' || name === 'sc2:overlord_unload' ||
         name === 'sc2:chrono_boost' || name === 'sc2:guardian_shield' ||
+        name === 'sc2:force_field' || name === 'sc2:immortal_overload' ||
+        name === 'sc2:prismatic_alignment' || name === 'sc2:void_ray_swarm_damage_boost' ||
+        name === 'sc2:scanner' || name === 'sc2:queen_inject' || name === 'sc2:stimpack' ||
+        name === 'sc2:blink' || name === 'sc2:adept_transfer' || name === 'sc2:archon_warp' ||
+        name === 'sc2:pod' || name === 'sc2:jump' || name === 'sc2:tactical_jump' ||
         name === 'sc2:afterburners' || name === 'sc2:stimpack_end' ||
         name === 'sc2:mineral_depleted' || name === 'sc2:gas_depleted'
       ) {
@@ -843,6 +935,15 @@ export class Sound {
         air(1240, 350, 0, .57, .24, .42, true, .018)
         air(3350, 870, .032, .61, .15, .82, false, .035)
         for (const at of [.08,.19,.33,.41]) air(2700, 920, at, .074, .12)
+        break
+      case 'anvilHit':
+        // A short piston bottom-out, then two decaying steel overtones.
+        tone('sine', 141, 39, 0, .225, .31)
+        tone('triangle', 338, 71, .003, .124, .16)
+        air(2750, 380, 0, .093, .22, .61)
+        tone('sine', 718, 631, .009, .155, .071)
+        tone('sine', 1240, 1190, .012, .084, .035)
+        air(1700, 570, .084, .123, .094, 1.1)
         break
       case 'firebatFail':
         // A coupling snaps, the drive winds down and pressure escapes.

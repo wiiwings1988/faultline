@@ -173,10 +173,13 @@ function tuft(b,r,x,z,size,spikes,fieldAt){
 
 // Patch axes follow the bank; a gap in the upper row opens a view of the water.
 // The dry side has smaller, irregular outcrops of flowering grass.
-function tallPatch(b,r,x,z,s,sample,{fieldAt,heightAt}){
-  const shore=s.bed<=s.water+38 ||
+function tallPatch(b,r,x,z,s,sample,{fieldAt,heightAt,layout}){
+  // The drill's dry zero plane is only 36 units above the nominal tide.
+  // It has no reed beds. Keep the footpath readable at combat zoom.
+  if(layout.id==='lab'&&(s.grass<.46||r()>.12))return
+  const shore=layout.id!=='lab'&&(s.bed<=s.water+38 ||
     Math.min(heightAt(x-90,z),heightAt(x+90,z),
-      heightAt(x,z-90),heightAt(x,z+90))<=s.water+1
+      heightAt(x,z-90),heightAt(x,z+90))<=s.water+1)
   const angle=shore?Math.atan2(s.flowZ,s.flowX):r()*turn
   const ux=Math.cos(angle),uz=Math.sin(angle),patch=wave(619,x/136,z/171)
   if(!shore&&r()>.29+.27*patch)return

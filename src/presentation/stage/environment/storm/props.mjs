@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {labRoadCoordinates,terrainLab} from '../../../../domain/shared.ts'
 import {smooth} from '../terrain/surface.ts'
 import {groundSnow} from '../terrain/snowpack.ts'
 import {createWindUniforms,updateWindUniforms} from '../weather/wind-shader.mjs'
@@ -22,6 +23,11 @@ function siteSampler({x,z,width:spanX,height:spanZ,region},{width,height}){
   }
   return (X,Z)=>{
     if(X<12||X>width-12||Z<12||Z>height-12)return null
+    if(layout.id==='lab'){
+      if(labRoadCoordinates(X,Z).inset>-8)return null
+      const {x,y,scale}=terrainLab.tree,u=(X-x)/scale,v=(Z-y)/scale
+      if(u>-146&&u<210&&v>-53&&v<62)return null
+    }
     for(const p of sites)if((X-p.x)**2+(Z-p.z)**2<p.r2)return null
     return region.fieldAt(X,Z)
   }
@@ -83,7 +89,9 @@ export class StormProps {
       shoreArid:{value:0},grassWet:ground.uniforms.terrainWet,grassSnow:ground.uniforms.coastalSnow
     }
     this.mats={low:bladeMaterials(this.uniforms,false),high:bladeMaterials(this.uniforms,true)}
-    if(flags.length)this.banners=addBanners(this.vegetationRoot,flags,coastal,this.uniforms,region.heightAt)
+    this.flagRoot=new T.Group()
+    this.vegetationRoot.add(this.flagRoot)
+    if(flags.length)this.banners=addBanners(this.flagRoot,flags,coastal,this.uniforms,region.heightAt)
     this.flags=flags
     this.counts.flags=flags.length
     root.add(this.root)
@@ -94,6 +102,14 @@ export class StormProps {
       group.traverse(node=>node.geometry?.dispose())
     }
     this.blocks.delete(key)
+  }
+  setSourceCover(cover,seats){
+    if(cover===this.sourceCover&&seats===this.seats)return
+    this.sourceCover=cover
+    this.seats=seats
+    this.flagRoot.visible=!cover
+    for(const [key,part] of this.blocks)this.drop(key,part)
+    this.window=null
   }
   populate(camera){
     const {left,right,top,bottom,budget}=this.region.layout.id==='storm'
@@ -113,15 +129,30 @@ export class StormProps {
       const seed=Math.imul(x/blockSize+1,0x45d9f3b)^Math.imul(z/blockSize+1,0x27d4eb2d)^0x316917
       const width=Math.min(blockSize,this.size.width-x),height=Math.min(blockSize,this.size.height-z)
       const tile={x,z,width,height,seed,budget,region:this.region}
-      const sample=siteSampler(tile,this.size)
+      const sampleSite=siteSampler(tile,this.size)
+      // Exclude the complete footprint and the possible overhang of a
+      // neighbouring generated boulder, not only the boulder's centre.
+      const seats=this.seats?.filter(p=>p.x+p.radius+65>x&&p.x-p.radius-65<x+width&&
+        p.z+p.radius+65>z&&p.z-p.radius-65<z+height)
+      const sample=!seats?.length?sampleSite:(X,Z)=>{
+        if(seats.some(p=>(X-p.x)**2+(Z-p.z)**2<(p.radius+48)**2))return null
+        return sampleSite(X,Z)
+      }
       const rocks=new T.Group(),plants=new T.Group()
-      const {outcrops,scree,fine}=addRocks(rocks,this.rock,tile,sample)
-      const blades=addGrass(plants,this.mats,tile,sample,this.flags)
+      const cover=this.sourceCover
+      const rockSite=cover?(x,z)=>cover(x,z)===2?sample(x,z):null:sample
+      const grassSite=cover?(x,z)=>{
+        if(cover(x,z)!==1)return null
+        const p=sample(x,z)
+        return p&&p.walk?{...p,grass:.34+.66*p.grass,rock:0}:null
+      }:sample
+      const {outcrops,scree,fine}=addRocks(rocks,this.rock,tile,rockSite)
+      const blades=addGrass(plants,this.mats,tile,grassSite,cover?[]:this.flags)
       this.root.add(rocks)
       this.vegetationRoot.add(plants)
       this.blocks.set(k,{x,z,rocks,plants,outcrops,scree,fine,blades})
     }
-    this.counts={flags:this.flags.length,reeds:0,leaves:0,outcrops:0,scree:0}
+    this.counts={flags:this.sourceCover?0:this.flags.length,reeds:0,leaves:0,outcrops:0,scree:0}
     for(const part of this.blocks.values()){
       this.counts.outcrops+=part.outcrops
       this.counts.scree+=part.scree

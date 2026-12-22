@@ -1,6 +1,8 @@
 // PLACEHOLDER_SC2: Per-actor runtime state & deterministic helpers for SC2 XML data-driven units.
 import type { Navigation } from '../path.ts'
-import { HZ, type CheatSnapshot, type CreepFieldLike, type DamageKind, type FX, type Kind, type MapId, type Pos, type RosterMode } from '../shared.ts'
+import { MissilePods, type MarauderKit } from '../../units/missile-pods.ts'
+import { ANVIL } from '../../units/anvil.ts'
+import { HZ, type CheatSnapshot, type CreepFieldLike, type DamageKind, type FX, type Kind, type MapId, type PodCue, type Pos, type RosterMode } from '../shared.ts'
 import {
   SC2_FASTER, SC2_GAMEDATA, SC2_GRID_SCALE,
   type Sc2BehaviorData, type Sc2UnitData,
@@ -16,6 +18,7 @@ export type CliffJump = {start: Pos, end: Pos}
 export interface Sc2WorldHost<TActor = unknown> {
   readonly tick: number
   readonly rosterMode: RosterMode
+  readonly marauderKit: MarauderKit
   readonly map: MapId
   readonly nav: Navigation
   readonly creep: CreepFieldLike & { hasCreepAt(x: number, y: number): boolean }
@@ -35,6 +38,7 @@ export interface Sc2WorldHost<TActor = unknown> {
     style?: string,
     radius?: number,
     weaponEffect?: string,
+    pod?: PodCue,
   ): void
 }
 
@@ -96,6 +100,7 @@ export interface Sc2WeaponSlotState {
 
 export class Sc2ActorRuntimeState {
   readonly unitId: string
+  readonly pods?: MissilePods
   /** Current linear movement speed in world units / real-second (driven by CUnit.Acceleration). */
   currentSpeed = 0
   /** Damped soft-separation velocity for smooth crowd push & concave firing arc fan-out. */
@@ -129,11 +134,13 @@ export class Sc2ActorRuntimeState {
   attackSpeedMultiplier = 1
   lifeArmorBonus = 0
 
-  constructor(unit: Sc2UnitData) {
+  constructor(unit: Sc2UnitData, roster: RosterMode = 'sc2', kit: MarauderKit = '04A') {
     this.unitId = unit.id
+    const customHeavy = unit.id === 'Marauder' && roster === 'custom'
+    if (customHeavy && kit === '04A') this.pods = new MissilePods(HZ)
     for (const w of unit.weapons) {
       this.weapons.push({
-        weaponId: w.weapon,
+        weaponId: customHeavy && kit === 'anvil' ? ANVIL.effect : w.weapon,
         turretId: w.turret,
         phase: 'idle',
         phaseGameSec: 0,
@@ -146,6 +153,10 @@ export class Sc2ActorRuntimeState {
     for (const bid of unit.behaviors) {
       this.applyBehavior(bid, 1)
     }
+  }
+
+  get anvil(): boolean {
+    return this.weapons[0]?.weaponId === ANVIL.effect
   }
 
   hasBehavior(behaviorId: string): boolean {
@@ -252,6 +263,7 @@ export class Sc2ActorRuntimeState {
 
   /** Cancel active preswing/backswing immediately when a move command overrides combat stance. */
   cancelWeaponSwing(): void {
+    this.pods?.interrupt()
     for (const slot of this.weapons) {
       if (slot.phase === 'preswing') {
         // Shot had not reached DamagePoint yet -> abort without spending weapon Period!

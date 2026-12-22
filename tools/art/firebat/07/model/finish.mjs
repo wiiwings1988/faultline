@@ -32,7 +32,7 @@ export function materials(){
 }
 // Approximate accessibility from directions on a Fibonacci sphere. Computed
 // once in bind pose. This bakes contact dirt into vertex color in the GLB too.
-function accessibility(list) {
+export function accessibility(list) {
  const q=336,n=list.reduce((a,b)=>a+b.geo.attributes.position.count,0)
  const X=new Float32Array(n),Y=new Float32Array(n),Z=new Float32Array(n),sum=new Float32Array(n),total=new Float32Array(n)
  const map=new Float32Array(q*q),E=new T.Vector3(),v=new T.Vector3(),N=new T.Vector3()

@@ -3,6 +3,8 @@ import {CheatControl} from './gm-cheats.mjs'
 import {DeathControl} from './gm-death.mjs'
 import {MarineControl} from './gm-marine.mjs'
 import {ReaperControl} from './gm-reaper.mjs'
+import {TerrainLabControls} from './terrain-lab-controls.mjs'
+import {BIOMES,isAtlasStyle} from './environment/index.mjs'
 import {hasRelief,stormRegion} from '../../domain/shared.ts'
 
 /** Environment settings and separate, explicitly labelled match actions. */
@@ -10,7 +12,7 @@ export class EnvironmentControls {
   opened=false
   blocked=false
   disposed=false
-  constructor(parent,configure,snapshot,selectMap,overview,debugDeath,focusStorm,inspectMap,gmUnits,debugMarine,reaperDesk,debugAi,debugCheat){
+  constructor(parent,configure,snapshot,selectMap,overview,debugDeath,focusStorm,inspectMap,gmUnits,debugMarine,reaperDesk,debugAi,debugCheat,focusLab,setTerrainStyle,locateStyle){
     this.snapshot=snapshot;this.configure=configure
     this.selectMap=selectMap
     this.gmUnits=gmUnits
@@ -36,6 +38,9 @@ export class EnvironmentControls {
 #gm-panel select{width:100%;min-height:29px;padding:4px 6px;border:1px solid #62736c;background:#253337}
 #gm-panel .gm-range{display:grid;grid-template-columns:minmax(0,1fr) 36px;gap:6px;align-items:center;min-width:0}
 #environment-map-enter{grid-column:1/-1;min-height:30px;border:1px solid #8c7b55;background:#3b3d2b;color:#f2dfa2}
+#gm-panel #environment-scene-status{grid-column:1/-1;white-space:normal;overflow-wrap:anywhere;text-align:left;color:#c6d6c6}
+#gm-panel #environment-scene-status[data-error=true]{color:#ffc3a4}
+#environment-scene-focus{grid-column:1/-1;min-height:29px;border:1px solid #657873;color:#cde5d4;background:#243b39}
 #environment-map-load{grid-column:1/-1;min-height:29px;border:1px solid #62736c;background:#253337}
 #environment-map-info{grid-column:1/-1;white-space:normal;overflow-wrap:anywhere;color:#c6d6c6;font-size:11px}
 #environment-map-info[data-error=true]{color:#ffc3a4}
@@ -73,14 +78,22 @@ export class EnvironmentControls {
     <output id="gm-roster-status" aria-live="polite"></output>
   </div></details>
   <details id="environment-map-panel"><summary>地图演练<span>进入将开启新局</span></summary><div class="environment-options">
-    <label for="environment-map">地图演练</label><select id="environment-map"><option value="ashes">灰烬之地 · 双人白盒训练场</option><option value="coastal">断潮矿湾 · 双基地演练</option><option value="storm">风暴矿脊 · 四高台</option><option value="training">原训练矿区 · 旧平地基线</option></select>
+    <label for="environment-map">地图演练</label><select id="environment-map"><option value="ashes">灰烬之地 · 双人熔岩训练场</option><option value="coastal">断潮矿湾 · 双基地演练</option><option value="storm">风暴矿脊 · 四高台</option><option value="training">原训练矿区 · 旧平地基线</option></select>
     <button type="button" id="environment-map-load">选择本地地图…</button>
     <input id="environment-map-file" type="file" accept=".scm,.scx,.json,application/json" hidden>
-    <output id="environment-map-info" aria-live="polite">SCM、SCX 或 JSON · 2–8 个出生点 · 风暴矿脊风貌</output>
+    <output id="environment-map-info" aria-live="polite">SCM、SCX 或 JSON · 2–8 个出生点 · 自动匹配原图风貌</output>
     <button id="environment-map-enter" type="button">进入所选地图（新局）</button><button id="environment-map-overview" type="button">地形总览</button><output id="environment-map-status"></output>
     <div id="environment-storm-views" hidden aria-label="地貌定位"><button type="button" data-focus="base">主矿</button><button type="button" data-focus="pass">坡口</button><button type="button" data-focus="river">河湾</button><button type="button" data-focus="ford">中路</button></div>
   </div></details><div class="environment-options">
-    <label for="environment-scene">场景风貌</label><select id="environment-scene"><option value="whitebox">坐标白盒</option><option value="terrain">矿区地表</option></select>
+    <label for="environment-scene">场景风貌</label><select id="environment-scene" aria-describedby="environment-scene-status">
+      <option value="original">跟随原图</option>
+      <option value="whitebox">坐标白盒</option><option value="terrain">矿区地表</option>
+      <optgroup label="当前地图 · 同局切换">
+        <option value="tree">丛林·盘根抱石</option><option value="road">工业·风纹地表</option>
+      </optgroup>
+    </select>
+    <output id="environment-scene-status" aria-live="polite" hidden></output>
+    <button type="button" id="environment-scene-focus" hidden></button>
     <label for="environment-weather">天气</label><select id="environment-weather"><option value="clear">晴天</option><option value="rain">降雨</option><option value="snow">降雪</option><option value="sand">沙尘暴</option><option value="wind">阵风</option></select>
     <label for="environment-wind">全局风力</label><div class="gm-range"><input id="environment-wind" aria-label="全局风力" type="range" min="0" max="100" step="1" aria-describedby="environment-wind-value"><output id="environment-wind-value" for="environment-wind"></output></div>
     <label for="environment-direction">风向</label><div class="gm-range"><input id="environment-direction" aria-label="全局风向" type="range" min="-180" max="180" step="1" aria-describedby="environment-direction-value"><output id="environment-direction-value" for="environment-direction"></output></div>
@@ -104,9 +117,9 @@ export class EnvironmentControls {
     if(debugDeath) this.death=new DeathControl(this.panel,debugDeath,options)
     if(debugMarine) this.marine=new MarineControl(this.panel,debugMarine,options,debugCheat)
     this.controlOptions=options
-    if(reaperDesk)this.attachReaperDesk(reaperDesk)
     if(debugAi)this.aiDebug=new AiDebugControl(this.panel,debugAi,options)
     if(debugCheat)this.cheats=new CheatControl(this.panel,debugCheat,options)
+    this.lab=new TerrainLabControls(this.panel,{configure,focusLab,refresh:()=>this.refresh()},options)
     this.toggle.addEventListener('click',()=>this.setOpen(!this.opened),options)
     this.close.addEventListener('click',()=>this.setOpen(false),options)
     const skinSelect=this.root.querySelector('#gm-skin-mode')
@@ -115,13 +128,43 @@ export class EnvironmentControls {
     const aiRaceSelect=this.root.querySelector('#gm-ai-race')
     const ruleSelect=this.root.querySelector('#gm-roster-rule')
     const ruleEnter=this.root.querySelector('#gm-roster-enter')
+    const mapControl=id=>this.root.querySelector('#environment-map'+id)
+    const menu=mapControl(''),file=mapControl('-file'),load=mapControl('-load'),enter=mapControl('-enter')
+    const scene=this.root.querySelector('#environment-scene')
+    this.atlasOptions=document.createElement('optgroup')
+    this.atlasOptions.label='其他地貌 · 同局切换'
+    for(const [id,biome] of Object.entries(BIOMES)){
+      const option=document.createElement('option')
+      option.value=id
+      option.textContent=biome.name
+      this.atlasOptions.append(option)
+    }
+    scene.append(this.atlasOptions)
+    const sceneStatus=this.root.querySelector('#environment-scene-status')
+    const locate=this.root.querySelector('#environment-scene-focus')
+    locate.addEventListener('click',()=>{
+      if(!locateStyle?.())showSceneStatus(snapshot().vegetation===false?'没有可定位的地标。可在「显示内容」中开启植被。':'这张地图没有适合放置该地标的区域。')
+      else showSceneStatus()
+      this.refresh()
+    },options)
+    const showSceneStatus=(text='',error=false)=>{
+      sceneStatus.textContent=text
+      sceneStatus.dataset.error=String(error)
+      sceneStatus.hidden=!text
+    }
+    const setBusy=busy=>{
+      menu.disabled=load.disabled=scene.disabled=locate.disabled=busy
+      enter.disabled=this.lab.enter.disabled=busy||!selectMap
+      ruleEnter.disabled=busy||!this.gmUnits?.onApplyRoster
+    }
+    setBusy(false)
     const unitState=this.gmUnits?.state?.()
     this.pendingRule=unitState?`${unitState.scenario}:${unitState.scenario==='sc2'?unitState.rosterMode:'custom'}`:'sc2:custom'
     this.pendingPlayerRace=unitState?.playerRace??'terran'
     this.pendingAiRace=unitState?.aiProfile==='none'?'none':(unitState?.aiRace??'terran')
     skinSelect.disabled=!this.gmUnits?.onSkinMode
     langSelect.disabled=!this.gmUnits?.onVoiceLang
-    pRaceSelect.disabled=aiRaceSelect.disabled=ruleSelect.disabled=ruleEnter.disabled=!this.gmUnits?.onApplyRoster
+    pRaceSelect.disabled=aiRaceSelect.disabled=ruleSelect.disabled=!this.gmUnits?.onApplyRoster
     skinSelect.addEventListener('change',()=>{
       this.gmUnits?.onSkinMode?.(skinSelect.value)
       this.refresh()
@@ -145,17 +188,18 @@ export class EnvironmentControls {
     ruleEnter.addEventListener('click',async ()=>{
       if(!this.gmUnits?.onApplyRoster)return
       const [scenario,rosterMode]=this.pendingRule.split(':')
-      pRaceSelect.disabled=aiRaceSelect.disabled=ruleSelect.disabled=ruleEnter.disabled=true
+      setBusy(true)
+      pRaceSelect.disabled=aiRaceSelect.disabled=ruleSelect.disabled=true
       try{
         await this.gmUnits.onApplyRoster(scenario,rosterMode||'custom',this.pendingPlayerRace,this.pendingAiRace)
       }finally{
-        pRaceSelect.disabled=aiRaceSelect.disabled=ruleSelect.disabled=ruleEnter.disabled=false
+        pRaceSelect.disabled=aiRaceSelect.disabled=ruleSelect.disabled=false
+        setBusy(false)
         this.refresh()
       }
     },options)
-    this.pendingMap=snapshot().map??'training'
-    const mapControl=id=>this.root.querySelector('#environment-map'+id)
-    const menu=mapControl(''),file=mapControl('-file'),load=mapControl('-load'),enter=mapControl('-enter')
+    const initialMap=snapshot().map??'training'
+    this.pendingMap=initialMap==='lab'?menu.options[0].value:initialMap
     const info=mapControl('-info'),hint=info.textContent
     const tell=(message,error=false)=>{info.textContent=message;info.dataset.error=String(error)}
     menu.addEventListener('change',()=>{
@@ -168,7 +212,7 @@ export class EnvironmentControls {
       const next=file.files?.[0]
       if(!next)return
       file.value=''
-      menu.disabled=load.disabled=enter.disabled=true
+      setBusy(true)
       tell('正在读取 '+next.name+'…')
       try{
         const summary=await inspectMap(next)
@@ -181,14 +225,66 @@ export class EnvironmentControls {
       }catch(error){
         tell('未切换地图。'+(error.message||'请检查文件格式'),true)
       }finally{
-        menu.disabled=load.disabled=enter.disabled=false
+        setBusy(false)
         this.refresh()
       }
     },options)
-    enter.disabled=!selectMap
+    this.lab.enter.addEventListener('click',async ()=>{
+      setBusy(true)
+      this.lab.message('正在加载丛林和工业区…')
+      try{
+        await selectMap('lab')
+        this.lab.message('')
+      }catch(error){
+        this.lab.message(error?.message||'无法进入地貌测试，请重试。',true)
+      }finally{
+        setBusy(false)
+        if(!this.disposed)this.refresh()
+      }
+    },options)
+    // After panning away, allow the same landmark to be chosen again.
+    scene.addEventListener('pointerdown',()=>{if(this.lastMap==='lab')this.refresh()},options)
+    scene.addEventListener('change',async ()=>{
+      if(scene.disabled)return
+      const choice=scene.value
+      showSceneStatus()
+      if(choice==='terrain'||choice==='whitebox'){
+        configure({scene:choice})
+        this.refresh()
+        return
+      }
+      if(choice!=='original'&&choice!=='tree'&&choice!=='road'&&!isAtlasStyle(choice))return
+      if(snapshot().map==='lab'){
+        if(choice==='original'||isAtlasStyle(choice)){this.refresh();return}
+        configure({scene:'terrain'})
+        focusLab?.(choice)
+        this.refresh()
+        return
+      }
+      // A style applies to the current map. Only the separate lab button
+      // starts a new match and only lab landmarks reposition the camera.
+      const focused=document.activeElement===scene
+      setBusy(true)
+      scene.setAttribute('aria-busy','true')
+      showSceneStatus('正在加载'+scene.selectedOptions[0].textContent+'…')
+      try{
+        if(!setTerrainStyle)throw Error('当前场景暂不支持切换地貌。')
+        await setTerrainStyle(choice)
+        showSceneStatus()
+      }catch(error){
+        showSceneStatus(error?.message||'地貌加载失败，请重试。',true)
+      }finally{
+        scene.removeAttribute('aria-busy')
+        setBusy(false)
+        if(!this.disposed){
+          this.refresh()
+          if(focused&&this.opened&&document.activeElement===document.body)scene.focus({preventScroll:true})
+        }
+      }
+    },options)
     enter.addEventListener('click',async ()=>{
       const map=this.pendingMap
-      menu.disabled=load.disabled=enter.disabled=true
+      setBusy(true)
       if(map==='local')tell('正在读取地形并安排出生区…')
       try{
         await selectMap(map)
@@ -196,7 +292,7 @@ export class EnvironmentControls {
       }catch(error){
         tell(error.message||'地图无法打开，请选择其他文件',true)
       }finally{
-        menu.disabled=load.disabled=enter.disabled=false
+        setBusy(false)
         this.refresh()
       }
     },options)
@@ -222,7 +318,6 @@ export class EnvironmentControls {
     // own release is consumed above together with the close gesture.
     for(const event of ['keydown','pointerdown','pointerup'])this.root.addEventListener(event,e=>e.stopPropagation(),options)
     const bind=(id,event,key,read)=>this.root.querySelector('#'+id).addEventListener(event,e=>{configure({[key]:read(e.target)});this.refresh()},options)
-    bind('environment-scene','change','scene',e=>e.value)
     bind('environment-weather','change','weather',e=>e.value)
     bind('environment-wind','input','windStrength',e=>Number(e.value)*.03)
     bind('environment-direction','input','windDirection',e=>Number(e.value))
@@ -241,7 +336,10 @@ export class EnvironmentControls {
       this.refresh()
     },options)
     bind('environment-fog','change','fogVisible',e=>e.checked)
-    this.refresh()
+    // Attaching the desk refreshes the panel, including all biome options.
+    // Delayed and preloaded desks must see the same fully built controls.
+    if(reaperDesk)this.attachReaperDesk(reaperDesk)
+    else this.refresh()
   }
   attachReaperDesk(reaperDesk){
     if(this.disposed||this.reaper||!reaperDesk)return
@@ -270,7 +368,10 @@ export class EnvironmentControls {
     if(this.opened){
       this.refresh()
       this.panel.scrollTop=0
-      if(focus)this.root.querySelector('#environment-scene').focus({preventScroll:true})
+      if(focus){
+        const target=this.lastMap==='lab'?'#gm-terrain-lab summary':'#environment-scene'
+        this.root.querySelector(target).focus({preventScroll:true})
+      }
     }
     else if(focus&&!this.blocked)this.toggle.focus()
   }
@@ -301,11 +402,20 @@ export class EnvironmentControls {
       this.root.querySelector('#gm-roster-status').textContent=`${ruleText} ${skinText} · ${langText}。`
     }
     const map=s.map??'training'
-    if(this.lastMap!==map){this.pendingMap=map;this.lastMap=map}
+    const lab=map==='lab'
+    this.lab?.refresh(s)
+    // The lab has its own entry. Keep the map picker on the previous layout.
+    if(this.lastMap!==map){
+      q('scene-status').hidden=true
+      q('scene-status').textContent=''
+      if(!lab)this.pendingMap=map
+      this.lastMap=map
+    }
     q('map').value=this.pendingMap
-    q('map-status').textContent=map==='ashes'?'当前：灰烬之地（64×64 双人白盒训练场）。双主矿与中央高台坡口，默认坐标白盒。':map==='storm'?'风暴矿脊 · 双方各两座基地。下方定位会关闭地形迷雾，敌军仍需侦察。':map==='coastal'?'当前：断潮矿湾。两队各合控两座基地；巨兽/营地/泵站仅作场景标记。':'当前：原训练矿区。风貌切换不重开；地图演练按钮会开启新局。'
-    const relief=hasRelief(map)
-    if(map==='local')q('map-status').textContent='本地布局 · 风暴矿脊风貌。定位会关闭地形迷雾，敌军仍需侦察。'
+    q('map-status').textContent=map==='ashes'?'灰烬之地 · 双人训练场。默认跟随原图的熔岩地貌。':map==='storm'?'风暴矿脊 · 双方各两座基地。下方定位会关闭地形迷雾，敌军仍需侦察。':map==='coastal'?'当前：断潮矿湾。两队各合控两座基地；巨兽/营地/泵站仅作场景标记。':'当前：原训练矿区。风貌切换不重开；地图演练按钮会开启新局。'
+    const relief=hasRelief(map)&&!lab
+    if(lab)q('map-status').textContent='当前为双区地貌测试。用「场景风貌」切换观察位置。'
+    if(map==='local')q('map-status').textContent='本地布局 · '+(s.originalName??'原图风貌')+'。定位会关闭地形迷雾，敌军仍需侦察。'
     q('storm-views').hidden=!relief
     if(relief)for(const button of q('storm-views').querySelectorAll('button')){
       button.disabled=!stormRegion(map).views[button.dataset.focus]
@@ -313,15 +423,32 @@ export class EnvironmentControls {
     const hasLiveCreep=!!s.diagnostics?.liveCreep
     const sc2Capable=!!s.diagnostics?.sc2CreepCapable
     q('creep').disabled=map!=='training'&&!hasLiveCreep&&!sc2Capable
-    q('scene').querySelector('[value="terrain"]').textContent=relief?'风暴矿脊':map==='coastal'?'海岸地表':'矿区地表'
-    const scene=s.scene==='terrain'?(map==='local'?'本地布局':map==='ashes'?'灰烬之地':map==='storm'?'风暴矿脊':map==='coastal'?'断潮矿湾':'矿区地表'):'坐标白盒'
+    const picker=q('scene'),site=lab?s.labSite:s.style
+    const original=picker.querySelector('[value="original"]')
+    original.hidden=original.disabled=lab
+    original.textContent=s.originalName?'跟随原图 · '+s.originalName:'跟随原图'
+    this.atlasOptions.disabled=this.atlasOptions.hidden=lab
+    picker.querySelector('[value="road"]').textContent=lab?'工业·基地干道':'工业·风纹地表'
+    const locate=q('scene-focus')
+    locate.hidden=(!s.style||s.originalStats?.props===0)&&!s.returnView
+    const destination=isAtlasStyle(s.style)?'定位地标':s.style==='tree'?'定位盘根抱石':'定位工业设施'
+    locate.textContent=s.returnView?'返回原视角':destination+(s.fogVisible?' · 暂隐地形迷雾':'')
+    const style=s.scene==='terrain'&&(site==='tree'||site==='road'||isAtlasStyle(site))?site:null
+    const terrainName={lab:'双区地貌',local:'基础地表 · 山脊',ashes:'基础地表 · 山脊',storm:'风暴矿脊',coastal:'断潮矿湾'}[map]??'矿区地表'
+    const follow=!lab&&s.following&&s.scene==='terrain'
+    const scene=follow?s.originalName:style?picker.querySelector('[value="'+style+'"]').textContent:s.scene==='terrain'?terrainName:'坐标白盒'
     const weather={clear:'晴天',rain:'降雨',snow:'降雪',sand:'沙尘暴',wind:'阵风'}[s.weather]??'晴天'
-    q('scene').value=s.scene;q('weather').value=s.weather
+    picker.querySelector('[value="terrain"]').textContent=lab?'双区地貌':relief?'基础地表 · 山脊':map==='coastal'?'海岸地表':'矿区地表'
+    picker.querySelector('optgroup').label=lab?'地貌定位 · 同局切换':'当前地图 · 同局切换'
+    if(!picker.hasAttribute('aria-busy'))picker.value=follow?'original':style||s.scene
+    q('weather').value=s.weather
     q('snow-depth-label').hidden=q('snow-depth-row').hidden=s.weather!=='snow'
     const depth=Math.round((s.snowDepth??1)*100)
     q('snow-depth').value=depth
     q('snow-depth-value').textContent=depth+'%'
-    q('snow-depth').setAttribute('aria-valuetext',depth===0?'0%，隐藏地面积雪':'积雪厚度上限 '+depth+'%')
+    const perennial=!!s.permanentSnow
+    q('snow-depth-label').textContent=perennial?'新增积雪':'积雪厚度'
+    q('snow-depth').setAttribute('aria-valuetext',depth===0?(perennial?'0%，仅保留常年积雪':'0%，隐藏地面积雪'):'积雪厚度上限 '+depth+'%')
     const wind=Math.round((s.windStrength??.75)/3*100),direction=Math.round(s.windDirection??-18),intensity=Math.round((s.intensity??.75)*100),thunder=Math.round((s.thunder??0)*100)
     for(const [id,value,text] of [['wind',wind,wind+'%'],['direction',direction,direction+'°'],['intensity',intensity,intensity+'%'],['thunder',thunder,thunder+'%']]){q(id).value=value;q(id+'-value').textContent=text}
     q('weather-visible').checked=s.weatherVisible!==false
@@ -329,8 +456,15 @@ export class EnvironmentControls {
     q('creep').checked=hasLiveCreep?s.diagnostics.liveCreepVisible!==false:!!s.creep
     q('fog').checked=s.fogVisible!==false
     this.root.querySelector('#gm-summary').textContent=s.scene==='whitebox'?scene:scene+' · '+(s.weatherVisible===false?'天气已隐藏':weather)
-    q('message').dataset.error=String(!!s.error)
-    q('message').textContent=s.error?'正式地表加载失败，已保留坐标白盒。':s.scene==='whitebox'?'白盒里可调风力和风向观察排烟。切换地表可查看天气、植被与菌毯。':'场景显示即时生效。雷暴仅在降雨时呈现。'
+    const stats=s.originalStats
+    q('message').dataset.error=String(!!(s.error||s.appearanceError))
+    q('message').textContent=s.error?'正式地表加载失败，已保留坐标白盒。':
+      s.appearanceError?'已保留基础地表。'+s.appearanceError:
+      s.scene==='whitebox'?'白盒里可调风力和风向观察排烟。切换地表可查看天气、植被与菌毯。':
+      follow&&stats?'原图直接匹配 '+stats.mapped+' / '+stats.tiles+' 格，装饰 '+stats.props+' 处。'+
+        (stats.unknown?'未识别 '+stats.unknown+' 处。':'')+(stats.restricted?'已略过铺装与通道件 '+stats.restricted+' 处。':''):
+      follow&&map==='local'?'该布局未提供原始地貌数据，沿用布局基础地表。':
+      '场景显示即时生效。雷暴仅在降雨时呈现。'
   }
   render(blocked,view){
     if(this.opened && view) {

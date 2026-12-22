@@ -129,6 +129,7 @@ function filterExisting(candidates: Iterable<string>): string[] {
 
 export type MatchPlanInput = {
   readonly quickSandbox: boolean
+  readonly softwareGl?: boolean
   readonly map: MapId
   readonly scenario: Scenario
   readonly rosterMode: RosterMode
@@ -138,6 +139,7 @@ export type MatchPlanInput = {
   readonly aiRace: Sc2Race
   readonly aiProfile: AiProfile
   readonly previewDrop?: DebugInfantry
+  readonly whitebox?: boolean
 }
 
 export type MatchAssetPlan = {
@@ -162,6 +164,13 @@ export function resolveMatchAssetPlan(input: MatchPlanInput): MatchAssetPlan {
   const races = [...racesSet]
 
   const playable = new Set<string>(BATTLE_CORE_TARGETS)
+  if (input.map === 'lab') {
+    for (const part of ['tree', 'wings', 'road']) playable.add(`presentation/maps/packs/terrain-lab-${part}.js`)
+  } else if (!input.whitebox && (input.map === 'ashes' || input.map === 'local')) {
+    for (const part of ['surfaces', 'edges', 'nature', 'structures']) {
+      playable.add(`presentation/maps/packs/terrain-atlas-${part}.js`)
+    }
+  }
   const playableAuthored = new Set<AuthoredUnitKey>()
   const optimalAuthored = new Set<AuthoredUnitKey>()
   const playableSc2Models = new Set<string>()
@@ -191,11 +200,23 @@ export function resolveMatchAssetPlan(input: MatchPlanInput): MatchAssetPlan {
   } else if (input.scenario === 'classic') {
     // Procedural industrial rigs only
   } else {
+    if (!input.softwareGl) {
+      // Only Frame-0 ground splats are visible at 00:00; 62 MB of 4K explosion flipbooks & combat SFX stream post-reveal!
+      playable.add('presentation/sc2/packs/building-splats.js')
+    }
     for (const race of races) {
       if (race === 'terran') {
         if (input.previewDrop === 'sc2_marauder') {
           addOpeningSc2Model('marauder')
-          if (input.skinMode === 'custom') playable.add('presentation/sc2/packs/model-marauder-01b3.js')
+          if (input.rosterMode === 'custom') {
+            playable.add('presentation/sc2/packs/model-marauder-04a.js')
+            addOpeningSc2Model('missile_marauder')
+            addOpeningSc2Model('marauder_death')
+            addOpeningSc2Model('marauder_death_eviscerate')
+          } else if (input.skinMode === 'custom') {
+            playable.add('presentation/sc2/packs/model-marauder-02d.js')
+            playable.add('presentation/sc2/packs/model-thor.js')
+          }
         }
         for (const mk of ['command_center', 'supply_depot', 'barracks', 'terran_build', 'carry_gas_terran']) {
           addOpeningSc2Model(mk)
@@ -265,10 +286,24 @@ export function resolveMatchAssetPlan(input: MatchPlanInput): MatchAssetPlan {
   const liveMeshWave = new Set<string>(playable)
   for (const k of optimalAuthored) liveMeshWave.add(AUTHORED_PACK_BY_KEY[k])
   if (optimalAuthored.size > 0) liveMeshWave.add('presentation/models/human-enamel-hd.js')
-  liveMeshWave.add('presentation/sc2/packs/vfx-terran.js')
-  liveMeshWave.add('presentation/sc2/packs/sfx-terran.js')
-  liveMeshWave.add('presentation/sc2/packs/sfx-abilities.js')
-  liveMeshWave.add('presentation/sc2/packs/building-splats.js')
+  if (!input.softwareGl) {
+    liveMeshWave.add('presentation/sc2/packs/sfx-ambience.js')
+    if (input.scenario === 'sc2') {
+      liveMeshWave.add('presentation/sc2/packs/vfx-terran.js')
+      liveMeshWave.add('presentation/sc2/packs/building-death-vfx.js')
+      liveMeshWave.add('presentation/sc2/packs/sfx-terran.js')
+      liveMeshWave.add('presentation/sc2/packs/sfx-abilities.js')
+      liveMeshWave.add('presentation/sc2/packs/building-splats.js')
+      liveMeshWave.add(`presentation/sc2/packs/music-${input.playerRace}.js`)
+      liveMeshWave.add('presentation/effects/packs/flipbooks-explosion-01.js')
+      liveMeshWave.add('presentation/effects/packs/flipbooks-flame-01.js')
+      liveMeshWave.add('presentation/effects/packs/flipbooks-singles-01.js')
+      liveMeshWave.add('presentation/effects/packs/flipbooks-glows-01.js')
+      liveMeshWave.add('presentation/effects/packs/flipbooks-wisps-01.js')
+      if (racesSet.has('zerg')) liveMeshWave.add('presentation/effects/packs/flipbooks-bio-01.js')
+      if (racesSet.has('protoss')) liveMeshWave.add('presentation/effects/packs/flipbooks-plasma-01.js')
+    }
+  }
 
   const optimal = new Set<string>(liveMeshWave)
   if (input.scenario === 'sc2') {

@@ -7,6 +7,7 @@ import {RENDER_ORDER} from '../../render-order.mjs'
 
 let _coreSphereGeo = null
 let _anchorPlaneGeo = null
+let _unitColumnGeo = null
 
 function getCoreSphereGeo() {
   if (!_coreSphereGeo) {
@@ -20,6 +21,14 @@ function getAnchorPlaneGeo() {
     _anchorPlaneGeo = new T.PlaneGeometry(2.7, 2.7).rotateX(-Math.PI / 2)
   }
   return _anchorPlaneGeo
+}
+
+function getUnitColumnGeo() {
+  if (!_unitColumnGeo) {
+    _unitColumnGeo = new T.CylinderGeometry(1.0, 1.0, 1.0, 28, 1, true)
+    _unitColumnGeo.translate(0, 0.5, 0)
+  }
+  return _unitColumnGeo
 }
 
 /**
@@ -389,6 +398,165 @@ export function buildProtossWarpRig(rig, clips) {
     },
     dispose() {
       mixer?.stopAllAction()
+      for (const m of ownedMats) m?.dispose()
+      ownedMats.length = 0
+    },
+  }
+}
+
+function createUnitWarpColumnMaterial(timeUniform, colUniform) {
+  return new T.ShaderMaterial({
+    uniforms: {
+      uPwTime: timeUniform,
+      uPwCol: colUniform, // x = opacity, y = progress (0..1)
+    },
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    toneMapped: false,
+    blending: T.NormalBlending,
+    side: T.DoubleSide,
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vNormalV;
+      varying vec3 vViewDir;
+      varying float vAzimuth;
+      void main() {
+        vUv = uv;
+        vAzimuth = atan(position.z, position.x);
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vNormalV = normalize(normalMatrix * normal);
+        vViewDir = normalize(-mv.xyz);
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: `
+      uniform float uPwTime;
+      uniform vec2 uPwCol;
+      varying vec2 vUv;
+      varying vec3 vNormalV;
+      varying vec3 vViewDir;
+      varying float vAzimuth;
+
+      void main() {
+        if (uPwCol.x < 0.005) discard;
+        float ndv = clamp(abs(dot(normalize(vNormalV), normalize(vViewDir))), 0.0, 1.0);
+        float edgeFade = smoothstep(0.03, 0.44, ndv);
+        float vertFade = smoothstep(0.0, 0.07, vUv.y) * (1.0 - smoothstep(0.52, 1.0, vUv.y));
+
+        // Dual counter-rotating upward-streaming helical psionic filaments
+        float h1 = pow(sin(vAzimuth * 4.0 - vUv.y * 9.5 + uPwTime * 5.2) * 0.5 + 0.5, 3.2);
+        float h2 = pow(sin(vAzimuth * 6.0 + vUv.y * 13.0 - uPwTime * 6.4) * 0.5 + 0.5, 3.4);
+        float filaments = clamp(h1 * 0.74 + h2 * 0.58, 0.0, 1.0);
+
+        // Rising horizontal materialization scan band sweeping from feet (0.05) to head (0.82)
+        float scanY = mix(0.05, 0.82, clamp(uPwCol.y, 0.0, 1.0));
+        float fwY = max(fwidth(vUv.y) * 1.6, 0.012);
+        float scanLine = 1.0 - smoothstep(0.0, fwY * 1.9, abs(vUv.y - scanY));
+        float scanHalo = (1.0 - smoothstep(0.0, 0.085, abs(vUv.y - scanY))) * 0.42;
+        float scanGlow = (scanLine * 0.90 + scanHalo) * (1.0 - smoothstep(0.84, 1.0, vUv.y));
+
+        float baseVeil = 0.20 * vertFade;
+        float glow = filaments * 0.66 * vertFade + scanGlow;
+        float alpha = clamp((baseVeil + glow) * edgeFade * uPwCol.x, 0.0, 0.94);
+        if (alpha < 0.006) discard;
+
+        vec3 darkSapphire = vec3(0.010, 0.048, 0.165);
+        vec3 electricCyan = vec3(0.10, 0.78, 1.0);
+        vec3 brightScan = vec3(0.76, 0.98, 1.0);
+        vec3 energyCol = mix(electricCyan, brightScan, clamp(scanLine * 0.85 + filaments * 0.35, 0.0, 1.0));
+        vec3 col = mix(darkSapphire, energyCol, clamp(glow * 1.15 / max(0.04, baseVeil + glow), 0.0, 1.0));
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  })
+}
+
+/**
+ * Build a Warpgate psionic warp-in column + Khalai ground conduit ring for Protoss units (`build: 0.2 -> 1.0`).
+ */
+export function buildProtossUnitWarpRig(radius = 18) {
+  const holder = new T.Group()
+  holder.name = 'sc2.protoss.unit_warp'
+  const timeUniform = {value: 0}
+  const ringUniform = {value: new T.Vector2(1, 0)}
+  const colUniform = {value: new T.Vector2(1, 0)}
+  const ownedMats = []
+
+  const ringMat = createWarpAnchorRingMaterial(timeUniform, ringUniform)
+  ownedMats.push(ringMat)
+  const ringMesh = new T.Mesh(getAnchorPlaneGeo(), ringMat)
+  ringMesh.position.set(0, 0.34, 0)
+  ringMesh.castShadow = false
+  ringMesh.receiveShadow = false
+  ringMesh.frustumCulled = false
+  ringMesh.renderOrder = RENDER_ORDER.GROUND_DECAL + 1
+  holder.add(ringMesh)
+
+  const colMat = createUnitWarpColumnMaterial(timeUniform, colUniform)
+  ownedMats.push(colMat)
+  const colMesh = new T.Mesh(getUnitColumnGeo(), colMat)
+  colMesh.castShadow = false
+  colMesh.receiveShadow = false
+  colMesh.frustumCulled = false
+  colMesh.renderOrder = RENDER_ORDER.VFX_FLAME
+  holder.add(colMesh)
+
+  const applyDimensions = r => {
+    const ringRadius = Math.max(15, r * 1.22)
+    ringMesh.scale.setScalar(ringRadius / 1.35)
+    const colR = Math.max(11.5, r * 0.94)
+    const colH = Math.max(46, r * 2.55)
+    colMesh.scale.set(colR, colH, colR)
+  }
+  applyDimensions(radius)
+
+  let nextArcAt = 0
+  return {
+    holder,
+    ownedMats,
+    update({build, dt, timeSeconds, entityId, root, vfx, radius: curR}) {
+      const b = T.MathUtils.clamp(build ?? 0.2, 0, 1)
+      const u = T.MathUtils.clamp((b - 0.2) / 0.8, 0, 1)
+      const openT = T.MathUtils.smoothstep(u, 0.0, 0.14)
+      const collapseT = T.MathUtils.smoothstep(u, 0.84, 1.0)
+      const effR = curR ?? radius
+
+      timeUniform.value = timeSeconds
+      const ringRadius = Math.max(15, effR * 1.22) * (0.62 + 0.38 * openT) * (1.0 + 0.14 * collapseT)
+      ringMesh.scale.setScalar(ringRadius / 1.35)
+      ringUniform.value.set((0.76 + 0.24 * openT) * (1.0 - collapseT * 0.92), u)
+
+      const colR = Math.max(11.5, effR * 0.94) * (0.72 + 0.28 * openT) * (1.0 - 0.38 * collapseT)
+      const colH = Math.max(46, effR * 2.55) * (0.85 + 0.15 * openT)
+      colMesh.scale.set(colR, colH, colR)
+      colUniform.value.set((0.78 + 0.22 * openT) * (1.0 - collapseT), u)
+
+      const sceneRoot = root?.parent?.parent
+      if (sceneRoot && root && vfx) {
+        const wx = root.parent?.position?.x ?? root.position.x
+        const wy = (root.parent?.position?.y ?? 0) + root.position.y
+        const wz = root.parent?.position?.z ?? root.position.z
+        vfx.pulseProtossWarpLight?.(wx, wy + Math.max(16, effR * 0.8), wz, Math.max(22, effR * 1.25), collapseT)
+        if (dt > 0 && timeSeconds >= nextArcAt) {
+          nextArcAt = timeSeconds + 0.13
+          vfx.emitProtossWarpPulse?.(
+            sceneRoot,
+            wx,
+            wy,
+            wz,
+            Math.max(20, effR * 1.1),
+            openT,
+            collapseT,
+            (entityId || 1) ^ Math.round(timeSeconds * 37),
+            timeSeconds,
+          )
+        }
+      }
+    },
+    dispose() {
+      holder.removeFromParent()
+      holder.clear()
       for (const m of ownedMats) m?.dispose()
       ownedMats.length = 0
     },

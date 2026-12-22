@@ -25,6 +25,7 @@ const sharedBitmaps = new WeakSet<object>()
 const waitingByUri = new Map<string, Array<{tex: T.Texture, onDone?: () => void}>>()
 const packJobs = new Map<string, Promise<void>>()
 const localFastJobs = new Set<Promise<unknown>>()
+const liveHdJobs = new Set<Promise<unknown>>()
 const activeHdJobs = new Set<Promise<unknown>>()
 const upgradedTextures = new WeakSet<T.Texture>()
 const queuedTextures = new WeakSet<T.Texture>()
@@ -59,6 +60,7 @@ export function purgeHdTextureCache(): void {
   waitingByUri.clear()
   packJobs.clear()
   localFastJobs.clear()
+  liveHdJobs.clear()
   activeHdJobs.clear()
   hdSwapQueue.length = 0
   humanEnamelJob = null
@@ -72,11 +74,34 @@ function trackLocalFastJob(job: Promise<unknown>, packId: string, chunkLoader?: 
   })
 }
 
-function trackActiveHdJob(job: Promise<unknown>): void {
+function trackActiveHdJob(job: Promise<unknown>, priority: 'live' | 'idle' = 'live'): void {
   activeHdJobs.add(job)
+  if (priority === 'live') {
+    liveHdJobs.add(job)
+    void job.finally(() => {
+      liveHdJobs.delete(job)
+    })
+  }
   void job.finally(() => {
     activeHdJobs.delete(job)
   })
+}
+
+export async function awaitLivePendingHdPacks(
+  onProgress?: (done: number, total: number) => void,
+): Promise<void> {
+  let done = 0
+  while (liveHdJobs.size > 0) {
+    const batch = [...liveHdJobs]
+    const total = done + batch.length
+    onProgress?.(done, total)
+    await Promise.allSettled(
+      batch.map(p => p.finally(() => {
+        done++
+        onProgress?.(done, Math.max(total, done + liveHdJobs.size))
+      })),
+    )
+  }
 }
 
 export async function awaitPendingLocalHdPacks(): Promise<void> {
@@ -158,9 +183,23 @@ function readGlbHdImageMap(bytes: Uint8Array): {
   }
 }
 
-function ensureHdPackLoaded(packId: string, chunkLoader: ChunkLoaderPort): void {
+function ensureHdPackLoaded(
+  packId: string,
+  chunkLoader: ChunkLoaderPort,
+  priority: 'live' | 'idle' = 'live',
+): void {
   const loadModule = chunkLoader.loadModule
-  if (packJobs.has(packId) || !loadModule) return
+  const existing = packJobs.get(packId)
+  if (existing) {
+    if (priority === 'live' && !liveHdJobs.has(existing)) {
+      liveHdJobs.add(existing)
+      void existing.finally(() => {
+        liveHdJobs.delete(existing)
+      })
+    }
+    return
+  }
+  if (!loadModule) return
   const gen = cacheGeneration
   const job = (async () => {
     const mod = await loadModule<{default?: Record<string, unknown>} | Record<string, unknown>>(packId)
@@ -193,7 +232,7 @@ function ensureHdPackLoaded(packId: string, chunkLoader: ChunkLoaderPort): void 
     packJobs.delete(packId)
   })
   packJobs.set(packId, job)
-  trackActiveHdJob(job)
+  trackActiveHdJob(job, priority)
   trackLocalFastJob(job, packId, chunkLoader)
 }
 
@@ -201,6 +240,7 @@ export async function parseSc2Gltf(
   bytes: Uint8Array,
   chunkLoader?: ChunkLoaderPort | null,
   onTextureUpgraded?: () => void,
+  priority: 'live' | 'idle' = 'live',
 ): Promise<GLTF> {
   const hdMeta = readGlbHdImageMap(bytes)
   const ab = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
@@ -245,7 +285,7 @@ export async function parseSc2Gltf(
     })
 
     for (const packId of neededPacks) {
-      ensureHdPackLoaded(packId, chunkLoader)
+      ensureHdPackLoaded(packId, chunkLoader, priority)
     }
   }
 
@@ -311,6 +351,10 @@ export function upgradeHumanEnamelMaps(
  * Deallocates old 64px/128px immutable texStorage2D handle via `tex.dispose()`,
  * swaps in a fresh `THREE.Source(hdBitmap)`, and pre-initializes on GPU (max 1/frame in combat).
  */
+export function hasPendingHdTextureSwaps(): boolean {
+  return hdSwapQueue.length > 0
+}
+
 export function pumpHdTextureSwaps(
   renderer: T.WebGLRenderer | null | undefined,
   frameDtMs = 16,

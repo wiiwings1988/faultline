@@ -732,7 +732,7 @@ export class BattleLoaderOverlay {
     }
   }
 
-  async finishAndHide(readyText = '资源装载完毕，正在切入画面…'): Promise<void> {
+  async finishAndHide(readyText = '资源装载完毕，正在切入画面…', fast = false): Promise<void> {
     if (this.root.hidden) return
     this.maxPct = 100
     this.phaseEl.textContent = readyText
@@ -741,15 +741,18 @@ export class BattleLoaderOverlay {
     this.earlyBtn.hidden = true
     this.onEarlyEnter = undefined
 
+    const fadeMs = fast ? 80 : 210
+    this.root.style.transitionDuration = fadeMs + 'ms'
     this.root.dataset.fading = 'true'
     await new Promise<void>(resolve => {
       window.clearTimeout(this.fadeTimer)
       this.fadeTimer = window.setTimeout(() => {
         this.fadeTimer = 0
         this.root.hidden = true
+        this.root.style.transitionDuration = ''
         delete this.root.dataset.fading
         resolve()
-      }, 210)
+      }, fadeMs)
     })
   }
 

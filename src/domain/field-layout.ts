@@ -1,9 +1,9 @@
-import {D,type MapLayout,type Pos,type Rock,type TerrainRegion} from './shared.ts'
+import {D,type MapLayout,type Pos,type Rock,type TerrainRegion,type FieldArt} from './shared.ts'
 import {FieldSurvey,type FieldInput} from './field-survey.ts'
 
 /** Only value data crosses into the worker. No artwork, executable scripts
  * or per-player state from the source file may replace the match rules. */
-export type LocalData=FieldInput & {starts:Pos[],minerals:Pos[],vents:Pos[]}
+export type LocalData=FieldInput & {starts:Pos[],minerals:Pos[],vents:Pos[],art?:FieldArt}
 const distance=(a:Pos,b:Pos)=>Math.hypot(a.x-b.x,a.y-b.y)
 
 // A shelf can bend around an inlet or mineral wall. Find the cells a worker
@@ -124,7 +124,7 @@ export function makeLocalRegion(data:LocalData):TerrainRegion {
     if(ramps.length>=64)break
   }
   const home=homes[0],pass=ramps.sort((a,b)=>distance(a,home)-distance(b,home))[0]??survey.rampPoint
-  return Object.freeze({layout,size,flags,vents,walkable,buildable,heightAt,
+  return Object.freeze({layout,size,flags,vents,walkable,buildable,heightAt,art:data.art,
     fieldAt:(x:number,z:number)=>survey.fieldAt(x,z),
     views:{base:home,pass,river:survey.riverPoint,ford:middle}})
 }

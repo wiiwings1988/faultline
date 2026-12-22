@@ -279,19 +279,22 @@ function drawCautionStrip(
 function bakeMechanicalKey(
   plate: HTMLImageElement,
   variant: 'iron' | 'iron-hi' | 'iron-down' | 'amber' | 'amber-hi' | 'amber-down',
+  squareRim = false,
 ): string {
-  const cw = 260, ch = 96
+  // The lobby paints the centre separately. Keep its die at a uniform 1:2
+  // scale so the relief is never squeezed into the legacy 260×96 key.
+  const cw = squareRim ? 256 : 260, ch = squareRim ? 256 : 96
   const [c, ctx] = makeCanvas(cw, ch)
-  const xx = [0, 89, 422, 512]
-  const yy = [0, 82, 421, 512]
+  const xx = squareRim ? [0, 512] : [0, 89, 422, 512]
+  const yy = squareRim ? [0, 512] : [0, 82, 421, 512]
   const bx = 28, by = 24
-  const dx = [0, bx, cw - bx, cw]
-  const dy = [0, by, ch - by, ch]
+  const dx = squareRim ? [0, cw] : [0, bx, cw - bx, cw]
+  const dy = squareRim ? [0, ch] : [0, by, ch - by, ch]
 
   ctx.fillStyle = '#060707'
   ctx.fillRect(0, 0, cw, ch)
-  for (let i = 0; i < 3; i++) {
-    for (let j = 0; j < 3; j++) {
+  for (let i = 0; i < xx.length - 1; i++) {
+    for (let j = 0; j < yy.length - 1; j++) {
       ctx.drawImage(
         plate,
         xx[i], 512 + yy[j], xx[i + 1] - xx[i], yy[j + 1] - yy[j],
@@ -318,7 +321,7 @@ function bakeMechanicalKey(
     ctx.fillStyle = og
     ctx.fillRect(6, 6, cw - 12, ch - 12)
 
-    if (variant !== 'amber-down') {
+    if (variant !== 'amber-down' && !squareRim) {
       ctx.globalCompositeOperation = 'screen'
       const rg = ctx.createRadialGradient(cw * 0.5, ch * 0.45, 6, cw * 0.5, ch * 0.5, cw * 0.52)
       rg.addColorStop(0, variant === 'amber-hi' ? 'rgba(255, 214, 126, 0.38)' : 'rgba(255, 190, 86, 0.22)')
@@ -350,19 +353,23 @@ function bakeMechanicalKey(
 }
 
 /** Bake the seamless V19 top cast-iron & ribbed-hydraulic-conduit navigation bar tile. */
-function bakeTopRail(plate: HTMLImageElement): string {
+function bakeTopRail(plate: HTMLImageElement, uniform = false): string {
   const w = 512, h = 64
   const [c, ctx] = makeCanvas(w, h)
   ctx.fillStyle = '#0b0d0d'
   ctx.fillRect(0, 0, w, h)
 
   // Weathered dark iron body from Die 5
-  ctx.drawImage(plate, 1024 + 66, 512 + 66, 380, 120, 0, 2, w, h - 8)
+  ctx.drawImage(plate, 1024 + 66, 512 + 66, 380, uniform ? 380 * (h - 8) / w : 120, 0, 2, w, h - 8)
   ctx.fillStyle = 'rgba(8, 10, 10, 0.56)'
   ctx.fillRect(0, 0, w, h)
 
   // Upper & lower heavy riveted trim strips from plate atlas
-  ctx.drawImage(plate, 1026, 948, 504, 74, 0, h - 15, w, 15)
+  const repeats = uniform ? 5 : 1
+  const run = w / repeats
+  for (let i = 0; i < repeats; i++) {
+    ctx.drawImage(plate, 1026, 948, 504, uniform ? 504 * 15 / run : 74, i * run, h - 15, run, 15)
+  }
 
   // Ribbed hydraulic conduit running across upper-mid rail
   const pipeY = 18, pipeD = 9
@@ -382,8 +389,9 @@ function bakeTopRail(plate: HTMLImageElement): string {
     ctx.fillRect(k + 1.8, pipeY + 1, 0.9, pipeD - 2)
   }
   // Periodic bolted pipe clamp brackets
+  const clampWidth = uniform ? 216 * 15 / 66 : 64
   for (const cx of [128, 384]) {
-    ctx.drawImage(plate, 147, 3, 216, 66, cx - 32, pipeY - 3, 64, 15)
+    ctx.drawImage(plate, 147, 3, 216, 66, cx - clampWidth / 2, pipeY - 3, clampWidth, 15)
   }
 
   // Top & bottom crisp bevel lines
@@ -450,3 +458,6 @@ export async function whenV19FoundryReady(): Promise<void> {
     whenHdCursorsReady(),
   ])
 }
+
+// Page-scoped themes share these pure bakers without publishing root variables.
+export {bakeGunmetalTile, extractDie, bakeMechanicalKey, bakeTopRail, bakeHazardTile}

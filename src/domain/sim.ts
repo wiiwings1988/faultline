@@ -1,5 +1,5 @@
 import {
-  W, H, HZ, D, MEDIC, DEATH_VISION_TICKS, homes, bays, ores, ALL_DEATH_TYPES, gmAllowsUpgrade, isDeployableUnitKind, military, parseGmTechCommand, parseStarCraftCheat,
+  W, H, HZ, D, MEDIC, DEATH_VISION_TICKS, homes, bays, ores, ALL_DEATH_TYPES, gmAllowsUpgrade, isDeployableUnitKind, military, parseGmTechCommand, parseStarCraftCheat, terrainLab,
   type AiDebugAction, type AiProfile, type Command, type DamageKind, type DeathType, type GmTechCommand, type Pos, type Kind, type Frame, type Scenario, type MapId, type RosterMode, type Sc2Race,
 } from './shared.ts'
 import { distance } from './path.ts'
@@ -52,6 +52,17 @@ export class Sim {
     this.classicAiEnabled = enemyActive
     this.opponent = new Opponent(enemyActive)
 
+    // Each drill site starts with normal worker sight. Moving or losing the
+    // worker removes that sight just as it does at the main base.
+    if (map === 'lab') {
+      const worker = scenario !== 'sc2' ? 'worker' : playerRace === 'zerg' ? 'sc2_drone' : playerRace === 'protoss' ? 'sc2_probe' : 'sc2_scv'
+      for (const site of [terrainLab.tree, terrainLab.road]) {
+        // Stay here until ordered away, including when idle workers normally
+        // return to the mineral line after a short delay.
+        this.add(worker, 0, site.worker).enqueue({action:'hold'})
+      }
+    }
+
     if (scenario === 'sc2') {
       this.sc2Engine = new Sc2Engine(this.world, this.movement)
       this.sc2Combat = new Sc2Combat(this.world, this.movement)
@@ -61,7 +72,7 @@ export class Sim {
       return
     }
 
-    if (map === 'local' || map === 'ashes') { setupLocal(this.world, this.economy, scenario, enemyActive); return }
+    if (map === 'local' || map === 'ashes' || map === 'lab') { setupLocal(this.world, this.economy, scenario, enemyActive); return }
     if (map === 'storm') { setupStorm(this.world, this.economy, scenario); this.refresh(); return }
     if (map === 'coastal') { setupCoastal(this.world, this.economy, scenario); this.refresh(); return }
     const fields = ores.map(p => this.add('ore', 2, p))
@@ -95,6 +106,19 @@ export class Sim {
 
   frame(team = 0): Frame {
     const f = this.observer.frame(this.world, team)
+    if (this.sc2Engine && this.sc2Engine.hazardZones.length > 0) {
+      const hz = this.sc2Engine.hazardZones
+        .filter(z => z.team === team || this.world.sees(team, z))
+        .map(z => ({
+          kind: z.kind,
+          x: z.x,
+          y: z.y,
+          r: z.r,
+          team: z.team,
+          progress: Number(Math.max(0, Math.min(1, 1 - z.ticksLeft / Math.max(1, z.totalTicks))).toFixed(3)),
+        }))
+      if (hz.length) f.hazardZones = hz
+    }
     if (this.sc2Opponent) f.aiDebug = this.sc2Opponent.snapshot(this.world, 1)
     else if (!this.classicAiEnabled) {
       f.aiDebug = {
@@ -129,8 +153,10 @@ export class Sim {
 
   private executeTechCommand(cmd: GmTechCommand): void {
     const w = this.world
-    if (cmd.kind === 'upgrade' && !gmAllowsUpgrade(cmd.id, this.sc2Engine ? w.rosterMode : undefined)) {
-      w.note = '「' + cmd.nameZh + '」仅适用于星际对局的自定义编制'
+    if (cmd.kind === 'upgrade' && !gmAllowsUpgrade(cmd.id, this.sc2Engine ? w.rosterMode : undefined, w.marauderKit)) {
+      w.note = cmd.id === 'concussive_shells'
+        ? '近战铁卫不能使用震撼弹'
+        : '「' + cmd.nameZh + '」仅适用于星际对局的自定义编制'
       return
     }
     if (!this.sc2Engine) {
@@ -517,6 +543,7 @@ export class Sim {
       this.resolve()
       return
     }
+    this.world.sc2Data.stepEffects()
     if (this.classicAiEnabled && this.world.tick % HZ === 0) this.opponent.think(this.world, this.orders)
     // Units spawned while processing factories act for the first time next tick.
     for (const e of this.world.actors.slice()) {
@@ -537,6 +564,9 @@ export class Sim {
       return
     }
     const action = e.order?.action
+    // GM can deploy the barracks heavy in classic training too. It needs
+    // the same weapons and projectile clock as a trained squad.
+    if ((e.sc2Data?.anvil || e.sc2Data?.pods) && this.world.sc2Data.stepActor(e)) return
     if (e.kind === 'medic') {
       if (e.team === 0 && this.world.cheats.freeCast) e.energy = e.maxEnergy
       else e.energy = Math.min(e.maxEnergy, e.energy + MEDIC.energyRegen / HZ)

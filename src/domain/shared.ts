@@ -1,4 +1,5 @@
 // The simulation plane has two world axes. No camera or pixel scale enters a rule.
+import type { MarauderKit, PodLaunch, PodSide } from '../units/missile-pods.ts'
 import { FIREBAT, type FirebatState } from '../units/firebat.ts'
 import {
   SC2_SCALE, SC2_TERRAN_KINDS, SC2_TERRAN_STATS, SC2_UPGRADES, isSc2Kind, isSc2ProtossKind, isSc2ZergKind,
@@ -15,13 +16,14 @@ export type RosterMode = 'custom' | 'sc2'
 export type SkinMode = 'custom' | 'sc2'
 export type VoiceLang = 'zh' | 'en'
 export type HotkeyPreset = 'grid' | 'standard'
-export type MapId = 'training' | 'ashes' | 'coastal' | 'storm' | 'local'
-export type ReliefMapId = 'ashes' | 'storm' | 'local'
-export function hasRelief(map?:MapId):map is ReliefMapId{return map==='ashes'||map==='storm'||map==='local'}
+export type ReliefMapId = 'ashes' | 'storm' | 'local' | 'lab'
+export type MapId = 'training' | 'coastal' | ReliefMapId
+export function hasRelief(map?:MapId):map is ReliefMapId{return map==='ashes'||map==='storm'||map==='local'||map==='lab'}
 const standardSize=Object.freeze({width:W,height:H})
 const ashesSize=Object.freeze({width:64*64,height:64*64})
 const stormSize=Object.freeze({width:128*64,height:128*64})
 export function mapSize(map:MapId='training'){
+  if(map==='lab')return terrainLab.size
   return map==='local'?localRegion().size:map==='storm'?stormSize:map==='ashes'?ashesSize:standardSize
 }
 export type LegacyKind = 'worker' | 'striker' | 'ranger' | 'firebat' | 'marine' | 'medic' | 'hq' | 'bay' | 'relay' | 'turret' | 'ore'
@@ -145,7 +147,11 @@ export type Entity = Pos & {
   healingTarget?: number, medicTarget?: number,
   cloaked?: boolean, detected?: boolean, burrowed?: boolean, stimmed?: boolean,
   combatReady?: boolean, aimAir?: boolean, shielded?: boolean, mirrorArmor?: boolean, wireframeKey?: string,
-  moveRate?: number, attackRate?: number,
+  moveRate?: number, attackRate?: number, marauderWalkRate?: number,
+  /** 04A rack fraction, including closed (0). Guide IDs are visibility-filtered. */
+  podOpen?: number, podTargetId?: number,
+  anvil?: boolean,
+  anvilSwing?: {side: 'left' | 'right', phase: 'windup' | 'recovery', progress: number},
   cargoCount?: number, cargoCap?: number, passengers?: Kind[], passengerIds?: number[], addonId?: number, parentId?: number,
   research?: string, morphTarget?: Kind, morphProgress?: number, liberatorZone?: {x: number, y: number, r: number},
   spell?: string, lifeRatio?: number, cooldowns?: Record<string, number>,
@@ -154,7 +160,8 @@ export type Entity = Pos & {
   cliffProgress?: number,
   cliffHeights?: readonly [number, number] | readonly [number, number, number],
   workers?: number, workersMax?: number,
-  tumorSpent?: boolean, generatingCreep?: boolean, uprooted?: boolean
+  tumorSpent?: boolean, generatingCreep?: boolean, uprooted?: boolean,
+  guardianShield?: boolean, chronoBoosted?: boolean, prismatic?: boolean, fungalSlowed?: boolean
 }
 
 type MedicParticipant = Pick<Entity, 'id' | 'kind' | 'team' | 'hp' | 'flying'>
@@ -200,12 +207,18 @@ export function defaultDeathTypeForCause(cause: DamageKind): DeathType {
   return 'normal'
 }
 
+// A launch includes the physical cell. Impact events carry only the
+// frozen visual cue, never the attacker's identity or launch coordinates.
+export type PodCue = (PodLaunch & {podAdjacency?: true}) | {podAdjacency: true}
 export type FX = Pos & {
   type: 'shot' | 'hit' | 'mirror' | 'blast' | 'mine' | 'ready' | 'hurt', tx?: number, ty?: number, team: number
   shooterId?: number, healTargetId?: number, readyUnitId?: number, style?: string, radius?: number, weaponEffect?: string
   // Hit and loss snapshots identify only the victim. A blast reports a
   // confirmed loss independently of the damage that caused it.
-  subject?: Pick<Entity,'id'|'kind'|'angle'|'shielded'|'build'|'flying'|'mirrorArmor'>
+  subject?: Pick<Entity,'id'|'kind'|'angle'|'shielded'|'build'|'flying'|'mirrorArmor'|'anvil'|'podOpen'>
+  anvilSide?: 'left' | 'right'
+  podSide?: PodSide, podCell?: number, podFlight?: number, podTargetId?: number
+  podAdjacency?: true
   targetAir?: boolean
   /** Only visible armored targets need the actual hit event to resolve shot visuals. */
   mirrorTargetId?: number
@@ -213,6 +226,14 @@ export type FX = Pos & {
   deathType?: DeathType
 }
 export type ScannerZone = { x: number, y: number, r: number, team: number }
+export type HazardZoneSnapshot = {
+  kind: 'psi_storm' | 'corrosive_bile' | 'purification_nova' | 'blinding_cloud'
+  x: number
+  y: number
+  r: number
+  team: number
+  progress: number
+}
 export type CreepSnapshot = {
   cols: number
   rows: number
@@ -472,15 +493,16 @@ export const GM_UPGRADE_CHAINS: readonly GmUpgradeChainSpec[] = [
 ]
 
 /** GM bypasses costs and prerequisites but honors roster-only research. */
-export function gmAllowsUpgrade(id: string, roster?: RosterMode): boolean {
+export function gmAllowsUpgrade(id: string, roster?: RosterMode, kit: MarauderKit = '04A'): boolean {
+  if (id === 'concussive_shells' && roster === 'custom' && kit === 'anvil') return false
   return !SC2_UPGRADES[id]?.customOnly || roster === 'custom'
 }
 
 export const GM_TECH_ABILITIES: readonly GmTechAbilitySpec[] = [
   // Terran
-  {id: 'stimpack', race: 'terran', nameZh: '兴奋剂', unitZh: '枪兵/劫掠', aliases: ['stim', 'stimpack', '兴奋剂']},
+  {id: 'stimpack', race: 'terran', nameZh: '兴奋剂', unitZh: '枪兵/重步兵', aliases: ['stim', 'stimpack', '兴奋剂']},
   {id: 'combat_shield', race: 'terran', nameZh: '战斗护盾', unitZh: '枪兵+10血', aliases: ['combatshield', 'shieldwall', '战斗护盾', '盾牌']},
-  {id: 'concussive_shells', race: 'terran', nameZh: '震撼弹', unitZh: '劫掠减速', aliases: ['concussive', 'concussiveshells', '震撼弹']},
+  {id: 'concussive_shells', race: 'terran', nameZh: '震撼弹', unitZh: '劫掠者命中减速', aliases: ['concussive', 'concussiveshells', '震撼弹']},
   {id: 'reaper_flight', race: 'terran', nameZh: '飞羽升空', unitZh: '死神升空', aliases: ['reaperflight', 'jetpack', '飞羽', '飞羽系统', '死神升空']},
   {id: 'marauder_mirror_armor', race: 'terran', nameZh: '镜面装甲', unitZh: '劫掠者', aliases: ['mirrorarmor', '镜面装甲', '镜甲']},
   {id: 'infernal_preigniter', race: 'terran', nameZh: '地狱预燃器', unitZh: '恶火蓝火', aliases: ['blueflame', 'preigniter', 'infernalpreigniter', '蓝火', '地狱预燃器']},
@@ -576,6 +598,50 @@ export function parseGmTechCommand(input: string): GmTechCommand | undefined {
   return TECH_CMD_LOOKUP.get(key)
 }
 
+export type GmSceneWeather = 'clear' | 'rain' | 'snow' | 'sand' | 'wind'
+
+export type GmSceneCommand =
+  | {readonly kind: 'scene', readonly target: 'terrain' | 'whitebox' | 'toggle'}
+  | {readonly kind: 'weather', readonly weather: GmSceneWeather}
+
+const SCENE_CMD_LOOKUP: ReadonlyMap<string, GmSceneCommand> = (() => {
+  const m = new Map<string, GmSceneCommand>()
+  const add = (aliases: readonly string[], cmd: GmSceneCommand) => {
+    for (const a of aliases) {
+      const k = normalizeCheatKey(a)
+      if (k) m.set(k, cmd)
+    }
+  }
+  add(
+    [
+      '美术场景', '美术地形', '美术地表', '切换美术场景', '切换场景', '切换地形', '切换地表', '地形切换', '场景切换',
+      'art', 'art scene', 'art terrain', 'terrain', 'toggle terrain', 'toggle scene', 'scene:toggle',
+    ],
+    {kind: 'scene', target: 'toggle'},
+  )
+  add(
+    ['开启美术场景', '正式地表', '矿区地表', '风暴矿脊', '灰烬地表', 'scene:terrain', 'terrain on', 'art on'],
+    {kind: 'scene', target: 'terrain'},
+  )
+  add(
+    ['坐标白盒', '白盒', '白盒场景', '白盒地形', '切回白盒', '关闭美术场景', 'whitebox', 'grid', 'scene:whitebox', 'terrain off', 'art off'],
+    {kind: 'scene', target: 'whitebox'},
+  )
+  add(['晴天', '天气晴', '美术晴天', 'weather clear', 'weather:clear', 'scene:clear'], {kind: 'weather', weather: 'clear'})
+  add(['降雨', '雨天', '下雨', '雨景', '天气雨', '美术降雨', 'weather rain', 'weather:rain', 'scene:rain'], {kind: 'weather', weather: 'rain'})
+  add(['降雪', '雪天', '雪景', '下雪', '天气雪', '美术降雪', 'weather snow', 'weather:snow', 'scene:snow'], {kind: 'weather', weather: 'snow'})
+  add(['沙尘暴', '沙墙', '风沙', '美术沙尘暴', 'weather sand', 'weather:sand', 'scene:sand'], {kind: 'weather', weather: 'sand'})
+  add(['阵风', '强风', '大风', '美术阵风', 'weather wind', 'weather:wind', 'scene:wind'], {kind: 'weather', weather: 'wind'})
+  return m
+})()
+
+export function parseGmSceneCommand(input: string): GmSceneCommand | undefined {
+  if (typeof input !== 'string') return undefined
+  const key = normalizeCheatKey(input)
+  if (!key) return undefined
+  return SCENE_CMD_LOOKUP.get(key)
+}
+
 const CHEAT_LOOKUP: ReadonlyMap<string, CheatSpec> = (() => {
   const map = new Map<string, CheatSpec>()
   for (const spec of STARCRAFT_CHEATS) {
@@ -602,6 +668,7 @@ export type Frame = {
   tick: number, entities: Entity[], money: number, gas?: number, pop: number, cap: number,
   winner: number | null, fx: FX[], note?: string, kills: number, map?:MapId,
   upgrades?: string[], rosterMode?: RosterMode, sweeps?: ScannerZone[],
+  hazardZones?: HazardZoneSnapshot[],
   lingeringSight?: VisionZone[],
   playerRace?: Sc2Race, aiRace?: Sc2Race,
   creep?: CreepSnapshot,
@@ -892,6 +959,7 @@ const coastPatrol=[coastalToWorld(300,520),coastalToWorld(300,280),coastalToWorl
 const coastalLayout:MapLayout=Object.freeze({id:'coastal',rocks:Object.freeze(coastalRocks),homes:Object.freeze(coastHomes),bays:Object.freeze(coastBays),ores:Object.freeze(coastalOres),starts:Object.freeze(coastalStarts),relaySpots:Object.freeze(coastRelay),turret:coastalToWorld(700,350),patrol:Object.freeze(coastPatrol),workerRally:Object.freeze([coastalOres[4],coastalOres[8]])})
 const trainingLayout:MapLayout=Object.freeze({id:'training',rocks,homes,bays,ores,starts:[],relaySpots:[[1965,385],[2170,651],[1906,746],[2020,785],[2115,365],[1790,380]].map(([x,y])=>({x,y})),turret:{x:1845,y:487},patrol:[ores[16],ores[10],ores[11],homes[0],{x:460,y:741},{x:1580,y:1250}],workerRally:[ores[4],ores[5]]})
 export function mapLayout(id:MapId='training'):MapLayout{
+  if(id==='lab')return labRegion().layout
   if(id==='local')return localRegion().layout
   if(id==='ashes')return ashesLayout
   return id==='storm'?stormLayout:id==='coastal'?coastalLayout:trainingLayout
@@ -943,7 +1011,15 @@ function stoneNoise(x:number,z:number,scale:number,seed:number){
   return (at(i,j)*(1-u)+at(i+1,j)*u)*(1-v)+(at(i,j+1)*(1-u)+at(i+1,j+1)*u)*v
 }
 export type StormPoint=Readonly<{bed:number,water:number,flooded?:boolean,flowX:number,flowZ:number,grass:number,rock:number,walk:boolean,ramp:boolean}>
+// Read-only presentation metadata. A source tile spans 4x4 navigation
+// cells. Positions are in world units and never replace collision data.
+export type FieldArt=Readonly<{
+  era?:number,width:number,height:number,walk:Uint8Array,water?:Uint8Array,elevation?:Uint8Array,
+  tiles?:Uint16Array,labels?:readonly string[],cells?:Uint8Array,
+  doodads:readonly Readonly<{code:number,x:number,z:number,sprite?:boolean,id?:string}>[]
+}>
 export type TerrainRegion=Readonly<{
+  art?:FieldArt,
   size:Readonly<{width:number,height:number}>,
   layout:MapLayout,flags:readonly Pos[],vents:readonly Pos[],
   fieldAt:(x:number,z:number)=>StormPoint,heightAt:(x:number,z:number)=>number,
@@ -964,6 +1040,7 @@ function localRegion(){
   return activeRegion
 }
 export function stormRegion(map:ReliefMapId):TerrainRegion{
+  if(map==='lab')return labRegion()
   return map==='local'?localRegion():map==='ashes'?ashesRegion():ridge
 }
 export function localHeightAt(x:number,z:number){return localRegion().heightAt(x,z)}
@@ -1322,3 +1399,133 @@ function buildAshesRegion():TerrainRegion {
 }
 let cachedAshesRegion:TerrainRegion|undefined
 function ashesRegion():TerrainRegion{return cachedAshesRegion??=buildAshesRegion()}
+
+// 地貌测试. Survey units are shared by the worker, picking, the radar and both
+// surfaces. The two sites are landmarks in one match, never alternate maps.
+const labTree = Object.freeze({
+  x: 1088, y: 2112, scale: 1.6,
+  focus: {x: 1088, y: 1992}, near: {x: 1088, y: 2112}, worker: {x: 1088, y: 2240},
+  drops: [{x: 1180, y: 2244}, {x: 996, y: 2244}] as const,
+})
+const azimuth = 36.5 * Math.PI / 180
+const labRoad = Object.freeze({
+  x: 2976, y: 2048, scale: 2.7, angle: azimuth, halfWidth: 229, halfLength: 224,
+  focus: {x: 2976, y: 2048}, near: {x: 2976, y: 2048}, worker: {x: 3030, y: 2088},
+  drops: [{x: 2920, y: 2124}, {x: 3032, y: 1972}] as const,
+})
+export const terrainLab = Object.freeze({
+  size: Object.freeze({width: 4096, height: 4096}), tree: labTree, road: labRoad,
+})
+export function labSiteAt(x:number,z:number) {
+  return [labTree,labRoad].find(site => [site.focus,site.near].some(p => Math.hypot(x-p.x,z-p.y)<1))
+}
+const roadCos = Math.cos(azimuth), roadSin = Math.sin(azimuth)
+export function labRoadCoordinates(x: number, z: number) {
+  const dx = (x - labRoad.x) / labRoad.scale, dz = (z - labRoad.y) / labRoad.scale
+  const u = dx * roadCos + dz * roadSin, v = dz * roadCos - dx * roadSin
+  return {u, v, inset: Math.min(labRoad.halfWidth - Math.abs(u), labRoad.halfLength - Math.abs(v))}
+}
+
+// D52-02 + E03, surveyed across the three mating pieces in 10-unit stations.
+// Each column supplies the top edge, the height at that lip and the outer toe.
+const labLip = [-24,-24,-24,-26,-26,-28,-25,-24,-18,-16,-13,-14,-14,-14,-14,-19,-22,-20,-18,-19,-22,-19,-14,-14,-14,-10,-12,-12,-10,-13,-16,-22,-25,-28,-26,-25,-20,-22,-24,-30,-34,-36]
+const labCrest = [73,73,72,72,74,74,78,79,82,82,78,72,71,75,71,76,79,81,80,77,77,77,78,75,75,71,72,79,84,79,74,70,65,66,67,71,72,70,68,60,56,54]
+const labToe = [43,45,45,43,43,38,40,48,50,53,52,45,42,51,49,45,45,50,52,50,49,45,47,54,56,44,44,56,57,55,49,42,41,39,42,47,47,44,41,38,32,26]
+function labSection(profile: readonly number[], u: number) {
+  const f = Math.max(0, Math.min(profile.length - 1, (u + 170) / 10))
+  const i = Math.min(profile.length - 2, Math.floor(f))
+  return profile[i] + (profile[i+1] - profile[i]) * (f-i)
+}
+function labRoadBlocked(u: number, v: number, r: number) {
+  // Chamfered shaft and the footprint of the foundry, including its pipework.
+  const dx = Math.abs(u-94), dz = Math.abs(v-10)
+  const shaft = dx <= 26+r && dz <= 31+r && dx+dz <= 48+Math.SQRT2*r
+  const foundry = u >= -168-r && u <= -62.45+r && v >= -86-r && v <= 43.55+r
+    && u+v <= -40.15+Math.SQRT2*r && .474*u-v <= 51.4+1.107*r
+  return shaft || foundry
+}
+function labWalkable(p: Pos, radius = 0) {
+  const {width,height} = terrainLab.size
+  if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(radius) || radius<0) return false
+  if (p.x < radius || p.y < radius || p.x > width-radius || p.y > height-radius) return false
+  if (p.x > 1936) {
+    const {u,v} = labRoadCoordinates(p.x,p.y)
+    return !labRoadBlocked(u,v,radius/labRoad.scale)
+  }
+  const u = (p.x-labTree.x)/labTree.scale, v = (p.y-labTree.y)/labTree.scale, r = radius/labTree.scale
+  if (u < -250-r || u > 314+r || v < -520-r || v > 61+r) return true
+  // The exposed flanks are steep. Walk around them to the broad north ramp.
+  if (v>=-415-r && v<=18+r &&
+      ((u>=-243-r && u<=-179+r) || (u>=243-r && u<=307+r))) return false
+  if (u < -202-r || u > 266+r || v < -74-r) return true
+  // A unit may skirt the irregular toe, but it must clear the full width
+  // of its footprint, including the end caps and the projecting root tips.
+  const lo = Math.max(-202,u-r), hi = Math.min(266,u+r)
+  const steps=Math.ceil((hi-lo)/5)
+  for (let i=0;i<=steps;i++) {
+    const a=Math.min(hi,lo+i*5)
+    const span = Math.sqrt(Math.max(0,r*r-(a-u)**2))
+    if (v >= labSection(labLip,a)-8-span && v <= labSection(labToe,a)+3+span) return false
+  }
+  return true
+}
+function labVertex(x: number, z: number) {
+  if (x > 1936) {
+    const {u,v,inset} = labRoadCoordinates(x,z)
+    if (inset<=0 || Math.abs(u)<=37.65 || (u>=52 && v>=-121 && v<=52) ||
+        (u>=37.65 && v>=-121 && v<=17) || (u>=81 && v>=-203 && v<=-121)) return 0
+    // Outside the armour the wind-sculpted surface sits just below the kerb.
+    return -1.34*labRoad.scale*fade(0,13,inset)*fade(37.65,49,Math.abs(u))
+  }
+  const u = (x-labTree.x)/labTree.scale, v = (z-labTree.y)/labTree.scale
+  if (u < -250 || u > 314 || v < -520 || v > 20) return 0
+  const lip = labSection(labLip,u)
+  const end = Math.max(-176-u,u-240,0)
+  const top = labSection(labCrest,u)-2
+  // The high bench has a long, traversable north ramp. The lateral cuts
+  // close the two ends without extruding the art all around the plateau.
+  const bench = top + (76-top)*fade(0,96,lip-v)
+  return labTree.scale*bench*fade(-520,-220,v)*(1-fade(0,74,end))*(1-fade(lip-3,lip+23,v))
+}
+function makeLabRegion(): TerrainRegion {
+  const starts = [{id:'south',team:0,x:768,y:3264},{id:'north',team:1,x:3328,y:832}]
+  const bays = starts.map(p=>({x:p.x+(p.team?-128:128),y:p.y+(p.team?-208:208)}))
+  const siteOres = starts.flatMap(p=>mineArc.map(([dx,dz])=>({x:p.x+(p.team?-dx:dx),y:p.y+(p.team?-dz:dz)})))
+  const layout: MapLayout = Object.freeze({
+    id:'lab', starts, homes:starts, bays, ores:siteOres, rocks:[],
+    workerRally:[siteOres[3],siteOres[10]], relaySpots:[{x:3536,y:704},{x:3456,y:624},{x:3140,y:612}],
+    turret:{x:3264,y:634}, patrol:[labRoad.worker,labTree.worker,starts[0]],
+  })
+  const {width,height} = terrainLab.size, stride = width/pitch+1
+  const heights = new Float32Array(stride*(height/pitch+1))
+  for (let j=0;j<=height/pitch;j++) for (let i=0;i<stride;i++) heights[j*stride+i] = labVertex(i*pitch,j*pitch)
+  function heightAt(x:number,z:number) {
+    const a=Math.max(0,Math.min(width,x))/pitch,b=Math.max(0,Math.min(height,z))/pitch
+    const i=Math.min(stride-2,Math.floor(a)),j=Math.min(height/pitch-1,Math.floor(b))
+    const k=j*stride+i,u=a-i,v=b-j
+    return u+v<=1 ? heights[k]*(1-u-v)+heights[k+1]*u+heights[k+stride]*v
+      : heights[k+1+stride]*(u+v-1)+heights[k+1]*(1-v)+heights[k+stride]*(1-u)
+  }
+  function buildable(p:Pos,r:number) {
+    if (!labWalkable(p,r)) return false
+    const h=heightAt(p.x,p.y)
+    for (let i=0;i<8;i++) {
+      const a=i*Math.PI/4
+      if (Math.abs(heightAt(p.x+r*Math.cos(a),p.y+r*Math.sin(a))-h)>5) return false
+    }
+    return true
+  }
+  function fieldAt(x:number,z:number):StormPoint {
+    const walk=labWalkable({x,y:z}), bed=heightAt(x,z)
+    const apron=labRoadCoordinates(x,z).inset
+    const trail=Math.abs(z-labTree.y-141-16*Math.sin((x-labTree.x)*.017))
+    const cover=.69+.42*stoneNoise(x,z,164,72)+.34*stoneNoise(x,z,58,87)
+    const grass=cover*fade(21,77,trail)*(1-fade(-56,0,apron))
+    return {bed,walk,water:tide,flowX:0,flowZ:0,grass,rock:walk ? .14 : .82,
+      ramp:walk && bed>0 && bed<120 && !buildable({x,y:z},20)}
+  }
+  return Object.freeze({layout,size:terrainLab.size,flags:[],vents:[],fieldAt,heightAt,
+    walkable:labWalkable,buildable,views:{base:starts[0],pass:labTree.focus,ford:labRoad.focus}})
+}
+let cachedLabRegion:TerrainRegion|undefined
+function labRegion():TerrainRegion {return cachedLabRegion??=makeLabRegion()}

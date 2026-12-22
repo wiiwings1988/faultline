@@ -1,6 +1,6 @@
 import * as T from 'three'
 import {coastalSurfaceSampling} from '../coastal/materials.mjs'
-import {driftVertex,snowProfile,snowRelief} from './snowdrift.mjs'
+import {driftVertex,snowProfile,snowRelief,substrateAnchor} from './snowdrift.mjs'
 import {filmUniforms} from '../wet-film.mjs'
 
 // The original 03.3 shelf supplies the wet-rock and soil response. The field
@@ -115,19 +115,25 @@ const soilDetail=`
 `
 const reliefNormal=`
  {
- // Low ridges and embedded chips are sampled in world units. Take the
- // gradient in the local tangent plane, including on near-vertical walls.
+ // Preserve the clean geometric world normal before micro-grooves so snow
+ // covers never inherit bare-soil iso-contour cracks as black dashed lines.
+ vec3 geomWorldN=normalize(inverseTransformDirection(nonPerturbedNormal,viewMatrix));
+ stormGeomN=geomWorldN;
  vec3 normalW=inverseTransformDirection(normal,viewMatrix);
- vec2 shelfUv=coastalWorld.xz+coastalWorld.y*vec2(.38,-.46);
- float grainHeight=.76*cN(shelfUv*.152)+.26*cN(shelfUv*.47+18.);
- float shell=abs(cN(shelfUv*.076+.34*grainHeight)-.49);
- float bump=grainHeight-.27*cBand(shell,.003,.036);
- vec3 ex=dFdx(coastalWorld),ez=dFdy(coastalWorld);
- vec3 tangent=cross(ez,normalW),bitangent=cross(normalW,ex);
- float det=dot(ex,tangent);
- vec3 slopeGrad=tangent*dFdx(bump)+bitangent*dFdy(bump);
- vec3 raised=normalW-sign(det)*slopeGrad/max(.0001,abs(det));
- normal=normalize(mat3(viewMatrix)*raised);
+ float snowMute=stormPerennial?.86:.85*smoothstep(.04,.42,coastalSnow);
+ float reliefWeight=1.-snowMute;
+ if(reliefWeight>.02){
+  vec2 shelfUv=coastalWorld.xz+coastalWorld.y*vec2(.38,-.46);
+  float grainHeight=.76*cN(shelfUv*.152)+.26*cN(shelfUv*.47+18.);
+  float shell=abs(cN(shelfUv*.076+.34*grainHeight)-.49);
+  float bump=grainHeight-.18*cBand(shell,.016,.068);
+  vec3 ex=dFdx(coastalWorld),ez=dFdy(coastalWorld);
+  vec3 tangent=cross(ez,normalW),bitangent=cross(normalW,ex);
+  float det=dot(ex,tangent);
+  vec3 slopeGrad=tangent*dFdx(bump)+bitangent*dFdy(bump);
+  vec3 raised=normalW-sign(det)*slopeGrad*(reliefWeight/max(.0001,abs(det)));
+  normal=normalize(mat3(viewMatrix)*raised);
+ }
  }
 `
 const cliffCode=`
@@ -151,23 +157,6 @@ const cliffCode=`
  vec3 colour=mix(asphalt,rock,slope);
 `
 
-// Dynamic impressions remain separate from the resting wind-shaped pack.
-const snowDetail=`
- vec2 texel=1./vec2(textureSize(stormTracks,0));
- vec2 snowUv=(world.xz-stormSnowArea.xy)/stormSnowArea.zw+.5*texel;
- vec2 contact=texture2D(stormTracks,snowUv).rg;
- vec2 du=vec2(texel.x,0.);
- vec2 dv=vec2(0.,texel.y);
- vec2 trough=vec2(texture2D(stormTracks,snowUv-du).r-texture2D(stormTracks,snowUv+du).r,
-                  texture2D(stormTracks,snowUv-dv).r-texture2D(stormTracks,snowUv+dv).r);
- float grounding=1.-smoothstep(1.5,6.,abs(altitude-world.y));
- if(any(lessThan(snowUv,vec2(0.)))||any(greaterThan(snowUv,vec2(1.))))grounding=0.;
- // Only a slight loss of powder under an actual sole. The moving body's
- // shadow is supplied by the shared key light, not by a dark contact disk.
- amount*=1.-grounding*max(.87*contact.r,.10*contact.g);
- crystal*=1.+grounding*(.16*dot(trough,light.xz)-.37*contact.r);
-`
-
 // The stage already owns the decoded 03.3 source images. Borrow only the
 // texture uniforms. This map has independent placement, puddles and time.
 export function makeStormMaterials(coastal,field,snow,size){
@@ -177,7 +166,7 @@ export function makeStormMaterials(coastal,field,snow,size){
   landMap:parent.uniforms.landMap,noiseMap:parent.uniforms.noiseMap,
   coastalMapSize:{value:new T.Vector2(size.width,size.height)},stormField:{value:field},
   terrainTime:{value:0},terrainWet:{value:0},coastalSnow:{value:0},stormTracks:snow.uniform,stormSnowArea:snow.area,
-  stormPackDepth:{value:0},stormPrevailing:{value:new T.Vector3(1,0,0)}
+  stormPerennial:{value:false},stormPackDepth:{value:0},stormPrevailing:{value:new T.Vector3(1,0,0)}
  }
  function create(rock){
   const source=rock?parent.surface.rock:parent.surface.soil
@@ -188,7 +177,7 @@ export function makeStormMaterials(coastal,field,snow,size){
    if(!rock)driftVertex(shader,uniforms,stormNoise)
    // Replace only the shelf-local placement decisions. Retain the original
    // material equations for the mineral bed, wet film, rock and sky return.
-   let code=shader.fragmentShader.replace(coastalSurfaceSampling,stormSurfaceSampling+leafCode+snowProfile+'\nuniform sampler2D stormTracks;uniform vec4 stormSnowArea;\n')
+   let code=shader.fragmentShader.replace(coastalSurfaceSampling,stormSurfaceSampling+leafCode+snowProfile+'\nuniform bool stormPerennial;uniform sampler2D stormTracks;uniform vec4 stormSnowArea;vec3 stormGeomN=vec3(0.,1.,0.);\n')
    code=code.replace('#include <clearcoat_normal_fragment_begin>',reliefNormal+'\n#include <clearcoat_normal_fragment_begin>')
     .replace('vec2 p=legacyXZ(world.xz),g=',soilDetail+'vec2 p=legacyXZ(world.xz),g=')
     .replace('sunbeam=.36+.59*diagonal+.20*v','sunbeam=.39+.53*coastalSun(world.xz)+.20*v')
@@ -196,16 +185,17 @@ export function makeStormMaterials(coastal,field,snow,size){
     .replace(/if\(rockMode>\.5&&world\.y>[\s\S]*?\/\/ Restore 03\.3/,cliffCode+'\n // Restore 03.3')
     .replace('cover*.61','cover*.61*(1.-slope)')
     .replace('if(coastalSnow>.001){',`if(rockMode<.5)colour=stormCover(world,colour,N,sun,rockLit,nl,crustMix,grit,pixel,field);
-     if(coastalSnow>.001){`)
-    .replace('colour=mix(colour*vec3(.72',snowRelief+snowDetail+'\n colour=mix(colour*vec3(.72')
+     ${substrateAnchor}
+     if(coastalSnow>.001||stormPerennial){`)
+    .replace('colour=mix(colour*vec3(.72,.862,.973)+vec3(.072,.112,.151),crystal,amount*coastalSnow);',snowRelief)
    if(rock)code=code.replace('oldColour*stageGain','oldColour*stageGain*vColor.rgb')
    shader.fragmentShader=code
   }
-  material.customProgramCacheKey=()=>rock?'storm.basalt.02':'storm.soil.02'
+  material.customProgramCacheKey=()=>rock?'storm.basalt.04':'storm.soil.04'
   return material
  }
  const depth=new T.MeshDepthMaterial({depthPacking:T.RGBADepthPacking})
  depth.onBeforeCompile=shader=>driftVertex(shader,uniforms,stormNoise)
- depth.customProgramCacheKey=()=> 'storm.drift.depth.01'
+ depth.customProgramCacheKey=()=> 'storm.drift.depth.02'
  return {uniforms,soil:create(false),rock:create(true),depth}
 }

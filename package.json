@@ -9,6 +9,7 @@
   },
   "scripts": {
     "build": "node build.mjs",
+    "build:maps": "node --experimental-strip-types scripts/build-map-packs.mjs",
     "build:showcase": "node tools/showcase/build.mjs",
     "assets:marine09": "node tools/art/marine/09/model/export.mjs",
     "assets:marine10": "python3 -B tools/art/marine/10/export.py",

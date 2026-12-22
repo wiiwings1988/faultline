@@ -1,45 +1,69 @@
-import {lockSvg, renderTopBar} from '../../shared/top-bar.ts'
 import {v19UiArt} from '../../shared/v19-art.ts'
-import type {RaceId, UIPageContext} from '../../types.ts'
-import {CAMPAIGN_VOLUMES} from './data.ts'
 
-export function renderCampaignView(ctx: UIPageContext): string {
-  const pillars = (['terran', 'zerg', 'protoss'] as readonly RaceId[]).map(id => {
-    const item = CAMPAIGN_VOLUMES[id]
-    const current = ctx.state.campaignRace === id
-    return `<button type="button" class="campaign-pillar v19-plaque-frame race-${id}${current ? ' active' : ''}" data-campaign-race="${id}" aria-pressed="${current}">
-      <div class="pillar-crest-cap v19-plate-box">
-        <img class="v19-crest-img" alt="" src="${item.emblemArt}">
-      </div>
-      <div class="pillar-portrait-well">
-        <img class="pillar-bg-art" src="${item.portraitArt}" alt="">
-        <span class="pillar-scrim" aria-hidden="true"></span>
-      </div>
-      <div class="pillar-lower">
-        <div class="pillar-title-plate"><h2>${item.title}</h2></div>
-        <div class="pillar-crt v19-crt">
-          ${lockSvg}
-          <span>剧情暂未开放</span>
-        </div>
-      </div>
-    </button>`
-  }).join('')
-
-  return `${renderTopBar(ctx)}
-  <div class="campaign-hangar-bg" aria-hidden="true">
-    <img src="${v19UiArt.hangarBackdrop}" alt="">
-  </div>
-  <main class="shell-stage-campaign">
-    <div class="campaign-triptych" role="group" aria-label="三部曲战役选择">${pillars}</div>
-    <footer class="campaign-dock v19-plate-box" aria-label="战役指令台">
-      <button type="button" class="campaign-locked-btn v19-btn" disabled>
-        ${lockSvg}<b>开始战役</b>
+/** The shell routes home, versus, settings and master sound via its normal delegates. */
+export function renderCampaignView(): string {
+  return `<div class="campaign-screen">
+  <header class="shell-header">
+    <button type="button" class="brand shell-home-emblem" data-ui-nav="main-menu" title="返回主菜单" aria-label="返回主页"><img class="top-brand-logo" src="${v19UiArt.starcraftLogo}" alt="灰潮回响"></button>
+    <button type="button" class="v19-btn campaign-home" data-ui-nav="main-menu"><b>主页</b></button>
+    <nav class="shell-nav" id="campaign-markers" aria-label="切换战役"></nav>
+    <button type="button" class="v19-btn campaign-versus" data-ui-nav="versus"><b>对战</b></button>
+    <div class="shell-rail-spacer"></div>
+    <aside class="shell-tools" aria-label="视听设置">
+      <button class="v19-btn wallpaper-key" type="button" id="campaign-wallpaper" aria-label="收起菜单，欣赏动态壁纸" aria-pressed="false" title="纯画面 (H) · 点击画面返回">
+        <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round">
+          <path d="M2 16Q16 -3 30 16Q16 35 2 16Z"/><circle cx="16" cy="16" r="5.4"/>
+          <circle cx="16" cy="16" r="1.6" fill="currentColor" stroke="none"/>
+        </svg><b>纯画面</b>
       </button>
-      <div class="v19-hazard-collar">
-        <button type="button" class="campaign-versus-btn v19-btn amber" data-ui-nav="versus">
-          <b>前往对战</b>
-        </button>
-      </div>
-    </footer>
-  </main>`
+      <button class="v19-btn shell-icon-key" type="button" id="campaign-sound" data-ui-cmd="toggle-mute" aria-label="游戏声音" aria-pressed="true" title="关闭音效 (M)">
+        <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" stroke-linecap="round">
+          <path d="M4 12H9L16 6V26L9 20H4Z" fill="currentColor" fill-opacity=".2"/>
+          <path class="on" d="M20 11Q25 16 20 21M24 7Q33 16 24 25"/>
+          <path class="off" d="M21 12L29 20M29 12L21 20"/>
+        </svg>
+      </button>
+      <button class="v19-btn shell-icon-key" type="button" id="campaign-full" aria-label="全屏" aria-pressed="false" title="全屏 (F)">
+        <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.9">
+          <path class="off" d="M5 13V6H13M19 6H27V13M27 19V26H19M13 26H5V19"/>
+          <path class="on" d="M12 5V12H4M28 12H20V5M20 27V20H28M4 20H12V27"/>
+        </svg>
+      </button>
+      <button type="button" class="v19-btn shell-icon-key" id="campaign-settings" data-ui-cmd="toggle-settings" aria-label="游戏设置" title="游戏设置" aria-expanded="false">⚙</button>
+    </aside>
+  </header>
+  <main id="campaign-stage" aria-label="灰潮回响 战役选择">
+    <canvas aria-hidden="true"></canvas>
+    <div id="campaign-chapters" role="group" aria-label="战役舱门"></div>
+    <div id="campaign-deck">
+      <section id="campaign-story" class="console v19-boiler-box" aria-labelledby="campaign-title">
+        <div class="identity">
+          <div class="badge v19-plate-box"><img class="v19-crest-img" id="campaign-badge" alt=""></div>
+          <div>
+            <div class="eyebrow"><span id="campaign-race"></span><span id="campaign-faction"></span></div>
+            <h1 id="campaign-title"></h1>
+          </div>
+        </div>
+        <div class="v19-crt terminal"><span id="campaign-pitch"></span></div>
+        <nav class="commands" aria-label="战役指令">
+          <button class="v19-btn cycle" id="campaign-prev" title="上一战役 (←)" aria-label="上一战役" type="button"><svg viewBox="0 0 24 24"><path d="M17 4L7 12L17 20Z" fill="currentColor"/></svg></button>
+          <div class="v19-hazard-collar"><button type="button" id="campaign-enter" class="v19-btn amber"><b>开始战役</b></button></div>
+          <button class="v19-btn cycle" id="campaign-next" title="下一战役 (→)" aria-label="下一战役" type="button"><svg viewBox="0 0 24 24"><path d="M7 4L17 12L7 20Z" fill="currentColor"/></svg></button>
+        </nav>
+      </section>
+      <article id="campaign-brief" class="console v19-hydraulic-box" hidden aria-labelledby="campaign-operation">
+        <div class="eyebrow"><span id="campaign-page-title">任务简报</span><span id="campaign-location"></span></div>
+        <h2 id="campaign-operation"></h2>
+        <div class="v19-crt message">
+          <p id="campaign-log"></p>
+          <div class="objective"><b>主要目标</b><span id="campaign-objective"></span></div>
+        </div>
+        <button type="button" id="campaign-back" class="v19-btn"><b>返回选择</b></button>
+      </article>
+    </div>
+    <div id="campaign-notice" role="status" aria-atomic="true"></div>
+    <div id="campaign-boot"><span>正在载入战役</span></div>
+    <div id="campaign-wall-hint" aria-hidden="true">轻点画面返回　·　左右切换</div>
+  </main>
+</div>`
 }

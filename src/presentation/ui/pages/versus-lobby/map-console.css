@@ -1,0 +1,163 @@
+/* The room supplies the racial V19 dies and the available work surface. */
+#game-shell .vs-room .vs-map {
+  min-width:0;min-height:0;pointer-events:auto;
+  color:var(--vs-ink);font-variant-numeric:tabular-nums;
+  --vm-gap:clamp(5px,1.04vh,15px);
+  --vm-key:clamp(31px,4.34vh,52px);
+  --vm-scale:clamp(.135px,.025vh,.282px);
+}
+#game-shell .vs-room .vm-station {
+  display:flex;flex-direction:column;justify-content:center;
+  height:100%;min-height:0;max-height:min(88vh,calc(31vw + 29vh));
+  gap:var(--vm-gap);margin-block:auto;
+  font-size:clamp(12px,min(1.01vw,1.75vh),19px);text-shadow:0 2px 5px #000;
+}
+#game-shell .vs-room .vm-station > :not(.vm-display) {flex:none}
+#game-shell .vs-map button {
+  min-width:0;min-height:0;gap:.28em;padding:0;
+  font-family:inherit;font-size:inherit;font-weight:650;
+  line-height:1.25;letter-spacing:.04em;white-space:nowrap;
+}
+#game-shell .vs-map .v19-btn {
+  --vs-key-rim:calc(var(--vm-key)*.238);
+  height:var(--vm-key);padding-inline:.56em;
+}
+#game-shell .vs-map button:not(:disabled):hover {color:#fffbef;filter:brightness(1.13)}
+#game-shell .vs-map svg {
+  display:block;width:1.24em;height:1.24em;
+  fill:none;stroke:currentColor;stroke-width:2;pointer-events:none;
+}
+#game-shell .vs-map :is(.vm-heading,.vm-meta,.vm-actions,.vm-bar,.vm-foot,.vm-keys,.vm-quick,.vm-legend) {
+  display:flex;align-items:center;min-width:0;gap:clamp(5px,.52vw,10px);
+}
+#game-shell .vs-map .vm-heading .v19-btn {
+  flex:none;width:var(--vm-key);padding:0;font-size:1.16em;
+}
+#game-shell .vs-map .vm-heading [data-vm="expand"] {
+  flex:1;justify-content:flex-start;color:var(--vs-ink);
+  font-size:clamp(19px,min(1.84vw,3.15vh),42px);text-shadow:0 2px 8px #000;
+}
+#game-shell .vs-map :is([data-vm-title],[data-vm-info]) {
+  overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0;
+}
+#game-shell .vs-map [data-vm-title] {font-weight:790;letter-spacing:.065em}
+#game-shell .vs-map .vm-meta {
+  justify-content:space-between;line-height:1.65;
+  color:var(--vs-muted);padding:calc(var(--vm-gap)*.45) 1px;
+  border-block:1px solid var(--vs-line);
+  background:linear-gradient(90deg,#070c118a,transparent);
+}
+#game-shell .vs-map .vm-meta button {
+  flex:none;color:var(--vs-accent);min-height:1.74em;letter-spacing:.025em;
+}
+#game-shell .vs-map .vm-meta svg {width:1em;height:1em}
+#game-shell .vs-map [data-vm-info].vm-short {color:#ffb083}
+/* Preserve the 110:122:126:122 optical thickness of die 1 at every size. */
+#game-shell .vs-map .vm-display {
+  --top:calc(var(--vm-scale)*110);
+  --side:calc(var(--vm-scale)*122);
+  --base:calc(var(--vm-scale)*126);
+  --vs-frame:var(--side);
+  flex:0 1 auto;aspect-ratio:1;width:100%;min-height:0;
+  filter:drop-shadow(0 6px 11px #0103058c);
+}
+#game-shell .vs-map .vm-glass {
+  position:absolute;display:grid;place-items:center;overflow:hidden;
+  inset:calc(var(--top) - 1px) calc(var(--side) - 1px) calc(var(--base) - 1px);
+  background:#091115;clip-path:polygon(3% 0,97% 0,100% 3%,100% 97%,97% 100%,3% 100%,0 97%,0 3%);
+}
+#game-shell .vs-map .vm-glass::after {
+  position:absolute;inset:0;content:"";pointer-events:none;
+  box-shadow:inset 0 0 14px #0009,inset 0 0 0 1px #e3e1c03d;
+  background:linear-gradient(142deg,#ecfcff12,transparent 32%);
+}
+#game-shell .vs-map :is(.vm-glass,.vm-window) canvas {
+  position:absolute;inset:0;display:block;width:100%;height:100%;max-width:none;aspect-ratio:auto;
+  touch-action:none;
+}
+#game-shell .vs-map .vm-legend {
+  color:var(--vs-ink);justify-content:space-evenly;
+  font-size:max(.91em,11px);font-weight:550;line-height:1.55;
+}
+#game-shell .vs-map .vm-legend span {
+  display:flex;align-items:center;gap:.48em;white-space:nowrap;
+}
+#game-shell .vs-map .vm-legend span::before {
+  content:"";width:.58em;height:.58em;background:var(--dot);
+}
+#game-shell .vs-map .vm-legend span:nth-child(1) {--dot:#84cffa}
+#game-shell .vs-map .vm-legend span:nth-child(2) {--dot:#ffac72}
+#game-shell .vs-map .vm-legend span:nth-child(5) {--dot:#fff}
+#game-shell .vs-map .vm-legend span:is(:nth-child(1),:nth-child(2),:nth-child(5))::before {
+  border-radius:50%;outline:1px solid var(--dot);outline-offset:1px;
+}
+#game-shell .vs-map .vm-legend span:nth-child(3)::before {background:#99e1e0;transform:rotate(45deg)}
+#game-shell .vs-map .vm-legend span:nth-child(4)::before {border:2px solid #c4d999}
+#game-shell .vs-map .vm-quick {
+  gap:0;border-block:1px solid var(--vs-line);background:#06090d8a;
+}
+#game-shell .vs-map .vm-quick button {
+  flex:1 1 0;height:calc(var(--vm-key)*.88);
+  color:var(--vs-muted);font-size:max(.92em,11px);letter-spacing:.018em;
+}
+#game-shell .vs-map .vm-quick button+button {box-shadow:inset 1px 0 var(--vs-line)}
+#game-shell .vs-map .vm-quick .vm-capable {color:var(--vs-crt-hi)}
+#game-shell .vs-map .vm-quick [aria-pressed="true"] {
+  color:var(--vs-accent);background:linear-gradient(0deg,color-mix(in srgb,var(--vs-accent) 17%,transparent),transparent);
+}
+#game-shell .vs-map .vm-quick [aria-pressed="true"]::after {
+  content:"";position:absolute;bottom:-1px;left:9%;right:9%;height:2px;background:var(--vs-accent);
+}
+#game-shell .vs-map .vm-actions button {height:calc(var(--vm-key)*1.16);flex:1;letter-spacing:.05em}
+#game-shell .vs-map .vm-actions [data-lobby-cmd="open-map-vault"] {flex:1.69;color:var(--vs-accent)}
+
+/* Native modal stays in the top layer and inherits the current room's dies. */
+#game-shell .vs-map .vm-preview {
+  position:fixed;inset:0;margin:auto;padding:0;overflow:hidden;
+  width:min(94vw,1460px);height:min(94vh,1090px);max-width:98vw;max-height:98vh;
+  border:none;pointer-events:auto;background:transparent;color:var(--vs-ink);
+  font-size:clamp(12px,min(1.15vw,1.95vh),20px);
+}
+#game-shell .vs-map .vm-preview::backdrop {background:#02060ad9;backdrop-filter:blur(8px)}
+#game-shell .vs-map .vm-chart {
+  --vs-frame:clamp(13px,1.8vh,21px);
+  display:grid;height:100%;min-height:0;grid-template-rows:auto minmax(0,1fr) auto;
+  padding:clamp(17px,2.4vh,29px);gap:var(--vm-gap);
+}
+#game-shell .vs-map .vm-chart::before {
+  background:linear-gradient(#080e12c4,#0b1015ea),var(--v19-gunmetal-tile) center/216px repeat;
+}
+#game-shell .vs-map .vm-bar strong {font-size:1.48em}
+#game-shell .vs-map .vm-bar span {color:var(--vs-muted);margin-left:.55em}
+#game-shell .vs-map .vm-bar button {flex:none;padding-inline:1.25em}
+#game-shell .vs-map .vm-bar [data-vm="vault"] {margin-left:auto;color:var(--vs-accent)}
+#game-shell .vs-map .vm-window {
+  position:relative;min-height:0;overflow:hidden;touch-action:none;
+  border:1px solid var(--vs-line);background:#091115;
+}
+#game-shell .vs-map .vm-window canvas {transform-origin:center}
+#game-shell .vs-map .vm-foot {justify-content:space-between}
+#game-shell .vs-map .vm-foot .vm-legend {gap:1.5em;padding-inline:.55em}
+#game-shell .vs-map .vm-tip {font-size:.9em;color:var(--vs-muted)}
+#game-shell .vs-map .vm-keys {flex:none;gap:3px}
+#game-shell .vs-map .vm-keys button {padding-inline:0;width:var(--vm-key);font-size:1.33em}
+#game-shell .vs-map .vm-keys [data-vm="reset"] {width:7.15em;font-size:1em}
+#game-shell .dossier-radar-legend .dot.spawn {background:white}
+#game-shell .dossier-radar-legend .dot.mineral {background:#99e1e0;transform:rotate(45deg)}
+#game-shell .dossier-radar-legend .dot.gas {background:transparent;border:2px solid #c4d999}
+#game-shell .dossier-radar-legend .dot.cliff {background:#728e86}
+@media(max-height:640px) {
+  #game-shell .vs-room .vs-map {--vm-gap:4px;--vm-key:28px}
+  #game-shell .vs-map .vm-meta {padding-block:0}
+}
+@media(max-width:830px) {
+  #game-shell .vs-map .vm-tip {display:none}
+  #game-shell .vs-map .vm-foot .vm-legend {gap:.91em}
+}
+@media(max-width:610px) {
+  #game-shell .vs-map .vm-preview {width:98vw;height:97vh}
+  #game-shell .vs-map .vm-bar span {display:none}
+  #game-shell .vs-map .vm-bar button {padding-inline:.67em}
+  #game-shell .vs-map .vm-foot {flex-direction:column;gap:8px}
+  #game-shell .vs-map .vm-keys button {height:32px}
+}

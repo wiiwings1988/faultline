@@ -22,6 +22,7 @@ uniform vec2 px;
 uniform float cameraNear, cameraFar;
 uniform mat4 inverseProjection, cameraWorld, viewProjection;
 uniform vec3 cameraPos;
+uniform vec3 bayLens; // optical centre (UV), right limit of the Firebat view
 varying vec2 screenUv;
 
 float filmLum(vec3 c) { return dot(c, vec3(.238, .654, .108)); }
@@ -37,16 +38,18 @@ vec3 filmTone3D(vec3 lin) {
   lin = max(lin, vec3(0.)) * 0.96;
   return (lin * (2.51 * lin + 0.03)) / (lin * (2.43 * lin + 0.59) + 0.14);
 }
-vec3 filmSample(vec2 uv) {
-  vec2 cuv = clamp(uv, vec2(0.), vec2(1.));
+vec3 filmAtDepth(vec2 cuv, float d) {
   vec3 lin = texture2D(imageMap, cuv).rgb;
-  float d = texture2D(zMap, cuv).r;
   if (d < 0.99985) {
     lin = filmTone3D(lin);
   } else {
     lin = lin / (1.0 + max(vec3(0.0), lin - 0.85) * 0.45);
   }
   return filmDisplay(lin);
+}
+vec3 filmSample(vec2 uv) {
+  vec2 at = clamp(uv, vec2(0.), vec2(1.));
+  return filmAtDepth(at,texture2D(zMap,at).r);
 }
 float linearDepth(float d) {
   return (cameraNear * cameraFar) / (cameraFar - d * (cameraFar - cameraNear));
@@ -97,18 +100,38 @@ vec3 filmSteelReflect(vec3 color, vec3 P) {
   return mix(color, refl * vec3(0.84, 0.90, 0.96) + vec3(0.014, 0.021, 0.027), valid * sheen);
 }
 void main() {
-  vec3 raw = filmSample(screenUv), c = raw;
   float h = texture2D(zMap, screenUv).r;
+  vec3 raw = filmAtDepth(screenUv,h), c = raw;
+  float centerZ = linearDepth(h);
   float occ = 0.0;
+  bool bay = bayLens.z > 0.;
+  // The camera dollies during entry and launch. Keep the circle of confusion
+  // behind the unit, and skip the covered part of the frame in normal view.
+  float distant = bay ? smoothstep(6.,33.,centerZ-cameraPos.z) : 0.;
+  if (distant > .001 && screenUv.x < bayLens.z) {
+    vec3 sum = raw;
+    float weight = 1.;
+    float radius = (2.1+3.6*distant)*min(1.9,1./(1000.*px.y));
+    for(int j=0;j<16;j++){
+      float angle=float(j)*2.39996;
+      vec2 at=screenUv+vec2(cos(angle),sin(angle))*sqrt(float(j)+.4)*.25*radius*px;
+      float depth=texture2D(zMap,at).r;
+      float k=smoothstep(3.,14.,linearDepth(depth)-cameraPos.z);
+      sum+=k*filmAtDepth(at,depth);
+      weight+=k;
+    }
+    float fade=1.-smoothstep(bayLens.z-.045,bayLens.z,screenUv.x);
+    raw=mix(raw,sum/weight,distant*fade);
+    c=raw;
+  }
 
   if (h < 0.99985) {
     vec3 world = filmWorld(screenUv, h);
-    if (abs(world.y) < 0.24) {
+    if (abs(world.y) < 0.24 || (bay && abs(world.y-.88)<.08)) {
       c = filmSteelReflect(c, world);
     }
   }
 
-  float centerZ = linearDepth(h);
   vec3 bloom = vec3(0.), soft = vec3(0.);
   for (int i = 0; i < 12; i++) {
     float j = float(i), r = 1.38 + j * .89;
@@ -126,13 +149,18 @@ void main() {
   }
 
   c *= 1. - .46 * occ / 12.;
-  c += .038 * bloom;
+  c += (bay ? .017 : .038) * bloom;
   vec3 d = raw - .25 * soft;
   c += clamp(d * .12, vec3(-.026), vec3(.026)) - d * smoothstep(.22, .61, abs(filmLum(d))) * .25;
   c = max(vec3(0.), (c - .193) * 1.085 + .193);
   c = mix(vec3(filmLum(c)), c, 1.04);
-  float v = dot(screenUv - .5, screenUv - .5);
-  c *= 1. - .46 * v;
+  vec2 offset = screenUv - (bay ? bayLens.xy : vec2(.5));
+  c *= 1. - (bay ? .91 : .46) * dot(offset,offset);
+  if(bay) {
+    c*=1.-.27*distant;
+    c=mix(c,c*vec3(.93,.984,1.055),1.-smoothstep(.09,.56,filmLum(c)));
+    c=mix(c,c*vec3(1.03,1.006,.977),smoothstep(.49,.9,filmLum(c)));
+  }
   c += vec3(.011, .018, .023);
   gl_FragColor = vec4(filmLinear(c), 1.);
   #include <colorspace_fragment>
@@ -154,6 +182,7 @@ class LobbyHangarComposite {
       cameraWorld: {value: new T.Matrix4()},
       viewProjection: {value: new T.Matrix4()},
       cameraPos: {value: new T.Vector3()},
+      bayLens: {value: new T.Vector3()},
     }
     this.material = new T.ShaderMaterial({
       uniforms: this.uniforms,
@@ -170,7 +199,7 @@ class LobbyHangarComposite {
     this.camera = new T.Camera()
   }
 
-  render(renderer, scene, camera) {
+  render(renderer, scene, camera, bayEdge = 0) {
     renderer.getDrawingBufferSize(this.size)
     const width = Math.max(1, Math.round(this.size.x))
     const height = Math.max(1, Math.round(this.size.y))
@@ -198,6 +227,10 @@ class LobbyHangarComposite {
     this.uniforms.cameraWorld.value.copy(camera.matrixWorld)
     this.uniforms.viewProjection.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
     this.uniforms.cameraPos.value.setFromMatrixPosition(camera.matrixWorld)
+    const view = camera.view
+    const cx = view?.enabled ? .5 - view.offsetX / view.fullWidth : .5
+    const cy = view?.enabled ? .5 + view.offsetY / view.fullHeight : .5
+    this.uniforms.bayLens.value.set(cx, cy, bayEdge)
 
     const prevTarget = renderer.getRenderTarget()
     const prevToneMapping = renderer.toneMapping
@@ -335,6 +368,7 @@ export class LobbyHangar {
   envTarget = null
   maxAnisotropy = 4
   activeRace = ''
+  command = null
   loadToken = 0
   lastTimeSec = null
   leftSlot = null
@@ -472,10 +506,10 @@ export class LobbyHangar {
   }
 
   #ensureEnvironment(renderer) {
-    if (this.envTarget || this.disposed) return
+    if (this.scene.environment || this.disposed) return
     this.maxAnisotropy = Math.min(4, renderer.capabilities?.getMaxAnisotropy?.() || 1)
     this.deck.ensureBuilt(this.maxAnisotropy)
-    this.envTarget = bakeCanyonHangarIBL(renderer)
+    this.envTarget ??= bakeCanyonHangarIBL(renderer)
     this.scene.environment = this.envTarget.texture
   }
 
@@ -699,9 +733,58 @@ export class LobbyHangar {
     this.draw(renderer, {playerRace, yaw: 0, pointerX: 0, pointerY: 0, now: performance.now()})
   }
 
-  draw(renderer, {playerRace = 'terran', yaw = 0, pointerX = 0, pointerY = 0, now = 0}) {
-    if (this.disposed) return
-    this.#ensureEnvironment(renderer)
+  // The 05 room and the legacy pair use the same renderer before and after
+  // handover to the match stage. A mount owns the lifetime of the room only.
+  #drawCommand(renderer, args) {
+    const {room} = args
+    if (room.signal.aborted) return
+    if (this.command?.signal !== room.signal) {
+      this.command?.release()
+      const lifetime = new AbortController()
+      const state = {signal: room.signal, scene: null, painted: false}
+      this.command = state
+      state.release = () => {
+        room.signal.removeEventListener('abort', state.release)
+        lifetime.abort()
+        state.scene?.dispose()
+        state.scene = null
+        if (this.command === state) this.command = null
+      }
+      room.signal.addEventListener('abort', state.release, {once: true})
+      const optics = {LobbyHangarComposite, computeLiveSkinnedBounds, makeSparkTexture,
+        environment: this.envTarget.texture}
+      import('./command-room/index.mjs').then(({createCommandRoom}) => {
+        lifetime.signal.throwIfAborted()
+        return createCommandRoom(this.chunkLoader, optics, lifetime.signal)
+      }).then(instance => {
+        if (lifetime.signal.aborted) instance.dispose()
+        else state.scene = instance
+      }).catch(error => {
+        if (!lifetime.signal.aborted) {
+          state.release()
+          room.onReady(error)
+        }
+      })
+    }
+    const state = this.command
+    if (!state?.scene) return
+    try {
+      if (!state.scene.draw(renderer, args)) return
+      if (!state.painted) {
+        state.painted = true
+        room.onReady()
+      }
+    } catch (error) {
+      state.release()
+      room.onReady(error)
+    }
+  }
+
+  draw(renderer, args) {
+    const {playerRace = 'terran', yaw = 0, pointerX = 0, pointerY = 0, now = 0, room} = args
+    if (this.disposed || room?.signal.aborted) return
+    if (room) this.envTarget ??= bakeCanyonHangarIBL(renderer)
+    else this.#ensureEnvironment(renderer)
 
     const canvas = renderer.domElement
     const w = Math.max(1, canvas.clientWidth || window.innerWidth)
@@ -712,6 +795,7 @@ export class LobbyHangar {
       renderer.setSize(w, h, false)
     }
 
+    if (room) return this.#drawCommand(renderer, args)
     const viewAspect = w / h
     this.camera.aspect = viewAspect
     this.camera.updateProjectionMatrix()
@@ -769,6 +853,7 @@ export class LobbyHangar {
   dispose() {
     if (this.disposed) return
     this.disposed = true
+    this.command?.release()
     this.#clearSquad()
     this.scene.environment = null
     this.envTarget?.dispose()

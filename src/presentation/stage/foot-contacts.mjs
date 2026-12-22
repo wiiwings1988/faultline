@@ -14,7 +14,7 @@ function boot(skeleton,side){
     b.copy(toe).applyMatrix4(bone.matrixWorld).multiplyScalar(FIREBAT.unitsPerMetre)
     return {x:(a.x+b.x)/2,z:(a.z+b.z)/2,width:.55*FIREBAT.unitsPerMetre,
       length:Math.hypot(b.x-a.x,b.z-a.z),cut:1.7,yaw:Math.atan2(b.x-a.x,b.z-a.z),
-      heel:a.y,toe:b.y}
+      heel:a.y,toe:b.y,gait:true}
   }
 }
 
@@ -39,7 +39,7 @@ export function readSoles(root,kind){
       b.set(0,-height,toe).applyMatrix4(foot.matrixWorld).multiplyScalar(scale)
       return {x:(a.x+b.x)/2,z:(a.z+b.z)/2,width:width*scale,cut:1.1,
         length:Math.hypot(b.x-a.x,b.z-a.z),yaw:Math.atan2(b.x-a.x,b.z-a.z),
-        heel:a.y,toe:b.y}
+        heel:a.y,toe:b.y,gait:true}
     })
   }
   if(kind==='firebat'){
@@ -52,7 +52,7 @@ export function readSoles(root,kind){
     const feet=[-1,1].map(side=>({side,node:root.getObjectByName('stride '+side)}))
     return ()=>feet.map(({side,node})=>({
       x:side*7.1,z:node.position.z+.7,width:9.7,length:14.2,cut:2.2,
-      heel:node.position.y,toe:node.position.y
+      heel:node.position.y,toe:node.position.y,gait:true
     }))
   }
 }

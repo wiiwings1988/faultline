@@ -12,9 +12,9 @@ export const MAP_PRESETS: readonly MapPreset[] = [
   {
     id: 'ashes',
     name: '训练场 · 灰烬之地',
-    tag: '64×64 双人白盒训练场',
+    tag: '64×64 双人熔岩训练场',
     players: '2 出生点（东南 vs 西北）',
-    brief: '源自经典 64×64 双人小地图地形，保持三维坐标白盒；双主矿连接中央高地台地、对称坡口与可越崖岩壁。',
+    brief: '沿用原图熔岩地貌，双主矿连接中央高台、对称坡口与可越崖岩壁。可在 GM 中切换风貌或坐标白盒。',
   },
   {
     id: 'coastal',

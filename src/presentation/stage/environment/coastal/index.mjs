@@ -35,7 +35,8 @@ export class CoastalTerrain {
   const sea=oceanMaterial(this.shoreMask);this.oceanUniforms=sea.uniforms
   const geo=groundGeometry(W+1200,H+1000,24).translate(-600,0,-500)
   this.ocean=new T.Mesh(geo,sea.material);this.ocean.position.y=this.seaLevel;this.ocean.receiveShadow=true;this.ocean.name='coastal.open-sea-and-lagoon';this.root.add(this.ocean)
-  addBasePads(this.root,this.materials);addCrossings(this.root,this.materials)
+  this.padMaterial=addBasePads(this.root,this.materials)
+  addCrossings(this.root,this.materials)
   this.landmarks=createLandmarks(this.root,this.materials)
   this.decor=addIndustrialDecor(this.root,this.materials,relief.rockHeightAt)
   this.plants=new CoastalShore(this.root,wind);this.vegetationRoot=this.plants.root

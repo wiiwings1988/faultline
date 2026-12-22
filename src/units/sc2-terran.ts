@@ -2,6 +2,7 @@
 // Units compiled into `sc2-gamedata.generated.ts` derive their base stats directly from official SC2 XMLs.
 // Spatial conversion: 1.0 SC2 grid = 32 world units (2x 16-unit navigation cells).
 // Temporal conversion: Faster real seconds * 20 Hz fixed simulation ticks.
+import type { MarauderKit } from './missile-pods.ts'
 import {
   SC2_FASTER, SC2_GAMEDATA, SC2_GRID_SCALE,
   type Sc2EffectData, type Sc2UnitData,
@@ -125,8 +126,16 @@ export type Sc2TerranKind = typeof SC2_TERRAN_KINDS[number]
 
 const G = (cells: number) => Math.round(cells * SC2_SCALE)
 
+export const SC2_ACTIVE_HIDDEN_WEAPONS: ReadonlySet<string> = new Set([
+  'Talons',
+  'VolatileBurst',
+  'InterceptorLaunch',
+  'Oracle',
+])
+
 function findPrimaryDamageEffect(effectId: string | undefined, visited = new Set<string>()): Sc2EffectData | undefined {
   if (!effectId || visited.has(effectId)) return undefined
+  if (effectId === 'VolatileBurst') return SC2_GAMEDATA.effects.VolatileBurstU
   visited.add(effectId)
   const eff = SC2_GAMEDATA.effects[effectId]
   if (!eff) return undefined
@@ -190,7 +199,7 @@ function deriveWeaponsFromXml(u: Sc2UnitData): readonly Sc2WeaponSpec[] {
   const out: Sc2WeaponSpec[] = []
   for (const link of u.weapons) {
     const w = SC2_GAMEDATA.weapons[link.weapon]
-    if (!w || w.hidden) continue
+    if (!w || (w.hidden && !SC2_ACTIVE_HIDDEN_WEAPONS.has(w.id))) continue
     const dmgEff = findPrimaryDamageEffect(w.effect)
     const amount = dmgEff?.amount ?? (w.id === 'InterceptorLaunch' ? 5 : 0)
     const attacks = w.id === 'InterceptorLaunch' ? 2 : Math.max(1, w.displayAttackCount || 1)
@@ -903,7 +912,7 @@ export const SC2_UPGRADES: Record<string, Sc2UpgradeSpec> = {
   },
   marauder_mirror_armor: {
     id: 'marauder_mirror_armor', name: '镜面装甲', icon: 'marauder_mirror_armor', key: 'M',
-    description: `需要军械库。现役和新训劫掠者对敌方远程直接普攻逐发判定，${MIRROR_ARMOR_CHANCE * 100}% 概率完全吸收，不反弹。近战、范围、持续、技能与自伤除外。`,
+    description: `需要军械库。现役和新训劫掠者对敌方远程直接普攻逐发判定，${MIRROR_ARMOR_CHANCE * 100}% 概率完全吸收，不反弹。近战、范围、持续、技能与自伤除外。04A 换装悬浮镜盖和空间邻接弹头，伤害及命中时间不变。`,
     cost: 100, gas: 100, time: 60, prereqBuilding: 'sc2_armory', customOnly: true,
   },
   infernal_preigniter: {id: 'infernal_preigniter', name: '地狱预燃器（蓝火+轻甲伤害）', icon: 'infernal_preigniter', key: 'Q', cost: 100, gas: 100, time: 79},
@@ -1308,6 +1317,7 @@ export function sc2ResearchList(
   attachedParentKind: string | undefined,
   completedUpgrades: ReadonlySet<string>,
   rosterMode: 'custom' | 'sc2' = 'custom',
+  kit: MarauderKit = '04A',
 ): readonly Sc2UpgradeSpec[] {
   const pickNext = (chain: readonly string[]): Sc2UpgradeSpec | null => {
     for (const id of chain) {
@@ -1344,7 +1354,7 @@ export function sc2ResearchList(
     if (host === 'sc2_barracks') {
       pushIfNew(out, 'stimpack')
       pushIfNew(out, 'combat_shield')
-      pushIfNew(out, 'concussive_shells')
+      if (rosterMode !== 'custom' || kit !== 'anvil') pushIfNew(out, 'concussive_shells')
       if (rosterMode === 'custom') pushIfNew(out, 'reaper_flight')
       pushIfNew(out, 'marauder_mirror_armor')
     } else if (host === 'sc2_factory') {

@@ -17,7 +17,10 @@ import captain from '../../../assets/hud/19/icons/captain.png'
 import cancel from '../../../assets/hud/19/icons/cancel.png'
 import rally from '../../../assets/hud/19/icons/rally.png'
 import harvest from '../../../assets/hud/19/icons/harvest.png'
-import type {SkinMode} from '../../domain/shared.ts'
+import {D, type Kind, type RosterMode, type SkinMode} from '../../domain/shared.ts'
+import {MISSILE_PODS} from '../../units/missile-pods.ts'
+import {anvilPortrait} from './anvil-icon.ts'
+import {podPortrait} from './pod-portrait.ts'
 import {SC2_TERRAN_STATS, isSc2Kind} from '../../units/sc2-terran.ts'
 // PLACEHOLDER_SC2: SC2 Terran icon & wireframe table
 import {sc2Icons, sc2Wireframes} from '../sc2/icons.ts'
@@ -28,7 +31,15 @@ const images: Record<string, string> = {
   move, stop, advance, hold, army, center, captain, cancel, clear: cancel, rally, harvest,
 }
 
-export function resolveIconUrl(id: string, skinMode: SkinMode = 'custom'): string | undefined {
+// The barracks slot is shared across rosters. A skin swap must leave the
+// unit's role, name and weapon silhouette unchanged.
+export function unitName(kind: Kind, roster?: RosterMode): string {
+  return roster === 'custom' && kind === 'sc2_marauder' ? MISSILE_PODS.name : D[kind].name
+}
+
+export function resolveIconUrl(id: string, skinMode: SkinMode = 'custom', roster?: RosterMode): string | undefined {
+  if (id === 'missile-pods' || (roster === 'custom' && (id === 'sc2_marauder' || id === 'marauder'))) return podPortrait()
+  if (id === 'anvil') return anvilPortrait()
   // Unit cards use the simulation kind. The worker shortcut uses the model key.
   if (skinMode === 'custom' && (id === 'sc2_scv' || id === 'scv')) return scv
   if (id === 'firebat' || id === 'sc2_firebat') {
@@ -70,7 +81,7 @@ export function resolveWireframeUrl(
   return undefined
 }
 
-export function icon(id: string, skinMode: SkinMode = 'custom'): string {
-  const url = resolveIconUrl(id, skinMode)
+export function icon(id: string, skinMode: SkinMode = 'custom', roster?: RosterMode): string {
+  const url = resolveIconUrl(id, skinMode, roster)
   return url ? '<img class="tile-art" alt="" src="' + url + '">' : ''
 }

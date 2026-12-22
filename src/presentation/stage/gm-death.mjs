@@ -1,3 +1,5 @@
+import {ANVIL} from '../../units/anvil.ts'
+import {MISSILE_PODS} from '../../units/missile-pods.ts'
 import {D} from '../../domain/shared.ts'
 
 // Nine combat death types, followed by two GM-only fragment previews.
@@ -53,7 +55,10 @@ export class DeathControl {
   render(view) {
     const targets=view.selection.filter(e=>e.team!==2 && e.hp>0)
     const n=targets.length, hq=targets.some(e=>e.kind==='hq')
-    const subject=n && targets.every(e=>e.kind===targets[0].kind) ? D[targets[0].kind].name : '单位'
+    const first=targets[0]
+    const subject=n && targets.every(e=>e.kind===first.kind)
+      ? first.podOpen!=null ? `${MISSILE_PODS.name} 04A` : first.anvil ? ANVIL.name : D[first.kind].name
+      : '单位'
     const message=view.modal ? '返回对局后可调试' : !n ? '请先选中单位或建筑' :
       subject+' × '+n+(hq?' · 可能结束对局':' · 本局生效')
     if(this.status.textContent===message) return

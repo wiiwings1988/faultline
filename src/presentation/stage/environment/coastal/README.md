@@ -12,7 +12,11 @@ terrain.update(time, settings, visiblePoses)
 
 公开 `root`、`vegetationRoot`、`ready`、`seaLevel=-60`、`snowTexture`、`snowSize`；方法为 `update`、`surfaceHeightAt` / `heightAt`、`reset`、`stats`、`dispose`。组件自行拥有并释放资源。`settings.weather`、`settings.intensity`、`settings.vegetation` 与主环境一致，暂停由舞台时间控制。
 
+四座停机坪共用 `padMaterial`。整局环境在这份材质上接入[菌毯遮挡](../README.md#动态菌毯边缘)，桥面单独保留原材质。独立使用 `CoastalTerrain` 时无需提供菌毯数据。
+
 ## 几何和规则边界
+
+- 手动切换风貌时，[地标底座](../prop-seats.mjs)只调整被占用的岩体副本，同时按 `rockAnchor` 隐藏该处原旗杆与设备。`CoastalSnowCaps.setBed` 更换雪帽采样网格，清除旧雪顶并让开设备。切回时恢复原网格、附属物的原始显隐和雪帽采样。原阻挡轮廓与通行数据保持不变。
 
 - `src/domain/shared.ts` 的 `coastalTerrain`、`coastalToWorld`、`coastalWalkable`、`mapLayout('coastal')` 是唯一地图来源。岸线多边形由外岛、内潟湖、南出口推导；水位 -60。桥面与堤面为 Y0，涵洞在其下连续通水。
 - 所有走路面保持同一平面；仅既有公开阻挡圆内生成升高岩体。北侧矿坑由这些岩脊围合，首版没有改变寻路/脚底的真实坑底高差或坡道规则。桥、海堤、空基地基座和泵站检修盖均不增添隐藏碰撞。

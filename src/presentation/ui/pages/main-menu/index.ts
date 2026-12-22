@@ -164,6 +164,12 @@ export class MainMenuPage implements UIPage {
           .finally(() => this.ctx?.patchState({busy: false}))
         return
       }
+      if (btn.dataset.action === 'frontier') {
+        const url = new URL(location.href)
+        url.search = '?mode=frontier-defense'
+        location.href = url.href
+        return
+      }
 
       const cmd = btn.dataset.menuCmd
       if (cmd === 'cycle-weather') {

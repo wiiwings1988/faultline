@@ -126,13 +126,24 @@
       }
       return buf;
     }
-    async function decodeBitmap(blob) {
+    async function decodeBitmap(blob, flipY = false) {
       if (typeof createImageBitmap !== 'function') return null;
       try {
-        return await createImageBitmap(blob, {premultiplyAlpha: 'none', colorSpaceConversion: 'none'});
+        return await createImageBitmap(
+          blob,
+          flipY
+            ? {imageOrientation: 'flipY', premultiplyAlpha: 'none'}
+            : {premultiplyAlpha: 'none', colorSpaceConversion: 'none'},
+        );
       } catch {
         return await createImageBitmap(blob);
       }
+    }
+    function readPackedHeader(buf) {
+      const dv = new DataView(buf);
+      const headerLen = dv.getUint32(0, true);
+      const headerJson = new TextDecoder().decode(new Uint8Array(buf, 4, headerLen));
+      return {header: JSON.parse(headerJson), dataStart: 4 + headerLen};
     }
     self.onmessage = async (e) => {
       const msg = e.data;
@@ -142,22 +153,71 @@
           self.postMessage({type: 'done', id: msg.id, kind: 'glb', buffer: buf}, [buf]);
         } else if (msg.cmd === 'load-tex') {
           const buf = await fetchBuffer(msg.id, msg.url, msg.size);
-          const dv = new DataView(buf);
-          const headerLen = dv.getUint32(0, true);
-          const headerJson = new TextDecoder().decode(new Uint8Array(buf, 4, headerLen));
-          const entries = JSON.parse(headerJson);
-          const dataStart = 4 + headerLen;
+          const {header: entries, dataStart} = readPackedHeader(buf);
           const bitmaps = {};
           const transfer = [];
           await Promise.all(entries.map(async ([key, off, len, mime]) => {
             const slice = buf.slice(dataStart + off, dataStart + off + len);
-            const bmp = await decodeBitmap(new Blob([slice], {type: mime}));
+            const bmp = await decodeBitmap(new Blob([slice], {type: mime}), false);
             if (bmp) {
               bitmaps[key] = bmp;
               transfer.push(bmp);
             }
           }));
           self.postMessage({type: 'done', id: msg.id, kind: 'tex', bitmaps}, transfer);
+        } else if (msg.cmd === 'load-flip') {
+          const buf = await fetchBuffer(msg.id, msg.url, msg.size);
+          const {header, dataStart} = readPackedHeader(buf);
+          const textures = {};
+          const transfer = [];
+          await Promise.all((header.entries || []).map(async ([key, off, len, mime, cols, rows, prewarm]) => {
+            const slice = buf.slice(dataStart + off, dataStart + off + len);
+            const bmp = await decodeBitmap(new Blob([slice], {type: mime}), true);
+            if (bmp) {
+              textures[key] = {bitmap: bmp, cols, rows, prewarm: Boolean(prewarm)};
+              transfer.push(bmp);
+            }
+          }));
+          self.postMessage({
+            type: 'done',
+            id: msg.id,
+            kind: 'flip',
+            exportName: header.exportName || '',
+            version: header.version || '01',
+            group: header.group || '',
+            textures,
+          }, transfer);
+        } else if (msg.cmd === 'load-vfx') {
+          const buf = await fetchBuffer(msg.id, msg.url, msg.size);
+          const {header, dataStart} = readPackedHeader(buf);
+          const bitmaps = {};
+          const transfer = [];
+          await Promise.all((header.entries || []).map(async ([key, off, len, mime]) => {
+            const slice = buf.slice(dataStart + off, dataStart + off + len);
+            const bmp = await decodeBitmap(new Blob([slice], {type: mime}), true);
+            if (bmp) {
+              bitmaps[key] = bmp;
+              transfer.push(bmp);
+            }
+          }));
+          self.postMessage({
+            type: 'done',
+            id: msg.id,
+            kind: 'vfx',
+            bitmaps,
+            emitters: header.emitters || {},
+          }, transfer);
+        } else if (msg.cmd === 'load-aud') {
+          const buf = await fetchBuffer(msg.id, msg.url, msg.size);
+          const {header, dataStart} = readPackedHeader(buf);
+          self.postMessage({
+            type: 'done',
+            id: msg.id,
+            kind: 'aud',
+            cues: header.cues || {},
+            dataStart,
+            buffer: buf,
+          }, [buf]);
         } else if (msg.cmd === 'decode-dataurls') {
           const bitmaps = {};
           const transfer = [];
@@ -166,7 +226,7 @@
             if (typeof dataUrl !== 'string') return;
             const res = await fetch(dataUrl);
             const blob = await res.blob();
-            const bmp = await decodeBitmap(blob);
+            const bmp = await decodeBitmap(blob, Boolean(msg.flipY));
             if (bmp) {
               bitmaps[key] = bmp;
               transfer.push(bmp);
@@ -180,17 +240,36 @@
     };
   `
 
-  let decodeWorker = null
+  const MAX_DECODE_WORKERS = typeof navigator !== 'undefined' && navigator.hardwareConcurrency
+    ? Math.min(4, Math.max(2, Math.floor(navigator.hardwareConcurrency / 2)))
+    : 2
+  const decodePool = []
+  let decodeWorkerBlobUrl = null
+  let decodeWorkerDataUrl = null
+  let workerUnsupported = false
   let nextWorkerReqId = 1
   const workerJobs = new Map()
 
-  function getDecodeWorker() {
-    if (!isHttp || typeof Worker === 'undefined' || typeof Blob === 'undefined') return null
-    if (decodeWorker) return decodeWorker
+  function createDecodeWorkerInstance() {
+    if (!decodeWorkerBlobUrl && typeof Blob !== 'undefined') {
+      decodeWorkerBlobUrl = URL.createObjectURL(new Blob([WORKER_SRC], {type: 'text/javascript'}))
+    }
+    if (decodeWorkerBlobUrl) {
+      try {
+        return new Worker(decodeWorkerBlobUrl)
+      } catch {}
+    }
+    if (!decodeWorkerDataUrl) {
+      decodeWorkerDataUrl = 'data:text/javascript;charset=utf-8,' + encodeURIComponent(WORKER_SRC)
+    }
+    return new Worker(decodeWorkerDataUrl)
+  }
+
+  function spawnPoolWorker() {
+    if (workerUnsupported || typeof Worker === 'undefined') return null
     try {
-      const blobUrl = URL.createObjectURL(new Blob([WORKER_SRC], {type: 'text/javascript'}))
-      const w = new Worker(blobUrl)
-      URL.revokeObjectURL(blobUrl)
+      const w = createDecodeWorkerInstance()
+      const slot = {worker: w, active: 0}
       w.onmessage = e => {
         const msg = e.data
         const job = workerJobs.get(msg.id)
@@ -206,6 +285,7 @@
           return
         }
         workerJobs.delete(msg.id)
+        slot.active = Math.max(0, slot.active - 1)
         if (msg.type === 'done') {
           if (job.meta) {
             cachedUrls.add(job.meta.url)
@@ -217,27 +297,48 @@
           job.reject(Error(msg.message || 'Worker decode failed'))
         }
       }
-      decodeWorker = w
-      return w
+      decodePool.push(slot)
+      return slot
     } catch {
+      workerUnsupported = true
       return null
     }
   }
 
+  function getDecodeWorkerSlot() {
+    if (workerUnsupported || typeof Worker === 'undefined') return null
+    for (const s of decodePool) {
+      if (s.active === 0) return s
+    }
+    if (decodePool.length < MAX_DECODE_WORKERS) {
+      const created = spawnPoolWorker()
+      if (created) return created
+    }
+    if (!decodePool.length) return spawnPoolWorker()
+    let best = decodePool[0]
+    for (let i = 1; i < decodePool.length; i++) {
+      if (decodePool[i].active < best.active) best = decodePool[i]
+    }
+    return best
+  }
+
   function resetDecodeWorker() {
-    if (decodeWorker && workerJobs.size === 0) {
-      try { decodeWorker.terminate() } catch {}
-      decodeWorker = null
+    if (workerJobs.size === 0 && decodePool.length > 1) {
+      while (decodePool.length > 1) {
+        const extra = decodePool.pop()
+        try { extra.worker.terminate() } catch {}
+      }
     }
   }
 
   function callDecodeWorker(payload, meta) {
-    const w = getDecodeWorker()
-    if (!w) return Promise.reject(Error('AssetDecodeWorker unavailable'))
+    const slot = getDecodeWorkerSlot()
+    if (!slot) return Promise.reject(Error('AssetDecodeWorker unavailable'))
     const id = nextWorkerReqId++
+    slot.active++
     return new Promise((resolve, reject) => {
       workerJobs.set(id, {resolve, reject, meta})
-      w.postMessage({...payload, id})
+      slot.worker.postMessage({...payload, id})
     })
   }
 
@@ -248,17 +349,32 @@
     if (vals.length && typeof ImageBitmap !== 'undefined' && vals[0] instanceof ImageBitmap) {
       return record
     }
-    const w = getDecodeWorker()
+    const w = getDecodeWorkerSlot()
     if (w) {
       try {
         const res = await callDecodeWorker({cmd: 'decode-dataurls', record}, null)
         if (res.bitmaps && Object.keys(res.bitmaps).length) return res.bitmaps
       } catch {}
     }
-    // Main-thread fallback (e.g. file:// mode)
+    // Native C++ background thread-pool ImageBitmap decode (works on local file:// even when Worker is blocked!)
     const out = {}
+    const canBitmap = typeof createImageBitmap === 'function' && typeof fetch === 'function'
     await Promise.all(Object.entries(record).map(async ([k, url]) => {
       if (typeof url !== 'string') return
+      if (canBitmap) {
+        try {
+          const res = await fetch(url)
+          const blob = await res.blob()
+          const bmp = await createImageBitmap(
+            blob,
+            {premultiplyAlpha: 'none', colorSpaceConversion: 'none'},
+          ).catch(() => createImageBitmap(blob))
+          if (bmp) {
+            out[k] = bmp
+            return
+          }
+        } catch {}
+      }
       await new Promise(resolve => {
         const img = new Image()
         img.onload = () => { out[k] = img; resolve() }
@@ -293,6 +409,7 @@
   function execClassicScriptFromUrl(file, srcUrl, revokeAfter) {
     return new Promise((resolve, reject) => {
       const tag = document.createElement('script')
+      tag.async = true
       tag.src = srcUrl
       const cleanup = () => {
         if (revokeAfter) {
@@ -349,7 +466,7 @@
         return
       }
 
-      // Fast path 1: Off-main-thread raw binary GLB / WebP Texture Pack via AssetDecodeWorker!
+      // Fast path 1: Off-main-thread raw binary GLB / WebP Texture / Flipbook / VFX / Audio Pack via AssetDecodeWorker pool!
       if (isHttp && meta.binKind === 'glb') {
         const res = await callDecodeWorker({cmd: 'load-glb', url: meta.url, size: meta.size}, meta)
         const bytes = new Uint8Array(res.buffer)
@@ -359,6 +476,31 @@
       if (isHttp && meta.binKind === 'tex') {
         const res = await callDecodeWorker({cmd: 'load-tex', url: meta.url, size: meta.size}, meta)
         modules.set(file, {exports: {default: res.bitmaps, __esModule: true}})
+        return
+      }
+      if (isHttp && meta.binKind === 'flip') {
+        const res = await callDecodeWorker({cmd: 'load-flip', url: meta.url, size: meta.size}, meta)
+        const obj = {version: res.version, group: res.group, textures: res.textures}
+        const exportsObj = res.exportName
+          ? {default: obj, [res.exportName]: obj, __esModule: true}
+          : {default: obj, __esModule: true}
+        modules.set(file, {exports: exportsObj})
+        return
+      }
+      if (isHttp && meta.binKind === 'vfx') {
+        const res = await callDecodeWorker({cmd: 'load-vfx', url: meta.url, size: meta.size}, meta)
+        modules.set(file, {exports: {default: {textures: res.bitmaps, emitters: res.emitters}, __esModule: true}})
+        return
+      }
+      if (isHttp && meta.binKind === 'aud') {
+        const res = await callDecodeWorker({cmd: 'load-aud', url: meta.url, size: meta.size}, meta)
+        const out = {}
+        for (const [cue, list] of Object.entries(res.cues || {})) {
+          out[cue] = Array.isArray(list)
+            ? list.map(([off, len]) => new Uint8Array(res.buffer, res.dataStart + off, len))
+            : []
+        }
+        modules.set(file, {exports: {default: out, __esModule: true}})
         return
       }
 
@@ -492,7 +634,7 @@
 
   async function preloadGroup(targets, options = {}) {
     const priority = options.priority || 'predictive'
-    const concurrency = options.concurrency || (priority === 'blocking' ? 6 : priority === 'predictive' ? 3 : 1)
+    const baseConcurrency = options.concurrency || (priority === 'blocking' ? 6 : priority === 'predictive' ? 4 : 2)
     const signal = options.signal
     const onProgress = options.onProgress
 
@@ -504,6 +646,17 @@
       if (onProgress) onProgress({...snapshotGroup(closure), activeFile: ''})
       return
     }
+    // When missing files are already resident in local CacheStorage (or local file://), widen concurrency
+    // so local disk IPC + 4-worker bitmap decodes run at full parallel throughput instead of queuing 6-by-6.
+    const allCachedLocally = !isHttp || missing.every(f => {
+      const m = catalog.get(f)
+      return Boolean(m && cachedUrls.has(m.url))
+    })
+    const concurrency = !isHttp
+      ? Math.max(baseConcurrency, priority === 'blocking' ? 64 : priority === 'predictive' ? 24 : 8)
+      : allCachedLocally
+      ? Math.max(baseConcurrency, priority === 'blocking' ? 24 : priority === 'predictive' ? 12 : 4)
+      : baseConcurrency
 
     let listener = null
     if (onProgress) {
@@ -628,9 +781,21 @@
       const entry = modules.get(file)
       const def = entry?.exports?.default
       if (def && typeof def === 'object' && !(def instanceof Uint8Array)) {
+        const closeVal = v => {
+          if (v && typeof v === 'object' && typeof v.close === 'function') {
+            try { v.close() } catch {}
+          }
+        }
         for (const val of Object.values(def)) {
-          if (val && typeof val === 'object' && typeof val.close === 'function') {
-            try { val.close() } catch {}
+          closeVal(val)
+          if (val && typeof val === 'object' && !(val instanceof Uint8Array)) {
+            if ('bitmap' in val) closeVal(val.bitmap)
+          }
+        }
+        if (def.textures && typeof def.textures === 'object') {
+          for (const tv of Object.values(def.textures)) {
+            closeVal(tv)
+            if (tv && typeof tv === 'object' && 'bitmap' in tv) closeVal(tv.bitmap)
           }
         }
       }
@@ -646,6 +811,7 @@
 
   window.__FAULTLINE_LOADER__ = {
     hasFile: file => catalog.has(file),
+    getFileRevision: file => catalog.get(file)?.rev || '',
     isLoaded: file => modules.has(file),
     isFileLocalOrCached,
     isGroupLocalOrCached,
@@ -664,7 +830,7 @@
     loadingEl.textContent = ''
   }
 
-  preloadGroup(bootFiles, {priority: 'blocking', concurrency: 6})
+  preloadGroup(bootFiles, {priority: 'blocking', concurrency: isHttp ? 8 : 64})
     .then(() => {
       if (modules.has('platform/worker.js')) workerCode = require('platform/worker.js')
       require('main.js')

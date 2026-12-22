@@ -31,7 +31,7 @@ function rockShelf(rocks){
  return {bed,occupied}
 }
 
-function makeCaps(rocks){
+function makeCaps(rocks,occupiedByProp){
  const {bed,occupied}=rockShelf(rocks)
  const shelf=new Float32Array(bed.length),ids=new Uint32Array(bed.length)
  // Round off the small facets while preserving broad shelves. Steep faces
@@ -43,6 +43,7 @@ function makeCaps(rocks){
   const h=bed[k]
   if(h<4)continue
   const x=(k%stride)*step,z=Math.floor(k/stride)*step
+  if(occupiedByProp?.(x,z))continue
   const nx=(shelf[k-3]-shelf[k+3])/(6*step),nz=(shelf[k-3*stride]-shelf[k+3*stride])/(6*step)
   const up=1/Math.hypot(nx,1,nz),level=mean(shelf,k,2)
   const hold=smooth(.46,.89,up)*smooth(10,23,level)
@@ -74,6 +75,17 @@ export class CoastalSnowCaps {
   this.root=root
   this.rocks=rockGeometry
  }
+ setBed(rocks,occupiedByProp){
+  this.rocks=rocks
+  this.occupiedByProp=occupiedByProp
+  if(this.mesh){
+   this.mesh.removeFromParent()
+   this.mesh.geometry.dispose()
+   this.mesh.material.dispose()
+   this.mesh=this.pack=null
+   this.depth=undefined
+  }
+ }
  update(settings){
   const {windDirection=-18,windStrength=.75}=settings
   const snowDepth=groundSnow(settings)
@@ -82,7 +94,7 @@ export class CoastalSnowCaps {
    return
   }
   if(!this.mesh){
-   const {geometry,pack}=makeCaps(this.rocks)
+   const {geometry,pack}=makeCaps(this.rocks,this.occupiedByProp)
    const material=new T.MeshStandardMaterial({color:0xc6d2dd,roughness:.95,vertexColors:true})
    material.shadowSide=T.FrontSide
    this.pack=pack

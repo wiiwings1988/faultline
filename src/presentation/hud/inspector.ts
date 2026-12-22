@@ -1,11 +1,15 @@
-import {D, HZ, MEDIC, REAPER_AIR_RANGE, isGasExtractorKind, military, type Entity, type Kind, type SkinMode} from '../../domain/shared.ts'
+import {D, HZ, MEDIC, REAPER_AIR_RANGE, isGasExtractorKind, military, type Entity, type Kind, type RosterMode, type SkinMode} from '../../domain/shared.ts'
+import {ANVIL} from '../../units/anvil.ts'
+import {MISSILE_PODS} from '../../units/missile-pods.ts'
 import {sc2DataUnitForKind} from '../../units/sc2-gamedata.generated.ts'
 import {SC2_SCALE, SC2_TERRAN_STATS, SC2_UPGRADES, isSc2Kind, isSc2ProtossKind, isSc2WorkerKind, isSc2ZergKind} from '../../units/sc2-terran.ts'
 import type {HudView} from '../../application/contracts.ts'
 import firebatReel from '../../../assets/units/firebat/07/portrait.webp'
 import {MarinePortrait} from './marine-portrait.ts'
 import {glyph} from './glyphs.ts'
-import {icon, resolveWireframeUrl} from './icons.ts'
+import {icon, resolveWireframeUrl, unitName} from './icons.ts'
+import {anvilPortrait} from './anvil-icon.ts'
+import {podPortrait, type PodPose} from './pod-portrait.ts'
 import {wire} from './scanner.mjs'
 import {healthColor} from '../health.ts'
 import {heatBar, heatPercent, isRedHot} from '../firebat-heat.ts'
@@ -25,6 +29,27 @@ const bands = {
   idle: [0, 24], basic: [24, 8], push: [32, 12], vent: [44, 24],
 } as const
 const percent = (value: number) => Math.round(Math.max(0, Math.min(1, value)) * 100) + '%'
+const podTitle = `${MISSILE_PODS.name} 04A`
+const podTip = `${MISSILE_PODS.weapon} · 对地 ${MISSILE_PODS.range} 格。每轮左右各一枚，间隔 ${MISSILE_PODS.interval} 秒。每枚基础伤害 ${MISSILE_PODS.damage}，对重甲 +${MISSILE_PODS.armoredBonus}。展开用时 ${MISSILE_PODS.open} 秒，完全展开后脱离目标可保持 ${MISSILE_PODS.hold} 秒。`
+const podDetails = (e: Entity) => e.mirrorArmor
+  ? podTip + '悬浮镜盖与空间邻接弹头已启用，伤害和命中时间不变。'
+  : podTip
+
+// The target ID is omitted if visibility is lost. The view never acquires a
+// target or advances its own timers while the match is paused.
+function podStatus(e: Entity): string {
+  const open = e.podOpen ?? 0
+  if (e.podTargetId != null) return open >= 1 ? '引导中' : '展开中'
+  if (open >= 1) return '保持展开'
+  return open > 0 ? '回收中' : '收拢'
+}
+
+function podPose(e?: Entity): PodPose | undefined {
+  if (e?.podOpen == null) return
+  if (e.podOpen < .5) return 'folded'
+  return e.podOpen >= 1 && e.podTargetId != null ? 'aim' : 'ready'
+}
+
 const status = (e: Entity) => {
   if (e.team !== 0) return e.team === 1 ? '敌方' : '中立'
   if ((e.build ?? 1) < 1) {
@@ -43,7 +68,9 @@ const status = (e: Entity) => {
   if (e.queue?.length) return '生产'
   if (e.cloaked) return '隐形'
   if (e.burrowed) return '潜地'
+  if (e.podOpen != null) return podStatus(e)
   if (e.stimmed) return '兴奋剂'
+  if (e.anvilSwing) return e.anvilSwing.phase === 'windup' ? '蓄力' : '收拳'
   if (e.firebat?.mode === 'vent') return '散热'
   if (e.firebat?.mode === 'push') return '平推'
   if (e.firebat?.mode === 'basic') return '连喷'
@@ -59,7 +86,7 @@ function medicAssignment(e: Entity, frame: HudView['frame']): string {
   const target = id !== undefined && frame.entities.find(u => u.id === id && u.team === e.team)
   if (target) {
     const label = e.healingTarget !== undefined ? '治疗' : '优先'
-    return `${label} · ${D[target.kind].name}　${Math.ceil(target.hp)}/${target.maxHp ?? D[target.kind].hp}`
+    return `${label} · ${target.anvil ? ANVIL.name : unitName(target.kind, frame.rosterMode)}　${Math.ceil(target.hp)}/${target.maxHp ?? D[target.kind].hp}`
   }
   return `自动治疗 · 范围 ${MEDIC.range} · 每秒 ${MEDIC.healingPerSecond}`
 }
@@ -93,10 +120,16 @@ class Portrait {
     const {tick} = frame
     const comms = this.marine.render(e, frame, skinMode === 'custom')
     const useCustomFirebatAtlas = !comms && (e?.kind === 'firebat' || e?.kind === 'sc2_firebat') && skinMode === 'custom'
-    const wfUrl = !comms && e ? resolveWireframeUrl(e.kind, skinMode, e.wireframeKey) : undefined
+    const pose = podPose(e)
+    let wfUrl: string | undefined
+    if (!comms && e) {
+      if (pose) wfUrl = podPortrait(e.team, e.mirrorArmor, pose)
+      else if (e.anvil) wfUrl = anvilPortrait(e.team, e.mirrorArmor)
+      else wfUrl = resolveWireframeUrl(e.kind, skinMode, e.wireframeKey)
+    }
     const identity = comms && !e
       ? `signal-loss:${skinMode}`
-      : `${e?.id}:${e?.kind}:${e?.team}:${skinMode}:${comms ? 'comms' : (e?.wireframeKey ?? '')}`
+      : [e?.id, e?.kind, e?.team, skinMode, comms ? 'comms' : e?.wireframeKey, pose, e?.mirrorArmor, e?.anvil].join(':')
     if (identity !== this.identity) {
       this.identity = identity
       this.screen.dataset.team = String(e?.team ?? 0)
@@ -106,7 +139,7 @@ class Portrait {
         if (wfUrl) {
           slot.innerHTML = `<img class="tile-art sc2-wireframe" alt="" src="${wfUrl}">`
         } else {
-          slot.innerHTML = (e?.team === 0 && icon(e.kind, skinMode)) || glyph(e?.kind ?? 'logo')
+          slot.innerHTML = (e?.team === 0 && icon(e.kind, skinMode, frame.rosterMode)) || glyph(e?.kind ?? 'logo')
         }
       } else {
         slot.innerHTML = ''
@@ -139,8 +172,8 @@ class Portrait {
     }
     const [start, count] = bands[mode]
     const step = Math.floor((tick - this.born) * 12 / HZ)
-    const pose = mode === 'basic' ? [0, 1, 2, 1][step % 4] : mode === 'vent' ? Math.min(count - 1, step) : step % count
-    const index = (e?.team === 1 ? 68 : 0) + start + pose
+    const firebatPose = mode === 'basic' ? [0, 1, 2, 1][step % 4] : mode === 'vent' ? Math.min(count - 1, step) : step % count
+    const index = (e?.team === 1 ? 68 : 0) + start + firebatPose
     if (this.index === index) return
     this.index = index
     this.paint()
@@ -148,8 +181,12 @@ class Portrait {
 }
 
 function unitDescription(e: Entity): string {
+  if (e.podOpen != null) {
+    return [`对地 ${MISSILE_PODS.range} 格`, '生物重甲', `护甲 ${e.armor ?? 0}`, e.mirrorArmor && '镜面装甲', e.stimmed && '兴奋剂'].filter(Boolean).join(' · ')
+  }
   if (e.kind === 'sc2_reaper' && e.flying) return '飞羽系统 · 轻甲 · 生物 · 护甲 ' + (e.armor ?? 0)
   if (e.kind === 'sc2_marauder' && e.mirrorArmor) return '镜面装甲 · 重甲 · 生物 · 护甲 ' + (e.armor ?? 0)
+  if (e.anvil) return '近战对地 · 重甲 · 生物 · 护甲 ' + (e.armor ?? 0)
   if (descriptions[e.kind]) return descriptions[e.kind]
   if (!isSc2Kind(e.kind)) return ''
   const spec = SC2_TERRAN_STATS[e.kind]
@@ -164,6 +201,8 @@ function unitDescription(e: Entity): string {
 
 function readout(e: Entity): string {
   const d = D[e.kind]
+  if (e.podOpen != null) return `导弹 ${MISSILE_PODS.damage} × 2　重甲 +${MISSILE_PODS.armoredBonus}/枚`
+  if (e.anvil) return `${ANVIL.weapon}　基础 ${ANVIL.damage}　对重甲 +${ANVIL.armoredBonus}`
   if (e.kind === 'sc2_reaper' && e.flying) {
     return '对地 ' + d.range / SC2_SCALE + ' 格　对空 ' + REAPER_AIR_RANGE / SC2_SCALE + ' 格'
   }
@@ -216,21 +255,21 @@ function detail(e: Entity, skinMode: SkinMode, frame: HudView['frame']): string 
   }
   if (queue.length) {
     const value = e.progress ?? 0
+    const first = unitName(queue[0], frame.rosterMode)
+    const icons = queue.map(k => icon(k, skinMode, frame.rosterMode)).join('')
     if (e.reactorJob) {
       const rVal = e.reactorProgress ?? 0
-      const icons = queue.map(k => icon(k, skinMode)).join('')
-      return '<div class="build-label">双槽 ' + D[queue[0]].name + ' ' + percent(value) + ' · ' + percent(rVal) +
+      return '<div class="build-label">双槽 ' + first + ' ' + percent(value) + ' · ' + percent(rVal) +
         '<span>' + icons + '</span></div>' +
         '<div class="reactor-dual"><div class="meter heat"><i style="width:' + percent(value) + '"></i></div>' +
         '<div class="meter heat"><i style="width:' + percent(rVal) + '"></i></div></div>'
     }
-    const label = D[queue[0]].name + '　×' + queue.length
-    const icons = queue.map(k => icon(k, skinMode)).join('')
+    const label = first + '　×' + queue.length
     return '<div class="build-label">' + label + '<span>' + icons + '</span>' + percent(value) +
       '</div><div class="meter heat"><i style="width:' + percent(value) + '"></i></div>'
   }
   if (e.passengers?.length) {
-    const pIcons = e.passengers.map(k => icon(k, skinMode)).join('')
+    const pIcons = e.passengers.map(k => icon(k, skinMode, frame.rosterMode)).join('')
     return '<strong>' + readout(e) + '</strong><div class="passenger-strip">' + pIcons + '</div>'
   }
   if (e.kind === 'medic') {
@@ -243,7 +282,10 @@ function detail(e: Entity, skinMode: SkinMode, frame: HudView['frame']): string 
     return '<strong class="' + hot + '">' + readout(e) + '</strong>' +
       '<div class="meter heat ' + hot + '"><i style="width:' + heatPercent(heatBar(e.firebat)) + '%"></i></div>'
   }
-  return '<strong>' + readout(e) + '</strong><small>' + unitDescription(e) + '</small>'
+  const tooltip = e.podOpen != null ? ` data-tip="${podDetails(e)}"` : e.anvil
+    ? ` data-tip="${ANVIL.fullName} · 近战对地 · 基础伤害 ${ANVIL.damage} · 对重甲 +${ANVIL.armoredBonus} · 触及 ${ANVIL.range} 格 · 每 ${ANVIL.period} 秒一拳 · 基础移速 ${ANVIL.speed}"`
+    : ''
+  return '<strong' + tooltip + '>' + readout(e) + '</strong><small>' + unitDescription(e) + '</small>'
 }
 
 function stableKindRank(kind: Kind): number {
@@ -257,20 +299,20 @@ function stableKindRank(kind: Kind): number {
   return 5
 }
 
-function unitButton(e: Entity, i: number, detailed: boolean, skinMode: SkinMode, subgroupActive = false): string {
-  const name = D[e.kind].name + ' ' + (i + 1)
+function unitButton(e: Entity, i: number, detailed: boolean, skinMode: SkinMode, roster?: RosterMode, subgroupActive = false): string {
+  const name = unitName(e.kind, roster) + ' ' + (i + 1)
   const text = detailed ? '<span>0' + (i + 1) + '</span><b></b><small></small>' : ''
   const cls = [e.kind === 'medic' ? 'medic' : '', subgroupActive ? 'subgroup-active' : ''].filter(Boolean).join(' ')
   return '<button data-action="focus:' + e.id + '" aria-label="' + name + '"' + (cls ? ' class="' + cls + '"' : '') + '>' +
-    (icon(e.kind, skinMode) || glyph(e.kind)) + text + '<i class="shield" hidden></i><i class="life"></i><i class="temp"></i></button>'
+    (icon(e.kind, skinMode, roster) || glyph(e.kind)) + text + '<i class="shield" hidden></i><i class="life"></i><i class="temp"></i></button>'
 }
 
-function stackButton(kind: Kind, count: number, skinMode: SkinMode, subgroupActive = false): string {
-  const name = D[kind].name
+function stackButton(kind: Kind, count: number, skinMode: SkinMode, roster?: RosterMode, subgroupActive = false): string {
+  const name = unitName(kind, roster)
   const tip = `${name} × ${count}　单击切换该兵种技能卡 · 双击或 Ctrl+单击单独选中 · Shift+单击剔除此兵种`
   const cls = ['stack-card', kind === 'medic' ? 'medic' : '', subgroupActive ? 'subgroup-active' : ''].filter(Boolean).join(' ')
   return `<button data-action="stack:${kind}" aria-label="${name} × ${count}" data-tip="${tip}" class="${cls}">` +
-    (icon(kind, skinMode) || glyph(kind)) +
+    (icon(kind, skinMode, roster) || glyph(kind)) +
     `<em class="stack-count">×${count}</em><i class="shield" hidden></i><i class="life"></i><i class="temp" hidden></i></button>`
 }
 
@@ -308,7 +350,8 @@ export class Inspector {
     this.healthFill = this.bars.querySelector('.hull-meter i')!
   }
 
-  render({selection, frame, skinMode, scenario, activeSubgroup, subgroupCount}: HudView): void {
+  render({selection, frame, skinMode, scenario, rosterMode, activeSubgroup, subgroupCount}: HudView): void {
+    const roster = frame.rosterMode ?? rosterMode
     const mixed = (subgroupCount ?? 0) > 1
     const stacked = scenario === 'sc2' && selection.length > STACK_THRESHOLD
     const e = (activeSubgroup ? selection.find(s => s.kind === activeSubgroup) : undefined)
@@ -331,7 +374,7 @@ export class Inspector {
     const sigBody = stacked
       ? 'stack:' + orderedStackKinds.map(k => `${k}:${byKind.get(k)!.length}`).join(',')
       : selection.map(s => s.id + ':' + s.kind).join(',') || '-'
-    const signature = [skinMode, scenario, activeSubgroup ?? '-', sigBody].join('|')
+    const signature = [skinMode, scenario, roster, activeSubgroup ?? '-', sigBody, e?.podOpen != null && !!e.mirrorArmor].join('|')
     if (this.lastSelection !== signature) {
       this.lastSelection = signature
       this.lastDetail = ''
@@ -344,20 +387,18 @@ export class Inspector {
       this.stats.innerHTML = !squad
         ? ''
         : stacked
-          ? orderedStackKinds.map(k => stackButton(k, byKind.get(k)!.length, skinMode, k === activeSubgroup)).join('')
-          : selection.map((u, i) => unitButton(u, i, detailed, skinMode, mixed && u.kind === activeSubgroup)).join('')
+          ? orderedStackKinds.map(k => stackButton(k, byKind.get(k)!.length, skinMode, roster, k === activeSubgroup)).join('')
+          : selection.map((u, i) => unitButton(u, i, detailed, skinMode, roster, mixed && u.kind === activeSubgroup)).join('')
       this.buttons = Array.from(this.stats.querySelectorAll('button'))
       this.stackKinds = stacked ? orderedStackKinds : []
       this.bars.hidden = !e
       const isMixed = e && selection.some(s => s.kind !== e.kind)
-      const unitTitle = !e ? '战区待命' : (e.kind === 'firebat' && skinMode === 'sc2' ? '火蝠（原版外观）' : D[e.kind].name)
+      const unitTitle = !e ? '战区待命' : (e.kind === 'firebat' && skinMode === 'sc2' ? '火蝠（原版外观）' : unitName(e.kind, roster))
       this.portraitName.textContent = e ? unitTitle : ''
-      this.portraitName.dataset.tip = unitTitle
-      this.title.textContent = !e
-        ? '战区待命'
-        : isMixed
-          ? `混合编队 × ${selection.length} · ${unitTitle}`
-          : unitTitle + (squad ? ' × ' + selection.length : '')
+      this.portraitName.dataset.tip = e?.podOpen != null ? podDetails(e) : e?.anvil ? ANVIL.fullName : unitTitle
+      this.title.textContent = isMixed ? `混合编队 × ${selection.length} · ${unitTitle}`
+        : squad ? `${unitTitle} × ${selection.length}`
+        : e?.podOpen != null ? podTitle : e?.anvil ? ANVIL.fullName : unitTitle
     }
     const next = !e ? '' : mixed && scenario === 'sc2' ? 'Tab 切兵种' : selection.length > 1 && selection.some(s => status(s) !== status(e)) ? '编队' : status(e)
     if (this.state.textContent !== next) this.state.textContent = next
@@ -459,9 +500,9 @@ export class Inspector {
           if (temp.textContent !== energy) temp.textContent = energy
         }
         const shTip = maxShU > 0 ? `护盾 ${Math.ceil(u.shields ?? 0)}/${maxShU}` : ''
-        const tip = [D[u.kind].name, status(u), shTip, Math.ceil(u.hp) + ' / ' + maxU,
-          u.mirrorArmor ? '镜面装甲' : '',
-          u.firebat || u.kind === 'medic' ? readout(u) : '',
+        const tip = [unitName(u.kind, roster), status(u), shTip, Math.ceil(u.hp) + ' / ' + maxU,
+          u.mirrorArmor ? (u.podOpen != null ? '镜面装甲 · 空间邻接弹头' : '镜面装甲') : '',
+          u.podOpen != null || u.anvil || u.firebat || u.kind === 'medic' ? readout(u) : '',
           u.kind === 'medic' ? medicAssignment(u, frame) : ''].filter(Boolean).join('　')
         if (button.dataset.tip !== tip) button.dataset.tip = tip
       })

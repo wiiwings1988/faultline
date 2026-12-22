@@ -1,10 +1,11 @@
 import type {LocalData} from '../domain/field-layout.ts'
-import type {Pos} from '../domain/shared.ts'
+import type {FieldArt,Pos} from '../domain/shared.ts'
+import {decorations} from './field-art.ts'
 
 // Classic SCM and expansion SCX carry the same terrain and start records.
 // https://wiki.staredit.net/wiki/Scenario.chk
 const numeric=(bytes:Uint8Array)=>new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength)
-const layers=new Set(['DIM ','ERA ','MTXM','UNIT'])
+const layers=new Set(['DIM ','ERA ','MTXM','UNIT','DD2 ','THG2'])
 function sections(bytes:Uint8Array) {
   const result=new Map<string,Uint8Array[]>(),v=numeric(bytes)
   let p=0,n=0
@@ -27,7 +28,8 @@ function sections(bytes:Uint8Array) {
     return numeric(last)
   }
   return {width:read('DIM ',4).getUint16(0,true),height:read('DIM ',4).getUint16(2,true),
-    era:read('ERA ',2).getUint16(0,true)&7,tiles:result.get('MTXM')??[],objects:result.get('UNIT')??[]}
+    era:read('ERA ',2).getUint16(0,true)&7,tiles:result.get('MTXM')??[],objects:result.get('UNIT')??[],
+    doodads:result.get('DD2 ')??[],sprites:result.get('THG2')??[]}
 }
 
 export function dimensions(width:unknown,height:unknown){
@@ -57,7 +59,7 @@ export function blendBanks(water:Uint8Array,walk:Uint8Array,columns:number,rows:
 }
 
 export function parseScenario(bytes:Uint8Array,lookup:Uint8Array):LocalData{
-  const {width,height,tiles,objects,era}=sections(bytes)
+  const {width,height,tiles,objects,era,doodads,sprites}=sections(bytes)
   const {columns,rows}=dimensions(width,height)
   if(lookup.length!==8*32768*16)throw Error('地形属性表不完整')
   const grid=new Uint8Array(width*height*2)
@@ -80,10 +82,13 @@ export function parseScenario(bytes:Uint8Array,lookup:Uint8Array):LocalData{
   }
   if(starts.length<2||!minerals.length)throw Error('需要至少两个出生点和矿点的对战地图')
   const count=columns*rows,tileIds=numeric(grid)
+  const sourceTiles=new Uint16Array(width*height)
   const walk=new Uint8Array(count),ramps=new Uint8Array(count),water=new Uint8Array(count)
   const elevation=new Uint8Array(count),blocksView=new Uint8Array(count)
   for(let y=0;y<height;y++)for(let x=0;x<width;x++){
-    const key=tileIds.getUint16(2*(y*width+x),true)&0x7fff
+    const tile=y*width+x
+    sourceTiles[tile]=tileIds.getUint16(2*tile,true)
+    const key=sourceTiles[tile]&0x7fff
     const row=(era*32768+key)*16,origin=y*4*columns+x*4
     for(let j=0;j<16;j++){
       const bits=lookup[row+j],i=origin+(j>>2)*columns+(j&3)
@@ -96,5 +101,7 @@ export function parseScenario(bytes:Uint8Array,lookup:Uint8Array):LocalData{
     }
   }
   blendBanks(water,walk,columns,rows)
-  return {columns,rows,walk,elevation,ramps,water,blocksView,starts,minerals,vents}
+  const art:FieldArt={era,width,height,walk,water,elevation,tiles:sourceTiles,
+    doodads:decorations(width,height,doodads,sprites)}
+  return {columns,rows,walk,elevation,ramps,water,blocksView,starts,minerals,vents,art}
 }

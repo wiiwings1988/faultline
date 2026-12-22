@@ -1,28 +1,29 @@
 #!/usr/bin/env python3
 """
-PLACEHOLDER_SC2: Calibrate SC2 M3 -> GLB PBR materials (V2) toward `docs/units/Human-Materials.md`.
+PLACEHOLDER_SC2: Calibrate SC2 M3 -> GLB PBR materials (V3 Physical PBR) toward `docs/units/Human-Materials.md`.
 
-Key V2 upgrades driven by side-by-side in-engine pixel measurements against Firebat-07 & Marine-12-B2:
-  1. 3-Tier Industrial Value & Palette Separation (Terran):
-     - Anchors black point (`<= p18` -> sRGB 22..38 `#1E2228` matte charcoal recesses/joints/vents)
-       instead of lifting dark cavities into milky medium grey.
-     - Separates mid structural frames into warm cast-iron (`#948F87`, sRGB ~138..148) and upper/outer
-       primary armor shells into warm bone-ivory / light steel (`#D3C1A5`, sRGB ~192..208).
-  2. Tangent-Space Normal-Map Curvature Synthesis (1024x1024):
-     - Extracts `concave` panel seams & rivet cavities -> crisp cavity AO darkening + matte roughness (`0.74`).
-     - Extracts `convex` raised armor bevels * specular mask -> worn bright steel edge highlights
-       (`edge #E0DDD4`, sRGB ~224..232, `roughness ~0.25`, `metalness ~0.72`).
-  3. Coupled Tiered Metallic/Roughness + `specularLayer.colorChannelSetting` (`chan=2` Alpha support):
-     - Bone-ivory painted plates keep semi-metallic enamel (`metalness ~0.35, roughness ~0.45`) for solid
-       sunlit brightness, cast-iron frames sit at `metalness ~0.60`, worn steel edges hit `metalness ~0.72`,
-       and dark recesses drop to `metalness ~0.22, roughness ~0.72`.
+Key V3 physical PBR upgrades closing the rendering gap against authored assets (Firebat 07, Marine 12 B2, Marauder 02D, Medic 01C, SCV 01B):
+  1. Physical Dielectric F0 (`KHR_materials_specular` recalibrated from 3.6x-10x plastic blowout down to <= 1.15 physical IOR):
+     - Eliminates the whitewashed PVC/porcelain sheen on Terran armor, Protoss gold, and Zerg chitin.
+  2. True Bimodal Metalness & Roughness Separation (no grey-soup 0.35-0.49 metalness):
+     - Terran: matte recesses/rubber (M~0.06, R~0.78), baked armor enamel & team paint (M~0.18-0.22, R~0.44-0.54),
+       conductive cast-iron/steel frames (M~0.72-0.80, R~0.36-0.44), bare worn steel bevels (M~0.88-0.94, R~0.22-0.28).
+     - Protoss: true conductor 22k Khalai gold & forged alloy (M~0.78-0.94, R~0.18-0.36) reflecting the stage's HDR PMREM
+       `BattlefieldIBL`, contrasted against matte dark obsidian crevices (M~0.08, R~0.74) & satin team inlays (M~0.26).
+     - Zerg: pure dielectric organic flesh/chitin (M~0.01, R~0.20-0.78) with lifted shadow-readable deep oxblood/umber albedo,
+       paired with runtime `MeshPhysicalMaterial` wet mucus clearcoat & sun-coupled subsurface wrap.
+  3. Grounded Linear Albedo Ceilings Matching Firebat 07 / Marine 12 B2:
+     - Anchors Terran outer plates around linear 0.415 (sRGB ~173) instead of chalky 0.565..0.88, keeping highlights crisp
+       beneath the Main-Menu 0.654 soft-knee and letting HDR PMREM speculars carry surface readability.
 """
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import io
 import json
+import os
 import struct
 import sys
 import tempfile
@@ -123,15 +124,23 @@ PILOT_STEMS: list[str] = [
 ]
 
 
+def _resize_rgba_unpremultiplied(img: Image.Image, target_wh: tuple[int, int], resample: Image.Resampling) -> Image.Image:
+    """Resize RGBA without PIL alpha-premultiplication wiping RGB where A==0 (e.g. team-mask & SC2 specular DDS)."""
+    if img.mode == "RGBA":
+        rgb = img.convert("RGB").resize(target_wh, resample)
+        a = img.getchannel("A").resize(target_wh, resample)
+        r, g, b = rgb.split()
+        return Image.merge("RGBA", (r, g, b, a))
+    return img.resize(target_wh, resample)
+
+
 def _resize_max_hq(img: Image.Image, max_side: int) -> Image.Image:
     w, h = img.size
     if max(w, h) <= max_side:
         return img
     scale = max_side / float(max(w, h))
-    return img.resize(
-        (max(1, int(round(w * scale))), max(1, int(round(h * scale)))),
-        Image.Resampling.LANCZOS,
-    )
+    target_wh = (max(1, int(round(w * scale))), max(1, int(round(h * scale))))
+    return _resize_rgba_unpremultiplied(img, target_wh, Image.Resampling.LANCZOS)
 
 
 def _resize_float(arr: np.ndarray, target_hw: tuple[int, int]) -> np.ndarray:
@@ -142,7 +151,7 @@ def _resize_float(arr: np.ndarray, target_hw: tuple[int, int]) -> np.ndarray:
         im = im.resize((target_hw[1], target_hw[0]), Image.Resampling.BILINEAR)
         return np.array(im, dtype=np.float32) / 255.0
     im = Image.fromarray(np.clip(np.rint(arr * 255.0), 0, 255).astype(np.uint8), mode="RGBA")
-    im = im.resize((target_hw[1], target_hw[0]), Image.Resampling.BILINEAR)
+    im = _resize_rgba_unpremultiplied(im, (target_hw[1], target_hw[0]), Image.Resampling.BILINEAR)
     return np.array(im, dtype=np.float32) / 255.0
 
 
@@ -435,8 +444,10 @@ def build_coupled_base_and_mr(
             if "splat_" in diff_stem:
                 out_a = raw_a
             elif alpha_mask_path is not None and alpha_mask_path.exists():
-                am_img = Image.open(alpha_mask_path).convert("RGBA").resize(
-                    (hw[1], hw[0]), Image.Resampling.BILINEAR
+                am_img = _resize_rgba_unpremultiplied(
+                    Image.open(alpha_mask_path).convert("RGBA"),
+                    (hw[1], hw[0]),
+                    Image.Resampling.BILINEAR,
                 )
                 am = np.array(am_img, dtype=np.float32) / 255.0
                 out_a = am[:, :, 3] if alpha_chan_setting == 2 else np.max(am[:, :, :3], axis=2)
@@ -493,21 +504,21 @@ def build_coupled_base_and_mr(
         #   ~ q82:  bone-ivory / warm light steel primary outer plates (#D3C1A5, sRGB ~194..206)
         #   >= q95: worn bright steel bevels (#E0DDD4, sRGB ~224..232)
         xp = np.array([0.0, q18 * 0.65, q18, q50, q82, q95, 1.0], dtype=np.float32)
-        fp = np.array([0.002, 0.009, 0.020, 0.225, 0.565, 0.735, 0.88], dtype=np.float32)
+        fp = np.array([0.003, 0.010, 0.022, 0.175, 0.415, 0.560, 0.680], dtype=np.float32)
         neutral_lin = np.interp(srgb_lum, xp, fp).astype(np.float32)
 
-        edge_wear = np.clip(convex * (0.45 + 0.75 * spec_at_diff), 0.0, 1.0)
-        seam_ao = 1.0 - 0.54 * concave
-        neutral_lin = np.clip(neutral_lin * seam_ao + edge_wear * 0.20, 0.0025, 0.86)
+        edge_wear = np.clip(convex * (0.42 + 0.72 * spec_at_diff), 0.0, 1.0)
+        seam_ao = 1.0 - 0.50 * concave
+        neutral_lin = np.clip(neutral_lin * seam_ao + edge_wear * 0.13, 0.003, 0.70)
 
-        t_mid = np.clip((neutral_lin - 0.04) / 0.20, 0.0, 1.0)
-        t_high = np.clip((neutral_lin - 0.24) / 0.34, 0.0, 1.0)
-        t_edge = np.clip(edge_wear * 0.85 + (neutral_lin - 0.64) / 0.20, 0.0, 1.0)
+        t_mid = np.clip((neutral_lin - 0.035) / 0.16, 0.0, 1.0)
+        t_high = np.clip((neutral_lin - 0.19) / 0.25, 0.0, 1.0)
+        t_edge = np.clip(edge_wear * 0.85 + (neutral_lin - 0.50) / 0.18, 0.0, 1.0)
 
-        c_dark = np.array([0.91, 0.97, 1.10], dtype=np.float32)   # cool gunmetal recess
-        c_cast = np.array([1.06, 1.00, 0.90], dtype=np.float32)   # warm cast-iron #948F87
-        c_ivory = np.array([1.12, 1.01, 0.81], dtype=np.float32)  # bone-ivory #D3C1A5
-        c_edge = np.array([1.03, 1.01, 0.96], dtype=np.float32)   # worn bright steel #D4D5D3
+        c_dark = np.array([0.90, 0.96, 1.08], dtype=np.float32)   # cool gunmetal recess
+        c_cast = np.array([1.05, 1.00, 0.91], dtype=np.float32)   # warm cast-iron #948F87
+        c_ivory = np.array([1.10, 1.01, 0.83], dtype=np.float32)  # bone-ivory #D3C1A5
+        c_edge = np.array([1.02, 1.00, 0.96], dtype=np.float32)   # worn bright steel #D4D5D3
 
         tint = c_dark[None, None, :] * (1.0 - t_mid[:, :, None]) + c_cast[None, None, :] * t_mid[:, :, None]
         tint = tint * (1.0 - t_high[:, :, None]) + c_ivory[None, None, :] * t_high[:, :, None]
@@ -515,45 +526,46 @@ def build_coupled_base_and_mr(
         graded_neutral_lin = neutral_lin[:, :, None] * tint
 
         # Preserve colorful hazard yellow stripes, orange Refinery arms & decals with crisp cavity AO
-        accent_gain = np.clip(5.4 / (1.0 + 4.8 * lum), 1.4, 5.4)
-        graded_accent_lin = np.clip(lin * accent_gain[:, :, None] * seam_ao[:, :, None], 0.0, 0.90)
+        accent_gain = np.clip(4.2 / (1.0 + 4.4 * lum), 1.2, 4.2)
+        graded_accent_lin = np.clip(lin * accent_gain[:, :, None] * seam_ao[:, :, None], 0.0, 0.72)
 
         is_neutral = (1.0 - np.clip((sat_srgb - 0.16) / 0.22, 0.0, 1.0)) * (1.0 - np.clip(team_mask * 1.8, 0.0, 1.0))
-        # Clean neutral grayscale shading under team-painted armor so runtime cobalt/crimson shader has crisp seams & highlights
-        team_under_lin = np.clip(neutral_lin, 0.012, 0.84)[:, :, None] * np.ones((1, 1, 3), dtype=np.float32)
+        team_under_lin = np.clip(neutral_lin * 1.12, 0.016, 0.68)[:, :, None] * np.ones((1, 1, 3), dtype=np.float32)
         team_w = np.clip((team_mask - 0.06) / 0.16, 0.0, 1.0)[:, :, None]
 
         out_lin = graded_accent_lin * (1.0 - is_neutral[:, :, None]) + graded_neutral_lin * is_neutral[:, :, None]
         out_lin = out_lin * (1.0 - team_w) + team_under_lin * team_w
         rgb = _linear_to_srgb(out_lin)
 
-        # Coupled Terran Roughness & Metalness:
-        #   - Cavity recesses (<0.05): matte dark rubber/recess (rough ~0.72, metal ~0.22)
-        #   - Mid cast-iron (~0.22): metallic cast iron (rough ~0.43, metal ~0.60)
-        #   - Bone-ivory outer paint (~0.56): semi-metallic industrial enamel (rough ~0.45, metal ~0.36) so top shells stay bright!
-        #   - Worn steel bevels & high-spec barrels: gleaming bare steel (rough ~0.26, metal ~0.72)
-        is_recess = 1.0 - np.clip((neutral_lin - 0.015) / 0.055, 0.0, 1.0)
-        is_ivory_plate = t_high * (1.0 - t_edge) * is_neutral
-        bare_steel = np.clip(np.maximum(t_edge, (spec_at_diff - 0.62) / 0.38), 0.0, 1.0)
+        # True Bimodal Industrial Roughness & Metalness (4 physical classes, eliminating middle-grey soup):
+        #   1. Recesses/rubber/seals:  M ~0.06, R ~0.78
+        #   2. Painted armor enamel:   M ~0.18-0.22, R ~0.44-0.54
+        #   3. Cast-iron/steel frames: M ~0.70-0.82, R ~0.36-0.45
+        #   4. Bare worn steel bevels: M ~0.86-0.94, R ~0.22-0.28
+        is_recess = 1.0 - np.clip((neutral_lin - 0.016) / 0.055, 0.0, 1.0)
+        is_painted_plate = np.clip(t_high * (1.0 - t_edge) * is_neutral + (1.0 - is_neutral) * (1.0 - is_recess), 0.0, 1.0)
+        spec_metal_step = np.clip((spec_at_diff - 0.26) / 0.22, 0.0, 1.0)
+        spec_metal_step = spec_metal_step * spec_metal_step * (3.0 - 2.0 * spec_metal_step)
+        is_metal_frame = np.clip((1.0 - is_recess) * (1.0 - is_painted_plate) * spec_metal_step, 0.0, 1.0)
+        bare_steel = np.clip(
+            np.maximum(t_edge * 0.95, np.clip((spec_at_diff - 0.56) / 0.26, 0.0, 1.0) * (1.0 - is_recess)),
+            0.0, 1.0,
+        )
 
-        rough_full = (
-            0.54
-            - spec_at_diff * 0.22
-            - shininess_bonus * 0.45
-            + is_recess * 0.18
-            + concave * 0.16
-            - bare_steel * 0.14
-        )
-        metal_full = (
-            0.34
-            + spec_at_diff * 0.30
-            - is_recess * 0.16
-            - concave * 0.12
-            - is_ivory_plate * 0.14
-            + bare_steel * 0.22
-        )
-        rough_full = np.clip(rough_full, 0.23, 0.78)
-        metal_full = np.clip(metal_full, 0.14, 0.74)
+        metal_full = np.full(hw, 0.18, dtype=np.float32)
+        rough_full = 0.55 - spec_at_diff * 0.14 - shininess_bonus * 0.35
+        metal_full = metal_full * (1.0 - is_metal_frame) + (0.72 + 0.12 * spec_at_diff) * is_metal_frame
+        rough_full = rough_full * (1.0 - is_metal_frame) + (0.44 - 0.10 * spec_at_diff) * is_metal_frame
+        metal_full = metal_full * (1.0 - bare_steel) + (0.86 + 0.08 * spec_at_diff) * bare_steel
+        rough_full = rough_full * (1.0 - bare_steel) + (0.28 - 0.06 * spec_at_diff) * bare_steel
+        recess_w = np.clip(np.maximum(is_recess, concave * 0.85), 0.0, 1.0)
+        metal_full = metal_full * (1.0 - recess_w) + 0.06 * recess_w
+        rough_full = rough_full * (1.0 - recess_w) + (0.76 + 0.08 * concave) * recess_w
+        team_2d = team_w[:, :, 0]
+        metal_full = metal_full * (1.0 - team_2d) + (0.22 * (1.0 - concave * 0.60)) * team_2d
+        rough_full = rough_full * (1.0 - team_2d) + (0.48 - 0.10 * spec_at_diff + 0.16 * concave) * team_2d
+        rough_full = np.clip(rough_full, 0.20, 0.88)
+        metal_full = np.clip(metal_full, 0.04, 0.94)
 
     elif race == "protoss":
         # Protoss 22k Khalai Gold, Silver Trim & Clean Neutralized Team Inlays:
@@ -566,37 +578,48 @@ def build_coupled_base_and_mr(
         q85 = max(q85, q50 + 0.05)
 
         xp = np.array([0.0, q15 * 0.65, q15, q50, q85, 1.0], dtype=np.float32)
-        fp = np.array([0.003, 0.012, 0.026, 0.34, 0.72, 0.94], dtype=np.float32)
+        fp = np.array([0.004, 0.014, 0.032, 0.260, 0.560, 0.740], dtype=np.float32)
         target_lum = np.interp(srgb_lum, xp, fp).astype(np.float32)
-        edge_wear = np.clip(convex * (0.45 + 0.80 * spec_at_diff), 0.0, 1.0)
-        seam_ao = 1.0 - 0.52 * concave
-        target_lum = np.clip(target_lum * seam_ao + edge_wear * 0.18, 0.003, 0.95)
+        edge_wear = np.clip(convex * (0.45 + 0.75 * spec_at_diff), 0.0, 1.0)
+        seam_ao = 1.0 - 0.50 * concave
+        target_lum = np.clip(target_lum * seam_ao + edge_wear * 0.12, 0.004, 0.78)
 
         scaled_lin = lin * (target_lum / np.maximum(lum, 1e-5))[:, :, None]
-        # Warm & saturate golden-bronze armor plates (`R > G > B`) into radiant Khalai gold + champagne bevels
+        # Rich metallic F0 gold chroma (conductors reflect baseColor directly from HDR PMREM!)
         gold_w = (
             np.clip((raw_rgb[:, :, 0] - raw_rgb[:, :, 2]) / 0.12, 0.0, 1.0)
             * np.clip((raw_rgb[:, :, 1] - raw_rgb[:, :, 2] * 0.95) / 0.10, 0.0, 1.0)
             * (1.0 - np.clip(team_mask * 1.8, 0.0, 1.0))
         )
-        c_khalai = np.array([1.22, 0.96, 0.44], dtype=np.float32)
-        c_champagne = np.array([1.00, 0.91, 0.68], dtype=np.float32)
+        c_khalai = np.array([1.26, 0.94, 0.40], dtype=np.float32)
+        c_champagne = np.array([1.04, 0.92, 0.64], dtype=np.float32)
         gold_lin = target_lum[:, :, None] * c_khalai[None, None, :]
-        gold_lin = gold_lin * (1.0 - edge_wear[:, :, None] * 0.55) + (c_champagne[None, None, :] * np.maximum(target_lum, 0.62)[:, :, None]) * (edge_wear[:, :, None] * 0.55)
-        out_lin = scaled_lin * (1.0 - gold_w[:, :, None] * 0.72) + gold_lin * (gold_w[:, :, None] * 0.72)
+        gold_lin = gold_lin * (1.0 - edge_wear[:, :, None] * 0.48) + (c_champagne[None, None, :] * np.maximum(target_lum, 0.52)[:, :, None]) * (edge_wear[:, :, None] * 0.48)
+        out_lin = scaled_lin * (1.0 - gold_w[:, :, None] * 0.76) + gold_lin * (gold_w[:, :, None] * 0.76)
 
-        # Clean neutral shading under team-colored inlays so cobalt blue / crimson stays jewel-pure
-        team_under_lin = np.clip(target_lum, 0.035, 0.82)[:, :, None] * np.ones((1, 1, 3), dtype=np.float32)
+        team_under_lin = np.clip(target_lum, 0.030, 0.66)[:, :, None] * np.ones((1, 1, 3), dtype=np.float32)
         team_w = np.clip((team_mask - 0.06) / 0.16, 0.0, 1.0)[:, :, None]
-        out_lin = np.clip(out_lin * (1.0 - team_w) + team_under_lin * team_w, 0.0, 0.98)
+        out_lin = np.clip(out_lin * (1.0 - team_w) + team_under_lin * team_w, 0.0, 0.86)
         rgb = _linear_to_srgb(out_lin)
 
-        is_recess = 1.0 - np.clip((target_lum - 0.018) / 0.055, 0.0, 1.0)
-        gloss_floor = float(np.clip((2.0 / (max(specularity, 12.0) + 2.0)) ** 0.5, 0.14, 0.32))
-        rough_full = np.clip((gloss_floor + 0.26) - spec_at_diff * 0.26 - edge_wear * 0.10 + is_recess * 0.26 + concave * 0.18, 0.14, 0.74)
-        # Lowered metallic factor (0.18..0.44) paired with KHR_materials_specular colored specular map
-        # so 70%+ of warm Khalai gold diffuse stays rich while 4.0x champagne/silver specular gleams on top!
-        metal_full = np.clip(0.18 + spec_at_diff * 0.18 + gold_w * 0.06 + edge_wear * 0.05 - is_recess * 0.12, 0.10, 0.46)
+        # True bimodal Protoss metallurgy: solid conductive gold/titanium (M 0.78..0.94, R 0.16..0.38)
+        # contrasted against matte dark obsidian crevices/cloth (M 0.08, R 0.62..0.84) & satin team inlays (M 0.26).
+        is_recess = 1.0 - np.clip((target_lum - 0.022) / 0.075, 0.0, 1.0)
+        alloy_mask = np.clip(
+            np.maximum(gold_w * 0.95, np.clip((spec_at_diff - 0.16) / 0.42, 0.0, 1.0))
+            * (1.0 - is_recess * 0.90) * (1.0 - concave * 0.65),
+            0.0, 1.0,
+        )
+        gloss_floor = float(np.clip((2.0 / (max(specularity, 14.0) + 2.0)) ** 0.5, 0.16, 0.30))
+        rough_metal = np.clip(gloss_floor + 0.14 - spec_at_diff * 0.16 - edge_wear * 0.07, 0.16, 0.38)
+        rough_matte = np.clip(0.62 + is_recess * 0.18 + concave * 0.14, 0.56, 0.86)
+        rough_full = rough_matte * (1.0 - alloy_mask) + rough_metal * alloy_mask
+        metal_full = 0.08 * (1.0 - alloy_mask) + np.clip(0.78 + spec_at_diff * 0.12 + gold_w * 0.04, 0.76, 0.94) * alloy_mask
+        team_2d = team_w[:, :, 0]
+        metal_full = metal_full * (1.0 - team_2d) + 0.26 * team_2d
+        rough_full = rough_full * (1.0 - team_2d) + np.clip(0.38 - 0.08 * spec_at_diff + 0.16 * concave, 0.28, 0.56) * team_2d
+        rough_full = np.clip(rough_full, 0.16, 0.86)
+        metal_full = np.clip(metal_full, 0.05, 0.94)
 
     else:
         # Zerg: Bounded Wet Visceral Flesh & Glossy Chitin Carapace (NEVER 16x pastel bubblegum pink!)
@@ -614,46 +637,44 @@ def build_coupled_base_and_mr(
         lin_q50 = float(_srgb_to_linear(np.array([q50], dtype=np.float32))[0])
         lin_q85 = float(_srgb_to_linear(np.array([q85], dtype=np.float32))[0])
         lin_q98 = float(_srgb_to_linear(np.array([q98], dtype=np.float32))[0])
-        t50 = float(np.clip(lin_q50 * 2.95, 0.036, 0.135))
-        t85 = float(np.clip(lin_q85 * 3.05, max(t50 + 0.04, 0.088), 0.265))
-        t98 = float(np.clip(max(lin_q98 * 2.85, t85 + 0.08), 0.22, 0.62))
+        t50 = float(np.clip(lin_q50 * 3.15, 0.055, 0.145))
+        t85 = float(np.clip(lin_q85 * 3.15, max(t50 + 0.05, 0.125), 0.285))
+        t98 = float(np.clip(max(lin_q98 * 2.85, t85 + 0.10), 0.26, 0.60))
 
         xp = np.array([0.0, q16 * 0.65, q16, q50, q85, q98, 1.0], dtype=np.float32)
-        fp = np.array([0.002, 0.006, 0.012, t50, t85, t98, 0.74], dtype=np.float32)
+        fp = np.array([0.003, 0.009, 0.018, t50, t85, t98, 0.72], dtype=np.float32)
         target_lum = np.interp(srgb_lum, xp, fp).astype(np.float32)
 
         ridge = np.clip(convex * (0.32 + 0.68 * spec_at_diff), 0.0, 1.0)
-        fold_ao = 1.0 - 0.54 * concave
-        target_lum = np.clip(target_lum * fold_ao + ridge * 0.035, 0.002, 0.76)
+        fold_ao = 1.0 - 0.52 * concave
+        target_lum = np.clip(target_lum * fold_ao + ridge * 0.035, 0.003, 0.74)
 
         scaled_lin = lin * (target_lum / np.maximum(lum, 1e-5))[:, :, None]
-        # Enrich biological flesh/carapace chroma (+18% saturation in linear space) so crimson & umber stay deep and rich
         cur_lum = (0.2126 * scaled_lin[:, :, 0] + 0.7152 * scaled_lin[:, :, 1] + 0.0722 * scaled_lin[:, :, 2])[:, :, None]
-        sat_boost = 1.18 - 0.18 * np.clip((target_lum - 0.28) / 0.30, 0.0, 1.0)[:, :, None]  # keep bright bone tusks natural ivory
-        bio_lin = np.clip(cur_lum + (scaled_lin - cur_lum) * sat_boost, 0.0, 0.88)
+        sat_boost = 1.22 - 0.22 * np.clip((target_lum - 0.26) / 0.30, 0.0, 1.0)[:, :, None]
+        bio_lin = np.clip(cur_lum + (scaled_lin - cur_lum) * sat_boost, 0.0, 0.82)
 
-        # Neutralize & lift team-marking underlayer so Zerg team stripes are rich cobalt/crimson without purple-pink bleed or pitch-black crush
-        team_under_lin = np.clip(0.06 + target_lum * 1.45, 0.055, 0.62)[:, :, None] * np.ones((1, 1, 3), dtype=np.float32)
+        team_under_lin = np.clip(0.06 + target_lum * 1.40, 0.055, 0.58)[:, :, None] * np.ones((1, 1, 3), dtype=np.float32)
         team_w = np.clip((team_mask - 0.05) / 0.14, 0.0, 1.0)[:, :, None]
-        out_lin = np.clip(bio_lin * (1.0 - team_w) + team_under_lin * team_w, 0.0, 0.88)
+        out_lin = np.clip(bio_lin * (1.0 - team_w) + team_under_lin * team_w, 0.0, 0.82)
         rgb = _linear_to_srgb(out_lin)
 
-        # Glossy wet mucus & polished chitin carapace (driven by M3 specularity 40..80 + KHR_materials_specular cool blue-violet RGB!)
-        gloss_floor_z = float(np.clip((2.0 / (max(specularity, 12.0) + 2.0)) ** 0.5, 0.13, 0.30))
-        rough_full = np.clip((gloss_floor_z + 0.34) - spec_at_diff * 0.34 - ridge * 0.10 + concave * 0.20, 0.13, 0.70)
-        metal_full = np.clip(0.01 + spec_at_diff * 0.05, 0.0, 0.06)
+        # Pure dielectric organic roughness: wet carapace ridges (R ~0.22-0.36) vs porous fleshy folds (R ~0.56-0.76)
+        gloss_floor_z = float(np.clip((2.0 / (max(specularity, 12.0) + 2.0)) ** 0.5, 0.18, 0.34))
+        rough_full = np.clip((gloss_floor_z + 0.34) - spec_at_diff * 0.32 - ridge * 0.09 + concave * 0.22, 0.20, 0.78)
+        metal_full = np.full(hw, 0.01, dtype=np.float32)
 
     out_base = np.empty((hw[0], hw[1], 4), dtype=np.uint8)
     out_base[:, :, :3] = np.clip(np.rint(rgb * 255.0), 0, 255).astype(np.uint8)
     out_base[:, :, 3] = np.clip(np.rint(out_a * 255.0), 0, 255).astype(np.uint8)
     base_tuple = (_png_bytes(out_base, "RGBA", 1024), "OPAQUE", None)
 
-    # Real Cavity Ambient Occlusion in ORM Red channel (`occlusionTexture` blocks HemisphereLight/envMap inside crevices!)
-    q_ao = float(np.percentile(vals, 38)) if len(vals) > 0 else 0.16
-    ao_diff = np.clip((srgb_lum / max(q_ao, 0.06)) ** 0.76, 0.14, 1.0)
-    ao_norm = 1.0 - 0.65 * concave
+    # Real Cavity Ambient Occlusion in ORM Red channel (gentler floor 0.24 so recesses stay sculpted, not crushed #000)
+    q_ao = float(np.percentile(vals, 36)) if len(vals) > 0 else 0.16
+    ao_diff = np.clip((srgb_lum / max(q_ao, 0.06)) ** 0.68, 0.26, 1.0)
+    ao_norm = 1.0 - 0.58 * concave
     team_2d = team_w[:, :, 0]
-    ao_full = np.clip(ao_norm * (ao_diff * (1.0 - team_2d * 0.76) + 0.90 * (team_2d * 0.76)), 0.13, 1.0)
+    ao_full = np.clip(ao_norm * (ao_diff * (1.0 - team_2d * 0.76) + 0.90 * (team_2d * 0.76)), 0.22, 1.0)
 
     mr_hw = (min(512, hw[0]), min(512, hw[1]))
     ao_512 = _resize_float(ao_full, mr_hw)
@@ -691,22 +712,27 @@ def build_specular_color_rgba_png(
     if use_rgb:
         nz = rgb_lum > 0.01
         p96 = float(np.percentile(rgb_raw[nz], 96)) if np.count_nonzero(nz) > 64 else float(np.max(rgb_raw))
-        gain = float(np.clip(0.88 / max(p96, 0.12), 0.85, 3.25))
-        spec_rgb = np.clip(rgb_raw * gain, 0.0, 1.0)
+        gain = float(np.clip(0.88 / max(p96, 0.12), 0.85, 3.0))
+        norm_rgb = np.clip(rgb_raw * gain, 0.0, 1.0)
+        # Keep physical dielectric specular energy smooth (0.45..1.0) with subtle restrained hue
+        # so dark crevices are softly damped while exposed dielectrics hold crisp physical F0 ~0.04.
+        norm_lum = (0.2126 * norm_rgb[:, :, 0] + 0.7152 * norm_rgb[:, :, 1] + 0.0722 * norm_rgb[:, :, 2])[:, :, None]
+        chroma_keep = 0.65 if is_crystal else 0.30
+        spec_rgb = np.clip(0.45 + 0.55 * (norm_lum + (norm_rgb - norm_lum) * chroma_keep), 0.42, 1.0)
     else:
         sig = extract_spec_signal(s_rgba, spec_chan)
         nz = sig > 0.01
         p95 = float(np.percentile(sig[nz], 95)) if np.count_nonzero(nz) > 64 else 0.25
         val = np.clip(sig * min(2.85, 0.86 / max(p95, 0.08)), 0.0, 1.0)
         if is_crystal:
-            tint = np.array([0.74, 0.94, 1.00], dtype=np.float32)
+            tint = np.array([0.82, 0.95, 1.00], dtype=np.float32)
         elif race == "zerg":
-            tint = np.array([0.75, 0.85, 1.00], dtype=np.float32)
+            tint = np.array([0.92, 0.95, 1.00], dtype=np.float32)
         elif race == "protoss":
-            tint = np.array([1.00, 0.95, 0.84], dtype=np.float32)
+            tint = np.array([1.00, 0.97, 0.91], dtype=np.float32)
         else:
-            tint = np.array([0.93, 0.97, 1.00], dtype=np.float32)
-        spec_rgb = val[:, :, None] * tint[None, None, :]
+            tint = np.array([0.97, 0.98, 1.00], dtype=np.float32)
+        spec_rgb = np.clip((0.45 + 0.55 * val[:, :, None]) * tint[None, None, :], 0.42, 1.0)
 
     out_a = np.ones(hw, dtype=np.float32)
     if evio_mask_path is not None and evio_mask_path.exists():
@@ -718,18 +744,23 @@ def build_specular_color_rgba_png(
     out_u8[:, :, :3] = np.clip(np.rint(spec_rgb * 255.0), 0, 255).astype(np.uint8)
     out_u8[:, :, 3] = np.clip(np.rint(out_a * 255.0), 0, 255).astype(np.uint8)
 
+    # Physical dielectric F0 calibration (prevents 3.6x-10x plastic/porcelain whitewash):
+    #   - Crystals: high-IOR faceted mineral/psionic crystal (~IOR 1.75-1.90)
+    #   - Zerg: physical wet bio dielectric (~IOR 1.52, paired with runtime MeshPhysicalMaterial clearcoat)
+    #   - Protoss: physical dielectric F0 on non-metal crevices; gold/alloy uses true metalness 0.78..0.94
+    #   - Terran: physical enamel/rubber dielectric F0 ~0.04 matching Firebat 07 & Marine 12 B2
     if is_crystal:
-        cfac = [3.6, 4.8, 5.8]
-        sfac = round(float(np.clip(1.42 + 0.30 * spec_mult, 1.85, 2.45)), 3)
+        cfac = [1.32, 1.52, 1.72]
+        sfac = round(float(np.clip(1.15 + 0.16 * spec_mult, 1.15, 1.45)), 3)
     elif race == "zerg":
-        cfac = [3.4, 3.7, 4.3]
-        sfac = round(float(np.clip(1.05 + 0.42 * spec_mult, 1.40, 2.20)), 3)
+        cfac = [0.96, 1.00, 1.05]
+        sfac = round(float(np.clip(0.90 + 0.16 * spec_mult, 0.90, 1.15)), 3)
     elif race == "protoss":
-        cfac = [4.4, 4.2, 3.6]
-        sfac = round(float(np.clip(1.05 + 0.34 * spec_mult, 1.45, 2.35)), 3)
+        cfac = [1.06, 1.02, 0.95]
+        sfac = round(float(np.clip(0.90 + 0.12 * spec_mult, 0.90, 1.10)), 3)
     else:
-        cfac = [2.4, 2.5, 2.7]
-        sfac = round(float(np.clip(0.88 + 0.28 * spec_mult, 1.05, 1.60)), 3)
+        cfac = [1.0, 1.0, 1.0]
+        sfac = round(float(np.clip(0.84 + 0.12 * spec_mult, 0.84, 1.02)), 3)
 
     return _png_bytes(out_u8, "RGBA", 512), cfac, sfac
 
@@ -1328,9 +1359,9 @@ def convert_m3_with_calibrated_pbr(
         png_hash_to_tex[digest] = tex_idx
         return tex_idx
 
-    default_metal = 0.06 if race == "zerg" else (0.48 if race == "protoss" else 0.42)
-    default_rough = 0.52 if race == "zerg" else (0.40 if race == "protoss" else 0.48)
-    normal_scale = 1.25 if race == "zerg" else 1.55
+    default_metal = 0.01 if race == "zerg" else (0.72 if race == "protoss" else 0.34)
+    default_rough = 0.48 if race == "zerg" else (0.34 if race == "protoss" else 0.50)
+    normal_scale = 1.12 if race == "zerg" else (1.08 if race == "protoss" else 1.12)
 
     new_materials: list[dict[str, Any]] = []
     for mref_idx in used_mat_refs:
@@ -1434,7 +1465,7 @@ def convert_m3_with_calibrated_pbr(
             pbr["metallicFactor"] = 1.0
             pbr["roughnessFactor"] = 1.0
             if not has_dynamic_dissolve:
-                gmat["occlusionTexture"] = {"index": m_slot, "strength": 0.92}
+                gmat["occlusionTexture"] = {"index": m_slot, "strength": 0.85}
 
         if norm_entry and norm_path is not None:
             nkey = f"norm:{norm_entry[0]}"
@@ -1713,6 +1744,11 @@ def collect_all_m3_jobs() -> dict[str, str]:
         if cp:
             m3_jobs.setdefault(rkey, cp)
 
+    # Ensure Sensor Tower (kept in manifest.ts & model-sensor_tower.ts) also receives V3 PBR calibration
+    sensor_cp = resolve_m3_single("assets/buildings/terran/sensortower/sensortower.m3")
+    if sensor_cp:
+        m3_jobs.setdefault("sensor_tower", sensor_cp)
+
     return m3_jobs
 
 
@@ -1853,13 +1889,37 @@ def deduplicate_existing_glb_images(glb_path: Path) -> tuple[int, int, int, int]
     return (len(images), len(new_images), len(raw), len(out))
 
 
+_WORKER_RESOLVER: m3_to_glb.CascAssetResolver | None = None
+
+
+def _init_pbr_worker(cache_dir_str: str) -> None:
+    global _WORKER_RESOLVER
+    m3_to_glb.CACHE_DIR = Path(cache_dir_str)
+    _WORKER_RESOLVER = m3_to_glb.CascAssetResolver()
+
+
+def _run_pbr_worker(job: tuple[str, str, str, str]) -> tuple[str, float, dict[str, Any] | None, str | None]:
+    stem, m3_str, race, dst_str = job
+    assert _WORKER_RESOLVER is not None
+    glb_dst = Path(dst_str)
+    before_kb = round(glb_dst.stat().st_size / 1024.0, 1) if glb_dst.exists() else 0.0
+    try:
+        res = convert_m3_with_calibrated_pbr(Path(m3_str), stem, race, glb_dst, _WORKER_RESOLVER)
+        return (stem, before_kb, res, None)
+    except RuntimeError as exc:
+        if "has no mesh vertices" in str(exc):
+            return (stem, before_kb, None, str(exc))
+        raise
+
+
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Upgrade SC2 GLB PBR materials (V2) toward Human-Materials.md")
+    ap = argparse.ArgumentParser(description="Upgrade SC2 GLB PBR materials (V3) toward Human-Materials.md")
     ap.add_argument("stems", nargs="*", help="Explicit model stems to upgrade")
     ap.add_argument("--pilot", action="store_true", help="Upgrade representative pilot batch")
     ap.add_argument("--buildings", action="store_true", help="Upgrade ALL 3-race live structures, build rigs & building death GLBs")
     ap.add_argument("--zp-resources", action="store_true", help="Upgrade ALL Zerg & Protoss units/structures/deaths + Mineral & Vespene resources")
     ap.add_argument("--all", action="store_true", help="Upgrade all unit, building, resource & death GLBs")
+    ap.add_argument("--workers", type=int, default=min(os.cpu_count() or 4, 8), help="Parallel worker count")
     ap.add_argument("--dedup-existing", action="store_true", help="Losslessly deduplicate identical embedded PNG images in existing GLBs")
     args = ap.parse_args()
 
@@ -1929,7 +1989,7 @@ def main() -> None:
             k for k in sorted(m3_jobs.keys())
             if k not in skip_projectiles
             and k not in duplicate_morphs
-            and not (k.startswith("missile_") and k != "missile_turret")
+            and not (k.startswith("missile_") and not k.startswith("missile_turret"))
             and not k.endswith("_attack_launch")
         ]
     elif args.stems:
@@ -1944,32 +2004,77 @@ def main() -> None:
 
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
-        m3_to_glb.CACHE_DIR = tmp / "m3_cache"
+        cache_dir = tmp / "m3_cache"
+        m3_to_glb.CACHE_DIR = cache_dir
 
+        # Batch-extract all target M3 files and all referenced DDS textures once up front
+        # so multi-process PBR baking hits local disk with zero CASC lock contention.
+        valid_entries: list[tuple[str, str, str]] = []
         for stem in targets:
             casc_m3 = m3_jobs.get(stem)
             if not casc_m3:
                 print(f"  [Skip unknown stem] {stem}")
                 continue
-            glb_dst = MODEL_OUT / f"{stem}.glb"
-            before_kb = round(glb_dst.stat().st_size / 1024.0, 1) if glb_dst.exists() else 0.0
-            total_before_kb += before_kb
+            valid_entries.append((stem, casc_m3, infer_race_from_casc(casc_m3, stem)))
 
-            local_m3 = pack_builder.extract_casc_file(casc_m3, tmp)
-            race = infer_race_from_casc(casc_m3, stem)
-            try:
-                res = convert_m3_with_calibrated_pbr(local_m3, stem, race, glb_dst, resolver)
+        extracted_m3s = resolver.ensure_extracted([cp for _, cp, _ in valid_entries])
+        all_tex_casc: set[str] = set()
+        layer_keys = (
+            "diffuseLayer", "decalLayer", "normalLayer", "specularLayer",
+            "emissiveLayer", "emissive2Layer", "evioLayer", "evioMaskLayer", "alphaMaskLayer",
+        )
+        worker_jobs: list[tuple[str, str, str, str]] = []
+        for stem, casc_m3, race in valid_entries:
+            local_m3 = extracted_m3s.get(casc_m3)
+            if local_m3 is None or not local_m3.exists():
+                local_m3 = pack_builder.extract_casc_file(casc_m3, tmp)
+            model = m3.loadModel(str(local_m3))
+            for smat in getattr(model, "standardMaterials", []) or []:
+                for lk in layer_keys:
+                    lay = m3_to_glb.layer_first(smat, lk)
+                    if lay and getattr(lay, "imagePath", None):
+                        cp = resolver.resolve_texture_casc(lay.imagePath)
+                        if cp:
+                            all_tex_casc.add(cp)
+            worker_jobs.append((stem, str(local_m3), race, str(MODEL_OUT / f"{stem}.glb")))
+
+        if all_tex_casc:
+            print(f"[Batch CASC] Pre-extracted {len(worker_jobs)} M3s; extracting {len(all_tex_casc)} unique DDS textures...")
+            resolver.ensure_extracted(sorted(all_tex_casc))
+
+        n_workers = max(1, min(int(args.workers), len(worker_jobs)))
+        if n_workers == 1:
+            _init_pbr_worker(str(cache_dir))
+            for job in worker_jobs:
+                stem, before_kb, res, skip_msg = _run_pbr_worker(job)
+                total_before_kb += before_kb
+                if res is None:
+                    print(f"  [Skip particle-only] {stem}: {skip_msg}")
+                    continue
                 total_after_kb += res["sizeKB"]
                 converted += 1
                 print(
                     f"  [{res['race']:7s}] {stem:22s} {before_kb:6.1f} KB -> {res['sizeKB']:6.1f} KB "
                     f"(mats={res['materials']}, tex={res['textures']})"
                 )
-            except RuntimeError as exc:
-                if "has no mesh vertices" in str(exc):
-                    print(f"  [Skip particle-only] {stem}: {exc}")
-                    continue
-                raise
+        else:
+            with concurrent.futures.ProcessPoolExecutor(
+                max_workers=n_workers,
+                initializer=_init_pbr_worker,
+                initargs=(str(cache_dir),),
+            ) as pool:
+                for stem, before_kb, res, skip_msg in pool.map(_run_pbr_worker, worker_jobs):
+                    total_before_kb += before_kb
+                    if res is None:
+                        print(f"  [Skip particle-only] {stem}: {skip_msg}")
+                        continue
+                    total_after_kb += res["sizeKB"]
+                    converted += 1
+                    if converted <= 15 or converted % 25 == 0 or converted == len(worker_jobs):
+                        print(
+                            f"  [{converted:3d}/{len(worker_jobs)}] [{res['race']:7s}] {stem:22s} "
+                            f"{before_kb:6.1f} KB -> {res['sizeKB']:6.1f} KB (mats={res['materials']}, tex={res['textures']})"
+                        )
 
     print(
         f"[Done] Upgraded {converted} GLBs | Total size: {total_before_kb / 1024.0:.2f} MB -> "

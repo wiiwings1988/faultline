@@ -62,6 +62,15 @@ export class FieldCamera {
     this.reset()
   }
   reset() { this.fit=false;this.factor=1; this.resize() }
+  setCloseView(close,minDepth=0) {
+    this.fit=false
+    this.factor=close?MAX_ZOOM_FACTOR:MIN_ZOOM_FACTOR
+    this.resize()
+    if(minDepth>this.bounds().h){
+      this.factor=Math.max(MIN_ZOOM_FACTOR,this.factor*this.bounds().h/minDepth)
+      this.resize()
+    }
+  }
   overview() {
     this.fit=this.relief;this.factor=MIN_ZOOM_FACTOR;this.resize()
     this.look({x:this.size.width/2,y:this.size.height/2})

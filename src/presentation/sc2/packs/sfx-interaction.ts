@@ -71,6 +71,13 @@ import isx_68 from '../../../../assets/placeholder-sc2/interaction/sfx/ui_minima
 import isx_69 from '../../../../assets/placeholder-sc2/interaction/sfx/ui_subselect.mp3'
 import isx_70 from '../../../../assets/placeholder-sc2/interaction/sfx/ui_tab_0.mp3'
 import isx_71 from '../../../../assets/placeholder-sc2/interaction/sfx/ui_tab_1.mp3'
+import isx_72 from '../../../../assets/placeholder-sc2/terran/sfx/ui_click.mp3'
+import isx_73 from '../../../../assets/placeholder-sc2/terran/sfx/ui_error.mp3'
+import isx_74 from '../../../../assets/placeholder-sc2/terran/sfx/ui_hover.mp3'
+import isx_75 from '../../../../assets/placeholder-sc2/terran/sfx/ui_nav.mp3'
+import isx_76 from '../../../../assets/placeholder-sc2/terran/sfx/ui_play.mp3'
+import isx_77 from '../../../../assets/placeholder-sc2/terran/sfx/ui_popup.mp3'
+import isx_78 from '../../../../assets/placeholder-sc2/terran/sfx/ui_score.mp3'
 
 export default {
   bldg_armory: [isx_0],
@@ -133,12 +140,19 @@ export default {
   order_rally: [isx_59],
   order_select: [isx_60, isx_61],
   ui_action: [isx_62],
+  ui_click: [isx_72],
   ui_close: [isx_63],
   ui_cmd: [isx_64],
+  ui_error: [isx_73],
   ui_group: [isx_65],
+  ui_hover: [isx_74],
   ui_idle_worker: [isx_66],
   ui_ingame_error: [isx_67],
   ui_minimap: [isx_68],
+  ui_nav: [isx_75],
+  ui_play: [isx_76],
+  ui_popup: [isx_77],
+  ui_score: [isx_78],
   ui_subselect: [isx_69],
   ui_tab: [isx_70, isx_71],
 }

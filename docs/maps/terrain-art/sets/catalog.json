@@ -1,0 +1,197 @@
+[
+  {
+    "id": "industrial-corridor",
+    "version": "01",
+    "name": "工业基地干道",
+    "status": "战场版 01 已接入 GM 双区地貌测试，待实机验收",
+    "card": "sets/industrial-corridor/01/README.md",
+    "preview": "sets/industrial-corridor/01/road.png",
+    "blender": "sets/industrial-corridor/01/Industrial-Corridor-01.blend",
+    "model": "sets/industrial-corridor/01/Industrial-Corridor-01.glb",
+    "members": {
+      "G06-01": "重型拼板车道",
+      "G11-01": "设备区金属覆板",
+      "G22-01": "浅色风纹的形态参考，物质未定",
+      "E05-01": "外侧整边收口",
+      "E06-01": "厂墙直段",
+      "E06-02": "斜切转角",
+      "E07-02": "纵向格栅沟槽",
+      "E08-03": "下沉设备井",
+      "D09-03": "路肩半埋碎石",
+      "D18-01": "路面裂纹",
+      "D22-03": "排水格栅",
+      "D44-02": "嵌墙指示灯",
+      "D45-01": "井内吊臂",
+      "D51-02": "回弯输送管"
+    }
+  },
+  {
+    "id": "rooted-cliff",
+    "version": "03",
+    "name": "盘根抱石与连续岩壁",
+    "status": "第三版减面后已接入 GM 双区地貌测试，待实机验收",
+    "card": "cards/D52-02/03.md",
+    "preview": "cards/D52-02/assembly-03/field.png",
+    "blender": "cards/D52-02/assembly-03/D52-02-v03.blend",
+    "model": "cards/D52-02/assembly-03/D52-02-v03.glb",
+    "members": {
+      "D52-02": "根抱石主件和完整偏冠",
+      "E03-01": "相邻自然崖段试拼",
+      "E03-03": "盘根所在的岩壁凹角",
+      "D06-02": "两侧蕨叶",
+      "D09-03": "根脚半埋碎石"
+    }
+  },
+  {
+    "id": "jungle-D23-02",
+    "version": "01",
+    "name": "丛林·雨林遗址 · 石桥",
+    "status": "已接入，待实机看样",
+    "source": "tools/art/environment/atlas/catalog.mjs",
+    "card": "atlas-01/Placement.md",
+    "members": {
+      "D23-02": "石桥",
+      "G19-01": "残破散板",
+      "G20-01": "丛林刻槽",
+      "D26-02": "断墙",
+      "D26-03": "倾倒构件"
+    }
+  },
+  {
+    "id": "jungle-D27-01",
+    "version": "01",
+    "name": "丛林·雨林遗址 · 圆形底座",
+    "status": "已接入，待实机看样",
+    "source": "tools/art/environment/atlas/catalog.mjs",
+    "card": "atlas-01/Placement.md",
+    "members": {
+      "G19-01": "残破散板",
+      "D27-01": "圆形底座",
+      "G20-01": "丛林刻槽",
+      "D24-02": "石阶",
+      "D26-01": "半柱",
+      "D26-02": "断墙"
+    }
+  },
+  {
+    "id": "twilight-D23-02",
+    "version": "01",
+    "name": "暮光·星痕遗迹 · 石桥",
+    "status": "已接入，待实机看样",
+    "source": "tools/art/environment/atlas/catalog.mjs",
+    "card": "atlas-01/Placement.md",
+    "members": {
+      "D23-02": "石桥",
+      "G19-02": "规整石板",
+      "G20-02": "暮光嵌纹",
+      "D26-02": "断墙",
+      "D26-03": "倾倒构件"
+    }
+  },
+  {
+    "id": "twilight-D27-02",
+    "version": "01",
+    "name": "暮光·星痕遗迹 · 方阶台",
+    "status": "已接入，待实机看样",
+    "source": "tools/art/environment/atlas/catalog.mjs",
+    "card": "atlas-01/Placement.md",
+    "members": {
+      "G19-02": "规整石板",
+      "D27-02": "方阶台",
+      "D24-02": "石阶",
+      "D29-02": "浮雕构件",
+      "G20-02": "暮光嵌纹"
+    }
+  },
+  {
+    "id": "lab-depot",
+    "version": "01",
+    "name": "货运检修站",
+    "status": "已接入，待实机看样",
+    "source": "tools/art/environment/atlas/catalog.mjs",
+    "card": "atlas-01/Placement.md",
+    "members": {
+      "D43-01": "竖门",
+      "D44-02": "灯条",
+      "E06-03": "入口",
+      "E06-01": "直段",
+      "D31-02": "壁挂",
+      "E08-01": "直段",
+      "G06-01": "重型结构板",
+      "G07-01": "沥青路面",
+      "D45-02": "轨道吊",
+      "D36-02": "叠箱",
+      "D19-03": "斑驳",
+      "D19-02": "修补",
+      "E05-01": "整边",
+      "E07-01": "平接",
+      "D43-02": "水平舱盖",
+      "D49-02": "格挡",
+      "G06-02": "室内细板",
+      "E06-02": "转角",
+      "D25-02": "嵌墙闸",
+      "D24-01": "工业踏板",
+      "D37-03": "扇叶",
+      "D49-01": "护栏",
+      "D36-03": "长货架"
+    }
+  },
+  {
+    "id": "lab-relay",
+    "version": "01",
+    "name": "光伏中继站",
+    "status": "已接入，待实机看样",
+    "source": "tools/art/environment/atlas/catalog.mjs",
+    "card": "atlas-01/Placement.md",
+    "members": {
+      "D43-01": "竖门",
+      "D44-02": "灯条",
+      "G09-01": "舰体甲板",
+      "E09-02": "外露舰体",
+      "G11-01": "装甲覆板",
+      "G11-02": "检修面板",
+      "D49-03": "管廊",
+      "E09-01": "护边",
+      "E10-02": "支座",
+      "D23-01": "金属桥",
+      "E10-01": "端头",
+      "D23-03": "端接件",
+      "G13-01": "高架栈道",
+      "G12-01": "光伏阵列",
+      "D41-01": "展开",
+      "D39-01": "塔架",
+      "D38-01": "单盘",
+      "D44-01": "屏幕",
+      "D49-01": "护栏"
+    }
+  },
+  {
+    "id": "lab-shaft",
+    "version": "01",
+    "name": "深井机房",
+    "status": "已接入，待实机看样",
+    "source": "tools/art/environment/atlas/catalog.mjs",
+    "card": "atlas-01/Placement.md",
+    "members": {
+      "D43-01": "竖门",
+      "D44-02": "灯条",
+      "G11-02": "检修面板",
+      "E08-03": "深井",
+      "G10-01": "锈蚀坑底",
+      "D25-01": "封堵面",
+      "E08-01": "直段",
+      "G11-01": "装甲覆板",
+      "E08-02": "转角",
+      "E08-04": "上坡口",
+      "E07-02": "凹槽",
+      "D22-03": "排水格",
+      "D37-03": "扇叶",
+      "D50-01": "地面机关外壳",
+      "D45-01": "吊臂",
+      "D49-01": "护栏",
+      "D43-03": "检修孔",
+      "E05-02": "碎边",
+      "D19-01": "碎板"
+    }
+  }
+]

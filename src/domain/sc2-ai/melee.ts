@@ -187,6 +187,7 @@ export class Sc2MeleeAI {
   private huntCursor = 0
   private expandWorkerId?: number
   private expandTarget?: Pos
+  private readonly blockedExpandSpots: Array<{x: number; y: number; untilTick: number}> = []
 
   private readonly knownEnemyBuildings = new Map<number, Pos>()
   private readonly seenEnemyUnits = new Map<number, SeenEnemyRecord>()
@@ -424,7 +425,7 @@ export class Sc2MeleeAI {
       if (isTownHallKind(b.kind)) {
         if (!b.factory.rally) {
           const nearMin = world.actors
-            .filter(m => m.kind === 'sc2_mineral' && m.hp > 0 && distance(m, b) < 420)
+            .filter(m => m.kind === 'sc2_mineral' && m.hp > 0 && distance(m, b) < 560)
             .sort((m1, m2) => distance(m1, b) - distance(m2, b))[0]
           if (nearMin) engine.issue({action: 'rally', x: nearMin.x, y: nearMin.y, ids: [b.id]}, team)
         }
@@ -448,8 +449,8 @@ export class Sc2MeleeAI {
     if (townHalls.length >= 2 && t % 6 === 0) {
       const counts = townHalls.map(th => ({
         th,
-        miners: availWorkers.filter(w => w.order?.action === 'harvest' && distance(w, th) < 340),
-        patches: world.actors.filter(m => m.kind === 'sc2_mineral' && m.hp > 50 && distance(m, th) < 380),
+        miners: availWorkers.filter(w => w.order?.action === 'harvest' && distance(w, th) < 520),
+        patches: world.actors.filter(m => m.kind === 'sc2_mineral' && m.hp > 50 && distance(m, th) < 560),
       }))
       const over = counts.find(c => c.miners.length > Math.max(12, c.patches.length * 2))
       const under = counts.find(c => c.patches.length >= 3 && c.miners.length < Math.min(12, c.patches.length * 2 - 2))
@@ -459,13 +460,21 @@ export class Sc2MeleeAI {
     }
 
     // 3. Train workers across ready bases up to optimal saturation
-    const allTeamWorkers = world.actors.filter(a => a.team === team && a.hp > 0 && a.kind === workerKind).length
+    const droneEggs = race === 'zerg'
+      ? own.filter(e => e.kind === 'sc2_egg' && e.eggTarget === 'sc2_drone').length
+      : 0
+    const allTeamWorkers = world.actors.filter(a => a.team === team && a.hp > 0 && a.kind === workerKind).length + droneEggs
     const readyExtractors = own.filter(e => e.kind === extractorKind && e.ready && e.geyserReserve > 0)
     const desiredWorkers = Math.min(44, townHalls.length * 15 + readyExtractors.length * 3)
     const {pop, cap} = world.population(team)
     if (allTeamWorkers < desiredWorkers && pop + 1 <= cap && world.money[team] >= 50) {
       if (race === 'zerg') {
-        if (t % 2 === 0 || allTeamWorkers < 14) {
+        const armyCount = own.filter(
+          e => (military(e) && e.id !== this.scoutId) ||
+            (e.kind === 'sc2_egg' && e.eggTarget && e.eggTarget !== 'sc2_drone' && e.eggTarget !== 'sc2_overlord'),
+        ).length
+        const needArmyFirst = allTeamWorkers >= 14 && armyCount < 8 && world.money[team] < 150
+        if (droneEggs < townHalls.length && !needArmyFirst && (t % 3 === 0 || allTeamWorkers < 15)) {
           engine.issue({action: 'train', kind: 'sc2_drone', ids: [townHalls[0].id]}, team)
         }
       } else {
@@ -484,7 +493,7 @@ export class Sc2MeleeAI {
     if (allExtractors.length < maxExtractors && t >= 12 && allTeamWorkers >= 11 && world.money[team] >= D[extractorKind].cost && availWorkers[0]) {
       for (const th of townHalls) {
         const geyser = world.actors.find(
-          g => g.kind === 'sc2_geyser' && g.hp > 0 && distance(g, th) < 390 &&
+          g => g.kind === 'sc2_geyser' && g.hp > 0 && distance(g, th) < 540 &&
             !world.actors.some(r => isGasExtractorKind(r.kind) && r.hp > 0 && distance(r, g) < 36),
         )
         if (geyser) {
@@ -497,16 +506,26 @@ export class Sc2MeleeAI {
         }
       }
     }
+    let gasWorkersCount = world.actors.filter(
+      s => s.team === team && s.hp > 0 && isSc2WorkerKind(s.kind) &&
+        (s.garrisonId !== undefined || (s.order?.action === 'harvest' && readyExtractors.some(ext => ext.id === s.order?.target))),
+    ).length
+    const minMineralWorkers = Math.max(8, townHalls.length * 7)
     for (const ext of readyExtractors) {
+      if (allTeamWorkers - gasWorkersCount <= minMineralWorkers) break
       const assigned = world.actors.filter(
         s => s.team === team && s.hp > 0 &&
           (s.garrisonId === ext.id || (s.order?.action === 'harvest' && s.order.target === ext.id)),
       ).length
-      if (assigned < 3 && allTeamWorkers >= 10) {
+      if (assigned < 3 && allTeamWorkers >= 11) {
         const spare = availWorkers.find(
-          s => s.id !== this.expandWorkerId && s.order?.target !== ext.id && s.harvester?.mine !== ext.id,
+          s => s.id !== this.expandWorkerId && s.order?.target !== ext.id && s.harvester?.mine !== ext.id &&
+            !readyExtractors.some(other => other.id === s.order?.target || other.id === s.harvester?.mine),
         )
-        if (spare) engine.issue({action: 'harvest', target: ext.id, ids: [spare.id]}, team)
+        if (spare) {
+          engine.issue({action: 'harvest', target: ext.id, ids: [spare.id]}, team)
+          gasWorkersCount++
+        }
       }
     }
 
@@ -514,7 +533,7 @@ export class Sc2MeleeAI {
     const allTownHalls = own.filter(e => isTownHallKind(e.kind))
     const buildingExpansion = allTownHalls.some(e => !e.ready)
     const lowLocalMinerals = townHalls.every(
-      th => world.actors.filter(m => m.kind === 'sc2_mineral' && m.hp > 200 && distance(m, th) < 380).length < 3,
+      th => world.actors.filter(m => m.kind === 'sc2_mineral' && m.hp > 200 && distance(m, th) < 560).length < 3,
     )
     const desiredBases = (t >= SC2_AI_CONFIG.secondExpandSec || (lowLocalMinerals && t >= 90))
       ? 3
@@ -522,10 +541,14 @@ export class Sc2MeleeAI {
         ? 2
         : 1
 
+    for (let i = this.blockedExpandSpots.length - 1; i >= 0; i--) {
+      if (world.tick >= this.blockedExpandSpots[i].untilTick) this.blockedExpandSpots.splice(i, 1)
+    }
+
     if (!buildingExpansion && allTownHalls.length < desiredBases && world.money[team] >= 250 && availWorkers.length > 0) {
-      const expSpot = this.expandTarget && this.isExpansionSpotStillOpen(world, this.expandTarget)
+      const expSpot = this.expandTarget && this.isExpansionSpotStillOpen(world, team, this.expandTarget)
         ? this.expandTarget
-        : this.findExpansionSite(world, townHalls[0], thBuildKind)
+        : this.findExpansionSite(world, team, townHalls[0], thBuildKind)
 
       if (expSpot) {
         this.expandTarget = expSpot
@@ -544,7 +567,8 @@ export class Sc2MeleeAI {
               this.expandTarget = undefined
               this.expandWorkerId = undefined
             } else if (!resolved) {
-              // Spot turned out blocked once revealed; drop and pick another next tick
+              // Spot turned out blocked once revealed; blacklist temporarily and pick next cluster
+              this.blockedExpandSpots.push({x: expSpot.x, y: expSpot.y, untilTick: world.tick + 60 * HZ})
               this.expandTarget = undefined
               this.expandWorkerId = undefined
             }
@@ -564,7 +588,7 @@ export class Sc2MeleeAI {
       for (const m of world.actors) {
         if (m.kind !== 'sc2_mineral' || m.hp <= 0) continue
         const dBase = distance(m, th)
-        if (dBase > 420) continue
+        if (dBase > 560) continue
         const score = distance(worker, m) + (m.activeMinerId !== undefined ? 180 : 0)
         if (score < bestScore) {
           bestScore = score
@@ -575,45 +599,53 @@ export class Sc2MeleeAI {
     return best
   }
 
-  private isExpansionSpotStillOpen(world: World, p: Pos): boolean {
+  private isExpansionSpotStillOpen(world: World, team: 0 | 1, p: Pos): boolean {
+    if (this.blockedExpandSpots.some(b => Math.hypot(b.x - p.x, b.y - p.y) < 340)) return false
     return !world.actors.some(
-      a => a.hp > 0 && isTownHallKind(a.kind) && (a.team === 1 || world.sees(1, a)) && distance(a, p) < 380,
+      a => a.hp > 0 && isTownHallKind(a.kind) && (a.team === team || world.sees(team, a)) && distance(a, p) < 420,
     )
   }
 
-  private findExpansionSite(world: World, home: Actor, thKind: Kind): Pos | undefined {
+  private findExpansionSite(world: World, team: 0 | 1, home: Actor, thKind: Kind): Pos | undefined {
+    const knownBases = world.actors.filter(
+      a => a.hp > 0 && isTownHallKind(a.kind) && (a.team === team || world.sees(team, a)),
+    )
     const openMinerals = world.actors.filter(m => {
       if (m.kind !== 'sc2_mineral' || m.hp <= 250) return false
-      const claimed = world.actors.some(
-        a => a.hp > 0 && isTownHallKind(a.kind) && (a.team === 1 || world.sees(1, a)) && distance(a, m) < 400,
-      )
-      return !claimed
+      if (knownBases.some(a => distance(a, m) < 620)) return false
+      if (this.blockedExpandSpots.some(b => Math.hypot(b.x - m.x, b.y - m.y) < 420)) return false
+      return true
     })
     if (!openMinerals.length) return undefined
 
-    // Cluster open minerals around the closest un-taken patch to our primary base
-    const seed = openMinerals.slice().sort((a, b) => distance(home, a) - distance(home, b))[0]
-    const cluster = openMinerals.filter(m => distance(seed, m) < 280)
-    const cx = cluster.reduce((s, m) => s + m.x, 0) / cluster.length
-    const cy = cluster.reduce((s, m) => s + m.y, 0) / cluster.length
-
+    const sortedSeeds = openMinerals.slice().sort((a, b) => distance(home, a) - distance(home, b))
+    const triedClusters: Pos[] = []
     const {width, height} = mapSize(world.map)
-    const toCenter = Math.atan2(height * 0.5 - cy, width * 0.5 - cx)
     const thR = D[thKind].r
 
-    for (const dist of [205, 235, 180, 265]) {
-      for (let step = 0; step < 16; step++) {
-        const ang = toCenter + (step % 2 ? 1 : -1) * Math.ceil(step / 2) * (Math.PI / 8)
-        const cand = clampToMap(world, {
-          x: cx + Math.cos(ang) * dist,
-          y: cy + Math.sin(ang) * dist,
-        }, thR + 24)
-        if (!world.nav.clear(cand, cand)) continue
-        const overlapsResource = world.actors.some(
-          r => r.hp > 0 && (r.kind === 'sc2_mineral' || r.kind === 'sc2_geyser') &&
-            distance(r, cand) < D[r.kind].r + thR + 36,
-        )
-        if (!overlapsResource) return cand
+    for (const seed of sortedSeeds) {
+      if (triedClusters.some(p => distance(p, seed) < 320)) continue
+      triedClusters.push(seed)
+      const cluster = openMinerals.filter(m => distance(seed, m) < 280)
+      const cx = cluster.reduce((s, m) => s + m.x, 0) / cluster.length
+      const cy = cluster.reduce((s, m) => s + m.y, 0) / cluster.length
+      const toCenter = Math.atan2(height * 0.5 - cy, width * 0.5 - cx)
+
+      for (const dist of [205, 235, 180, 265, 300]) {
+        for (let step = 0; step < 16; step++) {
+          const ang = toCenter + (step % 2 ? 1 : -1) * Math.ceil(step / 2) * (Math.PI / 8)
+          const cand = clampToMap(world, {
+            x: cx + Math.cos(ang) * dist,
+            y: cy + Math.sin(ang) * dist,
+          }, thR + 24)
+          if (this.blockedExpandSpots.some(b => distance(b, cand) < 280)) continue
+          if (!world.nav.clear(cand, cand)) continue
+          const overlapsResource = world.actors.some(
+            r => r.hp > 0 && (r.kind === 'sc2_mineral' || r.kind === 'sc2_geyser') &&
+              distance(r, cand) < D[r.kind].r + thR + 36,
+          )
+          if (!overlapsResource) return cand
+        }
       }
     }
     return undefined
@@ -873,7 +905,10 @@ export class Sc2MeleeAI {
     }
 
     // 6. Research Upgrades across Barracks Tech Lab, Engineering Bay, Armory, Ghost Academy, Fusion Core
-    this.tryResearchList(world, engine, team, readyBarracks, ['stimpack', 'combat_shield', 'concussive_shells'], ownedReady)
+    this.tryResearchList(world, engine, team, readyBarracks,
+      ['stimpack', 'combat_shield',
+        ...(world.rosterMode !== 'custom' || world.marauderKit !== 'anvil' ? ['concussive_shells'] : []),
+        ...(world.rosterMode === 'custom' ? ['marauder_mirror_armor'] : [])], ownedReady)
     this.tryResearchList(
       world, engine, team, ebays.filter(e => e.ready),
       ['infantry_weapons_1', 'infantry_armor_1', 'infantry_weapons_2', 'infantry_armor_2', 'infantry_weapons_3', 'infantry_armor_3', 'hisec_autotracking'],
@@ -1026,9 +1061,10 @@ export class Sc2MeleeAI {
       engine.issue({action: 'train', kind: 'sc2_overlord', ids: [home.id]}, team)
     }
 
-    // 2. Queens (up to 1 per base + 1 creep Queen, max 3)
+    // 2. Queens (up to 1 per base, plus 1 creep Queen once Roach Warren is down, max 3)
     const queens = own.filter(e => e.kind === 'sc2_queen')
-    const desiredQueens = Math.min(3, townHalls.length + 1)
+    const hasWarren = own.some(e => e.kind === 'sc2_roach_warren')
+    const desiredQueens = Math.min(3, townHalls.length + (hasWarren ? 1 : 0))
     if (ownedReady.has('sc2_spawning_pool') && queens.length < desiredQueens && pop + 2 <= cap && world.money[team] >= 150) {
       const idleHatch = townHalls.find(h => (h.factory?.jobs.length ?? 0) === 0 && !h.morphTarget)
       if (idleHatch) engine.issue({action: 'train', kind: 'sc2_queen', ids: [idleHatch.id]}, team)
@@ -1040,10 +1076,19 @@ export class Sc2MeleeAI {
       const spec = SC2_TERRAN_STATS[kind]
       if (world.money[team] < spec.cost || world.gas[team] < spec.gas) return false
       if (!sc2PrereqMet(spec.prereq, ownedReady)) return false
-      const plot = this.findBuildPlot(world, team, anchor, kind, drones[0], 310)
-      if (!plot) return false
-      engine.issue({action: 'build', kind, x: plot.x, y: plot.y, ids: [drones[0].id]}, team)
-      return true
+      const creepAnchors = [
+        anchor,
+        ...townHalls.filter(h => h.id !== anchor.id),
+        ...own.filter(t => t.kind === 'sc2_creep_tumor' && t.ready),
+      ]
+      for (const candAnchor of creepAnchors) {
+        const plot = this.findBuildPlot(world, team, candAnchor, kind, drones[0], 360)
+        if (plot) {
+          engine.issue({action: 'build', kind, x: plot.x, y: plot.y, ids: [drones[0].id]}, team)
+          return true
+        }
+      }
+      return false
     }
 
     if (!own.some(e => e.kind === 'sc2_spawning_pool')) {
@@ -1051,10 +1096,12 @@ export class Sc2MeleeAI {
     }
     if (ownedReady.has('sc2_spawning_pool')) {
       if (!own.some(e => e.kind === 'sc2_roach_warren') && t >= 22) buildZerg('sc2_roach_warren')
-      if (!own.some(e => e.kind === 'sc2_baneling_nest') && (t >= 46 || (counters.get('sc2_baneling') ?? 0) > 0)) {
-        buildZerg('sc2_baneling_nest')
+      if (own.some(e => e.kind === 'sc2_roach_warren')) {
+        if (!own.some(e => e.kind === 'sc2_baneling_nest') && (t >= 46 || (counters.get('sc2_baneling') ?? 0) > 0)) {
+          buildZerg('sc2_baneling_nest')
+        }
+        if (!own.some(e => e.kind === 'sc2_evolution_chamber') && t >= 62) buildZerg('sc2_evolution_chamber')
       }
-      if (!own.some(e => e.kind === 'sc2_evolution_chamber') && t >= 62) buildZerg('sc2_evolution_chamber')
 
       if ((this.enemyCloakDanger || this.enemyHasAir) && own.filter(e => e.kind === 'sc2_spore_crawler').length < townHalls.length) {
         const unprotected = townHalls.find(th => !own.some(sp => sp.kind === 'sc2_spore_crawler' && distance(sp, th) < 280))
@@ -1104,54 +1151,70 @@ export class Sc2MeleeAI {
       }
     }
 
-    // 4. Research Zerg Upgrades
-    this.tryResearchList(
-      world, engine, team, own.filter(e => e.kind === 'sc2_spawning_pool' && e.ready),
-      ['metabolic_boost', 'adrenal_glands'],
-      ownedReady,
-    )
-    this.tryResearchList(
-      world, engine, team, own.filter(e => e.kind === 'sc2_roach_warren' && e.ready),
-      ['glial_reconstitution'],
-      ownedReady,
-    )
-    this.tryResearchList(
-      world, engine, team, own.filter(e => e.kind === 'sc2_baneling_nest' && e.ready),
-      ['CentrificalHooks'],
-      ownedReady,
-    )
-    this.tryResearchList(
-      world, engine, team, own.filter(e => e.kind === 'sc2_hydralisk_den' && e.ready),
-      ['grooved_spines', 'muscular_augments'],
-      ownedReady,
-    )
-    this.tryResearchList(
-      world, engine, team, own.filter(e => e.kind === 'sc2_evolution_chamber' && e.ready),
-      ['zerg_missile_1', 'zerg_carapace_1', 'zerg_melee_1', 'zerg_missile_2', 'zerg_carapace_2', 'zerg_melee_2', 'zerg_missile_3', 'zerg_carapace_3'],
-      ownedReady,
-    )
-    this.tryResearchList(
-      world, engine, team, own.filter(e => (e.kind === 'sc2_spire' || e.kind === 'sc2_greater_spire') && e.ready),
-      ['zerg_flyer_attack_1', 'zerg_flyer_carapace_1', 'zerg_flyer_attack_2'],
-      ownedReady,
-    )
-    this.tryResearchList(
-      world, engine, team, own.filter(e => e.kind === 'sc2_ultralisk_cavern' && e.ready),
-      ['chitinous_plating'],
-      ownedReady,
-    )
-
-    // 5. Morph Zerg army from Larvae across all Hatcheries
-    if (pop < 196) {
+    // 4. Morph Zerg army from Larvae across all Hatcheries FIRST (before dumping gas into secondary upgrades!)
+    const underBaseAttack = Boolean(this.findBaseDefenseThreat(world, team, own))
+    let zergReserve = 0
+    if (!underBaseAttack) {
+      const wantWarren = ownedReady.has('sc2_spawning_pool') && !own.some(e => e.kind === 'sc2_roach_warren') && t >= 22
+      const wantLair = ownedReady.has('sc2_spawning_pool') && !hasLairOrMorph && t >= 48 && world.gas[team] >= 80
+      const allTH = own.filter(e => isTownHallKind(e.kind))
+      const wantExpand = allTH.length < (t >= SC2_AI_CONFIG.firstExpandSec ? 2 : 1) && !allTH.some(e => !e.ready)
+      const waveReadyArmy = own.filter(u => u.ready && military(u) && u.id !== this.scoutId).length
+      if ((wantWarren || wantLair) && world.money[team] < 150) zergReserve = 150
+      else if (wantExpand && waveReadyArmy >= 8 && world.money[team] < 300) zergReserve = 300
+    }
+    if (pop < 196 && world.money[team] > zergReserve) {
       for (const th of townHalls) {
-        if (pop + 2 > cap) break
-        const pick = this.pickZergUnit(world, team, own, ownedReady, counters, t)
+        if (pop + 2 > cap || world.money[team] <= zergReserve) break
+        const pick = this.pickZergUnit(world, team, own, ownedReady, counters, t, zergReserve)
         if (!pick) break
         const gasNeed = D[pick].gas ?? 0
-        if (world.money[team] >= D[pick].cost && world.gas[team] >= gasNeed) {
+        if (world.money[team] - zergReserve >= D[pick].cost && world.gas[team] >= gasNeed) {
           engine.issue({action: 'train', kind: pick, ids: [th.id]}, team)
         }
       }
+    }
+
+    // 5. Research Zerg Upgrades once active army threshold is healthy
+    const zergArmySize = own.filter(military).length
+    if (zergArmySize >= 6) {
+      this.tryResearchList(
+        world, engine, team, own.filter(e => e.kind === 'sc2_spawning_pool' && e.ready),
+        ['metabolic_boost', 'adrenal_glands'],
+        ownedReady,
+      )
+    }
+    if (zergArmySize >= 9) {
+      this.tryResearchList(
+        world, engine, team, own.filter(e => e.kind === 'sc2_roach_warren' && e.ready),
+        ['glial_reconstitution'],
+        ownedReady,
+      )
+      this.tryResearchList(
+        world, engine, team, own.filter(e => e.kind === 'sc2_baneling_nest' && e.ready),
+        ['CentrificalHooks'],
+        ownedReady,
+      )
+      this.tryResearchList(
+        world, engine, team, own.filter(e => e.kind === 'sc2_hydralisk_den' && e.ready),
+        ['grooved_spines', 'muscular_augments'],
+        ownedReady,
+      )
+      this.tryResearchList(
+        world, engine, team, own.filter(e => e.kind === 'sc2_evolution_chamber' && e.ready),
+        ['zerg_missile_1', 'zerg_carapace_1', 'zerg_melee_1', 'zerg_missile_2', 'zerg_carapace_2', 'zerg_melee_2', 'zerg_missile_3', 'zerg_carapace_3'],
+        ownedReady,
+      )
+      this.tryResearchList(
+        world, engine, team, own.filter(e => (e.kind === 'sc2_spire' || e.kind === 'sc2_greater_spire') && e.ready),
+        ['zerg_flyer_attack_1', 'zerg_flyer_carapace_1', 'zerg_flyer_attack_2'],
+        ownedReady,
+      )
+      this.tryResearchList(
+        world, engine, team, own.filter(e => e.kind === 'sc2_ultralisk_cavern' && e.ready),
+        ['chitinous_plating'],
+        ownedReady,
+      )
     }
 
     // 6. Field Morphs: Zergling -> Baneling, Roach -> Ravager, Hydralisk -> Lurker, Corruptor -> Brood Lord
@@ -1192,31 +1255,32 @@ export class Sc2MeleeAI {
     ownedReady: ReadonlySet<string>,
     counters: ReadonlyMap<Kind, number>,
     t: number,
+    reserveMinerals = 0,
   ): Kind | undefined {
     const gas = world.gas[team]
-    const money = world.money[team]
+    const money = Math.max(0, world.money[team] - reserveMinerals)
     const hasSpire = ownedReady.has('sc2_spire') || ownedReady.has('sc2_greater_spire')
 
-    if (ownedReady.has('sc2_hive') && own.filter(u => u.kind === 'sc2_viper').length < 2 && gas >= 200 && money >= 100) {
-      return 'sc2_viper'
+    if (ownedReady.has('sc2_hive') && own.filter(u => u.kind === 'sc2_viper').length < 2 && gas >= 200) {
+      return money >= 100 ? 'sc2_viper' : undefined
     }
-    if (ownedReady.has('sc2_ultralisk_cavern') && own.filter(u => u.kind === 'sc2_ultralisk').length < 3 && gas >= 200 && money >= 300) {
-      return 'sc2_ultralisk'
+    if (ownedReady.has('sc2_ultralisk_cavern') && own.filter(u => u.kind === 'sc2_ultralisk').length < 3 && gas >= 200) {
+      return money >= 300 ? 'sc2_ultralisk' : undefined
     }
-    if (ownedReady.has('sc2_infestation_pit') && own.filter(u => u.kind === 'sc2_infestor').length < 2 && gas >= 150 && money >= 100 && t % 4 === 0) {
-      return 'sc2_infestor'
+    if (ownedReady.has('sc2_infestation_pit') && own.filter(u => u.kind === 'sc2_infestor').length < 2 && gas >= 150 && t % 4 === 0) {
+      return money >= 100 ? 'sc2_infestor' : undefined
     }
-    if (hasSpire && ((counters.get('sc2_corruptor') ?? 0) > 0 || (this.enemyHasAir && t % 2 === 0)) && gas >= 100 && money >= 150) {
-      return 'sc2_corruptor'
+    if (hasSpire && ((counters.get('sc2_corruptor') ?? 0) > 0 || (this.enemyHasAir && t % 2 === 0)) && gas >= 100) {
+      return money >= 150 ? 'sc2_corruptor' : undefined
     }
-    if (hasSpire && ((counters.get('sc2_mutalisk') ?? 0) > 0 || (t % 5 === 0 && own.filter(u => u.kind === 'sc2_mutalisk').length < 5)) && gas >= 100 && money >= 100) {
-      return 'sc2_mutalisk'
+    if (hasSpire && ((counters.get('sc2_mutalisk') ?? 0) > 0 || (t % 5 === 0 && own.filter(u => u.kind === 'sc2_mutalisk').length < 5)) && gas >= 100) {
+      return money >= 100 ? 'sc2_mutalisk' : undefined
     }
-    if (ownedReady.has('sc2_hydralisk_den') && gas >= 50 && money >= 100 && (t % 2 === 0 || this.enemyHasAir || (counters.get('sc2_hydralisk') ?? 0) > 0)) {
-      return 'sc2_hydralisk'
+    if (ownedReady.has('sc2_hydralisk_den') && gas >= 50 && (t % 2 === 0 || this.enemyHasAir || (counters.get('sc2_hydralisk') ?? 0) > 0)) {
+      return money >= 100 ? 'sc2_hydralisk' : undefined
     }
-    if (ownedReady.has('sc2_roach_warren') && gas >= 25 && money >= 75 && (t % 3 !== 0 || (counters.get('sc2_roach') ?? 0) > 0)) {
-      return 'sc2_roach'
+    if (ownedReady.has('sc2_roach_warren') && gas >= 25 && (t % 3 !== 0 || (counters.get('sc2_roach') ?? 0) > 0)) {
+      return money >= 75 ? 'sc2_roach' : undefined
     }
     if (ownedReady.has('sc2_spawning_pool') && money >= 50) {
       return 'sc2_zergling'
@@ -1253,9 +1317,18 @@ export class Sc2MeleeAI {
       (pop >= cap - supplyBuffer || pylons.length < 2 || !!unpoweredBase) &&
       cap < 200 && pylonsBuilding < (t > 130 ? 2 : 1) && world.money[team] >= 100 && probes[0]
     ) {
-      const anchor = unpoweredBase ?? home
-      const plot = this.findBuildPlot(world, team, anchor, 'sc2_pylon', probes[0], 340)
-      if (plot) engine.issue({action: 'build', kind: 'sc2_pylon', x: plot.x, y: plot.y, ids: [probes[0].id]}, team)
+      const pylonAnchors = [
+        ...(unpoweredBase ? [unpoweredBase] : []),
+        ...townHalls,
+        ...readyPylons,
+      ]
+      for (const anchor of pylonAnchors) {
+        const plot = this.findBuildPlot(world, team, anchor, 'sc2_pylon', probes[0], 420)
+        if (plot) {
+          engine.issue({action: 'build', kind: 'sc2_pylon', x: plot.x, y: plot.y, ids: [probes[0].id]}, team)
+          break
+        }
+      }
     }
 
     // Helper: find powered plot around any ready Pylon; if all Pylons are full, drop a new Pylon!
@@ -1272,8 +1345,13 @@ export class Sc2MeleeAI {
         }
       }
       if (pylonsBuilding === 0 && world.money[team] >= 100) {
-        const pyPlot = this.findBuildPlot(world, team, townHalls[townHalls.length - 1], 'sc2_pylon', probes[0], 360)
-        if (pyPlot) engine.issue({action: 'build', kind: 'sc2_pylon', x: pyPlot.x, y: pyPlot.y, ids: [probes[0].id]}, team)
+        for (const anchor of [...townHalls.slice().reverse(), ...readyPylons]) {
+          const pyPlot = this.findBuildPlot(world, team, anchor, 'sc2_pylon', probes[0], 420)
+          if (pyPlot) {
+            engine.issue({action: 'build', kind: 'sc2_pylon', x: pyPlot.x, y: pyPlot.y, ids: [probes[0].id]}, team)
+            break
+          }
+        }
       }
       return false
     }
@@ -1547,11 +1625,17 @@ export class Sc2MeleeAI {
     // 1. DEFEND STATE: immediate response to enemies attacking our bases / workers
     const threat = this.findBaseDefenseThreat(world, team, own)
     if (threat) {
-      const homeDefenders = army.filter(u => !this.attackSquad.has(u.id) || this.waveState !== 'attack')
-      const defenderPower = homeDefenders.reduce((s, u) => s + unitCombatValue(u), 0)
+      const nearbyQueens = own.filter(
+        u => u.ready && u.kind === 'sc2_queen' && distance(u, threat.pos) <= 460,
+      )
+      const homeDefenders = [
+        ...army.filter(u => !this.attackSquad.has(u.id) || this.waveState !== 'attack'),
+        ...nearbyQueens,
+      ]
+      const defenderPower = homeDefenders.reduce((s, u) => s + Math.max(90, unitCombatValue(u)), 0)
       const respondents = (defenderPower >= threat.strength * 0.85 && homeDefenders.length > 0)
         ? homeDefenders
-        : army // Major base assault -> recall entire army to defend!
+        : [...army, ...nearbyQueens] // Major base assault -> recall entire army to defend!
 
       const toOrder = respondents.filter(u => !this.isUnitPinnedOrBusyFighting(u) && !isPureEscortKind(u.kind))
       if (toOrder.length > 0) {

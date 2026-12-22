@@ -14,7 +14,7 @@ src/presentation/ui/
 │   ├── v19-foundry.ts              # 复用 `assets/hud/19/plate.png` 六套模具实时冲压铸铁框、按键、警示斜纹与战术光标
 │   ├── v19-art.ts                  # 原创 V19 机库远景、战役立绘与阵营/胜利铸铁浮雕徽章（`assets/ui/v19/`）
 │   ├── chrome.css                  # V19 铸铁九宫格机壳、Die-3 冲压机械键、八角磷光绿 CRT 屏与顶部液压导轨样式
-│   ├── top-bar.ts                  # V19 顶部铸铁子页面导航栏组件（用于战役与对战大厅返回主页及切换）
+│   ├── top-bar.ts                  # 对战大厅顶栏与共用图形，战役页在同一套导轨中内嵌三族切换
 │   └── guide-modal.ts              # 战地指挥手册铸铁 CRT 全局弹窗
 └── pages/                          # 每个页面独立一套文件（控制器 + 视图 + 专属 CSS + 专属子模块）
     ├── main-menu/                  # 主菜单页（左上角水平中心对齐 Logo 与统一主菜单 + 右侧半透融合 2D 角色大卡按钮 + 全幅三维半岛交火）
@@ -25,25 +25,57 @@ src/presentation/ui/
     │       ├── scene-host.ts       # MainMenuSceneHost 双画布宿主与生命周期控制
     │       └── packs/
     │           └── faultline-03-diorama.js  # 原版 Firebat-Field-v2 / Environment-03 原生 WebGL2+2D FX 按需包
-    ├── campaign/                   # 战役选择页（三座立式铸铁装甲舱 + 内嵌绿光 CRT 锁定屏）
+    ├── campaign/                   # 战役选择 02，三族舱门、实时近景和任务简报
     │   ├── index.ts
+    │   ├── controller.mjs          # 输入、选族、纯画面、简报与页面时钟
+    │   ├── scene/                  # 舱门、三维近景、飞船编队与环境动效
+    │   ├── sound.mjs              # 开合音效，服从全局静音
     │   ├── view.ts
     │   ├── data.ts
     │   └── style.css
-    ├── versus-lobby/               # 对战选族与地图大厅页（中央无遮挡 3D 高模双英雄机库驻场 + 左侧阵营/启动柱 + 右侧八角磷光雷达台）
+    ├── versus-lobby/               # 05 三族指挥空间、常驻地图与右侧席位
     │   ├── index.ts
     │   ├── view.ts
     │   ├── map-presets.ts
-    │   ├── map-preview.ts          # 军用橄榄绿 CRT 磷光等高线雷达预览
+    │   ├── map-browser.ts          # 地图档案库与地图包
+    │   ├── map-console.mjs         # 常驻雷达、放大预览与拖动
+    │   ├── tactical.mjs            # 地形等高线、资源与起点预排
+    │   ├── lineup.ts, seats.ts     # 本地名单和席位编辑
+    │   ├── hangar-view.ts          # 局外视口与旋转
+    │   ├── foundry.mjs             # 大厅局部三族铸件
     │   └── style.css
     └── battle-hud/                 # 局内战斗 HUD 页（托管 #hud 显隐与 V19 铸铁暂停/CRT 分格磷光战绩结算终端）
         ├── index.ts
         └── style.css
 ```
 
+## 战役选择 02
+
+从根入口主菜单进入「战役模式」。点击舱门、顶栏、左右键或横滑切换三族。H 收起界面，点击画面或再按 H 返回。Esc 依次退出纯画面、简报和战役页。选择写入 `campaignRace`，不改变对战阵营。「开始战役」目前只进入任务简报。任务取材于灰潮大桥的三方故事，未接入关卡或存档。
+
+页面复用 V19 图集、徽记、顶栏样式和 UIManager 的帧循环。三张背景绘景在 `assets/ui/campaign/02/`。机枪兵、刺蛇和高阶圣堂武士的近景使用 `assets/placeholder-sc2/campaign/`，以 `presentation/sc2/packs/portrait-*.js` 按需载入。运输机复用 `model-medivac.js`。这四套模型均为制作人指定的本地开发占位素材，标记为 `PLACEHOLDER_SC2`，公开发行前需替换。退出时取消页面监听并释放三维场景。载入三维资源失败时显示提示并退回项目立绘。
+
+2026-12-22 制作人认可独立样片后接入，并依据截图将机枪兵在画面中的尺寸缩至约 75%，移向右下，朝画面左侧多转约 28°。另外两族沿用样片构图。前台随浏览器帧循环刷新，隐藏时暂停。转场按原像素密度缓存分段门叶和光边，旧画面留帧，单次只实时绘制一个种族。空闲时分帧准备其余角色的贴图和材质。
+
+## 对战大厅 05
+
+制作人选定 05 样片。根入口进入「对战」后，左侧选择自己的种族，中间查看地图，右侧选择 1V1 至 4V4。顶栏保留主页、战役、对战和设置。「双单位机库」可以查看原来的六个驻场单位。按 1、2、3 换族，R 重播，H 进入纯画面，G 打开地图库，M 切换声音，F 全屏。Esc 优先退出当前编辑、预演或大图。
+
+「新增玩家」在本机填写名称、选择种族。优先使用空位或预留席，必要时扩至下一档人数，每方最多四席。切回小队时暂存额外席位。各档分别记录地图，点位不足时优先从已就绪的布局里匹配。手工导入的文件由玩家决定是否替换。点击地图可放大、缩放及拖动。档案库保留分类、搜索、点位筛选、扩展包下载与 SCM、SCX、JSON 导入。
+
+**开局边界。** 默认 1V1 对电脑时，「开始游戏」走原有的对局流程。可切换人族编制、中英语音和电脑种族，含随机。标准对战可选引擎现有的均衡、强攻、运营和战术策略，训练编制沿用默认电脑逻辑。多人、预留和具名玩家只用于本地排阵和出战预演。名称不会发出邀请，预演难度和起点编号不会写入模拟。
+
+[三族指挥空间](../stage/command-room/index.mjs)沿用机库与战场交接的渲染器，按实际展示区域计算投影。展示角色使用 SC2 剧情版火蝠 `sm_firebat`、剧情版刺蛇 `smx1_hydralisk` 和战场版高阶圣堂武士 `high_templar`，另有运输机和[室内绘景](../../../assets/ui/versus/05/)。临时模型与动作沿用 `PLACEHOLDER_SC2` 标记。大厅展示与实际参战编制、战役头像和双单位机库独立。
+
+人族采用制作人选定的火蝠 PBR 样片。模型保留原有骨骼，混合 `Stand` 与 `Stand_01`，继续使用大厅的升降台入场和拖动旋转。见[模型、顶点遮蔽与导出](../../../tools/art/lobby-firebat/README.md)、[机舱反射与装甲细纹](../../../tools/art/lobby-optics/README.md)及[火蝠材质](../stage/command-room/firebat.mjs)。工作灯投影、地板反射和景深使用现有场景与同一次画面合成，人族以外不启用这套灯光和景深。独立样片的并排对照、选人和镜头工具不进入游戏。
+
+大厅使用[预制的三族控件](../../../tools/art/lobby-skins/README.md)和[预制地板贴图](../../../tools/art/lobby-deck/README.md)，保留等比边框与固定底纹。进入后按实际灯光与裁剪设置[分帧准备程序和大贴图](../stage/command-room/prewarm.mjs)。五秒内连续换族复用一张转场画面，尺寸变化或离开页面时释放。对战页仍预取对局资源包，重型战场装配和 HUD 制作留给主菜单和正式开局加载。
+
+2026-12-22 制作人授权在根入口专项复测这两页。M4 Pro 本机 Chrome 的 1080p 和 1440×900 双倍像素采样中，两页静置绘制均约 60 帧。首次进入仍需加载，测试未覆盖开局等待、实战或其他设备。
+
 ## 视觉母体与按需加载规则
 
 1. **V19 重工铸铁母体统一**：局外主菜单、战役、对战大厅与局内暂停/战绩结算终端全部与局内指挥台共用 `assets/hud/19/plate.png` 六套铸铁模具、黑黄警示条与八角磷光绿 CRT 玻璃罩（零 `PLACEHOLDER_SC2` 临时 UI 贴图依赖）。
 2. **按需加载与样式隔离**：`build.mjs` 自动扫描 `src/presentation/ui/pages/*/index.ts` 与 `src/presentation/ui/**/*.css` 生成按需模块清单（`LAZY`）；`UIManager` 切换页面时自动禁用非当前页面的样式表。
-3. **三维背景与机库高模驻场**：主菜单半岛交火场景仅在 `main-menu` 挂载时运行；对战大厅的实时 3D 双英雄机库舞台（`src/presentation/stage/lobby-hangar.mjs` + `src/presentation/stage/lobby-hangar-deck.mjs`）共享 `Stage.renderer`，将《星际争霸 II》六套剧情高模（`sm_armoryviking` 维京双足陆战机甲 + `smx3_nova` 幽灵特工诺娃、`smx1_hydralisk` + `smx1_roach`、`smx2_zealot` + `smx2_fenix`，均标注 `PLACEHOLDER_SC2`，由 `tools/sc2/build_storymode_ui_packs.py` 离线转换并校准为项目重工旧化 PBR 材质与原厂待机动作循环）置于实体三维穿孔钢格栅旋转检修转盘与铸铁围栏甲板上，采用与远景峡谷龙门吊探照灯及熔炉方向一致的后上方逆光照明（向前投射软阴影）+ 体积峡谷烟雾，并通过与局内 `EnvironmentComposite` 同源的 `Environment-03.3 filmFrag` 深度合成管线（12-tap 线性深度 SSAO、潮湿拉丝钢甲板反射、克制高光泛光、金属接缝微反差与冷灰暗部抬升）统一影调；两侧铸铁操控柱对称收边，中央走廊零 UI 遮挡。
+3. **三维背景与机库高模驻场**：主菜单半岛交火场景仅在 `main-menu` 挂载时运行；对战大厅中可切换的原版 3D 双英雄机库舞台（`src/presentation/stage/lobby-hangar.mjs` + `src/presentation/stage/lobby-hangar-deck.mjs`）共享 `Stage.renderer`，将《星际争霸 II》六套剧情高模（`sm_armoryviking` 维京双足陆战机甲 + `smx3_nova` 幽灵特工诺娃、`smx1_hydralisk` + `smx1_roach`、`smx2_zealot` + `smx2_fenix`，均标注 `PLACEHOLDER_SC2`，由 `tools/sc2/build_storymode_ui_packs.py` 离线转换并校准为项目重工旧化 PBR 材质与原厂待机动作循环）置于实体三维穿孔钢格栅旋转检修转盘与铸铁围栏甲板上，采用与远景峡谷龙门吊探照灯及熔炉方向一致的后上方逆光照明（向前投射软阴影）+ 体积峡谷烟雾，并通过与局内 `EnvironmentComposite` 同源的 `Environment-03.3 filmFrag` 深度合成管线（12-tap 线性深度 SSAO、潮湿拉丝钢甲板反射、克制高光泛光、金属接缝微反差与冷灰暗部抬升）统一影调；两侧铸铁操控柱对称收边，中央走廊零 UI 遮挡。
 4. **主菜单随机天气与联动配乐**：每次打开或从战局返回 `main-menu` 时自动随机切换五种战场天气（可通过 `?menuWeather=clear|rain|snow|wind|sand` 锁定调试），由 `src/platform/bgm.ts` 按需加载与当前天气一一对应的单曲懒加载包（`bgm-clear`《拓荒星穹》、`bgm-rain`《雷霆战云》、`bgm-snow`《凛冬孤军》、`bgm-wind`《疾风铁骑》、`bgm-sand`《荒漠游骑》，标注 `PLACEHOLDER_SC1` / `PLACEHOLDER_SC2`）；手动切换天气或点击顶部磷光 CRT 的 `♪` 曲目键随机换天时自动平滑交叉淡化，进入对局（`battle`）时平滑淡出停播。

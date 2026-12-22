@@ -6,7 +6,7 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
 import {Forefeet,prepareForefeet} from './forefoot.mjs'
 import sculpt from '../../../../assets/units/marine/12/Marine-12-B2.glb'
-import profile from '../../../../assets/units/marine/12/Marine-12-B2-Motion.json' with {type:'json'}
+import {profile} from './b2-motion.mjs'
 
 const sockets={BoneSpine02:'Chassis',BoneHead:'Helmet',BoneArmR:'Shoulder_R',BoneArmL:'Shoulder_L',Ref_Weapon:'Muzzle'}
 const actions={Stand:'Idle',Walk:'Walk',Attack:'Basic',Death:'Fall'}

@@ -1,6 +1,6 @@
 // PLACEHOLDER_SC2: Auto-generated HD WebP texture pack for progressive mip-streaming
-import t0 from '../../../../assets/placeholder-sc2/terran/models/shared-tex/de1f5e3ca9660af1.webp'
+import t0 from '../../../../assets/placeholder-sc2/terran/models/shared-tex/eece6b44db42b15e.webp'
 const sharedTextures: Record<string, string> = {
-  'shared-tex/de1f5e3ca9660af1.webp': t0,
+  'shared-tex/eece6b44db42b15e.webp': t0,
 }
 export default sharedTextures

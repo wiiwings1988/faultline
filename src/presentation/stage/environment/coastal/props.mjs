@@ -33,6 +33,7 @@ export function addBasePads(root,mats){
   const p=coastalToWorld(site.x,site.y),pad=mesh(root,geo,mat,p.x,0,p.y)
   pad.name='coastal.original-03-3-landing-apron-'+site.id;pad.castShadow=false
  }
+ return mat
 }
 export function addCrossings(root,mats){
  const bridge=coastalTerrain.bridge,origin=coastalToWorld(bridge.x,bridge.y),p={x:origin.x+72,y:origin.y},w=bridge.w*W/1000-144,d=bridge.h*H/800
@@ -83,14 +84,17 @@ export function addIndustrialDecor(root,mats,rockHeightAt=(x,z)=>0){
  // Footings stay inside the public blocked disks; no hidden ground footprint.
  for(const index of [0,1,2,3]){
   const rock=map.rocks[index];if(!rock)continue
+  const first=decor.children.length
   const x=rock.x,z=rock.y,base=rockHeightAt(x,z),h=base+44+index*9
   box(decor,mats.steel,x,base+6,z,20,12,18)
   for(const s of [-1,1])rod(decor,mats.ochre,[x+s*9,base+6,z-8],[x+s*6,h,z+3],1.4)
   rod(decor,mats.steel,[x-6,h,z+3],[x+6,h,z+3],1.2)
   const lamp=mesh(decor,new T.CylinderGeometry(4.2,5,10,8),new T.MeshStandardMaterial({color:0xc9984d,emissive:0xff8c24,emissiveIntensity:1.2}),x,h+2,z+3);lamp.castShadow=false
+  for(let i=first;i<decor.children.length;i++)decor.children[i].userData.rockAnchor=rock
  }
  for(const [i,sign]of [[2,-1],[3,1]]){
   const rock=map.rocks[i];if(!rock)continue
+  const first=decor.children.length
   const x=rock.x,z=rock.y,base=rockHeightAt(x,z)
   for(const s of [-1,1])rod(decor,mats.steel,[x+s*7,base,z-6],[x+s*7,base+6,z-6],2)
   box(decor,mats.ochre,x,base+21,z,21,38,23)
@@ -98,6 +102,7 @@ export function addIndustrialDecor(root,mats,rockHeightAt=(x,z)=>0){
   rod(decor,mats.steel,[x,base+41,z],[x+sign*89,base+80,z+25],1)
   rod(decor,mats.steel,[x+sign*89,base+80,z+25],[x+sign*89,base+23,z+25],.7)
   mesh(decor,new T.TorusGeometry(5,.7,5,14),mats.ochre,x+sign*89,base+21,z+25)
+  for(let k=first;k<decor.children.length;k++)decor.children[k].userData.rockAnchor=rock
  }
  const outlet=coastalTerrain.outlet,q=coastalToWorld(outlet.x,outlet.y)
  // Utility mains run along rejected channel walls, below the playable ledge.

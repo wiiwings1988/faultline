@@ -38,6 +38,24 @@ function profile(mesh) {
       if (d > best[j]) { best[j] = d; ids[j] = i }
     }
   }
+  // A folded silhouette cannot predict which corner of the extended
+  // launchers will be highest. Keep the eight extrema per moving part,
+  // without skinning the four complete meshes for every health bar.
+  if (mesh.userData.podProfile) {
+    const parts = mesh.skeleton.bones.map(b=>/^(Pod|Lid)[RL]$/.test(b.name)
+      ? Array.from({length:8},()=>({value:-Infinity,index:-1})) : null)
+    for(let i=0;i<position.count;i++){
+      const corners=parts[skinIndex.getX(i)]
+      if(!corners)continue
+      const x=position.getX(i),y=position.getY(i),z=position.getZ(i)
+      for(let k=0;k<8;k++){
+        const value=(k&1?x:-x)+(k&2?y:-y)+(k&4?z:-z)
+        if(value>corners[k].value){corners[k].index=i;corners[k].value=value}
+      }
+    }
+    for (const corners of parts) if(corners)
+      for (const corner of corners) if(corner.index>=0) ids.push(corner.index)
+  }
   const indices = [...new Set(ids)]
   profiles.set(geometry, indices)
   return indices

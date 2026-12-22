@@ -1,55 +1,40 @@
-import type {RaceId, UIPage, UIPageContext} from '../../types.ts'
+import type {UIPage, UIPageContext} from '../../types.ts'
 import {renderCampaignView} from './view.ts'
+import {attachCampaign} from './controller.mjs'
 
 export class CampaignPage implements UIPage {
   readonly id = 'campaign' as const
-  private container?: HTMLElement
-  private ctx?: UIPageContext
-  private abort?: AbortController
+  private panel?: ReturnType<typeof attachCampaign>
 
   mount(container: HTMLElement, ctx: UIPageContext): void {
-    this.container = container
-    this.ctx = ctx
-    this.render()
-    this.bindEvents()
+    this.unmount()
+    container.innerHTML = renderCampaignView()
+    this.panel = attachCampaign(container.querySelector<HTMLElement>('.campaign-screen')!, ctx)
   }
 
   onStateChange(ctx: UIPageContext): void {
-    this.ctx = ctx
-    this.render()
+    this.panel?.sync(ctx)
+  }
+
+  whenSceneReady(): Promise<void> {
+    return this.panel?.ready ?? Promise.resolve()
+  }
+
+  tick(now: number): void {
+    this.panel?.tick(now)
+  }
+
+  resize(): void {
+    this.panel?.resize()
   }
 
   unmount(): void {
-    this.abort?.abort()
-    this.abort = undefined
-    this.container?.replaceChildren()
-    this.container = undefined
+    this.panel?.dispose()
+    this.panel = undefined
   }
 
   dispose(): void {
     this.unmount()
-  }
-
-  private render(): void {
-    if (!this.container || !this.ctx) return
-    this.container.innerHTML = renderCampaignView(this.ctx)
-  }
-
-  private bindEvents(): void {
-    this.abort?.abort()
-    this.abort = new AbortController()
-    const root = this.container
-    if (!root) return
-
-    root.addEventListener('click', e => {
-      const btn = (e.target as Element).closest<HTMLButtonElement>('[data-campaign-race]')
-      if (!btn || !this.ctx) return
-      const next = btn.dataset.campaignRace as RaceId
-      if (next && next !== this.ctx.state.campaignRace) {
-        this.ctx.services.playSound('click')
-        this.ctx.patchState({campaignRace: next})
-      }
-    }, {signal: this.abort.signal})
   }
 }
 

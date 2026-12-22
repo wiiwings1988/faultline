@@ -9,6 +9,7 @@ import {sc2AttackActorForWeapon, sc2DataActorForKind, sc2DataUnitForKind} from '
 import {RENDER_ORDER} from '../render-order.mjs'
 import {MARINE_BURST_PULSES, MARINE_CLIP_FASTER} from '../models/marine/flash.mjs'
 import {SC2_MODEL_PACKS} from './manifest.ts'
+import {AdjacencyFlight} from './adjacency-flight.mjs'
 
 export function isBiologicalKind(kind) {
   const dataUnit = sc2DataUnitForKind(kind)
@@ -90,6 +91,9 @@ const PRIORITY_VFX_TEX_KEYS = [
 const HD_FLIPBOOK_PACK_MODULES = [
   'presentation/effects/packs/flipbooks-explosion-01.js',
   'presentation/effects/packs/flipbooks-flame-01.js',
+  'presentation/effects/packs/flipbooks-singles-01.js',
+  'presentation/effects/packs/flipbooks-glows-01.js',
+  'presentation/effects/packs/flipbooks-wisps-01.js',
   'presentation/effects/packs/flipbooks-bio-01.js',
   'presentation/effects/packs/flipbooks-plasma-01.js',
 ]
@@ -291,12 +295,19 @@ function makeRng(seed, time) {
   return () => ((state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296)
 }
 
+function releaseMissile(m) {
+  m.root.removeFromParent()
+  m.pod?.fold?.dispose()
+  for (const mt of m.matsToDispose ?? []) mt.dispose()
+}
+
 export class Sc2VfxRuntime {
   #loader
   #modelFactory
   #crispVfx = null
   #loading = false
   #ready = false
+  #loadPromise = null
   #textures = {}
   #hdOverrideKeys = new Set()
   #hdGridSpecs = {}
@@ -371,91 +382,191 @@ export class Sc2VfxRuntime {
     return true
   }
 
+  #flipbooksLoaded = new Set()
+  #deferLoad = false
+
+  setDeferLoad(defer) {
+    this.#deferLoad = Boolean(defer)
+  }
+
   get ready() {
     return this.#ready
   }
 
-  ensureLoaded() {
-    if (this.#ready || this.#loading || !this.#loader) return
-    this.#loading = true
-    this.#loader.loadModule('presentation/sc2/packs/building-death-vfx.js').then(mod => {
-      this.#buildingDeaths = mod?.SC2_BUILDING_DEATH_TIMELINES ?? mod?.default ?? null
-    }).catch(() => {})
+  hasPendingGpuPrewarm() {
+    return (this.#ready && !this.#shadersPrewarmed) || this.#gpuTexQueue.length > 0
+  }
 
-    for (const packPath of HD_FLIPBOOK_PACK_MODULES) {
-      this.#loader.loadModule(packPath).then(mod => {
+  #loadTexAsync(url, onTex) {
+    return new Promise(resolve => {
+      const tex = this.#texLoader.load(
+        url,
+        loaded => {
+          onTex?.(loaded)
+          resolve(loaded)
+        },
+        undefined,
+        () => resolve(null),
+      )
+      onTex?.(tex, true)
+    })
+  }
+
+  /** Stream 4K combat flipbook sheets & 3D missiles post-reveal (skipping Zerg/Protoss 24 MB packs when absent). */
+  ensureCombatFlipbooks(races = null) {
+    if (!this.#loader) return Promise.resolve()
+    const raceSet = Array.isArray(races) && races.length ? new Set(races) : null
+    const wanted = HD_FLIPBOOK_PACK_MODULES.filter(p => {
+      if (this.#flipbooksLoaded.has(p)) return false
+      if (raceSet && p.includes('flipbooks-bio-') && !raceSet.has('zerg')) return false
+      if (raceSet && p.includes('flipbooks-plasma-') && !raceSet.has('protoss')) return false
+      return true
+    })
+    const isBitmapLike = val =>
+      Boolean(val && typeof val === 'object' && typeof val.close === 'function' && 'width' in val)
+
+    const hdJobs = wanted.map(packPath => {
+      this.#flipbooksLoaded.add(packPath)
+      return this.#loader.loadModule(packPath).then(async mod => {
         const hd = mod?.default ?? Object.values(mod ?? {}).find(v => v?.textures)
         if (!hd?.textures) return
+        const texDecodes = []
         for (const [key, entry] of Object.entries(hd.textures)) {
-          const url = typeof entry === 'string' ? entry : entry?.url
-          if (!url) continue
+          const directBmp = entry && typeof entry === 'object' && isBitmapLike(entry.bitmap) ? entry.bitmap : null
+          const url = directBmp ? null : (typeof entry === 'string' ? entry : entry?.url)
+          if (!directBmp && !url) continue
           this.#hdOverrideKeys.add(key)
           if (entry?.cols && entry?.rows) {
             this.#hdGridSpecs[key] = {cols: entry.cols | 0, rows: entry.rows | 0}
           }
           const prevTex = this.#textures[key]
-          const tex = this.#texLoader.load(url, loaded => {
-            if (!entry?.prewarm || this.#gpuUploaded.has(loaded) || this.#gpuQueued.has(loaded)) return
-            this.#gpuQueued.add(loaded)
-            this.#gpuTexQueue.unshift(loaded)
-          })
-          tex.colorSpace = T.SRGBColorSpace
-          tex.anisotropy = 4
-          tex.userData.premultipliedHd = true
-          this.#textures[key] = tex
-          if (prevTex && prevTex !== tex) prevTex.dispose()
-          for (const qk of Object.keys(this.#quadrants)) {
-            if (qk === key || qk.startsWith(`${key}:`)) delete this.#quadrants[qk]
-          }
-          if (entry?.cols && entry?.rows) {
-            const fresh = this.getFrames(key, entry.cols, entry.rows)
-            if (fresh?.length) {
-              for (const p of this.#particles) {
-                if (p.frames?.[0]?.key === key) p.frames = fresh
+          const installHdTex = (tex, initial) => {
+            if (initial) {
+              tex.colorSpace = T.SRGBColorSpace
+              tex.anisotropy = 4
+              tex.userData.premultipliedHd = entry?.premultiplied !== false
+              this.#textures[key] = tex
+              if (prevTex && prevTex !== tex) prevTex.dispose()
+              for (const qk of Object.keys(this.#quadrants)) {
+                if (qk === key || qk.startsWith(`${key}:`)) delete this.#quadrants[qk]
               }
+              if (entry?.cols && entry?.rows) {
+                const fresh = this.getFrames(key, entry.cols, entry.rows)
+                if (fresh?.length) {
+                  for (const p of this.#particles) {
+                    if (p.frames?.[0]?.key === key) p.frames = fresh
+                  }
+                }
+              }
+              return
             }
+            if (!entry?.prewarm || this.#gpuUploaded.has(tex) || this.#gpuQueued.has(tex)) return
+            this.#gpuQueued.add(tex)
+            this.#gpuTexQueue.unshift(tex)
+          }
+          if (directBmp) {
+            const tex = new T.Texture(directBmp)
+            tex.flipY = false
+            tex.needsUpdate = true
+            installHdTex(tex, true)
+            installHdTex(tex, false)
+          } else {
+            texDecodes.push(this.#loadTexAsync(url, installHdTex))
           }
         }
-      }).catch(() => {})
-    }
-
-    this.#loader.loadModule('presentation/sc2/packs/vfx-terran.js').then(mod => {
-      const pack = mod?.default ?? mod
-      if (!pack?.textures) return
-      this.#emitters = pack.emitters ?? {}
-      const prioritySet = new Set(PRIORITY_VFX_TEX_KEYS)
-      for (const [key, url] of Object.entries(pack.textures)) {
-        if (this.#hdOverrideKeys.has(key)) continue
-        const tex = this.#texLoader.load(url, loaded => {
-          if (this.#gpuUploaded.has(loaded)) return
-          if (prioritySet.has(key)) this.#gpuTexQueue.unshift(loaded)
-          else this.#gpuTexQueue.push(loaded)
-        })
-        tex.colorSpace = T.SRGBColorSpace
-        this.#textures[key] = tex
-      }
-      // Pre-slice common atlases (zero-cost UV sub-rect descriptors)
-      this.getFrames('sparks4', 2, 2)
-      this.getFrames('bloodsquirtrandom_r1', 2, 2)
-      this.getFrames('flame3_r1', 2, 2)
-      this.getFrames('explosiona1_orange', 8, 8)
-      this.getFrames('fireboom1', 8, 8)
-      this.getFrames('blueboom1', 8, 8)
-      this.#ready = true
-    }).catch(() => {
-      this.#loading = false
+        if (texDecodes.length) await Promise.allSettled(texDecodes)
+      }).catch(() => {
+        this.#flipbooksLoaded.delete(packPath)
+      })
     })
 
-    // Prewarm common 3D missile GLBs asynchronously
     if (this.#modelFactory) {
       for (const mk of [
         'missile_marauder', 'missile_banshee', 'missile_viking', 'missile_thor_aa', 'missile_cyclone',
         'missile_hydralisk', 'missile_mutalisk', 'missile_ravager', 'missile_adept',
         'marine_attack_launch', 'tank_attack_launch',
       ]) {
-        if (SC2_MODEL_PACKS[mk]) this.#modelFactory.loadGltf(mk).catch(() => {})
+        if (SC2_MODEL_PACKS[mk]) this.#modelFactory.loadGltf(mk, 'idle').catch(() => null)
       }
     }
+    return Promise.allSettled(hdJobs).then(() => {})
+  }
+
+  ensureLoaded() {
+    if (this.#ready) return Promise.resolve()
+    if (this.#deferLoad) return Promise.resolve()
+    if (this.#loadPromise) return this.#loadPromise
+    if (!this.#loader) return Promise.resolve()
+    this.#loading = true
+
+    const isBitmapLike = val =>
+      Boolean(val && typeof val === 'object' && typeof val.close === 'function' && 'width' in val)
+
+    const jobs = []
+
+    jobs.push(
+      this.#loader.loadModule('presentation/sc2/packs/building-death-vfx.js').then(mod => {
+        this.#buildingDeaths = mod?.SC2_BUILDING_DEATH_TIMELINES ?? mod?.default ?? null
+      }).catch(() => {}),
+    )
+
+    jobs.push(
+      this.#loader.loadModule('presentation/sc2/packs/vfx-terran.js').then(async mod => {
+        const pack = mod?.default ?? mod
+        if (!pack?.textures) return
+        this.#emitters = pack.emitters ?? {}
+        const prioritySet = new Set(PRIORITY_VFX_TEX_KEYS)
+        const texDecodes = []
+        for (const [key, val] of Object.entries(pack.textures)) {
+          if (this.#hdOverrideKeys.has(key)) {
+            if (isBitmapLike(val)) {
+              try { val.close() } catch { /* ignore */ }
+            }
+            continue
+          }
+          if (isBitmapLike(val)) {
+            const tex = new T.Texture(val)
+            tex.flipY = false
+            tex.colorSpace = T.SRGBColorSpace
+            tex.needsUpdate = true
+            this.#textures[key] = tex
+            if (!this.#gpuUploaded.has(tex)) {
+              if (prioritySet.has(key)) this.#gpuTexQueue.unshift(tex)
+              else this.#gpuTexQueue.push(tex)
+            }
+            continue
+          }
+          if (typeof val !== 'string') continue
+          texDecodes.push(
+            this.#loadTexAsync(val, (tex, initial) => {
+              if (initial) {
+                tex.colorSpace = T.SRGBColorSpace
+                this.#textures[key] = tex
+                return
+              }
+              if (this.#gpuUploaded.has(tex)) return
+              if (prioritySet.has(key)) this.#gpuTexQueue.unshift(tex)
+              else this.#gpuTexQueue.push(tex)
+            }),
+          )
+        }
+        // Pre-slice common atlases (zero-cost UV sub-rect descriptors)
+        this.getFrames('sparks4', 2, 2)
+        this.getFrames('bloodsquirtrandom_r1', 2, 2)
+        this.getFrames('flame3_r1', 2, 2)
+        this.getFrames('explosiona1_orange', 8, 8)
+        this.getFrames('fireboom1', 8, 8)
+        this.getFrames('blueboom1', 8, 8)
+        this.#ready = true
+        await Promise.allSettled(texDecodes)
+      }).catch(() => {
+        this.#loading = false
+        this.#loadPromise = null
+      }),
+    )
+
+    this.#loadPromise = Promise.allSettled(jobs).then(() => {})
+    return this.#loadPromise
   }
 
   getFrames(texKey, cols = 1, rows = 1) {
@@ -865,10 +976,52 @@ export class Sc2VfxRuntime {
     this.#beams.push({group, outerMesh, coreMesh, mats: [outerMat, coreMat], born: time, life, width, len: length, isCone: true})
   }
 
-  #spawnTravellingMissile(scene, spec, startVec, endVec, seed, time, impactByEvent = false) {
+  // 04A launches one real round per shot. Leave the cell along its upward
+  // axis, arc out on the firing side and turn down steeply toward the mark.
+  #launchPodMissile(scene, f, start, end, seed, time, groundHeightAt) {
+    const spec = WEAPON_MISSILE_SPECS.PunisherGrenadesLaunchSet
+    const dx = f.tx - f.x, dz = f.ty - f.y
+    const distance = Math.hypot(dx, dz)
+    const x = distance > .001 ? dx / distance : 0
+    const z = distance > .001 ? dz / distance : 1
+    const lead = T.MathUtils.clamp(distance * .36, 17, 94)
+    const side = f.podSide === 'left' ? 1 : -1
+    const spread = side * T.MathUtils.clamp(distance * .14, 9, 33)
+    const climb = T.MathUtils.clamp(distance * .46, 33, 124)
+    const out = new T.Vector3(x, Math.tan(20 * Math.PI / 180), z)
+    const first = start.clone().addScaledVector(out, lead)
+    const offset = new T.Vector3(z * spread - dx * .10, 0, -x * spread - dz * .10)
+    const last = end.clone().add(offset)
+    last.y = Math.max(start.y, end.y) + climb
+    const pod = {
+      curve: new T.CubicBezierCurve3(start.clone(), first, last, end.clone()),
+      adjacent: f.podAdjacency === true,
+      side,
+      target: f.podTargetId,
+      offset,
+      climb,
+      height: groundHeightAt ? end.y - groundHeightAt(end.x, end.z) : 16,
+      duration: f.podFlight,
+    }
+    this.#crispVfx?.emitMuzzleFlashLight(start.x, start.y, start.z, spec.wakeHex, 3.4, 48, time, .078)
+    const smoke = this.getFrames(spec.trail, 1, 1)
+    if (smoke?.length) {
+      this.#spawnSpriteParticle(scene, {
+        frames: smoke, colorHex: 0xc5b59d,
+        x: start.x, y: start.y, z: start.z,
+        vx: x * 15, vy: 25, vz: z * 15,
+        size0: 5, size1: 19, alpha0: .59,
+        rotation: (f.podCell ?? 0) * 2.4 + side, born: time, life: .20,
+      })
+    }
+    // The authoritative hit or mirror event is the sole impact emitter.
+    return this.#spawnTravellingMissile(scene, spec, start, end, seed, time, true, pod)
+  }
+
+  #spawnTravellingMissile(scene, spec, startVec, endVec, seed, time, impactByEvent = false, pod = null) {
     const dist = Math.max(8, startVec.distanceTo(endVec))
     const speed = spec.speed ?? 520
-    const life = Math.max(0.11, Math.min(0.90, dist / speed))
+    const life = pod?.duration ?? Math.max(0.11, Math.min(0.90, dist / speed))
 
     let root = null
     const matsToDispose = []
@@ -956,15 +1109,24 @@ export class Sc2VfxRuntime {
       }
     }
 
-    root.position.copy(startVec)
-    root.lookAt(endVec)
+    if (pod?.adjacent) {
+      // Group, including the temporary cut surfaces, is world-space.
+      // Its geometry is shared; only shot-local materials are released.
+      pod.fold = new AdjacencyFlight(root, pod, this.#planeGeo, matsToDispose, this.#axialForwardGeo)
+      root = pod.fold.root
+      root.visible = false
+    } else {
+      root.position.copy(startVec)
+      root.lookAt(pod ? pod.curve.v1 : endVec)
+    }
     scene.add(root)
     this.#missiles.push({
       scene,
       root,
+      pod,
       matsToDispose,
-      start: startVec.clone(),
-      end: endVec.clone(),
+      start: pod?.curve.v0 ?? startVec.clone(),
+      end: pod?.curve.v3 ?? endVec.clone(),
       arc: spec.arc ?? 0,
       spinY: spec.spinY ?? 0,
       trail: spec.trail ?? null,
@@ -1054,39 +1216,141 @@ export class Sc2VfxRuntime {
     return true
   }
 
-  /** Emit authentic SCV/MULE fusion-cutter sparks, Probe LazerBeam1_Blue1_Blend7b beam, and Drone crystal chips. */
+  /**
+   * Emit authentic Probe `Star2Part03gather01` (`Glow_Blue3` + `Flare1_Purple2`) pulsing blue psionic plasma orb
+   * floating between the Probe's opened front pincers during mineral/gas gathering and warp-build ignition.
+   */
+  emitProbeGatherOrb(scene, x, y, z, dirX, dirZ, seed, time, isDischarge = false) {
+    this.ensureLoaded()
+    if (!this.#ready || !scene) return false
+    const next = makeRng(seed, time)
+    const s = isDischarge ? 1.32 : 1.0
+    const ox = x + dirX * (isDischarge ? 15 : 11.5)
+    const oy = y + 1.5
+    const oz = z + dirZ * (isDischarge ? 15 : 11.5)
+
+    this.#crispVfx?.pulseContinuousLight(ox, oy + 4, oz, 0x24b8ff, isDischarge ? 3.1 : 2.1, 64)
+
+    const flareFrames = this.getFrames('flare1_blue', 1, 1)
+    const orbFrames =
+      this.getFrames('photonenergyanim1', 8, 8) ??
+      this.getFrames('plasmaanimx1__blue_blend', 8, 4) ??
+      flareFrames
+    const wispFrames = this.getFrames('photonwisps_anim1', 8, 4) ?? orbFrames
+
+    // 1. Royal-sapphire NormalBlending contrast halo so the blue plasma ball stays vividly saturated even on bright Whitebox floors
+    if (flareFrames?.length) {
+      this.#spawnSpriteParticle(scene, {
+        frames: flareFrames,
+        frame0: 0,
+        additive: false,
+        colorHex: 0x0a4ce6,
+        x: ox + (next() - 0.5) * 1.6,
+        y: oy,
+        z: oz + (next() - 0.5) * 1.6,
+        vx: dirX * (isDischarge ? 14 : 3),
+        vy: 2 + (next() - 0.5) * 3,
+        vz: dirZ * (isDischarge ? 14 : 3),
+        size0: 21 * s,
+        sizeMid: 26 * s,
+        size1: 18 * s,
+        alpha0: isDischarge ? 0.72 : 0.58,
+        rotation: next() * Math.PI * 2,
+        rotSpeed: (next() - 0.5) * 2.4,
+        born: time,
+        life: isDischarge ? 0.36 : 0.24,
+      })
+    }
+
+    // 2. Swirling HD blue-cyan photon plasma orb core (`photonenergyanim1` / `Glow_Blue3`)
+    if (orbFrames?.length) {
+      this.#spawnSpriteParticle(scene, {
+        frames: orbFrames,
+        frame0: orbFrames.length > 1 ? Math.floor(next() * orbFrames.length) : 0,
+        flipbook: orbFrames.length > 1,
+        additive: true,
+        colorHex: 0x2ec4ff,
+        x: ox + (next() - 0.5) * 1.8,
+        y: oy + (next() - 0.5) * 1.4,
+        z: oz + (next() - 0.5) * 1.8,
+        vx: dirX * (isDischarge ? 18 : 4),
+        vy: (next() - 0.4) * 4,
+        vz: dirZ * (isDischarge ? 18 : 4),
+        size0: 17 * s,
+        sizeMid: 23 * s,
+        size1: 14 * s,
+        alpha0: 0.94,
+        rotation: next() * Math.PI * 2,
+        rotSpeed: (next() < 0.5 ? -1 : 1) * 3.2,
+        born: time,
+        life: isDischarge ? 0.38 : 0.25,
+      })
+    }
+
+    // 3. Hot electric-cyan inner plasma nucleus + subtle swirling wisps (`Flare1_Purple2` / `photonwisps_anim1`)
+    if (wispFrames?.length) {
+      this.#spawnSpriteParticle(scene, {
+        frames: wispFrames,
+        frame0: wispFrames.length > 1 ? Math.floor(next() * wispFrames.length) : 0,
+        flipbook: wispFrames.length > 1,
+        additive: true,
+        colorHex: isDischarge ? 0x9cf6ff : 0x6ce4ff,
+        x: ox + dirX * 2.2,
+        y: oy,
+        z: oz + dirZ * 2.2,
+        vx: dirX * (isDischarge ? 22 : 5) + (next() - 0.5) * 6,
+        vy: 3 + next() * 5,
+        vz: dirZ * (isDischarge ? 22 : 5) + (next() - 0.5) * 6,
+        size0: 11.5 * s,
+        sizeMid: 15.5 * s,
+        size1: 7.5 * s,
+        alpha0: 0.92,
+        rotation: next() * Math.PI * 2,
+        rotSpeed: (next() - 0.5) * 4.5,
+        born: time,
+        life: isDischarge ? 0.34 : 0.22,
+      })
+    }
+
+    if (isDischarge) {
+      const zapFrames = this.getFrames('lightningzap4_r1cyan', 2, 1)
+      if (zapFrames?.length) {
+        this.#spawnSpriteParticle(scene, {
+          frames: zapFrames,
+          frame0: Math.floor(next() * zapFrames.length),
+          additive: true,
+          colorHex: 0x84ecff,
+          x: ox + dirX * 4,
+          y: oy + 1,
+          z: oz + dirZ * 4,
+          size0: 14 * s,
+          size1: 22 * s,
+          alpha0: 0.90,
+          rotation: next() * Math.PI * 2,
+          rotSpeed: (next() - 0.5) * 6,
+          born: time,
+          life: 0.18,
+        })
+      }
+    }
+    return true
+  }
+
+  /** Emit authentic SCV/MULE fusion-cutter sparks, Probe `Star2Part03gather01` blue plasma orb, and Drone crystal chips. */
   emitWorkEffect(scene, f, startVec, endFloor, time) {
     this.ensureLoaded()
     if (!this.#ready) return false
     const style = f.style || 'scv_mine'
     const next = makeRng((f.shooterId || 3) ^ Math.round(f.x), time)
 
-    // Probe mining: CASC ProbeBeam.m3 (LazerBeam1_Blue1_Blend7b.dds) + ProbeImpact.m3
+    // Probe mining & warp-build ignition: `probe.m3` `Star2Part03gather01` pulsing blue plasma orb (NO thin laser beam!)
     if (style === 'probe_mine' && f.tx !== undefined) {
-      const crystalFace = new T.Vector3(
-        f.x + (f.tx - f.x) * 0.66,
-        endFloor + 14,
-        f.y + (f.ty - f.y) * 0.66,
-      )
-      this.#spawnTexturedBeam(scene, startVec, crystalFace, 'lazerbeam1_blue1_blend7b', 0x1cb8ff, 12.5, 0.28, time, true, 0xe6fbff)
-      const flareFrames = this.getFrames('flare1_blue', 1, 1) ?? this.getFrames('sparks4', 2, 2)
-      if (flareFrames?.length) {
-        this.#spawnSpriteParticle(scene, {
-          frames: flareFrames,
-          additive: false,
-          colorHex: 0x24c6ff,
-          x: crystalFace.x,
-          y: crystalFace.y,
-          z: crystalFace.z,
-          size0: 18,
-          size1: 8,
-          alpha0: 0.92,
-          rotation: next() * Math.PI * 2,
-          born: time,
-          life: 0.22,
-        })
-      }
-      this.emitM3Group(scene, 'probe_impact', crystalFace.x, crystalFace.y, crystalFace.z, f.shooterId || 5, time, 1.0)
+      const dx = f.tx - f.x
+      const dz = f.ty - f.y
+      const len = Math.max(1, Math.hypot(dx, dz))
+      const dirX = dx / len
+      const dirZ = dz / len
+      this.emitProbeGatherOrb(scene, startVec.x, Math.max(endFloor + 11, startVec.y), startVec.z, dirX, dirZ, f.shooterId || 5, time, true)
       return true
     }
 
@@ -1190,6 +1454,9 @@ export class Sc2VfxRuntime {
   emitFieldEvent(scene, f, startVec, endVec, time, groundHeightAt) {
     this.ensureLoaded()
     const seed = (f.shooterId || 1) ^ Math.round((f.tx ?? f.x) * 7 + (f.ty ?? f.y) * 13)
+    if (f.type === 'shot' && f.podSide && f.podFlight > 0 && f.tx !== undefined && f.ty !== undefined) {
+      return this.#launchPodMissile(scene, f, startVec, endVec, seed, time, groundHeightAt)
+    }
     if (f.tx !== undefined && (f.weaponEffect === 'GuassRifle' || f.isMarineBurst)) {
       return this.#scheduleMarineBurst(scene, f, startVec, endVec, seed, time, groundHeightAt)
     }
@@ -1319,6 +1586,9 @@ export class Sc2VfxRuntime {
       return this.emitStimpackImpact(scene, f.x, floor, f.y, style === 'stimpack_end', time)
     }
     if (style === 'blink' || style === 'adept_transfer' || style === 'warp_in' || style === 'chrono_boost' || style === 'guardian_shield') {
+      if (style === 'chrono_boost' || style === 'guardian_shield') {
+        this.#crispVfx?.emitDetonation(f.x, floor + 10, f.y, style === 'guardian_shield' ? 1.35 : 1.15, 'blue', seed, time)
+      }
       if (style === 'blink' || style === 'adept_transfer') {
         this.emitM3Group(scene, 'blink_out', f.x, floor + 14, f.y, seed, time, 1.0)
       }
@@ -1331,8 +1601,60 @@ export class Sc2VfxRuntime {
     }
     if (style === 'psi_storm' || style === 'archon_warp') {
       const px = f.tx ?? f.x, pz = f.ty ?? f.y, pf = f.tx !== undefined ? endFloor : floor
-      return this.emitM3Group(scene, 'psistorm', px, pf + 18, pz, seed, time, 1.35) ||
-        this.emitM3Group(scene, 'psistorm_impact', px, pf + 12, pz, seed, time, 1.25)
+      if (style === 'archon_warp') {
+        this.#crispVfx?.emitDetonation(px, pf + 12, pz, 1.18, 'blue', seed, time)
+        return this.emitM3Group(scene, 'psistorm', px, pf + 18, pz, seed, time, 1.2)
+      }
+      // Crisp forked HD Lichtenberg arcs inside the 3D `TacticalFieldVfx` dark-indigo storm vortex (NormalBlending RGBA so bolts stay saturated on bright Whitebox & blazing on dark terrain)
+      const boltFrames = this.getFrames('lightning_7', 1, 1) ?? this.getFrames('lightningzap4_r1cyan', 2, 1)
+      if (boltFrames?.length) {
+        const next = makeRng(seed, time)
+        for (let i = 0; i < 5; i++) {
+          const ang = (i / 5) * Math.PI * 2 + next() * 0.9
+          const rr = (8 + next() * 36)
+          const bx = px + Math.cos(ang) * rr
+          const by = pf + 24 + next() * 22
+          const bz = pz + Math.sin(ang) * rr
+          const rot = (next() - 0.5) * 0.75
+          const s0 = 32 + next() * 16
+          const s1 = 44 + next() * 16
+          const life = 0.20 + next() * 0.08
+          this.#spawnSpriteParticle(scene, {
+            frames: boltFrames,
+            frame0: i % boltFrames.length,
+            additive: false,
+            colorHex: 0x0b3fb8,
+            x: bx,
+            y: by,
+            z: bz,
+            vy: -14,
+            size0: s0 * 1.16,
+            size1: s1 * 1.16,
+            alpha0: 0.86,
+            rotation: rot,
+            born: time,
+            life,
+          })
+          this.#spawnSpriteParticle(scene, {
+            frames: boltFrames,
+            frame0: i % boltFrames.length,
+            additive: false,
+            colorHex: 0x42c4ff,
+            x: bx,
+            y: by + 0.5,
+            z: bz,
+            vy: -14,
+            size0: s0 * 0.92,
+            size1: s1 * 0.92,
+            alpha0: 0.96,
+            rotation: rot,
+            born: time,
+            life,
+          })
+        }
+      }
+      this.#crispVfx?.emitSparkSpray(px, pf + 8, pz, 0, 0, 6, 'blue', seed, time, 2.2)
+      return true
     }
     if (style === 'purification_nova' || style === 'psionic_shock') {
       const px = f.tx ?? f.x, pz = f.ty ?? f.y, pf = f.tx !== undefined ? endFloor : floor
@@ -1341,7 +1663,8 @@ export class Sc2VfxRuntime {
     }
     if (style === 'acid_burst' || style === 'corrosive_bile_impact' || style === 'fungal_growth') {
       const px = f.tx ?? f.x, pz = f.ty ?? f.y, pf = f.tx !== undefined ? endFloor : floor
-      this.#crispVfx?.emitDetonation(px, pf + 10, pz, 1.15, 'orange', seed, time)
+      const pal = style === 'corrosive_bile_impact' ? 'orange' : 'green'
+      this.#crispVfx?.emitDetonation(px, pf + 10, pz, 1.15, pal, seed, time)
       return this.emitM3Group(scene, 'corrosive_bile_impact', px, pf + 10, pz, seed, time, 1.25) ||
         this.emitM3Group(scene, 'fungal_growth_impact', px, pf + 10, pz, seed, time, 1.2)
     }
@@ -3214,21 +3537,45 @@ export class Sc2VfxRuntime {
             )
           }
         }
-        m.root.removeFromParent()
-        for (const mt of m.matsToDispose ?? []) mt.dispose()
+        releaseMissile(m)
         this.#missiles.splice(i, 1)
         continue
       }
-      tmpCur.lerpVectors(m.start, m.end, u)
-      if (m.arc > 0) tmpCur.y += Math.sin(u * Math.PI) * m.arc
-      m.root.position.copy(tmpCur)
-
-      if (m.spinY) {
-        m.root.rotation.y = (time - m.born) * m.spinY
+      const pod = m.pod
+      if (pod) {
+        // ActorLayer only contains the visible snapshot. If a victim
+        // leaves sight, freeze the last visible endpoint, including height.
+        if (pod.target !== undefined) {
+          const visible = getActor?.(pod.target)
+          if (visible) {
+            m.end.copy(visible.base.position)
+            m.end.y += pod.height
+            if (!pod.fold) {
+              pod.curve.v2.copy(m.end).add(pod.offset)
+              pod.curve.v2.y = Math.max(m.start.y, m.end.y) + pod.climb
+            }
+          } else pod.target = undefined
+        }
+        if (!pod.fold) pod.curve.getPoint(u, tmpCur)
       } else {
-        const u2 = Math.min(1, u + 0.05)
-        tmpNxt.lerpVectors(m.start, m.end, u2)
-        if (m.arc > 0) tmpNxt.y += Math.sin(u2 * Math.PI) * m.arc
+        tmpCur.lerpVectors(m.start, m.end, u)
+        if (m.arc > 0) tmpCur.y += Math.sin(u * Math.PI) * m.arc
+      }
+      if (pod?.fold) {
+        // The jet is clipped by the sky facet. Keep smoke samples on
+        // the launch side of the fold, even if the target moves.
+        if (!pod.fold.update(u, m.end, tmpCur)) continue
+      } else m.root.position.copy(tmpCur)
+
+      if (!pod?.fold && m.spinY) {
+        m.root.rotation.y = (time - m.born) * m.spinY
+      } else if (!pod?.fold) {
+        const u2 = Math.min(1, u + (pod ? .012 : .05))
+        if (pod) pod.curve.getPoint(u2, tmpNxt)
+        else {
+          tmpNxt.lerpVectors(m.start, m.end, u2)
+          if (m.arc > 0) tmpNxt.y += Math.sin(u2 * Math.PI) * m.arc
+        }
         if (tmpNxt.distanceToSquared(tmpCur) > 0.01) m.root.lookAt(tmpNxt)
       }
 
@@ -3413,10 +3760,7 @@ export class Sc2VfxRuntime {
   }
 
   reset() {
-    for (const m of this.#missiles) {
-      m.root.removeFromParent()
-      for (const mt of m.matsToDispose ?? []) mt.dispose()
-    }
+    for (const m of this.#missiles) releaseMissile(m)
     this.#missiles.length = 0
     for (const b of this.#beams) {
       b.group.removeFromParent()
@@ -3461,5 +3805,6 @@ export class Sc2VfxRuntime {
     this.#textures = {}
     this.#loading = false
     this.#ready = false
+    this.#loadPromise = null
   }
 }

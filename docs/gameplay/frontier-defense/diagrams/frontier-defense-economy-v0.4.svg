@@ -1,0 +1,644 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2200" height="4130" viewBox="0 0 2200 4130" role="img" aria-label="Frontier Defense  经营关系图 v0.4">
+<defs>
+          <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#647D8C"/></marker>
+          <marker id="arr-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#8869AB"/></marker>
+          <marker id="arr-c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#B87833"/></marker>
+        </defs>
+<rect width="2200" height="4130" fill="#F3F6F5"/>
+<g font-family="PingFang SC, Noto Sans CJK SC, Heiti SC, Arial, sans-serif">
+<text x="60" y="67" font-size="52" font-weight="700" fill="#233544" text-anchor="start">Frontier Defense  经营关系图 v0.4</text>
+<text x="63" y="111" font-size="23" font-weight="500" fill="#536675" text-anchor="start">宜居殖民地、人口增长与跨产业发展 • 科幻殖民地讨论稿</text>
+<rect x="1300" y="25" width="270" height="104" rx="16" fill="#FFFFFF" stroke="#DDE5E5" stroke-width="1.8"/>
+<text x="1318" y="72" font-size="38" font-weight="700" fill="#233544" text-anchor="start">15</text>
+<text x="1318" y="105" font-size="19" font-weight="500" fill="#536675" text-anchor="start">类实际库存商品</text>
+<rect x="1578" y="25" width="270" height="104" rx="16" fill="#FFFFFF" stroke="#DDE5E5" stroke-width="1.8"/>
+<text x="1596" y="72" font-size="38" font-weight="700" fill="#233544" text-anchor="start">3</text>
+<text x="1596" y="105" font-size="19" font-weight="500" fill="#536675" text-anchor="start">种住区发展层级候选</text>
+<rect x="1856" y="25" width="270" height="104" rx="16" fill="#FFFFFF" stroke="#DDE5E5" stroke-width="1.8"/>
+<text x="1874" y="72" font-size="38" font-weight="700" fill="#233544" text-anchor="start">4</text>
+<text x="1874" y="105" font-size="19" font-weight="500" fill="#536675" text-anchor="start">类供电方式</text>
+<rect x="40" y="150" width="2120" height="930" rx="22" fill="#FFFFFF" stroke="#D8E2E3" stroke-width="2"/>
+<text x="68" y="197" font-size="32" font-weight="700" fill="#233544" text-anchor="start">01  宜居住区、公共服务与实际移民</text>
+<text x="2128" y="195" font-size="21" font-weight="500" fill="#536675" text-anchor="end">居住与环境容量 → 人口意愿 → 航班接驳 → 真实入住</text>
+<path d="M68 215H2132" stroke="#DFE6E6" stroke-width="1.6"/>
+<rect x="40" y="1100" width="2120" height="490" rx="22" fill="#FFFFFF" stroke="#D8E2E3" stroke-width="2"/>
+<text x="68" y="1147" font-size="32" font-weight="700" fill="#233544" text-anchor="start">02  净水、异星生态与生物工业</text>
+<text x="2128" y="1145" font-size="21" font-weight="500" fill="#536675" text-anchor="end">多条原料来源汇入共有库存，再分流至民生、工程与能源</text>
+<path d="M68 1165H2132" stroke="#DFE6E6" stroke-width="1.6"/>
+<rect x="40" y="1610" width="2120" height="702" rx="22" fill="#FFFFFF" stroke="#D8E2E3" stroke-width="2"/>
+<text x="68" y="1657" font-size="32" font-weight="700" fill="#233544" text-anchor="start">03  矿产、原位建造、回收与精密制造</text>
+<text x="2128" y="1655" font-size="21" font-weight="500" fill="#536675" text-anchor="end">长期矿产与有限遗址资源产生可替代供给</text>
+<path d="M68 1675H2132" stroke="#DFE6E6" stroke-width="1.6"/>
+<rect x="40" y="2332" width="2120" height="682" rx="22" fill="#FFFFFF" stroke="#D8E2E3" stroke-width="2"/>
+<text x="68" y="2379" font-size="32" font-weight="700" fill="#233544" text-anchor="start">04  多源能源、天气窗口、燃料与储能</text>
+<text x="2128" y="2377" font-size="21" font-weight="500" fill="#536675" text-anchor="end">可预测的风光生产机会；电力与战备竞争燃料</text>
+<path d="M68 2397H2132" stroke="#DFE6E6" stroke-width="1.6"/>
+<rect x="40" y="3034" width="2120" height="692" rx="22" fill="#FFFFFF" stroke="#D8E2E3" stroke-width="2"/>
+<text x="68" y="3081" font-size="32" font-weight="700" fill="#233544" text-anchor="start">05  军工、工程与民用产业的材料竞争</text>
+<text x="2128" y="3079" font-size="21" font-weight="500" fill="#536675" text-anchor="end">实物军备长期服务守城、小队、工程和工业升级</text>
+<path d="M68 3099H2132" stroke="#DFE6E6" stroke-width="1.6"/>
+<rect x="40" y="3746" width="2120" height="320" rx="22" fill="#FFFFFF" stroke="#D8E2E3" stroke-width="2"/>
+<text x="68" y="3793" font-size="32" font-weight="700" fill="#233544" text-anchor="start">06  人力、交通、探索与战争反馈</text>
+<text x="2128" y="3791" font-size="21" font-weight="500" fill="#536675" text-anchor="end">人口发展和小队开拓新增生产能力、资源及安全空间</text>
+<path d="M68 3811H2132" stroke="#DFE6E6" stroke-width="1.6"/>
+<text x="63" y="4103" font-size="19" font-weight="700" fill="#536675" text-anchor="start">图例</text>
+<rect x="130" y="4080" width="30" height="24" rx="5" fill="#E7F1E3" stroke="#69945F" stroke-width="1.8"/>
+<text x="171" y="4100" font-size="17" font-weight="500" fill="#536675" text-anchor="start">资源来源</text>
+<rect x="330" y="4080" width="30" height="24" rx="5" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="1.8"/>
+<text x="371" y="4100" font-size="17" font-weight="500" fill="#536675" text-anchor="start">生产／服务建筑</text>
+<rect x="530" y="4080" width="30" height="24" rx="5" fill="#FFF1D3" stroke="#CEA35B" stroke-width="1.8"/>
+<text x="571" y="4100" font-size="17" font-weight="500" fill="#536675" text-anchor="start">实体物料</text>
+<rect x="730" y="4080" width="30" height="24" rx="5" fill="#FDE2B0" stroke="#B88632" stroke-width="1.8"/>
+<text x="771" y="4100" font-size="17" font-weight="500" fill="#536675" text-anchor="start">仓储</text>
+<rect x="930" y="4080" width="30" height="24" rx="5" fill="#EAE3F5" stroke="#9A83BC" stroke-width="1.8"/>
+<text x="971" y="4100" font-size="17" font-weight="500" fill="#536675" text-anchor="start">人口／能力</text>
+<rect x="1130" y="4080" width="30" height="24" rx="5" fill="#F8E2D6" stroke="#C78F71" stroke-width="1.8"/>
+<text x="1171" y="4100" font-size="17" font-weight="500" fill="#536675" text-anchor="start">消费／战争用途</text>
+<rect x="1330" y="4080" width="30" height="24" rx="5" fill="#F0F2F4" stroke="#A6B1B8" stroke-width="1.8" stroke-dasharray="8 6"/>
+<text x="1371" y="4100" font-size="17" font-weight="500" fill="#536675" text-anchor="start">未来候选</text>
+<polyline points="1555,4092 1608,4092" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<text x="1621" y="4100" font-size="17" font-weight="500" fill="#536675" text-anchor="start">物流／生产</text>
+<polyline points="1745,4092 1798,4092" fill="none" stroke="#8869AB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6" marker-end="url(#arr-f)"/>
+<text x="1811" y="4100" font-size="17" font-weight="500" fill="#536675" text-anchor="start">能力／反馈</text>
+<polyline points="1946,4092 1999,4092" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-c)"/>
+<text x="2012" y="4100" font-size="17" font-weight="500" fill="#536675" text-anchor="start">资源竞争</text>
+<polyline points="270,310.0 310,310.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="600,310.0 660,310.0" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-c)"/>
+<polyline points="980,310.0 1040,310.0" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-c)"/>
+<polyline points="1445,310.0 1520,310.0" fill="none" stroke="#8869AB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6" marker-end="url(#arr-f)"/>
+<polyline points="1790,310.0 1848,310.0" fill="none" stroke="#8869AB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6" marker-end="url(#arr-f)"/>
+<polyline points="455.0,350 455.0,367" fill="none" stroke="#8869AB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6"/>
+<polyline points="820.0,350 820.0,367" fill="none" stroke="#8869AB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6"/>
+<polyline points="455,367 1655,367 1655.0,350" fill="none" stroke="#8869AB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6" marker-end="url(#arr-f)"/>
+<polyline points="315,443.5 360,443.5" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="620,443.5 675,443.5" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="1020,443.5 1981.5,443.5 1981.5,350" fill="none" stroke="#8869AB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6" marker-end="url(#arr-f)"/>
+<polyline points="315,569.0 360,569.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="620,569.0 675,569.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="315,653.0 360,653.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="620,653.0 675,653.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="315,737.0 360,737.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="620,737.0 675,737.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="1020,569.0 1051,569.0" fill="none" stroke="#8869AB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6"/>
+<polyline points="1020,653.0 1051,653.0" fill="none" stroke="#8869AB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6"/>
+<polyline points="1020,737.0 1051,737.0" fill="none" stroke="#8869AB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6"/>
+<polyline points="1051,569.0 1051,737.0" fill="none" stroke="#8869AB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6"/>
+<polyline points="1051,623.0 1090,623.0" fill="none" stroke="#8869AB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6" marker-end="url(#arr-f)"/>
+<polyline points="1400,623.0 1430.0,623.0 1430.0,625.0 1460,625.0" fill="none" stroke="#8869AB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6" marker-end="url(#arr-f)"/>
+<polyline points="847.5,687 847.5,695 1962.5,695 1962.5,665" fill="none" stroke="#8869AB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6" marker-end="url(#arr-f)"/>
+<polyline points="330,854.0 375,854.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="605,854.0 650,854.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="880,854.0 903,854 903,836 930,836.0" fill="none" stroke="#8869AB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6" marker-end="url(#arr-f)"/>
+<polyline points="880,854.0 903,854 903,922 930,922.0" fill="none" stroke="#8869AB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6" marker-end="url(#arr-f)"/>
+<polyline points="1150,836.0 1210,836.0" fill="none" stroke="#8869AB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6" marker-end="url(#arr-f)"/>
+<polyline points="1610.0,665 1610,780 1407.5,780 1407.5,802" fill="none" stroke="#8869AB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6" marker-end="url(#arr-f)"/>
+<polyline points="2115,310.0 2130,310 2130,780 1407.5,780 1407.5,802" fill="none" stroke="#8869AB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6" marker-end="url(#arr-f)"/>
+<polyline points="1605,836.0 1660,836.0" fill="none" stroke="#8869AB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6" marker-end="url(#arr-f)"/>
+<polyline points="1880,836.0 1918,836.0" fill="none" stroke="#8869AB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6" marker-end="url(#arr-f)"/>
+<polyline points="1150,922.0 1210,922.0" fill="none" stroke="#8869AB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6" marker-end="url(#arr-f)"/>
+<polyline points="1605,922.0 1660,922.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="337.5,991 337.5,1016 2145,1016 2145,836 2115,836.0" fill="none" stroke="#8869AB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6" marker-end="url(#arr-f)"/>
+<polyline points="270,1245.0 310,1245.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="270,1315.0 310,1315.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="510,1245.0 530,1245 530,1280 550,1280.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="510,1315.0 530,1315 530,1280 550,1280.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="755,1280.0 810,1280.0" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-c)"/>
+<polyline points="270,1387.0 310,1387.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="510,1387.0 550,1387.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="270,1457.0 310,1457.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="510,1457.0 550,1457.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="270,1527.0 310,1527.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="510,1527.0 550,1527.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="755,1387.0 800,1387.0" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="755,1457.0 800,1457.0" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="755,1527.0 800,1527.0" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="800,1387.0 800,1527.0" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="800,1455.5 845,1455.5" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-c)"/>
+<polyline points="1070,1455.5 1132,1455.5 1132,1360.5 1190,1360.5" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-c)"/>
+<polyline points="1465,1360.5 1507,1360.5" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="1747,1360.5 1790,1360.5" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="1070,1455.5 1132,1455.5 1132,1442.5 1190,1442.5" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-c)"/>
+<polyline points="1465,1442.5 1507,1442.5" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="1747,1442.5 1790,1442.5" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="1070,1455.5 1132,1455.5 1132,1524.5 1190,1524.5" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-c)"/>
+<polyline points="1465,1524.5 1507,1524.5" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="1747,1524.5 1790,1524.5" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<g transform="translate(0,598)">
+<polyline points="270,1172.0 310,1172.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="510,1172.0 550,1172.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="750,1172.0 790,1172.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="1025,1172.0 1080,1172.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="270,1252.0 310,1252.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="510,1252.0 550,1252.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="750,1252.0 790,1252.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="1025,1252.0 1080,1252.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="270,1332.0 310,1332.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="510,1332.0 550,1332.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="750,1332.0 790,1332.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="1025,1332.0 1080,1332.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="270,1412.0 310,1412.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="510,1412.0 550,1412.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="270,1492.0 310,1492.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="510,1492.0 550,1492.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="750,1492.0 790,1492.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="1025,1492.0 1080,1492.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="1285,1172.0 1600,1172.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1285,1252.0 1600,1252.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1285,1332.0 1600,1332.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1410,1492.0 1600,1492.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1600,1172.0 1600,1492.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1600,1305.0 1680,1305.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="750,1412.0 1530,1412 1530,1305 1680,1305.0" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-c)"/>
+<polyline points="480,1603.0 535,1603.0" fill="none" stroke="#8869AB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6" marker-end="url(#arr-f)"/>
+<polyline points="765,1603.0 790,1603 790,1576 830,1576.0" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-c)"/>
+<polyline points="765,1603.0 790,1603 790,1656 830,1656.0" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-c)"/>
+<polyline points="1170,1576.0 1225,1576.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="1170,1656.0 1225,1656.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="1605,1576.0 1642,1576.0" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1605,1656.0 1642,1656.0" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1642,1576.0 1642,1656.0" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1642,1616.0 1680,1616.0" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-c)"/>
+</g>
+<g transform="translate(0,598)">
+<polyline points="270,1892.0 310,1892.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="510,1892.0 550,1892.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="270,1970.0 310,1970.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="510,1970.0 550,1970.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="270,2048.0 310,2048.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="510,2048.0 550,2048.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="800,1892.0 1130,1892.0" fill="none" stroke="#8869AB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6"/>
+<polyline points="800,1970.0 1130,1970.0" fill="none" stroke="#8869AB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6"/>
+<polyline points="800,2048.0 1130,2048.0" fill="none" stroke="#8869AB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6"/>
+<polyline points="1130,1892.0 1130,2048.0" fill="none" stroke="#8869AB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6"/>
+<polyline points="1130,1954.0 1200,1954.0" fill="none" stroke="#8869AB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6" marker-end="url(#arr-f)"/>
+<polyline points="1500,1954.0 1560,1954.0" fill="none" stroke="#8869AB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6" marker-end="url(#arr-f)"/>
+<polyline points="270,2137.0 310,2137.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="510,2137.0 550,2137.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="750,2137.0 810,2137.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="270,2217.0 310,2217.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="510,2217.0 1025,2217 1025,2177 1060,2177.0" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-c)"/>
+<polyline points="1015,2137.0 1036,2137 1036,2177 1060,2177.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="1255,2177.0 1280,2177 1280,2137 1305,2137.0" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-c)"/>
+<polyline points="1255,2177.0 1280,2177 1280,2222 1305,2222.0" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-c)"/>
+<polyline points="1415.0,2105 1415,2065 1350,2065 1350.0,2029" fill="none" stroke="#8869AB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6" marker-end="url(#arr-f)"/>
+<polyline points="1525,2137.0 1548,2137.0" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1525,2222.0 1548,2222.0" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1548,2137.0 1548,2222.0" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1548,2196.0 1575,2196.0" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-c)"/>
+<polyline points="490,2311.0 550,2311.0" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-c)"/>
+<polyline points="1070,2311.0 1130,2311.0" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-c)"/>
+<polyline points="1525,2311.0 1585,2311.0" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-c)"/>
+</g>
+<polyline points="700,2987.5 760,2987.5" fill="none" stroke="#8869AB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6" marker-end="url(#arr-f)"/>
+<polyline points="1525,2987.5 1585,2987.5" fill="none" stroke="#8869AB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6" marker-end="url(#arr-f)"/>
+<g transform="translate(0,648)">
+<polyline points="300,2541.0 355,2541.0" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-c)"/>
+<polyline points="300,2621.0 355,2621.0" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-c)"/>
+<polyline points="1120,2582.0 1180,2582.0" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-c)"/>
+<polyline points="1370,2582.0 1400,2582 1400,2541 1430,2541.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="1370,2582.0 1400,2582 1400,2621 1430,2621.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="1635,2541.0 1680,2541.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="1900,2541.0 1922.5,2541.0 1922.5,2531.0 1945,2531.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="1635,2621.0 1680,2621.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="1900,2621.0 1922,2621 1922,2610 1945,2610.0" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-c)"/>
+<polyline points="1900,2621.0 1922,2621 1922,2672 1945,2672.0" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-c)"/>
+<polyline points="300,2758.0 380,2758.0" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-c)"/>
+<polyline points="185.0,2796 185,2811 1692.5,2811 1692.5,2796" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-c)"/>
+<polyline points="300,2863.0 380,2863.0" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-c)"/>
+<polyline points="185.0,2901 185,2916 1692.5,2916 1692.5,2901" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-c)"/>
+<polyline points="300,2968.0 380,2968.0" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-c)"/>
+<polyline points="185.0,3006 185,3021 1692.5,3021 1692.5,3006" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-c)"/>
+</g>
+<polyline points="330,3873.0 350,3873 350,3851 375,3851.0" fill="none" stroke="#8869AB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6" marker-end="url(#arr-f)"/>
+<polyline points="330,3873.0 350,3873 350,3927 375,3927.0" fill="none" stroke="#8869AB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6" marker-end="url(#arr-f)"/>
+<polyline points="655,3851.0 715,3851.0" fill="none" stroke="#8869AB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6" marker-end="url(#arr-f)"/>
+<polyline points="655,3927.0 715,3927.0" fill="none" stroke="#647D8C" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<polyline points="1095,3851.0 1155,3851.0" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-c)"/>
+<polyline points="1095,3927.0 1155,3927.0" fill="none" stroke="#8869AB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6" marker-end="url(#arr-f)"/>
+<polyline points="2115,3927.0 2135,3927 2135,3851 2115,3851.0" fill="none" stroke="#8869AB" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6" marker-end="url(#arr-f)"/>
+<polyline points="520,4007.0 575,4007.0" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-c)"/>
+<polyline points="1195,4007.0 1250,4007.0" fill="none" stroke="#B87833" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-c)"/>
+<rect x="70" y="270" width="200" height="80" rx="11" fill="#FFF1D3" stroke="#CEA35B" stroke-width="2"/>
+<text x="170.0" y="310.0" font-size="24" font-weight="650" fill="#74490E" text-anchor="middle">结构建材</text>
+<text x="170.0" y="333.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">基础建设</text>
+<rect x="310" y="270" width="290" height="80" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="455.0" y="310.0" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">标准居住舱</text>
+<text x="455.0" y="333.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">8床位（起调候选）</text>
+<rect x="660" y="270" width="320" height="80" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="820.0" y="310.0" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">居住社区</text>
+<text x="820.0" y="333.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">12床位；建材／合金＋服务</text>
+<rect x="1040" y="270" width="405" height="80" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="1242.5" y="310.0" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">高密／耐候住区</text>
+<text x="1242.5" y="333.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">16床位；复材／合金／精密件</text>
+<rect x="1520" y="270" width="270" height="80" rx="11" fill="#EAE3F5" stroke="#9A83BC" stroke-width="2"/>
+<text x="1655.0" y="310.0" font-size="24" font-weight="650" fill="#523D7C" text-anchor="middle">物理床位容量</text>
+<text x="1655.0" y="333.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">每种住区实际提供</text>
+<rect x="1848" y="270" width="267" height="80" rx="11" fill="#EAE3F5" stroke="#9A83BC" stroke-width="2"/>
+<text x="1981.5" y="310.0" font-size="24" font-weight="650" fill="#523D7C" text-anchor="middle">可新增安置名额</text>
+<text x="1981.5" y="333.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">取床位／环控较低值再扣除</text>
+<rect x="70" y="410" width="245" height="67" rx="11" fill="#FFF1D3" stroke="#CEA35B" stroke-width="2"/>
+<text x="192.5" y="443.5" font-size="24" font-weight="650" fill="#74490E" text-anchor="middle">净水 ＋ 电力</text>
+<text x="192.5" y="466.5" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">实际运行投入</text>
+<rect x="360" y="410" width="260" height="67" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="490.0" y="443.5" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">环境保障站</text>
+<text x="490.0" y="466.5" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">接入住区</text>
+<rect x="675" y="410" width="345" height="67" rx="11" fill="#EAE3F5" stroke="#9A83BC" stroke-width="2"/>
+<text x="847.5" y="443.5" font-size="24" font-weight="650" fill="#523D7C" text-anchor="middle">环控覆盖与服务名额</text>
+<text x="847.5" y="466.5" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">耐候住区可降低负荷</text>
+<rect x="1080" y="470" width="1035" height="63" rx="11" fill="#F8E2D6" stroke="#C78F71" stroke-width="2"/>
+<text x="1597.5" y="501.5" font-size="24" font-weight="650" fill="#824326" text-anchor="middle">环境适配：冰原地热余热，风沙／腐蚀环境耐候复材</text>
+<text x="1597.5" y="524.5" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">保护/环控能力决定新增安全入住空间；供电与用水的实际效率有所差别</text>
+<rect x="70" y="535" width="245" height="68" rx="11" fill="#FFF1D3" stroke="#CEA35B" stroke-width="2"/>
+<text x="192.5" y="578.5" font-size="24" font-weight="650" fill="#74490E" text-anchor="middle">医疗物资</text>
+<rect x="360" y="535" width="260" height="68" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="490.0" y="578.5" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">医务站</text>
+<rect x="675" y="535" width="345" height="68" rx="11" fill="#EAE3F5" stroke="#9A83BC" stroke-width="2"/>
+<text x="847.5" y="569.0" font-size="24" font-weight="650" fill="#523D7C" text-anchor="middle">社区医护</text>
+<text x="847.5" y="592.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">与小队／守军伤员竞争</text>
+<rect x="70" y="619" width="245" height="68" rx="11" fill="#FFF1D3" stroke="#CEA35B" stroke-width="2"/>
+<text x="192.5" y="653.0" font-size="24" font-weight="650" fill="#74490E" text-anchor="middle">精密元件＋电力</text>
+<text x="192.5" y="676.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">服务人员</text>
+<rect x="360" y="619" width="260" height="68" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="490.0" y="662.5" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">社区与技术中心</text>
+<rect x="675" y="619" width="345" height="68" rx="11" fill="#EAE3F5" stroke="#9A83BC" stroke-width="2"/>
+<text x="847.5" y="653.0" font-size="24" font-weight="650" fill="#523D7C" text-anchor="middle">社区／技术服务</text>
+<text x="847.5" y="676.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">通讯、训练与公共生活</text>
+<rect x="70" y="703" width="245" height="68" rx="11" fill="#F8E2D6" stroke="#C78F71" stroke-width="2"/>
+<text x="192.5" y="746.5" font-size="24" font-weight="650" fill="#824326" text-anchor="middle">道路、守军、工事</text>
+<rect x="360" y="703" width="260" height="68" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="490.0" y="746.5" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">交通及安全布局</text>
+<rect x="675" y="703" width="345" height="68" rx="11" fill="#EAE3F5" stroke="#9A83BC" stroke-width="2"/>
+<text x="847.5" y="737.0" font-size="24" font-weight="650" fill="#523D7C" text-anchor="middle">岗位可达与安全</text>
+<text x="847.5" y="760.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">有实际空岗可加速迁入</text>
+<rect x="1090" y="568" width="310" height="110" rx="11" fill="#EAE3F5" stroke="#9A83BC" stroke-width="2"/>
+<text x="1245.0" y="614.5" font-size="26" font-weight="650" fill="#523D7C" text-anchor="middle">殖民地吸引力</text>
+<text x="1245.0" y="639.5" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">有效服务、岗位与安全</text>
+<text x="1245.0" y="658.5" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">各自提供实际附加回报</text>
+<rect x="1460" y="585" width="300" height="80" rx="11" fill="#EAE3F5" stroke="#9A83BC" stroke-width="2"/>
+<text x="1610.0" y="625.0" font-size="24" font-weight="650" fill="#523D7C" text-anchor="middle">候船居民</text>
+<text x="1610.0" y="648.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">随宜居度累积</text>
+<rect x="1810" y="585" width="305" height="80" rx="11" fill="#EAE3F5" stroke="#9A83BC" stroke-width="2"/>
+<text x="1962.5" y="625.0" font-size="24" font-weight="650" fill="#523D7C" text-anchor="middle">专业资格</text>
+<text x="1962.5" y="648.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">训练／招募；人口子集</text>
+<rect x="70" y="820" width="260" height="68" rx="11" fill="#FFF1D3" stroke="#CEA35B" stroke-width="2"/>
+<text x="200.0" y="863.5" font-size="24" font-weight="650" fill="#74490E" text-anchor="middle">建材＋合金／精密件</text>
+<rect x="375" y="820" width="230" height="68" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="490.0" y="854.0" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">轨道接驳港</text>
+<text x="490.0" y="877.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">可扩建或修复旧港</text>
+<rect x="650" y="820" width="230" height="68" rx="11" fill="#EAE3F5" stroke="#9A83BC" stroke-width="2"/>
+<text x="765.0" y="854.0" font-size="24" font-weight="650" fill="#523D7C" text-anchor="middle">每班共享运力</text>
+<text x="765.0" y="877.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">按策略自动分配</text>
+<rect x="930" y="802" width="220" height="68" rx="11" fill="#EAE3F5" stroke="#9A83BC" stroke-width="2"/>
+<text x="1040.0" y="845.5" font-size="24" font-weight="650" fill="#523D7C" text-anchor="middle">本班客运位</text>
+<rect x="930" y="890" width="220" height="64" rx="11" fill="#EAE3F5" stroke="#9A83BC" stroke-width="2"/>
+<text x="1040.0" y="931.5" font-size="24" font-weight="650" fill="#523D7C" text-anchor="middle">本班货运位</text>
+<rect x="1210" y="802" width="395" height="68" rx="11" fill="#EAE3F5" stroke="#9A83BC" stroke-width="2"/>
+<text x="1407.5" y="835.5" font-size="23" font-weight="650" fill="#523D7C" text-anchor="middle">空位、候船、客运位</text>
+<text x="1407.5" y="857.5" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">取三者最低，预留安置名额</text>
+<rect x="1660" y="802" width="220" height="68" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="1770.0" y="836.0" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">实际航班抵达</text>
+<text x="1770.0" y="859.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">接驳、入住</text>
+<rect x="1918" y="802" width="197" height="68" rx="11" fill="#EAE3F5" stroke="#9A83BC" stroke-width="2"/>
+<text x="2016.5" y="845.5" font-size="24" font-weight="650" fill="#523D7C" text-anchor="middle">常住人口</text>
+<rect x="1210" y="890" width="395" height="64" rx="11" fill="#F8E2D6" stroke="#C78F71" stroke-width="2"/>
+<text x="1407.5" y="922.0" font-size="24" font-weight="650" fill="#824326" text-anchor="middle">有限货物合同／盈余交换</text>
+<text x="1407.5" y="945.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">与移民争夺本班运力</text>
+<rect x="1660" y="890" width="455" height="64" rx="11" fill="#FDE2B0" stroke="#B88632" stroke-width="2"/>
+<text x="1887.5" y="922.0" font-size="24" font-weight="650" fill="#67440F" text-anchor="middle">工业／整备物资库存</text>
+<text x="1887.5" y="945.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">实际卸货；不重复结算</text>
+<rect x="70" y="925" width="535" height="66" rx="11" fill="#F8E2D6" stroke="#C78F71" stroke-width="2"/>
+<text x="337.5" y="958.0" font-size="24" font-weight="650" fill="#824326" text-anchor="middle">小队救援 / 护送 → 安全接收与安置</text>
+<text x="337.5" y="981.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">实际抵达且可入驻的人员才计入人口</text>
+<rect x="70" y="1218" width="200" height="54" rx="11" fill="#E7F1E3" stroke="#69945F" stroke-width="2"/>
+<text x="170.0" y="1254.5" font-size="24" font-weight="650" fill="#2A5836" text-anchor="middle">地下水／冰层</text>
+<rect x="310" y="1218" width="200" height="54" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="410.0" y="1254.5" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">净化取水站</text>
+<rect x="70" y="1288" width="200" height="54" rx="11" fill="#E7F1E3" stroke="#69945F" stroke-width="2"/>
+<text x="170.0" y="1324.5" font-size="24" font-weight="650" fill="#2A5836" text-anchor="middle">潮湿大气</text>
+<rect x="310" y="1288" width="200" height="54" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="410.0" y="1324.5" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">大气冷凝站</text>
+<rect x="550" y="1248" width="205" height="64" rx="11" fill="#FFF1D3" stroke="#CEA35B" stroke-width="2"/>
+<text x="652.5" y="1280.0" font-size="24" font-weight="650" fill="#74490E" text-anchor="middle">净水</text>
+<text x="652.5" y="1303.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">共享库存</text>
+<rect x="810" y="1248" width="305" height="64" rx="11" fill="#F8E2D6" stroke="#C78F71" stroke-width="2"/>
+<text x="962.5" y="1280.0" font-size="24" font-weight="650" fill="#824326" text-anchor="middle">环控、药品及高效冶炼</text>
+<text x="962.5" y="1303.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">共享净水与电力</text>
+<rect x="70" y="1360" width="200" height="54" rx="11" fill="#E7F1E3" stroke="#69945F" stroke-width="2"/>
+<text x="170.0" y="1396.5" font-size="24" font-weight="650" fill="#2A5836" text-anchor="middle">异星植株／菌丝</text>
+<rect x="310" y="1360" width="200" height="54" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="410.0" y="1396.5" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">生物采集站</text>
+<rect x="550" y="1360" width="205" height="54" rx="11" fill="#FFF1D3" stroke="#CEA35B" stroke-width="2"/>
+<text x="652.5" y="1396.5" font-size="24" font-weight="650" fill="#74490E" text-anchor="middle">生物质</text>
+<rect x="70" y="1430" width="200" height="54" rx="11" fill="#E7F1E3" stroke="#69945F" stroke-width="2"/>
+<text x="170.0" y="1466.5" font-size="24" font-weight="650" fill="#2A5836" text-anchor="middle">适宜生物组织</text>
+<rect x="310" y="1430" width="200" height="54" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="410.0" y="1466.5" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">生物资源站</text>
+<rect x="550" y="1430" width="205" height="54" rx="11" fill="#FFF1D3" stroke="#CEA35B" stroke-width="2"/>
+<text x="652.5" y="1466.5" font-size="24" font-weight="650" fill="#74490E" text-anchor="middle">生物质</text>
+<rect x="70" y="1500" width="200" height="54" rx="11" fill="#FFF1D3" stroke="#CEA35B" stroke-width="2"/>
+<text x="170.0" y="1536.5" font-size="24" font-weight="650" fill="#74490E" text-anchor="middle">净水＋电力</text>
+<rect x="310" y="1500" width="200" height="54" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="410.0" y="1536.5" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">生物培养站</text>
+<rect x="550" y="1500" width="205" height="54" rx="11" fill="#FFF1D3" stroke="#CEA35B" stroke-width="2"/>
+<text x="652.5" y="1536.5" font-size="24" font-weight="650" fill="#74490E" text-anchor="middle">生物质</text>
+<rect x="845" y="1408" width="225" height="95" rx="11" fill="#FFF1D3" stroke="#CEA35B" stroke-width="2"/>
+<text x="957.5" y="1455.5" font-size="24" font-weight="650" fill="#74490E" text-anchor="middle">生物质</text>
+<text x="957.5" y="1478.5" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">三类来源共享库存</text>
+<rect x="1190" y="1328" width="275" height="65" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="1327.5" y="1360.5" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">制药工坊</text>
+<text x="1327.5" y="1383.5" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">＋净水</text>
+<rect x="1507" y="1328" width="240" height="65" rx="11" fill="#FFF1D3" stroke="#CEA35B" stroke-width="2"/>
+<text x="1627.0" y="1370.0" font-size="24" font-weight="650" fill="#74490E" text-anchor="middle">医疗物资</text>
+<rect x="1790" y="1328" width="325" height="65" rx="11" fill="#F8E2D6" stroke="#C78F71" stroke-width="2"/>
+<text x="1952.5" y="1369.5" font-size="23" font-weight="650" fill="#824326" text-anchor="middle">居民医务／伤员恢复</text>
+<rect x="1190" y="1410" width="275" height="65" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="1327.5" y="1442.5" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">复材加工厂</text>
+<text x="1327.5" y="1465.5" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">＋结构建材</text>
+<rect x="1507" y="1410" width="240" height="65" rx="11" fill="#FFF1D3" stroke="#CEA35B" stroke-width="2"/>
+<text x="1627.0" y="1452.0" font-size="24" font-weight="650" fill="#74490E" text-anchor="middle">生物复材</text>
+<rect x="1790" y="1410" width="325" height="65" rx="11" fill="#F8E2D6" stroke="#C78F71" stroke-width="2"/>
+<text x="1952.5" y="1451.5" font-size="23" font-weight="650" fill="#824326" text-anchor="middle">居住防护、耐候与轻型工程</text>
+<rect x="1190" y="1492" width="275" height="65" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="1327.5" y="1534.0" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">生物炼制站</text>
+<rect x="1507" y="1492" width="240" height="65" rx="11" fill="#FFF1D3" stroke="#CEA35B" stroke-width="2"/>
+<text x="1627.0" y="1534.0" font-size="24" font-weight="650" fill="#74490E" text-anchor="middle">燃料</text>
+<rect x="1790" y="1492" width="325" height="65" rx="11" fill="#F8E2D6" stroke="#C78F71" stroke-width="2"/>
+<text x="1952.5" y="1533.5" font-size="23" font-weight="650" fill="#824326" text-anchor="middle">发电机组与特殊战备</text>
+<g transform="translate(0,598)">
+<rect x="70" y="1140" width="200" height="64" rx="11" fill="#E7F1E3" stroke="#69945F" stroke-width="2"/>
+<text x="170.0" y="1181.5" font-size="24" font-weight="650" fill="#2A5836" text-anchor="middle">岩矿区</text>
+<rect x="310" y="1140" width="200" height="64" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="410.0" y="1181.5" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">岩矿采掘站</text>
+<rect x="550" y="1140" width="200" height="64" rx="11" fill="#FFF1D3" stroke="#CEA35B" stroke-width="2"/>
+<text x="650.0" y="1181.5" font-size="24" font-weight="650" fill="#74490E" text-anchor="middle">建筑岩矿</text>
+<rect x="790" y="1140" width="235" height="64" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="907.5" y="1181.5" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">建材加工厂</text>
+<rect x="1080" y="1140" width="205" height="64" rx="11" fill="#FFF1D3" stroke="#CEA35B" stroke-width="2"/>
+<text x="1182.5" y="1181.5" font-size="24" font-weight="650" fill="#74490E" text-anchor="middle">结构建材</text>
+<rect x="70" y="1220" width="200" height="64" rx="11" fill="#E7F1E3" stroke="#69945F" stroke-width="2"/>
+<text x="170.0" y="1261.5" font-size="24" font-weight="650" fill="#2A5836" text-anchor="middle">金属矿脉</text>
+<rect x="310" y="1220" width="200" height="64" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="410.0" y="1261.5" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">金属采掘站</text>
+<rect x="550" y="1220" width="200" height="64" rx="11" fill="#FFF1D3" stroke="#CEA35B" stroke-width="2"/>
+<text x="650.0" y="1261.5" font-size="24" font-weight="650" fill="#74490E" text-anchor="middle">金属矿</text>
+<rect x="790" y="1220" width="235" height="64" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="907.5" y="1252.0" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">合金冶炼厂</text>
+<text x="907.5" y="1275.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">可选净水提效</text>
+<rect x="1080" y="1220" width="205" height="64" rx="11" fill="#FFF1D3" stroke="#CEA35B" stroke-width="2"/>
+<text x="1182.5" y="1261.5" font-size="24" font-weight="650" fill="#74490E" text-anchor="middle">工业合金</text>
+<rect x="70" y="1300" width="200" height="64" rx="11" fill="#E7F1E3" stroke="#69945F" stroke-width="2"/>
+<text x="170.0" y="1341.5" font-size="24" font-weight="650" fill="#2A5836" text-anchor="middle">晶质矿脉</text>
+<rect x="310" y="1300" width="200" height="64" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="410.0" y="1341.5" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">晶矿采掘站</text>
+<rect x="550" y="1300" width="200" height="64" rx="11" fill="#FFF1D3" stroke="#CEA35B" stroke-width="2"/>
+<text x="650.0" y="1341.5" font-size="24" font-weight="650" fill="#74490E" text-anchor="middle">晶质矿</text>
+<rect x="790" y="1300" width="235" height="64" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="907.5" y="1332.0" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">精密装配工坊</text>
+<text x="907.5" y="1355.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">＋工业合金</text>
+<rect x="1080" y="1300" width="205" height="64" rx="11" fill="#FFF1D3" stroke="#CEA35B" stroke-width="2"/>
+<text x="1182.5" y="1341.5" font-size="24" font-weight="650" fill="#74490E" text-anchor="middle">精密元件</text>
+<rect x="70" y="1380" width="200" height="64" rx="11" fill="#E7F1E3" stroke="#69945F" stroke-width="2"/>
+<text x="170.0" y="1421.5" font-size="24" font-weight="650" fill="#2A5836" text-anchor="middle">可利用局地岩土</text>
+<rect x="310" y="1380" width="200" height="64" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="410.0" y="1412.0" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">原位打印站</text>
+<text x="410.0" y="1435.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">高电耗、就地制造</text>
+<rect x="550" y="1380" width="200" height="64" rx="11" fill="#FFF1D3" stroke="#CEA35B" stroke-width="2"/>
+<text x="650.0" y="1421.5" font-size="24" font-weight="650" fill="#74490E" text-anchor="middle">结构建材</text>
+<rect x="70" y="1460" width="200" height="64" rx="11" fill="#E7F1E3" stroke="#69945F" stroke-width="2"/>
+<text x="170.0" y="1492.0" font-size="24" font-weight="650" fill="#2A5836" text-anchor="middle">废墟／机械残骸</text>
+<text x="170.0" y="1515.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">有限物料</text>
+<rect x="310" y="1460" width="200" height="64" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="410.0" y="1501.5" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">回收拆解站</text>
+<rect x="550" y="1460" width="200" height="64" rx="11" fill="#FFF1D3" stroke="#CEA35B" stroke-width="2"/>
+<text x="650.0" y="1492.0" font-size="24" font-weight="650" fill="#74490E" text-anchor="middle">回收料</text>
+<text x="650.0" y="1515.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">记录实际材质</text>
+<rect x="790" y="1460" width="235" height="64" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="907.5" y="1501.5" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">分拣回收工坊</text>
+<rect x="1080" y="1460" width="330" height="64" rx="11" fill="#FFF1D3" stroke="#CEA35B" stroke-width="2"/>
+<text x="1245.0" y="1492.0" font-size="24" font-weight="650" fill="#74490E" text-anchor="middle">建材／合金／精密元件</text>
+<text x="1245.0" y="1515.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">按残骸材质产出</text>
+<rect x="1680" y="1190" width="435" height="230" rx="11" fill="#FDE2B0" stroke="#B88632" stroke-width="2"/>
+<text x="1897.5" y="1278.0" font-size="27" font-weight="650" fill="#67440F" text-anchor="middle">工业货场</text>
+<text x="1897.5" y="1304.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">净水、建筑岩矿、金属矿、晶质矿</text>
+<text x="1897.5" y="1323.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">挥发原料、回收料、生物质</text>
+<text x="1897.5" y="1342.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">结构建材、工业合金、生物复材</text>
+<text x="1897.5" y="1361.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">精密元件、燃料（12类）</text>
+<rect x="70" y="1560" width="410" height="86" rx="11" fill="#E7F1E3" stroke="#69945F" stroke-width="2"/>
+<text x="275.0" y="1603.0" font-size="24" font-weight="650" fill="#2A5836" text-anchor="middle">完整旧设备或工业设施</text>
+<text x="275.0" y="1626.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">小队发现后确定可修复性及回收量</text>
+<rect x="535" y="1560" width="230" height="86" rx="11" fill="#EAE3F5" stroke="#9A83BC" stroke-width="2"/>
+<text x="650.0" y="1603.0" font-size="24" font-weight="650" fill="#523D7C" text-anchor="middle">工程选择</text>
+<text x="650.0" y="1626.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">同一设施一次占用</text>
+<rect x="830" y="1545" width="340" height="62" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="1000.0" y="1585.5" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">投入建材／合金／元件修复</text>
+<rect x="830" y="1625" width="340" height="62" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="1000.0" y="1665.5" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">拆解设备</text>
+<rect x="1225" y="1545" width="380" height="62" rx="11" fill="#F8E2D6" stroke="#C78F71" stroke-width="2"/>
+<text x="1415.0" y="1585.5" font-size="24" font-weight="650" fill="#824326" text-anchor="middle">原址生产或模块化迁移部署</text>
+<rect x="1225" y="1625" width="380" height="62" rx="11" fill="#FFF1D3" stroke="#CEA35B" stroke-width="2"/>
+<text x="1415.0" y="1665.5" font-size="24" font-weight="650" fill="#74490E" text-anchor="middle">回收料／精密元件</text>
+<rect x="1680" y="1545" width="435" height="142" rx="11" fill="#F8E2D6" stroke="#C78F71" stroke-width="2"/>
+<text x="1897.5" y="1606.5" font-size="24" font-weight="650" fill="#824326" text-anchor="middle">持续工业能力 / 当前库存</text>
+<text x="1897.5" y="1629.5" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">保留生产点需保护及供料</text>
+<text x="1897.5" y="1648.5" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">拆解使设备失去原功能</text>
+</g>
+<g transform="translate(0,598)">
+<rect x="70" y="1860" width="200" height="64" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="170.0" y="1901.5" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">殖民指挥中心</text>
+<rect x="310" y="1860" width="200" height="64" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="410.0" y="1901.5" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">基础独立电源</text>
+<rect x="550" y="1860" width="250" height="64" rx="11" fill="#EAE3F5" stroke="#9A83BC" stroke-width="2"/>
+<text x="675.0" y="1901.5" font-size="24" font-weight="650" fill="#523D7C" text-anchor="middle">小规模稳定电力</text>
+<rect x="70" y="1938" width="200" height="64" rx="11" fill="#E7F1E3" stroke="#69945F" stroke-width="2"/>
+<text x="170.0" y="1979.5" font-size="24" font-weight="650" fill="#2A5836" text-anchor="middle">日照／适宜风场</text>
+<rect x="310" y="1938" width="200" height="64" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="410.0" y="1979.5" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">风光发电设施</text>
+<rect x="550" y="1938" width="250" height="64" rx="11" fill="#EAE3F5" stroke="#9A83BC" stroke-width="2"/>
+<text x="675.0" y="1979.5" font-size="24" font-weight="650" fill="#523D7C" text-anchor="middle">低用工、波动电力</text>
+<rect x="70" y="2016" width="200" height="64" rx="11" fill="#E7F1E3" stroke="#69945F" stroke-width="2"/>
+<text x="170.0" y="2057.5" font-size="24" font-weight="650" fill="#2A5836" text-anchor="middle">地热断层</text>
+<rect x="310" y="2016" width="200" height="64" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="410.0" y="2057.5" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">地热站</text>
+<rect x="550" y="2016" width="250" height="64" rx="11" fill="#EAE3F5" stroke="#9A83BC" stroke-width="2"/>
+<text x="675.0" y="2057.5" font-size="24" font-weight="650" fill="#523D7C" text-anchor="middle">点位稳定电力</text>
+<rect x="1200" y="1879" width="300" height="150" rx="11" fill="#EAE3F5" stroke="#9A83BC" stroke-width="2"/>
+<text x="1350.0" y="1946.5" font-size="28" font-weight="650" fill="#523D7C" text-anchor="middle">基地供电容量</text>
+<text x="1350.0" y="1973.5" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">自动接入常态电源</text>
+<text x="1350.0" y="1992.5" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">必要时储能及燃料调峰</text>
+<rect x="1560" y="1879" width="555" height="150" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="1837.5" y="1945.5" font-size="26" font-weight="650" fill="#254E6B" text-anchor="middle">全部生活、物流、工业与防御设施</text>
+<text x="1837.5" y="1970.5" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">优先保障生活及基础物流</text>
+<text x="1837.5" y="1989.5" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">高耗电产业及特殊防御按目标分配</text>
+<rect x="70" y="2105" width="200" height="64" rx="11" fill="#E7F1E3" stroke="#69945F" stroke-width="2"/>
+<text x="170.0" y="2137.0" font-size="24" font-weight="650" fill="#2A5836" text-anchor="middle">挥发物矿床</text>
+<text x="170.0" y="2160.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">碳氢／气田</text>
+<rect x="310" y="2105" width="200" height="64" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="410.0" y="2146.5" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">挥发物采集站</text>
+<rect x="550" y="2105" width="200" height="64" rx="11" fill="#FFF1D3" stroke="#CEA35B" stroke-width="2"/>
+<text x="650.0" y="2146.5" font-size="24" font-weight="650" fill="#74490E" text-anchor="middle">挥发原料</text>
+<rect x="810" y="2105" width="205" height="64" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="912.5" y="2146.5" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">燃料炼制站</text>
+<rect x="70" y="2185" width="200" height="64" rx="11" fill="#FFF1D3" stroke="#CEA35B" stroke-width="2"/>
+<text x="170.0" y="2226.5" font-size="24" font-weight="650" fill="#74490E" text-anchor="middle">生物质</text>
+<rect x="310" y="2185" width="200" height="64" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="410.0" y="2226.5" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">生物炼制站</text>
+<rect x="1060" y="2134" width="195" height="86" rx="11" fill="#FFF1D3" stroke="#CEA35B" stroke-width="2"/>
+<text x="1157.5" y="2177.0" font-size="24" font-weight="650" fill="#74490E" text-anchor="middle">燃料</text>
+<text x="1157.5" y="2200.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">两种原料路线</text>
+<rect x="1305" y="2105" width="220" height="64" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="1415.0" y="2146.5" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">燃料发电机组</text>
+<rect x="1305" y="2190" width="220" height="64" rx="11" fill="#F8E2D6" stroke="#C78F71" stroke-width="2"/>
+<text x="1415.0" y="2222.0" font-size="24" font-weight="650" fill="#824326" text-anchor="middle">燃烧防御／工程</text>
+<text x="1415.0" y="2245.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">批次战备整备</text>
+<rect x="1575" y="2138" width="540" height="116" rx="11" fill="#F8E2D6" stroke="#C78F71" stroke-width="2"/>
+<text x="1845.0" y="2186.5" font-size="24" font-weight="650" fill="#824326" text-anchor="middle">能源保障与特殊战备</text>
+<text x="1845.0" y="2209.5" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">燃料的储备、分配与消耗相互竞争</text>
+<text x="1845.0" y="2228.5" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">普通车辆保持简化自动保障</text>
+<rect x="70" y="2280" width="420" height="62" rx="11" fill="#FFF1D3" stroke="#CEA35B" stroke-width="2"/>
+<text x="280.0" y="2320.5" font-size="24" font-weight="650" fill="#74490E" text-anchor="middle">合金＋精密元件＋指定重型部件</text>
+<rect x="550" y="2280" width="520" height="62" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="810.0" y="2311.0" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">储能设施 / 移动电源</text>
+<text x="810.0" y="2334.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">实际蓄能及有限放电</text>
+<rect x="1130" y="2280" width="395" height="62" rx="11" fill="#EAE3F5" stroke="#9A83BC" stroke-width="2"/>
+<text x="1327.5" y="2320.5" font-size="24" font-weight="650" fill="#523D7C" text-anchor="middle">补峰与前线临时供电</text>
+<rect x="1585" y="2280" width="530" height="62" rx="11" fill="#F8E2D6" stroke="#C78F71" stroke-width="2"/>
+<text x="1850.0" y="2320.5" font-size="24" font-weight="650" fill="#824326" text-anchor="middle">高耗能生产及预警期重型设施</text>
+</g>
+<rect x="70" y="2968" width="630" height="39" rx="11" fill="#EAE3F5" stroke="#9A83BC" stroke-width="2"/>
+<text x="385.0" y="2995.5" font-size="21" font-weight="650" fill="#523D7C" text-anchor="middle">天气预测：日照／持续风势／风暴保护</text>
+<rect x="760" y="2968" width="765" height="39" rx="11" fill="#F8E2D6" stroke="#C78F71" stroke-width="2"/>
+<text x="1142.5" y="2995.5" font-size="21" font-weight="650" fill="#824326" text-anchor="middle">富余电力优先增产、储能或战备</text>
+<rect x="1585" y="2968" width="530" height="39" rx="11" fill="#EAE3F5" stroke="#9A83BC" stroke-width="2"/>
+<text x="1850.0" y="2995.5" font-size="21" font-weight="650" fill="#523D7C" text-anchor="middle">储能与备用电源自动调峰</text>
+<g transform="translate(0,648)">
+<rect x="70" y="2510" width="230" height="62" rx="11" fill="#FFF1D3" stroke="#CEA35B" stroke-width="2"/>
+<text x="185.0" y="2550.5" font-size="24" font-weight="650" fill="#74490E" text-anchor="middle">结构建材</text>
+<rect x="70" y="2590" width="230" height="62" rx="11" fill="#FFF1D3" stroke="#CEA35B" stroke-width="2"/>
+<text x="185.0" y="2630.5" font-size="24" font-weight="650" fill="#74490E" text-anchor="middle">工业合金</text>
+<rect x="355" y="2510" width="430" height="62" rx="11" fill="#F8E2D6" stroke="#C78F71" stroke-width="2"/>
+<text x="570.0" y="2550.5" font-size="24" font-weight="650" fill="#824326" text-anchor="middle">住宅、工厂、道路、墙体及维修</text>
+<rect x="355" y="2590" width="430" height="62" rx="11" fill="#F8E2D6" stroke="#C78F71" stroke-width="2"/>
+<text x="570.0" y="2630.5" font-size="24" font-weight="650" fill="#824326" text-anchor="middle">重工业、发电、精密制造</text>
+<rect x="850" y="2545" width="270" height="74" rx="11" fill="#FFF1D3" stroke="#CEA35B" stroke-width="2"/>
+<text x="985.0" y="2582.0" font-size="24" font-weight="650" fill="#74490E" text-anchor="middle">建材 ＋ 合金</text>
+<text x="985.0" y="2605.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">同一库存</text>
+<rect x="1180" y="2545" width="190" height="74" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="1275.0" y="2582.0" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">军工坊</text>
+<text x="1275.0" y="2605.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">自动订单</text>
+<rect x="1430" y="2510" width="205" height="62" rx="11" fill="#FFF1D3" stroke="#CEA35B" stroke-width="2"/>
+<text x="1532.5" y="2550.5" font-size="24" font-weight="650" fill="#74490E" text-anchor="middle">步兵装具</text>
+<rect x="1430" y="2590" width="205" height="62" rx="11" fill="#FFF1D3" stroke="#CEA35B" stroke-width="2"/>
+<text x="1532.5" y="2630.5" font-size="24" font-weight="650" fill="#74490E" text-anchor="middle">重型部件</text>
+<rect x="1680" y="2510" width="220" height="62" rx="11" fill="#FDE2B0" stroke="#B88632" stroke-width="2"/>
+<text x="1790.0" y="2550.5" font-size="24" font-weight="650" fill="#67440F" text-anchor="middle">整备库 · 装具</text>
+<rect x="1680" y="2590" width="220" height="62" rx="11" fill="#FDE2B0" stroke="#B88632" stroke-width="2"/>
+<text x="1790.0" y="2630.5" font-size="24" font-weight="650" fill="#67440F" text-anchor="middle">整备库 · 重件</text>
+<rect x="1945" y="2488" width="170" height="86" rx="11" fill="#F8E2D6" stroke="#C78F71" stroke-width="2"/>
+<text x="2030.0" y="2521.0" font-size="23" font-weight="650" fill="#824326" text-anchor="middle">守军／小队</text>
+<text x="2030.0" y="2543.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">兵营：装具</text>
+<text x="2030.0" y="2562.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">＋待业居民</text>
+<rect x="1945" y="2583" width="170" height="54" rx="11" fill="#F8E2D6" stroke="#C78F71" stroke-width="2"/>
+<text x="2030.0" y="2608.0" font-size="20" font-weight="650" fill="#824326" text-anchor="middle">民用重工</text>
+<text x="2030.0" y="2627.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">机组／运输</text>
+<rect x="1945" y="2645" width="170" height="54" rx="11" fill="#F8E2D6" stroke="#C78F71" stroke-width="2"/>
+<text x="2030.0" y="2670.0" font-size="20" font-weight="650" fill="#824326" text-anchor="middle">重型防御</text>
+<text x="2030.0" y="2689.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">重炮／工事</text>
+<rect x="70" y="2720" width="230" height="76" rx="11" fill="#FFF1D3" stroke="#CEA35B" stroke-width="2"/>
+<text x="185.0" y="2767.5" font-size="24" font-weight="650" fill="#74490E" text-anchor="middle">生物复材</text>
+<rect x="380" y="2720" width="790" height="76" rx="11" fill="#F8E2D6" stroke="#C78F71" stroke-width="2"/>
+<text x="775.0" y="2758.0" font-size="24" font-weight="650" fill="#824326" text-anchor="middle">民生与工业：耐候／耐蚀结构</text>
+<text x="775.0" y="2781.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">合适环境和部署场景的工程选择</text>
+<rect x="1270" y="2720" width="845" height="76" rx="11" fill="#F8E2D6" stroke="#C78F71" stroke-width="2"/>
+<text x="1692.5" y="2758.0" font-size="24" font-weight="650" fill="#824326" text-anchor="middle">防守与探索：轻质工程板／护具</text>
+<text x="1692.5" y="2781.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">轻型移动工事、特殊环境适配</text>
+<rect x="70" y="2825" width="230" height="76" rx="11" fill="#FFF1D3" stroke="#CEA35B" stroke-width="2"/>
+<text x="185.0" y="2872.5" font-size="24" font-weight="650" fill="#74490E" text-anchor="middle">精密元件</text>
+<rect x="380" y="2825" width="790" height="76" rx="11" fill="#F8E2D6" stroke="#C78F71" stroke-width="2"/>
+<text x="775.0" y="2863.0" font-size="24" font-weight="650" fill="#824326" text-anchor="middle">产业与能源：自动化、储能及效率升级</text>
+<text x="775.0" y="2886.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">与工业合金共同投入高端设施</text>
+<rect x="1270" y="2825" width="845" height="76" rx="11" fill="#F8E2D6" stroke="#C78F71" stroke-width="2"/>
+<text x="1692.5" y="2863.0" font-size="24" font-weight="650" fill="#824326" text-anchor="middle">防御与探索：感测、预警及先进装备</text>
+<text x="1692.5" y="2886.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">与军工及工程需求竞争</text>
+<rect x="70" y="2930" width="230" height="76" rx="11" fill="#FFF1D3" stroke="#CEA35B" stroke-width="2"/>
+<text x="185.0" y="2977.5" font-size="24" font-weight="650" fill="#74490E" text-anchor="middle">医疗物资</text>
+<rect x="380" y="2930" width="790" height="76" rx="11" fill="#F8E2D6" stroke="#C78F71" stroke-width="2"/>
+<text x="775.0" y="2968.0" font-size="24" font-weight="650" fill="#824326" text-anchor="middle">社区医务：居民健康与吸引力</text>
+<text x="775.0" y="2991.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">医务站使用实际库存提供服务</text>
+<rect x="1270" y="2930" width="845" height="76" rx="11" fill="#F8E2D6" stroke="#C78F71" stroke-width="2"/>
+<text x="1692.5" y="2968.0" font-size="24" font-weight="650" fill="#824326" text-anchor="middle">小队与守军：自动休整时加速恢复</text>
+<text x="1692.5" y="2991.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">伤员恢复、远征连续性</text>
+</g>
+<rect x="70" y="3842" width="260" height="62" rx="11" fill="#EAE3F5" stroke="#9A83BC" stroke-width="2"/>
+<text x="200.0" y="3882.5" font-size="24" font-weight="650" fill="#523D7C" text-anchor="middle">常住人口</text>
+<rect x="375" y="3818" width="280" height="66" rx="11" fill="#EAE3F5" stroke="#9A83BC" stroke-width="2"/>
+<text x="515.0" y="3851.0" font-size="24" font-weight="650" fill="#523D7C" text-anchor="middle">待业／在岗／资格</text>
+<text x="515.0" y="3874.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">技术人员为实际人口子集</text>
+<rect x="375" y="3894" width="280" height="66" rx="11" fill="#F8E2D6" stroke="#C78F71" stroke-width="2"/>
+<text x="515.0" y="3927.0" font-size="24" font-weight="650" fill="#824326" text-anchor="middle">待业＋装具→服役</text>
+<text x="515.0" y="3950.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">普通士兵继续占常住名额</text>
+<rect x="715" y="3818" width="380" height="66" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="905.0" y="3851.0" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">自动产业与高级工艺</text>
+<text x="905.0" y="3874.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">一般劳力、资格、能源、物流</text>
+<rect x="715" y="3894" width="380" height="66" rx="11" fill="#F8E2D6" stroke="#C78F71" stroke-width="2"/>
+<text x="905.0" y="3927.0" font-size="24" font-weight="650" fill="#824326" text-anchor="middle">守军、工程及安全空间</text>
+<text x="905.0" y="3950.0" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">保护港口和资源点</text>
+<rect x="1155" y="3818" width="960" height="66" rx="11" fill="#F8E2D6" stroke="#C78F71" stroke-width="2"/>
+<text x="1635.0" y="3850.5" font-size="23" font-weight="650" fill="#824326" text-anchor="middle">真实工业产出 → 住区、环控、医疗、培训、接驳及新产能</text>
+<text x="1635.0" y="3872.5" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">更多安全宜居空间与就业机会推动新一轮人口和工业增长</text>
+<rect x="1155" y="3894" width="960" height="66" rx="11" fill="#F8E2D6" stroke="#C78F71" stroke-width="2"/>
+<text x="1635.0" y="3926.5" font-size="23" font-weight="650" fill="#824326" text-anchor="middle">英雄探索、救援、遗址修复、战后回收</text>
+<text x="1635.0" y="3948.5" font-size="17" font-weight="500" fill="#536675" text-anchor="middle">发现新资源点、设备、人员；有限异常样品可开启二代装置候选</text>
+<rect x="70" y="3975" width="450" height="64" rx="11" fill="#FFF1D3" stroke="#CEA35B" stroke-width="2"/>
+<text x="295.0" y="4016.5" font-size="24" font-weight="650" fill="#74490E" text-anchor="middle">建材／合金／重型部件</text>
+<rect x="575" y="3975" width="620" height="64" rx="11" fill="#E6EFF7" stroke="#7B9DB4" stroke-width="2"/>
+<text x="885.0" y="4016.5" font-size="24" font-weight="650" fill="#254E6B" text-anchor="middle">道路、桥梁、自动货运站、接驳设备</text>
+<rect x="1250" y="3975" width="865" height="64" rx="11" fill="#EAE3F5" stroke="#9A83BC" stroke-width="2"/>
+<text x="1682.5" y="4016.5" font-size="24" font-weight="650" fill="#523D7C" text-anchor="middle">可靠物流与实际仓储吞吐 → 产业、港口及远端工程</text>
+<text x="70" y="249" font-size="20" font-weight="650" fill="#233544" text-anchor="start">住区扩容与进阶（当前入住不重置）</text>
+<text x="1640" y="249" font-size="20" font-weight="650" fill="#233544" text-anchor="start">可安置能力</text>
+<text x="70" y="392" font-size="18" font-weight="500" fill="#536675" text-anchor="start">初始中枢内置基础生活设备、初始人口与基本环控；新增住区需要对应环境服务。</text>
+<text x="70" y="509" font-size="20" font-weight="650" fill="#233544" text-anchor="start">可发展公共服务</text>
+<circle cx="1051" cy="569.0" r="4" fill="#8869AB"/>
+<circle cx="1051" cy="737.0" r="4" fill="#8869AB"/>
+<circle cx="1051" cy="653.0" r="4" fill="#8869AB"/>
+<text x="70" y="794" font-size="20" font-weight="650" fill="#233544" text-anchor="start">轨道接驳：共享运力与真实人口入驻</text>
+<text x="70" y="1055" font-size="21" font-weight="650" fill="#B87833" text-anchor="start">人口增量来自实际抵达；待业、在岗与服役共用同一人口账，专业资格属于该人口的子集。</text>
+<text x="70" y="1195" font-size="20" font-weight="650" fill="#233544" text-anchor="start">自然环境与多源原料</text>
+<text x="1160" y="1195" font-size="20" font-weight="650" fill="#233544" text-anchor="start">生物质的三种工业去向</text>
+<circle cx="800" cy="1457.0" r="4" fill="#B87833"/>
+<circle cx="800" cy="1387.0" r="4" fill="#B87833"/>
+<circle cx="800" cy="1527.0" r="4" fill="#B87833"/>
+<text x="70" y="1578" font-size="19" font-weight="650" fill="#B87833" text-anchor="start">生态的生产价值体现为工业材料、公共服务、能源及战备的竞争，基础供给由居住系统承担。</text>
+<g transform="translate(0,598)">
+<text x="70" y="1112" font-size="20" font-weight="650" fill="#233544" text-anchor="start">矿产与旧工业地点</text>
+<text x="550" y="1112" font-size="20" font-weight="500" fill="#536675" text-anchor="start">工业原料</text>
+<text x="1080" y="1112" font-size="20" font-weight="500" fill="#536675" text-anchor="start">材料成品</text>
+<text x="1660" y="1112" font-size="20" font-weight="500" fill="#536675" text-anchor="start">共享仓储与设施选择</text>
+<circle cx="1600" cy="1332.0" r="4" fill="#647D8C"/>
+<circle cx="1600" cy="1492.0" r="4" fill="#647D8C"/>
+<circle cx="1600" cy="1172.0" r="4" fill="#647D8C"/>
+<circle cx="1600" cy="1252.0" r="4" fill="#647D8C"/>
+<text x="790" y="1400" font-size="18" font-weight="600" fill="#B87833" text-anchor="start">地貌与能耗换取前线运输缩短</text>
+<circle cx="1642" cy="1576.0" r="4" fill="#B87833"/>
+<circle cx="1642" cy="1656.0" r="4" fill="#B87833"/>
+<text x="70" y="1700" font-size="20" font-weight="650" fill="#B87833" text-anchor="start">稳定开采、就地打印、有限回收共同供应工业建设。</text>
+</g>
+<g transform="translate(0,598)">
+<text x="70" y="1830" font-size="20" font-weight="650" fill="#233544" text-anchor="start">能源资源与发电设施</text>
+<text x="1165" y="1830" font-size="20" font-weight="500" fill="#536675" text-anchor="start">燃料库存与供能调节</text>
+<circle cx="1130" cy="2048.0" r="4" fill="#8869AB"/>
+<circle cx="1130" cy="1970.0" r="4" fill="#8869AB"/>
+<circle cx="1130" cy="1892.0" r="4" fill="#8869AB"/>
+<circle cx="1548" cy="2137.0" r="4" fill="#B87833"/>
+<circle cx="1548" cy="2222.0" r="4" fill="#B87833"/>
+<text x="80" y="2356" font-size="17" font-weight="550" fill="#536675" text-anchor="start">储能和燃料调峰采用自动调度，合成／发电存在真实能量损耗。</text>
+</g>
+<g transform="translate(0,648)">
+<text x="70" y="2485" font-size="20" font-weight="650" fill="#233544" text-anchor="start">共有物料与加工</text>
+<text x="1230" y="2485" font-size="20" font-weight="500" fill="#536675" text-anchor="start">两类军备成品及真实用途</text>
+<text x="70" y="2698" font-size="20" font-weight="650" fill="#233544" text-anchor="start">高级材料产生的生活、工业与军事分流</text>
+<text x="70" y="3050" font-size="19" font-weight="500" fill="#536675" text-anchor="start">整备物资库：医疗物资、步兵装具、重型部件；燃料与精密件等保存在工业货场。</text>
+</g>
+<text x="2129" y="4055" font-size="16" font-weight="500" fill="#536675" text-anchor="end">15类商品完整讨论方案；住区床位与相关投入为纸面起调候选</text>
+</g>
+</svg>

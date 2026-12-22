@@ -28,6 +28,27 @@ OUT_PACK_TS = ROOT / "src" / "presentation" / "sc2" / "packs" / "sfx-interaction
 
 # 1. In-game tactical UI & battlefield click-operation cues (short crisp clips)
 UI_AND_ORDER_CUES: dict[str, list[str]] = {
+    "ui_click": [
+        "mods/liberty.sc2mod/base.sc2assets/assets/sounds/uni/ui/battlenet_ui/ui_bnetdefaultclick.wav",
+    ],
+    "ui_hover": [
+        "mods/liberty.sc2mod/base.sc2assets/assets/sounds/uni/ui/battlenet_ui/ui_bnetselect02_1.wav",
+    ],
+    "ui_nav": [
+        "mods/liberty.sc2mod/base.sc2assets/assets/sounds/uni/ui/battlenet_ui/ui_bnetpaneltransition.wav",
+    ],
+    "ui_play": [
+        "mods/liberty.sc2mod/base.sc2assets/assets/sounds/uni/ui/battlenet_ui/ui_bnet_gamemodebig.ogg",
+    ],
+    "ui_popup": [
+        "mods/liberty.sc2mod/base.sc2assets/assets/sounds/uni/ui/battlenet_ui/ui_bnetwindowopen.wav",
+    ],
+    "ui_score": [
+        "mods/liberty.sc2mod/base.sc2assets/assets/sounds/uni/ui/battlenet_ui/ui_bnet_scorescreenwipe1.ogg",
+    ],
+    "ui_error": [
+        "mods/liberty.sc2mod/base.sc2assets/assets/sounds/uni/ui/battlenet_ui/ui_bnetselectnegative_1.wav",
+    ],
     "ui_cmd": [
         "mods/liberty.sc2mod/base.sc2assets/assets/sounds/uni/ui/ui_commandcardbuttonselect.wav",
     ],
@@ -277,6 +298,7 @@ def extract_missing_from_casc(needed_rels: list[str], tmp_dir: pathlib.Path) -> 
     if missing:
         for mask in [
             "*assets/sounds/uni/ui/*",
+            "*assets/sounds/uni/ui/battlenet_ui/*",
             "*sharedeffects/construction/*what*",
         ]:
             subprocess.run(

@@ -1,8 +1,10 @@
 # 劫掠者 · 01B3 战场档与结构图
 
-## 01B3 当前本体
+主工程已切换到 [02D 穿戴式劫掠者](../02/README.md)。下列命令重建历史档。
 
-从工程根目录导出[下肢装配](../../../../docs/units/sc2_marauder/Marauder-01B3-Production.md)、[整身低模](../../../../assets/units/sc2_marauder/01/Marauder-01B3-Low.glb)与模型返图。低模使用 [legs-01b3.mjs](legs-01b3.mjs) 和原版上身成型代码。自研外观按需加载 01B3，旧 01B2 只留作离线对照。整局构建使用已导出的 GLB。
+## 01B3 历史本体
+
+从工程根目录导出[下肢装配](../../../../docs/units/sc2_marauder/Marauder-01B3-Production.md)、[整身低模](../../../../assets/units/sc2_marauder/01/Marauder-01B3-Low.glb)与模型返图。低模使用 [legs-01b3.mjs](legs-01b3.mjs) 和原版上身成型代码。01B3 和 01B2 仅供离线对照。
 
 ```sh
 node tools/art/sc2_marauder/01/export.mjs
@@ -10,7 +12,6 @@ node tools/art/sc2_marauder/01/fit-sheet.mjs --b3
 node tools/art/sc2_marauder/01/fit-sheet.mjs --b3 --mirror
 node tools/art/sc2_marauder/01/fit-sheet.mjs --b3 --march
 node tools/art/sc2_marauder/01/fit-sheet.mjs --b3 --march --mirror
-npm run build
 ```
 
 2026-12-21 按制作人要求撤下两根动力管、卡箍和接头，01B3 基础型由 13,236 面减至 12,088 面。旧 01B2 仍保留外露管线与 12,916 面断言，基础档 14,000 面预算和绑定包围盒容差不变。镜甲版由 11,360 面本体与运行时双肩组成，共 14,832 面。步态图按 60 Hz 取姿，直线匀速 67.2，第 91 和 97 帧取同一次落地停顿，第 136 帧停止行进。原始 Walk 只留在动作清单和原版外观。

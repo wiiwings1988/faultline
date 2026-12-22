@@ -33,9 +33,15 @@ export class OutOfGameHangarHost {
     return this.hangar.prepareRace(this.renderer, playerRace)
   }
 
+  takeHangar() {
+    const h = this.hangar
+    this.hangar = null
+    return h
+  }
+
   takeRenderer() {
     this.transferred = true
-    this.hangar.dispose()
+    this.hangar?.dispose()
     this.hangar = null
     return this.renderer
   }

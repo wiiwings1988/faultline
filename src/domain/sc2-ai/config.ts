@@ -4,11 +4,12 @@ import type { Actor } from '../actor.ts'
 import { distance } from '../path.ts'
 import { actorAttributes } from '../sc2-data/effects.ts'
 import { gridToWorld } from '../sc2-data/state.ts'
+import { ANVIL } from '../../units/anvil.ts'
 import { D, HZ, mapSize, military, type Pos } from '../shared.ts'
 import type { World } from '../world.ts'
 import { SC2_GAMEDATA, sc2XmlAbilityIds } from '../../units/sc2-gamedata.generated.ts'
 import {
-  SC2_ABILITIES, SC2_SCALE, SC2_TERRAN_STATS,
+  SC2_ABILITIES, SC2_ACTIVE_HIDDEN_WEAPONS, SC2_SCALE, SC2_TERRAN_STATS,
   isSc2Kind, sc2PrereqMet,
 } from '../../units/sc2-terran.ts'
 
@@ -109,13 +110,17 @@ export function attrsOf(e: Actor): readonly string[] {
 
 export function maxWeaponRangeWorld(e: Actor): number {
   if (e.kind === 'firebat') return D.firebat.range
+  if (e.kind === 'sc2_lurker') return gridToWorld(9)
+  if (e.sc2Data?.anvil) return gridToWorld(ANVIL.range)
   if (e.sc2Data) {
     const u = SC2_GAMEDATA.units[e.sc2Data.unitId]
     if (u && u.weapons.length > 0) {
       let best = 0
       for (const link of u.weapons) {
         const w = SC2_GAMEDATA.weapons[link.weapon]
-        if (w && !w.hidden) best = Math.max(best, gridToWorld(w.range))
+        if (w && (!w.hidden || SC2_ACTIVE_HIDDEN_WEAPONS.has(w.id))) {
+          best = Math.max(best, gridToWorld(w.range))
+        }
       }
       if (best > 0) return best
     }
@@ -129,7 +134,7 @@ export function maxWeaponRangeWorld(e: Actor): number {
 }
 
 export function canShootLayer(e: Actor, flying: boolean): boolean {
-  if (e.kind === 'firebat') return !flying
+  if (e.kind === 'firebat' || e.kind === 'sc2_lurker') return !flying
   // The compiled ground loadout stays unchanged after the flight upgrade.
   if (e.kind === 'sc2_reaper') return !flying || e.flying
   if (e.kind === 'sc2_widow_mine') return true
@@ -138,7 +143,7 @@ export function canShootLayer(e: Actor, flying: boolean): boolean {
     if (u) {
       for (const link of u.weapons) {
         const w = SC2_GAMEDATA.weapons[link.weapon]
-        if (!w || w.hidden) continue
+        if (!w || (w.hidden && !SC2_ACTIVE_HIDDEN_WEAPONS.has(w.id))) continue
         if (w.targetFilters.layer === 'both') return true
         if (w.targetFilters.layer === (flying ? 'air' : 'ground')) return true
       }

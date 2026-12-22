@@ -77,7 +77,7 @@ export class CheatControl {
 <details id="gm-cheats-panel" open>
   <summary>星际秘籍指令<span id="gm-cheats-badge">局内按 Enter 呼出</span></summary>
   <form class="gm-cheat-form" autocomplete="off">
-    <input id="gm-cheat-input" type="text" placeholder="输入秘籍或科技名（如 show me the money / 兴奋剂）…" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="输入星际秘籍或科技指令">
+    <input id="gm-cheat-input" type="text" placeholder="输入秘籍、美术场景或科技名（如 美术场景 / show me the money）…" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="输入星际秘籍、场景切换或科技指令">
     <button type="submit" id="gm-cheat-run">执行</button>
   </form>
   <div class="gm-cheat-grid">${buttonsHtml}</div>

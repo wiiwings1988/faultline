@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="875" viewBox="0 0 1440 875">
+<title>盘根抱石的根脚底视与接触分区</title>
+<desc>从地面下方向上看，保持正面 X 向右，Z 向上。两只主要根脚着地，短趾抬起。示意压平范围，不作为精确轮廓。</desc>
+<defs>
+<pattern id="grid" width="45" height="45" x="35" y="25" patternUnits="userSpaceOnUse">
+<path d="M0 45V0H45" fill="none" stroke="#c6d0c6" stroke-width="1"/></pattern>
+<pattern id="pad" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(35)">
+<rect width="7" height="7" fill="#136653"/><path d="M0 0V7" stroke="#88bfad" stroke-width="2"/></pattern>
+<style>text{font:20px "PingFang SC","Hiragino Sans GB",sans-serif;fill:#193730}.head{font-size:36px;font-weight:700}.lbl{font-weight:600;font-size:22px}.note{font-size:18px;fill:#526c67}.k{fill:#126957;font-weight:600}.t{fill:#a84a23;font-weight:600}.thin{fill:none;stroke:#648378;stroke-width:1.5}.axis{fill:none;stroke:#81948a;stroke-dasharray:6 6;stroke-width:1.3}</style>
+</defs>
+<rect width="1440" height="875" fill="#f7f6f0"/>
+<text x="54" y="51" class="k">D52-02　/　盘根抱石　　　建模交接附图</text>
+<text x="54" y="110" class="head">06c　从下方看，哪两只根脚着地？</text>
+<text x="1380" y="107" text-anchor="end" class="note">补画提案　·　沿用 06b 的定位点</text>
+<rect x="54" y="144" width="1090" height="547" fill="#ecede6"/>
+<rect x="54" y="144" width="1090" height="547" fill="url(#grid)"/>
+<path d="M65 565H1133 M395 158V678 M287 165V658 M971 165V658 M1043 196V655" class="axis"/>
+<path d="M105 473v-108m-6 10 6-10 6 10M105 473h104m-11-6 11 6-11 6" stroke="#125e51" stroke-width="2.4" fill="none"/>
+<text x="105" y="352" class="k" text-anchor="middle">+Z</text><text x="218" y="479" class="k">+X</text>
+<g fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="M395 565 Q302 611 229 597T71 583M395 565Q507 626 664 601" stroke="#c3b6a0" stroke-width="27"/>
+<path d="M395 565C424 495 463 448 539 412Q556 389 584 358" stroke="#d3ac78" stroke-width="99"/>
+<path d="M584 358 C516 321 394 313 333 304 Q300 293 287 286" stroke="#dfbc8a" stroke-width="79"/>
+<path d="M584 358 C643 317 748 297 836 286 Q907 263 971 241" stroke="#d1a874" stroke-width="88"/>
+<path d="M836 286 Q936 312 1043 331" stroke="#b98f5e" stroke-width="33"/>
+<path d="M287 286 L237 282 M287 286 L266 258 M971 241 L1030 229 M971 241 L993 212" stroke="#d9b17c" stroke-width="21"/>
+<path d="M395 565C434 485 463 448 539 412Q556 389 584 358M287 286 C368 316 484 301 584 358C650 311 929 273 971 241" stroke="#8e5c3b" stroke-width="2" stroke-dasharray="7 8"/>
+</g>
+<ellipse cx="287" cy="286" rx="35" ry="18" fill="url(#pad)" transform="rotate(14 287 286)"/>
+<ellipse cx="971" cy="241" rx="51" ry="20" fill="url(#pad)" transform="rotate(-19 971 241)"/>
+<ellipse cx="395" cy="565" rx="41" ry="28" fill="#587784"/>
+<ellipse cx="539" cy="412" rx="24" ry="12" transform="rotate(-34 539 412)" fill="#587784"/>
+<circle cx="1043" cy="331" r="13" fill="#a84a23" stroke="#fff" stroke-width="3"/>
+<circle cx="584" cy="358" r="6" fill="#694a2e"/>
+<path d="M287 286V213H184 M971 241V183H850M584 358V248H621M1043 331V404H990M539 412L627 479H731M395 565V657H456" class="thin"/>
+<g fill="white"><circle cx="287" cy="286" r="4"/><circle cx="971" cy="241" r="4"/><circle cx="395" cy="565" r="4"/><circle cx="539" cy="412" r="4"/><circle cx="1043" cy="331" r="4"/></g>
+<text x="183" y="202" class="k">L　短脚　Y = 0</text>
+<text x="838" y="174" class="k" text-anchor="end">R　长脚　Y = 0</text>
+<text x="631" y="254" class="lbl">F　主分叉</text>
+<text x="978" y="410" text-anchor="end" class="t">T　短趾　Y = 9</text>
+<text x="744" y="486" class="lbl">S　岩唇轻触</text>
+<text x="466" y="664" class="lbl">K　根颈承托</text>
+<rect x="1173" y="175" width="34" height="20" fill="url(#pad)"/>
+<text x="1173" y="230" class="k">接地</text>
+<text x="1173" y="265" class="note">仅压平接地的小面，</text><text x="1173" y="294" class="note">保留脚趾外侧弧度。</text>
+<rect x="1173" y="346" width="34" height="20" fill="#587784"/>
+<text x="1173" y="402" class="lbl">贴岩</text>
+<text x="1173" y="437" class="note">两处接触高度不同。</text><text x="1173" y="466" class="note">中间保留空隙。</text>
+<circle cx="1189" cy="529" r="12" fill="#a84a23"/>
+<text x="1173" y="581" class="t">抬起</text>
+<text x="1173" y="616" class="note">后趾低于主分叉，</text><text x="1173" y="645" class="note">不延伸到地面。</text>
+<path d="M54 736H1387" class="thin"/>
+<text x="54" y="779" class="lbl">底视与俯视上下相反。左脚 Z = 31，右脚 Z = 36。后趾 Z = 26，位于右脚后方。</text>
+<text x="54" y="820" class="note">以树干截面中心离地高 100 为比例基准。一个大格为 5。仅标主要根系和接触位置，宽度、埋深和受力面大小留给灰模试拼。</text>
+</svg>

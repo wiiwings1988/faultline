@@ -446,6 +446,16 @@ function buildArmoredCrate(w, h, d, bodyMat, trimMat, disposables) {
   return group
 }
 
+// The legacy hangar and the offline baker share the original texture source.
+// The command room supplies predecoded maps without loading them in legacy mode.
+export function createDeckTextures(anisotropy = 4) {
+  return {
+    turntablePBR: createTurntablePBRSuite(anisotropy),
+    apronPBR: createApronPBRSuite(anisotropy),
+    smokeTex: createSmokePuffTexture(),
+  }
+}
+
 export class LobbyHangarDeck {
   stationaryRoot = new T.Group()
   rotaryRoot = new T.Group()
@@ -453,13 +463,12 @@ export class LobbyHangarDeck {
   disposables = {geometries: [], materials: [], textures: []}
   built = false
 
-  ensureBuilt(anisotropy = 4) {
+  ensureBuilt(anisotropy = 4, textureKits) {
     if (this.built) return
     this.built = true
 
-    const turntablePBR = createTurntablePBRSuite(anisotropy)
-    const apronPBR = createApronPBRSuite(anisotropy)
-    const smokeTex = createSmokePuffTexture()
+    const {turntablePBR, apronPBR, smokeTex} =
+      textureKits ? textureKits.deck(anisotropy) : createDeckTextures(anisotropy)
     this.disposables.textures.push(
       turntablePBR.map,
       turntablePBR.roughnessMap,

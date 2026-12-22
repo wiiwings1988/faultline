@@ -1,6 +1,6 @@
 import {D} from '../../../../domain/shared.ts'
 import {snowBase,saturate,smooth} from './surface.ts'
-import {pressSnow,type SnowPose,type Sole} from './snow-contact.ts'
+import {pressSnow,snowFeet,snowHeading,soleLoad,type SnowPose,type Sole} from './snow-contact.ts'
 import {shapeSnow,type SnowSite} from './snow-drift.ts'
 import {snowfall} from './snowpack.ts'
 
@@ -10,8 +10,11 @@ export const snowHeightScale=25.5
 const unitsPerByte=snowHeightScale/255
 const trackGap=3.8
 
-type Mark={x:number,z:number,c:number,s:number,width:number,length:number,mass:number,depth:number,fill:number}
-type Motion={x:number,z:number,time:number,left:number,side:number,heading?:number}
+type Mark={x:number,z:number,c:number,s:number,width:number,length:number,mass:number,depth:number,fill:number,
+ heel?:number,toe?:number,boot?:boolean}
+type Motion={x:number,z:number,time:number,left:number,side:number,heading?:number,kind:SnowPose['kind'],
+ stance?:number,travel?:number}
+const planted=(foot:Sole)=>foot.width>0&&foot.length>0&&Math.min(foot.heel??0,foot.toe??0)<1.6
 // A terrain may supply its own resting snow. It is evaluated only on a
 // preset change and always precedes the common live contacts and tracks.
 export interface SnowBed {
@@ -22,7 +25,7 @@ export interface SnowBed {
 export class SnowField {
  readonly width:number
  readonly height:number
- readonly cell=4
+ readonly cell:number
  readonly columns:number
  readonly rows:number
  readonly data:Uint8Array
@@ -35,12 +38,18 @@ export class SnowField {
  private mass=0
  private lastTime:number|null=null
  private lastRaster=-Infinity
+ private stamped=0
+ private rasterMass=0
+ private previousContacts:number[]=[]
+ private mask?: (x:number,z:number)=>boolean
  private depth=1
  private windAngle?:number
  private windForce?:number
  private readonly site?:SnowSite|SnowBed
  version=0
- constructor(width:number,height:number,site?:SnowSite|SnowBed){
+ constructor(width:number,height:number,site?:SnowSite|SnowBed,cell=4){
+  if(!(Number.isFinite(cell)&&cell>0))throw Error('雪面采样间距无效')
+  this.cell=cell
   this.width=width;this.height=height
   this.site=site
   this.columns=Math.ceil(width/this.cell)+1;this.rows=Math.ceil(height/this.cell)+1
@@ -62,7 +71,11 @@ export class SnowField {
   // A paused change needs new elevations, not new tracks or snowfall.
   this.lastRaster=-Infinity
  }
- reset():void {this.marks.length=0;this.motion.clear();this.mass=0;this.lastTime=null;this.lastRaster=-Infinity;this.data.fill(0);this.version++}
+ reset():void {
+  this.marks.length=0;this.motion.clear();this.mass=0;this.lastTime=null;this.lastRaster=-Infinity
+  this.previousContacts.length=0;this.stamped=0;this.rasterMass=0
+  this.cut.fill(0);this.bank.fill(0);this.data.fill(0);this.version++
+ }
  // Use the same model-local contact strips as pressSnow. The two skins of
  // sc2_scv share a kind, but only the tracked model supplies these strips.
  private traceTreads(p:Motion,feet:readonly Sole[],heading:number,dx:number,dz:number,d:number):void {
@@ -77,6 +90,7 @@ export class SnowField {
    const t=p.left/travel,a=start+t*turn,c=Math.cos(a),s=Math.sin(a)
    const x=p.x+dx*t,z=p.z+dz*t
    for(const foot of feet){
+    if(!planted(foot))continue
     this.marks.push({x:x+s*foot.x+c*foot.z,z:z-c*foot.x+s*foot.z,c,s,
      width:foot.width/2,length:foot.length/2,mass:this.mass,depth:.82,fill:11.8})
    }
@@ -85,59 +99,140 @@ export class SnowField {
   p.heading=heading
  }
  private trace(entity:SnowPose,time:number):void {
-  if(D[entity.kind].building||entity.hp<=0)return
-  // An explicit empty contact set means airborne boots. Forget the last
-  // ground sample so landing cannot fill the crossing with walking tracks.
-  if(entity.soles?.length===0){
+  const feet=snowFeet(entity)
+  // Forget the previous contact when a unit leaves the ground. Landing
+  // cannot fill an airborne crossing with prints or a pair of vehicle ruts.
+  const rig=feet.length===2&&feet[0].gait
+  if(D[entity.kind].building||(!rig&&!feet.some(planted))){
    this.motion.delete(entity.id)
    return
   }
-  const treads=entity.soles?.[0]?.tread?entity.soles:undefined
-  const car=entity.kind==='worker'||entity.kind==='ranger',marine=entity.kind==='marine'
-  const gap=car||treads?trackGap:marine?21.5:14.5,p=this.motion.get(entity.id)
+  const heading=snowHeading(entity),treads=feet[0].tread
+  const marine=entity.kind==='marine'||entity.kind==='sc2_marine'
+  const gap=treads?trackGap:marine?21.5:14.5,p=this.motion.get(entity.id)
   const fresh=()=>this.motion.set(entity.id,{x:entity.x,z:entity.y,time,left:gap*.4,side:(entity.id&1)?-1:1,
-   heading:treads?entity.angle:undefined})
-  if(!p||time-p.time>1||time<p.time||Boolean(treads)!==(p.heading!==undefined))return void fresh()
+   kind:entity.kind,heading:treads?heading:undefined})
+  if(!p||p.kind!==entity.kind||time-p.time>1||time<p.time||Boolean(treads)!==(p.heading!==undefined))return void fresh()
   const dx=entity.x-p.x,dz=entity.y-p.z,d=Math.hypot(dx,dz),dt=time-p.time
   if(d>Math.max(8,dt*220)||d>64)return void fresh()
   p.time=time
   if(treads){
-   this.traceTreads(p,treads,entity.angle,dx,dz,d)
+   // Legacy chassis angles can change with aim alone. Only ground travel
+   // stamps their history. Rigged track assemblies also cut pivot arcs.
+   const legacy=entity.kind==='worker'||entity.kind==='ranger'
+   if(legacy&&d<.1)p.heading=heading
+   else this.traceTreads(p,feet,heading,dx,dz,d)
    p.x=entity.x;p.z=entity.y
    return
   }
   if(d<.1)return
-  const c=dx/d,s=dz/d
+  const c=Math.cos(heading),s=Math.sin(heading)
+  if(rig){
+   // Follow the actual load transfer. A rolling boot may still touch
+   // the ground with its toe while its sole projects to almost zero
+   // length. Do not stamp the back foot again during that interval.
+   const travel=(p.travel??0)+d
+   p.travel=travel
+   p.x=entity.x;p.z=entity.y
+   const standing=(f:Sole)=>planted(f)&&f.length>=.8*f.width&&Math.max(f.heel??0,f.toe??0)<2.4
+   const foot=feet.find(f=>Math.sign(f.x)!==p.stance&&standing(f))??
+     (travel>gap*2.2?feet.find(standing):undefined)
+   if(!foot||travel<gap*.38)return
+   const yaw=heading-(foot.yaw??0)
+   this.marks.push({x:p.x+s*foot.x+c*foot.z,z:p.z-c*foot.x+s*foot.z,c:Math.cos(yaw),s:Math.sin(yaw),
+    width:foot.width*.5,length:foot.length*.5,heel:foot.heel,toe:foot.toe,mass:this.mass,depth:.92,fill:9.5,boot:true})
+   p.stance=Math.sign(foot.x)
+   p.travel=0
+   return
+  }
   for(;p.left<=d;p.left+=gap){
-   const x=p.x+c*p.left,z=p.z+s*p.left,side=p.side,offset=entity.kind==='worker'?10.5:entity.kind==='ranger'?11.4:entity.kind==='firebat'?6.5:marine?4.2:7.1
-   const add=(b:number)=>this.marks.push({x:x-s*b,z:z+c*b,c,s,width:car?3.6:marine?3.3:4.3,length:car?6.5:marine?5.65:7.1,mass:this.mass,depth:car?.82:.92,fill:car?11.8:9.5})
-   if(car){add(offset);add(-offset)}else add(side*offset)
-   p.side=-p.side
+   const foot=feet.find(f=>f.x*p.side>=0&&planted(f))??feet.find(planted)!
+   // Distance determines the cadence. Use the loaded foot's actual local
+   // dimensions, heading and heel-to-toe pitch, including during a strafe.
+   const x=p.x+dx*p.left/d,z=p.z+dz*p.left/d,yaw=heading-(foot.yaw??0)
+   this.marks.push({x:x+s*foot.x+c*foot.z,z:z-c*foot.x+s*foot.z,c:Math.cos(yaw),s:Math.sin(yaw),
+    width:foot.width*.5,length:foot.length*.5,heel:foot.heel,toe:foot.toe,mass:this.mass,depth:.92,fill:9.5,boot:true})
+   p.side=foot.x>0?-1:1
   }
   p.left-=d;p.x=entity.x;p.z=entity.y
  }
- update(time:number,intensity:number,entities:readonly SnowPose[]):boolean {
+ // Compare only the numeric inputs to pressSnow, not entity references
+ // or the snapshot tick. Reuse the same buffer for idle dry snow tiles.
+ private contactsChanged(entities:readonly SnowPose[]):boolean {
+  const prev=this.previousContacts
+  if(!entities.length&&!prev.length)return false
+  let n=0,dirty=false
+  const add=(v:number)=>{if(prev[n]!==v)dirty=true;prev[n++]=v}
+  for(const e of entities){
+   const feet=snowFeet(e)
+   if(!feet.length)continue
+   add(e.id);add(e.x);add(e.y);add(snowHeading(e));add(feet.length)
+   for(const f of feet){
+    add(f.x);add(f.z);add(f.width);add(f.length);add(f.cut);add(f.yaw??0);add(f.heel??0);add(f.toe??0)
+   }
+  }
+  if(prev.length!==n)dirty=true
+  prev.length=n
+  return dirty
+ }
+ update(time:number,intensity:number,entities:readonly SnowPose[],mask?:(x:number,z:number)=>boolean):boolean {
   if(!Number.isFinite(time))return false
   if(this.lastTime!==null&&time<this.lastTime)this.reset()
+  const changedMask=mask!==this.mask
+  if(changedMask){
+   this.mask=mask
+   this.lastRaster=-Infinity
+   this.cut.fill(0);this.bank.fill(0);this.stamped=0
+  }
   if(this.lastTime===time&&this.lastRaster===time)return false
   const before=this.lastTime??time
   this.mass+=snowfall(before,time,intensity)
-  for(const entity of entities)this.trace(entity,time)
+  const first=changedMask?0:this.marks.length
+  if(time!==this.lastTime)for(const entity of entities)this.trace(entity,time)
+  // A dry footprint outside a permanent patch must not turn up later,
+  // when fresh snow covers the ground. Test each sole, not its unit centre.
+  if(mask){
+   let keep=first
+   for(let i=first;i<this.marks.length;i++){
+    const m=this.marks[i]
+    if(mask(m.x,m.z))this.marks[keep++]=m
+   }
+   this.marks.length=keep
+  }
   this.lastTime=time
-  for(const [id,p]of this.motion)if(time-p.time>1)this.motion.delete(id)
-  while(this.marks.length>3500||this.marks.length&&this.mass-this.marks[0].mass>14.9)this.marks.shift()
+  // A tile can omit flying, loaded or hidden actors before they reach us.
+  // Keep their old imprints, but never interpolate across the missing pose.
+  for(const [id,p]of this.motion)if(p.time!==time)this.motion.delete(id)
   // A moving boot must not leave its live impression a stride behind.
   const cadence=entities.some(e=>e.moving) ? .04 : .095
-  if(time-this.lastRaster<cadence)return false
-  this.lastRaster=time;this.cut.fill(0);this.bank.fill(0);this.contact.fill(0)
-  for(const mark of this.marks){
+  if(time-this.lastRaster<cadence&&(entities.length||!this.previousContacts.length))return false
+  const force=this.lastRaster===-Infinity
+  this.lastRaster=time
+  let expired=Math.max(0,this.marks.length-3500)
+  while(expired<this.marks.length&&this.mass-this.marks[expired].mass>14.9)expired++
+  if(expired)this.marks.splice(0,expired)
+  // Dry history can be extended in place. Only new precipitation or
+  // eviction changes the contribution of a mark already in the field.
+  if(expired||this.rasterMass!==this.mass&&this.stamped){
+   this.cut.fill(0);this.bank.fill(0);this.stamped=0
+  }
+  this.rasterMass=this.mass
+  if(!this.contactsChanged(entities)&&!force&&!expired&&this.stamped===this.marks.length)return false
+  this.contact.fill(0)
+  for(;this.stamped<this.marks.length;this.stamped++){
+   const mark=this.marks[this.stamped]
    const amount=this.mass-mark.mass,fade=smooth(0,1,(mark.fill-amount)/(mark.fill-1.2))
    if(fade<.01)continue
    const reach=Math.ceil(Math.hypot(mark.width,mark.length)*1.6/this.cell),cx=Math.round(mark.x/this.cell),cz=Math.round(mark.z/this.cell)
    for(let j=Math.max(0,cz-reach);j<=Math.min(this.rows-1,cz+reach);j++)for(let i=Math.max(0,cx-reach);i<=Math.min(this.columns-1,cx+reach);i++){
     const dx=i*this.cell-mark.x,dz=j*this.cell-mark.z,u=(dx*mark.c+dz*mark.s)/mark.length,v=(-dx*mark.s+dz*mark.c)/mark.width
-    const q=Math.pow(Math.pow(Math.abs(u),3.6)+Math.pow(Math.abs(v),3.6),1/3.6),index=j*this.columns+i
-    const cut=smooth(1.11,.47,q)*mark.depth*fade,bank=saturate(1-Math.abs(q-1.06)/.49)*.32*fade
+    // Round the toe and narrow the instep. Vehicle belts retain the
+    // long parallel contact patches of the actual running surfaces.
+    const instep=mark.boot?1-.26*smooth(.36,0,Math.abs(u+.23))-.08*smooth(.2,.8,-u):1
+    const power=mark.boot?2.55:3.6
+    const q=Math.pow(Math.pow(Math.abs(u),power)+Math.pow(Math.abs(v)/instep,power),1/power),index=j*this.columns+i
+    const load=soleLoad(mark.heel??0,mark.toe??0,.5+.5*u)
+    const cut=smooth(1.11,.47,q)*mark.depth*fade*load,bank=saturate(1-Math.abs(q-1.06)/.49)*.32*fade*load
     this.cut[index]=Math.max(this.cut[index],cut);this.bank[index]=Math.max(this.bank[index],bank)
    }
   }

@@ -1,5 +1,6 @@
 import * as T from 'three'
 import {prepareDeathSurface} from '../firebat/death-surface.mjs'
+import {attachBattleWeatherCoat} from '../weather-coat.mjs'
 import {optimizedClip,polishedNames} from './optimized.mjs'
 import {makeGlide} from './glide.mjs'
 import {ThrusterKit} from './thrusters.mjs'
@@ -42,7 +43,8 @@ function batch(parts){
 }
 const tints=[0x1265ff,0xff3419]
 function enamel(maps,team){
-  const paint=new T.MeshStandardMaterial({...maps,vertexColors:true,roughness:1,metalness:1,side:T.DoubleSide})
+  const paint=new T.MeshStandardMaterial({...maps,vertexColors:true,roughness:1,metalness:1,envMapIntensity:.78,side:T.DoubleSide})
+  paint.customProgramCacheKey=()=>'reaper-01x-enamel-v2'
   paint.onBeforeCompile=shader=>{
     shader.uniforms.reaperTint={value:new T.Color(tints[team])}
     shader.uniforms.reaperDeep={value:new T.Color(team===1?0xa3190c:0x123699)}
@@ -61,9 +63,11 @@ function enamel(maps,team){
         }`)
       .replace('#include <normal_fragment_maps>',`
         vec3 relief=texture2D(normalMap,vNormalMapUv).xyz*2.-1.;
-        normal=normalize(tbn*vec3(relief.xy*normalScale*vCoat.w,relief.z));`)
+        float suitPx=max(abs(dFdx(vViewPosition.x)),abs(dFdy(vViewPosition.y)));
+        float crisp=mix(1.,.32,smoothstep(.16,.52,suitPx));
+        normal=normalize(tbn*vec3(relief.xy*normalScale*vCoat.w*crisp,relief.z));`)
   }
-  return paint
+  return attachBattleWeatherCoat(paint,{structure:false,snowWeight:.20,wetWeight:1.0})
 }
 
 // Contact support samples on the authored hard surfaces, shared across teams.

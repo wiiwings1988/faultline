@@ -1,0 +1,127 @@
+{
+  "id": "marauder",
+  "name": "铁卫·砧式 07",
+  "version": 3,
+  "abilities": [{"id": "stimpack", "hotkey": "T"}],
+  "simulation": {
+    "path": "src/units/sc2-terran.ts",
+    "exports": ["SC2_TERRAN_STATS", "sc2ModelKeyForEntity", "sc2VoiceKeyForKind"]
+  },
+  "runtime": {
+    "kind": "sc2_marauder",
+    "variant": "03",
+    "roster": "custom",
+    "legacyField": "tools/art/sc2_marauder/02/field-manifest.json",
+    "geometry": "assets/units/sc2_marauder/03/Marauder-03-Low.glb",
+    "motionSource": "PLACEHOLDER_SC2",
+    "motion": "external",
+    "groundMovement": {
+      "slot": "Walk",
+      "source": "PLACEHOLDER_SC2",
+      "donor": "Marauder",
+      "controller": "src/presentation/models/sc2/index.mjs",
+      "phase": "source-clip-time",
+      "playback": "original-clip",
+      "customRosterBaseSpeed": 76.8
+    },
+    "poseLayer": {
+      "path": "src/presentation/models/marauder/anvil-pose.mjs",
+      "states": ["stand", "walk", "ready", "windup", "recovery"],
+      "soles": ["BoneFootR", "BoneFootL"],
+      "impact": ["BoneForeArmR", "BoneForeArmL"],
+      "attack": "original"
+    },
+    "loadout": {
+      "data": "src/units/anvil.ts",
+      "weapon": "src/domain/sc2-data/anvil.ts",
+      "effect": "AnvilStrike",
+      "contact": ["Muzzle_R", "Muzzle_L"]
+    },
+    "unitsPerMetre": 32,
+    "controller": "src/presentation/models/marauder/field.mjs",
+    "mirrorArmor": {
+      "upgrade": "marauder_mirror_armor",
+      "controller": "src/presentation/models/marauder/field.mjs",
+      "surface": "src/presentation/models/marauder/mirror-plate.mjs",
+      "channel": "_MIRROR",
+      "recoverySeconds": 0.44
+    },
+    "deaths": {
+      "normal": {"clips": ["Death", "Death 01", "Death 02"]},
+      "blast": {"clip": "Death Blast"},
+      "fire": {"fallback": "normal", "surface": "char", "overlay": "fire"},
+      "disintegrate": {"fallback": "normal", "overlay": "acid"},
+      "eviscerate": {"clip": "Death Eviscerate"},
+      "silentkill": {"clip": "Death Silentkill", "voice": false},
+      "electrocute": {"fallback": "normal", "overlay": "shock"},
+      "eat": {"fallback": "normal", "overlay": "blood"},
+      "squish": {"fallback": "normal", "overlay": "blood"}
+    },
+    "lifecycle": {"timeout": "not-applicable", "under_construction": "not-applicable", "salvage": "not-applicable", "remove": "silent"}
+  },
+  "voice": {
+    "kinds": ["sc2_marauder"],
+    "key": "marauder",
+    "source": "PLACEHOLDER_SC2",
+    "locales": {"zh": "zhTW", "en": "enUS"},
+    "events": {
+      "select": 3,
+      "repeat": 2,
+      "ready": 1,
+      "move": 3,
+      "attack": 3,
+      "stop": {"reuse": "select"},
+      "hold": {"reuse": "select"},
+      "build": {"notApplicable": "铁卫没有施工指令。"},
+      "harvest": {"notApplicable": "铁卫无法采集或运送资源。"},
+      "skillStart": {"missing": "兴奋剂接令沿用攻击应答。现有中英文包均无注射生效声组，技能状态分派尚未登记铁卫。"},
+      "skillPeak": {"notApplicable": "兴奋剂注射后直接生效，没有蓄力峰值。"},
+      "skillCancel": {"notApplicable": "兴奋剂为瞬发，生效后不能主动撤销。"},
+      "skillExhausted": {"notApplicable": "兴奋剂消耗生命值，铁卫没有能量耗尽或强制散热状态。"},
+      "skillReady": {"notApplicable": "兴奋剂没有独立冷却就绪阶段，镜面装甲为被动升级。"},
+      "enterBunker": {"missing": "铁卫可进驻地堡。本地 SC2 双语索引列有 EnterBunker00，现有语音包与进驻分派均未接入。"},
+      "exitBunker": {"missing": "铁卫可撤出地堡。本地 SC2 双语索引列有 ExitBunker00，现有语音包与撤出分派均未接入。"},
+      "hurt": {"missing": "本地 SC2 双语索引列有 Help00，现有中英文包未接入铁卫存活受击声组。"},
+      "death": 5,
+      "burnt": {"reuse": "death"},
+      "exploded": {"reuse": "death"}
+    }
+  },
+  "model": {
+    "role": "field-study",
+    "unit": "metre",
+    "heightAxis": "+Y",
+    "faceAxis": "+Z",
+    "lodPolicy": "low-only",
+    "lods": {
+      "Low": {"path": "assets/units/sc2_marauder/03/Marauder-03-Low.glb", "maxTriangles": 14000}
+    },
+    "maxMeshes": 1,
+    "maxMaterials": 1,
+    "textureSize": 128,
+    "teamChannels": ["team"],
+    "anchors": ["Muzzle_R", "Muzzle_L"],
+    "clips": {
+      "Fidget": 3, "Stand": 3.166, "Stand 01": 3.332,
+      "Stand Left": 0.666, "Stand Right": 0.666,
+      "Fidget 01": 3, "Fidget 02": 4.666,
+      "Attack Right": 2.166, "Walk": 0.866, "Attack Left": 2.166,
+      "Stand Dance": 5.333, "Stand Dance 01": 4.999, "Stand Dance 02": 5,
+      "Stand Victory": 4.999, "Stand Victory 01": 4.999,
+      "Stand Right Ready": 1.5, "Stand Left Ready": 1.499,
+      "Unload End": 1.5, "Unload": 0.066, "Stand Ready": 3.332
+    },
+    "externalRig": {
+      "live": "assets/placeholder-sc2/terran/models/marauder.glb",
+      "death": {
+        "path": "assets/placeholder-sc2/terran/models/marauder_death.glb",
+        "clips": {"Death": 10, "Death Silentkill": 10, "Death 01": 10, "Death 02": 10, "Death Blast": 10}
+      },
+      "cut": {
+        "path": "assets/placeholder-sc2/terran/models/marauder_death_eviscerate.glb",
+        "clips": {"Death Eviscerate": 10}
+      }
+    },
+    "bounds": {"min": [-0.633, 0, -0.295], "max": [0.633, 1.163189, 0.405008], "tolerance": 0.001}
+  }
+}

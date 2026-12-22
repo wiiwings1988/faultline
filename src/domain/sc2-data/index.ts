@@ -7,6 +7,7 @@ import {
 } from '../../units/sc2-gamedata.generated.ts'
 import { Sc2EffectExecutor, effectiveTargetArmor } from './effects.ts'
 import { Sc2Physics } from './physics.ts'
+import { ANVIL } from '../../units/anvil.ts'
 import { Sc2ActorRuntimeState, gameSpeedToWorld, type Sc2WorldHost } from './state.ts'
 import { Sc2TeamCatalog } from './team-catalog.ts'
 import { Sc2WeaponRuntime } from './weapons.ts'
@@ -23,6 +24,7 @@ export interface Sc2ActorSnapshotHints {
   readonly shielded: boolean
   readonly wireframeKey?: string
   readonly moveSpeedRatio: number
+  readonly marauderWalkRate?: number
   readonly atkSpeedRatio: number
   readonly armor: number
 }
@@ -48,7 +50,7 @@ export class Sc2DataRuntime {
   initActor(actor: Actor): void {
     const unit = sc2DataUnitForKind(actor.kind)
     if (!unit) return
-    actor.sc2Data = new Sc2ActorRuntimeState(unit)
+    actor.sc2Data = new Sc2ActorRuntimeState(unit, this.world.rosterMode, this.world.marauderKit)
     actor.flying = unit.plane === 'air' || (actor.kind === 'sc2_reaper' && actor.flying)
     if (unit.energyMax > 0) {
       actor.maxEnergy = unit.energyMax
@@ -82,7 +84,7 @@ export class Sc2DataRuntime {
     }
     const prevBehaviors = actor.sc2Data?.behaviors.slice() ?? []
     const ratio = actor.maxHp > 0 ? Math.min(1, actor.hp / actor.maxHp) : 1
-    const nextState = new Sc2ActorRuntimeState(unit)
+    const nextState = new Sc2ActorRuntimeState(unit, this.world.rosterMode, this.world.marauderKit)
     for (const b of prevBehaviors) {
       if (b.remainingGameSec > 0 && !nextState.hasBehavior(b.id)) {
         nextState.behaviors.push({...b})
@@ -158,6 +160,12 @@ export class Sc2DataRuntime {
   stepActor(e: Actor): boolean {
     const state = e.sc2Data
     if (!state) return false
+    const handled = this.stepActorOrder(e, state)
+    state.pods?.finishTick(this.world.tick)
+    return handled
+  }
+
+  private stepActorOrder(e: Actor, state: Sc2ActorRuntimeState): boolean {
     if (e.helpTicks > 0 && --e.helpTicks <= 0) e.helpTargetId = undefined
     const expired = state.stepBehaviorsAndCooldowns()
     if (expired.includes('Stimpack') || expired.includes('StimpackMarauder')) {
@@ -226,6 +234,7 @@ export class Sc2DataRuntime {
   stepGarrisoned(soldier: Actor, bunker: Actor): boolean {
     if (!soldier.sc2Data) return false
     this.weapons.stepGarrisoned(soldier, bunker, 1.0)
+    soldier.sc2Data.pods?.finishTick(this.world.tick)
     return true
   }
 
@@ -250,6 +259,11 @@ export class Sc2DataRuntime {
       ? state.currentSpeed * (e.kind === 'sc2_reaper' && state.cliffJump ? REAPER_VAULT_SPEED_SCALE : 1)
       : this.physics.effectiveMaxWorldSpeed(e)
     const moveSpeedRatio = baseWalkSpeed > 1 ? Math.max(0.4, Math.min(2.4, curWalkSpeed / baseWalkSpeed)) : 1
+    // The original skin still uses the XML walk speed. For the wearable
+    // suit, normalise before the generic 0.4 floor or slows lose their effect.
+    const marauderWalkRate = e.kind === 'sc2_marauder' && this.world.rosterMode === 'custom'
+      ? curWalkSpeed / (state.anvil ? ANVIL.speed : baseWalkSpeed)
+      : undefined
 
     const firing = !e.moving && (state.isSwinging || e.flash > 0)
     // The custom Reaper can hold a ready pose across short pursuit steps.
@@ -273,6 +287,7 @@ export class Sc2DataRuntime {
       shielded,
       wireframeKey,
       moveSpeedRatio,
+      marauderWalkRate,
       atkSpeedRatio: state.attackSpeedMultiplier,
       armor,
     }
