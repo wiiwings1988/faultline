@@ -22,7 +22,8 @@ import {TacticalFieldVfx} from '../effects/tactical-fields.mjs'
 import {LobbyHangar} from './lobby-hangar.mjs'
 import {awaitAllPendingHdPacks, awaitLivePendingHdPacks, awaitPendingLocalHdPacks, hasPendingHdTextureSwaps, pumpHdTextureSwaps} from '../sc2/shared-textures.ts'
 import {ReaperDesk} from '../models/reaper/desk.mjs'
-import {createStageRenderer, isSoftwareRenderer as detectSoftwareRenderer} from './renderer.mjs'
+import {syncStageHemiLight} from '../models/tsl-node-material.mjs'
+import {createStageRenderer, getBackendLabel, isSoftwareRenderer as detectSoftwareRenderer} from './renderer.mjs'
 
 export class Stage {
   static async create(canvas,labels,chunkLoader,existingRenderer=null) {
@@ -34,6 +35,7 @@ export class Stage {
   current=[]
   received=0
   frameProgress=0
+  upscalerRevision=0
   constructor(canvas,labels,chunkLoader,existingRenderer=null) {
     this.renderer=existingRenderer||new T.WebGLRenderer({canvas,antialias:true,alpha:false})
     this.renderer.shadowMap.enabled=true
@@ -247,6 +249,7 @@ export class Stage {
     this.previousDraw=null
     if(patch.scene!==undefined){this.appearanceRequest++;this.appearanceError=null}
     if(patch.fogVisible!==undefined)this.visibility.mesh.visible=!!patch.fogVisible
+    if(patch.upscalerMode!==undefined){this.composite.setUpscalerMode(patch.upscalerMode);this.upscalerRevision++}
     if(patch.liveCreep!==undefined)this.fallbackLiveCreepVisible=!!patch.liveCreep
     const statePatch={}
     for(const k of ['scene','weather','intensity','snowDepth','windStrength','windDirection','thunder','creep','weatherVisible','vegetation']){
@@ -399,7 +402,8 @@ export class Stage {
       const {x,y}=this.camera.center,site=labSiteAt(x,y)
       if(site)s.labSite=site===terrainLab.road?'road':'tree'
     }
-    return {...s,map,fogVisible:this.visibility.mesh.visible,diagnostics:{...s.diagnostics,map,rendererMemory:{...this.renderer.info.memory}}}
+    const upscaler=this.composite.upscalerInfo(this.renderer)
+    return {...s,map,fogVisible:this.visibility.mesh.visible,renderBackend:getBackendLabel(this.renderer),upscaler,diagnostics:{...s.diagnostics,map,renderBackend:upscaler.backend,upscaler,rendererMemory:{...this.renderer.info.memory}}}
   }
   resize() {
     this.previousDraw=null
@@ -559,7 +563,7 @@ export class Stage {
     const mapRevealed=Boolean(view.frame.cheats?.mapRevealed)
     const key=[view.view.x,view.view.y,view.view.w,view.mode,
       view.mode && view.cursor?.x,view.mode && view.cursor?.y,hoverId??'',view.selectSeq??0,mapRevealed,
-      this.environment?.revision??this.fallbackEnvState.revision,this.actors.revision,...view.selection.map(e=>e.id)].join('|')
+      this.upscalerRevision,this.composite.upscalerReady,this.environment?.revision??this.fallbackEnvState.revision,this.actors.revision,...view.selection.map(e=>e.id)].join('|')
     this.controls?.render(view.modal==='end',view)
     if(this.controls?.opened)this.terrainCatalog?.tick(now)
     else this.terrainCatalog?.suspend()
@@ -616,6 +620,7 @@ export class Stage {
     this.scene.environment=this.ibl.update(this.renderer,envSettings)
     updateBattleWeather(envSettings,this.environment?.snowCover??0)
     this.lighting.update(this.camera.center,envSettings,flash,this.camera.bounds())
+    syncStageHemiLight(this.lighting.sky)
     this.skybox.update(this.camera,envSettings,time,flash)
     const needSurfaceLift=snow||this.creepActive
     this.actors.finish(time,playAt,view.frame.winner!=null,needSurfaceLift?this.snowTop:undefined,view.speed)

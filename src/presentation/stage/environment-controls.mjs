@@ -107,6 +107,10 @@ export class EnvironmentControls {
     <label><input id="environment-creep" type="checkbox">菌毯</label>
     <label><input id="environment-fog" type="checkbox">地形迷雾</label>
   </div></fieldset>
+  <fieldset><legend>渲染管线</legend><div class="environment-options">
+    <label for="environment-upscaler">超分辨率</label><select id="environment-upscaler" aria-label="WebGPU 超分辨率模式"><option value="off">关闭（原生分辨率）</option><option value="native-aa">FSR 原生锐化 (1.0×)</option><option value="quality">FSR 质量 (1.5×)</option><option value="balanced">FSR 均衡 (1.7×)</option><option value="performance">FSR 性能 (2.0×)</option></select>
+    <output id="environment-backend-status" style="grid-column:1/-1;text-align:left;color:#b8c8c0;white-space:normal"></output>
+  </div></fieldset>
   <output id="environment-message" aria-live="polite"></output>
 </div>`
     parent.append(this.root)
@@ -336,6 +340,7 @@ export class EnvironmentControls {
       this.refresh()
     },options)
     bind('environment-fog','change','fogVisible',e=>e.checked)
+    bind('environment-upscaler','change','upscalerMode',e=>e.value)
     // Attaching the desk refreshes the panel, including all biome options.
     // Delayed and preloaded desks must see the same fully built controls.
     if(reaperDesk)this.attachReaperDesk(reaperDesk)
@@ -455,6 +460,20 @@ export class EnvironmentControls {
     q('vegetation').checked=s.vegetation!==false
     q('creep').checked=hasLiveCreep?s.diagnostics.liveCreepVisible!==false:!!s.creep
     q('fog').checked=s.fogVisible!==false
+    const upSel=q('upscaler'),upStatus=q('backend-status')
+    if(upSel&&upStatus){
+      const up=s.upscaler
+      const supported=Boolean(up?.supported)
+      upSel.disabled=!supported
+      upSel.value=supported?(up.mode??'off'):'off'
+      const backendText=s.renderBackend??up?.backend??'WebGPU'
+      const resText=up?.active&&up.renderWidth&&up.displayWidth
+        ?` · ${up.renderWidth}×${up.renderHeight} → ${up.displayWidth}×${up.displayHeight}`
+        :up?.preparing?' · 正在编译 FSR 管线…':''
+      upStatus.textContent=supported
+        ?`后端：${backendText}${resText}`
+        :`后端：${backendText}（FSR 超分仅 WebGPU 可用）`
+    }
     this.root.querySelector('#gm-summary').textContent=s.scene==='whitebox'?scene:scene+' · '+(s.weatherVisible===false?'天气已隐藏':weather)
     const stats=s.originalStats
     q('message').dataset.error=String(!!(s.error||s.appearanceError))

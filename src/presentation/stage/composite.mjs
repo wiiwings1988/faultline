@@ -7,10 +7,28 @@ import {
   normalize, length, reflect, If, Loop, Break, select,
   getViewPosition, getScreenPositionFromClip, sRGBTransferOETF, sRGBTransferEOTF,
 } from 'three/tsl'
+import {Upscaler, QualityMode} from '@pmndrs/upscaler'
 import {createWetSurfaceSamplingTsl} from './environment/index.mjs'
 import {PuddleReflection} from './puddle-reflection.mjs'
 import {createLoLFogTsl} from './visibility.mjs'
-import {createRenderTarget, supportsHalfFloat, getMaxSamples} from './renderer.mjs'
+import {createRenderTarget, supportsHalfFloat, getMaxSamples, isWebGPUBackend, getBackendLabel} from './renderer.mjs'
+
+const UPSCALER_MODES = Object.freeze({
+  off: null,
+  'native-aa': QualityMode.NativeAA,
+  quality: QualityMode.Quality,
+  balanced: QualityMode.Balanced,
+  performance: QualityMode.Performance,
+})
+
+function readInitialUpscalerMode() {
+  try {
+    if (typeof location === 'undefined') return 'off'
+    const req = new URLSearchParams(location.search).get('upscaler')
+    if (req && req in UPSCALER_MODES) return req
+  } catch { /* ignore */ }
+  return 'off'
+}
 
 // Main-Menu (`faultline-03-diorama.js` / Environment-03.3 `filmFrag`) aligned
 // battlefield post-processing in TSL (compiles to WGSL on WebGPU and GLSL on WebGL2):
@@ -337,6 +355,21 @@ export class EnvironmentComposite {
   #dummyDepth = null
   #tmpColor = new T.Color()
   #u = null
+  #upscalerMode = readInitialUpscalerMode()
+  #upscaler = null
+  #upscalerRenderer = null
+  #upscalerFailed = false
+  #upscalerConfiguredKey = ''
+  #upscalerInitPending = false
+  #filmTarget = null
+  #presentTex = null
+  #presentMat = null
+  #presentScene = null
+  #presentQuad = null
+  #lastDisplayW = 0
+  #lastDisplayH = 0
+  #lastRenderW = 0
+  #lastRenderH = 0
 
   constructor() {
     this.mirror = new PuddleReflection()
@@ -401,6 +434,136 @@ export class EnvironmentComposite {
     this.#bloomQuad = new T.Mesh(new T.PlaneGeometry(2, 2), this.#prefilterMat)
     this.#bloomQuad.frustumCulled = false
     this.#bloomScene.add(this.#bloomQuad)
+
+    this.#presentTex = texture(this.#blackTex)
+    this.#presentMat = makeFullscreenMat(Fn(() => this.#presentTex.sample(screenUV).level(0).rgb)())
+    this.#presentScene = new T.Scene()
+    this.#presentQuad = new T.Mesh(new T.PlaneGeometry(2, 2), this.#presentMat)
+    this.#presentQuad.frustumCulled = false
+    this.#presentScene.add(this.#presentQuad)
+  }
+
+  get upscalerMode() {
+    return this.#upscalerMode
+  }
+
+  get upscalerReady() {
+    return Boolean(this.#upscaler?.isReady)
+  }
+
+  setUpscalerMode(mode) {
+    const next = mode in UPSCALER_MODES ? mode : 'off'
+    if (next === this.#upscalerMode) return
+    this.#upscalerMode = next
+    this.#upscalerConfiguredKey = ''
+  }
+
+  upscalerInfo(renderer) {
+    const webgpu = isWebGPUBackend(renderer)
+    const device = webgpu ? renderer?.backend?.device : null
+    const supported = Boolean(webgpu && device && !this.#upscalerFailed && Upscaler.isSupported(device))
+    const active = Boolean(supported && this.#upscalerMode !== 'off' && this.#upscaler?.isReady)
+    return {
+      backend: getBackendLabel(renderer),
+      supported,
+      mode: supported ? this.#upscalerMode : 'off',
+      active,
+      preparing: Boolean(supported && this.#upscalerMode !== 'off' && this.#upscalerInitPending && !active),
+      renderWidth: this.#lastRenderW || this.target?.width || 0,
+      renderHeight: this.#lastRenderH || this.target?.height || 0,
+      displayWidth: this.#lastDisplayW || this.target?.width || 0,
+      displayHeight: this.#lastDisplayH || this.target?.height || 0,
+    }
+  }
+
+  #resolveUpscaler(renderer, displayW, displayH) {
+    this.#lastDisplayW = displayW
+    this.#lastDisplayH = displayH
+    const qualityMode = UPSCALER_MODES[this.#upscalerMode]
+    if (!qualityMode || this.#upscalerFailed || !isWebGPUBackend(renderer)) {
+      this.#lastRenderW = displayW
+      this.#lastRenderH = displayH
+      return {active: false, renderW: displayW, renderH: displayH}
+    }
+    const device = renderer?.backend?.device
+    if (!device || !Upscaler.isSupported(device)) {
+      this.#lastRenderW = displayW
+      this.#lastRenderH = displayH
+      return {active: false, renderW: displayW, renderH: displayH}
+    }
+    if (this.#upscaler && this.#upscalerRenderer !== renderer) {
+      this.#upscaler.dispose()
+      this.#upscaler = null
+      this.#upscalerConfiguredKey = ''
+    }
+    if (!this.#upscaler) {
+      try {
+        this.#upscaler = new Upscaler({renderer})
+        this.#upscalerRenderer = renderer
+        this.#upscaler.settings.sharpness = 0.25
+      } catch (err) {
+        this.#upscalerFailed = true
+        console.warn('[EnvironmentComposite] Upscaler creation failed:', err)
+        this.#lastRenderW = displayW
+        this.#lastRenderH = displayH
+        return {active: false, renderW: displayW, renderH: displayH}
+      }
+    }
+    const cfgKey = `${displayW}x${displayH}:${qualityMode}`
+    if (this.#upscalerConfiguredKey !== cfgKey) {
+      try {
+        this.#upscaler.configure({
+          displayWidth: displayW,
+          displayHeight: displayH,
+          qualityMode,
+          path: 'spatial',
+        })
+        this.#upscaler.settings.sharpness = 0.25
+        this.#upscalerConfiguredKey = cfgKey
+        this.#presentTex.value = this.#upscaler.outputTexture
+        if (!this.#upscaler.isReady && !this.#upscalerInitPending) {
+          this.#upscalerInitPending = true
+          this.#upscaler.init().catch(err => {
+            this.#upscalerFailed = true
+            console.warn('[EnvironmentComposite] Upscaler init failed:', err)
+          }).finally(() => {
+            this.#upscalerInitPending = false
+          })
+        }
+      } catch (err) {
+        this.#upscalerFailed = true
+        console.warn('[EnvironmentComposite] Upscaler configure failed:', err)
+        this.#lastRenderW = displayW
+        this.#lastRenderH = displayH
+        return {active: false, renderW: displayW, renderH: displayH}
+      }
+    }
+    if (!this.#upscaler.isReady) {
+      this.#lastRenderW = displayW
+      this.#lastRenderH = displayH
+      return {active: false, renderW: displayW, renderH: displayH}
+    }
+    const renderW = Math.max(1, this.#upscaler.renderWidth)
+    const renderH = Math.max(1, this.#upscaler.renderHeight)
+    this.#lastRenderW = renderW
+    this.#lastRenderH = renderH
+    return {active: true, renderW, renderH}
+  }
+
+  #ensureFilmTarget(width, height) {
+    if (!this.#filmTarget) {
+      this.#filmTarget = createRenderTarget(width, height, {
+        minFilter: T.LinearFilter,
+        magFilter: T.LinearFilter,
+        depthBuffer: false,
+        stencilBuffer: false,
+        type: T.HalfFloatType,
+      })
+      this.#filmTarget.samples = 0
+    } else if (this.#filmTarget.width !== width || this.#filmTarget.height !== height) {
+      this.#filmTarget.setSize(width, height)
+    }
+    return this.#filmTarget
   }
 
   #syncSurfaceUniforms(surfaceUniforms) {
@@ -423,10 +586,10 @@ export class EnvironmentComposite {
     if (surfaceUniforms.standingWater !== undefined) u.standingWater.value = surfaceUniforms.standingWater.value ?? 0
   }
 
-  ensureTarget(renderer) {
+  ensureTarget(renderer, overrideW = 0, overrideH = 0) {
     renderer.getDrawingBufferSize(this.size)
-    const width = Math.max(1, Math.round(this.size.x))
-    const height = Math.max(1, Math.round(this.size.y))
+    const width = Math.max(1, Math.round(overrideW || this.size.x))
+    const height = Math.max(1, Math.round(overrideH || this.size.y))
     const useFloat = supportsHalfFloat(renderer)
     const rtType = useFloat ? T.HalfFloatType : T.UnsignedByteType
     if (!this.target) {
@@ -526,7 +689,11 @@ export class EnvironmentComposite {
       this.stormMaterial = buildFilmMaterial(this.#u, 'storm')
     }
     this.quad.material = !surfaceUniforms ? this.baseMaterial : surfaceUniforms.stormField ? this.stormMaterial : this.material
-    this.ensureTarget(renderer)
+    renderer.getDrawingBufferSize(this.size)
+    const displayW = Math.max(1, Math.round(this.size.x))
+    const displayH = Math.max(1, Math.round(this.size.y))
+    const upState = this.#resolveUpscaler(renderer, displayW, displayH)
+    this.ensureTarget(renderer, upState.renderW, upState.renderH)
     const width = this.target.width, height = this.target.height
     const u = this.#u
     this.#syncSurfaceUniforms(surfaceUniforms)
@@ -562,8 +729,18 @@ export class EnvironmentComposite {
       const mirrorOn = Boolean(surfaceUniforms && casters)
       u.mirrorActive.value = mirrorOn ? 1 : 0
       if (mirrorOn) u.mirrorMap.value = this.mirror.capture(renderer, scene, camera, casters, actors, this.size)
-      renderer.setRenderTarget(previous)
-      renderer.render(this.scene, this.camera)
+      if (upState.active && !previous) {
+        const filmRT = this.#ensureFilmTarget(width, height)
+        renderer.setRenderTarget(filmRT)
+        renderer.render(this.scene, this.camera)
+        renderer.setRenderTarget(null)
+        this.#upscaler.dispatch({color: filmRT.texture}, camera)
+        this.#presentTex.value = this.#upscaler.outputTexture
+        renderer.render(this.#presentScene, this.camera)
+      } else {
+        renderer.setRenderTarget(previous)
+        renderer.render(this.scene, this.camera)
+      }
     } finally {
       renderer.setRenderTarget(previous)
       renderer.toneMapping = prevTone
@@ -572,6 +749,13 @@ export class EnvironmentComposite {
 
   dispose() {
     this.mirror.dispose()
+    this.#upscaler?.dispose()
+    this.#upscaler = null
+    this.#upscalerRenderer = null
+    this.#filmTarget?.dispose()
+    this.#presentQuad?.geometry.dispose()
+    this.#presentMat?.dispose()
+    this.#presentScene?.clear()
     this.target?.dispose()
     this.#bloomHalf?.dispose()
     this.#bloomQuarter?.dispose()
