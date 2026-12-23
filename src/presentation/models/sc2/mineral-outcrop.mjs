@@ -5,6 +5,37 @@
 // 3. Dual-layer rock fracture PBR shader (deep glowing primary split fissures + non-glowing dark dry secondary cracks with world-scale bump).
 // 4. Five variant-specific non-enclosing staggered layouts (>68% crystal perimeter directly meeting bare soil) + satellite crystal spurs.
 import * as T from 'three'
+import {MeshStandardNodeMaterial} from 'three/webgpu'
+import {
+  Fn,
+  If,
+  Loop,
+  abs,
+  attribute,
+  clamp,
+  cross,
+  dFdx,
+  dFdy,
+  dot,
+  faceDirection,
+  float,
+  floor,
+  fract,
+  max,
+  min,
+  mix,
+  normalViewGeometry,
+  normalize,
+  positionView,
+  select,
+  sign,
+  sin,
+  smoothstep,
+  step,
+  varying,
+  vec3,
+  vec4,
+} from 'three/tsl'
 import {attachBattleWeatherCoat} from '../weather-coat.mjs'
 
 const _outcropCache = new Map()
@@ -640,79 +671,80 @@ function buildSatelliteCrystalSpurs(spurs, rand) {
   return geo
 }
 
-const ROCK_CRACK_GLSL = `
-float sc2RockHash31(vec3 p) {
-  p = fract(p * vec3(0.1031, 0.1030, 0.0973));
-  p += dot(p, p.yxz + 33.33);
-  return fract((p.x + p.y) * p.z);
-}
-vec3 sc2RockHash33(vec3 p) {
-  p = vec3(
-    dot(p, vec3(127.1, 311.7, 74.7)),
-    dot(p, vec3(269.5, 183.3, 246.1)),
-    dot(p, vec3(113.5, 271.9, 124.6))
-  );
-  return fract(sin(p) * 43758.5453123);
-}
-float sc2RockNoise31(vec3 p) {
-  vec3 i = floor(p);
-  vec3 f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  float n000 = sc2RockHash31(i);
-  float n100 = sc2RockHash31(i + vec3(1.0, 0.0, 0.0));
-  float n010 = sc2RockHash31(i + vec3(0.0, 1.0, 0.0));
-  float n110 = sc2RockHash31(i + vec3(1.0, 1.0, 0.0));
-  float n001 = sc2RockHash31(i + vec3(0.0, 0.0, 1.0));
-  float n101 = sc2RockHash31(i + vec3(1.0, 0.0, 1.0));
-  float n011 = sc2RockHash31(i + vec3(0.0, 1.0, 1.0));
-  float n111 = sc2RockHash31(i + vec3(1.0, 1.0, 1.0));
+const sc2RockHash31Tsl = Fn(([pIn]) => {
+  const p = fract(pIn.mul(vec3(0.1031, 0.1030, 0.0973))).toVar()
+  p.addAssign(dot(p, vec3(p.y, p.x, p.z).add(33.33)))
+  return fract(p.x.add(p.y).mul(p.z))
+})
+
+const sc2RockHash33Tsl = Fn(([pIn]) => {
+  const p = vec3(
+    dot(pIn, vec3(127.1, 311.7, 74.7)),
+    dot(pIn, vec3(269.5, 183.3, 246.1)),
+    dot(pIn, vec3(113.5, 271.9, 124.6)),
+  )
+  return fract(sin(p).mul(43758.5453123))
+})
+
+const sc2RockNoise31Tsl = Fn(([p]) => {
+  const i = floor(p)
+  const fRaw = fract(p)
+  const f = fRaw.mul(fRaw).mul(float(3.0).sub(fRaw.mul(2.0)))
+  const n000 = sc2RockHash31Tsl(i)
+  const n100 = sc2RockHash31Tsl(i.add(vec3(1.0, 0.0, 0.0)))
+  const n010 = sc2RockHash31Tsl(i.add(vec3(0.0, 1.0, 0.0)))
+  const n110 = sc2RockHash31Tsl(i.add(vec3(1.0, 1.0, 0.0)))
+  const n001 = sc2RockHash31Tsl(i.add(vec3(0.0, 0.0, 1.0)))
+  const n101 = sc2RockHash31Tsl(i.add(vec3(1.0, 0.0, 1.0)))
+  const n011 = sc2RockHash31Tsl(i.add(vec3(0.0, 1.0, 1.0)))
+  const n111 = sc2RockHash31Tsl(i.add(vec3(1.0, 1.0, 1.0)))
   return mix(
     mix(mix(n000, n100, f.x), mix(n010, n110, f.x), f.y),
     mix(mix(n001, n101, f.x), mix(n011, n111, f.x), f.y),
-    f.z
-  );
-}
+    f.z,
+  )
+})
+
 // 3D Voronoi cell-border distance (F2 - F1) for brittle geological dry rock cracks
-float sc2VoronoiBorder3D(vec3 x) {
-  vec3 n = floor(x);
-  vec3 f = fract(x);
-  float md = 8.0;
-  vec3 mr = vec3(0.0);
-  for (int k = -1; k <= 1; k++) {
-    for (int j = -1; j <= 1; j++) {
-      for (int i = -1; i <= 1; i++) {
-        vec3 g = vec3(float(i), float(j), float(k));
-        vec3 o = sc2RockHash33(n + g);
-        vec3 r = g + (0.14 + 0.72 * o) - f;
-        float d = dot(r, r);
-        if (d < md) {
-          md = d;
-          mr = r;
-        }
-      }
-    }
-  }
-  float borderDist = 8.0;
-  for (int k = -1; k <= 1; k++) {
-    for (int j = -1; j <= 1; j++) {
-      for (int i = -1; i <= 1; i++) {
-        vec3 g = vec3(float(i), float(j), float(k));
-        vec3 o = sc2RockHash33(n + g);
-        vec3 r = g + (0.14 + 0.72 * o) - f;
-        vec3 diff = r - mr;
-        if (dot(diff, diff) > 0.0001) {
-          borderDist = min(borderDist, dot(0.5 * (mr + r), normalize(diff)));
-        }
-      }
-    }
-  }
-  return borderDist;
-}
-`
+const sc2VoronoiBorder3DTsl = Fn(([x]) => {
+  const n = floor(x)
+  const f = fract(x)
+  const md = float(8.0).toVar()
+  const mr = vec3(0.0).toVar()
+  Loop({start: -1, end: 2, type: 'int'}, ({i: k}) => {
+    Loop({start: -1, end: 2, type: 'int'}, ({i: j}) => {
+      Loop({start: -1, end: 2, type: 'int'}, ({i}) => {
+        const g = vec3(float(i), float(j), float(k))
+        const o = sc2RockHash33Tsl(n.add(g))
+        const r = g.add(float(0.14).add(o.mul(0.72))).sub(f)
+        const d = dot(r, r)
+        If(d.lessThan(md), () => {
+          md.assign(d)
+          mr.assign(r)
+        })
+      })
+    })
+  })
+  const borderDist = float(8.0).toVar()
+  Loop({start: -1, end: 2, type: 'int'}, ({i: k}) => {
+    Loop({start: -1, end: 2, type: 'int'}, ({i: j}) => {
+      Loop({start: -1, end: 2, type: 'int'}, ({i}) => {
+        const g = vec3(float(i), float(j), float(k))
+        const o = sc2RockHash33Tsl(n.add(g))
+        const r = g.add(float(0.14).add(o.mul(0.72))).sub(f)
+        const diff = r.sub(mr)
+        If(dot(diff, diff).greaterThan(0.0001), () => {
+          borderDist.assign(min(borderDist, dot(mr.add(r).mul(0.5), normalize(diff))))
+        })
+      })
+    })
+  })
+  return borderDist
+})
 
 export function getMineralHostRockMaterial(envMap = null) {
   if (_rockMat) return _rockMat
-  const mat = new T.MeshStandardMaterial({
+  const mat = new MeshStandardNodeMaterial({
     color: 0xffffff,
     roughness: 0.78,
     metalness: 0.05,
@@ -720,117 +752,100 @@ export function getMineralHostRockMaterial(envMap = null) {
     envMapIntensity: 0.44,
   })
 
-  mat.onBeforeCompile = shader => {
-    shader.vertexShader =
-      'attribute vec3 aRockRest;\nattribute vec4 aRockMeta;\nvarying vec3 vRockRest;\nvarying vec4 vRockMeta;\n' +
-      shader.vertexShader.replace(
-        '#include <begin_vertex>',
-        '#include <begin_vertex>\nvRockRest = aRockRest;\nvRockMeta = aRockMeta;',
-      )
+  const vRockRest = varying(attribute('aRockRest', 'vec3'), 'vRockRest')
+  const vRockMeta = varying(attribute('aRockMeta', 'vec4'), 'vRockMeta')
 
-    shader.fragmentShader =
-      'varying vec3 vRockRest;\nvarying vec4 vRockMeta;\n' +
-      ROCK_CRACK_GLSL +
-      shader.fragmentShader
-        .replace(
-          '#include <map_fragment>',
-          `#include <map_fragment>
-          float edgeWear = clamp(vRockMeta.x, 0.0, 1.0);
-          float isCleft = clamp(vRockMeta.y, 0.0, 1.0);
-          float veinMeta = clamp(vRockMeta.z, 0.0, 1.0);
-          float bSeed = vRockMeta.w;
+  const evalRock = () => {
+    const edgeWear = clamp(vRockMeta.x, 0.0, 1.0)
+    const isCleft = clamp(vRockMeta.y, 0.0, 1.0)
+    const veinMeta = clamp(vRockMeta.z, 0.0, 1.0)
+    const bSeed = vRockMeta.w
+    const isVein = veinMeta.greaterThan(0.85)
+    const nonVein = float(1.0).sub(step(0.85, veinMeta))
 
-          vec3 rp = vRockRest + vec3(bSeed * 19.3, bSeed * 7.1, bSeed * 13.7);
-          float grainCoarse = sc2RockNoise31(rp * 0.24);
-          float grainMid = sc2RockNoise31(rp * 0.68);
-          float grainFine = sc2RockNoise31(rp * 1.95);
-          float rockGrain = 0.52 * grainCoarse + 0.32 * grainMid + 0.16 * grainFine;
+    const rp = vRockRest.add(vec3(bSeed.mul(19.3), bSeed.mul(7.1), bSeed.mul(13.7)))
+    const grainCoarse = sc2RockNoise31Tsl(rp.mul(0.24))
+    const grainMid = sc2RockNoise31Tsl(rp.mul(0.68))
+    const grainFine = sc2RockNoise31Tsl(rp.mul(1.95))
+    const rockGrain = grainCoarse.mul(0.52).add(grainMid.mul(0.32)).add(grainFine.mul(0.16))
 
-          // Jagged warped 3D domain so dry secondary cracks branch & terminate naturally across stone faces
-          vec3 warp = vec3(
-            sc2RockNoise31(rp * 0.27 + vec3(4.2)),
-            sc2RockNoise31(rp * 0.27 + vec3(11.7)),
-            sc2RockNoise31(rp * 0.27 + vec3(23.1))
-          ) - 0.5;
-          float dCrack1 = sc2VoronoiBorder3D(rp * 0.175 + warp * 0.42);
-          float dCrack2 = sc2VoronoiBorder3D(rp * 0.370 - warp * 0.34 + vec3(5.3));
+    const warp = vec3(
+      sc2RockNoise31Tsl(rp.mul(0.27).add(vec3(4.2))),
+      sc2RockNoise31Tsl(rp.mul(0.27).add(vec3(11.7))),
+      sc2RockNoise31Tsl(rp.mul(0.27).add(vec3(23.1))),
+    ).sub(0.5)
+    const dCrack1 = sc2VoronoiBorder3DTsl(rp.mul(0.175).add(warp.mul(0.42)))
+    const dCrack2 = sc2VoronoiBorder3DTsl(rp.mul(0.370).sub(warp.mul(0.34)).add(vec3(5.3)))
 
-          float mask1 = smoothstep(0.30, 0.55, sc2RockNoise31(rp * 0.19 + vec3(8.4)));
-          float mask2 = smoothstep(0.42, 0.68, sc2RockNoise31(rp * 0.38 + vec3(17.2)));
-          float dryPrimary = (1.0 - smoothstep(0.012, 0.054, dCrack1)) * mask1;
-          float drySecondary = (1.0 - smoothstep(0.008, 0.034, dCrack2)) * mask2 * 0.60;
-          float sc2DryCrack = clamp(dryPrimary + drySecondary, 0.0, 1.0) * (1.0 - step(0.85, veinMeta));
-          float crackLip = (1.0 - smoothstep(0.052, 0.105, dCrack1)) * (1.0 - dryPrimary) * mask1;
+    const mask1 = smoothstep(0.30, 0.55, sc2RockNoise31Tsl(rp.mul(0.19).add(vec3(8.4))))
+    const mask2 = smoothstep(0.42, 0.68, sc2RockNoise31Tsl(rp.mul(0.38).add(vec3(17.2))))
+    const dryPrimary = float(1.0).sub(smoothstep(0.012, 0.054, dCrack1)).mul(mask1)
+    const drySecondary = float(1.0).sub(smoothstep(0.008, 0.034, dCrack2)).mul(mask2).mul(0.60)
+    const sc2DryCrack = clamp(dryPrimary.add(drySecondary), 0.0, 1.0).mul(nonVein)
+    const crackLip = float(1.0).sub(smoothstep(0.052, 0.105, dCrack1)).mul(dryPrimary.oneMinus()).mul(mask1)
 
-          // Calibrated to Vespene Geyser volcanic ironstone (warm umber-brown, clean base crease without black tar band)
-          float topGrad = smoothstep(0.4, 13.5, vRockRest.y);
-          float bTone = 0.92 + 0.16 * fract(bSeed * 7.73);
-          vec3 colLower = vec3(0.068, 0.044, 0.031) * bTone;
-          vec3 colUpper = vec3(0.205, 0.132, 0.088) * bTone;
-          vec3 stoneCol = mix(colLower, colUpper, topGrad);
-          stoneCol *= 0.84 + 0.32 * rockGrain;
-
-          // Chiseled ridge bevel wear & faint chipped lip along dry cracks
-          float wearMask = edgeWear * smoothstep(0.30, 0.72, grainMid + topGrad * 0.25) * (1.0 - isCleft * 0.55);
-          vec3 ridgeBuff = vec3(0.285, 0.196, 0.134) * bTone;
-          stoneCol = mix(stoneCol, ridgeBuff, wearMask * 0.50 + crackLip * 0.20);
-
-          // Inner tectonic cleft AO darkening + localized cyan mineral bounce light ONLY inside cleft walls
-          stoneCol *= mix(1.0, 0.46, isCleft * (1.0 - step(0.85, veinMeta)));
-          float innerBounce = isCleft * veinMeta * (1.0 - step(0.85, veinMeta));
-          stoneCol += vec3(0.015, 0.115, 0.210) * innerBounce;
-
-          // Non-glowing dark charcoal-umber secondary dry cracks (B2-B layer-2 surface fractures)
-          stoneCol = mix(stoneCol, vec3(0.014, 0.010, 0.008), sc2DryCrack * 0.84);
-
-          // Subtle 0..1.6 world-unit ground-contact crease matching building & geyser base AO (no wide black tar band)
-          float soilSkirt = (1.0 - smoothstep(-0.15, 1.8, vRockRest.y)) * (0.38 + 0.38 * (1.0 - grainMid));
-          stoneCol = mix(stoneCol, vec3(0.028, 0.027, 0.029), clamp(soilSkirt, 0.0, 0.72));
-          float seamCrease = smoothstep(-0.20, 1.55, vRockRest.y);
-          stoneCol *= mix(0.52, 1.0, seamCrease);
-
-          // Recessed 3D glowing mineral ore-vein core deep inside the primary split gorge
-          if (veinMeta > 0.85) {
-            float vPulse = (0.65 + 0.35 * grainFine) * smoothstep(-0.1, 1.8, vRockRest.y);
-            stoneCol = vec3(0.04, 0.34, 0.56) * vPulse;
-          }
-          diffuseColor.rgb = stoneCol;`,
-        )
-        .replace(
-          '#include <normal_fragment_maps>',
-          `#include <normal_fragment_maps>
-          // World-scale invariant screen-space cotangent bump for dry cracks & rough volcanic stone micro-relief
-          float sc2BumpH = -sc2DryCrack * 0.52 + crackLip * 0.10 + (rockGrain - 0.5) * 0.18;
-          vec3 sc2SigX = dFdx(-vViewPosition);
-          vec3 sc2SigY = dFdy(-vViewPosition);
-          vec3 sc2R1 = cross(sc2SigY, normal);
-          vec3 sc2R2 = cross(normal, sc2SigX);
-          float sc2Det = dot(sc2SigX, sc2R1) * faceDirection;
-          float sc2AbsDet = max(abs(sc2Det), 1e-6);
-          vec3 sc2Grad = sign(sc2Det) * (dFdx(sc2BumpH) * sc2R1 + dFdy(sc2BumpH) * sc2R2);
-          normal = normalize(sc2AbsDet * normal - sc2Grad);`,
-        )
-        .replace(
-          '#include <roughnessmap_fragment>',
-          `#include <roughnessmap_fragment>
-          roughnessFactor = clamp(0.74 + (0.5 - rockGrain) * 0.14 + sc2DryCrack * 0.16 - wearMask * 0.08, 0.48, 0.96);
-          if (veinMeta > 0.85) roughnessFactor = 0.22;`,
-        )
-        .replace(
-          '#include <emissivemap_fragment>',
-          `#include <emissivemap_fragment>
-          float veinGroundFade = smoothstep(-0.1, 2.2, vRockRest.y);
-          if (veinMeta > 0.85) {
-            float veinFil = smoothstep(0.28, 0.82, grainMid * 0.65 + grainFine * 0.45);
-            vec3 veinCol = mix(vec3(0.05, 0.56, 0.96), vec3(0.32, 0.92, 1.0), veinFil);
-            totalEmissiveRadiance += veinCol * (1.28 * veinGroundFade);
-          } else if (isCleft > 0.5) {
-            totalEmissiveRadiance += vec3(0.02, 0.22, 0.42) * (veinMeta * 0.55 * veinGroundFade);
-          }`,
-        )
+    const topGrad = smoothstep(0.4, 13.5, vRockRest.y)
+    const wearMask = edgeWear.mul(smoothstep(0.30, 0.72, grainMid.add(topGrad.mul(0.25)))).mul(float(1.0).sub(isCleft.mul(0.55)))
+    return {isCleft, veinMeta, bSeed, isVein, nonVein, grainMid, grainFine, rockGrain, sc2DryCrack, crackLip, topGrad, wearMask}
   }
 
-  mat.customProgramCacheKey = () => 'sc2-mineral-outcrop-b2-v3'
+  mat.colorNode = Fn(() => {
+    const {isCleft, veinMeta, bSeed, isVein, nonVein, grainMid, grainFine, rockGrain, sc2DryCrack, crackLip, topGrad, wearMask} = evalRock()
+    const bTone = float(0.92).add(fract(bSeed.mul(7.73)).mul(0.16))
+    const colLower = vec3(0.068, 0.044, 0.031).mul(bTone)
+    const colUpper = vec3(0.205, 0.132, 0.088).mul(bTone)
+    let stoneCol = mix(colLower, colUpper, topGrad).mul(float(0.84).add(rockGrain.mul(0.32)))
+
+    const ridgeBuff = vec3(0.285, 0.196, 0.134).mul(bTone)
+    stoneCol = mix(stoneCol, ridgeBuff, wearMask.mul(0.50).add(crackLip.mul(0.20)))
+    stoneCol = stoneCol.mul(mix(float(1.0), float(0.46), isCleft.mul(nonVein)))
+    const innerBounce = isCleft.mul(veinMeta).mul(nonVein)
+    stoneCol = stoneCol.add(vec3(0.015, 0.115, 0.210).mul(innerBounce))
+    stoneCol = mix(stoneCol, vec3(0.014, 0.010, 0.008), sc2DryCrack.mul(0.84))
+
+    const soilSkirt = float(1.0).sub(smoothstep(-0.15, 1.8, vRockRest.y)).mul(float(0.38).add(grainMid.oneMinus().mul(0.38)))
+    stoneCol = mix(stoneCol, vec3(0.028, 0.027, 0.029), clamp(soilSkirt, 0.0, 0.72))
+    const seamCrease = smoothstep(-0.20, 1.55, vRockRest.y)
+    stoneCol = stoneCol.mul(mix(float(0.52), float(1.0), seamCrease))
+
+    const vPulse = float(0.65).add(grainFine.mul(0.35)).mul(smoothstep(-0.1, 1.8, vRockRest.y))
+    const veinCol = vec3(0.04, 0.34, 0.56).mul(vPulse)
+    return vec4(select(isVein, veinCol, stoneCol), 1.0)
+  })()
+
+  mat.normalNode = Fn(() => {
+    const {rockGrain, sc2DryCrack, crackLip} = evalRock()
+    const bumpH = sc2DryCrack.mul(-0.52).add(crackLip.mul(0.10)).add(rockGrain.sub(0.5).mul(0.18))
+    const nGeom = normalViewGeometry
+    const sigX = dFdx(positionView.negate())
+    const sigY = dFdy(positionView.negate())
+    const r1 = cross(sigY, nGeom)
+    const r2 = cross(nGeom, sigX)
+    const det = dot(sigX, r1).mul(faceDirection)
+    const absDet = max(abs(det), float(1e-6))
+    const grad = sign(det).mul(r1.mul(dFdx(bumpH)).add(r2.mul(dFdy(bumpH))))
+    return normalize(nGeom.mul(absDet).sub(grad))
+  })()
+
+  mat.roughnessNode = Fn(() => {
+    const {isVein, rockGrain, sc2DryCrack, wearMask} = evalRock()
+    const rockR = clamp(
+      float(0.74).add(float(0.5).sub(rockGrain).mul(0.14)).add(sc2DryCrack.mul(0.16)).sub(wearMask.mul(0.08)),
+      0.48,
+      0.96,
+    )
+    return select(isVein, float(0.22), rockR)
+  })()
+
+  mat.emissiveNode = Fn(() => {
+    const {isCleft, veinMeta, isVein, grainMid, grainFine} = evalRock()
+    const veinGroundFade = smoothstep(-0.1, 2.2, vRockRest.y)
+    const veinFil = smoothstep(0.28, 0.82, grainMid.mul(0.65).add(grainFine.mul(0.45)))
+    const veinCol = mix(vec3(0.05, 0.56, 0.96), vec3(0.32, 0.92, 1.0), veinFil).mul(veinGroundFade.mul(1.28))
+    const cleftGlow = vec3(0.02, 0.22, 0.42).mul(veinMeta.mul(0.55).mul(veinGroundFade))
+    return select(isVein, veinCol, select(isCleft.greaterThan(0.5), cleftGlow, vec3(0.0)))
+  })()
+
   attachBattleWeatherCoat(mat, {structure: true, snowWeight: 0.48, wetWeight: 0.85, groundDust: 0.22})
   _rockMat = mat
   return mat

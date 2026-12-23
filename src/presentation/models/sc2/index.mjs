@@ -2,6 +2,55 @@
 // Supports dynamic RGBA team-color shader tinting, compound M3 variant/build/spell/death clips,
 // independent Ref_TurretZ / Bone_Torso turret aiming, Ref_Weapon muzzle sockets, and Ref_Damage fire/smoke.
 import * as T from 'three'
+import {MeshBasicNodeMaterial, MeshPhysicalNodeMaterial, MeshStandardNodeMaterial} from 'three/webgpu'
+import {
+  Fn,
+  abs,
+  atan,
+  clamp,
+  cross,
+  dFdx,
+  dFdy,
+  diffuseColor,
+  dot,
+  emissive,
+  float,
+  fwidth,
+  length,
+  materialColor,
+  materialEmissive,
+  materialMetalness,
+  materialNormal,
+  materialOpacity,
+  materialRoughness,
+  max,
+  min,
+  mix,
+  modelWorldMatrix,
+  normalView,
+  normalViewGeometry,
+  normalWorld,
+  normalize,
+  output,
+  positionGeometry,
+  positionLocal,
+  positionView,
+  positionViewDirection,
+  pow,
+  reflect,
+  select,
+  sign,
+  sin,
+  smoothstep,
+  sqrt,
+  texture,
+  uniform,
+  uv,
+  varying,
+  vec2,
+  vec3,
+  vec4,
+} from 'three/tsl'
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js'
 import {ANVIL} from '../../../units/anvil.ts'
@@ -37,7 +86,16 @@ import {MarauderWeight, alignFallArms} from '../marauder/weight-02d.mjs'
 import {selectMarauderDeath} from '../marauder/death.mjs'
 import {buildMineralHostRockOutcrop} from './mineral-outcrop.mjs'
 import {buildProtossUnitWarpRig, buildProtossWarpRig} from './protoss-warp.mjs'
-import {attachBattleWeatherCoat} from '../weather-coat.mjs'
+import {attachBattleWeatherCoat, BATTLE_WEATHER_UNIFORMS} from '../weather-coat.mjs'
+import {
+  chainMaskNode,
+  ensureNodeMaterial,
+  safeCloneMaterial,
+  sc2Fbm21Tsl,
+  sc2Noise21Tsl,
+  setTslMeta,
+  suitReliefFactor,
+} from '../tsl-node-material.mjs'
 
 const TEAM_COLORS = [
   new T.Color().setRGB(0.015, 0.082, 0.52, T.LinearSRGBColorSpace), // Team 0 Deep Royal Cobalt (matches Marine-12-B2)
@@ -225,11 +283,11 @@ const _dummyTransparentDecal = (() => {
 })()
 
 const _sc2DecalUniforms = {
-  terran: {value: _dummyTransparentDecal},
-  protoss: {value: _dummyTransparentDecal},
+  terran: texture(_dummyTransparentDecal),
+  protoss: texture(_dummyTransparentDecal),
 }
 
-const _sc2SharedTimeUniform = {value: 0}
+const _sc2SharedTimeUniform = uniform(0)
 
 function scaleNormalMap(mat, s) {
   if (!mat.normalMap) return
@@ -247,58 +305,36 @@ function extractEvioSphereLayer(mat, sourceMat) {
 
 function attachCrystalShader(mat, evioLayer = null, rimStrength = 0.48, cacheTag = 'res') {
   const groundSeam = cacheTag === 'mineral'
-  mat.onBeforeCompile = shader => {
-    if (evioLayer) {
-      shader.uniforms.uSc2EvioMap = {value: evioLayer.tex}
-      shader.uniforms.uSc2EvioBright = {value: evioLayer.bright}
-    }
-    if (groundSeam) {
-      shader.vertexShader =
-        'varying float vSc2GroundY;\n' +
-        shader.vertexShader.replace(
-          '#include <project_vertex>',
-          'vSc2GroundY = length(modelMatrix[0].xyz) * transformed.y;\n#include <project_vertex>',
-        )
-    }
-    let header = evioLayer
-      ? 'uniform sampler2D uSc2EvioMap;\nuniform float uSc2EvioBright;\n'
-      : ''
-    if (groundSeam) header += 'varying float vSc2GroundY;\n'
-    const evioLogic = evioLayer
-      ? `vec3 sc2ReflV = reflect(-normalize(vViewPosition), normal);
-         vec2 sc2EvioUv = clamp(sc2ReflV.xy * vec2(0.5, -0.5) + vec2(0.5), vec2(0.02), vec2(0.98));
-         vec3 sc2EvioCol = texture2D(uSc2EvioMap, sc2EvioUv).rgb;
-         float sc2EvioMask = 1.0;
-         #ifdef USE_SPECULAR_COLORMAP
-           sc2EvioMask = texture2D(specularColorMap, vSpecularColorMapUv).a;
-         #endif
-         totalEmissiveRadiance += sc2EvioCol * (sc2EvioMask * uSc2EvioBright * 0.85);`
-      : ''
-    let frag = header + shader.fragmentShader
-    if (groundSeam) {
-      frag = frag.replace(
-        '#include <map_fragment>',
-        `#include <map_fragment>
-        // Keep translucent crystal facets pure sapphire-cobalt near the ground root (no muddy grey-black soot stain)
-        float sc2MinSeam = smoothstep(-0.20, 1.35, vSc2GroundY);
-        diffuseColor.rgb *= mix(vec3(0.44, 0.58, 0.80), vec3(1.0), sc2MinSeam);`,
-      )
-    }
-    const emisSeam = groundSeam ? ' * mix(0.62, 1.0, smoothstep(-0.20, 1.35, vSc2GroundY))' : ''
-    shader.fragmentShader = frag.replace(
-      '#include <emissivemap_fragment>',
-      `#include <emissivemap_fragment>
-      ${evioLogic}
-      float sc2CrysFres = pow(1.0 - clamp(abs(dot(normal, normalize(vViewPosition))), 0.0, 1.0), 2.5);
-      totalEmissiveRadiance += vec3(0.18, 0.76, 1.0) * (sc2CrysFres * ${rimStrength.toFixed(3)});
-      totalEmissiveRadiance = totalEmissiveRadiance${emisSeam};`,
-    )
+  const specMap = mat.specularColorMap ?? null
+  const vGroundY = groundSeam ? varying(positionLocal.y.mul(length(modelWorldMatrix[0].xyz)), 'vSc2GroundY') : null
+
+  if (groundSeam) {
+    mat.colorNode = Fn(() => {
+      const minSeam = smoothstep(-0.20, 1.35, vGroundY)
+      return vec4(materialColor.rgb.mul(mix(vec3(0.44, 0.58, 0.80), vec3(1.0), minSeam)), materialColor.a)
+    })()
   }
-  mat.customProgramCacheKey = () => `sc2-crystal-v5-${cacheTag}-${evioLayer ? 'ev' : 'noev'}`
+
+  mat.emissiveNode = Fn(() => {
+    let e = materialEmissive
+    if (evioLayer) {
+      const reflV = reflect(positionViewDirection.negate(), normalView)
+      const evioUv = clamp(reflV.xy.mul(vec2(0.5, -0.5)).add(0.5), vec2(0.02), vec2(0.98))
+      const evioCol = texture(evioLayer.tex, evioUv).rgb
+      const evioMask = specMap ? texture(specMap, uv()).a : float(1.0)
+      e = e.add(evioCol.mul(evioMask.mul(evioLayer.bright * 0.85)))
+    }
+    const crysFres = pow(float(1.0).sub(clamp(abs(dot(normalView, positionViewDirection)), 0.0, 1.0)), 2.5)
+    e = e.add(vec3(0.18, 0.76, 1.0).mul(crysFres.mul(rimStrength)))
+    if (groundSeam) {
+      e = e.mul(mix(float(0.62), float(1.0), smoothstep(-0.20, 1.35, vGroundY)))
+    }
+    return e
+  })()
 }
 
 function compileResourceMaterial(sourceMat, kind) {
-  const mat = sourceMat.clone()
+  const mat = safeCloneMaterial(sourceMat)
   const evioLayer = extractEvioSphereLayer(mat, sourceMat)
   if (kind === 'sc2_mineral' || kind === 'carry_mineral') {
     mat.transparent = false
@@ -354,23 +390,11 @@ function compileResourceMaterial(sourceMat, kind) {
       mat.emissiveIntensity = 1.15
     }
     // Building-style black ground-seam contact occlusion crease on the bottom 0..4.5 world units of geyser cones & rocks
-    mat.onBeforeCompile = shader => {
-      shader.vertexShader =
-        'varying float vSc2GeyserY;\n' +
-        shader.vertexShader.replace(
-          '#include <project_vertex>',
-          'vSc2GeyserY = length(modelMatrix[0].xyz) * transformed.y;\n#include <project_vertex>',
-        )
-      shader.fragmentShader =
-        'varying float vSc2GeyserY;\n' +
-        shader.fragmentShader.replace(
-          '#include <map_fragment>',
-          `#include <map_fragment>
-          float sc2GeyserSeam = smoothstep(-0.3, 4.5, vSc2GeyserY);
-          diffuseColor.rgb *= mix(0.18, 1.0, sc2GeyserSeam);`,
-        )
-    }
-    mat.customProgramCacheKey = () => 'sc2-geyser-seam-v1'
+    const vGeyserY = varying(positionLocal.y.mul(length(modelWorldMatrix[0].xyz)), 'vSc2GeyserY')
+    mat.colorNode = Fn(() => {
+      const geyserSeam = smoothstep(-0.3, 4.5, vGeyserY)
+      return vec4(materialColor.rgb.mul(mix(float(0.18), float(1.0), geyserSeam)), materialColor.a)
+    })()
     return attachBattleWeatherCoat(mat, {structure: true, snowWeight: 0.52, wetWeight: 0.9, groundDust: 0.25})
   }
   return mat
@@ -392,22 +416,20 @@ function evalPiecewiseCurve(pts, t, fallback) {
   return last[1]
 }
 
-function buildDissolveUvSnippets(spec) {
-  const tx = (spec.uvTiling?.[0] ?? 1).toFixed(4)
-  const ty = (spec.uvTiling?.[1] ?? 1).toFixed(4)
-  const ox = (spec.uvOffset?.[0] ?? 0).toFixed(4)
-  const oy = (spec.uvOffset?.[1] ?? 0).toFixed(4)
+function buildDissolveUvTsl(spec) {
+  const tx = spec.uvTiling?.[0] ?? 1
+  const ty = spec.uvTiling?.[1] ?? 1
+  const ox = spec.uvOffset?.[0] ?? 0
+  const oy = spec.uvOffset?.[1] ?? 0
   const rz = spec.uvRotZ ?? 0
-  const cosR = Math.cos(rz).toFixed(5)
-  const sinR = Math.sin(rz).toFixed(5)
-  const srcAttr = spec.uvSource === 1 ? 'sc2BaseUv1' : 'uv'
-  const decl = spec.uvSource === 1
-    ? 'varying vec2 vSc2DissolveUv;\n#ifndef USE_UV1\nattribute vec2 uv1;\n#endif\n'
-    : 'varying vec2 vSc2DissolveUv;\n'
-  const calc = spec.uvSource === 1
-    ? `vec2 sc2BaseUv1 = uv1;\nvec2 sc2CenteredUv = (${srcAttr} - vec2(0.5)) * vec2(${tx}, ${ty});\nvSc2DissolveUv = vec2(sc2CenteredUv.x * ${cosR} - sc2CenteredUv.y * ${sinR}, sc2CenteredUv.x * ${sinR} + sc2CenteredUv.y * ${cosR}) + vec2(0.5) + vec2(${ox}, ${oy});`
-    : `vec2 sc2CenteredUv = (uv - vec2(0.5)) * vec2(${tx}, ${ty});\nvSc2DissolveUv = vec2(sc2CenteredUv.x * ${cosR} - sc2CenteredUv.y * ${sinR}, sc2CenteredUv.x * ${sinR} + sc2CenteredUv.y * ${cosR}) + vec2(0.5) + vec2(${ox}, ${oy});`
-  return {decl, calc, key: `${spec.uvSource}:${tx}:${ty}:${ox}:${oy}:${rz.toFixed(3)}:${spec.blend ?? 0}`}
+  const cosR = Math.cos(rz)
+  const sinR = Math.sin(rz)
+  const baseUv = uv(spec.uvSource === 1 ? 1 : 0)
+  const centered = baseUv.sub(0.5).mul(vec2(tx, ty))
+  return vec2(
+    centered.x.mul(cosR).sub(centered.y.mul(sinR)),
+    centered.x.mul(sinR).add(centered.y.mul(cosR)),
+  ).add(vec2(0.5 + ox, 0.5 + oy))
 }
 
 function collectGltfTextures(scene) {
@@ -441,105 +463,29 @@ function collectGltfTextures(scene) {
   return out
 }
 
-function createSc2DissolveDepthMaterial(dissolveState) {
-  const {spec, params, tex} = dissolveState
-  const uvSnip = buildDissolveUvSnippets(spec)
-  const wreckCoverage = {value: 1}
-  const depth = new T.MeshDepthMaterial({depthPacking: T.RGBADepthPacking, alphaHash: true})
-  depth.userData.wreckCoverage = wreckCoverage
-  depth.onBeforeCompile = shader => {
-    shader.uniforms.uSc2DissolveMap = {value: tex}
-    shader.uniforms.uSc2DissolveParams = params
-    shader.uniforms.wreckCoverage = wreckCoverage
-    shader.vertexShader = uvSnip.decl + shader.vertexShader.replace(
-      '#include <uv_vertex>',
-      `#include <uv_vertex>\n${uvSnip.calc}`,
-    )
-    shader.fragmentShader =
-      'uniform sampler2D uSc2DissolveMap;\nuniform vec3 uSc2DissolveParams;\nuniform float wreckCoverage;\nvarying vec2 vSc2DissolveUv;\n' +
-      shader.fragmentShader
-        .replace(
-          'void main() {',
-          `void main() {
-        float sc2DMask = texture2D(uSc2DissolveMap, vSc2DissolveUv).r;
-        float sc2DA = sc2DMask * uSc2DissolveParams.y + uSc2DissolveParams.x;
-        if (sc2DA < uSc2DissolveParams.z) discard;`,
-        )
-        .replace(
-          '#include <alphahash_fragment>',
-          'diffuseColor.a *= wreckCoverage;\n#include <alphahash_fragment>',
-        )
-  }
-  depth.customProgramCacheKey = () => `sc2-dissolve-depth-v2-${uvSnip.key}`
-  return depth
+// WebGPURenderer reads `material.maskNode` directly for both shadow maps and depth prepass,
+// so no separate GLSL `MeshDepthMaterial` is needed for dissolve cutouts.
+function createSc2DissolveDepthMaterial() {
+  return null
 }
 
-const SC2_MICRO_NOISE_GLSL = `
-float sc2Hash21(vec2 p) {
-  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-}
-float sc2Noise21(vec2 p) {
-  vec2 i = floor(p), f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(
-    mix(sc2Hash21(i), sc2Hash21(i + vec2(1.0, 0.0)), f.x),
-    mix(sc2Hash21(i + vec2(0.0, 1.0)), sc2Hash21(i + vec2(1.0, 1.0)), f.x),
-    f.y
-  );
-}
-float sc2Fbm21(vec2 p) {
-  return 0.56 * sc2Noise21(p) + 0.30 * sc2Noise21(p * 2.37) + 0.14 * sc2Noise21(p * 5.71);
-}
-`
-
-const SC2_ZERG_FLESH_GLSL = `
-float zergTissueField(vec3 p, float t) {
-  vec2 uvA = vec2(p.x * 1.15 + 0.58 * p.y, p.z * 1.15 - 0.47 * p.y);
-  vec2 uvB = vec2(p.z * 0.92 - 0.61 * p.y, p.x * 0.92 + 0.53 * p.y);
-  float w1 = sc2Noise21(uvA + vec2(0.0, t * 0.045));
-  float w2 = sc2Noise21(uvB * 2.15 + vec2(w1 * 1.55, -w1 * 1.25));
-  float ridge = 1.0 - abs(w2 * 2.0 - 1.0);
-  float cell = sc2Noise21(uvA * 3.75 + vec2(w2 * 1.05, w1 * 0.95));
-  return clamp(0.56 * ridge * ridge + 0.44 * cell, 0.0, 1.0);
-}
-`
+const zergTissueFieldTsl = Fn(([p, t]) => {
+  const uvA = vec2(p.x.mul(1.15).add(p.y.mul(0.58)), p.z.mul(1.15).sub(p.y.mul(0.47)))
+  const uvB = vec2(p.z.mul(0.92).sub(p.y.mul(0.61)), p.x.mul(0.92).add(p.y.mul(0.53)))
+  const w1 = sc2Noise21Tsl(uvA.add(vec2(0.0, t.mul(0.045))))
+  const w2 = sc2Noise21Tsl(uvB.mul(2.15).add(vec2(w1.mul(1.55), w1.mul(-1.25))))
+  const ridge = float(1.0).sub(abs(w2.mul(2.0).sub(1.0)))
+  const cell = sc2Noise21Tsl(uvA.mul(3.75).add(vec2(w2.mul(1.05), w1.mul(0.95))))
+  return clamp(ridge.mul(ridge).mul(0.56).add(cell.mul(0.44)), 0.0, 1.0)
+})
 
 function upgradeZergToPhysicalMaterial(mat) {
-  if (!mat || 'clearcoat' in mat || !mat.isMeshStandardMaterial) return mat
-  const phys = new T.MeshPhysicalMaterial({
-    name: mat.name,
-    color: mat.color ? mat.color.clone() : new T.Color(0xffffff),
-    map: mat.map ?? null,
-    normalMap: mat.normalMap ?? null,
-    normalScale: mat.normalScale ? mat.normalScale.clone() : new T.Vector2(1, 1),
-    roughness: mat.roughness,
-    roughnessMap: mat.roughnessMap ?? null,
-    metalness: mat.metalness,
-    metalnessMap: mat.metalnessMap ?? null,
-    aoMap: mat.aoMap ?? null,
-    aoMapIntensity: mat.aoMapIntensity,
-    emissive: mat.emissive ? mat.emissive.clone() : new T.Color(0x000000),
-    emissiveMap: mat.emissiveMap ?? null,
-    emissiveIntensity: mat.emissiveIntensity,
-    alphaMap: mat.alphaMap ?? null,
-    alphaTest: mat.alphaTest,
-    transparent: mat.transparent,
-    opacity: mat.opacity,
-    depthWrite: mat.depthWrite,
-    depthTest: mat.depthTest,
-    side: mat.side,
-    vertexColors: mat.vertexColors,
-    flatShading: mat.flatShading,
-    envMapIntensity: mat.envMapIntensity,
-  })
-  phys.userData = {...mat.userData}
-  mat.dispose()
-  return phys
+  return ensureNodeMaterial(mat, 'physical')
 }
 
 function compileAdditiveMaterial(sourceMat, team = 0, kind = '') {
   if (kind === 'sc2_probe') {
-    return new T.MeshBasicMaterial({
+    return new MeshBasicNodeMaterial({
       map: sourceMat.emissiveMap ?? sourceMat.map ?? null,
       color: 0x38b8ff,
       transparent: true,
@@ -556,7 +502,6 @@ function compileAdditiveMaterial(sourceMat, team = 0, kind = '') {
   const tint = TEAM_COLORS[team] ?? TEAM_COLORS[0]
   const nm = (sourceMat.name || '').toLowerCase()
   const mapName = (baseMap?.name || emisMap?.name || '').toLowerCase()
-  // High-pass hex grids (e.g. Stargate tronhex1_blue min alpha 0.53) so background quads never wash out bright floors
   const isHexPortal = nm === 'material #022' || nm.startsWith('technohex') || mapName.includes('tronhex')
 
   const emisCol = isTeamEmissive
@@ -569,7 +514,7 @@ function compileAdditiveMaterial(sourceMat, team = 0, kind = '') {
     ? (sourceMat.color ? sourceMat.color.clone() : new T.Color(1, 1, 1)).multiplyScalar(hasDualMaps ? 0.48 : 0.88)
     : emisCol
 
-  const mat = new T.MeshBasicMaterial({
+  const mat = new MeshBasicNodeMaterial({
     map: chosenMap,
     color: baseCol,
     transparent: true,
@@ -581,83 +526,56 @@ function compileAdditiveMaterial(sourceMat, team = 0, kind = '') {
   })
 
   if (hasDualMaps || isHexPortal) {
-    mat.onBeforeCompile = shader => {
-      let header = ''
-      let body = '#include <map_fragment>\n'
+    const uEmisCol = hasDualMaps ? uniform(emisCol) : null
+    mat.colorNode = Fn(() => {
+      let col = materialColor.rgb
+      let alpha = materialColor.a
       if (hasDualMaps) {
-        shader.uniforms.uSc2AddEmisMap = {value: emisMap}
-        shader.uniforms.uSc2AddEmisCol = {value: emisCol}
-        header += 'uniform sampler2D uSc2AddEmisMap;\nuniform vec3 uSc2AddEmisCol;\n'
-        body += `
-          #ifdef USE_MAP
-            vec4 sc2AddEmis = texture2D(uSc2AddEmisMap, vMapUv);
-            diffuseColor.rgb += sc2AddEmis.rgb * uSc2AddEmisCol;
-          #endif
-        `
+        col = col.add(texture(emisMap, uv()).rgb.mul(uEmisCol))
       }
       if (isHexPortal) {
-        body += `
-          float sc2HexPeak = max(diffuseColor.b, max(diffuseColor.g, diffuseColor.r));
-          float sc2HexGate = smoothstep(0.42, 0.88, sc2HexPeak);
-          diffuseColor.rgb *= vec3(0.18, 0.78, 1.0) * (0.72 * sc2HexGate);
-          diffuseColor.a *= sc2HexGate;
-        `
+        const hexPeak = max(col.b, max(col.g, col.r))
+        const hexGate = smoothstep(0.42, 0.88, hexPeak)
+        col = col.mul(vec3(0.18, 0.78, 1.0)).mul(hexGate.mul(0.72))
+        alpha = alpha.mul(hexGate)
       }
-      shader.fragmentShader = header + shader.fragmentShader.replace('#include <map_fragment>', body)
-    }
-    mat.customProgramCacheKey = () => `sc2-unlit-additive-v1-${hasDualMaps ? 'dual' : 'single'}-${isHexPortal ? 'hex' : 'std'}`
+      return vec4(col, alpha)
+    })()
   }
   return mat
 }
 
 function compileWarpgateSingularityMaterial() {
-  const mat = new T.MeshStandardMaterial({
+  const mat = new MeshBasicNodeMaterial({
     color: 0x05163a,
-    roughness: 1,
-    metalness: 0,
     transparent: true,
     depthWrite: false,
     toneMapped: false,
     blending: T.NormalBlending,
     side: T.FrontSide,
   })
-  mat.onBeforeCompile = shader => {
-    shader.uniforms.uSc2WgTime = _sc2SharedTimeUniform
-    shader.vertexShader =
-      'varying vec3 vSc2WgLocal;\n' +
-      shader.vertexShader.replace(
-        '#include <project_vertex>',
-        'vSc2WgLocal = transformed;\n#include <project_vertex>',
-      )
-    shader.fragmentShader =
-      'uniform float uSc2WgTime;\nvarying vec3 vSc2WgLocal;\n' +
-      shader.fragmentShader.replace(
-        '#include <opaque_fragment>',
-        `{
-          float ndv = clamp(dot(normalize(vNormal), normalize(vViewPosition)), 0.0, 1.0);
-          float voidAlpha = pow(ndv, 1.15) * 0.94 * opacity;
-          float az = atan(vSc2WgLocal.z, vSc2WgLocal.x);
-          float sw1 = sin(vSc2WgLocal.y * 28.0 - uSc2WgTime * 4.2 + az * 3.0) * 0.5 + 0.5;
-          float sw2 = sin(vSc2WgLocal.y * 36.0 + uSc2WgTime * 3.4 - az * 2.0) * 0.5 + 0.5;
-          float plasma = pow(sw1 * sw2, 2.1);
-          float rFw = max(fwidth(ndv) * 1.6, 0.045);
-          float horizon = 1.0 - smoothstep(0.0, rFw * 2.2, abs(ndv - 0.38));
-          float inner = 1.0 - smoothstep(0.0, rFw * 2.0, abs(ndv - 0.76));
-          vec3 deepVoid = vec3(0.006, 0.030, 0.125);
-          vec3 cobaltMid = vec3(0.020, 0.18, 0.62);
-          vec3 electricCyan = vec3(0.14, 0.80, 1.0);
-          vec3 brightCyan = vec3(0.72, 0.97, 1.0);
-          vec3 wgCol = mix(cobaltMid, deepVoid, smoothstep(0.20, 0.74, ndv));
-          wgCol += electricCyan * (plasma * 0.65 * smoothstep(0.14, 0.86, ndv));
-          wgCol = mix(wgCol, electricCyan * 1.15, horizon * 0.82);
-          wgCol = mix(wgCol, brightCyan, inner * (0.52 + 0.24 * sin(uSc2WgTime * 6.0)));
-          outgoingLight = wgCol;
-          diffuseColor.a = clamp(voidAlpha + horizon * 0.38 * opacity, 0.0, 0.96);
-        }
-        #include <opaque_fragment>`,
-      )
-  }
-  mat.customProgramCacheKey = () => 'sc2-warpgate-singularity-v1'
+  const vLocal = varying(positionGeometry, 'vSc2WgLocal')
+  mat.outputNode = Fn(() => {
+    const ndv = clamp(dot(normalViewGeometry, positionViewDirection), 0.0, 1.0)
+    const voidAlpha = pow(ndv, 1.15).mul(0.94).mul(materialOpacity)
+    const az = atan(vLocal.z, vLocal.x)
+    const sw1 = sin(vLocal.y.mul(28.0).sub(_sc2SharedTimeUniform.mul(4.2)).add(az.mul(3.0))).mul(0.5).add(0.5)
+    const sw2 = sin(vLocal.y.mul(36.0).add(_sc2SharedTimeUniform.mul(3.4)).sub(az.mul(2.0))).mul(0.5).add(0.5)
+    const plasma = pow(sw1.mul(sw2), 2.1)
+    const rFw = max(fwidth(ndv).mul(1.6), float(0.045))
+    const horizon = float(1.0).sub(smoothstep(0.0, rFw.mul(2.2), abs(ndv.sub(0.38))))
+    const inner = float(1.0).sub(smoothstep(0.0, rFw.mul(2.0), abs(ndv.sub(0.76))))
+    const deepVoid = vec3(0.006, 0.030, 0.125)
+    const cobaltMid = vec3(0.020, 0.18, 0.62)
+    const electricCyan = vec3(0.14, 0.80, 1.0)
+    const brightCyan = vec3(0.72, 0.97, 1.0)
+    let wgCol = mix(cobaltMid, deepVoid, smoothstep(0.20, 0.74, ndv))
+    wgCol = wgCol.add(electricCyan.mul(plasma.mul(0.65).mul(smoothstep(0.14, 0.86, ndv))))
+    wgCol = mix(wgCol, electricCyan.mul(1.15), horizon.mul(0.82))
+    wgCol = mix(wgCol, brightCyan, inner.mul(float(0.52).add(sin(_sc2SharedTimeUniform.mul(6.0)).mul(0.24))))
+    const alpha = clamp(voidAlpha.add(horizon.mul(0.38).mul(materialOpacity)), 0.0, 0.96)
+    return vec4(wgCol, alpha)
+  })()
   return mat
 }
 
@@ -679,23 +597,22 @@ function compileTeamMaterial(sourceMat, team, cloaked = false, kind = '') {
   if (isAdditive && !cloaked && !hasDissolve) {
     return compileAdditiveMaterial(sourceMat, team, kind)
   }
-  let mat = sourceMat.clone()
-  const rawEvioLayer = extractEvioSphereLayer(mat, sourceMat)
-  const tint = TEAM_COLORS[team] ?? TEAM_COLORS[0]
   const isZerg = isSc2ZergKind(kind)
   const isProtoss = isSc2ProtossKind(kind)
   const isTerran = !isZerg && !isProtoss
   const isStructure = Boolean(D[kind]?.building && kind !== 'sc2_mineral' && kind !== 'sc2_geyser')
   const isCrystal = Boolean(sourceMat.userData?.sc2Crystal)
-  // Ensure every non-additive Zerg organic mesh uses MeshPhysicalMaterial so dual-lobe wet mucus clearcoat runs everywhere
-  if (isZerg && !isAdditive && !isCrystal && !('clearcoat' in mat)) {
+
+  let mat = safeCloneMaterial(sourceMat)
+  const rawEvioLayer = extractEvioSphereLayer(mat, sourceMat)
+  const tint = TEAM_COLORS[team] ?? TEAM_COLORS[0]
+  if (isZerg && !isAdditive && !isCrystal) {
     mat = upgradeZergToPhysicalMaterial(mat)
   }
-  // Restrict legacy M3 sphere-map self-emission to crystals; opaque metals reflect the stage's real HDR PMREM IBL.
   const evioLayer = isCrystal ? rawEvioLayer : null
   const isTeamEmissive = Boolean(sourceMat.userData?.sc2TeamEmissive)
   const decalKind = sourceMat.userData?.sc2Decal ?? ''
-  const decalUniform = decalKind === 'terran'
+  const decalNode = decalKind === 'terran'
     ? _sc2DecalUniforms.terran
     : (decalKind === 'protoss' ? _sc2DecalUniforms.protoss : null)
   const teamMetal = isZerg ? 0.01 : (isProtoss ? 0.26 : 0.24)
@@ -706,8 +623,6 @@ function compileTeamMaterial(sourceMat, team, cloaked = false, kind = '') {
     mat.depthWrite = false
     mat.toneMapped = false
   } else {
-    // Inherit the stage's unified biome+weather HDR PMREM (`scene.environment`)
-    // calibrated to match authored Firebat 07 / Marine 12 B2 (0.78) so all units share one physical light field.
     mat.envMap = null
     if (isCrystal) {
       mat.envMapIntensity = 1.25
@@ -732,7 +647,6 @@ function compileTeamMaterial(sourceMat, team, cloaked = false, kind = '') {
       mat.envMapIntensity = 0.78
       scaleNormalMap(mat, 1.12)
     }
-    // Enforce physical dielectric F0 ceiling even if any fallback GLB carries legacy KHR_materials_specular factors.
     if (!isCrystal) {
       if (typeof mat.specularIntensity === 'number') {
         mat.specularIntensity = Math.min(mat.specularIntensity, isZerg ? 1.15 : 1.08)
@@ -746,7 +660,6 @@ function compileTeamMaterial(sourceMat, team, cloaked = false, kind = '') {
       }
     }
     if (isTeamEmissive && mat.emissiveMap) {
-      // M3 emisBlendType=4 (TeamColorEmissiveAdd): tint crane indicator LEDs & team-colored bioluminescent sacs by player color
       mat.emissive.copy(tint).lerp(new T.Color(0xffffff), 0.16)
       mat.emissiveIntensity = isZerg ? 0.45 : 0.85
     }
@@ -765,13 +678,13 @@ function compileTeamMaterial(sourceMat, team, cloaked = false, kind = '') {
     dissolveTex.wrapS = T.RepeatWrapping
     dissolveTex.wrapT = T.RepeatWrapping
     mat.aoMap = null
-    const params = {
-      value: new T.Vector3(
+    const params = uniform(
+      new T.Vector3(
         dissolveSpec.initMid ?? 0,
         dissolveSpec.initBright ?? 1,
         dissolveSpec.cutout ?? 0.015,
       ),
-    }
+    )
     dissolveState = {spec: dissolveSpec, params, tex: dissolveTex}
     mat.userData.sc2DissolveState = dissolveState
     if ((dissolveSpec.blend ?? 0) >= 1) {
@@ -781,15 +694,13 @@ function compileTeamMaterial(sourceMat, team, cloaked = false, kind = '') {
   }
 
   const isOpaqueBody = !isAdditive && !sourceMat.transparent && !(sourceMat.alphaTest > 0) && ((dissolveSpec?.blend ?? 0) === 0)
-  // Wet translucent Zerg organs (Overlord/Corruptor Sacs, Spawning Pool Surface, Baneling Nest Top Sac & Webbing, Birth Membrane)
-  const isZergWetSac = isZerg && !isAdditive && !isCrystal && Boolean(sourceMat.transparent) && Boolean(mat.normalMap) && ('clearcoat' in mat)
+  const isZergWetSac = isZerg && !isAdditive && !isCrystal && Boolean(sourceMat.transparent) && Boolean(mat.normalMap) && mat.isMeshPhysicalNodeMaterial
   const useZergFleshShader = isZerg && !isCrystal && (isOpaqueBody || isZergWetSac)
   if (isOpaqueBody && !isCrystal) {
     if (mat.aoMap && !dissolveState) {
       mat.aoMapIntensity = 0.85
     }
-    // Dual-lobe wet biological mucus clearcoat (per-pixel modulated in fragment shader by flesh/chitin/bone mask)
-    if (isZerg && 'clearcoat' in mat) {
+    if (isZerg && mat.isMeshPhysicalNodeMaterial) {
       mat.clearcoat = 0.92
       mat.clearcoatRoughness = 0.10
       mat.ior = 1.46
@@ -802,320 +713,258 @@ function compileTeamMaterial(sourceMat, team, cloaked = false, kind = '') {
     mat.ior = 1.44
     mat.envMapIntensity = 0.94
   }
+
   const applyTeamTint = !isCrystal && isOpaqueBody && Boolean(mat.map)
   if (isOpaqueBody || applyTeamTint || isZergWetSac || dissolveState || isCrystal || evioLayer) {
-    const uvSnip = dissolveState ? buildDissolveUvSnippets(dissolveState.spec) : null
     const isBlendDissolve = Boolean(dissolveState && (dissolveState.spec.blend ?? 0) >= 1)
-    const needUv1Attr = Boolean(decalUniform && (!uvSnip || dissolveState?.spec.uvSource !== 1))
+    const vLocalPos = varying(positionGeometry, 'vSc2LocalPos')
+    const vDecalUv1 = decalNode ? varying(uv(1), 'vSc2DecalUv1') : null
+    const vDissolveUv = dissolveState ? varying(buildDissolveUvTsl(dissolveState.spec), 'vSc2DissolveUv') : null
+    const specColorMap = mat.specularColorMap ?? null
 
-    mat.onBeforeCompile = shader => {
-      if (applyTeamTint) {
-        shader.uniforms.uSc2TeamColor = {value: tint}
-        shader.uniforms.uSc2TeamMetal = {value: teamMetal}
-      }
+    const uTeamColor = applyTeamTint ? uniform(tint) : null
+    const microScale = isStructure ? 22.0 : 38.0
+    const zergTissueScale = isStructure ? 9.5 : 18.5
+    const zergPulseAmp = (isStructure || isZergWetSac) ? 0.075 : 0.045
+    const teamSat = isZerg ? 0.84 : 0.78
+    const chipMul = isTerran ? 1.0 : (isProtoss ? 0.32 : 0.0)
+
+    const evalSc2Fields = () => {
+      const baseSample = materialColor
+      const microUv = vec2(vLocalPos.x.add(vLocalPos.y.mul(0.51)), vLocalPos.z.sub(vLocalPos.y.mul(0.413))).mul(microScale)
+      const grain = sc2Fbm21Tsl(microUv)
+      const wear = applyTeamTint ? sc2Fbm21Tsl(microUv.mul(2.13).add(vec2(4.7, 9.1))) : float(0.0)
+
+      let zTissue = float(0.5), zPulse = float(1.0), zBaseLum = float(0.2)
+      let zAcidMask = float(0.0), zFleshWet = float(0.0)
       if (useZergFleshShader) {
-        shader.uniforms.uSc2Time = _sc2SharedTimeUniform
-      }
-      if (decalUniform) {
-        shader.uniforms.uSc2DecalMap = decalUniform
-      }
-      if (evioLayer) {
-        shader.uniforms.uSc2EvioMap = {value: evioLayer.tex}
-        shader.uniforms.uSc2EvioBright = {value: evioLayer.bright}
-      }
-      if (dissolveState && uvSnip) {
-        shader.uniforms.uSc2DissolveMap = {value: dissolveState.tex}
-        shader.uniforms.uSc2DissolveParams = dissolveState.params
+        zTissue = zergTissueFieldTsl(vLocalPos.mul(zergTissueScale), _sc2SharedTimeUniform)
+        zPulse = float(1.0).add(
+          sin(_sc2SharedTimeUniform.mul(2.5).add(vLocalPos.y.mul(4.2)).add(vLocalPos.x.mul(2.1)).add(zTissue.mul(2.4))).mul(zergPulseAmp),
+        )
+        zBaseLum = dot(baseSample.rgb, vec3(0.2126, 0.7152, 0.0722))
+        zAcidMask = smoothstep(0.018, 0.095, baseSample.g.sub(max(baseSample.r.mul(1.02), baseSample.b.mul(1.10))))
+        const zRedDom = smoothstep(0.012, 0.075, baseSample.r.sub(baseSample.g.mul(1.12)))
+        const zBoneLike = smoothstep(0.19, 0.36, zBaseLum).mul(float(1.0).sub(zRedDom.mul(0.75))).mul(zAcidMask.oneMinus())
+        if (specColorMap) {
+          zFleshWet = texture(specColorMap, uv()).a
+        } else {
+          zFleshWet = isZergWetSac ? float(0.94) : clamp(mix(float(0.88), float(0.10), zBoneLike), 0.08, 1.0)
+        }
       }
 
-      let vertHeader = 'varying vec3 vSc2LocalPos;\n'
-      if (decalUniform) {
-        vertHeader += 'varying vec2 vSc2DecalUv1;\n'
-        if (needUv1Attr) vertHeader += '#ifndef USE_UV1\nattribute vec2 uv1;\n#endif\n'
-      }
-      if (uvSnip) vertHeader += uvSnip.decl
-
-      let vert = vertHeader + shader.vertexShader.replace(
-        '#include <project_vertex>',
-        'vSc2LocalPos = transformed;\n#include <project_vertex>',
-      )
-      if (uvSnip || decalUniform) {
-        const uvExtras = [
-          uvSnip ? uvSnip.calc : '',
-          decalUniform ? 'vSc2DecalUv1 = uv1;' : '',
-        ].filter(Boolean).join('\n')
-        vert = vert.replace('#include <uv_vertex>', `#include <uv_vertex>\n${uvExtras}`)
-      }
-      shader.vertexShader = vert
-
-      let fragHeader = 'varying vec3 vSc2LocalPos;\n' + SC2_MICRO_NOISE_GLSL
-      if (useZergFleshShader) fragHeader += 'uniform float uSc2Time;\n' + SC2_ZERG_FLESH_GLSL
-      if (applyTeamTint) fragHeader += 'uniform vec3 uSc2TeamColor;\nuniform float uSc2TeamMetal;\n'
-      if (decalUniform) fragHeader += 'varying vec2 vSc2DecalUv1;\nuniform sampler2D uSc2DecalMap;\n'
-      if (evioLayer) fragHeader += 'uniform sampler2D uSc2EvioMap;\nuniform float uSc2EvioBright;\n'
-      if (dissolveState) fragHeader += 'uniform sampler2D uSc2DissolveMap;\nuniform vec3 uSc2DissolveParams;\nvarying vec2 vSc2DissolveUv;\n'
-
-      let frag = fragHeader + shader.fragmentShader
-      const microScale = isStructure ? '22.0' : '38.0'
-      const zergTissueScale = isStructure ? '9.5' : '18.5'
-      const zergPulseAmp = (isStructure || isZergWetSac) ? '0.075' : '0.045'
-      const teamSat = isZerg ? '0.84' : '0.78'
-
-      const zergBioPreamble = useZergFleshShader
-        ? `float zTissue = zergTissueField(vSc2LocalPos * ${zergTissueScale}, uSc2Time);
-           float zPulse = 1.0 + ${zergPulseAmp} * sin(uSc2Time * 2.5 + vSc2LocalPos.y * 4.2 + vSc2LocalPos.x * 2.1 + zTissue * 2.4);
-           float zBaseLum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
-           float zAcidMask = smoothstep(0.018, 0.095, diffuseColor.g - max(diffuseColor.r * 1.02, diffuseColor.b * 1.10));
-           float zRedDom = smoothstep(0.012, 0.075, diffuseColor.r - diffuseColor.g * 1.12);
-           float zBoneLike = smoothstep(0.19, 0.36, zBaseLum) * (1.0 - zRedDom * 0.75) * (1.0 - zAcidMask);
-           float zFleshWet = ${isZergWetSac ? '0.94' : 'clamp(mix(0.88, 0.10, zBoneLike), 0.08, 1.0)'};
-           #ifdef USE_SPECULAR_COLORMAP
-             zFleshWet = texture2D(specularColorMap, vSpecularColorMapUv).a;
-           #endif`
-        : ''
-
+      let paintCover = float(0.0), panelTone = float(0.5), chip = float(0.0)
+      let teamDye = vec3(0.052, 0.056, 0.062)
       if (applyTeamTint) {
-        const roughTarget = isZerg
-          ? 'clamp(roughnessFactor * 0.90, 0.24, 0.44)'
-          : (isProtoss ? 'clamp(roughnessFactor * 0.90, 0.28, 0.44)' : 'clamp(roughnessFactor * 0.94, 0.38, 0.54)')
-        const decalSnippet = decalUniform
-          ? `if (vSc2DecalUv1.x > 0.015 && vSc2DecalUv1.x < 0.985 && vSc2DecalUv1.y > 0.015 && vSc2DecalUv1.y < 0.985) {
-               vec4 sc2Dec = texture2D(uSc2DecalMap, vSc2DecalUv1);
-               float sc2DecLum = dot(sc2Dec.rgb, vec3(0.3333));
-               vec3 sc2DecTint = mix(sc2TeamDye * 1.12, vec3(0.50, 0.47, 0.41), smoothstep(0.05, 0.28, sc2DecLum));
-               diffuseColor.rgb = mix(diffuseColor.rgb, sc2DecTint, sc2Dec.a * 0.68 * (1.0 - sc2Chip * 0.7));
-             }`
-          : ''
-        const structGroundSnippet = isStructure
-          ? (isZerg
-            ? `float sc2TopW = smoothstep(0.02, 1.10, vSc2LocalPos.y);
-               float sc2SoilW = (1.0 - smoothstep(0.02, 0.48, vSc2LocalPos.y)) * (0.32 + 0.44 * (1.0 - zTissue));
-               // Zerg structures root into wet arterial Creep flesh rather than dry brown dirt
-               diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.052, 0.014, 0.036), sc2SoilW * 0.48);
-               diffuseColor.rgb *= mix(0.76, 1.0, sc2TopW);`
-            : `float sc2TopW = smoothstep(0.02, 1.10, vSc2LocalPos.y);
-               float sc2SoilW = (1.0 - smoothstep(0.02, 0.44, vSc2LocalPos.y)) * (0.30 + 0.44 * (1.0 - sc2Grain));
-               diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.042, 0.031, 0.024), sc2SoilW * 0.40);
-               diffuseColor.rgb *= mix(0.74, 1.0, sc2TopW);`)
-          : ''
-        const microModSnippet = useZergFleshShader
-          ? `float zPaintMask = sc2PaintCover;
-             float zFleshMask = smoothstep(0.24, 0.88, zFleshWet) * (1.0 - zPaintMask * 0.68);
-             // Organic vascular sinew/capillary micro-mottling on exposed living flesh (restrained bruised tone, never neon red)
-             vec3 zVeinMod = mix(vec3(0.88, 0.80, 0.84), vec3(1.07, 1.03, 1.04), zTissue);
-             diffuseColor.rgb *= mix(vec3(0.965 + 0.07 * sc2Grain), zVeinMod, zFleshMask * (1.0 - zAcidMask) * 0.52);`
-          : `diffuseColor.rgb *= 0.965 + 0.07 * sc2Grain;`
-        frag = frag
-          .replace(
-            '#include <map_fragment>',
-            `#include <map_fragment>
-            vec2 sc2MicroUv = vec2(vSc2LocalPos.x + 0.51 * vSc2LocalPos.y, vSc2LocalPos.z - 0.413 * vSc2LocalPos.y) * ${microScale};
-            float sc2Grain = sc2Fbm21(sc2MicroUv);
-            float sc2Wear = sc2Fbm21(sc2MicroUv * 2.13 + vec2(4.7, 9.1));
-            ${zergBioPreamble}
-            float sc2RawMask = clamp(1.0 - diffuseColor.a, 0.0, 1.0);
-            float sc2PaintCover = smoothstep(0.06, 0.19, sc2RawMask);
-            float sc2RawLum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
-            float sc2PanelTone = clamp(sc2RawLum * (0.68 + 0.92 * sc2RawMask), 0.0, 1.0);
-            // Aligned to Marine 12 B2 / Firebat 07 military enamel & chipped bare-steel breaks
-            vec3 sc2TeamDye = mix(vec3(0.052, 0.056, 0.062), uSc2TeamColor, ${teamSat});
-            float sc2PaintShade = clamp(0.045 + pow(sc2PanelTone, 0.82) * 1.10, 0.045, 1.04);
-            vec3 sc2TeamPaint = sc2PaintShade * sc2TeamDye;
-            float sc2Chip = ${isTerran ? '1.0' : (isProtoss ? '0.32' : '0.0')} * sc2PaintCover * smoothstep(0.70, 0.87, sc2Wear) * smoothstep(0.32, 0.74, sc2PanelTone);
-            diffuseColor.rgb = mix(diffuseColor.rgb, sc2TeamPaint, sc2PaintCover);
-            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.445, 0.397, 0.323) * (0.68 + 0.48 * sc2PanelTone), sc2Chip * 0.84);
-            ${microModSnippet}
-            ${decalSnippet}
-            ${structGroundSnippet}
-            diffuseColor.a = opacity;`,
-          )
-          .replace(
-            '#include <metalnessmap_fragment>',
-            `#include <metalnessmap_fragment>
-            roughnessFactor = clamp(roughnessFactor + (${useZergFleshShader ? 'zTissue' : 'sc2Grain'} - 0.5) * 0.055, 0.14, 0.94);
-            roughnessFactor = mix(roughnessFactor, ${roughTarget}, sc2PaintCover);
-            roughnessFactor = mix(roughnessFactor, 0.28, sc2Chip);
-            metalnessFactor = mix(metalnessFactor, uSc2TeamMetal, sc2PaintCover);
-            metalnessFactor = mix(metalnessFactor, 0.84, sc2Chip);`,
-          )
-      } else if ((isOpaqueBody || isZergWetSac) && !isCrystal) {
-        const structGroundOnly = isStructure && !isZergWetSac
-          ? `float sc2TopW = smoothstep(0.02, 1.10, vSc2LocalPos.y);
-             diffuseColor.rgb *= mix(0.76, 1.0, sc2TopW);`
-          : ''
-        const zergFallbackTail = useZergFleshShader
-          ? `float zPaintMask = 0.0;
-             float zFleshMask = smoothstep(0.24, 0.88, zFleshWet);
-             vec3 zVeinMod = mix(vec3(0.88, 0.80, 0.84), vec3(1.07, 1.03, 1.04), zTissue);
-             diffuseColor.rgb *= mix(vec3(1.0), zVeinMod, zFleshMask * (1.0 - zAcidMask) * 0.48);`
-          : `diffuseColor.rgb *= 0.97 + 0.06 * sc2Grain;`
-        frag = frag.replace(
-          '#include <map_fragment>',
-          `#include <map_fragment>
-          vec2 sc2MicroUv = vec2(vSc2LocalPos.x + 0.51 * vSc2LocalPos.y, vSc2LocalPos.z - 0.413 * vSc2LocalPos.y) * ${microScale};
-          float sc2Grain = sc2Fbm21(sc2MicroUv);
-          ${zergBioPreamble}
-          ${zergFallbackTail}
-          ${structGroundOnly}`,
-        )
+        const rawMask = clamp(float(1.0).sub(baseSample.a), 0.0, 1.0)
+        paintCover = smoothstep(0.06, 0.19, rawMask)
+        const rawLum = dot(baseSample.rgb, vec3(0.2126, 0.7152, 0.0722))
+        panelTone = clamp(rawLum.mul(float(0.68).add(rawMask.mul(0.92))), 0.0, 1.0)
+        teamDye = mix(vec3(0.052, 0.056, 0.062), uTeamColor, teamSat)
+        chip = float(chipMul)
+          .mul(paintCover)
+          .mul(smoothstep(0.70, 0.87, wear))
+          .mul(smoothstep(0.32, 0.74, panelTone))
       }
 
-      // Pixel-footprint normal anti-shimmer + Zerg organic micro-sinew/pore relief bump
-      if ((isOpaqueBody || isZergWetSac) && !isCrystal) {
-        const zergMicroBump = useZergFleshShader
-          ? `vec3 zPosDx = dFdx(vViewPosition);
-             vec3 zPosDy = dFdy(vViewPosition);
-             float zHdx = dFdx(zTissue);
-             float zHdy = dFdy(zTissue);
-             vec3 zR1 = cross(zPosDy, normal);
-             vec3 zR2 = cross(normal, zPosDx);
-             float zDet = dot(zPosDx, zR1);
-             float zAbsDet = abs(zDet);
-             float zBumpW = zFleshWet * (1.0 - zPaintMask * 0.72) * mix(0.24, 0.02, smoothstep(0.12, 0.44, sc2Px));
-             if (zAbsDet > 1e-6 && zBumpW > 0.005) {
-               vec3 zGrad = (sign(zDet) * (zHdx * zR1 + zHdy * zR2)) / max(zAbsDet, 1e-5);
-               float zGradLen = length(zGrad);
-               zGrad *= min(1.0, 1.45 / max(zGradLen, 1e-4));
-               normal = normalize(normal - zGrad * zBumpW);
-             }`
-          : ''
-        frag = frag.replace(
-          '#include <normal_fragment_maps>',
-          `#include <normal_fragment_maps>
-          {
-            float sc2Px = max(abs(dFdx(vViewPosition.x)), abs(dFdy(vViewPosition.y)));
-            float sc2Relief = mix(1.0, 0.34, smoothstep(0.18, 0.56, sc2Px));
-            normal = normalize(mix(nonPerturbedNormal, normal, sc2Relief));
-            ${zergMicroBump}
-          }`,
-        )
-      }
+      const zFleshMask = useZergFleshShader
+        ? smoothstep(0.24, 0.88, zFleshWet).mul(float(1.0).sub(paintCover.mul(applyTeamTint ? 0.68 : 0.0)))
+        : float(0.0)
 
-      // Zerg V4 Living Flesh Optics:
-      //  1) Mucus-conformant clearcoatNormal (follows muscle ribs, tendons & veins instead of flat plastic wrap)
-      //  2) Per-pixel dual-lobe wet serous clearcoat (razor-sharp 0.065..0.13 liquid highlight over soft dermis; dry on bone)
-      //  3) Pre-integrated hemoglobin shadow-terminator SSS + backlit forward-scatter translucency + colored fold AO
-      if (useZergFleshShader) {
-        frag = frag
-          .replace(
-            '#include <clearcoat_normal_fragment_maps>',
-            `#include <clearcoat_normal_fragment_maps>
-            #ifdef USE_CLEARCOAT
-              clearcoatNormal = normalize(mix(nonPerturbedNormal, normal, ${isZergWetSac ? '0.90' : '0.86'}));
-            #endif`,
-          )
-          .replace(
-            '#include <lights_physical_fragment>',
-            `#include <lights_physical_fragment>
-            #ifdef USE_CLEARCOAT
-              {
-                // Suppress wet mucus where battlefield snow frost has coated top faces
-                float zFrostDamp = 1.0 - smoothstep(0.78, 0.87, roughnessFactor) * smoothstep(0.32, 0.58, diffuseColor.b) * 0.88;
-                float zWetPool = clamp(zFleshWet * (0.76 + 0.34 * zTissue) + zAcidMask * 0.18, 0.0, 1.0);
-                float zCoatAmt = clamp(mix(0.05, ${isZergWetSac ? '0.96' : '0.94'}, smoothstep(0.12, 0.84, zWetPool)) * zFrostDamp, 0.04, 0.96);
-                float zCoatRough = mix(0.44, mix(0.165, ${isZergWetSac ? '0.062' : '0.068'}, smoothstep(0.46, 0.94, zWetPool)), smoothstep(0.14, 0.72, zFleshWet));
-                zCoatRough = clamp(zCoatRough - (zTissue - 0.5) * 0.036 + geometryRoughness * 0.65, 0.06, 0.56);
-                material.clearcoat = zCoatAmt;
-                material.clearcoatRoughness = zCoatRough;
-                // Wet serous-mucus F0 with cool lavender sky tint matching Main-Menu Zerg & Live Creep
-                material.clearcoatF0 = mix(vec3(0.038), vec3(0.044, 0.040, 0.054), smoothstep(0.38, 0.88, zWetPool));
-              }
-            #endif`,
-          )
-          .replace(
-            '#include <lights_fragment_end>',
-            `#include <lights_fragment_end>
-            #if NUM_DIR_LIGHTS > 0
-              {
-                vec3 zSunDir = directionalLights[0].direction;
-                vec3 zSunCol = directionalLights[0].color;
-                float zNdl = dot(geometryNormal, zSunDir);
-                float zLit = clamp(zNdl, 0.0, 1.0);
-                float zWrap = clamp((zNdl + 0.52) / 1.52, 0.0, 1.0);
-                // Restrained warm fleshy subsurface wrap across the shadow terminator (subtle living tissue warmth, never bright red)
-                float zTerm = clamp(zWrap - zLit, 0.0, 1.0) * smoothstep(-0.52, -0.02, zNdl);
-                vec3 zSssCol = mix(vec3(0.46, 0.145, 0.125), vec3(0.38, 0.72, 0.08), zAcidMask);
-                float zSssAmp = mix(0.14, 0.36, sqrt(clamp(zBaseLum, 0.015, 1.0))) * zFleshMask * zPulse;
-                reflectedLight.directDiffuse += zSssCol * zSunCol * (zTerm * zSssAmp * ${isZergWetSac ? '0.32' : '0.24'});
-
-                // Subtle backlit & grazing thin-membrane translucency (strictly warm amber-flesh rim, never washing domes red)
-                vec3 zBackVec = normalize(zSunDir + geometryNormal * 0.42);
-                float zBackFwd = pow(clamp(dot(geometryViewDir, -zBackVec), 0.0, 1.0), 3.6);
-                float zRimThin = pow(1.0 - clamp(dot(geometryNormal, geometryViewDir), 0.0, 1.0), 2.8);
-                float zTrans = (zBackFwd * 0.72 + zRimThin * clamp(zNdl * 0.5 + 0.5, 0.0, 1.0) * 0.28) * zFleshMask;
-                vec3 zTransCol = mix(vec3(0.45, 0.165, 0.110), vec3(0.42, 0.80, 0.10), zAcidMask);
-                reflectedLight.directDiffuse += zTransCol * zSunCol * (zTrans * ${isZergWetSac ? '0.22' : '0.13'} * zPulse);
-              }
-            #endif
-            // Subtle bruised plum-flesh ambient bounce matching dark Live Creep beneath structures
-            reflectedLight.indirectDiffuse *= mix(vec3(1.0), vec3(1.05, 0.90, 0.97), zFleshMask * (1.0 - zAcidMask) * 0.32);`,
-          )
-          .replace(
-            '#include <aomap_fragment>',
-            `#include <aomap_fragment>
-            #ifdef USE_AOMAP
-              {
-                // Subtle warm-venous multi-bounce darkening inside deep skin folds
-                float zAoSafe = max(ambientOcclusion, 0.02);
-                vec3 zColoredAo = pow(vec3(zAoSafe), vec3(0.86, 1.12, 1.02)) / zAoSafe;
-                reflectedLight.indirectDiffuse *= mix(vec3(1.0), clamp(zColoredAo, 0.75, 1.22), zFleshMask * (1.0 - zAcidMask) * 0.48);
-              }
-            #endif`,
-          )
-      }
-
-      // Restrained team paint fill + crystalline refraction (legacy opaque `sc2SilRim` blue-white self-emission removed
-      // so grazing rim response comes purely from GGX Fresnel + unified HDR PMREM `BattlefieldIBL` like Firebat/Marine)
-      const emisExtras = []
-      if (applyTeamTint) {
-        emisExtras.push('totalEmissiveRadiance += sc2TeamDye * (0.025 * sc2PaintCover * smoothstep(0.08, 0.30, sc2PanelTone));')
-      }
-      if (evioLayer) {
-        emisExtras.push(
-          `vec3 sc2ReflV = reflect(-normalize(vViewPosition), normal);
-           vec2 sc2EvioUv = clamp(sc2ReflV.xy * vec2(0.5, -0.5) + vec2(0.5), vec2(0.02), vec2(0.98));
-           vec3 sc2EvioCol = texture2D(uSc2EvioMap, sc2EvioUv).rgb;
-           float sc2EvioMask = 1.0;
-           #ifdef USE_SPECULAR_COLORMAP
-             sc2EvioMask = texture2D(specularColorMap, vSpecularColorMapUv).a;
-           #endif
-           totalEmissiveRadiance += sc2EvioCol * (sc2EvioMask * uSc2EvioBright * 0.72);`,
-        )
-      }
-      if (isCrystal) {
-        emisExtras.push(
-          `float sc2CrysFres = pow(1.0 - clamp(abs(dot(normal, normalize(vViewPosition))), 0.0, 1.0), 2.5);
-           totalEmissiveRadiance += vec3(0.18, 0.76, 1.0) * (sc2CrysFres * 0.48);`,
-        )
-      }
-      if (emisExtras.length) {
-        frag = frag.replace(
-          '#include <emissivemap_fragment>',
-          `#include <emissivemap_fragment>\n${emisExtras.join('\n')}`,
-        )
-      }
-
-      if (dissolveState) {
-        const dissolveLogic = isBlendDissolve
-          ? `float sc2DMask = texture2D(uSc2DissolveMap, vSc2DissolveUv).r;
-             float sc2DA = clamp(sc2DMask * uSc2DissolveParams.y + uSc2DissolveParams.x, 0.0, 1.0);
-             if (sc2DA < uSc2DissolveParams.z) discard;
-             diffuseColor.a *= sc2DA;`
-          : `float sc2DMask = texture2D(uSc2DissolveMap, vSc2DissolveUv).r;
-             float sc2DA = sc2DMask * uSc2DissolveParams.y + uSc2DissolveParams.x;
-             if (sc2DA < uSc2DissolveParams.z) discard;`
-        frag = frag.replace('#include <map_fragment>', `#include <map_fragment>\n${dissolveLogic}`)
-      }
-      if (isAdditive) {
-        frag = frag.replace(
-          '#include <opaque_fragment>',
-          'outgoingLight = totalEmissiveRadiance + diffuseColor.rgb * 0.45;\n#include <opaque_fragment>',
-        )
-      }
-      shader.fragmentShader = frag
+      return {baseSample, grain, zTissue, zPulse, zBaseLum, zAcidMask, zFleshWet, zFleshMask, paintCover, panelTone, chip, teamDye}
     }
-    mat.customProgramCacheKey = () =>
-      `sc2-team-pbr8-${isAdditive ? 'add' : 'std'}-${applyTeamTint ? 'tm' : 'nt'}-${isZerg ? 'z' : (isProtoss ? 'p' : 't')}-${isStructure ? 'st' : 'u'}-${isZergWetSac ? 'zs' : 'ns'}-${isCrystal ? 'cr' : 'nc'}-${decalKind || 'nd'}-${evioLayer ? 'ev' : 'noev'}-${uvSnip ? uvSnip.key : 'nodis'}`
+
+    if (dissolveState) {
+      const dMask = texture(dissolveState.tex, vDissolveUv).r
+      const dA = dMask.mul(dissolveState.params.y).add(dissolveState.params.x)
+      chainMaskNode(mat, dA.greaterThanEqual(dissolveState.params.z))
+      if (isBlendDissolve) {
+        mat.opacityNode = materialOpacity.mul(clamp(dA, 0.0, 1.0))
+      }
+    }
+
+    if (applyTeamTint) {
+      const teamCoverNode = smoothstep(0.06, 0.19, clamp(float(1.0).sub(materialColor.a), 0.0, 1.0))
+      setTslMeta(mat, {teamMaskNode: teamCoverNode})
+
+      mat.colorNode = Fn(() => {
+        const {baseSample, grain, zTissue, zAcidMask, zFleshMask, paintCover, panelTone, chip, teamDye} = evalSc2Fields()
+        const paintShade = clamp(float(0.045).add(pow(panelTone.max(1e-5), 0.82).mul(1.10)), 0.045, 1.04)
+        const teamPaint = teamDye.mul(paintShade)
+        let rgb = mix(baseSample.rgb, teamPaint, paintCover)
+        rgb = mix(rgb, vec3(0.445, 0.397, 0.323).mul(float(0.68).add(panelTone.mul(0.48))), chip.mul(0.84))
+
+        if (useZergFleshShader) {
+          const zVeinMod = mix(vec3(0.88, 0.80, 0.84), vec3(1.07, 1.03, 1.04), zTissue)
+          rgb = rgb.mul(mix(vec3(float(0.965).add(grain.mul(0.07))), zVeinMod, zFleshMask.mul(zAcidMask.oneMinus()).mul(0.52)))
+        } else {
+          rgb = rgb.mul(float(0.965).add(grain.mul(0.07)))
+        }
+
+        if (decalNode) {
+          const inDecal = vDecalUv1.x.greaterThan(0.015)
+            .and(vDecalUv1.x.lessThan(0.985))
+            .and(vDecalUv1.y.greaterThan(0.015))
+            .and(vDecalUv1.y.lessThan(0.985))
+          const dec = decalNode.sample(vDecalUv1)
+          const decLum = dot(dec.rgb, vec3(0.3333))
+          const decTint = mix(teamDye.mul(1.12), vec3(0.50, 0.47, 0.41), smoothstep(0.05, 0.28, decLum))
+          rgb = select(inDecal, mix(rgb, decTint, dec.a.mul(0.68).mul(float(1.0).sub(chip.mul(0.7)))), rgb)
+        }
+
+        if (isStructure) {
+          const topW = smoothstep(0.02, 1.10, vLocalPos.y)
+          if (isZerg) {
+            const soilW = float(1.0).sub(smoothstep(0.02, 0.48, vLocalPos.y)).mul(float(0.32).add(zTissue.oneMinus().mul(0.44)))
+            rgb = mix(rgb, vec3(0.052, 0.014, 0.036), soilW.mul(0.48))
+            rgb = rgb.mul(mix(float(0.76), float(1.0), topW))
+          } else {
+            const soilW = float(1.0).sub(smoothstep(0.02, 0.44, vLocalPos.y)).mul(float(0.30).add(grain.oneMinus().mul(0.44)))
+            rgb = mix(rgb, vec3(0.042, 0.031, 0.024), soilW.mul(0.40))
+            rgb = rgb.mul(mix(float(0.74), float(1.0), topW))
+          }
+        }
+        return vec4(rgb, 1.0)
+      })()
+
+      mat.roughnessNode = Fn(() => {
+        const {grain, zTissue, paintCover, chip} = evalSc2Fields()
+        const microR = clamp(materialRoughness.add((useZergFleshShader ? zTissue : grain).sub(0.5).mul(0.055)), 0.14, 0.94)
+        const roughTarget = isZerg
+          ? clamp(microR.mul(0.90), 0.24, 0.44)
+          : (isProtoss ? clamp(microR.mul(0.90), 0.28, 0.44) : clamp(microR.mul(0.94), 0.38, 0.54))
+        return mix(mix(microR, roughTarget, paintCover), float(0.28), chip)
+      })()
+
+      mat.metalnessNode = Fn(() => {
+        const {paintCover, chip} = evalSc2Fields()
+        return mix(mix(materialMetalness, float(teamMetal), paintCover), float(0.84), chip)
+      })()
+    } else if ((isOpaqueBody || isZergWetSac) && !isCrystal) {
+      mat.colorNode = Fn(() => {
+        const {baseSample, grain, zTissue, zAcidMask, zFleshMask} = evalSc2Fields()
+        let rgb = baseSample.rgb
+        if (useZergFleshShader) {
+          const zVeinMod = mix(vec3(0.88, 0.80, 0.84), vec3(1.07, 1.03, 1.04), zTissue)
+          rgb = rgb.mul(mix(vec3(1.0), zVeinMod, zFleshMask.mul(zAcidMask.oneMinus()).mul(0.48)))
+        } else {
+          rgb = rgb.mul(float(0.97).add(grain.mul(0.06)))
+        }
+        if (isStructure && !isZergWetSac) {
+          rgb = rgb.mul(mix(float(0.76), float(1.0), smoothstep(0.02, 1.10, vLocalPos.y)))
+        }
+        return vec4(rgb, baseSample.a)
+      })()
+    }
+
+    if ((isOpaqueBody || isZergWetSac) && !isCrystal) {
+      const computeSurfaceNormal = () => {
+        const sc2Px = max(abs(dFdx(positionView.x)), abs(dFdy(positionView.y)))
+        const sc2Relief = mix(float(1.0), float(0.34), smoothstep(0.18, 0.56, sc2Px))
+        let n = normalize(mix(normalViewGeometry, materialNormal, sc2Relief))
+        if (useZergFleshShader) {
+          const {zTissue, zFleshWet, paintCover} = evalSc2Fields()
+          const posDx = dFdx(positionView)
+          const posDy = dFdy(positionView)
+          const hDx = dFdx(zTissue)
+          const hDy = dFdy(zTissue)
+          const r1 = cross(posDy, n)
+          const r2 = cross(n, posDx)
+          const det = dot(posDx, r1)
+          const absDet = abs(det)
+          const bumpW = zFleshWet
+            .mul(float(1.0).sub(paintCover.mul(0.72)))
+            .mul(mix(float(0.24), float(0.02), smoothstep(0.12, 0.44, sc2Px)))
+          const gradRaw = sign(det).mul(r1.mul(hDx).add(r2.mul(hDy))).div(max(absDet, float(1e-5)))
+          const gradLen = length(gradRaw)
+          const grad = gradRaw.mul(min(float(1.0), float(1.45).div(max(gradLen, float(1e-4)))))
+          const valid = absDet.greaterThan(1e-6).and(bumpW.greaterThan(0.005))
+          n = select(valid, normalize(n.sub(grad.mul(bumpW))), n)
+        }
+        return n
+      }
+      mat.normalNode = Fn(() => computeSurfaceNormal())()
+
+      if (useZergFleshShader && mat.isMeshPhysicalNodeMaterial) {
+        mat.clearcoatNormalNode = Fn(() =>
+          normalize(mix(normalViewGeometry, normalView, isZergWetSac ? 0.90 : 0.86)),
+        )()
+
+        mat.clearcoatNode = Fn(() => {
+          const {zTissue, zAcidMask, zFleshWet} = evalSc2Fields()
+          const frostDamp = float(1.0).sub(
+            BATTLE_WEATHER_UNIFORMS.uBattleSnow.mul(smoothstep(0.45, 0.88, normalWorld.y)).mul(0.75),
+          )
+          const wetPool = clamp(zFleshWet.mul(float(0.76).add(zTissue.mul(0.34))).add(zAcidMask.mul(0.18)), 0.0, 1.0)
+          return clamp(
+            mix(float(0.05), float(isZergWetSac ? 0.96 : 0.94), smoothstep(0.12, 0.84, wetPool)).mul(frostDamp),
+            0.04,
+            0.96,
+          )
+        })()
+
+        mat.clearcoatRoughnessNode = Fn(() => {
+          const {zTissue, zAcidMask, zFleshWet} = evalSc2Fields()
+          const wetPool = clamp(zFleshWet.mul(float(0.76).add(zTissue.mul(0.34))).add(zAcidMask.mul(0.18)), 0.0, 1.0)
+          const coatRough = mix(
+            float(0.44),
+            mix(float(0.165), float(isZergWetSac ? 0.062 : 0.068), smoothstep(0.46, 0.94, wetPool)),
+            smoothstep(0.14, 0.72, zFleshWet),
+          )
+          return clamp(coatRough.sub(zTissue.sub(0.5).mul(0.036)), 0.06, 0.56)
+        })()
+      }
+    }
+
+    if (applyTeamTint || evioLayer || isCrystal) {
+      mat.emissiveNode = Fn(() => {
+        let e = materialEmissive
+        if (applyTeamTint) {
+          const {paintCover, panelTone, teamDye} = evalSc2Fields()
+          e = e.add(teamDye.mul(paintCover.mul(smoothstep(0.08, 0.30, panelTone)).mul(0.025)))
+        }
+        if (evioLayer) {
+          const reflV = reflect(positionViewDirection.negate(), normalView)
+          const evioUv = clamp(reflV.xy.mul(vec2(0.5, -0.5)).add(0.5), vec2(0.02), vec2(0.98))
+          const evioCol = texture(evioLayer.tex, evioUv).rgb
+          const evioMask = specColorMap ? texture(specColorMap, uv()).a : float(1.0)
+          e = e.add(evioCol.mul(evioMask.mul(evioLayer.bright * 0.72)))
+        }
+        if (isCrystal) {
+          const crysFres = pow(float(1.0).sub(clamp(abs(dot(normalView, positionViewDirection)), 0.0, 1.0)), 2.5)
+          e = e.add(vec3(0.18, 0.76, 1.0).mul(crysFres.mul(0.48)))
+        }
+        return e
+      })()
+    }
+
+    if (useZergFleshShader) {
+      const sunWorld = normalize(vec3(0.46, 0.78, 0.42))
+      mat.outputNode = Fn(() => {
+        const base = output
+        const {zPulse, zBaseLum, zAcidMask, zFleshMask} = evalSc2Fields()
+        const ndl = dot(normalWorld, sunWorld)
+        const lit = clamp(ndl, 0.0, 1.0)
+        const wrap = clamp(ndl.add(0.52).div(1.52), 0.0, 1.0)
+        const term = clamp(wrap.sub(lit), 0.0, 1.0).mul(smoothstep(-0.52, -0.02, ndl))
+        const sssCol = mix(vec3(0.46, 0.145, 0.125), vec3(0.38, 0.72, 0.08), zAcidMask)
+        const sssAmp = mix(float(0.14), float(0.36), sqrt(clamp(zBaseLum, 0.015, 1.0))).mul(zFleshMask).mul(zPulse)
+        const sssAdd = sssCol.mul(term.mul(sssAmp).mul(isZergWetSac ? 0.36 : 0.28))
+
+        const rimThin = pow(float(1.0).sub(clamp(dot(normalView, positionViewDirection), 0.0, 1.0)), 2.8)
+        const trans = rimThin.mul(clamp(ndl.mul(0.5).add(0.5), 0.0, 1.0)).mul(zFleshMask).mul(zPulse)
+        const transCol = mix(vec3(0.45, 0.165, 0.110), vec3(0.42, 0.80, 0.10), zAcidMask)
+        const transAdd = transCol.mul(trans.mul(isZergWetSac ? 0.20 : 0.12))
+
+        const col = base.rgb
+          .mul(mix(vec3(1.0), vec3(1.03, 0.94, 0.98), zFleshMask.mul(zAcidMask.oneMinus()).mul(0.24)))
+          .add(sssAdd)
+          .add(transAdd)
+        return vec4(col, base.a)
+      })()
+    } else if (isAdditive) {
+      mat.outputNode = Fn(() => vec4(emissive.add(diffuseColor.rgb.mul(0.45)), diffuseColor.a))()
+    }
   }
   if (isOpaqueBody && !cloaked && !isCrystal) {
     attachBattleWeatherCoat(mat, {

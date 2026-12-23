@@ -1,93 +1,141 @@
 // PLACEHOLDER_SC2. Only the command-room rig has this topology and UV layout.
 import * as T from 'three'
+import {MeshPhysicalNodeMaterial} from 'three/webgpu'
+import {
+  Fn,
+  TBNViewMatrix,
+  attribute,
+  clamp,
+  dot,
+  emissive,
+  float,
+  materialColor,
+  materialEmissive,
+  materialNormal,
+  materialRoughness,
+  mix,
+  normalize,
+  output,
+  smoothstep,
+  sqrt,
+  texture,
+  uv,
+  varying,
+  vec3,
+  vec4,
+} from 'three/tsl'
 import {clone as cloneRig} from 'three/addons/utils/SkeletonUtils.js'
+import {safeCopyMaterial} from '../../models/tsl-node-material.mjs'
 import occlusion from '../../../../assets/placeholder-sc2/lobby/firebat-ao.bin'
 import parts from '../../../../assets/placeholder-sc2/lobby/firebat-parts.json'
 
-// The two original armour sheets carry the paint, exposed edges and lamp masks.
-// Evaluate the calibrated material on their UVs so detail follows the skeleton.
-const surface = `
-  vec3 base = diffuseColor.rgb;
-  float value = dot(base,vec3(.26,.63,.11));
-  float oldSpec = clamp((.82-roughnessFactor)*1.93,0.,1.);
-  vec3 grain = texture2D(microPits,vMapUv*3.2).rgb;
-  vec3 fine = texture2D(microPits,vMapUv*9.57).rgb;
-  float pits = grain.b-.50+.5*(fine.g-.5);
-  float rub = smoothstep(.678,.84,grain.b)*smoothstep(.15,.55,oldSpec);
-  float paint = smoothstep(.01,.084,base.r-base.b);
-  float safety = smoothstep(.12,.31,base.g)*smoothstep(.22,.47,base.r)*smoothstep(.09,.18,base.g-base.b);
-  float rubber = 1.-smoothstep(.002,.043,value);
-  vec3 burnt = mix(base*vec3(1.18,.79,.72),base*vec3(1.58,.58,.43),paint);
-  vec3 parker = mix(base*vec3(.81,1.02,1.32),sqrt(base)*vec3(.58,.64,.73),.4);
-  vec3 shell = mix(parker,burnt,paint)*(1.08+.38*oldSpec-.52*pits)*(1.-.33*rubber);
-  diffuseColor.rgb = mix(shell,vec3(.54,.57,.60),rub*.62);
-  metalnessFactor = mix(mix(.76,.11,paint),.06,rubber);
-  metalnessFactor = mix(metalnessFactor,.88,rub);
-  roughnessFactor = clamp(.49-.15*oldSpec+.13*rubber+.35*pits-.15*rub+.03*paint,.22,.8);
-  totalEmissiveRadiance += vec3(1.,.27,.033)*safety*2.25;
-`
-
-function enamel(base,{envMap,grain}){
-  const m=new T.MeshPhysicalMaterial()
-  T.MeshStandardMaterial.prototype.copy.call(m,base)
-  m.defines={STANDARD:'',PHYSICAL:''}
-  m.envMap=envMap
-  m.envMapIntensity=.68
-  m.clearcoat=.135
-  m.clearcoatRoughness=.34
-  m.ior=1.48
-  m.emissiveIntensity=.52
+function enamel(base, {envMap, grain}) {
+  const m = safeCopyMaterial(new MeshPhysicalNodeMaterial(), base)
+  m.envMap = envMap
+  m.envMapIntensity = 0.68
+  m.clearcoat = 0.135
+  m.clearcoatRoughness = 0.34
+  m.ior = 1.48
+  m.emissiveIntensity = 0.52
   m.normalScale.setScalar(1.08)
-  m.customProgramCacheKey=()=>'command-room-firebat'
-  m.onBeforeCompile=shader=>{
-    shader.uniforms.microPits={value:grain}
-    shader.vertexShader='attribute float bayVisibility; varying float vVisibility;\n'+
-      shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvVisibility=bayVisibility;')
-    shader.fragmentShader='uniform sampler2D microPits; varying float vVisibility;\n'+shader.fragmentShader
-      .replace('#include <metalnessmap_fragment>','#include <metalnessmap_fragment>\n'+surface)
-      .replace('#include <normal_fragment_maps>',`
-        #include <normal_fragment_maps>
-        #ifdef USE_NORMALMAP_TANGENTSPACE
-          vec2 micro=(grain.rg-.5)*.73+(fine.rg-.5);
-          normal=normalize(normal+tbn*vec3(micro*.085,0.));
-        #endif
-      `)
-      .replace('#include <lights_fragment_end>',`
-        #include <lights_fragment_end>
-        float ambient=mix(.22,1.,smoothstep(.04,.94,vVisibility));
-        reflectedLight.indirectDiffuse*=ambient;
-        reflectedLight.indirectSpecular*=ambient;
-        reflectedLight.directDiffuse*=mix(.68,1.,ambient);
-        reflectedLight.directSpecular*=mix(.52,1.,ambient);
-      `)
+
+  const vVis = varying(attribute('bayVisibility', 'float'), 'vBayVisibility')
+
+  const evalSurface = () => {
+    const baseRgb = materialColor.rgb
+    const value = dot(baseRgb, vec3(0.26, 0.63, 0.11))
+    const oldSpec = clamp(float(0.82).sub(materialRoughness).mul(1.93), 0.0, 1.0)
+    const gTex = texture(grain, uv().mul(3.2)).rgb
+    const fTex = texture(grain, uv().mul(9.57)).rgb
+    const pits = gTex.b.sub(0.50).add(fTex.g.sub(0.5).mul(0.5))
+    const rub = smoothstep(0.678, 0.84, gTex.b).mul(smoothstep(0.15, 0.55, oldSpec))
+    const paint = smoothstep(0.01, 0.084, baseRgb.r.sub(baseRgb.b))
+    const safety = smoothstep(0.12, 0.31, baseRgb.g)
+      .mul(smoothstep(0.22, 0.47, baseRgb.r))
+      .mul(smoothstep(0.09, 0.18, baseRgb.g.sub(baseRgb.b)))
+    const rubber = float(1.0).sub(smoothstep(0.002, 0.043, value))
+    return {baseRgb, oldSpec, gTex, fTex, pits, rub, paint, safety, rubber}
   }
+
+  m.colorNode = Fn(() => {
+    const {baseRgb, oldSpec, pits, rub, paint, rubber} = evalSurface()
+    const burnt = mix(baseRgb.mul(vec3(1.18, 0.79, 0.72)), baseRgb.mul(vec3(1.58, 0.58, 0.43)), paint)
+    const parker = mix(baseRgb.mul(vec3(0.81, 1.02, 1.32)), sqrt(baseRgb.max(0.0)).mul(vec3(0.58, 0.64, 0.73)), 0.4)
+    const shell = mix(parker, burnt, paint)
+      .mul(float(1.08).add(oldSpec.mul(0.38)).sub(pits.mul(0.52)))
+      .mul(float(1.0).sub(rubber.mul(0.33)))
+    const col = mix(shell, vec3(0.54, 0.57, 0.60), rub.mul(0.62))
+    return vec4(col, materialColor.a)
+  })()
+
+  m.metalnessNode = Fn(() => {
+    const {rub, paint, rubber} = evalSurface()
+    const met = mix(mix(float(0.76), float(0.11), paint), float(0.06), rubber)
+    return mix(met, float(0.88), rub)
+  })()
+
+  m.roughnessNode = Fn(() => {
+    const {oldSpec, pits, rub, paint, rubber} = evalSurface()
+    return clamp(
+      float(0.49)
+        .sub(oldSpec.mul(0.15))
+        .add(rubber.mul(0.13))
+        .add(pits.mul(0.35))
+        .sub(rub.mul(0.15))
+        .add(paint.mul(0.03)),
+      0.22,
+      0.8,
+    )
+  })()
+
+  m.emissiveNode = Fn(() => {
+    const {safety} = evalSurface()
+    return materialEmissive.add(vec3(1.0, 0.27, 0.033).mul(safety).mul(2.25))
+  })()
+
+  if (m.normalMap) {
+    m.normalNode = Fn(() => {
+      const gTex = texture(grain, uv().mul(3.2)).rgb
+      const fTex = texture(grain, uv().mul(9.57)).rgb
+      const micro = gTex.rg.sub(0.5).mul(0.73).add(fTex.rg.sub(0.5))
+      return normalize(materialNormal.add(TBNViewMatrix.mul(vec3(micro.mul(0.085), 0.0))))
+    })()
+  }
+
+  const ambient = mix(float(0.22), float(1.0), smoothstep(0.04, 0.94, vVis))
+  m.aoNode = ambient
+  m.outputNode = Fn(() => {
+    const lit = output.rgb.sub(emissive).max(0.0)
+    return vec4(lit.mul(mix(float(0.74), float(1.0), ambient)).add(emissive), output.a)
+  })()
+
   return m
 }
 
-export function firebat(asset,mixers,finish){
-  const root=cloneRig(asset.scene)
-  const mixer=new T.AnimationMixer(root)
+export function firebat(asset, mixers, finish) {
+  const root = cloneRig(asset.scene)
+  const mixer = new T.AnimationMixer(root)
   mixers.push(mixer)
-  const action=name=>mixer.clipAction(T.AnimationClip.findByName(asset.animations,name)).play()
-  const idle=action('Stand'),alt=action('Stand_01')
-  const materials=new Map()
-  function coat(mesh){
-    const base=mesh.material
-    const count=mesh.geometry.attributes.position.count
-    const part=parts.find(([name,,n])=>name===base.name&&n===count)
-    if(!part||part[1]+count>occlusion.length)throw Error('火蝠模型与整备舱遮蔽数据不匹配')
-    const ao=occlusion.subarray(part[1],part[1]+count)
-    mesh.geometry.setAttribute('bayVisibility',new T.BufferAttribute(ao,1,true))
-    if(!materials.has(base))materials.set(base,enamel(base,finish))
+  const action = name => mixer.clipAction(T.AnimationClip.findByName(asset.animations, name)).play()
+  const idle = action('Stand'), alt = action('Stand_01')
+  const materials = new Map()
+  function coat(mesh) {
+    const base = mesh.material
+    const count = mesh.geometry.attributes.position.count
+    const part = parts.find(([name, , n]) => name === base.name && n === count)
+    if (!part || part[1] + count > occlusion.length) throw Error('火蝠模型与整备舱遮蔽数据不匹配')
+    const ao = occlusion.subarray(part[1], part[1] + count)
+    mesh.geometry.setAttribute('bayVisibility', new T.BufferAttribute(ao, 1, true))
+    if (!materials.has(base)) materials.set(base, enamel(base, finish))
     return materials.get(base)
   }
-  function pose(t){
-    const f=.5-.5*Math.cos(t*Math.PI/8)
-    idle.time=t%idle.getClip().duration
-    alt.time=t%alt.getClip().duration
-    idle.setEffectiveWeight(1-f)
+  function pose(t) {
+    const f = 0.5 - 0.5 * Math.cos(t * Math.PI / 8)
+    idle.time = t % idle.getClip().duration
+    alt.time = t % alt.getClip().duration
+    idle.setEffectiveWeight(1 - f)
     alt.setEffectiveWeight(f)
     mixer.update(0)
   }
-  return {root,pose,coat}
+  return {root, pose, coat}
 }

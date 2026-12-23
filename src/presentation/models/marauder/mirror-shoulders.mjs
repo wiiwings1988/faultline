@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {uniform} from 'three/tsl'
 import {RENDER_ORDER} from '../../render-order.mjs'
 import {shoulderKit} from './shoulder-kit.mjs'
 import {mercurySurface} from './mercury.mjs'
@@ -25,7 +26,7 @@ export class MirrorShoulders {
   #original
   #parts=[]
   #hits={right:contact(),left:contact()}
-  #seconds={value:0}
+  #seconds=uniform(0)
   #phase
   #cloaked=false
 
@@ -45,7 +46,7 @@ export class MirrorShoulders {
     body.geometry=kit.bodyShell
     const {metal,depth}=mercurySurface(environment,paint,this.#hits,this.#seconds,kit.radius)
     const balls=addSkin(body,kit.mercury,metal,'Marauder.MercuryPair')
-    balls.customDepthMaterial=depth
+    if (depth) balls.customDepthMaterial=depth
     const saddle=new T.MeshStandardMaterial({
       name:'Marauder • restraint',vertexColors:true,metalness:.53,roughness:.44,
       envMap:environment,envMapIntensity:.7,

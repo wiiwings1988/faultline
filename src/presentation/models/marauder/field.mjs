@@ -1,200 +1,236 @@
 import {marauderSlots} from './rig.mjs'
 import * as T from 'three'
+import {MeshStandardNodeMaterial} from 'three/webgpu'
+import {
+  Fn,
+  attribute,
+  clamp,
+  float,
+  normalMap,
+  select,
+  step,
+  texture,
+  uniform,
+  uv,
+  varying,
+  vec2,
+  vec3,
+  vec4,
+  vertexColor,
+} from 'three/tsl'
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import {upgradeHumanEnamelMaps} from '../../sc2/shared-textures.ts'
 import {RENDER_ORDER} from '../../render-order.mjs'
 import {attachMuzzle} from './sockets.mjs'
 import {attachMirrorPlate} from './mirror-plate.mjs'
 import {attachBattleWeatherCoat} from '../weather-coat.mjs'
+import {setTslMeta, suitReliefFactor} from '../tsl-node-material.mjs'
 import {MissileRack} from './pod-rig.mjs'
 import {prepareThorWalk} from './thor-walk.mjs'
 
-const tint=[0x145de0,0xe33921,0x4bbed9].map(c=>new T.Color(c))
+const tint = [0x145de0, 0xe33921, 0x4bbed9].map(c => new T.Color(c))
 
-function castEnamel(textures,team,environment,cloaked){
-  const material=new T.MeshStandardMaterial({
-    ...textures,name:'Marauder 02D • armour',vertexColors:true,metalness:1,roughness:1,
-    normalScale:new T.Vector2(.58,.58),envMap:environment??null,envMapIntensity:.74,
-    transparent:cloaked,depthWrite:!cloaked,opacity:cloaked ? .36 : 1,
+function castEnamel(textures, team, environment, cloaked) {
+  const material = new MeshStandardNodeMaterial({
+    ...textures,
+    name: 'Marauder 02D • armour',
+    vertexColors: false,
+    metalness: 1,
+    roughness: 1,
+    normalScale: new T.Vector2(0.58, 0.58),
+    envMap: environment ?? null,
+    envMapIntensity: 0.74,
+    transparent: cloaked,
+    depthWrite: !cloaked,
+    opacity: cloaked ? 0.36 : 1,
   })
-  material.customProgramCacheKey=()=>'marauder-02d-enamel-v2'
-  material.onBeforeCompile=shader=>{
-    shader.uniforms.suitTeam={value:tint[team]??tint[2]}
-    shader.vertexShader='attribute vec4 suitPanel; varying vec4 suitFinish;\n'+shader.vertexShader.replace(
-      '#include <color_vertex>', `
-        #include <color_vertex>
-        suitFinish = suitPanel;
-        // Discard the DCC preview's baked blue only on team paint.
-        if(suitPanel.z>.5 && suitPanel.z<1.5) vColor.rgb = vec3(1.);
-      `)
-    shader.fragmentShader='uniform vec3 suitTeam; varying vec4 suitFinish;\n'+shader.fragmentShader
-      .replace('#include <map_fragment>',`
-        if(suitFinish.z>.5 && suitFinish.z<1.5){
-          diffuseColor.rgb=suitTeam*suitFinish.w;
-          totalEmissiveRadiance+=suitTeam*(.14*suitFinish.w);
-        }
-        if(suitFinish.z>2.5) totalEmissiveRadiance=.63*vColor.rgb+vec3(.018,.004,.001);
-        else if(suitFinish.z>1.5) totalEmissiveRadiance=vec3(1.35,.43,.022);
-        #include <map_fragment>`)
-      .replace('#include <metalnessmap_fragment>',`
-        #include <metalnessmap_fragment>
-        roughnessFactor=clamp(roughnessFactor*suitFinish.x,.20,.92);
-        metalnessFactor*=suitFinish.y*.75;`)
-      .replace('#include <normal_fragment_maps>',`
-        vec3 grain=texture2D(normalMap,vNormalMapUv).xyz*2.-1.;
-        // Orthographic battlefield: fade the microstructure as a pixel
-        // covers more of the suit. Keep bevels and the mirror normal intact.
-        float suitPixel=max(abs(dFdx(vViewPosition.x)),abs(dFdy(vViewPosition.y)));
-        float relief=mix(1.,.25,smoothstep(.14,.45,suitPixel));
-        normal=normalize(tbn*vec3(grain.xy*normalScale*suitFinish.w*relief,grain.z));`)
+
+  const uTeam = uniform(tint[team] ?? tint[2])
+  const vFinish = varying(attribute('suitPanel', 'vec4'), 'vSuitFinish')
+  const isTeam = vFinish.z.greaterThan(0.5).and(vFinish.z.lessThan(1.5))
+
+  const mapSample = textures.map ? texture(textures.map, uv()).rgb : vec3(1.0)
+  const roughSample = textures.roughnessMap ? texture(textures.roughnessMap, uv()).g : float(1.0)
+  const metalSample = textures.metalnessMap ? texture(textures.metalnessMap, uv()).b : float(1.0)
+
+  material.colorNode = Fn(() => {
+    const vCol = vertexColor().rgb
+    // Discard the DCC preview's baked blue only on team paint.
+    const baseRgb = select(isTeam, uTeam.mul(vFinish.w), vCol)
+    return vec4(baseRgb.mul(mapSample), 1.0)
+  })()
+
+  material.emissiveNode = Fn(() => {
+    const vCol = vertexColor().rgb
+    return select(
+      vFinish.z.greaterThan(2.5),
+      vCol.mul(0.63).add(vec3(0.018, 0.004, 0.001)),
+      select(
+        vFinish.z.greaterThan(1.5),
+        vec3(1.35, 0.43, 0.022),
+        select(isTeam, uTeam.mul(vFinish.w.mul(0.14)), vec3(0.0)),
+      ),
+    )
+  })()
+
+  material.roughnessNode = clamp(roughSample.mul(vFinish.x), 0.20, 0.92)
+  material.metalnessNode = metalSample.mul(vFinish.y).mul(0.75)
+
+  if (textures.normalMap) {
+    material.normalNode = Fn(() => {
+      const relief = suitReliefFactor(0.14, 0.45, 0.25)
+      return normalMap(texture(textures.normalMap, uv()), vec2(0.58, 0.58).mul(vFinish.w).mul(relief))
+    })()
   }
-  return cloaked ? material : attachBattleWeatherCoat(material,{structure:false,snowWeight:.22,wetWeight:1.0})
+
+  setTslMeta(material, {teamMaskNode: step(0.5, vFinish.z).mul(step(vFinish.z, 1.5))})
+  return cloaked ? material : attachBattleWeatherCoat(material, {structure: false, snowWeight: 0.22, wetWeight: 1.0})
 }
 
-function bindKit(source,rig,split){
-  const {geometry,userData}=source
-  const slots=marauderSlots(rig.bones,userData.bindings,split)
-  const ids=geometry.attributes._bind
-  const joints=new Uint16Array(4*ids.count),weights=new Float32Array(4*ids.count)
-  for(let k=0;k<ids.count;k++){
-    const j=4*k,w=ids.getZ(k)
-    joints[j]=slots[ids.getX(k)]
-    joints[j+1]=slots[ids.getY(k)]
-    weights[j]=1-w;weights[j+1]=w
+function bindKit(source, rig, split) {
+  const {geometry, userData} = source
+  const slots = marauderSlots(rig.bones, userData.bindings, split)
+  const ids = geometry.attributes._bind
+  const joints = new Uint16Array(4 * ids.count), weights = new Float32Array(4 * ids.count)
+  for (let k = 0; k < ids.count; k++) {
+    const j = 4 * k, w = ids.getZ(k)
+    joints[j] = slots[ids.getX(k)]
+    joints[j + 1] = slots[ids.getY(k)]
+    weights[j] = 1 - w; weights[j + 1] = w
   }
-  const g=new T.BufferGeometry()
-  g.name=source.name
-  for(const key of ['position','normal','uv','color'])g.setAttribute(key,geometry.attributes[key])
-  g.setAttribute('suitPanel',geometry.attributes._panel)
-  g.setAttribute('skinIndex',new T.BufferAttribute(joints,4))
-  g.setAttribute('skinWeight',new T.BufferAttribute(weights,4))
+  const g = new T.BufferGeometry()
+  g.name = source.name
+  for (const key of ['position', 'normal', 'uv', 'color']) g.setAttribute(key, geometry.attributes[key])
+  g.setAttribute('suitPanel', geometry.attributes._panel)
+  g.setAttribute('skinIndex', new T.BufferAttribute(joints, 4))
+  g.setAttribute('skinWeight', new T.BufferAttribute(weights, 4))
   g.setIndex(geometry.index)
   g.computeBoundingBox()
   g.computeBoundingSphere()
   // The 04A shell is always painted enamel. Its reflective lids belong to
   // the launchers, so the archived shoulder mask never reaches the GPU.
-  if(userData.mechanism)return {ordinary:g}
+  if (userData.mechanism) return {ordinary: g}
   // One shared draw per version, never edit a live neighbour's index range.
   // Only the brass tabs and stowed slivers retract, not the shoulder shell.
-  g.setAttribute('mirrorPanel',geometry.attributes._mirror)
-  const plated=new T.BufferGeometry()
-  plated.name=source.name+'.Mirror'
-  for(const [name,attr] of Object.entries(g.attributes))plated.setAttribute(name,attr)
+  g.setAttribute('mirrorPanel', geometry.attributes._mirror)
+  const plated = new T.BufferGeometry()
+  plated.name = source.name + '.Mirror'
+  for (const [name, attr] of Object.entries(g.attributes)) plated.setAttribute(name, attr)
   plated.setIndex(g.index)
-  plated.setDrawRange(0,userData.platedCount)
-  plated.boundingBox=g.boundingBox
-  plated.boundingSphere=g.boundingSphere
-  return {ordinary:g,plated}
+  plated.setDrawRange(0, userData.platedCount)
+  plated.boundingBox = g.boundingBox
+  plated.boundingSphere = g.boundingSphere
+  return {ordinary: g, plated}
 }
 
-function armourControl(body,ordinary,plated,rack,unitId){
+function armourControl(body, ordinary, plated, rack, unitId) {
   // Old snapshots can still request armour or report an absorption. Keep
   // the existing live/death cleanup path without attaching a plate shader.
-  if(rack)return {equip(){},absorb(){},update(){},dispose(){rack.dispose()}}
-  const finish=attachMirrorPlate(body.material,unitId)
+  if (rack) return {equip() {}, absorb() {}, update() {}, dispose() {rack.dispose()}}
+  const finish = attachMirrorPlate(body.material, unitId)
   return {
-    equip(enabled){
-      body.geometry=enabled?plated:ordinary
+    equip(enabled) {
+      body.geometry = enabled ? plated : ordinary
       finish.equip(enabled)
     },
-    absorb:finish.absorb,update:finish.update,dispose(){},
+    absorb: finish.absorb, update: finish.update, dispose() {},
   }
 }
 
-function asBuffer(bytes){
-  return bytes.byteOffset || bytes.byteLength!==bytes.buffer.byteLength ? bytes.slice().buffer : bytes.buffer
+function asBuffer(bytes) {
+  return bytes.byteOffset || bytes.byteLength !== bytes.buffer.byteLength ? bytes.slice().buffer : bytes.buffer
 }
 
 // PLACEHOLDER_SC2. Share the existing Thor pack. If that unit isn't already
 // loaded, parse only its node transforms and Walk, without loading textures.
-async function loadThorWalk(loader,thorPack,loaded){
-  if(loaded)return prepareThorWalk(await loaded)
-  const bytes=await loader.loadBinary(thorPack)
-  const gltf=await new GLTFLoader().register(parser=>({
-    name:'MarauderMotion',
-    beforeRoot(){
-      for(const n of parser.json.nodes)delete n.mesh
-      parser.json.animations=parser.json.animations.filter(clip=>clip.name==='Walk')
+async function loadThorWalk(loader, thorPack, loaded) {
+  if (loaded) return prepareThorWalk(await loaded)
+  const bytes = await loader.loadBinary(thorPack)
+  const gltf = await new GLTFLoader().register(parser => ({
+    name: 'MarauderMotion',
+    beforeRoot() {
+      for (const n of parser.json.nodes) delete n.mesh
+      parser.json.animations = parser.json.animations.filter(clip => clip.name === 'Walk')
     },
-  })).parseAsync(asBuffer(bytes),'')
+  })).parseAsync(asBuffer(bytes), '')
   return prepareThorWalk(gltf)
 }
 
 export class MarauderField {
-  #bound=new Map()
+  #bound = new Map()
   #source
   #maps
-  static async load(loader,onUpgraded,thorPack,thor,version='02D'){
-    const [motion,{scene}]=await Promise.all([
-      version==='02D'?loadThorWalk(loader,thorPack,thor):null,
-      loader.loadBinary('presentation/sc2/packs/model-marauder-'+version.toLowerCase()+'.js')
-        .then(bytes=>new GLTFLoader().parseAsync(asBuffer(bytes),'')),
+  static async load(loader, onUpgraded, thorPack, thor, version = '02D') {
+    const [motion, {scene}] = await Promise.all([
+      version === '02D' ? loadThorWalk(loader, thorPack, thor) : null,
+      loader.loadBinary('presentation/sc2/packs/model-marauder-' + version.toLowerCase() + '.js')
+        .then(bytes => new GLTFLoader().parseAsync(asBuffer(bytes), '')),
     ])
-    const mesh=scene.getObjectByName('Marauder'+version)
-    const data=mesh?.userData,g=mesh?.geometry
-    const complete=version==='04A'
+    const mesh = scene.getObjectByName('Marauder' + version)
+    const data = mesh?.userData, g = mesh?.geometry
+    const complete = version === '04A'
       ? data?.mechanism?.guide && data.mechanism.pod && data.mechanism.tracks
-      : g?.attributes._mirror?.itemSize===4 && data.platedCount>0 && data.platedCount<g.index?.count
-    if(!complete || data.variant!=='Marauder-'+version || !data.bindings || !g?.index || !g.attributes._bind || !g.attributes._panel)
-      throw Error('Incomplete Marauder field assembly '+version)
-    return new MarauderField(mesh,loader,onUpgraded,motion)
+      : g?.attributes._mirror?.itemSize === 4 && data.platedCount > 0 && data.platedCount < g.index?.count
+    if (!complete || data.variant !== 'Marauder-' + version || !data.bindings || !g?.index || !g.attributes._bind || !g.attributes._panel)
+      throw Error('Incomplete Marauder field assembly ' + version)
+    return new MarauderField(mesh, loader, onUpgraded, motion)
   }
 
-  constructor(source,loader,onUpgraded,motion){
-    this.#source=source
-    this.thorWalk=motion
-    const {map,metalnessMap,roughnessMap,normalMap}=source.material
-    this.#maps={map,metalnessMap,roughnessMap,normalMap}
-    upgradeHumanEnamelMaps(this.#maps,loader,onUpgraded)
+  constructor(source, loader, onUpgraded, motion) {
+    this.#source = source
+    this.thorWalk = motion
+    const {map, metalnessMap, roughnessMap, normalMap: nMap} = source.material
+    this.#maps = {map, metalnessMap, roughnessMap, normalMap: nMap}
+    upgradeHumanEnamelMaps(this.#maps, loader, onUpgraded)
   }
 
   // Work only on the cloned rig. Cache index and weight buffers separately for
   // each original layout, never replace the factory's shared source meshes.
-  mount(root,environment,team,cloaked=false,fallen=false,unitId=0){
+  mount(root, environment, team, cloaked = false, fallen = false, unitId = 0) {
     let body
-    root.traverse(o=>{
-      if(o.isSkinnedMesh&&o.skeleton.getBoneByName('BoneArmR')&&
-        (!body || o.geometry.attributes.position.count>body.geometry.attributes.position.count))body=o
+    root.traverse(o => {
+      if (o.isSkinnedMesh && o.skeleton.getBoneByName('BoneArmR') &&
+        (!body || o.geometry.attributes.position.count > body.geometry.attributes.position.count)) body = o
     })
-    if(!body)throw Error(this.#source.name+' needs a complete armature')
-    const data=this.#source.userData.mechanism
-    const rack=data?new MissileRack(body.skeleton,data):null
-    if(rack){
-      body.bind(rack.rig,body.bindMatrix)
-      body.userData.podProfile=true
+    if (!body) throw Error(this.#source.name + ' needs a complete armature')
+    const data = this.#source.userData.mechanism
+    const rack = data ? new MissileRack(body.skeleton, data) : null
+    if (rack) {
+      body.bind(rack.rig, body.bindMatrix)
+      body.userData.podProfile = true
     }
-    const key=body.geometry
-    if(!this.#bound.has(key)){
-      const split=!!body.skeleton.getBoneByName('tanks')
-      this.#bound.set(key,bindKit(this.#source,body.skeleton,split))
+    const key = body.geometry
+    if (!this.#bound.has(key)) {
+      const split = !!body.skeleton.getBoneByName('tanks')
+      this.#bound.set(key, bindKit(this.#source, body.skeleton, split))
     }
-    const {ordinary,plated}=this.#bound.get(key)
-    body.geometry=ordinary
+    const {ordinary, plated} = this.#bound.get(key)
+    body.geometry = ordinary
     // The previous surface here is the instance's compiled material.
-    for(const m of [body.material].flat())m.dispose()
+    for (const m of [body.material].flat()) m.dispose()
     body.customDepthMaterial?.dispose()
-    body.customDepthMaterial=undefined
-    body.material=castEnamel(this.#maps,team,environment,cloaked)
-    if(rack)body.material.name='Marauder 04A • enamel'
-    body.castShadow=!cloaked
-    body.receiveShadow=true
-    body.renderOrder=cloaked?RENDER_ORDER.MODEL_TRANSPARENT:RENDER_ORDER.OPAQUE_WORLD
-    body.frustumCulled=false
-    const mirror=armourControl(body,ordinary,plated,rack,unitId)
-    const sockets={}
-    if(!fallen)for(const {side,joint,tip} of this.#source.userData.ports)
-      sockets[side]=attachMuzzle(body.skeleton,joint,...tip)
-    return {body,sockets,mirror,rack}
+    body.customDepthMaterial = undefined
+    body.material = castEnamel(this.#maps, team, environment, cloaked)
+    if (rack) body.material.name = 'Marauder 04A • enamel'
+    body.castShadow = !cloaked
+    body.receiveShadow = true
+    body.renderOrder = cloaked ? RENDER_ORDER.MODEL_TRANSPARENT : RENDER_ORDER.OPAQUE_WORLD
+    body.frustumCulled = false
+    const mirror = armourControl(body, ordinary, plated, rack, unitId)
+    const sockets = {}
+    if (!fallen) for (const {side, joint, tip} of this.#source.userData.ports)
+      sockets[side] = attachMuzzle(body.skeleton, joint, ...tip)
+    return {body, sockets, mirror, rack}
   }
 
-  dispose(){
-    for(const {ordinary,plated} of this.#bound.values()){
+  dispose() {
+    for (const {ordinary, plated} of this.#bound.values()) {
       ordinary.dispose()
       plated?.dispose()
     }
     this.#bound.clear()
     this.#source.geometry.dispose()
     this.#source.material.dispose()
-    for(const t of new Set(Object.values(this.#maps)))t?.dispose()
+    for (const t of new Set(Object.values(this.#maps))) t?.dispose()
   }
 }

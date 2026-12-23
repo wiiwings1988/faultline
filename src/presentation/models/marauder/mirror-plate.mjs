@@ -1,209 +1,244 @@
 import {Vector2} from 'three'
+import {
+  Fn,
+  abs,
+  atan,
+  attribute,
+  cameraViewMatrix,
+  clamp,
+  cos,
+  cross,
+  dFdx,
+  dFdy,
+  diffuseColor,
+  dot,
+  exp,
+  float,
+  inverseSqrt,
+  length,
+  max,
+  min,
+  mix,
+  normalGeometry,
+  normalView,
+  normalViewGeometry,
+  normalize,
+  positionGeometry,
+  positionView,
+  positionViewDirection,
+  reflect,
+  select,
+  sign,
+  sin,
+  smoothstep,
+  transformNormalByInverseViewMatrix,
+  uniform,
+  varying,
+  vec2,
+  vec3,
+  vec4,
+} from 'three/tsl'
+import {
+  STAGE_HEMI_UNIFORMS,
+  consumeBaseColor,
+  getBaseEmissive,
+  getBaseMetalness,
+  getBaseNormal,
+  getBaseOutput,
+  getBaseRoughness,
+} from '../tsl-node-material.mjs'
 
-// 02D vertex contract: x = ordinary / convertible / permanent seam (0/1/2),
-// y = wearer's right / no impact / left (-1/0/+1). The last two components
-// are an unfolded shoulder map. Unlike the enamel UVs it spans the bevels.
-const panel = /* glsl */ `
-  vMirrorPanel = mirrorPanel;
-  if (abs(mirrorPanel.y) < .5) {
-    // Secondary panels have no impact patch. Give them broad waves in
-    // bind space so the finish follows the legs through the walk cycle.
-    vMirrorPanel.zw = vec2(position.x+.31*position.z, position.y-.73*position.z)*5.;
-  } else {
-    // The underside joins the front and rear ends of the unfolded map.
-    // Keep the sign for orientation, but fade out its duplicate wave origin.
-    vMirrorPanel.y *= .1+.9*smoothstep(-.7,-.12,normal.y);
-  }
-`
+const plateHorizonTsl = Fn(([ray, px, skyTint, groundTint]) => {
+  const az = atan(ray.x, ray.z.add(0.00001))
+  const fine = float(1.0).sub(smoothstep(0.045, 0.24, px))
+  const ridge = float(0.32)
+    .add(sin(az.mul(3.0).add(0.5)).mul(0.072))
+    .add(sin(az.mul(9.0)).mul(0.034))
+    .add(fine.mul(sin(az.mul(22.0).add(0.7)).mul(0.012).add(sin(az.mul(59.0)).mul(0.007))))
+  const y = ray.y.sub(ridge)
+  const edge = float(0.009).add(px.mul(0.28))
+  const sky = smoothstep(edge.negate(), edge, y)
 
-// Supplement the field's low-resolution probe with an analytic distant sky.
-// Only the reflection ray is in world space. No per-soldier render pass and
-// no sampling of scene colour, terrain, projectiles or actors behind fog.
-const optics = /* glsl */ `
-varying vec4 vMirrorPanel;
-uniform float plateEquipped;
-uniform float plateClock;
-uniform vec2 plateAge;
-uniform vec2 plateSector;
+  const cloud = ray.y.sub(0.70).sub(ray.x.mul(0.10)).add(sin(ray.x.mul(6.0).add(ray.z.mul(2.0))).mul(0.067))
+  const strip = cloud.div(float(0.080).add(px.mul(0.20)))
+  const wisps = cloud.add(0.17).add(sin(ray.z.mul(14.0).add(ray.x)).mul(0.033))
+  const upper = mix(vec3(0.88, 0.94, 1.04), vec3(0.12, 0.19, 0.32), smoothstep(0.0, 0.55, y))
+    .add(vec3(0.78, 0.82, 0.87).mul(exp(strip.mul(strip).negate())))
+    .add(vec3(0.58).mul(fine).mul(exp(wisps.mul(wisps).mul(-650.0))))
+  const lowerBase = mix(vec3(0.002, 0.004, 0.008), vec3(0.075, 0.083, 0.108), smoothstep(0.32, 1.30, y.negate()))
+  const bank = ray.y.add(0.87).add(sin(az.mul(4.0)).mul(0.07))
+  const lower = lowerBase.add(vec3(0.24, 0.24, 0.26).mul(exp(bank.mul(bank).mul(-82.0))))
+  return mix(lower.mul(groundTint), upper.mul(skyTint), sky)
+})
 
-vec3 plateHorizon(vec3 ray, float px, vec3 skyTint, vec3 groundTint) {
-  float az = atan(ray.x,ray.z+.00001);
-  float fine = 1.-smoothstep(.045,.24,px);
-  float ridge = .32+.072*sin(3.*az+.5)+.034*sin(9.*az);
-  ridge += fine*(.012*sin(22.*az+.7)+.007*sin(59.*az));
-  float y = ray.y-ridge;
-  float edge = .009+.28*px;
-  float sky = smoothstep(-edge,edge,y);
-
-  // Bright, low clouds and silver grazing reflections over a black bank.
-  // Band-limit only the small streaks so the dark silhouette survives at 1x.
-  float cloud = ray.y-.70-.10*ray.x+.067*sin(6.*ray.x+2.*ray.z);
-  float strip = cloud/(.080+.20*px);
-  float wisps = cloud+.17+.033*sin(14.*ray.z+ray.x);
-  vec3 upper = mix(vec3(.88,.94,1.04),vec3(.12,.19,.32),smoothstep(.0,.55,y));
-  upper += vec3(.78,.82,.87)*exp(-strip*strip);
-  upper += vec3(.58)*fine*exp(-650.*wisps*wisps);
-  vec3 lower = mix(vec3(.002,.004,.008),vec3(.075,.083,.108),smoothstep(.32,1.30,-y));
-  float bank = ray.y+.87+.07*sin(4.*az);
-  lower += vec3(.24,.24,.26)*exp(-82.*bank*bank);
-  return mix(lower*groundTint,upper*skyTint,sky);
-}
-`
-
-// This hook runs after the shared paint/normal maps. Recover the original
-// surface normal and discard enamel scratches and colour ONLY on mirror metal.
-// Evaluate derivatives before the panel branch, including at material edges.
-const surface = /* glsl */ `
-bool plateActive = vMirrorPanel.x > 1.5 || (plateEquipped > .5 && vMirrorPanel.x > .5);
-vec2 plateUV = vMirrorPanel.zw;
-vec2 plateDx = dFdx(plateUV), plateDy = dFdy(plateUV);
-vec3 plateQx = dFdx(-vViewPosition), plateQy = dFdy(-vViewPosition);
-float platePixel = min(.38,max(length(plateDx),length(plateDy)));
-float plateCrest = 0., plateCore = 0., plateHeat = 0.;
-if (plateActive) {
-  float side = sign(vMirrorPanel.y);
-  bool seam = plateEquipped < .5;
-  diffuseColor.rgb = seam ? vec3(.45,.48,.53) : vec3(.944,.966,.994);
-  totalEmissiveRadiance = vec3(0.);
-  metalnessFactor = 1.;
-  roughnessFactor = seam ? .13 : .067;
-  normal = nonPerturbedNormal;
-
-  // Use the map's cotangent basis. The same expanding wave follows a lip
-  // and an inward or outward fold even when the two shoulders are mirrored.
-  vec3 xAxis = cross(plateQy,normal), yAxis = cross(normal,plateQx);
-  vec3 gradU = xAxis*plateDx.x+yAxis*plateDy.x;
-  vec3 gradV = xAxis*plateDx.y+yAxis*plateDy.y;
-  float invScale = inversesqrt(max(1e-12,max(dot(gradU,gradU),dot(gradV,gradV))));
-  float t = plateClock+1.61*side;
-  vec2 uv = plateUV;
-  vec2 slope = vec2(.041*sin(3.3*uv.x+2.6*uv.y-1.79*t),
-                    .059*cos(4.1*uv.y-1.5*uv.x+1.63*t));
-  // A shallow changing curvature reads across the entire top facet, even at
-  // the smallest tactical sizes. Keep the physical silhouette unchanged.
-  slope += .135*clamp(uv,vec2(-1.),vec2(1.));
-  if (seam) slope *= .55;
-
-  float age = side < 0. ? plateAge.x : plateAge.y;
-  float exposed = smoothstep(.12,.96,abs(vMirrorPanel.y));
-  if (!seam && exposed > 0. && age < 1.) {
-    // Rounded L-infinity distance with an analytic gradient. Corners curve
-    // progressively as the three crests move away from the square contact.
-    vec2 p = abs(uv);
-    float box = max(p.x,p.y);
-    float radius = .028+.16*smoothstep(.04,.70,box);
-    float blend = max(0.,radius-abs(p.x-p.y));
-    float distanceToHit = box+.25*blend*blend/radius;
-    float k = clamp(.5+.5*(p.x-p.y)/radius,0.,1.);
-    vec2 gradient = sign(uv)*vec2(k,1.-k);
-    float reach = .090 + age*(1.84-.46*age);
-    vec3 fronts = vec3(reach)-vec3(0.,.247,.494);
-    float width = max(.036,.50*platePixel);
-    vec3 d = (distanceToHit-fronts)/width;
-    vec3 bands = exp(-d*d)*smoothstep(vec3(.01),vec3(.09),fronts)*vec3(1.,.82,.60);
-    float fade = exposed*(1.-smoothstep(.52,1.,age))*min(1.,.14/width);
-    plateCrest = dot(bands,vec3(1.))*fade;
-    slope += gradient*.63*dot(bands,d)*fade;
-
-    // At normal RTS distance a shoulder spans only a few pixels. Filter
-    // the mouth and ember separately, leaving a black square after ignition.
-    float core = max(.073,.80*platePixel);
-    float aa = max(.006,.43*platePixel);
-    plateCore = exposed*(1.-smoothstep(core-aa,core+aa,box))*(1.-smoothstep(.28,.59,age));
-    slope -= gradient*.21*plateCore;
-    // The snapshot gives a sector, not the shooter's location. A short
-    // taper on the metal ends at the pit. It never continues through it.
-    float sector=side<0. ? plateSector.x : plateSector.y;
-    vec2 entry=normalize(vec2(1.-abs(sector)+.12,sector+.085));
-    vec2 point = (uv-entry*.32*core)/(.49*core);
-    plateHeat = exposed*exp(-dot(point,point))*(1.-smoothstep(.035,.25,age));
-    float along=dot(uv,entry);
-    float crossDistance=dot(uv,vec2(-entry.y,entry.x))/max(.014,.38*platePixel);
-    float streak=exp(-crossDistance*crossDistance)*smoothstep(0.,.06,along)
-      *(1.-smoothstep(.1,.78,along))*(1.-smoothstep(0.,.21,age));
-    plateHeat += .64*exposed*streak;
-  }
-  normal = normalize(normal+(slope.x*gradU+slope.y*gradV)*invScale);
-}
-`
-
-const reflection = /* glsl */ `
-#if defined(RE_IndirectSpecular)
-  if (plateActive) {
-    vec3 ray = inverseTransformDirection(reflect(-geometryViewDir, geometryNormal),viewMatrix);
-    vec3 skyTint=vec3(1.),groundTint=vec3(1.);
-    #if NUM_HEMI_LIGHTS > 0
-      skyTint=clamp(vec3(.52)+.42*hemisphereLights[0].skyColor,vec3(.55),vec3(1.3));
-      groundTint=clamp(vec3(.62)+.42*hemisphereLights[0].groundColor,vec3(.63),vec3(1.2));
-    #endif
-    vec3 horizon = plateHorizon(ray,platePixel,skyTint,groundTint);
-    radiance = .014*radiance+horizon;
-  }
-#endif
-`
-
-// Keep this inside the material, ahead of the casualty pass and tone map.
-// Opacity, fog, shadows, cloak, coverage and burn-through remain stage-owned.
-const contact = /* glsl */ `
-if (plateActive) {
-  outgoingLight += vec3(1.04,1.21,1.45)*plateCrest;
-  outgoingLight = mix(outgoingLight,vec3(.002,.003,.005),plateCore);
-  outgoingLight += vec3(4.4,1.62,.34)*plateHeat;
-}
-`
-
-const recovery=.44
+const recovery = 0.44
 
 /** Attach once per suit instance, after installing its enamel shader. */
-export function attachMirrorPlate(material,unitId=0) {
-  const active={value:0}, clock={value:0}, age={value:new Vector2(1,1)}
-  const sector={value:new Vector2()}
-  const phase=((unitId*.61803398875)%1)*9.7
-  let right=-Infinity,left=-Infinity
-  const enamel=material.onBeforeCompile
-  const key=material.customProgramCacheKey()
-  material.customProgramCacheKey=()=>key+'|mirror-02d-v1'
-  material.onBeforeCompile=function(shader,renderer){
-    enamel.call(this,shader,renderer)
-    shader.uniforms.plateEquipped=active
-    shader.uniforms.plateClock=clock
-    shader.uniforms.plateAge=age
-    shader.uniforms.plateSector=sector
-    shader.vertexShader='attribute vec4 mirrorPanel; varying vec4 vMirrorPanel;\n'+shader.vertexShader
-      .replace('#include <begin_vertex>','#include <begin_vertex>\n'+panel)
-    shader.fragmentShader=optics+shader.fragmentShader
-      .replace('#include <lights_physical_fragment>',surface+'\n#include <lights_physical_fragment>')
-      .replace('#include <lights_fragment_maps>','#include <lights_fragment_maps>\n'+reflection)
-      .replace('#include <opaque_fragment>',contact+'\n#include <opaque_fragment>')
+export function attachMirrorPlate(material, unitId = 0) {
+  const uActive = uniform(0)
+  const uClock = uniform(0)
+  const uAge = uniform(new Vector2(1, 1))
+  const uSector = uniform(new Vector2())
+  const phase = ((unitId * 0.61803398875) % 1) * 9.7
+  let right = -Infinity, left = -Infinity
+
+  // 02D vertex contract: x = ordinary / convertible / permanent seam (0/1/2),
+  // y = wearer's right / no impact / left (-1/0/+1), zw = unfolded shoulder map.
+  const vMirrorPanel = varying(
+    Fn(() => {
+      const mp = attribute('mirrorPanel', 'vec4')
+      const secondary = abs(mp.y).lessThan(0.5)
+      const zw = select(
+        secondary,
+        vec2(positionGeometry.x.add(positionGeometry.z.mul(0.31)), positionGeometry.y.sub(positionGeometry.z.mul(0.73))).mul(5.0),
+        mp.zw,
+      )
+      const yFade = mp.y.mul(float(0.1).add(smoothstep(-0.7, -0.12, normalGeometry.y).mul(0.9)))
+      const my = select(secondary, mp.y, yFade)
+      return vec4(mp.x, my, zw.x, zw.y)
+    })(),
+    'vMirrorPanel',
+  )
+
+  const plateActive = vMirrorPanel.x.greaterThan(1.5).or(uActive.greaterThan(0.5).and(vMirrorPanel.x.greaterThan(0.5)))
+  const isSeam = uActive.lessThan(0.5)
+
+  const baseColor = consumeBaseColor(material)
+  const baseEmissive = getBaseEmissive(material)
+  const baseRough = getBaseRoughness(material)
+  const baseMetal = getBaseMetalness(material)
+  const baseNormal = getBaseNormal(material)
+  const prevOutput = getBaseOutput(material)
+
+  // Evaluate impact ripples and pixel footprint unconditionally for WGSL uniform derivative flow.
+  const evalImpact = () => {
+    const plateUV = vMirrorPanel.zw
+    const plateDx = dFdx(plateUV)
+    const plateDy = dFdy(plateUV)
+    const platePixel = min(float(0.38), max(length(plateDx), length(plateDy)))
+    const side = sign(vMirrorPanel.y)
+    const age = select(side.lessThan(0.0), uAge.x, uAge.y)
+    const exposed = smoothstep(0.12, 0.96, abs(vMirrorPanel.y))
+    const impactOn = isSeam.not().and(exposed.greaterThan(0.0)).and(age.lessThan(1.0))
+
+    const p = abs(plateUV)
+    const box = max(p.x, p.y)
+    const radius = float(0.028).add(smoothstep(0.04, 0.70, box).mul(0.16))
+    const blend = max(float(0.0), radius.sub(abs(p.x.sub(p.y))))
+    const distanceToHit = box.add(blend.mul(blend).mul(0.25).div(radius))
+    const k = clamp(float(0.5).add(p.x.sub(p.y).div(radius).mul(0.5)), 0.0, 1.0)
+    const gradient = sign(plateUV).mul(vec2(k, float(1.0).sub(k)))
+    const reach = float(0.090).add(age.mul(float(1.84).sub(age.mul(0.46))))
+    const fronts = vec3(reach).sub(vec3(0.0, 0.247, 0.494))
+    const width = max(float(0.036), platePixel.mul(0.50))
+    const d = vec3(distanceToHit).sub(fronts).div(width)
+    const bands = exp(d.mul(d).negate()).mul(smoothstep(vec3(0.01), vec3(0.09), fronts)).mul(vec3(1.0, 0.82, 0.60))
+    const fade = exposed.mul(float(1.0).sub(smoothstep(0.52, 1.0, age))).mul(min(float(1.0), float(0.14).div(width)))
+
+    const crest = select(impactOn, dot(bands, vec3(1.0)).mul(fade), float(0.0))
+    const coreR = max(float(0.073), platePixel.mul(0.80))
+    const aa = max(float(0.006), platePixel.mul(0.43))
+    const core = select(
+      impactOn,
+      exposed.mul(float(1.0).sub(smoothstep(coreR.sub(aa), coreR.add(aa), box))).mul(float(1.0).sub(smoothstep(0.28, 0.59, age))),
+      float(0.0),
+    )
+
+    const sector = select(side.lessThan(0.0), uSector.x, uSector.y)
+    const entry = normalize(vec2(float(1.0).sub(abs(sector)).add(0.12), sector.add(0.085)))
+    const point = plateUV.sub(entry.mul(coreR.mul(0.32))).div(coreR.mul(0.49))
+    const heatBase = exposed.mul(exp(dot(point, point).negate())).mul(float(1.0).sub(smoothstep(0.035, 0.25, age)))
+    const along = dot(plateUV, entry)
+    const crossDist = dot(plateUV, vec2(entry.y.negate(), entry.x)).div(max(float(0.014), platePixel.mul(0.38)))
+    const streak = exp(crossDist.mul(crossDist).negate())
+      .mul(smoothstep(0.0, 0.06, along))
+      .mul(float(1.0).sub(smoothstep(0.1, 0.78, along)))
+      .mul(float(1.0).sub(smoothstep(0.0, 0.21, age)))
+    const heat = select(impactOn, heatBase.add(exposed.mul(streak).mul(0.64)), float(0.0))
+
+    const slopeWave = gradient.mul(dot(bands, d).mul(fade).mul(0.63)).sub(gradient.mul(core.mul(0.21)))
+    return {plateUV, plateDx, plateDy, platePixel, side, impactOn, crest, core, heat, slopeWave}
   }
 
+  material.colorNode = Fn(() => {
+    const mirrorCol = select(isSeam, vec3(0.45, 0.48, 0.53), vec3(0.944, 0.966, 0.994))
+    return vec4(select(plateActive, mirrorCol, baseColor.rgb), baseColor.a)
+  })()
+
+  material.emissiveNode = Fn(() => select(plateActive, vec3(0.0), baseEmissive))()
+  material.metalnessNode = Fn(() => select(plateActive, float(1.0), baseMetal))()
+  material.roughnessNode = Fn(() => select(plateActive, select(isSeam, float(0.13), float(0.067)), baseRough))()
+
+  material.normalNode = Fn(() => {
+    const {plateUV, plateDx, plateDy, side, impactOn, slopeWave} = evalImpact()
+    const plateQx = dFdx(positionView.negate())
+    const plateQy = dFdy(positionView.negate())
+    const nGeom = normalViewGeometry
+    const xAxis = cross(plateQy, nGeom)
+    const yAxis = cross(nGeom, plateQx)
+    const gradU = xAxis.mul(plateDx.x).add(yAxis.mul(plateDy.x))
+    const gradV = xAxis.mul(plateDx.y).add(yAxis.mul(plateDy.y))
+    const invScale = inverseSqrt(max(float(1e-12), max(dot(gradU, gradU), dot(gradV, gradV))))
+
+    const t = uClock.add(side.mul(1.61))
+    let slope = vec2(
+      sin(plateUV.x.mul(3.3).add(plateUV.y.mul(2.6)).sub(t.mul(1.79))).mul(0.041),
+      cos(plateUV.y.mul(4.1).sub(plateUV.x.mul(1.5)).add(t.mul(1.63))).mul(0.059),
+    ).add(clamp(plateUV, vec2(-1.0), vec2(1.0)).mul(0.135))
+    slope = select(isSeam, slope.mul(0.55), slope)
+    slope = select(impactOn, slope.add(slopeWave), slope)
+
+    const mirrorN = normalize(nGeom.add(gradU.mul(slope.x).add(gradV.mul(slope.y)).mul(invScale)))
+    return select(plateActive, mirrorN, baseNormal)
+  })()
+
+  material.outputNode = Fn(() => {
+    const base = prevOutput
+    const {platePixel, crest, core, heat} = evalImpact()
+    const ray = transformNormalByInverseViewMatrix(
+      reflect(positionViewDirection.negate(), normalView),
+      cameraViewMatrix,
+    )
+    const skyTint = clamp(vec3(0.52).add(STAGE_HEMI_UNIFORMS.skyColor.mul(0.42)), vec3(0.55), vec3(1.3))
+    const groundTint = clamp(vec3(0.62).add(STAGE_HEMI_UNIFORMS.groundColor.mul(0.42)), vec3(0.63), vec3(1.2))
+    const horizon = plateHorizonTsl(ray, platePixel, skyTint, groundTint)
+    // Analytic distant sky reflection blended with direct specular glints from PBR lighting.
+    let mirrorOut = base.rgb.mul(0.14).add(horizon.mul(diffuseColor.rgb))
+    mirrorOut = mirrorOut.add(vec3(1.04, 1.21, 1.45).mul(crest))
+    mirrorOut = mix(mirrorOut, vec3(0.002, 0.003, 0.005), core)
+    mirrorOut = mirrorOut.add(vec3(4.4, 1.62, 0.34).mul(heat))
+    return vec4(select(plateActive, mirrorOut, base.rgb), base.a)
+  })()
+
   return {
-    equip(enabled){
-      active.value=enabled?1:0
-      if(!enabled){
-        right=left=-Infinity
-        age.value.set(1,1)
+    equip(enabled) {
+      uActive.value = enabled ? 1 : 0
+      if (!enabled) {
+        right = left = -Infinity
+        uAge.value.set(1, 1)
       }
     },
-    absorb(time,side){
-      if(!active.value)return
+    absorb(time, side) {
+      if (!uActive.value) return
       // Use the supplied sector only. Axial shots disturb the older side.
-      const entry=side==='back'?-1:side==='front'?1:0
-      if(side==='left'||(side!=='right'&&left<right)){
-        left=time
-        sector.value.y=entry
-        age.value.y=0
-      }else{
-        right=time
-        sector.value.x=entry
-        age.value.x=0
+      const entry = side === 'back' ? -1 : side === 'front' ? 1 : 0
+      if (side === 'left' || (side !== 'right' && left < right)) {
+        left = time
+        uSector.value.y = entry
+        uAge.value.y = 0
+      } else {
+        right = time
+        uSector.value.x = entry
+        uAge.value.x = 0
       }
     },
-    update(time){
-      clock.value=time+phase
+    update(time) {
+      uClock.value = time + phase
       // Event time can lead the interpolated presentation by one sim tick.
-      age.value.set(Math.min(1,Math.max(0,(time-right)/recovery)),
-                    Math.min(1,Math.max(0,(time-left)/recovery)))
+      uAge.value.set(
+        Math.min(1, Math.max(0, (time - right) / recovery)),
+        Math.min(1, Math.max(0, (time - left) / recovery)),
+      )
     },
   }
 }

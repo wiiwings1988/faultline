@@ -2,6 +2,22 @@
 // Consumes 135 parsed M3 PAR_/RIB_ emitter groups, 120 official CASC DDS->PNG sprite atlases, and 20+ 3D .m3->.glb projectiles.
 // Never uses untextured primitive spheres, cones, cylinders, or icosahedrons for SC2 effects.
 import * as T from 'three'
+import {SpriteNodeMaterial} from 'three/webgpu'
+import {
+  Fn,
+  diffuseColor,
+  float,
+  materialOpacity,
+  materialReference,
+  max,
+  mix,
+  select,
+  smoothstep,
+  texture,
+  uniform,
+  uv,
+  vec4,
+} from 'three/tsl'
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js'
 import {D} from '../../domain/shared.ts'
 import {SC2_SCALE, SC2_TERRAN_STATS, isSc2Kind, isSc2ProtossKind, isSc2ZergKind} from '../../units/sc2-terran.ts'
@@ -129,16 +145,24 @@ function buildAtlasQuadrants(baseTex, cols, rows, texKey = '') {
   return out
 }
 
+const _dummyVfxTex = (() => {
+  const t = new T.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, T.RGBAFormat)
+  t.needsUpdate = true
+  return t
+})()
+
 function createVfxSpriteMaterial(mode = 'normal', initialFrame = null, colorHex = 0xffffff, opacity = 1) {
   const isAdd = mode === 'additive'
   const isFireSmoke = mode === 'firesmoke'
   const isPremult = mode === 'premult'
   const useAssocBlend = isFireSmoke || isPremult
-  const subUv = {value: new T.Vector4(1, 1, 0, 0)}
-  const subUvNext = {value: new T.Vector4(1, 1, 0, 0)}
-  const frameMix = {value: 0}
-  const mat = new T.SpriteMaterial({
-    map: initialFrame ? (initialFrame.tex ?? initialFrame) : null,
+  const subUv = uniform(new T.Vector4(1, 1, 0, 0))
+  const subUvNext = uniform(new T.Vector4(1, 1, 0, 0))
+  const frameMix = uniform(0)
+  const initTex = initialFrame ? (initialFrame.tex ?? initialFrame) : null
+  const texNode = texture(initTex ?? _dummyVfxTex)
+
+  const mat = new SpriteNodeMaterial({
     color: colorHex,
     opacity,
     transparent: true,
@@ -156,66 +180,54 @@ function createVfxSpriteMaterial(mode = 'normal', initialFrame = null, colorHex 
   mat.userData.subUv = subUv
   mat.userData.subUvNext = subUvNext
   mat.userData.frameMix = frameMix
+  mat.userData.texNode = texNode
   mat.userData.vfxMode = mode
   if (initialFrame) {
     subUv.value.set(initialFrame.rx ?? 1, initialFrame.ry ?? 1, initialFrame.ox ?? 0, initialFrame.oy ?? 0)
     subUvNext.value.copy(subUv.value)
   }
-  mat.onBeforeCompile = shader => {
-    shader.uniforms.uSc2SubUv = subUv
-    shader.uniforms.uSc2SubUvNext = subUvNext
-    shader.uniforms.uSc2FrameMix = frameMix
-    shader.vertexShader =
-      'uniform vec4 uSc2SubUv;\nuniform vec4 uSc2SubUvNext;\n#ifdef USE_MAP\nvarying vec2 vMapUvNext;\n#endif\n' +
-      shader.vertexShader.replace(
-        '#include <uv_vertex>',
-        '#include <uv_vertex>\n#ifdef USE_MAP\n  vMapUv = uv * uSc2SubUv.xy + uSc2SubUv.zw;\n  vMapUvNext = uv * uSc2SubUvNext.xy + uSc2SubUvNext.zw;\n#endif',
-      )
-    shader.fragmentShader =
-      'uniform float uSc2FrameMix;\n#ifdef USE_MAP\nvarying vec2 vMapUvNext;\n#endif\n' +
-      shader.fragmentShader.replace(
-        '#include <map_fragment>',
-        `#ifdef USE_MAP
-          vec4 sampledDiffuseColor = texture2D( map, vMapUv );
-          if ( uSc2FrameMix > 0.001 ) {
-            sampledDiffuseColor = mix( sampledDiffuseColor, texture2D( map, vMapUvNext ), uSc2FrameMix );
-          }
-          diffuseColor *= sampledDiffuseColor;
-        #endif`,
-      )
-    if (isFireSmoke) {
-      // Associative premultiplied fire-to-smoke (`diffuse AlphaBlend + emissive Add`):
-      // bright fireball frames emit HDR light without double-alpha dark halos, while dark frames absorb background light as smoke.
-      // Gate near-zero alpha boundary so lossy texture codecs never leak rectangular RGB blocks outside the plume silhouette.
-      shader.fragmentShader = shader.fragmentShader.replace(
-        'outgoingLight = diffuseColor.rgb;',
-        `float sc2EdgeGate = smoothstep(0.0, 0.015, diffuseColor.a);
-         float sc2FirePeak = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)) * sc2EdgeGate;
-         float sc2FireEmis = mix(1.0, 1.85, smoothstep(0.035, 0.26, sc2FirePeak));
-         outgoingLight = diffuseColor.rgb * (opacity * sc2FireEmis * sc2EdgeGate);`,
-      )
-    } else if (isPremult) {
-      // Hardware-exact premultiplied alpha (`One + Dst*(1 - SrcAlpha)`) for HD blood, acid, 3D PBR debris & smoke flipbooks:
-      // prevents double-alpha edge darkening during trilinear mipmap & dual-frame crossfade interpolation.
-      shader.fragmentShader = shader.fragmentShader.replace(
-        'outgoingLight = diffuseColor.rgb;',
-        `float sc2EdgeGate = smoothstep(0.0, 0.015, diffuseColor.a);
-         outgoingLight = diffuseColor.rgb * (opacity * sc2EdgeGate);`,
-      )
-    }
+
+  const baseUv = uv()
+  const uvCur = baseUv.mul(subUv.xy).add(subUv.zw)
+  const uvNext = baseUv.mul(subUvNext.xy).add(subUvNext.zw)
+
+  mat.colorNode = Fn(() => {
+    const s0 = texNode.sample(uvCur)
+    const s1 = texNode.sample(uvNext)
+    const sampled = select(frameMix.greaterThan(0.001), mix(s0, s1, frameMix), s0)
+    const tint = materialReference('color', 'color')
+    return vec4(tint.mul(sampled.rgb), sampled.a)
+  })()
+
+  if (isFireSmoke) {
+    mat.outputNode = Fn(() => {
+      const edgeGate = smoothstep(0.0, 0.015, diffuseColor.a)
+      const firePeak = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)).mul(edgeGate)
+      const fireEmis = mix(float(1.0), float(1.85), smoothstep(0.035, 0.26, firePeak))
+      return vec4(diffuseColor.rgb.mul(materialOpacity).mul(fireEmis).mul(edgeGate), diffuseColor.a)
+    })()
+  } else if (isPremult) {
+    mat.outputNode = Fn(() => {
+      const edgeGate = smoothstep(0.0, 0.015, diffuseColor.a)
+      return vec4(diffuseColor.rgb.mul(materialOpacity).mul(edgeGate), diffuseColor.a)
+    })()
   }
-  mat.customProgramCacheKey = () => `sc2-vfx-sp3-${mode}`
+
   return mat
 }
 
-function applySpriteFrame(mat, frame, nextFrame = null, mix = 0) {
+function applySpriteFrame(mat, frame, nextFrame = null, mixVal = 0) {
   if (!mat || !frame) return
   const tex = frame.tex ?? frame
-  if (mat.map !== tex) mat.map = tex
+  if (mat.userData.texNode) {
+    if (mat.userData.texNode.value !== tex) mat.userData.texNode.value = tex
+  } else if (mat.map !== tex) {
+    mat.map = tex
+  }
   mat.userData.subUv?.value.set(frame.rx ?? 1, frame.ry ?? 1, frame.ox ?? 0, frame.oy ?? 0)
-  if (nextFrame && mix > 0.001) {
+  if (nextFrame && mixVal > 0.001) {
     mat.userData.subUvNext?.value.set(nextFrame.rx ?? 1, nextFrame.ry ?? 1, nextFrame.ox ?? 0, nextFrame.oy ?? 0)
-    if (mat.userData.frameMix) mat.userData.frameMix.value = mix
+    if (mat.userData.frameMix) mat.userData.frameMix.value = mixVal
   } else if (mat.userData.frameMix) {
     mat.userData.frameMix.value = 0
   }
