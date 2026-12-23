@@ -1,133 +1,181 @@
 import * as T from 'three'
+import {
+  Fn,
+  If,
+  cameraViewMatrix,
+  clamp,
+  dot,
+  float,
+  max,
+  mix,
+  normalWorld,
+  normalize,
+  positionWorld,
+  pow,
+  reflect,
+  smoothstep,
+  transformNormalByInverseViewMatrix,
+  uniform,
+  vec2,
+  vec3,
+  vec4,
+} from 'three/tsl'
+import {
+  STAGE_LIGHT_UNIFORMS,
+  asTextureNode,
+  asUniformNode,
+  captureEnvShadowMask,
+  ensureEnvNodeMaterial,
+  getEnvBaseOutput,
+  getEnvBaseRoughness,
+  setEnvMeta,
+} from './tsl-material.mjs'
 
 // Use the integrated prevailing wind for slow motion on the surface. The
 // puddle outlines themselves never move with wind, time, or the camera.
-export function filmUniforms(){return {filmDrift:{value:new T.Vector2()},standingWater:{value:0}}}
+export function filmUniforms() {
+  return {filmDrift: uniform(new T.Vector2()), standingWater: uniform(0)}
+}
 
 // Rain sets an equilibrium, not the visible water level. The first part
 // of the supply wets the bed and can survive a brief break in the rain.
-const heavyRain=.60,downpour=.85,soilCapacity=.18
-function targetLevel(amount){
- if(amount<heavyRain)return 0
- if(amount<downpour)return .14+.50*(amount-heavyRain)/(downpour-heavyRain)
- return .64+.36*(amount-downpour)/(1-downpour)
+const heavyRain = 0.60, downpour = 0.85, soilCapacity = 0.18
+function targetLevel(amount) {
+  if (amount < heavyRain) return 0
+  if (amount < downpour) return 0.14 + 0.50 * (amount - heavyRain) / (downpour - heavyRain)
+  return 0.64 + 0.36 * (amount - downpour) / (1 - downpour)
 }
+
 export class PuddleState {
- constructor(){this.reset()}
- reset(){this.stored=0;this.lastTime=null}
- get level(){return Math.max(0,this.stored-soilCapacity)}
- update(time,{weather,intensity}){
-  if(this.lastTime!==null&&time<this.lastTime)this.reset()
-  const dt=this.lastTime===null?0:time-this.lastTime
-  this.lastTime=time
-  if(weather==='snow'||weather==='sand'){this.stored=0;return 0}
-  if(dt===0)return this.level
-  const rain=weather==='rain'?intensity:0
-  const target=rain>=heavyRain?soilCapacity+targetLevel(rain):0
-  // Integrate only match seconds. Both directions clamp to the current
-  // target, so a slider change or skipped frame cannot overshoot it.
-  if(this.stored<target){
-   const inflow=.02+.16*(rain-heavyRain)+.10*Math.max(0,rain-downpour)
-   this.stored=Math.min(target,this.stored+inflow*dt)
-  }else{
-   const outflow=(1-.4*rain)/30
-   this.stored=Math.max(target,this.stored-outflow*dt)
+  constructor() {this.reset()}
+  reset() {this.stored = 0; this.lastTime = null}
+  get level() {return Math.max(0, this.stored - soilCapacity)}
+  update(time, {weather, intensity}) {
+    if (this.lastTime !== null && time < this.lastTime) this.reset()
+    const dt = this.lastTime === null ? 0 : time - this.lastTime
+    this.lastTime = time
+    if (weather === 'snow' || weather === 'sand') {this.stored = 0; return 0}
+    if (dt === 0) return this.level
+    const rain = weather === 'rain' ? intensity : 0
+    const target = rain >= heavyRain ? soilCapacity + targetLevel(rain) : 0
+    if (this.stored < target) {
+      const inflow = 0.02 + 0.16 * (rain - heavyRain) + 0.10 * Math.max(0, rain - downpour)
+      this.stored = Math.min(target, this.stored + inflow * dt)
+    } else {
+      const outflow = (1 - 0.4 * rain) / 30
+      this.stored = Math.max(target, this.stored - outflow * dt)
+    }
+    return this.level
   }
-  return this.level
- }
-}
-export function setFilmDrift(uniforms,settings,travel){
- const a=settings.windDirection*Math.PI/180
- uniforms.filmDrift.value.set(Math.cos(a)*travel*.065,Math.sin(a)*travel*.065)
 }
 
-// Shared by the terrain, the reflection pass and the rain contact mask.
-// These functions must also compile in the rain vertex shader.
-export const waterFilm=`
-uniform vec2 filmDrift;
-uniform float standingWater;
-vec3 rainCover(vec2 p,float depression,float hard){
- float amount=standingWater;
- float surface=terrainWet*(.23+.77*smoothstep(.31,.54,depression+.014*hard));
- if(amount<.001)return vec3(surface,0.,0.);
- // Connected shallow basins and smaller pockets of standing water use
- // different scales. Keep high ground between them, even at full rain.
- vec2 warp=vec2(wetNoise(p*.016),wetNoise(p.yx*.021+28.))-.5;
- vec2 q=mat2(.91,.415,-.415,.91)*(p+32.*warp);
- float basin=.64*wetNoise(q*vec2(.010,.017))+.36*wetNoise(q*.031+17.);
- float pocket=wetNoise(q*vec2(.047,.062)+warp*.83);
- float hollow=max(.54*depression+.46*basin,.50*depression+.5*pocket-.093);
- float level=hollow+.014*hard-(.618-.12*amount);
- float fill=smoothstep(.015,.87,amount);
- float pool=fill*smoothstep(-.012,.019,level);
- float shore=fill*smoothstep(-.061,-.016,level)*(1.-smoothstep(-.01,.017,level));
- return vec3(surface,pool,shore);
-}
-vec2 waterSlope(vec2 p){
- vec2 warp=vec2(wetNoise(p*.032),wetNoise(p.yx*.026+43.))-.5;
- vec2 path=p+warp*6.-filmDrift;
- float longWave=wetNoise(path*vec2(.054,.218)+vec2(.041,.167)*terrainTime);
- float chop=wetNoise(mat2(.87,.49,-.49,.87)*path*.153-vec2(.22,.067)*terrainTime);
- float grain=wetNoise(p*.42+vec2(.23,-.29)*terrainTime);
- return vec2(.69*chop+.31*grain-.5,.76*longWave+.24*grain-.5)*(.32+.68*terrainWet);
+export function setFilmDrift(uniforms, settings, travel) {
+  const a = settings.windDirection * Math.PI / 180
+  uniforms.filmDrift.value.set(Math.cos(a) * travel * 0.065, Math.sin(a) * travel * 0.065)
 }
 
-// Display-space sky return. Flat pools see a cooler, clearer opening
-// between clouds. Rougher chips pick out smaller, irregular highlights.
-vec3 rainSky(vec2 p,vec3 N,vec3 eye,vec3 key,float shadow,vec2 cover){
- vec2 ripple=waterSlope(p);
- float film=cover.x,pool=cover.y;
- vec3 waterN=normalize(mix(N,vec3(0.,1.,0.),.32*film+.59*pool)
-   +vec3(ripple.x,0.,ripple.y)*(.27-.135*pool));
- vec3 ray=reflect(-eye,waterN);
- float fresnel=pow(1.-clamp(dot(eye,waterN),0.,1.),4.);
- float cloud=wetNoise(p*.0067+ray.xz*2.4+vec2(0.,terrainTime*.019));
- float sky=smoothstep(.14,.93,ray.y);
- vec3 skylight=mix(vec3(.20,.29,.37),vec3(.57,.72,.84),sky*(.52+.48*cloud));
- vec3 opening=normalize(vec3(key.x*.17,.65,-.74));
- float silver=smoothstep(.978,.9997,dot(ray,opening));
- float glint=pow(max(0.,dot(reflect(-eye,N),key)),29.);
- vec3 reflection=skylight*(.11*film+.19*pool+fresnel*.36*film);
- reflection+=vec3(.77,.89,.98)*(silver*(.075*film+.082*pool)*(.36+.64*cloud)+glint*.21*film);
- return reflection*(.36+.64*shadow);
+/** Shared TSL water-film builders (rainCover, waterSlope, rainSky). */
+export function createWaterFilmTsl(uniforms, wetNoiseFn) {
+  const uFilmDrift = asUniformNode(uniforms.filmDrift)
+  const uStandingWater = asUniformNode(uniforms.standingWater)
+  const uTerrainWet = asUniformNode(uniforms.terrainWet)
+  const uTerrainTime = asUniformNode(uniforms.terrainTime)
+
+  const rainCover = Fn(([p, depression, hard]) => {
+    const amount = uStandingWater
+    const surface = uTerrainWet.mul(float(0.23).add(smoothstep(0.31, 0.54, depression.add(hard.mul(0.014))).mul(0.77)))
+    const out = vec3(surface, 0.0, 0.0).toVar()
+    If(amount.greaterThanEqual(0.001), () => {
+      const warp = vec2(wetNoiseFn(p.mul(0.016)), wetNoiseFn(vec2(p.y, p.x).mul(0.021).add(28.0))).sub(0.5)
+      const pw = p.add(warp.mul(32.0))
+      const q = vec2(pw.x.mul(0.91).sub(pw.y.mul(0.415)), pw.x.mul(0.415).add(pw.y.mul(0.91)))
+      const basin = wetNoiseFn(q.mul(vec2(0.010, 0.017))).mul(0.64).add(wetNoiseFn(q.mul(0.031).add(17.0)).mul(0.36))
+      const pocket = wetNoiseFn(q.mul(vec2(0.047, 0.062)).add(warp.mul(0.83)))
+      const hollow = max(depression.mul(0.54).add(basin.mul(0.46)), depression.mul(0.50).add(pocket.mul(0.50)).sub(0.093))
+      const level = hollow.add(hard.mul(0.014)).sub(float(0.618).sub(amount.mul(0.12)))
+      const fill = smoothstep(0.015, 0.87, amount)
+      const pool = fill.mul(smoothstep(-0.012, 0.019, level))
+      const shore = fill.mul(smoothstep(-0.061, -0.016, level)).mul(float(1.0).sub(smoothstep(-0.01, 0.017, level)))
+      out.assign(vec3(surface, pool, shore))
+    })
+    return out
+  })
+
+  const waterSlope = Fn(([p]) => {
+    const warp = vec2(wetNoiseFn(p.mul(0.032)), wetNoiseFn(vec2(p.y, p.x).mul(0.026).add(43.0))).sub(0.5)
+    const path = p.add(warp.mul(6.0)).sub(uFilmDrift)
+    const longWave = wetNoiseFn(path.mul(vec2(0.054, 0.218)).add(vec2(0.041, 0.167).mul(uTerrainTime)))
+    const rotPath = vec2(path.x.mul(0.87).sub(path.y.mul(0.49)), path.x.mul(0.49).add(path.y.mul(0.87)))
+    const chop = wetNoiseFn(rotPath.mul(0.153).sub(vec2(0.22, 0.067).mul(uTerrainTime)))
+    const grain = wetNoiseFn(p.mul(0.42).add(vec2(0.23, -0.29).mul(uTerrainTime)))
+    return vec2(
+      chop.mul(0.69).add(grain.mul(0.31)).sub(0.5),
+      longWave.mul(0.76).add(grain.mul(0.24)).sub(0.5),
+    ).mul(float(0.32).add(uTerrainWet.mul(0.68)))
+  })
+
+  const rainSky = Fn(([p, N, eye, key, shadow, cover]) => {
+    const ripple = waterSlope(p)
+    const film = cover.x
+    const pool = cover.y
+    const waterN = normalize(
+      mix(N, vec3(0.0, 1.0, 0.0), film.mul(0.32).add(pool.mul(0.59)))
+        .add(vec3(ripple.x, 0.0, ripple.y).mul(float(0.27).sub(pool.mul(0.135)))),
+    )
+    const ray = reflect(eye.negate(), waterN)
+    const fresnel = pow(float(1.0).sub(clamp(dot(eye, waterN), 0.0, 1.0)), 4.0)
+    const cloud = wetNoiseFn(p.mul(0.0067).add(ray.xz.mul(2.4)).add(vec2(0.0, uTerrainTime.mul(0.019))))
+    const sky = smoothstep(0.14, 0.93, ray.y)
+    const skylight = mix(vec3(0.20, 0.29, 0.37), vec3(0.57, 0.72, 0.84), sky.mul(float(0.52).add(cloud.mul(0.48))))
+    const opening = normalize(vec3(key.x.mul(0.17), 0.65, -0.74))
+    const silver = smoothstep(0.978, 0.9997, dot(ray, opening))
+    const glint = pow(max(float(0.0), dot(reflect(eye.negate(), N), key)), 29.0)
+    const reflection = skylight
+      .mul(film.mul(0.11).add(pool.mul(0.19)).add(fresnel.mul(film).mul(0.36)))
+      .add(
+        vec3(0.77, 0.89, 0.98).mul(
+          silver.mul(film.mul(0.075).add(pool.mul(0.082))).mul(float(0.36).add(cloud.mul(0.64)))
+            .add(glint.mul(film).mul(0.21)),
+        ),
+      )
+    return reflection.mul(float(0.36).add(shadow.mul(0.64)))
+  })
+
+  return {rainCover, waterSlope, rainSky}
 }
-`
+
+export const waterFilm = ''
 
 // A real metal deck has its own geometry and PBR material. Keep the
 // original seams and markings, and add a patchy glossy top coat when wet.
-export function wetDeck(material,uniforms){
- const previous=material.onBeforeCompile
- const key=material.customProgramCacheKey()
- material.onBeforeCompile=(shader,renderer)=>{
-  previous.call(material,shader,renderer)
-  const {terrainWet,terrainTime,filmDrift,standingWater,noiseMap}=uniforms
-  Object.assign(shader.uniforms,{terrainWet,terrainTime,filmDrift,standingWater,noiseMap})
-  shader.vertexShader=shader.vertexShader
-   .replace('#include <common>','#include <common>\nvarying vec3 plateWorld;')
-   .replace('#include <begin_vertex>','#include <begin_vertex>\nplateWorld=(modelMatrix*vec4(position,1.)).xyz;')
-  shader.fragmentShader=shader.fragmentShader
-   .replace('#include <common>',`#include <common>
-    uniform sampler2D noiseMap;
-    uniform float terrainWet,terrainTime;
-    varying vec3 plateWorld;
-    float wetNoise(vec2 p){return texture2D(noiseMap,p/256.).r;}
-    ${waterFilm}`)
-   .replace('#include <shadowmap_pars_fragment>','#include <shadowmap_pars_fragment>\n#include <shadowmask_pars_fragment>')
-   .replace('#include <metalnessmap_fragment>',`#include <metalnessmap_fragment>
-    float coat=terrainWet*smoothstep(.2,.76,wetNoise(plateWorld.xz*.034)+.18*wetNoise(plateWorld.xz*.24));
-    roughnessFactor=mix(roughnessFactor,.23,coat);`)
-   .replace('#include <opaque_fragment>',`
-    #if NUM_DIR_LIGHTS > 0
-     if(terrainWet>.001){
-      vec3 worldN=inverseTransformDirection(normal,viewMatrix);
-      vec3 eye=inverseTransformDirection(vec3(0.,0.,1.),viewMatrix);
-      vec3 keyDir=inverseTransformDirection(directionalLights[0].direction,viewMatrix);
-      vec3 sheen=rainSky(plateWorld.xz,worldN,eye,keyDir,getShadowMask(),vec2(coat,.32*coat));
-      outgoingLight+=sheen*vec3(.22,.27,.32)*smoothstep(.48,.94,worldN.y);
-     }
-    #endif
-    #include <opaque_fragment>`)
- }
- material.customProgramCacheKey=()=>key+'.raincoat.1'
- return material
+export function wetDeck(material, uniforms) {
+  const mat = ensureEnvNodeMaterial(material)
+  const uTerrainWet = asUniformNode(uniforms.terrainWet)
+  const noiseTex = asTextureNode(uniforms.noiseMap)
+  const wetNoise = p => noiseTex.sample(p.div(256.0)).level(0).r
+  const {rainSky} = createWaterFilmTsl(uniforms, wetNoise)
+
+  const coat = uTerrainWet.mul(
+    smoothstep(0.2, 0.76, wetNoise(positionWorld.xz.mul(0.034)).add(wetNoise(positionWorld.xz.mul(0.24)).mul(0.18))),
+  )
+  setEnvMeta(mat, {wetDeckCoat: coat, wetNoise})
+
+  const baseRough = getEnvBaseRoughness(mat)
+  mat.roughnessNode = mix(baseRough, float(0.23), coat)
+
+  const shadowMask = captureEnvShadowMask(mat)
+  const prevOut = getEnvBaseOutput(mat)
+  mat.outputNode = Fn(() => {
+    const base = prevOut
+    const outCol = base.rgb.toVar()
+    If(uTerrainWet.greaterThan(0.001), () => {
+      const wn = normalWorld
+      const eye = transformNormalByInverseViewMatrix(vec3(0.0, 0.0, 1.0), cameraViewMatrix)
+      const sheen = rainSky(positionWorld.xz, wn, eye, STAGE_LIGHT_UNIFORMS.sunDir, shadowMask, vec2(coat, coat.mul(0.32)))
+      outCol.addAssign(sheen.mul(vec3(0.22, 0.27, 0.32)).mul(smoothstep(0.48, 0.94, wn.y)))
+    })
+    return vec4(outCol, base.a)
+  })()
+
+  return mat
 }

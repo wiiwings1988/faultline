@@ -1,4 +1,6 @@
 import * as T from 'three'
+import {MeshStandardNodeMaterial} from 'three/webgpu'
+import {Fn, materialColor, materialEmissive, texture, uv} from 'three/tsl'
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import {finishTerrainPiece,releaseTerrainPieces,loadTerrainPiece} from './terrain-lab.mjs'
 import {surfaceIds} from './atlas-materials.mjs'
@@ -125,14 +127,12 @@ function surfaceSample(id,textures){
     t.repeat.set(496/3072,-496/3072)
     t.needsUpdate=true
   }
-  const material=new T.MeshStandardMaterial({map:maps.color,normalMap:maps.normal,
+  const material=new MeshStandardNodeMaterial({map:maps.color,normalMap:maps.normal,
     normalScale:new T.Vector2(1,-1),metalness:1,roughness:1,metalnessMap:maps.mask,roughnessMap:maps.mask})
-  material.onBeforeCompile=shader=>{
-    shader.fragmentShader=shader.fragmentShader
-      .replace('#include <roughnessmap_fragment>',T.ShaderChunk.roughnessmap_fragment.replace('texelRoughness.g','texelRoughness.r'))
-      .replace('#include <metalnessmap_fragment>',T.ShaderChunk.metalnessmap_fragment.replace('texelMetalness.b','texelMetalness.g'))
-      .replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\n totalEmissiveRadiance+=diffuseColor.rgb*texture2D(metalnessMap,vMetalnessMapUv).b;')
-  }
+  const maskSample=texture(maps.mask,uv())
+  material.roughnessNode=maskSample.r
+  material.metalnessNode=maskSample.g
+  material.emissiveNode=Fn(()=>materialEmissive.add(materialColor.rgb.mul(maskSample.b)))()
   const plane=new T.Mesh(new T.PlaneGeometry(140,140).rotateX(-Math.PI/2),material)
   plane.name=id
   plane.userData.localSample=true

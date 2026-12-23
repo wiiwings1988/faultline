@@ -1,206 +1,246 @@
+import {
+  Fn,
+  If,
+  abs,
+  cameraViewMatrix,
+  cos,
+  cross,
+  dFdx,
+  dFdy,
+  dot,
+  float,
+  floor,
+  fract,
+  length,
+  max,
+  mix,
+  normalize,
+  pow,
+  sign,
+  sin,
+  smoothstep,
+  transformNormalByInverseViewMatrix,
+  transformNormalByViewMatrix,
+  vec2,
+  vec3,
+  vec4,
+} from 'three/tsl'
 import {terrainLab} from '../../../domain/shared.ts'
 import {isAtlasStyle} from './atlas-biomes.mjs'
 import {AtlasMaterials} from './atlas-materials.mjs'
-import {placeUnderSnow} from './storm/snowdrift.mjs'
+import {buildBasaltMaterial} from './terrain/materials.mjs'
+import {buildCoastalSurfaceMaterial} from './coastal/materials.mjs'
+import {getEnvMeta} from './tsl-material.mjs'
 
-// Extend just the dry substrate of the original ground shaders. The existing
-// shader owns atmospheric light, rain film, snow, tracks and the depth pass.
-// All pattern coordinates below are in world units, independent of the camera.
-const textureTools=`
-vec3 siteRandom(vec2 cell){
-  vec3 h=fract(cell.xyx*vec3(.1031,.1030,.0973));
-  h+=dot(h,h.yxz+33.33);
-  return fract((h.xxy+h.yxx)*h.zyx);
+const siteRandom = Fn(([cell]) => {
+  const h = fract(vec3(cell.x, cell.y, cell.x).mul(vec3(0.1031, 0.1030, 0.0973))).toVar()
+  h.addAssign(dot(h, vec3(h.y, h.x, h.z).add(33.33)))
+  return fract(vec3(h.x, h.x, h.y).add(vec3(h.y, h.x, h.x)).mul(vec3(h.z, h.y, h.x)))
+})
+
+const siteFootprint = p => max(length(dFdx(p)), length(dFdy(p)))
+
+const siteNormal = (n, p, height) => {
+  const dx = dFdx(p)
+  const dy = dFdy(p)
+  const a = cross(dy, n)
+  const b = cross(n, dx)
+  const det = dot(dx, a)
+  const grad = a.mul(dFdx(height)).add(b.mul(dFdy(height))).mul(sign(det)).div(max(abs(det), 0.0001))
+  return normalize(n.sub(grad))
 }
-float siteFootprint(vec2 p){
-  return max(length(dFdx(p)),length(dFdy(p)));
-}
-vec3 siteNormal(vec3 n,vec3 p,float height){
-  vec3 dx=dFdx(p),dy=dFdy(p),a=cross(dy,n),b=cross(n,dx);
-  float det=dot(dx,a);
-  vec3 grad=sign(det)*(a*dFdx(height)+b*dFdy(height))/max(abs(det),.0001);
-  return normalize(n-grad);
-}
-`
 
-// Scatter individual leaves in two independently warped bands. No two leaves
-// in a tuft share a pivot, and the worn portions expose the dark soil.
-const jungle=`
-vec2 forestLeaf(vec2 v,float width,float blur){
-  float edge=abs(v.y+.28*v.x*v.x);
-  float blade=width*max(0.,1.-v.x*v.x);
-  float mask=1.-smoothstep(blade-blur,blade+blur,edge);
-  mask*=1.-smoothstep(.8,1.,abs(v.x));
-  return vec2(mask,mask*(1.-smoothstep(.005,.048+blur,edge)));
-}
-vec2 forestBlade(vec2 p,float blur){
-  vec3 r=siteRandom(floor(p));
-  vec2 v=fract(p)-.5-(r.xy-.5)*.44;
-  vec2 axis=normalize(r.yz-.5+vec2(.0001));
-  v=mat2(axis.x,-axis.y,axis.y,axis.x)*v*(3.43+1.76*r.x);
-  return forestLeaf(v,.17+.19*r.y,blur)*smoothstep(.12,.81,r.z);
-}
-vec4 siteFinish(vec2 p,float traffic){
-  float px=siteFootprint(p);
-  vec2 q=p*vec2(.0046,.0064);
-  float loam=wetNoise(q+vec2(52.1,-18.4));
-  float mulch=wetNoise(p*.027+1.61*loam);
-  float leafBed=wetNoise(p*.098+.81*mulch);
-  float crumb=wetNoise(p*.44);
-  float fines=wetNoise(p*.914);
-  float path=abs(wetNoise(q+.34*mulch+.07*leafBed)-.49);
-  float border=path+.13*(mulch-.5)+.15*(leafBed-.5)+.10*(crumb-.5);
-  float growth=smoothstep(.015,.17,border-.13*traffic);
-  float grain=.154*(crumb-.5)+.10*(fines-.5)+.075*(leafBed-.5);
-  vec3 humus=mix(vec3(.215,.16,.117),vec3(.443,.339,.239),.56*loam+.44*mulch);
-  humus+=grain*.8+vec3(.067,.05,.028)*(1.-smoothstep(.01,.085,path));
-  float gravel=smoothstep(.79,.94,.71*crumb+.29*fines+.12*(leafBed-.5));
-  humus=mix(humus,vec3(.38,.361,.308)+grain,.78*gravel);
-  float density=.39*loam+.34*mulch+.27*leafBed;
-  vec3 moss=mix(vec3(.060,.139,.112),vec3(.195,.340,.201),smoothstep(.15,.87,density));
-  vec2 leaves=vec2(.106,.024);
-  if(px<3.){
-    vec2 warp=vec2(mulch-.5,wetNoise(p*.031+7.1)-.5);
-    vec2 broad=forestBlade(p*.054+.69*warp,px*.121);
-    vec2 fine=forestBlade(mat2(.84,.543,-.543,.84)*p*.101-.82*warp,px*.182);
-    leaves=mix(max(broad,fine*.83),leaves,smoothstep(.72,2.5,px));
-  }
-  moss=moss*(.87+.29*leaves.x+.16*leaves.y)+grain*.55;
-  moss+=vec3(.056,.048,.008)*smoothstep(.68,.85,mulch);
-  return vec4(mix(humus,moss,growth),.26*crumb+.19*gravel+growth*(.32*leaves.x+.09*leaves.y+.42));
-}
-`
+const forestLeaf = Fn(([v, width, blur]) => {
+  const edge = abs(v.y.add(v.x.mul(v.x).mul(0.28)))
+  const blade = width.mul(max(0.0, float(1.0).sub(v.x.mul(v.x))))
+  const mask = float(1.0).sub(smoothstep(blade.sub(blur), blade.add(blur), edge))
+    .mul(float(1.0).sub(smoothstep(0.8, 1.0, abs(v.x))))
+  return vec2(mask, mask.mul(float(1.0).sub(smoothstep(0.005, blur.add(0.048), edge))))
+})
 
-// Ordinary maps use only the wind-shaped substrate. All paving and
-// thresholds are geometry in the industrial section of the dual-site lab.
-const {angle,scale}=terrainLab.road
-const industrial=`
-const vec2 crossLane=vec2(${Math.cos(angle).toFixed(8)},${Math.sin(angle).toFixed(8)});
-vec4 siteFinish(vec2 p,float traffic){
-  vec2 yard=vec2(dot(p,crossLane),dot(p,vec2(-crossLane.y,crossLane.x)));
-  float px=siteFootprint(p);
-  float detail=1.-smoothstep(1.6,4.,px);
-  float grain=wetNoise(yard*.583);
-  float dust=wetNoise(yard*.017);
-  float fine=wetNoise(yard*.192);
-  float grit=.087*(grain-.5)+.057*(fine-.5)+.095*(dust-.5);
+const forestBlade = Fn(([p, blur]) => {
+  const r = siteRandom(floor(p))
+  const v0 = fract(p).sub(0.5).sub(r.xy.sub(0.5).mul(0.44))
+  const axis = normalize(r.yz.sub(0.5).add(0.0001))
+  // GLSL mat2(axis.x, -axis.y, axis.y, axis.x) * v0 -> (axis.x*v0.x + axis.y*v0.y, -axis.y*v0.x + axis.x*v0.y)
+  const v = vec2(axis.x.mul(v0.x).add(axis.y.mul(v0.y)), axis.y.negate().mul(v0.x).add(axis.x.mul(v0.y)))
+    .mul(float(3.43).add(r.x.mul(1.76)))
+  return forestLeaf(v, float(0.17).add(r.y.mul(0.19)), blur).mul(smoothstep(0.12, 0.81, r.z))
+})
 
-  // The two branching ripple frequencies follow the pale material study.
-  vec2 wind=yard/${scale.toFixed(4)};
-  float along=dot(wind,vec2(.581,-.814));
-  float across=dot(wind,vec2(-.814,-.581));
-  float eddy=wetNoise(vec2(along*.085,across*.061));
-  float shelter=wetNoise(vec2(along*.024,across*.054)+15.73);
-  float warp=1.4*sin(.068*wind.x-.059*wind.y)+.9*cos(.117*wind.y+.057*wind.x);
-  float phase=.82*(across+warp+2.1*dust+2.23*eddy+4.4*shelter+.27*fine);
-  float splitPhase=sin(-.165*wind.y-.16*wind.x+2.86*eddy);
-  float ridge=.5+.5*sin(phase+.34*splitPhase);
-  float splitRidge=.5+.5*cos(1.51*phase+2.26*splitPhase+.32*warp+eddy);
-  float windExposure=smoothstep(.26,.73,.65*shelter+.35*dust);
-  float relief=(ridge*ridge*(.14+.84*windExposure)+.48*splitRidge*splitRidge*(1.-windExposure))*detail;
-  vec3 powder=vec3(.355,.407,.481)+grit*.77+.071*relief;
+const {angle: ROAD_ANGLE, scale: ROAD_SCALE} = terrainLab.road
+const CROSS_LANE_X = Math.cos(ROAD_ANGLE)
+const CROSS_LANE_Y = Math.sin(ROAD_ANGLE)
 
-  return vec4(powder,relief*1.04);
-}
-`
-
-// For Storm and Coastal the ground shader composes its own lit colour.
-// Mix before the original frost/track equations. Retain the original rock
-// faces, submerged land and pool reflections rather than shading the water.
-const surveyedFinish=`
-  vec4 finishSample=siteFinish(world.xz,road);
-  float finishWeight=smoothstep(-30.,-13.,world.y)*(1.-slope);
-  vec3 facet=siteNormal(N,world,finishSample.a);
-  float litFacet=max(0.,dot(light,facet));
-  vec3 diffuseSky=mix(vec3(.68,.76,.84),vec3(.65,.77,.9),rainy);
-  vec3 diffuseSun=mix(vec3(1.16,1.06,.89),vec3(.90,.97,1.04),rainy);
-  vec3 finishLit=finishSample.rgb*(diffuseSky*.79+diffuseSun*litFacet*rockLit*(.44+.38*sun));
-  finishLit*=.78+.22*rockLit;
-  finishLit*=1.-.16*rainy-.13*film;
-  finishLit+=vec3(.095,.118,.145)*pow(max(0.,dot(facet,H)),24.)*rockLit*(.24+.76*rainy);
-  colour=mix(colour,finishLit,finishWeight*(.956-.23*film-.61*pool));
-`
-
-// Continue the slate bedding into the host cliff. Give its shadowed
-// faces cool bounce light, with moss confined to the fractured shelves.
-const forestRock=`
-  if(slope>.05){
-    vec2 wallUV=vec2(.79*world.x+.42*world.z,world.y);
-    float fault=wetNoise(world.xz*.028)*25.+wetNoise(wallUV*.062)*7.;
-    vec2 fold=vec2(wallUV.x,wallUV.y+fault+.13*wallUV.x);
-    float fracture=wetNoise(fold*vec2(.032,.112));
-    float vein=wetNoise(fold*vec2(.087,.225));
-    float grain=wetNoise(wallUV*.43);
-    float strataLight=.39+.25*grain+.42*fracture+.30*vein;
-    vec3 bounce=vec3(.081,.09,.094)*strataLight;
-    vec3 ledge=colour*vec3(.90,.88,.76)+bounce*(1.-.73*nl*rockLit)*(1.-.42*rainy);
-    float mossBed=smoothstep(.50,.79,.63*wetNoise(wallUV*.039)+.37*grain)*smoothstep(.1,.68,N.y);
-    ledge=mix(ledge,vec3(.13,.23,.105)*(.67+.36*rockLit+.36*grain),mossBed*.56);
-    colour=mix(colour,ledge,slope*smoothstep(-36.,-20.,world.y));
-  }
-`
-
-// The original training floor uses standard Three.js illumination.
-const flatFinish=`
-  vec4 finishSample=siteFinish(terrainWorld.xz,max(site.r,site.a));
-  vec3 dyed=pow(max(vec3(.004),finishSample.rgb),vec3(2.2));
-  diffuseColor.rgb=mix(diffuseColor.rgb,dyed*(1.-.19*terrainWet),.973-.35*puddle);
-  normal=normalize(mat3(viewMatrix)*siteNormal(inverseTransformDirection(normal,viewMatrix),terrainWorld,finishSample.a));
-`
-
-function themedMaterial(base,style,flat){
-  const copy=base.clone()
-  // Three resets MeshStandardMaterial.defines in copy(), including the
-  // dedicated physical snow bed used only in the bay.
-  copy.defines={...base.defines}
-  const library=textureTools+(style==='tree'?jungle:industrial)
-  copy.onBeforeCompile=(shader,renderer)=>{
-    base.onBeforeCompile(shader,renderer)
-    if(flat){
-      shader.fragmentShader=shader.fragmentShader
-        .replace('#include <shadowmap_pars_fragment>',library+'\n#include <shadowmap_pars_fragment>')
-        .replace('#include <clearcoat_normal_fragment_begin>',flatFinish+'\n#include <clearcoat_normal_fragment_begin>')
-    }else{
-      shader.fragmentShader=placeUnderSnow(shader.fragmentShader
-        .replace('vec3 coastalColour(',library+'\nvec3 coastalColour('),surveyedFinish+(style==='tree'?forestRock:''))
+function createSiteFinish(style, wetNoise) {
+  if (style === 'tree') {
+    return (p, traffic) => {
+      const px = siteFootprint(p)
+      const q = p.mul(vec2(0.0046, 0.0064))
+      const loam = wetNoise(q.add(vec2(52.1, -18.4)))
+      const mulch = wetNoise(p.mul(0.027).add(loam.mul(1.61)))
+      const leafBed = wetNoise(p.mul(0.098).add(mulch.mul(0.81)))
+      const crumb = wetNoise(p.mul(0.44))
+      const fines = wetNoise(p.mul(0.914))
+      const path = abs(wetNoise(q.add(mulch.mul(0.34)).add(leafBed.mul(0.07))).sub(0.49))
+      const border = path.add(mulch.sub(0.5).mul(0.13)).add(leafBed.sub(0.5).mul(0.15)).add(crumb.sub(0.5).mul(0.10))
+      const growth = smoothstep(0.015, 0.17, border.sub(traffic.mul(0.13)))
+      const grain = crumb.sub(0.5).mul(0.154).add(fines.sub(0.5).mul(0.10)).add(leafBed.sub(0.5).mul(0.075))
+      let humus = mix(vec3(0.215, 0.16, 0.117), vec3(0.443, 0.339, 0.239), loam.mul(0.56).add(mulch.mul(0.44)))
+      humus = humus.add(grain.mul(0.8)).add(vec3(0.067, 0.05, 0.028).mul(float(1.0).sub(smoothstep(0.01, 0.085, path))))
+      const gravel = smoothstep(0.79, 0.94, crumb.mul(0.71).add(fines.mul(0.29)).add(leafBed.sub(0.5).mul(0.12)))
+      humus = mix(humus, vec3(0.38, 0.361, 0.308).add(grain), gravel.mul(0.78))
+      const density = loam.mul(0.39).add(mulch.mul(0.34)).add(leafBed.mul(0.27))
+      let moss = mix(vec3(0.060, 0.139, 0.112), vec3(0.195, 0.340, 0.201), smoothstep(0.15, 0.87, density))
+      const leaves = vec2(0.106, 0.024).toVar()
+      If(px.lessThan(3.0), () => {
+        const warp = vec2(mulch.sub(0.5), wetNoise(p.mul(0.031).add(7.1)).sub(0.5))
+        const broad = forestBlade(p.mul(0.054).add(warp.mul(0.69)), px.mul(0.121))
+        // GLSL mat2(.84, .543, -.543, .84) * p -> (.84*p.x - .543*p.y, .543*p.x + .84*p.y)
+        const rotP = vec2(p.x.mul(0.84).sub(p.y.mul(0.543)), p.x.mul(0.543).add(p.y.mul(0.84)))
+        const fine = forestBlade(rotP.mul(0.101).sub(warp.mul(0.82)), px.mul(0.182))
+        leaves.assign(mix(max(broad, fine.mul(0.83)), leaves, smoothstep(0.72, 2.5, px)))
+      })
+      moss = moss.mul(float(0.87).add(leaves.x.mul(0.29)).add(leaves.y.mul(0.16))).add(grain.mul(0.55))
+      moss = moss.add(vec3(0.056, 0.048, 0.008).mul(smoothstep(0.68, 0.85, mulch)))
+      const h = crumb.mul(0.26).add(gravel.mul(0.19)).add(growth.mul(leaves.x.mul(0.32).add(leaves.y.mul(0.09)).add(0.42)))
+      return vec4(mix(humus, moss, growth), h)
     }
   }
-  copy.customProgramCacheKey=()=>base.customProgramCacheKey()+'.site.'+style
-  return copy
+
+  return p => {
+    const crossLane = vec2(CROSS_LANE_X, CROSS_LANE_Y)
+    const yard = vec2(dot(p, crossLane), dot(p, vec2(-CROSS_LANE_Y, CROSS_LANE_X)))
+    const px = siteFootprint(p)
+    const detail = float(1.0).sub(smoothstep(1.6, 4.0, px))
+    const grain = wetNoise(yard.mul(0.583))
+    const dust = wetNoise(yard.mul(0.017))
+    const fine = wetNoise(yard.mul(0.192))
+    const grit = grain.sub(0.5).mul(0.087).add(fine.sub(0.5).mul(0.057)).add(dust.sub(0.5).mul(0.095))
+    const wind = yard.div(ROAD_SCALE)
+    const along = dot(wind, vec2(0.581, -0.814))
+    const across = dot(wind, vec2(-0.814, -0.581))
+    const eddy = wetNoise(vec2(along.mul(0.085), across.mul(0.061)))
+    const shelter = wetNoise(vec2(along.mul(0.024), across.mul(0.054)).add(15.73))
+    const warp = sin(wind.x.mul(0.068).sub(wind.y.mul(0.059))).mul(1.4).add(cos(wind.y.mul(0.117).add(wind.x.mul(0.057))).mul(0.9))
+    const phase = across.add(warp).add(dust.mul(2.1)).add(eddy.mul(2.23)).add(shelter.mul(4.4)).add(fine.mul(0.27)).mul(0.82)
+    const splitPhase = sin(wind.y.mul(-0.165).sub(wind.x.mul(0.16)).add(eddy.mul(2.86)))
+    const ridge = float(0.5).add(sin(phase.add(splitPhase.mul(0.34))).mul(0.5))
+    const splitRidge = float(0.5).add(cos(phase.mul(1.51).add(splitPhase.mul(2.26)).add(warp.mul(0.32)).add(eddy)).mul(0.5))
+    const windExposure = smoothstep(0.26, 0.73, shelter.mul(0.65).add(dust.mul(0.35)))
+    const relief = ridge.mul(ridge).mul(float(0.14).add(windExposure.mul(0.84)))
+      .add(splitRidge.mul(splitRidge).mul(0.48).mul(float(1.0).sub(windExposure)))
+      .mul(detail)
+    const powder = vec3(0.355, 0.407, 0.481).add(grit.mul(0.77)).add(relief.mul(0.071))
+    return vec4(powder, relief.mul(1.04))
+  }
+}
+
+function themedMaterial(base, style, flat) {
+  if (flat) {
+    const cfg = getEnvMeta(base).basaltConfig
+    if (!cfg) return base
+    return buildBasaltMaterial(cfg.uniforms, {
+      ...cfg,
+      customFlatSubstrate: ctx => {
+        const siteFinish = createSiteFinish(style, ctx.wetNoise)
+        const finishSample = Fn(() => {
+          const {wp, site} = ctx.evalBasalt()
+          return siteFinish(wp.xz, max(site.r, site.a))
+        })().toVar('themeFlatSample')
+
+        const colorNode = Fn(() => {
+          const {puddle} = ctx.evalBasalt()
+          const baseCol = ctx.baseColorExpr()
+          const dyed = pow(max(vec3(0.004), finishSample.rgb), vec3(2.2))
+          const rgb = mix(baseCol.rgb, dyed.mul(float(1.0).sub(ctx.terrainWet.mul(0.19))), float(0.973).sub(puddle.mul(0.35)))
+          return vec4(rgb, baseCol.a)
+        })()
+
+        const normalNode = Fn(() => {
+          const {wp} = ctx.evalBasalt()
+          const baseN = ctx.baseNormalExpr()
+          const worldN = transformNormalByInverseViewMatrix(baseN, cameraViewMatrix)
+          const raised = siteNormal(worldN, wp, finishSample.a)
+          return normalize(transformNormalByViewMatrix(raised, cameraViewMatrix))
+        })()
+
+        return {colorNode, normalNode}
+      },
+    })
+  }
+
+  const cfg = getEnvMeta(base).coastalSurfaceConfig
+  if (!cfg) return base
+  return buildCoastalSurfaceMaterial(cfg.uniforms, {
+    ...cfg,
+    substrateHook: ctx => {
+      const {world, N, light, H, nl, rockLit, sun, rainy, film, pool, road, slope, colour, wetNoise} = ctx
+      const siteFinish = createSiteFinish(style, wetNoise)
+      const finishSample = siteFinish(world.xz, road)
+      const finishWeight = smoothstep(-30.0, -13.0, world.y).mul(float(1.0).sub(slope))
+      const facet = siteNormal(N, world, finishSample.a)
+      const litFacet = max(0.0, dot(light, facet))
+      const diffuseSky = mix(vec3(0.68, 0.76, 0.84), vec3(0.65, 0.77, 0.9), rainy)
+      const diffuseSun = mix(vec3(1.16, 1.06, 0.89), vec3(0.90, 0.97, 1.04), rainy)
+      let finishLit = finishSample.rgb.mul(diffuseSky.mul(0.79).add(diffuseSun.mul(litFacet).mul(rockLit).mul(float(0.44).add(sun.mul(0.38)))))
+      finishLit = finishLit.mul(float(0.78).add(rockLit.mul(0.22)))
+      finishLit = finishLit.mul(float(1.0).sub(rainy.mul(0.16)).sub(film.mul(0.13)))
+      finishLit = finishLit.add(vec3(0.095, 0.118, 0.145).mul(pow(max(0.0, dot(facet, H)), 24.0)).mul(rockLit).mul(float(0.24).add(rainy.mul(0.76))))
+      colour.assign(mix(colour, finishLit, finishWeight.mul(float(0.956).sub(film.mul(0.23)).sub(pool.mul(0.61)))))
+
+      if (style === 'tree') {
+        If(slope.greaterThan(0.05), () => {
+          const wallUV = vec2(world.x.mul(0.79).add(world.z.mul(0.42)), world.y)
+          const fault = wetNoise(world.xz.mul(0.028)).mul(25.0).add(wetNoise(wallUV.mul(0.062)).mul(7.0))
+          const fold = vec2(wallUV.x, wallUV.y.add(fault).add(wallUV.x.mul(0.13)))
+          const fracture = wetNoise(fold.mul(vec2(0.032, 0.112)))
+          const vein = wetNoise(fold.mul(vec2(0.087, 0.225)))
+          const grain = wetNoise(wallUV.mul(0.43))
+          const strataLight = float(0.39).add(grain.mul(0.25)).add(fracture.mul(0.42)).add(vein.mul(0.30))
+          const bounce = vec3(0.081, 0.09, 0.094).mul(strataLight)
+          let ledge = colour.mul(vec3(0.90, 0.88, 0.76)).add(bounce.mul(float(1.0).sub(nl.mul(rockLit).mul(0.73))).mul(float(1.0).sub(rainy.mul(0.42))))
+          const mossBed = smoothstep(0.50, 0.79, wetNoise(wallUV.mul(0.039)).mul(0.63).add(grain.mul(0.37))).mul(smoothstep(0.1, 0.68, N.y))
+          ledge = mix(ledge, vec3(0.13, 0.23, 0.105).mul(float(0.67).add(rockLit.mul(0.36)).add(grain.mul(0.36))), mossBed.mul(0.56))
+          colour.assign(mix(colour, ledge, slope.mul(smoothstep(-36.0, -20.0, world.y))))
+        })
+      }
+    },
+  })
 }
 
 export class ThemeMaterials {
-  constructor(surface){
-    this.surface=surface
-    this.flat=!surface.ground&&!surface.materials.surface
-    this.original=surface.ground?.soilMaterial??surface.floor.material
-    this.meshes=[]
-    const root=surface.ground?.root??surface.floor
-    root.traverse(node=>{
-      if(node.isMesh&&node.material===this.original)this.meshes.push(node)
+  constructor(surface) {
+    this.surface = surface
+    this.flat = !surface.ground && !surface.materials.surface
+    this.original = surface.ground?.soilMaterial ?? surface.floor.material
+    this.meshes = []
+    const root = surface.ground?.root ?? surface.floor
+    root.traverse(node => {
+      if (node.isMesh && node.material === this.original) this.meshes.push(node)
     })
-    this.variants=new Map()
+    this.variants = new Map()
   }
-  set(style,textures,source=null){
-    if(isAtlasStyle(style)){
-      this.atlas??=new AtlasMaterials(this.surface,this.meshes,this.original)
-      this.atlas.set(style,textures,source)
+  set(style, textures, source = null) {
+    if (isAtlasStyle(style)) {
+      this.atlas ??= new AtlasMaterials(this.surface, this.meshes, this.original)
+      this.atlas.set(style, textures, source)
       return
     }
     this.atlas?.bind(false)
-    let material=this.original
-    if(style==='tree'||style==='road'){
-      if(!this.variants.has(style))this.variants.set(style,themedMaterial(this.original,style,this.flat))
-      material=this.variants.get(style)
+    let material = this.original
+    if (style === 'tree' || style === 'road') {
+      if (!this.variants.has(style)) this.variants.set(style, themedMaterial(this.original, style, this.flat))
+      material = this.variants.get(style)
     }
-    for(const mesh of this.meshes)mesh.material=material
+    for (const mesh of this.meshes) mesh.material = material
   }
-  dispose(){
+  dispose() {
     this.set(null)
     this.atlas?.dispose()
     // Textures, shadow depth and wind uniforms still belong to the base map.
-    for(const material of this.variants.values())material.dispose()
+    for (const material of this.variants.values()) material.dispose()
     this.variants.clear()
-    this.meshes.length=0
+    this.meshes.length = 0
   }
 }

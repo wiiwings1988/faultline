@@ -137,7 +137,8 @@ function block(root,data,X,Z,soil,water,depthMaterial){
   const terrace=geometry(positions,normals,land)
   terrace.setAttribute('driftRoom',new T.BufferAttribute(room,1,true))
   terrace.boundingSphere.radius+=30
-  section(root,terrace,soil,'storm.terrace',true).customDepthMaterial=depthMaterial
+  const terraceMesh=section(root,terrace,soil,'storm.terrace',true)
+  if(depthMaterial)terraceMesh.customDepthMaterial=depthMaterial
  }
  if(!channel.length)return
  const surface=new Float32Array(count*3),up=new Float32Array(count*3)
@@ -234,7 +235,8 @@ function buildOuterBorderApron(root,data,size,soil,water,depthMaterial){
    const skirt=geometry(positions,normals,land)
    skirt.setAttribute('driftRoom',new T.BufferAttribute(room,1,true))
    skirt.boundingSphere.radius+=30
-   section(root,skirt,soil,'storm.apron.'+tag,true).customDepthMaterial=depthMaterial
+   const apronMesh=section(root,skirt,soil,'storm.apron.'+tag,true)
+   if(depthMaterial)apronMesh.customDepthMaterial=depthMaterial
   }
   if(channel.length){
    const surface=new Float32Array(count*3),up=new Float32Array(count*3),flow=new Float32Array(count*4)
@@ -303,7 +305,7 @@ export class StormGround {
   this.uniforms.terrainTime.value=time
   this.uniforms.terrainWet.value=settings.weather==='rain'?intensity:0
   this.uniforms.stormPackDepth.value=depth
-  this.uniforms.stormPerennial.value=!!settings.snowBed
+  this.uniforms.stormPerennial.value=settings.snowBed?1:0
   this.uniforms.coastalSnow.value=smooth(0,.58,depth)
   const angle=(settings.windDirection??-18)*Math.PI/180
   this.uniforms.stormPrevailing.value.set(Math.cos(angle),Math.sin(angle),smooth(0,2,settings.windStrength??.75))
@@ -323,6 +325,6 @@ export class StormGround {
   this.shoreMask.dispose()
   this.rockMaterial.dispose()
   this.soilMaterial.dispose()
-  this.depthMaterial.dispose()
+  this.depthMaterial?.dispose()
  }
 }

@@ -1,4 +1,26 @@
 import * as T from 'three'
+import {MeshStandardNodeMaterial} from 'three/webgpu'
+import {
+  Fn,
+  abs,
+  clamp,
+  float,
+  floor,
+  fwidth,
+  max,
+  min,
+  mix,
+  mod,
+  smoothstep,
+  step,
+  texture,
+  uniform,
+  uv,
+  vec2,
+  vec3,
+  vec4,
+  vertexColor,
+} from 'three/tsl'
 import {W,H,rocks,coastalWalkable,mapLayout,mapSize,stormRegion,hasRelief} from '../../domain/shared.ts'
 
 // The printed coordinate sheet, boundary walls and barriers share world units.
@@ -93,43 +115,43 @@ function surveyMaterial(width,height,pad=0) {
     g.fillText(i*major+' / '+j*major,i*112+4,j*24+18)
   const atlas=new T.CanvasTexture(g.canvas)
   atlas.anisotropy=4
-  const material=new T.MeshStandardMaterial({map:atlas,vertexColors:true,roughness:.84,envMapIntensity:.22})
-  material.onBeforeCompile=shader=>{
-    shader.uniforms.surveySize={value:new T.Vector2(width,height)}
-    shader.uniforms.surveySpan={value:new T.Vector2(width+2*pad,height+2*pad)}
-    shader.uniforms.surveyPad={value:pad}
-    shader.fragmentShader=shader.fragmentShader
-      .replace('#include <common>',`#include <common>
-        uniform vec2 surveySize;
-        uniform vec2 surveySpan;
-        uniform float surveyPad;
-        float surveyLine(vec2 d,vec2 pixel,float halfWidth) {
-          vec2 lines=1.-smoothstep(vec2(halfWidth)-.5*pixel,vec2(halfWidth)+.5*pixel,d);
-          return max(lines.x,lines.y);
-        }`)
-      .replace('#include <map_fragment>','')
-      .replace('#include <color_fragment>',`#include <color_fragment>
-        vec2 coords=vec2(vMapUv.x,1.-vMapUv.y)*surveySpan-vec2(surveyPad);
-        vec2 pixel=max(fwidth(coords),vec2(.01));
-        float spacing=max(pixel.x,pixel.y);
-        vec2 block=mod(coords,256.);
-        vec2 dMajor=min(block,256.-block);
-        vec2 dMinor=abs(mod(coords+32.,64.)-32.);
-        vec2 tick=abs(mod(coords+8.,16.)-8.);
-        float details=1.-smoothstep(1.2,3.3,spacing);
-        float inBounds=step(0.,coords.x)*step(coords.x,surveySize.x)*step(0.,coords.y)*step(coords.y,surveySize.y);
-        float minor=surveyLine(dMinor,pixel,.58)*(1.-smoothstep(3.,12.,spacing));
-        float axis=surveyLine(abs(coords-.5*surveySize),pixel,2.)*inBounds;
-        float ruler=max(surveyLine(vec2(tick.x,999.),pixel,.56)*step(dMajor.y,4.),
-                        surveyLine(vec2(tick.y,999.),pixel,.56)*step(dMajor.x,4.))*inBounds;
-        vec2 label=(block-vec2(5.,4.))/vec2(96.,22.);
-        vec2 uv=(floor(clamp(coords,vec2(0.),surveySize-vec2(1.))/256.)+clamp(label,vec2(.01),vec2(.99)))/ceil(surveySize/256.);
-        float textInk=texture2D(map,vec2(uv.x,1.-uv.y)).a*details*inBounds;
-        diffuseColor.rgb*=1.-.16*minor;
-        diffuseColor.rgb*=1.-.36*surveyLine(dMajor,pixel,1.);
-        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.025,.052,.065),.78*max(ruler*details,textInk));
-        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.42,.055,.026),axis);`)
+  const material=new MeshStandardNodeMaterial({map:atlas,vertexColors:false,roughness:.84,envMapIntensity:.22})
+  const uSurveySize=uniform(new T.Vector2(width,height))
+  const uSurveySpan=uniform(new T.Vector2(width+2*pad,height+2*pad))
+  const uSurveyPad=uniform(pad)
+  const invGridCols=vec2(1/columns,1/rows)
+  const surveyLine=(d,pixel,halfWidth)=>{
+    const lines=float(1.0).sub(smoothstep(vec2(halfWidth).sub(pixel.mul(0.5)),vec2(halfWidth).add(pixel.mul(0.5)),d))
+    return max(lines.x,lines.y)
   }
+  material.colorNode=Fn(()=>{
+    const mapUv=uv()
+    const coords=vec2(mapUv.x,float(1.0).sub(mapUv.y)).mul(uSurveySpan).sub(vec2(uSurveyPad))
+    const pixel=max(fwidth(coords),vec2(0.01))
+    const spacing=max(pixel.x,pixel.y)
+    const block=mod(coords,float(256.0))
+    const dMajor=min(block,vec2(256.0).sub(block))
+    const dMinor=abs(mod(coords.add(32.0),float(64.0)).sub(32.0))
+    const tick=abs(mod(coords.add(8.0),float(16.0)).sub(8.0))
+    const details=float(1.0).sub(smoothstep(1.2,3.3,spacing))
+    const inBounds=step(0.0,coords.x).mul(step(coords.x,uSurveySize.x)).mul(step(0.0,coords.y)).mul(step(coords.y,uSurveySize.y))
+    const minor=surveyLine(dMinor,pixel,0.58).mul(float(1.0).sub(smoothstep(3.0,12.0,spacing)))
+    const axis=surveyLine(abs(coords.sub(uSurveySize.mul(0.5))),pixel,2.0).mul(inBounds)
+    const ruler=max(
+      surveyLine(vec2(tick.x,999.0),pixel,0.56).mul(step(dMajor.y,4.0)),
+      surveyLine(vec2(tick.y,999.0),pixel,0.56).mul(step(dMajor.x,4.0)),
+    ).mul(inBounds)
+    const label=block.sub(vec2(5.0,4.0)).div(vec2(96.0,22.0))
+    const cellCoord=floor(clamp(coords,vec2(0.0),uSurveySize.sub(1.0)).div(256.0))
+    const atlasUv=cellCoord.add(clamp(label,vec2(0.01),vec2(0.99))).mul(invGridCols)
+    const textInk=texture(atlas,vec2(atlasUv.x,float(1.0).sub(atlasUv.y))).a.mul(details).mul(inBounds)
+    let rgb=vertexColor().rgb
+    rgb=rgb.mul(float(1.0).sub(minor.mul(0.16)))
+    rgb=rgb.mul(float(1.0).sub(surveyLine(dMajor,pixel,1.0).mul(0.36)))
+    rgb=mix(rgb,vec3(0.025,0.052,0.065),max(ruler.mul(details),textInk).mul(0.78))
+    rgb=mix(rgb,vec3(0.42,0.055,0.026),axis)
+    return vec4(rgb,1.0)
+  })()
   return material
 }
 

@@ -1,5 +1,6 @@
 import * as T from 'three'
 import {
+  LineBasicNodeMaterial,
   MeshBasicNodeMaterial,
   MeshLambertNodeMaterial,
   MeshPhongNodeMaterial,
@@ -107,6 +108,8 @@ export function ensureNodeMaterial(mat, targetType = null) {
     dst = new MeshPhongNodeMaterial()
   } else if (mat.isSpriteMaterial) {
     dst = new SpriteNodeMaterial()
+  } else if (mat.isLineBasicMaterial) {
+    dst = new LineBasicNodeMaterial()
   } else {
     return mat
   }

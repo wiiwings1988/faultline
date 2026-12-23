@@ -1,288 +1,416 @@
-import {DataTexture,RedFormat,UnsignedByteType,NearestFilter} from 'three'
+import {DataTexture, RedFormat, UnsignedByteType, NearestFilter} from 'three'
+import {
+  If,
+  abs,
+  clamp,
+  dFdx,
+  dFdy,
+  float,
+  floor,
+  fract,
+  int,
+  ivec2,
+  max,
+  min,
+  mix,
+  select,
+  sin,
+  smoothstep,
+  vec2,
+  vec3,
+} from 'three/tsl'
 
 // The source map's row 0 lies at Z=0. One terrain tile spans four surveyed
 // movement cells per axis. Keep indices discrete, never filter ID numbers.
-const empty=255
-const excluded=new Set(['G06-01','G06-02','G07-01','G09-01','G10-01','G11-01','G11-02','G13-01'])
-const blocked=new Set(['G03-01','G03-02','G08-01','G14-01','G15-01','G24-01'])
-const water=new Set(['G03-01','G03-02','G24-01'])
+const empty = 255
+const excluded = new Set(['G06-01', 'G06-02', 'G07-01', 'G09-01', 'G10-01', 'G11-01', 'G11-02', 'G13-01'])
+const blocked = new Set(['G03-01', 'G03-02', 'G08-01', 'G14-01', 'G15-01', 'G24-01'])
+const water = new Set(['G03-01', 'G03-02', 'G24-01'])
 
 // Distances to the eight adjoining *faces* at each small cell centre. A
 // diagonal neighbour meeting at one corner has less sway than a whole edge.
-const neighbours=[]
-for(let j=-1;j<=1;j++)for(let i=-1;i<=1;i++){
-  if(!i&&!j)continue
-  const weight=[]
-  for(let z=0;z<4;z++)for(let x=0;x<4;x++){
-    const dx=Math.max(0,Math.abs((x-1.5)*.25-i)-.5)
-    const dz=Math.max(0,Math.abs((z-1.5)*.25-j)-.5)
-    weight.push((i&&j ? .62 : 1)/(.026+dx*dx+dz*dz))
+const neighbours = []
+for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+  if (!i && !j) continue
+  const weight = []
+  for (let z = 0; z < 4; z++) for (let x = 0; x < 4; x++) {
+    const dx = Math.max(0, Math.abs((x - 1.5) * 0.25 - i) - 0.5)
+    const dz = Math.max(0, Math.abs((z - 1.5) * 0.25 - j) - 0.5)
+    weight.push((i && j ? 0.62 : 1) / (0.026 + dx * dx + dz * dz))
   }
-  neighbours.push({i,j,weight})
+  neighbours.push({i, j, weight})
 }
 
-export function sourceCells(source,ids){
-  if(source.sampled)return source.sampled
-  const {width,height,slots,secondary,walk}=source
-  const n=width*height
-  if(!Number.isInteger(width)||!Number.isInteger(height)||width<1||height<1||width>256||height>256||
-     !(slots instanceof Uint8Array)||slots.length!==n||(secondary&&secondary.length!==n)||
-     (walk&&walk.length!==16*n)||(source.water&&source.water.length!==16*n)){
+export function sourceCells(source, ids) {
+  if (source.sampled) return source.sampled
+  const {width, height, slots, secondary, walk} = source
+  const n = width * height
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || width > 256 || height > 256 ||
+     !(slots instanceof Uint8Array) || slots.length !== n || (secondary && secondary.length !== n) ||
+     (walk && walk.length !== 16 * n) || (source.water && source.water.length !== 16 * n)) {
     throw Error('原图地表与地图网格尺寸不匹配。')
   }
-  const safe=id=>id<ids.length&&!excluded.has(ids[id])?id:empty
-  const pixels=new Uint8Array(n*16),balance=new Float32Array(16)
-  const stride=width*4
-  for(let z=0;z<height;z++)for(let x=0;x<width;x++){
-    const i=z*width+x,a=safe(slots[i]),b=safe(secondary?.[i])
-    const split=a!==b&&b!==empty
-    const mask=split?source.masks?.[i]??0:0
-    const aWet=blocked.has(ids[a]),bWet=blocked.has(ids[b])
-    if(split){
+  const safe = id => id < ids.length && !excluded.has(ids[id]) ? id : empty
+  const pixels = new Uint8Array(n * 16), balance = new Float32Array(16)
+  const stride = width * 4
+  for (let z = 0; z < height; z++) for (let x = 0; x < width; x++) {
+    const i = z * width + x, a = safe(slots[i]), b = safe(secondary?.[i])
+    const split = a !== b && b !== empty
+    const mask = split ? source.masks?.[i] ?? 0 : 0
+    const aWet = blocked.has(ids[a]), bWet = blocked.has(ids[b])
+    if (split) {
       balance.fill(0)
-      for(const edge of neighbours){
-        const u=x+edge.i,v=z+edge.j
-        if(u<0||u>=width||v<0||v>=height)continue
-        const j=v*width+u,other=safe(slots[j])
-        if(other!==a&&other!==b)continue
+      for (const edge of neighbours) {
+        const u = x + edge.i, v = z + edge.j
+        if (u < 0 || u >= width || v < 0 || v >= height) continue
+        const j = v * width + u, other = safe(slots[j])
+        if (other !== a && other !== b) continue
         // A neighbouring transition is weaker evidence than solid ground.
-        const sign=(other===b?1:-1)*(secondary[j]===empty?1:.38)
-        for(let k=0;k<16;k++)balance[k]+=sign*edge.weight[k]
+        const sign = (other === b ? 1 : -1) * (secondary[j] === empty ? 1 : 0.38)
+        for (let k = 0; k < 16; k++) balance[k] += sign * edge.weight[k]
       }
     }
-    for(let k=0;k<16;k++){
-      const q=(z*4+(k>>2))*stride+x*4+(k&3)
+    for (let k = 0; k < 16; k++) {
+      const q = (z * 4 + (k >> 2)) * stride + x * 4 + (k & 3)
       // Reuse the exact side wherever the original subcell belongs
       // exclusively to one of the two base brushes. Unknowns use context.
-      let id=(mask&(1<<k))?a:(mask&(1<<(k+16)))?b:(split&&balance[k]>0?b:a)
+      let id = (mask & (1 << k)) ? a : (mask & (1 << (k + 16))) ? b : (split && balance[k] > 0 ? b : a)
       // Liquid and void are allowed only on the blocked side. Ground
       // textures never create a new bridge or turn a passage into a pool.
-      if(aWet||bWet){
-        const land=aWet?(bWet?empty:b):a
-        const basin=aWet?a:b
-        if(walk?.[q])id=land
-        else if(source.water&&water.has(ids[basin]))id=source.water[q]?basin:land
+      if (aWet || bWet) {
+        const land = aWet ? (bWet ? empty : b) : a
+        const basin = aWet ? a : b
+        if (walk?.[q]) id = land
+        else if (source.water && water.has(ids[basin])) id = source.water[q] ? basin : land
       }
-      pixels[q]=id
+      pixels[q] = id
     }
   }
-  source.sampled=pixels
+  source.sampled = pixels
   return pixels
 }
 
-export function sourceTexture(source,ids){
-  const pixels=sourceCells(source,ids)
-  const texture=new DataTexture(pixels,source.width*4,source.height*4,RedFormat,UnsignedByteType)
-  texture.name='environment.source.ground'
-  texture.minFilter=texture.magFilter=NearestFilter
-  texture.generateMipmaps=false
-  texture.flipY=false
-  texture.needsUpdate=true
-  return texture
+export function sourceTexture(source, ids) {
+  const pixels = sourceCells(source, ids)
+  const tex = new DataTexture(pixels, source.width * 4, source.height * 4, RedFormat, UnsignedByteType)
+  tex.name = 'environment.source.ground'
+  tex.minFilter = tex.magFilter = NearestFilter
+  tex.generateMipmaps = false
+  tex.flipY = false
+  tex.needsUpdate = true
+  return tex
 }
 
-// Evaluate each distinct surface in its own atlas cell, with continuous
-// world-space UVs. Interpolate albedo, tangent slope and PBR channels together.
-export const sourceSampling=slot=>`
-float atlasPowder=0.;
-float snowBrush(int id){
-  return id==${slot('G26-01')}||id==${slot('G26-02')}?1.:0.;
-}
-// The various dirt brushes share an atlas cell but have different local
-// sediment. Limit the bright quartz flecks without flattening its normals.
-vec3 looseSoil(float biome){
-  if(biome==${slot('G24-01')}.)return vec3(.525,.235,.095);
-  if(biome==${slot('G27-01')}.)return vec3(.155,.179,.322);
-  if(biome==${slot('G15-01')}.)return vec3(.192,.158,.156);
-  if(biome==${slot('G25-01')}.)return vec3(.218,.182,.147);
-  return vec3(.267,.207,.141);
-}
-BedSample authoredBed(int id,vec2 p,vec2 dx,vec2 dy,float wear,BedSample fallback){
-  if(id==255||sourceBasin(id))return fallback;
-  float span=343.;
-  if(id==${slot('G04-01')}||id==${slot('G18-01')})span=261.;
-  if(id==${slot('G22-01')}||id==${slot('G27-01')})span=551.;
-  if(id==${slot('G25-01')}||id==${slot('G22-02')})span=432.;
-  vec2 coord=p/span;
-  float amount=.89;
-  bool station=atlasSlots.w==${slot('G08-01')}.;
-  bool indoor=atlasSlots.w==${slot('G14-01')}.;
-  bool dusk=atlasSlots.w==${slot('G27-01')}.;
-  bool desert=atlasSlots.w==${slot('G24-01')}.;
-  bool ash=atlasSlots.w==${slot('G15-01')}.;
-  if(id==${slot('G19-01')}||id==${slot('G19-02')}||id==${slot('G20-01')}||id==${slot('G20-02')}){
-    // Only weathered fragments of the ruins survive on the ground. Do not
-    // tile regular cut stone or a temple floor across a traversable route.
-    if(id==${slot('G19-02')})coord=vec2(.125,.0625)+vec2(.088,.041)*sin(coord*8.);
-    if(id==${slot('G20-01')}||id==${slot('G20-02')})coord=vec2(.25)+.182*sin(coord*5.);
-    amount=.10+.74*smoothstep(.37,.69,wear);
+export const sourceSampling = () => ''
+
+const isSlotF = (fNode, id) => abs(fNode.sub(float(id))).lessThan(0.5)
+
+/**
+ * Pure TSL port of sourceLand / authoredBed / snowBrush / looseSoil for
+ * AtlasMaterials. Evaluates each distinct surface in its own atlas cell with
+ * explicit screen-space derivatives (100% WGSL-uniformity-safe).
+ */
+export function createSourceSamplingTsl({
+  slot,
+  uAtlasSlots,
+  uAtlasWaterLevel,
+  uTerrainTime,
+  wetNoise,
+  bedGradient,
+  bedMix,
+  bedLuma,
+  sourceAt,
+  sourceLiquid,
+  sourceBasin,
+  atlasChannel,
+}) {
+  const S = id => slot(id)
+  const S_G01_01 = S('G01-01'), S_G02_01 = S('G02-01'), S_G03_01 = S('G03-01'), S_G03_02 = S('G03-02')
+  const S_G04_01 = S('G04-01'), S_G05_01 = S('G05-01'), S_G05_02 = S('G05-02'), S_G08_01 = S('G08-01')
+  const S_G12_01 = S('G12-01'), S_G14_01 = S('G14-01'), S_G15_01 = S('G15-01'), S_G16_01 = S('G16-01')
+  const S_G17_01 = S('G17-01'), S_G18_01 = S('G18-01'), S_G19_01 = S('G19-01'), S_G19_02 = S('G19-02')
+  const S_G20_01 = S('G20-01'), S_G20_02 = S('G20-02'), S_G22_01 = S('G22-01'), S_G22_02 = S('G22-02')
+  const S_G24_01 = S('G24-01'), S_G25_01 = S('G25-01'), S_G26_01 = S('G26-01'), S_G26_02 = S('G26-02')
+  const S_G27_01 = S('G27-01')
+
+  const snowBrush = id => select(id.equal(S_G26_01).or(id.equal(S_G26_02)), float(1.0), float(0.0))
+
+  const looseSoil = biome => {
+    let col = vec3(0.267, 0.207, 0.141)
+    col = select(isSlotF(biome, S_G25_01), vec3(0.218, 0.182, 0.147), col)
+    col = select(isSlotF(biome, S_G15_01), vec3(0.192, 0.158, 0.156), col)
+    col = select(isSlotF(biome, S_G27_01), vec3(0.155, 0.179, 0.322), col)
+    col = select(isSlotF(biome, S_G24_01), vec3(0.525, 0.235, 0.095), col)
+    return col
   }
-  BedSample bed=bedGradient(float(id),coord,dx/span,dy/span);
-  bed.pigment*=.83+.29*wear;
-  float mottling=clamp((bedLuma(bed.pigment)-.36)*.76+(wear-.5)*.75,-.35,.32);
-  if(station||indoor){
-    // Keep a dark, continuous industrial substrate. Only the original
-    // collector fields receive photovoltaic cells. No road or tile apron.
-    if(station&&id==${slot('G12-01')}){
-      bed.pigment=bed.pigment*vec3(.66,.62,.58);
-      bed.surface.g=.57;
-    }else{
-      bool grate=indoor&&id==${slot('G17-01')};
-      vec3 base=indoor?vec3(.107,.137,.19):vec3(.233,.273,.336);
-      if(id==${slot('G05-02')})base=station?vec3(.418,.446,.477):vec3(.245,.248,.259);
-      if(grate){
-        float slit=abs(fract(p.x*.145)-.5);
-        float beam=smoothstep(.40,.48,abs(fract(p.y*.017)-.5));
-        float bar=smoothstep(.16,.28,slit);
-        base=vec3(.221,.232,.213)*(.61+.47*bar+.38*beam);
-      }
-      vec2 seam=abs(fract(p/64.)-.5);
-      float panelLine=1.-smoothstep(.455,.495,max(seam.x,seam.y));
-      float panelTone=.93+.12*wetNoise(floor(p/64.)*.37+7.1);
-      bed.pigment=base*(1.+.52*mottling)*panelTone*(.82+.18*panelLine);
-      bed.gradient*=.48;
-      bed.surface=vec3(.52-.12*(1.-panelLine),.44,0.);
+
+  const authoredBed = (id, p, dx, dy, wear, fallback) => {
+    const outPig = fallback.pigment.toVar()
+    const outGrad = fallback.gradient.toVar()
+    const outSurf = fallback.surface.toVar()
+
+    If(id.notEqual(255).and(sourceBasin(id).not()), () => {
+      const span = float(343.0).toVar()
+      If(id.equal(S_G04_01).or(id.equal(S_G18_01)), () => { span.assign(261.0) })
+      If(id.equal(S_G22_01).or(id.equal(S_G27_01)), () => { span.assign(551.0) })
+      If(id.equal(S_G25_01).or(id.equal(S_G22_02)), () => { span.assign(432.0) })
+
+      const coord = p.div(span).toVar()
+      const amount = float(0.89).toVar()
+      const station = isSlotF(uAtlasSlots.w, S_G08_01)
+      const indoor = isSlotF(uAtlasSlots.w, S_G14_01)
+      const dusk = isSlotF(uAtlasSlots.w, S_G27_01)
+      const desert = isSlotF(uAtlasSlots.w, S_G24_01)
+      const ash = isSlotF(uAtlasSlots.w, S_G15_01)
+
+      If(id.equal(S_G19_01).or(id.equal(S_G19_02)).or(id.equal(S_G20_01)).or(id.equal(S_G20_02)), () => {
+        If(id.equal(S_G19_02), () => {
+          coord.assign(vec2(0.125, 0.0625).add(vec2(0.088, 0.041).mul(sin(coord.mul(8.0)))))
+        })
+        If(id.equal(S_G20_01).or(id.equal(S_G20_02)), () => {
+          coord.assign(vec2(0.25).add(sin(coord.mul(5.0)).mul(0.182)))
+        })
+        amount.assign(float(0.10).add(smoothstep(0.37, 0.69, wear).mul(0.74)))
+      })
+
+      const bed = bedGradient(float(id), coord, dx.div(span), dy.div(span))
+      const bedPig = bed.pigment.mul(float(0.83).add(wear.mul(0.29))).toVar()
+      const bedGrad = bed.gradient.toVar()
+      const bedSurf = bed.surface.toVar()
+      const mottling = clamp(bedLuma(bedPig).sub(0.36).mul(0.76).add(wear.sub(0.5).mul(0.75)), -0.35, 0.32)
+
+      If(station.or(indoor), () => {
+        If(station.and(id.equal(S_G12_01)), () => {
+          bedPig.assign(bedPig.mul(vec3(0.66, 0.62, 0.58)))
+          bedSurf.y.assign(0.57)
+        }).Else(() => {
+          const grate = indoor.and(id.equal(S_G17_01))
+          const base = select(indoor, vec3(0.107, 0.137, 0.19), vec3(0.233, 0.273, 0.336)).toVar()
+          If(id.equal(S_G05_02), () => {
+            base.assign(select(station, vec3(0.418, 0.446, 0.477), vec3(0.245, 0.248, 0.259)))
+          })
+          If(grate, () => {
+            const slit = abs(fract(p.x.mul(0.145)).sub(0.5))
+            const beam = smoothstep(0.40, 0.48, abs(fract(p.y.mul(0.017)).sub(0.5)))
+            const bar = smoothstep(0.16, 0.28, slit)
+            base.assign(vec3(0.221, 0.232, 0.213).mul(float(0.61).add(bar.mul(0.47)).add(beam.mul(0.38))))
+          })
+          const seam = abs(fract(p.div(64.0)).sub(0.5))
+          const panelLine = float(1.0).sub(smoothstep(0.455, 0.495, max(seam.x, seam.y)))
+          const panelTone = float(0.93).add(wetNoise(floor(p.div(64.0)).mul(0.37).add(7.1)).mul(0.12))
+          bedPig.assign(base.mul(float(1.0).add(mottling.mul(0.52))).mul(panelTone).mul(float(0.82).add(panelLine.mul(0.18))))
+          bedGrad.mulAssign(0.48)
+          bedSurf.assign(vec3(float(0.52).sub(float(1.0).sub(panelLine).mul(0.12)), 0.44, 0.0))
+        })
+        outPig.assign(mix(fallback.pigment, bedPig, 0.966))
+        outGrad.assign(mix(fallback.gradient, bedGrad, 0.966))
+        outSurf.assign(mix(fallback.surface, bedSurf, 0.966))
+      }).Else(() => {
+        If(id.equal(S_G01_01), () => {
+          bedPig.assign(looseSoil(uAtlasSlots.w).mul(float(1.0).add(mottling.mul(0.83))))
+          bedGrad.mulAssign(0.53)
+          amount.assign(0.968)
+        })
+        If(id.equal(S_G05_01).or(id.equal(S_G05_02)), () => {
+          bedPig.assign(mix(looseSoil(uAtlasSlots.w).mul(float(0.84).add(mottling.mul(0.6))), bedPig, 0.23))
+          bedGrad.mulAssign(0.71)
+        })
+        If(id.equal(S_G04_01).and(isSlotF(uAtlasSlots.w, S_G25_01)), () => {
+          bedPig.assign(mix(bedPig.mul(vec3(0.56, 0.76, 0.54)), vec3(0.129, 0.21, 0.069), 0.49))
+          amount.assign(0.966)
+        })
+        If(dusk, () => {
+          If(id.equal(S_G19_02).or(id.equal(S_G20_02)), () => {
+            bedPig.mulAssign(vec3(0.44, 0.52, 0.84))
+          })
+          If(id.equal(S_G02_01).or(id.equal(S_G05_02)), () => {
+            bedPig.assign(vec3(0.102, 0.124, 0.223).mul(float(1.0).add(mottling)))
+          })
+        })
+        If(ash.and(id.equal(S_G17_01)), () => {
+          bedPig.assign(vec3(0.206, 0.166, 0.166).mul(float(1.0).add(mottling)))
+        })
+        If(ash.and(id.equal(S_G16_01)), () => {
+          bedPig.mulAssign(vec3(0.81, 0.52, 0.48))
+          bedSurf.z.mulAssign(0.62)
+        })
+        If(desert.and(id.equal(S_G22_01).or(id.equal(S_G22_02))), () => {
+          bedPig.assign(mix(bedPig.mul(vec3(0.96, 0.82, 0.55)), vec3(0.67, 0.354, 0.126), 0.56))
+          bedGrad.mulAssign(0.68)
+        })
+        If(id.equal(S_G02_01), () => { bedSurf.x.assign(min(0.52, bedSurf.x)) })
+        If(id.equal(S_G18_01), () => { bedPig.mulAssign(vec3(0.76, 0.73, 0.46)) })
+        If(id.equal(S_G26_01).or(id.equal(S_G26_02)), () => {
+          bedPig.mulAssign(vec3(0.94, 0.88, 0.80))
+          amount.assign(0.96)
+        })
+        If(id.equal(S_G25_01), () => {
+          bedPig.mulAssign(vec3(0.67, 0.83, 0.97))
+          bedSurf.x.assign(min(0.33, bedSurf.x))
+        })
+        If(id.equal(S_G16_01).or(id.equal(S_G27_01)), () => {
+          bedSurf.z.mulAssign(float(0.57).add(sin(uTerrainTime.mul(1.17).add(wear.mul(5.0))).mul(0.21)))
+        })
+        outPig.assign(mix(fallback.pigment, bedPig, amount))
+        outGrad.assign(mix(fallback.gradient, bedGrad, amount))
+        outSurf.assign(mix(fallback.surface, bedSurf, amount))
+      })
+    })
+    return {pigment: outPig, gradient: outGrad, surface: outSurf}
+  }
+
+  const sourceLand = (world, pIn, warp, wear, cliff, faceUp, soil, wallIn, atlasPowderVar) => {
+    const xz = world.xz
+    const p = pIn.toVar()
+    const wallPig = wallIn.pigment.toVar()
+    const wallGrad = wallIn.gradient.toVar()
+    const wallSurf = wallIn.surface.toVar()
+
+    If(isSlotF(uAtlasSlots.w, S_G08_01).or(isSlotF(uAtlasSlots.w, S_G14_01)), () => {
+      p.assign(xz)
+      wallPig.assign(vec3(0.119, 0.143, 0.185).mul(float(0.66).add(bedLuma(wallPig))))
+    }).ElseIf(isSlotF(uAtlasSlots.w, S_G27_01), () => {
+      wallPig.assign(vec3(0.134, 0.14, 0.239).mul(float(0.69).add(bedLuma(wallPig))))
+    }).ElseIf(isSlotF(uAtlasSlots.w, S_G03_01), () => {
+      wallPig.assign(mix(wallPig, vec3(0.395, 0.328, 0.247), 0.53))
+    }).ElseIf(isSlotF(uAtlasSlots.w, S_G15_01), () => {
+      wallPig.mulAssign(vec3(0.73, 0.57, 0.53))
+    })
+
+    const dx = dFdx(p)
+    const dy = dFdy(p)
+    const wx = dFdx(xz)
+    const wy = dFdy(xz)
+    const center = sourceAt(ivec2(floor(xz.div(16.0))))
+    const basin = sourceBasin(center).and(sourceLiquid(center).not())
+
+    const tide = float(1.0).sub(smoothstep(1.0, 12.0, world.y.sub(uAtlasWaterLevel).add(wear.sub(0.5).mul(3.0))))
+    If(tide.greaterThan(0.0), () => {
+      wallPig.mulAssign(mix(vec3(1.0), vec3(0.65, 0.74, 0.81), tide))
+      wallSurf.x.assign(mix(wallSurf.x, 0.34, tide))
+    })
+    const wall = {pigment: wallPig, gradient: wallGrad, surface: wallSurf}
+
+    const fringe = warp.mul(9.0).toVar()
+    const organicBiome = isSlotF(uAtlasSlots.w, S_G25_01)
+      .or(isSlotF(uAtlasSlots.w, S_G03_01))
+      .or(isSlotF(uAtlasSlots.w, S_G24_01))
+      .or(isSlotF(uAtlasSlots.w, S_G03_02))
+    If(organicBiome, () => {
+      const fleck = vec2(wetNoise(xz.mul(0.089)), wetNoise(xz.mul(0.127).add(31.4))).sub(0.5)
+      const edge = smoothstep(vec2(0.04), vec2(0.43), abs(fract(xz.div(16.0)).sub(0.5)))
+      fringe.assign(edge.mul(clamp(warp.mul(12.0).add(fleck.mul(9.0)), vec2(-6.0), vec2(6.0))))
+    })
+
+    const q = xz.add(select(basin, vec2(0.0), fringe)).div(16.0).sub(0.5)
+    const cell = ivec2(floor(q))
+    const f = smoothstep(vec2(0.05), vec2(0.95), fract(q))
+    const id0 = sourceAt(cell)
+    const id1 = sourceAt(cell.add(ivec2(1, 0)))
+    const id2 = sourceAt(cell.add(ivec2(0, 1)))
+    const id3 = sourceAt(cell.add(ivec2(1, 1)))
+
+    const snowDrift = vec2(wetNoise(xz.mul(0.029).add(4.7)), wetNoise(xz.mul(0.037).sub(11.2))).sub(0.5)
+    const snowFine = vec2(wetNoise(xz.mul(0.091).add(17.1)), wetNoise(xz.mul(0.113).sub(6.4))).sub(0.5)
+    const snowQ = xz.add(clamp(snowDrift.mul(18.0).add(snowFine.mul(7.0)), vec2(-13.0), vec2(13.0))).div(16.0).sub(0.5)
+    const sCell = ivec2(floor(snowQ))
+    const sf0 = fract(snowQ)
+    const sf = sf0.mul(sf0).mul(vec2(3.0).sub(sf0.mul(2.0)))
+    const coverageSnow = mix(
+      mix(snowBrush(sourceAt(sCell)), snowBrush(sourceAt(sCell.add(ivec2(1, 0)))), sf.x),
+      mix(snowBrush(sourceAt(sCell.add(ivec2(0, 1)))), snowBrush(sourceAt(sCell.add(ivec2(1, 1)))), sf.x),
+      sf.y,
+    )
+    if (atlasPowderVar) {
+      atlasPowderVar.assign(select(sourceBasin(center), float(0.0), smoothstep(0.22, 0.88, coverageSnow).mul(float(1.0).sub(cliff))))
     }
-    return bedMix(fallback,bed,.966);
+
+    const bWarp = clamp(warp.mul(9.0).add(vec2(wetNoise(xz.mul(0.073).add(3.1)), wetNoise(xz.mul(0.089).sub(9.4))).sub(0.5).mul(6.5)), vec2(-6.0), vec2(6.0))
+    const bq = xz.add(bWarp).div(16.0).sub(0.5)
+    const bCell = ivec2(floor(bq))
+    const bf0 = fract(bq)
+    const bf = bf0.mul(bf0).mul(vec2(3.0).sub(bf0.mul(2.0)))
+    const bId0 = sourceAt(bCell)
+    const bId1 = sourceAt(bCell.add(ivec2(1, 0)))
+    const bId2 = sourceAt(bCell.add(ivec2(0, 1)))
+    const bId3 = sourceAt(bCell.add(ivec2(1, 1)))
+    const b0 = sourceBasin(bId0).and(sourceLiquid(bId0).not())
+    const b1 = sourceBasin(bId1).and(sourceLiquid(bId1).not())
+    const b2 = sourceBasin(bId2).and(sourceLiquid(bId2).not())
+    const b3 = sourceBasin(bId3).and(sourceLiquid(bId3).not())
+    const basinCover = mix(
+      mix(select(b0, float(1.0), float(0.0)), select(b1, float(1.0), float(0.0)), bf.x),
+      mix(select(b2, float(1.0), float(0.0)), select(b3, float(1.0), float(0.0)), bf.x),
+      bf.y,
+    )
+    const hasBasin = basin.or(basinCover.greaterThan(0.02))
+    const basinFill = select(hasBasin, smoothstep(0.26, 0.78, basinCover).mul(smoothstep(0.36, 0.86, faceUp)), float(0.0))
+
+    const baseHost = bedMix(soil, wall, cliff)
+    const hostPig = baseHost.pigment.toVar()
+    const hostGrad = baseHost.gradient.toVar()
+    const hostSurf = baseHost.surface.toVar()
+
+    If(basinFill.lessThan(0.995), () => {
+      const a = authoredBed(id0, p, dx, dy, wear, soil)
+      const allSame = id0.equal(id1).and(id0.equal(id2)).and(id0.equal(id3))
+      If(allSame, () => {
+        const m = bedMix(a, wall, cliff)
+        hostPig.assign(m.pigment)
+        hostGrad.assign(m.gradient)
+        hostSurf.assign(m.surface)
+      }).Else(() => {
+        const bPig = a.pigment.toVar(), bGrad = a.gradient.toVar(), bSurf = a.surface.toVar()
+        If(id1.notEqual(id0), () => {
+          const s = authoredBed(id1, p, dx, dy, wear, soil)
+          bPig.assign(s.pigment); bGrad.assign(s.gradient); bSurf.assign(s.surface)
+        })
+        const cPig = a.pigment.toVar(), cGrad = a.gradient.toVar(), cSurf = a.surface.toVar()
+        If(id2.equal(id1), () => {
+          cPig.assign(bPig); cGrad.assign(bGrad); cSurf.assign(bSurf)
+        }).ElseIf(id2.notEqual(id0), () => {
+          const s = authoredBed(id2, p, dx, dy, wear, soil)
+          cPig.assign(s.pigment); cGrad.assign(s.gradient); cSurf.assign(s.surface)
+        })
+        const dPig = a.pigment.toVar(), dGrad = a.gradient.toVar(), dSurf = a.surface.toVar()
+        If(id3.equal(id2), () => {
+          dPig.assign(cPig); dGrad.assign(cGrad); dSurf.assign(cSurf)
+        }).ElseIf(id3.equal(id1), () => {
+          dPig.assign(bPig); dGrad.assign(bGrad); dSurf.assign(bSurf)
+        }).ElseIf(id3.notEqual(id0), () => {
+          const s = authoredBed(id3, p, dx, dy, wear, soil)
+          dPig.assign(s.pigment); dGrad.assign(s.gradient); dSurf.assign(s.surface)
+        })
+        const top = bedMix(a, {pigment: bPig, gradient: bGrad, surface: bSurf}, f.x)
+        const bot = bedMix({pigment: cPig, gradient: cGrad, surface: cSurf}, {pigment: dPig, gradient: dGrad, surface: dSurf}, f.x)
+        const floorTex = bedMix(top, bot, f.y)
+        const m = bedMix(floorTex, wall, cliff)
+        hostPig.assign(m.pigment)
+        hostGrad.assign(m.gradient)
+        hostSurf.assign(m.surface)
+      })
+    })
+
+    If(hasBasin, () => {
+      const basinId = select(basin, center, select(b0, bId0, select(b1, bId1, select(b2, bId2, bId3))))
+      If(basinId.equal(S_G15_01), () => {
+        const hotRim = smoothstep(0.04, 0.34, basinCover)
+          .mul(float(1.0).sub(smoothstep(0.34, 0.76, basinCover)))
+          .mul(smoothstep(0.3, 0.8, faceUp))
+        hostPig.assign(mix(hostPig, hostPig.mul(vec3(0.55, 0.35, 0.30)).add(vec3(0.24, 0.065, 0.012)), hotRim.mul(0.72)))
+        hostSurf.z.assign(max(hostSurf.z, hotRim.mul(0.26)))
+      })
+      If(basinFill.greaterThan(0.005), () => {
+        const colour = atlasChannel(float(basinId), xz, uTerrainTime, float(1.0).sub(basinFill), float(1.0), soil.pigment, vec2(0.0), wx, wy)
+        const emission = select(basinId.equal(S_G15_01), float(0.52), float(0.16))
+        hostPig.assign(mix(hostPig, colour, basinFill))
+        hostGrad.assign(mix(hostGrad, vec3(0.0), basinFill))
+        hostSurf.assign(mix(hostSurf, vec3(0.72, 0.02, emission), basinFill))
+      })
+    })
+
+    return {pigment: hostPig, gradient: hostGrad, surface: hostSurf}
   }
-  if(id==${slot('G01-01')}){
-    bed.pigment=looseSoil(atlasSlots.w)*(1.+.83*mottling);
-    bed.gradient*=.53;
-    amount=.968;
-  }
-  if(id==${slot('G05-01')}||id==${slot('G05-02')}){
-    bed.pigment=mix(looseSoil(atlasSlots.w)*(.84+.6*mottling),bed.pigment,.23);
-    bed.gradient*=.71;
-  }
-  if(id==${slot('G04-01')}&&atlasSlots.w==${slot('G25-01')}.){
-    bed.pigment=mix(bed.pigment*vec3(.56,.76,.54),vec3(.129,.21,.069),.49);
-    amount=.966;
-  }
-  if(dusk){
-    if(id==${slot('G19-02')}||id==${slot('G20-02')})
-      bed.pigment*=vec3(.44,.52,.84);
-    if(id==${slot('G02-01')}||id==${slot('G05-02')})
-      bed.pigment=vec3(.102,.124,.223)*(1.+mottling);
-  }
-  if(ash&&id==${slot('G17-01')})bed.pigment=vec3(.206,.166,.166)*(1.+mottling);
-  if(ash&&id==${slot('G16-01')}){
-    bed.pigment*=vec3(.81,.52,.48);
-    bed.surface.b*=.62;
-  }
-  if(desert&&(id==${slot('G22-01')}||id==${slot('G22-02')})){
-    bed.pigment=mix(bed.pigment*vec3(.96,.82,.55),vec3(.67,.354,.126),.56);
-    bed.gradient*=.68;
-  }
-  if(id==${slot('G02-01')})bed.surface.r=min(.52,bed.surface.r);
-  if(id==${slot('G18-01')})bed.pigment*=vec3(.76,.73,.46);
-  if(id==${slot('G26-01')}||id==${slot('G26-02')}){
-    bed.pigment*=vec3(.94,.88,.80);
-    amount=.96;
-  }
-  if(id==${slot('G25-01')}){
-    bed.pigment*=vec3(.67,.83,.97);
-    bed.surface.r=min(.33,bed.surface.r);
-  }
-  if(id==${slot('G16-01')}||id==${slot('G27-01')}){
-    bed.surface.b*=.57+.21*sin(terrainTime*1.17+wear*5.);
-  }
-  return bedMix(fallback,bed,amount);
+
+  return {snowBrush, looseSoil, authoredBed, sourceLand}
 }
-BedSample sourceLand(vec3 world,vec2 p,vec2 warp,float wear,float cliff,float faceUp,BedSample soil,BedSample wall){
-  vec2 xz=world.xz;
-  if(atlasSlots.w==${slot('G08-01')}.||atlasSlots.w==${slot('G14-01')}.){
-    p=xz;
-    wall.pigment=vec3(.119,.143,.185)*(.66+bedLuma(wall.pigment));
-  }else if(atlasSlots.w==${slot('G27-01')}.){
-    wall.pigment=vec3(.134,.14,.239)*(.69+bedLuma(wall.pigment));
-  }else if(atlasSlots.w==${slot('G03-01')}.){
-    wall.pigment=mix(wall.pigment,vec3(.395,.328,.247),.53);
-  }else if(atlasSlots.w==${slot('G15-01')}.){
-    wall.pigment*=vec3(.73,.57,.53);
-  }
-  vec2 dx=dFdx(p),dy=dFdy(p),wx=dFdx(xz),wy=dFdy(xz);
-  int center=sourceAt(ivec2(floor(xz/16.)));
-  // Water and tar have a real moving sheet. At a pinned walkable edge
-  // the triangles inside the same cell may rise all the way to the lip.
-  // Projecting a second sheet onto them turns the cliff into a waterfall.
-  bool basin=sourceBasin(center)&&!sourceLiquid(center);
-  float tide=1.-smoothstep(1.,12.,world.y-atlasWaterLevel+3.*(wear-.5));
-  if(tide>0.){
-    wall.pigment*=mix(vec3(1.),vec3(.65,.74,.81),tide);
-    wall.surface.r=mix(wall.surface.r,.34,tide);
-  }
-  // The underlying class is always selected in unwarped XZ. Only the
-  // feather between two ground materials gets a small, broken rim.
-  vec2 fringe=warp*9.;
-  if(atlasSlots.w==${slot('G25-01')}.||atlasSlots.w==${slot('G03-01')}.||
-      atlasSlots.w==${slot('G24-01')}.||atlasSlots.w==${slot('G03-02')}.){
-    vec2 fleck=vec2(wetNoise(xz*.089),wetNoise(xz*.127+31.4))-.5;
-    vec2 edge=smoothstep(vec2(.04),vec2(.43),abs(fract(xz/16.)-.5));
-    fringe=edge*clamp(warp*12.+fleck*9.,vec2(-6.),vec2(6.));
-  }
-  vec2 q=(xz+(basin?vec2(0.):fringe))/16.-.5;
-  ivec2 cell=ivec2(floor(q));
-  vec2 f=smoothstep(vec2(.05),vec2(.95),fract(q));
-  ivec4 ids=ivec4(sourceAt(cell),sourceAt(cell+ivec2(1,0)),
-                  sourceAt(cell+ivec2(0,1)),sourceAt(cell+ivec2(1,1)));
-  // Break discrete 16-unit cell staircases on snow covers using continuous
-  // multi-scale drift warp so permanent snowfields feather organically.
-  vec2 snowDrift=vec2(wetNoise(xz*.029+4.7),wetNoise(xz*.037-11.2))-.5;
-  vec2 snowFine=vec2(wetNoise(xz*.091+17.1),wetNoise(xz*.113-6.4))-.5;
-  vec2 snowQ=(xz+clamp(snowDrift*18.+snowFine*7.,vec2(-13.),vec2(13.)))/16.-.5;
-  ivec2 sCell=ivec2(floor(snowQ));
-  vec2 sf=fract(snowQ);sf=sf*sf*(3.-2.*sf);
-  float coverageSnow=mix(
-    mix(snowBrush(sourceAt(sCell)),snowBrush(sourceAt(sCell+ivec2(1,0))),sf.x),
-    mix(snowBrush(sourceAt(sCell+ivec2(0,1))),snowBrush(sourceAt(sCell+ivec2(1,1))),sf.x),
-    sf.y);
-  atlasPowder=sourceBasin(center)?0.:smoothstep(.22,.88,coverageSnow)*(1.-cliff);
-  // Soften jagged 16-unit basin shorelines (lava rivers, indoor shafts, void)
-  // using an organic noise-warped neighborhood test while keeping walkable paths clean.
-  vec2 bWarp=clamp(warp*9.+(vec2(wetNoise(xz*.073+3.1),wetNoise(xz*.089-9.4))-.5)*6.5,vec2(-6.),vec2(6.));
-  vec2 bq=(xz+bWarp)/16.-.5;
-  ivec2 bCell=ivec2(floor(bq));
-  vec2 bf=fract(bq);bf=bf*bf*(3.-2.*bf);
-  ivec4 bIds=ivec4(sourceAt(bCell),sourceAt(bCell+ivec2(1,0)),
-                   sourceAt(bCell+ivec2(0,1)),sourceAt(bCell+ivec2(1,1)));
-  bool b0=sourceBasin(bIds.x)&&!sourceLiquid(bIds.x);
-  bool b1=sourceBasin(bIds.y)&&!sourceLiquid(bIds.y);
-  bool b2=sourceBasin(bIds.z)&&!sourceLiquid(bIds.z);
-  bool b3=sourceBasin(bIds.w)&&!sourceLiquid(bIds.w);
-  float basinCover=mix(mix(b0?1.:0.,b1?1.:0.,bf.x),mix(b2?1.:0.,b3?1.:0.,bf.x),bf.y);
-  float basinFill=(basin||basinCover>.02)?smoothstep(.26,.78,basinCover)*smoothstep(.36,.86,faceUp):0.;
-  BedSample host=bedMix(soil,wall,cliff);
-  if(basinFill<.995){
-    BedSample a=authoredBed(ids.x,p,dx,dy,wear,soil);
-    if(all(equal(ids,ivec4(ids.x)))){
-      host=bedMix(a,wall,cliff);
-    }else{
-      BedSample b=a,c=a,d=a;
-      if(ids.y!=ids.x)b=authoredBed(ids.y,p,dx,dy,wear,soil);
-      if(ids.z==ids.y)c=b;
-      else if(ids.z!=ids.x)c=authoredBed(ids.z,p,dx,dy,wear,soil);
-      if(ids.w==ids.z)d=c;
-      else if(ids.w==ids.y)d=b;
-      else if(ids.w!=ids.x)d=authoredBed(ids.w,p,dx,dy,wear,soil);
-      BedSample floorTex=bedMix(bedMix(a,b,f.x),bedMix(c,d,f.x),f.y);
-      host=bedMix(floorTex,wall,cliff);
-    }
-  }
-  if(basin||basinCover>.02){
-    int basinId=basin?center:(b0?bIds.x:b1?bIds.y:b2?bIds.z:bIds.w);
-    if(basinId==${slot('G15-01')}){
-      // Scorched incandescent volcanic bank glow eliminates abrupt pixel steps.
-      float hotRim=smoothstep(.04,.34,basinCover)*(1.-smoothstep(.34,.76,basinCover))*smoothstep(.3,.8,faceUp);
-      host.pigment=mix(host.pigment,host.pigment*vec3(.55,.35,.30)+vec3(.24,.065,.012),hotRim*.72);
-      host.surface.b=max(host.surface.b,hotRim*.26);
-    }
-    if(basinFill>.005){
-      vec3 colour=atlasChannel(float(basinId),xz,terrainTime,1.-basinFill,1.,soil.pigment,vec2(0.),wx,wy);
-      float emission=basinId==${slot('G15-01')} ? .52 : .16;
-      BedSample pit=BedSample(colour,vec3(0.),vec3(.72,.02,emission));
-      return bedMix(host,pit,basinFill);
-    }
-  }
-  return host;
-}
-`

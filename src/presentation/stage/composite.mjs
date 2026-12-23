@@ -116,7 +116,7 @@ function buildFilmMaterial(u, mode) {
   const storm = mode === 'storm'
   const base = mode === 'base'
 
-  const filmSample = uvCoord => filmSoftKnee(filmDisplay(u.imageMap.sample(clamp(uvCoord, vec2(0.0), vec2(1.0))).rgb))
+  const filmSample = uvCoord => filmSoftKnee(filmDisplay(u.imageMap.sample(clamp(uvCoord, vec2(0.0), vec2(1.0))).level(0).rgb))
   const sampleDepth = uvCoord => float(u.zMap.sample(clamp(uvCoord, vec2(0.0), vec2(1.0))))
 
   // Coordinate-system-safe world reconstruction on both WebGPU ([0,1] depth, top-down UV) and WebGL2 ([-1,1] depth)
@@ -147,12 +147,12 @@ function buildFilmMaterial(u, mode) {
       const inBounds = muv.x.greaterThanEqual(span.x).and(muv.x.lessThanEqual(float(1.0).sub(span.x)))
         .and(muv.y.greaterThanEqual(span.y)).and(muv.y.lessThanEqual(float(1.0).sub(span.y)))
       If(inBounds, () => {
-        const hit = u.mirrorMap.sample(muv).mul(0.48)
+        const hit = u.mirrorMap.sample(muv).level(0).mul(0.48)
           .add(
-            u.mirrorMap.sample(muv.add(span))
-              .add(u.mirrorMap.sample(muv.sub(span)))
-              .add(u.mirrorMap.sample(muv.add(vec2(span.x, span.y.negate()))))
-              .add(u.mirrorMap.sample(muv.sub(vec2(span.x, span.y.negate()))))
+            u.mirrorMap.sample(muv.add(span)).level(0)
+              .add(u.mirrorMap.sample(muv.sub(span)).level(0))
+              .add(u.mirrorMap.sample(muv.add(vec2(span.x, span.y.negate()))).level(0))
+              .add(u.mirrorMap.sample(muv.sub(vec2(span.x, span.y.negate()))).level(0))
               .mul(0.13),
           )
         If(hit.a.greaterThanEqual(0.01), () => {

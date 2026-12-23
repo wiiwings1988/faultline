@@ -1,44 +1,81 @@
 import * as T from 'three'
+import {MeshStandardNodeMaterial} from 'three/webgpu'
+import {
+  Fn,
+  clamp,
+  dFdx,
+  dFdy,
+  float,
+  max,
+  normalMap,
+  sRGBTransferEOTF,
+  texture,
+  uniform,
+  uv,
+  vec2,
+  vec3,
+  vec4,
+} from 'three/tsl'
 import {surfaceIds} from './atlas-materials.mjs'
+import {chainEnvMask} from './tsl-material.mjs'
 
 // A single authored face or footprint covers [0,1]² once. The atlas keeps
 // its original sampling state for the ground and other material instances.
 // The caller owns just the returned material, never its source textures.
-export function atlasSurface(assets,id,options={}){
-  const index=surfaceIds.indexOf(id)
-  if(index<0)throw Error('地貌图集缺少款号 '+id)
-  const {color,normal,mask}=assets.textures
-  const material=new T.MeshStandardMaterial({
-    name:id,map:color,normalMap:normal,roughnessMap:mask,
-    metalness:1,roughness:1,...options,
+export function atlasSurface(assets, id, options = {}) {
+  const index = surfaceIds.indexOf(id)
+  if (index < 0) throw Error('地貌图集缺少款号 ' + id)
+  const {color, normal, mask} = assets.textures
+  const material = new MeshStandardNodeMaterial({
+    name: id,
+    map: color,
+    normalMap: normal,
+    roughnessMap: mask,
+    metalness: 1,
+    roughness: 1,
+    ...options,
   })
-  const origin=new T.Vector2(index%6,Math.floor(index/6))
-  if(id==='G13-01')material.defines={...material.defines,OPEN_GRATE:1}
-  material.customProgramCacheKey=()=>'atlas.surface.patch.01'
-  material.onBeforeCompile=shader=>{
-    shader.uniforms.patchCell={value:origin}
-    // This top-left atlas has flipY=false. Change the UV before computing
-    // the tangent frame, so its bitangent follows the image's down axis.
-    shader.vertexShader=shader.vertexShader
-      .replace('#include <common>','#include <common>\nuniform vec2 patchCell;')
-      .replace('#include <uv_vertex>',`#include <uv_vertex>
-        vMapUv=(patchCell*512.+8.+vec2(uv.x,1.-uv.y)*496.)/3072.;
-        vNormalMapUv=vMapUv;`)
-    // Limit the filter footprint to the baked gutter. Preserve the engine's
-    // metalness and normal includes for the shared wet-deck and snow stages.
-    shader.fragmentShader=shader.fragmentShader
-      .replace('#include <map_fragment>',`
-        vec2 patchDx=clamp(dFdx(vMapUv),vec2(-.00178),vec2(.00178));
-        vec2 patchDy=clamp(dFdy(vMapUv),vec2(-.00178),vec2(.00178));
-        diffuseColor*=sRGBTransferEOTF(textureGrad(map,vMapUv,patchDx,patchDy));
-        vec3 patchMask=textureGrad(roughnessMap,vMapUv,patchDx,patchDy).rgb;
-        #ifdef OPEN_GRATE
-          if(patchMask.g<.23)discard;
-        #endif
-      `)
-      .replace('#include <roughnessmap_fragment>','float roughnessFactor=roughness*patchMask.r;')
-      .replace('#include <metalnessmap_fragment>','#include <metalnessmap_fragment>\nmetalnessFactor*=patchMask.g;')
-      .replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\ntotalEmissiveRadiance+=diffuseColor.rgb*max(0.,patchMask.b-.025);')
+  const uCell = uniform(new T.Vector2(index % 6, Math.floor(index / 6)))
+  const baseUv = uv()
+  const patchUv = uCell.mul(512.0).add(8.0).add(vec2(baseUv.x, float(1.0).sub(baseUv.y)).mul(496.0)).div(3072.0)
+
+  const sampleAtlas = () => {
+    const dx = clamp(dFdx(patchUv), vec2(-0.00178), vec2(0.00178))
+    const dy = clamp(dFdy(patchUv), vec2(-0.00178), vec2(0.00178))
+    const col = sRGBTransferEOTF(texture(color, patchUv).grad(dx, dy))
+    const msk = texture(mask, patchUv).grad(dx, dy).rgb
+    const nrm = texture(normal, patchUv).grad(dx, dy)
+    return {col, msk, nrm}
   }
+
+  if (id === 'G13-01') {
+    chainEnvMask(material, sampleAtlas().msk.g.greaterThanEqual(0.23))
+  }
+
+  material.colorNode = Fn(() => {
+    const {col} = sampleAtlas()
+    return col
+  })()
+
+  material.roughnessNode = Fn(() => {
+    const {msk} = sampleAtlas()
+    return float(material.roughness).mul(msk.r)
+  })()
+
+  material.metalnessNode = Fn(() => {
+    const {msk} = sampleAtlas()
+    return float(material.metalness).mul(msk.g)
+  })()
+
+  material.emissiveNode = Fn(() => {
+    const {col, msk} = sampleAtlas()
+    return col.rgb.mul(max(float(0.0), msk.b.sub(0.025)))
+  })()
+
+  material.normalNode = Fn(() => {
+    const {nrm} = sampleAtlas()
+    return normalMap(nrm)
+  })()
+
   return material
 }

@@ -50,10 +50,10 @@ function sampleBicubicRG(fogMapNode, uvIn, texSize) {
   const h0 = base.sub(0.5).add(w1.div(max(g0, vec2(1e-5)))).div(texSize)
   const h1 = base.add(1.5).add(w3.div(max(g1, vec2(1e-5)))).div(texSize)
 
-  const t00 = fogMapNode.sample(vec2(h0.x, h0.y)).rg
-  const t10 = fogMapNode.sample(vec2(h1.x, h0.y)).rg
-  const t01 = fogMapNode.sample(vec2(h0.x, h1.y)).rg
-  const t11 = fogMapNode.sample(vec2(h1.x, h1.y)).rg
+  const t00 = fogMapNode.sample(vec2(h0.x, h0.y)).level(0).rg
+  const t10 = fogMapNode.sample(vec2(h1.x, h0.y)).level(0).rg
+  const t01 = fogMapNode.sample(vec2(h0.x, h1.y)).level(0).rg
+  const t11 = fogMapNode.sample(vec2(h1.x, h1.y)).level(0).rg
 
   return mix(mix(t00, t10, g1.x), mix(t01, t11, g1.x), g1.y)
 }
@@ -336,7 +336,7 @@ export class Visibility {
       If(this.#uCheckCliff.greaterThan(0.5).and(vCaster.w.lessThan(50000.0)), () => {
         // uHeightTex is a DataTexture (flipY=false) where row 0 = worldZ=H, row S-1 = worldZ=0
         const hUv = clamp(vec2(vWorldXZ.x.div(this.#uMapSize.x), float(1.0).sub(vWorldXZ.y.div(this.#uMapSize.y))), 0.0, 1.0)
-        const targetH = this.#uHeightTex.sample(hUv).r.mul(HEIGHT_SPAN).add(HEIGHT_MIN)
+        const targetH = this.#uHeightTex.sample(hUv).level(0).r.mul(HEIGHT_SPAN).add(HEIGHT_MIN)
         cliffMask.assign(float(1.0).sub(smoothstep(vCaster.w.add(17.5), vCaster.w.add(26.5), targetH)))
         If(cliffMask.lessThanEqual(0.001), () => { Discard() })
       })

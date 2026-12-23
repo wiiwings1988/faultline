@@ -1,136 +1,187 @@
+import {
+  Fn,
+  If,
+  abs,
+  attribute,
+  clamp,
+  cross,
+  dFdx,
+  dFdy,
+  dot,
+  float,
+  floor,
+  fract,
+  max,
+  min,
+  mix,
+  normalize,
+  positionLocal,
+  select,
+  sign,
+  smoothstep,
+  sqrt,
+  textureSize,
+  vec2,
+  vec3,
+} from 'three/tsl'
+import {stormHashNoiseTsl} from '../wet-surface-tsl.mjs'
+import {asTextureNode, asUniformNode} from '../tsl-material.mjs'
+
+export const snowProfile = ''
+export const substrateAnchor = '/* STORM_SUBSTRATE */'
+export const snowRelief = ''
+
 // Prevailing wind shapes the settled pack. Individual gusts bend grass and
 // move the falling flakes, but should not slide an entire snowbank sideways.
 // Both the terrain vertex pass and its shading use this same height profile.
-export const snowProfile=`
-uniform float stormPackDepth;
-uniform vec3 stormPrevailing;
-float packNoise(vec2 p){
- vec2 f=fract(p);
- return cN(floor(p)+f*f*(3.-2.*f)+.5);
+export function createDriftHeightTsl(uniforms) {
+  const uStormField = asTextureNode(uniforms.stormField)
+  const uMapSize = asUniformNode(uniforms.coastalMapSize)
+  const uPrevailing = asUniformNode(uniforms.stormPrevailing)
+
+  const packNoise = Fn(([p]) => {
+    const f = fract(p)
+    return stormHashNoiseTsl(floor(p).add(f.mul(f).mul(vec2(3.0).sub(f.mul(2.0)))).add(0.5))
+  })
+
+  const packBed = p => {
+    return uStormField.sample(p.add(8.0).div(uMapSize.add(16.0))).level(0).b.mul(320.0).sub(64.0)
+  }
+
+  const driftHeight = Fn(([p, bed]) => {
+    const wind = uPrevailing.xy
+    const strength = uPrevailing.z
+    const nearRise = packBed(p.sub(wind.mul(38.0))).sub(bed)
+    const farRise = packBed(p.sub(wind.mul(104.0))).sub(bed)
+    const drop = bed.sub(packBed(p.add(wind.mul(54.0))))
+    const lee = smoothstep(3.0, 39.0, max(nearRise, farRise.mul(0.56)))
+    const exposed = smoothstep(3.0, 35.0, max(drop, nearRise.negate()))
+    const q = vec2(dot(p, wind), dot(p, vec2(wind.y.negate(), wind.x)))
+    const broad = packNoise(p.mul(vec2(0.0038, 0.0051)).add(17.0))
+    const bend = packNoise(q.mul(vec2(0.007, 0.012)).add(6.2)).sub(0.5)
+    const shaped = q.add(vec2(bend.mul(36.0), bend.mul(52.0).add(broad.mul(94.0))))
+    const ridge = packNoise(shaped.mul(vec2(0.008, 0.026)).add(32.0))
+    const ribs = packNoise(shaped.mul(vec2(0.015, 0.056)).add(bend.mul(1.1)))
+    const cap = smoothstep(0.46, 0.85, ridge.mul(0.71).add(ribs.mul(0.29)))
+    const swept = smoothstep(0.52, 0.82, float(1.0).sub(ridge.mul(0.65)).sub(broad.mul(0.35)))
+    const base = float(1.4).add(broad.mul(4.1)).add(ridge.mul(1.9)).add(ribs.mul(1.2))
+    const drift = float(5.6).add(strength.mul(3.6)).mul(cap).add(float(6.5).add(strength.mul(6.5)).mul(lee))
+    const erosion = float(1.1).add(strength.mul(2.8)).mul(swept).add(float(1.8).add(strength.mul(2.5)).mul(exposed))
+    return clamp(base.add(drift).sub(erosion), 0.08, 20.0)
+  })
+
+  return {packNoise, packBed, driftHeight}
 }
-float packBed(vec2 p){
- return texture2D(stormField,(p+8.)/(coastalMapSize+16.)).b*320.-64.;
-}
-float driftHeight(vec2 p,float bed){
- vec2 wind=stormPrevailing.xy;
- float strength=stormPrevailing.z;
- // A rock face upstream intercepts drift; a drop beyond the crest leaves
- // exposed soil. A longer fetch lets snow spill out of a narrow recess.
- float nearRise=packBed(p-wind*38.)-bed;
- float farRise=packBed(p-wind*104.)-bed;
- float drop=bed-packBed(p+wind*54.);
- float lee=smoothstep(3.,39.,max(nearRise,farRise*.56));
- float exposed=smoothstep(3.,35.,max(drop,-nearRise));
- vec2 q=vec2(dot(p,wind),dot(p,vec2(-wind.y,wind.x)));
- float broad=packNoise(p*vec2(.0038,.0051)+17.);
- float bend=packNoise(q*vec2(.007,.012)+6.2)-.5;
- vec2 shaped=q+vec2(36.*bend,52.*bend+94.*broad);
- float ridge=packNoise(shaped*vec2(.008,.026)+32.);
- float ribs=packNoise(shaped*vec2(.015,.056)+bend*1.1);
- // A broad, gently rising side and a sharper broken lip on the other side.
- float cap=smoothstep(.46,.85,.71*ridge+.29*ribs);
- float swept=smoothstep(.52,.82,1.-.65*ridge-.35*broad);
- float base=1.4+4.1*broad+1.9*ridge+1.2*ribs;
- float drift=(5.6+3.6*strength)*cap+(6.5+6.5*strength)*lee;
- float erosion=(1.1+2.8*strength)*swept+(1.8+2.5*strength)*exposed;
- return clamp(base+drift-erosion,.08,20.);
-}
-`
 
 // The per-vertex mask is zero on the entire walkable mesh and a guard band
 // around it. Rock silhouettes can carry snow without lifting feet or rings.
-export function driftVertex(shader,uniforms,noise){
- Object.assign(shader.uniforms,uniforms)
- shader.vertexShader=shader.vertexShader
-  .replace('#include <common>',`#include <common>
-   attribute float driftRoom;
-   uniform sampler2D stormField;
-   uniform vec2 coastalMapSize;
-   ${noise}
-   ${snowProfile}`)
-  .replace('#include <begin_vertex>',`#include <begin_vertex>
-   if(driftRoom>0.&&stormPackDepth>.001){
-    float bank=stormPackDepth*driftHeight(position.xz,position.y);
-    transformed.y+=driftRoom*bank;
-   }`)
-  .replace('coastalWorld=(modelMatrix*vec4(position,1.)).xyz;',
-           'coastalWorld=(modelMatrix*vec4(transformed,1.)).xyz;')
-}
+export function applyStormDriftVertex(material, uniforms, driftHeight = null) {
+  const uPackDepth = asUniformNode(uniforms.stormPackDepth)
+  const evalDrift = driftHeight ?? createDriftHeightTsl(uniforms).driftHeight
+  const aDriftRoom = attribute('driftRoom', 'float')
 
-// Atlas and older themes must both finish the substrate before snow is
-// composited. The coast has a separate snow mesh and keeps its own branch.
-export const substrateAnchor='/* STORM_SUBSTRATE */'
-export function placeUnderSnow(code,finish){
- const anchor=code.includes(substrateAnchor)?substrateAnchor:'if(coastalSnow>.001){'
- if(!code.includes(anchor))throw Error('地表缺少积雪合成位置')
- return code.replace(anchor,finish+'\n '+anchor)
+  material.positionNode = Fn(() => {
+    const pos = positionLocal.toVar()
+    If(aDriftRoom.greaterThan(0.0).and(uPackDepth.greaterThan(0.001)), () => {
+      const bank = uPackDepth.mul(evalDrift(pos.xz, pos.y))
+      pos.y.addAssign(aDriftRoom.mul(bank))
+    })
+    return pos
+  })()
 }
 
 // The pressure field is sampled at the same XZ as the soles. The fine
 // gradient describes a compressed hollow and the powder displaced to
 // its rim, without lifting the collision surface or selection circle.
-export const snowRelief=`
- float fixedSnow=0.;
- #ifdef SOURCE_SURVEY
-   fixedSnow=atlasPowder;
- #endif
- vec2 texel=1./vec2(textureSize(stormTracks,0));
- vec2 areaUV=(world.xz-stormSnowArea.xy)/stormSnowArea.zw;
- vec2 snowUv=areaUV+.5*texel;
- float nearPack=1.-smoothstep(3.,13.,pixel);
- float grounding=(1.-smoothstep(1.6,6.,abs(altitude-world.y)))*nearPack;
- if(any(lessThan(areaUV,vec2(0.)))||any(greaterThanEqual(areaUV,vec2(1.))))grounding=0.;
- vec3 imprint=texture2D(stormTracks,snowUv).rgb*grounding;
- float pressed=max(imprint.r,.76*imprint.g);
- float rimHeight=imprint.b*(1.-pressed);
- vec3 sN=normalize(stormGeomN);
- float geomNL=clamp(dot(sN,light),0.,1.);
- float holding=smoothstep(.46,.92,sN.y)*smoothstep(-32.,-13.,altitude);
- float driftBase=driftHeight(world.xz,altitude);
- float fresh=stormPackDepth*driftBase;
- float settled=fixedSnow*holding*(2.75+.34*driftBase)*(1.-.64*smoothstep(0.,7.,fresh));
- float snowHeight=settled+fresh;
- float compression=min(5.6,snowHeight*.66);
- float ridge=min(1.32,snowHeight*.22);
- float reliefHeight=snowHeight-compression*pressed+ridge*rimHeight;
- vec3 snowDx=dFdx(world),snowDz=dFdy(world);
- vec3 snowT=cross(snowDz,sN),snowB=cross(sN,snowDx);
- float snowDet=dot(snowDx,snowT);
- // Never differentiate a discrete brush boundary or a normal that
- // already contains screen derivatives. Those made the old snowline
- // appear as a raised square seam with occasional black speckles.
- vec3 packGrad=(snowT*dFdx(driftBase)+snowB*dFdy(driftBase))
-               *sign(snowDet)/max(.0001,abs(snowDet))*(stormPackDepth+.34*fixedSnow);
- vec2 du=vec2(texel.x,0.),dv=vec2(0.,texel.y);
- vec3 trackX=texture2D(stormTracks,snowUv+du).rgb-texture2D(stormTracks,snowUv-du).rgb;
- vec3 trackZ=texture2D(stormTracks,snowUv+dv).rgb-texture2D(stormTracks,snowUv-dv).rgb;
- vec3 profile=vec3(-compression,-.58*compression,ridge);
- vec2 cutGrad=vec2(dot(trackX,profile),dot(trackZ,profile))*(.5*grounding)/(stormSnowArea.zw*texel);
- packGrad+=vec3(cutGrad.x,0.,cutGrad.y);
- float windRelief=holding*(1.-.80*smoothstep(4.,22.,pixel));
- vec3 packN=normalize(sN-packGrad*windRelief*1.16);
- float snowLight=clamp(dot(packN,light),0.,1.);
- float thin=smoothstep(.11,3.25,snowHeight+(grit-.5)*.81+(fine-.5)*.43);
- float ridgeGlow=smoothstep(4.5,16.,reliefHeight);
- // Readable even on an already white brush. Compacted crystals retain a
- // cold blue core rather than revealing identical white albedo underneath.
- float reach=max(fixedSnow*holding,sqrt(coastalSnow));
- float layer=clamp(amount*reach*(.97+.17*ridgeGlow)*thin,0.,1.);
- crystal*=1.+(.27+.48*rockLit)*(snowLight-geomNL);
- crystal+=vec3(.05,.053,.059)*ridgeGlow*holding*(.38+.62*rockLit);
- crystal=mix(crystal*vec3(.77,.855,.964),crystal,smoothstep(.65,6.4,reliefHeight));
- vec3 baseSnow=mix(colour,colour*vec3(.74,.855,.962)+vec3(.04,.076,.118),coastalSnow);
- vec3 snowColour=mix(baseSnow,crystal,layer);
- // Drifts catch the key on the crest and hold blue skylight on the
- // sheltered side. This response grows with local depth, not the clock.
- float shelter=smoothstep(.04,.51,geomNL-snowLight)*smoothstep(1.,10.,snowHeight);
- snowColour*=mix(vec3(1.),vec3(.69,.79,.91),shelter*layer*holding);
- float compact=smoothstep(.01,.95,pressed);
- float contactLayer=holding*max(fixedSnow,thin*min(1.,stormPackDepth*4.));
- vec3 floorIce=mix(vec3(.158,.235,.327),vec3(.364,.480,.575),snowLight*(.46+.54*rockLit));
- floorIce+=vec3(.097,.093,.087)*(grit-.48);
- float cutShade=.48+.43*smoothstep(.5,6.6,snowHeight);
- snowColour=mix(snowColour,min(floorIce,snowColour*.84),compact*contactLayer*cutShade);
- snowColour+=rimHeight*contactLayer*(.045+.155*snowLight)*vec3(.83,.94,1.);
- colour=snowColour;
-`
+export function evalStormSnowReliefTsl({
+  uniforms,
+  driftHeight,
+  world,
+  geomN,
+  light,
+  rockLit,
+  altitude,
+  pixel,
+  grit,
+  fine,
+  amount,
+  crystalIn,
+  colourIn,
+  fixedSnow = float(0.0),
+}) {
+  const uStormTracks = asTextureNode(uniforms.stormTracks)
+  const uSnowArea = asUniformNode(uniforms.stormSnowArea)
+  const uPackDepth = asUniformNode(uniforms.stormPackDepth)
+  const uCoastalSnow = asUniformNode(uniforms.coastalSnow)
+
+  const texel = vec2(1.0).div(vec2(textureSize(uStormTracks)))
+  const areaUV = world.xz.sub(uSnowArea.xy).div(uSnowArea.zw)
+  const snowUv = areaUV.add(texel.mul(0.5))
+  const nearPack = float(1.0).sub(smoothstep(3.0, 13.0, pixel))
+  const inArea = areaUV.x.greaterThanEqual(0.0)
+    .and(areaUV.y.greaterThanEqual(0.0))
+    .and(areaUV.x.lessThan(1.0))
+    .and(areaUV.y.lessThan(1.0))
+  const grounding = select(
+    inArea,
+    float(1.0).sub(smoothstep(1.6, 6.0, abs(altitude.sub(world.y)))).mul(nearPack),
+    float(0.0),
+  )
+  const imprint = uStormTracks.sample(snowUv).level(0).rgb.mul(grounding)
+  const pressed = max(imprint.r, imprint.g.mul(0.76))
+  const rimHeight = imprint.b.mul(float(1.0).sub(pressed))
+  const sN = normalize(geomN)
+  const geomNL = clamp(dot(sN, light), 0.0, 1.0)
+  const holding = smoothstep(0.46, 0.92, sN.y).mul(smoothstep(-32.0, -13.0, altitude))
+  const driftBase = driftHeight(world.xz, altitude)
+  const fresh = uPackDepth.mul(driftBase)
+  const settled = fixedSnow.mul(holding).mul(float(2.75).add(driftBase.mul(0.34))).mul(float(1.0).sub(smoothstep(0.0, 7.0, fresh).mul(0.64)))
+  const snowHeight = settled.add(fresh)
+  const compression = min(5.6, snowHeight.mul(0.66))
+  const ridge = min(1.32, snowHeight.mul(0.22))
+  const reliefHeight = snowHeight.sub(compression.mul(pressed)).add(ridge.mul(rimHeight))
+
+  const snowDx = dFdx(world)
+  const snowDz = dFdy(world)
+  const snowT = cross(snowDz, sN)
+  const snowB = cross(sN, snowDx)
+  const snowDet = dot(snowDx, snowT)
+  const packGradBase = snowT.mul(dFdx(driftBase)).add(snowB.mul(dFdy(driftBase)))
+    .mul(sign(snowDet)).div(max(0.0001, abs(snowDet)))
+    .mul(uPackDepth.add(fixedSnow.mul(0.34)))
+  const du = vec2(texel.x, 0.0)
+  const dv = vec2(0.0, texel.y)
+  const trackX = uStormTracks.sample(snowUv.add(du)).level(0).rgb.sub(uStormTracks.sample(snowUv.sub(du)).level(0).rgb)
+  const trackZ = uStormTracks.sample(snowUv.add(dv)).level(0).rgb.sub(uStormTracks.sample(snowUv.sub(dv)).level(0).rgb)
+  const profile = vec3(compression.negate(), compression.mul(-0.58), ridge)
+  const cutGrad = vec2(dot(trackX, profile), dot(trackZ, profile))
+    .mul(grounding.mul(0.5))
+    .div(uSnowArea.zw.mul(texel))
+  const packGrad = packGradBase.add(vec3(cutGrad.x, 0.0, cutGrad.y))
+
+  const windRelief = holding.mul(float(1.0).sub(smoothstep(4.0, 22.0, pixel).mul(0.80)))
+  const packN = normalize(sN.sub(packGrad.mul(windRelief).mul(1.16)))
+  const snowLight = clamp(dot(packN, light), 0.0, 1.0)
+  const thin = smoothstep(0.11, 3.25, snowHeight.add(grit.sub(0.5).mul(0.81)).add(fine.sub(0.5).mul(0.43)))
+  const ridgeGlow = smoothstep(4.5, 16.0, reliefHeight)
+  const reach = max(fixedSnow.mul(holding), sqrt(max(0.0, uCoastalSnow)))
+  const layer = clamp(amount.mul(reach).mul(float(0.97).add(ridgeGlow.mul(0.17))).mul(thin), 0.0, 1.0)
+
+  let crystal = crystalIn.mul(float(1.0).add(float(0.27).add(rockLit.mul(0.48)).mul(snowLight.sub(geomNL))))
+  crystal = crystal.add(vec3(0.05, 0.053, 0.059).mul(ridgeGlow).mul(holding).mul(float(0.38).add(rockLit.mul(0.62))))
+  crystal = mix(crystal.mul(vec3(0.77, 0.855, 0.964)), crystal, smoothstep(0.65, 6.4, reliefHeight))
+
+  const baseSnow = mix(colourIn, colourIn.mul(vec3(0.74, 0.855, 0.962)).add(vec3(0.04, 0.076, 0.118)), uCoastalSnow)
+  let snowColour = mix(baseSnow, crystal, layer)
+  const shelter = smoothstep(0.04, 0.51, geomNL.sub(snowLight)).mul(smoothstep(1.0, 10.0, snowHeight))
+  snowColour = snowColour.mul(mix(vec3(1.0), vec3(0.69, 0.79, 0.91), shelter.mul(layer).mul(holding)))
+
+  const compact = smoothstep(0.01, 0.95, pressed)
+  const contactLayer = holding.mul(max(fixedSnow, thin.mul(min(1.0, uPackDepth.mul(4.0)))))
+  const floorIce = mix(vec3(0.158, 0.235, 0.327), vec3(0.364, 0.480, 0.575), snowLight.mul(float(0.46).add(rockLit.mul(0.54))))
+    .add(vec3(0.097, 0.093, 0.087).mul(grit.sub(0.48)))
+  const cutShade = float(0.48).add(smoothstep(0.5, 6.6, snowHeight).mul(0.43))
+  snowColour = mix(snowColour, min(floorIce, snowColour.mul(0.84)), compact.mul(contactLayer).mul(cutShade))
+  snowColour = snowColour.add(vec3(0.83, 0.94, 1.0).mul(rimHeight.mul(contactLayer).mul(float(0.045).add(snowLight.mul(0.155)))))
+  return snowColour
+}

@@ -1,5 +1,6 @@
 import * as T from 'three'
 import {DecorationParticles} from './decoration-particles.mjs'
+import {safeCloneEnvMaterial} from './tsl-material.mjs'
 
 const outlets=new Set(['spore','pollen','ember','vent'])
 const ease=(t,a,b)=>T.MathUtils.smoothstep(t,a,b)
@@ -34,9 +35,7 @@ class Joint {
       // The loader shares a material across instances and sometimes even
       // different props. Keep the exact snow/wet shader on the private lamp.
       if(!this.lamp){
-        this.lamp=this.source.clone()
-        this.lamp.onBeforeCompile=this.source.onBeforeCompile
-        this.lamp.customProgramCacheKey=this.source.customProgramCacheKey
+        this.lamp=safeCloneEnvMaterial(this.source)
       }
       node.material=this.lamp
       const pulse=ease(t,0,.42)*(1-ease(t,.51,1.6))

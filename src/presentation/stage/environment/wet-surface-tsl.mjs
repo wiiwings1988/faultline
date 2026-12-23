@@ -34,7 +34,7 @@ function vec4FromUvec4(u) {
 export function createWetSurfaceSamplingTsl(u, {storm = false} = {}) {
   const cN = storm
     ? p => stormHashNoiseTsl(p)
-    : p => u.noiseMap.sample(p.div(256.0)).r
+    : p => u.noiseMap.sample(p.div(256.0)).level(0).r
 
   const cFB = p => cN(p).mul(0.48)
     .add(cN(p.mul(2.41)).mul(0.26))
@@ -78,7 +78,7 @@ export function createWetSurfaceSamplingTsl(u, {storm = false} = {}) {
 
   const stormFieldAt = p => {
     const uvCoord = clamp(p, vec2(0.0), u.coastalMapSize).add(8.0).div(u.coastalMapSize.add(16.0))
-    return u.stormField.sample(uvCoord)
+    return u.stormField.sample(uvCoord).level(0)
   }
 
   const coastalApron = storm
@@ -100,8 +100,8 @@ export function createWetSurfaceSamplingTsl(u, {storm = false} = {}) {
           gate.assign(float(1.0).sub(smoothstep(260.0, 465.0, d)))
         })
       }
-      const atlas = u.apronMap.sample(clamp(vec2(chart.x.div(1152.0), float(0.5).add(chart.y.div(576.0))), vec2(0.0), vec2(1.0))).rgb
-      const site = u.coastalLayout.sample(clamp(world.div(u.coastalMapSize), vec2(0.0), vec2(1.0)))
+      const atlas = u.apronMap.sample(clamp(vec2(chart.x.div(1152.0), float(0.5).add(chart.y.div(576.0))), vec2(0.0), vec2(1.0))).level(0).rgb
+      const site = u.coastalLayout.sample(clamp(world.div(u.coastalMapSize), vec2(0.0), vec2(1.0))).level(0)
       return vec3(
         mix(0.502, atlas.r, gate),
         atlas.g.mul(gate),
@@ -119,7 +119,7 @@ export function createWetSurfaceSamplingTsl(u, {storm = false} = {}) {
           const dry = float(1.0).sub(rain)
           const edge = float(0.07).add(dry.mul(0.28)).add(dry.mul(dry).mul(0.23)).add(float(1.0).sub(smoothstep(0.0, 0.44, rain)).mul(0.39))
           const grain = cN(world.mul(0.065)).sub(0.5).mul(0.013)
-          const pit = u.bayDepth.sample(world.add(1.0).div(u.coastalMapSize.add(2.0))).r
+          const pit = u.bayDepth.sample(world.add(1.0).div(u.coastalMapSize.add(2.0))).level(0).r
           const pitLvl = pit.sub(edge).add(grain)
           out.assign(smoothstep(0.012, 0.31, rain).mul(smoothstep(0.004, 0.105, pitLvl)))
         }).Else(() => {

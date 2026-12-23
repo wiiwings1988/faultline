@@ -1,5 +1,6 @@
 import * as T from 'three'
 import {hasRelief} from '../../../domain/shared.ts'
+import {syncStageLights} from './tsl-material.mjs'
 
 // Restrained per-biome sky/ground/key tints so units & buildings inherit
 // ambient colour from the active ground without distorting red/blue team paint.
@@ -94,6 +95,7 @@ export class Lighting {
       this.key.intensity=.74+flash*4.5
       this.rim.intensity=.38
     }
+    syncStageLights(this)
   }
   dispose(){for(const n of [this.sky,this.key,this.key.target,this.rim,this.front])n.removeFromParent();this.key.shadow.dispose()}
 }

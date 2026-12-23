@@ -19,11 +19,9 @@ export class CoastalTerrain {
  constructor(scene,{wind}={}){
   if(!wind)throw Error('CoastalTerrain requires the stage WindField')
   this.wind=wind;this.width=W;this.height=H;this.root.name='environment.coastal'
-  this.materials=new CoastalMaterials();this.ready=this.materials.ready
   // Only this terrain has a separate physical pack. The storm renderer
   // borrows the shader hooks but has its own materials and snow profile.
-  this.materials.surface.soil.defines.COASTAL_SNOW_BED=1
-  this.materials.surface.rock.defines.COASTAL_SNOW_BED=1
+  this.materials=new CoastalMaterials({coastalSnowBed:true});this.ready=this.materials.ready
   this.floor=new T.Mesh(landGeometry(),this.materials.surface.soil);this.floor.position.y=-.18;this.floor.receiveShadow=true;this.floor.name='coastal.actual-land-mask';this.root.add(this.floor)
   this.pools=createPuddles(this.materials)
   this.root.add(this.pools)
@@ -44,7 +42,7 @@ export class CoastalTerrain {
   const bed=new CoastalSnowBed({rocks,starts,shore:shoreline(),rockHeightAt:relief.rockHeightAt,
    tufts:this.plants.snowAnchors,layout:this.materials.surface.layout.image})
   this.snow=new SnowSurface(this.root,W,H,bed,snowGeometry,
-   ()=>coastalPowder(this.materials.noise,this.materials.uniforms.coastalSnow))
+   snowCtx=>coastalPowder(this.materials.noise,this.materials.uniforms.coastalSnow,snowCtx))
   this.caps=new CoastalSnowCaps(this.root,relief.rocks)
   this.snow.mesh.name='coastal.masked-snow'
   this.snow.mesh.renderOrder=1

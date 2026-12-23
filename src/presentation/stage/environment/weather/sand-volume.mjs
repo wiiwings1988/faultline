@@ -62,7 +62,7 @@ export class SandVolume {
     const density = Fn(([pIn]) => {
       const p = pIn.toVar()
       If(u.reliefSize.x.greaterThan(0.0), () => {
-        const bed = u.reliefMap.sample(p.xz.add(8.0).div(u.reliefSize.add(16.0))).b.mul(320.0).sub(64.0)
+        const bed = u.reliefMap.sample(p.xz.add(8.0).div(u.reliefSize.add(16.0))).level(0).b.mul(320.0).sub(64.0)
         p.y.subAssign(bed)
       })
       const local = envParticle(envTime, p.xz, float(0.0), float(-10000.0), vec3(1.35, 1.35, 0.18))

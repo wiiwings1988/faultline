@@ -1,124 +1,240 @@
 import * as T from 'three'
-import {W,H,rocks,ores,homes,bays} from '../../../../domain/shared.ts'
+import {MeshStandardNodeMaterial} from 'three/webgpu'
+import {
+  Fn,
+  If,
+  abs,
+  cameraViewMatrix,
+  clamp,
+  dot,
+  float,
+  floor,
+  materialColor,
+  materialEmissive,
+  materialMetalness,
+  materialNormal,
+  materialRoughness,
+  max,
+  min,
+  mix,
+  normalWorld,
+  normalWorldGeometry,
+  normalize,
+  output,
+  positionWorld,
+  pow,
+  sin,
+  smoothstep,
+  texture,
+  transformNormalByInverseViewMatrix,
+  transformNormalByViewMatrix,
+  uniform,
+  vec2,
+  vec3,
+  vec4,
+  vertexColor,
+} from 'three/tsl'
+import {W, H, rocks, ores, homes, bays} from '../../../../domain/shared.ts'
 import basaltURL from '../../../../../assets/environment/terrain/01/basalt-albedo.png'
-import {filmUniforms,waterFilm} from '../wet-film.mjs'
+import {createWaterFilmTsl, filmUniforms} from '../wet-film.mjs'
+import {
+  STAGE_LIGHT_UNIFORMS,
+  captureEnvShadowMask,
+  envHash21Tsl,
+  envNoise21Tsl,
+  setEnvMeta,
+} from '../tsl-material.mjs'
 
 // Static public map data bakes presentation masks only. It does not inspect
 // hidden entities, alter paths, or add geometry above the ground plane.
-function layoutTexture(){
- const cell=8,columns=Math.ceil(W/cell)+1,rows=Math.ceil(H/cell)+1,data=new Uint8Array(columns*rows*4)
- const smooth=(a,b,x)=>{const q=Math.max(0,Math.min(1,(x-a)/(b-a)));return q*q*(3-2*q)}
- for(let j=0;j<rows;j++)for(let i=0;i<columns;i++){
-  const x=i*cell,z=j*cell;let hard=0,dust=0,mineral=0,lane=0
-  for(const p of [...homes,...bays])hard=Math.max(hard,1-smooth(homes.includes(p)?128:102,homes.includes(p)?194:150,Math.hypot(x-p.x,(z-p.y)*1.10)))
-  homes.forEach((p,k)=>{
-   const q=bays[k],dx=q.x-p.x,dz=q.y-p.y,length=dx*dx+dz*dz,u=Math.max(0,Math.min(1,((x-p.x)*dx+(z-p.y)*dz)/length))
-   lane=Math.max(lane,1-smooth(19,53,Math.hypot(x-p.x-u*dx,z-p.y-u*dz)))
-  })
-  for(const p of rocks){const d=Math.hypot(x-p.x,z-p.y)/p.r;dust=Math.max(dust,(1-smooth(1.1,1.7,d))*.88)}
-  for(const p of ores)mineral=Math.max(mineral,1-smooth(34,83,Math.hypot(x-p.x,z-p.y)))
-  const n=(j*columns+i)*4;data[n]=Math.round(hard*255);data[n+1]=Math.round(dust*255);data[n+2]=Math.round(mineral*255);data[n+3]=Math.round(lane*255)
- }
- const texture=new T.DataTexture(data,columns,rows,T.RGBAFormat);texture.minFilter=texture.magFilter=T.LinearFilter;texture.needsUpdate=true;return texture
-}
-export const mineralWetSampling=`
-float terrainHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
-float terrainNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(terrainHash(i),terrainHash(i+vec2(1.,0.)),f.x),mix(terrainHash(i+vec2(0.,1.)),terrainHash(i+vec2(1.)),f.x),f.y);}
-float mineralPuddle(vec2 p){return smoothstep(.57,.80,terrainNoise(p*.014));}
-`
-const detail=`
-uniform sampler2D terrainAlbedo,terrainLayout;
-uniform float terrainTime,terrainWet;
-uniform vec2 terrainMapSize;
-varying vec3 terrainWorld,terrainWorldNormal;
-${mineralWetSampling}
-float wetNoise(vec2 p){return terrainNoise(p);}
-${waterFilm}
-float terrainGrain(vec2 p){return .51*terrainNoise(p*.11)+.29*terrainNoise(p*.39)+.20*terrainNoise(p*1.21);}
-vec3 terrainTriPlanar(vec3 p,vec3 n){
- vec3 w=pow(abs(n),vec3(4.));w/=max(.0001,w.x+w.y+w.z);
- return texture2D(terrainAlbedo,p.zy/180.).rgb*w.x+texture2D(terrainAlbedo,p.xz/286.).rgb*w.y+texture2D(terrainAlbedo,p.xy/180.).rgb*w.z;
-}
-`
-export class GroundMaterials {
- constructor(){
-  this.layout=layoutTexture()
-  this.uniforms={...filmUniforms(),terrainAlbedo:{value:null},terrainLayout:{value:this.layout},terrainMapSize:{value:new T.Vector2(W,H)},terrainTime:{value:0},terrainWet:{value:0}}
-  const loader=new T.TextureLoader()
-  this.ready=loader.loadAsync(basaltURL).then(texture=>{
-   if(this.disposed){texture.dispose();return}
-   texture.wrapS=texture.wrapT=T.RepeatWrapping;texture.colorSpace=T.SRGBColorSpace;texture.anisotropy=8
-   this.texture=texture;this.uniforms.terrainAlbedo.value=texture
-  })
-  const placeholder=new T.DataTexture(new Uint8Array([100,105,110,255]),1,1);placeholder.needsUpdate=true
-  this.placeholder=placeholder;this.uniforms.terrainAlbedo.value=placeholder
-  this.soil=this.make(0x999a96,false)
-  this.rock=this.make(0xe1dfd6,true)
- }
- make(color,vertexColors){
-  const material=new T.MeshStandardMaterial({color,roughness:.87,metalness:.10,envMapIntensity:.30,vertexColors})
-  material.onBeforeCompile=shader=>{
-   Object.assign(shader.uniforms,this.uniforms)
-   shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 terrainWorld,terrainWorldNormal;').replace('#include <begin_vertex>','#include <begin_vertex>\nterrainWorld=(modelMatrix*vec4(position,1.)).xyz;terrainWorldNormal=normalize(mat3(modelMatrix)*normal);')
-   shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\n'+detail)
-   shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
-    vec3 worldN=normalize(terrainWorldNormal);
-    vec3 mineral=terrainTriPlanar(terrainWorld,worldN);
-    vec4 site=texture2D(terrainLayout,clamp(terrainWorld.xz/terrainMapSize,vec2(0.),vec2(1.)));
-    float grain=terrainGrain(terrainWorld.xz);
-    float fracture=1.-smoothstep(.025,.067,abs(terrainNoise(terrainWorld.xz*.069+grain)-.5));
-    float puddle=standingWater*mineralPuddle(terrainWorld.xz)*smoothstep(.72,.98,worldN.y);
-    diffuseColor.rgb*=min(vec3(1.3),${vertexColors?'mineral*1.0+vec3(.36)':'mineral*2.45+vec3(.07)'})*(.85+.24*grain);
-    diffuseColor.rgb*=1.-fracture*.22;
-    ${vertexColors?`
-    float strata=.5+.5*sin(terrainWorld.y*.24+terrainNoise(terrainWorld.xz*.035)*2.4);
-    float chipped=terrainGrain(vec2(dot(terrainWorld.xz,vec2(.71,.69)),terrainWorld.y*1.6));
-    diffuseColor.rgb*=mix(.86,1.06,smoothstep(.18,.72,strata))*(.91+.18*chipped);
-    `:`
-    float work=clamp(site.r*.84+site.a*.66,0.,1.)*(.80+.20*terrainNoise(terrainWorld.xz*.048));
-    float scrape=.5+.5*sin(terrainWorld.x*.23+terrainNoise(terrainWorld.xz*.052)*3.);
-    diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.69,.77,.84),work*.78);
-    diffuseColor.rgb+=vec3(.008,.010,.012)*scrape*work;
-    float dust=site.g*(.64+.36*terrainGrain(terrainWorld.xz*.35));
-    diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(1.30,1.16,.93)+vec3(.022,.019,.010),dust*.72);
-    float ore=site.b*(.48+.52*terrainNoise(terrainWorld.xz*.18));
-    diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.89,1.15,1.25),ore*.61);
-    float shard=smoothstep(.985,.998,terrainHash(floor(terrainWorld.xz*1.2)))*ore;
-    diffuseColor.rgb+=vec3(.014,.034,.042)*shard;
-    `}
-
-    diffuseColor.rgb*=1.-.14*terrainWet;
-    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.05,.085,.105),puddle*.47);
-   `)
-   shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
-    roughnessFactor=mix(roughnessFactor,.18,puddle*.88);
-    roughnessFactor=mix(roughnessFactor,.58,terrainWet*.48);
-    roughnessFactor=mix(roughnessFactor,.96,site.g*.35);
-   `)
-   shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
-    float dx=terrainGrain(terrainWorld.xz+vec2(.55,0.))-terrainGrain(terrainWorld.xz-vec2(.55,0.));
-    float dz=terrainGrain(terrainWorld.xz+vec2(0.,.55))-terrainGrain(terrainWorld.xz-vec2(0.,.55));
-    float dy=terrainGrain(terrainWorld.xy+vec2(0.,.55))-terrainGrain(terrainWorld.xy-vec2(0.,.55));
-    vec3 grainNormal=mat3(viewMatrix)*vec3(-dx*.44,-dy*.23*(1.-abs(worldN.y)),-dz*.44);
-    normal=normalize(normal+grainNormal*(1.-puddle*.87));
-   `)
-   shader.fragmentShader=shader.fragmentShader
-    .replace('#include <shadowmap_pars_fragment>','#include <shadowmap_pars_fragment>\n#include <shadowmask_pars_fragment>')
-    .replace('#include <opaque_fragment>',`
-     #if NUM_DIR_LIGHTS > 0
-      if(max(terrainWet,puddle)>.001){
-       vec3 n=inverseTransformDirection(normal,viewMatrix);
-       vec3 eye=inverseTransformDirection(vec3(0.,0.,1.),viewMatrix);
-       vec3 sun=inverseTransformDirection(directionalLights[0].direction,viewMatrix);
-       vec2 cover=vec2(terrainWet*(.33+.46*grain),puddle);
-       outgoingLight+=rainSky(terrainWorld.xz,n,eye,sun,getShadowMask(),cover)*(.33+.26*puddle);
-      }
-     #endif
-     #include <opaque_fragment>`)
+function layoutTexture() {
+  const cell = 8, columns = Math.ceil(W / cell) + 1, rows = Math.ceil(H / cell) + 1, data = new Uint8Array(columns * rows * 4)
+  const smooth = (a, b, x) => {const q = Math.max(0, Math.min(1, (x - a) / (b - a))); return q * q * (3 - 2 * q)}
+  for (let j = 0; j < rows; j++) for (let i = 0; i < columns; i++) {
+    const x = i * cell, z = j * cell; let hard = 0, dust = 0, mineral = 0, lane = 0
+    for (const p of [...homes, ...bays]) hard = Math.max(hard, 1 - smooth(homes.includes(p) ? 128 : 102, homes.includes(p) ? 194 : 150, Math.hypot(x - p.x, (z - p.y) * 1.10)))
+    homes.forEach((p, k) => {
+      const q = bays[k], dx = q.x - p.x, dz = q.y - p.y, length = dx * dx + dz * dz, u = Math.max(0, Math.min(1, ((x - p.x) * dx + (z - p.y) * dz) / length))
+      lane = Math.max(lane, 1 - smooth(19, 53, Math.hypot(x - p.x - u * dx, z - p.y - u * dz)))
+    })
+    for (const p of rocks) {const d = Math.hypot(x - p.x, z - p.y) / p.r; dust = Math.max(dust, (1 - smooth(1.1, 1.7, d)) * 0.88)}
+    for (const p of ores) mineral = Math.max(mineral, 1 - smooth(34, 83, Math.hypot(x - p.x, z - p.y)))
+    const n = (j * columns + i) * 4; data[n] = Math.round(hard * 255); data[n + 1] = Math.round(dust * 255); data[n + 2] = Math.round(mineral * 255); data[n + 3] = Math.round(lane * 255)
   }
-  material.customProgramCacheKey=()=>`faultline.terrain.basalt.2.${vertexColors}`
+  const tex = new T.DataTexture(data, columns, rows, T.RGBAFormat)
+  tex.minFilter = tex.magFilter = T.LinearFilter
+  tex.needsUpdate = true
+  return tex
+}
+
+export const mineralWetSampling = ''
+
+export const terrainGrainTsl = Fn(([p]) => {
+  return envNoise21Tsl(p.mul(0.11)).mul(0.51)
+    .add(envNoise21Tsl(p.mul(0.39)).mul(0.29))
+    .add(envNoise21Tsl(p.mul(1.21)).mul(0.20))
+})
+
+export function buildBasaltMaterial(uniforms, {color, vertexColors = false, customFlatSubstrate = null} = {}) {
+  const material = new MeshStandardNodeMaterial({
+    color,
+    roughness: 0.87,
+    metalness: 0.10,
+    envMapIntensity: 0.30,
+    vertexColors: false,
+  })
+  const uAlbedo = uniforms.terrainAlbedo
+  const uLayout = uniforms.terrainLayout
+  const uMapSize = uniforms.terrainMapSize
+  const uTime = uniforms.terrainTime
+  const uWet = uniforms.terrainWet
+  const uStanding = uniforms.standingWater
+  const {rainSky} = createWaterFilmTsl(uniforms, envNoise21Tsl)
+
+  const triPlanar = (p, n) => {
+    const wRaw = pow(abs(n), vec3(4.0))
+    const w = wRaw.div(max(float(0.0001), wRaw.x.add(wRaw.y).add(wRaw.z)))
+    return uAlbedo.sample(p.zy.div(180.0)).rgb.mul(w.x)
+      .add(uAlbedo.sample(p.xz.div(286.0)).rgb.mul(w.y))
+      .add(uAlbedo.sample(p.xy.div(180.0)).rgb.mul(w.z))
+  }
+
+  const evalBasalt = () => {
+    const wp = positionWorld
+    const wn = normalWorldGeometry
+    const site = uLayout.sample(clamp(wp.xz.div(uMapSize), vec2(0.0), vec2(1.0)))
+    const grain = terrainGrainTsl(wp.xz)
+    const puddle = uStanding.mul(smoothstep(0.57, 0.80, envNoise21Tsl(wp.xz.mul(0.014)))).mul(smoothstep(0.72, 0.98, wn.y))
+    return {wp, wn, site, grain, puddle}
+  }
+
+  const baseColorExpr = Fn(() => {
+    const {wp, wn, site, grain, puddle} = evalBasalt()
+    const mineral = triPlanar(wp, wn)
+    const fracture = float(1.0).sub(smoothstep(0.025, 0.067, abs(envNoise21Tsl(wp.xz.mul(0.069).add(grain)).sub(0.5))))
+    let rgb = vertexColors ? materialColor.rgb.mul(vertexColor().rgb) : materialColor.rgb
+    const minMul = vertexColors ? mineral.add(vec3(0.36)) : mineral.mul(2.45).add(vec3(0.07))
+    rgb = rgb.mul(min(vec3(1.3), minMul)).mul(float(0.85).add(grain.mul(0.24)))
+    rgb = rgb.mul(float(1.0).sub(fracture.mul(0.22)))
+    if (vertexColors) {
+      const strata = sin(wp.y.mul(0.24).add(envNoise21Tsl(wp.xz.mul(0.035)).mul(2.4))).mul(0.5).add(0.5)
+      const chipped = terrainGrainTsl(vec2(dot(wp.xz, vec2(0.71, 0.69)), wp.y.mul(1.6)))
+      rgb = rgb.mul(mix(float(0.86), float(1.06), smoothstep(0.18, 0.72, strata))).mul(float(0.91).add(chipped.mul(0.18)))
+    } else {
+      const work = clamp(site.r.mul(0.84).add(site.a.mul(0.66)), 0.0, 1.0).mul(float(0.80).add(envNoise21Tsl(wp.xz.mul(0.048)).mul(0.20)))
+      const scrape = sin(wp.x.mul(0.23).add(envNoise21Tsl(wp.xz.mul(0.052)).mul(3.0))).mul(0.5).add(0.5)
+      rgb = mix(rgb, rgb.mul(vec3(0.69, 0.77, 0.84)), work.mul(0.78))
+      rgb = rgb.add(vec3(0.008, 0.010, 0.012).mul(scrape).mul(work))
+      const dust = site.g.mul(float(0.64).add(terrainGrainTsl(wp.xz.mul(0.35)).mul(0.36)))
+      rgb = mix(rgb, rgb.mul(vec3(1.30, 1.16, 0.93)).add(vec3(0.022, 0.019, 0.010)), dust.mul(0.72))
+      const ore = site.b.mul(float(0.48).add(envNoise21Tsl(wp.xz.mul(0.18)).mul(0.52)))
+      rgb = mix(rgb, rgb.mul(vec3(0.89, 1.15, 1.25)), ore.mul(0.61))
+      const shard = smoothstep(0.985, 0.998, envHash21Tsl(floor(wp.xz.mul(1.2)))).mul(ore)
+      rgb = rgb.add(vec3(0.014, 0.034, 0.042).mul(shard))
+    }
+    rgb = rgb.mul(float(1.0).sub(uWet.mul(0.14)))
+    rgb = mix(rgb, vec3(0.05, 0.085, 0.105), puddle.mul(0.47))
+    return vec4(rgb, 1.0)
+  })
+
+  const baseRoughExpr = Fn(() => {
+    const {site, puddle} = evalBasalt()
+    let r = mix(materialRoughness, float(0.18), puddle.mul(0.88))
+    r = mix(r, float(0.58), uWet.mul(0.48))
+    r = mix(r, float(0.96), site.g.mul(0.35))
+    return r
+  })
+
+  const baseNormalExpr = Fn(() => {
+    const {wp, wn, puddle} = evalBasalt()
+    const dx = terrainGrainTsl(wp.xz.add(vec2(0.55, 0.0))).sub(terrainGrainTsl(wp.xz.sub(vec2(0.55, 0.0))))
+    const dz = terrainGrainTsl(wp.xz.add(vec2(0.0, 0.55))).sub(terrainGrainTsl(wp.xz.sub(vec2(0.0, 0.55))))
+    const dy = terrainGrainTsl(wp.xy.add(vec2(0.0, 0.55))).sub(terrainGrainTsl(wp.xy.sub(vec2(0.0, 0.55))))
+    const grainWorld = vec3(dx.mul(-0.44), dy.mul(-0.23).mul(float(1.0).sub(abs(wn.y))), dz.mul(-0.44))
+    const grainView = transformNormalByViewMatrix(grainWorld, cameraViewMatrix)
+    return normalize(materialNormal.add(grainView.mul(float(1.0).sub(puddle.mul(0.87)))))
+  })
+
+  if (customFlatSubstrate) {
+    const ctx = {
+      uniforms,
+      vertexColors,
+      wetNoise: envNoise21Tsl,
+      terrainTime: uTime,
+      terrainWet: uWet,
+      evalBasalt,
+      baseColorExpr,
+      baseRoughExpr,
+      baseNormalExpr,
+      baseMetal: materialMetalness,
+      baseEmissive: materialEmissive,
+    }
+    const hooks = customFlatSubstrate(ctx)
+    material.colorNode = hooks.colorNode ?? baseColorExpr()
+    material.roughnessNode = hooks.roughnessNode ?? baseRoughExpr()
+    if (hooks.metalnessNode) material.metalnessNode = hooks.metalnessNode
+    if (hooks.emissiveNode) material.emissiveNode = hooks.emissiveNode
+    material.normalNode = hooks.normalNode ?? baseNormalExpr()
+  } else {
+    material.colorNode = baseColorExpr()
+    material.roughnessNode = baseRoughExpr()
+    material.normalNode = baseNormalExpr()
+  }
+
+  const shadowMask = captureEnvShadowMask(material)
+  material.outputNode = Fn(() => {
+    const base = output
+    const outCol = base.rgb.toVar()
+    const {wp, grain, puddle} = evalBasalt()
+    If(max(uWet, puddle).greaterThan(0.001), () => {
+      const n = normalWorld
+      const eye = transformNormalByInverseViewMatrix(vec3(0.0, 0.0, 1.0), cameraViewMatrix)
+      const cover = vec2(uWet.mul(float(0.33).add(grain.mul(0.46))), puddle)
+      outCol.addAssign(rainSky(wp.xz, n, eye, STAGE_LIGHT_UNIFORMS.sunDir, shadowMask, cover).mul(float(0.33).add(puddle.mul(0.26))))
+    })
+    return vec4(outCol, base.a)
+  })()
+
+  setEnvMeta(material, {
+    basaltConfig: {uniforms, color, vertexColors},
+  })
   return material
- }
- update(time,wet){this.uniforms.terrainTime.value=time;this.uniforms.terrainWet.value=wet}
- dispose(){if(this.disposed)return;this.disposed=true;this.soil.dispose();this.rock.dispose();this.texture?.dispose();this.placeholder.dispose();this.layout.dispose()}
+}
+
+export class GroundMaterials {
+  constructor() {
+    this.layout = layoutTexture()
+    const placeholder = new T.DataTexture(new Uint8Array([100, 105, 110, 255]), 1, 1)
+    placeholder.needsUpdate = true
+    this.placeholder = placeholder
+    this.uniforms = {
+      ...filmUniforms(),
+      terrainAlbedo: texture(placeholder),
+      terrainLayout: texture(this.layout),
+      terrainMapSize: uniform(new T.Vector2(W, H)),
+      terrainTime: uniform(0),
+      terrainWet: uniform(0),
+    }
+    const loader = new T.TextureLoader()
+    this.ready = loader.loadAsync(basaltURL).then(tex => {
+      if (this.disposed) {tex.dispose(); return}
+      tex.wrapS = tex.wrapT = T.RepeatWrapping
+      tex.colorSpace = T.SRGBColorSpace
+      tex.anisotropy = 8
+      this.texture = tex
+      this.uniforms.terrainAlbedo.value = tex
+    })
+    this.soil = buildBasaltMaterial(this.uniforms, {color: 0x999a96, vertexColors: false})
+    this.rock = buildBasaltMaterial(this.uniforms, {color: 0xe1dfd6, vertexColors: true})
+  }
+  update(time, wet) {
+    this.uniforms.terrainTime.value = time
+    this.uniforms.terrainWet.value = wet
+  }
+  dispose() {
+    if (this.disposed) return
+    this.disposed = true
+    this.soil.dispose(); this.rock.dispose()
+    this.texture?.dispose(); this.placeholder.dispose(); this.layout.dispose()
+  }
 }

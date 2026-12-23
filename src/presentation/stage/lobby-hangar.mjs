@@ -62,7 +62,7 @@ class LobbyHangarComposite {
     const linearDepth = d => perspectiveDepthToViewZ(d, u.cameraNear, u.cameraFar).negate()
     const filmAtDepth = (cuv, d) => {
       const clamped = clamp(cuv, vec2(0.0), vec2(1.0))
-      const lin = u.imageMap.sample(clamped).rgb
+      const lin = u.imageMap.sample(clamped).level(0).rgb
       const mapped = select(
         d.lessThan(0.99985),
         hFilmTone3D(lin),

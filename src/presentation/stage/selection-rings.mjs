@@ -1,4 +1,6 @@
 import * as T from 'three'
+import {Fn, cameraProjectionMatrix, float, max, min, modelViewMatrix, positionLocal, vec4} from 'three/tsl'
+import {ensureNodeMaterial} from '../models/tsl-node-material.mjs'
 import {D} from '../../domain/shared.ts'
 
 const TEAM_PALETTES = [
@@ -27,17 +29,16 @@ const RING_R_UV = 0.90 // Nominal r=1.0 maps to 0.90 of quad half-extent so oute
  * while remaining naturally occluded in 3D by unit bodies, structures, and cliff walls.
  */
 export function applyTacticalGroundDepthBias(material, biasWorldUnits = 4.8) {
-  const tag = biasWorldUnits.toFixed(2)
-  material.onBeforeCompile = shader => {
-    shader.vertexShader = shader.vertexShader.replace(
-      '#include <project_vertex>',
-      `#include <project_vertex>
-      vec4 sc2BiasedClip = projectionMatrix * vec4(mvPosition.xy, min(-0.1, mvPosition.z + ${tag}), 1.0);
-      gl_Position.z = sc2BiasedClip.z * (gl_Position.w / max(0.0001, sc2BiasedClip.w));`,
-    )
-  }
-  material.customProgramCacheKey = () => `sc2-tactical-depth-bias-${tag}`
-  return material
+  const mat = ensureNodeMaterial(material)
+  const fBias = float(biasWorldUnits)
+  mat.vertexNode = Fn(() => {
+    const mvPos = modelViewMatrix.mul(vec4(positionLocal, 1.0))
+    const clipPos = cameraProjectionMatrix.mul(mvPos)
+    const biasedClip = cameraProjectionMatrix.mul(vec4(mvPos.x, mvPos.y, min(float(-0.1), mvPos.z.add(fBias)), 1.0))
+    const biasedZ = biasedClip.z.mul(clipPos.w.div(max(float(0.0001), biasedClip.w)))
+    return vec4(clipPos.x, clipPos.y, biasedZ, clipPos.w)
+  })()
+  return mat
 }
 
 function fitPlaneFootprint(mesh, baseX, baseY, baseZ, radius, heightAt) {
