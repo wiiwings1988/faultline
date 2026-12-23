@@ -216,7 +216,7 @@ export async function startFrontier({
   tags.className = 'fd-tags'
   document.body.append(tags)
 
-  const stage = new Stage(arena, labels, chunkLoader)
+  const stage = await Stage.create(arena, labels, chunkLoader)
   stage.ensureEnvironment()
   if (stage.environmentReady) await stage.environmentReady
   stage.configureEnvironment({scene: 'terrain', weather: 'clear', creep: false, fogVisible: false, weatherVisible: true})

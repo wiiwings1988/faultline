@@ -22,7 +22,7 @@ export async function unpack(bytes, faceSize) {
 
 export function probe({width,height,pixels}) {
   const envMap = new T.DataTexture(pixels, width, height, T.RGBAFormat, T.HalfFloatType)
-  envMap.mapping = T.CubeUVReflectionMapping
+  envMap.isPMREMTexture = true
   envMap.colorSpace = T.LinearSRGBColorSpace
   envMap.minFilter = envMap.magFilter = T.LinearFilter
   envMap.generateMipmaps = false

@@ -366,11 +366,12 @@ export function hasPendingHdTextureSwaps(): boolean {
 }
 
 export function pumpHdTextureSwaps(
-  renderer: T.WebGLRenderer | null | undefined,
+  renderer: { initTexture?(texture: T.Texture): void; hasInitialized?(): boolean; isWebGPURenderer?: boolean } | null | undefined,
   frameDtMs = 16,
   maxUploads = 1,
 ): number {
   if (!renderer || hdSwapQueue.length === 0) return 0
+  if (renderer.isWebGPURenderer && typeof renderer.hasInitialized === 'function' && !renderer.hasInitialized()) return 0
   if (frameDtMs > 24 && skippedHeavyFrames < 3) {
     skippedHeavyFrames++
     return 0
@@ -388,7 +389,7 @@ export function pumpHdTextureSwaps(
     tex.dispose()
     tex.source = new T.Source(bitmap)
     tex.needsUpdate = true
-    renderer.initTexture(tex)
+    try { renderer.initTexture?.(tex) } catch {}
 
     if (prevData && prevData !== (bitmap as unknown) && !sharedBitmaps.has(prevData as object) && typeof prevData.close === 'function') {
       try { prevData.close() } catch {}

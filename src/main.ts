@@ -83,7 +83,7 @@ function detectSoftwareWebGl(): boolean {
 const loading = document.getElementById('loading')!
 function fail(message: string) {
   loading.hidden = false
-  loading.textContent = '训练场加载失败，请使用支持 WebGL 2 的桌面浏览器。' + message
+  loading.textContent = '训练场加载失败，请使用支持 WebGPU 或 WebGL 2 的桌面浏览器。' + message
 }
 
 type HangarHostLike = {
@@ -591,8 +591,8 @@ async function boot() {
   async function ensureHangarHost(): Promise<HangarHostLike> {
     if (hangarHost) return hangarHost
     if (!hangarInitJob) {
-      hangarInitJob = import('./presentation/stage/hangar-host.mjs').then(mod => {
-        const inst = new mod.OutOfGameHangarHost(arena, chunkLoader) as HangarHostLike
+      hangarInitJob = import('./presentation/stage/hangar-host.mjs').then(async mod => {
+        const inst = await mod.OutOfGameHangarHost.create(arena, chunkLoader) as HangarHostLike
         hangarHost = inst
         return inst
       })
@@ -700,7 +700,7 @@ async function boot() {
           hangarInitJob = undefined
         }
 
-        const stage = new Stage(arena, document.querySelector<HTMLCanvasElement>('#labels')!, chunkLoader, inheritedRenderer)
+        const stage = await Stage.create(arena, document.querySelector<HTMLCanvasElement>('#labels')!, chunkLoader, inheritedRenderer)
         if (inheritedHangar) {
           stage.adoptLobbyHangar?.(inheritedHangar)
         }

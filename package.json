@@ -35,7 +35,8 @@
     "browser:coastal": "node tests/environment-coastal.browser.mjs"
   },
   "dependencies": {
-    "three": "0.170.0"
+    "three": "0.187.0",
+    "@pmndrs/upscaler": "0.6.2"
   },
   "devDependencies": {
     "esbuild": "0.25.9",

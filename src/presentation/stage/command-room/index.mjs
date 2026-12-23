@@ -70,7 +70,7 @@ function createDrawing(resources,optics,library,art) {
     const {turn,attention}=project(args,size,dt,clock,order,changed)
     // Three r170 submits shadows before updating the light counts. Prime the
     // active room's lights after a switch or an offscreen prewarm draw.
-    if(update(race,clock,attention,order,turn,camera)){
+    if(update(race,clock,attention,order,turn,camera)&&!renderer.isWebGPURenderer){
       renderer.compile(lightsOnly,camera,scene)
     }
 

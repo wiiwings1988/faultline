@@ -16,11 +16,171 @@ declare module 'three' {
   export class Texture {
     source: Source
     image: unknown
+    channel: number
+    userData: Record<string, any>
     needsUpdate: boolean
+    dispose(): void
+  }
+  export class RenderTarget {
+    width: number
+    height: number
+    texture: Texture
+    depthTexture: Texture | null
+    samples: number
+    setSize(width: number, height: number): void
     dispose(): void
   }
   export class WebGLRenderer {
     initTexture(texture: Texture): void
+  }
+}
+declare module 'three/webgpu' {
+  export class RenderTarget {
+    width: number
+    height: number
+    texture: any
+    depthTexture: any
+    samples: number
+    setSize(width: number, height: number): void
+    dispose(): void
+  }
+  export class WebGPURenderer {
+    isWebGPURenderer: boolean
+    backend: any
+    shadowMap: { enabled: boolean; type: number; autoUpdate: boolean; needsUpdate: boolean }
+    toneMapping: number
+    toneMappingExposure: number
+    userData?: Record<string, any>
+    constructor(params?: Record<string, any>)
+    init(): Promise<WebGPURenderer>
+    hasInitialized(): boolean
+    initTexture(texture: any): void
+    compileAsync(scene: any, camera: any, targetScene?: any): Promise<any>
+    setPixelRatio(ratio: number): void
+    setSize(width: number, height: number, updateStyle?: boolean): void
+    render(scene: any, camera: any): void
+    dispose(): void
+  }
+  export class PMREMGenerator {
+    constructor(renderer: any)
+    fromScene(scene: any, sigma?: number, near?: number, far?: number): any
+    dispose(): void
+  }
+  export class NodeMaterial { [key: string]: any; constructor(params?: Record<string, any>) }
+  export class MeshBasicNodeMaterial extends NodeMaterial {}
+  export class MeshStandardNodeMaterial extends NodeMaterial {}
+  export class MeshPhysicalNodeMaterial extends NodeMaterial {}
+  export class MeshDepthNodeMaterial extends NodeMaterial {}
+  export class PointsNodeMaterial extends NodeMaterial {}
+  export class SpriteNodeMaterial extends NodeMaterial {}
+  export class LineBasicNodeMaterial extends NodeMaterial {}
+  export class RenderPipeline {
+    outputNode: any
+    constructor(renderer: any)
+    render(): void
+    dispose?(): void
+  }
+}
+declare module 'three/tsl' {
+  const anyExport: Record<string, any>
+  export const Fn: any
+  export const uniform: any
+  export const texture: any
+  export const uv: any
+  export const screenUV: any
+  export const viewportUV: any
+  export const screenSize: any
+  export const viewportSize: any
+  export const positionLocal: any
+  export const positionWorld: any
+  export const positionView: any
+  export const positionViewDirection: any
+  export const normalLocal: any
+  export const normalWorld: any
+  export const normalView: any
+  export const vertexColor: any
+  export const attribute: any
+  export const varying: any
+  export const instanceIndex: any
+  export const modelWorldMatrix: any
+  export const modelViewMatrix: any
+  export const cameraPosition: any
+  export const cameraProjectionMatrix: any
+  export const cameraProjectionMatrixInverse: any
+  export const cameraViewMatrix: any
+  export const cameraWorldMatrix: any
+  export const cameraNear: any
+  export const cameraFar: any
+  export const float: any
+  export const int: any
+  export const uint: any
+  export const bool: any
+  export const vec2: any
+  export const vec3: any
+  export const vec4: any
+  export const mat3: any
+  export const mat4: any
+  export const mix: any
+  export const smoothstep: any
+  export const clamp: any
+  export const step: any
+  export const abs: any
+  export const sin: any
+  export const cos: any
+  export const tan: any
+  export const atan: any
+  export const fract: any
+  export const floor: any
+  export const ceil: any
+  export const mod: any
+  export const pow: any
+  export const exp: any
+  export const sqrt: any
+  export const inversesqrt: any
+  export const min: any
+  export const max: any
+  export const dot: any
+  export const cross: any
+  export const normalize: any
+  export const length: any
+  export const distance: any
+  export const reflect: any
+  export const sign: any
+  export const dFdx: any
+  export const dFdy: any
+  export const fwidth: any
+  export const Discard: any
+  export const If: any
+  export const Loop: any
+  export const select: any
+  export const Break: any
+  export const Continue: any
+  export const pass: any
+  export const mrt: any
+  export const output: any
+  export const velocity: any
+  export const getViewPosition: any
+  export const getScreenPosition: any
+  export const getScreenPositionFromClip: any
+  export const perspectiveDepthToViewZ: any
+  export const orthographicDepthToViewZ: any
+  export const sRGBTransferOETF: any
+  export const sRGBTransferEOTF: any
+  export const time: any
+  export const instancedArray: any
+  export const storage: any
+  export const color: any
+  export const frontFacing: any
+  export default anyExport
+}
+declare module '@pmndrs/upscaler' {
+  export const QualityMode: Record<string, string>
+  export const QUALITY_MODE_RATIOS: Record<string, number>
+  export function upscaleScene(scene: any, camera: any, options?: Record<string, any>): any
+  export function upscale(input: any, options?: Record<string, any>): any
+  export class Upscaler {
+    constructor(options?: Record<string, any>)
+    [key: string]: any
   }
 }
 declare module 'three/addons/loaders/GLTFLoader.js' {

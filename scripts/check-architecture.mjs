@@ -184,8 +184,11 @@ class ModuleGraph {
     if (!spec || !ts.isStringLiteralLike(spec)) return fail('import path must be a literal')
     const name = spec.text
     if (!/^\.{1,2}\//.test(name) || name.includes('\\')) {
-      if (layer(file) === 'presentation' && (name === 'three' ||
-          /^three\/(addons|examples\/jsm)\//.test(name) && posix.normalize(name) === name)) return
+      if (layer(file) === 'presentation' && (
+          name === 'three' || name === 'three/webgpu' || name === 'three/tsl' ||
+          name === '@pmndrs/upscaler' ||
+          (/^@pmndrs\/upscaler\//.test(name) && posix.normalize(name) === name) ||
+          (/^three\/(addons|examples\/jsm)\//.test(name) && posix.normalize(name) === name))) return
       return fail('forbidden package or absolute import: ' + name)
     }
     const target = posix.join(posix.dirname(file), name)

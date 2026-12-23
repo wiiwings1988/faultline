@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {createRenderTarget, isWebGPURenderer, safeInitTexture} from '../renderer.mjs'
 
 function trackPrograms(renderer,materials,programs) {
   for(const material of materials){
@@ -68,7 +69,7 @@ function compileVisible(renderer,scene,camera,job,owned) {
 // one live. Polling here also stops immediately on unmount, unlike compileAsync
 // which keeps querying disposed material properties from its own timer in r170.
 export function createRoomPrewarm(scene,camera,update,resources,passes,grain) {
-  const target=new T.WebGLRenderTarget(16,16)
+  const target=createRenderTarget(16,16)
   const lightsOnly=new T.Group()
   resources.owned.add(target)
   const jobs=new Map(['terran','zerg','protoss'].map(id=>[id,{id}]))
@@ -76,6 +77,45 @@ export function createRoomPrewarm(scene,camera,update,resources,passes,grain) {
     if(!jobs.size)return true
     const job=jobs.get(requested)??jobs.values().next().value
     const ready=()=>!jobs.has(requested)
+    if(isWebGPURenderer(renderer)){
+      if(!job.uploads){
+        job.uploads=new Set()
+        const queue=tex=>{
+          if(tex?.isTexture&&!tex.isRenderTargetTexture&&tex.image?.width>=512)job.uploads.add(tex)
+        }
+        queue(scene.background)
+        queue(scene.environment)
+        if(job.id==='terran')queue(grain)
+        scene.traverseVisible(node=>{
+          if(!node.material)return
+          for(const key of ['map','roughnessMap','metalnessMap','normalMap','emissiveMap','envMap','aoMap']){
+            queue(node.material[key])
+          }
+        })
+      }
+      const uploadDeadline=performance.now()+(active?3:8)
+      for(const texture of job.uploads){
+        safeInitTexture(renderer,texture)
+        job.uploads.delete(texture)
+        if(performance.now()>=uploadDeadline)return ready()
+      }
+      if(!job.compiling){
+        job.compiling=true
+        const previous=renderer.getRenderTarget()
+        const tone=renderer.toneMapping
+        try{
+          renderer.toneMapping=T.NoToneMapping
+          renderer.setRenderTarget(target)
+          update(job.id,0,0,0,0,camera)
+          renderer.compileAsync?.(scene,camera)?.catch?.(()=>{})
+        }finally{
+          renderer.setRenderTarget(previous)
+          renderer.toneMapping=tone
+        }
+        jobs.delete(job.id)
+      }
+      return ready()
+    }
     if(job.programs){
       // Use shader link time for uploads instead of synchronously sending
       // all the armour sheets, floor and walls on the first visible draw.

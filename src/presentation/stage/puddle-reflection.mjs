@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {createRenderTarget} from './renderer.mjs'
 
 // The bay's standing water shares the y=0 plane. Mirror the stage view below
 // it and draw just the visible physical casters. No HUD, fog sheet, selection
@@ -11,7 +12,7 @@ export class PuddleReflection {
  capture(renderer,scene,camera,terrain,actors,size){
   const scale=Math.min(.56,960/Math.max(size.x,size.y))
   const width=Math.max(1,Math.round(size.x*scale)),height=Math.max(1,Math.round(size.y*scale))
-  if(!this.target)this.target=new T.WebGLRenderTarget(width,height,{minFilter:T.LinearFilter,magFilter:T.LinearFilter})
+  if(!this.target)this.target=createRenderTarget(width,height,{minFilter:T.LinearFilter,magFilter:T.LinearFilter})
   else if(this.target.width!==width||this.target.height!==height)this.target.setSize(width,height)
   if(!this.view)this.view=camera.clone(false)
   const view=this.view

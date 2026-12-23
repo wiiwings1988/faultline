@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {createRenderTarget} from './renderer.mjs'
 /** Stage-owned opaque depth pass, using the one battle scene/camera/renderer. */
 export class FieldDepth {
   size=new T.Vector2()
@@ -6,7 +7,7 @@ export class FieldDepth {
     renderer.getDrawingBufferSize(this.size)
     const fullWidth=Math.max(1,Math.round(this.size.x)),fullHeight=Math.max(1,Math.round(this.size.y))
     const width=Math.max(1,Math.round(fullWidth*.5)),height=Math.max(1,Math.round(fullHeight*.5))
-    if(!this.target){this.target=new T.WebGLRenderTarget(width,height,{minFilter:T.NearestFilter,magFilter:T.NearestFilter,depthBuffer:true});this.target.depthTexture=new T.DepthTexture(width,height,T.UnsignedIntType)}
+    if(!this.target){this.target=createRenderTarget(width,height,{minFilter:T.NearestFilter,magFilter:T.NearestFilter,depthBuffer:true});this.target.depthTexture=new T.DepthTexture(width,height,T.UnsignedIntType)}
     else if(this.target.width!==width||this.target.height!==height)this.target.setSize(width,height)
     const target=renderer.getRenderTarget(),auto=renderer.shadowMap.autoUpdate
     const hidden=[],swapped=[]

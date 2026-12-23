@@ -1,5 +1,6 @@
 import * as T from 'three'
 import {catalog} from './terrain-items.mjs'
+import {createRenderTarget, isContextLost, isWebGPUBackend} from './renderer.mjs'
 
 // The stage owns the atlas. A generated swatch is the only sample whose
 // buffers, material and texture handles belong to this viewer.
@@ -76,7 +77,9 @@ class CatalogPreview {
     this.ink=canvas.getContext('2d',{alpha:false})
     this.frame=this.ink.createImageData(canvas.width,canvas.height)
     this.bytes=new Uint8Array(this.frame.data.length)
-    this.target=new T.WebGLRenderTarget(canvas.width,canvas.height,{colorSpace:T.SRGBColorSpace})
+    this.target=createRenderTarget(canvas.width,canvas.height,{colorSpace:T.SRGBColorSpace})
+    this.readbackTicket=0
+    this.disposed=false
     this.scene=new T.Scene()
     this.lightingScene=lighting.scene
     this.scene.background=new T.Color(0x243135)
@@ -110,16 +113,17 @@ class CatalogPreview {
     this.scene.overrideMaterial=grey?this.clay:null
     this.scene.environment=grey?null:(this.lightingScene?.environment??null)
     frameSubject(this.subject,lens,this.target,this.turntable,restBounds)
-    if(renderer.getContext().isContextLost())throw Error('显卡上下文不可用，请稍后重试')
+    if(isContextLost(renderer))throw Error('显卡上下文不可用，请稍后重试')
     const oldTarget=renderer.getRenderTarget(),face=renderer.getActiveCubeFace(),level=renderer.getActiveMipmapLevel()
     const auto=renderer.autoClear,shadow=renderer.shadowMap
     const autoColor=renderer.autoClearColor,autoDepth=renderer.autoClearDepth
     const clear=renderer.getClearColor(new T.Color()),alpha=renderer.getClearAlpha()
     const enabled=shadow.enabled,update=shadow.autoUpdate,needs=shadow.needsUpdate
-    const xr=renderer.xr.enabled
+    const xr=renderer.xr?.enabled
     const {width,height}=this.target
+    let readPromise=null
     try{
-      renderer.xr.enabled=false
+      if(renderer.xr)renderer.xr.enabled=false
       shadow.enabled=false
       shadow.autoUpdate=false
       renderer.autoClear=renderer.autoClearColor=renderer.autoClearDepth=true
@@ -127,7 +131,17 @@ class CatalogPreview {
       // viewport, clear colour, pixel ratio or drawing buffer is resized.
       renderer.setRenderTarget(this.target)
       renderer.render(this.scene,lens)
-      renderer.readRenderTargetPixels(this.target,0,0,width,height,this.bytes)
+      if(typeof renderer.readRenderTargetPixelsAsync==='function'){
+        const ticket=++this.readbackTicket
+        const topDown=isWebGPUBackend(renderer)
+        readPromise=renderer.readRenderTargetPixelsAsync(this.target,0,0,width,height).then(buf=>{
+          if(this.disposed||ticket!==this.readbackTicket)return
+          const src=buf instanceof Uint8Array?buf:new Uint8Array(buf.buffer,buf.byteOffset,buf.byteLength)
+          this.blitBytes(src,width,height,topDown)
+        }).catch(()=>{})
+      }else{
+        renderer.readRenderTargetPixels(this.target,0,0,width,height,this.bytes)
+      }
     }finally{
       renderer.autoClear=auto
       renderer.autoClearColor=autoColor
@@ -135,18 +149,28 @@ class CatalogPreview {
       shadow.enabled=enabled
       shadow.autoUpdate=update
       shadow.needsUpdate=needs
-      renderer.xr.enabled=xr
+      if(renderer.xr)renderer.xr.enabled=xr
       renderer.setRenderTarget(oldTarget,face,level)
       renderer.setClearColor(clear,alpha)
     }
-    // WebGL readback starts in the bottom left. Reuse both arrays on turns.
+    if(!readPromise){
+      this.blitBytes(this.bytes,width,height,false)
+    }
+  }
+  blitBytes(src,width,height,topDown){
     const stride=width*4
-    for(let y=0;y<height;y++){
-      this.frame.data.set(this.bytes.subarray(y*stride,(y+1)*stride),(height-1-y)*stride)
+    if(topDown){
+      this.frame.data.set(src.subarray(0,width*height*4))
+    }else{
+      for(let y=0;y<height;y++){
+        this.frame.data.set(src.subarray(y*stride,(y+1)*stride),(height-1-y)*stride)
+      }
     }
     this.ink.putImageData(this.frame,0,0)
   }
   dispose(){
+    this.disposed=true
+    this.readbackTicket++
     this.target.dispose()
     this.clay.dispose()
     for(const {copy} of this.lights)copy.shadow?.dispose()

@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {createPMREMGenerator} from './renderer.mjs'
 
 // Unified HDR PMREM environment generator for the battlefield stage.
 // Matches Lighting's key/sky/rim directions and adapts sky + ground bounce to
@@ -188,7 +189,7 @@ export class BattlefieldIBL {
     let target = this.#cache.get(spec.key)
     if (!target) {
       if (!this.#pmrem) {
-        this.#pmrem = new T.PMREMGenerator(renderer)
+        this.#pmrem = createPMREMGenerator(renderer)
       }
       target = bakeProfile(this.#pmrem, spec)
       this.#cache.set(spec.key, target)

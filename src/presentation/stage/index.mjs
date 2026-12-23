@@ -22,8 +22,13 @@ import {TacticalFieldVfx} from '../effects/tactical-fields.mjs'
 import {LobbyHangar} from './lobby-hangar.mjs'
 import {awaitAllPendingHdPacks, awaitLivePendingHdPacks, awaitPendingLocalHdPacks, hasPendingHdTextureSwaps, pumpHdTextureSwaps} from '../sc2/shared-textures.ts'
 import {ReaperDesk} from '../models/reaper/desk.mjs'
+import {createStageRenderer, isSoftwareRenderer as detectSoftwareRenderer} from './renderer.mjs'
 
 export class Stage {
+  static async create(canvas,labels,chunkLoader,existingRenderer=null) {
+    const renderer=existingRenderer||await createStageRenderer(canvas,{antialias:true,alpha:false})
+    return new Stage(canvas,labels,chunkLoader,renderer)
+  }
   scene=new T.Scene()
   previous=new Map()
   current=[]
@@ -32,7 +37,7 @@ export class Stage {
   constructor(canvas,labels,chunkLoader,existingRenderer=null) {
     this.renderer=existingRenderer||new T.WebGLRenderer({canvas,antialias:true,alpha:false})
     this.renderer.shadowMap.enabled=true
-    this.renderer.shadowMap.type=T.PCFSoftShadowMap
+    this.renderer.shadowMap.type=T.PCFShadowMap
     this.camera=new FieldCamera(canvas)
     this.skybox=new Skybox(this.scene)
     this.ibl=new BattlefieldIBL()
@@ -143,15 +148,7 @@ export class Stage {
     pumpHdTextureSwaps(this.renderer,0,512)
   }
   isSoftwareRenderer(){
-    try{
-      const gl=this.renderer?.getContext?.()
-      if(!gl)return false
-      const ext=gl.getExtension('WEBGL_debug_renderer_info')
-      const name=String(ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER))
-      return /swiftshader|llvmpipe|software/i.test(name)
-    }catch{
-      return false
-    }
+    return detectSoftwareRenderer(this.renderer)
   }
   async settleBattlefieldBeforeReveal(view,ping,onProgress){
     this.actors.sc2?.setDeferPrewarm?.(true)
