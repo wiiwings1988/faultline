@@ -3,6 +3,13 @@
 // restores the collapsed `Sphere02xx01BlackHole` cosmic-sapphire contrast core + ground Khalai warp anchor ring,
 // and drives concurrent `GLstand` hex-scanner sweeps across `Stand Build Start -> Stand Build -> Stand Build End`.
 import * as T from 'three'
+import {MeshBasicNodeMaterial} from 'three/webgpu'
+import {
+  Fn, uniform, texture, varying, uv, positionLocal, normalView, positionViewDirection,
+  float, vec2, vec3, vec4,
+  mix, smoothstep, clamp, abs, sin, cos, atan, pow, max, dot, normalize, length, fwidth,
+  If, Discard,
+} from 'three/tsl'
 import {RENDER_ORDER} from '../../render-order.mjs'
 
 let _coreSphereGeo = null
@@ -37,7 +44,6 @@ function getUnitColumnGeo() {
  */
 export function compileProtossWarpMeshMaterial(origMat, timeUniform, fadeUniform) {
   const nm = (origMat?.name || '').toLowerCase()
-  // Hide collapsed 0-size M3 black-hole helper primitives; replaced by smooth Fresnel singularity core below.
   if (nm.includes('xxx222') || /^material_12$/i.test(nm)) {
     return null
   }
@@ -48,9 +54,7 @@ export function compileProtossWarpMeshMaterial(origMat, timeUniform, fadeUniform
   const isHexScanner = nm.startsWith('technohex')
   const isTechBox = nm.includes('box')
 
-  const mat = new T.MeshBasicMaterial({
-    map: tex,
-    color: 0xffffff,
+  const mat = new MeshBasicNodeMaterial({
     transparent: true,
     depthWrite: false,
     depthTest: true,
@@ -59,188 +63,120 @@ export function compileProtossWarpMeshMaterial(origMat, timeUniform, fadeUniform
     side: T.DoubleSide,
   })
 
-  const scrollU = isOuterShield ? '0.16' : isInnerGrid ? '-0.22' : isHexScanner ? '0.0' : '0.08'
-  const scrollV = isOuterShield ? '0.11' : isInnerGrid ? '0.18' : isHexScanner ? '-0.24' : '0.0'
-  const gain = isHexScanner ? '0.58' : isTechBox ? '0.22' : isOuterShield ? '0.68' : isInnerGrid ? '0.55' : '0.78'
-  const gamma = isOuterShield ? '1.85' : isInnerGrid ? '1.60' : '1.40'
-  const maskExpr = isHexScanner
-    ? 'smoothstep(0.80, 0.97, pwPeak) * smoothstep(0.48, 0.96, pwSample.a)'
-    : isTechBox
-      ? 'smoothstep(0.86, 0.99, pwPeak) * pwSample.a'
-      : `pow(clamp((pwPeak - 0.12) / 0.88, 0.0, 1.0), ${gamma}) * pwSample.a`
+  const scrollU = isOuterShield ? 0.16 : isInnerGrid ? -0.22 : isHexScanner ? 0.0 : 0.08
+  const scrollV = isOuterShield ? 0.11 : isInnerGrid ? 0.18 : isHexScanner ? -0.24 : 0.0
+  const gain = isHexScanner ? 0.58 : isTechBox ? 0.22 : isOuterShield ? 0.68 : isInnerGrid ? 0.55 : 0.78
+  const gamma = isOuterShield ? 1.85 : isInnerGrid ? 1.60 : 1.40
 
-  mat.onBeforeCompile = shader => {
-    shader.uniforms.uPwTime = timeUniform
-    shader.uniforms.uPwFade = fadeUniform
-    shader.vertexShader =
-      'varying vec3 vPwNormal;\nvarying vec3 vPwViewDir;\n' +
-      shader.vertexShader.replace(
-        '#include <project_vertex>',
-        `#include <project_vertex>
-        #if defined( USE_ENVMAP ) || defined( USE_SKINNING )
-          vPwNormal = normalize(transformedNormal);
-        #else
-          vPwNormal = normalize(normalMatrix * normal);
-        #endif
-        vPwViewDir = normalize(-mvPosition.xyz);`,
-      )
-    shader.fragmentShader =
-      'uniform float uPwTime;\nuniform float uPwFade;\nvarying vec3 vPwNormal;\nvarying vec3 vPwViewDir;\n' +
-      shader.fragmentShader.replace(
-        '#include <map_fragment>',
-        `#ifdef USE_MAP
-          vec2 pwUv = vMapUv + vec2(${scrollU}, ${scrollV}) * uPwTime;
-          vec4 pwSample = texture2D(map, pwUv);
-          // High-pass energy extraction so grey-blue background fills (tronhex1_blue ~0.71) drop cleanly to 0
-          float pwPeak = max(pwSample.b, max(pwSample.g, pwSample.r));
-          float pwMask = ${maskExpr};
-          // Keep red channel low so multi-layer additive stacking stays vivid electric cyan-blue instead of clipping to white
-          vec3 pwCyan = mix(vec3(0.008, 0.34, 0.96), vec3(0.09, 0.82, 1.0), smoothstep(0.48, 0.99, pwPeak));
-          float pwEdge = 1.0;
-          ${
-            isOuterShield
-              ? `{
-                   float ndv = clamp(abs(dot(normalize(vPwNormal), normalize(vPwViewDir))), 0.0, 1.0);
-                   // Soft grazing-angle fade hides geodesic polygon facets while keeping swirling plasma bands crisp
-                   pwEdge = smoothstep(0.05, 0.44, ndv) * mix(1.22, 0.55, ndv);
-                 }`
-              : ''
-          }
-          diffuseColor.rgb = pwCyan * (pwMask * ${gain} * pwEdge * uPwFade);
-          diffuseColor.a = clamp(pwMask * pwEdge * uPwFade, 0.0, 1.0);
-        #else
-          diffuseColor.rgb *= vec3(0.08, 0.62, 1.0) * (0.55 * uPwFade);
-          diffuseColor.a *= uPwFade;
-        #endif`,
-      )
+  if (tex) {
+    const texNode = texture(tex)
+    const out = Fn(() => {
+      const pwUv = uv().add(vec2(scrollU, scrollV).mul(timeUniform))
+      const pwSample = texNode.sample(pwUv)
+      const pwPeak = max(pwSample.b, max(pwSample.g, pwSample.r))
+      const pwMask = isHexScanner
+        ? smoothstep(0.80, 0.97, pwPeak).mul(smoothstep(0.48, 0.96, pwSample.a))
+        : isTechBox
+          ? smoothstep(0.86, 0.99, pwPeak).mul(pwSample.a)
+          : pow(clamp(pwPeak.sub(0.12).div(0.88), 0.0, 1.0), gamma).mul(pwSample.a)
+      const pwCyan = mix(vec3(0.008, 0.34, 0.96), vec3(0.09, 0.82, 1.0), smoothstep(0.48, 0.99, pwPeak))
+      const ndv = clamp(abs(dot(normalize(normalView), normalize(positionViewDirection))), 0.0, 1.0)
+      const pwEdge = isOuterShield ? smoothstep(0.05, 0.44, ndv).mul(mix(1.22, 0.55, ndv)) : float(1.0)
+      return vec4(pwCyan.mul(pwMask.mul(gain).mul(pwEdge).mul(fadeUniform)), clamp(pwMask.mul(pwEdge).mul(fadeUniform), 0.0, 1.0))
+    })()
+    mat.colorNode = out.rgb
+    mat.opacityNode = out.a
+  } else {
+    mat.colorNode = vec3(0.08, 0.62, 1.0).mul(fadeUniform.mul(0.55))
+    mat.opacityNode = fadeUniform
   }
-  mat.customProgramCacheKey = () =>
-    `sc2-protoss-warp-mesh-v3-${isOuterShield ? 'sh' : isInnerGrid ? 'gr' : isHexScanner ? 'hx' : isTechBox ? 'bx' : 'gn'}`
   return mat
 }
 
 function createSingularityCoreMaterial(timeUniform, coreUniform) {
-  const mat = new T.ShaderMaterial({
-    uniforms: {
-      uPwTime: timeUniform,
-      uPwCore: coreUniform, // x = core opacity, y = pulse phase
-    },
+  const vLocalPos = varying(positionLocal, 'vPwCorePos')
+  const out = Fn(() => {
+    const ndv = clamp(dot(normalize(normalView), normalize(positionViewDirection)), 0.0, 1.0)
+    const voidAlpha = pow(ndv, 1.18).mul(0.92).mul(coreUniform.x)
+    If(voidAlpha.lessThan(0.004), () => { Discard() })
+
+    const az = atan(vLocalPos.z, vLocalPos.x)
+    const swirl = sin(vLocalPos.y.mul(8.5).sub(timeUniform.mul(4.4)).add(az.mul(3.0))).mul(0.5).add(0.5)
+    const swirl2 = sin(vLocalPos.y.mul(12.0).add(timeUniform.mul(3.3)).sub(az.mul(2.0))).mul(0.5).add(0.5)
+    const plasma = pow(swirl.mul(swirl2), 2.2)
+
+    const ringFw = max(fwidth(ndv).mul(1.5), 0.038)
+    const horizonRing = float(1.0).sub(smoothstep(0.0, ringFw.mul(2.2), abs(ndv.sub(0.38))))
+    const innerRing = float(1.0).sub(smoothstep(0.0, ringFw.mul(2.0), abs(ndv.sub(0.78))))
+
+    const deepVoid = vec3(0.006, 0.028, 0.115)
+    const cobaltMid = vec3(0.018, 0.16, 0.56)
+    const electricCyan = vec3(0.14, 0.78, 1.0)
+    const brightCyan = vec3(0.66, 0.96, 1.0)
+
+    const col0 = mix(cobaltMid, deepVoid, smoothstep(0.20, 0.72, ndv))
+      .add(electricCyan.mul(plasma.mul(0.62).mul(smoothstep(0.15, 0.85, ndv))))
+    const col1 = mix(col0, electricCyan.mul(1.15), horizonRing.mul(0.80))
+    const col = mix(col1, brightCyan, innerRing.mul(float(0.55).add(sin(timeUniform.mul(6.5)).mul(0.25))))
+    return vec4(col, clamp(voidAlpha.add(horizonRing.mul(0.36).mul(coreUniform.x)), 0.0, 0.95))
+  })()
+
+  const mat = new MeshBasicNodeMaterial({
     transparent: true,
     depthWrite: false,
     depthTest: true,
     toneMapped: false,
     blending: T.NormalBlending,
     side: T.FrontSide,
-    vertexShader: `
-      varying vec3 vNormalV;
-      varying vec3 vViewDir;
-      varying vec3 vLocalPos;
-      void main() {
-        vLocalPos = position;
-        vec4 mv = modelViewMatrix * vec4(position, 1.0);
-        vNormalV = normalize(normalMatrix * normal);
-        vViewDir = normalize(-mv.xyz);
-        gl_Position = projectionMatrix * mv;
-      }
-    `,
-    fragmentShader: `
-      uniform float uPwTime;
-      uniform vec2 uPwCore;
-      varying vec3 vNormalV;
-      varying vec3 vViewDir;
-      varying vec3 vLocalPos;
-
-      void main() {
-        float ndv = clamp(dot(normalize(vNormalV), normalize(vViewDir)), 0.0, 1.0);
-        // Smooth radial Fresnel singularity: zero hard polygon edge, deep cosmic royal-sapphire center
-        float voidAlpha = pow(ndv, 1.18) * 0.92 * uPwCore.x;
-        if (voidAlpha < 0.004) discard;
-
-        // Swirling psionic spiral filaments + razor-sharp event-horizon plasma ring
-        float az = atan(vLocalPos.z, vLocalPos.x);
-        float swirl = sin(vLocalPos.y * 8.5 - uPwTime * 4.4 + az * 3.0) * 0.5 + 0.5;
-        float swirl2 = sin(vLocalPos.y * 12.0 + uPwTime * 3.3 - az * 2.0) * 0.5 + 0.5;
-        float plasma = pow(swirl * swirl2, 2.2);
-
-        // Event horizon ring at ndv ~ 0.38 + tight inner singularity ring at ndv ~ 0.78
-        float ringFw = max(fwidth(ndv) * 1.5, 0.038);
-        float horizonRing = 1.0 - smoothstep(0.0, ringFw * 2.2, abs(ndv - 0.38));
-        float innerRing = 1.0 - smoothstep(0.0, ringFw * 2.0, abs(ndv - 0.78));
-
-        vec3 deepVoid = vec3(0.006, 0.028, 0.115);
-        vec3 cobaltMid = vec3(0.018, 0.16, 0.56);
-        vec3 electricCyan = vec3(0.14, 0.78, 1.0);
-        vec3 brightCyan = vec3(0.66, 0.96, 1.0);
-
-        vec3 col = mix(cobaltMid, deepVoid, smoothstep(0.20, 0.72, ndv));
-        col += electricCyan * (plasma * 0.62 * smoothstep(0.15, 0.85, ndv));
-        col = mix(col, electricCyan * 1.15, horizonRing * 0.80);
-        col = mix(col, brightCyan, innerRing * (0.55 + 0.25 * sin(uPwTime * 6.5)));
-
-        gl_FragColor = vec4(col, clamp(voidAlpha + horizonRing * 0.36 * uPwCore.x, 0.0, 0.95));
-      }
-    `,
   })
+  mat.colorNode = out.rgb
+  mat.opacityNode = out.a
   return mat
 }
 
 function createWarpAnchorRingMaterial(timeUniform, ringUniform) {
-  return new T.ShaderMaterial({
-    uniforms: {
-      uPwTime: timeUniform,
-      uPwRing: ringUniform, // x = opacity, y = progress (0..1)
-    },
+  const vCentered = varying(uv().mul(2.0).sub(1.0), 'vPwRingCentered')
+  const out = Fn(() => {
+    const r = length(vCentered)
+    If(r.greaterThan(1.0).or(ringUniform.x.lessThan(0.005)), () => { Discard() })
+    const fw = max(fwidth(r), 0.006)
+    const ang = atan(vCentered.y, vCentered.x)
+
+    const moat = float(1.0).sub(smoothstep(0.25, 0.92, r)).mul(0.42)
+    const moatRing = float(1.0).sub(smoothstep(0.0, 0.09, abs(r.sub(0.78)))).mul(0.46)
+
+    const outerLine = float(1.0).sub(smoothstep(fw.mul(0.7), fw.mul(2.1), abs(r.sub(0.78))))
+    const segOuter = smoothstep(-0.15, 0.25, cos(ang.mul(4.0).sub(timeUniform.mul(1.9))))
+
+    const innerLine = float(1.0).sub(smoothstep(fw.mul(0.7), fw.mul(2.0), abs(r.sub(0.50))))
+    const segInner = smoothstep(-0.25, 0.20, cos(ang.mul(6.0).add(timeUniform.mul(2.7))))
+
+    const tick = float(1.0).sub(smoothstep(0.0, 0.07, abs(sin(ang.mul(2.0)))))
+      .mul(smoothstep(0.52, 0.58, r)).mul(float(1.0).sub(smoothstep(0.84, 0.90, r)))
+
+    const lineGlow = outerLine.mul(float(0.35).add(segOuter.mul(0.65)))
+      .add(innerLine.mul(float(0.30).add(segInner.mul(0.70))))
+      .add(tick.mul(0.65))
+    const alpha = clamp(moat.add(moatRing).add(lineGlow.mul(0.92)).mul(ringUniform.x), 0.0, 0.95)
+    If(alpha.lessThan(0.006), () => { Discard() })
+
+    const darkBase = vec3(0.012, 0.055, 0.18)
+    const cyanLine = mix(vec3(0.14, 0.78, 1.0), vec3(0.86, 0.99, 1.0), clamp(lineGlow, 0.0, 1.0))
+    const col = mix(darkBase, cyanLine, clamp(lineGlow.mul(1.15).div(max(0.05, moat.add(moatRing).add(lineGlow))), 0.0, 1.0))
+    return vec4(col, alpha)
+  })()
+
+  const mat = new MeshBasicNodeMaterial({
     transparent: true,
     depthWrite: false,
     depthTest: true,
     toneMapped: false,
     blending: T.NormalBlending,
     side: T.DoubleSide,
-    vertexShader: `
-      varying vec2 vCentered;
-      void main() {
-        vCentered = uv * 2.0 - 1.0;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: `
-      uniform float uPwTime;
-      uniform vec2 uPwRing;
-      varying vec2 vCentered;
-
-      void main() {
-        float r = length(vCentered);
-        if (r > 1.0 || uPwRing.x < 0.005) discard;
-        float fw = max(fwidth(r), 0.006);
-        float ang = atan(vCentered.y, vCentered.x);
-
-        // Dark sapphire contrast moat under the warp field so ground ring reads crisply on whitebox & snow
-        float moat = (1.0 - smoothstep(0.25, 0.92, r)) * 0.42;
-        float moatRing = (1.0 - smoothstep(0.0, 0.09, abs(r - 0.78))) * 0.46;
-
-        // Outer 1.5px razor-sharp rotating Khalai segmented conduit ring
-        float outerLine = 1.0 - smoothstep(fw * 0.7, fw * 2.1, abs(r - 0.78));
-        float segOuter = smoothstep(-0.15, 0.25, cos(ang * 4.0 - uPwTime * 1.9));
-
-        // Inner counter-rotating progress/harmonic ring
-        float innerLine = 1.0 - smoothstep(fw * 0.7, fw * 2.0, abs(r - 0.50));
-        float segInner = smoothstep(-0.25, 0.20, cos(ang * 6.0 + uPwTime * 2.7));
-
-        // 4 cardinal Protoss pylon-alignment chevrons
-        float tick = (1.0 - smoothstep(0.0, 0.07, abs(sin(ang * 2.0)))) *
-                     smoothstep(0.52, 0.58, r) * (1.0 - smoothstep(0.84, 0.90, r));
-
-        float lineGlow = outerLine * (0.35 + 0.65 * segOuter) + innerLine * (0.30 + 0.70 * segInner) + tick * 0.65;
-        float alpha = clamp((moat + moatRing + lineGlow * 0.92) * uPwRing.x, 0.0, 0.95);
-        if (alpha < 0.006) discard;
-
-        vec3 darkBase = vec3(0.012, 0.055, 0.18);
-        vec3 cyanLine = mix(vec3(0.14, 0.78, 1.0), vec3(0.86, 0.99, 1.0), clamp(lineGlow, 0.0, 1.0));
-        vec3 col = mix(darkBase, cyanLine, clamp(lineGlow * 1.15 / max(0.05, moat + moatRing + lineGlow), 0.0, 1.0));
-        gl_FragColor = vec4(col, alpha);
-      }
-    `,
   })
+  mat.colorNode = out.rgb
+  mat.opacityNode = out.a
+  return mat
 }
 
 /**
@@ -248,10 +184,10 @@ function createWarpAnchorRingMaterial(timeUniform, ringUniform) {
  * a smooth Fresnel cosmic-sapphire singularity core, and a crisp `fwidth()` ground warp anchor ring.
  */
 export function buildProtossWarpRig(rig, clips) {
-  const timeUniform = {value: 0}
-  const fadeUniform = {value: 1}
-  const coreUniform = {value: new T.Vector2(1, 0)}
-  const ringUniform = {value: new T.Vector2(1, 0)}
+  const timeUniform = uniform(0)
+  const fadeUniform = uniform(1)
+  const coreUniform = uniform(new T.Vector2(1, 0))
+  const ringUniform = uniform(new T.Vector2(1, 0))
   const ownedMats = []
 
   rig.traverse(node => {
@@ -405,71 +341,48 @@ export function buildProtossWarpRig(rig, clips) {
 }
 
 function createUnitWarpColumnMaterial(timeUniform, colUniform) {
-  return new T.ShaderMaterial({
-    uniforms: {
-      uPwTime: timeUniform,
-      uPwCol: colUniform, // x = opacity, y = progress (0..1)
-    },
+  const vUv = uv()
+  const vAzimuth = varying(atan(positionLocal.z, positionLocal.x), 'vPwColAz')
+  const out = Fn(() => {
+    If(colUniform.x.lessThan(0.005), () => { Discard() })
+    const ndv = clamp(abs(dot(normalize(normalView), normalize(positionViewDirection))), 0.0, 1.0)
+    const edgeFade = smoothstep(0.03, 0.44, ndv)
+    const vertFade = smoothstep(0.0, 0.07, vUv.y).mul(float(1.0).sub(smoothstep(0.52, 1.0, vUv.y)))
+
+    const h1 = pow(sin(vAzimuth.mul(4.0).sub(vUv.y.mul(9.5)).add(timeUniform.mul(5.2))).mul(0.5).add(0.5), 3.2)
+    const h2 = pow(sin(vAzimuth.mul(6.0).add(vUv.y.mul(13.0)).sub(timeUniform.mul(6.4))).mul(0.5).add(0.5), 3.4)
+    const filaments = clamp(h1.mul(0.74).add(h2.mul(0.58)), 0.0, 1.0)
+
+    const scanY = mix(0.05, 0.82, clamp(colUniform.y, 0.0, 1.0))
+    const fwY = max(fwidth(vUv.y).mul(1.6), 0.012)
+    const scanLine = float(1.0).sub(smoothstep(0.0, fwY.mul(1.9), abs(vUv.y.sub(scanY))))
+    const scanHalo = float(1.0).sub(smoothstep(0.0, 0.085, abs(vUv.y.sub(scanY)))).mul(0.42)
+    const scanGlow = scanLine.mul(0.90).add(scanHalo).mul(float(1.0).sub(smoothstep(0.84, 1.0, vUv.y)))
+
+    const baseVeil = vertFade.mul(0.20)
+    const glow = filaments.mul(0.66).mul(vertFade).add(scanGlow)
+    const alpha = clamp(baseVeil.add(glow).mul(edgeFade).mul(colUniform.x), 0.0, 0.94)
+    If(alpha.lessThan(0.006), () => { Discard() })
+
+    const darkSapphire = vec3(0.010, 0.048, 0.165)
+    const electricCyan = vec3(0.10, 0.78, 1.0)
+    const brightScan = vec3(0.76, 0.98, 1.0)
+    const energyCol = mix(electricCyan, brightScan, clamp(scanLine.mul(0.85).add(filaments.mul(0.35)), 0.0, 1.0))
+    const col = mix(darkSapphire, energyCol, clamp(glow.mul(1.15).div(max(0.04, baseVeil.add(glow))), 0.0, 1.0))
+    return vec4(col, alpha)
+  })()
+
+  const mat = new MeshBasicNodeMaterial({
     transparent: true,
     depthWrite: false,
     depthTest: true,
     toneMapped: false,
     blending: T.NormalBlending,
     side: T.DoubleSide,
-    vertexShader: `
-      varying vec2 vUv;
-      varying vec3 vNormalV;
-      varying vec3 vViewDir;
-      varying float vAzimuth;
-      void main() {
-        vUv = uv;
-        vAzimuth = atan(position.z, position.x);
-        vec4 mv = modelViewMatrix * vec4(position, 1.0);
-        vNormalV = normalize(normalMatrix * normal);
-        vViewDir = normalize(-mv.xyz);
-        gl_Position = projectionMatrix * mv;
-      }
-    `,
-    fragmentShader: `
-      uniform float uPwTime;
-      uniform vec2 uPwCol;
-      varying vec2 vUv;
-      varying vec3 vNormalV;
-      varying vec3 vViewDir;
-      varying float vAzimuth;
-
-      void main() {
-        if (uPwCol.x < 0.005) discard;
-        float ndv = clamp(abs(dot(normalize(vNormalV), normalize(vViewDir))), 0.0, 1.0);
-        float edgeFade = smoothstep(0.03, 0.44, ndv);
-        float vertFade = smoothstep(0.0, 0.07, vUv.y) * (1.0 - smoothstep(0.52, 1.0, vUv.y));
-
-        // Dual counter-rotating upward-streaming helical psionic filaments
-        float h1 = pow(sin(vAzimuth * 4.0 - vUv.y * 9.5 + uPwTime * 5.2) * 0.5 + 0.5, 3.2);
-        float h2 = pow(sin(vAzimuth * 6.0 + vUv.y * 13.0 - uPwTime * 6.4) * 0.5 + 0.5, 3.4);
-        float filaments = clamp(h1 * 0.74 + h2 * 0.58, 0.0, 1.0);
-
-        // Rising horizontal materialization scan band sweeping from feet (0.05) to head (0.82)
-        float scanY = mix(0.05, 0.82, clamp(uPwCol.y, 0.0, 1.0));
-        float fwY = max(fwidth(vUv.y) * 1.6, 0.012);
-        float scanLine = 1.0 - smoothstep(0.0, fwY * 1.9, abs(vUv.y - scanY));
-        float scanHalo = (1.0 - smoothstep(0.0, 0.085, abs(vUv.y - scanY))) * 0.42;
-        float scanGlow = (scanLine * 0.90 + scanHalo) * (1.0 - smoothstep(0.84, 1.0, vUv.y));
-
-        float baseVeil = 0.20 * vertFade;
-        float glow = filaments * 0.66 * vertFade + scanGlow;
-        float alpha = clamp((baseVeil + glow) * edgeFade * uPwCol.x, 0.0, 0.94);
-        if (alpha < 0.006) discard;
-
-        vec3 darkSapphire = vec3(0.010, 0.048, 0.165);
-        vec3 electricCyan = vec3(0.10, 0.78, 1.0);
-        vec3 brightScan = vec3(0.76, 0.98, 1.0);
-        vec3 energyCol = mix(electricCyan, brightScan, clamp(scanLine * 0.85 + filaments * 0.35, 0.0, 1.0));
-        vec3 col = mix(darkSapphire, energyCol, clamp(glow * 1.15 / max(0.04, baseVeil + glow), 0.0, 1.0));
-        gl_FragColor = vec4(col, alpha);
-      }
-    `,
   })
+  mat.colorNode = out.rgb
+  mat.opacityNode = out.a
+  return mat
 }
 
 /**
@@ -478,9 +391,9 @@ function createUnitWarpColumnMaterial(timeUniform, colUniform) {
 export function buildProtossUnitWarpRig(radius = 18) {
   const holder = new T.Group()
   holder.name = 'sc2.protoss.unit_warp'
-  const timeUniform = {value: 0}
-  const ringUniform = {value: new T.Vector2(1, 0)}
-  const colUniform = {value: new T.Vector2(1, 0)}
+  const timeUniform = uniform(0)
+  const ringUniform = uniform(new T.Vector2(1, 0))
+  const colUniform = uniform(new T.Vector2(1, 0))
   const ownedMats = []
 
   const ringMat = createWarpAnchorRingMaterial(timeUniform, ringUniform)

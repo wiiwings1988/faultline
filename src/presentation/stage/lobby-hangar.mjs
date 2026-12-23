@@ -2,206 +2,217 @@
 // onto a physical 3D steel-grate rotary turntable with canyon gantry back-rim lighting, drifting foundry smoke,
 // and the Environment-03.3 `filmFrag` 12-tap depth AO / steel-sheen reflection / display grade.
 import * as T from 'three'
+import {MeshBasicNodeMaterial} from 'three/webgpu'
+import {
+  Fn, uniform, texture, positionLocal, screenUV,
+  float, vec2, vec3, vec4,
+  mix, smoothstep, clamp, abs, sin, cos, sqrt, min, max, dot,
+  normalize, length, reflect, If, Loop, Break, select,
+  getViewPosition, getScreenPositionFromClip, perspectiveDepthToViewZ,
+  sRGBTransferOETF, sRGBTransferEOTF,
+} from 'three/tsl'
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import {clone as cloneSkeleton} from 'three/addons/utils/SkeletonUtils.js'
 import hangarUrl from '../../../assets/ui/v19/hangar-backdrop.webp'
 import {STORYMODE_UI_HEROES} from '../sc2/storymode-ui-manifest.ts'
 import {awaitAllPendingHdPacks, parseSc2Gltf, pumpHdTextureSwaps} from '../sc2/shared-textures.ts'
 import {LobbyHangarDeck} from './lobby-hangar-deck.mjs'
+import {createRenderTarget, createPMREMGenerator, supportsHalfFloat, getMaxSamples, getMaxAnisotropy} from './renderer.mjs'
 
 const SPARK_COUNT = 54
 
-// Perspective-adapted Environment-03.3 `filmFrag` (mirrors `src/presentation/stage/composite.mjs`):
-// - 12-tap linearized-depth screen-space Ambient Occlusion
-// - 12-step damp brushed-steel planar reflection on the Y=0 hangar deck
-// - 12-tap restrained highlight bloom & metal-seam micro-contrast reconstruction
-// - Unified S-curve contrast, subtle vignette, and cool-slate shadow floor `vec3(.011, .018, .023)`
-const HANGAR_FILM_FRAGMENT = `
-uniform sampler2D imageMap, zMap;
-uniform vec2 px;
-uniform float cameraNear, cameraFar;
-uniform mat4 inverseProjection, cameraWorld, viewProjection;
-uniform vec3 cameraPos;
-uniform vec3 bayLens; // optical centre (UV), right limit of the room
-uniform bool steelDeck;
-varying vec2 screenUv;
+const hFilmLum = c => dot(c, vec3(0.238, 0.654, 0.108))
+const hFilmDisplay = v => sRGBTransferOETF(max(v, vec3(0.0)))
+const hFilmLinear = v => sRGBTransferEOTF(max(v, vec3(0.0)))
+const hFilmTone3D = linIn => {
+  const lin = max(linIn, vec3(0.0)).mul(0.96)
+  return lin.mul(lin.mul(2.51).add(0.03)).div(lin.mul(lin.mul(2.43).add(0.59)).add(0.14))
+}
 
-float filmLum(vec3 c) { return dot(c, vec3(.238, .654, .108)); }
-vec3 filmDisplay(vec3 v) {
-  v = max(v, vec3(0.));
-  return mix(v * 12.92, 1.055 * pow(v, vec3(.416666667)) - .055, step(vec3(.0031308), v));
+function makeHangarBlackTex() {
+  const tex = new T.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, T.RGBAFormat)
+  tex.minFilter = tex.magFilter = T.LinearFilter
+  tex.needsUpdate = true
+  return tex
 }
-vec3 filmLinear(vec3 v) {
-  v = max(v, vec3(0.));
-  return mix(v / 12.92, pow((v + .055) / 1.055, vec3(2.4)), step(vec3(.04045), v));
-}
-vec3 filmTone3D(vec3 lin) {
-  lin = max(lin, vec3(0.)) * 0.96;
-  return (lin * (2.51 * lin + 0.03)) / (lin * (2.43 * lin + 0.59) + 0.14);
-}
-vec3 filmAtDepth(vec2 cuv, float d) {
-  vec3 lin = texture2D(imageMap, cuv).rgb;
-  if (d < 0.99985) {
-    lin = filmTone3D(lin);
-  } else {
-    lin = lin / (1.0 + max(vec3(0.0), lin - 0.85) * 0.45);
-  }
-  return filmDisplay(lin);
-}
-vec3 filmSample(vec2 uv) {
-  vec2 at = clamp(uv, vec2(0.), vec2(1.));
-  return filmAtDepth(at,texture2D(zMap,at).r);
-}
-float linearDepth(float d) {
-  return (cameraNear * cameraFar) / (cameraFar - d * (cameraFar - cameraNear));
-}
-vec3 filmWorld(vec2 uv, float z) {
-  vec4 p = inverseProjection * vec4(uv * 2. - 1., z * 2. - 1., 1.);
-  return (cameraWorld * vec4(p.xyz / p.w, 1.)).xyz;
-}
-vec3 filmSteelReflect(vec3 color, vec3 P) {
-  float radial = length(P.xz);
-  float brush = sin(P.x * 3.7 + P.z * 2.3) * 0.011 + cos(P.x * 7.1 - P.z * 5.9) * 0.007;
-  vec3 V = normalize(P - cameraPos);
-  vec3 N = normalize(vec3(brush, 1.0, -brush * 0.7));
-  vec3 D = reflect(V, N);
-  if (D.y <= 0.01) return color;
-
-  vec2 hitUv = screenUv;
-  float valid = 0.0;
-  for (int j = 0; j < 12; j++) {
-    float jf = float(j) + 1.0;
-    float t = 0.55 + 1.35 * jf + 0.32 * jf * jf;
-    vec3 probeW = P + vec3(0.0, 0.08, 0.0) + D * t;
-    vec4 clip = viewProjection * vec4(probeW, 1.0);
-    if (clip.w <= 0.01) break;
-    vec3 ndc = clip.xyz / clip.w;
-    vec2 uv = 0.5 + 0.5 * ndc.xy;
-    if (uv.x < 0.004 || uv.x > 0.996 || uv.y < 0.004 || uv.y > 0.996) break;
-    float rayZ = linearDepth(0.5 + 0.5 * ndc.z);
-    float sceneD = texture2D(zMap, uv).r;
-    if (sceneD < 0.99985) {
-      float sceneZ = linearDepth(sceneD);
-      float gap = rayZ - sceneZ;
-      if (gap > 0.18 && gap < 14.0) {
-        float edgeFade = smoothstep(0.0, 0.05, min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)));
-        valid = edgeFade * (1.0 - smoothstep(14.0, 34.0, t)) * (1.0 - smoothstep(6.5, 14.0, gap));
-        hitUv = uv;
-        break;
-      }
-    }
-  }
-  if (valid < 0.002) return color;
-  vec2 blur = vec2(2.2, 3.4) * px;
-  vec3 refl = 0.36 * filmSample(hitUv) + 0.16 * (
-    filmSample(hitUv + blur) + filmSample(hitUv - blur) +
-    filmSample(hitUv + vec2(-blur.x, blur.y)) + filmSample(hitUv + vec2(blur.x, -blur.y))
-  );
-  float sheen = radial > 24.6 ? 0.135 : 0.092;
-  return mix(color, refl * vec3(0.84, 0.90, 0.96) + vec3(0.014, 0.021, 0.027), valid * sheen);
-}
-void main() {
-  float h = texture2D(zMap, screenUv).r;
-  vec3 raw = filmAtDepth(screenUv,h), c = raw;
-  float centerZ = linearDepth(h);
-  float occ = 0.0;
-  bool bay = bayLens.z > 0.;
-  // Keep the focus on the unit as the camera dollies for the launch preview.
-  float distant = bay ? smoothstep(6.,33.,centerZ-cameraPos.z) : 0.;
-  float surround = bay ? 1. : 0.;
-  if (distant > .001 && screenUv.x < bayLens.z) {
-    vec3 sum = raw;
-    float weight = 1.;
-    float radius = (2.1+3.6*distant)*min(1.9,1./(1000.*px.y));
-    for(int j=0;j<16;j++){
-      float angle=float(j)*2.39996;
-      vec2 at=screenUv+vec2(cos(angle),sin(angle))*sqrt(float(j)+.4)*.25*radius*px;
-      float depth=texture2D(zMap,at).r;
-      float k=smoothstep(3.,14.,linearDepth(depth)-cameraPos.z);
-      sum+=k*filmAtDepth(at,depth);
-      weight+=k;
-    }
-    float fade=1.-smoothstep(bayLens.z-.045,bayLens.z,screenUv.x);
-    raw=mix(raw,sum/weight,distant*fade);
-    c=raw;
-  }
-
-  if (h < 0.99985) {
-    vec3 world = filmWorld(screenUv, h);
-    if (bay) {
-      // Hold the lights on the actor. Fall off separately across the floor,
-      // side fixtures and the deeper layers of the room.
-      float rear=smoothstep(3.8,17.,-world.z);
-      float wings=smoothstep(10.5,17.,abs(world.x));
-      float floorDim=.57*(1.-smoothstep(.85,1.65,world.y));
-      surround=max(floorDim,max(rear,.73*wings));
-    }
-    if (steelDeck && (abs(world.y) < 0.24 || (bay && abs(world.y-.88)<.08))) {
-      c = filmSteelReflect(c, world);
-    }
-  }
-
-  vec3 bloom = vec3(0.), soft = vec3(0.);
-  for (int i = 0; i < 12; i++) {
-    float j = float(i), r = 1.38 + j * .89;
-    vec2 a = vec2(cos(j * 2.40), sin(j * 2.40)), delta = a * px * r;
-    if (h < 0.99985) {
-      float sampleD = texture2D(zMap, clamp(screenUv + delta, vec2(0.), vec2(1.))).r;
-      if (sampleD < 0.99985) {
-        float dz = centerZ - linearDepth(sampleD);
-        occ += smoothstep(0.26, 2.25, dz) * (1.0 - smoothstep(9.5, 21.0, dz));
-      }
-    }
-    vec3 b = filmSample(screenUv + delta * 1.12);
-    bloom += b * smoothstep(.72, .98, filmLum(b) * .54 + .46 * max(b.r, max(b.g, b.b))) * (.98 - j * .053);
-    if (i < 4) soft += filmSample(screenUv + px * a * .89);
-  }
-
-  c *= 1. - .46 * occ / 12.;
-  c += (bay ? .017 : .038) * bloom;
-  vec3 d = raw - .25 * soft;
-  c += clamp(d * .12, vec3(-.026), vec3(.026)) - d * smoothstep(.22, .61, abs(filmLum(d))) * .25;
-  c = max(vec3(0.), (c - .193) * 1.085 + .193);
-  c = mix(vec3(filmLum(c)), c, 1.04);
-  vec2 offset = screenUv - (bay ? bayLens.xy : vec2(.5));
-  c *= 1. - (bay ? .91 : .46) * dot(offset,offset);
-  if(bay) {
-    c*=1.-.39*surround-.13*distant;
-    c=mix(c,c*vec3(.93,.984,1.055),1.-smoothstep(.09,.56,filmLum(c)));
-    c=mix(c,c*vec3(1.03,1.006,.977),smoothstep(.49,.9,filmLum(c)));
-  }
-  c += vec3(.011, .018, .023);
-  gl_FragColor = vec4(filmLinear(c), 1.);
-  #include <colorspace_fragment>
-}
-`
 
 class LobbyHangarComposite {
   size = new T.Vector2()
   target = null
 
   constructor() {
-    this.uniforms = {
-      imageMap: {value: null},
-      zMap: {value: null},
-      px: {value: new T.Vector2()},
-      cameraNear: {value: 22},
-      cameraFar: {value: 190},
-      inverseProjection: {value: new T.Matrix4()},
-      cameraWorld: {value: new T.Matrix4()},
-      viewProjection: {value: new T.Matrix4()},
-      cameraPos: {value: new T.Vector3()},
-      bayLens: {value: new T.Vector3()},
-      steelDeck: {value: true},
+    this.#blackTex = makeHangarBlackTex()
+    this.#dummyDepth = new T.DepthTexture(1, 1, T.UnsignedIntType)
+    const u = {
+      imageMap: texture(this.#blackTex),
+      zMap: texture(this.#dummyDepth),
+      px: uniform(new T.Vector2(1 / 1280, 1 / 720)),
+      cameraNear: uniform(22),
+      cameraFar: uniform(190),
+      inverseProjection: uniform(new T.Matrix4()),
+      cameraWorld: uniform(new T.Matrix4()),
+      viewProjection: uniform(new T.Matrix4()),
+      cameraPos: uniform(new T.Vector3()),
+      bayLens: uniform(new T.Vector3()),
+      steelDeck: uniform(1),
     }
-    this.material = new T.ShaderMaterial({
-      uniforms: this.uniforms,
-      vertexShader: 'varying vec2 screenUv; void main() { screenUv = uv; gl_Position = vec4(position.xy, 0., 1.); }',
-      fragmentShader: HANGAR_FILM_FRAGMENT,
+    this.uniforms = u
+
+    const sampleDepth = uvCoord => float(u.zMap.sample(clamp(uvCoord, vec2(0.0), vec2(1.0))))
+    const linearDepth = d => perspectiveDepthToViewZ(d, u.cameraNear, u.cameraFar).negate()
+    const filmAtDepth = (cuv, d) => {
+      const clamped = clamp(cuv, vec2(0.0), vec2(1.0))
+      const lin = u.imageMap.sample(clamped).rgb
+      const mapped = select(
+        d.lessThan(0.99985),
+        hFilmTone3D(lin),
+        lin.div(vec3(1.0).add(max(vec3(0.0), lin.sub(0.85)).mul(0.45))),
+      )
+      return hFilmDisplay(mapped)
+    }
+    const filmSample = uvCoord => {
+      const at = clamp(uvCoord, vec2(0.0), vec2(1.0))
+      return filmAtDepth(at, sampleDepth(at))
+    }
+    const filmWorld = (suv, z) => {
+      const viewPos = getViewPosition(suv, z, u.inverseProjection)
+      return u.cameraWorld.mul(vec4(viewPos, 1.0)).xyz
+    }
+
+    const filmSteelReflect = Fn(([colorIn, P], builder) => {
+      const isWebGPU = builder.renderer.coordinateSystem === T.WebGPUCoordinateSystem
+      const out = colorIn.toVar()
+      const radial = length(P.xz)
+      const brush = sin(P.x.mul(3.7).add(P.z.mul(2.3))).mul(0.011).add(cos(P.x.mul(7.1).sub(P.z.mul(5.9))).mul(0.007))
+      const V = normalize(P.sub(u.cameraPos))
+      const N = normalize(vec3(brush, 1.0, brush.mul(-0.7)))
+      const D = reflect(V, N)
+      If(D.y.greaterThan(0.01), () => {
+        const hitUv = screenUV.toVar()
+        const valid = float(0.0).toVar()
+        Loop(12, ({i}) => {
+          const jf = float(i).add(1.0)
+          const t = float(0.55).add(jf.mul(1.35)).add(jf.mul(jf).mul(0.32))
+          const probeW = P.add(vec3(0.0, 0.08, 0.0)).add(D.mul(t))
+          const clip = u.viewProjection.mul(vec4(probeW, 1.0))
+          If(clip.w.lessThanEqual(0.01), () => { Break() })
+          const puv = getScreenPositionFromClip(clip)
+          If(puv.x.lessThan(0.004).or(puv.x.greaterThan(0.996)).or(puv.y.lessThan(0.004)).or(puv.y.greaterThan(0.996)), () => { Break() })
+          const ndcZ = clip.z.div(clip.w)
+          const rayDepth = isWebGPU ? ndcZ : ndcZ.mul(0.5).add(0.5)
+          const rayZ = linearDepth(rayDepth)
+          const sceneD = sampleDepth(puv)
+          If(sceneD.lessThan(0.99985), () => {
+            const sceneZ = linearDepth(sceneD)
+            const gap = rayZ.sub(sceneZ)
+            If(gap.greaterThan(0.18).and(gap.lessThan(14.0)), () => {
+              const edgeFade = smoothstep(0.0, 0.05, min(min(puv.x, float(1.0).sub(puv.x)), min(puv.y, float(1.0).sub(puv.y))))
+              valid.assign(edgeFade.mul(float(1.0).sub(smoothstep(14.0, 34.0, t))).mul(float(1.0).sub(smoothstep(6.5, 14.0, gap))))
+              hitUv.assign(puv)
+              Break()
+            })
+          })
+        })
+        If(valid.greaterThanEqual(0.002), () => {
+          const blur = vec2(2.2, 3.4).mul(u.px)
+          const refl = filmSample(hitUv).mul(0.36)
+            .add(
+              filmSample(hitUv.add(blur))
+                .add(filmSample(hitUv.sub(blur)))
+                .add(filmSample(hitUv.add(vec2(blur.x.negate(), blur.y))))
+                .add(filmSample(hitUv.add(vec2(blur.x, blur.y.negate()))))
+                .mul(0.16),
+            )
+          const sheen = select(radial.greaterThan(24.6), float(0.135), float(0.092))
+          out.assign(mix(out, refl.mul(vec3(0.84, 0.90, 0.96)).add(vec3(0.014, 0.021, 0.027)), valid.mul(sheen)))
+        })
+      })
+      return out
+    })
+
+    this.material = new MeshBasicNodeMaterial({
       depthTest: false,
       depthWrite: false,
       toneMapped: false,
     })
+    this.material.vertexNode = vec4(positionLocal.xy, 0.0, 1.0)
+    this.material.colorNode = Fn(() => {
+      const h = sampleDepth(screenUV)
+      const raw = filmAtDepth(screenUV, h).toVar()
+      const c = raw.toVar()
+      const centerZ = linearDepth(h)
+      const occ = float(0.0).toVar()
+      const bay = u.bayLens.z.greaterThan(0.0)
+      const distant = select(bay, smoothstep(6.0, 33.0, centerZ.sub(u.cameraPos.z)), float(0.0))
+      const surround = select(bay, float(1.0), float(0.0)).toVar()
+
+      If(distant.greaterThan(0.001).and(screenUV.x.lessThan(u.bayLens.z)), () => {
+        const sum = raw.toVar()
+        const weight = float(1.0).toVar()
+        const radius = float(2.1).add(distant.mul(3.6)).mul(min(1.9, float(1.0).div(u.px.y.mul(1000.0))))
+        for (let j = 0; j < 16; j++) {
+          const angle = j * 2.39996
+          const srad = Math.sqrt(j + 0.4) * 0.25
+          const at = screenUV.add(vec2(Math.cos(angle) * srad, Math.sin(angle) * srad).mul(radius).mul(u.px))
+          const depth = sampleDepth(at)
+          const k = smoothstep(3.0, 14.0, linearDepth(depth).sub(u.cameraPos.z))
+          sum.addAssign(filmAtDepth(at, depth).mul(k))
+          weight.addAssign(k)
+        }
+        const fade = float(1.0).sub(smoothstep(u.bayLens.z.sub(0.045), u.bayLens.z, screenUV.x))
+        raw.assign(mix(raw, sum.div(weight), distant.mul(fade)))
+        c.assign(raw)
+      })
+
+      If(h.lessThan(0.99985), () => {
+        const world = filmWorld(screenUV, h)
+        If(bay, () => {
+          const rear = smoothstep(3.8, 17.0, world.z.negate())
+          const wings = smoothstep(10.5, 17.0, abs(world.x))
+          const floorDim = float(0.57).mul(float(1.0).sub(smoothstep(0.85, 1.65, world.y)))
+          surround.assign(max(floorDim, max(rear, wings.mul(0.73))))
+        })
+        const onDeck = abs(world.y).lessThan(0.24).or(bay.and(abs(world.y.sub(0.88)).lessThan(0.08)))
+        If(u.steelDeck.greaterThan(0.5).and(onDeck), () => {
+          c.assign(filmSteelReflect(c, world))
+        })
+      })
+
+      const bloom = vec3(0.0).toVar()
+      const soft = vec3(0.0).toVar()
+      for (let i = 0; i < 12; i++) {
+        const r = 1.38 + i * 0.89
+        const a = vec2(Math.cos(i * 2.40), Math.sin(i * 2.40))
+        const delta = a.mul(u.px).mul(r)
+        If(h.lessThan(0.99985), () => {
+          const sampleD = sampleDepth(screenUV.add(delta))
+          If(sampleD.lessThan(0.99985), () => {
+            const dz = centerZ.sub(linearDepth(sampleD))
+            occ.addAssign(smoothstep(0.26, 2.25, dz).mul(float(1.0).sub(smoothstep(9.5, 21.0, dz))))
+          })
+        })
+        const b = filmSample(screenUV.add(delta.mul(1.12)))
+        bloom.addAssign(b.mul(smoothstep(0.72, 0.98, hFilmLum(b).mul(0.54).add(max(b.r, max(b.g, b.b)).mul(0.46)))).mul(0.98 - i * 0.053))
+        if (i < 4) soft.addAssign(filmSample(screenUV.add(u.px.mul(a).mul(0.89))))
+      }
+
+      c.mulAssign(float(1.0).sub(occ.mul(0.46 / 12.0)))
+      c.addAssign(bloom.mul(select(bay, float(0.017), float(0.038))))
+      const d = raw.sub(soft.mul(0.25))
+      c.addAssign(clamp(d.mul(0.12), vec3(-0.026), vec3(0.026)).sub(d.mul(smoothstep(0.22, 0.61, abs(hFilmLum(d)))).mul(0.25)))
+      c.assign(max(vec3(0.0), c.sub(0.193).mul(1.085).add(0.193)))
+      c.assign(mix(vec3(hFilmLum(c)), c, 1.04))
+      const offset = screenUV.sub(select(bay, u.bayLens.xy, vec2(0.5)))
+      c.mulAssign(float(1.0).sub(select(bay, float(0.91), float(0.46)).mul(dot(offset, offset))))
+      If(bay, () => {
+        c.mulAssign(float(1.0).sub(surround.mul(0.39)).sub(distant.mul(0.13)))
+        c.assign(mix(c, c.mul(vec3(0.93, 0.984, 1.055)), float(1.0).sub(smoothstep(0.09, 0.56, hFilmLum(c)))))
+        c.assign(mix(c, c.mul(vec3(1.03, 1.006, 0.977)), smoothstep(0.49, 0.9, hFilmLum(c))))
+      })
+      c.addAssign(vec3(0.011, 0.018, 0.023))
+      return hFilmLinear(c)
+    })()
+
     this.scene = new T.Scene()
     this.quad = new T.Mesh(new T.PlaneGeometry(2, 2), this.material)
     this.quad.frustumCulled = false
@@ -209,19 +220,22 @@ class LobbyHangarComposite {
     this.camera = new T.Camera()
   }
 
+  #blackTex = null
+  #dummyDepth = null
+
   render(renderer, scene, camera, bayEdge = 0, steelDeck = true) {
     renderer.getDrawingBufferSize(this.size)
     const width = Math.max(1, Math.round(this.size.x))
     const height = Math.max(1, Math.round(this.size.y))
 
     if (!this.target) {
-      this.target = new T.WebGLRenderTarget(width, height, {
+      this.target = createRenderTarget(width, height, {
         minFilter: T.LinearFilter,
         magFilter: T.LinearFilter,
         depthBuffer: true,
-        type: renderer.extensions.has('EXT_color_buffer_float') ? T.HalfFloatType : T.UnsignedByteType,
+        type: supportsHalfFloat(renderer) ? T.HalfFloatType : T.UnsignedByteType,
       })
-      this.target.samples = Math.min(4, renderer.capabilities?.maxSamples || 0)
+      this.target.samples = getMaxSamples(renderer, 4)
       this.target.depthTexture = new T.DepthTexture(width, height, T.UnsignedIntType)
     } else if (this.target.width !== width || this.target.height !== height) {
       this.target.setSize(width, height)
@@ -233,15 +247,12 @@ class LobbyHangarComposite {
     this.uniforms.px.value.set(1 / width, 1 / height)
     this.uniforms.cameraNear.value = camera.near
     this.uniforms.cameraFar.value = camera.far
-    this.uniforms.inverseProjection.value.copy(camera.projectionMatrixInverse)
-    this.uniforms.cameraWorld.value.copy(camera.matrixWorld)
-    this.uniforms.viewProjection.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
-    this.uniforms.cameraPos.value.setFromMatrixPosition(camera.matrixWorld)
     const view = camera.view
-    const cx = view?.enabled ? .5 - view.offsetX / view.fullWidth : .5
-    const cy = view?.enabled ? .5 + view.offsetY / view.fullHeight : .5
+    const cx = view?.enabled ? 0.5 - view.offsetX / view.fullWidth : 0.5
+    // Top-down screenUV optical center: y=0 top, y=1 bottom
+    const cy = view?.enabled ? 0.5 - view.offsetY / view.fullHeight : 0.5
     this.uniforms.bayLens.value.set(cx, cy, bayEdge)
-    this.uniforms.steelDeck.value = steelDeck
+    this.uniforms.steelDeck.value = steelDeck ? 1 : 0
 
     const prevTarget = renderer.getRenderTarget()
     const prevToneMapping = renderer.toneMapping
@@ -253,6 +264,10 @@ class LobbyHangarComposite {
       renderer.setRenderTarget(this.target)
       renderer.clear()
       renderer.render(scene, camera)
+      this.uniforms.inverseProjection.value.copy(camera.projectionMatrixInverse)
+      this.uniforms.cameraWorld.value.copy(camera.matrixWorld)
+      this.uniforms.viewProjection.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+      this.uniforms.cameraPos.value.setFromMatrixPosition(camera.matrixWorld)
       renderer.setRenderTarget(prevTarget)
       renderer.render(this.scene, this.camera)
     } finally {
@@ -265,6 +280,8 @@ class LobbyHangarComposite {
   dispose() {
     this.target?.dispose()
     this.target = null
+    this.#blackTex?.dispose()
+    this.#dummyDepth?.dispose()
     this.quad.geometry.dispose()
     this.material.dispose()
     this.scene.clear()
@@ -293,8 +310,8 @@ function makeSparkTexture() {
  * - Dark rocky canyon walls on the sides and glowing molten foundry fire rear-below
  */
 function bakeCanyonHangarIBL(renderer) {
-  const pmrem = new T.PMREMGenerator(renderer)
-  pmrem.compileEquirectangularShader()
+  const pmrem = createPMREMGenerator(renderer)
+  pmrem.compileEquirectangularShader?.()
 
   const envScene = new T.Scene()
   envScene.background = new T.Color(0x16191c)
@@ -518,7 +535,7 @@ export class LobbyHangar {
 
   #ensureEnvironment(renderer) {
     if (this.scene.environment || this.disposed) return
-    this.maxAnisotropy = Math.min(4, renderer.capabilities?.getMaxAnisotropy?.() || 1)
+    this.maxAnisotropy = getMaxAnisotropy(renderer, 4)
     this.deck.ensureBuilt(this.maxAnisotropy)
     this.envTarget ??= bakeCanyonHangarIBL(renderer)
     this.scene.environment = this.envTarget.texture

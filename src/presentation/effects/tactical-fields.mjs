@@ -1,4 +1,11 @@
 import * as T from 'three'
+import {MeshBasicNodeMaterial} from 'three/webgpu'
+import {
+  Fn, uniform, attribute, varying, uv, positionGeometry, normalView, positionViewDirection,
+  float, vec2, vec3, vec4,
+  mix, smoothstep, clamp, abs, sin, cos, atan, fract, floor, mod, pow, exp, min, max, dot,
+  normalize, length, fwidth, If, Discard, select,
+} from 'three/tsl'
 import {D} from '../../domain/shared.ts'
 import {SC2_SCALE} from '../../units/sc2-terran.ts'
 import {RENDER_ORDER} from '../render-order.mjs'
@@ -7,346 +14,294 @@ const MAX_DISCS = 40
 const MAX_DOMES = 16
 const MAX_PILLARS = 28
 
-const discVertexShader = `
-attribute vec4 aFieldState; // x: mode, y: progress [0..1], z: team (0/1), w: seedPhase
-varying vec2 vCentered;
-varying vec4 vState;
-void main() {
-  vCentered = uv * 2.0 - 1.0;
-  vState = aFieldState;
-  gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
-}
-`
+const tfHash21 = Fn(([pIn]) => {
+  const p = fract(pIn.mul(vec2(123.34, 456.21))).toVar()
+  p.addAssign(dot(p, p.add(45.32)))
+  return fract(p.x.mul(p.y))
+})
 
-const discFragmentShader = `
-uniform float uTfTime;
-varying vec2 vCentered;
-varying vec4 vState;
-
-float tfHash21(vec2 p) {
-  p = fract(p * vec2(123.34, 456.21));
-  p += dot(p, p + 45.32);
-  return fract(p.x * p.y);
-}
-
-float tfNoise(vec2 p) {
-  vec2 i = floor(p), f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
+const tfNoise = Fn(([p]) => {
+  const i = floor(p)
+  const f0 = fract(p)
+  const f = f0.mul(f0).mul(vec2(3.0).sub(f0.mul(2.0)))
   return mix(
-    mix(tfHash21(i), tfHash21(i + vec2(1.0, 0.0)), f.x),
-    mix(tfHash21(i + vec2(0.0, 1.0)), tfHash21(i + vec2(1.0, 1.0)), f.x),
-    f.y
-  );
+    mix(tfHash21(i), tfHash21(i.add(vec2(1.0, 0.0))), f.x),
+    mix(tfHash21(i.add(vec2(0.0, 1.0))), tfHash21(i.add(vec2(1.0, 1.0))), f.x),
+    f.y,
+  )
+})
+
+const hexGridDist = Fn(([p]) => {
+  const s = vec2(1.0, 1.7320508)
+  const hC0 = floor(p.div(s)).add(0.5)
+  const hC1 = floor(p.sub(vec2(0.5, 1.0)).div(s)).add(0.5)
+  const h0 = p.sub(hC0.mul(s))
+  const h1 = p.sub(hC1.add(0.5).mul(s))
+  const nearest = abs(select(dot(h0, h0).lessThan(dot(h1, h1)), h0, h1))
+  return float(0.5).sub(max(dot(nearest, s.mul(0.5)), nearest.x))
+})
+
+function buildDiscMaterial(uTfTime) {
+  const vCentered = varying(uv().mul(2.0).sub(1.0), 'vTfDiscCentered')
+  const vState = varying(attribute('aFieldState', 'vec4'), 'vTfDiscState')
+
+  const out = Fn(() => {
+    const r = length(vCentered)
+    If(r.greaterThan(1.02), () => { Discard() })
+    const mode = vState.x
+    const prog = clamp(vState.y, 0.0, 1.0)
+    const team = vState.z
+    const phase = vState.w
+    const fw = max(fwidth(r), 0.0045)
+    const ang = atan(vCentered.y, vCentered.x)
+
+    const col = vec3(0.0).toVar()
+    const alpha = float(0.0).toVar()
+
+    If(mode.lessThan(1.5), () => {
+      const env = smoothstep(0.0, 0.08, prog).mul(float(1.0).sub(smoothstep(0.86, 1.0, prog)))
+      const swirl = tfNoise(vCentered.mul(3.8).add(vec2(cos(uTfTime.mul(2.4)), sin(uTfTime.mul(2.4))).mul(1.3)).add(phase))
+      const swirl2 = tfNoise(vCentered.mul(7.5).sub(vec2(sin(uTfTime.mul(3.7)), cos(uTfTime.mul(3.7))).mul(1.9)))
+      const moat = float(1.0).sub(smoothstep(0.24, 0.99, r)).mul(float(0.68).add(swirl.mul(0.22)))
+        .add(float(1.0).sub(smoothstep(0.0, 0.08, abs(r.sub(0.94)))).mul(0.56))
+      const outerRim = float(1.0).sub(smoothstep(fw.mul(0.8), fw.mul(2.5), abs(r.sub(0.94))))
+      const arcWave = abs(r.sub(float(0.26).add(fract(uTfTime.mul(1.45).add(phase)).mul(0.48)).add(swirl2.sub(0.5).mul(0.18))))
+      const arcBolt = float(1.0).sub(smoothstep(0.0, fw.mul(2.6), arcWave)).mul(smoothstep(0.30, 0.76, swirl2))
+      const spokes = pow(sin(ang.mul(7.0).add(swirl2.mul(9.5)).sub(uTfTime.mul(8.5))).mul(0.5).add(0.5), 4.8).mul(float(1.0).sub(smoothstep(0.10, 0.96, r)))
+      const glow = outerRim.mul(0.95).add(arcBolt.mul(1.35)).add(spokes.mul(1.05))
+      const voidIndigo = mix(vec3(0.008, 0.028, 0.16), vec3(0.018, 0.085, 0.36), swirl)
+      const stormCyan = mix(vec3(0.08, 0.62, 1.0), vec3(0.72, 0.97, 1.0), clamp(arcBolt.mul(0.9).add(spokes.mul(0.7)), 0.0, 1.0))
+      col.assign(mix(voidIndigo, stormCyan, clamp(glow.mul(0.92).div(max(0.05, moat.mul(0.72).add(glow))), 0.0, 1.0)))
+      alpha.assign(clamp(moat.add(glow.mul(0.90)).mul(env), 0.0, 0.96))
+    }).ElseIf(mode.lessThan(2.5), () => {
+      const rimMoat = float(1.0).sub(smoothstep(0.0, 0.065, abs(r.sub(0.96)))).mul(0.74)
+        .add(float(1.0).sub(smoothstep(0.55, 0.99, r)).mul(0.14))
+      const outerLine = float(1.0).sub(smoothstep(fw.mul(0.7), fw.mul(2.4), abs(r.sub(0.96))))
+      const seg = smoothstep(-0.2, 0.25, cos(ang.mul(6.0).sub(uTfTime.mul(1.8))))
+      const innerHarm = float(1.0).sub(smoothstep(fw.mul(0.7), fw.mul(2.2), abs(r.sub(0.90)))).mul(0.68)
+      const hexNodes = pow(cos(ang.mul(6.0).sub(uTfTime.mul(1.8))).mul(0.5).add(0.5), 10.0)
+        .mul(float(1.0).sub(smoothstep(0.0, 0.045, abs(r.sub(0.96)))))
+      const lineE = outerLine.mul(float(0.58).add(seg.mul(0.42))).add(innerHarm).add(hexNodes.mul(0.95))
+      const lineCol = mix(vec3(0.05, 0.68, 1.0), vec3(0.62, 0.97, 1.0), clamp(hexNodes.add(outerLine.mul(0.45)), 0.0, 1.0))
+      col.assign(mix(vec3(0.008, 0.042, 0.20), lineCol, clamp(lineE.mul(0.96).div(max(0.05, rimMoat.mul(0.65).add(lineE))), 0.0, 1.0)))
+      alpha.assign(clamp(rimMoat.add(lineE.mul(0.92)), 0.0, 0.96))
+    }).ElseIf(mode.lessThan(3.5), () => {
+      const moat = float(1.0).sub(smoothstep(0.0, 0.11, abs(r.sub(0.84)))).mul(0.48)
+      const rOuter = float(1.0).sub(smoothstep(fw.mul(0.7), fw.mul(2.2), abs(r.sub(0.90))))
+      const rInner = float(1.0).sub(smoothstep(fw.mul(0.7), fw.mul(2.2), abs(r.sub(0.74))))
+      const seg1 = smoothstep(-0.1, 0.25, cos(ang.mul(8.0).sub(uTfTime.mul(3.4))))
+      const seg2 = smoothstep(-0.15, 0.25, cos(ang.mul(6.0).add(uTfTime.mul(4.2))))
+      const dial = float(1.0).sub(smoothstep(0.0, 0.045, abs(sin(ang.mul(6.0).sub(uTfTime.mul(1.6))))))
+        .mul(smoothstep(0.74, 0.78, r)).mul(float(1.0).sub(smoothstep(0.88, 0.92, r)))
+      const cyanPart = rOuter.mul(float(0.4).add(seg1.mul(0.6))).add(dial.mul(0.75))
+      const goldPart = rInner.mul(float(0.4).add(seg2.mul(0.6)))
+      const tot = cyanPart.add(goldPart)
+      const runeCol = mix(vec3(0.06, 0.62, 1.0), vec3(0.95, 0.62, 0.08), clamp(goldPart.div(max(0.04, tot)), 0.0, 1.0))
+      col.assign(mix(vec3(0.010, 0.040, 0.14), runeCol, clamp(tot.mul(1.1).div(max(0.05, moat.add(tot))), 0.0, 1.0)))
+      alpha.assign(clamp(moat.add(tot.mul(0.92)), 0.0, 0.94))
+    }).ElseIf(mode.lessThan(4.5), () => {
+      const contractR = mix(0.92, 0.18, prog)
+      const outerRing = float(1.0).sub(smoothstep(fw.mul(0.7), fw.mul(2.3), abs(r.sub(0.94))))
+      const lockRing = float(1.0).sub(smoothstep(fw.mul(0.8), fw.mul(2.6), abs(r.sub(contractR))))
+      const coreGlow = exp(r.mul(-4.2)).mul(float(0.55).add(prog.mul(0.45)))
+      const moat = float(1.0).sub(smoothstep(0.15, 0.96, r)).mul(0.34)
+      const novaCol = mix(vec3(0.08, 0.64, 1.0), vec3(0.98, 0.56, 0.06), clamp(lockRing.add(coreGlow.mul(0.7)), 0.0, 1.0))
+      const glow = outerRing.mul(0.72).add(lockRing.mul(1.15)).add(coreGlow)
+      col.assign(mix(vec3(0.012, 0.042, 0.14), novaCol, clamp(glow.div(max(0.05, moat.add(glow))), 0.0, 1.0)))
+      alpha.assign(clamp(moat.add(glow.mul(0.92)), 0.0, 0.95))
+    }).ElseIf(mode.lessThan(5.5), () => {
+      const countR = mix(0.92, 0.14, prog)
+      const outerLine = float(1.0).sub(smoothstep(fw.mul(0.7), fw.mul(2.4), abs(r.sub(0.93))))
+      const sweepLine = float(1.0).sub(smoothstep(fw.mul(0.8), fw.mul(2.9), abs(r.sub(countR))))
+      const crossMark = float(1.0).sub(smoothstep(0.0, 0.05, min(abs(vCentered.x), abs(vCentered.y))))
+        .mul(smoothstep(0.26, 0.34, r)).mul(float(1.0).sub(smoothstep(0.84, 0.92, r)))
+      const moat = float(1.0).sub(smoothstep(0.14, 0.98, r)).mul(float(0.64).add(prog.mul(0.20)))
+      const glow = outerLine.mul(0.95).add(sweepLine.mul(1.3)).add(crossMark.mul(0.82))
+      const bileCol = mix(vec3(0.96, 0.28, 0.02), vec3(1.0, 0.80, 0.16), clamp(sweepLine, 0.0, 1.0))
+      col.assign(mix(vec3(0.16, 0.028, 0.004), bileCol, clamp(glow.div(max(0.05, moat.mul(0.72).add(glow))), 0.0, 1.0)))
+      alpha.assign(clamp(moat.add(glow.mul(0.92)), 0.0, 0.96))
+    }).ElseIf(mode.lessThan(6.5), () => {
+      const env = smoothstep(0.0, 0.08, prog).mul(float(1.0).sub(smoothstep(0.88, 1.0, prog)))
+      const ca = cos(uTfTime.mul(0.7)), sa = sin(uTfTime.mul(0.7))
+      const rotUv = vec2(ca.mul(vCentered.x).add(sa.mul(vCentered.y)), sa.negate().mul(vCentered.x).add(ca.mul(vCentered.y)))
+      const n1 = tfNoise(rotUv.mul(3.6).add(phase))
+      const n2 = tfNoise(rotUv.mul(7.2).sub(uTfTime.mul(0.9)))
+      const cloud = smoothstep(0.14, 0.74, n1.mul(0.60).add(n2.mul(0.40))).mul(float(1.0).sub(smoothstep(0.46, 0.99, r)))
+      const moat = float(1.0).sub(smoothstep(0.32, 0.98, r)).mul(0.58)
+      const rim = float(1.0).sub(smoothstep(fw.mul(0.8), fw.mul(3.0), abs(r.sub(0.93)))).mul(0.78)
+      col.assign(mix(vec3(0.016, 0.12, 0.018), vec3(0.30, 0.88, 0.05), clamp(n2.mul(0.82).add(rim.mul(0.7)), 0.0, 1.0)))
+      alpha.assign(clamp(max(moat, cloud.mul(0.88)).add(rim.mul(0.7)).mul(env), 0.0, 0.95))
+    }).ElseIf(mode.lessThan(7.5), () => {
+      const moat = float(1.0).sub(smoothstep(0.0, 0.065, abs(r.sub(0.96)))).mul(0.68)
+        .add(float(1.0).sub(smoothstep(0.25, 0.98, r)).mul(0.18))
+      const outerR = float(1.0).sub(smoothstep(fw.mul(0.7), fw.mul(2.2), abs(r.sub(0.96))))
+      const midR = float(1.0).sub(smoothstep(fw.mul(0.7), fw.mul(2.1), abs(r.sub(0.56)))).mul(0.68)
+      const ticks = pow(cos(ang.mul(24.0)).mul(0.5).add(0.5), 12.0).mul(smoothstep(0.89, 0.92, r)).mul(float(1.0).sub(smoothstep(0.96, 0.98, r)))
+      const sweepAng = uTfTime.mul(3.2)
+      const dAng = mod(ang.sub(sweepAng).add(6.2831853), 6.2831853)
+      const leadArm = float(1.0).sub(smoothstep(0.0, 0.042, dAng)).mul(float(1.0).sub(smoothstep(0.94, 0.98, r)))
+      const fanTrail = smoothstep(1.25, 0.0, dAng).mul(0.54).mul(float(1.0).sub(smoothstep(0.90, 0.97, r)))
+      const glow = outerR.mul(0.98).add(midR).add(ticks.mul(0.85)).add(leadArm.mul(1.25)).add(fanTrail)
+      col.assign(mix(vec3(0.008, 0.14, 0.10), vec3(0.06, 0.92, 0.62), clamp(outerR.mul(0.85).add(midR.mul(0.7)).add(ticks).add(leadArm).add(fanTrail.mul(0.55)), 0.0, 1.0)))
+      alpha.assign(clamp(moat.add(glow.mul(0.90)), 0.0, 0.95))
+    }).Else(() => {
+      const teamHi = select(team.lessThan(0.5), vec3(0.06, 0.64, 1.0), vec3(0.96, 0.16, 0.06))
+      const teamLo = select(team.lessThan(0.5), vec3(0.008, 0.045, 0.18), vec3(0.18, 0.02, 0.01))
+      const moat = float(1.0).sub(smoothstep(0.0, 0.065, abs(r.sub(0.95)))).mul(0.68)
+        .add(float(1.0).sub(smoothstep(0.25, 0.97, r)).mul(0.24))
+      const outerR = float(1.0).sub(smoothstep(fw.mul(0.7), fw.mul(2.3), abs(r.sub(0.95))))
+      const dash = smoothstep(-0.1, 0.15, cos(ang.mul(12.0).add(uTfTime.mul(1.2))))
+      const bracket = float(1.0).sub(smoothstep(fw.mul(0.7), fw.mul(2.3), abs(r.sub(0.84))))
+        .mul(smoothstep(0.48, 0.70, cos(ang.mul(4.0).sub(uTfTime.mul(0.9)))))
+      const reticle = float(1.0).sub(smoothstep(fw.mul(0.7), fw.mul(2.1), abs(r.sub(0.24)))).mul(0.65)
+      const glow = outerR.mul(float(0.56).add(dash.mul(0.44))).add(bracket.mul(1.05)).add(reticle)
+      col.assign(mix(teamLo, teamHi, clamp(glow.mul(1.05).div(max(0.05, moat.mul(0.6).add(glow))), 0.0, 1.0)))
+      alpha.assign(clamp(moat.add(glow.mul(0.90)), 0.0, 0.95))
+    })
+
+    If(alpha.lessThan(0.006), () => { Discard() })
+    return vec4(col, alpha)
+  })()
+
+  const mat = new MeshBasicNodeMaterial({
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    toneMapped: false,
+    blending: T.NormalBlending,
+    side: T.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -4,
+  })
+  mat.colorNode = out.rgb
+  mat.opacityNode = out.a
+  return mat
 }
 
-void main() {
-  float r = length(vCentered);
-  if (r > 1.02) discard;
-  float mode = vState.x;
-  float prog = clamp(vState.y, 0.0, 1.0);
-  float team = vState.z;
-  float phase = vState.w;
-  float fw = max(fwidth(r), 0.0045);
-  float ang = atan(vCentered.y, vCentered.x);
+function buildDomeMaterial(uTfTime) {
+  const vLocalPos = varying(positionGeometry, 'vTfDomePos')
+  const vState = varying(attribute('aDomeState', 'vec4'), 'vTfDomeState')
 
-  vec3 col = vec3(0.0);
-  float alpha = 0.0;
+  const out = Fn(() => {
+    const ndv = clamp(abs(dot(normalize(normalView), normalize(positionViewDirection))), 0.0, 1.0)
+    const mode = vState.x
+    const prog = vState.y
+    const phase = vState.w
+    const col = vec3(0.0).toVar()
+    const alpha = float(0.0).toVar()
 
-  if (mode < 1.5) {
-    // 1.0: Psi Storm — deep cosmic cobalt-indigo storm cloud vortex + razor-sharp Lichtenberg plasma arcs
-    float env = smoothstep(0.0, 0.08, prog) * (1.0 - smoothstep(0.86, 1.0, prog));
-    float swirl = tfNoise(vCentered * 3.8 + vec2(cos(uTfTime * 2.4), sin(uTfTime * 2.4)) * 1.3 + phase);
-    float swirl2 = tfNoise(vCentered * 7.5 - vec2(sin(uTfTime * 3.7), cos(uTfTime * 3.7)) * 1.9);
-    float moat = (1.0 - smoothstep(0.24, 0.99, r)) * (0.68 + 0.22 * swirl) +
-                 (1.0 - smoothstep(0.0, 0.08, abs(r - 0.94))) * 0.56;
-    float outerRim = 1.0 - smoothstep(fw * 0.8, fw * 2.5, abs(r - 0.94));
-    float arcWave = abs(r - (0.26 + 0.48 * fract(uTfTime * 1.45 + phase) + (swirl2 - 0.5) * 0.18));
-    float arcBolt = (1.0 - smoothstep(0.0, fw * 2.6, arcWave)) * smoothstep(0.30, 0.76, swirl2);
-    float spokes = pow(0.5 + 0.5 * sin(ang * 7.0 + swirl2 * 9.5 - uTfTime * 8.5), 4.8) * (1.0 - smoothstep(0.10, 0.96, r));
-    float glow = outerRim * 0.95 + arcBolt * 1.35 + spokes * 1.05;
-    vec3 voidIndigo = mix(vec3(0.008, 0.028, 0.16), vec3(0.018, 0.085, 0.36), swirl);
-    vec3 stormCyan = mix(vec3(0.08, 0.62, 1.0), vec3(0.72, 0.97, 1.0), clamp(arcBolt * 0.9 + spokes * 0.7, 0.0, 1.0));
-    col = mix(voidIndigo, stormCyan, clamp(glow * 0.92 / max(0.05, moat * 0.72 + glow), 0.0, 1.0));
-    alpha = clamp((moat + glow * 0.90) * env, 0.0, 0.96);
-  } else if (mode < 2.5) {
-    // 2.0: Guardian Shield ground perimeter conduit ring (high contrast on bright Whitebox & dark terrain)
-    float rimMoat = (1.0 - smoothstep(0.0, 0.065, abs(r - 0.96))) * 0.74 +
-                    (1.0 - smoothstep(0.55, 0.99, r)) * 0.14;
-    float outerLine = 1.0 - smoothstep(fw * 0.7, fw * 2.4, abs(r - 0.96));
-    float seg = smoothstep(-0.2, 0.25, cos(ang * 6.0 - uTfTime * 1.8));
-    float innerHarm = (1.0 - smoothstep(fw * 0.7, fw * 2.2, abs(r - 0.90))) * 0.68;
-    float hexNodes = pow(0.5 + 0.5 * cos(ang * 6.0 - uTfTime * 1.8), 10.0) *
-                     (1.0 - smoothstep(0.0, 0.045, abs(r - 0.96)));
-    float lineE = outerLine * (0.58 + 0.42 * seg) + innerHarm + hexNodes * 0.95;
-    vec3 lineCol = mix(vec3(0.05, 0.68, 1.0), vec3(0.62, 0.97, 1.0), clamp(hexNodes + outerLine * 0.45, 0.0, 1.0));
-    col = mix(vec3(0.008, 0.042, 0.20), lineCol, clamp(lineE * 0.96 / max(0.05, rimMoat * 0.65 + lineE), 0.0, 1.0));
-    alpha = clamp(rimMoat + lineE * 0.92, 0.0, 0.96);
-  } else if (mode < 3.5) {
-    // 3.0: Chrono Boost golden-cyan Khalai temporal astrolabe ground ring
-    float moat = (1.0 - smoothstep(0.0, 0.11, abs(r - 0.84))) * 0.48;
-    float rOuter = 1.0 - smoothstep(fw * 0.7, fw * 2.2, abs(r - 0.90));
-    float rInner = 1.0 - smoothstep(fw * 0.7, fw * 2.2, abs(r - 0.74));
-    float seg1 = smoothstep(-0.1, 0.25, cos(ang * 8.0 - uTfTime * 3.4));
-    float seg2 = smoothstep(-0.15, 0.25, cos(ang * 6.0 + uTfTime * 4.2));
-    float dial = (1.0 - smoothstep(0.0, 0.045, abs(sin(ang * 6.0 - uTfTime * 1.6)))) *
-                 smoothstep(0.74, 0.78, r) * (1.0 - smoothstep(0.88, 0.92, r));
-    float cyanPart = rOuter * (0.4 + 0.6 * seg1) + dial * 0.75;
-    float goldPart = rInner * (0.4 + 0.6 * seg2);
-    float tot = cyanPart + goldPart;
-    vec3 runeCol = mix(vec3(0.06, 0.62, 1.0), vec3(0.95, 0.62, 0.08), clamp(goldPart / max(0.04, tot), 0.0, 1.0));
-    col = mix(vec3(0.010, 0.040, 0.14), runeCol, clamp(tot * 1.1 / max(0.05, moat + tot), 0.0, 1.0));
-    alpha = clamp(moat + tot * 0.92, 0.0, 0.94);
-  } else if (mode < 4.5) {
-    // 4.0: Purification Nova contracting solar-cyan detonation lock
-    float contractR = mix(0.92, 0.18, prog);
-    float outerRing = 1.0 - smoothstep(fw * 0.7, fw * 2.3, abs(r - 0.94));
-    float lockRing = 1.0 - smoothstep(fw * 0.8, fw * 2.6, abs(r - contractR));
-    float coreGlow = exp(-r * 4.2) * (0.55 + 0.45 * prog);
-    float moat = (1.0 - smoothstep(0.15, 0.96, r)) * 0.34;
-    vec3 novaCol = mix(vec3(0.08, 0.64, 1.0), vec3(0.98, 0.56, 0.06), clamp(lockRing + coreGlow * 0.7, 0.0, 1.0));
-    float glow = outerRing * 0.72 + lockRing * 1.15 + coreGlow;
-    col = mix(vec3(0.012, 0.042, 0.14), novaCol, clamp(glow / max(0.05, moat + glow), 0.0, 1.0));
-    alpha = clamp(moat + glow * 0.92, 0.0, 0.95);
-  } else if (mode < 5.5) {
-    // 5.0: Corrosive Bile molten-amber impact countdown reticle
-    float countR = mix(0.92, 0.14, prog);
-    float outerLine = 1.0 - smoothstep(fw * 0.7, fw * 2.4, abs(r - 0.93));
-    float sweepLine = 1.0 - smoothstep(fw * 0.8, fw * 2.9, abs(r - countR));
-    float cross = (1.0 - smoothstep(0.0, 0.05, min(abs(vCentered.x), abs(vCentered.y)))) *
-                  smoothstep(0.26, 0.34, r) * (1.0 - smoothstep(0.84, 0.92, r));
-    float moat = (1.0 - smoothstep(0.14, 0.98, r)) * (0.64 + 0.20 * prog);
-    float glow = outerLine * 0.95 + sweepLine * 1.3 + cross * 0.82;
-    vec3 bileCol = mix(vec3(0.96, 0.28, 0.02), vec3(1.0, 0.80, 0.16), clamp(sweepLine, 0.0, 1.0));
-    col = mix(vec3(0.16, 0.028, 0.004), bileCol, clamp(glow / max(0.05, moat * 0.72 + glow), 0.0, 1.0));
-    alpha = clamp(moat + glow * 0.92, 0.0, 0.96);
-  } else if (mode < 6.5) {
-    // 6.0: Viper Blinding Cloud — churning volumetric emerald-chartreuse spore miasma
-    float env = smoothstep(0.0, 0.08, prog) * (1.0 - smoothstep(0.88, 1.0, prog));
-    vec2 rotUv = mat2(cos(uTfTime * 0.7), -sin(uTfTime * 0.7), sin(uTfTime * 0.7), cos(uTfTime * 0.7)) * vCentered;
-    float n1 = tfNoise(rotUv * 3.6 + phase);
-    float n2 = tfNoise(rotUv * 7.2 - uTfTime * 0.9);
-    float cloud = smoothstep(0.14, 0.74, 0.60 * n1 + 0.40 * n2) * (1.0 - smoothstep(0.46, 0.99, r));
-    float moat = (1.0 - smoothstep(0.32, 0.98, r)) * 0.58;
-    float rim = (1.0 - smoothstep(fw * 0.8, fw * 3.0, abs(r - 0.93))) * 0.78;
-    col = mix(vec3(0.016, 0.12, 0.018), vec3(0.30, 0.88, 0.05), clamp(n2 * 0.82 + rim * 0.7, 0.0, 1.0));
-    alpha = clamp((max(moat, cloud * 0.88) + rim * 0.7) * env, 0.0, 0.95);
-  } else if (mode < 7.5) {
-    // 7.0: Orbital Scanner Sweep — crisp fwidth radar rings + rotating sweep fan wedge
-    float moat = (1.0 - smoothstep(0.0, 0.065, abs(r - 0.96))) * 0.68 +
-                 (1.0 - smoothstep(0.25, 0.98, r)) * 0.18;
-    float outerR = 1.0 - smoothstep(fw * 0.7, fw * 2.2, abs(r - 0.96));
-    float midR = (1.0 - smoothstep(fw * 0.7, fw * 2.1, abs(r - 0.56))) * 0.68;
-    float ticks = pow(0.5 + 0.5 * cos(ang * 24.0), 12.0) * smoothstep(0.89, 0.92, r) * (1.0 - smoothstep(0.96, 0.98, r));
-    float sweepAng = uTfTime * 3.2;
-    float dAng = mod(ang - sweepAng + 6.2831853, 6.2831853);
-    float leadArm = (1.0 - smoothstep(0.0, 0.042, dAng)) * (1.0 - smoothstep(0.94, 0.98, r));
-    float fanTrail = smoothstep(1.25, 0.0, dAng) * 0.54 * (1.0 - smoothstep(0.90, 0.97, r));
-    float glow = outerR * 0.98 + midR + ticks * 0.85 + leadArm * 1.25 + fanTrail;
-    col = mix(vec3(0.008, 0.14, 0.10), vec3(0.06, 0.92, 0.62), clamp(outerR * 0.85 + midR * 0.7 + ticks + leadArm + fanTrail * 0.55, 0.0, 1.0));
-    alpha = clamp(moat + glow * 0.90, 0.0, 0.95);
-  } else {
-    // 8.0: Liberator Defender Mode Tactical Artillery Zone
-    vec3 teamHi = team < 0.5 ? vec3(0.06, 0.64, 1.0) : vec3(0.96, 0.16, 0.06);
-    vec3 teamLo = team < 0.5 ? vec3(0.008, 0.045, 0.18) : vec3(0.18, 0.02, 0.01);
-    float moat = (1.0 - smoothstep(0.0, 0.065, abs(r - 0.95))) * 0.68 +
-                 (1.0 - smoothstep(0.25, 0.97, r)) * 0.24;
-    float outerR = 1.0 - smoothstep(fw * 0.7, fw * 2.3, abs(r - 0.95));
-    float dash = smoothstep(-0.1, 0.15, cos(ang * 12.0 + uTfTime * 1.2));
-    float bracket = (1.0 - smoothstep(fw * 0.7, fw * 2.3, abs(r - 0.84))) *
-                    smoothstep(0.48, 0.70, cos(ang * 4.0 - uTfTime * 0.9));
-    float reticle = (1.0 - smoothstep(fw * 0.7, fw * 2.1, abs(r - 0.24))) * 0.65;
-    float glow = outerR * (0.56 + 0.44 * dash) + bracket * 1.05 + reticle;
-    col = mix(teamLo, teamHi, clamp(glow * 1.05 / max(0.05, moat * 0.6 + glow), 0.0, 1.0));
-    alpha = clamp(moat + glow * 0.90, 0.0, 0.95);
-  }
+    If(mode.lessThan(1.5), () => {
+      const fresnel = pow(float(1.0).sub(ndv), 1.68)
+      const groundFade = smoothstep(0.0, 0.08, vLocalPos.y)
+      const hexD = hexGridDist(vLocalPos.xz.mul(7.2).add(vec2(0.0, uTfTime.mul(0.14))))
+      const hexFw = max(fwidth(hexD), 0.014)
+      const hexSheath = float(1.0).sub(smoothstep(0.0, hexFw.mul(3.4), hexD)).mul(float(0.58).add(fresnel.mul(0.42)))
+      const hexCore = float(1.0).sub(smoothstep(0.0, hexFw.mul(1.45), hexD)).mul(float(0.64).add(fresnel.mul(0.36)))
+      const pulseBand = exp(pow(vLocalPos.y.sub(fract(uTfTime.mul(0.48).add(phase.mul(0.1)))).div(0.075), 2.0).negate()).mul(0.58)
+      const crownRing = float(1.0).sub(smoothstep(0.0, 0.035, abs(length(vLocalPos.xz).sub(0.22))))
+        .mul(smoothstep(0.75, 0.96, vLocalPos.y)).mul(0.85)
+      const veil = float(0.20).add(fresnel.mul(0.64)).add(hexSheath.mul(0.42)).mul(groundFade)
+      const glow = hexCore.mul(1.10).add(pulseBand.mul(0.72)).add(crownRing).add(fresnel.mul(0.52)).mul(groundFade)
+      alpha.assign(clamp(veil.add(glow.mul(0.54)), 0.0, 0.92))
+      const electricCyan = mix(vec3(0.04, 0.62, 1.0), vec3(0.64, 0.97, 1.0), clamp(hexCore.mul(0.85).add(crownRing), 0.0, 1.0))
+      col.assign(mix(vec3(0.008, 0.052, 0.26), electricCyan, clamp(glow.mul(0.88).div(max(0.05, veil.mul(0.75).add(glow))), 0.0, 1.0)))
+    }).ElseIf(mode.lessThan(2.5), () => {
+      const coreAlpha = pow(ndv, 1.1).mul(0.92)
+      const rim = pow(float(1.0).sub(ndv), 2.2).mul(0.95)
+      const swirl = sin(vLocalPos.y.mul(12.0).sub(uTfTime.mul(8.0)).add(atan(vLocalPos.z, vLocalPos.x).mul(3.0))).mul(0.5).add(0.5)
+      col.assign(mix(vec3(0.96, 0.48, 0.04), vec3(0.32, 0.88, 1.0), clamp(rim.add(swirl.mul(0.42)), 0.0, 1.0)))
+      alpha.assign(clamp(coreAlpha.add(rim.mul(0.6)), 0.0, 0.95))
+    }).Else(() => {
+      const env = smoothstep(0.0, 0.08, prog).mul(float(1.0).sub(smoothstep(0.88, 1.0, prog)))
+      const n1 = tfNoise(vLocalPos.xz.mul(3.8).add(vec2(uTfTime.mul(0.45), uTfTime.mul(-0.35))).add(phase))
+      const n2 = tfNoise(vLocalPos.xz.mul(7.6).sub(vec2(uTfTime.mul(0.7), uTfTime.mul(0.5))))
+      const billow = smoothstep(0.18, 0.76, n1.mul(0.6).add(n2.mul(0.4)))
+      const groundFade = smoothstep(0.0, 0.14, vLocalPos.y)
+      const fresnel = pow(float(1.0).sub(ndv), 1.8)
+      alpha.assign(clamp(float(0.28).add(billow.mul(0.52)).add(fresnel.mul(0.28)).mul(groundFade).mul(env), 0.0, 0.88))
+      col.assign(mix(vec3(0.014, 0.13, 0.018), vec3(0.34, 0.90, 0.06), clamp(billow.mul(0.78).add(fresnel.mul(0.4)), 0.0, 1.0)))
+    })
 
-  if (alpha < 0.006) discard;
-  gl_FragColor = vec4(col, alpha);
-}
-`
+    If(alpha.lessThan(0.006), () => { Discard() })
+    return vec4(col, alpha)
+  })()
 
-const domeVertexShader = `
-attribute vec4 aDomeState; // x: mode (1=guardian, 2=nova), y: progress, z: team, w: phase
-varying vec3 vNormalV;
-varying vec3 vViewDir;
-varying vec3 vLocalPos;
-varying vec4 vState;
-void main() {
-  vLocalPos = position;
-  vState = aDomeState;
-  vec4 worldPos = instanceMatrix * vec4(position, 1.0);
-  vec4 mv = viewMatrix * worldPos;
-  mat3 instMat3 = mat3(instanceMatrix);
-  vec3 invScale2 = 1.0 / max(vec3(1e-4), vec3(
-    dot(instMat3[0], instMat3[0]),
-    dot(instMat3[1], instMat3[1]),
-    dot(instMat3[2], instMat3[2])
-  ));
-  vNormalV = normalize(normalMatrix * normalize(instMat3 * (normal * invScale2)));
-  vViewDir = normalize(-mv.xyz);
-  gl_Position = projectionMatrix * mv;
-}
-`
-
-const domeFragmentShader = `
-uniform float uTfTime;
-varying vec3 vNormalV;
-varying vec3 vViewDir;
-varying vec3 vLocalPos;
-varying vec4 vState;
-
-float domeHash21(vec2 p) {
-  p = fract(p * vec2(123.34, 456.21));
-  p += dot(p, p + 45.32);
-  return fract(p.x * p.y);
+  const mat = new MeshBasicNodeMaterial({
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    toneMapped: false,
+    blending: T.NormalBlending,
+    side: T.DoubleSide,
+  })
+  mat.colorNode = out.rgb
+  mat.opacityNode = out.a
+  return mat
 }
 
-float domeNoise(vec2 p) {
-  vec2 i = floor(p), f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(
-    mix(domeHash21(i), domeHash21(i + vec2(1.0, 0.0)), f.x),
-    mix(domeHash21(i + vec2(0.0, 1.0)), domeHash21(i + vec2(1.0, 1.0)), f.x),
-    f.y
-  );
+function buildPillarMaterial(uTfTime) {
+  const vUv = uv()
+  const vAzimuth = varying(atan(positionGeometry.z, positionGeometry.x), 'vTfPillarAz')
+  const vState = varying(attribute('aPillarState', 'vec4'), 'vTfPillarState')
+
+  const out = Fn(() => {
+    const ndv = clamp(abs(dot(normalize(normalView), normalize(positionViewDirection))), 0.0, 1.0)
+    const edgeFade = smoothstep(0.04, 0.45, ndv)
+    const vertFade = smoothstep(0.0, 0.08, vUv.y).mul(float(1.0).sub(smoothstep(0.48, 1.0, vUv.y)))
+    const mode = vState.x
+    const prog = vState.y
+    const variant = vState.z
+    const phase = vState.w
+
+    const col = vec3(0.0).toVar()
+    const alpha = float(0.0).toVar()
+
+    If(mode.lessThan(1.5), () => {
+      const hCyan = pow(sin(vAzimuth.mul(4.0).sub(vUv.y.mul(8.0)).add(uTfTime.mul(5.6)).add(phase)).mul(0.5).add(0.5), 3.4)
+      const hGold = pow(sin(vAzimuth.mul(3.0).add(vUv.y.mul(10.0)).sub(uTfTime.mul(4.8)).add(phase)).mul(0.5).add(0.5), 3.8)
+      const ringY = fract(uTfTime.mul(0.85).add(phase))
+      const timeBand = exp(pow(vUv.y.sub(ringY).div(0.055), 2.0).negate()).mul(float(1.0).sub(smoothstep(0.75, 1.0, vUv.y)))
+      const glow = hCyan.mul(0.76).add(hGold.mul(0.72)).mul(vertFade).add(timeBand.mul(0.65))
+      const veil = vertFade.mul(0.16)
+      const ribbonCol = mix(vec3(0.06, 0.62, 1.0), vec3(0.95, 0.62, 0.08), clamp(hGold.div(max(0.04, hCyan.add(hGold))), 0.0, 1.0))
+      col.assign(mix(vec3(0.010, 0.042, 0.15), ribbonCol, clamp(glow.mul(1.15).div(max(0.04, veil.add(glow))), 0.0, 1.0)))
+      alpha.assign(clamp(veil.add(glow.mul(0.84)).mul(edgeFade), 0.0, 0.90))
+    }).ElseIf(mode.lessThan(2.5), () => {
+      const env = smoothstep(0.0, 0.08, prog).mul(float(1.0).sub(smoothstep(0.86, 1.0, prog)))
+      const jag = sin(vUv.y.mul(26.0).add(uTfTime.mul(19.0)).add(phase.mul(6.0))).mul(0.34).add(cos(vUv.y.mul(43.0).sub(uTfTime.mul(23.0))).mul(0.20))
+      const bolt1 = exp(pow(sin(vAzimuth.mul(2.0).add(jag).sub(uTfTime.mul(4.5))).mul(4.2), 2.0).negate())
+      const bolt2 = exp(pow(sin(vAzimuth.mul(3.0).sub(jag.mul(1.2)).add(uTfTime.mul(6.0))).mul(4.8), 2.0).negate())
+      const glow = bolt1.mul(1.15).add(bolt2.mul(0.92)).mul(vertFade)
+      const veil = vertFade.mul(0.38)
+      col.assign(mix(vec3(0.010, 0.038, 0.22), mix(vec3(0.08, 0.62, 1.0), vec3(0.78, 0.98, 1.0), bolt1), clamp(glow.mul(1.05).div(max(0.05, veil.mul(0.8).add(glow))), 0.0, 1.0)))
+      alpha.assign(clamp(veil.add(glow.mul(0.92)).mul(edgeFade).mul(env), 0.0, 0.96))
+    }).Else(() => {
+      const h1 = pow(sin(vAzimuth.mul(5.0).sub(vUv.y.mul(9.0)).add(uTfTime.mul(5.0)).add(phase)).mul(0.5).add(0.5), 2.6)
+      const veil = vertFade.mul(0.22)
+      const glow = h1.mul(0.92).mul(vertFade)
+      const bio = mix(vec3(0.02, 0.16, 0.015), vec3(0.32, 0.90, 0.06), clamp(glow.mul(1.2), 0.0, 1.0))
+      const prism = mix(vec3(0.02, 0.22, 0.58), vec3(0.56, 0.96, 1.0), clamp(glow.mul(1.2), 0.0, 1.0))
+      col.assign(select(variant.lessThan(0.5), bio, prism))
+      alpha.assign(clamp(veil.add(glow).mul(edgeFade), 0.0, 0.90))
+    })
+
+    If(alpha.lessThan(0.006), () => { Discard() })
+    return vec4(col, alpha)
+  })()
+
+  const mat = new MeshBasicNodeMaterial({
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    toneMapped: false,
+    blending: T.NormalBlending,
+    side: T.DoubleSide,
+  })
+  mat.colorNode = out.rgb
+  mat.opacityNode = out.a
+  return mat
 }
-
-float hexGridDist(vec2 p) {
-  const vec2 s = vec2(1.0, 1.7320508);
-  vec4 hC = floor(vec4(p, p - vec2(0.5, 1.0)) / s.xyxy) + 0.5;
-  vec4 h = vec4(p - hC.xy * s, p - (hC.zw + 0.5) * s);
-  vec2 nearest = dot(h.xy, h.xy) < dot(h.zw, h.zw) ? h.xy : h.zw;
-  nearest = abs(nearest);
-  return 0.5 - max(dot(nearest, s * 0.5), nearest.x);
-}
-
-void main() {
-  float ndv = clamp(abs(dot(normalize(vNormalV), normalize(vViewDir))), 0.0, 1.0);
-  float mode = vState.x;
-  float prog = vState.y;
-  float phase = vState.w;
-
-  if (mode < 1.5) {
-    // 1.0: Sentry Guardian Shield 3D Hexagonal Force Dome (4.5-grid radius, royal-sapphire sheath + electric-cyan honeycomb)
-    float fresnel = pow(1.0 - ndv, 1.68);
-    float groundFade = smoothstep(0.0, 0.08, vLocalPos.y);
-    float hexD = hexGridDist(vLocalPos.xz * 7.2 + vec2(0.0, uTfTime * 0.14));
-    float hexFw = max(fwidth(hexD), 0.014);
-    float hexSheath = (1.0 - smoothstep(0.0, hexFw * 3.4, hexD)) * (0.58 + 0.42 * fresnel);
-    float hexCore = (1.0 - smoothstep(0.0, hexFw * 1.45, hexD)) * (0.64 + 0.36 * fresnel);
-    float pulseBand = exp(-pow((vLocalPos.y - fract(uTfTime * 0.48 + phase * 0.1)) / 0.075, 2.0)) * 0.58;
-    float crownRing = (1.0 - smoothstep(0.0, 0.035, abs(length(vLocalPos.xz) - 0.22))) * smoothstep(0.75, 0.96, vLocalPos.y) * 0.85;
-
-    float veil = (0.20 + 0.64 * fresnel + hexSheath * 0.42) * groundFade;
-    float glow = (hexCore * 1.10 + pulseBand * 0.72 + crownRing + fresnel * 0.52) * groundFade;
-    float alpha = clamp(veil + glow * 0.54, 0.0, 0.92);
-    if (alpha < 0.006) discard;
-
-    vec3 darkSapphire = vec3(0.008, 0.052, 0.26);
-    vec3 electricCyan = mix(vec3(0.04, 0.62, 1.0), vec3(0.64, 0.97, 1.0), clamp(hexCore * 0.85 + crownRing, 0.0, 1.0));
-    vec3 col = mix(darkSapphire, electricCyan, clamp(glow * 0.88 / max(0.05, veil * 0.75 + glow), 0.0, 1.0));
-    gl_FragColor = vec4(col, alpha);
-  } else if (mode < 2.5) {
-    // 2.0: Disruptor Purification Nova 3D Solar-Cyan Singularity Sphere
-    float coreAlpha = pow(ndv, 1.1) * 0.92;
-    float rim = pow(1.0 - ndv, 2.2) * 0.95;
-    float swirl = sin(vLocalPos.y * 12.0 - uTfTime * 8.0 + atan(vLocalPos.z, vLocalPos.x) * 3.0) * 0.5 + 0.5;
-    vec3 col = mix(vec3(0.96, 0.48, 0.04), vec3(0.32, 0.88, 1.0), clamp(rim + swirl * 0.42, 0.0, 1.0));
-    float alpha = clamp(coreAlpha + rim * 0.6, 0.0, 0.95);
-    if (alpha < 0.006) discard;
-    gl_FragColor = vec4(col, alpha);
-  } else {
-    // 3.0: Viper Blinding Cloud 3D Volumetric Spore Canopy
-    float env = smoothstep(0.0, 0.08, prog) * (1.0 - smoothstep(0.88, 1.0, prog));
-    float n1 = domeNoise(vLocalPos.xz * 3.8 + vec2(uTfTime * 0.45, -uTfTime * 0.35) + phase);
-    float n2 = domeNoise(vLocalPos.xz * 7.6 - vec2(uTfTime * 0.7, uTfTime * 0.5));
-    float billow = smoothstep(0.18, 0.76, 0.6 * n1 + 0.4 * n2);
-    float groundFade = smoothstep(0.0, 0.14, vLocalPos.y);
-    float fresnel = pow(1.0 - ndv, 1.8);
-    float alpha = clamp((0.28 + billow * 0.52 + fresnel * 0.28) * groundFade * env, 0.0, 0.88);
-    if (alpha < 0.006) discard;
-    vec3 col = mix(vec3(0.014, 0.13, 0.018), vec3(0.34, 0.90, 0.06), clamp(billow * 0.78 + fresnel * 0.4, 0.0, 1.0));
-    gl_FragColor = vec4(col, alpha);
-  }
-}
-`
-
-const pillarVertexShader = `
-attribute vec4 aPillarState; // x: mode (1=chrono, 2=psi_storm, 3=fungal_or_prismatic), y: progress, z: variant, w: phase
-varying vec2 vUv;
-varying vec3 vNormalV;
-varying vec3 vViewDir;
-varying float vAzimuth;
-varying vec4 vState;
-void main() {
-  vUv = uv;
-  vAzimuth = atan(position.z, position.x);
-  vState = aPillarState;
-  vec4 worldPos = instanceMatrix * vec4(position, 1.0);
-  vec4 mv = viewMatrix * worldPos;
-  mat3 instMat3 = mat3(instanceMatrix);
-  vNormalV = normalize(normalMatrix * normalize(instMat3 * normal));
-  vViewDir = normalize(-mv.xyz);
-  gl_Position = projectionMatrix * mv;
-}
-`
-
-const pillarFragmentShader = `
-uniform float uTfTime;
-varying vec2 vUv;
-varying vec3 vNormalV;
-varying vec3 vViewDir;
-varying float vAzimuth;
-varying vec4 vState;
-
-void main() {
-  float ndv = clamp(abs(dot(normalize(vNormalV), normalize(vViewDir))), 0.0, 1.0);
-  float edgeFade = smoothstep(0.04, 0.45, ndv);
-  float vertFade = smoothstep(0.0, 0.08, vUv.y) * (1.0 - smoothstep(0.48, 1.0, vUv.y));
-  float mode = vState.x;
-  float prog = vState.y;
-  float variant = vState.z;
-  float phase = vState.w;
-
-  vec3 col = vec3(0.0);
-  float alpha = 0.0;
-
-  if (mode < 1.5) {
-    // 1.0: Chrono Boost upward-streaming golden & electric-cyan temporal ribbons
-    float hCyan = pow(sin(vAzimuth * 4.0 - vUv.y * 8.0 + uTfTime * 5.6 + phase) * 0.5 + 0.5, 3.4);
-    float hGold = pow(sin(vAzimuth * 3.0 + vUv.y * 10.0 - uTfTime * 4.8 + phase) * 0.5 + 0.5, 3.8);
-    float ringY = fract(uTfTime * 0.85 + phase);
-    float timeBand = exp(-pow((vUv.y - ringY) / 0.055, 2.0)) * (1.0 - smoothstep(0.75, 1.0, vUv.y));
-    float glow = (hCyan * 0.76 + hGold * 0.72) * vertFade + timeBand * 0.65;
-    float veil = 0.16 * vertFade;
-    vec3 ribbonCol = mix(vec3(0.06, 0.62, 1.0), vec3(0.95, 0.62, 0.08), clamp(hGold / max(0.04, hCyan + hGold), 0.0, 1.0));
-    col = mix(vec3(0.010, 0.042, 0.15), ribbonCol, clamp(glow * 1.15 / max(0.04, veil + glow), 0.0, 1.0));
-    alpha = clamp((veil + glow * 0.84) * edgeFade, 0.0, 0.90);
-  } else if (mode < 2.5) {
-    // 2.0: Psi Storm crackling vertical lightning vortex column
-    float env = smoothstep(0.0, 0.08, prog) * (1.0 - smoothstep(0.86, 1.0, prog));
-    float jag = sin(vUv.y * 26.0 + uTfTime * 19.0 + phase * 6.0) * 0.34 + cos(vUv.y * 43.0 - uTfTime * 23.0) * 0.20;
-    float bolt1 = exp(-pow(sin(vAzimuth * 2.0 + jag - uTfTime * 4.5) * 4.2, 2.0));
-    float bolt2 = exp(-pow(sin(vAzimuth * 3.0 - jag * 1.2 + uTfTime * 6.0) * 4.8, 2.0));
-    float glow = (bolt1 * 1.15 + bolt2 * 0.92) * vertFade;
-    float veil = 0.38 * vertFade;
-    col = mix(vec3(0.010, 0.038, 0.22), mix(vec3(0.08, 0.62, 1.0), vec3(0.78, 0.98, 1.0), bolt1), clamp(glow * 1.05 / max(0.05, veil * 0.8 + glow), 0.0, 1.0));
-    alpha = clamp((veil + glow * 0.92) * edgeFade * env, 0.0, 0.96);
-  } else {
-    // 3.0: Fungal Growth bio-snare (variant < 0.5) OR Void Ray Prismatic Alignment aura (variant >= 0.5)
-    float h1 = pow(sin(vAzimuth * 5.0 - vUv.y * 9.0 + uTfTime * 5.0 + phase) * 0.5 + 0.5, 2.6);
-    float veil = 0.22 * vertFade;
-    float glow = h1 * 0.92 * vertFade;
-    col = variant < 0.5
-      ? mix(vec3(0.02, 0.16, 0.015), vec3(0.32, 0.90, 0.06), clamp(glow * 1.2, 0.0, 1.0))
-      : mix(vec3(0.02, 0.22, 0.58), vec3(0.56, 0.96, 1.0), clamp(glow * 1.2, 0.0, 1.0));
-    alpha = clamp((veil + glow) * edgeFade, 0.0, 0.90);
-  }
-
-  if (alpha < 0.006) discard;
-  gl_FragColor = vec4(col, alpha);
-}
-`
 
 /**
  * Zero-allocation 3-draw-call GPU Instanced 3D Tactical & Persistent Ability Field Renderer:
@@ -361,7 +316,7 @@ void main() {
  *   - Infestor Fungal Snare & Void Ray Prismatic Overcharge (`fungalSlowed` / `prismatic`)
  */
 export class TacticalFieldVfx {
-  #timeUniform = {value: 0}
+  #timeUniform = uniform(0)
   #discGeo
   #discMat
   #discMesh
@@ -395,20 +350,7 @@ export class TacticalFieldVfx {
     this.#discStateAttr = new T.InstancedBufferAttribute(this.#discStates, 4)
     this.#discStateAttr.setUsage(T.DynamicDrawUsage)
     this.#discGeo.setAttribute('aFieldState', this.#discStateAttr)
-    this.#discMat = new T.ShaderMaterial({
-      uniforms: {uTfTime: this.#timeUniform},
-      vertexShader: discVertexShader,
-      fragmentShader: discFragmentShader,
-      transparent: true,
-      depthWrite: false,
-      depthTest: true,
-      toneMapped: false,
-      blending: T.NormalBlending,
-      side: T.DoubleSide,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -4,
-    })
+    this.#discMat = buildDiscMaterial(this.#timeUniform)
     this.#discMesh = new T.InstancedMesh(this.#discGeo, this.#discMat, MAX_DISCS)
     this.#discMesh.count = 0
     this.#discMesh.frustumCulled = false
@@ -423,17 +365,7 @@ export class TacticalFieldVfx {
     this.#domeStateAttr = new T.InstancedBufferAttribute(this.#domeStates, 4)
     this.#domeStateAttr.setUsage(T.DynamicDrawUsage)
     this.#domeGeo.setAttribute('aDomeState', this.#domeStateAttr)
-    this.#domeMat = new T.ShaderMaterial({
-      uniforms: {uTfTime: this.#timeUniform},
-      vertexShader: domeVertexShader,
-      fragmentShader: domeFragmentShader,
-      transparent: true,
-      depthWrite: false,
-      depthTest: true,
-      toneMapped: false,
-      blending: T.NormalBlending,
-      side: T.DoubleSide,
-    })
+    this.#domeMat = buildDomeMaterial(this.#timeUniform)
     this.#domeMesh = new T.InstancedMesh(this.#domeGeo, this.#domeMat, MAX_DOMES)
     this.#domeMesh.count = 0
     this.#domeMesh.frustumCulled = false
@@ -449,17 +381,7 @@ export class TacticalFieldVfx {
     this.#pillarStateAttr = new T.InstancedBufferAttribute(this.#pillarStates, 4)
     this.#pillarStateAttr.setUsage(T.DynamicDrawUsage)
     this.#pillarGeo.setAttribute('aPillarState', this.#pillarStateAttr)
-    this.#pillarMat = new T.ShaderMaterial({
-      uniforms: {uTfTime: this.#timeUniform},
-      vertexShader: pillarVertexShader,
-      fragmentShader: pillarFragmentShader,
-      transparent: true,
-      depthWrite: false,
-      depthTest: true,
-      toneMapped: false,
-      blending: T.NormalBlending,
-      side: T.DoubleSide,
-    })
+    this.#pillarMat = buildPillarMaterial(this.#timeUniform)
     this.#pillarMesh = new T.InstancedMesh(this.#pillarGeo, this.#pillarMat, MAX_PILLARS)
     this.#pillarMesh.count = 0
     this.#pillarMesh.frustumCulled = false

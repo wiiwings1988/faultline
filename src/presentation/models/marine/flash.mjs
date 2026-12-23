@@ -1,4 +1,12 @@
-import {BoxGeometry, InstancedBufferGeometry, Matrix4, Mesh, ShaderMaterial} from 'three'
+import {BoxGeometry, InstancedBufferGeometry, Matrix4, Mesh} from 'three'
+import {MeshBasicNodeMaterial} from 'three/webgpu'
+import {
+  Fn, uniform, uniformArray, varying, positionGeometry, instanceIndex,
+  modelViewMatrix, cameraViewMatrix, cameraProjectionMatrix,
+  float, int, vec3, vec4, mat3,
+  mix, smoothstep, clamp, sin, cos, fract, exp, sqrt, max, dot, cross, normalize,
+  If, Discard, select,
+} from 'three/tsl'
 import {RENDER_ORDER} from '../../render-order.mjs'
 
 // The recoil rig reads the same peaks. These are the flashes of one burst,
@@ -24,121 +32,145 @@ export function marineRecoilPoseAge(clipAge) {
 const lead = .014, trail = .36
 const lanes = 11 // 2 puffs, 3 sparks, a corona, 4 ports and the hot core
 
-// One instanced draw. Each box bounds a soft ellipsoid so the flash still
-// has volume when the barrel is nearly parallel to the viewing direction.
-const vertexShader = `
-uniform mat4 releasePose[PULSES];
-uniform float peaks[PULSES], age, seed;
-varying vec3 entry, ray;
-varying float depthStep, layer, strength, phase;
+const hash1 = x => fract(sin(x.mul(13.73).add(2.1)).mul(368.52))
 
-float hash(float x) {
-  return fract(sin(x*13.73 + 2.1)*368.52);
+function buildFlashMaterial(releasePose, pulses) {
+  const releasePoseArr = uniformArray(releasePose, 'mat4')
+  const peaksArr = uniformArray(pulses, 'float')
+  const ageU = uniform(0)
+  const seedU = uniform(0)
+
+  const vEntry = varying(vec3(0.0), 'vFlashEntry')
+  const vRay = varying(vec3(0.0, 0.0, -1.0), 'vFlashRay')
+  const vLayer = varying(float(0.0), 'vFlashLayer')
+  const vStrength = varying(float(0.0), 'vFlashStrength')
+  const vPhase = varying(float(0.0), 'vFlashPhase')
+
+  const mat = new MeshBasicNodeMaterial({
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+  })
+  mat.uniforms = {releasePose: {value: releasePose}, peaks: {value: pulses}, age: ageU, seed: seedU}
+
+  mat.vertexNode = Fn(() => {
+    const idx = int(instanceIndex)
+    const pulse = idx.div(lanes)
+    const lane = idx.mod(lanes)
+    const t = ageU.sub(peaksArr.element(pulse))
+    const attached = lane.greaterThanEqual(5)
+    const key = seedU.add(float(pulse).mul(3.78))
+    const n = hash1(key.add(float(lane).mul(1.27)))
+    const lifetime = select(lane.lessThan(2), float(trail), select(attached, float(0.079), float(0.083).add(n.mul(0.051))))
+    const minT = select(attached, float(-lead), float(0.0))
+
+    const clipOut = vec4(2.0, 2.0, 2.0, 1.0).toVar()
+    vStrength.assign(0.0)
+    vLayer.assign(0.0)
+    vPhase.assign(0.0)
+    vEntry.assign(vec3(0.0))
+    vRay.assign(vec3(0.0, 0.0, -1.0))
+
+    If(t.greaterThanEqual(minT).and(t.lessThan(lifetime)), () => {
+      const pose = select(attached, modelViewMatrix, cameraViewMatrix.mul(releasePoseArr.element(pulse)))
+      const angle = key.mul(4.71).add(float(lane).mul(1.571)).add(n.mul(0.47))
+      const side = vec3(cos(angle), sin(angle), 0.0)
+      const axis = vec3(0.0, 0.0, 1.0).toVar()
+      const u = t.div(lifetime)
+      vPhase.assign(key.add(n.mul(11.0)).add(u.mul(1.8)))
+      const center = vec3(0.0).toVar()
+      const radius = vec3(0.1).toVar()
+
+      If(lane.lessThan(2), () => {
+        vLayer.assign(0.0)
+        const advance = float(1.0).sub(exp(u.mul(-5.0)))
+        center.assign(vec3(0.0, u.mul(0.24), float(0.09).add(advance.mul(float(0.14).add(n.mul(0.26))))).add(side.mul(float(0.02).add(u.mul(0.105)))))
+        radius.assign(vec3(0.84, 0.96, 1.24).mul(float(0.071).add(float(0.14).add(n.mul(0.09)).mul(u))))
+        vStrength.assign(smoothstep(0.025, 0.18, u).mul(float(1.0).sub(smoothstep(0.23, 1.0, u))).mul(0.22))
+      }).ElseIf(lane.lessThan(5), () => {
+        vLayer.assign(1.0)
+        axis.assign(normalize(axis.add(side.mul(float(0.24).add(n.mul(0.71))))))
+        const c = axis.mul(float(0.11).add(t.mul(float(3.5).add(n.mul(3.1))))).toVar()
+        c.y.subAssign(t.mul(t).mul(3.9))
+        center.assign(c)
+        radius.assign(vec3(0.017, 0.017, float(0.11).sub(u.mul(0.045))))
+        vStrength.assign(float(1.0).sub(u.mul(u)).mul(0.95))
+      }).Else(() => {
+        const kick = smoothstep(-lead, 0.0, t).mul(float(1.0).sub(smoothstep(0.009, 0.079, t)))
+        const size = float(0.89).add(hash1(key).mul(0.18)).mul(float(0.43).add(kick.mul(0.57)))
+        vStrength.assign(kick)
+        If(lane.equal(5), () => {
+          vLayer.assign(2.0)
+          center.assign(axis.mul(0.16))
+          radius.assign(vec3(0.28, 0.28, 0.41).mul(size))
+        }).ElseIf(lane.lessThan(10), () => {
+          vLayer.assign(3.0)
+          axis.assign(normalize(axis.add(side.mul(float(0.55).add(n.mul(0.71))))))
+          const reach = float(0.115).add(n.mul(0.085)).mul(size)
+          center.assign(vec3(0.0, 0.0, 0.045).add(axis.mul(reach)))
+          radius.assign(vec3(size.mul(0.047), size.mul(0.055), reach))
+        }).Else(() => {
+          vLayer.assign(4.0)
+          center.assign(axis.mul(size.mul(0.328)))
+          radius.assign(vec3(0.122, 0.122, 0.33).mul(size))
+        })
+      })
+
+      const right = normalize(cross(vec3(0.0, 1.0, 0.0), axis))
+      const upVec = cross(axis, right)
+      const basis = mat3(pose).mul(mat3(right, upVec, axis))
+      const entry = positionGeometry.mul(2.0)
+      vEntry.assign(entry)
+      const offset = basis.mul(entry.mul(radius))
+      const centerView = pose.mul(vec4(center, 1.0))
+      clipOut.assign(cameraProjectionMatrix.mul(vec4(centerView.xyz.add(offset), 1.0)))
+      // transpose(basis) * vec3(0,0,-1) = (vec3(0,0,-1) * basis) in GLSL
+      const negZInLocal = basis.transpose().mul(vec3(0.0, 0.0, -1.0))
+      vRay.assign(normalize(negZInLocal.div(max(radius, vec3(1e-4)))))
+    })
+
+    return clipOut
+  })()
+
+  const frag = Fn(() => {
+    const ray = normalize(vRay)
+    const mid = dot(vEntry, ray).negate()
+    const p = vEntry.add(ray.mul(mid))
+    const d2 = dot(p, p)
+    If(d2.greaterThanEqual(1.0), () => { Discard() })
+    const r = sqrt(max(d2, 0.0))
+    const grain = dot(sin(vec3(p.y, p.z, p.x).mul(6.4).add(vPhase)), cos(vec3(p.z, p.x, p.y).mul(4.1).sub(vPhase))).mul(0.33)
+    const col = vec3(1.0).toVar()
+    const alpha = float(0.0).toVar()
+
+    If(vLayer.lessThan(0.5), () => {
+      const curl = grain.add(sin(p.x.mul(15.0).add(p.z.mul(7.0)).sub(vPhase.mul(2.0))).mul(0.32))
+      alpha.assign(float(1.0).sub(smoothstep(0.05, 1.0, r)).mul(float(0.78).add(curl.mul(0.50))))
+      col.assign(mix(vec3(0.29, 0.25, 0.22), vec3(0.48, 0.49, 0.50), float(0.5).add(grain.mul(0.5))))
+    }).ElseIf(vLayer.lessThan(1.5), () => {
+      col.assign(mix(vec3(1.0, 0.29, 0.026), vec3(1.0, 0.87, 0.44), float(0.5).add(p.z.mul(0.5))))
+      alpha.assign(float(1.0).sub(smoothstep(0.23, 1.0, r)))
+    }).ElseIf(vLayer.lessThan(2.5), () => {
+      col.assign(vec3(1.0, 0.31, 0.023))
+      const omr = float(1.0).sub(r)
+      alpha.assign(omr.mul(omr).mul(0.44))
+    }).Else(() => {
+      const heat = clamp(float(1.0).sub(r).sub(p.z.mul(0.18)).add(grain.mul(0.115)), 0.0, 1.0)
+      const c0 = mix(vec3(1.0, 0.22, 0.009), vec3(1.0, 0.66, 0.094), smoothstep(0.08, 0.55, heat))
+      col.assign(mix(c0, vec3(1.0, 0.97, 0.79), smoothstep(0.45, 0.96, heat)))
+      const a0 = smoothstep(0.01, 0.52, heat).mul(float(1.0).sub(smoothstep(0.78, 1.0, r)))
+      alpha.assign(select(vLayer.lessThan(3.5), a0.mul(0.79), a0))
+    })
+
+    alpha.mulAssign(vStrength)
+    If(alpha.lessThan(0.005), () => { Discard() })
+    return vec4(col, alpha)
+  })()
+
+  mat.colorNode = frag.rgb
+  mat.opacityNode = frag.a
+  return mat
 }
-
-void main() {
-  int pulse = gl_InstanceID / LANES;
-  int lane = gl_InstanceID % LANES;
-  float t = age-peaks[pulse];
-  bool attached = lane>=5;
-  float key = seed+float(pulse)*3.78;
-  float n = hash(key+float(lane)*1.27);
-  float lifetime = lane<2 ? TAIL : (attached ? .079 : .083+.051*n);
-  if (t < (attached ? -LEAD : 0.) || t >= lifetime) {
-    gl_Position = vec4(2.,2.,2.,1.);
-    return;
-  }
-  mat4 pose = attached ? modelViewMatrix : viewMatrix*releasePose[pulse];
-  float angle = key*4.71+float(lane)*1.571+.47*n;
-  vec3 side = vec3(cos(angle),sin(angle),0.);
-  vec3 axis = vec3(0.,0.,1.);
-  float u = t/lifetime;
-  phase = key + n*11. + u*1.8;
-  vec3 center, radius;
-
-  if (lane<2) {
-    layer = 0.;
-    float advance = 1.-exp(-5.*u);
-    center = vec3(.0,.24*u,.09+advance*(.14+n*.26)) + side*(.02+.105*u);
-    radius = vec3(.84,.96,1.24)*(.071+(.14+.09*n)*u);
-    strength = smoothstep(.025,.18,u)*(1.-smoothstep(.23,1.,u))*.22;
-  } else if (lane<5) {
-    layer = 1.;
-    axis = normalize(axis+side*(.24+.71*n));
-    center = axis*(.11+t*(3.5+3.1*n));
-    center.y -= 3.9*t*t;
-    radius = vec3(.017,.017,.11-.045*u);
-    strength = (1.-u*u)*.95;
-  } else {
-    float kick = smoothstep(-LEAD,0.,t)*(1.-smoothstep(.009,.079,t));
-    float size = (.89+.18*hash(key))*(.43+.57*kick);
-    strength = kick;
-    if (lane==5) {
-      layer = 2.;
-      center = axis*.16;
-      radius = vec3(.28,.28,.41)*size;
-    } else if (lane<10) {
-      layer = 3.;
-      axis = normalize(axis+side*(.55+.71*n));
-      float reach = (.115+.085*n)*size;
-      center = vec3(.0,.0,.045)+axis*reach;
-      radius = vec3(.047*size,.055*size,reach);
-    } else {
-      layer = 4.;
-      center = axis*(.328*size);
-      radius = vec3(.122,.122,.33)*size;
-    }
-  }
-
-  vec3 right = normalize(cross(vec3(0.,1.,0.),axis));
-  mat3 basis = mat3(pose)*mat3(right,cross(axis,right),axis);
-  entry = position*2.;
-  vec3 offset = basis*(entry*radius);
-  vec4 centerView = pose*vec4(center,1.);
-  gl_Position = projectionMatrix*(centerView+vec4(offset,0.));
-  // Uniform rig scale; supports both orthographic battle camera and perspective diorama camera.
-  ray = normalize((vec3(0.,0.,-1.)*basis)/radius);
-  vec3 rayStep = basis*(ray*radius);
-  depthStep = projectionMatrix[2][3] == 0.
-    ? .5*(projectionMatrix*vec4(rayStep,0.)).z
-    : .5*(projectionMatrix[3][2]/max(1.,centerView.z*centerView.z))*rayStep.z;
-}`
-
-const fragmentShader = `
-varying vec3 entry, ray;
-varying float depthStep, layer, strength, phase;
-void main() {
-  float mid = -dot(entry,ray);
-  vec3 p = entry+mid*ray;
-  float d2 = dot(p,p);
-  if (d2>=1.) discard;
-  float r = sqrt(d2);
-  float grain = dot(sin(p.yzx*6.4+phase),cos(p.zxy*4.1-phase))*.33;
-  vec3 color;
-  float alpha;
-  if (layer<.5) {
-    float curl = grain+.32*sin(15.*p.x+7.*p.z-2.*phase);
-    alpha = (1.-smoothstep(.05,1.,r))*(.78+.50*curl);
-    color = mix(vec3(.29,.25,.22),vec3(.48,.49,.50),.5+.5*grain);
-  } else if (layer<1.5) {
-    color = mix(vec3(1.,.29,.026),vec3(1.,.87,.44),.5+.5*p.z);
-    alpha = 1.-smoothstep(.23,1.,r);
-  } else if (layer<2.5) {
-    color = vec3(1.,.31,.023);
-    alpha = .44*(1.-r)*(1.-r);
-  } else {
-    float heat = clamp(1.-r-.18*p.z+.115*grain,0.,1.);
-    color = mix(vec3(1.,.22,.009),vec3(1.,.66,.094),smoothstep(.08,.55,heat));
-    color = mix(color,vec3(1.,.97,.79),smoothstep(.45,.96,heat));
-    alpha = smoothstep(.01,.52,heat)*(1.-smoothstep(.78,1.,r));
-    if (layer<3.5) alpha *= .79;
-  }
-  alpha *= strength;
-  if (alpha<.005) discard;
-  gl_FragDepth = clamp(gl_FragCoord.z+(mid-sqrt(1.-d2))*depthStep,0.,1.);
-  gl_FragColor = vec4(color,alpha);
-  #include <colorspace_fragment>
-}`
 
 export class RifleFlashes {
   constructor() {
@@ -158,15 +190,8 @@ export class RifleFlashes {
 
   create(parent, pulses = RIFLE_PULSES) {
     const releasePose = pulses.map(()=>new Matrix4())
-    const uniforms = {
-      releasePose:{value:releasePose}, peaks:{value:pulses},
-      age:{value:0}, seed:{value:0}
-    }
-    const material = new ShaderMaterial({
-      defines:{PULSES:pulses.length, LANES:lanes, LEAD:lead, TAIL:trail},
-      vertexShader, fragmentShader, uniforms,
-      transparent:true, depthWrite:false, toneMapped:false
-    })
+    const material = buildFlashMaterial(releasePose, pulses)
+    const uniforms = material.uniforms
     const mesh = new Mesh(this.#geometryFor(pulses.length),material)
     mesh.name = 'RifleFlash'
     mesh.renderOrder = RENDER_ORDER.VFX_PROJECTILE
@@ -181,8 +206,6 @@ export class RifleFlashes {
         if (!mesh.visible || age<previous) captured = 0
         previous = age
         if (!mesh.visible) return
-        // Freeze only detached particles. A later turn or a cycling barrel
-        // must not drag the previous spark and smoke cloud around with it.
         if (captured<releasePose.length && age>=pulses[captured]) {
           parent.updateWorldMatrix(true,false)
           do {

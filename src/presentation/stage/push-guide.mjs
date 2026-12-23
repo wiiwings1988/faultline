@@ -1,4 +1,11 @@
 import * as T from 'three'
+import {MeshBasicNodeMaterial} from 'three/webgpu'
+import {
+  Fn, uniform, texture, attribute, varying, positionLocal,
+  float, int, vec2, vec3, vec4, ivec2,
+  mix, smoothstep, clamp, step, abs, sin, fract, mod, round,
+  min, max, dot, length, fwidth, Loop, If, Continue, Discard,
+} from 'three/tsl'
 import {RENDER_ORDER} from '../render-order.mjs'
 import {FIREBAT,fireProfile,groupPushYaw} from '../../units/firebat.ts'
 
@@ -16,80 +23,16 @@ export function pushLanes(selection,cursor) {
   return {yaw,lanes}
 }
 
-const vertexShader=`
-  attribute float laneId;
-  flat out int tile;
-  varying vec2 ground;
-  void main(){
-    tile=int(laneId);
-    ground=position.xz;
-    gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
-  }
-`
+const ink = Fn(([x, width, aa]) => {
+  return float(1.0).sub(smoothstep(width.sub(aa), width.add(aa), abs(x)))
+})
 
-// Shade the union once. Inside an overlap only the deepest covering tile
-// contributes. Outside every trapezoid there is no fill, even between units.
-const fragmentShader=`
-  uniform highp sampler2D lanes;
-  uniform int count;
-  uniform vec2 axis;
-  uniform float seconds, originRatio, minOriginHalfWidth;
-  flat in int tile;
-  varying vec2 ground;
-  float ink(float x,float width,float aa){
-    return 1.-smoothstep(width-aa,width+aa,abs(x));
-  }
-  void main(){
-    vec2 side=vec2(-axis.y,axis.x);
-    float px=clamp(length(fwidth(ground))*.62,.38,2.5);
-    float edge=-1e6,arrow=0.,tail=0.,haze=0.,shadow=0.;
-    float sweep=fract(seconds*.92);
-    float pulse=.62+.38*sin(sweep*3.14159);
-    float nose=0.,rim=0.,along=0.,across=0.;
-    int owner=-1;
-    for(int i=0;i<count;i++){
-      vec4 lane=texelFetch(lanes,ivec2(i,0),0);
-      vec2 delta=ground-lane.xy;
-      float x=dot(delta,axis), y=dot(delta,side), a=abs(y);
-      float u=x/lane.z, w=mix(max(minOriginHalfWidth,lane.w*originRatio),lane.w,u);
-      float inside=min(min(x,lane.z-x),w-a);
-      if(inside < -px) continue;
-      if(inside>edge){
-        edge=inside; owner=i; nose=lane.z-x; rim=w-a; along=x; across=y;
-      }
-      // A short paired chevron in each lane, followed by a faint travelling wake.
-      float shaft=x-51.-sweep*41.+a*.78;
-      float mark=max(ink(shaft,2.,px),.78*ink(shaft+7.,1.35,px));
-      arrow=max(arrow,mark*(1.-smoothstep(7.,9.,a))*pulse);
-      shadow=max(shadow,ink(shaft+3.,7.,3.)*(1.-smoothstep(7.,11.,a))*pulse);
-      tail=max(tail,ink(y,1.05,px)*smoothstep(23.,37.,x)*(1.-smoothstep(42.,57.,x)));
-      float flame=sin(y*.74+sin(x*.11-seconds*6.+y*.3)+seconds*2.)*.5+.5;
-      float flow=fract(x*.018-seconds*.85+flame*.18);
-      haze=max(haze,smoothstep(.0,.4,u)*(1.-smoothstep(.6,1.,u))*
-                    max(0.,1.-a/max(1.,w))*(.25+.75*flame)*flow);
-    }
-    if(owner!=tile || edge<=0.) discard;
-    // Dark keyline for the coordinate floor, pale inset metal against basalt.
-    float border=1.-smoothstep(3.25*px,4.85*px,edge);
-    float ruler=ink(mod(along+8.,16.)-8.,1.05*px,.72*px);
-    float tick=ruler*(1.-smoothstep(5.*px,7.*px,edge))*step(20.,along);
-    float strip=ink(edge-2.05*px,1.03*px,.82*px);
-    float segment=max(smoothstep(2.5,4.5,mod(along,16.)),step(nose,8.));
-    float corner=(1.-smoothstep(6.,8.,rim))*(1.-smoothstep(11.,13.,nose));
-    float end=(1.-smoothstep(3.*px,4.5*px,nose))*max(.25,1.-smoothstep(3.,5.,abs(across)));
-    float accent=max(corner,end);
-    float line=max(strip*segment,tick);
-    vec3 color=mix(vec3(.035,.31,.58),vec3(.13,.78,.96),haze);
-    color=mix(color,vec3(.026,.115,.175),border);
-    color=mix(color,vec3(.48,.91,1.),line);
-    color=mix(color,vec3(1.,.74,.32),accent*max(strip,ink(nose-2.*px,1.4*px,.65*px)));
-    float signal=max(arrow,tail*.67);
-    color=mix(color,vec3(.025,.19,.28),shadow*.76);
-    color=mix(color,vec3(.91,1.,1.),signal);
-    float alpha=max(.37+.4*haze,max(border*.96,max(line,max(shadow*.7,signal))));
-    gl_FragColor=vec4(color,alpha*smoothstep(0.,.85*px,edge));
-  }
-`
+function makeEmptyLanesTex() {
+  const tex = new T.DataTexture(new Float32Array(4), 1, 1, T.RGBAFormat, T.FloatType)
+  tex.minFilter = tex.magFilter = T.NearestFilter
+  tex.needsUpdate = true
+  return tex
+}
 
 // Tile each source independently so a dispersed selection never needs a
 // map-sized overlay. The grid follows surface height; actors still occlude it.
@@ -111,14 +54,106 @@ function sheet(capacity) {
 }
 
 export class PushGuide {
-  uniforms={
-    lanes:{value:null},count:{value:0},originRatio:{value:FIREBAT.originRatio},
-    minOriginHalfWidth:{value:FIREBAT.minOriginHalfWidth},
-    axis:{value:new T.Vector2()},seconds:{value:0}
-  }
   constructor(scene) {
-    const material=new T.ShaderMaterial({uniforms:this.uniforms,vertexShader,fragmentShader,
-      transparent:true,depthWrite:false})
+    const initialTex = makeEmptyLanesTex()
+    const lanesTex = texture(initialTex)
+    const countU = uniform(0, 'int')
+    const originRatioU = uniform(FIREBAT.originRatio)
+    const minOriginHalfWidthU = uniform(FIREBAT.minOriginHalfWidth)
+    const axisU = uniform(new T.Vector2())
+    const secondsU = uniform(0)
+
+    this.uniforms = {
+      lanes: lanesTex,
+      count: countU,
+      originRatio: originRatioU,
+      minOriginHalfWidth: minOriginHalfWidthU,
+      axis: axisU,
+      seconds: secondsU,
+    }
+
+    const vLaneId = varying(attribute('laneId', 'float'), 'vPushLaneId')
+    const vGround = varying(positionLocal.xz, 'vPushGround')
+
+    const shade = Fn(() => {
+      const tile = int(round(vLaneId))
+      const ground = vGround
+      const side = vec2(axisU.y.negate(), axisU.x)
+      const px = clamp(length(fwidth(ground)).mul(0.62), 0.38, 2.5)
+      const edge = float(-1e6).toVar()
+      const arrow = float(0.0).toVar()
+      const tail = float(0.0).toVar()
+      const haze = float(0.0).toVar()
+      const shadow = float(0.0).toVar()
+      const sweep = fract(secondsU.mul(0.92))
+      const pulse = float(0.62).add(sin(sweep.mul(3.14159)).mul(0.38))
+      const nose = float(0.0).toVar()
+      const rim = float(0.0).toVar()
+      const along = float(0.0).toVar()
+      const across = float(0.0).toVar()
+      const owner = int(-1).toVar()
+
+      Loop(countU, ({i}) => {
+        const lane = lanesTex.load(ivec2(i, 0))
+        const delta = ground.sub(lane.xy)
+        const x = dot(delta, axisU)
+        const y = dot(delta, side)
+        const a = abs(y)
+        const u = x.div(lane.z)
+        const w = mix(max(minOriginHalfWidthU, lane.w.mul(originRatioU)), lane.w, u)
+        const inside = min(min(x, lane.z.sub(x)), w.sub(a))
+        If(inside.lessThan(px.negate()), () => { Continue() })
+        If(inside.greaterThan(edge), () => {
+          edge.assign(inside)
+          owner.assign(i)
+          nose.assign(lane.z.sub(x))
+          rim.assign(w.sub(a))
+          along.assign(x)
+          across.assign(y)
+        })
+        const shaft = x.sub(51.0).sub(sweep.mul(41.0)).add(a.mul(0.78))
+        const mark = max(ink(shaft, float(2.0), px), ink(shaft.add(7.0), float(1.35), px).mul(0.78))
+        arrow.assign(max(arrow, mark.mul(float(1.0).sub(smoothstep(7.0, 9.0, a))).mul(pulse)))
+        shadow.assign(max(shadow, ink(shaft.add(3.0), float(7.0), float(3.0)).mul(float(1.0).sub(smoothstep(7.0, 11.0, a))).mul(pulse)))
+        tail.assign(max(tail, ink(y, float(1.05), px).mul(smoothstep(23.0, 37.0, x)).mul(float(1.0).sub(smoothstep(42.0, 57.0, x)))))
+        const flame = sin(y.mul(0.74).add(sin(x.mul(0.11).sub(secondsU.mul(6.0)).add(y.mul(0.3)))).add(secondsU.mul(2.0))).mul(0.5).add(0.5)
+        const flow = fract(x.mul(0.018).sub(secondsU.mul(0.85)).add(flame.mul(0.18)))
+        haze.assign(max(haze, smoothstep(0.0, 0.4, u).mul(float(1.0).sub(smoothstep(0.6, 1.0, u)))
+          .mul(max(0.0, float(1.0).sub(a.div(max(1.0, w))))).mul(float(0.25).add(flame.mul(0.75))).mul(flow)))
+      })
+
+      If(owner.notEqual(tile).or(edge.lessThanEqual(0.0)), () => { Discard() })
+
+      const border = float(1.0).sub(smoothstep(px.mul(3.25), px.mul(4.85), edge))
+      const ruler = ink(mod(along.add(8.0), 16.0).sub(8.0), px.mul(1.05), px.mul(0.72))
+      const tick = ruler.mul(float(1.0).sub(smoothstep(px.mul(5.0), px.mul(7.0), edge))).mul(step(20.0, along))
+      const strip = ink(edge.sub(px.mul(2.05)), px.mul(1.03), px.mul(0.82))
+      const segment = max(smoothstep(2.5, 4.5, mod(along, 16.0)), step(nose, 8.0))
+      const corner = float(1.0).sub(smoothstep(6.0, 8.0, rim)).mul(float(1.0).sub(smoothstep(11.0, 13.0, nose)))
+      const end = float(1.0).sub(smoothstep(px.mul(3.0), px.mul(4.5), nose)).mul(max(0.25, float(1.0).sub(smoothstep(3.0, 5.0, abs(across)))))
+      const accent = max(corner, end)
+      const line = max(strip.mul(segment), tick)
+
+      const col = mix(vec3(0.035, 0.31, 0.58), vec3(0.13, 0.78, 0.96), haze).toVar()
+      col.assign(mix(col, vec3(0.026, 0.115, 0.175), border))
+      col.assign(mix(col, vec3(0.48, 0.91, 1.0), line))
+      col.assign(mix(col, vec3(1.0, 0.74, 0.32), accent.mul(max(strip, ink(nose.sub(px.mul(2.0)), px.mul(1.4), px.mul(0.65))))))
+      const signal = max(arrow, tail.mul(0.67))
+      col.assign(mix(col, vec3(0.025, 0.19, 0.28), shadow.mul(0.76)))
+      col.assign(mix(col, vec3(0.91, 1.0, 1.0), signal))
+      const alpha = max(float(0.37).add(haze.mul(0.4)), max(border.mul(0.96), max(line, max(shadow.mul(0.7), signal))))
+      return vec4(col, alpha.mul(smoothstep(0.0, px.mul(0.85), edge)))
+    })
+
+    const out = shade()
+    const material = new MeshBasicNodeMaterial({
+      transparent: true,
+      depthWrite: false,
+      toneMapped: false,
+    })
+    material.colorNode = out.rgb
+    material.opacityNode = out.a
+
     this.mesh=new T.Mesh(new T.BufferGeometry(),material)
     this.mesh.name='firebat.push-preview'
     this.mesh.renderOrder=RENDER_ORDER.GROUND_GUIDE
@@ -130,7 +165,9 @@ export class PushGuide {
     if(tex.value && tex.value.image.width>=count) return
     const capacity=T.MathUtils.ceilPowerOfTwo(count)
     tex.value?.dispose()
-    tex.value=new T.DataTexture(new Float32Array(capacity*4),capacity,1,T.RGBAFormat,T.FloatType)
+    const next=new T.DataTexture(new Float32Array(capacity*4),capacity,1,T.RGBAFormat,T.FloatType)
+    next.minFilter=next.magFilter=T.NearestFilter
+    tex.value=next
     this.mesh.geometry.dispose()
     this.mesh.geometry=sheet(capacity)
   }

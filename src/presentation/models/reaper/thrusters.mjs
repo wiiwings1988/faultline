@@ -1,68 +1,89 @@
-import {BoxGeometry,Color,Float32BufferAttribute,InstancedMesh,LatheGeometry,
-  Matrix4,Mesh,MeshStandardMaterial,Quaternion,ShaderMaterial,Vector2,Vector3} from 'three'
+import {BoxGeometry,Color,DynamicDrawUsage,Float32BufferAttribute,InstancedMesh,LatheGeometry,
+  Matrix4,Mesh,MeshStandardMaterial,Quaternion,Vector2,Vector3} from 'three'
+import {MeshBasicNodeMaterial} from 'three/webgpu'
+import {
+  Fn, uniform, varying, positionGeometry, positionViewDirection, modelViewMatrix, instanceIndex,
+  instancedDynamicBufferAttribute, instancedBufferAttribute,
+  float, vec2, vec3, vec4, mat3, mat4,
+  mix, smoothstep, step, abs, sin, cos, exp, min, max, dot, normalize,
+  If, Loop, select,
+} from 'three/tsl'
 import {RENDER_ORDER} from '../../render-order.mjs'
 import {JetDust} from './jet-dust.mjs'
 
-// One draw for three jets and the two soft volumes at the ground.
-const vertexShader=`
-  varying vec3 entry, ray;
-  varying float jetSpan;
-  uniform vec2 bootCut;
-  void main(){
-    jetSpan=gl_InstanceID==0?1.:(gl_InstanceID==1?bootCut.x:bootCut.y);
-    if(gl_InstanceID>=3)jetSpan=-1.;
-    mat4 mv=modelViewMatrix*instanceMatrix;
-    vec4 eye=mv*vec4(position,1.);
-    vec3 d=isOrthographic?vec3(0.,0.,-1.):eye.xyz;
-    ray=(inverse(mv)*vec4(d,0.)).xyz;
-    entry=position;
-    gl_Position=projectionMatrix*eye;
-  }`
-const fragmentShader=`
-  varying vec3 entry, ray;
-  varying float jetSpan;
-  uniform vec3 tint;
-  uniform float clock;
-  vec4 plume(){
-    vec3 d=normalize(ray);
-    vec3 edge=mix(vec3(-1.,-1.,0.),vec3(1.),step(vec3(0.),d));
-    vec3 span=abs(edge-entry)/max(abs(d),vec3(.00001));
-    float distanceInside=min(span.x,min(span.y,span.z));
-    if(jetSpan<0.){
-      vec3 q=entry+d*(distanceInside*.5);
-      float heat=exp(-5.2*dot(q.xy,q.xy));
-      return vec4(mix(tint,vec3(1.),heat*.46),heat*.58*min(1.,distanceInside));
-    }
-    float stepSize=distanceInside*.1;
-    vec3 p=entry+d*(stepSize*.5);
-    float hot=0., fuel=0., haze=0.;
-    for(int i=0;i<10;i++){
-      // Short boots-to-ground gaps cut the flame at the contact plane.
-      // Keep the bright portion of the original jet instead of shrinking it.
-      float z=p.z*jetSpan;
-      float pulse=sin(31.*z-37.*clock);
-      vec2 bend=z*z*vec2(sin(16.*z-26.*clock),cos(22.*z-33.*clock))*.115;
-      vec2 uv=p.xy+bend;
-      // Soften the last part of a jet intercepted by the floor. Do not
-      // terminate the bright core on the plane of the contact glow.
-      float tip=jetSpan<1.?1.-smoothstep(.76,1.,p.z):1.;
-      float fall=(1.-smoothstep(.2,1.,z))*tip;
-      // Keep the source narrow at the metal lip, flare just behind it.
-      float w=.47*(1.-.76*z+.06*pulse)*mix(.46,1.,smoothstep(0.,.16,z));
-      float r2=dot(uv,uv)/(w*w);
-      hot+=exp(-4.6*r2)*(1.-smoothstep(.12,.72,z))*tip;
-      fuel+=exp(-1.1*r2)*fall*(1.+.17*pulse);
-      haze+=exp(-4.*dot(uv,uv))*fall;
-      p+=d*stepSize;
-    }
-    float core=1.-exp(-hot*stepSize*7.);
-    float glow=1.-exp(-(fuel*6.2+haze*1.08)*stepSize);
-    return vec4(mix(tint*1.45,vec3(1.,1.,1.),core),glow);
-  }
-  void main(){
-    gl_FragColor=plume();
-    #include <colorspace_fragment>
-  }`
+function buildThrusterMaterial(tintHex) {
+  const tintU = uniform(new Color(tintHex))
+  const clockU = uniform(0)
+  const bootCutU = uniform(new Vector2(1, 1))
+
+  const jetSpanVert = select(
+    instanceIndex.greaterThanEqual(3),
+    float(-1.0),
+    select(instanceIndex.equal(0), float(1.0), select(instanceIndex.equal(1), bootCutU.x, bootCutU.y)),
+  )
+  const vJetSpan = varying(jetSpanVert, 'vThrusterSpan')
+  const vEntry = varying(positionGeometry, 'vThrusterEntry')
+  const rayVert = Fn((_, builder) => {
+    const obj = builder.object
+    const instMat = obj?.instanceMatrix
+      ? (obj.instanceMatrix.usage === DynamicDrawUsage
+        ? instancedDynamicBufferAttribute(obj.instanceMatrix)
+        : instancedBufferAttribute(obj.instanceMatrix))
+      : mat4()
+    const mv = modelViewMatrix.mul(instMat)
+    return mat3(mv).inverse().mul(positionViewDirection.negate())
+  })()
+  const vRay = varying(rayVert, 'vThrusterRay')
+
+  const out = Fn(() => {
+    const d = normalize(vRay)
+    const edge = mix(vec3(-1.0, -1.0, 0.0), vec3(1.0), step(vec3(0.0), d))
+    const span = abs(edge.sub(vEntry)).div(max(abs(d), vec3(0.00001)))
+    const distanceInside = min(span.x, min(span.y, span.z))
+    const res = vec4(0.0).toVar()
+
+    If(vJetSpan.lessThan(0.0), () => {
+      const q = vEntry.add(d.mul(distanceInside.mul(0.5)))
+      const heat = exp(dot(q.xy, q.xy).mul(-5.2))
+      res.assign(vec4(mix(tintU, vec3(1.0), heat.mul(0.46)), heat.mul(0.58).mul(min(1.0, distanceInside))))
+    }).Else(() => {
+      const stepSize = distanceInside.mul(0.1)
+      const p = vEntry.add(d.mul(stepSize.mul(0.5))).toVar()
+      const hot = float(0.0).toVar()
+      const fuel = float(0.0).toVar()
+      const haze = float(0.0).toVar()
+      Loop(10, () => {
+        const z = p.z.mul(vJetSpan)
+        const pulse = sin(z.mul(31.0).sub(clockU.mul(37.0)))
+        const bend = vec2(sin(z.mul(16.0).sub(clockU.mul(26.0))), cos(z.mul(22.0).sub(clockU.mul(33.0)))).mul(z.mul(z).mul(0.115))
+        const uv2 = p.xy.add(bend)
+        const tip = select(vJetSpan.lessThan(1.0), float(1.0).sub(smoothstep(0.76, 1.0, p.z)), float(1.0))
+        const fall = float(1.0).sub(smoothstep(0.2, 1.0, z)).mul(tip)
+        const w = float(0.47).mul(float(1.0).sub(z.mul(0.76)).add(pulse.mul(0.06))).mul(mix(0.46, 1.0, smoothstep(0.0, 0.16, z)))
+        const r2 = dot(uv2, uv2).div(w.mul(w))
+        hot.addAssign(exp(r2.mul(-4.6)).mul(float(1.0).sub(smoothstep(0.12, 0.72, z))).mul(tip))
+        fuel.addAssign(exp(r2.mul(-1.1)).mul(fall).mul(float(1.0).add(pulse.mul(0.17))))
+        haze.addAssign(exp(dot(uv2, uv2).mul(-4.0)).mul(fall))
+        p.addAssign(d.mul(stepSize))
+      })
+      const core = float(1.0).sub(exp(hot.negate().mul(stepSize).mul(7.0)))
+      const glow = float(1.0).sub(exp(fuel.mul(6.2).add(haze.mul(1.08)).negate().mul(stepSize)))
+      res.assign(vec4(mix(tintU.mul(1.45), vec3(1.0), core), glow))
+    })
+    return res
+  })()
+
+  const mat = new MeshBasicNodeMaterial({
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    toneMapped: false,
+  })
+  mat.uniforms = {tint: tintU, clock: clockU, bootCut: bootCutU}
+  mat.colorNode = out.rgb
+  mat.opacityNode = out.a
+  return mat
+}
 const forward=new Vector3(0,0,1)
 // Mount and vectoring pivot from the 01L study in 01M chest bone space.
 const seat=new Vector3(-.035225,-.005728,-.237069)
@@ -99,10 +120,7 @@ class JetSet {
   matrix=new Matrix4()
   constructor(kit,parent,tint,count){
     const collar=this.collar=new Mesh(kit.nozzle,kit.alloy)
-    const jets=this.jets=new InstancedMesh(kit.volume,new ShaderMaterial({
-      uniforms:{tint:{value:new Color(tint)},clock:{value:0},bootCut:{value:new Vector2(1,1)}},
-      vertexShader,fragmentShader,transparent:true,depthWrite:false,depthTest:true,toneMapped:false
-    }),count)
+    const jets=this.jets=new InstancedMesh(kit.volume,buildThrusterMaterial(tint),count)
     collar.name='Reaper central nozzle'
     jets.name='Reaper thrust'
     jets.renderOrder=RENDER_ORDER.VFX_FLAME

@@ -1,4 +1,9 @@
 import * as T from 'three'
+import {MeshBasicNodeMaterial} from 'three/webgpu'
+import {
+  uniform, varying, normalLocal, uv,
+  float, vec2, vec3, smoothstep, cos as tslCos, exp, pow,
+} from 'three/tsl'
 
 const {PI,sin,cos,ceil,max,min}=Math, turn=2*PI
 const shadow=0, bronze=1, gild=2, lip=3, ivory=4, cobalt=5, ice=6, core=7, glass=8
@@ -169,27 +174,17 @@ function aperture(parent,finish){
 // Narrow shafts rise behind the deck. A soft cylindrical falloff keeps the
 // colour in the aisle at low intensity, with no light painted over the actor.
 function shafts(parent){
-  const pulse={value:0},phase={value:0}
-  const material=new T.ShaderMaterial({
-    transparent:true,depthWrite:false,blending:T.AdditiveBlending,
-    uniforms:{pulse,phase},
-    vertexShader:`
-      varying vec2 beam;
-      void main(){
-        beam=vec2(normal.x,uv.y);
-        gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
-      }`,
-    fragmentShader:`
-      varying vec2 beam;
-      uniform float pulse,phase;
-      void main(){
-        float x=beam.x, y=beam.y;
-        float edge=exp(-6.0*x*x)+1.25*exp(-124.0*x*x);
-        float feather=smoothstep(0.,.09,y)*(1.-smoothstep(.45,1.,y));
-        float glint=pow(.5+.5*cos(16.*y-phase+3.*x),6.);
-        gl_FragColor=vec4(.19,.64,1.,edge*feather*(.038+pulse*.067+.018*glint));
-      }`
+  const pulse=uniform(0),phase=uniform(0)
+  const beamV=varying(vec2(normalLocal.x,uv().y),'vSanctumBeam')
+  const x=beamV.x,y=beamV.y
+  const edge=exp(x.mul(x).mul(-6.0)).add(exp(x.mul(x).mul(-124.0)).mul(1.25))
+  const feather=smoothstep(0.0,0.09,y).mul(float(1.0).sub(smoothstep(0.45,1.0,y)))
+  const glint=pow(tslCos(y.mul(16.0).sub(phase).add(x.mul(3.0))).mul(0.5).add(0.5),6.0)
+  const material=new MeshBasicNodeMaterial({
+    transparent:true,depthWrite:false,blending:T.AdditiveBlending,toneMapped:false,
   })
+  material.colorNode=vec3(0.19,0.64,1.0)
+  material.opacityNode=edge.mul(feather).mul(float(0.038).add(pulse.mul(0.067)).add(glint.mul(0.018)))
   const shaft=new T.CylinderGeometry(.93,1.39,20,28,1,true)
   for(const d of [-1,1]){
     const beam=new T.Mesh(shaft,material)

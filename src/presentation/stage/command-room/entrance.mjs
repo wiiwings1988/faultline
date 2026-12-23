@@ -1,4 +1,11 @@
 import * as T from 'three'
+import {MeshBasicNodeMaterial} from 'three/webgpu'
+import {
+  Fn, uniform, texture, attribute, varying, positionLocal, uv,
+  modelViewMatrix, cameraProjectionMatrix,
+  float, vec2, vec3, vec4,
+  mix, smoothstep, abs, sin as tslSin, cos as tslCos, pow as tslPow, max, length,
+} from 'three/tsl'
 
 // All coordinates are local to one deployment pad, with a nominal height of 25.
 // Evaluate directly from the transition phase; interruption leaves no live emitters.
@@ -56,38 +63,33 @@ function particles(root, count, steam = false) {
     return a
   }
   const p = attr('centerPt', 3), s = attr('scaleRot', 3), c = attr('tint', 4)
-  const mat = new T.ShaderMaterial({
+  const cloudTex = steam ? texture(condensate()) : null
+  const aCenter = attribute('centerPt', 'vec3')
+  const aScaleRot = attribute('scaleRot', 'vec3')
+  const aTint = attribute('tint', 'vec4')
+  const vTint = varying(aTint, 'vEntTint')
+  const vQ = varying(positionLocal.xy.mul(2.0), 'vEntQ')
+
+  const mat = new MeshBasicNodeMaterial({
     transparent: true, depthWrite: false, toneMapped: false,
     blending: steam ? T.NormalBlending : T.AdditiveBlending,
-    uniforms: steam ? {cloud: {value:condensate()}} : {},
-    defines: steam ? { STEAM: 1 } : {},
-    vertexShader: `
-      attribute vec3 centerPt, scaleRot;
-      attribute vec4 tint;
-      varying vec4 vTint;
-      varying vec2 q;
-      void main(){
-        q=position.xy*2.; vTint=tint;
-        float sn=sin(scaleRot.z), cs=cos(scaleRot.z);
-        vec4 v=modelViewMatrix*vec4(centerPt,1.);
-        v.xy+=mat2(cs,sn,-sn,cs)*(position.xy*scaleRot.xy)*length(modelViewMatrix[0].xyz);
-        gl_Position=projectionMatrix*v;
-      }`,
-    fragmentShader: `
-      uniform sampler2D cloud;
-      varying vec4 vTint;
-      varying vec2 q;
-      void main(){
-        #ifdef STEAM
-          float a=texture2D(cloud,.5+.5*q).r;
-          gl_FragColor=vec4(vTint.rgb*(1.+.29*q.y),vTint.a*a);
-        #else
-          float a=max(0.,1.-length(q));
-          gl_FragColor=vec4(mix(vTint.rgb,vec3(1.),pow(a,5.)),vTint.a*a*a);
-        #endif
-        #include <colorspace_fragment>
-      }`,
   })
+  mat.vertexNode = Fn(() => {
+    const sn = tslSin(aScaleRot.z), cs = tslCos(aScaleRot.z)
+    const scaled = positionLocal.xy.mul(aScaleRot.xy)
+    const rot = vec2(cs.mul(scaled.x).sub(sn.mul(scaled.y)), sn.mul(scaled.x).add(cs.mul(scaled.y)))
+    const viewScale = length(modelViewMatrix.mul(vec4(1.0, 0.0, 0.0, 0.0)).xyz)
+    const mv = modelViewMatrix.mul(vec4(aCenter, 1.0))
+    return cameraProjectionMatrix.mul(vec4(mv.xy.add(rot.mul(viewScale)), mv.z, mv.w))
+  })()
+  if (steam) {
+    mat.colorNode = vTint.rgb.mul(float(1.0).add(vQ.y.mul(0.29)))
+    mat.opacityNode = vTint.a.mul(cloudTex.sample(vQ.mul(0.5).add(0.5)).r)
+  } else {
+    const a = max(0.0, float(1.0).sub(length(vQ)))
+    mat.colorNode = mix(vTint.rgb, vec3(1.0), tslPow(a, 5.0))
+    mat.opacityNode = vTint.a.mul(a).mul(a)
+  }
   const m = mesh(root, geo, mat)
   m.frustumCulled = false
   m.renderOrder = steam ? 10 : 12
@@ -291,34 +293,24 @@ function glyphRing(parent,r,color,steps,wide) {
 }
 
 function warp(root,seed){
-  const field=new T.ShaderMaterial({
+  const phaseU=uniform(0),timeU=uniform(0)
+  const field=new MeshBasicNodeMaterial({
     transparent:true,depthWrite:false,side:T.DoubleSide,blending:T.AdditiveBlending,
     forceSinglePass:true,toneMapped:false,
-    uniforms:{phase:{value:0},time:{value:0}},
-    vertexShader:`
-      varying vec2 v;
-      void main(){
-        v=uv;
-        gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
-      }`,
-    fragmentShader:`
-      varying vec2 v;
-      uniform float time,phase;
-      void main(){
-        float theta=v.x*6.2831853;
-        float column=pow(max(0.,cos(theta*19.+time*.62)),32.);
-        float streak=pow(max(0.,cos(theta*43.-time*.95)),11.);
-        float bands=.6+.4*sin(v.y*21.+4.*theta-time*16.);
-        float side=pow(abs(sin(theta)),3.);
-        float density=(.057+.38*side+.24*column+.22*streak*bands);
-        float plane=1.-smoothstep(.0,.042,abs(v.y-.70*smoothstep(.18,.72,phase)));
-        float a=(density*(1.-smoothstep(.55,1.,v.y))+.22*plane);
-        a*=smoothstep(.015,.17,phase)*(1.-smoothstep(.43,.85,phase));
-        vec3 cold=mix(vec3(.012,.22,1.),vec3(.17,.89,1.),side+.22*column);
-        gl_FragColor=vec4(cold,a);
-        #include <colorspace_fragment>
-      }`,
   })
+  field.uniforms={phase:phaseU,time:timeU}
+  const v=uv()
+  const theta=v.x.mul(6.2831853)
+  const column=tslPow(max(0.0,tslCos(theta.mul(19.0).add(timeU.mul(0.62)))),32.0)
+  const streak=tslPow(max(0.0,tslCos(theta.mul(43.0).sub(timeU.mul(0.95)))),11.0)
+  const bands=float(0.6).add(tslSin(v.y.mul(21.0).add(theta.mul(4.0)).sub(timeU.mul(16.0))).mul(0.4))
+  const side=tslPow(abs(tslSin(theta)),3.0)
+  const density=float(0.057).add(side.mul(0.38)).add(column.mul(0.24)).add(streak.mul(bands).mul(0.22))
+  const plane=float(1.0).sub(smoothstep(0.0,0.042,abs(v.y.sub(smoothstep(0.18,0.72,phaseU).mul(0.70)))))
+  const a=density.mul(float(1.0).sub(smoothstep(0.55,1.0,v.y))).add(plane.mul(0.22))
+    .mul(smoothstep(0.015,0.17,phaseU)).mul(float(1.0).sub(smoothstep(0.43,0.85,phaseU)))
+  field.colorNode=mix(vec3(0.012,0.22,1.0),vec3(0.17,0.89,1.0),side.add(column.mul(0.22)))
+  field.opacityNode=a
   const beam=mesh(root,new T.CylinderGeometry(6.3,8.9,36,80,1,true),field)
   beam.position.y=18;beam.renderOrder=6
   const pad=glyphRing(root,9.7,0x33c6ff,12,.55)

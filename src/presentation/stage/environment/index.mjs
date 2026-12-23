@@ -24,6 +24,7 @@ export {AtlasAssets}
 export {industrialSets} from './industrial-assemblies.mjs'
 export {previewDecoration} from './terrain-lab.mjs'
 export {stormSurfaceSampling} from './storm/ground.mjs'
+export {createWetSurfaceSamplingTsl} from './wet-surface-tsl.mjs'
 export {EnvironmentState,WindField,LiveCreep}
 
 /** Composes visual scene components. It never owns the match or its rules. */

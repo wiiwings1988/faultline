@@ -1,9 +1,10 @@
 import {
-  Color, Matrix4, Mesh, ShaderMaterial, Vector3, Vector4
+  Color, Matrix4, Mesh, Vector3, Vector4
 } from 'three'
+import {uniform, texture3D} from 'three/tsl'
 import {fireProfile,FIREBAT} from '../../../units/firebat.ts'
 import {RENDER_ORDER} from '../../render-order.mjs'
-import {volumeVS,volumeFS} from './volume.mjs'
+import {createFirebatVolumeMaterial} from './volume.mjs'
 import {VaporTrail} from './vapor-trail.mjs'
 
 export const UNITS_PER_METRE=FIREBAT.unitsPerMetre
@@ -18,11 +19,7 @@ function outlet(rig,name) {
 }
 
 function volumeMaterial(uniforms,vapor=false) {
-  return new ShaderMaterial({
-    defines:vapor?{VAPOR:1}:{}, uniforms,
-    vertexShader:volumeVS,fragmentShader:volumeFS,
-    transparent:true,depthWrite:false,depthTest:true,toneMapped:false
-  })
+  return createFirebatVolumeMaterial(uniforms,vapor)
 }
 
 // A detached plume keeps the last firing pose even if the suit immediately
@@ -31,8 +28,11 @@ class Embers {
   world = new Matrix4()
   constructor(live) {
     this.inputs = {}
-    for(const [key,{value}] of Object.entries(live.material.uniforms)) {
-      this.inputs[key] = {value:value?.isVector4 ? new Vector4() : value}
+    for(const [key,uNode] of Object.entries(live.material.uniforms)) {
+      if(key==='noiseMap') this.inputs[key] = texture3D(uNode.value)
+      else if(uNode.value?.isVector4) this.inputs[key] = uniform(new Vector4().copy(uNode.value))
+      else if(uNode.value?.isColor) this.inputs[key] = uniform(uNode.value.clone())
+      else this.inputs[key] = uniform(uNode.value)
     }
     this.mesh = new Mesh(live.geometry,volumeMaterial(this.inputs))
     this.mesh.name = live.name.replace('Plume_', 'Embers_')
@@ -93,14 +93,14 @@ class Stream {
     this.arm = outlet(rig,'Flare_'+suffix)
     this.chest = outlet(rig,'Vent_'+suffix)
     this.inputs = {
-      noiseMap:{value:asset.field}, tint:{value:new Color(tint)},
-      clock:{value:0}, seed:{value:0}, power:{value:0}, head:{value:0}, tail:{value:0},
-      curveSide:{value:side?1:-1}, height:{value:new Vector4()},
-      reachCoord:{value:new Vector4()}, lateralCoord:{value:new Vector4()},
-      heatLevel:{value:0}, originRatio:{value:0}, arcRatio:{value:0}, inward:{value:0}
+      noiseMap:texture3D(asset.field), tint:uniform(new Color(tint)),
+      clock:uniform(0), seed:uniform(0), power:uniform(0), head:uniform(0), tail:uniform(0),
+      curveSide:uniform(side?1:-1), height:uniform(new Vector4()),
+      reachCoord:uniform(new Vector4()), lateralCoord:uniform(new Vector4()),
+      heatLevel:uniform(0), originRatio:uniform(0), arcRatio:uniform(0), inward:uniform(0)
     }
     this.flame = volumeMaterial(this.inputs)
-    this.vapor = volumeMaterial({...this.inputs,ventDrift:{value:this.ventDrift}},true)
+    this.vapor = volumeMaterial({...this.inputs,ventDrift:uniform(this.ventDrift)},true)
     this.mesh = new Mesh(asset.box,this.flame)
     this.mesh.renderOrder = RENDER_ORDER.VFX_FLAME
     this.mesh.matrixAutoUpdate = false

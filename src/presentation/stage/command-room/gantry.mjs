@@ -1,4 +1,10 @@
 import * as T from 'three'
+import {MeshBasicNodeMaterial} from 'three/webgpu'
+import {
+  Fn, uniform, attribute, varying, positionLocal, uv,
+  modelViewMatrix, cameraProjectionMatrix,
+  float, vec2, vec3, vec4, pow, max, length,
+} from 'three/tsl'
 
 const {sin,cos,PI}=Math
 const {smoothstep:step}=T.MathUtils
@@ -220,23 +226,13 @@ function workLight(root,s){
   root.add(light,light.target)
   const geometry=new T.CylinderGeometry(.71,5.74,23.5,24,1,true)
   geometry.translate(0,-11.75,0)
-  const material=new T.ShaderMaterial({
-    transparent:true,depthWrite:false,blending:T.AdditiveBlending,side:T.BackSide,
-    uniforms:{power:{value:0}},
-    vertexShader:`
-      varying vec2 sampleUv;
-      void main(){sampleUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}
-    `,
-    fragmentShader:`
-      uniform float power;
-      varying vec2 sampleUv;
-      void main(){
-        float k=sampleUv.y;
-        float haze=pow(k,2.3)*power;
-        gl_FragColor=vec4(.59,.79,1.,haze);
-      }
-    `,
+  const powerU=uniform(0)
+  const material=new MeshBasicNodeMaterial({
+    transparent:true,depthWrite:false,blending:T.AdditiveBlending,side:T.BackSide,toneMapped:false,
   })
+  material.uniforms={power:powerU}
+  material.colorNode=vec3(0.59,0.79,1.0)
+  material.opacityNode=pow(uv().y,2.3).mul(powerU)
   const volume=new T.Mesh(geometry,material)
   volume.position.copy(light.position)
   volume.renderOrder=3
@@ -253,32 +249,31 @@ function workLight(root,s){
 }
 
 function vapor(root){
-  const count=18,geometry=new T.BufferGeometry()
-  const xyz=new T.BufferAttribute(new Float32Array(3*count),3)
-  const weights=new T.BufferAttribute(new Float32Array(count),1)
-  geometry.setAttribute('position',xyz);geometry.setAttribute('weight',weights)
-  const material=new T.ShaderMaterial({
-    depthWrite:false,transparent:true,uniforms:{size:{value:56}},
-    vertexShader:`
-      attribute float weight;varying float level;
-      uniform float size;
-      void main(){
-        level=weight;
-        vec4 eye=modelViewMatrix*vec4(position,1.);
-        gl_Position=projectionMatrix*eye;
-        gl_PointSize=(1.7-weight*.86)*size*80./max(1.,-eye.z);
-      }
-    `,
-    fragmentShader:`
-      varying float level;
-      void main(){
-        vec2 pt=gl_PointCoord-.5;
-        float f=max(0.,1.-length(pt)*2.);
-        gl_FragColor=vec4(.67,.74,.81,level*.23*f*f);
-      }
-    `,
-  })
-  const foam=new T.Points(geometry,material)
+  // Use instanced camera-facing billboard quads so WebGPU (1px point limit) renders full-size steam puffs.
+  const count=18,baseQuad=new T.PlaneGeometry(1,1)
+  const geometry=new T.InstancedBufferGeometry()
+  geometry.index=baseQuad.index
+  geometry.attributes.position=baseQuad.attributes.position
+  const xyz=new T.InstancedBufferAttribute(new Float32Array(3*count),3)
+  xyz.setUsage(T.DynamicDrawUsage)
+  const weights=new T.InstancedBufferAttribute(new Float32Array(count),1)
+  weights.setUsage(T.DynamicDrawUsage)
+  geometry.setAttribute('aCenter',xyz);geometry.setAttribute('aWeight',weights)
+  geometry.instanceCount=count
+  const aCenter=attribute('aCenter','vec3')
+  const aWeight=attribute('aWeight','float')
+  const vLevel=varying(aWeight,'vVaporLevel')
+  const vQuad=varying(positionLocal.xy,'vVaporQuad')
+  const material=new MeshBasicNodeMaterial({depthWrite:false,transparent:true,toneMapped:false})
+  material.vertexNode=Fn(()=>{
+    const eye=modelViewMatrix.mul(vec4(aCenter,1.0))
+    const worldSize=float(1.7).sub(aWeight.mul(0.86)).mul(3.6)
+    return cameraProjectionMatrix.mul(vec4(eye.xy.add(positionLocal.xy.mul(worldSize)),eye.z,eye.w))
+  })()
+  const f=max(0.0,float(1.0).sub(length(vQuad).mul(2.0)))
+  material.colorNode=vec3(0.67,0.74,0.81)
+  material.opacityNode=vLevel.mul(0.23).mul(f).mul(f)
+  const foam=new T.Mesh(geometry,material)
   foam.frustumCulled=false;foam.renderOrder=4
   root.add(foam)
   return (t,p,left,right)=>{

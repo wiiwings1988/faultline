@@ -1,78 +1,97 @@
-import {Color,ShaderMaterial} from 'three'
+import {Color, DynamicDrawUsage, Vector2, WebGPUCoordinateSystem} from 'three'
+import {MeshBasicNodeMaterial} from 'three/webgpu'
+import {
+  Fn, uniform, uniformArray, texture3D, varying, positionGeometry,
+  modelViewMatrix, cameraProjectionMatrix, instanceIndex,
+  instancedDynamicBufferAttribute, instancedBufferAttribute,
+  float, vec2, vec3, vec4, mat3, mat4,
+  mix, smoothstep, clamp, step, exp, sqrt, min, max, dot, normalize, length,
+  If, Loop, Discard, select,
+} from 'three/tsl'
 
-const vertexShader = `
-uniform vec2 ageSeed[PUFF_LIMIT];
-varying vec2 state;
-varying vec3 entry, ray;
-varying float depthStep;
-void main(){
-  mat4 view = modelViewMatrix*instanceMatrix;
-  state = ageSeed[gl_InstanceID];
-  entry = position;
-  // The battle camera is orthographic. A step along this local ray adds
-  // the same amount of window depth anywhere inside this instance.
-  ray = normalize(inverse(mat3(view))*vec3(0.,0.,-1.));
-  depthStep = .5*(projectionMatrix*view*vec4(ray,0.)).z;
-  gl_Position = projectionMatrix*view*vec4(position,1.);
-}`
-
-const fragmentShader = `
-uniform highp sampler3D noiseMap;
-uniform vec3 tint;
-uniform float ignition;
-varying vec2 state;
-varying vec3 entry, ray;
-varying float depthStep;
-void main(){
-  // Integrate only inside the puff. The mesh is a shared unit cube.
-  float mid = -dot(entry,ray);
-  float d = .25 - dot(entry,entry) + mid*mid;
-  if(d<=0.) discard;
-  float age = state.x;
-  float halfSpan = sqrt(d);
-  float stepSize = halfSpan/7.;
-  float offset = mid-halfSpan+stepSize*.5;
-  float density = 0., ridgeAcc = 0., front = mid;
-  for(int i=0;i<14;i++,offset+=stepSize){
-    vec3 p = entry+offset*ray;
-    vec3 uv = p*.78+vec3(state.y, -.24*age, .17*age);
-    vec3 curl = textureLod(noiseMap,uv,0.).xyz-.5;
-    float grain = textureLod(noiseMap,uv*2.65+curl*.38,0.).x-.5;
-    float micro = textureLod(noiseMap,uv*5.6+curl*.52,0.).y-.5;
-    float edge = 1.-smoothstep(.15,.49,length(p+curl*.32+micro*.05));
-    float field = curl.z+grain*.68+micro*.34+.14-.19*age;
-    float rho = edge*(1.-smoothstep(.39,.5,length(p)))
-              *smoothstep(-.29,.21,field);
-    if(rho>.05) front = min(front,offset);
-    density += rho*stepSize;
-    ridgeAcc += rho*smoothstep(.02,.28,field)*stepSize;
-  }
-  float fade = smoothstep(0.,.035,age)*(1.-smoothstep(.42,1.,age));
-  float opacity = (1.-exp(-density*4.1))*fade*.72;
-  if(opacity<.004) discard;
-  gl_FragDepth = clamp(gl_FragCoord.z+front*depthStep,0.,1.);
-  #ifdef RUPTURE
-    // Negative seeds mark low, cool dust kicked up by the landing.
-    float hot = ignition*(1.-smoothstep(.015,.23,age))*step(0.,state.y);
-    float crease = clamp(ridgeAcc/max(.02,density),0.,1.);
-    vec3 smoke = state.y<0. ? mix(vec3(.21,.18,.15),vec3(.5,.47,.43),age)
-                           : mix(tint,vec3(.20,.22,.25),age);
-    smoke *= .76+.42*crease;
-    smoke = mix(smoke,vec3(2.85,.56,.038),hot*(.52+density*1.15+.35*crease));
-    opacity *= mix(.56,1.,ignition);
-  #else
-    float crease = clamp(ridgeAcc/max(.02,density),0.,1.);
-    vec3 smoke = mix(tint,vec3(.63,.70,.77),.30+.48*age)*(.84+.28*crease);
-  #endif
-  gl_FragColor = vec4(smoke,opacity);
-  #include <colorspace_fragment>
-}`
-
-// Both kinds of smoke integrate the same 3D field and write the front depth.
-export function cloudMaterial(asset,tint,states,style) {
-  return new ShaderMaterial({
-    defines:{PUFF_LIMIT:states.length/2,...(style?{RUPTURE:1}:{})},
-    vertexShader,fragmentShader,transparent:true,depthWrite:false,toneMapped:false,
-    uniforms:{ignition:{value:style==='char'?0:1},noiseMap:{value:asset.field},tint:{value:new Color(tint)},ageSeed:{value:states}}
+// Both kinds of smoke integrate the same 3D field in TSL (WGSL on WebGPU, GLSL on WebGL2).
+export function cloudMaterial(asset, tintHex, states, style) {
+  const count = Math.max(1, Math.floor(states.length / 2))
+  const stateVecs = Array.from({length: count}, () => new Vector2())
+  const ageSeedArr = uniformArray(stateVecs, 'vec2').onObjectUpdate(() => {
+    for (let i = 0; i < count; i++) {
+      stateVecs[i].set(states[2 * i], states[2 * i + 1])
+    }
   })
+  const ignitionU = uniform(style === 'char' ? 0 : 1)
+  const tintU = uniform(new Color(tintHex))
+  const noise3d = texture3D(asset.field)
+  const isRupture = Boolean(style)
+
+  const vState = varying(ageSeedArr.element(instanceIndex), 'vCloudState')
+  const vEntry = varying(positionGeometry, 'vCloudEntry')
+  const rayNode = Fn((_, builder) => {
+    const obj = builder.object
+    const instMat = obj?.instanceMatrix
+      ? (obj.instanceMatrix.usage === DynamicDrawUsage
+        ? instancedDynamicBufferAttribute(obj.instanceMatrix)
+        : instancedBufferAttribute(obj.instanceMatrix))
+      : mat4()
+    const viewMat = modelViewMatrix.mul(instMat)
+    return normalize(mat3(viewMat).inverse().mul(vec3(0.0, 0.0, -1.0)))
+  })()
+  const vRay = varying(rayNode, 'vCloudRay')
+
+  const out = Fn(() => {
+    const entry = vEntry
+    const ray = normalize(vRay)
+    const mid = dot(entry, ray).negate()
+    const d = float(0.25).sub(dot(entry, entry)).add(mid.mul(mid))
+    If(d.lessThanEqual(0.0), () => { Discard() })
+
+    const age = vState.x
+    const seed = vState.y
+    const halfSpan = sqrt(max(d, 1e-6))
+    const stepSize = halfSpan.div(7.0)
+    const offset = mid.sub(halfSpan).add(stepSize.mul(0.5)).toVar()
+    const density = float(0.0).toVar()
+    const ridgeAcc = float(0.0).toVar()
+
+    Loop(14, () => {
+      const p = entry.add(ray.mul(offset))
+      const uvw = p.mul(0.78).add(vec3(seed, age.mul(-0.24), age.mul(0.17)))
+      const curl = noise3d.sample(uvw).level(0).xyz.sub(0.5)
+      const grain = noise3d.sample(uvw.mul(2.65).add(curl.mul(0.38))).level(0).x.sub(0.5)
+      const micro = noise3d.sample(uvw.mul(5.6).add(curl.mul(0.52))).level(0).y.sub(0.5)
+      const edge = float(1.0).sub(smoothstep(0.15, 0.49, length(p.add(curl.mul(0.32)).add(micro.mul(0.05)))))
+      const field = curl.z.add(grain.mul(0.68)).add(micro.mul(0.34)).add(0.14).sub(age.mul(0.19))
+      const rho = edge.mul(float(1.0).sub(smoothstep(0.39, 0.5, length(p)))).mul(smoothstep(-0.29, 0.21, field))
+      density.addAssign(rho.mul(stepSize))
+      ridgeAcc.addAssign(rho.mul(smoothstep(0.02, 0.28, field)).mul(stepSize))
+      offset.addAssign(stepSize)
+    })
+
+    const fade = smoothstep(0.0, 0.035, age).mul(float(1.0).sub(smoothstep(0.42, 1.0, age)))
+    const opacity = float(1.0).sub(exp(density.mul(-4.1))).mul(fade).mul(0.72).toVar()
+    If(opacity.lessThan(0.004), () => { Discard() })
+
+    const crease = clamp(ridgeAcc.div(max(0.02, density)), 0.0, 1.0)
+    if (isRupture) {
+      const hot = ignitionU.mul(float(1.0).sub(smoothstep(0.015, 0.23, age))).mul(step(0.0, seed))
+      const dustCol = mix(vec3(0.21, 0.18, 0.15), vec3(0.5, 0.47, 0.43), age)
+      const sootCol = mix(tintU, vec3(0.20, 0.22, 0.25), age)
+      const smoke = select(seed.lessThan(0.0), dustCol, sootCol)
+        .mul(float(0.76).add(crease.mul(0.42)))
+      const lit = mix(smoke, vec3(2.85, 0.56, 0.038), hot.mul(float(0.52).add(density.mul(1.15)).add(crease.mul(0.35))))
+      opacity.mulAssign(mix(0.56, 1.0, ignitionU))
+      return vec4(lit, opacity)
+    }
+    const smoke = mix(tintU, vec3(0.63, 0.70, 0.77), float(0.30).add(age.mul(0.48))).mul(float(0.84).add(crease.mul(0.28)))
+    return vec4(smoke, opacity)
+  })()
+
+  const mat = new MeshBasicNodeMaterial({
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+  })
+  mat.uniforms = {ignition: ignitionU, noiseMap: noise3d, tint: tintU, ageSeed: {value: states}}
+  mat.colorNode = out.rgb
+  mat.opacityNode = out.a
+  return mat
 }

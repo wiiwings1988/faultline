@@ -1,449 +1,592 @@
 import * as T from 'three'
-import {coastalSurfaceSampling,stormSurfaceSampling} from './environment/index.mjs'
+import {MeshBasicNodeMaterial} from 'three/webgpu'
+import {
+  Fn, uniform, texture, positionLocal, screenUV, textureSize,
+  float, int, vec2, vec3, vec4,
+  mix, smoothstep, clamp, abs, cos, sin, exp, sqrt, min, max, dot,
+  normalize, length, reflect, If, Loop, Break, select,
+  getViewPosition, getScreenPositionFromClip, sRGBTransferOETF, sRGBTransferEOTF,
+} from 'three/tsl'
+import {createWetSurfaceSamplingTsl} from './environment/index.mjs'
 import {PuddleReflection} from './puddle-reflection.mjs'
-import {lolFogShaderChunk} from './visibility.mjs'
+import {createLoLFogTsl} from './visibility.mjs'
+import {createRenderTarget, supportsHalfFloat, getMaxSamples} from './renderer.mjs'
 
 // Main-Menu (`faultline-03-diorama.js` / Environment-03.3 `filmFrag`) aligned
-// battlefield post-processing:
+// battlefield post-processing in TSL (compiles to WGSL on WebGPU and GLSL on WebGL2):
 // - Single-pass `0.654 / 0.34 / 2.83` highlight soft-knee matching `monsoonFrag`
 // - Resolution-normalized 12-tap contact depth AO (`0.45` grounded weight, halo-guarded)
 // - 3-pass half/quarter-res true HDR Kawase emissive bloom + 12-tap display shimmer
 // - Main-Menu strength rain puddle mirror/SSR reflections & far-horizon aerial perspective
 // - Metal-seam micro-contrast reconstruction (silhouette-edge guarded) + Main-Menu film grade
+// - Optional WebGPU @pmndrs/upscaler hook support (wired in Phase 4)
 
-const FULLSCREEN_VS='varying vec2 screenUv;void main(){screenUv=uv;gl_Position=vec4(position.xy,0.,1.);}'
-
-const BLOOM_PREFILTER_FS=`
-uniform sampler2D srcMap;
-uniform vec2 texel;
-varying vec2 screenUv;
-vec3 extractHdr(vec2 uv){
- vec3 c=max(texture2D(srcMap,clamp(uv,vec2(0.),vec2(1.))).rgb,vec3(0.));
- // Threshold strictly above diffuse terrain/snow/armor albedo (1.02 linear) so only
- // hot emissives, flames, plasma, shields, lamps & sharp HDR specular glints bloom.
- vec3 excess=max(vec3(0.),c-vec3(1.02));
- float peak=max(excess.r,max(excess.g,excess.b));
- float soft=smoothstep(0.,.32,peak);
- return excess*soft/(1.+peak*.35);
-}
-void main(){
- vec2 d=texel*.75;
- vec3 s=.25*(
-  extractHdr(screenUv+vec2(-d.x,-d.y))+
-  extractHdr(screenUv+vec2( d.x,-d.y))+
-  extractHdr(screenUv+vec2(-d.x, d.y))+
-  extractHdr(screenUv+vec2( d.x, d.y))
- );
- gl_FragColor=vec4(s,1.);
-}
-`
-
-const BLOOM_BLUR_FS=`
-uniform sampler2D srcMap;
-uniform vec2 texel;
-uniform float spread;
-varying vec2 screenUv;
-void main(){
- vec2 d=texel*spread;
- vec3 s=.25*(
-  texture2D(srcMap,clamp(screenUv+vec2(-d.x,-d.y),vec2(0.),vec2(1.))).rgb+
-  texture2D(srcMap,clamp(screenUv+vec2( d.x,-d.y),vec2(0.),vec2(1.))).rgb+
-  texture2D(srcMap,clamp(screenUv+vec2(-d.x, d.y),vec2(0.),vec2(1.))).rgb+
-  texture2D(srcMap,clamp(screenUv+vec2( d.x, d.y),vec2(0.),vec2(1.))).rgb
- );
- gl_FragColor=vec4(s,1.);
-}
-`
-
-const BLOOM_COMBINE_FS=`
-uniform sampler2D wideMap,tightMap;
-uniform vec2 texel;
-varying vec2 screenUv;
-void main(){
- vec2 d=texel*1.25;
- vec3 wide=.25*texture2D(wideMap,screenUv).rgb+.125*(
-  texture2D(wideMap,clamp(screenUv+vec2(-d.x,0.),vec2(0.),vec2(1.))).rgb+
-  texture2D(wideMap,clamp(screenUv+vec2( d.x,0.),vec2(0.),vec2(1.))).rgb+
-  texture2D(wideMap,clamp(screenUv+vec2(0.,-d.y),vec2(0.),vec2(1.))).rgb+
-  texture2D(wideMap,clamp(screenUv+vec2(0., d.y),vec2(0.),vec2(1.))).rgb
- )+.0625*(
-  texture2D(wideMap,clamp(screenUv+vec2(-d.x,-d.y),vec2(0.),vec2(1.))).rgb+
-  texture2D(wideMap,clamp(screenUv+vec2( d.x,-d.y),vec2(0.),vec2(1.))).rgb+
-  texture2D(wideMap,clamp(screenUv+vec2(-d.x, d.y),vec2(0.),vec2(1.))).rgb+
-  texture2D(wideMap,clamp(screenUv+vec2( d.x, d.y),vec2(0.),vec2(1.))).rgb
- );
- vec3 tight=texture2D(tightMap,screenUv).rgb;
- gl_FragColor=vec4(tight*.34+wide*.66,1.);
-}
-`
-
-const ATMOSPHERE_PALETTES=Object.freeze({
- default:  [0.184,0.315,0.414], // Main Menu cool sea-spray horizon haze
- volcanic: [0.340,0.215,0.165],
- desert:   [0.455,0.375,0.275],
- twilight: [0.165,0.205,0.335],
- glacier:  [0.520,0.635,0.745],
- jungle:   [0.195,0.305,0.295],
- badlands: [0.365,0.320,0.265],
- orbital:  [0.175,0.250,0.345],
- facility: [0.165,0.225,0.305],
- tree:     [0.195,0.305,0.295],
- road:     [0.210,0.275,0.340],
+const ATMOSPHERE_PALETTES = Object.freeze({
+  default:  [0.184, 0.315, 0.414], // Main Menu cool sea-spray horizon haze
+  volcanic: [0.340, 0.215, 0.165],
+  desert:   [0.455, 0.375, 0.275],
+  twilight: [0.165, 0.205, 0.335],
+  glacier:  [0.520, 0.635, 0.745],
+  jungle:   [0.195, 0.305, 0.295],
+  badlands: [0.365, 0.320, 0.265],
+  orbital:  [0.175, 0.250, 0.345],
+  facility: [0.165, 0.225, 0.305],
+  tree:     [0.195, 0.305, 0.295],
+  road:     [0.210, 0.275, 0.340],
 })
 
-const filmFragment=mode=>{
- const storm=mode==='storm',base=mode==='base'
- return `
-uniform sampler2D imageMap,zMap,hdrBloomMap;
-${base?'':`uniform sampler2D mirrorMap;
-uniform mat4 mirrorProjection;
-uniform bool mirrorActive;`}
-uniform vec2 px;
-uniform float pxScale,hdrBloomStrength;
-uniform vec3 atmosphereColor;
-uniform float atmosphereStrength,edgeFrameStrength;
-uniform mat4 inverseProjection,cameraWorld,viewProjection;
-uniform vec3 viewDirection;
-uniform float depthRange,vignetteStrength;
-varying vec2 screenUv;
-${base?'':(storm?stormSurfaceSampling:coastalSurfaceSampling)}
-float filmLum(vec3 c){return dot(c,vec3(.238,.654,.108));}
-vec3 filmDisplay(vec3 v){v=max(v,vec3(0.));return mix(v*12.92,1.055*pow(v,vec3(.416666667))-.055,step(vec3(.0031308),v));}
-vec3 filmLinear(vec3 v){v=max(v,vec3(0.));return mix(v/12.92,pow((v+.055)/1.055,vec3(2.4)),step(vec3(.04045),v));}
-// Exact Main-Menu monsoonFrag single-pass highlight roll-off (identity below 0.654).
-vec3 filmSoftKnee(vec3 d){return min(d,vec3(.654))+.34*(1.-exp(-max(vec3(0.),d-.654)*2.83));}
-vec3 filmSample(vec2 uv){return filmSoftKnee(filmDisplay(texture2D(imageMap,clamp(uv,vec2(0.),vec2(1.))).rgb));}
-vec3 filmWorld(vec2 uv,float z){vec4 p=inverseProjection*vec4(uv*2.-1.,z*2.-1.,1.);return (cameraWorld*vec4(p.xyz/p.w,1.)).xyz;}
-${lolFogShaderChunk}
-${base?'':`vec3 filmPuddle(vec3 color,vec3 P,float mask){
- vec2 chop=waterSlope(P.xz);
- if(mirrorActive){
-  vec4 clip=mirrorProjection*vec4(P.x,0.,P.z,1.);
-  vec2 uv=.5+.5*clip.xy/clip.w;
-  vec2 texel=1./vec2(textureSize(mirrorMap,0));
-  uv+=chop*vec2(1.45,2.1)*texel;
-  vec2 span=texel*vec2(.65,1.08);
-  if(any(lessThan(uv,span))||any(greaterThan(uv,1.-span)))return color;
-  // Clear texels are transparent black. Filter premultiplied colour and
-  // coverage together to avoid a black outline around each reflected body.
-  vec4 hit=.48*texture2D(mirrorMap,uv)+.13*(
-   texture2D(mirrorMap,uv+span)+texture2D(mirrorMap,uv-span)
-   +texture2D(mirrorMap,uv+vec2(span.x,-span.y))+texture2D(mirrorMap,uv-vec2(span.x,-span.y)));
-  if(hit.a<.01)return color;
-  vec3 image=filmSoftKnee(filmDisplay(hit.rgb/max(hit.a,.01)));
-  vec3 reflected=image*vec3(.81,.87,.94)+vec3(.021,.031,.040);
-  return mix(color,reflected,hit.a*mask*(.42+.085*chop.y));
- }
- vec2 tilt=chop*mix(.083,.041,mask);
- vec3 D=reflect(viewDirection,normalize(vec3(tilt.x,1.,tilt.y)));
- float shift=.5+chop.y;
- vec2 q=screenUv;float valid=0.;${storm?'P.y+=.24;':'P.y=.24;'}
- // Orthographic projection keeps the ray linear in depth space. Refine
- // the first crossing to avoid skipping narrow legs and chassis edges.
- vec3 start=.5+.5*(viewProjection*vec4(P,1.)).xyz;
- vec3 stepUV=.5*(viewProjection*vec4(D,0.)).xyz;
- float previous=0.;
- for(int j=0;j<12;j++){
-  float n=float(j)+.67+shift*.2,t=1.45+2.64*n+.69*n*n;
-  vec3 tc=start+stepUV*t;
-  if(tc.x<.002||tc.x>.998||tc.y<.002||tc.y>.998)break;
-  float gap=(tc.z-textureLod(zMap,tc.xy,0.).r)*depthRange;
-  if(gap>.24){
-   float lo=previous,hi=t;
-   for(int k=0;k<2;k++){
-    float mid=(lo+hi)*.5;
-    vec3 probe=start+stepUV*mid;
-    float delta=(probe.z-textureLod(zMap,probe.xy,0.).r)*depthRange;
-    if(delta>.24){hi=mid;tc=probe;gap=delta;}else lo=mid;
-   }
-   float fade=smoothstep(0.,.035,min(min(tc.x,1.-tc.x),min(tc.y,1.-tc.y)));
-   valid=fade*(1.-smoothstep(68.,132.,hi))*(1.-smoothstep(19.,42.,gap));
-   q=tc.xy+px*chop*vec2(1.35,2.5);
-   break;
-  }
-  previous=t;
- }
- // Missing or occluded rays retain the sky reflection from the material.
- if(valid<.001)return color;
- vec2 v=vec2(1.45,2.65)*px*(1.35-.57*mask);
- vec3 obj=.38*filmSample(q)+.155*(filmSample(q+v)+filmSample(q-v)+filmSample(q+vec2(-v.x,v.y))+filmSample(q+vec2(v.x,-v.y)));
- return mix(color,obj*vec3(.80,.86,.93)+vec3(.023,.032,.039),valid*mask*(.36+.12*shift));
-}
-bool filmSurface(vec3 world,float h,float terrainWet){
- return ${storm?'terrainWet>.01&&h<.9999':'terrainWet>.01&&abs(world.y)<1.3&&h<.9999'};
-}`}
-void main(){
- vec3 raw=filmSample(screenUv),c=raw;
- float h=texture2D(zMap,screenUv).r,occ=0.;
- ${base?'':`vec3 world=filmWorld(screenUv,h);
- if(filmSurface(world,h,standingWater)){
-  float wet=${storm?'stormWetMask(world)':'coastalWetMask(world.xz)'};
-  if(wet>.14)c=filmPuddle(c,world,wet);
- }`}
- vec2 kPx=px*pxScale;
- vec3 bloom=vec3(0.),soft=vec3(0.);
- float maxEdgeDz=0.;
- for(int i=0;i<12;i++){
-  float j=float(i),r=1.38+j*.89;vec2 a=vec2(cos(j*2.40),sin(j*2.40)),delta=a*kPx*r;
-  if(h<.9998){
-   float sampleD=texture2D(zMap,clamp(screenUv+delta,vec2(0.),vec2(1.))).r;
-   if(sampleD<.9998){
-    float dz=(h-sampleD)*depthRange;
-    // Match Main-Menu contact ramp (1.4..4.7, 0.45 weight) with tightened upper cutoff
-    // so grounded units/structures hold depth without tall banners/foliage casting halos.
-    occ+=smoothstep(1.4,4.7,dz)*(1.-smoothstep(11.,26.,dz));
-   }
-  }
-  vec3 b=filmSample(screenUv+delta*1.12);
-  bloom+=b*smoothstep(.72,.98,filmLum(b)*.54+.46*max(b.r,max(b.g,b.b)))*(.98-j*.053);
-  if(i<4){
-   vec2 sUv=clamp(screenUv+px*a*.89,vec2(0.),vec2(1.));
-   soft+=filmSample(sUv);
-   float sD=texture2D(zMap,sUv).r;
-   maxEdgeDz=max(maxEdgeDz,abs(h-sD)*depthRange);
-  }
- }
- c*=1.-.45*occ/12.;
- vec3 hdrGlow=texture2D(hdrBloomMap,screenUv).rgb*hdrBloomStrength;
- c+=.038*bloom+(hdrGlow/(1.+hdrGlow*.65))*.55;
- vec3 d=raw-.25*soft;
- // Suppress unsharp-mask ringing across sharp silhouette depth edges.
- float edgeGuard=1.-smoothstep(2.4,9.5,maxEdgeDz);
- c+=(clamp(d*.12,vec3(-.026),vec3(.026))-d*smoothstep(.22,.61,abs(filmLum(d)))*.25)*edgeGuard;
- // Subtle far-horizon aerial perspective veil matching Main Menu monsoonFrag (zero in foreground/center).
- if(atmosphereStrength>.001&&h<.9998){
-  float farBand=smoothstep(.54,1.,screenUv.y);
-  c=mix(c,atmosphereColor,clamp(farBand*farBand*atmosphereStrength,0.,.26));
- }
- c=max(vec3(0.),(c-.193)*1.102+.193);c=mix(vec3(filmLum(c)),c,1.055);
- float v=dot(screenUv-.5,screenUv-.5);c*=1.-vignetteStrength*v;c+=vec3(.011,.018,.023);
- if(fogActive)c=applyLoLFog(c,screenUv,h);
- if(edgeFrameStrength>.001){
-  vec2 edgeD=abs(screenUv-.5)*2.;
-  float topT=smoothstep(.68,1.,screenUv.y);
-  float botT=smoothstep(.72,1.,1.-screenUv.y);
-  float sideT=smoothstep(.64,1.,edgeD.x);
-  float cornerT=smoothstep(.56,1.38,length(edgeD*vec2(.96,1.02)));
-  float topBand=topT*sqrt(topT)*.56;
-  float botBand=botT*sqrt(botT)*.64;
-  float sideBand=sideT*sideT*.48;
-  float cornerOval=cornerT*cornerT*.58;
-  float rim=clamp(max(max(topBand,botBand),max(sideBand,cornerOval))+cornerOval*.22,0.,.82)*edgeFrameStrength;
-  c=mix(c,vec3(filmLum(c))*vec3(.84,.94,1.02),rim*.28);
-  c=mix(c,vec3(.014,.021,.022),rim);
- }
- gl_FragColor=vec4(filmLinear(c),1.);
- #include <colorspace_fragment>
-}`
+const filmLum = c => dot(c, vec3(0.238, 0.654, 0.108))
+const filmDisplay = v => sRGBTransferOETF(max(v, vec3(0.0)))
+const filmLinear = v => sRGBTransferEOTF(max(v, vec3(0.0)))
+const filmSoftKnee = d => min(d, vec3(0.654)).add(vec3(0.34).mul(vec3(1.0).sub(exp(max(vec3(0.0), d.sub(0.654)).mul(-2.83)))))
+
+function makeBlackPixel() {
+  const tex = new T.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, T.RGBAFormat)
+  tex.minFilter = tex.magFilter = T.LinearFilter
+  tex.needsUpdate = true
+  return tex
 }
 
-function makeBlackPixel(){
- const tex=new T.DataTexture(new Uint8Array([0,0,0,255]),1,1,T.RGBAFormat)
- tex.needsUpdate=true
- return tex
+function makeDummyDepth() {
+  return new T.DepthTexture(1, 1, T.UnsignedIntType)
+}
+
+function makeFullscreenMat(colorNode) {
+  const mat = new MeshBasicNodeMaterial({
+    depthTest: false,
+    depthWrite: false,
+    toneMapped: false,
+  })
+  mat.vertexNode = vec4(positionLocal.xy, 0.0, 1.0)
+  mat.colorNode = colorNode
+  return mat
+}
+
+function buildBloomMaterials(blackTex) {
+  const preSrc = texture(blackTex)
+  const preTexel = uniform(new T.Vector2())
+  const extractHdr = uvCoord => {
+    const c = max(preSrc.sample(clamp(uvCoord, vec2(0.0), vec2(1.0))).rgb, vec3(0.0))
+    const excess = max(vec3(0.0), c.sub(vec3(1.02)))
+    const peak = max(excess.r, max(excess.g, excess.b))
+    const soft = smoothstep(0.0, 0.32, peak)
+    return excess.mul(soft).div(float(1.0).add(peak.mul(0.35)))
+  }
+  const prefilterMat = makeFullscreenMat(Fn(() => {
+    const d = preTexel.mul(0.75)
+    return extractHdr(screenUV.add(vec2(d.x.negate(), d.y.negate())))
+      .add(extractHdr(screenUV.add(vec2(d.x, d.y.negate()))))
+      .add(extractHdr(screenUV.add(vec2(d.x.negate(), d.y))))
+      .add(extractHdr(screenUV.add(vec2(d.x, d.y))))
+      .mul(0.25)
+  })())
+  prefilterMat.userData.u = {srcMap: preSrc, texel: preTexel}
+
+  const blurSrc = texture(blackTex)
+  const blurTexel = uniform(new T.Vector2())
+  const blurSpread = uniform(1.5)
+  const blurMat = makeFullscreenMat(Fn(() => {
+    const d = blurTexel.mul(blurSpread)
+    return blurSrc.sample(clamp(screenUV.add(vec2(d.x.negate(), d.y.negate())), vec2(0.0), vec2(1.0))).rgb
+      .add(blurSrc.sample(clamp(screenUV.add(vec2(d.x, d.y.negate())), vec2(0.0), vec2(1.0))).rgb)
+      .add(blurSrc.sample(clamp(screenUV.add(vec2(d.x.negate(), d.y)), vec2(0.0), vec2(1.0))).rgb)
+      .add(blurSrc.sample(clamp(screenUV.add(vec2(d.x, d.y)), vec2(0.0), vec2(1.0))).rgb)
+      .mul(0.25)
+  })())
+  blurMat.userData.u = {srcMap: blurSrc, texel: blurTexel, spread: blurSpread}
+
+  const wideMap = texture(blackTex)
+  const tightMap = texture(blackTex)
+  const combTexel = uniform(new T.Vector2())
+  const combineMat = makeFullscreenMat(Fn(() => {
+    const d = combTexel.mul(1.25)
+    const sampleW = off => wideMap.sample(clamp(screenUV.add(off), vec2(0.0), vec2(1.0))).rgb
+    const wide = wideMap.sample(screenUV).rgb.mul(0.25)
+      .add(sampleW(vec2(d.x.negate(), 0.0)).add(sampleW(vec2(d.x, 0.0))).add(sampleW(vec2(0.0, d.y.negate()))).add(sampleW(vec2(0.0, d.y))).mul(0.125))
+      .add(sampleW(vec2(d.x.negate(), d.y.negate())).add(sampleW(vec2(d.x, d.y.negate()))).add(sampleW(vec2(d.x.negate(), d.y))).add(sampleW(vec2(d.x, d.y))).mul(0.0625))
+    const tight = tightMap.sample(screenUV).rgb
+    return tight.mul(0.34).add(wide.mul(0.66))
+  })())
+  combineMat.userData.u = {wideMap, tightMap, texel: combTexel}
+
+  return {prefilterMat, blurMat, combineMat}
+}
+
+function buildFilmMaterial(u, mode) {
+  const storm = mode === 'storm'
+  const base = mode === 'base'
+
+  const filmSample = uvCoord => filmSoftKnee(filmDisplay(u.imageMap.sample(clamp(uvCoord, vec2(0.0), vec2(1.0))).rgb))
+  const sampleDepth = uvCoord => float(u.zMap.sample(clamp(uvCoord, vec2(0.0), vec2(1.0))))
+
+  // Coordinate-system-safe world reconstruction on both WebGPU ([0,1] depth, top-down UV) and WebGL2 ([-1,1] depth)
+  const filmWorld = Fn(([suv, z]) => {
+    const viewPos = getViewPosition(suv, z, u.inverseProjection)
+    return u.cameraWorld.mul(vec4(viewPos, 1.0)).xyz
+  })
+
+  const applyLoLFog = createLoLFogTsl(
+    {fogMap: u.fogMap, fogTexSize: u.fogTexSize, fogMapSize: u.fogMapSize, fogTime: u.fogTime},
+    filmWorld,
+  )
+
+  const wetSurface = base ? null : createWetSurfaceSamplingTsl(u, {storm})
+
+  const filmPuddle = base ? null : Fn(([colorIn, worldIn, mask], builder) => {
+    const isWebGPU = builder.renderer.coordinateSystem === T.WebGPUCoordinateSystem
+    const color = colorIn.toVar()
+    const P = worldIn.toVar()
+    const chop = wetSurface.waterSlope(P.xz)
+    const done = int(0).toVar()
+
+    If(u.mirrorActive.greaterThan(0.5), () => {
+      const clip = u.mirrorProjection.mul(vec4(P.x, 0.0, P.z, 1.0))
+      const texel = vec2(1.0).div(vec2(textureSize(u.mirrorMap)))
+      const muv = getScreenPositionFromClip(clip).add(chop.mul(vec2(1.45, -2.1)).mul(texel))
+      const span = texel.mul(vec2(0.65, 1.08))
+      const inBounds = muv.x.greaterThanEqual(span.x).and(muv.x.lessThanEqual(float(1.0).sub(span.x)))
+        .and(muv.y.greaterThanEqual(span.y)).and(muv.y.lessThanEqual(float(1.0).sub(span.y)))
+      If(inBounds, () => {
+        const hit = u.mirrorMap.sample(muv).mul(0.48)
+          .add(
+            u.mirrorMap.sample(muv.add(span))
+              .add(u.mirrorMap.sample(muv.sub(span)))
+              .add(u.mirrorMap.sample(muv.add(vec2(span.x, span.y.negate()))))
+              .add(u.mirrorMap.sample(muv.sub(vec2(span.x, span.y.negate()))))
+              .mul(0.13),
+          )
+        If(hit.a.greaterThanEqual(0.01), () => {
+          const image = filmSoftKnee(filmDisplay(hit.rgb.div(max(hit.a, 0.01))))
+          const reflected = image.mul(vec3(0.81, 0.87, 0.94)).add(vec3(0.021, 0.031, 0.040))
+          color.assign(mix(color, reflected, hit.a.mul(mask).mul(float(0.42).add(chop.y.mul(0.085)))))
+        })
+      })
+      done.assign(1)
+    })
+
+    If(done.equal(0), () => {
+      const tilt = chop.mul(mix(0.083, 0.041, mask))
+      const D = reflect(u.viewDirection, normalize(vec3(tilt.x, 1.0, tilt.y)))
+      const shift = float(0.5).add(chop.y)
+      const q = screenUV.toVar()
+      const valid = float(0.0).toVar()
+      if (storm) P.y.addAssign(0.24)
+      else P.y.assign(0.24)
+
+      // Project origin P and ray direction D into top-down UV + depth buffer [0..1]
+      const startClip = u.viewProjection.mul(vec4(P, 1.0))
+      const stepClip = u.viewProjection.mul(vec4(D, 0.0))
+      const startZ = isWebGPU ? startClip.z : startClip.z.mul(0.5).add(0.5)
+      const stepZ = isWebGPU ? stepClip.z : stepClip.z.mul(0.5)
+      const start = vec3(startClip.x.mul(0.5).add(0.5), float(0.5).sub(startClip.y.mul(0.5)), startZ)
+      const stepUV = vec3(stepClip.x.mul(0.5), stepClip.y.mul(-0.5), stepZ)
+
+      const previous = float(0.0).toVar()
+      Loop(12, ({i}) => {
+        const n = float(i).add(0.67).add(shift.mul(0.2))
+        const t = float(1.45).add(n.mul(2.64)).add(n.mul(n).mul(0.69))
+        const tc = start.add(stepUV.mul(t)).toVar()
+        If(tc.x.lessThan(0.002).or(tc.x.greaterThan(0.998)).or(tc.y.lessThan(0.002)).or(tc.y.greaterThan(0.998)), () => {
+          Break()
+        })
+        const gap = tc.z.sub(sampleDepth(tc.xy)).mul(u.depthRange).toVar()
+        If(gap.greaterThan(0.24), () => {
+          const lo = previous.toVar()
+          const hi = t.toVar()
+          for (let k = 0; k < 2; k++) {
+            const mid = lo.add(hi).mul(0.5)
+            const probe = start.add(stepUV.mul(mid))
+            const delta = probe.z.sub(sampleDepth(probe.xy)).mul(u.depthRange)
+            If(delta.greaterThan(0.24), () => {
+              hi.assign(mid)
+              tc.assign(probe)
+              gap.assign(delta)
+            }).Else(() => {
+              lo.assign(mid)
+            })
+          }
+          const edgeDist = min(min(tc.x, float(1.0).sub(tc.x)), min(tc.y, float(1.0).sub(tc.y)))
+          const fade = smoothstep(0.0, 0.035, edgeDist)
+          valid.assign(fade.mul(float(1.0).sub(smoothstep(68.0, 132.0, hi))).mul(float(1.0).sub(smoothstep(19.0, 42.0, gap))))
+          q.assign(tc.xy.add(u.px.mul(chop).mul(vec2(1.35, -2.5))))
+          Break()
+        })
+        previous.assign(t)
+      })
+
+      If(valid.greaterThanEqual(0.001), () => {
+        const v = vec2(1.45, 2.65).mul(u.px).mul(float(1.35).sub(mask.mul(0.57)))
+        const obj = filmSample(q).mul(0.38)
+          .add(
+            filmSample(q.add(v))
+              .add(filmSample(q.sub(v)))
+              .add(filmSample(q.add(vec2(v.x.negate(), v.y))))
+              .add(filmSample(q.add(vec2(v.x, v.y.negate()))))
+              .mul(0.155),
+          )
+        const refl = obj.mul(vec3(0.80, 0.86, 0.93)).add(vec3(0.023, 0.032, 0.039))
+        color.assign(mix(color, refl, valid.mul(mask).mul(float(0.36).add(shift.mul(0.12)))))
+      })
+    })
+    return color
+  })
+
+  return makeFullscreenMat(Fn(() => {
+    const raw = filmSample(screenUV)
+    const c = raw.toVar()
+    const h = sampleDepth(screenUV)
+    const occ = float(0.0).toVar()
+
+    if (!base) {
+      const world = filmWorld(screenUV, h)
+      const surfaceOk = storm
+        ? u.standingWater.greaterThan(0.01).and(h.lessThan(0.9999))
+        : u.standingWater.greaterThan(0.01).and(abs(world.y).lessThan(1.3)).and(h.lessThan(0.9999))
+      If(surfaceOk, () => {
+        const wet = storm ? wetSurface.stormWetMask(world) : wetSurface.coastalWetMask(world.xz)
+        If(wet.greaterThan(0.14), () => {
+          c.assign(filmPuddle(c, world, wet))
+        })
+      })
+    }
+
+    const kPx = u.px.mul(u.pxScale)
+    const bloom = vec3(0.0).toVar()
+    const soft = vec3(0.0).toVar()
+    const maxEdgeDz = float(0.0).toVar()
+
+    for (let i = 0; i < 12; i++) {
+      const r = 1.38 + i * 0.89
+      const ax = Math.cos(i * 2.40)
+      const ay = Math.sin(i * 2.40)
+      const a = vec2(ax, ay)
+      const delta = a.mul(kPx).mul(r)
+      If(h.lessThan(0.9998), () => {
+        const sampleD = sampleDepth(screenUV.add(delta))
+        If(sampleD.lessThan(0.9998), () => {
+          const dz = h.sub(sampleD).mul(u.depthRange)
+          occ.addAssign(smoothstep(1.4, 4.7, dz).mul(float(1.0).sub(smoothstep(11.0, 26.0, dz))))
+        })
+      })
+      const b = filmSample(screenUV.add(delta.mul(1.12)))
+      const bright = smoothstep(0.72, 0.98, filmLum(b).mul(0.54).add(max(b.r, max(b.g, b.b)).mul(0.46)))
+      bloom.addAssign(b.mul(bright).mul(0.98 - i * 0.053))
+      if (i < 4) {
+        const sUv = clamp(screenUV.add(u.px.mul(a).mul(0.89)), vec2(0.0), vec2(1.0))
+        soft.addAssign(filmSample(sUv))
+        const sD = sampleDepth(sUv)
+        maxEdgeDz.assign(max(maxEdgeDz, abs(h.sub(sD)).mul(u.depthRange)))
+      }
+    }
+
+    c.mulAssign(float(1.0).sub(occ.mul(0.45 / 12.0)))
+    const hdrGlow = u.hdrBloomMap.sample(screenUV).rgb.mul(u.hdrBloomStrength)
+    c.addAssign(bloom.mul(0.038).add(hdrGlow.div(vec3(1.0).add(hdrGlow.mul(0.65))).mul(0.55)))
+
+    const d = raw.sub(soft.mul(0.25))
+    const edgeGuard = float(1.0).sub(smoothstep(2.4, 9.5, maxEdgeDz))
+    c.addAssign(clamp(d.mul(0.12), vec3(-0.026), vec3(0.026)).sub(d.mul(smoothstep(0.22, 0.61, abs(filmLum(d)))).mul(0.25)).mul(edgeGuard))
+
+    // Top-of-screen far horizon in top-down screenUV is screenUV.y -> 0, so bottomUpY = 1 - screenUV.y
+    const bottomUpY = screenUV.y.oneMinus()
+    If(u.atmosphereStrength.greaterThan(0.001).and(h.lessThan(0.9998)), () => {
+      const farBand = smoothstep(0.54, 1.0, bottomUpY)
+      c.assign(mix(c, u.atmosphereColor, clamp(farBand.mul(farBand).mul(u.atmosphereStrength), 0.0, 0.26)))
+    })
+
+    c.assign(max(vec3(0.0), c.sub(0.193).mul(1.102).add(0.193)))
+    c.assign(mix(vec3(filmLum(c)), c, 1.055))
+    const centered = screenUV.sub(0.5)
+    c.mulAssign(float(1.0).sub(u.vignetteStrength.mul(dot(centered, centered))))
+    c.addAssign(vec3(0.011, 0.018, 0.023))
+
+    If(u.fogActive.greaterThan(0.5), () => {
+      c.assign(applyLoLFog(c, screenUV, h))
+    })
+
+    If(u.edgeFrameStrength.greaterThan(0.001), () => {
+      const edgeD = abs(centered).mul(2.0)
+      const topT = smoothstep(0.68, 1.0, bottomUpY)
+      const botT = smoothstep(0.72, 1.0, screenUV.y)
+      const sideT = smoothstep(0.64, 1.0, edgeD.x)
+      const cornerT = smoothstep(0.56, 1.38, length(edgeD.mul(vec2(0.96, 1.02))))
+      const topBand = topT.mul(sqrt(topT)).mul(0.56)
+      const botBand = botT.mul(sqrt(botT)).mul(0.64)
+      const sideBand = sideT.mul(sideT).mul(0.48)
+      const cornerOval = cornerT.mul(cornerT).mul(0.58)
+      const rim = clamp(max(max(topBand, botBand), max(sideBand, cornerOval)).add(cornerOval.mul(0.22)), 0.0, 0.82).mul(u.edgeFrameStrength)
+      c.assign(mix(c, vec3(filmLum(c)).mul(vec3(0.84, 0.94, 1.02)), rim.mul(0.28)))
+      c.assign(mix(c, vec3(0.014, 0.021, 0.022), rim))
+    })
+
+    return filmLinear(c)
+  })())
 }
 
 export class EnvironmentComposite {
- #bloomScene=null
- #bloomCamera=null
- #bloomQuad=null
- #prefilterMat=null
- #blurMat=null
- #combineMat=null
- #bloomHalf=null
- #bloomQuarter=null
- #bloomUp=null
- #blackTex=null
- #tmpColor=new T.Color()
+  #bloomScene = null
+  #bloomCamera = null
+  #bloomQuad = null
+  #prefilterMat = null
+  #blurMat = null
+  #combineMat = null
+  #bloomHalf = null
+  #bloomQuarter = null
+  #bloomUp = null
+  #blackTex = null
+  #dummyDepth = null
+  #tmpColor = new T.Color()
+  #u = null
 
- constructor(){
-  this.mirror=new PuddleReflection()
-  this.#blackTex=makeBlackPixel()
-  this.uniforms={
-   imageMap:{value:null},
-   zMap:{value:null},
-   hdrBloomMap:{value:this.#blackTex},
-   px:{value:new T.Vector2()},
-   pxScale:{value:1},
-   hdrBloomStrength:{value:0},
-   atmosphereColor:{value:new T.Color(0.184,0.315,0.414)},
-   atmosphereStrength:{value:0},
-   edgeFrameStrength:{value:0},
-   inverseProjection:{value:new T.Matrix4()},
-   cameraWorld:{value:new T.Matrix4()},
-   viewProjection:{value:new T.Matrix4()},
-   viewDirection:{value:new T.Vector3()},
-   depthRange:{value:1},
-   vignetteStrength:{value:.56},
+  constructor() {
+    this.mirror = new PuddleReflection()
+    this.#blackTex = makeBlackPixel()
+    this.#dummyDepth = makeDummyDepth()
+
+    this.#u = {
+      imageMap: texture(this.#blackTex),
+      zMap: texture(this.#dummyDepth),
+      hdrBloomMap: texture(this.#blackTex),
+      mirrorMap: texture(this.#blackTex),
+      mirrorProjection: uniform(this.mirror.matrix),
+      mirrorActive: uniform(0),
+      px: uniform(new T.Vector2(1 / 1280, 1 / 720)),
+      pxScale: uniform(1),
+      hdrBloomStrength: uniform(0),
+      atmosphereColor: uniform(new T.Color(0.184, 0.315, 0.414)),
+      atmosphereStrength: uniform(0),
+      edgeFrameStrength: uniform(0),
+      inverseProjection: uniform(new T.Matrix4()),
+      cameraWorld: uniform(new T.Matrix4()),
+      viewProjection: uniform(new T.Matrix4()),
+      viewDirection: uniform(new T.Vector3(0, -1, 0)),
+      depthRange: uniform(1),
+      vignetteStrength: uniform(0.56),
+      fogActive: uniform(0),
+      fogMap: texture(this.#blackTex),
+      fogTexSize: uniform(new T.Vector2(640, 416)),
+      fogMapSize: uniform(new T.Vector2(2560, 1664)),
+      fogTime: uniform(0),
+      // Surface uniforms mirrored from active coastal / storm environment
+      noiseMap: texture(this.#blackTex),
+      apronMap: texture(this.#blackTex),
+      coastalLayout: texture(this.#blackTex),
+      bayDepth: texture(this.#blackTex),
+      stormField: texture(this.#blackTex),
+      coastalMapSize: uniform(new T.Vector2(2560, 1664)),
+      terrainTime: uniform(0),
+      terrainWet: uniform(0),
+      coastalSnow: uniform(0),
+      filmDrift: uniform(new T.Vector2()),
+      standingWater: uniform(0),
+    }
+    this.uniforms = this.#u
+
+    this.material = buildFilmMaterial(this.#u, 'coastal')
+    this.baseMaterial = buildFilmMaterial(this.#u, 'base')
+    this.stormMaterial = null
+    this.scene = new T.Scene()
+    this.quad = new T.Mesh(new T.PlaneGeometry(2, 2), this.material)
+    this.quad.frustumCulled = false
+    this.scene.add(this.quad)
+    this.camera = new T.Camera()
+    this.size = new T.Vector2()
+
+    const bloom = buildBloomMaterials(this.#blackTex)
+    this.#prefilterMat = bloom.prefilterMat
+    this.#blurMat = bloom.blurMat
+    this.#combineMat = bloom.combineMat
+    this.#bloomScene = new T.Scene()
+    this.#bloomCamera = new T.Camera()
+    this.#bloomQuad = new T.Mesh(new T.PlaneGeometry(2, 2), this.#prefilterMat)
+    this.#bloomQuad.frustumCulled = false
+    this.#bloomScene.add(this.#bloomQuad)
   }
-  this.uniforms.mirrorMap={value:null}
-  this.uniforms.mirrorProjection={value:this.mirror.matrix}
-  this.uniforms.mirrorActive={value:false}
-  this.uniforms.fogActive={value:false}
-  this.uniforms.fogMap={value:null}
-  this.uniforms.fogTexSize={value:new T.Vector2(640,416)}
-  this.uniforms.fogMapSize={value:new T.Vector2(2560,1664)}
-  this.uniforms.fogTime={value:0}
-  this.material=new T.ShaderMaterial({uniforms:this.uniforms,vertexShader:FULLSCREEN_VS,fragmentShader:filmFragment('coastal'),depthTest:false,depthWrite:false,toneMapped:false})
-  this.baseMaterial=new T.ShaderMaterial({uniforms:this.uniforms,vertexShader:FULLSCREEN_VS,fragmentShader:filmFragment('base'),depthTest:false,depthWrite:false,toneMapped:false})
-  this.scene=new T.Scene();this.quad=new T.Mesh(new T.PlaneGeometry(2,2),this.material);this.quad.frustumCulled=false;this.scene.add(this.quad);this.camera=new T.Camera();this.size=new T.Vector2()
 
-  this.#prefilterMat=new T.ShaderMaterial({
-   uniforms:{srcMap:{value:null},texel:{value:new T.Vector2()}},
-   vertexShader:FULLSCREEN_VS,fragmentShader:BLOOM_PREFILTER_FS,depthTest:false,depthWrite:false,toneMapped:false,
-  })
-  this.#blurMat=new T.ShaderMaterial({
-   uniforms:{srcMap:{value:null},texel:{value:new T.Vector2()},spread:{value:1.5}},
-   vertexShader:FULLSCREEN_VS,fragmentShader:BLOOM_BLUR_FS,depthTest:false,depthWrite:false,toneMapped:false,
-  })
-  this.#combineMat=new T.ShaderMaterial({
-   uniforms:{wideMap:{value:null},tightMap:{value:null},texel:{value:new T.Vector2()}},
-   vertexShader:FULLSCREEN_VS,fragmentShader:BLOOM_COMBINE_FS,depthTest:false,depthWrite:false,toneMapped:false,
-  })
-  this.#bloomScene=new T.Scene()
-  this.#bloomCamera=new T.Camera()
-  this.#bloomQuad=new T.Mesh(new T.PlaneGeometry(2,2),this.#prefilterMat)
-  this.#bloomQuad.frustumCulled=false
-  this.#bloomScene.add(this.#bloomQuad)
- }
-
- ensureTarget(renderer){
-  renderer.getDrawingBufferSize(this.size);const width=Math.max(1,this.size.x),height=Math.max(1,this.size.y)
-  const useFloat=renderer.extensions.has('EXT_color_buffer_float')
-  const rtType=useFloat?T.HalfFloatType:T.UnsignedByteType
-  if(!this.target){
-   this.target=new T.WebGLRenderTarget(width,height,{minFilter:T.LinearFilter,magFilter:T.LinearFilter,depthBuffer:true,type:rtType})
-   this.target.samples=Math.min(4,renderer.capabilities.maxSamples)
-   this.target.depthTexture=new T.DepthTexture(width,height,T.UnsignedIntType)
-  }else if(this.target.width!==width||this.target.height!==height){
-   this.target.setSize(width,height)
+  #syncSurfaceUniforms(surfaceUniforms) {
+    if (!surfaceUniforms) return
+    const u = this.#u
+    const syncTex = key => {
+      const val = surfaceUniforms[key]?.value
+      if (val) u[key].value = val
+    }
+    syncTex('noiseMap')
+    syncTex('apronMap')
+    syncTex('coastalLayout')
+    syncTex('bayDepth')
+    syncTex('stormField')
+    if (surfaceUniforms.coastalMapSize?.value) u.coastalMapSize.value.copy(surfaceUniforms.coastalMapSize.value)
+    if (surfaceUniforms.filmDrift?.value) u.filmDrift.value.copy(surfaceUniforms.filmDrift.value)
+    if (surfaceUniforms.terrainTime !== undefined) u.terrainTime.value = surfaceUniforms.terrainTime.value ?? 0
+    if (surfaceUniforms.terrainWet !== undefined) u.terrainWet.value = surfaceUniforms.terrainWet.value ?? 0
+    if (surfaceUniforms.coastalSnow !== undefined) u.coastalSnow.value = surfaceUniforms.coastalSnow.value ?? 0
+    if (surfaceUniforms.standingWater !== undefined) u.standingWater.value = surfaceUniforms.standingWater.value ?? 0
   }
-  if(useFloat){
-   const hw=Math.max(2,width>>1),hh=Math.max(2,height>>1)
-   const qw=Math.max(2,width>>2),qh=Math.max(2,height>>2)
-   const opts={minFilter:T.LinearFilter,magFilter:T.LinearFilter,depthBuffer:false,stencilBuffer:false,type:T.HalfFloatType}
-   if(!this.#bloomHalf){
-    this.#bloomHalf=new T.WebGLRenderTarget(hw,hh,opts)
-    this.#bloomQuarter=new T.WebGLRenderTarget(qw,qh,opts)
-    this.#bloomUp=new T.WebGLRenderTarget(hw,hh,opts)
-   }else if(this.#bloomHalf.width!==hw||this.#bloomHalf.height!==hh){
-    this.#bloomHalf.setSize(hw,hh)
-    this.#bloomQuarter.setSize(qw,qh)
-    this.#bloomUp.setSize(hw,hh)
-   }
+
+  ensureTarget(renderer) {
+    renderer.getDrawingBufferSize(this.size)
+    const width = Math.max(1, Math.round(this.size.x))
+    const height = Math.max(1, Math.round(this.size.y))
+    const useFloat = supportsHalfFloat(renderer)
+    const rtType = useFloat ? T.HalfFloatType : T.UnsignedByteType
+    if (!this.target) {
+      this.target = createRenderTarget(width, height, {
+        minFilter: T.LinearFilter,
+        magFilter: T.LinearFilter,
+        depthBuffer: true,
+        type: rtType,
+      })
+      this.target.samples = getMaxSamples(renderer, 4)
+      this.target.depthTexture = new T.DepthTexture(width, height, T.UnsignedIntType)
+    } else if (this.target.width !== width || this.target.height !== height) {
+      this.target.setSize(width, height)
+    }
+    if (useFloat) {
+      const hw = Math.max(2, width >> 1), hh = Math.max(2, height >> 1)
+      const qw = Math.max(2, width >> 2), qh = Math.max(2, height >> 2)
+      const opts = {minFilter: T.LinearFilter, magFilter: T.LinearFilter, depthBuffer: false, stencilBuffer: false, type: T.HalfFloatType}
+      if (!this.#bloomHalf) {
+        this.#bloomHalf = createRenderTarget(hw, hh, opts)
+        this.#bloomQuarter = createRenderTarget(qw, qh, opts)
+        this.#bloomUp = createRenderTarget(hw, hh, opts)
+      } else if (this.#bloomHalf.width !== hw || this.#bloomHalf.height !== hh) {
+        this.#bloomHalf.setSize(hw, hh)
+        this.#bloomQuarter.setSize(qw, qh)
+        this.#bloomUp.setSize(hw, hh)
+      }
+    }
+    return this.target
   }
-  return this.target
- }
 
- #runHdrBloom(renderer,width,height){
-  if(!this.#bloomHalf||!this.#bloomQuarter||!this.#bloomUp)return this.#blackTex
-  const hw=this.#bloomHalf.width,hh=this.#bloomHalf.height
-  const qw=this.#bloomQuarter.width,qh=this.#bloomQuarter.height
+  #runHdrBloom(renderer, width, height) {
+    if (!this.#bloomHalf || !this.#bloomQuarter || !this.#bloomUp) return this.#blackTex
+    const hw = this.#bloomHalf.width, hh = this.#bloomHalf.height
+    const qw = this.#bloomQuarter.width, qh = this.#bloomQuarter.height
 
-  // 1. Half-res HDR threshold & 4-tap downsample
-  this.#prefilterMat.uniforms.srcMap.value=this.target.texture
-  this.#prefilterMat.uniforms.texel.value.set(1/width,1/height)
-  this.#bloomQuad.material=this.#prefilterMat
-  renderer.setRenderTarget(this.#bloomHalf)
-  renderer.render(this.#bloomScene,this.#bloomCamera)
+    const pu = this.#prefilterMat.userData.u
+    pu.srcMap.value = this.target.texture
+    pu.texel.value.set(1 / width, 1 / height)
+    this.#bloomQuad.material = this.#prefilterMat
+    renderer.setRenderTarget(this.#bloomHalf)
+    renderer.render(this.#bloomScene, this.#bloomCamera)
 
-  // 2. Quarter-res wide Kawase blur
-  this.#blurMat.uniforms.srcMap.value=this.#bloomHalf.texture
-  this.#blurMat.uniforms.texel.value.set(1/hw,1/hh)
-  this.#blurMat.uniforms.spread.value=1.5
-  this.#bloomQuad.material=this.#blurMat
-  renderer.setRenderTarget(this.#bloomQuarter)
-  renderer.render(this.#bloomScene,this.#bloomCamera)
+    const bu = this.#blurMat.userData.u
+    bu.srcMap.value = this.#bloomHalf.texture
+    bu.texel.value.set(1 / hw, 1 / hh)
+    bu.spread.value = 1.5
+    this.#bloomQuad.material = this.#blurMat
+    renderer.setRenderTarget(this.#bloomQuarter)
+    renderer.render(this.#bloomScene, this.#bloomCamera)
 
-  // 3. Half-res tent upsample + tight core merge
-  this.#combineMat.uniforms.wideMap.value=this.#bloomQuarter.texture
-  this.#combineMat.uniforms.tightMap.value=this.#bloomHalf.texture
-  this.#combineMat.uniforms.texel.value.set(1/qw,1/qh)
-  this.#bloomQuad.material=this.#combineMat
-  renderer.setRenderTarget(this.#bloomUp)
-  renderer.render(this.#bloomScene,this.#bloomCamera)
-  return this.#bloomUp.texture
- }
-
- #updateAtmosphere(whitebox,envSettings){
-  if(whitebox||!envSettings){
-   this.uniforms.atmosphereStrength.value=0
-   this.uniforms.hdrBloomStrength.value=whitebox?.48:.72
-   this.uniforms.edgeFrameStrength.value=whitebox?.55:.45
-   return
+    const cu = this.#combineMat.userData.u
+    cu.wideMap.value = this.#bloomQuarter.texture
+    cu.tightMap.value = this.#bloomHalf.texture
+    cu.texel.value.set(1 / qw, 1 / qh)
+    this.#bloomQuad.material = this.#combineMat
+    renderer.setRenderTarget(this.#bloomUp)
+    renderer.render(this.#bloomScene, this.#bloomCamera)
+    return this.#bloomUp.texture
   }
-  const style=envSettings.style
-  const pal=ATMOSPHERE_PALETTES[style]??ATMOSPHERE_PALETTES.default
-  this.uniforms.atmosphereColor.value.setRGB(pal[0],pal[1],pal[2])
-  const weather=envSettings.weather??'clear'
-  const intensity=Math.max(0,Math.min(1,envSettings.intensity??0.75))
-  let strength=.095
-  let frame=1.0
-  if(weather==='rain'){
-   this.uniforms.atmosphereColor.value.lerp(this.#tmpColor.setRGB(.184,.315,.414),.55)
-   strength=.10+.085*intensity
-   frame=1.06
-  }else if(weather==='snow'){
-   this.uniforms.atmosphereColor.value.lerp(this.#tmpColor.setRGB(.54,.65,.76),.62)
-   strength=.09+.065*intensity
-  }else if(weather==='sand'){
-   this.uniforms.atmosphereColor.value.lerp(this.#tmpColor.setRGB(.50,.36,.20),.68)
-   strength=.11+.10*intensity
-   frame=1.06
-  }
-  if(style==='volcanic'||style==='twilight')frame=Math.max(frame,1.06)
-  this.uniforms.atmosphereStrength.value=strength
-  this.uniforms.hdrBloomStrength.value=.76
-  this.uniforms.edgeFrameStrength.value=frame
- }
 
- render(renderer,scene,camera,surfaceUniforms=null,casters=null,actors=[],whitebox=false,fog=null,envSettings=null){
-  if(surfaceUniforms?.stormField&&!this.stormMaterial){
-   this.stormMaterial=new T.ShaderMaterial({uniforms:this.uniforms,vertexShader:FULLSCREEN_VS,
-     fragmentShader:filmFragment('storm'),depthTest:false,depthWrite:false,toneMapped:false})
+  #updateAtmosphere(whitebox, envSettings) {
+    const u = this.#u
+    if (whitebox || !envSettings) {
+      u.atmosphereStrength.value = 0
+      u.hdrBloomStrength.value = whitebox ? 0.48 : 0.72
+      u.edgeFrameStrength.value = whitebox ? 0.55 : 0.45
+      return
+    }
+    const style = envSettings.style
+    const pal = ATMOSPHERE_PALETTES[style] ?? ATMOSPHERE_PALETTES.default
+    u.atmosphereColor.value.setRGB(pal[0], pal[1], pal[2])
+    const weather = envSettings.weather ?? 'clear'
+    const intensity = Math.max(0, Math.min(1, envSettings.intensity ?? 0.75))
+    let strength = 0.095
+    let frame = 1.0
+    if (weather === 'rain') {
+      u.atmosphereColor.value.lerp(this.#tmpColor.setRGB(0.184, 0.315, 0.414), 0.55)
+      strength = 0.10 + 0.085 * intensity
+      frame = 1.06
+    } else if (weather === 'snow') {
+      u.atmosphereColor.value.lerp(this.#tmpColor.setRGB(0.54, 0.65, 0.76), 0.62)
+      strength = 0.09 + 0.065 * intensity
+    } else if (weather === 'sand') {
+      u.atmosphereColor.value.lerp(this.#tmpColor.setRGB(0.50, 0.36, 0.20), 0.68)
+      strength = 0.11 + 0.10 * intensity
+      frame = 1.06
+    }
+    if (style === 'volcanic' || style === 'twilight') frame = Math.max(frame, 1.06)
+    u.atmosphereStrength.value = strength
+    u.hdrBloomStrength.value = 0.76
+    u.edgeFrameStrength.value = frame
   }
-  this.quad.material=!surfaceUniforms?this.baseMaterial:surfaceUniforms.stormField?this.stormMaterial:this.material
-  this.ensureTarget(renderer);const width=this.target.width,height=this.target.height
-  if(surfaceUniforms)Object.assign(this.uniforms,surfaceUniforms)
-  this.uniforms.vignetteStrength.value=whitebox?.34:.64
-  this.uniforms.pxScale.value=Math.max(.85,Math.min(1.85,height/1080))
-  this.#updateAtmosphere(whitebox,envSettings)
-  this.uniforms.fogActive.value=Boolean(fog?.active&&fog.map)
-  if(fog?.active&&fog.map){
-   this.uniforms.fogMap.value=fog.map
-   this.uniforms.fogTexSize.value.copy(fog.texSize)
-   this.uniforms.fogMapSize.value.copy(fog.mapSize)
-   this.uniforms.fogTime.value=fog.time
-  }
-  this.uniforms.imageMap.value=this.target.texture;this.uniforms.zMap.value=this.target.depthTexture;this.uniforms.px.value.set(1/width,1/height)
-  this.uniforms.inverseProjection.value.copy(camera.projectionMatrixInverse);this.uniforms.cameraWorld.value.copy(camera.matrixWorld);this.uniforms.viewProjection.value.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);camera.getWorldDirection(this.uniforms.viewDirection.value);this.uniforms.depthRange.value=camera.far-camera.near
-  const previous=renderer.getRenderTarget(),prevTone=renderer.toneMapping
-  renderer.toneMapping=T.NoToneMapping
-  try{
-   renderer.setRenderTarget(this.target);renderer.clear();renderer.render(scene,camera)
-   this.uniforms.hdrBloomMap.value=this.#runHdrBloom(renderer,width,height)
-   this.uniforms.mirrorActive.value=Boolean(surfaceUniforms&&casters)
-   if(surfaceUniforms&&casters)this.uniforms.mirrorMap.value=this.mirror.capture(renderer,scene,camera,casters,actors,this.size)
-   renderer.setRenderTarget(previous);renderer.render(this.scene,this.camera)
-  }finally{renderer.setRenderTarget(previous);renderer.toneMapping=prevTone}
- }
 
- dispose(){
-  this.mirror.dispose()
-  this.target?.dispose()
-  this.#bloomHalf?.dispose()
-  this.#bloomQuarter?.dispose()
-  this.#bloomUp?.dispose()
-  this.#blackTex?.dispose()
-  this.#bloomQuad?.geometry.dispose()
-  this.#prefilterMat?.dispose()
-  this.#blurMat?.dispose()
-  this.#combineMat?.dispose()
-  this.#bloomScene?.clear()
-  this.quad.geometry.dispose()
-  this.material.dispose()
-  this.baseMaterial.dispose()
-  this.stormMaterial?.dispose()
-  this.scene.clear()
- }
+  render(renderer, scene, camera, surfaceUniforms = null, casters = null, actors = [], whitebox = false, fog = null, envSettings = null) {
+    if (surfaceUniforms?.stormField && !this.stormMaterial) {
+      this.stormMaterial = buildFilmMaterial(this.#u, 'storm')
+    }
+    this.quad.material = !surfaceUniforms ? this.baseMaterial : surfaceUniforms.stormField ? this.stormMaterial : this.material
+    this.ensureTarget(renderer)
+    const width = this.target.width, height = this.target.height
+    const u = this.#u
+    this.#syncSurfaceUniforms(surfaceUniforms)
+    u.vignetteStrength.value = whitebox ? 0.34 : 0.64
+    u.pxScale.value = Math.max(0.85, Math.min(1.85, height / 1080))
+    this.#updateAtmosphere(whitebox, envSettings)
+    const fogOn = Boolean(fog?.active && fog.map)
+    u.fogActive.value = fogOn ? 1 : 0
+    if (fogOn) {
+      u.fogMap.value = fog.map
+      u.fogTexSize.value.copy(fog.texSize)
+      u.fogMapSize.value.copy(fog.mapSize)
+      u.fogTime.value = fog.time
+    }
+    u.imageMap.value = this.target.texture
+    u.zMap.value = this.target.depthTexture
+    u.px.value.set(1 / width, 1 / height)
+    const previous = renderer.getRenderTarget(), prevTone = renderer.toneMapping
+    renderer.toneMapping = T.NoToneMapping
+    try {
+      renderer.setRenderTarget(this.target)
+      renderer.clear()
+      renderer.render(scene, camera)
+      // Read camera matrices AFTER renderer.render(scene, camera) so WebGPURenderer has synchronized
+      // camera.coordinateSystem & camera.projectionMatrix for the active backend.
+      u.inverseProjection.value.copy(camera.projectionMatrixInverse)
+      u.cameraWorld.value.copy(camera.matrixWorld)
+      u.viewProjection.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+      camera.getWorldDirection(u.viewDirection.value)
+      u.depthRange.value = camera.far - camera.near
+
+      u.hdrBloomMap.value = this.#runHdrBloom(renderer, width, height)
+      const mirrorOn = Boolean(surfaceUniforms && casters)
+      u.mirrorActive.value = mirrorOn ? 1 : 0
+      if (mirrorOn) u.mirrorMap.value = this.mirror.capture(renderer, scene, camera, casters, actors, this.size)
+      renderer.setRenderTarget(previous)
+      renderer.render(this.scene, this.camera)
+    } finally {
+      renderer.setRenderTarget(previous)
+      renderer.toneMapping = prevTone
+    }
+  }
+
+  dispose() {
+    this.mirror.dispose()
+    this.target?.dispose()
+    this.#bloomHalf?.dispose()
+    this.#bloomQuarter?.dispose()
+    this.#bloomUp?.dispose()
+    this.#blackTex?.dispose()
+    this.#dummyDepth?.dispose()
+    this.#bloomQuad?.geometry.dispose()
+    this.#prefilterMat?.dispose()
+    this.#blurMat?.dispose()
+    this.#combineMat?.dispose()
+    this.#bloomScene?.clear()
+    this.quad.geometry.dispose()
+    this.material.dispose()
+    this.baseMaterial.dispose()
+    this.stormMaterial?.dispose()
+    this.scene.clear()
+  }
 }

@@ -1,132 +1,125 @@
 import * as T from 'three'
+import {MeshBasicNodeMaterial} from 'three/webgpu'
+import {
+  Fn, uniform, attribute, varying, positionGeometry, uv, frontFacing,
+  modelViewMatrix, cameraProjectionMatrix,
+  float, vec3, vec4,
+  mix, smoothstep, abs, sin, cos, fract, exp, min, max, dot, length, fwidth, select,
+} from 'three/tsl'
 import {RENDER_ORDER} from '../../render-order.mjs'
 
-// A treatment is attached to the patient, independent of which hand is
-// supplying it. The open surface tapers at both ends and leaves the head
-// clear. All emitters below are generated locally, without a texture atlas.
-const envelope = `
-  uniform float clock;
-  const float tau=6.28318530718;
-  float contour(float h){
-    return .71+.33*sin(3.14159*h)-.22*smoothstep(.76,1.,h);
-  }
-`
-const veilVertex = envelope + `
-  varying vec2 vFlow;
-  void main(){
-    float h=uv.y;
-    float angle=uv.x*tau;
-    float swell=.025*cos(3.*angle-4.*clock+6.*h);
-    vec3 p=vec3(position.x,0.,position.z)*(contour(h)+swell);
-    p.y=.012+1.12*h;
-    vFlow=uv;
-    gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
-  }
-`
+const TAU = 6.28318530718
+const contour = h => float(0.71).add(sin(h.mul(3.14159)).mul(0.33)).sub(smoothstep(0.76, 1.0, h).mul(0.22))
 
-// Two soft, broken sweeps rise around the body. Fade at the ankle and
-// above the shoulders so the edges never form a rigid shield or floor ring.
-const veilFragment = envelope + `
-  varying vec2 vFlow;
-  void main(){
-    float h=vFlow.y;
-    float a=vFlow.x*tau;
-    float phase=1.67*h+vFlow.x-.82*clock+.027*sin(2.*a+9.*h-3.*clock);
-    float ribbon=abs(fract(phase+.5)-.5);
-    float crest=1.-smoothstep(.004,.039,ribbon);
-    float feather=1.-smoothstep(0.,.235,ribbon);
-    float shafts=.5+.5*sin(13.*a+2.5*sin(4.*a-1.9*clock)+2.8*h-1.1*clock);
-    float window=smoothstep(.0,.17,h)*(1.-smoothstep(.69,1.,h));
-    float broken=.58+.42*cos(2.*a-3.1*clock+5.*h);
-    float alpha=window*(.044+.085*shafts*shafts+(.24*feather+.41*crest)*broken);
-    if(!gl_FrontFacing)alpha*=.57;
-    vec3 mint=mix(vec3(.004,.48,.19),vec3(.045,.96,.49),feather);
-    vec3 color=mix(mint,vec3(.55,1.,.86),crest*broken);
-    gl_FragColor=vec4(color,alpha);
-    #include <colorspace_fragment>
-  }
-`
-
-// The signs face the camera but their centres travel around a 3D volume.
-// The opaque suit naturally occludes the far-side symbols.
-const glintVertex = envelope + `
-  attribute vec4 flight;
-  varying vec2 vDisc;
-  varying float vPower,vSign;
-  void main(){
-    vDisc=2.*position.xy;
-    vSign=flight.w;
-    float h=fract(flight.x+clock*(.54+.22*flight.z));
-    float angle=tau*flight.y-.92*clock+.19*sin(tau*h+flight.x*4.);
-    float r=contour(h)*(.90+.21*flight.z+.08*vSign);
-    vec3 centre=vec3(r*sin(angle),.045+1.105*h,r*cos(angle));
-    vPower=smoothstep(0.,.16,h)*(1.-smoothstep(.69,1.,h));
-    float size=mix(.028+.053*flight.z,.235+.055*flight.z,vSign);
-    vec4 p=modelViewMatrix*vec4(centre,1.);
-    p.xy+=position.xy*size*(.67+.33*vPower)*length(modelViewMatrix[1].xyz);
-    gl_Position=projectionMatrix*p;
-  }
-`
-const glintFragment = `
-  varying vec2 vDisc;
-  varying float vPower,vSign;
-  void main(){
-    vec2 q=abs(vDisc);
-    float d=dot(q,q);
-    float halo=max(0.,1.-d);
-    float edge=max(min(q.x,q.y)-.152,max(q.x,q.y)-.53);
-    float aa=max(.018,.65*fwidth(edge));
-    float crossShape=1.-smoothstep(-aa,aa,edge);
-    float core=mix(exp(-d*8.),crossShape,vSign);
-    float alpha=vPower*(.53*halo*halo+.90*core);
-    vec3 color=mix(vec3(.008,.72,.30),vec3(.78,1.,.94),core);
-    gl_FragColor=vec4(color,min(.98,alpha));
-    #include <colorspace_fragment>
-  }
-`
-
-function glintGeometry(){
-  const g=new T.InstancedBufferGeometry().copy(new T.PlaneGeometry(1,1))
-  const data=[]
-  for(let i=0;i<32;i++)data.push((i*.618+.1)%1,(i*.38197)%1,(i*.75488+.5)%1,0)
-  // Stagger the four crosses so only one or two are prominent at a time.
-  for(let i=0;i<4;i++)data.push(i*.25+.08,(i*.75+.06)%1,.56,1)
-  g.setAttribute('flight',new T.InstancedBufferAttribute(new Float32Array(data),4))
-  g.instanceCount=data.length/4
+function glintGeometry() {
+  const g = new T.InstancedBufferGeometry().copy(new T.PlaneGeometry(1, 1))
+  const data = []
+  for (let i = 0; i < 32; i++) data.push((i * 0.618 + 0.1) % 1, (i * 0.38197) % 1, (i * 0.75488 + 0.5) % 1, 0)
+  for (let i = 0; i < 4; i++) data.push(i * 0.25 + 0.08, (i * 0.75 + 0.06) % 1, 0.56, 1)
+  g.setAttribute('flight', new T.InstancedBufferAttribute(new Float32Array(data), 4))
+  g.instanceCount = data.length / 4
   return g
 }
 
 export class RecoveryAura {
-  root=new T.Group()
-  clock={value:0}
+  root = new T.Group()
+  clock = uniform(0)
 
-  constructor(){
-    this.root.name='MedicRecovery'
-    const add=(geometry,vertexShader,fragmentShader,order)=>{
-      const material=new T.ShaderMaterial({
-        vertexShader,fragmentShader,uniforms:{clock:this.clock},
-        transparent:true,depthWrite:false,depthTest:true,toneMapped:false,
-        side:T.DoubleSide,forceSinglePass:true
-      })
-      const mesh=new T.Mesh(geometry,material)
-      mesh.frustumCulled=false
-      mesh.raycast=()=>{}
-      mesh.renderOrder=order
-      this.root.add(mesh)
-    }
-    add(new T.CylinderGeometry(1,1,1,48,12,true),veilVertex,veilFragment,RENDER_ORDER.VFX_PROJECTILE)
-    add(glintGeometry(),glintVertex,glintFragment,RENDER_ORDER.VFX_GLOW)
+  constructor() {
+    this.root.name = 'MedicRecovery'
+    const clockU = this.clock
+
+    // 1. Rising broken veil cylinder
+    const vFlow = varying(uv(), 'vRecFlow')
+    const veilMat = new MeshBasicNodeMaterial({
+      transparent: true, depthWrite: false, depthTest: true, toneMapped: false,
+      side: T.DoubleSide, forceSinglePass: true,
+    })
+    veilMat.positionNode = Fn(() => {
+      const h = uv().y
+      const angle = uv().x.mul(TAU)
+      const swell = cos(angle.mul(3.0).sub(clockU.mul(4.0)).add(h.mul(6.0))).mul(0.025)
+      const rad = contour(h).add(swell)
+      return vec3(positionGeometry.x.mul(rad), float(0.012).add(h.mul(1.12)), positionGeometry.z.mul(rad))
+    })()
+    const veilOut = Fn(() => {
+      const h = vFlow.y
+      const a = vFlow.x.mul(TAU)
+      const phase = h.mul(1.67).add(vFlow.x).sub(clockU.mul(0.82)).add(sin(a.mul(2.0).add(h.mul(9.0)).sub(clockU.mul(3.0))).mul(0.027))
+      const ribbon = abs(fract(phase.add(0.5)).sub(0.5))
+      const crest = float(1.0).sub(smoothstep(0.004, 0.039, ribbon))
+      const feather = float(1.0).sub(smoothstep(0.0, 0.235, ribbon))
+      const shafts = sin(a.mul(13.0).add(sin(a.mul(4.0).sub(clockU.mul(1.9))).mul(2.5)).add(h.mul(2.8)).sub(clockU.mul(1.1))).mul(0.5).add(0.5)
+      const win = smoothstep(0.0, 0.17, h).mul(float(1.0).sub(smoothstep(0.69, 1.0, h)))
+      const broken = float(0.58).add(cos(a.mul(2.0).sub(clockU.mul(3.1)).add(h.mul(5.0))).mul(0.42))
+      const alpha0 = win.mul(float(0.044).add(shafts.mul(shafts).mul(0.085)).add(feather.mul(0.24).add(crest.mul(0.41)).mul(broken)))
+      const alpha = select(frontFacing, alpha0, alpha0.mul(0.57))
+      const mint = mix(vec3(0.004, 0.48, 0.19), vec3(0.045, 0.96, 0.49), feather)
+      const col = mix(mint, vec3(0.55, 1.0, 0.86), crest.mul(broken))
+      return vec4(col, alpha)
+    })()
+    veilMat.colorNode = veilOut.rgb
+    veilMat.opacityNode = veilOut.a
+
+    const veilMesh = new T.Mesh(new T.CylinderGeometry(1, 1, 1, 48, 12, true), veilMat)
+    veilMesh.frustumCulled = false
+    veilMesh.raycast = () => {}
+    veilMesh.renderOrder = RENDER_ORDER.VFX_PROJECTILE
+    this.root.add(veilMesh)
+
+    // 2. Orbiting healing crosses & motes
+    const aFlight = attribute('flight', 'vec4')
+    const vDisc = varying(positionGeometry.xy.mul(2.0), 'vRecDisc')
+    const vPower = varying(float(0.0), 'vRecPower')
+    const vSign = varying(aFlight.w, 'vRecSign')
+
+    const glintMat = new MeshBasicNodeMaterial({
+      transparent: true, depthWrite: false, depthTest: true, toneMapped: false,
+      side: T.DoubleSide, forceSinglePass: true,
+    })
+    glintMat.vertexNode = Fn(() => {
+      const h = fract(aFlight.x.add(clockU.mul(float(0.54).add(aFlight.z.mul(0.22)))))
+      const angle = aFlight.y.mul(TAU).sub(clockU.mul(0.92)).add(sin(h.mul(TAU).add(aFlight.x.mul(4.0))).mul(0.19))
+      const r = contour(h).mul(float(0.90).add(aFlight.z.mul(0.21)).add(aFlight.w.mul(0.08)))
+      const centre = vec3(r.mul(sin(angle)), float(0.045).add(h.mul(1.105)), r.mul(cos(angle)))
+      const pwr = smoothstep(0.0, 0.16, h).mul(float(1.0).sub(smoothstep(0.69, 1.0, h)))
+      vPower.assign(pwr)
+      const size = mix(float(0.028).add(aFlight.z.mul(0.053)), float(0.235).add(aFlight.z.mul(0.055)), aFlight.w)
+      const viewScaleY = length(modelViewMatrix.mul(vec4(0.0, 1.0, 0.0, 0.0)).xyz)
+      const p = modelViewMatrix.mul(vec4(centre, 1.0))
+      return cameraProjectionMatrix.mul(vec4(p.xy.add(positionGeometry.xy.mul(size).mul(float(0.67).add(pwr.mul(0.33))).mul(viewScaleY)), p.z, p.w))
+    })()
+    const glintOut = Fn(() => {
+      const q = abs(vDisc)
+      const d = dot(q, q)
+      const halo = max(0.0, float(1.0).sub(d))
+      const edge = max(min(q.x, q.y).sub(0.152), max(q.x, q.y).sub(0.53))
+      const aa = max(0.018, fwidth(edge).mul(0.65))
+      const crossShape = float(1.0).sub(smoothstep(aa.negate(), aa, edge))
+      const core = mix(exp(d.mul(-8.0)), crossShape, vSign)
+      const alpha = vPower.mul(halo.mul(halo).mul(0.53).add(core.mul(0.90)))
+      const col = mix(vec3(0.008, 0.72, 0.30), vec3(0.78, 1.0, 0.94), core)
+      return vec4(col, min(0.98, alpha))
+    })()
+    glintMat.colorNode = glintOut.rgb
+    glintMat.opacityNode = glintOut.a
+
+    const glintMesh = new T.Mesh(glintGeometry(), glintMat)
+    glintMesh.frustumCulled = false
+    glintMesh.raycast = () => {}
+    glintMesh.renderOrder = RENDER_ORDER.VFX_GLOW
+    this.root.add(glintMesh)
   }
 
-  update(time,height,radius){
-    this.clock.value=time
-    const width=T.MathUtils.clamp(radius*1.12,height*.49,height*.68)
-    this.root.scale.set(width,height,width)
+  update(time, height, radius) {
+    this.clock.value = time
+    const width = T.MathUtils.clamp(radius * 1.12, height * 0.49, height * 0.68)
+    this.root.scale.set(width, height, width)
   }
 
-  dispose(){
+  dispose() {
     this.root.removeFromParent()
-    for(const mesh of this.root.children){
+    for (const mesh of this.root.children) {
       mesh.geometry.dispose()
       mesh.material.dispose()
     }

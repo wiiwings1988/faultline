@@ -1,4 +1,9 @@
 import * as T from 'three'
+import {MeshBasicNodeMaterial} from 'three/webgpu'
+import {
+  Fn, attribute, varying, uv, float, vec3, vec4,
+  mix, smoothstep, clamp, abs, sin, cos, atan, pow, exp, max, length, fwidth, If, Discard,
+} from 'three/tsl'
 import {RENDER_ORDER} from '../render-order.mjs'
 
 const SPARK_LIMIT = 896
@@ -24,62 +29,54 @@ function createSparkNeedleGeometry() {
   return geo
 }
 
-const waveVertexShader = `
-attribute vec4 aWaveState; // x: progress [0..1], y: seed, z: thicknessRatio, w: intensity
-attribute vec3 aWaveColor;
-varying vec2 vLocal;
-varying vec4 vState;
-varying vec3 vWaveColor;
-void main() {
-  vLocal = uv * 2.0 - 1.0;
-  vState = aWaveState;
-  vWaveColor = aWaveColor;
-  gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+function buildWaveMaterial() {
+  const vLocal = varying(uv().mul(2.0).sub(1.0), 'vWaveLocal')
+  const vState = varying(attribute('aWaveState', 'vec4'), 'vWaveState')
+  const vWaveColor = varying(attribute('aWaveColor', 'vec3'), 'vWaveColor')
+
+  const out = Fn(() => {
+    const r = length(vLocal)
+    If(r.greaterThan(1.02), () => { Discard() })
+    const u = vState.x
+    const seed = vState.y
+    const thick = vState.z
+    const gain = vState.w
+
+    const fw = max(fwidth(r), 0.0035)
+    const front = float(0.22).add(float(1.0).sub(pow(max(0.0, float(1.0).sub(u)), 2.6)).mul(0.74))
+    const distFront = r.sub(front)
+
+    const lead = exp(abs(distFront).negate().div(max(fw.mul(1.55), thick.mul(0.22))))
+    const echoPos = front.mul(0.76)
+    const echo = exp(abs(r.sub(echoPos)).negate().div(max(fw.mul(2.4), thick.mul(0.48)))).mul(0.46)
+    const ang = atan(vLocal.y, vLocal.x)
+    const spokes = sin(ang.mul(26.0).add(seed.mul(17.0))).mul(cos(ang.mul(41.0).sub(seed.mul(9.3)))).mul(0.5).add(0.5)
+    const wakeBand = smoothstep(front.sub(thick.mul(2.4)), front, r).mul(float(1.0).sub(smoothstep(front, front.add(fw.mul(1.8)), r)))
+    const filaments = wakeBand.mul(pow(spokes, 2.2)).mul(0.72)
+
+    const flashWindow = max(0.0, float(1.0).sub(u.div(0.18)))
+    const starRays = pow(cos(ang.mul(8.0).add(seed.mul(5.0))).mul(0.5).add(0.5), 6.0)
+    const coreFlash = flashWindow.mul(flashWindow).mul(exp(r.mul(-6.5)).mul(1.4).add(exp(r.mul(-3.2)).mul(starRays).mul(0.85)))
+
+    const fade = pow(max(0.0, float(1.0).sub(u)), 1.45)
+    const energy = lead.mul(1.35).add(echo).add(filaments).add(coreFlash).mul(fade).mul(gain)
+    If(energy.lessThan(0.006), () => { Discard() })
+
+    const hotCore = mix(vWaveColor, vec3(1.0, 0.98, 0.92), clamp(lead.mul(0.72).add(coreFlash.mul(0.85)), 0.0, 0.92))
+    return vec4(hotCore.mul(energy), clamp(energy.mul(0.65), 0.0, 1.0))
+  })()
+
+  const mat = new MeshBasicNodeMaterial({
+    transparent: true,
+    blending: T.AdditiveBlending,
+    depthWrite: false,
+    side: T.DoubleSide,
+    toneMapped: false,
+  })
+  mat.colorNode = out.rgb
+  mat.opacityNode = out.a
+  return mat
 }
-`
-
-const waveFragmentShader = `
-varying vec2 vLocal;
-varying vec4 vState;
-varying vec3 vWaveColor;
-void main() {
-  float r = length(vLocal);
-  if (r > 1.02) discard;
-  float u = vState.x;
-  float seed = vState.y;
-  float thick = vState.z;
-  float gain = vState.w;
-
-  // Screen-space derivative gives a guaranteed 1.5-pixel razor-sharp supersonic Mach edge at ANY 4K Retina zoom!
-  float fw = max(fwidth(r), 0.0035);
-  float front = 0.22 + 0.74 * (1.0 - pow(1.0 - u, 2.6));
-  float distFront = r - front;
-
-  // 1) Razor-sharp leading supersonic caustic front
-  float lead = exp(-abs(distFront) / max(fw * 1.55, thick * 0.22));
-  // 2) Secondary inner Mach refraction echo ring
-  float echoPos = front * 0.76;
-  float echo = exp(-abs(r - echoPos) / max(fw * 2.4, thick * 0.48)) * 0.46;
-  // 3) Azimuthal high-frequency shock spokes streaming behind the leading edge
-  float ang = atan(vLocal.y, vLocal.x);
-  float spokes = 0.5 + 0.5 * sin(ang * 26.0 + seed * 17.0) * cos(ang * 41.0 - seed * 9.3);
-  float wakeBand = smoothstep(front - thick * 2.4, front, r) * (1.0 - smoothstep(front, front + fw * 1.8, r));
-  float filaments = wakeBand * pow(spokes, 2.2) * 0.72;
-
-  // 4) Instantaneous central ignition star-flash during first 18% of blast
-  float flashWindow = max(0.0, 1.0 - u / 0.18);
-  float starRays = pow(0.5 + 0.5 * cos(ang * 8.0 + seed * 5.0), 6.0);
-  float coreFlash = flashWindow * flashWindow * (exp(-r * 6.5) * 1.4 + exp(-r * 3.2) * starRays * 0.85);
-
-  float fade = pow(max(0.0, 1.0 - u), 1.45);
-  float energy = (lead * 1.35 + echo + filaments + coreFlash) * fade * gain;
-  if (energy < 0.006) discard;
-
-  vec3 hotCore = mix(vWaveColor, vec3(1.0, 0.98, 0.92), clamp(lead * 0.72 + coreFlash * 0.85, 0.0, 0.92));
-  gl_FragColor = vec4(hotCore * energy, clamp(energy * 0.65, 0.0, 1.0));
-  #include <colorspace_fragment>
-}
-`
 
 const PALETTES = {
   orange: {
@@ -174,15 +171,7 @@ export class CrispCombatVfx {
     this.#waveColorAttr.setUsage(T.DynamicDrawUsage)
     waveGeo.setAttribute('aWaveColor', this.#waveColorAttr)
 
-    const waveMat = new T.ShaderMaterial({
-      vertexShader: waveVertexShader,
-      fragmentShader: waveFragmentShader,
-      transparent: true,
-      blending: T.AdditiveBlending,
-      depthWrite: false,
-      side: T.DoubleSide,
-      toneMapped: false,
-    })
+    const waveMat = buildWaveMaterial()
     this.#waveMesh = new T.InstancedMesh(waveGeo, waveMat, WAVE_LIMIT)
     this.#waveMesh.name = 'CrispMachShockwaves'
     this.#waveMesh.renderOrder = RENDER_ORDER.VFX_FLAME

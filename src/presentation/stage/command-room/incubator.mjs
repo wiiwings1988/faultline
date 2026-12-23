@@ -1,4 +1,10 @@
 import * as T from 'three'
+import {MeshBasicNodeMaterial} from 'three/webgpu'
+import {
+  Fn, uniform, varying, positionLocal, positionView, normalView,
+  float, vec3, vec4, mix, smoothstep, clamp,
+  abs as tslAbs, sin as tslSin, pow as tslPow, max as tslMax, dot, normalize,
+} from 'three/tsl'
 
 const {sin,cos,abs,PI,exp,max,min,pow}=Math
 const tau=2*PI
@@ -159,49 +165,46 @@ function larva(){
 function amber(back,shared,beat){
   // A warm opaque far wall supplies the backlight. The view-dependent near
   // surface only becomes milky at grazing angles, retaining the embryo outline.
-  return new T.ShaderMaterial({
-    side:back?T.BackSide:T.FrontSide,transparent:!back,depthWrite:back,
-    uniforms:{clock:shared.time,charge:shared.drive,beat},
-    defines:back?{INNER_WALL:1}:{},
-    vertexShader:`
-      varying vec3 eyeDir,shellN,pt;
-      void main(){
-        pt=position;
-        vec4 mv=modelViewMatrix*vec4(pt,1.);
-        eyeDir=-mv.xyz;
-        shellN=normalMatrix*normal;
-        gl_Position=projectionMatrix*mv;
-      }`,
-    fragmentShader:`
-      varying vec3 eyeDir,shellN,pt;
-      uniform float clock,charge,beat;
-      void main(){
-        vec3 eye=normalize(eyeDir),n=normalize(shellN);
-        float edge=1.-abs(dot(n,eye));
-        float band=sin(dot(pt,vec3(5.3,1.4,1.7))+.33*clock+1.9*sin(pt.y*2.94+pt.z*3.5));
-        float fold=sin(10.*pt.x+3.8*pt.y+.25*clock+.8*band);
-        float honey=clamp(.57+.18*band+.08*fold+.084*beat+.09*charge,.05,1.);
-        float wick=1.-smoothstep(.56,1.,abs(pt.y*.194));
-        vec3 ochre=vec3(.58,.055,.004);
-        vec3 sunshine=vec3(1.8,.75,.105);
-        #ifdef INNER_WALL
-          vec3 color=mix(ochre,sunshine,honey*wick);
-          color*=.39+.09*beat+.16*charge+.08*band;
-          gl_FragColor=vec4(color,1.);
-        #else
-          n=normalize(n+vec3(fold,.71*band,0.)*.038);
-          float shine=pow(max(0.,dot(n,normalize(eye+vec3(-.56,.73,.28)))),65.);
-          float glint=pow(max(0.,dot(n,normalize(eye+vec3(.96,.16,-.22)))),96.);
-          float fiber=pow(max(0.,fold),9.);
-          vec3 film=mix(ochre,vec3(1.13,.42,.074),.15+edge*.83+.09*band);
-          film+=vec3(.77,.22,.012)*(fiber*.28+.31*edge);
-          film+=vec3(1.37,.98,.66)*shine+vec3(.58,.44,.47)*glint;
-          float a=.16+.056*band+.09*fiber+.51*edge+.26*(1.-wick);
-          gl_FragColor=vec4(film,clamp(a+.47*shine+.45*glint,.08,.95));
-        #endif
-        #include <colorspace_fragment>
-      }`,
+  const vPt = varying(positionLocal, 'vAmbPt')
+  const vEyeDir = varying(positionView.negate(), 'vAmbEye')
+  const vShellN = varying(normalView, 'vAmbN')
+  const clock = shared.time
+  const charge = shared.drive
+  const mat = new MeshBasicNodeMaterial({
+    side: back ? T.BackSide : T.FrontSide,
+    transparent: !back,
+    depthWrite: back,
+    toneMapped: false,
   })
+  const out = Fn(() => {
+    const eye = normalize(vEyeDir)
+    const n0 = normalize(vShellN)
+    const edge = float(1.0).sub(tslAbs(dot(n0, eye)))
+    const band = tslSin(dot(vPt, vec3(5.3, 1.4, 1.7)).add(clock.mul(0.33)).add(tslSin(vPt.y.mul(2.94).add(vPt.z.mul(3.5))).mul(1.9)))
+    const fold = tslSin(vPt.x.mul(10.0).add(vPt.y.mul(3.8)).add(clock.mul(0.25)).add(band.mul(0.8)))
+    const honey = clamp(float(0.57).add(band.mul(0.18)).add(fold.mul(0.08)).add(beat.mul(0.084)).add(charge.mul(0.09)), 0.05, 1.0)
+    const wick = float(1.0).sub(smoothstep(0.56, 1.0, tslAbs(vPt.y.mul(0.194))))
+    const ochre = vec3(0.58, 0.055, 0.004)
+    const sunshine = vec3(1.8, 0.75, 0.105)
+    if (back) {
+      const col = mix(ochre, sunshine, honey.mul(wick))
+        .mul(float(0.39).add(beat.mul(0.09)).add(charge.mul(0.16)).add(band.mul(0.08)))
+      return vec4(col, 1.0)
+    }
+    const n = normalize(n0.add(vec3(fold, band.mul(0.71), 0.0).mul(0.038)))
+    const shine = tslPow(tslMax(0.0, dot(n, normalize(eye.add(vec3(-0.56, 0.73, 0.28))))), 65.0)
+    const glint = tslPow(tslMax(0.0, dot(n, normalize(eye.add(vec3(0.96, 0.16, -0.22))))), 96.0)
+    const fiber = tslPow(tslMax(0.0, fold), 9.0)
+    const film = mix(ochre, vec3(1.13, 0.42, 0.074), float(0.15).add(edge.mul(0.83)).add(band.mul(0.09)))
+      .add(vec3(0.77, 0.22, 0.012).mul(fiber.mul(0.28).add(edge.mul(0.31))))
+      .add(vec3(1.37, 0.98, 0.66).mul(shine))
+      .add(vec3(0.58, 0.44, 0.47).mul(glint))
+    const a = float(0.16).add(band.mul(0.056)).add(fiber.mul(0.09)).add(edge.mul(0.51)).add(float(1.0).sub(wick).mul(0.26))
+    return vec4(film, clamp(a.add(shine.mul(0.47)).add(glint.mul(0.45)), 0.08, 0.95))
+  })()
+  mat.colorNode = out.rgb
+  if (!back) mat.opacityNode = out.a
+  return mat
 }
 
 // Flexible cages grow from the floor and lock into the roof. Teeth along the
@@ -302,14 +305,14 @@ export function createIncubator(root){
   root.add(mount)
   const shapes=casing(),fetus=larva(),finish=enamel()
   const suspended=new T.MeshBasicMaterial({vertexColors:true})
-  const shared={time:{value:0},drive:{value:0}}
+  const shared={time:uniform(0),drive:uniform(0)}
   // x, y, z, relative scale and cant. Stagger tiers to break mirror symmetry.
   const pods=[[-13.3,10.1,-8.3,1.04,.15],[13.4,12.7,-9.2,1.13,-.14],
     [14.1,4.4,-5.1,.54,.18],[-14.38,19.94,-11.5,.61,-.21],
     [-22.47,13.16,-14.21,.88,.25],[22.66,16.28,-15.3,.76,-.37]]
   const moveRibs=vault(mount,finish,pods),floatSpores=motes(mount)
   const eggs=pods.map(([x,y,z,r,roll],i)=>{
-    const holder=new T.Group(),beat={value:0}
+    const holder=new T.Group(),beat=uniform(0)
     holder.position.set(x,y,z);holder.rotation.z=roll;mount.add(holder)
     put(holder,shapes.skin,amber(true,shared,beat))
     put(holder,shapes.skin,amber(false,shared,beat)).renderOrder=3

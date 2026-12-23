@@ -1,8 +1,13 @@
 // 04A upgraded round. The standard pod trajectory drives the tip of one
 // rigid dart, from the active launcher cell to the visible armour surface.
 import {
-  BufferGeometry, Color, DoubleSide, Float32BufferAttribute, MathUtils, Mesh, ShaderMaterial,
+  BufferGeometry, Color, DoubleSide, Float32BufferAttribute, MathUtils, Mesh,
 } from 'three'
+import {MeshBasicNodeMaterial} from 'three/webgpu'
+import {
+  Fn, uniform, varying, positionLocal, normalView, vertexColor,
+  float, vec3, abs, pow, max, min, dot, normalize, If, Discard, select,
+} from 'three/tsl'
 
 // Local +Z points forward. The light ogive follows the four-cell rack;
 // a brass band and dark stabilisers distinguish nose from tail at 1x.
@@ -57,35 +62,30 @@ export function adjacencyDart(){
   return g
 }
 
-const dartVertex=/* glsl */`
-varying float behindTip;
-varying vec3 tint;
-void main(){
-  behindTip=-position.z;
-  vec3 n=normalize(normalMatrix*normal);
-  float key=max(0.,dot(n,normalize(vec3(-.35,.83,.47))));
-  float edge=pow(max(0.,1.-abs(n.z)),3.);
-  tint=color*(.46+.42*key)+vec3(.052)*edge;
-  gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
-}`
-const dartFragment=/* glsl */`
-uniform float exposed;
-varying float behindTip;
-varying vec3 tint;
-void main(){
-  if(behindTip>exposed)discard;
-  vec3 c=behindTip>22. ? vec3(.80,.26,.035) : tint;
-  gl_FragColor=vec4(min(c,vec3(.82)),1.);
-  #include <colorspace_fragment>
-}`
+function buildDartMaterial() {
+  const exposedU = uniform(0)
+  const behindTip = varying(positionLocal.z.negate(), 'vDartBehind')
+  const n = normalize(normalView)
+  const key = max(0.0, dot(n, normalize(vec3(-0.35, 0.83, 0.47))))
+  const edge = pow(max(0.0, float(1.0).sub(abs(n.z))), 3.0)
+  const tint = varying(vertexColor().rgb.mul(float(0.46).add(key.mul(0.42))).add(vec3(0.052).mul(edge)), 'vDartTint')
+
+  const mat = new MeshBasicNodeMaterial({
+    side: DoubleSide,
+    toneMapped: false,
+  })
+  mat.uniforms = {exposed: exposedU}
+  mat.colorNode = Fn(() => {
+    If(behindTip.greaterThan(exposedU), () => { Discard() })
+    const c = select(behindTip.greaterThan(22.0), vec3(0.80, 0.26, 0.035), tint)
+    return min(c, vec3(0.82))
+  })()
+  return mat
+}
 
 export class AdjacencyFlight extends Mesh {
   constructor(dart){
-    super(dart,new ShaderMaterial({
-      uniforms:{exposed:{value:0}},
-      vertexShader:dartVertex,fragmentShader:dartFragment,
-      side:DoubleSide,vertexColors:true,toneMapped:false,
-    }))
+    super(dart,buildDartMaterial())
     this.name='04A.Dart'
     this.raycast=()=>{}
   }

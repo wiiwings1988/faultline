@@ -1,114 +1,259 @@
 import * as T from 'three'
-import {windShader} from './wind-shader.mjs'
-const vs=`varying vec3 worldEntry;void main(){vec4 p=modelMatrix*vec4(position,1.);worldEntry=p.xyz;gl_Position=projectionMatrix*viewMatrix*p;}`
-const fs=`precision highp sampler3D;
-${windShader}
-uniform sampler3D noiseMap;uniform sampler2D sceneDepth,reliefMap;uniform vec2 reliefSize;
-uniform mat4 inverseProjection,cameraWorld;uniform vec2 viewport,extent;
-uniform vec3 rayDirection,sunDirection,sunColor;uniform float intensity,snowMode,hasDepth;
-varying vec3 worldEntry;
-float noiseAt(vec3 p){return texture(noiseMap,p).r;}
-float density(vec3 p){
- if(reliefSize.x>0.)p.y-=texture2D(reliefMap,(p.xz+8.)/(reliefSize+16.)).b*320.-64.;
- vec3 local=envParticle(envTime,p.xz,0.,-10000.,vec3(1.35,1.35,.18));vec2 q=p.xz-local.xz;
- vec2 direction=envWind.xy,across=vec2(-direction.y,direction.x);vec2 relative=q-extent*.5;
- float along=dot(relative,direction),crosswind=dot(relative,across);
- float travel=envTravel*2.3;
- float span=max(extent.x,extent.y)+900.;float front=mod(travel+span*.5,span)-span*.5;
- if(reliefSize.x>0.)along=mod(along-travel+1360.,2720.)-1360.+front;
- if(snowMode>.5){
-  float gain=smoothstep(1.,2.3,envWind.z)*smoothstep(.60,.98,intensity);
-  if(gain<=0.||p.y<-140.||p.y>380.)return 0.;
-  float a=(along-mod(travel,1500.)+750.+35.*sin(crosswind*.013))/155.;
-  float b=(along-mod(travel*.87+700.,1500.)+750.+23.*sin(crosswind*.024))/185.;
-  float band=exp(-a*a)*exp(-pow((p.y-42.)/43.,2.))+exp(-b*b)*exp(-pow((p.y-135.)/57.,2.))*.55;
-  if(band*gain<.0008)return 0.;
-  vec3 uv=vec3(q.x*.0024,p.y*.007,q.y*.0024)-vec3(direction.x,0.,direction.y)*travel*.0024;
-  float n=noiseAt(uv),fine=noiseAt(uv*2.7+vec3(.12,envTime*.013,.07));
-  float curl=smoothstep(.22,.70,.65*n+.35*fine);
-  return max(0.,band*(.22+curl*.8)*gain);
- }
- float height=(155.+190.*intensity)*(1.+.10*sin(crosswind*.011-front*.001));
- if(p.y<=0.||p.y>=height+35.)return 0.;
- float wave=62.*sin(crosswind*.008+front*.001)+30.*sin(crosswind*.021-front*.0008);
- float s=along-front-wave-p.y*.22;
- float thickness=250.+200.*intensity+48.*sin(crosswind*.007+front*.0008);
- float wall=smoothstep(-thickness,-thickness+130.,s)*(1.-smoothstep(-15.,95.,s));
- wall*=1.-smoothstep(height*.62,height,p.y);
- float crown=exp(-pow((s-20.)/80.,2.)-pow((p.y-height*.76)/64.,2.))*.6;
- float ground=exp(-p.y/22.)*(.22+.18*sin(along*.023-travel*.045+crosswind*.007));
- if(wall+crown+max(0.,ground)<.0005)return 0.;
- float holes=.5+.5*sin(crosswind*.019+1.2*sin(crosswind*.006)+front*.002);
- float broken=1.-.75*smoothstep(.79,.97,holes);
- vec3 uv=vec3(q.x*.0024,p.y*.007,q.y*.0024)-vec3(direction.x,0.,direction.y)*travel*.0024;
- float n=noiseAt(uv),fine=noiseAt(uv*2.7+vec3(.12,envTime*.013,.07));
- float curl=smoothstep(.22,.70,.65*n+.35*fine);
- float rho=(wall*.77+crown)*broken*(.20+curl*.95)+max(0.,ground)*curl;
- rho*=smoothstep(0.,4.,p.y)*(1.-smoothstep(height,height+35.,p.y));
- return max(0.,rho);
+import {MeshBasicNodeMaterial} from 'three/webgpu'
+import {
+  Fn, uniform, texture, texture3D, varying, positionWorld, screenUV,
+  float, vec2, vec3, vec4,
+  mix, smoothstep, clamp, step, abs, sin, mod, pow, exp, min, max, dot, normalize,
+  If, Loop, Break, Continue, Discard, select, getViewPosition,
+} from 'three/tsl'
+import {createWindTsl} from './wind-shader.mjs'
+
+function noiseTexture() {
+  const n = 32, data = new Uint8Array(n * n * n)
+  let seed = 73113
+  for (let i = 0; i < data.length; i++) {
+    seed = Math.imul(seed, 1664525) + 1013904223 | 0
+    data[i] = (seed >>> 24)
+  }
+  const map = new T.Data3DTexture(data, n, n, n)
+  map.format = T.RedFormat
+  map.wrapS = map.wrapT = map.wrapR = T.RepeatWrapping
+  map.minFilter = map.magFilter = T.LinearFilter
+  map.needsUpdate = true
+  return map
 }
-void main(){
- vec3 dir=normalize(rayDirection),origin=worldEntry;
- vec3 lo=vec3(-120.,0.,-120.),hi=vec3(extent.x+120.,440.,extent.y+120.);
- if(reliefSize.x>0.){lo.y=-50.;hi.y=650.;}
- vec3 safe=vec3(dir.x<0.?-1.:1.,dir.y<0.?-1.:1.,dir.z<0.?-1.:1.)*max(abs(dir),vec3(.00001));vec3 ts=(mix(lo,hi,step(vec3(0.),dir))-origin)/safe;
- float stop=min(ts.x,min(ts.y,ts.z));if(stop<=0.)discard;
- if(hasDepth>.5){
-  float depth=texture2D(sceneDepth,gl_FragCoord.xy/viewport).r;
-  vec4 point=inverseProjection*vec4(gl_FragCoord.xy/viewport*2.-1.,depth*2.-1.,1.);point/=point.w;
-  vec3 opaque=(cameraWorld*point).xyz;stop=min(stop,dot(opaque-origin,dir)-.5);
- }
- if(stop<=0.)discard;
- float ds=stop/30.;vec3 p=origin+dir*(ds*.5);float trans=1.;vec3 colour=vec3(0.);
- for(int i=0;i<30;i++,p+=dir*ds){
-  float d=density(p);if(d<.001)continue;
-  float alpha=1.-exp(-d*ds*(snowMode>.5?.0024:.0032)*intensity);
-  float lit=exp(-density(p+sunDirection*34.)*.68);
-  vec3 earth=mix(vec3(.24,.20,.15),vec3(.73,.58,.37),lit);
-  vec3 ice=mix(vec3(.38,.47,.56),vec3(.83,.91,.97),lit);
-  vec3 tone=mix(earth,ice,snowMode)*(.76+.24*clamp(sunColor,vec3(0.),vec3(1.5)));
-  colour+=tone*alpha*trans;trans*=1.-alpha;
-  if(trans<.01)break;
- }
- float opacity=1.-trans;if(opacity<.003)discard;
- gl_FragColor=vec4(colour/max(opacity,.00001),min(.87,opacity));
- #include <colorspace_fragment>
-}`
-function noiseTexture(){
- const n=32,data=new Uint8Array(n*n*n);let seed=73113
- for(let i=0;i<data.length;i++){seed=Math.imul(seed,1664525)+1013904223|0;data[i]=(seed>>>24)}
- const map=new T.Data3DTexture(data,n,n,n);map.format=T.RedFormat;map.wrapS=map.wrapT=map.wrapR=T.RepeatWrapping;map.minFilter=map.magFilter=T.LinearFilter;map.needsUpdate=true;return map
+
+function makeDummyBlack() {
+  const tex = new T.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, T.RGBAFormat)
+  tex.minFilter = tex.magFilter = T.LinearFilter
+  tex.needsUpdate = true
+  return tex
 }
+
 export class SandVolume {
- constructor(root,windUniforms,width,height){
-  const uniforms={...windUniforms,noiseMap:{value:noiseTexture()},sceneDepth:{value:null},inverseProjection:{value:new T.Matrix4()},cameraWorld:{value:new T.Matrix4()},viewport:{value:new T.Vector2(1920,1080)},extent:{value:new T.Vector2(width,height)},rayDirection:{value:new T.Vector3(0,-.64,-.76)},sunDirection:{value:new T.Vector3(-.4,.8,-.3)},sunColor:{value:new T.Color(1,1,1)},intensity:{value:.72},snowMode:{value:0},hasDepth:{value:0}}
-  this.material=new T.ShaderMaterial({uniforms,vertexShader:vs,fragmentShader:fs,transparent:true,depthWrite:false,depthTest:false,toneMapped:false})
-  uniforms.reliefSize={value:new T.Vector2()};uniforms.reliefMap={value:null}
-  this.mesh=new T.Mesh(new T.BoxGeometry(width+240,440,height+240),this.material);this.mesh.position.set(width*.5,220,height*.5);this.mesh.renderOrder=25;this.mesh.name='environment.weather.volume';root.add(this.mesh)
-  this.sunLight=null
- }
- update(kind,intensity,camera,scene){
-  const u=this.material.uniforms
-  const visible=kind==='sand'&&intensity>0||kind==='snow'&&intensity>.6&&u.envWind.value.z>1
-  this.mesh.visible=visible
-  u.intensity.value=intensity;u.snowMode.value=kind==='snow'?1:0
-  if(!visible)return
-  if(camera){u.inverseProjection.value.copy(camera.projectionMatrixInverse);u.cameraWorld.value.copy(camera.matrixWorld);camera.getWorldDirection(u.rayDirection.value)}
-  let sun=this.sunLight
-  if(sun){
-   let root=sun
-   while(root.parent)root=root.parent
-   if(root!==scene||!sun.castShadow)sun=null
+  constructor(root, windUniforms, width, height) {
+    this.#noiseTex = noiseTexture()
+    this.#dummyDepth = new T.DepthTexture(1, 1, T.UnsignedIntType)
+    this.#dummyRelief = makeDummyBlack()
+
+    const u = {
+      ...windUniforms,
+      noiseMap: texture3D(this.#noiseTex),
+      sceneDepth: texture(this.#dummyDepth),
+      reliefMap: texture(this.#dummyRelief),
+      reliefSize: uniform(new T.Vector2()),
+      inverseProjection: uniform(new T.Matrix4()),
+      cameraWorld: uniform(new T.Matrix4()),
+      viewport: uniform(new T.Vector2(1920, 1080)),
+      extent: uniform(new T.Vector2(width, height)),
+      rayDirection: uniform(new T.Vector3(0, -0.64, -0.76)),
+      sunDirection: uniform(new T.Vector3(-0.4, 0.8, -0.3)),
+      sunColor: uniform(new T.Color(1, 1, 1)),
+      intensity: uniform(0.72),
+      snowMode: uniform(0),
+      hasDepth: uniform(0),
+    }
+
+    const {envTime, envTravel, envWind, envParticle} = createWindTsl(u)
+    const vWorldEntry = varying(positionWorld, 'vSandEntry')
+
+    const noiseAt = p => u.noiseMap.sample(p).level(0).x
+
+    const density = Fn(([pIn]) => {
+      const p = pIn.toVar()
+      If(u.reliefSize.x.greaterThan(0.0), () => {
+        const bed = u.reliefMap.sample(p.xz.add(8.0).div(u.reliefSize.add(16.0))).b.mul(320.0).sub(64.0)
+        p.y.subAssign(bed)
+      })
+      const local = envParticle(envTime, p.xz, float(0.0), float(-10000.0), vec3(1.35, 1.35, 0.18))
+      const q = p.xz.sub(local.xz)
+      const direction = envWind.xy
+      const across = vec2(direction.y.negate(), direction.x)
+      const relative = q.sub(u.extent.mul(0.5))
+      const along = dot(relative, direction).toVar()
+      const crosswind = dot(relative, across)
+      const travel = envTravel.mul(2.3)
+      const span = max(u.extent.x, u.extent.y).add(900.0)
+      const front = mod(travel.add(span.mul(0.5)), span).sub(span.mul(0.5))
+      If(u.reliefSize.x.greaterThan(0.0), () => {
+        along.assign(mod(along.sub(travel).add(1360.0), 2720.0).sub(1360.0).add(front))
+      })
+
+      const out = float(0.0).toVar()
+      If(u.snowMode.greaterThan(0.5), () => {
+        const gain = smoothstep(1.0, 2.3, envWind.z).mul(smoothstep(0.60, 0.98, u.intensity))
+        If(gain.greaterThan(0.0).and(p.y.greaterThanEqual(-140.0)).and(p.y.lessThanEqual(380.0)), () => {
+          const a = along.sub(mod(travel, 1500.0)).add(750.0).add(sin(crosswind.mul(0.013)).mul(35.0)).div(155.0)
+          const b = along.sub(mod(travel.mul(0.87).add(700.0), 1500.0)).add(750.0).add(sin(crosswind.mul(0.024)).mul(23.0)).div(185.0)
+          const pyA = p.y.sub(42.0).div(43.0)
+          const pyB = p.y.sub(135.0).div(57.0)
+          const band = exp(a.mul(a).negate()).mul(exp(pyA.mul(pyA).negate()))
+            .add(exp(b.mul(b).negate()).mul(exp(pyB.mul(pyB).negate())).mul(0.55))
+          If(band.mul(gain).greaterThanEqual(0.0008), () => {
+            const uvw = vec3(q.x.mul(0.0024), p.y.mul(0.007), q.y.mul(0.0024)).sub(vec3(direction.x, 0.0, direction.y).mul(travel.mul(0.0024)))
+            const n = noiseAt(uvw)
+            const fine = noiseAt(uvw.mul(2.7).add(vec3(0.12, envTime.mul(0.013), 0.07)))
+            const curl = smoothstep(0.22, 0.70, n.mul(0.65).add(fine.mul(0.35)))
+            out.assign(max(0.0, band.mul(float(0.22).add(curl.mul(0.8))).mul(gain)))
+          })
+        })
+      }).Else(() => {
+        const hLim = float(155.0).add(u.intensity.mul(190.0)).mul(float(1.0).add(sin(crosswind.mul(0.011).sub(front.mul(0.001))).mul(0.10)))
+        If(p.y.greaterThan(0.0).and(p.y.lessThan(hLim.add(35.0))), () => {
+          const wave = sin(crosswind.mul(0.008).add(front.mul(0.001))).mul(62.0)
+            .add(sin(crosswind.mul(0.021).sub(front.mul(0.0008))).mul(30.0))
+          const s = along.sub(front).sub(wave).sub(p.y.mul(0.22))
+          const thickness = float(250.0).add(u.intensity.mul(200.0)).add(sin(crosswind.mul(0.007).add(front.mul(0.0008))).mul(48.0))
+          const wall = smoothstep(thickness.negate(), thickness.negate().add(130.0), s)
+            .mul(float(1.0).sub(smoothstep(-15.0, 95.0, s)))
+            .mul(float(1.0).sub(smoothstep(hLim.mul(0.62), hLim, p.y)))
+          const dsC = s.sub(20.0).div(80.0)
+          const dyC = p.y.sub(hLim.mul(0.76)).div(64.0)
+          const crown = exp(dsC.mul(dsC).add(dyC.mul(dyC)).negate()).mul(0.6)
+          const ground = exp(p.y.negate().div(22.0)).mul(float(0.22).add(sin(along.mul(0.023).sub(travel.mul(0.045)).add(crosswind.mul(0.007))).mul(0.18)))
+          If(wall.add(crown).add(max(0.0, ground)).greaterThanEqual(0.0005), () => {
+            const holes = sin(crosswind.mul(0.019).add(sin(crosswind.mul(0.006)).mul(1.2)).add(front.mul(0.002))).mul(0.5).add(0.5)
+            const broken = float(1.0).sub(smoothstep(0.79, 0.97, holes).mul(0.75))
+            const uvw = vec3(q.x.mul(0.0024), p.y.mul(0.007), q.y.mul(0.0024)).sub(vec3(direction.x, 0.0, direction.y).mul(travel.mul(0.0024)))
+            const n = noiseAt(uvw)
+            const fine = noiseAt(uvw.mul(2.7).add(vec3(0.12, envTime.mul(0.013), 0.07)))
+            const curl = smoothstep(0.22, 0.70, n.mul(0.65).add(fine.mul(0.35)))
+            const rho = wall.mul(0.77).add(crown).mul(broken).mul(float(0.20).add(curl.mul(0.95))).add(max(0.0, ground).mul(curl))
+              .mul(smoothstep(0.0, 4.0, p.y)).mul(float(1.0).sub(smoothstep(hLim, hLim.add(35.0), p.y)))
+            out.assign(max(0.0, rho))
+          })
+        })
+      })
+      return out
+    })
+
+    const out = Fn(() => {
+      const dir = normalize(u.rayDirection)
+      const origin = vWorldEntry
+      const hasRelief = u.reliefSize.x.greaterThan(0.0)
+      const lo = vec3(-120.0, select(hasRelief, float(-50.0), float(0.0)), -120.0)
+      const hi = vec3(u.extent.x.add(120.0), select(hasRelief, float(650.0), float(440.0)), u.extent.y.add(120.0))
+      const safe = vec3(
+        select(dir.x.lessThan(0.0), float(-1.0), float(1.0)),
+        select(dir.y.lessThan(0.0), float(-1.0), float(1.0)),
+        select(dir.z.lessThan(0.0), float(-1.0), float(1.0)),
+      ).mul(max(abs(dir), vec3(0.00001)))
+      const ts = mix(lo, hi, step(vec3(0.0), dir)).sub(origin).div(safe)
+      const stop = min(ts.x, min(ts.y, ts.z)).toVar()
+      If(stop.lessThanEqual(0.0), () => { Discard() })
+
+      If(u.hasDepth.greaterThan(0.5), () => {
+        const dVal = float(u.sceneDepth.sample(screenUV))
+        const viewPos = getViewPosition(screenUV, dVal, u.inverseProjection)
+        const opaque = u.cameraWorld.mul(vec4(viewPos, 1.0)).xyz
+        stop.assign(min(stop, dot(opaque.sub(origin), dir).sub(0.5)))
+      })
+      If(stop.lessThanEqual(0.0), () => { Discard() })
+
+      const ds = stop.div(30.0)
+      const p = origin.add(dir.mul(ds.mul(0.5))).toVar()
+      const trans = float(1.0).toVar()
+      const colour = vec3(0.0).toVar()
+      const kScale = select(u.snowMode.greaterThan(0.5), float(0.0024), float(0.0032)).mul(u.intensity)
+      const sunTint = vec3(0.76).add(clamp(u.sunColor, vec3(0.0), vec3(1.5)).mul(0.24))
+
+      Loop(30, () => {
+        const d = density(p)
+        If(d.greaterThanEqual(0.001), () => {
+          const alpha = float(1.0).sub(exp(d.negate().mul(ds).mul(kScale)))
+          const lit = exp(density(p.add(u.sunDirection.mul(34.0))).mul(-0.68))
+          const earth = mix(vec3(0.24, 0.20, 0.15), vec3(0.73, 0.58, 0.37), lit)
+          const ice = mix(vec3(0.38, 0.47, 0.56), vec3(0.83, 0.91, 0.97), lit)
+          const tone = mix(earth, ice, u.snowMode).mul(sunTint)
+          colour.addAssign(tone.mul(alpha).mul(trans))
+          trans.mulAssign(float(1.0).sub(alpha))
+          If(trans.lessThan(0.01), () => { Break() })
+        })
+        p.addAssign(dir.mul(ds))
+      })
+
+      const opacity = float(1.0).sub(trans)
+      If(opacity.lessThan(0.003), () => { Discard() })
+      return vec4(colour.div(max(opacity, 0.00001)), min(0.87, opacity))
+    })()
+
+    this.material = new MeshBasicNodeMaterial({
+      transparent: true,
+      depthWrite: false,
+      depthTest: false,
+      toneMapped: false,
+    })
+    this.material.uniforms = u
+    this.material.colorNode = out.rgb
+    this.material.opacityNode = out.a
+
+    this.mesh = new T.Mesh(new T.BoxGeometry(width + 240, 440, height + 240), this.material)
+    this.mesh.position.set(width * 0.5, 220, height * 0.5)
+    this.mesh.renderOrder = 25
+    this.mesh.name = 'environment.weather.volume'
+    root.add(this.mesh)
+    this.sunLight = null
+    this.#hasRealDepth = false
   }
-  if(!sun){
-   scene.traverse(node=>{if(!sun&&node.isDirectionalLight&&node.castShadow)sun=node})
-   this.sunLight=sun
+
+  #noiseTex = null
+  #dummyDepth = null
+  #dummyRelief = null
+  #hasRealDepth = false
+
+  update(kind, intensity, camera, scene) {
+    const u = this.material.uniforms
+    const visible = kind === 'sand' && intensity > 0 || kind === 'snow' && intensity > 0.6 && u.envWind.value.z > 1
+    this.mesh.visible = visible
+    u.intensity.value = intensity
+    u.snowMode.value = kind === 'snow' ? 1 : 0
+    if (!visible) return
+    if (camera) {
+      u.inverseProjection.value.copy(camera.projectionMatrixInverse)
+      u.cameraWorld.value.copy(camera.matrixWorld)
+      camera.getWorldDirection(u.rayDirection.value)
+    }
+    let sun = this.sunLight
+    if (sun) {
+      let cur = sun
+      while (cur.parent) cur = cur.parent
+      if (cur !== scene || !sun.castShadow) sun = null
+    }
+    if (!sun) {
+      scene.traverse(node => { if (!sun && node.isDirectionalLight && node.castShadow) sun = node })
+      this.sunLight = sun
+    }
+    if (sun) {
+      u.sunDirection.value.copy(sun.position).sub(sun.target.position).normalize()
+      u.sunColor.value.copy(sun.color).multiplyScalar(sun.intensity)
+    }
   }
-  if(sun){
-   u.sunDirection.value.copy(sun.position).sub(sun.target.position).normalize()
-   u.sunColor.value.copy(sun.color).multiplyScalar(sun.intensity)
+
+  setDepth(depthTex, width, height) {
+    const u = this.material.uniforms
+    if (depthTex) {
+      u.sceneDepth.value = depthTex
+      u.hasDepth.value = 1
+      this.#hasRealDepth = true
+    } else {
+      u.sceneDepth.value = this.#dummyDepth
+      u.hasDepth.value = 0
+      this.#hasRealDepth = false
+    }
+    u.viewport.value.set(width, height)
   }
- }
- setDepth(texture,width,height){const u=this.material.uniforms;u.sceneDepth.value=texture;u.hasDepth.value=1;u.viewport.value.set(width,height)}
- dispose(){this.sunLight=null;this.material.uniforms.noiseMap.value.dispose();this.mesh.geometry.dispose();this.material.dispose();this.mesh.removeFromParent()}
+
+  get hasRealDepth() {
+    return this.#hasRealDepth
+  }
+
+  dispose() {
+    this.sunLight = null
+    this.#noiseTex?.dispose()
+    this.#dummyDepth?.dispose()
+    this.#dummyRelief?.dispose()
+    this.mesh.geometry.dispose()
+    this.material.dispose()
+    this.mesh.removeFromParent()
+  }
 }

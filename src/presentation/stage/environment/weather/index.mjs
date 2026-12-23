@@ -2,7 +2,7 @@ import * as T from 'three'
 import {Precipitation} from './precipitation.mjs'
 import {SandVolume} from './sand-volume.mjs'
 import {RainImpacts} from './rain-impacts.mjs'
-import {flightUniforms} from './flight.mjs'
+import {flightUniforms,getDummySurfaceMask} from './flight.mjs'
 import {createWindUniforms,updateWindUniforms} from './wind-shader.mjs'
 
 /** Only visual weather, driven by public snapshots and the match clock. */
@@ -21,7 +21,7 @@ export class Weather {
   this.bolt=new T.LineSegments(geo,new T.LineBasicMaterial({color:0xe0ebff,transparent:true,depthWrite:false}));this.bolt.renderOrder=26;this.bolt.visible=false;this.root.add(this.bolt)
  }
  setSurface(mask,seaLevel){
-  this.flight.surfaceMask.value=mask
+  this.flight.surfaceMask.value=mask||getDummySurfaceMask()
   this.flight.seaLevel.value=seaLevel
   this.flight.coastalSurface.value=mask?1:0
  }
@@ -68,7 +68,7 @@ export class Weather {
   this.volume.setDepth(texture,width,height)
  }
 
- stats(){return {weather:this.kind,rain:this.precipitation.rain.geometry.instanceCount,snow:this.precipitation.snow.geometry.drawRange.count,events:this.wind.events.length,volume:this.volume.mesh.visible,depth:!!this.volume.material.uniforms.sceneDepth.value,flash:this.flash}}
+ stats(){return {weather:this.kind,rain:this.precipitation.rain.geometry.instanceCount,snow:this.precipitation.snow.geometry.instanceCount,events:this.wind.events.length,volume:this.volume.mesh.visible,depth:this.volume.hasRealDepth,flash:this.flash}}
  reset(){this.wind.reset();this.lastTick=-1;this.flash=0}
  dispose(){this.impacts.dispose();this.precipitation.dispose();this.volume.dispose();this.bolt.geometry.dispose();this.bolt.material.dispose();this.root.removeFromParent();this.root.clear()}
 }

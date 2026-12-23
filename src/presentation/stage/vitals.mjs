@@ -70,7 +70,7 @@ function isOverheadHullMesh(mesh) {
   const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material
   if (!mat || mat.colorWrite === false) return false
   if (mat.transparent) {
-    if (mat.isShaderMaterial || mat.blending === AdditiveBlending || mat.opacity < 0.25) return false
+    if (mat.isShaderMaterial || (mat.isNodeMaterial && mat.depthWrite === false) || mat.blending === AdditiveBlending || mat.opacity < 0.25) return false
   }
   return true
 }

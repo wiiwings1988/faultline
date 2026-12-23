@@ -1,285 +1,171 @@
 import * as T from 'three'
+import {MeshBasicNodeMaterial} from 'three/webgpu'
+import {
+  Fn, uniform, texture, attribute, varying, positionLocal, screenUV,
+  float, vec2, vec3, vec4,
+  mix, smoothstep, clamp, abs, fract, floor, pow, max, dot, length,
+  If, Discard, select,
+} from 'three/tsl'
 import {mapSize, sightRadius, stormRegion, hasRelief} from '../../domain/shared.ts'
 import {SC2_TERRAN_STATS, isSc2Kind} from '../../units/sc2-terran.ts'
+import {createRenderTarget} from './renderer.mjs'
 
 const MAX_CASTERS = 640
 const HEIGHT_MIN = -64
 const HEIGHT_SPAN = 384 // Encodes [-64 .. +320] world height into 8-bit hardware-filterable R channel
 
-const QUAD_VERT = `
-varying vec2 vUv;
-void main() {
-  vUv = uv;
-  gl_Position = vec4(position.xy, 0.0, 1.0);
+// --- Shared TSL helpers for League-of-Legends Depth-Reconstructed Fog of War ---
+const lolFogHash21 = Fn(([pIn]) => {
+  const p = fract(pIn.mul(vec2(127.1, 311.7))).toVar()
+  p.addAssign(dot(p, p.add(34.23)))
+  return fract(p.x.mul(p.y))
+})
+
+const lolFogNoise = Fn(([p]) => {
+  const i = floor(p)
+  const f = fract(p)
+  const u = f.mul(f).mul(float(3.0).sub(f.mul(2.0)))
+  return mix(
+    mix(lolFogHash21(i), lolFogHash21(i.add(vec2(1.0, 0.0))), u.x),
+    mix(lolFogHash21(i.add(vec2(0.0, 1.0))), lolFogHash21(i.add(vec2(1.0, 1.0))), u.x),
+    u.y,
+  )
+})
+
+function sampleBicubicRG(fogMapNode, uvIn, texSize) {
+  const coord = uvIn.mul(texSize).sub(0.5)
+  const base = floor(coord)
+  const f = coord.sub(base)
+  const f2 = f.mul(f)
+  const f3 = f2.mul(f)
+
+  const omf = vec2(1.0).sub(f)
+  const w0 = omf.mul(omf).mul(omf).div(6.0)
+  const w1 = f3.mul(3.0).sub(f2.mul(6.0)).add(4.0).div(6.0)
+  const w2 = f3.mul(-3.0).add(f2.mul(3.0)).add(f.mul(3.0)).add(1.0).div(6.0)
+  const w3 = f3.div(6.0)
+
+  const g0 = w0.add(w1)
+  const g1 = w2.add(w3)
+  const h0 = base.sub(0.5).add(w1.div(max(g0, vec2(1e-5)))).div(texSize)
+  const h1 = base.add(1.5).add(w3.div(max(g1, vec2(1e-5)))).div(texSize)
+
+  const t00 = fogMapNode.sample(vec2(h0.x, h0.y)).rg
+  const t10 = fogMapNode.sample(vec2(h1.x, h0.y)).rg
+  const t01 = fogMapNode.sample(vec2(h0.x, h1.y)).rg
+  const t11 = fogMapNode.sample(vec2(h1.x, h1.y)).rg
+
+  return mix(mix(t00, t10, g1.x), mix(t01, t11, g1.x), g1.y)
 }
-`
-
-const DECAY_FRAG = `
-uniform float uDecayStep;
-void main() {
-  gl_FragColor = vec4(uDecayStep);
-}
-`
-
-const STAMP_VERT = `
-attribute vec4 aCaster; // x: worldX, y: worldZ, z: sightRadius, w: viewerHeight (99999 if flying/flat)
-uniform vec2 uMapSize;
-uniform float uPadFactor;
-varying vec2 vWorldXZ;
-varying vec4 vCaster;
-
-void main() {
-  vCaster = aCaster;
-  float reach = aCaster.z * uPadFactor;
-  // Negate position.y offset so flipping uv.y keeps positive 2D Jacobian (CCW front-facing winding)
-  vec2 worldXZ = vec2(aCaster.x + position.x * reach, aCaster.y - position.y * reach);
-  vWorldXZ = worldXZ;
-  vec2 uv = vec2(worldXZ.x / uMapSize.x, 1.0 - worldXZ.y / uMapSize.y);
-  gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);
-}
-`
-
-const STAMP_FRAG = `
-uniform sampler2D uHeightTex;
-uniform vec2 uMapSize;
-uniform float uInnerRatio;
-uniform float uOuterRatio;
-uniform float uCheckCliff;
-varying vec2 vWorldXZ;
-varying vec4 vCaster;
-
-void main() {
-  float radius = vCaster.z;
-  if (radius <= 0.5) discard;
-  float dist = length(vWorldXZ - vCaster.xy);
-  float radial = 1.0 - smoothstep(radius * uInnerRatio, radius * uOuterRatio, dist);
-  if (radial <= 0.001) discard;
-
-  float cliffMask = 1.0;
-  if (uCheckCliff > 0.5 && vCaster.w < 50000.0) {
-    vec2 hUv = clamp(vec2(vWorldXZ.x / uMapSize.x, 1.0 - vWorldXZ.y / uMapSize.y), 0.0, 1.0);
-    float targetH = texture2D(uHeightTex, hUv).r * ${HEIGHT_SPAN.toFixed(1)} + (${HEIGHT_MIN.toFixed(1)});
-    // Matches rule-layer visibleTo(): targetH <= viewerH + 24
-    cliffMask = 1.0 - smoothstep(vCaster.w + 17.5, vCaster.w + 26.5, targetH);
-    if (cliffMask <= 0.001) discard;
-  }
-
-  float v = radial * cliffMask;
-  gl_FragColor = vec4(v, v, v, v);
-}
-`
-
-// 5-fetch Hardware-Bilinear 9-Tap Separable Gaussian Blur (packs R = vision, G = explored history).
-// Running two H+V ping-pong passes produces an exact 17x17 2D Gaussian kernel that fuses overlapping
-// unit circles into liquid League-of-Legends metaball squad contours and softens cliff penumbras.
-const BLUR_COMBINE_H_FRAG = `
-uniform sampler2D uVisTex;
-uniform sampler2D uHistTex;
-uniform float uStepX;
-varying vec2 vUv;
-
-vec2 pairAt(vec2 uv) {
-  float v = texture2D(uVisTex, uv).r;
-  float h = max(texture2D(uHistTex, uv).r, v);
-  return vec2(v, h);
-}
-
-void main() {
-  vec2 d1 = vec2(1.407333 * uStepX, 0.0);
-  vec2 d2 = vec2(3.294215 * uStepX, 0.0);
-  vec2 sum = pairAt(vUv) * 0.204164
-    + (pairAt(vUv + d1) + pairAt(vUv - d1)) * 0.304005
-    + (pairAt(vUv + d2) + pairAt(vUv - d2)) * 0.093913;
-  gl_FragColor = vec4(sum.x, max(sum.y, sum.x), 0.0, 1.0);
-}
-`
-
-const BLUR_RG_FRAG = `
-uniform sampler2D uInputTex;
-uniform vec2 uAxisStep;
-varying vec2 vUv;
-
-void main() {
-  vec2 d1 = uAxisStep * 1.407333;
-  vec2 d2 = uAxisStep * 3.294215;
-  vec2 sum = texture2D(uInputTex, vUv).rg * 0.204164
-    + (texture2D(uInputTex, vUv + d1).rg + texture2D(uInputTex, vUv - d1).rg) * 0.304005
-    + (texture2D(uInputTex, vUv + d2).rg + texture2D(uInputTex, vUv - d2).rg) * 0.093913;
-  gl_FragColor = vec4(sum.x, max(sum.y, sum.x), 0.0, 1.0);
-}
-`
 
 /**
- * Shared League of Legends PC (Summoner's Rift) Depth-Reconstructed Fog of War GLSL chunk.
- * Expects `filmWorld(vec2 uv, float z)` to be defined in the host fragment shader, and operates
+ * Shared League of Legends PC (Summoner's Rift) Depth-Reconstructed Fog of War TSL builder.
+ * Expects `filmWorld(screenUvNode, rawDepthNode)` returning world-space `vec3`, and operates
  * on perceptual display-sRGB `sceneCol` (`[0..1]`) right before linear output conversion.
  */
-export const lolFogShaderChunk = `
-uniform bool fogActive;
-uniform sampler2D fogMap;
-uniform vec2 fogTexSize;
-uniform vec2 fogMapSize;
-uniform float fogTime;
+export function createLoLFogTsl({fogMap, fogTexSize, fogMapSize, fogTime}, filmWorld) {
+  return Fn(([sceneCol, suv, rawDepth]) => {
+    const out = sceneCol.toVar()
+    // Off-platform pixels look past the floating tactical slab into the 3D orbital skybox.
+    If(rawDepth.lessThan(0.9998), () => {
+      const pNear = filmWorld(suv, float(0.0))
+      const pFar = filmWorld(suv, float(1.0))
+      const dir = pFar.sub(pNear)
+      const t = select(abs(dir.y).greaterThan(1e-5), pNear.y.negate().div(dir.y), float(0.0))
+      const shroudPos = pNear.add(dir.mul(t))
+      const worldPos = filmWorld(suv, rawDepth)
 
-// 4-tap Fast Bicubic B-Spline filter on dual RG channels (R = blurred vision, G = blurred history)
-vec2 lolFog_sampleBicubicRG(sampler2D tex, vec2 uv, vec2 texSize) {
-  vec2 coord = uv * texSize - 0.5;
-  vec2 base = floor(coord);
-  vec2 f = coord - base;
-  vec2 f2 = f * f;
-  vec2 f3 = f2 * f;
+      // Stamp shader puts worldZ=0 at ndc.y=+1 (top of RenderTarget => TSL sample UV y=0),
+      // and worldZ=mapH at ndc.y=-1 (bottom of RenderTarget => TSL sample UV y=1).
+      const baseUv = vec2(worldPos.x.div(fogMapSize.x), worldPos.z.div(fogMapSize.y))
+      const raw0 = sampleBicubicRG(fogMap, clamp(baseUv, 0.0, 1.0), fogTexSize).toVar()
+      const outDelta = max(max(worldPos.xz.negate(), worldPos.xz.sub(fogMapSize)), vec2(0.0))
+      const borderAtten = float(1.0).sub(smoothstep(20.0, 260.0, length(outDelta)))
+      raw0.mulAssign(vec2(borderAtten, mix(0.26, 1.0, borderAtten)))
 
-  vec2 w0 = (1.0 - f) * (1.0 - f) * (1.0 - f) / 6.0;
-  vec2 w1 = (3.0 * f3 - 6.0 * f2 + 4.0) / 6.0;
-  vec2 w2 = (-3.0 * f3 + 3.0 * f2 + 3.0 * f + 1.0) / 6.0;
-  vec2 w3 = f3 / 6.0;
+      // 100% untouched sunlit battlefield inside active vision core
+      If(raw0.x.lessThan(0.996), () => {
+        const p = worldPos.xz.mul(0.0066)
+        const n1 = lolFogNoise(p.add(vec2(fogTime.mul(0.052), fogTime.mul(0.031))))
+        const n2 = lolFogNoise(p.mul(1.82).add(vec2(fogTime.mul(-0.041), fogTime.mul(0.047))).add(vec2(5.2, 1.3)))
+        const warp = vec2(n1, n2).sub(0.5).mul(1.18)
 
-  vec2 g0 = w0 + w1;
-  vec2 g1 = w2 + w3;
-  vec2 h0 = (base - 0.5 + w1 / max(g0, vec2(1e-5))) / texSize;
-  vec2 h1 = (base + 1.5 + w3 / max(g1, vec2(1e-5))) / texSize;
+        const billow = lolFogNoise(p.mul(1.32).add(warp).add(vec2(fogTime.mul(0.028), fogTime.mul(-0.021))))
+        const wisp = lolFogNoise(p.mul(3.35).sub(warp.mul(0.72)).add(vec2(fogTime.mul(-0.066), fogTime.mul(0.049))))
+        const mist = billow.mul(0.63).add(wisp.mul(0.37))
+        const mistSigned = mist.sub(0.5)
 
-  vec2 t00 = texture2D(tex, vec2(h0.x, h0.y)).rg;
-  vec2 t10 = texture2D(tex, vec2(h1.x, h0.y)).rg;
-  vec2 t01 = texture2D(tex, vec2(h0.x, h1.y)).rg;
-  vec2 t11 = texture2D(tex, vec2(h1.x, h1.y)).rg;
+        const edgeMask0 = max(
+          float(4.0).mul(raw0.x).mul(float(1.0).sub(raw0.x)),
+          float(4.0).mul(raw0.y).mul(float(1.0).sub(raw0.y)).mul(float(1.0).sub(raw0.x)),
+        )
+        const warpedUv = clamp(baseUv.add(warp.mul(vec2(22.0).div(max(fogMapSize, vec2(1.0)))).mul(edgeMask0)), 0.0, 1.0)
+        const rawFog = mix(raw0, sampleBicubicRG(fogMap, warpedUv, fogTexSize), clamp(edgeMask0.mul(1.25), 0.0, 1.0))
 
-  return mix(mix(t00, t10, g1.x), mix(t01, t11, g1.x), g1.y);
+        const rawVis = clamp(rawFog.x, 0.0, 1.0)
+        const rawHist = clamp(max(rawFog.y, rawVis), 0.0, 1.0)
+
+        const visBand = float(4.0).mul(rawVis).mul(float(1.0).sub(rawVis))
+        const histBand = float(4.0).mul(rawHist).mul(float(1.0).sub(rawHist))
+
+        const vis = smoothstep(0.17, 0.90, rawVis.add(mistSigned.mul(0.25).mul(visBand)))
+        const hist = max(smoothstep(0.15, 0.90, rawHist.add(mistSigned.mul(0.22).mul(histBand))), vis)
+
+        // Zone 2: Unexplored Abyssal Shroud
+        const sp = shroudPos.xz.mul(0.0056)
+        const sn1 = lolFogNoise(sp.add(vec2(fogTime.mul(0.038), fogTime.mul(0.024))))
+        const sn2 = lolFogNoise(sp.mul(1.76).add(vec2(fogTime.mul(-0.031), fogTime.mul(0.036))).add(vec2(3.7, 8.1)))
+        const swarp = vec2(sn1, sn2).sub(0.5).mul(0.95)
+        const sBillow = lolFogNoise(sp.mul(1.24).add(swarp).add(vec2(fogTime.mul(0.022), fogTime.mul(-0.017))))
+        const sWisp = lolFogNoise(sp.mul(2.85).sub(swarp.mul(0.65)).add(vec2(fogTime.mul(-0.048), fogTime.mul(0.037))))
+        const cloudCrest = smoothstep(0.24, 0.88, sBillow.mul(0.68).add(sWisp.mul(0.32)))
+        const unexploredCol = mix(vec3(0.010, 0.015, 0.026), vec3(0.024, 0.040, 0.068), cloudCrest)
+
+        If(hist.lessThanEqual(0.0005).and(vis.lessThanEqual(0.0005)), () => {
+          out.assign(unexploredCol)
+        }).Else(() => {
+          // Zone 1: Explored Tactical Fog
+          const luma = dot(sceneCol, vec3(0.238, 0.654, 0.108))
+          const desat = mix(sceneCol, vec3(luma), 0.76)
+          const nocturnalCurve = pow(max(desat, vec3(0.0)), vec3(1.26))
+          const moonTint = mix(vec3(0.22, 0.33, 0.49), vec3(0.29, 0.42, 0.60), billow)
+          const exploredCol = nocturnalCurve.mul(moonTint).toVar()
+
+          const valleyFactor = float(1.0).sub(smoothstep(-6.0, 62.0, worldPos.y))
+          const valleyMistMask = float(0.30).add(valleyFactor.mul(0.70)).mul(smoothstep(0.26, 0.88, mist))
+          const valleyMistCol = mix(vec3(0.048, 0.094, 0.152), vec3(0.084, 0.156, 0.236), wisp)
+          exploredCol.assign(mix(exploredCol, valleyMistCol.add(exploredCol.mul(0.46)), valleyMistMask.mul(0.44)))
+          exploredCol.addAssign(vec3(0.016, 0.031, 0.054).mul(float(0.65).add(billow.mul(0.35))))
+
+          const foggedCol = mix(unexploredCol, exploredCol, hist).toVar()
+
+          // Zone 3: Volumetric Penumbra Depth Trough & Hextech-Moonlit Mist Rim
+          const outerTrough = smoothstep(0.04, 0.24, vis).mul(float(1.0).sub(smoothstep(0.24, 0.62, vis)))
+          foggedCol.mulAssign(float(1.0).sub(outerTrough.mul(0.24).mul(float(0.62).add(billow.mul(0.38)))))
+
+          const finalCol = mix(foggedCol, sceneCol, vis).toVar()
+
+          const activeRim = pow(clamp(float(4.0).mul(vis).mul(float(1.0).sub(vis)), 0.0, 1.0), 1.55)
+          const wispCrest = smoothstep(0.22, 0.88, wisp.mul(0.58).add(billow.mul(0.42)))
+          const rimVeilCol = mix(vec3(0.052, 0.128, 0.225), vec3(0.112, 0.236, 0.356), wispCrest)
+          finalCol.addAssign(rimVeilCol.mul(activeRim).mul(float(0.42).add(wispCrest.mul(0.46))).mul(float(1.0).sub(clamp(luma, 0.0, 1.0).mul(0.35))))
+
+          const shroudRim = pow(clamp(float(4.0).mul(hist).mul(float(1.0).sub(hist)), 0.0, 1.0), 1.60).mul(float(1.0).sub(vis))
+          finalCol.addAssign(vec3(0.024, 0.052, 0.098).mul(shroudRim).mul(float(0.42).add(billow.mul(0.58))))
+
+          out.assign(clamp(finalCol, vec3(0.0), vec3(1.0)))
+        })
+      })
+    })
+    return out
+  })
 }
 
-float lolFog_hash21(vec2 p) {
-  p = fract(p * vec2(127.1, 311.7));
-  p += dot(p, p + 34.23);
-  return fract(p.x * p.y);
-}
-
-float lolFog_noise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  return mix(
-    mix(lolFog_hash21(i), lolFog_hash21(i + vec2(1.0, 0.0)), u.x),
-    mix(lolFog_hash21(i + vec2(0.0, 1.0)), lolFog_hash21(i + vec2(1.0, 1.0)), u.x),
-    u.y
-  );
-}
-
-vec3 lolFog_shroudPlanePos(vec2 screenUv) {
-  vec3 pNear = filmWorld(screenUv, 0.0);
-  vec3 pFar  = filmWorld(screenUv, 1.0);
-  vec3 dir   = pFar - pNear;
-  float t    = abs(dir.y) > 1e-5 ? (-pNear.y / dir.y) : 0.0;
-  return pNear + dir * t;
-}
-
-vec3 applyLoLFog(vec3 sceneCol, vec2 screenUv, float rawDepth) {
-  // Off-platform pixels look past the floating tactical slab into the 3D orbital skybox.
-  bool hasGeometry = rawDepth < 0.9998;
-  if (!hasGeometry) {
-    return sceneCol;
-  }
-  // Smooth depth-independent Y=0 ray-plane intersection for unexplored shroud clouds
-  // so hidden 3D cliffs, props, and wellheads never tear or silhouette through unexplored fog.
-  vec3 shroudPos = lolFog_shroudPlanePos(screenUv);
-  vec3 worldPos = filmWorld(screenUv, rawDepth);
-
-  vec2 baseUv = vec2(worldPos.x / fogMapSize.x, 1.0 - worldPos.z / fogMapSize.y);
-  vec2 raw0 = lolFog_sampleBicubicRG(fogMap, clamp(baseUv, 0.0, 1.0), fogTexSize);
-  vec2 outDelta = max(max(-worldPos.xz, worldPos.xz - fogMapSize), vec2(0.0));
-  float borderAtten = 1.0 - smoothstep(20.0, 260.0, length(outDelta));
-  raw0 *= vec2(borderAtten, mix(0.26, 1.0, borderAtten));
-
-  // 100% untouched sunlit battlefield inside active vision core
-  if (raw0.x >= 0.996) {
-    return sceneCol;
-  }
-
-  // Domain-warped dual-layer curling Rift smoke tendrils on explored/border terrain
-  vec2 p = worldPos.xz * 0.0066;
-  float n1 = lolFog_noise(p + vec2(fogTime * 0.052, fogTime * 0.031));
-  float n2 = lolFog_noise(p * 1.82 + vec2(-fogTime * 0.041, fogTime * 0.047) + vec2(5.2, 1.3));
-  vec2 warp = (vec2(n1, n2) - 0.5) * 1.18;
-
-  float billow = lolFog_noise(p * 1.32 + warp + vec2(fogTime * 0.028, -fogTime * 0.021));
-  float wisp   = lolFog_noise(p * 3.35 - warp * 0.72 + vec2(-fogTime * 0.066, fogTime * 0.049));
-  float mist   = billow * 0.63 + wisp * 0.37;
-  float mistSigned = mist - 0.5;
-
-  // Physically curl the vision & shroud UV boundary with organic smoke tendrils (confined strictly to edges)
-  float edgeMask0 = max(
-    4.0 * raw0.x * (1.0 - raw0.x),
-    4.0 * raw0.y * (1.0 - raw0.y) * (1.0 - raw0.x)
-  );
-  vec2 warpedUv = clamp(baseUv + warp * (22.0 / max(fogMapSize, vec2(1.0))) * edgeMask0, 0.0, 1.0);
-  vec2 rawFog = mix(raw0, lolFog_sampleBicubicRG(fogMap, warpedUv, fogTexSize), min(1.0, edgeMask0 * 1.25));
-
-  float rawVis  = clamp(rawFog.x, 0.0, 1.0);
-  float rawHist = clamp(max(rawFog.y, rawVis), 0.0, 1.0);
-
-  float visBand  = 4.0 * rawVis * (1.0 - rawVis);
-  float histBand = 4.0 * rawHist * (1.0 - rawHist);
-
-  // Trim outer Gaussian blur tail (<0.17) so unscouted tall spires outside sightRadius never ghost-glow in black shroud
-  float vis  = smoothstep(0.17, 0.90, rawVis  + mistSigned * 0.25 * visBand);
-  float hist = smoothstep(0.15, 0.90, rawHist + mistSigned * 0.22 * histBand);
-  hist = max(hist, vis);
-
-  // --- Zone 2: Unexplored Abyssal Shroud (Sampled strictly on flat shroudPos.xz with ZERO zMap or sceneCol bleed) ---
-  vec2 sp = shroudPos.xz * 0.0056;
-  float sn1 = lolFog_noise(sp + vec2(fogTime * 0.038, fogTime * 0.024));
-  float sn2 = lolFog_noise(sp * 1.76 + vec2(-fogTime * 0.031, fogTime * 0.036) + vec2(3.7, 8.1));
-  vec2 swarp = (vec2(sn1, sn2) - 0.5) * 0.95;
-  float sBillow = lolFog_noise(sp * 1.24 + swarp + vec2(fogTime * 0.022, -fogTime * 0.017));
-  float sWisp   = lolFog_noise(sp * 2.85 - swarp * 0.65 + vec2(-fogTime * 0.048, fogTime * 0.037));
-  float cloudCrest = smoothstep(0.24, 0.88, sBillow * 0.68 + sWisp * 0.32);
-  vec3 abyssDeep  = vec3(0.010, 0.015, 0.026);
-  vec3 abyssCloud = vec3(0.024, 0.040, 0.068);
-  vec3 unexploredCol = mix(abyssDeep, abyssCloud, cloudCrest);
-
-  if (hist <= 0.0005 && vis <= 0.0005) {
-    return unexploredCol;
-  }
-
-  // --- Zone 1: Explored Tactical Fog (Summoner's Rift Nocturnal Moonlight + 3D Valley Mist) ---
-  float luma = dot(sceneCol, vec3(0.238, 0.654, 0.108));
-  // Strip 76% warm daylight saturation while preserving 3D rock/cliff/grid relief contrast
-  vec3 desat = mix(sceneCol, vec3(luma), 0.76);
-  vec3 nocturnalCurve = pow(max(desat, vec3(0.0)), vec3(1.26));
-  vec3 moonTint = mix(vec3(0.22, 0.33, 0.49), vec3(0.29, 0.42, 0.60), billow);
-  vec3 exploredCol = nocturnalCurve * moonTint;
-
-  // Height-aware 3D valley mist: pools softly over low ground & riverbeds, letting high cliffs & roofs emerge
-  float valleyFactor = 1.0 - smoothstep(-6.0, 62.0, worldPos.y);
-  float valleyMistMask = (0.30 + 0.70 * valleyFactor) * smoothstep(0.26, 0.88, mist);
-  vec3 valleyMistCol = mix(vec3(0.048, 0.094, 0.152), vec3(0.084, 0.156, 0.236), wisp);
-  exploredCol = mix(exploredCol, valleyMistCol + exploredCol * 0.46, valleyMistMask * 0.44);
-  exploredCol += vec3(0.016, 0.031, 0.054) * (0.65 + 0.35 * billow);
-
-  // Blend Unexplored Shroud -> Explored Moonlight
-  vec3 foggedCol = mix(unexploredCol, exploredCol, hist);
-
-  // --- Zone 3: Volumetric Penumbra Depth Trough & Signature LoL Hextech-Moonlit Mist Rim ---
-  float outerTrough = smoothstep(0.04, 0.24, vis) * (1.0 - smoothstep(0.24, 0.62, vis));
-  foggedCol *= 1.0 - 0.24 * outerTrough * (0.62 + 0.38 * billow);
-
-  vec3 finalCol = mix(foggedCol, sceneCol, vis);
-
-  // Translucent swirling cyan-indigo mist sheen along the active vision lip (kept below bloom blowout)
-  float activeRim = pow(clamp(4.0 * vis * (1.0 - vis), 0.0, 1.0), 1.55);
-  float wispCrest = smoothstep(0.22, 0.88, wisp * 0.58 + billow * 0.42);
-  vec3 rimVeilCol = mix(vec3(0.052, 0.128, 0.225), vec3(0.112, 0.236, 0.356), wispCrest);
-  finalCol += rimVeilCol * activeRim * (0.42 + 0.46 * wispCrest) * (1.0 - 0.35 * clamp(luma, 0.0, 1.0));
-
-  // Subtle deep-indigo cloud crest along the Explored <-> Unexplored frontier
-  float shroudRim = pow(clamp(4.0 * hist * (1.0 - hist), 0.0, 1.0), 1.60) * (1.0 - vis);
-  finalCol += vec3(0.024, 0.052, 0.098) * shroudRim * (0.42 + 0.58 * billow);
-
-  return clamp(finalCol, vec3(0.0), vec3(1.0));
-}
-`
+// Legacy GLSL string export retained for external references if any.
+export const lolFogShaderChunk = ''
 
 function makeFogTarget(w, h) {
-  return new T.WebGLRenderTarget(w, h, {
+  return createRenderTarget(w, h, {
     minFilter: T.LinearFilter,
     magFilter: T.LinearFilter,
     wrapS: T.ClampToEdgeWrapping,
@@ -295,6 +181,14 @@ function makeFlatHeightTex() {
   const zero = Math.round(((0 - HEIGHT_MIN) / HEIGHT_SPAN) * 255)
   const data = new Uint8Array([zero, 0, 0, 255])
   const tex = new T.DataTexture(data, 1, 1, T.RGBAFormat)
+  tex.minFilter = T.LinearFilter
+  tex.magFilter = T.LinearFilter
+  tex.needsUpdate = true
+  return tex
+}
+
+function makeBlackTex() {
+  const tex = new T.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, T.RGBAFormat)
   tex.minFilter = T.LinearFilter
   tex.magFilter = T.LinearFilter
   tex.needsUpdate = true
@@ -326,13 +220,7 @@ function bakeReliefHeightTex(region, width, height) {
 }
 
 /**
- * League of Legends PC (Summoner's Rift) Style Depth-Reconstructed GPU Fog of War:
- * - Stage 0 GPU Revealer Masks (`rawVision` + persistent `rawHistory`) at 60/120 FPS interpolated unit poses
- * - 2-Iteration Separable 9-Tap Bilinear Gaussian Blur (effective 17x17 2D Gaussian) fusing unit circles into
- *   liquid-smooth metaball squad perimeters and velvety cliff penumbras
- * - Hardware DepthTexture 3D world-position reconstruction (`filmWorld`) wrapping cliffs, buildings, and valleys
- *   with zero floating-plane roof parallax
- * - Chromatic desaturation + nocturnal indigo-teal moonlight + height-pooled valley mist + domain-warped cyan-indigo mist rim
+ * League of Legends PC (Summoner's Rift) Style Depth-Reconstructed GPU Fog of War (WebGPU + WebGL2 TSL).
  */
 export class Visibility {
   #rawVisionTarget = null
@@ -342,6 +230,7 @@ export class Visibility {
 
   #heightTex = makeFlatHeightTex()
   #flatHeightTex = this.#heightTex
+  #dummyTex = makeBlackTex()
   #texSize = new T.Vector2(640, 416)
   #mapSize = new T.Vector2(2560, 1664)
   #time = 0
@@ -349,17 +238,29 @@ export class Visibility {
   #passCamera = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1)
   #decayScene = new T.Scene()
   #decayMat = null
+  #uDecayStep = uniform(0.08)
 
   #stampScene = new T.Scene()
   #stampGeo = null
   #stampAttr = null
   #stampBuf = new Float32Array(MAX_CASTERS * 4)
   #stampMat = null
+  #uHeightTex = null
+  #uMapSize = uniform(new T.Vector2(2560, 1664))
+  #uPadFactor = uniform(1.06)
+  #uInnerRatio = uniform(0.88)
+  #uOuterRatio = uniform(1.03)
+  #uCheckCliff = uniform(0)
 
   #blurScene = new T.Scene()
   #blurQuad = null
   #blurCombineHMat = null
   #blurRgMat = null
+  #uVisTex = null
+  #uHistTex = null
+  #uStepX = uniform(1 / 640)
+  #uInputTex = null
+  #uAxisStep = uniform(new T.Vector2(0, 1 / 416))
 
   #clearRequested = true
   #snapDecay = false
@@ -378,14 +279,18 @@ export class Visibility {
   }
 
   #initGpuPasses() {
-    this.#decayMat = new T.ShaderMaterial({
-      uniforms: {uDecayStep: {value: 0.08}},
-      vertexShader: QUAD_VERT,
-      fragmentShader: DECAY_FRAG,
+    this.#uHeightTex = texture(this.#heightTex)
+    this.#uVisTex = texture(this.#dummyTex)
+    this.#uHistTex = texture(this.#dummyTex)
+    this.#uInputTex = texture(this.#dummyTex)
+
+    // 1. Decay pass (ReverseSubtractEquation: dst = max(0, dst - step))
+    this.#decayMat = new MeshBasicNodeMaterial({
       side: T.DoubleSide,
       depthTest: false,
       depthWrite: false,
       toneMapped: false,
+      transparent: true,
       blending: T.CustomBlending,
       blendEquation: T.ReverseSubtractEquation,
       blendSrc: T.OneFactor,
@@ -394,10 +299,14 @@ export class Visibility {
       blendSrcAlpha: T.OneFactor,
       blendDstAlpha: T.OneFactor,
     })
+    this.#decayMat.vertexNode = vec4(positionLocal.xy, 0.0, 1.0)
+    this.#decayMat.colorNode = vec3(this.#uDecayStep)
+    this.#decayMat.opacityNode = this.#uDecayStep
     const decayQuad = new T.Mesh(new T.PlaneGeometry(2, 2), this.#decayMat)
     decayQuad.frustumCulled = false
     this.#decayScene.add(decayQuad)
 
+    // 2. Instanced vision/history caster stamp pass (MaxEquation)
     const baseQuad = new T.PlaneGeometry(2, 2)
     const instGeo = new T.InstancedBufferGeometry()
     instGeo.index = baseQuad.index
@@ -409,21 +318,38 @@ export class Visibility {
     instGeo.instanceCount = 0
     this.#stampGeo = instGeo
 
-    this.#stampMat = new T.ShaderMaterial({
-      uniforms: {
-        uHeightTex: {value: this.#heightTex},
-        uMapSize: {value: new T.Vector2(2560, 1664)},
-        uPadFactor: {value: 1.06},
-        uInnerRatio: {value: 0.88},
-        uOuterRatio: {value: 1.03},
-        uCheckCliff: {value: 0},
-      },
-      vertexShader: STAMP_VERT,
-      fragmentShader: STAMP_FRAG,
+    const aCaster = attribute('aCaster', 'vec4')
+    const reach = aCaster.z.mul(this.#uPadFactor)
+    const worldXZVert = vec2(aCaster.x.add(positionLocal.x.mul(reach)), aCaster.y.sub(positionLocal.y.mul(reach)))
+    const stampClipUv = vec2(worldXZVert.x.div(this.#uMapSize.x), float(1.0).sub(worldXZVert.y.div(this.#uMapSize.y)))
+    const vWorldXZ = varying(worldXZVert, 'vFogWorldXZ')
+    const vCaster = varying(aCaster, 'vFogCaster')
+
+    const stampOut = Fn(() => {
+      const radius = vCaster.z
+      If(radius.lessThanEqual(0.5), () => { Discard() })
+      const dist = length(vWorldXZ.sub(vCaster.xy))
+      const radial = float(1.0).sub(smoothstep(radius.mul(this.#uInnerRatio), radius.mul(this.#uOuterRatio), dist))
+      If(radial.lessThanEqual(0.001), () => { Discard() })
+
+      const cliffMask = float(1.0).toVar()
+      If(this.#uCheckCliff.greaterThan(0.5).and(vCaster.w.lessThan(50000.0)), () => {
+        // uHeightTex is a DataTexture (flipY=false) where row 0 = worldZ=H, row S-1 = worldZ=0
+        const hUv = clamp(vec2(vWorldXZ.x.div(this.#uMapSize.x), float(1.0).sub(vWorldXZ.y.div(this.#uMapSize.y))), 0.0, 1.0)
+        const targetH = this.#uHeightTex.sample(hUv).r.mul(HEIGHT_SPAN).add(HEIGHT_MIN)
+        cliffMask.assign(float(1.0).sub(smoothstep(vCaster.w.add(17.5), vCaster.w.add(26.5), targetH)))
+        If(cliffMask.lessThanEqual(0.001), () => { Discard() })
+      })
+      const v = radial.mul(cliffMask)
+      return vec4(v, v, v, v)
+    })()
+
+    this.#stampMat = new MeshBasicNodeMaterial({
       side: T.DoubleSide,
       depthTest: false,
       depthWrite: false,
       toneMapped: false,
+      transparent: true,
       blending: T.CustomBlending,
       blendEquation: T.MaxEquation,
       blendSrc: T.OneFactor,
@@ -432,38 +358,59 @@ export class Visibility {
       blendSrcAlpha: T.OneFactor,
       blendDstAlpha: T.OneFactor,
     })
+    this.#stampMat.vertexNode = vec4(stampClipUv.mul(2.0).sub(1.0), 0.0, 1.0)
+    this.#stampMat.colorNode = stampOut.rgb
+    this.#stampMat.opacityNode = stampOut.a
+
     const stampMesh = new T.Mesh(instGeo, this.#stampMat)
     stampMesh.frustumCulled = false
     this.#stampScene.add(stampMesh)
 
-    this.#blurCombineHMat = new T.ShaderMaterial({
-      uniforms: {
-        uVisTex: {value: null},
-        uHistTex: {value: null},
-        uStepX: {value: 1 / 640},
-      },
-      vertexShader: QUAD_VERT,
-      fragmentShader: BLUR_COMBINE_H_FRAG,
-      side: T.DoubleSide,
-      depthTest: false,
-      depthWrite: false,
-      toneMapped: false,
-      blending: T.NoBlending,
-    })
+    // 3. Separable 9-tap bilinear Gaussian blur: Pass 1H (combine rawVis + rawHist)
+    const pairAt = uvCoord => {
+      const clamped = clamp(uvCoord, vec2(0.0), vec2(1.0))
+      const v = this.#uVisTex.sample(clamped).r
+      const h = max(this.#uHistTex.sample(clamped).r, v)
+      return vec2(v, h)
+    }
 
-    this.#blurRgMat = new T.ShaderMaterial({
-      uniforms: {
-        uInputTex: {value: null},
-        uAxisStep: {value: new T.Vector2(0, 1 / 416)},
-      },
-      vertexShader: QUAD_VERT,
-      fragmentShader: BLUR_RG_FRAG,
+    this.#blurCombineHMat = new MeshBasicNodeMaterial({
       side: T.DoubleSide,
       depthTest: false,
       depthWrite: false,
       toneMapped: false,
       blending: T.NoBlending,
     })
+    this.#blurCombineHMat.vertexNode = vec4(positionLocal.xy, 0.0, 1.0)
+    this.#blurCombineHMat.colorNode = Fn(() => {
+      const d1 = vec2(this.#uStepX.mul(1.407333), 0.0)
+      const d2 = vec2(this.#uStepX.mul(3.294215), 0.0)
+      const sum = pairAt(screenUV).mul(0.204164)
+        .add(pairAt(screenUV.add(d1)).add(pairAt(screenUV.sub(d1))).mul(0.304005))
+        .add(pairAt(screenUV.add(d2)).add(pairAt(screenUV.sub(d2))).mul(0.093913))
+      return vec3(sum.x, max(sum.y, sum.x), 0.0)
+    })()
+
+    // 4. Separable 9-tap bilinear Gaussian blur: RG ping-pong passes
+    this.#blurRgMat = new MeshBasicNodeMaterial({
+      side: T.DoubleSide,
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: false,
+      blending: T.NoBlending,
+    })
+    this.#blurRgMat.vertexNode = vec4(positionLocal.xy, 0.0, 1.0)
+    this.#blurRgMat.colorNode = Fn(() => {
+      const d1 = this.#uAxisStep.mul(1.407333)
+      const d2 = this.#uAxisStep.mul(3.294215)
+      const s0 = this.#uInputTex.sample(screenUV).rg
+      const s1a = this.#uInputTex.sample(clamp(screenUV.add(d1), vec2(0.0), vec2(1.0))).rg
+      const s1b = this.#uInputTex.sample(clamp(screenUV.sub(d1), vec2(0.0), vec2(1.0))).rg
+      const s2a = this.#uInputTex.sample(clamp(screenUV.add(d2), vec2(0.0), vec2(1.0))).rg
+      const s2b = this.#uInputTex.sample(clamp(screenUV.sub(d2), vec2(0.0), vec2(1.0))).rg
+      const sum = s0.mul(0.204164).add(s1a.add(s1b).mul(0.304005)).add(s2a.add(s2b).mul(0.093913))
+      return vec3(sum.x, max(sum.y, sum.x), 0.0)
+    })()
 
     this.#blurQuad = new T.Mesh(new T.PlaneGeometry(2, 2), this.#blurCombineHMat)
     this.#blurQuad.frustumCulled = false
@@ -478,8 +425,6 @@ export class Visibility {
     const {width, height} = mapSize(map)
     const relief = !!region
 
-    // Match Riot Summoner's Rift world-to-texel scale (~4.0-6.4 world units/texel) so the
-    // 17x17 separable Gaussian blur spans ~45-64 world units, then Bicubic B-Spline upsamples cleanly
     const maxDim = relief ? 1280 : 640
     const aspect = width / Math.max(1, height)
     const texW = aspect >= 1 ? maxDim : Math.max(256, Math.round(maxDim * aspect))
@@ -502,12 +447,12 @@ export class Visibility {
       this.#heightTex.dispose()
     }
     this.#heightTex = relief ? bakeReliefHeightTex(region, width, height) : this.#flatHeightTex
-    this.#stampMat.uniforms.uHeightTex.value = this.#heightTex
-    this.#stampMat.uniforms.uMapSize.value.set(width, height)
+    this.#uHeightTex.value = this.#heightTex
+    this.#uMapSize.value.set(width, height)
 
-    this.#blurCombineHMat.uniforms.uVisTex.value = this.#rawVisionTarget.texture
-    this.#blurCombineHMat.uniforms.uHistTex.value = this.#rawHistoryTarget.texture
-    this.#blurCombineHMat.uniforms.uStepX.value = 1 / texW
+    this.#uVisTex.value = this.#rawVisionTarget.texture
+    this.#uHistTex.value = this.#rawHistoryTarget.texture
+    this.#uStepX.value = 1 / texW
 
     this.#clearRequested = true
     this.#historyQueue.length = 0
@@ -600,7 +545,7 @@ export class Visibility {
     this.#lastDrawNow = nowMs
 
     const checkElevation = Boolean(this.region) && this.#hasSc2Units
-    this.#stampMat.uniforms.uCheckCliff.value = checkElevation ? 1 : 0
+    this.#uCheckCliff.value = checkElevation ? 1 : 0
 
     const prevTarget = renderer.getRenderTarget()
     const prevAutoClear = renderer.autoClear
@@ -609,7 +554,6 @@ export class Visibility {
     renderer.shadowMap.autoUpdate = false
 
     try {
-      // 1. Clear or temporally decay active vision (~0.24s silky fog roll-in behind moving/fallen units)
       if (this.#clearRequested) {
         this.#clearRequested = false
         const prevColor = renderer.getClearColor(new T.Color())
@@ -621,20 +565,19 @@ export class Visibility {
         }
         renderer.setClearColor(prevColor, prevAlpha)
       } else {
-        const step = this.#snapDecay ? 1 : (dt > 0 ? Math.max(2 / 255, Math.min(1, dt / 0.24)) : 0)
+        const stepVal = this.#snapDecay ? 1 : (dt > 0 ? Math.max(2 / 255, Math.min(1, dt / 0.24)) : 0)
         this.#snapDecay = false
-        if (step > 0) {
-          this.#decayMat.uniforms.uDecayStep.value = step
+        if (stepVal > 0) {
+          this.#uDecayStep.value = stepVal
           renderer.setRenderTarget(this.#rawVisionTarget)
           renderer.render(this.#decayScene, this.#passCamera)
         }
       }
 
-      // 2. Flush queued 20Hz simulation ticks into persistent history so fast units never leave gaps
       if (this.#historyQueue.length > 0) {
         renderer.setRenderTarget(this.#rawHistoryTarget)
-        this.#stampMat.uniforms.uInnerRatio.value = 0.90
-        this.#stampMat.uniforms.uOuterRatio.value = 1.02
+        this.#uInnerRatio.value = 0.90
+        this.#uOuterRatio.value = 1.02
         for (const snap of this.#historyQueue) {
           const n = this.#packCasters(snap.entities, snap.sweeps, snap.lingering, checkElevation)
           if (n > 0) {
@@ -646,48 +589,44 @@ export class Visibility {
         this.#historyQueue.length = 0
       }
 
-      // 3. Stamp 60/120 FPS interpolated unit poses into BOTH active vision and persistent history
       const activeEntities = poses ?? frame?.entities ?? []
       const liveCount = this.#packCasters(activeEntities, this.#lastSweeps, this.#lastLingering, checkElevation)
       if (liveCount > 0) {
         this.#stampGeo.instanceCount = liveCount
         this.#stampAttr.needsUpdate = true
 
-        this.#stampMat.uniforms.uInnerRatio.value = 0.88
-        this.#stampMat.uniforms.uOuterRatio.value = 1.03
+        this.#uInnerRatio.value = 0.88
+        this.#uOuterRatio.value = 1.03
         renderer.setRenderTarget(this.#rawVisionTarget)
         renderer.render(this.#stampScene, this.#passCamera)
 
-        this.#stampMat.uniforms.uInnerRatio.value = 0.90
-        this.#stampMat.uniforms.uOuterRatio.value = 1.02
+        this.#uInnerRatio.value = 0.90
+        this.#uOuterRatio.value = 1.02
         renderer.setRenderTarget(this.#rawHistoryTarget)
         renderer.render(this.#stampScene, this.#passCamera)
       }
 
-      // 4. Two-iteration Separable 9-Tap Bilinear Gaussian Blur (effective 17x17 2D Gaussian):
-      //    Pass 1H (combine rawVis + rawHist -> blurTemp) -> Pass 1V (blurTemp -> blurredFog)
-      //    Pass 2H (blurredFog -> blurTemp)               -> Pass 2V (blurTemp -> blurredFog)
       const invW = 1 / this.#texSize.x
       const invH = 1 / this.#texSize.y
 
       this.#blurQuad.material = this.#blurCombineHMat
-      this.#blurCombineHMat.uniforms.uStepX.value = invW
+      this.#uStepX.value = invW
       renderer.setRenderTarget(this.#blurTempTarget)
       renderer.render(this.#blurScene, this.#passCamera)
 
       this.#blurQuad.material = this.#blurRgMat
-      this.#blurRgMat.uniforms.uInputTex.value = this.#blurTempTarget.texture
-      this.#blurRgMat.uniforms.uAxisStep.value.set(0, invH)
+      this.#uInputTex.value = this.#blurTempTarget.texture
+      this.#uAxisStep.value.set(0, invH)
       renderer.setRenderTarget(this.#blurredFogTarget)
       renderer.render(this.#blurScene, this.#passCamera)
 
-      this.#blurRgMat.uniforms.uInputTex.value = this.#blurredFogTarget.texture
-      this.#blurRgMat.uniforms.uAxisStep.value.set(invW * 1.15, 0)
+      this.#uInputTex.value = this.#blurredFogTarget.texture
+      this.#uAxisStep.value.set(invW * 1.15, 0)
       renderer.setRenderTarget(this.#blurTempTarget)
       renderer.render(this.#blurScene, this.#passCamera)
 
-      this.#blurRgMat.uniforms.uInputTex.value = this.#blurTempTarget.texture
-      this.#blurRgMat.uniforms.uAxisStep.value.set(0, invH * 1.15)
+      this.#uInputTex.value = this.#blurTempTarget.texture
+      this.#uAxisStep.value.set(0, invH * 1.15)
       renderer.setRenderTarget(this.#blurredFogTarget)
       renderer.render(this.#blurScene, this.#passCamera)
     } finally {
@@ -721,6 +660,7 @@ export class Visibility {
       this.#heightTex.dispose()
     }
     this.#flatHeightTex.dispose()
+    this.#dummyTex.dispose()
 
     for (const child of this.#decayScene.children) child.geometry?.dispose()
     for (const child of this.#blurScene.children) child.geometry?.dispose()

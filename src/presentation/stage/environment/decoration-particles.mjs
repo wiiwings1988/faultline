@@ -1,4 +1,10 @@
 import * as T from 'three'
+import {MeshBasicNodeMaterial} from 'three/webgpu'
+import {
+  Fn, attribute, varying, positionGeometry, modelViewMatrix, modelWorldMatrix, cameraProjectionMatrix,
+  float, vec2, vec3, vec4,
+  smoothstep, sin, cos, length, If, Discard,
+} from 'three/tsl'
 
 // One camera-facing batch per active layer. Centres are in the same space as
 // the terrain (or the isolated model on the GM turntable), with real depth.
@@ -8,47 +14,51 @@ const palette={
   vent:new T.Color(0xb4cbd1),mist:new T.Color(0xabdbbf),
   spore:new T.Color(0xd6ff91),pollen:new T.Color(0xffdb7c),ember:new T.Color(0xff934a)
 }
-const vertexShader=`
-  attribute vec3 origin,tint;
-  attribute vec4 shape;
-  varying vec2 disc,quad;
-  varying vec4 ink;
-  varying float vapor;
-  void main(){
-    vec4 p=modelViewMatrix*vec4(origin,1.);
-    p.xy+=position.xy*shape.x*length(modelMatrix[0].xyz);
-    float s=sin(shape.z),c=cos(shape.z);
-    quad=position.xy;
-    disc=mat2(c,s,-s,c)*quad;
-    ink=vec4(tint,shape.y);
-    vapor=shape.w;
-    gl_Position=projectionMatrix*p;
-  }`
-const fragmentShader=`
-  varying vec2 disc,quad;
-  varying vec4 ink;
-  varying float vapor;
-  void main(){
-    vec2 d=disc;
-    // Clip in the unrotated local frame, independent of the curl pattern.
-    float r=length(quad);
-    if(r>=1.)discard;
-    float alpha;
-    vec3 light=ink.rgb;
-    if(vapor>.5){
-      vec2 curl=sin(7.*d.yx+sin(d*5.));
-      float density=length(d+.105*curl);
-      alpha=(1.-smoothstep(.06,1.,density))*(1.-smoothstep(.74,1.,r));
-      light*=.89+.11*curl.x;
-    }else{
-      float core=1.-smoothstep(.16,.55,length(d*vec2(1.25,.94)));
-      alpha=.29*(1.-smoothstep(0.,1.,r))+.71*core;
-      light*=1.+core*.63;
-    }
-    gl_FragColor=vec4(light,alpha*ink.a);
-    #include <tonemapping_fragment>
-    #include <colorspace_fragment>
-  }`
+
+function buildDecorationParticleMaterial() {
+  const aOrigin = attribute('origin', 'vec3')
+  const aTint = attribute('tint', 'vec3')
+  const aShape = attribute('shape', 'vec4')
+
+  const s = sin(aShape.z), c = cos(aShape.z)
+  const quadVert = positionGeometry.xy
+  const discVert = vec2(c.mul(quadVert.x).sub(s.mul(quadVert.y)), s.mul(quadVert.x).add(c.mul(quadVert.y)))
+  const vQuad = varying(quadVert, 'vDecoQuad')
+  const vDisc = varying(discVert, 'vDecoDisc')
+  const vInk = varying(vec4(aTint, aShape.y), 'vDecoInk')
+  const vVapor = varying(aShape.w, 'vDecoVapor')
+
+  const mat = new MeshBasicNodeMaterial({
+    transparent: true,
+    depthTest: true,
+    depthWrite: false,
+  })
+  mat.vertexNode = Fn(() => {
+    const p = modelViewMatrix.mul(vec4(aOrigin, 1.0))
+    const worldScale = length(modelWorldMatrix.mul(vec4(1.0, 0.0, 0.0, 0.0)).xyz)
+    return cameraProjectionMatrix.mul(vec4(p.xy.add(quadVert.mul(aShape.x).mul(worldScale)), p.z, p.w))
+  })()
+  const out = Fn(() => {
+    const r = length(vQuad)
+    If(r.greaterThanEqual(1.0), () => { Discard() })
+    const alpha = float(0.0).toVar()
+    const light = vInk.rgb.toVar()
+    If(vVapor.greaterThan(0.5), () => {
+      const curl = sin(vec2(vDisc.y, vDisc.x).mul(7.0).add(sin(vDisc.mul(5.0))))
+      const density = length(vDisc.add(curl.mul(0.105)))
+      alpha.assign(float(1.0).sub(smoothstep(0.06, 1.0, density)).mul(float(1.0).sub(smoothstep(0.74, 1.0, r))))
+      light.mulAssign(float(0.89).add(curl.x.mul(0.11)))
+    }).Else(() => {
+      const core = float(1.0).sub(smoothstep(0.16, 0.55, length(vDisc.mul(vec2(1.25, 0.94)))))
+      alpha.assign(float(1.0).sub(smoothstep(0.0, 1.0, r)).mul(0.29).add(core.mul(0.71)))
+      light.mulAssign(float(1.0).add(core.mul(0.63)))
+    })
+    return vec4(light, alpha.mul(vInk.a))
+  })()
+  mat.colorNode = out.rgb
+  mat.opacityNode = out.a
+  return mat
+}
 
 export class DecorationParticles {
   constructor(root){
@@ -58,9 +68,7 @@ export class DecorationParticles {
     for(const [name,n] of [['origin',3],['shape',4],['tint',3]]){
       g.setAttribute(name,new T.InstancedBufferAttribute(new Float32Array(limit*n),n).setUsage(T.DynamicDrawUsage))
     }
-    this.mesh=new T.Mesh(g,new T.ShaderMaterial({
-      vertexShader,fragmentShader,transparent:true,depthTest:true,depthWrite:false,
-    }))
+    this.mesh=new T.Mesh(g,buildDecorationParticleMaterial())
     this.mesh.name='environment.decorations.air'
     this.mesh.frustumCulled=false
     this.mesh.visible=false
