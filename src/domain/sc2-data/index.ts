@@ -242,9 +242,8 @@ export class Sc2DataRuntime {
     this.physics.stepCrowdSeparation()
   }
 
-  armorOf(e: Actor): number | undefined {
-    if (!e.sc2Data) return undefined
-    return effectiveTargetArmor(e, this.world, this.teamCatalogs)
+  armorOf(e: Actor, phase: 'damage' | 'snapshot' = 'snapshot'): number {
+    return effectiveTargetArmor(e, this.world, this.teamCatalogs, phase)
   }
 
   describePresentation(e: Actor): Sc2ActorSnapshotHints | undefined {
@@ -277,7 +276,7 @@ export class Sc2DataRuntime {
     const stimmed = state.hasBehavior('Stimpack') || state.hasBehavior('StimpackMarauder') || e.stimTicks > 0
     const shielded = cat ? cat.actorCoverCleared(state.unitId) : false
     const wireframeKey = cat ? cat.actorWireframe(state.unitId) : actorSpec?.wireframe
-    const armor = effectiveTargetArmor(e, this.world, this.teamCatalogs)
+    const armor = this.armorOf(e)
 
     return {
       firing,

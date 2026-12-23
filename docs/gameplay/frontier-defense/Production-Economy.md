@@ -1,5 +1,7 @@
 # Frontier Defense｜生产经营与宜居殖民地网络 v0.4
 
+详细设施规格、纸面配方和 A0 实际起步数据统一见[设施、资源与生产配方目录 v0.5](Facility-Production-Catalog.md)。与城防及小队的共同玩法见[首个完整可玩体验](Integrated-First-Playable.md)。
+
 2026-12-21 · 制作人确认食品退出核心生产经营管线，沿宜居住区、人口增长、公共服务与殖民接驳深化民生。继续保留 Stronghold 式经营防守、低操作的小队 RPG、v0.3 的异质资源、跨产业生产以及能源与天气联动方向。参考 [纪元人口与民生机制对标](Anno-Population-Benchmark.md)，完整网络的具体设施、阶次、人口与服务规则、配方和数值仍待设计评议与分阶段原型验证。
 
 [完整经营关系图 v0.4](diagrams/frontier-defense-economy-v0.4.svg) · [历版图形对比](Economy-Visual-Comparison.md) · [v0.3](Production-Economy-v0.3.md) · [v0.2](Production-Economy-v0.2.md) · [v0.1](Production-Economy-v0.1.md)。基础经营已按照优先使用功能占位验证的方向进入 [A0 原型](A0-Prototype-Delivery.md)，完整 v0.4 网络仍是后续设计候选。

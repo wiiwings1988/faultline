@@ -1,17 +1,14 @@
 import * as T from 'three'
 import {LobbyHangarDeck} from '../lobby-hangar-deck.mjs'
 import {createUnit,factions} from './units.mjs'
-import {createEntrance} from './entrance.mjs'
 import {createPad} from './pad.mjs'
 import {createBases} from './bases.mjs'
-import {createFlights} from './flight.mjs'
 import {furnish} from './interior.mjs'
 
 const {sin,cos,PI}=Math
-const {smoothstep:step}=T.MathUtils
 const palettes={
   terran:{hemisphere:0xa5bdcf,floor:0x645245,back:0xffb570,rim:0x84caff,key:0xc3deff,mist:0x172025,glint:0xff9b4a},
-  zerg:{hemisphere:0xd196dc,floor:0x94334b,back:0xff712a,rim:0xffb855,key:0xf4ccef,mist:0x311633,glint:0xff7723},
+  zerg:{hemisphere:0xb0a1d4,floor:0x882433,back:0xff7439,rim:0xb6cbff,key:0xffdec5,mist:0x280e23,glint:0xff5425},
   protoss:{hemisphere:0xb8dbff,floor:0x5d6f92,back:0x88dcff,rim:0xffca62,key:0xffebcd,mist:0x192b4e,glint:0x5cdbff}
 }
 
@@ -32,8 +29,7 @@ function lights(scene){
   rear.shadow.camera.updateProjectionMatrix()
   rear.shadow.bias=-.00026;rear.shadow.normalBias=.024
   const rim=beam(24,32,-22,2.16),key=beam(16,32,48,1.56)
-  // The forward work light shares the room's clock, including during
-  // prewarm. Hide it in the other rooms to keep their light/shadow variants.
+  // The work light also supplies a moving highlight on the hive's wet folds.
   const lamp=beam(-22,37,24,1.12)
   lamp.color.setHex(0xffebd5)
   lamp.target.position.y=13
@@ -47,31 +43,35 @@ function lights(scene){
   const ignition=new T.PointLight(0xffffff,90,40,1.54)
   bounce.position.set(-12,10,6)
   scene.add(bounce,ignition)
-  return (race,p,t,order)=>{
+  return (race,t,order)=>{
     const pal=palettes[race]
     const bay=race==='terran'
-    lamp.visible=bay
-    if(bay)lamp.position.x=-22+sin(.55*t)*3
-    sky.intensity=bay?.63:1.19
-    rear.intensity=bay?3.65:3.02
-    rim.intensity=bay?3.1:2.16
-    key.intensity=bay?.69:1.56
-    if(bay){
-      key.position.set(26,20,43)
-      rim.position.set(25,18,-24)
+    const hive=race==='zerg'
+    lamp.visible=bay||hive
+    lamp.color.setHex(hive?0xe7edff:0xffebd5)
+    lamp.intensity=hive?1.73:1.12
+    sky.intensity=bay?.63:hive?.54:1.04
+    rear.intensity=bay?3.65:hive?3.8:3.02
+    rim.intensity=bay?3.1:hive?2.47:2.16
+    key.intensity=bay?.69:hive?1.23:1.56
+    if(hive){
+      lamp.position.set(-28+sin(.46*t)*4,32,16)
+      key.position.set(27,28,28)
+      rim.position.set(27,22,-16)
     }else{
-      key.position.set(16,32,48)
-      rim.position.set(24,32,-22)
+      lamp.position.set(-22+sin(.55*t)*3,37,24)
+      key.position.set(bay?26:16,bay?20:32,bay?43:48)
+      rim.position.set(bay?25:24,bay?18:32,bay?-24:-22)
     }
     scene.fog.density=bay?.0038:.0024
     sky.color.setHex(pal.hemisphere);sky.groundColor.setHex(pal.floor)
     rear.color.setHex(pal.back);rim.color.setHex(pal.rim);key.color.setHex(pal.key)
     scene.fog.color.setHex(pal.mist)
     bounce.color.setHex(pal.glint)
-    bounce.intensity=107+23*sin(t*2.1)+2.8*cos(t*12)
-    ignition.position.set(3,1+p*18,7)
+    bounce.intensity=hive?62+12*sin(t*1.8):107+23*sin(t*2.1)+2.8*cos(t*12)
+    ignition.position.set(3,19,7)
     ignition.color.setHex(pal.glint)
-    ignition.intensity=24+310*sin(p*PI)**2+125*order
+    ignition.intensity=24+125*order
   }
 }
 
@@ -127,9 +127,8 @@ function bay(scene,library,race,art,resources,optics){
     deck.ensureBuilt(4,resources.textureKits)
     root.add(deck.stationaryRoot,deck.rotaryRoot)
     const pad=createPad(root,0,deck.turntableMat)
-    const fly=createFlights(root,library.ship,resources.mixers)
-    hangar=(t,p,camera)=>{
-      deck.update(t,camera.position);fly(t);pad.update(race,p,t)
+    hangar=(t,camera)=>{
+      deck.update(t,camera.position);pad.update(race,1,t)
     }
   }
   const unit=createUnit(library,race,optics.computeLiveSkinnedBounds,resources.mixers)
@@ -140,37 +139,14 @@ function bay(scene,library,race,art,resources,optics){
   const ao=contact()
   root.add(ao)
   ao.scale.set(race==='zerg'?20:17,race==='zerg'?16:13,1)
-  const hands=[]
-  if(race==='protoss'){
-    for(const label of ['Bone_Hand_L','Bone_Hand_R']){
-      const bone=unit.group.getObjectByName(label)
-      if(!bone)continue
-      const light=new T.PointLight(0x40e5ff,7,5,1.8)
-      const star=new T.Sprite(new T.SpriteMaterial({color:0x67efff,transparent:true,opacity:.65,blending:T.AdditiveBlending,depthWrite:false}))
-      const plate=document.createElement('canvas')
-      plate.width=plate.height=64
-      const ctx=plate.getContext('2d'),mask=ctx.createRadialGradient(32,32,0,32,32,32)
-      for(const [u,c] of [[0,'#fff'],[.12,'#fffffff0'],[.33,'#ffffff55'],[1,'#ffffff00']])mask.addColorStop(u,c)
-      ctx.fillStyle=mask;ctx.fillRect(0,0,64,64)
-      star.material.map=new T.CanvasTexture(plate)
-      root.add(light,star)
-      hands.push({bone,light,star})
-    }
-  }
+  ao.material.opacity=.76
   root.visible=false
-  return {root,update(t,p,attention,order,turn,camera){
-    room(t,p,order)
-    hangar?.(t,p,camera)
-    base.update(t,p)
-    unit.update(t,p,attention,order,turn,.88)
-    ao.material.opacity=step(p,.19,.78)*(race==='protoss'?.4:.76)
-    hands.forEach(({bone,light,star},i)=>{
-      const glow=step(p,.58,.81)*(.72+.21*sin(t*2.4+i)+order)
-      bone.getWorldPosition(light.position)
-      star.position.copy(light.position)
-      star.scale.setScalar(3.9*glow)
-      light.intensity=7.3*glow
-    })
+  return {root,update(t,attention,order,turn,camera){
+    // The fixtures stay in their deployed position, with ambient movement.
+    room(t,1,order)
+    hangar?.(t,camera)
+    base.update(t,1)
+    unit.update(t,attention,order,turn)
   }}
 }
 
@@ -178,25 +154,23 @@ export function createRooms(scene,library,art,resources,optics){
   const spaces={}
   scene.fog=new T.FogExp2(0x24262b,.0024)
   scene.environment=optics.environment
-  scene.background=art.exterior
+  scene.background=new T.Color(0x090a0c)
   for(const race of Object.keys(factions)) {
     spaces[race]=bay(scene,library,race,art[race],resources,optics)
   }
-  const fxRoot=new T.Group()
-  fxRoot.position.y=.88
-  scene.add(fxRoot)
-  const entrance=createEntrance(fxRoot,0)
   const lamp=lights(scene),motes=dust(scene,optics.makeSparkTexture,resources.owned)
   let active
-  return (race,t,p,attention,order,turn,camera)=>{
-    if(active!==race){
+  return (race,t,attention,order,turn,camera)=>{
+    const changed=active!==race
+    if(changed){
       if(active)spaces[active].root.visible=false
       active=race
+      scene.environment=race==='zerg'?library.finish.hive:optics.environment
       spaces[active].root.visible=true
     }
-    spaces[race].update(t,p,attention,order,turn,camera)
-    entrance.update(race,p,t,factions[race].height)
-    lamp(race,p,t,order)
+    spaces[race].update(t,attention,order,turn,camera)
+    lamp(race,t,order)
     motes(race,t)
+    return changed
   }
 }

@@ -38,7 +38,7 @@ export class RoomDissolve {
       this.clear()
       return
     }
-    const phase = age/.39
+    const phase = age/.18
     if (phase>=1) return
     this.uniforms.opacity.value = 1-T.MathUtils.smoothstep(phase,0,1)
     const clear = renderer.autoClear

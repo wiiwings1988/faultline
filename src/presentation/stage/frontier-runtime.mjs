@@ -3,598 +3,1315 @@ import {Stage} from './index.mjs'
 import {FrontierPlaceholderFactory} from '../models/frontier-placeholder.mjs'
 import {frontierGuide} from '../ui/frontier-guide.mjs'
 
-const FIELD_WIDTH = 1024
-const FIELD_HEIGHT = 768
-const BUILD_KEYS = ['mine', 'factory', 'habitat', 'circulation', 'water']
-const BUILD_NAMES = {hq:'殖民指挥中心',mine:'岩矿采掘站',factory:'建材加工厂',
-  habitat:'标准居住舱',circulation:'环境保障站',water:'净化取水站'}
-const STATES = {construction:'施工',running:'运转',waiting:'等候',idle:'待工'}
-const SHIPS = {away:'航班在途',approach:'接近基地',landed:'接驳与卸载',depart:'航班离港'}
+const SAVE_KEY = 'sc3.frontier.save.v1'
+const TABS = [
+  {id: 'industry', label: '工业·军工', keys: ['mine', 'factory', 'metalmine', 'smelter', 'biomed', 'armory', 'barracks']},
+  {id: 'civic', label: '民生·能源', keys: ['habitat', 'circulation', 'water', 'clinic', 'powerplant', 'wind', 'battery']},
+  {id: 'defense', label: '城防工事', keys: ['wall', 'gate', 'turret']},
+]
+const STATES = {construction: '施工', running: '运转', waiting: '等候', idle: '待工', ruined: '损毁'}
+const SHIPS = {away: '航班在途', approach: '接近基地', landed: '接驳卸载', depart: '航班离港'}
+const WAVE_LABELS = {
+  prepare: '安全筹备期',
+  warning: '虫潮来袭预警',
+  assault: '虫潮出击中',
+  combat: '防线激战中',
+  cleanup: '清剿残敌',
+  recovery: '战后恢复期',
+  defeat: '防线失守',
+}
+const ROLE_NAMES = {hero: '远征队长(英雄)', marine: '机枪兵', firebat: '火蝠', medic: '医疗兵'}
+const ENEMY_NAMES = {runner: '轻型突进群', breacher: '重型破障虫', spitter: '远程酸液虫'}
 const fmt = value => Number.isFinite(value) ? Number(value.toFixed(1)).toLocaleString('zh-CN') : '—'
-const distance = (a,b) => Math.hypot(a.x-b.x,a.y-b.y)
+const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
 
-function emptyStageFrame(tick,map) {
-  return {tick,entities:[],fx:[],money:0,pop:0,cap:0,kills:0,winner:null,map}
+function emptyStageFrame(tick, map) {
+  return {tick, entities: [], fx: [], money: 0, pop: 0, cap: 0, kills: 0, winner: null, map}
 }
 
-function terrainRing(center,radius,color,heightAt) {
-  const base=heightAt(center.x,center.y)
-  const points=Array.from({length:72},(_,i)=>{
-    const a=i/72*Math.PI*2,x=Math.cos(a)*radius,z=Math.sin(a)*radius
-    return new T.Vector3(x,heightAt(center.x+x,center.y+z)-base+1.2,z)
+function terrainRing(center, radius, color, heightAt) {
+  const base = heightAt(center.x, center.y)
+  const points = Array.from({length: 64}, (_, i) => {
+    const a = i / 64 * Math.PI * 2, x = Math.cos(a) * radius, z = Math.sin(a) * radius
+    return new T.Vector3(x, heightAt(center.x + x, center.y + z) - base + 1.4, z)
   })
-  return new T.LineLoop(new T.BufferGeometry().setFromPoints(points),
-    new T.LineBasicMaterial({color,transparent:true,opacity:.82,depthWrite:false}))
+  return new T.LineLoop(
+    new T.BufferGeometry().setFromPoints(points),
+    new T.LineBasicMaterial({color, transparent: true, opacity: .78, depthWrite: false}),
+  )
 }
-function footprintContact(building,heightAt) {
-  // A contour-matched contact layer, draped over the surveyed relief. The
-  // outer ring fades to zero and does not become a circular false shadow.
-  const base=heightAt(building.x,building.y),w=building.width/2,d=building.height/2
-  const xyz=[],rgba=[],indices=[]
-  for(const [margin,alpha] of [[-3,.46],[0,.34],[7,0]]){
-    const a=w+margin,b=d+margin,cut=Math.min(5,a*.2,b*.2)
-    const outline=[[-a+cut,-b],[a-cut,-b],[a,-b+cut],[a,b-cut],
-      [a-cut,b],[-a+cut,b],[-a,b-cut],[-a,-b+cut]]
-    for(const [x,z] of outline){
-      xyz.push(x,heightAt(building.x+x,building.y+z)-base+.16,z)
-      rgba.push(1,1,1,alpha)
+
+function footprintContact(building, heightAt) {
+  const base = heightAt(building.x, building.y), w = building.width / 2, d = building.height / 2
+  const xyz = [], rgba = [], indices = []
+  for (const [margin, alpha] of [[-2, .44], [0, .32], [6, 0]]) {
+    const a = w + margin, b = d + margin, cut = Math.min(5, a * .2, b * .2)
+    const outline = [
+      [-a + cut, -b], [a - cut, -b], [a, -b + cut], [a, b - cut],
+      [a - cut, b], [-a + cut, b], [-a, b - cut], [-a, -b + cut],
+    ]
+    for (const [x, z] of outline) {
+      xyz.push(x, heightAt(building.x + x, building.y + z) - base + .16, z)
+      rgba.push(1, 1, 1, alpha)
     }
   }
-  for(let ring=0;ring<2;ring++)for(let i=0;i<8;i++){
-    const a=ring*8+i,b=ring*8+(i+1)%8
-    indices.push(a,b,b+8,a,b+8,a+8)
+  for (let ring = 0; ring < 2; ring++) {
+    for (let i = 0; i < 8; i++) {
+      const a = ring * 8 + i, b = ring * 8 + (i + 1) % 8
+      indices.push(a, b, b + 8, a, b + 8, a + 8)
+    }
   }
-  const geometry=new T.BufferGeometry()
-  geometry.setAttribute('position',new T.Float32BufferAttribute(xyz,3))
-  geometry.setAttribute('color',new T.Float32BufferAttribute(rgba,4))
-  geometry.setIndex(indices);geometry.computeBoundingSphere()
-  const mesh=new T.Mesh(geometry,new T.MeshBasicMaterial({color:0x261f18,
-    vertexColors:true,transparent:true,depthWrite:false,side:T.DoubleSide,
-    polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1}))
-  mesh.name='frontier.foundation-contact'
+  const geometry = new T.BufferGeometry()
+  geometry.setAttribute('position', new T.Float32BufferAttribute(xyz, 3))
+  geometry.setAttribute('color', new T.Float32BufferAttribute(rgba, 4))
+  geometry.setIndex(indices)
+  geometry.computeBoundingSphere()
+  const mesh = new T.Mesh(geometry, new T.MeshBasicMaterial({
+    color: 0x261f18, vertexColors: true, transparent: true, depthWrite: false,
+    side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+  }))
+  mesh.name = 'frontier.foundation-contact'
   return mesh
 }
+
 function makeGhost(group) {
-  const geometry=new T.PlaneGeometry(1,1,4,4).rotateX(-Math.PI/2)
-  const mesh=new T.Mesh(geometry,
-    new T.MeshBasicMaterial({color:0x9ce5bc,opacity:.28,transparent:true,depthWrite:false,side:T.DoubleSide}))
-  mesh.visible=false
+  const geometry = new T.PlaneGeometry(1, 1, 3, 3).rotateX(-Math.PI / 2)
+  const mesh = new T.Mesh(geometry, new T.MeshBasicMaterial({
+    color: 0x9ce5bc, opacity: .30, transparent: true, depthWrite: false, side: T.DoubleSide,
+  }))
+  mesh.visible = false
   group.add(mesh)
-  const border=new T.LineLoop(new T.BufferGeometry().setFromPoints([
-    new T.Vector3(-.5,0,-.5),new T.Vector3(.5,0,-.5),
-    new T.Vector3(.5,0,.5),new T.Vector3(-.5,0,.5),
-  ]),new T.LineBasicMaterial({color:0xa9ffca}))
-  border.position.y=.85
-  border.visible=false
+  const border = new T.LineLoop(new T.BufferGeometry().setFromPoints([
+    new T.Vector3(-.5, 0, -.5), new T.Vector3(.5, 0, -.5),
+    new T.Vector3(.5, 0, .5), new T.Vector3(-.5, 0, .5),
+  ]), new T.LineBasicMaterial({color: 0xa9ffca}))
+  border.position.y = .85
+  border.visible = false
   group.add(border)
-  return {mesh,border}
+  return {
+    mesh, border,
+    dispose() {
+      mesh.geometry.dispose(); mesh.material.dispose(); mesh.removeFromParent()
+      border.geometry.dispose(); border.material.dispose(); border.removeFromParent()
+    },
+  }
 }
 
-function createPanel(host,defs) {
-  const root=document.createElement('div')
-  root.className='fd-a0'
-  root.innerHTML=`
-    <section class="fd-top" aria-label="经营资源">
-      <div class="fd-brand"><strong>边境防线</strong><small>Frontier Defense · A0 经营原型</small></div>
-      <div class="fd-stats" id="fd-stats">
-        ${[['material','建材'],['rock','原矿'],['water','净水'],['alloy','合金'],
-           ['population','居民 / 床位'],['service','环控名额'],['jobs','在岗 / 待业'],
-           ['power','电力'],['arrival','下班接驳']].map(([id,name])=>`<div class="fd-stat"><span>${name}</span><b data-stat="${id}">—</b></div>`).join('')}
+function costText(def) {
+  const parts = []
+  if (def.cost) parts.push(`${def.cost}建材`)
+  if (def.alloyCost) parts.push(`${def.alloyCost}合金`)
+  if (def.heavyCost) parts.push(`${def.heavyCost}重件`)
+  if (def.workers) parts.push(`${def.workers}人`)
+  if (def.power) parts.push(`${def.power}电`)
+  if (def.powerOutput) parts.push(`+${def.powerOutput}电`)
+  return parts.join(' · ')
+}
+
+function createPanel(host) {
+  const root = document.createElement('div')
+  root.className = 'fd-a0'
+  root.innerHTML = `
+    <section class="fd-top" aria-label="殖民地遥测">
+      <div class="fd-brand"><strong>边境防线</strong><small data-read="mode-tag">剧情 · 第1章</small></div>
+      <div class="fd-stats">
+        ${[
+          ['material', '建材'], ['alloy', '合金'], ['water', '净水'], ['gear', '装具'],
+          ['heavy', '重件'], ['meds', '医疗'], ['population', '居民/床位'],
+          ['service', '环控'], ['jobs', '在岗/待业/守军'], ['power', '电力·储能'],
+          ['weather', '天气窗口'], ['arrival', '下班接驳'],
+        ].map(([id, name]) => `<div class="fd-stat"><span>${name}</span><b data-stat="${id}">—</b></div>`).join('')}
       </div>
       <div class="fd-top-actions">
+        <button data-action="mode-toggle" type="button" title="切换剧情或无尽模式">切无尽</button>
+        <button data-action="save" type="button">存档</button>
+        <button data-action="load" type="button">读档</button>
         <button data-action="pause" type="button">暂停</button>
         <button data-action="reset" type="button">重开</button>
         <button data-action="home" type="button">主菜单</button>
       </div>
     </section>
-    <aside class="fd-guide" aria-label="经营引导">
-      <div class="fd-guide-head"><strong>开拓任务</strong><small data-read="guide-progress">第一条经营链</small><button data-action="guide-toggle" type="button" aria-label="收起或展开引导">收起</button></div>
+
+    <aside class="fd-guide" aria-label="战役与引导">
+      <div class="fd-wave-card" data-read="wave-card">
+        <div class="fd-wave-title" data-read="stage-title">第 1 章 · 建立前线</div>
+        <p data-read="wave-status">安全筹备期</p>
+        <small data-read="wave-detail">点击下方按钮启动虫潮预警，或先外出探索强化防线。</small>
+        <div class="fd-wave-actions" data-read="wave-actions"></div>
+      </div>
+      <div class="fd-guide-head">
+        <strong>开拓指引</strong>
+        <small data-read="guide-progress">1 / 7</small>
+        <button data-action="guide-toggle" type="button">收起</button>
+      </div>
       <div class="fd-guide-body">
-        <h3 class="fd-guide-title" data-read="guide-title">建立采掘站</h3>
-        <p class="fd-guide-description" data-read="guide-description">建立第一条真正运行的生产线。</p>
+        <h3 class="fd-guide-title" data-read="guide-title">启动基础岩矿采掘</h3>
+        <p data-read="guide-description"></p>
         <div class="fd-guide-actions">
-          <button type="button" data-action="guide-build">按建议位置建造</button>
+          <button type="button" class="fd-btn-primary" data-action="guide-build">建议位置建造</button>
           <button type="button" data-action="guide-place">手动放置</button>
         </div>
         <ul class="fd-guide-steps" data-read="guide-steps"></ul>
         <div class="fd-guide-milestones" data-read="guide-milestones"></div>
       </div>
     </aside>
-    <aside class="fd-panel" aria-label="殖民地状态">
-      <h3>接驳调度</h3>
-      <p>优先目标</p>
-      <select id="fd-priority" aria-label="接驳优先级">
-        <option value="balanced">均衡 · 人员与货物</option>
-        <option value="people">居民优先</option>
-        <option value="materials">工业物资优先</option>
-      </select>
-      <p data-read="ship">等待下一班航船</p>
-      <small data-read="cargo"></small>
-      <hr>
-      <h3 data-read="inspect-name">经营状态</h3>
-      <div class="fd-inspector" data-read="inspect">
-        <p>点击建筑查看其工作状态。</p>
-      </div>
-      <button type="button" data-action="facility" hidden>暂停设施</button>
+
+    <aside class="fd-panel" aria-label="指令与详览">
+      <div data-read="right-body"></div>
     </aside>
-    <div class="fd-event" aria-live="polite">建立第一条建材产线，扩大可入住名额。</div>
-    <section class="fd-bottom" aria-label="建筑指令">
-      <div class="fd-map-wrap"><canvas class="fd-map-canvas" width="192" height="144" aria-label="殖民地小地图，点击移动镜头"></canvas><button type="button" class="fd-map-home" data-action="focus">回到基地</button></div>
-      <div class="fd-bottom-head"><strong>建设设施</strong>
-        <small data-read="build-hint">选择建筑后在战场放置 · Esc 取消 · WASD / 方向键移动 · 滚轮缩放</small>
+
+    <div class="fd-event" aria-live="polite">建立产线、布防东北峡谷，或按 F1 指挥英雄小队探索。</div>
+
+    <section class="fd-bottom" aria-label="建设与小地图">
+      <div class="fd-map-wrap">
+        <canvas class="fd-map-canvas" width="240" height="180" aria-label="战场小地图"></canvas>
+        <div class="fd-map-btns">
+          <button type="button" data-action="focus-hq">定位基地</button>
+          <button type="button" class="fd-btn-squad" data-action="select-squad">小队(F1)</button>
+        </div>
       </div>
-      <div class="fd-builds">
-        ${BUILD_KEYS.map((kind,i)=>{
-          const d=defs[kind]
-          return `<button type="button" data-build="${kind}" aria-label="${BUILD_NAMES[kind]}"><b>${i+1} · ${BUILD_NAMES[kind]}</b>
-            <em>${d.cost} 建材 · ${d.workers} 人 · ${d.power} 电</em>
-            <small>${d.description}</small></button>`
-        }).join('')}
+      <div class="fd-bottom-head">
+        <div class="fd-tabs">
+          ${TABS.map((t, i) => `<button type="button" data-tab="${t.id}" data-active="${i === 0}">${t.label}</button>`).join('')}
+        </div>
+        <small data-read="build-hint">左键放置（墙段可拖拽连建）· 右键指挥小队移动/攻击 · F1选小队 · Q号令 · R回防</small>
       </div>
-    </section>`
+      <div class="fd-builds" data-read="build-cards"></div>
+    </section>
+
+    <div class="fd-modal" data-read="modal" hidden>
+      <div class="fd-modal-box">
+        <h2 data-read="modal-title"></h2>
+        <p data-read="modal-text"></p>
+        <p data-read="modal-sub"></p>
+        <div class="fd-modal-actions" data-read="modal-actions"></div>
+      </div>
+    </div>`
   host.replaceChildren(root)
   return root
 }
-function selectedBuilding(frame,id) {
-  return frame?.buildings.find(b=>b.id===id)
-}
 
 /**
- * A0 is composed using the main Stage/camera/lighting. Only the worker owns
- * economy state; visual nodes interpolate detached snapshots.
+ * Unified Frontier Defense 3D runtime (F0–F7): shares the real Stage, Storm Ridge
+ * terrain, live weather sync, authored unit models, drag-built walls, squad RTS
+ * controls, combat FX, and Campaign/Endless HUD.
  */
-export async function startFrontier({arena,labels,host,loading,chunkLoader,defs,previewPlacement,map,origin,createMatch}) {
-  const world=p=>({x:p.x+origin.x,y:p.y+origin.y})
-  const local=p=>({x:p.x-origin.x,y:p.y-origin.y})
-  document.title='断层前线 · Frontier Defense 经营原型'
-  document.documentElement.style.setProperty('--top','66px')
-  document.documentElement.style.setProperty('--bottom','140px')
+export async function startFrontier({
+  arena, labels, host, loading, chunkLoader, defs,
+  previewPlacement, snapBuildPoint, wallLinePoints,
+  map, origin, mapWidth = 2400, mapHeight = 1800, createMatch,
+}) {
+  const world = p => ({x: p.x + origin.x, y: p.y + origin.y})
+  const local = p => ({x: p.x - origin.x, y: p.y - origin.y})
+  document.title = '断层前线 · Frontier Defense'
+  document.documentElement.style.setProperty('--top', '64px')
+  document.documentElement.style.setProperty('--bottom', '152px')
   await chunkLoader.loadStyle('presentation/ui/frontier-a0.css')
-  const panel=createPanel(host,defs)
-  const stateEls=new Map([...panel.querySelectorAll('[data-stat]')].map(el=>[el.dataset.stat,el]))
-  const read=key=>panel.querySelector('[data-read="'+key+'"]')
-  const eventText=panel.querySelector('.fd-event')
-  const tags=document.createElement('div')
-  tags.className='fd-tags'
+
+  const panel = createPanel(host)
+  const stateEls = new Map([...panel.querySelectorAll('[data-stat]')].map(el => [el.dataset.stat, el]))
+  const read = key => panel.querySelector('[data-read="' + key + '"]')
+  const eventText = panel.querySelector('.fd-event')
+  const tags = document.createElement('div')
+  tags.className = 'fd-tags'
   document.body.append(tags)
-  const stage=new Stage(arena,labels,chunkLoader)
-  // Mount the original, full battlefield terrain rather than a separate board.
-  // The domain rules use the same surveyed Storm Ridge parcel for walk/build.
-  await stage.environment.load()
-  stage.configureEnvironment({scene:'terrain',weather:'clear',creep:false,fogVisible:false,weatherVisible:true})
-  stage.accept(emptyStageFrame(0,map),performance.now())
-  const root=new T.Group()
-  root.name='frontier.a0'
-  root.position.set(origin.x,0,origin.y)
+
+  const stage = new Stage(arena, labels, chunkLoader)
+  stage.ensureEnvironment()
+  if (stage.environmentReady) await stage.environmentReady
+  stage.configureEnvironment({scene: 'terrain', weather: 'clear', creep: false, fogVisible: false, weatherVisible: true})
+  stage.accept(emptyStageFrame(0, map), performance.now())
+
+  const root = new T.Group()
+  root.name = 'frontier.world'
+  root.position.set(origin.x, 0, origin.y)
   stage.scene.add(root)
-  const localHeight=(x,y)=>stage.surfaceHeightAt(x+origin.x,y+origin.y)
-  const ghost=makeGhost(root)
-  const marker=new T.Group()
-  marker.name='frontier.guide.marker'
+  const fxGroup = new T.Group()
+  fxGroup.name = 'frontier.fx'
+  root.add(fxGroup)
+
+  const localHeight = (x, y) => stage.surfaceHeightAt(x + origin.x, y + origin.y)
+  const ghosts = Array.from({length: 14}, () => makeGhost(root))
+  const marker = new T.Group()
   root.add(marker)
-  const markerTag=document.createElement('span')
-  markerTag.className='fd-tag fd-guide-marker'
-  markerTag.dataset.guide='true'
+  const markerTag = document.createElement('span')
+  markerTag.className = 'fd-tag'
+  markerTag.dataset.poi = 'true'
   tags.append(markerTag)
-  markerTag.hidden=true
-  let markerKey='',markerRing=null
-  const factory=new FrontierPlaceholderFactory()
+  markerTag.hidden = true
+  let markerKey = '', markerRing = null
+
+  const factory = new FrontierPlaceholderFactory()
   await factory.load()
-  const instances=new Map()
-  const keyPressed=new Set()
-  let frame=null, prior=null, frameAt=0, paused=false, chosen=null, inspecting=null
-  let cursor=null, drag=null, raf=0, last=performance.now(), match=null, disposed=false
-  let stageTick=-1, guide=null, guideKey='', guideHidden=false
-  const mapCanvas=panel.querySelector('.fd-map-canvas')
-  const mapContext=mapCanvas.getContext('2d')
-  const mapBase=document.createElement('canvas')
-  mapBase.width=mapCanvas.width;mapBase.height=mapCanvas.height
-  const mapBaseContext=mapBase.getContext('2d')
-  // Sample the terrain under the designated colony parcel for the minimap.
-  for(let y=0;y<mapBase.height;y+=3)for(let x=0;x<mapBase.width;x+=3){
-    const h=localHeight(x/mapBase.width*FIELD_WIDTH,y/mapBase.height*FIELD_HEIGHT)
-    const shade=Math.max(0,Math.min(18,Math.round(h*1.9+9)))
-    mapBaseContext.fillStyle=`rgb(${38+shade},${47+shade},${44+shade})`
-    mapBaseContext.fillRect(x,y,3,3)
+
+  const instances = new Map()
+  const hpBars = new Map()
+  const activeFx = []
+  const seenFxIds = new Set()
+  const keyPressed = new Set()
+
+  let frame = null, prior = null, frameAt = 0, paused = false
+  let activeTab = 'industry', chosen = null, inspecting = null, squadSelected = false
+  let cursor = null, panDrag = null, wallDragStart = null
+  let raf = 0, last = performance.now(), match = null, disposed = false
+  let stageTick = -1, lastWeatherSig = '', guide = null, guideKey = '', guideHidden = false
+  let dismissedModalKey = '', lastRightSig = '', lastWaveSig = ''
+
+  const mapCanvas = panel.querySelector('.fd-map-canvas')
+  const mapContext = mapCanvas.getContext('2d')
+  const mapBase = document.createElement('canvas')
+  mapBase.width = mapCanvas.width
+  mapBase.height = mapCanvas.height
+  const mapBaseContext = mapBase.getContext('2d')
+  for (let y = 0; y < mapBase.height; y += 3) {
+    for (let x = 0; x < mapBase.width; x += 3) {
+      const lx = x / mapBase.width * mapWidth
+      const ly = y / mapBase.height * mapHeight
+      const h = localHeight(lx, ly)
+      const cliff = h > 8
+      const shade = Math.max(0, Math.min(24, Math.round(h * 1.4 + 10)))
+      mapBaseContext.fillStyle = cliff
+        ? `rgb(${24 + shade},${28 + shade},${30 + shade})`
+        : `rgb(${40 + shade},${52 + shade},${48 + shade})`
+      mapBaseContext.fillRect(x, y, 3, 3)
+    }
   }
 
-  const tagFor=key=>{
-    if(instances.get(key)?.tag)return instances.get(key).tag
-    const tag=document.createElement('span')
-    tag.className='fd-tag';tags.append(tag)
+  function tagFor(key) {
+    if (instances.get(key)?.tag) return instances.get(key).tag
+    const tag = document.createElement('span')
+    tag.className = 'fd-tag'
+    tags.append(tag)
     return tag
   }
-  function upsert(key,kind,makeTag=false) {
-    let entry=instances.get(key)
-    if(!entry) {
-      const visual=factory.create(kind)
+
+  function upsert(key, kind, team = 0, makeTag = false) {
+    let entry = instances.get(key)
+    if (!entry || entry.kind !== kind) {
+      if (entry) releaseInstance(entry)
+      const visual = factory.create(kind, team)
       root.add(visual.root)
-      entry={visual,tag:makeTag?tagFor(key):null}
-      instances.set(key,entry)
+      entry = {kind, visual, tag: makeTag ? tagFor(key) : null, zone: null, contact: null, ring: null}
+      instances.set(key, entry)
     }
     return entry
   }
-  function releaseInstance(item){
-    for(const layer of [item.zone,item.contact])if(layer){layer.geometry.dispose();layer.material.dispose()}
-    item.visual.dispose();item.tag?.remove()
+
+  function releaseInstance(item) {
+    for (const layer of [item.zone, item.contact, item.ring]) {
+      if (layer) { layer.geometry.dispose(); layer.material.dispose(); layer.removeFromParent() }
+    }
+    item.visual.dispose()
+    item.tag?.remove()
   }
-  const positionTag=(entry,p,height,text,state,selected=false,source=false)=>{
-    if(!entry.tag)return
-    const w=world(p),q=stage.camera.project(w.x,w.y,height)
-    entry.tag.style.left=q.x+'px';entry.tag.style.top=q.y+'px'
-    entry.tag.textContent=text
-    entry.tag.dataset.state=state||''
-    entry.tag.dataset.selected=String(selected)
-    entry.tag.dataset.source=String(source)
+
+  function positionTag(entry, p, height, text, attrs = {}) {
+    if (!entry.tag) return
+    const w = world(p), q = stage.camera.project(w.x, w.y, height)
+    const onScreen = q.x >= -40 && q.x <= window.innerWidth + 40 && q.y >= -40 && q.y <= window.innerHeight + 40
+    entry.tag.hidden = !onScreen
+    if (!onScreen) return
+    entry.tag.style.left = q.x + 'px'
+    entry.tag.style.top = q.y + 'px'
+    entry.tag.textContent = text
+    entry.tag.dataset.state = attrs.state ?? ''
+    entry.tag.dataset.selected = String(!!attrs.selected)
+    entry.tag.dataset.source = String(!!attrs.source)
+    entry.tag.dataset.poi = String(!!attrs.poi)
+    entry.tag.dataset.danger = String(!!attrs.danger)
   }
-  const liveTime=now=>frame ? Math.max(0,frame.time ?? frame.tick/20) +
-    (paused?0:Math.min(.05,Math.max(0,now-frameAt)/1000)) : 0
-  function interpolate(items,old,alpha,id) {
-    const from=old?.find(item=>item.id===id)
-    const to=items.find(item=>item.id===id)
-    if(!from||!to)return to
-    return {...to,x:from.x+(to.x-from.x)*alpha,y:from.y+(to.y-from.y)*alpha,
-      moving:distance(from,to)>.01}
+
+  function updateHpBar(key, p, height, hp, maxHp, team, role = '') {
+    let el = hpBars.get(key)
+    if (!el) {
+      el = document.createElement('div')
+      el.className = 'fd-hpbar'
+      el.append(document.createElement('i'))
+      tags.append(el)
+      hpBars.set(key, el)
+    }
+    const w = world(p), q = stage.camera.project(w.x, w.y, height)
+    const onScreen = q.x >= -30 && q.x <= window.innerWidth + 30 && q.y >= -30 && q.y <= window.innerHeight + 30
+    el.hidden = !onScreen
+    if (!onScreen) return
+    el.style.left = q.x + 'px'
+    el.style.top = q.y + 'px'
+    el.dataset.team = team
+    el.dataset.role = role
+    el.firstChild.style.width = `${Math.max(0, Math.min(100, (hp / Math.max(1, maxHp)) * 100))}%`
   }
+
+  function spawnFxVisual(ev, now) {
+    const y0 = localHeight(ev.x, ev.y) + 18
+    const y1 = localHeight(ev.tx, ev.ty) + 14
+    if (ev.kind === 'command' || ev.kind === 'breach' || ev.kind === 'loot' || ev.kind === 'order') {
+      const color = ev.kind === 'breach' ? 0xff6247 : ev.kind === 'order' ? 0x74f0ff : 0xffd369
+      const ring = new T.Mesh(
+        new T.RingGeometry(12, 18, 32).rotateX(-Math.PI / 2),
+        new T.MeshBasicMaterial({color, transparent: true, opacity: .9, side: T.DoubleSide, depthWrite: false}),
+      )
+      ring.position.set(ev.x, localHeight(ev.x, ev.y) + 2.2, ev.y)
+      fxGroup.add(ring)
+      activeFx.push({
+        mesh: ring, born: now, life: ev.kind === 'command' ? 0.65 : 0.45,
+        update(t) {
+          const s = 1 + t * (ev.kind === 'command' ? 11 : ev.kind === 'breach' ? 5.5 : 2.8)
+          ring.scale.setScalar(s)
+          ring.material.opacity = (1 - t) * 0.85
+        },
+      })
+      return
+    }
+    if (ev.kind === 'hit') {
+      const puff = new T.Mesh(
+        new T.IcosahedronGeometry(6, 0),
+        new T.MeshBasicMaterial({color: 0xffb35c, transparent: true, opacity: .9}),
+      )
+      puff.position.set(ev.tx, y1, ev.ty)
+      fxGroup.add(puff)
+      activeFx.push({
+        mesh: puff, born: now, life: 0.24,
+        update(t) { puff.scale.setScalar(1 + t * 1.8); puff.material.opacity = 1 - t },
+      })
+      return
+    }
+    const color = ev.kind === 'flame' ? 0xff7a2b : ev.kind === 'turret' ? 0xffc65c
+      : ev.kind === 'acid' ? 0x72f05a : ev.kind === 'heal' ? 0x62f2c8 : 0xfff0a6
+    const lineGeo = new T.BufferGeometry().setFromPoints([
+      new T.Vector3(ev.x, y0, ev.y),
+      new T.Vector3(ev.tx, y1, ev.ty),
+    ])
+    const lineMat = new T.LineBasicMaterial({color, transparent: true, opacity: .95})
+    const line = new T.Line(lineGeo, lineMat)
+    fxGroup.add(line)
+    activeFx.push({
+      mesh: line, born: now, life: ev.kind === 'flame' ? 0.28 : 0.20,
+      update(t) { lineMat.opacity = 1 - t },
+    })
+  }
+
+  function stepFxVisuals(now) {
+    for (let i = activeFx.length - 1; i >= 0; i--) {
+      const item = activeFx[i]
+      const age = (now - item.born) / 1000
+      if (age >= item.life) {
+        item.mesh.geometry.dispose()
+        item.mesh.material.dispose()
+        item.mesh.removeFromParent()
+        activeFx.splice(i, 1)
+      } else {
+        item.update(age / item.life)
+      }
+    }
+  }
+
+  const liveTime = now => frame ? Math.max(0, frame.time ?? frame.tick / 20) +
+    (paused ? 0 : Math.min(.05, Math.max(0, now - frameAt) / 1000)) : 0
+
+  function interpolate(list, old, alpha, id) {
+    const to = list.find(item => item.id === id)
+    const from = old?.find(item => item.id === id)
+    if (!from || !to) return to
+    return {...to, x: from.x + (to.x - from.x) * alpha, y: from.y + (to.y - from.y) * alpha, moving: to.moving || distance(from, to) > .01}
+  }
+
   function syncVisuals(now) {
-    if(!frame)return
-    const time=liveTime(now),alpha=paused?1:Math.min(1,Math.max(0,now-frameAt)/50)
-    const valid=new Set()
-    function show(key,kind,e,move,tag,height=0,angle=0) {
+    if (!frame) return
+    const time = liveTime(now)
+    const alpha = paused ? 1 : Math.min(1, Math.max(0, now - frameAt) / 50)
+    const valid = new Set()
+    const validHp = new Set()
+
+    function show(key, kind, e, move, tag, height = 0, angle = 0, team = 0, attrs = {}) {
       valid.add(key)
-      const item=upsert(key,kind,Boolean(tag))
-      item.visual.root.position.set(move.x,localHeight(move.x,move.y),move.y)
-      item.visual.root.rotation.y=angle
-      item.visual.update({...e,x:move.x,y:move.y},time)
-      if(e.width&&e.height&&BUILD_NAMES[e.kind]&&!item.contact){
-        item.contact=footprintContact(e,localHeight)
+      const item = upsert(key, kind, team, Boolean(tag))
+      item.visual.root.position.set(move.x, localHeight(move.x, move.y), move.y)
+      item.visual.root.rotation.y = angle
+      item.visual.update({...e, x: move.x, y: move.y}, time)
+      if (e.width && e.height && (defs[e.kind] || e.kind === 'hq') && !item.contact) {
+        item.contact = footprintContact(e, localHeight)
         item.visual.root.add(item.contact)
       }
-      if((kind==='rock'||kind==='waterSource'||kind==='pad')&&e.r&&!item.zone){
-        item.zone=terrainRing(move,e.r,kind==='waterSource'?0x75cce0:0xe2b675,localHeight)
+      if ((kind === 'rock' || kind === 'metalSource' || kind === 'waterSource' || kind === 'windRidge' || kind === 'pad') && e.r && !item.zone) {
+        const col = kind === 'waterSource' ? 0x75cce0 : kind === 'windRidge' ? 0x9cf0d8 : kind === 'metalSource' ? 0xd9a157 : 0xe2b675
+        item.zone = terrainRing(move, e.r, col, localHeight)
         item.visual.root.add(item.zone)
       }
-      if(tag)positionTag(item,move,height,tag,e.state,inspecting===e.id,kind==='rock'||kind==='waterSource')
+      if (tag) positionTag(item, move, height, tag, attrs)
       return item
     }
-    if(frame.terrain) {
-      const {rock,water}=frame.terrain,landingPad=frame.landingPad
-      if(rock)show('source:rock','rock',rock,rock,'岩矿区 · 剩余'+fmt(rock.remaining),60)
-      if(water)show('source:water','waterSource',water,water,'水源 · 净化取水站',3)
-      if(landingPad)show('source:pad','pad',landingPad,landingPad,'接驳坪',3)
-      const hq=frame.buildings.find(b=>b.kind==='hq')
-      const wh=frame.terrain.warehouse
-      if(wh) {
-        show('source:warehouse','warehouse',{stock:frame.stock},wh,'工业货场',26)
-      } else if(hq) {
-        const item=show('source:warehouse','warehouse',{stock:frame.stock},{x:hq.x+43,y:hq.y+38},null)
-        item.visual.root.scale.setScalar(.32)
+
+    // Terrain deposits & logistics pads
+    if (frame.terrain) {
+      const {rock, metal, water, windRidge, warehouse} = frame.terrain
+      if (rock) show('src:rock', 'rock', rock, rock, `岩矿区 · 剩${fmt(rock.remaining)}`, 56, 0, 0, {source: true})
+      if (metal) show('src:metal', 'metalSource', metal, metal, `金属矿脉 · 剩${fmt(metal.remaining)}`, 56, 0, 0, {source: true})
+      if (water) show('src:water', 'waterSource', water, water, '水源区 · 净水采集', 8, 0, 0, {source: true})
+      if (windRidge) show('src:wind', 'windRidge', windRidge, windRidge, '强风山脊 · 风电+2', 36, 0, 0, {source: true})
+      if (frame.landingPad) show('src:pad', 'pad', frame.landingPad, frame.landingPad, '轨道接驳坪', 8)
+      if (warehouse) show('src:wh', 'warehouse', {stock: frame.stock}, warehouse, '工业货场', 28)
+    }
+
+    // POIs
+    for (const poi of frame.pois ?? []) {
+      const status = poi.state === 'guarded' ? `守卫 ${poi.guardsAlive}` : poi.state === 'ready' ? '已肃清·可交互' : '已完成'
+      const item = show('poi:' + poi.id, poi.kind, poi, poi, `${poi.name} · ${status}`, 52, 0, 0, {poi: true})
+      if (!item.zone) {
+        item.zone = terrainRing(poi, poi.r * 0.72, 0xf2c56b, localHeight)
+        item.visual.root.add(item.zone)
+      }
+      item.zone.material.color.setHex(poi.state === 'resolved' ? 0x62d6a0 : poi.state === 'ready' ? 0xffe07d : 0xf08c5c)
+    }
+
+    // Enemy Spawns / Hives
+    for (const sp of frame.spawns ?? []) {
+      const label = sp.active ? `⚠ ${sp.name}（来袭方向）` : sp.name
+      const item = show('hive:' + sp.id, 'hive', sp, sp, label, 46, 0, 1, {danger: sp.active})
+      if (!item.zone) {
+        item.zone = terrainRing(sp, 78, 0xe85a4a, localHeight)
+        item.visual.root.add(item.zone)
+      }
+      item.zone.visible = sp.active || frame.wave.scouted
+    }
+
+    // Defense zone rings
+    for (const z of frame.defense?.zones ?? []) {
+      if (z.id === 'reserve') continue
+      const key = 'zone:' + z.id
+      valid.add(key)
+      let entry = instances.get(key)
+      if (!entry) {
+        const ring = terrainRing(z, 92, 0x7bc9e8, localHeight)
+        ring.position.set(z.x, localHeight(z.x, z.y), z.y)
+        root.add(ring)
+        const tag = tagFor(key)
+        entry = {kind: 'zone', visual: {root: ring, update() {}, dispose() { ring.geometry.dispose(); ring.material.dispose(); ring.removeFromParent() }}, tag, zone: null, contact: null, ring: null}
+        instances.set(key, entry)
+      }
+      positionTag(entry, z, 14, `${z.name} · 守军 ${z.present}/${z.target}`)
+    }
+
+    // Buildings
+    for (const b of frame.buildings) {
+      const name = b.kind === 'hq' ? '殖民中枢' : (defs[b.kind]?.name ?? b.kind)
+      const isWall = b.kind === 'wall'
+      const suffix = b.state === 'construction' ? ` ${Math.floor(b.progress * 100)}%`
+        : b.state === 'ruined' ? ' · 损毁'
+        : b.kind === 'habitat' && b.level >= 2 ? ' Lv2'
+        : b.kind === 'wind' ? ` +${b.powerYield}电`
+        : ''
+      const tag = isWall && b.state === 'running' && inspecting !== b.id ? null : `${name}${suffix}`
+      show('b:' + b.id, b.kind, b, b, tag, b.kind === 'hq' ? 80 : b.kind === 'wind' ? 88 : 44, 0, 0, {
+        state: b.state, selected: inspecting === b.id,
+      })
+      if (b.state !== 'ruined' && b.state !== 'construction' && b.hp < b.maxHp) {
+        validHp.add('b:' + b.id)
+        updateHpBar('b:' + b.id, b, b.kind === 'hq' ? 68 : 34, b.hp, b.maxHp, 'ally')
+      }
+      if (b.state === 'construction') {
+        const scvPos = {x: b.x + b.width / 2 + 16, y: b.y + b.height / 2 + 10}
+        show('work:' + b.id, 'scv', {id: b.id, state: 'running', moving: false}, scvPos, null, 0, Math.atan2(b.x - scvPos.x, b.y - scvPos.y))
       }
     }
-    for(const b of frame.buildings) {
-      const name=BUILD_NAMES[b.kind]??b.kind
-      const state=b.state??'idle'
-      const suffix=state==='construction'?' · '+Math.floor((b.progress??0)*100)+'%': ' · '+(STATES[state]??state)
-      show('b:'+b.id,b.kind,b,b,name+suffix,b.kind==='hq'?77:43)
-      if(state==='construction'){
-        const worker={x:b.x+b.width/2+18,y:b.y+b.height/2+12}
-        show('work:'+b.id,'scv',{id:b.id,state:'running',moving:false},worker,null,0,Math.atan2(b.x-worker.x,b.y-worker.y))
+
+    // Trucks & Residents & Ship
+    for (const truck of frame.trucks) {
+      const move = interpolate(frame.trucks, prior?.trucks, alpha, truck.id) ?? truck
+      const dx = (truck.targetX ?? truck.x) - truck.x, dy = (truck.targetY ?? truck.y) - truck.y
+      show('t:' + truck.id, 'hauler', truck, move, null, 0, Math.abs(dx) + Math.abs(dy) > .1 ? Math.atan2(dx, dy) : 0)
+    }
+    for (const resident of frame.residents) {
+      const move = interpolate(frame.residents, prior?.residents, alpha, resident.id) ?? resident
+      const old = prior?.residents.find(r => r.id === resident.id)
+      const angle = old && distance(old, resident) > 0.01 ? Math.atan2(resident.x - old.x, resident.y - old.y) : 0
+      show('r:' + resident.id, 'civilian', {...resident, moving: move.moving}, move, null, 0, angle)
+    }
+    if (frame.ship && frame.ship.state !== 'away') {
+      const prev = prior?.ship
+      const move = prev?.state === frame.ship.state
+        ? {x: prev.x + (frame.ship.x - prev.x) * alpha, y: prev.y + (frame.ship.y - prev.y) * alpha}
+        : frame.ship
+      show('ship', 'lander', frame.ship, move, SHIPS[frame.ship.state] ?? '接驳航船', 82, frame.ship.state === 'depart' ? Math.PI * .4 : -Math.PI * .6)
+    }
+
+    // Squad Units
+    for (const u of frame.squad?.members ?? []) {
+      if (u.downed) continue
+      const move = interpolate(frame.squad.members, prior?.squad?.members, alpha, u.id) ?? u
+      const item = show('u:' + u.id, u.role, u, move, u.role === 'hero' ? `★ 队长 Lv.${frame.squad.heroLevel}` : null, 42, Math.PI / 2 - u.angle, 0, {selected: squadSelected})
+      if (squadSelected && !item.ring) {
+        item.ring = terrainRing({x: 0, y: 0}, u.role === 'hero' ? 20 : 15, 0x70ecff, () => 0)
+        item.visual.root.add(item.ring)
+      }
+      if (item.ring) item.ring.visible = squadSelected
+      if (u.role === 'hero' || u.hp < u.maxHp) {
+        validHp.add('u:' + u.id)
+        updateHpBar('u:' + u.id, move, 34, u.hp, u.maxHp, 'ally', u.role)
       }
     }
-    for(const truck of frame.trucks) {
-      const move=interpolate(frame.trucks,prior?.trucks,alpha,truck.id)??truck
-      const dx=(truck.targetX??truck.x)-truck.x,dy=(truck.targetY??truck.y)-truck.y
-      show('t:'+truck.id,'hauler',truck,move,null,0,Math.abs(dx)+Math.abs(dy)>.1?Math.atan2(dx,dy):0)
+
+    // Garrison Units
+    for (const u of frame.garrisonUnits ?? []) {
+      const move = interpolate(frame.garrisonUnits, prior?.garrisonUnits, alpha, u.id) ?? u
+      show('u:' + u.id, u.role, u, move, null, 36, Math.PI / 2 - u.angle, 0)
+      if (u.hp < u.maxHp) {
+        validHp.add('u:' + u.id)
+        updateHpBar('u:' + u.id, move, 32, u.hp, u.maxHp, 'ally')
+      }
     }
-    for(const resident of frame.residents) {
-      const move=interpolate(frame.residents,prior?.residents,alpha,resident.id)??resident
-      const old=prior?.residents.find(r=>r.id===resident.id)
-      const angle=old&&distance(old,resident)>0.01?Math.atan2(resident.x-old.x,resident.y-old.y):0
-      show('r:'+resident.id,'civilian',{...resident,moving:move.moving},move,null,0,angle)
+
+    // Enemies
+    for (const e of frame.enemies ?? []) {
+      const move = interpolate(frame.enemies, prior?.enemies, alpha, e.id) ?? e
+      const tag = e.role === 'breacher' ? '重型破障虫' : null
+      show('e:' + e.id, e.role, e, move, tag, 54, Math.PI / 2 - e.angle, 1, {danger: e.role === 'breacher'})
+      validHp.add('e:' + e.id)
+      updateHpBar('e:' + e.id, move, e.role === 'breacher' ? 48 : 30, e.hp, e.maxHp, 'enemy', e.role)
     }
-    if(frame.ship&&frame.ship.state!=='away') {
-      const prev=prior?.ship
-      const move=prev?.state===frame.ship.state?{x:prev.x+(frame.ship.x-prev.x)*alpha,y:prev.y+(frame.ship.y-prev.y)*alpha}:frame.ship
-      show('ship','lander',frame.ship,move,SHIPS[frame.ship.state]??'接驳航船',82,frame.ship.state==='depart'?Math.PI*.4:-Math.PI*.6)
+
+    // Ephemeral Combat FX
+    for (const ev of frame.fx ?? []) {
+      if (seenFxIds.has(ev.id)) continue
+      seenFxIds.add(ev.id)
+      spawnFxVisual(ev, now)
     }
-    for(const [key,item] of instances)if(!valid.has(key)) {
-      releaseInstance(item)
-      instances.delete(key)
+    if (seenFxIds.size > 400) seenFxIds.clear()
+    stepFxVisuals(now)
+
+    // Cleanup removed visuals & HP bars
+    for (const [key, item] of instances) {
+      if (!valid.has(key)) { releaseInstance(item); instances.delete(key) }
+    }
+    for (const [key, el] of hpBars) {
+      if (!validHp.has(key)) { el.remove(); hpBars.delete(key) }
     }
   }
+
+  function setGhostSlot(slot, pt, w, h, ok) {
+    const color = ok ? 0x99f6bf : 0xff8d6b
+    slot.mesh.visible = true
+    slot.border.visible = true
+    slot.mesh.material.color.setHex(color)
+    slot.border.material.color.setHex(color)
+    const y = localHeight(pt.x, pt.y)
+    slot.mesh.position.set(pt.x, y + .8, pt.y)
+    slot.border.position.set(pt.x, y + 1.25, pt.y)
+    slot.mesh.scale.set(w, 1, h)
+    slot.border.scale.set(w, 1, h)
+    for (const mesh of [slot.mesh, slot.border]) {
+      const pos = mesh.geometry.attributes.position
+      for (let i = 0; i < pos.count; i++) {
+        const px = pt.x + pos.getX(i) * w
+        const pz = pt.y + pos.getZ(i) * h
+        pos.setY(i, localHeight(px, pz) - y)
+      }
+      pos.needsUpdate = true
+      mesh.geometry.computeBoundingSphere()
+    }
+  }
+
   function updateGhost() {
-    const visible=Boolean(chosen&&cursor)
-    ghost.mesh.visible=visible;ghost.border.visible=visible
-    if(!visible)return
-    const d=defs[chosen]
-    const result=frame?previewPlacement(frame,chosen,Math.round(cursor.x),Math.round(cursor.y)):{ok:false}
-    const color=result.ok?0x99f6bf:0xff976b
-    ghost.mesh.material.color.setHex(color);ghost.border.material.color.setHex(color)
-    const y=localHeight(cursor.x,cursor.y)
-    ghost.mesh.position.set(cursor.x,y+.8,cursor.y);ghost.border.position.set(cursor.x,y+1.25,cursor.y)
-    ghost.mesh.scale.set(d.width,1,d.height);ghost.border.scale.set(d.width,1,d.height)
-    for(const mesh of [ghost.mesh,ghost.border]){
-      // The footprint is draped over the same sampled terrain as the models.
-      const geometry=mesh.geometry,position=geometry.attributes.position
-      for(let i=0;i<position.count;i++){
-        const x=cursor.x+position.getX(i)*d.width
-        const z=cursor.y+position.getZ(i)*d.height
-        position.setY(i,localHeight(x,z)-y)
-      }
-      position.needsUpdate=true;geometry.computeBoundingSphere()
+    for (const g of ghosts) { g.mesh.visible = false; g.border.visible = false }
+    if (!chosen || !cursor || !frame) return
+    const d = defs[chosen]
+    if (chosen === 'wall' && wallDragStart) {
+      const pts = wallLinePoints(wallDragStart, cursor, ghosts.length)
+      let okCount = 0
+      pts.forEach((pt, idx) => {
+        if (idx >= ghosts.length) return
+        const res = previewPlacement(frame, 'wall', pt.x, pt.y, true)
+        const affordable = (okCount + 1) * d.cost <= frame.stock.material
+        const valid = res.ok && affordable
+        if (valid) okCount++
+        setGhostSlot(ghosts[idx], pt, d.width, d.height, valid)
+      })
+      read('build-hint').textContent = `连续拖拽筑墙：${okCount}/${pts.length} 段有效（耗 ${okCount * d.cost} 建材）· 松开左键确认 · 右键取消`
+      return
     }
-    read('build-hint').textContent='放置：'+BUILD_NAMES[chosen]+' · '+(result.ok?'左键确认 · Esc或右键取消':result.reason??'等待殖民地状态')
+    const pt = snapBuildPoint(chosen, cursor.x, cursor.y)
+    const result = previewPlacement(frame, chosen, pt.x, pt.y)
+    setGhostSlot(ghosts[0], pt, d.width, d.height, result.ok)
+    read('build-hint').textContent = `放置：${d.name} · ${result.ok ? (d.dragLine ? '点击或按住拖拽连续筑墙' : '左键确认 · 右键/Esc取消') : (result.reason ?? '无法部署')}`
   }
-  function notify(message,error=false) {
-    eventText.textContent=message
-    eventText.dataset.error=String(error)
+
+  function notify(message, error = false) {
+    eventText.textContent = message
+    eventText.dataset.error = String(error)
   }
-  function refreshGuide(force=false) {
-    if(!frame)return
-    const key=[frame.buildings.length,frame.stock.material,frame.milestones?.materialDelivered,
-      frame.milestones?.immigrantsSettled,Math.floor(frame.tick/5)].join('|')
-    if(!force&&guide&&guideKey===key)return
-    guideKey=key
-    guide=frontierGuide(frame,defs,previewPlacement)
-    read('guide-progress').textContent=guide.index+' / '+guide.total
-    read('guide-title').textContent=guide.title
-    read('guide-description').textContent=guide.description
-    const steps=read('guide-steps')
-    steps.replaceChildren(...guide.steps.map(step=>{
-      const li=document.createElement('li')
-      li.className='fd-guide-step';li.dataset.done=String(step.done);li.dataset.current=String(step.kind===guide.kind)
-      li.textContent=step.label
+
+  function renderBuildDeck() {
+    const tab = TABS.find(t => t.id === activeTab) ?? TABS[0]
+    for (const btn of panel.querySelectorAll('[data-tab]')) {
+      btn.dataset.active = String(btn.dataset.tab === tab.id)
+    }
+    const container = read('build-cards')
+    container.dataset.cols = String(tab.keys.length)
+    container.replaceChildren(...tab.keys.map((kind, i) => {
+      const d = defs[kind]
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.dataset.build = kind
+      btn.dataset.active = String(chosen === kind)
+      btn.dataset.recommended = String(guide?.kind === kind)
+      const ok = !frame || (frame.stock.material >= d.cost && frame.stock.alloy >= d.alloyCost && frame.stock.heavy >= d.heavyCost)
+      btn.dataset.affordable = String(ok)
+      btn.innerHTML = `<b>${i + 1} · ${d.name}</b><em>${costText(d)}</em><small>${d.description}</small>`
+      return btn
+    }))
+  }
+
+  function refreshGuide(force = false) {
+    if (!frame) return
+    const key = [frame.buildings.length, frame.stock.material, frame.milestones.materialDelivered,
+      frame.milestones.gearProduced, frame.milestones.poisResolved, frame.milestones.wavesCleared, Math.floor(frame.tick / 10)].join('|')
+    if (!force && guide && guideKey === key) return
+    guideKey = key
+    guide = frontierGuide(frame, defs, previewPlacement)
+    read('guide-progress').textContent = `${guide.index} / ${guide.total}`
+    read('guide-title').textContent = guide.title
+    read('guide-description').textContent = guide.description
+    read('guide-steps').replaceChildren(...guide.steps.map(step => {
+      const li = document.createElement('li')
+      li.className = 'fd-guide-step'
+      li.dataset.done = String(step.done)
+      li.dataset.current = String(step.kind === guide.kind)
+      li.textContent = step.label
       return li
     }))
-    const milestones=read('guide-milestones')
-    milestones.replaceChildren(...guide.milestones.map(item=>{
-      const row=document.createElement('div');row.dataset.done=String(item.done)
-      const label=document.createElement('strong'),detail=document.createElement('small')
-      label.textContent=(item.done?'✓ ':'· ')+item.label;detail.textContent=item.detail
-      row.append(label,detail);return row
+    read('guide-milestones').replaceChildren(...guide.milestones.map(item => {
+      const row = document.createElement('div')
+      row.innerHTML = `<strong>${item.done ? '✓ ' : '· '}${item.label}</strong><small>${item.detail}</small>`
+      return row
     }))
-    const build=panel.querySelector('[data-action=guide-build]'),place=panel.querySelector('[data-action=guide-place]')
-    build.hidden=place.hidden=!guide.kind
-    build.disabled=!guide.point
-    build.textContent=guide.kind?'建议位置建造'+BUILD_NAMES[guide.kind]:'建议位置建造'
-    for(const btn of panel.querySelectorAll('[data-build]')) btn.dataset.recommended=String(btn.dataset.build===guide.kind)
+    const buildBtn = panel.querySelector('[data-action=guide-build]')
+    const placeBtn = panel.querySelector('[data-action=guide-place]')
+    buildBtn.hidden = placeBtn.hidden = !guide.kind
+    buildBtn.disabled = !guide.point
+    buildBtn.textContent = guide.kind ? `建议位置建${defs[guide.kind].name}` : '建议位置建造'
   }
-  function drawGuideMarker(now) {
-    const point=guideHidden||chosen?null:guide?.point
-    if(!point){marker.visible=false;markerTag.hidden=true;return}
-    const key=point.x+':'+point.y+':'+guide.kind
-    if(markerKey!==key){
-      markerKey=key
-      if(markerRing){marker.remove(markerRing);markerRing.geometry.dispose();markerRing.material.dispose()}
-      markerRing=terrainRing(point,Math.max(defs[guide.kind].width,defs[guide.kind].height)*.58,0xffd18a,localHeight)
-      marker.add(markerRing)
+
+  function renderWaveCard() {
+    if (!frame) return
+    const w = frame.wave, obj = frame.objective
+    const sig = [obj.title, w.state, w.countdown, w.remainingEnemies, w.waveNumber, w.scouted, obj.canStartWave, obj.stageComplete, obj.defeated].join('|')
+    if (sig === lastWaveSig) return
+    lastWaveSig = sig
+    const card = read('wave-card')
+    card.dataset.alert = String(w.state === 'warning' || w.state === 'assault' || w.state === 'combat' || w.state === 'cleanup')
+    card.dataset.recovery = String(w.state === 'recovery')
+    read('stage-title').textContent = obj.title
+    const status = w.state === 'warning' ? `⚠ 第 ${w.waveNumber} 波倒计时：${w.countdown} 秒`
+      : w.state === 'assault' || w.state === 'combat' || w.state === 'cleanup' ? `⚔ 第 ${w.waveNumber} 波交战中 · 剩余敌群 ${w.remainingEnemies}`
+      : w.state === 'recovery' ? `✓ 第 ${w.waveNumber} 波已击退 · 安全恢复期`
+      : w.state === 'defeat' ? '✖ 殖民中枢失守'
+      : WAVE_LABELS[w.state]
+    read('wave-status').textContent = status
+    const roles = w.knownRoles.map(r => ENEMY_NAMES[r] ?? r).join(' + ')
+    read('wave-detail').textContent = w.state === 'warning'
+      ? `来向：${w.spawnLane}${w.secondaryLane ? ` / ${w.secondaryLane}` : ''} · 已知敌型：${roles}`
+      : obj.summary
+    const act = read('wave-actions')
+    const buttons = []
+    if (obj.canStartWave) {
+      buttons.push(`<button type="button" class="fd-btn-primary" data-action="start-wave">${obj.startLabel}</button>`)
     }
-    marker.visible=true;marker.position.set(point.x,localHeight(point.x,point.y),point.y)
-    markerRing.material.opacity=.72+.24*Math.sin(now*.005)
-    const p=world(point),screen=stage.camera.project(p.x,p.y,9)
-    markerTag.hidden=false
-    markerTag.style.left=screen.x+'px';markerTag.style.top=screen.y+'px'
-    markerTag.textContent='建议建造 · '+BUILD_NAMES[guide.kind]
+    if (w.canTriggerEarly) {
+      buttons.push('<button type="button" class="fd-btn-danger" data-action="early-wave">防线就绪 · 立即迎战</button>')
+    }
+    if (obj.stageComplete && obj.nextChapterLabel) {
+      buttons.push(`<button type="button" class="fd-btn-primary" data-action="advance-chapter">${obj.nextChapterLabel}</button>`)
+    }
+    if (obj.defeated && obj.hasCheckpoint) {
+      buttons.push('<button type="button" class="fd-btn-primary" data-action="retry-checkpoint">从战前检查点重试</button>')
+    }
+    act.innerHTML = buttons.join('')
   }
-  function drawMap() {
-    if(!frame||!mapContext)return
-    const g=mapContext,w=mapCanvas.width,h=mapCanvas.height
-    const sx=w/FIELD_WIDTH,sy=h/FIELD_HEIGHT
-    g.drawImage(mapBase,0,0)
-    function circle(p,r,color){
-      g.beginPath();g.ellipse(p.x*sx,p.y*sy,r*sx,r*sy,0,0,Math.PI*2)
-      g.fillStyle=color;g.fill()
-    }
-    circle(frame.terrain.rock,frame.terrain.rock.r,'#a99468')
-    circle(frame.terrain.water,frame.terrain.water.r,'#508aaf')
-    circle(frame.landingPad,frame.landingPad.r,'#706e61')
-    for(const b of frame.buildings){
-      g.fillStyle=b.state==='construction'?'#d2b16b':'#9dbbd4'
-      g.fillRect((b.x-b.width/2)*sx,(b.y-b.height/2)*sy,b.width*sx,b.height*sy)
-    }
-    for(const t of frame.trucks)circle(t,8,'#e1b86f')
-    for(const r of frame.residents)circle(r,4,'#a5d9b2')
-    if(guide?.point){g.strokeStyle='#f9d38b';g.lineWidth=1.4;g.strokeRect(guide.point.x*sx-4,guide.point.y*sy-4,8,8)}
-    const bounds=stage.camera.bounds(),view=local({x:bounds.x,y:bounds.y})
-    g.strokeStyle='#f5ede0';g.lineWidth=1
-    g.strokeRect(view.x*sx,view.y*sy,bounds.w*sx,bounds.h*sy)
-  }
-  function setStat(key,value) { const el=stateEls.get(key);if(el)el.textContent=value }
-  function renderPanel() {
-    if(!frame)return
-    for(const key of ['material','rock','water','alloy'])setStat(key,fmt(frame.stock[key]))
-    setStat('population',fmt(frame.population)+' / '+fmt(frame.beds))
-    setStat('service',fmt(frame.service))
-    setStat('jobs',fmt(frame.jobs.employed)+' / '+fmt(frame.jobs.available))
-    setStat('power',fmt(frame.power.used)+' / '+fmt(frame.power.capacity))
-    setStat('arrival',Number.isFinite(frame.nextArrival)?Math.ceil(frame.nextArrival)+'秒':'—')
-    read('ship').textContent=SHIPS[frame.ship?.state]??'等待下一班航船'
-    read('cargo').textContent='下班预计 '+fmt(frame.nextPassengers)+'人 / '+fmt(frame.nextMaterials)+'建材；剩余货运额度 '+fmt(frame.cargoBudget)
-    const priority=panel.querySelector('#fd-priority')
-    if(frame.arrivalPriority&&priority.value!==frame.arrivalPriority)priority.value=frame.arrivalPriority
-    panel.querySelector('[data-action=pause]').textContent=paused?'继续':'暂停'
-    for(const btn of panel.querySelectorAll('[data-build]')) {
-      btn.dataset.active=String(btn.dataset.build===chosen)
-      btn.dataset.affordable=String(frame.stock.material>=defs[btn.dataset.build].cost)
-    }
-    read('build-hint').textContent=chosen?
-      '放置：'+BUILD_NAMES[chosen]+' · 左键确认 · Esc或右键取消':
-      '选择建筑后在战场放置 · Esc 取消 · WASD / 方向键移动 · 滚轮缩放'
-    const b=selectedBuilding(frame,inspecting)
-    read('inspect-name').textContent=b?BUILD_NAMES[b.kind]:'殖民地经营'
-    const info=read('inspect')
-    info.replaceChildren()
-    const lines=b?[
-      '工况：'+(STATES[b.state]??b.state)+(b.state==='construction'?' '+Math.floor((b.progress??0)*100)+'%':''),
-      '岗位：'+fmt(b.workers)+' / '+fmt(b.workerNeed)+' · 电力：'+fmt(b.power)+' / '+fmt(b.powerNeed),
-      (b.reason||defs[b.kind]?.description||'起步居住、仓储和接驳'),
-      '进料：'+fmt(b.input)+' · 出料：'+fmt(b.output),
-    ]:[
-      '采矿 → 自动运输 → 加工 → 建材入库。',
-      '扩建住区、环控和水源，接收新居民。',
-      '空闲居民自动承接各产业岗位。',
-    ]
-    for(const line of lines) {
-      const p=document.createElement('p');p.textContent=line;info.append(p)
-    }
-    const facility=panel.querySelector('[data-action=facility]')
-    facility.hidden=!b||b.kind==='hq'||b.kind==='habitat'||b.state==='construction'
-    facility.textContent=b?.enabled?'暂停本设施':'恢复本设施'
-    refreshGuide()
-  }
-  let lastNote=''
-  function accept(next,isPaused) {
-    if(disposed)return
-    if(next.tick===0&&frame?.tick!==0) {
-      inspecting=null;chosen=null;prior=null
-      stageTick=-1
-      guide=null;guideKey=''
-      for(const [key,item] of instances){releaseInstance(item);instances.delete(key)}
-      lastNote=''
-    }
-    prior=frame;frame=next;frameAt=performance.now();paused=isPaused
-    if(next.tick!==stageTick) {
-      stage.accept(emptyStageFrame(next.tick,map),frameAt)
-      stageTick=next.tick
-    }
-    if(next.message&&next.message!==lastNote) {notify(next.message);lastNote=next.message}
-    renderPanel()
-    loading.hidden=true
-  }
-  function choose(kind) {
-    chosen=chosen===kind?null:kind
-    inspecting=null
-    renderPanel();updateGhost()
-  }
-  const pointer=e=>local(stage.camera.ground({x:e.clientX,y:e.clientY}))
-  function onMove(e) {
-    cursor=pointer(e)
-    if(drag){stage.camera.pan(drag.x-e.clientX,drag.y-e.clientY);drag={x:e.clientX,y:e.clientY};cursor=pointer(e)}
-    updateGhost()
-  }
-  function onDown(e) {
-    if(e.button===1){drag={x:e.clientX,y:e.clientY};e.preventDefault();return}
-    if(e.button!==0||!frame)return
-    cursor=pointer(e)
-    if(chosen){
-      match?.place(chosen,Math.round(cursor.x),Math.round(cursor.y))
+
+  function renderRightPanel() {
+    if (!frame) return
+    const b = inspecting ? frame.buildings.find(x => x.id === inspecting) : null
+    const readyPoi = frame.pois.find(p => p.canInteract)
+    const sig = [
+      squadSelected ? 'S' : b ? `B:${b.id}:${b.state}:${b.level}:${Math.round(b.hp)}:${b.enabled}:${b.gatePolicy}:${b.armoryMode}:${b.workers}:${b.power}:${b.input}:${b.output}` : 'C',
+      frame.squad.heroLevel, frame.squad.heroXp, frame.squad.perkChoices.length, frame.squad.skillCooldown,
+      frame.squad.skillActive, frame.squad.carrying ?? '', frame.squad.downedHeroTimer,
+      frame.squad.members.map(m => Math.round(m.hp)).join(','),
+      readyPoi ? `${readyPoi.id}:${readyPoi.state}` : '',
+      frame.defense.targetGarrison, frame.defense.damagedCount, frame.defense.turretBoost, frame.defense.reconBonus,
+      frame.defense.zones.map(z => `${z.target}/${z.present}`).join(','),
+      frame.weather.current, frame.weather.timeLeft, frame.arrivalPriority, frame.nextPassengers, frame.nextMaterials,
+    ].join('|')
+    if (sig === lastRightSig) return
+    lastRightSig = sig
+
+    const body = read('right-body')
+    if (squadSelected) {
+      const sq = frame.squad
+      const perkHtml = sq.perkChoices.length ? `
+        <div class="fd-perk-card">
+          <strong>★ 英雄升级专精三选一 (Lv.${sq.heroLevel})</strong>
+          ${sq.perkChoices.map(p => `<button type="button" class="fd-btn-primary" data-perk="${p.id}"><b>${p.label}</b><br><small>${p.detail}</small></button>`).join('')}
+        </div>` : ''
+      const poiHtml = readyPoi ? `
+        <div class="fd-poi-card">
+          <strong>✦ 探索处分 · ${readyPoi.name}</strong>
+          <small>${readyPoi.description}</small>
+          ${readyPoi.choices.map(c => `<button type="button" class="fd-btn-primary" data-poi="${readyPoi.id}" data-choice="${c.id}"><b>${c.label}</b><br><small>${c.detail}</small></button>`).join('')}
+        </div>` : ''
+      const membersHtml = sq.members.map(m => {
+        const pct = Math.round((m.hp / m.maxHp) * 100)
+        return `<div class="fd-member">
+          <span>${ROLE_NAMES[m.role] ?? m.role}</span>
+          <div class="fd-hp-track"><div class="fd-hp-fill" data-low="${pct < 38}" style="width:${pct}%"></div></div>
+          <small>${m.downed ? '救治中' : `${Math.ceil(m.hp)}/${m.maxHp}`}</small>
+        </div>`
+      }).join('')
+      body.innerHTML = `
+        <div class="fd-section-head"><span>英雄远征小队</span><small>Lv.${sq.heroLevel} · XP ${sq.heroXp}/${sq.heroNextXp}</small></div>
+        <p>${sq.downedHeroTimer > 0 ? `英雄基地救治中：剩余 ${sq.downedHeroTimer} 秒` : '右键地面移动，右键敌群/探索点清剿。'}</p>
+        ${sq.carrying ? `<p style="color:#ffd88c">携带物资：${sq.carrying}</p>` : ''}
+        <div class="fd-member-list">${membersHtml}</div>
+        <div class="fd-btn-row">
+          <button type="button" class="fd-btn-primary" data-action="squad-skill" ${sq.skillCooldown > 0 || sq.downedHeroTimer > 0 ? 'disabled' : ''}>
+            ${sq.skillActive > 0 ? `号令激活(${sq.skillActive}s)` : sq.skillCooldown > 0 ? `Q · 号令冷却(${sq.skillCooldown}s)` : 'Q · 战术号令'}
+          </button>
+          <button type="button" data-action="squad-recall">R · 回营</button>
+        </div>
+        <div class="fd-btn-row">
+          <button type="button" data-recall-zone="ne">增援东北防线</button>
+          <button type="button" data-recall-zone="north">增援北峡侧路</button>
+        </div>
+        ${perkHtml}
+        ${poiHtml}
+        <hr>
+        <div class="fd-section-head"><span>外围探索点</span><small>${frame.milestones.poisResolved}/3</small></div>
+        ${frame.pois.map(p => `<div class="fd-zone-row">
+          <span>${p.name} (${p.state === 'guarded' ? `守卫${p.guardsAlive}` : p.state === 'ready' ? '可交互' : '完成'})</span>
+          <button type="button" data-goto-poi="${p.id}">前往</button>
+        </div>`).join('')}
+      `
       return
     }
-    const hit=frame.buildings.filter(b=>Math.abs(cursor.x-b.x)<=b.width/2&&Math.abs(cursor.y-b.y)<=b.height/2)
-      .sort((a,b)=>distance(cursor,a)-distance(cursor,b))[0]
-    inspecting=hit?.id??null
-    renderPanel()
+
+    if (b) {
+      const name = b.kind === 'hq' ? '殖民中枢' : (defs[b.kind]?.name ?? b.kind)
+      const extras = []
+      if (b.kind === 'habitat' && b.level < 2 && b.state !== 'construction' && b.state !== 'ruined') {
+        extras.push('<button type="button" class="fd-btn-primary" style="width:100%;margin-top:6px" data-action="upgrade-building">升级社区住宅（4建材+1合金 → 12床位）</button>')
+      }
+      if (b.kind === 'gate' && b.state !== 'ruined') {
+        extras.push(`<label><small>闸门战备政策</small></label>
+          <select data-select="gate-policy">
+            <option value="auto" ${b.gatePolicy === 'auto' ? 'selected' : ''}>自动 · 平时放行 / 战时锁闭</option>
+            <option value="locked" ${b.gatePolicy === 'locked' ? 'selected' : ''}>强制锁闭（阻隔所有通行）</option>
+            <option value="open" ${b.gatePolicy === 'open' ? 'selected' : ''}>保持敞开（留出引怪通道）</option>
+          </select>`)
+      }
+      if (b.kind === 'armory' && b.state !== 'ruined') {
+        extras.push(`<label><small>军工制造偏好</small></label>
+          <select data-select="armory-mode">
+            <option value="balanced" ${b.armoryMode === 'balanced' ? 'selected' : ''}>均衡 · 交替产装具与重件</option>
+            <option value="gear" ${b.armoryMode === 'gear' ? 'selected' : ''}>优先步兵装具（1建材+1合金）</option>
+            <option value="heavy" ${b.armoryMode === 'heavy' ? 'selected' : ''}>优先重型部件（1建材+2合金）</option>
+          </select>`)
+      }
+      if (!['hq', 'habitat', 'wall', 'gate'].includes(b.kind) && b.state !== 'construction' && b.state !== 'ruined') {
+        extras.push(`<button type="button" style="width:100%;margin-top:5px" data-action="toggle-facility">${b.enabled ? '暂停设施' : '恢复运行'}</button>`)
+      }
+      body.innerHTML = `
+        <div class="fd-section-head"><span>${name}${b.level >= 2 ? ' Lv.2' : ''}</span><small>${STATES[b.state] ?? b.state}</small></div>
+        <p>耐久：${Math.ceil(b.hp)} / ${b.maxHp}</p>
+        <p>岗位：${b.workers}/${b.workerNeed} · 电力：${b.power}/${b.powerNeed}${b.powerYield ? ` · 发电 +${b.powerYield}` : ''}</p>
+        <p>进料：${b.input} · 出料：${b.output}</p>
+        <small>${b.reason}</small>
+        ${extras.join('')}
+        <hr>
+        <button type="button" style="width:100%" data-action="clear-inspect">返回殖民地总览</button>
+      `
+      return
+    }
+
+    // Colony Defense + Weather + Shuttle overview
+    const def = frame.defense
+    const w = frame.weather
+    body.innerHTML = `
+      <div class="fd-section-head"><span>城防与自动守备</span><small>${def.turretBoost ? '炮台+35% ' : ''}${def.reconBonus ? '侦察+20%' : ''}</small></div>
+      <div class="fd-zone-row">
+        <span>目标守备人数（在编 ${frame.jobs.garrison}/${def.targetGarrison}）</span>
+        <span>
+          <button type="button" data-garrison="-1">-</button>
+          <button type="button" data-garrison="1">+</button>
+        </span>
+      </div>
+      ${def.zones.map(z => `<div class="fd-zone-row">
+        <span>${z.name}：到岗 ${z.present}/${z.target}</span>
+        <span>
+          <button type="button" data-zone="${z.id}" data-delta="-1">-</button>
+          <button type="button" data-zone="${z.id}" data-delta="1">+</button>
+        </span>
+      </div>`).join('')}
+      <button type="button" class="${def.damagedCount ? 'fd-btn-primary' : ''}" style="width:100%;margin-top:5px" data-action="repair-all" ${def.damagedCount ? '' : 'disabled'}>
+        ${def.damagedCount ? `批量抢修 ${def.damagedCount} 处（${def.repairMaterial}建材${def.repairAlloy ? `+${def.repairAlloy}合金` : ''}）` : '全部工事与建筑完好'}
+      </button>
+      <hr>
+      <div class="fd-section-head"><span>天气与能源预报</span><small>余 ${w.timeLeft}秒</small></div>
+      <div class="fd-weather-row"><strong>当前：${w.label}</strong><span>风电 +${frame.power.wind} / 储能 ${frame.power.stored}</span></div>
+      ${w.forecast.map(f => `<div class="fd-weather-row"><span>${f.startsIn}秒后 → ${f.label}</span><small>持续 ${f.duration}s</small></div>`).join('')}
+      <hr>
+      <div class="fd-section-head"><span>轨道接驳调度</span><small>${Math.ceil(frame.nextArrival)}秒后</small></div>
+      <select data-select="priority">
+        <option value="balanced" ${frame.arrivalPriority === 'balanced' ? 'selected' : ''}>均衡 · 居民与建材</option>
+        <option value="people" ${frame.arrivalPriority === 'people' ? 'selected' : ''}>居民优先（加快补员）</option>
+        <option value="materials" ${frame.arrivalPriority === 'materials' ? 'selected' : ''}>工业建材优先</option>
+      </select>
+      <small>下班预计 ${frame.nextPassengers}人 / ${frame.nextMaterials}建材 · 候船 ${frame.waitingPassengers}人 · 剩余援助 ${frame.cargoBudget}</small>
+      ${readyPoi ? `<div class="fd-poi-card"><strong>✦ ${readyPoi.name} 可交互</strong><button type="button" class="fd-btn-squad" data-action="select-squad">打开小队处分面板</button></div>` : ''}
+    `
   }
-  const onUp=()=>{drag=null}
-  const onContext=e=>{e.preventDefault();chosen=null;renderPanel();updateGhost()}
-  const onWheel=e=>{e.preventDefault();stage.camera.zoom({x:e.clientX,y:e.clientY},e.deltaY);cursor=pointer(e);updateGhost()}
-  const onKey=e=>{
-    if(['SELECT','INPUT','TEXTAREA','BUTTON'].includes(e.target?.tagName))return
-    if(e.code==='Escape'){chosen=null;updateGhost();renderPanel();e.preventDefault();return}
-    if(/^Digit[1-5]$/.test(e.code)&&frame){choose(BUILD_KEYS[Number(e.code.slice(-1))-1]);e.preventDefault()}
-    if(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)){keyPressed.add(e.code);e.preventDefault()}
+
+  function renderModal() {
+    if (!frame) return
+    const modal = read('modal')
+    const obj = frame.objective
+    const key = obj.defeated ? `defeat:${frame.wave.waveNumber}` : obj.stageComplete ? `win:${frame.chapter}:${frame.wave.waveNumber}` : ''
+    if (!key || key === dismissedModalKey) { modal.hidden = true; return }
+    modal.hidden = false
+    const set = frame.wave.lastSettlement
+    if (obj.defeated) {
+      read('modal-title').textContent = '殖民中枢失守'
+      read('modal-text').textContent = set?.summary ?? '防线被虫潮突破。'
+      read('modal-sub').textContent = '可以从战前检查点恢复原基地重新调整墙门与守备布局，或重新开局。'
+      read('modal-actions').innerHTML = `
+        ${obj.hasCheckpoint ? '<button type="button" class="fd-btn-primary" data-action="retry-checkpoint">从战前检查点重试</button>' : ''}
+        <button type="button" data-action="reset">重新开局</button>
+      `
+    } else {
+      read('modal-title').textContent = `${obj.title} · 防守胜利！`
+      read('modal-text').textContent = set?.summary ?? '本阶段虫潮已全部肃清。'
+      read('modal-sub').textContent = `击杀敌群 ${set?.killed ?? 0} · 阵亡士兵 ${set?.lostSoldiers ?? 0} · 可先留在当前基地批量修复与扩建，再进入下一章。`
+      read('modal-actions').innerHTML = `
+        <button type="button" class="fd-btn-primary" data-action="advance-chapter">${obj.nextChapterLabel ?? '继续无尽发展'}</button>
+        <button type="button" data-action="dismiss-modal">留在本基地继续建设</button>
+      `
+    }
   }
-  const onKeyUp=e=>keyPressed.delete(e.code)
-  const onBlur=()=>{keyPressed.clear();drag=null}
-  const onResize=()=>stage.resize()
-  const listeners=[
-    [arena,'pointermove',onMove],[arena,'pointerdown',onDown],
-    [window,'pointerup',onUp],[arena,'contextmenu',onContext],
-    [arena,'wheel',onWheel,{passive:false}],[window,'keydown',onKey],
-    [window,'keyup',onKeyUp],[window,'blur',onBlur],[window,'resize',onResize],
+
+  function drawGuideMarker(now) {
+    const point = guideHidden || chosen ? null : guide?.point
+    if (!point) { marker.visible = false; markerTag.hidden = true; return }
+    const key = `${point.x}:${point.y}:${guide.kind}`
+    if (markerKey !== key) {
+      markerKey = key
+      if (markerRing) { marker.remove(markerRing); markerRing.geometry.dispose(); markerRing.material.dispose() }
+      markerRing = terrainRing(point, Math.max(defs[guide.kind].width, defs[guide.kind].height) * .58, 0xffd18a, localHeight)
+      marker.add(markerRing)
+    }
+    marker.visible = true
+    marker.position.set(point.x, localHeight(point.x, point.y), point.y)
+    markerRing.material.opacity = .72 + .24 * Math.sin(now * .005)
+    const p = world(point), screen = stage.camera.project(p.x, p.y, 10)
+    markerTag.hidden = false
+    markerTag.style.left = screen.x + 'px'
+    markerTag.style.top = screen.y + 'px'
+    markerTag.textContent = '建议位置 · ' + defs[guide.kind].name
+  }
+
+  function drawMap() {
+    if (!frame || !mapContext) return
+    const g = mapContext, w = mapCanvas.width, h = mapCanvas.height
+    const sx = w / mapWidth, sy = h / mapHeight
+    g.drawImage(mapBase, 0, 0)
+    const dot = (p, r, color) => { g.beginPath(); g.arc(p.x * sx, p.y * sy, r, 0, Math.PI * 2); g.fillStyle = color; g.fill() }
+    dot(frame.terrain.rock, Math.max(4, frame.terrain.rock.r * sx), '#a99468aa')
+    dot(frame.terrain.metal, Math.max(4, frame.terrain.metal.r * sx), '#d49a52aa')
+    dot(frame.terrain.water, Math.max(4, frame.terrain.water.r * sx), '#508aafaa')
+    dot(frame.terrain.windRidge, Math.max(4, frame.terrain.windRidge.r * sx), '#77d4bc66')
+    for (const poi of frame.pois ?? []) {
+      dot(poi, 4.5, poi.state === 'resolved' ? '#6be2a8' : '#ffd56a')
+    }
+    for (const sp of frame.spawns ?? []) {
+      dot(sp, sp.active ? 6 : 4, sp.active ? '#ff5242' : '#9c3b35')
+    }
+    for (const b of frame.buildings) {
+      g.fillStyle = b.state === 'ruined' ? '#69403b' : b.kind === 'wall' || b.kind === 'gate' ? '#cbd7dd' : b.kind === 'turret' ? '#f0c66c' : '#80b5d9'
+      g.fillRect((b.x - b.width / 2) * sx, (b.y - b.height / 2) * sy, Math.max(2, b.width * sx), Math.max(2, b.height * sy))
+    }
+    for (const t of frame.trucks) dot(t, 2, '#e1b86f')
+    for (const u of frame.garrisonUnits ?? []) dot(u, 2.2, '#6baeff')
+    for (const u of frame.squad?.members ?? []) if (!u.downed) dot(u, u.role === 'hero' ? 3.5 : 2.5, '#6bf6ff')
+    for (const e of frame.enemies ?? []) dot(e, e.role === 'breacher' ? 3.5 : 2.2, '#ff5342')
+    const bounds = stage.camera.bounds(), view = local({x: bounds.x, y: bounds.y})
+    g.strokeStyle = '#f5ede0'; g.lineWidth = 1.2
+    g.strokeRect(view.x * sx, view.y * sy, bounds.w * sx, bounds.h * sy)
+  }
+
+  function renderTopStats() {
+    if (!frame) return
+    const set = (k, v) => { const el = stateEls.get(k); if (el) el.textContent = v }
+    set('material', fmt(frame.stock.material))
+    set('alloy', fmt(frame.stock.alloy))
+    set('water', fmt(frame.stock.water))
+    set('gear', fmt(frame.stock.gear))
+    set('heavy', fmt(frame.stock.heavy))
+    set('meds', fmt(frame.stock.meds))
+    set('population', `${frame.population}/${frame.beds}`)
+    set('service', fmt(frame.service))
+    set('jobs', `${frame.jobs.employed}/${frame.jobs.available}/${frame.jobs.garrison + frame.jobs.squad}`)
+    set('power', `${frame.power.used}/${fmt(frame.power.capacity)}${frame.power.maxStored ? ` · 储${frame.power.stored}` : ''}`)
+    set('weather', `${frame.weather.label} ${frame.weather.timeLeft}s`)
+    set('arrival', `${Math.ceil(frame.nextArrival)}秒`)
+    read('mode-tag').textContent = frame.mode === 'campaign' ? `剧情模式 · 第 ${frame.chapter} 章` : `无尽模式 · 第 ${frame.wave.waveNumber + 1} 阶段`
+    panel.querySelector('[data-action=mode-toggle]').textContent = frame.mode === 'campaign' ? '切无尽模式' : '切剧情模式'
+    panel.querySelector('[data-action=pause]').textContent = paused ? '继续' : '暂停'
+  }
+
+  let lastNote = ''
+  function accept(next, isPaused) {
+    if (disposed) return
+    if (next.tick === 0 && frame?.tick !== 0) {
+      inspecting = null; chosen = null; prior = null; squadSelected = false
+      stageTick = -1; guide = null; guideKey = ''; lastNote = ''; dismissedModalKey = ''
+      lastRightSig = ''; lastWaveSig = ''
+      for (const [key, item] of instances) { releaseInstance(item); instances.delete(key) }
+      for (const [, el] of hpBars) el.remove()
+      hpBars.clear()
+    }
+    prior = frame
+    frame = next
+    frameAt = performance.now()
+    paused = isPaused
+
+    if (next.tick !== stageTick) {
+      stage.accept(emptyStageFrame(next.tick, map), frameAt)
+      stageTick = next.tick
+    }
+    const wSig = `${next.weather.current}:${next.weather.windStrength}:${next.weather.intensity}`
+    if (wSig !== lastWeatherSig) {
+      lastWeatherSig = wSig
+      stage.configureEnvironment({
+        scene: 'terrain',
+        weather: next.weather.current,
+        windStrength: next.weather.windStrength,
+        intensity: next.weather.intensity,
+        weatherVisible: true,
+      })
+    }
+    if (next.message && next.message !== lastNote) { notify(next.message); lastNote = next.message }
+    renderTopStats()
+    refreshGuide()
+    renderBuildDeck()
+    renderWaveCard()
+    renderRightPanel()
+    renderModal()
+    loading.hidden = true
+  }
+
+  function choose(kind) {
+    chosen = chosen === kind ? null : kind
+    wallDragStart = null
+    if (chosen) { inspecting = null; squadSelected = false }
+    renderBuildDeck(); renderRightPanel(); updateGhost()
+  }
+
+  const pointer = e => local(stage.camera.ground({x: e.clientX, y: e.clientY}))
+
+  function onMove(e) {
+    cursor = pointer(e)
+    if (panDrag) {
+      stage.camera.pan(panDrag.x - e.clientX, panDrag.y - e.clientY)
+      panDrag = {x: e.clientX, y: e.clientY}
+      cursor = pointer(e)
+    }
+    updateGhost()
+  }
+
+  function onDown(e) {
+    if (e.button === 1) { panDrag = {x: e.clientX, y: e.clientY}; e.preventDefault(); return }
+    if (e.button !== 0 || !frame) return
+    cursor = pointer(e)
+    if (chosen) {
+      if (chosen === 'wall') { wallDragStart = {...cursor}; updateGhost(); return }
+      const pt = snapBuildPoint(chosen, cursor.x, cursor.y)
+      match?.place(chosen, pt.x, pt.y)
+      return
+    }
+    // Check squad hit first
+    const hitSquad = frame.squad?.members?.some(m => !m.downed && distance(cursor, m) <= 32)
+    if (hitSquad) {
+      squadSelected = true; inspecting = null; lastRightSig = ''; renderRightPanel(); return
+    }
+    // Check ready POI click
+    const hitPoi = frame.pois?.find(p => distance(cursor, p) <= p.r * 0.85)
+    if (hitPoi) {
+      squadSelected = true; inspecting = null; lastRightSig = ''
+      match?.squadMove(hitPoi.x, hitPoi.y, true)
+      spawnFxVisual({kind: 'order', x: hitPoi.x, y: hitPoi.y, tx: hitPoi.x, ty: hitPoi.y}, performance.now())
+      renderRightPanel()
+      return
+    }
+    // Check building hit
+    const hitB = frame.buildings
+      .filter(b => Math.abs(cursor.x - b.x) <= b.width / 2 + 6 && Math.abs(cursor.y - b.y) <= b.height / 2 + 6)
+      .sort((a, b) => distance(cursor, a) - distance(cursor, b))[0]
+    inspecting = hitB?.id ?? null
+    squadSelected = false
+    lastRightSig = ''
+    renderRightPanel()
+  }
+
+  function onUp(e) {
+    panDrag = null
+    if (e.button === 0 && chosen === 'wall' && wallDragStart && cursor) {
+      match?.placeWallLine(wallDragStart, cursor)
+      wallDragStart = null
+      updateGhost()
+    }
+  }
+
+  function onContext(e) {
+    e.preventDefault()
+    if (chosen) {
+      chosen = null; wallDragStart = null
+      renderBuildDeck(); updateGhost(); return
+    }
+    if (!frame) return
+    const pt = pointer(e)
+    const nearEnemy = frame.enemies?.some(en => distance(pt, en) < 110)
+    const nearPoi = frame.pois?.some(p => distance(pt, p) < p.r + 40)
+    squadSelected = true; inspecting = null; lastRightSig = ''
+    match?.squadMove(pt.x, pt.y, Boolean(nearEnemy || nearPoi || e.shiftKey))
+    spawnFxVisual({kind: 'order', x: pt.x, y: pt.y, tx: pt.x, ty: pt.y}, performance.now())
+    renderRightPanel()
+  }
+
+  const onWheel = e => { e.preventDefault(); stage.camera.zoom({x: e.clientX, y: e.clientY}, e.deltaY); cursor = pointer(e); updateGhost() }
+
+  function onKey(e) {
+    if (['SELECT', 'INPUT', 'TEXTAREA'].includes(e.target?.tagName)) return
+    if (e.code === 'Escape') { chosen = null; wallDragStart = null; updateGhost(); renderBuildDeck(); e.preventDefault(); return }
+    if (e.code === 'F1') {
+      squadSelected = true; inspecting = null; chosen = null; lastRightSig = ''
+      if (frame?.squad?.center) stage.camera.look(world(frame.squad.center))
+      renderBuildDeck(); renderRightPanel(); updateGhost(); e.preventDefault(); return
+    }
+    if (e.code === 'KeyQ' && frame) { match?.squadSkill(); e.preventDefault(); return }
+    if (e.code === 'KeyR' && frame) { match?.squadRecall(); e.preventDefault(); return }
+    if (e.code === 'Space' && frame) {
+      const target = squadSelected ? frame.squad.center : {x: 960, y: 1140}
+      stage.camera.look(world(target)); e.preventDefault(); return
+    }
+    if (e.code === 'Tab') {
+      const idx = TABS.findIndex(t => t.id === activeTab)
+      activeTab = TABS[(idx + 1) % TABS.length].id
+      renderBuildDeck(); e.preventDefault(); return
+    }
+    if (/^Digit[1-7]$/.test(e.code) && frame) {
+      const tab = TABS.find(t => t.id === activeTab)
+      const kind = tab?.keys[Number(e.code.slice(-1)) - 1]
+      if (kind) { choose(kind); e.preventDefault() }
+      return
+    }
+    if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+      keyPressed.add(e.code); e.preventDefault()
+    }
+  }
+
+  const onKeyUp = e => keyPressed.delete(e.code)
+  const onBlur = () => { keyPressed.clear(); panDrag = null; wallDragStart = null }
+  const onResize = () => stage.resize()
+  const listeners = [
+    [arena, 'pointermove', onMove], [arena, 'pointerdown', onDown],
+    [window, 'pointerup', onUp], [arena, 'contextmenu', onContext],
+    [arena, 'wheel', onWheel, {passive: false}], [window, 'keydown', onKey],
+    [window, 'keyup', onKeyUp], [window, 'blur', onBlur], [window, 'resize', onResize],
   ]
-  for(const [target,type,handler,opts] of listeners)target.addEventListener(type,handler,opts)
-  panel.addEventListener('click',e=>{
-    const button=e.target.closest('button')
-    if(!button)return
-    if(button.dataset.action==='home'){
-      const url=new URL(location.href);url.search='?menu=1';location.href=url.href;return
-    }
-    if(button.dataset.action==='reset') {
-      chosen=null;inspecting=null;updateGhost();match?.reset();return
-    }
-    if(button.dataset.action==='focus'){
-      stage.camera.reset();stage.camera.look(world({x:FIELD_WIDTH/2,y:FIELD_HEIGHT/2}));return
-    }
-    if(button.dataset.action==='guide-toggle'){
-      guideHidden=!guideHidden
-      panel.querySelector('.fd-guide-body').hidden=guideHidden
-      button.textContent=guideHidden?'展开':'收起'
-      button.setAttribute('aria-expanded',String(!guideHidden));return
-    }
-    if(!frame)return
-    if(button.dataset.action==='guide-build'||button.dataset.action==='guide-place'){
-      refreshGuide(true)
-      if(!guide?.kind)return
-      if(button.dataset.action==='guide-build'){
-        if(guide.point){
-          chosen=null;cursor=null
-          const p=world(guide.point),bounds=stage.camera.bounds()
-          if(p.x<bounds.x||p.x>bounds.x+bounds.w||p.y<bounds.y||p.y>bounds.y+bounds.h)stage.camera.look(p)
-          match?.place(guide.kind,guide.point.x,guide.point.y);updateGhost()
-        }
-      }else{
-        chosen=guide.kind;inspecting=null
-        if(guide.point){cursor=guide.point;stage.camera.look(world(guide.point))}
-        renderPanel();updateGhost()
+  for (const [target, type, handler, opts] of listeners) target.addEventListener(type, handler, opts)
+
+  panel.addEventListener('click', e => {
+    const btn = e.target.closest('button')
+    if (!btn) return
+    if (btn.dataset.tab) { activeTab = btn.dataset.tab; renderBuildDeck(); return }
+    if (btn.dataset.build) { choose(btn.dataset.build); return }
+    if (btn.dataset.perk) { match?.choosePerk(btn.dataset.perk); return }
+    if (btn.dataset.poi && btn.dataset.choice) { match?.resolvePoi(btn.dataset.poi, btn.dataset.choice); return }
+    if (btn.dataset.gotoPoi && frame) {
+      const poi = frame.pois.find(p => p.id === btn.dataset.gotoPoi)
+      if (poi) {
+        match?.squadMove(poi.x, poi.y, true)
+        stage.camera.look(world(poi))
+        spawnFxVisual({kind: 'order', x: poi.x, y: poi.y, tx: poi.x, ty: poi.y}, performance.now())
       }
       return
     }
-    if(button.dataset.build){choose(button.dataset.build);return}
-    if(button.dataset.action==='pause')match?.pause(!paused)
-    if(button.dataset.action==='facility'){
-      const b=selectedBuilding(frame,inspecting)
-      if(b)match?.setEnabled(b.id,!b.enabled)
+    if (btn.dataset.recallZone) { match?.squadRecall(btn.dataset.recallZone); return }
+    if (btn.dataset.garrison && frame) {
+      match?.setGarrisonPlan(frame.defense.targetGarrison + Number(btn.dataset.garrison))
+      return
     }
+    if (btn.dataset.zone && frame) {
+      const z = frame.defense.zones.find(x => x.id === btn.dataset.zone)
+      if (z) match?.setGarrisonPlan(frame.defense.targetGarrison, {[z.id]: Math.max(0, z.target + Number(btn.dataset.delta))})
+      return
+    }
+    const act = btn.dataset.action
+    if (!act) return
+    if (act === 'home') { const url = new URL(location.href); url.search = '?menu=1'; location.href = url.href; return }
+    if (act === 'reset') { chosen = null; inspecting = null; squadSelected = false; updateGhost(); match?.reset(frame?.mode); return }
+    if (act === 'mode-toggle' && frame) { match?.setMode(frame.mode === 'campaign' ? 'endless' : 'campaign'); return }
+    if (act === 'pause') { match?.pause(!paused); return }
+    if (act === 'save') { match?.exportSave(); return }
+    if (act === 'load') {
+      try {
+        const raw = localStorage.getItem(SAVE_KEY)
+        if (!raw) { notify('尚未找到本机存档。', true); return }
+        match?.importSave(raw)
+      } catch { notify('浏览器存储不可用，无法读档。', true) }
+      return
+    }
+    if (act === 'focus-hq') { stage.camera.look(world({x: 960, y: 1140})); return }
+    if (act === 'select-squad') {
+      squadSelected = true; inspecting = null; chosen = null; lastRightSig = ''
+      if (frame?.squad?.center) stage.camera.look(world(frame.squad.center))
+      renderBuildDeck(); renderRightPanel(); updateGhost(); return
+    }
+    if (act === 'guide-toggle') {
+      guideHidden = !guideHidden
+      panel.querySelector('.fd-guide-body').hidden = guideHidden
+      btn.textContent = guideHidden ? '展开' : '收起'
+      return
+    }
+    if (!frame) return
+    if (act === 'guide-build' || act === 'guide-place') {
+      refreshGuide(true)
+      if (!guide?.kind) return
+      if (act === 'guide-build' && guide.point) {
+        chosen = null; cursor = null
+        stage.camera.look(world(guide.point))
+        match?.place(guide.kind, guide.point.x, guide.point.y)
+        updateGhost()
+      } else {
+        const tab = TABS.find(t => t.keys.includes(guide.kind))
+        if (tab) activeTab = tab.id
+        chosen = guide.kind; inspecting = null; squadSelected = false
+        if (guide.point) { cursor = guide.point; stage.camera.look(world(guide.point)) }
+        renderBuildDeck(); renderRightPanel(); updateGhost()
+      }
+      return
+    }
+    if (act === 'start-wave') { match?.startWave(); return }
+    if (act === 'early-wave') { match?.triggerEarlyWave(); return }
+    if (act === 'advance-chapter') { dismissedModalKey = ''; match?.advanceChapter(); return }
+    if (act === 'retry-checkpoint') { dismissedModalKey = ''; match?.retryCheckpoint(); return }
+    if (act === 'dismiss-modal') {
+      dismissedModalKey = `win:${frame.chapter}:${frame.wave.waveNumber}`
+      read('modal').hidden = true
+      return
+    }
+    if (act === 'repair-all') { match?.repairAll(); return }
+    if (act === 'squad-skill') { match?.squadSkill(); return }
+    if (act === 'squad-recall') { match?.squadRecall(); return }
+    if (act === 'upgrade-building' && inspecting) { match?.upgradeBuilding(inspecting); return }
+    if (act === 'toggle-facility' && inspecting) {
+      const b = frame.buildings.find(x => x.id === inspecting)
+      if (b) match?.setEnabled(b.id, !b.enabled)
+      return
+    }
+    if (act === 'clear-inspect') { inspecting = null; lastRightSig = ''; renderRightPanel(); return }
   })
-  panel.querySelector('#fd-priority').addEventListener('change',e=>match?.setArrivalPriority(e.target.value))
-  mapCanvas.addEventListener('click',e=>{
-    const rect=mapCanvas.getBoundingClientRect()
-    const p={x:(e.clientX-rect.left)/rect.width*FIELD_WIDTH,y:(e.clientY-rect.top)/rect.height*FIELD_HEIGHT}
+
+  panel.addEventListener('change', e => {
+    const sel = e.target.closest('select')
+    if (!sel) return
+    const type = sel.dataset.select
+    if (type === 'priority') match?.setArrivalPriority(sel.value)
+    else if (type === 'gate-policy' && inspecting) match?.setGatePolicy(inspecting, sel.value)
+    else if (type === 'armory-mode' && inspecting) match?.setArmoryMode(inspecting, sel.value)
+  })
+
+  mapCanvas.addEventListener('click', e => {
+    const rect = mapCanvas.getBoundingClientRect()
+    const p = {x: (e.clientX - rect.left) / rect.width * mapWidth, y: (e.clientY - rect.top) / rect.height * mapHeight}
     stage.camera.look(world(p))
   })
+  mapCanvas.addEventListener('contextmenu', e => {
+    e.preventDefault()
+    const rect = mapCanvas.getBoundingClientRect()
+    const p = {x: (e.clientX - rect.left) / rect.width * mapWidth, y: (e.clientY - rect.top) / rect.height * mapHeight}
+    match?.squadMove(p.x, p.y, true)
+    spawnFxVisual({kind: 'order', x: p.x, y: p.y, tx: p.x, ty: p.y}, performance.now())
+  })
+
   stage.camera.setMap(map)
-  stage.camera.look(world({x:FIELD_WIDTH/2,y:FIELD_HEIGHT/2}))
+  stage.camera.look(world({x: 1020, y: 1060}))
   stage.resize()
+
   function render(now) {
-    if(disposed)return
-    const dt=Math.max(0,Math.min(.05,(now-last)/1000));last=now
-    const dx=(keyPressed.has('KeyD')||keyPressed.has('ArrowRight')?1:0)-(keyPressed.has('KeyA')||keyPressed.has('ArrowLeft')?1:0)
-    const dy=(keyPressed.has('KeyS')||keyPressed.has('ArrowDown')?1:0)-(keyPressed.has('KeyW')||keyPressed.has('ArrowUp')?1:0)
-    if(dx||dy)stage.camera.pan(dx*dt*650,dy*dt*650)
-    if(frame) {
+    if (disposed) return
+    const dt = Math.max(0, Math.min(.05, (now - last) / 1000))
+    last = now
+    const dx = (keyPressed.has('KeyD') || keyPressed.has('ArrowRight') ? 1 : 0) - (keyPressed.has('KeyA') || keyPressed.has('ArrowLeft') ? 1 : 0)
+    const dy = (keyPressed.has('KeyS') || keyPressed.has('ArrowDown') ? 1 : 0) - (keyPressed.has('KeyW') || keyPressed.has('ArrowUp') ? 1 : 0)
+    if (dx || dy) stage.camera.pan(dx * dt * 820, dy * dt * 820)
+    if (frame) {
       syncVisuals(now)
       updateGhost()
       drawGuideMarker(now)
       drawMap()
-      stage.draw({frame:emptyStageFrame(frame.tick,map),view:stage.camera.bounds(),selection:[],mode:'',cursor:null,
-        speed:1,scenario:'training',modal:'',selectSeq:0},undefined,now,true,undefined,undefined)
+      stage.draw({
+        frame: emptyStageFrame(frame.tick, map), view: stage.camera.bounds(),
+        selection: [], mode: '', cursor: null, speed: 1, scenario: 'training', modal: '', selectSeq: 0,
+      }, undefined, now, true, undefined, undefined)
     }
-    raf=requestAnimationFrame(render)
+    raf = requestAnimationFrame(render)
   }
-  const dispose=()=>{
-    if(disposed)return
-    disposed=true
+
+  const dispose = () => {
+    if (disposed) return
+    disposed = true
     cancelAnimationFrame(raf)
     match?.dispose()
-    for(const [target,type,handler,opts] of listeners)target.removeEventListener(type,handler,opts)
-    for(const item of instances.values())releaseInstance(item)
+    for (const [target, type, handler, opts] of listeners) target.removeEventListener(type, handler, opts)
+    for (const item of instances.values()) releaseInstance(item)
     instances.clear()
+    for (const el of hpBars.values()) el.remove()
+    hpBars.clear()
+    for (const fx of activeFx) { fx.mesh.geometry.dispose(); fx.mesh.material.dispose(); fx.mesh.removeFromParent() }
+    activeFx.length = 0
+    for (const g of ghosts) g.dispose()
     factory.dispose()
-    markerRing?.geometry.dispose();markerRing?.material.dispose()
+    markerRing?.geometry.dispose(); markerRing?.material.dispose()
     root.removeFromParent()
-    stage.dispose();tags.remove();panel.remove()
+    stage.dispose(); tags.remove(); panel.remove()
   }
-  window.addEventListener('pagehide',dispose,{once:true})
+  window.addEventListener('pagehide', dispose, {once: true})
+
   try {
-    match=await createMatch({snapshot:accept,placement:result=>{
-      if(result.ok){
-        inspecting=result.id??null
-        chosen=null;cursor=null;updateGhost()
-        notify('建造已安排。')
-      }else notify(result.reason??'位置无法建造。',true)
-      renderPanel()
-    },error:message=>{notify(message,true);loading.hidden=true}})
-    raf=requestAnimationFrame(render)
-  }catch(error){dispose();throw error}
+    match = await createMatch({
+      snapshot: accept,
+      placement: result => {
+        if (result.ok) {
+          if (chosen !== 'wall') { inspecting = result.id ?? null; chosen = null; cursor = null }
+          updateGhost()
+          notify('施工已安排。')
+        } else {
+          notify(result.reason ?? '位置无法建造。', true)
+        }
+        lastRightSig = ''
+        renderBuildDeck(); renderRightPanel()
+      },
+      saved: raw => {
+        try {
+          localStorage.setItem(SAVE_KEY, raw)
+          notify('当前殖民地、小队与防线状态已保存至本机存档。')
+        } catch {
+          notify('浏览器本地存储不可用，保存失败。', true)
+        }
+      },
+      error: message => { notify(message, true); loading.hidden = true },
+    })
+    raf = requestAnimationFrame(render)
+  } catch (error) {
+    dispose()
+    throw error
+  }
 }

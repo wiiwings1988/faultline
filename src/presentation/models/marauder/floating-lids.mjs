@@ -31,11 +31,12 @@ function cassette(){
     let last
     for(const [h,w,d,k,r=0] of rows){
       const a=w*.5,b=d*.5
-      const points=[[-a+k,b],[a-k,b],[a,b-k],[a,-b+k],[a-k,-b],[-a+k,-b],[-a,-b+k],[-a,b-k]]
-        .map(([u,v])=>[c*u+s*(v+r),h,-s*u+c*(v+r)])
+      const outline=k?[[-a+k,b],[a-k,b],[a,b-k],[a,-b+k],[a-k,-b],[-a+k,-b],[-a,-b+k],[-a,b-k]]
+        :[[-a,b],[a,b],[a,-b],[-a,-b]]
+      const points=outline.map(([u,v])=>[c*u+s*(v+r),h,-s*u+c*(v+r)])
       if(last){
-        for(let i=0;i<8;i++){
-          const j=(i+1)%8
+        for(let i=0;i<points.length;i++){
+          const j=(i+1)%points.length
           panel([last[i],last[j],points[j],points[i]],color,mirror)
         }
       }else panel(points.slice().reverse(),color,mirror)
@@ -46,11 +47,12 @@ function cassette(){
   casting([[-.009,.256,.256,.046],[-.004,.270,.270,.050],
     [.004,.270,.270,.050],[.009,.256,.256,.046]],0xd4dfef,1)
   for(const x of [-1,1])for(const z of [-1,1]){
-    // The deepest point stays below the rim even in the firing position.
-    casting([[-.154,.020,.015,.004,.139],[-.049,.020,.015,.004,.139]],0x89909b,0,x,z)
+    // Keep the outer stop and the mirror bevels. Square shafts and brass
+    // tips keep both armour variants within the 14k field budget.
+    casting([[-.154,.020,.015,0,.139],[-.049,.020,.015,0,.139]],0x89909b,0,x,z)
     casting([[-.058,.034,.030,.005,.139],[-.053,.051,.042,.007,.146],
       [-.034,.051,.042,.007,.146],[-.031,.046,.037,.006,.146]],0x464b52,0,x,z)
-    casting([[-.047,.032,.012,.002,.169],[-.030,.032,.012,.002,.169]],0xe2a057,0,x,z)
+    casting([[-.047,.032,.012,0,.169],[-.030,.032,.012,0,.169]],0xe2a057,0,x,z)
   }
   const g=new BufferGeometry()
   g.setAttribute('position',new Float32BufferAttribute(vertices,3))

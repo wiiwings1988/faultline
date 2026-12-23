@@ -7,7 +7,6 @@ import {loadBayOptics} from './bay-optics.mjs'
 import terran from '../../../../assets/ui/versus/05/terran.webp'
 import zerg from '../../../../assets/ui/versus/05/zerg.webp'
 import protoss from '../../../../assets/ui/versus/05/protoss.webp'
-import exterior from '../../../../assets/ui/versus/05/exterior.webp'
 
 function collect(root, owned, environment) {
   root.traverse(node => {
@@ -83,7 +82,7 @@ export class RoomResources {
 
   async load(loader) {
     const images = new T.TextureLoader()
-    const walls = Promise.all(Object.entries({terran,zerg,protoss,exterior}).map(async ([id,url]) => {
+    const walls = Promise.all(Object.entries({terran,zerg,protoss}).map(async ([id,url]) => {
       const tex = await images.loadAsync(url)
       tex.colorSpace = T.SRGBColorSpace
       if (this.disposed) tex.dispose()
@@ -99,15 +98,15 @@ export class RoomResources {
       }
       return textures
     })
-    const [files,human,hydra,templar,ship,kits,finish] = await Promise.all([
+    const [files,human,hydra,templar,kits,finish] = await Promise.all([
       walls, this.loadModel(loader,'sm_firebat'), this.loadModel(loader,'smx1_hydralisk'),
-      this.loadModel(loader,'high_templar'), this.loadModel(loader,'medivac'),
+      this.loadModel(loader,'smx2_zealot'),
       loadTextureKits(), coating,
     ])
     this.textureKits = kits
     return {
       art:Object.fromEntries(files),
-      library:{terran:human,zerg:hydra,protoss:templar,ship,finish},
+      library:{terran:human,zerg:hydra,protoss:templar,finish},
     }
   }
 

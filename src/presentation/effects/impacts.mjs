@@ -115,11 +115,46 @@ class Batch {
 }
 
 export class Impacts {
+  #prewarmed=false
   constructor(scene,surfaceHeightAt=()=>0) {
     this.surfaceHeightAt=surfaceHeightAt
     this.hot=new Batch(scene,true,512)
     this.droplets=new Batch(scene,false,640)
     this.parts=new Fragments(scene)
+  }
+  prewarm(renderer,camera,scene,fieldTarget=null) {
+    if(this.#prewarmed||!renderer||!camera||!scene) return
+    this.#prewarmed=true
+    this.parts.ensureBatches()
+    const holder=new Object3D()
+    const proxies=[]
+    const addProxy=(geo,mat,depthMat=null)=>{
+      const inst=new InstancedMesh(geo,depthMat?[mat,depthMat]:mat,1)
+      inst.frustumCulled=false
+      inst.setColorAt(0,new Color(0xffffff))
+      holder.add(inst)
+      proxies.push(inst)
+    }
+    addProxy(this.hot.mesh.geometry,this.hot.mesh.material)
+    addProxy(this.droplets.mesh.geometry,this.droplets.mesh.material)
+    const firstBatch=this.parts.batches.values().next().value?.[0]
+    if(firstBatch) addProxy(firstBatch.mesh.geometry,this.parts.surface,this.parts.depth)
+    const done=()=>{
+      holder.clear()
+      for(const p of proxies) p.dispose()
+    }
+    const prevTarget=fieldTarget?renderer.getRenderTarget():null
+    try {
+      if(fieldTarget) renderer.setRenderTarget(fieldTarget)
+      if(typeof renderer.compileAsync==='function') {
+        renderer.compileAsync(holder,camera,scene).then(done,done)
+      } else {
+        renderer.compile(holder,camera,scene)
+        done()
+      }
+    } finally {
+      if(fieldTarget) renderer.setRenderTarget(prevTarget)
+    }
   }
   emit(style,point,radius,height,seed,time,ground=0) {
     if(!Object.hasOwn(styles,style)) return

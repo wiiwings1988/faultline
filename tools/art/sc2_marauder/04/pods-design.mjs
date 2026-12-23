@@ -146,8 +146,8 @@ function assembly(t){
   for(const s of [-1,1])pivot(s*m(A[0]),0,51)
 }
 c.fillStyle=ink;c.fillRect(0,0,W,H)
-txt(53,58,'04A    /    MISSILE INFANTRY      ·      MOUNTING STUDY',23,amber,'left','Mono')
-txt(53,124,'劫掠者   ·   双联导弹巢装配设定',45)
+txt(53,58,'04A    /    WOODPECKER      ·      MOUNTING STUDY',23,amber,'left','Mono')
+txt(53,124,'啄木鸟   ·   双联导弹巢装配设定',45)
 txt(W-52,61,'左右对称安装    /    角色自身左侧为 +X    /    +Y 朝上    /    +Z 向前',21,chalk,'right')
 txt(W-52,112,'尺寸单位 mm    ·    枢轴标定依据为中立绑定姿态    ·    方案图',21,dim,'right')
 

@@ -270,6 +270,18 @@ html[data-edge-scroll="1"], html[data-edge-scroll="1"] * {
 #hud .hud-title {display:flex;justify-content:space-between;align-items:center;color:var(--green);height:24px;border-top:1px solid #474941;padding:4px 6px 0}
 #hud .hud-title b {font-size:13px;letter-spacing:1px}
 #hud .hud-title span {color:var(--steel)}
+/* A single compact readout beside the title leaves production and medical
+   meters intact. The order remains available in its tooltip in tiny wells. */
+#hud .hud-title .erosion {
+  flex:none;padding:1px 4px;font:700 12px/1.25 var(--mono);
+  background:#111d29;color:#c4e7ff;border-left:2px solid currentColor;
+}
+#hud .hud-title .erosion.broken {background:#301c11;color:#ffc284}
+#hud .hud-title:has(.erosion:not([hidden])) b {min-width:0;overflow:hidden;text-overflow:ellipsis}
+@container (max-width:245px) {
+  #hud .hud-title .erosion:not([hidden]) + span {display:none}
+  #hud .hud-title .erosion {font-size:11px}
+}
 #hud .totals {position:absolute;left:-111px;bottom:6px;width:98px;text-align:center;color:var(--green);font:700 12.5px/1 var(--mono);background:#050805}
 #hud .totals label {display:flex;align-items:center;justify-content:center;gap:2px}
 #hud .totals label .sh-readout {font-style:normal;color:#62e0ff}
@@ -299,6 +311,16 @@ html[data-edge-scroll="1"], html[data-edge-scroll="1"] * {
 #hud .squad button i.temp {bottom:0;background:linear-gradient(90deg,var(--heat-color,var(--gold)) var(--heat),#080e09 var(--heat))}
 #hud .squad button.red-hot {--heat-color:#ff3928}
 #hud .squad button.medic,#hud .squad button.caster {--heat-color:#bd99ff}
+#hud .squad button[data-erosion]::after {
+  content:"";position:absolute;left:2px;top:2px;width:7px;height:7px;pointer-events:none;
+  background:#cbecff;border:1px solid #152332;box-shadow:0 0 2px #04090e;
+}
+#hud .squad button[data-erosion="broken"]::after {
+  content:"−1";width:auto;height:auto;padding:0 1px;
+  background:#361c0d;color:#ffbf74;border-color:#efa150;font:700 10px/1.1 var(--mono);
+}
+#hud .squad.fireteam button[data-erosion]::after {left:auto;right:2px}
+#hud .squad button.stack-card[data-erosion]::after {top:auto;bottom:12px}
 #hud .squad button.subgroup-active {
   border-color:var(--gold);
   box-shadow:inset 0 0 0 1px var(--gold),0 0 7px rgba(235,176,74,0.34);

@@ -34,28 +34,32 @@ function edt1d(f, n, out, v, z) {
 }
 
 /**
- * Bake a 2048x2048 RGBA8 4-quadrant (4 x 1024x1024) procedural branching vascular atlas,
- * ported directly from Environment-03.3's bio-field.mjs (tapered multi-generation arteries,
- * adhesive membrane collars, and clustered clear vesicles).
- * Channels:
- *   R = crisp rounded arterial & root tendril mask (0..1)
- *   G = soft adhesive membrane collar bed (0..1)
- *   B = 3D vascular relief height profile (0..1)
- *   A = clustered translucent vesicles (0..1)
+ * Bake paired 2048x2048 RGBA8 4-quadrant procedural branching vascular atlases:
+ *   1. `rosette`: R = vessel cord, G = adhesive collar bed, B = 3D relief height, A = translucent vesicles
+ *   2. `flow`:    R = continuous vessel arc-length (0..1, dilated across collar),
+ *                 G = arterial crimson inner lumen mask (0..1),
+ *                 B = venous cyan-blue inner lumen mask (0..1),
+ *                 A = per-vessel phase seed (0..1, dilated across collar)
  */
-export function bakeVascularRosetteAtlas() {
-  const {sqrt, max, min, sin, cos, round, floor, ceil, PI} = Math
+export function bakeVascularRosettePair() {
+  const {sqrt, max, min, sin, cos, pow, round, floor, ceil, PI} = Math
   const S = ROSETTE_ATLAS_SIZE
   const TILE = ROSETTE_TILE_SIZE
   const EXT = ROSETTE_WORLD_EXTENT
   const scale = TILE / (2 * EXT) // ~1.113 texels per world unit
   const pixels = new Uint8Array(S * S * 4)
+  const flowPixels = new Uint8Array(S * S * 4)
 
   const tilePixels = TILE * TILE
   const tubes = new Float32Array(tilePixels)
   const diam = new Float32Array(tilePixels)
   const buds = new Float32Array(tilePixels)
   const under = new Float32Array(tilePixels)
+  const redLumen = new Float32Array(tilePixels)
+  const cyanLumen = new Float32Array(tilePixels)
+  const arcDist = new Float32Array(tilePixels)
+  const branchSeed = new Float32Array(tilePixels)
+  const metaOwner = new Float32Array(tilePixels)
   const sat = x => max(0, min(1, x))
   const sq = x => x * x
 
@@ -64,11 +68,16 @@ export function bakeVascularRosetteAtlas() {
     diam.fill(0)
     buds.fill(0)
     under.fill(0)
+    redLumen.fill(0)
+    cyanLumen.fill(0)
+    arcDist.fill(0)
+    branchSeed.fill(0)
+    metaOwner.fill(0)
 
     let seed = (954033 + quad * 131071) | 0
     const rand = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) | 0) >>> 0) / 4294967296
 
-    const dab = (wx, wz, r, seedBody = false) => {
+    const dab = (wx, wz, r, seedBody = false, bloodType = -1, pathDist = 0, vSeed = 0) => {
       const u = (wx + EXT) * scale
       const v = (wz + EXT) * scale
       const rad = r * scale
@@ -78,6 +87,8 @@ export function bakeVascularRosetteAtlas() {
       const top = max(8, floor(v - extent))
       const bot = min(TILE - 9, ceil(v + extent))
       const invR2 = 1 / (rad * rad)
+      const thickGain = sat(0.55 + 0.45 * ((r - 1.10) / 3.0))
+      const normDist = sat(pathDist / 480)
       for (let y = top; y <= bot; y++) {
         const dy2 = sq(y - v)
         const rowOff = y * TILE
@@ -86,6 +97,7 @@ export function bakeVascularRosetteAtlas() {
           if (d > 5.52) continue
           const i = rowOff + x
           const mound = max(0, 1 - d)
+          const col = (seedBody ? 0.72 : 1.0) * sq(1 - d / 5.52)
           if (seedBody) {
             const b = sqrt(mound)
             if (b > buds[i]) buds[i] = b
@@ -94,24 +106,46 @@ export function bakeVascularRosetteAtlas() {
             if (rounded > tubes[i]) {
               tubes[i] = rounded
               diam[i] = r
+              // 1:1 vessel-over-vessel occlusion: topmost vessel owns this pixel's blood channel cleanly
+              const vMask = rounded * thickGain
+              redLumen[i] = bloodType === 0 ? vMask : 0
+              cyanLumen[i] = bloodType === 1 ? vMask : 0
+              if (bloodType >= 0) {
+                metaOwner[i] = 1.0 + rounded
+                arcDist[i] = normDist
+                branchSeed[i] = vSeed
+              }
+            }
+            // Dilate arc-length & phase across the outer collar only where no vessel centerline already owns it
+            if (bloodType >= 0 && col * 0.85 > metaOwner[i]) {
+              metaOwner[i] = col * 0.85
+              arcDist[i] = normDist
+              branchSeed[i] = vSeed
             }
           }
-          const col = (seedBody ? 0.72 : 1.0) * sq(1 - d / 5.52)
           if (col > under[i]) under[i] = col
         }
       }
     }
 
-    const vesicles = (wx, wz, r) => {
-      dab(wx, wz, r, true)
+    const vesicles = (wx, wz, r, bloodType = -1, pathDist = 0, vSeed = 0) => {
+      dab(wx, wz, r, true, bloodType, pathDist, vSeed)
       for (let k = 0; k < 7; k++) {
         const a = rand() * PI * 2
         const dist = r * (1.12 + rand() * 1.25)
-        dab(wx + cos(a) * dist, wz + sin(a) * dist, max(1.05, r * (0.18 + 0.36 * rand())), true)
+        dab(
+          wx + cos(a) * dist,
+          wz + sin(a) * dist,
+          max(1.05, r * (0.18 + 0.36 * rand())),
+          true,
+          bloodType,
+          pathDist + dist * 0.35,
+          vSeed,
+        )
       }
     }
 
-    const vessel = (wx, wz, bearing, length, r, gen) => {
+    const vessel = (wx, wz, bearing, length, r, gen, bloodType, startDist, vSeed) => {
       let a = bearing
       let tx = wx
       let tz = wz
@@ -124,6 +158,7 @@ export function bakeVascularRosetteAtlas() {
       let hand = rand() > 0.5 ? 1 : -1
       for (let d = 0; d < length; d += step) {
         const u = d / length
+        const curDist = startDist + d
         const turn = 0.29 * sin(wobble + d * 0.081) + 0.17 * cos(wiggle + d * 0.149) + 0.28 * lean
         // Keep tip radius >= 1.08 world units (~2.4 texels full width) so bilinear filtering stays razor-smooth
         const rr = (1.08 + (r - 1.08) * (1 - u)) * (0.91 + 0.11 * cos(0.39 * d + wobble) + 0.08 * sin(d * 0.15))
@@ -132,45 +167,70 @@ export function bakeVascularRosetteAtlas() {
         tx += cos(a) * step
         tz += sin(a) * step
         if (tx * tx + tz * tz > 448 * 448) break
-        dab(tx, tz, rr, false)
+        dab(tx, tz, rr, false, bloodType, curDist, vSeed)
         if (rr > 1.55 && d > bleb) {
           if (rand() > 0.38) {
-            vesicles(tx + sin(a) * rr * hand, tz - cos(a) * rr * hand, 1.1 + rand() * min(3.6, rr * 1.05))
+            vesicles(
+              tx + sin(a) * rr * hand,
+              tz - cos(a) * rr * hand,
+              1.1 + rand() * min(3.6, rr * 1.05),
+              bloodType,
+              curDist,
+              vSeed,
+            )
           }
           bleb += 24 + 48 * rand()
         }
         if (gen > 0 && d > split) {
           const childLen = min((1.16 - u) * length * (0.24 + 0.38 * rand()), gen === 2 ? 142 : 46)
           const childR = max(1.10, rr * (0.55 + 0.28 * rand()))
-          vessel(tx, tz, a + hand * (0.33 + rand() * 0.88), childLen, childR, gen - 1)
+          // Active main trunks carry blood smoothly into ~50% of primary forks; fine twigs stay quiet dark creep
+          const childType = (bloodType >= 0 && gen === 2 && rand() < 0.50) ? bloodType : -1
+          const childSeed = (vSeed + (rand() - 0.5) * 0.08 + 1) % 1
+          vessel(tx, tz, a + hand * (0.33 + rand() * 0.88), childLen, childR, gen - 1, childType, curDist, childSeed)
           hand = -hand
           split += gen === 2 ? 22 + rand() * 32 : 12 + rand() * 18
         }
       }
     }
 
-    // 26 primary branching arterial trunks from source nexus out to the perimeter
+    // 26 primary trunks: ~62% stay classic dark plum; 5 arterial red + 5 venous cyan-blue existing trunks carry peristaltic blood
     const primaryCount = 26
     for (let j = 0; j < primaryCount; j++) {
       const a = ((j + 0.38 * rand()) / primaryCount) * PI * 2
       const reach = (398 + 46 * rand()) * (0.92 + 0.12 * sin(a * 3 + quad * 1.7))
-      vessel(0, 0, a, reach, 3.2 + rand() * 2.8, 2)
+      const slot = (j + quad * 3) % 13
+      const bType = (slot === 0 || slot === 5 || (slot === 10 && j < 13)) ? 0
+        : (slot === 2 || slot === 8 || (slot === 12 && j < 13)) ? 1 : -1
+      vessel(0, 0, a, reach, 3.2 + rand() * 2.8, 2, bType, 0, rand())
     }
 
-    // 18 mid-ring intercalated arteries filling angular gaps at larger radii (135..438 world units)
+    // 18 mid-ring intercalated vessels: 3 red + 3 cyan-blue outer existing vessels carry peristaltic pulses
     const secondaryCount = 18
     for (let j = 0; j < secondaryCount; j++) {
       const a = ((j + 0.5 + 0.35 * rand()) / secondaryCount) * PI * 2
       const rStart = 128 + 86 * rand()
-      vessel(cos(a) * rStart, sin(a) * rStart, a + (rand() - 0.5) * 0.28, 295 - rStart * 0.42 + 45 * rand(), 2.25 + rand() * 1.35, 1)
+      const slot = (j + quad * 2) % 6
+      const bType = slot === 1 ? 0 : slot === 4 ? 1 : -1
+      vessel(
+        cos(a) * rStart,
+        sin(a) * rStart,
+        a + (rand() - 0.5) * 0.28,
+        295 - rStart * 0.42 + 45 * rand(),
+        2.25 + rand() * 1.35,
+        1,
+        bType,
+        rStart,
+        rand(),
+      )
     }
 
-    // Central colony vascular nexus + scattered mucosal blister clusters
-    vesicles(0, 0, 9.2)
+    // Central colony vascular nexus + scattered mucosal blister clusters (stay un-glowed dark vesicles)
+    vesicles(0, 0, 9.2, -1, 0, 0.15)
     for (let j = 0; j < 96; j++) {
       const ang = rand() * PI * 2
       const rad = 28 + 365 * sqrt(rand())
-      vesicles(cos(ang) * rad, sin(ang) * rad, 1.15 + rand() * 2.85)
+      vesicles(cos(ang) * rad, sin(ang) * rad, 1.15 + rand() * 2.85, -1, rad, rand())
     }
 
     const qOffX = (quad & 1) * TILE
@@ -197,19 +257,38 @@ export function bakeVascularRosetteAtlas() {
         pixels[o + 1] = round(255 * sat(uVal * rim))
         pixels[o + 2] = round(255 * relief)
         pixels[o + 3] = round(255 * sat(bVal * rim))
+
+        flowPixels[o] = round(255 * sat(arcDist[i]))
+        flowPixels[o + 1] = round(255 * sat(redLumen[i] * rim))
+        flowPixels[o + 2] = round(255 * sat(cyanLumen[i] * rim))
+        flowPixels[o + 3] = round(255 * sat(branchSeed[i]))
       }
     }
   }
 
-  const tex = new T.DataTexture(pixels, S, S, T.RGBAFormat)
-  tex.wrapS = T.ClampToEdgeWrapping
-  tex.wrapT = T.ClampToEdgeWrapping
-  tex.minFilter = T.LinearFilter
-  tex.magFilter = T.LinearFilter
-  tex.flipY = false
-  tex.generateMipmaps = false
-  tex.needsUpdate = true
-  return tex
+  const rosette = new T.DataTexture(pixels, S, S, T.RGBAFormat)
+  rosette.wrapS = T.ClampToEdgeWrapping
+  rosette.wrapT = T.ClampToEdgeWrapping
+  rosette.minFilter = T.LinearFilter
+  rosette.magFilter = T.LinearFilter
+  rosette.flipY = false
+  rosette.generateMipmaps = false
+  rosette.needsUpdate = true
+
+  const flow = new T.DataTexture(flowPixels, S, S, T.RGBAFormat)
+  flow.wrapS = T.ClampToEdgeWrapping
+  flow.wrapT = T.ClampToEdgeWrapping
+  flow.minFilter = T.LinearFilter
+  flow.magFilter = T.LinearFilter
+  flow.flipY = false
+  flow.generateMipmaps = false
+  flow.needsUpdate = true
+
+  return {rosette, flow}
+}
+
+export function bakeVascularRosetteAtlas() {
+  return bakeVascularRosettePair().rosette
 }
 
 /**

@@ -122,6 +122,13 @@ export class Fragments {
     this.depth=new MeshDepthMaterial({depthPacking:RGBADepthPacking,alphaHash:true})
     this.surface.onBeforeCompile=this.depth.onBeforeCompile=coverage
   }
+  ensureBatches() {
+    for (const style of Object.keys(recipes)) {
+      if (!this.batches.has(style)) {
+        this.batches.set(style, recipes[style]().map(part => new PartBatch(this.scene, part, this.surface, this.depth)))
+      }
+    }
+  }
   emit(style,point,scale,height,time,next,ground=0,rounds=1,spread=0,waveInterval=0) {
     if(!Object.hasOwn(recipes,style)) return
     let parts=this.batches.get(style)

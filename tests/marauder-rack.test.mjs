@@ -1,10 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {AnimationMixer,Vector3} from 'three'
+import {AnimationMixer,Matrix4,ShaderLib,SkinnedMesh,Vector3} from 'three'
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import {checkModel,checkSpec} from '../scripts/check-soldier.mjs'
 import {MissileRack,MissilePose} from '../src/presentation/models/marauder/pod-rig.mjs'
+import {MarauderField} from '../src/presentation/models/marauder/field.mjs'
+import {Designator} from '../src/presentation/models/marauder/designator.mjs'
 import {infantryClips,RUN_SPEED} from '../src/presentation/models/marauder/infantry-run.mjs'
 import {suitVersion,marauderSlots} from '../src/presentation/models/marauder/rig.mjs'
 import {MISSILE_PODS} from '../src/units/missile-pods.ts'
@@ -37,6 +39,48 @@ async function source(key='live'){
   return {rig:await parser.getDependency('skin',0),scene,animations}
 }
 
+// Keep the donor skeleton and real field geometry without decoding image
+// maps in Node. All three suits share the same donor.
+async function mountedSuit(runtime=spec.runtime,pose='live'){
+  const {rig,scene,animations}=await source(pose)
+  const originalBinds=rig.boneInverses.map(b=>b.clone())
+  const loader=new GLTFLoader().register(parser=>({
+    name:'Suit',beforeRoot(){delete parser.json.meshes[0].primitives[0].material},
+  }))
+  const data=runtime===spec.runtime?bytes:read(runtime.geometry)
+  const suit=await loader.parseAsync(data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength),'')
+  const field=new MarauderField(suit.scene.getObjectByName('Marauder'+runtime.variant))
+  const host=new SkinnedMesh()
+  host.bind(rig,new Matrix4())
+  scene.add(host)
+  const {body,rack,mirror,sockets}=field.mount(scene,null,0,false,pose!=='live')
+  return {scene,animations,rig,originalBinds,body,rack,mirror,sockets,dispose(){
+    mirror.dispose()
+    body.material.dispose()
+    body.skeleton.dispose()
+    field.dispose()
+  }}
+}
+
+function surface(body){
+  const shader={...ShaderLib.standard,uniforms:{}}
+  body.material.onBeforeCompile(shader)
+  return shader
+}
+
+function enamelOnly(body){
+  const shader=surface(body)
+  assert(body.geometry.hasAttribute('suitPanel'))
+  assert(body.geometry.hasAttribute('color'))
+  assert(!body.geometry.hasAttribute('mirrorPanel'))
+  assert(shader.uniforms.suitTeam)
+  assert.match(shader.vertexShader,/attribute vec4 suitPanel/)
+  assert.match(shader.fragmentShader,/suitTeam\*suitFinish\.w/)
+  assert.doesNotMatch(shader.vertexShader,/mirrorPanel/i)
+  assert.doesNotMatch(shader.fragmentShader,/plateHorizon|plateHeat|plateEquipped/)
+  for(const key of ['plateEquipped','plateAge','plateSector','plateClock'])assert.equal(shader.uniforms[key],undefined)
+}
+
 test('04A is identified even when closed; historical variants keep distinct resources',()=>{
   assert.equal(suitVersion({podOpen:0}),'04A')
   assert.equal(suitVersion({anvil:true}),'03')
@@ -52,9 +96,10 @@ test('04A is identified even when closed; historical variants keep distinct reso
   assert.equal(meta.platedCount,12910*3)
 })
 
-test('04A hands, elbows, pistons, doors and cell sockets remain joined when interrupted',async()=>{
+test('04A historical hinged rig keeps hands, elbows, pistons, doors and cell sockets joined when interrupted',async()=>{
   const {rig}=await source()
-  const rack=new MissileRack(rig,meta.mechanism)
+  const rack=new MissileRack(rig,meta.mechanism,{legacyHinges:true})
+  assert.equal(rack.lids,null)
   const at=name=>rack.rig.getBoneByName(name)
   let t=0
   for(const p of [0,.125,.375,.75,.65,.55,.675,.8,1,1,1,.95,.72,.48,.18,0]){
@@ -80,20 +125,53 @@ test('04A hands, elbows, pistons, doors and cell sockets remain joined when inte
       if(p===0)close(rest(box,center),center)
     }
   }
+  rack.dispose()
 })
 
-test('04A mirror lids float over their own cells, fire, retract and return to ordinary hinges',async()=>{
-  const {rig}=await source()
-  const rack=new MissileRack(rig,meta.mechanism)
-  rack.update(0,0)
-  assert.equal(rack.lids,null)
-  rack.equip(true)
+// 04A now carries offensive mirror technology only. Preserve the old physical
+// plate and absorption assertions on the historical suits that still use them.
+test('02D and 03 still swap their shoulder geometry and register only equipped impacts',async()=>{
+  for(const [path,plated] of [['tools/art/sc2_marauder/02/field-manifest.json',13224],[spec.runtime.legacyField,13208]]){
+    const {body,rack,mirror,dispose}=await mountedSuit(JSON.parse(read(path)).runtime)
+    assert.equal(rack,null)
+    const ordinary=body.geometry
+    const {plateEquipped,plateAge}=surface(body).uniforms
+    assert.equal(plateEquipped.value,0)
+    mirror.absorb(0,'left')
+    assert.equal(plateAge.value.y,1)
+    for(const enabled of [true,true,false,true]){
+      mirror.equip(enabled)
+      assert.equal(plateEquipped.value,Number(enabled))
+      assert.equal(body.geometry===ordinary,!enabled)
+      assert(body.geometry.hasAttribute('mirrorPanel'))
+      const drawn=Math.min(body.geometry.index.count,body.geometry.drawRange.count)/3
+      assert.equal(drawn,enabled?plated:ordinary.index.count/3)
+      mirror.absorb(1,'left')
+      assert.equal(plateAge.value.y,enabled?0:1)
+    }
+    dispose()
+  }
+})
+
+test('04A native lids fire and retract while stale armour events leave the painted body intact',async()=>{
+  const {scene,rack,body,mirror,sockets,dispose}=await mountedSuit()
   const pair=rack.lids
-  rack.equip(true)
-  assert.equal(rack.lids,pair)
   const [right,left]=pair.parts
   assert.equal(pair.parts.length,2)
   assert.notEqual(right.mesh.material,left.mesh.material)
+  const extra=pair.parts.reduce((sum,{mesh})=>sum+mesh.geometry.index.count/3,0)
+  assert.equal(extra,792)
+  assert.equal(extra,spec.runtime.loadout.additionalTriangles)
+  for(const {s,mesh} of pair.parts){
+    assert.equal(mesh.parent,s.module)
+    close(s.lid.scale,new Vector3(.001,.001,.001))
+  }
+  assert.equal(body.geometry.index.count/3+extra,13926)
+  assert(body.geometry.index.count/3+extra<=spec.model.lods.Low.maxTriangles)
+  const {geometry,material}=body
+  enamelOnly(body)
+  mirror.absorb(0,'left')
+  enamelOnly(body)
   const initial=pair.parts.map(({mesh})=>mesh.position.clone())
   let time=0
   for(const p of [0,.55,.4,.72,1]){
@@ -117,6 +195,36 @@ test('04A mirror lids float over their own cells, fire, retract and return to or
   assert.equal(right.u.lidAge.value,0)
   assert.equal(left.u.lidAge.value,1)
   assert.deepEqual(right.u.lidCell.value.toArray(),[-pod.cells[2][0],pod.cells[2][2]])
+  const beam=new Designator(scene)
+  const target=new Vector3(20,3,-5)
+  beam.update(rack,target)
+  assert(beam.shaft.visible)
+  assert.equal(beam.shaft.material.opacity,.28)
+  for(const enabled of [true,true,false,true]){
+    mirror.equip(enabled)
+    mirror.absorb(time,'left')
+    mirror.update(time)
+    assert.equal(body.geometry,geometry)
+    assert.equal(body.material,material)
+    enamelOnly(body)
+    beam.update(rack,target)
+    assert.equal(beam.shaft.material.opacity,.28)
+    const drawn=Math.min(body.geometry.index.count,body.geometry.drawRange.count)/3+extra
+    assert.equal(drawn,13926)
+    assert(drawn<=spec.model.lods.Low.maxTriangles)
+    assert.equal(rack.lids,pair)
+    assert.equal(right.u.lidAge.value,0)
+    assert.equal(right.u.lidOpen.value,1)
+    for(const [side,{s}] of [['right',right],['left',left]]){
+      close(s.lid.scale,new Vector3(.001,.001,.001))
+      assert.equal(sockets[side].parent,s.module)
+      close(sockets[side].getWorldPosition(new Vector3()),s.cells[0].socket.getWorldPosition(new Vector3()))
+    }
+  }
+  beam.update(rack,null)
+  assert(!beam.shaft.visible)
+  beam.dispose()
+  assert.equal(beam.shaft.parent,null)
   rack.launch('left',1,time+=.1)
   assert.equal(left.u.lidAge.value,0)
   assert(right.u.lidAge.value>0 && right.u.lidAge.value<1)
@@ -127,17 +235,15 @@ test('04A mirror lids float over their own cells, fire, retract and return to or
     assert.equal(u.lidOpen.value,0)
     assert.equal(u.lidAge.value,1)
   }
-  rack.equip(false)
-  assert.equal(rack.lids,null)
-  for(const {s,mesh} of [right,left]){
-    assert.equal(mesh.parent,null)
-    close(s.lid.scale,new Vector3(1,1,1))
-    const hinge=s.start.clone().add(s.hinge)
-    close(rest(s.module,hinge),rest(s.lid,hinge))
-  }
-  rack.equip(true)
   const mounted=rack.lids.parts.map(({mesh})=>mesh)
-  rack.dispose()
+  let releases=0
+  for(const mesh of mounted)for(const mat of [mesh.material,mesh.customDepthMaterial]){
+    mat.addEventListener('dispose',()=>releases++)
+  }
+  dispose()
+  mirror.dispose()
+  assert.equal(releases,4)
+  assert.equal(rack.lids,null)
   assert(mounted.every(mesh=>mesh.parent===null))
 })
 
@@ -164,6 +270,7 @@ test('04A dual release only withdraws fired rounds, independent of the carrier a
   rack.update(1,2)
   for(const side of rack.sides)for(const c of side.cells)close(c.nose.position,side.module.position)
   pose.dispose()
+  rack.dispose()
 })
 
 test('04A retargets the B2 lower tracks only, retaining the original upper phase and both source assets',async()=>{
@@ -196,8 +303,8 @@ test('04A retargets the B2 lower tracks only, retaining the original upper phase
 // The producer changed only the run to a one-handed carry. Require the
 // original two-hand lock at rest, on reacquisition and at actual release.
 test('04A runs with the right hand on the optic, regrips with the left and retains stride across a stop and a launch',async()=>{
-  const {rig,scene,animations}=await source()
-  const rack=new MissileRack(rig,meta.mechanism),pose=new MissilePose(rack)
+  const {rack,mirror,scene,animations,dispose}=await mountedSuit()
+  const pose=new MissilePose(rack)
   const mixer=new AnimationMixer(scene)
   const walk=mixer.clipAction(infantryClips(animations,rack.rig).find(c=>c.name==='Walk')).play()
   pose.beginWalk(walk,2)
@@ -235,9 +342,11 @@ test('04A runs with the right hand on the optic, regrips with the left and retai
   assert(raised.x<0)
   const free=rest(left.hand,left.wrist0)
   const helmet=rack.helmet.quaternion.clone()
-  // Live research can switch the lids after the pose was already applied.
+  // A stale research flag must not touch either weapon or a running pose.
+  const pair=rack.lids
   for(const enabled of [true,false]){
-    rack.equip(enabled)
+    mirror.equip(enabled)
+    assert.equal(rack.lids,pair)
     close(rack.guide.position,guidePosition)
     close(rest(left.hand,left.wrist0),free)
     gripping(rack,right)
@@ -272,15 +381,27 @@ test('04A runs with the right hand on the optic, regrips with the left and retai
   pose.beginWalk(walk.reset(),2)
   assert.equal(walk.time,saved)
   pose.dispose()
+  dispose()
 })
 
 test('04A fits the intact and split casualty skeletons without editing shared bind matrices',async()=>{
   for(const key of ['death','cut']){
-    const {rig}=await source(key)
-    const original=rig.boneInverses.map(b=>b.clone())
-    const rack=new MissileRack(rig,meta.mechanism)
+    const {rig,originalBinds,body,rack,mirror,sockets,dispose}=await mountedSuit(spec.runtime,key)
+    assert.deepEqual(sockets,{})
+    const pair=rack.lids.parts.map(({mesh})=>mesh)
+    assert.equal(pair.length,2)
+    mirror.equip(true)
+    mirror.absorb(0,'right')
+    mirror.update(0)
+    enamelOnly(body)
     rack.update(.75,0,false)
     assert(marauderSlots(rack.rig.bones,meta.bindings,key==='cut').every(n=>n>=0))
-    assert.deepEqual(rig.boneInverses,original)
+    assert.deepEqual(rig.boneInverses,originalBinds)
+    rack.update(0,.74,false)
+    assert(rack.lids.parts.every(({u})=>u.lidOpen.value===0))
+    for(const s of rack.sides)close(s.lid.scale,new Vector3(.001,.001,.001))
+    dispose()
+    assert.equal(rack.lids,null)
+    assert(pair.every(mesh=>mesh.parent===null))
   }
 })

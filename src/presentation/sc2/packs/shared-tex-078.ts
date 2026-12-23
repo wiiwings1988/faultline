@@ -1,12 +1,12 @@
 // PLACEHOLDER_SC2: Auto-generated HD WebP texture pack for progressive mip-streaming
-import t0 from '../../../../assets/placeholder-sc2/terran/models/shared-tex/11af2d0f1c19afa2.webp'
-import t1 from '../../../../assets/placeholder-sc2/terran/models/shared-tex/a3df481f3c52276a.webp'
-import t2 from '../../../../assets/placeholder-sc2/terran/models/shared-tex/c5f4281180f0bcc1.webp'
-import t3 from '../../../../assets/placeholder-sc2/terran/models/shared-tex/f35f3d0f77623d63.webp'
+import t0 from '../../../../assets/placeholder-sc2/terran/models/shared-tex/5649259f3a41fc7e.webp'
+import t1 from '../../../../assets/placeholder-sc2/terran/models/shared-tex/56aaf017867d7c73.webp'
+import t2 from '../../../../assets/placeholder-sc2/terran/models/shared-tex/b56124574be00737.webp'
+import t3 from '../../../../assets/placeholder-sc2/terran/models/shared-tex/e2a6cfc227425fee.webp'
 const sharedTextures: Record<string, string> = {
-  'shared-tex/11af2d0f1c19afa2.webp': t0,
-  'shared-tex/a3df481f3c52276a.webp': t1,
-  'shared-tex/c5f4281180f0bcc1.webp': t2,
-  'shared-tex/f35f3d0f77623d63.webp': t3,
+  'shared-tex/5649259f3a41fc7e.webp': t0,
+  'shared-tex/56aaf017867d7c73.webp': t1,
+  'shared-tex/b56124574be00737.webp': t2,
+  'shared-tex/e2a6cfc227425fee.webp': t3,
 }
 export default sharedTextures

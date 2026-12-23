@@ -912,7 +912,7 @@ export const SC2_UPGRADES: Record<string, Sc2UpgradeSpec> = {
   },
   marauder_mirror_armor: {
     id: 'marauder_mirror_armor', name: '镜面装甲', icon: 'marauder_mirror_armor', key: 'M',
-    description: `需要军械库。现役和新训劫掠者对敌方远程直接普攻逐发判定，${MIRROR_ARMOR_CHANCE * 100}% 概率完全吸收，不反弹。近战、范围、持续、技能与自伤除外。04A 换装悬浮镜盖和空间邻接弹头，伤害及命中时间不变。`,
+    description: `砧式铁卫专属，需要军械库。每发敌方远程直接普攻有 ${MIRROR_ARMOR_CHANCE * 100}% 概率被完全吸收，不反弹。近战、范围、持续、技能与自伤除外。`,
     cost: 100, gas: 100, time: 60, prereqBuilding: 'sc2_armory', customOnly: true,
   },
   infernal_preigniter: {id: 'infernal_preigniter', name: '地狱预燃器（蓝火+轻甲伤害）', icon: 'infernal_preigniter', key: 'Q', cost: 100, gas: 100, time: 79},
@@ -1354,9 +1354,9 @@ export function sc2ResearchList(
     if (host === 'sc2_barracks') {
       pushIfNew(out, 'stimpack')
       pushIfNew(out, 'combat_shield')
-      if (rosterMode !== 'custom' || kit !== 'anvil') pushIfNew(out, 'concussive_shells')
+      if (rosterMode === 'sc2') pushIfNew(out, 'concussive_shells')
       if (rosterMode === 'custom') pushIfNew(out, 'reaper_flight')
-      pushIfNew(out, 'marauder_mirror_armor')
+      if (kit === 'anvil') pushIfNew(out, 'marauder_mirror_armor')
     } else if (host === 'sc2_factory') {
       pushIfNew(out, 'infernal_preigniter')
     } else if (host === 'sc2_starport') {

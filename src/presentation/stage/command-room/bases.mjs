@@ -13,7 +13,8 @@ const saturate = n => max(0,min(1,n))
 
 function layer(root,name,options,shadow=true){
   const xyz=[],uv=[],colors=[],tri=[],seams=[]
-  const mat=new T.MeshStandardMaterial({vertexColors:true,...options})
+  const Material=options.clearcoat===undefined?T.MeshStandardMaterial:T.MeshPhysicalMaterial
+  const mat=new Material({vertexColors:true,...options})
   function grid(cols,rows,sample,seam=false) {
     const first=xyz.length/3
     for(let y=0; y<=rows; y++){
@@ -43,6 +44,7 @@ function layer(root,name,options,shadow=true){
     const m=new T.Mesh(g,mat)
     m.name=name;m.receiveShadow=true;m.castShadow=shadow
     root.add(m)
+    return m
   }
   return {grid,mat,build}
 }
@@ -115,13 +117,15 @@ function currentMap(organic){
 
 function hive(root,kits){
   const maps=kits ? kits.base('zerg') : createBaseTextures(true),flow=currentMap(true)
+  const wet={...maps,metalness:0,roughness:.43,clearcoat:.78,clearcoatRoughness:.145,
+    clearcoatNormalMap:maps.normalMap,clearcoatNormalScale:new T.Vector2(.33,.33)}
   const bed=layer(root,'creep',{
-    ...maps,roughness:.57,metalness:.08,normalScale:new T.Vector2(1.28,1.28),
+    ...wet,roughness:.54,clearcoat:.46,normalScale:new T.Vector2(1.28,1.28),
   },false)
-  const folds=layer(root,'tendons',{...maps,roughness:.41,metalness:.14})
-  const shell=layer(root,'sickle chitin',{...maps,roughness:.55,metalness:.19})
-  const veins=layer(root,'vascular pulse',{roughness:.26,emissive:0xf05426,emissiveMap:flow},false)
-  const egg=layer(root,'incubators',{...maps,roughness:.33,emissive:0x9f3112,emissiveMap:maps.map})
+  const folds=layer(root,'tendons',wet)
+  const shell=layer(root,'sickle chitin',{...maps,roughness:.62,metalness:0})
+  const veins=layer(root,'vascular pulse',{roughness:.24,emissive:0xc33119,emissiveMap:flow},false)
+  const egg=layer(root,'incubators',{...wet,emissive:0x8e2011,emissiveMap:maps.map})
   const purple=C(0x281626),red=C(0x73293c),pith=C(0x320f1a),ivory=C(0xddac81)
   const marrow=C(0x67212a),bronze=C(0x9c5636)
   function band(x,z){
@@ -159,13 +163,16 @@ function hive(root,kits){
       sweep(folds,twig,t=>.018+base*.42*(1-t),()=>marrow,15,6,phase)
     }
   }
+  // Interleaved folds around the nest. Vary thickness and elevation instead
+  // of keeping three rigid circular bands under the tail.
   for(let i=0;i<3;i++){
     const curve=t=>{
       const a=t*tau
-      return polar(10.24+.32*i+.27*sin(a*7+i*PI*.65),a,.81+.13*sin(7*a+i*1.94))
+      return polar(9.7+.59*i+.59*sin(a*5+i*.65),a,.71+.28*sin(7*a+i*1.94))
     }
-    sweep(folds,curve,()=>.28,()=>pith,160,9)
-    sweep(veins,t=>curve(t).add(V(0,.26,0)),()=>.061,()=>marrow,160,5,i*.32)
+    const size=t=>.52+.17*cos(11*t*tau+i)+.105*sin(7*t*tau)
+    sweep(folds,curve,size,t=>pith.clone().lerp(red,.46+.28*sin(t*tau*11)),160,10)
+    sweep(veins,t=>curve(t).add(V(0,.95*size(t),0)),()=>.051,()=>marrow,160,5,i*.32)
   }
   function hook(x,z,h,reach,angle,rad){
     const base=band(x,z)-.3
@@ -201,12 +208,46 @@ function hive(root,kits){
       }
     }
   }
+  // Side banks are fused lobes, not a painted wall. Feeders follow the same
+  // parametric surface as the membrane so both move together with the pulse.
+  const tissue=layer(root,'brood membrane',{...wet,roughness:.39,clearcoat:.91,
+    normalScale:new T.Vector2(.83,.83),emissive:0x681013,emissiveMap:maps.map})
+  const lining=C(0x9c3443),blood=C(0x510e26),crease=C(0x280918)
+  for(const d of [-1,1]){
+    const shapes=[[13.5,1.79,1.8,3.32,3.35,3.1],[12,1.39,4.87,2.7,2.25,2.7],
+      [14.1,4.12,-.61,2.63,3.67,2.3],[15.6,6.6,-3.42,2.42,3.45,2.8],
+      [10.1,1.06,7.4,2.86,1.44,2.3],[7.45,.85,9.03,2.45,.92,1.81]]
+    shapes.forEach(([x,y,z,w,h,depth],i)=>{
+      const seed=1.38*i+2.46*d
+      function body(u,v){
+        const a=-tau*u+.61*sin(3*v+seed),b=PI*(v-.5)
+        const seam=pow(.5+.5*sin(4*a+4*v+seed+.62*sin(7*v)),7)
+        const r=cos(b)*(.99+.08*cos(a*3+seed)+.04*sin(8*a-5*v)-.12*seam)
+        const point=V(d*(x+.18*h*sin(b)+.39*sin(seed))+w*r*cos(a),
+          y+h*sin(b)*(.98+.074*cos(seed))+cos(b)*.23*sin(3*a+v*8),z+depth*r*sin(a))
+        return [point,seam]
+      }
+      tissue.grid(34,20,(u,v)=>{
+        const [p,seam]=body(u,v)
+        const tint=blood.clone().lerp(lining,.37+.24*sin(3*tau*u+seed)+.19*cos(v*10))
+        tint.lerp(crease,.49*seam+.32*(1-smooth(.15,.77,v)))
+        return [p,tint,2*u+seed,v+seed*.39]
+      },true)
+      for(let j=0;j<5;j++){
+        const path=t=>body(.52+j*.095+.021*sin(t*11+seed+j)+.012*sin(t*19+seed),.05+.88*t)[0]
+        sweep(tissue,path,t=>.015+(.044+.038*random(j+i))*sin(PI*t),t=>crease.clone().lerp(marrow,t*.7),18,6,seed)
+      }
+    })
+  }
+  const bank=tissue.build()
   for(const b of [bed,folds,shell,veins,egg])b.build()
-  return (t,p)=>{
+  return t=>{
     flow.offset.y=-.33*t
     const beat=.5+.5*sin(3.55*t)
-    veins.mat.emissiveIntensity=.60+.58*beat+.65*sin(p*PI)
-    egg.mat.emissiveIntensity=.21+.16*beat**3+.22*sin(p*PI)
+    veins.mat.emissiveIntensity=.37+.38*beat
+    egg.mat.emissiveIntensity=.17+.11*beat**3
+    bank.scale.y=1+.017*sin(1.65*t)+.012*beat**3
+    tissue.mat.emissiveIntensity=.07+.07*beat**3
   }
 }
 

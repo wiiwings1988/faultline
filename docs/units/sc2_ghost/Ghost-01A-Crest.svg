@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="408" viewBox="-35 -17 70 34">
+  <title>幽灵 01A · 人族通用铸徽正面</title>
+  <desc>由 src/presentation/human-crest.mjs 的 humanCrest.plates 导出。蓝色仅为队漆衬底。</desc>
+  <rect x="-35" y="-17" width="70" height="34" fill="#354e82"/>
+  <g fill="#eae2d0">
+    <polygon points="-13,9 -2,-10 2,-10 -9,9"/>
+    <polygon points="-7,9 3,-8 13,9 1,9 -1,5 6,5 3,-0.2 -2.5,9"/>
+    <polygon points="-26,-5 -12,-5 -14.4,-1 -23,-1"/>
+    <polygon points="-22,1 -15.5,1 -18,5 -19.2,5"/>
+    <polygon points="6.9,-5 25.5,-5 22.7,-1 9.1,-1"/>
+    <polygon points="10.4,1 21.3,1 18.1,5 12.7,5"/>
+  </g>
+</svg>

@@ -477,27 +477,35 @@ export class TacticalFieldVfx {
   prewarm(renderer, camera, scene, fieldTarget = null) {
     if (this.#prewarmed || !renderer || !camera || !scene) return
     this.#prewarmed = true
-    const zero = this.#tmpMat.makeScale(0.0001, 0.0001, 0.0001)
-    this.#discMesh.setMatrixAt(0, zero)
-    this.#domeMesh.setMatrixAt(0, zero)
-    this.#pillarMesh.setMatrixAt(0, zero)
-    this.#discMesh.count = 1
-    this.#domeMesh.count = 1
-    this.#pillarMesh.count = 1
-    this.#discMesh.instanceMatrix.needsUpdate = true
-    this.#domeMesh.instanceMatrix.needsUpdate = true
-    this.#pillarMesh.instanceMatrix.needsUpdate = true
+    const tiny = this.#tmpMat.makeScale(0.0001, 0.0001, 0.0001)
+    const discProxy = new T.InstancedMesh(this.#discGeo, this.#discMat, 1)
+    const domeProxy = new T.InstancedMesh(this.#domeGeo, this.#domeMat, 1)
+    const pillarProxy = new T.InstancedMesh(this.#pillarGeo, this.#pillarMat, 1)
+    for (const p of [discProxy, domeProxy, pillarProxy]) {
+      p.frustumCulled = false
+      p.setMatrixAt(0, tiny)
+    }
+    const holder = new T.Group()
+    holder.add(discProxy, domeProxy, pillarProxy)
+    const done = () => {
+      holder.clear()
+      discProxy.dispose()
+      domeProxy.dispose()
+      pillarProxy.dispose()
+    }
 
     const prevTarget = fieldTarget ? renderer.getRenderTarget() : null
     try {
       if (fieldTarget) renderer.setRenderTarget(fieldTarget)
-      renderer.compile(scene, camera)
+      if (typeof renderer.compileAsync === 'function') {
+        renderer.compileAsync(holder, camera, scene).then(done, done)
+      } else {
+        renderer.compile(holder, camera, scene)
+        done()
+      }
     } finally {
       if (fieldTarget) renderer.setRenderTarget(prevTarget)
     }
-    this.#discMesh.count = 0
-    this.#domeMesh.count = 0
-    this.#pillarMesh.count = 0
   }
 
   update(frame, timeSeconds, poses = null, battleLights = null) {

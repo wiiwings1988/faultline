@@ -9,7 +9,7 @@ import {sc2AttackActorForWeapon, sc2DataActorForKind, sc2DataUnitForKind} from '
 import {RENDER_ORDER} from '../render-order.mjs'
 import {MARINE_BURST_PULSES, MARINE_CLIP_FASTER} from '../models/marine/flash.mjs'
 import {SC2_MODEL_PACKS} from './manifest.ts'
-import {AdjacencyFlight} from './adjacency-flight.mjs'
+import {AdjacencyFlight, adjacencyDart} from './adjacency-flight.mjs'
 
 export function isBiologicalKind(kind) {
   const dataUnit = sc2DataUnitForKind(kind)
@@ -297,7 +297,6 @@ function makeRng(seed, time) {
 
 function releaseMissile(m) {
   m.root.removeFromParent()
-  m.pod?.fold?.dispose()
   for (const mt of m.matsToDispose ?? []) mt.dispose()
 }
 
@@ -322,6 +321,7 @@ export class Sc2VfxRuntime {
   #shadersPrewarmed = false
   #warmScene = null
   #warmCamera = null
+  #pinnedBeamMats = []
   #tracers = []
   #beams = []
   #missiles = []
@@ -335,7 +335,7 @@ export class Sc2VfxRuntime {
     metalness: 0.85,
     emissive: 0x6e4408,
   })
-  #planeGeo = new T.PlaneGeometry(1, 1)
+  #adjacencyDart
   #axialCenterGeo = createAxialCrossGeometry(-0.5, 0.5)
   #axialForwardGeo = createAxialCrossGeometry(0.0, 1.0)
 
@@ -588,7 +588,7 @@ export class Sc2VfxRuntime {
     return this.#quadrants[cacheKey]
   }
 
-  /** Amortized idle GPU texture pre-upload + 3-mode sprite shader pre-compile so first explosions never stall. */
+  /** Amortized idle GPU texture pre-upload + 4-mode sprite & beam/tracer/casing shader pre-compile so first shots/explosions never stall. */
   pumpGpuPrewarm(renderer, budget = 4, fieldTarget = null) {
     if (!renderer) return 0
     let work = 0
@@ -606,18 +606,62 @@ export class Sc2VfxRuntime {
           this.#warmScene.add(item.sprite)
           tempSprites.push({mode, ...item})
         }
+        const tracerTex = this.#textures.firestreak7 ?? dummyFrame.tex
+        if (tracerTex?.image && !this.#gpuUploaded.has(tracerTex)) {
+          renderer.initTexture(tracerTex)
+          this.#gpuUploaded.add(tracerTex)
+        }
+        const coneTex = this.#textures.gunflash1 ?? tracerTex
+        if (coneTex?.image && !this.#gpuUploaded.has(coneTex)) {
+          renderer.initTexture(coneTex)
+          this.#gpuUploaded.add(coneTex)
+        }
+        const normalBeamMat = new T.MeshBasicMaterial({
+          map: tracerTex,
+          color: 0xffffff,
+          transparent: true,
+          depthWrite: false,
+          toneMapped: false,
+          blending: T.NormalBlending,
+          side: T.DoubleSide,
+        })
+        const addBeamMat = new T.MeshBasicMaterial({
+          map: coneTex,
+          color: 0xffffff,
+          transparent: true,
+          depthWrite: false,
+          toneMapped: false,
+          blending: T.AdditiveBlending,
+          side: T.DoubleSide,
+        })
+        this.#pinnedBeamMats.push(normalBeamMat, addBeamMat)
+        const warmMeshes = [
+          new T.Mesh(this.#axialCenterGeo, normalBeamMat),
+          new T.Mesh(this.#axialForwardGeo, addBeamMat),
+          new T.Mesh(this.#casingGeo, this.#casingMat),
+        ]
+        for (const wm of warmMeshes) this.#warmScene.add(wm)
+
         renderer.initTexture(dummyFrame.tex)
         this.#gpuUploaded.add(dummyFrame.tex)
+        const finalize = () => {
+          for (const ts of tempSprites) {
+            ts.sprite.removeFromParent()
+            this.#spritePools[ts.mode].push({sprite: ts.sprite, mat: ts.mat})
+          }
+          for (const wm of warmMeshes) wm.removeFromParent()
+        }
         const prevTarget = fieldTarget ? renderer.getRenderTarget() : null
         try {
           if (fieldTarget) renderer.setRenderTarget(fieldTarget)
-          renderer.compile(this.#warmScene, this.#warmCamera)
+          if (typeof renderer.compileAsync === 'function') {
+            renderer.compileAsync(this.#warmScene, this.#warmCamera).then(finalize, finalize)
+          } else {
+            renderer.compile(this.#warmScene, this.#warmCamera)
+            finalize()
+          }
         } finally {
           if (fieldTarget) renderer.setRenderTarget(prevTarget)
-        }
-        for (const ts of tempSprites) {
-          ts.sprite.removeFromParent()
-          this.#spritePools[ts.mode].push({sprite: ts.sprite, mat: ts.mat})
         }
         work += 2
       }
@@ -976,16 +1020,17 @@ export class Sc2VfxRuntime {
     this.#beams.push({group, outerMesh, coreMesh, mats: [outerMat, coreMat], born: time, life, width, len: length, isCone: true})
   }
 
-  // 04A launches one real round per shot. Leave the cell along its upward
-  // axis, arc out on the firing side and turn down steeply toward the mark.
+  // 04A launches one round per shot. Both paths use the observed flight
+  // time and the same visibility check, and never emit a second impact.
   #launchPodMissile(scene, f, start, end, seed, time, groundHeightAt) {
     const spec = WEAPON_MISSILE_SPECS.PunisherGrenadesLaunchSet
     const dx = f.tx - f.x, dz = f.ty - f.y
     const distance = Math.hypot(dx, dz)
     const x = distance > .001 ? dx / distance : 0
     const z = distance > .001 ? dz / distance : 1
-    const lead = T.MathUtils.clamp(distance * .36, 17, 94)
     const side = f.podSide === 'left' ? 1 : -1
+    const height = groundHeightAt ? end.y - groundHeightAt(end.x, end.z) : 16
+    const lead = T.MathUtils.clamp(distance * .36, 17, 94)
     const spread = side * T.MathUtils.clamp(distance * .14, 9, 33)
     const climb = T.MathUtils.clamp(distance * .46, 33, 124)
     const out = new T.Vector3(x, Math.tan(20 * Math.PI / 180), z)
@@ -995,13 +1040,26 @@ export class Sc2VfxRuntime {
     last.y = Math.max(start.y, end.y) + climb
     const pod = {
       curve: new T.CubicBezierCurve3(start.clone(), first, last, end.clone()),
-      adjacent: f.podAdjacency === true,
-      side,
       target: f.podTargetId,
       offset,
       climb,
-      height: groundHeightAt ? end.y - groundHeightAt(end.x, end.z) : 16,
+      height,
       duration: f.podFlight,
+    }
+    if (f.podAdjacency) {
+      // Same arc and tracking as a standard round. The short jet is part
+      // of the mesh. Only a combat event may produce a contact effect.
+      this.#adjacencyDart ??= adjacencyDart()
+      const dart = new AdjacencyFlight(this.#adjacencyDart)
+      dart.position.copy(start)
+      dart.lookAt(first)
+      pod.dart = dart
+      scene.add(dart)
+      this.#missiles.push({
+        scene, root: dart, pod, matsToDispose: [dart.material],
+        start: pod.curve.v0, end: pod.curve.v3, born: time, life: pod.duration,
+      })
+      return true
     }
     this.#crispVfx?.emitMuzzleFlashLight(start.x, start.y, start.z, spec.wakeHex, 3.4, 48, time, .078)
     const smoke = this.getFrames(spec.trail, 1, 1)
@@ -1109,16 +1167,8 @@ export class Sc2VfxRuntime {
       }
     }
 
-    if (pod?.adjacent) {
-      // Group, including the temporary cut surfaces, is world-space.
-      // Its geometry is shared; only shot-local materials are released.
-      pod.fold = new AdjacencyFlight(root, pod, this.#planeGeo, matsToDispose, this.#axialForwardGeo)
-      root = pod.fold.root
-      root.visible = false
-    } else {
-      root.position.copy(startVec)
-      root.lookAt(pod ? pod.curve.v1 : endVec)
-    }
+    root.position.copy(startVec)
+    root.lookAt(pod ? pod.curve.v1 : endVec)
     scene.add(root)
     this.#missiles.push({
       scene,
@@ -3550,26 +3600,21 @@ export class Sc2VfxRuntime {
           if (visible) {
             m.end.copy(visible.base.position)
             m.end.y += pod.height
-            if (!pod.fold) {
-              pod.curve.v2.copy(m.end).add(pod.offset)
-              pod.curve.v2.y = Math.max(m.start.y, m.end.y) + pod.climb
-            }
+            pod.curve.v2.copy(m.end).add(pod.offset)
+            pod.curve.v2.y = Math.max(m.start.y, m.end.y) + pod.climb
           } else pod.target = undefined
         }
-        if (!pod.fold) pod.curve.getPoint(u, tmpCur)
+        pod.curve.getPoint(u, tmpCur)
+        pod.dart?.eject(u, tmpCur.distanceTo(m.start))
       } else {
         tmpCur.lerpVectors(m.start, m.end, u)
         if (m.arc > 0) tmpCur.y += Math.sin(u * Math.PI) * m.arc
       }
-      if (pod?.fold) {
-        // The jet is clipped by the sky facet. Keep smoke samples on
-        // the launch side of the fold, even if the target moves.
-        if (!pod.fold.update(u, m.end, tmpCur)) continue
-      } else m.root.position.copy(tmpCur)
+      m.root.position.copy(tmpCur)
 
-      if (!pod?.fold && m.spinY) {
+      if (m.spinY) {
         m.root.rotation.y = (time - m.born) * m.spinY
-      } else if (!pod?.fold) {
+      } else {
         const u2 = Math.min(1, u + (pod ? .012 : .05))
         if (pod) pod.curve.getPoint(u2, tmpNxt)
         else {
@@ -3795,9 +3840,12 @@ export class Sc2VfxRuntime {
     this.#hdOverrideKeys.clear()
     this.#hdGridSpecs = {}
     this.#shadersPrewarmed = false
+    for (const m of this.#pinnedBeamMats) m.dispose()
+    this.#pinnedBeamMats.length = 0
     this.#casingGeo.dispose()
     this.#casingMat.dispose()
-    this.#planeGeo.dispose()
+    this.#adjacencyDart?.dispose()
+    this.#adjacencyDart = undefined
     this.#axialCenterGeo.dispose()
     this.#axialForwardGeo.dispose()
     for (const tex of Object.values(this.#textures)) tex?.dispose()

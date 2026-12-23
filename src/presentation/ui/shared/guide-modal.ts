@@ -1,8 +1,10 @@
-import type {HotkeyPreset} from '../../../domain/shared.ts'
+import {D, type HotkeyPreset, type RosterMode} from '../../../domain/shared.ts'
+import {MISSILE_PODS} from '../../../units/missile-pods.ts'
 
-export function renderGuideModal(open: boolean, preset: HotkeyPreset = 'grid'): string {
+export function renderGuideModal(open: boolean, preset: HotkeyPreset = 'grid', roster: RosterMode = 'custom'): string {
   if (!open) return ''
   const isStd = preset === 'standard'
+  const heavy = roster === 'custom' ? MISSILE_PODS.name : D.sc2_marauder.name
   const guideItems: readonly [string, string][] = [
     ['当前方案', isStd
       ? '当前启用「方案 B · 星际 II 标准」——主界面「游戏设置」或局内按 F10 / Esc 暂停终端均可随时切换为「方案 A · 左手分区」。'
@@ -12,8 +14,8 @@ export function renderGuideModal(open: boolean, preset: HotkeyPreset = 'grid'): 
       ? 'F1 选空闲工人（Ctrl+F1 全选）：B 基础建筑、V 高级建筑（按原版首字母如 B 兵营 / S 补给站 / E 水晶塔 / G 传送门 / H 孵化所 / S 分裂池），G 采集，R 维修。'
       : 'F1 选空闲工人（Ctrl+F1 全选）：Q 基础建筑、W 高级建筑，建造子菜单统一按两排格子 Q W E R / A S D F 盲按，E 采集，R 维修，X 返回。'],
     ['产兵与进阶', isStd
-      ? '建筑按星际 II 原版首字母产兵（如兵营 A 枪兵 / D 劫掠 / R 死神 / G 幽灵，虫族 D 工蜂 / V 王虫 / Z 跳虫 / R 蟑螂，星灵 Z 狂热 / S 追猎 / E 哨兵）；Z 科技挂件 / C 反应炉 / L 起降。'
-      : '所有产兵建筑按格子顺序 Q W E R T A（异虫 11 项为 Q..S / D..Z）固定映射；Z 科技实验室、C 反应炉（挂件研发固定 Z / C / B），V 起降与主巢升本。'],
+      ? `兵营 A 枪兵 / D ${heavy} / R 死神 / G 幽灵。虫族 D 工蜂 / V 王虫 / Z 跳虫 / R 蟑螂。星灵 Z 狂热 / S 追猎 / E 哨兵。Z 科技挂件 / C 反应炉 / L 起降。`
+      : `产兵按格子顺序 Q W E R T A，兵营 R 训练${heavy}。异虫 11 项为 Q..S / D..Z。Z 科技实验室、C 反应炉（挂件研发固定 Z / C / B），V 起降与主巢升本。`],
     ['交火与施法', isStd
       ? '战斗指令 A 进攻 / M 移动 / S 停止 / H 坚守 / P 巡逻；火蝠 Q 平推，枪兵 T 兴奋剂，追猎 B 闪烁，虫后 V 注卵 / C 铺瘤 / T 输血，圣堂 T 风暴 / F 反馈；Tab 切混编。'
       : '中排 A 进攻 / S 急停 / D 坚守 / F 巡逻 / G 移动；上排统一 Q / W / E 放主动技能（火蝠平推、兴奋剂、闪烁、注卵、灵能风暴、坦克变形均在 Q）；Tab 切混编。'],

@@ -17,6 +17,7 @@ const carry=process.argv.includes('--carry')
 if(carry&&(!pods||march))throw Error('Use --carry with --04a only, separately from --march')
 const heavy=process.argv.includes('--weight')
 const mirror=process.argv.includes('--mirror')
+const legacyEcho=pods&&!mirror&&!march&&!carry&&process.argv.includes('--legacy-echo')
 const weighted=b3||d2||anvil
 if(pods&&(b3||d2||anvil||punch||heavy) || b3&&d2 || march&&!weighted&&!pods || weighted&&heavy || anvil&&(b3||d2||march) || punch&&!anvil)
   throw Error('Choose --04a [--march], --anvil [--punch], --02d [--march], --b3 [--march], or --weight for 01B2')
@@ -52,7 +53,7 @@ const {scene,animations:baseClips,parser}=await parse('assets/placeholder-sc2/te
 })
 const rig=await parser.getDependency('skin',0)
 const podModule=pods?await import('../../../../src/presentation/models/marauder/pod-rig.mjs'):null
-const rack=pods?new podModule.MissileRack(rig,meta.mechanism):null
+const rack=pods?new podModule.MissileRack(rig,meta.mechanism,{legacyHinges:legacyEcho}):null
 const run=pods?await import('../../../../src/presentation/models/marauder/infantry-run.mjs'):null
 const animations=pods?run.infantryClips(baseClips,rack.rig):baseClips
 const {bones,boneInverses}=rack?.rig??rig
@@ -103,8 +104,7 @@ if(d2||anvil||pods){
 }
 // Keep the skinned body intact. Each additional cassette has its own rigid
 // transform and the material coordinates used for the black-silver horizon.
-if(pods&&mirror){
-  rack.equip(true)
+if(rack?.lids){
   const maps=[],paint=[],params=[],triangles=Array.from(indices)
   for(const {mesh,s} of rack.lids.parts){
     const {position:p,color:c,floatingPlate}=mesh.geometry.attributes
@@ -472,9 +472,8 @@ function render(view,frame,basis,scale){
   return {canvas,map}
 }
 
-// Original 04A visor, sight and deployed racks as seen through the
-// adjacency aperture. Keep the background clear for the in-world shader.
-if(pods&&!mirror&&!march&&!carry){
+// Archive only. The current field effect lives on the target's surface.
+if(legacyEcho){
   const frame=deploy(1,.4),basis=camera(0,5),view=project(frame.points,basis)
   const {canvas}=render(view,frame,basis,600)
   const echo=createCanvas(256,256),ctx=echo.getContext('2d')
@@ -551,10 +550,14 @@ function drawMarch(p,x,y){
     18,stopDelta<0?dim:amber)
 }
 g.fillStyle='#101720';g.fillRect(0,0,W,H)
-label(pad,56,anvil?'03  /  ANVIL  07':variant+'  /  MARAUDER',23,amber,'left','Mono')
+// Only the fielded 04A carries this designation. The archived defensive
+// shell and old studies retain the names printed on the original sheets.
+const woodpecker=pods&&!mirror&&!legacyEcho
+label(pad,56,woodpecker?'04A  /  WOODPECKER':anvil?'03  /  ANVIL  07':variant+'  /  MARAUDER',23,amber,'left','Mono')
 const title=pods?(carry?'单手持镜 · 摆臂与复握':march?'负重行进与停步':'双箱反甲导弹 · 动作装配'):anvil?(punch?'沉肩与交替重击':'穿戴甲与液压动力拳'):d2?(march?'雷神步态与停步':'穿戴式雷神装配'):march?'重步与停步':heavy?'双炮重装姿态':'低背双炮装配'
-const state=plate?(mirror?'镜面甲壳':'基础甲壳'):mirror?'水银双肩':'基础肩甲'
-label(pad,116,(anvil?'铁卫·砧式 07    ':'劫掠者    ')+title,45)
+const state=rack?.lids?(mirror?'原生二代 · 已研究镜面装甲':'原生二代 · 出厂状态')
+  :plate?(mirror?'镜面甲壳':'基础甲壳'):mirror?'水银双肩':'基础肩甲'
+label(pad,116,(woodpecker?'啄木鸟    ':anvil?'铁卫·砧式 07    ':'劫掠者    ')+title,45)
 label(W-pad,65,state+'   /   战场低模   /   '+(indices.length/3).toLocaleString('en-US')+' 三角面',24,ink,'right')
 label(W-pad,112,march?'侧视等比例跟拍    ·    60 Hz 连续取姿    ·    '+(pods?'机枪兵步态与 04A 单手持镜':d2?'雷神 Walk 原速    ·    2 秒一轮':'02–03 落脚停顿'):
   '同尺度正投影    '+scale+' px / 绑定单位    ·    左右以角色自身为准',22,dim,'right')
@@ -592,5 +595,8 @@ for(const [i,p] of panels.entries()){
 label(pad,H-64,carry?'60 Hz 连续取姿。右手始终持镜，左手在停步后重新握住镜柄。':march?'地面短刻度间隔 8 个战场单位，金色长刻度间隔 32。':anvil?'金色准星标记当侧拳面中心。重击时间从蓄力开始计算。':pods?'金色准星标记右箱首孔，八个发射点均随各自箱体运动。':'金色准星标出当侧炮口中心，随对应关节取位。',23,amber)
 label(W-pad,H-64,plate?'离线装配图    ·    甲面反射为示意    ·    局内效果待审':
   mirror?'离线装配图    ·    球面为静态反射示意    ·    局内效果待审':'离线装配图    ·    仅绘制自有模型    ·    局内效果待审',23,dim,'right')
-const filename=(anvil?'Anvil-':'Marauder-')+variant+(mirror?'-Mirror':'')+(punch?'-Punch':carry?'-Carry':march?'-March':heavy?'-Weight':'-Fit')+'.png'
-await writeFile(new URL('docs/units/sc2_marauder/'+filename,root),board.toBuffer('image/png'))
+if(!legacyEcho){
+  const filename=(anvil?'Anvil-':'Marauder-')+variant+(mirror?'-Mirror':'')+(punch?'-Punch':carry?'-Carry':march?'-March':heavy?'-Weight':'-Fit')+'.png'
+  await writeFile(new URL('docs/units/sc2_marauder/'+filename,root),board.toBuffer('image/png'))
+}
+rack?.dispose()

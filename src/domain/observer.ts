@@ -1,6 +1,6 @@
 import type { Actor } from './actor.ts'
 import { snapshotCheats } from './cheats.ts'
-import { medicArmor } from './medic.ts'
+import { mirrorCoverage, mirrorPenalty } from './mirror-erosion.ts'
 import { anvilSwing } from './sc2-data/anvil.ts'
 import { SC2_TERRAN_STATS, isSc2Kind, isSc2ProtossKind, isSc2WorkerKind, sc2RaceForKind } from '../units/sc2-terran.ts'
 import { D, hasRelief, stormRegion, isGasExtractorKind, isInSc2PowerMatrix, type Entity, type Frame } from './shared.ts'
@@ -8,30 +8,16 @@ import { point, type World } from './world.ts'
 
 /** Snapshot projection is the visibility and ownership boundary. Returned objects are detached. */
 export class Observer {
-  private armorOf(e: Actor, world: World): number | undefined {
-    if (e.sc2Data) return world.sc2Data.armorOf(e)
-    if (!isSc2Kind(e.kind)) return undefined
-    const spec = SC2_TERRAN_STATS[e.kind]
-    let arm = spec.armor
-    const ups = (e.team === 0 || e.team === 1) ? world.upgrades[e.team] : undefined
-    if (ups) {
-      if (spec.armorGroup === 'infantry') {
-        arm += (ups.has('infantry_armor_1') ? 1 : 0) + (ups.has('infantry_armor_2') ? 1 : 0) + (ups.has('infantry_armor_3') ? 1 : 0)
-      } else if (spec.armorGroup === 'vehicle_ship') {
-        arm += (ups.has('vehicle_plating_1') ? 1 : 0) + (ups.has('vehicle_plating_2') ? 1 : 0) + (ups.has('vehicle_plating_3') ? 1 : 0)
-      } else if (spec.armorGroup === 'building' && ups.has('building_armor')) {
-        arm += 2
-      }
-    }
-    if (e.armorDebuffTicks > 0) arm -= 3
-    return arm
-  }
-
   private describe(e: Actor, team: number, world: World): Entity {
     const {id, kind, hp, angle, hullAngle, moving, build} = e
     const view: Entity = {
       id, kind, hp: Math.ceil(hp), angle, moving, cargo: e.harvester?.cargo, build,
       team: e.team, ...point(e), firing: e.flash > 0,
+    }
+    const coverage = mirrorCoverage(e, world.tick)
+    if (coverage) {
+      view.mirrorCoverage = coverage
+      if (mirrorPenalty(e,world.tick,'snapshot')) view.mirrorBroken = true
     }
     const pods = e.sc2Data?.pods
     if (pods) {
@@ -101,8 +87,7 @@ export class Observer {
           view.attackRate = Number(dataHints.atkSpeedRatio.toFixed(2))
         }
       } else {
-        const arm = this.armorOf(e, world)
-        if (arm !== undefined) view.armor = arm
+        if (isSc2Kind(kind)) view.armor = world.sc2Data.armorOf(e)
         if (e.stimTicks > 0) view.stimmed = true
       }
       if (kind === 'sc2_marauder' && world.hasMirrorArmor(e)) view.mirrorArmor = true
@@ -161,8 +146,8 @@ export class Observer {
       view.firebat = e.firebat.snapshot()
       view.firing = e.firebat.firing
     }
+    if (view.armor === undefined && (coverage || kind === 'medic')) view.armor = world.sc2Data.armorOf(e)
     if (kind === 'medic') {
-      view.armor = medicArmor(e, world.upgrades)
       if (e.healingTarget !== undefined) view.healingTarget = e.healingTarget
       if (e.team === team && e.order?.action === 'heal') view.medicTarget = e.order.target
     }

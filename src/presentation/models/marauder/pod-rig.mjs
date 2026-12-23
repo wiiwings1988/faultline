@@ -107,7 +107,7 @@ function grip(s,guide,up,carry){
 }
 
 const outward=v()
-function deploy(s,pod,pitch,spread,cover,time,carry,upgraded){
+function deploy(s,pod,pitch,spread,cover,time,carry,floating){
   const kick=1-smoothstep(time-s.last,0,.16)
   s.q.setFromAxisAngle(X,pitch*pod.pitch)
   const center=s.center.lerpVectors(s.start,s.end,pitch)
@@ -132,7 +132,7 @@ function deploy(s,pod,pitch,spread,cover,time,carry,upgraded){
 
   // Park the original plate inside the case, including its shadow and
   // overhead bounds. Each wearer has independent bones and shared buffers.
-  if(upgraded){
+  if(floating){
     s.lid.scale.setScalar(.001)
     s.lid.quaternion.copy(s.q)
     s.lid.position.copy(s.start).applyQuaternion(s.q).multiplyScalar(-.001).add(center)
@@ -152,13 +152,10 @@ function deploy(s,pod,pitch,spread,cover,time,carry,upgraded){
 
 export class MissileRack {
   opening=0
-  lids=null
   #down=false
   #reverse=0
   #time
-  #aim=true
-  #carry=null
-  constructor(source,{guide,pod,tracks}){
+  constructor(source,{guide,pod,tracks},{legacyHinges=false}={}){
     const {rig,joints}=extend(source)
     this.rig=rig
     this.guide=joints.Guide
@@ -170,20 +167,16 @@ export class MissileRack {
     this.pod=pod
     this.tracks=tracks
     this.sides=[sideRig(-1,'R',joints,pod,guide),sideRig(1,'L',joints,pod,guide)]
-  }
-  equip(enabled){
-    if(!!enabled===!!this.lids)return
-    this.lids?.dispose()
-    this.lids=enabled?new FloatingLids(this):null
-    this.update(this.opening,this.#time??0,this.#aim,this.#carry)
+    // The hinged covers are retained for historical fitting sheets only.
+    // Park both before the first draw, even if the mixer hasn't been sampled.
+    this.lids=legacyHinges?null:new FloatingLids(this)
+    this.update(0,0)
   }
   dispose(){
     this.lids?.dispose()
     this.lids=null
   }
   update(openness,time,aim=true,carry=null){
-    this.#aim=aim
-    this.#carry=carry
     const p=clamp(openness,0,1),curves=this.tracks
     const dt=clamp(time-(this.#time??time),0,.12)
     this.#time=time
@@ -195,7 +188,7 @@ export class MissileRack {
     const pitch=drive(curves.pitch,p)
     const spread=smoothstep(p,0,.80)
     const lid=clamp((p-.27)/.70,0,1)
-    const cover=lerp(drive(curves.lidOpen,lid),1-drive(curves.lidClose,1-lid),this.#reverse)
+    const cover=this.lids?0:lerp(drive(curves.lidOpen,lid),1-drive(curves.lidClose,1-lid),this.#reverse)
     const t=(time/1.666)%1
     const walk=carry?.weight??0
     // Keep a raised pack ready during a reposition, but carry the optics

@@ -211,13 +211,18 @@ export class SnowField {
   let expired=Math.max(0,this.marks.length-3500)
   while(expired<this.marks.length&&this.mass-this.marks[expired].mass>14.9)expired++
   if(expired)this.marks.splice(0,expired)
-  // Dry history can be extended in place. Only new precipitation or
-  // eviction changes the contribution of a mark already in the field.
-  if(expired||this.rasterMass!==this.mass&&this.stamped){
+  // Dry history can be extended in place. Marks stay at full depth until
+  // 1.2 units of snow have fallen on them, and refill re-rasterization only
+  // needs to fire once meaningful deposition accumulates (or on eviction/stop).
+  const oldest=this.marks[0]
+  const refilling=Boolean(oldest)&&this.mass-oldest.mass>1.2
+  const massStep=this.mass-this.rasterMass
+  const refillDirty=refilling&&this.stamped>0&&(massStep>=.12||(intensity<=0&&massStep>0))
+  if(expired||refillDirty){
    this.cut.fill(0);this.bank.fill(0);this.stamped=0
   }
-  this.rasterMass=this.mass
-  if(!this.contactsChanged(entities)&&!force&&!expired&&this.stamped===this.marks.length)return false
+  if(!refilling||expired||refillDirty)this.rasterMass=this.mass
+  if(!this.contactsChanged(entities)&&!force&&!expired&&!refillDirty&&this.stamped===this.marks.length)return false
   this.contact.fill(0)
   for(;this.stamped<this.marks.length;this.stamped++){
    const mark=this.marks[this.stamped]
@@ -226,11 +231,17 @@ export class SnowField {
    const reach=Math.ceil(Math.hypot(mark.width,mark.length)*1.6/this.cell),cx=Math.round(mark.x/this.cell),cz=Math.round(mark.z/this.cell)
    for(let j=Math.max(0,cz-reach);j<=Math.min(this.rows-1,cz+reach);j++)for(let i=Math.max(0,cx-reach);i<=Math.min(this.columns-1,cx+reach);i++){
     const dx=i*this.cell-mark.x,dz=j*this.cell-mark.z,u=(dx*mark.c+dz*mark.s)/mark.length,v=(-dx*mark.s+dz*mark.c)/mark.width
+    const au=Math.abs(u)
+    if(au>=1.56)continue
     // Round the toe and narrow the instep. Vehicle belts retain the
     // long parallel contact patches of the actual running surfaces.
     const instep=mark.boot?1-.26*smooth(.36,0,Math.abs(u+.23))-.08*smooth(.2,.8,-u):1
+    const av=Math.abs(v)/instep
+    if(av>=1.56)continue
     const power=mark.boot?2.55:3.6
-    const q=Math.pow(Math.pow(Math.abs(u),power)+Math.pow(Math.abs(v)/instep,power),1/power),index=j*this.columns+i
+    const q=Math.pow(Math.pow(au,power)+Math.pow(av,power),1/power)
+    if(q>=1.55)continue
+    const index=j*this.columns+i
     const load=soleLoad(mark.heel??0,mark.toe??0,.5+.5*u)
     const cut=smooth(1.11,.47,q)*mark.depth*fade*load,bank=saturate(1-Math.abs(q-1.06)/.49)*.32*fade*load
     this.cut[index]=Math.max(this.cut[index],cut);this.bank[index]=Math.max(this.bank[index],bank)

@@ -3,15 +3,16 @@
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {fleet} from './flight.mjs';
+import {portraitOptics,portraitSources,portraitSurface} from './portrait-pbr.mjs';
 
 const WIDTH=1402, HEIGHT=1122, FOCAL=3100;
 const specs=[
   {id:'marine',at:[1050,490],anchor:[0,.760,.069],span:.294,yaw:-.81,pitch:.032,
     base:'Stand',accent:'Stand 02',rate:.85,cycle:16.4,strength:.64,
     sky:0xc8dbef,floor:0x58433c,key:0xffdfb7,rim:0xff862c,edge:0x62baff},
-  {id:'hydra',at:[840,455],anchor:[-.035,.21,.054],span:2.14,yaw:-.72,pitch:-.048,
+  {id:'hydra',at:[1040,612],anchor:[-.035,.21,.054],span:1.57,yaw:-.72,pitch:-.048,
     base:'Stand',accent:'Stand 01',rate:.82,cycle:12.7,strength:.53,
-    sky:0xe6c3ef,floor:0x641d2d,key:0xffceb8,rim:0xff5113,edge:0xe373ff},
+    sky:0xc9b2c6,floor:0x9f3140,key:0xffe2ce,rim:0xff7439,edge:0xd7e1ff},
   {id:'templar',at:[967,446],anchor:[0,.431,.27],span:1.49,yaw:-.317,pitch:.073,
     base:'Stand 03',accent:'Stand',rate:.83,cycle:13.2,strength:.72,
     sky:0xd0ebff,floor:0x53567b,key:0xffebc6,rim:0xffcd71,edge:0x24daff}
@@ -24,7 +25,7 @@ const packs=[
   'presentation/sc2/packs/portrait-marine.js',
   'presentation/sc2/packs/portrait-hydra.js',
   'presentation/sc2/packs/portrait-templar.js',
-  'presentation/sc2/packs/model-medivac.js'
+  'presentation/sc2/packs/portrait-medivac.js'
 ];
 
 function releaseScenes(roots){
@@ -51,43 +52,6 @@ function releaseScenes(roots){
   for(const root of roots)root.clear();
 }
 
-function surfaceTuning(node,index,spec){
-  const m=node.material;
-  // The portrait sources also contain the old monitor, a rectangular flare,
-  // and helper geometry. They cannot cast shadows in the open-air setup.
-  const visible=[/MarineMain|Marine_eye/i,/BodyTeeth|Eyes/i,/12\s*[-_]\s*Default/i][index];
-  const count=node.geometry.attributes.position.count;
-  const body=visible.test(m.name)||count>580;
-  if(!body){node.visible=false;return}
-  node.frustumCulled=false;
-  const eye=/eye/i.test(m.name);
-  node.castShadow=!eye;node.receiveShadow=!eye;
-  if(!m.isMeshStandardMaterial)return;
-  if(m.map)m.map.anisotropy=4;
-  if(m.normalMap)m.normalScale.multiplyScalar(index===0?.64:.84);
-  m.metalness=index===0?.48:index===1?.12:.65;
-  m.roughness=index===0?.85:.78;
-  m.emissiveIntensity=[.57,.12,1.18][index];
-  if(index===1&&eye){
-    m.color.setHex(0xff9330);m.emissive.setHex(0xff6014);m.emissiveIntensity=2.2;
-  }
-  if(eye)return;
-  // Tangent-space normals, live shadows and grazing light from the horizon.
-  m.onBeforeCompile=shader=>{
-    shader.uniforms.sunEdge={value:new THREE.Color(spec.rim)};
-    shader.uniforms.skyEdge={value:new THREE.Color(spec.edge)};
-    shader.fragmentShader='uniform vec3 sunEdge; uniform vec3 skyEdge;\n'+shader.fragmentShader.replace(
-      '#include <opaque_fragment>',`
-        float angleToEye = clamp(dot(normal,normalize(vViewPosition)),0.0,1.0);
-        float fr = pow(1.0-angleToEye,3.35);
-        float warm = smoothstep(-0.3,0.73,-normal.x+0.22*normal.y);
-        outgoingLight += mix(skyEdge*.13,sunEdge*.52,warm) * fr;
-        #include <opaque_fragment>`);
-  };
-  // The two colour uniforms vary per portrait. The shader source is shared.
-  m.customProgramCacheKey=()=>'campaign-lit';
-}
-
 function daylight(scene,spec,index){
   const target=new THREE.Object3D();
   target.position.set(spec.at[0]-701,561-spec.at[1]-70,-40);
@@ -98,9 +62,11 @@ function daylight(scene,spec,index){
     light.target=target;
     scene.add(light);return light;
   };
-  const sky=new THREE.HemisphereLight(spec.sky,spec.floor,1.09);
+  const sky=new THREE.HemisphereLight(spec.sky,spec.floor,[.66,.54,.58][index]);
   scene.add(sky);
-  const key=make(spec.key,2.06,-1250,1060,1580);
+  // Let the shadow-casting key shape the jaw instead of filling its
+  // underside with the unshadowed moving light.
+  const key=make(spec.key,[2.29,2.46,1.74][index],-1250,1060,index===1?1280:1580);
   key.castShadow=true;
   const d=1040;
   Object.assign(key.shadow.camera,{left:-d,right:d,top:d,bottom:-d,near:300,far:5100});
@@ -108,11 +74,18 @@ function daylight(scene,spec,index){
   key.shadow.mapSize.set(1024,1024);
   key.shadow.bias=-.00032;key.shadow.normalBias=2.2;
   const rim=make(spec.rim,4.4,-1540,570,-1180);
-  make(spec.edge,1.72,1100,260,-570);
+  const edge=make(spec.edge,[1.92,1.32,1.66][index],1100,320,-510);
+  const sheen=index===1?make(0xfff6ee,1.31,-1510,1410,520):null;
   const bounce=make(index===1?0xff5518:0x83bdff,.36,340,-240,750);
   return t=>{
     const pulse=.5+.5*Math.sin(t*1.8);
-    rim.intensity=(index===1?4.9:4.1)+pulse*.51;
+    rim.intensity=(index===1?3.38:3.22)+pulse*.42;
+    edge.position.y=target.position.y+320+86*Math.sin(t*.52);
+    edge.position.x=target.position.x+1100+94*Math.sin(t*.34);
+    if(sheen){
+      sheen.position.x=target.position.x-1510+210*Math.sin(t*.42);
+      sheen.position.z=target.position.z+520+190*Math.sin(t*.58+.6);
+    }
     bounce.intensity=.36+.2*pulse+.1*Math.sin(t*3.4);
     if(index===0){
       const age=(t+.46)%4.6-.62;
@@ -121,15 +94,17 @@ function daylight(scene,spec,index){
   };
 }
 
-function actor(asset,spec,index,mixers){
+function actor(asset,spec,index,mixers,optics){
   const scene=new THREE.Scene();
+  scene.environment=optics.sky[index];
+  if(index===1)scene.environmentIntensity=1.55;
   const pivot=new THREE.Group();
   const model=asset.scene;
   const scale=HEIGHT/spec.span;
   model.position.set(...spec.anchor).negate();
   pivot.add(model);
   scene.add(pivot);pivot.scale.setScalar(scale);
-  model.traverse(n=>{if(n.isMesh)surfaceTuning(n,index,spec)});
+  model.traverse(n=>{if(n.isMesh)portraitSurface(n,spec.id,index===1?optics.film:optics.grain)});
   const mixer=new THREE.AnimationMixer(model);
   mixers.push(mixer);
   const idle=mixer.clipAction(THREE.AnimationClip.findByName(asset.animations,spec.base));
@@ -187,7 +162,7 @@ function actor(asset,spec,index,mixers){
       for(const material of eyes)material.emissiveIntensity=1.65+1.29*swell;
       if(jaw)jaw.rotateZ(.019*Math.sin(phase-.8));
     }else{
-      for(const material of materials)material.emissiveIntensity=1.1+.34*Math.sin(t*1.69);
+      for(const material of materials)material.emissiveIntensity=1.33+.27*Math.sin(t*1.69);
     }
     light(t);
   }
@@ -197,6 +172,7 @@ function actor(asset,spec,index,mixers){
 function queueWarmup(actors){
   const programs=[],uploads=[],materials=new Set(),textures=new Set();
   for(const item of actors){
+    uploads.push({item,map:item.scene.environment});
     item.scene.traverseVisible(node=>{
       if(!node.isMesh&&!node.isSprite)return;
       const m=node.material;
@@ -216,20 +192,23 @@ function queueWarmup(actors){
 /**
  * @param {import('../../../../../application/contracts.ts').ChunkLoaderPort} loader
  * @param {AbortSignal} signal
+ * @param {number} firstChapter
  */
-export async function createWallpaper(loader,signal){
+export async function createWallpaper(loader,signal,firstChapter=0){
   const roots=new Set(),mixers=[],actors=[];
-  let renderer,camera,fly,rejectPending,warmup;
-  let disposed=false;
+  let renderer,camera,fly,rejectPending,warmup,optics;
+  let disposed=false,frame=0;
   function dispose(){
     if(disposed)return;
     disposed=true;
+    cancelAnimationFrame(frame);
     signal.removeEventListener('abort',cancel);
     for(const mixer of mixers){
       mixer.stopAllAction();
       mixer.uncacheRoot(mixer.getRoot());
     }
     releaseScenes(roots);
+    optics?.dispose();optics=null;
     roots.clear();
     actors.length=mixers.length=0;
     warmup=null;
@@ -268,24 +247,57 @@ export async function createWallpaper(loader,signal){
     actors[index].drawn=true;
     ctx.drawImage(renderer.domElement,0,0,WIDTH,HEIGHT);
   }
-  // One visible material or texture per spare UI tick. compile() submits
-  // the real light/shadow variant without polling or blocking for link status.
-  // No pending timer or promise can outlive the page's private WebGL context.
+  // Submit the selected portrait before painting it. Interleave large map
+  // uploads with parallel shader linking instead of blocking the first draw.
+  const pending=new Set();
+  function submit({item,node,map}){
+    if(map){renderer.initTexture(map);return}
+    const materials=renderer.compile(node,camera,item.scene);
+    for(const material of materials){
+      for(const program of renderer.properties.get(material).programs.values())pending.add(program);
+    }
+  }
+  function finishOne(){
+    const program=pending.values().next().value;
+    if(!program?.isReady())return false;
+    program.getUniforms();
+    pending.delete(program);
+    return true;
+  }
+  async function prime(){
+    const first=actors[firstChapter]??actors[0];
+    const queue=queueWarmup([first]);
+    queue.push({item:first,map:optics.grain});
+    const parallel=renderer.extensions.has('KHR_parallel_shader_compile');
+    while(queue.length||pending.size){
+      signal.throwIfAborted();
+      const deadline=performance.now()+8;
+      while(queue.length&&performance.now()<deadline)submit(queue.shift());
+      while(!queue.length&&performance.now()<deadline&&finishOne()){}
+      if(!queue.length&&(!parallel||!pending.size))break;
+      await new Promise(resolve=>{frame=requestAnimationFrame(resolve)});
+    }
+    pending.clear();
+    warmup=queueWarmup(actors.filter(a=>a!==first));
+  }
+  // Other chapters use spare UI ticks and the same renderer.
   function warmNext(){
     while(warmup?.length){
-      const {item,node,map}=warmup.shift();
-      if(item.drawn)continue;
-      if(node)renderer.compile(node,camera,item.scene);
-      else renderer.initTexture(map);
-      break;
+      const job=warmup.shift();
+      if(job.item.drawn)continue;
+      submit(job);
+      return;
     }
+    if(!disposed)finishOne();
   }
 
   signal.throwIfAborted();
   const aborted=new Promise((_,reject)=>{rejectPending=reject});
   signal.addEventListener('abort',cancel,{once:true});
   try{
-    const models=await Promise.race([Promise.all(packs.map(readModel)),aborted]);
+    const [models,light]=await Promise.race([
+      Promise.all([Promise.all(packs.map(readModel)),portraitSources(loader)]),aborted,
+    ]);
     signal.throwIfAborted();
     // Allocate a private, transparent render target only after all four
     // assets arrive. No WebGL context is left pending on a slow load.
@@ -297,15 +309,17 @@ export async function createWallpaper(loader,signal){
     renderer.toneMappingExposure=1.04;
     camera=new THREE.PerspectiveCamera(2*Math.atan(HEIGHT/(2*FOCAL))*180/Math.PI,WIDTH/HEIGHT,60,14000);
     camera.position.z=FOCAL;
+    optics=portraitOptics(light);
     specs.forEach((spec,index)=>{
-      const item=actor(models[index],spec,index,mixers);
+      const item=actor(models[index],spec,index,mixers,optics);
       actors.push(item);
       // The portrait is now a child of the lit scene.
       roots.delete(models[index].scene);
       roots.add(item.scene);
     });
     fly=fleet(actors[0].scene,models[3],FOCAL,mixers);
-    warmup=queueWarmup(actors);
+    await Promise.race([prime(),aborted]);
+    signal.throwIfAborted();
     return {paint,warmNext,dispose};
   }catch(error){
     dispose();

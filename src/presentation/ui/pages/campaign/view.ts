@@ -4,10 +4,12 @@ import {v19UiArt} from '../../shared/v19-art.ts'
 export function renderCampaignView(): string {
   return `<div class="campaign-screen">
   <header class="shell-header">
-    <button type="button" class="brand shell-home-emblem" data-ui-nav="main-menu" title="返回主菜单" aria-label="返回主页"><img class="top-brand-logo" src="${v19UiArt.starcraftLogo}" alt="灰潮回响"></button>
-    <button type="button" class="v19-btn campaign-home" data-ui-nav="main-menu"><b>主页</b></button>
-    <nav class="shell-nav" id="campaign-markers" aria-label="切换战役"></nav>
-    <button type="button" class="v19-btn campaign-versus" data-ui-nav="versus"><b>对战</b></button>
+    <button type="button" class="brand shell-home-emblem" data-ui-nav="main-menu" title="星际争霸：灰潮回响 · 返回主菜单" aria-label="返回主页"><img class="top-brand-logo" src="${v19UiArt.starcraftLogo}" alt="灰潮回响"></button>
+    <nav class="shell-nav" aria-label="主导航">
+      <button type="button" class="shell-tab v19-btn" data-ui-nav="main-menu" aria-current="false"><b>主页</b></button>
+      <button type="button" class="shell-tab v19-btn active amber" id="campaign-nav-tab" data-ui-nav="campaign" aria-current="page"><b>战役</b></button>
+      <button type="button" class="shell-tab v19-btn" data-ui-nav="versus" aria-current="false"><b>对战</b></button>
+    </nav>
     <div class="shell-rail-spacer"></div>
     <aside class="shell-tools" aria-label="视听设置">
       <button class="v19-btn wallpaper-key" type="button" id="campaign-wallpaper" aria-label="收起菜单，欣赏动态壁纸" aria-pressed="false" title="纯画面 (H) · 点击画面返回">

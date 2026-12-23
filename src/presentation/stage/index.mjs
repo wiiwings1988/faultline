@@ -173,6 +173,8 @@ export class Stage {
     this.previousDraw=null
     this.draw(view,ping,performance.now(),false,undefined,undefined)
     this.tacticalFields.prewarm(this.renderer,this.camera.camera,this.scene,this.composite.target)
+    this.crispVfx.prewarm(this.renderer,this.camera.camera,this.scene,this.composite.target)
+    this.actors.impacts.prewarm(this.renderer,this.camera.camera,this.scene,this.composite.target)
 
     const startMs=performance.now()
     const maxPrewarmMs=software?240:1600
@@ -197,6 +199,8 @@ export class Stage {
     this.previousDraw=null
     this.draw(view,ping,performance.now(),false,undefined,undefined)
     this.tacticalFields.prewarm(this.renderer,this.camera.camera,this.scene,this.composite.target)
+    this.crispVfx.prewarm(this.renderer,this.camera.camera,this.scene,this.composite.target)
+    this.actors.impacts.prewarm(this.renderer,this.camera.camera,this.scene,this.composite.target)
     onProgress?.('正在锁定战场首帧满帧渲染管线…',1)
   }
   async prepareTerrainLab(){
@@ -629,11 +633,14 @@ export class Stage {
       this.environment.setDepth(depth.texture,depth.width,depth.height)
     }
     const composition=this.environment?.composition()??null
-    this.composite.render(this.renderer,this.scene,this.camera.camera,composition,composition?this.environment.puddleCasters():null,this.actors,Boolean(this.whitebox?.root?.visible),this.visibility.fogState(mapRevealed),this.camera.fit?null:envSettings)
+    this.actors.withImpactMaterials(time,()=>this.composite.render(
+      this.renderer,this.scene,this.camera.camera,composition,composition?this.environment.puddleCasters():null,
+      this.actors,Boolean(this.whitebox?.root?.visible),this.visibility.fogState(mapRevealed),this.camera.fit?null:envSettings))
     this.labels.draw(this.camera,this.actors,selected)
     const dtMs=this.lastGpuPumpAt?Math.max(0,now-this.lastGpuPumpAt):16
     this.lastGpuPumpAt=now
     this.tacticalFields.prewarm(this.renderer,this.camera.camera,this.scene,this.composite.target)
+    this.crispVfx.prewarm(this.renderer,this.camera.camera,this.scene,this.composite.target)
     this.actors.pumpGpuPrewarm(this.renderer,this.camera.camera,dtMs,this.composite.target)
   }
   dispose(){

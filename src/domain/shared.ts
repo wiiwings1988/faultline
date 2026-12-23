@@ -150,6 +150,8 @@ export type Entity = Pos & {
   moveRate?: number, attackRate?: number, marauderWalkRate?: number,
   /** 04A rack fraction, including closed (0). Guide IDs are visibility-filtered. */
   podOpen?: number, podTargetId?: number,
+  /** Visible 04A erosion in thousandths. Only the simulation decides whether armour is reduced. */
+  mirrorCoverage?: number, mirrorBroken?: true,
   anvil?: boolean,
   anvilSwing?: {side: 'left' | 'right', phase: 'windup' | 'recovery', progress: number},
   cargoCount?: number, cargoCap?: number, passengers?: Kind[], passengerIds?: number[], addonId?: number, parentId?: number,
@@ -494,7 +496,8 @@ export const GM_UPGRADE_CHAINS: readonly GmUpgradeChainSpec[] = [
 
 /** GM bypasses costs and prerequisites but honors roster-only research. */
 export function gmAllowsUpgrade(id: string, roster?: RosterMode, kit: MarauderKit = '04A'): boolean {
-  if (id === 'concussive_shells' && roster === 'custom' && kit === 'anvil') return false
+  if (id === 'concussive_shells') return roster === 'sc2'
+  if (id === 'marauder_mirror_armor' && kit !== 'anvil') return false
   return !SC2_UPGRADES[id]?.customOnly || roster === 'custom'
 }
 
@@ -504,7 +507,7 @@ export const GM_TECH_ABILITIES: readonly GmTechAbilitySpec[] = [
   {id: 'combat_shield', race: 'terran', nameZh: '战斗护盾', unitZh: '枪兵+10血', aliases: ['combatshield', 'shieldwall', '战斗护盾', '盾牌']},
   {id: 'concussive_shells', race: 'terran', nameZh: '震撼弹', unitZh: '劫掠者命中减速', aliases: ['concussive', 'concussiveshells', '震撼弹']},
   {id: 'reaper_flight', race: 'terran', nameZh: '飞羽升空', unitZh: '死神升空', aliases: ['reaperflight', 'jetpack', '飞羽', '飞羽系统', '死神升空']},
-  {id: 'marauder_mirror_armor', race: 'terran', nameZh: '镜面装甲', unitZh: '劫掠者', aliases: ['mirrorarmor', '镜面装甲', '镜甲']},
+  {id: 'marauder_mirror_armor', race: 'terran', nameZh: '镜面装甲', unitZh: '砧式铁卫', aliases: ['mirrorarmor', '镜面装甲', '镜甲']},
   {id: 'infernal_preigniter', race: 'terran', nameZh: '地狱预燃器', unitZh: '恶火蓝火', aliases: ['blueflame', 'preigniter', 'infernalpreigniter', '蓝火', '地狱预燃器']},
   {id: 'personal_cloaking', race: 'terran', nameZh: '单兵隐形', unitZh: '幽灵隐形', aliases: ['personalcloaking', 'ghostcloak', '单兵隐形', '幽灵隐形']},
   {id: 'cloaking_field', race: 'terran', nameZh: '隐形力场', unitZh: '女妖隐形', aliases: ['cloakingfield', 'bansheecloak', '隐形力场', '女妖隐形']},

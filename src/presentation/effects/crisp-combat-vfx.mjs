@@ -134,6 +134,8 @@ export class CrispCombatVfx {
   #cHot = new T.Color()
   #cMid = new T.Color()
   #cCool = new T.Color()
+  #prewarmed = false
+  #warmGroup = null
 
   constructor(scene, surfaceHeightAt = () => 0, lightPool = null) {
     this.#surfaceHeightAt = surfaceHeightAt
@@ -194,6 +196,53 @@ export class CrispCombatVfx {
 
   setSurfaceHeightAt(fn) {
     if (fn) this.#surfaceHeightAt = fn
+  }
+
+  /**
+   * Pre-compile the hidden ballistic spark `InstancedMesh` and `fwidth()` supersonic Mach shockwave
+   * `ShaderMaterial` offscreen so the first grenade, Baneling, or Siege Tank detonation never stalls.
+   */
+  prewarm(renderer, camera, scene, fieldTarget = null) {
+    if (this.#prewarmed || !renderer || !camera || !scene) return
+    this.#prewarmed = true
+
+    const tiny = new T.Matrix4().makeScale(0.0001, 0.0001, 0.0001)
+    const sparkProxy = new T.InstancedMesh(this.#sparkMesh.geometry, this.#sparkMesh.material, 1)
+    sparkProxy.frustumCulled = false
+    sparkProxy.setMatrixAt(0, tiny)
+    sparkProxy.setColorAt(0, this.#col.setHex(0xffffff))
+
+    const waveGeo = new T.PlaneGeometry(2, 2).rotateX(-Math.PI / 2)
+    waveGeo.setAttribute('aWaveState', new T.InstancedBufferAttribute(new Float32Array([0.5, 1.0, 0.05, 1.6]), 4))
+    waveGeo.setAttribute('aWaveColor', new T.InstancedBufferAttribute(new Float32Array([1.0, 0.72, 0.32]), 3))
+    const waveProxy = new T.InstancedMesh(waveGeo, this.#waveMesh.material, 1)
+    waveProxy.frustumCulled = false
+    waveProxy.setMatrixAt(0, tiny)
+
+    const holder = new T.Group()
+    holder.add(sparkProxy, waveProxy)
+    this.#warmGroup = { holder, sparkProxy, waveProxy, waveGeo }
+    const cleanup = () => {
+      if (!this.#warmGroup) return
+      holder.clear()
+      sparkProxy.dispose()
+      waveProxy.dispose()
+      waveGeo.dispose()
+      this.#warmGroup = null
+    }
+
+    const prevTarget = fieldTarget ? renderer.getRenderTarget() : null
+    try {
+      if (fieldTarget) renderer.setRenderTarget(fieldTarget)
+      if (typeof renderer.compileAsync === 'function') {
+        renderer.compileAsync(holder, camera, scene).then(cleanup, cleanup)
+      } else {
+        renderer.compile(holder, camera, scene)
+        cleanup()
+      }
+    } finally {
+      if (fieldTarget) renderer.setRenderTarget(prevTarget)
+    }
   }
 
   /**
@@ -461,6 +510,13 @@ export class CrispCombatVfx {
 
   dispose() {
     this.reset()
+    if (this.#warmGroup) {
+      this.#warmGroup.holder.clear()
+      this.#warmGroup.sparkProxy.dispose()
+      this.#warmGroup.waveProxy.dispose()
+      this.#warmGroup.waveGeo.dispose()
+      this.#warmGroup = null
+    }
     this.#sparkMesh.removeFromParent()
     this.#sparkMesh.geometry.dispose()
     this.#sparkMesh.material.dispose()

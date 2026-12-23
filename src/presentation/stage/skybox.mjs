@@ -163,7 +163,8 @@ export class Skybox {
       uniforms: this.uniforms,
       vertexShader: SKYBOX_VERT,
       fragmentShader: SKYBOX_FRAG,
-      depthTest: false,
+      depthTest: true,
+      depthFunc: T.LessEqualDepth,
       depthWrite: false,
       toneMapped: false,
       fog: false,
@@ -171,7 +172,7 @@ export class Skybox {
     this.mesh = new T.Mesh(this.geometry, this.material)
     this.mesh.name = 'stage.skybox'
     this.mesh.frustumCulled = false
-    this.mesh.renderOrder = -10000
+    this.mesh.renderOrder = 1000
     scene.add(this.mesh)
   }
 

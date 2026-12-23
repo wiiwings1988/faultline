@@ -1,6 +1,6 @@
 {
   "id": "marauder",
-  "name": "劫掠者",
+  "name": "啄木鸟",
   "version": 4,
   "abilities": [{"id": "stimpack", "hotkey": "T"}],
   "simulation": {
@@ -10,6 +10,7 @@
   "runtime": {
     "kind": "sc2_marauder",
     "variant": "04A",
+    "generation": "native-2",
     "roster": "custom",
     "legacyField": "tools/art/sc2_marauder/03/field-manifest.json",
     "geometry": "assets/units/sc2_marauder/04/Marauder-04A-Low.glb",
@@ -46,25 +47,21 @@
       "weapon": "src/domain/sc2-data/weapons.ts",
       "effect": "PunisherGrenadesLaunchSet",
       "contacts": ["Muzzle_R", "Muzzle_L"],
-      "cellsPerSide": 4
-    },
-    "unitsPerMetre": 32,
-    "controller": "src/presentation/models/marauder/field.mjs",
-    "mirrorArmor": {
-      "upgrade": "marauder_mirror_armor",
-      "controller": "src/presentation/models/marauder/field.mjs",
-      "surface": "src/presentation/models/marauder/mirror-plate.mjs",
+      "cellsPerSide": 4,
       "lids": "src/presentation/models/marauder/floating-lids.mjs",
-      "additionalTriangles": 1048,
+      "additionalTriangles": 792,
       "warheadVfx": {
         "atLaunch": "podAdjacency",
         "flight": "src/presentation/sc2/adjacency-flight.mjs",
-        "mark": "src/presentation/effects/adjacency-mark.mjs",
-        "reflection": "assets/units/sc2_marauder/04/Adjacency-Echo.png"
-      },
-      "channel": "_MIRROR",
-      "recoverySeconds": 0.44
+        "target": "src/presentation/effects/mirror-erosion.mjs",
+        "sampling": "src/presentation/effects/erosion-surface.mjs",
+        "buildingSampling": "src/presentation/effects/erosion-building.mjs",
+        "finish": "src/presentation/effects/erosion-metal.mjs",
+        "status": "src/domain/mirror-erosion.ts"
+      }
     },
+    "unitsPerMetre": 32,
+    "controller": "src/presentation/models/marauder/field.mjs",
     "deaths": {
       "normal": {"clips": ["Death", "Death 01", "Death 02"]},
       "blast": {"clip": "Death Blast"},
@@ -91,16 +88,16 @@
       "attack": 3,
       "stop": {"reuse": "select"},
       "hold": {"reuse": "select"},
-      "build": {"notApplicable": "劫掠者没有施工指令。"},
-      "harvest": {"notApplicable": "劫掠者无法采集或运送资源。"},
-      "skillStart": {"missing": "兴奋剂接令沿用攻击应答。现有中英文包均无注射生效声组，技能状态分派尚未登记劫掠者。"},
+      "build": {"notApplicable": "啄木鸟没有施工指令。"},
+      "harvest": {"notApplicable": "啄木鸟无法采集或运送资源。"},
+      "skillStart": {"missing": "兴奋剂接令沿用攻击应答。现有中英文包均无注射生效声组，技能状态分派尚未登记啄木鸟。"},
       "skillPeak": {"notApplicable": "兴奋剂注射后直接生效，没有蓄力峰值。"},
       "skillCancel": {"notApplicable": "兴奋剂为瞬发，生效后不能主动撤销。"},
-      "skillExhausted": {"notApplicable": "兴奋剂消耗生命值，劫掠者没有能量耗尽或强制散热状态。"},
-      "skillReady": {"notApplicable": "兴奋剂没有独立冷却就绪阶段，震撼弹与镜面装甲为被动升级。"},
-      "enterBunker": {"missing": "劫掠者可进驻地堡。本地 SC2 双语索引列有 EnterBunker00，现有语音包与进驻分派均未接入。"},
-      "exitBunker": {"missing": "劫掠者可撤出地堡。本地 SC2 双语索引列有 ExitBunker00，现有语音包与撤出分派均未接入。"},
-      "hurt": {"missing": "本地 SC2 双语索引列有 Help00，现有中英文包未接入劫掠者存活受击声组。"},
+      "skillExhausted": {"notApplicable": "兴奋剂消耗生命值，啄木鸟没有能量耗尽或强制散热状态。"},
+      "skillReady": {"notApplicable": "兴奋剂没有独立冷却就绪阶段，镜面侵蚀随普攻命中累积，无独立冷却。"},
+      "enterBunker": {"missing": "啄木鸟可进驻地堡。本地 SC2 双语索引列有 EnterBunker00，现有语音包与进驻分派均未接入。"},
+      "exitBunker": {"missing": "啄木鸟可撤出地堡。本地 SC2 双语索引列有 ExitBunker00，现有语音包与撤出分派均未接入。"},
+      "hurt": {"missing": "本地 SC2 双语索引列有 Help00，现有中英文包未接入啄木鸟存活受击声组。"},
       "death": 5,
       "burnt": {"reuse": "death"},
       "exploded": {"reuse": "death"}

@@ -36,7 +36,7 @@ export function attachCampaign(root,ui){
   const stage=byId('stage'),deck=byId('deck'),notice=byId('notice');
   const canvas=stage.querySelector('canvas'),ctx=canvas.getContext('2d',{alpha:false});
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
-  const doors=[],markers=[],heat=[0,0,0];
+  const doors=[],heat=[0,0,0];
   const screenState={w:0,h:0,s:0,a:0,dpr:1,facades:[],pendingLeaves:false};
   let art,actors,active=chapters.findIndex(c=>c.id===ui.state.campaignRace),ready=false,briefing=false,hover=-1,previous=0,transition=null;
   let wallpaper=false,pointerX=0,pointerY=0,live=active,painted=-1,deckLift=0;
@@ -61,14 +61,6 @@ export function attachCampaign(root,ui){
     b.addEventListener('pointerleave',()=>{if(hover===i)hover=-1});
     b.addEventListener('click',()=>select(i,true));
     byId('chapters').appendChild(b);doors.push(b);
-    const m=document.createElement('button');
-    m.className='shell-tab v19-btn';
-    m.innerHTML='<b>'+c.race+'<span class="suffix">战役</span></b>';
-    m.dataset.campaignRace=c.id;
-    m.type='button';m.title=c.race+'战役 · '+c.title;
-    m.setAttribute('aria-label',m.title);
-    m.addEventListener('click',()=>select(i,true));
-    byId('markers').appendChild(m);markers.push(m);
   }
 
   function load(url){
@@ -113,9 +105,6 @@ export function attachCampaign(root,ui){
       b.setAttribute('aria-pressed',String(i===active));
       b.classList.toggle('active',i===active);
       b.disabled=i===active;
-      markers[i].setAttribute('aria-current',String(i===active));
-      markers[i].classList.toggle('active',i===active);
-      markers[i].classList.toggle('amber',i===active);
     });
     notice.textContent=c.race+'战役，'+c.title;
     byId('enter').setAttribute('aria-label','开始战役《'+c.title+'》，进入任务简报');
@@ -206,6 +195,9 @@ export function attachCampaign(root,ui){
     // The horizon stays behind the independently posed figure and vehicle rigs.
     ctx.translate(-lookX*4,-lookY*2.6);
     ctx.drawImage(img,-5,-4,1412,1130);
+    // Expose the outdoor plate separately from the character and the UI.
+    ctx.fillStyle=i===2?'#050a1c50':'#08091940';
+    ctx.fillRect(-5,-4,1412,1130);
     paintAir(ctx,i,t,false);
     ctx.restore();
     if(actors)actors.paint(ctx,i,t,lookX,lookY);
@@ -216,9 +208,14 @@ export function attachCampaign(root,ui){
     const view=views[i];
     const scale=Math.max(a/1402,h/1122);
     const iw=1402*scale,ih=1122*scale;
-    const focusX=[.749,.60,.69][i],focusY=[.437,.408,.397][i];
+    const focusX=[.749,.69,.69][i],focusY=[.437,.52,.397][i];
     const x=(a-iw)*focusX+(w-a)*.5;
-    const y=(h-ih)*(wallpaper?focusY:.22);
+    // Keep room for the hydra's opening jaw in wide chapter views as well.
+    const y=(h-ih)*(wallpaper||i===1?focusY:.22);
+    // Both the 1402px backdrop and the WebGL actor are magnified on Retina.
+    // Keep the native resolution and use the same filter for both layers.
+    const smoothing=ctx.imageSmoothingQuality;
+    if(scale*canvas.width>screenState.w)ctx.imageSmoothingQuality='medium';
     if(transition){
       // Keep a clean plate before the gates clip it. A redirection can expose
       // any previous chapter again, even at a different window size.
@@ -226,7 +223,7 @@ export function attachCampaign(root,ui){
         const sheet=document.createElement('canvas');
         sheet.width=1402;sheet.height=1122;
         view.frame=sheet.getContext('2d',{alpha:false});
-        view.frame.imageSmoothingQuality='high';
+        view.frame.imageSmoothingQuality='medium';
         paintPlate(view.frame,i,view);
       }else if(i===live)paintPlate(view.frame,i,view);
       // Only resample pixels in the current aperture, keeping the same
@@ -238,6 +235,7 @@ export function attachCampaign(root,ui){
       paintPlate(ctx,i,view);
       ctx.restore();
     }
+    ctx.imageSmoothingQuality=smoothing;
     if(wallpaper)return;
 
     // Locally burn down the copy area, leaving faces and the horizon unfiltered.
@@ -350,6 +348,7 @@ export function attachCampaign(root,ui){
   prev.onclick=()=>cycle(-1);next.onclick=()=>cycle(1);
   byId('enter').onclick=()=>showBrief(true);
   byId('back').onclick=()=>showBrief(false);
+  byId('nav-tab')?.addEventListener('click',()=>{if(briefing)showBrief(false)});
   const supportsFull=document.fullscreenEnabled||document.webkitFullscreenEnabled;
   if(!supportsFull)full.hidden=true;
   function fullView(){return document.fullscreenElement||document.webkitFullscreenElement}
@@ -423,12 +422,11 @@ export function attachCampaign(root,ui){
   }
 
   stage.inert=true
-  byId('markers').inert=true
   root.style.setProperty('--hangar','url('+v19UiArt.hangarBackdrop+')')
   syncFull()
   sync(ui)
   const images=Promise.all(Object.entries(platesData).map(async ([name,url])=>[name,await load(url)]))
-  const scene=createWallpaper(ui.services.chunkLoader,signal).catch(error=>{
+  const scene=createWallpaper(ui.services.chunkLoader,signal,active).catch(error=>{
     if(signal.aborted)return
     console.error('战役三维近景载入失败',error)
     const warning=document.createElement('div')
@@ -445,7 +443,6 @@ export function attachCampaign(root,ui){
     resize()
     ready=true
     stage.inert=false
-    byId('markers').inert=false
     stage.classList.add('ready')
   }).catch(error=>{
     if(signal.aborted)return

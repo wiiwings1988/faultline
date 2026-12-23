@@ -1,0 +1,43 @@
+{
+  "marine": [
+    [
+      "MarineMain_mat",
+      0,
+      1236
+    ],
+    [
+      "MarineMain_matff",
+      1236,
+      707
+    ],
+    [
+      "Marine_eye_mat",
+      1943,
+      106
+    ]
+  ],
+  "hydra": [
+    [
+      "BodyTeeth",
+      2049,
+      74
+    ],
+    [
+      "Eyes",
+      2123,
+      68
+    ],
+    [
+      "BodyTeeth",
+      2191,
+      3582
+    ]
+  ],
+  "templar": [
+    [
+      "12 - Default",
+      5773,
+      1298
+    ]
+  ]
+}

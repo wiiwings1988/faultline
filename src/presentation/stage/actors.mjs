@@ -14,7 +14,7 @@ import {Casualty} from '../effects/casualty.mjs'
 import {Remains} from '../effects/remains.mjs'
 import {Rupture} from '../effects/rupture.mjs'
 import {Impacts} from '../effects/impacts.mjs'
-import {AdjacencyMarks} from '../effects/adjacency-mark.mjs'
+import {MirrorErosion} from '../effects/mirror-erosion.mjs'
 import {profiles, response} from '../effects/responses.mjs'
 import {readSoles} from './foot-contacts.mjs'
 import {RENDER_ORDER} from '../render-order.mjs'
@@ -26,8 +26,6 @@ const heading = e => sc2ChassisHeading(e)
 const LOW_BACK = 'sc2:marauder:02d'
 const IRON_GUARD = 'sc2:marauder:03'
 const MISSILE_SUIT = 'sc2:marauder:04a'
-// One target surface for the designator, transmitted nose and confirmed hit.
-const markHeight = kind => (profiles[kind]?.height ?? 32) + 4
 const isSuit = tag => tag === LOW_BACK || tag === IRON_GUARD || tag === MISSILE_SUIT
 
 function fitFootprint(mesh, base, heightAt) {
@@ -65,10 +63,14 @@ export class ActorLayer {
   reaper = null
   #authoredJobs = new Map()
   #authoredListeners = new Map()
+  #authoredAbilityQueue = []
   #authoredDeathQueue = ['industrial']
+  #pinnedAbilityObjects = []
   #pinnedAuthoredRemains = []
   #pinnedRupture = null
+  #recoveryPool = []
   #volumePrewarmed = false
+  #compilingAuthoredAbility = false
   #compilingAuthoredDeath = false
   #passengers = new Set()
   #patientPoint = new T.Vector3()
@@ -81,7 +83,8 @@ export class ActorLayer {
   ventTail = 0
   rings = new SelectionRingKit()
 
-  constructor(scene, windAt, surfaceHeightAt, chunkLoader, crispVfx = null) {
+  constructor(scene, windAt, surfaceHeightAt, chunkLoader, crispVfx = null, sharedVolume = null) {
+    if (sharedVolume) this.#volume = sharedVolume
     this.scene = scene
     this.crispVfx = crispVfx
     this.surfaceHeightAt = surfaceHeightAt
@@ -90,7 +93,7 @@ export class ActorLayer {
     this.sc2 = new Sc2ModelFactory(chunkLoader, surfaceHeightAt)
     this.sc2.vfx.setCrispVfx(crispVfx)
     this.impacts = new Impacts(scene, surfaceHeightAt)
-    this.adjacency = new AdjacencyMarks(scene)
+    this.erosion = new MirrorErosion()
     this.windAt = (x, z) => windAt?.(x, z, this.time)
     const canvas = document.createElement('canvas')
     canvas.width = canvas.height = 64
@@ -149,6 +152,9 @@ export class ActorLayer {
       }
       this[key] = factory
       this.authored.push(factory)
+      if (key === 'firebat' || key === 'medic' || key === 'marine' || key === 'reaper') {
+        this.#authoredAbilityQueue.push(key)
+      }
       this.#authoredDeathQueue.push(key)
       if (key === 'firebat' || key === 'medic' || key === 'scv' || key === 'reaper') {
         upgradeHumanEnamelMaps(factory.maps ?? factory.asset?.maps, this.chunkLoader, () => {
@@ -198,6 +204,8 @@ export class ActorLayer {
   hasPendingGpuPrewarm() {
     return Boolean(
       !this.#volumePrewarmed ||
+      this.#compilingAuthoredAbility ||
+      this.#authoredAbilityQueue.length > 0 ||
       this.#compilingAuthoredDeath ||
       this.#authoredDeathQueue.length > 0 ||
       this.sc2?.hasPendingGpuPrewarm?.()
@@ -402,11 +410,29 @@ export class ActorLayer {
     a.ring.geometry.dispose()
   }
 
+  #acquireRecoveryAura() {
+    return this.#recoveryPool.pop() ?? new RecoveryAura()
+  }
+
+  #releaseRecoveryAura(aura) {
+    if (!aura) return
+    aura.root.visible = false
+    aura.root.position.set(0, 0, 0)
+    aura.root.removeFromParent()
+    if (!this.disposed && this.#recoveryPool.length < 16) {
+      this.#recoveryPool.push(aura)
+    } else {
+      aura.dispose()
+    }
+  }
+
   remove(id) {
+    this.erosion.remove(id)
     const a = this.actors.get(id)
     if (!a) return
     this.releaseFootprint(a)
-    a.recovery?.dispose()
+    this.#releaseRecoveryAura(a.recovery)
+    a.recovery = null
     a.body.dispose()
     a.base.removeFromParent()
     this.actors.delete(id)
@@ -428,14 +454,10 @@ export class ActorLayer {
       const {id, kind} = f.subject
       // A swallowed round and a real hit can occur in the same simulation step.
       // The mirror must not consume the normal hit/death budget for that actor.
-      if (f.type === 'mirror') continue
-      if (f.podAdjacency && (f.type === 'hit' || f.type === 'blast')) {
-        const floor = this.groundHeightAt?.(f.x, f.y) ?? 0
-        this.adjacency.hit(id, f.x, floor + markHeight(kind), f.y, time)
-        // Launch and impact audio are routed by weapon in main. Do not
-        // cover the silver burst with a generic explosion. Keep deaths.
-        if (f.type === 'hit') continue
-      }
+      if (f.type === 'mirror' || (f.type === 'hit' && f.style === 'adjacency-blocked')) continue
+      // The target snapshot owns erosion, even if some shot FX were
+      // culled or batched. Do not also spawn a generic orange explosion.
+      if (f.podAdjacency && f.type === 'hit') continue
       // A fist owns its contact sound and sparks. The hit event must not
       // also request the generic bullet effect at a random surface point.
       if (f.type === 'hit' && f.weaponEffect === ANVIL.effect) continue
@@ -514,12 +536,13 @@ export class ActorLayer {
 
   fall(event, time, style, height, playAt) {
     const {id, kind} = event.subject
+    this.erosion.remove(id)
     if (this.fallen.has(id)) return
     if (!this.actors.has(id)) this.add({...event.subject, team:event.team,
       x:event.x, y:event.y, build:event.subject.build ?? 1})
     const a = this.actors.get(id)
     this.actors.delete(id)
-    a.recovery?.dispose()
+    this.#releaseRecoveryAura(a.recovery)
     a.recovery = null
     a.ring.removeFromParent()
     this.place(a, event.x, event.y, heading(event.subject))
@@ -577,6 +600,7 @@ export class ActorLayer {
         this.add(e)
         if (e.kind === 'sc2_reaper' && this.#passengers.has(e.id)) this.actors.get(e.id).body.unload?.(time)
       }
+      this.erosion.observe(e,time,Boolean(D[e.kind]?.building))
       if (e.kind === 'sc2_marauder') {
         const actor = this.actors.get(e.id)
         actor.e = e
@@ -638,15 +662,10 @@ export class ActorLayer {
     }
     // Resolve both ends after terrain placement. Use only current visible
     // actors, including during a target change or a short loss of contact.
-    this.adjacency.begin()
     for (const e of entities) if (e.podOpen != null) {
       const target = e.podTargetId != null ? this.actors.get(e.podTargetId) : null
       let point = null
-      if (target && !e.moving && e.mirrorArmor) {
-        point = this.#patientPoint.copy(target.base.position)
-        point.y += markHeight(target.e.kind)
-        this.adjacency.aim(target.e.id,point,e.podOpen)
-      } else if (target && !e.moving) {
+      if (target && !e.moving) {
         point = target.body.root.getWorldPosition(this.#patientPoint)
         point.y += (profiles[target.e.kind]?.height ?? 32) * .56
         // Aim at the near surface. Keep the dot depth-tested so a wall
@@ -688,7 +707,7 @@ export class ActorLayer {
       // Each medic owns its nozzle. The patient owns just one full-body
       // effect even when several medics converge on the same patient.
       if (!target.recovery) {
-        const aura = target.recovery = new RecoveryAura()
+        const aura = target.recovery = this.#acquireRecoveryAura()
         aura.root.rotation.y = target.e.id * 2.39996
         aura.root.visible = false
         target.base.add(aura.root)
@@ -721,7 +740,7 @@ export class ActorLayer {
       }
       if (f.podAdjacency) {
         const kind = this.actors.get(f.podTargetId)?.e.kind
-        endVec.y = (groundHeightAt?.(endVec.x,endVec.z) ?? 0) + markHeight(kind)
+        endVec.y = (groundHeightAt?.(endVec.x,endVec.z) ?? 0) + (profiles[kind]?.height ?? 32)*.62
       }
       if (f.targetAir) endVec.y += FLY_ELEVATION
       const shooter = f.shooterId !== undefined ? this.actors.get(f.shooterId) : null
@@ -788,7 +807,6 @@ export class ActorLayer {
       }
     }
     this.impacts.draw(time)
-    this.adjacency.draw(time)
     this.sc2.vfx.draw(time, id => this.actors.get(id), playAt, simSpeed)
     for (const [id, loss] of this.fallen) {
       if (!loss.update(time, this.windAt, playAt, ended)) {
@@ -808,6 +826,10 @@ export class ActorLayer {
         }
       }
     }
+  }
+
+  withImpactMaterials(time,draw) {
+    return this.erosion.render(this.actors,time,draw)
   }
 
   pick(p, camera) {
@@ -835,14 +857,17 @@ export class ActorLayer {
     }
     this.fallen.clear()
     this.impacts.reset()
-    this.adjacency.reset()
+    this.erosion.reset()
     this.sc2.vfx.reset()
     this.ventTail = 0
   }
 
   pumpGpuPrewarm(renderer, camera, frameDtMs = 16, fieldTarget = null, aggressive = false) {
     if (!renderer || !camera) return
-    // Pre-upload 128^3 3D flow texture & pre-compile Rupture volumetric smoke/spark shaders against `fieldTarget` (post-reveal idle frame)
+    this.crispVfx?.prewarm?.(renderer, camera, this.scene, fieldTarget)
+    this.impacts?.prewarm?.(renderer, camera, this.scene, fieldTarget)
+
+    // Pre-upload 3D flow texture & pre-compile Rupture volumetric smoke/spark shaders against `fieldTarget` (post-reveal idle frame)
     if (!aggressive && !this.#volumePrewarmed) {
       this.#volumePrewarmed = true
       renderer.initTexture(this.volume.field)
@@ -871,6 +896,92 @@ export class ActorLayer {
         if (fieldTarget) renderer.setRenderTarget(prevTarget)
       }
       return
+    }
+
+    // Pre-compile & pin hidden live ability / weapon shaders (`Firebat` flame + `#define VAPOR 1` steam + `VaporTrail`,
+    // `Medic` activePaint + `RescueBeam` mist/motes + `RecoveryAura` veil/glints, `Marine` 11-lane `RifleFlash`, `Reaper` thrusters)
+    // BEFORE their first in-combat cast so `WebGLProgram` refcounts stay >= 1 and first casts hit 0.00ms GPU cache!
+    if (!aggressive && !this.#compilingAuthoredAbility && this.#authoredAbilityQueue.length > 0 && frameDtMs <= 26) {
+      const key = this.#authoredAbilityQueue.shift()
+      const factory = this[key]
+      if (factory) {
+        const holder = new T.Group()
+        let dummy = null
+        let warmAura = null
+        if (key === 'firebat') {
+          renderer.initTexture(this.volume.field)
+          dummy = factory.create('firebat', 0)
+          // Step `push` -> `vent` with gust > 0 so `Embers` (`flame`), `Plume` (`vapor` `#define VAPOR 1`), and `VentTrail` (`cloudMaterial`) are ALL visible!
+          dummy.update({id: 1, x: 0, y: 0, moving: false, firebat: {mode: 'push', heat: 0.65, yaw: 0, timer: 0}}, 0.24)
+          dummy.update(
+            {id: 1, x: 0, y: 0, moving: false, firebat: {mode: 'vent', heat: 0.85, yaw: 0, timer: 1.5}},
+            0.34,
+            () => ({x: 1, z: 0, gust: 0.85}),
+          )
+          holder.add(dummy.root)
+        } else if (key === 'medic') {
+          dummy = factory.create(0)
+          dummy.update({id: 1, x: 0, y: 0, moving: false, healingTarget: 2}, 0.25)
+          dummy.link(new T.Vector3(18, 16, 0), 10, 0.25)
+          warmAura = new RecoveryAura()
+          warmAura.root.visible = true
+          warmAura.update(0.25, 34, 14)
+          holder.add(dummy.root, warmAura.root)
+          while (this.#recoveryPool.length < 2) {
+            const extra = new RecoveryAura()
+            extra.root.visible = false
+            this.#recoveryPool.push(extra)
+          }
+        } else if (key === 'marine') {
+          dummy = factory.create('marine', 0)
+          const flashMesh = dummy.root.getObjectByName('RifleFlash')
+          if (flashMesh) flashMesh.visible = true
+          holder.add(dummy.root)
+        } else if (key === 'reaper') {
+          renderer.initTexture(this.volume.field)
+          dummy = factory.create(0)
+          const jets = dummy.root.getObjectByName('Reaper thrust')
+          const collar = dummy.root.getObjectByName('Reaper central nozzle')
+          const wash = dummy.root.getObjectByName('Reaper ground wash')
+          if (jets) jets.visible = true
+          if (collar) collar.visible = true
+          if (wash) {
+            wash.count = 1
+            wash.visible = true
+          }
+          holder.add(dummy.root)
+        }
+
+        if (dummy) {
+          this.#compilingAuthoredAbility = true
+          const doneAbility = () => {
+            holder.clear()
+            if (warmAura) {
+              this.#releaseRecoveryAura(warmAura)
+            }
+            if (this.disposed) {
+              dummy.dispose()
+            } else {
+              // Pin offscreen dummy so Three.js never calls `gl.deleteProgram` on unique ability ShaderMaterials
+              this.#pinnedAbilityObjects.push(dummy)
+            }
+            this.#compilingAuthoredAbility = false
+          }
+          const prevTarget = fieldTarget ? renderer.getRenderTarget() : null
+          try {
+            if (fieldTarget) renderer.setRenderTarget(fieldTarget)
+            if (typeof renderer.compileAsync === 'function') {
+              renderer.compileAsync(holder, camera, this.scene).then(doneAbility, doneAbility)
+            } else {
+              renderer.compile(holder, camera, this.scene)
+              doneAbility()
+            }
+          } finally {
+            if (fieldTarget) renderer.setRenderTarget(prevTarget)
+          }
+          return
+        }
+      }
     }
 
     // Pre-compile `Remains` + `remains-depth-v2` shaders for authored custom & industrial units (1 per post-reveal idle frame)
@@ -928,8 +1039,13 @@ export class ActorLayer {
   dispose() {
     this.disposed = true
     this.#authoredListeners.clear()
+    this.#authoredAbilityQueue.length = 0
     this.#authoredDeathQueue.length = 0
     this.reset()
+    for (const po of this.#pinnedAbilityObjects) po?.dispose()
+    this.#pinnedAbilityObjects.length = 0
+    for (const aura of this.#recoveryPool) aura?.dispose()
+    this.#recoveryPool.length = 0
     for (const wr of this.#pinnedAuthoredRemains) wr?.dispose()
     this.#pinnedAuthoredRemains.length = 0
     this.#pinnedRupture?.dispose()
@@ -939,7 +1055,6 @@ export class ActorLayer {
     this.sc2.dispose()
     this.#volume?.dispose()
     this.impacts.dispose()
-    this.adjacency.dispose()
     this.rings.dispose()
     this.contact.dispose()
     this.shade.map.dispose()

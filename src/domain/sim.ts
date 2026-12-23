@@ -3,6 +3,7 @@ import {
   type AiDebugAction, type AiProfile, type Command, type DamageKind, type DeathType, type GmTechCommand, type Pos, type Kind, type Frame, type Scenario, type MapId, type RosterMode, type Sc2Race,
 } from './shared.ts'
 import { distance } from './path.ts'
+import { MISSILE_PODS } from '../units/missile-pods.ts'
 import type { Actor } from './actor.ts'
 import { World } from './world.ts'
 import { Movement } from './movement.ts'
@@ -155,8 +156,10 @@ export class Sim {
     const w = this.world
     if (cmd.kind === 'upgrade' && !gmAllowsUpgrade(cmd.id, this.sc2Engine ? w.rosterMode : undefined, w.marauderKit)) {
       w.note = cmd.id === 'concussive_shells'
-        ? '近战铁卫不能使用震撼弹'
-        : '「' + cmd.nameZh + '」仅适用于星际对局的自定义编制'
+        ? '震撼弹仅适用于星际 II 原版编制'
+        : cmd.id === 'marauder_mirror_armor'
+          ? `镜面装甲仅供旧版砧式铁卫使用，${MISSILE_PODS.name} 04A 无法装备`
+          : '「' + cmd.nameZh + '」仅适用于星际对局的自定义编制'
       return
     }
     if (!this.sc2Engine) {

@@ -15,28 +15,36 @@ float density(vec3 p){
  float along=dot(relative,direction),crosswind=dot(relative,across);
  float travel=envTravel*2.3;
  float span=max(extent.x,extent.y)+900.;float front=mod(travel+span*.5,span)-span*.5;
- float wave=62.*sin(crosswind*.008+front*.001)+30.*sin(crosswind*.021-front*.0008);
- float height=(155.+190.*intensity)*(1.+.10*sin(crosswind*.011-front*.001));
  if(reliefSize.x>0.)along=mod(along-travel+1360.,2720.)-1360.+front;
+ if(snowMode>.5){
+  float gain=smoothstep(1.,2.3,envWind.z)*smoothstep(.60,.98,intensity);
+  if(gain<=0.||p.y<-140.||p.y>380.)return 0.;
+  float a=(along-mod(travel,1500.)+750.+35.*sin(crosswind*.013))/155.;
+  float b=(along-mod(travel*.87+700.,1500.)+750.+23.*sin(crosswind*.024))/185.;
+  float band=exp(-a*a)*exp(-pow((p.y-42.)/43.,2.))+exp(-b*b)*exp(-pow((p.y-135.)/57.,2.))*.55;
+  if(band*gain<.0008)return 0.;
+  vec3 uv=vec3(q.x*.0024,p.y*.007,q.y*.0024)-vec3(direction.x,0.,direction.y)*travel*.0024;
+  float n=noiseAt(uv),fine=noiseAt(uv*2.7+vec3(.12,envTime*.013,.07));
+  float curl=smoothstep(.22,.70,.65*n+.35*fine);
+  return max(0.,band*(.22+curl*.8)*gain);
+ }
+ float height=(155.+190.*intensity)*(1.+.10*sin(crosswind*.011-front*.001));
+ if(p.y<=0.||p.y>=height+35.)return 0.;
+ float wave=62.*sin(crosswind*.008+front*.001)+30.*sin(crosswind*.021-front*.0008);
  float s=along-front-wave-p.y*.22;
  float thickness=250.+200.*intensity+48.*sin(crosswind*.007+front*.0008);
  float wall=smoothstep(-thickness,-thickness+130.,s)*(1.-smoothstep(-15.,95.,s));
  wall*=1.-smoothstep(height*.62,height,p.y);
  float crown=exp(-pow((s-20.)/80.,2.)-pow((p.y-height*.76)/64.,2.))*.6;
+ float ground=exp(-p.y/22.)*(.22+.18*sin(along*.023-travel*.045+crosswind*.007));
+ if(wall+crown+max(0.,ground)<.0005)return 0.;
  float holes=.5+.5*sin(crosswind*.019+1.2*sin(crosswind*.006)+front*.002);
  float broken=1.-.75*smoothstep(.79,.97,holes);
  vec3 uv=vec3(q.x*.0024,p.y*.007,q.y*.0024)-vec3(direction.x,0.,direction.y)*travel*.0024;
  float n=noiseAt(uv),fine=noiseAt(uv*2.7+vec3(.12,envTime*.013,.07));
  float curl=smoothstep(.22,.70,.65*n+.35*fine);
- float ground=exp(-p.y/22.)*(.22+.18*sin(along*.023-travel*.045+crosswind*.007));
  float rho=(wall*.77+crown)*broken*(.20+curl*.95)+max(0.,ground)*curl;
  rho*=smoothstep(0.,4.,p.y)*(1.-smoothstep(height,height+35.,p.y));
- if(snowMode>.5){
-  float a=(along-mod(travel,1500.)+750.+35.*sin(crosswind*.013))/155.;
-  float b=(along-mod(travel*.87+700.,1500.)+750.+23.*sin(crosswind*.024))/185.;
-  rho=(exp(-a*a)*exp(-pow((p.y-42.)/43.,2.))+exp(-b*b)*exp(-pow((p.y-135.)/57.,2.))*.55)*(.22+curl*.8);
-  rho*=smoothstep(1.,2.3,envWind.z)*smoothstep(.60,.98,intensity);
- }
  return max(0.,rho);
 }
 void main(){
@@ -60,6 +68,7 @@ void main(){
   vec3 ice=mix(vec3(.38,.47,.56),vec3(.83,.91,.97),lit);
   vec3 tone=mix(earth,ice,snowMode)*(.76+.24*clamp(sunColor,vec3(0.),vec3(1.5)));
   colour+=tone*alpha*trans;trans*=1.-alpha;
+  if(trans<.01)break;
  }
  float opacity=1.-trans;if(opacity<.003)discard;
  gl_FragColor=vec4(colour/max(opacity,.00001),min(.87,opacity));
@@ -76,12 +85,30 @@ export class SandVolume {
   this.material=new T.ShaderMaterial({uniforms,vertexShader:vs,fragmentShader:fs,transparent:true,depthWrite:false,depthTest:false,toneMapped:false})
   uniforms.reliefSize={value:new T.Vector2()};uniforms.reliefMap={value:null}
   this.mesh=new T.Mesh(new T.BoxGeometry(width+240,440,height+240),this.material);this.mesh.position.set(width*.5,220,height*.5);this.mesh.renderOrder=25;this.mesh.name='environment.weather.volume';root.add(this.mesh)
+  this.sunLight=null
  }
  update(kind,intensity,camera,scene){
-  const u=this.material.uniforms;this.mesh.visible=kind==='sand'||kind==='snow'&&intensity>.6;u.intensity.value=intensity;u.snowMode.value=kind==='snow'?1:0
+  const u=this.material.uniforms
+  const visible=kind==='sand'&&intensity>0||kind==='snow'&&intensity>.6&&u.envWind.value.z>1
+  this.mesh.visible=visible
+  u.intensity.value=intensity;u.snowMode.value=kind==='snow'?1:0
+  if(!visible)return
   if(camera){u.inverseProjection.value.copy(camera.projectionMatrixInverse);u.cameraWorld.value.copy(camera.matrixWorld);camera.getWorldDirection(u.rayDirection.value)}
-  scene.traverse(node=>{if(node.isDirectionalLight&&node.castShadow){u.sunDirection.value.copy(node.position).sub(node.target.position).normalize();u.sunColor.value.copy(node.color).multiplyScalar(node.intensity)}})
+  let sun=this.sunLight
+  if(sun){
+   let root=sun
+   while(root.parent)root=root.parent
+   if(root!==scene||!sun.castShadow)sun=null
+  }
+  if(!sun){
+   scene.traverse(node=>{if(!sun&&node.isDirectionalLight&&node.castShadow)sun=node})
+   this.sunLight=sun
+  }
+  if(sun){
+   u.sunDirection.value.copy(sun.position).sub(sun.target.position).normalize()
+   u.sunColor.value.copy(sun.color).multiplyScalar(sun.intensity)
+  }
  }
  setDepth(texture,width,height){const u=this.material.uniforms;u.sceneDepth.value=texture;u.hasDepth.value=1;u.viewport.value.set(width,height)}
- dispose(){this.material.uniforms.noiseMap.value.dispose();this.mesh.geometry.dispose();this.material.dispose();this.mesh.removeFromParent()}
+ dispose(){this.sunLight=null;this.material.uniforms.noiseMap.value.dispose();this.mesh.geometry.dispose();this.material.dispose();this.mesh.removeFromParent()}
 }

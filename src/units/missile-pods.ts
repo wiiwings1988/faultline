@@ -4,9 +4,13 @@ import {SC2_FASTER, SC2_GAMEDATA, SC2_GRID_SCALE} from './sc2-gamedata.generated
 // data. Only the custom 04A rack sequences the two launch effects separately.
 const weapon = SC2_GAMEDATA.weapons.PunisherGrenades
 const payload = SC2_GAMEDATA.effects.PunisherGrenadesU
+// Coverage in thousandths of the target's surface, time in match seconds.
+const erosion = Object.freeze({first:145, gain:92, cap:630, threshold:400, hold:2, dry:2.8})
 export const MISSILE_PODS = Object.freeze({
-  name: '劫掠者',
+  name: '啄木鸟',
   weapon: '反甲导弹',
+  erosion,
+  erosionTip: `原生二代，自带镜面侵蚀。镜面覆盖达到 ${erosion.threshold / 10}% 后，目标护甲降低 1 点，不叠加。停止命中 ${erosion.hold} 秒后逐渐消退，低于门槛时恢复护甲。`,
   speed: SC2_GAMEDATA.units.Marauder.speed * SC2_FASTER * SC2_GRID_SCALE,
   range: weapon.range,
   damage: payload.amount!,

@@ -29,7 +29,13 @@ export class MainMenuPage implements UIPage {
     this.ctx = ctx
 
     // Lazily create and attach Main Menu's dedicated two-army background scene
-    this.sceneHost ??= new MainMenuSceneHost(ctx.services.chunkLoader)
+    this.sceneHost ??= new MainMenuSceneHost(
+      ctx.services.chunkLoader,
+      ctx.services.createMenuDefenseSession,
+      ctx.state.mainMenuWeather,
+      (frame) => this.ctx?.services.syncMenuBattleAudio?.(frame),
+      (kind, pan) => this.ctx?.services.emitMenuBattleCue?.(kind, pan),
+    )
     this.sceneHost.attach(container)
 
     const uiLayer = document.createElement('div')
@@ -85,6 +91,7 @@ export class MainMenuPage implements UIPage {
     this.dragging = undefined
     this.renderSig = ''
     this.sceneHost?.pauseAndDetach()
+    this.ctx?.services.syncMenuBattleAudio?.(null)
     this.uiLayer?.remove()
     this.uiLayer = undefined
     this.container = undefined

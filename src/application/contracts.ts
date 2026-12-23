@@ -76,6 +76,42 @@ export interface CameraPort {
   look(at: Pos): void
   bounds(): Rect
 }
+export type MenuDefenseSessionHandlers = {
+  frame(frame: Frame): void
+  error?(message: string): void
+}
+export interface MenuDefenseSessionPort {
+  setPaused(paused: boolean): void
+  dispose(): void
+}
+export type MenuBattleCueKind =
+  | 'rifle'
+  | 'flame_launch'
+  | 'flame_impact'
+  | 'zerg_claw'
+  | 'zerg_shriek'
+  | 'zerg_swarm'
+  | 'zerg_death'
+  | 'baneling_vocal'
+  | 'death_fire'
+  | 'death_gore'
+  | 'baneling_burst'
+  | 'voice_marine_death'
+  | 'voice_firebat_death'
+  | 'voice_medic_death'
+  | 'voice_marine_hurt'
+  | 'voice_firebat_hurt'
+  | 'voice_medic_hurt'
+  | 'voice_marine_comm'
+  | 'voice_firebat_comm'
+  | 'voice_medic_comm'
+export interface MenuBattleAudioFrame {
+  readonly weather: 'clear' | 'rain' | 'snow' | 'wind' | 'sand'
+  readonly closeup: boolean
+  readonly flash: number
+  readonly activeFlames: number
+  readonly activeVents: number
+}
 export type Request =
   | {type: 'reset', scenario: Scenario, manual: boolean, map?: MapId, rosterMode?: RosterMode, playerRace?: Sc2Race, aiRace?: Sc2Race, aiProfile?: AiProfile}
   | {type: 'command', command: Command}

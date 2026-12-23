@@ -94,10 +94,14 @@ void main() {
   mat3 basis = mat3(pose)*mat3(right,cross(axis,right),axis);
   entry = position*2.;
   vec3 offset = basis*(entry*radius);
-  gl_Position = projectionMatrix*(pose*vec4(center,1.)+vec4(offset,0.));
-  // Uniform rig scale and an orthographic battle camera.
+  vec4 centerView = pose*vec4(center,1.);
+  gl_Position = projectionMatrix*(centerView+vec4(offset,0.));
+  // Uniform rig scale; supports both orthographic battle camera and perspective diorama camera.
   ray = normalize((vec3(0.,0.,-1.)*basis)/radius);
-  depthStep = .5*(projectionMatrix*vec4(basis*(ray*radius),0.)).z;
+  vec3 rayStep = basis*(ray*radius);
+  depthStep = projectionMatrix[2][3] == 0.
+    ? .5*(projectionMatrix*vec4(rayStep,0.)).z
+    : .5*(projectionMatrix[3][2]/max(1.,centerView.z*centerView.z))*rayStep.z;
 }`
 
 const fragmentShader = `

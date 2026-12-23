@@ -11,10 +11,10 @@ import {MISSILE_PODS} from '../src/units/missile-pods.ts'
 import {deterministicUnitFloat} from '../src/domain/sc2-data/state.ts'
 
 // Keep the target stationary and inspect accumulated damage before resolve.
-function encounter({roster='custom', kind='sc2_marine', distance=184}={}) {
-  const world=new World('training','sc2',roster)
-  const shooter=world.add('sc2_marauder',0,{x:640,y:640})
-  const target=world.add(kind,1,{x:640+distance,y:640})
+function encounter({roster='custom', kind='sc2_marine', distance=184, shooterTeam=0, targetTeam=1, kit}={}) {
+  const world=new World('training','sc2',roster,'terran','terran',kit)
+  const shooter=world.add('sc2_marauder',shooterTeam,{x:640,y:640})
+  const target=world.add(kind,targetTeam,{x:640+distance,y:640})
   const observer=new Observer()
   const order=command=>{
     shooter.finish(true)
@@ -24,7 +24,7 @@ function encounter({roster='custom', kind='sc2_marine', distance=184}={}) {
   order({action:'attack',target:target.id})
   const frame=()=>{
     const {entities,fx}=observer.frame(world,0)
-    return {tick:world.tick,view:entities.find(e=>e.id===shooter.id),
+    return {tick:world.tick,view:entities.find(e=>e.id===shooter.id),victim:entities.find(e=>e.id===target.id),
       shots:fx.filter(f=>f.type==='shot'),hits:fx.filter(f=>f.type==='hit'),fx}
   }
   const step=(host=null)=>{
@@ -48,16 +48,19 @@ test('04A opens once, fires distinct tubes and stays open between continuous vol
   assert(!isMeleeAttacker(shooter))
   assert.equal(maxWeaponRangeWorld(shooter),192)
   const launches=[],arrivals=[]
+  const coverage=[undefined,145,237,329,421,513,605,630]
   for(let tick=1;tick<=110;tick++){
-    const {view,shots,hits}=step()
+    const {view,victim,shots,hits}=step()
     assert.equal(view.podOpen,Math.min(1,(tick-1)/8))
     assert.equal(view.podTargetId,target.id)
     assert.equal(view.anvil,undefined)
+    assert.equal(view.mirrorArmor,undefined)
     assert.equal(view.marauderWalkRate,1)
     for(const s of shots) {
       assert.equal(s.shooterId,shooter.id)
       assert.equal(s.podTargetId,target.id)
       assert.equal(s.weaponEffect,'PunisherGrenadesLaunchSet')
+      assert.equal(s.podAdjacency,true)
       assert.equal(s.podFlight,.4)
       assert.equal(s.podSide,launches.length%2?'right':'left')
       assert.equal(s.podCell,Math.floor(launches.length/2)%4)
@@ -67,11 +70,128 @@ test('04A opens once, fires distinct tubes and stays open between continuous vol
       assert.equal(hit.subject.id,target.id)
       arrivals.push(tick)
     }
-    assert.equal(target.damage,arrivals.length*5)
+    // Two unmodified pairs break armour. The following rounds gain one
+    // point each from negative life armour, including after the cap.
+    const n=arrivals.length
+    assert.equal(target.damage,n*5+Math.max(0,n-4))
+    assert.equal(victim.mirrorCoverage,coverage[Math.min(n,7)])
+    assert.equal(victim.mirrorBroken,n>=4?true:undefined)
+    assert.equal(victim.armor,n>=4?-1:0)
   }
   assert.deepEqual(launches,[9,12,31,34,52,55,74,77,95,98])
   assert.deepEqual(arrivals,launches.map(t=>t+8))
   assert.equal(target.slowTicks,0)
+})
+
+test('04A focused pairs share one break, without boosting later missiles or rifles in the same tick',()=>{
+  const {world,shooter,target,frame}=encounter({kind:'sc2_marauder'})
+  const squad=[shooter]
+  for(const y of [602,678]){
+    const unit=world.add('sc2_marauder',0,{x:640,y})
+    unit.angle=unit.hullAngle=Math.atan2(target.y-y,target.x-unit.x)
+    unit.enqueue({action:'attack',target:target.id})
+    squad.push(unit)
+  }
+  const rifle=world.add('sc2_marine',0,{x:690,y:650})
+  const fire=()=>world.sc2Data.effects.executeEffect('GuassRifle',rifle,target,'impact',0,'GuassRifle')
+  const impacts=[]
+  for(let i=1;i<=20;i++){
+    world.tick++
+    world.sc2Data.stepEffects()
+    for(const unit of squad)world.sc2Data.stepActor(unit)
+    const {hits,victim}=frame()
+    if(hits.length)impacts.push([i,hits.length,target.damage,victim.mirrorCoverage,victim.armor])
+  }
+  assert.deepEqual(impacts,[[17,3,27,329,1],[20,3,54,605,0]])
+  assert.equal(frame().victim.mirrorBroken,true)
+  assert.equal(world.sc2Data.armorOf(target,'damage'),1)
+  fire()
+  assert.equal(target.damage,59)
+  world.tick++
+  fire()
+  assert.equal(target.damage,65)
+  assert.equal(frame().victim.mirrorCoverage,605)
+})
+
+test('04A holds the last real hit for 2s, then recovers armour during the 2.8s fade even out of sight',()=>{
+  const {world,shooter,target,frame,step}=encounter()
+  for(let i=0;i<42;i++)step()
+  const last=world.tick
+  assert.equal(target.damage,20)
+  assert.equal(world.sc2Data.armorOf(target),-1)
+  assert.equal(world.sc2Data.armorOf(target,'damage'),0)
+  shooter.finish(true)
+  const after=ticks=>{
+    world.tick=last+ticks
+    return frame().victim
+  }
+  assert.equal(after(1).mirrorBroken,true)
+  assert.equal(world.sc2Data.armorOf(target,'damage'),-1)
+  target.armorDebuffTicks=1
+  const stronger=after(2)
+  assert.equal(stronger.mirrorCoverage,421)
+  assert.equal(stronger.mirrorBroken,undefined)
+  assert.equal(stronger.armor,-3)
+  assert.equal(world.sc2Data.armorOf(target,'damage'),-3)
+  target.armorDebuffTicks=0
+  assert.equal(after(3).armor,-1)
+
+  // A blocked rocket cannot top up the effect or restart its timer.
+  target.barrierTicks=1
+  target.barrierHp=100
+  world.sc2Data.effects.executeEffect('PunisherGrenadesSet',shooter,target,'explosive',0,
+    'PunisherGrenadesLaunchSet',{style:'grenade',podAdjacency:true})
+  assert.equal(target.damage,20)
+  assert.equal(frame().hits[0].style,'adjacency-blocked')
+  assert.equal(after(40).mirrorCoverage,421)
+  const above=after(47)
+  assert.equal(above.mirrorCoverage,403)
+  assert.equal(above.armor,-1)
+  target.cloaked=true
+  assert.equal(after(48),undefined)
+  target.cloaked=false
+  const below=frame().victim
+  assert.equal(below.mirrorCoverage,398)
+  assert.equal(below.mirrorBroken,undefined)
+  assert.equal(below.armor,0)
+  assert.equal(world.sc2Data.armorOf(target,'damage'),0)
+  assert.equal(after(68).mirrorCoverage,211)
+  assert.equal(after(82).mirrorCoverage,66)
+  assert.equal(after(96).mirrorCoverage,undefined)
+})
+
+test('exactly 400 per mille still breaks armour on the last qualifying tick',()=>{
+  const {world,target,order,frame,step}=encounter()
+  for(let i=0;i<52;i++)step()
+  order({action:'move',x:520,y:640}) // the fifth round is in flight, cancel the sixth
+  for(let i=0;i<8;i++)step()
+  assert.equal(frame().victim.mirrorCoverage,513)
+  world.tick+=2*HZ+17
+  const {victim}=frame()
+  assert.equal(victim.mirrorCoverage,400)
+  assert.equal(victim.mirrorBroken,true)
+  assert.equal(world.sc2Data.armorOf(target,'damage'),-1)
+  world.tick++
+  assert.equal(frame().victim.mirrorBroken,undefined)
+  assert.equal(world.sc2Data.armorOf(target,'damage'),0)
+})
+
+test('04A reduces life armour without modifying shield armour',()=>{
+  const {world,target,step,frame}=encounter({kind:'sc2_stalker'})
+  world.sc2Data.applyUpgrade(1,'protoss_shields_1')
+  assert.equal(world.sc2Data.teamCatalogs[1].unitShieldArmor('Stalker'),1)
+  for(let i=0;i<42;i++)step()
+  assert.equal(target.damage,36)
+  assert.equal(frame().victim.mirrorCoverage,421)
+  assert.equal(frame().victim.armor,0)
+  const marine=world.add('sc2_marine',0,{x:690,y:650})
+  const fire=()=>world.sc2Data.effects.executeEffect('GuassRifle',marine,target,'impact',0,'GuassRifle')
+  world.tick++
+  fire()
+  assert.equal(target.damage,41)
+  target.shields=0
+  fire()
+  assert.equal(target.damage,47)
 })
 
 test('04A immediately obeys move, keeps the launched missile and waits 1.5 seconds before retracting',()=>{
@@ -207,7 +327,7 @@ test('04A launch checks target visibility, side and survival before releasing th
   }
 })
 
-test('04A range and armor, research, healing, attack-speed upgrades and per-shot mirror resolution',()=>{
+test('04A keeps range, healing and attack-speed upgrades but ignores legacy slow and mirror research',()=>{
   const {world,shooter,target,step}=encounter({kind:'sc2_marauder',distance:228})
   const speed=()=>world.sc2Data.physics.effectiveMaxWorldSpeed(shooter)
   assert.equal(MISSILE_PODS.speed,100.8)
@@ -216,6 +336,7 @@ test('04A range and armor, research, healing, attack-speed upgrades and per-shot
   const medic=world.add('medic',0,{x:610,y:630})
   assert(canMedicHeal(medic,shooter))
   world.sc2Data.applyUpgrade(0,'infantry_weapons_1')
+  world.upgrades[0].add('concussive_shells')
   world.sc2Data.applyUpgrade(0,'concussive_shells')
   shooter.sc2Data.applyBehavior('StimpackMarauder')
   assert(Math.abs(speed()-151.2)<1e-6)
@@ -226,11 +347,17 @@ test('04A range and armor, research, healing, attack-speed upgrades and per-shot
   }
   assert.deepEqual(launch,[9,12,24])
   assert.equal(target.damage,2*(5+1+5+1-1))
-  assert(target.sc2Data.hasBehavior('Slow'))
+  assert.equal(target.mirrorHitSeq,0)
+  assert.equal(target.slowTicks,0)
+  assert(!target.sc2Data.hasBehavior('Slow'))
   const mirror=encounter({kind:'sc2_marauder'})
   mirror.world.upgrades[1].add('marauder_mirror_armor')
   for(let i=0;i<20;i++)mirror.step()
-  assert.equal(mirror.target.mirrorHitSeq,2)
+  assert.equal(mirror.world.hasMirrorArmor(mirror.target),false)
+  assert.equal(mirror.frame().victim.mirrorArmor,undefined)
+  assert.equal(mirror.target.mirrorHitSeq,0)
+  assert.equal(mirror.target.damage,18)
+  assert.equal(mirror.frame().victim.mirrorCoverage,237)
   const far=encounter({kind:'sc2_marauder',distance:230})
   const {view}=far.step()
   assert(view.moving)
@@ -238,30 +365,63 @@ test('04A range and armor, research, healing, attack-speed upgrades and per-shot
   assert.equal(view.podTargetId,undefined)
 })
 
-test('04A uses the bunker as launch origin and leaves the old roster and historical Anvil isolated',()=>{
-  const {world,shooter,target,step}=encounter()
-  const bunker=world.add('sc2_bunker',0,{x:658,y:640})
-  shooter.garrisonId=bunker.id
-  bunker.cargoIds.push(shooter.id)
-  bunker.enqueue({action:'attack',target:target.id})
-  const shots=[]
-  for(let i=0;i<23;i++)shots.push(...step(bunker).shots)
-  assert.deepEqual(shots.map(s=>s.shooterId),[bunker.id,bunker.id])
-  assert.equal(target.damage,10)
+// 04A now ships with offensive erosion. The old slow belongs to the SC2
+// roster, and only the historical Anvil kit can research defensive plates.
+test('04A leaves the original ranged roster and historical Anvil isolated',()=>{
   for(const roster of ['custom','sc2']){
     const ups=sc2ResearchList('sc2_tech_lab','sc2_barracks',new Set(),roster)
-    assert(ups.some(u=>u.id==='concussive_shells'))
-    assert(gmAllowsUpgrade('concussive_shells',roster))
-    assert.equal(ups.some(u=>u.id==='marauder_mirror_armor'),roster==='custom')
+    assert.equal(ups.some(u=>u.id==='concussive_shells'),roster==='sc2')
+    assert.equal(gmAllowsUpgrade('concussive_shells',roster),roster==='sc2')
+    assert.equal(ups.some(u=>u.id==='marauder_mirror_armor'),false)
+    assert.equal(gmAllowsUpgrade('marauder_mirror_armor',roster),false)
+    assert.equal(gmAllowsUpgrade('marauder_mirror_armor',roster,'anvil'),roster==='custom')
+    const {world}=encounter({roster})
+    const gm=new Sc2Engine(world,new Movement(world))
+    const barracks=world.add('sc2_barracks',0,{x:300,y:300})
+    const lab=world.add('sc2_tech_lab',0,{x:380,y:300})
+    lab.parentId=barracks.id
+    barracks.addonId=lab.id
+    world.money[0]=world.gas[0]=500
+    assert.equal(gm.startResearch([lab],'marauder_mirror_armor',0),false)
+    assert.equal(gm.startResearch([lab],'concussive_shells',0),roster==='sc2')
+    assert.equal(gm.unlockUpgradeById(0,'concussive_shells'),roster==='sc2')
+    assert.equal(gm.unlockUpgradeById(0,'marauder_mirror_armor'),false)
   }
   const original=encounter({roster:'sc2'})
   const first=original.step()
   assert.equal(first.view.podOpen,undefined)
   assert.equal(first.view.anvil,undefined)
   assert.equal(first.shots[0].podSide,undefined)
+  assert.equal(first.shots[0].podAdjacency,undefined)
   assert.equal(first.shots[0].weaponEffect,'PunisherGrenadesLaunchSet')
-  for(let i=0;i<10;i++)original.step()
+  const hits=[]
+  for(let i=0;i<10;i++)hits.push(...original.step().hits)
+  assert.deepEqual(hits.map(h=>h.podAdjacency),[undefined,undefined])
   assert.equal(original.target.damage,10)
+  assert.equal(original.target.slowTicks,0)
+  assert.equal(original.frame().victim.mirrorCoverage,undefined)
+
+  const shells=encounter({roster:'sc2'})
+  const gm=new Sc2Engine(shells.world,new Movement(shells.world))
+  assert(gm.unlockUpgradeById(0,'concussive_shells'))
+  for(let i=0;i<11;i++)shells.step()
+  assert.equal(shells.target.damage,10)
+  assert(shells.target.slowTicks>0)
+  assert(shells.target.sc2Data.hasBehavior('Slow'))
+  assert.equal(shells.frame().victim.mirrorCoverage,undefined)
+
+  const anvil=encounter({kit:'anvil',distance:36})
+  anvil.world.upgrades[0].add('marauder_mirror_armor')
+  const fist=anvil.step().view
+  assert.equal(fist.anvil,true)
+  assert.equal(fist.mirrorArmor,true)
+  assert.equal(fist.podOpen,undefined)
+  const events=[]
+  for(let i=0;i<6;i++)events.push(...anvil.step().fx)
+  assert.deepEqual(events.map(f=>[f.type,f.weaponEffect,f.podAdjacency]),[
+    ['shot','AnvilStrike',undefined],['hit','AnvilStrike',undefined],
+  ])
+  assert.equal(anvil.target.damage,24)
 })
 
 test('04A casualty carries rack pose without exposing hidden target identifiers',()=>{
@@ -286,13 +446,15 @@ test('04A in-flight hits still resolve behind cloak or burrow without identifyin
     assert(world.sees(0,target))
     assert(!world.canTarget(0,target))
     for(let i=0;i<Math.round(left.podFlight*HZ);i++){
-      const {fx,view}=step()
+      const {fx,view,victim}=step()
+      assert.equal(victim,undefined)
       assert.equal(view.podTargetId,undefined)
       assert.equal(view.target,undefined)
       assert(!fx.some(f=>f.type==='shot'||f.type==='hit'||f.subject?.id===target.id))
     }
     assert.equal(target.damage,5)
     target[hidden]=false
+    assert.equal(frame().victim.mirrorCoverage,145)
     world.emit('hit',target,undefined,'explosive',undefined,undefined,'PunisherGrenadesLaunchSet')
     assert.equal(frame().hits[0].subject.id,target.id)
     target.hp=0
@@ -301,17 +463,21 @@ test('04A in-flight hits still resolve behind cloak or burrow without identifyin
   }
 })
 
-test('04A adjacency freezes each round on release, even if research finishes between missiles',()=>{
+test('04A retains both intrinsic rounds through a stale armour grant and shooter death',()=>{
   const {world,shooter,target,step}=encounter()
   const tech=new Sc2Engine(world,new Movement(world))
   // Keep the victim visible to the player after the firing unit dies.
   world.add('sc2_marine',0,{x:700,y:680})
   const shots=[],hits=[]
   for(let tick=1;tick<=22;tick++){
-    if(tick===10)assert(tech.unlockUpgradeById(0,'marauder_mirror_armor'))
+    if(tick===10){
+      assert.equal(tech.unlockUpgradeById(0,'marauder_mirror_armor'),false)
+      world.upgrades[0].add('marauder_mirror_armor')
+      assert.equal(world.hasMirrorArmor(shooter),false)
+    }
     if(tick===13)shooter.hp=0
     const frame=step()
-    for(const s of frame.shots)shots.push([tick,s.podSide,s.podFlight,s.podAdjacency])
+    for(const s of frame.shots)shots.push([tick,s.podSide,s.podFlight,s.podAdjacency,frame.view.mirrorArmor])
     for(const h of frame.hits){
       assert.equal(h.shooterId,undefined)
       assert.equal(h.podTargetId,undefined)
@@ -319,55 +485,183 @@ test('04A adjacency freezes each round on release, even if research finishes bet
       hits.push([tick,h.subject.id,h.podAdjacency,target.damage])
     }
   }
-  assert.deepEqual(shots,[[9,'left',.4,undefined],[12,'right',.4,true]])
-  assert.deepEqual(hits,[[17,target.id,undefined,5],[20,target.id,true,10]])
+  assert.deepEqual(shots,[[9,'left',.4,true,undefined],[12,'right',.4,true,undefined]])
+  assert.deepEqual(hits,[[17,target.id,true,5],[20,target.id,true,10]])
 })
 
-test('04A adjacency uses the bunker passenger and never adds a damage event',()=>{
-  const {world,shooter,target,step}=encounter()
-  world.upgrades[0].add('marauder_mirror_armor')
+test('04A bunker rounds use the host origin and ignore stale armour research',()=>{
+  for(const team of [0,1])for(const upgraded of [false,true]){
+    const {world,shooter,target,step,frame}=encounter({shooterTeam:team,targetTeam:1-team})
+    if(upgraded)world.upgrades[team].add('marauder_mirror_armor')
+    assert.equal(world.hasMirrorArmor(shooter),false)
+    const bunker=world.add('sc2_bunker',team,{x:658,y:640})
+    shooter.garrisonId=bunker.id
+    bunker.cargoIds.push(shooter.id)
+    bunker.enqueue({action:'attack',target:target.id})
+    const launches=[],hits=[]
+    for(let i=0;i<23;i++){
+      const frame=step(bunker)
+      for(const s of frame.shots)launches.push([frame.tick,s.shooterId,s.podSide,s.podFlight,s.podAdjacency])
+      for(const h of frame.hits)hits.push([frame.tick,h.subject.id,h.podAdjacency])
+    }
+    assert.deepEqual(launches,[[9,bunker.id,'left',.35,true],[12,bunker.id,'right',.35,true]])
+    assert.deepEqual(hits,[[16,target.id,true],[19,target.id,true]])
+    assert.equal(target.damage,10)
+    assert.equal(frame().victim.mirrorCoverage,237)
+  }
+})
+
+test('a mixed bunker counts only 04A missiles toward erosion and retains rifle damage',()=>{
+  const {world,shooter,target,frame}=encounter()
+  const marine=world.add('sc2_marine',0,{x:640,y:625})
   const bunker=world.add('sc2_bunker',0,{x:658,y:640})
-  shooter.garrisonId=bunker.id
-  bunker.cargoIds.push(shooter.id)
+  for(const unit of [marine,shooter]){
+    unit.garrisonId=bunker.id
+    bunker.cargoIds.push(unit.id)
+  }
   bunker.enqueue({action:'attack',target:target.id})
-  const result=[]
-  for(let i=0;i<23;i++)result.push(...step(bunker).fx)
-  const shots=result.filter(f=>f.type==='shot')
-  assert.deepEqual(shots.map(s=>[s.shooterId,s.podAdjacency]),[[bunker.id,true],[bunker.id,true]])
-  assert.deepEqual(result.filter(f=>f.type==='hit').map(h=>h.podAdjacency),[true,true])
-  assert.equal(target.damage,10)
+  const rockets=[]
+  let rifleHits=0
+  for(let tick=1;tick<=20;tick++){
+    world.tick++
+    world.sc2Data.stepEffects()
+    for(const unit of [marine,shooter])world.sc2Data.stepGarrisoned(unit,bunker)
+    const {hits,victim}=frame()
+    for(const hit of hits){
+      assert.equal(hit.subject.id,target.id)
+      if(hit.weaponEffect==='GuassRifle'){
+        assert.equal(hit.podAdjacency,undefined)
+        rifleHits++
+      }else{
+        assert.equal(hit.podAdjacency,true)
+        rockets.push(tick)
+      }
+    }
+    assert.equal(victim.mirrorCoverage,[undefined,145,237][rockets.length])
+    assert.equal(victim.mirrorBroken,undefined)
+    assert.equal(target.damage,rifleHits*6+rockets.length*5)
+  }
+  assert.deepEqual(rockets,[16,19])
+  assert.equal(rifleHits,2)
 })
 
-test('04A adjacency never produces a hit after mirror absorption, full shielding, disappearance or loss of detection',()=>{
-  for(const reason of ['mirror','barrier','gone','cloaked']){
+test('04A mirror erosion marks hostile and forced friendly hits, excluding neutrals, even on partial barriers and kills',()=>{
+  const cases=[[0,1,true],[1,0,true],[0,0,true],[0,2,undefined]]
+  for(const upgraded of [false,true])for(const [shooterTeam,targetTeam,mark] of cases){
+    const {world,target,step,frame}=encounter({shooterTeam,targetTeam})
+    if(upgraded)world.upgrades[shooterTeam].add('marauder_mirror_armor')
+    target.hp=8
+    target.barrierTicks=30
+    target.barrierHp=2
+    const shots=[]
+    for(let i=0;i<16;i++)shots.push(...step().shots)
+    assert.deepEqual(shots.map(s=>s.podAdjacency),[true,true])
+    const {hits,victim}=step()
+    assert.equal(target.barrierHp,0)
+    assert.equal(target.damage,3)
+    assert.equal(victim.mirrorCoverage,mark?145:undefined)
+    assert.deepEqual(hits.map(f=>[f.subject.id,f.podAdjacency,f.style]),[[target.id,mark,undefined]])
+    step()
+    step()
+    world.tick++
+    world.sc2Data.stepEffects()
+    assert.equal(target.damage,8)
+    assert.equal(target.noKillCredit,shooterTeam===targetTeam)
+    target.hp=0
+    world.emit('blast',target)
+    const death=frame()
+    assert.equal(death.hits.length,0)
+    assert.deepEqual(death.fx.filter(f=>f.type==='blast').map(f=>[f.subject.id,f.podAdjacency]),[[target.id,mark]])
+  }
+})
+
+test('04A needs an explicit order for friendly units and buildings, with or without research',()=>{
+  for(const techTeam of [undefined,0,1])for(const kind of ['sc2_marine','sc2_barracks','sc2_command_center']){
+    const {world,shooter,target,step,frame}=encounter({targetTeam:0,kind})
+    shooter.finish(true)
+    const engine=new Sc2Engine(world,new Movement(world))
+    if(techTeam!==undefined){
+      assert.equal(engine.unlockUpgradeById(techTeam,'marauder_mirror_armor'),false)
+      world.upgrades[techTeam].add('marauder_mirror_armor')
+    }
+    assert.equal(world.hasMirrorArmor(shooter),false)
+    for(let tick=0;tick<22;tick++)assert.equal(step().shots.length,0)
+    assert.equal(target.damage,0)
+    engine.issue({action:'attack',ids:[shooter.id],target:target.id},0)
+    const hits=[]
+    for(let tick=0;tick<22;tick++)hits.push(...step().hits)
+    assert.deepEqual(hits.map(h=>[h.subject.id,h.podAdjacency]),[[target.id,true],[target.id,true]])
+    assert.equal(target.damage,kind==='sc2_marine'?10:18)
+    assert.equal(frame().victim.mirrorCoverage,237)
+    for(let tick=0;tick<20;tick++)step()
+    assert.equal(target.damage,kind==='sc2_marine'?20:36)
+    const {victim}=frame()
+    assert.equal(victim.mirrorCoverage,421)
+    assert.equal(victim.mirrorBroken,true)
+    assert.equal(victim.armor,kind==='sc2_marine'?-1:0)
+  }
+})
+
+test('04A blocks erosion on full barriers, invulnerability and death, and hides concealed contacts',()=>{
+  for(const upgraded of [false,true])for(const reason of ['barrier','god','gone','cloaked']){
     const {world,target,step}=encounter({kind:'sc2_marauder'})
-    world.upgrades[0].add('marauder_mirror_armor')
+    if(upgraded)world.upgrades[0].add('marauder_mirror_armor')
+    assert.equal(world.hasMirrorArmor(target),false)
     for(let tick=1;tick<=8;tick++)step()
     const [shot]=step().shots
     assert.equal(shot.podAdjacency,true)
+    assert.equal(shot.mirrorTargetId,undefined)
     const delay=Math.round(shot.podFlight*HZ)
-    if(reason==='mirror'){
-      world.upgrades[1].add('marauder_mirror_armor')
-      const n=Array.from({length:128},(_,i)=>i+1)
-        .find(seq=>deterministicUnitFloat(world.tick+delay,target.id,-seq)<MIRROR_ARMOR_CHANCE)
-      assert(n)
-      target.mirrorHitSeq=n-1
-    }
     if(reason==='barrier'){target.barrierTicks=30;target.barrierHp=100}
+    if(reason==='god')target.godMode=true
     if(reason==='gone')target.hp=0
     if(reason==='cloaked')target.cloaked=true
     let arrival
     for(let i=0;i<delay;i++)arrival=step()
     assert.equal(arrival.fx.some(f=>f.podAdjacency),false)
-    assert.equal(arrival.fx.filter(f=>f.type==='mirror').length,reason==='mirror'?1:0)
+    if(reason==='barrier'||reason==='god')assert.deepEqual(arrival.hits.map(f=>f.style),['adjacency-blocked'])
+    else assert.equal(arrival.hits.length,0)
+    assert.equal(arrival.victim?.mirrorCoverage,undefined)
+    assert.equal(arrival.fx.filter(f=>f.type==='mirror').length,0)
+    assert.equal(target.mirrorHitSeq,0)
     assert.equal(target.damage,reason==='cloaked'?9:0)
   }
 })
 
+test('a guaranteed mirror roll is ignored on 04A, but still absorbs an incoming round on historical Anvil',()=>{
+  for(const kit of ['04A','anvil']){
+    const {world,target,step,frame}=encounter({kit,kind:'sc2_marauder'})
+    const marine=world.add('sc2_marine',0,{x:690,y:650})
+    if(kit==='04A'){
+      for(let i=1;i<9;i++)step()
+      assert.equal(step().shots[0].podFlight,.4)
+    }
+    // Simulate a legacy grant arriving after launch. An actual intercept
+    // used to be expected here, but 04A no longer has a defensive plate.
+    world.upgrades[1].add('marauder_mirror_armor')
+    const n=Array.from({length:128},(_,i)=>i+1)
+      .find(seq=>deterministicUnitFloat(17,target.id,-seq)<MIRROR_ARMOR_CHANCE)
+    assert(n)
+    target.mirrorHitSeq=n-1
+    world.tick=17
+    if(kit==='04A')world.sc2Data.stepEffects()
+    else world.sc2Data.effects.executeEffect('GuassRifle',marine,target,'impact',0,'GuassRifle')
+    const {victim,fx,hits}=frame()
+    const absorbs=kit==='anvil'
+    assert.equal(world.hasMirrorArmor(target),absorbs)
+    assert.equal(victim.mirrorArmor,absorbs?true:undefined)
+    assert.equal(target.mirrorHitSeq,absorbs?n:n-1)
+    assert.equal(fx.filter(f=>f.type==='mirror').length,absorbs?1:0)
+    assert.deepEqual(hits.map(h=>h.podAdjacency),absorbs?[]:[true])
+    assert.equal(target.damage,absorbs?0:9)
+    assert.equal(victim.mirrorCoverage,absorbs?undefined:145)
+  }
+})
+
 test('04A only the first lethal crossing can mark the visible blast, without a duplicate hit',()=>{
-  for(const prior of [false,true]){
+  for(const upgraded of [false,true])for(const prior of [false,true]){
     const {world,target,step,frame}=encounter()
-    world.upgrades[0].add('marauder_mirror_armor')
+    if(upgraded)world.upgrades[0].add('marauder_mirror_armor')
     target.hp=5
     for(let i=0;i<16;i++)step()
     world.tick++

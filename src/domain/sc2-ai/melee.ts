@@ -168,7 +168,7 @@ function isMobileDetectorKind(kind: Kind): boolean {
 }
 
 function isPureEscortKind(kind: Kind): boolean {
-  return isMobileDetectorKind(kind) || kind === 'sc2_medivac'
+  return isMobileDetectorKind(kind) || kind === 'sc2_medivac' || kind === 'medic'
 }
 
 export class Sc2MeleeAI {
@@ -907,8 +907,8 @@ export class Sc2MeleeAI {
     // 6. Research Upgrades across Barracks Tech Lab, Engineering Bay, Armory, Ghost Academy, Fusion Core
     this.tryResearchList(world, engine, team, readyBarracks,
       ['stimpack', 'combat_shield',
-        ...(world.rosterMode !== 'custom' || world.marauderKit !== 'anvil' ? ['concussive_shells'] : []),
-        ...(world.rosterMode === 'custom' ? ['marauder_mirror_armor'] : [])], ownedReady)
+        ...(world.rosterMode === 'custom' && world.marauderKit === 'anvil' ? ['marauder_mirror_armor'] : []),
+        world.rosterMode === 'custom' ? 'reaper_flight' : 'concussive_shells'], ownedReady)
     this.tryResearchList(
       world, engine, team, ebays.filter(e => e.ready),
       ['infantry_weapons_1', 'infantry_armor_1', 'infantry_weapons_2', 'infantry_armor_2', 'infantry_weapons_3', 'infantry_armor_3', 'hisec_autotracking'],
@@ -932,7 +932,8 @@ export class Sc2MeleeAI {
 
     // 7. Train combined-arms & counter-weighted Terran army
     if (pop >= 198) return
-    const fbKind: Kind = world.rosterMode === 'custom' ? 'firebat' : 'sc2_firebat'
+    const isCustom = world.rosterMode === 'custom'
+    const fbKind: Kind = isCustom ? 'firebat' : 'sc2_firebat'
     const hasAddon = (b: Actor, kind: 'sc2_tech_lab' | 'sc2_reactor') => {
       const a = b.addonId !== undefined ? world.find(b.addonId) : undefined
       return !!a && a.ready && a.kind === kind
@@ -943,25 +944,39 @@ export class Sc2MeleeAI {
       const maxQ = hasAddon(rax, 'sc2_reactor') ? 2 : 1
       if (rax.factory.jobs.length >= maxQ) continue
       const techLab = hasAddon(rax, 'sc2_tech_lab')
+      const fbCount = own.filter(u => u.kind === fbKind).length
+      const marauderCount = own.filter(u => u.kind === 'sc2_marauder').length
+      const reaperCount = own.filter(u => u.kind === 'sc2_reaper').length
+      const medicCount = own.filter(u => u.kind === 'medic').length
+      const bioCount = own.filter(u =>
+        u.kind === 'sc2_marine' || u.kind === fbKind || u.kind === 'sc2_marauder' || u.kind === 'sc2_reaper',
+      ).length
       let pick: Kind = 'sc2_marine'
 
       if (techLab) {
         const ghostCount = own.filter(u => u.kind === 'sc2_ghost').length
         const wantGhost = ownedReady.has('sc2_ghost_academy') && ghostCount < 4 &&
           ((counters.get('sc2_ghost') ?? 0) > 0 || (t >= 135 && world.gas[team] >= 150))
-        const wantMarauder = (counters.get('sc2_marauder') ?? 0) > 0 || t % 3 !== 0
+        const wantCustomFirebat = isCustom && fbCount < 6 && fbCount * 2 < marauderCount + 2
+        const wantMarauder = !wantCustomFirebat && ((counters.get('sc2_marauder') ?? 0) > 0 || t % 3 !== 0)
         if (wantGhost && world.money[team] >= 150 && world.gas[team] >= 125) {
           pick = 'sc2_ghost'
         } else if (wantMarauder && world.gas[team] >= 25) {
           pick = 'sc2_marauder'
-        } else if (world.gas[team] >= 25 && own.filter(u => u.kind === fbKind).length < 4) {
+        } else if (world.gas[team] >= 25 && fbCount < (isCustom ? 6 : 4)) {
           pick = fbKind
+        } else if (isCustom && medicCount < Math.min(3, Math.floor(bioCount / 4)) && world.gas[team] >= 25) {
+          pick = 'medic'
         }
-      } else if (t < 55 && !own.some(u => u.kind === 'sc2_reaper') && world.gas[team] >= 50) {
+      } else if (
+        reaperCount < (isCustom ? 2 : 1) &&
+        (t < 55 || (isCustom && world.upgrades[team].has('reaper_flight'))) &&
+        world.gas[team] >= 50
+      ) {
         pick = 'sc2_reaper'
-      } else if (world.rosterMode === 'custom' && own.filter(u => u.kind === 'medic').length < 2 && !own.some(u => u.kind === 'sc2_medivac') && world.gas[team] >= 25 && t % 5 === 0) {
+      } else if (isCustom && medicCount < Math.min(3, Math.max(1, Math.floor(bioCount / 4))) && world.gas[team] >= 25) {
         pick = 'medic'
-      } else if (t % 4 === 0 && world.gas[team] >= 25 && own.filter(u => u.kind === fbKind).length < 4) {
+      } else if ((isCustom ? t % 2 === 0 : t % 4 === 0) && world.gas[team] >= 25 && fbCount < (isCustom ? 6 : 4)) {
         pick = fbKind
       }
 

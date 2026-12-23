@@ -8,6 +8,7 @@ import { deterministicUnitFloat } from '../sc2-data/state.ts'
 import { D, HZ, canMedicHeal, inTerranHealingLayer, isOnSc2Creep, mapSize, military, siteAllowed, type Pos } from '../shared.ts'
 import type { World } from '../world.ts'
 import { FIREBAT } from '../../units/firebat.ts'
+import { MISSILE_PODS } from '../../units/missile-pods.ts'
 import { SC2_ABILITIES, SC2_SCALE, isSc2ZergKind } from '../../units/sc2-terran.ts'
 import {
   CastMarkerBook, SC2_AI_CONFIG,
@@ -59,7 +60,7 @@ export class Sc2TacticalAI {
         return (cmd: Parameters<Sc2Engine['issue']>[0], t?: number) => {
           const first = cmd.ids?.length ? world.find(cmd.ids[0]) : undefined
           if (first) {
-            const unitLabel = D[first.kind]?.name ?? first.kind
+            const unitLabel = first.sc2Data?.pods ? MISSILE_PODS.name : D[first.kind]?.name ?? first.kind
             let actLabel = ''
             if (cmd.action === 'ability' && cmd.ability) {
               const raw = SC2_ABILITIES[cmd.ability]?.name ?? cmd.ability

@@ -103,7 +103,7 @@ const RACE_UNITS = {
 // GM drops are separate from death previews and training orders.
 // Selecting race/unit/team/count only updates local menu state; clicking Deploy executes.
 export class MarineControl {
-  constructor(panel,deploy,options,debugCheat) {
+  constructor(panel,deploy,options) {
     this.selectedByRace={terran:'firebat',zerg:'sc2_infestor',protoss:'sc2_high_templar',classic:'firebat'}
     this.userPickedRace=false
     this.lastSyncKey=''
@@ -121,9 +121,6 @@ export class MarineControl {
 #gm-marine #gm-deploy-btn[data-team="1"]{border-color:#ad6e5b;background:linear-gradient(#643c33,#432620);color:#ffe2d4}
 #gm-marine #gm-deploy-btn:hover:enabled{filter:brightness(1.18)}
 #gm-marine #gm-deploy-btn:disabled{cursor:default;opacity:.5}
-#gm-mirror-upgrade{grid-column:1/-1;padding:6px;border:1px solid #689da8;background:#1c353d;color:#b8f3f6;cursor:pointer}
-#gm-mirror-upgrade:disabled{color:#c0cdd2;cursor:default;border-color:#435661;background:#18242a}
-#gm-mirror-upgrade[hidden]{display:none}
 </style>
 <div class="gm-deploy-head"><span>快速部署兵种</span><span>镜头中央空地</span></div>
 <div class="gm-deploy-grid">
@@ -149,7 +146,7 @@ export class MarineControl {
   <label for="gm-deploy-kind">选择兵种</label>
   <select id="gm-deploy-kind"></select>
   <button type="button" id="gm-deploy-btn" data-team="0" disabled title="在镜头中央的己方可见空地投放所选兵种">部署兵种</button>
-  <button type="button" id="gm-mirror-upgrade" hidden disabled></button>
+  <small id="gm-pod-passive" hidden style="grid-column:1/-1;color:#b4d6d6;line-height:1.45"></small>
 </div>`
 
     this.teamSelect=row.querySelector('#gm-deploy-team')
@@ -158,11 +155,8 @@ export class MarineControl {
     this.kindSelect=row.querySelector('#gm-deploy-kind')
     this.deployBtn=row.querySelector('#gm-deploy-btn')
     this.locationLabel=row.querySelector('.gm-deploy-head span:last-child')
-    this.mirrorBtn=row.querySelector('#gm-mirror-upgrade')
-    this.debugCheat=debugCheat
-    this.mirrorBtn.addEventListener('click',()=>{
-      if(!this.mirrorBtn.disabled) debugCheat?.('tech:upgrade:marauder_mirror_armor')
-    },options)
+    this.podPassive=row.querySelector('#gm-pod-passive')
+    this.podPassive.textContent=MISSILE_PODS.erosionTip
 
     this.populateKinds('terran')
     this.syncButtonLabel()
@@ -228,7 +222,7 @@ export class MarineControl {
         const opt=document.createElement('option')
         opt.value=kind
         opt.textContent=kind==='sc2_marauder'&&this.customRoster
-          ?`${MISSILE_PODS.name} 04A · ${MISSILE_PODS.weapon} / 镜面装甲`
+          ?`${MISSILE_PODS.name} 04A · 原生二代 / 镜面侵蚀`
           :tag?`${stat.name} · ${tag}`:stat.name
         container.append(opt)
       }
@@ -249,22 +243,7 @@ export class MarineControl {
     const suffix=count>1?` ×${count}`:''
     this.deployBtn.dataset.team=String(team)
     this.deployBtn.textContent=`部署${side} · ${unitName}${suffix}`
-    this.syncMirror()
-  }
-
-  syncMirror(){
-    const b=this.mirrorBtn, v=this.lastView
-    b.hidden=!v || this.kindSelect.value!=='sc2_marauder' || !this.debugCheat
-    if(b.hidden)return
-    const custom=v.scenario==='sc2'&&this.customRoster
-    const own=this.teamSelect.value==='0'
-    const equipped=v.frame?.upgrades?.includes('marauder_mirror_armor')
-    b.disabled=!custom || !own || equipped || !!v.modal || v.frame?.winner!==null
-    const label=!custom?'本局无镜甲研究 · 需用自研编制开新局'
-      :!own?'敌方投放按敌方科技生效'
-      :equipped?'已装备镜面装甲 · 04A 悬浮镜盖与空间邻接弹头'
-      :'基础型 · 解锁己方镜面装甲和 04A 邻接弹头特效'
-    if(b.textContent!==label)b.textContent=label
+    this.podPassive.hidden=kind!=='sc2_marauder'||!this.customRoster
   }
 
   render(view) {
@@ -283,6 +262,5 @@ export class MarineControl {
       this.syncButtonLabel()
     }
     this.deployBtn.disabled=!!view.modal
-    this.syncMirror()
   }
 }

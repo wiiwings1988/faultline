@@ -77,22 +77,19 @@ export function renderMainMenuView(ctx: UIPageContext): string {
           </span>
         </button>
 
-        <button type="button" class="home-hero-btn tone-crt${ctx.state.guideOpen ? ' active' : ''}" data-ui-cmd="toggle-guide" aria-expanded="${ctx.state.guideOpen}">
+        <button type="button" class="home-hero-btn tone-crt" data-action="frontier" title="边境防线 · 首轮殖民生产经营玩法原型">
           <span class="hero-btn-art" aria-hidden="true">
             <img src="${v19UiArt.menuCardManual}" alt="">
           </span>
           <span class="hero-btn-copy">
-            <b>指挥手册</b>
-            <small>战术编队 · 建造与热键指南</small>
+            <b>边境防线</b>
+            <small>殖民生产经营 · 拓荒防线原型</small>
           </span>
         </button>
 
         <div class="home-tactical-divider" aria-hidden="true"></div>
 
         <div class="home-tactical-grid" role="group" aria-label="主界面设置、环境与音频控制">
-          <button type="button" class="home-tactical-btn v19-btn" data-action="frontier" title="边境防线 · 首轮生产经营玩法原型">
-            <span>边境防线 · <b>经营原型</b></span>
-          </button>
           <button type="button" class="home-tactical-btn home-settings-btn v19-btn${ctx.state.settingsOpen ? ' active amber' : ''}" data-ui-cmd="toggle-settings" aria-expanded="${ctx.state.settingsOpen}" title="打开游戏设置：切换左手分区 (A) 与星际 II 标准 (B) 两套快捷键">
             <span>⚙ 游戏设置 · <b>${ctx.state.hotkeyPreset === 'standard' ? '星际 II 标准 (B)' : '左手分区 (A)'}</b></span>
           </button>

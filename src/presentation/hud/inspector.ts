@@ -29,11 +29,53 @@ const bands = {
   idle: [0, 24], basic: [24, 8], push: [32, 12], vent: [44, 24],
 } as const
 const percent = (value: number) => Math.round(Math.max(0, Math.min(1, value)) * 100) + '%'
-const podTitle = `${MISSILE_PODS.name} 04A`
+const podTitle = `${MISSILE_PODS.name} 04A · 原生二代`
 const podTip = `${MISSILE_PODS.weapon} · 对地 ${MISSILE_PODS.range} 格。每轮左右各一枚，间隔 ${MISSILE_PODS.interval} 秒。每枚基础伤害 ${MISSILE_PODS.damage}，对重甲 +${MISSILE_PODS.armoredBonus}。展开用时 ${MISSILE_PODS.open} 秒，完全展开后脱离目标可保持 ${MISSILE_PODS.hold} 秒。`
-const podDetails = (e: Entity) => e.mirrorArmor
-  ? podTip + '悬浮镜盖与空间邻接弹头已启用，伤害和命中时间不变。'
-  : podTip
+const podDetails = podTip + MISSILE_PODS.erosionTip
+
+// Coverage arrives as whole thousandths. Keep the tenths digit so 399
+// never reads as 40%. Only the simulation can confirm a live armour loss.
+function erosionReading(units: readonly Entity[]) {
+  let affected = 0, broken = 0, peak = 0
+  for (const u of units) {
+    if (!u.mirrorCoverage) continue
+    affected++
+    if (u.mirrorBroken) broken++
+    peak = Math.max(peak, u.mirrorCoverage)
+  }
+  if (!affected) return
+  const level = `${peak / 10}%`
+  if (units.length > 1) {
+    return {
+      broken,
+      label: `侵蚀 ${affected} · 破甲 ${broken}`,
+      tip: `镜面侵蚀 ${affected}/${units.length}，最高 ${level}。${broken ? `其中 ${broken} 个目标护甲降低 1 点。` : '尚无目标因侵蚀破甲。'}`,
+    }
+  }
+  const u = units[0]
+  const threshold = MISSILE_PODS.erosion.threshold
+  const effect = broken ? '破甲生效，护甲降低 1 点。'
+    : peak >= threshold ? '已有更强的减甲效果，侵蚀不额外减甲。'
+    : `达到 ${threshold / 10}% 时降低 1 点护甲，不叠加。`
+  const armor = u.armor === undefined ? '' : `当前护甲 ${u.armor}。`
+  return {
+    broken,
+    label: broken ? `侵蚀 ${level} · 护甲−1` : `侵蚀 ${level}`,
+    tip: `镜面侵蚀 ${level}。${effect}${armor}${u.maxShields ? '护盾护甲不变。' : ''}`,
+  }
+}
+
+// This marker sits above the life / shields / heat bars on every skin.
+// Update it independently of HP so receding pools clear during repairs.
+function markErosion(button: HTMLButtonElement, units: readonly Entity[]): string {
+  const reading = erosionReading(units)
+  const state = reading ? (reading.broken ? 'broken' : 'wet') : undefined
+  if (button.dataset.erosion !== state) {
+    if (state) button.dataset.erosion = state
+    else delete button.dataset.erosion
+  }
+  return reading?.tip ?? ''
+}
 
 // The target ID is omitted if visibility is lost. The view never acquires a
 // target or advances its own timers while the match is paused.
@@ -123,13 +165,13 @@ class Portrait {
     const pose = podPose(e)
     let wfUrl: string | undefined
     if (!comms && e) {
-      if (pose) wfUrl = podPortrait(e.team, e.mirrorArmor, pose)
+      if (pose) wfUrl = podPortrait(e.team, pose)
       else if (e.anvil) wfUrl = anvilPortrait(e.team, e.mirrorArmor)
       else wfUrl = resolveWireframeUrl(e.kind, skinMode, e.wireframeKey)
     }
     const identity = comms && !e
       ? `signal-loss:${skinMode}`
-      : [e?.id, e?.kind, e?.team, skinMode, comms ? 'comms' : e?.wireframeKey, pose, e?.mirrorArmor, e?.anvil].join(':')
+      : [e?.id, e?.kind, e?.team, skinMode, comms ? 'comms' : e?.wireframeKey, pose, e?.anvil && e.mirrorArmor, e?.anvil].join(':')
     if (identity !== this.identity) {
       this.identity = identity
       this.screen.dataset.team = String(e?.team ?? 0)
@@ -182,10 +224,10 @@ class Portrait {
 
 function unitDescription(e: Entity): string {
   if (e.podOpen != null) {
-    return [`对地 ${MISSILE_PODS.range} 格`, '生物重甲', `护甲 ${e.armor ?? 0}`, e.mirrorArmor && '镜面装甲', e.stimmed && '兴奋剂'].filter(Boolean).join(' · ')
+    return [`对地 ${MISSILE_PODS.range} 格`, '生物重甲', `护甲 ${e.armor ?? SC2_TERRAN_STATS.sc2_marauder.armor}`, e.stimmed && '兴奋剂'].filter(Boolean).join(' · ')
   }
   if (e.kind === 'sc2_reaper' && e.flying) return '飞羽系统 · 轻甲 · 生物 · 护甲 ' + (e.armor ?? 0)
-  if (e.kind === 'sc2_marauder' && e.mirrorArmor) return '镜面装甲 · 重甲 · 生物 · 护甲 ' + (e.armor ?? 0)
+  if (e.anvil && e.mirrorArmor) return '镜面装甲 · 重甲 · 生物 · 护甲 ' + (e.armor ?? 0)
   if (e.anvil) return '近战对地 · 重甲 · 生物 · 护甲 ' + (e.armor ?? 0)
   if (descriptions[e.kind]) return descriptions[e.kind]
   if (!isSc2Kind(e.kind)) return ''
@@ -282,7 +324,7 @@ function detail(e: Entity, skinMode: SkinMode, frame: HudView['frame']): string 
     return '<strong class="' + hot + '">' + readout(e) + '</strong>' +
       '<div class="meter heat ' + hot + '"><i style="width:' + heatPercent(heatBar(e.firebat)) + '%"></i></div>'
   }
-  const tooltip = e.podOpen != null ? ` data-tip="${podDetails(e)}"` : e.anvil
+  const tooltip = e.podOpen != null ? ` data-tip="${podDetails}"` : e.anvil
     ? ` data-tip="${ANVIL.fullName} · 近战对地 · 基础伤害 ${ANVIL.damage} · 对重甲 +${ANVIL.armoredBonus} · 触及 ${ANVIL.range} 格 · 每 ${ANVIL.period} 秒一拳 · 基础移速 ${ANVIL.speed}"`
     : ''
   return '<strong' + tooltip + '>' + readout(e) + '</strong><small>' + unitDescription(e) + '</small>'
@@ -309,9 +351,8 @@ function unitButton(e: Entity, i: number, detailed: boolean, skinMode: SkinMode,
 
 function stackButton(kind: Kind, count: number, skinMode: SkinMode, roster?: RosterMode, subgroupActive = false): string {
   const name = unitName(kind, roster)
-  const tip = `${name} × ${count}　单击切换该兵种技能卡 · 双击或 Ctrl+单击单独选中 · Shift+单击剔除此兵种`
   const cls = ['stack-card', kind === 'medic' ? 'medic' : '', subgroupActive ? 'subgroup-active' : ''].filter(Boolean).join(' ')
-  return `<button data-action="stack:${kind}" aria-label="${name} × ${count}" data-tip="${tip}" class="${cls}">` +
+  return `<button data-action="stack:${kind}" aria-label="${name} × ${count}" class="${cls}">` +
     (icon(kind, skinMode, roster) || glyph(kind)) +
     `<em class="stack-count">×${count}</em><i class="shield" hidden></i><i class="life"></i><i class="temp" hidden></i></button>`
 }
@@ -323,6 +364,7 @@ export class Inspector {
   private portraitName: HTMLElement
   private title: HTMLElement
   private state: HTMLElement
+  private erosion: HTMLElement
   private stats: HTMLElement
   private lastSelection = ''
   private lastDetail = ''
@@ -336,12 +378,13 @@ export class Inspector {
 
   constructor(host: HTMLElement) {
     host.innerHTML = '<div class="portrait-name"></div><div class="console-screen glass"><canvas width="128" height="128"></canvas><i></i></div>' +
-      '<section><div class="hud-title"><b></b><span></span></div><div class="totals"><label></label>' +
+      '<section><div class="hud-title"><b></b><em class="erosion" hidden></em><span></span></div><div class="totals"><label></label>' +
       '<div class="meter shield-meter" hidden><i></i></div><div class="meter hull-meter"><i></i></div></div><div class="inspector-body"></div></section>'
     this.portrait = new Portrait(host.querySelector('.console-screen')!)
     this.portraitName = host.querySelector('.portrait-name')!
     this.title = host.querySelector('b')!
     this.state = host.querySelector('span')!
+    this.erosion = host.querySelector('.erosion')!
     this.stats = host.querySelector('.inspector-body')!
     this.bars = host.querySelector('.totals')!
     this.health = this.bars.querySelector('label')!
@@ -374,7 +417,7 @@ export class Inspector {
     const sigBody = stacked
       ? 'stack:' + orderedStackKinds.map(k => `${k}:${byKind.get(k)!.length}`).join(',')
       : selection.map(s => s.id + ':' + s.kind).join(',') || '-'
-    const signature = [skinMode, scenario, roster, activeSubgroup ?? '-', sigBody, e?.podOpen != null && !!e.mirrorArmor].join('|')
+    const signature = [skinMode, scenario, roster, activeSubgroup ?? '-', sigBody, e?.podOpen != null].join('|')
     if (this.lastSelection !== signature) {
       this.lastSelection = signature
       this.lastDetail = ''
@@ -395,13 +438,27 @@ export class Inspector {
       const isMixed = e && selection.some(s => s.kind !== e.kind)
       const unitTitle = !e ? '战区待命' : (e.kind === 'firebat' && skinMode === 'sc2' ? '火蝠（原版外观）' : unitName(e.kind, roster))
       this.portraitName.textContent = e ? unitTitle : ''
-      this.portraitName.dataset.tip = e?.podOpen != null ? podDetails(e) : e?.anvil ? ANVIL.fullName : unitTitle
+      this.portraitName.dataset.tip = e?.podOpen != null ? podDetails : e?.anvil ? ANVIL.fullName : unitTitle
       this.title.textContent = isMixed ? `混合编队 × ${selection.length} · ${unitTitle}`
         : squad ? `${unitTitle} × ${selection.length}`
         : e?.podOpen != null ? podTitle : e?.anvil ? ANVIL.fullName : unitTitle
     }
     const next = !e ? '' : mixed && scenario === 'sc2' ? 'Tab 切兵种' : selection.length > 1 && selection.some(s => status(s) !== status(e)) ? '编队' : status(e)
     if (this.state.textContent !== next) this.state.textContent = next
+    // Keep this outside detail(): construction, queues, medic assignments
+    // and transport passengers all have dedicated readouts.
+    const reading = erosionReading(selection)
+    if (reading) {
+      if (this.erosion.hidden) this.erosion.hidden = false
+      const tip = reading.tip + '　' + next
+      if (this.erosion.textContent !== reading.label) this.erosion.textContent = reading.label
+      if (this.erosion.dataset.tip !== tip) this.erosion.dataset.tip = tip
+      this.erosion.classList.toggle('broken', !!reading.broken)
+    } else if (!this.erosion.hidden) {
+      this.erosion.hidden = true
+      this.erosion.textContent = ''
+      delete this.erosion.dataset.tip
+    }
     if (e) {
       const hp = selection.reduce((sum, u) => sum + Math.ceil(u.hp), 0)
       const full = selection.reduce((sum, u) => sum + (u.maxHp ?? D[u.kind].hp), 0)
@@ -437,6 +494,10 @@ export class Inspector {
         const k = this.stackKinds[i]
         const members = byKind.get(k) ?? []
         if (!members.length) return
+        const tip = [`${unitName(k, roster)} × ${members.length}`, markErosion(button, members),
+          members[0].podOpen != null ? MISSILE_PODS.erosionTip : '',
+          '单击切换该兵种技能卡 · 双击或 Ctrl+单击单独选中 · Shift+单击剔除此兵种'].filter(Boolean).join('　')
+        if (button.dataset.tip !== tip) button.dataset.tip = tip
         const hpSum = members.reduce((s, u) => s + Math.ceil(u.hp), 0)
         const maxSum = members.reduce((s, u) => s + (u.maxHp ?? D[u.kind].hp), 0)
         const shSum = members.reduce((s, u) => s + Math.ceil(u.shields ?? 0), 0)
@@ -469,6 +530,8 @@ export class Inspector {
           button.style.setProperty('--heat', meter)
         }
       })
+      // Keep the stack cards mounted when the active subgroup changes.
+      return
     } else if (this.buttons.length) {
       this.buttons.forEach((button, i) => {
         const u = selection[i]
@@ -501,7 +564,9 @@ export class Inspector {
         }
         const shTip = maxShU > 0 ? `护盾 ${Math.ceil(u.shields ?? 0)}/${maxShU}` : ''
         const tip = [unitName(u.kind, roster), status(u), shTip, Math.ceil(u.hp) + ' / ' + maxU,
-          u.mirrorArmor ? (u.podOpen != null ? '镜面装甲 · 空间邻接弹头' : '镜面装甲') : '',
+          markErosion(button, [u]),
+          u.podOpen != null ? MISSILE_PODS.erosionTip : '',
+          u.anvil && u.mirrorArmor ? '镜面装甲' : '',
           u.podOpen != null || u.anvil || u.firebat || u.kind === 'medic' ? readout(u) : '',
           u.kind === 'medic' ? medicAssignment(u, frame) : ''].filter(Boolean).join('　')
         if (button.dataset.tip !== tip) button.dataset.tip = tip

@@ -69,9 +69,10 @@ export class World {
     )
   }
 
-  /** The observer and hit resolution both sample the defender's current team research. */
+  /** Only the historical Anvil can absorb a round, even with stale team research. */
   hasMirrorArmor(unit: Actor): boolean {
-    return unit.kind === 'sc2_marauder' && this.rosterMode === 'custom' &&
+    return this.rosterMode === 'custom' && this.marauderKit === 'anvil' &&
+      unit.kind === 'sc2_marauder' && unit.sc2Data?.anvil === true &&
       (unit.team === 0 || unit.team === 1) && this.upgrades[unit.team].has('marauder_mirror_armor')
   }
 

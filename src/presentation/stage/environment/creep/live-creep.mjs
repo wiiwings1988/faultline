@@ -3,7 +3,7 @@ import {CREEP_CELL, D, coastalWalkable, hasRelief, mapSize, stormRegion} from '.
 import {CreepState} from './state.ts'
 import {groundSnow} from '../terrain/snowpack.ts'
 import {disposeTree} from '../resources.mjs'
-import {CreepSdfWorkspace, bakeVascularRosetteAtlas} from './bio-rosette.mjs'
+import {CreepSdfWorkspace, bakeVascularRosettePair} from './bio-rosette.mjs'
 
 const CHUNK_WORLD = 1024
 const CHUNK_SEG = 128 // 8 world units per vertex — hugs Storm ramps & sculpts 3D vascular folds
@@ -93,10 +93,12 @@ export class LiveCreep {
     this.dummyRosette = new T.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1, T.RGBAFormat)
     this.dummyRosette.needsUpdate = true
     this.rosetteTexture = null
+    this.rosetteFlowTexture = null
 
     this.uniforms = {
       uField: {value: this.fieldTexture},
       uRosette: {value: this.dummyRosette},
+      uRosetteFlow: {value: this.dummyRosette},
       uTime: {value: 0},
       uRain: {value: 0},
       uSnow: {value: 0},
@@ -125,7 +127,7 @@ export class LiveCreep {
       polygonOffsetUnits: -1,
       side: T.DoubleSide,
     })
-    this.material.customProgramCacheKey = () => 'faultline-live-creep-05'
+    this.material.customProgramCacheKey = () => 'faultline-live-creep-09'
     this.material.onBeforeCompile = shader => {
       Object.assign(shader.uniforms, this.uniforms)
       shader.vertexShader = shader.vertexShader
@@ -141,7 +143,16 @@ export class LiveCreep {
         )
         .replace(
           '#include <roughnessmap_fragment>',
-          '#include <roughnessmap_fragment>\nroughnessFactor = mix(0.46, 0.17, clamp(uRain * 0.82 + vWetFilm + vVeinGloss * 0.36, 0.0, 1.0));',
+          '#include <roughnessmap_fragment>\nroughnessFactor = mix(0.46, 0.11, clamp(uRain * 0.82 + vWetFilm + vVeinGloss * 0.45, 0.0, 1.0));',
+        )
+        .replace(
+          '#include <lights_fragment_end>',
+          `#include <lights_fragment_end>
+          // Shadow-and-lighting-coupled translucent subsurface flush inside existing blood vessels (zero unlit floating VFX!)
+          {
+            float bloodLit = clamp(dot(reflectedLight.directDiffuse, vec3(0.2126, 0.7152, 0.0722)) * 5.2 + 0.16, 0.0, 1.20);
+            reflectedLight.directDiffuse += vBloodSubsurface * bloodLit;
+          }`,
         )
     }
 
@@ -149,7 +160,7 @@ export class LiveCreep {
       depthPacking: T.RGBADepthPacking,
       side: T.DoubleSide,
     })
-    this.depthMaterial.customProgramCacheKey = () => 'faultline-live-creep-depth-05'
+    this.depthMaterial.customProgramCacheKey = () => 'faultline-live-creep-depth-06'
     this.depthMaterial.onBeforeCompile = shader => {
       Object.assign(shader.uniforms, this.uniforms)
       shader.vertexShader = shader.vertexShader
@@ -173,8 +184,11 @@ export class LiveCreep {
 
   ensureRosette() {
     if (this.rosetteTexture) return
-    this.rosetteTexture = bakeVascularRosetteAtlas()
-    this.uniforms.uRosette.value = this.rosetteTexture
+    const {rosette, flow} = bakeVascularRosettePair()
+    this.rosetteTexture = rosette
+    this.rosetteFlowTexture = flow
+    this.uniforms.uRosette.value = rosette
+    this.uniforms.uRosetteFlow.value = flow
   }
 
   // Workers compress the tissue below the metal steps. Clip only the buried
@@ -541,51 +555,10 @@ export class LiveCreep {
     u.uSnowMap.value = hasSnowTex ? surface.snowTexture : this.dummyRosette
     u.uSnowScale.value = (hasSnowTex && cover > 0 && settings.scene === 'terrain') ? surface.snowSize.heightScale : 0
 
-    // Compress living tissue underneath grounded units & structures on/near active creep
-    // Prioritize selected units and in-viewport units so selection rings never drown in uncompressed veins.
-    const prio = []
-    const inView = []
-    const rest = []
-    const bounds = camera?.bounds?.()
-    if (poses && this.cols > 0) {
-      for (let i = 0; i < poses.length; i++) {
-        const e = poses[i]
-        if (e.flying || e.kind === 'ore' || e.kind === 'sc2_mineral' || e.kind === 'sc2_geyser') continue
-        const cx = Math.floor(e.x / this.cell)
-        const cy = Math.floor(e.y / this.cell)
-        if (cx < 0 || cy < 0 || cx >= this.cols || cy >= this.rows) continue
-        const nearCreep =
-          this.rawGrid[cy * this.cols + cx] > 0 ||
-          (cx > 0 && this.rawGrid[cy * this.cols + cx - 1] > 0) ||
-          (cx + 1 < this.cols && this.rawGrid[cy * this.cols + cx + 1] > 0) ||
-          (cy > 0 && this.rawGrid[(cy - 1) * this.cols + cx] > 0) ||
-          (cy + 1 < this.rows && this.rawGrid[(cy + 1) * this.cols + cx] > 0)
-        if (!nearCreep) continue
-        if (selected?.has?.(e.id)) {
-          prio.push(e)
-        } else if (
-          bounds &&
-          e.x >= bounds.x - 96 && e.x <= bounds.x + bounds.w + 96 &&
-          e.y >= bounds.y - 96 && e.y <= bounds.y + bounds.h + 96
-        ) {
-          inView.push(e)
-        } else {
-          rest.push(e)
-        }
-      }
-    }
-    const contacts = []
-    for (const bucket of [prio, inView, rest]) {
-      for (let i = 0; i < bucket.length && contacts.length < MAX_CONTACTS; i++) {
-        contacts.push(bucket[i])
-      }
-      if (contacts.length >= MAX_CONTACTS) break
-    }
-    u.uContactCount.value = contacts.length
-    for (let i = 0; i < contacts.length; i++) {
-      const e = contacts[i]
-      u.uContacts.value[i].set(e.x, e.y, Math.max((D[e.kind]?.r ?? 16) * 1.64 + 7, 25))
-    }
+    // Do not punch moving vertex-depression craters under grounded units: at 40° oblique view,
+    // dropping an 8-unit mesh grid under moving units creates visible parallax spatial waves ("空间波动")
+    // and moving Depth-AO halos. Grounded membrane thickness + selection-ring depth bias keep feet and rings clean.
+    u.uContactCount.value = 0
   }
 
   ringClearance(x, z, r) {
@@ -598,7 +571,7 @@ export class LiveCreep {
     for (let cy = minCy; cy <= maxCy; cy++) {
       const off = cy * this.cols
       for (let cx = minCx; cx <= maxCx; cx++) {
-        if ((this.rawGrid[off + cx] & 63) > 0) return 1.2
+        if ((this.rawGrid[off + cx] & 63) > 0) return 1.65
       }
     }
     return 0
@@ -614,6 +587,7 @@ export class LiveCreep {
     this.fieldTexture.dispose()
     this.dummyRosette.dispose()
     this.rosetteTexture?.dispose()
+    this.rosetteFlowTexture?.dispose()
     disposeTree(this.root)
   }
 }
@@ -764,8 +738,10 @@ float liveTissueHeight(vec2 uv, vec2 p) {
   float body = tissueBody(rim.front);
   if (body <= 0.0) return 0.0;
   vec4 ros = sampleVascularField(rim);
-  float breath = 0.08 * sin(1.48 * uTime - 16.0 * q.g) * clamp(q.a, 0.25, 1.0);
-  return body * (2.65 + 1.55 * ros.b + 0.72 * ros.a + breath);
+  float breath = 0.04 * sin(1.48 * uTime - 16.0 * q.g) * clamp(q.a, 0.25, 1.0);
+  // Grounded physical membrane thickness (0.68..1.56u): preserves 3D edge lip & cast shadow while keeping
+  // unit soles and selection rings clear without punching moving vertex craters underneath walking units.
+  return body * (0.68 + 0.58 * ros.b + 0.26 * ros.a + breath);
 }
 `
 
@@ -780,29 +756,24 @@ float hl = liveTissueHeight(uvN - duX, pN - vec2(stepN, 0.0));
 float hr = liveTissueHeight(uvN + duX, pN + vec2(stepN, 0.0));
 float hd = liveTissueHeight(uvN - duZ, pN - vec2(0.0, stepN));
 float hu = liveTissueHeight(uvN + duZ, pN + vec2(0.0, stepN));
-objectNormal = normalize(objectNormal + vec3((hl - hr) * 0.42, 0.0, (hd - hu) * 0.42));
+objectNormal = normalize(objectNormal + vec3((hl - hr) * 0.65, 0.0, (hd - hu) * 0.65));
 `
 
 const displaceVertex = `
 vec3 wPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
 vTissueXZ = wPos.xz;
 vFieldUv = vTissueXZ / uWorldSpan;
-float contact = 0.0;
-for (int i = 0; i < ${MAX_CONTACTS}; i++) {
-  if (i >= uContactCount) break;
-  float r = uContacts[i].z;
-  contact = max(contact, 1.0 - smoothstep(r * 0.88, r * 1.20, distance(vTissueXZ, uContacts[i].xy)));
-}
+float snowContact = 0.0;
 float snowLift = 0.0;
 if (uSnowScale > 0.0) {
   vec2 pixel = 1.0 / vec2(textureSize(uSnowMap, 0));
   vec2 snowUv = clamp(vFieldUv, 0.0, 1.0) * (1.0 - pixel) + 0.5 * pixel;
   vec2 snowBed = texture2D(uSnowMap, snowUv).rg;
-  contact = snowBed.g;
+  snowContact = snowBed.g;
   snowLift = snowBed.r * uSnowScale;
 }
 float hTissue = liveTissueHeight(vFieldUv, vTissueXZ);
-transformed.y += snowLift + hTissue * (1.0 - 0.93 * contact) + 0.06;
+transformed.y += snowLift + hTissue * (1.0 - 0.52 * snowContact) + 0.08;
 `
 
 const depthFragmentCommon = `
@@ -815,13 +786,92 @@ if (!creepCovers(vFieldUv, vTissueXZ)) discard;
 `
 
 const fragmentCommon = `
+uniform sampler2D uRosetteFlow;
 uniform float uTime, uRain, uSnow, uSinceFall;
 uniform vec2 uWorldSpan;
 varying vec2 vFieldUv, vTissueXZ;
 float vWetFilm = 0.0;
 float vVeinGloss = 0.0;
+float vBolusHeight = 0.0;
 vec2 vMicroGrad = vec2(0.0);
+vec3 vBloodSubsurface = vec3(0.0);
 ` + sharedVascularGlsl + `
+struct VascularFlowSample {
+  vec4 ros;
+  float redLumen;
+  float cyanLumen;
+  vec2 redMeta;
+  vec2 cyanMeta;
+};
+
+vec4 sampleFlowQuadrant(vec2 localNorm, float quad) {
+  vec2 qBase = vec2(mod(quad, 2.0), floor(quad * 0.5)) * 0.5;
+  vec2 uv = qBase + clamp(localNorm * 0.5 + 0.5, 0.008, 0.992) * 0.5;
+  return texture2D(uRosetteFlow, uv);
+}
+
+// Jointly samples vessel geometry & per-vessel arterial/venous blood flow metadata across all active sources.
+VascularFlowSample sampleVascularWithFlow(CreepRim rim) {
+  vec2 p = rim.vesselXZ;
+  VascularFlowSample outS;
+  outS.ros = vec4(0.0);
+  outS.redLumen = 0.0;
+  outS.cyanLumen = 0.0;
+  outS.redMeta = vec2(0.0);
+  outS.cyanMeta = vec2(0.0);
+  float knownCov = 0.0;
+  for (int i = 0; i < ${MAX_SOURCES}; i++) {
+    if (i >= uSourceCount) break;
+    vec4 src = uSourcePosScale[i];
+    vec2 d = (p - src.xy) * src.z;
+    float r2 = dot(d, d);
+    if (r2 < 0.98) {
+      vec2 cs = uSourceRot[i];
+      vec2 rotD = vec2(cs.x * d.x - cs.y * d.y, cs.y * d.x + cs.x * d.y);
+      vec4 s = sampleRosetteQuadrant(rotD, src.w);
+      vec4 fl = sampleFlowQuadrant(rotD, src.w);
+      outS.ros = max(outS.ros, s);
+      if (fl.g > outS.redLumen) {
+        outS.redLumen = fl.g;
+        outS.redMeta = vec2(fl.r, fl.a);
+      }
+      if (fl.b > outS.cyanLumen) {
+        outS.cyanLumen = fl.b;
+        outS.cyanMeta = vec2(fl.r, fl.a);
+      }
+      knownCov = max(knownCov, 1.0 - smoothstep(0.64, 0.98, sqrt(r2)));
+    }
+  }
+  float fill = (1.0 - knownCov) * smoothstep(4.0, BED_DEPTH, rim.front);
+  if (fill > 0.0) {
+    vec4 lat = vec4(0.0);
+    float latR = 0.0, latC = 0.0;
+    vec2 latRM = vec2(0.0), latCM = vec2(0.0);
+    vec2 baseId = floor(p / 500.0 - 0.5);
+    for (int jy = 0; jy <= 1; jy++) {
+      for (int jx = 0; jx <= 1; jx++) {
+        vec2 cid = baseId + vec2(float(jx), float(jy));
+        vec2 rnd = hash2C(cid + 17.0);
+        vec2 center = (cid + 0.5) * 500.0 + (rnd - 0.5) * 146.0;
+        vec2 d = (p - center) * (1.0 / 452.0);
+        if (dot(d, d) < 0.98) {
+          float ang = 6.2831853 * hashC(cid + 61.0);
+          float ca = cos(ang), sa = sin(ang);
+          vec2 rotD = vec2(ca * d.x - sa * d.y, sa * d.x + ca * d.y);
+          float quad = floor(hashC(cid + 103.0) * 4.0);
+          lat = max(lat, sampleRosetteQuadrant(rotD, quad));
+          vec4 fl = sampleFlowQuadrant(rotD, quad);
+          if (fl.g > latR) { latR = fl.g; latRM = vec2(fl.r, fl.a); }
+          if (fl.b > latC) { latC = fl.b; latCM = vec2(fl.r, fl.a); }
+        }
+      }
+    }
+    outS.ros = max(outS.ros, lat * fill);
+    if (latR * fill > outS.redLumen) { outS.redLumen = latR * fill; outS.redMeta = latRM; }
+    if (latC * fill > outS.cyanLumen) { outS.cyanLumen = latC * fill; outS.cyanMeta = latCM; }
+  }
+  return outS;
+}
 // Subtle drifting capillary filament web between major branching vessels (bio-field.mjs lines 80-88, 105-106)
 vec2 capillarySubNet(vec2 p) {
   vec2 warp = vec2(fbmC(p * 0.022 + 13.1), fbmC(p * 0.022 + vec2(41.9, 23.7))) - 0.5;
@@ -938,7 +988,8 @@ if (q.r <= -MAX_SCALLOP - TIP_LENGTH) discard;
 CreepRim rim = creepRim(vFieldUv, vTissueXZ, q);
 if (rim.front <= -TIP_LENGTH) discard;
 
-vec4 ros = sampleVascularField(rim);
+VascularFlowSample vFlow = sampleVascularWithFlow(rim);
+vec4 ros = vFlow.ros;
 float body = tissueBody(rim.front);
 float root = rootProfile(rim, ros.r, q.b);
 // A translucent collar carries each root out of the sheet. Cull the clear
@@ -965,30 +1016,76 @@ float alive = 0.64 + 0.36 * vigor;
 
 vec3 meat = mix(vec3(0.113, 0.057, 0.121), vec3(0.269, 0.124, 0.215), clamp(0.36 * heightTex + 0.44 * grain + 0.20 * salt, 0.0, 1.0));
 vec3 cord = mix(vec3(0.188, 0.078, 0.162), vec3(0.372, 0.154, 0.256), 0.56 * strands + 0.22 * pulse);
-vec3 tissueColor = mix(meat, cord, strands * mix(0.88, 0.50, body));
+// Peristaltic arterial crimson (outward) & venous cyan-blue (counter-current) blood flowing INSIDE the existing vessel cords:
+// zero unlit floating overlay — modulates the vessel's own lit PBR cord color, 3D swelling normal, wet tautness, and shadow-respecting subsurface.
+float flowAlive = smoothstep(0.28, 0.94, vigor);
+float vesselMask = mix(clamp(root * 1.10, 0.0, 1.0), smoothstep(0.10, 0.72, ros.r), body);
+float redVessel = clamp(vFlow.redLumen * vesselMask, 0.0, 1.0);
+float cyanVessel = clamp(vFlow.cyanLumen * vesselMask, 0.0, 1.0);
+
+float rPhase = vFlow.redMeta.x * 13.5 - uTime * 1.55 + vFlow.redMeta.y * 6.28318;
+float rWave = smoothstep(0.26, 0.98, 0.5 + 0.5 * sin(rPhase));
+float rBolus = pow(rWave, 2.7) * flowAlive;
+
+float cPhase = vFlow.cyanMeta.x * 12.0 + uTime * 1.28 + vFlow.cyanMeta.y * 6.28318;
+float cWave = smoothstep(0.28, 0.98, 0.5 + 0.5 * sin(cPhase));
+float cBolus = pow(cWave, 2.9) * flowAlive;
+
+float redPulse = redVessel * rBolus;
+float cyanPulse = cyanVessel * cBolus;
+float peakPulse = max(redPulse, cyanPulse);
+
+// Flush the existing vessel's own cord flesh directly (between pulses it stays identical to surrounding purple creep)
+vec3 redCord = mix(cord, vec3(0.56, 0.072, 0.092), clamp(redVessel * (0.08 + 0.84 * rBolus), 0.0, 0.92));
+vec3 flowCord = mix(redCord, vec3(0.082, 0.365, 0.455), clamp(cyanVessel * (0.08 + 0.84 * cBolus), 0.0, 0.92));
+vec3 tissueColor = mix(meat, flowCord, strands * mix(0.88, 0.58, body));
 float vesicles = smoothstep(0.14, 0.78, ros.a) * body;
 tissueColor = mix(tissueColor, vec3(0.292, 0.108, 0.266) + vec3(0.102, 0.034, 0.060) * pulse, 0.46 * vesicles);
 tissueColor *= (0.91 + 0.09 * grain) * alive;
 
-vVeinGloss = clamp(strands * 0.62 + vesicles * 0.88 + (1.0 - body) * film * 0.28, 0.0, 1.0);
+// Physical peristaltic swelling of the existing vessel tube as blood pushes through (drives real moving sun specular!)
+vBolusHeight = (redPulse + cyanPulse) * 0.95;
+vMicroGrad *= 1.0 + peakPulse * 0.28;
+vVeinGloss = clamp(strands * 0.62 + vesicles * 0.88 + (1.0 - body) * film * 0.28 + peakPulse * 0.38, 0.0, 1.0);
 
 if (uRain > 0.0) {
   float stream = pow(0.5 + 0.5 * sin(vTissueXZ.x * 0.16 + vTissueXZ.y * 0.13 - uTime * 4.9 + heightTex * 15.0), 7.0);
   tissueColor *= mix(1.0, 0.86, uRain);
   tissueColor += vec3(0.026, 0.038, 0.048) * stream * strands * uRain;
 }
+float snowMask = 0.0;
 if (uSnow > 0.0) {
   vec3 snow = snowPatchesB(vTissueXZ) * uSnow;
   tissueColor = mix(tissueColor, vec3(0.34, 0.48, 0.61), 0.31 * snow.y);
   tissueColor = mix(tissueColor, vec3(0.77, 0.855, 0.94), snow.x * 0.96);
   vWetFilm = snow.z + 0.38 * snow.y;
+  snowMask = snow.x;
 }
+float bloodHide = coverage * (1.0 - snowMask * 0.88);
+vBloodSubsurface = (
+  vec3(0.22, 0.018, 0.020) * (redPulse * (0.45 + 0.55 * strands)) +
+  vec3(0.014, 0.135, 0.190) * (cyanPulse * (0.45 + 0.55 * strands))
+) * bloodHide;
 diffuseColor.rgb = sRGBTransferEOTF(vec4(tissueColor, 1.0)).rgb;
 diffuseColor.a *= 0.994 * coverage;
 `
 
 const normalFragment = `
 vec3 microN = vec3(vMicroGrad.x, 0.0, vMicroGrad.y);
+// Longitudinal peristaltic bulge normal on the existing vessel as each blood pulse passes
+{
+  vec2 dPosX = dFdx(vTissueXZ);
+  vec2 dPosY = dFdy(vTissueXZ);
+  float dBx = dFdx(vBolusHeight);
+  float dBy = dFdy(vBolusHeight);
+  float detB = dPosX.x * dPosY.y - dPosX.y * dPosY.x;
+  if (abs(detB) > 1e-5) {
+    vec2 bGrad = vec2(dBx * dPosY.y - dBy * dPosX.y, dPosX.x * dBy - dPosY.x * dBx) / detB;
+    float gLen = length(bGrad);
+    bGrad *= min(1.0, 0.85 / max(gLen, 1e-4));
+    microN += vec3(-bGrad.x, 0.0, -bGrad.y) * 0.85;
+  }
+}
 if (uRain > 0.001) {
   vec3 impacts = rainReliefB(vTissueXZ);
   microN += vec3(-impacts.y, 0.0, -impacts.z) * uRain;

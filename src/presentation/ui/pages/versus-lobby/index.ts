@@ -199,9 +199,9 @@ export class VersusLobbyPage implements UIPage {
   }
   private chooseRace(race:RaceId){
     if(!this.ctx||this.ctx.state.busy||!RACES.includes(race))return
-    this.scene?.repeat()
-    this.sound?.play('switch',0,race)
+    this.scene?.resetSelection()
     if(this.ctx.state.playerRace===race)return
+    this.sound?.play('switch',race)
     if(race!=='terran')this.ctx.patchState({playerRace:race,scenario:'sc2'})
     else this.ctx.patchState({playerRace:race})
   }
@@ -303,7 +303,6 @@ export class VersusLobbyPage implements UIPage {
       if(key==='escape'&&this.scene?.expanded){escape();this.scene.setView('normal');return}
       if(key==='h')this.scene?.setView(this.scene.expanded?'normal':'cinema')
       else if(key==='f'&&!full.hidden)void this.fullscreen()
-      else if(key==='r')this.chooseRace(ctx.state.playerRace)
       else if(key==='m')root.querySelector<HTMLButtonElement>('[data-vs="mute"]')?.click()
       else if(key==='g'&&!this.scene?.expanded)this.openVault()
       else if(/^[123]$/.test(key))this.chooseRace(RACES[Number(key)-1])
@@ -323,28 +322,11 @@ export class VersusLobbyPage implements UIPage {
       switch(btn.dataset.vs){
         case 'return': this.closePreview();return
         case 'preview': this.previewMatch();return
-        case 'replay': this.chooseRace(state.playerRace);return
         case 'cinema': this.scene?.setView('cinema');return
         case 'classic': this.scene?.setView('classic');return
         case 'fullscreen': void this.fullscreen();return
       }
       switch(btn.dataset.lobbyCmd){
-        case 'cycle-roster': {
-          if(state.playerRace!=='terran')return
-          const scenario=state.scenario==='sc2'&&state.rosterMode==='sc2'?'training':'sc2'
-          const rosterMode=state.scenario==='sc2'&&state.rosterMode==='custom'?'sc2':'custom'
-          services.setSkinMode(rosterMode)
-          ctx.patchState({scenario,rosterMode,skinMode:rosterMode})
-          services.playSound('click')
-          return
-        }
-        case 'cycle-lang': {
-          const voiceLang=state.voiceLang==='zh'?'en':'zh'
-          services.setVoiceLang(voiceLang)
-          ctx.patchState({voiceLang})
-          services.playSound('click')
-          return
-        }
         case 'cycle-ai': {
           const next=aiCycleOrder[(aiCycleOrder.indexOf(state.aiRace)+1)%aiCycleOrder.length]
           services.playSound('click')
@@ -392,8 +374,8 @@ export class VersusLobbyPage implements UIPage {
       await services.launchMatch({
         map:state.selectedMap,scenario,playerRace:state.playerRace,aiRace,
         aiProfile:scenario==='sc2'?this.lineup.opponent.profile:'full',
-        rosterMode:state.playerRace!=='terran'?'sc2':state.rosterMode,
-        skinMode:state.playerRace!=='terran'?'sc2':state.skinMode,
+        rosterMode:state.rosterMode,
+        skinMode:state.skinMode,
         voiceLang:state.voiceLang,hotkeyPreset:state.hotkeyPreset,
         mapName:state.selectedMap==='local'&&state.localMap
           ?(state.localMap.catalogId?'':'本地 · ')+state.localMap.name:undefined,

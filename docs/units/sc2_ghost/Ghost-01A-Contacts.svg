@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1600 930" width="1600" height="930" lang="zh">
+<title>幽灵 01A · 卧姿换向与支点交接</title>
+<desc>双脚架在小角度跟瞄时不移，换向超过肩部活动范围时先卸重，肘髋换撑后架脚重新落地。下方是动作分镜建议，非实装时长。</desc>
+<defs>
+<style>
+text{font-family:'Hiragino Sans GB','PingFang SC','Noto Sans CJK SC',sans-serif;fill:#253346}
+.title{font-weight:700;font-size:44px}.h{font-weight:700;font-size:30px}.p{font-size:23px}.f{font-size:20px}.n{font-family:'Avenir Next',sans-serif;font-weight:700;font-size:22px;fill:#315b9d}.muted{fill:#596473}.white{fill:#fffdf5}.blue{fill:#2e5796}.rust{fill:#a34c21}
+</style>
+<pattern id="grid" width="27" height="27" patternUnits="userSpaceOnUse"><path d="M0 27V0H27" stroke="#dad9d4" stroke-width="1" fill="none"/></pattern>
+<marker id="arrow" markerWidth="9" markerHeight="9" refX="6" refY="3" orient="auto"><path d="M0 0 7 3 0 6 2 3Z" fill="#c45723"/></marker>
+<g id="feet" fill="#e1e9eb" stroke="#172e44" stroke-width="4" stroke-linejoin="round">
+<path d="M-116-15L-215-38 -327-65M-116 15L-215 38 -327 65" stroke-width="25" stroke="#8493a6" fill="none" stroke-linecap="round"/>
+<path d="M-116-15L-215-38 -327-65M-116 15L-215 38 -327 65" stroke-width="3" fill="none"/>
+<circle cx="-215" cy="-38" r="7"/><circle cx="-215" cy="38" r="7"/>
+<path d="M-317-51L-333-52 -343-82 -330-86Z M-317 51L-333 52 -343 82 -330 86Z" fill="#354557"/>
+</g>
+<g id="chest">
+<path d="M-124-22L-54-31 -5-55 10-45 10 46 -5 55 -54 31 -124 22Z" fill="#8493a6" stroke="#223752" stroke-width="3"/>
+<path d="M-4 -55L-82 -24 -67 1 -77 12 -50 30 0 22Z" fill="#425872"/>
+<path d="M-15-53L-15 51" stroke="#fcf9f0" stroke-width="4"/>
+<rect x="-24" y="-65" width="34" height="35" rx="10" fill="#315d9f" stroke="#213b58" stroke-width="3"/>
+<g transform="translate(-7 -47) scale(.54)" fill="#fff3da">
+<polygon points="-13,9 -2,-10 2,-10 -9,9"/>
+    <polygon points="-7,9 3,-8 13,9 1,9 -1,5 6,5 3,-0.2 -2.5,9"/>
+    <polygon points="-26,-5 -12,-5 -14.4,-1 -23,-1"/>
+    <polygon points="-22,1 -15.5,1 -18,5 -19.2,5"/>
+    <polygon points="6.9,-5 25.5,-5 22.7,-1 9.1,-1"/>
+    <polygon points="10.4,1 21.3,1 18.1,5 12.7,5"/>
+</g>
+<path d="M14-23 L40-23 55 -9 55 10 40 22 14 22 6 14 6-14Z" fill="#efebe0" stroke="#24364e" stroke-width="3"/>
+<path d="M45-14L50-8V8L45 14" fill="none" stroke="#c5772e" stroke-width="4"/>
+</g>
+<g id="arms" stroke-linejoin="round" stroke-linecap="round">
+<path d="M-5 -52L58 -73 117 26M-5 51L11 87 71 26" fill="none" stroke="#344a64" stroke-width="17"/>
+<circle cx="58" cy="-73" r="8" fill="#f0dcae" stroke="#213952" stroke-width="3"/>
+<circle cx="11" cy="87" r="8" fill="#f0dcae" stroke="#213952" stroke-width="3"/>
+</g>
+<g id="pins"><path d="M168-22V74" stroke="#38766c" stroke-width="5"/>
+<g fill="#fbfcf7" stroke="#157566" stroke-width="5"><rect x="157" y="-32" width="22" height="20" rx="4"/><rect x="157" y="64" width="22" height="20" rx="4"/></g>
+<circle cx="168" cy="26" r="8" fill="#187766" stroke="#faf7f1" stroke-width="2"/></g>
+<g id="axis"><path d="M4 26H305" fill="none" stroke="#234e87" stroke-linecap="round" stroke-width="7"/><path d="M320 26L301 16V36Z" fill="#234e87"/></g>
+<g id="pin"><circle cx="-116" cy="0" r="10" fill="#fffdf7" stroke="#273b52" stroke-width="3"/><circle cx="-116" cy="0" r="4" fill="#273b52"/></g>
+<g id="ghost" fill="none" stroke="#91969b" stroke-width="3" stroke-dasharray="7 6">
+<path d="M-116 0 L0 0M0 -56 V56M0 26H321M168-31V82"/>
+<rect x="157" y="-32" width="22" height="20" rx="3"/><rect x="157" y="64" width="22" height="20" rx="3"/></g>
+</defs>
+<path fill="#f5f3ed" d="M0 0H1600V930H0Z"/>
+<path fill="#24354b" d="M0 0H1600V115H0Z"/>
+<text x="50" y="71" class="title white">幽灵 01A　卧姿换向</text>
+<text x="1550" y="69" text-anchor="end" class="p white">动画支点设计　 /　俯视示意</text>
+<text x="52" y="178" class="h">小幅跟瞄　架脚留在原地</text>
+<text x="834" y="178" class="h">大幅换向　支撑点依次换位</text>
+<path d="M48 205H774V537H48Z M828 205H1553V537H828Z" fill="url(#grid)"/>
+<path d="M801 149V590" stroke="#c6c5c0" stroke-width="2"/>
+<g transform="translate(415 356)">
+<use xlink:href="#feet"/><use xlink:href="#ghost"/>
+<g transform="translate(-5 18) rotate(-4)"><use xlink:href="#arms"/></g>
+<g transform="rotate(10 -116 0)"><use xlink:href="#chest"/></g>
+<g transform="rotate(-8 168 26)"><use xlink:href="#axis"/></g>
+<use xlink:href="#pins"/><use xlink:href="#pin"/>
+<path d="M291 43Q294 30 292 13" fill="none" stroke="#c45723" stroke-width="2.4" marker-end="url(#arrow)"/>
+<path d="M167 91V123H108" fill="none" stroke="#157566" stroke-width="2"/>
+<text x="97" y="130" text-anchor="end" class="f">架脚锁定</text>
+<path d="M-32-51L-71-104H-172" fill="none" stroke="#536d80" stroke-width="2"/>
+<text x="-183" y="-97" class="f" text-anchor="end">肩线微调</text>
+</g>
+<g transform="translate(1196 398)">
+<use xlink:href="#feet"/><use xlink:href="#ghost"/>
+<g transform="rotate(-27 -116 0)"><use xlink:href="#arms"/><use xlink:href="#chest"/><use xlink:href="#axis"/><use xlink:href="#pins"/></g>
+<use xlink:href="#pin"/>
+<path d="M194 24Q216-38 178-93" fill="none" stroke="#c45723" stroke-width="4" marker-end="url(#arrow)"/>
+<path d="M-111-16L-155-115H-211" fill="none" stroke="#536d80" stroke-width="2"/>
+<text x="-221" y="-108" text-anchor="end" class="f">髋部留位</text>
+<path d="M167 89L207 104H232" stroke="#91969b" stroke-width="2" fill="none"/>
+<text x="239" y="111" class="f muted">旧落点</text>
+<path d="M202-89H226" stroke="#157566" stroke-width="2"/>
+<text x="235" y="-81" class="f">新落点</text>
+</g>
+<text x="51" y="578" class="p">头先转，肩与肘微调。双脚架底端不滑动。</text>
+<text x="832" y="578" class="p">先卸重，再转胸换肘。架脚重新落稳，才恢复瞄准。</text>
+<path d="M50 614H1550" stroke="#c0c3c2" stroke-width="2"/>
+<text x="50" y="665" class="h">支撑交接</text>
+<text x="1550" y="664" text-anchor="end" class="f muted">每行按自己的动作进度读　·　非对局计时</text>
+<g class="p">
+<text x="50" y="738" class="blue">卧倒</text>
+<text x="50" y="823" class="rust">起身</text>
+</g>
+<path d="M165 706H1530" stroke="#345d96" stroke-width="4"/><path d="M165 791H1530" stroke="#ae5629" stroke-width="4"/>
+<circle cx="187" cy="706" r="8" fill="#345d96"/><text class="f" x="187" y="744" text-anchor="middle">制动</text>
+<circle cx="439" cy="706" r="8" fill="#345d96"/><text class="f" x="439" y="744" text-anchor="middle">落膝</text>
+<circle cx="691" cy="706" r="8" fill="#345d96"/><text class="f" x="691" y="744" text-anchor="middle">手掌承重</text>
+<circle cx="943" cy="706" r="8" fill="#345d96"/><text class="f" x="943" y="744" text-anchor="middle">架脚触地</text>
+<circle cx="1195" cy="706" r="8" fill="#345d96"/><text class="f" x="1195" y="744" text-anchor="middle">双肘承重</text>
+<circle cx="1447" cy="706" r="8" fill="#345d96"/><text class="f" x="1447" y="744" text-anchor="middle">贴肩稳定</text>
+<circle cx="187" cy="791" r="8" fill="#ae5629"/><text class="f" x="187" y="829" text-anchor="middle">离开目镜</text>
+<circle cx="439" cy="791" r="8" fill="#ae5629"/><text class="f" x="439" y="829" text-anchor="middle">撑地抬胸</text>
+<circle cx="691" cy="791" r="8" fill="#ae5629"/><text class="f" x="691" y="829" text-anchor="middle">收腿抬架</text>
+<circle cx="943" cy="791" r="8" fill="#ae5629"/><text class="f" x="943" y="829" text-anchor="middle">前脚承重</text>
+<circle cx="1195" cy="791" r="8" fill="#ae5629"/><text class="f" x="1195" y="829" text-anchor="middle">左手回握</text>
+<circle cx="1447" cy="791" r="8" fill="#ae5629"/><text class="f" x="1447" y="829" text-anchor="middle">迈步离开</text>
+<text x="50" y="895" class="f muted">深蓝箭头表示朝向，绿色方块表示架脚，灰色虚线表示原位。图中角度只用于比较姿势，警戒范围和时长待定。</text>
+</svg>

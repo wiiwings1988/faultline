@@ -142,9 +142,9 @@
   </tr>
 </table>
 
-### 5. 劫掠者 · 镜面装甲 `01J 双肩水银球试装`
+### 5. 啄木鸟 · 原生二代步兵 `04A 双箱反甲导弹`
 
-> **当前版本**　[01J 对照图的中间款](docs/units/sc2_marauder/Marauder-01J-Field.png)保留双臂、双炮与合金胸甲，水银球悬在两侧球座上。自定义人族编制研究「镜面装甲」后生效。[制作卡](docs/units/sc2_marauder/README.md)记录了材质、动作与待验项。下图为此前的 01G 胸甲探索，保留作设计演变对照。
+> **当前版本**　[啄木鸟 04A](docs/units/sc2_marauder/README.md)担任后排机动反甲。[出厂装备](docs/units/sc2_marauder/Marauder-04A-Fit.png)含悬浮镜盖、实体导弹与镜面侵蚀。侵蚀达到 40% 时使目标护甲降低 1 点，不叠加。04A 无震撼弹、无吞弹防御。下图的 01G 胸甲和 [01J 肩球](docs/units/sc2_marauder/Marauder-01J-Field.png)保留为早期设计探索。
 >
 > *维修档案摘录：“第四号约束爪断裂，镜面未发生位移。更换约束爪后，故障指示灯熄灭。设备恢复正常，准予归队。”*
 
@@ -284,7 +284,7 @@ npm run build
 
 #### 新增兵种与设定集资料
 
-人族设计先读[第四文明与高维接触](docs/Faultline-Civ04-03.md)、[人族篇 04 · 谁还有资格出港](docs/Faultline-Human-04.md)和[人族兵种大盘 05](docs/Human-Roster-05.md)。[一页总览](docs/Human-Roster-05J.png)分列一代、原生二代、科技改装和志愿接入。劫掠者以镜面装甲强化前排承伤。其余兵种取舍见评议稿，具体生产与技能以当前工程为准。
+人族设计先读[第四文明与高维接触](docs/Faultline-Civ04-03.md)、[人族篇 04 · 谁还有资格出港](docs/Faultline-Human-04.md)和[人族兵种大盘 05](docs/Human-Roster-05.md)。[现行表](docs/Human-Roster-05.md#一张表看完)分列一代、原生二代、科技改装和志愿接入。啄木鸟 04A 是兵营首个原生二代步兵。其余兵种取舍见评议稿，具体生产与技能以当前工程为准。
 
 [死神 01X 多形态制作卡样板](docs/units/sc2_reaper/README.md#field-card)展示了如何把[四层动画](docs/Soldier-Production.md#animation-principles)和[五项制作要求](docs/Soldier-Production.md#dynamic-workflow)落到同一张卡。新兵种从[单位制作流程](docs/Soldier-Production.md)和[设定集模板](docs/units/template/Template.md)起步，语音契约与双语声组覆盖报告见[语音接入说明](src/presentation/voice/README.md)。
 

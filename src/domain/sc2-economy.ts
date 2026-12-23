@@ -4,6 +4,7 @@ import { orderHeal, stepMedic } from './medic.ts'
 import { distance } from './path.ts'
 import { groupPushYaw } from '../units/firebat.ts'
 import { ANVIL } from '../units/anvil.ts'
+import { MISSILE_PODS } from '../units/missile-pods.ts'
 import {
   D, GM_TECH_ABILITIES, GM_UPGRADE_CHAINS, HZ, MEDIC, findOpenGeyser, footprintTouchesSc2Creep, hasRelief, isGasExtractorKind, isInSc2PowerMatrix, isOnSc2Creep,
   gmAllowsUpgrade, mapLayout, mapSize, siteAllowed, stormRegion,
@@ -604,7 +605,9 @@ export class Sc2Engine {
         return this.fail(team, '建筑失去水晶塔灵能矩阵供能')
       }
       if (!freeTech && isSc2Kind(kind) && SC2_TERRAN_STATS[kind].needsTechLab) {
-        const name = kind === 'sc2_marauder' && this.world.rosterMode === 'custom' && this.world.marauderKit === 'anvil' ? ANVIL.name : D[kind].name
+        const name = kind === 'sc2_marauder' && this.world.rosterMode === 'custom'
+          ? (this.world.marauderKit === 'anvil' ? ANVIL.name : MISSILE_PODS.name)
+          : D[kind].name
         return this.fail(team, name + ' 需要加挂科技实验室')
       }
       return this.fail(team, '生产队列已满或建筑未就绪')
@@ -626,6 +629,9 @@ export class Sc2Engine {
   startResearch(buildings: readonly Actor[], upgradeId: string, team: number): boolean {
     const up = SC2_UPGRADES[upgradeId]
     if (!up) return false
+    if (!gmAllowsUpgrade(upgradeId, this.world.rosterMode, this.world.marauderKit)) {
+      return this.fail(team, '当前编制无法研究「' + up.name + '」')
+    }
     const freeTech = team === 0 && this.world.cheats.freeTech
     const completed = this.world.upgrades[team]
     if (completed.has(upgradeId)) return this.fail(team, '该升级已完成')
@@ -2109,6 +2115,8 @@ export class Sc2Engine {
 
   private completeUpgrade(team: number, upgradeId: string, forceCustom = false): void {
     if (team !== 0 && team !== 1) return
+    // Old queued research must follow the same loadout restrictions as new orders.
+    if (!gmAllowsUpgrade(upgradeId, this.world.rosterMode, this.world.marauderKit)) return
     if (upgradeId === 'reaper_flight' && !forceCustom && this.world.rosterMode !== 'custom') return
     this.world.upgrades[team].add(upgradeId)
     for (const b of this.world.actors) {

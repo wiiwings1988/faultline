@@ -3,21 +3,21 @@
 export type PodPose = 'folded' | 'ready' | 'aim'
 
 const cache = new Map<string, string>()
-export function podPortrait(team = 0, mirror = false, pose: PodPose = 'aim'): string {
+export function podPortrait(team = 0, pose: PodPose = 'aim'): string {
   const enemy = team === 1
-  const key = [enemy, mirror, pose].join('/')
+  const key = [enemy, pose].join('/')
   const cached = cache.get(key)
   if (cached) return cached
 
   const paint = enemy ? ['#ff9065', '#c53e29', '#571c1d'] : ['#779adb', '#224eae', '#142952']
-  const metal = mirror
-    ? '<stop stop-color="#647b99"/><stop offset=".33" stop-color="#f0fbff"/><stop offset=".49" stop-color="#a5c9e1"/><stop offset=".51" stop-color="#101927"/><stop offset="1" stop-color="#6c7988"/>'
-    : '<stop stop-color="#fff5df"/><stop offset=".4" stop-color="#c7b8a4"/><stop offset="1" stop-color="#675950"/>'
+  // Only the floating lid uses mercury. The suit keeps its enamel.
+  const mercury = '<stop stop-color="#647b99"/><stop offset=".33" stop-color="#f0fbff"/><stop offset=".49" stop-color="#a5c9e1"/><stop offset=".51" stop-color="#101927"/><stop offset="1" stop-color="#6c7988"/>'
+  const metal = '<stop stop-color="#fff5df"/><stop offset=".4" stop-color="#c7b8a4"/><stop offset="1" stop-color="#675950"/>'
   const rack = pose === 'folded' ? `
     <path fill="#474749" d="M6 10l7-6h21l6 6v73H7z"/>
     <path fill="url(#paint)" d="M7 16h24v55L6 81z"/>
-    <path fill="url(#paint)" d="M6 14l5-8h23l6 7-6 6H11z"/>
-    <path stroke="#f5d9a3" stroke-width="1" d="M9 12l4-4h19"/>
+    <path fill="url(#lid)" d="M6 9l5-7h23l6 6-6 6H11z"/>
+    <path stroke="#dc9e52" stroke-width="2" d="M7 15v-4m32 4v-4"/>
     <path fill="#171a21" d="M32 21h7v43h-7z"/>
     <use href="#badge" transform="translate(9 30) scale(.87)"/>
     <path stroke="#f8a23b" stroke-width="3" d="M6 57l6 4m-6 2 6 4"/>` : `
@@ -26,18 +26,17 @@ export function podPortrait(team = 0, mirror = false, pose: PodPose = 'aim'): st
     <path fill="url(#paint)" d="M2 10l18-6 25 9-4 31-18 5L3 37z"/>
     <path stroke="#ffcb6c" d="M4 36l11 5"/>
     <use href="#badge" transform="translate(3 17) skewY(12) scale(.66)"/>
-    <path fill="url(#steel)" d="M16 12h27l4 4v25l-5 5H19l-4-5V17z"/>
-    <path fill="#131419" d="M19 17h24v24H19z"/>
+    <path fill="url(#lid)" d="M16 12h27l4 4v25l-5 5H19l-4-5V17z"/>
     <use href="#warhead" x="25" y="23"/><use href="#warhead" x="37" y="23"/>
     <use href="#warhead" x="25" y="35"/><use href="#warhead" x="37" y="35"/>
-    <path fill="url(#paint)" d="M13 14l5-11h25l5 11z"/>
-    <path stroke="#dee7ff" stroke-width="1" d="M17 11h28"/>`
+    <path fill="none" stroke="#eab66d" d="M15 18v-6h6m20 0h6v6M15 40v6h6m20 0h6v-6"/>`
   const raised = pose === 'aim'
   const scopeY = raised ? 82 : 106
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
     <defs>
       <radialGradient id="well"><stop stop-color="#576b79"/><stop offset="1" stop-color="#0a111b"/></radialGradient>
       <linearGradient id="steel" x2=".18" y2="1">${metal}</linearGradient>
+      <linearGradient id="lid" x2=".36" y2="1">${mercury}</linearGradient>
       <linearGradient id="paint" x2=".32" y2="1">
         <stop stop-color="${paint[0]}"/><stop offset=".5" stop-color="${paint[1]}"/><stop offset="1" stop-color="${paint[2]}"/>
       </linearGradient>

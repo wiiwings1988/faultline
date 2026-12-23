@@ -22,7 +22,8 @@ uniform vec2 px;
 uniform float cameraNear, cameraFar;
 uniform mat4 inverseProjection, cameraWorld, viewProjection;
 uniform vec3 cameraPos;
-uniform vec3 bayLens; // optical centre (UV), right limit of the Firebat view
+uniform vec3 bayLens; // optical centre (UV), right limit of the room
+uniform bool steelDeck;
 varying vec2 screenUv;
 
 float filmLum(vec3 c) { return dot(c, vec3(.238, .654, .108)); }
@@ -105,9 +106,9 @@ void main() {
   float centerZ = linearDepth(h);
   float occ = 0.0;
   bool bay = bayLens.z > 0.;
-  // The camera dollies during entry and launch. Keep the circle of confusion
-  // behind the unit, and skip the covered part of the frame in normal view.
+  // Keep the focus on the unit as the camera dollies for the launch preview.
   float distant = bay ? smoothstep(6.,33.,centerZ-cameraPos.z) : 0.;
+  float surround = bay ? 1. : 0.;
   if (distant > .001 && screenUv.x < bayLens.z) {
     vec3 sum = raw;
     float weight = 1.;
@@ -127,7 +128,15 @@ void main() {
 
   if (h < 0.99985) {
     vec3 world = filmWorld(screenUv, h);
-    if (abs(world.y) < 0.24 || (bay && abs(world.y-.88)<.08)) {
+    if (bay) {
+      // Hold the lights on the actor. Fall off separately across the floor,
+      // side fixtures and the deeper layers of the room.
+      float rear=smoothstep(3.8,17.,-world.z);
+      float wings=smoothstep(10.5,17.,abs(world.x));
+      float floorDim=.57*(1.-smoothstep(.85,1.65,world.y));
+      surround=max(floorDim,max(rear,.73*wings));
+    }
+    if (steelDeck && (abs(world.y) < 0.24 || (bay && abs(world.y-.88)<.08))) {
       c = filmSteelReflect(c, world);
     }
   }
@@ -157,7 +166,7 @@ void main() {
   vec2 offset = screenUv - (bay ? bayLens.xy : vec2(.5));
   c *= 1. - (bay ? .91 : .46) * dot(offset,offset);
   if(bay) {
-    c*=1.-.27*distant;
+    c*=1.-.39*surround-.13*distant;
     c=mix(c,c*vec3(.93,.984,1.055),1.-smoothstep(.09,.56,filmLum(c)));
     c=mix(c,c*vec3(1.03,1.006,.977),smoothstep(.49,.9,filmLum(c)));
   }
@@ -183,6 +192,7 @@ class LobbyHangarComposite {
       viewProjection: {value: new T.Matrix4()},
       cameraPos: {value: new T.Vector3()},
       bayLens: {value: new T.Vector3()},
+      steelDeck: {value: true},
     }
     this.material = new T.ShaderMaterial({
       uniforms: this.uniforms,
@@ -199,7 +209,7 @@ class LobbyHangarComposite {
     this.camera = new T.Camera()
   }
 
-  render(renderer, scene, camera, bayEdge = 0) {
+  render(renderer, scene, camera, bayEdge = 0, steelDeck = true) {
     renderer.getDrawingBufferSize(this.size)
     const width = Math.max(1, Math.round(this.size.x))
     const height = Math.max(1, Math.round(this.size.y))
@@ -231,6 +241,7 @@ class LobbyHangarComposite {
     const cx = view?.enabled ? .5 - view.offsetX / view.fullWidth : .5
     const cy = view?.enabled ? .5 + view.offsetY / view.fullHeight : .5
     this.uniforms.bayLens.value.set(cx, cy, bayEdge)
+    this.uniforms.steelDeck.value = steelDeck
 
     const prevTarget = renderer.getRenderTarget()
     const prevToneMapping = renderer.toneMapping

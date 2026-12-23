@@ -1,6 +1,6 @@
 # 玩法与模式设计
 
-2026-12-21 · 项目玩法设计总入口
+2026-12-22 · 项目玩法设计总入口
 
 ## 产品结构
 
@@ -9,7 +9,7 @@
 | 模式 | 定位 | 当前阶段 | 文档 |
 | --- | --- | --- | --- |
 | 经典即时战略（制作人讨论中简称「星际原版」） | 承接现有三族 RTS 对战、采集生产、科技发展、侦察与战术博弈方向。具体游戏内容沿用项目已有的原创设计与资产替换计划。 | 现有对战工程，后续设计继续维护 | [项目早期设计记录](../Faultline-Design-v0.3.md) · [人族大盘](../Human-Roster-05.md) · [工程架构](../Training-Architecture.md) |
-| **Frontier Defense（边境防线）** | 生产经营、实体工事防守及有限规模的小队 RPG，优先单人及合作 PvE；计划包含剧情模式与无尽模式。 | 已确认方向及名称，详细机制待讨论 | [模式主文档](frontier-defense/README.md) · [生产经营管线](frontier-defense/Production-Economy.md) · [Stronghold 完整产业拆解](frontier-defense/Stronghold-Production-System.md) · [可视化对比](frontier-defense/Economy-Visual-Comparison.md) · [纪元人口与民生对标](frontier-defense/Anno-Population-Benchmark.md) · [经营对标](frontier-defense/Stronghold-Economy-Benchmark.md) · [首个完整体验草案](frontier-defense/First-Experience.md) · [资产盘点](frontier-defense/Asset-Inventory.md) |
+| **Frontier Defense（边境防线）** | 生产经营、实体工事防守及有限规模的小队 RPG，优先单人及合作 PvE；计划包含剧情模式与无尽模式。 | 核心设计 v0.5 讨论稿已成形，已有 A0 经营原型，完整模式待施工 | [模式主文档](frontier-defense/README.md) · [生产经营管线](frontier-defense/Production-Economy.md) · [Stronghold 完整产业拆解](frontier-defense/Stronghold-Production-System.md) · [可视化对比](frontier-defense/Economy-Visual-Comparison.md) · [纪元人口与民生对标](frontier-defense/Anno-Population-Benchmark.md) · [经营对标](frontier-defense/Stronghold-Economy-Benchmark.md) · [首个完整可玩体验 v0.5](frontier-defense/Integrated-First-Playable.md) · [并行施工方案](frontier-defense/Parallel-Construction.md) · [资产盘点](frontier-defense/Asset-Inventory.md) |
 
 两种模式未来可共享适用的原创单位、地貌、战斗表现与底层工程能力，具体共享的经济、生产、AI、成长及对局规则由各自玩法需求和后续工程设计决定。设计稿中的候选机制不代表已经接入现有试玩。
 
@@ -31,4 +31,4 @@
 - `docs/gameplay/` 是当前玩法设计入口。已确认的模式定位在此登记，新模式的实质设计在对应目录中逐步深化。
 - `docs/gameplay/frontier-defense/README.md` 汇总目前已确认、待讨论及待验证的模式设计，并链接具体专题。
 - 早期模式提案 v0.1/v0.2 保留在本地研究归档；生产经营专题的 [v0.1](frontier-defense/Production-Economy-v0.1.md)、[v0.2](frontier-defense/Production-Economy-v0.2.md) 和 [v0.3](frontier-defense/Production-Economy-v0.3.md) 保留为对标基线，当前讨论稿为 [v0.4](frontier-defense/Production-Economy.md)。项目既有设计、世界观、兵种制作卡与工程规范由现有文档维护。
-- 后续随设计阶段新增独立专题文档。专题尚未开始时在模式主文档中保留状态，避免形成空白文件或多份冲突设计。
+- [v0.5 模式主文档](frontier-defense/README.md)统一索引经营、城防、小队探索、剧情与无尽专题；[首个完整体验](frontier-defense/Integrated-First-Playable.md)负责各系统的整局规格，[并行施工设计](frontier-defense/Parallel-Construction.md)负责后续工作包与共享规则。

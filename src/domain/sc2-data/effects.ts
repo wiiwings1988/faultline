@@ -3,6 +3,7 @@
 import type { Actor } from '../actor.ts'
 import { ANVIL } from '../../units/anvil.ts'
 import { medicArmor } from '../medic.ts'
+import { addMirrorHit, mirrorPenalty } from '../mirror-erosion.ts'
 import { absorbedByMirror, directWeaponImpact } from '../mirror-armor.ts'
 import { distance } from '../path.ts'
 import { D, HZ, type DamageKind, type DeathType, type Pos } from '../shared.ts'
@@ -66,7 +67,7 @@ export function actorAttributes(target: Actor): readonly string[] {
   return D[target.kind].building ? ['Armored', 'Mechanical', 'Structure'] : ['Armored', 'Mechanical']
 }
 
-export function effectiveTargetArmor(
+function lifeArmor(
   target: Actor,
   world: WorldRef,
   teamCatalogs: readonly [Sc2TeamCatalog, Sc2TeamCatalog],
@@ -92,6 +93,19 @@ export function effectiveTargetArmor(
   }
   if (target.armorDebuffTicks > 0) arm -= 3
   return arm
+}
+
+// All life-armour consumers share a single modifier. Shield armour and
+// effects which bypass armour retain their own existing paths.
+export function effectiveTargetArmor(
+  target: Actor,
+  world: WorldRef,
+  teamCatalogs: readonly [Sc2TeamCatalog, Sc2TeamCatalog],
+  phase: 'damage' | 'snapshot' = 'snapshot',
+): number {
+  const base = lifeArmor(target,world,teamCatalogs)
+  if (phase === 'damage' && target.shields > 0) return base
+  return base - mirrorPenalty(target,world.tick,phase)
 }
 
 export function matchesTargetFilters(
@@ -279,6 +293,9 @@ export class Sc2EffectExecutor {
   ): boolean {
     const eff: Sc2EffectData | undefined = SC2_GAMEDATA.effects[effectId]
     if (!eff) return false
+    // Ignore stale research on the old Slow child without changing either
+    // the original roster's grenade set or its damage and validator order.
+    if (eff.id === 'PunisherGrenadesSlow' && this.world.rosterMode === 'custom') return false
     for (const vid of eff.validators) {
       if (!this.checkValidator(vid, caster, target)) return false
     }
@@ -647,7 +664,7 @@ export class Sc2EffectExecutor {
       }
       const victimArmor = victim.shields > 0 && victim.sc2Data && (victim.team === 0 || victim.team === 1)
         ? this.teamCatalogs[victim.team].unitShieldArmor(victim.sc2Data.unitId)
-        : effectiveTargetArmor(victim, this.world, this.teamCatalogs)
+        : effectiveTargetArmor(victim, this.world, this.teamCatalogs, 'damage')
       let finalDmg = Math.max(0.5, raw * fraction - victimArmor * armorScale)
 
       // Sentry Guardian Shield (-2 ranged damage within 4.5 grids)
@@ -685,9 +702,17 @@ export class Sc2EffectExecutor {
       // claim the impact or the lethal cue.
       const vitals = primary.hp + primary.shields
       const landed = podAdjacency && primary.damage > before && before < vitals
-      if (landed && primary.damage >= vitals) primary.fatalPodAdjacencyTick = this.world.tick
-      this.world.emit('hit', primary, undefined, cause, undefined, undefined, rootWeaponEffect ?? eff.id,
-        landed ? {podAdjacency:true} : undefined)
+      // The same round leaves the same surface effect on a forced friendly
+      // hit. Neutral targets, acquisition and kill attribution are unchanged.
+      const erosionHit = landed && primary.team !== 2
+      if (erosionHit) {
+        if (primary.damage >= vitals) primary.fatalPodAdjacencyTick = this.world.tick
+        else addMirrorHit(primary,this.world.tick)
+      }
+      // A fully blocked round preserves the original event and audio.
+      const style = podAdjacency && !landed ? 'adjacency-blocked' : undefined
+      this.world.emit('hit', primary, undefined, cause, style, undefined, rootWeaponEffect ?? eff.id,
+        erosionHit ? {podAdjacency:true} : undefined)
     }
 
     if (eff.callForHelp && attacker.team !== primary.team && primary.team !== 2 && attacker.hp > 0) {

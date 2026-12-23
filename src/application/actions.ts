@@ -75,7 +75,7 @@ function sc2TrainControl(key: string, kind: Kind, roster: RosterMode, preset?: H
     label: pods ? MISSILE_PODS.name : spec.name,
     id: 'train:' + kind,
     tip: [
-      pods ? `${MISSILE_PODS.weapon} · 对地 ${MISSILE_PODS.range} 格。停步展开双舱，左右各发一枚，每枚对重甲额外造成 ${MISSILE_PODS.armoredBonus} 点伤害。` : '',
+      pods ? `${MISSILE_PODS.weapon} · 对地 ${MISSILE_PODS.range} 格。停步展开双舱，左右各发一枚，每枚对重甲额外造成 ${MISSILE_PODS.armoredBonus} 点伤害。${MISSILE_PODS.erosionTip}` : '',
       techHint,
       spec.cost + ' 晶矿',
       gas ? gas + ' 瓦斯' : '',

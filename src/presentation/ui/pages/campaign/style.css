@@ -4,7 +4,6 @@
 #game-shell .campaign-screen button{font-family:inherit;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
 #game-shell .campaign-screen .brand{height:46px;display:flex;align-items:center;padding:0 12px 0 4px;margin-right:4px;border-right:2px solid #090b0a;box-shadow:1px 0 0 #4a4b42}
 #game-shell .campaign-screen .shell-header{z-index:10}
-#game-shell .campaign-screen .shell-header button.shell-tab{gap:0;min-width:112px;padding:0 18px;height:39px}
 #game-shell .campaign-screen .shell-tab b{white-space:nowrap}
 #game-shell .campaign-screen .shell-tools svg{width:20px;height:20px}
 #game-shell .campaign-screen .shell-tools .wallpaper-key{white-space:nowrap;height:36px;min-height:36px;gap:6px}
@@ -93,9 +92,8 @@
 }
 @media(max-width:640px){
   #game-shell .campaign-screen .brand{display:none}
-  #game-shell .campaign-screen #campaign-markers button.shell-tab{min-width:0;padding:0 10px}
   #game-shell .campaign-screen .shell-header .shell-nav,#game-shell .campaign-screen .shell-header .shell-tools{gap:3px}
-  #game-shell .campaign-screen #campaign-markers .suffix{display:none}
+  #game-shell .campaign-screen .shell-header button.shell-tab{min-width:64px;padding:0 10px}
   #game-shell .campaign-screen .shell-header button.shell-tab b{font-size:14px}
   #game-shell .campaign-screen .shell-header .shell-tools button{min-width:34px;width:34px}
   #game-shell .campaign-screen{--inlay:3px}
@@ -135,26 +133,15 @@
 }
 @media(prefers-reduced-motion:reduce){.campaign-screen *,.campaign-screen *::before,.campaign-screen *::after{animation:none!important;transition:none!important}.campaign-screen .wall #campaign-wall-hint{display:none}}
 
-#game-shell .campaign-screen .campaign-home,#game-shell .campaign-screen .campaign-versus{
-  min-width:74px;height:39px;font-size:14px;letter-spacing:2px
-}
 #game-shell .campaign-screen #campaign-settings{font-size:18px}
 #game-shell .campaign-screen .brand{padding-right:10px}
-#game-shell .campaign-screen .shell-header button.shell-tab{min-width:96px;padding-inline:14px}
 #game-shell .campaign-screen .load-warning{
   position:absolute;top:5%;left:50%;transform:translateX(-50%);z-index:5;
   background:#131815ec;border:1px solid #826738;color:#ffe4a1;padding:10px 16px;
 }
-@media(max-width:970px){
-  #game-shell .campaign-screen .campaign-home{display:none}
-  #game-shell .campaign-screen .shell-header button.shell-tab{min-width:64px;padding:0 10px}
-  #game-shell .campaign-screen .shell-tab .suffix{display:none}
-}
 @media(max-width:755px){
   #game-shell .campaign-screen .brand{display:none}
-  #game-shell .campaign-screen .campaign-home{display:inline-flex}
-  #game-shell .campaign-screen .campaign-home,#game-shell .campaign-screen .campaign-versus{min-width:48px;padding:0 6px}
-  #game-shell .campaign-screen .shell-header button.shell-tab{min-width:0;padding-inline:8px}
+  #game-shell .campaign-screen .shell-header button.shell-tab{min-width:56px;padding-inline:10px}
 }
 @media(max-width:460px){
   #game-shell .campaign-screen #campaign-sound,#game-shell .campaign-screen #campaign-full{display:none}

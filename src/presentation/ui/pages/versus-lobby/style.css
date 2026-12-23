@@ -37,9 +37,7 @@
 .vs-identity small::before{content:"";width:1.7em;height:2px;background:var(--vs-glow);box-shadow:0 0 6px var(--vs-glow)}
 .vs-identity h2{font-size:clamp(34px,min(3.05vw,5.72vh),79px);letter-spacing:.085em;color:#fff5e1;line-height:1.2;margin:.09em 0}
 .vs-identity span{font-size:1.05em;letter-spacing:.18em;color:#f7efde}
-.vs-unit-dock{position:absolute;bottom:3.35%;left:50%;transform:translateX(-50%);display:grid;gap:6px;width:min(88%,55vh);cursor:var(--v19-cursor,default);filter:drop-shadow(0 6px 14px #000a);transition:opacity .22s}
-.vs-unit-options{display:flex;justify-content:center;gap:5px;--vs-key-rim:7px}
-#game-shell .vs-room .vs-unit-options button{min-height:0;height:clamp(30px,3.75vh,45px);font-size:max(.92em,12px);padding:0 1.22em;letter-spacing:.09em}
+.vs-unit-dock{position:absolute;bottom:3.35%;left:50%;transform:translateX(-50%);width:min(88%,55vh);cursor:var(--v19-cursor,default);filter:drop-shadow(0 6px 14px #000a);transition:opacity .22s}
 .vs-factions{--vs-frame:clamp(11px,1.47vh,19px);padding:var(--vs-frame);display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
 #game-shell .vs-room .versus-plaque{
   height:clamp(56px,7.61vh,113px);position:relative;padding:0 .32em;gap:clamp(6px,.66vw,16px);
@@ -92,7 +90,7 @@
   #game-shell .vs-room .vs-map{--vm-gap:4px;--vm-key:28px;--vs-frame:9px;padding:12px}
   #game-shell .vs-room .shell-header{height:48px}
   #game-shell .vs-room .versus-plaque{height:45px}
-  .vs-unit-dock{bottom:2%;gap:2px}
+  .vs-unit-dock{bottom:2%}
 }
 @media(max-width:960px),(max-aspect-ratio:6/5){
   #game-shell .vs-room{--vs-left:48%;--vs-edge:12px;--first:clamp(425px,61vw,705px)}

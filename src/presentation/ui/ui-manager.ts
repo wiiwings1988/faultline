@@ -218,7 +218,6 @@ export class UIManager {
     this.pageMount.replaceChildren()
     this.overlayMount.replaceChildren()
     this.shellRoot.hidden = true
-    document.documentElement.classList.remove('shell-active')
   }
 
   /** Completely disposes and unregisters all Out-of-Game page instances & scenes before entering In-Game Battle. */
@@ -237,7 +236,6 @@ export class UIManager {
     this.pageMount.replaceChildren()
     this.overlayMount.replaceChildren()
     this.shellRoot.hidden = true
-    document.documentElement.classList.remove('shell-active')
     for (const [id, page] of [...this.instances.entries()]) {
       const def = this.descriptors.get(id)
       if (def?.outOfGame) {
@@ -386,7 +384,7 @@ export class UIManager {
         this.state.assetLoadMode,
         this.state.settingsOpen ? this.services.getCacheStatus?.() : undefined,
       ) +
-      renderGuideModal(this.state.guideOpen, this.state.hotkeyPreset)
+      renderGuideModal(this.state.guideOpen, this.state.hotkeyPreset, this.state.rosterMode)
   }
 
   private bindGlobalShellEvents(): void {

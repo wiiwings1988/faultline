@@ -502,14 +502,14 @@ export class Sc2WeaponRuntime {
     const side = pods.track(this.world.tick, target.id, slot.cooldownGameSec <= 1e-6)
     if (!side) return
     const cat = (attacker.team === 0 || attacker.team === 1) ? this.teamCatalogs[attacker.team] : undefined
-    const launch = pods.launch(side, target.id, distance(host, target), HZ)
-    // Even in a bunker, freeze the soldier's equipment at each release.
-    const podAdjacency: true | undefined = this.world.hasMirrorArmor(attacker) ? true : undefined
+    // Only 04A carries these racks. Their rounds are intrinsic to the
+    // launcher, even in a bunker and before defensive armour research.
+    const launch = {...pods.launch(side, target.id, distance(host, target), HZ), podAdjacency:true} as const
     // Each XML child is one real missile. The parent set would fire both
     // at once, so only pass its name for sounds, impact and mirror checks.
     const effectId = side === 'left' ? 'PunisherGrenadesLMLeft' : 'PunisherGrenadesLMRight'
     const launched = this.effects.executeEffect(effectId, attacker, target, 'explosive',
-      cat?.weaponLevel(weapon.id) ?? weapon.level, weapon.effect, {style:'grenade', podFlight:launch.podFlight, podAdjacency})
+      cat?.weaponLevel(weapon.id) ?? weapon.level, weapon.effect, {style:'grenade', ...launch})
     if (!launched) {
       pods.interrupt()
       return
@@ -522,8 +522,7 @@ export class Sc2WeaponRuntime {
     }
     slot.targetId = target.id
     host.flash = 4
-    this.world.emit('shot', host, target, 'explosive', 'grenade', undefined, weapon.effect,
-      podAdjacency ? {...launch, podAdjacency} : launch)
+    this.world.emit('shot', host, target, 'explosive', 'grenade', undefined, weapon.effect, launch)
   }
 
   private fireWeapon(

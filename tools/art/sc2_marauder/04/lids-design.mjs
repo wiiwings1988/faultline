@@ -110,8 +110,8 @@ function profile(h){
   line(-75,-h+10,75,-h+10,'#b5d7f5',1)
 }
 g.fillStyle=ink;g.fillRect(0,0,W,H)
-text(55,54,'04A    /    MISSILE INFANTRY   ·   II',22,brass,'left','Mono')
-text(55,109,'劫掠者   ·   悬浮镜面舱盖',44)
+text(55,54,'04A    /    WOODPECKER   ·   II',22,brass,'left','Mono')
+text(55,109,'啄木鸟   ·   悬浮镜面舱盖',44)
 text(W-50,63,'导弹箱局部坐标    /    +Y 为出弹方向    /    尺寸单位 mm',20,pale,'right')
 text(W-50,108,'左箱上排内侧先发    ·    右箱沿身体中线镜像',20,fog,'right')
 const xs=[52,706,1360]

@@ -4,7 +4,7 @@ import type {UIPageContext} from '../../types.ts'
 import {RACES, RACE_TITLE} from './lineup.ts'
 
 const badges = {terran:v19UiArt.crestTerran,zerg:v19UiArt.crestZerg,protoss:v19UiArt.crestProtoss}
-const units = {terran:'火蝠',zerg:'刺蛇',protoss:'高阶圣堂武士'}
+const units = {terran:'火蝠',zerg:'刺蛇',protoss:'狂热者'}
 const places = {terran:'战舰整备舱',zerg:'母巢孵化室',protoss:'星舰圣殿'}
 
 function tool(cmd:string,title:string,path:string) {
@@ -21,10 +21,6 @@ export function renderVersusLobbyView(ctx:UIPageContext):string {
         <div class="vs-identity"><small></small><h2></h2><span></span></div>
         <div class="vs-stage-note" role="status">正在载入整备场景…</div>
         <div class="vs-unit-dock">
-          <div class="vs-unit-options">
-            <button type="button" class="v19-btn" data-lobby-cmd="cycle-roster"></button>
-            <button type="button" class="v19-btn" data-lobby-cmd="cycle-lang" title="切换单位中英文语音"></button>
-          </div>
           <nav class="vs-factions v19-plate-box" aria-label="出战种族">
             ${RACES.map(id=>`<button type="button" class="versus-plaque" data-lobby-race="${id}" title="${RACE_TITLE[id]} · ${units[id]}">
               <img src="${badges[id]}" alt="" draggable="false"><b>${RACE_TITLE[id]}</b>
@@ -69,7 +65,6 @@ export function addRoomTools(room:HTMLElement) {
   const controls=room.querySelector<HTMLElement>('.shell-tools')!
   controls.insertAdjacentHTML('afterbegin',`
     <button type="button" class="v19-btn vs-classic" data-vs="classic" title="查看原版双单位机库，拖动旋转，Esc 返回">双单位机库</button>
-    ${tool('replay','重播入场 (R)','M3 4V10H9M3 10A9 9 0 1 1 4 16')}
     ${tool('cinema','纯画面 (H)','M1 12Q12 -2 23 12Q12 26 1 12Z M15.5 12A3.5 3.5 0 1 0 8.5 12A3.5 3.5 0 0 0 15.5 12Z')}
     ${tool('mute','声音 (M)','M2 9H6L12 4V20L6 15H2Z M15 8Q20 12 15 16M18 5Q26 12 18 19')}
     ${tool('fullscreen','全屏 (F)','M3 9V3H9M15 3H21V9M21 15V21H15M9 21H3V15')}`)
@@ -77,7 +72,7 @@ export function addRoomTools(room:HTMLElement) {
 }
 
 export function syncControls(root:HTMLElement,ctx:UIPageContext) {
-  const {playerRace:race,scenario,rosterMode,voiceLang,settingsOpen,hotkeyPreset,busy}=ctx.state
+  const {playerRace:race,settingsOpen,hotkeyPreset,busy}=ctx.state
   const find=(selector:string)=>root.querySelector<HTMLElement>(selector)!
   find('.vs-identity small').textContent=places[race]
   find('.vs-identity h2').textContent=RACE_TITLE[race]
@@ -87,11 +82,6 @@ export function syncControls(root:HTMLElement,ctx:UIPageContext) {
     b.classList.toggle('active',selected)
     b.setAttribute('aria-pressed',String(selected))
   })
-  const roster=root.querySelector<HTMLButtonElement>('[data-lobby-cmd="cycle-roster"]')!
-  roster.disabled=race!=='terran'
-  roster.textContent=race!=='terran'?RACE_TITLE[race]+'全科技':scenario==='training'?'训练编制':rosterMode==='sc2'?'原版兵种':'自研兵种'
-  roster.title=roster.disabled?'本种族使用完整科技树':'切换自研兵种、原版兵种和训练编制'
-  find('[data-lobby-cmd="cycle-lang"]').textContent=voiceLang==='en'?'英文原声':'中文配音'
   const settings=find('.shell-settings-trigger')
   settings.setAttribute('aria-expanded',String(settingsOpen))
   settings.classList.toggle('amber',settingsOpen)

@@ -86,7 +86,7 @@ const legacyHelp = [
 
 function buildSc2Help(race: Sc2Race, preset: HotkeyPreset, roster: RosterMode): string {
   const isStd = preset === 'standard'
-  const heavy = roster === 'custom' ? MISSILE_PODS.name : '劫掠'
+  const heavy = unitName('sc2_marauder', roster)
   const presetName = isStd ? '方案 B · 星际 II 标准' : '方案 A · 左手分区（默认）'
   if (race === 'zerg') {
     return [
@@ -131,9 +131,10 @@ function buildSc2Help(race: Sc2Race, preset: HotkeyPreset, roster: RosterMode): 
     ['产兵与挂件', isStd
       ? `兵营 A 枪兵 / F 火蝠 / R 死神 / D ${heavy} / G 幽灵` + (roster === 'custom' ? ' / E 医护' : '') + '。底排 Z 加挂科技实验室、C 反应堆、L 起飞降落。基地 B 升星轨、P 升行星要塞。'
       : `兵营/重工/星港上两排按 Q W E R T / A 产兵，兵营 R 训练${heavy}。底排固定 Z 科技实验室、C 反应堆、V 起飞降落。基地 W 升星轨、E 升要塞。`],
-    ['兵营实验室', (isStd ? '点选挂件研发 T 兴奋剂、S 战斗护盾、V 震撼弹。' : '点选挂件，研究键随未完成项顺序排列。') +
-      (roster === 'custom' ? (isStd ? 'J 飞羽系统需星港，M 镜面装甲需军械库。' : '飞羽系统需星港，镜面装甲需军械库。') : '')],
-    ...(roster === 'custom' ? [[`${MISSILE_PODS.name} 04A`, `在兵营加挂科技实验室后训练。停步锁定地面目标，双舱用 ${MISSILE_PODS.open} 秒展开，左右各发一枚反甲导弹。中途移动会取消尚未发射的导弹。展开后可保持 ${MISSILE_PODS.hold} 秒，便于短距离换位。`]] : []),
+    ['兵营实验室', (isStd
+      ? roster === 'custom' ? '点选挂件研发 T 兴奋剂、S 战斗护盾。J 飞羽系统需星港。' : '点选挂件研发 T 兴奋剂、S 战斗护盾、V 震撼弹。'
+      : '点选挂件，研究键随未完成项顺序排列。' + (roster === 'custom' ? '飞羽系统需星港。' : ''))],
+    ...(roster === 'custom' ? [[`${MISSILE_PODS.name} 04A`, `在兵营加挂科技实验室后训练。${MISSILE_PODS.erosionTip}停步锁定地面目标，双舱用 ${MISSILE_PODS.open} 秒展开，左右各发一枚反甲导弹。中途移动会取消尚未发射的导弹。脱战后保持展开 ${MISSILE_PODS.hold} 秒，便于短距离换位。`]] : []),
     ['战术技能', isStd
       ? `战斗指令 A 进攻 / M 移动 / S 停止 / H 坚守 / P 巡逻。火蝠 Q 平推，医护 E 治疗，枪兵/${heavy} T 兴奋剂，幽灵 R 狙击 / E EMP / C 隐形，坦克/维京/解放者 E 变形（D 解除），运输机 B 推进 / D 空投。混编时 Tab 切兵种。`
       : `右侧战术格 A 进攻 / S 停止 / D 坚守 / F 巡逻 / G 移动。左舱上排为火蝠 Q 平推、枪兵/${heavy} Q 兴奋剂、坦克/维京/解放者 Q 变形、幽灵 Q 狙击 / W EMP / C 隐形。混编时 Tab 切兵种。`],

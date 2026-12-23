@@ -1,5 +1,4 @@
 import type { Actor } from './actor.ts'
-import { medicArmor } from './medic.ts'
 import { absorbedByMirror, directSpecAttack } from './mirror-armor.ts'
 import type { Movement } from './movement.ts'
 import { distance } from './path.ts'
@@ -41,26 +40,6 @@ export class Sc2Combat {
     if (target.kind === 'firebat') return ['Armored', 'Biological']
     if (target.kind === 'medic') return ['Light', 'Biological']
     return D[target.kind].building ? ['Armored', 'Mechanical', 'Structure'] : ['Armored', 'Mechanical']
-  }
-
-  private targetArmor(target: Actor): number {
-    if (target.kind === 'medic') return medicArmor(target, this.world.upgrades)
-    if (target.sc2Data) return this.world.sc2Data.armorOf(target) ?? 0
-    if (!isSc2Kind(target.kind)) return target.kind === 'firebat' ? 1 : 0
-    const spec = SC2_TERRAN_STATS[target.kind]
-    let arm = spec.armor
-    const ups = (target.team === 0 || target.team === 1) ? this.world.upgrades[target.team] : undefined
-    if (ups) {
-      if (spec.armorGroup === 'infantry') {
-        arm += (ups.has('infantry_armor_1') ? 1 : 0) + (ups.has('infantry_armor_2') ? 1 : 0) + (ups.has('infantry_armor_3') ? 1 : 0)
-      } else if (spec.armorGroup === 'vehicle_ship') {
-        arm += (ups.has('vehicle_plating_1') ? 1 : 0) + (ups.has('vehicle_plating_2') ? 1 : 0) + (ups.has('vehicle_plating_3') ? 1 : 0)
-      } else if (spec.armorGroup === 'building' && ups.has('building_armor')) {
-        arm += 2
-      }
-    }
-    if (target.armorDebuffTicks > 0) arm -= 3
-    return arm
   }
 
   private weaponLevel(team: number, group: Sc2WeaponSpec['upgradeGroup']): number {
@@ -130,7 +109,7 @@ export class Sc2Combat {
       if (attacker.kind === 'sc2_hellion') perHit += 5
       else if (attacker.kind === 'sc2_hellbat') perHit += 12
     }
-    return Math.max(0.5, perHit * fraction - this.targetArmor(target))
+    return Math.max(0.5, perHit * fraction - this.world.sc2Data.armorOf(target,'damage'))
   }
 
   private deathSpecFor(attacker: Actor, weapon: Sc2WeaponSpec, target: Actor): {cause: DamageKind; deathType: DeathType} {
@@ -205,7 +184,7 @@ export class Sc2Combat {
         victim.noKillCredit = true
       }
       if (
-        weapon.slows &&
+        weapon.slows && this.world.rosterMode === 'sc2' &&
         (attacker.team === 0 || attacker.team === 1) &&
         this.world.upgrades[attacker.team].has('concussive_shells') &&
         !this.targetAttributes(victim).includes('Massive') &&

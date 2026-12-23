@@ -115,7 +115,7 @@ export class EnvironmentControls {
     this.close=this.root.querySelector('#gm-close')
     this.abort=new AbortController();const options={signal:this.abort.signal}
     if(debugDeath) this.death=new DeathControl(this.panel,debugDeath,options)
-    if(debugMarine) this.marine=new MarineControl(this.panel,debugMarine,options,debugCheat)
+    if(debugMarine) this.marine=new MarineControl(this.panel,debugMarine,options)
     this.controlOptions=options
     if(debugAi)this.aiDebug=new AiDebugControl(this.panel,debugAi,options)
     if(debugCheat)this.cheats=new CheatControl(this.panel,debugCheat,options)

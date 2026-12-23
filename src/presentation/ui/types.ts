@@ -1,4 +1,10 @@
-import type {ChunkLoaderPort} from '../../application/contracts.ts'
+import type {
+  ChunkLoaderPort,
+  MenuBattleAudioFrame,
+  MenuBattleCueKind,
+  MenuDefenseSessionHandlers,
+  MenuDefenseSessionPort,
+} from '../../application/contracts.ts'
 import type {
   AiProfile, HotkeyPreset, MapId, RosterMode, Scenario, SkinMode, TerrainRegion, VoiceLang,
 } from '../../domain/shared.ts'
@@ -68,6 +74,7 @@ export type UILaunchConfig = {
 
 export type UIServices = {
   readonly chunkLoader: ChunkLoaderPort
+  createMenuDefenseSession?(handlers: MenuDefenseSessionHandlers): Promise<MenuDefenseSessionPort>
   launchMatch(config: UILaunchConfig): Promise<void>
   quickStart(): Promise<void>
   loadLocalMap(file: File): Promise<LocalMapSummary>
@@ -100,7 +107,7 @@ export type UIServices = {
     /** Hero viewport as fractions of the shared canvas. Omit to view the original pair. */
     room?: {
       x: number, y: number, width: number, height: number
-      cinema: boolean, replay: number, launch: boolean
+      cinema: boolean, launch: boolean
       signal: AbortSignal
       onReady(error?: unknown): void
     }
@@ -108,6 +115,8 @@ export type UIServices = {
   onPageChange?(pageId: UIPageId, isOutOfGame: boolean): void
   onOutOfGameStateChange?(state: Readonly<UISharedState>): void
   syncMenuMusic?(weather: MainMenuWeather, outOfGame: boolean, onMainMenu: boolean): void
+  syncMenuBattleAudio?(frame: MenuBattleAudioFrame | null): void
+  emitMenuBattleCue?(kind: MenuBattleCueKind, pan: number): void
 }
 
 export interface UIPageContext {

@@ -66,14 +66,17 @@ function bindKit(source,rig,split){
   g.name=source.name
   for(const key of ['position','normal','uv','color'])g.setAttribute(key,geometry.attributes[key])
   g.setAttribute('suitPanel',geometry.attributes._panel)
-  g.setAttribute('mirrorPanel',geometry.attributes._mirror)
   g.setAttribute('skinIndex',new T.BufferAttribute(joints,4))
   g.setAttribute('skinWeight',new T.BufferAttribute(weights,4))
   g.setIndex(geometry.index)
   g.computeBoundingBox()
   g.computeBoundingSphere()
+  // The 04A shell is always painted enamel. Its reflective lids belong to
+  // the launchers, so the archived shoulder mask never reaches the GPU.
+  if(userData.mechanism)return {ordinary:g}
   // One shared draw per version, never edit a live neighbour's index range.
   // Only the brass tabs and stowed slivers retract, not the shoulder shell.
+  g.setAttribute('mirrorPanel',geometry.attributes._mirror)
   const plated=new T.BufferGeometry()
   plated.name=source.name+'.Mirror'
   for(const [name,attr] of Object.entries(g.attributes))plated.setAttribute(name,attr)
@@ -82,6 +85,20 @@ function bindKit(source,rig,split){
   plated.boundingBox=g.boundingBox
   plated.boundingSphere=g.boundingSphere
   return {ordinary:g,plated}
+}
+
+function armourControl(body,ordinary,plated,rack,unitId){
+  // Old snapshots can still request armour or report an absorption. Keep
+  // the existing live/death cleanup path without attaching a plate shader.
+  if(rack)return {equip(){},absorb(){},update(){},dispose(){rack.dispose()}}
+  const finish=attachMirrorPlate(body.material,unitId)
+  return {
+    equip(enabled){
+      body.geometry=enabled?plated:ordinary
+      finish.equip(enabled)
+    },
+    absorb:finish.absorb,update:finish.update,dispose(){},
+  }
 }
 
 function asBuffer(bytes){
@@ -114,9 +131,11 @@ export class MarauderField {
         .then(bytes=>new GLTFLoader().parseAsync(asBuffer(bytes),'')),
     ])
     const mesh=scene.getObjectByName('Marauder'+version)
-    if(mesh?.userData?.variant!=='Marauder-'+version || !mesh.userData.bindings || !mesh.geometry.attributes._bind ||
-       !mesh.geometry.attributes._panel || mesh.geometry.attributes._mirror?.itemSize!==4 ||
-       !(mesh.userData.platedCount>0 && mesh.userData.platedCount<mesh.geometry.index.count))
+    const data=mesh?.userData,g=mesh?.geometry
+    const complete=version==='04A'
+      ? data?.mechanism?.guide && data.mechanism.pod && data.mechanism.tracks
+      : g?.attributes._mirror?.itemSize===4 && data.platedCount>0 && data.platedCount<g.index?.count
+    if(!complete || data.variant!=='Marauder-'+version || !data.bindings || !g?.index || !g.attributes._bind || !g.attributes._panel)
       throw Error('Incomplete Marauder field assembly '+version)
     return new MarauderField(mesh,loader,onUpgraded,motion)
   }
@@ -137,7 +156,7 @@ export class MarauderField {
       if(o.isSkinnedMesh&&o.skeleton.getBoneByName('BoneArmR')&&
         (!body || o.geometry.attributes.position.count>body.geometry.attributes.position.count))body=o
     })
-    if(!body)throw Error('Marauder 02D needs a complete armature')
+    if(!body)throw Error(this.#source.name+' needs a complete armature')
     const data=this.#source.userData.mechanism
     const rack=data?new MissileRack(body.skeleton,data):null
     if(rack){
@@ -156,20 +175,12 @@ export class MarauderField {
     body.customDepthMaterial?.dispose()
     body.customDepthMaterial=undefined
     body.material=castEnamel(this.#maps,team,environment,cloaked)
+    if(rack)body.material.name='Marauder 04A • enamel'
     body.castShadow=!cloaked
     body.receiveShadow=true
     body.renderOrder=cloaked?RENDER_ORDER.MODEL_TRANSPARENT:RENDER_ORDER.OPAQUE_WORLD
     body.frustumCulled=false
-    const finish=attachMirrorPlate(body.material,unitId)
-    const mirror={
-      equip(enabled){
-        body.geometry=enabled?plated:ordinary
-        rack?.equip(enabled)
-        finish.equip(enabled)
-      },
-      dispose(){rack?.dispose()},
-      absorb:finish.absorb,update:finish.update,
-    }
+    const mirror=armourControl(body,ordinary,plated,rack,unitId)
     const sockets={}
     if(!fallen)for(const {side,joint,tip} of this.#source.userData.ports)
       sockets[side]=attachMuzzle(body.skeleton,joint,...tip)
@@ -179,7 +190,7 @@ export class MarauderField {
   dispose(){
     for(const {ordinary,plated} of this.#bound.values()){
       ordinary.dispose()
-      plated.dispose()
+      plated?.dispose()
     }
     this.#bound.clear()
     this.#source.geometry.dispose()

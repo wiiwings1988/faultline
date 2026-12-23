@@ -265,10 +265,20 @@ export async function parseSc2Gltf(
           if (!(tex instanceof T.Texture) || seenTex.has(tex)) continue
           seenTex.add(tex)
           const gltfTexIdx = associations?.get(tex)?.textures
-          if (gltfTexIdx === undefined) continue
-          const imgIdx = hdMeta.textureToImage.get(gltfTexIdx)
-          if (imgIdx === undefined) continue
-          const spec = hdMeta.imageSpecs.get(imgIdx)
+          const imgIdx = gltfTexIdx === undefined ? undefined : hdMeta.textureToImage.get(gltfTexIdx)
+          let spec = imgIdx === undefined ? undefined : hdMeta.imageSpecs.get(imgIdx)
+          // GLTFLoader r170 clones textures that use another UV set, without
+          // copying the parser association. The clone retains the image extras.
+          // Resolve only entries declared by this GLB, including the zealot's
+          // UV1 emissive mask, which would otherwise stay at preview resolution.
+          if (!spec && tex.channel > 0 && tex.userData.hdUri) {
+            for (const image of hdMeta.imageSpecs.values()) {
+              if (image.hdUri === tex.userData.hdUri && image.hdPack === tex.userData.hdPack) {
+                spec = image
+                break
+              }
+            }
+          }
           if (!spec) continue
 
           const readyBmp = hdBitmapCache.get(spec.hdUri)

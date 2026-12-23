@@ -1,5 +1,7 @@
 import {MenuMusic, type MenuWeatherId} from './platform/bgm.ts'
 import {BattleAudio, type AmbienceWeatherId} from './platform/battle-audio.ts'
+import {MenuBattleAudio} from './platform/menu-battle-audio.ts'
+import {MenuDefenseMatch} from './platform/menu-defense-match.ts'
 import {Sound} from './platform/sound.ts'
 import {UIManager, type UIPageId, type UISoundCue} from './presentation/ui/index.ts'
 import {BattleLoaderOverlay} from './presentation/ui/shared/battle-loader-overlay.ts'
@@ -110,7 +112,7 @@ async function boot() {
   document.title = '星际争霸：灰潮回响 · StarCraft: Ashen Echoes'
   const visual = new URLSearchParams(location.search)
   if (visual.get('mode') === 'frontier-defense') {
-    const [{startFrontier}, {FrontierMatch}, {BUILD_DEFS, canPlaceFrontier, FRONTIER_TERRAIN_MAP, FRONTIER_TERRAIN_ORIGIN}] = await Promise.all([
+    const [{startFrontier}, {FrontierMatch}, frontier] = await Promise.all([
       import('./presentation/stage/frontier-runtime.mjs'),
       import('./platform/frontier-match.ts'),
       import('./domain/frontier-economy.ts'),
@@ -121,10 +123,14 @@ async function boot() {
       host: document.getElementById('hud')!,
       loading,
       chunkLoader,
-      defs: BUILD_DEFS,
-      previewPlacement: canPlaceFrontier,
-      map: FRONTIER_TERRAIN_MAP,
-      origin: FRONTIER_TERRAIN_ORIGIN,
+      defs: frontier.BUILD_DEFS,
+      previewPlacement: frontier.canPlaceFrontier,
+      snapBuildPoint: frontier.snapBuildPoint,
+      wallLinePoints: frontier.wallLinePoints,
+      map: frontier.FRONTIER_TERRAIN_MAP,
+      origin: frontier.FRONTIER_TERRAIN_ORIGIN,
+      mapWidth: frontier.FRONTIER_MAP_WIDTH,
+      mapHeight: frontier.FRONTIER_MAP_HEIGHT,
       createMatch: FrontierMatch.create,
     })
     return
@@ -179,8 +185,10 @@ async function boot() {
   let activeLayout: LocalData | undefined
   let pendingLocalName = ''
   // Optional single-match sparring pair in the existing training field.
-  const adjacencyDuel = visual.get('marauder') === 'adjacency'
-  const missileDuel = (adjacencyDuel || visual.get('marauder') === 'duel' || visual.get('anvil') === 'duel') && curRoster === 'custom' &&
+  const marauderPreview = visual.get('marauder')
+  const erosionSolo = marauderPreview === 'erosion-solo'
+  const podPair = erosionSolo || marauderPreview === 'erosion' || marauderPreview === 'adjacency' || marauderPreview === 'duel'
+  const missileDuel = (podPair || visual.get('anvil') === 'duel') && curRoster === 'custom' &&
     curScenario === 'sc2' && curPlayerRace === 'terran' && visual.get('map') === 'training'
   let previewDrop: DebugInfantry | undefined
   let firstFrameWaiters: Array<() => void> = []
@@ -190,7 +198,7 @@ async function boot() {
     if (visual.get('medic') === '1') previewDrop = 'medic'
     else if (visual.get('reaper') === '1' && curScenario === 'sc2' && curPlayerRace === 'terran') previewDrop = 'sc2_reaper'
     else if (curScenario === 'sc2' && curPlayerRace === 'terran' &&
-      (missileDuel || visual.get('marauder') === '1' || visual.get('marauder') === 'mirror')) previewDrop = 'sc2_marauder'
+      (missileDuel || marauderPreview === '1' || marauderPreview === 'mirror')) previewDrop = 'sc2_marauder'
   }
   const openMenu = visual.get('menu') === '1' || (!manual && !previewDrop && !directKeys.some(k => visual.has(k)))
   const initialPage: UIPageId = openMenu ? 'main-menu' : 'battle'
@@ -199,6 +207,7 @@ async function boot() {
   const sound = new Sound()
   sound.bindSc2Sfx(chunkLoader)
   const battleAudio = new BattleAudio(chunkLoader)
+  const menuBattleAudio = new MenuBattleAudio(chunkLoader)
   sound.onAdvisorSpeak = () => battleAudio.duckMusic(2.4)
   sound.outcomeHandler = win => (
     battle?.session.scenario === 'sc2'
@@ -213,7 +222,7 @@ async function boot() {
       lockTimer = window.setTimeout(() => uiManager?.patchState({bgmLocked: false}), 50)
     }
   })
-  const unlock = () => { sound.unlock(); battle?.exhaust.unlock(); bgm.unlock(); battleAudio.unlock() }
+  const unlock = () => { sound.unlock(); battle?.exhaust.unlock(); bgm.unlock(); battleAudio.unlock(); menuBattleAudio.unlock() }
   for (const evt of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend', 'click', 'keydown'] as const) {
     window.addEventListener(evt, unlock, true)
   }
@@ -325,41 +334,10 @@ async function boot() {
     })
     if (!(await waitIdleFrame(signal))) return
 
-    // Phase 3. Keep fetching the predicted match packs in the lobby, but don't
-    // build battle rigs or synchronously encode the HUD over the room animation.
-    // Match loading still prepares both before exposing simulation frame 0.
-    if (uiManager?.activePageId === 'main-menu') {
-      const rt = await ensureBattleRuntime([], [], [], true)
-      if (!(await waitIdleFrame(signal))) return
-      rt.stage.setSkinMode(predSkin)
-
-      // Micro-slice opening build rigs, authored infantry, and SC2 opening models (1 item per smooth frame)
-      for (const race of plan.races) {
-        if (!(await waitIdleFrame(signal))) return
-        await rt.stage.actors.sc2.preloadBuildRigs([race])
-      }
-      for (const key of plan.playableAuthoredKeys) {
-        if (!(await waitIdleFrame(signal))) return
-        await rt.stage.actors.ensureAuthored(key)
-      }
-      for (const mk of plan.playableSc2ModelKeys) {
-        if (!(await waitIdleFrame(signal))) return
-        await rt.stage.actors.sc2.preloadModels([mk])
-      }
-      if (
-        plan.playableSc2ModelKeys.includes('marauder') &&
-        (predRoster === 'custom' || predSkin === 'custom')
-      ) {
-        if (!(await waitIdleFrame(signal))) return
-        await rt.stage.actors.sc2.loadMarauderField?.(predRoster === 'custom' ? '04A' : '02D')
-      }
-
-      if (warmedHudRace !== predPlayerRace) {
-        if (!(await waitIdleFrame(signal))) return
-        await rt.hud.prepareRace(predPlayerRace)
-        warmedHudRace = predPlayerRace
-      }
-    }
+    // Phase 3. Keep fetching the predicted match packs in the Main Menu & Lobby,
+    // without building a second live WebGL battle rig or synchronously encoding
+    // the HUD canvas over the active 60 FPS Main Menu / Lobby 3D scene.
+    // Match loading prepares both cleanly before exposing simulation frame 0.
     const audioSig = `${predScenario}:${predPlayerRace}:${predLang}`
     if (warmedAudioSig !== audioSig) {
       if (!(await waitIdleFrame(signal))) return
@@ -457,6 +435,7 @@ async function boot() {
           'presentation/ui/pages/main-menu/index.js',
           'presentation/ui/pages/main-menu/style.css',
           'presentation/ui/pages/main-menu/scene/packs/faultline-03-diorama.js',
+          'presentation/stage/main-menu-defense.js',
         ]
 
     const outCached = await runtimeAssetLoader.isGroupLocalOrCached(outTargets)
@@ -765,8 +744,7 @@ async function boot() {
             stage.controls?.refresh()
           } else if (fresh && hasRelief(frame.map)) stage.focusStorm('base')
           if (fresh && frame.map === initialMap && frame.map !== 'training' && visual.get('overview') === '1') stage.overview()
-          // The worker acknowledges a cheat immediately but deploys a unit
-          // on the next tick. Wait for the selected unit to exist first.
+          // The worker deploys the selected unit on the next tick.
           if (awaitingMarauder) {
             const unit = frame.entities.find(e => e.team === 0 && e.kind === 'sc2_marauder')
             if (fresh || unit || frame.note) awaitingMarauder = false
@@ -774,11 +752,8 @@ async function boot() {
               if (missileDuel && unit.podOpen != null) {
                 const offset = unit.x > mapSize('training').width/2 ? -276 : 276
                 stage.camera.look({x:unit.x+offset/2,y:unit.y})
-                session.debugMarine(1, 'sc2_marauder', {x:unit.x+offset,y:unit.y})
+                session.debugMarine(1, erosionSolo ? 'medic' : 'sc2_marauder', {x:unit.x+offset,y:unit.y})
               } else stage.camera.look(unit)
-              if (visual.get('marauder') === 'mirror' || (missileDuel && adjacencyDuel)) {
-                session.debugCheat('tech:upgrade:marauder_mirror_armor')
-              }
             }
           }
           if (fresh && previewDrop) {
@@ -1227,9 +1202,10 @@ async function boot() {
       foeLabel,
     })
 
-    const enteringFromOutOfGame = Boolean(uiManager?.isOutOfGame) || !battle
+    const wasOutOfGame = Boolean(uiManager?.isOutOfGame)
+    const enteringFromOutOfGame = wasOutOfGame || !battle
     const fallbackOutOfGamePage: UIPageId =
-      uiManager?.activePageId && uiManager.isOutOfGame ? uiManager.activePageId : 'main-menu'
+      uiManager?.activePageId && wasOutOfGame ? uiManager.activePageId : 'main-menu'
 
     loading.hidden = true
     let loaderShown = false
@@ -1253,7 +1229,7 @@ async function boot() {
     const updateOverlay = (view: ReturnType<typeof makeView>) => {
       if (loaderShown) battleLoader.update(view)
     }
-    if ((battleWarm && playableReady) || alreadyLocal) {
+    if (!wasOutOfGame && ((battleWarm && playableReady) || alreadyLocal)) {
       warmShowTimer = window.setTimeout(showOverlayNow, battleWarm && playableReady ? 180 : 120)
     } else {
       showOverlayNow()
@@ -1262,8 +1238,8 @@ async function boot() {
     transitioningRealm = true
     try {
       if (enteringFromOutOfGame) {
-        if (loaderShown && !battleWarm) {
-          await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+        if (loaderShown && wasOutOfGame) {
+          await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
         }
         await suspendOutOfGameRealm()
       }
@@ -1312,7 +1288,9 @@ async function boot() {
 
       // Stage 2 (46% -> 64%): Assemble 3D Stage, parse opening rigs & warm UI SFX in parallel
       updateOverlay(makeView(null, '正在组装三维战场舞台与参战兵种模型…', 49))
-      const initialAuthored = enteredEarly ? plan.playableAuthoredKeys : plan.optimalAuthoredKeys
+      const initialAuthored = [...(enteredEarly ? plan.playableAuthoredKeys : plan.optimalAuthoredKeys)]
+      // The opening asset plan only knows about the first (blue) drop.
+      if (erosionSolo && previewDrop === 'sc2_marauder' && !initialAuthored.includes('medic')) initialAuthored.push('medic')
       const [rt] = await Promise.all([
         ensureBattleRuntime(initialAuthored, plan.races, plan.playableSc2ModelKeys, mapStartsWhitebox),
         whenV19FoundryReady(),
@@ -1388,7 +1366,7 @@ async function boot() {
         await audioPrep
       }
       window.clearTimeout(warmShowTimer)
-      if (loaderShown && !(battleWarm || alreadyLocal)) {
+      if (loaderShown) {
         await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
       }
 
@@ -1569,6 +1547,7 @@ async function boot() {
         }
         bgm.mute(curMuted)
         battleAudio.mute(curMuted)
+        menuBattleAudio.mute(curMuted)
       },
       isMuted: () => battle ? battle.session.muted : curMuted,
       playSound: (cue: UISoundCue) => sound.play(cueMap[cue]),
@@ -1604,29 +1583,42 @@ async function boot() {
         scheduleOutOfGamePrewarm(180)
       },
       onPageChange: (pageId, isOutOfGame) => {
+        if (pageId !== 'main-menu' || !isOutOfGame) {
+          menuBattleAudio.sync(null)
+        }
         if (battle) {
           battle.desk.shelled = isOutOfGame
           hudHost.hidden = isOutOfGame
           if (isOutOfGame) battle.input.clear()
           bgm.mute(battle.session.muted)
           battleAudio.mute(battle.session.muted)
+          menuBattleAudio.mute(battle.session.muted)
           if (isOutOfGame) battleAudio.suspendBattlefield()
           battle.stage.setOutOfGame(isOutOfGame)
           battle.stage.resize()
         } else {
           hudHost.hidden = true
           bgm.mute(curMuted)
+          menuBattleAudio.mute(curMuted)
           hangarHost?.resize()
         }
         if (pageId === 'campaign') cancelOutOfGamePrewarm()
         if (isOutOfGame && (pageId === 'versus' || pageId === 'main-menu')) {
-          scheduleOutOfGamePrewarm(250)
+          scheduleOutOfGamePrewarm(pageId === 'main-menu' ? 2200 : 250)
         }
       },
       syncMenuMusic: (weather, outOfGame, onMainMenu) => {
         bgm.mute(battle ? battle.session.muted : curMuted)
         bgm.sync(weather, outOfGame, onMainMenu)
       },
+      syncMenuBattleAudio: frame => {
+        menuBattleAudio.mute(battle ? battle.session.muted : curMuted)
+        menuBattleAudio.sync(frame)
+      },
+      emitMenuBattleCue: (kind, pan) => {
+        menuBattleAudio.emitCue(kind, pan)
+      },
+      createMenuDefenseSession: handlers => MenuDefenseMatch.create(handlers),
     },
   })
 
@@ -1642,7 +1634,7 @@ async function boot() {
       .catch(() => {})
       .then(() => {
         if (uiManager?.isOutOfGame && !transitioningRealm) {
-          scheduleOutOfGamePrewarm(650)
+          scheduleOutOfGamePrewarm(2400)
         }
       })
   } else {
@@ -1668,6 +1660,7 @@ async function boot() {
     silence()
     bgm.setHidden(document.hidden)
     battleAudio.setHidden(document.hidden)
+    menuBattleAudio.setHidden(document.hidden)
   }
   window.addEventListener('blur', silence)
   window.addEventListener('visibilitychange', onVisibility)
@@ -1748,6 +1741,7 @@ async function boot() {
     window.removeEventListener('visibilitychange', onVisibility)
     bgm.dispose()
     battleAudio.dispose()
+    menuBattleAudio.dispose()
     sound.voice.dispose()
     cancelAnimationFrame(id)
     battleLoader.dispose()
@@ -1761,4 +1755,6 @@ async function boot() {
 
   id = requestAnimationFrame(render)
 }
+export const loadMainMenuDefenseModule = () => import('./presentation/stage/main-menu-defense.mjs')
+
 boot().catch(error => { console.error(error); fail(String(error)) })

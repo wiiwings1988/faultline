@@ -85,8 +85,10 @@ function enamel(){
     tex.minFilter=T.LinearMipmapLinearFilter;tex.magFilter=T.LinearFilter
     tex.generateMipmaps=true;tex.needsUpdate=true
   }
-  const plate=new T.MeshStandardMaterial({vertexColors:true,map,bumpMap:map,bumpScale:.12,metalness:.24,roughness:.32,roughnessMap:map})
-  const cord=new T.MeshStandardMaterial({vertexColors:true,map,roughness:.39,metalness:.08,emissiveMap:wave,emissive:0xd44716})
+  const plate=new T.MeshPhysicalMaterial({vertexColors:true,map,bumpMap:map,bumpScale:.14,metalness:0,roughness:.41,
+    roughnessMap:map,clearcoat:.6,clearcoatRoughness:.2})
+  const cord=new T.MeshPhysicalMaterial({vertexColors:true,map,roughness:.31,clearcoat:.88,clearcoatRoughness:.13,
+    metalness:0,emissiveMap:wave,emissive:0xab2a13})
   return {plate,cord,wave,map}
 }
 
@@ -184,7 +186,7 @@ function amber(back,shared,beat){
         vec3 sunshine=vec3(1.8,.75,.105);
         #ifdef INNER_WALL
           vec3 color=mix(ochre,sunshine,honey*wick);
-          color*=.79+.14*beat+.23*charge+.12*band;
+          color*=.39+.09*beat+.16*charge+.08*band;
           gl_FragColor=vec4(color,1.);
         #else
           n=normalize(n+vec3(fold,.71*band,0.)*.038);

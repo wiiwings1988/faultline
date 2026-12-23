@@ -6,6 +6,8 @@ import type {Reply} from '../application/contracts.ts'
 import type {MatchRequest} from './match.ts'
 import {FrontierEconomy} from '../domain/frontier-economy.ts'
 import type {FrontierPlacement, FrontierReply, FrontierRequest} from './frontier-match.ts'
+import {MenuDefenseSimulation} from '../domain/menu-defense.ts'
+import type {MenuDefenseReply, MenuDefenseRequest} from './menu-defense-match.ts'
 
 // Commands and fixed steps share one FIFO. A test driver may replace the clock only.
 class MatchClock {
@@ -90,7 +92,7 @@ class MatchClock {
   }
 }
 
-// A0 has its own economy and FIFO, using the existing fixed-step Worker host.
+// Frontier Defense owns its independent F0–F5 simulation and FIFO in the shared Worker host.
 class FrontierClock {
   private model?: FrontierEconomy
   private paused = false
@@ -116,26 +118,107 @@ class FrontierClock {
   receive(request: FrontierRequest) {
     try {
       if (request.type === 'frontier-reset') {
-        this.model = new FrontierEconomy()
+        this.model = new FrontierEconomy(request.mode)
         this.paused = false
         this.fraction = 0
         this.last = performance.now()
         this.publish()
         return
       }
-      if (!this.model) throw new Error('边境防线经营初局尚未建立')
-      if (request.type === 'frontier-place') {
-        this.publish(this.model.place(...request.args))
-      } else if (request.type === 'frontier-priority') {
-        this.model.setArrivalPriority(request.priority)
-        this.publish()
-      } else if (request.type === 'frontier-enabled') {
-        this.model.setEnabled(request.id, request.enabled)
-        this.publish()
-      } else if (request.type === 'frontier-pause') {
-        this.paused = request.paused
-        this.last = performance.now()
-        this.publish()
+      if (!this.model) throw new Error('边境防线对局尚未建立')
+      switch (request.type) {
+        case 'frontier-mode':
+          this.model.setMode(request.mode)
+          this.paused = false
+          this.fraction = 0
+          this.last = performance.now()
+          this.publish()
+          break
+        case 'frontier-place':
+          this.publish(this.model.place(...request.args))
+          break
+        case 'frontier-wall-line':
+          this.publish(this.model.placeWallLine(request.from, request.to))
+          break
+        case 'frontier-upgrade':
+          this.model.upgradeBuilding(request.id)
+          this.publish()
+          break
+        case 'frontier-priority':
+          this.model.setArrivalPriority(request.priority)
+          this.publish()
+          break
+        case 'frontier-enabled':
+          this.model.setEnabled(request.id, request.enabled)
+          this.publish()
+          break
+        case 'frontier-gate-policy':
+          this.model.setGatePolicy(request.id, request.policy)
+          this.publish()
+          break
+        case 'frontier-armory-mode':
+          this.model.setArmoryMode(request.id, request.mode)
+          this.publish()
+          break
+        case 'frontier-garrison-plan':
+          this.model.setGarrisonPlan(request.targetGarrison, request.zoneTargets)
+          this.publish()
+          break
+        case 'frontier-repair-all':
+          this.model.repairAll()
+          this.publish()
+          break
+        case 'frontier-squad-move':
+          this.model.squadMove(request.x, request.y, request.attackMove)
+          this.publish()
+          break
+        case 'frontier-squad-recall':
+          this.model.squadRecall(request.zone)
+          this.publish()
+          break
+        case 'frontier-squad-skill':
+          this.model.squadSkill()
+          this.publish()
+          break
+        case 'frontier-choose-perk':
+          this.model.choosePerk(request.perk)
+          this.publish()
+          break
+        case 'frontier-resolve-poi':
+          this.model.resolvePoi(request.poiId, request.choice)
+          this.publish()
+          break
+        case 'frontier-start-wave':
+          this.model.startWave()
+          this.publish()
+          break
+        case 'frontier-early-wave':
+          this.model.triggerEarlyWave()
+          this.publish()
+          break
+        case 'frontier-advance-chapter':
+          this.model.advanceChapter()
+          this.publish()
+          break
+        case 'frontier-retry-checkpoint':
+          this.model.retryCheckpoint()
+          this.paused = false
+          this.publish()
+          break
+        case 'frontier-export-save':
+          postMessage({type: 'frontier-save', raw: this.model.exportSave()} satisfies FrontierReply)
+          break
+        case 'frontier-import-save': {
+          const res = this.model.importSave(request.raw)
+          if (!res.ok) this.fail(res.reason ?? '存档加载失败')
+          else { this.paused = false; this.publish() }
+          break
+        }
+        case 'frontier-pause':
+          this.paused = request.paused
+          this.last = performance.now()
+          this.publish()
+          break
       }
     } catch (error) {
       this.fail(error)
@@ -159,20 +242,87 @@ class FrontierClock {
   }
 }
 
-function isFrontierRequest(request: MatchRequest | FrontierRequest): request is FrontierRequest {
+class MenuDefenseClock {
+  private model?: MenuDefenseSimulation
+  private paused = false
+  private last = 0
+  private fraction = 0
+
+  private publish() {
+    if (!this.model) return
+    postMessage({
+      type: 'menu-defense-frame',
+      frame: this.model.frame(),
+      paused: this.paused,
+    } satisfies MenuDefenseReply)
+  }
+
+  private fail(error: unknown) {
+    const message = error instanceof Error ? error.message : String(error)
+    postMessage({type: 'menu-defense-error', message} satisfies MenuDefenseReply)
+  }
+
+  receive(request: MenuDefenseRequest) {
+    try {
+      if (request.type === 'menu-defense-start') {
+        this.model = new MenuDefenseSimulation(64)
+        this.paused = false
+        this.fraction = 0
+        this.last = performance.now()
+        this.publish()
+      } else if (request.type === 'menu-defense-pause') {
+        this.paused = request.paused
+        this.fraction = 0
+        this.last = performance.now()
+      }
+    } catch (error) {
+      this.fail(error)
+    }
+  }
+
+  pump() {
+    if (!this.model || this.paused) return
+    try {
+      const now = performance.now()
+      this.fraction += Math.min(now - this.last, 160) * HZ / 1000
+      this.last = now
+      const whole = Math.floor(this.fraction)
+      if (!whole) return
+      this.fraction -= whole
+      for (let i = 0; i < whole; i++) this.model.step()
+      this.publish()
+    } catch (error) {
+      this.fail(error)
+    }
+  }
+}
+
+function isFrontierRequest(request: MatchRequest | FrontierRequest | MenuDefenseRequest): request is FrontierRequest {
   return request.type.startsWith('frontier-')
+}
+
+function isMenuDefenseRequest(request: MatchRequest | FrontierRequest | MenuDefenseRequest): request is MenuDefenseRequest {
+  return request.type.startsWith('menu-defense-')
 }
 
 const clock = new MatchClock()
 const frontier = new FrontierClock()
-let frontierActive = false
-onmessage = (event: MessageEvent<MatchRequest | FrontierRequest>) => {
-  if (isFrontierRequest(event.data)) {
-    frontierActive = true
+const menuDefense = new MenuDefenseClock()
+let activeMode: 'match' | 'frontier' | 'menu' = 'match'
+onmessage = (event: MessageEvent<MatchRequest | FrontierRequest | MenuDefenseRequest>) => {
+  if (isMenuDefenseRequest(event.data)) {
+    activeMode = 'menu'
+    menuDefense.receive(event.data)
+  } else if (isFrontierRequest(event.data)) {
+    activeMode = 'frontier'
     frontier.receive(event.data)
   } else {
-    frontierActive = false
+    activeMode = 'match'
     clock.receive(event.data)
   }
 }
-setInterval(() => frontierActive ? frontier.pump() : clock.pump(), 12)
+setInterval(() => {
+  if (activeMode === 'menu') menuDefense.pump()
+  else if (activeMode === 'frontier') frontier.pump()
+  else clock.pump()
+}, 12)

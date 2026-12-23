@@ -12,7 +12,6 @@ export class HangarView {
   private drag?: {start: number, top: number, yaw: number, id: number}
   private turn = 0
   private last = 0
-  private replay = 0
   private kind: 'normal' | 'cinema' | 'classic' = 'normal'
   private failed = false
   private finish!: () => void
@@ -87,10 +86,18 @@ export class HangarView {
     this.toastTimer=window.setTimeout(()=>{this.tip.hidden=true},2900)
     this.resize()
   }
-  repeat(){
-    this.replay++
+  resetSelection(){
+    if(this.drag){
+      const {id}=this.drag
+      this.drag=undefined
+      delete this.viewport.dataset.dragging
+      if(this.viewport.hasPointerCapture(id))this.viewport.releasePointerCapture(id)
+    }
     this.turn=this.yaw=0
-    if(this.failed)this.failed=false
+    if(this.failed){
+      this.failed=false
+      this.loading.textContent='正在载入整备场景…'
+    }
   }
   resize(){
     const rect=this.viewport.getBoundingClientRect()
@@ -111,7 +118,7 @@ export class HangarView {
     ctx.services.drawLobbyHangar({
       playerRace,skinMode,scenario,now,yaw:this.yaw,pointerX:this.x,pointerY:this.y,
       room:legacy?undefined:{
-        ...this.room, cinema:this.kind==='cinema', replay:this.replay, launch,
+        ...this.room, cinema:this.kind==='cinema', launch,
         signal:this.signal, onReady:this.loaded,
       },
     })

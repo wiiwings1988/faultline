@@ -176,6 +176,8 @@ export class Actor {
   afterburnerTicks = 0
   slowTicks = 0
   armorDebuffTicks = 0
+  /** One exposure shared by all 04A shooters. All times use world ticks. */
+  mirrorErosion?: {peak: number, lastHit: number, effectiveFrom: number}
   mirrorHitSeq = 0
   empRevealTicks = 0
   chronoTicks = 0

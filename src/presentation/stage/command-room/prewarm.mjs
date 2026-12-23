@@ -7,41 +7,60 @@ function trackPrograms(renderer,materials,programs) {
   }
 }
 
+// The lobby uses PCF and directional shadows. Prelink each depth variant
+// without changing the renderer's depth materials or reparenting the rigs.
+function prepareShadows(renderer,scene,camera,nodes,programs,owned) {
+  const depth=[]
+  const variants=new Set()
+  for(const node of nodes){
+    if(!node.castShadow||!node.isMesh||Array.isArray(node.material))continue
+    const m=node.material
+    const side=m.shadowSide??(m.side===T.DoubleSide?T.DoubleSide:m.side===T.FrontSide?T.BackSide:T.FrontSide)
+    const key=[side,node.isSkinnedMesh,node.isInstancedMesh,!!node.instanceColor,m.map?.channel,
+      m.alphaMap?.channel,m.alphaTest>0].join('/')
+    if(variants.has(key))continue
+    variants.add(key)
+    const material=new T.MeshDepthMaterial({
+      depthPacking:T.RGBADepthPacking,side,map:m.map??null,alphaMap:m.alphaMap??null,alphaTest:m.alphaTest
+    })
+    owned.add(material)
+    depth.push(Object.assign(Object.create(node),{material}))
+  }
+  const fog=scene.fog
+  try {
+    scene.fog=null
+    const selection={traverse:visit=>depth.forEach(visit),traverseVisible(){}}
+    trackPrograms(renderer,renderer.compile(selection,camera,scene),programs)
+  } finally {
+    scene.fog=fog
+  }
+}
+
 // WebGLRenderer.compile in r170 collects lights from targetScene but traverses
 // even hidden meshes in its first argument. Give it just the visible drawables
 // of this room. Never reparent live bones or add any lights a second time.
-function compileVisible(renderer,scene,camera,empty,job) {
+function compileVisible(renderer,scene,camera,job,owned) {
   const programs=new Set()
-  const batches=[[],[]]
+  const nodes=[]
   job.uploads=new Set()
   function queue(tex){
     if(tex?.isTexture&&!tex.isRenderTargetTexture&&tex.image?.width>=512)job.uploads.add(tex)
   }
   queue(scene.background)
+  queue(scene.environment)
   scene.traverseVisible(node=>{
     if(!node.material)return
-    batches[node.material.clippingPlanes?.length ? 1 : 0].push(node)
-    for(const key of ['map','roughnessMap','metalnessMap','normalMap','emissiveMap','envMap']){
+    nodes.push(node)
+    for(const key of ['map','roughnessMap','metalnessMap','normalMap','emissiveMap','envMap','aoMap']){
       queue(node.material[key])
     }
   })
-  const planes=renderer.clippingPlanes
-  try {
-    for(const nodes of batches){
-      if(!nodes.length)continue
-      // compile() doesn't project per-material clipping planes. Prime the same
-      // plane count on a blank offscreen pass for the rising, skinned units.
-      renderer.clippingPlanes=nodes[0].material.clippingPlanes??[]
-      renderer.render(empty,camera)
-      const selection={
-        traverse:visit=>nodes.forEach(visit),
-        traverseVisible() {}, // lights are already supplied by the target scene
-      }
-      trackPrograms(renderer,renderer.compile(selection,camera,scene),programs)
-    }
-  } finally {
-    renderer.clippingPlanes=planes
+  const selection={
+    traverse:visit=>nodes.forEach(visit),
+    traverseVisible() {}, // targetScene already supplies the lights
   }
+  trackPrograms(renderer,renderer.compile(selection,camera,scene),programs)
+  prepareShadows(renderer,scene,camera,nodes,programs,owned)
   return programs
 }
 
@@ -50,7 +69,7 @@ function compileVisible(renderer,scene,camera,empty,job) {
 // which keeps querying disposed material properties from its own timer in r170.
 export function createRoomPrewarm(scene,camera,update,resources,passes,grain) {
   const target=new T.WebGLRenderTarget(16,16)
-  const empty=new T.Scene()
+  const lightsOnly=new T.Group()
   resources.owned.add(target)
   const jobs=new Map(['terran','zerg','protoss'].map(id=>[id,{id}]))
   return (renderer,requested,active)=>{
@@ -81,35 +100,31 @@ export function createRoomPrewarm(scene,camera,update,resources,passes,grain) {
     }
     const previous=renderer.getRenderTarget()
     const tone=renderer.toneMapping
-    const clipping=renderer.localClippingEnabled
     try {
-      renderer.localClippingEnabled=true
       renderer.toneMapping=T.NoToneMapping
       renderer.setRenderTarget(target)
-      // The mid-entry pose includes the effects, unit, clipping and room lights.
       // The normal UI tick always restores the live pose before presentation.
-      update(job.id,0,.52,0,0,0,camera)
+      update(job.id,0,0,0,0,camera)
       if(!job.programs){
-        job.programs=compileVisible(renderer,scene,camera,empty,job)
+        job.programs=compileVisible(renderer,scene,camera,job,resources.owned)
         if(job.id==='terran')job.uploads.add(grain)
         if(!active){
           // Postprocessing uses the screen's output colour space, not the
           // room's linear offscreen target. Prelink both screen passes here.
-          renderer.render(empty,camera)
           renderer.setRenderTarget(previous)
           for(const pass of passes){
             trackPrograms(renderer,renderer.compile(pass.scene,pass.camera),job.programs)
           }
         }
       }else{
-        // Cover vertex buffers, depth/shadow variants and texture uploads too.
+        // Restore this room's light counts before its first shadow draw.
+        renderer.compile(lightsOnly,camera,scene)
         renderer.render(scene,camera)
         jobs.delete(job.id)
       }
     } finally {
       renderer.setRenderTarget(previous)
       renderer.toneMapping=tone
-      renderer.localClippingEnabled=clipping
     }
     return ready()
   }

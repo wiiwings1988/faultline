@@ -273,7 +273,7 @@ def build_coupled_base_and_mr(
     race: str,
     exposure: float = 1.85,
     mat_name: str = "",
-) -> tuple[tuple[bytes, str, float | None] | None, bytes | None]:
+) -> tuple[tuple[bytes, str, float | None] | None, bytes | None, np.ndarray | None]:
     """
     Jointly synthesizes 1024px `baseColor` and 512px `metallicRoughness` so value tiers
     (Terran industrial bone-ivory/cast-iron, Protoss 22k Khalai gold & psionic crystals,
@@ -301,7 +301,7 @@ def build_coupled_base_and_mr(
             mr_u8[:, :, 1] = np.clip(np.rint(rough * 255.0), 0, 255).astype(np.uint8)
             mr_u8[:, :, 2] = np.clip(np.rint(metal * 255.0), 0, 255).astype(np.uint8)
             mr_bytes = _png_bytes(mr_u8, "RGB", 512)
-        return None, mr_bytes
+        return None, mr_bytes, None
 
     rgba = np.array(_resize_max_hq(Image.open(diff_path).convert("RGBA"), 1024), dtype=np.float32) / 255.0
     raw_rgb = rgba[:, :, :3]
@@ -343,7 +343,7 @@ def build_coupled_base_and_mr(
         mr_u8[:, :, 0] = np.clip(np.rint(_resize_float(ao_c, mr_hw) * 255.0), 0, 255).astype(np.uint8)
         mr_u8[:, :, 1] = np.clip(np.rint(_resize_float(rough_c, mr_hw) * 255.0), 0, 255).astype(np.uint8)
         mr_u8[:, :, 2] = np.clip(np.rint(_resize_float(metal_c, mr_hw) * 255.0), 0, 255).astype(np.uint8)
-        return (_png_bytes(out, "RGBA", 1024), "OPAQUE", None), _png_bytes(mr_u8, "RGB", 512)
+        return (_png_bytes(out, "RGBA", 1024), "OPAQUE", None), _png_bytes(mr_u8, "RGB", 512), None
 
     mat_low = mat_name.lower()
     is_protoss_crystal = (
@@ -381,7 +381,7 @@ def build_coupled_base_and_mr(
         mr_u8[:, :, 0] = np.clip(np.rint(_resize_float(ao_c, mr_hw) * 255.0), 0, 255).astype(np.uint8)
         mr_u8[:, :, 1] = np.clip(np.rint(_resize_float(rough_c, mr_hw) * 255.0), 0, 255).astype(np.uint8)
         mr_u8[:, :, 2] = np.clip(np.rint(_resize_float(metal_c, mr_hw) * 255.0), 0, 255).astype(np.uint8)
-        return (_png_bytes(out, "RGBA", 1024), "OPAQUE", None), _png_bytes(mr_u8, "RGB", 512)
+        return (_png_bytes(out, "RGBA", 1024), "OPAQUE", None), _png_bytes(mr_u8, "RGB", 512), None
 
     if blend_mode == 0 and ("geyser_diffuse" in diff_stem or "rocks_diffuse" in diff_stem):
         # Volcanic Basalt & Vespene Vent PBR (grounded earthy basalt rock + glowing emerald vent throat, zero 1.85x chalk blowout)
@@ -420,7 +420,7 @@ def build_coupled_base_and_mr(
         mr_u8[:, :, 0] = np.clip(np.rint(_resize_float(ao_g, mr_hw) * 255.0), 0, 255).astype(np.uint8)
         mr_u8[:, :, 1] = np.clip(np.rint(_resize_float(rough_g, mr_hw) * 255.0), 0, 255).astype(np.uint8)
         mr_u8[:, :, 2] = np.clip(np.rint(_resize_float(metal_g, mr_hw) * 255.0), 0, 255).astype(np.uint8)
-        return (_png_bytes(out, "RGBA", 1024), "OPAQUE", None), _png_bytes(mr_u8, "RGB", 512)
+        return (_png_bytes(out, "RGBA", 1024), "OPAQUE", None), _png_bytes(mr_u8, "RGB", 512), None
 
     is_opaque_body = (blend_mode == 0) and (cutout_thresh <= 10)
     has_team_mask = (diff_chan_setting == 1) or (
@@ -468,10 +468,38 @@ def build_coupled_base_and_mr(
             else:
                 alpha_mode, cutoff = "BLEND", None
 
+        # Zerg wet translucent organs (Overlord/Corruptor Sacs, Spawning Pool Surface, Baneling Nest Top Sac & Webbing,
+        # Zerg Build birth membrane): apply hemoglobin flesh/acid grading while preserving authentic alpha transparency.
+        bio_wet_sac: np.ndarray | None = None
+        is_zerg_wet_sac = (
+            race == "zerg"
+            and blend_mode == 1
+            and norm_path is not None
+            and spec_path is not None
+            and not any(tok in diff_stem or tok in mat_low for tok in ("smoke", "fire", "dirt", "crack", "rock", "debris"))
+        )
+        if is_zerg_wet_sac:
+            lin_s = _srgb_to_linear(np.clip(raw_rgb, 0.0, 1.0))
+            lum_s = 0.2126 * lin_s[:, :, 0] + 0.7152 * lin_s[:, :, 1] + 0.0722 * lin_s[:, :, 2]
+            green_s = np.clip((raw_rgb[:, :, 1] - np.maximum(raw_rgb[:, :, 0] * 1.02, raw_rgb[:, :, 2] * 1.12)) / 0.09, 0.0, 1.0)
+            target_s = np.clip(lum_s * 1.85, 0.008, 0.22)
+            scaled_s = lin_s * (target_s / np.maximum(lum_s, 1e-5))[:, :, None]
+            # Subtle bruised venous plum-umber membrane (never bright strawberry/tomato red); keep emerald acid sacs vivid
+            hemo_r = scaled_s[:, :, 0] * 1.12 + target_s * 0.03
+            hemo_g = scaled_s[:, :, 1] * 0.74
+            hemo_b = scaled_s[:, :, 2] * 0.92 + scaled_s[:, :, 0] * 0.10
+            hemo_s = np.stack([hemo_r, hemo_g, hemo_b], axis=2)
+            hemo_lum = np.maximum(0.2126 * hemo_s[:, :, 0] + 0.7152 * hemo_s[:, :, 1] + 0.0722 * hemo_s[:, :, 2], 1e-5)
+            hemo_s = np.clip(hemo_s * (target_s / hemo_lum)[:, :, None], 0.0, 0.48)
+            acid_s = np.clip(scaled_s * np.array([0.82, 1.24, 0.68], dtype=np.float32)[None, None, :], 0.0, 0.72)
+            out_s_lin = hemo_s * (1.0 - green_s[:, :, None]) + acid_s * green_s[:, :, None]
+            rgb = _linear_to_srgb(out_s_lin)
+            bio_wet_sac = np.full((min(512, hw[0]), min(512, hw[1])), 0.92, dtype=np.float32)
+
         out = np.empty((hw[0], hw[1], 4), dtype=np.uint8)
         out[:, :, :3] = np.clip(np.rint(rgb * 255.0), 0, 255).astype(np.uint8)
         out[:, :, 3] = np.clip(np.rint(out_a * 255.0), 0, 255).astype(np.uint8)
-        return (_png_bytes(out, "RGBA", 1024), alpha_mode, cutoff), None
+        return (_png_bytes(out, "RGBA", 1024), alpha_mode, cutoff), None, bio_wet_sac
 
     # --- Opaque Primary Unit / Structure Body: Coupled 3-Tier S-Curve + Normal Curvature PBR ---
     out_a = raw_a if has_team_mask else np.ones_like(raw_a)
@@ -622,7 +650,18 @@ def build_coupled_base_and_mr(
         metal_full = np.clip(metal_full, 0.05, 0.94)
 
     else:
-        # Zerg: Bounded Wet Visceral Flesh & Glossy Chitin Carapace (NEVER 16x pastel bubblegum pink!)
+        # Zerg V4 Visceral Biological Flesh, Sinew, Chitin & Bone PBR:
+        #   - Breaks away from muddy brown leather/clay (`[112,67,39]`) and flat grey Roach rock (`[77,68,65]`)
+        #   - 4-class biological segmentation per pixel:
+        #       1. Exposed Flesh / Sinew / Folds: hemoglobin green-absorption -> living arterial oxblood-crimson &
+        #          deep coagulated wine-blood crevices, soft subsurface dermis roughness (0.50..0.72) under razor-sharp
+        #          runtime wet mucus clearcoat (0.068..0.13) + chromatic SSS wrap.
+        #       2. Hard Chitin Carapace: dark glossy organic plum-mahogany exoskeleton (R ~0.24..0.38) framing the flesh.
+        #       3. Dry Bone / Claws / Horns / Teeth: crisp warm bone-ivory keratin (R ~0.48..0.62, clearcoat suppressed).
+        #       4. Toxic Acid / Bioluminescent Organs (Baneling/Spawning Pool): vivid protected emerald-lime (R ~0.18..0.28).
+        #   - Exports per-pixel biological wetness/fleshness mask (`bio_wet_512`) into `specularColorTexture.a`.
+        bio_wet_full: np.ndarray | None = None
+        is_zerg_mineral_debris = any(tok in diff_stem or tok in mat_low for tok in ("rock", "dirt", "debris", "crack"))
         valid = (srgb_lum > 0.020) & (team_mask < 0.25)
         if np.count_nonzero(valid) < 256:
             valid = srgb_lum > 0.020
@@ -632,36 +671,120 @@ def build_coupled_base_and_mr(
         q85 = max(q85, q50 + 0.035)
         q98 = max(q98, q85 + 0.035)
 
-        # Bounded biological linear targets (~2.6x..3.2x linear gain on dark flesh so [68,40,41] -> deep oxblood ~[118,56,58],
-        # while brighter bone claws/horns at q98 still reach crisp bone-ivory ~[208,192,165]!)
         lin_q50 = float(_srgb_to_linear(np.array([q50], dtype=np.float32))[0])
         lin_q85 = float(_srgb_to_linear(np.array([q85], dtype=np.float32))[0])
         lin_q98 = float(_srgb_to_linear(np.array([q98], dtype=np.float32))[0])
-        t50 = float(np.clip(lin_q50 * 3.15, 0.055, 0.145))
-        t85 = float(np.clip(lin_q85 * 3.15, max(t50 + 0.05, 0.125), 0.285))
-        t98 = float(np.clip(max(lin_q98 * 2.85, t85 + 0.10), 0.26, 0.60))
+        # Grounded dark visceral Zerg values harmonized with dark Live Creep & Zerg HUD carapace (never bright pink/lobster)
+        t50 = float(np.clip(lin_q50 * 2.10, 0.028, 0.082))
+        t85 = float(np.clip(lin_q85 * 2.15, max(t50 + 0.036, 0.074), 0.175))
+        t98 = float(np.clip(max(lin_q98 * 2.45, t85 + 0.09), 0.22, 0.52))
 
         xp = np.array([0.0, q16 * 0.65, q16, q50, q85, q98, 1.0], dtype=np.float32)
-        fp = np.array([0.003, 0.009, 0.018, t50, t85, t98, 0.72], dtype=np.float32)
+        fp = np.array([0.002, 0.006, 0.012, t50, t85, t98, 0.62], dtype=np.float32)
         target_lum = np.interp(srgb_lum, xp, fp).astype(np.float32)
 
-        ridge = np.clip(convex * (0.32 + 0.68 * spec_at_diff), 0.0, 1.0)
-        fold_ao = 1.0 - 0.52 * concave
-        target_lum = np.clip(target_lum * fold_ao + ridge * 0.035, 0.003, 0.74)
+        ridge = np.clip(convex * (0.34 + 0.66 * spec_at_diff), 0.0, 1.0)
+        fold_ao = 1.0 - 0.50 * concave
+        target_lum = np.clip(target_lum * fold_ao + ridge * 0.032, 0.003, 0.72)
 
         scaled_lin = lin * (target_lum / np.maximum(lum, 1e-5))[:, :, None]
-        cur_lum = (0.2126 * scaled_lin[:, :, 0] + 0.7152 * scaled_lin[:, :, 1] + 0.0722 * scaled_lin[:, :, 2])[:, :, None]
-        sat_boost = 1.22 - 0.22 * np.clip((target_lum - 0.26) / 0.30, 0.0, 1.0)[:, :, None]
-        bio_lin = np.clip(cur_lum + (scaled_lin - cur_lum) * sat_boost, 0.0, 0.82)
+        team_w = np.clip((team_mask - 0.05) / 0.14, 0.0, 1.0)[:, :, None]
+        team_2d_z = team_w[:, :, 0]
+
+        if is_zerg_mineral_debris:
+            # Keep burrowing/death rock debris earthy matte basalt rather than wet flesh
+            bio_lin = np.clip(scaled_lin, 0.0, 0.68)
+            rough_full = np.clip(0.76 - spec_at_diff * 0.14 + concave * 0.12, 0.56, 0.90)
+            bio_wet_full = np.full(hw, 0.08, dtype=np.float32)
+        else:
+            # 1) Acid/bioluminescent green organs (Baneling sac, Spawning Pool goo)
+            green_guard = np.clip(
+                (raw_rgb[:, :, 1] - np.maximum(raw_rgb[:, :, 0] * 1.02, raw_rgb[:, :, 2] * 1.12)) / 0.09,
+                0.0, 1.0,
+            ) * (1.0 - team_2d_z)
+
+            # 2) Dry warm-ivory bone / claws / horns / teeth / Kaiser blades (excludes dark/purple Hatchery flesh ridges)
+            q82_b, q94_b = [float(x) for x in np.percentile(vals, [82, 94])]
+            warm_pale = np.clip((raw_rgb[:, :, 1] - raw_rgb[:, :, 2] * 1.02) / 0.055, 0.0, 1.0)
+            lum_rel = np.clip((srgb_lum - q82_b) / max(q94_b - q82_b, 0.04), 0.0, 1.0)
+            lum_abs = np.clip((srgb_lum - 0.19) / 0.11, 0.0, 1.0)
+            is_bone = np.clip(
+                lum_rel * (0.40 + 0.60 * lum_abs) * warm_pale * (1.0 - green_guard) * (1.0 - team_2d_z),
+                0.0, 1.0,
+            )
+            if "bone" in mat_low or "bone" in diff_stem:
+                is_bone = np.clip(np.maximum(is_bone, 0.85 * (1.0 - team_2d_z)), 0.0, 1.0)
+
+            # 3) Hardened chitin carapace plates vs 4) Exposed soft visceral flesh / sinew / concave folds
+            spec_q62 = float(np.percentile(spec_at_diff[valid], 62)) if np.count_nonzero(valid) > 64 else 0.48
+            chitin_raw = np.clip((spec_at_diff - (spec_q62 - 0.11)) / 0.34 + convex * 0.34 - concave * 0.58, 0.0, 1.0)
+            chitin_w = (chitin_raw * chitin_raw * (3.0 - 2.0 * chitin_raw)) * (1.0 - is_bone) * (1.0 - green_guard) * (1.0 - team_2d_z)
+            # Explicitly visceral meat/gut/structure-membrane materials stay predominantly exposed flesh
+            is_pure_meat = any(tok in mat_low or tok in diff_stem for tok in ("meat", "gut", "flesh", "blood", "ribbon", "pool", "hatchery", "nydus", "infestor"))
+            if is_pure_meat:
+                chitin_w *= 0.45
+            flesh_w = np.clip((1.0 - is_bone) * (1.0 - green_guard) * (1.0 - team_2d_z) * (1.0 - chitin_w * 0.68), 0.0, 1.0)
+
+            # --- Restrained Bruised-Flesh & Dark Chitin Biological Grading ---
+            # Exposed soft flesh & sinew: deep bruised venous umber-plum / dark organ flesh (aligned to Live Creep & Zerg HUD,
+            # NOT bright tomato/strawberry red!)
+            f_r = scaled_lin[:, :, 0] * 1.12 + target_lum * 0.045
+            f_g = scaled_lin[:, :, 1] * 0.72 + target_lum * 0.008
+            f_b = scaled_lin[:, :, 2] * 0.90 + scaled_lin[:, :, 0] * 0.10 + target_lum * 0.018
+            flesh_raw = np.stack([f_r, f_g, f_b], axis=2)
+            flesh_lum = np.maximum(0.2126 * flesh_raw[:, :, 0] + 0.7152 * flesh_raw[:, :, 1] + 0.0722 * flesh_raw[:, :, 2], 1e-5)
+            flesh_lin = flesh_raw * (target_lum * 0.96 / flesh_lum)[:, :, None]
+            # Deep anatomical folds darken into bruised dark venous wine-umber (never bright crimson crease)
+            coag_blood = np.array([0.028, 0.0065, 0.0115], dtype=np.float32)[None, None, :]
+            fold_blood_w = np.clip(concave * 0.62 + (1.0 - np.clip(target_lum / max(t50, 0.032), 0.0, 1.0)) * 0.28, 0.0, 0.64)
+            flesh_lin = flesh_lin * (1.0 - fold_blood_w[:, :, None]) + (coag_blood * (0.45 + 0.85 * np.clip(target_lum / 0.04, 0.0, 1.1))[:, :, None]) * fold_blood_w[:, :, None]
+
+            # Hard chitin carapace: preserves SC2's dark menacing organic umber / charcoal-plum exoskeleton (zero lobster red!)
+            c_r = scaled_lin[:, :, 0] * 0.98 + target_lum * 0.02
+            c_g = scaled_lin[:, :, 1] * 0.88 + target_lum * 0.015
+            c_b = scaled_lin[:, :, 2] * 0.98 + scaled_lin[:, :, 0] * 0.07 + target_lum * 0.025
+            chitin_raw_lin = np.stack([c_r, c_g, c_b], axis=2)
+            chitin_lum = np.maximum(0.2126 * chitin_raw_lin[:, :, 0] + 0.7152 * chitin_raw_lin[:, :, 1] + 0.0722 * chitin_raw_lin[:, :, 2], 1e-5)
+            chitin_lin = chitin_raw_lin * (target_lum * 0.82 / chitin_lum)[:, :, None]
+
+            # Dry warm bone / claws / horns / teeth (natural ivory-amber keratin)
+            bone_tint = np.array([1.15, 0.99, 0.70], dtype=np.float32)[None, None, :]
+            bone_lin = scaled_lin * 0.35 + (target_lum[:, :, None] * bone_tint) * 0.65
+
+            # Protected toxic emerald-lime acid sacs
+            cur_lum = (0.2126 * scaled_lin[:, :, 0] + 0.7152 * scaled_lin[:, :, 1] + 0.0722 * scaled_lin[:, :, 2])[:, :, None]
+            acid_lin = np.clip(cur_lum + (scaled_lin - cur_lum) * 1.32, 0.0, 0.84)
+
+            bio_lin = chitin_lin * (1.0 - flesh_w[:, :, None]) + flesh_lin * flesh_w[:, :, None]
+            bio_lin = bio_lin * (1.0 - is_bone[:, :, None]) + bone_lin * is_bone[:, :, None]
+            bio_lin = bio_lin * (1.0 - green_guard[:, :, None]) + acid_lin * green_guard[:, :, None]
+            bio_lin = np.clip(bio_lin, 0.0, 0.82)
+
+            # Bimodal biological base roughness (CRITICAL for dual-lobe wet mucus clearcoat!):
+            #   - Soft exposed flesh/sinew: matte-to-satin subsurface dermis (0.50..0.72) under razor-sharp clearcoat
+            #   - Hard chitin carapace: glossy hardened exoskeleton (0.24..0.38)
+            #   - Dry bone/claws/teeth: porous keratin/bone (0.48..0.62, clearcoat suppressed by bio_wet_full)
+            #   - Toxic acid membranes: glossy stretched sac (0.18..0.28)
+            rough_flesh = np.clip(0.58 - ridge * 0.08 + concave * 0.16, 0.46, 0.76)
+            rough_chitin = np.clip(0.36 - spec_at_diff * 0.12 - ridge * 0.06 + concave * 0.12, 0.22, 0.44)
+            rough_bone = np.clip(0.54 - ridge * 0.06 + concave * 0.10, 0.44, 0.66)
+            rough_acid = np.clip(0.24 - spec_at_diff * 0.06 + concave * 0.08, 0.16, 0.34)
+            rough_full = rough_chitin * (1.0 - flesh_w) + rough_flesh * flesh_w
+            rough_full = rough_full * (1.0 - is_bone) + rough_bone * is_bone
+            rough_full = rough_full * (1.0 - green_guard) + rough_acid * green_guard
+            rough_full = np.clip(rough_full, 0.16, 0.78)
+
+            # Biological fleshness/wetness mask (packed losslessly into specularColorTexture.a):
+            #   0.08 dry bone/claws | 0.56 wet chitin carapace | 0.94 raw wet exposed flesh/sinew/crevices | 0.92 acid sac
+            bio_wet_full = 0.56 * (1.0 - flesh_w) + (0.88 + 0.10 * np.clip(concave * 0.7 + (1.0 - spec_at_diff) * 0.3, 0.0, 1.0)) * flesh_w
+            bio_wet_full = bio_wet_full * (1.0 - is_bone) + 0.08 * is_bone
+            bio_wet_full = bio_wet_full * (1.0 - green_guard) + 0.92 * green_guard
+            bio_wet_full = bio_wet_full * (1.0 - team_2d_z) + 0.64 * team_2d_z
+            bio_wet_full = np.clip(bio_wet_full, 0.05, 1.0)
 
         team_under_lin = np.clip(0.06 + target_lum * 1.40, 0.055, 0.58)[:, :, None] * np.ones((1, 1, 3), dtype=np.float32)
-        team_w = np.clip((team_mask - 0.05) / 0.14, 0.0, 1.0)[:, :, None]
         out_lin = np.clip(bio_lin * (1.0 - team_w) + team_under_lin * team_w, 0.0, 0.82)
         rgb = _linear_to_srgb(out_lin)
-
-        # Pure dielectric organic roughness: wet carapace ridges (R ~0.22-0.36) vs porous fleshy folds (R ~0.56-0.76)
-        gloss_floor_z = float(np.clip((2.0 / (max(specularity, 12.0) + 2.0)) ** 0.5, 0.18, 0.34))
-        rough_full = np.clip((gloss_floor_z + 0.34) - spec_at_diff * 0.32 - ridge * 0.09 + concave * 0.22, 0.20, 0.78)
         metal_full = np.full(hw, 0.01, dtype=np.float32)
 
     out_base = np.empty((hw[0], hw[1], 4), dtype=np.uint8)
@@ -685,8 +808,9 @@ def build_coupled_base_and_mr(
     mr_u8[:, :, 1] = np.clip(np.rint(r_512 * 255.0), 0, 255).astype(np.uint8)
     mr_u8[:, :, 2] = np.clip(np.rint(m_512 * 255.0), 0, 255).astype(np.uint8)
     mr_bytes = _png_bytes(mr_u8, "RGB", 512)
+    bio_wet_512 = _resize_float(bio_wet_full, mr_hw) if (race == "zerg" and bio_wet_full is not None) else None
 
-    return base_tuple, mr_bytes
+    return base_tuple, mr_bytes, bio_wet_512
 
 
 def build_specular_color_rgba_png(
@@ -697,6 +821,7 @@ def build_specular_color_rgba_png(
     is_crystal: bool = False,
     evio_mask_path: Path | None = None,
     evio_mask_chan: int = 2,
+    bio_wet_mask: np.ndarray | None = None,
 ) -> tuple[bytes, list[float], float]:
     """
     Preserves SC2 M3's authentic Colored Specular RGB map (`Hatchery_Specular` cool blue-violet,
@@ -717,7 +842,7 @@ def build_specular_color_rgba_png(
         # Keep physical dielectric specular energy smooth (0.45..1.0) with subtle restrained hue
         # so dark crevices are softly damped while exposed dielectrics hold crisp physical F0 ~0.04.
         norm_lum = (0.2126 * norm_rgb[:, :, 0] + 0.7152 * norm_rgb[:, :, 1] + 0.0722 * norm_rgb[:, :, 2])[:, :, None]
-        chroma_keep = 0.65 if is_crystal else 0.30
+        chroma_keep = 0.65 if is_crystal else (0.54 if race == "zerg" else 0.30)
         spec_rgb = np.clip(0.45 + 0.55 * (norm_lum + (norm_rgb - norm_lum) * chroma_keep), 0.42, 1.0)
     else:
         sig = extract_spec_signal(s_rgba, spec_chan)
@@ -727,7 +852,7 @@ def build_specular_color_rgba_png(
         if is_crystal:
             tint = np.array([0.82, 0.95, 1.00], dtype=np.float32)
         elif race == "zerg":
-            tint = np.array([0.92, 0.95, 1.00], dtype=np.float32)
+            tint = np.array([0.92, 0.90, 1.00], dtype=np.float32)
         elif race == "protoss":
             tint = np.array([1.00, 0.97, 0.91], dtype=np.float32)
         else:
@@ -739,6 +864,8 @@ def build_specular_color_rgba_png(
         em_rgba = np.array(_resize_max_hq(Image.open(evio_mask_path).convert("RGBA"), 512), dtype=np.float32) / 255.0
         em_rgba = _resize_float(em_rgba, hw)
         out_a = np.clip(extract_spec_signal(em_rgba, evio_mask_chan), 0.0, 1.0)
+    elif race == "zerg" and bio_wet_mask is not None:
+        out_a = np.clip(_resize_float(bio_wet_mask, hw), 0.05, 1.0)
 
     out_u8 = np.empty((hw[0], hw[1], 4), dtype=np.uint8)
     out_u8[:, :, :3] = np.clip(np.rint(spec_rgb * 255.0), 0, 255).astype(np.uint8)
@@ -746,15 +873,15 @@ def build_specular_color_rgba_png(
 
     # Physical dielectric F0 calibration (prevents 3.6x-10x plastic/porcelain whitewash):
     #   - Crystals: high-IOR faceted mineral/psionic crystal (~IOR 1.75-1.90)
-    #   - Zerg: physical wet bio dielectric (~IOR 1.52, paired with runtime MeshPhysicalMaterial clearcoat)
+    #   - Zerg: physical wet bio dielectric (~IOR 1.50, subtle cool-lavender chitin sky sheen paired with wet mucus clearcoat)
     #   - Protoss: physical dielectric F0 on non-metal crevices; gold/alloy uses true metalness 0.78..0.94
     #   - Terran: physical enamel/rubber dielectric F0 ~0.04 matching Firebat 07 & Marine 12 B2
     if is_crystal:
         cfac = [1.32, 1.52, 1.72]
         sfac = round(float(np.clip(1.15 + 0.16 * spec_mult, 1.15, 1.45)), 3)
     elif race == "zerg":
-        cfac = [0.96, 1.00, 1.05]
-        sfac = round(float(np.clip(0.90 + 0.16 * spec_mult, 0.90, 1.15)), 3)
+        cfac = [0.95, 0.93, 1.08]
+        sfac = round(float(np.clip(0.92 + 0.16 * spec_mult, 0.92, 1.15)), 3)
     elif race == "protoss":
         cfac = [1.06, 1.02, 0.95]
         sfac = round(float(np.clip(0.90 + 0.12 * spec_mult, 0.90, 1.10)), 3)
@@ -1424,7 +1551,7 @@ def convert_m3_with_calibrated_pbr(
             f"{smat.blendMode}:{smat.cutoutThresh}:{race}:{exp}:{int(has_dynamic_dissolve)}:{mat_label.lower()}"
         )
         if coupled_key not in tex_cache:
-            base_res, mr_b = build_coupled_base_and_mr(
+            base_res, mr_b, bio_wet_512 = build_coupled_base_and_mr(
                 diff_path=base_path,
                 alpha_mask_path=effective_amask_for_base,
                 spec_path=spec_path,
@@ -1449,9 +1576,9 @@ def convert_m3_with_calibrated_pbr(
             if mr_b is not None:
                 mr_stem = Path(spec_entry[0]).stem if spec_entry else (Path(base_entry[0]).stem if base_entry else f"mat_{mref_idx}")
                 m_slot = add_png_tex(mr_b, mr_stem + "_mr")
-            tex_cache[coupled_key] = (b_slot, m_slot)
+            tex_cache[coupled_key] = (b_slot, m_slot, bio_wet_512)
 
-        b_slot, m_slot = tex_cache[coupled_key]
+        b_slot, m_slot, bio_wet_512 = tex_cache[coupled_key]
         if b_slot is not None:
             t_idx, amode, acut = b_slot
             pbr["baseColorTexture"] = {"index": t_idx}
@@ -1494,9 +1621,10 @@ def convert_m3_with_calibrated_pbr(
 
         # Export authentic SC2 Colored Specular RGB + specMult (`KHR_materials_specular`, natively supported by Three.js GLTFLoader)
         if spec_entry and spec_path is not None and spec_path.exists() and int(smat.blendMode) in (0, 1):
+            bio_tag = f"{coupled_key}" if (race == "zerg" and bio_wet_512 is not None and evio_mask_path is None) else ""
             skey = (
                 f"speccol:{spec_entry[0]}:{spec_chan}:{spec_mult:.2f}:{race}:{int(is_any_crystal_mat)}:"
-                f"{evio_mask_entry[0] if (has_active_evio and evio_mask_entry) else ''}:{evio_mask_chan}"
+                f"{evio_mask_entry[0] if (has_active_evio and evio_mask_entry) else ''}:{evio_mask_chan}:{bio_tag}"
             )
             if skey not in tex_cache:
                 sp_png, cfac, sfac = build_specular_color_rgba_png(
@@ -1507,6 +1635,7 @@ def convert_m3_with_calibrated_pbr(
                     is_crystal=is_any_crystal_mat,
                     evio_mask_path=evio_mask_path,
                     evio_mask_chan=evio_mask_chan,
+                    bio_wet_mask=bio_wet_512 if (race == "zerg" and evio_mask_path is None) else None,
                 )
                 sp_idx = add_png_tex(sp_png, Path(spec_entry[0]).stem + "_specularColor")
                 tex_cache[skey] = (sp_idx, cfac, sfac)
@@ -1917,6 +2046,7 @@ def main() -> None:
     ap.add_argument("stems", nargs="*", help="Explicit model stems to upgrade")
     ap.add_argument("--pilot", action="store_true", help="Upgrade representative pilot batch")
     ap.add_argument("--buildings", action="store_true", help="Upgrade ALL 3-race live structures, build rigs & building death GLBs")
+    ap.add_argument("--zerg", action="store_true", help="Upgrade ALL Zerg units, structures, build rigs & Zerg death GLBs")
     ap.add_argument("--zp-resources", action="store_true", help="Upgrade ALL Zerg & Protoss units/structures/deaths + Mineral & Vespene resources")
     ap.add_argument("--all", action="store_true", help="Upgrade all unit, building, resource & death GLBs")
     ap.add_argument("--workers", type=int, default=min(os.cpu_count() or 4, 8), help="Parallel worker count")
@@ -1948,7 +2078,17 @@ def main() -> None:
     skip_projectiles = {"marine_attack_launch"}
     duplicate_morphs = {"orbital_command", "planetary_fortress", "supply_depot_lowered", "lair", "hive", "warpgate"}
 
-    if args.zp_resources:
+    if args.zerg:
+        z_targets: set[str] = set()
+        for k, cp in m3_jobs.items():
+            if k in skip_projectiles or k in duplicate_morphs:
+                continue
+            if (k.startswith("missile_") and k != "missile_turret") or k.endswith("_attack_launch"):
+                continue
+            if infer_race_from_casc(cp, k) == "zerg":
+                z_targets.add(k)
+        targets = sorted(k for k in z_targets if k in m3_jobs)
+    elif args.zp_resources:
         zp_targets: set[str] = {
             "mineral_field", "mineral_field_alt1", "mineral_field_alt2", "mineral_field_alt3", "mineral_field_alt4",
             "carry_mineral", "carry_gas_terran", "carry_gas_protoss", "carry_gas_zerg", "vespene_geyser",
