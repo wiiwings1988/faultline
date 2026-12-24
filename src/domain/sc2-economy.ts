@@ -2,6 +2,7 @@ import type { Actor } from './actor.ts'
 import type { Movement } from './movement.ts'
 import { orderHeal, stepMedic } from './medic.ts'
 import { distance } from './path.ts'
+import { obstaclePaddingFor } from './sc2-data/physics.ts'
 import { groupPushYaw } from '../units/firebat.ts'
 import { ANVIL } from '../units/anvil.ts'
 import { MISSILE_PODS } from '../units/missile-pods.ts'
@@ -1929,6 +1930,7 @@ export class Sc2Engine {
       if (e.morphTicks <= 0) {
         const next = e.morphTarget
         const wasEgg = e.kind === 'sc2_egg'
+        const wasMobile = e.mobile
         const extraCount = wasEgg ? Math.max(1, e.eggCount) - 1 : 0
         e.morphTarget = undefined
         e.morphTotal = 0
@@ -1949,7 +1951,8 @@ export class Sc2Engine {
             this.rallyHatchedZergUnit(twin)
           }
         }
-        if (!e.flying) this.world.refresh()
+        if (!wasMobile || !e.mobile) this.world.refresh()
+        else if (!e.flying) this.world.nav.constrain(e, obstaclePaddingFor(e))
         this.world.emit('ready', e)
       }
       return

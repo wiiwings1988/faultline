@@ -695,9 +695,9 @@ export function military(e: Pick<Entity, 'kind'>): boolean {
     e.kind !== 'sc2_overlord' && e.kind !== 'sc2_queen' && e.kind !== 'sc2_interceptor'
 }
 
-type Footprint = Pick<Entity, 'kind' | 'x' | 'y' | 'team' | 'hp' | 'started' | 'build' | 'flying'>
+type Footprint = Pick<Entity, 'kind' | 'x' | 'y' | 'team' | 'hp' | 'started' | 'build' | 'flying'> & {garrisonId?: number}
 export function sightRadius(e: Footprint): number {
-  if (e.hp <= 0 || e.started === false) return 0
+  if (e.hp <= 0 || e.started === false || e.garrisonId !== undefined) return 0
   return (e.build ?? 1) >= 1 ? D[e.kind].sight : 110
 }
 export function visibleTo(
@@ -709,7 +709,7 @@ export function visibleTo(
   lingering?: readonly VisionZone[],
 ): boolean {
   if (sweeps?.some(s => s.team === team && (s.x - p.x) ** 2 + (s.y - p.y) ** 2 <= s.r ** 2)) return true
-  const relief = map && hasRelief(map) && (entities.some(e => isSc2Kind(e.kind)) || Boolean(lingering?.length))
+  const relief = map && hasRelief(map) && (entities.some(e => e.garrisonId === undefined && isSc2Kind(e.kind)) || Boolean(lingering?.length))
     ? stormRegion(map)
     : undefined
   const targetH = relief ? relief.heightAt(p.x, p.y) : 0
@@ -719,16 +719,18 @@ export function visibleTo(
     const viewerH = relief.heightAt(v.x, v.y)
     return targetH <= viewerH + 24
   })) return true
-  return entities.some(e => {
-    if (e.team !== team) return false
+  for (let i = 0; i < entities.length; i++) {
+    const e = entities[i]
+    if (e.team !== team || e.garrisonId !== undefined) continue
     const radius = sightRadius(e)
-    if (radius <= 0 || (e.x - p.x) ** 2 + (e.y - p.y) ** 2 > radius ** 2) return false
+    if (radius <= 0 || (e.x - p.x) ** 2 + (e.y - p.y) ** 2 > radius ** 2) continue
     if (!relief) return true
     const flying = e.flying ?? (isSc2Kind(e.kind) ? SC2_TERRAN_STATS[e.kind].flying : false)
     if (flying) return true
     const viewerH = relief.heightAt(e.x, e.y)
-    return targetH <= viewerH + 24
-  })
+    if (targetH <= viewerH + 24) return true
+  }
+  return false
 }
 
 export function isGasExtractorKind(kind: Kind): boolean {

@@ -35,6 +35,40 @@ let cacheGeneration = 0
 
 let humanEnamelJob: Promise<Record<string, TexImageSource> | null> | null = null
 let humanEnamelResolved: Record<string, TexImageSource> | null = null
+let deferHdPackLoads = false
+const deferredSc2Packs = new Map<string, {chunkLoader: ChunkLoaderPort, priority: 'live' | 'idle'}>()
+const deferredHumanEnamelArgs: Array<{
+  maps: {
+    map?: T.Texture | null
+    roughnessMap?: T.Texture | null
+    metalnessMap?: T.Texture | null
+    normalMap?: T.Texture | null
+  }
+  chunkLoader: ChunkLoaderPort
+  onUpgraded?: () => void
+}> = []
+
+export function setDeferHdTexturePacks(defer: boolean): void {
+  deferHdPackLoads = defer
+  if (!defer) flushDeferredHdTexturePacks()
+}
+
+export function flushDeferredHdTexturePacks(): void {
+  deferHdPackLoads = false
+  if (deferredSc2Packs.size > 0) {
+    const sc2Batch = [...deferredSc2Packs.entries()]
+    deferredSc2Packs.clear()
+    for (const [packId, item] of sc2Batch) {
+      ensureHdPackLoaded(packId, item.chunkLoader, item.priority)
+    }
+  }
+  if (deferredHumanEnamelArgs.length > 0) {
+    const enamelBatch = deferredHumanEnamelArgs.splice(0)
+    for (const item of enamelBatch) {
+      upgradeHumanEnamelMaps(item.maps, item.chunkLoader, item.onUpgraded)
+    }
+  }
+}
 
 function closeBitmapLike(bmp: unknown): void {
   if (bmp && typeof bmp === 'object' && typeof (bmp as {close?: unknown}).close === 'function') {
@@ -64,6 +98,9 @@ export function purgeHdTextureCache(): void {
   activeHdJobs.clear()
   hdSwapQueue.length = 0
   humanEnamelJob = null
+  deferHdPackLoads = false
+  deferredSc2Packs.clear()
+  deferredHumanEnamelArgs.length = 0
 }
 
 function trackLocalFastJob(job: Promise<unknown>, packId: string, chunkLoader?: ChunkLoaderPort | null): void {
@@ -90,6 +127,7 @@ function trackActiveHdJob(job: Promise<unknown>, priority: 'live' | 'idle' = 'li
 export async function awaitLivePendingHdPacks(
   onProgress?: (done: number, total: number) => void,
 ): Promise<void> {
+  flushDeferredHdTexturePacks()
   let done = 0
   while (liveHdJobs.size > 0) {
     const batch = [...liveHdJobs]
@@ -105,6 +143,7 @@ export async function awaitLivePendingHdPacks(
 }
 
 export async function awaitPendingLocalHdPacks(): Promise<void> {
+  flushDeferredHdTexturePacks()
   while (localFastJobs.size > 0) {
     const batch = [...localFastJobs]
     await Promise.allSettled(batch)
@@ -114,6 +153,7 @@ export async function awaitPendingLocalHdPacks(): Promise<void> {
 export async function awaitAllPendingHdPacks(
   onProgress?: (done: number, total: number) => void,
 ): Promise<void> {
+  flushDeferredHdTexturePacks()
   let done = 0
   while (activeHdJobs.size > 0) {
     const batch = [...activeHdJobs]
@@ -200,6 +240,13 @@ function ensureHdPackLoaded(
     return
   }
   if (!loadModule) return
+  if (deferHdPackLoads) {
+    const prev = deferredSc2Packs.get(packId)
+    if (!prev || priority === 'live') {
+      deferredSc2Packs.set(packId, {chunkLoader, priority})
+    }
+    return
+  }
   const gen = cacheGeneration
   const job = (async () => {
     const mod = await loadModule<{default?: Record<string, unknown>} | Record<string, unknown>>(packId)
@@ -313,7 +360,11 @@ export function upgradeHumanEnamelMaps(
   onUpgraded?: () => void,
 ): void {
   const loadModule = chunkLoader?.loadModule
-  if (!maps || !loadModule) return
+  if (!maps || !loadModule || !chunkLoader) return
+  if (deferHdPackLoads && !humanEnamelResolved && !humanEnamelJob) {
+    deferredHumanEnamelArgs.push({maps, chunkLoader, onUpgraded})
+    return
+  }
   if (!humanEnamelJob) {
     const gen = cacheGeneration
     humanEnamelJob = (async () => {

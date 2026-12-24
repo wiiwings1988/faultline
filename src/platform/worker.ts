@@ -17,6 +17,7 @@ class MatchClock {
   private last = 0
   private fraction = 0
   private manual = false
+  private lastSentCreepRev = -1
 
   private advance(count: number, request?: number) {
     const fx: FX[] = []
@@ -34,13 +35,22 @@ class MatchClock {
     if (fx.length) frame.fx = fx.concat(frame.fx)
     frame.note ??= note
     if (frame.winner !== null) this.rate = 0
-    postMessage({frame, request} satisfies Reply)
+    let creepUnchanged = false
+    const creepRev = frame.creep?.revision ?? -1
+    if (frame.creep && creepRev === this.lastSentCreepRev) {
+      creepUnchanged = true
+      frame.creep = undefined
+    } else {
+      this.lastSentCreepRev = creepRev
+    }
+    postMessage({frame, request, ...(creepUnchanged ? {creepUnchanged: true} : {})} satisfies Reply)
   }
   receive(r: MatchRequest) {
     if (r.type === 'reset') {
       this.rate = 0
       this.fraction = 0
       this.manual = r.manual
+      this.lastSentCreepRev = -1
       if (r.map === 'local') {
         if (!r.layout) throw Error('缺少本地地图数据')
         installLocalRegion(makeLocalRegion(r.layout))
@@ -265,11 +275,13 @@ class MenuDefenseClock {
   receive(request: MenuDefenseRequest) {
     try {
       if (request.type === 'menu-defense-start') {
-        this.model = new MenuDefenseSimulation(64)
+        this.model = new MenuDefenseSimulation(0)
         this.paused = false
         this.fraction = 0
         this.last = performance.now()
         this.publish()
+      } else if (request.type === 'menu-defense-unlock') {
+        this.model?.unlockKinds(request.kinds)
       } else if (request.type === 'menu-defense-pause') {
         this.paused = request.paused
         this.fraction = 0

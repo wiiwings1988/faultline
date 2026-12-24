@@ -7,7 +7,7 @@ import {BattlefieldLightPool} from '../effects/battle-lights.mjs'
 import {CrispCombatVfx} from '../effects/crisp-combat-vfx.mjs'
 import {VolumeAsset} from '../effects/volume-asset.mjs'
 import {updateBattleWeather} from '../models/weather-coat.mjs'
-import {pumpHdTextureSwaps} from '../sc2/shared-textures.ts'
+import {pumpHdTextureSwaps, setDeferHdTexturePacks} from '../sc2/shared-textures.ts'
 
 const EMPTY_SELECTION = new Set()
 /** Matches `MENU_DEFENSE_Z_OFFSET = 256` in `src/domain/menu-defense.ts` (`worldZ = simY - 256`). */
@@ -106,7 +106,7 @@ export async function createMainMenuDefenseDirector({
   battle3,
   chunkLoader,
   createMenuDefenseSession,
-  initialWeather = 'clear',
+  initialWeather = 'rain',
   emitBattleCue,
   isDisposed,
 }) {
@@ -125,6 +125,12 @@ export async function createMainMenuDefenseDirector({
   renderer.toneMapping = T.NoToneMapping
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = T.PCFSoftShadowMap
+  await nextFrame(gl)
+  if (isDisposed?.()) {
+    renderer.dispose()
+    restoreBattleGlState(gl)
+    return null
+  }
 
   const canHalfFloat = Boolean(
     gl.getExtension('EXT_color_buffer_float') ||
@@ -169,8 +175,9 @@ export async function createMainMenuDefenseDirector({
     return threeTarget
   }
 
-  // Launch the dedicated 20 Hz real `Sim` Web Worker immediately so its 46-tick opening warmup runs in parallel
-  // while the main thread time-slices GLTF parsing and GPU shader pre-compilation.
+  // Start the dedicated 20 Hz real `Sim` Web Worker at Tick 0 (complete base + 7 minerals + 4 actively mining SCVs +
+  // 2 flank Bunkers, 0 combat units) and hold its clock paused until Frame 1 reveals so the user ALWAYS witnesses
+  // the exact T=0 calm base -> 1.0s Zerg canyon rush -> Terran scramble defense sequence from the very beginning!
   let pendingFrames = []
   let acceptFrame = rawFrame => {
     pendingFrames.push(rawFrame)
@@ -184,10 +191,15 @@ export async function createMainMenuDefenseDirector({
         error(msg) {
           console.error('Main menu defense worker error:', msg)
         },
-      }).catch(err => {
-        console.error('Failed to start main menu defense worker:', err)
-        return null
       })
+        .then(inst => {
+          inst?.setPaused(true)
+          return inst
+        })
+        .catch(err => {
+          console.error('Failed to start main menu defense worker:', err)
+          return null
+        })
     : Promise.resolve(null)
 
   // Compute 64^3 3D flame/vapor volume noise in a short-lived background Worker alongside the 20 Hz Sim Worker
@@ -200,7 +212,7 @@ export async function createMainMenuDefenseDirector({
   camera.matrixWorldAutoUpdate = false
 
   const ibl = new BattlefieldIBL()
-  const startWeather = ['clear', 'rain', 'snow', 'sand', 'wind'].includes(initialWeather) ? initialWeather : 'clear'
+  const startWeather = ['clear', 'rain', 'snow', 'sand', 'wind'].includes(initialWeather) ? initialWeather : 'rain'
   const pendingIblWeathers = ['clear', 'rain', 'snow', 'sand', 'wind'].filter(w => w !== startWeather)
   gl.bindVertexArray(null)
   renderer.resetState()
@@ -260,9 +272,10 @@ export async function createMainMenuDefenseDirector({
   actors.setSkinMode('custom')
   actors.upgrades = new Set(['combat_shield'])
 
-  // Defer tech-tree crawl while keeping all combat VFX textures (`firestreak7`, `gunflash1`, `sparks4`, explosions, blood) enabled
+  // Defer tech-tree crawl & restrict VFX to lightweight Main Menu combat pack (`vfx-menu-battle`, ~0.6 MB vs 6.07 MB)
   actors.sc2?.setDeferPrewarm?.(true)
   actors.sc2?.vfx?.setDeferLoad?.(false)
+  actors.sc2?.vfx?.setMenuOnlyMode?.(true)
 
   const effects = new Effects(
     scene,
@@ -291,11 +304,15 @@ export async function createMainMenuDefenseDirector({
     return true
   }
 
-  // Kick off script/binary chunk downloads in parallel while yielding animation frames between GLTF parses
-  // so UI animations stay at 60 FPS and total reveal time stays ~0.45-0.65s.
-  const vfxJob = actors.sc2.vfx.ensureLoaded()
+  // Load ALL base economy props (minerals, carry_mineral, bunkers, building-splats, SCVs), HD textures, AND all
+  // combat unit models upfront behind the curtain so Frame 1 reveals 100% complete with zero piece-by-piece pop-in!
+  setDeferHdTexturePacks(false)
+
+  const vfxJob = actors.sc2.vfx.ensureMenuLoaded
+    ? actors.sc2.vfx.ensureMenuLoaded()
+    : actors.sc2.vfx.ensureLoaded()
   const splatJob = actors.sc2.loadBuildingSplats?.() ?? Promise.resolve()
-  const sc2LiveJob = actors.sc2.preloadModels([
+  const sc2AllJob = actors.sc2.preloadModels([
     'mineral_field',
     'carry_mineral',
     'bunker',
@@ -305,38 +322,26 @@ export async function createMainMenuDefenseDirector({
     'baneling_ex1_death',
   ])
 
-  await Promise.all([vfxJob, splatJob])
+  await Promise.all([
+    vfxJob,
+    splatJob,
+    sc2AllJob,
+    actors.ensureAuthored('scv'),
+    actors.ensureAuthored('firebat'),
+    actors.ensureAuthored('medic'),
+    actors.ensureAuthored('marine'),
+  ])
+  await actors.awaitPendingLoads()
   await nextFrame(gl)
   if (await abortLoad()) return null
 
-  await actors.ensureAuthored('scv')
-  await nextFrame(gl)
-  if (await abortLoad()) return null
+  actors.sc2.enqueueDeathPrewarm?.('zergling_death_fire', 1, 'sc2_zergling')
+  actors.sc2.enqueueDeathPrewarm?.('baneling_ex1_death', 1, 'sc2_baneling')
 
-  await actors.ensureAuthored('marine')
-  await nextFrame(gl)
-  if (await abortLoad()) return null
-
-  await actors.ensureAuthored('medic')
-  await nextFrame(gl)
-  if (await abortLoad()) return null
-
-  await actors.ensureAuthored('firebat')
-  await nextFrame(gl)
-  if (await abortLoad()) return null
-
-  await sc2LiveJob
-  await nextFrame(gl)
-  if (await abortLoad()) return null
-
-  // Stream secondary normal/eviscerate Zergling death clips quietly after opening reveal
+  // Stream secondary Zergling death variants quietly in the background
   void actors.sc2.preloadModels(['zergling_death', 'zergling_death_eviscerate']).then(() => {
     if (!disposed) actors.sc2.enqueueDeathPrewarm?.('zergling_death', 1, 'sc2_zergling')
   }).catch(() => {})
-
-  // Enqueue ONLY the immediate opening Fire/Baneling death rigs for pre-compilation
-  actors.sc2.enqueueDeathPrewarm?.('zergling_death_fire', 1, 'sc2_zergling')
-  actors.sc2.enqueueDeathPrewarm?.('baneling_ex1_death', 1, 'sc2_baneling')
 
   session = await sessionPromise
   if (await abortLoad()) return null
@@ -351,6 +356,8 @@ export async function createMainMenuDefenseDirector({
   let activeWeather = startWeather
   let paused = false
   let iblTrickleFrame = 0
+  let prewarmTrickleFrame = 0
+  let lastStepDtMs = 16
   let audioLive = false
   let lastViewCx = 468
   let currentBoltFlash = 0
@@ -361,6 +368,8 @@ export async function createMainMenuDefenseDirector({
   const announcedBanelingIds = new Set()
   let commRoundRobin = 0
   let zergClawCounter = 0
+  let nextDeployCommTick = 6
+  let nextSwarmSpawnCueTick = 4
   const bridgeFx = []
 
   function worldToPan(x) {
@@ -416,10 +425,10 @@ export async function createMainMenuDefenseDirector({
         if (f.style === 'siege' || f.weaponEffect === 'CrucioShockCannon') {
           const tx = f.tx ?? f.x
           const tz = f.ty ?? f.y
-          pushBridgeFx('blast', f.x + 26, f.y, f.x + 26, f.y, 0.14, 34, true)
-          pushBridgeFx('blast', tx, tz, tx, tz, 0.42, 74, false)
+          pushBridgeFx('beam', f.x + 26, f.y, tx, tz, 0.16, 36, true)
+          pushBridgeFx('death', tx, tz, tx, tz, 0.44, 78, true)
         } else if (f.team === 0 && (f.style === 'gauss' || f.weaponEffect === 'GuassRifle')) {
-          pushBridgeFx('shot', f.x, f.y, f.tx ?? f.x + 90, f.ty ?? f.y, 0.08, 28, true)
+          pushBridgeFx('beam', f.x, f.y, f.tx ?? f.x + 90, f.ty ?? f.y, 0.09, 28, true)
           if (audioLive && emitBattleCue) {
             emitBattleCue('rifle', worldToPan(f.x))
             // Occasional tactical English radio comm from firing Marines
@@ -436,7 +445,7 @@ export async function createMainMenuDefenseDirector({
       } else if (f.type === 'blast' || f.type === 'fall') {
         const isExplosive = f.cause === 'explosive' || f.deathType === 'blast' || f.subject?.kind === 'sc2_baneling'
         if (f.type === 'blast' && isExplosive) {
-          pushBridgeFx('blast', f.x, f.y, f.x, f.y, 0.36, f.subject?.kind === 'sc2_baneling' ? 62 : 48, false)
+          pushBridgeFx('death', f.x, f.y, f.x, f.y, 0.42, f.subject?.kind === 'sc2_baneling' ? 76 : 56, true)
         }
         if (audioLive && emitBattleCue && f.subject) {
           if (f.team === 0) {
@@ -478,8 +487,9 @@ export async function createMainMenuDefenseDirector({
             rampZergCount++
             rampZergX += e.x
           }
-          // Fresh wave pouring into the visible canyon ramp throat
-          if (!prev && e.kind === 'sc2_zergling') {
+          // Fresh wave pouring into the visible canyon ramp throat (throttled to 1 cue per emerging wave)
+          if (!prev && e.kind === 'sc2_zergling' && currentTick >= nextSwarmSpawnCueTick) {
+            nextSwarmSpawnCueTick = currentTick + 28
             emitBattleCue('zerg_swarm', worldToPan(Math.min(e.x, 960)))
           }
           // Approaching Baneling rolling into the ramp mouth -> volatile acid-sac gurgle & shriek
@@ -491,11 +501,18 @@ export async function createMainMenuDefenseDirector({
         }
         if (e.team !== 0) continue
         const prev = previous.get(e.id)
-        // Newly spawned reinforcement marching out from `makeBase`
-        if (!prev && currentTick > 50) {
-          if (e.kind === 'firebat') emitBattleCue('voice_firebat_comm', worldToPan(e.x))
-          else if (e.kind === 'sc2_marine' || e.kind === 'marine') emitBattleCue('voice_marine_comm', worldToPan(e.x))
-          else if (e.kind === 'medic') emitBattleCue('voice_medic_comm', worldToPan(e.x))
+        // Newly deployed squad leader or reinforcement marching out from `makeBase` (throttled to 1 crisp call per squad)
+        if (!prev && currentTick >= nextDeployCommTick) {
+          if (e.kind === 'firebat') {
+            nextDeployCommTick = currentTick + 54
+            emitBattleCue('voice_firebat_comm', worldToPan(e.x))
+          } else if (e.kind === 'medic') {
+            nextDeployCommTick = currentTick + 54
+            emitBattleCue('voice_medic_comm', worldToPan(e.x))
+          } else if (e.kind === 'sc2_marine' || e.kind === 'marine') {
+            nextDeployCommTick = currentTick + 54
+            emitBattleCue('voice_marine_comm', worldToPan(e.x))
+          }
         }
         // Heavy combat hit crossing distress threshold -> English `hurt` cry (which triggers Medic radio reply!)
         const hpRatio = e.maxHp > 0 ? e.hp / e.maxHp : 1
@@ -533,7 +550,8 @@ export async function createMainMenuDefenseDirector({
     receivedAt = nowMs
   }
 
-  // Drain opening frame(s) from Worker so live units are already populated in `scene` for shader pre-compilation
+  // Drain Tick-0 frame (7 minerals + 4 actively mining SCVs + 2 flank Bunkers, 0 combat units)
+  // and pre-upload all HD textures + pre-compile all combat unit & ability shaders BEFORE Frame 1 reveals!
   acceptFrame = applyWorkerFrame
   if (pendingFrames.length > 0) {
     const latest = pendingFrames[pendingFrames.length - 1]
@@ -543,11 +561,9 @@ export async function createMainMenuDefenseDirector({
     actors.finish(simTime, undefined, false, undefined, 1)
   }
 
-  // Slice 7..N: Offscreen GPU texture & ability/death shader prewarm (with `renderer.resetState()` + `nextFrame(gl)`
-  // between every slice so shared WebGL2 state with `battle3` stays pristine and first casts hit 0.00ms warm programs)
+  const warmW = Math.max(320, glCanvas.width || 960)
+  const warmH = Math.max(180, glCanvas.height || 540)
   {
-    const warmW = Math.max(320, glCanvas.width || 960)
-    const warmH = Math.max(180, glCanvas.height || 540)
     const warmTarget = ensureTarget(warmW, warmH)
     camera.position.set(625, 2900, 3500)
     camera.lookAt(625, 0, 0)
@@ -557,19 +573,77 @@ export async function createMainMenuDefenseDirector({
     camera.aspect = warmW / warmH
     camera.updateProjectionMatrix()
 
+    // Upload all decoded HD textures onto GPU upfront so minerals, SCVs, Bunkers & troops never pop in resolution
+    for (let k = 0; k < 48; k++) {
+      gl.bindVertexArray(null)
+      renderer.resetState()
+      if (pumpHdTextureSwaps(renderer, 2, 6) === 0) break
+      await nextFrame(gl)
+      if (await abortLoad()) return null
+    }
+
     gl.bindVertexArray(null)
     renderer.resetState()
     crispVfx.prewarm(renderer, camera, scene, warmTarget)
+    await nextFrame(gl)
+    if (await abortLoad()) return null
+
+    gl.bindVertexArray(null)
+    renderer.resetState()
     actors.impacts.prewarm(renderer, camera, scene, warmTarget)
     await nextFrame(gl)
     if (await abortLoad()) return null
 
-    for (let slice = 0; slice < 12 && actors.hasPendingGpuPrewarm(); slice++) {
+    // Pre-compile all combat unit meshes & ability shaders (Zergling, Baneling, Firebat push+vent, Medic beam, Marine flash)
+    // offscreen behind the curtain so zero shader compilation stutters occur when Zerg rush in at T=0.15s or Terran scrambles at T=1.15s!
+    const holder = new T.Group()
+    holder.position.set(625, -900, 0)
+    const dummies = []
+    const zDummy = actors.sc2.create('zergling', 'sc2_zergling', 1, 990001)
+    if (zDummy) { dummies.push(zDummy); holder.add(zDummy.root) }
+    const baneDummy = actors.sc2.create('baneling', 'sc2_baneling', 1, 990004)
+    if (baneDummy) { dummies.push(baneDummy); holder.add(baneDummy.root) }
+    const fbDummy = actors.firebat?.create('firebat', 0)
+    if (fbDummy) {
+      renderer.initTexture(actors.volume.field)
+      fbDummy.update({id: 990002, x: 0, y: 0, moving: false, firebat: {mode: 'push', heat: 0.65, yaw: 0, timer: 0}}, 0.24)
+      fbDummy.update(
+        {id: 990002, x: 0, y: 0, moving: false, firebat: {mode: 'vent', heat: 0.85, yaw: 0, timer: 1.5}},
+        0.34,
+        () => ({x: 1, z: 0, gust: 0.85}),
+      )
+      dummies.push(fbDummy)
+      holder.add(fbDummy.root)
+    }
+    const medDummy = actors.medic?.create(0)
+    if (medDummy) {
+      medDummy.update({id: 990003, x: 0, y: 0, moving: false, healingTarget: 2}, 0.25)
+      medDummy.link(new T.Vector3(18, 16, 0), 10, 0.25)
+      dummies.push(medDummy)
+      holder.add(medDummy.root)
+    }
+    const marDummy = actors.marine?.create('marine', 0)
+    if (marDummy) {
+      const flashMesh = marDummy.root.getObjectByName('RifleFlash')
+      if (flashMesh) flashMesh.visible = true
+      dummies.push(marDummy)
+      holder.add(marDummy.root)
+    }
+    holder.traverse(n => {
+      if (n.isMesh) n.frustumCulled = false
+    })
+    scene.add(holder)
+
+    for (let slice = 0; slice < 14 && actors.hasPendingGpuPrewarm(); slice++) {
       gl.bindVertexArray(null)
       renderer.resetState()
-      actors.pumpGpuPrewarm(renderer, camera, 10, warmTarget, false)
+      actors.pumpGpuPrewarm(renderer, camera, 8, warmTarget, false)
       await nextFrame(gl)
-      if (await abortLoad()) return null
+      if (await abortLoad()) {
+        scene.remove(holder)
+        for (const d of dummies) d.dispose?.()
+        return null
+      }
     }
 
     gl.bindVertexArray(null)
@@ -582,9 +656,14 @@ export async function createMainMenuDefenseDirector({
       renderer.compile(scene, camera)
     }
     renderer.setRenderTarget(prevTarget)
+    scene.remove(holder)
+    holder.clear()
+    for (const d of dummies) d.dispose?.()
     await nextFrame(gl)
     if (await abortLoad()) return null
   }
+
+  let clockReleased = false
 
   const tmpBlend = new T.Color()
   const tmpInvVp = new T.Matrix4()
@@ -606,11 +685,15 @@ export async function createMainMenuDefenseDirector({
 
     let boltFlash = 0
     if (rain) {
-      const phase = ((simTime + 16.166667) % 12) - 6
-      if (phase > -0.085 && phase < 0.37) {
-        const s0 = T.MathUtils.smoothstep(phase, -0.085, 0)
-        const s1 = 1 - T.MathUtils.smoothstep(phase, 0.008, 0.37)
-        boltFlash = s0 * s1
+      if (typeof battle3.stormFlash === 'function') {
+        boltFlash = battle3.stormFlash(v.t ?? simTime, v.thunderIntensity ?? 0.92)
+      } else {
+        const phase = ((simTime + 16.166667) % 12) - 6
+        if (phase > -0.085 && phase < 0.37) {
+          const s0 = T.MathUtils.smoothstep(phase, -0.085, 0)
+          const s1 = 1 - T.MathUtils.smoothstep(phase, 0.008, 0.37)
+          boltFlash = s0 * s1
+        }
       }
     }
     currentBoltFlash = boltFlash
@@ -742,13 +825,17 @@ export async function createMainMenuDefenseDirector({
   restoreBattleGlState(gl)
 
   return {
+    whenFrontlineReady() {
+      return Promise.resolve()
+    },
     setPaused(nextPaused) {
       paused = Boolean(nextPaused)
       if (!paused) receivedAt = performance.now()
-      session?.setPaused(paused)
+      if (clockReleased) session?.setPaused(paused)
     },
     step(dt, weather = 'clear') {
       if (disposed) return
+      lastStepDtMs = Math.max(1, dt * 1000)
       activeWeather = weather
 
       const nowMs = performance.now()
@@ -784,12 +871,12 @@ export async function createMainMenuDefenseDirector({
             const yaw = e.firebat.yaw ?? e.angle ?? 0
             const reach = mode === 'push' ? 76 : 56
             pushBridgeFx(
-              'flame',
+              'beam',
               e.x + Math.cos(yaw) * 18,
               e.y + Math.sin(yaw) * 18,
               e.x + Math.cos(yaw) * reach,
               e.y + Math.sin(yaw) * reach,
-              0.06,
+              0.08,
               mode === 'push' ? 56 : 42,
               true,
             )
@@ -824,6 +911,11 @@ export async function createMainMenuDefenseDirector({
     },
     renderOverlay(bridge, v) {
       if (disposed) return false
+      if (!clockReleased && !paused) {
+        clockReleased = true
+        receivedAt = performance.now()
+        session?.setPaused(false)
+      }
       audioLive = true
       try {
         const w = v.w, h = v.h
@@ -844,9 +936,10 @@ export async function createMainMenuDefenseDirector({
             scene.environment = ibl.update(renderer, {scene: 'terrain', style: 'default', weather: activeWeather})
           }
         }
-        pumpHdTextureSwaps(renderer, 2, 1)
-        if (actors.hasPendingGpuPrewarm()) {
-          actors.pumpGpuPrewarm(renderer, camera, 8, target, false)
+        pumpHdTextureSwaps(renderer, lastStepDtMs, 1)
+        if (lastStepDtMs <= 18.5 && actors.hasPendingGpuPrewarm() && ++prewarmTrickleFrame >= 6) {
+          prewarmTrickleFrame = 0
+          actors.pumpGpuPrewarm(renderer, camera, lastStepDtMs, target, false)
         }
 
         const targetFbo = renderer.properties.get(target)?.__webglFramebuffer
@@ -896,6 +989,7 @@ export async function createMainMenuDefenseDirector({
     dispose() {
       if (disposed) return
       disposed = true
+      setDeferHdTexturePacks(false)
       session?.dispose()
       session = null
       effects.reset()

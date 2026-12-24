@@ -10,12 +10,14 @@ import {createCandidate} from './units/candidate.mjs'
 import {FirebatStage} from './units/firebat.mjs'
 import {MedicStage,pairAngle} from './units/medic.mjs'
 import {ReaperStage} from './units/reaper.mjs'
+import {GhostStage} from './units/ghost.mjs'
 import {ScvStage} from './units/scv.mjs'
 import {classicStage} from './units/classic.mjs'
 import {units,referenceOnly} from './catalog.mjs'
 
 const adapters={marine:MarineStage,marine09:Marine09Stage,marine10:Marine10Stage,
-  marine11:Marine11Stage,marine12:Marine12Stage,firebat:FirebatStage,medic:MedicStage,reaper:ReaperStage,scv:ScvStage}
+  marine11:Marine11Stage,marine12:Marine12Stage,firebat:FirebatStage,medic:MedicStage,reaper:ReaperStage,
+  ghost:GhostStage,scv:ScvStage}
 export async function createStage(s,bytes){
   const canvas=document.createElement('canvas')
   const {id,team,field}=s
@@ -73,9 +75,9 @@ class Studio {
     const {angle,elevation,field,clip,zoom}=s
     const aspect=canvas.width/canvas.height
     const heavy=this.id==='firebat',fire=heavy&&[2,3].includes(clip)&&s.effects
-    const scv=this.id==='scv',medic=this.id==='medic'
-    const firing=!heavy&&!scv&&!medic&&clip===2,venting=heavy&&clip===4&&s.effects
-    const fallen=!scv&&!medic&&clip===(heavy?5:3)
+    const scv=this.id==='scv',medic=this.id==='medic',ghost=this.id==='ghost'
+    const firing=!heavy&&!scv&&!medic&&!ghost&&clip===2,venting=heavy&&clip===4&&s.effects
+    const fallen=!scv&&!medic&&!ghost&&clip===(heavy?5:3)
     let h=heavy?4.52:3.16,w=heavy?4.65:2.7
     center.set(0,heavy?1.58:1.145,0)
     if(firing){center.z=.76;h=3.6;w=4.15}
@@ -143,6 +145,18 @@ class Studio {
         h=4.8+4.55*Math.abs(Math.sin(angle-pairAngle))*Math.sin(elevation)
       }
     }
+    if(ghost){
+      // Use a single framing for both halves of deployment. Only a dedicated
+      // prone study lowers the focus, so the camera never chases a moving head.
+      const key=units.ghost.clips[clip].key
+      const prone=key==='prone'
+      const transition=prone||key==='deploy'||key==='pack'||key==='cycle'
+      const scattered=key==='death'&&s.death==='blast'
+      center.set(0,field?.72:prone?.32:key==='death'?.72:.79,scattered?0:key==='death'?.2:.28)
+      const depth=Math.sin(elevation)
+      w=field?14:scattered?6.8:key==='death'?4.35:transition?3.95:key==='attack'?3.65:3.1
+      h=field?13.8:scattered?5.5:key==='death'?2.68+1.84*depth:transition?(prone?1.65:2.42)+2.45*depth:2.46+1.15*depth
+    }
     if(this.id==='reaper'){
       // A common flight crop keeps both outer guns in frame while the
       // cartridges detach, bank and return. Ground clips share a closer crop.
@@ -170,10 +184,10 @@ class Studio {
     this.frame(s)
     this.light.floor.material.uniforms.stride.value=s.stride
     for(const [i,instance] of this.instances.entries()){
-      const phase=i===0||this.id==='reaper'?s.phase:(s.phase+i*.381966)%1
+      const phase=i===0||this.id==='reaper'||this.id==='ghost'?s.phase:(s.phase+i*.381966)%1
       instance.inspect?.(s.inspection)
       if(this.id==='scv')instance.sample(s.clip,phase*this.duration(s),s.effects,s.stride+i*.381966*units.scv.stride)
-      else if(this.id==='medic')instance.sample(s.clip,phase*this.duration(s),s.effects,s.death,s.field)
+      else if(units[this.id].deaths)instance.sample(s.clip,phase*this.duration(s),s.effects,s.death,s.field)
       else instance.sample(s.clip,phase*this.duration(s),s.effects)
     }
     this.renderer.render(this.scene,this.camera)

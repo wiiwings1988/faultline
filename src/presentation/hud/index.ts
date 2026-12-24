@@ -495,8 +495,12 @@ export class Hud {
   private root: HTMLElement
   private leftRail: HTMLElement
   private leftRailKey = ''
+  private leftRailFastKey = ''
   private groups: HTMLElement
+  private extraGroups: HTMLElement
   private groupKey = ''
+  private groupFastKey = ''
+  private messageEl: HTMLElement
   private tip: HTMLElement
   private cheatForm: HTMLFormElement
   private cheatInput: HTMLInputElement
@@ -536,6 +540,8 @@ export class Hud {
     this.dialog = new Dialog(host.querySelector('.hud-modal')!)
     this.leftRail = host.querySelector('.hud-left-rail')!
     this.groups = host.querySelector('.hud-groups')!
+    this.extraGroups = host.querySelector('.extra-groups')!
+    this.messageEl = host.querySelector<HTMLElement>('.hud-message')!
     this.tip = host.querySelector('.hud-tip')!
     this.cheatForm = host.querySelector<HTMLFormElement>('.hud-cheat-bar')!
     this.cheatInput = host.querySelector<HTMLInputElement>('.hud-cheat-input')!
@@ -736,7 +742,10 @@ export class Hud {
     }
   }
 
-  private shortcuts(v: HudView): void {
+  private shortcuts(v: HudView, selSig: string, groupsSig: string): void {
+    const fastKey = `${v.frame.tick}|${selSig}|${groupsSig}`
+    if (fastKey === this.groupFastKey) return
+    this.groupFastKey = fastKey
     const selected = v.selection.map(e => e.id)
     const current = new Set(v.frame.entities.filter(e => !e.team).map(e => e.id))
     const groups = [...v.groups].map(([n, ids]) => [n, ids.filter(id => current.has(id)).length] as const).filter(([, n]) => n)
@@ -751,7 +760,7 @@ export class Hud {
           '点击或 Ctrl + ' + n + ' 保存当前编队', '<kbd>' + n + '</kbd><span>' + (live ? '编队' : '未编组') + '</span><b>' +
           (live ? ids.length : '−') + '</b>', active ? 'active' : '', !live && !v.selection.some(e => e.team === 0))
       }).join('')
-      this.root.querySelector('.extra-groups')!.innerHTML = groups.filter(([n]) => !/[1-4]/.test(n)).map(([n, count]) =>
+      this.extraGroups.innerHTML = groups.filter(([n]) => !/[1-4]/.test(n)).map(([n, count]) =>
         key('group:' + n, '编队 ' + n, '选择编队，再按一次定位', '<kbd>' + n + '</kbd>' + glyph('army') + count)).join('')
     }
   }
@@ -812,7 +821,7 @@ export class Hud {
     if (document.activeElement === this.cheatInput) this.cheatInput.blur()
   }
 
-  private renderLeftRail(v: HudView, race: Sc2Race): void {
+  private renderLeftRail(v: HudView, race: Sc2Race, selSig: string, groupsSig: string): void {
     const isSc2 = v.scenario === 'sc2'
     const roster = v.frame.rosterMode ?? v.rosterMode
     if (this.root.dataset.scenario !== v.scenario) {
@@ -822,10 +831,15 @@ export class Hud {
     if (!isSc2) {
       if (this.leftRailKey) {
         this.leftRailKey = ''
+        this.leftRailFastKey = ''
         this.leftRail.replaceChildren()
       }
       return
     }
+    const subSig = v.groupSubgroups ? [...v.groupSubgroups.entries()].map(([k, val]) => `${k}:${val}`).join(',') : ''
+    const fastKey = `${v.frame.tick}|${race}|${roster??''}|${v.skinMode}|${v.production?1:0}|${v.activeSubgroup??''}|${selSig}|${groupsSig}|${subSig}`
+    if (fastKey === this.leftRailFastKey) return
+    this.leftRailFastKey = fastKey
     const allies = v.frame.entities.filter(e => e.team === 0 && e.hp > 0 && e.started !== false)
     const allyById = new Map<number, (typeof allies)[number]>()
     for (const a of allies) allyById.set(a.id, a)
@@ -974,21 +988,28 @@ export class Hud {
     // A local response on targeting or on the selected squad's opening shot.
     // Simulation time keeps the material still while paused and during postgame.
     if (tick < this.lastTick || activeRace !== this.activePlayerRace) this.pulseAt = -HZ
+    const tickChanged = tick !== this.lastTick
     if (v.playing && !v.modal && v.frame.winner === null) {
       const targeting = v.mode !== this.currentMode && v.mode.startsWith('ability:')
-      const firing = tick !== this.lastTick && tick - this.pulseAt >= HZ && v.frame.fx.some(fx =>
+      const firing = tickChanged && tick - this.pulseAt >= HZ && v.selection.length > 0 && v.frame.fx.some(fx =>
         fx.type === 'shot' && fx.team === 0 && v.selection.some(unit => unit.id === fx.shooterId))
       if (targeting || firing) this.pulseAt = tick
     }
+    const modeChanged = v.mode !== this.currentMode
     this.lastTick = tick
     this.currentMode = v.mode
     this.activePlayerRace = activeRace
     this.activeTechRoster = v.scenario === 'sc2' ? v.frame.rosterMode ?? v.rosterMode : undefined
     syncBattleCursorTheme(activeRace)
+    const selSig = v.selection.length ? v.selection.map(e => e.id).join(',') : ''
+    let groupsSig = ''
+    for (const [k, ids] of v.groups) {
+      if (ids.length) groupsSig += `${k}:${ids.join(',')};`
+    }
     const pulse = Math.max(0, 1 - (tick - this.pulseAt) / (HZ * .55)) ** 2
     this.housing.render(!!v.production, v.production?.quick, activeRace, tick / HZ, pulse)
     this.header(v, activeRace)
-    this.renderLeftRail(v, activeRace)
+    this.renderLeftRail(v, activeRace, selSig, groupsSig)
     this.radar.render(v)
     this.inspector.render(v)
     this.production.render(v)
@@ -997,14 +1018,18 @@ export class Hud {
       this.radio.render(v)
     }
     this.dialog.render(v)
-    this.shortcuts(v)
-    const msg = this.root.querySelector<HTMLElement>('.hud-message')!
+    this.shortcuts(v, selSig, groupsSig)
     const aim = v.actions.find(a => a.id === v.mode)
     const label = aim ? aim.label : v.mode.startsWith('build:') ? D[v.mode.slice(6) as Kind]?.name : ''
     const line = v.message || (v.mode === 'heal' ? '优先治疗　左键指定友方地面生物或飞行死神 · 右键取消'
       : label ? label + '　左键指定位置 · 右键取消' : '')
-    if (msg.textContent !== line) msg.textContent = line
-    if (this.activeTip && (!this.activeTip.isConnected || !this.activeTip.getClientRects().length)) this.tooltip()
-    if (this.activeTip && this.activeTip.dataset.tip !== this.tip.textContent) this.tooltip(this.activeTip)
+    if (this.messageEl.textContent !== line) this.messageEl.textContent = line
+    if (this.activeTip) {
+      if (!this.activeTip.isConnected || this.activeTip.hidden || ((tickChanged || modeChanged) && !this.activeTip.getClientRects().length)) {
+        this.tooltip()
+      } else if (this.activeTip.dataset.tip !== this.tip.textContent) {
+        this.tooltip(this.activeTip)
+      }
+    }
   }
 }

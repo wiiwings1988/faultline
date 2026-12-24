@@ -172,16 +172,12 @@ vec3 lolFog_shroudPlanePos(vec2 screenUv) {
   return pNear + dir * t;
 }
 
-vec3 applyLoLFog(vec3 sceneCol, vec2 screenUv, float rawDepth) {
+vec3 applyLoLFogWorld(vec3 sceneCol, vec2 screenUv, float rawDepth, vec3 worldPos) {
   // Off-platform pixels look past the floating tactical slab into the 3D orbital skybox.
   bool hasGeometry = rawDepth < 0.9998;
   if (!hasGeometry) {
     return sceneCol;
   }
-  // Smooth depth-independent Y=0 ray-plane intersection for unexplored shroud clouds
-  // so hidden 3D cliffs, props, and wellheads never tear or silhouette through unexplored fog.
-  vec3 shroudPos = lolFog_shroudPlanePos(screenUv);
-  vec3 worldPos = filmWorld(screenUv, rawDepth);
 
   vec2 baseUv = vec2(worldPos.x / fogMapSize.x, 1.0 - worldPos.z / fogMapSize.y);
   vec2 raw0 = lolFog_sampleBicubicRG(fogMap, clamp(baseUv, 0.0, 1.0), fogTexSize);
@@ -210,8 +206,11 @@ vec3 applyLoLFog(vec3 sceneCol, vec2 screenUv, float rawDepth) {
     4.0 * raw0.x * (1.0 - raw0.x),
     4.0 * raw0.y * (1.0 - raw0.y) * (1.0 - raw0.x)
   );
-  vec2 warpedUv = clamp(baseUv + warp * (22.0 / max(fogMapSize, vec2(1.0))) * edgeMask0, 0.0, 1.0);
-  vec2 rawFog = mix(raw0, lolFog_sampleBicubicRG(fogMap, warpedUv, fogTexSize), min(1.0, edgeMask0 * 1.25));
+  vec2 rawFog = raw0;
+  if (edgeMask0 > 0.001) {
+    vec2 warpedUv = clamp(baseUv + warp * (22.0 / max(fogMapSize, vec2(1.0))) * edgeMask0, 0.0, 1.0);
+    rawFog = mix(raw0, lolFog_sampleBicubicRG(fogMap, warpedUv, fogTexSize), min(1.0, edgeMask0 * 1.25));
+  }
 
   float rawVis  = clamp(rawFog.x, 0.0, 1.0);
   float rawHist = clamp(max(rawFog.y, rawVis), 0.0, 1.0);
@@ -225,16 +224,20 @@ vec3 applyLoLFog(vec3 sceneCol, vec2 screenUv, float rawDepth) {
   hist = max(hist, vis);
 
   // --- Zone 2: Unexplored Abyssal Shroud (Sampled strictly on flat shroudPos.xz with ZERO zMap or sceneCol bleed) ---
-  vec2 sp = shroudPos.xz * 0.0056;
-  float sn1 = lolFog_noise(sp + vec2(fogTime * 0.038, fogTime * 0.024));
-  float sn2 = lolFog_noise(sp * 1.76 + vec2(-fogTime * 0.031, fogTime * 0.036) + vec2(3.7, 8.1));
-  vec2 swarp = (vec2(sn1, sn2) - 0.5) * 0.95;
-  float sBillow = lolFog_noise(sp * 1.24 + swarp + vec2(fogTime * 0.022, -fogTime * 0.017));
-  float sWisp   = lolFog_noise(sp * 2.85 - swarp * 0.65 + vec2(-fogTime * 0.048, fogTime * 0.037));
-  float cloudCrest = smoothstep(0.24, 0.88, sBillow * 0.68 + sWisp * 0.32);
-  vec3 abyssDeep  = vec3(0.010, 0.015, 0.026);
-  vec3 abyssCloud = vec3(0.024, 0.040, 0.068);
-  vec3 unexploredCol = mix(abyssDeep, abyssCloud, cloudCrest);
+  vec3 unexploredCol = vec3(0.0);
+  if (hist < 0.999) {
+    vec3 shroudPos = lolFog_shroudPlanePos(screenUv);
+    vec2 sp = shroudPos.xz * 0.0056;
+    float sn1 = lolFog_noise(sp + vec2(fogTime * 0.038, fogTime * 0.024));
+    float sn2 = lolFog_noise(sp * 1.76 + vec2(-fogTime * 0.031, fogTime * 0.036) + vec2(3.7, 8.1));
+    vec2 swarp = (vec2(sn1, sn2) - 0.5) * 0.95;
+    float sBillow = lolFog_noise(sp * 1.24 + swarp + vec2(fogTime * 0.022, -fogTime * 0.017));
+    float sWisp   = lolFog_noise(sp * 2.85 - swarp * 0.65 + vec2(-fogTime * 0.048, fogTime * 0.037));
+    float cloudCrest = smoothstep(0.24, 0.88, sBillow * 0.68 + sWisp * 0.32);
+    vec3 abyssDeep  = vec3(0.010, 0.015, 0.026);
+    vec3 abyssCloud = vec3(0.024, 0.040, 0.068);
+    unexploredCol = mix(abyssDeep, abyssCloud, cloudCrest);
+  }
 
   if (hist <= 0.0005 && vis <= 0.0005) {
     return unexploredCol;
@@ -275,6 +278,9 @@ vec3 applyLoLFog(vec3 sceneCol, vec2 screenUv, float rawDepth) {
   finalCol += vec3(0.024, 0.052, 0.098) * shroudRim * (0.42 + 0.58 * billow);
 
   return clamp(finalCol, vec3(0.0), vec3(1.0));
+}
+vec3 applyLoLFog(vec3 sceneCol, vec2 screenUv, float rawDepth) {
+  return rawDepth < 0.9998 ? applyLoLFogWorld(sceneCol, screenUv, rawDepth, filmWorld(screenUv, rawDepth)) : sceneCol;
 }
 `
 
@@ -369,6 +375,12 @@ export class Visibility {
   #lastLingering = []
   #hasSc2Units = false
   #lastDrawNow = null
+  #prevStampBuf = new Float32Array(MAX_CASTERS * 4)
+  #prevCount = -1
+  #prevCheckElevation = null
+  #decayRemaining = 0.36
+  #tmpClearColor = new T.Color()
+  #fogState = {active: false, map: null, texSize: this.#texSize, mapSize: this.#mapSize, time: 0}
 
   constructor(_scene) {
     // Preserves Stage's `this.visibility.mesh.visible` contract for GM `fogVisible` & `overview()` toggles
@@ -512,6 +524,8 @@ export class Visibility {
     this.#clearRequested = true
     this.#historyQueue.length = 0
     this.#lastDrawNow = null
+    this.#prevCount = -1
+    this.#decayRemaining = 0.36
   }
 
   #packCasters(entities, sweeps, lingering, checkElevation) {
@@ -596,10 +610,50 @@ export class Visibility {
 
     this.#time = time
 
+    const checkElevation = Boolean(this.region) && this.#hasSc2Units
+    const activeEntities = poses ?? frame?.entities ?? []
+    const liveCount = this.#packCasters(activeEntities, this.#lastSweeps, this.#lastLingering, checkElevation)
+
+    let castersChanged = liveCount !== this.#prevCount || checkElevation !== this.#prevCheckElevation
+    if (!castersChanged) {
+      const buf = this.#stampBuf
+      const prev = this.#prevStampBuf
+      for (let i = 0, len = liveCount * 4; i < len; i++) {
+        if (Math.abs(buf[i] - prev[i]) > 0.05) {
+          castersChanged = true
+          break
+        }
+      }
+    }
+
+    const mustRun = this.#clearRequested || this.#snapDecay || this.#historyQueue.length > 0
+    if (mustRun || castersChanged) {
+      this.#decayRemaining = 0.36
+    }
+
+    // Skip all 7 full-RT GPU passes when vision & exploration are completely settled.
+    if (!mustRun && !castersChanged && this.#decayRemaining <= 0) {
+      this.#lastDrawNow = nowMs
+      return
+    }
+
+    // Between 20 Hz simulation ticks, cap interpolated fog redraws to ~30 Hz (imperceptible through 17x17 Gaussian).
+    if (!mustRun && this.#lastDrawNow !== null && nowMs - this.#lastDrawNow < 30) {
+      return
+    }
+
     const dt = this.#lastDrawNow === null ? 0.016 : Math.max(0, Math.min(0.1, (nowMs - this.#lastDrawNow) * 0.001))
     this.#lastDrawNow = nowMs
+    if (!mustRun && !castersChanged) {
+      this.#decayRemaining = Math.max(0, this.#decayRemaining - dt)
+    }
 
-    const checkElevation = Boolean(this.region) && this.#hasSc2Units
+    this.#prevCount = liveCount
+    this.#prevCheckElevation = checkElevation
+    if (liveCount > 0) {
+      this.#prevStampBuf.set(this.#stampBuf.subarray(0, liveCount * 4))
+    }
+
     this.#stampMat.uniforms.uCheckCliff.value = checkElevation ? 1 : 0
 
     const prevTarget = renderer.getRenderTarget()
@@ -612,7 +666,7 @@ export class Visibility {
       // 1. Clear or temporally decay active vision (~0.24s silky fog roll-in behind moving/fallen units)
       if (this.#clearRequested) {
         this.#clearRequested = false
-        const prevColor = renderer.getClearColor(new T.Color())
+        const prevColor = renderer.getClearColor(this.#tmpClearColor)
         const prevAlpha = renderer.getClearAlpha()
         renderer.setClearColor(0x000000, 0)
         for (const rt of [this.#rawHistoryTarget, this.#rawVisionTarget, this.#blurTempTarget, this.#blurredFogTarget]) {
@@ -631,7 +685,9 @@ export class Visibility {
       }
 
       // 2. Flush queued 20Hz simulation ticks into persistent history so fast units never leave gaps
+      let packedLive = true
       if (this.#historyQueue.length > 0) {
+        packedLive = false
         renderer.setRenderTarget(this.#rawHistoryTarget)
         this.#stampMat.uniforms.uInnerRatio.value = 0.90
         this.#stampMat.uniforms.uOuterRatio.value = 1.02
@@ -646,11 +702,10 @@ export class Visibility {
         this.#historyQueue.length = 0
       }
 
-      // 3. Stamp 60/120 FPS interpolated unit poses into BOTH active vision and persistent history
-      const activeEntities = poses ?? frame?.entities ?? []
-      const liveCount = this.#packCasters(activeEntities, this.#lastSweeps, this.#lastLingering, checkElevation)
-      if (liveCount > 0) {
-        this.#stampGeo.instanceCount = liveCount
+      // 3. Stamp interpolated unit poses into BOTH active vision and persistent history
+      const finalCount = packedLive ? liveCount : this.#packCasters(activeEntities, this.#lastSweeps, this.#lastLingering, checkElevation)
+      if (finalCount > 0) {
+        this.#stampGeo.instanceCount = finalCount
         this.#stampAttr.needsUpdate = true
 
         this.#stampMat.uniforms.uInnerRatio.value = 0.88
@@ -699,13 +754,12 @@ export class Visibility {
 
   /** Fog state payload consumed by `EnvironmentComposite` across all battle maps (terrain & whitebox). */
   fogState(forceReveal = false) {
-    return {
-      active: Boolean(!forceReveal && this.mesh?.visible && this.#blurredFogTarget),
-      map: this.#blurredFogTarget?.texture ?? null,
-      texSize: this.#texSize,
-      mapSize: this.#mapSize,
-      time: this.#time,
-    }
+    this.#fogState.active = Boolean(!forceReveal && this.mesh?.visible && this.#blurredFogTarget)
+    this.#fogState.map = this.#blurredFogTarget?.texture ?? null
+    this.#fogState.texSize = this.#texSize
+    this.#fogState.mapSize = this.#mapSize
+    this.#fogState.time = this.#time
+    return this.#fogState
   }
 
   dispose() {

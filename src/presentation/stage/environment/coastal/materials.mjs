@@ -115,77 +115,121 @@ vec3 coastalColour(vec3 world,vec3 N,vec3 eye,vec3 light,float rockLit,float roc
  vec2 p=legacyXZ(world.xz),g=vec2(p.x+.51*world.y*.55,p.y-.413*world.y*.55);
  float rainy=terrainWet,sky=clamp(N.y*.54+.46,0.,1.),nl=clamp(dot(N,light),0.,1.),nv=clamp(dot(N,eye),0.,1.);
  vec3 H=normalize(light+eye),skyC=mix(vec3(.79,.86,.95),vec3(.67,.83,1.),rainy),key=mix(vec3(1.03,.87,.67),vec3(.91,.92,.93),rainy);
- float v=cFB(p*.009+vec2(.06,-.04)),crustMix=cFB(p*.034),fine=cN(g*.772),grit=cFB(g*.157);
+ vec3 signs=coastalApron(world.xz);
+ float road=signs.b,paint=signs.g;
+ float v=0.,crustMix=0.,fine=0.,grit=0.;
+ #ifdef ATLAS_SURVEYED
+  bool needWet=standingWater>.012||rainy>.001;
+  bool needSnow=coastalSnow>.001;
+  #ifdef ATLAS_STORM
+   needSnow=needSnow||stormPerennial;
+  #endif
+  if(needWet||needSnow){
+   v=cFB(p*.009+vec2(.06,-.04));fine=cN(g*.772);grit=cFB(g*.157);
+  }
+  bool needCrust=needWet;
+  #ifdef ATLAS_GROUND
+   needCrust=needCrust||!sourceEnabled;
+  #else
+   needCrust=true;
+  #endif
+  if(needCrust){
+   crustMix=cFB(p*.034);
+  }
+ #else
+  v=cFB(p*.009+vec2(.06,-.04));crustMix=cFB(p*.034);fine=cN(g*.772);grit=cFB(g*.157);
+ #endif
+ float pits=.63*crustMix+.22*grit+.15*v;
+ vec3 coat=vec3(0.);
+ #ifdef ATLAS_SURVEYED
+  if(needWet)
+ #endif
+ {
+  #ifdef BAY_PUDDLES
+  if(hasPits()){
+   // The ground stays granular between pools. Dark wet soil extends just
+   // beyond each waterline; the separate level water mesh covers its centre.
+   float rain=standingWater;
+   float line=pitLevel(world.xz,rain);
+   float margin=smoothstep(-.106,-.015,line)*(1.-smoothstep(.01,.12,line));
+   coat=vec3(rainy*(.24+.40*smoothstep(.33,.62,pits)),0.,1.92*margin*pitFill(rain));
+  }else
+  #endif
+  {coat=rainCover(world.xz,pits,road);}
+ }
+ float film=coat.x,pool=coat.y*smoothstep(.78,.98,N.y);
+ float sun=coastalSun(world.xz);
+ float slope=rockMode>.5?1.:smoothstep(.42,8.9,abs(world.y));
+ vec3 colour=vec3(0.);
+ #ifdef ATLAS_SURVEYED
+  if(max(film,pool)>.001){
+ #endif
  float slant=p.x+p.y*.51+44.*(v-.52),diagonal=cBand(slant-605.,37.,188.)+.53*cBand(slant-246.,21.,105.),sunbeam=.36+.59*diagonal+.20*v;
  vec2 siteChart=coastalSiteChart(world.xz);
- vec3 grain=texture2D(landMap,clamp(vec2(siteChart.x/1152.,.5+siteChart.y/842.),vec2(0.),vec2(1.))).rgb,signs=coastalApron(world.xz);
- float road=signs.b,paint=signs.g,stone=smoothstep(.28,.72,.68*crustMix+.32*v),sandy=smoothstep(.42,.67,v*.6+.4*crustMix);
- float pits=.63*crustMix+.22*grit+.15*v;
- vec3 coat;
- #ifdef BAY_PUDDLES
- if(hasPits()){
-  // The ground stays granular between pools. Dark wet soil extends just
-  // beyond each waterline; the separate level water mesh covers its centre.
-  float rain=standingWater;
-  float line=pitLevel(world.xz,rain);
-  float margin=smoothstep(-.106,-.015,line)*(1.-smoothstep(.01,.12,line));
-  coat=vec3(rainy*(.24+.40*smoothstep(.33,.62,pits)),0.,1.92*margin*pitFill(rain));
- }else
- #endif
- {coat=rainCover(world.xz,pits,road);}
- float film=coat.x,pool=coat.y*smoothstep(.78,.98,N.y);
+ vec3 grain=texture2D(landMap,clamp(vec2(siteChart.x/1152.,.5+siteChart.y/842.),vec2(0.),vec2(1.))).rgb;
+ float stone=smoothstep(.28,.72,.68*crustMix+.32*v),sandy=smoothstep(.42,.67,v*.6+.4*crustMix);
  vec3 bed=mix(vec3(.238,.248,.256),vec3(.348,.311,.267),sandy)*mix(.79,1.14,stone);
  bed=mix(bed,vec3(.349,.353,.361)*(.88+.22*crustMix),.78*road);
  bed*=.69+min(.41,1.16*dot(grain,vec3(.234,.658,.108)))+.20*grit+.12*(fine-.5);
  bed*=.74+1.26*(signs.r-.302);bed=mix(bed,vec3(.81,.61,.285),paint*(.51+.29*grit));
  float crack=abs(cFB(p*.026+.51*grit)-.485);bed*=1.-.13*cBand(crack,.001,.012)*(1.-.72*road);bed*=1.-.12*rainy-.086*film;
  vec3 asphalt=bed*(skyC*.643+key*(.78*nl*rockLit*sunbeam))*(.641+.352*rockLit);
- float dome=cBand(siteChart.x-.56*siteChart.y+55.*(crustMix-.46)-574.,12.,192.),glow=cBand(siteChart.x+.18*siteChart.y-941.,23.,137.),scatter=cFB(vec2(.074,.37)*p+vec2(-terrainTime*.042,terrainTime*.10));
- vec3 reflection=mix(vec3(.12,.18,.241),vec3(.42,.53,.59),dome*.86)+vec3(.47,.17,.036)*glow*(.36+.7*stone)+vec3(.15,.24,.28)*cBand(p.x-.31*p.y-161.,11.,56.);
- float bright=clamp(.79+.43*scatter+.15*(fine-.5),.42,1.26);
  // The damp margin separates glassy shallows from porous ground. Preserve
  // the mineral texture under the water, including when the sky clears.
  asphalt*=1.-.16*coat.z;
- asphalt=mix(asphalt,reflection*bright,(.18*pool+.105*film)*(.38+.62*rockLit));
- if(max(film,pool)>.001&&rockMode<.5){
-  vec3 toEye=inverseTransformDirection(vec3(0.,0.,1.),viewMatrix);
-  vec2 water=vec2(film*(.72+.28*stone),pool);
-  vec3 returnLight=rainSky(world.xz,N,toEye,light,rockLit,water);
-  asphalt+=returnLight*(.83+.19*road+.09*stone);
+ if(max(max(film,pool),rainy)>.001){
+  float dome=cBand(siteChart.x-.56*siteChart.y+55.*(crustMix-.46)-574.,12.,192.),glow=cBand(siteChart.x+.18*siteChart.y-941.,23.,137.),scatter=cFB(vec2(.074,.37)*p+vec2(-terrainTime*.042,terrainTime*.10));
+  vec3 reflection=mix(vec3(.12,.18,.241),vec3(.42,.53,.59),dome*.86)+vec3(.47,.17,.036)*glow*(.36+.7*stone)+vec3(.15,.24,.28)*cBand(p.x-.31*p.y-161.,11.,56.);
+  float bright=clamp(.79+.43*scatter+.15*(fine-.5),.42,1.26);
+  asphalt=mix(asphalt,reflection*bright,(.18*pool+.105*film)*(.38+.62*rockLit));
+  if(max(film,pool)>.001&&rockMode<.5){
+   vec3 toEye=inverseTransformDirection(vec3(0.,0.,1.),viewMatrix);
+   vec2 water=vec2(film*(.72+.28*stone),pool);
+   vec3 returnLight=rainSky(world.xz,N,toEye,light,rockLit,water);
+   asphalt+=returnLight*(.83+.19*road+.09*stone);
+  }
+  asphalt+=vec3(.127,.19,.24)*rainy*clamp((scatter-.49)*3.8,0.,1.)*film*(.34+dome)*rockLit;
  }
- asphalt+=vec3(.127,.19,.24)*rainy*clamp((scatter-.49)*3.8,0.,1.)*film*(.34+dome)*rockLit;
  asphalt+=vec3(.078,.091,.094)*sunbeam*rockLit*smoothstep(.74,.94,fine)*crustMix;
  // Actual crane-lamp positions from public map props, not screen tint.
  float beam=0.;${lampSpills}
  asphalt+=vec3(.354,.197,.059)*beam*(.58+.76*film)*(.5+crustMix);
  // 03.3 basalt faces: cold sky return, warm seams and directional wet sheen.
- float fault=abs(cFB(g*vec2(.034,.043))-.524),strata=.5+.5*sin(world.y*.25+cFB(p*.045)*4.);
- vec3 rock=vec3(.086,.106,.14)*(.22+.87*grit+.55*fine)*(.40+.54*sky+.89*nl*rockLit);
- rock+=vec3(.105,.14,.176)*cLobe(dot(N,H),.33)*(.21+.59*rainy)*rockLit;
- if(rainy>.001){
-  float ridgeLight=pow(clamp(dot(N,H),0.,1.),44.);
-  rock+=vec3(.13,.185,.23)*rainy*rockLit*ridgeLight*(.46+.82*grit);
+ colour=asphalt;
+ if(slope>.001){
+  float fault=abs(cFB(g*vec2(.034,.043))-.524),strata=.5+.5*sin(world.y*.25+cFB(p*.045)*4.);
+  vec3 rock=vec3(.086,.106,.14)*(.22+.87*grit+.55*fine)*(.40+.54*sky+.89*nl*rockLit);
+  rock+=vec3(.105,.14,.176)*cLobe(dot(N,H),.33)*(.21+.59*rainy)*rockLit;
+  if(rainy>.001){
+   float ridgeLight=pow(clamp(dot(N,H),0.,1.),44.);
+   rock+=vec3(.13,.185,.23)*rainy*rockLit*ridgeLight*(.46+.82*grit);
+  }
+  rock+=vec3(.039,.068,.096)*pow(1.-nv,2.)*sky;
+  rock+=vec3(.08,.59,.81)*smoothstep(11.,71.,-world.y)*(.045+.18*crustMix);
+  rock*=.84+.22*strata;rock*=1.-.18*cBand(fault,.001,.017);
+  // Original mat11 low chips inherit their host bed; otherwise each tiny
+  // triangle becomes a dark blue mountain and reads as screen-space speckle.
+  if(rockMode>.5&&world.y>-.8&&world.y<3.2){
+   rock=mix(rock*.93,asphalt*.83,.51);
+   rock+=vec3(.089,.106,.117)*sky*rockLit*(1.-smoothstep(1.37,3.14,world.y));
+  }
+  colour=mix(asphalt,rock,slope);
  }
- rock+=vec3(.039,.068,.096)*pow(1.-nv,2.)*sky;
- rock+=vec3(.08,.59,.81)*smoothstep(11.,71.,-world.y)*(.045+.18*crustMix);
- rock*=.84+.22*strata;rock*=1.-.18*cBand(fault,.001,.017);
- // Original mat11 low chips inherit their host bed; otherwise each tiny
- // triangle becomes a dark blue mountain and reads as screen-space speckle.
- if(rockMode>.5&&world.y>-.8&&world.y<3.2){
-  rock=mix(rock*.93,asphalt*.83,.51);
-  rock+=vec3(.089,.106,.117)*sky*rockLit*(1.-smoothstep(1.37,3.14,world.y));
- }
- float slope=rockMode>.5?1.:smoothstep(.42,8.9,abs(world.y));vec3 colour=mix(asphalt,rock,slope);
  // Restore 03.3 look1: directional late-afternoon light, cool cloud shadow,
  // mineral/grass staining and thin warm reflection along the working shelf.
- float clearWeather=(1.-rainy)*(1.-coastalSnow),sun=coastalSun(world.xz);
- float gust=cFB(p*vec2(.021,.179)+vec2(-.71*terrainTime,.13*terrainTime));
- vec3 moss=mix(vec3(.165,.17,.103),vec3(.477,.452,.231),smoothstep(.295,.724,cFB(.043*p)+.19*(gust-.49)));
- float cover=smoothstep(.46,.7,cFB(p*.033)*.77+.23*gust);
- vec3 afternoon=mix(colour,moss*(.6+.38*rockLit)*(.5+sky),cover*.61);
- afternoon*=mix(vec3(.657,.81,1.024),vec3(1.32,1.122,.86),sun*(.37+.63*rockLit));
- afternoon+=vec3(1.,.792,.444)*.21*nl*rockLit*sun;
- colour=mix(colour,afternoon,clearWeather*(1.-.72*pool*(1.-rockMode)));
+ float clearWeather=(1.-rainy)*(1.-coastalSnow);
+ if(clearWeather>.001){
+  float gust=cFB(p*vec2(.021,.179)+vec2(-.71*terrainTime,.13*terrainTime));
+  vec3 moss=mix(vec3(.165,.17,.103),vec3(.477,.452,.231),smoothstep(.295,.724,cFB(.043*p)+.19*(gust-.49)));
+  float cover=smoothstep(.46,.7,cFB(p*.033)*.77+.23*gust);
+  vec3 afternoon=mix(colour,moss*(.6+.38*rockLit)*(.5+sky),cover*.61);
+  afternoon*=mix(vec3(.657,.81,1.024),vec3(1.32,1.122,.86),sun*(.37+.63*rockLit));
+  afternoon+=vec3(1.,.792,.444)*.21*nl*rockLit*sun;
+  colour=mix(colour,afternoon,clearWeather*(1.-.72*pool*(1.-rockMode)));
+ }
+ #ifdef ATLAS_SURVEYED
+  }
+ #endif
  if(coastalSnow>.001){
   float flurry=cFB(p*vec2(.016,.047)+vec2(.52,.13)*cFB(p*.024)),drift=cFB(vec2(.0048,.013)*p+.28*flurry),rim=cFB(p*.085),dusting=smoothstep(.27,.65,.38*drift+.36*flurry+.26*v);
   float amount=smoothstep(.27,.875,N.y+.54*(.54*flurry+.19*drift+.19*rim-.52))*.87*(1.-.76*smoothstep(3.,32.,-world.y));
@@ -226,12 +270,14 @@ const combatPointLights=`
    IncidentLight ptLight;
    #pragma unroll_loop_start
    for(int i=0;i<NUM_POINT_LIGHTS;i++){
-    getPointLightInfo(pointLights[i],-vViewPosition,ptLight);
-    if(ptLight.visible){
-     float ndl=max(0.,dot(cViewN,ptLight.direction));
-     vec3 hDir=normalize(ptLight.direction+cViewDir);
-     float spec=pow(max(0.,dot(cViewN,hDir)),28.)*.16;
-     combatAcc+=ptLight.color*(cAlbedo*ndl*.52+vec3(spec));
+    if(dot(pointLights[i].color,vec3(1.))>0.){
+     getPointLightInfo(pointLights[i],-vViewPosition,ptLight);
+     if(ptLight.visible){
+      float ndl=max(0.,dot(cViewN,ptLight.direction));
+      vec3 hDir=normalize(ptLight.direction+cViewDir);
+      float spec=pow(max(0.,dot(cViewN,hDir)),28.)*.16;
+      combatAcc+=ptLight.color*(cAlbedo*ndl*.52+vec3(spec));
+     }
     }
    }
    #pragma unroll_loop_end

@@ -661,6 +661,26 @@ function compileWarpgateSingularityMaterial() {
   return mat
 }
 
+function enablePaddedCulling(node) {
+  const geo = node.geometry
+  if (!geo) {
+    node.frustumCulled = false
+    return
+  }
+  if (!geo.boundingSphere) geo.computeBoundingSphere()
+  const bs = geo.boundingSphere
+  if (!bs || !Number.isFinite(bs.radius)) {
+    node.frustumCulled = false
+    return
+  }
+  if (node.isSkinnedMesh) {
+    const padded = bs.clone()
+    padded.radius = Math.max(bs.radius * 2.2, bs.radius + 3.5)
+    node.boundingSphere = padded
+  }
+  node.frustumCulled = true
+}
+
 function compileTeamMaterial(sourceMat, team, cloaked = false, kind = '') {
   if (kind === 'sc2_mineral' || kind === 'sc2_geyser' || kind === 'carry_mineral') {
     return compileResourceMaterial(sourceMat, kind)
@@ -1919,7 +1939,7 @@ class Sc2ActorView {
       node.renderOrder = firstMat?.transparent ? RENDER_ORDER.MODEL_TRANSPARENT : RENDER_ORDER.OPAQUE_WORLD
       node.castShadow = !firstMat?.transparent
       node.receiveShadow = true
-      node.frustumCulled = false
+      enablePaddedCulling(node)
     })
 
     if (this.#lowBack) {
@@ -3829,7 +3849,7 @@ export class Sc2ModelFactory {
       const primaryMat = Array.isArray(compiled) ? compiled[0] : compiled
       node.castShadow = Boolean(primaryMat && !primaryMat.transparent)
       node.receiveShadow = true
-      node.frustumCulled = false
+      enablePaddedCulling(node)
       const mats = Array.isArray(compiled) ? compiled : [compiled]
       for (const cm of mats) {
         if (cm?.userData?.sc2DissolveState) {

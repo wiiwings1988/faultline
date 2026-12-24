@@ -7,13 +7,18 @@ varying vec3 entry, ray;
 varying float depthStep;
 void main(){
   mat4 view = modelViewMatrix*instanceMatrix;
+  vec4 viewPos = view*vec4(position,1.);
   state = ageSeed[gl_InstanceID];
   entry = position;
-  // The battle camera is orthographic. A step along this local ray adds
-  // the same amount of window depth anywhere inside this instance.
-  ray = normalize(inverse(mat3(view))*vec3(0.,0.,-1.));
-  depthStep = .5*(projectionMatrix*view*vec4(ray,0.)).z;
-  gl_Position = projectionMatrix*view*vec4(position,1.);
+  // Support both the orthographic battle camera and the perspective main-menu diorama camera.
+  vec3 viewDir = projectionMatrix[2][3] == 0. ? vec3(0.,0.,-1.) : normalize(viewPos.xyz);
+  ray = normalize(inverse(mat3(view))*viewDir);
+  vec3 rayView = (view*vec4(ray,0.)).xyz;
+  vec4 centerView = view*vec4(0.,0.,0.,1.);
+  depthStep = projectionMatrix[2][3] == 0.
+    ? .5*(projectionMatrix*vec4(rayView,0.)).z
+    : .5*(-projectionMatrix[3][2]/(projectionMatrix[2][3]*max(1.,centerView.z*centerView.z)))*rayView.z;
+  gl_Position = projectionMatrix*viewPos;
 }`
 
 const fragmentShader = `

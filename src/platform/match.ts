@@ -1,4 +1,4 @@
-import type {AiDebugAction, AiProfile, Command, DamageKind, DeathType, Frame, Kind, Scenario, MapId, RosterMode, Pos, Sc2Race} from '../domain/shared.ts'
+import type {AiDebugAction, AiProfile, Command, CreepSnapshot, DamageKind, DeathType, Frame, Kind, Scenario, MapId, RosterMode, Pos, Sc2Race} from '../domain/shared.ts'
 import type {ProductionPlanValue} from '../domain/production-plan.ts'
 import type {Request, Reply, MatchPort} from '../application/contracts.ts'
 import type {LocalData} from '../domain/field-layout.ts'
@@ -15,6 +15,10 @@ export class WorkerMatch implements MatchPort {
   }
   private sequence = 0
   private pending = new Map<number, () => void>()
+  private lastCreep?: CreepSnapshot
+  private queuedFrame?: Frame
+  private flushRaf = 0
+  private flushTimer = 0
   private readonly source = URL.createObjectURL(new Blob([WORKER_CODE], {type: 'text/javascript'}))
   constructor(
     private manual: boolean,
@@ -22,6 +26,40 @@ export class WorkerMatch implements MatchPort {
     private error: (message: string) => void,
   ) {}
   private send(r: MatchRequest) { this.worker?.postMessage(r) }
+
+  private cancelFlush() {
+    if (this.flushRaf) {
+      cancelAnimationFrame(this.flushRaf)
+      this.flushRaf = 0
+    }
+    if (this.flushTimer) {
+      clearTimeout(this.flushTimer)
+      this.flushTimer = 0
+    }
+  }
+
+  private flushQueued = () => {
+    this.cancelFlush()
+    const frame = this.queuedFrame
+    if (!frame) return
+    this.queuedFrame = undefined
+    this.accept(frame)
+  }
+
+  private enqueueFrame(frame: Frame) {
+    const prev = this.queuedFrame
+    if (prev) {
+      if (prev.fx.length) frame.fx = frame.fx.length ? prev.fx.concat(frame.fx) : prev.fx
+      frame.note ??= prev.note
+    }
+    this.queuedFrame = frame
+    if (!this.flushRaf && !this.flushTimer) {
+      if (typeof requestAnimationFrame === 'function' && (typeof document === 'undefined' || !document.hidden)) {
+        this.flushRaf = requestAnimationFrame(this.flushQueued)
+      }
+      this.flushTimer = window.setTimeout(this.flushQueued, 64)
+    }
+  }
 
   prepareLocal(
     layout: LocalData,
@@ -97,21 +135,33 @@ export class WorkerMatch implements MatchPort {
     if (!next) this.candidate?.cancel()
     if (next) this.layout = next.layout
     this.candidate = undefined
+    this.cancelFlush()
+    this.queuedFrame = undefined
+    this.lastCreep = undefined
     this.worker?.terminate()
     for (const resolve of this.pending.values()) resolve()
     this.pending.clear()
     const current = this.worker = next?.worker ?? new Worker(this.source)
     current.onmessage = ({data}: MessageEvent<Reply>) => {
       if (current !== this.worker) return
-      this.accept(data.frame)
-      if (data.request !== undefined) {
-        this.pending.get(data.request)?.()
-        this.pending.delete(data.request)
+      if (data.creepUnchanged) data.frame.creep = this.lastCreep
+      else this.lastCreep = data.frame.creep
+      if (this.manual || data.request !== undefined) {
+        this.flushQueued()
+        this.accept(data.frame)
+        if (data.request !== undefined) {
+          this.pending.get(data.request)?.()
+          this.pending.delete(data.request)
+        }
+      } else {
+        this.enqueueFrame(data.frame)
       }
     }
     current.onerror = e => this.error(e.message)
-    if (next?.initial) this.accept(next.initial)
-    else this.sendOpening(current, scenario, map, map === 'local' ? this.layout : undefined, rosterMode, playerRace, aiRace, aiProfile)
+    if (next?.initial) {
+      this.lastCreep = next.initial.creep
+      this.accept(next.initial)
+    } else this.sendOpening(current, scenario, map, map === 'local' ? this.layout : undefined, rosterMode, playerRace, aiRace, aiProfile)
   }
   rate(speed: number) { this.send({type: 'rate', speed}) }
   command(command: Command) { this.send({type: 'command', command}) }
@@ -142,5 +192,5 @@ export class WorkerMatch implements MatchPort {
       this.send({type: 'step', ticks, request})
     })
   }
-  dispose() { this.candidate?.cancel(); this.worker?.terminate(); URL.revokeObjectURL(this.source) }
+  dispose() { this.cancelFlush(); this.queuedFrame = undefined; this.lastCreep = undefined; this.candidate?.cancel(); this.worker?.terminate(); URL.revokeObjectURL(this.source) }
 }

@@ -175,10 +175,15 @@ bool filmSurface(vec3 world,float h,float terrainWet){
 void main(){
  vec3 raw=filmSample(screenUv),c=raw;
  float h=texture2D(zMap,screenUv).r,occ=0.;
- ${base?'':`vec3 world=filmWorld(screenUv,h);
- if(filmSurface(world,h,standingWater)){
-  float wet=${storm?'stormWetMask(world)':'coastalWetMask(world.xz)'};
-  if(wet>.14)c=filmPuddle(c,world,wet);
+ vec3 world=vec3(0.);
+ bool hasWorld=false;
+ ${base?'':`if(h<.9999){
+  world=filmWorld(screenUv,h);
+  hasWorld=true;
+  if(filmSurface(world,h,standingWater)){
+   float wet=${storm?'stormWetMask(world)':'coastalWetMask(world.xz)'};
+   if(wet>.14)c=filmPuddle(c,world,wet);
+  }
  }`}
  vec2 kPx=px*pxScale;
  vec3 bloom=vec3(0.),soft=vec3(0.);
@@ -217,7 +222,7 @@ void main(){
  }
  c=max(vec3(0.),(c-.193)*1.102+.193);c=mix(vec3(filmLum(c)),c,1.055);
  float v=dot(screenUv-.5,screenUv-.5);c*=1.-vignetteStrength*v;c+=vec3(.011,.018,.023);
- if(fogActive)c=applyLoLFog(c,screenUv,h);
+ if(fogActive&&h<.9998)c=applyLoLFogWorld(c,screenUv,h,hasWorld?world:filmWorld(screenUv,h));
  if(edgeFrameStrength>.001){
   vec2 edgeD=abs(screenUv-.5)*2.;
   float topT=smoothstep(.68,1.,screenUv.y);

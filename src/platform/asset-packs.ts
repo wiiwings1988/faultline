@@ -518,7 +518,7 @@ export class TechTreeStreamDirector {
     if (validUrgent.length > 0) {
       void runtimeAssetLoader.preloadGroup(validUrgent, {
         priority: 'predictive',
-        concurrency: 3,
+        concurrency: 2,
         signal: this.abort.signal,
       }).catch(() => {})
     }

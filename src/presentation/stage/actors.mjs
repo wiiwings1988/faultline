@@ -367,8 +367,20 @@ export class ActorLayer {
     if (a.relief && (!a.placed || p.x !== x || p.z !== z)) {
       const sample = this.groundHeightAt
       p.set(x, sample(x, z), z)
-      if (a.shadow) fitFootprint(a.shadow, p, sample)
-      this.rings.fitRelief(a.ring, p, a.ringScale, sample)
+      if (a.shadow) {
+        if (a.shadow.visible) {
+          fitFootprint(a.shadow, p, sample)
+          a.shadowDirty = false
+        } else {
+          a.shadowDirty = true
+        }
+      }
+      if (a.ring.visible) {
+        this.rings.fitRelief(a.ring, p, a.ringScale, sample)
+        a.ringDirty = false
+      } else {
+        a.ringDirty = true
+      }
       a.body.fitGround?.(x, p.y, z, yaw, sample)
       a.placed = true
       if (!flying && D[a.e.kind].speed) {
@@ -634,10 +646,20 @@ export class ActorLayer {
       if (a.recovery) a.recovery.root.visible = false
       this.place(a, e.x, e.y, heading(e))
       const onSnow = patchy ? snow(e.x,e.y) : snow
-      if (a.shadow) a.shadow.visible = !onSnow && e.started !== false
+      if (a.shadow) {
+        a.shadow.visible = !onSnow && e.started !== false
+        if (a.relief && a.shadowDirty && a.shadow.visible) {
+          fitFootprint(a.shadow, a.base.position, this.groundHeightAt)
+          a.shadowDirty = false
+        }
+      }
       // SC2 structures have real Build A-D scaffolding animations; only procedural legacy buildings squash Y.
       a.body.root.scale.y = a.modelTag.startsWith('sc2:') ? 1 : .075 + .925 * (e.build ?? 1)
       this.rings.updateActorRing(a, e, selection.has(e.id), hoverId === e.id)
+      if (a.relief && a.ringDirty && a.ring.visible) {
+        this.rings.fitRelief(a.ring, a.base.position, a.ringScale, this.groundHeightAt)
+        a.ringDirty = false
+      }
       a.ring.position.y = .82
       const entityForBody = a.modelTag === 'native:firebat' && !e.firebat
         ? {...e, firebat: {mode: e.firing ? 'basic' : 'idle', heat: 0, yaw: e.angle, timer: 0}}

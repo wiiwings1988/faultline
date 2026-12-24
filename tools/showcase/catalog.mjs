@@ -1,3 +1,14 @@
+import ghostRun from '../../assets/showcase/ghost/Run-09-01.json' with {type:'json'}
+import ghostLong from '../../assets/showcase/ghost/Run-09-Long.json' with {type:'json'}
+import standingShot from '../../assets/showcase/ghost/Standing.json' with {type:'json'}
+export {ghostRun,ghostLong,standingShot}
+// Approved 01A preview speed, independent of the legacy unit in the match.
+const ghostMatchSpeed=89.6/20
+export const ghostMatchStride=ghostLong.metres/ghostMatchSpeed
+export const ghostSequence={ramp:.4,strides:6}
+const ghostSequenceTime=ghostSequence.strides*ghostMatchStride+ghostSequence.ramp+
+  standingShot.duration+1.5+3+1+.9
+
 const study=id=>({high:'assets/showcase/'+id+'/high.glb',low:'assets/showcase/'+id+'/low.glb'})
 const clip=(name,duration,peak,repeat=1)=>({name,duration,peak,repeat})
 const scvClip=(name,key,action,duration,payload='',peak)=>({
@@ -6,6 +17,13 @@ const scvClip=(name,key,action,duration,payload='',peak)=>({
 })
 const medicClip=(name,key,action,duration,peak)=>({
   ...clip(name,duration,peak,action==='Walk'?3:1),key,action
+})
+const infantryDeaths={normal:'普通',blast:'爆炸',fire:'焦化',disintegrate:'酸蚀',eviscerate:'腰斩',
+  silentkill:'狙杀',electrocute:'触电',eat:'吞食',squish:'碾压'}
+const ghostClip=(name,key,duration,peak)=>({...clip(name,duration,peak),key})
+const runClip=(name,key,take,duration)=>({
+  ...clip(name,duration,undefined,Math.round(2.25/duration)),
+  key,action:take.name,stride:take.metres
 })
 // Preserve source names and the order of chained tracks. Flight clips are
 // authored for the new pack and use their own keys in the display asset.
@@ -62,8 +80,7 @@ export const units={
   medic:{
     title:'医疗兵',call:'MEDIC',serial:'01C',type:'人族',role:'战地救护',gear:'右盾左治疗器',
     models:{low:'assets/units/medic/01/Medic-01C-Low.glb'},
-    deaths:{normal:'普通',blast:'爆炸',fire:'焦化',disintegrate:'酸蚀',eviscerate:'腰斩',
-      silentkill:'狙杀',electrocute:'触电',eat:'吞食',squish:'碾压'},
+    deaths:infantryDeaths,
     art:'docs/units/medic/Medic-01C-Design.png',sheet:'医疗兵 01C　/　长盾与护目镜',
     angle:.27,elevation:.13,stride:1.28,impactClip:2,
     clips:[
@@ -92,6 +109,26 @@ export const units={
       reaperClip('备用待机','stand01','Stand 01'),reaperClip('闲置','fidget','Fidget'),
       reaperClip('出舱','unload','Unload','Unload End'),
       reaperClip('狙杀','silentkill','Death Silentkill'),reaperClip('普通阵亡前段','death','Death')
+    ]
+  },
+  ghost:{
+    title:'幽灵',call:'GHOST',serial:'01A',type:'人族',role:'隐蔽伏击',gear:'折叠双脚架',
+    models:{low:'assets/units/sc2_ghost/01/Ghost-01A-Low.glb'},
+    art:'docs/units/sc2_ghost/Ghost-01A-Field-Crest.png',sheet:'幽灵 01A　/　站姿与卧姿',
+    angle:1.12,elevation:.26,stride:ghostLong.metres,impactClip:4,defaultClip:8,deaths:infantryDeaths,
+    // Leave space ahead for the bipod and behind for both boots at full extension.
+    formation:Array.from({length:12},(_,i)=>[(i%4-1.5)*2.05,(Math.floor(i/4)-1)*3.14]),
+    clips:[
+      ghostClip('待机','stand',2),
+      runClip('原速跑','walk',ghostRun,ghostRun.duration),
+      ghostClip('站射','attack',standingShot.duration,standingShot.shot),
+      ghostClip('卧倒','deploy',1.5),
+      ghostClip('卧射','prone',3,1.5),
+      ghostClip('收架','pack',1),
+      ghostClip('阵亡','death',3.5),
+      ghostClip('全程','cycle',ghostSequenceTime),
+      runClip('大步跑','match',ghostLong,ghostMatchStride),
+      runClip('短步跑','short',ghostRun,ghostRun.metres/ghostMatchSpeed)
     ]
   },
   scv:{

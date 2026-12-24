@@ -228,14 +228,30 @@ type DefenderSlot = {
   readonly kind: 'firebat' | 'medic' | 'sc2_marine'
   readonly x: number
   readonly y: number
+  readonly heatPhase: number
   actorId: number
   settled: boolean
+  initialDeployed: boolean
+  heatSeeded: boolean
+}
+
+type BunkerRunner = {
+  readonly bunkerIndex: number
+  actorId: number
+  deployed: boolean
+  garrisoned: boolean
 }
 
 /**
  * Authentic 20 Hz domain simulation driving the Main Menu Terran-vs-Zerg uphill-ramp defense.
  * Runs inside the background Web Worker (`MenuDefenseClock`) using the real `World`, `Movement`,
  * `Sc2Engine`, `Sc2Combat`, `FirebatCycle`, `stepMedic`, and `Observer` rule pipeline.
+ *
+ * Opening choreography (`warmupTicks = 0`):
+ * - Starts with an empty battlefield (only the showcase Command Center, mineral outcrops & unmanned flank Bunkers).
+ * - As each unit family finishes streaming & async GPU shader compilation on the main thread (`unlockKinds`),
+ *   Zerg scouts gradually emerge over the far-right canyon crest while Terran Firebats -> Medics -> Marines -> SCVs
+ *   march out one-by-one from the Command Center and converge into a live central firefight around `x ≈ 745`.
  */
 export class MenuDefenseSimulation {
   readonly world: World
@@ -247,16 +263,27 @@ export class MenuDefenseSimulation {
 
   private rngState = 0x20261223
   private waveIndex = 0
-  private nextWaveTick = 12
-  private nextFrontCasualtyTick = 110
+  private nextWaveTick = 2
+  private nextBaseExitTick = 23
+  private nextFrontCasualtyTick = 260
+  private readonly unlockedKinds = new Set<string>([
+    'sc2_zergling',
+    'firebat',
+    'medic',
+    'sc2_marine',
+    'sc2_baneling',
+    'sc2_scv',
+  ])
+  private scoutsReleasedToCenter = true
 
   private commandCenter!: Actor
   private readonly bunkers: Actor[] = []
+  private readonly bunkerRunners: BunkerRunner[] = []
   private readonly minerals: Actor[] = []
   private readonly scvs: Actor[] = []
   private readonly slots: DefenderSlot[] = []
 
-  constructor(warmupTicks = 64) {
+  constructor(warmupTicks = 0) {
     installLocalRegion(buildMenuPeninsulaRegion())
     this.world = new World('local', 'sc2', 'custom', 'terran', 'zerg')
     this.movement = new Movement(this.world)
@@ -265,9 +292,18 @@ export class MenuDefenseSimulation {
     this.sc2Combat = new Sc2Combat(this.world, this.movement)
 
     this.setupBattlefield()
-    for (let i = 0; i < warmupTicks; i++) {
-      this.step()
-      this.world.events.length = 0
+    if (warmupTicks > 0) {
+      this.unlockKinds(['sc2_zergling', 'firebat', 'medic', 'sc2_marine', 'sc2_baneling', 'sc2_scv'])
+      for (let i = 0; i < warmupTicks; i++) {
+        this.step()
+        this.world.events.length = 0
+      }
+    }
+  }
+
+  unlockKinds(kinds: readonly string[]): void {
+    for (const k of kinds) {
+      this.unlockedKinds.add(k)
     }
   }
 
@@ -300,7 +336,7 @@ export class MenuDefenseSimulation {
     this.sc2Engine.unlockUpgradeById(1, 'zerg_carapace_2')
     this.sc2Engine.unlockUpgradeById(1, 'zerg_melee_1')
 
-    // 1. Left-side mineral crystal line, Command Center & 4 real harvesting SCVs
+    // 1. Left-side mineral crystal line, Command Center & 4 actively harvesting SCVs ready on Frame 0!
     for (const [mx, mz] of MINERAL_SPOTS) {
       const patch = w.add('sc2_mineral', 2, this.toSimPos(mx, mz))
       this.minerals.push(patch)
@@ -321,85 +357,48 @@ export class MenuDefenseSimulation {
       this.scvs.push(scv)
     }
 
-    // 2. Two rear base Bunkers (1 garrisoned Marine each) guarding the outer rear flanks
-    for (const [bx, bz] of BUNKER_SLOTS) {
+    // 2. Two unmanned rear base Bunkers guarding the outer flanks (Marines march out from base to garrison them!)
+    for (let i = 0; i < BUNKER_SLOTS.length; i++) {
+      const [bx, bz] = BUNKER_SLOTS[i]
       const bunker = w.add('sc2_bunker', 0, this.toSimPos(bx, bz))
-      const passenger = w.add('sc2_marine', 0, this.toSimPos(bx, bz))
-      passenger.garrisonId = bunker.id
-      bunker.cargoIds.push(passenger.id)
       this.bunkers.push(bunker)
+      this.bunkerRunners.push({
+        bunkerIndex: i,
+        actorId: -1,
+        deployed: false,
+        garrisoned: false,
+      })
     }
 
-    // 3. Spacious 3-Rank Bio Defense: Front Firebats -> Middle Medics -> Rear Staggered Marines
-    // Stagger initial heat (`0.08, 0.34, 0.60, 0.84`) across the 4 Firebats so their 6s two-handed `push` -> 2s `vent`
-    // cycles naturally alternate (2..3 roaring twin flames forward while 1..2 vent chest steam!).
-    const initialHeats = [0.08, 0.34, 0.60, 0.84]
+    // 3. Register 3-Rank Bio Defense deployment slots (`4 Firebats -> 3 Medics -> 10 staggered Marines`),
+    //    initially queued inside the Command Center (`actorId = -1`) so they march out one-by-one from `[396, 25]`.
+    const initialHeats = [0.00, 0.28, 0.56, 0.82]
     for (let i = 0; i < FIREBAT_SLOTS.length; i++) {
       const [fx, fz] = FIREBAT_SLOTS[i]
-      const unit = this.registerDefenderSlot('firebat', fx, fz)
-      if (unit.firebat) {
-        this.sc2Engine.issue({ action: 'push', ids: [unit.id], x: unit.x + 160, y: unit.y }, 0)
-        // Advance internal heat cycle deterministically by stepping with dt so initial heat phases are staggered
-        unit.firebat.step(initialHeats[i] * 6.0, null)
-      }
+      this.registerDefenderSlot('firebat', fx, fz, initialHeats[i])
     }
     for (const [mx, mz] of MEDIC_SLOTS) {
-      this.registerDefenderSlot('medic', mx, mz)
+      this.registerDefenderSlot('medic', mx, mz, 0)
     }
     for (const [rx, rz] of MARINE_SLOTS) {
-      this.registerDefenderSlot('sc2_marine', rx, rz)
+      this.registerDefenderSlot('sc2_marine', rx, rz, 0)
     }
 
     w.refresh()
-
-    // Pre-chip 2 Front-Rank Firebats so Middle-Rank Medics are already projecting green healing streams on Frame 0
-    const fb1 = w.find(this.slots[1]?.actorId)
-    const fb2 = w.find(this.slots[2]?.actorId)
-    if (fb1) fb1.hp = Math.round(fb1.maxHp * 0.72)
-    if (fb2) fb2.hp = Math.round(fb2.maxHp * 0.78)
-
-    // 4. Dense opening Zergling swarm (with occasional Baneling accent) spread continuously down the entire uphill ramp
-    const openingPacks: readonly (readonly ['sc2_zergling' | 'sc2_baneling', number, number])[] = [
-      ['sc2_zergling', 768, -0.72],
-      ['sc2_zergling', 774, -0.26],
-      ['sc2_zergling', 772, 0.24],
-      ['sc2_zergling', 766, 0.70],
-      ['sc2_zergling', 804, -0.50],
-      ['sc2_zergling', 810, -0.04],
-      ['sc2_zergling', 806, 0.48],
-      ['sc2_zergling', 854, -0.62],
-      ['sc2_zergling', 866, -0.18],
-      ['sc2_baneling', 876, 0.16],
-      ['sc2_zergling', 884, 0.58],
-      ['sc2_zergling', 932, -0.48],
-      ['sc2_zergling', 948, -0.08],
-      ['sc2_zergling', 960, 0.34],
-      ['sc2_zergling', 976, 0.68],
-      ['sc2_zergling', 1024, -0.64],
-      ['sc2_zergling', 1040, -0.22],
-      ['sc2_zergling', 1054, 0.22],
-      ['sc2_zergling', 1070, 0.60],
-      ['sc2_zergling', 1120, -0.52],
-      ['sc2_zergling', 1138, -0.12],
-      ['sc2_baneling', 1154, 0.28],
-      ['sc2_zergling', 1170, 0.62],
-      ['sc2_zergling', 1218, -0.44],
-      ['sc2_zergling', 1236, 0.04],
-      ['sc2_zergling', 1254, 0.48],
-    ]
-    this.issueDistributedRampAdvance(openingPacks)
   }
 
   /**
    * Spawn Zerg units on the uphill ramp and aim each lane toward its corresponding Front-Rank Firebat
-   * so the swarm fans out evenly across all 4 Firebats instead of funneling into a single point!
+   * (or hold on the upper mountain pass `x = 965` while waiting for `'firebat'` on ultra-slow networks).
    */
   private issueDistributedRampAdvance(
     packs: readonly (readonly ['sc2_zergling' | 'sc2_baneling', number, number])[],
+    targetX = 576,
+    zerglingHp = 92,
   ): void {
     const laneBuckets: [number[], number[], number[], number[]] = [[], [], [], []]
     for (const [kind, x, laneFrac] of packs) {
-      const unit = this.spawnRampZerg(kind, x, laneFrac)
+      const unit = this.spawnRampZerg(kind, x, laneFrac, zerglingHp)
       if (!unit) continue
       const bucketIdx = laneFrac < -0.38 ? 0 : laneFrac < 0 ? 1 : laneFrac < 0.38 ? 2 : 3
       laneBuckets[bucketIdx].push(unit.id)
@@ -407,8 +406,11 @@ export class MenuDefenseSimulation {
     for (let b = 0; b < 4; b++) {
       if (laneBuckets[b].length === 0) continue
       const [, fz] = FIREBAT_SLOTS[b]
+      const destY = targetX > 900
+        ? MENU_DEFENSE_Z_OFFSET + menuRampCenterZ(targetX) + (b - 1.5) * 26
+        : MENU_DEFENSE_Z_OFFSET + fz
       this.sc2Engine.issue(
-        { action: 'advance', ids: laneBuckets[b], x: 576, y: MENU_DEFENSE_Z_OFFSET + fz },
+        { action: 'advance', ids: laneBuckets[b], x: targetX, y: destY },
         1,
       )
     }
@@ -418,24 +420,106 @@ export class MenuDefenseSimulation {
     kind: DefenderSlot['kind'],
     worldX: number,
     worldZ: number,
-  ): Actor {
+    heatPhase = 0,
+  ): void {
     const pos = this.toSimPos(worldX, worldZ)
-    const unit = this.world.add(kind, 0, pos)
-    unit.angle = unit.hullAngle = 0
-    if (kind !== 'medic') {
-      unit.enqueue({ action: 'hold' })
-    }
     this.slots.push({
       kind,
       x: pos.x,
       y: pos.y,
-      actorId: unit.id,
-      settled: true,
+      heatPhase,
+      actorId: -1,
+      settled: false,
+      initialDeployed: false,
+      heatSeeded: false,
     })
+  }
+
+  private spawnFromBaseEastBay(kind: DefenderSlot['kind'], targetSimY: number): Actor {
+    const targetZ = targetSimY - MENU_DEFENSE_Z_OFFSET
+    const exitZ = 25 + clamp(targetZ * 0.34, -44, 44) + (this.rand() - 0.5) * 6
+    const exitX = 418 + this.rand() * 8
+    const spawnPos = this.movement.spawn(kind, 0, this.toSimPos(exitX, exitZ))
+    const unit = this.world.add(kind, 0, spawnPos)
+    unit.angle = unit.hullAngle = 0
     return unit
   }
 
-  private spawnRampZerg(kind: 'sc2_zergling' | 'sc2_baneling', rawX: number, laneFrac: number): Actor | null {
+  private stepOpeningDeployment(): void {
+    const w = this.world
+
+    // Check if marching Bunker Marines have reached their Bunkers and enter garrison
+    for (const br of this.bunkerRunners) {
+      if (!br.deployed || br.garrisoned) continue
+      const runner = w.find(br.actorId)
+      const bunker = this.bunkers[br.bunkerIndex]
+      if (!runner || runner.hp <= 0 || !bunker || bunker.hp <= 0) continue
+      if (distance(runner, bunker) <= 58) {
+        runner.finish(true)
+        runner.garrisonId = bunker.id
+        bunker.cargoIds.push(runner.id)
+        br.garrisoned = true
+      } else if (!runner.order) {
+        this.sc2Engine.issue({ action: 'move', ids: [runner.id], x: bunker.x, y: bunker.y }, 0)
+      }
+    }
+
+    // Terran scramble starts at `tick = 23` (~1.05s AFTER Zerg visibly pour onto the right canyon ramp at `tick = 2`),
+    // rushing out in a brisk defensive response (`Firebats -> Medics -> Bunker Marines -> Rear Marines`) to meet the swarm head-on!
+    if (w.tick >= this.nextBaseExitTick) {
+      const nextFirebat = this.slots.find(s => !s.initialDeployed && s.kind === 'firebat')
+      const nextMedic = !nextFirebat ? this.slots.find(s => !s.initialDeployed && s.kind === 'medic') : undefined
+      const nextBunkerRunner = !nextFirebat && !nextMedic ? this.bunkerRunners.find(r => !r.deployed) : undefined
+      const nextMarine = !nextFirebat && !nextMedic && !nextBunkerRunner
+        ? this.slots.find(s => !s.initialDeployed && s.kind === 'sc2_marine')
+        : undefined
+
+      if (nextFirebat) {
+        if (this.unlockedKinds.has('firebat')) {
+          const unit = this.spawnFromBaseEastBay('firebat', nextFirebat.y)
+          nextFirebat.actorId = unit.id
+          nextFirebat.initialDeployed = true
+          nextFirebat.settled = false
+          this.sc2Engine.issue({ action: 'advance', ids: [unit.id], x: nextFirebat.x, y: nextFirebat.y }, 0)
+          this.nextBaseExitTick = w.tick + 4
+        }
+      } else if (nextMedic) {
+        if (this.unlockedKinds.has('medic')) {
+          const unit = this.spawnFromBaseEastBay('medic', nextMedic.y)
+          nextMedic.actorId = unit.id
+          nextMedic.initialDeployed = true
+          nextMedic.settled = false
+          this.sc2Engine.issue({ action: 'move', ids: [unit.id], x: nextMedic.x, y: nextMedic.y }, 0)
+          this.nextBaseExitTick = w.tick + 5
+        }
+      } else if (nextBunkerRunner) {
+        if (this.unlockedKinds.has('sc2_marine')) {
+          const bunker = this.bunkers[nextBunkerRunner.bunkerIndex]
+          const unit = this.spawnFromBaseEastBay('sc2_marine', bunker.y)
+          nextBunkerRunner.actorId = unit.id
+          nextBunkerRunner.deployed = true
+          this.sc2Engine.issue({ action: 'move', ids: [unit.id], x: bunker.x, y: bunker.y }, 0)
+          this.nextBaseExitTick = w.tick + 4
+        }
+      } else if (nextMarine) {
+        if (this.unlockedKinds.has('sc2_marine')) {
+          const unit = this.spawnFromBaseEastBay('sc2_marine', nextMarine.y)
+          nextMarine.actorId = unit.id
+          nextMarine.initialDeployed = true
+          nextMarine.settled = false
+          this.sc2Engine.issue({ action: 'advance', ids: [unit.id], x: nextMarine.x, y: nextMarine.y }, 0)
+          this.nextBaseExitTick = w.tick + 4
+        }
+      }
+    }
+  }
+
+  private spawnRampZerg(
+    kind: 'sc2_zergling' | 'sc2_baneling',
+    rawX: number,
+    laneFrac: number,
+    zerglingHp = 92,
+  ): Actor | null {
     const rc = menuRampCenterZ(rawX)
     const rw = Math.max(46, menuRampHalfW(rawX) - 18)
     const rawZ = rawX > 890 ? rc + laneFrac * rw : laneFrac * 124
@@ -443,11 +527,9 @@ export class MenuDefenseSimulation {
     const pos = this.movement.spawn(kind, 1, desired)
     const unit = this.world.add(kind, 1, pos)
     unit.angle = unit.hullAngle = Math.PI
-    // Give Main Menu Zerglings resilient HP (`92 HP`) matched against 100% two-handed Firebat `push` (40..50 DPS) + 10 Rear Marines
-    // so Zerglings survive long enough to close into melee and claw the Front-Rank Firebats ~2..3 times before burning!
     if (kind === 'sc2_zergling') {
-      unit.maxHp = 92
-      unit.hp = 92
+      unit.maxHp = zerglingHp
+      unit.hp = zerglingHp
     } else {
       unit.maxHp = 64
       unit.hp = 64
@@ -478,9 +560,10 @@ export class MenuDefenseSimulation {
         anchor.hp = Math.round(anchor.maxHp * 0.88)
       }
     }
-    if (w.tick % 20 === 0) {
+    if (w.tick % 20 === 0 && this.unlockedKinds.has('sc2_scv')) {
       for (let i = 0; i < this.scvs.length; i++) {
         const scv = this.scvs[i]
+        if (!scv) continue
         if (scv.hp <= 0) {
           const patch = this.minerals[(i * 2) % this.minerals.length]
           const replacement = w.add('sc2_scv', 0, { x: this.commandCenter.x - 64, y: this.commandCenter.y + (i - 1.5) * 24 })
@@ -495,6 +578,8 @@ export class MenuDefenseSimulation {
 
   private directWavesAndTactics(): void {
     const w = this.world
+    this.stepOpeningDeployment()
+
     const enemySwarm: Actor[] = []
     for (const a of w.actors) {
       if (a.team === 1 && a.hp > 0) {
@@ -502,24 +587,50 @@ export class MenuDefenseSimulation {
       }
     }
 
-    // 1. Continuous, dense uphill-ramp Zergling swarm (up to 44 visible Zerg on screen; ~94% Zerglings + ~6% Baneling accent)
-    if (w.tick >= this.nextWaveTick && enemySwarm.length < 44) {
+    const firebatReady = this.unlockedKinds.has('firebat')
+    const banelingReady = this.unlockedKinds.has('sc2_baneling')
+
+    // Release any early upper-canyon scouts toward the center clash zone once Firebats unlock
+    if (firebatReady && !this.scoutsReleasedToCenter) {
+      this.scoutsReleasedToCenter = true
+      for (const z of enemySwarm) {
+        const laneIdx = Math.abs(z.id) % 4
+        const [, fz] = FIREBAT_SLOTS[laneIdx]
+        this.sc2Engine.issue({ action: 'advance', ids: [z.id], x: 576, y: MENU_DEFENSE_Z_OFFSET + fz }, 1)
+      }
+    }
+
+    // 1. Zerg attack emerges FIRST (`tick = 2`, right at the 16:9 canyon edge `x = 1052..1100` so they visibly charge
+    //    down the slope for a full 1.0s before Terran scrambles at `tick = 23`; early vanguard waves scale up as Marines deploy)
+    const maxSwarm = firebatReady ? 44 : 4
+    if (this.unlockedKinds.has('sc2_zergling') && w.tick >= this.nextWaveTick && enemySwarm.length < maxSwarm) {
       const waveNo = this.waveIndex++
-      const count = Math.min(9, 45 - enemySwarm.length)
+      const desiredCount = !firebatReady
+        ? 2
+        : waveNo === 0
+        ? 3
+        : waveNo === 1
+        ? 3
+        : waveNo === 2
+        ? 4
+        : waveNo === 3
+        ? 5
+        : 8
+      const count = Math.min(desiredCount, maxSwarm - enemySwarm.length)
+      const baseSpawnX = waveNo === 0 ? 1056 : waveNo === 1 ? 1135 : waveNo === 2 ? 1215 : 1268
       const packs: Array<readonly ['sc2_zergling' | 'sc2_baneling', number, number]> = []
       for (let i = 0; i < count; i++) {
-        // Mostly Zerglings so they brawl toe-to-toe with the Firebats; 1 Baneling every 3rd wave for acid splash variety
-        const isBaneling = waveNo % 3 === 1 && i === 4
-        const lane = clamp(((i + 0.5) / count) * 1.68 - 0.84 + (this.rand() - 0.5) * 0.20, -0.88, 0.88)
-        const spawnX = 1270 + (i % 4) * 18 + this.rand() * 14
+        const isBaneling = banelingReady && waveNo >= 4 && waveNo % 3 === 1 && i === Math.floor(count / 2)
+        const lane = clamp(((i + 0.5) / count) * 1.64 - 0.82 + (this.rand() - 0.5) * 0.18, -0.88, 0.88)
+        const spawnX = baseSpawnX + (i % 4) * 18 + this.rand() * 12
         packs.push([isBaneling ? 'sc2_baneling' : 'sc2_zergling', spawnX, lane])
       }
-      this.issueDistributedRampAdvance(packs)
-      this.nextWaveTick = w.tick + 17 + Math.floor(this.rand() * 5)
+      this.issueDistributedRampAdvance(packs, firebatReady ? 576 : 968, waveNo < 4 ? 62 : 92)
+      this.nextWaveTick = w.tick + (waveNo < 4 ? 21 : 18 + Math.floor(this.rand() * 4))
     }
 
     // Keep stragglers advancing across all 4 lanes
-    if (w.tick % 16 === 0) {
+    if (firebatReady && w.tick % 16 === 0) {
       for (const z of enemySwarm) {
         if (!z.order && !z.focus) {
           const laneIdx = Math.abs(z.id) % 4
@@ -549,15 +660,13 @@ export class MenuDefenseSimulation {
     //    (`火蝠只向前进攻，统一用双手，过热了就散热，散热不要单手攻击`)
     for (let i = 0; i < this.slots.length; i++) {
       const slot = this.slots[i]
+      if (!slot.initialDeployed) continue
       const unit = w.find(slot.actorId)
       if (!unit || unit.hp <= 0) {
         if (slot.kind === 'firebat') {
           this.nextFrontCasualtyTick = Math.max(this.nextFrontCasualtyTick, w.tick + 170)
         }
-        const rearZ = (slot.y - MENU_DEFENSE_Z_OFFSET) * 0.6
-        const spawnPos = this.movement.spawn(slot.kind, 0, this.toSimPos(416 - this.rand() * 16, rearZ))
-        const fresh = w.add(slot.kind, 0, spawnPos)
-        fresh.angle = fresh.hullAngle = 0
+        const fresh = this.spawnFromBaseEastBay(slot.kind, slot.y)
         slot.actorId = fresh.id
         slot.settled = false
         this.sc2Engine.issue(
@@ -569,13 +678,38 @@ export class MenuDefenseSimulation {
 
       const distToSlot = distance(unit, slot)
       if (!slot.settled) {
+        // Engage immediately on the move the instant the rushing Firebat meets the oncoming Zerg vanguard — zero standing & waiting!
+        if (slot.kind === 'firebat' && unit.x >= 470 && unit.firebat?.mode === 'idle') {
+          let aheadCount = 0
+          let aheadDy = 0
+          for (const foe of enemySwarm) {
+            const dx = foe.x - unit.x
+            const dy = foe.y - unit.y
+            if (dx >= -12 && dx <= 160 && Math.abs(dy) <= 88) {
+              aheadCount++
+              aheadDy += dy
+            }
+          }
+          if (aheadCount > 0) {
+            const biasY = clamp(aheadDy / aheadCount, -30, 30)
+            this.sc2Engine.issue({ action: 'push', ids: [unit.id], x: unit.x + 160, y: unit.y + biasY }, 0)
+            if (!slot.heatSeeded && unit.firebat && slot.heatPhase > 0) {
+              slot.heatSeeded = true
+              unit.firebat.step(slot.heatPhase * 5.2, 0)
+            }
+            continue
+          }
+        }
         if (distToSlot <= 18) {
           slot.settled = true
           if (slot.kind !== 'medic') {
             this.sc2Engine.issue({ action: 'hold', ids: [unit.id] }, 0)
           }
-        } else if (!unit.order && slot.kind !== 'medic') {
-          this.sc2Engine.issue({ action: 'advance', ids: [unit.id], x: slot.x, y: slot.y }, 0)
+        } else if (!unit.order && (slot.kind !== 'firebat' || unit.firebat?.mode === 'idle')) {
+          this.sc2Engine.issue(
+            { action: slot.kind === 'medic' ? 'move' : 'advance', ids: [unit.id], x: slot.x, y: slot.y },
+            0,
+          )
         }
         continue
       }
@@ -624,6 +758,10 @@ export class MenuDefenseSimulation {
               { action: 'push', ids: [unit.id], x: unit.x + 160, y: unit.y + forwardBiasY },
               0,
             )
+            if (!slot.heatSeeded && slot.heatPhase > 0) {
+              slot.heatSeeded = true
+              fb.step(slot.heatPhase * 5.2, 0)
+            }
           } else {
             unit.angle = unit.hullAngle = 0
           }
@@ -651,14 +789,20 @@ export class MenuDefenseSimulation {
     this.sc2Engine.stepTimers()
     const stepCombat = (a: Actor) => {
       if (a.firebat) {
-        // Enforce two-handed `push` & pure `vent` only: never allow `engageCustomFirebat` to enter single-hand `basic`
-        // or turn backward when `idle`!
+        // Enforce two-handed `push` & pure `vent` only: never allow `engageCustomFirebat` to enter single-hand `basic`,
+        // while still executing `move` / `advance` locomotion when marching out of the Command Center in `idle` mode!
         if (a.firebat.mode === 'push' || a.firebat.mode === 'vent') {
           this.sc2Combat.engage(a)
-          if (a.firebat.mode === 'vent') a.angle = a.hullAngle = 0
+          if (a.firebat.mode === 'vent' && a.order?.action === 'hold') {
+            a.angle = a.hullAngle = 0
+          }
         } else {
           a.firebat.step(1 / HZ, null)
-          a.angle = a.hullAngle = 0
+          if (a.order?.action === 'move' || a.order?.action === 'advance') {
+            this.movement.moveToOrder(a, this.sc2Combat.speedFactor(a))
+          } else {
+            a.angle = a.hullAngle = 0
+          }
         }
       } else if (a.kind === 'marine' || a.kind === 'striker' || a.kind === 'ranger') {
         this.combat.engage(a)

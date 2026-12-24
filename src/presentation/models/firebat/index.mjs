@@ -1,6 +1,5 @@
 import { Group, Vector3 } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import bytes from '../../../../assets/units/firebat/07/Firebat-07-Low.glb'
 import { SuitAsset } from './asset.mjs'
 import { FieldSuit } from './field-suit.mjs'
 import { ForefootAsset } from './forefoot.mjs'
@@ -10,6 +9,10 @@ import { VolumeAsset } from '../../effects/volume-asset.mjs'
 import { Exhaust, UNITS_PER_METRE } from './exhaust.mjs'
 
 const up = new Vector3(0,1,0)
+const yieldPaintFrame = () =>
+  typeof requestAnimationFrame === 'function'
+    ? new Promise(resolve => requestAnimationFrame(() => resolve()))
+    : Promise.resolve()
 
 class FirebatView {
   root = new Group()
@@ -73,6 +76,7 @@ export class FirebatFactory {
   #asset
   #forefeet
   #volume
+  #loadJob
 
   constructor(volume) {
     this.#volume=volume
@@ -83,14 +87,24 @@ export class FirebatFactory {
 
   async load() {
     if (this.#asset) return
-    const gltf = await new GLTFLoader().parseAsync(bytes.buffer,'')
-    this.#asset = new SuitAsset(gltf)
-    const bones=[]
-    this.#asset.rig.traverse(b=>{if(b!==this.#asset.rig)bones.push(b)})
-    this.#forefeet = new ForefootAsset(this.#asset.geometry,bones)
-    this.#asset.rig.updateMatrixWorld(true)
-    prepareDeathSurface(this.#asset.geometry,bones)
-    this.#volume ??= new VolumeAsset()
+    this.#loadJob ??= (async () => {
+      const {default:bytes} = await import('../packs/firebat-07-low-glb.ts')
+      const ab = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? bytes.buffer : bytes.slice().buffer
+      const gltf = await new GLTFLoader().parseAsync(ab,'')
+      await yieldPaintFrame()
+      const asset = new SuitAsset(gltf)
+      await yieldPaintFrame()
+      const bones=[]
+      asset.rig.traverse(b=>{if(b!==asset.rig)bones.push(b)})
+      const forefeet = new ForefootAsset(asset.geometry,bones)
+      await yieldPaintFrame()
+      asset.rig.updateMatrixWorld(true)
+      prepareDeathSurface(asset.geometry,bones)
+      this.#volume ??= new VolumeAsset()
+      this.#forefeet = forefeet
+      this.#asset = asset
+    })()
+    await this.#loadJob
   }
 
   create(kind,team) {

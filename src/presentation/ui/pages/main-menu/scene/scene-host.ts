@@ -52,6 +52,7 @@ type ScenePackOptions = {
   chunkLoader?: ChunkLoaderPort
   createMenuDefenseSession?: CreateMenuDefenseSession
   initialWeather?: MainMenuWeather
+  onFirstTerrainFrame?: () => void
   onFirstFullFrame?: () => void
   onAudioFrame?: (frame: MenuBattleAudioFrame) => void
   emitBattleCue?: (kind: MenuBattleCueKind, pan: number) => void
@@ -84,7 +85,7 @@ export class MainMenuSceneHost {
   constructor(
     chunkLoader: ChunkLoaderPort,
     createMenuDefenseSession?: CreateMenuDefenseSession,
-    initialWeather: MainMenuWeather = 'clear',
+    initialWeather: MainMenuWeather = 'rain',
     onAudioFrame?: (frame: MenuBattleAudioFrame) => void,
     emitBattleCue?: (kind: MenuBattleCueKind, pan: number) => void,
   ) {
@@ -112,10 +113,11 @@ export class MainMenuSceneHost {
     }
 
     if (chunkLoader.loadModule) {
+      const loadMod = chunkLoader.loadModule.bind(chunkLoader)
       this.loading = true
       this.ready = Promise.all([
-        chunkLoader.loadModule<ScenePackModule>(SCENE_PACK_ID),
-        chunkLoader.loadModule<DefenseDirectorModule>(DEFENSE_DIRECTOR_ID),
+        loadMod<ScenePackModule>(SCENE_PACK_ID),
+        loadMod<DefenseDirectorModule>(DEFENSE_DIRECTOR_ID),
       ])
         .then(([mod, defMod]) => {
           const factory = mod?.createMainMenuBattlefieldScene ?? mod?.default?.createMainMenuBattlefieldScene

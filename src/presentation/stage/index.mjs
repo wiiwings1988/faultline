@@ -104,7 +104,9 @@ export class Stage {
       this.failedEnvironment={...env.snapshot(),scene:'whitebox',error:this.environmentError}
       env.dispose()
       if(this.environment===env)this.environment=null
-      this.whitebox.root.visible=true;this.previousDraw=null
+      this.whitebox.root.visible=true
+      this.whitebox.setMap(this.map??'training')
+      this.previousDraw=null
     })
     return env
   }
@@ -272,7 +274,7 @@ export class Stage {
     }
     const settings=this.environment?.configure(patch)??this.failedEnvironment??{...fallbackSettings,style:null,map:this.map??'training'}
     this.whitebox.root.visible=settings.scene==='whitebox'
-    if(this.whitebox.root.visible&&this.region)this.whitebox.setMap(this.map)
+    if(this.whitebox.root.visible)this.whitebox.setMap(this.map??'training')
     return settings
   }
   setSkinMode(mode){

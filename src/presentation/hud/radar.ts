@@ -44,7 +44,15 @@ export class Radar {
   private surround: CanvasRenderingContext2D
   private history = document.createElement('canvas')
   private fog = document.createElement('canvas')
+  private baseChart = document.createElement('canvas')
+  private tactical = document.createElement('canvas')
+  private historyCtx!: CanvasRenderingContext2D
+  private fogCtx!: CanvasRenderingContext2D
+  private baseCtx!: CanvasRenderingContext2D
+  private tacticalCtx!: CanvasRenderingContext2D
   private tick = -1
+  private fogTick = -1
+  private tacticalKey = ''
   private last = ''
   private dragging = false
   private lastRace: Sc2Race = 'terran'
@@ -68,10 +76,14 @@ export class Radar {
     this.host.append(underlay)
     this.surround = underlay.getContext('2d')!
     const {width:W,height:H}=mapSize()
-    this.fog.width = this.history.width = canvas.width = W / 5
-    this.fog.height = this.history.height = canvas.height = Math.round(H / 5)
+    this.tactical.width = this.baseChart.width = this.fog.width = this.history.width = canvas.width = W / 5
+    this.tactical.height = this.baseChart.height = this.fog.height = this.history.height = canvas.height = Math.round(H / 5)
     this.syncAspect(W, H)
     this.ink = this.context(canvas)
+    this.historyCtx = this.context(this.history)
+    this.fogCtx = this.context(this.fog)
+    this.baseCtx = this.context(this.baseChart)
+    this.tacticalCtx = this.context(this.tactical)
     const host = this.host
     const send = (e: PointerEvent) => {
       const {width:W,height:H}=mapSize(this.map)
@@ -135,171 +147,202 @@ export class Radar {
     const map=frame.map??'training',layout=mapLayout(map)
     const {width:W,height:H}=mapSize(map),storm=hasRelief(map)
     const mapRevealed = Boolean(frame.cheats?.mapRevealed)
-    const key = [map,frame.tick,mapRevealed,view.x,view.y,view.w,view.h,alarm?.x,alarm?.y,...selection.map(e => e.id)].join()
-    if (this.last === key&&this.layout===layout) return
+    const selKey = selection.length ? selection.map(e => e.id).join(',') : ''
+    const key = `${map}|${frame.tick}|${mapRevealed?1:0}|${view.x}|${view.y}|${view.w}|${view.h}|${alarm?.x??''},${alarm?.y??''}|${selKey}`
+    if (this.last === key && this.layout === layout) return
     this.last = key
-    if(this.map!==map||this.layout!==layout) {
-      this.layout=layout
-      this.ridge=undefined
-      this.map=map
-      this.tick=-1
-      const scale=storm?16:5
-      this.fog.width=this.history.width=this.canvas.width=Math.round(W/scale)
-      this.fog.height=this.history.height=this.canvas.height=Math.round(H/scale)
+    const mapChanged = this.map !== map || this.layout !== layout
+    if (mapChanged) {
+      this.layout = layout
+      this.ridge = undefined
+      this.map = map
+      this.tick = -1
+      this.fogTick = -1
+      this.tacticalKey = ''
+      const scale = storm ? 16 : 5
+      const cw = Math.round(W / scale), ch = Math.round(H / scale)
+      this.tactical.width = this.baseChart.width = this.fog.width = this.history.width = this.canvas.width = cw
+      this.tactical.height = this.baseChart.height = this.fog.height = this.history.height = this.canvas.height = ch
       this.syncAspect(W, H)
-      this.ink=this.context(this.canvas)
+      this.ink = this.context(this.canvas)
+      this.historyCtx = this.context(this.history)
+      this.fogCtx = this.context(this.fog)
+      this.baseCtx = this.context(this.baseChart)
+      this.tacticalCtx = this.context(this.tactical)
+
+      // 1. Static base terrain & tactical chart (cached per map/layout)
+      const b = this.baseCtx
+      if (storm) {
+        this.ridge ??= ridgeChart(map)
+        b.drawImage(this.ridge, 0, 0, W, H)
+      } else {
+        b.fillStyle = '#25393b'
+        b.fillRect(0, 0, W, H)
+      }
+      if (map === 'coastal') {
+        if (!this.water) {
+          this.water = document.createElement('canvas'); this.water.width = cw; this.water.height = ch
+          const chart = this.context(this.water); chart.fillStyle = '#0f2c3c'
+          for (let y = 0; y < H; y += 16) for (let x = 0; x < W; x += 16) if (!coastalWalkable({x: x + 8, y: y + 8})) chart.fillRect(x, y, 17, 17)
+        }
+        b.drawImage(this.water, 0, 0, W, H)
+      }
+      const grid = storm ? 1024 : 256
+      b.strokeStyle = '#9ac2b22a'
+      b.lineWidth = storm ? 18 : 5
+      b.beginPath()
+      for (let x = 0; x < W; x += grid) { b.moveTo(x, 0); b.lineTo(x, H) }
+      for (let y = 0; y < H; y += grid) { b.moveTo(0, y); b.lineTo(W, y) }
+      b.stroke()
+      b.fillStyle = '#586c6ea8'
+      for (const r of layout.rocks) {
+        b.beginPath()
+        b.arc(r.x, r.y, r.r, 0, 2 * Math.PI)
+        b.fill()
+      }
     }
     const c = this.ink
-    const history = this.context(this.history)
-    const fog = this.context(this.fog)
-    if (frame.tick < this.tick || frame.tick === 0) history.clearRect(0,0,W,H)
+    const history = this.historyCtx
+    const fog = this.fogCtx
+    const tickChanged = this.tick !== frame.tick
+    const resetHistory = frame.tick < this.tick || frame.tick === 0
+    if (resetHistory) history.clearRect(0, 0, W, H)
 
-    // 1. Base terrain & tactical chart
-    if (storm) {
-      this.ridge ??= ridgeChart(map)
-      c.drawImage(this.ridge, 0, 0, W, H)
-    } else {
-      c.fillStyle = '#25393b'
-      c.fillRect(0, 0, W, H)
-    }
-    if(map==='coastal'){
-      if(!this.water){
-        this.water=document.createElement('canvas');this.water.width=this.canvas.width;this.water.height=this.canvas.height
-        const chart=this.context(this.water);chart.fillStyle='#0f2c3c'
-        for(let y=0;y<H;y+=16)for(let x=0;x<W;x+=16)if(!coastalWalkable({x:x+8,y:y+8}))chart.fillRect(x,y,17,17)
+    // 2. Feathered 3-tier Fog of War overlay — rebuild only on simulation tick change (never on camera pan)
+    if (tickChanged || resetHistory || mapChanged || this.fogTick !== frame.tick) {
+      const stampFeather = (ctx: CanvasRenderingContext2D, x: number, y: number, r: number, inner = 0.82) => {
+        if (!(r > 0)) return
+        const grad = ctx.createRadialGradient(x, y, r * inner, x, y, r * 1.04)
+        grad.addColorStop(0, 'rgba(255,255,255,1)')
+        grad.addColorStop(1, 'rgba(255,255,255,0)')
+        ctx.fillStyle = grad
+        ctx.beginPath()
+        ctx.arc(x, y, r * 1.04, 0, Math.PI * 2)
+        ctx.fill()
       }
-      c.drawImage(this.water,0,0,W,H)
-    }
-    const grid=storm?1024:256
-    c.strokeStyle = '#9ac2b22a'
-    c.lineWidth = storm?18:5
-    c.beginPath()
-    for (let x = 0; x < W; x += grid) { c.moveTo(x,0); c.lineTo(x,H) }
-    for (let y = 0; y < H; y += grid) { c.moveTo(0,y); c.lineTo(W,y) }
-    c.stroke()
-    c.fillStyle = '#586c6ea8'
-    for (const r of layout.rocks) {
-      c.beginPath()
-      c.arc(r.x,r.y,r.r,0,2*Math.PI)
-      c.fill()
-    }
-
-    // 2. Feathered 3-tier Fog of War overlay (Unexplored Shroud -> Explored Fog -> Active Vision)
-    const stampFeather = (ctx: CanvasRenderingContext2D, x: number, y: number, r: number, inner = 0.82) => {
-      if (!(r > 0)) return
-      const grad = ctx.createRadialGradient(x, y, r * inner, x, y, r * 1.04)
-      grad.addColorStop(0, 'rgba(255,255,255,1)')
-      grad.addColorStop(1, 'rgba(255,255,255,0)')
-      ctx.fillStyle = grad
-      ctx.beginPath()
-      ctx.arc(x, y, r * 1.04, 0, Math.PI * 2)
-      ctx.fill()
-    }
-    if (this.tick !== frame.tick) {
-      for (const e of frame.entities) {
-        if (e.team !== 0) continue
-        stampFeather(history, e.x, e.y, sightRadius(e), 0.85)
-      }
-      if (frame.lingeringSight) {
-        for (const v of frame.lingeringSight) {
-          if (v.team === 0) stampFeather(history, v.x, v.y, v.r, 0.85)
+      if (tickChanged || resetHistory) {
+        for (const e of frame.entities) {
+          if (e.team !== 0) continue
+          stampFeather(history, e.x, e.y, sightRadius(e), 0.85)
         }
+        if (frame.lingeringSight) {
+          for (const v of frame.lingeringSight) {
+            if (v.team === 0) stampFeather(history, v.x, v.y, v.r, 0.85)
+          }
+        }
+        if (frame.sweeps) {
+          for (const s of frame.sweeps) {
+            if (s.team === 0) stampFeather(history, s.x, s.y, s.r, 0.85)
+          }
+        }
+      }
+      this.tick = frame.tick
+      this.fogTick = frame.tick
+
+      if (!mapRevealed) {
+        fog.globalCompositeOperation = 'source-over'
+        fog.clearRect(0, 0, W, H)
+        fog.fillStyle = 'rgba(5, 10, 20, 0.85)'
+        fog.fillRect(0, 0, W, H)
+        fog.globalCompositeOperation = 'destination-out'
+        fog.globalAlpha = 0.44
+        fog.drawImage(this.history, 0, 0, W, H)
+        fog.globalAlpha = 1
+        // Nocturnal indigo-teal moonlight cast across explored territory
+        fog.globalCompositeOperation = 'source-atop'
+        fog.fillStyle = 'rgba(18, 40, 68, 0.28)'
+        fog.drawImage(this.history, 0, 0, W, H)
+        // Punch out active live vision with wide LoL-style gradient feather
+        fog.globalCompositeOperation = 'destination-out'
+        for (const e of frame.entities) {
+          if (e.team !== 0) continue
+          stampFeather(fog, e.x, e.y, sightRadius(e), 0.74)
+        }
+        if (frame.lingeringSight) {
+          for (const v of frame.lingeringSight) {
+            if (v.team === 0) stampFeather(fog, v.x, v.y, v.r, 0.74)
+          }
+        }
+        if (frame.sweeps) {
+          for (const s of frame.sweeps) {
+            if (s.team === 0) stampFeather(fog, s.x, s.y, s.r, 0.74)
+          }
+        }
+        // Subtle cyan-blue mist rim strictly on the outer union boundary of active vision
+        fog.globalCompositeOperation = 'source-atop'
+        const stampRim = (x: number, y: number, r: number) => {
+          if (!(r > 0)) return
+          const grad = fog.createRadialGradient(x, y, r * 0.84, x, y, r * 1.14)
+          grad.addColorStop(0, 'rgba(84, 180, 242, 0.32)')
+          grad.addColorStop(1, 'rgba(84, 180, 242, 0)')
+          fog.fillStyle = grad
+          fog.beginPath()
+          fog.arc(x, y, r * 1.14, 0, Math.PI * 2)
+          fog.fill()
+        }
+        for (const e of frame.entities) {
+          if (e.team !== 0) continue
+          stampRim(e.x, e.y, sightRadius(e))
+        }
+        if (frame.lingeringSight) {
+          for (const v of frame.lingeringSight) {
+            if (v.team === 0) stampRim(v.x, v.y, v.r)
+          }
+        }
+        if (frame.sweeps) {
+          for (const s of frame.sweeps) {
+            if (s.team === 0) stampRim(s.x, s.y, s.r)
+          }
+        }
+        fog.globalCompositeOperation = 'source-over'
+      } else {
+        this.fogTick = -1
+      }
+    }
+
+    // 3. Cached tactical composite (terrain + fog + units + sweeps + starts) — skips full redraw on pure camera pan
+    const tKey = `${map}|${frame.tick}|${mapRevealed?1:0}|${selKey}`
+    const marker = storm ? 2.3 : 1
+    if (this.tacticalKey !== tKey) {
+      this.tacticalKey = tKey
+      const t = this.tacticalCtx
+      t.drawImage(this.baseChart, 0, 0, W, H)
+      if (!mapRevealed) t.drawImage(this.fog, 0, 0, W, H)
+      if (this.surround.canvas.isConnected) this.surround.drawImage(this.tactical, 0, 0, 64, 64)
+      const selectedSet = selection.length ? new Set(selection.map(s => s.id)) : null
+      for (const e of frame.entities) {
+        const isTown = e.kind === 'hq' || e.kind === 'sc2_command_center' || e.kind === 'sc2_orbital_command' || e.kind === 'sc2_planetary_fortress' ||
+          e.kind === 'sc2_hatchery' || e.kind === 'sc2_lair' || e.kind === 'sc2_hive' || e.kind === 'sc2_nexus'
+        const isRes = e.kind === 'ore' || e.kind === 'sc2_mineral' || e.kind === 'sc2_geyser'
+        const size = (isTown ? 86 : D[e.kind].building ? 52 : 36) * (storm ? (isRes ? 1.6 : 2.6) : 1)
+        t.fillStyle = e.kind === 'sc2_geyser' ? '#48e582' : e.team === 2 ? '#52d9f7' : e.team === 1 ? '#ff5f4c'
+          : selectedSet?.has(e.id) ? '#fff9d4' : '#87acff'
+        t.fillRect(e.x - size / 2, e.y - size / 2, size, size)
       }
       if (frame.sweeps) {
+        t.strokeStyle = '#52f2c4'
+        t.lineWidth = 10 * (storm ? 2.2 : 1)
         for (const s of frame.sweeps) {
-          if (s.team === 0) stampFeather(history, s.x, s.y, s.r, 0.85)
+          if (s.team !== 0) continue
+          t.beginPath()
+          t.arc(s.x, s.y, s.r, 0, Math.PI * 2)
+          t.stroke()
         }
       }
+      t.lineWidth = 16 * marker
+      const starts = layout.starts.length ? layout.starts : layout.homes.map((home, team) => ({...home, team}))
+      starts.forEach(home => {
+        t.save()
+        t.translate(home.x, home.y)
+        t.rotate(Math.PI / 4)
+        t.strokeStyle = home.team === 0 ? '#84aef7' : '#f27162'
+        t.strokeRect(-71 * marker, -71 * marker, 142 * marker, 142 * marker)
+        t.restore()
+      })
     }
-    this.tick = frame.tick
 
-    fog.globalCompositeOperation = 'source-over'
-    fog.clearRect(0, 0, W, H)
-    fog.fillStyle = 'rgba(5, 10, 20, 0.85)'
-    fog.fillRect(0, 0, W, H)
-    fog.globalCompositeOperation = 'destination-out'
-    fog.globalAlpha = 0.44
-    fog.drawImage(this.history, 0, 0, W, H)
-    fog.globalAlpha = 1
-    // Nocturnal indigo-teal moonlight cast across explored territory
-    fog.globalCompositeOperation = 'source-atop'
-    fog.fillStyle = 'rgba(18, 40, 68, 0.28)'
-    fog.drawImage(this.history, 0, 0, W, H)
-    // Punch out active live vision with wide LoL-style gradient feather
-    fog.globalCompositeOperation = 'destination-out'
-    for (const e of frame.entities) {
-      if (e.team !== 0) continue
-      stampFeather(fog, e.x, e.y, sightRadius(e), 0.74)
-    }
-    if (frame.lingeringSight) {
-      for (const v of frame.lingeringSight) {
-        if (v.team === 0) stampFeather(fog, v.x, v.y, v.r, 0.74)
-      }
-    }
-    if (frame.sweeps) {
-      for (const s of frame.sweeps) {
-        if (s.team === 0) stampFeather(fog, s.x, s.y, s.r, 0.74)
-      }
-    }
-    // Subtle cyan-blue mist rim strictly on the outer union boundary of active vision
-    fog.globalCompositeOperation = 'source-atop'
-    const stampRim = (x: number, y: number, r: number) => {
-      if (!(r > 0)) return
-      const grad = fog.createRadialGradient(x, y, r * 0.84, x, y, r * 1.14)
-      grad.addColorStop(0, 'rgba(84, 180, 242, 0.32)')
-      grad.addColorStop(1, 'rgba(84, 180, 242, 0)')
-      fog.fillStyle = grad
-      fog.beginPath()
-      fog.arc(x, y, r * 1.14, 0, Math.PI * 2)
-      fog.fill()
-    }
-    for (const e of frame.entities) {
-      if (e.team !== 0) continue
-      stampRim(e.x, e.y, sightRadius(e))
-    }
-    if (frame.lingeringSight) {
-      for (const v of frame.lingeringSight) {
-        if (v.team === 0) stampRim(v.x, v.y, v.r)
-      }
-    }
-    if (frame.sweeps) {
-      for (const s of frame.sweeps) {
-        if (s.team === 0) stampRim(s.x, s.y, s.r)
-      }
-    }
-    fog.globalCompositeOperation = 'source-over'
-    if (!mapRevealed) c.drawImage(this.fog, 0, 0, W, H)
-    if (this.surround.canvas.isConnected) this.surround.drawImage(this.canvas,0,0,64,64)
-    for (const e of frame.entities) {
-      const isTown = e.kind === 'hq' || e.kind === 'sc2_command_center' || e.kind === 'sc2_orbital_command' || e.kind === 'sc2_planetary_fortress' ||
-        e.kind === 'sc2_hatchery' || e.kind === 'sc2_lair' || e.kind === 'sc2_hive' || e.kind === 'sc2_nexus'
-      const isRes = e.kind === 'ore' || e.kind === 'sc2_mineral' || e.kind === 'sc2_geyser'
-      const size = (isTown ? 86 : D[e.kind].building ? 52 : 36)*(storm?(isRes?1.6:2.6):1)
-      c.fillStyle = e.kind === 'sc2_geyser' ? '#48e582' : e.team === 2 ? '#52d9f7' : e.team === 1 ? '#ff5f4c'
-        : selection.some(s => s.id === e.id) ? '#fff9d4' : '#87acff'
-      c.fillRect(e.x-size/2,e.y-size/2,size,size)
-    }
-    if (frame.sweeps) {
-      c.strokeStyle = '#52f2c4'
-      c.lineWidth = 10 * (storm ? 2.2 : 1)
-      for (const s of frame.sweeps) {
-        if (s.team !== 0) continue
-        c.beginPath()
-        c.arc(s.x, s.y, s.r, 0, Math.PI * 2)
-        c.stroke()
-      }
-    }
-    const marker=storm?2.3:1
-    c.lineWidth = 16*marker
-    const starts=layout.starts.length?layout.starts:layout.homes.map((home,team)=>({...home,team}))
-    starts.forEach(home => {
-      c.save()
-      c.translate(home.x,home.y)
-      c.rotate(Math.PI/4)
-      c.strokeStyle = home.team === 0 ? '#84aef7' : '#f27162'
-      c.strokeRect(-71*marker,-71*marker,142*marker,142*marker)
-      c.restore()
-    })
+    // 4. Per-frame dynamic overlay (blit cached tactical layer + alarm + viewport frame)
+    c.drawImage(this.tactical, 0, 0, W, H)
     if (alarm) {
       c.strokeStyle = '#ff6935'
       c.beginPath()
@@ -323,6 +366,8 @@ export class Radar {
     this.canvas.width = this.canvas.height = 0
     this.fog.width = this.fog.height = 0
     this.history.width = this.history.height = 0
+    this.baseChart.width = this.baseChart.height = 0
+    this.tactical.width = this.tactical.height = 0
     if (this.water) {
       this.water.width = this.water.height = 0
       this.water = undefined

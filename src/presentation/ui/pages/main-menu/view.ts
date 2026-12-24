@@ -1,6 +1,6 @@
 import {glyph} from '../../../hud/glyphs.ts'
 import {lockSvg} from '../../shared/top-bar.ts'
-import {v19UiArt} from '../../shared/v19-art.ts'
+import {v19MenuArt as v19UiArt} from '../../shared/v19-menu-art.ts'
 import type {MainMenuWeather, UIPageContext} from '../../types.ts'
 
 const weatherLabels: Record<MainMenuWeather, string> = {

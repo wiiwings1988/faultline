@@ -1,11 +1,11 @@
 import {MenuMusic, type MenuWeatherId} from './platform/bgm.ts'
-import {BattleAudio, type AmbienceWeatherId} from './platform/battle-audio.ts'
+import type {BattleAudio, AmbienceWeatherId} from './platform/battle-audio.ts'
 import {MenuBattleAudio} from './platform/menu-battle-audio.ts'
 import {MenuDefenseMatch} from './platform/menu-defense-match.ts'
 import {Sound} from './platform/sound.ts'
 import {UIManager, type UIPageId, type UISoundCue} from './presentation/ui/index.ts'
-import {BattleLoaderOverlay} from './presentation/ui/shared/battle-loader-overlay.ts'
-import {whenV19FoundryReady} from './presentation/ui/shared/v19-foundry.ts'
+import type {BattleLoaderOverlay, BattleLoaderView} from './presentation/ui/shared/battle-loader-overlay.ts'
+import {whenV19FoundryReady, whenV19PlatesReady} from './presentation/ui/shared/v19-foundry.ts'
 import {VERSUS_TARGETS} from './presentation/ui/registry.ts'
 import {chunkLoader, runtimeAssetLoader, type PreloadSnapshot} from './platform/chunk-loader.ts'
 import {
@@ -17,15 +17,12 @@ import {
   type AssetLoadMode,
   type AuthoredUnitKey,
 } from './platform/asset-packs.ts'
-import {
-  mapLayout, mapSize, installLocalRegion, hasRelief,
-  type AiDebugAction, type AiProfile, type Frame, type GmSceneCommand, type HotkeyPreset, type Kind, type MapId, type Pos,
-  type DamageKind, type DeathType, type RosterMode, type Scenario, type SkinMode, type VoiceLang,
-  type Sc2Race, type DebugInfantry,
+import type {
+  AiDebugAction, AiProfile, Frame, GmSceneCommand, HotkeyPreset, Kind, MapId, Pos,
+  DamageKind, DeathType, RosterMode, Scenario, SkinMode, VoiceLang,
+  Sc2Race, DebugInfantry,
 } from './domain/shared.ts'
-import {makeLocalRegion, type LocalData} from './domain/field-layout.ts'
-import {readLocalMap, readPackedScenarioMap} from './platform/local-map.ts'
-import {terrainIndex} from './presentation/map-logic.ts'
+import type {LocalData} from './domain/field-layout.ts'
 import type {ConsoleView} from './presentation/console.ts'
 
 const HOTKEY_STORAGE_KEY = 'sc3.hotkeyPreset'
@@ -163,7 +160,16 @@ async function boot() {
 
   const arena = document.querySelector<HTMLCanvasElement>('#arena')!
   const hudHost = document.getElementById('hud')!
-  const battleLoader = new BattleLoaderOverlay(document.body)
+  let battleLoader: BattleLoaderOverlay | undefined
+  let battleLoaderJob: Promise<BattleLoaderOverlay> | undefined
+  const ensureBattleLoader = (): Promise<BattleLoaderOverlay> => {
+    if (battleLoader) return Promise.resolve(battleLoader)
+    battleLoaderJob ??= import('./presentation/ui/shared/battle-loader-overlay.ts').then(mod => {
+      battleLoader = new mod.BattleLoaderOverlay(document.body)
+      return battleLoader
+    })
+    return battleLoaderJob
+  }
 
   let uiManager: UIManager | undefined
   let battle: BattleRuntime | undefined
@@ -206,11 +212,25 @@ async function boot() {
   let lockTimer = 0
   const sound = new Sound()
   sound.bindSc2Sfx(chunkLoader)
-  const battleAudio = new BattleAudio(chunkLoader)
+  let battleAudio: BattleAudio | undefined
+  let battleAudioJob: Promise<BattleAudio> | undefined
+  let battleAudioUnlocked = false
+  const ensureBattleAudio = (): Promise<BattleAudio> => {
+    if (battleAudio) return Promise.resolve(battleAudio)
+    battleAudioJob ??= import('./platform/battle-audio.ts').then(mod => {
+      const inst = new mod.BattleAudio(chunkLoader)
+      inst.mute(battle ? battle.session.muted : curMuted)
+      inst.setHidden(document.hidden)
+      if (battleAudioUnlocked) inst.unlock()
+      battleAudio = inst
+      return inst
+    })
+    return battleAudioJob
+  }
   const menuBattleAudio = new MenuBattleAudio(chunkLoader)
-  sound.onAdvisorSpeak = () => battleAudio.duckMusic(2.4)
+  sound.onAdvisorSpeak = () => battleAudio?.duckMusic(2.4)
   sound.outcomeHandler = win => (
-    battle?.session.scenario === 'sc2'
+    battle?.session.scenario === 'sc2' && battleAudio
       ? battleAudio.playOutcomeStinger(battle.session.playerRace, win)
       : false
   )
@@ -222,7 +242,14 @@ async function boot() {
       lockTimer = window.setTimeout(() => uiManager?.patchState({bgmLocked: false}), 50)
     }
   })
-  const unlock = () => { sound.unlock(); battle?.exhaust.unlock(); bgm.unlock(); battleAudio.unlock(); menuBattleAudio.unlock() }
+  const unlock = () => {
+    battleAudioUnlocked = true
+    sound.unlock()
+    battle?.exhaust.unlock()
+    bgm.unlock()
+    battleAudio?.unlock()
+    menuBattleAudio.unlock()
+  }
   for (const evt of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend', 'click', 'keydown'] as const) {
     window.addEventListener(evt, unlock, true)
   }
@@ -344,7 +371,7 @@ async function boot() {
       warmedAudioSig = audioSig
       void sound.prepareBattlePacks(plan.playableTargets).catch(() => {})
       if (!softwareGl) {
-        void battleAudio.prepareForMatch(predScenario, predPlayerRace, 0).catch(() => {})
+        void ensureBattleAudio().then(ba => ba.prepareForMatch(predScenario, predPlayerRace, 0)).catch(() => {})
       }
     }
 
@@ -389,7 +416,7 @@ async function boot() {
   /** Pauses Out-of-Game 3D diorama & menu music while keeping parsed diorama, hangar & UI modules hot for instant return. */
   async function suspendOutOfGameRealm(): Promise<void> {
     cancelOutOfGamePrewarm()
-    bgm.sync(uiManager?.sharedState.mainMenuWeather ?? 'clear', false, false)
+    bgm.sync(uiManager?.sharedState.mainMenuWeather ?? 'rain', false, false)
     uiManager?.suspendOutOfGamePages()
   }
 
@@ -397,7 +424,7 @@ async function boot() {
   function hibernateInGameRealm(): void {
     cancelOutOfGamePrewarm()
     techStreamDirector.reset()
-    battleLoader.hideStreamPill()
+    battleLoader?.hideStreamPill()
     firstFrameWaiters = []
     if (battle) {
       battle.desk.shelled = true
@@ -405,7 +432,7 @@ async function boot() {
       battle.voices?.silence?.()
       battle.exhaust.update([], true, 0)
       sound.suspendBattlefield()
-      battleAudio.suspendBattlefield()
+      battleAudio?.suspendBattlefield()
       battle.stage.hibernateOutOfGame?.()
     }
     hudHost.hidden = true
@@ -443,12 +470,13 @@ async function boot() {
     const alreadyInMem = initSnap.doneFiles >= initSnap.totalFiles
     loading.hidden = true
 
+    const outLoader = alreadyInMem ? battleLoader : await ensureBattleLoader()
     let loaderShown = false
     let outShowTimer = 0
     const showOutLoader = () => {
-      if (loaderShown) return
+      if (loaderShown || !outLoader) return
       loaderShown = true
-      battleLoader.show({
+      outLoader.show({
         kind,
         title,
         subtitle,
@@ -456,8 +484,8 @@ async function boot() {
         progressPct: 12,
       })
     }
-    const updateOutLoader = (patch: Parameters<typeof battleLoader.update>[0]) => {
-      if (loaderShown) battleLoader.update(patch)
+    const updateOutLoader = (patch: Partial<BattleLoaderView>) => {
+      if (loaderShown) outLoader?.update(patch as BattleLoaderView)
     }
     if (!alreadyInMem) {
       if (outCached) {
@@ -527,7 +555,7 @@ async function boot() {
         }
         window.clearTimeout(outShowTimer)
         if (loaderShown) {
-          await battleLoader.finishAndHide('整备机库就绪', outCached)
+          await outLoader?.finishAndHide('整备机库就绪', outCached)
         }
         scheduleOutOfGamePrewarm(450)
       } else {
@@ -552,13 +580,13 @@ async function boot() {
         }
         window.clearTimeout(outShowTimer)
         if (loaderShown) {
-          await battleLoader.finishAndHide('指挥终端就绪', outCached)
+          await outLoader?.finishAndHide('指挥终端就绪', outCached)
         }
         scheduleOutOfGamePrewarm(550)
       }
     } catch (err) {
       window.clearTimeout(outShowTimer)
-      battleLoader.hide()
+      outLoader?.hide()
       console.error(err)
       await uiManager?.open(targetPage, {scenario: returnScenario, map: returnMap}).catch(() => {})
     } finally {
@@ -601,6 +629,11 @@ async function boot() {
   }
 
   async function inspectLocalFile(file: File) {
+    const [{readLocalMap}, {makeLocalRegion}, {terrainIndex}] = await Promise.all([
+      import('./platform/local-map.ts'),
+      import('./domain/field-layout.ts'),
+      import('./presentation/map-logic.ts'),
+    ])
     const data = await readLocalMap(file, terrainIndex)
     const region = makeLocalRegion(data)
     pendingLayout = data
@@ -636,6 +669,11 @@ async function boot() {
     const bin = atob(b64)
     const compressed = new Uint8Array(bin.length)
     for (let i = 0; i < bin.length; i++) compressed[i] = bin.charCodeAt(i)
+    const [{readPackedScenarioMap}, {makeLocalRegion}, {terrainIndex}] = await Promise.all([
+      import('./platform/local-map.ts'),
+      import('./domain/field-layout.ts'),
+      import('./presentation/map-logic.ts'),
+    ])
     const data = await readPackedScenarioMap(compressed, terrainIndex)
     const region = makeLocalRegion(data)
     return {data, region}
@@ -674,6 +712,7 @@ async function boot() {
           {BattlefieldInput},
           {Hud},
           {sc2AttackActorForWeapon, sc2DataActorForKind},
+          {mapLayout, mapSize, hasRelief},
         ] = await Promise.all([
           import('./application/production.ts'),
           import('./presentation/console.ts'),
@@ -686,6 +725,8 @@ async function boot() {
           import('./presentation/input.ts'),
           import('./presentation/hud/index.ts'),
           import('./units/sc2-gamedata.generated.ts'),
+          import('./domain/shared.ts'),
+          ensureBattleAudio(),
         ])
 
         if (hangarInitJob && !hangarHost) {
@@ -877,7 +918,7 @@ async function boot() {
           curMuted = session.muted
           writeStoredHotkeyPreset(preset)
           bgm.mute(session.muted)
-          battleAudio.mute(session.muted)
+          battleAudio?.mute(session.muted)
           stage.controls?.refresh?.()
           uiManager?.syncPrefs(
             session.skinMode,
@@ -1096,7 +1137,7 @@ async function boot() {
 
     cancelOutOfGamePrewarm()
     techStreamDirector.reset()
-    battleLoader.hideStreamPill()
+    battleLoader?.hideStreamPill()
 
     curScenario = scenario
     curRoster = rosterMode
@@ -1109,6 +1150,10 @@ async function boot() {
     const selected = map === 'local' ? pendingLayout : undefined
     const prepareLayout = async (rt: BattleRuntime) => {
       if (!selected) return
+      const [{makeLocalRegion}, {installLocalRegion}] = await Promise.all([
+        import('./domain/field-layout.ts'),
+        import('./domain/shared.ts'),
+      ])
       const region = makeLocalRegion(selected)
       const {art: _art, ...physics} = selected
       await rt.match.prepareLocal(physics, scenario, rosterMode, playerRace, aiRace, aiProfile)
@@ -1127,6 +1172,8 @@ async function boot() {
       rt.session.reset(scenario, map, rosterMode, quickSandbox, playerRace, aiRace, aiProfile)
       return
     }
+
+    const bl = await ensureBattleLoader()
 
     const softwareGl = detectSoftwareWebGl()
     const mapStartsWhitebox = startsWhitebox(map)
@@ -1213,7 +1260,7 @@ async function boot() {
     const showOverlayNow = () => {
       if (loaderShown) return
       loaderShown = true
-      battleLoader.show(
+      bl.show(
         makeView(
           inspectActiveGoal(),
           battleWarm && playableReady
@@ -1227,7 +1274,7 @@ async function boot() {
       )
     }
     const updateOverlay = (view: ReturnType<typeof makeView>) => {
-      if (loaderShown) battleLoader.update(view)
+      if (loaderShown) bl.update(view)
     }
     if (!wasOutOfGame && ((battleWarm && playableReady) || alreadyLocal)) {
       warmShowTimer = window.setTimeout(showOverlayNow, battleWarm && playableReady ? 180 : 120)
@@ -1339,7 +1386,7 @@ async function boot() {
       await uiManager?.open('battle')
       const audioPrep = softwareGl
         ? Promise.resolve()
-        : battleAudio.prepareForMatch(scenario, playerRace, battleWarm || alreadyLocal ? 40 : 180)
+        : ensureBattleAudio().then(ba => ba.prepareForMatch(scenario, playerRace, battleWarm || alreadyLocal ? 40 : 180))
       if (rt.session.ready) {
         const v0 = rt.state()
         rt.hud.render(v0)
@@ -1377,7 +1424,7 @@ async function boot() {
           techStreamDirector.startMatchWaves(plan, {
             ensureAuthored: key => { void rt.stage.actors.ensureAuthored(key) },
             onProgress: manualEarlyClick
-              ? (loaded, total, done) => battleLoader.updateStreamPill(loaded, total, done)
+              ? (loaded, total, done) => bl.updateStreamPill(loaded, total, done)
               : undefined,
           })
         }
@@ -1388,11 +1435,11 @@ async function boot() {
       last = revealNow
       transitioningRealm = false
       if (loaderShown) {
-        await battleLoader.finishAndHide('战场部署完毕', battleWarm || alreadyLocal)
+        await bl.finishAndHide('战场部署完毕', battleWarm || alreadyLocal)
       }
     } catch (err) {
       window.clearTimeout(warmShowTimer)
-      battleLoader.hide()
+      bl.hide()
       // A prewarmed runtime can exist even though the suspended lobby was
       // never replaced by a playable page. Restore the originating screen.
       if (enteringFromOutOfGame && !uiManager?.activePageId) {
@@ -1546,7 +1593,7 @@ async function boot() {
           sound.mute(curMuted)
         }
         bgm.mute(curMuted)
-        battleAudio.mute(curMuted)
+        battleAudio?.mute(curMuted)
         menuBattleAudio.mute(curMuted)
       },
       isMuted: () => battle ? battle.session.muted : curMuted,
@@ -1591,9 +1638,9 @@ async function boot() {
           hudHost.hidden = isOutOfGame
           if (isOutOfGame) battle.input.clear()
           bgm.mute(battle.session.muted)
-          battleAudio.mute(battle.session.muted)
+          battleAudio?.mute(battle.session.muted)
           menuBattleAudio.mute(battle.session.muted)
-          if (isOutOfGame) battleAudio.suspendBattlefield()
+          if (isOutOfGame) battleAudio?.suspendBattlefield()
           battle.stage.setOutOfGame(isOutOfGame)
           battle.stage.resize()
         } else {
@@ -1603,8 +1650,10 @@ async function boot() {
           hangarHost?.resize()
         }
         if (pageId === 'campaign') cancelOutOfGamePrewarm()
-        if (isOutOfGame && (pageId === 'versus' || pageId === 'main-menu')) {
-          scheduleOutOfGamePrewarm(pageId === 'main-menu' ? 2200 : 250)
+        // Never fire lobby/battle prewarm at 2.2s while Main Menu is still streaming its frontline 3D defense scene;
+        // Main Menu schedules out-of-game prewarm strictly after `whenCurrentPageSceneReady()` settles.
+        if (isOutOfGame && pageId === 'versus') {
+          scheduleOutOfGamePrewarm(250)
         }
       },
       syncMenuMusic: (weather, outOfGame, onMainMenu) => {
@@ -1626,15 +1675,19 @@ async function boot() {
   // the first render loop is registered.
   let last = performance.now()
   if (openMenu) {
-    // Open Main Menu immediately with zero boot loading bar, then start silent prewarm once 3D diorama settles
-    await uiManager.open('main-menu')
+    // Open Main Menu & V19 cast-iron plates in parallel behind zero-request HTML CRT indicator,
+    // then start silent lobby/match prewarm strictly AFTER the full Main Menu 3D defense scene settles.
+    await Promise.all([
+      uiManager.open('main-menu'),
+      whenV19PlatesReady(),
+    ])
     loading.hidden = true
     void runtimeAssetLoader.initCache()
     void uiManager.whenCurrentPageSceneReady()
       .catch(() => {})
       .then(() => {
         if (uiManager?.isOutOfGame && !transitioningRealm) {
-          scheduleOutOfGamePrewarm(2400)
+          scheduleOutOfGamePrewarm(3600)
         }
       })
   } else {
@@ -1659,7 +1712,7 @@ async function boot() {
   const onVisibility = () => {
     silence()
     bgm.setHidden(document.hidden)
-    battleAudio.setHidden(document.hidden)
+    battleAudio?.setHidden(document.hidden)
     menuBattleAudio.setHidden(document.hidden)
   }
   window.addEventListener('blur', silence)
@@ -1686,7 +1739,7 @@ async function boot() {
       sound.updateFirebats([], false, {x: 0, y: 0, w: 1, h: 1})
       sound.syncRifleShooters([], false)
       battle.exhaust.update([], true, 0)
-      battleAudio.suspendBattlefield()
+      battleAudio?.suspendBattlefield()
     } else if (battle.session.ready) {
       battle.input.update(dt)
       battle.session.advance(dt)
@@ -1708,7 +1761,7 @@ async function boot() {
           rawWeather === 'rain' || rawWeather === 'snow' || rawWeather === 'wind' || rawWeather === 'sand'
             ? rawWeather
             : 'clear'
-        battleAudio.update(now, {
+        battleAudio?.update(now, {
           scenario: battle.session.scenario,
           playerRace: battle.session.playerRace,
           tick: v.frame.tick,
@@ -1740,11 +1793,11 @@ async function boot() {
     window.removeEventListener('blur', silence)
     window.removeEventListener('visibilitychange', onVisibility)
     bgm.dispose()
-    battleAudio.dispose()
+    battleAudio?.dispose()
     menuBattleAudio.dispose()
     sound.voice.dispose()
     cancelAnimationFrame(id)
-    battleLoader.dispose()
+    battleLoader?.dispose()
     uiManager?.dispose()
     hangarHost?.dispose()
     battle?.input.dispose()

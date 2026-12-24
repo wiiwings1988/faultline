@@ -4,12 +4,24 @@
 
 **整局入口。** 运行 `npm run build`，打开 [StarCraft3.html](../../StarCraft3.html)。人族「新做兵种优先」统一使用 12 B2 与 SC2 原生动作，无需额外的机枪兵构建或版本参数。展示台切换模型与动作只影响当前展示。要复看早期自制片段可选 [08](../../UnitShowcase.html#marine) 或 [09](../../UnitShowcase.html#marine09)。
 
-- 顶部选单位。具备两档模型的单位可切换高模、战场低模或 12 人编队，沿用当前镜头和动作进度。机枪兵、火蝠、医疗兵、死神和 SCV 工程车可在左侧切队色。机枪兵的原画对照展示 08 右侧持盾版，关闭用 Esc。
+- 顶部选单位。具备两档模型的单位可切换高模、战场低模或 12 人编队，沿用当前镜头和动作进度。机枪兵、火蝠、医疗兵、死神、幽灵和 SCV 工程车可在左侧切队色。机枪兵的原画对照展示 08 右侧持盾版，关闭用 Esc。
 - 拖动旋转，滚轮或双指缩放，双击复位。V 切到 40° 俯视，R 自动环绕，G 切换编队，L 切换精度。
 - 数字键选动作，空格暂停，拖动进度条看单帧，F 停在攻击关键帧。E 开关特效，T 轮播，C 切换冕镰虫的两版挥镰。动作按展示时钟回放，未模拟目标受伤、生产和研究。
 - 展示灯光、镜头、队列间距由展示台控制。战场低模使用实际 GLB。火蝠与机枪兵需 WebGL 2。原有冕镰虫与铁卫保留各自的材质、特效和软件绘制路径。
 
 - [机枪兵通讯头像](../../UnitShowcase.html#marine-comms)也可从机枪兵展示页按 H 进入，空格暂停或继续，拖动进度可停在单帧，Esc 返回。头像为独立展示，离线搬运还需保留 `assets/units/marine/08/comms.webp`。素材与编译步骤见[制作卡](../../docs/units/marine/README.md)。
+
+## 幽灵 01A · 移速 89.6 看样
+
+[大步跑侧视](../../UnitShowcase.html?clip=match&camera=side#ghost) · [同速短步跑](../../UnitShowcase.html?clip=short&camera=side#ghost) · [大步跑 40° 俯视](../../UnitShowcase.html?clip=match&camera=field#ghost) · [动捕原速](../../UnitShowcase.html?clip=walk&camera=side#ghost) · [站射](../../UnitShowcase.html?clip=attack#ghost) · [普通阵亡](../../UnitShowcase.html?death=normal#ghost) · [全程](../../UnitShowcase.html?clip=cycle#ghost) · [制作卡](../../docs/units/sc2_ghost/README.md)
+
+按 9 看大步跑，按 X 看短步跑。1× 播放时，两者均按 89.6 战场单位／秒（4.48 米／秒）移动。大步跑每步 1.68 米，沿用真人原始步频 160 步／分。短步跑每步 1.182 米，约 227 步／分。切换时保留步相和暂停状态。按 2 看原始步幅与步频，按 8 看采用新版大步跑的 12.9 秒全程。主工程仍使用旧版幽灵。
+
+数字键 1–9 依次为待机、原速跑、站射、卧倒、卧射、收架、阵亡、全程、大步跑，X 为短步跑。链接的 `clip` 参数依次为 `stand|walk|attack|deploy|prone|pack|death|cycle|match|short`。站射中按 F 定格击发，阵亡中按 F 看落地或爆炸，其余动作按 F 看卧射。E 开关特效，G 切换十二人编队，V 切换 40° 俯视，A 对照带左肩铸徽的定稿。
+
+左侧「阵亡表现」可选普通、爆炸、焦化、酸蚀、腰斩、狙杀、触电、吞食和碾压，也可用 `death=normal|blast|fire|disintegrate|eviscerate|silentkill|electrocute|eat|squish` 直接进入相应动作。
+
+[展示适配器](units/ghost.mjs)仅向[试装低模](../../assets/units/sc2_ghost/01/Ghost-01A-Low.glb)追加[展示动作](../../assets/showcase/ghost/)。计时用于看样，未模拟伤害、交战减速、寻路、视野或预警。主工程仍用旧版幽灵。
 
 ## 死神 01M · SC2 原轨与原创飞行
 

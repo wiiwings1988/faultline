@@ -153,8 +153,8 @@ const cliffCode=`
    rock=mix(rock*.93,asphalt*.83,.51);
    rock+=vec3(.089,.106,.117)*sky*rockLit*(1.-smoothstep(1.37,3.14,abs(world.y-altitude)));
  }
- float slope=rockMode>.5?1.:max(1.-smoothstep(.61,.93,N.y),smoothstep(.22,.83,field.g+.23*(crustMix-.5)));
- vec3 colour=mix(asphalt,rock,slope);
+ colour=mix(asphalt,rock,slope);
+ }
 `
 
 // The stage already owns the decoded 03.3 source images. Borrow only the
@@ -180,11 +180,16 @@ export function makeStormMaterials(coastal,field,snow,size){
    let code=shader.fragmentShader.replace(coastalSurfaceSampling,stormSurfaceSampling+leafCode+snowProfile+'\nuniform bool stormPerennial;uniform sampler2D stormTracks;uniform vec4 stormSnowArea;vec3 stormGeomN=vec3(0.,1.,0.);\n')
    code=code.replace('#include <clearcoat_normal_fragment_begin>',reliefNormal+'\n#include <clearcoat_normal_fragment_begin>')
     .replace('vec2 p=legacyXZ(world.xz),g=',soilDetail+'vec2 p=legacyXZ(world.xz),g=')
-    .replace('sunbeam=.36+.59*diagonal+.20*v','sunbeam=.39+.53*coastalSun(world.xz)+.20*v')
+    .replace('float slope=rockMode>.5?1.:smoothstep(.42,8.9,abs(world.y));','float slope=rockMode>.5?1.:max(1.-smoothstep(.61,.93,N.y),smoothstep(.22,.83,field.g+.23*(crustMix-.5)));')
+    .replace('sunbeam=.36+.59*diagonal+.20*v','sunbeam=.39+.53*sun+.20*v')
     .replace(/float beam=0\.;[\s\S]*?\/\/ 03\.3 basalt faces:/,'// 03.3 basalt faces:')
     .replace(/if\(rockMode>\.5&&world\.y>[\s\S]*?\/\/ Restore 03\.3/,cliffCode+'\n // Restore 03.3')
     .replace('cover*.61','cover*.61*(1.-slope)')
-    .replace('if(coastalSnow>.001){',`if(rockMode<.5)colour=stormCover(world,colour,N,sun,rockLit,nl,crustMix,grit,pixel,field);
+    .replace('if(coastalSnow>.001){',`#ifdef ATLAS_SURVEYED
+     if(rockMode<.5&&max(film,pool)>.001)colour=stormCover(world,colour,N,sun,rockLit,nl,crustMix,grit,pixel,field);
+    #else
+     if(rockMode<.5)colour=stormCover(world,colour,N,sun,rockLit,nl,crustMix,grit,pixel,field);
+    #endif
      ${substrateAnchor}
      if(coastalSnow>.001||stormPerennial){`)
     .replace('colour=mix(colour*vec3(.72,.862,.973)+vec3(.072,.112,.151),crystal,amount*coastalSnow);',snowRelief)

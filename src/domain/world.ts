@@ -39,6 +39,9 @@ export class World {
   readonly map: MapId
   readonly events: FX[] = []
   actors: Actor[] = []
+  private readonly byId = new Map<number, Actor>()
+  private indexedActors: Actor[] | null = null
+  private indexedCount = -1
   note?: string
   private nextId = 1
 
@@ -102,21 +105,42 @@ export class World {
     return bounded(at.x, at.y)
   }
 
+  private syncIndex(): void {
+    if (this.indexedActors === this.actors && this.indexedCount === this.actors.length) return
+    this.byId.clear()
+    for (let i = 0; i < this.actors.length; i++) {
+      const a = this.actors[i]
+      this.byId.set(a.id, a)
+    }
+    this.indexedActors = this.actors
+    this.indexedCount = this.actors.length
+  }
+
   add(kind: Kind, team: number, p: Pos): Actor {
     const actor = new Actor(this.nextId++, kind, team, p)
     this.sc2Data.initActor(actor)
     if (team === 0 && this.cheats.godMode) actor.godMode = true
     if (kind === 'sc2_reaper' && this.spawnsFlying(kind, team)) actor.liftReaper()
     this.actors.push(actor)
+    if (this.indexedActors === this.actors) {
+      this.byId.set(actor.id, actor)
+      this.indexedCount = this.actors.length
+    }
     return actor
   }
 
   find(id?: number): Actor | undefined {
-    return this.actors.find(e => e.id === id && e.hp > 0 && e.garrisonId === undefined)
+    if (id === undefined) return undefined
+    this.syncIndex()
+    const e = this.byId.get(id)
+    return e && e.hp > 0 && e.garrisonId === undefined ? e : undefined
   }
 
   findAny(id?: number): Actor | undefined {
-    return this.actors.find(e => e.id === id && e.hp > 0)
+    if (id === undefined) return undefined
+    this.syncIndex()
+    const e = this.byId.get(id)
+    return e && e.hp > 0 ? e : undefined
   }
 
   refresh(): void {
@@ -167,7 +191,7 @@ export class World {
     return visibleTo(
       team,
       p,
-      this.actors.filter(e => e.garrisonId === undefined),
+      this.actors,
       this.scenario === 'sc2' ? this.map : undefined,
       this.sweeps,
       this.visionRemnants,

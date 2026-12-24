@@ -1,10 +1,9 @@
-import {D, type HotkeyPreset, type RosterMode} from '../../../domain/shared.ts'
-import {MISSILE_PODS} from '../../../units/missile-pods.ts'
+import type {HotkeyPreset, RosterMode} from '../../../domain/shared.ts'
 
 export function renderGuideModal(open: boolean, preset: HotkeyPreset = 'grid', roster: RosterMode = 'custom'): string {
   if (!open) return ''
   const isStd = preset === 'standard'
-  const heavy = roster === 'custom' ? MISSILE_PODS.name : D.sc2_marauder.name
+  const heavy = roster === 'custom' ? '啄木鸟' : '掠夺者'
   const guideItems: readonly [string, string][] = [
     ['当前方案', isStd
       ? '当前启用「方案 B · 星际 II 标准」——主界面「游戏设置」或局内按 F10 / Esc 暂停终端均可随时切换为「方案 A · 左手分区」。'

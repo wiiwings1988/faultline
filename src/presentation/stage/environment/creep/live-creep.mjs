@@ -180,6 +180,8 @@ export class LiveCreep {
     this.chunks = new Map()
     this.rawGrid = new Uint16Array(0)
     this.waterMask = new Uint8Array(0)
+    this.lastBuildAt = -Infinity
+    this.pendingBuild = null
   }
 
   ensureRosette() {
@@ -217,6 +219,8 @@ export class LiveCreep {
     this.clearChunks()
     this.lastRevision = -1
     this.lastPadSignature = ''
+    this.lastBuildAt = -Infinity
+    this.pendingBuild = null
     this.hasData = false
     this.rememberedSources.clear()
     this.waterMask = new Uint8Array(0)
@@ -236,6 +240,8 @@ export class LiveCreep {
     this.state.reset()
     this.lastRevision = -1
     this.lastPadSignature = ''
+    this.lastBuildAt = -Infinity
+    this.pendingBuild = null
     this.hasData = false
     this.hasServerData = false
     this.previewKey = ''
@@ -387,6 +393,8 @@ export class LiveCreep {
         this.hasData = false
         this.lastRevision = -1
         this.lastPadSignature = ''
+        this.lastBuildAt = -Infinity
+        this.pendingBuild = null
         this.previewKey = ''
         this.rememberedSources.clear()
         this.uniforms.uSourceCount.value = 0
@@ -404,10 +412,24 @@ export class LiveCreep {
       snap.cols === this.cols &&
       snap.rows === this.rows
     ) {
+      this.pendingBuild = null
       this.syncSources(frame, gmPreview)
       return
     }
 
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
+    const structural = !this.hasData || signature !== this.lastPadSignature || snap.cols !== this.cols || snap.rows !== this.rows
+    if (!structural && now - this.lastBuildAt < 140) {
+      this.pendingBuild = {snap, pads, signature, frame, gmPreview}
+      this.syncSources(frame, gmPreview)
+      return
+    }
+    this.commitBuild(snap, pads, signature, frame, gmPreview, now)
+  }
+
+  commitBuild(snap, pads, signature, frame, gmPreview, now) {
+    this.pendingBuild = null
+    this.lastBuildAt = now
     this.lastRevision = snap.revision
     this.lastPadSignature = signature
     this.cell = snap.cell || CREEP_CELL
@@ -539,6 +561,13 @@ export class LiveCreep {
   }
 
   update(time, settings, poses, surface, camera = null, selected = null) {
+    if (this.pendingBuild) {
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
+      if (now - this.lastBuildAt >= 140) {
+        const b = this.pendingBuild
+        this.commitBuild(b.snap, b.pads, b.signature, b.frame, b.gmPreview, now)
+      }
+    }
     if (!this.hasData) {
       this.root.visible = false
       return

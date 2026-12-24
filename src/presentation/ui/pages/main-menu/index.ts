@@ -2,7 +2,7 @@ import type {MainMenuWeather, UIPage, UIPageContext} from '../../types.ts'
 import {MainMenuSceneHost} from './scene/scene-host.ts'
 import {renderMainMenuView} from './view.ts'
 
-const weatherOrder: readonly MainMenuWeather[] = ['clear', 'rain', 'snow', 'wind', 'sand']
+const weatherOrder: readonly MainMenuWeather[] = ['rain', 'snow', 'wind', 'sand', 'clear']
 
 /**
  * Independent Main Menu Page (`main-menu`):
@@ -189,7 +189,7 @@ export class MainMenuPage implements UIPage {
       if (cmd === 'random-weather') {
         const cur = this.ctx.state.mainMenuWeather
         const pool = weatherOrder.filter(w => w !== cur)
-        const next = pool[Math.floor(Math.random() * pool.length)] ?? 'clear'
+        const next = pool[Math.floor(Math.random() * pool.length)] ?? 'rain'
         this.ctx.services.playSound('click')
         this.ctx.patchState({mainMenuWeather: next})
         return

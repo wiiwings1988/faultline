@@ -82,6 +82,7 @@ export type MenuDefenseSessionHandlers = {
 }
 export interface MenuDefenseSessionPort {
   setPaused(paused: boolean): void
+  unlockKinds?(kinds: readonly string[]): void
   dispose(): void
 }
 export type MenuBattleCueKind =
@@ -122,7 +123,7 @@ export type Request =
   | {type: 'surrender'}
   | {type: 'rate', speed: number}
   | {type: 'step', ticks: number, request: number}
-export type Reply = {frame: Frame, request?: number}
+export type Reply = {frame: Frame, request?: number, creepUnchanged?: boolean}
 export interface InputPort {
   readonly frame: Frame
   readonly scenario: Scenario

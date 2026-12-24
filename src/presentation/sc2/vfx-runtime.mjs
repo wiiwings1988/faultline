@@ -384,17 +384,25 @@ export class Sc2VfxRuntime {
 
   #flipbooksLoaded = new Set()
   #deferLoad = false
+  #menuOnly = false
+  #menuReady = false
+  #menuLoadPromise = null
 
   setDeferLoad(defer) {
     this.#deferLoad = Boolean(defer)
   }
 
+  /** Restrict on-demand VFX fetches to the lightweight Main Menu combat pack (`vfx-menu-battle.js`, ~0.6 MB raw vs 6.07 MB `vfx-terran.js`). */
+  setMenuOnlyMode(enabled) {
+    this.#menuOnly = Boolean(enabled)
+  }
+
   get ready() {
-    return this.#ready
+    return this.#ready || (this.#menuOnly && this.#menuReady)
   }
 
   hasPendingGpuPrewarm() {
-    return (this.#ready && !this.#shadersPrewarmed) || this.#gpuTexQueue.length > 0
+    return (this.ready && !this.#shadersPrewarmed) || this.#gpuTexQueue.length > 0
   }
 
   #loadTexAsync(url, onTex) {
@@ -492,15 +500,81 @@ export class Sc2VfxRuntime {
     return Promise.allSettled(hdJobs).then(() => {})
   }
 
+  async #ingestVfxPack(pack) {
+    if (!pack?.textures) return
+    const isBitmapLike = val =>
+      Boolean(val && typeof val === 'object' && typeof val.close === 'function' && 'width' in val)
+    this.#emitters = {...this.#emitters, ...(pack.emitters ?? {})}
+    const prioritySet = new Set(PRIORITY_VFX_TEX_KEYS)
+    const texDecodes = []
+    for (const [key, val] of Object.entries(pack.textures)) {
+      if (this.#hdOverrideKeys.has(key) || this.#textures[key]) {
+        if (isBitmapLike(val)) {
+          try { val.close() } catch { /* ignore */ }
+        }
+        continue
+      }
+      if (isBitmapLike(val)) {
+        const tex = new T.Texture(val)
+        tex.flipY = false
+        tex.colorSpace = T.SRGBColorSpace
+        tex.needsUpdate = true
+        this.#textures[key] = tex
+        if (!this.#gpuUploaded.has(tex)) {
+          if (prioritySet.has(key)) this.#gpuTexQueue.unshift(tex)
+          else this.#gpuTexQueue.push(tex)
+        }
+        continue
+      }
+      if (typeof val !== 'string') continue
+      texDecodes.push(
+        this.#loadTexAsync(val, (tex, initial) => {
+          if (initial) {
+            tex.colorSpace = T.SRGBColorSpace
+            this.#textures[key] = tex
+            return
+          }
+          if (this.#gpuUploaded.has(tex)) return
+          if (prioritySet.has(key)) this.#gpuTexQueue.unshift(tex)
+          else this.#gpuTexQueue.push(tex)
+        }),
+      )
+    }
+    this.getFrames('sparks4', 2, 2)
+    this.getFrames('bloodsquirtrandom_r1', 2, 2)
+    this.getFrames('flame3_r1', 2, 2)
+    this.getFrames('explosiona1_orange', 8, 8)
+    this.getFrames('fireboom1', 8, 8)
+    this.getFrames('blueboom1', 8, 8)
+    await Promise.allSettled(texDecodes)
+  }
+
+  ensureMenuLoaded() {
+    if (this.#ready || this.#menuReady) return Promise.resolve()
+    if (this.#deferLoad) return Promise.resolve()
+    if (this.#menuLoadPromise) return this.#menuLoadPromise
+    if (!this.#loader) return Promise.resolve()
+    this.#menuLoadPromise = this.#loader
+      .loadModule('presentation/sc2/packs/vfx-menu-battle.js')
+      .then(async mod => {
+        const pack = mod?.default ?? mod
+        this.#menuReady = true
+        await this.#ingestVfxPack(pack)
+      })
+      .catch(() => {
+        this.#menuReady = false
+        this.#menuLoadPromise = null
+      })
+    return this.#menuLoadPromise
+  }
+
   ensureLoaded() {
+    if (this.#menuOnly) return this.ensureMenuLoaded()
     if (this.#ready) return Promise.resolve()
     if (this.#deferLoad) return Promise.resolve()
     if (this.#loadPromise) return this.#loadPromise
     if (!this.#loader) return Promise.resolve()
     this.#loading = true
-
-    const isBitmapLike = val =>
-      Boolean(val && typeof val === 'object' && typeof val.close === 'function' && 'width' in val)
 
     const jobs = []
 
@@ -513,52 +587,8 @@ export class Sc2VfxRuntime {
     jobs.push(
       this.#loader.loadModule('presentation/sc2/packs/vfx-terran.js').then(async mod => {
         const pack = mod?.default ?? mod
-        if (!pack?.textures) return
-        this.#emitters = pack.emitters ?? {}
-        const prioritySet = new Set(PRIORITY_VFX_TEX_KEYS)
-        const texDecodes = []
-        for (const [key, val] of Object.entries(pack.textures)) {
-          if (this.#hdOverrideKeys.has(key)) {
-            if (isBitmapLike(val)) {
-              try { val.close() } catch { /* ignore */ }
-            }
-            continue
-          }
-          if (isBitmapLike(val)) {
-            const tex = new T.Texture(val)
-            tex.flipY = false
-            tex.colorSpace = T.SRGBColorSpace
-            tex.needsUpdate = true
-            this.#textures[key] = tex
-            if (!this.#gpuUploaded.has(tex)) {
-              if (prioritySet.has(key)) this.#gpuTexQueue.unshift(tex)
-              else this.#gpuTexQueue.push(tex)
-            }
-            continue
-          }
-          if (typeof val !== 'string') continue
-          texDecodes.push(
-            this.#loadTexAsync(val, (tex, initial) => {
-              if (initial) {
-                tex.colorSpace = T.SRGBColorSpace
-                this.#textures[key] = tex
-                return
-              }
-              if (this.#gpuUploaded.has(tex)) return
-              if (prioritySet.has(key)) this.#gpuTexQueue.unshift(tex)
-              else this.#gpuTexQueue.push(tex)
-            }),
-          )
-        }
-        // Pre-slice common atlases (zero-cost UV sub-rect descriptors)
-        this.getFrames('sparks4', 2, 2)
-        this.getFrames('bloodsquirtrandom_r1', 2, 2)
-        this.getFrames('flame3_r1', 2, 2)
-        this.getFrames('explosiona1_orange', 8, 8)
-        this.getFrames('fireboom1', 8, 8)
-        this.getFrames('blueboom1', 8, 8)
         this.#ready = true
-        await Promise.allSettled(texDecodes)
+        await this.#ingestVfxPack(pack)
       }).catch(() => {
         this.#loading = false
         this.#loadPromise = null
@@ -592,7 +622,7 @@ export class Sc2VfxRuntime {
   pumpGpuPrewarm(renderer, budget = 4, fieldTarget = null) {
     if (!renderer) return 0
     let work = 0
-    if (!this.#shadersPrewarmed && this.#ready) {
+    if (!this.#shadersPrewarmed && this.ready) {
       const dummyFrame = this.getFrames('explosiona1_orange', 8, 8)?.[0] ?? this.getFrames('sparks4', 2, 2)?.[0]
       if (dummyFrame?.tex?.image) {
         this.#shadersPrewarmed = true

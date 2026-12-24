@@ -5,7 +5,6 @@ import * as T from 'three'
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
 import {Forefeet,prepareForefeet} from './forefoot.mjs'
-import sculpt from '../../../../assets/units/marine/12/Marine-12-B2.glb'
 import {profile} from './b2-motion.mjs'
 
 const sockets={BoneSpine02:'Chassis',BoneHead:'Helmet',BoneArmR:'Shoulder_R',BoneArmL:'Shoulder_L',Ref_Weapon:'Muzzle'}
@@ -65,8 +64,8 @@ class MarineB2 {
   variant='12b2'
   rig=new T.Group()
   palettes=new Map()
-  constructor(scene,profile,enableToes){
-    if(enableToes){
+  constructor(scene,profile,enableToes,premergedLayers){
+    if(enableToes&&!premergedLayers){
       // Weights are common to the entire army. Only the two additional
       // joint transforms are actor-specific. Leave the disk GLB unchanged.
       const {specs,changes}=prepareForefeet(scene,profile.boots)
@@ -76,7 +75,7 @@ class MarineB2 {
         original.dispose()
       }
     }
-    Object.assign(this,layers(scene))
+    Object.assign(this,premergedLayers??layers(scene))
     this.geometry=this.surfaces[0].geometry
     this.motionSource=profile.motionSource
     this.clips=[...armature(this.rig,profile.live,false),...armature(this.rig,profile.fall,true)]
@@ -88,6 +87,26 @@ class MarineB2 {
       anchor.matrix.fromArray(frame)
       this.rig.getObjectByName('BoneFoot'+side).add(anchor)
     }
+  }
+  static async createAsync(scene,profile,enableToes){
+    const yieldFrame=()=>typeof requestAnimationFrame==='function'
+      ?new Promise(resolve=>requestAnimationFrame(()=>resolve()))
+      :Promise.resolve()
+    let toes=undefined
+    if(enableToes){
+      const {specs,changes}=prepareForefeet(scene,profile.boots)
+      toes=specs
+      for(const {mesh,geometry,original} of changes){
+        mesh.geometry=geometry
+        original.dispose()
+      }
+      await yieldFrame()
+    }
+    const merged=layers(scene)
+    await yieldFrame()
+    const inst=new MarineB2(scene,profile,false,merged)
+    if(toes)inst.toes=toes
+    return inst
   }
   bindNative(rig){
     // Use B2's authored joint order and inverse binds, regardless of the
@@ -135,6 +154,12 @@ class MarineB2 {
 }
 
 export async function loadMarine(){
-  const {scene}=await new GLTFLoader().parseAsync(sculpt.buffer,'')
-  return new MarineB2(scene,profile,new URLSearchParams(location.search).get('toe')==='1')
+  const yieldFrame=()=>typeof requestAnimationFrame==='function'
+    ?new Promise(resolve=>requestAnimationFrame(()=>resolve()))
+    :Promise.resolve()
+  const {default:sculpt}=await import('../packs/marine-12-b2-glb.ts')
+  const ab=sculpt.byteOffset===0&&sculpt.byteLength===sculpt.buffer.byteLength?sculpt.buffer:sculpt.slice().buffer
+  const {scene}=await new GLTFLoader().parseAsync(ab,'')
+  await yieldFrame()
+  return MarineB2.createAsync(scene,profile,new URLSearchParams(location.search).get('toe')==='1')
 }

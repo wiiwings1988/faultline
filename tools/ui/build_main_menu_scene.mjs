@@ -2,13 +2,14 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import {fileURLToPath} from 'node:url'
+import {createCanvas, loadImage as loadCanvasImage} from '@napi-rs/canvas'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const worktreeRoot = path.resolve(__dirname, '../..')
-const repoRoot = fs.existsSync(path.join(worktreeRoot, 'experiments/firebat-field'))
+const repoRoot = fs.existsSync(path.join(worktreeRoot, 'experiments/environment-03/review/r3/Faultline-Environment-03.html'))
   ? worktreeRoot
   : path.resolve(worktreeRoot, '../..')
-const fbDir = path.join(repoRoot, 'experiments/firebat-field')
+const env033Path = path.join(repoRoot, 'experiments/environment-03/review/r3/Faultline-Environment-03.html')
 const outAssetDir = path.join(worktreeRoot, 'assets/ui/main-menu/scene')
 const outPackFile = path.join(
   worktreeRoot,
@@ -18,19 +19,54 @@ const outPackFile = path.join(
 fs.mkdirSync(outAssetDir, {recursive: true})
 fs.mkdirSync(path.dirname(outPackFile), {recursive: true})
 
-const snapshot = fs.readFileSync(path.join(fbDir, 'work/scene.html'), 'utf8')
+const snapshot = fs.readFileSync(env033Path, 'utf8')
 const snapSha = crypto.createHash('sha256').update(snapshot).digest('hex')
-if (snapSha !== '22198d7961df5c8ceb6cd4faa51ab76fcd469cb9e73b49ddfd06fdb3a678ee7') {
-  // Note: allow full 64-char sha256 check
-}
-if (!snapSha.startsWith('22198d7961df5c8ceb6cd4faa51ab76fcd469cb9e73b49ddfd06fdb3a678ee7')) {
-  throw new Error('Unexpected work/scene.html SHA-256: ' + snapSha)
+if (snapSha !== '5c1f8d49d97372fe0d8e3d6466ac3a92c5b94ba138a54ad9bb8de2df2f4f5787') {
+  throw new Error('Unexpected Faultline-Environment-03.html SHA-256: ' + snapSha)
 }
 
-// 1. Ensure Zerg Creep hypha field binary exists in assets/ui/main-menu/scene/bio.bin
+// 1. Ensure Zerg Creep hypha field binary & compact 4-quadrant full-luma WebP exist in assets/ui/main-menu/scene/
 const bioMatch = /const bioEncoded="([A-Za-z0-9+/=]+)";/.exec(snapshot)
 if (!bioMatch) throw new Error('Missing bioEncoded in work/scene.html')
-fs.writeFileSync(path.join(outAssetDir, 'bio.bin'), Buffer.from(bioMatch[1], 'base64'))
+const bioRawBytes = Buffer.from(bioMatch[1], 'base64')
+fs.writeFileSync(path.join(outAssetDir, 'bio.bin'), bioRawBytes)
+
+{
+  const W = 1024, H = 896
+  const field = new Uint8Array(W * H * 4)
+  for (let i = 0; i < field.length; i += 4) field[i] = 255
+  for (let z = 0, j = 0; z < H; z++) {
+    const x = bioRawBytes[j] + 256 * bioRawBytes[j + 1]
+    const last = x + bioRawBytes[j + 2] + 256 * bioRawBytes[j + 3]
+    j += 4
+    for (let at = (z * W + x) * 4, end = (z * W + last) * 4; at < end; at++) field[at] = bioRawBytes[j++]
+  }
+  const bioCanvas = createCanvas(W * 2, H * 2)
+  const bioCtx = bioCanvas.getContext('2d')
+  const bioImgData = bioCtx.createImageData(W * 2, H * 2)
+  const offsets = [[0, 0], [W, 0], [0, H], [W, H]]
+  for (let z = 0; z < H; z++) {
+    for (let x = 0; x < W; x++) {
+      const src = (z * W + x) * 4
+      for (let ch = 0; ch < 4; ch++) {
+        const v = field[src + ch]
+        const dst = ((z + offsets[ch][1]) * (W * 2) + (x + offsets[ch][0])) * 4
+        bioImgData.data[dst] = v
+        bioImgData.data[dst + 1] = v
+        bioImgData.data[dst + 2] = v
+        bioImgData.data[dst + 3] = 255
+      }
+    }
+  }
+  bioCtx.putImageData(bioImgData, 0, 0)
+  fs.writeFileSync(path.join(outAssetDir, 'bio-luma4.webp'), bioCanvas.toBuffer('image/webp', 86))
+
+  const landPngPath = path.join(worktreeRoot, 'assets/environment/coastal/02/land-source.png')
+  const landImg = await loadCanvasImage(landPngPath)
+  const landCanvas = createCanvas(landImg.width, landImg.height)
+  landCanvas.getContext('2d').drawImage(landImg, 0, 0)
+  fs.writeFileSync(path.join(outAssetDir, 'land-source.webp'), landCanvas.toBuffer('image/webp', 88))
+}
 
 // 2. Extract Block 1 (WebGL2 Environment-03.3 peninsula terrain, Creep, snow & weather core)
 const script1Start = snapshot.indexOf('</main><script>') + '</main><script>'.length
@@ -46,12 +82,13 @@ function patch(tag, replacement) {
   core = core.replace(tag, () => replacement)
 }
 
-// Strip embedded base64 blobs from core
+// Strip embedded base64 blobs from core & bind weatherFX directly to local `battle3`
 core = core.replace(/const bioEncoded="[A-Za-z0-9+/=]+";/, '')
 core = core.replace(/,raw:\{"hero":"[\s\S]*?"\}\}/, '}')
 patch('window.battle3=', 'battle3=')
+core = core.replaceAll("typeof window!=='undefined'&&window.battle3&&window.battle3.", 'battle3&&battle3.')
 
-// Decode Creep field directly from imported bioBinary Uint8Array
+// Upload pre-unpacked 1024x896 RGBA8 Creep hypha field decoded from 4-quadrant Luma WebP
 patch(
   `     const bytes=atob(bioEncoded)
      const field=new Uint8Array(1024*896*4)
@@ -62,15 +99,7 @@ patch(
         j+=4
         for(let at=(z*1024+x)*4,end=(z*1024+last)*4;at<end;at++)field[at]=bytes.charCodeAt(j++)
      }`,
-  `     const bytes=bioBinary
-     const field=new Uint8Array(1024*896*4)
-     for(let i=0;i<field.length;i+=4)field[i]=255
-     for(let z=0,j=0;z<896;z++){
-        let x=bytes[j]+256*bytes[j+1]
-        const last=x+bytes[j+2]+256*bytes[j+3]
-        j+=4
-        for(let at=(z*1024+x)*4,end=(z*1024+last)*4;at<end;at++)field[at]=bytes[j++]
-     }`,
+  `     const field=bioField||new Uint8Array(1024*896*4)`,
 )
 
 // 3. Add GLSL ramp floor & terrain elevation helper to shared shader header so ground/cliff
@@ -159,14 +188,27 @@ patch(
   ` float heightMask=1.-smoothstep(1.,13.+gust*8.,max(0.,pos.y-rampFloorGL(p)));`,
 )
 
-// Widen haboob sandstorm volume across the uphill ramp entrance
+// Widen 03.3 haboob sandwall, blizzard spindrift & pressure-shockwave volume across the uphill ramp entrance
 patch(
-  ` vec3 lo=vec3(12.,.35,-195.),hi=vec3(1145.,118.,190.);`,
-  ` vec3 lo=vec3(12.,.35,-205.),hi=vec3(1410.,185.,195.);`,
+  ` float ceiling=weather==4?222.:weather==3?148.:40.;
+ vec3 lo=vec3(12.,.35,-195.),hi=vec3(1145.,ceiling,190.);`,
+  ` float ceiling=weather==4?285.:weather==3?218.:118.;
+ vec3 lo=vec3(12.,.35,-205.),hi=vec3(1410.,ceiling,195.);`,
 )
 patch(
-  ` float margin=smoothstep(12.,40.,p.x)*(1.-smoothstep(1112.,1145.,p.x));`,
-  ` float margin=smoothstep(12.,40.,p.x)*(1.-smoothstep(1365.,1410.,p.x));`,
+  `vec3 localDust(vec3 p,float travel){
+ vec2 displacement=envOffset(dustTime,p.xz);`,
+  `vec3 localDust(vec3 pWorld,float travel){
+ float floorH=max(0.,rampFloorGL(pWorld.xz));
+ if(pWorld.y<floorH-.4)return vec3(0.);
+ vec3 p=vec3(pWorld.x,max(0.,pWorld.y-floorH),pWorld.z);
+ vec2 displacement=envOffset(dustTime,p.xz);`,
+)
+patch(
+  ` float margin=smoothstep(12.,40.,p.x)*(1.-smoothstep(1112.,1145.,p.x));
+ margin*=smoothstep(-195.,-168.,p.z)*(1.-smoothstep(161.,190.,p.z));`,
+  ` float margin=smoothstep(12.,40.,p.x)*(1.-smoothstep(1365.,1410.,p.x));
+ margin*=smoothstep(-205.,-172.,p.z)*(1.-smoothstep(164.,195.,p.z));`,
 )
 
 // 4. Carve the closed right-side cliff wall into a C^1 uphill canyon ramp entrance
@@ -506,11 +548,53 @@ patch(
   ` // Formal SCV miners operate directly on the mineral line.`,
 )
 
+// Follow uphill canyon ramp floor in 03.3 weatherFX rain, snow, sand & wind
+patch(
+  `       const brine=baseZ>lip(baseX)+10,ground=brine?-28.8:.2,peak=245+layer*44+energy*88;`,
+  `       const brine=baseZ>lip(baseX)+10,ground=brine?-28.8:baseX>885?max(.2,rampFloorY(baseX,baseZ)+.35):.2,peak=245+layer*44+energy*88;`,
+)
 patch(
   `         if(x<8||x>1144||z<wall(x)+12||(!landBrine&&z>lip(x)-9))continue;
          const p=project(x,z,landBrine?-28.8:.2);`,
   `         if(x<8||x>1385||z<wall(x)+12||(!landBrine&&z>lip(x)-9))continue;
          const p=project(x,z,landBrine?-28.8:grotto(x,z)+.35);`,
+)
+patch(
+  `     const lift=S*(2.5+shape*4)*sin(t*1.4+phase*PI*2+q*4)*sin(q*PI);
+     const height=max(.6,.6+peak*(1-q)+lift),head=displace(t,baseX,baseZ,height),p=project(head.x,head.z,height);`,
+  `     const groundS=baseX>885?max(0,rampFloorY(baseX,baseZ)):0;
+     const lift=S*(2.5+shape*4)*sin(t*1.4+phase*PI*2+q*4)*sin(q*PI);
+     const height=groundS+max(.6,.6+peak*(1-q)+lift),head=displace(t,baseX,baseZ,height),p=project(head.x,head.z,height);`,
+)
+patch(
+  `     const tailHeight=max(.6,.6+peak*(1-oldQ)+oldLift);`,
+  `     const tailHeight=groundS+max(.6,.6+peak*(1-oldQ)+oldLift);`,
+)
+patch(
+  `       const mh=max(.6,.6+peak*(1-mq)+ml),mp=displace(mt,x0+X*md+SX*ms+base.sx,z0+Z*md+SZ*ms+base.sz,mh);`,
+  `       const mh=groundS+max(.6,.6+peak*(1-mq)+ml),mp=displace(mt,x0+X*md+SX*ms+base.sx,z0+Z*md+SZ*ms+base.sz,mh);`,
+)
+patch(
+  `     const height=.3+high*sin(q*PI)*sqrt(clamp(gust,0,2.5));`,
+  `     const groundD=baseX>885?max(0,rampFloorY(baseX,baseZ)):0;
+     const height=groundD+.3+high*sin(q*PI)*sqrt(clamp(gust,0,2.5));`,
+)
+patch(
+  `     const oldHeight=.3+high*sin(wrap(past*(.37+energy*.29)+phase)*PI)*sqrt(clamp(oldGust,0,2.5));`,
+  `     const oldHeight=groundD+.3+high*sin(wrap(past*(.37+energy*.29)+phase)*PI)*sqrt(clamp(oldGust,0,2.5));`,
+)
+patch(
+  `       const mh=.3+high*sin(wrap(mt*(.37+energy*.29)+phase)*PI)*sqrt(clamp(mg,0,2.5)),mp=displace(mt,mx,mz,mh);`,
+  `       const mh=groundD+.3+high*sin(wrap(mt*(.37+energy*.29)+phase)*PI)*sqrt(clamp(mg,0,2.5)),mp=displace(mt,mx,mz,mh);`,
+)
+patch(
+  `   for(let i=0;i<round(420*intensity);i++){`,
+  `   for(let i=0;i<round(640*intensity);i++){`,
+)
+patch(
+  `     const height=.5+(8+energy*38)*sin(q*PI)*sqrt(max(0,gust));`,
+  `     const groundW=baseX>885?max(0,rampFloorY(baseX,baseZ)):0;
+     const height=groundW+.5+(8+energy*38)*sin(q*PI)*sqrt(max(0,gust));`,
 )
 
 patch(
@@ -617,7 +701,7 @@ void main(){
    rgb=groundLit*mix(shadowTint,vec3(1.),vis)+vfxGlow;
   }
  }
- float water=baseC.a*(1.-covered);
+ float water=mix(baseC.a,.55,covered);
  outputColor=vec4(applySoftKnee(linearToSrgb(rgb)),water);
  gl_FragDepth=min(baseZ,threeZ);
 }
@@ -899,28 +983,50 @@ patch(
 }`,
 )
 
-// Export terrain & ramp helpers on battle3 so main-menu-defense.mjs uses the exact same math
+// Export terrain, storm lightning & ramp helpers on battle3 so main-menu-defense.mjs uses the exact same math
 patch(
-  `battle3={sharedWind,configureWind,windOffset,addWindGust,captureWindEvents,activeWindEvents,swatches,makeWorld,cameraView,paintFieldFX}`,
-  `battle3={sharedWind,configureWind,windOffset,addWindGust,captureWindEvents,activeWindEvents,swatches,makeWorld,cameraView,paintFieldFX,grotto,lip,wall,rampCenterZ,rampHalfW,rampFloorY,toZ,backY,ZM}`,
+  `battle3={sharedWind,configureWind,windOffset,addWindGust,captureWindEvents,activeWindEvents,stormFlash,paintStormLightning,swatches,makeWorld,cameraView,paintFieldFX}`,
+  `battle3={sharedWind,configureWind,windOffset,addWindGust,captureWindEvents,activeWindEvents,stormFlash,paintStormLightning,swatches,makeWorld,cameraView,paintFieldFX,grotto,lip,wall,rampCenterZ,rampHalfW,rampFloorY,toZ,backY,ZM}`,
 )
 
 const ASSETS_ROOT = '../../../../../../../assets'
 
-const moduleCode = `// Auto-generated by tools/ui/build_main_menu_scene.mjs from experiments/firebat-field/
+const moduleCode = `// Auto-generated by tools/ui/build_main_menu_scene.mjs from experiments/environment-03/review/r3/Faultline-Environment-03.html (03.3)
 // Dedicated Main Menu background scene pack: Environment-03.3 basalt peninsula + carved right-side
 // uphill Zerg ramp entrance, pulsing 3D Zerg Creep, 3D snow tracks, 5 live weather presets, and
 // single-context Linear-HDR compositing bridge for formal Terran defenders vs endless Zerg waves.
-import landUrl from '${ASSETS_ROOT}/environment/coastal/02/land-source.png'
+import landUrl from '${ASSETS_ROOT}/ui/main-menu/scene/land-source.webp'
 import apronUrl from '${ASSETS_ROOT}/environment/coastal/02/apron-source.jpg'
-import bioBinary from '${ASSETS_ROOT}/ui/main-menu/scene/bio.bin'
+import bioAtlasUrl from '${ASSETS_ROOT}/ui/main-menu/scene/bio-luma4.webp'
 
 let battle3 = null
+let bioField = null
 
 ${core}
 
 const LOOKS = {clear: 1, rain: 2, snow: 3, sand: 4, wind: 1}
 const EMPTY_CHOSEN = new Set()
+// Storm-grade 03.3 presets howling down out of the right-side Zerg canyon (direction: 164 deg) straight into
+// the Terran defense line: banners, shore grass, driving rain curtains, blizzard squalls, sweeping sandwall,
+// and Firebat shoulder heat-venting steam (Plume + VentTrail) all stream in one unified war-torn gale.
+const WEATHER_PRESETS = {
+  clear: {strength: 1.55, direction: 164, weatherIntensity: 0.65, thunderIntensity: 0},
+  rain:  {strength: 2.40, direction: 164, weatherIntensity: 0.96, thunderIntensity: 0.92},
+  snow:  {strength: 2.35, direction: 164, weatherIntensity: 0.96, thunderIntensity: 0},
+  wind:  {strength: 2.75, direction: 164, weatherIntensity: 0.98, thunderIntensity: 0},
+  sand:  {strength: 2.55, direction: 164, weatherIntensity: 0.94, thunderIntensity: 0},
+}
+
+function applyWeatherPreset(weatherKey) {
+  const preset = WEATHER_PRESETS[weatherKey] || WEATHER_PRESETS.clear
+  battle3.configureWind({
+    strength: preset.strength,
+    direction: preset.direction,
+    precipitation: preset.weatherIntensity,
+    autoGusts: true,
+  })
+  return preset
+}
 
 function loadImage(src) {
   return new Promise((resolve, reject) => {
@@ -937,6 +1043,34 @@ function loadImage(src) {
   })
 }
 
+function unpackBioLuma4(img) {
+  const W = 1024, H = 896
+  const c = document.createElement('canvas')
+  c.width = W * 2
+  c.height = H * 2
+  const ctx = c.getContext('2d', {willReadFrequently: true})
+  ctx.drawImage(img, 0, 0)
+  const src = ctx.getImageData(0, 0, W * 2, H * 2).data
+  c.width = c.height = 1
+  const out = new Uint8Array(W * H * 4)
+  const stride = W * 2 * 4
+  for (let z = 0; z < H; z++) {
+    const r0 = z * stride
+    const r1 = (z + H) * stride
+    const dstRow = z * W * 4
+    for (let x = 0; x < W; x++) {
+      const x4 = x * 4
+      const xRight4 = (x + W) * 4
+      const d = dstRow + x4
+      out[d] = src[r0 + x4]
+      out[d + 1] = src[r0 + xRight4]
+      out[d + 2] = src[r1 + x4]
+      out[d + 3] = src[r1 + xRight4]
+    }
+  }
+  return out
+}
+
 export async function createMainMenuBattlefieldScene(glCanvas, fxCanvas, options = {}) {
   const gl = glCanvas.getContext('webgl2', {
     alpha: false, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: false,
@@ -944,13 +1078,17 @@ export async function createMainMenuBattlefieldScene(glCanvas, fxCanvas, options
   const fx = fxCanvas.getContext('2d')
   if (!gl || !fx) throw new Error('WebGL 2 unavailable for main menu scene')
 
-  const [land, apron] = await Promise.all([
+  const [land, apron, bioAtlas] = await Promise.all([
     loadImage(landUrl),
     loadImage(apronUrl),
+    loadImage(bioAtlasUrl),
   ])
+  bioField = unpackBioLuma4(bioAtlas)
 
   const world = battle3.makeWorld(gl, land, apron)
-  battle3.configureWind({strength: 0.75, direction: -18, autoGusts: true, events: []})
+  let currentWeather = LOOKS[options.initialWeather] ? options.initialWeather : 'rain'
+  battle3.configureWind({events: []})
+  applyWeatherPreset(currentWeather)
 
   let disposed = false
   let paused = false
@@ -959,32 +1097,36 @@ export async function createMainMenuBattlefieldScene(glCanvas, fxCanvas, options
   let firstFullFrameNotified = false
   let defenseReadyPromise = Promise.resolve()
   if (options.createDefenseDirector) {
-    // Prepare the full 3-rank Terran vs Zerg battle director behind the brief dark stage curtain so the
-    // Main Menu reveals a complete, hitch-free battlefield instead of empty terrain followed by unit pop-in.
+    // Prepare the complete scene, base, mineral line, harvesting SCVs & combat rigs upfront behind the curtain
+    // so everything reveals together in one unified Frame 1 without piece-by-piece pop-in.
     defenseReadyPromise = options.createDefenseDirector({
       gl,
       glCanvas,
       battle3,
       chunkLoader: options.chunkLoader,
       createMenuDefenseSession: options.createMenuDefenseSession,
-      initialWeather: options.initialWeather || 'clear',
+      initialWeather: options.initialWeather || 'rain',
       emitBattleCue: options.emitBattleCue,
       isDisposed: () => disposed,
-    }).then(inst => {
+    }).then(async inst => {
       defenseSettled = true
       if (disposed) {
         inst?.dispose()
       } else {
         defense = inst
         defense?.setPaused?.(paused)
+        await inst?.whenFrontlineReady?.()
       }
     }).catch(err => {
       defenseSettled = true
+      if (!firstFullFrameNotified) {
+        firstFullFrameNotified = true
+        options.onFirstFullFrame?.()
+      }
       console.error('Main menu defense director failed to initialize:', err)
     })
   }
 
-  let currentWeather = 'clear'
   let lastNow = null
   let curCx = 468
   let curCy = 290
@@ -1013,6 +1155,7 @@ export async function createMainMenuBattlefieldScene(glCanvas, fxCanvas, options
     const scale = Math.min(w / 1080, h / 495) * curZoom
     const v = battle3.cameraView(w, h, scale, curCx, curCy, 0.13, 0.70, t, 1, 0, LOOKS[currentWeather] ?? 1, 0)
     const wind = battle3.sharedWind(t)
+    const preset = WEATHER_PRESETS[currentWeather] || WEATHER_PRESETS.clear
     return Object.assign(v, {
       group: [],
       lod: 'low',
@@ -1026,8 +1169,8 @@ export async function createMainMenuBattlefieldScene(glCanvas, fxCanvas, options
       previewOnly: false,
       envWind: [wind.x, wind.z, wind.strength],
       windImpulses: battle3.activeWindEvents(t),
-      weatherIntensity: 0.82,
-      thunderIntensity: currentWeather === 'rain' ? 0.78 : 0,
+      weatherIntensity: preset.weatherIntensity,
+      thunderIntensity: preset.thunderIntensity,
     })
   }
 
@@ -1042,9 +1185,7 @@ export async function createMainMenuBattlefieldScene(glCanvas, fxCanvas, options
       paused = Boolean(nextPaused)
       defense?.setPaused?.(paused)
     },
-    draw({width, height, weather = 'clear', closeup = false, panYaw = 0, pointerX = 0, pointerY = 0, now = 0}) {
-      // Hold WebGL drawing while the defense director finishes its ~0.5s time-sliced mount behind the dark
-      // curtain so 100% of GPU & main-thread budget goes to crisp UI interaction and faster asset readiness.
+    draw({width, height, weather = 'rain', closeup = false, panYaw = 0, pointerX = 0, pointerY = 0, now = 0}) {
       if (!defenseSettled) return
       const ratio = Math.min(1.5, window.devicePixelRatio || 1, 1920 / Math.max(1, width))
       const w = Math.max(320, Math.round(width * ratio))
@@ -1056,14 +1197,10 @@ export async function createMainMenuBattlefieldScene(glCanvas, fxCanvas, options
         glCanvas.height = fxCanvas.height = h
       }
 
-      const wantedWeather = LOOKS[weather] ? weather : 'clear'
+      const wantedWeather = LOOKS[weather] ? weather : 'rain'
       if (wantedWeather !== currentWeather) {
         currentWeather = wantedWeather
-        battle3.configureWind({
-          strength: currentWeather === 'sand' ? 1.35 : currentWeather === 'wind' ? 1.15 : 0.75,
-          direction: -18,
-          autoGusts: true,
-        })
+        applyWeatherPreset(currentWeather)
       }
 
       const dt = lastNow === null ? 0.016 : Math.max(0, Math.min(0.08, (now - lastNow) * 0.001))

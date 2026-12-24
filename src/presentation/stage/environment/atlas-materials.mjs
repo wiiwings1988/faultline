@@ -255,7 +255,7 @@ const surveyed=`
     lit*=seatShade(world.xz);
     lit+=floorTex.surface.b*pigment*.69;
     // Preserve a little of the original reflected sky in the wet film.
-    colour=mix(colour,lit,.963-.17*film-.49*pool);
+    colour=max(film,pool)>.001?mix(colour,lit,.963-.17*film-.49*pool):lit;
   }
 `
 const training=`
@@ -407,11 +407,13 @@ function channel(shader,flat,river){
           IncidentLight ptL;
           #pragma unroll_loop_start
           for(int i=0;i<NUM_POINT_LIGHTS;i++){
-            getPointLightInfo(pointLights[i],-vViewPosition,ptL);
-            if(ptL.visible){
-              float ndl=max(0.,dot(liqN,ptL.direction));
-              float sp=pow(max(0.,dot(liqN,normalize(ptL.direction+liqV))),44.)*.28;
-              liqLight+=ptL.color*(liqAlb*ndl*.42+vec3(sp));
+            if(dot(pointLights[i].color,vec3(1.))>0.){
+              getPointLightInfo(pointLights[i],-vViewPosition,ptL);
+              if(ptL.visible){
+                float ndl=max(0.,dot(liqN,ptL.direction));
+                float sp=pow(max(0.,dot(liqN,normalize(ptL.direction+liqV))),44.)*.28;
+                liqLight+=ptL.color*(liqAlb*ndl*.42+vec3(sp));
+              }
             }
           }
           #pragma unroll_loop_end
@@ -428,8 +430,12 @@ function variant(original,uniforms,role,flat,river){
   // starfield or an ice sheet onto the loose geometry standing above it.
   if(role==='soil')copy.defines.ATLAS_GROUND=1
   if(role==='soil'&&river)copy.defines.SOURCE_SURVEY=1
+  if(role!=='liquid'&&!flat){
+    copy.defines.ATLAS_SURVEYED=1
+    if(river)copy.defines.ATLAS_STORM=1
+  }
   const groundCode=sampling+(role==='soil'?liquid:'')+land
-  copy.customProgramCacheKey=()=>original.customProgramCacheKey()+'.atlas.06.'+role
+  copy.customProgramCacheKey=()=>original.customProgramCacheKey()+'.atlas.07.'+role
   copy.onBeforeCompile=(shader,renderer)=>{
     original.onBeforeCompile(shader,renderer)
     Object.assign(shader.uniforms,uniforms)
