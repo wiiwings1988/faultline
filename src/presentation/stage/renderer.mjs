@@ -3,6 +3,7 @@
 // file:// double-click, older GPUs, or ?backend=webgl).
 import * as T from 'three'
 import {WebGPURenderer, PMREMGenerator as WebGPUPMREMGenerator, RenderTarget} from 'three/webgpu'
+import {texture as tslTexture} from 'three/tsl'
 
 export function isWebGLForced() {
   try {
@@ -58,6 +59,16 @@ export function getMaxSamples(renderer, cap = 4) {
   return 0
 }
 
+/**
+ * Sample count for offscreen RenderTargets whose `depthTexture` is sampled by post-processing.
+ * WebGPU has no hardware depth-attachment resolve, so an MSAA RenderTarget allocates a
+ * `texture_depth_multisampled_2d` which cannot bind to single-sample `texture_depth_2d` shaders.
+ */
+export function getSampledDepthTargetSamples(renderer, cap = 4) {
+  if (!renderer || isWebGPUBackend(renderer)) return 0
+  return getMaxSamples(renderer, cap)
+}
+
 export function getMaxAnisotropy(renderer, cap = 4) {
   if (!renderer) return 1
   try {
@@ -97,7 +108,29 @@ export function isContextLost(renderer) {
 }
 
 export function createRenderTarget(width, height, options = {}) {
-  return new RenderTarget(width, height, options)
+  const rt = new RenderTarget(width, height, options)
+  if (rt.depthTexture && !rt.depthTexture.renderTarget) {
+    rt.depthTexture.renderTarget = rt
+  }
+  return rt
+}
+
+export function attachDepthTexture(rt, width, height, type = T.UnsignedIntType) {
+  const depthTex = new T.DepthTexture(width, height, type)
+  depthTex.renderTarget = rt
+  rt.depthTexture = depthTex
+  return depthTex
+}
+
+/**
+ * Creates a TSL `TextureNode` whose `.value` may be reassigned at runtime.
+ * Sets `mergeable = false` so `NodeBuilder` never merges distinct uniform slots
+ * that happen to share a placeholder/dummy texture UUID at first shader compile.
+ */
+export function mutableTexture(tex, uvNode = null) {
+  const node = uvNode !== null ? tslTexture(tex, uvNode) : tslTexture(tex)
+  node.mergeable = false
+  return node
 }
 
 export function createPMREMGenerator(renderer) {
@@ -116,15 +149,64 @@ export function safeInitTexture(renderer, texture) {
   } catch { /* ignore during teardown */ }
 }
 
-export function safeCompile(renderer, object, camera, targetScene) {
-  if (!renderer || !object || !camera) return
+// Per-renderer FIFO serialization queue for `WebGPURenderer.compileAsync()`.
+// In Three.js r187, `Renderer.compileAsync` stores a single `this._precompilationState`
+// and mutates `_callDepth` / `_currentRenderContext` across `await` boundaries; running
+// two `compileAsync()` calls concurrently corrupts `_precompilationState` to `null` and
+// permanently leaks `_callDepth`! Serializing guarantees at most one active precompile.
+const _compileQueues = new WeakMap()
+const _compileHooks = new WeakMap()
+
+/**
+ * Registers optional before/after guards run around each serialized `safeCompile`
+ * job for renderers sharing a WebGL2 context with an external engine (e.g. Main Menu diorama).
+ */
+export function setCompileHooks(renderer, before, after) {
+  if (!renderer) return
+  if (!before && !after) _compileHooks.delete(renderer)
+  else _compileHooks.set(renderer, {before, after})
+}
+
+/**
+ * Safely pre-compiles `object` shaders against `camera` and `targetScene` (optionally
+ * targeting `fieldTarget`). Serializes `WebGPURenderer.compileAsync` per renderer and
+ * always restores the active RenderTarget cleanly.
+ */
+export function safeCompile(renderer, object, camera, targetScene = null, fieldTarget = null) {
+  if (!renderer || !object || !camera) return Promise.resolve()
   if (isWebGPURenderer(renderer)) {
-    if (typeof renderer.compileAsync === 'function' && object.isObject3D) {
-      return renderer.compileAsync(object, camera, targetScene).catch(() => {})
+    if (typeof renderer.compileAsync !== 'function' || !object.isObject3D) {
+      return Promise.resolve()
     }
-    return
+    if (typeof renderer.hasInitialized === 'function' && !renderer.hasInitialized()) {
+      return Promise.resolve()
+    }
+    const prevQueue = _compileQueues.get(renderer) ?? Promise.resolve()
+    const job = prevQueue.then(async () => {
+      if (renderer._isDeviceLost === true) return
+      const hooks = _compileHooks.get(renderer)
+      hooks?.before?.()
+      const prevTarget = fieldTarget ? renderer.getRenderTarget() : null
+      try {
+        if (fieldTarget) renderer.setRenderTarget(fieldTarget)
+        await renderer.compileAsync(object, camera, targetScene)
+      } catch {
+        /* ignore prewarm errors on disposed/hidden proxies */
+      } finally {
+        if (fieldTarget) renderer.setRenderTarget(prevTarget)
+        hooks?.after?.()
+      }
+    })
+    _compileQueues.set(renderer, job.catch(() => {}))
+    return job
   }
-  return renderer.compile?.(object, camera, targetScene)
+  const prevTarget = fieldTarget ? renderer.getRenderTarget() : null
+  try {
+    if (fieldTarget) renderer.setRenderTarget(fieldTarget)
+    return Promise.resolve(renderer.compile?.(object, camera, targetScene))
+  } finally {
+    if (fieldTarget) renderer.setRenderTarget(prevTarget)
+  }
 }
 
 /**
@@ -136,6 +218,7 @@ export async function createStageRenderer(canvas, options = {}) {
   const antialias = options.antialias ?? true
   const alpha = options.alpha ?? false
 
+  // WebGPURenderer already provides built-in `getFallback` -> `WebGLBackend` when `forceWebGL: false`.
   let renderer = null
   if (!forceWebGL) {
     try {

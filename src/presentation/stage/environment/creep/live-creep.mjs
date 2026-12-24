@@ -190,7 +190,7 @@ function buildLiveCreepHelpers(u) {
   })
 
   const creepCovers = Fn(([uvIn, p]) => {
-    const q = u.uField.sample(uvIn)
+    const q = u.uField.sample(uvIn).level(0)
     const out = bool(false).toVar()
     If(q.r.greaterThan(OPAQUE_DEPTH + MAX_SCALLOP), () => {
       out.assign(true)
@@ -317,7 +317,7 @@ function buildLiveCreepHelpers(u) {
   }
 
   const liveTissueHeight = Fn(([uvIn, p]) => {
-    const q = u.uField.sample(uvIn).level(0)
+    const q = u.uField.sample(uvIn).level(0).level(0)
     const h = float(0.0).toVar()
     If(q.r.greaterThan(-MAX_SCALLOP - 3.0), () => {
       const rim = creepRim(uvIn, p, q)
@@ -332,7 +332,7 @@ function buildLiveCreepHelpers(u) {
   })
 
   const pixelRelief = Fn(([p, uvIn]) => {
-    const q = u.uField.sample(uvIn).level(0)
+    const q = u.uField.sample(uvIn).level(0).level(0)
     const rim = creepRim(uvIn, p, q)
     const ros = sampleVascularField(rim)
     return tissueRelief(tissueBody(rim.x), ros, rootProfile(rim.x, rim.w, ros.x, q.b))
@@ -471,14 +471,14 @@ export class LiveCreep {
     const contactArr = Array.from({length: MAX_CONTACTS}, () => new T.Vector3())
 
     this.uniforms = {
-      uField: texture(this.fieldTexture),
-      uRosette: texture(this.dummyRosette),
-      uRosetteFlow: texture(this.dummyRosette),
+      uField: Object.assign(texture(this.fieldTexture), {mergeable: false}),
+      uRosette: Object.assign(texture(this.dummyRosette), {mergeable: false}),
+      uRosetteFlow: Object.assign(texture(this.dummyRosette), {mergeable: false}),
       uTime: uniform(0),
       uRain: uniform(0),
       uSnow: uniform(0),
       uSinceFall: uniform(0),
-      uSnowMap: texture(this.dummyRosette),
+      uSnowMap: Object.assign(texture(this.dummyRosette), {mergeable: false}),
       uSnowScale: uniform(0),
       uWorldSpan: uniform(new T.Vector2(2560, 1664)),
       uSourceCount: uniform(0, 'int'),
@@ -543,7 +543,7 @@ export class LiveCreep {
 
     // Fragment mask: discard outside scalloped perimeter or negligible fringe.
     this.material.maskNode = Fn(() => {
-      const q = u.uField.sample(vFieldUv)
+      const q = u.uField.sample(vFieldUv).level(0)
       const keep = bool(false).toVar()
       If(q.r.greaterThan(-MAX_SCALLOP - TIP_LENGTH), () => {
         const rim = h.creepRim(vFieldUv, vTissueXZ, q)
@@ -568,7 +568,7 @@ export class LiveCreep {
     const vBlood = vec3(0.0).toVar('lcBlood')
 
     const evalLiveCreepFrag = Fn(() => {
-      const q = u.uField.sample(vFieldUv)
+      const q = u.uField.sample(vFieldUv).level(0)
       const rim = h.creepRim(vFieldUv, vTissueXZ, q)
       const vFlow = h.evalVascularWithFlow(rim)
       const ros = vFlow.ros

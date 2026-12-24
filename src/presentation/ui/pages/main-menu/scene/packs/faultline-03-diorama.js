@@ -3022,6 +3022,10 @@ vec3 linearToSrgb(vec3 v){
 vec3 applySoftKnee(vec3 d){
  return min(d,vec3(.654))+.34*(1.-exp(-max(vec3(0.),d-.654)*2.83));
 }
+float readThreeShadowDepth(vec2 suv){
+ vec4 s=texture(threeShadowMap,suv);
+ return hasThreeShadow==2?s.r:unpackRGBAToDepth(s);
+}
 float sampleThreeShadow(vec3 worldPos){
  vec4 sc=threeShadowMatrix*vec4(worldPos,1.);
  vec3 coord=sc.xyz/max(sc.w,.0001);
@@ -3036,15 +3040,15 @@ float sampleThreeShadow(vec3 worldPos){
  float refZ=coord.z-.00016;
  float wx0=1.-f.x,wx1=1.,wx2=f.x;
  float wy0=1.-f.y,wy1=1.,wy2=f.y;
- float s00=step(refZ,unpackRGBAToDepth(texture(threeShadowMap,baseUv+vec2(-texel.x,-texel.y))));
- float s10=step(refZ,unpackRGBAToDepth(texture(threeShadowMap,baseUv+vec2(0.,-texel.y))));
- float s20=step(refZ,unpackRGBAToDepth(texture(threeShadowMap,baseUv+vec2(texel.x,-texel.y))));
- float s01=step(refZ,unpackRGBAToDepth(texture(threeShadowMap,baseUv+vec2(-texel.x,0.))));
- float s11=step(refZ,unpackRGBAToDepth(texture(threeShadowMap,baseUv)));
- float s21=step(refZ,unpackRGBAToDepth(texture(threeShadowMap,baseUv+vec2(texel.x,0.))));
- float s02=step(refZ,unpackRGBAToDepth(texture(threeShadowMap,baseUv+vec2(-texel.x,texel.y))));
- float s12=step(refZ,unpackRGBAToDepth(texture(threeShadowMap,baseUv+vec2(0.,texel.y))));
- float s22=step(refZ,unpackRGBAToDepth(texture(threeShadowMap,baseUv+vec2(texel.x,texel.y))));
+ float s00=step(refZ,readThreeShadowDepth(baseUv+vec2(-texel.x,-texel.y)));
+ float s10=step(refZ,readThreeShadowDepth(baseUv+vec2(0.,-texel.y)));
+ float s20=step(refZ,readThreeShadowDepth(baseUv+vec2(texel.x,-texel.y)));
+ float s01=step(refZ,readThreeShadowDepth(baseUv+vec2(-texel.x,0.)));
+ float s11=step(refZ,readThreeShadowDepth(baseUv));
+ float s21=step(refZ,readThreeShadowDepth(baseUv+vec2(texel.x,0.)));
+ float s02=step(refZ,readThreeShadowDepth(baseUv+vec2(-texel.x,texel.y)));
+ float s12=step(refZ,readThreeShadowDepth(baseUv+vec2(0.,texel.y)));
+ float s22=step(refZ,readThreeShadowDepth(baseUv+vec2(texel.x,texel.y)));
  float row0=s00*wx0+s10*wx1+s20*wx2;
  float row1=s01*wx0+s11*wx1+s21*wx2;
  float row2=s02*wx0+s12*wx1+s22*wx2;
@@ -3057,7 +3061,7 @@ void main(){
  float threeZ=texture(threeDepthMap,uv).r;
  float covered=step(threeZ,baseZ-.000035);
  vec3 rgb=threeC.rgb;
- if(covered<.5&&hasThreeShadow==1&&baseZ<.9995){
+ if(covered<.5&&hasThreeShadow>0&&baseZ<.9995){
   vec4 worldH=invViewProj*vec4(uv*2.-1.,baseZ*2.-1.,1.);
   vec3 worldPos=worldH.xyz/max(worldH.w,.00001);
   float vis=sampleThreeShadow(worldPos);
@@ -3262,7 +3266,7 @@ function makeGPU(gl,terrainImage,apronImage){
    g.drawArrays(g.TRIANGLES,0,3)
    g.depthFunc(g.LEQUAL)
  }
- function mergeThreeTarget(threeColorTex,threeDepthTex,threeShadowTex,threeShadowMatrix,invViewProjMatrix,shadowR,shadowG,shadowB,w,h){
+ function mergeThreeTarget(threeColorTex,threeDepthTex,threeShadowTex,threeShadowMatrix,invViewProjMatrix,shadowR,shadowG,shadowB,w,h,shadowIsDepth=false){
    g.bindFramebuffer(F,postFbo);g.viewport(0,0,w,h)
    g.disable(g.CULL_FACE);g.disable(g.SCISSOR_TEST);g.disable(g.STENCIL_TEST);g.disable(g.POLYGON_OFFSET_FILL);g.disable(g.BLEND)
    g.enable(g.DEPTH_TEST);g.depthFunc(g.ALWAYS);g.depthMask(true);g.colorMask(true,true,true,true)
@@ -3270,7 +3274,7 @@ function makeGPU(gl,terrainImage,apronImage){
    bind(q,'baseColorMap',0,color);bind(q,'baseDepthMap',1,depth)
    bind(q,'threeColorMap',2,threeColorTex);bind(q,'threeDepthMap',3,threeDepthTex)
    const hasShadow=Boolean(threeShadowTex&&threeShadowMatrix&&invViewProjMatrix)
-   g.uniform1i(q('hasThreeShadow'),hasShadow?1:0)
+   g.uniform1i(q('hasThreeShadow'),hasShadow?(shadowIsDepth?2:1):0)
    if(hasShadow){
      bind(q,'threeShadowMap',4,threeShadowTex)
      g.uniformMatrix4fv(q('threeShadowMatrix'),false,threeShadowMatrix)

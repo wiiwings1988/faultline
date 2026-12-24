@@ -17,7 +17,15 @@ import hangarUrl from '../../../assets/ui/v19/hangar-backdrop.webp'
 import {STORYMODE_UI_HEROES} from '../sc2/storymode-ui-manifest.ts'
 import {awaitAllPendingHdPacks, parseSc2Gltf, pumpHdTextureSwaps} from '../sc2/shared-textures.ts'
 import {LobbyHangarDeck} from './lobby-hangar-deck.mjs'
-import {createRenderTarget, createPMREMGenerator, supportsHalfFloat, getMaxSamples, getMaxAnisotropy} from './renderer.mjs'
+import {
+  attachDepthTexture,
+  createPMREMGenerator,
+  createRenderTarget,
+  getMaxAnisotropy,
+  getSampledDepthTargetSamples,
+  mutableTexture,
+  supportsHalfFloat,
+} from './renderer.mjs'
 
 const SPARK_COUNT = 54
 
@@ -44,8 +52,8 @@ class LobbyHangarComposite {
     this.#blackTex = makeHangarBlackTex()
     this.#dummyDepth = new T.DepthTexture(1, 1, T.UnsignedIntType)
     const u = {
-      imageMap: texture(this.#blackTex),
-      zMap: texture(this.#dummyDepth),
+      imageMap: mutableTexture(this.#blackTex),
+      zMap: mutableTexture(this.#dummyDepth),
       px: uniform(new T.Vector2(1 / 1280, 1 / 720)),
       cameraNear: uniform(22),
       cameraFar: uniform(190),
@@ -235,8 +243,8 @@ class LobbyHangarComposite {
         depthBuffer: true,
         type: supportsHalfFloat(renderer) ? T.HalfFloatType : T.UnsignedByteType,
       })
-      this.target.samples = getMaxSamples(renderer, 4)
-      this.target.depthTexture = new T.DepthTexture(width, height, T.UnsignedIntType)
+      this.target.samples = getSampledDepthTargetSamples(renderer, 4)
+      attachDepthTexture(this.target, width, height, T.UnsignedIntType)
     } else if (this.target.width !== width || this.target.height !== height) {
       this.target.setSize(width, height)
     }

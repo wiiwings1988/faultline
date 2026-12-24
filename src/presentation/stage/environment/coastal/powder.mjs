@@ -66,10 +66,10 @@ export function coastalPowder(noise, amount, snowCtx) {
   const {uSnow, uSnowSize, uSnowTexel, vSnowUV, snowAt, depthScale} = snowCtx
   const noiseTex = noise?.isNode ? noise : texture(noise)
   const uSettled = asUniformNode(amount)
-  const crystalNoise = p => noiseTex.sample(p.add(0.5).div(256.0)).r
+  const crystalNoise = p => noiseTex.sample(p.add(0.5).div(256.0)).level(0).r
 
   const evalPowder = () => {
-    const packData = uSnow.sample(vSnowUV)
+    const packData = uSnow.sample(vSnowUV).level(0)
     const metre = vSnowUV.sub(uSnowTexel.mul(0.5)).mul(uSnowSize).div(vec2(1.0).sub(uSnowTexel))
     const scatter = metre.add(vec2(crystalNoise(metre.mul(0.074)), crystalNoise(vec2(metre.y, metre.x).mul(0.053).add(18.0))).mul(3.0))
     const flake = crystalNoise(scatter.mul(0.56))
@@ -133,7 +133,7 @@ export function coastalPowder(noise, amount, snowCtx) {
     return normalize(transformNormalByViewMatrix(vec3(slopeXZ.x, 1.0, slopeXZ.y), cameraViewMatrix))
   })()
 
-  material.roughnessNode = Fn(() => mix(float(0.96), float(0.74), uSnow.sample(vSnowUV).b))()
+  material.roughnessNode = Fn(() => mix(float(0.96), float(0.74), uSnow.sample(vSnowUV).level(0).b))()
 
   material.outputNode = Fn(() => {
     const {coverage} = evalPowder()

@@ -5,6 +5,7 @@ import {
   mix, smoothstep, clamp, abs, sin, cos, atan, pow, exp, max, length, fwidth, If, Discard,
 } from 'three/tsl'
 import {RENDER_ORDER} from '../render-order.mjs'
+import {safeCompile} from '../stage/renderer.mjs'
 
 const SPARK_LIMIT = 896
 const WAVE_LIMIT = 64
@@ -220,18 +221,7 @@ export class CrispCombatVfx {
       this.#warmGroup = null
     }
 
-    const prevTarget = fieldTarget ? renderer.getRenderTarget() : null
-    try {
-      if (fieldTarget) renderer.setRenderTarget(fieldTarget)
-      if (typeof renderer.compileAsync === 'function') {
-        renderer.compileAsync(holder, camera, scene).then(cleanup, cleanup)
-      } else {
-        renderer.compile(holder, camera, scene)
-        cleanup()
-      }
-    } finally {
-      if (fieldTarget) renderer.setRenderTarget(prevTarget)
-    }
+    safeCompile(renderer, holder, camera, scene, fieldTarget).then(cleanup, cleanup)
   }
 
   /**

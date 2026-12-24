@@ -63,6 +63,7 @@ import {
 } from '../../../units/sc2-gamedata.generated.ts'
 import {SC2_MODEL_PACKS, SC2_PLACEMENT_MODELS} from '../../sc2/manifest.ts'
 import {parseSc2Gltf, pumpHdTextureSwaps} from '../../sc2/shared-textures.ts'
+import {safeCompile, safeInitTexture} from '../../stage/renderer.mjs'
 import {RENDER_ORDER} from '../../render-order.mjs'
 import {Remains} from '../../effects/remains.mjs'
 import {Sc2VfxRuntime, isBiologicalKind} from '../../sc2/vfx-runtime.mjs'
@@ -283,8 +284,8 @@ const _dummyTransparentDecal = (() => {
 })()
 
 const _sc2DecalUniforms = {
-  terran: texture(_dummyTransparentDecal),
-  protoss: texture(_dummyTransparentDecal),
+  terran: Object.assign(texture(_dummyTransparentDecal), {mergeable: false}),
+  protoss: Object.assign(texture(_dummyTransparentDecal), {mergeable: false}),
 }
 
 const _sc2SharedTimeUniform = uniform(0)
@@ -806,7 +807,7 @@ function compileTeamMaterial(sourceMat, team, cloaked = false, kind = '') {
             .and(vDecalUv1.x.lessThan(0.985))
             .and(vDecalUv1.y.greaterThan(0.015))
             .and(vDecalUv1.y.lessThan(0.985))
-          const dec = decalNode.sample(vDecalUv1)
+          const dec = decalNode.sample(vDecalUv1).level(0)
           const decLum = dot(dec.rgb, vec3(0.3333))
           const decTint = mix(teamDye.mul(1.12), vec3(0.50, 0.47, 0.41), smoothstep(0.05, 0.28, decLum))
           rgb = select(inDecal, mix(rgb, decTint, dec.a.mul(0.68).mul(float(1.0).sub(chip.mul(0.7)))), rgb)
@@ -3824,7 +3825,7 @@ export class Sc2ModelFactory {
       if (!tex || this.#gpuUploadedTex.has(tex)) continue
       if (!tex.image) continue
       this.#gpuUploadedTex.add(tex)
-      renderer.initTexture(tex)
+      safeInitTexture(renderer, tex)
       texUploaded++
     }
 
@@ -3897,19 +3898,9 @@ export class Sc2ModelFactory {
           this.#compilingLiveShader = false
         }
         // Field shaders render into the linear composite (`fieldTarget`, workingColorSpace = srgb-linear).
-        // Binding `fieldTarget` during `compileAsync` guarantees an exact WebGLProgram cache hit on Frame 0!
-        const prevTarget = fieldTarget ? renderer.getRenderTarget() : null
-        try {
-          if (fieldTarget) renderer.setRenderTarget(fieldTarget)
-          if (typeof renderer.compileAsync === 'function') {
-            renderer.compileAsync(batchHolder, stageCamera, stageScene).then(doneLive, doneLive)
-          } else {
-            renderer.compile(batchHolder, stageCamera, stageScene)
-            doneLive()
-          }
-        } finally {
-          if (fieldTarget) renderer.setRenderTarget(prevTarget)
-        }
+        // Serializing `compileAsync` via `safeCompile` prevents concurrent precompiles from clobbering
+        // Three.js WebGPURenderer's shared `_precompilationState` and `_callDepth`.
+        safeCompile(renderer, batchHolder, stageCamera, stageScene, fieldTarget).then(doneLive, doneLive)
         if (!aggressive) return
       }
     }
@@ -3933,7 +3924,7 @@ export class Sc2ModelFactory {
       for (const tex of collectGltfTextures(gltf.scene)) {
         if (tex.image && !this.#gpuUploadedTex.has(tex)) {
           this.#gpuUploadedTex.add(tex)
-          renderer.initTexture(tex)
+          safeInitTexture(renderer, tex)
         }
       }
 
@@ -4009,18 +4000,7 @@ export class Sc2ModelFactory {
         this.#compilingDeathJob = false
       }
 
-      const prevTarget = fieldTarget ? renderer.getRenderTarget() : null
-      try {
-        if (fieldTarget) renderer.setRenderTarget(fieldTarget)
-        if (typeof renderer.compileAsync === 'function') {
-          renderer.compileAsync(compileHolder, stageCamera, stageScene).then(finalize, finalize)
-        } else {
-          renderer.compile(compileHolder, stageCamera, stageScene)
-          finalize()
-        }
-      } finally {
-        if (fieldTarget) renderer.setRenderTarget(prevTarget)
-      }
+      safeCompile(renderer, compileHolder, stageCamera, stageScene, fieldTarget).then(finalize, finalize)
     }
   }
 

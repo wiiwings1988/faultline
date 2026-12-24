@@ -616,12 +616,12 @@ export class AtlasMaterials {
     this._dummySource = makeDummySource()
     this._ownedSourceTex = null
     this.uniforms = {
-      atlasColor: texture(this._dummyRgba),
-      atlasNormal: texture(this._dummyRgba),
-      atlasMask: texture(this._dummyRgba),
-      propContact: texture(this._dummyRgba),
+      atlasColor: Object.assign(texture(this._dummyRgba), {mergeable: false}),
+      atlasNormal: Object.assign(texture(this._dummyRgba), {mergeable: false}),
+      atlasMask: Object.assign(texture(this._dummyRgba), {mergeable: false}),
+      propContact: Object.assign(texture(this._dummyRgba), {mergeable: false}),
       propArea: uniform(new Vector3(1, 1, 1)),
-      sourceGrid: texture(this._dummySource),
+      sourceGrid: Object.assign(texture(this._dummySource), {mergeable: false}),
       sourceEnabled: uniform(0),
       atlasWaterLevel: uniform(surface.seaLevel ?? 0),
       atlasSlots: uniform(new Vector4()),

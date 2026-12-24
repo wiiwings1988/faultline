@@ -102,7 +102,7 @@ export function buildBasaltMaterial(uniforms, {color, vertexColors = false, cust
   const evalBasalt = () => {
     const wp = positionWorld
     const wn = normalWorldGeometry
-    const site = uLayout.sample(clamp(wp.xz.div(uMapSize), vec2(0.0), vec2(1.0)))
+    const site = uLayout.sample(clamp(wp.xz.div(uMapSize), vec2(0.0), vec2(1.0))).level(0)
     const grain = terrainGrainTsl(wp.xz)
     const puddle = uStanding.mul(smoothstep(0.57, 0.80, envNoise21Tsl(wp.xz.mul(0.014)))).mul(smoothstep(0.72, 0.98, wn.y))
     return {wp, wn, site, grain, puddle}
@@ -209,8 +209,8 @@ export class GroundMaterials {
     this.placeholder = placeholder
     this.uniforms = {
       ...filmUniforms(),
-      terrainAlbedo: texture(placeholder),
-      terrainLayout: texture(this.layout),
+      terrainAlbedo: Object.assign(texture(placeholder), {mergeable: false}),
+      terrainLayout: Object.assign(texture(this.layout), {mergeable: false}),
       terrainMapSize: uniform(new T.Vector2(W, H)),
       terrainTime: uniform(0),
       terrainWet: uniform(0),

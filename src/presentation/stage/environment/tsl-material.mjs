@@ -239,15 +239,24 @@ export function getDummyEnvTexture() {
   return _dummyTex
 }
 
+export function mutableEnvTexture(tex, uvNode = null) {
+  const node = uvNode !== null ? texture(tex, uvNode) : texture(tex)
+  node.mergeable = false
+  return node
+}
+
 const _wrappedTexture = new WeakMap()
 export function asTextureNode(u, fallback = null) {
-  if (!u) return texture(fallback ?? getDummyEnvTexture())
-  if (u.isNode) return u
+  if (!u) return mutableEnvTexture(fallback ?? getDummyEnvTexture())
+  if (u.isNode) {
+    u.mergeable = false
+    return u
+  }
   let node = _wrappedTexture.get(u)
   if (!node) {
     const fb = fallback ?? getDummyEnvTexture()
     let raw = u.value
-    node = texture(raw ?? fb)
+    node = mutableEnvTexture(raw ?? fb)
     const desc = Object.getOwnPropertyDescriptor(u, 'value')
     if (!desc || (desc.configurable && !desc.get)) {
       Object.defineProperty(u, 'value', {

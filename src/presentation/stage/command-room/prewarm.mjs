@@ -1,5 +1,5 @@
 import * as T from 'three'
-import {createRenderTarget, isWebGPURenderer, safeInitTexture} from '../renderer.mjs'
+import {createRenderTarget, isWebGPURenderer, safeCompile, safeInitTexture} from '../renderer.mjs'
 
 function trackPrograms(renderer,materials,programs) {
   for(const material of materials){
@@ -101,15 +101,12 @@ export function createRoomPrewarm(scene,camera,update,resources,passes,grain) {
       }
       if(!job.compiling){
         job.compiling=true
-        const previous=renderer.getRenderTarget()
         const tone=renderer.toneMapping
         try{
           renderer.toneMapping=T.NoToneMapping
-          renderer.setRenderTarget(target)
           update(job.id,0,0,0,0,camera)
-          renderer.compileAsync?.(scene,camera)?.catch?.(()=>{})
+          void safeCompile(renderer,scene,camera,scene,target)
         }finally{
-          renderer.setRenderTarget(previous)
           renderer.toneMapping=tone
         }
         jobs.delete(job.id)

@@ -38,9 +38,9 @@ export class SandVolume {
 
     const u = {
       ...windUniforms,
-      noiseMap: texture3D(this.#noiseTex),
-      sceneDepth: texture(this.#dummyDepth),
-      reliefMap: texture(this.#dummyRelief),
+      noiseMap: Object.assign(texture3D(this.#noiseTex), {mergeable: false}),
+      sceneDepth: Object.assign(texture(this.#dummyDepth), {mergeable: false}),
+      reliefMap: Object.assign(texture(this.#dummyRelief), {mergeable: false}),
       reliefSize: uniform(new T.Vector2()),
       inverseProjection: uniform(new T.Matrix4()),
       cameraWorld: uniform(new T.Matrix4()),

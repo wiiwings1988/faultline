@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {WebGPURenderer} from 'three/webgpu'
 import {D, HZ} from '../../domain/shared.ts'
 import {ActorLayer} from './actors.mjs'
 import {BattlefieldIBL} from './ibl.mjs'
@@ -7,7 +8,9 @@ import {BattlefieldLightPool} from '../effects/battle-lights.mjs'
 import {CrispCombatVfx} from '../effects/crisp-combat-vfx.mjs'
 import {VolumeAsset} from '../effects/volume-asset.mjs'
 import {updateBattleWeather} from '../models/weather-coat.mjs'
+import {syncStageHemiLight} from '../models/tsl-node-material.mjs'
 import {pumpHdTextureSwaps} from '../sc2/shared-textures.ts'
+import {createRenderTarget, safeCompile, setCompileHooks} from './renderer.mjs'
 
 const EMPTY_SELECTION = new Set()
 /** Matches `MENU_DEFENSE_Z_OFFSET = 256` in `src/domain/menu-defense.ts` (`worldZ = simY - 256`). */
@@ -110,21 +113,41 @@ export async function createMainMenuDefenseDirector({
   emitBattleCue,
   isDisposed,
 }) {
-  const renderer = new T.WebGLRenderer({
+  // Use WebGPURenderer in WebGL2 mode sharing battle3's WebGL2 context so all TSL NodeMaterials
+  // (ActorLayer, Effects, CrispCombatVfx, BattlefieldIBL) render natively into the diorama target.
+  const renderer = new WebGPURenderer({
     canvas: glCanvas,
     context: gl,
+    forceWebGL: true,
     alpha: true,
     antialias: false,
     depth: true,
     stencil: false,
     powerPreference: 'high-performance',
   })
+  gl.bindVertexArray(null)
+  await renderer.init()
+  if (isDisposed?.()) {
+    renderer.dispose()
+    restoreBattleGlState(gl)
+    return null
+  }
   renderer.setPixelRatio(1)
   renderer.autoClear = false
   renderer.outputColorSpace = T.LinearSRGBColorSpace
   renderer.toneMapping = T.NoToneMapping
   renderer.shadowMap.enabled = true
-  renderer.shadowMap.type = T.PCFSoftShadowMap
+  renderer.shadowMap.type = T.PCFShadowMap
+  setCompileHooks(
+    renderer,
+    () => {
+      gl.bindVertexArray(null)
+      renderer.resetState()
+    },
+    () => {
+      restoreBattleGlState(gl)
+    },
+  )
 
   const canHalfFloat = Boolean(
     gl.getExtension('EXT_color_buffer_float') ||
@@ -133,6 +156,16 @@ export async function createMainMenuDefenseDirector({
   let targetW = 0
   let targetH = 0
   let threeTarget = null
+
+  function getTargetFbo(rt) {
+    const rtData = renderer.backend?.get?.(rt)
+    const fbs = rtData?.framebuffers
+    if (!fbs) return null
+    for (const k in fbs) {
+      if (fbs[k]) return fbs[k]
+    }
+    return null
+  }
 
   function ensureTarget(w, h) {
     const safeW = Math.max(2, w | 0)
@@ -145,7 +178,7 @@ export async function createMainMenuDefenseDirector({
     depthTex.type = T.UnsignedIntType
     depthTex.minFilter = T.NearestFilter
     depthTex.magFilter = T.NearestFilter
-    threeTarget = new T.WebGLRenderTarget(safeW, safeH, {
+    threeTarget = createRenderTarget(safeW, safeH, {
       type: canHalfFloat ? T.HalfFloatType : T.UnsignedByteType,
       format: T.RGBAFormat,
       minFilter: T.LinearFilter,
@@ -162,10 +195,14 @@ export async function createMainMenuDefenseDirector({
     // Allocate the underlying WebGLFramebuffer + color/depth textures immediately without resizing glCanvas
     gl.bindVertexArray(null)
     renderer.resetState()
+    renderer.initRenderTarget(threeTarget)
     const prev = renderer.getRenderTarget()
     renderer.setRenderTarget(threeTarget)
     renderer.clear(true, true, false)
     renderer.setRenderTarget(prev)
+    // Mark depth as initialized so autoClear=false never wipes battle3's seeded depth on Frame 0
+    const texData = renderer._textures?.get?.(threeTarget)
+    if (texData) texData.depthInitialized = true
     return threeTarget
   }
 
@@ -574,14 +611,7 @@ export async function createMainMenuDefenseDirector({
 
     gl.bindVertexArray(null)
     renderer.resetState()
-    const prevTarget = renderer.getRenderTarget()
-    renderer.setRenderTarget(warmTarget)
-    if (typeof renderer.compileAsync === 'function') {
-      await renderer.compileAsync(scene, camera).catch(() => {})
-    } else {
-      renderer.compile(scene, camera)
-    }
-    renderer.setRenderTarget(prevTarget)
+    await safeCompile(renderer, scene, camera, scene, warmTarget)
     await nextFrame(gl)
     if (await abortLoad()) return null
   }
@@ -649,6 +679,7 @@ export async function createMainMenuDefenseDirector({
     skyLight.intensity = rain ? 1.36 : snow ? 1.64 : 1.44
     keyLight.intensity = (rain ? 1.74 : 2.48) + boltFlash * 3.8
     rimLight.intensity = rain ? 0.58 : 0.90
+    syncStageHemiLight(skyLight)
   }
 
   function syncThreeCamera(v) {
@@ -849,7 +880,11 @@ export async function createMainMenuDefenseDirector({
           actors.pumpGpuPrewarm(renderer, camera, 8, target, false)
         }
 
-        const targetFbo = renderer.properties.get(target)?.__webglFramebuffer
+        let targetFbo = getTargetFbo(target)
+        if (!targetFbo) {
+          renderer.initRenderTarget(target)
+          targetFbo = getTargetFbo(target)
+        }
         if (!targetFbo) {
           restoreBattleGlState(gl)
           return false
@@ -866,26 +901,49 @@ export async function createMainMenuDefenseDirector({
           renderer.render(scene, camera)
         })
 
-        const colorGlTex = renderer.properties.get(target.texture)?.__webglTexture
-        const depthGlTex = renderer.properties.get(target.depthTexture)?.__webglTexture
-        const shadowGlTex = keyLight.shadow.map?.texture
-          ? renderer.properties.get(keyLight.shadow.map.texture)?.__webglTexture ?? null
+        const colorGlTex = renderer.backend?.get?.(target.texture)?.textureGPU ?? null
+        const depthGlTex = renderer.backend?.get?.(target.depthTexture)?.textureGPU ?? null
+        const shadowDepthTex = keyLight.shadow.map?.depthTexture ?? null
+        const shadowGlTex = shadowDepthTex
+          ? renderer.backend?.get?.(shadowDepthTex)?.textureGPU ?? null
           : null
         restoreBattleGlState(gl)
         if (!colorGlTex || !depthGlTex) return false
         tmpInvVp.fromArray(v.matrix).invert()
-        bridge.mergeThreeTarget(
-          colorGlTex,
-          depthGlTex,
-          shadowGlTex,
-          keyLight.shadow.matrix.elements,
-          tmpInvVp.elements,
-          shadowTint[0],
-          shadowTint[1],
-          shadowTint[2],
-          w,
-          h,
-        )
+        if (shadowGlTex) {
+          // WebGPURenderer ShadowNode configures hardware compare + LINEAR on depthTexture;
+          // temporarily disable compare and switch to NEAREST so WebGL2 sampler2D reads raw [0..1] depth.
+          gl.activeTexture(gl.TEXTURE4)
+          gl.bindTexture(gl.TEXTURE_2D, shadowGlTex)
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.NONE)
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+        }
+        try {
+          bridge.mergeThreeTarget(
+            colorGlTex,
+            depthGlTex,
+            shadowGlTex,
+            keyLight.shadow.matrix.elements,
+            tmpInvVp.elements,
+            shadowTint[0],
+            shadowTint[1],
+            shadowTint[2],
+            w,
+            h,
+            true,
+          )
+        } finally {
+          if (shadowGlTex) {
+            gl.activeTexture(gl.TEXTURE4)
+            gl.bindTexture(gl.TEXTURE_2D, shadowGlTex)
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE)
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+            gl.bindTexture(gl.TEXTURE_2D, null)
+            gl.activeTexture(gl.TEXTURE0)
+          }
+        }
         return true
       } catch (err) {
         console.error('Main menu defense renderOverlay error:', err)
@@ -907,6 +965,7 @@ export async function createMainMenuDefenseDirector({
       threeTarget?.depthTexture?.dispose()
       threeTarget?.dispose()
       threeTarget = null
+      setCompileHooks(renderer, null, null)
       keyLight.shadow.dispose()
       renderer.dispose()
       restoreBattleGlState(gl)

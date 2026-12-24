@@ -42,6 +42,7 @@ export class SnowSurface {
     this.texture.needsUpdate = true
 
     const uSnow = texture(this.texture)
+    uSnow.mergeable = false
     const uSnowSize = uniform(new T.Vector2(width, height))
     const uSnowTexel = uniform(new T.Vector2(1 / this.state.columns, 1 / this.state.rows))
     const uSnowWind = uniform(new T.Vector2(1, 0))
@@ -55,7 +56,7 @@ export class SnowSurface {
     const fDepthScale = float(snowHeightScale)
     const vertSnowUV = positionGeometry.xz.div(uSnowSize).mul(vec2(1.0).sub(uSnowTexel)).add(uSnowTexel.mul(0.5))
     const vSnowUV = varying(vertSnowUV, 'vSnowWorldUV')
-    const snowAt = delta => uSnow.sample(vSnowUV.add(delta.mul(uSnowTexel))).r.mul(fDepthScale)
+    const snowAt = delta => uSnow.sample(vSnowUV.add(delta.mul(uSnowTexel))).level(0).r.mul(fDepthScale)
 
     const snowCtx = {
       uSnow,
@@ -69,7 +70,7 @@ export class SnowSurface {
 
     this.material = makeMaterial(snowCtx)
     this.material.positionNode = Fn(() => {
-      const h = uSnow.sample(vertSnowUV).r.mul(fDepthScale).add(0.025)
+      const h = uSnow.sample(vertSnowUV).level(0).r.mul(fDepthScale).add(0.025)
       return positionLocal.add(vec3(0.0, h, 0.0))
     })()
 
@@ -111,7 +112,7 @@ function mineralSnow({uSnow, uSnowSize, uSnowTexel, uSnowWind, vSnowUV, snowAt, 
   const material = new MeshStandardNodeMaterial({color: 0xc1cdd8, roughness: 0.94, metalness: 0.015})
 
   const evalSnow = () => {
-    const snowData = uSnow.sample(vSnowUV)
+    const snowData = uSnow.sample(vSnowUV).level(0)
     const p = vSnowUV.sub(uSnowTexel.mul(0.5)).div(vec2(1.0).sub(uSnowTexel)).mul(uSnowSize)
     const grain = snowGrainTsl(p.mul(0.239))
     const salt = envNoise21Tsl(p.mul(0.775))
@@ -164,6 +165,6 @@ function mineralSnow({uSnow, uSnowSize, uSnowTexel, uSnowWind, vSnowUV, snowAt, 
     return normalize(transformNormalByViewMatrix(vec3(gradient.x.add(dx.mul(0.51)), 6.8, gradient.y.add(dz.mul(0.51))), cameraViewMatrix))
   })()
 
-  material.roughnessNode = Fn(() => mix(float(0.94), float(0.73), uSnow.sample(vSnowUV).b))()
+  material.roughnessNode = Fn(() => mix(float(0.94), float(0.73), uSnow.sample(vSnowUV).level(0).b))()
   return material
 }

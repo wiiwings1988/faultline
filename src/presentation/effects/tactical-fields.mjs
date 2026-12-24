@@ -9,6 +9,7 @@ import {
 import {D} from '../../domain/shared.ts'
 import {SC2_SCALE} from '../../units/sc2-terran.ts'
 import {RENDER_ORDER} from '../render-order.mjs'
+import {safeCompile} from '../stage/renderer.mjs'
 
 const MAX_DISCS = 40
 const MAX_DOMES = 16
@@ -416,18 +417,7 @@ export class TacticalFieldVfx {
       pillarProxy.dispose()
     }
 
-    const prevTarget = fieldTarget ? renderer.getRenderTarget() : null
-    try {
-      if (fieldTarget) renderer.setRenderTarget(fieldTarget)
-      if (typeof renderer.compileAsync === 'function') {
-        renderer.compileAsync(holder, camera, scene).then(done, done)
-      } else {
-        renderer.compile(holder, camera, scene)
-        done()
-      }
-    } finally {
-      if (fieldTarget) renderer.setRenderTarget(prevTarget)
-    }
+    safeCompile(renderer, holder, camera, scene, fieldTarget).then(done, done)
   }
 
   update(frame, timeSeconds, poses = null, battleLights = null) {

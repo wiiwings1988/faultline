@@ -26,6 +26,7 @@ import {RENDER_ORDER} from '../render-order.mjs'
 import {MARINE_BURST_PULSES, MARINE_CLIP_FASTER} from '../models/marine/flash.mjs'
 import {SC2_MODEL_PACKS} from './manifest.ts'
 import {AdjacencyFlight, adjacencyDart} from './adjacency-flight.mjs'
+import {safeCompile, safeInitTexture} from '../stage/renderer.mjs'
 
 export function isBiologicalKind(kind) {
   const dataUnit = sc2DataUnitForKind(kind)
@@ -620,12 +621,12 @@ export class Sc2VfxRuntime {
         }
         const tracerTex = this.#textures.firestreak7 ?? dummyFrame.tex
         if (tracerTex?.image && !this.#gpuUploaded.has(tracerTex)) {
-          renderer.initTexture(tracerTex)
+          safeInitTexture(renderer, tracerTex)
           this.#gpuUploaded.add(tracerTex)
         }
         const coneTex = this.#textures.gunflash1 ?? tracerTex
         if (coneTex?.image && !this.#gpuUploaded.has(coneTex)) {
-          renderer.initTexture(coneTex)
+          safeInitTexture(renderer, coneTex)
           this.#gpuUploaded.add(coneTex)
         }
         const normalBeamMat = new T.MeshBasicMaterial({
@@ -654,7 +655,7 @@ export class Sc2VfxRuntime {
         ]
         for (const wm of warmMeshes) this.#warmScene.add(wm)
 
-        renderer.initTexture(dummyFrame.tex)
+        safeInitTexture(renderer, dummyFrame.tex)
         this.#gpuUploaded.add(dummyFrame.tex)
         const finalize = () => {
           for (const ts of tempSprites) {
@@ -663,18 +664,7 @@ export class Sc2VfxRuntime {
           }
           for (const wm of warmMeshes) wm.removeFromParent()
         }
-        const prevTarget = fieldTarget ? renderer.getRenderTarget() : null
-        try {
-          if (fieldTarget) renderer.setRenderTarget(fieldTarget)
-          if (typeof renderer.compileAsync === 'function') {
-            renderer.compileAsync(this.#warmScene, this.#warmCamera).then(finalize, finalize)
-          } else {
-            renderer.compile(this.#warmScene, this.#warmCamera)
-            finalize()
-          }
-        } finally {
-          if (fieldTarget) renderer.setRenderTarget(prevTarget)
-        }
+        safeCompile(renderer, this.#warmScene, this.#warmCamera, this.#warmScene, fieldTarget).then(finalize, finalize)
         work += 2
       }
     }
@@ -683,7 +673,7 @@ export class Sc2VfxRuntime {
       if (!tex || this.#gpuUploaded.has(tex)) continue
       if (!tex.image) continue
       this.#gpuUploaded.add(tex)
-      renderer.initTexture(tex)
+      safeInitTexture(renderer, tex)
       work++
     }
     return work

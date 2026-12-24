@@ -68,6 +68,7 @@ import {
   envNoise21Tsl,
   extractCombatPointLight,
   linearFromDisplay,
+  mutableEnvTexture,
   setEnvMeta,
 } from '../tsl-material.mjs'
 
@@ -256,7 +257,7 @@ export function buildCoastalSurfaceMaterial(uniforms, {
   }
 
   const legacyXZ = worldXZ => vec2(worldXZ.x, worldXZ.y.sub(uMapSize.y.mul(0.5)))
-  const stormFieldAt = p => uStormField.sample(clamp(p, vec2(0.0), uMapSize).add(8.0).div(uMapSize.add(16.0)))
+  const stormFieldAt = p => uStormField.sample(clamp(p, vec2(0.0), uMapSize).add(8.0).div(uMapSize.add(16.0))).level(0)
 
   const coastalSiteChart = stormMode
     ? Fn(([p]) => {
@@ -295,8 +296,8 @@ export function buildCoastalSurfaceMaterial(uniforms, {
           gate.assign(float(1.0).sub(smoothstep(260.0, 465.0, d)))
         })
       }
-      const atlas = uApronMap.sample(clamp(vec2(chart.x.div(1152.0), float(0.5).add(chart.y.div(576.0))), vec2(0.0), vec2(1.0))).rgb
-      const site = uCoastalLayout.sample(clamp(worldXZ.div(uMapSize), vec2(0.0), vec2(1.0)))
+      const atlas = uApronMap.sample(clamp(vec2(chart.x.div(1152.0), float(0.5).add(chart.y.div(576.0))), vec2(0.0), vec2(1.0))).level(0).rgb
+      const site = uCoastalLayout.sample(clamp(worldXZ.div(uMapSize), vec2(0.0), vec2(1.0))).level(0)
       const siteAlpha = coastalSnowBed ? site.a.mul(float(1.0).sub(smoothstep(0.0, 0.46, uCoastalSnow))) : site.a
       return vec3(
         mix(0.502, atlas.r, gate),
@@ -376,7 +377,7 @@ export function buildCoastalSurfaceMaterial(uniforms, {
       })()
 
     const siteChart = coastalSiteChart(world.xz)
-    const grain = uLandMap.sample(clamp(vec2(siteChart.x.div(1152.0), float(0.5).add(siteChart.y.div(842.0))), vec2(0.0), vec2(1.0))).rgb
+    const grain = uLandMap.sample(clamp(vec2(siteChart.x.div(1152.0), float(0.5).add(siteChart.y.div(842.0))), vec2(0.0), vec2(1.0))).level(0).rgb
     const signs = coastalApron(world.xz)
     const road = signs.b
     const paint = signs.g
@@ -643,11 +644,11 @@ export class CoastalMaterials {
     placeholder.needsUpdate = true
     this.uniforms = {
       ...filmUniforms(),
-      noiseMap: texture(noise),
-      landMap: texture(placeholder),
-      apronMap: texture(placeholder),
-      coastalLayout: texture(layout),
-      bayDepth: texture(placeholder),
+      noiseMap: mutableEnvTexture(noise),
+      landMap: mutableEnvTexture(placeholder),
+      apronMap: mutableEnvTexture(placeholder),
+      coastalLayout: mutableEnvTexture(layout),
+      bayDepth: mutableEnvTexture(placeholder),
       coastalMapSize: uniform(new T.Vector2(W, H)),
       terrainTime: uniform(0),
       terrainWet: uniform(0),
@@ -720,12 +721,12 @@ export function buildOceanMaterial(mask, {
   const ownsNoise = !sharedUniforms
   const noise = ownsNoise ? noiseTexture() : null
   const uniforms = sharedUniforms ?? {
-    noiseMap: texture(noise),
+    noiseMap: mutableEnvTexture(noise),
     coastalTime: uniform(0),
     coastalWet: uniform(0),
     coastalSnow: uniform(0),
     coastalWind: uniform(new T.Vector3(1, 0, 0.75)),
-    coastalShore: texture(mask),
+    coastalShore: mutableEnvTexture(mask),
     coastalSize: uniform(new T.Vector2(size ? size.width : W, size ? size.height : H)),
   }
   const uTime = asUniformNode(uniforms.coastalTime)
@@ -818,7 +819,7 @@ export function buildOceanMaterial(mask, {
     const shoreUV = stormRiver
       ? clamp(vOceanXZ.add(8.0).div(uSize.add(16.0)), vec2(0.0), vec2(1.0))
       : clamp(vOceanXZ.div(uSize), vec2(0.0), vec2(1.0))
-    const shore = uShore.sample(shoreUV)
+    const shore = uShore.sample(shoreUV).level(0)
     const bank = shore.g.mul(float(0.34).add(smoothstep(0.34, 0.73, chop.add(q.sub(0.42).mul(0.21))).mul(0.66)))
     const white = cFB(vec2(p.x.mul(0.035), p.y.mul(0.45)).add(cFB(p.mul(0.033)).mul(0.73)).sub(uTime))
 

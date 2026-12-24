@@ -64,7 +64,7 @@ export function createPuddles(mats) {
   const uTime = asUniformNode(mats.uniforms.terrainTime)
   const {cN, waterSlope} = createWetSurfaceSamplingTsl(mats.uniforms, {storm: false})
 
-  const pitAt = p => uBayDepth.sample(p.add(1.0).div(uMapSize.add(2.0))).r
+  const pitAt = p => uBayDepth.sample(p.add(1.0).div(uMapSize.add(2.0))).level(0).r
   const pitLevel = (p, level) => {
     const dry = float(1.0).sub(level)
     const edge = float(0.07).add(dry.mul(0.28)).add(dry.mul(dry).mul(0.23)).add(float(1.0).sub(smoothstep(0.0, 0.44, level)).mul(0.39))
@@ -110,9 +110,9 @@ export function createPuddles(mats) {
     const n = normalize(vec3(wave.x.mul(0.065), 1.0, wave.y.mul(0.085)))
     const eye = transformNormalByInverseViewMatrix(vec3(0.0, 0.0, 1.0), cameraViewMatrix)
     const ray = reflect(eye.negate(), n)
-    const cloud = uNoiseMap.sample(p.mul(0.0062).add(ray.xz.mul(3.5)).add(vec2(uTime.mul(0.017), 0.0)).div(256.0)).r
+    const cloud = uNoiseMap.sample(p.mul(0.0062).add(ray.xz.mul(3.5)).add(vec2(uTime.mul(0.017), 0.0)).div(256.0)).level(0).r
     const sky = smoothstep(0.62, 0.69, ray.y.add(cloud.sub(0.5).mul(0.042)))
-    const broken = uNoiseMap.sample(p.mul(vec2(0.064, 0.123)).add(wave.mul(0.54)).div(256.0)).r
+    const broken = uNoiseMap.sample(p.mul(vec2(0.064, 0.123)).add(wave.mul(0.54)).div(256.0)).level(0).r
     const shine = smoothstep(0.55, 0.81, broken).mul(smoothstep(0.0, 0.8, bank))
     let tint = mix(vec3(0.25, 0.345, 0.405), vec3(0.42, 0.55, 0.635), cloud.mul(0.36).add(sky.mul(0.64)))
     tint = tint.mul(float(0.93).add(depthVal.mul(0.07)))

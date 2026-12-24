@@ -11,7 +11,15 @@ import {Upscaler, QualityMode} from '@pmndrs/upscaler'
 import {createWetSurfaceSamplingTsl} from './environment/index.mjs'
 import {PuddleReflection} from './puddle-reflection.mjs'
 import {createLoLFogTsl} from './visibility.mjs'
-import {createRenderTarget, supportsHalfFloat, getMaxSamples, isWebGPUBackend, getBackendLabel} from './renderer.mjs'
+import {
+  attachDepthTexture,
+  createRenderTarget,
+  getBackendLabel,
+  getSampledDepthTargetSamples,
+  isWebGPUBackend,
+  mutableTexture,
+  supportsHalfFloat,
+} from './renderer.mjs'
 
 const UPSCALER_MODES = Object.freeze({
   off: null,
@@ -81,10 +89,10 @@ function makeFullscreenMat(colorNode) {
 }
 
 function buildBloomMaterials(blackTex) {
-  const preSrc = texture(blackTex)
+  const preSrc = mutableTexture(blackTex)
   const preTexel = uniform(new T.Vector2())
   const extractHdr = uvCoord => {
-    const c = max(preSrc.sample(clamp(uvCoord, vec2(0.0), vec2(1.0))).rgb, vec3(0.0))
+    const c = max(preSrc.sample(clamp(uvCoord, vec2(0.0), vec2(1.0))).level(0).rgb, vec3(0.0))
     const excess = max(vec3(0.0), c.sub(vec3(1.02)))
     const peak = max(excess.r, max(excess.g, excess.b))
     const soft = smoothstep(0.0, 0.32, peak)
@@ -100,29 +108,29 @@ function buildBloomMaterials(blackTex) {
   })())
   prefilterMat.userData.u = {srcMap: preSrc, texel: preTexel}
 
-  const blurSrc = texture(blackTex)
+  const blurSrc = mutableTexture(blackTex)
   const blurTexel = uniform(new T.Vector2())
   const blurSpread = uniform(1.5)
   const blurMat = makeFullscreenMat(Fn(() => {
     const d = blurTexel.mul(blurSpread)
-    return blurSrc.sample(clamp(screenUV.add(vec2(d.x.negate(), d.y.negate())), vec2(0.0), vec2(1.0))).rgb
-      .add(blurSrc.sample(clamp(screenUV.add(vec2(d.x, d.y.negate())), vec2(0.0), vec2(1.0))).rgb)
-      .add(blurSrc.sample(clamp(screenUV.add(vec2(d.x.negate(), d.y)), vec2(0.0), vec2(1.0))).rgb)
-      .add(blurSrc.sample(clamp(screenUV.add(vec2(d.x, d.y)), vec2(0.0), vec2(1.0))).rgb)
+    return blurSrc.sample(clamp(screenUV.add(vec2(d.x.negate(), d.y.negate())), vec2(0.0), vec2(1.0))).level(0).rgb
+      .add(blurSrc.sample(clamp(screenUV.add(vec2(d.x, d.y.negate())), vec2(0.0), vec2(1.0))).level(0).rgb)
+      .add(blurSrc.sample(clamp(screenUV.add(vec2(d.x.negate(), d.y)), vec2(0.0), vec2(1.0))).level(0).rgb)
+      .add(blurSrc.sample(clamp(screenUV.add(vec2(d.x, d.y)), vec2(0.0), vec2(1.0))).level(0).rgb)
       .mul(0.25)
   })())
   blurMat.userData.u = {srcMap: blurSrc, texel: blurTexel, spread: blurSpread}
 
-  const wideMap = texture(blackTex)
-  const tightMap = texture(blackTex)
+  const wideMap = mutableTexture(blackTex)
+  const tightMap = mutableTexture(blackTex)
   const combTexel = uniform(new T.Vector2())
   const combineMat = makeFullscreenMat(Fn(() => {
     const d = combTexel.mul(1.25)
-    const sampleW = off => wideMap.sample(clamp(screenUV.add(off), vec2(0.0), vec2(1.0))).rgb
-    const wide = wideMap.sample(screenUV).rgb.mul(0.25)
+    const sampleW = off => wideMap.sample(clamp(screenUV.add(off), vec2(0.0), vec2(1.0))).level(0).rgb
+    const wide = wideMap.sample(screenUV).level(0).rgb.mul(0.25)
       .add(sampleW(vec2(d.x.negate(), 0.0)).add(sampleW(vec2(d.x, 0.0))).add(sampleW(vec2(0.0, d.y.negate()))).add(sampleW(vec2(0.0, d.y))).mul(0.125))
       .add(sampleW(vec2(d.x.negate(), d.y.negate())).add(sampleW(vec2(d.x, d.y.negate()))).add(sampleW(vec2(d.x.negate(), d.y))).add(sampleW(vec2(d.x, d.y))).mul(0.0625))
-    const tight = tightMap.sample(screenUV).rgb
+    const tight = tightMap.sample(screenUV).level(0).rgb
     return tight.mul(0.34).add(wide.mul(0.66))
   })())
   combineMat.userData.u = {wideMap, tightMap, texel: combTexel}
@@ -298,7 +306,7 @@ function buildFilmMaterial(u, mode) {
     }
 
     c.mulAssign(float(1.0).sub(occ.mul(0.45 / 12.0)))
-    const hdrGlow = u.hdrBloomMap.sample(screenUV).rgb.mul(u.hdrBloomStrength)
+    const hdrGlow = u.hdrBloomMap.sample(screenUV).level(0).rgb.mul(u.hdrBloomStrength)
     c.addAssign(bloom.mul(0.038).add(hdrGlow.div(vec3(1.0).add(hdrGlow.mul(0.65))).mul(0.55)))
 
     const d = raw.sub(soft.mul(0.25))
@@ -377,10 +385,10 @@ export class EnvironmentComposite {
     this.#dummyDepth = makeDummyDepth()
 
     this.#u = {
-      imageMap: texture(this.#blackTex),
-      zMap: texture(this.#dummyDepth),
-      hdrBloomMap: texture(this.#blackTex),
-      mirrorMap: texture(this.#blackTex),
+      imageMap: mutableTexture(this.#blackTex),
+      zMap: mutableTexture(this.#dummyDepth),
+      hdrBloomMap: mutableTexture(this.#blackTex),
+      mirrorMap: mutableTexture(this.#blackTex),
       mirrorProjection: uniform(this.mirror.matrix),
       mirrorActive: uniform(0),
       px: uniform(new T.Vector2(1 / 1280, 1 / 720)),
@@ -396,16 +404,16 @@ export class EnvironmentComposite {
       depthRange: uniform(1),
       vignetteStrength: uniform(0.56),
       fogActive: uniform(0),
-      fogMap: texture(this.#blackTex),
+      fogMap: mutableTexture(this.#blackTex),
       fogTexSize: uniform(new T.Vector2(640, 416)),
       fogMapSize: uniform(new T.Vector2(2560, 1664)),
       fogTime: uniform(0),
       // Surface uniforms mirrored from active coastal / storm environment
-      noiseMap: texture(this.#blackTex),
-      apronMap: texture(this.#blackTex),
-      coastalLayout: texture(this.#blackTex),
-      bayDepth: texture(this.#blackTex),
-      stormField: texture(this.#blackTex),
+      noiseMap: mutableTexture(this.#blackTex),
+      apronMap: mutableTexture(this.#blackTex),
+      coastalLayout: mutableTexture(this.#blackTex),
+      bayDepth: mutableTexture(this.#blackTex),
+      stormField: mutableTexture(this.#blackTex),
       coastalMapSize: uniform(new T.Vector2(2560, 1664)),
       terrainTime: uniform(0),
       terrainWet: uniform(0),
@@ -435,7 +443,7 @@ export class EnvironmentComposite {
     this.#bloomQuad.frustumCulled = false
     this.#bloomScene.add(this.#bloomQuad)
 
-    this.#presentTex = texture(this.#blackTex)
+    this.#presentTex = mutableTexture(this.#blackTex)
     this.#presentMat = makeFullscreenMat(Fn(() => this.#presentTex.sample(screenUV).level(0).rgb)())
     this.#presentScene = new T.Scene()
     this.#presentQuad = new T.Mesh(new T.PlaneGeometry(2, 2), this.#presentMat)
@@ -599,8 +607,8 @@ export class EnvironmentComposite {
         depthBuffer: true,
         type: rtType,
       })
-      this.target.samples = getMaxSamples(renderer, 4)
-      this.target.depthTexture = new T.DepthTexture(width, height, T.UnsignedIntType)
+      this.target.samples = getSampledDepthTargetSamples(renderer, 4)
+      attachDepthTexture(this.target, width, height, T.UnsignedIntType)
     } else if (this.target.width !== width || this.target.height !== height) {
       this.target.setSize(width, height)
     }

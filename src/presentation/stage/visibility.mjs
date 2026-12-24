@@ -8,7 +8,7 @@ import {
 } from 'three/tsl'
 import {mapSize, sightRadius, stormRegion, hasRelief} from '../../domain/shared.ts'
 import {SC2_TERRAN_STATS, isSc2Kind} from '../../units/sc2-terran.ts'
-import {createRenderTarget} from './renderer.mjs'
+import {createRenderTarget, mutableTexture} from './renderer.mjs'
 
 const MAX_CASTERS = 640
 const HEIGHT_MIN = -64
@@ -279,10 +279,10 @@ export class Visibility {
   }
 
   #initGpuPasses() {
-    this.#uHeightTex = texture(this.#heightTex)
-    this.#uVisTex = texture(this.#dummyTex)
-    this.#uHistTex = texture(this.#dummyTex)
-    this.#uInputTex = texture(this.#dummyTex)
+    this.#uHeightTex = mutableTexture(this.#heightTex)
+    this.#uVisTex = mutableTexture(this.#dummyTex)
+    this.#uHistTex = mutableTexture(this.#dummyTex)
+    this.#uInputTex = mutableTexture(this.#dummyTex)
 
     // 1. Decay pass (ReverseSubtractEquation: dst = max(0, dst - step))
     this.#decayMat = new MeshBasicNodeMaterial({
@@ -369,8 +369,8 @@ export class Visibility {
     // 3. Separable 9-tap bilinear Gaussian blur: Pass 1H (combine rawVis + rawHist)
     const pairAt = uvCoord => {
       const clamped = clamp(uvCoord, vec2(0.0), vec2(1.0))
-      const v = this.#uVisTex.sample(clamped).r
-      const h = max(this.#uHistTex.sample(clamped).r, v)
+      const v = this.#uVisTex.sample(clamped).level(0).r
+      const h = max(this.#uHistTex.sample(clamped).level(0).r, v)
       return vec2(v, h)
     }
 
@@ -403,11 +403,11 @@ export class Visibility {
     this.#blurRgMat.colorNode = Fn(() => {
       const d1 = this.#uAxisStep.mul(1.407333)
       const d2 = this.#uAxisStep.mul(3.294215)
-      const s0 = this.#uInputTex.sample(screenUV).rg
-      const s1a = this.#uInputTex.sample(clamp(screenUV.add(d1), vec2(0.0), vec2(1.0))).rg
-      const s1b = this.#uInputTex.sample(clamp(screenUV.sub(d1), vec2(0.0), vec2(1.0))).rg
-      const s2a = this.#uInputTex.sample(clamp(screenUV.add(d2), vec2(0.0), vec2(1.0))).rg
-      const s2b = this.#uInputTex.sample(clamp(screenUV.sub(d2), vec2(0.0), vec2(1.0))).rg
+      const s0 = this.#uInputTex.sample(screenUV).level(0).rg
+      const s1a = this.#uInputTex.sample(clamp(screenUV.add(d1), vec2(0.0), vec2(1.0))).level(0).rg
+      const s1b = this.#uInputTex.sample(clamp(screenUV.sub(d1), vec2(0.0), vec2(1.0))).level(0).rg
+      const s2a = this.#uInputTex.sample(clamp(screenUV.add(d2), vec2(0.0), vec2(1.0))).level(0).rg
+      const s2b = this.#uInputTex.sample(clamp(screenUV.sub(d2), vec2(0.0), vec2(1.0))).level(0).rg
       const sum = s0.mul(0.204164).add(s1a.add(s1b).mul(0.304005)).add(s2a.add(s2b).mul(0.093913))
       return vec3(sum.x, max(sum.y, sum.x), 0.0)
     })()

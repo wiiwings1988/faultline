@@ -61,11 +61,11 @@ export class RainImpacts {
     const hasSurface = Boolean(wetSurface)
 
     const wetU = this.#wetU = {
-      noiseMap: texture(this.#dummyTex),
-      apronMap: texture(this.#dummyTex),
-      coastalLayout: texture(this.#dummyTex),
-      bayDepth: texture(this.#dummyTex),
-      stormField: texture(this.#dummyTex),
+      noiseMap: Object.assign(texture(this.#dummyTex), {mergeable: false}),
+      apronMap: Object.assign(texture(this.#dummyTex), {mergeable: false}),
+      coastalLayout: Object.assign(texture(this.#dummyTex), {mergeable: false}),
+      bayDepth: Object.assign(texture(this.#dummyTex), {mergeable: false}),
+      stormField: Object.assign(texture(this.#dummyTex), {mergeable: false}),
       coastalMapSize: uniform(new T.Vector2(2560, 1664)),
       terrainTime: uniform(0),
       terrainWet: uniform(0),

@@ -19,6 +19,7 @@ import {profiles, response} from '../effects/responses.mjs'
 import {readSoles} from './foot-contacts.mjs'
 import {RENDER_ORDER} from '../render-order.mjs'
 import {SelectionRingKit, applyTacticalGroundDepthBias} from './selection-rings.mjs'
+import {safeCompile, safeInitTexture} from './renderer.mjs'
 
 export const FLY_ELEVATION = 62
 
@@ -870,7 +871,7 @@ export class ActorLayer {
     // Pre-upload 3D flow texture & pre-compile Rupture volumetric smoke/spark shaders against `fieldTarget` (post-reveal idle frame)
     if (!aggressive && !this.#volumePrewarmed) {
       this.#volumePrewarmed = true
-      renderer.initTexture(this.volume.field)
+      safeInitTexture(renderer, this.volume.field)
       const holder = new T.Group()
       const rup = new Rupture(
         this.volume,
@@ -884,17 +885,7 @@ export class ActorLayer {
       rup.smoke.visible = true
       if (rup.sparks) rup.sparks.visible = true
       this.#pinnedRupture = rup
-      const prevTarget = fieldTarget ? renderer.getRenderTarget() : null
-      try {
-        if (fieldTarget) renderer.setRenderTarget(fieldTarget)
-        if (typeof renderer.compileAsync === 'function') {
-          renderer.compileAsync(holder, camera, this.scene).catch(() => {})
-        } else {
-          renderer.compile(holder, camera, this.scene)
-        }
-      } finally {
-        if (fieldTarget) renderer.setRenderTarget(prevTarget)
-      }
+      void safeCompile(renderer, holder, camera, this.scene, fieldTarget)
       return
     }
 
@@ -909,7 +900,7 @@ export class ActorLayer {
         let dummy = null
         let warmAura = null
         if (key === 'firebat') {
-          renderer.initTexture(this.volume.field)
+          safeInitTexture(renderer, this.volume.field)
           dummy = factory.create('firebat', 0)
           // Step `push` -> `vent` with gust > 0 so `Embers` (`flame`), `Plume` (`vapor` `#define VAPOR 1`), and `VentTrail` (`cloudMaterial`) are ALL visible!
           dummy.update({id: 1, x: 0, y: 0, moving: false, firebat: {mode: 'push', heat: 0.65, yaw: 0, timer: 0}}, 0.24)
@@ -938,7 +929,7 @@ export class ActorLayer {
           if (flashMesh) flashMesh.visible = true
           holder.add(dummy.root)
         } else if (key === 'reaper') {
-          renderer.initTexture(this.volume.field)
+          safeInitTexture(renderer, this.volume.field)
           dummy = factory.create(0)
           const jets = dummy.root.getObjectByName('Reaper thrust')
           const collar = dummy.root.getObjectByName('Reaper central nozzle')
@@ -967,18 +958,7 @@ export class ActorLayer {
             }
             this.#compilingAuthoredAbility = false
           }
-          const prevTarget = fieldTarget ? renderer.getRenderTarget() : null
-          try {
-            if (fieldTarget) renderer.setRenderTarget(fieldTarget)
-            if (typeof renderer.compileAsync === 'function') {
-              renderer.compileAsync(holder, camera, this.scene).then(doneAbility, doneAbility)
-            } else {
-              renderer.compile(holder, camera, this.scene)
-              doneAbility()
-            }
-          } finally {
-            if (fieldTarget) renderer.setRenderTarget(prevTarget)
-          }
+          safeCompile(renderer, holder, camera, this.scene, fieldTarget).then(doneAbility, doneAbility)
           return
         }
       }
@@ -1011,18 +991,7 @@ export class ActorLayer {
           else this.#pinnedAuthoredRemains.push(warmRemains)
           this.#compilingAuthoredDeath = false
         }
-        const prevTarget = fieldTarget ? renderer.getRenderTarget() : null
-        try {
-          if (fieldTarget) renderer.setRenderTarget(fieldTarget)
-          if (typeof renderer.compileAsync === 'function') {
-            renderer.compileAsync(dummy.root, camera, this.scene).then(done, done)
-          } else {
-            renderer.compile(dummy.root, camera, this.scene)
-            done()
-          }
-        } finally {
-          if (fieldTarget) renderer.setRenderTarget(prevTarget)
-        }
+        safeCompile(renderer, dummy.root, camera, this.scene, fieldTarget).then(done, done)
         if (!aggressive) return
       }
     }

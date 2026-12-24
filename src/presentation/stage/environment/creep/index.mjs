@@ -73,14 +73,14 @@ export class Creep {
     this.dummyTex.needsUpdate = true
     const contactArr = Array.from({length: 32}, () => new T.Vector3())
     this.uniforms = {
-      uTissue: texture(this.dummyTex),
-      uVesicles: texture(this.dummyTex),
+      uTissue: Object.assign(texture(this.dummyTex), {mergeable: false}),
+      uVesicles: Object.assign(texture(this.dummyTex), {mergeable: false}),
       uTime: uniform(0),
       uColonized: uniform(0),
       uRain: uniform(0),
       uSnow: uniform(0),
       uSinceFall: uniform(0),
-      uSnowMap: texture(this.dummyTex),
+      uSnowMap: Object.assign(texture(this.dummyTex), {mergeable: false}),
       uSnowScale: uniform(0),
       uFieldSize: uniform(new T.Vector2(W, H)),
       uOrigin: uniform(this.origin),
@@ -91,8 +91,8 @@ export class Creep {
     const u = this.uniforms
 
     const tissueSample = p => {
-      const q = u.uTissue.sample(p)
-      return vec4(q.r, q.g, q.b, u.uVesicles.sample(p).r)
+      const q = u.uTissue.sample(p).level(0)
+      return vec4(q.r, q.g, q.b, u.uVesicles.sample(p).level(0).r)
     }
 
     const tissueHeight = q => {
@@ -217,7 +217,7 @@ export class Creep {
       })
       const pixel = vec2(1.0).div(vec2(textureSize(u.uSnowMap)))
       const snowUv = xz.div(u.uFieldSize).mul(vec2(1.0).sub(pixel)).add(pixel.mul(0.5))
-      const snowBed = u.uSnowMap.sample(snowUv).rg
+      const snowBed = u.uSnowMap.sample(snowUv).level(0).rg
       If(u.uSnowScale.greaterThan(0.0), () => { contact.assign(snowBed.y) })
       const y = snowBed.x.mul(u.uSnowScale).add(tissueHeight(tissue).mul(float(1.0).sub(contact))).add(0.06)
       return vec3(positionLocal.x, y, positionLocal.z)
@@ -230,7 +230,7 @@ export class Creep {
     })()
 
     material.maskShadowNode = Fn(() => {
-      const q = u.uTissue.sample(vTissueUv)
+      const q = u.uTissue.sample(vTissueUv).level(0)
       return q.r.lessThanEqual(0.978).and(u.uColonized.sub(q.r).greaterThanEqual(0.008))
     })()
 

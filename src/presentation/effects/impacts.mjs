@@ -3,6 +3,7 @@ import {
   MeshBasicMaterial, MeshStandardMaterial, Object3D, OctahedronGeometry, Vector3
 } from 'three'
 import {Fragments} from './fragments/index.mjs'
+import {safeCompile} from '../stage/renderer.mjs'
 
 const up=new Vector3(0,1,0)
 const styles={
@@ -143,18 +144,7 @@ export class Impacts {
       holder.clear()
       for(const p of proxies) p.dispose()
     }
-    const prevTarget=fieldTarget?renderer.getRenderTarget():null
-    try {
-      if(fieldTarget) renderer.setRenderTarget(fieldTarget)
-      if(typeof renderer.compileAsync==='function') {
-        renderer.compileAsync(holder,camera,scene).then(done,done)
-      } else {
-        renderer.compile(holder,camera,scene)
-        done()
-      }
-    } finally {
-      if(fieldTarget) renderer.setRenderTarget(prevTarget)
-    }
+    safeCompile(renderer, holder, camera, scene, fieldTarget).then(done, done)
   }
   emit(style,point,radius,height,seed,time,ground=0) {
     if(!Object.hasOwn(styles,style)) return
