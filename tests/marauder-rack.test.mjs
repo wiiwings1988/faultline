@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {AnimationMixer,Matrix4,ShaderLib,SkinnedMesh,Vector3} from 'three'
+import {AnimationMixer,Matrix4,SkinnedMesh,Vector3} from 'three'
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import {checkModel,checkSpec} from '../scripts/check-soldier.mjs'
 import {MissileRack,MissilePose} from '../src/presentation/models/marauder/pod-rig.mjs'
@@ -9,6 +9,7 @@ import {MarauderField} from '../src/presentation/models/marauder/field.mjs'
 import {Designator} from '../src/presentation/models/marauder/designator.mjs'
 import {infantryClips,RUN_SPEED} from '../src/presentation/models/marauder/infantry-run.mjs'
 import {suitVersion,marauderSlots} from '../src/presentation/models/marauder/rig.mjs'
+import {getTslMeta} from '../src/presentation/models/tsl-node-material.mjs'
 import {MISSILE_PODS} from '../src/units/missile-pods.ts'
 
 const read=path=>readFileSync(new URL('../'+path,import.meta.url))
@@ -62,23 +63,19 @@ async function mountedSuit(runtime=spec.runtime,pose='live'){
   }}
 }
 
-function surface(body){
-  const shader={...ShaderLib.standard,uniforms:{}}
-  body.material.onBeforeCompile(shader)
-  return shader
+function surfaceMeta(body){
+  assert.equal(body.material.isNodeMaterial,true)
+  return getTslMeta(body.material)
 }
 
 function enamelOnly(body){
-  const shader=surface(body)
+  const meta=surfaceMeta(body)
   assert(body.geometry.hasAttribute('suitPanel'))
   assert(body.geometry.hasAttribute('color'))
   assert(!body.geometry.hasAttribute('mirrorPanel'))
-  assert(shader.uniforms.suitTeam)
-  assert.match(shader.vertexShader,/attribute vec4 suitPanel/)
-  assert.match(shader.fragmentShader,/suitTeam\*suitFinish\.w/)
-  assert.doesNotMatch(shader.vertexShader,/mirrorPanel/i)
-  assert.doesNotMatch(shader.fragmentShader,/plateHorizon|plateHeat|plateEquipped/)
-  for(const key of ['plateEquipped','plateAge','plateSector','plateClock'])assert.equal(shader.uniforms[key],undefined)
+  assert(meta.suitEnamel?.suitTeam)
+  assert.equal(meta.suitEnamel.attribute,'suitPanel')
+  assert.equal(meta.mirrorPlate,undefined)
 }
 
 test('04A is identified even when closed; historical variants keep distinct resources',()=>{
@@ -135,7 +132,7 @@ test('02D and 03 still swap their shoulder geometry and register only equipped i
     const {body,rack,mirror,dispose}=await mountedSuit(JSON.parse(read(path)).runtime)
     assert.equal(rack,null)
     const ordinary=body.geometry
-    const {plateEquipped,plateAge}=surface(body).uniforms
+    const {plateEquipped,plateAge}=surfaceMeta(body).mirrorPlate
     assert.equal(plateEquipped.value,0)
     mirror.absorb(0,'left')
     assert.equal(plateAge.value.y,1)

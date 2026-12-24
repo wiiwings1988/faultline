@@ -9,6 +9,8 @@
   },
   "scripts": {
     "build": "node build.mjs",
+    "build:web": "FAULTLINE_OUT_DIR=out-web FAULTLINE_WEB_BINARY=1 node build.mjs",
+    "deploy:lan": "bash scripts/deploy-lan.sh",
     "build:maps": "node --experimental-strip-types scripts/build-map-packs.mjs",
     "build:showcase": "node tools/showcase/build.mjs",
     "assets:marine09": "node tools/art/marine/09/model/export.mjs",

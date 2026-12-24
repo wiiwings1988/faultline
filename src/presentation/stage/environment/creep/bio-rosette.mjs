@@ -325,6 +325,11 @@ export class CreepSdfWorkspace {
     // Pre-smooth water/cliff mask so root tendrils retract naturally near shorelines
     for (let i = 0; i < n; i++) this.shoreSmooth[i] = waterMask[i] ? 1.0 : 0.0
     this.blurScalar(this.shoreSmooth, 3)
+    const toHalf = T.DataUtils.toHalfFloat
+    this.shoreHalf = new Uint16Array(n)
+    for (let i = 0; i < n; i++) {
+      this.shoreHalf[i] = toHalf(Math.max(0, Math.min(1, this.shoreSmooth[i])))
+    }
   }
 
   blurScalar(buf, passes) {
@@ -424,6 +429,15 @@ export class CreepSdfWorkspace {
         const p01 = raw[r1 + x0]
         const p11 = raw[r1 + x1]
 
+        if ((p00 | p10 | p01 | p11) === 0) {
+          interpMass[idx] = 0
+          distField[idx] = 1
+          vigorField[idx] = 0.28
+          distOutSq[idx] = EDT_INF
+          distInSq[idx] = 0
+          continue
+        }
+
         const m00 = (p00 & 63) / 63
         const m10 = (p10 & 63) / 63
         const m01 = (p01 & 63) / 63
@@ -522,6 +536,8 @@ export class CreepSdfWorkspace {
     const oneHalf = toHalf(1)
     const lowVigorHalf = toHalf(0.28)
     const blockedSdfHalf = toHalf(-28)
+    const farSdfHalf = toHalf(-110)
+    const shoreHalf = this.shoreHalf
 
     for (let y = 0; y < texRows; y++) {
       const wz = (y + 0.5) * texelWorld
@@ -536,10 +552,18 @@ export class CreepSdfWorkspace {
           outHalf[o + 3] = lowVigorHalf
           continue
         }
-        const d = Math.max(-110, Math.min(190, sdf[idx]))
+        const rawD = sdf[idx]
+        if (rawD <= -109.9 && tmpG[idx] >= 0.9995 && tmpA[idx] <= 0.2805) {
+          outHalf[o] = farSdfHalf
+          outHalf[o + 1] = oneHalf
+          outHalf[o + 2] = shoreHalf[idx]
+          outHalf[o + 3] = lowVigorHalf
+          continue
+        }
+        const d = Math.max(-110, Math.min(190, rawD))
         outHalf[o] = toHalf(d)
         outHalf[o + 1] = toHalf(Math.max(0, Math.min(1, tmpG[idx])))
-        outHalf[o + 2] = toHalf(Math.max(0, Math.min(1, shoreSmooth[idx])))
+        outHalf[o + 2] = shoreHalf[idx]
         outHalf[o + 3] = toHalf(Math.max(0.24, Math.min(1, tmpA[idx])))
 
         // Root tendrils can reach up to +36 world units beyond sdf = 0

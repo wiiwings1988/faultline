@@ -256,7 +256,12 @@ export class Range {
     scene.add(this.root)
     this.training=new T.Group()
     this.root.add(this.training)
-    scene=this.training
+    this.trainingBuilt=false
+  }
+  ensureTraining(){
+    if(this.trainingBuilt)return
+    this.trainingBuilt=true
+    const scene=this.training
     const floor=plane(new T.MeshStandardMaterial({map:floorMap(),roughness:.84,envMapIntensity:.22}))
     floor.receiveShadow=true
     scene.add(floor)
@@ -271,7 +276,8 @@ export class Range {
     if(this.stormBlocks)this.stormBlocks.visible=next
   }
   setMap(map='training'){
-    if(map==='coastal'&&!this.coastal){
+    if(map==='training'&&this.root.visible)this.ensureTraining()
+    if(map==='coastal'&&this.root.visible&&!this.coastal){
       const root=this.coastal=new T.Group();this.root.add(root)
       const positions=[],uv=[],step=16
       for(let z=0;z<H;z+=step)for(let x=0;x<W;x+=step){

@@ -11,8 +11,9 @@ src/presentation/ui/
 ├── registry.ts                     # 页面注册表（main-menu / campaign / versus / battle）
 ├── ui-manager.ts                   # UIManager 核心（按需加载页面 JS + 独立 CSS、挂载/卸载互斥、全局导航与弹窗）
 ├── shared/                         # 跨页面复用 V19 重工铸铁模具与公共原语
-│   ├── v19-foundry.ts              # 复用 `assets/hud/19/plate.png` 六套模具实时冲压铸铁框、按键、警示斜纹与战术光标
-│   ├── v19-art.ts                  # 原创 V19 机库远景、战役立绘与阵营/胜利铸铁浮雕徽章（`assets/ui/v19/`）
+│   ├── v19-foundry.ts              # 按需载入 `terran-plate.ts` 实时冲压铸铁框、按键与警示斜纹，并在首屏揭示后异步挂载高清战术光标
+│   ├── v19-menu-art.ts             # 主菜单首屏轻量专属立绘子集（Logo + 4 张模式卡，约 135 KB WebP），与大厅/战役/加载巨幅底板解耦
+│   ├── v19-art.ts                  # 原创 V19 机库远景、战役立绘、加载底图与阵营/胜利铸铁浮雕徽章（`assets/ui/v19/`）
 │   ├── chrome.css                  # V19 铸铁九宫格机壳、Die-3 冲压机械键、八角磷光绿 CRT 屏与顶部液压导轨样式
 │   ├── top-bar.ts                  # 战役与对战子页面共用顶部导航导轨（主页 / 战役 / 对战）与图形
 │   └── guide-modal.ts              # 战地指挥手册铸铁 CRT 全局弹窗
@@ -22,9 +23,9 @@ src/presentation/ui/
     │   ├── view.ts                 # 主菜单 DOM 视图
     │   ├── style.css               # 主菜单专属样式
     │   └── scene/                  # 主菜单专属两军对垒背景场景（与局内 Stage 完全解耦）
-    │       ├── scene-host.ts       # MainMenuSceneHost 双画布宿主与生命周期控制（按需并行装载地形天气包与正式人虫交战导演分块）
+    │       ├── scene-host.ts       # MainMenuSceneHost 双画布宿主与完整预载一次性揭示（幕后一次备齐地形、主基地、7 处晶矿、4 台采矿工程车、2 座侧翼地堡及全部参战兵种模型与高清贴图后同帧揭示，杜绝逐件蹦出；揭示首帧 T=0 无战斗部队，虫族先从右坡冲下 1 秒后人族从基地紧急出兵并在移动中迎头接战）
     │       └── packs/
-    │           └── faultline-03-diorama.js  # Environment-03.3 半岛地形/五态天气/立体菌毯 + 右侧上坡入口 + 单上下文线性 HDR 与底表像素深度 2048² 实时平行光阴影桥接包（由 tools/ui/build_main_menu_scene.mjs 生成，配合后台 Web Worker 20 Hz 真实领域模拟 src/domain/menu-defense.ts 与 presentation/stage/main-menu-defense.js 在 1.0× 正常战场尺度下同框呈现主基地、后排 10 名错落机枪兵、居中 3 名医疗兵、前排 4 名正向双手喷火/过热散热火蝠与源源不断冲坡的虫族小型单位进攻）
+    │           └── faultline-03-diorama.js  # Environment-03.3（`Faultline-Environment-03.html` 03.3 暴风与沙墙基线）半岛地形/暴风级五态天气（疾雨幕与分叉闪电、暴雪与三维悬浮雪粉带、狂风猎旗压草、横贯世界空间主沙墙及爆震扬尘壳，统一逆峡谷 164° 强风联动火蝠双肩 `Plume + VentTrail` 散热蒸汽）/立体菌毯（`land-source.webp` + 四象限全亮度 `bio-luma4.webp` 紧凑包）+ 展示主基地 `makeBase` + 右侧上坡入口 + 单上下文线性 HDR 与底表像素深度 2048² 实时平行光阴影桥接包（由 tools/ui/build_main_menu_scene.mjs 生成，配合后台 Web Worker 20 Hz 真实领域模拟 src/domain/menu-defense.ts、轻量特效微包 vfx-menu-battle、三路主菜单战场音效/统一英文人声总线 src/platform/menu-battle-audio.ts 与 presentation/stage/main-menu-defense.js，在 1.0× 正常战场尺度下呈现完整采矿基地开局→虫族先攻 1 秒→人族紧急出兵迎头推进至中央三排阵线持续交火）
     ├── campaign/                   # 战役选择 02，三族舱门、实时近景和任务简报
     │   ├── index.ts
     │   ├── controller.mjs          # 输入、选族、纯画面、简报与页面时钟
@@ -84,4 +85,4 @@ src/presentation/ui/
 1. **V19 重工铸铁母体统一**：局外主菜单、战役、对战大厅与局内暂停/战绩结算终端全部与局内指挥台共用 `assets/hud/19/plate.png` 六套铸铁模具、黑黄警示条与八角磷光绿 CRT 玻璃罩（零 `PLACEHOLDER_SC2` 临时 UI 贴图依赖）。
 2. **按需加载与样式隔离**：`build.mjs` 自动扫描 `src/presentation/ui/pages/*/index.ts` 与 `src/presentation/ui/**/*.css` 生成按需模块清单（`LAZY`）；`UIManager` 切换页面时自动禁用非当前页面的样式表。
 3. **三维背景与机库高模驻场**：主菜单半岛交火场景仅在 `main-menu` 挂载时运行；对战大厅中可切换的原版 3D 双英雄机库舞台（`src/presentation/stage/lobby-hangar.mjs` + `src/presentation/stage/lobby-hangar-deck.mjs`）共享 `Stage.renderer`，将《星际争霸 II》六套剧情高模（`sm_armoryviking` 维京双足陆战机甲 + `smx3_nova` 幽灵特工诺娃、`smx1_hydralisk` + `smx1_roach`、`smx2_zealot` + `smx2_fenix`，均标注 `PLACEHOLDER_SC2`，由 `tools/sc2/build_storymode_ui_packs.py` 离线转换并校准为项目重工旧化 PBR 材质与原厂待机动作循环）置于实体三维穿孔钢格栅旋转检修转盘与铸铁围栏甲板上，采用与远景峡谷龙门吊探照灯及熔炉方向一致的后上方逆光照明（向前投射软阴影）+ 体积峡谷烟雾，并通过与局内 `EnvironmentComposite` 同源的 `Environment-03.3 filmFrag` 深度合成管线（12-tap 线性深度 SSAO、潮湿拉丝钢甲板反射、克制高光泛光、金属接缝微反差与冷灰暗部抬升）统一影调；两侧铸铁操控柱对称收边，中央走廊零 UI 遮挡。
-4. **主菜单随机天气与联动配乐**：每次打开或从战局返回 `main-menu` 时自动随机切换五种战场天气（可通过 `?menuWeather=clear|rain|snow|wind|sand` 锁定调试），由 `src/platform/bgm.ts` 按需加载与当前天气一一对应的单曲懒加载包（`bgm-clear`《拓荒星穹》、`bgm-rain`《雷霆战云》、`bgm-snow`《凛冬孤军》、`bgm-wind`《疾风铁骑》、`bgm-sand`《荒漠游骑》，标注 `PLACEHOLDER_SC1` / `PLACEHOLDER_SC2`）；手动切换天气或点击顶部磷光 CRT 的 `♪` 曲目键随机换天时自动平滑交叉淡化，进入对局（`battle`）时平滑淡出停播。
+4. **主菜单默认暴风雨雪与手动换天配乐**：每次打开或从战局返回 `main-menu` 时，默认仅在暴风级 `rain`（雷雨）与 `snow`（降雪）两档重天象间自动轮换（`wind` 阵风、`sand` 沙尘与 `clear` 晴天不自动出现，仅在主菜单面板手动点击切换，亦可通过 `?menuWeather=clear|rain|snow|wind|sand` 锁定调试），由 `src/platform/bgm.ts` 按需加载与当前天气一一对应的单曲懒加载包（`bgm-clear`《拓荒星穹》、`bgm-rain`《雷霆战云》、`bgm-snow`《凛冬孤军》、`bgm-wind`《疾风铁骑》、`bgm-sand`《荒漠游骑》，标注 `PLACEHOLDER_SC1` / `PLACEHOLDER_SC2`）；手动切换天气或点击顶部磷光 CRT 的 `♪` 曲目键换曲时自动平滑交叉淡化，进入对局（`battle`）时平滑淡出停播。

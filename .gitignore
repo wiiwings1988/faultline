@@ -1,6 +1,7 @@
 # Local dependencies, application output and QA captures
 node_modules/
 out/
+out-web/
 /output/
 /outputs/
 .work/

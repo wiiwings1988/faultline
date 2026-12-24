@@ -349,7 +349,7 @@ export class Sound {
   }
 
   prepareBattlePacks(packIds: readonly string[]): Promise<void> {
-    const jobs = [this.ensureSc2Samples(true)]
+    const jobs = [this.ensureSc2Samples(false)]
     for (const packId of packIds) {
       if (packId.includes('/sfx-')) {
         jobs.push(this.loadPack(packId))
@@ -361,6 +361,10 @@ export class Sound {
       }
     }
     return Promise.all(jobs).then(() => {})
+  }
+
+  warmCombatSamples(): Promise<void> {
+    return this.ensureSc2Samples(true)
   }
 
   /** Stops active in-match sound loops while keeping decoded AudioBuffers warm in memory for instant match re-entry. */

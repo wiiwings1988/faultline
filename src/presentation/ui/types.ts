@@ -22,6 +22,8 @@ export type AssetCacheStatus = {
   readonly persistent: boolean
   readonly fullCaching: boolean
   readonly fullCachePct: number
+  readonly backgroundActive?: boolean
+  readonly speedBps?: number
 }
 
 export type LocalMapSummary = {
@@ -94,7 +96,7 @@ export type UIServices = {
   toggleMute(): void
   isMuted(): boolean
   playSound(cue: UISoundCue): void
-  renderBattleHud(view: ConsoleView): void
+  renderBattleHud(view: ConsoleView, frameSeconds: number): void
   setBattleHudVisible(visible: boolean): void
   drawLobbyHangar?(args: {
     playerRace: RaceId

@@ -1,8 +1,18 @@
-import {terranPlateUrl as plateUrl} from './terran-plate.ts'
-import {installHdCursors, whenHdCursorsReady} from './cursors.ts'
-
 let installed = false
 let foundryReadyPromise: Promise<void> | null = null
+let cursorsReadyPromise: Promise<void> | null = null
+
+function ensureCursorsInstalled(): Promise<void> {
+  if (!cursorsReadyPromise) {
+    cursorsReadyPromise = import('./cursors.ts')
+      .then(mod => {
+        mod.installHdCursors()
+        return mod.whenHdCursorsReady()
+      })
+      .catch(() => {})
+  }
+  return cursorsReadyPromise
+}
 
 function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const c = document.createElement('canvas')
@@ -409,12 +419,11 @@ function bakeHazardTile(plate: HTMLImageElement): string {
   return `url(${c.toDataURL('image/webp', 0.9)})`
 }
 
-/** Decode `assets/hud/19/plate.png` once and publish V19 cast-iron & brass CSS variables on `:root`. */
+/** Decode `assets/hud/19/plate-terran.webp` once and publish V19 cast-iron & brass CSS variables on `:root`. */
 export function installV19Foundry(): void {
   if (installed) return
   installed = true
 
-  installHdCursors()
   const rootStyle = document.documentElement.style
 
   const img = new Image()
@@ -444,18 +453,30 @@ export function installV19Foundry(): void {
     rootStyle.setProperty('--v19-rail-top', bakeTopRail(img))
     rootStyle.setProperty('--v19-hazard-strip', bakeHazardTile(img))
     resolveReady()
+    window.setTimeout(() => { void ensureCursorsInstalled() }, 60)
   }
-  img.onerror = () => resolveReady()
+  img.onerror = () => {
+    resolveReady()
+    window.setTimeout(() => { void ensureCursorsInstalled() }, 60)
+  }
   let resolveReady!: () => void
   foundryReadyPromise = new Promise<void>(resolve => { resolveReady = resolve })
-  img.src = plateUrl
+  void import('./terran-plate.ts').then(
+    mod => { img.src = mod.terranPlateUrl },
+    () => { resolveReady() },
+  )
+}
+
+export async function whenV19PlatesReady(): Promise<void> {
+  installV19Foundry()
+  await (foundryReadyPromise ?? Promise.resolve())
 }
 
 export async function whenV19FoundryReady(): Promise<void> {
   installV19Foundry()
   await Promise.all([
     foundryReadyPromise ?? Promise.resolve(),
-    whenHdCursorsReady(),
+    ensureCursorsInstalled(),
   ])
 }
 

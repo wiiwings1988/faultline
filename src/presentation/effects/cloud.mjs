@@ -28,7 +28,10 @@ export function cloudMaterial(asset, tintHex, states, style) {
     const obj = builder.object
     const instMat = obj?.instanceMatrix ? referenceAttribute('instanceMatrix', 'mat4') : mat4()
     const viewMat = modelViewMatrix.mul(instMat)
-    return normalize(mat3(viewMat).inverse().mul(vec3(0.0, 0.0, -1.0)))
+    // Support both the orthographic battle camera and the perspective main-menu diorama camera.
+    const viewPos = viewMat.mul(vec4(positionGeometry, 1.0))
+    const viewDir = builder.camera?.isPerspectiveCamera ? normalize(viewPos.xyz) : vec3(0.0, 0.0, -1.0)
+    return normalize(mat3(viewMat).inverse().mul(viewDir))
   })()
   const vRay = varying(rayNode, 'vCloudRay')
 

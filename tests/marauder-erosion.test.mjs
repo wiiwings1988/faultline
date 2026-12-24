@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {BoxGeometry,Group,Mesh,MeshStandardMaterial,ShaderLib,Vector3} from 'three'
+import {BoxGeometry,Group,Mesh,Vector3} from 'three'
+import {MeshStandardNodeMaterial} from 'three/webgpu'
 import {mirrorCoverage,addMirrorHit,mirrorPenalty} from '../src/domain/mirror-erosion.ts'
 import {HZ} from '../src/domain/shared.ts'
 import {ErosionPools,MirrorErosion} from '../src/presentation/effects/mirror-erosion.mjs'
+import {getTslMeta,setTslMeta} from '../src/presentation/models/tsl-node-material.mjs'
 
 const points=Array.from({length:400},(_,n)=>({
   point:new Vector3((n%20-10)/20,(Math.floor(n/20)-10)/20,0),
@@ -59,8 +61,9 @@ test('04A repeated hits grow a bounded union, then recede on match time',()=>{
 test('04A transient coating is per victim, survives paint swaps, and is restored on errors',()=>{
   const geo=new BoxGeometry(1,2,1)
   geo.setAttribute('suitBind',geo.attributes.position)
-  const source=new MeshStandardMaterial()
-  source.onBeforeCompile=shader=>{shader.uniforms.uniformFromSource={value:1}}
+  const source=new MeshStandardNodeMaterial()
+  const marker={value:1}
+  setTslMeta(source,{uniformFromSource:marker})
   const idle=new Mesh(geo,source),other=new Mesh(geo,source)
   const base=new Group(),root=new Group()
   base.add(root);root.add(idle)
@@ -71,19 +74,19 @@ test('04A transient coating is per victim, survives paint swaps, and is restored
   const inspect=()=>{
     assert.notEqual(idle.material,source)
     assert.equal(other.material,source)
-    const shader={...ShaderLib.standard,uniforms:{}}
-    idle.material.onBeforeCompile(shader)
-    assert(shader.uniforms.uniformFromSource)
-    assert.match(shader.vertexShader,/erosionFrame\*vec4\(suitBind/)
-    assert.match(shader.fragmentShader,/joinPools/)
-    return shader.uniforms.erosionSites.value.map(p=>p.toArray())
+    assert.equal(idle.material.isNodeMaterial,true)
+    const meta=getTslMeta(idle.material)
+    assert.equal(meta.uniformFromSource,marker)
+    assert.equal(meta.erosion?.hasSuitBind,true)
+    assert(idle.material.outputNode)
+    return meta.erosion.sites.map(p=>p.toArray())
   }
   const first=effect.render(actors,1.45,inspect)
   assert.equal(idle.material,source)
   root.rotation.y=2
   assert.deepEqual(effect.render(actors,1.45,inspect),first)
-  const active=idle.material=new MeshStandardMaterial()
-  active.onBeforeCompile=source.onBeforeCompile
+  const active=idle.material=new MeshStandardNodeMaterial()
+  setTslMeta(active,{uniformFromSource:marker})
   assert.throws(()=>effect.render(actors,1.5,()=>{
     assert.deepEqual(inspect(),first)
     throw new Error('draw cancelled')

@@ -100,7 +100,7 @@ export async function showcase(bytes,newerAsset){
   }
   function change(id){
     s.preview=null
-    s.id=id;s.clip=id==='crown'?2:0
+    s.id=id;s.clip=units[id].defaultClip??(id==='crown'?2:0)
     s.part=units[id].parts?'all':null
     s.inspection=0
     s.classic=s.reference=s.tour=false
@@ -133,10 +133,14 @@ export async function showcase(bytes,newerAsset){
     }
     const paired=treating()
     const prev=s.clip,wasSpinning=s.spin
+    // Comparing the Ghost's strides should keep the same foot in front.
+    // Preserve the deck and a paused pose when switching between run takes.
+    const compareRun=!auto&&s.id==='ghost'&&prev!==index&&
+      units.ghost.clips[prev].stride&&units.ghost.clips[index].stride
     s.transition=auto&&s.id==='anvil'?{clip:prev,age:0}:null
-    s.clip=index;s.phase=cycles=s.stride=0
+    s.clip=index;cycles=0
+    if(!compareRun){s.phase=s.stride=0;s.playing=true}
     if(!auto)s.tour=false
-    s.playing=true
     if(paired!==treating()){
       s.zoom=1
       if(paired&&stage)status.hidden=true
@@ -150,8 +154,10 @@ export async function showcase(bytes,newerAsset){
   }
   function impact(){
     if(!stage)return
-    motion(treating()?s.clip:units[s.id].impactClip??(s.id==='firebat'?3:2))
-    s.phase=(clipInfo().peak??stage.duration(s)*.5)/stage.duration(s)
+    const time=s.id==='ghost'?stage.asset.impact(s):undefined
+    const localPeak=s.id==='ghost'&&(time!=null||clipInfo()?.peak!=null)
+    motion(treating()||localPeak?s.clip:units[s.id].impactClip??(s.id==='firebat'?3:2))
+    s.phase=(time??clipInfo().peak??stage.duration(s)*.5)/stage.duration(s)
     s.playing=false
     refresh()
   }
@@ -218,9 +224,15 @@ export async function showcase(bytes,newerAsset){
     if(s.reference&&units[id].art)return loadArt(true)
     refresh();fit()
   }
+  function advanceDeck(step){
+    if(stage.asset?.travel){
+      // Include the fractional part of the *next* lap before tick wraps phase.
+      s.stride+=stage.asset.travel(s.clip,s.phase+step)-stage.asset.travel(s.clip,s.phase)
+    }else if(s.clip===1||clipInfo()?.travel)s.stride+=units[s.id].stride*step
+  }
   function scrub(phase){
     if(!stage)return
-    if(s.clip===1||clipInfo()?.travel)s.stride+=units[s.id].stride*(phase-s.phase)
+    advanceDeck(phase-s.phase)
     s.phase=phase;s.playing=s.tour=false;s.transition=null
     refresh()
   }
@@ -228,7 +240,7 @@ export async function showcase(bytes,newerAsset){
     const step=elapsed/stage.duration(s)
     if(s.transition&&(s.transition.age+=elapsed)>=.12)s.transition=null
     s.time+=elapsed
-    if(s.clip===1||clipInfo()?.travel)s.stride+=step*units[s.id].stride
+    advanceDeck(step)
     s.phase+=step
     if(s.phase<1)return
     s.phase%=1
@@ -315,9 +327,10 @@ export async function showcase(bytes,newerAsset){
     if(cut)compare(cut==='old')
   })
   byId('medicDeath').onchange=event=>{
-    if(s.id!=='medic')return
+    if(!units[s.id].deaths)return
     s.death=event.target.value
-    motion(4)
+    motion(units[s.id].clips.findIndex(c=>c.key==='death'))
+    if(!event.currentTarget.matches(':focus-visible'))event.currentTarget.blur()
   }
   byId('reaperTrack').onchange=event=>{
     if(s.id!=='reaper')return
@@ -406,7 +419,7 @@ export async function showcase(bytes,newerAsset){
     motionCompare()
     return
   }
-  const namedClips=id==='scv'||id==='medic'||id==='reaper'
+  const namedClips=id==='scv'||id==='medic'||id==='reaper'||id==='ghost'
   if(namedClips){
     s.team=Number(params.get('team')==='red')
     s.field=params.get('view')==='squad'
@@ -419,13 +432,21 @@ export async function showcase(bytes,newerAsset){
   if(s.id!==id)return
   if(namedClips){
     const index=units[id].clips.findIndex(c=>c.key===params.get('clip'))
-    if(id==='medic'&&Object.hasOwn(units.medic.deaths,params.get('death'))){
+    if(units[id].deaths&&Object.hasOwn(units[id].deaths,params.get('death'))){
       s.death=params.get('death')
-      motion(4)
+      motion(units[id].clips.findIndex(c=>c.key==='death'))
     }else if(index>=0)motion(index)
     if(art==='01')await reference()
     if(s.id!==id||!stage)return
     if(params.get('camera')==='field')camera.orbit()
+    else if(id==='ghost'&&params.get('camera')==='side'){
+      s.angle=Math.PI/2;s.elevation=.105;s.spin=false
+    }else if(id==='ghost'&&params.get('camera')==='cape'){
+      s.angle=2.28;s.elevation=.32;s.spin=false;s.zoom=1.09
+    }else if(id==='ghost'&&params.get('camera')==='wrap'){
+      s.angle=.35;s.elevation=.25;s.spin=true;s.zoom=1.09
+      refresh()
+    }
     const frame=params.get('poseFrame')
     if(/^\d{1,4}$/.test(frame??''))scrub(Math.min(1,Number(frame)/60/stage.duration(s)))
     return

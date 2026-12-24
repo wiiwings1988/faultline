@@ -35,7 +35,7 @@ const frame=`<div id="stage"></div>
   <span>队色</span>${teamButtons}
  </div>
  <label id="medicLoss" hidden>阵亡表现
-  <select id="medicDeath" aria-label="选择医疗兵阵亡表现">${Object.entries(units.medic.deaths).map(([id,name])=>'<option value="'+id+'">'+name+'</option>').join('')}</select>
+  <select id="medicDeath" aria-label="选择阵亡表现"></select>
  </label>
  <div id="variants" class="switch" aria-label="挥镰动作版本">
   <button data-cut="old">原挥镰</button><button data-cut="new">强化挥镰</button>
@@ -116,10 +116,16 @@ export function identity(id,variant){
   byId('stage').classList.toggle('still',!!u.still)
   byId('shell').classList.toggle('scv',id==='scv')
   byId('shell').classList.toggle('reaper',id==='reaper')
+  byId('shell').classList.toggle('ghost',id==='ghost')
   byId('shell').classList.toggle('wide-sheet',!!u.sheet)
   byId('stage').classList.toggle('wide-sheet',!!u.sheet)
   byId('effects').hidden=id==='scv'||id==='reaper'
-  byId('medicLoss').hidden=id!=='medic'
+  byId('medicLoss').hidden=!u.deaths
+  if(u.deaths){
+    const picker=byId('medicDeath')
+    picker.setAttribute('aria-label','选择'+u.title+'阵亡表现')
+    picker.replaceChildren(...Object.entries(u.deaths).map(([key,name])=>new Option(name,key)))
+  }
   byId('reaperTrack').hidden=id!=='reaper'
   byId('shell').querySelector('[data-mode="high"]').hidden=!u.models.high
   const single=byId('shell').querySelector('[data-mode="low"]')
@@ -205,7 +211,13 @@ export function reflect(s,stage){
   byId('inspectSuit').textContent=['W　显示线框','W　显示权重','W　恢复材质'][s.inspection??0]
   byId('shell').classList.toggle('compare',s.reference)
   byId('stage').classList.toggle('compare',s.reference)
-  if(s.id==='medic')byId('medicDeath').value=s.death
+  if(units[s.id].deaths)byId('medicDeath').value=s.death
+  if(s.id==='ghost'){
+    const unit=units.ghost,{stride,duration}=unit.clips[s.clip]
+    byId('latin').textContent=stride
+      ? unit.call+'  /  '+(stride*s.rate/duration).toFixed(2)+' m/s  ·  '+Math.round(120*s.rate/duration)+' 步/分'
+      : unit.call
+  }
   byId('effects').disabled=byId('effects').hidden||s.id==='crown'&&s.classic
   byId('playIcon').setAttribute('d',s.playing?'M7 5v14M17 5v14':'M7 4l12 8-12 8z')
   byId('play').setAttribute('aria-label',s.playing?'暂停':'播放')
@@ -215,7 +227,15 @@ export function reflect(s,stage){
     const count=stage.triangles*(s.field?(units[s.id].formation?.length??12):1)+(pair?stage.asset.patientTriangles??0:0)
     byId('tris').textContent=(pair?'双人 ':units[s.id].parts?'整身 ':'')+count.toLocaleString('en-US')+' 三角面'
     byId('duration').textContent=stage.duration(s).toFixed(2)+'s'
-    byId('impact').lastChild.textContent=s.id.startsWith('marine')?'枪口帧':s.id==='firebat'?'红温帧':s.id==='medic'?'施术帧':s.id==='reaper'?'展炮帧':'命中帧'
-    byId('impact').title=s.id==='medic'?'暂停在施术姿势 (F)':s.id==='reaper'?'暂停在双炮展开姿势 (F)':'暂停在命中瞬间 (F)'
+    byId('impact').lastChild.textContent=s.id.startsWith('marine')?'枪口帧':s.id==='firebat'?'红温帧':s.id==='medic'?'施术帧':s.id==='reaper'?'展炮帧':s.id==='ghost'?'卧射帧':'命中帧'
+    byId('impact').title=s.id==='medic'?'暂停在施术姿势 (F)':s.id==='reaper'?'暂停在双炮展开姿势 (F)':s.id==='ghost'?'暂停在卧射姿势 (F)':'暂停在命中瞬间 (F)'
+    if(s.id==='ghost'&&units.ghost.clips[s.clip].key==='attack'){
+      byId('impact').lastChild.textContent='击发帧'
+      byId('impact').title='暂停在站射击发瞬间 (F)'
+    }else if(s.id==='ghost'&&units.ghost.clips[s.clip].key==='death'){
+      const label=s.death==='blast'?'爆炸帧':'落地帧'
+      byId('impact').lastChild.textContent=label
+      byId('impact').title='暂停在'+label+' (F)'
+    }
   }
 }

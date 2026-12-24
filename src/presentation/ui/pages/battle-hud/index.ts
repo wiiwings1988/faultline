@@ -14,9 +14,9 @@ export class BattleHudPage implements UIPage {
     ctx.services.setBattleHudVisible(true)
   }
 
-  tick(_now: number, _dt: number, hudView?: ConsoleView): void {
+  tick(_now: number, dt: number, hudView?: ConsoleView): void {
     if (hudView && this.ctx) {
-      this.ctx.services.renderBattleHud(hudView)
+      this.ctx.services.renderBattleHud(hudView, dt)
     }
   }
 

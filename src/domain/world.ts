@@ -1,4 +1,5 @@
 import type { MarauderKit } from '../units/missile-pods.ts'
+import { GHOST } from '../units/ghost.ts'
 import { Actor } from './actor.ts'
 import { createCheatState, type CheatState } from './cheats.ts'
 import { CreepGrid } from './creep-grid.ts'
@@ -38,7 +39,13 @@ export class World {
   readonly nav: Navigation
   readonly map: MapId
   readonly events: FX[] = []
+  /** AI may investigate the same coarse area shown on the opponent's radar. */
+  readonly lastAmbush = new Map<number, Pos & {r: number, until: number}>()
+  private readonly ghostAudience = new WeakMap<FX, number>()
   actors: Actor[] = []
+  private readonly byId = new Map<number, Actor>()
+  private indexedActors: Actor[] | null = null
+  private indexedCount = -1
   note?: string
   private nextId = 1
 
@@ -102,21 +109,42 @@ export class World {
     return bounded(at.x, at.y)
   }
 
+  private syncIndex(): void {
+    if (this.indexedActors === this.actors && this.indexedCount === this.actors.length) return
+    this.byId.clear()
+    for (let i = 0; i < this.actors.length; i++) {
+      const a = this.actors[i]
+      this.byId.set(a.id, a)
+    }
+    this.indexedActors = this.actors
+    this.indexedCount = this.actors.length
+  }
+
   add(kind: Kind, team: number, p: Pos): Actor {
     const actor = new Actor(this.nextId++, kind, team, p)
     this.sc2Data.initActor(actor)
     if (team === 0 && this.cheats.godMode) actor.godMode = true
     if (kind === 'sc2_reaper' && this.spawnsFlying(kind, team)) actor.liftReaper()
     this.actors.push(actor)
+    if (this.indexedActors === this.actors) {
+      this.byId.set(actor.id, actor)
+      this.indexedCount = this.actors.length
+    }
     return actor
   }
 
   find(id?: number): Actor | undefined {
-    return this.actors.find(e => e.id === id && e.hp > 0 && e.garrisonId === undefined)
+    if (id === undefined) return undefined
+    this.syncIndex()
+    const e = this.byId.get(id)
+    return e && e.hp > 0 && e.garrisonId === undefined ? e : undefined
   }
 
   findAny(id?: number): Actor | undefined {
-    return this.actors.find(e => e.id === id && e.hp > 0)
+    if (id === undefined) return undefined
+    this.syncIndex()
+    const e = this.byId.get(id)
+    return e && e.hp > 0 ? e : undefined
   }
 
   refresh(): void {
@@ -147,13 +175,14 @@ export class World {
 
   isDetected(viewerTeam: number, target: Actor): boolean {
     if (viewerTeam === 0 && this.cheats.mapRevealed) return true
-    if (!target.cloaked && target.fieldCloakTicks <= 0 && !target.burrowed) return true
+    if (!target.concealed && !target.burrowed) return true
     if (target.empRevealTicks > 0) return true
     for (const s of this.sweeps) {
       if (s.team === viewerTeam && (s.x - target.x) ** 2 + (s.y - target.y) ** 2 <= s.r ** 2) return true
     }
     for (const e of this.actors) {
       if (e.team !== viewerTeam || e.hp <= 0 || !e.ready || e.garrisonId !== undefined) continue
+      if (target.ghost?.phase === 'prone' && e.mobile && distance(e, target) <= GHOST.minRange) return true
       if (isSc2Kind(e.kind) && SC2_TERRAN_STATS[e.kind].detector) {
         const sr = D[e.kind].sight
         if ((e.x - target.x) ** 2 + (e.y - target.y) ** 2 <= sr * sr) return true
@@ -167,7 +196,7 @@ export class World {
     return visibleTo(
       team,
       p,
-      this.actors.filter(e => e.garrisonId === undefined),
+      this.actors,
       this.scenario === 'sc2' ? this.map : undefined,
       this.sweeps,
       this.visionRemnants,
@@ -177,7 +206,7 @@ export class World {
   canTarget(viewerTeam: number, target: Actor): boolean {
     if (target.hp <= 0 || target.garrisonId !== undefined) return false
     if (!this.sees(viewerTeam, target)) return false
-    if ((target.cloaked || target.fieldCloakTicks > 0 || target.burrowed) && !this.isDetected(viewerTeam, target)) return false
+    if ((target.concealed || target.burrowed) && !this.isDetected(viewerTeam, target)) return false
     return true
   }
 
@@ -201,6 +230,30 @@ export class World {
     return { pop: Math.ceil(pop), cap }
   }
 
+  private queueEffect(event: FX): void {
+    // Keep a confirmed sniper warning through a burst of ordinary weapon effects.
+    // In a frame without warnings this is the usual bounded FIFO.
+    if (this.events.length >= 150) {
+      const index = this.events.findIndex(f => f.type !== 'ambush')
+      if (index < 0 && event.type !== 'ambush') return
+      this.events.splice(Math.max(0, index), 1)
+    }
+    this.events.push(event)
+  }
+
+  warnAmbush(victim: Actor, bearing: number, level: 1 | 2 | 3, search?: Pos & {r: number}): void {
+    const team = victim.team
+    if (search) this.lastAmbush.set(team, {...search, until: this.tick + GHOST.searchTicks})
+    this.queueEffect({type: 'ambush', team, ...point(victim), bearing, level, ...(search && {search})})
+  }
+
+  /** Record concealment at emission, including when a hidden casualty is removed before projection. */
+  eventAllowed(event: FX, viewer: number): boolean {
+    if (event.type === 'ambush') return event.team === viewer
+    const owner = this.ghostAudience.get(event)
+    return owner === undefined || owner === viewer
+  }
+
   emit(
     type: FX['type'],
     e: Actor,
@@ -211,7 +264,6 @@ export class World {
     weaponEffect?: string,
     pod?: PodCue,
   ): void {
-    if (this.events.length >= 150) this.events.shift()
     const event: FX = {type, team: e.team, ...point(e)}
     if (type === 'shot' || type === 'mine') event.shooterId = e.id
     if (type === 'shot' && pod && 'podSide' in pod) Object.assign(event, pod)
@@ -226,7 +278,7 @@ export class World {
       event.mirrorTargetId = target.id
     }
     if (type === 'shot' && target instanceof Actor && target.flying &&
-        (e.kind === 'sc2_reaper' || target.kind === 'sc2_reaper')) event.targetAir = true
+        (e.kind === 'sc2_reaper' || target.kind === 'sc2_reaper' || e.ghost)) event.targetAir = true
     if (type === 'ready' && !style && !D[e.kind].building) event.readyUnitId = e.id
     if (style === 'heal' && e.kind === 'medic' && target instanceof Actor) event.healTargetId = target.id
     if (style) event.style = style
@@ -252,7 +304,19 @@ export class World {
       if (type === 'blast') event.deathType = e.fatalDeathType
     }
     if (event.subject && e.sc2Data?.pods) event.subject.podOpen = e.sc2Data.pods.open
+    if (this.rosterMode === 'custom') {
+      if (e.kind === 'sc2_ghost') {
+        if (event.subject) {
+          event.subject.ghostKit = true
+          if (e.ghost) event.subject.ghost = e.ghost.snapshot(this.tick)
+        }
+        if (e.concealed && !this.isDetected(1 - e.team, e)) this.ghostAudience.set(event, e.team)
+      }
+      // An allied heal beam must not reveal a concealed patient to the other side.
+      if (target instanceof Actor && target.kind === 'sc2_ghost' && target.concealed &&
+          !this.isDetected(1 - target.team, target)) this.ghostAudience.set(event, target.team)
+    }
     if (target) { event.tx = target.x; event.ty = target.y }
-    this.events.push(event)
+    this.queueEffect(event)
   }
 }

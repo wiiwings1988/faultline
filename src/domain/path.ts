@@ -26,7 +26,10 @@ export class Navigation {
   obstacles:Disk[] = []
   version = 0
   free: Uint8Array
+  private readonly terrainFree: Uint8Array
   scores:Float64Array
+  private readonly stamp:Uint32Array
+  private searchId=0
   parent:Int32Array
   private readonly terrain?:TerrainClearance
   constructor(w:number,h:number,terrain?:TerrainClearance) {
@@ -35,17 +38,20 @@ export class Navigation {
     this.nx=Math.ceil(w/STEP); this.ny=Math.ceil(h/STEP)
     const n=this.nx*this.ny
     this.free=new Uint8Array(n)
+    this.terrainFree=new Uint8Array(n)
+    this.terrainFree.fill(1)
+    if(this.terrain)for(let i=0;i<n;i++)if(!this.terrain(this.point(i),BORDER))this.terrainFree[i]=0
+    for(let x=0;x<this.nx;x++) this.terrainFree[x]=0
+    for(let y=0;y<this.ny;y++) this.terrainFree[y*this.nx]=0
     this.scores=new Float64Array(n)
+    this.stamp=new Uint32Array(n)
     this.parent=new Int32Array(n)
   }
   reset(blockers:Disk[]) {
     this.version++
     this.obstacles=blockers
-    this.free.fill(1)
-    if(this.terrain)for(let i=0;i<this.free.length;i++)if(!this.terrain(this.point(i),BORDER))this.free[i]=0
+    this.free.set(this.terrainFree)
     this.block(this.free,blockers,BORDER)
-    for(let x=0;x<this.nx;x++) this.free[x]=0
-    for(let y=0;y<this.ny;y++) this.free[y*this.nx]=0
   }
   private block(grid:Uint8Array,disks:readonly Disk[],padding:number):void {
     for(const b of disks){
@@ -135,8 +141,10 @@ export class Navigation {
       }
       return s
     }
-    this.scores.fill(Infinity)
+    let gen=++this.searchId
+    if(gen>=0xffffffff){this.stamp.fill(0);gen=this.searchId=1}
     this.scores[start]=0
+    this.stamp[start]=gen
     push(start,0)
     let nearest=start, minH=Infinity, alternate=-1, best=Infinity
     while(heap.length){
@@ -155,14 +163,16 @@ export class Navigation {
       }
       for(let j=0;j<8;j++){
         const n=i+directions[j], cost=g+(j<4?10:14)
-        if(!free[n]||cost>=this.scores[n])continue
+        if(!free[n])continue
+        const prevScore=this.stamp[n]===gen?this.scores[n]:Infinity
+        if(cost>=prevScore)continue
         const nx=n%width,ny=Math.floor(n/width)
         if(ny>=height||Math.abs(nx-x)>1) continue
         if(j>=4&&(!free[y*width+nx]||!free[ny*width+x]))continue
         const dx=Math.abs(nx-goal.x/STEP),dy=Math.abs(ny-goal.y/STEP)
         const h=10*Math.max(dx,dy)+4*Math.min(dx,dy)
         if(h<minH){minH=h; nearest=n}
-        this.scores[n]=cost; this.parent[n]=i;push(n,cost+h)
+        this.scores[n]=cost; this.stamp[n]=gen; this.parent[n]=i;push(n,cost+h)
       }
     }
     const path:Point[]=[]

@@ -1,4 +1,4 @@
-import {v19UiArt} from './v19-art.ts'
+import {v19MenuArt as v19UiArt} from './v19-menu-art.ts'
 import type {UIPageContext, UIPageId} from '../types.ts'
 
 export const lockSvg = `<svg viewBox="0 0 16 16" class="shell-lock" aria-hidden="true"><path fill="currentColor" d="M5 7V5a3 3 0 0 1 6 0v2h1.5c.8 0 1.5.7 1.5 1.5v5c0 .8-.7 1.5-1.5 1.5h-9A1.5 1.5 0 0 1 2 13.5v-5C2 7.7 2.7 7 3.5 7H5Zm1.8 0h2.4V5a1.2 1.2 0 1 0-2.4 0v2Z"/></svg>`

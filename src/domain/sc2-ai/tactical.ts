@@ -2,12 +2,14 @@
 // ported from StarCraft II (3.1.4 LotV) TactTerrAI.galaxy, TactZergAI.galaxy, TactProtAI.galaxy,
 // TacticalData.xml, TargetFindData.xml & ValidatorData.xml, plus bespoke Firebat-07 push/cease integration.
 import type { Actor } from '../actor.ts'
+import { ghostPriority } from '../ghost.ts'
 import { distance } from '../path.ts'
 import type { Sc2Engine } from '../sc2-economy.ts'
 import { deterministicUnitFloat } from '../sc2-data/state.ts'
 import { D, HZ, canMedicHeal, inTerranHealingLayer, isOnSc2Creep, mapSize, military, siteAllowed, type Pos } from '../shared.ts'
 import type { World } from '../world.ts'
 import { FIREBAT } from '../../units/firebat.ts'
+import { GHOST } from '../../units/ghost.ts'
 import { MISSILE_PODS } from '../../units/missile-pods.ts'
 import { SC2_ABILITIES, SC2_SCALE, isSc2ZergKind } from '../../units/sc2-terran.ts'
 import {
@@ -45,7 +47,7 @@ export class Sc2TacticalAI {
       } else if (a.team === enemyTeam) {
         if (world.canTarget(team, a)) {
           visibleFoes.push(a)
-        } else if (world.sees(team, a)) {
+        } else if (!(world.rosterMode === 'custom' && a.kind === 'sc2_ghost') && world.sees(team, a)) {
           // Inside own sight radius, but cloaked/burrowed without local detection
           cloakedShimmers.push(a)
         }
@@ -444,6 +446,17 @@ export class Sc2TacticalAI {
   ): boolean {
     const now = world.tick
     const nearThreat = visibleFoes.some(f => isArmedThreat(f) && distance(e, f) <= 11 * SC2_SCALE)
+    if (e.ghost) {
+      // Don't let macro advance orders repeatedly interrupt the deployment or aim clock.
+      if (e.ghost.phase === 'prone' && (
+        now - e.ghost.lastOpportunity > GHOST.periodTicks + HZ ||
+        visibleFoes.some(f => isArmedThreat(f) && distance(f, e) <= GHOST.minRange)
+      )) {
+        engine.issue({action: 'ability', ability: 'ghost_pack', ids: [e.id]}, team)
+        return true
+      }
+      return false
+    }
 
     // 1. Tactical Cloak / Decloak
     if (world.upgrades[team].has('personal_cloaking')) {
@@ -484,6 +497,24 @@ export class Sc2TacticalAI {
           engine.issue({action: 'ability', ability: 'emp_round', x: pt.x, y: pt.y, ids: [e.id]}, team)
           return true
         }
+      }
+    }
+
+    // A retreating Ghost keeps moving. Choose a direction from visible targets only.
+    if (world.rosterMode === 'custom' && e.order?.action !== 'move' &&
+        !visibleFoes.some(f => isArmedThreat(f) && distance(f, e) <= GHOST.minRange) &&
+        canCastSc2Ability(e, 'ghost_deploy', world, team, ownedReady)) {
+      let target: Actor | undefined
+      let best = -Infinity
+      for (const f of visibleFoes) {
+        const d = distance(e, f)
+        if (d <= GHOST.minRange || d > GHOST.range || D[f.kind].building || !attrsOf(f).includes('Biological')) continue
+        const rank = ghostPriority(e, f)
+        if (rank > best) { target = f; best = rank }
+      }
+      if (target) {
+        engine.issue({action: 'ability', ability: 'ghost_deploy', ids: [e.id], x: target.x, y: target.y}, team)
+        return true
       }
     }
 
@@ -949,6 +980,14 @@ export class Sc2TacticalAI {
     ownedReady: ReadonlySet<string>,
   ): boolean {
     if (e.flying || e.energy < 50) return false
+
+    const report = world.lastAmbush.get(team)
+    if (report && report.until > world.tick && canCastSc2Ability(e, 'scanner_sweep', world, team, ownedReady) &&
+        !world.sweeps.some(s => s.team === team && distance(s, report) + report.r <= s.r)) {
+      engine.issue({action: 'ability', ability: 'scanner_sweep', x: report.x, y: report.y, ids: [e.id]}, team)
+      world.lastAmbush.delete(team)
+      return true
+    }
 
     // 1. Scanner Sweep on cloaked/burrowed attackers in vision when friendly armed units can hit them
     if (cloakedShimmers.length > 0 && canCastSc2Ability(e, 'scanner_sweep', world, team, ownedReady)) {

@@ -8,7 +8,11 @@ html,body{margin:0;background:#080c10;color:#eee;overflow:hidden;height:100%;use
 #arena,#labels{position:absolute;left:0;top:var(--top);width:100%;height:calc(100% - var(--top) - var(--bottom));touch-action:none}
 #labels,#marquee{pointer-events:none}
 #marquee{position:fixed;background:#087ced26;border:1px solid #1165bc;box-shadow:inset 0 0 0 1px #ffffff9c}
-#loading{position:absolute;inset:0;background:#080c10;display:grid;place-items:center;font:16px system-ui;letter-spacing:.1em}
+#loading{position:absolute;inset:0;background:radial-gradient(circle at 50% 44%,#101822 0%,#080c10 68%);display:grid;place-items:center;font:15px "PingFang SC","Microsoft YaHei",system-ui,sans-serif;letter-spacing:.1em;color:#d8caa8}
+#loading:empty{gap:14px;align-content:center}
+#loading:empty::before{content:"STARCRAFT · 正在接入灰潮指挥终端";font-size:13px;font-weight:600;letter-spacing:.22em;color:#d6ab56;text-shadow:0 0 18px #d6ab5640}
+#loading:empty::after{content:"";width:220px;height:2px;border-radius:2px;background:linear-gradient(90deg,#1a2430 0%,#e0b153 50%,#1a2430 100%);background-size:200% 100%;box-shadow:0 0 12px #d6ab5659;animation:scBootSweep 1.35s linear infinite}
+@keyframes scBootSweep{0%{background-position:100% 0}100%{background-position:-100% 0}}
 #loading[hidden]{display:none}
 </style>
 </head>

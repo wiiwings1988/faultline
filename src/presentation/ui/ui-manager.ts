@@ -12,11 +12,14 @@ import type {
   AssetLoadPolicy, LocalMapSummary, MainMenuWeather, RaceId, UIPage, UIPageContext, UIPageDescriptor, UIPageId, UIPageModule, UIServices, UISharedState,
 } from './types.ts'
 
-const MAIN_MENU_WEATHERS: readonly MainMenuWeather[] = ['clear', 'rain', 'snow', 'wind', 'sand']
+// Automatic Main Menu entry & return-to-menu strictly default to storm rain & blizzard snow;
+// wind, sand, and clear remain available exclusively via manual switching on the Main Menu dock.
+const AUTO_MAIN_MENU_WEATHERS: readonly MainMenuWeather[] = ['rain', 'snow']
 
 function pickRandomMainMenuWeather(exclude?: MainMenuWeather): MainMenuWeather {
-  const pool = exclude ? MAIN_MENU_WEATHERS.filter(w => w !== exclude) : MAIN_MENU_WEATHERS
-  return pool[Math.floor(Math.random() * pool.length)] ?? 'clear'
+  const filtered = exclude ? AUTO_MAIN_MENU_WEATHERS.filter(w => w !== exclude) : AUTO_MAIN_MENU_WEATHERS
+  const pool = filtered.length > 0 ? filtered : AUTO_MAIN_MENU_WEATHERS
+  return pool[Math.floor(Math.random() * pool.length)] ?? 'rain'
 }
 
 function resolvePageFactory(mod: UIPageModule): (() => UIPage) {
@@ -82,7 +85,7 @@ export class UIManager {
       skinMode: initialSkin,
       voiceLang: init.initialLang ?? 'zh',
       hotkeyPreset: init.initialHotkeyPreset ?? 'grid',
-      assetLoadMode: init.initialAssetLoadMode ?? 'full',
+      assetLoadMode: init.initialAssetLoadMode ?? 'stream',
       campaignRace: 'terran',
       guideOpen: false,
       settingsOpen: false,

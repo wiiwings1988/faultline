@@ -1,6 +1,7 @@
 // PLACEHOLDER_SC2: SC2 CUnit kinematics (Speed, Acceleration, TurningRate) & PushPriority soft separation.
 import type { Actor } from '../actor.ts'
 import { ANVIL } from '../../units/anvil.ts'
+import { GHOST } from '../../units/ghost.ts'
 import { clearOf, distance, type Disk } from '../path.ts'
 import { D, HZ, REAPER_VAULT_SPEED_SCALE, hasRelief, isOnSc2Creep, mapSize, stormRegion, type Pos } from '../shared.ts'
 import { SC2_GAMEDATA, type Sc2TurretData, type Sc2UnitData } from '../../units/sc2-gamedata.generated.ts'
@@ -16,6 +17,7 @@ const MOVE_ARRIVE_RADIUS = 9
 // The historical 03 melee suit has its own chassis. Both ranged loadouts
 // use the data-driven Marauder speed, including its normal modifiers.
 const ANVIL_GAME_SPEED = ANVIL.speed / gameSpeedToWorld(1)
+const GHOST_GAME_SPEED = GHOST.speed / gameSpeedToWorld(1)
 const CROWD_ARRIVAL_SLACK = 54
 const FOOTPRINT = 16 // Navigation's full ground clearance, including both ledges.
 const PROBE = 8 // Half a survey cell.
@@ -313,8 +315,14 @@ export class Sc2Physics {
   effectiveMaxWorldSpeed(e: Actor): number {
     const state = e.sc2Data
     const unit = state && SC2_GAMEDATA.units[state.unitId]
-    if (!state || !unit) return state?.anvil ? ANVIL.speed : D[e.kind].speed
-    const chassis = state.anvil ? ANVIL_GAME_SPEED / unit.speed : 1
+    const ghost01A = e.kind === 'sc2_ghost' && this.world.rosterMode === 'custom'
+    if (!state || !unit) {
+      if (ghost01A) return GHOST.speed
+      return state?.anvil ? ANVIL.speed : D[e.kind].speed
+    }
+    // Scale only the chassis so team upgrades, buffs and slows still apply once.
+    const chassis = ghost01A ? GHOST_GAME_SPEED / unit.speed
+      : state.anvil ? ANVIL_GAME_SPEED / unit.speed : 1
     const baseSpeed = (e.team === 0 || e.team === 1)
       ? this.teamCatalogs[e.team].unitSpeed(unit.id)
       : unit.speed

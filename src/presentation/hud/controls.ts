@@ -53,7 +53,7 @@ export function reason(a: Control, frame: Frame, selection: readonly Entity[] = 
       const missing = (spec.prereq ?? []).filter(req => !sc2PrereqMet([req], owned))
       return missing.length ? '需' + missing.map(k => D[k]?.name ?? k).join(' / ') : '缺少前置建筑'
     }
-    if (!freeTech && spec.needsTechLab && a.id.startsWith('train:')) {
+    if (!freeTech && spec.needsTechLab && (a.id.startsWith('train:') || a.id.startsWith('production:train:'))) {
       const hasTl = selection.some(b => {
         if (b.addonId === undefined) return false
         const ad = frame.entities.find(x => x.id === b.addonId)
@@ -111,7 +111,7 @@ export function tile(
     a.id,
     a.label,
     title,
-    '<i>' + picture + '<kbd>' + a.key + '</kbd>' + price + cdBadge + '</i><span>' + a.label + '</span>',
+    '<i>' + picture + '<kbd>' + a.key.replace('Shift+', '⇧') + '</kbd>' + price + cdBadge + '</i><span>' + a.label + '</span>',
     'tile' + (lock ? ' locked' : '') + (active ? ' active' : ''),
   )
 }
@@ -231,7 +231,7 @@ export class CommandDeck {
           a.id,
           a.label,
           a.key + '　' + a.label + '　' + a.tip,
-          '<i>' + (icon(iconId, skinMode) || glyph(a.id)) + '</i><kbd>' + a.key + '</kbd>',
+          '<i>' + (icon(iconId, skinMode) || glyph(a.id)) + '</i><kbd>' + a.key.replace('Shift+', '⇧') + '</kbd>',
           'order' + (a.id === mode ? ' active' : ''),
         )
       }).join('')

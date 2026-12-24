@@ -1,45 +1,45 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {Mesh,MeshStandardMaterial,ShaderLib} from 'three'
+import {Mesh} from 'three'
+import {MeshStandardNodeMaterial} from 'three/webgpu'
 import {Remains} from '../src/presentation/effects/remains.mjs'
 import {attachMirrorPlate} from '../src/presentation/models/marauder/mirror-plate.mjs'
+import {getTslMeta,setTslMeta} from '../src/presentation/models/tsl-node-material.mjs'
 
-// Inspect the material hooks and state without creating a renderer. The
-// appearance and live WebGL compilation still require the battlefield.
-function surface(material){
-  const shader={...ShaderLib.standard,uniforms:{}}
-  material.onBeforeCompile(shader)
-  return shader
+// Inspect the TSL NodeMaterial hooks and uniform state without creating a renderer.
+// The appearance and live WebGPU/WebGL2 compilation still require the battlefield.
+function plateUniforms(material){
+  const meta=getTslMeta(material)
+  assert.equal(material.isNodeMaterial,true)
+  assert(meta.mirrorPlate,'expected mirrorPlate TSL metadata')
+  return meta.mirrorPlate
 }
 
 test('02D toggles reflective plates per instance without replacing paint, geometry or shader programs',()=>{
-  const a=new MeshStandardMaterial(),b=new MeshStandardMaterial()
+  const a=new MeshStandardNodeMaterial(),b=new MeshStandardNodeMaterial()
   const paint={value:.5}
-  a.onBeforeCompile=b.onBeforeCompile=shader=>{shader.uniforms.paint=paint}
+  setTslMeta(a,{paint});setTslMeta(b,{paint})
   const left=attachMirrorPlate(a,5),right=attachMirrorPlate(b,6)
-  const first=surface(a),second=surface(b)
-  const version=a.version,key=a.customProgramCacheKey()
-  assert.equal(first.uniforms.paint,paint)
-  assert.equal(first.uniforms.plateEquipped.value,0)
+  const first=plateUniforms(a),second=plateUniforms(b)
+  const version=a.version
+  assert.equal(getTslMeta(a).paint,paint)
+  assert.equal(first.plateEquipped.value,0)
   left.equip(true)
   left.update(2)
   right.update(2)
-  assert.equal(first.uniforms.plateEquipped.value,1)
-  assert.equal(second.uniforms.plateEquipped.value,0)
-  assert.notEqual(first.uniforms.plateClock.value,second.uniforms.plateClock.value)
-  assert.equal(a.customProgramCacheKey(),key)
-  assert.equal(b.customProgramCacheKey(),key)
+  assert.equal(first.plateEquipped.value,1)
+  assert.equal(second.plateEquipped.value,0)
+  assert.notEqual(first.plateClock.value,second.plateClock.value)
   assert.equal(a.version,version)
-  assert.match(first.vertexShader,/attribute vec4 mirrorPanel/)
-  assert.match(first.fragmentShader,/plateHorizon\(ray,/)
+  assert(a.colorNode && a.normalNode && a.outputNode)
   a.dispose()
   b.dispose()
 })
 
 test('02D only a successful event can start a ripple; lateral hits and paused clocks stay independent',()=>{
-  const material=new MeshStandardMaterial()
+  const material=new MeshStandardNodeMaterial()
   const plate=attachMirrorPlate(material)
-  const {plateAge,plateClock}=surface(material).uniforms
+  const {plateAge,plateClock}=plateUniforms(material)
   const ages=()=>plateAge.value.toArray()
   plate.absorb(1,'left')
   plate.update(1)
@@ -66,17 +66,17 @@ test('02D only a successful event can start a ripple; lateral hits and paused cl
 })
 
 test('02D axial shots choose one shoulder each, survive a recompile and clear on unequip',()=>{
-  const material=new MeshStandardMaterial()
+  const material=new MeshStandardNodeMaterial()
   const plate=attachMirrorPlate(material)
   plate.equip(true)
   plate.absorb(4,'front')
   plate.update(4.1)
-  const {plateAge}=surface(material).uniforms
+  const {plateAge}=plateUniforms(material)
   assert(plateAge.value.x>0 && plateAge.value.x<1)
   assert.equal(plateAge.value.y,1)
   plate.absorb(4.1,'back')
   assert.equal(plateAge.value.y,0)
-  assert.equal(surface(material).uniforms.plateAge,plateAge)
+  assert.equal(plateUniforms(material).plateAge,plateAge)
   plate.equip(false)
   plate.equip(true)
   plate.update(4.15)
@@ -85,15 +85,17 @@ test('02D axial shots choose one shoulder each, survive a recompile and clear on
 })
 
 test('02D the ordinary casualty finish and char pass still run after the mirror hook',()=>{
-  const mesh=new Mesh(),live=new MeshStandardMaterial()
+  const mesh=new Mesh(),live=new MeshStandardNodeMaterial()
   mesh.material=live
   const plate=attachMirrorPlate(live)
   plate.equip(true)
   const remains=new Remains(mesh,true)
-  const {fragmentShader,uniforms}=surface(mesh.material)
-  assert.equal(uniforms.plateEquipped.value,1)
-  assert.equal(uniforms.wreckState.value.z,1)
-  assert.match(fragmentShader,/plateHeat;[\s\S]*float wreckAge[\s\S]*#include <opaque_fragment>/)
+  const meta=getTslMeta(mesh.material)
+  assert.equal(meta.mirrorPlate.plateEquipped.value,1)
+  assert.equal(meta.wreck.state.value.z,1)
+  assert.equal(meta.wreck.prevOutputStage,'mirrorPlate')
+  assert.equal(meta.outputStage,'remains')
+  assert.notEqual(mesh.material.outputNode,live.outputNode)
   remains.dispose()
   assert.equal(mesh.material,live)
   live.dispose()

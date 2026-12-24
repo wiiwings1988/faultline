@@ -353,6 +353,8 @@ import wf_115 from '../../../assets/placeholder-sc2/terran/wireframes/warpgate.p
 import wf_116 from '../../../assets/placeholder-sc2/terran/wireframes/widow_mine.png'
 import wf_117 from '../../../assets/placeholder-sc2/terran/wireframes/zealot.png'
 import wf_118 from '../../../assets/placeholder-sc2/terran/wireframes/zergling.png'
+import darkTemplarWire from '../../../assets/placeholder-sc2/hud-portraits/dark_templar-wire.png'
+import medicWire from '../../../assets/placeholder-sc2/hud-portraits/medic-wire.png'
 
 export const sc2Icons: Record<string, string> = {
   "abduct": icon_0,
@@ -593,6 +595,8 @@ export const sc2Icons: Record<string, string> = {
 }
 
 export const sc2Wireframes: Record<string, string> = {
+  "dark_templar": darkTemplarWire,
+  "medic": medicWire,
   "adept": wf_0,
   "archon": wf_1,
   "armory": wf_2,

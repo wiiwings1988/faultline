@@ -431,9 +431,9 @@ export class MenuBattleAudio {
     src.playbackRate.value = 0.94 + Math.random() * 0.10
     const lp = c.createBiquadFilter()
     lp.type = 'lowpass'
-    lp.frequency.value = 1850
+    lp.frequency.value = 2150
     const gain = c.createGain()
-    gain.gain.setValueAtTime(0.18, now + 0.08)
+    gain.gain.setValueAtTime(0.26, now + 0.06)
     src.connect(lp)
     lp.connect(gain)
     gain.connect(bus)
@@ -495,21 +495,21 @@ export class MenuBattleAudio {
       this.voiceLowpass.frequency.setTargetAtTime(closeup ? 4600 : 3900, now, 0.22)
     }
 
-    // Soft pneumatic steam pressure release during Firebat 2s overheat venting
+    // Pneumatic steam pressure release during Firebat 2s overheat venting
     if (this.steamGain) {
-      const ventTarget = Math.min(2, frame.activeVents) * 0.032
+      const ventTarget = Math.min(2, frame.activeVents) * 0.046
       this.steamGain.gain.setTargetAtTime(ventTarget, now, 0.12)
     }
 
     if (this.ambienceLoaded) {
       const w = frame.weather
       const prox = closeup ? 1.18 : 1.0
-      this.setLoopGain('amb_clear', w === 'clear' ? 0.055 * prox : 0)
-      this.setLoopGain('amb_rain', w === 'rain' ? 0.125 * prox : 0)
-      this.setLoopGain('amb_snow', w === 'snow' ? 0.085 * prox : 0)
-      this.setLoopGain('amb_wind', w === 'wind' ? 0.105 * prox : 0)
-      this.setLoopGain('amb_sand', w === 'sand' ? 0.115 * prox : 0)
-      this.setLoopGain('amb_water', (w === 'rain' ? 0.058 : 0.045) * (closeup ? 0.85 : 1.0))
+      this.setLoopGain('amb_clear', w === 'clear' ? 0.065 * prox : 0)
+      this.setLoopGain('amb_rain', w === 'rain' ? 0.175 * prox : 0)
+      this.setLoopGain('amb_snow', w === 'snow' ? 0.135 * prox : 0)
+      this.setLoopGain('amb_wind', w === 'wind' ? 0.160 * prox : 0)
+      this.setLoopGain('amb_sand', w === 'sand' ? 0.165 * prox : 0)
+      this.setLoopGain('amb_water', (w === 'rain' ? 0.068 : 0.048) * (closeup ? 0.85 : 1.0))
       this.setLoopGain('amb_creep', 0.048 * prox)
 
       if (w === 'rain' && frame.flash > 0.45 && this.prevFlash <= 0.45) {

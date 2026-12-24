@@ -6,6 +6,14 @@
 
 [试行流程和推广条件](HD-Pilot.md) · [头肩结构复盘与草图](Shoulder-Study-01.md) · [人族工业材质标准](../Human-Materials.md)
 
+### 三族 HUD · 通讯头像
+
+[机枪兵通讯看样](../../../StarCraft3.html?portrait=marine&map=training&quick=1)仍用同一主入口。人族默认启用军用 CRT，旧链接的 `radio=crt` 参数可省略。选中时扫屏并伴有横向干扰，实际应答时回扫，指示灯和五根短条亮起。短条表示通话状态，不测量音量。头像与[三族通讯玻璃](../../../tools/art/hud/portraits/README.md#glass)随显示帧更新，模型就绪前仅保留待机底图。构建通过，未实机验收新动效和帧率。
+
+2026-12-24，制作人先看机枪兵，再要求核对三族可用头像并统一占位。[主入口看机枪兵](../../../StarCraft3.html?portrait=marine&map=training&quick=1)自动选中开局的一名陆战队员，未增兵。普通对局可直接点选机枪兵。单选状态和多选卡使用生命线框，右侧通讯窗使用[本地三维头像](../../../assets/placeholder-sc2/hud-portraits/marineportrait.glb)临时占位（`PLACEHOLDER_SC2`）。切换单位后跟随当前选中对象显示对应头像。生产、左侧编组和旧训练场的 08 版头像保留。
+
+保留原头像的待机、转头和说话动作。已选机枪兵的语音实际播放时切换说话动作，没有逐音素对口型。未改配音、战场模型、规则或普通开局。整局构建通过。制作人反馈看不到画面后，已从主入口用 Chrome 截取[通讯窗近景](../../../.work/hud-marine-view/Marine-Radio.png)和[整局位置](../../../.work/hud-marine-view/Marine-HUD.png)，画面可见机枪兵和生命线框。仅作看样，未跑回归，动作、语音衔接和混编切换未验收。[三族覆盖、制作与替换](../../../tools/art/hud/portraits/README.md)
+
 ### 12 B2 · 银灰主甲
 
 2026-12-19，按[人族分色标准](../Human-Materials.md#role-paint)，B2 的 `armor` 主甲由暖灰 `#A49E94` 调为银灰白 `#A9B8C4`，与冷瓷白医疗兵和暖铁灰火蝠区分。蓝红队漆、枪身、金色面罩、徽章、金属度和粗糙度保持原样。当前 [B2 模型](../../../assets/units/marine/12/Marine-12-B2.glb)与[重建源](../../../tools/art/marine/12/build.py)同步，历史 B 与 11 保持原色。旧结构图保留当时配色。主工程与展示台已构建，未运行测试或实机验收。此前看样结论只覆盖原有体型和动作。

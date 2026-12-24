@@ -1,7 +1,8 @@
-import {D, MEDIC, type CheatSnapshot, type Kind, type Entity, type HotkeyPreset, type RosterMode, type Scenario} from '../domain/shared.ts'
+import {D, HZ, MEDIC, type CheatSnapshot, type Kind, type Entity, type HotkeyPreset, type RosterMode, type Scenario} from '../domain/shared.ts'
+import {GHOST} from '../units/ghost.ts'
 import {MISSILE_PODS} from '../units/missile-pods.ts'
 import {
-  SC2_TERRAN_STATS, SC2_UPGRADES, isSc2Kind, isSc2WorkerKind, sc2BuildList, sc2RaceForKind, sc2ResearchList, sc2TrainList, sc2UnitAbilities,
+  SC2_SCALE, SC2_TERRAN_STATS, SC2_UPGRADES, isSc2Kind, isSc2WorkerKind, sc2BuildList, sc2RaceForKind, sc2ResearchList, sc2TrainList, sc2UnitAbilities,
   type Sc2AbilitySpec, type Sc2UpgradeSpec,
 } from '../units/sc2-terran.ts'
 import type {Control} from './contracts.ts'
@@ -10,13 +11,13 @@ import {
   buildSubmenuKey,
   buildingAbilityKey,
   combatOrdersForPreset,
+  ghostStanceKey,
   medicHealKey,
   medicOrdersForPreset,
-  orderUnitAbilities,
   rallyKeyForPreset,
   researchSlotKey,
   trainSlotKey,
-  unitAbilityKey,
+  unitAbilityBindings,
   workerOrdersForPreset,
   workerRootKeys,
 } from './hotkeys.ts'
@@ -65,7 +66,8 @@ function sc2TrainControl(key: string, kind: Kind, roster: RosterMode, preset?: H
   const pods = kind === 'sc2_marauder' && roster === 'custom'
   const gas = isSc2Kind(kind) ? SC2_TERRAN_STATS[kind].gas : (kind === 'firebat' ? 25 : spec.gas)
   const medicKey = preset ? medicHealKey(preset) : 'Y'
-  const techHint = isSc2Kind(kind) && SC2_TERRAN_STATS[kind].needsTechLab ? '需科技实验室'
+  const techHint = kind === 'sc2_ghost' && roster === 'custom' ? `需科技实验室和幽灵军校。${ghostStanceKey(preset)} 选方向，卧倒后自动狙击`
+    : isSc2Kind(kind) && SC2_TERRAN_STATS[kind].needsTechLab ? '需科技实验室'
     : kind === 'firebat' ? '自研 07 版 · Q 定向平推'
     : kind === 'medic' ? `自动治疗友方地面生物和飞行死神 · ${medicKey} 指定优先目标` : ''
   return {
@@ -114,12 +116,15 @@ function abilityControl(
     iconKey: ab.icon,
     ...(!ready.length ? {cooldownSeconds: Math.min(...casters.map(cooldown))}
       : !freeCast && ab.energy && !ready.some(u => (u.energy ?? 0) >= ab.energy!) ? {energyShortfall: true} : {}),
-    tip: [
-      ab.name,
-      ab.energy ? ab.energy + ' 能量' : '',
-      ab.cd ? '冷却 ' + ab.cd + ' 秒' : '',
-      ab.targeting === 'point' ? '左键选择地点' : ab.targeting === 'unit' ? '左键选择目标单位' : '立即生效',
-    ].filter(Boolean).join(' · '),
+    tip: ab.id === 'ghost_deploy'
+      ? `左键定向，${GHOST.deployTicks / HZ} 秒后隐蔽。自动狙击前方 ${Math.round(GHOST.halfAngle * 360 / Math.PI)}° 内可见的敌方生物，每枪 ${GHOST.damage}。按目标中心判定，近 ${GHOST.minRange / SC2_SCALE} 格为盲区，最远 ${GHOST.range / SC2_SCALE} 格。自身视野 ${D.sc2_ghost.sight / SC2_SCALE} 格，斜纹区需补视野。第三枪起敌方获得大致范围`
+      : ab.id === 'ghost_pack' ? '收起脚架，恢复步枪和主动技能。移动或攻击指令也会收架'
+      : [
+        ab.name,
+        ab.energy ? ab.energy + ' 能量' : '',
+        ab.cd ? '冷却 ' + ab.cd + ' 秒' : '',
+        ab.targeting === 'point' ? '左键选择地点' : ab.targeting === 'unit' ? '左键选择目标单位' : '立即生效',
+      ].filter(Boolean).join(' · '),
   }
 }
 
@@ -142,22 +147,20 @@ function assignBuildingAbilitySlot(abilityId: string, taken: Set<number>): numbe
     }
     return preferred
   }
+  if (abilityId === 'uproot_crawler' || abilityId === 'root_crawler' ||
+      abilityId === 'lower_depot' || abilityId === 'raise_depot') return claim(0, 0)
+  if (abilityId === 'unload_all' || abilityId === 'extra_supplies') return claim(3, 0)
+  if (abilityId === 'scanner_sweep' || abilityId === 'morph_orbital') return claim(1, 0)
+  if (abilityId === 'calldown_mule' || abilityId === 'chrono_boost' || abilityId === 'morph_planetary') return claim(2, 0)
   if (abilityId === 'lift_off' || abilityId === 'land_building') return claim(14, 10)
-  if (abilityId === 'build_tech_lab' || abilityId === 'morph_orbital') return claim(10, 10)
-  if (abilityId === 'build_reactor' || abilityId === 'morph_planetary') return claim(11, 10)
+  if (abilityId === 'build_tech_lab') return claim(10, 10)
+  if (abilityId === 'build_reactor') return claim(11, 10)
   if (
     abilityId === 'morph_lair' || abilityId === 'morph_hive' || abilityId === 'morph_greater_spire' ||
     abilityId === 'morph_warpgate' || abilityId === 'morph_gateway' ||
-    abilityId === 'lower_depot' || abilityId === 'raise_depot' ||
-    abilityId === 'salvage_bunker' || abilityId === 'uproot_crawler' || abilityId === 'root_crawler'
+    abilityId === 'salvage_bunker'
   ) {
     return claim(10, 10)
-  }
-  if (
-    abilityId === 'calldown_mule' || abilityId === 'extra_supplies' ||
-    abilityId === 'scanner_sweep' || abilityId === 'chrono_boost'
-  ) {
-    return claim(5, 5)
   }
   return claim(0, 0)
 }
@@ -289,9 +292,7 @@ function controlsForPreset(
     for (const ab of sc2UnitAbilities(
       first.kind, false, false, false, 0, abilityUpgradeSet, {hasLair},
     )) {
-      const pref = preset === 'standard'
-        ? buildingAbilityKey(ab.id, preset, ab.key)
-        : (ab.id === 'morph_lair' || ab.id === 'morph_hive' ? 'Z' : buildingAbilityKey(ab.id, preset, ab.key))
+      const pref = buildingAbilityKey(ab.id, preset, ab.key)
       const slot = assignBuildingAbilitySlot(ab.id, takenSlots)
       out.push({...abilityControl(ab, usedKeys, selectedHatches, pref, freeCast), slot})
     }
@@ -304,7 +305,9 @@ function controlsForPreset(
   }
 
   // SC2 Structures (uprooted Spine / Spore Crawlers act as mobile units!)
-  if (D[first.kind].building && !first.flying && !first.uprooted) {
+  const crawlerGroup = (first.kind === 'sc2_spine_crawler' || first.kind === 'sc2_spore_crawler') &&
+    selection.some(e => e.kind === first.kind && e.uprooted)
+  if (D[first.kind].building && !first.flying && !crawlerGroup) {
     const usedKeys = new Set<string>(['X'])
     const takenSlots = new Set<number>()
     const out: Control[] = []
@@ -327,7 +330,14 @@ function controlsForPreset(
       : !SC2_TERRAN_STATS[first.kind as keyof typeof SC2_TERRAN_STATS]?.canHaveAddon
         ? sc2ResearchList(first.kind, undefined, completedSet, rosterMode)
         : []
-    researches.forEach((up, idx) => {
+    // The original research family determines the column, even when earlier
+    // technologies have disappeared or the next level replaces the first.
+    const families = researches.length
+      ? sc2ResearchList(first.kind, parent?.kind, new Set<string>(), rosterMode) : []
+    researches.forEach((up, visibleIndex) => {
+      const family = up.id.replace(/_[23]$/, '_1')
+      const index = families.findIndex(item => item.id === family)
+      const idx = index < 0 ? visibleIndex : index
       const pref = researchSlotKey(first.kind, up.id, idx, false, preset, up.key)
       const rk = allocateUniqueKey(pref, usedKeys, FALLBACK_KEYS)
       let slot = idx
@@ -353,7 +363,9 @@ function controlsForPreset(
       (SC2_TERRAN_STATS[first.kind].weapons.length > 0 || (first.kind === 'sc2_bunker' && (first.cargoCount ?? 0) > 0))
     if (armedStructure) {
       const ak = allocateUniqueKey('A', usedKeys, FALLBACK_KEYS)
-      const sk = allocateUniqueKey('S', usedKeys, FALLBACK_KEYS)
+      // Standard planetary fortresses already train SCVs with S. Keep
+      // production stable and show the related chord on the order panel.
+      const sk = allocateUniqueKey('S', usedKeys, ['Shift+S', ...FALLBACK_KEYS])
       out.push(
         {key: ak, id: 'advance', label: '攻击', tip: '指定集火目标（亦可强行攻击己方单位或建筑）', iconKey: 'advance'},
         {key: sk, id: 'stop', label: '停止', tip: '停止当前指定目标，恢复自动迎敌', iconKey: 'stop'},
@@ -414,24 +426,21 @@ function controlsForPreset(
     for (const unit of focusUnits) {
       for (const ab of sc2UnitAbilities(
         unit.kind, !!unit.flying, !!unit.burrowed, false, unit.cargoCount ?? 0, abilityUpgradeSet,
-        {tumorSpent: unit.tumorSpent, generatingCreep: unit.generatingCreep, uprooted: unit.uprooted, hasLair},
+        {tumorSpent: unit.tumorSpent, generatingCreep: unit.generatingCreep, uprooted: unit.uprooted, hasLair, rosterMode, ghost: unit.ghost},
       )) {
         if (!focusAbilitySpecs.has(ab.id)) focusAbilitySpecs.set(ab.id, ab)
       }
     }
-    const orderedSpecs = orderUnitAbilities([...focusAbilitySpecs.values()])
-    orderedSpecs.forEach((ab, slotIdx) => {
+    for (const {ab, key, slot} of unitAbilityBindings(focusKind, focusAbilitySpecs, preset)) {
       const casters = selection.filter(unit =>
         sc2UnitAbilities(
           unit.kind, !!unit.flying, !!unit.burrowed, false, unit.cargoCount ?? 0, abilityUpgradeSet,
-          {tumorSpent: unit.tumorSpent, generatingCreep: unit.generatingCreep, uprooted: unit.uprooted, hasLair},
+          {tumorSpent: unit.tumorSpent, generatingCreep: unit.generatingCreep, uprooted: unit.uprooted, hasLair, rosterMode, ghost: unit.ghost},
         ).some(item => item.id === ab.id),
       )
-      const pref = unitAbilityKey(ab.id, slotIdx, preset, ab.key)
-      const k = allocateUniqueKey(pref, usedKeys, FALLBACK_KEYS)
-      const ctrl = abilityControl(ab, new Set<string>(), casters.length ? casters : focusUnits, k, freeCast)
-      abilityButtons.push({...ctrl, key: k, slot: Math.min(14, slotIdx)})
-    })
+      const ctrl = abilityControl(ab, usedKeys, casters.length ? casters : focusUnits, key, freeCast)
+      abilityButtons.push({...ctrl, slot})
+    }
   }
 
   if (selection.some(e => e.order === 'morph')) {
@@ -498,8 +507,8 @@ export function controls(
   }
 
   // Modern Dual-Preset SC2 Command Card (`'grid'` = 方案 A 默认 / `'standard'` = 方案 B 星际 II 标准)
-  if (preset) {
-    return controlsForPreset(selection, rosterMode, mode, allEntities, upgrades, preset, activeSubgroup, cheats)
+  if (preset || (rosterMode === 'custom' && selection.every(e => e.kind === 'sc2_ghost'))) {
+    return controlsForPreset(selection, rosterMode, mode, allEntities, upgrades, preset ?? 'grid', activeSubgroup, cheats)
   }
 
   // Headless unit-test fallback when no preset was configured on Session
@@ -640,7 +649,7 @@ export function controls(
   for (const unit of selection) {
     for (const ab of sc2UnitAbilities(
       unit.kind, !!unit.flying, !!unit.burrowed, false, unit.cargoCount ?? 0, completedSet,
-      {tumorSpent: unit.tumorSpent, generatingCreep: unit.generatingCreep, uprooted: unit.uprooted, hasLair},
+      {tumorSpent: unit.tumorSpent, generatingCreep: unit.generatingCreep, uprooted: unit.uprooted, hasLair, rosterMode, ghost: unit.ghost},
     )) {
       const casters = abilities.get(ab)
       if (casters) casters.push(unit)

@@ -5,12 +5,17 @@ function fmtMb(bytes: number): string {
   return (bytes / 1048576).toFixed(0) + ' MB'
 }
 
+function fmtSpeed(bps?: number): string {
+  if (!bps || bps <= 0) return ''
+  return ' · ' + (bps / 1048576).toFixed(1) + ' MB/s'
+}
+
 export function renderSettingsModal(
   open: boolean,
   preset: HotkeyPreset,
   voiceLang: VoiceLang,
   muted: boolean,
-  assetLoadMode: AssetLoadPolicy = 'full',
+  assetLoadMode: AssetLoadPolicy = 'stream',
   cacheStatus?: AssetCacheStatus,
 ): string {
   if (!open) return ''
@@ -19,11 +24,17 @@ export function renderSettingsModal(
   const isStreamLoad = assetLoadMode !== 'full'
   const isFullLoad = assetLoadMode === 'full'
 
+  const bgHint = cacheStatus?.persistent
+    ? cacheStatus.backgroundActive
+      ? `后台线程静默预载中${fmtSpeed(cacheStatus.speedBps)}（不阻塞主界面帧率，二次进局秒进）`
+      : '已启用浏览器落盘缓存（主界面后台静默预载，二次进局免下载秒进）'
+    : '当前环境为本地离线模式'
+
   const cacheBlock = cacheStatus && cacheStatus.totalBytes > 0
     ? `<div class="settings-cache-bar" style="margin-top:10px;padding:9px 12px;border:1px solid #3c4b46;background:#0c1317d9;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px">
         <div style="font-size:12px;color:#b8c8c0;line-height:1.45">
           <b>本地持久缓存：${fmtMb(cacheStatus.cachedBytes)} / ${fmtMb(cacheStatus.totalBytes)}</b>
-          <span style="margin-left:8px;color:#8aa097">${cacheStatus.persistent ? '已启用浏览器落盘缓存（二次打开免下载秒进）' : '当前环境为本地离线模式'}</span>
+          <span style="margin-left:8px;color:#8aa097">${bgHint}</span>
         </div>
         ${cacheStatus.persistent ? `<button
           type="button"
@@ -53,25 +64,10 @@ export function renderSettingsModal(
         <div class="settings-section">
           <div class="settings-sec-head">
             <b>战场资产装载策略</b>
-            <span>默认启用战前完整预载 · 后台读满并完成首帧渲染后再揭开画面</span>
+            <span>默认启用开局首屏分包极速进局 · 主界面后台线程静默预载，进局后按科技树无感流式补齐</span>
           </div>
 
           <div class="settings-preset-grid" role="radiogroup" aria-label="资产装载策略选择">
-            <button
-              type="button"
-              role="radio"
-              aria-checked="${isFullLoad}"
-              class="settings-preset-card${isFullLoad ? ' active' : ''}"
-              data-ui-cmd="set-asset-load-mode"
-              data-load-mode="full"
-            >
-              <div class="preset-card-top">
-                <b>战前完整预载（默认推荐）</b>
-                <em>${isFullLoad ? '当前启用 · 默认推荐' : '默认推荐'}</em>
-              </div>
-              <p class="preset-card-sub">战前将本局参战阵营完整科技树、种族界面底板与高清贴图 100% 装载并渲染首帧后再进入战场，局内零延迟、零贴图跳变</p>
-            </button>
-
             <button
               type="button"
               role="radio"
@@ -81,10 +77,25 @@ export function renderSettingsModal(
               data-load-mode="stream"
             >
               <div class="preset-card-top">
-                <b>快速流式进局</b>
-                <em>${isStreamLoad ? '当前启用' : '弱网极速'}</em>
+                <b>开局首屏分包进局（默认推荐）</b>
+                <em>${isStreamLoad ? '当前启用 · 默认推荐' : '默认推荐'}</em>
               </div>
-              <p class="preset-card-sub">达成开局基地线即进入战场，后续科技兵种在后台子线程预取流式补齐</p>
+              <p class="preset-card-sub">第一包仅装载开局首屏核心、地表与初始基地部队（配合主界面后台线程可秒进），二三本科技与阵亡包在局内后台子线程提前流式补齐</p>
+            </button>
+
+            <button
+              type="button"
+              role="radio"
+              aria-checked="${isFullLoad}"
+              class="settings-preset-card${isFullLoad ? ' active' : ''}"
+              data-ui-cmd="set-asset-load-mode"
+              data-load-mode="full"
+            >
+              <div class="preset-card-top">
+                <b>战前全科技树预载</b>
+                <em>${isFullLoad ? '当前启用' : '全量预读'}</em>
+              </div>
+              <p class="preset-card-sub">战前将本局参战阵营全部二三本科技树、配音与阵亡模型 100% 装载入内存后再揭开战场画面</p>
             </button>
           </div>
           ${cacheBlock}

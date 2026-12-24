@@ -16,6 +16,7 @@ const read=path=>readFile(path,'utf8')
 
 const isAlwaysLazy=file=>
   file === 'presentation/models/human-enamel-hd.js' ||
+  file.startsWith('presentation/models/packs/') ||
   file.startsWith('presentation/effects/packs/') ||
   file.startsWith('presentation/sc2/packs/') ||
   file.startsWith('presentation/maps/packs/') ||
@@ -40,12 +41,13 @@ async function listDirFiles(dir, match){
 }
 
 async function discoverPacks(){
+  const modelPacks=await listDirFiles('src/presentation/models/packs',(_full,name)=>/\.(ts|mjs|js)$/.test(name))
   const vfxPacks=await listDirFiles('src/presentation/effects/packs',(_full,name)=>/\.(ts|mjs|js)$/.test(name))
   const sc2Packs=await listDirFiles('src/presentation/sc2/packs',(full,name)=>/\.(ts|mjs|js)$/.test(name)&&!full.includes('/ui/'))
   const scenePacks=await listDirFiles('src/presentation/ui/pages/main-menu/scene/packs',(_full,name)=>/\.(ts|mjs|js)$/.test(name))
   const mapPacks=await listDirFiles('src/presentation/maps/packs',(_full,name)=>/\.(ts|mjs|js)$/.test(name))
   const extraPacks=['src/presentation/models/human-enamel-hd.ts']
-  return [...vfxPacks,...sc2Packs,...scenePacks,...mapPacks,...extraPacks]
+  return [...modelPacks,...vfxPacks,...sc2Packs,...scenePacks,...mapPacks,...extraPacks]
 }
 
 async function discoverUiPages(){
@@ -193,17 +195,20 @@ function packHeaderAndBlobs(headerObj, blobs, totalBlobBytes){
 }
 
 // Parse pure binary/texture/flipbook/VFX/audio pack .ts files into compact binary containers for HTTPS Worker decode
-async function tryBuildBinaryPack(tsPath){
+async function tryBuildBinaryPack(tsPath, microMips){
   const src=await read(tsPath)
   // Case 1: Pure single-GLB binary pack (export default bytes)
   const glbMatch=src.match(/^\/\/[^\n]*\nimport\s+bytes\s+from\s+'([^']+\.glb)'\s*\nexport\s+default\s+bytes\s*$/)
   if(glbMatch){
     const glbFile=resolve(join(tsPath,'..',glbMatch[1]))
-    const raw=await readFile(glbFile)
+    let raw=await readFile(glbFile)
+    if(microMips&&/(?:SCV-01-Low|Reaper-01M-Field|Medic-01C-Low|Firebat-07-Low)\.glb$/.test(glbFile)){
+      raw=injectAuthoredMicroMips(raw,microMips)
+    }
     return {kind:'glb',ext:'.glb.bin',buffer:raw}
   }
-  // Case 2: Texture dictionary pack (shared-tex-*.ts or human-enamel-hd.ts)
-  if(tsPath.includes('/shared-tex-')||tsPath.endsWith('/human-enamel-hd.ts')){
+  // Case 2: Texture dictionary pack (shared-tex-*.ts, human-enamel-hd.ts, or terrain-atlas-surfaces.mjs)
+  if(tsPath.includes('/shared-tex-')||tsPath.endsWith('/human-enamel-hd.ts')||tsPath.endsWith('/terrain-atlas-surfaces.mjs')){
     const importMap=new Map()
     for(const m of src.matchAll(/^import\s+(\w+)\s+from\s+'([^']+\.(?:webp|png|jpg))'\s*$/gm)){
       importMap.set(m[1],resolve(join(tsPath,'..',m[2])))
@@ -213,6 +218,15 @@ async function tryBuildBinaryPack(tsPath){
     for(const m of src.matchAll(/['"]?([^'":,\s]+)['"]?\s*:\s*(\w+)/g)){
       const key=m[1],ident=m[2]
       if(importMap.has(ident))entries.push([key,importMap.get(ident)])
+    }
+    if(!entries.length){
+      const shorthand=src.match(/export\s+default\s*\{([^}]+)\}/)
+      if(shorthand){
+        for(const raw of shorthand[1].split(',')){
+          const ident=raw.trim()
+          if(ident&&importMap.has(ident))entries.push([ident,importMap.get(ident)])
+        }
+      }
     }
     if(!entries.length)return null
     const meta=[]
@@ -228,8 +242,8 @@ async function tryBuildBinaryPack(tsPath){
   }
 
   const isFlipbook=/\/flipbooks-[^/]+\.ts$/.test(tsPath)
-  const isVfx=/\/vfx-terran\.ts$/.test(tsPath)
-  const isAudio=/\/(?:sfx-|music-|advisor-|bgm-)[^/]+\.ts$/.test(tsPath)
+  const isVfx=/\/vfx-(?:terran|menu-battle)\.ts$/.test(tsPath)
+  const isAudio=/\/(?:sfx-|music-|advisor-|bgm-|voice-(?:zh|en)-)[^/]+\.ts$/.test(tsPath)
   if(!isFlipbook&&!isVfx&&!isAudio)return null
 
   const sf=ts.createSourceFile(tsPath,src,ts.ScriptTarget.Latest,false)
@@ -488,6 +502,10 @@ async function compile(){
   collectMetaDeps(compiled.metafile)
   collectMetaDeps(compiledPages.metafile)
   addDep('platform/match.js','platform/worker.js')
+  addDep('presentation/models/marine/source.js','presentation/models/packs/marine-12-b2-glb.js')
+  addDep('presentation/models/medic/index.js','presentation/models/packs/medic-01c-low-glb.js')
+  addDep('presentation/models/firebat/index.js','presentation/models/packs/firebat-07-low-glb.js')
+  addDep('presentation/models/scv/index.js','presentation/models/packs/scv-01-low-glb.js')
 
   const output=new Map()
   const binaryMeta=new Map() // logicalJsPath -> { kind: 'glb' | 'tex', binFile: string }
@@ -505,23 +523,26 @@ async function compile(){
   const jsPacks=[]
   if(WEB_BINARY){
     for(const packSrc of packs){
-      const binRes=await tryBuildBinaryPack(packSrc)
+      const binRes=await tryBuildBinaryPack(packSrc,microMips)
       if(binRes){
         const logicalId=modulePath(packSrc)
         const binFile=logicalId.slice(0,-3)+binRes.ext
+        output.delete(logicalId)
         output.set(binFile,binRes.buffer)
         binaryMeta.set(logicalId,{kind:binRes.kind,binFile})
-      }else{
+      }else if(!output.has(modulePath(packSrc))){
         jsPacks.push(packSrc)
       }
     }
   }else{
-    jsPacks.push(...packs)
+    for(const packSrc of packs){
+      if(!output.has(modulePath(packSrc)))jsPacks.push(packSrc)
+    }
   }
 
   for(let i=0;i<jsPacks.length;i+=48){
     const batch=jsPacks.slice(i,i+48)
-    const res=await build({...common,loader,outdir,format:'cjs',
+    const res=await build({...common,loader,outdir,format:'cjs',plugins:[authoredMicroPlugin],
       entryPoints:batch.map(input=>({in:input,out:modulePath(input).slice(0,-3)}))})
     collectOutputs(res.outputFiles)
   }

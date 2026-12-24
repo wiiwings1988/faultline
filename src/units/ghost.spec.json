@@ -1,0 +1,202 @@
+{
+  "id": "ghost",
+  "name": "幽灵",
+  "version": 1,
+  "abilities": [
+    {
+      "id": "snipe",
+      "hotkey": "Q"
+    },
+    {
+      "id": "emp_round",
+      "hotkey": "W"
+    },
+    {
+      "id": "cloak_toggle",
+      "hotkey": "E"
+    },
+    {
+      "id": "ghost_deploy",
+      "hotkey": "R"
+    }
+  ],
+  "simulation": {
+    "path": "src/units/ghost.ts",
+    "exports": [
+      "GHOST",
+      "ghostDirection",
+      "inGhostSector",
+      "ghostSearch"
+    ]
+  },
+  "runtime": {
+    "kind": "sc2_ghost",
+    "variant": "01A",
+    "roster": "custom",
+    "geometry": "assets/units/sc2_ghost/01/Ghost-01A-Low.glb",
+    "motion": "embedded with external animation clips",
+    "motionSource": "01A original poses and CMU 09_01, 133_02, 140_02, 90_18 retargeting",
+    "motionClips": {
+      "Run09Long": "assets/units/sc2_ghost/01/Run-09-Long.json",
+      "StandingShot": "assets/units/sc2_ghost/01/Standing.json",
+      "Collapse": "assets/units/sc2_ghost/01/Collapse.json"
+    },
+    "mantle": {
+      "controller": "src/presentation/models/ghost/cape.mjs",
+      "material": "src/presentation/models/ghost/fabric.mjs",
+      "replaces": "A1_Mantle"
+    },
+    "unitsPerMetre": 20,
+    "controller": "src/presentation/models/ghost/view.mjs",
+    "source": "tools/art/sc2_ghost/01/field.py",
+    "deaths": {
+      "normal": {
+        "controller": "collapse"
+      },
+      "blast": {
+        "controller": "separate"
+      },
+      "fire": {
+        "controller": "collapse",
+        "surface": "char"
+      },
+      "silentkill": {
+        "controller": "collapse",
+        "voice": false
+      },
+      "eviscerate": {
+        "controller": "cut"
+      },
+      "disintegrate": {
+        "controller": "collapse",
+        "overlay": "acid"
+      },
+      "electrocute": {
+        "controller": "shock"
+      },
+      "eat": {
+        "controller": "collapse",
+        "overlay": "bite"
+      },
+      "squish": {
+        "controller": "compress"
+      }
+    },
+    "lifecycle": {
+      "timeout": "not-applicable",
+      "under_construction": "not-applicable",
+      "salvage": "not-applicable",
+      "remove": "silent"
+    },
+    "triangles": 21058
+  },
+  "voice": {
+    "kinds": [
+      "sc2_ghost"
+    ],
+    "key": "ghost",
+    "source": "PLACEHOLDER_SC2",
+    "locales": {
+      "zh": "zhTW",
+      "en": "enUS"
+    },
+    "events": {
+      "ready": 1,
+      "select": 3,
+      "repeat": 2,
+      "move": 3,
+      "attack": 3,
+      "stop": {
+        "reuse": "select"
+      },
+      "hold": {
+        "reuse": "select"
+      },
+      "harvest": {
+        "notApplicable": "幽灵没有采集动作。"
+      },
+      "build": {
+        "notApplicable": "幽灵没有建造命令。"
+      },
+      "enterBunker": {
+        "missing": "现有幽灵中英文包没有进驻地堡应答，进堡接令走通用移动。"
+      },
+      "exitBunker": {
+        "missing": "现有幽灵中英文包没有撤出地堡录音。"
+      },
+      "skillStart": {
+        "missing": "部署、狙击、EMP 和隐形共用能力接令，两种语言均未接入单独的生效台词。"
+      },
+      "skillPeak": {
+        "notApplicable": "准星进度没有强化阶段，射击与连续暴露提示只发战斗反馈。"
+      },
+      "skillCancel": {
+        "notApplicable": "取消瞄准没有施放，收架使用接令，不重复播报。"
+      },
+      "skillExhausted": {
+        "missing": "现有中英文包都没有单兵隐形能量耗尽应答。"
+      },
+      "skillReady": {
+        "notApplicable": "卧姿自动再射及能量恢复不向玩家逐次播报。"
+      },
+      "hurt": {
+        "missing": "已接入的两套语音包都没有幽灵存活受击专组。"
+      },
+      "death": 5,
+      "burnt": {
+        "reuse": "death"
+      },
+      "exploded": {
+        "reuse": "death"
+      }
+    }
+  },
+  "model": {
+    "role": "field",
+    "unit": "metre",
+    "heightAxis": "+Y",
+    "faceAxis": "+Z",
+    "lodPolicy": "low-only",
+    "lods": {
+      "Low": {
+        "path": "assets/units/sc2_ghost/01/Ghost-01A-Low.glb",
+        "maxTriangles": 22000
+      }
+    },
+    "maxMeshes": 1,
+    "maxMaterials": 1,
+    "textureSize": 128,
+    "teamChannels": [
+      "team"
+    ],
+    "anchors": [
+      "GhostMuzzle",
+      "GhostHead",
+      "GhostChest"
+    ],
+    "bounds": {
+      "min": [
+        -0.34709,
+        0,
+        -0.16182
+      ],
+      "max": [
+        0.42268,
+        1.62974,
+        1.18521
+      ],
+      "tolerance": 0.0001
+    },
+    "clips": {
+      "Stand": 2,
+      "Walk": 0.64,
+      "Raise": 0.32,
+      "Attack": 0.42,
+      "Deploy": 1.5,
+      "Prone": 2,
+      "Traverse": 1,
+      "Shift": 0.5,
+      "Pack": 1
+    }
+  }
+}

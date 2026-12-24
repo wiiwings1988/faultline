@@ -3,6 +3,38 @@ import * as T from 'three'
 const POOL_SIZE = 8
 const PARK_Y = -9000
 
+let pointLightGuardInstalled = false
+function installPointLightZeroGuard() {
+  if (pointLightGuardInstalled) return
+  pointLightGuardInstalled = true
+  const chunk = T.ShaderChunk?.lights_fragment_begin
+  if (typeof chunk !== 'string' || chunk.includes('faultline-point-light-guard')) return
+  const needle = `		pointLight = pointLights[ i ];
+		getPointLightInfo( pointLight, geometryPosition, directLight );
+		#if defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_POINT_LIGHT_SHADOWS )
+		pointLightShadow = pointLightShadows[ i ];
+		directLight.color *= ( directLight.visible && receiveShadow ) ? getPointShadow( pointShadowMap[ i ], pointLightShadow.shadowMapSize, pointLightShadow.shadowIntensity, pointLightShadow.shadowBias, pointLightShadow.shadowRadius, vPointShadowCoord[ i ], pointLightShadow.shadowCameraNear, pointLightShadow.shadowCameraFar ) : 1.0;
+		#endif
+		RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );`
+  if (!chunk.includes(needle)) return
+  // Skip point-light distance math and full GGX/clearcoat BRDF when a parked pool
+  // light is off (warp-uniform) or the fragment lies outside its cutoff radius.
+  const guarded = `		/* faultline-point-light-guard */
+		pointLight = pointLights[ i ];
+		if ( dot( pointLight.color, vec3( 1.0 ) ) > 0.0 ) {
+			getPointLightInfo( pointLight, geometryPosition, directLight );
+			if ( directLight.visible ) {
+				#if defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_POINT_LIGHT_SHADOWS )
+				pointLightShadow = pointLightShadows[ i ];
+				directLight.color *= ( directLight.visible && receiveShadow ) ? getPointShadow( pointShadowMap[ i ], pointLightShadow.shadowMapSize, pointLightShadow.shadowIntensity, pointLightShadow.shadowBias, pointLightShadow.shadowRadius, vPointShadowCoord[ i ], pointLightShadow.shadowCameraNear, pointLightShadow.shadowCameraFar ) : 1.0;
+				#endif
+				RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+			}
+		}`
+  T.ShaderChunk.lights_fragment_begin = chunk.replace(needle, guarded)
+}
+installPointLightZeroGuard()
+
 /**
  * Zero-recompilation 8-light transient & frame-pulsed battlefield PointLight pool.
  *
@@ -16,6 +48,7 @@ export class BattlefieldLightPool {
   #frameCursor = 0
 
   constructor(scene) {
+    installPointLightZeroGuard()
     for (let i = 0; i < POOL_SIZE; i++) {
       const light = new T.PointLight(0xffffff, 0, 0.01, 0)
       light.castShadow = false

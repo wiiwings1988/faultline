@@ -164,6 +164,7 @@ export class Relief {
         }
         this.layout=layout
       } else if (seconds===this.lastTime && pulse===this.lastPulse) return
+      else if (this.lastTime>=0 && Math.abs(seconds-this.lastTime)<0.033 && Math.abs(pulse-this.lastPulse)<0.015) return
       const {uTime,uScale,uPulse}=theme.material.uniforms
       uScale.value=scale
       uTime.value=this.lastTime=seconds

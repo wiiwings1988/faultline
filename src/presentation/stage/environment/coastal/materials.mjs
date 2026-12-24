@@ -211,6 +211,9 @@ export function buildCoastalSurfaceMaterial(uniforms, {
   vertexColors = false,
   stormDrift = false,
   sourceSurvey = false,
+  atlasSurveyed = false,
+  atlasGround = false,
+  atlasSourceEnabled = null,
   substrateHook = null,
 } = {}) {
   const material = new MeshStandardNodeMaterial({
@@ -363,171 +366,221 @@ export function buildCoastalSurfaceMaterial(uniforms, {
     const skyC = mix(vec3(0.79, 0.86, 0.95), vec3(0.67, 0.83, 1.0), rainy)
     const key = mix(vec3(1.03, 0.87, 0.67), vec3(0.91, 0.92, 0.93), rainy)
 
-    const v = cFB(p.mul(0.009).add(vec2(0.06, -0.04)))
-    const crustMix = cFB(p.mul(0.034))
-    const fine = cN(g.mul(0.772))
-    const grit = cFB(g.mul(0.157))
-    const sun = coastalSun(world.xz)
-    const sunbeam = stormMode
-      ? float(0.39).add(sun.mul(0.53)).add(v.mul(0.20))
-      : (() => {
-        const slant = p.x.add(p.y.mul(0.51)).add(v.sub(0.52).mul(44.0))
-        const diagonal = cBand(slant.sub(605.0), 37.0, 188.0).add(cBand(slant.sub(246.0), 21.0, 105.0).mul(0.53))
-        return float(0.36).add(diagonal.mul(0.59)).add(v.mul(0.20))
-      })()
-
-    const siteChart = coastalSiteChart(world.xz)
-    const grain = uLandMap.sample(clamp(vec2(siteChart.x.div(1152.0), float(0.5).add(siteChart.y.div(842.0))), vec2(0.0), vec2(1.0))).level(0).rgb
     const signs = coastalApron(world.xz)
     const road = signs.b
     const paint = signs.g
-    const stone = smoothstep(0.28, 0.72, crustMix.mul(0.68).add(v.mul(0.32)))
-    const sandy = smoothstep(0.42, 0.67, v.mul(0.6).add(crustMix.mul(0.4)))
+    const snowCond = stormMode
+      ? uCoastalSnow.greaterThan(0.001).or(uStormPerennial.greaterThan(0.5))
+      : uCoastalSnow.greaterThan(0.001)
+
+    const v = float(0.0).toVar()
+    const crustMix = float(0.0).toVar()
+    const fine = float(0.0).toVar()
+    const grit = float(0.0).toVar()
+    const needWet = uStandingWater.greaterThan(0.012).or(rainy.greaterThan(0.001))
+    if (atlasSurveyed) {
+      If(needWet.or(snowCond), () => {
+        v.assign(cFB(p.mul(0.009).add(vec2(0.06, -0.04))))
+        fine.assign(cN(g.mul(0.772)))
+        grit.assign(cFB(g.mul(0.157)))
+      })
+      const needCrust = atlasGround && atlasSourceEnabled
+        ? needWet.or(atlasSourceEnabled.lessThanEqual(0.5))
+        : null
+      if (needCrust) {
+        If(needCrust, () => {
+          crustMix.assign(cFB(p.mul(0.034)))
+        })
+      } else {
+        crustMix.assign(cFB(p.mul(0.034)))
+      }
+    } else {
+      v.assign(cFB(p.mul(0.009).add(vec2(0.06, -0.04))))
+      crustMix.assign(cFB(p.mul(0.034)))
+      fine.assign(cN(g.mul(0.772)))
+      grit.assign(cFB(g.mul(0.157)))
+    }
     const pits = crustMix.mul(0.63).add(grit.mul(0.22)).add(v.mul(0.15))
 
     const coat = vec3(0.0).toVar()
-    if (!stormMode && uBayDepth) {
-      const hasPits = textureSize(uBayDepth).x.greaterThan(1)
-      If(hasPits, () => {
-        const rain = uStandingWater
-        const dry = float(1.0).sub(rain)
-        const edge = float(0.07).add(dry.mul(0.28)).add(dry.mul(dry).mul(0.23)).add(float(1.0).sub(smoothstep(0.0, 0.44, rain)).mul(0.39))
-        const pGrain = cN(world.xz.mul(0.065)).sub(0.5).mul(0.013)
-        const pit = uBayDepth.sample(world.xz.add(1.0).div(uMapSize.add(2.0))).level(0).r
-        const line = pit.sub(edge).add(pGrain)
-        const margin = smoothstep(-0.106, -0.015, line).mul(float(1.0).sub(smoothstep(0.01, 0.12, line)))
-        const fill = smoothstep(0.012, 0.31, rain)
-        coat.assign(vec3(rainy.mul(float(0.24).add(smoothstep(0.33, 0.62, pits).mul(0.40))), 0.0, margin.mul(fill).mul(1.92)))
-      }).Else(() => {
+    const evalCoat = () => {
+      if (!stormMode && uBayDepth) {
+        const hasPits = textureSize(uBayDepth).x.greaterThan(1)
+        If(hasPits, () => {
+          const rain = uStandingWater
+          const dry = float(1.0).sub(rain)
+          const edge = float(0.07).add(dry.mul(0.28)).add(dry.mul(dry).mul(0.23)).add(float(1.0).sub(smoothstep(0.0, 0.44, rain)).mul(0.39))
+          const pGrain = cN(world.xz.mul(0.065)).sub(0.5).mul(0.013)
+          const pit = uBayDepth.sample(world.xz.add(1.0).div(uMapSize.add(2.0))).level(0).r
+          const line = pit.sub(edge).add(pGrain)
+          const margin = smoothstep(-0.106, -0.015, line).mul(float(1.0).sub(smoothstep(0.01, 0.12, line)))
+          const fill = smoothstep(0.012, 0.31, rain)
+          coat.assign(vec3(rainy.mul(float(0.24).add(smoothstep(0.33, 0.62, pits).mul(0.40))), 0.0, margin.mul(fill).mul(1.92)))
+        }).Else(() => {
+          coat.assign(rainCover(world.xz, pits, road))
+        })
+      } else {
         coat.assign(rainCover(world.xz, pits, road))
-      })
+      }
+    }
+    if (atlasSurveyed) {
+      If(needWet, evalCoat)
     } else {
-      coat.assign(rainCover(world.xz, pits, road))
+      evalCoat()
     }
 
     const film = coat.x
     const pool = coat.y.mul(smoothstep(0.78, 0.98, N.y))
+    const slope = rock
+      ? float(1.0)
+      : stormMode
+        ? max(float(1.0).sub(smoothstep(0.61, 0.93, N.y)), smoothstep(0.22, 0.83, field.g.add(crustMix.sub(0.5).mul(0.23))))
+        : smoothstep(0.42, 8.9, abs(world.y))
+    const sun = coastalSun(world.xz)
+    const colour = vec3(0.0).toVar()
 
-    let bed = mix(vec3(0.238, 0.248, 0.256), vec3(0.348, 0.311, 0.267), sandy).mul(mix(0.79, 1.14, stone))
-    bed = mix(bed, vec3(0.349, 0.353, 0.361).mul(float(0.88).add(crustMix.mul(0.22))), road.mul(0.78))
-    bed = bed.mul(float(0.69).add(min(0.41, dot(grain, vec3(0.234, 0.658, 0.108)).mul(1.16))).add(grit.mul(0.20)).add(fine.sub(0.5).mul(0.12)))
-    bed = bed.mul(float(0.74).add(signs.r.sub(0.302).mul(1.26)))
-    bed = mix(bed, vec3(0.81, 0.61, 0.285), paint.mul(float(0.51).add(grit.mul(0.29))))
-    const crack = abs(cFB(p.mul(0.026).add(grit.mul(0.51))).sub(0.485))
-    bed = bed.mul(float(1.0).sub(cBand(crack, 0.001, 0.012).mul(0.13).mul(float(1.0).sub(road.mul(0.72)))))
-    bed = bed.mul(float(1.0).sub(rainy.mul(0.12)).sub(film.mul(0.086)))
+    const evalCoastalBase = () => {
+      const sunbeam = stormMode
+        ? float(0.39).add(sun.mul(0.53)).add(v.mul(0.20))
+        : (() => {
+          const slant = p.x.add(p.y.mul(0.51)).add(v.sub(0.52).mul(44.0))
+          const diagonal = cBand(slant.sub(605.0), 37.0, 188.0).add(cBand(slant.sub(246.0), 21.0, 105.0).mul(0.53))
+          return float(0.36).add(diagonal.mul(0.59)).add(v.mul(0.20))
+        })()
 
-    const asphalt = bed.mul(skyC.mul(0.643).add(key.mul(nl.mul(0.78).mul(rockLit).mul(sunbeam)))).mul(float(0.641).add(rockLit.mul(0.352))).toVar()
-    const dome = cBand(siteChart.x.sub(siteChart.y.mul(0.56)).add(crustMix.sub(0.46).mul(55.0)).sub(574.0), 12.0, 192.0)
-    const glow = cBand(siteChart.x.add(siteChart.y.mul(0.18)).sub(941.0), 23.0, 137.0)
-    const scatter = cFB(vec2(0.074, 0.37).mul(p).add(vec2(-0.042, 0.10).mul(uTime)))
-    const reflection = mix(vec3(0.12, 0.18, 0.241), vec3(0.42, 0.53, 0.59), dome.mul(0.86))
-      .add(vec3(0.47, 0.17, 0.036).mul(glow).mul(float(0.36).add(stone.mul(0.7))))
-      .add(vec3(0.15, 0.24, 0.28).mul(cBand(p.x.sub(p.y.mul(0.31)).sub(161.0), 11.0, 56.0)))
-    const bright = clamp(float(0.79).add(scatter.mul(0.43)).add(fine.sub(0.5).mul(0.15)), 0.42, 1.26)
-    asphalt.mulAssign(float(1.0).sub(coat.z.mul(0.16)))
-    asphalt.assign(mix(asphalt, reflection.mul(bright), pool.mul(0.18).add(film.mul(0.105)).mul(float(0.38).add(rockLit.mul(0.62)))))
-    if (!rock) {
-      If(max(film, pool).greaterThan(0.001), () => {
-        const toEye = transformNormalByInverseViewMatrix(vec3(0.0, 0.0, 1.0), cameraViewMatrix)
-        const water = vec2(film.mul(float(0.72).add(stone.mul(0.28))), pool)
-        const returnLight = rainSky(world.xz, N, toEye, light, rockLit, water)
-        asphalt.addAssign(returnLight.mul(float(0.83).add(road.mul(0.19)).add(stone.mul(0.09))))
-      })
-    }
-    asphalt.addAssign(vec3(0.127, 0.19, 0.24).mul(rainy).mul(clamp(scatter.sub(0.49).mul(3.8), 0.0, 1.0)).mul(film).mul(float(0.34).add(dome)).mul(rockLit))
-    asphalt.addAssign(vec3(0.078, 0.091, 0.094).mul(sunbeam).mul(rockLit).mul(smoothstep(0.74, 0.94, fine)).mul(crustMix))
-    if (!stormMode) {
-      let beam = float(0.0)
-      for (const lp of LAMP_POSITIONS) {
-        const D = world.xz.sub(vec2(lp.x, lp.y))
-        beam = beam.add(exp(dot(D, D).mul(-0.00028)))
-      }
-      asphalt.addAssign(vec3(0.354, 0.197, 0.059).mul(beam).mul(float(0.58).add(film.mul(0.76))).mul(float(0.5).add(crustMix)))
-    }
+      const siteChart = coastalSiteChart(world.xz)
+      const grain = uLandMap.sample(clamp(vec2(siteChart.x.div(1152.0), float(0.5).add(siteChart.y.div(842.0))), vec2(0.0), vec2(1.0))).level(0).rgb
+      const stone = smoothstep(0.28, 0.72, crustMix.mul(0.68).add(v.mul(0.32)))
+      const sandy = smoothstep(0.42, 0.67, v.mul(0.6).add(crustMix.mul(0.4)))
 
-    // 03.3 basalt faces
-    const fault = abs(cFB(g.mul(vec2(0.034, 0.043))).sub(0.524))
-    const strata = float(0.5).add(sin(world.y.mul(0.25).add(cFB(p.mul(0.045)).mul(4.0))).mul(0.5))
-    const rockCol = vec3(0.086, 0.106, 0.14).mul(float(0.22).add(grit.mul(0.87)).add(fine.mul(0.55))).mul(float(0.40).add(sky.mul(0.54)).add(nl.mul(0.89).mul(rockLit))).toVar()
-    rockCol.addAssign(vec3(0.105, 0.14, 0.176).mul(cLobe(dot(N, H), 0.33)).mul(float(0.21).add(rainy.mul(0.59))).mul(rockLit))
-    If(rainy.greaterThan(0.001), () => {
-      const ridgeLight = pow(clamp(dot(N, H), 0.0, 1.0), 44.0)
-      rockCol.addAssign(vec3(0.13, 0.185, 0.23).mul(rainy).mul(rockLit).mul(ridgeLight).mul(float(0.46).add(grit.mul(0.82))))
-    })
-    rockCol.addAssign(vec3(0.039, 0.068, 0.096).mul(pow(float(1.0).sub(nv), 2.0)).mul(sky))
-    rockCol.addAssign(vec3(0.08, 0.59, 0.81).mul(smoothstep(11.0, 71.0, world.y.negate())).mul(float(0.045).add(crustMix.mul(0.18))))
-    rockCol.mulAssign(float(0.84).add(strata.mul(0.22)))
-    rockCol.mulAssign(float(1.0).sub(cBand(fault, 0.001, 0.017).mul(0.18)))
+      let bed = mix(vec3(0.238, 0.248, 0.256), vec3(0.348, 0.311, 0.267), sandy).mul(mix(0.79, 1.14, stone))
+      bed = mix(bed, vec3(0.349, 0.353, 0.361).mul(float(0.88).add(crustMix.mul(0.22))), road.mul(0.78))
+      bed = bed.mul(float(0.69).add(min(0.41, dot(grain, vec3(0.234, 0.658, 0.108)).mul(1.16))).add(grit.mul(0.20)).add(fine.sub(0.5).mul(0.12)))
+      bed = bed.mul(float(0.74).add(signs.r.sub(0.302).mul(1.26)))
+      bed = mix(bed, vec3(0.81, 0.61, 0.285), paint.mul(float(0.51).add(grit.mul(0.29))))
+      const crack = abs(cFB(p.mul(0.026).add(grit.mul(0.51))).sub(0.485))
+      bed = bed.mul(float(1.0).sub(cBand(crack, 0.001, 0.012).mul(0.13).mul(float(1.0).sub(road.mul(0.72)))))
+      bed = bed.mul(float(1.0).sub(rainy.mul(0.12)).sub(film.mul(0.086)))
 
-    let slope
-    if (stormMode) {
-      const face = vec2(world.x.mul(0.78).add(world.z.mul(0.46)), world.y)
-      const belt = face.y.add(face.x.mul(0.084)).add(cN(world.xz.mul(0.012)).mul(13.0)).add(grit.mul(1.7))
-      const cleavage = abs(fract(belt.mul(0.034).add(cFB(face.mul(vec2(0.015, 0.038))).mul(0.32))).sub(0.5))
-      const seam = cBand(cleavage, 0.008, 0.074).mul(smoothstep(0.29, 0.61, crustMix))
-      const shelf = smoothstep(0.66, 0.98, N.y)
-      const rust = smoothstep(0.51, 0.77, cFB(g.mul(0.018)).add(strata.mul(0.14)))
-      rockCol.mulAssign(float(1.0).sub(seam.mul(0.38)))
-      rockCol.addAssign(vec3(0.112, 0.06, 0.018).mul(rust).mul(float(0.17).add(seam.mul(0.83))).mul(sky.add(nl.mul(0.6))))
-      rockCol.addAssign(vec3(0.051, 0.076, 0.025).mul(shelf).mul(smoothstep(0.47, 0.75, grit)).mul(field.r))
-      const watered = float(1.0).sub(smoothstep(-36.0, -26.0, world.y.add(crustMix.mul(2.0))))
-      rockCol.assign(mix(rockCol, rockCol.mul(vec3(0.53, 0.70, 0.77)).add(vec3(0.009, 0.039, 0.042).mul(grit)), watered))
-      if (rock) {
-        const nearAlt = abs(world.y.sub(altitude))
-        If(nearAlt.lessThan(3.2).and(field.g.lessThan(0.5)), () => {
-          rockCol.assign(mix(rockCol.mul(0.93), asphalt.mul(0.83), 0.51))
-          rockCol.addAssign(vec3(0.089, 0.106, 0.117).mul(sky).mul(rockLit).mul(float(1.0).sub(smoothstep(1.37, 3.14, nearAlt))))
-        })
-      }
-      slope = rock ? float(1.0) : max(float(1.0).sub(smoothstep(0.61, 0.93, N.y)), smoothstep(0.22, 0.83, field.g.add(crustMix.sub(0.5).mul(0.23))))
-    } else {
-      if (rock) {
-        If(world.y.greaterThan(-0.8).and(world.y.lessThan(3.2)), () => {
-          rockCol.assign(mix(rockCol.mul(0.93), asphalt.mul(0.83), 0.51))
-          rockCol.addAssign(vec3(0.089, 0.106, 0.117).mul(sky).mul(rockLit).mul(float(1.0).sub(smoothstep(1.37, 3.14, world.y))))
-        })
-      }
-      slope = rock ? float(1.0) : smoothstep(0.42, 8.9, abs(world.y))
-    }
-
-    const colour = mix(asphalt, rockCol, slope).toVar()
-
-    // 03.3 look1 afternoon light & moss staining
-    const clearWeather = float(1.0).sub(rainy).mul(float(1.0).sub(uCoastalSnow))
-    const gust = cFB(p.mul(vec2(0.021, 0.179)).add(vec2(-0.71, 0.13).mul(uTime)))
-    const moss = mix(vec3(0.165, 0.17, 0.103), vec3(0.477, 0.452, 0.231), smoothstep(0.295, 0.724, cFB(p.mul(0.043)).add(gust.sub(0.49).mul(0.19))))
-    const cover = smoothstep(0.46, 0.7, cFB(p.mul(0.033)).mul(0.77).add(gust.mul(0.23)))
-    const mossWeight = stormMode ? cover.mul(0.61).mul(float(1.0).sub(slope)) : cover.mul(0.61)
-    let afternoon = mix(colour, moss.mul(float(0.6).add(rockLit.mul(0.38))).mul(float(0.5).add(sky)), mossWeight)
-    afternoon = afternoon.mul(mix(vec3(0.657, 0.81, 1.024), vec3(1.32, 1.122, 0.86), sun.mul(float(0.37).add(rockLit.mul(0.63)))))
-    afternoon = afternoon.add(vec3(1.0, 0.792, 0.444).mul(0.21).mul(nl).mul(rockLit).mul(sun))
-    colour.assign(mix(colour, afternoon, clearWeather.mul(float(1.0).sub(pool.mul(rock ? 0.0 : 0.72)))))
-
-    // Storm procedural ground blades
-    if (stormMode && !rock) {
-      const root = field.r.mul(float(1.0).sub(field.g)).mul(float(1.0).sub(field.a))
-      If(root.greaterThanEqual(0.008), () => {
-        const q = world.xz
-        const patchiness = cFB(q.mul(0.062))
-        const tuft = cN(q.mul(0.183))
-        const tone = clamp(patchiness.mul(0.50).add(crustMix.mul(0.27)).add(tuft.mul(0.23)), 0.0, 1.0)
-        const edge = root.add(tone.sub(0.5).mul(0.64)).add(grit.sub(0.5).mul(0.39))
-        If(edge.greaterThanEqual(0.05), () => {
-          const leaf = vec2(0.34, 0.065).toVar()
-          If(pixel.lessThan(2.25), () => {
-            leaf.assign(mix(stormBladesTsl(q, clamp(pixel.mul(0.43), 0.10, 0.85)), leaf, smoothstep(0.95, 2.25, pixel)))
+      const asphalt = bed.mul(skyC.mul(0.643).add(key.mul(nl.mul(0.78).mul(rockLit).mul(sunbeam)))).mul(float(0.641).add(rockLit.mul(0.352))).toVar()
+      asphalt.mulAssign(float(1.0).sub(coat.z.mul(0.16)))
+      If(max(max(film, pool), rainy).greaterThan(0.001), () => {
+        const dome = cBand(siteChart.x.sub(siteChart.y.mul(0.56)).add(crustMix.sub(0.46).mul(55.0)).sub(574.0), 12.0, 192.0)
+        const glow = cBand(siteChart.x.add(siteChart.y.mul(0.18)).sub(941.0), 23.0, 137.0)
+        const scatter = cFB(vec2(0.074, 0.37).mul(p).add(vec2(-0.042, 0.10).mul(uTime)))
+        const reflection = mix(vec3(0.12, 0.18, 0.241), vec3(0.42, 0.53, 0.59), dome.mul(0.86))
+          .add(vec3(0.47, 0.17, 0.036).mul(glow).mul(float(0.36).add(stone.mul(0.7))))
+          .add(vec3(0.15, 0.24, 0.28).mul(cBand(p.x.sub(p.y.mul(0.31)).sub(161.0), 11.0, 56.0)))
+        const bright = clamp(float(0.79).add(scatter.mul(0.43)).add(fine.sub(0.5).mul(0.15)), 0.42, 1.26)
+        asphalt.assign(mix(asphalt, reflection.mul(bright), pool.mul(0.18).add(film.mul(0.105)).mul(float(0.38).add(rockLit.mul(0.62)))))
+        if (!rock) {
+          If(max(film, pool).greaterThan(0.001), () => {
+            const toEye = transformNormalByInverseViewMatrix(vec3(0.0, 0.0, 1.0), cameraViewMatrix)
+            const water = vec2(film.mul(float(0.72).add(stone.mul(0.28))), pool)
+            const returnLight = rainSky(world.xz, N, toEye, light, rockLit, water)
+            asphalt.addAssign(returnLight.mul(float(0.83).add(road.mul(0.19)).add(stone.mul(0.09))))
           })
-          const bladeCover = smoothstep(0.19, 0.61, edge.add(leaf.x.sub(0.32).mul(0.29))).mul(smoothstep(0.45, 0.84, N.y))
-          let shade = mix(vec3(0.091, 0.148, 0.079), vec3(0.26, 0.342, 0.154), tone)
-          shade = shade.mul(float(0.62).add(leaf.x.mul(0.53)).add(leaf.y.mul(0.13)).add(grit.mul(0.32)))
-          shade = mix(shade, shade.mul(vec3(1.29, 0.95, 0.74)), float(1.0).sub(smoothstep(0.21, 0.54, root)).mul(0.56))
-          shade = shade.mul(float(0.62).add(rockLit.mul(0.32)).add(nl.mul(0.29).mul(rockLit)))
-          shade = shade.mul(mix(mix(vec3(0.77, 0.87, 1.0), vec3(1.17, 1.08, 0.81), sun), vec3(0.85, 0.93, 0.95), rainy))
-          shade = shade.add(vec3(0.05, 0.08, 0.104).mul(rainy).mul(leaf.y).mul(rockLit))
-          colour.assign(mix(colour, shade, bladeCover))
-        })
+        }
+        asphalt.addAssign(vec3(0.127, 0.19, 0.24).mul(rainy).mul(clamp(scatter.sub(0.49).mul(3.8), 0.0, 1.0)).mul(film).mul(float(0.34).add(dome)).mul(rockLit))
       })
+      asphalt.addAssign(vec3(0.078, 0.091, 0.094).mul(sunbeam).mul(rockLit).mul(smoothstep(0.74, 0.94, fine)).mul(crustMix))
+      if (!stormMode) {
+        let beam = float(0.0)
+        for (const lp of LAMP_POSITIONS) {
+          const D = world.xz.sub(vec2(lp.x, lp.y))
+          beam = beam.add(exp(dot(D, D).mul(-0.00028)))
+        }
+        asphalt.addAssign(vec3(0.354, 0.197, 0.059).mul(beam).mul(float(0.58).add(film.mul(0.76))).mul(float(0.5).add(crustMix)))
+      }
+
+      // 03.3 basalt faces (skipped on flat soil pixels where slope <= 0.001)
+      colour.assign(asphalt)
+      If(slope.greaterThan(0.001), () => {
+        const fault = abs(cFB(g.mul(vec2(0.034, 0.043))).sub(0.524))
+        const strata = float(0.5).add(sin(world.y.mul(0.25).add(cFB(p.mul(0.045)).mul(4.0))).mul(0.5))
+        const rockCol = vec3(0.086, 0.106, 0.14).mul(float(0.22).add(grit.mul(0.87)).add(fine.mul(0.55))).mul(float(0.40).add(sky.mul(0.54)).add(nl.mul(0.89).mul(rockLit))).toVar()
+        rockCol.addAssign(vec3(0.105, 0.14, 0.176).mul(cLobe(dot(N, H), 0.33)).mul(float(0.21).add(rainy.mul(0.59))).mul(rockLit))
+        If(rainy.greaterThan(0.001), () => {
+          const ridgeLight = pow(clamp(dot(N, H), 0.0, 1.0), 44.0)
+          rockCol.addAssign(vec3(0.13, 0.185, 0.23).mul(rainy).mul(rockLit).mul(ridgeLight).mul(float(0.46).add(grit.mul(0.82))))
+        })
+        rockCol.addAssign(vec3(0.039, 0.068, 0.096).mul(pow(float(1.0).sub(nv), 2.0)).mul(sky))
+        rockCol.addAssign(vec3(0.08, 0.59, 0.81).mul(smoothstep(11.0, 71.0, world.y.negate())).mul(float(0.045).add(crustMix.mul(0.18))))
+        rockCol.mulAssign(float(0.84).add(strata.mul(0.22)))
+        rockCol.mulAssign(float(1.0).sub(cBand(fault, 0.001, 0.017).mul(0.18)))
+
+        if (stormMode) {
+          const face = vec2(world.x.mul(0.78).add(world.z.mul(0.46)), world.y)
+          const belt = face.y.add(face.x.mul(0.084)).add(cN(world.xz.mul(0.012)).mul(13.0)).add(grit.mul(1.7))
+          const cleavage = abs(fract(belt.mul(0.034).add(cFB(face.mul(vec2(0.015, 0.038))).mul(0.32))).sub(0.5))
+          const seam = cBand(cleavage, 0.008, 0.074).mul(smoothstep(0.29, 0.61, crustMix))
+          const shelf = smoothstep(0.66, 0.98, N.y)
+          const rust = smoothstep(0.51, 0.77, cFB(g.mul(0.018)).add(strata.mul(0.14)))
+          rockCol.mulAssign(float(1.0).sub(seam.mul(0.38)))
+          rockCol.addAssign(vec3(0.112, 0.06, 0.018).mul(rust).mul(float(0.17).add(seam.mul(0.83))).mul(sky.add(nl.mul(0.6))))
+          rockCol.addAssign(vec3(0.051, 0.076, 0.025).mul(shelf).mul(smoothstep(0.47, 0.75, grit)).mul(field.r))
+          const watered = float(1.0).sub(smoothstep(-36.0, -26.0, world.y.add(crustMix.mul(2.0))))
+          rockCol.assign(mix(rockCol, rockCol.mul(vec3(0.53, 0.70, 0.77)).add(vec3(0.009, 0.039, 0.042).mul(grit)), watered))
+          if (rock) {
+            const nearAlt = abs(world.y.sub(altitude))
+            If(nearAlt.lessThan(3.2).and(field.g.lessThan(0.5)), () => {
+              rockCol.assign(mix(rockCol.mul(0.93), asphalt.mul(0.83), 0.51))
+              rockCol.addAssign(vec3(0.089, 0.106, 0.117).mul(sky).mul(rockLit).mul(float(1.0).sub(smoothstep(1.37, 3.14, nearAlt))))
+            })
+          }
+        } else if (rock) {
+          If(world.y.greaterThan(-0.8).and(world.y.lessThan(3.2)), () => {
+            rockCol.assign(mix(rockCol.mul(0.93), asphalt.mul(0.83), 0.51))
+            rockCol.addAssign(vec3(0.089, 0.106, 0.117).mul(sky).mul(rockLit).mul(float(1.0).sub(smoothstep(1.37, 3.14, world.y))))
+          })
+        }
+        colour.assign(mix(asphalt, rockCol, slope))
+      })
+
+      // 03.3 look1 afternoon light & moss staining
+      const clearWeather = float(1.0).sub(rainy).mul(float(1.0).sub(uCoastalSnow))
+      If(clearWeather.greaterThan(0.001), () => {
+        const gust = cFB(p.mul(vec2(0.021, 0.179)).add(vec2(-0.71, 0.13).mul(uTime)))
+        const moss = mix(vec3(0.165, 0.17, 0.103), vec3(0.477, 0.452, 0.231), smoothstep(0.295, 0.724, cFB(p.mul(0.043)).add(gust.sub(0.49).mul(0.19))))
+        const cover = smoothstep(0.46, 0.7, cFB(p.mul(0.033)).mul(0.77).add(gust.mul(0.23)))
+        const mossWeight = stormMode ? cover.mul(0.61).mul(float(1.0).sub(slope)) : cover.mul(0.61)
+        let afternoon = mix(colour, moss.mul(float(0.6).add(rockLit.mul(0.38))).mul(float(0.5).add(sky)), mossWeight)
+        afternoon = afternoon.mul(mix(vec3(0.657, 0.81, 1.024), vec3(1.32, 1.122, 0.86), sun.mul(float(0.37).add(rockLit.mul(0.63)))))
+        afternoon = afternoon.add(vec3(1.0, 0.792, 0.444).mul(0.21).mul(nl).mul(rockLit).mul(sun))
+        colour.assign(mix(colour, afternoon, clearWeather.mul(float(1.0).sub(pool.mul(rock ? 0.0 : 0.72)))))
+      })
+
+      // Storm procedural ground blades
+      if (stormMode && !rock) {
+        const root = field.r.mul(float(1.0).sub(field.g)).mul(float(1.0).sub(field.a))
+        If(root.greaterThanEqual(0.008), () => {
+          const q = world.xz
+          const patchiness = cFB(q.mul(0.062))
+          const tuft = cN(q.mul(0.183))
+          const tone = clamp(patchiness.mul(0.50).add(crustMix.mul(0.27)).add(tuft.mul(0.23)), 0.0, 1.0)
+          const edge = root.add(tone.sub(0.5).mul(0.64)).add(grit.sub(0.5).mul(0.39))
+          If(edge.greaterThanEqual(0.05), () => {
+            const leaf = vec2(0.34, 0.065).toVar()
+            If(pixel.lessThan(2.25), () => {
+              leaf.assign(mix(stormBladesTsl(q, clamp(pixel.mul(0.43), 0.10, 0.85)), leaf, smoothstep(0.95, 2.25, pixel)))
+            })
+            const bladeCover = smoothstep(0.19, 0.61, edge.add(leaf.x.sub(0.32).mul(0.29))).mul(smoothstep(0.45, 0.84, N.y))
+            let shade = mix(vec3(0.091, 0.148, 0.079), vec3(0.26, 0.342, 0.154), tone)
+            shade = shade.mul(float(0.62).add(leaf.x.mul(0.53)).add(leaf.y.mul(0.13)).add(grit.mul(0.32)))
+            shade = mix(shade, shade.mul(vec3(1.29, 0.95, 0.74)), float(1.0).sub(smoothstep(0.21, 0.54, root)).mul(0.56))
+            shade = shade.mul(float(0.62).add(rockLit.mul(0.32)).add(nl.mul(0.29).mul(rockLit)))
+            shade = shade.mul(mix(mix(vec3(0.77, 0.87, 1.0), vec3(1.17, 1.08, 0.81), sun), vec3(0.85, 0.93, 0.95), rainy))
+            shade = shade.add(vec3(0.05, 0.08, 0.104).mul(rainy).mul(leaf.y).mul(rockLit))
+            colour.assign(mix(colour, shade, bladeCover))
+          })
+        })
+      }
+    }
+
+    if (atlasSurveyed) {
+      If(max(film, pool).greaterThan(0.001), evalCoastalBase)
+    } else {
+      evalCoastalBase()
     }
 
     // Pluggable pre-snow substrate hook (ThemeMaterials / AtlasMaterials)
@@ -540,9 +593,6 @@ export function buildCoastalSurfaceMaterial(uniforms, {
     }
 
     // Snow composition
-    const snowCond = stormMode
-      ? uCoastalSnow.greaterThan(0.001).or(uStormPerennial.greaterThan(0.5))
-      : uCoastalSnow.greaterThan(0.001)
     If(snowCond, () => {
       const flurry = cFB(p.mul(vec2(0.016, 0.047)).add(vec2(0.52, 0.13).mul(cFB(p.mul(0.024)))))
       const drift = cFB(vec2(0.0048, 0.013).mul(p).add(flurry.mul(0.28)))

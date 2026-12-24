@@ -97,10 +97,11 @@ export class BattlefieldInput {
     // stray toolbar button never hijacks Enter to pop open the GM menu instead of the cheat bar.
     window.addEventListener('keydown', e => {
       if (e.key !== 'Enter' || e.isComposing || this.desk.shelled || !this.port.ready) return
-      if (!this.port.playing || this.port.modal || this.port.frame.winner !== null) return
+      // Keep plain Enter as Start while waiting for the first order.
+      if ((!this.port.playing && !e.shiftKey) || this.port.modal || this.port.frame.winner !== null) return
       const active = (e.target as Element | null) ?? document.activeElement
       if (active?.matches?.('input,select,textarea')) return
-      if (active?.closest?.('#gm-panel:not([hidden]),.hud-modal:not([hidden]),.hud-cheat-bar:not([hidden])')) return
+      if (active?.closest?.('#gm-panel:not([hidden]),.hud-modal:not([hidden]),.hud-cheat-bar:not([hidden]),.match-tutorial button')) return
       e.preventDefault()
       e.stopImmediatePropagation()
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
@@ -110,7 +111,7 @@ export class BattlefieldInput {
     window.addEventListener('keyup', e => {
       const key = e.key.toLowerCase()
       this.held.delete(key)
-      if (key === 'b' || isBackquoteKey(e)) this.desk.releaseProduction(e.timeStamp)
+      if (this.port.scenario === 'sc2' ? isBackquoteKey(e) : key === 'b') this.desk.releaseProduction(e.timeStamp)
     }, options)
     window.addEventListener('blur', () => this.clear(), options)
     document.addEventListener('visibilitychange', () => {
@@ -346,6 +347,7 @@ export class BattlefieldInput {
     if (this.desk.shelled || e.isComposing || !this.port.ready) return
     const target = e.target as Element | null
     if (target?.matches?.('input,select,textarea')) return
+    if (target?.closest?.('.match-tutorial button') && ['Enter', ' ', 'Tab'].includes(e.key)) return
     if (this.port.scenario === 'sc2') {
       this.sc2Key(e)
       return
@@ -450,10 +452,14 @@ export class BattlefieldInput {
       return
     }
 
+    // Cancel the targeting cursor before considering a building's queue.
+    if (key === 'x' && this.port.mode) { use('clear'); return }
     const actions = this.desk.view(null).actions
-    let id = actions.find(item => item.key === key.toUpperCase())?.id
+    const letter = key.toUpperCase()
+    // Only consume Shift as a modifier when the current card binds the chord.
+    const shifted = e.shiftKey ? actions.find(item => item.key === 'Shift+' + letter) : undefined
+    let id = shifted?.id ?? actions.find(item => item.key === letter)?.id
     if (!id && key === 'm') id = actions.find(item => item.id === 'move')?.id
-    if (!id && key === 'x' && this.port.mode) id = 'clear'
     if (id) use(id)
   }
 }

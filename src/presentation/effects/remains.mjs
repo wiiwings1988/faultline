@@ -24,7 +24,9 @@ import {
   coalNoiseTsl,
   getBaseOpacity,
   getBaseOutput,
+  getTslMeta,
   safeCloneMaterial,
+  setTslMeta,
 } from '../models/tsl-node-material.mjs'
 
 // One instance per casualty. Geometry, texture maps and the live palette
@@ -103,6 +105,14 @@ export class Remains {
     })()
 
     this.surface?.applyToMaterial(mat)
+    setTslMeta(mat, {
+      wreck: {
+        state: this.state,
+        coverage: this.coverage,
+        prevOutputStage: getTslMeta(live).outputStage ?? null,
+      },
+      outputStage: 'remains',
+    })
     return mat
   }
 

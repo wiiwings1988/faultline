@@ -8,6 +8,7 @@ import {isAbsolute} from 'node:path'
 import {chromium} from 'playwright'
 import {W} from '../src/domain/shared.ts'
 import {buildHash} from '../scripts/build-hash.mjs'
+import {revealGM} from './gm-entry.mjs'
 
 const entry=new URL('../StarCraft3.html',import.meta.url)
 const artifact=new URL('../out/Faultline-Training-01.html',import.meta.url)
@@ -38,6 +39,7 @@ async function open(manual=true){
  await waitPaint(page)
 }
 async function show(){
+ await revealGM(page)
  const toggle=page.locator('#gm-toggle')
  if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click()
  await page.locator('#gm-panel').waitFor({state:'visible'});await toggle.blur();await page.locator('#environment-scene').blur();await waitPaint(page)
@@ -52,8 +54,11 @@ try{
  await open()
  const opening=await state(),openingProjection=await projection(),openingEnv=await environment()
  record('根入口默认训练编制与坐标白盒',opening.scenario==='training'&&opening.frame.tick===0&&opening.frame.pop===17&&openingEnv.scene==='whitebox'&&openingEnv.weather==='clear'&&!opening.frame.entities.some(e=>e.team===1),{scenario:opening.scenario,pop:opening.frame.pop,environment:openingEnv})
- record('GM默认收起且按钮可达',await page.locator('#gm-toggle').isVisible()&&await page.locator('#gm-toggle').getAttribute('aria-expanded')==='false'&&!(await page.locator('#gm-panel').isVisible()))
+ record('GM默认隐藏按钮与面板',await page.locator('#gm-toggle').isHidden()&&await page.locator('#gm-toggle').getAttribute('aria-expanded')==='false'&&!(await page.locator('#gm-panel').isVisible()))
  await shot('root-default')
+ await revealGM(page)
+ record('显示GM面板指令唤出按钮和面板且不启动待命对局',await page.locator('#gm-toggle').isVisible()&&await page.locator('#gm-panel').isVisible()&&JSON.stringify(await state())===JSON.stringify(opening))
+ await page.locator('#gm-close').click()
  await page.locator('#gm-toggle').focus();await page.keyboard.press('Enter');await waitPaint(page)
  record('GM原生按钮可由键盘打开',await page.locator('#gm-panel').isVisible()&&await page.locator('#gm-toggle').getAttribute('aria-expanded')==='true')
  await page.locator('#gm-toggle').blur()
@@ -92,6 +97,13 @@ try{
  await page.locator('#gm-toggle').blur();await page.keyboard.press('Enter');await page.evaluate(()=>window.trainingProbe.step(40));await waitPaint(page)
  const running=await state()
  record('GM操作后原对局可正常开局步进',running.frame.tick===40&&running.playing&&running.modal==='',{tick:running.frame.tick})
+ await page.keyboard.press('Enter')
+ await page.locator('.hud-cheat-input').fill('隐藏gm面板')
+ await page.keyboard.press('Enter')
+ record('局内隐藏GM按钮不改变对局',await page.locator('#gm-toggle').isHidden()&&await page.locator('#gm-panel').isHidden()&&JSON.stringify(await state())===JSON.stringify(running))
+ await page.keyboard.press('Enter')
+ await page.locator('[data-cheat-pill="显示GM面板"]').click()
+ record('局内Enter候选可直接显示GM面板',await page.locator('#gm-toggle').isVisible()&&await page.locator('#gm-panel').isVisible())
  await show();await page.keyboard.press('Escape');await waitPaint(page)
  record('运行中关闭GM不会暂停或发送指令',JSON.stringify(await state())===JSON.stringify(running)&&!(await page.locator('#gm-panel').isVisible()))
  await page.locator('#gm-toggle').blur();await page.keyboard.press('p');await waitPaint(page)
@@ -110,6 +122,9 @@ try{
  await shot('gm-closed-sand')
  await open()
  const panStart=await projection()
+ await revealGM(page)
+ await page.locator('#gm-close').click()
+ await page.locator('#gm-toggle').blur()
  const gmBounds=await page.locator('#gm-toggle').boundingBox()
  await page.mouse.move(gmBounds.x+gmBounds.width/2,gmBounds.y+gmBounds.height/2)
  await page.keyboard.down('ArrowRight');await page.waitForTimeout(120)

@@ -91,7 +91,51 @@ function makeVolumeTexture(bytes, n) {
 }
 
 function yieldSlice() {
-  return new Promise(resolve => setTimeout(resolve, 0))
+  return typeof requestAnimationFrame === 'function'
+    ? new Promise(resolve => requestAnimationFrame(() => resolve()))
+    : new Promise(resolve => setTimeout(resolve, 16))
+}
+
+async function fillChannelAsync(bytes, lattice, n, c, random) {
+  const cells = n ** 3
+  const acc = new Float32Array(cells)
+  let amp = 1
+  let weight = 0
+  for (let m = 4; m <= n; m *= 2) {
+    for (let i = 0; i < m ** 3; ++i) lattice[i] = random() - 0.5
+    const stride = n / m
+    const wrap = m - 1
+    for (let z = 0; z < n; ++z) {
+      const z0 = Math.floor(z / stride)
+      const z1 = (z0 + 1) & wrap
+      const fz = ease(z / stride - z0)
+      for (let y = 0; y < n; ++y) {
+        const y0 = Math.floor(y / stride)
+        const y1 = (y0 + 1) & wrap
+        const fy = ease(y / stride - y0)
+        const b0 = m * (y0 + m * z0)
+        const b1 = m * (y1 + m * z0)
+        const b2 = m * (y0 + m * z1)
+        const b3 = m * (y1 + m * z1)
+        for (let x = 0; x < n; ++x) {
+          const x0 = Math.floor(x / stride)
+          const x1 = (x0 + 1) & wrap
+          const fx = ease(x / stride - x0)
+          const f0 = mix(lattice[b0 + x0], lattice[b0 + x1], fx)
+          const f1 = mix(lattice[b1 + x0], lattice[b1 + x1], fx)
+          const f2 = mix(lattice[b2 + x0], lattice[b2 + x1], fx)
+          const f3 = mix(lattice[b3 + x0], lattice[b3 + x1], fx)
+          acc[x + n * (y + n * z)] += amp * mix(mix(f0, f1, fy), mix(f2, f3, fy), fz)
+        }
+      }
+    }
+    amp *= 0.52
+    weight += amp
+    if (m >= 16) await yieldSlice()
+  }
+  for (let i = 0; i < cells; ++i) {
+    bytes[(i << 2) + c] = clampByte(127.5 + (acc[i] * 212) / (weight + 0.35))
+  }
 }
 
 export class VolumeAsset {
@@ -117,10 +161,11 @@ export class VolumeAsset {
     const lattice = new Float32Array(cells)
     const random = makeVolumeRNG()
     for (let c = 0; c < 3; ++c) {
-      fillChannel(bytes, lattice, size, c, random)
+      await fillChannelAsync(bytes, lattice, size, c, random)
       await yieldSlice()
     }
     paintField(bytes, size, random)
+    await yieldSlice()
     return new VolumeAsset(size, bytes)
   }
 

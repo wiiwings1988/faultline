@@ -4,6 +4,7 @@ import type { MenuDefenseSessionHandlers, MenuDefenseSessionPort } from '../appl
 export type MenuDefenseRequest =
   | { type: 'menu-defense-start' }
   | { type: 'menu-defense-pause', paused: boolean }
+  | { type: 'menu-defense-unlock', kinds: readonly string[] }
 
 export type MenuDefenseReply =
   | { type: 'menu-defense-frame', frame: Frame, paused: boolean }
@@ -60,6 +61,12 @@ export class MenuDefenseMatch implements MenuDefenseSessionPort {
 
   setPaused(paused: boolean): void {
     this.send({ type: 'menu-defense-pause', paused })
+  }
+
+  unlockKinds(kinds: readonly string[]): void {
+    if (kinds.length > 0) {
+      this.send({ type: 'menu-defense-unlock', kinds })
+    }
   }
 
   dispose(): void {

@@ -83,7 +83,10 @@ function castEnamel(textures, team, environment, cloaked) {
     })()
   }
 
-  setTslMeta(material, {teamMaskNode: step(0.5, vFinish.z).mul(step(vFinish.z, 1.5))})
+  setTslMeta(material, {
+    teamMaskNode: step(0.5, vFinish.z).mul(step(vFinish.z, 1.5)),
+    suitEnamel: {suitTeam: uTeam, attribute: 'suitPanel'},
+  })
   return cloaked ? material : attachBattleWeatherCoat(material, {structure: false, snowWeight: 0.22, wetWeight: 1.0})
 }
 

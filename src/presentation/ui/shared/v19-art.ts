@@ -6,14 +6,10 @@ import crestTerran from '../../../../assets/ui/v19/crest-terran.webp'
 import crestZerg from '../../../../assets/ui/v19/crest-zerg.webp'
 import crestProtoss from '../../../../assets/ui/v19/crest-protoss.webp'
 import victoryCrest from '../../../../assets/ui/v19/victory-crest.webp'
-import starcraftLogo from '../../../../assets/ui/v19/starcraft-logo.webp'
-import menuCardVersus from '../../../../assets/ui/v19/menu-card-versus.webp'
-import menuCardQuick from '../../../../assets/ui/v19/menu-card-quick.webp'
-import menuCardCampaign from '../../../../assets/ui/v19/menu-card-campaign.webp'
-import menuCardManual from '../../../../assets/ui/v19/menu-card-manual.webp'
 import loadingMain from '../../../../assets/ui/v19/loading-main.webp'
 import loadingHangar from '../../../../assets/ui/v19/loading-hangar.webp'
 import loadingBattle from '../../../../assets/ui/v19/loading-battle.webp'
+import {v19MenuArt} from './v19-menu-art.ts'
 
 /** Original StarCraft: Ashen Echoes V19 heavy-industrial UI artwork & die-cast relief emblems. */
 export const v19UiArt = {
@@ -25,11 +21,7 @@ export const v19UiArt = {
   crestZerg,
   crestProtoss,
   victoryCrest,
-  starcraftLogo,
-  menuCardVersus,
-  menuCardQuick,
-  menuCardCampaign,
-  menuCardManual,
+  ...v19MenuArt,
   loadingMain,
   loadingHangar,
   loadingBattle,

@@ -33,6 +33,7 @@ import {
   getBaseOutput,
   getTslMeta,
   safeCloneMaterial,
+  setTslMeta,
 } from '../models/tsl-node-material.mjs'
 
 // Stage-owned uniforms, sampled on the target's rest surface before skinning.
@@ -122,6 +123,16 @@ export function erosionPaint(source, mesh, panel, sites, timing) {
     outCol = mix(outCol, min(silver, vec3(0.93)), wet.mul(expose))
     return vec4(outCol, base.a)
   })()
+
+  setTslMeta(copy, {
+    erosion: {
+      sites,
+      timing,
+      uSites,
+      uTiming,
+      hasSuitBind,
+    },
+  })
 
   return copy
 }

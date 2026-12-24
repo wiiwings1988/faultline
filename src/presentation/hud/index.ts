@@ -4,12 +4,13 @@ import {
   type HotkeyPreset, type Kind, type RosterMode, type Sc2Race,
 } from '../../domain/shared.ts'
 import {
-  isSc2Kind, isSc2ProtossKind, isSc2WorkerKind, isSc2ZergKind,
+  isSc2Kind, isSc2ProtossKind, isSc2WorkerKind, isSc2ZergKind, SC2_SCALE,
 } from '../../units/sc2-terran.ts'
 import {sc2DataUnitForKind} from '../../units/sc2-gamedata.generated.ts'
 import {MISSILE_PODS} from '../../units/missile-pods.ts'
+import {GHOST} from '../../units/ghost.ts'
 import {Housing} from './housing.mjs'
-import {Communications} from './communications.ts'
+import {Communications, type RadioOptions} from './communications.ts'
 import {CommandDeck, key} from './controls.ts'
 import {icon, unitName} from './icons.ts'
 import {ProductionPanel} from './production.ts'
@@ -17,6 +18,8 @@ import {dispatchStatus} from './dispatch.ts'
 import {glyph, stamps} from './glyphs.ts'
 import {Inspector} from './inspector.ts'
 import {Radar, type MapInput} from './radar.ts'
+import {AmbushEdges} from './ambush.ts'
+import {TutorialPanel, type TutorialOptions} from './tutorial.ts'
 import {v19UiArt} from '../ui/shared/v19-art.ts'
 import {syncBattleCursorTheme} from '../ui/shared/cursors.ts'
 import {installV19Foundry} from '../ui/shared/v19-foundry.ts'
@@ -35,7 +38,7 @@ const shell = `${stamps}
   </div>
   <div class="hud-bank telemetry">
     <span data-tip="战场时间">${glyph('clock')}<b id="hud-time"></b></span>
-    <span data-tip="晶矿 / 辉晶储量">${glyph('mineralCluster')}<b id="hud-money"></b></span>
+    <span id="hud-money-box" data-tip="晶矿 / 辉晶储量">${glyph('mineralCluster')}<b id="hud-money"></b></span>
     <span id="hud-gas-box" data-tip="高能瓦斯储量" hidden>${glyph('gasCells')}<b id="hud-gas">0</b></span>
     <span id="hud-pop-box" data-tip="已用人口 / 上限">${glyph('capacity')}<b id="hud-pop"></b></span>
   </div>
@@ -46,7 +49,7 @@ const shell = `${stamps}
   <div class="hud-cheat-row">
     <span class="cheat-tag">[GM指令]</span>
     <input class="hud-cheat-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"
-      placeholder="输入秘籍、美术场景或科技名（如 美术场景 / show me the money / 全满科技 / 兴奋剂）…" aria-label="输入星际秘籍、场景切换或科技指令">
+      placeholder="输入指令，如 显示GM面板 / 重看新手引导 / show me the money…" aria-label="输入星际秘籍、场景切换或科技指令">
     <span class="cheat-hint"><kbd>Tab</kbd> 补全 · <kbd>Enter</kbd> 执行 · <kbd>Esc</kbd> 关闭</span>
   </div>
 </form>
@@ -81,33 +84,45 @@ const legacyHelp = [
   ['火蝠', 'F1 选火蝠，Q 后左键锁向，右键移动，再按 Q 停火。满热强制散热。'],
   ['镜头', '中键拖动或方向键平移，滚轮缩放。V 到敌营，J 到交战区。'],
   ['时间', 'Tab 切换倍速，P 暂停。发出首条命令也可启动演练。'],
-  ['秘籍', '对局中按 Enter 呼出秘籍栏（或点开右上 GM 面板），支持 show me the money、black sheep wall 等经典指令。'],
+  ['秘籍', '对局中按 Enter 输入「显示GM面板」打开面板。指令栏也支持 show me the money、black sheep wall 等经典指令。'],
 ].map(([title, text]) => '<dt>' + title + '</dt><dd>' + text + '</dd>').join('')
 
 function buildSc2Help(race: Sc2Race, preset: HotkeyPreset, roster: RosterMode): string {
   const isStd = preset === 'standard'
+  const stance = isStd ? 'V' : 'R'
+  const mixedPack = isStd ? 'Z' : 'Shift+R'
   const heavy = unitName('sc2_marauder', roster)
   const presetName = isStd ? '方案 B · 星际 II 标准' : '方案 A · 左手分区（默认）'
+  const presetHint = `${presetName}。按 F10 在暂停终端切换方案。混编按 Tab 切换兵种，键位看当前指令卡。`
+  const orders = isStd
+    ? 'A 攻击移动 / M 移动 / S 停止 / H 坚守 / P 巡逻。'
+    : 'A 攻击移动 / S 停止 / D 坚守 / F 巡逻 / G 移动。战斗技能固定在 Q W E R，未解锁的技能留空。'
+  const mixedHint = '混选时若正反操作同键，按 Shift 加原键执行反向操作。'
   if (race === 'zerg') {
     return [
-      ['当前键位', `${presetName}（按 F10 或 Esc 可随时在暂停终端内一键切换 A / B 两套方案）。`],
+      ['当前键位', presetHint],
+      ['战斗指令', orders + mixedHint],
       ['胜负目标', '铺展菌毯并孵化虫群吞噬矿脉，摧毁敌方全部建筑即可获胜。'],
       ['工蜂变异', isStd
-        ? '工蜂支持自动续采（建造完毕或停步后自动回矿/补气）：B 基础建筑（H 孵化所 / E 萃取场 / S 分裂池 / V 进化腔 / R 蟑螂巢 / B 毒爆巢 / C 脊针 / A 孢子），V 高级建筑。'
-        : '工蜂支持自动续采（建造完毕或停步后自动回矿/补气）：Q 基础建筑、W 高级建筑，子菜单统一按 Q W E R / A S D F 盲按，E 采集，X 返回。'],
+        ? '工蜂支持自动续采（建造完毕或停步后自动回矿/补气）。B 基础建筑（H 孵化场 / E 萃取场 / S 分裂池 / V 进化腔 / R 蟑螂巢 / B 毒爆巢 / C 脊针 / A 孢子），V 高级建筑。'
+        : '工蜂支持自动续采（建造完毕或停步后自动回矿/补气）。Q 基础建筑、W 高级建筑，子菜单用 Q W E R / A S D F，E 采集，X 返回。'],
       ['主巢孵化', isStd
-        ? '选中孵化所：S 选中周边全部幼虫 → D 工蜂 / V 王虫 / Z 跳虫 / R 蟑螂 / H 刺蛇 / T 飞龙 / C 腐化 / A 百生兽 / F 感染 / E 飞蛇 / U 雷兽；主巢 Q 产虫后、P 王虫提速、L 升虫穴/主巢。'
-        : '选中孵化所：Q 选中周边全部幼虫 → 按 5×3 格子顺序 Q W E R T / A S D F G / Z 变异全部虫群；主巢 W 产虫后、A 王虫提速、Z 升虫穴/主巢。'],
+        ? '选中孵化场后，S 选幼虫，Q 产虫后，P 王虫提速，L 升虫穴或虫巢。幼虫变异用 D 工蜂 / V 王虫 / Z 跳虫 / R 蟑螂 / H 刺蛇 / T 飞龙 / C 腐化 / A 百生兽 / F 感染 / E 飞蛇 / U 雷兽。'
+        : '选中孵化场后，Q 选幼虫，W 产虫后，A 王虫提速，Z 升虫穴或虫巢。幼虫按 Q W E R T / A S D F G / Z 变异。~ 调度台「孵化场」页沿用幼虫键位，C 产虫后。'],
       ['虫后与技能', isStd
-        ? '虫后 V 注入幼虫 / C 铺菌毯瘤 / T 输血；跳虫/刺蛇 E 变异，蟑螂 V 变破坏者（C 胆汁），感染者 F 真菌，飞蛇 D 绑架 / B 毒云；混编时 Tab 切换兵种。'
-        : '所有虫群单位主动技能统一在左手上排：虫后 Q 注卵 / W 铺菌毯瘤 / E 输血；破坏者/感染者/潜伏者/飞蛇均按 Q / W 施放；混编时 Tab 切换兵种。'],
+        ? '虫后 V 注卵 / C 铺菌毯瘤 / T 输血。跳虫和刺蛇 E 变异，蟑螂 V 变破坏者，破坏者 C 胆汁，感染者 F 真菌，飞蛇 D 绑架 / B 毒云。'
+        : '虫后 Q 注卵 / W 铺菌毯瘤 / E 输血。破坏者 Q 胆汁，感染者 Q 真菌，飞蛇 Q 绑架 / W 毒云。'],
+      ['王虫与眼虫', isStd
+        ? '王虫 V 变眼虫，D 卸载。王虫和眼虫均按 B 开始或停止铺毯。'
+        : '王虫 Q 变眼虫，W 开始或停止铺毯，R 卸载。变成眼虫后按 Q 开始或停止铺毯。'],
       ['左侧编队与空格', '左侧上方是生产调度和基地，下方只显示已编组的部队。Ctrl + 数字保存编队，点击头像选组，再点定位。空格回看交战位置。'],
-      ['星际秘籍', '局内按 Enter 呼出指令栏（或打开右上 GM 面板），支持 show me the money、black sheep wall、operation cwal、power overwhelming 等经典秘籍。'],
+      ['星际秘籍', '局内按 Enter 输入「显示GM面板」打开面板。指令栏也支持 show me the money、black sheep wall、operation cwal、power overwhelming 等经典秘籍。'],
     ].map(([title, text]) => '<dt>' + title + '</dt><dd>' + text + '</dd>').join('')
   }
   if (race === 'protoss') {
     return [
-      ['当前键位', `${presetName}（按 F10 或 Esc 可随时在暂停终端内一键切换 A / B 两套方案）。`],
+      ['当前键位', presetHint],
+      ['战斗指令', orders + mixedHint],
       ['胜负目标', '构筑水晶塔灵能矩阵折跃星灵大军，摧毁敌方全部建筑即可获胜。'],
       ['探机折跃', isStd
         ? '探机放下折跃信标后自动回矿续采：B 基础建筑（N 枢纽 / E 水晶塔 / A 同化炉 / G 传送门 / F 锻炉 / Y 控制核心 / C 光子炮台），V 高级建筑。'
@@ -116,30 +131,36 @@ function buildSc2Help(race: Sc2Race, preset: HotkeyPreset, roster: RosterMode): 
         ? '传送门：Z 狂热者 / S 追猎者 / E 哨兵 / H 使徒 / T 高阶圣堂 / D 暗影圣堂（G/M 切换折跃门）；星灵枢纽 C 星空加速。'
         : '传送门/机械台/星门统一按格子顺序 Q W E R T A 生产（Z 切换折跃门）；星灵枢纽 E 星空加速。'],
       ['灵能施法', isStd
-        ? '追猎者 B 闪烁，哨兵 G 守护盾，高阶圣堂 T 灵能风暴 / F 反馈 / C 合体执政官，干扰者 V 净化新星，折跃棱镜 E 相位模式 / D 卸载；混编时 Tab 切换兵种。'
-        : '追猎者 Q 闪烁，哨兵 Q 守护盾，高阶圣堂 Q 灵能风暴 / W 反馈 / C 合体执政官，干扰者 Q 净化新星，棱镜 Q 相位 / V 卸载；混编时 Tab 切换兵种。'],
+        ? '追猎者 B 闪烁，哨兵 G 守护盾，干扰者 V 净化新星。高阶圣堂 T 灵能风暴 / F 反馈。高阶和暗影圣堂均按 C 合体。'
+        : '追猎者 Q 闪烁，哨兵 Q 守护盾，干扰者 Q 净化新星。高阶圣堂 Q 灵能风暴 / W 反馈。风暴未研发时 Q 留空，反馈仍用 W。高阶和暗影圣堂均按 E 合体。'],
+      ['折跃棱镜', isStd ? 'E 切换运输与相位模式，两种模式均按 D 卸载。' : 'Q 切换运输与相位模式，两种模式均按 R 卸载。'],
       ['左侧编队与空格', '左侧上方是生产调度和基地，下方只显示已编组的部队。Ctrl + 数字保存编队，点击头像选组，再点定位。空格回看交战位置。'],
-      ['星际秘籍', '局内按 Enter 呼出指令栏（或打开右上 GM 面板），支持 show me the money、black sheep wall、operation cwal、power overwhelming 等经典秘籍。'],
+      ['星际秘籍', '局内按 Enter 输入「显示GM面板」打开面板。指令栏也支持 show me the money、black sheep wall、operation cwal、power overwhelming 等经典秘籍。'],
     ].map(([title, text]) => '<dt>' + title + '</dt><dd>' + text + '</dd>').join('')
   }
   return [
-    ['当前键位', `${presetName}（按 F10 或 Esc 可随时在暂停终端内一键切换 A / B 两套方案）。`],
+    ['当前键位', presetHint],
+    ['战斗指令', orders + mixedHint],
     ['胜负目标', '采集晶矿与高能瓦斯扩张基地，摧毁敌方全部建筑即可获胜。'],
     ['SCV 基建', isStd
       ? 'SCV 建造与维修完毕后自动回矿/补气：B 基础建筑（C 基地 / S 补给站 / R 精炼厂 / B 兵营 / E 工程站 / U 地堡 / T 防空塔），V 高级建筑，R 维修，G 采集。'
       : 'SCV 建造与维修完毕后自动回矿/补气：Q 基础建筑、W 高级建筑，子菜单按格子顺序 Q W E R / A S D F 建造，E 采集，R 维修，T 暂停施工。'],
     ['产兵与挂件', isStd
-      ? `兵营 A 枪兵 / F 火蝠 / R 死神 / D ${heavy} / G 幽灵` + (roster === 'custom' ? ' / E 医护' : '') + '。底排 Z 加挂科技实验室、C 反应堆、L 起飞降落。基地 B 升星轨、P 升行星要塞。'
-      : `兵营/重工/星港上两排按 Q W E R T / A 产兵，兵营 R 训练${heavy}。底排固定 Z 科技实验室、C 反应堆、V 起飞降落。基地 W 升星轨、E 升要塞。`],
+      ? `兵营 A 枪兵 / F 火蝠 / R 死神 / D ${heavy} / G 幽灵` + (roster === 'custom' ? ' / E 医护' : '') + '。底排 Z 加挂科技实验室、C 反应堆、L 起飞降落。基地 B 升星轨、P 升行星要塞。要塞 S 造 SCV，Shift+S 停止。'
+      : `兵营/重工/星港上两排按 Q W E R T / A 产兵，兵营 R 训练${heavy}。底排固定 Z 科技实验室、C 反应堆、V 起飞降落。基地 W 升星轨、E 升要塞。星轨 W 扫描、E 矿骡、R 补给。`],
     ['兵营实验室', (isStd
       ? roster === 'custom' ? '点选挂件研发 T 兴奋剂、S 战斗护盾。J 飞羽系统需星港。' : '点选挂件研发 T 兴奋剂、S 战斗护盾、V 震撼弹。'
-      : '点选挂件，研究键随未完成项顺序排列。' + (roster === 'custom' ? '飞羽系统需星港。' : ''))],
+      : '点选科技实验室，Q 兴奋剂、W 战斗护盾、E ' + (roster === 'custom' ? '飞羽系统（需星港）。' : '震撼弹。') + '研究完成后，其他项目键位不变。')],
     ...(roster === 'custom' ? [[`${MISSILE_PODS.name} 04A`, `在兵营加挂科技实验室后训练。${MISSILE_PODS.erosionTip}停步锁定地面目标，双舱用 ${MISSILE_PODS.open} 秒展开，左右各发一枚反甲导弹。中途移动会取消尚未发射的导弹。脱战后保持展开 ${MISSILE_PODS.hold} 秒，便于短距离换位。`]] : []),
+    ...(roster === 'custom' ? [['幽灵 01A', `按 ${stance} 后左键定向，卧倒后自动狙击可见生物。再次按 ${stance} 或移动可收架。站卧混选时 ${stance} 部署、${mixedPack} 收架。小地图菱形标出己方幽灵，虚线扇形表示预览或部署中，实线表示已警戒。遇袭方前两枪看屏边橙色箭头，第三枪起箭头变红，小地图红色虚线圈提示大致范围。`]] : []),
     ['战术技能', isStd
-      ? `战斗指令 A 进攻 / M 移动 / S 停止 / H 坚守 / P 巡逻。火蝠 Q 平推，医护 E 治疗，枪兵/${heavy} T 兴奋剂，幽灵 R 狙击 / E EMP / C 隐形，坦克/维京/解放者 E 变形（D 解除），运输机 B 推进 / D 空投。混编时 Tab 切兵种。`
-      : `右侧战术格 A 进攻 / S 停止 / D 坚守 / F 巡逻 / G 移动。左舱上排为火蝠 Q 平推、枪兵/${heavy} Q 兴奋剂、坦克/维京/解放者 Q 变形、幽灵 Q 狙击 / W EMP / C 隐形。混编时 Tab 切兵种。`],
+      ? `${roster === 'custom' ? '火蝠 Q 平推，医护 E 治疗。' : '火蝠、'}枪兵和${heavy} T 兴奋剂。幽灵 R 狙击 / E EMP / C 隐形。`
+      : `${roster === 'custom' ? '火蝠 Q 平推，医护 Q 治疗。' : '火蝠、'}枪兵和${heavy} Q 兴奋剂。幽灵 Q 狙击 / W EMP / E 隐形。`],
+    ['机械与空军', isStd
+      ? '坦克和解放者 E 部署 / D 收起，寡妇雷 E 潜地 / D 起身，维京 D 降落 / E 起飞，运输机 B 推进 / D 卸载。'
+      : '坦克、维京和解放者 Q 变形。寡妇雷 Q 潜地或起身，地上地下混选时 Q 潜地、Shift+Q 起身。运输机 Q 推进 / R 卸载。'],
     ['左侧编队与空格', '左侧上方是生产调度和基地，下方只显示已编组的部队。Ctrl + 数字保存编队，点击头像选组，再点定位。空格回看交战位置。'],
-    ['星际秘籍', '局内按 Enter 呼出指令栏（或打开右上 GM 面板），支持 show me the money、black sheep wall、operation cwal、power overwhelming 等经典秘籍。'],
+    ['星际秘籍', '局内按 Enter 输入「显示GM面板」打开面板。指令栏也支持 show me the money、black sheep wall、operation cwal、power overwhelming 等经典秘籍。'],
   ].map(([title, text]) => '<dt>' + title + '</dt><dd>' + text + '</dd>').join('')
 }
 
@@ -211,7 +232,7 @@ class Dialog {
       const popTitle = activeRace === 'zerg' ? '控制' : activeRace === 'protoss' ? '灵能' : '人口'
       const presetDigest = preset === 'standard'
         ? '当前：星际 II 标准（B/V 建造 · A/M/S/H/P 战斗 · T 兴奋剂 / B 闪烁 / V 注卵 · ~ 调度台）'
-        : '当前：左手分区（QWER 技能建造 · ASDF 走位开火 · ~ 调度台 · 空格 警报 · Tab 切混编）'
+        : '当前：左手分区（QWER 固定技能位 · ASDFG 战斗指令 · ~ 调度台 · 空格 警报 · Tab 切兵种）'
       const preferences = `<div class="pause-audio-row">
         ${key('speed', '切换倍速', '切换游戏速度，返回战场后生效', '速度 · ' + v.speed + '×', 'v19-btn')}
         ${key('mute', '切换音效静音', '开启或关闭全局音效与配音', '音效 · ' + (v.muted ? '静音' : '开启'), 'v19-btn')}
@@ -225,8 +246,8 @@ class Dialog {
               ${key('voice-lang', '切换单位配音', '切换单位中英文语音', '配音 · ' + (v.voiceLang === 'en' ? '英文' : '中文'), 'v19-btn')}
             </div>
             <div class="pause-preset-row">
-              ${key('hotkey:grid', '方案 A 左手分区', '切换为方案 A：MOBA+RTS 左手三排分区热键（默认推荐）', '方案 A · 左手分区', 'v19-btn' + (preset === 'grid' ? ' active amber' : ''))}
-              ${key('hotkey:standard', '方案 B 星际 II 标准', '切换为方案 B：星际争霸 II 原版英文首字母标准热键', '方案 B · 星际 II 标准', 'v19-btn' + (preset === 'standard' ? ' active amber' : ''))}
+              ${key('hotkey:grid', '方案 A 左手分区', '切换到方案 A，战斗技能固定在 Q W E R', '方案 A · 左手分区', 'v19-btn' + (preset === 'grid' ? ' active amber' : ''))}
+              ${key('hotkey:standard', '方案 B 星际 II 标准', '切换到方案 B，按兵种使用经典键位', '方案 B · 星际 II 标准', 'v19-btn' + (preset === 'standard' ? ' active amber' : ''))}
             </div>
             <div class="pause-preset-digest">${presetDigest}</div>
             ${preferences}
@@ -423,6 +444,9 @@ type CheatSuggestion = {
 }
 
 const CHEAT_SUGGESTIONS: readonly CheatSuggestion[] = [
+  {code: '显示GM面板', label: '显示 GM 面板', search: '显示gm面板'},
+  {code: '隐藏GM面板', label: '隐藏 GM 面板', search: '隐藏gm面板'},
+  {code: '重看新手引导', label: '重看新手引导', search: '重看新手引导 教学'},
   {
     code: '美术场景',
     label: '美术场景 · 切换地表/白盒',
@@ -490,13 +514,19 @@ export class Hud {
   private production: ProductionPanel
   private inspector: Inspector
   private radar: Radar
+  private ambush: AmbushEdges
+  private tutorial: TutorialPanel
   private commands: CommandDeck
   private dialog: Dialog
   private root: HTMLElement
   private leftRail: HTMLElement
   private leftRailKey = ''
+  private leftRailFastKey = ''
   private groups: HTMLElement
+  private extraGroups: HTMLElement
   private groupKey = ''
+  private groupFastKey = ''
+  private messageEl: HTMLElement
   private tip: HTMLElement
   private cheatForm: HTMLFormElement
   private cheatInput: HTMLInputElement
@@ -519,12 +549,14 @@ export class Hud {
     use: (id: string, shift?: boolean) => void,
     map: MapInput,
     uiSound?: (cue: string) => void,
+    tutorialOptions?: TutorialOptions,
+    radio?: RadioOptions,
   ) {
     installV19Foundry()
     this.root = host
     host.innerHTML = shell
     this.housing = new Housing(host)
-    this.radio = new Communications(host.querySelector('.radio canvas')!)
+    this.radio = new Communications(host.querySelector('.radio canvas')!, radio)
     this.production = new ProductionPanel(host)
     this.radar = new Radar(host.querySelector('#minimap')!, map, () => {
       if (!this.currentMode || this.currentMode.startsWith('build:') || this.currentMode.startsWith('menu:')) {
@@ -535,7 +567,11 @@ export class Hud {
     this.commands = new CommandDeck(host.querySelector('.hud-actions')!)
     this.dialog = new Dialog(host.querySelector('.hud-modal')!)
     this.leftRail = host.querySelector('.hud-left-rail')!
+    this.ambush = new AmbushEdges(host)
+    this.tutorial = new TutorialPanel(host, tutorialOptions)
     this.groups = host.querySelector('.hud-groups')!
+    this.extraGroups = host.querySelector('.extra-groups')!
+    this.messageEl = host.querySelector<HTMLElement>('.hud-message')!
     this.tip = host.querySelector('.hud-tip')!
     this.cheatForm = host.querySelector<HTMLFormElement>('.hud-cheat-bar')!
     this.cheatInput = host.querySelector<HTMLInputElement>('.hud-cheat-input')!
@@ -628,6 +664,12 @@ export class Hud {
       const id = button?.dataset.action
       if (!id || (repeated && e.detail && /^plan:(inc|dec):/.test(id))) return
       this.tooltip()
+      if (id.startsWith('tutorial:')) {
+        button?.blur()
+        use(id)
+        uiSound?.('click')
+        return
+      }
       if (id.startsWith('score-tab:')) {
         uiSound?.('uiTab')
         this.dialog.setTab(id.slice(10) === 'units' ? 'units' : 'summary')
@@ -736,7 +778,10 @@ export class Hud {
     }
   }
 
-  private shortcuts(v: HudView): void {
+  private shortcuts(v: HudView, selSig: string, groupsSig: string): void {
+    const fastKey = `${v.frame.tick}|${selSig}|${groupsSig}`
+    if (fastKey === this.groupFastKey) return
+    this.groupFastKey = fastKey
     const selected = v.selection.map(e => e.id)
     const current = new Set(v.frame.entities.filter(e => !e.team).map(e => e.id))
     const groups = [...v.groups].map(([n, ids]) => [n, ids.filter(id => current.has(id)).length] as const).filter(([, n]) => n)
@@ -751,7 +796,7 @@ export class Hud {
           '点击或 Ctrl + ' + n + ' 保存当前编队', '<kbd>' + n + '</kbd><span>' + (live ? '编队' : '未编组') + '</span><b>' +
           (live ? ids.length : '−') + '</b>', active ? 'active' : '', !live && !v.selection.some(e => e.team === 0))
       }).join('')
-      this.root.querySelector('.extra-groups')!.innerHTML = groups.filter(([n]) => !/[1-4]/.test(n)).map(([n, count]) =>
+      this.extraGroups.innerHTML = groups.filter(([n]) => !/[1-4]/.test(n)).map(([n, count]) =>
         key('group:' + n, '编队 ' + n, '选择编队，再按一次定位', '<kbd>' + n + '</kbd>' + glyph('army') + count)).join('')
     }
   }
@@ -763,6 +808,7 @@ export class Hud {
     let list: CheatSuggestion[]
     if (!q) {
       const defaults = [
+        '显示GM面板',
         '美术场景',
         'show me the money',
         'black sheep wall',
@@ -812,7 +858,7 @@ export class Hud {
     if (document.activeElement === this.cheatInput) this.cheatInput.blur()
   }
 
-  private renderLeftRail(v: HudView, race: Sc2Race): void {
+  private renderLeftRail(v: HudView, race: Sc2Race, selSig: string, groupsSig: string): void {
     const isSc2 = v.scenario === 'sc2'
     const roster = v.frame.rosterMode ?? v.rosterMode
     if (this.root.dataset.scenario !== v.scenario) {
@@ -822,10 +868,15 @@ export class Hud {
     if (!isSc2) {
       if (this.leftRailKey) {
         this.leftRailKey = ''
+        this.leftRailFastKey = ''
         this.leftRail.replaceChildren()
       }
       return
     }
+    const subSig = v.groupSubgroups ? [...v.groupSubgroups.entries()].map(([k, val]) => `${k}:${val}`).join(',') : ''
+    const fastKey = `${v.frame.tick}|${race}|${roster??''}|${v.skinMode}|${v.production?1:0}|${v.activeSubgroup??''}|${selSig}|${groupsSig}|${subSig}`
+    if (fastKey === this.leftRailFastKey) return
+    this.leftRailFastKey = fastKey
     const allies = v.frame.entities.filter(e => e.team === 0 && e.hp > 0 && e.started !== false)
     const allyById = new Map<number, (typeof allies)[number]>()
     for (const a of allies) allyById.set(a.id, a)
@@ -965,8 +1016,12 @@ export class Hud {
     host.replaceChildren()
   }
 
-  render(v: HudView): void {
-    if (!this.cheatForm.hidden && (!v.playing || v.modal || v.frame.winner !== null)) {
+  prepareTutorial(v: HudView) {
+    return this.tutorial.prepare(v, !this.cheatForm.hidden)
+  }
+
+  render(v: HudView, frameSeconds?: number): void {
+    if (!this.cheatForm.hidden && (v.modal || v.frame.winner !== null)) {
       this.closeCheatBar()
     }
     const activeRace = resolveActiveRace(v)
@@ -974,37 +1029,51 @@ export class Hud {
     // A local response on targeting or on the selected squad's opening shot.
     // Simulation time keeps the material still while paused and during postgame.
     if (tick < this.lastTick || activeRace !== this.activePlayerRace) this.pulseAt = -HZ
+    const tickChanged = tick !== this.lastTick
     if (v.playing && !v.modal && v.frame.winner === null) {
       const targeting = v.mode !== this.currentMode && v.mode.startsWith('ability:')
-      const firing = tick !== this.lastTick && tick - this.pulseAt >= HZ && v.frame.fx.some(fx =>
+      const firing = tickChanged && tick - this.pulseAt >= HZ && v.selection.length > 0 && v.frame.fx.some(fx =>
         fx.type === 'shot' && fx.team === 0 && v.selection.some(unit => unit.id === fx.shooterId))
       if (targeting || firing) this.pulseAt = tick
     }
+    const modeChanged = v.mode !== this.currentMode
     this.lastTick = tick
     this.currentMode = v.mode
     this.activePlayerRace = activeRace
     this.activeTechRoster = v.scenario === 'sc2' ? v.frame.rosterMode ?? v.rosterMode : undefined
     syncBattleCursorTheme(activeRace)
+    const selSig = v.selection.length ? v.selection.map(e => e.id).join(',') : ''
+    let groupsSig = ''
+    for (const [k, ids] of v.groups) {
+      if (ids.length) groupsSig += `${k}:${ids.join(',')};`
+    }
     const pulse = Math.max(0, 1 - (tick - this.pulseAt) / (HZ * .55)) ** 2
     this.housing.render(!!v.production, v.production?.quick, activeRace, tick / HZ, pulse)
     this.header(v, activeRace)
-    this.renderLeftRail(v, activeRace)
+    this.renderLeftRail(v, activeRace, selSig, groupsSig)
+    this.ambush.render(v)
     this.radar.render(v)
     this.inspector.render(v)
     this.production.render(v)
     if (!v.production) {
       this.commands.render(v, dispatchStatus(v.plan, v.frame))
-      this.radio.render(v)
+      this.radio.render(v, frameSeconds)
     }
     this.dialog.render(v)
-    this.shortcuts(v)
-    const msg = this.root.querySelector<HTMLElement>('.hud-message')!
+    this.shortcuts(v, selSig, groupsSig)
+    this.tutorial.render(v, !this.cheatForm.hidden)
     const aim = v.actions.find(a => a.id === v.mode)
     const label = aim ? aim.label : v.mode.startsWith('build:') ? D[v.mode.slice(6) as Kind]?.name : ''
-    const line = v.message || (v.mode === 'heal' ? '优先治疗　左键指定友方地面生物或飞行死神 · 右键取消'
+    const line = v.message || (v.mode === 'ability:ghost_deploy' ? `左键定向 · 最远 ${GHOST.range/SC2_SCALE} 格 · 近 ${GHOST.minRange/SC2_SCALE} 格盲区 · 斜纹需补视野 · 右键取消`
+      : v.mode === 'heal' ? '优先治疗　左键指定友方地面生物或飞行死神 · 右键取消'
       : label ? label + '　左键指定位置 · 右键取消' : '')
-    if (msg.textContent !== line) msg.textContent = line
-    if (this.activeTip && (!this.activeTip.isConnected || !this.activeTip.getClientRects().length)) this.tooltip()
-    if (this.activeTip && this.activeTip.dataset.tip !== this.tip.textContent) this.tooltip(this.activeTip)
+    if (this.messageEl.textContent !== line) this.messageEl.textContent = line
+    if (this.activeTip) {
+      if (!this.activeTip.isConnected || this.activeTip.hidden || ((tickChanged || modeChanged) && !this.activeTip.getClientRects().length)) {
+        this.tooltip()
+      } else if (this.activeTip.dataset.tip !== this.tip.textContent) {
+        this.tooltip(this.activeTip)
+      }
+    }
   }
 }

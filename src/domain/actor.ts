@@ -1,4 +1,5 @@
 import { FirebatCycle } from './firebat-cycle.ts'
+import type { GhostPost, GhostSite } from '../units/ghost.ts'
 import type { CliffJump, Sc2ActorRuntimeState } from './sc2-data/state.ts'
 import { SC2_TERRAN_STATS, isSc2Kind } from '../units/sc2-terran.ts'
 import {
@@ -170,6 +171,8 @@ export class Actor {
   maxEnergy = 0
   flying = false
   cloaked = false
+  ghost?: GhostPost
+  ghostSite?: GhostSite
   fieldCloakTicks = 0
   burrowed = false
   stimTicks = 0
@@ -321,6 +324,9 @@ export class Actor {
   }
 
   get ready(): boolean { return this.build >= 1 && this.hp > 0 }
+  get concealed(): boolean {
+    return this.cloaked || this.fieldCloakTicks > 0 || this.ghost?.phase === 'prone'
+  }
   get mobile(): boolean { return this.flying || this.uprooted || !D[this.kind].building }
   get orders(): readonly Order[] { return this.commands }
   get busy(): boolean { return this.commands.length >= 32 }

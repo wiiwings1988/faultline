@@ -568,6 +568,9 @@ function variant(original, uniforms, role, flat, river) {
   return buildCoastalSurfaceMaterial(cfg.uniforms, {
     ...cfg,
     sourceSurvey,
+    atlasSurveyed: true,
+    atlasGround,
+    atlasSourceEnabled: uSourceEnabled,
     substrateHook: ctx => {
       const {world, N, light, H, sky, rockLit, sun, rainy, film, pool, road, slope, field, colour, wetNoise, terrainTime, atlasPowderVar} = ctx
       const atlasLand = samplers.createAtlasLand({wetNoise, terrainTime, atlasGround, atlasPowderVar})
@@ -598,7 +601,7 @@ function variant(original, uniforms, role, flat, river) {
       lit = lit.add(vec3(0.134, 0.171, 0.217).mul(sheen).mul(rockLit).mul(float(0.11).add(metal.mul(0.48)).add(film.mul(0.41))))
       lit = lit.mul(samplers.seatShade(world.xz))
       lit = lit.add(pigment.mul(floorTex.surface.z).mul(0.69))
-      colour.assign(mix(colour, lit, float(0.963).sub(film.mul(0.17)).sub(pool.mul(0.49))))
+      colour.assign(select(max(film, pool).greaterThan(0.001), mix(colour, lit, float(0.963).sub(film.mul(0.17)).sub(pool.mul(0.49))), lit))
     },
   })
 }

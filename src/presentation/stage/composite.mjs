@@ -263,16 +263,21 @@ function buildFilmMaterial(u, mode) {
     const c = raw.toVar()
     const h = sampleDepth(screenUV)
     const occ = float(0.0).toVar()
+    const world = vec3(0.0).toVar()
+    const hasWorld = int(0).toVar()
 
     if (!base) {
-      const world = filmWorld(screenUV, h)
-      const surfaceOk = storm
-        ? u.standingWater.greaterThan(0.01).and(h.lessThan(0.9999))
-        : u.standingWater.greaterThan(0.01).and(abs(world.y).lessThan(1.3)).and(h.lessThan(0.9999))
-      If(surfaceOk, () => {
-        const wet = storm ? wetSurface.stormWetMask(world) : wetSurface.coastalWetMask(world.xz)
-        If(wet.greaterThan(0.14), () => {
-          c.assign(filmPuddle(c, world, wet))
+      If(h.lessThan(0.9999), () => {
+        world.assign(filmWorld(screenUV, h))
+        hasWorld.assign(1)
+        const surfaceOk = storm
+          ? u.standingWater.greaterThan(0.01)
+          : u.standingWater.greaterThan(0.01).and(abs(world.y).lessThan(1.3))
+        If(surfaceOk, () => {
+          const wet = storm ? wetSurface.stormWetMask(world) : wetSurface.coastalWetMask(world.xz)
+          If(wet.greaterThan(0.14), () => {
+            c.assign(filmPuddle(c, world, wet))
+          })
         })
       })
     }
@@ -327,8 +332,11 @@ function buildFilmMaterial(u, mode) {
     c.mulAssign(float(1.0).sub(u.vignetteStrength.mul(dot(centered, centered))))
     c.addAssign(vec3(0.011, 0.018, 0.023))
 
-    If(u.fogActive.greaterThan(0.5), () => {
-      c.assign(applyLoLFog(c, screenUV, h))
+    If(u.fogActive.greaterThan(0.5).and(h.lessThan(0.9998)), () => {
+      If(hasWorld.equal(0), () => {
+        world.assign(filmWorld(screenUV, h))
+      })
+      c.assign(applyLoLFog(c, screenUV, h, world))
     })
 
     If(u.edgeFrameStrength.greaterThan(0.001), () => {

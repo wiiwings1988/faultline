@@ -1,9 +1,9 @@
 import * as T from 'three'
-import {HZ,hasRelief,stormRegion,terrainLab,labSiteAt} from '../../domain/shared.ts'
+import {HZ,hasRelief,mapLayout,stormRegion,terrainLab,labSiteAt} from '../../domain/shared.ts'
 import {interpolatePunch} from '../models/marauder/anvil-pose.mjs'
 import {ActorLayer} from './actors.mjs'
 import {hasBlastWave} from '../effects/responses.mjs'
-import {Vitals} from './vitals.mjs'
+import {Vitals,buildingEllipse} from './vitals.mjs'
 import {FieldCamera} from './camera.mjs'
 import {Visibility} from './visibility.mjs'
 import {Environment,Lighting,EnvironmentState,WindField,LiveCreep,AtlasAssets,previewDecoration} from './environment/index.mjs'
@@ -111,7 +111,9 @@ export class Stage {
       this.failedEnvironment={...env.snapshot(),scene:'whitebox',error:this.environmentError}
       env.dispose()
       if(this.environment===env)this.environment=null
-      this.whitebox.root.visible=true;this.previousDraw=null
+      this.whitebox.root.visible=true
+      this.whitebox.setMap(this.map??'training')
+      this.previousDraw=null
     })
     return env
   }
@@ -213,7 +215,7 @@ export class Stage {
   appearanceReady=Promise.resolve()
   // Start only after Stage.accept has installed the new survey, including
   // when two successive selections both have the logical map id "local".
-  beginMapAppearance(whitebox){
+  beginMapAppearance(whitebox,preferredStyle){
     this.appearanceError=null
     if(whitebox||this.map==='lab'){
       this.configureEnvironment({scene:whitebox?'whitebox':'terrain'})
@@ -222,12 +224,13 @@ export class Stage {
       return
     }
     this.configureEnvironment({scene:'terrain'})
-    const loading=this.setTerrainStyle('original')
+    const style=preferredStyle||(this.map==='ashes'?'jungle':'original')
+    const loading=this.setTerrainStyle(style)
     const ticket=this.appearanceRequest
     this.appearanceReady=loading.catch(error=>{
       if(this.disposed||ticket!==this.appearanceRequest)return
-      this.appearanceError=error?.message||'无法加载原图地貌'
-      console.warn('原图地貌加载失败，保留基础地表',error)
+      this.appearanceError=error?.message||'无法加载地图地貌'
+      console.warn('地图地貌加载失败，保留基础地表',error)
     }).finally(()=>{
       if(!this.disposed&&ticket===this.appearanceRequest)this.controls?.refresh()
     })
@@ -272,7 +275,7 @@ export class Stage {
     }
     const settings=this.environment?.configure(patch)??this.failedEnvironment??{...fallbackSettings,style:null,map:this.map??'training'}
     this.whitebox.root.visible=settings.scene==='whitebox'
-    if(this.whitebox.root.visible&&this.region)this.whitebox.setMap(this.map)
+    if(this.whitebox.root.visible)this.whitebox.setMap(this.map??'training')
     return settings
   }
   setSkinMode(mode){
@@ -497,6 +500,13 @@ export class Stage {
   }
   get ventTail(){return this.actors.ventTail}
   pick(p){return this.actors.pick(p,this.camera)}
+  tutorialTarget(entity){
+    // ActorLayer.animate has already applied this display frame's interpolation.
+    const actor=this.actors.actors.get(entity.id)
+    const pose=actor?.e??entity
+    const p=this.camera.project(pose.x,pose.y,8+(actor?.flyLift??0))
+    return {x:p.x,y:p.y,ellipse:this.guides.padEllipse(entity.id,this.camera)??buildingEllipse(this.camera,actor)}
+  }
   setOutOfGame(outOfGame){
     if(outOfGame){
       this.terrainCatalog?.suspend()
@@ -561,7 +571,7 @@ export class Stage {
     const preview=this.controls?.opened&&this.reaperDesk?.advance(view,nowSec)
     const activeFeedback=preview||Boolean(ping)||this.guides.hasActivePings()||this.actors.hasActiveSelectionPulses(nowSec)||(hoverId!==undefined)
     const mapRevealed=Boolean(view.frame.cheats?.mapRevealed)
-    const key=[view.view.x,view.view.y,view.view.w,view.mode,
+    const key=[view.view.x,view.view.y,view.view.w,view.mode,view.tutorialBase?.id,
       view.mode && view.cursor?.x,view.mode && view.cursor?.y,hoverId??'',view.selectSeq??0,mapRevealed,
       this.upscalerRevision,this.composite.upscalerReady,this.environment?.revision??this.fallbackEnvState.revision,this.actors.revision,...view.selection.map(e=>e.id)].join('|')
     this.controls?.render(view.modal==='end',view)
@@ -578,6 +588,15 @@ export class Stage {
     const time=Math.max(0,(view.frame.tick-1+t)/HZ)
     const poses=this.current.map(e=>{
       const prev=this.previous.get(e.id)
+      if(e.ghost && prev?.ghost?.phase===e.ghost.phase && t<1){
+        const from=prev.ghost, to=e.ghost, yaw=to.aim-from.aim
+        // Preserve the impact frame and any cancelled aim. Between snapshots
+        // only the visible gun and body pose interpolate, never the shot count.
+        return {...e,ghost:{...to,
+          progress:from.progress+(to.progress-from.progress)*t,
+          aim:to.recoil>from.recoil?to.aim:from.aim+Math.atan2(Math.sin(yaw),Math.cos(yaw))*t,
+          recoil:to.recoil>from.recoil?to.recoil:from.recoil+(to.recoil-from.recoil)*t}}
+      }
       if(e.anvilSwing && prev?.anvilSwing && !e.moving && t<1)
         return {...e,anvilSwing:interpolatePunch(prev.anvilSwing,e.anvilSwing,t)}
       const deploying=prev?.podOpen!=null && e.podOpen!=null && e.podOpen!==prev.podOpen
@@ -587,9 +606,11 @@ export class Stage {
       if(!e.moving)return pose
       pose.x=prev.x+(e.x-prev.x)*t
       pose.y=prev.y+(e.y-prev.y)*t
-      // Match the broad shoulder bridge to the same fraction as the feet.
+      // Turn the shoulders at the same rate as the advancing feet.
       // Event-time aim and stationary turns still use the exact snapshot.
-      if(e.kind==='sc2_marauder' && this.actors.skinMode==='custom' &&
+      const turnWithStride=(e.kind==='sc2_marauder'&&this.actors.skinMode==='custom')||
+        (e.kind==='sc2_ghost'&&(e.ghostKit||this.actors.skinMode==='custom'))
+      if(turnWithStride &&
           prev.kind===e.kind && prev.moving && !e.firing && !prev.firing){
         const turn=e.angle-prev.angle
         pose.angle=prev.angle+Math.atan2(Math.sin(turn),Math.cos(turn))*t
@@ -624,6 +645,10 @@ export class Stage {
     this.skybox.update(this.camera,envSettings,time,flash)
     const needSurfaceLift=snow||this.creepActive
     this.actors.finish(time,playAt,view.frame.winner!=null,needSurfaceLift?this.snowTop:undefined,view.speed)
+    const base=view.tutorialBase
+    const onPad=base&&!this.whitebox.root.visible&&mapLayout(view.frame.map).starts.some(
+      p=>Math.abs(p.x-base.x)<.5&&Math.abs(p.y-base.y)<.5)
+    this.guides.showBaseGuide(onPad?base:null,this.groundHeightAt,needSurfaceLift?this.snowTop:undefined)
     this.guides.draw(view,ping,this.surfaceHeightAt,time,nowSec,poses)
     this.effects.draw(time)
     this.crispVfx.draw(time)

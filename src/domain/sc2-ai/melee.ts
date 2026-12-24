@@ -306,6 +306,7 @@ export class Sc2MeleeAI {
     for (const a of world.actors) {
       if (a.team !== enemyTeam || a.hp <= 0 || a.garrisonId !== undefined) continue
       if (!world.sees(team, a)) continue
+      if (a.kind === 'sc2_ghost' && world.rosterMode === 'custom' && !world.isDetected(team, a)) continue
 
       if (
         a.cloaked || a.burrowed || a.fieldCloakTicks > 0 ||
@@ -1588,6 +1589,7 @@ export class Sc2MeleeAI {
     for (const foe of world.actors) {
       if (foe.team !== enemyTeam || foe.hp <= 0 || foe.garrisonId !== undefined) continue
       if (D[foe.kind].building) continue
+      if (foe.kind === 'sc2_ghost' && world.rosterMode === 'custom' && !world.isDetected(team, foe)) continue
       if (!world.canTarget(team, foe) && !world.sees(team, foe)) continue
 
       let nearAssetDist = Infinity
@@ -1609,6 +1611,7 @@ export class Sc2MeleeAI {
   }
 
   private isUnitPinnedOrBusyFighting(u: Actor): boolean {
+    if (u.ghost) return true
     if (u.focus !== undefined) return true
     if (u.castAbility !== undefined || u.morphTarget !== undefined) return true
     if (u.burrowed) return true

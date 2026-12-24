@@ -111,23 +111,24 @@ class Stream {
   bendSmoke(drift) {
     const {x,y,axis,ventDrift} = this
     // Project into the original vent basis. A headwind may shorten the
-    // plume but must never fold the volume back through the chest.
-    const along = drift.dot(axis)/axis.lengthSq()
-    const gain = along<-.5 ? -.5/along : 1
-    const dx = gain*drift.dot(x)/x.lengthSq()
-    const dy = gain*drift.dot(y)/y.lengthSq()
+    // plume along the nozzle axis, while keeping full crosswind deflection
+    // and upward pauldron clearance without folding back through the chest.
+    const rawAlong = drift.dot(axis)/axis.lengthSq()
+    const along = Math.max(-.55,rawAlong)
+    const dx = drift.dot(x)/x.lengthSq()
+    const dy = drift.dot(y)/y.lengthSq()+(rawAlong<-.35 ? Math.min(.55,(-.35-rawAlong)*.38) : 0)
     // The VAPOR centreline lags its chord by at most 4/27 of the
     // transverse drift. Pad both sides without diluting the near jet.
     const scale = 1+.31*Math.max(Math.abs(dx),Math.abs(dy))
-    ventDrift.set(dx,dy,gain*along,scale)
+    ventDrift.set(dx,dy,along,scale)
     // Release on the same curve that the shader draws past the shoulder.
-    const p = .52, lag = p*(1-p)**2, z = p+ventDrift.z*lag
-    this.releasePoint.copy(this.origin).addScaledVector(axis,z)
-      .addScaledVector(x,-this.inputs.curveSide.value*.321*(1-Math.exp(-7.55*z)))
-      .addScaledVector(y,.13*z*z).addScaledVector(drift,gain*(p-lag))
+    const p = .52, lag = p*(1-p)**2, z = p+along*lag, step = p-lag
+    this.releasePoint.copy(this.origin).addScaledVector(axis,z+along*step)
+      .addScaledVector(x,-this.inputs.curveSide.value*.321*(1-Math.exp(-7.55*z))+dx*step)
+      .addScaledVector(y,.13*z*z+dy*step)
+    axis.multiplyScalar(1+along).addScaledVector(x,dx).addScaledVector(y,dy)
     x.multiplyScalar(scale)
     y.multiplyScalar(scale)
-    axis.addScaledVector(drift,gain)
   }
   update(entity,clock,age,profile,drift) {
     const {mode,heat} = entity.firebat

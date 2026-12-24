@@ -3,9 +3,15 @@ import {D, MEDIC, findOpenGeyser, isGasExtractorKind, isOnSc2Creep, siteAllowed,
 import {SC2_ABILITIES, isSc2ProtossKind, isSc2ZergKind} from '../../units/sc2-terran.ts'
 import {RENDER_ORDER} from '../render-order.mjs'
 import {PushGuide} from './push-guide.mjs'
+import {GhostGuide} from './ghost-guide.mjs'
 import {OrderFeedbackRig, applyTacticalGroundDepthBias} from './selection-rings.mjs'
+import {elevation} from './camera.mjs'
 
 const UTILITY_AOE_ABILITIES = new Set(['scanner_sweep', 'blinding_cloud', 'guardian_shield'])
+
+// Match makePad's outer strip (43 + 94) and its Z compression. The front
+// access ramp is separate from the elliptical deck.
+const PAD_RADIUS = 137, PAD_DEPTH = PAD_RADIUS * .91
 
 function ribbon(a, b, r, color) {
   const d = b.clone().sub(a)
@@ -63,7 +69,7 @@ export class Effects {
   }
 
   add(f, t, muzzle = null) {
-    if (f.type === 'hurt') return
+    if (f.type === 'hurt' || f.type === 'ambush') return
     const floor = this.groundHeightAt(f.x, f.y)
     const startVec = muzzle
       ? new T.Vector3(muzzle.x, muzzle.y, muzzle.z)
@@ -144,6 +150,7 @@ export class Guides {
     this.scene = scene
     this.sc2 = sc2Factory
     this.push = new PushGuide(scene)
+    this.ghost = new GhostGuide(scene)
     this.orderRig = new OrderFeedbackRig(scene)
     this.lines.renderOrder = RENDER_ORDER.GROUND_GUIDE
     scene.add(this.lines)
@@ -168,6 +175,34 @@ export class Guides {
     this.gridPad.renderOrder = RENDER_ORDER.PLACEMENT_PAD
     this.gridPad.visible = false
     scene.add(this.gridPad)
+
+    // A depth-tested ring lets the roof and passing units occlude the far arc.
+    this.baseGuide = new T.Mesh(
+      new T.RingGeometry(.992, 1.008, 160),
+      applyTacticalGroundDepthBias(new T.MeshBasicMaterial({
+        color: 0xffe076, transparent: true, depthWrite: false, toneMapped: false, fog: false,
+      }), 1.5),
+    )
+    this.baseGuide.rotation.x = -Math.PI / 2
+    this.baseGuide.scale.set(PAD_RADIUS, PAD_DEPTH, 1)
+    this.baseGuide.renderOrder = RENDER_ORDER.GROUND_GUIDE
+    this.baseGuide.visible = false
+    scene.add(this.baseGuide)
+  }
+
+  showBaseGuide(base, groundY, clearance) {
+    this.baseGuide.visible = !!base
+    this.baseId = base?.id
+    if (!base) return
+    this.padHeight = 1 + (clearance?.(base.x, base.y, PAD_RADIUS) ?? 0)
+    this.baseGuide.position.set(base.x, groundY(base.x, base.y) + this.padHeight, base.y)
+  }
+
+  padEllipse(id, camera) {
+    if (!this.baseGuide.visible || id !== this.baseId) return
+    const {x, z} = this.baseGuide.position
+    return {...camera.project(x, z, this.padHeight), onPad: true,
+      rx: PAD_RADIUS * camera.scale, ry: PAD_DEPTH * Math.sin(elevation) * camera.scale}
   }
 
   #clearHoloPreview() {
@@ -354,14 +389,17 @@ export class Guides {
       aoe,
     })
     this.push.draw(selection, mode === 'push' ? cursor : null, time, heightAt)
+    this.ghost.draw(selection, mode === 'ability:ghost_deploy' ? cursor : null, heightAt)
     for (const line of this.lines.children.slice(this.n)) line.visible = false
   }
   dispose() {
     this.#clearHoloPreview()
     this.push.dispose()
+    this.ghost.dispose()
     this.orderRig.dispose()
     release(this.disc)
     release(this.gridPad)
+    release(this.baseGuide)
     for (const line of [...this.lines.children]) release(line)
     this.lines.removeFromParent()
   }

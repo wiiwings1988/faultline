@@ -46,6 +46,7 @@ import {
   getBaseNormal,
   getBaseOutput,
   getBaseRoughness,
+  setTslMeta,
 } from '../tsl-node-material.mjs'
 
 const plateHorizonTsl = Fn(([ray, px, skyTint, groundTint]) => {
@@ -209,6 +210,16 @@ export function attachMirrorPlate(material, unitId = 0) {
     mirrorOut = mirrorOut.add(vec3(4.4, 1.62, 0.34).mul(heat))
     return vec4(select(plateActive, mirrorOut, base.rgb), base.a)
   })()
+
+  setTslMeta(material, {
+    mirrorPlate: {
+      plateEquipped: uActive,
+      plateClock: uClock,
+      plateAge: uAge,
+      plateSector: uSector,
+    },
+    outputStage: 'mirrorPlate',
+  })
 
   return {
     equip(enabled) {

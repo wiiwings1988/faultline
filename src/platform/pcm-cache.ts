@@ -6,7 +6,9 @@ import type {ChunkLoaderPort} from '../application/contracts.ts'
 export type RawAudioClip = string | Uint8Array
 
 const DB_NAME = 'faultline-decoded-pcm-v1'
+const DB_VERSION = 2
 const STORE_NAME = 'packs'
+const UPDATED_AT_INDEX = 'byUpdatedAt'
 const MAX_PACK_PCM_BYTES = 38 * 1024 * 1024
 const MAX_CACHED_PACKS = 24
 
@@ -41,11 +43,14 @@ function openPcmDb(): Promise<IDBDatabase | null> {
   if (dbPromise) return dbPromise
   dbPromise = new Promise<IDBDatabase | null>(resolve => {
     try {
-      const req = indexedDB.open(DB_NAME, 1)
+      const req = indexedDB.open(DB_NAME, DB_VERSION)
       req.onupgradeneeded = () => {
         const db = req.result
-        if (!db.objectStoreNames.contains(STORE_NAME)) {
-          db.createObjectStore(STORE_NAME, {keyPath: 'packId'})
+        const store = db.objectStoreNames.contains(STORE_NAME)
+          ? req.transaction!.objectStore(STORE_NAME)
+          : db.createObjectStore(STORE_NAME, {keyPath: 'packId'})
+        if (!store.indexNames.contains(UPDATED_AT_INDEX)) {
+          store.createIndex(UPDATED_AT_INDEX, 'updatedAt', {unique: false})
         }
       }
       req.onsuccess = () => resolve(req.result)
@@ -152,6 +157,9 @@ export function writeCachedPackAudioBuffers(
     const db = await openPcmDb()
     if (!db) return
 
+    // Yield one task before quantizing Float32 -> Int16 so caching never stacks onto an active frame.
+    await new Promise<void>(resolve => setTimeout(resolve, 0))
+
     const pcm = new Int16Array(totalSamples)
     const cues: Record<string, StoredClipDesc[]> = {}
     let cursor = 0
@@ -188,13 +196,19 @@ export function writeCachedPackAudioBuffers(
       const tx = db.transaction(STORE_NAME, 'readwrite')
       const store = tx.objectStore(STORE_NAME)
       store.put(record)
-      const allReq = store.getAll()
-      allReq.onsuccess = () => {
-        const all = (allReq.result as StoredPackRecord[] | undefined) ?? []
-        if (all.length > MAX_CACHED_PACKS) {
-          all.sort((a, b) => a.updatedAt - b.updatedAt)
-          for (let i = 0; i < all.length - MAX_CACHED_PACKS; i++) {
-            store.delete(all[i].packId)
+      const countReq = store.count()
+      countReq.onsuccess = () => {
+        let excess = (countReq.result ?? 0) - MAX_CACHED_PACKS
+        if (excess <= 0) return
+        if (store.indexNames.contains(UPDATED_AT_INDEX)) {
+          // Key-only cursor reads zero PCM ArrayBuffers while evicting oldest records in O(excess).
+          const curReq = store.index(UPDATED_AT_INDEX).openKeyCursor(null, 'next')
+          curReq.onsuccess = () => {
+            const cur = curReq.result
+            if (!cur || excess <= 0) return
+            store.delete(cur.primaryKey)
+            excess--
+            if (excess > 0) cur.continue()
           }
         }
       }
