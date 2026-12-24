@@ -1,5 +1,5 @@
 // Platform adapter for file:// and https:// on-demand script chunks + persistent CacheStorage scheduler.
-import type {ChunkLoaderPort, StyleHandle} from '../application/contracts.ts'
+import type {ChunkLoaderPort, RawVoiceClip, StyleHandle} from '../application/contracts.ts'
 
 export type PreloadPriority = 'blocking' | 'predictive' | 'idle'
 
@@ -28,6 +28,23 @@ export type RuntimeCacheSummary = {
   readonly allLazyFiles: readonly string[]
 }
 
+export type BackgroundPrefetchStatus = {
+  readonly active: boolean
+  readonly paused: boolean
+  readonly inFlightFiles: number
+  readonly remainingFiles: number
+  readonly doneFiles: number
+  readonly totalFiles: number
+  readonly cachedBytes: number
+  readonly totalBytes: number
+  readonly speedBps: number
+}
+
+export type BackgroundPrefetchOptions = {
+  readonly concurrency?: number
+  readonly paused?: boolean
+}
+
 interface GlobalFaultlineLoader {
   hasFile(file: string): boolean
   isLoaded(file: string): boolean
@@ -39,6 +56,11 @@ interface GlobalFaultlineLoader {
   initCache(): Promise<unknown>
   decodeDataUrlsToBitmaps?(record: Record<string, unknown>): Promise<Record<string, TexImageSource>>
   unloadModules?(matchFn: (file: string) => boolean): number
+  setBackgroundPrefetchQueue?(targets: readonly string[], options?: BackgroundPrefetchOptions): Promise<void>
+  setBackgroundPrefetchPaused?(paused: boolean): void
+  holdBlockingTargets?(targets: readonly string[]): () => void
+  getPrefetchStatus?(): BackgroundPrefetchStatus
+  onPrefetchProgress?(fn: (status: BackgroundPrefetchStatus) => void): () => void
 }
 
 function getNativeLoader(): GlobalFaultlineLoader | undefined {
@@ -62,11 +84,11 @@ export const chunkLoader: ChunkLoaderPort = {
     if (!(data instanceof Uint8Array)) throw new Error('无效三维资源包 ' + packId)
     return data
   },
-  async loadVoiceSet(packId: string): Promise<Partial<Record<string, readonly string[]>>> {
+  async loadVoiceSet(packId: string): Promise<Partial<Record<string, readonly RawVoiceClip[]>>> {
     const mod = await LOAD_CHUNK(packId)
     const data = mod?.default
     if (!data || typeof data !== 'object') throw new Error('无效语音资源包 ' + packId)
-    return data as Partial<Record<string, readonly string[]>>
+    return data as Partial<Record<string, readonly RawVoiceClip[]>>
   },
   async loadModule<T = unknown>(packId: string): Promise<T> {
     return (await LOAD_CHUNK(packId)) as T
@@ -142,6 +164,31 @@ export const runtimeAssetLoader = {
       return {totalRuntimeBytes: 0, cachedBytes: 0, loadedBytes: 0, persistentSupported: false, allLazyFiles: []}
     }
     return loader.getCacheSummary()
+  },
+  async setBackgroundPrefetchQueue(targets: readonly string[], options?: BackgroundPrefetchOptions): Promise<void> {
+    await getNativeLoader()?.setBackgroundPrefetchQueue?.(targets, options)
+  },
+  setBackgroundPrefetchPaused(paused: boolean): void {
+    getNativeLoader()?.setBackgroundPrefetchPaused?.(paused)
+  },
+  holdBlockingTargets(targets: readonly string[]): () => void {
+    return getNativeLoader()?.holdBlockingTargets?.(targets) ?? (() => {})
+  },
+  getPrefetchStatus(): BackgroundPrefetchStatus {
+    return getNativeLoader()?.getPrefetchStatus?.() ?? {
+      active: false,
+      paused: false,
+      inFlightFiles: 0,
+      remainingFiles: 0,
+      doneFiles: 0,
+      totalFiles: 0,
+      cachedBytes: 0,
+      totalBytes: 0,
+      speedBps: 0,
+    }
+  },
+  onPrefetchProgress(fn: (status: BackgroundPrefetchStatus) => void): () => void {
+    return getNativeLoader()?.onPrefetchProgress?.(fn) ?? (() => {})
   },
   unloadModules(matchFn: (file: string) => boolean): number {
     return getNativeLoader()?.unloadModules?.(matchFn) ?? 0

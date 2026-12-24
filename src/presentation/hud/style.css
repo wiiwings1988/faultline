@@ -54,6 +54,12 @@ html[data-edge-scroll="1"], html[data-edge-scroll="1"] * {
 /* The battlefield and the health-bar canvas both extend under the floating
    wings. Keep --top on the HUD itself for the GM panel and production drawer. */
 #arena,#labels {--top:0px}
+#hud .ambush-edges {
+  position:absolute;inset:var(--top) 0 var(--bottom);
+  width:100%;height:calc(100% - var(--top) - var(--bottom));
+  pointer-events:none;z-index:5;overflow:hidden;
+}
+#hud .ambush-edges g {filter:drop-shadow(0 1px 1px #210d04) drop-shadow(0 0 4px currentColor)}
 #hud :is(.hud-port,.hud-bank,.hud-deck,.hud-modal,.extra-groups button,.factory-panel) {pointer-events:auto}
 #hud .hud-top {
   position:absolute;inset:0 0 auto;height:44px;display:flex;justify-content:space-between;
@@ -1434,6 +1440,9 @@ html.shell-active #labels {
 }
 #hud[data-relief] .console-screen .sc2-wireframe {width:100%;height:100%}
 #hud[data-relief] .console-screen:has(.sc2-wireframe)::after {background:none;box-shadow:none}
+#hud[data-scenario="sc2"] :is(.squad button, .console-screen) img.sc2-wireframe {
+  filter:grayscale(1) brightness(.83) sepia(1) hue-rotate(var(--wire-hue,68deg)) saturate(3.2) drop-shadow(0 0 1px var(--life));
+}
 #hud[data-relief] .hud-deck .totals {
   left:calc(var(--socket-unit) - var(--socket-selection) - 50px);bottom:3px;width:100px;background:none;color:var(--digits);
   font:700 13px/1 var(--mono);padding:0 3px;
@@ -1499,6 +1508,17 @@ html.shell-active #labels {
   background:linear-gradient(transparent,var(--pane) 32%);box-shadow:none;border:0;border-radius:0;
 }
 #hud[data-relief] .hud-deck .pilot-light {display:none}
+#hud[data-scenario="sc2"] .radio .glass {background-position:center;background-size:cover}
+/* The live receiver owns the glass texture. Keep the housing's edge seal
+   and name fade, without a second set of CRT lines over the other races. */
+#hud[data-scenario="sc2"] .radio .glass[data-receiver]::after {
+  background:linear-gradient(transparent 84%,var(--pane,#050b09) 100%),
+    radial-gradient(ellipse,transparent 66%,#0006 100%);
+  box-shadow:inset 0 0 6px #0008;
+}
+#hud[data-scenario="sc2"] .radio .readout {
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;letter-spacing:0;
+}
 
 /* A command shares its surround with its neighbours. Only the raised pad,
    its hotkey, and the live cooldown/cost/status belong to the individual key. */
@@ -1557,3 +1577,125 @@ html.shell-active #labels {
 #hud[data-relief] :is(.factory-dock,.quick-queue) {border-radius:var(--curve)}
 #hud[data-relief] .factory-dock {top:calc(var(--socket-top) + 2px);padding-inline:7px;right:25px}
 #hud[data-relief] .quick-queue {background:var(--pane);box-shadow:none}
+
+/* Walk the player through one live opening. Only the three controls take pointer input. */
+#hud .match-tutorial {
+  position:absolute;z-index:7;top:calc(var(--top) + 58px);left:68px;
+  width:clamp(298px,25vw,368px);max-width:calc(100vw - 92px);
+  font-size:clamp(14px,1.05vw,16px);white-space:normal;pointer-events:none;
+}
+#hud .match-tutorial :is(section,button.lesson-open) {
+  border:1px solid var(--edge,#78694f);border-left:3px solid var(--light,#efbb66);
+  background:linear-gradient(112deg,var(--pane,#0a1216) 0%,#101718ed 94%);
+  box-shadow:0 4px 13px #0007,inset 0 1px #ffffff20;
+  border-radius:var(--curve,3px);color:var(--ink,var(--gold));
+}
+#hud .match-tutorial section {padding:6px 12px 11px}
+#hud .lesson-tools {display:flex;gap:5px;align-items:center;font-size:12px;letter-spacing:.04em}
+#hud .lesson-tools .stamp {width:14px;height:14px}
+#hud .lesson-tools b {font:700 12px var(--mono);margin-right:auto;letter-spacing:.06em}
+#hud .match-tutorial button {pointer-events:auto;white-space:nowrap;min-height:26px}
+#hud .match-tutorial .lesson-open {padding:3px 10px;font-size:12px}
+#hud .lesson-tools button {
+  padding:0 5px;border:1px solid #ffffff26;background:#ffffff08;
+  border-radius:3px;color:#d2d6d5;font-size:12px;box-shadow:none;
+}
+#hud .lesson-tools button:hover {color:var(--ink,var(--gold))}
+#hud .lesson-track {display:flex;gap:4px;margin:6px 0 8px}
+#hud .lesson-track i {flex:1;height:3px;background:#ffffff24}
+#hud .lesson-track .done {background:#a8d294}
+#hud .lesson-track .current {background:var(--light,#ffc061);box-shadow:0 0 5px var(--edge,#835221)}
+#hud .match-tutorial strong {color:#fff1cd;font-size:1.22em;letter-spacing:.04em}
+#hud .match-tutorial p {margin:7px 0 0;color:#fff;line-height:1.8;border-top:1px solid #ffffff20;padding-top:6px}
+#hud .match-tutorial small {display:block;margin-top:5px;font-size:.96em;line-height:1.55;color:#cedcde;font-weight:500}
+#hud .match-tutorial kbd {
+  display:inline-block;line-height:1.4;padding:0 4px;min-width:21px;font-size:.96em;
+  border:1px solid var(--edge,#85694e);border-bottom-width:2px;border-radius:4px;
+  background:var(--key-top,#242d2e);color:var(--ink,#ffde96);white-space:nowrap;
+}
+#hud button.lesson-focus:not(:disabled) {
+  outline:2px solid #ffdb78;outline-offset:-1px;
+  box-shadow:0 0 0 2px #302107,0 0 12px 2px #ffae3cb0;
+}
+#hud .hud-top span[data-lesson-resource] {
+  position:relative;outline:2px solid #ffd566;outline-offset:4px;border-radius:2px;
+  box-shadow:0 0 18px #ffb72985;background:#7b511958;z-index:9;
+}
+#hud .hud-top span[data-lesson-resource]::after {
+  content:attr(data-lesson-resource);position:absolute;top:calc(100% + 13px);left:50%;
+  transform:translateX(-50%);color:#ffe598;background:#171404f5;border:1px solid #ffd566;
+  padding:2px 8px;border-radius:3px;pointer-events:none;font-size:13px;
+}
+#hud .hud-top span[data-lesson-resource]::before {
+  content:"";position:absolute;top:calc(100% + 7px);left:calc(50% - 6px);
+  border-bottom:6px solid #ffd566;border-inline:6px solid transparent;
+}
+#hud .match-tutorial p kbd,#hud[data-relief] .hud-deck .hud-actions button.lesson-focus kbd,
+#hud .lesson-focus kbd {
+  color:#211603;background:linear-gradient(#fff3b8,#ffd263);border:1px solid #fff2a6;
+  box-shadow:0 2px #ae7221,0 0 9px #ffc34e80;text-shadow:none;border-radius:3px;
+  font-weight:800;
+}
+#hud .match-tutorial p kbd {padding-inline:6px;line-height:1.5}
+#hud .match-tutorial kbd[data-mouse]::before,#hud .lesson-marker b:not(:empty)::before {
+  content:"";display:inline-block;vertical-align:-3px;width:12px;height:16px;margin-right:4px;
+  border:1.5px solid currentColor;border-radius:6px;
+  background:linear-gradient(currentColor,currentColor) left top / 47% 48% no-repeat;
+}
+#hud .match-tutorial kbd[data-mouse="right"]::before,#hud .lesson-marker[data-mouse="right"] b::before {
+  background-position:right top;
+}
+#hud .lesson-marker {
+  position:absolute;left:0;top:0;z-index:8;width:0;height:0;pointer-events:none;
+  will-change:transform;--signal:#ffe076;
+}
+#hud .lesson-marker i {
+  position:absolute;left:calc(-1 * var(--lesson-rx));top:calc(-1 * var(--lesson-ry));
+  width:calc(2 * var(--lesson-rx));height:calc(2 * var(--lesson-ry));
+  border-radius:50%;border:2px solid var(--signal);box-shadow:0 0 0 1px #432b00,0 0 13px #ffbd3577;
+}
+#hud .lesson-marker svg {
+  position:absolute;top:calc(1px + var(--aim-y));left:calc(1px + var(--aim-x));
+  width:22px;height:28px;fill:var(--signal);stroke:#251900;stroke-width:1.8;
+}
+#hud .lesson-marker span {
+  display:flex;position:absolute;bottom:calc(23px + var(--lesson-ry));left:-14px;line-height:24px;align-items:center;
+  border:1px solid var(--signal);border-radius:3px;background:#0b1418f5;color:#fff7db;
+}
+#hud .lesson-marker span::after {
+  content:"";width:2px;height:23px;position:absolute;left:12px;top:100%;background:var(--signal);
+}
+#hud .lesson-marker em {font-style:normal;padding-inline:7px}
+#hud .lesson-marker b {background:var(--signal);color:#271900;padding-inline:5px;text-shadow:none}
+#hud .lesson-marker.face-left span {left:auto;right:-14px}
+#hud .lesson-marker.face-left span::after {left:auto;right:12px}
+#hud .lesson-marker.below span {bottom:auto;top:calc(23px + var(--lesson-ry))}
+#hud .lesson-marker.below span::after {top:auto;bottom:100%}
+#hud .lesson-marker[data-mouse=""] :is(svg,b),#hud .lesson-marker[data-kind="button"] :is(span,i) {display:none}
+#hud .lesson-marker[data-kind="radar"] i {left:-10px;top:-10px;width:20px;height:20px}
+#hud .lesson-marker[data-kind="pad"] i {display:none}
+#hud .lesson-marker[data-side="right"] span {left:calc(var(--lesson-rx) + 20px);right:auto;bottom:-13px}
+#hud .lesson-marker[data-side="left"] span {right:calc(var(--lesson-rx) + 20px);left:auto;bottom:-13px}
+#hud .lesson-marker[data-side="right"] span::after {width:20px;height:2px;left:auto;right:100%;top:11px}
+#hud .lesson-marker[data-side="left"] span::after {width:20px;height:2px;right:auto;left:100%;top:11px}
+#hud .lesson-marker[data-kind="button"] svg {width:20px;height:25px}
+@media(prefers-reduced-motion:no-preference) {
+  #hud .lesson-marker svg {animation:lesson-click 1.25s ease-in-out infinite}
+  #hud .lesson-marker:not([data-kind="building"]) i {animation:lesson-pulse 1.5s ease-in-out infinite}
+  #hud .lesson-marker[data-kind="building"] i {animation:lesson-glow 1.5s ease-in-out infinite}
+  #hud .lesson-focus kbd,#hud .match-tutorial p kbd {animation:lesson-key 1.6s ease-in-out infinite}
+}
+@keyframes lesson-click {0%,100% {transform:translate3d(7px,7px,0)} 50% {transform:translate3d(0,0,0)}}
+@keyframes lesson-pulse {50% {transform:scale(1.24);opacity:.68}}
+@keyframes lesson-glow {50% {opacity:.7}}
+@keyframes lesson-key {50% {opacity:.82}}
+@media(max-height:800px) {
+  #hud .hud-left-rail:has(> button:nth-of-type(8)) ~ .match-tutorial {left:116px}
+}
+@media(max-height:640px) {
+  #hud .match-tutorial {font-size:13px;width:275px}
+  #hud .match-tutorial section {padding:4px 9px 7px}
+  #hud .lesson-track {margin:4px 0 6px}
+  #hud .match-tutorial p {margin:3px 0}
+}
+#hud .match-tutorial.lesson-right {left:auto;right:24px}

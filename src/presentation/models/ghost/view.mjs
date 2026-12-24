@@ -1,5 +1,6 @@
 import * as T from 'three'
-import {Remains} from '../../effects/remains.mjs'
+import {HalfCape} from './cape.mjs'
+import {ghostLong,standingShot} from './takes.mjs'
 import {GhostFall} from './fall.mjs'
 export {GhostAsset} from './asset.mjs'
 
@@ -10,6 +11,9 @@ const micro=T.MathUtils.degToRad(6)
 const padOffset=new T.Vector3(0,.013,0)
 const lower=/^C[0-3]_/
 const unitScale=20
+const strideRate=ghostLong.metres/ghostLong.duration
+const {duration:shotDuration,shot:release}=standingShot
+const recover=.42
 
 export class GhostView {
   contactDecal=false
@@ -46,6 +50,17 @@ export class GhostView {
     this.saved=joints.map(()=>({p:new T.Vector3(),q:new T.Quaternion(),s:new T.Vector3()}))
     this.pose('Stand',0)
     this.sync()
+    this.cape=new HalfCape(this,asset.fabric[0])
+    this.cape.sample('live',0,Infinity,0,0)
+  }
+  conceal(hidden){
+    const i=hidden?1:0
+    this.mesh.material=this.paints[i]
+    this.cape.mesh.material=this.asset.fabric[i]
+    this.mesh.castShadow=this.cape.mesh.castShadow=!hidden
+  }
+  updateFallCape(age,type){
+    this.cape.sample('death-'+type,age,Infinity,0,0)
   }
   pose(clip,phase,weight=1){
     // An interpolated clip does not carry per-terrain changes to the struts.
@@ -125,7 +140,7 @@ export class GhostView {
       const offset=Math.atan2(Math.sin(a),Math.cos(a))
       this.prone(t,offset,Math.abs(offset-this.pivot)>micro?offset:this.pivot,0,0)
     }else{
-      this.pose('Raise',1)
+      this.pose(standingShot.name,release/shotDuration)
       if(e.aimAir)this.aimUp()
     }
     this.sync()
@@ -164,7 +179,10 @@ export class GhostView {
   update(e,t){
     if(this.dying)return
     const g=e.ghost,dt=clamp(t-(this.last??t),0,.15)
-    const phase=g?.phase??(e.moving?'walk':e.combatReady||e.firing||e.spell||t-this.shot<.42?'aim':'stand')
+    const age=t-this.shot
+    const ready=e.combatReady||e.firing||e.spell
+    const phase=g?.phase??(e.moving?'walk':ready||age<shotDuration-release?'aim':'stand')
+    let flow=0
     const changed=this.phase!==phase
     if(changed){
       if(this.phase){
@@ -172,13 +190,14 @@ export class GhostView {
         this.blendAt=t
       }
       if(phase==='pack')this.packHeading=this.yaw
+      if(phase==='aim')this.aimAt=t
+      if(phase==='walk'||g)this.shot=-Infinity
       if(!g)this.yaw=this.pivot=0
       this.phase=phase
     }
     this.id=e.id
     this.last=t
-    this.mesh.material=this.paints[e.cloaked?1:0]
-    this.mesh.castShadow=!e.cloaked
+    this.conceal(e.cloaked)
     if(g){
       if(phase==='deploy')this.pose('Deploy',g.progress)
       else if(phase==='pack'){
@@ -186,19 +205,26 @@ export class GhostView {
         this.rotateUpper((this.packHeading??0)*(1-smooth(g.progress,.04,.61)))
       }else this.follow(g,t,dt,changed)
     }else if(e.moving){
-      const distance=this.x==null?0:Math.hypot(e.x-this.x,e.y-this.z)
-      this.step=(this.step+Math.min(distance,2.2*this.scale)/(2.2*this.scale))%1
-      this.pose('Walk',this.step)
+      // Phase follows actual horizontal travel, including obstacles and slows.
+      const distance=this.x==null?0:Math.hypot(e.x-this.x,e.y-this.z)/this.scale
+      if(distance<ghostLong.metres)this.step=(this.step+distance/ghostLong.metres)%1
+      flow=dt?clamp(distance/(dt*strideRate),0,1.25):0
+      this.pose(ghostLong.name,this.step)
     }else if(phase==='aim'){
-      const age=t-this.shot
-      if(age<.42)this.pose('Attack',clamp((age+.08)/.42,0,1))
-      else this.pose('Raise',1)
+      // The event owns discharge. A continuous engagement holds the stock
+      // against the shoulder between shots, and only lowers it on disengage.
+      let at=release+Math.max(0,age)
+      if(ready&&age>=recover){
+        at=release*smooth(t-this.aimAt,0,.18)
+      }
+      this.pose(standingShot.name,clamp(at/shotDuration,0,1))
       if(e.aimAir)this.aimUp()
     }else this.pose('Stand',(t*.5+e.id*.317)%1)
     this.x=e.x;this.z=e.y
     if(this.blendAt!=null)this.blend(smooth(t-this.blendAt,0,(e.firing||g?.recoil>0) ? .04 : .105))
     if(phase==='prone'&&!this.shift)this.placePads()
     this.sync()
+    this.cape.sample('live',t,Infinity,this.step,flow)
   }
   soles(){
     if(this.phase==='prone'||this.phase==='pack'||this.phase==='deploy')return []
@@ -212,53 +238,11 @@ export class GhostView {
   fall(event,start,style){
     if(!this.phase&&event.subject.ghost)this.update({...event.subject,x:event.x,y:event.y},start)
     this.dying=true
-    this.mesh.material=this.paints[0];this.mesh.castShadow=true
+    this.conceal(false)
     return new GhostFall(this,event,style)
   }
-  preview(key,t,death='normal',effects=true){
-    if(this.previewLoss&&key!=='death')this.clearLoss()
-    if(key==='cycle'){
-      if(t<1){key='walk'}
-      else if(t<1.7){this.pose('Raise',clamp((t-1)/.55,0,1));this.sync();return}
-      else if(t<3.2){key='deploy';t-=1.7}
-      else if(t<6.2){key='prone';t-=3.2}
-      else if(t<7.2){key='pack';t-=6.2}
-      else{key='stand';t-=7.2}
-    }
-    if(key==='death'){
-      if(this.previewLoss?.type!==death||effects!==this.previewFx){
-        this.clearLoss()
-        this.pose('Stand',0);this.sync()
-        this.previewLoss=this.fall({deathType:death,subject:{id:this.id}},0,death==='blast'?'explode':death==='fire'?'char':'collapse')
-        this.previewFx=effects
-        if(effects)this.finish=new Remains(this.local,death==='fire',this.previewLoss.surface)
-      }
-      this.previewLoss.update(t)
-      this.finish?.update(t,1-smooth(t,2.6,3.47))
-      return
-    }
-    if(key==='walk')this.pose('Walk',(t/.64)%1)
-    else if(key==='deploy')this.pose('Deploy',t/1.5)
-    else if(key==='pack')this.pose('Pack',t)
-    else if(key==='prone'){
-      const u=smooth(t,.87,1.4),back=smooth(t,2.15,2.8)
-      const base=-.37*(u-back)
-      const lift=Math.sin((u-back)*Math.PI)**2
-      this.prone(t,base+.095*Math.sin(t*3.6),base,lift,1-smooth(Math.abs(t-1.5),0,.25))
-    }else if(key==='attack'){
-      if(t<.34)this.pose('Raise',t/.34)
-      else if(t<.76)this.pose('Attack',(t-.34)/.42)
-      else this.pose('Raise',1-smooth(t,.84,1.4))
-    }else this.pose('Stand',(t*.5)%1)
-    this.sync()
-  }
-  clearLoss(){
-    this.finish?.dispose();this.finish=undefined
-    this.previewLoss=undefined;this.dying=false
-    this.mesh.material=this.paints[0]
-  }
   dispose(){
-    this.clearLoss()
+    this.cape.dispose()
     this.skin.dispose()
     this.root.removeFromParent()
   }

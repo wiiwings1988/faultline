@@ -10,6 +10,9 @@ import {
 import {controls} from './actions.ts'
 import {ANVIL} from '../units/anvil.ts'
 import {MISSILE_PODS} from '../units/missile-pods.ts'
+import {ghostDirection} from '../units/ghost.ts'
+import {AmbushAlerts} from './ambush.ts'
+import {BattleTutorial} from './tutorial.ts'
 import {Selection} from './selection.ts'
 import type {CameraPort, Feedback, GroupAction, HudView, MatchPort, Modal, UnitVoicePort} from './contracts.ts'
 
@@ -108,6 +111,10 @@ export class Session {
   voiceLang: VoiceLang = 'zh'
   hotkeyPreset?: HotkeyPreset
   onPrefsChange?: () => void
+  onGmPanel?: (visible: boolean) => void
+  tutorialDismissed = false
+  tutorialStartCollapsed = false
+  onTutorialDismissed?: () => void
   onSceneCheat?: (cmd: GmSceneCommand) => {enabled: boolean, note: string} | undefined
   mapId: MapId = 'training'
   mapName = ''
@@ -125,6 +132,8 @@ export class Session {
   private message = ''
   private remaining = 0
   private alarm?: Pos & {tick: number}
+  private ambush = new AmbushAlerts()
+  private tutorial?: BattleTutorial
   private lastHurtAlarmTick = -9999
   private alerts: Array<Pos & {tick: number; label: string; kind: 'hurt' | 'event'}> = []
   private alertCursor = 0
@@ -192,6 +201,8 @@ export class Session {
     this.mode = this.modal = this.message = ''
     this.speed = 1
     this.alarm = this.ping = undefined
+    this.ambush = new AmbushAlerts()
+    this.tutorial = undefined
     this.lastHurtAlarmTick = -9999
     this.alerts = []
     this.alertCursor = 0
@@ -215,7 +226,7 @@ export class Session {
     this.mapName = map === 'local' ? mapName : ''
     this.reset(scenario, map, rosterMode, true, playerRace, aiRace, aiProfile)
     if (aiProfile === 'none') {
-      this.say('快速训练 · 默认无电脑 AI（在右上角 GM 面板指派 AI 后开始运转）')
+      this.say('快速训练 · 默认无电脑 AI，按 Enter 输入「显示GM面板」可指派对手')
     }
   }
 
@@ -292,9 +303,21 @@ export class Session {
     this.reset(scenario, this.mapId, this.rosterMode, false, playerRace, aiRace)
   }
 
+  private rememberTutorial(): void {
+    if (this.tutorialDismissed) return
+    this.tutorialDismissed = true
+    this.onTutorialDismissed?.()
+  }
+
+  private startTutorial(collapsed = false): void {
+    this.tutorial = new BattleTutorial(this.frame, this.scenario, this.playerRace, () => this.rememberTutorial(), collapsed)
+  }
+
   accept(frame: Frame) {
     const previous = this.frame
     this.frame = frame
+    if (frame.tick === 0 || (previous && frame.tick < previous.tick)) this.ambush = new AmbushAlerts()
+    this.ambush.accept(frame)
     const counts: Partial<Record<Kind, number>> = {}
     for (const e of frame.entities) {
       if (e.team === 0 && e.hp > 0 && e.started !== false) counts[e.kind] = (counts[e.kind] ?? 0) + 1
@@ -319,14 +342,19 @@ export class Session {
           e.kind === 'sc2_zergling' || e.kind === 'sc2_zealot'
         ) && !previous.entities.some(p => p.id === e.id),
       )
-      if (deployed.length || frame.note) this.selectDrop = false
       if (deployed.length) this.choose(deployed)
+      if (deployed.length || frame.note) this.selectDrop = false
     }
+    // The opening selection is automatic and must not solve the first lesson.
+    if (this.opening) {
+      if (!this.tutorialDismissed) this.startTutorial(this.tutorialStartCollapsed)
+    } else this.tutorial?.accept(frame)
     this.opening = false
     if (!frame.tick && this.autoStart && frame.winner === null) this.start(false)
     this.voices?.accept(frame, this.running && !this.muted)
     this.selection.prune(frame.entities)
     if (!this.chosen.length || (this.mode === 'heal' && !this.chosen.some(e => e.kind === 'medic'))) this.mode = ''
+    if (this.mode === 'ability:ghost_deploy' && !this.chosen.some(e => e.ghostKit && !e.ghost)) this.mode = ''
     if (frame.note) {
       this.say(frame.note)
       if (frame.note.startsWith('Cheat Enabled')) this.feedback.play('uiAction')
@@ -461,6 +489,8 @@ export class Session {
       ...(this.hotkeyPreset ? {hotkeyPreset: this.hotkeyPreset} : {}),
       ...(activeSubgroup ? {activeSubgroup, subgroupCount} : {}),
       alarm: this.alarm,
+      ambush: this.ambush.visible,
+      tutorial: this.tutorial?.view,
       modal: this.modal,
       playing: this.playing,
       muted: this.muted,
@@ -539,6 +569,10 @@ export class Session {
   }
   private selected(es: Entity[]) {
     this.mode = ''
+    if (!this.opening && !this.modal && !this.selectDrop && this.tutorial?.view.current && es.length) {
+      const picked = new Set(es.map(e => e.id))
+      this.tutorial.select(this.chosen.filter(e => picked.has(e.id)))
+    }
     if (!this.opening && es.length) this.feedback.play('select')
     if (this.opening || this.modal || this.muted) return
     const picked = new Set(es.map(e => e.id))
@@ -618,6 +652,7 @@ export class Session {
   group(key: string, save: GroupAction, double = false) {
     if (save === true || save === 'save') {
       this.selection.save(key, this.frame.entities)
+      this.tutorial?.save(key, this.chosen)
       this.feedback.play('uiGroup')
       return this.say('编队 ' + key + ' 已保存')
     }
@@ -626,6 +661,7 @@ export class Session {
       const merged = this.selection.append(key, this.frame.entities)
       if (!merged.length) return
       this.choose(merged)
+      this.tutorial?.save(key, merged)
       this.feedback.play('uiGroup')
       return this.say('已增编至编队 ' + key)
     }
@@ -634,6 +670,7 @@ export class Session {
       const stolen = this.selection.steal(key, this.frame.entities)
       if (!stolen.length) return
       this.choose(stolen)
+      this.tutorial?.save(key, stolen)
       this.feedback.play('uiGroup')
       return this.say('编队 ' + key + ' 已重编')
     }
@@ -717,6 +754,14 @@ export class Session {
   debugCheat(code: string): void {
     const trimmed = typeof code === 'string' ? code.trim() : ''
     if (!trimmed || this.opening) return
+    const local = trimmed.replace(/\s+/g, '').toLowerCase()
+    if (local === '显示gm面板' || local === '隐藏gm面板') {
+      const show = local === '显示gm面板'
+      this.onGmPanel?.(show)
+      this.feedback.play(show ? 'uiPopup' : 'uiClose')
+      return
+    }
+    if (local === '重看新手引导') return this.use('tutorial:replay')
     const sceneCmd = parseGmSceneCommand(trimmed)
     if (sceneCmd && this.onSceneCheat) {
       const res = this.onSceneCheat(sceneCmd)
@@ -747,6 +792,7 @@ export class Session {
     if (!ids.length || this.modal || this.frame.winner !== null) return
     this.start()
     this.match.command({...command, ids})
+    this.tutorial?.issued(command, units, this.frame)
     if (!this.muted) this.voices?.input(command.action, units, command.target)
     this.mode = ''
   }
@@ -895,6 +941,16 @@ export class Session {
       return this.sync()
     }
     if (this.modal) return
+    if (id === 'tutorial:toggle') return this.tutorial?.toggle()
+    if (id === 'tutorial:skip') {
+      if (this.tutorial?.view.current) this.rememberTutorial()
+      this.tutorial = undefined
+      return
+    }
+    if (id === 'tutorial:replay') {
+      this.startTutorial()
+      return
+    }
     if (id === 'start') return this.start()
     if (id === 'speedUp' || id === 'speedDown') {
       const steps = [1, 1.5, 2]
@@ -999,6 +1055,14 @@ export class Session {
       const abilityId = id.slice(8)
       const spec = SC2_ABILITIES[abilityId]
       if (!spec) return
+      if (abilityId === 'ghost_deploy' || abilityId === 'ghost_pack') {
+        if (this.rosterMode !== 'custom' || !this.activeControls().some(c => c.id === id)) return
+        if (abilityId === 'ghost_pack') {
+          this.feedback.play('uiAction')
+          return this.issue({action: 'ability', ability: abilityId},
+            this.chosen.filter(e => e.ghost && e.ghost.phase !== 'pack'))
+        }
+      }
       const lock = this.actionLockReason(id)
       if (spec.targeting === 'instant') {
         if (lock) { this.feedback.play('error'); this.say(lock); this.notifyErrorAdvisor(lock) }
@@ -1166,6 +1230,13 @@ export class Session {
       }
       if (abilityId === 'repair_target' && hit) {
         this.issue({action: 'repair', target: hit.id, append})
+      } else if (abilityId === 'ghost_deploy') {
+        const casters = selected.filter(e => e.ghostKit && !e.ghost && e.team === 0)
+        if (ghostDirection(casters, p.x, p.y) === undefined) {
+          this.feedback.play('error')
+          return this.say('请在幽灵身外点选警戒方向')
+        }
+        this.issue({action: 'ability', ability: abilityId, x: p.x, y: p.y}, casters)
       } else {
         this.issue({action: 'ability', ability: abilityId, ...p, target: hit?.id, append})
       }
@@ -1222,7 +1293,7 @@ export class Session {
       const abilityId = mode.slice(8)
       const spec = SC2_ABILITIES[abilityId]
       const utilityPoint = new Set([
-        'scanner_sweep', 'calldown_mule', 'blink', 'tactical_jump',
+        'scanner_sweep', 'calldown_mule', 'blink', 'tactical_jump', 'ghost_deploy',
         'build_creep_tumor', 'land_building', 'psionic_transfer',
       ])
       if (abilityId === 'calldown_mule' && hit && (hit.kind === 'ore' || hit.kind === 'sc2_mineral')) {

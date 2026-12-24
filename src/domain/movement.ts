@@ -178,8 +178,8 @@ export class Movement {
       if (route.stuck > 18) route.stuck = 0
     }
     if (!route.path.length) return false
-    // Classic training can also deploy the custom grenadier through GM.
-    const speed = e.kind === 'sc2_marauder' && this.world.rosterMode === 'custom'
+    // Keep the shared training path in sync with custom loadout speeds.
+    const speed = (e.kind === 'sc2_marauder' || e.kind === 'sc2_ghost') && this.world.rosterMode === 'custom'
       ? this.world.sc2Data.physics.effectiveMaxWorldSpeed(e)
       : D[e.kind].speed
     const step = speed * speedFactor / HZ

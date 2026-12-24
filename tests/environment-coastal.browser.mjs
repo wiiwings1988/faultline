@@ -8,6 +8,7 @@ import {isAbsolute} from 'node:path'
 import {chromium} from 'playwright'
 import {W,H,HZ,D,coastalToWorld,coastalWalkable,mapLayout,visibleTo} from '../src/domain/shared.ts'
 import {buildHash} from '../scripts/build-hash.mjs'
+import {revealGM} from './gm-entry.mjs'
 
 const entry=new URL('../StarCraft3.html',import.meta.url),outdir=fileURLToPath(new URL('../out/',import.meta.url))
 const output=new URL('../.work/coastal-01/browser/',import.meta.url)
@@ -30,7 +31,7 @@ page.on('request',r=>{if(/^https?:/.test(r.url()))errors.push('Unexpected remote
 const view=()=>page.evaluate(()=>{const v=window.trainingProbe.view();return {...v,groups:[...v.groups.entries()]}})
 const environment=()=>page.evaluate(()=>window.trainingProbe.environment())
 async function step(n){await page.evaluate(n=>window.trainingProbe.step(n),n);await paint(page);return view()}
-async function showGM(){if(await page.locator('#gm-toggle').getAttribute('aria-expanded')!=='true')await page.locator('#gm-toggle').click();await page.locator('#gm-panel').waitFor({state:'visible'});await page.locator('#environment-scene').blur()}
+async function showGM(){await revealGM(page);if(await page.locator('#gm-toggle').getAttribute('aria-expanded')!=='true')await page.locator('#gm-toggle').click();await page.locator('#gm-panel').waitFor({state:'visible'});await page.locator('#environment-scene').blur()}
 async function mapPanel(){await showGM();const section=page.locator('#environment-map-panel');if(await section.getAttribute('open')===null)await section.locator('summary').click();await page.locator('#environment-map').waitFor({state:'visible'})}
 async function closeGM(){if(await page.locator('#gm-toggle').getAttribute('aria-expanded')==='true')await page.locator('#gm-close').click();await page.locator('#gm-toggle').blur();await paint(page)}
 async function select(id,value){if(id==='environment-map')await mapPanel();else await showGM();await page.locator('#'+id).selectOption(value);await page.locator('#'+id).blur();await paint(page)}

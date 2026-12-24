@@ -3,6 +3,7 @@
 // Spatial conversion: 1.0 SC2 grid = 32 world units (2x 16-unit navigation cells).
 // Temporal conversion: Faster real seconds * 20 Hz fixed simulation ticks.
 import type { MarauderKit } from './missile-pods.ts'
+import { GHOST, type GhostPhase } from './ghost.ts'
 import {
   SC2_FASTER, SC2_GAMEDATA, SC2_GRID_SCALE,
   type Sc2EffectData, type Sc2UnitData,
@@ -1009,6 +1010,8 @@ export const SC2_ABILITIES: Record<string, Sc2AbilitySpec> = {
   stimpack: {id: 'stimpack', name: '注射兴奋剂', icon: 'stimpack', key: 'T', targeting: 'instant', reqUpgrade: 'stimpack'},
   kd8_charge: {id: 'kd8_charge', name: 'KD8 爆破炸药', icon: 'attack', key: 'E', targeting: 'point', cd: 14, range: G(5), radius: 52},
   snipe: {id: 'snipe', name: '精准狙击（170生物伤害）', icon: 'snipe', key: 'R', targeting: 'unit', energy: 50, range: G(10)},
+  ghost_deploy: {id: 'ghost_deploy', name: '部署狙击阵位', icon: 'ghost_deploy', key: 'V', targeting: 'point', range: GHOST.range},
+  ghost_pack: {id: 'ghost_pack', name: '收起狙击阵位', icon: 'ghost_pack', key: 'V', targeting: 'instant'},
   emp_round: {id: 'emp_round', name: 'EMP 电磁弹', icon: 'emp', key: 'E', targeting: 'point', energy: 75, range: G(10), radius: 56},
   cloak_toggle: {id: 'cloak_toggle', name: '隐形开关', icon: 'cloak', key: 'C', targeting: 'instant'},
   morph_hellbat: {id: 'morph_hellbat', name: '变形为恶蝠', icon: 'hellbat', key: 'E', targeting: 'instant', reqBuilding: 'sc2_armory'},
@@ -1422,7 +1425,8 @@ export function sc2UnitAbilities(
   hasAddon: boolean,
   cargoCount: number,
   completedUpgrades: ReadonlySet<string>,
-  opts?: {tumorSpent?: boolean; generatingCreep?: boolean; uprooted?: boolean; hasLair?: boolean},
+  opts?: {tumorSpent?: boolean; generatingCreep?: boolean; uprooted?: boolean; hasLair?: boolean;
+    rosterMode?: 'custom' | 'sc2'; ghost?: {phase: GhostPhase}},
 ): readonly Sc2AbilitySpec[] {
   switch (kind) {
     // Terran
@@ -1434,10 +1438,15 @@ export function sc2UnitAbilities(
       return [SC2_ABILITIES.stimpack]
     case 'sc2_reaper':
       return [SC2_ABILITIES.kd8_charge]
-    case 'sc2_ghost':
-      return completedUpgrades.has('personal_cloaking')
-        ? [SC2_ABILITIES.snipe, SC2_ABILITIES.emp_round, SC2_ABILITIES.cloak_toggle]
-        : [SC2_ABILITIES.snipe, SC2_ABILITIES.emp_round]
+    case 'sc2_ghost': {
+      if (opts?.rosterMode === 'custom' && opts.ghost) {
+        return opts.ghost.phase === 'pack' ? [] : [SC2_ABILITIES.ghost_pack]
+      }
+      const abilities = [SC2_ABILITIES.snipe, SC2_ABILITIES.emp_round]
+      if (completedUpgrades.has('personal_cloaking')) abilities.push(SC2_ABILITIES.cloak_toggle)
+      if (opts?.rosterMode === 'custom') abilities.push(SC2_ABILITIES.ghost_deploy)
+      return abilities
+    }
     case 'sc2_hellion':
       return [SC2_ABILITIES.morph_hellbat]
     case 'sc2_hellbat':

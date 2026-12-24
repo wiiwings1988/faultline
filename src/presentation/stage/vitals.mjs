@@ -62,7 +62,9 @@ function profile(mesh) {
 }
 
 function isOverheadHullMesh(mesh) {
-  if (!mesh.isMesh) return false
+  // The cloth streams new vertices every frame. Only the helmet should
+  // determine 01A's bar height, even with the hem lifted during a turn.
+  if (!mesh.isMesh || mesh.name === 'GhostHalfCape') return false
   const ro = mesh.renderOrder ?? 0
   if ((ro >= RENDER_ORDER.GROUND_SURFACE && ro <= RENDER_ORDER.PLACEMENT_PAD) || ro >= RENDER_ORDER.VFX_SMOKE) {
     return false
@@ -75,6 +77,71 @@ function isOverheadHullMesh(mesh) {
   return true
 }
 
+// A fixed orthographic orientation lets the guide reuse the silhouette
+// through zoom and pan. Do not reskin a building on a timer. Until a site is
+// complete the HUD uses its footprint, independent of animated scaffolding.
+const buildingHulls = new WeakMap()
+let projected = new Float32Array(0)
+
+function measureBuilding(root, inverse, x, y) {
+  let left = Infinity, right = -Infinity, top = -Infinity, bottom = Infinity
+  let used = 0
+  root.traverseVisible(mesh => {
+    if (!isOverheadHullMesh(mesh) || mesh.material.visible === false) return
+    view.multiplyMatrices(inverse, mesh.matrixWorld)
+    const count = mesh.geometry.attributes.position.count
+    if (used + count * 2 > projected.length) {
+      const buffer = new Float32Array(Math.max(used + count * 2, projected.length * 2))
+      buffer.set(projected.subarray(0, used))
+      projected = buffer
+    }
+    for (let i = 0; i < count; i++) {
+      mesh.getVertexPosition(i, point).applyMatrix4(view)
+      const u = point.x - x, v = point.y - y
+      projected[used++] = u
+      projected[used++] = v
+      left = Math.min(left, u)
+      right = Math.max(right, u)
+      bottom = Math.min(bottom, v)
+      top = Math.max(top, v)
+    }
+  })
+  if (!(right > left && top > bottom)) return
+  const cx = (left + right) / 2, cy = (bottom + top) / 2
+  // Fit in normalized ellipse space so even the roof corners stay inside.
+  const ratio = Math.max(Math.sin(elevation), Math.min(.82, (top - bottom) / (right - left)))
+  let r2 = 0
+  for (let i = 0; i < used; i += 2) {
+    const dx = projected[i] - cx, dy = (projected[i + 1] - cy) / ratio
+    r2 = Math.max(r2, dx * dx + dy * dy)
+  }
+  const rx = Math.sqrt(r2)
+  if (Number.isFinite(rx) && rx > 0) return {cx, cy, rx, ry: rx * ratio}
+}
+
+export function buildingEllipse(camera, actor) {
+  if (!actor || actor.e.team !== 0 || !D[actor.e.kind].building || (actor.e.build ?? 1) < 1) return
+  const world = actor.base.matrixWorld.elements
+  if (world[12] !== actor.base.position.x || world[14] !== actor.base.position.z) return
+  const {root} = actor.body
+  const inverse = camera.camera.matrixWorldInverse
+  const {x, y} = point.setFromMatrixPosition(root.matrixWorld).applyMatrix4(inverse)
+  let cached = buildingHulls.get(root)
+  const count = root.children.length, last = root.children[count - 1]
+  if (!cached || cached.count !== count || cached.last !== last || cached.kind !== actor.e.kind) {
+    cached = {count, last, kind: actor.e.kind, hull: measureBuilding(root, inverse, x, y)}
+    buildingHulls.set(root, cached)
+  }
+  const {hull} = cached
+  if (!hull) return
+  const {rect, scale} = camera
+  return {
+    x: rect.left + rect.width / 2 + (x + hull.cx) * scale,
+    y: rect.top + rect.height / 2 - (y + hull.cy) * scale,
+    rx: hull.rx * scale, ry: hull.ry * scale,
+  }
+}
+
 export function overhead(camera, root) {
   const {width, height} = camera.rect
   let center = point.setFromMatrixPosition(root.matrixWorld).applyMatrix4(camera.camera.matrixWorldInverse).x
@@ -84,6 +151,15 @@ export function overhead(camera, root) {
     view.multiplyMatrices(camera.camera.matrixWorldInverse, mesh.matrixWorld)
     if (!mesh.isSkinnedMesh) {
       top = Math.max(top, roof(mesh, view.elements))
+      return
+    }
+    const head = mesh.skeleton?.getBoneByName('B1_Head')
+    if (head) {
+      // Detached 01A joints are in model space. A standing hull profile
+      // cannot predict the top of the lowered helmet or the spread feet.
+      const p = point.setFromMatrixPosition(head.matrixWorld).applyMatrix4(view)
+      center = p.x
+      top = Math.max(top, p.y + .15 * Math.hypot(view.elements[1],view.elements[5],view.elements[9]))
       return
     }
     const helmet = mesh.skeleton?.getBoneByName('Helmet')

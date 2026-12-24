@@ -8,6 +8,7 @@ import {chromium} from 'playwright'
 import {createCanvas,loadImage} from '@napi-rs/canvas'
 import {HZ} from '../src/domain/shared.ts'
 import {buildHash} from '../scripts/build-hash.mjs'
+import {revealGM} from './gm-entry.mjs'
 
 const entry=new URL('../StarCraft3.html',import.meta.url)
 const directory=fileURLToPath(new URL('../out/',import.meta.url))
@@ -46,6 +47,7 @@ class EnvironmentPage {
     await this.showGM()
   }
   async showGM(){
+    await revealGM(this.page)
     const toggle=this.page.locator('#gm-toggle')
     await toggle.waitFor({state:'visible'})
     if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click()

@@ -1,5 +1,6 @@
-import {D, mapSize, mapLayout, coastalWalkable, stormRegion,hasRelief,sightRadius, type Pos, type MapId,type MapLayout, type ReliefMapId, type Sc2Race} from '../../domain/shared.ts'
+import {D, HZ, mapSize, mapLayout, coastalWalkable, stormRegion,hasRelief,sightRadius, type Pos, type MapId,type MapLayout, type ReliefMapId, type Sc2Race} from '../../domain/shared.ts'
 import type {HudView} from '../../application/contracts.ts'
+import {friendlyGhost, ghostCoverage, ghostMarkers, ghostPreview} from './ghost-radar.ts'
 import {getCursorAtlasRevision, getCursorCss, resolveMinimapCursorKey, type CursorKey} from '../ui/shared/cursors.ts'
 
 export type MapInput = (position: Pos, right: boolean, append: boolean) => void
@@ -55,6 +56,7 @@ export class Radar {
   private tacticalKey = ''
   private last = ''
   private dragging = false
+  private deployCursor?: Pos
   private lastRace: Sc2Race = 'terran'
   private lastMode = ''
   private lastCursorKey?: CursorKey
@@ -85,13 +87,17 @@ export class Radar {
     this.baseCtx = this.context(this.baseChart)
     this.tacticalCtx = this.context(this.tactical)
     const host = this.host
-    const send = (e: PointerEvent) => {
+    const mapPoint = (e: PointerEvent): Pos | undefined => {
       const {width:W,height:H}=mapSize(this.map)
       const bounds = canvas.getBoundingClientRect()
       if (!bounds.width || !bounds.height) return
       const x = Math.max(0, Math.min(W, (e.clientX - bounds.left) * W / bounds.width))
       const y = Math.max(0, Math.min(H, (e.clientY - bounds.top) * H / bounds.height))
-      input({x,y}, e.button === 2, e.shiftKey)
+      return {x,y}
+    }
+    const send = (e: PointerEvent) => {
+      const p = mapPoint(e)
+      if (p) input(p, e.button === 2, e.shiftKey)
     }
     host.onpointerdown = e => {
       if (e.button !== 0 && e.button !== 2) return
@@ -107,7 +113,13 @@ export class Radar {
       this.syncCursor()
       send(e)
     }
-    host.onpointermove = e => { if (this.dragging) send(e) }
+    host.onpointermove = e => {
+      if (this.dragging) send(e)
+      else if (this.lastMode === 'ability:ghost_deploy') {
+        this.deployCursor = e.target === canvas ? mapPoint(e) : undefined
+      }
+    }
+    host.onpointerleave = () => { this.deployCursor = undefined }
     host.onlostpointercapture = host.onpointerup = host.onpointercancel = () => {
       this.dragging = false
       this.syncCursor()
@@ -140,7 +152,7 @@ export class Radar {
     return c
   }
 
-  render({frame, view, selection, alarm, mode, scenario, playerRace}: HudView): void {
+  render({frame, view, selection, alarm, ambush, mode, cursor, scenario, playerRace}: HudView): void {
     this.lastRace = scenario === 'sc2' ? (frame.playerRace ?? playerRace ?? 'terran') : 'terran'
     this.lastMode = mode
     this.syncCursor()
@@ -148,7 +160,11 @@ export class Radar {
     const {width:W,height:H}=mapSize(map),storm=hasRelief(map)
     const mapRevealed = Boolean(frame.cheats?.mapRevealed)
     const selKey = selection.length ? selection.map(e => e.id).join(',') : ''
-    const key = `${map}|${frame.tick}|${mapRevealed?1:0}|${view.x}|${view.y}|${view.w}|${view.h}|${alarm?.x??''},${alarm?.y??''}|${selKey}`
+    const ambushKey = ambush?.searches.length ? ambush.searches.map(s => `${s.x},${s.y},${s.r},${s.until}`).join(';') : ''
+    if (mode !== 'ability:ghost_deploy' || this.layout !== layout) this.deployCursor = undefined
+    const aim = mode === 'ability:ghost_deploy' ? this.deployCursor ?? cursor : null
+    const aimKey = aim ? `${aim.x},${aim.y}` : ''
+    const key = `${map}|${frame.tick}|${mapRevealed?1:0}|${view.x}|${view.y}|${view.w}|${view.h}|${alarm?.x??''},${alarm?.y??''}|${ambushKey}|${selKey}|${aimKey}`
     if (this.last === key && this.layout === layout) return
     this.last = key
     const mapChanged = this.map !== map || this.layout !== layout
@@ -310,7 +326,11 @@ export class Radar {
       if (!mapRevealed) t.drawImage(this.fog, 0, 0, W, H)
       if (this.surround.canvas.isConnected) this.surround.drawImage(this.tactical, 0, 0, 64, 64)
       const selectedSet = selection.length ? new Set(selection.map(s => s.id)) : null
+      const ghosts = frame.entities.filter(friendlyGhost)
+      const px = ghosts.length ? W / (this.canvas.clientWidth || this.canvas.width) : 1
+      ghostCoverage(t, ghosts, px)
       for (const e of frame.entities) {
+        if (friendlyGhost(e)) continue
         const isTown = e.kind === 'hq' || e.kind === 'sc2_command_center' || e.kind === 'sc2_orbital_command' || e.kind === 'sc2_planetary_fortress' ||
           e.kind === 'sc2_hatchery' || e.kind === 'sc2_lair' || e.kind === 'sc2_hive' || e.kind === 'sc2_nexus'
         const isRes = e.kind === 'ore' || e.kind === 'sc2_mineral' || e.kind === 'sc2_geyser'
@@ -339,10 +359,12 @@ export class Radar {
         t.strokeRect(-71 * marker, -71 * marker, 142 * marker, 142 * marker)
         t.restore()
       })
+      ghostMarkers(t, ghosts, selectedSet, px)
     }
 
-    // 4. Per-frame dynamic overlay (blit cached tactical layer + alarm + viewport frame)
+    // 4. Per-frame dynamic overlay (blit cached tactical layer + alarm + viewport frame + ambush)
     c.drawImage(this.tactical, 0, 0, W, H)
+    if (aim) ghostPreview(c, selection, aim, W / (this.canvas.clientWidth || this.canvas.width))
     if (alarm) {
       c.strokeStyle = '#ff6935'
       c.beginPath()
@@ -354,12 +376,32 @@ export class Radar {
     const inset=storm?32:8
     const x = Math.max(inset,view.x), y = Math.max(inset,view.y)
     c.strokeRect(x,y,Math.min(W-inset,view.x+view.w)-x,Math.min(H-inset,view.y+view.h)-y)
+    if (ambush?.searches.length) {
+      // This overlay never writes to the fog/exploration layers. Keep the
+      // surveyed radius in world units even on a rectangular chart.
+      const px = W / Math.max(1, this.canvas.clientWidth)
+      c.save()
+      c.strokeStyle = '#ff3838'
+      c.fillStyle = 'rgba(255,38,38,.20)'
+      c.lineWidth = 1.7 * px
+      for (const s of ambush.searches) {
+        c.globalAlpha = Math.min(1,(s.until-frame.tick) / HZ)
+        const dash = Math.PI * s.r / Math.max(4, Math.round(Math.PI * s.r / (3.6 * px)))
+        c.setLineDash([dash*1.27,dash*.73])
+        c.beginPath()
+        c.arc(s.x,s.y,s.r,0,Math.PI*2)
+        c.fill()
+        c.stroke()
+      }
+      c.restore()
+    }
   }
 
   dispose(): void {
     this.dragging = false
     this.host.onpointerdown = null
     this.host.onpointermove = null
+    this.host.onpointerleave = null
     this.host.onlostpointercapture = null
     this.host.onpointerup = null
     this.host.onpointercancel = null

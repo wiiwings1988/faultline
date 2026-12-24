@@ -1,6 +1,6 @@
 import {D, type Entity, type Kind, type Sc2Race} from '../../domain/shared.ts'
 import {isSc2ProtossKind, isSc2ZergKind} from '../../units/sc2-terran.ts'
-import type {ConsoleView as HudView} from '../console.ts'
+import {matchTab, type ConsoleView as HudView} from '../console.ts'
 import {key,reason,tile} from './controls.ts'
 import {icon,unitName} from './icons.ts'
 import {glyph} from './glyphs.ts'
@@ -42,9 +42,7 @@ export class ProductionPanel {
     const build=actions.find(a=>a.kind && D[a.kind].building)
     const cancel=actions.find(a=>a.id==='production:cancel')
     const summary=tabs.map(k=>{
-      const items=allies.filter(e=>k==='sc2_command_center'
-        ?(e.kind==='sc2_command_center'||e.kind==='sc2_orbital_command'||e.kind==='sc2_planetary_fortress')
-        :e.kind===k)
+      const items=allies.filter(e=>matchTab(e,k))
       return [items.filter(operating).length,items.length]
     })
     const counts=(kind:Kind)=>allies.filter(e=>e.kind===kind).length
@@ -104,7 +102,7 @@ export class ProductionPanel {
         (cancel?key(cancel.id,'撤销末项','X　撤销首座有订单的建筑末项。','撤销末项 <kbd>X</kbd>'):'')+
         addition+'</footer>'+(hasPlan?planControls:'')
       this.dock.innerHTML='<header>'+back+'<div class="readout">'+panelTitle+'　／　'+D[tab].name+'</div></header><nav>'+
-        tabsHtml+'</nav><div class="special">'+(units.map(a=>tile(a,frame)).join('')||addition)+
+        tabsHtml+'</nav><div class="special">'+(units.map(a=>tile(a,frame,false,skin,sites)).join('')||addition)+
         '<span>1–4 切换建筑<br>'+(quick?'松开 '+prodKey+' 返回':'Esc 返回战斗')+'</span></div>'
     }
     const values=sites.map(e=>!operating(e)?percent(e.build!):e.queue?.length?percent(e.progress??0):Math.ceil(e.hp)+' / '+D[e.kind].hp)

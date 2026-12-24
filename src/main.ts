@@ -13,12 +13,13 @@ import {
   readStoredAssetLoadMode,
   resolveFullClientTargets,
   resolveMatchAssetPlan,
+  resolveSilentBackgroundQueue,
   writeStoredAssetLoadMode,
   type AssetLoadMode,
   type AuthoredUnitKey,
 } from './platform/asset-packs.ts'
 import type {
-  AiDebugAction, AiProfile, Frame, GmSceneCommand, HotkeyPreset, Kind, MapId, Pos,
+  AiDebugAction, AiProfile, Entity, Frame, GmSceneCommand, HotkeyPreset, Kind, MapId, Pos,
   DamageKind, DeathType, RosterMode, Scenario, SkinMode, VoiceLang,
   Sc2Race, DebugInfantry,
 } from './domain/shared.ts'
@@ -26,6 +27,7 @@ import type {LocalData} from './domain/field-layout.ts'
 import type {ConsoleView} from './presentation/console.ts'
 
 const HOTKEY_STORAGE_KEY = 'sc3.hotkeyPreset'
+const TUTORIAL_STORAGE_KEY = 'sc3.tutorialDismissed'
 
 const RACE_NAMES: Record<Sc2Race, string> = {
   terran: '人类',
@@ -157,6 +159,12 @@ async function boot() {
       : defaultMap
   const startsWhitebox = (m: MapId) => visual.get('scene') === 'whitebox' ||
     (manual && m === 'training' && visual.get('scene') !== 'terrain')
+  const requestedStyle = (() => {
+    const s = visual.get('style')
+    return s && ['original', 'tree', 'road', 'jungle', 'badlands', 'orbital', 'facility', 'volcanic', 'desert', 'glacier', 'twilight'].includes(s)
+      ? s
+      : undefined
+  })()
 
   const arena = document.querySelector<HTMLCanvasElement>('#arena')!
   const hudHost = document.getElementById('hud')!
@@ -178,11 +186,10 @@ async function boot() {
   let hangarInitJob: Promise<HangarHostLike> | undefined
   let transitioningRealm = false
 
-  let idleAbort: AbortController | undefined
   let idleWarmTimer = 0
   let lastRenderDtMs = 16
-  let warmedHudRace: Sc2Race | undefined
-  let warmedAudioSig = ''
+  let outOfGameBootSettled = false
+  let activePrefetchSig = ''
   const techStreamDirector = new TechTreeStreamDirector()
   let fullCacheActive = false
   let fullCachePct = 0
@@ -202,11 +209,14 @@ async function boot() {
   const directKeys = ['map', 'scene', 'weather', 'creep', 'fog', 'maps', 'overview', 'direct', 'scenario', 'race', 'ai', 'quick']
   if (!manual && visual.get('menu') !== '1' && visual.get('overview') !== '1') {
     if (visual.get('medic') === '1') previewDrop = 'medic'
+    else if (visual.get('ghost') === '1' && curScenario === 'sc2' && curPlayerRace === 'terran') previewDrop = 'sc2_ghost'
     else if (visual.get('reaper') === '1' && curScenario === 'sc2' && curPlayerRace === 'terran') previewDrop = 'sc2_reaper'
     else if (curScenario === 'sc2' && curPlayerRace === 'terran' &&
       (missileDuel || marauderPreview === '1' || marauderPreview === 'mirror')) previewDrop = 'sc2_marauder'
   }
-  const openMenu = visual.get('menu') === '1' || (!manual && !previewDrop && !directKeys.some(k => visual.has(k)))
+  let marinePortraitPreview = !manual && !previewDrop && curScenario === 'sc2' && curPlayerRace === 'terran' &&
+    visual.get('portrait') === 'marine' && visual.get('menu') !== '1' && visual.get('overview') !== '1'
+  const openMenu = visual.get('menu') === '1' || (!manual && !previewDrop && !marinePortraitPreview && !directKeys.some(k => visual.has(k)))
   const initialPage: UIPageId = openMenu ? 'main-menu' : 'battle'
 
   let lockTimer = 0
@@ -263,61 +273,64 @@ async function boot() {
   function cancelOutOfGamePrewarm(): void {
     window.clearTimeout(idleWarmTimer)
     idleWarmTimer = 0
-    idleAbort?.abort()
-    idleAbort = undefined
   }
 
-  function waitIdleFrame(signal: AbortSignal): Promise<boolean> {
-    return new Promise(resolve => {
-      if (signal.aborted) {
-        resolve(false)
-        return
+  const unbindPrefetchProgress = runtimeAssetLoader.onPrefetchProgress(snap => {
+    if (fullCacheActive) {
+      if (snap.totalBytes > 0) {
+        fullCachePct = Math.min(100, Math.round((snap.cachedBytes / snap.totalBytes) * 100))
       }
-      const step = () => {
-        if (signal.aborted || transitioningRealm || !uiManager?.isOutOfGame || (battle && !battle.desk.shelled)) {
-          resolve(false)
-          return
-        }
-        if (lastRenderDtMs > 24 || document.hidden) {
-          window.setTimeout(() => {
-            if (signal.aborted) resolve(false)
-            else requestAnimationFrame(step)
-          }, 120)
-          return
-        }
-        resolve(true)
+      if (!snap.paused && snap.totalFiles > 0 && snap.remainingFiles === 0 && snap.inFlightFiles === 0) {
+        fullCacheActive = false
+        fullCachePct = 100
       }
-      requestAnimationFrame(step)
-    })
-  }
+    }
+    if (uiManager?.sharedState.settingsOpen) {
+      uiManager.patchState({})
+    }
+  })
 
   /**
-   * Time-sliced Out-of-Game Silent Prewarm Director:
-   * Quietly pre-fetches opening battle + terrain-atlas chunks, constructs dormant `BattleRuntime`,
-   * parses opening GLTFs & authored rigs 1-per-idle-frame, and pre-decodes opening PCM audio.
-   * Synchronous HUD casting is restricted to the main menu and match loading screen.
+   * Dedicated Background-Worker Silent Prefetch Director:
+   * Starts right after Main Menu renders its first 3D frame and keeps streaming assets
+   * off-main-thread straight into CacheStorage across Main Menu, Campaign, and Versus Lobby
+   * (zero <script> execution, zero ImageBitmap RAM inflation, automatic re-prioritization on race/map change,
+   * and instant handoff / yield when a blocking match load begins).
    */
-  function scheduleOutOfGamePrewarm(delayMs = 500): void {
-    if (manual) return
+  function scheduleOutOfGamePrewarm(delayMs = 160): void {
+    if (manual || !outOfGameBootSettled) return
     cancelOutOfGamePrewarm()
     if (transitioningRealm || (battle && !battle.desk.shelled)) return
     idleWarmTimer = window.setTimeout(() => {
       idleWarmTimer = 0
-      if (transitioningRealm || !uiManager?.isOutOfGame || uiManager.activePageId === 'campaign' || (battle && !battle.desk.shelled)) return
-      const ctrl = new AbortController()
-      idleAbort = ctrl
-      void runOutOfGamePrewarm(ctrl.signal).catch(() => {})
+      if (transitioningRealm || !uiManager?.isOutOfGame || (battle && !battle.desk.shelled)) return
+      syncOutOfGameBackgroundWorker()
     }, delayMs)
   }
 
-  async function runOutOfGamePrewarm(signal: AbortSignal): Promise<void> {
-    if (!(await waitIdleFrame(signal))) return
+  function syncOutOfGameBackgroundWorker(): void {
+    if (manual || fullCacheActive) return
+    const isHttp = /^https?:$/i.test(location.protocol)
+    if (!isHttp) return
+
+    const lobbyTargets = [
+      ...VERSUS_TARGETS,
+      ...(battle ? [] : ['presentation/stage/hangar-host.js']),
+    ]
+    if (isNetworkSaveDataEnabled()) {
+      const saveSig = `savedata:${lobbyTargets.length}`
+      runtimeAssetLoader.setBackgroundPrefetchPaused(false)
+      if (activePrefetchSig !== saveSig) {
+        activePrefetchSig = saveSig
+        void runtimeAssetLoader.setBackgroundPrefetchQueue(lobbyTargets, {concurrency: 2, paused: false})
+      }
+      return
+    }
 
     const shared = uiManager?.sharedState
     const onVersus = uiManager?.activePageId === 'versus'
     const predPlayerRace: Sc2Race = shared?.playerRace ?? curPlayerRace
-    const predAiRace: Sc2Race =
-      shared?.aiRace && shared.aiRace !== 'random' ? shared.aiRace : curAiRace
+    const predAiChoice: Sc2Race | 'random' = shared?.aiRace ?? curAiRace
     const predScenario: Scenario = onVersus ? (shared?.scenario ?? curScenario) : 'sc2'
     const predRoster: RosterMode = shared?.rosterMode ?? curRoster
     const predSkin: SkinMode = shared?.skinMode ?? curSkin
@@ -325,92 +338,25 @@ async function boot() {
     const predMap: MapId = onVersus ? (shared?.selectedMap ?? initialMap) : 'ashes'
     const predWhitebox = startsWhitebox(predMap)
     const softwareGl = detectSoftwareWebGl()
-    const isHttp = /^https?:$/i.test(location.protocol)
-    const saveData = isNetworkSaveDataEnabled()
 
-    // Phase 1: Versus command room. The classic hangar pair loads on request.
-    const lobbyTargets = [
-      ...VERSUS_TARGETS,
-      ...(battle ? [] : ['presentation/stage/hangar-host.js']),
-    ]
-    await runtimeAssetLoader.preloadGroup(lobbyTargets, {
-      priority: 'idle',
-      concurrency: isHttp ? 2 : 4,
-      signal,
-    })
-    if (!(await waitIdleFrame(signal)) || saveData) return
+    const sig = `${predMap}:${predScenario}:${predRoster}:${predSkin}:${predLang}:${predPlayerRace}:${predAiChoice}:${predWhitebox ? 1 : 0}`
+    runtimeAssetLoader.setBackgroundPrefetchPaused(false)
+    if (activePrefetchSig === sig) return
+    activePrefetchSig = sig
 
-    // Phase 2: Predicted match Frame-0 opening packs + terrain-atlas packs
-    const plan = resolveMatchAssetPlan({
-      quickSandbox: !onVersus,
-      softwareGl,
+    const queue = resolveSilentBackgroundQueue({
+      outOfGameTargets: lobbyTargets,
       map: predMap,
       scenario: predScenario,
       rosterMode: predRoster,
       skinMode: predSkin,
       voiceLang: predLang,
       playerRace: predPlayerRace,
-      aiRace: predAiRace,
-      aiProfile: onVersus ? 'full' : 'none',
+      aiRace: predAiChoice,
+      softwareGl,
       whitebox: predWhitebox,
     })
-    await runtimeAssetLoader.preloadGroup(plan.playableTargets, {
-      priority: 'idle',
-      concurrency: isHttp ? 2 : 4,
-      signal,
-    })
-    if (!(await waitIdleFrame(signal))) return
-
-    // Phase 3. Keep fetching the predicted match packs in the Main Menu & Lobby,
-    // without building a second live WebGL battle rig or synchronously encoding
-    // the HUD canvas over the active 60 FPS Main Menu / Lobby 3D scene.
-    // Match loading prepares both cleanly before exposing simulation frame 0.
-    const audioSig = `${predScenario}:${predPlayerRace}:${predLang}`
-    if (warmedAudioSig !== audioSig) {
-      if (!(await waitIdleFrame(signal))) return
-      warmedAudioSig = audioSig
-      void sound.prepareBattlePacks(plan.playableTargets).catch(() => {})
-      if (!softwareGl) {
-        void ensureBattleAudio().then(ba => ba.prepareForMatch(predScenario, predPlayerRace, 0)).catch(() => {})
-      }
-    }
-
-    // If AI race is set to 'random' in Versus Lobby, also pre-fetch the other races' opening packs in idle
-    if (onVersus && shared?.aiRace === 'random') {
-      const extraTargets: string[] = []
-      for (const r of ['terran', 'zerg', 'protoss'] as const) {
-        if (r === predPlayerRace || r === predAiRace) continue
-        const extraPlan = resolveMatchAssetPlan({
-          quickSandbox: false,
-          softwareGl,
-          map: predMap,
-          scenario: predScenario,
-          rosterMode: predRoster,
-          skinMode: predSkin,
-          voiceLang: predLang,
-          playerRace: predPlayerRace,
-          aiRace: r,
-          aiProfile: 'full',
-          whitebox: predWhitebox,
-        })
-        extraTargets.push(...extraPlan.playableTargets)
-      }
-      if (extraTargets.length && (await waitIdleFrame(signal))) {
-        await runtimeAssetLoader.preloadGroup(extraTargets, {
-          priority: 'idle',
-          concurrency: isHttp ? 1 : 3,
-          signal,
-        })
-      }
-    }
-
-    // Phase 4: Quietly pre-fetch Wave-1 live tech-tree meshes & combat flipbooks/SFX at lowest concurrency
-    if (!(await waitIdleFrame(signal))) return
-    await runtimeAssetLoader.preloadGroup(plan.liveMeshWaveTargets, {
-      priority: 'idle',
-      concurrency: 1,
-      signal,
-    })
+    void runtimeAssetLoader.setBackgroundPrefetchQueue(queue, {concurrency: 3, paused: false})
   }
 
   /** Pauses Out-of-Game 3D diorama & menu music while keeping parsed diorama, hangar & UI modules hot for instant return. */
@@ -599,7 +545,24 @@ async function boot() {
     if (fullCacheActive) return
     fullCacheActive = true
     fullCachePct = 0
+    activePrefetchSig = ''
     const targets = resolveFullClientTargets(curLang)
+    if (/^https?:$/i.test(location.protocol)) {
+      void runtimeAssetLoader.setBackgroundPrefetchQueue(targets, {concurrency: 4, paused: false}).then(() => {
+        const snap = runtimeAssetLoader.getPrefetchStatus()
+        if (snap.totalFiles === 0 || (snap.remainingFiles === 0 && snap.inFlightFiles === 0)) {
+          fullCacheActive = false
+          fullCachePct = 100
+        } else if (snap.totalBytes > 0) {
+          fullCachePct = Math.min(100, Math.round((snap.cachedBytes / snap.totalBytes) * 100))
+        }
+        if (uiManager?.sharedState.settingsOpen) uiManager.patchState({})
+      }).catch(() => {
+        fullCacheActive = false
+        if (uiManager?.sharedState.settingsOpen) uiManager.patchState({})
+      })
+      return
+    }
     void runtimeAssetLoader.preloadGroup(targets, {
       priority: 'predictive',
       concurrency: 3,
@@ -778,13 +741,22 @@ async function boot() {
           if (fresh) { input.clear(); stage.camera.reset() }
           session.accept(frame)
           stage.accept(frame, performance.now(), session.running ? playAt : undefined)
-          if (fresh) stage.beginMapAppearance(startsWhitebox(frame.map ?? 'training'))
+          if (fresh) stage.beginMapAppearance(startsWhitebox(frame.map ?? 'training'), requestedStyle)
           if (fresh && frame.map === 'coastal') stage.camera.look(mapLayout('coastal').homes[0])
           if (fresh && frame.map === 'lab') {
             stage.focusLab('tree')
             stage.controls?.refresh()
           } else if (fresh && hasRelief(frame.map)) stage.focusStorm('base')
           if (fresh && frame.map === initialMap && frame.map !== 'training' && visual.get('overview') === '1') stage.overview()
+          // Use the opening squad for the radio preview without spawning a unit.
+          if (fresh && marinePortraitPreview) {
+            marinePortraitPreview = false
+            const marine = frame.entities.find(e => e.team === 0 && e.kind === 'sc2_marine')
+            if (marine) {
+              session.choose([marine])
+              stage.camera.look(marine)
+            }
+          }
           // The worker deploys the selected unit on the next tick.
           if (awaitingMarauder) {
             const unit = frame.entities.find(e => e.team === 0 && e.kind === 'sc2_marauder')
@@ -802,7 +774,7 @@ async function boot() {
             previewDrop = undefined
             const anchor = frame.entities.find(e => e.team === 0 && (e.kind === 'firebat' || e.kind === 'sc2_firebat'))
               ?? frame.entities.find(e => e.team === 0 && (e.kind === 'sc2_marine' || e.kind === 'striker'))
-              ?? (kind === 'sc2_reaper' || kind === 'sc2_marauder'
+              ?? (kind === 'sc2_reaper' || kind === 'sc2_marauder' || kind === 'sc2_ghost'
                 ? frame.entities.find(e => e.team === 0 && e.kind === 'sc2_scv') : undefined)
             if (anchor) {
               const at = {x: anchor.x + Math.cos(anchor.angle) * 52, y: anchor.y + Math.sin(anchor.angle) * 52}
@@ -814,6 +786,7 @@ async function boot() {
           }
           sound.syncRifleShooters(frame.entities, session.running && !session.muted)
           for (const event of frame.fx) {
+            if (event.type === 'ambush') continue
             if (event.type === 'hurt') {
               if (event.cause === 'fire') playAt('sc2:firebat_attack_impact', event)
               continue
@@ -824,6 +797,9 @@ async function boot() {
             }
             if (event.type === 'blast' && event.subject?.kind === 'medic') continue
             if (event.type === 'blast' && event.subject?.kind === 'sc2_reaper' && session.skinMode === 'custom') continue
+            // 01A's casualty controller owns the explosion cue.
+            if (event.type === 'blast' && event.subject?.kind === 'sc2_ghost' &&
+                (event.subject.ghostKit || session.skinMode === 'custom')) continue
             if (event.type === 'blast' && session.scenario === 'sc2') {
               const dataActor = event.subject ? sc2DataActorForKind(event.subject.kind) : undefined
               if (dataActor) {
@@ -885,7 +861,7 @@ async function boot() {
             techStreamDirector.observeFrame(frame, session.voiceLang, session.skinMode, {
               ensureAuthored: key => { void stage.actors.ensureAuthored(key) },
               prewarmSc2Kind: (kind, team) => { stage.actors.sc2?.prewarmKind?.(kind, team, session.skinMode, session.rosterMode) },
-            })
+            }, session.rosterMode)
           }
         }
 
@@ -897,6 +873,12 @@ async function boot() {
         voices.setLanguage(curLang)
 
         session = new Session(match, stage.camera, sound, voices, curScenario)
+        session.tutorialStartCollapsed = Boolean(previewDrop || marinePortraitPreview || visual.get('overview') === '1')
+        try { session.tutorialDismissed = localStorage.getItem(TUTORIAL_STORAGE_KEY) === '1' } catch { /* storage unavailable */ }
+        session.onTutorialDismissed = () => {
+          try { localStorage.setItem(TUTORIAL_STORAGE_KEY, '1') } catch { /* Session still remembers in this tab. */ }
+        }
+        session.onGmPanel = (visible: boolean) => stage.controls?.setGmVisible(visible)
         session.rosterMode = curRoster
         session.playerRace = curPlayerRace
         session.aiRace = curAiRace
@@ -978,6 +960,10 @@ async function boot() {
           (id: string, shift?: boolean) => desk.use(id, Boolean(shift)),
           (p: Pos, right: boolean, append: boolean) => session.map(p, right, append),
           playUi,
+          {
+            project: (entity: Entity) => stage.tutorialTarget(entity),
+          },
+          {loader: chunkLoader, speakingOwner: () => sound.voice.speakingOwner},
         )
         hudHost.hidden = desk.shelled
         desk.onOpenCheatBar = () => hud.openCheatBar()
@@ -1046,6 +1032,12 @@ async function boot() {
           },
           (team: 0 | 1, kind?: Kind, count?: number) => {
             desk.close()
+            if (kind && !manual) {
+              techStreamDirector.notifyUrgentKind(kind, team, session.voiceLang, session.skinMode, session.rosterMode, {
+                ensureAuthored: key => { void stage.actors.ensureAuthored(key) },
+                prewarmSc2Kind: (k, t) => { stage.actors.sc2?.prewarmKind?.(k, t, session.skinMode, session.rosterMode) },
+              })
+            }
             session.debugMarine(team, kind, undefined, count)
           },
           (action: AiDebugAction) => {
@@ -1088,10 +1080,14 @@ async function boot() {
           })
         }
 
-        const state = () => desk.view(input.cursor)
+        const state = () => {
+          const view = desk.view(input.cursor)
+          view.tutorialBase = hud.prepareTutorial(view)
+          return view
+        }
         if (manual) {
           Object.assign(window, {trainingProbe: {
-            view: () => session.ready ? state() : undefined,
+            view: () => session.ready ? desk.view(input.cursor) : undefined,
             project: (x: number, y: number, h = 0) => stage.camera.project(x, y, h),
             environment: () => stage.environmentSnapshot(),
             step: (ticks: number) => match.step(ticks),
@@ -1162,7 +1158,7 @@ async function boot() {
     }
 
     if (manual) {
-      const rt = await ensureBattleRuntime(['firebat', 'marine', 'scv', 'medic', 'reaper'])
+      const rt = await ensureBattleRuntime(['firebat', 'marine', 'scv', 'medic', 'reaper', 'ghost'])
       await prepareLayout(rt)
       if (map === 'lab') {
         await rt.stage.prepareTerrainLab()
@@ -1196,6 +1192,7 @@ async function boot() {
     const isDefaultStream = curAssetLoadMode === 'stream'
     const battleWarm = Boolean(battle)
     const activeGoalTargets = isDefaultStream ? plan.playableTargets : plan.optimalTargets
+    const releasePrefetchHold = runtimeAssetLoader.holdBlockingTargets(activeGoalTargets)
     const alreadyLocal = await runtimeAssetLoader.isGroupLocalOrCached(activeGoalTargets)
     // When the full faction tech-tree is ALREADY cached on local disk (or in stream mode), only block reveal
     // on Frame-0 opening assets (`playableTargets`) and stream Tier-2/3 tech-tree packs from local cache post-reveal.
@@ -1209,7 +1206,11 @@ async function boot() {
 
     const matchTitle = mapName || (map === 'local' && pendingLocalName ? '本地 · ' + pendingLocalName : MAP_TITLES[map])
     const matchSubtitle = quickSandbox
-      ? '快速训练模式 · 默认无电脑 AI（可在右上角 GM 面板随时指派对手）'
+      ? '快速训练模式 · 默认无电脑 AI，按 Enter 输入「显示GM面板」可指派对手'
+      : isDefaultStream
+      ? (aiProfile === 'none'
+          ? '单人战术演练 · 开局首屏包就绪即进场，后续科技包后台流式补齐'
+          : '1v1 标准对战 · 开局首屏包就绪即刻开战，二三本科技与阵亡包后台无感流式补齐')
       : aiProfile === 'none'
       ? '单人战术演练 · 全科技树与战场环境完整预载'
       : '1v1 标准对战 · 参战阵营完整科技树、界面底板与高清材质读满后同步开战'
@@ -1333,6 +1334,13 @@ async function boot() {
         }
       }
 
+      // Once active match packs have loaded/handed off, pause non-participating 3rd-race background crawling
+      // during live 60 FPS gameplay (unless the user explicitly triggered full-client caching in Settings).
+      if (!fullCacheActive) {
+        runtimeAssetLoader.setBackgroundPrefetchPaused(true)
+      }
+      releasePrefetchHold()
+
       // Stage 2 (46% -> 64%): Assemble 3D Stage, parse opening rigs & warm UI SFX in parallel
       updateOverlay(makeView(null, '正在组装三维战场舞台与参战兵种模型…', 49))
       const initialAuthored = [...(enteredEarly ? plan.playableAuthoredKeys : plan.optimalAuthoredKeys)]
@@ -1379,12 +1387,14 @@ async function boot() {
         rt.hud.prepareRace(playerRace),
         waitFrame,
       ])
-      updateOverlay(makeView(null, '正在匹配原图地貌与装饰…', 71))
+      updateOverlay(makeView(null, '正在装配战场风貌与三维地标…', 71))
       await rt.stage.appearanceReady
 
       // Stage 4 (72% -> 99%): Mount HUD, await live Frame-0 rigs, HD swaps & batched GPU shaders
       await uiManager?.open('battle')
-      const audioPrep = softwareGl
+      const ambienceCached = chunkLoader.isLocalOrCached?.('presentation/sc2/packs/sfx-ambience.js') ?? false
+      const deferAmbienceToPostReveal = enteredEarly && !ambienceCached
+      const audioPrep = softwareGl || deferAmbienceToPostReveal
         ? Promise.resolve()
         : ensureBattleAudio().then(ba => ba.prepareForMatch(scenario, playerRace, battleWarm || alreadyLocal ? 40 : 180))
       if (rt.session.ready) {
@@ -1420,15 +1430,21 @@ async function boot() {
       window.setTimeout(() => {
         if (battle !== rt) return
         rt.stage.flushPostRevealPrewarm?.(plan.races)
+        void sound.warmCombatSamples().catch(() => {})
+        if (!softwareGl && deferAmbienceToPostReveal) {
+          void ensureBattleAudio().then(ba => ba.prepareForMatch(scenario, playerRace, 0)).catch(() => {})
+        }
         if (enteredEarly) {
+          activePrefetchSig = ''
           techStreamDirector.startMatchWaves(plan, {
             ensureAuthored: key => { void rt.stage.actors.ensureAuthored(key) },
+            preserveBackgroundQueue: fullCacheActive,
             onProgress: manualEarlyClick
               ? (loaded, total, done) => bl.updateStreamPill(loaded, total, done)
               : undefined,
           })
         }
-      }, battleWarm || alreadyLocal ? 250 : 900)
+      }, battleWarm || alreadyLocal ? 250 : 650)
 
       const revealNow = performance.now()
       rt.stage.received = revealNow
@@ -1450,6 +1466,7 @@ async function boot() {
       }
       throw err
     } finally {
+      releasePrefetchHold()
       window.clearTimeout(warmShowTimer)
       transitioningRealm = false
     }
@@ -1557,10 +1574,12 @@ async function boot() {
           battle.stage.setSkinMode(mode)
           battle.session.setSkinMode(mode)
         }
+        if (uiManager?.isOutOfGame) scheduleOutOfGamePrewarm(120)
       },
       setVoiceLang: (lang: VoiceLang) => {
         curLang = lang
         battle?.session.setVoiceLang(lang)
+        if (uiManager?.isOutOfGame) scheduleOutOfGamePrewarm(120)
       },
       setHotkeyPreset: (preset: HotkeyPreset) => {
         curHotkeyPreset = preset
@@ -1573,12 +1592,15 @@ async function boot() {
       },
       getCacheStatus: () => {
         const s = runtimeAssetLoader.getCacheSummary()
+        const bg = runtimeAssetLoader.getPrefetchStatus()
         return {
           cachedBytes: s.cachedBytes,
           totalBytes: s.totalRuntimeBytes,
           persistent: s.persistentSupported,
           fullCaching: fullCacheActive,
           fullCachePct,
+          backgroundActive: bg.active,
+          speedBps: bg.speedBps,
         }
       },
       requestFullClientCache: () => {
@@ -1598,7 +1620,7 @@ async function boot() {
       },
       isMuted: () => battle ? battle.session.muted : curMuted,
       playSound: (cue: UISoundCue) => sound.play(cueMap[cue]),
-      renderBattleHud: view => battle?.hud.render(view),
+      renderBattleHud: (view, dt) => battle?.hud.render(view, manual ? undefined : dt),
       setBattleHudVisible: visible => { hudHost.hidden = !visible },
       drawLobbyHangar: args => {
         const failed = (error: unknown) => {
@@ -1649,11 +1671,14 @@ async function boot() {
           menuBattleAudio.mute(curMuted)
           hangarHost?.resize()
         }
-        if (pageId === 'campaign') cancelOutOfGamePrewarm()
-        // Never fire lobby/battle prewarm at 2.2s while Main Menu is still streaming its frontline 3D defense scene;
-        // Main Menu schedules out-of-game prewarm strictly after `whenCurrentPageSceneReady()` settles.
-        if (isOutOfGame && pageId === 'versus') {
-          scheduleOutOfGamePrewarm(250)
+        if (isOutOfGame) {
+          if (!outOfGameBootSettled && pageId !== 'main-menu') {
+            outOfGameBootSettled = true
+          }
+          scheduleOutOfGamePrewarm(180)
+        } else if (!fullCacheActive) {
+          cancelOutOfGamePrewarm()
+          runtimeAssetLoader.setBackgroundPrefetchPaused(true)
         }
       },
       syncMenuMusic: (weather, outOfGame, onMainMenu) => {
@@ -1686,8 +1711,9 @@ async function boot() {
     void uiManager.whenCurrentPageSceneReady()
       .catch(() => {})
       .then(() => {
+        outOfGameBootSettled = true
         if (uiManager?.isOutOfGame && !transitioningRealm) {
-          scheduleOutOfGamePrewarm(3600)
+          scheduleOutOfGamePrewarm(180)
         }
       })
   } else {
@@ -1789,6 +1815,7 @@ async function boot() {
     silence()
     if (event.persisted) return
     cancelOutOfGamePrewarm()
+    unbindPrefetchProgress()
     techStreamDirector.dispose()
     window.removeEventListener('blur', silence)
     window.removeEventListener('visibilitychange', onVisibility)

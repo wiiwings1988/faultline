@@ -2,14 +2,25 @@
 
 [整身制作卡](../../../../docs/units/sc2_ghost/README.md#field-01a) · [旧版八秒离线动作](../../../../docs/units/sc2_ghost/Ghost-01A-Full.mp4) · [战场模型](../../../../assets/units/sc2_ghost/01/Ghost-01A-Low.glb)
 
+## 主工程与展示台共用半披风
+
+[三维装配](../../../../src/presentation/models/ghost/cape.mjs)在模型加载时按 A1_Mantle 蒙皮索引移除原织物，保留其他原件与全部关节轨道。新网格分为前片、肩顶过渡和后片，合用[双面斜纹布材质](../../../../src/presentation/models/ghost/fabric.mjs)。前片贴胸，短边让开枪托。背扣固定上缘，后片为 21 × 21 节点，按布面经纬、对角及弯折距离约束做阻尼 Verlet 积分。速度影响后掠，步相和持续气流控制布角，收步后渐落。背甲与地面采用简化接触约束，未模拟布料自碰撞。暂停时停止积分，切换动作、回拖或大幅跳帧会重新初始化布形。
+
+离线装配图用 [cape.py](cape.py) 采样既有骨骼，[cape-geometry.mjs](cape-geometry.mjs) 生成同一套披风顶点与色图，再由 Blender 工作室绘制。原始动捕依赖同下方跑步流程。离线分镜与实际展示台的光照和材质不同。
+
+```sh
+blender -b --factory-startup --python-exit-code 1 --python tools/art/sc2_ghost/01/cape.py
+npm run build:showcase
+```
+
 <a id="run09"></a>
-## 展示台专用 · 同速跑动对比、站射与倒地
+## 定稿跑动、站射与倒地
 
 [大步跑](../../../../UnitShowcase.html?clip=match&camera=side#ghost) · [同速短步跑](../../../../UnitShowcase.html?clip=short&camera=side#ghost) · [动捕原速](../../../../UnitShowcase.html?clip=walk&camera=side#ghost) · [40° 斜俯视](../../../../UnitShowcase.html?clip=match&camera=field#ghost) · [站射](../../../../UnitShowcase.html?clip=attack#ghost) · [阵亡](../../../../UnitShowcase.html?death=normal#ghost) · [全程](../../../../UnitShowcase.html?clip=cycle#ghost)
 
 [run.py](run.py) 读取下方动捕来源表中的 09_01。取连续两次右脚触地之间的 90 个采样间隔，在首尾各用 6 帧过渡。用实际行进方向建立坐标系，将大腿和小腿方向转到 01A 的骨长，按靴底支点反求踝与膝。髋部起伏、肩线和躯干倾角来自动捕。头盔和双手按持枪跑动重新安排，枪托与折叠脚架整体运动，披肩绕背缝旋转。
 
-[Run09](../../../../assets/showcase/ghost/Run-09-01.json) 保留原速与同速短步跑两种播放时钟，复用同一套动作。[Run09Long](../../../../assets/showcase/ghost/Run-09-Long.json) 复用同一条真人动捕，将步幅扩大到每步 1.68 米。骨长不变，髋位稍降、身体略前倾，增加后蹬行程、回收时屈膝、前摆和小腿伸展，并让脚跟更早抬起。每个支撑点的后移量按地面推进位移解算。
+[Run09](../../../../assets/showcase/ghost/Run-09-01.json) 保留原速与同速短步跑两种播放时钟，复用同一套动作。[Run09Long](../../../../assets/units/sc2_ghost/01/Run-09-Long.json) 复用同一条真人动捕，将步幅扩大到每步 1.68 米。骨长不变，髋位稍降、身体略前倾，增加后蹬行程、回收时屈膝、前摆和小腿伸展，并让脚跟更早抬起。每个支撑点的后移量按地面推进位移解算。
 
 | 看样 | 速度（米／秒） | 两步距离（米） | 周期（秒） | 步／分 |
 | --- | ---: | ---: | ---: | ---: |
@@ -17,25 +28,26 @@
 | X 同速短步跑 | 4.48 | 2.364 | 0.5277 | 约 227 |
 | 2 动捕原速 | 3.152 | 2.364 | 0.7500 | 160 |
 
-制作人将 01A 移速定为每秒 89.6 战场单位。每米 20 战场单位，每两步 3.36 米，沿用真人 0.75 秒周期。此轮仅用于展示台。[展示组件](../../../showcase/units/ghost.mjs)从片段获取步幅与姿态。全程以大步跑前进六圈，起跑和收步各 0.4 秒。切换跑动片段时保留进度及地板位置。场内 GLB、单位清单、主入口和发布目录均不修改。
+制作人将 01A 移速定为每秒 89.6 战场单位。每米 20 战场单位，每两步 3.36 米，沿用真人 0.75 秒周期。主工程只加载长步幅动作，按位移驱动。[展示组件](../../../showcase/units/ghost.mjs)从片段获取步幅与姿态。全程以大步跑前进六圈，起跑和收步各 0.4 秒。切换跑动片段时保留进度及地板位置。正式轨道由[动作模块](../../../../src/presentation/models/ghost/takes.mjs)加载，叠加到同一基础骨架。
 
-[standing.py](standing.py) 按枪身和两处握点重算前臂、肘部和肩甲。左足前跨后承重，头盔贴镜，枪口短暂停稳。第 78 帧（0.65 秒）击发，枪身、肩、腰按不同时间回弹，退脚回到 Stand。展示台读取 [StandingShot](../../../../assets/showcase/ghost/Standing.json) 的 shot 时点并复用项目枪口特效。
+[standing.py](standing.py) 按枪身和两处握点重算前臂、肘部和肩甲。左足前跨后承重，头盔贴镜，枪口短暂停稳。第 78 帧（0.65 秒）击发，枪身、肩、腰按不同时间回弹，退脚回到 Stand。主工程按武器事件同步击发，展示台读取 [StandingShot](../../../../assets/units/sc2_ghost/01/Standing.json) 的 shot 时点并复用项目枪口特效。
 
-[collapse.py](collapse.py) 沿用下表 90_18 的骨盆和脊柱运动，重排接触时序，补双腿、手臂和头颈的受力动作。躯干先后仰，左手滑脱，右手握住枪柄随身体下落到髋旁再松开。长枪沿身体右侧落下，枪架和枪托共用落地轮廓。[Collapse](../../../../assets/showcase/ghost/Collapse.json) 提供松手、触地时点及手掌曲线。[退场展示](../../../showcase/units/ghost-loss.mjs)复用表面消退、烧焦、酸蚀及吞食材质，狙杀加快失力，电击增加短促震颤，碾压下沉，撕裂分离下肢，爆炸保留既有分件轨迹。
+[collapse.py](collapse.py) 沿用下表 90_18 的骨盆和脊柱运动，重排接触时序，补双腿、手臂和头颈的受力动作。躯干先后仰，左手滑脱，右手握住枪柄随身体下落到髋旁再松开。长枪沿身体右侧落下，枪架和枪托共用落地轮廓。[Collapse](../../../../assets/units/sc2_ghost/01/Collapse.json) 提供松手、触地时点及手掌曲线。[共用退场](../../../../src/presentation/models/ghost/fall.mjs)复用表面消退、烧焦、酸蚀及吞食材质，狙杀加快失力，电击增加短促震颤，碾压下沉，撕裂分离下肢，爆炸保留既有分件轨迹。
 
-从根目录重做时可单独生成修改过的片段，最后只构建展示台。Blender 命令追加 `-- --plates` 可绘制离线装配姿势，站射脚本同时导出动作。
+从根目录重做时可单独生成修改过的片段，最后分别构建主工程和展示台。Blender 命令追加 `-- --plates` 可绘制离线装配姿势，站射脚本同时导出动作。
 
 ```sh
 blender -b --factory-startup --python-exit-code 1 --python tools/art/sc2_ghost/01/run.py
 blender -b --factory-startup --python-exit-code 1 --python tools/art/sc2_ghost/01/run.py -- --long
 blender -b --factory-startup --python-exit-code 1 --python tools/art/sc2_ghost/01/standing.py
 blender -b --factory-startup --python-exit-code 1 --python tools/art/sc2_ghost/01/collapse.py
+npm run build
 npm run build:showcase
 ```
 
-## 01A 展示留档
+## 01A 基础 GLB
 
-2026-12-24 制作人要求暂停实装，主工程恢复旧版。下方记录试装流程。现阶段导出只更新 01A 模型，原独立清单随试装接入代码归档。制作人认为 09_01 原速版比最初的手写步态有改善，对局速度与新动作待评。
+2026-12-24 制作人确认接回 01A。基础 GLB 保留短披肩与早期行进片段，运行时用前短后长的动态半披风和单独导出的定稿轨道替换。整局与展示台共享 [GhostAsset](../../../../src/presentation/models/ghost/asset.mjs)。下方旧离线分镜仅保留装配记录。
 
 以带六片人族铸徽的 01A 造型为准。[lower.py](lower.py) 提供髋、双腿、膝、靴跟与前掌共 11 个独立关节。[field.py](field.py) 把它们与上半身的 18 个关节合并，使用同一组肩、肘、髋、膝支撑时序。源场景中的坐标 (x, y, z) 转成战场 (y, z, x)，以脚底为零，+Z 朝前。每米 20 战场单位，预计站高约 32.6 战场单位。
 
@@ -43,7 +55,7 @@ npm run build:showcase
 2. 绑定姿势为站立。九个片段包含站姿、行进、抬枪、单发、部署、卧姿、扇内转动、换撑、收架。左掌动作曲线在模型根节点记录，游戏和展示台由[同一组件](../../../../src/presentation/models/ghost/view.mjs)驱动。每个角色独立保留姿态、射击时刻和接触点，几何和材质共享。退场从当前姿态交接到[退场模块](../../../../src/presentation/models/ghost/fall.mjs)。
 3. [plates.py](plates.py) 直接渲染原始装配，输出头像、线框和离线图。展示台用正式低模，游戏的视野、倒计时与警报只由对局和 HUD 处理。离线样片未复现实际地图、隐形、队伍和特效。
 
-从根目录重建。前两项更新战场资产，随后两项可重绘离线图和分镜。最后两项分别构建主版本与展示台。恢复试装清单后，导出同时回填独立清单的实际面数、片段和绑定边界，不会修改面数预算。
+从根目录重建。前两项更新战场资产，随后两项可重绘离线图和分镜。最后两项分别构建主版本与展示台。导出同时回填独立清单的实际面数、片段和绑定边界，不会修改面数预算。
 
 ```sh
 blender -b --factory-startup --python-exit-code 1 --python tools/art/sc2_ghost/01/field.py
@@ -84,8 +96,8 @@ The data used in this project was obtained from mocap.cs.cmu.edu. The database w
 
 | 原片 | BVH 文件和窗口（从 0 计，首帧为校准姿态） | 曲线与使用范围 |
 | --- | --- | --- |
-| [09_01 Run](https://mocap.cs.cmu.edu/search.php?subjectnumber=9&trinum=1) | [09_01.bvh](https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/09a07f54f3bbb58797325f009282d0b2048a2871/data/009/09_01.bvh)，41–131，120 Hz | 仅展示台跑步使用，按实际骨长重定向，保留步频 |
-| [90_18 RugPullFall](https://mocap.cs.cmu.edu/search.php?subjectnumber=90&trinum=18) | [90_18.bvh](https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/09a07f54f3bbb58797325f009282d0b2048a2871/data/090/90_18.bvh)，65–190 | 仅用于站姿倒地，按 60 Hz 输出，含接地与落稳段 |
+| [09_01 Run](https://mocap.cs.cmu.edu/search.php?subjectnumber=9&trinum=1) | [09_01.bvh](https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/09a07f54f3bbb58797325f009282d0b2048a2871/data/009/09_01.bvh)，41–131，120 Hz | 主工程大步跑和展示台对照使用，按实际骨长重定向，保留步频 |
+| [90_18 RugPullFall](https://mocap.cs.cmu.edu/search.php?subjectnumber=90&trinum=18) | [90_18.bvh](https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/09a07f54f3bbb58797325f009282d0b2048a2871/data/090/90_18.bvh)，65–190 | 用于主工程和展示台站姿倒地，按 60 Hz 输出，含接地与落稳段 |
 | [133_02 Walk Crawl](https://mocap.cs.cmu.edu/search.php?subjectnumber=133) | [133_02.bvh](https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/09a07f54f3bbb58797325f009282d0b2048a2871/data/133/133_02.bvh)，240–375，每 3 帧取样 | 肩高与髋高按 76% 和 24% 混合，保留躯干俯角变化和部分肩部侧倾。1.125 秒重排为 1.58 秒，片尾进入四点支撑 |
 | [140_02 Get Up Face Down](https://mocap.cs.cmu.edu/search.php?subjectnumber=140) | [140_02.bvh](https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/09a07f54f3bbb58797325f009282d0b2048a2871/data/140/140_02.bvh)，150–660，每 6 帧取样 | 肩高与髋高按 81% 和 19% 混合，保留俯身、回落、再起及头胸时差，缩小肩部侧倾。4.25 秒重排为 2.14 秒 |
 

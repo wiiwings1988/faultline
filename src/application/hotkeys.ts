@@ -193,17 +193,17 @@ const GRID_BUILDING_ABILITY_KEYS: Record<string, string> = {
   morph_planetary: 'E',
   calldown_mule: 'E',
   extra_supplies: 'R',
-  scanner_sweep: 'C',
+  scanner_sweep: 'W',
   lower_depot: 'Q',
   raise_depot: 'Q',
-  unload_all: 'V',
+  unload_all: 'R',
   salvage_bunker: 'Z',
   build_tech_lab: 'Z',
   build_reactor: 'C',
   lift_off: 'V',
   land_building: 'V',
-  morph_lair: 'V',
-  morph_hive: 'V',
+  morph_lair: 'Z',
+  morph_hive: 'Z',
   morph_greater_spire: 'V',
   spread_creep_tumor: 'Q',
   uproot_crawler: 'Q',
@@ -408,21 +408,52 @@ export function rallyKeyForPreset(preset: HotkeyPreset, usedKeys: Set<string>): 
   return allocateUniqueKey('G', usedKeys, ['C', 'N', 'Y'])
 }
 
-export function orderUnitAbilities(abilities: readonly Sc2AbilitySpec[]): readonly Sc2AbilitySpec[] {
-  // Queen in SC2 & Table 4 orders [孵化幼虫, 铺设菌毯肿瘤, 输血] -> Grid Q / W / E, Standard V / C / T
-  if (abilities.some(a => a.id === 'spawn_larva') && abilities.some(a => a.id === 'build_creep_tumor')) {
-    const rank: Record<string, number> = {spawn_larva: 0, build_creep_tumor: 1, transfusion: 2}
-    return [...abilities].sort((a, b) => (rank[a.id] ?? 9) - (rank[b.id] ?? 9))
-  }
-  return abilities
+// Reserve the same physical slot through upgrades, cargo and stance changes.
+// Most combat units have one active skill and use the first slot.
+const SECONDARY_SLOTS: Readonly<Record<string, number>> = {
+  emp_round: 1, anti_armor_missile: 1, tactical_jump: 1, blinding_cloud: 1,
+  build_creep_tumor: 1, transfusion: 2, feedback: 1, archon_warp: 2,
+  unload_all: 3, ghost_deploy: 3, ghost_pack: 3,
 }
 
-export function unitAbilityKey(abilityId: string, slotIndex: number, preset: HotkeyPreset, fallback: string): string {
-  if (preset === 'standard') {
-    return STANDARD_UNIT_ABILITY_KEYS[abilityId] ?? fallback
-  }
-  if (abilityId === 'unload_all') return 'V'
-  if (abilityId === 'archon_warp') return 'C'
-  if (abilityId === 'cloak_toggle' && slotIndex >= 2) return 'C'
-  return GRID_ABILITY_SLOTS[slotIndex] ?? fallback
+const REVERSE_OF: Readonly<Record<string, string>> = {
+  ghost_pack: 'ghost_deploy',
+  unburrow_mine: 'burrow_mine',
+  stop_generate_creep: 'generate_creep',
+  root_crawler: 'uproot_crawler',
+}
+
+function abilityColumn(kind: Kind, id: string): number {
+  if (id === 'cloak_toggle') return kind === 'sc2_ghost' ? 2 : 0
+  if (id === 'generate_creep' || id === 'stop_generate_creep') return kind === 'sc2_overlord' ? 1 : 0
+  return SECONDARY_SLOTS[id] ?? 0
+}
+
+export function ghostStanceKey(preset: HotkeyPreset = 'grid', mixedPack = false): string {
+  if (preset === 'standard') return mixedPack ? 'Z' : 'V'
+  return mixedPack ? 'Shift+R' : GRID_ABILITY_SLOTS[3]
+}
+
+/** A mixed same-kind selection can expose both directions of a toggle.
+ * Keep the ordinary key for the forward action and place the inverse below it.
+ * Standard mode retains distinct native keys where the two actions have them. */
+export function unitAbilityBindings(
+  kind: Kind, abilities: ReadonlyMap<string, Sc2AbilitySpec>, preset: HotkeyPreset,
+) {
+  return [...abilities.values()].map(ab => {
+    const column = abilityColumn(kind, ab.id)
+    const forward = REVERSE_OF[ab.id]
+    const mixed = !!forward && abilities.has(forward)
+    const slot = column + (mixed ? 5 : 0)
+    let key: string
+    if (ab.id === 'ghost_deploy' || ab.id === 'ghost_pack') {
+      key = ghostStanceKey(preset, mixed)
+    } else if (preset === 'standard') {
+      key = STANDARD_UNIT_ABILITY_KEYS[ab.id] ?? ab.key
+      if (mixed && STANDARD_UNIT_ABILITY_KEYS[forward] === key) key = 'Shift+' + key
+    } else {
+      key = (mixed ? 'Shift+' : '') + GRID_ABILITY_SLOTS[column]
+    }
+    return {ab, key, slot}
+  }).sort((a, b) => a.slot - b.slot)
 }

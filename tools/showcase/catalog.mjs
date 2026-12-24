@@ -1,10 +1,8 @@
 import ghostRun from '../../assets/showcase/ghost/Run-09-01.json' with {type:'json'}
-import ghostLong from '../../assets/showcase/ghost/Run-09-Long.json' with {type:'json'}
-import standingShot from '../../assets/showcase/ghost/Standing.json' with {type:'json'}
+import {ghostLong,standingShot} from '../../src/presentation/models/ghost/takes.mjs'
 export {ghostRun,ghostLong,standingShot}
-// Approved 01A preview speed, independent of the legacy unit in the match.
-const ghostMatchSpeed=89.6/20
-export const ghostMatchStride=ghostLong.metres/ghostMatchSpeed
+export const ghostMatchStride=ghostLong.duration
+const ghostMatchSpeed=ghostLong.metres/ghostMatchStride
 export const ghostSequence={ramp:.4,strides:6}
 const ghostSequenceTime=ghostSequence.strides*ghostMatchStride+ghostSequence.ramp+
   standingShot.duration+1.5+3+1+.9

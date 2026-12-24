@@ -207,8 +207,8 @@ async function tryBuildBinaryPack(tsPath, microMips){
     }
     return {kind:'glb',ext:'.glb.bin',buffer:raw}
   }
-  // Case 2: Texture dictionary pack (shared-tex-*.ts or human-enamel-hd.ts)
-  if(tsPath.includes('/shared-tex-')||tsPath.endsWith('/human-enamel-hd.ts')){
+  // Case 2: Texture dictionary pack (shared-tex-*.ts, human-enamel-hd.ts, or terrain-atlas-surfaces.mjs)
+  if(tsPath.includes('/shared-tex-')||tsPath.endsWith('/human-enamel-hd.ts')||tsPath.endsWith('/terrain-atlas-surfaces.mjs')){
     const importMap=new Map()
     for(const m of src.matchAll(/^import\s+(\w+)\s+from\s+'([^']+\.(?:webp|png|jpg))'\s*$/gm)){
       importMap.set(m[1],resolve(join(tsPath,'..',m[2])))
@@ -218,6 +218,15 @@ async function tryBuildBinaryPack(tsPath, microMips){
     for(const m of src.matchAll(/['"]?([^'":,\s]+)['"]?\s*:\s*(\w+)/g)){
       const key=m[1],ident=m[2]
       if(importMap.has(ident))entries.push([key,importMap.get(ident)])
+    }
+    if(!entries.length){
+      const shorthand=src.match(/export\s+default\s*\{([^}]+)\}/)
+      if(shorthand){
+        for(const raw of shorthand[1].split(',')){
+          const ident=raw.trim()
+          if(ident&&importMap.has(ident))entries.push([ident,importMap.get(ident)])
+        }
+      }
     }
     if(!entries.length)return null
     const meta=[]
@@ -234,7 +243,7 @@ async function tryBuildBinaryPack(tsPath, microMips){
 
   const isFlipbook=/\/flipbooks-[^/]+\.ts$/.test(tsPath)
   const isVfx=/\/vfx-(?:terran|menu-battle)\.ts$/.test(tsPath)
-  const isAudio=/\/(?:sfx-|music-|advisor-|bgm-)[^/]+\.ts$/.test(tsPath)
+  const isAudio=/\/(?:sfx-|music-|advisor-|bgm-|voice-(?:zh|en)-)[^/]+\.ts$/.test(tsPath)
   if(!isFlipbook&&!isVfx&&!isAudio)return null
 
   const sf=ts.createSourceFile(tsPath,src,ts.ScriptTarget.Latest,false)

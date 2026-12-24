@@ -1,5 +1,8 @@
 import * as T from 'three'
 import {attachBattleWeatherCoat} from '../weather-coat.mjs'
+import {ghostLong,standingShot,collapse} from './takes.mjs'
+import {releaseOldMantle} from './cape.mjs'
+import {createGhostFabric,disposeGhostFabric} from './fabric.mjs'
 
 // Vertex tint is the authored preview colour. The blue enamel group alone
 // changes with the team; the six metal plates and amber glass stay independent.
@@ -84,12 +87,24 @@ export class GhostAsset {
     this.geometry.setAttribute('suitBind',this.geometry.getAttribute('position'))
     this.bind=source.skeleton
     this.slots=new Map(this.bind.bones.map((b,i)=>[b.name,i]))
+    this.triangleDelta=releaseOldMantle(this)
+    const woven=createGhostFabric()
+    const hidden=woven.clone()
+    hidden.transparent=true
+    hidden.opacity=.42
+    hidden.depthWrite=false
+    hidden.forceSinglePass=true
+    this.fabric=[woven,hidden].map(m=>attachBattleWeatherCoat(m,{snowWeight:.22}))
     this.paints=[0,1].map(i=>[palette(source.material,i,false),palette(source.material,i,true)])
     this.supports=supports(source)
-    this.clips=Object.fromEntries(animations.map(c=>[c.name,makeClip(c,this.slots,body.userData.palm[c.name])]))
+    const takes=[ghostLong,standingShot,collapse].map(take=>T.AnimationClip.parse(take))
+    const palms={...body.userData.palm,[collapse.name]:collapse.palm}
+    this.clips=Object.fromEntries([...animations,...takes].map(c=>[c.name,makeClip(c,this.slots,palms[c.name])]))
     source.material.dispose()
   }
   dispose(){
+    this.fabric[1].dispose()
+    disposeGhostFabric(this.fabric[0])
     const {map,normalMap,roughnessMap,metalnessMap}=this.paints[0][0]
     for(const m of this.paints.flat())m.dispose()
     for(const t of new Set([map,normalMap,roughnessMap,metalnessMap])){

@@ -1,12 +1,12 @@
-import {AnimationMixer,LoopOnce,MathUtils,Sphere,Vector3} from 'three'
+import {AnimationMixer,LoopOnce,Sphere,Vector3} from 'three'
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import {clone} from 'three/addons/utils/SkeletonUtils.js'
 import bytes from '../../../../assets/units/sc2_reaper/01/Reaper-01M-Air.bin'
+import {liftThrust} from './flight.mjs'
 import {FlightThrusters} from './thrusters.mjs'
 import {WingMotion} from './wing-motion.mjs'
 
-const {smoothstep}=MathUtils
-export const liftThrust=phase=>smoothstep(phase,.04,.26)*(1-smoothstep(phase,.62,1))
+export {liftThrust}
 
 // Shared airborne geometry and takes. The GM and each live suit own
 // independent skeletons, playback weights and clocks.

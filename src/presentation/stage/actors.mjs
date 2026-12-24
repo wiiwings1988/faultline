@@ -38,7 +38,7 @@ function fitFootprint(mesh, base, heightAt) {
   mesh.geometry.computeBoundingSphere()
 }
 
-const ALL_AUTHORED_KEYS = ['firebat', 'marine', 'scv', 'medic', 'reaper']
+const ALL_AUTHORED_KEYS = ['firebat', 'marine', 'scv', 'medic', 'reaper', 'ghost']
 
 function createPendingBody() {
   return {
@@ -61,6 +61,7 @@ export class ActorLayer {
   scv = null
   medic = null
   reaper = null
+  ghost = null
   #authoredJobs = new Map()
   #authoredListeners = new Map()
   #authoredAbilityQueue = []
@@ -139,6 +140,9 @@ export class ActorLayer {
       } else if (key === 'medic') {
         const mod = await import('../models/medic/index.mjs')
         factory = new mod.MedicFactory()
+      } else if (key === 'ghost') {
+        const mod = await import('../models/ghost/index.mjs')
+        factory = new mod.GhostFactory()
       } else if (key === 'reaper') {
         const mod = await import('../models/reaper/index.mjs')
         factory = new mod.ReaperFactory(this.volume, this.surfaceHeightAt)
@@ -223,6 +227,7 @@ export class ActorLayer {
   }
 
   #wantedTag(e) {
+    if (e.kind === 'sc2_ghost' && (e.ghostKit || this.skinMode === 'custom')) return 'native:ghost'
     if (e.kind === 'medic') return 'native:medic'
     if (e.podOpen != null) return MISSILE_SUIT
     if (e.anvil) return IRON_GUARD
@@ -239,6 +244,13 @@ export class ActorLayer {
   }
 
   #createBody(e) {
+    if (e.kind === 'sc2_ghost' && this.#wantedTag(e) === 'native:ghost') {
+      if (!this.ghost) {
+        void this.ensureAuthored('ghost')
+        return {tag: 'pending:ghost', body: createPendingBody(), soleKind: 'ghost'}
+      }
+      return {tag: 'native:ghost', body: this.ghost.create(e.team), soleKind: 'ghost'}
+    }
     if (e.kind === 'medic') {
       if (!this.medic) {
         void this.ensureAuthored('medic')
@@ -320,7 +332,7 @@ export class ActorLayer {
     if (a.modelTag === wantedTag) return
     if (wantedTag.startsWith('native:')) {
       const nativeKey = wantedTag.slice(7)
-      if ((nativeKey === 'firebat' || nativeKey === 'marine' || nativeKey === 'scv' || nativeKey === 'medic' || nativeKey === 'reaper') && !this[nativeKey]) {
+      if (ALL_AUTHORED_KEYS.includes(nativeKey) && !this[nativeKey]) {
         void this.ensureAuthored(nativeKey)
         return
       }
@@ -476,7 +488,9 @@ export class ActorLayer {
       const loss = f.type === 'blast'
       if (shown.has(id) || (!loss && lethal.has(id))) continue
       shown.add(id)
-      const {surface, height} = profiles[kind] ?? {surface: 'machine', height: 32}
+      const profile = profiles[kind] ?? {surface: 'machine', height: 32}
+      const surface = profile.surface
+      const height = f.subject.ghost?.phase === 'prone' ? 10 : profile.height
       const preview = loss && f.cause === 'explosive' ? this.actors.get(id)?.preview : undefined
       const ordinaryReaper = loss && this.skinMode === 'custom' && kind === 'sc2_reaper' && f.deathType === 'normal'
       const style = ordinaryReaper ? 'collapse' : preview ?? response(surface, f.cause, loss, f.deathType)
@@ -590,10 +604,11 @@ export class ActorLayer {
     if (!a) return null
     // The launch sockets follow the arm bones. Resolve them against the
     // visible firing tick, before the next frame interpolates movement.
-    if (a.e.mirrorArmor || isSuit(a.modelTag)) this.place(a, a.e.x, a.e.y, heading(a.e))
+    if (a.e.mirrorArmor || isSuit(a.modelTag) || a.modelTag === 'native:ghost') this.place(a, a.e.x, a.e.y, heading(a.e))
     if (a.e.podOpen != null && event?.podSide) return a.body.launchCell?.(time,event,a.e) ?? null
     if (a.e.anvil) return a.body.strike?.(time, anvilSide ?? a.e.anvilSwing?.side ?? 'right', a.e) ?? null
-    if (a.modelTag === 'native:reaper') a.body.fire(time, style, targetAir)
+    if (a.modelTag === 'native:ghost') a.body.fire(time, a.e)
+    else if (a.modelTag === 'native:reaper') a.body.fire(time, style, targetAir)
     else a.body.fire?.(time)
     return a.body.muzzleWorld?.() ?? null
   }
@@ -613,6 +628,7 @@ export class ActorLayer {
         if (e.kind === 'sc2_reaper' && this.#passengers.has(e.id)) this.actors.get(e.id).body.unload?.(time)
       }
       this.erosion.observe(e,time,Boolean(D[e.kind]?.building))
+      if (e.kind === 'sc2_ghost') this.actors.get(e.id).e = e
       if (e.kind === 'sc2_marauder') {
         const actor = this.actors.get(e.id)
         actor.e = e
@@ -714,7 +730,7 @@ export class ActorLayer {
       // Keep the treatment footprint in the visible suit's proportions.
       const kind = target.modelTag === 'native:firebat' ? 'firebat'
         : target.modelTag === 'native:marine' ? 'marine' : target.e.kind
-      const height = target.modelTag === 'native:reaper'
+      const height = target.e.ghost?.phase === 'prone' ? 10 : target.modelTag === 'native:reaper'
         ? (target.e.flying ? 43 : 34) : (profiles[kind]?.height ?? 32)
       if (target.body.healingPoint) target.body.healingPoint(point)
       else {
@@ -750,6 +766,7 @@ export class ActorLayer {
   }
 
   emitFieldEvent(f, startVec, endVec, time, groundHeightAt) {
+    if (f.type === 'ambush') return true
     if (f.type === 'shot') {
       if (f.weaponEffect === ANVIL.effect) {
         // The resolved contact is already at the knuckles. No muzzle,

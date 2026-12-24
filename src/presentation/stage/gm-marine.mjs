@@ -221,7 +221,9 @@ export class MarineControl {
         if(!stat)continue
         const opt=document.createElement('option')
         opt.value=kind
-        opt.textContent=kind==='sc2_marauder'&&this.customRoster
+        opt.textContent=kind==='sc2_ghost'&&this.customRoster
+          ?'幽灵 01A · 定向卧射 / EMP / 隐形'
+          :kind==='sc2_marauder'&&this.customRoster
           ?`${MISSILE_PODS.name} 04A · 原生二代 / 镜面侵蚀`
           :tag?`${stat.name} · ${tag}`:stat.name
         container.append(opt)

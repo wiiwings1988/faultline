@@ -2,15 +2,15 @@ import type {ChunkLoaderPort, UnitVoicePort} from '../../application/contracts.t
 import {D, HZ, MEDIC, type Command, type Entity, type Frame, type Pos, type VoiceLang} from '../../domain/shared.ts'
 import {isSc2WorkerKind, sc2VoiceKeyForKind} from '../../units/sc2-terran.ts'
 import {SC2_VOICE_PACKS} from '../sc2/manifest.ts'
-import {priority, type VoiceBank, type VoiceCue, type VoiceSet} from './bank.ts'
+import {priority, type VoiceBank, type VoiceClip, type VoiceCue, type VoiceSet} from './bank.ts'
 import {bunkerSpeakers, silentDeaths, voiceFallback} from './events.ts'
 import {skillTransitions} from './skills.ts'
 
 type Speaker = Pick<Entity, 'id' | 'kind'>
 type Loading = Promise<VoiceSet | undefined>
-type Line = {owner: Speaker, cue: VoiceCue} & ({clips: readonly string[]} | {loading: Loading})
+type Line = {owner: Speaker, cue: VoiceCue} & ({clips: readonly VoiceClip[]} | {loading: Loading})
 type Channel = {
-  play(owner: number, source: string, priority: number): boolean
+  play(owner: number, source: VoiceClip, priority: number): boolean
   stop(owner?: number): void
 }
 const orders: Partial<Record<Command['action'], VoiceCue>> = {
@@ -32,7 +32,7 @@ export class UnitVoices implements UnitVoicePort {
   private bunkers = new Map<number, readonly number[]>()
   private depleted = new Set<number>()
   private pending?: Line
-  private variants = new Map<readonly string[], number>()
+  private variants = new Map<readonly VoiceClip[], number>()
   private tick = -1
   private clicks?: {id: number, tick: number, count: number}
   private lang: VoiceLang = 'zh'
@@ -120,7 +120,7 @@ export class UnitVoices implements UnitVoicePort {
     return this.hasAuthoredClips(kind) ? this.bank[kind] : undefined
   }
 
-  private pickClips(set: VoiceSet | undefined, cue: VoiceCue): readonly string[] | undefined {
+  private pickClips(set: VoiceSet | undefined, cue: VoiceCue): readonly VoiceClip[] | undefined {
     if (!set) return undefined
     if (set[cue]?.length) return set[cue]
     const fallback = voiceFallback[cue]

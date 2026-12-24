@@ -441,6 +441,11 @@ export async function showcase(bytes,newerAsset){
     if(params.get('camera')==='field')camera.orbit()
     else if(id==='ghost'&&params.get('camera')==='side'){
       s.angle=Math.PI/2;s.elevation=.105;s.spin=false
+    }else if(id==='ghost'&&params.get('camera')==='cape'){
+      s.angle=2.28;s.elevation=.32;s.spin=false;s.zoom=1.09
+    }else if(id==='ghost'&&params.get('camera')==='wrap'){
+      s.angle=.35;s.elevation=.25;s.spin=true;s.zoom=1.09
+      refresh()
     }
     const frame=params.get('poseFrame')
     if(/^\d{1,4}$/.test(frame??''))scrub(Math.min(1,Number(frame)/60/stage.duration(s)))

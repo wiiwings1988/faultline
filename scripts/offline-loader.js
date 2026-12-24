@@ -250,6 +250,442 @@
   let nextWorkerReqId = 1
   const workerJobs = new Map()
 
+  // Dedicated off-main-thread Silent Background Prefetch Worker:
+  // Streams .bin / .js / .css files straight into CacheStorage without <script> execution,
+  // ImageBitmap decoding, or main-thread RAM retention, and yields immediately during blocking loads.
+  const PREFETCH_WORKER_SRC = `
+    const CACHE_NAME = '${CACHE_NAME}';
+    let cachePromise = null;
+    let queue = [];
+    let paused = false;
+    let concurrency = 3;
+    const active = new Map();
+
+    function getCache() {
+      if (typeof caches === 'undefined') return Promise.resolve(null);
+      if (!cachePromise) cachePromise = caches.open(CACHE_NAME).catch(() => null);
+      return cachePromise;
+    }
+
+    function pump() {
+      while (!paused && active.size < concurrency && queue.length > 0) {
+        const item = queue.shift();
+        if (!item || !item.url || active.has(item.url)) continue;
+        void runFetchItem(item);
+      }
+    }
+
+    async function runFetchItem(item) {
+      const controller = new AbortController();
+      const slot = {item, controller, abortedByPause: false};
+      active.set(item.url, slot);
+      self.postMessage({type: 'start', file: item.file, url: item.url, size: item.size || 0});
+      try {
+        const cache = await getCache();
+        if (!cache) {
+          active.delete(item.url);
+          self.postMessage({type: 'error', file: item.file, url: item.url, message: 'CacheStorage unavailable'});
+          pump();
+          return;
+        }
+        const hit = await cache.match(item.url).catch(() => null);
+        if (hit) {
+          active.delete(item.url);
+          self.postMessage({
+            type: 'cached',
+            file: item.file,
+            url: item.url,
+            size: item.size || 0,
+            bytesFetched: 0,
+            fromCache: true,
+          });
+          pump();
+          return;
+        }
+
+        const res = await fetch(item.url, {signal: controller.signal, credentials: 'same-origin'});
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+
+        let buf;
+        let total = 0;
+        if (res.body && typeof res.body.getReader === 'function') {
+          const reader = res.body.getReader();
+          const chunks = [];
+          let pendingDelta = 0;
+          for (;;) {
+            const {done, value} = await reader.read();
+            if (done) break;
+            if (value && value.byteLength) {
+              chunks.push(value);
+              total += value.byteLength;
+              pendingDelta += value.byteLength;
+              if (pendingDelta >= 131072) {
+                self.postMessage({
+                  type: 'progress',
+                  file: item.file,
+                  url: item.url,
+                  loaded: total,
+                  delta: pendingDelta,
+                });
+                pendingDelta = 0;
+              }
+            }
+          }
+          if (pendingDelta > 0) {
+            self.postMessage({
+              type: 'progress',
+              file: item.file,
+              url: item.url,
+              loaded: total,
+              delta: pendingDelta,
+            });
+          }
+          const out = new Uint8Array(total);
+          let pos = 0;
+          for (const c of chunks) {
+            out.set(c, pos);
+            pos += c.byteLength;
+          }
+          buf = out.buffer;
+        } else {
+          buf = await res.arrayBuffer();
+          total = buf.byteLength;
+          if (total > 0) {
+            self.postMessage({
+              type: 'progress',
+              file: item.file,
+              url: item.url,
+              loaded: total,
+              delta: total,
+            });
+          }
+        }
+
+        await cache.put(
+          item.url,
+          new Response(buf, {headers: {'content-type': item.contentType || 'application/octet-stream'}}),
+        );
+        buf = null;
+        active.delete(item.url);
+        self.postMessage({
+          type: 'cached',
+          file: item.file,
+          url: item.url,
+          size: item.size || total,
+          bytesFetched: total,
+          fromCache: false,
+        });
+      } catch (err) {
+        active.delete(item.url);
+        const msg = err && err.message ? err.message : String(err);
+        const errName = err && err.name ? String(err.name) : '';
+        if (slot.abortedByPause || errName === 'AbortError') {
+          self.postMessage({type: 'aborted', file: item.file, url: item.url});
+        } else if (/quota/i.test(errName) || /quota/i.test(msg)) {
+          paused = true;
+          self.postMessage({type: 'quota-exceeded', file: item.file, url: item.url, message: msg});
+        } else {
+          self.postMessage({type: 'error', file: item.file, url: item.url, message: msg});
+        }
+      }
+      pump();
+    }
+
+    self.onmessage = (e) => {
+      const msg = e.data || {};
+      if (msg.cmd === 'set-queue') {
+        if (typeof msg.concurrency === 'number' && msg.concurrency > 0) {
+          concurrency = Math.min(6, Math.max(1, Math.floor(msg.concurrency)));
+        }
+        if (typeof msg.paused === 'boolean') {
+          paused = msg.paused;
+        }
+        const incoming = Array.isArray(msg.items) ? msg.items : [];
+        queue = incoming.filter(it => it && it.url && !active.has(it.url));
+        pump();
+      } else if (msg.cmd === 'pause') {
+        paused = true;
+        const keep = new Set(Array.isArray(msg.keepUrls) ? msg.keepUrls : []);
+        const requeue = [];
+        for (const [url, slot] of active.entries()) {
+          if (!keep.has(url)) {
+            slot.abortedByPause = true;
+            requeue.push(slot.item);
+            try { slot.controller.abort(); } catch {}
+          }
+        }
+        if (requeue.length > 0) {
+          const existingUrls = new Set(queue.map(q => q.url));
+          const head = requeue.filter(it => !existingUrls.has(it.url));
+          queue = head.concat(queue);
+        }
+      } else if (msg.cmd === 'resume') {
+        paused = false;
+        pump();
+      }
+    };
+  `
+
+  let prefetchWorker = null
+  let prefetchWorkerBlobUrl = null
+  let prefetchWorkerDataUrl = null
+  let prefetchWorkerUnsupported = false
+  let prefetchClientPaused = false
+  let prefetchConcurrency = 3
+  const activeBlockingUrlSets = new Set()
+  const prefetchInFlight = new Map()
+  const prefetchListeners = new Set()
+  let prefetchNotifyTimer = 0
+  let prefetchQueueTargets = []
+  let prefetchPendingUrls = new Set()
+
+  function contentTypeForMeta(meta) {
+    if (meta.binKind) return 'application/octet-stream'
+    if (meta.file.endsWith('.css')) return 'text/css; charset=utf-8'
+    return 'text/javascript; charset=utf-8'
+  }
+
+  function flushAllPrefetchWaiters() {
+    for (const entry of prefetchInFlight.values()) {
+      try { entry.resolve() } catch {}
+    }
+    prefetchInFlight.clear()
+  }
+
+  function getPrefetchStatus() {
+    let totalBytes = 0
+    let cachedBytes = 0
+    let doneFiles = 0
+    for (const meta of prefetchQueueTargets) {
+      const sz = meta.size || 0
+      totalBytes += sz
+      if (modules.has(meta.file) || cachedUrls.has(meta.url)) {
+        cachedBytes += sz
+        doneFiles++
+      }
+    }
+    const paused = prefetchClientPaused || activeBlockingUrlSets.size > 0
+    const remainingFiles = Math.max(0, prefetchQueueTargets.length - doneFiles)
+    return {
+      active: Boolean(prefetchWorker) && !paused && (prefetchInFlight.size > 0 || remainingFiles > 0),
+      paused,
+      inFlightFiles: prefetchInFlight.size,
+      remainingFiles,
+      doneFiles,
+      totalFiles: prefetchQueueTargets.length,
+      cachedBytes: Math.min(totalBytes, cachedBytes),
+      totalBytes,
+      speedBps: currentSpeedBps,
+    }
+  }
+
+  function notifyPrefetchListeners(immediate = false) {
+    if (!prefetchListeners.size) return
+    if (immediate) {
+      if (prefetchNotifyTimer) {
+        clearTimeout(prefetchNotifyTimer)
+        prefetchNotifyTimer = 0
+      }
+      const snap = getPrefetchStatus()
+      for (const fn of prefetchListeners) {
+        try { fn(snap) } catch {}
+      }
+      return
+    }
+    if (prefetchNotifyTimer) return
+    prefetchNotifyTimer = setTimeout(() => {
+      prefetchNotifyTimer = 0
+      const snap = getPrefetchStatus()
+      for (const fn of prefetchListeners) {
+        try { fn(snap) } catch {}
+      }
+    }, 320)
+  }
+
+  function ensurePrefetchWorker() {
+    if (!isHttp || prefetchWorkerUnsupported || typeof Worker === 'undefined' || typeof caches === 'undefined') {
+      return null
+    }
+    if (prefetchWorker) return prefetchWorker
+    try {
+      let w = null
+      if (!prefetchWorkerBlobUrl && typeof Blob !== 'undefined') {
+        prefetchWorkerBlobUrl = URL.createObjectURL(new Blob([PREFETCH_WORKER_SRC], {type: 'text/javascript'}))
+      }
+      if (prefetchWorkerBlobUrl) {
+        try { w = new Worker(prefetchWorkerBlobUrl) } catch {}
+      }
+      if (!w) {
+        if (!prefetchWorkerDataUrl) {
+          prefetchWorkerDataUrl = 'data:text/javascript;charset=utf-8,' + encodeURIComponent(PREFETCH_WORKER_SRC)
+        }
+        w = new Worker(prefetchWorkerDataUrl)
+      }
+      w.onmessage = e => {
+        const msg = e.data || {}
+        const url = msg.url
+        const file = msg.file
+        if (msg.type === 'start') {
+          if (url && !prefetchInFlight.has(url)) {
+            let resolveFn = () => {}
+            const promise = new Promise(resolve => { resolveFn = resolve })
+            prefetchInFlight.set(url, {file, url, promise, resolve: resolveFn})
+          }
+          return
+        }
+        if (msg.type === 'progress') {
+          if (msg.delta > 0) recordNetworkBytes(msg.delta)
+          if (file && inFlight.has(file) && !modules.has(file)) {
+            const meta = catalog.get(file)
+            const cap = meta?.size || msg.loaded
+            fileLoadedBytes.set(file, Math.min(cap, msg.loaded))
+            notifyProgress(file)
+          }
+          return
+        }
+        if (msg.type === 'cached') {
+          if (url) {
+            cachedUrls.add(url)
+            prefetchPendingUrls.delete(url)
+            const entry = prefetchInFlight.get(url)
+            if (entry) {
+              prefetchInFlight.delete(url)
+              entry.resolve()
+            }
+          }
+          if (file && progressListeners.size > 0) notifyProgress(file)
+          notifyPrefetchListeners(prefetchPendingUrls.size === 0 && prefetchInFlight.size === 0)
+          return
+        }
+        if (msg.type === 'aborted' || msg.type === 'error' || msg.type === 'quota-exceeded') {
+          if (url) {
+            if (msg.type !== 'aborted') prefetchPendingUrls.delete(url)
+            const entry = prefetchInFlight.get(url)
+            if (entry) {
+              prefetchInFlight.delete(url)
+              entry.resolve()
+            }
+          }
+          if (file && !modules.has(file) && !inFlight.has(file)) {
+            fileLoadedBytes.delete(file)
+          }
+          if (msg.type === 'quota-exceeded') prefetchClientPaused = true
+          notifyPrefetchListeners(false)
+        }
+      }
+      w.onerror = () => {
+        flushAllPrefetchWaiters()
+      }
+      prefetchWorker = w
+      return w
+    } catch {
+      prefetchWorkerUnsupported = true
+      return null
+    }
+  }
+
+  function syncPrefetchBlockingState() {
+    if (!prefetchWorker) return
+    if (activeBlockingUrlSets.size > 0) {
+      const keepUrls = new Set()
+      for (const s of activeBlockingUrlSets) {
+        for (const u of s) keepUrls.add(u)
+      }
+      prefetchWorker.postMessage({cmd: 'pause', keepUrls: Array.from(keepUrls)})
+    } else if (prefetchClientPaused) {
+      prefetchWorker.postMessage({cmd: 'pause', keepUrls: []})
+    } else {
+      prefetchWorker.postMessage({cmd: 'resume'})
+    }
+  }
+
+  async function setBackgroundPrefetchQueue(targets, options = {}) {
+    if (!isHttp || typeof caches === 'undefined') return
+    if (typeof options.concurrency === 'number' && options.concurrency > 0) {
+      prefetchConcurrency = Math.min(6, Math.max(1, Math.floor(options.concurrency)))
+    }
+    if (typeof options.paused === 'boolean') {
+      prefetchClientPaused = options.paused
+    }
+    await initCache()
+    const closure = expandClosure(Array.isArray(targets) ? targets : [])
+    const seenUrls = new Set()
+    const orderedMetas = []
+    const itemsToFetch = []
+    for (const file of closure) {
+      const meta = catalog.get(file)
+      if (!meta || meta.boot || !meta.url || seenUrls.has(meta.url)) continue
+      seenUrls.add(meta.url)
+      orderedMetas.push(meta)
+      if (!modules.has(meta.file) && !cachedUrls.has(meta.url)) {
+        itemsToFetch.push({
+          file: meta.file,
+          url: meta.url,
+          size: meta.size || 0,
+          contentType: contentTypeForMeta(meta),
+        })
+      }
+    }
+    prefetchQueueTargets = orderedMetas
+    prefetchPendingUrls = new Set(itemsToFetch.map(it => it.url))
+    if (itemsToFetch.length === 0) {
+      if (prefetchWorker) {
+        prefetchWorker.postMessage({
+          cmd: 'set-queue',
+          items: [],
+          concurrency: prefetchConcurrency,
+          paused: prefetchClientPaused || activeBlockingUrlSets.size > 0,
+        })
+      }
+      notifyPrefetchListeners(true)
+      return
+    }
+    const w = ensurePrefetchWorker()
+    if (!w) return
+    const shouldPause = prefetchClientPaused || activeBlockingUrlSets.size > 0
+    w.postMessage({
+      cmd: 'set-queue',
+      items: itemsToFetch,
+      concurrency: prefetchConcurrency,
+      paused: shouldPause,
+    })
+    notifyPrefetchListeners(true)
+  }
+
+  function holdBlockingTargets(targets) {
+    if (!isHttp) return () => {}
+    const closure = expandClosure(Array.isArray(targets) ? targets : [])
+    const holdSet = new Set()
+    for (const f of closure) {
+      if (modules.has(f)) continue
+      const m = catalog.get(f)
+      if (m?.url && !cachedUrls.has(m.url)) holdSet.add(m.url)
+    }
+    activeBlockingUrlSets.add(holdSet)
+    syncPrefetchBlockingState()
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      activeBlockingUrlSets.delete(holdSet)
+      syncPrefetchBlockingState()
+    }
+  }
+
+  function setBackgroundPrefetchPaused(paused) {
+    prefetchClientPaused = Boolean(paused)
+    syncPrefetchBlockingState()
+    notifyPrefetchListeners(true)
+  }
+
+  function onPrefetchProgress(fn) {
+    if (typeof fn !== 'function') return () => {}
+    prefetchListeners.add(fn)
+    return () => {
+      prefetchListeners.delete(fn)
+    }
+  }
+
   function createDecodeWorkerInstance() {
     if (!decodeWorkerBlobUrl && typeof Blob !== 'undefined') {
       decodeWorkerBlobUrl = URL.createObjectURL(new Blob([WORKER_SRC], {type: 'text/javascript'}))
@@ -435,13 +871,16 @@
     })
   }
 
-  function loadStylesheet(meta) {
+  function mountStylesheetLink(meta, href) {
     return new Promise((resolve, reject) => {
       const tag = document.createElement('link')
       tag.rel = 'stylesheet'
-      tag.href = meta.url
+      tag.href = href
       tag.dataset.uiStyle = meta.file
-      tag.onerror = () => reject(Error('缺少运行文件 ' + meta.file))
+      tag.onerror = () => {
+        tag.remove()
+        reject(Error('缺少运行文件 ' + meta.file))
+      }
       tag.onload = () => {
         modules.set(meta.file, {exports: tag})
         fileLoadedBytes.set(meta.file, meta.size)
@@ -450,6 +889,44 @@
       }
       document.head.append(tag)
     })
+  }
+
+  async function loadStylesheet(meta) {
+    if (!isHttp || typeof fetch !== 'function') {
+      await mountStylesheetLink(meta, meta.url)
+      return
+    }
+    const cache = await initCache()
+    if (cache) {
+      const hit = await cache.match(meta.url).catch(() => null)
+      if (hit) {
+        const rawBlob = await hit.blob()
+        cachedUrls.add(meta.url)
+        const cssBlob = rawBlob.type.startsWith('text/css')
+          ? rawBlob
+          : new Blob([rawBlob], {type: 'text/css; charset=utf-8'})
+        const blobUrl = URL.createObjectURL(cssBlob)
+        await mountStylesheetLink(meta, blobUrl)
+        return
+      }
+    }
+    try {
+      const res = await fetch(meta.url)
+      if (!res.ok) throw Error('HTTP ' + res.status)
+      const buf = await res.arrayBuffer()
+      recordNetworkBytes(buf.byteLength)
+      const cssBlob = new Blob([buf], {type: 'text/css; charset=utf-8'})
+      if (cache) {
+        cache.put(
+          meta.url,
+          new Response(cssBlob, {headers: {'content-type': 'text/css; charset=utf-8'}}),
+        ).then(() => cachedUrls.add(meta.url)).catch(() => {})
+      }
+      const blobUrl = URL.createObjectURL(cssBlob)
+      await mountStylesheetLink(meta, blobUrl)
+    } catch {
+      await mountStylesheetLink(meta, meta.url)
+    }
   }
 
   function loadSingleFile(file) {
@@ -461,6 +938,13 @@
     if (!meta) return Promise.reject(Error('缺少按需资源包 ' + file))
 
     const job = (async () => {
+      if (isHttp) {
+        const pendingPrefetch = prefetchInFlight.get(meta.url)
+        if (pendingPrefetch) {
+          await pendingPrefetch.promise
+        }
+      }
+
       if (file.endsWith('.css')) {
         await loadStylesheet(meta)
         return
@@ -646,6 +1130,21 @@
       if (onProgress) onProgress({...snapshotGroup(closure), activeFile: ''})
       return
     }
+
+    let blockingUrlSet = null
+    if (priority === 'blocking') {
+      blockingJobs++
+      if (isHttp) {
+        blockingUrlSet = new Set()
+        for (const f of missing) {
+          const m = catalog.get(f)
+          if (m?.url) blockingUrlSet.add(m.url)
+        }
+        activeBlockingUrlSets.add(blockingUrlSet)
+        syncPrefetchBlockingState()
+      }
+    }
+
     // When missing files are already resident in local CacheStorage (or local file://), widen concurrency
     // so local disk IPC + 4-worker bitmap decodes run at full parallel throughput instead of queuing 6-by-6.
     const allCachedLocally = !isHttp || missing.every(f => {
@@ -664,7 +1163,6 @@
       progressListeners.add(listener)
       onProgress(snapshotGroup(closure))
     }
-    if (priority === 'blocking') blockingJobs++
 
     let cursor = 0
     async function worker() {
@@ -688,7 +1186,13 @@
         onProgress({...endSnap, loadedBytes: endSnap.totalBytes, doneFiles: closure.length})
       }
     } finally {
-      if (priority === 'blocking') blockingJobs = Math.max(0, blockingJobs - 1)
+      if (priority === 'blocking') {
+        blockingJobs = Math.max(0, blockingJobs - 1)
+        if (blockingUrlSet) {
+          activeBlockingUrlSets.delete(blockingUrlSet)
+          syncPrefetchBlockingState()
+        }
+      }
       if (listener) progressListeners.delete(listener)
     }
   }
@@ -821,6 +1325,11 @@
     initCache,
     decodeDataUrlsToBitmaps,
     unloadModules,
+    setBackgroundPrefetchQueue,
+    setBackgroundPrefetchPaused,
+    holdBlockingTargets,
+    getPrefetchStatus,
+    onPrefetchProgress,
   }
 
   const loadingEl = document.getElementById('loading')

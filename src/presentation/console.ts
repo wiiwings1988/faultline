@@ -4,13 +4,13 @@ import {ProductionSettings, type Plan, type PlanView} from './production-setting
 
 type Orders = {actions(tab: Kind): Control[], dispatch(tab: Kind, id: string): void, configure(value: Plan): void}
 type Production = {quick: boolean, tab: Kind, tabs: Kind[], sites: Entity[], actions: Control[]}
-export type ConsoleView = HudView & {production?: Production, plan: PlanView}
+export type ConsoleView = HudView & {production?: Production, plan: PlanView, tutorialBase?: Entity}
 
 const legacyTabs: Kind[] = ['bay', 'hq', 'relay', 'turret']
 const sc2TerranTabs: Kind[] = ['sc2_barracks', 'sc2_factory', 'sc2_starport', 'sc2_command_center']
 const sc2ZergTabs: Kind[] = ['sc2_hatchery', 'sc2_larva', 'sc2_spawning_pool', 'sc2_evolution_chamber']
 const sc2ProtossTabs: Kind[] = ['sc2_gateway', 'sc2_robotics_facility', 'sc2_stargate', 'sc2_nexus']
-const matchTab = (e: Entity, tab: Kind) =>
+export const matchTab = (e: Entity, tab: Kind) =>
   tab === 'sc2_command_center'
     ? (e.kind === 'sc2_command_center' || e.kind === 'sc2_orbital_command' || e.kind === 'sc2_planetary_fortress')
     : tab === 'sc2_hatchery'
@@ -74,7 +74,7 @@ export class ConsoleInput {
     this.port.leave?.()
   }
   openCheatBar(): boolean {
-    if (this.shelled || this.port.modal || !this.port.playing || this.port.frame.winner !== null) return false
+    if (this.shelled || !this.port.ready || this.port.modal || this.port.frame.winner !== null) return false
     return Boolean(this.onOpenCheatBar?.())
   }
   closeCheatBar(): void {

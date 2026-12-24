@@ -85,7 +85,7 @@ export class UIManager {
       skinMode: initialSkin,
       voiceLang: init.initialLang ?? 'zh',
       hotkeyPreset: init.initialHotkeyPreset ?? 'grid',
-      assetLoadMode: init.initialAssetLoadMode ?? 'full',
+      assetLoadMode: init.initialAssetLoadMode ?? 'stream',
       campaignRace: 'terran',
       guideOpen: false,
       settingsOpen: false,

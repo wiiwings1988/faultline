@@ -2,7 +2,7 @@ import {AnimationClip,Group,MathUtils} from 'three'
 import {GhostAsset,GhostView} from '../../../src/presentation/models/ghost/view.mjs'
 import {RifleFlashes} from '../../../src/presentation/models/marine/flash.mjs'
 import {GhostLoss,impactTime} from './ghost-loss.mjs'
-import collapse from '../../../assets/showcase/ghost/Collapse.json' with {type:'json'}
+import {collapse} from '../../../src/presentation/models/ghost/takes.mjs'
 import {ghostRun,ghostLong,ghostSequence,ghostMatchStride,standingShot,units} from '../catalog.mjs'
 
 // Cruise at the same rate as the dedicated match preview. The two ramps
@@ -24,6 +24,18 @@ function runCycles(t){
   return strides
 }
 
+function preview(view,key,t){
+  if(key==='deploy')view.pose('Deploy',t/1.5)
+  else if(key==='pack')view.pose('Pack',t)
+  else if(key==='prone'){
+    const turn=smoothstep(t,.87,1.4)-smoothstep(t,2.15,2.8)
+    const base=-.37*turn
+    view.prone(t,base+.095*Math.sin(t*3.6),base,Math.sin(turn*Math.PI)**2,
+      1-smoothstep(Math.abs(t-1.5),0,.25))
+  }else view.pose('Stand',(t*.5)%1)
+  view.sync()
+}
+
 // Resolve each pose from time alone. In particular a backwards scrub across
 // a cut cannot inherit a hand release, prone pivot or stance from the last frame.
 function sequence(view,t,duration){
@@ -39,7 +51,7 @@ function sequence(view,t,duration){
     view.pose('Deploy',(t-deploy)/(prone-deploy))
     if(t<deploy+.24)view.pose('Stand',0,1-smoothstep(t,deploy,deploy+.24))
   }else if(t<pack){
-    view.preview('prone',t-prone)
+    preview(view,'prone',t-prone)
     if(t<prone+.14)view.pose('Deploy',1,1-smoothstep(t,prone,prone+.14))
     else if(t>pack-.18)view.pose('Pack',0,smoothstep(t,pack-.18,pack))
     else return
@@ -57,12 +69,9 @@ function sequence(view,t,duration){
 export class GhostStage {
   flashes=new RifleFlashes()
   constructor(gltf){
-    // These preview takes never replace tracks on the shared source GLB.
-    const preview=[ghostRun,ghostLong,standingShot,collapse].map(clip=>AnimationClip.parse(clip))
-    const animations=[...gltf.animations,...preview]
-    const data=gltf.scene.getObjectByName('Ghost01A').userData
-    data.palm={...data.palm,[collapse.name]:collapse.palm}
-    this.asset=new GhostAsset({...gltf,animations})
+    // Only the old short-step comparison is exclusive to this page.
+    this.asset=new GhostAsset({...gltf,animations:[...gltf.animations,AnimationClip.parse(ghostRun)]})
+    this.triangleDelta=this.asset.triangleDelta
   }
   impact({clip,death}){
     if(units.ghost.clips[clip].key==='death')return impactTime(collapse,death)
@@ -96,7 +105,16 @@ export class GhostStage {
           view.sync()
         }else if(key==='death')loss.sample(seconds,death,effects)
         else if(key==='cycle')sequence(view,seconds,duration)
-        else view.preview(key,seconds,death,effects)
+        else preview(view,key,seconds)
+        let flow=0,phase=0
+        if(stride){
+          phase=seconds/duration
+          flow=(stride/duration)/(ghostLong.metres/ghostMatchStride)
+        }else if(key==='cycle'&&seconds<stop){
+          phase=runCycles(seconds)+.5
+          flow=smoothstep(seconds,0,ramp)*smoothstep(stop-seconds,0,ramp)
+        }
+        view.cape.sample(key==='death'?'death-'+death:key,seconds,duration,phase,flow)
         let age=Infinity
         if(effects){
           if(key==='attack')age=seconds-standingShot.shot

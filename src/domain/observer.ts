@@ -14,6 +14,10 @@ export class Observer {
       id, kind, hp: Math.ceil(hp), angle, moving, cargo: e.harvester?.cargo, build,
       team: e.team, ...point(e), firing: e.flash > 0,
     }
+    if (kind === 'sc2_ghost' && world.rosterMode === 'custom') {
+      view.ghostKit = true
+      if (e.ghost) view.ghost = e.ghost.snapshot(world.tick)
+    }
     const coverage = mirrorCoverage(e, world.tick)
     if (coverage) {
       view.mirrorCoverage = coverage
@@ -92,9 +96,9 @@ export class Observer {
       }
       if (kind === 'sc2_marauder' && world.hasMirrorArmor(e)) view.mirrorArmor = true
       if (e.flying) view.flying = true
-      if (e.cloaked || e.fieldCloakTicks > 0) view.cloaked = true
+      if (e.concealed) view.cloaked = true
       if (e.burrowed) view.burrowed = true
-      if ((e.cloaked || e.fieldCloakTicks > 0 || e.burrowed) && e.team !== team) view.detected = true
+      if ((e.concealed || e.burrowed) && e.team !== team) view.detected = true
       if (e.spellAnim && e.spellTicks > 0) view.spell = e.spellAnim
       if (kind === 'sc2_reaper' && !e.flying && moving && e.sc2Data && e.sc2Data.cliffJumpTicks > 0) {
         view.cliffJumpTicks = e.sc2Data.cliffJumpTicks
@@ -220,7 +224,7 @@ export class Observer {
       if (e.team !== team && e.team !== 2) {
         if (!world.sees(team, e)) continue
         // Burrowed/cloaked enemies without detection remain hidden from targeting & snapshot!
-        if ((e.cloaked || e.fieldCloakTicks > 0 || e.burrowed) && !world.isDetected(team, e)) continue
+        if ((e.concealed || e.burrowed) && !world.isDetected(team, e)) continue
       }
       entities.push(this.describe(e, team, world))
     }
@@ -232,6 +236,8 @@ export class Observer {
         if (e.target !== undefined && !visible.has(e.target)) delete e.target
       }
       if (e.healingTarget !== undefined && !visible.has(e.healingTarget)) delete e.healingTarget
+      if (e.target !== undefined && !visible.has(e.target) &&
+          world.rosterMode === 'custom' && world.findAny(e.target)?.kind === 'sc2_ghost') delete e.target
       if (e.medicTarget !== undefined && !visible.has(e.medicTarget)) {
         delete e.medicTarget
         delete e.target
@@ -242,6 +248,7 @@ export class Observer {
     // Death remains a separate blast event with its own visibility rules.
     const podRoster = world.rosterMode === 'custom' && world.marauderKit === '04A'
     const fx = world.events.filter(f =>
+      world.eventAllowed(f, team) &&
       (!podRoster || f.type !== 'hit' || f.weaponEffect !== 'PunisherGrenadesLaunchSet' ||
         (f.subject !== undefined && visible.has(f.subject.id))) &&
       (f.type !== 'mirror' || (f.subject !== undefined && visible.has(f.subject.id))) &&

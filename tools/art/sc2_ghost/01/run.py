@@ -1,4 +1,4 @@
-"""CMU 09_01 → 01A run. Bake a clip for UnitShowcase only, never rewrite the field GLB."""
+"""CMU 09_01 → 01A run. Bake the shared long stride or the display-only reference, leaving the GLB intact."""
 from pathlib import Path
 import json, math, sys
 import bpy
@@ -13,7 +13,7 @@ from motion import X,Y,Z,assign,frame,elbow,rx,ry,rz,smooth,mix
 
 SOURCE=ROOT/'.work/ghost-01/mocap/09_01.bvh'
 OUT=ROOT/'assets/showcase/ghost/Run-09-01.json'
-LONG_OUT=OUT.with_name('Run-09-Long.json')
+LONG_OUT=ROOT/'assets/units/sc2_ghost/01/Run-09-Long.json'
 START,END=41,131 # Right strike to right strike, including the added T frame at index 0.
 N=END-START
 HZ=120

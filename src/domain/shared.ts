@@ -1,5 +1,6 @@
 // The simulation plane has two world axes. No camera or pixel scale enters a rule.
 import type { MarauderKit, PodLaunch, PodSide } from '../units/missile-pods.ts'
+import type { GhostView } from '../units/ghost.ts'
 import { FIREBAT, type FirebatState } from '../units/firebat.ts'
 import {
   SC2_SCALE, SC2_TERRAN_KINDS, SC2_TERRAN_STATS, SC2_UPGRADES, isSc2Kind, isSc2ProtossKind, isSc2ZergKind,
@@ -28,7 +29,7 @@ export function mapSize(map:MapId='training'){
 }
 export type LegacyKind = 'worker' | 'striker' | 'ranger' | 'firebat' | 'marine' | 'medic' | 'hq' | 'bay' | 'relay' | 'turret' | 'ore'
 export type Kind = LegacyKind | Sc2TerranKind
-export type DebugInfantry = 'firebat' | 'medic' | 'sc2_reaper' | 'sc2_marauder'
+export type DebugInfantry = 'firebat' | 'medic' | 'sc2_reaper' | 'sc2_marauder' | 'sc2_ghost'
 export type AiProfile = 'none' | 'full' | 'aggressive' | 'tactical' | 'macro'
 export type AiDebugAction =
   | 'toggle_tactical'
@@ -150,6 +151,7 @@ export type Entity = Pos & {
   moveRate?: number, attackRate?: number, marauderWalkRate?: number,
   /** 04A rack fraction, including closed (0). Guide IDs are visibility-filtered. */
   podOpen?: number, podTargetId?: number,
+  ghostKit?: true, ghost?: GhostView,
   /** Visible 04A erosion in thousandths. Only the simulation decides whether armour is reduced. */
   mirrorCoverage?: number, mirrorBroken?: true,
   anvil?: boolean,
@@ -213,11 +215,13 @@ export function defaultDeathTypeForCause(cause: DamageKind): DeathType {
 // frozen visual cue, never the attacker's identity or launch coordinates.
 export type PodCue = (PodLaunch & {podAdjacency?: true}) | {podAdjacency: true}
 export type FX = Pos & {
-  type: 'shot' | 'hit' | 'mirror' | 'blast' | 'mine' | 'ready' | 'hurt', tx?: number, ty?: number, team: number
+  type: 'shot' | 'hit' | 'mirror' | 'blast' | 'mine' | 'ready' | 'hurt' | 'ambush', tx?: number, ty?: number, team: number
+  /** Ambush is addressed exclusively to the victim's team. No attacker identity or exact origin. */
+  bearing?: number, level?: 1 | 2 | 3, search?: Pos & {r: number}
   shooterId?: number, healTargetId?: number, readyUnitId?: number, style?: string, radius?: number, weaponEffect?: string
   // Hit and loss snapshots identify only the victim. A blast reports a
   // confirmed loss independently of the damage that caused it.
-  subject?: Pick<Entity,'id'|'kind'|'angle'|'shielded'|'build'|'flying'|'mirrorArmor'|'anvil'|'podOpen'>
+  subject?: Pick<Entity,'id'|'kind'|'angle'|'shielded'|'build'|'flying'|'mirrorArmor'|'anvil'|'podOpen'|'ghostKit'|'ghost'>
   anvilSide?: 'left' | 'right'
   podSide?: PodSide, podCell?: number, podFlight?: number, podTargetId?: number
   podAdjacency?: true

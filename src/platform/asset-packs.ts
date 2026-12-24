@@ -1,15 +1,15 @@
-// Logical 5-tier asset pack planner + 3-Level Predictive Tech-Tree Stream Director.
-// Default mode is 'full' (Upfront Participating-Faction Preload + Full First-Frame Reveal);
-// 'stream' (Early Entry + Background Tech-Tree Prefetch) remains selectable in Settings.
+// Logical 3-subpack planner + 3-Level Predictive Tech-Tree Stream Director.
+// Default mode is 'stream' (Subpack 1 Frame-0 Fast Entry + Subpack 2/3 Background Tech-Tree & Casualty Streaming);
+// 'full' (Upfront Full Participating-Faction Preload) remains selectable in Settings.
 import type {
   AiProfile, DebugInfantry, Frame, MapId, RosterMode, Sc2Race, Scenario, SkinMode, VoiceLang,
 } from '../domain/shared.ts'
 import {runtimeAssetLoader} from './chunk-loader.ts'
 
 export type AssetLoadMode = 'stream' | 'full'
-export type AuthoredUnitKey = 'firebat' | 'marine' | 'scv' | 'medic' | 'reaper'
+export type AuthoredUnitKey = 'firebat' | 'marine' | 'scv' | 'medic' | 'reaper' | 'ghost'
 
-const LOAD_MODE_STORAGE_KEY = 'sc3.assetLoadMode.v3'
+const LOAD_MODE_STORAGE_KEY = 'sc3.assetLoadMode.v4'
 
 export function readStoredAssetLoadMode(urlOverride?: string | null): AssetLoadMode {
   if (urlOverride === 'stream' || urlOverride === 'full') return urlOverride
@@ -17,7 +17,7 @@ export function readStoredAssetLoadMode(urlOverride?: string | null): AssetLoadM
     const saved = localStorage.getItem(LOAD_MODE_STORAGE_KEY)
     if (saved === 'stream' || saved === 'full') return saved
   } catch { /* restricted storage */ }
-  return 'full'
+  return 'stream'
 }
 
 export function writeStoredAssetLoadMode(mode: AssetLoadMode): void {
@@ -46,6 +46,7 @@ const AUTHORED_PACK_BY_KEY: Record<AuthoredUnitKey, string> = {
   scv: 'presentation/models/scv/index.js',
   medic: 'presentation/models/medic/index.js',
   reaper: 'presentation/models/reaper/index.js',
+  ghost: 'presentation/models/ghost/index.js',
 }
 
 // Tech-tree building -> unlocked unit/morph model stems (30-50s early foundation prefetch)
@@ -90,6 +91,26 @@ const ZERG_PACK_PATTERN = /(?:model|placement|voice-(?:zh|en))-(?:hatchery|lair|
 const PROTOSS_PACK_PATTERN = /(?:model|placement|voice-(?:zh|en))-(?:nexus|pylon|gateway|warp_gate|cybernetics|forge|photon_cannon|shield_battery|twilight|templar|dark_shrine|stargate|robotics|fleet_beacon|probe|zealot|stalker|sentry|adept|high_templar|dark_templar|archon|immortal|colossus|disruptor|observer|warp_prism|phoenix|void_ray|oracle|carrier|tempest|mothership|interceptor|assimilator|protoss)/i
 
 const STORYMODE_HERO_PATTERN = /model-sm(?:_|x\d_)/i
+
+// Raw SC2 infantry/worker GLB packs completely superseded by authored custom rigs when skinMode === 'custom'
+const CUSTOM_SUPERSEDED_SC2_MODEL_PATTERN =
+  /^presentation\/sc2\/packs\/model-(?:marine|scv|firebat|reaper|ghost)(?:_death[^.]*)?\.js$/
+
+function isUnusedCustomTerranPack(file: string, skinMode: SkinMode, rosterMode: RosterMode): boolean {
+  if (skinMode === 'custom' && CUSTOM_SUPERSEDED_SC2_MODEL_PATTERN.test(file)) {
+    return true
+  }
+  if (file === 'presentation/sc2/packs/model-marauder-02d.js') {
+    return rosterMode === 'custom' || skinMode !== 'custom'
+  }
+  if (
+    file === 'presentation/sc2/packs/model-marauder-03.js' ||
+    file === 'presentation/sc2/packs/model-marauder-04a.js'
+  ) {
+    return rosterMode !== 'custom'
+  }
+  return false
+}
 
 function classifyPackRace(file: string): Sc2Race | 'common' | 'ignore' {
   if (
@@ -206,6 +227,13 @@ export function resolveMatchAssetPlan(input: MatchPlanInput): MatchAssetPlan {
     }
     for (const race of races) {
       if (race === 'terran') {
+        if (input.rosterMode === 'custom' || input.skinMode === 'custom') {
+          optimalAuthored.add('ghost')
+          if (input.previewDrop === 'sc2_ghost') {
+            playableAuthored.add('ghost')
+            playable.add(AUTHORED_PACK_BY_KEY.ghost)
+          }
+        }
         if (input.previewDrop === 'sc2_marauder') {
           addOpeningSc2Model('marauder')
           if (input.rosterMode === 'custom') {
@@ -330,6 +358,9 @@ export function resolveMatchAssetPlan(input: MatchPlanInput): MatchAssetPlan {
       }
       const cls = classifyPackRace(file)
       if (cls === 'common' || (cls !== 'ignore' && racesSet.has(cls))) {
+        if (cls === 'terran' && isUnusedCustomTerranPack(file, input.skinMode, input.rosterMode)) {
+          continue
+        }
         const isDeath = file.includes('_death')
         if (!isDeath && file.startsWith('presentation/sc2/packs/model-')) {
           liveMeshWave.add(file)
@@ -374,6 +405,136 @@ export function resolveLobbyIdlePrefetchTargets(
   return plan.playableTargets
 }
 
+export type SilentPrefetchInput = {
+  readonly outOfGameTargets: readonly string[]
+  readonly map: MapId
+  readonly scenario: Scenario
+  readonly rosterMode: RosterMode
+  readonly skinMode: SkinMode
+  readonly voiceLang: VoiceLang
+  readonly playerRace: Sc2Race
+  readonly aiRace: Sc2Race | 'random'
+  readonly softwareGl?: boolean
+  readonly whitebox?: boolean
+}
+
+function isOptionalMapOrLabPack(file: string): boolean {
+  return (
+    file.startsWith('presentation/maps/packs/pack-comm-') ||
+    file.startsWith('presentation/maps/packs/pack-competitive-') ||
+    file.startsWith('presentation/maps/packs/terrain-lab-')
+  )
+}
+
+/**
+ * Builds the ordered priority queue for the dedicated Background Prefetch Worker
+ * starting as soon as Main Menu renders its first frame:
+ *   Tier 1: Out-of-game pages (Versus Lobby, Hangar, Campaign, Battle Loader, Frontier shell, Featured maps)
+ *   Tier 2: Current / predicted matchup Frame-0 opening (`playableTargets`)
+ *   Tier 3: All 3 races' Frame-0 opening (`playableTargets`) so switching races still hits instant `基地就绪`
+ *   Tier 4: Current / predicted matchup live non-death tech-tree (`liveMeshWaveTargets`)
+ *   Tier 5: Current / predicted matchup full optimal set (`optimalTargets`, incl. voices & casualty rigs)
+ *   Tier 6: Remaining races' live tech-tree & full optimal sets
+ *   Tier 7: Shared HD texture packs (`shared-tex-*`) & remaining core runtime chunks (excluding optional map packs)
+ */
+export function resolveSilentBackgroundQueue(input: SilentPrefetchInput): readonly string[] {
+  const ordered = new Set<string>()
+  const pushAll = (items: Iterable<string>) => {
+    for (const f of items) ordered.add(f)
+  }
+
+  // Tier 1: Out-of-Game pages & mode shells for zero-wait menu switching
+  pushAll(input.outOfGameTargets)
+  pushAll([
+    'presentation/maps/packs/pack-featured.js',
+    'presentation/ui/pages/campaign/index.js',
+    'presentation/ui/pages/campaign/style.css',
+    'presentation/ui/shared/battle-loader-overlay.js',
+    'presentation/stage/frontier-runtime.js',
+    'platform/frontier-match.js',
+    'domain/frontier-economy.js',
+    'presentation/ui/frontier-a0.css',
+  ])
+
+  const primaryAiRace: Sc2Race = input.aiRace === 'random' ? input.playerRace : input.aiRace
+  const primaryPlan = resolveMatchAssetPlan({
+    quickSandbox: false,
+    softwareGl: input.softwareGl,
+    map: input.map,
+    scenario: input.scenario,
+    rosterMode: input.rosterMode,
+    skinMode: input.skinMode,
+    voiceLang: input.voiceLang,
+    playerRace: input.playerRace,
+    aiRace: primaryAiRace,
+    aiProfile: 'full',
+    whitebox: input.whitebox,
+  })
+
+  // Tier 2: Current / predicted matchup Frame-0 opening
+  pushAll(primaryPlan.playableTargets)
+
+  // Tier 3: All 3 races' Frame-0 opening (~18 MB delta so any race switch in Versus Lobby already has Frame 0 cached)
+  const allRaces: readonly Sc2Race[] = ['terran', 'zerg', 'protoss']
+  const perRacePlans = new Map<Sc2Race, MatchAssetPlan>()
+  for (const r of allRaces) {
+    const p = resolveMatchAssetPlan({
+      quickSandbox: false,
+      softwareGl: input.softwareGl,
+      map: input.map,
+      scenario: 'sc2',
+      rosterMode: input.rosterMode,
+      skinMode: input.skinMode,
+      voiceLang: input.voiceLang,
+      playerRace: r,
+      aiRace: r,
+      aiProfile: 'full',
+      whitebox: input.whitebox,
+    })
+    perRacePlans.set(r, p)
+    pushAll(p.playableTargets)
+  }
+
+  // Tier 4: Current / predicted matchup live non-death tech-tree
+  pushAll(primaryPlan.liveMeshWaveTargets)
+  if (input.aiRace === 'random') {
+    for (const r of allRaces) pushAll(perRacePlans.get(r)!.liveMeshWaveTargets)
+  }
+
+  // Tier 5: Current / predicted matchup full optimal set (100% cache hit for default 'full' mode)
+  pushAll(primaryPlan.optimalTargets)
+  if (input.aiRace === 'random') {
+    for (const r of allRaces) pushAll(perRacePlans.get(r)!.optimalTargets)
+  }
+
+  // Tier 6: Remaining non-participating races' live tech-tree first, then casualty rigs
+  for (const r of allRaces) {
+    pushAll(perRacePlans.get(r)!.liveMeshWaveTargets)
+  }
+  for (const r of allRaces) {
+    pushAll(perRacePlans.get(r)!.optimalTargets)
+  }
+
+  // Tier 7: Shared HD texture packs & remaining core modules (skipping wrong language & optional downloadable map packs)
+  const {allLazyFiles} = runtimeAssetLoader.getCacheSummary()
+  const wrongVoicePrefix = `presentation/sc2/packs/voice-${input.voiceLang === 'zh' ? 'en' : 'zh'}-`
+  const wrongAdvisorPrefix = `presentation/sc2/packs/advisor-${input.voiceLang === 'zh' ? 'en' : 'zh'}-`
+  const restCore: string[] = []
+  for (const file of allLazyFiles) {
+    if (ordered.has(file)) continue
+    if (file.startsWith(wrongVoicePrefix) || file.startsWith(wrongAdvisorPrefix)) continue
+    if (isOptionalMapOrLabPack(file)) continue
+    if (file.startsWith('presentation/sc2/packs/shared-tex-')) {
+      ordered.add(file)
+    } else {
+      restCore.push(file)
+    }
+  }
+  pushAll(restCore)
+
+  return filterExisting(ordered)
+}
+
 export function resolveFullClientTargets(voiceLang: VoiceLang): readonly string[] {
   const {allLazyFiles} = runtimeAssetLoader.getCacheSummary()
   const wrongVoicePrefix = `presentation/sc2/packs/voice-${voiceLang === 'zh' ? 'en' : 'zh'}-`
@@ -383,10 +544,16 @@ export function resolveFullClientTargets(voiceLang: VoiceLang): readonly string[
     targets.add(AUTHORED_PACK_BY_KEY[key])
   }
   targets.add('presentation/models/human-enamel-hd.js')
+  const tailOptional: string[] = []
   for (const file of allLazyFiles) {
     if (file.startsWith(wrongVoicePrefix) || file.startsWith(wrongAdvisorPrefix)) continue
+    if (isOptionalMapOrLabPack(file)) {
+      tailOptional.push(file)
+      continue
+    }
     targets.add(file)
   }
+  for (const file of tailOptional) targets.add(file)
   return filterExisting(targets)
 }
 
@@ -398,18 +565,29 @@ export function resolveFullClientTargets(voiceLang: VoiceLang): readonly string[
 export class TechTreeStreamDirector {
   private readonly seenTechStructures = new Set<string>()
   private readonly seenUnitStems = new Set<string>()
+  private readonly seenLiveKinds = new Set<string>()
   private lastSampleTick = -999
   private abort = new AbortController()
+  private unbindPrefetch: (() => void) | null = null
 
   reset(): void {
     this.abort.abort()
     this.abort = new AbortController()
+    if (this.unbindPrefetch) {
+      this.unbindPrefetch()
+      this.unbindPrefetch = null
+    }
     this.seenTechStructures.clear()
     this.seenUnitStems.clear()
+    this.seenLiveKinds.clear()
     this.lastSampleTick = -999
   }
 
   dispose(): void {
+    if (this.unbindPrefetch) {
+      this.unbindPrefetch()
+      this.unbindPrefetch = null
+    }
     this.abort.abort()
   }
 
@@ -417,19 +595,21 @@ export class TechTreeStreamDirector {
     plan: MatchAssetPlan,
     hooks: {
       ensureAuthored: (key: AuthoredUnitKey) => void
+      preserveBackgroundQueue?: boolean
       onProgress?: (loaded: number, total: number, done: boolean) => void
     },
   ): void {
     this.reset()
     const signal = this.abort.signal
 
-    // Immediately warm authored infantry micro-mip rigs in background
+    // Immediately warm remaining authored infantry rigs (Medic / Reaper / Ghost) in background
     for (const key of plan.optimalAuthoredKeys) {
       hooks.ensureAuthored(key)
     }
 
-    // Wave 1: All live non-death 3D meshes + micro-mips of participating races (concurrency 2)
-    // Wave 2: Quiet idle sweep of HD flipbooks, voices & casualty death rigs (concurrency 1)
+    // Subpack 2A: All live non-death T2/T3 3D meshes + combat flipbooks/VFX/SFX of participating races (concurrency 2)
+    // Subpack 2B: Off-main-thread Background Prefetch Worker caches casualty `*_death*` rigs & late voices to disk
+    // without inflating live JS heap RAM until an actual unit trains or dies!
     void (async () => {
       await runtimeAssetLoader.preloadGroup(plan.liveMeshWaveTargets, {
         priority: 'predictive',
@@ -438,21 +618,126 @@ export class TechTreeStreamDirector {
         onProgress: hooks.onProgress
           ? () => {
               const s = runtimeAssetLoader.inspectGroup(plan.optimalTargets)
-              hooks.onProgress!(s.loadedBytes, s.totalBytes, s.doneFiles >= s.totalFiles)
+              const doneBytes = Math.max(s.loadedBytes, s.cachedBytes)
+              hooks.onProgress!(doneBytes, s.totalBytes, doneBytes >= s.totalBytes && s.totalBytes > 0)
             }
           : undefined,
       })
       if (signal.aborted) return
-      await runtimeAssetLoader.preloadGroup(plan.optimalTargets, {
-        priority: 'idle',
-        concurrency: 1,
-        signal,
-        onProgress: hooks.onProgress
-          ? snap => hooks.onProgress!(snap.loadedBytes, snap.totalBytes, snap.doneFiles >= snap.totalFiles)
-          : undefined,
-      })
-      if (!signal.aborted) hooks.onProgress?.(1, 1, true)
+
+      const summary = runtimeAssetLoader.getCacheSummary()
+      if (summary.persistentSupported && !hooks.preserveBackgroundQueue) {
+        if (hooks.onProgress) {
+          this.unbindPrefetch = runtimeAssetLoader.onPrefetchProgress(bg => {
+            if (signal.aborted) return
+            const s = runtimeAssetLoader.inspectGroup(plan.optimalTargets)
+            const doneBytes = Math.max(s.loadedBytes, s.cachedBytes)
+            const isDone = (bg.remainingFiles === 0 && bg.inFlightFiles === 0) ||
+              (s.totalBytes > 0 && doneBytes >= s.totalBytes)
+            hooks.onProgress!(doneBytes, s.totalBytes, isDone)
+            if (isDone && this.unbindPrefetch) {
+              this.unbindPrefetch()
+              this.unbindPrefetch = null
+            }
+          })
+        }
+        await runtimeAssetLoader.setBackgroundPrefetchQueue(plan.optimalTargets, {
+          concurrency: 2,
+          paused: false,
+        })
+        if (!signal.aborted && hooks.onProgress) {
+          const bg = runtimeAssetLoader.getPrefetchStatus()
+          if (bg.remainingFiles === 0 && bg.inFlightFiles === 0) {
+            hooks.onProgress(1, 1, true)
+          }
+        }
+        return
+      }
+
+      if (!summary.persistentSupported) {
+        // Local file:// mode: Subpack 2B files are already on local disk; load on demand without upfront RAM sweep
+        if (!signal.aborted) hooks.onProgress?.(1, 1, true)
+      }
     })().catch(() => {})
+  }
+
+  private enqueueUnitStem(
+    stem: string,
+    includeDeath: boolean,
+    team: number,
+    voiceLang: VoiceLang,
+    skinMode: SkinMode,
+    rosterMode: RosterMode,
+    hooks: {
+      ensureAuthored: (key: AuthoredUnitKey) => void
+      prewarmSc2Kind: (kind: string, team: number) => void
+    },
+    urgentPacks: string[],
+  ): void {
+    const key = `${stem}:${includeDeath ? 'full' : 'live'}`
+    if (this.seenUnitStems.has(key)) return
+    this.seenUnitStems.add(key)
+
+    if (skinMode === 'custom') {
+      const authoredMap: Partial<Record<string, AuthoredUnitKey>> = {
+        marine: 'marine',
+        firebat: 'firebat',
+        medic: 'medic',
+        reaper: 'reaper',
+        ghost: 'ghost',
+        scv: 'scv',
+      }
+      const authoredKey = authoredMap[stem]
+      if (authoredKey) {
+        hooks.ensureAuthored(authoredKey)
+        urgentPacks.push(`presentation/sc2/packs/voice-${voiceLang}-${stem}.js`)
+        return
+      }
+    }
+
+    if (stem === 'marauder') {
+      if (rosterMode === 'custom') {
+        urgentPacks.push('presentation/sc2/packs/model-marauder-04a.js')
+        urgentPacks.push('presentation/sc2/packs/model-marauder-03.js')
+        urgentPacks.push('presentation/sc2/packs/model-missile_marauder.js')
+      } else if (skinMode === 'custom') {
+        urgentPacks.push('presentation/sc2/packs/model-marauder-02d.js')
+      }
+    }
+
+    urgentPacks.push(`presentation/sc2/packs/model-${stem}.js`)
+    urgentPacks.push(`presentation/sc2/packs/voice-${voiceLang}-${stem}.js`)
+    if (includeDeath) {
+      urgentPacks.push(`presentation/sc2/packs/model-${stem}_death.js`)
+    }
+    hooks.prewarmSc2Kind('sc2_' + stem, team)
+  }
+
+  /** Immediate high-priority single-unit subpack pull when GM panel or cheat spawns an arbitrary T2/T3 unit. */
+  notifyUrgentKind(
+    kind: string,
+    team: number,
+    voiceLang: VoiceLang,
+    skinMode: SkinMode,
+    rosterMode: RosterMode,
+    hooks: {
+      ensureAuthored: (key: AuthoredUnitKey) => void
+      prewarmSc2Kind: (kind: string, team: number) => void
+    },
+  ): void {
+    if (!kind) return
+    this.seenLiveKinds.add(kind)
+    const stem = kind.startsWith('sc2_') ? kind.slice(4) : kind
+    const urgentPacks: string[] = []
+    this.enqueueUnitStem(stem, true, team, voiceLang, skinMode, rosterMode, hooks, urgentPacks)
+    const validUrgent = filterExisting(urgentPacks).filter(f => !runtimeAssetLoader.isLoaded(f))
+    if (validUrgent.length > 0) {
+      void runtimeAssetLoader.preloadGroup(validUrgent, {
+        priority: 'predictive',
+        concurrency: 4,
+        signal: this.abort.signal,
+      }).catch(() => {})
+    }
   }
 
   observeFrame(
@@ -463,6 +748,7 @@ export class TechTreeStreamDirector {
       ensureAuthored: (key: AuthoredUnitKey) => void
       prewarmSc2Kind: (kind: string, team: number) => void
     },
+    rosterMode: RosterMode = skinMode === 'sc2' ? 'sc2' : 'custom',
   ): void {
     // Sample every 20 ticks (1.0 second at 20 Hz)
     if (frame.tick >= this.lastSampleTick && frame.tick - this.lastSampleTick < 20) return
@@ -470,27 +756,19 @@ export class TechTreeStreamDirector {
 
     const urgentPacks: string[] = []
     const enqueueStem = (stem: string, includeDeath: boolean, team: number) => {
-      const key = `${stem}:${includeDeath ? 'full' : 'live'}`
-      if (this.seenUnitStems.has(key)) return
-      this.seenUnitStems.add(key)
-
-      if (skinMode === 'custom') {
-        if (stem === 'marine') hooks.ensureAuthored('marine')
-        else if (stem === 'firebat') hooks.ensureAuthored('firebat')
-        else if (stem === 'medic') hooks.ensureAuthored('medic')
-        else if (stem === 'reaper') hooks.ensureAuthored('reaper')
-        else if (stem === 'scv') hooks.ensureAuthored('scv')
-      }
-
-      urgentPacks.push(`presentation/sc2/packs/model-${stem}.js`)
-      urgentPacks.push(`presentation/sc2/packs/voice-${voiceLang}-${stem}.js`)
-      if (includeDeath) {
-        urgentPacks.push(`presentation/sc2/packs/model-${stem}_death.js`)
-      }
-      hooks.prewarmSc2Kind('sc2_' + stem, team)
+      this.enqueueUnitStem(stem, includeDeath, team, voiceLang, skinMode, rosterMode, hooks, urgentPacks)
     }
 
     for (const e of frame.entities) {
+      // Signal 0: Newly appeared live entity (catches GM cheat spawns or summoned units immediately)
+      if (!this.seenLiveKinds.has(e.kind) && e.kind !== 'sc2_mineral' && e.kind !== 'sc2_geyser') {
+        this.seenLiveKinds.add(e.kind)
+        if (e.kind.startsWith('sc2_') || e.kind === 'medic' || e.kind === 'firebat' || e.kind === 'marine') {
+          const stem = e.kind.startsWith('sc2_') ? e.kind.slice(4) : e.kind
+          enqueueStem(stem, true, e.team)
+        }
+      }
+
       // Signal 1: Building foundation placed or enemy structure scouted -> 30-50s early unlock prefetch!
       const unlocked = TECH_BUILDING_UNLOCKS[e.kind]
       if (unlocked && !this.seenTechStructures.has(e.kind)) {
@@ -518,7 +796,7 @@ export class TechTreeStreamDirector {
     if (validUrgent.length > 0) {
       void runtimeAssetLoader.preloadGroup(validUrgent, {
         priority: 'predictive',
-        concurrency: 2,
+        concurrency: 3,
         signal: this.abort.signal,
       }).catch(() => {})
     }

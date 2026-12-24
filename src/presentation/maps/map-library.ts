@@ -141,7 +141,7 @@ function buildOfficialEntries(): CatalogMapEntry[] {
     const starts = layout.starts.length || layout.homes.length || 2
     const minerals = layout.ores.length
     const vents = region?.vents.length ?? 0
-    const era = id === 'ashes' ? '熔岩' : id === 'coastal' ? '断潮海岸' : '风暴河谷'
+    const era = id === 'ashes' ? '雨林遗址' : id === 'coastal' ? '断潮海岸' : '风暴河谷'
     const sizeLabel = `${wTiles}×${hTiles}`
     return {
       id,

@@ -1,9 +1,9 @@
 import {LoopOnce,MathUtils,Vector3} from 'three'
 import {GlideTurn} from './glide.mjs'
-import {liftThrust} from './air-rig.mjs'
 import {D,REAPER_VAULT_SPEED_SCALE} from '../../../domain/shared.ts'
 
 const {clamp,smoothstep,damp}=MathUtils
+export const liftThrust=phase=>smoothstep(phase,.04,.26)*(1-smoothstep(phase,.62,1))
 const riseTime=.58
 // A stationary GM sample has no route. Use one representative ledge only
 // for scrubbing; the real crossing never consumes this value.

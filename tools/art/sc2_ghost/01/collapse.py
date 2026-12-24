@@ -1,4 +1,4 @@
-"""Bake an articulated standing fall for the 01A showcase, independent of the match.
+"""Bake an articulated standing fall for the 01A field rig and turntable.
 Run in Blender with the CMU trial in .work/ghost-01/collapse. Optional --plates
 renders source-pose studies there without modifying the model or field assets.
 """
@@ -15,7 +15,7 @@ from motion import X,Y,Z,assign,frame,rx,ry,rz,smooth,mix,clamp,U,F
 from capture import bvh
 
 DIR=ROOT/'.work/ghost-01/collapse'
-OUT=ROOT/'assets/showcase/ghost/Collapse.json'
+OUT=ROOT/'assets/units/sc2_ghost/01/Collapse.json'
 TRIAL=DIR/'90_18.bvh'
 CREDIT=('Timing and pelvis descent from CMU Graphics Lab 90_18, NSF EIA-0196217, '
         'BVH conversion Bruce Hahne. Retargeted fall, extended settling and authored contacts.')

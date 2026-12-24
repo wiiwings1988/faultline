@@ -1,6 +1,8 @@
 import type {
   AiDebugAction, AiProfile, Command, DamageKind, DeathType, Entity, Frame, HotkeyPreset, Kind, Pos, Scenario, MapId, RosterMode, SkinMode, VoiceLang, Sc2Race,
 } from '../domain/shared.ts'
+import type {AmbushView} from './ambush.ts'
+import type {TutorialView} from './tutorial.ts'
 
 export type Control = {
   id: string, key: string, label: string, tip: string, kind?: Kind, iconKey?: string,
@@ -25,6 +27,8 @@ export type HudView = {
   cursor: Pos | null
   actions: Control[]
   alarm?: Pos
+  ambush?: AmbushView
+  tutorial?: TutorialView
   scenario: Scenario
   rosterMode: RosterMode
   playerRace?: Sc2Race
@@ -51,10 +55,11 @@ export interface MatchPort {
   rate(speed: number): void
 }
 export type StyleHandle = {disabled: boolean}
+export type RawVoiceClip = string | Uint8Array
 export interface ChunkLoaderPort {
   loadBinary(packId: string): Promise<Uint8Array>
   loadLowPriorityBinary?(packId: string): Promise<Uint8Array>
-  loadVoiceSet(packId: string): Promise<Partial<Record<string, readonly string[]>>>
+  loadVoiceSet(packId: string): Promise<Partial<Record<string, readonly RawVoiceClip[]>>>
   loadModule?<T = unknown>(packId: string): Promise<T>
   loadStyle?(styleId: string): Promise<StyleHandle>
   decodeTextures?(record: Record<string, unknown>): Promise<Record<string, TexImageSource>>

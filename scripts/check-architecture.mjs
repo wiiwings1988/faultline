@@ -15,6 +15,7 @@ const environment = stage + 'environment/'
 const environmentEntry = new Set([environment + 'index.mjs', environment + 'index.ts'])
 // Outside the rules, grant named access only to data, queries and types.
 const queries = new Map([
+  ['src/units/ghost.ts', new Set(['GHOST','ghostDirection','inGhostSector'])],
   ['src/units/missile-pods.ts', new Set(['MISSILE_PODS'])],
   ['src/units/anvil.ts', new Set(['ANVIL'])],
   ['src/units/firebat.ts', new Set(['FIREBAT', 'fireProfile', 'groupPushYaw', 'inFlame'])],

@@ -28,12 +28,23 @@ export class AtlasAssets {
   surfaces(){
     return this.once('surfaces',async()=>{
       const mod=await this.loader.loadModule(pack('surfaces'))
-      const loader=new T.TextureLoader()
+      const raw=mod?.default??mod
+      const decoded=typeof this.loader.decodeTextures==='function'&&raw&&typeof raw==='object'
+        ?await this.loader.decodeTextures(raw)
+        :null
+      let loader=null
       const maps={}
       const results=await Promise.allSettled(['color','normal','mask'].map(async key=>{
-        const url=mod.default?.[key]
-        if(typeof url!=='string')throw Error('地表材质包缺失 '+key)
-        const texture=maps[key]=await loader.loadAsync(url)
+        const img=decoded?.[key]??raw?.[key]
+        if(!img)throw Error('地表材质包缺失 '+key)
+        let texture
+        if(typeof img==='string'){
+          loader??=new T.TextureLoader()
+          texture=await loader.loadAsync(img)
+        }else{
+          texture=new T.Texture(img)
+        }
+        maps[key]=texture
         texture.flipY=false
         texture.colorSpace=T.NoColorSpace
         texture.anisotropy=8

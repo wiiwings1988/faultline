@@ -119,10 +119,15 @@ export function checkVoiceOutput({packs,overrides}, output, lazy) {
     assert(output.has('presentation/voice/' + id + '.js'), '主工程未接入语音模块 ' + id)
   }
   for (const [id, sounds] of [...packs,...overrides]) {
-    const code = output.get(id)
+    const lazyEntry = Object.hasOwn(lazy,id) ? lazy[id] : undefined
+    const binFile = Array.isArray(lazyEntry) && lazyEntry[3] === 'aud' && typeof lazyEntry[4] === 'string'
+      ? lazyEntry[4]
+      : undefined
+    const code = output.get(id) ?? (binFile ? output.get(binFile) : undefined)
     assert(code && (overrides.has(id) || Object.hasOwn(lazy,id)), '构建遗漏语音模块 ' + id)
     for (const [path, data] of sounds) {
-      assert(code.includes(data.toString('base64')), id + ' 未内嵌 ' + path)
+      const embedded = Buffer.isBuffer(code) ? code.includes(data) : code.includes(data.toString('base64'))
+      assert(embedded, id + ' 未内嵌 ' + path)
     }
   }
 }

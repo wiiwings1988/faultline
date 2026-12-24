@@ -36,7 +36,7 @@ export async function createStage(s,bytes){
   displayed.traverse(o=>{if(o.isMesh)triangles+=(o.geometry.index?.count??o.geometry.attributes.position.count)/3})
   const Adapter=adapters[id]
   const stage=new Studio(canvas,new Adapter(gltf),field,referenceOnly(id)?s.reviewTeam:team,id)
-  stage.triangles=triangles
+  stage.triangles=triangles+(stage.asset.triangleDelta??0)
   return stage
 }
 

@@ -1,5 +1,5 @@
 import {D, type Entity, type Kind} from '../domain/shared.ts'
-import {isSc2WorkerKind} from '../units/sc2-terran.ts'
+import {isSc2WorkerKind, sc2BuildList, sc2RaceForKind} from '../units/sc2-terran.ts'
 import type {Control, InputPort, MatchPort} from './contracts.ts'
 import {controls} from './actions.ts'
 import {allocateUniqueKey} from './hotkeys.ts'
@@ -7,6 +7,8 @@ import {allocateUniqueKey} from './hotkeys.ts'
 type DispatchPort = MatchPort & {
   plan(value: {enabled: boolean, targets: Partial<Record<Kind, number>>, priority: Kind[], reserve: number}): void
 }
+
+const hasQueue = (site: Entity) => (site.queue?.length ?? 0) > 0
 
 /** The production desk targets owned sites independently of the field selection. */
 export class ProductionOrders {
@@ -36,39 +38,28 @@ export class ProductionOrders {
     const f = this.port.frame
     const ownedSites = this.sites(tab)
     const roster = f.rosterMode ?? this.port.rosterMode
-    // In `方向甲`, field Hatcheries show `Select Larva + Queen`; the `~` Brood Drawer still aggregates
-    // Queen + all Larva morphs so macro-drawer spawning continues working in one place.
-    const rawControls = this.port.scenario === 'sc2' && tab === 'sc2_hatchery' && ownedSites.length
-      ? [
-        ...controls(ownedSites, this.port.scenario, roster, '', f.entities, f.upgrades ?? [], this.port.hotkeyPreset),
-        ...controls(
-          [{...ownedSites[0], kind: 'sc2_larva'}],
-          this.port.scenario,
-          roster,
-          '',
-          f.entities,
-          f.upgrades ?? [],
-          this.port.hotkeyPreset,
-        ),
-      ]
-      : controls(
-        ownedSites,
-        this.port.scenario,
-        roster,
-        '',
-        f.entities,
-        f.upgrades ?? [],
-        this.port.hotkeyPreset,
-      )
-    const usedTrainKeys = new Set<string>(['X'])
-    const actions = rawControls
-      .filter(a => a.id.startsWith('train:') || a.id === 'cancel')
-      .map(a => a.id === 'cancel' ? a : {...a, key: allocateUniqueKey(a.key, usedTrainKeys, ['Q', 'W', 'E', 'R', 'T', 'A', 'S', 'D', 'F', 'G', 'Z', 'C', 'Y', 'U'])})
+    const card = (sites: Entity[]) =>
+      controls(sites, this.port.scenario, roster, '', f.entities, f.upgrades ?? [], this.port.hotkeyPreset)
+    const siteCard = card(ownedSites)
+    const brood = this.port.scenario === 'sc2' && tab === 'sc2_hatchery' && ownedSites.length > 0
+    // The combined hatchery tab borrows the larva layout even between spawns.
+    // Only the extra queen command needs a different slot on the grid.
+    const trainCard = brood ? card([{...ownedSites[0], kind: 'sc2_larva'}]) : siteCard
+    const actions = trainCard.filter(a => a.id.startsWith('train:'))
+    const used = new Set(['X', ...actions.map(a => a.key)])
+    if (brood) {
+      const queen = siteCard.find(a => a.id === 'train:sc2_queen')
+      if (queen) {
+        const key = allocateUniqueKey(this.port.hotkeyPreset === 'standard' ? 'Q' : 'C', used, ['N', 'J'])
+        actions.push({...queen, key, slot: actions.length})
+      }
+    }
+    const cancel = siteCard.find(a => a.id === 'cancel')
+    if (cancel && ownedSites.some(hasQueue)) actions.push(cancel)
     if (this.port.scenario === 'sc2' && D[tab].building) {
       const worker = f.entities.find(e => e.team === 0 && isSc2WorkerKind(e.kind))
       if (worker) {
         const spec = D[tab]
-        const used = new Set(actions.map(a => a.key))
         const buildKey = allocateUniqueKey(actions.length ? 'B' : 'Q', used, ['G', 'N', 'V', 'Q'])
         actions.push({
           id: 'build:' + tab,
@@ -92,12 +83,21 @@ export class ProductionOrders {
     if (!a) return
     if (id.startsWith('production:build:')) {
       const gasOk = (this.port.frame.gas ?? 0) >= (D[tab].gas ?? 0)
-      if (this.port.frame.money >= D[tab].cost && gasOk) this.port.use('workers')
-      this.port.use('build:' + tab)
+      const build = 'build:' + tab
+      if (this.port.frame.money < D[tab].cost || !gasOk) return this.port.use(build)
+      this.port.use('workers')
+      if (this.port.scenario !== 'sc2') return this.port.use(build)
+      // Session accepts placement only from the worker's active build page.
+      const basic = sc2BuildList('basic', sc2RaceForKind(tab)).some(item => item.kind === tab)
+      const menu = basic ? 'menu:basic' : 'menu:advanced'
+      this.port.use(menu)
+      this.port.use(build)
+      if (this.port.mode === menu) this.port.use('clear')
       return
     }
     const cancel = id === 'production:cancel'
-    const ids = this.sites(tab).filter(e => !cancel || e.queue?.length).map(e => e.id)
+    const sites = this.sites(tab)
+    const ids = (cancel ? sites.filter(hasQueue).slice(0, 1) : sites).map(e => e.id)
     if (!ids.length) return
     this.port.use('start')
     this.match.command(cancel ? {action: 'cancel', ids} : {action: 'train', kind: a.kind, ids})

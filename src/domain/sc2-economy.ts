@@ -1,6 +1,7 @@
 import type { Actor } from './actor.ts'
 import type { Movement } from './movement.ts'
 import { orderHeal, stepMedic } from './medic.ts'
+import { orderGhostPost, stepGhostPost } from './ghost.ts'
 import { distance } from './path.ts'
 import { obstaclePaddingFor } from './sc2-data/physics.ts'
 import { groupPushYaw } from '../units/firebat.ts'
@@ -373,7 +374,10 @@ export class Sc2Engine {
       return
     }
     if (c.action === 'cancel') {
-      for (const e of selected) this.cancelActor(e)
+      for (const e of selected) {
+        e.ghost?.pack()
+        this.cancelActor(e)
+      }
       return
     }
     if (c.action === 'rally' && p) {
@@ -418,6 +422,7 @@ export class Sc2Engine {
         for (const u of units) {
           if (u === tgt || u.flying) continue
           if (tgt.kind === 'sc2_bunker' && !this.isBunkerInfantry(u.kind)) continue
+          u.ghost?.pack()
           if (!c.append) u.finish(true)
           u.enqueue({action: 'load', target: tgt.id})
         }
@@ -475,6 +480,8 @@ export class Sc2Engine {
 
     ordered.forEach((e, i) => {
       if (c.action === 'attack' && (e.kind === 'medic' || e.id === c.target)) return
+      if (c.action === 'stop' || c.action === 'move' || c.action === 'advance' ||
+          c.action === 'attack' || c.action === 'hold' || c.action === 'patrol') e.ghost?.pack()
       if (c.action === 'stop') {
         if (e.order?.action === 'build') this.detachOrReleaseBuildSite(e)
         e.firebat?.cease()
@@ -868,6 +875,16 @@ export class Sc2Engine {
   useAbility(casters: readonly Actor[], abilityId: string, p: Pos | undefined, targetId: number | undefined, team: number): boolean {
     const spec = SC2_ABILITIES[abilityId]
     if (!spec) return false
+    if (abilityId === 'ghost_deploy' || abilityId === 'ghost_pack') {
+      return orderGhostPost(this.world, casters.filter(e => e.team === team), p, abilityId === 'ghost_pack')
+    }
+    if (this.world.rosterMode === 'custom' && spec.targeting === 'unit') {
+      const target = this.world.find(targetId)
+      if (target?.kind === 'sc2_ghost' && target.team !== team && !this.world.canTarget(team, target)) return false
+    }
+    // Mixed selections may still contain an independently capable standing Ghost.
+    if (casters.some(e => e.ghost)) casters = casters.filter(e => !e.ghost)
+    if (!casters.length) return false
     let fired = false
     // Pairwise Archon merge (consumes 2 selected High/Dark Templars per Archon!)
     if (abilityId === 'archon_warp') {
@@ -929,6 +946,7 @@ export class Sc2Engine {
       }
     }
 
+    let distantGhost = false
     for (const e of remainingCasters) {
       if (!e.ready) continue
       const cdLeft = e.abilityCds.get(abilityId) ?? 0
@@ -960,6 +978,7 @@ export class Sc2Engine {
               const ang = Math.atan2(foe.y - p.y, foe.x - p.x)
               foe.x += Math.cos(ang) * 26
               foe.y += Math.sin(ang) * 26
+              foe.ghost?.pack()
               this.world.nav.constrain(foe)
             }
           }
@@ -969,6 +988,12 @@ export class Sc2Engine {
         case 'snipe': {
           const tgt = this.world.find(targetId)
           if (e.kind !== 'sc2_ghost' || !tgt || tgt.team === e.team || D[tgt.kind].building) break
+          if (this.world.rosterMode === 'custom' && !this.world.canTarget(team, tgt)) break
+          if (this.world.rosterMode === 'custom' && spec.range &&
+              distance(e, tgt) > spec.range + D[e.kind].r + D[tgt.kind].r) {
+            distantGhost = true
+            break
+          }
           const attrs = isSc2Kind(tgt.kind) ? SC2_TERRAN_STATS[tgt.kind].attributes : ['Biological']
           if (!attrs.includes('Biological')) { this.fail(team, '精准狙击仅对生物单位有效'); break }
           e.energy -= 50
@@ -982,13 +1007,18 @@ export class Sc2Engine {
         }
         case 'emp_round': {
           if (e.kind !== 'sc2_ghost' || !p) break
+          if (this.world.rosterMode === 'custom' && spec.range && distance(e, p) > spec.range + D[e.kind].r) {
+            distantGhost = true
+            break
+          }
+          const radius = this.world.rosterMode === 'custom' ? spec.radius ?? 56 : 60
           e.energy -= 75
           e.angle = Math.atan2(p.y - e.y, p.x - e.x)
           e.spellAnim = 'Spell B'; e.spellTicks = 14
-          this.world.emit('shot', e, p, 'explosive', 'emp', 60)
+          this.world.emit('shot', e, p, 'explosive', 'emp', radius)
           for (const foe of this.world.actors) {
             if (foe.team === e.team || foe.team === 2 || foe.hp <= 0 || foe.garrisonId !== undefined) continue
-            if (distance(p, foe) <= 60 + D[foe.kind].r) {
+            if (distance(p, foe) <= radius + D[foe.kind].r) {
               foe.energy = Math.max(0, foe.energy - 100)
               foe.shields = Math.max(0, foe.shields - 100)
               foe.outOfCombatTicks = 0
@@ -1003,6 +1033,8 @@ export class Sc2Engine {
         }
         case 'cloak_toggle': {
           if (e.kind !== 'sc2_ghost' && e.kind !== 'sc2_banshee') break
+          if (e.kind === 'sc2_ghost' && this.world.rosterMode === 'custom' && !e.cloaked &&
+              !freeTech && !ups.has('personal_cloaking')) break
           if (e.cloaked) {
             e.cloaked = false
             this.world.emit('ready', e, undefined, 'impact', 'cloak_off')
@@ -1647,6 +1679,7 @@ export class Sc2Engine {
         e.abilityCds.delete(abilityId)
       }
     }
+    if (distantGhost && !fired) return this.fail(team, '目标超出幽灵施法距离')
     return fired
   }
 
@@ -1993,6 +2026,10 @@ export class Sc2Engine {
     }
 
     stepPassives(e)
+    if (e.ghost) {
+      stepGhostPost(this.world, e, e.ghost)
+      return
+    }
 
     // Flying lifted-off building executing land_building order
     if (!D[e.kind].speed && e.flying && e.kind !== 'sc2_warp_prism_phasing') {

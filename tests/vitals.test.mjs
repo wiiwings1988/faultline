@@ -1,14 +1,47 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {Vector3} from 'three'
+import {BoxGeometry, Group, Mesh, MeshBasicMaterial, Vector3} from 'three'
 import {createCanvas} from '@napi-rs/canvas'
 import {D} from '../src/domain/shared.ts'
 import {IndustrialFactory} from '../src/presentation/models/industrial/index.mjs'
 import {FieldCamera} from '../src/presentation/stage/camera.mjs'
-import {overhead,Vitals} from '../src/presentation/stage/vitals.mjs'
+import {buildingEllipse,overhead,Vitals} from '../src/presentation/stage/vitals.mjs'
 
 const rect={left:17,top:44,width:1120,height:595}
 const field=()=>new FieldCamera({getBoundingClientRect:()=>rect})
+
+test('tutorial ellipse covers an offset building and reuses its hull through pan and zoom',()=>{
+  const camera=field(), base=new Group(), root=new Group()
+  const mesh=new Mesh(new BoxGeometry(146,62,94),new MeshBasicMaterial())
+  mesh.position.set(12,32,6)
+  root.rotation.y=Math.PI/4
+  root.add(mesh)
+  base.add(root)
+  base.position.set(625,0,1070)
+  base.updateMatrixWorld(true)
+  const actor={base,body:{root},e:{kind:'hq',team:0,build:1}}
+  const vertex=mesh.getVertexPosition.bind(mesh)
+  let reads=0
+  mesh.getVertexPosition=(i,p)=>{reads++;return vertex(i,p)}
+  const check=()=>{
+    const {x,y,rx,ry}=buildingEllipse(camera,actor)
+    assert.ok(rx>ry && ry>0)
+    for(let i=0;i<mesh.geometry.attributes.position.count;i++){
+      const p=vertex(i,new Vector3()).applyMatrix4(mesh.matrixWorld).project(camera.camera)
+      const u=rect.left+(p.x+1)*rect.width/2, v=rect.top+(1-p.y)*rect.height/2
+      assert.ok(((u-x)/rx)**2+((v-y)/ry)**2<=1.000001)
+    }
+  }
+  check()
+  assert.ok(reads>0)
+  const initial=reads
+  camera.pan(23,-10)
+  camera.zoom(camera.project(625,1070),-100)
+  check()
+  assert.equal(reads,initial)
+  mesh.geometry.dispose()
+  mesh.material.dispose()
+})
 
 test('overhead anchors clear visible roofs through yaw, construction and zoom',()=>{
   const camera=field(),factory=new IndustrialFactory(),vertex=new Vector3()

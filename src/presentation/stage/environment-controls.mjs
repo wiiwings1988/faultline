@@ -65,7 +65,7 @@ export class EnvironmentControls {
 #environment-message[data-error=true]{color:#f2bb93}
 @media(max-width:720px){#environment-controls{right:9px}#gm-panel{width:278px;padding:10px}#gm-summary{max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#gm-panel .environment-options{grid-template-columns:58px minmax(0,1fr);gap:8px}}
 </style>
-<button id="gm-toggle" type="button" aria-label="打开 GM 面板" aria-controls="gm-panel" aria-expanded="false"><strong>GM</strong><span id="gm-summary"></span></button>
+<button id="gm-toggle" type="button" aria-label="打开 GM 面板" aria-controls="gm-panel" aria-expanded="false" hidden><strong>GM</strong><span id="gm-summary"></span></button>
 <div id="gm-panel" role="region" aria-labelledby="gm-title" hidden>
   <header><h2 id="gm-title">GM 面板</h2><span>单位与场景</span><button id="gm-close" type="button" aria-label="关闭 GM 面板">×</button></header>
   <details id="gm-roster-panel" open><summary>兵种与配音<span>外观与配音实时切换</span></summary><div class="environment-options">
@@ -78,7 +78,7 @@ export class EnvironmentControls {
     <output id="gm-roster-status" aria-live="polite"></output>
   </div></details>
   <details id="environment-map-panel"><summary>地图演练<span>进入将开启新局</span></summary><div class="environment-options">
-    <label for="environment-map">地图演练</label><select id="environment-map"><option value="ashes">灰烬之地 · 双人熔岩训练场</option><option value="coastal">断潮矿湾 · 双基地演练</option><option value="storm">风暴矿脊 · 四高台</option><option value="training">原训练矿区 · 旧平地基线</option></select>
+    <label for="environment-map">地图演练</label><select id="environment-map"><option value="ashes">灰烬之地 · 双人雨林遗址训练场</option><option value="coastal">断潮矿湾 · 双基地演练</option><option value="storm">风暴矿脊 · 四高台</option><option value="training">原训练矿区 · 旧平地基线</option></select>
     <button type="button" id="environment-map-load">选择本地地图…</button>
     <input id="environment-map-file" type="file" accept=".scm,.scx,.json,application/json" hidden>
     <output id="environment-map-info" aria-live="polite">SCM、SCX 或 JSON · 2–8 个出生点 · 自动匹配原图风貌</output>
@@ -358,6 +358,11 @@ export class EnvironmentControls {
     this.reaper.root.open=true
     this.panel.scrollTop=this.reaper.root.getBoundingClientRect().top-this.panel.getBoundingClientRect().top-8
   }
+  setGmVisible(visible){
+    if(this.disposed||this.blocked)return
+    this.toggle.hidden=!visible
+    this.setOpen(visible,false)
+  }
   setOpen(open,focus=true){
     if(this.disposed)return
     this.opened=!!open&&!this.blocked
@@ -366,6 +371,7 @@ export class EnvironmentControls {
     this.toggle.setAttribute('aria-expanded',String(this.opened))
     this.toggle.setAttribute('aria-label',this.opened?'收起 GM 面板':'打开 GM 面板')
     if(this.opened){
+      this.toggle.hidden=false
       this.refresh()
       this.panel.scrollTop=0
       if(focus){
@@ -373,7 +379,7 @@ export class EnvironmentControls {
         this.root.querySelector(target).focus({preventScroll:true})
       }
     }
-    else if(focus&&!this.blocked)this.toggle.focus()
+    else if(focus&&!this.blocked&&!this.toggle.hidden)this.toggle.focus()
   }
   refresh(){
     const s=this.snapshot(),q=id=>this.root.querySelector('#environment-'+id)
@@ -412,7 +418,7 @@ export class EnvironmentControls {
       this.lastMap=map
     }
     q('map').value=this.pendingMap
-    q('map-status').textContent=map==='ashes'?'灰烬之地 · 双人训练场。默认跟随原图的熔岩地貌。':map==='storm'?'风暴矿脊 · 双方各两座基地。下方定位会关闭地形迷雾，敌军仍需侦察。':map==='coastal'?'当前：断潮矿湾。两队各合控两座基地；巨兽/营地/泵站仅作场景标记。':'当前：原训练矿区。风貌切换不重开；地图演练按钮会开启新局。'
+    q('map-status').textContent=map==='ashes'?'灰烬之地 · 双人训练场。默认装配丛林·雨林遗址风貌，可随时切换原图熔岩或其他地貌。':map==='storm'?'风暴矿脊 · 双方各两座基地。下方定位会关闭地形迷雾，敌军仍需侦察。':map==='coastal'?'当前：断潮矿湾。两队各合控两座基地；巨兽/营地/泵站仅作场景标记。':'当前：原训练矿区。风貌切换不重开；地图演练按钮会开启新局。'
     const relief=hasRelief(map)&&!lab
     if(lab)q('map-status').textContent='当前为双区地貌测试。用「场景风貌」切换观察位置。'
     if(map==='local')q('map-status').textContent='本地布局 · '+(s.originalName??'原图风貌')+'。定位会关闭地形迷雾，敌军仍需侦察。'
@@ -477,6 +483,7 @@ export class EnvironmentControls {
     const next=!!blocked
     if(next&&!this.blocked){this.blocked=true;this.setOpen(false,false)}
     else this.blocked=next
+    if(next)this.toggle.hidden=true
     this.root.hidden=next
   }
   dispose(){if(this.disposed)return;this.reaper?.close();this.disposed=true;this.abort.abort();this.root.remove()}

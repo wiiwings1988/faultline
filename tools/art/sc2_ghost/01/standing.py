@@ -1,4 +1,4 @@
-"""01A standing attack. Authoring take for UnitShowcase only.
+"""01A standing attack. Shared match and turntable animation.
 
 Blender +X forward, +Y anatomical left, +Z up. Both endpoints restore
 the existing field Stand pose. No model, rules or game clock are replaced.
@@ -16,7 +16,7 @@ from field import ROOT, Fitting, Lower, P, paints, name, point, stage
 from lower import SOLE, BALL, leg_frame, ik
 from motion import X,Y,Z,assign,frame,elbow,rx,ry,rz,smooth
 
-OUT=ROOT/'assets/showcase/ghost/Standing.json'
+OUT=ROOT/'assets/units/sc2_ghost/01/Standing.json'
 PLATES=ROOT/'.work/ghost-01/standing'
 SHOT=.65
 DURATION=1.60

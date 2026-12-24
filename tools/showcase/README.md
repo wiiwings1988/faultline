@@ -11,17 +11,21 @@
 
 - [机枪兵通讯头像](../../UnitShowcase.html#marine-comms)也可从机枪兵展示页按 H 进入，空格暂停或继续，拖动进度可停在单帧，Esc 返回。头像为独立展示，离线搬运还需保留 `assets/units/marine/08/comms.webp`。素材与编译步骤见[制作卡](../../docs/units/marine/README.md)。
 
-## 幽灵 01A · 移速 89.6 看样
+## 幽灵 01A · 前短后长半披风
+
+[前斜视角自动环绕](../../UnitShowcase.html?clip=match&camera=wrap#ghost) · [从背后看跑动](../../UnitShowcase.html?clip=match&camera=cape#ghost) · [看收步和卧倒](../../UnitShowcase.html?clip=cycle&camera=cape#ghost)
+
+按 R 切换环绕，拖动镜头也能停止环绕。按空格暂停角色动作，按 1 看站姿，按 9 看大步跑，按 8 看全程。主工程和展示台共用[半披风](../../src/presentation/models/ghost/cape.mjs)替换 A1 原短披肩。前片贴胸，后片随步态与气流摆动。
 
 [大步跑侧视](../../UnitShowcase.html?clip=match&camera=side#ghost) · [同速短步跑](../../UnitShowcase.html?clip=short&camera=side#ghost) · [大步跑 40° 俯视](../../UnitShowcase.html?clip=match&camera=field#ghost) · [动捕原速](../../UnitShowcase.html?clip=walk&camera=side#ghost) · [站射](../../UnitShowcase.html?clip=attack#ghost) · [普通阵亡](../../UnitShowcase.html?death=normal#ghost) · [全程](../../UnitShowcase.html?clip=cycle#ghost) · [制作卡](../../docs/units/sc2_ghost/README.md)
 
-按 9 看大步跑，按 X 看短步跑。1× 播放时，两者均按 89.6 战场单位／秒（4.48 米／秒）移动。大步跑每步 1.68 米，沿用真人原始步频 160 步／分。短步跑每步 1.182 米，约 227 步／分。切换时保留步相和暂停状态。按 2 看原始步幅与步频，按 8 看采用新版大步跑的 12.9 秒全程。主工程仍使用旧版幽灵。
+按 9 看大步跑，按 X 看短步跑。1× 播放时，两者均按 89.6 战场单位／秒（4.48 米／秒）移动。大步跑每步 1.68 米，沿用真人原始步频 160 步／分。短步跑每步 1.182 米，约 227 步／分。切换时保留步相和暂停状态。按 2 看原始步幅与步频，按 8 看采用新版大步跑的 12.9 秒全程。主工程自研编制采用同一套大步跑与移速。
 
 数字键 1–9 依次为待机、原速跑、站射、卧倒、卧射、收架、阵亡、全程、大步跑，X 为短步跑。链接的 `clip` 参数依次为 `stand|walk|attack|deploy|prone|pack|death|cycle|match|short`。站射中按 F 定格击发，阵亡中按 F 看落地或爆炸，其余动作按 F 看卧射。E 开关特效，G 切换十二人编队，V 切换 40° 俯视，A 对照带左肩铸徽的定稿。
 
 左侧「阵亡表现」可选普通、爆炸、焦化、酸蚀、腰斩、狙杀、触电、吞食和碾压，也可用 `death=normal|blast|fire|disintegrate|eviscerate|silentkill|electrocute|eat|squish` 直接进入相应动作。
 
-[展示适配器](units/ghost.mjs)仅向[试装低模](../../assets/units/sc2_ghost/01/Ghost-01A-Low.glb)追加[展示动作](../../assets/showcase/ghost/)。计时用于看样，未模拟伤害、交战减速、寻路、视野或预警。主工程仍用旧版幽灵。
+[展示适配器](units/ghost.mjs)与主工程共用[低模与动画](../../assets/units/sc2_ghost/01/)、[动态服装](../../src/presentation/models/ghost/cape.mjs)和[退场](../../src/presentation/models/ghost/fall.mjs)。仅原速与短步对照使用[参考步态](../../assets/showcase/ghost/Run-09-01.json)。展示台不模拟战斗规则、移速修正、寻路、视野或预警。整局入口为 [StarCraft3.html](../../StarCraft3.html)。
 
 ## 死神 01M · SC2 原轨与原创飞行
 

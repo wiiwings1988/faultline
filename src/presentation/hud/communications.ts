@@ -2,9 +2,17 @@ import captain from '../../../assets/hud/19/advisor-terran.webp'
 import zergAdvisorUrl from '../../../assets/hud/19/advisor-zerg.webp'
 import protossAdvisorUrl from '../../../assets/hud/19/advisor-protoss.webp'
 import reel from '../../../assets/hud/19/clips.json'
-import {HZ, type Sc2Race} from '../../domain/shared.ts'
-import {isSc2ProtossKind, isSc2ZergKind} from '../../units/sc2-terran.ts'
-import type {HudView} from '../../application/contracts.ts'
+import {D, HZ, type Sc2Race} from '../../domain/shared.ts'
+import {isSc2ProtossKind, isSc2ZergKind, sc2RaceForKind} from '../../units/sc2-terran.ts'
+import type {ChunkLoaderPort, HudView} from '../../application/contracts.ts'
+import {selectedHudEntity, selectedName} from './inspector.ts'
+import {RadioPortraits, radioModel, radioStandby} from '../sc2/radio.mjs'
+import {RadioSignal} from './radio-signal.ts'
+
+export interface RadioOptions {
+  loader: ChunkLoaderPort
+  speakingOwner(): number | undefined
+}
 
 type Clip = keyof typeof reel.ranges
 
@@ -77,8 +85,12 @@ export class Communications {
   private ctx: CanvasRenderingContext2D
 
   private readoutEl: HTMLElement | null
+  private portraits?: RadioPortraits
+  private previousTick = -1
+  private displayTime = 0
+  private poseTime = 0
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, private readonly radio?: RadioOptions) {
     canvas.width = canvas.height = reel.S
     this.ctx = canvas.getContext('2d')!
     this.readoutEl = canvas.closest('.radio')?.querySelector<HTMLElement>('.readout') ?? null
@@ -102,7 +114,29 @@ export class Communications {
     return this.protossAtlas
   }
 
-  render(v: HudView): void {
+  render(v: HudView, frameSeconds?: number): void {
+    if (v.scenario === 'sc2' && this.radio) {
+      // The HUD gets every display frame, including frames that share a
+      // snapshot. Keep spoken replies at playback speed even in fast games.
+      const tick = v.frame.tick
+      if (frameSeconds === undefined || tick < this.previousTick || this.previousTick < 0) {
+        // Manual stepping and the pre-reveal paint have no display delta.
+        this.displayTime = this.poseTime = tick / HZ
+      } else if (v.playing && !v.modal && v.frame.winner === null && !document.hidden) {
+        this.displayTime += frameSeconds
+        this.poseTime += frameSeconds * v.speed
+      }
+      this.previousTick = tick
+      this.renderSelection(v, this.radio)
+      return
+    }
+    if (this.ctx.canvas.hidden) {
+      this.previousTick = -1
+      this.portraits?.render(undefined)
+      this.ctx.canvas.hidden = false
+      this.ctx.canvas.parentElement!.style.removeProperty('background-image')
+      this.index = this.lastRacialTick = -1
+    }
     const {frame, selection} = v
     const race = resolveHudRace(v)
     if (race !== this.lastRace) {
@@ -158,6 +192,35 @@ export class Communications {
     this.index = i
     const {S, cols} = reel
     this.ctx.drawImage(this.terranAtlas, i % cols * S + 1, Math.floor(i / cols) * S + 1, S - 2, S - 2, 0, 0, S, S)
+  }
+
+  private renderSelection(v: HudView, radio: RadioOptions): void {
+    const canvas = this.ctx.canvas
+    if (!canvas.hidden) {
+      canvas.hidden = true
+      canvas.parentElement!.style.backgroundImage = 'url(' + radioStandby + ')'
+    }
+    const e = selectedHudEntity(v)
+    const race = e && sc2RaceForKind(e.kind)
+    const key = e && radioModel(e.kind, D[e.kind].building, race)
+    const roster = v.frame.rosterMode ?? v.rosterMode
+    const label = e ? selectedName(e, roster) : ''
+    if (this.readoutEl && this.readoutEl.textContent !== label) this.readoutEl.textContent = label
+    if (!e || !key) {
+      this.portraits?.render(undefined)
+      return
+    }
+    // Only a visible, selected member of the active type can drive the mouth.
+    const owner = radio.speakingOwner()
+    const speaking = owner !== undefined && e.team === 0 &&
+      (e.id === owner || v.selection.some(u => u.id === owner && u.kind === e.kind && u.team === e.team))
+    const host = canvas.parentElement!
+    const screen = this.portraits ??= new RadioPortraits(host, radio.loader, new RadioSignal(host))
+    screen.render({
+      key, race, label, id: e.id, team: e.team, speaking, time: this.displayTime, poseTime: this.poseTime,
+      visor: e.kind === 'sc2_viking_fighter' || e.kind === 'sc2_hellbat' ||
+        e.kind === 'sc2_liberator_ag' || (e.kind === 'sc2_banshee' && e.cloaked),
+    })
   }
 
   private renderRacialAdvisor(race: 'zerg' | 'protoss', tick: number): void {
@@ -246,6 +309,7 @@ export class Communications {
   }
 
   dispose(): void {
+    this.portraits?.dispose()
     this.terranAtlas.src = ''
     if (this.zergAtlas) {
       this.zergAtlas.src = ''

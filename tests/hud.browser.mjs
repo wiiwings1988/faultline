@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {mkdir} from 'node:fs/promises'
 import {pathToFileURL} from 'node:url'
 import {chromium} from 'playwright'
+import {revealGM} from './gm-entry.mjs'
 
 const browser=await chromium.launch({args:['--single-process','--use-angle=swiftshader-webgl','--ignore-gpu-blocklist','--enable-unsafe-swiftshader']})
 const dir='.work/hud19'
@@ -171,7 +172,8 @@ try{
   await page.waitForFunction(()=>window.trainingProbe.view().frame.tick===0)
   assert.deepEqual((await view()).frame,opening.frame)
   await key('b')
-  await page.locator('#gm-toggle').click()
+  await revealGM(page)
+  if(await page.locator('#gm-toggle').getAttribute('aria-expanded')!=='true')await page.locator('#gm-toggle').click()
   await page.selectOption('#environment-scene','terrain')
   await page.locator('#environment-scene').blur()
   await page.locator('#gm-close').click()
