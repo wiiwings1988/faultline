@@ -50,11 +50,11 @@ const starField = Fn(([ang, density, sizeScale, seed]) => {
   const id = floor(grid)
   const local = fract(grid).sub(0.5)
   const rnd = skyHash21(id.add(seed))
+  const px = max(length(fwidth(grid)), 0.0015)
   const out = vec3(0.0).toVar()
   If(rnd.greaterThanEqual(0.76), () => {
     const jitter = skyHash22(id.add(seed.mul(1.7))).sub(0.5).mul(0.66)
     const dist = length(local.sub(jitter))
-    const px = max(length(fwidth(grid)), 0.0015)
     const mag = smoothstep(0.76, 0.998, rnd)
     const radius = max(px.mul(0.85), float(0.013).mul(sizeScale).mul(float(0.65).add(mag.mul(0.70))))
     const core = float(1.0).sub(smoothstep(radius.mul(0.35), radius.mul(1.35), dist))

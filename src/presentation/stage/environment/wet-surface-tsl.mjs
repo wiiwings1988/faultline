@@ -2,7 +2,7 @@
 // EnvironmentComposite (screen-space puddle reflection) and terrain/weather shaders.
 import {coastalTerrain, coastalToWorld} from '../../../domain/shared.ts'
 import {
-  Fn, float, vec2, vec3, uvec2, uvec4, ivec2,
+  Fn, float, uint, vec2, vec3, uvec2, uvec4, ivec2,
   mix, smoothstep, clamp, abs, floor, fract, max, min, length,
   bitXor, shiftRight, bitAnd, If, select, textureSize,
 } from 'three/tsl'
@@ -17,12 +17,12 @@ export const stormHashNoiseTsl = Fn(([p]) => {
   const shifted = p.sub(0.5)
   const f = fract(shifted)
   const i = uvec2(ivec2(floor(shifted)))
-  const qx = i.x.add(uvec4(0, 1, 0, 1)).mul(0x045d9f3b)
-  const qy = i.y.add(uvec4(0, 0, 1, 1)).mul(0x27d4eb2d)
-  const q = bitXor(bitXor(qx, qy), 0x00891338).toVar()
-  q.assign(bitXor(q, shiftRight(q, 16)).mul(0x7feb352d))
-  q.assign(bitXor(q, shiftRight(q, 15)).mul(0x846ca68b))
-  const n = vec4FromUvec4(bitAnd(bitXor(q, shiftRight(q, 16)), 0x00ffffff)).div(16777215.0)
+  const qx = uvec4(i.x).add(uvec4(0, 1, 0, 1)).mul(uvec4(uint(0x045d9f3b)))
+  const qy = uvec4(i.y).add(uvec4(0, 0, 1, 1)).mul(uvec4(uint(0x27d4eb2d)))
+  const q = bitXor(bitXor(qx, qy), uvec4(uint(0x00891338))).toVar()
+  q.assign(bitXor(q, shiftRight(q, uvec4(uint(16)))).mul(uvec4(uint(0x7feb352d))))
+  q.assign(bitXor(q, shiftRight(q, uvec4(uint(15)))).mul(uvec4(uint(0x846ca68b))))
+  const n = vec4FromUvec4(bitAnd(bitXor(q, shiftRight(q, uvec4(uint(16)))), uvec4(uint(0x00ffffff)))).div(16777215.0)
   const pair = mix(vec2(n.x, n.z), vec2(n.y, n.w), f.x)
   return mix(pair.x, pair.y, f.y)
 })

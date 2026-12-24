@@ -156,6 +156,19 @@ export function safeInitTexture(renderer, texture) {
 // permanently leaks `_callDepth`! Serializing guarantees at most one active precompile.
 const _compileQueues = new WeakMap()
 const _compileHooks = new WeakMap()
+const _activePrewarmTargets = new WeakMap()
+
+/**
+ * Returns the active render target that a top-level fullscreen compositor should present to.
+ * Guards against both self-feedback (`current === selfTarget`) and Three.js r187's `compileAsync`
+ * temporarily re-binding a prewarm `fieldTarget` during `_finishPreCompile()` yields.
+ */
+export function getOutputRenderTarget(renderer, selfTarget = null) {
+  const current = renderer?.getRenderTarget?.() ?? null
+  if (!current || current === selfTarget) return null
+  if (_activePrewarmTargets.get(renderer) === current) return null
+  return current
+}
 
 /**
  * Registers optional before/after guards run around each serialized `safeCompile`
@@ -186,14 +199,45 @@ export function safeCompile(renderer, object, camera, targetScene = null, fieldT
       if (renderer._isDeviceLost === true) return
       const hooks = _compileHooks.get(renderer)
       hooks?.before?.()
-      const prevTarget = fieldTarget ? renderer.getRenderTarget() : null
+      const prevTarget = fieldTarget ? getOutputRenderTarget(renderer, fieldTarget) : null
+      if (fieldTarget) _activePrewarmTargets.set(renderer, fieldTarget)
+      let compilePromise
       try {
         if (fieldTarget) renderer.setRenderTarget(fieldTarget)
-        await renderer.compileAsync(object, camera, targetScene)
+        // `WebGPURenderer.compileAsync` snapshots `this._renderTarget` synchronously before
+        // its first scheduler yield. Restore `prevTarget` and external GL hooks immediately
+        // so concurrent rAF draws while yielded never observe `fieldTarget` still bound.
+        compilePromise = renderer.compileAsync(object, camera, targetScene)
       } catch {
-        /* ignore prewarm errors on disposed/hidden proxies */
+        compilePromise = null
       } finally {
         if (fieldTarget) renderer.setRenderTarget(prevTarget)
+        hooks?.after?.()
+      }
+      if (!compilePromise) {
+        if (fieldTarget && _activePrewarmTargets.get(renderer) === fieldTarget) {
+          _activePrewarmTargets.delete(renderer)
+        }
+        return
+      }
+      try {
+        await compilePromise
+      } catch {
+        // Three.js r187 compileAsync has no try/finally around _beginPreCompile/_finishPreCompile.
+        // If any item throws mid-precompile, unwind _precompilationState so _currentRenderContext
+        // and _callDepth never stay permanently leaked onto the prewarm target.
+        if (renderer._precompilationState && typeof renderer._finishPreCompile === 'function') {
+          try { renderer._finishPreCompile() } catch { /* ignore */ }
+        }
+      } finally {
+        if (fieldTarget) {
+          if (_activePrewarmTargets.get(renderer) === fieldTarget) {
+            _activePrewarmTargets.delete(renderer)
+          }
+          if (renderer.getRenderTarget() === fieldTarget) {
+            renderer.setRenderTarget(prevTarget)
+          }
+        }
         hooks?.after?.()
       }
     })

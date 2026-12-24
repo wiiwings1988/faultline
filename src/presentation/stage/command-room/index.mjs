@@ -77,11 +77,20 @@ function createDrawing(resources,optics,library,art) {
     // Cross-fade two finished views. Switching never resets the room clock
     // or runs an actor reveal, and the outgoing side is a single GPU image.
     const edge=room.cinema||room.launch?1.05:room.x+room.width+.065
-    composite.render(renderer,scene,camera,edge,race==='terran')
-    dissolve.paint(renderer,size.width,size.height,clock)
     if(changed){
-      dissolve.capture(renderer,size.width,size.height,clock)
+      const cap=dissolve.prepareCapture(size.width,size.height)
+      const prevRt=renderer.getRenderTarget()
+      try{
+        renderer.setRenderTarget(cap)
+        composite.render(renderer,scene,camera,edge,race==='terran')
+      }finally{
+        renderer.setRenderTarget(prevRt)
+      }
+      dissolve.finishCapture(renderer,clock)
       race=next
+    }else{
+      composite.render(renderer,scene,camera,edge,race==='terran')
+      dissolve.paint(renderer,size.width,size.height,clock)
     }
     pumpHdTextureSwaps(renderer,dt*1000,2)
     return true

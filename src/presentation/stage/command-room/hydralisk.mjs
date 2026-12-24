@@ -8,8 +8,6 @@ import {
   clamp,
   dot,
   float,
-  materialColor,
-  materialRoughness,
   max,
   mix,
   normalView,
@@ -23,7 +21,7 @@ import {
   vec4,
 } from 'three/tsl'
 import {clone as cloneRig} from 'three/addons/utils/SkeletonUtils.js'
-import {safeCopyMaterial} from '../../models/tsl-node-material.mjs'
+import {safeCopyMaterial, safeMaterialColor, safeMaterialRoughness} from '../../models/tsl-node-material.mjs'
 import packed from '../../../../assets/placeholder-sc2/lobby/hydralisk-uv3.bin'
 
 const {smoothstep: jsSmoothstep} = T.MathUtils
@@ -60,21 +58,23 @@ function skin(mesh, finish) {
   m.ior = 1.4
 
   const evalTissue = () => {
-    const pigment = materialColor.rgb
+    const baseCol = safeMaterialColor()
+    const pigment = baseCol.rgb
     const bone = smoothstep(0.045, 0.31, pigment.g).mul(smoothstep(0.01, 0.09, pigment.r.sub(pigment.b)))
     const soft = smoothstep(0.15, 0.86, float(1.0).sub(pigment.g.div(max(float(0.012), pigment.r)))).mul(bone.oneMinus())
     const damp = clamp(float(0.28).add(soft.mul(0.64)).sub(bone.mul(0.20)), 0.08, 0.94)
     const cavity = aoTex ? texture(aoTex, uv()).r : float(1.0)
-    const spec = clamp(float(0.84).sub(materialRoughness).mul(1.85), 0.0, 1.0)
-    return {pigment, bone, soft, damp, cavity, spec}
+    const spec = clamp(float(0.84).sub(safeMaterialRoughness()).mul(1.85), 0.0, 1.0)
+    return {baseCol, pigment, bone, soft, damp, cavity, spec}
   }
 
-  m.colorNode = Fn(() => {
-    const {pigment, bone, soft, cavity} = evalTissue()
+  m.colorNode = Fn((_, builder) => {
+    if (builder.material?.isShadowPassMaterial) return vec4(1.0)
+    const {baseCol, pigment, bone, soft, cavity} = evalTissue()
     const tissue = vec3(0.94, 0.57, 0.42).mul(pigment)
     const shell = pigment.mul(vec3(0.59, 0.52, 0.64))
     const col = mix(mix(shell, tissue, soft), pigment.mul(vec3(0.89, 0.77, 0.61)), bone).mul(float(0.42).add(cavity.mul(0.58)))
-    return vec4(col, materialColor.a)
+    return vec4(col, baseCol.a)
   })()
 
   m.roughnessNode = Fn(() => {

@@ -19,8 +19,6 @@ import {
   floor,
   fract,
   length,
-  materialColor,
-  materialNormal,
   max,
   min,
   mix,
@@ -69,6 +67,8 @@ import {
   extractCombatPointLight,
   linearFromDisplay,
   mutableEnvTexture,
+  safeEnvMaterialColor,
+  safeEnvMaterialNormal,
   setEnvMeta,
 } from '../tsl-material.mjs'
 
@@ -314,7 +314,7 @@ export function buildCoastalSurfaceMaterial(uniforms, {
     const gritZ = cN(g.mul(0.73).add(0.21)).sub(0.5)
     const perturb = transformNormalByViewMatrix(vec3(gritX, 0.0, gritZ), cameraViewMatrix)
     const wetDamp = float(1.0).sub(coastalWetMask(wp.xz).mul(0.68))
-    const nView = normalize(materialNormal.add(perturb.mul(rock ? 0.30 : 0.15).mul(wetDamp))).toVar()
+    const nView = normalize(safeEnvMaterialNormal().add(perturb.mul(rock ? 0.30 : 0.15).mul(wetDamp))).toVar()
 
     if (stormMode) {
       const normalW = transformNormalByInverseViewMatrix(nView, cameraViewMatrix)
@@ -614,14 +614,15 @@ export function buildCoastalBridgeMaterial(wetUniform, {
 } = {}) {
   const mat = new MeshStandardNodeMaterial({color, roughness, metalness, vertexColors: false, side})
   const uWet = asUniformNode(wetUniform)
-  mat.colorNode = Fn(() => {
+  mat.colorNode = Fn((_, builder) => {
+    if (builder.material?.isShadowPassMaterial) return vec4(1.0)
     const wp = positionWorld
     const panel = floor(wp.xz.div(vec2(55.0, 36.0)))
     const grid = mod(wp.xz, vec2(55.0, 36.0))
     const rust = smoothstep(0.61, 0.91, envNoise21Tsl(wp.xz.mul(0.21)).add(envNoise21Tsl(wp.xz.mul(0.67)).mul(0.20)))
     const seam = max(float(1.0).sub(smoothstep(0.3, 1.1, grid.x)), float(1.0).sub(smoothstep(0.3, 0.9, grid.y)))
     const steelGrain = envNoise21Tsl(wp.xz.mul(1.4))
-    let rgb = vertexColors ? materialColor.rgb.mul(vertexColor().rgb) : materialColor.rgb
+    let rgb = vertexColors ? safeEnvMaterialColor().rgb.mul(vertexColor().rgb) : safeEnvMaterialColor().rgb
     rgb = rgb.mul(float(0.85).add(envHash21Tsl(panel).mul(0.16)).add(steelGrain.mul(0.07)))
     rgb = mix(rgb, vec3(0.24, 0.11, 0.047), rust.mul(0.18))
     rgb = rgb.mul(float(1.0).sub(seam.mul(0.42)))
@@ -679,12 +680,13 @@ export class CoastalMaterials {
 
     const uWet = this.uniforms.terrainWet
     this.concrete = new MeshStandardNodeMaterial({color: 0x77817d, roughness: 0.86, metalness: 0.08})
-    this.concrete.colorNode = Fn(() => {
+    this.concrete.colorNode = Fn((_, builder) => {
+      if (builder.material?.isShadowPassMaterial) return vec4(1.0)
       const wp = positionWorld
       const aggregate = envNoise21Tsl(wp.xz.mul(0.71))
       const wear = envNoise21Tsl(wp.xz.mul(0.036))
       const pore = step(0.955, envHash21Tsl(floor(wp.xz.mul(1.7))))
-      let rgb = materialColor.rgb.mul(float(0.73).add(wear.mul(0.20)).add(aggregate.mul(0.15)).sub(pore.mul(0.16)))
+      let rgb = safeEnvMaterialColor().rgb.mul(float(0.73).add(wear.mul(0.20)).add(aggregate.mul(0.15)).sub(pore.mul(0.16)))
       rgb = rgb.mul(float(1.0).sub(uWet.mul(0.27)))
       return vec4(rgb, 1.0)
     })()

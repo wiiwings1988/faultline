@@ -132,7 +132,11 @@ export function attachBattleWeatherCoat(
     return vec3(dust, wet, frost)
   })
 
-  mat.colorNode = Fn(() => {
+  const needsShadowAlpha = Boolean(mat.transparent || mat.alphaTest > 0 || mat.alphaMap)
+  mat.colorNode = Fn((_, builder) => {
+    if (builder.material?.isShadowPassMaterial) {
+      return needsShadowAlpha ? vec4(1.0, 1.0, 1.0, baseColor.a) : vec4(1.0)
+    }
     const coat = computeCoat()
     const dust = coat.x
     const wet = coat.y

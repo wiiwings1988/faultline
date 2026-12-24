@@ -180,7 +180,7 @@ export function portraitSurface(node,id,detailMap){
       m.emissive.setHex(0xff7014)
     }
   }else{
-    node.geometry.setAttribute('portraitAO',new T.BufferAttribute(ao.subarray(part[1],part[1]+count),1,true))
+    node.geometry.setAttribute('portraitAO',new T.BufferAttribute(Float32Array.from(ao.subarray(part[1],part[1]+count),v=>v/255),1))
   }
   for(const tex of [m.map,m.normalMap,m.roughnessMap,m.emissiveMap])if(tex)tex.anisotropy=4
   shade(m,s,detailMap,s.membrane&&count===74)

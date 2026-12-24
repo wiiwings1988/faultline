@@ -6,7 +6,6 @@ import {
   clamp,
   dot,
   float,
-  materialColor,
   max,
   mix,
   normalize,
@@ -24,7 +23,7 @@ import {
 import {SnowField, snowHeightScale} from './snow-state.ts'
 import {groundSnow} from './snowpack.ts'
 import {groundGeometry} from './geometry.mjs'
-import {chainEnvMask, envNoise21Tsl} from '../tsl-material.mjs'
+import {chainEnvMask, envNoise21Tsl, safeEnvMaterialColor} from '../tsl-material.mjs'
 
 const snowGrainTsl = Fn(([p]) => {
   return envNoise21Tsl(p).mul(0.48)
@@ -126,7 +125,8 @@ function mineralSnow({uSnow, uSnowSize, uSnowTexel, uSnowWind, vSnowUV, snowAt, 
     return intact.greaterThanEqual(float(0.12).add(grain.mul(0.51)).add(salt.mul(0.19)))
   })())
 
-  material.colorNode = Fn(() => {
+  material.colorNode = Fn((_, builder) => {
+    if (builder.material?.isShadowPassMaterial) return vec4(1.0)
     const {snowData, p, grain, salt, h, intact} = evalSnow()
     const air = vec2(dot(p, uSnowWind), dot(p, vec2(uSnowWind.y.negate(), uSnowWind.x)))
     const sweep = snowGrainTsl(air.add(snowGrainTsl(p.mul(0.042)).mul(2.1)).mul(vec2(0.026, 0.147)))
@@ -138,7 +138,7 @@ function mineralSnow({uSnow, uSnowSize, uSnowTexel, uSnowWind, vSnowUV, snowAt, 
     const powder = smoothstep(0.42, 3.6, intact.add(sweep.sub(0.5).mul(0.65)))
     const crest = smoothstep(4.3, 10.0, h)
 
-    let rgb = materialColor.rgb.mul(
+    let rgb = safeEnvMaterialColor().rgb.mul(
       float(0.70).add(dune.mul(0.12)).add(sweep.mul(0.15)).add(grain.mul(0.10)).add(salt.sub(0.5).mul(0.065)),
     )
     rgb = rgb.mul(mix(vec3(0.52, 0.64, 0.73), vec3(0.98, 1.0, 1.02), powder))

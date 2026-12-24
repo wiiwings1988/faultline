@@ -105,7 +105,7 @@ function block(root,data,X,Z,soil,water,depthMaterial){
  const n=Math.min(BLOCK+1,stride-X),m=Math.min(BLOCK+1,rows-Z)
  const count=n*m,land=[],channel=[]
  const positions=new Float32Array(count*3),normals=new Float32Array(count*3)
- const room=new Uint8Array(count)
+ const room=new Float32Array(count)
  const at=(x,z)=>bed[Math.max(0,Math.min(rows-1,z))*stride+Math.max(0,Math.min(stride-1,x))]
  for(let j=0;j<m;j++)for(let i=0;i<n;i++){
   const a=j*n+i,k=a*3,x=X+i,z=Z+j,h=bed[z*stride+x]
@@ -117,7 +117,7 @@ function block(root,data,X,Z,soil,water,depthMaterial){
   normals[k]=dx/length
   normals[k+1]=STEP*2/length
   normals[k+2]=dz/length
-  room[a]=byte(driftRoom(data,x,z,normals[k+1]))
+  room[a]=driftRoom(data,x,z,normals[k+1])
   if(i===n-1||j===m-1)continue
   // Only discard fully covered quads. This opens the full-depth shaft
   // without cutting a staircase of holes along the rotated outer edge.
@@ -135,7 +135,7 @@ function block(root,data,X,Z,soil,water,depthMaterial){
  }
  if(land.length){
   const terrace=geometry(positions,normals,land)
-  terrace.setAttribute('driftRoom',new T.BufferAttribute(room,1,true))
+  terrace.setAttribute('driftRoom',new T.BufferAttribute(room,1))
   terrace.boundingSphere.radius+=30
   const terraceMesh=section(root,terrace,soil,'storm.terrace',true)
   if(depthMaterial)terraceMesh.customDepthMaterial=depthMaterial
@@ -211,7 +211,7 @@ function buildOuterBorderApron(root,data,size,soil,water,depthMaterial){
  const emitStrip=(xs,zs,tag)=>{
   const n=xs.length,m=zs.length,count=n*m
   const positions=new Float32Array(count*3),normals=new Float32Array(count*3),heights=new Float32Array(count)
-  const room=new Uint8Array(count),land=[],channel=[]
+  const room=new Float32Array(count),land=[],channel=[]
   for(let j=0;j<m;j++)for(let i=0;i<n;i++){
    const a=j*n+i,k=a*3,wx=xs[i],wz=zs[j]
    const h=heights[a]=heightAt(wx,wz)
@@ -221,8 +221,8 @@ function buildOuterBorderApron(root,data,size,soil,water,depthMaterial){
    const cx=Math.max(0,Math.min(W,wx)),cz=Math.max(0,Math.min(H,wz))
    const outDist=Math.hypot(wx-cx,wz-cz)
    room[a]=outDist===0
-    ?byte(driftRoom(data,Math.round(cx/STEP),Math.round(cz/STEP),ny))
-    :byte(smooth(24,96,outDist)*smooth(.43,.9,ny)*smooth(6,29,h-level))
+    ?driftRoom(data,Math.round(cx/STEP),Math.round(cz/STEP),ny)
+    :smooth(24,96,outDist)*smooth(.43,.9,ny)*smooth(6,29,h-level)
   }
   for(let j=0;j<m-1;j++)for(let i=0;i<n-1;i++){
    const a=j*n+i,b=a+n
@@ -233,7 +233,7 @@ function buildOuterBorderApron(root,data,size,soil,water,depthMaterial){
   }
   if(land.length){
    const skirt=geometry(positions,normals,land)
-   skirt.setAttribute('driftRoom',new T.BufferAttribute(room,1,true))
+   skirt.setAttribute('driftRoom',new T.BufferAttribute(room,1))
    skirt.boundingSphere.radius+=30
    const apronMesh=section(root,skirt,soil,'storm.apron.'+tag,true)
    if(depthMaterial)apronMesh.customDepthMaterial=depthMaterial

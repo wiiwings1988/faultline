@@ -17,12 +17,6 @@ import {
   float,
   fwidth,
   length,
-  materialColor,
-  materialEmissive,
-  materialMetalness,
-  materialNormal,
-  materialOpacity,
-  materialRoughness,
   max,
   min,
   mix,
@@ -92,6 +86,12 @@ import {
   chainMaskNode,
   ensureNodeMaterial,
   safeCloneMaterial,
+  safeMaterialColor,
+  safeMaterialEmissive,
+  safeMaterialMetalness,
+  safeMaterialNormal,
+  safeMaterialOpacity,
+  safeMaterialRoughness,
   sc2Fbm21Tsl,
   sc2Noise21Tsl,
   setTslMeta,
@@ -310,14 +310,16 @@ function attachCrystalShader(mat, evioLayer = null, rimStrength = 0.48, cacheTag
   const vGroundY = groundSeam ? varying(positionLocal.y.mul(length(modelWorldMatrix[0].xyz)), 'vSc2GroundY') : null
 
   if (groundSeam) {
-    mat.colorNode = Fn(() => {
+    mat.colorNode = Fn((_, builder) => {
+      if (builder.material?.isShadowPassMaterial) return vec4(1.0)
+      const c = safeMaterialColor()
       const minSeam = smoothstep(-0.20, 1.35, vGroundY)
-      return vec4(materialColor.rgb.mul(mix(vec3(0.44, 0.58, 0.80), vec3(1.0), minSeam)), materialColor.a)
+      return vec4(c.rgb.mul(mix(vec3(0.44, 0.58, 0.80), vec3(1.0), minSeam)), c.a)
     })()
   }
 
   mat.emissiveNode = Fn(() => {
-    let e = materialEmissive
+    let e = safeMaterialEmissive()
     if (evioLayer) {
       const reflV = reflect(positionViewDirection.negate(), normalView)
       const evioUv = clamp(reflV.xy.mul(vec2(0.5, -0.5)).add(0.5), vec2(0.02), vec2(0.98))
@@ -392,9 +394,11 @@ function compileResourceMaterial(sourceMat, kind) {
     }
     // Building-style black ground-seam contact occlusion crease on the bottom 0..4.5 world units of geyser cones & rocks
     const vGeyserY = varying(positionLocal.y.mul(length(modelWorldMatrix[0].xyz)), 'vSc2GeyserY')
-    mat.colorNode = Fn(() => {
+    mat.colorNode = Fn((_, builder) => {
+      if (builder.material?.isShadowPassMaterial) return vec4(1.0)
+      const c = safeMaterialColor()
       const geyserSeam = smoothstep(-0.3, 4.5, vGeyserY)
-      return vec4(materialColor.rgb.mul(mix(float(0.18), float(1.0), geyserSeam)), materialColor.a)
+      return vec4(c.rgb.mul(mix(float(0.18), float(1.0), geyserSeam)), c.a)
     })()
     return attachBattleWeatherCoat(mat, {structure: true, snowWeight: 0.52, wetWeight: 0.9, groundDust: 0.25})
   }
@@ -528,9 +532,11 @@ function compileAdditiveMaterial(sourceMat, team = 0, kind = '') {
 
   if (hasDualMaps || isHexPortal) {
     const uEmisCol = hasDualMaps ? uniform(emisCol) : null
-    mat.colorNode = Fn(() => {
-      let col = materialColor.rgb
-      let alpha = materialColor.a
+    mat.colorNode = Fn((_, builder) => {
+      if (builder.material?.isShadowPassMaterial) return vec4(1.0)
+      const c = safeMaterialColor()
+      let col = c.rgb
+      let alpha = c.a
       if (hasDualMaps) {
         col = col.add(texture(emisMap, uv()).rgb.mul(uEmisCol))
       }
@@ -558,7 +564,7 @@ function compileWarpgateSingularityMaterial() {
   const vLocal = varying(positionGeometry, 'vSc2WgLocal')
   mat.outputNode = Fn(() => {
     const ndv = clamp(dot(normalViewGeometry, positionViewDirection), 0.0, 1.0)
-    const voidAlpha = pow(ndv, 1.15).mul(0.94).mul(materialOpacity)
+    const voidAlpha = pow(ndv, 1.15).mul(0.94).mul(safeMaterialOpacity())
     const az = atan(vLocal.z, vLocal.x)
     const sw1 = sin(vLocal.y.mul(28.0).sub(_sc2SharedTimeUniform.mul(4.2)).add(az.mul(3.0))).mul(0.5).add(0.5)
     const sw2 = sin(vLocal.y.mul(36.0).add(_sc2SharedTimeUniform.mul(3.4)).sub(az.mul(2.0))).mul(0.5).add(0.5)
@@ -574,7 +580,7 @@ function compileWarpgateSingularityMaterial() {
     wgCol = wgCol.add(electricCyan.mul(plasma.mul(0.65).mul(smoothstep(0.14, 0.86, ndv))))
     wgCol = mix(wgCol, electricCyan.mul(1.15), horizon.mul(0.82))
     wgCol = mix(wgCol, brightCyan, inner.mul(float(0.52).add(sin(_sc2SharedTimeUniform.mul(6.0)).mul(0.24))))
-    const alpha = clamp(voidAlpha.add(horizon.mul(0.38).mul(materialOpacity)), 0.0, 0.96)
+    const alpha = clamp(voidAlpha.add(horizon.mul(0.38).mul(safeMaterialOpacity())), 0.0, 0.96)
     return vec4(wgCol, alpha)
   })()
   return mat
@@ -731,7 +737,7 @@ function compileTeamMaterial(sourceMat, team, cloaked = false, kind = '') {
     const chipMul = isTerran ? 1.0 : (isProtoss ? 0.32 : 0.0)
 
     const evalSc2Fields = () => {
-      const baseSample = materialColor
+      const baseSample = safeMaterialColor()
       const microUv = vec2(vLocalPos.x.add(vLocalPos.y.mul(0.51)), vLocalPos.z.sub(vLocalPos.y.mul(0.413))).mul(microScale)
       const grain = sc2Fbm21Tsl(microUv)
       const wear = applyTeamTint ? sc2Fbm21Tsl(microUv.mul(2.13).add(vec2(4.7, 9.1))) : float(0.0)
@@ -780,15 +786,16 @@ function compileTeamMaterial(sourceMat, team, cloaked = false, kind = '') {
       const dA = dMask.mul(dissolveState.params.y).add(dissolveState.params.x)
       chainMaskNode(mat, dA.greaterThanEqual(dissolveState.params.z))
       if (isBlendDissolve) {
-        mat.opacityNode = materialOpacity.mul(clamp(dA, 0.0, 1.0))
+        mat.opacityNode = safeMaterialOpacity().mul(clamp(dA, 0.0, 1.0))
       }
     }
 
     if (applyTeamTint) {
-      const teamCoverNode = smoothstep(0.06, 0.19, clamp(float(1.0).sub(materialColor.a), 0.0, 1.0))
+      const teamCoverNode = smoothstep(0.06, 0.19, clamp(float(1.0).sub(safeMaterialColor().a), 0.0, 1.0))
       setTslMeta(mat, {teamMaskNode: teamCoverNode})
 
-      mat.colorNode = Fn(() => {
+      mat.colorNode = Fn((_, builder) => {
+        if (builder.material?.isShadowPassMaterial) return vec4(1.0)
         const {baseSample, grain, zTissue, zAcidMask, zFleshMask, paintCover, panelTone, chip, teamDye} = evalSc2Fields()
         const paintShade = clamp(float(0.045).add(pow(panelTone.max(1e-5), 0.82).mul(1.10)), 0.045, 1.04)
         const teamPaint = teamDye.mul(paintShade)
@@ -830,7 +837,7 @@ function compileTeamMaterial(sourceMat, team, cloaked = false, kind = '') {
 
       mat.roughnessNode = Fn(() => {
         const {grain, zTissue, paintCover, chip} = evalSc2Fields()
-        const microR = clamp(materialRoughness.add((useZergFleshShader ? zTissue : grain).sub(0.5).mul(0.055)), 0.14, 0.94)
+        const microR = clamp(safeMaterialRoughness().add((useZergFleshShader ? zTissue : grain).sub(0.5).mul(0.055)), 0.14, 0.94)
         const roughTarget = isZerg
           ? clamp(microR.mul(0.90), 0.24, 0.44)
           : (isProtoss ? clamp(microR.mul(0.90), 0.28, 0.44) : clamp(microR.mul(0.94), 0.38, 0.54))
@@ -839,10 +846,11 @@ function compileTeamMaterial(sourceMat, team, cloaked = false, kind = '') {
 
       mat.metalnessNode = Fn(() => {
         const {paintCover, chip} = evalSc2Fields()
-        return mix(mix(materialMetalness, float(teamMetal), paintCover), float(0.84), chip)
+        return mix(mix(safeMaterialMetalness(), float(teamMetal), paintCover), float(0.84), chip)
       })()
     } else if ((isOpaqueBody || isZergWetSac) && !isCrystal) {
-      mat.colorNode = Fn(() => {
+      mat.colorNode = Fn((_, builder) => {
+        if (builder.material?.isShadowPassMaterial) return vec4(1.0)
         const {baseSample, grain, zTissue, zAcidMask, zFleshMask} = evalSc2Fields()
         let rgb = baseSample.rgb
         if (useZergFleshShader) {
@@ -862,7 +870,7 @@ function compileTeamMaterial(sourceMat, team, cloaked = false, kind = '') {
       const computeSurfaceNormal = () => {
         const sc2Px = max(abs(dFdx(positionView.x)), abs(dFdy(positionView.y)))
         const sc2Relief = mix(float(1.0), float(0.34), smoothstep(0.18, 0.56, sc2Px))
-        let n = normalize(mix(normalViewGeometry, materialNormal, sc2Relief))
+        let n = normalize(mix(normalViewGeometry, safeMaterialNormal(), sc2Relief))
         if (useZergFleshShader) {
           const {zTissue, zFleshWet, paintCover} = evalSc2Fields()
           const posDx = dFdx(positionView)
@@ -919,7 +927,7 @@ function compileTeamMaterial(sourceMat, team, cloaked = false, kind = '') {
 
     if (applyTeamTint || evioLayer || isCrystal) {
       mat.emissiveNode = Fn(() => {
-        let e = materialEmissive
+        let e = safeMaterialEmissive()
         if (applyTeamTint) {
           const {paintCover, panelTone, teamDye} = evalSc2Fields()
           e = e.add(teamDye.mul(paintCover.mul(smoothstep(0.08, 0.30, panelTone)).mul(0.025)))

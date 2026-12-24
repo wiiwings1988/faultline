@@ -1,9 +1,10 @@
 import * as T from 'three'
 import {MeshStandardNodeMaterial} from 'three/webgpu'
-import {Fn, materialColor, materialEmissive, texture, uv} from 'three/tsl'
+import {Fn, texture, uv} from 'three/tsl'
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import {finishTerrainPiece,releaseTerrainPieces,loadTerrainPiece} from './terrain-lab.mjs'
 import {surfaceIds} from './atlas-materials.mjs'
+import {safeEnvMaterialColor, safeEnvMaterialEmissive} from './tsl-material.mjs'
 
 const pack=name=>'presentation/maps/packs/terrain-atlas-'+name+'.js'
 const packFor=id=>id==='D52-02'?'tree':id.startsWith('E')||id==='D52-01'?'edges':
@@ -132,7 +133,7 @@ function surfaceSample(id,textures){
   const maskSample=texture(maps.mask,uv())
   material.roughnessNode=maskSample.r
   material.metalnessNode=maskSample.g
-  material.emissiveNode=Fn(()=>materialEmissive.add(materialColor.rgb.mul(maskSample.b)))()
+  material.emissiveNode=Fn(()=>safeEnvMaterialEmissive().add(safeEnvMaterialColor().rgb.mul(maskSample.b)))()
   const plane=new T.Mesh(new T.PlaneGeometry(140,140).rotateX(-Math.PI/2),material)
   plane.name=id
   plane.userData.localSample=true

@@ -9,7 +9,6 @@ import {
   float,
   fwidth,
   length,
-  materialColor,
   max,
   mix,
   normalize,
@@ -22,7 +21,7 @@ import {
   vec3,
   vec4,
 } from 'three/tsl'
-import {asTextureNode, asUniformNode, chainEnvMask} from '../tsl-material.mjs'
+import {asTextureNode, asUniformNode, chainEnvMask, safeEnvMaterialColor} from '../tsl-material.mjs'
 
 // Soil and snow sample the same patch of gravel. R is the height of exposed
 // chips, G the amount of powder caught in the gaps, BA the short local slope.
@@ -105,7 +104,8 @@ export function coastalPowder(noise, amount, snowCtx) {
 
   chainEnvMask(material, Fn(() => evalPowder().coverage.greaterThanEqual(0.003))())
 
-  material.colorNode = Fn(() => {
+  material.colorNode = Fn((_, builder) => {
+    if (builder.material?.isShadowPassMaterial) return vec4(1.0)
     const {packData, grit, crust, thickness, fringe, fresh} = evalPowder()
     const leftH = snowAt(vec2(-1.0, 0.0)), rightH = snowAt(vec2(1.0, 0.0))
     const nearH = snowAt(vec2(0.0, -1.0)), farH = snowAt(vec2(0.0, 1.0))
@@ -114,7 +114,7 @@ export function coastalPowder(noise, amount, snowCtx) {
     let ice = mix(vec3(0.39, 0.45, 0.50), vec3(0.76, 0.81, 0.84), crust)
     ice = ice.mul(mix(vec3(1.0), vec3(0.81, 0.84, 0.86), fringe.mul(fresh.oneMinus())))
     const white = vec3(0.925, 0.949, 0.97).mul(float(0.92).add(crust.mul(0.16)).add(grit.sub(0.5).mul(0.052)))
-    let rgb = materialColor.rgb.mul(mix(ice, white, fresh))
+    let rgb = safeEnvMaterialColor().rgb.mul(mix(ice, white, fresh))
     rgb = rgb.mul(mix(vec3(1.0), vec3(0.69, 0.79, 0.91), hollow.mul(packData.g.oneMinus())))
     rgb = rgb.mul(mix(vec3(1.0), vec3(0.67, 0.76, 0.86), packData.b.mul(0.91)))
     rgb = rgb.add(vec3(0.05, 0.053, 0.056).mul(packData.a))

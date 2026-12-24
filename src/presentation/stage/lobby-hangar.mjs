@@ -22,6 +22,7 @@ import {
   createPMREMGenerator,
   createRenderTarget,
   getMaxAnisotropy,
+  getOutputRenderTarget,
   getSampledDepthTargetSamples,
   mutableTexture,
   supportsHalfFloat,
@@ -225,7 +226,7 @@ class LobbyHangarComposite {
     this.quad = new T.Mesh(new T.PlaneGeometry(2, 2), this.material)
     this.quad.frustumCulled = false
     this.scene.add(this.quad)
-    this.camera = new T.Camera()
+    this.camera = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1)
   }
 
   #blackTex = null
@@ -262,7 +263,7 @@ class LobbyHangarComposite {
     this.uniforms.bayLens.value.set(cx, cy, bayEdge)
     this.uniforms.steelDeck.value = steelDeck ? 1 : 0
 
-    const prevTarget = renderer.getRenderTarget()
+    const prevTarget = getOutputRenderTarget(renderer, this.target)
     const prevToneMapping = renderer.toneMapping
     const prevExposure = renderer.toneMappingExposure
     renderer.toneMapping = T.NoToneMapping

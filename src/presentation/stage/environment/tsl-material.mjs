@@ -22,6 +22,7 @@ import {
   materialRoughness,
   max,
   mix,
+  normalView,
   output,
   pow,
   sin,
@@ -155,6 +156,30 @@ export function safeCloneEnvMaterial(src) {
   return ensureEnvNodeMaterial(src)
 }
 
+export const safeEnvMaterialColor = Fn((_, builder) => (
+  builder.material?.isShadowPassMaterial ? vec4(1.0) : materialColor
+))
+
+export const safeEnvMaterialEmissive = Fn((_, builder) => (
+  builder.material?.isShadowPassMaterial || !builder.material?.emissive ? vec3(0.0) : materialEmissive
+))
+
+export const safeEnvMaterialRoughness = Fn((_, builder) => (
+  builder.material?.isShadowPassMaterial || builder.material?.roughness === undefined ? float(1.0) : materialRoughness
+))
+
+export const safeEnvMaterialMetalness = Fn((_, builder) => (
+  builder.material?.isShadowPassMaterial || builder.material?.metalness === undefined ? float(0.0) : materialMetalness
+))
+
+export const safeEnvMaterialOpacity = Fn((_, builder) => (
+  builder.material?.isShadowPassMaterial || builder.material?.opacity === undefined ? float(1.0) : materialOpacity
+))
+
+export const safeEnvMaterialNormal = Fn((_, builder) => (
+  builder.material?.isShadowPassMaterial ? normalView : materialNormal
+))
+
 export function consumeEnvBaseColor(mat) {
   if (mat.colorNode) {
     let base = vec4(mat.colorNode)
@@ -164,7 +189,7 @@ export function consumeEnvBaseColor(mat) {
     }
     return base
   }
-  let base = materialColor
+  let base = safeEnvMaterialColor()
   if (mat.vertexColors) {
     base = vec4(base.rgb.mul(vertexColor().rgb), base.a)
     mat.vertexColors = false
@@ -173,23 +198,23 @@ export function consumeEnvBaseColor(mat) {
 }
 
 export function getEnvBaseEmissive(mat) {
-  return mat.emissiveNode ? vec3(mat.emissiveNode) : materialEmissive
+  return mat.emissiveNode ? vec3(mat.emissiveNode) : safeEnvMaterialEmissive()
 }
 
 export function getEnvBaseRoughness(mat) {
-  return mat.roughnessNode ? float(mat.roughnessNode) : materialRoughness
+  return mat.roughnessNode ? float(mat.roughnessNode) : safeEnvMaterialRoughness()
 }
 
 export function getEnvBaseMetalness(mat) {
-  return mat.metalnessNode ? float(mat.metalnessNode) : materialMetalness
+  return mat.metalnessNode ? float(mat.metalnessNode) : safeEnvMaterialMetalness()
 }
 
 export function getEnvBaseNormal(mat) {
-  return mat.normalNode ? vec3(mat.normalNode) : materialNormal
+  return mat.normalNode ? vec3(mat.normalNode) : safeEnvMaterialNormal()
 }
 
 export function getEnvBaseOpacity(mat) {
-  return mat.opacityNode ? float(mat.opacityNode) : materialOpacity
+  return mat.opacityNode ? float(mat.opacityNode) : safeEnvMaterialOpacity()
 }
 
 export function getEnvBaseOutput(mat) {

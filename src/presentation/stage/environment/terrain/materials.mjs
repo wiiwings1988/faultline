@@ -9,11 +9,6 @@ import {
   dot,
   float,
   floor,
-  materialColor,
-  materialEmissive,
-  materialMetalness,
-  materialNormal,
-  materialRoughness,
   max,
   min,
   mix,
@@ -42,6 +37,11 @@ import {
   captureEnvShadowMask,
   envHash21Tsl,
   envNoise21Tsl,
+  safeEnvMaterialColor,
+  safeEnvMaterialEmissive,
+  safeEnvMaterialMetalness,
+  safeEnvMaterialNormal,
+  safeEnvMaterialRoughness,
   setEnvMeta,
 } from '../tsl-material.mjs'
 
@@ -108,11 +108,12 @@ export function buildBasaltMaterial(uniforms, {color, vertexColors = false, cust
     return {wp, wn, site, grain, puddle}
   }
 
-  const baseColorExpr = Fn(() => {
+  const baseColorExpr = Fn((_, builder) => {
+    if (builder.material?.isShadowPassMaterial) return vec4(1.0)
     const {wp, wn, site, grain, puddle} = evalBasalt()
     const mineral = triPlanar(wp, wn)
     const fracture = float(1.0).sub(smoothstep(0.025, 0.067, abs(envNoise21Tsl(wp.xz.mul(0.069).add(grain)).sub(0.5))))
-    let rgb = vertexColors ? materialColor.rgb.mul(vertexColor().rgb) : materialColor.rgb
+    let rgb = vertexColors ? safeEnvMaterialColor().rgb.mul(vertexColor().rgb) : safeEnvMaterialColor().rgb
     const minMul = vertexColors ? mineral.add(vec3(0.36)) : mineral.mul(2.45).add(vec3(0.07))
     rgb = rgb.mul(min(vec3(1.3), minMul)).mul(float(0.85).add(grain.mul(0.24)))
     rgb = rgb.mul(float(1.0).sub(fracture.mul(0.22)))
@@ -139,7 +140,7 @@ export function buildBasaltMaterial(uniforms, {color, vertexColors = false, cust
 
   const baseRoughExpr = Fn(() => {
     const {site, puddle} = evalBasalt()
-    let r = mix(materialRoughness, float(0.18), puddle.mul(0.88))
+    let r = mix(safeEnvMaterialRoughness(), float(0.18), puddle.mul(0.88))
     r = mix(r, float(0.58), uWet.mul(0.48))
     r = mix(r, float(0.96), site.g.mul(0.35))
     return r
@@ -152,7 +153,7 @@ export function buildBasaltMaterial(uniforms, {color, vertexColors = false, cust
     const dy = terrainGrainTsl(wp.xy.add(vec2(0.0, 0.55))).sub(terrainGrainTsl(wp.xy.sub(vec2(0.0, 0.55))))
     const grainWorld = vec3(dx.mul(-0.44), dy.mul(-0.23).mul(float(1.0).sub(abs(wn.y))), dz.mul(-0.44))
     const grainView = transformNormalByViewMatrix(grainWorld, cameraViewMatrix)
-    return normalize(materialNormal.add(grainView.mul(float(1.0).sub(puddle.mul(0.87)))))
+    return normalize(safeEnvMaterialNormal().add(grainView.mul(float(1.0).sub(puddle.mul(0.87)))))
   })
 
   if (customFlatSubstrate) {
@@ -166,8 +167,8 @@ export function buildBasaltMaterial(uniforms, {color, vertexColors = false, cust
       baseColorExpr,
       baseRoughExpr,
       baseNormalExpr,
-      baseMetal: materialMetalness,
-      baseEmissive: materialEmissive,
+      baseMetal: safeEnvMaterialMetalness(),
+      baseEmissive: safeEnvMaterialEmissive(),
     }
     const hooks = customFlatSubstrate(ctx)
     material.colorNode = hooks.colorNode ?? baseColorExpr()

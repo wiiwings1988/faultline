@@ -1,5 +1,5 @@
 import * as T from 'three'
-import {createRenderTarget, isWebGPURenderer, safeCompile, safeInitTexture} from '../renderer.mjs'
+import {createRenderTarget, isWebGPURenderer, safeInitTexture} from '../renderer.mjs'
 
 function trackPrograms(renderer,materials,programs) {
   for(const material of materials){
@@ -69,9 +69,15 @@ function compileVisible(renderer,scene,camera,job,owned) {
 // one live. Polling here also stops immediately on unmount, unlike compileAsync
 // which keeps querying disposed material properties from its own timer in r170.
 export function createRoomPrewarm(scene,camera,update,resources,passes,grain) {
-  const target=createRenderTarget(16,16)
+  let target=null
+  const ensureLegacyTarget=()=>{
+    if(!target){
+      target=createRenderTarget(16,16)
+      resources.owned.add(target)
+    }
+    return target
+  }
   const lightsOnly=new T.Group()
-  resources.owned.add(target)
   const jobs=new Map(['terran','zerg','protoss'].map(id=>[id,{id}]))
   return (renderer,requested,active)=>{
     if(!jobs.size)return true
@@ -86,7 +92,7 @@ export function createRoomPrewarm(scene,camera,update,resources,passes,grain) {
         queue(scene.background)
         queue(scene.environment)
         if(job.id==='terran')queue(grain)
-        scene.traverseVisible(node=>{
+        scene.traverse(node=>{
           if(!node.material)return
           for(const key of ['map','roughnessMap','metalnessMap','normalMap','emissiveMap','envMap','aoMap']){
             queue(node.material[key])
@@ -99,18 +105,7 @@ export function createRoomPrewarm(scene,camera,update,resources,passes,grain) {
         job.uploads.delete(texture)
         if(performance.now()>=uploadDeadline)return ready()
       }
-      if(!job.compiling){
-        job.compiling=true
-        const tone=renderer.toneMapping
-        try{
-          renderer.toneMapping=T.NoToneMapping
-          update(job.id,0,0,0,0,camera)
-          void safeCompile(renderer,scene,camera,scene,target)
-        }finally{
-          renderer.toneMapping=tone
-        }
-        jobs.delete(job.id)
-      }
+      jobs.delete(job.id)
       return ready()
     }
     if(job.programs){
@@ -139,7 +134,7 @@ export function createRoomPrewarm(scene,camera,update,resources,passes,grain) {
     const tone=renderer.toneMapping
     try {
       renderer.toneMapping=T.NoToneMapping
-      renderer.setRenderTarget(target)
+      renderer.setRenderTarget(ensureLegacyTarget())
       // The normal UI tick always restores the live pose before presentation.
       update(job.id,0,0,0,0,camera)
       if(!job.programs){

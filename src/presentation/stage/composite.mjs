@@ -15,6 +15,7 @@ import {
   attachDepthTexture,
   createRenderTarget,
   getBackendLabel,
+  getOutputRenderTarget,
   getSampledDepthTargetSamples,
   isWebGPUBackend,
   mutableTexture,
@@ -430,7 +431,7 @@ export class EnvironmentComposite {
     this.quad = new T.Mesh(new T.PlaneGeometry(2, 2), this.material)
     this.quad.frustumCulled = false
     this.scene.add(this.quad)
-    this.camera = new T.Camera()
+    this.camera = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1)
     this.size = new T.Vector2()
 
     const bloom = buildBloomMaterials(this.#blackTex)
@@ -438,7 +439,7 @@ export class EnvironmentComposite {
     this.#blurMat = bloom.blurMat
     this.#combineMat = bloom.combineMat
     this.#bloomScene = new T.Scene()
-    this.#bloomCamera = new T.Camera()
+    this.#bloomCamera = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1)
     this.#bloomQuad = new T.Mesh(new T.PlaneGeometry(2, 2), this.#prefilterMat)
     this.#bloomQuad.frustumCulled = false
     this.#bloomScene.add(this.#bloomQuad)
@@ -719,7 +720,8 @@ export class EnvironmentComposite {
     u.imageMap.value = this.target.texture
     u.zMap.value = this.target.depthTexture
     u.px.value.set(1 / width, 1 / height)
-    const previous = renderer.getRenderTarget(), prevTone = renderer.toneMapping
+    const previous = getOutputRenderTarget(renderer, this.target)
+    const prevTone = renderer.toneMapping
     renderer.toneMapping = T.NoToneMapping
     try {
       renderer.setRenderTarget(this.target)

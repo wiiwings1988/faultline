@@ -1,11 +1,10 @@
-import {Color, DynamicDrawUsage, Vector2, WebGPUCoordinateSystem} from 'three'
+import {Color, Vector2} from 'three'
 import {MeshBasicNodeMaterial} from 'three/webgpu'
 import {
   Fn, uniform, uniformArray, texture3D, varying, positionGeometry,
-  modelViewMatrix, cameraProjectionMatrix, instanceIndex,
-  instancedDynamicBufferAttribute, instancedBufferAttribute,
-  float, vec2, vec3, vec4, mat3, mat4,
-  mix, smoothstep, clamp, step, exp, sqrt, min, max, dot, normalize, length,
+  modelViewMatrix, instanceIndex, referenceAttribute,
+  float, vec3, vec4, mat3, mat4,
+  mix, smoothstep, clamp, step, exp, sqrt, max, dot, normalize, length,
   If, Loop, Discard, select,
 } from 'three/tsl'
 
@@ -27,11 +26,7 @@ export function cloudMaterial(asset, tintHex, states, style) {
   const vEntry = varying(positionGeometry, 'vCloudEntry')
   const rayNode = Fn((_, builder) => {
     const obj = builder.object
-    const instMat = obj?.instanceMatrix
-      ? (obj.instanceMatrix.usage === DynamicDrawUsage
-        ? instancedDynamicBufferAttribute(obj.instanceMatrix)
-        : instancedBufferAttribute(obj.instanceMatrix))
-      : mat4()
+    const instMat = obj?.instanceMatrix ? referenceAttribute('instanceMatrix', 'mat4') : mat4()
     const viewMat = modelViewMatrix.mul(instMat)
     return normalize(mat3(viewMat).inverse().mul(vec3(0.0, 0.0, -1.0)))
   })()

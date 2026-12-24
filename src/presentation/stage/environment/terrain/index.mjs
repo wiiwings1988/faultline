@@ -4,7 +4,6 @@ import {
   Fn,
   cos,
   float,
-  materialColor,
   max,
   positionGeometry,
   positionLocal,
@@ -20,7 +19,7 @@ import {boundaryHeight} from './surface.ts'
 import {groundGeometry, shelfGeometry, obstacleGeometry, gravelGeometry} from './geometry.mjs'
 import {GroundMaterials} from './materials.mjs'
 import {SnowSurface} from './snow.mjs'
-import {setEnvMeta} from '../tsl-material.mjs'
+import {safeEnvMaterialColor, setEnvMeta} from '../tsl-material.mjs'
 
 /** Formal mineral shelf. Composes meshes into the existing Three.js scene;
  * never owns a renderer, camera, light, rules, actor model, or input transform. */
@@ -56,10 +55,11 @@ export class Terrain {
         .add(cos(positionGeometry.z.mul(0.05).sub(uTime.mul(1.2))).mul(0.7))
       return positionLocal.add(vec3(0.0, waveY, 0.0))
     })()
-    this.waterMaterial.colorNode = Fn(() => {
+    this.waterMaterial.colorNode = Fn((_, builder) => {
+      if (builder.material?.isShadowPassMaterial) return vec4(1.0)
       const ripple = sin(vWaterXZ.x.mul(0.043).add(vWaterXZ.y.mul(0.079)).sub(uTime.mul(1.7)).add(sin(vWaterXZ.y.mul(0.027))))
       const foam = smoothstep(0.83, 0.99, ripple).mul(float(0.4).add(sin(vWaterXZ.x.mul(0.031).add(vWaterXZ.y.mul(0.017))).mul(0.6)))
-      const col = materialColor.rgb.mul(float(0.82).add(ripple.mul(0.18))).add(vec3(0.10, 0.23, 0.26).mul(max(float(0.0), foam)))
+      const col = safeEnvMaterialColor().rgb.mul(float(0.82).add(ripple.mul(0.18))).add(vec3(0.10, 0.23, 0.26).mul(max(float(0.0), foam)))
       return vec4(col, 1.0)
     })()
     setEnvMeta(this.waterMaterial, {

@@ -7,6 +7,7 @@ import {
   min, max, dot, length, fwidth, Loop, If, Continue, Discard,
 } from 'three/tsl'
 import {RENDER_ORDER} from '../render-order.mjs'
+import {mutableTexture} from './renderer.mjs'
 import {FIREBAT,fireProfile,groupPushYaw} from '../../units/firebat.ts'
 
 // One common bearing, individual origins and heat. A basic attack has a shorter
@@ -54,9 +55,10 @@ function sheet(capacity) {
 }
 
 export class PushGuide {
+  capacity = 0
   constructor(scene) {
     const initialTex = makeEmptyLanesTex()
-    const lanesTex = texture(initialTex)
+    const lanesTex = mutableTexture(initialTex)
     const countU = uniform(0, 'int')
     const originRatioU = uniform(FIREBAT.originRatio)
     const minOriginHalfWidthU = uniform(FIREBAT.minOriginHalfWidth)
@@ -162,7 +164,7 @@ export class PushGuide {
   }
   reserve(count) {
     const tex=this.uniforms.lanes
-    if(tex.value && tex.value.image.width>=count) return
+    if(this.capacity>=count && tex.value && tex.value.image.width>=count) return
     const capacity=T.MathUtils.ceilPowerOfTwo(count)
     tex.value?.dispose()
     const next=new T.DataTexture(new Float32Array(capacity*4),capacity,1,T.RGBAFormat,T.FloatType)
@@ -170,6 +172,7 @@ export class PushGuide {
     tex.value=next
     this.mesh.geometry.dispose()
     this.mesh.geometry=sheet(capacity)
+    this.capacity=capacity
   }
   draw(selection,cursor,time,heightAt) {
     const aim=pushLanes(selection,cursor)

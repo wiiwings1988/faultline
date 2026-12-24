@@ -1,9 +1,9 @@
-import {BoxGeometry,Color,DynamicDrawUsage,Float32BufferAttribute,InstancedMesh,LatheGeometry,
+import {BoxGeometry,Color,Float32BufferAttribute,InstancedMesh,LatheGeometry,
   Matrix4,Mesh,MeshStandardMaterial,Quaternion,Vector2,Vector3} from 'three'
 import {MeshBasicNodeMaterial} from 'three/webgpu'
 import {
   Fn, uniform, varying, positionGeometry, positionViewDirection, modelViewMatrix, instanceIndex,
-  instancedDynamicBufferAttribute, instancedBufferAttribute,
+  referenceAttribute,
   float, vec2, vec3, vec4, mat3, mat4,
   mix, smoothstep, step, abs, sin, cos, exp, min, max, dot, normalize,
   If, Loop, select,
@@ -25,11 +25,7 @@ function buildThrusterMaterial(tintHex) {
   const vEntry = varying(positionGeometry, 'vThrusterEntry')
   const rayVert = Fn((_, builder) => {
     const obj = builder.object
-    const instMat = obj?.instanceMatrix
-      ? (obj.instanceMatrix.usage === DynamicDrawUsage
-        ? instancedDynamicBufferAttribute(obj.instanceMatrix)
-        : instancedBufferAttribute(obj.instanceMatrix))
-      : mat4()
+    const instMat = obj?.instanceMatrix ? referenceAttribute('instanceMatrix', 'mat4') : mat4()
     const mv = modelViewMatrix.mul(instMat)
     return mat3(mv).inverse().mul(positionViewDirection.negate())
   })()
