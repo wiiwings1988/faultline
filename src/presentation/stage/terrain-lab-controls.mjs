@@ -14,7 +14,8 @@ export class TerrainLabControls {
 #gm-terrain-lab button{min-height:29px;border:1px solid #52645f;background:#253a3e;padding:4px}
 #gm-terrain-lab button:hover:enabled{filter:brightness(1.18)}
 #gm-terrain-lab button[aria-pressed=true],#gm-terrain-lab #gm-lab-enter{border-color:#a48c58;background:#3b3d2b;color:#f2dfa2}
-#gm-lab-enter{width:100%}
+#gm-lab-enter,#gm-night-enter{width:100%}
+#gm-terrain-lab #gm-night-enter{margin-bottom:6px;background:#40352b;border-color:#a5865f;color:#ffe2b5}
 #gm-lab-tools{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;align-items:center}
 #gm-lab-tools label{display:flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap}
 #gm-lab-tools select{min-width:0}
@@ -25,9 +26,13 @@ export class TerrainLabControls {
 #gm-terrain-lab output:not(:empty){display:block;margin-top:6px}
 #gm-terrain-lab output[data-error=true]{color:#ffc3a4}
 </style>
-<p id="gm-lab-hint">普通地图可同局切换风貌。铺装干道与四种厂区组合仅在双区样场的工业区出现，进入样场会另开一局。</p>
+<p id="gm-lab-hint">两项都将另开双区样场。雨夜直接到工业干道，常规入口从丛林开始。</p>
+<button type="button" id="gm-night-enter">雨夜标杆 · 铸造厂（新局）</button>
 <button type="button" id="gm-lab-enter">进入双区测试（新局）</button>
 <div id="gm-lab-tools" hidden>
+  <button type="button" id="gm-night-focus">定位雨夜标杆</button>
+  <button type="button" id="gm-night-compare">原版对照</button>
+  <p id="gm-night-note">对照保留当前镜头和天气。雨夜为画面预览，移速仍按对局天气计算。</p>
   <button type="button" data-lab-focus="tree">丛林·盘根抱石</button>
   <button type="button" data-lab-focus="road">工业·基地干道</button>
   <div class="lab-assembly"><label for="gm-lab-assembly">厂区组合</label>
@@ -37,7 +42,7 @@ export class TerrainLabControls {
   <button type="button" data-lab-focus="near">近景</button>
   <button type="button" data-lab-scene="whitebox">坐标白盒</button>
   <button type="button" data-lab-scene="terrain">正式地貌</button>
-  <label>光照<select id="gm-lab-light"><option value="day">白天</option><option value="dusk">黄昏</option><option value="cloud">阴天</option></select></label>
+  <label>光照<select id="gm-lab-light"><option value="day">白天</option><option value="dusk">黄昏</option><option value="cloud">阴天</option><option value="night">夜班</option></select></label>
   <label><input type="checkbox" id="gm-lab-decor">显示装饰物</label>
   <label>天气<select id="gm-lab-weather"></select></label>
   <label><input type="checkbox" id="gm-lab-effects">天气特效</label>
@@ -45,6 +50,9 @@ export class TerrainLabControls {
 </div>
 <output aria-live="polite"></output>`
     this.enter=root.querySelector('#gm-lab-enter')
+    this.nightEnter=root.querySelector('#gm-night-enter')
+    this.nightFocus=root.querySelector('#gm-night-focus')
+    this.compare=root.querySelector('#gm-night-compare')
     this.hint=root.querySelector('#gm-lab-hint')
     this.tools=root.querySelector('#gm-lab-tools')
     this.badge=root.querySelector('summary span')
@@ -69,6 +77,9 @@ export class TerrainLabControls {
       button.addEventListener('click',()=>{focusLab(button.dataset.labFocus);refresh()},options)
     }
     const apply=patch=>{configure(patch);refresh()}
+    this.nightFocus.addEventListener('click',()=>{focusLab('shift');refresh()},options)
+    this.compare.addEventListener('click',()=>apply({scene:'terrain',labAssembly:'foundry',
+      labLight:this.light.value==='night'?'day':'night'}),options)
     for(const button of this.scenes){
       button.addEventListener('click',()=>apply({scene:button.dataset.labScene}),options)
     }
@@ -86,14 +97,16 @@ export class TerrainLabControls {
   refresh(state){
     const active=state.map==='lab'
     if(active&&this.tools.hidden)this.root.open=true
-    this.hint.hidden=this.enter.hidden=active
+    this.hint.hidden=this.enter.hidden=this.nightEnter.hidden=active
     this.tools.hidden=!active
-    this.badge.textContent=active?'同局定位与对照':'盘根抱石 · 基地干道'
+    this.badge.textContent=active?'同局定位与对照':'雨夜标杆 · 双区样场'
     if(!active)return
     for(const button of this.scenes){
       button.setAttribute('aria-pressed',String(state.scene===button.dataset.labScene))
     }
     this.light.value=state.labLight??'day'
+    this.compare.textContent=this.light.value==='night'?'原版对照':'切回夜班'
+    this.nightFocus.setAttribute('aria-pressed',String(state.scene==='terrain'&&state.labLight==='night'&&state.weather==='rain'&&state.labAssembly==='foundry'))
     this.assembly.value=state.labAssembly??'foundry'
     this.decor.checked=state.labDecor!==false
     this.weather.value=state.weather??'clear'

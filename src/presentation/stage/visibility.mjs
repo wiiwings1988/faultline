@@ -6,7 +6,7 @@ import {
   mix, smoothstep, clamp, abs, fract, floor, pow, max, dot, length,
   If, Discard, select,
 } from 'three/tsl'
-import {mapSize, sightRadius, stormRegion, hasRelief} from '../../domain/shared.ts'
+import {isAllyOfViewer, mapSize, sightRadius, stormRegion, hasRelief} from '../../domain/shared.ts'
 import {SC2_TERRAN_STATS, isSc2Kind} from '../../units/sc2-terran.ts'
 import {createRenderTarget, mutableTexture} from './renderer.mjs'
 
@@ -369,8 +369,7 @@ export class Visibility {
       blendDstAlpha: T.OneFactor,
     })
     this.#stampMat.vertexNode = vec4(stampClipUv.mul(2.0).sub(1.0), 0.0, 1.0)
-    this.#stampMat.colorNode = stampOut.rgb
-    this.#stampMat.opacityNode = stampOut.a
+    this.#stampMat.colorNode = stampOut
 
     const stampMesh = new T.Mesh(instGeo, this.#stampMat)
     stampMesh.frustumCulled = false
@@ -435,7 +434,9 @@ export class Visibility {
     const {width, height} = mapSize(map)
     const relief = !!region
 
-    const maxDim = relief ? 1280 : 640
+    // 512px max covers 4096-5120 wu at ~8-10 wu/texel (finer than the 24 wu Gaussian blur),
+    // cutting 36% blur fill-rate vs 640px while preserving smooth exploration edges.
+    const maxDim = 512
     const aspect = width / Math.max(1, height)
     const texW = aspect >= 1 ? maxDim : Math.max(256, Math.round(maxDim * aspect))
     const texH = aspect >= 1 ? Math.max(256, Math.round(maxDim / aspect)) : maxDim
@@ -469,9 +470,55 @@ export class Visibility {
     this.#lastDrawNow = null
     this.#prevCount = -1
     this.#decayRemaining = 0.36
+    this.#lastTickSig = ''
   }
 
-  #packCasters(entities, sweeps, lingering, checkElevation) {
+  #lastTickSig = ''
+  #viewerFrame = undefined
+
+  #casterSig(entities, sweeps, lingering, frame) {
+    let h1 = 2166136261 >>> 0
+    let h2 = 0x9e3779b9 >>> 0
+    let n = 0
+    if (entities) {
+      for (let i = 0; i < entities.length && n < MAX_CASTERS; i++) {
+        const e = entities[i]
+        if (!isAllyOfViewer(e.team, frame)) continue
+        const r = sightRadius(e)
+        if (!r) continue
+        const qx = Math.round(e.x * 0.25)
+        const qy = Math.round(e.y * 0.25)
+        const qr = Math.round(r)
+        h1 = Math.imul(h1 ^ qx, 16777619) >>> 0
+        h1 = Math.imul(h1 ^ qy, 16777619) >>> 0
+        h2 = Math.imul(h2 ^ ((qr << 1) | (e.flying ? 1 : 0)), 2246822519) >>> 0
+        n++
+      }
+    }
+    if (lingering) {
+      for (let i = 0; i < lingering.length && n < MAX_CASTERS; i++) {
+        const v = lingering[i]
+        if (!isAllyOfViewer(v.team, frame) || !(v.r > 0)) continue
+        h1 = Math.imul(h1 ^ Math.round(v.x * 2), 16777619) >>> 0
+        h1 = Math.imul(h1 ^ Math.round(v.y * 2), 16777619) >>> 0
+        h2 = Math.imul(h2 ^ Math.round(v.r), 2246822519) >>> 0
+        n++
+      }
+    }
+    if (sweeps) {
+      for (let i = 0; i < sweeps.length && n < MAX_CASTERS; i++) {
+        const s = sweeps[i]
+        if (!isAllyOfViewer(s.team, frame) || !(s.r > 0)) continue
+        h1 = Math.imul(h1 ^ Math.round(s.x * 2), 16777619) >>> 0
+        h1 = Math.imul(h1 ^ Math.round(s.y * 2), 16777619) >>> 0
+        h2 = Math.imul(h2 ^ Math.round(s.r), 2246822519) >>> 0
+        n++
+      }
+    }
+    return `${n}:${h1}:${h2}`
+  }
+
+  #packCasters(entities, sweeps, lingering, checkElevation, frame = this.#viewerFrame) {
     let count = 0
     const buf = this.#stampBuf
     const region = this.region
@@ -479,7 +526,7 @@ export class Visibility {
     if (entities) {
       for (let i = 0; i < entities.length && count < MAX_CASTERS; i++) {
         const e = entities[i]
-        if (e.team !== 0) continue
+        if (!isAllyOfViewer(e.team, frame)) continue
         const r = sightRadius(e)
         if (!r) continue
         const flying = e.flying ?? (isSc2Kind(e.kind) ? SC2_TERRAN_STATS[e.kind].flying : false)
@@ -496,7 +543,7 @@ export class Visibility {
     if (lingering) {
       for (let i = 0; i < lingering.length && count < MAX_CASTERS; i++) {
         const v = lingering[i]
-        if (v.team !== 0 || !(v.r > 0)) continue
+        if (!isAllyOfViewer(v.team, frame) || !(v.r > 0)) continue
         const viewerH = checkElevation && !v.flying && region ? region.heightAt(v.x, v.y) : 99999
         const o = count * 4
         buf[o] = v.x
@@ -510,7 +557,7 @@ export class Visibility {
     if (sweeps) {
       for (let i = 0; i < sweeps.length && count < MAX_CASTERS; i++) {
         const s = sweeps[i]
-        if (s.team !== 0 || !(s.r > 0)) continue
+        if (!isAllyOfViewer(s.team, frame) || !(s.r > 0)) continue
         const o = count * 4
         buf[o] = s.x
         buf[o + 1] = s.y
@@ -525,20 +572,30 @@ export class Visibility {
 
   /** Record simulation tick snapshot (preserves exploration history across ticks even at 2x speed). */
   update(f) {
+    this.#viewerFrame = f
     this.setMap(f.map ?? 'training')
     if (f.tick === 0 || f.tick < this.#lastTick) {
       this.#clearRequested = true
       this.#snapDecay = false
       this.#historyQueue.length = 0
+      this.#lastTickSig = ''
     } else if (f.tick - this.#lastTick > 10) {
       this.#snapDecay = true
     }
     this.#lastTick = f.tick
-    this.#lastSweeps = f.sweeps ?? []
+    const campReveals = f.campaign?.reveals
+    this.#lastSweeps = campReveals?.length
+      ? [...(f.sweeps ?? []), ...campReveals]
+      : (f.sweeps ?? [])
     this.#lastLingering = f.lingeringSight ?? []
-    this.#hasSc2Units = f.gas !== undefined || f.entities.some(e => isSc2Kind(e.kind))
-    if (this.#historyQueue.length < 48) {
-      this.#historyQueue.push({entities: f.entities, sweeps: this.#lastSweeps, lingering: this.#lastLingering})
+    this.#hasSc2Units = f.gas !== undefined || this.#hasSc2Units || f.entities.some(e => isSc2Kind(e.kind))
+    // Only enqueue history when vision casters actually changed so settled vision cleanly skips all 7 GPU passes.
+    const sig = this.#casterSig(f.entities, this.#lastSweeps, this.#lastLingering, f)
+    if (sig !== this.#lastTickSig || this.#clearRequested || this.#snapDecay) {
+      this.#lastTickSig = sig
+      if (this.#historyQueue.length < 48) {
+        this.#historyQueue.push({entities: f.entities, sweeps: this.#lastSweeps, lingering: this.#lastLingering, frame: f})
+      }
     }
   }
 
@@ -546,8 +603,12 @@ export class Visibility {
   draw(renderer, poses, frame, time, nowMs) {
     if (!this.mesh || !this.#rawVisionTarget || !this.#rawHistoryTarget || !this.#blurredFogTarget) return
     if (frame) {
+      this.#viewerFrame = frame
       this.setMap(frame.map ?? 'training')
-      this.#lastSweeps = frame.sweeps ?? []
+      const campReveals = frame.campaign?.reveals
+      this.#lastSweeps = campReveals?.length
+        ? [...(frame.sweeps ?? []), ...campReveals]
+        : (frame.sweeps ?? [])
       this.#lastLingering = frame.lingeringSight ?? []
     }
 
@@ -555,7 +616,7 @@ export class Visibility {
 
     const checkElevation = Boolean(this.region) && this.#hasSc2Units
     const activeEntities = poses ?? frame?.entities ?? []
-    const liveCount = this.#packCasters(activeEntities, this.#lastSweeps, this.#lastLingering, checkElevation)
+    const liveCount = this.#packCasters(activeEntities, this.#lastSweeps, this.#lastLingering, checkElevation, frame ?? this.#viewerFrame)
 
     let castersChanged = liveCount !== this.#prevCount || checkElevation !== this.#prevCheckElevation
     if (!castersChanged) {
@@ -569,19 +630,21 @@ export class Visibility {
       }
     }
 
-    const mustRun = this.#clearRequested || this.#snapDecay || this.#historyQueue.length > 0
+    const urgent = this.#clearRequested || this.#snapDecay
+    const mustRun = urgent || this.#historyQueue.length > 0
     if (mustRun || castersChanged) {
       this.#decayRemaining = 0.36
     }
 
-    // Skip all 7 full-RT GPU passes when vision & exploration are completely settled.
+    // Skip all FoW GPU passes when vision & exploration are completely settled.
     if (!mustRun && !castersChanged && this.#decayRemaining <= 0) {
       this.#lastDrawNow = nowMs
       return
     }
 
-    // Between 20 Hz simulation ticks, cap interpolated fog redraws to ~30 Hz (imperceptible through 17x17 Gaussian).
-    if (!mustRun && this.#lastDrawNow !== null && nowMs - this.#lastDrawNow < 30) {
+    // Cap non-urgent FoW GPU updates (including normal mining/walking history ticks) to ~15 Hz
+    // (66 ms); exploration history stays lossless because #historyQueue buffers ticks until flush.
+    if (!urgent && this.#lastDrawNow !== null && nowMs - this.#lastDrawNow < 66) {
       return
     }
 
@@ -634,7 +697,7 @@ export class Visibility {
         this.#uInnerRatio.value = 0.90
         this.#uOuterRatio.value = 1.02
         for (const snap of this.#historyQueue) {
-          const n = this.#packCasters(snap.entities, snap.sweeps, snap.lingering, checkElevation)
+          const n = this.#packCasters(snap.entities, snap.sweeps, snap.lingering, checkElevation, snap.frame)
           if (n > 0) {
             this.#stampGeo.instanceCount = n
             this.#stampAttr.needsUpdate = true
@@ -664,24 +727,16 @@ export class Visibility {
       const invW = 1 / this.#texSize.x
       const invH = 1 / this.#texSize.y
 
+      // Single 9-tap separable Gaussian pass at 512px with 1.45x texel stride matches the soft
+      // fog edge while cutting 2 full-RT GPU render passes per FoW update.
       this.#blurQuad.material = this.#blurCombineHMat
-      this.#uStepX.value = invW
+      this.#uStepX.value = invW * 1.45
       renderer.setRenderTarget(this.#blurTempTarget)
       renderer.render(this.#blurScene, this.#passCamera)
 
       this.#blurQuad.material = this.#blurRgMat
       this.#uInputTex.value = this.#blurTempTarget.texture
-      this.#uAxisStep.value.set(0, invH)
-      renderer.setRenderTarget(this.#blurredFogTarget)
-      renderer.render(this.#blurScene, this.#passCamera)
-
-      this.#uInputTex.value = this.#blurredFogTarget.texture
-      this.#uAxisStep.value.set(invW * 1.15, 0)
-      renderer.setRenderTarget(this.#blurTempTarget)
-      renderer.render(this.#blurScene, this.#passCamera)
-
-      this.#uInputTex.value = this.#blurTempTarget.texture
-      this.#uAxisStep.value.set(0, invH * 1.15)
+      this.#uAxisStep.value.set(0, invH * 1.45)
       renderer.setRenderTarget(this.#blurredFogTarget)
       renderer.render(this.#blurScene, this.#passCamera)
     } finally {

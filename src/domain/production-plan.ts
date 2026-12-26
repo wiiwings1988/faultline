@@ -1,4 +1,4 @@
-import {D, type Command, type Frame, type Kind} from './shared.ts'
+import {D, viewerTeamOf, type Command, type Frame, type Kind} from './shared.ts'
 
 export type ProductionPlanValue = {
   enabled:boolean
@@ -32,8 +32,9 @@ export class ProductionPlan {
     const need = {...this.targets}
     const idle:{hq:number[],bay:number[]} = {hq:[],bay:[]}
     let relay = false
+    const selfTeam = viewerTeamOf(frame)
     for (const e of frame.entities) {
-      if (e.team !== 0 || e.hp <= 0) continue
+      if (e.team !== selfTeam || e.hp <= 0) continue
       const {kind} = e
       if (need[kind]) need[kind] -= 1
       if ((e.build ?? 1) < 1 || e.started === false) continue

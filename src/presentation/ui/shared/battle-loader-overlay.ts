@@ -22,6 +22,7 @@ export type BattleLoaderView = {
   readonly playerLabel?: string
   readonly foeRace?: Sc2Race | 'random'
   readonly foeLabel?: string
+  readonly foeRoleText?: string
 }
 
 const RACE_META: Record<Sc2Race, {readonly zh: string, readonly en: string, readonly crest: string}> = {
@@ -688,7 +689,8 @@ export class BattleLoaderOverlay {
         this.foeCardEl.hidden = false
         this.foeCardEl.dataset.race = foeRaceKey
         this.foeCrestEl.src = view.foeRace === 'random' ? v19UiArt.victoryCrest : foeMeta.crest
-        this.foeRoleEl.textContent = view.foeRace === 'random' ? '电脑对手 · RANDOM' : `电脑对手 · ${foeMeta.en}`
+        const rolePrefix = view.foeRoleText ?? '电脑对手'
+        this.foeRoleEl.textContent = view.foeRace === 'random' ? `${rolePrefix} · RANDOM` : `${rolePrefix} · ${foeMeta.en}`
         this.foeNameEl.textContent = view.foeLabel
       } else {
         this.vsBadgeEl.hidden = true

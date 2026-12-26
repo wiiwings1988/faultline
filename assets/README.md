@@ -8,6 +8,8 @@
 
 地表及环境运行资源放在 `assets/environment/<id>/<两位版本号>/`，重建脚本与源文件放在 `tools/art/environment/`。随版本记录来源、尺度、贴图用途和重建命令。地表组件不直接引用兵种资产。接入方式见[工程规范第 3.1 节](../docs/Training-Architecture.md#environment)。
 
+三族共用[天气提示音](environment/weather-alert/01/README.md)。[原天气副官录音](weather-advisor/01/README.md)保留供追溯，已停播。
+
 兵种录音按 `units/<id>/<两位版本号>/voice/zh-CN/` 存放，每句一个文件。事件、触发时机和导入示例见[兵种语音接入](../src/presentation/voice/README.md)。
 
 人族步兵、机械和建筑的色卡、材质参数、遮蔽和队色接入方式见[人族工业材质标准](../docs/units/Human-Materials.md)，以火蝠 07 战场低模为参照。
@@ -46,20 +48,22 @@
 
 ## 机枪兵 08
 
-[制作卡](../docs/units/marine/README.md)保留 08 的历史接入记录。从根目录执行 `npm run assets:marine` 由同一套模型源生成高低模和两队 HUD 头像。导出器将独立关节的颜色、表面参数与三张贴图装入 GLB。08 两档供旧版展示使用，HUD 图标和通讯头像仍沿用 08。玻璃与实心装甲分开渲染，面罩、肩甲、盾板和背包共同变色。
+[制作卡](../docs/units/marine/README.md)保留 08 的历史接入记录。从根目录执行 `npm run assets:marine` 由同一套模型源生成高低模和两队 HUD 头像。导出器将独立关节的颜色、表面参数与三张贴图装入 GLB。08 两档供旧版展示使用，旧训练场的通讯头像沿用 08，自研机枪兵小图使用 12 B2。玻璃与实心装甲分开渲染，面罩、肩甲、盾板和背包共同变色。
 
 用 `node tools/art/marine/08/studio/field.mjs` 输出低模待机图，追加 `--aim` 输出举枪俯视图。两张静帧留在制作卡目录。普通构建使用已经导出的资产。
 
 ## SCV 01B 履带式维修机
 
-模型版本目录为 [units/sc2_scv/01](units/sc2_scv/01)。[清单](../src/units/scv.spec.json)登记模型短名 `scv` 和原有单位 `sc2_scv` 的对应关系。普通构建使用战场低模、独立飞散数据与 384 × 384 透明头像。展示台还包含高模及装配方向图。源工程、临时动作引用与替换方法见[重建说明](../tools/art/sc2_scv/01/README.md)。
+模型版本目录为 [units/sc2_scv/01](units/sc2_scv/01)。[清单](../src/units/scv.spec.json)登记模型短名 `scv` 和原有单位 `sc2_scv` 的对应关系。普通构建使用战场低模、独立飞散数据与 76 × 76 彩色小图，训练场状态图另保留 384 × 384 透明头像。展示台还包含高模及装配方向图。源工程、临时动作引用与替换方法见[重建说明](../tools/art/sc2_scv/01/README.md)。
 
 | 文件 | 角色 |
 | --- | --- |
 | `SCV-01-High.glb` | 展示用，132,593 个三角面 |
 | `SCV-01-Low.glb` | 整局用，18,711 个三角面，十个重定向片段和独立双履带运动 |
 | `SCV-01-Blast.json` | 从本地 `PLACEHOLDER_SC2` 的 `scv_death.glb` 提取的三组分件轨迹 |
-| `portrait.png` | 自有外观的生产图标与选中头像 |
+| `SCV-01B-Icon-Full-02-76.png` | 履带式 SCV 的生产、编组等彩色图标 |
+| `SCV-01B-Wire-96.png` | 对战单选、多选和堆叠卡的灰度线框，由[战场模型离线绘制](../tools/art/sc2_scv/01/wire.mjs) |
+| `portrait.png` | 旧训练场状态图 |
 
 ## 火蝠 07 与工业单位
 
@@ -86,6 +90,12 @@
 - `node tools/art/firebat/08/sever-motion.mjs --write` 从 `marauder_death_eviscerate.glb` 映射劈斩后的装甲运动。
 
 Three.js 许可见同目录 `THREE-LICENSE.txt`。新增外部资源时一并保存可追溯来源和许可。
+
+## 人族全身缩略图 02
+
+2026-12-24，制作人确认 76 × 76 透明 PNG。[HUD](../src/presentation/hud/icons.ts)统一读取 `assets/units/<id>/<版本>/*-Icon-Full-02-76.png`。自研外观在生产、队列、载员、编组和结算显示彩色全身图。对战单选、多选和堆叠卡使用[独立灰度线框](../tools/art/hud/portraits/README.md#life-wires)并按生命比例着色。原版外观保留原图标和线框。三维通讯头像不变。
+
+自研编制固定使用啄木鸟 04A 和幽灵 01A。原版编制配自研外观使用劫掠者 02D 和幽灵 01A。铁卫 03 只对应历史装备，原版编制配原版外观使用原有二代按钮。其余兵种跟随实际外观。执行 `node tools/art/hud/portraits/icons-76.mjs --extras` 可从运行资产和本地参考库导出离线对照。
 
 ## 人族 HUD 19 与前厅铸铁界面
 

@@ -5,6 +5,7 @@ import * as T from 'three'
 import {SpriteNodeMaterial} from 'three/webgpu'
 import {
   Fn,
+  If,
   diffuseColor,
   float,
   materialOpacity,
@@ -97,6 +98,13 @@ const PRIORITY_VFX_TEX_KEYS = [
   'shockwave_blur1',
   'terrandebrissculpted_diffuse',
   'dirtdebris1',
+  'flame4',
+  'flare2',
+  'dustdots2',
+  'lightcone4',
+  'glow_emmisivesam',
+  'glow_emmisivesamtca',
+  'glow_hot_yellow1',
   'animfireghost4_2',
   'fireblast09anim',
   'firestreak7',
@@ -148,8 +156,57 @@ function buildAtlasQuadrants(baseTex, cols, rows, texKey = '') {
 
 const _dummyVfxTex = (() => {
   const t = new T.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, T.RGBAFormat)
+  t.generateMipmaps = false
+  t.minFilter = T.LinearFilter
+  t.magFilter = T.LinearFilter
   t.needsUpdate = true
   return t
+})()
+
+function configureVfxBillboardTexture(tex) {
+  if (!tex) return tex
+  // Billboard flipbooks never need full mipmap chains; disabling mipmaps skips
+  // 10-12 WebGPU mipmap render passes per upload (incl. 4096x2048 sheets), saves 33% VRAM,
+  // and keeps identical sampler state across all pooled sprites for 100% pipeline reuse.
+  tex.generateMipmaps = false
+  tex.minFilter = T.LinearFilter
+  tex.magFilter = T.LinearFilter
+  tex.anisotropy = 1
+  return tex
+}
+
+// Shared module-level TSL nodes backed by object-typed materialReference properties
+// (never raw numbers, which Three.js RenderObject.getMaterialCacheKey hashes as '0'/'1')
+// so every sprite of the same blend mode hits 100% nodeBuilderCache (4 shaders total).
+const _vfxSubUvRef = materialReference('vfxSubUv', 'vec4')
+const _vfxSubUvNextRef = materialReference('vfxSubUvNext', 'vec4')
+const _vfxParamsRef = materialReference('vfxParams', 'vec4')
+const _vfxColorRef = materialReference('color', 'color')
+const _vfxMapRef = materialReference('map', 'texture')
+
+const _vfxSpriteColorNode = Fn(() => {
+  const baseUv = uv()
+  const uvCur = baseUv.mul(_vfxSubUvRef.xy).add(_vfxSubUvRef.zw)
+  const uvNext = baseUv.mul(_vfxSubUvNextRef.xy).add(_vfxSubUvNextRef.zw)
+  const s0 = _vfxMapRef.context({getUV: () => uvCur})
+  const sampled = s0.toVar()
+  const frameMix = _vfxParamsRef.x
+  If(frameMix.greaterThan(0.001), () => {
+    sampled.assign(mix(s0, _vfxMapRef.context({getUV: () => uvNext}), frameMix))
+  })
+  return vec4(_vfxColorRef.mul(sampled.rgb), sampled.a)
+})()
+
+const _vfxFireSmokeOutputNode = Fn(() => {
+  const edgeGate = smoothstep(0.0, 0.015, diffuseColor.a)
+  const firePeak = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)).mul(edgeGate)
+  const fireEmis = mix(float(1.0), float(1.85), smoothstep(0.035, 0.26, firePeak))
+  return vec4(diffuseColor.rgb.mul(materialOpacity).mul(fireEmis).mul(edgeGate), diffuseColor.a)
+})()
+
+const _vfxPremultOutputNode = Fn(() => {
+  const edgeGate = smoothstep(0.0, 0.015, diffuseColor.a)
+  return vec4(diffuseColor.rgb.mul(materialOpacity).mul(edgeGate), diffuseColor.a)
 })()
 
 function createVfxSpriteMaterial(mode = 'normal', initialFrame = null, colorHex = 0xffffff, opacity = 1) {
@@ -157,13 +214,10 @@ function createVfxSpriteMaterial(mode = 'normal', initialFrame = null, colorHex 
   const isFireSmoke = mode === 'firesmoke'
   const isPremult = mode === 'premult'
   const useAssocBlend = isFireSmoke || isPremult
-  const subUv = uniform(new T.Vector4(1, 1, 0, 0))
-  const subUvNext = uniform(new T.Vector4(1, 1, 0, 0))
-  const frameMix = uniform(0)
   const initTex = initialFrame ? (initialFrame.tex ?? initialFrame) : null
-  const texNode = texture(initTex ?? _dummyVfxTex)
 
   const mat = new SpriteNodeMaterial({
+    map: initTex ?? _dummyVfxTex,
     color: colorHex,
     opacity,
     transparent: true,
@@ -178,59 +232,35 @@ function createVfxSpriteMaterial(mode = 'normal', initialFrame = null, colorHex 
     mat.blendSrcAlpha = T.OneFactor
     mat.blendDstAlpha = T.OneMinusSrcAlphaFactor
   }
-  mat.userData.subUv = subUv
-  mat.userData.subUvNext = subUvNext
-  mat.userData.frameMix = frameMix
-  mat.userData.texNode = texNode
+  mat.vfxSubUv = new T.Vector4(
+    initialFrame?.rx ?? 1,
+    initialFrame?.ry ?? 1,
+    initialFrame?.ox ?? 0,
+    initialFrame?.oy ?? 0,
+  )
+  mat.vfxSubUvNext = mat.vfxSubUv.clone()
+  mat.vfxParams = new T.Vector4(0, 0, 0, 0)
+  mat.rotation = 1e-5
   mat.userData.vfxMode = mode
-  if (initialFrame) {
-    subUv.value.set(initialFrame.rx ?? 1, initialFrame.ry ?? 1, initialFrame.ox ?? 0, initialFrame.oy ?? 0)
-    subUvNext.value.copy(subUv.value)
-  }
-
-  const baseUv = uv()
-  const uvCur = baseUv.mul(subUv.xy).add(subUv.zw)
-  const uvNext = baseUv.mul(subUvNext.xy).add(subUvNext.zw)
-
-  mat.colorNode = Fn(() => {
-    const s0 = texNode.sample(uvCur)
-    const s1 = texNode.sample(uvNext)
-    const sampled = select(frameMix.greaterThan(0.001), mix(s0, s1, frameMix), s0)
-    const tint = materialReference('color', 'color')
-    return vec4(tint.mul(sampled.rgb), sampled.a)
-  })()
-
+  mat.colorNode = _vfxSpriteColorNode
   if (isFireSmoke) {
-    mat.outputNode = Fn(() => {
-      const edgeGate = smoothstep(0.0, 0.015, diffuseColor.a)
-      const firePeak = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)).mul(edgeGate)
-      const fireEmis = mix(float(1.0), float(1.85), smoothstep(0.035, 0.26, firePeak))
-      return vec4(diffuseColor.rgb.mul(materialOpacity).mul(fireEmis).mul(edgeGate), diffuseColor.a)
-    })()
+    mat.outputNode = _vfxFireSmokeOutputNode
   } else if (isPremult) {
-    mat.outputNode = Fn(() => {
-      const edgeGate = smoothstep(0.0, 0.015, diffuseColor.a)
-      return vec4(diffuseColor.rgb.mul(materialOpacity).mul(edgeGate), diffuseColor.a)
-    })()
+    mat.outputNode = _vfxPremultOutputNode
   }
-
   return mat
 }
 
 function applySpriteFrame(mat, frame, nextFrame = null, mixVal = 0) {
   if (!mat || !frame) return
   const tex = frame.tex ?? frame
-  if (mat.userData.texNode) {
-    if (mat.userData.texNode.value !== tex) mat.userData.texNode.value = tex
-  } else if (mat.map !== tex) {
-    mat.map = tex
-  }
-  mat.userData.subUv?.value.set(frame.rx ?? 1, frame.ry ?? 1, frame.ox ?? 0, frame.oy ?? 0)
+  if (mat.map !== tex) mat.map = tex
+  mat.vfxSubUv?.set(frame.rx ?? 1, frame.ry ?? 1, frame.ox ?? 0, frame.oy ?? 0)
   if (nextFrame && mixVal > 0.001) {
-    mat.userData.subUvNext?.value.set(nextFrame.rx ?? 1, nextFrame.ry ?? 1, nextFrame.ox ?? 0, nextFrame.oy ?? 0)
-    if (mat.userData.frameMix) mat.userData.frameMix.value = mixVal
-  } else if (mat.userData.frameMix) {
-    mat.userData.frameMix.value = 0
+    mat.vfxSubUvNext?.set(nextFrame.rx ?? 1, nextFrame.ry ?? 1, nextFrame.ox ?? 0, nextFrame.oy ?? 0)
+    if (mat.vfxParams) mat.vfxParams.x = mixVal
+  } else if (mat.vfxParams) {
+    mat.vfxParams.x = 0
   }
 }
 
@@ -308,8 +338,39 @@ function makeRng(seed, time) {
   return () => ((state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296)
 }
 
-function releaseMissile(m) {
+const MAX_ACTIVE_PARTICLES = 320
+const MAX_ACTIVE_CASINGS = 120
+const MAX_ACTIVE_MISSILES = 96
+const _vfxTmpCur = new T.Vector3()
+const _vfxTmpNxt = new T.Vector3()
+const _vfxBurstStart = new T.Vector3()
+const _vfxBurstEnd = new T.Vector3()
+
+function disposeMissileModel(model) {
+  if (!model) return
+  model.traverse(n => {
+    if (n.isSkinnedMesh && n.skeleton) n.skeleton.dispose()
+  })
+}
+
+function releaseMissile(m, missilePools = null) {
   m.root.removeFromParent()
+  if (m.pooledModel && m.poolKey && missilePools) {
+    m.pooledModel.removeFromParent()
+    let pool = missilePools.get(m.poolKey)
+    if (!pool) {
+      pool = []
+      missilePools.set(m.poolKey, pool)
+    }
+    if (pool.length < 16) {
+      m.pooledModel.rotation.set(0, 0, 0)
+      pool.push(m.pooledModel)
+    } else {
+      disposeMissileModel(m.pooledModel)
+    }
+  } else if (m.pooledModel) {
+    disposeMissileModel(m.pooledModel)
+  }
   for (const mt of m.matsToDispose ?? []) mt.dispose()
 }
 
@@ -328,6 +389,14 @@ export class Sc2VfxRuntime {
   #buildingDeaths = null
   #particles = []
   #spritePools = {normal: [], premult: [], additive: [], firesmoke: []}
+  #spritePoolMinted = {normal: 0, additive: 0, firesmoke: 0, premult: 0}
+  #casingPool = []
+  #beamPool = []
+  #conePool = []
+  #tracerPool = []
+  #missileBoltPool = []
+  #missileWakePool = []
+  #missileGlbPools = new Map()
   #gpuTexQueue = []
   #gpuQueued = new Set()
   #gpuUploaded = new Set()
@@ -423,6 +492,25 @@ export class Sc2VfxRuntime {
       const tex = this.#texLoader.load(
         url,
         loaded => {
+          const img = loaded?.image
+          const area = img ? (img.naturalWidth || img.width || 0) * (img.naturalHeight || img.height || 0) : 0
+          // Pre-decode & Y-flip only very large flipbook atlases (>= 1024x1024) off-thread
+          // so smaller 512px textures don't saturate Chrome's createImageBitmap queue in P0.
+          if (typeof createImageBitmap === 'function' && img && area >= 1024 * 1024) {
+            createImageBitmap(img, {imageOrientation: 'flipY', premultiplyAlpha: 'none'})
+              .then(bmp => {
+                loaded.image = bmp
+                loaded.flipY = false
+                loaded.needsUpdate = true
+                onTex?.(loaded)
+                resolve(loaded)
+              })
+              .catch(() => {
+                onTex?.(loaded)
+                resolve(loaded)
+              })
+            return
+          }
           onTex?.(loaded)
           resolve(loaded)
         },
@@ -446,60 +534,71 @@ export class Sc2VfxRuntime {
     const isBitmapLike = val =>
       Boolean(val && typeof val === 'object' && typeof val.close === 'function' && 'width' in val)
 
-    const hdJobs = wanted.map(packPath => {
-      this.#flipbooksLoaded.add(packPath)
-      return this.#loader.loadModule(packPath).then(async mod => {
-        const hd = mod?.default ?? Object.values(mod ?? {}).find(v => v?.textures)
-        if (!hd?.textures) return
-        const texDecodes = []
-        for (const [key, entry] of Object.entries(hd.textures)) {
-          const directBmp = entry && typeof entry === 'object' && isBitmapLike(entry.bitmap) ? entry.bitmap : null
-          const url = directBmp ? null : (typeof entry === 'string' ? entry : entry?.url)
-          if (!directBmp && !url) continue
-          this.#hdOverrideKeys.add(key)
-          if (entry?.cols && entry?.rows) {
-            this.#hdGridSpecs[key] = {cols: entry.cols | 0, rows: entry.rows | 0}
-          }
-          const prevTex = this.#textures[key]
-          const installHdTex = (tex, initial) => {
-            if (initial) {
-              tex.colorSpace = T.SRGBColorSpace
-              tex.anisotropy = 4
-              tex.userData.premultipliedHd = entry?.premultiplied !== false
-              this.#textures[key] = tex
-              if (prevTex && prevTex !== tex) prevTex.dispose()
-              for (const qk of Object.keys(this.#quadrants)) {
-                if (qk === key || qk.startsWith(`${key}:`)) delete this.#quadrants[qk]
-              }
+    // Stream combat flipbook packs sequentially with yields so multi-megabyte script evaluation
+    // and Image decode never stack into a single 500-800ms post-reveal hitch.
+    const loadPacksSequentially = async () => {
+      for (const packPath of wanted) {
+        this.#flipbooksLoaded.add(packPath)
+        try {
+          const mod = await this.#loader.loadModule(packPath)
+          const hd = mod?.default ?? Object.values(mod ?? {}).find(v => v?.textures)
+          if (!hd?.textures) continue
+          const entries = Object.entries(hd.textures)
+          for (let i = 0; i < entries.length; i += 2) {
+            const batch = entries.slice(i, i + 2)
+            const texDecodes = []
+            for (const [key, entry] of batch) {
+              const directBmp = entry && typeof entry === 'object' && isBitmapLike(entry.bitmap) ? entry.bitmap : null
+              const url = directBmp ? null : (typeof entry === 'string' ? entry : entry?.url)
+              if (!directBmp && !url) continue
+              this.#hdOverrideKeys.add(key)
               if (entry?.cols && entry?.rows) {
-                const fresh = this.getFrames(key, entry.cols, entry.rows)
-                if (fresh?.length) {
-                  for (const p of this.#particles) {
-                    if (p.frames?.[0]?.key === key) p.frames = fresh
-                  }
-                }
+                this.#hdGridSpecs[key] = {cols: entry.cols | 0, rows: entry.rows | 0}
               }
-              return
+              const prevTex = this.#textures[key]
+              const installHdTex = (tex, initial) => {
+                if (initial) {
+                  tex.colorSpace = T.SRGBColorSpace
+                  configureVfxBillboardTexture(tex)
+                  tex.userData.premultipliedHd = entry?.premultiplied !== false
+                  this.#textures[key] = tex
+                  if (prevTex && prevTex !== tex) prevTex.dispose()
+                  for (const qk of Object.keys(this.#quadrants)) {
+                    if (qk === key || qk.startsWith(`${key}:`)) delete this.#quadrants[qk]
+                  }
+                  if (entry?.cols && entry?.rows) {
+                    const fresh = this.getFrames(key, entry.cols, entry.rows)
+                    if (fresh?.length) {
+                      for (const p of this.#particles) {
+                        if (p.frames?.[0]?.key === key) p.frames = fresh
+                      }
+                    }
+                  }
+                  return
+                }
+                if (!entry?.prewarm || this.#gpuUploaded.has(tex) || this.#gpuQueued.has(tex)) return
+                this.#gpuQueued.add(tex)
+                this.#gpuTexQueue.push(tex)
+              }
+              if (directBmp) {
+                const tex = new T.Texture(directBmp)
+                tex.flipY = false
+                tex.needsUpdate = true
+                installHdTex(tex, true)
+                installHdTex(tex, false)
+              } else {
+                texDecodes.push(this.#loadTexAsync(url, installHdTex))
+              }
             }
-            if (!entry?.prewarm || this.#gpuUploaded.has(tex) || this.#gpuQueued.has(tex)) return
-            this.#gpuQueued.add(tex)
-            this.#gpuTexQueue.unshift(tex)
+            if (texDecodes.length) await Promise.allSettled(texDecodes)
+            await new Promise(resolve => setTimeout(resolve, 16))
           }
-          if (directBmp) {
-            const tex = new T.Texture(directBmp)
-            tex.flipY = false
-            tex.needsUpdate = true
-            installHdTex(tex, true)
-            installHdTex(tex, false)
-          } else {
-            texDecodes.push(this.#loadTexAsync(url, installHdTex))
-          }
+        } catch {
+          this.#flipbooksLoaded.delete(packPath)
         }
-        if (texDecodes.length) await Promise.allSettled(texDecodes)
-      }).catch(() => {
-        this.#flipbooksLoaded.delete(packPath)
-      })
-    })
+        await new Promise(resolve => setTimeout(resolve, 32))
+      }
+    }
 
     if (this.#modelFactory) {
       for (const mk of [
@@ -510,7 +609,7 @@ export class Sc2VfxRuntime {
         if (SC2_MODEL_PACKS[mk]) this.#modelFactory.loadGltf(mk, 'idle').catch(() => null)
       }
     }
-    return Promise.allSettled(hdJobs).then(() => {})
+    return loadPacksSequentially()
   }
 
   async #ingestVfxPack(pack) {
@@ -519,39 +618,48 @@ export class Sc2VfxRuntime {
       Boolean(val && typeof val === 'object' && typeof val.close === 'function' && 'width' in val)
     this.#emitters = {...this.#emitters, ...(pack.emitters ?? {})}
     const prioritySet = new Set(PRIORITY_VFX_TEX_KEYS)
-    const texDecodes = []
-    for (const [key, val] of Object.entries(pack.textures)) {
-      if (this.#hdOverrideKeys.has(key) || this.#textures[key]) {
-        if (isBitmapLike(val)) {
-          try { val.close() } catch { /* ignore */ }
-        }
-        continue
-      }
-      if (isBitmapLike(val)) {
-        const tex = new T.Texture(val)
-        tex.flipY = false
-        tex.colorSpace = T.SRGBColorSpace
-        tex.needsUpdate = true
-        this.#textures[key] = tex
-        if (!this.#gpuUploaded.has(tex)) {
-          if (prioritySet.has(key)) this.#gpuTexQueue.unshift(tex)
-          else this.#gpuTexQueue.push(tex)
-        }
-        continue
-      }
-      if (typeof val !== 'string') continue
-      texDecodes.push(
-        this.#loadTexAsync(val, (tex, initial) => {
-          if (initial) {
-            tex.colorSpace = T.SRGBColorSpace
-            this.#textures[key] = tex
-            return
+    const entries = Object.entries(pack.textures)
+    // Decode textures in small paced batches so 90+ Image/createObjectURL calls never stall rAF.
+    for (let i = 0; i < entries.length; i += 6) {
+      const batch = entries.slice(i, i + 6)
+      const texDecodes = []
+      for (const [key, val] of batch) {
+        if (this.#hdOverrideKeys.has(key) || this.#textures[key]) {
+          if (isBitmapLike(val)) {
+            try { val.close() } catch { /* ignore */ }
           }
-          if (this.#gpuUploaded.has(tex)) return
-          if (prioritySet.has(key)) this.#gpuTexQueue.unshift(tex)
-          else this.#gpuTexQueue.push(tex)
-        }),
-      )
+          continue
+        }
+        if (isBitmapLike(val)) {
+          const tex = new T.Texture(val)
+          tex.flipY = false
+          tex.colorSpace = T.SRGBColorSpace
+          configureVfxBillboardTexture(tex)
+          tex.needsUpdate = true
+          this.#textures[key] = tex
+          if (!this.#gpuUploaded.has(tex)) {
+            if (prioritySet.has(key)) this.#gpuTexQueue.unshift(tex)
+            else this.#gpuTexQueue.push(tex)
+          }
+          continue
+        }
+        if (typeof val !== 'string') continue
+        texDecodes.push(
+          this.#loadTexAsync(val, (tex, initial) => {
+            if (initial) {
+              tex.colorSpace = T.SRGBColorSpace
+              configureVfxBillboardTexture(tex)
+              this.#textures[key] = tex
+              return
+            }
+            if (this.#gpuUploaded.has(tex)) return
+            if (prioritySet.has(key)) this.#gpuTexQueue.unshift(tex)
+            else this.#gpuTexQueue.push(tex)
+          }),
+        )
+      }
+      if (texDecodes.length) await Promise.allSettled(texDecodes)
+      if (i + 6 < entries.length) await new Promise(resolve => setTimeout(resolve, 4))
     }
     this.getFrames('sparks4', 2, 2)
     this.getFrames('bloodsquirtrandom_r1', 2, 2)
@@ -559,7 +667,6 @@ export class Sc2VfxRuntime {
     this.getFrames('explosiona1_orange', 8, 8)
     this.getFrames('fireboom1', 8, 8)
     this.getFrames('blueboom1', 8, 8)
-    await Promise.allSettled(texDecodes)
   }
 
   ensureMenuLoaded() {
@@ -706,6 +813,30 @@ export class Sc2VfxRuntime {
       safeInitTexture(renderer, tex)
       work++
     }
+    // Pre-allocate pooled VFX SpriteNodeMaterials once during idle frames so 100+ particle building
+    // detonations reuse warm pool slots instead of constructing 100 SpriteNodeMaterials in 1 frame.
+    if (work === 0 && this.#shadersPrewarmed) {
+      const poolTargets = [
+        ['normal', 36],
+        ['additive', 24],
+        ['firesmoke', 12],
+        ['premult', 8],
+      ]
+      let minted = 0
+      for (let i = 0; i < poolTargets.length && minted < 6; i++) {
+        const [mode, targetCount] = poolTargets[i]
+        const pool = this.#spritePools[mode]
+        while (this.#spritePoolMinted[mode] < targetCount && pool.length < targetCount && minted < 6) {
+          const mat = createVfxSpriteMaterial(mode, null, 0xffffff, 1)
+          const sprite = new T.Sprite(mat)
+          sprite.visible = false
+          pool.push({sprite, mat})
+          this.#spritePoolMinted[mode]++
+          minted++
+        }
+      }
+      if (minted > 0) work += 1
+    }
     return work
   }
 
@@ -716,7 +847,7 @@ export class Sc2VfxRuntime {
       applySpriteFrame(item.mat, firstFrame)
       item.mat.color.setHex(colorHex)
       item.mat.opacity = 1
-      item.mat.rotation = 0
+      item.mat.rotation = 1e-5
       item.sprite.visible = true
       return item
     }
@@ -741,7 +872,28 @@ export class Sc2VfxRuntime {
 
   #lastDrawTime = 0
 
+  #acquireCasing() {
+    if (this.#casingPool.length > 0) {
+      const m = this.#casingPool.pop()
+      m.visible = true
+      return m
+    }
+    return new T.Mesh(this.#casingGeo, this.#casingMat)
+  }
+
+  #releaseCasing(mesh) {
+    if (!mesh) return
+    mesh.removeFromParent()
+    if (this.#casingPool.length < MAX_ACTIVE_CASINGS) {
+      this.#casingPool.push(mesh)
+    }
+  }
+
   #spawnSpriteParticle(scene, cfg) {
+    if (this.#particles.length >= MAX_ACTIVE_PARTICLES) {
+      const oldest = this.#particles.shift()
+      if (oldest) this.#releaseParticle(oldest)
+    }
     const firstFrame = cfg.frames[cfg.frame0 ?? 0]
     const isFireSmoke = Boolean(
       cfg.fireSmoke || (!cfg.additive && firstFrame?.key && FIRE_SMOKE_TEX_SET.has(firstFrame.key))
@@ -749,7 +901,8 @@ export class Sc2VfxRuntime {
     const isPremultHd = Boolean(!isFireSmoke && !cfg.additive && firstFrame?.tex?.userData?.premultipliedHd)
     const mode = isFireSmoke ? 'firesmoke' : (cfg.additive ? 'additive' : (isPremultHd ? 'premult' : 'normal'))
     const {sprite: sp, mat} = this.#acquireSprite(mode, firstFrame, cfg.colorHex ?? 0xffffff)
-    mat.rotation = cfg.rotation ?? 0
+    const rotInit = cfg.rotation ?? 0
+    mat.rotation = rotInit === 0 ? 1e-5 : rotInit
     sp.renderOrder = cfg.renderOrder ?? (isFireSmoke ? RENDER_ORDER.VFX_FLAME : (cfg.additive ? RENDER_ORDER.VFX_GLOW : RENDER_ORDER.VFX_SMOKE))
     sp.position.set(cfg.x, cfg.y, cfg.z)
     sp.scale.set(cfg.size0, cfg.size0, 1)
@@ -944,39 +1097,117 @@ export class Sc2VfxRuntime {
     return emitted
   }
 
+  #releaseBeam(b) {
+    b.group.removeFromParent()
+    b.group.visible = false
+    const pool = b.isCone ? this.#conePool : this.#beamPool
+    if (pool.length < 48) {
+      pool.push(b)
+    } else {
+      for (const mt of b.mats ?? []) mt.dispose()
+    }
+  }
+
+  #releaseTracer(tr) {
+    tr.mesh.removeFromParent()
+    tr.mesh.visible = false
+    if (this.#tracerPool.length < 64) {
+      this.#tracerPool.push(tr)
+    } else {
+      for (const mt of tr.mats ?? []) mt.dispose()
+    }
+  }
+
+  #acquireTracer(streakTex, segLen, dir, startVec, endVec, lerpT, dist, born, life) {
+    let tr = this.#tracerPool.pop()
+    if (!tr) {
+      const group = new T.Group()
+      const outerMat = new T.MeshBasicMaterial({
+        map: streakTex,
+        color: 0xff8c18,
+        transparent: true,
+        depthWrite: false,
+        toneMapped: false,
+        blending: T.NormalBlending,
+        side: T.DoubleSide,
+      })
+      const outerMesh = new T.Mesh(this.#axialCenterGeo, outerMat)
+      outerMesh.renderOrder = RENDER_ORDER.VFX_PROJECTILE
+      const coreMat = new T.MeshBasicMaterial({
+        map: streakTex,
+        color: 0xfff8d6,
+        transparent: true,
+        depthWrite: false,
+        toneMapped: false,
+        blending: T.AdditiveBlending,
+        side: T.DoubleSide,
+      })
+      const coreMesh = new T.Mesh(this.#axialCenterGeo, coreMat)
+      coreMesh.renderOrder = RENDER_ORDER.VFX_GLOW
+      group.add(outerMesh, coreMesh)
+      tr = {
+        mesh: group,
+        outerMesh,
+        coreMesh,
+        mats: [outerMat, coreMat],
+        start: new T.Vector3(),
+        end: new T.Vector3(),
+        dir: new T.Vector3(),
+        dist: 0,
+        segLen: 0,
+        born: 0,
+        life: 0,
+      }
+    } else {
+      if (tr.mats[0].map !== streakTex) {
+        tr.mats[0].map = streakTex
+        tr.mats[0].needsUpdate = true
+      }
+      if (tr.mats[1].map !== streakTex) {
+        tr.mats[1].map = streakTex
+        tr.mats[1].needsUpdate = true
+      }
+      tr.mats[0].opacity = 1
+      tr.mats[1].opacity = 1
+    }
+    tr.outerMesh.scale.set(9.5, 9.5, segLen)
+    tr.coreMesh.scale.set(5.2, 5.2, segLen * 0.92)
+    tr.mesh.quaternion.setFromUnitVectors(AXIS_Z, dir)
+    tr.mesh.position.lerpVectors(startVec, endVec, lerpT)
+    tr.mesh.visible = true
+    tr.start.copy(startVec)
+    tr.end.copy(endVec)
+    tr.dir.copy(dir)
+    tr.dist = dist
+    tr.segLen = segLen
+    tr.born = born
+    tr.life = life
+    return tr
+  }
+
   #spawnTexturedBeam(scene, startVec, endVec, texKey, colorHex, width, life, time, additive = true, coreHex = 0xffffff) {
     const tex = this.#textures[texKey] ?? this.#textures.lazerbeam1_blue1_blend7b ?? this.#textures.lazerbolt1_blue_lines1 ?? this.#textures.glow_yellow1
     if (!tex) return false
-    const delta = endVec.clone().sub(startVec)
+    const delta = _vfxTmpNxt.subVectors(endVec, startVec)
     const len = delta.length()
     if (len < 1) return false
-    const dir = delta.clone().divideScalar(len)
-    const mid = startVec.clone().addScaledVector(delta, 0.5)
+    const dir = _vfxTmpCur.copy(delta).multiplyScalar(1 / len)
 
-    // True axial crossed 2-plane beam aligned along +Z -> dir (V runs along length, U across width)
-    const group = new T.Group()
-    group.position.copy(mid)
-    group.quaternion.setFromUnitVectors(AXIS_Z, dir)
+    let b = this.#beamPool.pop()
+    if (!b) {
+      const group = new T.Group()
+      const outerMat = new T.MeshBasicMaterial({
+        map: tex,
+        color: colorHex,
+        transparent: true,
+        depthWrite: false,
+        toneMapped: false,
+        blending: T.NormalBlending,
+        side: T.DoubleSide,
+      })
+      const outerMesh = new T.Mesh(this.#axialCenterGeo, outerMat)
+      outerMesh.renderOrder = RENDER_ORDER.VFX_PROJECTILE
 
-    // Outer saturated NormalBlending layer guarantees high contrast on bright whitebox/snow floors
-    const outerMat = new T.MeshBasicMaterial({
-      map: tex,
-      color: colorHex,
-      transparent: true,
-      depthWrite: false,
-      toneMapped: false,
-      blending: T.NormalBlending,
-      side: T.DoubleSide,
-    })
-    const outerMesh = new T.Mesh(this.#axialCenterGeo, outerMat)
-    outerMesh.renderOrder = RENDER_ORDER.VFX_PROJECTILE
-    outerMesh.scale.set(width * 1.25, width * 1.25, len)
-    group.add(outerMesh)
-
-    const mats = [outerMat]
-    let coreMesh = null
-    let razorMesh = null
-    if (additive) {
       const coreMat = new T.MeshBasicMaterial({
         map: tex,
         color: coreHex,
@@ -986,13 +1217,9 @@ export class Sc2VfxRuntime {
         blending: T.AdditiveBlending,
         side: T.DoubleSide,
       })
-      coreMesh = new T.Mesh(this.#axialCenterGeo, coreMat)
+      const coreMesh = new T.Mesh(this.#axialCenterGeo, coreMat)
       coreMesh.renderOrder = RENDER_ORDER.VFX_GLOW
-      coreMesh.scale.set(width * 0.62, width * 0.62, len)
-      group.add(coreMesh)
-      mats.push(coreMat)
 
-      // Untextured surgical HDR core filament so beams/lasers stay razor-sharp at 4K Retina zoom
       const razorMat = new T.MeshBasicMaterial({
         color: 0xffffff,
         transparent: true,
@@ -1001,15 +1228,38 @@ export class Sc2VfxRuntime {
         blending: T.AdditiveBlending,
         side: T.DoubleSide,
       })
-      razorMesh = new T.Mesh(this.#axialCenterGeo, razorMat)
+      const razorMesh = new T.Mesh(this.#axialCenterGeo, razorMat)
       razorMesh.renderOrder = RENDER_ORDER.VFX_GLOW + 1
-      razorMesh.scale.set(Math.max(1.1, width * 0.16), Math.max(1.1, width * 0.16), len * 0.98)
-      group.add(razorMesh)
-      mats.push(razorMat)
+      group.add(outerMesh, coreMesh, razorMesh)
+      b = {group, outerMesh, coreMesh, razorMesh, mats: [outerMat, coreMat, razorMat], born: 0, life: 0, width: 0, len: 0, isCone: false}
+    } else {
+      const [outerMat, coreMat, razorMat] = b.mats
+      if (outerMat.map !== tex) { outerMat.map = tex; outerMat.needsUpdate = true }
+      outerMat.color.setHex(colorHex)
+      outerMat.opacity = 1
+      if (coreMat.map !== tex) { coreMat.map = tex; coreMat.needsUpdate = true }
+      coreMat.color.setHex(coreHex)
+      coreMat.opacity = 1
+      razorMat.opacity = 1
     }
 
-    scene.add(group)
-    this.#beams.push({group, outerMesh, coreMesh, razorMesh, mats, born: time, life, width, len})
+    b.group.position.copy(startVec).addScaledVector(delta, 0.5)
+    b.group.quaternion.setFromUnitVectors(AXIS_Z, dir)
+    b.group.visible = true
+    b.outerMesh.scale.set(width * 1.25, width * 1.25, len)
+    b.coreMesh.visible = additive
+    b.razorMesh.visible = additive
+    if (additive) {
+      b.coreMesh.scale.set(width * 0.62, width * 0.62, len)
+      b.razorMesh.scale.set(Math.max(1.1, width * 0.16), Math.max(1.1, width * 0.16), len * 0.98)
+    }
+    b.born = time
+    b.life = life
+    b.width = width
+    b.len = len
+
+    scene.add(b.group)
+    this.#beams.push(b)
     return true
   }
 
@@ -1017,39 +1267,55 @@ export class Sc2VfxRuntime {
   #spawnDirectionalMuzzleCone(scene, startVec, dir, colorHex, width, length, life, time) {
     const tex = this.#textures.gunflash1 ?? this.#textures.gunflash1_r1 ?? this.#textures.firestreak7
     if (!tex) return
-    const group = new T.Group()
-    group.position.copy(startVec)
-    group.quaternion.setFromUnitVectors(AXIS_Z, dir)
+    let b = this.#conePool.pop()
+    if (!b) {
+      const group = new T.Group()
+      const outerMat = new T.MeshBasicMaterial({
+        map: tex,
+        color: colorHex,
+        transparent: true,
+        depthWrite: false,
+        toneMapped: false,
+        blending: T.NormalBlending,
+        side: T.DoubleSide,
+      })
+      const outerMesh = new T.Mesh(this.#axialForwardGeo, outerMat)
+      outerMesh.renderOrder = RENDER_ORDER.VFX_PROJECTILE
 
-    const outerMat = new T.MeshBasicMaterial({
-      map: tex,
-      color: colorHex,
-      transparent: true,
-      depthWrite: false,
-      toneMapped: false,
-      blending: T.NormalBlending,
-      side: T.DoubleSide,
-    })
-    const outerMesh = new T.Mesh(this.#axialForwardGeo, outerMat)
-    outerMesh.renderOrder = RENDER_ORDER.VFX_PROJECTILE
-    outerMesh.scale.set(width, width, length)
+      const coreMat = new T.MeshBasicMaterial({
+        map: tex,
+        color: 0xfff8dc,
+        transparent: true,
+        depthWrite: false,
+        toneMapped: false,
+        blending: T.AdditiveBlending,
+        side: T.DoubleSide,
+      })
+      const coreMesh = new T.Mesh(this.#axialForwardGeo, coreMat)
+      coreMesh.renderOrder = RENDER_ORDER.VFX_GLOW
+      group.add(outerMesh, coreMesh)
+      b = {group, outerMesh, coreMesh, razorMesh: null, mats: [outerMat, coreMat], born: 0, life: 0, width: 0, len: 0, isCone: true}
+    } else {
+      const [outerMat, coreMat] = b.mats
+      if (outerMat.map !== tex) { outerMat.map = tex; outerMat.needsUpdate = true }
+      outerMat.color.setHex(colorHex)
+      outerMat.opacity = 1
+      if (coreMat.map !== tex) { coreMat.map = tex; coreMat.needsUpdate = true }
+      coreMat.opacity = 1
+    }
 
-    const coreMat = new T.MeshBasicMaterial({
-      map: tex,
-      color: 0xfff8dc,
-      transparent: true,
-      depthWrite: false,
-      toneMapped: false,
-      blending: T.AdditiveBlending,
-      side: T.DoubleSide,
-    })
-    const coreMesh = new T.Mesh(this.#axialForwardGeo, coreMat)
-    coreMesh.renderOrder = RENDER_ORDER.VFX_GLOW
-    coreMesh.scale.set(width * 0.62, width * 0.62, length * 0.85)
+    b.group.position.copy(startVec)
+    b.group.quaternion.setFromUnitVectors(AXIS_Z, dir)
+    b.group.visible = true
+    b.outerMesh.scale.set(width, width, length)
+    b.coreMesh.scale.set(width * 0.62, width * 0.62, length * 0.85)
+    b.born = time
+    b.life = life
+    b.width = width
+    b.len = length
 
-    group.add(outerMesh, coreMesh)
-    scene.add(group)
-    this.#beams.push({group, outerMesh, coreMesh, mats: [outerMat, coreMat], born: time, life, width, len: length, isCone: true})
+    scene.add(b.group)
+    this.#beams.push(b)
   }
 
   // 04A launches one round per shot. Both paths use the observed flight
@@ -1114,19 +1380,30 @@ export class Sc2VfxRuntime {
     const life = pod?.duration ?? Math.max(0.11, Math.min(0.90, dist / speed))
 
     let root = null
+    let pooledModel = null
+    let poolKey = ''
+    let pooledWake = null
+    let pooledBolt = null
     const matsToDispose = []
     if (spec.glb && this.#modelFactory) {
       const gltf = this.#modelFactory.getResolvedGltf(spec.glb)
       if (gltf) {
         root = new T.Group()
-        const model = SkeletonUtils.clone(gltf.scene)
-        model.scale.setScalar(SC2_SCALE * (spec.scale ?? 1.5))
-        model.traverse(n => {
-          if (!n.isMesh) return
-          n.castShadow = false
-          n.receiveShadow = false
-          n.frustumCulled = false
-        })
+        const sVal = spec.scale ?? 1.5
+        poolKey = `${spec.glb}|${sVal}`
+        const pool = this.#missileGlbPools.get(poolKey)
+        let model = pool && pool.length > 0 ? pool.pop() : null
+        if (!model) {
+          model = SkeletonUtils.clone(gltf.scene)
+          model.scale.setScalar(SC2_SCALE * sVal)
+          model.traverse(n => {
+            if (!n.isMesh) return
+            n.castShadow = false
+            n.receiveShadow = false
+            n.frustumCulled = false
+          })
+        }
+        pooledModel = model
         root.add(model)
 
         // Attach axial rocket flame / spine wake extending backward along -Z behind the 3D warhead
@@ -1135,22 +1412,29 @@ export class Sc2VfxRuntime {
           if (wakeTex) {
             const wLen = spec.wakeLen ?? 26
             const wWidth = Math.max(10, wLen * 0.42)
-            const wakeMat = new T.MeshBasicMaterial({
-              map: wakeTex,
-              color: spec.wakeHex ?? 0xff8a24,
-              transparent: true,
-              depthWrite: false,
-              toneMapped: false,
-              blending: T.NormalBlending,
-              side: T.DoubleSide,
-            })
-            const wakeMesh = new T.Mesh(this.#axialForwardGeo, wakeMat)
-            wakeMesh.renderOrder = RENDER_ORDER.VFX_PROJECTILE
+            let wakeItem = this.#missileWakePool.pop()
+            if (!wakeItem) {
+              const wakeMat = new T.MeshBasicMaterial({
+                map: wakeTex,
+                color: spec.wakeHex ?? 0xff8a24,
+                transparent: true,
+                depthWrite: false,
+                toneMapped: false,
+                blending: T.NormalBlending,
+                side: T.DoubleSide,
+              })
+              const wakeMesh = new T.Mesh(this.#axialForwardGeo, wakeMat)
+              wakeMesh.renderOrder = RENDER_ORDER.VFX_PROJECTILE
+              wakeItem = {mesh: wakeMesh, mat: wakeMat}
+            } else {
+              if (wakeItem.mat.map !== wakeTex) wakeItem.mat.map = wakeTex
+              wakeItem.mat.color.setHex(spec.wakeHex ?? 0xff8a24)
+            }
             // Place tail at -wLen..0 so v=0 (tapered tail) is at -wLen and v=1 (bright head) meets the warhead at z=0
-            wakeMesh.position.z = -wLen * 0.92
-            wakeMesh.scale.set(wWidth, wWidth, wLen)
-            root.add(wakeMesh)
-            matsToDispose.push(wakeMat)
+            wakeItem.mesh.position.set(0, 0, -wLen * 0.92)
+            wakeItem.mesh.scale.set(wWidth, wWidth, wLen)
+            root.add(wakeItem.mesh)
+            pooledWake = wakeItem
           }
         }
       } else if (SC2_MODEL_PACKS[spec.glb]) {
@@ -1162,26 +1446,23 @@ export class Sc2VfxRuntime {
       const texKey = spec.boltTex || 'firestreak7'
       const tex = this.#textures[texKey] ?? this.#textures.lazerbolt1_blue_lines1 ?? this.#textures.glow_yellow1
       if (!tex) return false
-      root = new T.Group()
       const w = spec.width ?? 13
       const l = spec.len ?? 34
-      // High-contrast NormalBlending outer body + bright core, both strictly aligned along +Z flight direction
-      const outerMat = new T.MeshBasicMaterial({
-        map: tex,
-        color: spec.boltHex ?? 0xff7b1c,
-        transparent: true,
-        depthWrite: false,
-        toneMapped: false,
-        blending: T.NormalBlending,
-        side: T.DoubleSide,
-      })
-      const outerBolt = new T.Mesh(this.#axialCenterGeo, outerMat)
-      outerBolt.renderOrder = RENDER_ORDER.VFX_PROJECTILE
-      outerBolt.scale.set(w, w, l)
-      root.add(outerBolt)
-      matsToDispose.push(outerMat)
-
-      if (spec.additive !== false) {
+      let boltItem = this.#missileBoltPool.pop()
+      if (!boltItem) {
+        const g = new T.Group()
+        const outerMat = new T.MeshBasicMaterial({
+          map: tex,
+          color: spec.boltHex ?? 0xff7b1c,
+          transparent: true,
+          depthWrite: false,
+          toneMapped: false,
+          blending: T.NormalBlending,
+          side: T.DoubleSide,
+        })
+        const outerBolt = new T.Mesh(this.#axialCenterGeo, outerMat)
+        outerBolt.renderOrder = RENDER_ORDER.VFX_PROJECTILE
+        g.add(outerBolt)
         const coreMat = new T.MeshBasicMaterial({
           map: tex,
           color: spec.coreHex ?? 0xffffff,
@@ -1193,18 +1474,36 @@ export class Sc2VfxRuntime {
         })
         const coreBolt = new T.Mesh(this.#axialCenterGeo, coreMat)
         coreBolt.renderOrder = RENDER_ORDER.VFX_GLOW
-        coreBolt.scale.set(w * 0.58, w * 0.58, l * 0.92)
-        root.add(coreBolt)
-        matsToDispose.push(coreMat)
+        g.add(coreBolt)
+        boltItem = {root: g, outerBolt, outerMat, coreBolt, coreMat}
+      } else {
+        if (boltItem.outerMat.map !== tex) boltItem.outerMat.map = tex
+        boltItem.outerMat.color.setHex(spec.boltHex ?? 0xff7b1c)
+        if (boltItem.coreMat.map !== tex) boltItem.coreMat.map = tex
+        boltItem.coreMat.color.setHex(spec.coreHex ?? 0xffffff)
       }
+      boltItem.outerBolt.scale.set(w, w, l)
+      const showCore = spec.additive !== false
+      boltItem.coreBolt.visible = showCore
+      if (showCore) boltItem.coreBolt.scale.set(w * 0.58, w * 0.58, l * 0.92)
+      root = boltItem.root
+      pooledBolt = boltItem
     }
 
+    if (this.#missiles.length >= MAX_ACTIVE_MISSILES) {
+      const oldest = this.#missiles.shift()
+      if (oldest) this.#releaseMissileItem(oldest)
+    }
     root.position.copy(startVec)
     root.lookAt(pod ? pod.curve.v1 : endVec)
     scene.add(root)
     this.#missiles.push({
       scene,
       root,
+      pooledModel,
+      poolKey,
+      pooledWake,
+      pooledBolt,
       pod,
       matsToDispose,
       start: pod?.curve.v0 ?? startVec.clone(),
@@ -2165,55 +2464,20 @@ export class Sc2VfxRuntime {
     const streakTex = this.#textures.firestreak7 ?? this.#textures.lazerbolt1_orange_lines1 ?? this.#textures.glow_yellow1
     const flightLife = 0.115 / Math.sqrt(Math.max(1, rawAtkRate))
     if (streakTex) {
-      const group = new T.Group()
       const segLen = Math.min(dist * 0.72, 96)
-      const outerMat = new T.MeshBasicMaterial({
-        map: streakTex,
-        color: 0xff8c18,
-        transparent: true,
-        depthWrite: false,
-        toneMapped: false,
-        blending: T.NormalBlending,
-        side: T.DoubleSide,
-      })
-      const outerMesh = new T.Mesh(this.#axialCenterGeo, outerMat)
-      outerMesh.renderOrder = RENDER_ORDER.VFX_PROJECTILE
-      outerMesh.scale.set(9.5, 9.5, segLen)
-
-      const coreMat = new T.MeshBasicMaterial({
-        map: streakTex,
-        color: 0xfff8d6,
-        transparent: true,
-        depthWrite: false,
-        toneMapped: false,
-        blending: T.AdditiveBlending,
-        side: T.DoubleSide,
-      })
-      const coreMesh = new T.Mesh(this.#axialCenterGeo, coreMat)
-      coreMesh.renderOrder = RENDER_ORDER.VFX_GLOW
-      coreMesh.scale.set(5.2, 5.2, segLen * 0.92)
-
-      group.add(outerMesh, coreMesh)
-      group.quaternion.setFromUnitVectors(AXIS_Z, dir)
-      group.position.lerpVectors(startVec, targetPt, 0.18)
-      scene.add(group)
-      this.#tracers.push({
-        mesh: group,
-        mats: [outerMat, coreMat],
-        start: startVec.clone(),
-        end: targetPt.clone(),
-        dir: dir.clone(),
-        dist,
-        segLen,
-        born: time,
-        life: flightLife,
-      })
+      const tr = this.#acquireTracer(streakTex, segLen, dir, startVec, targetPt, 0.18, dist, time, flightLife)
+      scene.add(tr.mesh)
+      this.#tracers.push(tr)
     }
 
-    // 3. Ejecting brass shell casing per thick tracer bolt
+    // 3. Ejecting brass shell casing per thick tracer bolt (pooled & capped)
+    if (this.#casings.length >= MAX_ACTIVE_CASINGS) {
+      const oldest = this.#casings.shift()
+      if (oldest) this.#releaseCasing(oldest.mesh)
+    }
     const rightX = -dir.z
     const rightZ = dir.x
-    const casing = new T.Mesh(this.#casingGeo, this.#casingMat)
+    const casing = this.#acquireCasing()
     casing.position.copy(startVec)
     scene.add(casing)
     const groundY = groundHeightAt ? groundHeightAt(startVec.x, startVec.z) : 0
@@ -2291,8 +2555,8 @@ export class Sc2VfxRuntime {
 
   #stepMarineBursts(time, getActor, playAt = null, simSpeed = 1) {
     if (!this.#marineBursts.length) return
-    const liveStart = new T.Vector3()
-    const liveEnd = new T.Vector3()
+    const liveStart = _vfxBurstStart
+    const liveEnd = _vfxBurstEnd
     for (let i = this.#marineBursts.length - 1; i >= 0; i--) {
       const b = this.#marineBursts[i]
       const shooter = b.shooterId !== undefined ? getActor?.(b.shooterId) : null
@@ -2367,49 +2631,10 @@ export class Sc2VfxRuntime {
     // 2. High-contrast crossed-plane supersonic rifle tracer (`firestreak7`, v=0 tail -> v=1 bright leading head)
     const streakTex = this.#textures.firestreak7 ?? this.#textures.lazerbolt1_orange_lines1 ?? this.#textures.glow_yellow1
     if (streakTex) {
-      const group = new T.Group()
       const segLen = Math.min(dist * 0.72, 96)
-      const outerMat = new T.MeshBasicMaterial({
-        map: streakTex,
-        color: 0xff8c18,
-        transparent: true,
-        depthWrite: false,
-        toneMapped: false,
-        blending: T.NormalBlending,
-        side: T.DoubleSide,
-      })
-      const outerMesh = new T.Mesh(this.#axialCenterGeo, outerMat)
-      outerMesh.renderOrder = RENDER_ORDER.VFX_PROJECTILE
-      outerMesh.scale.set(9.5, 9.5, segLen)
-
-      const coreMat = new T.MeshBasicMaterial({
-        map: streakTex,
-        color: 0xfff8d6,
-        transparent: true,
-        depthWrite: false,
-        toneMapped: false,
-        blending: T.AdditiveBlending,
-        side: T.DoubleSide,
-      })
-      const coreMesh = new T.Mesh(this.#axialCenterGeo, coreMat)
-      coreMesh.renderOrder = RENDER_ORDER.VFX_GLOW
-      coreMesh.scale.set(5.2, 5.2, segLen * 0.92)
-
-      group.add(outerMesh, coreMesh)
-      group.quaternion.setFromUnitVectors(AXIS_Z, dir)
-      group.position.lerpVectors(startVec, endVec, 0.3)
-      scene.add(group)
-      this.#tracers.push({
-        mesh: group,
-        mats: [outerMat, coreMat],
-        start: startVec.clone(),
-        end: endVec.clone(),
-        dir: dir.clone(),
-        dist,
-        segLen,
-        born: time,
-        life: 0.125,
-      })
+      const tr = this.#acquireTracer(streakTex, segLen, dir, startVec, endVec, 0.3, dist, time, 0.125)
+      scene.add(tr.mesh)
+      this.#tracers.push(tr)
     }
 
     this.emitM3Group(scene, act.launchModelKey || `launch:${weaponEffect}`, startVec.x, startVec.y, startVec.z, seed, time, 1.0)
@@ -2419,9 +2644,13 @@ export class Sc2VfxRuntime {
       weaponEffect === 'GuassRifle' || weaponEffect === 'AutoTurret' ||
       weaponEffect === 'TwinGatlingCannons' || weaponEffect === 'P38ScytheGuassPistolBurst'
     ) {
+      if (this.#casings.length >= MAX_ACTIVE_CASINGS) {
+        const oldest = this.#casings.shift()
+        if (oldest) this.#releaseCasing(oldest.mesh)
+      }
       const rightX = -dir.z
       const rightZ = dir.x
-      const casing = new T.Mesh(this.#casingGeo, this.#casingMat)
+      const casing = this.#acquireCasing()
       casing.position.copy(startVec)
       scene.add(casing)
       const groundY = groundHeightAt ? groundHeightAt(startVec.x, startVec.z) : 0
@@ -3408,22 +3637,17 @@ export class Sc2VfxRuntime {
     const mount = new T.Vector3()
     if (gooFrames?.length) {
       for (let i = 0; i < 4; i++) {
-        const mat = createVfxSpriteMaterial(
-          'additive',
-          gooFrames[i % gooFrames.length],
-          i % 2 === 0 ? 0x7aff2b : 0x35c918,
-          1,
-        )
-        const sp = new T.Sprite(mat)
-        sp.renderOrder = RENDER_ORDER.VFX_GLOW
-        holder.add(sp)
-        blobs.push({sp, mat, phase: i * 1.57})
+        const item = this.#acquireSprite('additive', gooFrames[i % gooFrames.length], i % 2 === 0 ? 0x7aff2b : 0x35c918)
+        item.sprite.renderOrder = RENDER_ORDER.VFX_GLOW
+        holder.add(item.sprite)
+        blobs.push({sp: item.sprite, mat: item.mat, phase: i * 1.57})
       }
     }
     let vapor = null
     if (smokeFrames?.length) {
-      const vmat = createVfxSpriteMaterial('normal', smokeFrames[0], 0x5ce62e, 0.45)
-      vapor = new T.Sprite(vmat)
+      const item = this.#acquireSprite('normal', smokeFrames[0], 0x5ce62e)
+      item.mat.opacity = 0.45
+      vapor = item.sprite
       vapor.renderOrder = RENDER_ORDER.VFX_SMOKE
       holder.add(vapor)
     }
@@ -3463,8 +3687,8 @@ export class Sc2VfxRuntime {
       },
       dispose: () => {
         holder.removeFromParent()
-        for (const b of blobs) b.mat.dispose()
-        if (vapor) vapor.material.dispose()
+        for (const b of blobs) this.#releaseParticle({sprite: b.sp, mat: b.mat, mode: 'additive'})
+        if (vapor) this.#releaseParticle({sprite: vapor, mat: vapor.material, mode: 'normal'})
       },
     }
   }
@@ -3480,16 +3704,10 @@ export class Sc2VfxRuntime {
     const arcs = []
     const mount = new T.Vector3()
     for (let i = 0; i < 4; i++) {
-      const mat = createVfxSpriteMaterial(
-        'additive',
-        sparkFrames[i % sparkFrames.length],
-        i % 2 === 0 ? 0xd9fbff : 0x2fd8ff,
-        1,
-      )
-      const sp = new T.Sprite(mat)
-      sp.renderOrder = RENDER_ORDER.VFX_GLOW
-      holder.add(sp)
-      arcs.push({sp, mat, phase: i * 1.61})
+      const item = this.#acquireSprite('additive', sparkFrames[i % sparkFrames.length], i % 2 === 0 ? 0xd9fbff : 0x2fd8ff)
+      item.sprite.renderOrder = RENDER_ORDER.VFX_GLOW
+      holder.add(item.sprite)
+      arcs.push({sp: item.sprite, mat: item.mat, phase: i * 1.61})
     }
 
     return {
@@ -3516,7 +3734,7 @@ export class Sc2VfxRuntime {
       },
       dispose: () => {
         holder.removeFromParent()
-        for (const a of arcs) a.mat.dispose()
+        for (const a of arcs) this.#releaseParticle({sprite: a.sp, mat: a.mat, mode: 'additive'})
       },
     }
   }
@@ -3532,21 +3750,16 @@ export class Sc2VfxRuntime {
     parentGroup.add(holder)
     const flames = []
     for (let i = 0; i < 4; i++) {
-      const mat = createVfxSpriteMaterial(
-        'additive',
-        flameFrames[i % flameFrames.length],
-        i < 2 ? 0xffc46b : 0xff5e19,
-        1,
-      )
-      const sp = new T.Sprite(mat)
-      sp.renderOrder = RENDER_ORDER.VFX_FLAME
-      holder.add(sp)
-      flames.push({sp, mat, phase: i * 1.57})
+      const item = this.#acquireSprite('additive', flameFrames[i % flameFrames.length], i < 2 ? 0xffc46b : 0xff5e19)
+      item.sprite.renderOrder = RENDER_ORDER.VFX_FLAME
+      holder.add(item.sprite)
+      flames.push({sp: item.sprite, mat: item.mat, phase: i * 1.57})
     }
     let smoke = null
     if (smokeFrames?.length) {
-      const smat = createVfxSpriteMaterial('normal', smokeFrames[0], 0x2a2625, 0.5)
-      smoke = new T.Sprite(smat)
+      const item = this.#acquireSprite('normal', smokeFrames[0], 0x2a2625)
+      item.mat.opacity = 0.5
+      smoke = item.sprite
       smoke.renderOrder = RENDER_ORDER.VFX_SMOKE
       holder.add(smoke)
     }
@@ -3576,8 +3789,8 @@ export class Sc2VfxRuntime {
       },
       dispose: () => {
         holder.removeFromParent()
-        for (const fl of flames) fl.mat.dispose()
-        if (smoke) smoke.material.dispose()
+        for (const fl of flames) this.#releaseParticle({sprite: fl.sp, mat: fl.mat, mode: 'additive'})
+        if (smoke) this.#releaseParticle({sprite: smoke, mat: smoke.material, mode: 'normal'})
       },
     }
   }
@@ -3585,8 +3798,8 @@ export class Sc2VfxRuntime {
   draw(time, getActor = null, playAt = null, simSpeed = 1) {
     this.#lastDrawTime = time
     this.#stepMarineBursts(time, getActor, playAt, simSpeed)
-    const tmpCur = new T.Vector3()
-    const tmpNxt = new T.Vector3()
+    const tmpCur = _vfxTmpCur
+    const tmpNxt = _vfxTmpNxt
 
     // 1. 3D `.m3 -> .glb` Travelling Missiles & Textured Energy Bolts
     for (let i = this.#missiles.length - 1; i >= 0; i--) {
@@ -3619,7 +3832,7 @@ export class Sc2VfxRuntime {
             )
           }
         }
-        releaseMissile(m)
+        this.#releaseMissileItem(m)
         this.#missiles.splice(i, 1)
         continue
       }
@@ -3688,8 +3901,7 @@ export class Sc2VfxRuntime {
       }
       if (!b.group.visible) b.group.visible = true
       if (u >= 1) {
-        b.group.removeFromParent()
-        for (const mt of b.mats ?? []) mt.dispose()
+        this.#releaseBeam(b)
         this.#beams.splice(i, 1)
         continue
       }
@@ -3711,8 +3923,7 @@ export class Sc2VfxRuntime {
       }
       if (!tr.mesh.visible) tr.mesh.visible = true
       if (u >= 1) {
-        tr.mesh.removeFromParent()
-        for (const mt of tr.mats ?? []) mt.dispose()
+        this.#releaseTracer(tr)
         this.#tracers.splice(i, 1)
         continue
       }
@@ -3821,7 +4032,7 @@ export class Sc2VfxRuntime {
       }
       if (!c.mesh.visible) c.mesh.visible = true
       if (age >= c.life) {
-        c.mesh.removeFromParent()
+        this.#releaseCasing(c.mesh)
         this.#casings.splice(i, 1)
         continue
       }
@@ -3836,25 +4047,40 @@ export class Sc2VfxRuntime {
     }
   }
 
+  #releaseMissileItem(m) {
+    if (m.pooledWake) {
+      m.pooledWake.mesh.removeFromParent()
+      if (this.#missileWakePool.length < 48) this.#missileWakePool.push(m.pooledWake)
+      else m.pooledWake.mat.dispose()
+      m.pooledWake = null
+    }
+    if (m.pooledBolt) {
+      m.pooledBolt.root.removeFromParent()
+      if (this.#missileBoltPool.length < 64) {
+        this.#missileBoltPool.push(m.pooledBolt)
+      } else {
+        m.pooledBolt.outerMat.dispose()
+        m.pooledBolt.coreMat.dispose()
+      }
+      m.pooledBolt = null
+      return
+    }
+    releaseMissile(m, this.#missileGlbPools)
+  }
+
   reset() {
-    for (const m of this.#missiles) releaseMissile(m)
+    for (const m of this.#missiles) this.#releaseMissileItem(m)
     this.#missiles.length = 0
-    for (const b of this.#beams) {
-      b.group.removeFromParent()
-      for (const mt of b.mats ?? []) mt.dispose()
-    }
+    for (const b of this.#beams) this.#releaseBeam(b)
     this.#beams.length = 0
-    for (const tr of this.#tracers) {
-      tr.mesh.removeFromParent()
-      for (const mt of tr.mats ?? []) mt.dispose()
-    }
+    for (const tr of this.#tracers) this.#releaseTracer(tr)
     this.#tracers.length = 0
     for (const p of this.#particles) {
       this.#releaseParticle(p)
     }
     this.#particles.length = 0
     for (const c of this.#casings) {
-      c.mesh.removeFromParent()
+      this.#releaseCasing(c.mesh)
     }
     this.#casings.length = 0
     this.#marineBursts.length = 0
@@ -3866,6 +4092,21 @@ export class Sc2VfxRuntime {
       for (const item of pool) item.mat.dispose()
       pool.length = 0
     }
+    for (const b of this.#beamPool) for (const mt of b.mats ?? []) mt.dispose()
+    this.#beamPool.length = 0
+    for (const c of this.#conePool) for (const mt of c.mats ?? []) mt.dispose()
+    this.#conePool.length = 0
+    for (const tr of this.#tracerPool) for (const mt of tr.mats ?? []) mt.dispose()
+    this.#tracerPool.length = 0
+    for (const w of this.#missileWakePool) w.mat.dispose()
+    this.#missileWakePool.length = 0
+    for (const b of this.#missileBoltPool) { b.outerMat.dispose(); b.coreMat.dispose() }
+    this.#missileBoltPool.length = 0
+    this.#casingPool.length = 0
+    for (const pool of this.#missileGlbPools.values()) {
+      for (const model of pool) disposeMissileModel(model)
+    }
+    this.#missileGlbPools.clear()
     this.#gpuTexQueue.length = 0
     this.#gpuQueued.clear()
     this.#gpuUploaded.clear()
@@ -3880,7 +4121,14 @@ export class Sc2VfxRuntime {
     this.#adjacencyDart = undefined
     this.#axialCenterGeo.dispose()
     this.#axialForwardGeo.dispose()
-    for (const tex of Object.values(this.#textures)) tex?.dispose()
+    for (const tex of Object.values(this.#textures)) {
+      if (!tex) continue
+      const img = tex.source?.data ?? tex.image
+      if (img && typeof img.close === 'function') {
+        try { img.close() } catch { /* ignore */ }
+      }
+      tex.dispose()
+    }
     this.#quadrants = {}
     this.#textures = {}
     this.#loading = false

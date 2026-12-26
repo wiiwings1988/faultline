@@ -1356,13 +1356,22 @@ function localWind(t,p,height=0,offset=false){
 }
 function smoothWind(a,b,x){const t=clamp((x-a)/(b-a),0,1);return t*t*(3-2*t);}
 function windOffset(t,p,height=0){return localWind(t,p,height,true);}
+function windTravelBasis(t){return .78*t+(.22/.9)*(1-Math.cos(.9*t))+(.13/2.1)*(Math.cos(.8)-Math.cos(2.1*t+.8));}
 function sharedWind(t,p){
  const sway=(5*Math.sin(.11*t)+2*Math.sin(.027*t))*reviewWind.strength;
  const a=(reviewWind.direction+sway)*Math.PI/180,x=Math.cos(a),z=Math.sin(a),strength=reviewWind.strength;
  const location=p||[0,0],phase=location[0]*x+location[1]*z;
  const baseGust=Math.max(.05,.78+.22*Math.sin(.9*t-phase*.006)+.13*Math.sin(2.1*t+.8-phase*.02))*strength;
  const local=p?localWind(t,p):{x:0,z:0},vx=x*baseGust+local.x,vz=z*baseGust+local.z,total=Math.hypot(vx,vz);
- const travel=strength*(.78*t+(.22/.9)*(1-Math.cos(.9*t))+(.13/2.1)*(Math.cos(.8)-Math.cos(2.1*t+.8)))*70;
+ if(reviewWind._travelT===undefined||t<reviewWind._travelT){
+   reviewWind._travelT=t;reviewWind._travelS=strength;reviewWind._travelChanged=false;
+   reviewWind._travel=strength*windTravelBasis(t)*70;
+ }else{
+   if(Math.abs(strength-reviewWind._travelS)>1e-6){reviewWind._travelChanged=true;reviewWind._travelS=strength;}
+   if(!reviewWind._travelChanged){reviewWind._travelT=t;reviewWind._travel=strength*windTravelBasis(t)*70;}
+   else if(t>reviewWind._travelT){reviewWind._travel+=strength*(windTravelBasis(t)-windTravelBasis(reviewWind._travelT))*70;reviewWind._travelT=t;}
+ }
+ const travel=reviewWind._travel;
  return {x:total>.00001?vx/total:x,z:total>.00001?vz/total:z,strength,gust:Math.min(4.5,total),travel,direction:reviewWind.direction+sway,baseGust,localX:local.x,localZ:local.z,events:activeWindEvents(t)};
 }
 
@@ -1975,7 +1984,7 @@ void main(){
 // weather states. The pre-storm reference uses the earlier lighting pipeline.
 const monsoonFrag=frag.slice(0,frag.indexOf('void main()'))+`
 uniform sampler2D apron;
-uniform float owned,serialSeed;
+uniform float owned,serialSeed,rainMix,lookMix;
 float luma(vec3 c){return dot(c,vec3(.234,.658,.108));}
 
 float lobe(float ndh,float r){
@@ -1987,7 +1996,7 @@ void main(){
  vec3 N=normalize(normal);
  if(dot(N,eye)<0.)N=-N;
  vec2 p=pos.xz;
- float rainy=look==2?1.:0.;
+ float rainy=rainMix;
  float heat=smoothstep(615.,1038.,p.x-.38*p.y);
  float fire=heat*smoothstep(134.,317.,-p.y);
  float water=0.;
@@ -2798,14 +2807,13 @@ vec3 haboob(vec3 base,float z,float guard){
  vec3 ray=segment/max(.0001,opaqueDistance);
  vec2 interval=dustInterval(camera,ray,opaqueDistance);
  if(interval.y<=interval.x)return base;
- int count=clamp(slabs,24,32);
+ int count=clamp(slabs,4,16);
  float travel=envTravel(dustTime),transmission=1.;
+ float jitter=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453)-.5;
  vec3 scattered=vec3(0.);
- for(int i=0;i<32;i++){
+ for(int i=0;i<16;i++){
    if(i>=count||transmission<.11)break;
-   // More samples near the ground endpoint, with explicit interval lengths.
-   // Fixed world integration produces no camera-locked noise or temporal jitter.
-   float u0=clamp(float(i)/float(count),0.,1.),u1=clamp(float(i+1)/float(count),0.,1.);
+   float u0=clamp((float(i)+jitter*.38)/float(count),0.,1.),u1=clamp((float(i+1)+jitter*.38)/float(count),0.,1.);
    // A fractional pow at the last interval can receive a tiny negative input
    // after reciprocal rounding on a GPU. A bounded polynomial has no such
    // undefined domain and gives the same denser sampling near the ground.
@@ -3179,15 +3187,16 @@ function yardLights(ctx,scene,view,glow,stroke) {
  ctx.restore()
 }
 
-const powderVert=header+"uniform highp sampler2D elevMap;\nfloat elevAt(vec2 p){\n vec2 g=vec2(clamp(p.x/1440.,0.,1.)*255.,clamp((p.y+256.)/512.,0.,1.)*127.);\n ivec2 i0=ivec2(floor(g)),i1=min(i0+ivec2(1),ivec2(255,127));\n vec2 f=g-vec2(i0);\n float h00=texelFetch(elevMap,i0,0).r,h10=texelFetch(elevMap,ivec2(i1.x,i0.y),0).r;\n float h01=texelFetch(elevMap,ivec2(i0.x,i1.y),0).r,h11=texelFetch(elevMap,i1,0).r;\n return mix(mix(h00,h10,f.x),mix(h01,h11,f.x),f.y);\n}\nuniform mat4 projection;\nuniform sampler2D heightmap;\nuniform float cellWidth;\nout vec3 world;\nvoid main(){\n vec2 p=vec2(float(gl_VertexID/2),float(gl_InstanceID+(gl_VertexID%2)))*cellWidth;\n vec2 uv=(p+.5)/vec2(1408.,512.);\n float height=textureLod(heightmap,uv,0.).r*15.9375;\n vec2 wz=vec2(p.x,p.y-256.);\n float ground=max(-.17,elevAt(wz))+.17;\n world=vec3(wz.x,ground+height-.26,wz.y);\n gl_Position=projection*vec4(world,1.);\n}\n",powderFrag=header+"in vec3 world;\nuniform highp sampler2D heightmap,shadows,noiseMap;\nuniform vec3 light,eye;\nuniform mat4 sun;\nuniform vec4 sources[6],emission[6];\nuniform int lightCount;\nout vec4 outputColor;\nfloat n(vec2 p){return texture(noiseMap,p/256.).r;}\nfloat f(vec2 p){return n(p)*.48+n(p*2.45)*.27+n(p*5.91)*.16+n(p*11.5)*.09;}\nfloat depthS(vec2 p){return texture(heightmap,p).r*15.9375;}\nvoid main(){\n vec2 p=world.xz,stepP=1./vec2(1408.,512.),uv=(p+vec2(.5,256.5))*stepP;\n vec4 data=texture(heightmap,uv);\n float h=data.r*15.9375;\n if(h<.28)discard;\n vec2 dx=vec2(stepP.x,0.),dz=vec2(0.,stepP.y);\n float lo=depthS(uv-dx),hi=depthS(uv+dx),top=depthS(uv-dz),bt=depthS(uv+dz);\n float l=depthS(uv-3.1*dx),r=depthS(uv+3.1*dx),a=depthS(uv-3.1*dz),b=depthS(uv+3.1*dz);\n vec3 N=normalize(vec3(lo-hi+.17*(l-r),2.53,top-bt+.17*(a-b)));\n float slope=1.-N.y;\n float bowl=clamp(((l+r+a+b)*.25-h)*.212,0.,1.);\n // Occlusion from the berm towards the key, plus the normal mesh shadow.\n vec3 coord=(sun*vec4(world+N*.4+light*.47,1.)).xyz*.5+.5;\n vec2 ds=.87/vec2(textureSize(shadows,0));\n float direct=0.;\n for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++){\n   float d=texture(shadows,coord.xy+vec2(x,y)*ds).r;\n   direct+=smoothstep(-.00043,.00056,d-coord.z+.00035)/9.;\n }\n vec2 ray=normalize(light.xz)*stepP;\n float edge=max(depthS(uv+ray*2.)-1.55,depthS(uv+ray*4.6)-3.55);\n float sunlit=direct*(1.-.82*smoothstep(.02,2.3,edge-h));\n float salt=n(p*.775),grain=f(p*.239);\n float sweep=f(vec2(.026,.147)*(p+vec2(0.,.21*p.x)+f(p*.042)*2.1));\n float dune=f(vec2(.015,.022)*p+.17*grain);\n float sky=.44+.56*N.y;\n float compressed=data.b,smear=data.a;\n float nl=clamp(dot(N,light),0.,1.);\n float exposure=(.25+.75*nl)*sunlit;\n vec3 ambient=vec3(.394,.504,.664)*(.83+.17*dune)*sky;\n vec3 sunbeam=vec3(.582,.528,.442)*exposure;\n vec3 snow=(ambient+sunbeam);\n snow*=.77+.133*dune+.141*sweep+.058*grain+.053*(salt-.5);\n snow+=vec3(.032,.04,.05)*smoothstep(6.,9.,h);\n snow+=vec3(.147,.142,.134)*smoothstep(.811,.963,salt)*sunlit*(.38+.62*grain);\n vec3 underside=vec3(.115,.202,.322);\n snow=mix(snow,snow*vec3(.741,.807,.876)+underside*.19,compressed*(.85+.22*grain));\n snow*=1.-bowl*.243-.057*slope;\n snow+=vec3(.058,.068,.076)*smear*(.63+.43*sunlit)*(.58+grain);\n snow*=1.-.61*data.g;\n snow+=vec3(.016,.026,.033)*compressed;\n snow*=mix(.82,1.,smoothstep(.0,3.8,h)+compressed*.35);\n vec2 D=p-vec2(795.,-233.);\n snow+=vec3(.36,.18,.035)*exp(-.00042*dot(D,D));\n for(int i=0;i<6;i++){\n   if(i>=lightCount)break;\n   vec3 d=sources[i].xyz-world;\n   float fall=dot(d,d)*sources[i].w;\n   if(fall>=1.)continue;\n   float lit=.22+.61*max(0.,dot(N,normalize(d)));\n   snow+=emission[i].rgb*(1.-fall)*(1.-fall)*lit/(1.+3.*fall)*(1.-.6*snow);\n }\n outputColor=vec4(min(snow,vec3(.902))+.08*(1.-exp(-max(vec3(0.),snow-.902)*10.)),0.);\n}\n";
+const powderVert=header+"uniform highp sampler2D elevMap;\nfloat elevAt(vec2 p){\n vec2 g=vec2(clamp(p.x/1440.,0.,1.)*255.,clamp((p.y+256.)/512.,0.,1.)*127.);\n ivec2 i0=ivec2(floor(g)),i1=min(i0+ivec2(1),ivec2(255,127));\n vec2 f=g-vec2(i0);\n float h00=texelFetch(elevMap,i0,0).r,h10=texelFetch(elevMap,ivec2(i1.x,i0.y),0).r;\n float h01=texelFetch(elevMap,ivec2(i0.x,i1.y),0).r,h11=texelFetch(elevMap,i1,0).r;\n return mix(mix(h00,h10,f.x),mix(h01,h11,f.x),f.y);\n}\nuniform mat4 projection;\nuniform sampler2D heightmap;\nuniform float cellWidth;\nout vec3 world;\nvoid main(){\n vec2 p=vec2(float(gl_VertexID/2),float(gl_InstanceID+(gl_VertexID%2)))*cellWidth;\n vec2 uv=(p+.5)/vec2(1408.,512.);\n float height=textureLod(heightmap,uv,0.).r*15.9375;\n vec2 wz=vec2(p.x,p.y-256.);\n float ground=max(-.17,elevAt(wz))+.17;\n world=vec3(wz.x,ground+height-.26,wz.y);\n gl_Position=projection*vec4(world,1.);\n}\n",powderFrag=header+"in vec3 world;\nuniform highp sampler2D heightmap,shadows,noiseMap;\nuniform vec3 light,eye;\nuniform mat4 sun;\nuniform vec4 sources[6],emission[6];\nuniform int lightCount;\nuniform float snowAlpha;\nout vec4 outputColor;\nfloat n(vec2 p){return texture(noiseMap,p/256.).r;}\nfloat f(vec2 p){return n(p)*.48+n(p*2.45)*.27+n(p*5.91)*.16+n(p*11.5)*.09;}\nfloat depthS(vec2 p){return texture(heightmap,p).r*15.9375;}\nvoid main(){\n vec2 p=world.xz,stepP=1./vec2(1408.,512.),uv=(p+vec2(.5,256.5))*stepP;\n vec4 data=texture(heightmap,uv);\n float h=data.r*15.9375;\n if(h<.28)discard;\n vec2 dx=vec2(stepP.x,0.),dz=vec2(0.,stepP.y);\n float lo=depthS(uv-dx),hi=depthS(uv+dx),top=depthS(uv-dz),bt=depthS(uv+dz);\n float l=depthS(uv-3.1*dx),r=depthS(uv+3.1*dx),a=depthS(uv-3.1*dz),b=depthS(uv+3.1*dz);\n vec3 N=normalize(vec3(lo-hi+.17*(l-r),2.53,top-bt+.17*(a-b)));\n float slope=1.-N.y;\n float bowl=clamp(((l+r+a+b)*.25-h)*.212,0.,1.);\n // Occlusion from the berm towards the key, plus the normal mesh shadow.\n vec3 coord=(sun*vec4(world+N*.4+light*.47,1.)).xyz*.5+.5;\n vec2 ds=.87/vec2(textureSize(shadows,0));\n float direct=0.;\n for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++){\n   float d=texture(shadows,coord.xy+vec2(x,y)*ds).r;\n   direct+=smoothstep(-.00043,.00056,d-coord.z+.00035)/9.;\n }\n vec2 ray=normalize(light.xz)*stepP;\n float edge=max(depthS(uv+ray*2.)-1.55,depthS(uv+ray*4.6)-3.55);\n float sunlit=direct*(1.-.82*smoothstep(.02,2.3,edge-h));\n float salt=n(p*.775),grain=f(p*.239);\n float sweep=f(vec2(.026,.147)*(p+vec2(0.,.21*p.x)+f(p*.042)*2.1));\n float dune=f(vec2(.015,.022)*p+.17*grain);\n float sky=.44+.56*N.y;\n float compressed=data.b,smear=data.a;\n float nl=clamp(dot(N,light),0.,1.);\n float exposure=(.25+.75*nl)*sunlit;\n vec3 ambient=vec3(.394,.504,.664)*(.83+.17*dune)*sky;\n vec3 sunbeam=vec3(.582,.528,.442)*exposure;\n vec3 snow=(ambient+sunbeam);\n snow*=.77+.133*dune+.141*sweep+.058*grain+.053*(salt-.5);\n snow+=vec3(.032,.04,.05)*smoothstep(6.,9.,h);\n snow+=vec3(.147,.142,.134)*smoothstep(.811,.963,salt)*sunlit*(.38+.62*grain);\n vec3 underside=vec3(.115,.202,.322);\n snow=mix(snow,snow*vec3(.741,.807,.876)+underside*.19,compressed*(.85+.22*grain));\n snow*=1.-bowl*.243-.057*slope;\n snow+=vec3(.058,.068,.076)*smear*(.63+.43*sunlit)*(.58+grain);\n snow*=1.-.61*data.g;\n snow+=vec3(.016,.026,.033)*compressed;\n snow*=mix(.82,1.,smoothstep(.0,3.8,h)+compressed*.35);\n vec2 D=p-vec2(795.,-233.);\n snow+=vec3(.36,.18,.035)*exp(-.00042*dot(D,D));\n for(int i=0;i<6;i++){\n   if(i>=lightCount)break;\n   vec3 d=sources[i].xyz-world;\n   float fall=dot(d,d)*sources[i].w;\n   if(fall>=1.)continue;\n   float lit=.22+.61*max(0.,dot(N,normalize(d)));\n   snow+=emission[i].rgb*(1.-fall)*(1.-fall)*lit/(1.+3.*fall)*(1.-.6*snow);\n }\n outputColor=vec4(min(snow,vec3(.902))+.08*(1.-exp(-max(vec3(0.),snow-.902)*10.)),snowAlpha);\n}\n";
 
 const skyPrograms=["","{\n // Raking, late-afternoon light across broken cloud and a wind-roughened tide.\n vec2 warp=p*vec2(.008,.014)+vec2(-.17,.093)*time;\n float cloud=fb(warp+vec2(.29*fb(warp*1.6),.34));\n float lane=p.x*.79-.68*p.y-571.+(cloud-.5)*139.;\n float sun=.19+.81*band(lane,54.,162.);\n vec3 keyColor=vec3(1.,.792,.444);\n if(mat==5||mat==11){\n    float gust=fb(p*vec2(.021,.179)+vec2(-.71*time,.13*time));\n    vec3 moss=mix(vec3(.165,.17,.103),vec3(.477,.452,.231),smoothstep(.295,.724,fb(.043*p)+.19*(gust-.49)));\n    float cover=smoothstep(.46,.7,fb(p*.033)*.77+.23*gust+.09*smoothstep(63.,201.,p.y));\n    color=mix(color,moss*(.6+.38*rockLit)*(.5+sky),cover*.61);\n    color*=mix(vec3(.657,.81,1.024),vec3(1.32,1.122,.86),sun*(.37+.63*rockLit));\n    color+=keyColor*.21*nl*rockLit*sun;\n    color+=vec3(.036,.089,.098)*smoothstep(194.,238.,p.y);\n }else if(mat==10){\n    float white=fb(vec2(p.x*.035,p.y*.45)+.73*fb(p*.033)-time);\n    color*=vec3(1.13,1.28,1.175);\n    color+=vec3(.72,.98,.985)*smoothstep(.62,.8,white)*.76;\n    color+=keyColor*.66*sun*smoothstep(.34,.748,white);\n }else if(mat!=3){\n    color=mix(color*vec3(.755,.872,1.042),color*vec3(1.136,1.051,.937),sun);\n    color+=keyColor*(.34*sq(1.-nv)+.08)*rockLit*sky*sun;\n }\n}\n"," {\n   // One soft pulse. Use the same source position and envelope as the airborne leader.\n   float strike=envFlash(time);\n   vec2 fromRock=p-vec2(839.,-254.);\n   float boltDist2=dot(fromRock,fromRock);\n   float nearBolt=1./(1.+boltDist2*.000155);\n   vec3 coldBolt=vec3(.492,.644,1.);\n   float boilStorm=fb(vec2(.017,.024)*p-vec2(.16,.057)*time);\n   float ridge=smoothstep(114.,322.,-p.y+pos.y*.3);\n   if(mat==5||mat==11){\n      // Wind-chopped puddles catch successive pieces of the return stroke.\n      vec2 splashUV=vec2(fromRock.x-.13*fromRock.y,fromRock.y);\n      float squall=fb(splashUV*vec2(.101,.49)-vec2(.45,.73)*time);\n      float ripples=n(splashUV*vec2(.21,1.39)+time*.72);\n      float sheen=smoothstep(.30,.73,.64*squall+.36*ripples);\n      float ribbon=splashUV.x-.18*splashUV.y-6.7*sin(splashUV.y*.063)+\n                    (13.+.077*max(0.,splashUV.y))*(squall+ripples-1.);\n      float along=smoothstep(-17.,11.,splashUV.y)*(1.-smoothstep(76.,254.,splashUV.y));\n      float splitRay=band(ribbon,1.,6.)+.55*band(ribbon,.2,25.)+.19*band(ribbon,4.,58.);\n      float imageBolt=splitRay*along*(.04+water)*sheen;\n      color*=vec3(.632,.752,.925)+.13*boilStorm;\n      color+=coldBolt*(.017+.065*water)*rockLit*(.64+boilStorm);\n      color+=coldBolt*strike*(.91*imageBolt+nearBolt*(.112+.36*water*sheen+.34*sky*ridge));\n      color+=vec3(.232,.348,.481)*ridge*(.27+.23*strike)*smoothstep(.22,.75,boilStorm);\n      color+=vec3(.716,.80,1.)*strike*exp(-boltDist2*.0029)*(.54+.71*squall);\n   }else if(mat!=3&&markId!=31&&markId!=34&&markId!=40){\n      // Preserve emitting team marks and the warm combat flash. Wet bevels and cuticle\n      // take the strongest return on their upward and source-facing facets.\n      vec3 toward=normalize(vec3(-fromRock.x,68.-pos.y,-fromRock.y));\n      float incidence=sat(dot(N,toward));\n      float coat=lobe(dot(N,normalize(toward+eye)),.29);\n      float wetEdge=sq(1.-nv)*(.12+.88*incidence);\n      float facing=sat(.12+.58*sky+.43*incidence);\n      float boltWeight=.22+.78*nearBolt;\n      color*=mix(vec3(.66,.75,.93),vec3(.873,.913,.983),owned);\n      color+=coldBolt*strike*boltWeight*(.55*wetEdge+.59*coat+.13*facing+.12*incidence);\n      color+=vec3(.032,.042,.074)*sky*sq(1.-nv);\n   }\n }\n","{\n  // Salt snow skims the exposed basalt. Bare road remains where traffic churns it.\n  float flurry=fb(p*vec2(.016,.047)+vec2(.52,.13)*fb(p*.024));\n  float fineS=n(p*.64);\n  float driftS=fb(vec2(.0048,.013)*p+.28*flurry);\n  vec3 lightS=vec3(.904,.963,1.),shadeS=vec3(.308,.451,.661);\n  float openS=.94+.065*sat((p.x-.44*p.y-399.)/480.);\n  float litS=sky*(.29+.71*rockLit);\n  float dusting=smoothstep(.27,.65,.38*driftS+.36*flurry+.26*v);\n  if(mat==5||mat==11){\n    float cliffS=smoothstep(3.,23.,max(abs(pos.y-rampFloorGL(p)),(1.-N.y)*24.));\n    float blade=n(vec2(.065*p.x-.023*p.y,.579*p.y+.19*p.x+.63*flurry));\n    float rimS=fb(p*.085+vec2(blade*.2,flurry*.34));\n    float snowHeight=.54*flurry+.19*driftS+.19*rimS+.08*blade+.074*dusting;\n    float amountS=smoothstep(.285,.52,snowHeight+.086*sky);\n    float rockS=1.-(1.-cliffS)*(mat==11?0.:1.);\n    float caps=smoothstep(.27,.875,N.y+.54*(snowHeight-.52))*.87;\n    amountS=mix(.29+.71*amountS,caps,rockS);\n    amountS*=1.-.76*smoothstep(3.,32.,-pos.y);\n    vec3 crystals=mix(shadeS,lightS,litS*(.69+.31*nl));\n    crystals=mix(crystals,vec3(.813,.886,.947),.27+.17*dusting);\n    float streak=fb(p*vec2(.022,.103)+vec2(.33,.44)*flurry);\n    float chips=smoothstep(.835,.962,fineS)*sat((blade-.51)*4.);\n    crystals*=.733+.219*dusting+.126*(streak-.52)+.125*(rimS-.43)+.091*(fineS-.48);\n    crystals*=openS*(.718+.282*rockLit)*(.84+.16*sky);\n    crystals+=.109*chips*rockLit*vec3(.86,.94,1.);\n    crystals+=.086*vec3(.86,.947,1.)*smoothstep(.45,.75,flurry);\n    color=mix(color*vec3(.72,.862,.973)+vec3(.072,.112,.151),crystals,amountS);\n    color+=vec3(.19,.085,.01)*exp(-.00028*dot(p-vec2(795.,-233.),p-vec2(795.,-233.)));\n    water=0.;\n  }else if(mat==10){\n    float floe=fb(vec2(.024,.041)*p);\n    float iceS=smoothstep(.49,.625,floe+.35*(flurry-.5)+.18*(1.-smoothstep(231.,334.,p.y)));\n    color=mix(color*vec3(.64,.78,.96)+vec3(.028,.088,.153),vec3(.42,.62,.74)*(.64+.56*flurry)+.17*iceS,iceS);\n    color+=vec3(.17,.24,.28)*band(floe-.62,.001,.019)*iceS;\n  }else if(mat!=3&&mat!=6&&markId!=31&&markId!=34&&markId!=40){\n    float cap=smoothstep(.68,.97,N.y+.21*(flurry-.57));\n    float gather=cap*smoothstep(.375,.67,fb(rest.xz*.168+.17*rest.y)+.33*(v-.5));\n    color=mix(color*vec3(.91,.96,1.056),vec3(.747,.802,.901)*(.55+.45*rockLit),gather*mix(.76,.158,owned));\n    color+=vec3(.039,.071,.097)*sq(1.-nv)*sky;\n  }\n}\n","{\n // Dry ground keeps its own albedo. Only local, low transported filaments\n // contribute dust; there is no whole-scene clay tint or camera-colour veil.\n float guardSand=owned*smoothstep(.4,18.,pos.y);\n vec2 along=envWind.xy,across=vec2(-along.y,along.x);\n float shift=envTravel(time);\n vec2 u=vec2(dot(p,along)-shift,dot(p,across));\n float gust=envGust(time,p);\n float curl=fb(u*vec2(.010,.033)+vec2(.0,.07*time));\n float grains=fb(vec2(u.x*.026,u.y*.145+curl*1.1));\n float local=smoothstep(.52,.76,grains+.17*(curl-.5));\n float plateau=smoothstep(-154.,-112.,p.y)*(1.-smoothstep(160.,212.,p.y));\n float heightMask=1.-smoothstep(1.,13.+gust*8.,max(0.,pos.y-rampFloorGL(p)));\n float amount=local*heightMask*plateau*min(1.,gust)*.16;\n color=mix(color,vec3(.62,.43,.24)*(.62+.38*rockLit),amount);\n water=guardSand;\n}\n"]
 function environment(index){
-  let s=monsoonFrag.replace('// Low atmospheric',skyPrograms[index]+'\n// Low atmospheric')
-  if(index!==1)s=s.replace('fog*(.79+.68*v)','fog*(.15+.12*v)')
+  const wrapped=`{vec3 _preLookColor=color;float _preLookWater=water;\n${skyPrograms[index]}\ncolor=mix(_preLookColor,color,lookMix);water=mix(_preLookWater,water,lookMix);}\n// Low atmospheric`
+  let s=monsoonFrag.replace('// Low atmospheric',wrapped)
+  s=s.replace('fog*(.79+.68*v)',index===1?'fog*(mix(.15,.79,lookMix)+mix(.12,.68,lookMix)*v)':'fog*(.15+.12*v)')
   return s
 }
-const bioVert=header+"uniform highp sampler2D elevMap;\nfloat elevAt(vec2 p){\n vec2 g=vec2(clamp(p.x/1440.,0.,1.)*255.,clamp((p.y+256.)/512.,0.,1.)*127.);\n ivec2 i0=ivec2(floor(g)),i1=min(i0+ivec2(1),ivec2(255,127));\n vec2 f=g-vec2(i0);\n float h00=texelFetch(elevMap,i0,0).r,h10=texelFetch(elevMap,ivec2(i1.x,i0.y),0).r;\n float h01=texelFetch(elevMap,ivec2(i0.x,i1.y),0).r,h11=texelFetch(elevMap,i1,0).r;\n return mix(mix(h00,h10,f.x),mix(h01,h11,f.x),f.y);\n}\nvec4 sampleHyphaRamp(sampler2D hypha,vec2 p){\n vec2 px=1./vec2(1024.,896.);\n if(p.x<=1024.){\n  vec2 uv=((p-vec2(640.,-240.))*2.+.5)*px;\n  return textureLod(hypha,clamp(uv,vec2(.001),vec2(.999)),0.);\n }\n float rc=rampCenterGL(p.x),rw=rampHalfWGL(p.x);\n float foldX=1024.-abs(mod(p.x-1024.,336.)-168.);\n float localZ=clamp((p.y-rc)*(84./max(40.,rw))-14.,-232.,198.);\n vec2 uv=((vec2(foldX,localZ)-vec2(640.,-240.))*2.+.5)*px;\n vec4 q=textureLod(hypha,clamp(uv,vec2(.002),vec2(.998)),0.);\n float wallClimb=max(0.,elevAt(p)-rampFloorGL(p));\n float edge=max(abs(p.y-rc)/(rw+14.),wallClimb/9.5);\n float coreR=min(q.r,.16+.28*smoothstep(.35,.95,edge));\n q.r=mix(coreR,1.,smoothstep(.82,1.12,edge));\n return q;\n}\nuniform mat4 projection;\nuniform sampler2D hypha, heightmap;\nuniform float colonized, time, vigor;\nuniform int climate;\nout vec3 world;\nfloat tissueHeightB(vec4 q){\n float body=smoothstep(.003,.071,colonized-q.r);\n float breath=.048*sin(1.47*time-15.*q.r)*vigor;\n return .10+body*(2.04+.92*q.g+.46*q.a+breath);\n}\nfloat snowSupportB(vec2 p){\n vec2 uv=(p+vec2(.5,256.5))/vec2(1408.,512.);\n vec2 dx=vec2(3./1408.,0.),dz=vec2(0.,3./512.);\n float s=textureLod(heightmap,uv,0.).r;\n s=max(s,textureLod(heightmap,uv+dx,0.).r);\n s=max(s,textureLod(heightmap,uv-dx,0.).r);\n s=max(s,textureLod(heightmap,uv+dz,0.).r);\n s=max(s,textureLod(heightmap,uv-dz,0.).r);\n return max(0.,s*15.9375-.26);\n}\nvoid main(){\n vec2 ij=vec2(float(gl_VertexID/2),float(gl_InstanceID+(gl_VertexID%2)));\n vec2 p=vec2(640.,-240.)+ij*2.;\n vec4 q=sampleHyphaRamp(hypha,p);\n float ground=max(-.17,elevAt(p))+.17;\n float height=ground+tissueHeightB(q);\n if(climate==3)height+=snowSupportB(p);\n world=vec3(p.x,height,p.y);\n gl_Position=projection*vec4(world,1.);\n}\n",bioFrag=header+"// Uses the original atlas, shared scene clock, sun/shadow map and combat lights.\n// The rain and melting snow are surface responses, never screen-space weather.\nuniform highp sampler2D elevMap;\nfloat elevAt(vec2 p){\n vec2 g=vec2(clamp(p.x/1440.,0.,1.)*255.,clamp((p.y+256.)/512.,0.,1.)*127.);\n ivec2 i0=ivec2(floor(g)),i1=min(i0+ivec2(1),ivec2(255,127));\n vec2 f=g-vec2(i0);\n float h00=texelFetch(elevMap,i0,0).r,h10=texelFetch(elevMap,ivec2(i1.x,i0.y),0).r;\n float h01=texelFetch(elevMap,ivec2(i0.x,i1.y),0).r,h11=texelFetch(elevMap,i1,0).r;\n return mix(mix(h00,h10,f.x),mix(h01,h11,f.x),f.y);\n}\nvec4 sampleHyphaRamp(sampler2D hypha,vec2 p){\n vec2 px=1./vec2(1024.,896.);\n if(p.x<=1024.){\n  vec2 uv=((p-vec2(640.,-240.))*2.+.5)*px;\n  return textureLod(hypha,clamp(uv,vec2(.001),vec2(.999)),0.);\n }\n float rc=rampCenterGL(p.x),rw=rampHalfWGL(p.x);\n float foldX=1024.-abs(mod(p.x-1024.,336.)-168.);\n float localZ=clamp((p.y-rc)*(84./max(40.,rw))-14.,-232.,198.);\n vec2 uv=((vec2(foldX,localZ)-vec2(640.,-240.))*2.+.5)*px;\n vec4 q=textureLod(hypha,clamp(uv,vec2(.002),vec2(.998)),0.);\n float wallClimb=max(0.,elevAt(p)-rampFloorGL(p));\n float edge=max(abs(p.y-rc)/(rw+14.),wallClimb/9.5);\n float coreR=min(q.r,.16+.28*smoothstep(.35,.95,edge));\n q.r=mix(coreR,1.,smoothstep(.82,1.12,edge));\n return q;\n}\nuniform highp sampler2D hypha, heightmap, shadows, noiseMap;\nuniform mat4 sun;\nuniform float colonized, time, vigor;\nuniform int climate,lightCount;\nuniform vec3 light,eye;\nuniform vec4 sources[6],emission[6];\nin vec3 world;\nout vec4 outputColor;\nfloat satB(float x){return clamp(x,0.,1.);}\nfloat noiseB(vec2 p){return textureLod(noiseMap,p/256.,0.).r;}\nfloat hashB(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453123);}\nfloat glossB(float x,float spread){\n float d=1.-satB(x);return spread*spread/((spread+d)*(spread+d));\n}\nfloat tissueHeightB(vec4 q){\n float body=smoothstep(.003,.071,colonized-q.r);\n float breath=.048*sin(1.47*time-15.*q.r)*vigor;\n return .10+body*(2.04+.92*q.g+.46*q.a+breath);\n}\n\n// Height and analytic x/z derivatives for a few small impact rings. World-space\n// cells overlap, so a ring crossing a cell boundary is never clipped or restarted.\nvec3 rainReliefB(vec2 p){\n vec2 cell=floor(p/19.);\n vec3 ripple=vec3(0.);\n for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){\n   vec2 id=cell+vec2(float(i),float(j));\n   float seed=hashB(id),period=2.3+seed*1.1;\n   float age=mod(time+seed*13.7,period);\n   vec2 center=(id+vec2(.19+.62*hashB(id+13.),.19+.62*hashB(id+37.)))*19.;\n   vec2 off=p-center;\n   float r=max(length(off),.01),radius=age*7.4;\n   float delta=r-radius;\n   float envelope=smoothstep(.0,.10,age)*(1.-smoothstep(.54,1.03,age));\n   float bell=exp(-.57*delta*delta)*envelope;\n   float wave=sin(delta*3.5);\n   float h=.092*bell*wave;\n   float derivative=.092*bell*(3.5*cos(delta*3.5)-1.14*delta*wave);\n   ripple+=vec3(h,derivative*off/r);\n }\n return ripple;\n}\n\n// x=attached powder, y=wet melting rim, z=recent meltwater film.\n// Prototype rhythm: ~0.45 s attachment, ~1.4 s rest, ~3.3 s melting, then wet\n// tissue is exposed. Each small patch has its own phase; no global white wipe.\nvec3 snowPatchesB(vec2 p){\n vec2 cell=floor(p/13.);\n vec3 cover=vec3(0.);\n float flux=(1.+.39*sin(.45*time)+.14*cos(1.2*time))/1.53;\n for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){\n   vec2 id=cell+vec2(float(i),float(j));\n   float seed=hashB(id),period=7.2+2.1*seed;\n   float age=mod(time+seed*21.3,period);\n   float cycle=floor((time+seed*21.3)/period);\n   float random=hashB(id+cycle*.731);\n   // Retain only 28% of the old candidate population. The gate changes only\n   // while the previous patch has disappeared, never midway through melting.\n   if(hashB(id*1.31+cycle*1.19+83.)>.28)continue;\n   vec2 center=(id+vec2(.06+.88*hashB(id+cycle+7.),.06+.88*hashB(id-cycle+29.)))*13.;\n   vec2 off=p-center;\n   float angle=6.2831853*hashB(id+cycle+57.);\n   float ca=cos(angle),sa=sin(angle);\n   vec2 local=vec2(ca*off.x-sa*off.y,sa*off.x+ca*off.y);\n   float stretch=.72+.85*hashB(id-cycle+43.);\n   float attach=smoothstep(.0,.45,age);\n   float melt=smoothstep(1.85,5.15,age);\n   // A few naturally larger flakes remain readable at the fixed battlefield\n   // scale. Their positions come from the same event field, not a showcase mark.\n   float larger=1.+.22*step(.83,random);\n   float radius=(3.65+2.9*random)*larger*attach*(1.-.93*melt);\n   float broad=noiseB(p*.205+id*7.1);\n   float torn=noiseB(p*.67+id*13.7);\n   float fine=noiseB(p*1.73+id*2.3);\n   float edgeNoise=3.35*(broad-.5)+1.65*(torn-.5)+.47*(fine-.5);\n   float r=length(local*vec2(stretch,1./stretch));\n   float edge=r-radius+edgeNoise*attach*(1.-.58*melt);\n   float life=(1.-smoothstep(4.45,5.35,age))*smoothstep(.0,.17,age);\n   float broken=smoothstep(.16+.35*melt,.39+.35*melt,.52*broad+.34*torn+.14*fine);\n   float powder=(1.-smoothstep(-.68,.58,edge))*life*broken;\n   powder*=.73+.27*smoothstep(.17,.79,fine);\n   // The translucent rim expands relative to the shrinking white center.\n   float rim=exp(-1.8*edge*edge)*smoothstep(.80,2.65,age)*(1.-smoothstep(4.8,5.7,age));\n   rim*=.54+.46*broken;\n   float film=(1.-smoothstep(4.1,6.45,age))*smoothstep(1.65,3.15,age);\n   film*=1.-smoothstep(3.7+random*2.7,6.3+random*2.7,r+edgeNoise*.65);\n   float supply=smoothstep(.12,.65,flux+.20*seed);\n   cover=max(cover,vec3(powder,rim,film)*supply);\n }\n return cover;\n}\n\nvoid main(){\n vec2 p=world.xz;\n vec4 q=sampleHyphaRamp(hypha,p);\n float d=colonized-q.r,small=noiseB(.77*p);\n float front=d+(small-.5)*.007;\n if(front<=-.008||q.r>.978)discard;\n vec2 stepW=vec2(.5,0.),stepZ=vec2(0.,.5);\n vec4 qL=sampleHyphaRamp(hypha,p-stepW),qR=sampleHyphaRamp(hypha,p+stepW);\n vec4 qU=sampleHyphaRamp(hypha,p-stepZ),qD=sampleHyphaRamp(hypha,p+stepZ);\n float a=sampleHyphaRamp(hypha,p-4.*stepW).g,b=sampleHyphaRamp(hypha,p+4.*stepW).g;\n float c=sampleHyphaRamp(hypha,p-4.*stepZ).g,e=sampleHyphaRamp(hypha,p+4.*stepZ).g;\n float vein=q.b,pocket=smoothstep(.14,.78,q.a);\n float salt=noiseB(.37*p),grain=noiseB(.135*p),marinade=noiseB(.023*p);\n float silts=noiseB(vec2(p.x*.34+p.y*.23,p.y*.84+1.71*salt));\n float body=smoothstep(.006,.061,front);\n float head=1.-smoothstep(.0,.056,front);\n float roots=smoothstep(.10,.53,vein);\n float opacity=smoothstep(-.008,.008,front)*mix(.23+.72*roots,.992,body);\n vec2 gradient=vec2(tissueHeightB(qL)-tissueHeightB(qR),tissueHeightB(qU)-tissueHeightB(qD));\n gradient+=.18*vec2(a-b,c-e);\n vec3 rain=vec3(0.),snow=vec3(0.);\n if(climate==2)rain=rainReliefB(p);\n if(climate==3)snow=snowPatchesB(p);\n // Micro impacts flex the normal, without moving whole creatures or the camera.\n vec3 N=normalize(vec3(gradient.x+.021*(small-.5)-rain.y,1.,gradient.y+.021*(silts-.5)-rain.z));\n vec3 halfV=normalize(eye+light);\n float nv=satB(dot(N,eye)),nl=satB(dot(N,light));\n float side=satB(dot(N,normalize(vec3(.54,.6,-.53))));\n vec3 coord=(sun*vec4(world+N*.37+light*.57,1.)).xyz*.5+.5;\n vec2 ds=.80/vec2(textureSize(shadows,0));\n float occlusion=0.;\n for(int i=0;i<4;i++){\n   vec2 o=vec2(float(i%2),float(i/2))-.5;\n   float depth=textureLod(shadows,coord.xy+o*ds,0.).r;\n   occlusion+=smoothstep(-.00043,.00056,depth-coord.z+.00035)*.25;\n }\n float ao=1.-.48*satB((.25*(a+b+c+e)-q.g)*2.75);\n float pulse=pow(.5+.5*sin(time*3.33-length((p-vec2(1045.,-7.))*vec2(.062,.076))+marinade*1.9),4.)*vigor;\n float alive=.68+.32*vigor;\n // Broad tissue stays continuous. Lower-contrast veins become structure inside\n // the bed; the leading tendrils retain their stronger, more separated outline.\n vec3 meat=mix(vec3(.113,.057,.121),vec3(.269,.124,.215),satB(.36*q.g+.44*marinade+.20*grain));\n vec3 cord=mix(vec3(.186,.078,.159),vec3(.357,.150,.244),.55*vein+.20*pulse);\n vec3 pigment=mix(meat,cord,vein*mix(.87,.48,body));\n pigment=mix(pigment,vec3(.281,.104,.255)+vec3(.094,.031,.055)*pulse,.42*pocket);\n pigment*=.88+.095*grain+.085*salt+.06*silts;\n pigment*=alive;\n vec3 reflected=reflect(-eye,N);\n float fresnel=pow(1.-nv,3.);\n float shine=glossB(dot(N,halfV),.029);\n float glint=glossB(dot(N,normalize(eye+vec3(.68,.46,-.77))),.014);\n float skylight=.72+.20*grain+.08*small;\n vec3 lightColor=vec3(.632,.687,.86),lampColor=vec3(.948,.76,.65);\n if(climate==3){lightColor=vec3(.786,.887,1.);lampColor=vec3(.971,.927,.953);}\n vec3 diffuse=lightColor*(.56+.15*N.y)+lampColor*(.56*nl*occlusion+.079*side);\n vec3 col=pigment*diffuse*ao*(.67+.33*occlusion);\n float wetness=.56+.18*salt+.10*silts+.24*pocket+.12*vein;\n // The atlas depression selects real surface channels, not painted straight\n // lines; runoff highlights advect along their local height-gradient tangent.\n float channel=smoothstep(.025,.19,(.25*(a+b+c+e)-q.g)+.09*(1.-vein));\n float stream=0.;\n if(climate==2){\n   vec2 downhill=normalize(vec2(qL.g-qR.g,qU.g-qD.g)+vec2(.018,-.032));\n   float flowPhase=dot(p,downhill)*.67-time*4.9+grain*3.1;\n   stream=channel*pow(.5+.5*sin(flowPhase),7.);\n   wetness+=.65+.36*stream;\n   col*=vec3(.87,.93,.98);\n }\n if(climate==3)wetness+=.52*snow.z+.38*snow.y;\n col+=lightColor*(.014+.11*fresnel)*skylight;\n col+=(vec3(.642,.779,.913)*glint*.38+lampColor*shine*.33)*wetness*(.31+.69*occlusion);\n col+=vec3(.098,.102,.135)*glossB(1.-abs(reflected.y-.39),.015)*(.15+.44*skylight);\n col+=vec3(.105,.035,.067)*pulse*vein*vein;\n col+=vec3(.143,.052,.133)*pulse*pocket*pocket;\n col+=vec3(.091,.066,.113)*head*(.31+.57*vein+.21*small);\n col*=.86+.14*smoothstep(.002,.035,front);\n if(climate==2){\n   col+=lightColor*stream*(.029+.11*glint)*occlusion;\n   col+=lightColor*abs(rain.x)*.31*occlusion;\n }else if(climate==3){\n   vec4 groundSnow=textureLod(heightmap,(p+vec2(.5,256.5))/vec2(1408.,512.),0.);\n   // Current unit contact remains; old snow compression is hidden by the tissue.\n   col*=1.-.44*groundSnow.g;\n   float crystals=.85+.10*grain+.05*salt;\n   vec3 white=vec3(.77,.855,.94)*(.49+.39*occlusion+.12*nl)*crystals;\n   vec3 thin=vec3(.34,.48,.61)*(.56+.44*occlusion);\n   col=mix(col,thin,.31*snow.y);\n   col=mix(col,white,snow.x*.96);\n   col+=lightColor*(.028*glint+.016*fresnel)*snow.z*occlusion;\n }else if(climate==4){\n   col=mix(col,vec3(.682,.422,.199),.12+.038*silts);\n }else{\n   col*=vec3(1.02,.98,.864);\n }\n for(int i=0;i<6;i++){\n   if(i>=lightCount)break;\n   vec3 s=sources[i].xyz-world;\n   float f=dot(s,s)*sources[i].w;\n   if(f>=1.)continue;\n   float lit=.19+.69*satB(dot(N,normalize(s)));\n   float spark=glossB(dot(N,normalize(eye+normalize(s))),.068);\n   col+=emission[i].rgb*(lit+.9*spark)*(1.-f)*(1.-f)/(1.+3.*f)*(1.-.62*col);\n }\n outputColor=vec4(clamp(col,.0,.997),opacity);\n}\n";
+const bioVert=header+"uniform highp sampler2D elevMap;\nfloat elevAt(vec2 p){\n vec2 g=vec2(clamp(p.x/1440.,0.,1.)*255.,clamp((p.y+256.)/512.,0.,1.)*127.);\n ivec2 i0=ivec2(floor(g)),i1=min(i0+ivec2(1),ivec2(255,127));\n vec2 f=g-vec2(i0);\n float h00=texelFetch(elevMap,i0,0).r,h10=texelFetch(elevMap,ivec2(i1.x,i0.y),0).r;\n float h01=texelFetch(elevMap,ivec2(i0.x,i1.y),0).r,h11=texelFetch(elevMap,i1,0).r;\n return mix(mix(h00,h10,f.x),mix(h01,h11,f.x),f.y);\n}\nvec4 sampleHyphaRamp(sampler2D hypha,vec2 p){\n vec2 px=1./vec2(1024.,896.);\n if(p.x<=1024.){\n  vec2 uv=((p-vec2(640.,-240.))*2.+.5)*px;\n  return textureLod(hypha,clamp(uv,vec2(.001),vec2(.999)),0.);\n }\n float rc=rampCenterGL(p.x),rw=rampHalfWGL(p.x);\n float foldX=1024.-abs(mod(p.x-1024.,336.)-168.);\n float localZ=clamp((p.y-rc)*(84./max(40.,rw))-14.,-232.,198.);\n vec2 uv=((vec2(foldX,localZ)-vec2(640.,-240.))*2.+.5)*px;\n vec4 q=textureLod(hypha,clamp(uv,vec2(.002),vec2(.998)),0.);\n float wallClimb=max(0.,elevAt(p)-rampFloorGL(p));\n float edge=max(abs(p.y-rc)/(rw+14.),wallClimb/9.5);\n float coreR=min(q.r,.16+.28*smoothstep(.35,.95,edge));\n q.r=mix(coreR,1.,smoothstep(.82,1.12,edge));\n return q;\n}\nuniform mat4 projection;\nuniform sampler2D hypha, heightmap;\nuniform float colonized, time, vigor;\nuniform int climate;\nout vec3 world;\nfloat tissueHeightB(vec4 q){\n float body=smoothstep(.003,.071,colonized-q.r);\n float breath=.048*sin(1.47*time-15.*q.r)*vigor;\n return .10+body*(2.04+.92*q.g+.46*q.a+breath);\n}\nfloat snowSupportB(vec2 p){\n vec2 uv=(p+vec2(.5,256.5))/vec2(1408.,512.);\n vec2 dx=vec2(3./1408.,0.),dz=vec2(0.,3./512.);\n float s=textureLod(heightmap,uv,0.).r;\n s=max(s,textureLod(heightmap,uv+dx,0.).r);\n s=max(s,textureLod(heightmap,uv-dx,0.).r);\n s=max(s,textureLod(heightmap,uv+dz,0.).r);\n s=max(s,textureLod(heightmap,uv-dz,0.).r);\n return max(0.,s*15.9375-.26);\n}\nvoid main(){\n vec2 ij=vec2(float(gl_VertexID/2),float(gl_InstanceID+(gl_VertexID%2)));\n vec2 p=vec2(640.,-240.)+ij*4.;\n vec4 q=sampleHyphaRamp(hypha,p);\n float ground=max(-.17,elevAt(p))+.17;\n float height=ground+tissueHeightB(q);\n if(climate==3)height+=snowSupportB(p);\n world=vec3(p.x,height,p.y);\n gl_Position=projection*vec4(world,1.);\n}\n",bioFrag=header+"// Uses the original atlas, shared scene clock, sun/shadow map and combat lights.\n// The rain and melting snow are surface responses, never screen-space weather.\nuniform highp sampler2D elevMap;\nfloat elevAt(vec2 p){\n vec2 g=vec2(clamp(p.x/1440.,0.,1.)*255.,clamp((p.y+256.)/512.,0.,1.)*127.);\n ivec2 i0=ivec2(floor(g)),i1=min(i0+ivec2(1),ivec2(255,127));\n vec2 f=g-vec2(i0);\n float h00=texelFetch(elevMap,i0,0).r,h10=texelFetch(elevMap,ivec2(i1.x,i0.y),0).r;\n float h01=texelFetch(elevMap,ivec2(i0.x,i1.y),0).r,h11=texelFetch(elevMap,i1,0).r;\n return mix(mix(h00,h10,f.x),mix(h01,h11,f.x),f.y);\n}\nvec4 sampleHyphaRamp(sampler2D hypha,vec2 p){\n vec2 px=1./vec2(1024.,896.);\n if(p.x<=1024.){\n  vec2 uv=((p-vec2(640.,-240.))*2.+.5)*px;\n  return textureLod(hypha,clamp(uv,vec2(.001),vec2(.999)),0.);\n }\n float rc=rampCenterGL(p.x),rw=rampHalfWGL(p.x);\n float foldX=1024.-abs(mod(p.x-1024.,336.)-168.);\n float localZ=clamp((p.y-rc)*(84./max(40.,rw))-14.,-232.,198.);\n vec2 uv=((vec2(foldX,localZ)-vec2(640.,-240.))*2.+.5)*px;\n vec4 q=textureLod(hypha,clamp(uv,vec2(.002),vec2(.998)),0.);\n float wallClimb=max(0.,elevAt(p)-rampFloorGL(p));\n float edge=max(abs(p.y-rc)/(rw+14.),wallClimb/9.5);\n float coreR=min(q.r,.16+.28*smoothstep(.35,.95,edge));\n q.r=mix(coreR,1.,smoothstep(.82,1.12,edge));\n return q;\n}\nuniform highp sampler2D hypha, heightmap, shadows, noiseMap;\nuniform mat4 sun;\nuniform float colonized, time, vigor;\nuniform int climate,lightCount;\nuniform vec3 light,eye;\nuniform vec4 sources[6],emission[6];\nin vec3 world;\nout vec4 outputColor;\nfloat satB(float x){return clamp(x,0.,1.);}\nfloat noiseB(vec2 p){return textureLod(noiseMap,p/256.,0.).r;}\nfloat hashB(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453123);}\nfloat glossB(float x,float spread){\n float d=1.-satB(x);return spread*spread/((spread+d)*(spread+d));\n}\nfloat tissueHeightB(vec4 q){\n float body=smoothstep(.003,.071,colonized-q.r);\n float breath=.048*sin(1.47*time-15.*q.r)*vigor;\n return .10+body*(2.04+.92*q.g+.46*q.a+breath);\n}\n\n// Height and analytic x/z derivatives for a few small impact rings. World-space\n// cells overlap, so a ring crossing a cell boundary is never clipped or restarted.\nvec3 rainReliefB(vec2 p){\n vec2 cell=floor(p/19.);\n vec3 ripple=vec3(0.);\n for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){\n   vec2 id=cell+vec2(float(i),float(j));\n   float seed=hashB(id),period=2.3+seed*1.1;\n   float age=mod(time+seed*13.7,period);\n   vec2 center=(id+vec2(.19+.62*hashB(id+13.),.19+.62*hashB(id+37.)))*19.;\n   vec2 off=p-center;\n   float r=max(length(off),.01),radius=age*7.4;\n   float delta=r-radius;\n   float envelope=smoothstep(.0,.10,age)*(1.-smoothstep(.54,1.03,age));\n   float bell=exp(-.57*delta*delta)*envelope;\n   float wave=sin(delta*3.5);\n   float h=.092*bell*wave;\n   float derivative=.092*bell*(3.5*cos(delta*3.5)-1.14*delta*wave);\n   ripple+=vec3(h,derivative*off/r);\n }\n return ripple;\n}\n\n// x=attached powder, y=wet melting rim, z=recent meltwater film.\n// Prototype rhythm: ~0.45 s attachment, ~1.4 s rest, ~3.3 s melting, then wet\n// tissue is exposed. Each small patch has its own phase; no global white wipe.\nvec3 snowPatchesB(vec2 p){\n vec2 cell=floor(p/13.);\n vec3 cover=vec3(0.);\n float flux=(1.+.39*sin(.45*time)+.14*cos(1.2*time))/1.53;\n for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){\n   vec2 id=cell+vec2(float(i),float(j));\n   float seed=hashB(id),period=7.2+2.1*seed;\n   float age=mod(time+seed*21.3,period);\n   float cycle=floor((time+seed*21.3)/period);\n   float random=hashB(id+cycle*.731);\n   // Retain only 28% of the old candidate population. The gate changes only\n   // while the previous patch has disappeared, never midway through melting.\n   if(hashB(id*1.31+cycle*1.19+83.)>.28)continue;\n   vec2 center=(id+vec2(.06+.88*hashB(id+cycle+7.),.06+.88*hashB(id-cycle+29.)))*13.;\n   vec2 off=p-center;if(dot(off,off)>115.)continue;\n   float angle=6.2831853*hashB(id+cycle+57.);\n   float ca=cos(angle),sa=sin(angle);\n   vec2 local=vec2(ca*off.x-sa*off.y,sa*off.x+ca*off.y);\n   float stretch=.72+.85*hashB(id-cycle+43.);\n   float attach=smoothstep(.0,.45,age);\n   float melt=smoothstep(1.85,5.15,age);\n   // A few naturally larger flakes remain readable at the fixed battlefield\n   // scale. Their positions come from the same event field, not a showcase mark.\n   float larger=1.+.22*step(.83,random);\n   float radius=(3.65+2.9*random)*larger*attach*(1.-.93*melt);\n   float broad=noiseB(p*.205+id*7.1);\n   float torn=noiseB(p*.67+id*13.7);\n   float fine=noiseB(p*1.73+id*2.3);\n   float edgeNoise=3.35*(broad-.5)+1.65*(torn-.5)+.47*(fine-.5);\n   float r=length(local*vec2(stretch,1./stretch));\n   float edge=r-radius+edgeNoise*attach*(1.-.58*melt);\n   float life=(1.-smoothstep(4.45,5.35,age))*smoothstep(.0,.17,age);\n   float broken=smoothstep(.16+.35*melt,.39+.35*melt,.52*broad+.34*torn+.14*fine);\n   float powder=(1.-smoothstep(-.68,.58,edge))*life*broken;\n   powder*=.73+.27*smoothstep(.17,.79,fine);\n   // The translucent rim expands relative to the shrinking white center.\n   float rim=exp(-1.8*edge*edge)*smoothstep(.80,2.65,age)*(1.-smoothstep(4.8,5.7,age));\n   rim*=.54+.46*broken;\n   float film=(1.-smoothstep(4.1,6.45,age))*smoothstep(1.65,3.15,age);\n   film*=1.-smoothstep(3.7+random*2.7,6.3+random*2.7,r+edgeNoise*.65);\n   float supply=smoothstep(.12,.65,flux+.20*seed);\n   cover=max(cover,vec3(powder,rim,film)*supply);\n }\n return cover;\n}\n\nvoid main(){\n vec2 p=world.xz;\n vec4 q=sampleHyphaRamp(hypha,p);\n float d=colonized-q.r,small=noiseB(.77*p);\n float front=d+(small-.5)*.007;\n if(front<=-.008||q.r>.978)discard;\n vec2 stepW=vec2(.5,0.),stepZ=vec2(0.,.5);\n vec4 qL=sampleHyphaRamp(hypha,p-stepW),qR=sampleHyphaRamp(hypha,p+stepW);\n vec4 qU=sampleHyphaRamp(hypha,p-stepZ),qD=sampleHyphaRamp(hypha,p+stepZ);\n float a=sampleHyphaRamp(hypha,p-4.*stepW).g,b=sampleHyphaRamp(hypha,p+4.*stepW).g;\n float c=sampleHyphaRamp(hypha,p-4.*stepZ).g,e=sampleHyphaRamp(hypha,p+4.*stepZ).g;\n float vein=q.b,pocket=smoothstep(.14,.78,q.a);\n float salt=noiseB(.37*p),grain=noiseB(.135*p),marinade=noiseB(.023*p);\n float silts=noiseB(vec2(p.x*.34+p.y*.23,p.y*.84+1.71*salt));\n float body=smoothstep(.006,.061,front);\n float head=1.-smoothstep(.0,.056,front);\n float roots=smoothstep(.10,.53,vein);\n float opacity=smoothstep(-.008,.008,front)*mix(.23+.72*roots,.992,body);\n vec2 gradient=vec2(tissueHeightB(qL)-tissueHeightB(qR),tissueHeightB(qU)-tissueHeightB(qD));\n gradient+=.18*vec2(a-b,c-e);\n vec3 rain=vec3(0.),snow=vec3(0.);\n if(climate==2)rain=rainReliefB(p);\n if(climate==3)snow=snowPatchesB(p);\n // Micro impacts flex the normal, without moving whole creatures or the camera.\n vec3 N=normalize(vec3(gradient.x+.021*(small-.5)-rain.y,1.,gradient.y+.021*(silts-.5)-rain.z));\n vec3 halfV=normalize(eye+light);\n float nv=satB(dot(N,eye)),nl=satB(dot(N,light));\n float side=satB(dot(N,normalize(vec3(.54,.6,-.53))));\n vec3 coord=(sun*vec4(world+N*.37+light*.57,1.)).xyz*.5+.5;\n vec2 ds=.80/vec2(textureSize(shadows,0));\n float occlusion=0.;\n for(int i=0;i<4;i++){\n   vec2 o=vec2(float(i%2),float(i/2))-.5;\n   float depth=textureLod(shadows,coord.xy+o*ds,0.).r;\n   occlusion+=smoothstep(-.00043,.00056,depth-coord.z+.00035)*.25;\n }\n float ao=1.-.48*satB((.25*(a+b+c+e)-q.g)*2.75);\n float pulse=pow(.5+.5*sin(time*3.33-length((p-vec2(1045.,-7.))*vec2(.062,.076))+marinade*1.9),4.)*vigor;\n float alive=.68+.32*vigor;\n // Broad tissue stays continuous. Lower-contrast veins become structure inside\n // the bed; the leading tendrils retain their stronger, more separated outline.\n vec3 meat=mix(vec3(.113,.057,.121),vec3(.269,.124,.215),satB(.36*q.g+.44*marinade+.20*grain));\n vec3 cord=mix(vec3(.186,.078,.159),vec3(.357,.150,.244),.55*vein+.20*pulse);\n vec3 pigment=mix(meat,cord,vein*mix(.87,.48,body));\n pigment=mix(pigment,vec3(.281,.104,.255)+vec3(.094,.031,.055)*pulse,.42*pocket);\n pigment*=.88+.095*grain+.085*salt+.06*silts;\n pigment*=alive;\n vec3 reflected=reflect(-eye,N);\n float fresnel=pow(1.-nv,3.);\n float shine=glossB(dot(N,halfV),.029);\n float glint=glossB(dot(N,normalize(eye+vec3(.68,.46,-.77))),.014);\n float skylight=.72+.20*grain+.08*small;\n vec3 lightColor=vec3(.632,.687,.86),lampColor=vec3(.948,.76,.65);\n if(climate==3){lightColor=vec3(.786,.887,1.);lampColor=vec3(.971,.927,.953);}\n vec3 diffuse=lightColor*(.56+.15*N.y)+lampColor*(.56*nl*occlusion+.079*side);\n vec3 col=pigment*diffuse*ao*(.67+.33*occlusion);\n float wetness=.56+.18*salt+.10*silts+.24*pocket+.12*vein;\n // The atlas depression selects real surface channels, not painted straight\n // lines; runoff highlights advect along their local height-gradient tangent.\n float channel=smoothstep(.025,.19,(.25*(a+b+c+e)-q.g)+.09*(1.-vein));\n float stream=0.;\n if(climate==2){\n   vec2 downhill=normalize(vec2(qL.g-qR.g,qU.g-qD.g)+vec2(.018,-.032));\n   float flowPhase=dot(p,downhill)*.67-time*4.9+grain*3.1;\n   stream=channel*pow(.5+.5*sin(flowPhase),7.);\n   wetness+=.65+.36*stream;\n   col*=vec3(.87,.93,.98);\n }\n if(climate==3)wetness+=.52*snow.z+.38*snow.y;\n col+=lightColor*(.014+.11*fresnel)*skylight;\n col+=(vec3(.642,.779,.913)*glint*.38+lampColor*shine*.33)*wetness*(.31+.69*occlusion);\n col+=vec3(.098,.102,.135)*glossB(1.-abs(reflected.y-.39),.015)*(.15+.44*skylight);\n col+=vec3(.105,.035,.067)*pulse*vein*vein;\n col+=vec3(.143,.052,.133)*pulse*pocket*pocket;\n col+=vec3(.091,.066,.113)*head*(.31+.57*vein+.21*small);\n col*=.86+.14*smoothstep(.002,.035,front);\n if(climate==2){\n   col+=lightColor*stream*(.029+.11*glint)*occlusion;\n   col+=lightColor*abs(rain.x)*.31*occlusion;\n }else if(climate==3){\n   vec4 groundSnow=textureLod(heightmap,(p+vec2(.5,256.5))/vec2(1408.,512.),0.);\n   // Current unit contact remains; old snow compression is hidden by the tissue.\n   col*=1.-.44*groundSnow.g;\n   float crystals=.85+.10*grain+.05*salt;\n   vec3 white=vec3(.77,.855,.94)*(.49+.39*occlusion+.12*nl)*crystals;\n   vec3 thin=vec3(.34,.48,.61)*(.56+.44*occlusion);\n   col=mix(col,thin,.31*snow.y);\n   col=mix(col,white,snow.x*.96);\n   col+=lightColor*(.028*glint+.016*fresnel)*snow.z*occlusion;\n }else if(climate==4){\n   col=mix(col,vec3(.682,.422,.199),.12+.038*silts);\n }else{\n   col*=vec3(1.02,.98,.864);\n }\n for(int i=0;i<6;i++){\n   if(i>=lightCount)break;\n   vec3 s=sources[i].xyz-world;\n   float f=dot(s,s)*sources[i].w;\n   if(f>=1.)continue;\n   float lit=.19+.69*satB(dot(N,normalize(s)));\n   float spark=glossB(dot(N,normalize(eye+normalize(s))),.068);\n   col+=emission[i].rgb*(lit+.9*spark)*(1.-f)*(1.-f)/(1.+3.*f)*(1.-.62*col);\n }\n outputColor=vec4(clamp(col,.0,.997),opacity);\n}\n";
 
 
 const seedThreeFrag=header+`
@@ -3310,7 +3319,7 @@ function makeGPU(gl,terrainImage,apronImage){
    return ()=>{g.useProgram(p);return loc}
  }
  let refProgram=null,refCompose=null
- const cast=program(vert,shadowFrag), body=[null,null,null,program(vert,environment(3)),null], compose=program(quadVert,filmFrag), sprites=program(decalVert,decalFrag)
+ const cast=program(vert,shadowFrag), body=[null,program(vert,environment(1)),program(vert,environment(2)),program(vert,environment(3)),program(vert,environment(4))], compose=program(quadVert,filmFrag), sprites=program(decalVert,decalFrag)
  const quad=g.createVertexArray(), shadowSize=2048
  function tex(linear=false,repeat=false){
    const t=g.createTexture();g.bindTexture(T,t)
@@ -3359,7 +3368,20 @@ function makeGPU(gl,terrainImage,apronImage){
    if(g.checkFramebufferStatus(F)!==g.FRAMEBUFFER_COMPLETE)throw Error('Render target incomplete')
  }
  target(shadowFbo,shadow,shadowSize,shadowSize)
- let W=0,H=0
+ let W=0,H=0,shadowTick=0,lastShadowLook=-1,lastShadowCx=NaN,lastShadowCy=NaN,lastShadowDiam=NaN
+ const sparkPosBuf=new Float32Array(24),sparkEneBuf=new Float32Array(24)
+ function uploadSparks(loc,sparks){
+   const n=min(6,sparks.length)
+   g.uniform1i(loc('lightCount'),n)
+   if(!n)return
+   for(let i=0;i<n;i++){
+     const p=sparks[i].position,e=sparks[i].energy,o=i*4
+     sparkPosBuf[o]=p[0];sparkPosBuf[o+1]=p[1];sparkPosBuf[o+2]=p[2];sparkPosBuf[o+3]=p[3]
+     sparkEneBuf[o]=e[0];sparkEneBuf[o+1]=e[1];sparkEneBuf[o+2]=e[2];sparkEneBuf[o+3]=e[3]
+   }
+   g.uniform4fv(loc('sources[0]'),sparkPosBuf,0,n*4)
+   g.uniform4fv(loc('emission[0]'),sparkEneBuf,0,n*4)
+ }
  const bind=(loc,name,i,texture)=>{
    g.uniform1i(loc(name),i)
    g.activeTexture(g.TEXTURE0+i);g.bindTexture(T,texture)
@@ -3404,24 +3426,26 @@ function makeGPU(gl,terrainImage,apronImage){
    g.depthMask(true);g.disable(g.BLEND)
  }
  
- let powderPass=null,cover=null
+ let powderPass=program(powderVert,powderFrag),cover=tex(true),lastPowderVer=-1
  function snowLayer(v){
+   const alpha=clamp(v.snowAlpha??1,0,1)
+   if(alpha<=.003)return
    if(!powderPass){powderPass=program(powderVert,powderFrag);cover=tex(true)}
    const q=powderPass()
    bind(q,'heightmap',4,cover)
-   g.texImage2D(T,0,g.RGBA8,1408,512,0,g.RGBA,g.UNSIGNED_BYTE,v.powder)
+   if(v.powder._ver!==lastPowderVer){lastPowderVer=v.powder._ver;g.texImage2D(T,0,g.RGBA8,1408,512,0,g.RGBA,g.UNSIGNED_BYTE,v.powder)}
    bind(q,'shadows',0,shadow);bind(q,'noiseMap',1,noise);bind(q,'elevMap',5,elevTex)
    g.uniformMatrix4fv(q('projection'),false,v.matrix)
    g.uniformMatrix4fv(q('sun'),false,v.sun)
    g.uniform3f(q('light'),...v.light)
-   g.uniform1f(q('cellWidth'),2)
-   g.uniform1i(q('lightCount'),v.sparks.length)
-   if(v.sparks.length){
-     g.uniform4fv(q('sources[0]'),new Float32Array(v.sparks.flatMap(s=>s.position)))
-     g.uniform4fv(q('emission[0]'),new Float32Array(v.sparks.flatMap(s=>s.energy)))
-   }
+   g.uniform1f(q('cellWidth'),4)
+   g.uniform1f(q('snowAlpha'),alpha)
+   uploadSparks(q,v.sparks)
    g.bindVertexArray(quad)
-   g.drawArraysInstanced(g.TRIANGLE_STRIP,0,1410,256)
+   const blendSnow=alpha<.999
+   if(blendSnow){g.enable(g.BLEND);g.blendFunc(g.SRC_ALPHA,g.ONE_MINUS_SRC_ALPHA);g.colorMask(true,true,true,false)}
+   g.drawArraysInstanced(g.TRIANGLE_STRIP,0,706,128)
+   if(blendSnow){g.colorMask(true,true,true,true);g.disable(g.BLEND)}
  }
   let matProgram=null,matAtlas=null
  function colonyLayer(v){
@@ -3443,17 +3467,13 @@ function makeGPU(gl,terrainImage,apronImage){
    g.uniform1f(q('colonized'),v.biotick)
    g.uniform1f(q('vigor'),v.bioVigor)
    g.uniform1i(q('climate'),v.look)
-   g.uniform1i(q('lightCount'),v.sparks.length)
-   if(v.sparks.length){
-     g.uniform4fv(q('sources[0]'),new Float32Array(v.sparks.flatMap(s=>s.position)))
-     g.uniform4fv(q('emission[0]'),new Float32Array(v.sparks.flatMap(s=>s.energy)))
-   }
+   uploadSparks(q,v.sparks)
    // Use the underlying terrain's depth and water mask. Draw all foot
    // contact decals and selection rings after the membrane, as before.
    g.bindVertexArray(quad)
    g.enable(g.BLEND);g.depthMask(false);g.blendFunc(g.SRC_ALPHA,g.ONE_MINUS_SRC_ALPHA)
    g.colorMask(true,true,true,false)
-   g.drawArraysInstanced(g.TRIANGLE_STRIP,0,754,224)
+   g.drawArraysInstanced(g.TRIANGLE_STRIP,0,378,112)
    g.colorMask(true,true,true,true);g.depthMask(true);g.disable(g.BLEND)
  }
 
@@ -3518,24 +3538,32 @@ function makeGPU(gl,terrainImage,apronImage){
       g.drawElements(g.TRIANGLES,geo.n,g.UNSIGNED_INT,0)
     }
   }
-  g.bindFramebuffer(F,shadowFbo);g.viewport(0,0,shadowSize,shadowSize)
-  g.enable(g.DEPTH_TEST);g.clear(g.DEPTH_BUFFER_BIT)
-  meshes(cast(),true)
+  g.enable(g.DEPTH_TEST)
+  const shadowMoved=v.look!==lastShadowLook||!(abs(v.cx-lastShadowCx)<.05&&abs(v.cy-lastShadowCy)<.05&&abs(v.diameter-lastShadowDiam)<.1)
+  if(shadowMoved||(!v.staticShadowOnce&&(shadowTick++&3)===0)){
+   lastShadowLook=v.look;lastShadowCx=v.cx;lastShadowCy=v.cy;lastShadowDiam=v.diameter
+   if(shadowMoved)shadowTick=1
+   g.bindFramebuffer(F,shadowFbo);g.viewport(0,0,shadowSize,shadowSize)
+   g.clear(g.DEPTH_BUFFER_BIT)
+   meshes(cast(),true)
+  }
   g.bindFramebuffer(F,sceneFbo);g.viewport(0,0,w,h);g.clearColor(.096,.137,.18,1);g.clear(g.COLOR_BUFFER_BIT|g.DEPTH_BUFFER_BIT)
-  if(v.powder)snowLayer(v);if(!v.look&&!refProgram)refProgram=program(vert,frag)
+  const drawSnowAfter=Boolean(v.powder&&(v.snowAlpha??1)<.999)
+  if(v.powder&&!drawSnowAfter)snowLayer(v);if(!v.look&&!refProgram)refProgram=program(vert,frag)
   if(v.look&&!body[v.look])body[v.look]=program(vert,environment(v.look));const loc=v.look?body[v.look]():refProgram()
   g.uniformMatrix4fv(loc('sun'),false,v.sun)
   g.uniform3f(loc('eye'),...v.eye);g.uniform3f(loc('light'),...v.light)
   g.uniform3f(loc('viewCenter'),v.cx,0,toZ(v.cy));g.uniform1f(loc('dusk'),v.dusk);g.uniform1f(loc('time'),v.t);g.uniform1f(loc('diameter'),v.diameter)
   g.uniform1i(loc('look'),v.look||2)
-  if(v.look)bind(loc,'apron',3,apronMask)
-  g.uniform1i(loc('lightCount'),v.sparks.length)
-  if(v.sparks.length>0){
-   g.uniform4fv(loc('sources[0]'),new Float32Array(v.sparks.flatMap(s=>s.position)))
-   g.uniform4fv(loc('emission[0]'),new Float32Array(v.sparks.flatMap(s=>s.energy)))
+  if(v.look){
+    g.uniform1f(loc('rainMix'),v.rainMix??(v.look===2?1:0))
+    g.uniform1f(loc('lookMix'),v.lookMix??1)
+    bind(loc,'apron',3,apronMask)
   }
+  uploadSparks(loc,v.sparks)
   bind(loc,'shadows',0,shadow);bind(loc,'noiseMap',1,noise);bind(loc,'basalt',2,surface)
   meshes(loc,false)
+  if(drawSnowAfter)snowLayer(v)
   if(v.look)colonyLayer(v)
   decals(marks,v.matrix,v.powder?10.2:.6)
   const merged=Boolean(overlay&&overlay(bridgeApi,v))
@@ -3551,7 +3579,7 @@ function makeGPU(gl,terrainImage,apronImage){
    if(v.look) {
      bind(l,'dustMap',6,dustMap)
      g.uniform1f(l('dustTime'),v.t)
-     g.uniform1i(l('slabs'),28)
+     g.uniform1i(l('slabs'),v.slabs??9)
    }
    const a=v.angle,side=[cos(a),0,-sin(a)],fwd=cross(v.eye,side)
    g.uniform3f(l('eye'),...v.eye)
@@ -3715,7 +3743,7 @@ function powderShelf(){
  const W=1408,H=512,n=W*H
  const base=new Uint8Array(n),weight=new Uint8Array(n),bank=new Uint8Array(n),cut=new Uint8Array(n)
  const drift=new Int8Array(n),stamp=new Uint8Array(n*4)
- let lastT=-100,ref=null
+ let lastT=-100,ref=null,ver=0
  const S=x=>clamp(x,0,1)
  for(let j=0;j<H;j++)for(let i=0;i<W;i++){
    const x=i,z=j-256,d=j*W+i
@@ -3762,7 +3790,7 @@ function powderShelf(){
  }
  function update(scene,points,contacts,force=false){
    const t=scene.t
-   if(!force&&ref===scene&&t>=lastT&&t-lastT<.048)return stamp
+   if(!force&&ref===scene&&t>=lastT&&t-lastT<.115)return stamp
    ref=scene;lastT=t;cut.fill(0);bank.fill(0);weight.fill(0)
    const depth=snowMass(t)
    for(const a of points){
@@ -3798,6 +3826,7 @@ function powderShelf(){
      stamp[p+2]=cut[i]
      stamp[p+3]=min(255,round(lip*3.9))
    }
+   stamp._ver=++ver
    return stamp
  }
  return {update,base}
@@ -3913,10 +3942,12 @@ function makeWorld(gl,img,apron){
  for(let [x,z,r] of [[103,174,.09],[244,189,.04],[421,190,-.03],[810,192,.014],[886,186,-.052],[331,-201,.01],[643,-204,-.043],[876,-207,.05]])add('fence',makeFence,x,0,z,r,.84)
  for(let [x,z,r] of [[157,174,-.28],[183,169,.13],[270,-145,.02],[280,-171,1.49],[225,-82,-.4],[390,174,.17],[463,177,-.2],[872,176,.3],[860,-208,-.4],[693,-213,-.2]])add('cargo',makePallet,x,0,z,r,.92)
  const base=model('base',makeBase)
- const pulseLights=combatLighting(),paths=makeTracks();let snowShelf=null
+ const shoreDry=model('shoreDry',()=>makeShore(false))
+ const shoreArid=model('shoreArid',()=>makeShore(true))
+ const pulseLights=combatLighting(),paths=makeTracks(),snowShelf=powderShelf()
  function draw(v,scene,overlay){
    const list=statics.slice(),marks=[],contacts=[]
-   list.push(body(model('shore'+v.look,()=>makeShore(v.look===3||v.look===4))))
+   list.push(body(v.look===3||v.look===4?shoreArid:shoreDry))
    function floorInk(x,z,r,g,b,a,s,h=s){
      for(let [u,w] of [[-1,-1],[1,-1],[-1,1],[-1,1],[1,-1],[1,1]])marks.push(x+s*u,z+h*w,u,w,r,g,b,a)
    }
@@ -3933,7 +3964,8 @@ function makeWorld(gl,img,apron){
    }
    const bb=new Float32Array(32);bb.set(ident);bb.set(modelMatrix(0,0,0,v.t*.38),16)
    list.push(body(base,modelMatrix(333,.37,25),bb,0,scene.baseOwnerId??0))
-   if(v.look===3){
+   const hasSnowCover=(v.snowAlpha??(v.look===3?1:0))>.004
+   if(hasSnowCover){
      if(Array.isArray(scene.snowContacts)){
        for(const c of scene.snowContacts)contacts.push(c)
      }
@@ -3947,11 +3979,10 @@ function makeWorld(gl,img,apron){
    v.bioVigor=clamp((scene.bioHealth??1)+seconds*(source?1.8:-1.8),0,1)
    if(v.studyColony!==undefined){v.biotick=v.studyColony?.90:0;v.bioVigor=1;}
    v.sparks=pulseLights(scene)
-   if(v.look===3){
+   if(hasSnowCover){
      const memory=paths.draw(scene,null,scene.miners||[])
-     if(!snowShelf)snowShelf=powderShelf()
      v.powder=snowShelf.update(scene,memory,contacts)
-   }else{paths.clear();if(snowShelf)snowShelf=null}
+   }else{v.powder=null;paths.clear()}
    if(!v.previewOnly)gpu.frame(v,list,marks,overlay)
  }
  return {draw}
@@ -3977,18 +4008,27 @@ function weatherFX(ctx,scene,view,glow,stroke,air,spray,bevel){
      travel:force*(.78*time+(.22/.9)*(1-cos(.9*time))+(.13/2.1)*(cos(.8)-cos(2.1*time+.8)))*70};
  });
  const wind=sample(t),X=wind.x,Z=wind.z,S=clamp(wind.strength,0,3),SX=-Z,SZ=X;
- const intensity=clamp(view.weatherIntensity??.72,0,1),amount=pow(intensity,1.2);
- const travel=time=>sample(time).travel;
+ const intensity=clamp(view.weatherIntensity??.72,0,1),fxDensity=clamp(view.fxDensity??1,.2,1),amount=pow(intensity,1.2)*fxDensity;
+ const travel=time=>wind.strength*(.78*time+(.22/.9)*(1-cos(.9*time))+(.13/2.1)*(cos(.8)-cos(2.1*time+.8)))*70;
  const now=wind.travel;
  const localOffset=battle3&&battle3.windOffset;
+ const hasImpulses=Boolean(view.windImpulses&&view.windImpulses.length>0);
+ const _p2=[0,0],_dRing=[{x:0,z:0,ox:0,oz:0},{x:0,z:0,ox:0,oz:0},{x:0,z:0,ox:0,oz:0}],_vol={x:0,z:0,sx:0,sz:0};
+ let _dIdx=0;
  const displace=(time,x,z,height)=>{
-   const offset=localOffset?localOffset(time,[x,z],height):{x:0,z:0};
-   return {x:x+offset.x,z:z+offset.z,ox:offset.x,oz:offset.z};
+   const o=_dRing[_dIdx++%3];
+   if(!hasImpulses||!localOffset){o.x=x;o.z=z;o.ox=0;o.oz=0;return o;}
+   _p2[0]=x;_p2[1]=z;
+   const offset=localOffset(time,_p2,height);
+   o.x=x+offset.x;o.z=z+offset.z;o.ox=offset.x;o.oz=offset.z;
+   return o;
  };
- // Wrap the world sampling volume, not the canvas. Keep one wrap translation
- // for the head and its older samples, so a streak never crosses the whole
- // frame at a volume boundary. Strong wind cannot empty the source region.
- const volume=(x,z)=>{const a=mod(x+460,2240)-460,b=mod(z+570,1340)-570;return {x:a,z:b,sx:a-x,sz:b-z};};
+ const fastGust=(time,x,z)=>{
+   if(hasImpulses){_p2[0]=x;_p2[1]=z;return sample(time,_p2).gust;}
+   const ph=x*X+z*Z;
+   return min(4.5,max(.05,.78+.22*sin(.9*time-ph*.006)+.13*sin(2.1*time+.8-ph*.02))*wind.strength);
+ };
+ const volume=(x,z)=>{const a=mod(x+460,2240)-460,b=mod(z+570,1340)-570;_vol.x=a;_vol.z=b;_vol.sx=a-x;_vol.sz=b-z;return _vol;};
  const project=(x,z,height)=>at(x,backY(z),height);
  const visible=(p,pad=20)=>p.x>-pad&&p.y>-pad&&p.x<w+pad&&p.y<h+pad;
  const masks=[];
@@ -4021,7 +4061,7 @@ function weatherFX(ctx,scene,view,glow,stroke,air,spray,bevel){
    // integral supplies its horizontal displacement; zero wind falls vertically.
    for(let layer=0;layer<3;layer++){
      const bands=[[],[],[]];
-     const count=round([4400,3000,1900][layer]*amount);
+     const count=round([2200,1500,950][layer]*amount);
      for(let i=0;i<count;i++){
        const phase=r(),life=.78+r()*.53,seedX=r(),seedZ=r(),energy=r(),size=r();
        const q0=t/life+phase,cycle=floor(q0),q=wrap(q0),age=q*life,born=t-age;
@@ -4072,7 +4112,7 @@ function weatherFX(ctx,scene,view,glow,stroke,air,spray,bevel){
    }
  }else if(kind==='snow'){
    const r=rng(220615),flux=typeof snowFlux==='function'?snowFlux(t)/max(.0001,intensity):1;
-   const count=min(10600,round(9200*amount*clamp(flux,.7,1.15)));
+   const count=min(4600,round(4000*amount*clamp(flux,.7,1.15)));
    const batches=Array.from({length:9},()=>[]);
    for(let i=0;i<count;i++){
      const seedX=r(),seedZ=r(),phase=r(),life=3.2+r()*4.8,energy=r(),shape=r();
@@ -4122,23 +4162,23 @@ function weatherFX(ctx,scene,view,glow,stroke,air,spray,bevel){
      drawPacked(batches[bucket],widths[bucket]*D,bucket<3?'#dce7f0':'#f5f8fb',alphas[bucket]*(.65+.35*intensity));
    }
  }else if(kind==='sand'){
-   const r=rng(220615),advect=now*3.1,batches=Array.from({length:6},()=>[]),count=round(5800*amount);
+   const r=rng(220615),advect=now*3.1,batches=Array.from({length:6},()=>[]),count=round(2400*amount);
    for(let i=0;i<count;i++){
      const seedX=r(),seedZ=r(),phase=r(),depth=r(),energy=r();
      const baseX=mod(seedX*1670+X*advect,1670)-245,baseZ=mod(seedZ*950+Z*advect,950)-435;
-     const gust=sample(t,[baseX,baseZ]).gust,q=wrap(t*(.37+energy*.29)+phase),localStrength=clamp(gust/.78,0,2.2);
+     const gust=fastGust(t,baseX,baseZ),q=wrap(t*(.37+energy*.29)+phase),localStrength=clamp(gust/.78,0,2.2);
      const high=i%9===0?24+depth*52:1.1+depth*7.5;
      const groundD=baseX>885?max(0,rampFloorY(baseX,baseZ)):0;
      const height=groundD+.3+high*sin(q*PI)*sqrt(clamp(gust,0,2.5));
      const head=displace(t,baseX,baseZ,height),p=project(head.x,head.z,height);if(!visible(p,30))continue;
      const past=t-(.028+depth*.045),priorTravel=(now-travel(past))*3.1;
-     const oldX=baseX-X*priorTravel,oldZ=baseZ-Z*priorTravel,oldGust=sample(past,[oldX,oldZ]).gust;
+     const oldX=baseX-X*priorTravel,oldZ=baseZ-Z*priorTravel,oldGust=fastGust(past,oldX,oldZ);
      const oldHeight=groundD+.3+high*sin(wrap(past*(.37+energy*.29)+phase)*PI)*sqrt(clamp(oldGust,0,2.5));
      const tailPoint=displace(past,oldX,oldZ,oldHeight),tail=project(tailPoint.x,tailPoint.z,oldHeight);
      if(energy>sin(q*PI))continue;
      let middle=null;
      if(bendBetween(head,tailPoint)){
-       const mt=(t+past)*.5,md=(now-travel(mt))*3.1,mx=baseX-X*md,mz=baseZ-Z*md,mg=sample(mt,[mx,mz]).gust;
+       const mt=(t+past)*.5,md=(now-travel(mt))*3.1,mx=baseX-X*md,mz=baseZ-Z*md,mg=fastGust(mt,mx,mz);
        const mh=groundD+.3+high*sin(wrap(mt*(.37+energy*.29)+phase)*PI)*sqrt(clamp(mg,0,2.5)),mp=displace(mt,mx,mz,mh);
        middle=project(mp.x,mp.z,mh);
      }
@@ -4151,20 +4191,40 @@ function weatherFX(ctx,scene,view,glow,stroke,air,spray,bevel){
    }
  }else if(kind==='wind'){
    const r=rng(220615);
-   for(let i=0;i<round(640*intensity);i++){
+   const windColors=['#b68b45','#c7a564','#80683e','#d5ae63'];
+   const windBatches=[[],[],[],[]];
+   for(let i=0;i<round(320*intensity*fxDensity);i++){
      const seedX=r(),seedZ=r(),phase=r(),energy=r(),turn=r(),life=3.2+r()*2.3;
      const q=wrap(t/life+phase),age=q*life,born=t-age,drift=(now-travel(born))*3.05;
      const x0=-155+seedX*1450,z0=-230+seedZ*475,base=volume(x0+X*drift,z0+Z*drift),movingX=base.x,movingZ=base.z;
-     const flow=sample(t,[movingX,movingZ]),gust=flow.gust,localStrength=clamp(gust/.78,0,1.5);
+     let fxDir=X,fzDir=Z,gust=0;
+     if(hasImpulses){_p2[0]=movingX;_p2[1]=movingZ;const flow=sample(t,_p2);fxDir=flow.x;fzDir=flow.z;gust=flow.gust;}
+     else gust=fastGust(t,movingX,movingZ);
+     const localStrength=clamp(gust/.78,0,1.5);
      const sway=localStrength*7*sin(q*PI*2+phase*7),baseX=movingX+SX*sway,baseZ=movingZ+SZ*sway;
      const groundW=baseX>885?max(0,rampFloorY(baseX,baseZ)):0;
      const height=groundW+.5+(8+energy*38)*sin(q*PI)*sqrt(max(0,gust));
      const head=displace(t,baseX,baseZ,height),p=project(head.x,head.z,height);if(!visible(p,30))continue;
      const rotation=t*(4+turn*5)+phase*PI*2,span=2.2+energy*4;
-     const acrossX=-flow.z,acrossZ=flow.x;
-     const tail=project(head.x-flow.x*span+acrossX*sin(rotation)*span*.32,head.z-flow.z*span+acrossZ*sin(rotation)*span*.32,height+cos(rotation)*1.2);
-     const color=['#b68b45','#c7a564','#80683e','#d5ae63'][i%4];
-     bevel(p,tail,k*(.38+.73*abs(cos(rotation))),color,.74*min(1,localStrength)*sin(q*PI));
+     const acrossX=-fzDir,acrossZ=fxDir;
+     const tail=project(head.x-fxDir*span+acrossX*sin(rotation)*span*.32,head.z-fzDir*span+acrossZ*sin(rotation)*span*.32,height+cos(rotation)*1.2);
+     const alpha=.74*min(1,localStrength)*sin(q*PI);
+     const dxB=tail.x-p.x,dyB=tail.y-p.y,lenB=hypot(dxB,dyB);
+     if(alpha<.05||lenB<.25)continue;
+     const nB=k*(.38+.73*abs(cos(rotation)))/lenB,mxB=p.x+dxB*.19,myB=p.y+dyB*.19;
+     windBatches[i&3].push(p.x,p.y,mxB-nB*dyB,myB+nB*dxB,tail.x,tail.y,mxB+nB*dyB,myB-nB*dxB);
+   }
+   ctx.globalAlpha=.56*min(1,intensity);
+   for(let c=0;c<4;c++){
+     const pts=windBatches[c];
+     if(!pts.length)continue;
+     ctx.fillStyle=windColors[c];
+     ctx.beginPath();
+     for(let j=0;j<pts.length;j+=8){
+       ctx.moveTo(pts[j],pts[j+1]);ctx.lineTo(pts[j+2],pts[j+3]);
+       ctx.lineTo(pts[j+4],pts[j+5]);ctx.lineTo(pts[j+6],pts[j+7]);ctx.closePath();
+     }
+     ctx.fill();
    }
    // A little wind-torn spray stays over the low brine, never in screen space.
    for(let i=0;i<38;i++){
@@ -4666,7 +4726,20 @@ function paintFieldFX(ctx,scene,view){
  }
  frame.past=frame.past.filter(e=>time-e.born<=e.life)
  for(const e of frame.past)shot(e)
- view.climate=view.studyWeather??[null,'wind','rain','snow','sand'][view.look];weatherFX(ctx,scene,view,glow,stroke,air,paintDrizzle,bevel)
+ if(view.outgoingWeather&&view.outgoingIntensity>.005){
+   const savedClimate=view.climate,savedStudy=view.studyWeather,savedInt=view.weatherIntensity,savedThunder=view.thunderIntensity
+   view.climate=view.outgoingWeather;view.studyWeather=view.outgoingWeather
+   view.weatherIntensity=view.outgoingIntensity;view.thunderIntensity=view.outgoingThunder??0
+   weatherFX(ctx,scene,view,glow,stroke,air,paintDrizzle,bevel)
+   view.climate=savedClimate;view.studyWeather=savedStudy;view.weatherIntensity=savedInt;view.thunderIntensity=savedThunder
+ }
+ view.climate=view.studyWeather??[null,'wind','rain','snow','sand'][view.look];
+ if((view.fxIntensity??view.weatherIntensity??1)>.005){
+   const savedInt=view.weatherIntensity
+   if(view.fxIntensity!==undefined)view.weatherIntensity=view.fxIntensity
+   weatherFX(ctx,scene,view,glow,stroke,air,paintDrizzle,bevel)
+   view.weatherIntensity=savedInt
+ }
  identifiers()
  targeting()
  frame.last=time
@@ -4759,6 +4832,9 @@ export async function createMainMenuBattlefieldScene(glCanvas, fxCanvas, options
 
   const world = battle3.makeWorld(gl, land, apron)
   let currentWeather = LOOKS[options.initialWeather] ? options.initialWeather : 'rain'
+  let prevWeather = currentWeather
+  let transitionProgress = 1
+  const TRANSITION_SECONDS = 1.85
   battle3.configureWind({events: []})
   applyWeatherPreset(currentWeather)
 
@@ -4805,6 +4881,8 @@ export async function createMainMenuBattlefieldScene(glCanvas, fxCanvas, options
   let curZoom = 1.0
   let lastW = 0
   let lastH = 0
+  let lastFxW = 0
+  let lastFxH = 0
   const fallbackScene = {
     t: 0,
     baseOwnerId: 0,
@@ -4820,14 +4898,30 @@ export async function createMainMenuBattlefieldScene(glCanvas, fxCanvas, options
     bioHealth: 1,
   }
 
-  function makeView(w, h, scene) {
+  function makeView(w, h, scene, quality) {
     const t = scene.t
     // Match in-game FieldCamera 1.0x normal battlefield scale (Math.min(w / 1080, h / 495)) while framing
     // Command Center (25.8%..41%) -> 10 staggered Marines -> 3 Medics -> 4 Firebats -> uphill Zerg ramp (85%..100%) in one unobstructed view.
     const scale = Math.min(w / 1080, h / 495) * curZoom
-    const v = battle3.cameraView(w, h, scale, curCx, curCy, 0.13, 0.70, t, 1, 0, LOOKS[currentWeather] ?? 1, 0)
+    const s = transitionProgress >= 1 ? 1 : transitionProgress * transitionProgress * (3 - 2 * transitionProgress)
+    const transitioning = s < 0.999 && prevWeather !== currentWeather
+    const fromPreset = WEATHER_PRESETS[prevWeather] || WEATHER_PRESETS.clear
+    const toPreset = WEATHER_PRESETS[currentWeather] || WEATHER_PRESETS.clear
+    const fromLook = LOOKS[prevWeather] ?? 1
+    const toLook = LOOKS[currentWeather] ?? 1
+    const sameLook = fromLook === toLook
+    const activeLook = !transitioning || sameLook || s >= 0.5 ? toLook : fromLook
+    const lookMix = !transitioning || sameLook ? 1 : (s < 0.5 ? 1 - s * 2 : (s - 0.5) * 2)
+    const stormIntensity = !transitioning
+      ? toPreset.weatherIntensity
+      : sameLook
+        ? fromPreset.weatherIntensity * (1 - s) + toPreset.weatherIntensity * s
+        : (s < 0.5 ? fromPreset.weatherIntensity * lookMix : toPreset.weatherIntensity * lookMix)
+    const rainMix = (prevWeather === 'rain' ? 1 - s : 0) + (currentWeather === 'rain' ? s : 0)
+    const snowAlpha = (prevWeather === 'snow' ? 1 - s : 0) + (currentWeather === 'snow' ? s : 0)
+    const sandWeight = (prevWeather === 'sand' ? 1 - s : 0) + (currentWeather === 'sand' ? s : 0)
+    const v = battle3.cameraView(w, h, scale, curCx, curCy, 0.13, 0.70, t, 1, 0, activeLook, 0)
     const wind = battle3.sharedWind(t)
-    const preset = WEATHER_PRESETS[currentWeather] || WEATHER_PRESETS.clear
     return Object.assign(v, {
       group: [],
       lod: 'low',
@@ -4839,10 +4933,28 @@ export async function createMainMenuBattlefieldScene(glCanvas, fxCanvas, options
       studyColony: true,
       studyWeather: currentWeather,
       previewOnly: false,
+      slabs: quality?.menuSlabs ?? 9,
+      fxDensity: quality?.menuParticleScale ?? 1,
+      staticShadowOnce: Boolean(quality?.menuStaticShadowOnce) && !transitioning,
       envWind: [wind.x, wind.z, wind.strength],
       windImpulses: battle3.activeWindEvents(t),
-      weatherIntensity: preset.weatherIntensity,
-      thunderIntensity: preset.thunderIntensity,
+      weatherIntensity: stormIntensity,
+      fxIntensity: transitioning ? toPreset.weatherIntensity * s : toPreset.weatherIntensity,
+      thunderIntensity: (prevWeather === 'rain' ? fromPreset.thunderIntensity * (1 - s) : 0) + (currentWeather === 'rain' ? toPreset.thunderIntensity * s : 0),
+      outgoingWeather: transitioning ? prevWeather : null,
+      outgoingIntensity: transitioning ? fromPreset.weatherIntensity * (1 - s) : 0,
+      outgoingThunder: transitioning && prevWeather === 'rain' ? fromPreset.thunderIntensity * (1 - s) : 0,
+      rainMix,
+      lookMix,
+      snowAlpha,
+      menuWeatherBlend: {
+        rain: rainMix,
+        snow: snowAlpha,
+        sand: sandWeight,
+        wet: rainMix,
+        snowCover: snowAlpha,
+        transitioning,
+      },
     })
   }
 
@@ -4857,26 +4969,51 @@ export async function createMainMenuBattlefieldScene(glCanvas, fxCanvas, options
       paused = Boolean(nextPaused)
       defense?.setPaused?.(paused)
     },
-    draw({width, height, weather = 'rain', closeup = false, panYaw = 0, pointerX = 0, pointerY = 0, now = 0}) {
+    draw({width, height, weather = 'rain', closeup = false, panYaw = 0, pointerX = 0, pointerY = 0, now = 0, quality = null}) {
       if (!defenseSettled) return
-      const ratio = Math.min(1.5, window.devicePixelRatio || 1, 1920 / Math.max(1, width))
+      const dprCap = quality?.menuDprCap ?? 1.35
+      const maxW = quality?.menuMaxWidth ?? 1600
+      const fxScale = quality?.menuFxScale ?? 0.75
+      const ratio = Math.min(dprCap, window.devicePixelRatio || 1, maxW / Math.max(1, width))
       const w = Math.max(320, Math.round(width * ratio))
       const h = Math.max(180, Math.round(height * ratio))
-      if (w !== lastW || h !== lastH) {
+      const fxW = Math.max(240, Math.round(w * fxScale))
+      const fxH = Math.max(135, Math.round(h * fxScale))
+      if (w !== lastW || h !== lastH || fxW !== lastFxW || fxH !== lastFxH) {
         lastW = w
         lastH = h
-        glCanvas.width = fxCanvas.width = w
-        glCanvas.height = fxCanvas.height = h
-      }
-
-      const wantedWeather = LOOKS[weather] ? weather : 'rain'
-      if (wantedWeather !== currentWeather) {
-        currentWeather = wantedWeather
-        applyWeatherPreset(currentWeather)
+        lastFxW = fxW
+        lastFxH = fxH
+        glCanvas.width = w
+        glCanvas.height = h
+        fxCanvas.width = fxW
+        fxCanvas.height = fxH
       }
 
       const dt = lastNow === null ? 0.016 : Math.max(0, Math.min(0.08, (now - lastNow) * 0.001))
       lastNow = now
+
+      const wantedWeather = LOOKS[weather] ? weather : 'rain'
+      if (wantedWeather !== currentWeather) {
+        // If clicked again mid-transition, pick whichever weather currently dominates as the new origin.
+        prevWeather = transitionProgress < 0.5 ? prevWeather : currentWeather
+        currentWeather = wantedWeather
+        transitionProgress = prevWeather === currentWeather ? 1 : 0
+      }
+      if (transitionProgress < 1) {
+        if (!paused) {
+          transitionProgress = Math.min(1, transitionProgress + dt / TRANSITION_SECONDS)
+        }
+        const s = transitionProgress * transitionProgress * (3 - 2 * transitionProgress)
+        const fromP = WEATHER_PRESETS[prevWeather] || WEATHER_PRESETS.clear
+        const toP = WEATHER_PRESETS[currentWeather] || WEATHER_PRESETS.clear
+        battle3.configureWind({
+          strength: fromP.strength * (1 - s) + toP.strength * s,
+          direction: toP.direction,
+          precipitation: fromP.weatherIntensity * (1 - s) + toP.weatherIntensity * s,
+          autoGusts: true,
+        })
+      }
 
       const dragOffset = Math.max(-180, Math.min(460, -panYaw * 165))
       const baseCx = closeup ? 695 : 468
@@ -4899,9 +5036,11 @@ export async function createMainMenuBattlefieldScene(glCanvas, fxCanvas, options
       }
 
       battle3.captureWindEvents(scene)
-      const v = makeView(w, h, scene)
+      const v = makeView(w, h, scene, quality)
       world.draw(v, scene, defense ? (bridge, view) => defense.renderOverlay(bridge, view) : null)
-      fx.clearRect(0, 0, w, h)
+      fx.setTransform(1, 0, 0, 1, 0, 0)
+      fx.clearRect(0, 0, lastFxW || fxW, lastFxH || fxH)
+      fx.setTransform((lastFxW || fxW) / w, 0, 0, (lastFxH || fxH) / h, 0, 0)
       battle3.paintFieldFX(fx, scene, v)
       if (!firstFullFrameNotified) {
         firstFullFrameNotified = true

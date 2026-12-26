@@ -4,17 +4,22 @@ import type {
   MenuBattleCueKind,
   MenuDefenseSessionHandlers,
   MenuDefenseSessionPort,
+  MultiplayerStateSnapshot,
+  RoomMapRef,
+  RoomSeatRole,
+  SyncMode,
 } from '../../application/contracts.ts'
 import type {
-  AiProfile, HotkeyPreset, MapId, RosterMode, Scenario, SkinMode, TerrainRegion, VoiceLang,
+  AiProfile, CampaignDifficulty, HotkeyPreset, MapId, MatchSeatSpec, RosterMode, Scenario, SkinMode, TerrainRegion, VoiceLang,
 } from '../../domain/shared.ts'
 import type {ConsoleView} from '../console.ts'
 
-export type UIPageId = 'main-menu' | 'campaign' | 'versus' | 'battle'
+export type UIPageId = 'main-menu' | 'campaign' | 'versus' | 'multiplayer' | 'battle'
 export type RaceId = 'terran' | 'zerg' | 'protoss'
 export type MainMenuWeather = 'clear' | 'rain' | 'snow' | 'wind' | 'sand'
 export type UISoundCue = 'click' | 'error' | 'hover' | 'nav' | 'play' | 'popup'
 export type AssetLoadPolicy = 'full' | 'stream'
+export type SettingsTabId = 'graphics' | 'controls' | 'audio' | 'storage'
 
 export type AssetCacheStatus = {
   readonly cachedBytes: number
@@ -53,6 +58,7 @@ export type UISharedState = {
   campaignRace: RaceId
   guideOpen: boolean
   settingsOpen: boolean
+  settingsTab: SettingsTabId
   busy: boolean
   lobbyNotice: string
   lobbyError: boolean
@@ -72,12 +78,120 @@ export type UILaunchConfig = {
   voiceLang: VoiceLang
   hotkeyPreset?: HotkeyPreset
   mapName?: string
+  seats?: readonly MatchSeatSpec[]
+}
+
+export type UIMultiplayerService = {
+  getState(): MultiplayerStateSnapshot
+  subscribe(listener: (state: MultiplayerStateSnapshot) => void): () => void
+  connect(serverUrl?: string): void
+  disconnect(): void
+  setServerUrl(serverUrl: string): void
+  setPlayerName(name: string): void
+  refreshRooms(): void
+  createRoom(opts?: {
+    name?: string
+    teamSize?: 1 | 2 | 3 | 4
+    map?: RoomMapRef
+    syncLocalLayout?: boolean
+    scenario?: Scenario
+    rosterMode?: RosterMode
+    race?: RaceId
+    password?: string
+    isPrivate?: boolean
+    fillCpu?: boolean
+    syncMode?: SyncMode
+  }): void
+  joinRoom(code: string, race?: RaceId, rosterMode?: RosterMode, password?: string): void
+  leaveRoom(): void
+  updateRoom(patch: {
+    name?: string
+    teamSize?: 1 | 2 | 3 | 4
+    map?: RoomMapRef
+    syncLocalLayout?: boolean
+    scenario?: Scenario
+    rosterMode?: RosterMode
+    password?: string | null
+    isPrivate?: boolean
+    syncMode?: SyncMode
+  }): void
+  updateSeat(patch: {
+    team: number
+    role?: RoomSeatRole
+    race?: RaceId | 'random'
+    rosterMode?: RosterMode
+    aiProfile?: Exclude<AiProfile, 'none'>
+    ready?: boolean
+    takeSeat?: boolean
+    kick?: boolean
+    transferHost?: boolean
+  }): void
+  sendChat(text: string): void
+  startMatch(): void
+  cancelCountdown(): void
+  shuffleTeams(): void
+  quickJoin(opts?: {teamSize?: 1 | 2 | 3 | 4; race?: RaceId; rosterMode?: RosterMode}): void
+  joinMatchmaking(opts: {
+    teamSize: 1 | 2 | 3 | 4
+    race?: RaceId | 'random'
+    rosterMode?: RosterMode
+    fillCpuOnTimeout?: boolean
+    timeoutSec?: number
+  }): void
+  leaveMatchmaking(): void
+  acceptMatchmaking(proposalId: string): void
+  declineMatchmaking(proposalId: string): void
+  getPendingInviteRoom(): string | null
+  clearPendingInviteRoom(): void
+  applyRoomCustomLayout?(): Promise<LocalMapSummary | null>
+  requestSyncSwitch(toMode: SyncMode): void
+  createP2pRoom(opts?: {
+    name?: string
+    teamSize?: 1 | 2 | 3 | 4
+    map?: RoomMapRef
+    syncLocalLayout?: boolean
+    scenario?: Scenario
+    rosterMode?: RosterMode
+    race?: RaceId
+    fillCpu?: boolean
+  }): void
+  createP2pInviteOffer(): Promise<string>
+  acceptP2pGuestAnswer(answerCode: string): Promise<void>
+  joinP2pOffer(offerCode: string): Promise<string>
+  leaveP2p(): void
+}
+
+export type CampaignDlcStatusSummary = {
+  readonly manifestReady: boolean
+  readonly totalBytes: number
+  readonly cachedBytes: number
+  readonly missingBytes: number
+  readonly allReady: boolean
+  readonly missingCount: number
+  readonly packCount: number
+  readonly error?: string
+}
+
+export type CampaignDlcDownloadProgress = {
+  readonly totalBytes: number
+  readonly loadedBytes: number
+  readonly speedBps: number
+  readonly activeLabel: string
+  readonly progressPct: number
 }
 
 export type UIServices = {
   readonly chunkLoader: ChunkLoaderPort
+  readonly multiplayer?: UIMultiplayerService
   createMenuDefenseSession?(handlers: MenuDefenseSessionHandlers): Promise<MenuDefenseSessionPort>
   launchMatch(config: UILaunchConfig): Promise<void>
+  launchCampaignMission?(config: {missionId: string, difficulty: CampaignDifficulty}): Promise<void>
+  inspectCampaignDlc?(packIds: readonly string[]): Promise<CampaignDlcStatusSummary>
+  downloadCampaignDlc?(
+    packIds: readonly string[],
+    onProgress?: (progress: CampaignDlcDownloadProgress) => void,
+  ): Promise<void>
+  clearCampaignDlc?(): Promise<void>
   quickStart(): Promise<void>
   loadLocalMap(file: File): Promise<LocalMapSummary>
   previewCatalogMap?(chunkFile: string, blobKey: string): Promise<TerrainRegion>

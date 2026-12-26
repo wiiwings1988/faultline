@@ -25,7 +25,7 @@ export function renderGuideModal(open: boolean, preset: HotkeyPreset = 'grid', r
       + (roster === 'custom' ? (isStd ? '幽灵站卧混选时，V 部署，Z 收架。' : '幽灵站卧混选时，R 部署，Shift+R 收架。') : '')],
     ['宏观调度', '轻按 ~ 开关生产调度台。按住 ~ 配合数字键切换产线，松开返回前线。'
       + (isStd ? '' : '异虫「孵化场」页沿用幼虫键位 Q W E R T / A S D F G / Z，另按 C 产虫后。')],
-    ['镜头与编队', '空格跳最近交战警报点，Backspace 循环主基地，F2 选全军，F5 看敌营；0–9 选编队、Ctrl+0–9 编组、Shift+0–9 增编；= / - 调倍速，F10 暂停设置，F12 手册。'],
+    ['镜头与编队', '空格跳最近交战警报点，Backspace 循环主基地，F2 选全军，F5 看敌营；0–9 选编队、Ctrl+0–9 编组、Shift+0–9 增编；F10 暂停设置，F12 手册。'],
   ]
   const rows = guideItems.map(([dt, dd]) => `<div class="guide-row"><dt>${dt}</dt><dd>${dd}</dd></div>`).join('')
   return `<div class="shell-guide-backdrop" role="dialog" aria-modal="true" aria-label="指挥手册">

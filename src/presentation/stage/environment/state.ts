@@ -1,14 +1,20 @@
+import type {BattleWeather,WeatherKind} from '../../../domain/shared.ts'
+export type {WeatherKind}
+
 /** Visual configuration only. No gameplay attributes or hidden match state. */
 export type EnvironmentScene='whitebox'|'terrain'
-export type WeatherKind='clear'|'rain'|'snow'|'sand'|'wind'
 export type EnvironmentSettings={
   scene:EnvironmentScene,weather:WeatherKind,intensity:number,snowDepth:number,windStrength:number,
   windDirection:number,thunder:number,creep:boolean,weatherVisible:boolean,vegetation:boolean
 }
 const clamp=(n:number,a:number,b:number)=>Math.max(a,Math.min(b,n))
 export class EnvironmentState {
-  private value:EnvironmentSettings={scene:'whitebox',weather:'clear',intensity:.75,snowDepth:1,windStrength:.75,windDirection:-18,thunder:0,creep:false,weatherVisible:true,vegetation:true}
+  static readonly defaultWeather=Object.freeze({weather:'clear',intensity:.75,snowDepth:1,windStrength:.75,windDirection:-18,thunder:0} as const)
+  private value:EnvironmentSettings={scene:'whitebox',...EnvironmentState.defaultWeather,creep:false,weatherVisible:true,vegetation:true}
   revision=0
+  follow({kind,intensity,windDirection,windStrength,thunder}:BattleWeather):Readonly<EnvironmentSettings>{
+    return this.configure({weather:kind,intensity,windDirection,windStrength,thunder,snowDepth:1})
+  }
   configure(patch:Partial<EnvironmentSettings>):Readonly<EnvironmentSettings>{
     const next={...this.value}
     if(patch.scene!==undefined){if(!['whitebox','terrain'].includes(patch.scene))throw Error('Unknown environment scene');next.scene=patch.scene}

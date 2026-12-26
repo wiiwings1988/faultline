@@ -81,6 +81,11 @@ export function safeCopyMaterial(dst, src) {
     src.userData = savedUserData
   }
   dst.userData = savedUserData ? {...savedUserData} : {}
+  if (src.bwParams) dst.bwParams = src.bwParams
+  if (src.sc2TeamColor) dst.sc2TeamColor = src.sc2TeamColor
+  if (src.sc2DissolveParams) dst.sc2DissolveParams = src.sc2DissolveParams
+  if (src.sc2AddEmisMap) dst.sc2AddEmisMap = src.sc2AddEmisMap
+  if (src.sc2AddEmisColor) dst.sc2AddEmisColor = src.sc2AddEmisColor
   const srcMeta = _tslMeta.get(src)
   if (srcMeta) _tslMeta.set(dst, {...srcMeta})
   return dst

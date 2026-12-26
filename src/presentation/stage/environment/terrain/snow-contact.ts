@@ -70,7 +70,16 @@ function seam(x:number,z:number){
   return d-29*Math.cos(Math.PI/9)
 }
 
-export function pressSnow(e:SnowPose,contact:Float32Array,columns:number,rows:number,cell:number){
+export type SnowDirtyRect = {x0:number,x1:number,z0:number,z1:number}
+
+export function pressSnow(
+  e:SnowPose,
+  contact:Float32Array,
+  columns:number,
+  rows:number,
+  cell:number,
+  dirty?:SnowDirtyRect,
+){
   const feet=snowFeet(e)
   if(!feet.length)return
   const spec=D[e.kind]
@@ -86,13 +95,20 @@ export function pressSnow(e:SnowPose,contact:Float32Array,columns:number,rows:nu
     const x0=Math.max(0,Math.ceil((cx-rx)/cell)),x1=Math.min(columns-1,Math.floor((cx+rx)/cell))
     const z0=Math.max(0,Math.ceil((cz-rz)/cell)),z1=Math.min(rows-1,Math.floor((cz+rz)/cell))
     const heel=foot.heel??0,toe=foot.toe??0
-    if(Math.min(heel,toe)>=1.6)continue
+    if(Math.min(heel,toe)>=1.6||x0>x1||z0>z1)continue
+    const flatLoad=heel===toe?soleLoad(heel,toe,0):undefined
+    if(dirty){
+      if(x0<dirty.x0)dirty.x0=x0
+      if(x1>dirty.x1)dirty.x1=x1
+      if(z0<dirty.z0)dirty.z0=z0
+      if(z1>dirty.z1)dirty.z1=z1
+    }
     for(let j=z0;j<=z1;j++)for(let i=x0;i<=x1;i++){
       const dx=i*cell-cx,dz=j*cell-cz,x=dx*ux-dz*uz,z=dz*ux+dx*uz
       const u=Math.abs(x)-w,v=Math.abs(z)-l
       const distance=e.kind==='ore'?seam(x,z):Math.max(u,v,(u+v+foot.cut)*Math.SQRT1_2)
       if(distance>=edge)continue
-      const load=soleLoad(heel,toe,.5+z/Math.max(.01,foot.length))
+      const load=flatLoad??soleLoad(heel,toe,.5+z/Math.max(.01,foot.length))
       const k=j*columns+i
       contact[k]=Math.max(contact[k],load*(1-smooth(-.4,edge,distance)))
     }

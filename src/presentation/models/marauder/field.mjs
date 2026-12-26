@@ -24,7 +24,7 @@ import {RENDER_ORDER} from '../../render-order.mjs'
 import {attachMuzzle} from './sockets.mjs'
 import {attachMirrorPlate} from './mirror-plate.mjs'
 import {attachBattleWeatherCoat} from '../weather-coat.mjs'
-import {setTslMeta, suitReliefFactor} from '../tsl-node-material.mjs'
+import {safeCloneMaterial, setTslMeta, suitReliefFactor} from '../tsl-node-material.mjs'
 import {MissileRack} from './pod-rig.mjs'
 import {prepareThorWalk} from './thor-walk.mjs'
 
@@ -161,6 +161,7 @@ async function loadThorWalk(loader, thorPack, loaded) {
 
 export class MarauderField {
   #bound = new Map()
+  #enamel = new Map()
   #source
   #maps
   static async load(loader, onUpgraded, thorPack, thor, version = '02D') {
@@ -209,12 +210,29 @@ export class MarauderField {
     }
     const {ordinary, plated} = this.#bound.get(key)
     body.geometry = ordinary
-    // The previous surface here is the instance's compiled material.
-    for (const m of [body.material].flat()) m.dispose()
+    // The previous surface here may be a shared compiled SC2 material; only dispose unshared instances.
+    for (const m of [body.material].flat()) {
+      if (m && !m.userData?.sc2Shared) m.dispose()
+    }
     body.customDepthMaterial?.dispose()
     body.customDepthMaterial = undefined
-    body.material = castEnamel(this.#maps, team, environment, cloaked)
-    if (rack) body.material.name = 'Marauder 04A • enamel'
+    if (rack && !environment && !cloaked) {
+      // 04A's moving lids are separate meshes. Only its paint graph is
+      // invariant across a squad. Keep opacity and disposal per wearer.
+      const key = team === 0 || team === 1 ? team : 2
+      let template = this.#enamel.get(key)
+      if (!template) {
+        template = castEnamel(this.#maps, key, null, false)
+        template.name = 'Marauder 04A • enamel'
+        this.#enamel.set(key, template)
+      }
+      body.material = safeCloneMaterial(template)
+      body.material.bwParams = template.bwParams.clone()
+      setTslMeta(body.material, {templateSource: template})
+    } else {
+      body.material = castEnamel(this.#maps, team, environment, cloaked)
+      if (rack) body.material.name = 'Marauder 04A • enamel'
+    }
     body.castShadow = !cloaked
     body.receiveShadow = true
     body.renderOrder = cloaked ? RENDER_ORDER.MODEL_TRANSPARENT : RENDER_ORDER.OPAQUE_WORLD
@@ -227,6 +245,8 @@ export class MarauderField {
   }
 
   dispose() {
+    for (const material of this.#enamel.values()) material.dispose()
+    this.#enamel.clear()
     for (const {ordinary, plated} of this.#bound.values()) {
       ordinary.dispose()
       plated?.dispose()

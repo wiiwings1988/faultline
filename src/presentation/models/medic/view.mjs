@@ -165,6 +165,7 @@ export class MedicView {
   gait = 0
   walking = 0
   casting = 0
+  #lastPoseSample = -Infinity
   constructor(asset, team, studio = false) {
     this.root.name = 'medic.01C'
     this.local.scale.setScalar(studio ? 1 : metres)
@@ -219,13 +220,18 @@ export class MedicView {
     this.walking += clamp((e.moving ? 1 : 0) - this.walking, -delta * 9, delta * 9)
     if (e.moving) this.gait += delta * (e.moveRate ?? 1)
     const active = e.healingTarget != null
+    const stateChanged = active !== (this.patient != null)
     if (active && this.patient == null) this.castStart = time
     this.patient = e.healingTarget
     this.casting += clamp((active ? 1 : 0) - this.casting, -delta * 8, delta * 8)
     this.armour.material = active ? this.activePaint : this.idlePaint
     if (!active && this.beam) this.beam.mesh.visible = false
-    this.blend(time + e.id * 0.31, this.gait, smoothstep(this.walking, 0, 1),
-      smoothstep(this.casting, 0, 1), time - (this.castStart ?? time))
+    const cadence = e.moving || active || this.walking > 0.01 ? 0.016 : 0.032
+    if (stateChanged || time < this.#lastPoseSample || time - this.#lastPoseSample >= cadence) {
+      this.#lastPoseSample = time
+      this.blend(time + e.id * 0.31, this.gait, smoothstep(this.walking, 0, 1),
+        smoothstep(this.casting, 0, 1), time - (this.castStart ?? time))
+    }
   }
   healingPoint(out) {
     return this.local.localToWorld(out.set(0, 0.15, 0).applyMatrix4(this.chest.matrixWorld))

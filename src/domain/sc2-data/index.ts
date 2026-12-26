@@ -1,6 +1,6 @@
 // PLACEHOLDER_SC2: Unified runtime coordinator for SC2 XML data-driven units (physics, weapons, effects, buffs, upgrades).
 import type { Actor } from '../actor.ts'
-import { REAPER_VAULT_SPEED_SCALE, type Pos } from '../shared.ts'
+import { MAX_TEAM_SLOTS, REAPER_VAULT_SPEED_SCALE, isCombatTeam, type Pos } from '../shared.ts'
 import { SC2_TERRAN_STATS, isSc2Kind } from '../../units/sc2-terran.ts'
 import {
   SC2_GAMEDATA, sc2DataUnitForKind,
@@ -30,10 +30,7 @@ export interface Sc2ActorSnapshotHints {
 }
 
 export class Sc2DataRuntime {
-  readonly teamCatalogs: readonly [Sc2TeamCatalog, Sc2TeamCatalog] = [
-    new Sc2TeamCatalog(),
-    new Sc2TeamCatalog(),
-  ]
+  readonly teamCatalogs: readonly Sc2TeamCatalog[] = Array.from({length: MAX_TEAM_SLOTS}, () => new Sc2TeamCatalog())
   readonly physics: Sc2Physics
   readonly effects: Sc2EffectExecutor
   readonly weapons: Sc2WeaponRuntime
@@ -50,15 +47,15 @@ export class Sc2DataRuntime {
   initActor(actor: Actor): void {
     const unit = sc2DataUnitForKind(actor.kind)
     if (!unit) return
-    actor.sc2Data = new Sc2ActorRuntimeState(unit, this.world.rosterMode, this.world.marauderKit)
+    actor.sc2Data = new Sc2ActorRuntimeState(unit, this.world.rosterFor(actor.team), this.world.marauderKit)
     actor.flying = unit.plane === 'air' || (actor.kind === 'sc2_reaper' && actor.flying)
     if (unit.energyMax > 0) {
       actor.maxEnergy = unit.energyMax
-      actor.energy = (actor.team === 0 || actor.team === 1)
+      actor.energy = isCombatTeam(actor.team)
         ? Math.min(unit.energyMax, unit.energyStart + (this.teamCatalogs[actor.team].hasXmlUpgrade('BattlecruiserBehemothReactor') && unit.id === 'Battlecruiser' ? 25 : 0))
         : unit.energyStart
     }
-    if (actor.team === 0 || actor.team === 1) {
+    if (isCombatTeam(actor.team)) {
       const cat = this.teamCatalogs[actor.team]
       actor.maxHp = cat.unitLifeMax(unit.id)
       actor.hp = cat.unitLifeStart(unit.id)
@@ -84,7 +81,7 @@ export class Sc2DataRuntime {
     }
     const prevBehaviors = actor.sc2Data?.behaviors.slice() ?? []
     const ratio = actor.maxHp > 0 ? Math.min(1, actor.hp / actor.maxHp) : 1
-    const nextState = new Sc2ActorRuntimeState(unit, this.world.rosterMode, this.world.marauderKit)
+    const nextState = new Sc2ActorRuntimeState(unit, this.world.rosterFor(actor.team), this.world.marauderKit)
     for (const b of prevBehaviors) {
       if (b.remainingGameSec > 0 && !nextState.hasBehavior(b.id)) {
         nextState.behaviors.push({...b})
@@ -97,11 +94,11 @@ export class Sc2DataRuntime {
       actor.maxEnergy = unit.energyMax
       actor.energy = unit.energyStart
     }
-    const nextMax = (actor.team === 0 || actor.team === 1)
+    const nextMax = isCombatTeam(actor.team)
       ? this.teamCatalogs[actor.team].unitLifeMax(unit.id)
       : unit.lifeMax
     const shieldRatio = actor.maxShields > 0 ? Math.min(1, actor.shields / actor.maxShields) : 1
-    const nextMaxShields = (actor.team === 0 || actor.team === 1)
+    const nextMaxShields = isCombatTeam(actor.team)
       ? this.teamCatalogs[actor.team].unitShieldsMax(unit.id)
       : unit.shieldsMax
     actor.maxHp = nextMax
@@ -129,7 +126,7 @@ export class Sc2DataRuntime {
   }
 
   applyUpgrade(team: number, upgradeId: string): void {
-    if (team !== 0 && team !== 1) return
+    if (!isCombatTeam(team)) return
     const teamActors = this.world.actors.filter(a => a.team === team && a.hp > 0)
     this.teamCatalogs[team].applyUpgrade(upgradeId, teamActors)
   }
@@ -139,7 +136,7 @@ export class Sc2DataRuntime {
     abilityId: string,
     team: number,
   ): {handled: boolean; fired: boolean; errorNote?: string} {
-    if (team !== 0 && team !== 1) return {handled: false, fired: false}
+    if (!isCombatTeam(team)) return {handled: false, fired: false}
     const ownedXmlUnits = new Set<string>()
     for (const a of this.world.actors) {
       if (a.team === team && a.hp > 0 && a.ready) {
@@ -251,7 +248,7 @@ export class Sc2DataRuntime {
     if (!state) return undefined
     const unit = SC2_GAMEDATA.units[state.unitId]
     const actorSpec = SC2_GAMEDATA.actors[state.unitId]
-    const cat = (e.team === 0 || e.team === 1) ? this.teamCatalogs[e.team] : undefined
+    const cat = isCombatTeam(e.team) ? this.teamCatalogs[e.team] : undefined
 
     const baseWalkSpeed = gameSpeedToWorld(actorSpec?.walkAnimMoveSpeed || unit?.speed || 2.25)
     const curWalkSpeed = e.moving && state.currentSpeed > 0
@@ -260,7 +257,7 @@ export class Sc2DataRuntime {
     const moveSpeedRatio = baseWalkSpeed > 1 ? Math.max(0.4, Math.min(2.4, curWalkSpeed / baseWalkSpeed)) : 1
     // The original skin still uses the XML walk speed. For the wearable
     // suit, normalise before the generic 0.4 floor or slows lose their effect.
-    const marauderWalkRate = e.kind === 'sc2_marauder' && this.world.rosterMode === 'custom'
+    const marauderWalkRate = e.kind === 'sc2_marauder' && this.world.rosterFor(e.team) === 'custom'
       ? curWalkSpeed / (state.anvil ? ANVIL.speed : baseWalkSpeed)
       : undefined
 

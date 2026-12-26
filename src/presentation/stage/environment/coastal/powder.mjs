@@ -2,6 +2,7 @@ import * as T from 'three'
 import {MeshStandardNodeMaterial} from 'three/webgpu'
 import {
   Fn,
+  If,
   cameraViewMatrix,
   clamp,
   dFdx,
@@ -67,8 +68,10 @@ export function coastalPowder(noise, amount, snowCtx) {
   const uSettled = asUniformNode(amount)
   const crystalNoise = p => noiseTex.sample(p.add(0.5).div(256.0)).level(0).r
 
-  const evalPowder = () => {
-    const packData = uSnow.sample(vSnowUV).level(0)
+  // Evaluate coastal powder ONCE per fragment via shared VarNodes and skip the 7-tap
+  // shoreGritTsl gravel query completely on deep snow where fringe == 0.
+  const packDataVar = uSnow.sample(vSnowUV).level(0).toVar('cpPackData')
+  const powderGrainVar = Fn(() => {
     const metre = vSnowUV.sub(uSnowTexel.mul(0.5)).mul(uSnowSize).div(vec2(1.0).sub(uSnowTexel))
     const scatter = metre.add(vec2(crystalNoise(metre.mul(0.074)), crystalNoise(vec2(metre.y, metre.x).mul(0.053).add(18.0))).mul(3.0))
     const flake = crystalNoise(scatter.mul(0.56))
@@ -76,8 +79,17 @@ export function coastalPowder(noise, amount, snowCtx) {
     const crumbs = crystalNoise(rotScat.mul(0.22))
     const grit = crystalNoise(metre.mul(1.36))
     const crust = crumbs.mul(0.44).add(flake.mul(0.34)).add(grit.mul(0.22))
-    const thickness = packData.r.mul(depthScale)
-    const pressed = max(packData.g, packData.b)
+    return vec4(flake, crumbs, grit, crust)
+  })().toVar('cpGrain')
+
+  const powderSlopeVar = vec2(0.0).toVar('cpFlakeSlope')
+  const powderStateVar = Fn(() => {
+    const metre = vSnowUV.sub(uSnowTexel.mul(0.5)).mul(uSnowSize).div(vec2(1.0).sub(uSnowTexel))
+    const crumbs = powderGrainVar.y
+    const grit = powderGrainVar.z
+    const crust = powderGrainVar.w
+    const thickness = packDataVar.r.mul(depthScale)
+    const pressed = max(packDataVar.g, packDataVar.b)
     const retained = thickness.add(pressed.mul(2.25))
     const footprint = max(length(dFdx(metre)), length(dFdy(metre)))
     const feather = clamp(fwidth(retained).mul(0.52).add(footprint.mul(0.085)), 0.10, 0.52)
@@ -85,28 +97,36 @@ export function coastalPowder(noise, amount, snowCtx) {
     const shell = max(float(0.09), float(0.61).add(crust.sub(0.5).mul(1.92)).add(grit.sub(0.5).mul(0.22)))
     const freshBase = smoothstep(0.12, 2.95, retained.sub(shell).add(crumbs.mul(0.32)))
 
-    const gravel = shoreGritTsl(noiseTex, metre, footprint)
-    const dust = smoothstep(0.0, 0.46, uSettled)
-    const grainFade = float(1.0).sub(smoothstep(0.8, 2.6, footprint))
-    const catchment = gravel.y.add(crust.sub(0.5).mul(0.29).mul(grainFade))
-    const level = retained.add(catchment.sub(0.5).mul(3.65).mul(dust)).sub(gravel.x.mul(0.66))
-    const rim = smoothstep(float(0.08).sub(feather), float(1.34).add(feather), level)
-    const crumbsLeft = smoothstep(float(0.49).sub(feather.mul(0.17)), float(0.79).add(feather.mul(0.17)), catchment)
-    const remnants = float(0.028).add(crumbsLeft.mul(0.51)).mul(dust).mul(float(1.0).sub(gravel.x.mul(0.81)))
-    const chalk = smoothstep(0.25, 1.85, level.add(crumbsLeft.mul(0.32)))
+    const coverage = float(1.0).toVar()
+    const fresh = freshBase.toVar()
+    powderSlopeVar.assign(vec2(0.0))
+    If(fringe.greaterThan(0.001), () => {
+      const gravel = shoreGritTsl(noiseTex, metre, footprint)
+      const dust = smoothstep(0.0, 0.46, uSettled)
+      const grainFade = float(1.0).sub(smoothstep(0.8, 2.6, footprint))
+      const catchment = gravel.y.add(crust.sub(0.5).mul(0.29).mul(grainFade))
+      const level = retained.add(catchment.sub(0.5).mul(3.65).mul(dust)).sub(gravel.x.mul(0.66))
+      const rim = smoothstep(float(0.08).sub(feather), float(1.34).add(feather), level)
+      const crumbsLeft = smoothstep(float(0.49).sub(feather.mul(0.17)), float(0.79).add(feather.mul(0.17)), catchment)
+      const remnants = float(0.028).add(crumbsLeft.mul(0.51)).mul(dust).mul(float(1.0).sub(gravel.x.mul(0.81)))
+      const chalk = smoothstep(0.25, 1.85, level.add(crumbsLeft.mul(0.32)))
+      coverage.assign(mix(float(1.0), max(rim, remnants), fringe))
+      fresh.assign(mix(freshBase, float(0.08).add(chalk.mul(0.69)), fringe))
+      powderSlopeVar.assign(gravel.zw.mul(fringe.mul(0.86)))
+    })
+    return vec4(thickness, fringe, coverage, fresh)
+  })().toVar('cpState')
 
-    const hasFringe = fringe.greaterThan(0.001)
-    const coverage = select(hasFringe, mix(float(1.0), max(rim, remnants), fringe), float(1.0))
-    const fresh = select(hasFringe, mix(freshBase, float(0.08).add(chalk.mul(0.69)), fringe), freshBase)
-    const flakeSlope = select(hasFringe, gravel.zw.mul(fringe.mul(0.86)), vec2(0.0))
-    return {packData, flake, crumbs, grit, crust, thickness, fringe, coverage, fresh, flakeSlope}
-  }
-
-  chainEnvMask(material, Fn(() => evalPowder().coverage.greaterThanEqual(0.003))())
+  chainEnvMask(material, Fn(() => powderStateVar.z.greaterThanEqual(0.003))())
 
   material.colorNode = Fn((_, builder) => {
     if (builder.material?.isShadowPassMaterial) return vec4(1.0)
-    const {packData, grit, crust, thickness, fringe, fresh} = evalPowder()
+    const packData = packDataVar
+    const grit = powderGrainVar.z
+    const crust = powderGrainVar.w
+    const thickness = powderStateVar.x
+    const fringe = powderStateVar.y
+    const fresh = powderStateVar.w
     const leftH = snowAt(vec2(-1.0, 0.0)), rightH = snowAt(vec2(1.0, 0.0))
     const nearH = snowAt(vec2(0.0, -1.0)), farH = snowAt(vec2(0.0, 1.0))
     const hollow = clamp(leftH.add(rightH).add(nearH).add(farH).sub(thickness.mul(4.0)).mul(0.093), 0.0, 1.0)
@@ -123,7 +143,11 @@ export function coastalPowder(noise, amount, snowCtx) {
   })()
 
   material.normalNode = Fn(() => {
-    const {packData, flake, crumbs, fresh, flakeSlope} = evalPowder()
+    const packData = packDataVar
+    const flake = powderGrainVar.x
+    const crumbs = powderGrainVar.y
+    const fresh = powderStateVar.w
+    const flakeSlope = powderSlopeVar.add(powderStateVar.z.mul(0.0))
     const leftH = snowAt(vec2(-1.0, 0.0)), rightH = snowAt(vec2(1.0, 0.0))
     const nearH = snowAt(vec2(0.0, -1.0)), farH = snowAt(vec2(0.0, 1.0))
     const grade = vec2(leftH.sub(rightH), nearH.sub(farH))
@@ -133,11 +157,10 @@ export function coastalPowder(noise, amount, snowCtx) {
     return normalize(transformNormalByViewMatrix(vec3(slopeXZ.x, 1.0, slopeXZ.y), cameraViewMatrix))
   })()
 
-  material.roughnessNode = Fn(() => mix(float(0.96), float(0.74), uSnow.sample(vSnowUV).level(0).b))()
+  material.roughnessNode = Fn(() => mix(float(0.96), float(0.74), packDataVar.b))()
 
   material.outputNode = Fn(() => {
-    const {coverage} = evalPowder()
-    return vec4(output.rgb, coverage)
+    return vec4(output.rgb, powderStateVar.z)
   })()
 
   return material

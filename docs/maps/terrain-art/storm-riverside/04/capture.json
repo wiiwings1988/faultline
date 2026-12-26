@@ -1,0 +1,104 @@
+{
+  "runtime": "79bda8e80a7b1c5bd7525f2bf36c8a606fdcc2f7f7417ba7b4f2dd6451f8c9c1",
+  "screens": {
+    "clear": {
+      "url": "StarCraft3.html?scene=storm-foundry&test=1&scenario=sc2&weather=clear",
+      "chrome": "159.0.8154.113",
+      "tick": 204,
+      "view": {
+        "x": 2271.5384615384614,
+        "y": 6998.797162741598,
+        "w": 1060,
+        "h": 1028.3790916090813
+      },
+      "map": "storm",
+      "style": "road",
+      "weather": "clear",
+      "intensity": 0,
+      "wind": 0.75,
+      "angle": -18,
+      "flash": 0,
+      "backend": "WebGPU",
+      "quality": "high",
+      "fog": false,
+      "particles": {
+        "weather": "clear",
+        "rain": 0,
+        "snow": 0,
+        "events": 0,
+        "volume": false,
+        "depth": false,
+        "flash": 0
+      },
+      "water": 0,
+      "marks": 242,
+      "errors": []
+    },
+    "light": {
+      "url": "StarCraft3.html?scene=storm-foundry&test=1&scenario=sc2&weather=rain",
+      "chrome": "159.0.8154.113",
+      "tick": 204,
+      "view": {
+        "x": 2271.5384615384614,
+        "y": 6998.797162741598,
+        "w": 1060,
+        "h": 1028.3790916090813
+      },
+      "map": "storm",
+      "style": "road",
+      "weather": "rain",
+      "intensity": 0.35,
+      "wind": 0.75,
+      "angle": -18,
+      "flash": 0,
+      "backend": "WebGPU",
+      "quality": "high",
+      "fog": false,
+      "particles": {
+        "weather": "rain",
+        "rain": 2610,
+        "snow": 2951,
+        "events": 0,
+        "volume": false,
+        "depth": false,
+        "flash": 0
+      },
+      "water": 0,
+      "marks": 242,
+      "errors": []
+    },
+    "storm": {
+      "url": "StarCraft3.html?scene=storm-foundry&test=1&scenario=sc2&weather=rain",
+      "chrome": "159.0.8154.113",
+      "tick": 204,
+      "view": {
+        "x": 2271.5384615384614,
+        "y": 6998.797162741598,
+        "w": 1060,
+        "h": 1028.3790916090813
+      },
+      "map": "storm",
+      "style": "road",
+      "weather": "rain",
+      "intensity": 1,
+      "wind": 0.75,
+      "angle": -18,
+      "flash": 0,
+      "backend": "WebGPU",
+      "quality": "high",
+      "fog": false,
+      "particles": {
+        "weather": "rain",
+        "rain": 9200,
+        "snow": 10400,
+        "events": 0,
+        "volume": false,
+        "depth": false,
+        "flash": 0
+      },
+      "water": 0.8298000000000008,
+      "marks": 242,
+      "errors": []
+    }
+  }
+}

@@ -57,6 +57,7 @@ import {groundSnow} from '../terrain/snowpack.ts'
 import {createWetSurfaceSamplingTsl, stormHashNoiseTsl} from '../wet-surface-tsl.mjs'
 import {createWindTsl} from '../weather/wind-shader.mjs'
 import {applyStormDriftVertex, createDriftHeightTsl, evalStormSnowReliefTsl} from '../storm/snowdrift.mjs'
+import {industrialRiverSurface} from '../storm/river-surface.mjs'
 import {
   STAGE_LIGHT_UNIFORMS,
   asTextureNode,
@@ -165,7 +166,7 @@ export function createStormSunTsl(cN, cFB, timeNode) {
   return Fn(([world]) => {
     const q = world.mul(vec2(0.00113, 0.00184)).add(vec2(-0.0021, 0.0012).mul(timeNode))
     const cloud = cFB(q.add(vec2(cN(q.mul(2.4)).mul(0.31), 0.25)))
-    const wisp = cFB(world.mul(vec2(0.008, 0.014)).add(vec2(-0.17, 0.093).mul(timeNode)))
+    const wisp = cN(world.mul(vec2(0.008, 0.014)).add(vec2(-0.17, 0.093).mul(timeNode)))
     const d = cloud.add(wisp.sub(0.5).mul(0.09)).add(sin(dot(world, vec2(0.0044, -0.0037)).add(timeNode.mul(0.13))).mul(0.075))
     return float(0.19).add(smoothstep(0.435, 0.656, d).mul(0.81))
   })
@@ -214,6 +215,7 @@ export function buildCoastalSurfaceMaterial(uniforms, {
   atlasSurveyed = false,
   atlasGround = false,
   atlasSourceEnabled = null,
+  mineral = false,
   substrateHook = null,
 } = {}) {
   const material = new MeshStandardNodeMaterial({
@@ -248,11 +250,12 @@ export function buildCoastalSurfaceMaterial(uniforms, {
     coastalSnow: uCoastalSnow,
     filmDrift: asUniformNode(uniforms.filmDrift),
     standingWater: uStandingWater,
+    industrialStrength: mineral ? uniforms.industrialStrength : null,
   }
 
-  const {cN, cFB, rainCover, coastalWetMask} = createWetSurfaceSamplingTsl(wetU, {storm: stormMode})
+  const {cN, cFB, cFB2, rainCover, mineralCover, waterSlope} = createWetSurfaceSamplingTsl(wetU, {storm: stormMode})
   const {rainSky} = createWaterFilmTsl(wetU, cN)
-  const coastalSun = stormMode ? createStormSunTsl(cN, cFB, uTime) : createCoastalSunTsl(cFB, uTime)
+  const coastalSun = stormMode ? createStormSunTsl(cN, cFB2, uTime) : createCoastalSunTsl(cFB2, uTime)
   const driftCtx = stormMode ? createDriftHeightTsl(uniforms) : null
 
   if (stormDrift && driftCtx) {
@@ -315,8 +318,8 @@ export function buildCoastalSurfaceMaterial(uniforms, {
     const g = legacyXZ(wp.xz)
     const gritX = cN(g.mul(0.8)).sub(0.5)
     const gritZ = cN(g.mul(0.73).add(0.21)).sub(0.5)
-    const perturb = transformNormalByViewMatrix(vec3(gritX, 0.0, gritZ), cameraViewMatrix)
-    const wetDamp = float(1.0).sub(coastalWetMask(wp.xz).mul(0.68))
+    const perturb = cameraViewMatrix.mul(vec4(gritX, 0.0, gritZ, 0.0)).xyz
+    const wetDamp = float(1.0).sub(uWet.mul(0.45))
     const nView = normalize(safeEnvMaterialNormal().add(perturb.mul(rock ? 0.30 : 0.15).mul(wetDamp))).toVar()
 
     if (stormMode) {
@@ -366,7 +369,13 @@ export function buildCoastalSurfaceMaterial(uniforms, {
     const skyC = mix(vec3(0.79, 0.86, 0.95), vec3(0.67, 0.83, 1.0), rainy)
     const key = mix(vec3(1.03, 0.87, 0.67), vec3(0.91, 0.92, 0.93), rainy)
 
-    const signs = coastalApron(world.xz)
+    const signs = stormMode
+      ? vec3(
+        float(0.502).add(cN(world.xz.mul(0.048).add(vec2(37.2, 18.9))).sub(0.5).mul(0.022)).sub(field.a.mul(0.01)),
+        0.0,
+        field.a.mul(0.78),
+      )
+      : coastalApron(world.xz)
     const road = signs.b
     const paint = signs.g
     const snowCond = stormMode
@@ -380,19 +389,19 @@ export function buildCoastalSurfaceMaterial(uniforms, {
     const needWet = uStandingWater.greaterThan(0.012).or(rainy.greaterThan(0.001))
     if (atlasSurveyed) {
       If(needWet.or(snowCond), () => {
-        v.assign(cFB(p.mul(0.009).add(vec2(0.06, -0.04))))
+        v.assign(cFB2(p.mul(0.009).add(vec2(0.06, -0.04))))
         fine.assign(cN(g.mul(0.772)))
-        grit.assign(cFB(g.mul(0.157)))
+        grit.assign(cFB2(g.mul(0.157)))
       })
       const needCrust = atlasGround && atlasSourceEnabled
         ? needWet.or(atlasSourceEnabled.lessThanEqual(0.5))
-        : null
+        : (!atlasGround ? needWet : null)
       if (needCrust) {
         If(needCrust, () => {
-          crustMix.assign(cFB(p.mul(0.034)))
+          crustMix.assign(cFB2(p.mul(0.034)))
         })
       } else {
-        crustMix.assign(cFB(p.mul(0.034)))
+        crustMix.assign(cFB2(p.mul(0.034)))
       }
     } else {
       v.assign(cFB(p.mul(0.009).add(vec2(0.06, -0.04))))
@@ -423,16 +432,19 @@ export function buildCoastalSurfaceMaterial(uniforms, {
         coat.assign(rainCover(world.xz, pits, road))
       }
     }
-    if (atlasSurveyed) {
+    if (mineralCover) {
+      if(!rock)If(needWet,()=>{coat.assign(mineralCover(world.xz))})
+    } else if (atlasSurveyed) {
       If(needWet, evalCoat)
     } else {
       evalCoat()
     }
 
     const film = coat.x
-    const pool = coat.y.mul(smoothstep(0.78, 0.98, N.y))
+    const pool = mineralCover ? coat.y : coat.y.mul(smoothstep(0.78, 0.98, N.y))
     const slope = rock
       ? float(1.0)
+      : mineralCover ? smoothstep(.66,.985,geomN.y).oneMinus()
       : stormMode
         ? max(float(1.0).sub(smoothstep(0.61, 0.93, N.y)), smoothstep(0.22, 0.83, field.g.add(crustMix.sub(0.5).mul(0.23))))
         : smoothstep(0.42, 8.9, abs(world.y))
@@ -578,31 +590,47 @@ export function buildCoastalSurfaceMaterial(uniforms, {
     }
 
     if (atlasSurveyed) {
-      If(max(film, pool).greaterThan(0.001), evalCoastalBase)
-    } else {
+      // Atlas themes replace 80-96% of the coastal asphalt substrate inside substrateHook;
+      // in rain we only need the wet sky reflection & puddle specular return, skipping
+      // unused coastal basalt strata, cracks, moss, and procedural stormBladesTsl loops.
+      If(max(film, pool).greaterThan(0.001), () => {
+        const wetBed = mix(vec3(0.11, 0.145, 0.175), vec3(0.24, 0.30, 0.35), sky.mul(0.55).add(nl.mul(0.45).mul(rockLit))).toVar()
+        wetBed.mulAssign(float(0.68).add(rockLit.mul(0.32)))
+        if (!rock) {
+          const toEye = transformNormalByInverseViewMatrix(vec3(0.0, 0.0, 1.0), cameraViewMatrix)
+          const water = vec2(film.mul(0.86), pool)
+          wetBed.addAssign(rainSky(world.xz, N, toEye, light, rockLit, water).mul(float(0.85).add(road.mul(0.19))))
+        }
+        colour.assign(wetBed)
+      })
+    } else if (!mineralCover) {
       evalCoastalBase()
     }
 
     // Pluggable pre-snow substrate hook (ThemeMaterials / AtlasMaterials)
     const atlasPowderVar = float(0.0).toVar()
+    let reflectionWeight
     if (substrateHook) {
-      substrateHook({
+      const ripples=vec2(0).toVar()
+      if(mineralCover&&!rock)If(needWet,()=>{ripples.assign(waterSlope(world.xz))})
+      reflectionWeight=substrateHook({
         world, N, geomN, light, eye, H, sky, nl, rockLit, sun, rainy, film, pool, road, slope,
-        field, colour, wetNoise: cN, terrainTime: uTime, atlasPowderVar,
+        field, colour, wetNoise: cN, terrainTime: uTime, atlasPowderVar, poolEdge:coat.z,stormFieldAt,
+        waterSlope:ripples,
       })
     }
 
     // Snow composition
     If(snowCond, () => {
-      const flurry = cFB(p.mul(vec2(0.016, 0.047)).add(vec2(0.52, 0.13).mul(cFB(p.mul(0.024)))))
-      const drift = cFB(vec2(0.0048, 0.013).mul(p).add(flurry.mul(0.28)))
-      const rim = cFB(p.mul(0.085))
+      const flurry = cFB2(p.mul(vec2(0.016, 0.047)).add(vec2(0.52, 0.13).mul(cN(p.mul(0.024)))))
+      const drift = cFB2(vec2(0.0048, 0.013).mul(p).add(flurry.mul(0.28)))
+      const rim = cFB2(p.mul(0.085))
       const dusting = smoothstep(0.27, 0.65, drift.mul(0.38).add(flurry.mul(0.36)).add(v.mul(0.26)))
       const amount = smoothstep(0.27, 0.875, N.y.add(flurry.mul(0.54).add(drift.mul(0.19)).add(rim.mul(0.19)).sub(0.52).mul(0.54)))
         .mul(0.87)
         .mul(float(1.0).sub(smoothstep(3.0, 32.0, world.y.negate()).mul(0.76)))
       const crystal = mix(vec3(0.308, 0.451, 0.661), vec3(0.904, 0.963, 1.0), sky.mul(float(0.29).add(rockLit.mul(0.71))).mul(float(0.69).add(nl.mul(0.31))))
-        .mul(float(0.733).add(dusting.mul(0.219)).add(cFB(p.mul(vec2(0.022, 0.103))).sub(0.52).mul(0.126)).add(cN(p.mul(0.64)).sub(0.48).mul(0.091)))
+        .mul(float(0.733).add(dusting.mul(0.219)).add(cFB2(p.mul(vec2(0.022, 0.103))).sub(0.52).mul(0.126)).add(cN(p.mul(0.64)).sub(0.48).mul(0.091)))
 
       if (stormMode && driftCtx) {
         colour.assign(evalStormSnowReliefTsl({
@@ -646,6 +674,13 @@ export function buildCoastalSurfaceMaterial(uniforms, {
     const combat = extractCombatPointLight(baseOut.rgb, N, shadowMask, 0.92)
     const cAlbedo = clamp(lin.mul(1.55).add(0.04), 0.04, 0.86)
     lin = lin.add(combat.mul(cAlbedo.mul(1.55).add(0.18)))
+    // Only the opaque mineral floor uses the spare alpha of the offscreen
+    // colour attachment. Opaque foreground surfaces overwrite it with one.
+    // The final display pass consumes RGB and writes its own opaque output.
+    if(mineral&&!rock&&reflectionWeight){
+      const receive=reflectionWeight.mul(smoothstep(.015,.32,uCoastalSnow).oneMinus())
+      return vec4(lin,clamp(receive,0,1).oneMinus())
+    }
     return vec4(lin, baseOut.a)
   })()
 
@@ -687,16 +722,56 @@ export function buildCoastalBridgeMaterial(wetUniform, {
   return mat
 }
 
+export function createCoastalSourceMaps() {
+  const noise = noiseTexture()
+  const placeholder = new T.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1, T.RGBAFormat)
+  placeholder.needsUpdate = true
+  const uniforms = {
+    noiseMap: mutableEnvTexture(noise),
+    landMap: mutableEnvTexture(placeholder),
+  }
+  const shared = {
+    noise,
+    placeholder,
+    uniforms,
+    landTex: null,
+    disposed: false,
+    ready: null,
+    dispose() {
+      if (this.disposed) return
+      this.disposed = true
+      this.noise.dispose()
+      this.placeholder.dispose()
+      this.landTex?.dispose()
+      this.landTex = null
+    },
+  }
+  const loader = new T.TextureLoader()
+  shared.ready = loader.loadAsync(landURL).then(tex => {
+    if (shared.disposed) { tex.dispose(); return }
+    tex.flipY = false
+    tex.colorSpace = T.NoColorSpace
+    tex.minFilter = T.LinearMipmapLinearFilter
+    tex.magFilter = T.LinearFilter
+    tex.anisotropy = 8
+    tex.needsUpdate = true
+    shared.landTex = tex
+    uniforms.landMap.value = tex
+  })
+  return shared
+}
+
 export class CoastalMaterials {
-  constructor({coastalSnowBed = false} = {}) {
+  constructor({coastalSnowBed = false, sharedMaps = null} = {}) {
     const layout = layoutTexture()
-    const noise = noiseTexture()
+    const ownsShared = !sharedMaps
+    const noise = sharedMaps ? sharedMaps.noise : noiseTexture()
     const placeholder = new T.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1, T.RGBAFormat)
     placeholder.needsUpdate = true
     this.uniforms = {
       ...filmUniforms(),
-      noiseMap: mutableEnvTexture(noise),
-      landMap: mutableEnvTexture(placeholder),
+      noiseMap: sharedMaps ? sharedMaps.uniforms.noiseMap : mutableEnvTexture(noise),
+      landMap: sharedMaps ? sharedMaps.uniforms.landMap : mutableEnvTexture(placeholder),
       apronMap: mutableEnvTexture(placeholder),
       coastalLayout: mutableEnvTexture(layout),
       bayDepth: mutableEnvTexture(placeholder),
@@ -712,11 +787,27 @@ export class CoastalMaterials {
       rock: buildCoastalSurfaceMaterial(this.uniforms, {rock: true, coastalSnowBed, vertexColors: false}),
     }
     this.noise = noise
+    this.ownsNoise = ownsShared
     this.placeholder = placeholder
     this.textures = []
     const loader = new T.TextureLoader()
-    this.ready = Promise.all([['landMap', landURL], ['apronMap', apronURL]].map(async ([key, url]) => {
-      const tex = await loader.loadAsync(url)
+    const jobs = []
+    if (sharedMaps) {
+      jobs.push(sharedMaps.ready)
+    } else {
+      jobs.push(loader.loadAsync(landURL).then(tex => {
+        if (this.disposed) {tex.dispose(); return}
+        tex.flipY = false
+        tex.colorSpace = T.NoColorSpace
+        tex.minFilter = T.LinearMipmapLinearFilter
+        tex.magFilter = T.LinearFilter
+        tex.anisotropy = 8
+        tex.needsUpdate = true
+        this.textures.push(tex)
+        this.uniforms.landMap.value = tex
+      }))
+    }
+    jobs.push(loader.loadAsync(apronURL).then(tex => {
       if (this.disposed) {tex.dispose(); return}
       tex.flipY = false
       tex.colorSpace = T.NoColorSpace
@@ -725,8 +816,9 @@ export class CoastalMaterials {
       tex.anisotropy = 8
       tex.needsUpdate = true
       this.textures.push(tex)
-      this.uniforms[key].value = tex
+      this.uniforms.apronMap.value = tex
     }))
+    this.ready = Promise.all(jobs)
 
     const uWet = this.uniforms.terrainWet
     this.concrete = new MeshStandardNodeMaterial({color: 0x77817d, roughness: 0.86, metalness: 0.08})
@@ -752,14 +844,18 @@ export class CoastalMaterials {
   }
   update(time, settings) {
     this.uniforms.terrainTime.value = time
-    this.uniforms.terrainWet.value = settings.weather === 'rain' ? (settings.intensity ?? 0.75) : 0
+    this.uniforms.terrainWet.value = settings.weatherBlend
+      ? settings.weatherBlend.surfaceWet
+      : (settings.weather === 'rain' ? (settings.intensity ?? 0.75) : 0)
     this.uniforms.coastalSnow.value = Math.min(1, groundSnow(settings))
   }
   dispose() {
     if (this.disposed) return
     this.disposed = true
     for (const m of [this.surface.soil, this.surface.rock, this.concrete, this.bridge, this.steel, this.ochre, this.rail]) m.dispose()
-    for (const t of [this.surface.layout, this.noise, this.placeholder, ...this.textures]) t.dispose()
+    const ownedTex = [this.surface.layout, this.placeholder, ...this.textures]
+    if (this.ownsNoise) ownedTex.push(this.noise)
+    for (const t of ownedTex) t.dispose()
   }
 }
 
@@ -780,6 +876,7 @@ export function buildOceanMaterial(mask, {
     coastalWind: uniform(new T.Vector3(1, 0, 0.75)),
     coastalShore: mutableEnvTexture(mask),
     coastalSize: uniform(new T.Vector2(size ? size.width : W, size ? size.height : H)),
+    ...(stormRiver ? {industrialStrength: uniform(0), industrialRain: uniform(0)} : {}),
   }
   const uTime = asUniformNode(uniforms.coastalTime)
   const uWet = asUniformNode(uniforms.coastalWet)
@@ -788,6 +885,10 @@ export function buildOceanMaterial(mask, {
   const uShore = asTextureNode(uniforms.coastalShore)
   const uSize = asUniformNode(uniforms.coastalSize)
   const uNoise = asTextureNode(uniforms.noiseMap)
+  const uIndustrial = stormRiver ? asUniformNode(uniforms.industrialStrength) : null
+  const industrial = stormRiver
+    ? industrialRiverSurface(uNoise, uTime, uWind, asUniformNode(uniforms.industrialRain), uSnow)
+    : null
 
   const cN = stormRiver ? p => stormHashNoiseTsl(p) : p => uNoise.sample(p.div(256.0)).level(0).r
   const cFB = p => cN(p).mul(0.48)
@@ -822,6 +923,12 @@ export function buildOceanMaterial(mask, {
     : null
 
   const material = new MeshStandardNodeMaterial({color: 0xffffff, roughness: 0.27, metalness: 0.28})
+  if (industrial) {
+    // Keep the secondary PBR light receiver dark. A white water albedo
+    // causes the environment reflections to wash out the painted channel.
+    material.colorNode = vec4(vec3(mix(1.0, 0.24, uIndustrial)), 1.0)
+    material.roughnessNode = mix(0.27, 0.48, uIndustrial)
+  }
   const vOceanXZ = varying(positionGeometry.xz, 'vOceanXZ')
   const vRiverData = stormRiver ? varying(attribute('current', 'vec4'), 'vRiverData') : null
 
@@ -830,14 +937,38 @@ export function buildOceanMaterial(mask, {
     return positionLocal.add(vec3(0.0, waveY, 0.0))
   })()
 
-  material.normalNode = Fn(() => {
+  const oceanWaveVar = !stormRiver ? Fn(() => {
     const p = vec2(vOceanXZ.x, vOceanXZ.y.sub(uSize.y.mul(0.5)))
     const direction = uWind.xy
     const t = uTime.mul(0.48)
     const a = cFB(p.mul(vec2(0.015, 0.021)).add(direction.mul(t.mul(-0.19))).add(vec2(0.0, t.mul(0.35))))
     const b = cFB(p.mul(vec2(0.042, 0.096)).add(vec2(t.mul(-0.54), a.mul(2.0).add(t.mul(0.52)))))
     const x = cFB(p.mul(vec2(0.073, 0.33)).add(vec2(t.mul(-0.32), t.mul(0.71).add(a))))
+    return vec3(a, b, x)
+  })().toVar('oceanWaveFbm') : null
+
+  material.normalNode = Fn(() => {
+    let a, b, x
+    if (oceanWaveVar) {
+      a = oceanWaveVar.x
+      b = oceanWaveVar.y
+      x = oceanWaveVar.z
+    } else {
+      const p = vec2(vOceanXZ.x, vOceanXZ.y.sub(uSize.y.mul(0.5)))
+      const direction = uWind.xy
+      const t = uTime.mul(0.48)
+      a = cFB(p.mul(vec2(0.015, 0.021)).add(direction.mul(t.mul(-0.19))).add(vec2(0.0, t.mul(0.35))))
+      b = cFB(p.mul(vec2(0.042, 0.096)).add(vec2(t.mul(-0.54), a.mul(2.0).add(t.mul(0.52)))))
+      x = cFB(p.mul(vec2(0.073, 0.33)).add(vec2(t.mul(-0.32), t.mul(0.71).add(a))))
+    }
     const wn = normalize(vec3(a.sub(0.5).mul(0.31), 1.0, b.sub(0.5).mul(0.29).add(x.sub(0.5).mul(0.13))))
+    if (industrial) {
+      const activeN = vec3(0).toVar()
+      If(uIndustrial.greaterThan(0.5), () => {
+        activeN.assign(industrial.normal(vOceanXZ))
+      }).Else(() => { activeN.assign(wn) })
+      return normalize(transformNormalByViewMatrix(activeN, cameraViewMatrix))
+    }
     return normalize(transformNormalByViewMatrix(wn, cameraViewMatrix))
   })()
 
@@ -865,9 +996,15 @@ export function buildOceanMaterial(mask, {
       p.addAssign(vec2(slip.mul(6.7), slip.mul(2.1)).add(turbulence.mul(0.46)))
     }
 
-    let drift = cFB(p.mul(vec2(0.015, 0.021)).add(direction.mul(t.mul(-0.19))).add(vec2(0.0, t.mul(0.35))))
-    let q = cFB(p.mul(vec2(0.042, 0.096)).add(vec2(t.mul(-0.54), drift.mul(2.0).add(t.mul(0.52)))))
-    const chop = cFB(p.mul(vec2(0.073, 0.33)).add(vec2(t.mul(-0.32), t.mul(0.71).add(drift))))
+    let drift = oceanWaveVar
+      ? oceanWaveVar.x
+      : cFB(p.mul(vec2(0.015, 0.021)).add(direction.mul(t.mul(-0.19))).add(vec2(0.0, t.mul(0.35))))
+    let q = oceanWaveVar
+      ? oceanWaveVar.y
+      : cFB(p.mul(vec2(0.042, 0.096)).add(vec2(t.mul(-0.54), drift.mul(2.0).add(t.mul(0.52)))))
+    const chop = oceanWaveVar
+      ? oceanWaveVar.z
+      : cFB(p.mul(vec2(0.073, 0.33)).add(vec2(t.mul(-0.32), t.mul(0.71).add(drift))))
     const shoreUV = stormRiver
       ? clamp(vOceanXZ.add(8.0).div(uSize.add(16.0)), vec2(0.0), vec2(1.0))
       : clamp(vOceanXZ.div(uSize), vec2(0.0), vec2(1.0))
@@ -908,6 +1045,15 @@ export function buildOceanMaterial(mask, {
     }
     oldColour = min(oldColour, vec3(4.0))
 
+    if (industrial) {
+      const regular = oldColour
+      const channel = vec3(0).toVar()
+      If(uIndustrial.greaterThan(0.5), () => {
+        channel.assign(industrial.color(vOceanXZ, flowing, depth, shore.g, normalWorld, shadowMask, beam))
+      }).Else(() => { channel.assign(regular) })
+      oldColour = channel
+    }
+
     if (liquidHook) {
       oldColour = liquidHook({
         pos: vOceanXZ,
@@ -924,9 +1070,13 @@ export function buildOceanMaterial(mask, {
     }
 
     let lin = linearFromDisplay(oldColour)
-    const combat = extractCombatPointLight(baseOut.rgb, normalize(normalWorld), shadowMask, 0.72)
+    const albedo = industrial ? mix(0.72, 0.173, uIndustrial) : 0.72
+    const combat = extractCombatPointLight(baseOut.rgb, normalize(normalWorld), shadowMask, albedo)
     const cAlbedo = clamp(lin.mul(1.4).add(0.05), 0.05, 0.82)
-    lin = lin.add(combat.mul(cAlbedo.mul(1.4).add(0.28)))
+    const gain = industrial
+      ? mix(1.0, smoothstep(.08, .43, max(combat.r, max(combat.g, combat.b))), uIndustrial)
+      : float(1.0)
+    lin = lin.add(combat.mul(cAlbedo.mul(1.4).add(0.28)).mul(gain))
     return vec4(lin, baseOut.a)
   })()
 

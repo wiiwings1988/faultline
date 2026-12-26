@@ -1,5 +1,6 @@
 // PLACEHOLDER_SC2: Shared configuration, deterministic tactical target-finding primitives (AIBestTargetPoint / AIMarker),
 // and fog-honest unit queries ported from StarCraft II (3.1.4 LotV) TacticalAI.galaxy & TargetFindData.xml.
+import { detHypot } from '../../units/det-math.ts'
 import type { Actor } from '../actor.ts'
 import { distance } from '../path.ts'
 import { actorAttributes } from '../sc2-data/effects.ts'
@@ -86,7 +87,7 @@ export class CastMarkerBook {
   overlapsPoint(ability: string, p: Pos, minSeparation: number, nowTick: number): boolean {
     for (const m of this.pointMarks) {
       if (m.expireTick <= nowTick || m.ability !== ability) continue
-      if (Math.hypot(m.x - p.x, m.y - p.y) < minSeparation) return true
+      if (detHypot(m.x - p.x, m.y - p.y) < minSeparation) return true
     }
     return false
   }
@@ -199,7 +200,7 @@ export function canCastSc2Ability(
   caster: Actor,
   abilityId: string,
   world: World,
-  team: 0 | 1,
+  team: number,
   ownedReady: ReadonlySet<string>,
 ): boolean {
   if (!caster.ready || caster.hp <= 0 || caster.garrisonId !== undefined) return false
@@ -283,7 +284,7 @@ export function findBestAoEPoint(opts: AoESearchOptions): Pos | undefined {
       if (distance(a, b) <= radius * 1.85) {
         const mx = (a.x + b.x) * 0.5
         const my = (a.y + b.y) * 0.5
-        if (Math.hypot(mx - caster.x, my - caster.y) - D[caster.kind].r <= castRange) {
+        if (detHypot(mx - caster.x, my - caster.y) - D[caster.kind].r <= castRange) {
           testPoints.push({x: Math.round(mx), y: Math.round(my)})
         }
       }

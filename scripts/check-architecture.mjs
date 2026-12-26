@@ -15,6 +15,10 @@ const environment = stage + 'environment/'
 const environmentEntry = new Set([environment + 'index.mjs', environment + 'index.ts'])
 // Outside the rules, grant named access only to data, queries and types.
 const queries = new Map([
+  ['src/units/det-math.ts', new Set([
+    'DET_PI', 'DET_TWO_PI', 'DET_HALF_PI', 'DET_QUARTER_PI', 'DET_SQRT2',
+    'detSin', 'detCos', 'detAtan2', 'detHypot', 'quantizeNetNumber', 'hashMix', 'hashStr',
+  ])],
   ['src/units/ghost.ts', new Set(['GHOST','ghostDirection','inGhostSector'])],
   ['src/units/missile-pods.ts', new Set(['MISSILE_PODS'])],
   ['src/units/anvil.ts', new Set(['ANVIL'])],
@@ -88,6 +92,8 @@ const ambient = new Set([
   'KeyboardEvent', 'MouseEvent', 'PointerEvent', 'WheelEvent', 'Element', 'THREE',
 ])
 
+const nonDetMath = new Set(['random', 'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2', 'hypot', 'exp', 'log', 'log10', 'log2', 'pow', 'sinh', 'cosh', 'tanh'])
+
 function forbidden(node, group) {
   if (group === 'presentation' && (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node))) {
     const field = node.name?.text ?? node.argumentExpression?.text
@@ -101,11 +107,13 @@ function forbidden(node, group) {
   if (group === 'presentation') return transport.has(text)
   if (!pure.has(group)) return false
   if (text === 'Math') {
-    // Disallow extracting Math to an alias or destructuring its random source.
+    // Disallow extracting Math to an alias, random sources, or cross-engine non-deterministic transcendentals in domain/units.
     const field = ts.isPropertyAccessExpression(parent) ? parent.name.text :
       ts.isElementAccessExpression(parent) && ts.isStringLiteralLike(parent.argumentExpression)
         ? parent.argumentExpression.text : undefined
-    return !field || field === 'random'
+    if (!field || field === 'random') return true
+    if ((group === 'domain' || group === 'units') && nonDetMath.has(field)) return true
+    return false
   }
   return ambient.has(text) || /^(HTML|WebGL|Canvas|GPU|DOM)[A-Z]/.test(text)
 }

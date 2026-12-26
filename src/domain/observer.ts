@@ -6,15 +6,23 @@ import { SC2_TERRAN_STATS, isSc2Kind, isSc2ProtossKind, isSc2WorkerKind, sc2Race
 import { D, hasRelief, stormRegion, isGasExtractorKind, isInSc2PowerMatrix, type Entity, type Frame } from './shared.ts'
 import { point, type World } from './world.ts'
 
+type FrameIndex = {
+  readonly workersByMine: Map<number, number>
+  readonly sc2WorkersByMine: Map<number, number>
+  readonly minerals: Actor[]
+}
+
 /** Snapshot projection is the visibility and ownership boundary. Returned objects are detached. */
 export class Observer {
-  private describe(e: Actor, team: number, world: World): Entity {
+  private describe(e: Actor, team: number, world: World, index?: FrameIndex): Entity {
     const {id, kind, hp, angle, hullAngle, moving, build} = e
     const view: Entity = {
       id, kind, hp: Math.ceil(hp), angle, moving, cargo: e.harvester?.cargo, build,
       team: e.team, ...point(e), firing: e.flash > 0,
     }
-    if (kind === 'sc2_ghost' && world.rosterMode === 'custom') {
+    const roster = world.terranRosterOf(e)
+    if (roster) view.rosterMode = roster
+    if (world.isCustomGhost(e)) {
       view.ghostKit = true
       if (e.ghost) view.ghost = e.ghost.snapshot(world.tick)
     }
@@ -51,7 +59,7 @@ export class Observer {
         SC2_TERRAN_STATS[kind].building &&
         kind !== 'sc2_nexus' && kind !== 'sc2_pylon' && kind !== 'sc2_assimilator'
       ) {
-        view.powered = isInSc2PowerMatrix(e, world.actors, e.team)
+        view.powered = isInSc2PowerMatrix(e, world.actorsForTeam(e.team), e.team)
       }
       if (e.harvester?.gasCargo) view.gasCargo = e.harvester.gasCargo
       if (e.harvester?.activelyWorking) view.gathering = true
@@ -145,6 +153,12 @@ export class Observer {
       if (e.chronoTicks > 0) view.chronoBoosted = true
       if (e.prismaticTicks > 0) view.prismatic = true
       if (e.slowTicks > 0 && !D[kind].building) view.fungalSlowed = true
+      if (e.invulnerable) view.invulnerable = true
+      if (e.unselectable) view.unselectable = true
+      if (e.hero) view.hero = true
+      if (e.customName) view.customName = e.customName
+      if (e.scriptAnim) view.scriptAnim = e.scriptAnim
+      if (Math.abs(e.scale - 1) > 0.02) view.scale = e.scale
     }
     if (e.firebat) {
       view.firebat = e.firebat.snapshot()
@@ -168,18 +182,37 @@ export class Observer {
       }
       if (world.scenario === 'sc2' && e.ready && !e.flying) {
         if (isGasExtractorKind(kind)) {
-          view.workers = world.actors.filter(w => w.team === team && w.hp > 0 && w.harvester?.mine === e.id).length
+          view.workers = index
+            ? (index.workersByMine.get(e.id) ?? 0)
+            : world.actors.filter(w => w.team === team && w.hp > 0 && w.harvester?.mine === e.id).length
           view.workersMax = 3
         } else if (
           kind === 'sc2_command_center' || kind === 'sc2_orbital_command' || kind === 'sc2_planetary_fortress' ||
           kind === 'sc2_hatchery' || kind === 'sc2_lair' || kind === 'sc2_hive' ||
           kind === 'sc2_nexus'
         ) {
-          const nearPatches = new Set(
-            world.actors.filter(m => m.kind === 'sc2_mineral' && m.hp > 0 && (m.x - e.x) ** 2 + (m.y - e.y) ** 2 <= 420 ** 2).map(m => m.id),
-          )
-          view.workers = world.actors.filter(w => w.team === team && isSc2WorkerKind(w.kind) && w.hp > 0 && w.harvester?.mine !== undefined && nearPatches.has(w.harvester.mine)).length
-          view.workersMax = Math.min(16, Math.max(8, nearPatches.size * 2))
+          if (index) {
+            let patchCount = 0
+            let workerCount = 0
+            const mins = index.minerals
+            const r2 = 420 * 420
+            for (let i = 0; i < mins.length; i++) {
+              const m = mins[i]
+              const dx = m.x - e.x, dy = m.y - e.y
+              if (dx * dx + dy * dy <= r2) {
+                patchCount++
+                workerCount += index.sc2WorkersByMine.get(m.id) ?? 0
+              }
+            }
+            view.workers = workerCount
+            view.workersMax = Math.min(16, Math.max(8, patchCount * 2))
+          } else {
+            const nearPatches = new Set(
+              world.actors.filter(m => m.kind === 'sc2_mineral' && m.hp > 0 && (m.x - e.x) ** 2 + (m.y - e.y) ** 2 <= 420 ** 2).map(m => m.id),
+            )
+            view.workers = world.actors.filter(w => w.team === team && isSc2WorkerKind(w.kind) && w.hp > 0 && w.harvester?.mine !== undefined && nearPatches.has(w.harvester.mine)).length
+            view.workersMax = Math.min(16, Math.max(8, nearPatches.size * 2))
+          }
         }
       }
       if (e.morphTarget && e.morphTotal > 0) {
@@ -202,31 +235,58 @@ export class Observer {
     return view
   }
 
-  frame(world: World, team: number): Frame {
+  frame(
+    world: World,
+    team: number,
+    opts?: {preserveEvents?: boolean; connectedTeams?: ReadonlySet<number>},
+  ): Frame {
     const coveredGeyserIds = new Set<number>()
-    for (const a of world.actors) {
-      if (a.hp <= 0 || (world.scenario === 'sc2' && !a.started) || !isGasExtractorKind(a.kind)) continue
-      if (a.hostGeyserId !== undefined) {
-        coveredGeyserIds.add(a.hostGeyserId)
-      } else {
-        for (const g of world.actors) {
-          if (g.kind === 'sc2_geyser' && g.hp > 0 && (g.x - a.x) ** 2 + (g.y - a.y) ** 2 < 32 ** 2) {
-            coveredGeyserIds.add(g.id)
-          }
+    const workersByMine = new Map<number, number>()
+    const sc2WorkersByMine = new Map<number, number>()
+    const minerals: Actor[] = []
+    const geysers: Actor[] = []
+    const unhostedExtractors: Actor[] = []
+    const isSc2 = world.scenario === 'sc2'
+    for (let i = 0; i < world.actors.length; i++) {
+      const a = world.actors[i]
+      if (a.hp <= 0) continue
+      if (a.kind === 'sc2_mineral') {
+        minerals.push(a)
+      } else if (a.kind === 'sc2_geyser') {
+        geysers.push(a)
+      }
+      if (isSc2 && a.team === team && a.harvester?.mine !== undefined) {
+        const mid = a.harvester.mine
+        workersByMine.set(mid, (workersByMine.get(mid) ?? 0) + 1)
+        if (isSc2WorkerKind(a.kind)) {
+          sc2WorkersByMine.set(mid, (sc2WorkersByMine.get(mid) ?? 0) + 1)
         }
       }
+      if ((!isSc2 || a.started) && isGasExtractorKind(a.kind)) {
+        if (a.hostGeyserId !== undefined) coveredGeyserIds.add(a.hostGeyserId)
+        else unhostedExtractors.push(a)
+      }
     }
+    for (let i = 0; i < unhostedExtractors.length; i++) {
+      const a = unhostedExtractors[i]
+      for (let j = 0; j < geysers.length; j++) {
+        const g = geysers[j]
+        if ((g.x - a.x) ** 2 + (g.y - a.y) ** 2 < 32 ** 2) coveredGeyserIds.add(g.id)
+      }
+    }
+    const index: FrameIndex = {workersByMine, sc2WorkersByMine, minerals}
     const entities: Entity[] = []
-    for (const e of world.actors) {
-      if (e.hp <= 0 || e.garrisonId !== undefined) continue
-      if (world.scenario === 'sc2' && !e.started && e.team !== team) continue
+    for (let i = 0; i < world.actors.length; i++) {
+      const e = world.actors[i]
+      if (e.hp <= 0 || e.hidden || e.garrisonId !== undefined) continue
+      if (isSc2 && !e.started && e.team !== team) continue
       if (e.kind === 'sc2_geyser' && coveredGeyserIds.has(e.id)) continue
-      if (e.team !== team && e.team !== 2) {
+      if (e.team !== team && e.team !== 2 && !world.sharesVision(team, e.team)) {
         if (!world.sees(team, e)) continue
         // Burrowed/cloaked enemies without detection remain hidden from targeting & snapshot!
         if ((e.concealed || e.burrowed) && !world.isDetected(team, e)) continue
       }
-      entities.push(this.describe(e, team, world))
+      entities.push(this.describe(e, team, world, index))
     }
     // Distance-based vision alone is insufficient for cloaked, loaded or lost patients.
     const visible = new Set(entities.map(e => e.id))
@@ -236,49 +296,66 @@ export class Observer {
         if (e.target !== undefined && !visible.has(e.target)) delete e.target
       }
       if (e.healingTarget !== undefined && !visible.has(e.healingTarget)) delete e.healingTarget
-      if (e.target !== undefined && !visible.has(e.target) &&
-          world.rosterMode === 'custom' && world.findAny(e.target)?.kind === 'sc2_ghost') delete e.target
+      if (e.target !== undefined && !visible.has(e.target) && world.isCustomGhost(world.findAny(e.target))) delete e.target
       if (e.medicTarget !== undefined && !visible.has(e.medicTarget)) {
         delete e.medicTarget
         delete e.target
       }
     }
-    // A fired missile can still hit a cloaked or burrowed unit. Visibility
-    // of the terrain under it does not authorize the hit location or ID.
-    // Death remains a separate blast event with its own visibility rules.
-    const podRoster = world.rosterMode === 'custom' && world.marauderKit === '04A'
+    // Both versions of the launcher may hit after losing sight. Hit events
+    // identify the victim, not the shooter. Blast visibility is independent.
     const fx = world.events.filter(f =>
       world.eventAllowed(f, team) &&
-      (!podRoster || f.type !== 'hit' || f.weaponEffect !== 'PunisherGrenadesLaunchSet' ||
+      (f.type !== 'hit' || f.weaponEffect !== 'PunisherGrenadesLaunchSet' ||
         (f.subject !== undefined && visible.has(f.subject.id))) &&
       (f.type !== 'mirror' || (f.subject !== undefined && visible.has(f.subject.id))) &&
       (f.readyUnitId === undefined || visible.has(f.readyUnitId)) &&
       (f.healTargetId === undefined || (visible.has(f.shooterId!) && visible.has(f.healTargetId))) &&
-      (f.team === team || world.sees(team, f)) &&
+      ((f.type === 'ready' || f.type === 'hurt')
+        ? f.team === team
+        : (f.team === team || world.sharesVision(team, f.team) || world.sees(team, f))) &&
       (f.tx === undefined || world.sees(team, {x: f.tx, y: f.ty!})))
-    for (const f of fx) {
-      if (f.podTargetId !== undefined && !visible.has(f.podTargetId)) delete f.podTargetId
-      if (f.mirrorTargetId !== undefined && !visible.has(f.mirrorTargetId)) delete f.mirrorTargetId
+    for (let i = 0; i < fx.length; i++) {
+      const f = fx[i]
+      const hidePod = f.podTargetId !== undefined && !visible.has(f.podTargetId)
+      const hideMirror = f.mirrorTargetId !== undefined && !visible.has(f.mirrorTargetId)
+      if (!hidePod && !hideMirror) continue
+      // Other viewers may still see this target when the server projects their own frame.
+      const projected = fx[i] = {...f}
+      if (hidePod) delete projected.podTargetId
+      if (hideMirror) delete projected.mirrorTargetId
     }
-    const note = world.note
-    world.events.length = 0
-    world.note = undefined
+    const note = world.noteFor(team)
+    if (!opts?.preserveEvents) {
+      world.events.length = 0
+      world.clearNote()
+    } else {
+      world.clearNote(team)
+    }
     const base: Frame = {
       ...(world.map !== 'training' ? {map: world.map} : {}),
+      ...(world.weather ? {weather: world.weather.snapshot()} : {}),
       tick: world.tick,
       entities,
-      money: world.money[team],
+      money: world.money[team] ?? 0,
       ...world.population(team),
       winner: world.winner,
       fx,
       note,
-      kills: world.kills[team],
+      kills: world.kills[team] ?? 0,
     }
-    if (team === 0) {
+    if (world.multiSeat) {
+      base.viewerTeam = team
+      base.viewerSide = world.sideOf(team)
+      base.allyTeams = world.allyTeamsOf(team)
+      base.players = world.playerInfos(opts?.connectedTeams)
+      base.winnerSide = world.winnerSide
+    }
+    if (team === 0 && !world.multiSeat) {
       const cheatSnap = snapshotCheats(world.cheats)
       if (cheatSnap) base.cheats = cheatSnap
     }
-    const teamLingering = world.visionRemnants.filter(v => v.team === team)
+    const teamLingering = world.visionRemnants.filter(v => world.sharesVision(team, v.team))
     if (teamLingering.length) {
       base.lingeringSight = teamLingering.map(v => ({
         x: v.x,
@@ -289,11 +366,15 @@ export class Observer {
       }))
     }
     if (world.scenario === 'sc2') {
-      base.gas = world.gas[team]
-      base.upgrades = [...world.upgrades[team]]
-      base.rosterMode = world.rosterMode
-      base.playerRace = world.teamRaces[team === 1 ? 1 : 0]
-      base.aiRace = world.teamRaces[team === 1 ? 0 : 1]
+      base.gas = world.gas[team] ?? 0
+      base.upgrades = [...(world.upgrades[team] ?? [])]
+      base.rosterMode = world.rosterFor(team)
+      base.playerRace = world.teamRaces[team] ?? 'terran'
+      const foeTeam = world.multiSeat
+        ? world.seats.find(s => s.side !== world.sideOf(team))?.team ?? 1
+        : team === 1 ? 0 : 1
+      base.aiRace = world.teamRaces[foeTeam] ?? 'terran'
+      if (base.aiRace === 'terran') base.aiRosterMode = world.rosterFor(foeTeam)
       if (world.sweeps.length) {
         base.sweeps = world.sweeps.map(s => ({x: s.x, y: s.y, r: s.r, team: s.team}))
       }
@@ -301,8 +382,9 @@ export class Observer {
         team,
         world.actors,
         world.sweeps,
-        team === 0 && world.cheats.mapRevealed,
+        team === 0 && !world.multiSeat && world.cheats.mapRevealed,
         world.visionRemnants,
+        world.multiSeat ? world.allyTeamsOf(team) : undefined,
       )
       if (creepSnap) base.creep = creepSnap
     }

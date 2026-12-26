@@ -215,7 +215,7 @@ export class RadioPortraits {
         release(asset.scene)
         throw error
       }
-      if (this.cache.size > 4) {
+      if (this.cache.size > 24) {
         const oldest = this.cache.keys().next().value
         this.cache.get(oldest).dispose()
         this.cache.delete(oldest)
@@ -241,7 +241,14 @@ export class RadioPortraits {
       if (this.pending.size < 2 && !this.pending.has(key)) void this.request(key, race)
       return
     }
-    if (this.lastFrame === time && this.lastSpeaking === speaking && !this.receiver.dirty) return
+    // Portrait clips are authored at ~30 fps; throttling the secondary WebGL2 context to 30 Hz
+    // avoids 90 Hz dual-API compositor synchronization stalls while keeping talking heads fluid.
+    if (
+      this.lastFrame !== undefined &&
+      this.lastSpeaking === speaking &&
+      !this.receiver.dirty &&
+      Math.abs(time - this.lastFrame) < 0.032
+    ) return
     this.lastFrame = time
     this.lastSpeaking = speaking
     try {

@@ -30,6 +30,7 @@ export function renderTopBar(ctx: UIPageContext): string {
       ${tab('main-menu', '主页')}
       ${tab('campaign', '战役')}
       ${tab('versus', '对战')}
+      ${tab('multiplayer', '联机')}
     </nav>
     <div class="shell-rail-spacer" aria-hidden="true"></div>
     <div class="shell-tools">

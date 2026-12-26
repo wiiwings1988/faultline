@@ -1,6 +1,7 @@
 // PLACEHOLDER_SC2: Strategic Melee AI (multi-base economy, full T1-T3 tech tree, upgrades, InitCounters
 // composition adaptation, detection response, and Gather/Attack/Defend/Retreat wave state machine)
 // ported from StarCraft II (3.1.4 LotV) MeleeAI.galaxy, MeleeWaveAI.galaxy, Terran.galaxy, Zerg.galaxy & Protoss.galaxy.
+import { detAtan2, detCos, detHypot, detSin } from '../../units/det-math.ts'
 import type { Actor } from '../actor.ts'
 import { distance } from '../path.ts'
 import type { Sc2Engine } from '../sc2-economy.ts'
@@ -218,7 +219,7 @@ export class Sc2MeleeAI {
     }
   }
 
-  forceAttack(world: World, engine: Sc2Engine, team: 0 | 1 = 1): void {
+  forceAttack(world: World, engine: Sc2Engine, team: number = 1): void {
     this.updateIntel(world, team)
     const t = this.aiSec(world)
     const own = world.actors.filter(e => e.team === team && e.hp > 0 && e.garrisonId === undefined)
@@ -242,7 +243,7 @@ export class Sc2MeleeAI {
     this.escortSupportUnits(engine, team, army, goal)
   }
 
-  forceRetreat(world: World, engine: Sc2Engine, team: 0 | 1 = 1): void {
+  forceRetreat(world: World, engine: Sc2Engine, team: number = 1): void {
     const t = this.aiSec(world)
     const own = world.actors.filter(e => e.team === team && e.hp > 0 && e.garrisonId === undefined)
     const townHalls = own.filter(e => isTownHallKind(e.kind) && e.ready && !e.flying)
@@ -257,7 +258,7 @@ export class Sc2MeleeAI {
     this.stepWave(world, engine, team, own, gatherPoint, t)
   }
 
-  think(world: World, engine: Sc2Engine, team: 0 | 1 = 1): void {
+  think(world: World, engine: Sc2Engine, team: number = 1): void {
     if (!this.hasStarted) this.activateAt(world.tick, this.aggressiveMode)
     const t = this.aiSec(world)
     const race = world.teamRaces[team] ?? 'terran'
@@ -299,14 +300,13 @@ export class Sc2MeleeAI {
   //  1. FOG-HONEST INTEL & COUNTER WEIGHTS
   // ============================================================================
 
-  private updateIntel(world: World, team: 0 | 1): void {
+  private updateIntel(world: World, team: number): void {
     const now = world.tick
-    const enemyTeam = 1 - team
 
     for (const a of world.actors) {
-      if (a.team !== enemyTeam || a.hp <= 0 || a.garrisonId !== undefined) continue
+      if (!world.isEnemy(team, a.team) || a.hp <= 0 || a.garrisonId !== undefined) continue
       if (!world.sees(team, a)) continue
-      if (a.kind === 'sc2_ghost' && world.rosterMode === 'custom' && !world.isDetected(team, a)) continue
+      if (world.isCustomGhost(a) && !world.isDetected(team, a)) continue
 
       if (
         a.cloaked || a.burrowed || a.fieldCloakTicks > 0 ||
@@ -395,11 +395,11 @@ export class Sc2MeleeAI {
     const {width, height} = mapSize(world.map)
     const center = {x: width * 0.5, y: height * 0.5}
     const frontBase = townHalls.slice().sort((a, b) => distance(a, center) - distance(b, center))[0]
-    const ang = Math.atan2(center.y - frontBase.y, center.x - frontBase.x)
+    const ang = detAtan2(center.y - frontBase.y, center.x - frontBase.x)
     for (const dist of [240, 190, 145]) {
       const cand = clampToMap(world, {
-        x: frontBase.x + Math.cos(ang) * dist,
-        y: frontBase.y + Math.sin(ang) * dist,
+        x: frontBase.x + detCos(ang) * dist,
+        y: frontBase.y + detSin(ang) * dist,
       })
       if (world.nav.clear(cand, cand)) return cand
     }
@@ -409,7 +409,7 @@ export class Sc2MeleeAI {
   private maintainEconomyAndExpansions(
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     race: Sc2Race,
     own: readonly Actor[],
     townHalls: readonly Actor[],
@@ -600,21 +600,21 @@ export class Sc2MeleeAI {
     return best
   }
 
-  private isExpansionSpotStillOpen(world: World, team: 0 | 1, p: Pos): boolean {
-    if (this.blockedExpandSpots.some(b => Math.hypot(b.x - p.x, b.y - p.y) < 340)) return false
+  private isExpansionSpotStillOpen(world: World, team: number, p: Pos): boolean {
+    if (this.blockedExpandSpots.some(b => detHypot(b.x - p.x, b.y - p.y) < 340)) return false
     return !world.actors.some(
       a => a.hp > 0 && isTownHallKind(a.kind) && (a.team === team || world.sees(team, a)) && distance(a, p) < 420,
     )
   }
 
-  private findExpansionSite(world: World, team: 0 | 1, home: Actor, thKind: Kind): Pos | undefined {
+  private findExpansionSite(world: World, team: number, home: Actor, thKind: Kind): Pos | undefined {
     const knownBases = world.actors.filter(
       a => a.hp > 0 && isTownHallKind(a.kind) && (a.team === team || world.sees(team, a)),
     )
     const openMinerals = world.actors.filter(m => {
       if (m.kind !== 'sc2_mineral' || m.hp <= 250) return false
       if (knownBases.some(a => distance(a, m) < 620)) return false
-      if (this.blockedExpandSpots.some(b => Math.hypot(b.x - m.x, b.y - m.y) < 420)) return false
+      if (this.blockedExpandSpots.some(b => detHypot(b.x - m.x, b.y - m.y) < 420)) return false
       return true
     })
     if (!openMinerals.length) return undefined
@@ -630,14 +630,14 @@ export class Sc2MeleeAI {
       const cluster = openMinerals.filter(m => distance(seed, m) < 280)
       const cx = cluster.reduce((s, m) => s + m.x, 0) / cluster.length
       const cy = cluster.reduce((s, m) => s + m.y, 0) / cluster.length
-      const toCenter = Math.atan2(height * 0.5 - cy, width * 0.5 - cx)
+      const toCenter = detAtan2(height * 0.5 - cy, width * 0.5 - cx)
 
       for (const dist of [205, 235, 180, 265, 300]) {
         for (let step = 0; step < 16; step++) {
           const ang = toCenter + (step % 2 ? 1 : -1) * Math.ceil(step / 2) * (Math.PI / 8)
           const cand = clampToMap(world, {
-            x: cx + Math.cos(ang) * dist,
-            y: cy + Math.sin(ang) * dist,
+            x: cx + detCos(ang) * dist,
+            y: cy + detSin(ang) * dist,
           }, thR + 24)
           if (this.blockedExpandSpots.some(b => distance(b, cand) < 280)) continue
           if (!world.nav.clear(cand, cand)) continue
@@ -652,14 +652,14 @@ export class Sc2MeleeAI {
     return undefined
   }
 
-  private refineVisibleExpansionPlot(world: World, team: 0 | 1, anchor: Pos, thKind: Kind): Pos | undefined {
+  private refineVisibleExpansionPlot(world: World, team: number, anchor: Pos, thKind: Kind): Pos | undefined {
     if (siteAllowed(thKind, anchor, world.actors, team, world.map, world.creep)) return anchor
     for (const r of [36, 72, 108]) {
       for (let step = 0; step < 12; step++) {
         const ang = (step * Math.PI) / 6
         const cand = clampToMap(world, {
-          x: anchor.x + Math.cos(ang) * r,
-          y: anchor.y + Math.sin(ang) * r,
+          x: anchor.x + detCos(ang) * r,
+          y: anchor.y + detSin(ang) * r,
         }, D[thKind].r + 20)
         const nearResource = world.actors.some(
           res => res.hp > 0 && (res.kind === 'sc2_mineral' || res.kind === 'sc2_geyser') &&
@@ -674,7 +674,7 @@ export class Sc2MeleeAI {
 
   private findBuildPlot(
     world: World,
-    team: 0 | 1,
+    team: number,
     anchor: Pos,
     kind: Kind,
     worker: Actor,
@@ -682,15 +682,15 @@ export class Sc2MeleeAI {
     reserveAddonRight = false,
   ): Pos | undefined {
     const {width, height} = mapSize(world.map)
-    const toCenter = Math.atan2(height * 0.5 - anchor.y, width * 0.5 - anchor.x)
+    const toCenter = detAtan2(height * 0.5 - anchor.y, width * 0.5 - anchor.x)
     const rings = [115, 165, 220, 280, 345, maxDist].filter(d => d <= maxDist + 10)
 
     for (const dist of rings) {
       for (let step = 0; step < 16; step++) {
         const ang = toCenter + (step % 2 ? 1 : -1) * Math.ceil(step / 2) * 0.39
         const cand = {
-          x: Math.round(anchor.x + Math.cos(ang) * dist),
-          y: Math.round(anchor.y + Math.sin(ang) * dist),
+          x: Math.round(anchor.x + detCos(ang) * dist),
+          y: Math.round(anchor.y + detSin(ang) * dist),
         }
         if (distance(cand, worker) > 1250) continue
         // Avoid blocking mineral lines
@@ -724,7 +724,7 @@ export class Sc2MeleeAI {
   private tryResearchList(
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     facilities: readonly Actor[],
     upgradeChain: readonly string[],
     ownedReady: ReadonlySet<string>,
@@ -756,7 +756,7 @@ export class Sc2MeleeAI {
   private stepTerranMacro(
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     own: readonly Actor[],
     townHalls: readonly Actor[],
     home: Actor,
@@ -906,10 +906,11 @@ export class Sc2MeleeAI {
     }
 
     // 6. Research Upgrades across Barracks Tech Lab, Engineering Bay, Armory, Ghost Academy, Fusion Core
+    const isCustom = world.rosterFor(team) === 'custom'
     this.tryResearchList(world, engine, team, readyBarracks,
       ['stimpack', 'combat_shield',
-        ...(world.rosterMode === 'custom' && world.marauderKit === 'anvil' ? ['marauder_mirror_armor'] : []),
-        world.rosterMode === 'custom' ? 'reaper_flight' : 'concussive_shells'], ownedReady)
+        ...(isCustom && world.marauderKit === 'anvil' ? ['marauder_mirror_armor'] : []),
+        isCustom ? 'reaper_flight' : 'concussive_shells'], ownedReady)
     this.tryResearchList(
       world, engine, team, ebays.filter(e => e.ready),
       ['infantry_weapons_1', 'infantry_armor_1', 'infantry_weapons_2', 'infantry_armor_2', 'infantry_weapons_3', 'infantry_armor_3', 'hisec_autotracking'],
@@ -933,7 +934,6 @@ export class Sc2MeleeAI {
 
     // 7. Train combined-arms & counter-weighted Terran army
     if (pop >= 198) return
-    const isCustom = world.rosterMode === 'custom'
     const fbKind: Kind = isCustom ? 'firebat' : 'sc2_firebat'
     const hasAddon = (b: Actor, kind: 'sc2_tech_lab' | 'sc2_reactor') => {
       const a = b.addonId !== undefined ? world.find(b.addonId) : undefined
@@ -1059,7 +1059,7 @@ export class Sc2MeleeAI {
   private stepZergMacro(
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     own: readonly Actor[],
     townHalls: readonly Actor[],
     home: Actor,
@@ -1266,7 +1266,7 @@ export class Sc2MeleeAI {
 
   private pickZergUnit(
     world: World,
-    team: 0 | 1,
+    team: number,
     own: readonly Actor[],
     ownedReady: ReadonlySet<string>,
     counters: ReadonlyMap<Kind, number>,
@@ -1311,7 +1311,7 @@ export class Sc2MeleeAI {
   private stepProtossMacro(
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     own: readonly Actor[],
     townHalls: readonly Actor[],
     home: Actor,
@@ -1515,17 +1515,18 @@ export class Sc2MeleeAI {
   //  4. SCOUTING & 4-STATE WAVE MACHINE (DEFEND / RETREAT / GATHER / ATTACK)
   // ============================================================================
 
-  private buildReconWaypoints(world: World): Pos[] {
+  private buildReconWaypoints(world: World, team = 1): Pos[] {
     const layout = mapLayout(world.map)
+    const enemySide = 1 - world.sideOf(team)
     const pts: Pos[] = []
     const pushUnique = (p: Pos) => {
-      if (!pts.some(q => Math.hypot(q.x - p.x, q.y - p.y) < 180)) {
+      if (!pts.some(q => detHypot(q.x - p.x, q.y - p.y) < 180)) {
         pts.push({x: Math.round(p.x), y: Math.round(p.y)})
       }
     }
-    if (layout.homes[0]) pushUnique(layout.homes[0])
+    if (layout.homes[enemySide]) pushUnique(layout.homes[enemySide])
     for (const s of layout.starts) {
-      if (s.team === 0) pushUnique(s)
+      if (s.team === enemySide) pushUnique(s)
     }
     for (const p of layout.patrol) pushUnique(p)
     for (const m of world.actors) {
@@ -1534,7 +1535,7 @@ export class Sc2MeleeAI {
     return pts
   }
 
-  private maintainScout(world: World, engine: Sc2Engine, team: 0 | 1, own: readonly Actor[], t: number): void {
+  private maintainScout(world: World, engine: Sc2Engine, team: number, own: readonly Actor[], t: number): void {
     if (t < 38 && this.knownEnemyBuildings.size > 0) return
 
     const cur = this.scoutId !== undefined ? own.find(a => a.id === this.scoutId) : undefined
@@ -1564,7 +1565,7 @@ export class Sc2MeleeAI {
       }
     }
 
-    const waypoints = this.buildReconWaypoints(world)
+    const waypoints = this.buildReconWaypoints(world, team)
     if (!waypoints.length) return
     const target = waypoints[this.scoutCursor % waypoints.length]
     if (world.sees(team, target) || distance(scout, target) < 130) {
@@ -1577,8 +1578,7 @@ export class Sc2MeleeAI {
     }
   }
 
-  private findBaseDefenseThreat(world: World, team: 0 | 1, own: readonly Actor[]): {pos: Pos; strength: number} | undefined {
-    const enemyTeam = 1 - team
+  private findBaseDefenseThreat(world: World, team: number, own: readonly Actor[]): {pos: Pos; strength: number} | undefined {
     const structuresAndWorkers = own.filter(a => D[a.kind].building || isSc2WorkerKind(a.kind))
     if (!structuresAndWorkers.length) return undefined
 
@@ -1587,9 +1587,9 @@ export class Sc2MeleeAI {
     let totalStrength = 0
 
     for (const foe of world.actors) {
-      if (foe.team !== enemyTeam || foe.hp <= 0 || foe.garrisonId !== undefined) continue
+      if (!world.isEnemy(team, foe.team) || foe.hp <= 0 || foe.garrisonId !== undefined) continue
       if (D[foe.kind].building) continue
-      if (foe.kind === 'sc2_ghost' && world.rosterMode === 'custom' && !world.isDetected(team, foe)) continue
+      if (world.isCustomGhost(foe) && !world.isDetected(team, foe)) continue
       if (!world.canTarget(team, foe) && !world.sees(team, foe)) continue
 
       let nearAssetDist = Infinity
@@ -1623,7 +1623,7 @@ export class Sc2MeleeAI {
   private stepWave(
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     own: readonly Actor[],
     gatherPoint: Pos | undefined,
     t: number,
@@ -1750,7 +1750,7 @@ export class Sc2MeleeAI {
           .filter(u => distance(u, centroid) <= 420)
           .reduce((s, u) => s + unitCombatValue(u), 0)
         const localFoePower = world.actors
-          .filter(f => f.team === 1 - team && f.hp > 0 && world.canTarget(team, f) && distance(f, centroid) <= 420)
+          .filter(f => world.isEnemy(team, f.team) && f.hp > 0 && world.canTarget(team, f) && distance(f, centroid) <= 420)
           .reduce((s, f) => s + unitCombatValue(f), 0)
 
         if (localFoePower >= 260 && localAllyPower < localFoePower * 0.48) {
@@ -1766,7 +1766,7 @@ export class Sc2MeleeAI {
         if (this.isUnitPinnedOrBusyFighting(u)) return false
         if (!u.order) return true
         if (u.order.action === 'advance' && u.order.x !== undefined && u.order.y !== undefined) {
-          return u.outOfCombatTicks > 2 * HZ && Math.hypot(u.order.x - goal.x, u.order.y - goal.y) > 220
+          return u.outOfCombatTicks > 2 * HZ && detHypot(u.order.x - goal.x, u.order.y - goal.y) > 220
         }
         return false
       })
@@ -1778,7 +1778,7 @@ export class Sc2MeleeAI {
     }
   }
 
-  private selectAttackObjective(world: World, team: 0 | 1, from: Pos): Pos {
+  private selectAttackObjective(world: World, team: number, from: Pos): Pos {
     // 1. Closest known enemy structure
     let bestBuilding: Pos | undefined
     let bestDist = Infinity
@@ -1792,11 +1792,11 @@ export class Sc2MeleeAI {
     if (bestBuilding) return bestBuilding
 
     // 2. Visible enemy combat unit if no structures are currently known
-    const visibleEnemy = world.actors.find(a => a.team === 1 - team && a.hp > 0 && world.canTarget(team, a))
+    const visibleEnemy = world.actors.find(a => world.isEnemy(team, a.team) && a.hp > 0 && world.canTarget(team, a))
     if (visibleEnemy) return {x: visibleEnemy.x, y: visibleEnemy.y}
 
     // 3. Sweep all map start locations, mineral lines & patrol points so empty main bases never stall the match
-    const waypoints = this.buildReconWaypoints(world)
+    const waypoints = this.buildReconWaypoints(world, team)
     if (!waypoints.length) return mapLayout(world.map).homes[0] ?? from
 
     for (let tries = 0; tries < waypoints.length; tries++) {
@@ -1810,7 +1810,7 @@ export class Sc2MeleeAI {
   /** Keep Medivacs, Observers, Overseers & Ravens accompanying the vanguard combat unit instead of flying solo into AA. */
   private escortSupportUnits(
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     group: readonly Actor[],
     objective: Pos,
   ): void {
@@ -1821,8 +1821,8 @@ export class Sc2MeleeAI {
 
     const vanguard = fighters.slice().sort((a, b) => distance(a, objective) - distance(b, objective))[0]
     const anchor = {
-      x: Math.round(vanguard.x - Math.cos(vanguard.angle) * 42),
-      y: Math.round(vanguard.y - Math.sin(vanguard.angle) * 42),
+      x: Math.round(vanguard.x - detCos(vanguard.angle) * 42),
+      y: Math.round(vanguard.y - detSin(vanguard.angle) * 42),
     }
     const needFollow = supports.filter(s => distance(s, vanguard) > 135 && s.outOfCombatTicks > HZ)
     if (needFollow.length > 0) {

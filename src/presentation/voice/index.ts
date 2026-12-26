@@ -23,17 +23,24 @@ const gap: Partial<Record<VoiceCue, number>> = {
   ready: 1.2, select: .45, repeat: 10, hurt: 4, death: .8, burnt: .8, exploded: .8,
   skillPeak: 2, skillExhausted: 1, skillReady: 1,
 }
-const ally = (e: Entity) => e.team === 0 && e.hp > 0 && !D[e.kind].building
+const EMPTY_IDS: readonly number[] = []
+const isOwnedUnit = (e: Entity, selfTeam: number) => e.team === selfTeam && e.hp > 0 && !D[e.kind].building
 
 /** A single radio response per gesture or snapshot. Supports live zh/en switching via lazy SC2 packs. */
 export class UnitVoices implements UnitVoicePort {
   private previous = new Map<number, Entity>()
+  private previousScratch = new Map<number, Entity>()
   private last = new Map<string, number>()
   private bunkers = new Map<number, readonly number[]>()
+  private bunkersScratch = new Map<number, readonly number[]>()
   private depleted = new Set<number>()
+  private readonly producedScratch = new Set<number>()
+  private readonly pulsesScratch = new Map<number, number>()
+  private readonly ensuredPacks = new Set<string>()
   private pending?: Line
   private variants = new Map<readonly VoiceClip[], number>()
   private tick = -1
+  private selfTeam = 0
   private clicks?: {id: number, tick: number, count: number}
   private lang: VoiceLang = 'zh'
   private bank: VoiceBank
@@ -59,6 +66,7 @@ export class UnitVoices implements UnitVoicePort {
     this.lang = lang
     this.silence()
     this.last.clear()
+    this.ensuredPacks.clear()
   }
 
   setBank(bank:VoiceBank) {
@@ -67,6 +75,7 @@ export class UnitVoices implements UnitVoicePort {
     this.bank=bank
     this.last.clear()
     this.variants.clear()
+    this.ensuredPacks.clear()
   }
 
   silence() {
@@ -81,8 +90,13 @@ export class UnitVoices implements UnitVoicePort {
     this.lazyCache.en.clear()
     this.loading.clear()
     this.previous.clear()
+    this.previousScratch.clear()
     this.bunkers.clear()
+    this.bunkersScratch.clear()
     this.depleted.clear()
+    this.producedScratch.clear()
+    this.pulsesScratch.clear()
+    this.ensuredPacks.clear()
     this.last.clear()
     this.variants.clear()
   }
@@ -167,7 +181,7 @@ export class UnitVoices implements UnitVoicePort {
   }
 
   input(action: 'select' | Command['action'], units: readonly Entity[], targetId?: number) {
-    const group = units.filter(ally)
+    const group = units.filter(e => isOwnedUnit(e, this.selfTeam))
     const single = group.length === 1 ? group[0] : undefined
     if (action === 'select' && single && single.order === 'idle' && !single.firing && !single.moving && single.healingTarget === undefined) {
       const prev = this.clicks
@@ -199,24 +213,35 @@ export class UnitVoices implements UnitVoicePort {
       this.last.clear()
       this.variants.clear()
       this.previous.clear()
+      this.previousScratch.clear()
       this.depleted.clear()
       this.bunkers.clear()
+      this.bunkersScratch.clear()
     } else if (frame.tick === this.tick) return
     this.tick = frame.tick
-    const current = new Map<number, Entity>()
-    const bunkers = new Map<number, readonly number[]>()
+    const current = this.previousScratch
+    current.clear()
+    const bunkers = this.bunkersScratch
+    bunkers.clear()
+    const selfTeam = frame.viewerTeam ?? 0
+    this.selfTeam = selfTeam
     for (const e of frame.entities) {
-      if (ally(e)) current.set(e.id, e)
-      if (e.team === 0 && e.kind === 'sc2_bunker' && e.hp > 0) bunkers.set(e.id, e.passengerIds ?? [])
+      if (isOwnedUnit(e, selfTeam)) current.set(e.id, e)
+      if (e.team === selfTeam && e.kind === 'sc2_bunker' && e.hp > 0) bunkers.set(e.id, e.passengerIds ?? EMPTY_IDS)
       if (e.hp > 0 && !D[e.kind].building) {
         const vk = sc2VoiceKeyForKind(e.kind)
-        if (vk) this.ensurePack(vk, this.lang)
+        if (vk && !this.ensuredPacks.has(vk)) {
+          this.ensuredPacks.add(vk)
+          this.ensurePack(vk, this.lang)
+        }
       }
     }
     const before = this.previous
     const previousBunkers = this.bunkers
     this.bunkers = bunkers
+    this.bunkersScratch = previousBunkers
     this.previous = current
+    this.previousScratch = before
     for (const id of this.depleted) {
       // Fractional regen near zero can allow a single pulse every few ticks.
       if (!current.has(id) || (current.get(id)?.energy ?? 0) >= 5) this.depleted.delete(id)
@@ -253,17 +278,19 @@ export class UnitVoices implements UnitVoicePort {
         }
       }
     }
-    const produced = new Set<number>()
-    const pulses = new Map<number, number>()
+    const produced = this.producedScratch
+    produced.clear()
+    const pulses = this.pulsesScratch
+    pulses.clear()
     let legacyReady = false
     for (const f of frame.fx) {
-      if (f.type === 'ready' && f.team === 0) {
+      if (f.type === 'ready' && f.team === selfTeam) {
         if (f.readyUnitId !== undefined) produced.add(f.readyUnitId)
         else if (!f.style) legacyReady = true
       }
-      if (f.team === 0 && f.type === 'shot' && f.style === 'heal' &&
+      if (f.team === selfTeam && f.type === 'shot' && f.style === 'heal' &&
           f.healTargetId !== undefined && f.shooterId !== undefined) pulses.set(f.shooterId, f.healTargetId)
-      if ((f.team !== 0 && f.team !== 1) || f.type !== 'blast' || !f.subject || D[f.subject.kind].building) continue
+      if (f.team === 2 || f.type !== 'blast' || !f.subject || D[f.subject.kind].building) continue
       if (!leftField(f.subject.id)) stopUnit(f.subject.id)
       const dt = f.deathType
       if (dt && silentDeaths.has(dt)) {
@@ -281,8 +308,15 @@ export class UnitVoices implements UnitVoicePort {
     for (const e of current.values()) {
       const prior = before.get(e.id)
       if (!prior) {
-        if (produced.has(e.id) || (legacyReady && e.kind !== 'medic' &&
-            ![...previousBunkers.values()].some(ids => ids.includes(e.id)))) offer(e, 'ready')
+        if (produced.has(e.id)) {
+          offer(e, 'ready')
+        } else if (legacyReady && e.kind !== 'medic') {
+          let wasInBunker = false
+          for (const ids of previousBunkers.values()) {
+            if (ids.includes(e.id)) { wasInBunker = true; break }
+          }
+          if (!wasInBunker) offer(e, 'ready')
+        }
         continue
       }
       // A one-tick top-up can finish and clear the command before snapshot.

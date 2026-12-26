@@ -1,0 +1,641 @@
+/* Preserve the project's full map browser, local imports and downloadable packs. */
+#game-shell .versus-map-vault-host {
+  pointer-events:auto;
+}
+#game-shell .versus-map-vault-host[hidden] {
+  display:none !important;
+}
+#game-shell .v19-map-vault-backdrop {
+  position:fixed;
+  inset:0;
+  z-index:60;
+  pointer-events:auto;
+  background:rgba(4, 7, 8, 0.78);
+  backdrop-filter:blur(4px);
+  display:grid;
+  place-items:center;
+  padding:22px 24px;
+}
+#game-shell .v19-map-vault {
+  pointer-events:auto;
+  width:min(1060px, 95vw);
+  height:min(730px, 90vh);
+  padding:26px 34px 30px;
+  display:flex;
+  flex-direction:column;
+  gap:10px;
+  box-shadow:0 28px 72px rgba(0, 0, 0, 0.94);
+  color:var(--v19-chalk);
+}
+
+#game-shell .vault-header {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:14px;
+  padding-bottom:8px;
+  border-bottom:1px solid rgba(186, 162, 108, 0.28);
+}
+#game-shell .vault-title-group {
+  display:flex;
+  align-items:baseline;
+  gap:14px;
+  min-width:0;
+}
+#game-shell .vault-title-group h2 {
+  margin:0;
+  font-size:19px;
+  letter-spacing:3.5px;
+  color:var(--v19-gold);
+  text-shadow:0 2px 8px #000;
+}
+#game-shell .vault-subtitle {
+  font-size:12px;
+  color:#a8b59f;
+  letter-spacing:.6px;
+}
+#game-shell .vault-header-actions {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  flex-shrink:0;
+}
+#game-shell .vault-header-actions .v19-btn {
+  min-height:33px;
+  padding:0 13px;
+}
+#game-shell .vault-header-actions .v19-btn b {
+  font-size:12px;
+  letter-spacing:1.2px;
+}
+
+#game-shell .vault-filter-bar {
+  display:flex;
+  flex-direction:column;
+  gap:7px;
+}
+#game-shell .vault-cat-tabs {
+  display:grid;
+  grid-template-columns:repeat(6, minmax(0, 1fr));
+  gap:6px;
+}
+#game-shell .vault-comp-subbar {
+  display:flex;
+  flex-wrap:wrap;
+  gap:5px;
+}
+#game-shell .vault-comp-subbar[hidden] {
+  display:none !important;
+}
+#game-shell .vault-cat-tab {
+  min-height:34px;
+  padding:4px 8px;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:5px;
+  background:linear-gradient(180deg, #212523, #131615);
+  border:1px solid #44473e;
+  color:#cfcbb9;
+  cursor:pointer;
+}
+#game-shell .vault-cat-tab:hover:not(.active) {
+  border-color:#7c7256;
+  color:#efe7d0;
+}
+#game-shell .vault-cat-tab.active {
+  background:linear-gradient(180deg, #3c2e1a, #1f1910);
+  border-color:#c99846;
+  color:#ffe6b0;
+  box-shadow:inset 0 0 12px rgba(235, 172, 68, 0.22);
+}
+#game-shell .vault-cat-tab b {
+  font-size:12px;
+  letter-spacing:.8px;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+#game-shell .vault-cat-tab small {
+  font:600 10.5px/1 var(--v19-mono);
+  color:#99a392;
+  padding:2px 5px;
+  background:rgba(6, 9, 8, 0.72);
+  border-radius:2px;
+}
+#game-shell .vault-cat-tab.active small {
+  color:#f5d58e;
+}
+
+#game-shell .vault-subfilters {
+  display:flex;
+  align-items:center;
+  gap:8px;
+}
+#game-shell .vault-player-pills {
+  display:flex;
+  gap:5px;
+  flex-shrink:0;
+}
+#game-shell .vault-pill-btn {
+  min-height:29px;
+  padding:0 10px;
+  background:#171b19;
+  border:1px solid #3f443c;
+  color:#c4c2b2;
+  font-size:11.5px;
+  cursor:pointer;
+  flex-shrink:0;
+}
+#game-shell .vault-pill-btn:hover {
+  border-color:#7a7257;
+}
+#game-shell .vault-pill-btn.active {
+  background:#2d2618;
+  border-color:#b88c3e;
+  color:#ffe2a4;
+  font-weight:700;
+}
+#game-shell .vault-search-box {
+  flex:1;
+  min-width:180px;
+  height:29px;
+  padding:0 10px;
+  display:flex;
+  align-items:center;
+  gap:7px;
+  background:#0c100e;
+  border:1px solid #484d43;
+  box-shadow:inset 0 1px 5px #000c;
+}
+#game-shell .vault-search-box:focus-within {
+  border-color:#c99846;
+}
+#game-shell .vault-search-icon {
+  color:#93a18c;
+  font-size:14px;
+}
+#game-shell .vault-search-input {
+  flex:1;
+  min-width:0;
+  border:0;
+  outline:0;
+  background:transparent;
+  color:#f0ecdc;
+  font:12px/1.3 "PingFang SC","Microsoft YaHei",sans-serif;
+  user-select:text;
+  -webkit-user-select:text;
+}
+#game-shell .vault-search-input::placeholder {
+  color:#758073;
+}
+
+#game-shell .vault-workspace {
+  flex:1;
+  min-height:0;
+  display:grid;
+  grid-template-columns:minmax(0, 1.32fr) 334px;
+  gap:12px;
+}
+
+#game-shell .vault-left-pane {
+  min-height:0;
+  display:flex;
+  flex-direction:column;
+  gap:8px;
+  background:rgba(8, 11, 10, 0.78);
+  border:1px solid #3a3e36;
+  padding:8px;
+  overflow:hidden;
+}
+
+#game-shell .vault-pack-banner {
+  flex:0 0 auto;
+  padding:8px 11px;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  background:linear-gradient(90deg, rgba(58, 44, 22, 0.78), rgba(24, 28, 25, 0.92));
+  border:1px solid #9f7c3c;
+}
+#game-shell .vault-pack-banner.downloading {
+  flex-direction:column;
+  align-items:stretch;
+  gap:6px;
+}
+#game-shell .pack-banner-info {
+  display:grid;
+  gap:2px;
+  min-width:0;
+}
+#game-shell .pack-banner-info strong {
+  font-size:12.5px;
+  color:#ffe2a6;
+}
+#game-shell .pack-banner-info span {
+  font-size:11px;
+  color:#b6c2ae;
+}
+#game-shell .pack-banner-btn {
+  flex-shrink:0;
+  min-height:32px;
+  padding:0 13px;
+}
+#game-shell .pack-banner-btn b {
+  font-size:12px;
+}
+
+#game-shell .vault-dl-bar {
+  height:8px;
+  background:#090d0b;
+  border:1px solid #6b5a38;
+  overflow:hidden;
+}
+#game-shell .vault-dl-bar i {
+  display:block;
+  height:100%;
+  background:linear-gradient(90deg, #c6862a, #f8cf7a);
+  box-shadow:0 0 10px rgba(245, 194, 96, 0.6);
+  transition:width .12s linear;
+}
+
+#game-shell .vault-map-list,
+#game-shell .vault-packs-grid {
+  flex:1;
+  min-height:0;
+  overflow-y:auto;
+  overscroll-behavior:contain;
+  display:flex;
+  flex-direction:column;
+  gap:4px;
+  padding-right:3px;
+}
+
+#game-shell .vault-map-row {
+  flex:0 0 auto;
+  width:100%;
+  min-height:44px;
+  padding:6px 10px;
+  display:flex;
+  align-items:center;
+  gap:10px;
+  text-align:left;
+  background:linear-gradient(180deg, #1a1e1c, #121514);
+  border:1px solid #313630;
+  color:#e2dfd0;
+  cursor:pointer;
+}
+#game-shell .vault-map-row:hover:not(.active) {
+  background:linear-gradient(180deg, #232825, #171b19);
+  border-color:#68634d;
+}
+#game-shell .vault-map-row.active {
+  background:linear-gradient(180deg, #352917, #1c170f);
+  border-color:#cf9d48;
+  box-shadow:inset 0 0 14px rgba(235, 172, 68, 0.2);
+}
+#game-shell .vault-map-row.locked-pack:not(.active) {
+  opacity:.84;
+}
+#game-shell .map-row-players {
+  flex:0 0 32px;
+  height:24px;
+  display:grid;
+  place-items:center;
+  background:#0c110e;
+  border:1px solid #485246;
+  color:#b9d9a8;
+  font:700 11.5px/1 var(--v19-mono);
+}
+#game-shell .vault-map-row.active .map-row-players {
+  border-color:#b98c3f;
+  color:#ffe3a6;
+}
+#game-shell .map-row-main {
+  flex:1;
+  min-width:0;
+  display:grid;
+  gap:2px;
+}
+#game-shell .map-row-main b {
+  font-size:13px;
+  color:#f0ecdc;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+#game-shell .map-row-main small {
+  font-size:11px;
+  color:#95a28f;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+#game-shell .map-tag {
+  flex-shrink:0;
+  font-style:normal;
+  font-size:10.5px;
+  padding:2px 7px;
+  border:1px solid #444b41;
+  background:#0e1310;
+}
+#game-shell .map-tag.official {
+  color:#f5d58e;
+  border-color:#9e7d3d;
+}
+#game-shell .map-tag.current {
+  color:#11150e;
+  background:#d9b362;
+  border-color:#f3d68e;
+  font-weight:700;
+}
+#game-shell .map-tag.ready {
+  color:#9ef08c;
+  border-color:#447042;
+}
+#game-shell .map-tag.pending {
+  color:#d9b777;
+  border-color:#745e36;
+}
+#game-shell .vault-more-btn {
+  margin-top:4px;
+  min-height:36px;
+}
+#game-shell .vault-empty-hint {
+  margin:auto;
+  padding:24px;
+  text-align:center;
+  font-size:12.5px;
+  color:#96a390;
+}
+
+#game-shell .vault-pack-card {
+  padding:11px 13px;
+  background:linear-gradient(180deg, #1b201e, #121514);
+  border:1px solid #3c4139;
+  display:grid;
+  gap:6px;
+}
+#game-shell .vault-pack-card.installed {
+  border-color:#56734e;
+}
+#game-shell .pack-card-head {
+  display:flex;
+  align-items:baseline;
+  justify-content:space-between;
+  gap:10px;
+}
+#game-shell .pack-card-head strong {
+  font-size:13.5px;
+  color:#f2dfaa;
+}
+#game-shell .pack-card-head small {
+  font:600 11.5px/1 var(--v19-mono);
+  color:#a8bc9e;
+}
+#game-shell .pack-card-desc {
+  margin:0;
+  font-size:11.5px;
+  line-height:1.45;
+  color:#a8b2a3;
+}
+#game-shell .pack-card-foot {
+  display:flex;
+  align-items:center;
+  justify-content:flex-end;
+  padding-top:2px;
+}
+#game-shell .pack-card-pill {
+  font-size:11.5px;
+  padding:4px 10px;
+  border:1px solid #4d6b47;
+  background:#101b11;
+  color:#a7eb96;
+}
+#game-shell .pack-card-pill.builtin {
+  border-color:#8b7341;
+  background:#1e1910;
+  color:#f0d28d;
+}
+#game-shell .pack-card-dl-btn {
+  min-height:33px;
+  padding:0 14px;
+}
+#game-shell .pack-card-progress {
+  width:100%;
+  display:grid;
+  gap:4px;
+  font-size:11px;
+  color:#e8cd93;
+}
+
+#game-shell .vault-right-pane {
+  min-height:0;
+  background:rgba(10, 14, 12, 0.88);
+  border:1px solid #45493f;
+  padding:10px 11px;
+  display:flex;
+  flex-direction:column;
+  gap:8px;
+  overflow-y:auto;
+}
+#game-shell .dossier-radar-frame {
+  flex:0 0 auto;
+  padding:8px 9px;
+  display:flex;
+  flex-direction:column;
+  gap:5px;
+}
+#game-shell .dossier-radar-head {
+  display:flex;
+  align-items:baseline;
+  justify-content:space-between;
+  gap:8px;
+}
+#game-shell .dossier-radar-head strong {
+  font-size:13.5px;
+  color:var(--v19-green-hi);
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+#game-shell .dossier-radar-head span {
+  font-size:10.5px;
+  color:#8fb086;
+  flex-shrink:0;
+}
+#game-shell .vault-preview-canvas {
+  display:block;
+  width:100%;
+  height:auto;
+  aspect-ratio:292 / 236;
+}
+#game-shell .dossier-radar-legend {
+  display:flex;
+  justify-content:space-between;
+  font-size:10px;
+  color:#8ea987;
+  padding-top:3px;
+  border-top:1px solid rgba(152, 204, 138, 0.16);
+}
+#game-shell .dossier-radar-legend span {
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+}
+#game-shell .dossier-radar-legend .dot {
+  width:7px;
+  height:7px;
+  display:inline-block;
+}
+#game-shell .dossier-radar-legend .dot.spawn {
+  border-radius:50%;
+  background:#e6f8c8;
+}
+#game-shell .dossier-radar-legend .dot.mineral {
+  background:#9cf5d2;
+}
+#game-shell .dossier-radar-legend .dot.gas {
+  background:#a2f09c;
+}
+#game-shell .dossier-radar-legend .dot.cliff {
+  background:#6eb072;
+}
+
+#game-shell .vault-spec-grid {
+  margin:0;
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:5px 7px;
+}
+#game-shell .vault-spec-grid div {
+  padding:5px 7px;
+  background:#141816;
+  border:1px solid #323730;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:6px;
+}
+#game-shell .vault-spec-grid dt {
+  font-size:10.5px;
+  color:#8c9888;
+}
+#game-shell .vault-spec-grid dd {
+  margin:0;
+  font-size:11.5px;
+  font-weight:700;
+  color:#e7e3d2;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+#game-shell .dossier-brief {
+  margin:0;
+  font-size:11.5px;
+  line-height:1.5;
+  color:#aeb9a8;
+}
+#game-shell .dossier-hash {
+  font-size:10.5px;
+  color:#7e8b7b;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+#game-shell .dossier-hash code {
+  color:#c2ba9f;
+  font-family:var(--v19-mono);
+}
+#game-shell .dossier-error {
+  padding:5px 8px;
+  background:#281412;
+  border:1px solid #8a4338;
+  color:#f5b4a2;
+  font-size:11px;
+}
+#game-shell .dossier-cta-row {
+  margin-top:auto;
+  padding-top:4px;
+}
+#game-shell .dossier-apply-btn {
+  width:100%;
+  min-height:42px;
+}
+#game-shell .dossier-apply-btn b {
+  font-size:14px;
+  letter-spacing:2px;
+}
+#game-shell .dossier-dl-box {
+  display:grid;
+  gap:5px;
+}
+#game-shell .dossier-dl-meta {
+  font-size:11.5px;
+  color:#f0d28d;
+}
+
+/* Reserved Multiplayer Room Auto-Download Functional Zone */
+#game-shell .vault-room-sync-dock {
+  flex:0 0 auto;
+  padding:7px 12px;
+  display:flex;
+  align-items:center;
+  gap:11px;
+  background:linear-gradient(90deg, #121615, #171c1a);
+  border:1px dashed #5d5744;
+}
+#game-shell .room-sync-badge {
+  flex-shrink:0;
+  padding:3px 8px;
+  background:#241e14;
+  border:1px solid #876d3b;
+  color:#e4c37e;
+  font-size:11px;
+  font-weight:700;
+}
+#game-shell .room-sync-copy {
+  flex:1;
+  min-width:0;
+  display:flex;
+  flex-wrap:wrap;
+  align-items:baseline;
+  gap:4px 10px;
+}
+#game-shell .room-sync-copy strong {
+  font-size:12px;
+  color:#dfd8c2;
+}
+#game-shell .room-sync-copy span {
+  font-size:11px;
+  color:#8f9c8c;
+}
+#game-shell .room-sync-status {
+  flex-shrink:0;
+  font-size:11px;
+  color:#7f8b7e;
+  padding:2px 8px;
+  background:#0d100f;
+  border:1px solid #333832;
+}
+
+
+@media(max-width:980px){
+  #game-shell .v19-map-vault-backdrop{padding:6px}
+  #game-shell .v19-map-vault{width:98vw;height:97vh;--vs-frame:14px;padding:17px;overflow:auto}
+  #game-shell .vault-header,#game-shell .vault-filter-bar,#game-shell .vault-subfilters{flex-wrap:wrap}
+  #game-shell .vault-cat-tabs{overflow-x:auto}
+  #game-shell .vault-workspace{min-height:350px}
+  #game-shell .vault-room-sync-dock{flex-wrap:wrap}
+}
+@media(max-width:690px){
+  #game-shell .vault-workspace{display:flex;flex-direction:column;min-height:760px}
+  #game-shell :is(.vault-left-pane,.vault-right-pane){flex:1}
+  #game-shell :is(.vault-header-actions,.vault-player-pills,.vault-comp-subbar){flex-wrap:wrap}
+}
+
+#game-shell .dossier-radar-legend .dot.spawn{background:white}
+#game-shell .dossier-radar-legend .dot.mineral{background:#99e1e0;transform:rotate(45deg)}
+#game-shell .dossier-radar-legend .dot.gas{background:transparent;border:2px solid #c4d999}
+#game-shell .dossier-radar-legend .dot.cliff{background:#728e86}

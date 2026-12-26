@@ -1,7 +1,7 @@
 import {
-  D, HZ, canMedicHeal, footprintTouchesSc2Creep, isDeployableUnitKind, isGasExtractorKind, isInSc2PowerMatrix, isOnSc2Creep, mapLayout, military, parseGmSceneCommand, siteAllowed, ALL_DEATH_TYPES, labSiteAt,
+  D, HZ, NEUTRAL_TEAM, canMedicHeal, colorForTeam, didViewerWin, footprintTouchesSc2Creep, isAllyOfViewer, isDeployableUnitKind, isEnemyOfViewer, isGasExtractorKind, isInSc2PowerMatrix, isOnSc2Creep, isOwnedByViewer, mapLayout, military, parseGmSceneCommand, parseGmTechCommand, parseStarCraftCheat, sideOfTeam, siteAllowed, viewerTeamOf, ALL_DEATH_TYPES, labSiteAt,
   type AiDebugAction, type AiProfile, type Command, type DamageKind, type DeathType, type Entity, type Frame, type GmSceneCommand, type HotkeyPreset, type Kind, type Pos,
-  type Scenario, type MapId, type RosterMode, type SkinMode, type VoiceLang, type Sc2Race,
+  type Scenario, type MapId, type MatchSeatSpec, type RosterMode, type SkinMode, type VoiceLang, type Sc2Race,
 } from '../domain/shared.ts'
 import {
   SC2_ABILITIES, SC2_TERRAN_STATS, SC2_UPGRADES, isSc2Kind, isSc2ProtossKind, isSc2WorkerKind, isSc2ZergKind,
@@ -12,9 +12,12 @@ import {ANVIL} from '../units/anvil.ts'
 import {MISSILE_PODS} from '../units/missile-pods.ts'
 import {ghostDirection} from '../units/ghost.ts'
 import {AmbushAlerts} from './ambush.ts'
+import {isRecognizedCheatOrGmCommand, planSinglePlayerAiReply, type PlannedAiReply} from './ai-chat.ts'
 import {BattleTutorial} from './tutorial.ts'
 import {Selection} from './selection.ts'
-import type {CameraPort, Feedback, GroupAction, HudView, MatchPort, Modal, UnitVoicePort} from './contracts.ts'
+import type {
+  BattleTacticalPing, CameraPort, ChatChannelScope, Feedback, GroupAction, HudView, MatchPort, Modal, RoomChatEntry, TacticalPingKind, UnitVoicePort,
+} from './contracts.ts'
 
 const quick = ['hq', 'army', 'army_focus', 'bay', 'workers', 'idle_worker', 'all_idle_workers', 'firebat']
 const cameraStart = {x: 625, y: 1070}
@@ -82,8 +85,8 @@ const BUILDING_SELECT_CUE: Partial<Record<Kind, string>> = {
   sc2_fleet_beacon: 'bldg:fleet_beacon',
 }
 
-function buildingSelectCue(e: Entity, entities: readonly Entity[]): string | undefined {
-  if (e.team !== 0 || e.hp <= 0 || !D[e.kind]?.building) return undefined
+function buildingSelectCue(e: Entity, entities: readonly Entity[], selfTeam = 0): string | undefined {
+  if (e.team !== selfTeam || e.hp <= 0 || !D[e.kind]?.building) return undefined
   if ((e.build ?? 1) < 1) {
     if (isSc2ZergKind(e.kind)) return 'bldg:zerg_construct'
     if (isSc2ProtossKind(e.kind)) return 'bldg:protoss_construct'
@@ -104,11 +107,12 @@ export class Session {
   frame!: Frame
   scenario: Scenario
   rosterMode: RosterMode = 'custom'
+  private matchSeats?: readonly MatchSeatSpec[]
   playerRace: Sc2Race = 'terran'
   aiRace: Sc2Race = 'terran'
   aiProfile: AiProfile = 'full'
   skinMode: SkinMode = 'custom'
-  voiceLang: VoiceLang = 'zh'
+  voiceLang: VoiceLang = 'en'
   hotkeyPreset?: HotkeyPreset
   onPrefsChange?: () => void
   onGmPanel?: (visible: boolean) => void
@@ -116,6 +120,8 @@ export class Session {
   tutorialStartCollapsed = false
   onTutorialDismissed?: () => void
   onSceneCheat?: (cmd: GmSceneCommand) => {enabled: boolean, note: string} | undefined
+  onSendRemoteChat?: (text: string, scope: ChatChannelScope, targetTeam: number | undefined, matchTick: number) => void
+  onSendRemotePing?: (ping: {x: number; y: number; kind: TacticalPingKind; label?: string; matchTick: number}) => void
   mapId: MapId = 'training'
   mapName = ''
   autoStart = false
@@ -142,6 +148,15 @@ export class Session {
   private hqCursor = 0
   private selectSeq = 0
   private pingSeq = 0
+  private chatEntries: RoomChatEntry[] = []
+  private activeTacticalPings: Array<BattleTacticalPing & {ageSec: number}> = []
+  private mutedTeams = new Set<number>()
+  private localChatSeq = 0
+  private localPingSeq = 0
+  private clockSec = 0
+  private pingWindowAges: number[] = []
+  private aiReplyCooldowns = new Map<string, number>()
+  private pendingAiReply?: {remainingSec: number; plan: PlannedAiReply}
   ping?: Pos & {
     bad: boolean
     age: number
@@ -172,7 +187,12 @@ export class Session {
   get running() { return this.playing && !this.modal && this.frame?.winner === null }
   get ready() { return !!this.frame }
   get chosen() { return this.selection.current(this.frame.entities) }
-  private get allies() { return this.frame.entities.filter(e => e.team === 0) }
+  get viewerTeam() { return viewerTeamOf(this.frame) }
+  get isRemote() { return Boolean(this.match.isRemote) }
+  private get allies() {
+    const selfTeam = this.viewerTeam
+    return this.frame.entities.filter(e => e.team === selfTeam)
+  }
 
   reset(
     scenario = this.scenario,
@@ -182,6 +202,7 @@ export class Session {
     playerRace = this.playerRace,
     aiRace = this.aiRace,
     aiProfile = this.aiProfile,
+    seats?: readonly MatchSeatSpec[],
   ) {
     this.voices?.silence()
     this.autoStart = autoStart
@@ -193,6 +214,7 @@ export class Session {
     this.selectDrop = false
     this.scenario = scenario
     this.rosterMode = rosterMode
+    this.matchSeats = seats
     this.playerRace = playerRace
     this.aiRace = aiRace
     this.aiProfile = aiProfile
@@ -206,10 +228,16 @@ export class Session {
     this.lastHurtAlarmTick = -9999
     this.alerts = []
     this.alertCursor = 0
+    this.chatEntries = []
+    this.activeTacticalPings = []
+    this.mutedTeams.clear()
+    this.pingWindowAges = []
+    this.aiReplyCooldowns.clear()
+    this.pendingAiReply = undefined
     this.selection = new Selection()
     this.camera.look(map === 'training' ? cameraStart : mapLayout(map).homes[0])
-    if (map === 'training' && scenario !== 'sc2' && aiProfile === 'full') this.match.reset(scenario)
-    else this.match.reset(scenario, map, rosterMode, playerRace, aiRace, aiProfile)
+    if (map === 'training' && scenario !== 'sc2' && aiProfile === 'full' && !seats?.length) this.match.reset(scenario)
+    else this.match.reset(scenario, map, rosterMode, playerRace, aiRace, aiProfile, seats)
   }
 
   selectMap(map: MapId) { this.reset(this.scenario, map, this.rosterMode, false, this.playerRace, this.aiRace, this.aiProfile) }
@@ -222,10 +250,11 @@ export class Session {
     playerRace = this.playerRace,
     aiRace = this.aiRace,
     aiProfile = this.aiProfile,
+    seats?: readonly MatchSeatSpec[],
   ) {
     this.mapName = map === 'local' ? mapName : ''
-    this.reset(scenario, map, rosterMode, true, playerRace, aiRace, aiProfile)
-    if (aiProfile === 'none') {
+    this.reset(scenario, map, rosterMode, true, playerRace, aiRace, aiProfile, seats)
+    if (aiProfile === 'none' && !this.frame?.campaign && !mapName && !this.match.isRemote && !seats?.length) {
       this.say('快速训练 · 默认无电脑 AI，按 Enter 输入「显示GM面板」可指派对手')
     }
   }
@@ -316,11 +345,14 @@ export class Session {
   accept(frame: Frame) {
     const previous = this.frame
     this.frame = frame
+    if (frame.rosterMode) this.rosterMode = frame.rosterMode
+    const selfTeam = viewerTeamOf(frame)
+    this.selection.ownerTeam = selfTeam
     if (frame.tick === 0 || (previous && frame.tick < previous.tick)) this.ambush = new AmbushAlerts()
     this.ambush.accept(frame)
     const counts: Partial<Record<Kind, number>> = {}
     for (const e of frame.entities) {
-      if (e.team === 0 && e.hp > 0 && e.started !== false) counts[e.kind] = (counts[e.kind] ?? 0) + 1
+      if (e.team === selfTeam && e.hp > 0 && e.started !== false) counts[e.kind] = (counts[e.kind] ?? 0) + 1
     }
     for (const [k, n] of Object.entries(counts) as [Kind, number][]) {
       if (n > (this.peaks[k] ?? 0)) this.peaks[k] = n
@@ -332,9 +364,19 @@ export class Session {
           e => e.kind === 'sc2_command_center' || e.kind === 'sc2_hatchery' || e.kind === 'sc2_nexus',
         )
         this.choose(bats.length ? bats : fallback)
+        if (this.opening && (frame.viewerTeam !== undefined || fallback[0])) {
+          const home = fallback[0] ?? this.allies[0]
+          if (home) this.camera.look(home)
+        }
       } else {
         this.choose(this.allies.filter(e => e.kind === (this.scenario === 'training' ? 'firebat' : 'hq')))
       }
+    } else if (this.opening && this.match.isRemote) {
+      const home = this.allies.find(
+        e => e.kind === 'sc2_command_center' || e.kind === 'sc2_hatchery' || e.kind === 'sc2_nexus' || e.kind === 'hq',
+      ) ?? this.allies[0]
+      if (home) this.camera.look(home)
+      if (!this.playing && frame.winner === null) this.start(false)
     } else if (this.selectDrop && previous) {
       const deployed = this.allies.filter(
         e => (this.selectDrop !== 'default' ? e.kind === this.selectDrop :
@@ -345,10 +387,19 @@ export class Session {
       if (deployed.length) this.choose(deployed)
       if (deployed.length || frame.note) this.selectDrop = false
     }
+    // Auto-select player's combat squad when a campaign cutscene returns control to the player
+    if (previous?.campaign?.cinematic && frame.campaign && !frame.campaign.cinematic) {
+      const squad = this.allies.filter(e => !e.unselectable && !D[e.kind].building && e.kind !== 'sc2_camp_special_ops_dropship')
+      if (squad.length) {
+        this.selection.choose(squad, frame.entities, false)
+        const lead = squad.find(e => e.hero) ?? squad[0]
+        if (lead) this.camera.look(lead)
+      }
+    }
     // The opening selection is automatic and must not solve the first lesson.
     if (this.opening) {
-      if (!this.tutorialDismissed) this.startTutorial(this.tutorialStartCollapsed)
-    } else this.tutorial?.accept(frame)
+      if (!this.tutorialDismissed && !frame.campaign && !this.match.isRemote) this.startTutorial(this.tutorialStartCollapsed)
+    } else if (!frame.campaign && !this.match.isRemote) this.tutorial?.accept(frame)
     this.opening = false
     if (!frame.tick && this.autoStart && frame.winner === null) this.start(false)
     this.voices?.accept(frame, this.running && !this.muted)
@@ -370,13 +421,13 @@ export class Session {
       : undefined
 
     for (const f of frame.fx) {
-      if (f.type === 'hurt' && f.team === 0) {
+      if (f.type === 'hurt' && f.team === selfTeam) {
         const announce = frame.tick - this.lastHurtAlarmTick > 6 * HZ
         const hitBase = frame.entities.some(
-          e => e.team === 0 && e.hp > 0 && D[e.kind]?.building && Math.hypot(e.x - f.x, e.y - f.y) <= D[e.kind].r + 28,
+          e => e.team === selfTeam && e.hp > 0 && D[e.kind]?.building && Math.hypot(e.x - f.x, e.y - f.y) <= D[e.kind].r + 28,
         )
         const hitWorker = !hitBase && frame.entities.some(
-          e => e.team === 0 && e.hp > 0 && isSc2WorkerKind(e.kind) && Math.hypot(e.x - f.x, e.y - f.y) <= 36,
+          e => e.team === selfTeam && e.hp > 0 && isSc2WorkerKind(e.kind) && Math.hypot(e.x - f.x, e.y - f.y) <= 36,
         )
         const alertTitle = hitBase ? '基地遭到攻击' : hitWorker ? '矿区工人遇袭' : '前线遇袭'
         this.pushAlert(f.x, f.y, frame.tick, alertTitle, 'hurt')
@@ -394,10 +445,10 @@ export class Session {
         }
         continue
       }
-      if (this.scenario !== 'sc2' || frame.tick <= 0 || f.team !== 0 || f.type !== 'ready') continue
+      if (this.scenario !== 'sc2' || frame.tick <= 0 || f.team !== selfTeam || f.type !== 'ready') continue
 
       if (f.style === 'terran_build_end' || f.style === 'zerg_build_end' || f.style === 'protoss_build_end') {
-        const bldg = frame.entities.find(e => e.team === 0 && D[e.kind]?.building && Math.hypot(e.x - f.x, e.y - f.y) < 14)
+        const bldg = frame.entities.find(e => e.team === selfTeam && D[e.kind]?.building && Math.hypot(e.x - f.x, e.y - f.y) < 14)
         this.pushAlert(f.x, f.y, frame.tick, (bldg ? D[bldg.kind].name : '建筑') + '建造完成')
         if (!this.muted && bldg && (bldg.kind === 'sc2_tech_lab' || bldg.kind === 'sc2_reactor')) {
           this.feedback.advisor?.(this.playerRace, this.voiceLang, 'special_done')
@@ -422,7 +473,7 @@ export class Session {
         this.say('一处晶矿簇已采空 · 按 空格 查看')
         if (!this.muted) this.feedback.advisor?.(this.playerRace, this.voiceLang, 'minerals_depleted')
       } else if (!f.style && f.readyUnitId === undefined) {
-        const bldg = frame.entities.find(e => e.team === 0 && D[e.kind]?.building && Math.hypot(e.x - f.x, e.y - f.y) < 14)
+        const bldg = frame.entities.find(e => e.team === selfTeam && D[e.kind]?.building && Math.hypot(e.x - f.x, e.y - f.y) < 14)
         if (newlyCompletedUp) {
           const upName = SC2_UPGRADES[newlyCompletedUp]?.name ?? '科技升级'
           this.pushAlert(f.x, f.y, frame.tick, upName + '研发完成')
@@ -446,28 +497,98 @@ export class Session {
     if (frame.winner !== null && !this.ended) {
       this.ended = true
       this.show('end')
-      this.feedback.play(frame.winner === 0 ? 'win' : 'loss')
+      this.feedback.play(didViewerWin(frame) ? 'win' : 'loss')
     }
   }
 
   advance(dt: number) {
+    this.clockSec += dt
     if ((this.remaining -= dt) <= 0) this.message = ''
     if (this.ping && (this.ping.age += dt) > .65) this.ping = undefined
+    if (this.pingWindowAges.length > 0) {
+      let write = 0
+      for (let i = 0; i < this.pingWindowAges.length; i++) {
+        const age = this.pingWindowAges[i] + dt
+        if (age < 4.0) this.pingWindowAges[write++] = age
+      }
+      this.pingWindowAges.length = write
+    }
+    if (this.activeTacticalPings.length > 0) {
+      let write = 0
+      for (let i = 0; i < this.activeTacticalPings.length; i++) {
+        const item = this.activeTacticalPings[i]
+        const nextAge = item.ageSec + dt
+        if (nextAge < 5.5) {
+          item.ageSec = nextAge
+          this.activeTacticalPings[write++] = item
+        }
+      }
+      this.activeTacticalPings.length = write
+    }
+    if (this.pendingAiReply) {
+      this.pendingAiReply.remainingSec -= dt
+      if (this.pendingAiReply.remainingSec <= 0) {
+        const {plan} = this.pendingAiReply
+        this.pendingAiReply = undefined
+        if (this.ready && this.frame.winner === null && !this.mutedTeams.has(plan.senderTeam)) {
+          this.appendChatEntry({
+            id: --this.localChatSeq,
+            sender: plan.sender,
+            senderTeam: plan.senderTeam,
+            side: plan.side,
+            color: plan.color,
+            scope: plan.scope,
+            ...(plan.targetTeam !== undefined ? {targetTeam: plan.targetTeam} : {}),
+            ...(plan.targetName ? {targetName: plan.targetName} : {}),
+            matchTick: this.frame.tick,
+            text: plan.text,
+            time: Math.round(this.clockSec * 1000),
+          })
+          this.feedback.play('uiChat')
+        }
+      }
+    }
   }
+
+  private controlsCacheKey = ''
+  private controlsCacheEntities?: Entity[]
+  private controlsCacheUpgrades?: readonly string[]
+  private controlsCacheCheats?: unknown
+  private controlsCacheValue: ReturnType<typeof controls> = []
 
   private activeControls() {
     const entities = this.frame?.entities ?? []
-    return controls(
+    const upgrades = this.frame?.upgrades ?? []
+    const cheats = this.frame?.cheats
+    const enabledTech = this.frame?.campaign?.enabledTech
+    const techSig = enabledTech?.length ? enabledTech.join(',') : ''
+    const key = `${this.selection.revision}|${this.scenario}|${this.rosterMode}|${this.mode}|${this.hotkeyPreset}|${techSig}|${this.viewerTeam}`
+    if (
+      this.controlsCacheEntities === entities &&
+      this.controlsCacheUpgrades === upgrades &&
+      this.controlsCacheCheats === cheats &&
+      this.controlsCacheKey === key
+    ) {
+      return this.controlsCacheValue
+    }
+    this.controlsCacheEntities = entities
+    this.controlsCacheUpgrades = upgrades
+    this.controlsCacheCheats = cheats
+    this.controlsCacheKey = key
+    this.controlsCacheValue = controls(
       this.chosen,
       this.scenario,
       this.rosterMode,
       this.mode,
       entities,
-      this.frame?.upgrades ?? [],
+      upgrades,
       this.hotkeyPreset,
       this.selection.activeSubgroup(entities),
-      this.frame?.cheats,
+      cheats,
+      enabledTech,
+      this.viewerTeam,
     )
+    return this.controlsCacheValue
   }
 
   view(cursor: Pos | null): HudView {
@@ -476,6 +597,7 @@ export class Session {
     const subgroupCount = this.selection.subgroupKinds(this.frame.entities).length
     return {
       frame: this.frame,
+      isRemote: this.isRemote,
       selection,
       groups: this.selection.groups,
       groupSubgroups: this.selection.groupSubgroups,
@@ -484,6 +606,7 @@ export class Session {
       rosterMode: this.rosterMode,
       playerRace: this.playerRace,
       aiRace: this.aiRace,
+      aiProfile: this.aiProfile,
       skinMode: this.skinMode,
       voiceLang: this.voiceLang,
       ...(this.hotkeyPreset ? {hotkeyPreset: this.hotkeyPreset} : {}),
@@ -501,10 +624,229 @@ export class Session {
       cursor,
       peaks: {...this.peaks},
       selectSeq: this.selectSeq,
+      chatEntries: this.chatEntries,
+      tacticalPings: this.activeTacticalPings,
+      mutedTeams: this.mutedTeams,
       ...(this.surrendered ? {surrendered: true} : {}),
       ...(this.mapName ? {mapName: this.mapName} : {}),
       ...(this.mapId !== 'training' ? {map: this.mapId} : {}),
     }
+  }
+
+  notify(text: string): void { this.say(text) }
+
+  private appendChatEntry(entry: RoomChatEntry): void {
+    this.chatEntries = this.chatEntries.length >= 120
+      ? [...this.chatEntries.slice(-119), entry]
+      : [...this.chatEntries, entry]
+  }
+
+  private resolveTargetSeatLabel(targetTeam?: number): string | undefined {
+    if (targetTeam === undefined || !this.frame) return undefined
+    const found = this.frame.players?.find(p => p.team === targetTeam)
+    if (found) return found.name
+    if (!this.isRemote && targetTeam !== this.viewerTeam) return '电脑 AI'
+    return `席位 ${targetTeam + 1}`
+  }
+
+  sendChat(rawText: string, scope: ChatChannelScope = 'all', targetTeam?: number): void {
+    const trimmed = typeof rawText === 'string' ? rawText.replace(/[\r\n]/g, ' ').trim().slice(0, 200) : ''
+    if (!trimmed || !this.ready) return
+
+    const lower = trimmed.toLowerCase()
+    if (lower === '/clear' || lower === '/cls' || lower === '清空聊天') {
+      this.chatEntries = []
+      this.feedback.play('uiClose')
+      this.say('已清空本局消息记录')
+      return
+    }
+    if (lower === '/log' || lower === '/f11' || lower === '消息记录') {
+      this.show('chat-log')
+      return
+    }
+
+    const compact = trimmed.replace(/\s+/g, '').toLowerCase()
+    if (compact === '显示gm面板' || compact === '隐藏gm面板' || compact === '重看新手引导') {
+      this.debugCheat(trimmed)
+      return
+    }
+
+    const slashStripped = trimmed.startsWith('/') ? trimmed.slice(1).trim() : trimmed
+    if (!this.isRemote) {
+      if (isRecognizedCheatOrGmCommand(slashStripped)) {
+        this.debugCheat(slashStripped)
+        return
+      }
+      if (trimmed.startsWith('/')) {
+        this.feedback.play('error')
+        this.say('未知局内指令：' + trimmed.slice(0, 28))
+        return
+      }
+      const selfTeam = this.viewerTeam
+      const selfSide = this.frame.viewerSide ?? sideOfTeam(selfTeam)
+      const selfPlayer = this.frame.players?.find(p => p.team === selfTeam)
+      const senderName = selfPlayer?.name || '指挥官'
+      const senderColor = selfPlayer?.color || colorForTeam(selfTeam)
+      const effectiveScope: ChatChannelScope =
+        scope === 'whisper' && targetTeam !== undefined ? 'whisper' : scope === 'allies' ? 'allies' : 'all'
+      const targetName = effectiveScope === 'whisper' ? this.resolveTargetSeatLabel(targetTeam) : undefined
+      this.appendChatEntry({
+        id: --this.localChatSeq,
+        sender: senderName,
+        senderTeam: selfTeam,
+        side: selfSide,
+        color: senderColor,
+        scope: effectiveScope,
+        ...(effectiveScope === 'whisper' && targetTeam !== undefined ? {targetTeam} : {}),
+        ...(targetName ? {targetName} : {}),
+        matchTick: this.frame.tick,
+        text: trimmed,
+        time: Math.round(this.clockSec * 1000),
+      })
+      this.feedback.play('uiChat')
+
+      const planned = planSinglePlayerAiReply({
+        text: trimmed,
+        scope: effectiveScope,
+        targetTeam,
+        frame: this.frame,
+        scenario: this.scenario,
+        aiRace: this.aiRace,
+        aiProfile: this.aiProfile,
+        seed: this.frame.tick + Math.abs(this.localChatSeq) * 7,
+        nowSec: this.clockSec,
+        cooldowns: this.aiReplyCooldowns,
+      })
+      if (planned) {
+        this.aiReplyCooldowns.set(planned.category, this.clockSec)
+        this.pendingAiReply = {remainingSec: planned.delaySec, plan: planned}
+      }
+      return
+    }
+
+    // Multiplayer: block single-player simulation cheats locally so players never leak cheat strings to opponents.
+    if (parseStarCraftCheat(slashStripped) || parseGmTechCommand(slashStripped)) {
+      this.appendChatEntry({
+        id: --this.localChatSeq,
+        sender: '系统',
+        text: '联机对战模式下禁用单机秘籍指令',
+        matchTick: this.frame.tick,
+        time: Math.round(this.clockSec * 1000),
+        system: true,
+      })
+      this.feedback.play('error')
+      return
+    }
+
+    this.onSendRemoteChat?.(trimmed, scope, targetTeam, this.frame.tick)
+  }
+
+  receiveRemoteChat(entry: RoomChatEntry): void {
+    if (!this.ready) return
+    if (!entry.system && entry.senderTeam !== undefined && this.mutedTeams.has(entry.senderTeam)) {
+      return
+    }
+    if (entry.id > 0 && this.chatEntries.some(e => e.id === entry.id)) return
+    this.appendChatEntry({
+      ...entry,
+      matchTick: entry.matchTick ?? this.frame.tick,
+    })
+    if (!this.muted) this.feedback.play('uiChat')
+  }
+
+  private ingestTacticalPing(raw: Omit<BattleTacticalPing, 'createdAtMs'>): void {
+    if (!this.ready) return
+    if (this.mutedTeams.has(raw.senderTeam)) return
+    const matchTick = raw.matchTick ?? this.frame.tick
+    const pingItem: BattleTacticalPing & {ageSec: number} = {
+      ...raw,
+      matchTick,
+      createdAtMs: Math.round(this.clockSec * 1000),
+      ageSec: 0,
+    }
+    this.activeTacticalPings = [...this.activeTacticalPings.slice(-7), pingItem]
+    const actionText = raw.label || (
+      raw.kind === 'attack' ? '请求进攻目标' : raw.kind === 'defend' ? '请求协防此处' : '发出战术信号'
+    )
+    this.pushAlert(raw.x, raw.y, matchTick, `${raw.sender}：${actionText}`, 'event')
+    this.appendChatEntry({
+      id: --this.localChatSeq,
+      sender: raw.sender,
+      senderTeam: raw.senderTeam,
+      ...(raw.senderPlayerId ? {senderPlayerId: raw.senderPlayerId} : {}),
+      side: raw.side,
+      color: raw.color,
+      scope: 'allies',
+      matchTick,
+      ping: {x: raw.x, y: raw.y, kind: raw.kind},
+      text: `${actionText}（按 空格 定位）`,
+      time: Math.round(this.clockSec * 1000),
+    })
+    this.feedback.play('tacticalPing', this.panFor(raw))
+  }
+
+  receiveRemotePing(ping: Omit<BattleTacticalPing, 'createdAtMs'>): void {
+    this.ingestTacticalPing(ping)
+  }
+
+  sendTacticalPing(pos: Pos, requestedKind?: TacticalPingKind, hit?: Entity): void {
+    if (!this.ready || this.modal || this.frame.winner !== null) return
+    if (!Number.isFinite(pos.x) || !Number.isFinite(pos.y)) return
+    if (this.pingWindowAges.length >= 4) {
+      this.feedback.play('error')
+      this.say('战术信号发送过于频繁，请稍候')
+      return
+    }
+    this.pingWindowAges.push(0)
+
+    let kind: TacticalPingKind = requestedKind ?? 'alert'
+    let label = kind === 'attack' ? '请求进攻此处' : kind === 'defend' ? '请求协防此处' : '发出战术信号'
+    if (hit && hit.team !== NEUTRAL_TEAM && hit.hp > 0) {
+      const unitLabel = D[hit.kind]?.name ?? '目标'
+      if (isEnemyOfViewer(hit.team, this.frame)) {
+        kind = 'attack'
+        label = `请求集火：${unitLabel}`
+      } else {
+        kind = requestedKind === 'attack' ? 'attack' : 'defend'
+        label = `${kind === 'attack' ? '标记友军：' : '请求协防：'}${unitLabel}`
+      }
+    }
+
+    if (this.isRemote) {
+      this.onSendRemotePing?.({
+        x: Math.round(pos.x),
+        y: Math.round(pos.y),
+        kind,
+        label,
+        matchTick: this.frame.tick,
+      })
+      return
+    }
+
+    const selfTeam = this.viewerTeam
+    const selfSide = this.frame.viewerSide ?? sideOfTeam(selfTeam)
+    const selfPlayer = this.frame.players?.find(p => p.team === selfTeam)
+    this.ingestTacticalPing({
+      id: ++this.localPingSeq,
+      sender: selfPlayer?.name || '指挥官',
+      senderTeam: selfTeam,
+      side: selfSide,
+      color: selfPlayer?.color || colorForTeam(selfTeam),
+      x: Math.round(pos.x),
+      y: Math.round(pos.y),
+      kind,
+      label,
+      matchTick: this.frame.tick,
+    })
+  }
+
+  toggleMuteTeam(team: number): void {
+    if (!Number.isInteger(team) || team === this.viewerTeam) return
+    const next = new Set(this.mutedTeams)
+    if (next.has(team)) next.delete(team)
+    else next.add(team)
+    this.mutedTeams = next
+    this.feedback.play('click')
   }
 
   private say(text: string) { this.message = text; this.remaining = 2.3 }
@@ -579,7 +921,7 @@ export class Session {
     const active = this.chosen.filter(e => picked.has(e.id))
     const primary = active[0]
     if (primary) {
-      const bldgCue = buildingSelectCue(primary, this.frame.entities)
+      const bldgCue = buildingSelectCue(primary, this.frame.entities, this.viewerTeam)
       if (bldgCue) this.feedback.play(bldgCue, this.panFor(primary))
     }
     this.voices?.input('select', active)
@@ -657,7 +999,7 @@ export class Session {
       return this.say('编队 ' + key + ' 已保存')
     }
     if (save === 'append') {
-      if (!this.chosen.some(e => e.team === 0)) return
+      if (!this.chosen.some(e => isOwnedByViewer(e.team, this.frame))) return
       const merged = this.selection.append(key, this.frame.entities)
       if (!merged.length) return
       this.choose(merged)
@@ -666,7 +1008,7 @@ export class Session {
       return this.say('已增编至编队 ' + key)
     }
     if (save === 'steal') {
-      if (!this.chosen.some(e => e.team === 0)) return
+      if (!this.chosen.some(e => isOwnedByViewer(e.team, this.frame))) return
       const stolen = this.selection.steal(key, this.frame.entities)
       if (!stolen.length) return
       this.choose(stolen)
@@ -787,7 +1129,8 @@ export class Session {
   }
 
   private issue(command: Omit<Command, 'ids'>, actors = this.chosen) {
-    const units = actors.filter(e => e.team === 0)
+    const selfTeam = this.viewerTeam
+    const units = actors.filter(e => e.team === selfTeam)
     const ids = units.map(e => e.id)
     if (!ids.length || this.modal || this.frame.winner !== null) return
     this.start()
@@ -800,7 +1143,8 @@ export class Session {
   private actionLockReason(id: string): string {
     const f = this.frame
     if (!f || typeof f.money !== 'number') return ''
-    const owned = new Set(f.entities.filter(e => e.team === 0 && (e.build ?? 1) >= 1).map(e => e.kind))
+    const selfTeam = this.viewerTeam
+    const owned = new Set(f.entities.filter(e => e.team === selfTeam && (e.build ?? 1) >= 1).map(e => e.kind))
     const ups = new Set(f.upgrades ?? [])
     const freeTech = Boolean(f.cheats?.freeTech)
     const ignoreSupply = Boolean(f.cheats?.ignoreSupply)
@@ -865,6 +1209,51 @@ export class Session {
       this.debugCheat(id.slice(6))
       return
     }
+    if (id.startsWith('chat-send:')) {
+      const rest = id.slice(10)
+      const c1 = rest.indexOf(':')
+      const c2 = c1 >= 0 ? rest.indexOf(':', c1 + 1) : -1
+      if (c1 > 0 && c2 >= c1 + 1) {
+        const rawScope = rest.slice(0, c1)
+        const scope: ChatChannelScope = rawScope === 'allies' || rawScope === 'whisper' ? rawScope : 'all'
+        const teamStr = rest.slice(c1 + 1, c2)
+        const parsedTeam = teamStr !== '' ? Number(teamStr) : undefined
+        const text = rest.slice(c2 + 1)
+        this.sendChat(text, scope, Number.isFinite(parsedTeam) ? parsedTeam : undefined)
+      }
+      return
+    }
+    if (id === 'chat-log') {
+      return this.show(this.modal === 'chat-log' ? '' : 'chat-log')
+    }
+    if (id.startsWith('chat-ping:')) {
+      const rest = id.slice(10)
+      const sep = rest.indexOf(':')
+      if (sep > 0) {
+        const rawKind = rest.slice(0, sep)
+        const kind: TacticalPingKind = rawKind === 'attack' || rawKind === 'defend' ? rawKind : 'alert'
+        const [xs, ys] = rest.slice(sep + 1).split(',')
+        const x = Number(xs), y = Number(ys)
+        if (Number.isFinite(x) && Number.isFinite(y)) {
+          this.sendTacticalPing({x, y}, kind)
+        }
+      }
+      return
+    }
+    if (id.startsWith('chat-mute:')) {
+      this.toggleMuteTeam(Number(id.slice(10)))
+      return
+    }
+    if (id.startsWith('chat-jump:')) {
+      const [xs, ys] = id.slice(10).split(',')
+      const x = Number(xs), y = Number(ys)
+      if (Number.isFinite(x) && Number.isFinite(y)) {
+        if (this.modal === 'chat-log') this.show('')
+        this.feedback.play('uiMinimap')
+        this.camera.look({x, y})
+      }
+      return
+    }
     if (id === 'hotkey:grid' || id === 'hotkey:standard') {
       const nextPreset: HotkeyPreset = id === 'hotkey:standard' ? 'standard' : 'grid'
       if (this.hotkeyPreset !== nextPreset) {
@@ -890,7 +1279,16 @@ export class Session {
       this.onPrefsChange?.()
       return
     }
-    if (id === 'restart') { this.feedback.play('uiNav'); return this.reset() }
+    if (id === 'skip-cinematic') {
+      this.match.skipCinematic?.()
+      return
+    }
+    if (id === 'restart') {
+      if (this.isRemote) return
+      this.feedback.play('uiNav')
+      return this.reset(this.scenario, this.mapId, this.rosterMode, this.autoStart,
+        this.playerRace, this.aiRace, this.aiProfile, this.matchSeats)
+    }
     if (id === 'scenario') {
       this.feedback.play('uiNav')
       const next: Scenario = this.scenario === 'training' ? 'classic' : this.scenario === 'classic' ? 'sc2' : 'training'
@@ -915,6 +1313,7 @@ export class Session {
       return
     }
     if (this.frame?.winner !== null) {
+      if (id === 'chat-log') return this.show('chat-log')
       if (id === 'pause' || id === 'help' || id === 'battle-menu') return this.show('end')
       if (id === 'enemy') { this.feedback.play('uiMinimap'); return this.camera.look(mapLayout(this.mapId).homes[1]) }
       if (id === 'alarm' || id === 'space_jump') {
@@ -935,11 +1334,6 @@ export class Session {
       return
     }
     if (id === 'pause') return this.modal ? this.show('') : !this.playing ? this.start() : this.show('pause')
-    if (id === 'speed' && (!this.modal || this.modal === 'pause')) {
-      this.speed = this.speed === 1 ? 1.5 : this.speed === 1.5 ? 2 : 1
-      this.feedback.play('click')
-      return this.sync()
-    }
     if (this.modal) return
     if (id === 'tutorial:toggle') return this.tutorial?.toggle()
     if (id === 'tutorial:skip') {
@@ -952,17 +1346,6 @@ export class Session {
       return
     }
     if (id === 'start') return this.start()
-    if (id === 'speedUp' || id === 'speedDown') {
-      const steps = [1, 1.5, 2]
-      const curIdx = steps.indexOf(this.speed)
-      const nextIdx = id === 'speedUp'
-        ? Math.min(steps.length - 1, (curIdx >= 0 ? curIdx : 0) + 1)
-        : Math.max(0, (curIdx >= 0 ? curIdx : 0) - 1)
-      this.speed = steps[nextIdx]
-      this.feedback.play('click')
-      this.say('游戏速度 ' + this.speed + '×')
-      return this.sync()
-    }
     if (id === 'enemy') { this.feedback.play('uiMinimap'); return this.camera.look(mapLayout(this.mapId).homes[1]) }
     if (id === 'alarm' || id === 'space_jump') {
       this.jumpToAlert()
@@ -995,8 +1378,9 @@ export class Session {
       return
     }
     if (id === 'select_larva') {
+      const selfTeam = this.viewerTeam
       const hatches = this.chosen.filter(
-        e => e.team === 0 && (e.kind === 'sc2_hatchery' || e.kind === 'sc2_lair' || e.kind === 'sc2_hive'),
+        e => e.team === selfTeam && (e.kind === 'sc2_hatchery' || e.kind === 'sc2_lair' || e.kind === 'sc2_hive'),
       )
       const nearby = this.allies.filter(
         a => a.kind === 'sc2_larva' && a.hp > 0 &&
@@ -1100,7 +1484,8 @@ export class Session {
         return this.say('高能瓦斯不足')
       }
       if (isSc2Kind(kind) && typeof this.frame.money === 'number' && !this.frame.cheats?.freeTech) {
-        const owned = new Set(this.frame.entities.filter(e => e.team === 0 && (e.build ?? 1) >= 1).map(e => e.kind))
+        const selfTeam = this.viewerTeam
+        const owned = new Set(this.frame.entities.filter(e => e.team === selfTeam && (e.build ?? 1) >= 1).map(e => e.kind))
         if (!sc2PrereqMet(SC2_TERRAN_STATS[kind].prereq, owned)) {
           this.feedback.play('error')
           return this.say('缺少前置建筑')
@@ -1113,8 +1498,12 @@ export class Session {
     }
   }
 
-  map(p: Pos, right: boolean, append: boolean) {
+  map(p: Pos, right: boolean, append: boolean, alt = false) {
     if (this.modal) return
+    if (alt) {
+      this.sendTacticalPing(p, right ? 'attack' : 'alert')
+      return
+    }
     if (right || (this.mode && !this.mode.startsWith('build:') && !this.mode.startsWith('menu:'))) {
       this.target(p, right, append)
     } else {
@@ -1124,24 +1513,32 @@ export class Session {
 
   target(p: Pos, right: boolean, append: boolean, hit?: Entity) {
     if (right && this.mode) { this.mode = ''; this.feedback.play('uiClose'); return }
+    const selfTeam = this.viewerTeam
     const selected = this.chosen, first = selected[0]
-    if (!first || first.team !== 0 || this.modal || this.frame.winner !== null) return
+    if (!first || first.team !== selfTeam || this.modal || this.frame.winner !== null) return
     let mode = this.mode
     if (mode.startsWith('menu:')) mode = ''
-    const healers = hit && (mode === 'heal' || (!mode && hit.team === 0))
+    const healers = hit && (mode === 'heal' || (!mode && isAllyOfViewer(hit.team, this.frame)))
       ? selected.filter(e => e.kind === 'medic' && canMedicHeal(e, hit))
       : []
+
+    const attackableHit = (t?: Entity) => Boolean(
+      t && !t.invulnerable && !t.unselectable && (
+        isEnemyOfViewer(t.team, this.frame) ||
+        (t.team === NEUTRAL_TEAM && t.kind !== 'ore' && t.kind !== 'sc2_mineral' && t.kind !== 'sc2_geyser')
+      ),
+    )
 
     if (!mode) {
       const armedBuilding = D[first.kind].building && !first.flying && isSc2Kind(first.kind) &&
         (SC2_TERRAN_STATS[first.kind].weapons.length > 0 || (first.kind === 'sc2_bunker' && (first.cargoCount ?? 0) > 0))
-      if (armedBuilding && hit?.team === 1) {
+      if (armedBuilding && attackableHit(hit)) {
         mode = 'attack'
       } else if (D[first.kind].building && !first.flying) {
         const canRally = first.kind === 'hq' || first.kind === 'bay' || sc2TrainList(first.kind, this.rosterMode).length > 0
         if (!canRally) return
         mode = 'rally'
-      } else if (hit?.team === 1) {
+      } else if (attackableHit(hit)) {
         mode = 'attack'
       } else if (healers.length) {
         mode = 'heal'
@@ -1152,12 +1549,12 @@ export class Session {
         this.feedback.play('error')
         return this.say('请先在高能瓦斯泉上建造精炼厂 / 萃取场 / 同化炉')
       } else if (
-        (hit?.kind === 'ore' || hit?.kind === 'sc2_mineral' || (hit && isGasExtractorKind(hit.kind) && hit.team === 0 && (hit.build ?? 1) >= 1)) &&
+        (hit?.kind === 'ore' || hit?.kind === 'sc2_mineral' || (hit && isGasExtractorKind(hit.kind) && hit.team === selfTeam && (hit.build ?? 1) >= 1)) &&
         selected.some(e => e.kind === 'worker' || isSc2WorkerKind(e.kind) || e.kind === 'sc2_mule')
       ) {
         mode = 'harvest'
       } else if (
-        hit && hit.team === 0 && (hit.build ?? 1) >= 1 &&
+        hit && hit.team === selfTeam && (hit.build ?? 1) >= 1 &&
         (
           hit.kind === 'sc2_command_center' || hit.kind === 'sc2_orbital_command' || hit.kind === 'sc2_planetary_fortress' ||
           hit.kind === 'sc2_hatchery' || hit.kind === 'sc2_lair' || hit.kind === 'sc2_hive' || hit.kind === 'sc2_nexus'
@@ -1166,19 +1563,19 @@ export class Session {
       ) {
         mode = 'return_cargo'
       } else if (
-        hit && hit.team === 0 && (hit.build ?? 1) < 1 && D[hit.kind].building &&
+        hit && hit.team === selfTeam && (hit.build ?? 1) < 1 && D[hit.kind].building &&
         !isSc2ZergKind(hit.kind) && !isSc2ProtossKind(hit.kind) &&
         selected.some(e => e.kind === 'sc2_scv')
       ) {
         mode = 'harvest' // SCV resumes building unfinished friendly Terran structure
       } else if (
-        hit && hit.team === 0 && (hit.build ?? 1) >= 1 && hit.maxHp && hit.hp < hit.maxHp &&
+        hit && isAllyOfViewer(hit.team, this.frame) && (hit.build ?? 1) >= 1 && hit.maxHp && hit.hp < hit.maxHp &&
         isSc2Kind(hit.kind) && SC2_TERRAN_STATS[hit.kind].attributes.includes('Mechanical') &&
         selected.some(e => e.kind === 'sc2_scv' || e.kind === 'sc2_mule')
       ) {
         mode = 'repair'
       } else if (
-        hit && hit.team === 0 && (hit.build ?? 1) >= 1 && isSc2Kind(hit.kind) && SC2_TERRAN_STATS[hit.kind].cargoCap &&
+        hit && hit.team === selfTeam && (hit.build ?? 1) >= 1 && isSc2Kind(hit.kind) && SC2_TERRAN_STATS[hit.kind].cargoCap &&
         selected.some(e => e.id !== hit.id && !e.flying && !D[e.kind].building)
       ) {
         mode = 'load'
@@ -1196,7 +1593,7 @@ export class Session {
       this.feedback.play('uiAction')
     } else if (mode.startsWith('build:')) {
       const kind = mode.slice(6) as Kind
-      if (!siteAllowed(kind, p, this.frame.entities, 0, this.frame.map, this.frame.creep, Boolean(this.frame.cheats?.mapRevealed), this.frame.lingeringSight)) {
+      if (!siteAllowed(kind, p, this.frame.entities, selfTeam, this.frame.map, this.frame.creep, Boolean(this.frame.cheats?.mapRevealed), this.frame.lingeringSight, this.frame.allyTeams)) {
         this.feedback.play('error')
         const r = D[kind].r
         let msg = '请选择视野内的平坦空地'
@@ -1205,7 +1602,7 @@ export class Session {
           msg = '异虫建筑必须放置在菌毯范围内'
         } else if (isSc2Kind(kind) && !isSc2ZergKind(kind as string) && !isGasExtractorKind(kind) && footprintTouchesSc2Creep(p, r, this.frame.entities, this.frame.creep)) {
           msg = '无法在异虫菌毯上建造建筑'
-        } else if (isSc2ProtossKind(kind) && kind !== 'sc2_nexus' && kind !== 'sc2_pylon' && !isInSc2PowerMatrix(p, this.frame.entities, 0)) {
+        } else if (isSc2ProtossKind(kind) && kind !== 'sc2_nexus' && kind !== 'sc2_pylon' && !isInSc2PowerMatrix(p, this.frame.entities, selfTeam)) {
           msg = '星灵建筑必须放置在水晶塔灵能矩阵内'
         }
         this.notifyErrorAdvisor(msg)
@@ -1231,7 +1628,7 @@ export class Session {
       if (abilityId === 'repair_target' && hit) {
         this.issue({action: 'repair', target: hit.id, append})
       } else if (abilityId === 'ghost_deploy') {
-        const casters = selected.filter(e => e.ghostKit && !e.ghost && e.team === 0)
+        const casters = selected.filter(e => e.ghostKit && !e.ghost && e.team === selfTeam)
         if (ghostDirection(casters, p.x, p.y) === undefined) {
           this.feedback.play('error')
           return this.say('请在幽灵身外点选警戒方向')
@@ -1252,13 +1649,13 @@ export class Session {
       if (
         mode === 'harvest' &&
         hit?.kind !== 'ore' && hit?.kind !== 'sc2_mineral' &&
-        !(hit && isGasExtractorKind(hit.kind) && hit.team === 0) &&
-        !(hit && hit.team === 0 && (hit.build ?? 1) < 1)
+        !(hit && isGasExtractorKind(hit.kind) && hit.team === selfTeam) &&
+        !(hit && hit.team === selfTeam && (hit.build ?? 1) < 1)
       ) {
         this.feedback.play('error')
         return this.say(this.scenario === 'sc2' ? '请点选晶矿簇或瓦斯采集建筑' : '请点选辉晶矿')
       }
-      if (mode === 'advance' && hit && (hit.team === 1 || (this.scenario === 'sc2' && hit.team === 0))) {
+      if (mode === 'advance' && hit && (attackableHit(hit) || (this.scenario === 'sc2' && isAllyOfViewer(hit.team, this.frame)))) {
         mode = 'attack'
       }
       if (mode === 'attack' && hit && selected.every(e => e.id === hit.id)) {
@@ -1301,7 +1698,7 @@ export class Session {
         targetId = hit.id
         targetRadius = D[hit.kind].r
       } else if (spec?.targeting === 'unit' && hit) {
-        pingKind = hit.team === 1 ? 'attack' : 'ally'
+        pingKind = isEnemyOfViewer(hit.team, this.frame) ? 'attack' : 'ally'
         targetId = hit.id
         targetRadius = D[hit.kind].r
       } else {
@@ -1314,7 +1711,7 @@ export class Session {
         targetRadius = D[hit.kind].r
       }
     } else if (mode === 'harvest' && hit) {
-      pingKind = hit.team === 0 ? 'ally' : 'harvest'
+      pingKind = hit.team === selfTeam ? 'ally' : 'harvest'
       targetId = hit.id
       targetRadius = D[hit.kind].r
     } else if ((mode === 'heal' || mode === 'repair' || mode === 'load' || mode === 'return_cargo') && hit) {

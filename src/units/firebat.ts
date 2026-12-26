@@ -1,3 +1,4 @@
+import { detAtan2, detCos, detHypot, detSin } from './det-math.ts'
 // Distances use simulation units, time uses seconds, yaw runs from +x toward +y.
 // Step once per fixed simulation tick. No renderer, clock or RNG.
 const UNITS_PER_METRE = 13
@@ -41,7 +42,7 @@ export function groupPushYaw(units:readonly Selection[], x:number, y:number):num
   }
   if(!count)return null
   const dx=x-cx/count,dy=y-cy/count
-  return Math.hypot(dx,dy)>EPS ? Math.atan2(dy,dx) : null
+  return detHypot(dx,dy)>EPS ? detAtan2(dy,dx) : null
 }
 
 export function startPush(s:FirebatState, yaw:number):void {
@@ -111,7 +112,7 @@ export function stepFirebat(s:FirebatState, dt:number, basicYaw:number|null):num
  * on its curved end must also lie between the sides. Otherwise the nearest
  * point is on a side segment (including its endpoints). */
 function inBasic(x:number,y:number,radius:number,reach:number,halfWidth:number) {
-  const d=Math.hypot(x,y)
+  const d=detHypot(x,y)
   if(x>=0 && (y<=halfWidth || y*reach<=halfWidth*d))return d<=reach+radius+EPS
   const end=Math.sqrt(reach*reach-halfWidth*halfWidth)
   const closest=Math.max(0,Math.min(x,end))
@@ -123,7 +124,7 @@ function inBasic(x:number,y:number,radius:number,reach:number,halfWidth:number) 
 export function inFlame(s:FirebatState, dx:number, dy:number, radius:number):boolean {
   if(s.mode!=='push'&&s.mode!=='basic')return false
   const {reach,halfWidth}=fireProfile(s)
-  const c=Math.cos(s.yaw),sn=Math.sin(s.yaw)
+  const c=detCos(s.yaw),sn=detSin(s.yaw)
   const x=dx*c+dy*sn, y=Math.abs(dy*c-dx*sn)
   if(x < -radius-EPS||x>reach+radius+EPS||y>halfWidth+radius+EPS)return false
   if(s.mode==='basic')return inBasic(x,y,radius,reach,halfWidth)

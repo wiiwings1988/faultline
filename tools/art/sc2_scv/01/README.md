@@ -7,7 +7,8 @@
 1. `node tools/art/sc2_scv/01/export.mjs`　按同一套装配和关节生成战场低模、高模与十段动作，参数 `Low` 或 `High` 可单独出一档。装配使用 [cab.mjs](cab.mjs)、[arms.mjs](arms.mjs)、[tracks.mjs](tracks.mjs)，表面复用火蝠 07 的金属磨损、法线、环境遮蔽和颜色处理。玻璃单独处理，不让透明面遮黑驾驶员。
 2. `node tools/art/sc2_scv/01/blast.mjs --write`　提取三段飞散轨迹。独立装甲、工具、软管及履带分配见[战场分件](../../../../src/presentation/models/scv/blast.mjs)。输出均在 [01 目录](../../../../assets/units/sc2_scv/01)。
 3. `blender --factory-startup --background --python-exit-code 1 --python tools/art/sc2_scv/01/studio.py`　用 Cycles 绘制透明头像、正交视图和多种作业姿势。只重建头像时末尾加 `-- Portrait`。按名称出图时可用 `-- Hero Rear Field Mining Side Low Attack Front Back Left Right Top Over Loss Gas`。姿态直接取自 GLB，灯光与游戏不同。
-4. `npm run build` 和 `npm run build:showcase` 分别更新[主工程](../../../../StarCraft3.html)与[展示台](../../../../UnitShowcase.html#scv)。日常构建只读已入库资产。以上命令不包括测试。
+4. `node tools/art/sc2_scv/01/wire.mjs` 从战场低模导出 96 × 96 透明灰度生命线框。取 Stand 0.36 秒，单独调整转台和双臂取景，用深度、法线和舱窗材质区分外轮廓、内缝和反光。只输出 `SCV-01B-Wire-96.png`，血量色由 HUD 提供。
+5. `npm run build` 和 `npm run build:showcase` 分别更新[主工程](../../../../StarCraft3.html)与[展示台](../../../../UnitShowcase.html#scv)。日常构建只读已入库资产。以上命令不包括测试。
 
 ## 绑定、动作与替换
 

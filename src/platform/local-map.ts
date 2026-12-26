@@ -1,6 +1,6 @@
 import type {LocalData} from '../domain/field-layout.ts'
 import {FieldSurvey} from '../domain/field-survey.ts'
-import {D} from '../domain/shared.ts'
+import {D,fieldBiome} from '../domain/shared.ts'
 import type {Pos} from '../domain/shared.ts'
 import {dimensions,blendBanks,parseScenario} from './scenario.ts'
 import {readScenario} from './mpq.ts'
@@ -66,7 +66,7 @@ export function parseFieldJSON(text:string):LocalData{
   const build=file.build?read(file.build,'建造层'):undefined
   const blocksView=file.blocksView?read(file.blocksView,'遮视层'):undefined
   const art=jsonArt(file,columns/4,rows/4,walk,water,terrain,labels)
-  return {columns,rows,walk,elevation,ramps,water,build,blocksView,starts,minerals,vents,art:art&&{...art,elevation}}
+  return {columns,rows,walk,elevation,ramps,water,build,blocksView,starts,minerals,vents,biome:fieldBiome(art),art:art&&{...art,elevation}}
 }
 
 // build-map-packs uses raw DEFLATE with a variable output size. The

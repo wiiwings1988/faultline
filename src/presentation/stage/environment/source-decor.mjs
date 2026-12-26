@@ -200,35 +200,69 @@ export class SourceDecor {
     }
     return focus
   }
+  mountedOrder=[]
   drop(block){
     if(!block.root)return
     block.motion.dispose()
     block.root.removeFromParent()
     block.root.clear()
     block.root=block.motion=null
+    const idx=this.mountedOrder.indexOf(block)
+    if(idx>=0)this.mountedOrder.splice(idx,1)
   }
-  update(time,camera,plants){
+  update(time,camera,plants,creep=null){
     const {x,y,w,h}=camera.bounds()
     for(const block of this.blocks.values()){
       const {left,top,pad}=block
       if(camera.factor<.35||left+sector<x-240-pad||left>x+w+240+pad||top+sector<y-240-pad||top>y+h+465+pad){
-        this.drop(block)
+        if(block.root)block.root.visible=false
         continue
       }
       if(!block.root){
         block.root=new T.Group()
         for(const item of block.items)block.root.add(mount(item,this.assets))
         block.motion=new AmbientLayer(block.root,this.wind)
+        const animated=new Set(block.motion.list.map(p=>p.object))
         this.root.add(block.root)
+        block.root.updateMatrixWorld(true)
+        for(const child of block.root.children){
+          if(animated.has(child)||child===block.motion.particles?.mesh)continue
+          child.matrixAutoUpdate=false
+          child.matrixWorldAutoUpdate=false
+        }
+        this.mountedOrder.push(block)
+        // Evict only the oldest off-screen sector when the cache grows beyond 24 sectors,
+        // eliminating synchronous geometry/normal rebuild stutters during normal map panning.
+        if(this.mountedOrder.length>24){
+          for(let i=0;i<this.mountedOrder.length;i++){
+            const candidate=this.mountedOrder[i]
+            if(candidate!==block&&candidate.root&&!candidate.root.visible){
+              this.drop(candidate)
+              break
+            }
+          }
+        }
       }
+      block.root.visible=true
       for(const node of block.root.children){
         const p=node.position,extra=node.userData.pad
-        node.visible=(!node.userData.plant||plants)&&p.x>=x-220-extra&&p.x<=x+w+220+extra&&
+        const buried=!!(creep&&/^D0[67]-/.test(node.userData.id||'')&&creep.isCoveredAt(p.x,p.z,6))
+        node.visible=(!node.userData.plant||plants)&&!buried&&p.x>=x-220-extra&&p.x<=x+w+220+extra&&
           p.z>=y-190-extra&&p.z<=y+h+445+extra
       }
       block.motion.update(time)
     }
   }
-  reset(){for(const block of this.blocks.values())this.drop(block)}
+  buildPrewarmGroup(){
+    const group=new T.Group()
+    const seen=new Set()
+    for(const item of this.items){
+      if(seen.has(item.id))continue
+      seen.add(item.id)
+      group.add(mount(item,this.assets))
+    }
+    return group
+  }
+  reset(){for(const block of this.blocks.values())this.drop(block);this.mountedOrder.length=0}
   dispose(){this.reset();this.blocks.clear();this.items.length=0}
 }

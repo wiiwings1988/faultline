@@ -272,12 +272,12 @@ export class Creep {
     material.opacityNode = fragColorAlpha.a
 
     material.normalNode = Fn(() => {
-      const baseN = transformNormalByViewMatrix(normalize(vCreepObjN), cameraViewMatrix).toVar()
+      const worldN = normalize(vCreepObjN).toVar()
       If(u.uRain.greaterThan(0.001), () => {
         const impacts = rainReliefB(vTissueXZ)
-        baseN.assign(normalize(baseN.add(transformNormalByViewMatrix(vec3(impacts.y.negate(), 0.0, impacts.z.negate()).mul(u.uRain), cameraViewMatrix))))
+        worldN.addAssign(vec3(impacts.y.negate(), 0.0, impacts.z.negate()).mul(u.uRain))
       })
-      return baseN
+      return transformNormalByViewMatrix(worldN, cameraViewMatrix)
     })()
 
     material.roughnessNode = Fn(() => {

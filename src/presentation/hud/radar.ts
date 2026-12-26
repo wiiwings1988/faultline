@@ -1,9 +1,35 @@
-import {D, HZ, mapSize, mapLayout, coastalWalkable, stormRegion,hasRelief,sightRadius, type Pos, type MapId,type MapLayout, type ReliefMapId, type Sc2Race} from '../../domain/shared.ts'
+import {D, HZ, NEUTRAL_TEAM, colorForTeam, isAllyOfViewer, isEnemyOfViewer, mapSize, mapLayout, coastalWalkable, stormRegion,hasRelief,sightRadius, type Pos, type MapId,type MapLayout, type ReliefMapId, type Sc2Race} from '../../domain/shared.ts'
 import type {HudView} from '../../application/contracts.ts'
 import {friendlyGhost, ghostCoverage, ghostMarkers, ghostPreview} from './ghost-radar.ts'
 import {getCursorAtlasRevision, getCursorCss, resolveMinimapCursorKey, type CursorKey} from '../ui/shared/cursors.ts'
 
-export type MapInput = (position: Pos, right: boolean, append: boolean) => void
+export type MapInput = (position: Pos, right: boolean, append: boolean, alt?: boolean) => void
+
+function makeRadialBrush(innerRatio: number, innerColor: string, outerColor: string): HTMLCanvasElement {
+  const size = 64
+  const half = size * 0.5
+  const c = document.createElement('canvas')
+  c.width = c.height = size
+  const ctx = c.getContext('2d')!
+  const grad = ctx.createRadialGradient(half, half, half * innerRatio, half, half, half)
+  grad.addColorStop(0, innerColor)
+  grad.addColorStop(1, outerColor)
+  ctx.fillStyle = grad
+  ctx.fillRect(0, 0, size, size)
+  return c
+}
+
+let historyBrush: HTMLCanvasElement | undefined
+let visionBrush: HTMLCanvasElement | undefined
+let rimBrush: HTMLCanvasElement | undefined
+function ensureBrushes() {
+  if (!historyBrush) {
+    historyBrush = makeRadialBrush(0.85 / 1.04, 'rgba(255,255,255,1)', 'rgba(255,255,255,0)')
+    visionBrush = makeRadialBrush(0.74 / 1.04, 'rgba(255,255,255,1)', 'rgba(255,255,255,0)')
+    rimBrush = makeRadialBrush(0.84 / 1.14, 'rgba(84, 180, 242, 0.32)', 'rgba(84, 180, 242, 0)')
+  }
+  return {historyBrush, visionBrush: visionBrush!, rimBrush: rimBrush!}
+}
 
 /** A static relief chart from public terrain only. Exploration and actors
  * are drawn separately on every frame and are never baked into this layer. */
@@ -65,10 +91,19 @@ export class Radar {
   private water?:HTMLCanvasElement
   private ridge?:HTMLCanvasElement
   private layout?:MapLayout
+  private cachedClientW = 0
+  private readonly resizeObs?: ResizeObserver
 
   constructor(canvas: HTMLCanvasElement, input: MapInput, onJumpClick?: () => void) {
     this.canvas = canvas
     this.host = canvas.parentElement ?? canvas
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObs = new ResizeObserver(entries => {
+        const w = entries[0]?.contentRect?.width
+        if (w && w > 0) this.cachedClientW = w
+      })
+      this.resizeObs.observe(canvas)
+    }
     // A low-resolution continuation of the terrain under the cutout edge.
     // Sample before markers, so a contact or camera rectangle never doubles.
     const underlay = document.createElement('canvas')
@@ -97,7 +132,7 @@ export class Radar {
     }
     const send = (e: PointerEvent) => {
       const p = mapPoint(e)
-      if (p) input(p, e.button === 2, e.shiftKey)
+      if (p) input(p, e.button === 2, e.shiftKey, e.altKey)
     }
     host.onpointerdown = e => {
       if (e.button !== 0 && e.button !== 2) return
@@ -105,6 +140,12 @@ export class Radar {
       // from a decorative edge. Captured drags still clamp at the map limits.
       if (e.target !== canvas && this.host.closest('[data-relief]')) return
       e.preventDefault()
+      if (e.altKey) {
+        this.dragging = false
+        this.syncCursor()
+        send(e)
+        return
+      }
       this.dragging = e.button === 0 && (!this.lastMode || this.lastMode.startsWith('menu:'))
       if (this.dragging) {
         host.setPointerCapture(e.pointerId)
@@ -152,7 +193,7 @@ export class Radar {
     return c
   }
 
-  render({frame, view, selection, alarm, ambush, mode, cursor, scenario, playerRace}: HudView): void {
+  render({frame, view, selection, alarm, ambush, mode, cursor, scenario, playerRace, tacticalPings}: HudView): void {
     this.lastRace = scenario === 'sc2' ? (frame.playerRace ?? playerRace ?? 'terran') : 'terran'
     this.lastMode = mode
     this.syncCursor()
@@ -161,10 +202,13 @@ export class Radar {
     const mapRevealed = Boolean(frame.cheats?.mapRevealed)
     const selKey = selection.length ? selection.map(e => e.id).join(',') : ''
     const ambushKey = ambush?.searches.length ? ambush.searches.map(s => `${s.x},${s.y},${s.r},${s.until}`).join(';') : ''
+    const pingKey = tacticalPings?.length
+      ? tacticalPings.map(p => `${p.id}:${Math.floor((p.ageSec ?? 0) * 28)}`).join(';')
+      : ''
     if (mode !== 'ability:ghost_deploy' || this.layout !== layout) this.deployCursor = undefined
     const aim = mode === 'ability:ghost_deploy' ? this.deployCursor ?? cursor : null
     const aimKey = aim ? `${aim.x},${aim.y}` : ''
-    const key = `${map}|${frame.tick}|${mapRevealed?1:0}|${view.x}|${view.y}|${view.w}|${view.h}|${alarm?.x??''},${alarm?.y??''}|${ambushKey}|${selKey}|${aimKey}`
+    const key = `${map}|${frame.tick}|${mapRevealed?1:0}|${view.x}|${view.y}|${view.w}|${view.h}|${alarm?.x??''},${alarm?.y??''}|${ambushKey}|${pingKey}|${selKey}|${aimKey}`
     if (this.last === key && this.layout === layout) return
     this.last = key
     const mapChanged = this.map !== map || this.layout !== layout
@@ -226,29 +270,30 @@ export class Radar {
 
     // 2. Feathered 3-tier Fog of War overlay — rebuild only on simulation tick change (never on camera pan)
     if (tickChanged || resetHistory || mapChanged || this.fogTick !== frame.tick) {
-      const stampFeather = (ctx: CanvasRenderingContext2D, x: number, y: number, r: number, inner = 0.82) => {
+      const brushes = ensureBrushes()
+      const stampBrush = (ctx: CanvasRenderingContext2D, x: number, y: number, r: number, scale: number, brush: HTMLCanvasElement) => {
         if (!(r > 0)) return
-        const grad = ctx.createRadialGradient(x, y, r * inner, x, y, r * 1.04)
-        grad.addColorStop(0, 'rgba(255,255,255,1)')
-        grad.addColorStop(1, 'rgba(255,255,255,0)')
-        ctx.fillStyle = grad
-        ctx.beginPath()
-        ctx.arc(x, y, r * 1.04, 0, Math.PI * 2)
-        ctx.fill()
+        const d = r * scale
+        ctx.drawImage(brush, x - d, y - d, d * 2, d * 2)
       }
       if (tickChanged || resetHistory) {
         for (const e of frame.entities) {
-          if (e.team !== 0) continue
-          stampFeather(history, e.x, e.y, sightRadius(e), 0.85)
+          if (!isAllyOfViewer(e.team, frame)) continue
+          stampBrush(history, e.x, e.y, sightRadius(e), 1.04, brushes.historyBrush)
         }
         if (frame.lingeringSight) {
           for (const v of frame.lingeringSight) {
-            if (v.team === 0) stampFeather(history, v.x, v.y, v.r, 0.85)
+            if (isAllyOfViewer(v.team, frame)) stampBrush(history, v.x, v.y, v.r, 1.04, brushes.historyBrush)
           }
         }
         if (frame.sweeps) {
           for (const s of frame.sweeps) {
-            if (s.team === 0) stampFeather(history, s.x, s.y, s.r, 0.85)
+            if (isAllyOfViewer(s.team, frame)) stampBrush(history, s.x, s.y, s.r, 1.04, brushes.historyBrush)
+          }
+        }
+        if (frame.campaign?.reveals) {
+          for (const rv of frame.campaign.reveals) {
+            if (isAllyOfViewer(rv.team, frame)) stampBrush(history, rv.x, rv.y, rv.r, 1.04, brushes.historyBrush)
           }
         }
       }
@@ -271,43 +316,38 @@ export class Radar {
         // Punch out active live vision with wide LoL-style gradient feather
         fog.globalCompositeOperation = 'destination-out'
         for (const e of frame.entities) {
-          if (e.team !== 0) continue
-          stampFeather(fog, e.x, e.y, sightRadius(e), 0.74)
+          if (!isAllyOfViewer(e.team, frame)) continue
+          stampBrush(fog, e.x, e.y, sightRadius(e), 1.04, brushes.visionBrush)
         }
         if (frame.lingeringSight) {
           for (const v of frame.lingeringSight) {
-            if (v.team === 0) stampFeather(fog, v.x, v.y, v.r, 0.74)
+            if (isAllyOfViewer(v.team, frame)) stampBrush(fog, v.x, v.y, v.r, 1.04, brushes.visionBrush)
           }
         }
         if (frame.sweeps) {
           for (const s of frame.sweeps) {
-            if (s.team === 0) stampFeather(fog, s.x, s.y, s.r, 0.74)
+            if (isAllyOfViewer(s.team, frame)) stampBrush(fog, s.x, s.y, s.r, 1.04, brushes.visionBrush)
+          }
+        }
+        if (frame.campaign?.reveals) {
+          for (const rv of frame.campaign.reveals) {
+            if (isAllyOfViewer(rv.team, frame)) stampBrush(fog, rv.x, rv.y, rv.r, 1.04, brushes.visionBrush)
           }
         }
         // Subtle cyan-blue mist rim strictly on the outer union boundary of active vision
         fog.globalCompositeOperation = 'source-atop'
-        const stampRim = (x: number, y: number, r: number) => {
-          if (!(r > 0)) return
-          const grad = fog.createRadialGradient(x, y, r * 0.84, x, y, r * 1.14)
-          grad.addColorStop(0, 'rgba(84, 180, 242, 0.32)')
-          grad.addColorStop(1, 'rgba(84, 180, 242, 0)')
-          fog.fillStyle = grad
-          fog.beginPath()
-          fog.arc(x, y, r * 1.14, 0, Math.PI * 2)
-          fog.fill()
-        }
         for (const e of frame.entities) {
-          if (e.team !== 0) continue
-          stampRim(e.x, e.y, sightRadius(e))
+          if (!isAllyOfViewer(e.team, frame)) continue
+          stampBrush(fog, e.x, e.y, sightRadius(e), 1.14, brushes.rimBrush)
         }
         if (frame.lingeringSight) {
           for (const v of frame.lingeringSight) {
-            if (v.team === 0) stampRim(v.x, v.y, v.r)
+            if (isAllyOfViewer(v.team, frame)) stampBrush(fog, v.x, v.y, v.r, 1.14, brushes.rimBrush)
           }
         }
         if (frame.sweeps) {
           for (const s of frame.sweeps) {
-            if (s.team === 0) stampRim(s.x, s.y, s.r)
+            if (isAllyOfViewer(s.team, frame)) stampBrush(fog, s.x, s.y, s.r, 1.14, brushes.rimBrush)
           }
         }
         fog.globalCompositeOperation = 'source-over'
@@ -326,50 +366,116 @@ export class Radar {
       if (!mapRevealed) t.drawImage(this.fog, 0, 0, W, H)
       if (this.surround.canvas.isConnected) this.surround.drawImage(this.tactical, 0, 0, 64, 64)
       const selectedSet = selection.length ? new Set(selection.map(s => s.id)) : null
-      const ghosts = frame.entities.filter(friendlyGhost)
-      const px = ghosts.length ? W / (this.canvas.clientWidth || this.canvas.width) : 1
+      const selfTeam = frame.viewerTeam ?? 0
+      const ghosts = frame.entities.filter(e => friendlyGhost(e, selfTeam))
+      const clientW = this.cachedClientW || (this.cachedClientW = this.canvas.clientWidth || this.canvas.width)
+      const px = ghosts.length ? W / clientW : 1
       ghostCoverage(t, ghosts, px)
       for (const e of frame.entities) {
-        if (friendlyGhost(e)) continue
+        if (friendlyGhost(e, selfTeam)) continue
         const isTown = e.kind === 'hq' || e.kind === 'sc2_command_center' || e.kind === 'sc2_orbital_command' || e.kind === 'sc2_planetary_fortress' ||
           e.kind === 'sc2_hatchery' || e.kind === 'sc2_lair' || e.kind === 'sc2_hive' || e.kind === 'sc2_nexus'
         const isRes = e.kind === 'ore' || e.kind === 'sc2_mineral' || e.kind === 'sc2_geyser'
         const size = (isTown ? 86 : D[e.kind].building ? 52 : 36) * (storm ? (isRes ? 1.6 : 2.6) : 1)
-        t.fillStyle = e.kind === 'sc2_geyser' ? '#48e582' : e.team === 2 ? '#52d9f7' : e.team === 1 ? '#ff5f4c'
-          : selectedSet?.has(e.id) ? '#fff9d4' : '#87acff'
+        const multi = Boolean(frame.players?.length)
+        t.fillStyle = e.kind === 'sc2_geyser' ? '#48e582'
+          : e.kind === 'sc2_camp_holoboard' ? '#fb923c'
+          : e.team === NEUTRAL_TEAM ? '#52d9f7'
+          : selectedSet?.has(e.id) ? '#fff9d4'
+          : multi ? colorForTeam(e.team)
+          : isEnemyOfViewer(e.team, frame) ? '#ff5f4c'
+          : e.team >= 3 ? '#facc15'
+          : '#87acff'
         t.fillRect(e.x - size / 2, e.y - size / 2, size, size)
       }
       if (frame.sweeps) {
         t.strokeStyle = '#52f2c4'
         t.lineWidth = 10 * (storm ? 2.2 : 1)
         for (const s of frame.sweeps) {
-          if (s.team !== 0) continue
+          if (!isAllyOfViewer(s.team, frame)) continue
           t.beginPath()
           t.arc(s.x, s.y, s.r, 0, Math.PI * 2)
           t.stroke()
         }
       }
-      t.lineWidth = 16 * marker
-      const starts = layout.starts.length ? layout.starts : layout.homes.map((home, team) => ({...home, team}))
-      starts.forEach(home => {
-        t.save()
-        t.translate(home.x, home.y)
-        t.rotate(Math.PI / 4)
-        t.strokeStyle = home.team === 0 ? '#84aef7' : '#f27162'
-        t.strokeRect(-71 * marker, -71 * marker, 142 * marker, 142 * marker)
-        t.restore()
-      })
+      if (!frame.campaign) {
+        t.lineWidth = 16 * marker
+        const starts = layout.starts.length ? layout.starts : layout.homes.map((home, team) => ({...home, team}))
+        const mySide = frame.viewerSide ?? 0
+        starts.forEach(home => {
+          t.save()
+          t.translate(home.x, home.y)
+          t.rotate(Math.PI / 4)
+          t.strokeStyle = home.team === mySide ? '#84aef7' : '#f27162'
+          t.strokeRect(-71 * marker, -71 * marker, 142 * marker, 142 * marker)
+          t.restore()
+        })
+      }
       ghostMarkers(t, ghosts, selectedSet, px)
     }
 
     // 4. Per-frame dynamic overlay (blit cached tactical layer + alarm + viewport frame + ambush)
     c.drawImage(this.tactical, 0, 0, W, H)
-    if (aim) ghostPreview(c, selection, aim, W / (this.canvas.clientWidth || this.canvas.width))
+    if (aim) {
+      const clientW = this.cachedClientW || (this.cachedClientW = this.canvas.clientWidth || this.canvas.width)
+      ghostPreview(c, selection, aim, W / clientW)
+    }
     if (alarm) {
       c.strokeStyle = '#ff6935'
       c.beginPath()
       c.arc(alarm.x,alarm.y,95*marker,0,Math.PI*2)
       c.stroke()
+    }
+    if (frame.campaign?.pings?.length) {
+      const pulse = 0.55 + 0.45 * Math.sin(frame.tick * 0.28)
+      c.save()
+      c.lineWidth = 18 * marker
+      for (const pg of frame.campaign.pings) {
+        c.strokeStyle = pg.color || '#facc15'
+        c.globalAlpha = 0.65 + 0.35 * pulse
+        c.beginPath()
+        c.arc(pg.x, pg.y, (68 + 42 * pulse) * marker, 0, Math.PI * 2)
+        c.stroke()
+      }
+      c.restore()
+    }
+    if (tacticalPings?.length) {
+      c.save()
+      for (const tp of tacticalPings) {
+        const age = tp.ageSec ?? 0
+        const fade = age < 4.2 ? 1 : Math.max(0, 1 - (age - 4.2) / 1.3)
+        if (fade <= 0.01) continue
+        const tone = tp.kind === 'attack' ? '#ff4d42' : tp.kind === 'defend' ? '#38e8b0' : '#facc15'
+        for (const offset of [0, 0.5]) {
+          const phase = (age * 1.3 + offset) % 1
+          const r = (34 + phase * 145) * marker
+          c.strokeStyle = tone
+          c.lineWidth = (16 - phase * 7) * marker
+          c.globalAlpha = fade * (1 - phase) * 0.92
+          c.beginPath()
+          c.arc(tp.x, tp.y, r, 0, Math.PI * 2)
+          c.stroke()
+        }
+        // Crisp StarCraft crosshair ticks + sender color core
+        const tickIn = 34 * marker
+        const tickOut = 66 * marker
+        c.strokeStyle = tone
+        c.lineWidth = 13 * marker
+        c.globalAlpha = fade * 0.95
+        c.beginPath()
+        c.moveTo(tp.x - tickOut, tp.y); c.lineTo(tp.x - tickIn, tp.y)
+        c.moveTo(tp.x + tickIn, tp.y); c.lineTo(tp.x + tickOut, tp.y)
+        c.moveTo(tp.x, tp.y - tickOut); c.lineTo(tp.x, tp.y - tickIn)
+        c.moveTo(tp.x, tp.y + tickIn); c.lineTo(tp.x, tp.y + tickOut)
+        c.stroke()
+
+        c.fillStyle = tp.color || tone
+        c.globalAlpha = fade
+        c.beginPath()
+        c.arc(tp.x, tp.y, 21 * marker, 0, Math.PI * 2)
+        c.fill()
+      }
+      c.restore()
     }
     c.lineWidth = storm?38:12
     c.strokeStyle = '#ffdf9b'

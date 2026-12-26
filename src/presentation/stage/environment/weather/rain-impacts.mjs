@@ -72,6 +72,7 @@ export class RainImpacts {
       coastalSnow: uniform(0),
       filmDrift: uniform(new T.Vector2()),
       standingWater: uniform(0),
+      industrialStrength: uniforms.industrial,
     }
     const wetSampling = hasSurface ? createWetSurfaceSamplingTsl(wetU, {storm: isStorm}) : null
     const {buildFlight, landingInfo, landingSurface} = createFlightTsl(uniforms, {flake: false})
@@ -124,6 +125,7 @@ export class RainImpacts {
           }
           const wet = select(water.greaterThan(0.5), float(1.0), smoothstep(0.06, 0.68, wetRaw))
           const span = mix(3.4, 8.6, wet).add(water.mul(3.2))
+            .mul(float(1).sub(uniforms.industrial.mul(water).mul(.33)))
           const radius = float(0.75).add(span.mul(sqrt(max(progress, 0.0)))).mul(float(0.68).add(energy.mul(0.65)))
           const spot = positionGeometry.xy.mul(radius.add(2.4))
           const p = centre.xz.add(spot)
@@ -139,7 +141,7 @@ export class RainImpacts {
           clipOut.assign(cameraProjectionMatrix.mul(modelViewMatrix.mul(vec4(p.x, h.add(0.71), p.y, 1.0))))
           vSpot.assign(spot)
           vRipple.assign(vec4(progress, radius, wet, f.variety.z.mul(6.2831853)))
-          vLightPair.assign(vec2(float(0.38).add(energy.mul(0.62)).mul(float(0.52).add(uniforms.intensity.mul(0.48))), water))
+          vLightPair.assign(vec2(float(0.38).add(energy.mul(0.62)).mul(float(0.52).add(uniforms.intensity.mul(0.48))).mul(smoothstep(0.0, 0.16, uniforms.intensity)), water))
         })
       })
       return clipOut
@@ -165,12 +167,12 @@ export class RainImpacts {
       const sky = mix(vec3(0.74, 0.86, 0.95), vec3(0.49, 0.86, 1.0), vLightPair.y)
       const rgb = mix(vec3(0.012, 0.032, 0.052), sky, smoothstep(0.0, 0.14, bright))
       const alpha = vLightPair.x.mul(fade).mul(bright.mul(0.85).add(shade.mul(0.19)))
+        .mul(float(1).sub(uniforms.industrial.mul(vLightPair.y.mul(.47).add(.21))))
       If(alpha.lessThan(0.008), () => { Discard() })
       return vec4(rgb, alpha)
     })()
 
-    rippleMat.colorNode = rippleFrag.rgb
-    rippleMat.opacityNode = rippleFrag.a
+    rippleMat.colorNode = rippleFrag
     this.material = rippleMat
 
     const quad = rainQuads(rainCount)
@@ -189,6 +191,7 @@ export class RainImpacts {
       depthWrite: false,
       toneMapped: false,
       side: T.DoubleSide,
+      forceSinglePass: true,
     })
 
     splashMat.vertexNode = Fn(() => {
@@ -227,7 +230,7 @@ export class RainImpacts {
               const scale = max(0.001, uniforms.viewport.y.mul(projY).mul(0.5))
               const ptPx = clamp(float(1.6).add(energy.mul(1.28)).add(abs(t.mul(2.0).sub(1.0)).mul(0.9)).mul(scale), 1.5, 7.0)
               const halfWorld = ptPx.mul(0.5).div(scale)
-              vBright.assign(float(0.37).add(energy.mul(0.43)).mul(float(0.6).add(uniforms.intensity.mul(0.4))).mul(float(1.0).sub(smoothstep(0.45, 1.0, t))).mul(min(1.0, scale)))
+              vBright.assign(float(0.37).add(energy.mul(0.43)).mul(float(0.6).add(uniforms.intensity.mul(0.4))).mul(smoothstep(0.0, 0.16, uniforms.intensity)).mul(float(1.0).sub(smoothstep(0.45, 1.0, t))).mul(min(1.0, scale)))
               const mv = modelViewMatrix.mul(vec4(beadPos, 1.0))
               clipOut.assign(cameraProjectionMatrix.mul(vec4(mv.xy.add(positionGeometry.xy.mul(halfWorld)), mv.z, mv.w)))
             })
@@ -245,8 +248,7 @@ export class RainImpacts {
       return vec4(0.84, 0.94, 1.0, alpha)
     })()
 
-    splashMat.colorNode = splashFrag.rgb
-    splashMat.opacityNode = splashFrag.a
+    splashMat.colorNode = splashFrag
 
     this.splash = new T.Mesh(makeSplashQuads(quad.attributes.aSeed), splashMat)
     this.splash.name = 'environment.rain.spray'

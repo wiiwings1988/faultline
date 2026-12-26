@@ -50,13 +50,25 @@ export class PuddleState {
   constructor() {this.reset()}
   reset() {this.stored = 0; this.lastTime = null}
   get level() {return Math.max(0, this.stored - soilCapacity)}
-  update(time, {weather, intensity}) {
+  update(time, {weather, intensity, weatherBlend}) {
     if (this.lastTime !== null && time < this.lastTime) this.reset()
     const dt = this.lastTime === null ? 0 : time - this.lastTime
     this.lastTime = time
-    if (weather === 'snow' || weather === 'sand') {this.stored = 0; return 0}
-    if (dt === 0) return this.level
-    const rain = weather === 'rain' ? intensity : 0
+    if (dt === 0) {
+      if ((weather === 'snow' || weather === 'sand') && (!weatherBlend || !weatherBlend.transitioning)) {
+        this.stored = 0
+        return 0
+      }
+      return this.level
+    }
+    const rain = weatherBlend ? weatherBlend.rain : (weather === 'rain' ? intensity : 0)
+    const dryFast = weatherBlend
+      ? (weatherBlend.snow > 0.05 || weatherBlend.sand > 0.05) && rain < heavyRain
+      : (weather === 'snow' || weather === 'sand')
+    if (dryFast) {
+      this.stored = Math.max(0, this.stored - dt / 6.5)
+      return this.level
+    }
     const target = rain >= heavyRain ? soilCapacity + targetLevel(rain) : 0
     if (this.stored < target) {
       const inflow = 0.02 + 0.16 * (rain - heavyRain) + 0.10 * Math.max(0, rain - downpour)
@@ -172,7 +184,8 @@ export function wetDeck(material, uniforms) {
       const wn = normalWorld
       const eye = transformNormalByInverseViewMatrix(vec3(0.0, 0.0, 1.0), cameraViewMatrix)
       const sheen = rainSky(positionWorld.xz, wn, eye, STAGE_LIGHT_UNIFORMS.sunDir, shadowMask, vec2(coat, coat.mul(0.32)))
-      outCol.addAssign(sheen.mul(vec3(0.22, 0.27, 0.32)).mul(smoothstep(0.48, 0.94, wn.y)))
+      const skyGain = uniforms.deckSkyGain ?? float(1)
+      outCol.addAssign(sheen.mul(vec3(0.22, 0.27, 0.32)).mul(skyGain).mul(smoothstep(0.48, 0.94, wn.y)))
     })
     return vec4(outCol, base.a)
   })()

@@ -11,6 +11,8 @@ const {clamp,smoothstep}=MathUtils
 export class FieldSuit extends Suit {
   walkTime=0
   walking=0
+  #lastPoseSample=-Infinity
+  #lastPoseAge=0
 
   constructor(asset,tint,forefootAsset){
     super(asset,tint)
@@ -84,7 +86,8 @@ export class FieldSuit extends Suit {
     const dt=Math.max(0,time-(this.previous??time))
     this.previous=time
     const driver=mode==='push'||mode==='vent'?'skill':mode
-    if(driver!==this.driver)this.switchDriver(driver,time)
+    const driverChanged=driver!==this.driver
+    if(driverChanged)this.switchDriver(driver,time)
     const {source}=this.pose
     const [stand,walk]=source.clips
     const moving=Boolean(entity.moving)
@@ -92,15 +95,21 @@ export class FieldSuit extends Suit {
     if(moving)this.walkTime=(this.walkTime+dt*(entity.moveRate??1))%walk.duration
     let age
     if(driver!=='skill'){
-      if(this.lastMode!==mode)this.since=time
+      const modeChanged=this.lastMode!==mode
+      if(modeChanged)this.since=time
       this.lastMode=mode
       age=Math.max(0,time-this.since)
-      const breathing=(time+entity.id*.327)%stand.duration
-      // Attack loops only on the source rig. Exhaust receives continuous
-      // time from first ignition and stays attached to the single left port.
-      if(driver==='basic')source.attack(breathing,age)
-      else source.blend(breathing,this.walkTime,smoothstep(this.walking,0,1))
-      this.pose.apply()
+      const cadence=moving||driver==='basic'||this.changeAt!==undefined?0.016:0.032
+      if(driverChanged||modeChanged||time<this.#lastPoseSample||time-this.#lastPoseSample>=cadence){
+        this.#lastPoseSample=time
+        const breathing=(time+entity.id*.327)%stand.duration
+        // Attack loops only on the source rig. Exhaust receives continuous
+        // time from first ignition and stays attached to the single left port.
+        if(driver==='basic')source.attack(breathing,age)
+        else source.blend(breathing,this.walkTime,smoothstep(this.walking,0,1))
+        this.pose.apply()
+        this.settle(time)
+      }
       // Maintain the input history for 07's directional walk during Push
       // without applying a second gait to the native pose.
       const march=this.march
@@ -113,14 +122,22 @@ export class FieldSuit extends Suit {
       march.forward=1
       march.lateral=march.braking=0
       march.stoppedAt=undefined
-    }else{
-      // March.step only owns local X pitch. Clear the preceding source
-      // yaw/roll, including any remaining crossfade, before each solve.
+      this.setFeet(driver==='idle'&&this.walking>0)
+      this.#lastPoseAge=age
+      return age
+    }
+    // March.step only owns local X pitch. Clear the preceding source
+    // yaw/roll, including any remaining crossfade, before each solve.
+    if(driverChanged||time<this.#lastPoseSample||time-this.#lastPoseSample>=0.016){
+      this.#lastPoseSample=time
       for(const leg of this.march.legs)leg.boot.quaternion.identity()
       age=super.update(entity,time)
+      this.settle(time)
+      this.#lastPoseAge=age
+    }else{
+      age=this.#lastPoseAge+dt
     }
-    this.settle(time)
-    this.setFeet(driver==='idle'&&this.walking>0)
+    this.setFeet(false)
     return age
   }
 

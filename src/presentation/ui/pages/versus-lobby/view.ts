@@ -1,7 +1,7 @@
 import {renderTopBar} from '../../shared/top-bar.ts'
 import {v19UiArt} from '../../shared/v19-art.ts'
 import type {UIPageContext} from '../../types.ts'
-import {RACES, RACE_TITLE} from './lineup.ts'
+import {RACES, RACE_TITLE, ROSTER_HINT, ROSTER_TITLE} from './lineup.ts'
 
 const badges = {terran:v19UiArt.crestTerran,zerg:v19UiArt.crestZerg,protoss:v19UiArt.crestProtoss}
 const units = {terran:'火蝠',zerg:'刺蛇',protoss:'狂热者'}
@@ -21,6 +21,11 @@ export function renderVersusLobbyView(ctx:UIPageContext):string {
         <div class="vs-identity"><small></small><h2></h2><span></span></div>
         <div class="vs-stage-note" role="status">正在载入整备场景…</div>
         <div class="vs-unit-dock">
+          <div class="vs-personal-roster" role="group" aria-label="我的人族编制" hidden>
+            ${(['sc2','custom'] as const).map(id=>`<button type="button" class="v19-btn" data-lobby-roster="${id}" aria-label="${ROSTER_TITLE[id]}" title="${ROSTER_HINT[id]}" aria-pressed="false">
+              <b>${ROSTER_TITLE[id]}</b><small>${ROSTER_HINT[id]}</small>
+            </button>`).join('')}
+          </div>
           <nav class="vs-factions v19-plate-box" aria-label="出战种族">
             ${RACES.map(id=>`<button type="button" class="versus-plaque" data-lobby-race="${id}" title="${RACE_TITLE[id]} · ${units[id]}">
               <img src="${badges[id]}" alt="" draggable="false"><b>${RACE_TITLE[id]}</b>
@@ -31,18 +36,24 @@ export function renderVersusLobbyView(ctx:UIPageContext):string {
       <div class="vs-instruments">
         <section class="vs-map v19-plate-box" aria-label="战场地图与雷达"></section>
         <section class="vs-roster v19-boiler-box" aria-label="对战席位">
-          <nav class="vs-modes" aria-label="对战人数"></nav>
-          <div class="vs-teams"></div>
-          <footer class="vs-bottom">
-            <div class="vs-summary">
-              <span data-vs-status role="status"></span>
-              <button type="button" data-vs-batch class="v19-btn" title="填补空位、调整或移除电脑">批量设置</button>
-            </div>
-            <div class="vs-ignition">
-              <button type="button" data-vs="preview" class="v19-btn">出战预演</button>
-              <div class="v19-hazard-collar"><button type="button" class="versus-start-trigger v19-btn amber" data-lobby-cmd="launch-match">开始游戏</button></div>
-            </div>
-          </footer>
+          <nav class="vs-net-tabs" aria-label="对战模式">
+            <button type="button" class="v19-btn amber" aria-current="true">单机对战</button>
+            <button type="button" class="v19-btn" data-ui-nav="multiplayer" title="前往独立多人联机大厅（1V1–4V4 房间浏览与整备室）">联机大厅 ↗</button>
+          </nav>
+          <div class="vs-offline-body">
+            <nav class="vs-modes" aria-label="对战人数"></nav>
+            <div class="vs-teams"></div>
+            <footer class="vs-bottom">
+              <div class="vs-summary">
+                <span data-vs-status role="status"></span>
+                <button type="button" data-vs-batch class="v19-btn" title="填补空位、调整或移除电脑">批量设置</button>
+              </div>
+              <div class="vs-ignition">
+                <button type="button" data-vs="preview" class="v19-btn">出战预演</button>
+                <div class="v19-hazard-collar"><button type="button" class="versus-start-trigger v19-btn amber" data-lobby-cmd="launch-match">开始游戏</button></div>
+              </div>
+            </footer>
+          </div>
         </section>
       </div>
       <div class="vs-lobby-notice v19-crt" role="status" hidden></div>
@@ -72,11 +83,17 @@ export function addRoomTools(room:HTMLElement) {
 }
 
 export function syncControls(root:HTMLElement,ctx:UIPageContext) {
-  const {playerRace:race,settingsOpen,hotkeyPreset,busy}=ctx.state
+  const {playerRace:race,rosterMode,settingsOpen,hotkeyPreset,busy}=ctx.state
   const find=(selector:string)=>root.querySelector<HTMLElement>(selector)!
   find('.vs-identity small').textContent=places[race]
   find('.vs-identity h2').textContent=RACE_TITLE[race]
-  find('.vs-identity span').textContent=units[race]
+  find('.vs-identity span').textContent=race==='terran'?units[race]+' · '+ROSTER_TITLE[rosterMode]:units[race]
+  find('.vs-personal-roster').hidden=race!=='terran'
+  root.querySelectorAll<HTMLButtonElement>('[data-lobby-roster]').forEach(b=>{
+    const selected=b.dataset.lobbyRoster===rosterMode
+    b.classList.toggle('amber',selected)
+    b.setAttribute('aria-pressed',String(selected))
+  })
   root.querySelectorAll<HTMLButtonElement>('[data-lobby-race]').forEach(b=>{
     const selected=b.dataset.lobbyRace===race
     b.classList.toggle('active',selected)

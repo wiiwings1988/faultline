@@ -20,6 +20,7 @@ import {
   smoothstep,
   textureSize,
   transformNormalByViewMatrix,
+  uniform,
   vec2,
   vec3,
   vec4,
@@ -27,6 +28,7 @@ import {
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import {terrainLab} from '../../../domain/shared.ts'
 import {wetDeck} from './wet-film.mjs'
+import {NightShift} from './night-shift/site.mjs'
 import {createWindTsl, createWindUniforms} from './weather/wind-shader.mjs'
 import {AmbientLayer} from './decoration-motion.mjs'
 import {buildIndustrialAssembly, industrialSets} from './industrial-assemblies.mjs'
@@ -290,6 +292,9 @@ export class TerrainLab {
   }
   attach(storm) {
     this.root.name = 'environment.lab.pieces'
+    this.surface = storm.uniforms
+    this.weather = storm.weather
+    this.surface.deckSkyGain = uniform(1)
     finishTerrainPiece(this.root, storm.uniforms, storm.props.uniforms)
     this.root.traverse(node => {if (optional.has(node.name)) this.details.push(node)})
     this.ambient = new AmbientLayer(this.root, storm.props.wind)
@@ -300,11 +305,12 @@ export class TerrainLab {
   }
   configure(patch) {
     if (patch.labDecor !== undefined) this.settings.labDecor = !!patch.labDecor
-    if (['day', 'cloud', 'dusk'].includes(patch.labLight)) this.settings.labLight = patch.labLight
-    const key = patch.labAssembly
+    if (['day', 'cloud', 'dusk', 'night'].includes(patch.labLight)) this.settings.labLight = patch.labLight
+    const key = patch.labLight === 'night' ? 'foundry' : patch.labAssembly
     if (key !== this.settings.labAssembly && (key === 'foundry' || this.assemblies.has(key))) {
       this.activeMotion()?.reset()
       this.settings.labAssembly = key
+      if (key !== 'foundry' && this.settings.labLight === 'night') this.settings.labLight = 'day'
     }
   }
   activeMotion() {
@@ -320,12 +326,18 @@ export class TerrainLab {
     this.foundry.visible = labAssembly === 'foundry'
     if (this.fittings) this.fittings.visible = this.foundry.visible && labDecor
     for (const [key, {group}] of this.assemblies) group.visible = key === labAssembly
+    const night = this.settings.labLight === 'night'
+    this.surface.deckSkyGain.value = night ? .16 : 1
+    if (night) this.shift ??= new NightShift(this.root.getObjectByName('lab.road'), this.surface, this.weather)
+    this.shift?.show(night, labDecor, vegetation)
   }
-  update(time) {
+  update(time, flash, shadows, poses) {
+    if (this.shift?.root.visible) this.shift.update(time, flash, shadows, poses)
     if (this.settings.labDecor) this.activeMotion().update(time)
     else this.activeMotion().reset()
   }
   dispose() {
+    this.shift?.dispose()
     this.ambient?.dispose()
     this.annex.removeFromParent()
     for (const {group, ambient} of this.assemblies.values()) {

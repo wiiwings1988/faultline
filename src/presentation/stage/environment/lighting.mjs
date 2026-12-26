@@ -16,6 +16,16 @@ const BIOME_LIGHTS = Object.freeze({
 })
 
 const tmpBlend = new T.Color()
+const tmpBaseSky = new T.Color()
+const tmpBaseGround = new T.Color()
+const tmpBaseKey = new T.Color()
+const tmpSkyAcc = new T.Color()
+const tmpGroundAcc = new T.Color()
+const tmpKeyAcc = new T.Color()
+const tmpIndSky = new T.Color()
+const tmpIndGround = new T.Color()
+const tmpIndKey = new T.Color()
+const tmpIndRim = new T.Color()
 
 /** One lighting rig for actors and both interchangeable scene implementations. */
 export class Lighting {
@@ -24,6 +34,8 @@ export class Lighting {
     this.sky=new T.HemisphereLight(0xe8f2ff,0xb3a396,1.46)
     this.key=new T.DirectionalLight(0xffedd5,2.31)
     this.key.castShadow=true
+    this.key.shadow.autoUpdate=false
+    this.key.shadow.needsUpdate=true
     this.key.shadow.mapSize.set(2048,2048)
     Object.assign(this.key.shadow.camera,{left:-920,right:920,top:920,bottom:-920,near:30,far:3800})
     this.key.shadow.camera.updateProjectionMatrix()
@@ -32,6 +44,20 @@ export class Lighting {
     this.rim=new T.DirectionalLight(0xbadfff,1.2);this.rim.position.set(50,50,-100)
     this.front=new T.DirectionalLight(0xe5f0ff,.34);this.front.position.set(0,55,150)
     scene.add(this.sky,this.key,this.key.target,this.rim,this.front)
+  }
+  setShadowQuality(profile){
+    if(!profile)return
+    const enabled=profile.shadows!==false
+    this.key.castShadow=enabled
+    const size=Math.max(256,Math.round(Number(profile.shadowMapSize)||2048))
+    if(this.key.shadow.mapSize.x!==size||this.key.shadow.mapSize.y!==size){
+      if(this.key.shadow.map){
+        this.key.shadow.map.dispose()
+        this.key.shadow.map=null
+      }
+      this.key.shadow.mapSize.set(size,size)
+    }
+    if(enabled)this.key.shadow.needsUpdate=true
   }
   update(center,settings,flash=0,bounds){
     const storm=hasRelief(settings.map)
@@ -48,40 +74,93 @@ export class Lighting {
       this.key.shadow.camera.updateProjectionMatrix()
     }
     // Snap light target to proportional world steps to prevent panning shadow shimmer.
-    const snap=Math.max(2,Math.round((extent*2)/2048)*2)
+    const mapRes=this.key.shadow.mapSize.x||2048
+    const snap=Math.max(2,Math.round((extent*2)/mapRes)*2)
     const x=Math.round(center.x/snap)*snap,z=Math.round(center.y/snap)*snap
     const scaleRatio=extent/920
     this.key.shadow.bias=storm?-.000045*Math.max(.75,scaleRatio):-.00018*Math.max(.6,scaleRatio)
     this.key.shadow.normalBias=(storm?.24:.68)*Math.max(.55,scaleRatio)
     this.key.position.set(x-860*distance,1450*distance,z-620*distance);this.key.target.position.set(x,0,z)
-    const whitebox=settings.scene==='whitebox',snow=settings.weather==='snow',rain=settings.weather==='rain',sand=settings.weather==='sand'
+    const whitebox=settings.scene==='whitebox'
+    const blend=settings.weatherBlend
+    const wRain=whitebox?0:(blend?blend.weights.rain:(settings.weather==='rain'?1:0))
+    const wSnow=whitebox?0:(blend?blend.weights.snow:(settings.weather==='snow'?1:0))
+    const wSand=whitebox?0:(blend?blend.weights.sand:(settings.weather==='sand'?1:0))
+    const wClear=Math.max(0,1-wRain-wSnow-wSand)
     this.scene.background=null
     const biome=!whitebox?BIOME_LIGHTS[settings.style]:null
     this.sky.color.setHex(whitebox?0xe8f2ff:(biome?.sky??0xa7c3db))
     this.sky.groundColor.setHex(whitebox?0xb3a396:(biome?.ground??0x66685c))
     this.key.color.setHex(whitebox?0xffedd5:(biome?.key??0xffe1b9))
     this.rim.color.setHex(whitebox?0xbadfff:(biome?.rim??0xbadfff))
-    if(!whitebox){
-      if(snow){
-        this.sky.color.lerp(tmpBlend.setHex(0xd3e9ff),.58)
-        this.sky.groundColor.lerp(tmpBlend.setHex(0x95aac0),.62)
-        this.key.color.lerp(tmpBlend.setHex(0xfff4e7),.50)
-      }else if(rain){
-        this.sky.color.lerp(tmpBlend.setHex(0x819bad),.68)
-        this.sky.groundColor.multiplyScalar(.82)
-        this.key.color.lerp(tmpBlend.setHex(0xd9e8f2),.70)
-      }else if(sand){
-        this.sky.color.lerp(tmpBlend.setHex(0xcab08c),.48)
-        this.sky.groundColor.lerp(tmpBlend.setHex(0x8b6742),.55)
-        this.key.color.lerp(tmpBlend.setHex(0xffd7a0),.50)
+    if(!whitebox&&(wRain>0||wSnow>0||wSand>0)){
+      // Scale the temporary colour only. The base colours are reused by
+      // every contributing weather front during a transition.
+      tmpBaseSky.copy(this.sky.color)
+      tmpBaseGround.copy(this.sky.groundColor)
+      tmpBaseKey.copy(this.key.color)
+      tmpSkyAcc.copy(tmpBaseSky).multiplyScalar(wClear)
+      tmpGroundAcc.copy(tmpBaseGround).multiplyScalar(wClear)
+      tmpKeyAcc.copy(tmpBaseKey).multiplyScalar(wClear)
+      if(wSnow>0){
+        tmpSkyAcc.add(tmpBlend.copy(tmpBaseSky).lerp(this.sky.color.setHex(0xd3e9ff),.58).multiplyScalar(wSnow))
+        tmpGroundAcc.add(tmpBlend.copy(tmpBaseGround).lerp(this.sky.groundColor.setHex(0x95aac0),.62).multiplyScalar(wSnow))
+        tmpKeyAcc.add(tmpBlend.copy(tmpBaseKey).lerp(this.key.color.setHex(0xfff4e7),.50).multiplyScalar(wSnow))
       }
+      if(wRain>0){
+        tmpSkyAcc.add(tmpBlend.copy(tmpBaseSky).lerp(this.sky.color.setHex(0x819bad),.68).multiplyScalar(wRain))
+        tmpGroundAcc.add(tmpBlend.copy(tmpBaseGround).multiplyScalar(.82*wRain))
+        tmpKeyAcc.add(tmpBlend.copy(tmpBaseKey).lerp(this.key.color.setHex(0xd9e8f2),.70).multiplyScalar(wRain))
+      }
+      if(wSand>0){
+        tmpSkyAcc.add(tmpBlend.copy(tmpBaseSky).lerp(this.sky.color.setHex(0xcab08c),.48).multiplyScalar(wSand))
+        tmpGroundAcc.add(tmpBlend.copy(tmpBaseGround).lerp(this.sky.groundColor.setHex(0x8b6742),.55).multiplyScalar(wSand))
+        tmpKeyAcc.add(tmpBlend.copy(tmpBaseKey).lerp(this.key.color.setHex(0xffd7a0),.50).multiplyScalar(wSand))
+      }
+      this.sky.color.copy(tmpSkyAcc)
+      this.sky.groundColor.copy(tmpGroundAcc)
+      this.key.color.copy(tmpKeyAcc)
     }
     const skyMul=biome?.skyMul??1,keyMul=biome?.keyMul??1
-    this.sky.intensity=whitebox?1.46:(rain?1.35:snow?1.62:1.42)*skyMul
-    this.key.intensity=(whitebox?2.31:(rain?1.70:2.46)*keyMul)+flash*4.5
-    this.rim.intensity=whitebox?1.2:rain?.55:.88
+    this.sky.intensity=whitebox?1.46:(1.42*(wClear+wSand)+1.35*wRain+1.62*wSnow)*skyMul
+    this.key.intensity=(whitebox?2.31:(2.46*(1-wRain)+1.70*wRain)*keyMul)+flash*4.5
+    this.rim.intensity=whitebox?1.2:(.88*(1-wRain)+.55*wRain)
     this.front.intensity=whitebox?.34:.27
-    if(settings.map==='lab'&&settings.labLight==='dusk'){
+    if(!whitebox&&settings.map==='storm'&&settings.style==='road'){
+      const indWeight=T.MathUtils.clamp(1-wSnow-wSand,0,1)
+      if(indWeight>.001){
+        // Retain silhouette light for the army as the cloud deck cuts the sun.
+        // Never drive lightning or the wind from the precipitation amount.
+        const rainAmt=blend?blend.rain:(settings.weather==='rain'?(settings.intensity??.75):0)
+        const r=T.MathUtils.clamp(rainAmt,0,1)
+        const cloud=.44*r+.56*T.MathUtils.smoothstep(r,0,1)
+        tmpIndKey.setHex(0xffe3c5).lerp(tmpBlend.setHex(0xb1d4e6),cloud)
+        tmpIndSky.setHex(0xc1d3e5).lerp(tmpBlend.setHex(0x88a8b8),cloud)
+        tmpIndGround.setHex(0x998072).lerp(tmpBlend.setHex(0x504940),cloud)
+        tmpIndRim.setHex(0xcbe0ef).lerp(tmpBlend.setHex(0xa3d4e4),cloud)
+        this.key.color.lerp(tmpIndKey,indWeight)
+        this.key.intensity+=(2.94-2.32*cloud+flash*4.5-this.key.intensity)*indWeight
+        this.sky.color.lerp(tmpIndSky,indWeight)
+        this.sky.groundColor.lerp(tmpIndGround,indWeight)
+        this.sky.intensity+=(1.5-.71*cloud-this.sky.intensity)*indWeight
+        this.rim.color.lerp(tmpIndRim,indWeight)
+        this.rim.intensity+=(.83-.13*cloud-this.rim.intensity)*indWeight
+        this.front.intensity+=(.31-.085*cloud-this.front.intensity)*indWeight
+      }
+    }
+    if(settings.map==='lab'&&settings.labLight==='night'&&!whitebox){
+      // A break in the clouds behind the lane picks out silhouette edges.
+      // The flash only affects the key, leaving the incandescent practicals warm.
+      this.key.position.set(x+425*distance,1030*distance,z-1420*distance)
+      this.key.color.setHex(0xb6d9ee)
+      this.key.intensity=.51+flash*4.4
+      this.sky.color.setHex(0x899fac)
+      this.sky.groundColor.setHex(0x65564c)
+      this.sky.intensity=.36
+      this.rim.color.setHex(0x99c6cf)
+      this.rim.intensity=.32
+      this.front.intensity=.105
+    }else if(settings.map==='lab'&&settings.labLight==='dusk'){
       this.key.position.set(x+1310*distance,760*distance,z-780*distance)
       this.key.color.setHex(0xffaf78)
       this.key.intensity=2.35+flash*4.5

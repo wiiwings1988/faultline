@@ -51,21 +51,32 @@ export class Weather {
  }
  update(time,settings={},camera){
   if(this.relief&&camera?.bounds)this.placeWindow(camera)
+  const blend=settings.weatherBlend??null
   this.kind=settings.weather??'clear';this.intensity=T.MathUtils.clamp(settings.intensity??.72,0,1)
-  this.wind.configure(settings);updateWindUniforms(this.uniforms,this.wind,time)
+  const windSettings=blend?{windStrength:blend.windStrength,windDirection:blend.windDirection}:settings
+  this.wind.configure(windSettings);updateWindUniforms(this.uniforms,this.wind,time)
   this.flight.bearing.value=T.MathUtils.degToRad(this.wind.direction)
-  this.flight.intensity.value=this.intensity
+  const rainIntensity=blend?blend.rain:(this.kind==='rain'?this.intensity:0)
+  const snowIntensity=blend?blend.snow:(this.kind==='snow'?this.intensity:0)
+  this.flight.intensity.value=rainIntensity
+  this.flight.snowIntensity.value=snowIntensity
+  this.flight.industrial.value=settings.industrial?1:0
   const phase=((time-3.3)%11.7+11.7)%11.7
-  const thunder=T.MathUtils.clamp(settings.thunder??0,0,1)
-  this.flash=this.kind==='rain'?thunder*(Math.exp(-Math.pow(phase/.055,2))+.62*Math.exp(-Math.pow((phase-.17)/.045,2))):0
+  const thunder=blend?blend.thunder:(this.kind==='rain'?T.MathUtils.clamp(settings.thunder??0,0,1):0)
+  this.flash=thunder*(Math.exp(-Math.pow(phase/.055,2))+.62*Math.exp(-Math.pow((phase-.17)/.045,2)))
   this.bolt.visible=this.flash>.015;this.bolt.material.opacity=this.flash*.9
-  this.precipitation.update(this.kind,this.intensity)
-  this.impacts.update(this.kind,this.precipitation.rain.geometry.instanceCount)
-  this.volume.update(this.kind,this.intensity,camera?.camera??camera,this.scene)
+  this.precipitation.update(this.kind,this.intensity,blend)
+  this.impacts.update('rain',this.precipitation.rain.geometry.instanceCount)
+  this.volume.update(this.kind,this.intensity,camera?.camera??camera,this.scene,blend)
  }
  /** The owning stage supplies depth from its own renderer and camera. */
  setDepth(texture,width,height){
   this.volume.setDepth(texture,width,height)
+ }
+ setQualityProfile(profile){
+  if(!profile)return
+  this.precipitation.setDensityScale(profile.weatherParticleScale??1)
+  this.volume.setStepCount(profile.sandSteps??8)
  }
 
  stats(){return {weather:this.kind,rain:this.precipitation.rain.geometry.instanceCount,snow:this.precipitation.snow.geometry.instanceCount,events:this.wind.events.length,volume:this.volume.mesh.visible,depth:this.volume.hasRealDepth,flash:this.flash}}

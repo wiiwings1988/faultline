@@ -1,3 +1,4 @@
+import { detAtan2 } from '../units/det-math.ts'
 import type { Actor } from './actor.ts'
 import type { Movement } from './movement.ts'
 import { distance } from './path.ts'
@@ -65,7 +66,7 @@ export function stepMedic(e: Actor, world: World, movement: Movement): void {
   e.healingTarget = undefined
   if (patient) {
     e.route.reset()
-    e.angle = e.hullAngle = Math.atan2(patient.y - e.y, patient.x - e.x)
+    e.angle = e.hullAngle = detAtan2(patient.y - e.y, patient.x - e.x)
     if (e.energy < 1) return
     const hp = Math.min(patient.maxHp - patient.hp, MEDIC.healingPerSecond / HZ)
     patient.hp += hp

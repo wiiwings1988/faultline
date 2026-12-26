@@ -1,5 +1,5 @@
-import {AdditiveBlending, Matrix4, Vector3} from 'three'
-import {D} from '../../domain/shared.ts'
+import {AdditiveBlending, DetachedBindMode, Matrix4, Vector3} from 'three'
+import {D, isEnemyOfViewer, isOwnedByViewer} from '../../domain/shared.ts'
 import {healthColor} from '../health.ts'
 import {heatBar, isRedHot} from '../firebat-heat.ts'
 import {RENDER_ORDER} from '../render-order.mjs'
@@ -8,55 +8,135 @@ import {elevation} from './camera.mjs'
 const point = new Vector3(), view = new Matrix4()
 const profiles = new WeakMap()
 const roofs = new WeakMap()
+const supportCache = new WeakMap()
 const suitTop = new Set(['Chassis', 'Helmet', 'Cobalt_shell', 'Cast_iron_shell', 'Shoulder_L', 'Shoulder_R'])
+
+const PROFILE_DIRS = Array.from({length: 24}, (_, i) => {
+  const a = i * Math.PI / 12
+  return new Vector3(Math.cos(a), 1 / Math.tan(elevation), Math.sin(a))
+})
+
+// 64 Fibonacci-sphere directions + cardinal axes so static meshes of any local rotation
+// or non-uniform construction squash match exact vertex roofs to <0.1 px at any yaw/zoom.
+const SUPPORT_DIRS = (() => {
+  const dirs = []
+  const n = 64
+  const golden = Math.PI * (3 - Math.sqrt(5))
+  for (let i = 0; i < n; i++) {
+    const y = 1 - (i / (n - 1)) * 2
+    const r = Math.sqrt(Math.max(0, 1 - y * y))
+    const theta = golden * i
+    dirs.push(Math.cos(theta) * r, y, Math.sin(theta) * r)
+  }
+  dirs.push(1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1)
+  return dirs
+})()
+
+function staticSupportVerts(geo) {
+  let verts = supportCache.get(geo)
+  if (verts !== undefined) return verts
+  const pos = geo?.attributes?.position
+  if (!pos || pos.count === 0) {
+    supportCache.set(geo, null)
+    return null
+  }
+  if (pos.count <= 48) {
+    verts = new Float32Array(pos.count * 3)
+    for (let i = 0; i < pos.count; i++) {
+      verts[i * 3] = pos.getX(i)
+      verts[i * 3 + 1] = pos.getY(i)
+      verts[i * 3 + 2] = pos.getZ(i)
+    }
+    supportCache.set(geo, verts)
+    return verts
+  }
+  const picked = new Set()
+  for (let d = 0; d < SUPPORT_DIRS.length; d += 3) {
+    const dx = SUPPORT_DIRS[d], dy = SUPPORT_DIRS[d + 1], dz = SUPPORT_DIRS[d + 2]
+    let best = -Infinity, bestIdx = 0
+    for (let i = 0; i < pos.count; i++) {
+      const s = pos.getX(i) * dx + pos.getY(i) * dy + pos.getZ(i) * dz
+      if (s > best) { best = s; bestIdx = i }
+    }
+    picked.add(bestIdx)
+  }
+  verts = new Float32Array(picked.size * 3)
+  let o = 0
+  for (const idx of picked) {
+    verts[o++] = pos.getX(idx)
+    verts[o++] = pos.getY(idx)
+    verts[o++] = pos.getZ(idx)
+  }
+  supportCache.set(geo, verts)
+  return verts
+}
 
 function roof(mesh, m) {
   const last = roofs.get(mesh)
   if (last && last.x === m[1] && last.y === m[5] && last.z === m[9]) return m[13] + last.top
-  const a = mesh.geometry.attributes.position.array
+  const verts = staticSupportVerts(mesh.geometry)
+  if (!verts) return -Infinity
+  const m1 = m[1], m5 = m[5], m9 = m[9]
   let top = -Infinity
-  for (let i = 0; i < a.length; i += 3) top = Math.max(top, m[1] * a[i] + m[5] * a[i + 1] + m[9] * a[i + 2])
-  roofs.set(mesh, {x: m[1], y: m[5], z: m[9], top})
+  for (let i = 0; i < verts.length; i += 3) {
+    const y = m1 * verts[i] + m5 * verts[i + 1] + m9 * verts[i + 2]
+    if (y > top) top = y
+  }
+  roofs.set(mesh, {x: m1, y: m5, z: m9, top})
   return m[13] + top
 }
 
+const bestScratch = new Float64Array(PROFILE_DIRS.length)
+const idScratch = new Int32Array(PROFILE_DIRS.length)
+
 function profile(mesh) {
   const {geometry} = mesh
-  if (profiles.has(geometry)) return profiles.get(geometry)
+  const cached = profiles.get(geometry)
+  if (cached !== undefined) return cached
   const {position, skinIndex} = geometry.attributes
-  const suit = mesh.skeleton?.getBoneByName('Helmet')
-  const directions = Array.from({length: 24}, (_, i) => {
-    const a = i * Math.PI / 12
-    return new Vector3(Math.cos(a), 1 / Math.tan(elevation), Math.sin(a))
-  })
-  const best = directions.map(() => -Infinity), ids = []
+  if (!position || position.count === 0) {
+    const empty = new Uint32Array(0)
+    profiles.set(geometry, empty)
+    return empty
+  }
+  const suit = Boolean(mesh.skeleton?.getBoneByName('Helmet'))
+  bestScratch.fill(-Infinity)
+  idScratch.fill(-1)
   for (let i = 0; i < position.count; i++) {
-    if (suit && !suitTop.has(mesh.skeleton.bones[skinIndex.getX(i)]?.name)) continue
+    if (suit && skinIndex && !suitTop.has(mesh.skeleton.bones[skinIndex.getX(i)]?.name)) continue
     mesh.getVertexPosition(i, point)
-    for (let j = 0; j < directions.length; j++) {
-      const d = point.dot(directions[j])
-      if (d > best[j]) { best[j] = d; ids[j] = i }
+    for (let j = 0; j < PROFILE_DIRS.length; j++) {
+      const d = point.dot(PROFILE_DIRS[j])
+      if (d > bestScratch[j]) {
+        bestScratch[j] = d
+        idScratch[j] = i
+      }
     }
+  }
+  const picked = new Set()
+  for (let j = 0; j < PROFILE_DIRS.length; j++) {
+    if (idScratch[j] >= 0) picked.add(idScratch[j])
   }
   // A folded silhouette cannot predict which corner of the extended
   // launchers will be highest. Keep the eight extrema per moving part,
   // without skinning the four complete meshes for every health bar.
-  if (mesh.userData.podProfile) {
-    const parts = mesh.skeleton.bones.map(b=>/^(Pod|Lid)[RL]$/.test(b.name)
-      ? Array.from({length:8},()=>({value:-Infinity,index:-1})) : null)
-    for(let i=0;i<position.count;i++){
-      const corners=parts[skinIndex.getX(i)]
-      if(!corners)continue
-      const x=position.getX(i),y=position.getY(i),z=position.getZ(i)
-      for(let k=0;k<8;k++){
-        const value=(k&1?x:-x)+(k&2?y:-y)+(k&4?z:-z)
-        if(value>corners[k].value){corners[k].index=i;corners[k].value=value}
+  if (mesh.userData.podProfile && skinIndex && mesh.skeleton) {
+    const parts = mesh.skeleton.bones.map(b => /^(Pod|Lid)[RL]$/.test(b.name)
+      ? Array.from({length: 8}, () => ({value: -Infinity, index: -1})) : null)
+    for (let i = 0; i < position.count; i++) {
+      const corners = parts[skinIndex.getX(i)]
+      if (!corners) continue
+      const x = position.getX(i), y = position.getY(i), z = position.getZ(i)
+      for (let k = 0; k < 8; k++) {
+        const value = (k & 1 ? x : -x) + (k & 2 ? y : -y) + (k & 4 ? z : -z)
+        if (value > corners[k].value) { corners[k].index = i; corners[k].value = value }
       }
     }
-    for (const corners of parts) if(corners)
-      for (const corner of corners) if(corner.index>=0) ids.push(corner.index)
+    for (const corners of parts) if (corners) {
+      for (const corner of corners) if (corner.index >= 0) picked.add(corner.index)
+    }
   }
-  const indices = [...new Set(ids)]
+  const indices = Uint32Array.from(picked)
   profiles.set(geometry, indices)
   return indices
 }
@@ -119,15 +199,15 @@ function measureBuilding(root, inverse, x, y) {
   if (Number.isFinite(rx) && rx > 0) return {cx, cy, rx, ry: rx * ratio}
 }
 
-export function buildingEllipse(camera, actor) {
-  if (!actor || actor.e.team !== 0 || !D[actor.e.kind].building || (actor.e.build ?? 1) < 1) return
+export function buildingEllipse(camera, actor, frame = undefined) {
+  if (!actor || !isOwnedByViewer(actor.e.team, frame) || !D[actor.e.kind].building || (actor.e.build ?? 1) < 1) return
   const world = actor.base.matrixWorld.elements
   if (world[12] !== actor.base.position.x || world[14] !== actor.base.position.z) return
   const {root} = actor.body
   const inverse = camera.camera.matrixWorldInverse
   const {x, y} = point.setFromMatrixPosition(root.matrixWorld).applyMatrix4(inverse)
   let cached = buildingHulls.get(root)
-  const count = root.children.length, last = root.children[count - 1]
+  const count = root.children.length, last = count > 0 ? root.children[count - 1] : null
   if (!cached || cached.count !== count || cached.last !== last || cached.kind !== actor.e.kind) {
     cached = {count, last, kind: actor.e.kind, hull: measureBuilding(root, inverse, x, y)}
     buildingHulls.set(root, cached)
@@ -144,61 +224,98 @@ export function buildingEllipse(camera, actor) {
 
 export function overhead(camera, root) {
   const {width, height} = camera.rect
-  let center = point.setFromMatrixPosition(root.matrixWorld).applyMatrix4(camera.camera.matrixWorldInverse).x
+  const inv = camera.camera.matrixWorldInverse
+  let center = point.setFromMatrixPosition(root.matrixWorld).applyMatrix4(inv).x
   let top = -Infinity
+  let sampledHelmet = false
   root.traverseVisible(mesh => {
     if (!isOverheadHullMesh(mesh)) return
-    view.multiplyMatrices(camera.camera.matrixWorldInverse, mesh.matrixWorld)
+    view.multiplyMatrices(inv, mesh.matrixWorld)
     if (!mesh.isSkinnedMesh) {
       top = Math.max(top, roof(mesh, view.elements))
       return
     }
+    const detached = mesh.bindMode === DetachedBindMode
+    const boneToView = detached ? view : inv
     const head = mesh.skeleton?.getBoneByName('B1_Head')
     if (head) {
       // Detached 01A joints are in model space. A standing hull profile
       // cannot predict the top of the lowered helmet or the spread feet.
-      const p = point.setFromMatrixPosition(head.matrixWorld).applyMatrix4(view)
+      const p = point.setFromMatrixPosition(head.matrixWorld).applyMatrix4(boneToView)
       center = p.x
-      top = Math.max(top, p.y + .15 * Math.hypot(view.elements[1],view.elements[5],view.elements[9]))
+      const ve = boneToView.elements
+      top = Math.max(top, p.y + 0.15 * Math.hypot(ve[1], ve[5], ve[9]))
       return
     }
-    const helmet = mesh.skeleton?.getBoneByName('Helmet')
-    if (helmet) center = point.setFromMatrixPosition(helmet.matrixWorld).applyMatrix4(view).x
-    for (const i of profile(mesh)) {
-      top = Math.max(top, mesh.getVertexPosition(i, point).applyMatrix4(view).y)
+    if (!sampledHelmet) {
+      const helmet = mesh.skeleton?.getBoneByName('Helmet')
+      if (helmet) {
+        center = point.setFromMatrixPosition(helmet.matrixWorld).applyMatrix4(boneToView).x
+        sampledHelmet = true
+      }
+    }
+    const indices = profile(mesh)
+    for (let k = 0; k < indices.length; k++) {
+      const y = mesh.getVertexPosition(indices[k], point).applyMatrix4(view).y
+      if (y > top) top = y
     }
   })
   if (!Number.isFinite(top)) {
-    top = point.setFromMatrixPosition(root.matrixWorld).applyMatrix4(camera.camera.matrixWorldInverse).y + 24
+    top = point.setFromMatrixPosition(root.matrixWorld).applyMatrix4(inv).y + 24
   }
   return {x: width / 2 + center * camera.scale, y: height / 2 - top * camera.scale}
+}
+
+function fillRect(g, color, x, y, w, h) {
+  g.fillStyle = color
+  g.fillRect(x, y, w, h)
 }
 
 export class Vitals {
   constructor(canvas) {
     this.canvas = canvas
     this.g = canvas.getContext('2d')
+    this.marks = []
+    this.placed = []
+    this.pillWidths = new Map()
+    this.pillFont = ''
+    this.hadContent = true
+    this.lastPaintSig = ''
   }
   resize({width, height}, ratio) {
-    this.canvas.width = Math.round(width * ratio)
-    this.canvas.height = Math.round(height * ratio)
+    this.canvas.width = Math.max(1, Math.round(width * ratio))
+    this.canvas.height = Math.max(1, Math.round(height * ratio))
+    this.pillWidths.clear()
+    this.pillFont = ''
+    this.hadContent = true
+    this.lastPaintSig = ''
   }
-  draw(camera, actors, selection) {
+  draw(camera, actors, selection, frame = undefined) {
     const {width, height} = this.canvas
     const sx = width / camera.rect.width, sy = height / camera.rect.height
     const px = Math.max(1, Math.round(sx))
     const bar = Math.round(sy * (camera.scale < 1 ? 3 : camera.scale < 2.5 ? 4 : 5))
     const gap = Math.round(sy * Math.min(5, Math.max(2, camera.scale * 1.65)))
     const second = px + Math.round(2 * sy)
-    this.g.clearRect(0, 0, width, height)
-    const marks = []
+    const vb = camera.bounds()
+    const minX = vb.x - 240, maxX = vb.x + vb.w + 240
+    // High-ground terrain (+256) and air elevation (+62) shift world Z southward in the 40° orthographic projection.
+    const minY = vb.y - 260, maxY = vb.y + vb.h + 520
+    const marks = this.marks
+    marks.length = 0
+    const pills = []
     for (const {body, e} of actors) {
-      if (e.kind === 'ore' || e.kind === 'sc2_mineral' || e.kind === 'sc2_geyser' || e.hp <= 0) continue
+      if (e.hp <= 0) continue
+      if (Number.isFinite(e.x) && Number.isFinite(e.y) && (e.x < minX || e.x > maxX || e.y < minY || e.y > maxY)) continue
+      if (isOwnedByViewer(e.team, frame) && e.workers !== undefined && e.workersMax !== undefined) {
+        pills.push({body, e})
+      }
+      if (e.kind === 'ore' || e.kind === 'sc2_mineral' || e.kind === 'sc2_geyser') continue
       const stat = D[e.kind], selected = selection.has(e.id)
       const fullHp = e.maxHp ?? stat.hp
       const fullShields = e.maxShields ?? 0
       const shieldsDamaged = fullShields > 0 && (e.shields ?? fullShields) < fullShields
-      if (!selected && !e.team && e.hp >= fullHp && !shieldsDamaged && !e.firing && !e.queue?.length && !e.research && e.firebat?.mode !== 'vent') continue
+      if (!selected && isOwnedByViewer(e.team, frame) && e.hp >= fullHp && !shieldsDamaged && !e.firing && !e.queue?.length && !e.research && e.firebat?.mode !== 'vent') continue
       const p = overhead(camera, body.root)
       const w = Math.round(sx * Math.min(96, Math.max(24, stat.r * 1.45 * camera.scale)))
       const shieldH = fullShields > 0 ? Math.max(2 * px, Math.round(bar * 0.72)) + px : 0
@@ -216,68 +333,117 @@ export class Vitals {
       if (y + h <= 0 || y >= height || x + w <= 0 || x >= width) continue
       const life = Math.max(0, Math.min(1, e.hp / Math.max(1, fullHp)))
       const cells = Math.min(16, Math.max(4, Math.ceil(fullHp / 30)), Math.floor(w / (4 * sx)))
-      marks.push({x, y, w, h, life, shieldH, shieldFrac, cells, value, isEnergy, isTimedLife, e, priority: (selected ? 2 : 0) + 1 - life * 0.7 - (fullShields > 0 ? shieldFrac * 0.3 : 0.3)})
+      const hostile = frame ? isEnemyOfViewer(e.team, frame) : Boolean(e.team)
+      marks.push({x, y, w, h, life, shieldH, shieldFrac, cells, value, isEnergy, isTimedLife, hostile, e, priority: (selected ? 2 : 0) + 1 - life * 0.7 - (fullShields > 0 ? shieldFrac * 0.3 : 0.3)})
     }
-    const placed = []
-    for (const m of marks.sort((a, b) => b.priority - a.priority)) {
-      if (placed.some(b => m.x < b.x + b.w + px && b.x < m.x + m.w + px && m.y < b.y + b.h + px && b.y < m.y + m.h + px)) continue
+    if (!marks.length && !pills.length) {
+      if (this.hadContent) {
+        this.g.clearRect(0, 0, width, height)
+        this.hadContent = false
+        this.lastPaintSig = ''
+      }
+      return
+    }
+    const placed = this.placed
+    placed.length = 0
+    if (marks.length > 1) marks.sort((a, b) => b.priority - a.priority)
+    let sig = `${width}x${height}:${px}:${bar}:${marks.length}:${pills.length}`
+    for (let i = 0; i < marks.length; i++) {
+      const m = marks[i]
+      let overlaps = false
+      for (let j = 0; j < placed.length; j++) {
+        const b = placed[j]
+        if (m.x < b.x + b.w + px && b.x < m.x + m.w + px && m.y < b.y + b.h + px && b.y < m.y + m.h + px) {
+          overlaps = true
+          break
+        }
+      }
+      if (overlaps) continue
       placed.push(m)
-      this.paint(m, px, bar, sy)
+      sig += `|${m.x},${m.y},${m.w},${m.h},${Math.round(m.life * 100)},${Math.round(m.shieldFrac * 100)},${Math.round(m.value * 100)},${m.hostile ? 1 : 0}`
     }
-    // Draw SCV worker saturation pills (e.g. 8/16, 3/3) above player bases & refineries
-    for (const {body, e} of actors) {
-      if (e.team !== 0 || e.workers === undefined || e.workersMax === undefined || e.hp <= 0) continue
-      const p = overhead(camera, body.root)
-      const cx = Math.round(p.x * sx), cy = Math.round(p.y * sy) - gap - bar - 2 * px - Math.round(14 * sy)
-      if (cy < 4 || cy >= height || cx < 10 || cx >= width - 10) continue
-      const over = e.workers > e.workersMax
-      const label = `${e.workers}/${e.workersMax}`
-      this.g.font = `700 ${Math.max(10, Math.round(11 * sy))}px "DIN Alternate",system-ui,sans-serif`
-      const tw = Math.ceil(this.g.measureText(label).width) + Math.round(8 * sx)
+    let pillCoords = null
+    const yOff = gap + bar + 2 * px + Math.round(14 * sy)
+    if (pills.length) {
+      pillCoords = []
+      for (let i = 0; i < pills.length; i++) {
+        const {body, e} = pills[i]
+        const p = overhead(camera, body.root)
+        const cx = Math.round(p.x * sx), cy = Math.round(p.y * sy) - yOff
+        if (cy < 4 || cy >= height || cx < 10 || cx >= width - 10) continue
+        pillCoords.push({cx, cy, workers: e.workers, workersMax: e.workersMax})
+        sig += `^${cx},${cy},${e.workers}/${e.workersMax}`
+      }
+    }
+    if (sig === this.lastPaintSig) return
+    this.lastPaintSig = sig
+    this.g.clearRect(0, 0, width, height)
+    this.hadContent = true
+    for (let i = 0; i < placed.length; i++) {
+      this.paint(placed[i], px, bar)
+    }
+    if (pillCoords?.length) {
+      const font = `700 ${Math.max(10, Math.round(11 * sy))}px "DIN Alternate",system-ui,sans-serif`
+      if (this.pillFont !== font) {
+        this.pillFont = font
+        this.pillWidths.clear()
+      }
+      const g = this.g
+      g.font = font
+      g.lineWidth = px
+      g.textAlign = 'center'
+      g.textBaseline = 'middle'
       const th = Math.round(14 * sy)
-      this.g.fillStyle = over ? '#4d1814d9' : '#0b1822d9'
-      this.g.fillRect(cx - tw / 2, cy - th, tw, th)
-      this.g.strokeStyle = over ? '#ff6e52' : '#4fa8d6'
-      this.g.lineWidth = px
-      this.g.strokeRect(cx - tw / 2, cy - th, tw, th)
-      this.g.fillStyle = over ? '#ff9f88' : '#d9f4ff'
-      this.g.textAlign = 'center'
-      this.g.textBaseline = 'middle'
-      this.g.fillText(label, cx, cy - th / 2)
+      const padW = Math.round(8 * sx)
+      for (let i = 0; i < pillCoords.length; i++) {
+        const {cx, cy, workers, workersMax} = pillCoords[i]
+        const over = workers > workersMax
+        const label = `${workers}/${workersMax}`
+        let tw = this.pillWidths.get(label)
+        if (tw === undefined) {
+          tw = Math.ceil(g.measureText(label).width) + padW
+          this.pillWidths.set(label, tw)
+        }
+        g.fillStyle = over ? '#4d1814d9' : '#0b1822d9'
+        g.fillRect(cx - tw / 2, cy - th, tw, th)
+        g.strokeStyle = over ? '#ff6e52' : '#4fa8d6'
+        g.strokeRect(cx - tw / 2, cy - th, tw, th)
+        g.fillStyle = over ? '#ff9f88' : '#d9f4ff'
+        g.fillText(label, cx, cy - th / 2)
+      }
     }
   }
-  paint({x, y, w, h, life, shieldH, shieldFrac, cells, value, isEnergy, isTimedLife, e}, px, bar) {
+  paint({x, y, w, h, life, shieldH, shieldFrac, cells, value, isEnergy, isTimedLife, hostile, e}, px, bar) {
     const g = this.g
-    const fill = (color, x, y, w, h) => { g.fillStyle = color; g.fillRect(x, y, w, h) }
     const edge = '#040605', inner = w - 2 * px
-    fill(edge, x, y, w, h)
+    fillRect(g, edge, x, y, w, h)
     x += px; y += px
     if (shieldH > 0) {
       const shBar = shieldH - px
-      fill('#122636', x, y, inner, shBar)
+      fillRect(g, '#122636', x, y, inner, shBar)
       const shW = shieldFrac > 0 ? Math.max(1, Math.round(inner * shieldFrac)) : 0
       if (shW > 0) {
-        fill('#34d2ff', x, y, shW, shBar)
-        fill('#aef2ff99', x, y, shW, px)
+        fillRect(g, '#34d2ff', x, y, shW, shBar)
+        fillRect(g, '#aef2ff99', x, y, shW, px)
       }
-      for (let i = 1; i < cells; i++) fill(edge, x + Math.round((inner + px) * i / cells) - px, y, px, shBar)
+      for (let i = 1; i < cells; i++) fillRect(g, edge, x + Math.round((inner + px) * i / cells) - px, y, px, shBar)
       y += shieldH
     }
-    fill('#29312b', x, y, inner, bar)
+    fillRect(g, '#29312b', x, y, inner, bar)
     const hp = Math.max(1, Math.round(inner * life))
-    fill(healthColor(life), x, y, hp, bar)
-    fill('#ffffff47', x, y, hp, px)
-    fill('#00200044', x, y + bar - px, hp, px)
-    for (let i = 1; i < cells; i++) fill(edge, x + Math.round((inner + px) * i / cells) - px, y, px, bar)
-    if (e.team) {
-      fill('#ff4322', x - 2 * px, y - shieldH, px, bar + shieldH)
-      fill('#ff4322', x + inner + px, y - shieldH, px, bar + shieldH)
+    fillRect(g, healthColor(life), x, y, hp, bar)
+    fillRect(g, '#ffffff47', x, y, hp, px)
+    fillRect(g, '#00200044', x, y + bar - px, hp, px)
+    for (let i = 1; i < cells; i++) fillRect(g, edge, x + Math.round((inner + px) * i / cells) - px, y, px, bar)
+    if (hostile) {
+      fillRect(g, '#ff4322', x - 2 * px, y - shieldH, px, bar + shieldH)
+      fillRect(g, '#ff4322', x + inner + px, y - shieldH, px, bar + shieldH)
     }
     if (value) {
       const color = isTimedLife ? '#e8f0f6' : isEnergy ? '#b86bff' : !e.firebat ? '#65cbff' : isRedHot(e.firebat.heat) ? '#ff3928'
         : e.firebat.mode === 'vent' ? '#ff572a' : '#ffb51d'
-      fill('#242d36', x, y + bar + px, inner, h - shieldH - bar - 3 * px)
-      fill(color, x, y + bar + px, Math.round(inner * value), h - shieldH - bar - 3 * px)
+      fillRect(g, '#242d36', x, y + bar + px, inner, h - shieldH - bar - 3 * px)
+      fillRect(g, color, x, y + bar + px, Math.round(inner * value), h - shieldH - bar - 3 * px)
     }
   }
 }

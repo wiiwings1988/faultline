@@ -62,24 +62,32 @@ export function adjacencyDart(){
   return g
 }
 
-function buildDartMaterial() {
-  const exposedU = uniform(0)
+// Reuse the TSL graph across a salvo. Each draw reads the length exposed
+// by its own launcher, even when the two cells fire on different ticks.
+function buildDartColor() {
+  const exposedU = uniform(0).onObjectUpdate(({material}) => material.uniforms.exposed.value)
   const behindTip = varying(positionLocal.z.negate(), 'vDartBehind')
   const n = normalize(normalView)
   const key = max(0.0, dot(n, normalize(vec3(-0.35, 0.83, 0.47))))
   const edge = pow(max(0.0, float(1.0).sub(abs(n.z))), 3.0)
   const tint = varying(vertexColor().rgb.mul(float(0.46).add(key.mul(0.42))).add(vec3(0.052).mul(edge)), 'vDartTint')
 
-  const mat = new MeshBasicNodeMaterial({
-    side: DoubleSide,
-    toneMapped: false,
-  })
-  mat.uniforms = {exposed: exposedU}
-  mat.colorNode = Fn(() => {
+  return Fn(() => {
     If(behindTip.greaterThan(exposedU), () => { Discard() })
     const c = select(behindTip.greaterThan(22.0), vec3(0.80, 0.26, 0.035), tint)
     return min(c, vec3(0.82))
   })()
+}
+
+const dartColor = buildDartColor()
+
+function buildDartMaterial() {
+  const mat = new MeshBasicNodeMaterial({
+    side: DoubleSide,
+    toneMapped: false,
+  })
+  mat.uniforms = {exposed: {value: 0}}
+  mat.colorNode = dartColor
   return mat
 }
 

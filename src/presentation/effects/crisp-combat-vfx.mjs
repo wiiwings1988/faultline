@@ -190,7 +190,7 @@ export class CrispCombatVfx {
 
   /**
    * Pre-compile the hidden ballistic spark `InstancedMesh` and `fwidth()` supersonic Mach shockwave
-   * `ShaderMaterial` offscreen so the first grenade, Baneling, or Siege Tank detonation never stalls.
+   * material offscreen using the same vertex layout as the live effects.
    */
   prewarm(renderer, camera, scene, fieldTarget = null) {
     if (this.#prewarmed || !renderer || !camera || !scene) return
@@ -202,26 +202,16 @@ export class CrispCombatVfx {
     sparkProxy.setMatrixAt(0, tiny)
     sparkProxy.setColorAt(0, this.#col.setHex(0xffffff))
 
-    const waveGeo = new T.PlaneGeometry(2, 2).rotateX(-Math.PI / 2)
-    waveGeo.setAttribute('aWaveState', new T.InstancedBufferAttribute(new Float32Array([0.5, 1.0, 0.05, 1.6]), 4))
-    waveGeo.setAttribute('aWaveColor', new T.InstancedBufferAttribute(new Float32Array([1.0, 0.72, 0.32]), 3))
-    const waveProxy = new T.InstancedMesh(waveGeo, this.#waveMesh.material, 1)
+    const waveProxy = new T.InstancedMesh(this.#waveMesh.geometry, this.#waveMesh.material, 1)
     waveProxy.frustumCulled = false
     waveProxy.setMatrixAt(0, tiny)
 
     const holder = new T.Group()
     holder.add(sparkProxy, waveProxy)
-    this.#warmGroup = { holder, sparkProxy, waveProxy, waveGeo }
-    const cleanup = () => {
-      if (!this.#warmGroup) return
-      holder.clear()
-      sparkProxy.dispose()
-      waveProxy.dispose()
-      waveGeo.dispose()
-      this.#warmGroup = null
-    }
-
-    safeCompile(renderer, holder, camera, scene, fieldTarget).then(cleanup, cleanup)
+    // Keep one detached instance of each until teardown. Disposing the only
+    // render object before the first explosion evicts its WebGPU pipeline.
+    this.#warmGroup = { holder, sparkProxy, waveProxy }
+    return safeCompile(renderer, holder, camera, scene, fieldTarget)
   }
 
   /**
@@ -493,7 +483,6 @@ export class CrispCombatVfx {
       this.#warmGroup.holder.clear()
       this.#warmGroup.sparkProxy.dispose()
       this.#warmGroup.waveProxy.dispose()
-      this.#warmGroup.waveGeo.dispose()
       this.#warmGroup = null
     }
     this.#sparkMesh.removeFromParent()

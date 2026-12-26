@@ -68,7 +68,8 @@ export function renderPlan(root:HTMLElement,plan:PlanView,frame:Frame):void {
 
 export function dispatchStatus(plan:PlanView,frame:Frame):string {
   if (!plan.enabled) return ''
-  const allies=frame.entities.filter(e=>e.team===0)
+  const selfTeam = frame.viewerTeam ?? 0
+  const allies=frame.entities.filter(e=>e.team===selfTeam)
   const ready=(kind:Kind)=>allies.some(e=>e.kind===kind&&(e.build??1)>=1)
   const units=Object.keys(plan.targets) as Product[]
   const queue=allies.flatMap(e=>e.queue??[])

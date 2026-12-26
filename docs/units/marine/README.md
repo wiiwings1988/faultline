@@ -1,5 +1,11 @@
 # 机枪兵 · 单位设定集与制作卡
 
+**2026-12-26 · 齐射性能**　[枪口焰](../../../src/presentation/models/marine/flash.mjs)按射击节奏共享着色节点。每个枪口独立记录喷发时的空间位置、种子和时间，保留每脉冲 11 层效果。阵亡时关闭枪口焰，残骸不替换其材质。见[两名射手的专项用例](../../../tests/marine-volley.test.mjs)和[风暴矿脊实测](../../maps/terrain-art/storm-riverside/06/Siege.md)。
+
+**缩略图 02 · 已接入**　[76 × 76 透明 PNG](../../../assets/units/marine/12/Marine-12-B2-Icon-Full-02-76.png)。按银灰主甲、金色面罩和蓝肩区分 12 B2 与 08 旧稿。已用于自研外观的彩色小图，原版外观仍用原图。
+
+**生命线框 · 2026-12-24**　12 B2 按升级状态显示[常规持枪](../../../assets/units/marine/12/Marine-12-B2-Wire-96.png)或[持盾](../../../assets/units/marine/12/Marine-12-B2-Shield-Wire-140.png)。后者换用侧前视角露出左臂短盾。[离线对照](../../../.work/hud-portraits/wire/wire-main.png) · 主工程构建通过，未实机验证。
+
 人族　/　基础远程步兵　/　`marine`　/　12 B2 · 当前版本看样通过，实时前掌可选　/　2026-12-18
 
 **机枪兵作为高清化流程的首个试点。** 先跑通参考拆解、原画、带动作的基础模型、高低模、局内交付和改版复现，再讨论拓展其他兵种。保留参考动作，依据原模型的装配关系重塑本作外壳。B 的头肩与持枪设计沿用，膝到踝回到原模重新量取。
@@ -10,7 +16,7 @@
 
 [机枪兵通讯看样](../../../StarCraft3.html?portrait=marine&map=training&quick=1)仍用同一主入口。人族默认启用军用 CRT，旧链接的 `radio=crt` 参数可省略。选中时扫屏并伴有横向干扰，实际应答时回扫，指示灯和五根短条亮起。短条表示通话状态，不测量音量。头像与[三族通讯玻璃](../../../tools/art/hud/portraits/README.md#glass)随显示帧更新，模型就绪前仅保留待机底图。构建通过，未实机验收新动效和帧率。
 
-2026-12-24，制作人先看机枪兵，再要求核对三族可用头像并统一占位。[主入口看机枪兵](../../../StarCraft3.html?portrait=marine&map=training&quick=1)自动选中开局的一名陆战队员，未增兵。普通对局可直接点选机枪兵。单选状态和多选卡使用生命线框，右侧通讯窗使用[本地三维头像](../../../assets/placeholder-sc2/hud-portraits/marineportrait.glb)临时占位（`PLACEHOLDER_SC2`）。切换单位后跟随当前选中对象显示对应头像。生产、左侧编组和旧训练场的 08 版头像保留。
+2026-12-24，制作人先看机枪兵，再要求核对三族可用头像并统一占位。[主入口看机枪兵](../../../StarCraft3.html?portrait=marine&map=training&quick=1)自动选中开局的一名陆战队员，未增兵。普通对局可直接点选机枪兵。单选状态和多选卡使用生命线框，右侧通讯窗使用[本地三维头像](../../../assets/placeholder-sc2/hud-portraits/marineportrait.glb)临时占位（`PLACEHOLDER_SC2`）。切换单位后跟随当前选中对象显示对应头像。生产和左侧编组已更新为 12 B2 彩图，旧训练场保留 08 版动态头像。
 
 保留原头像的待机、转头和说话动作。已选机枪兵的语音实际播放时切换说话动作，没有逐音素对口型。未改配音、战场模型、规则或普通开局。整局构建通过。制作人反馈看不到画面后，已从主入口用 Chrome 截取[通讯窗近景](../../../.work/hud-marine-view/Marine-Radio.png)和[整局位置](../../../.work/hud-marine-view/Marine-HUD.png)，画面可见机枪兵和生命线框。仅作看样，未跑回归，动作、语音衔接和混编切换未验收。[三族覆盖、制作与替换](../../../tools/art/hud/portraits/README.md)
 
@@ -33,7 +39,8 @@
 2026-12-18，制作人指定自有机枪兵默认使用 [12 B2](../../../assets/units/marine/12/Marine-12-B2.glb) 和 [SC2 原生动作数据](../../../assets/units/marine/12/Marine-12-B2-Motion.json)。[整局](../../../StarCraft3.html)和[风暴矿脊](../../../StarCraft3.html?map=storm&scenario=sc2&race=terran&ai=terran&roster=custom&skin=custom)均用 `npm run build`。大厅机库、开局、训练和 GM 投放共用同一工厂。已撤销机枪兵专项构建和 `marine` 参数选模。手选全原版外观时仍走原版单位工厂。旧版对照保留在[展示台](../../../UnitShowcase.html?variant=b2&clip=stand#marine12-motion)。
 
 - [主工程加载器](../../../src/presentation/models/marine/source.mjs)直接导入网格与动作，沿用 Stand、Walk、Attack、Death 的原始身体轨道和两套 Root 默认变换。局内状态过渡、移动倍率和死亡退场仍由整局控制。动作以 `PLACEHOLDER_SC2` 标注，保留后续替换要求。[重建说明](../../../tools/art/marine/12/README.md#地图看样)
-- 自有机枪兵当前使用 108,158 面单档基础模型。清单 `runtime` 记录本次运行版本，11 的双档预算留作历史校验。未改变检查点 5 所列几何问题，也未确认最终高低模或发布版。
+- 2026-12-25 补充中/低画质档位程序化减面低模 [Marine-12-B2-Low.glb](../../../assets/units/marine/12/Marine-12-B2-Low.glb)（重建脚本 [build-b2-low.py](../../../tools/art/marine/12/build-b2-low.py)，`108,158 → 10,515` 面、`7.34 MB → 909.9 KB`，原 46 节点/21 骨骼/`inverseBindMatrices` 哈希 `4d46a9b2d2b0`/10 材质与包围盒严格一致，并在运行期合批为单 DrawCall）；高画质档位继续加载原 108,158 面 [Marine-12-B2.glb](../../../assets/units/marine/12/Marine-12-B2.glb)。清单 `runtime.geometryLow` 已登记，`npm run build` 已构建（哈希 `74b184af5cdd`），按收回测试权限约定未运行浏览器实机看样或自动测试，中/低模局内近景观感待制作人复核。
+- 清单 `runtime` 记录本次运行版本，11 的双档预算留作历史校验。未改变检查点 5 所列几何问题，也未确认最终高模精雕或发布版。
 - 普通构建连续两次输出一致，摘要 `7013784903baf8fcb4150fe675d9ed85999e5294877c9b212ae5714346fe8151`。已核对运行清单、模型字节和四段动作来源，展示台也已构建。未执行游戏测试或浏览器验收，多人性能待评估。
 
 <a id="forefoot"></a>

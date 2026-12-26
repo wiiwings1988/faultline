@@ -1,11 +1,13 @@
 import * as T from 'three'
 import {seeded} from '../terrain/surface.ts'
 import {buildShoreClothMaterial} from '../coastal/shore.mjs'
+import {applyBannerAssignments, resolveBannerAssignments} from '../racial-banners.mjs'
 
 /** Survey flags stand in pairs at selected cuts. Bind all braces to local soil. */
-export function addBanners(parent, sites, coastal, uniforms, heightAt) {
+export function addBanners(parent, sites, coastal, uniforms, heightAt, layout = null) {
   const points = [], colours = [], anchors = [], levers = [], scales = [], triangles = []
   const steel = [], metalColours = [], metalIndices = []
+  const flagRecords = []
   const up = new T.Vector3(0, 1, 0)
   function rod(start, end, bottom, top, hex) {
     const a = new T.Vector3(...start), b = new T.Vector3(...end), d = b.clone().sub(a)
@@ -39,11 +41,14 @@ export function addBanners(parent, sites, coastal, uniforms, heightAt) {
     const binding = new T.Color(0xe7b577)
     const tears = [[0.71, 0.59, 0.05, 0.085], [0.56, 0.83, 0.032, 0.067], [0.66, 0.22, 0.023, 0.041], [0.39, 0.61, 0.025, 0.043]]
     const columns = 41, rows = 19
+    const start = scales.length, shades = [], hoist = []
     for (let j = 0; j <= rows; j++) {
       const v = j / rows
       for (let i = 0; i <= columns; i++) {
         const u = i / columns, k = scales.length, shade = (j > 0 && j < rows ? 0.92 : 0.44) + 0.12 * rnd()
         const tone = i < 2 ? binding : dye
+        shades.push(shade)
+        hoist.push(i < 2 ? 1 : 0)
         points.push(x + 67 * u * s, eye - 24 * v * s, z - u * 12 * s)
         colours.push(tone.r * shade, tone.g * shade, tone.b * shade)
         anchors.push(x, eye, z)
@@ -58,11 +63,20 @@ export function addBanners(parent, sites, coastal, uniforms, heightAt) {
         triangles.push(prev - 1, prev, k, prev - 1, k, k - 1)
       }
     }
+    flagRecords.push({
+      start,
+      count: shades.length,
+      variant: n,
+      hoist: Uint8Array.from(hoist),
+      shades: Float32Array.from(shades),
+    })
   }
   sites.forEach(({x, y}, i) => flag(x, y, i))
-  const shore = coastal.plants
+  const shore = coastal?.plants
   const canvas = buildShoreClothMaterial(uniforms, {stormMode: true})
-  const metal = shore.metalMaterial.clone()
+  const metal = shore?.metalMaterial
+    ? shore.metalMaterial.clone()
+    : new T.MeshStandardMaterial({vertexColors: true, roughness: 0.65, metalness: 0.58})
   function attach(positions, colors, index, material, name) {
     const geo = new T.BufferGeometry()
     geo.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
@@ -81,7 +95,19 @@ export function addBanners(parent, sites, coastal, uniforms, heightAt) {
   flags.geometry.setAttribute('shoreLever', new T.Float32BufferAttribute(levers, 2))
   flags.geometry.setAttribute('shoreScale', new T.Float32BufferAttribute(scales, 1))
   flags.geometry.setAttribute('shoreKind', new T.BufferAttribute(new Float32Array(scales.length).fill(1), 1))
+  flags.geometry.setAttribute('bannerRace', new T.BufferAttribute(new Float32Array(scales.length), 1))
   flags.geometry.boundingSphere.radius += 220
   attach(steel, metalColours, metalIndices, metal, 'storm.survey.masts')
-  return {dispose() {canvas.dispose(); metal.dispose()}}
+
+  let bannerSig = ''
+  function syncBanners(frame) {
+    if (!sites.length) return
+    const {sig, list} = resolveBannerAssignments(sites, {layout, frame})
+    if (sig === bannerSig) return
+    bannerSig = sig
+    applyBannerAssignments(flags.geometry, flagRecords, list)
+  }
+  syncBanners(null)
+
+  return {syncBanners, dispose() {canvas.dispose(); metal.dispose()}}
 }

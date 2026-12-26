@@ -1,3 +1,4 @@
+import { detAtan2, detCos, detSin } from '../units/det-math.ts'
 import type { Actor } from './actor.ts'
 import type { Pos } from './shared.ts'
 import { deterministicUnitFloat, type Sc2WorldHost } from './sc2-data/state.ts'
@@ -33,7 +34,7 @@ export function directSpecAttack(weapon: Sc2WeaponSpec): boolean {
 export function absorbedByMirror(
   world: Sc2WorldHost<Actor>, victim: Actor, fromTeam: number, origin: Pos,
 ): boolean {
-  if (victim.kind !== 'sc2_marauder' || fromTeam !== 1 - victim.team ||
+  if (victim.kind !== 'sc2_marauder' || !world.isEnemy(fromTeam, victim.team) ||
       victim.hp <= 0 || victim.garrisonId !== undefined || victim.godMode ||
       !world.hasMirrorArmor(victim)) return false
   // Negative, defender-local indices separate this stream from outgoing shotSeq.
@@ -42,8 +43,8 @@ export function absorbedByMirror(
 
   // Report only the sector of the plate that caught the round. In particular
   // do not send a potentially hidden attacker's position, identity or weapon.
-  const delta = Math.atan2(origin.y - victim.y, origin.x - victim.x) - victim.angle
-  const forward = Math.cos(delta), right = Math.sin(delta)
+  const delta = detAtan2(origin.y - victim.y, origin.x - victim.x) - victim.angle
+  const forward = detCos(delta), right = detSin(delta)
   const side = Math.abs(forward) >= Math.abs(right)
     ? (forward >= 0 ? 'front' : 'back')
     : (right >= 0 ? 'right' : 'left')

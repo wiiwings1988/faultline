@@ -1,0 +1,143 @@
+{
+  "sample_bounds_xywh": {
+    "road": [
+      795,
+      694,
+      245,
+      70
+    ],
+    "lamp": [
+      1228,
+      550,
+      100,
+      70
+    ],
+    "sand": [
+      1060,
+      860,
+      245,
+      85
+    ],
+    "roof": [
+      831,
+      438,
+      40,
+      25
+    ],
+    "river": [
+      140,
+      377,
+      135,
+      146
+    ]
+  },
+  "channel": "1 - resolved HDR alpha",
+  "threshold": 0.065,
+  "screens": {
+    "clear": {
+      "label": "",
+      "width": 1600,
+      "height": 1000,
+      "road": {
+        "passes": 0,
+        "pixels": 17150,
+        "mean": 0,
+        "peak": 0
+      },
+      "lamp": {
+        "passes": 0,
+        "pixels": 7000,
+        "mean": 0,
+        "peak": 0
+      },
+      "sand": {
+        "passes": 0,
+        "pixels": 20825,
+        "mean": 0,
+        "peak": 0
+      },
+      "roof": {
+        "passes": 0,
+        "pixels": 1000,
+        "mean": 0,
+        "peak": 0
+      },
+      "river": {
+        "passes": 0,
+        "pixels": 19710,
+        "mean": 0,
+        "peak": 0
+      }
+    },
+    "light": {
+      "label": "",
+      "width": 1600,
+      "height": 1000,
+      "road": {
+        "passes": 11611,
+        "pixels": 17150,
+        "mean": 0.0875,
+        "peak": 0.1929
+      },
+      "lamp": {
+        "passes": 2963,
+        "pixels": 7000,
+        "mean": 0.0683,
+        "peak": 0.1973
+      },
+      "sand": {
+        "passes": 26,
+        "pixels": 20825,
+        "mean": 0.0036,
+        "peak": 0.0913
+      },
+      "roof": {
+        "passes": 0,
+        "pixels": 1000,
+        "mean": 0,
+        "peak": 0
+      },
+      "river": {
+        "passes": 0,
+        "pixels": 19710,
+        "mean": 0,
+        "peak": 0
+      }
+    },
+    "storm": {
+      "label": "",
+      "width": 1600,
+      "height": 1000,
+      "road": {
+        "passes": 15441,
+        "pixels": 17150,
+        "mean": 0.5616,
+        "peak": 0.9793
+      },
+      "lamp": {
+        "passes": 6596,
+        "pixels": 7000,
+        "mean": 0.2091,
+        "peak": 0.9822
+      },
+      "sand": {
+        "passes": 1506,
+        "pixels": 20825,
+        "mean": 0.0264,
+        "peak": 0.8919
+      },
+      "roof": {
+        "passes": 0,
+        "pixels": 1000,
+        "mean": 0,
+        "peak": 0
+      },
+      "river": {
+        "passes": 0,
+        "pixels": 19710,
+        "mean": 0,
+        "peak": 0
+      }
+    }
+  }
+}

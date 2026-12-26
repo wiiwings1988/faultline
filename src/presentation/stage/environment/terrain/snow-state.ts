@@ -1,6 +1,6 @@
 import {D} from '../../../../domain/shared.ts'
 import {snowBase,saturate,smooth} from './surface.ts'
-import {pressSnow,snowFeet,snowHeading,soleLoad,type SnowPose,type Sole} from './snow-contact.ts'
+import {pressSnow,snowFeet,snowHeading,soleLoad,type SnowDirtyRect,type SnowPose,type Sole} from './snow-contact.ts'
 import {shapeSnow,type SnowSite} from './snow-drift.ts'
 import {snowfall} from './snowpack.ts'
 
@@ -9,6 +9,11 @@ import {snowfall} from './snowpack.ts'
 export const snowHeightScale=25.5
 const unitsPerByte=snowHeightScale/255
 const trackGap=3.8
+// A settled footprint has a fixed contour. Only its burial changes with
+// precipitation. Keep sparse samples in double precision until the original
+// Float32 max blend. Oversized stamps still follow the direct path.
+const stencilLimit=262144 // at most 2 MiB per active field, allocated on demand
+const scratchLimit=4096
 
 type Mark={x:number,z:number,c:number,s:number,width:number,length:number,mass:number,depth:number,fill:number,
  heel?:number,toe?:number,boot?:boolean}
@@ -35,6 +40,9 @@ export class SnowField {
  private cut:Float32Array
  private bank:Float32Array
  private contact:Float32Array
+ private stencils=new Map<Mark,Float64Array>()
+ private stencilWords=0
+ private scratch?:Float64Array
  private mass=0
  private lastTime:number|null=null
  private lastRaster=-Infinity
@@ -46,6 +54,10 @@ export class SnowField {
  private windAngle?:number
  private windForce?:number
  private readonly site?:SnowSite|SnowBed
+ private prevContactRect:SnowDirtyRect={x0:1,x1:0,z0:1,z1:0}
+ private curContactRect:SnowDirtyRect={x0:1,x1:0,z0:1,z1:0}
+ private prevMarksRect:SnowDirtyRect={x0:1,x1:0,z0:1,z1:0}
+ lastDirty:SnowDirtyRect={x0:0,x1:0,z0:0,z1:0}
  version=0
  constructor(width:number,height:number,site?:SnowSite|SnowBed,cell=4){
   if(!(Number.isFinite(cell)&&cell>0))throw Error('雪面采样间距无效')
@@ -72,9 +84,14 @@ export class SnowField {
   this.lastRaster=-Infinity
  }
  reset():void {
+  this.stencils.clear();this.stencilWords=0
   this.marks.length=0;this.motion.clear();this.mass=0;this.lastTime=null;this.lastRaster=-Infinity
   this.previousContacts.length=0;this.stamped=0;this.rasterMass=0
-  this.cut.fill(0);this.bank.fill(0);this.data.fill(0);this.version++
+  this.cut.fill(0);this.bank.fill(0);this.contact.fill(0);this.data.fill(0)
+  this.prevContactRect.x0=1;this.prevContactRect.x1=0;this.prevContactRect.z0=1;this.prevContactRect.z1=0
+  this.prevMarksRect.x0=1;this.prevMarksRect.x1=0;this.prevMarksRect.z0=1;this.prevMarksRect.z1=0
+  this.lastDirty.x0=0;this.lastDirty.x1=this.columns-1;this.lastDirty.z0=0;this.lastDirty.z1=this.rows-1
+  this.version++
  }
  // Use the same model-local contact strips as pressSnow. The two skins of
  // sc2_scv share a kind, but only the tracked model supplies these strips.
@@ -175,11 +192,12 @@ export class SnowField {
   prev.length=n
   return dirty
  }
- update(time:number,intensity:number,entities:readonly SnowPose[],mask?:(x:number,z:number)=>boolean):boolean {
+ update(time:number,intensity:number,entities:readonly SnowPose[],mask?:(x:number,z:number)=>boolean,allowRaster=true):boolean {
   if(!Number.isFinite(time))return false
   if(this.lastTime!==null&&time<this.lastTime)this.reset()
   const changedMask=mask!==this.mask
   if(changedMask){
+   this.stencils.clear();this.stencilWords=0
    this.mask=mask
    this.lastRaster=-Infinity
    this.cut.fill(0);this.bank.fill(0);this.stamped=0
@@ -203,64 +221,180 @@ export class SnowField {
   // A tile can omit flying, loaded or hidden actors before they reach us.
   // Keep their old imprints, but never interpolate across the missing pose.
   for(const [id,p]of this.motion)if(p.time!==time)this.motion.delete(id)
-  // A moving boot must not leave its live impression a stride behind.
-  const cadence=entities.some(e=>e.moving) ? .04 : .095
-  if(time-this.lastRaster<cadence&&(entities.length||!this.previousContacts.length))return false
   const force=this.lastRaster===-Infinity
+  // A moving boot must not leave its live impression a stride behind.
+  const cadence=entities.some(e=>e.moving) ? .085 : .11
+  if(!force&&(!allowRaster||(time-this.lastRaster<cadence&&(entities.length||!this.previousContacts.length))))return false
   this.lastRaster=time
   let expired=Math.max(0,this.marks.length-3500)
   while(expired<this.marks.length&&this.mass-this.marks[expired].mass>14.9)expired++
-  if(expired)this.marks.splice(0,expired)
+  if(expired){
+   for(let i=0;i<expired;i++){
+    const mark=this.marks[i],stamp=this.stencils.get(mark)
+    if(stamp){this.stencilWords-=stamp.length;this.stencils.delete(mark)}
+   }
+   this.marks.splice(0,expired)
+  }
   // Dry history can be extended in place. Marks stay at full depth until
   // 1.2 units of snow have fallen on them, and refill re-rasterization only
   // needs to fire once meaningful deposition accumulates (or on eviction/stop).
   const oldest=this.marks[0]
   const refilling=Boolean(oldest)&&this.mass-oldest.mass>1.2
   const massStep=this.mass-this.rasterMass
-  const refillDirty=refilling&&this.stamped>0&&(massStep>=.12||(intensity<=0&&massStep>0))
+  const refillDirty=refilling&&this.stamped>0&&(massStep>=.90||(intensity<=0&&massStep>0))
+  const fullTileDirty=Boolean(force||changedMask)
   if(expired||refillDirty){
-   this.cut.fill(0);this.bank.fill(0);this.stamped=0
+   if(this.prevMarksRect.x0<=this.prevMarksRect.x1){
+    const mx0=this.prevMarksRect.x0,mx1=this.prevMarksRect.x1,mz0=this.prevMarksRect.z0,mz1=this.prevMarksRect.z1
+    for(let j=mz0;j<=mz1;j++){
+     const rowOff=j*this.columns
+     for(let i=mx0;i<=mx1;i++){this.cut[rowOff+i]=0;this.bank[rowOff+i]=0}
+    }
+   }else{
+    this.cut.fill(0);this.bank.fill(0)
+   }
+   this.stamped=0
   }
   if(!refilling||expired||refillDirty)this.rasterMass=this.mass
-  if(!this.contactsChanged(entities)&&!force&&!expired&&!refillDirty&&this.stamped===this.marks.length)return false
-  this.contact.fill(0)
+  const redrawContacts=this.contactsChanged(entities)||force
+  if(!redrawContacts&&!expired&&!refillDirty&&this.stamped===this.marks.length)return false
+  let dx0=fullTileDirty?0:this.columns,dx1=fullTileDirty?this.columns-1:-1
+  let dz0=fullTileDirty?0:this.rows,dz1=fullTileDirty?this.rows-1:-1
+  if((expired||refillDirty)&&this.prevMarksRect.x0<=this.prevMarksRect.x1){
+   if(this.prevMarksRect.x0<dx0)dx0=this.prevMarksRect.x0
+   if(this.prevMarksRect.x1>dx1)dx1=this.prevMarksRect.x1
+   if(this.prevMarksRect.z0<dz0)dz0=this.prevMarksRect.z0
+   if(this.prevMarksRect.z1>dz1)dz1=this.prevMarksRect.z1
+   this.prevMarksRect.x0=1;this.prevMarksRect.x1=0;this.prevMarksRect.z0=1;this.prevMarksRect.z1=0
+  }
+  if(fullTileDirty){
+   this.contact.fill(0)
+  }else if(this.prevContactRect.x0<=this.prevContactRect.x1){
+   const px0=this.prevContactRect.x0,px1=this.prevContactRect.x1,pz0=this.prevContactRect.z0,pz1=this.prevContactRect.z1
+   if(redrawContacts)for(let j=pz0;j<=pz1;j++){
+    const rowOff=j*this.columns
+    for(let i=px0;i<=px1;i++)this.contact[rowOff+i]=0
+   }
+   if(px0<dx0)dx0=px0;if(px1>dx1)dx1=px1;if(pz0<dz0)dz0=pz0;if(pz1>dz1)dz1=pz1
+  }
   for(;this.stamped<this.marks.length;this.stamped++){
    const mark=this.marks[this.stamped]
    const amount=this.mass-mark.mass,fade=smooth(0,1,(mark.fill-amount)/(mark.fill-1.2))
    if(fade<.01)continue
    const reach=Math.ceil(Math.hypot(mark.width,mark.length)*1.6/this.cell),cx=Math.round(mark.x/this.cell),cz=Math.round(mark.z/this.cell)
-   for(let j=Math.max(0,cz-reach);j<=Math.min(this.rows-1,cz+reach);j++)for(let i=Math.max(0,cx-reach);i<=Math.min(this.columns-1,cx+reach);i++){
-    const dx=i*this.cell-mark.x,dz=j*this.cell-mark.z,u=(dx*mark.c+dz*mark.s)/mark.length,v=(-dx*mark.s+dz*mark.c)/mark.width
-    const au=Math.abs(u)
-    if(au>=1.56)continue
-    // Round the toe and narrow the instep. Vehicle belts retain the
-    // long parallel contact patches of the actual running surfaces.
-    const instep=mark.boot?1-.26*smooth(.36,0,Math.abs(u+.23))-.08*smooth(.2,.8,-u):1
-    const av=Math.abs(v)/instep
-    if(av>=1.56)continue
-    const power=mark.boot?2.55:3.6
-    const q=Math.pow(Math.pow(au,power)+Math.pow(av,power),1/power)
-    if(q>=1.55)continue
-    const index=j*this.columns+i
-    const load=soleLoad(mark.heel??0,mark.toe??0,.5+.5*u)
-    const cut=smooth(1.11,.47,q)*mark.depth*fade*load,bank=saturate(1-Math.abs(q-1.06)/.49)*.32*fade*load
-    this.cut[index]=Math.max(this.cut[index],cut);this.bank[index]=Math.max(this.bank[index],bank)
+   const j0=Math.max(0,cz-reach),j1=Math.min(this.rows-1,cz+reach)
+   const i0=Math.max(0,cx-reach),i1=Math.min(this.columns-1,cx+reach)
+   if(i0<dx0)dx0=i0;if(i1>dx1)dx1=i1;if(j0<dz0)dz0=j0;if(j1>dz1)dz1=j1
+   if(this.prevMarksRect.x0>this.prevMarksRect.x1){
+    this.prevMarksRect.x0=i0;this.prevMarksRect.x1=i1;this.prevMarksRect.z0=j0;this.prevMarksRect.z1=j1
+   }else{
+    if(i0<this.prevMarksRect.x0)this.prevMarksRect.x0=i0
+    if(i1>this.prevMarksRect.x1)this.prevMarksRect.x1=i1
+    if(j0<this.prevMarksRect.z0)this.prevMarksRect.z0=j0
+    if(j1>this.prevMarksRect.z1)this.prevMarksRect.z1=j1
+   }
+   const heel=mark.heel??0,toe=mark.toe??0,isBoot=Boolean(mark.boot)
+   const df=mark.depth*fade,bf=.32*fade
+   const cutArr=this.cut,bankArr=this.bank
+   const pitched=heel!==0||toe!==0
+   const stamp=this.stencils.get(mark)
+   if(stamp){
+    for(let k=0;k<stamp.length;){
+     const index=stamp[k++],pit=stamp[k++],rim=stamp[k++],load=pitched?stamp[k++]:1
+     const cut=pit*df*load,bank=rim*bf*load
+     if(cut>cutArr[index])cutArr[index]=cut
+     if(bank>bankArr[index])bankArr[index]=bank
+    }
+    continue
+   }
+   const cell=this.cell,cols=this.columns,mc=mark.c,ms=mark.s
+   const invLen=1/mark.length,invWid=1/mark.width
+   const cLen=mc*invLen,sLen=ms*invLen,negSWid=-ms*invWid,cWid=mc*invWid
+   const duI=cell*cLen,dvI=cell*negSWid
+   const scratch=this.scratch??=new Float64Array(scratchLimit)
+   const room=Math.min(scratchLimit,stencilLimit-this.stencilWords)
+   let used=0
+   for(let j=j0;j<=j1;j++){
+    const dz=j*cell-mark.z,dx0m=i0*cell-mark.x
+    let u=dx0m*cLen+dz*sLen,v=dx0m*negSWid+dz*cWid
+    const rowOff=j*cols
+    for(let i=i0;i<=i1;i++,u+=duI,v+=dvI){
+     const au=u<0?-u:u
+     if(au>=1.56)continue
+     // Round the toe and narrow the instep. Vehicle belts retain the
+     // long parallel contact patches of the actual running surfaces.
+     const instep=isBoot?1-.26*smooth(.36,0,Math.abs(u+.23))-.08*smooth(.2,.8,-u):1
+     const av=(v<0?-v:v)/instep
+     if(av>=1.56)continue
+     let q: number
+     if (isBoot) {
+       // p=2.5 matches p=2.55 within <0.01 using hardware sqrt instead of 2x Math.pow,
+       // and rejects exterior cells before the final root.
+       const s = au * au * Math.sqrt(au) + av * av * Math.sqrt(av)
+       if (s >= 2.992) continue
+       q = Math.pow(s, 0.4)
+     } else {
+       const au2 = au * au, av2 = av * av
+       const s = au2 * au2 + av2 * av2
+       if (s >= 5.772) continue
+       q = Math.sqrt(Math.sqrt(s))
+     }
+     const index=rowOff+i
+     const load=pitched?soleLoad(heel,toe,.5+.5*u):1
+     const pit=smooth(1.11,.47,q),rim=saturate(1-Math.abs(q-1.06)/.49)
+     if(load===0||(!pit&&!rim))continue
+     if(used+3+(pitched?1:0)<=room){
+      scratch[used++]=index;scratch[used++]=pit;scratch[used++]=rim
+      if(pitched)scratch[used++]=load
+     }else used=room+1
+     const cut=pit*df*load,bank=rim*bf*load
+     if(cut>cutArr[index])cutArr[index]=cut
+     if(bank>bankArr[index])bankArr[index]=bank
+    }
+   }
+   if(used<=room){
+    this.stencils.set(mark,scratch.slice(0,used))
+    this.stencilWords+=used
    }
   }
-  for(const e of entities)if(e.hp>0)pressSnow(e,this.contact,this.columns,this.rows,this.cell)
+  // Refilling an old trail does not change a stationary unit's live pressure.
+  const cur=this.curContactRect
+  if(redrawContacts){
+   cur.x0=this.columns;cur.x1=-1;cur.z0=this.rows;cur.z1=-1
+   for(const e of entities)if(e.hp>0)pressSnow(e,this.contact,this.columns,this.rows,this.cell,cur)
+  }
+  if(cur.x0<=cur.x1){
+   if(cur.x0<dx0)dx0=cur.x0;if(cur.x1>dx1)dx1=cur.x1;if(cur.z0<dz0)dz0=cur.z0;if(cur.z1>dz1)dz1=cur.z1
+   this.prevContactRect.x0=cur.x0;this.prevContactRect.x1=cur.x1;this.prevContactRect.z0=cur.z0;this.prevContactRect.z1=cur.z1
+  }else{
+   this.prevContactRect.x0=1;this.prevContactRect.x1=0;this.prevContactRect.z0=1;this.prevContactRect.z1=0
+  }
   const settled=this.site&&'settle' in this.site
   const scale=settled?1:this.depth
-  for(let i=0;i<this.base.length;i++){
-   const depression=this.cut[i],berm=this.bank[i]*(1-depression)**2,press=this.contact[i]
-   const loose=this.base[i]*scale
-   const h=(loose*(1-.94*depression)+berm*Math.min(4,loose*.6))*(1-press)
-   // Historical imprints survive a GM change, but a footprint cannot
-   // paint white snow back onto a bare steel plate or wind-scoured soil.
-   const cover=this.site?smooth(0,1.2,loose):1
-   this.data[i*4]=Math.round(Math.max(0,Math.min(255,h/unitsPerByte)))
-   this.data[i*4+1]=Math.round(255*press*cover)
-   this.data[i*4+2]=Math.round(255*depression*cover)
-   this.data[i*4+3]=Math.round(Math.min(255,berm*650)*cover)
+  if(dx0<=dx1&&dz0<=dz1){
+   const cols=this.columns,hasSite=Boolean(this.site)
+   const base=this.base,cutArr=this.cut,bankArr=this.bank,contactArr=this.contact,data=this.data
+   const invUnit=1/unitsPerByte
+   for(let j=dz0;j<=dz1;j++){
+    const rowOff=j*cols
+    for(let i=dx0;i<=dx1;i++){
+     const idx=rowOff+i
+     const depression=cutArr[idx],omd=1-depression,berm=bankArr[idx]*omd*omd,press=contactArr[idx]
+     const loose=base[idx]*scale
+     const h=(loose*(1-.94*depression)+berm*Math.min(4,loose*.6))*(1-press)
+     // Historical imprints survive a GM change, but a footprint cannot
+     // paint white snow back onto a bare steel plate or wind-scoured soil.
+     const cover=hasSite?smooth(0,1.2,loose):1
+     const o=idx*4
+     data[o]=Math.round(Math.max(0,Math.min(255,h*invUnit)))
+     data[o+1]=Math.round(255*press*cover)
+     data[o+2]=Math.round(255*depression*cover)
+     data[o+3]=Math.round(Math.min(255,berm*650)*cover)
+    }
+   }
+   this.lastDirty.x0=dx0;this.lastDirty.x1=dx1;this.lastDirty.z0=dz0;this.lastDirty.z1=dz1
+  }else{
+   this.lastDirty.x0=1;this.lastDirty.x1=0;this.lastDirty.z0=1;this.lastDirty.z1=0
   }
   this.version++;return true
  }

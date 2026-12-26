@@ -78,7 +78,8 @@ export class Terrain {
   }
   update(time, settings = {}, poses = []) {
     const amount = settings.intensity ?? settings.weatherIntensity ?? 0.72
-    this.materials.update(time, settings.weather === 'rain' ? amount : 0)
+    const wet = settings.weatherBlend ? settings.weatherBlend.surfaceWet : (settings.weather === 'rain' ? amount : 0)
+    this.materials.update(time, wet)
     this.waterTime.value = time
     this.snow.update(time, settings, poses)
   }

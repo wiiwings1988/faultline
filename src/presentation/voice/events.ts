@@ -19,5 +19,6 @@ export const silentDeaths: ReadonlySet<DeathType> = new Set<DeathType>([
 
 // Voice routing only. Transport eligibility is decided by the simulation.
 export const bunkerSpeakers: ReadonlySet<Kind> = new Set<Kind>([
-  'medic', 'firebat', 'sc2_firebat', 'marine', 'sc2_marine',
+  'medic', 'sc2_camp_medic', 'firebat', 'sc2_firebat', 'sc2_camp_devil_dog',
+  'marine', 'sc2_marine', 'sc2_camp_raynor', 'sc2_camp_war_pig',
 ])

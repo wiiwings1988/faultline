@@ -1,12 +1,14 @@
 import * as T from 'three'
 import {HZ,hasRelief,mapLayout,stormRegion,terrainLab,labSiteAt} from '../../domain/shared.ts'
+import {SC2_SCALE} from '../../units/sc2-terran.ts'
+import {RENDER_ORDER} from '../render-order.mjs'
 import {interpolatePunch} from '../models/marauder/anvil-pose.mjs'
 import {ActorLayer} from './actors.mjs'
 import {hasBlastWave} from '../effects/responses.mjs'
 import {Vitals,buildingEllipse} from './vitals.mjs'
 import {FieldCamera} from './camera.mjs'
 import {Visibility} from './visibility.mjs'
-import {Environment,Lighting,EnvironmentState,WindField,LiveCreep,AtlasAssets,previewDecoration} from './environment/index.mjs'
+import {Environment,Lighting,EnvironmentState,WindField,LiveCreep,WeatherBlend,AtlasAssets,previewDecoration} from './environment/index.mjs'
 import {TerrainCatalog} from './terrain-catalog.mjs'
 import {EnvironmentComposite} from './composite.mjs'
 import {Range} from './range.mjs'
@@ -19,8 +21,10 @@ import {Effects,Guides} from './feedback.mjs'
 import {BattlefieldLightPool} from '../effects/battle-lights.mjs'
 import {CrispCombatVfx} from '../effects/crisp-combat-vfx.mjs'
 import {TacticalFieldVfx} from '../effects/tactical-fields.mjs'
+import {CampaignVisuals} from './campaign-visuals.mjs'
 import {LobbyHangar} from './lobby-hangar.mjs'
-import {awaitAllPendingHdPacks, awaitLivePendingHdPacks, awaitPendingLocalHdPacks, hasPendingHdTextureSwaps, pumpHdTextureSwaps} from '../sc2/shared-textures.ts'
+import {awaitAllPendingHdPacks, awaitLivePendingHdPacks, awaitPendingLocalHdPacks, hasPendingHdTextureSwaps, pumpHdTextureSwaps, setLowVramMode} from '../sc2/shared-textures.ts'
+import {graphicsQuality} from '../quality.ts'
 import {ReaperDesk} from '../models/reaper/desk.mjs'
 import {syncStageHemiLight} from '../models/tsl-node-material.mjs'
 import {createStageRenderer, getBackendLabel, isSoftwareRenderer as detectSoftwareRenderer} from './renderer.mjs'
@@ -36,6 +40,17 @@ export class Stage {
   received=0
   frameProgress=0
   upscalerRevision=0
+  qualityRevision=0
+  #unsubQuality=null
+  #selectedSet=new Set()
+  #posesScratch=[]
+  #lastDrawAt=0
+  #lastShadowAt=0
+  #lastShadowCamX=NaN
+  #lastShadowCamY=NaN
+  #lastShadowCamScale=NaN
+  #lastShadowEnvRev=-1
+  #lastLive=false
   constructor(canvas,labels,chunkLoader,existingRenderer=null) {
     this.renderer=existingRenderer||new T.WebGLRenderer({canvas,antialias:true,alpha:false})
     this.renderer.shadowMap.enabled=true
@@ -44,13 +59,14 @@ export class Stage {
     this.skybox=new Skybox(this.scene)
     this.ibl=new BattlefieldIBL()
     this.lighting=new Lighting(this.scene)
-    this.scene.environment=this.ibl.update(this.renderer,{scene:'whitebox',weather:'clear'})
+    this.ibl.apply(this.renderer,this.scene,{scene:'whitebox',weather:'clear'})
     this.whitebox=new Range(this.scene)
     const environmentRoot=new T.Group()
     this.scene.add(environmentRoot)
     this.environmentRoot=environmentRoot
     this.environment=null
     this.fallbackEnvState=new EnvironmentState()
+    this.fallbackWeatherBlend=new WeatherBlend()
     this.fallbackWind=new WindField()
     this.fallbackLiveCreepVisible=true
     this.fallbackIsSc2Match=false
@@ -66,6 +82,8 @@ export class Stage {
     this.crispVfx=new CrispCombatVfx(this.scene,this.surfaceHeightAt,this.battleLights)
     this.tacticalFields=new TacticalFieldVfx(this.scene,this.surfaceHeightAt)
     this.chunkLoader=chunkLoader
+    this.campaignVisuals=new CampaignVisuals(this.scene,chunkLoader)
+    this.campaignCameraAnim=null
     this.actors=new ActorLayer(
       this.scene,
       (x,z,time)=>this.environment?this.environment.windAt(x,z,time):this.fallbackWind.sample(time??this.fallbackTime,[x,z]),
@@ -82,7 +100,22 @@ export class Stage {
       (x,y,z,scale,t)=>this.actors.sc2.vfx.emitHeroExplosion(this.scene,x,y,z,scale,'orange',Math.round(x*7+z*13),t),
     )
     this.labels=new Vitals(labels)
+    graphicsQuality.detectDevice({renderer:this.renderer})
+    this.#unsubQuality=graphicsQuality.subscribe(snap=>this.applyQuality(snap))
+    this.applyQuality(graphicsQuality.snapshot())
+  }
+  applyQuality(snap){
+    if(this.disposed||!snap)return
+    const p=snap.profile
+    setLowVramMode(Boolean(p.lowVram))
+    this.actors.sc2?.setPoolLimits?.(p.livePoolPerKey,p.livePoolMax)
+    this.lighting.setShadowQuality(p)
+    this.composite.setQualityProfile(p,this.renderer)
+    this.environment?.setQualityProfile?.(p)
+    this.qualityRevision++
+    this.upscalerRevision++
     this.resize()
+    this.controls?.refresh?.()
   }
   get creepActive(){
     return Boolean(this.environment?.creepActive||(this.fallbackCreep?.root.visible&&this.fallbackCreep?.hasData))
@@ -94,19 +127,23 @@ export class Stage {
       this.fallbackCreep.dispose()
       this.fallbackCreep=null
     }
-    const env=new Environment(this.environmentRoot,{scene:this.scene})
+    const env=new Environment(this.environmentRoot,{scene:this.scene,map:this.map??'training'})
     this.environment=env
-    if(this.map)env.setMap(this.map)
+    env.weatherBlend.copyFrom(this.fallbackWeatherBlend)
+    env.setQualityProfile(graphicsQuality.profile)
     env.configure({
       ...this.fallbackEnvState.snapshot(),
       liveCreep:this.fallbackLiveCreepVisible,
-    })
+    },false,!this.#lastLive)
     if(this.lastAcceptedFrame){
       const frame=this.lastAcceptedFrame
       const fx=frame.fx.filter(f=>f.type!=='blast'||hasBlastWave(f))
       env.accept(fx.length===frame.fx.length?frame:{...frame,fx},this.fallbackTime)
+      if(!this.weatherPreview)env.syncWeather(frame.weather)
     }
-    this.environmentReady??=env.load().catch(error=>{
+    this.environmentReady??=env.load({
+      loadGltf:key=>this.actors.sc2.loadGltf(key),modelScale:SC2_SCALE,order:RENDER_ORDER,
+    }).catch(error=>{
       this.environmentError=String(error)
       this.failedEnvironment={...env.snapshot(),scene:'whitebox',error:this.environmentError}
       env.dispose()
@@ -136,8 +173,8 @@ export class Stage {
   pumpIdleOutOfGamePrewarm(dtMs=16){
     if(this.disposed||dtMs>21||!this.hasPendingIdleOutOfGamePrewarm())return
     const target=this.composite.ensureTarget(this.renderer)
-    pumpHdTextureSwaps(this.renderer,dtMs,2)
-    this.actors.pumpLiveOnlyGpuPrewarm?.(this.renderer,this.camera.camera,dtMs,target)
+    pumpHdTextureSwaps(this.renderer,0,2)
+    this.actors.pumpLiveOnlyGpuPrewarm?.(this.renderer,this.camera.camera,0,target)
   }
   async flushLocalHdSwaps(){
     await awaitPendingLocalHdPacks()
@@ -173,6 +210,9 @@ export class Stage {
     onProgress?.('正在编译战场光照、阴影与迷雾管线…',0.64)
     this.previousDraw=null
     this.draw(view,ping,performance.now(),false,undefined,undefined)
+    if(!software&&this.environment?.prewarmPipelines){
+      await this.environment.prewarmPipelines(this.renderer,this.camera.camera,this.scene,this.composite.target)
+    }
     this.tacticalFields.prewarm(this.renderer,this.camera.camera,this.scene,this.composite.target)
     this.crispVfx.prewarm(this.renderer,this.camera.camera,this.scene,this.composite.target)
     this.actors.impacts.prewarm(this.renderer,this.camera.camera,this.scene,this.composite.target)
@@ -199,9 +239,24 @@ export class Stage {
     }
     this.previousDraw=null
     this.draw(view,ping,performance.now(),false,undefined,undefined)
+    if(!software){
+      const settleEnv=this.environmentFrameSettings()
+      while(this.ibl.prewarmNextWeather(this.renderer,settleEnv)){}
+      await this.actors.prewarmVolume?.(this.renderer,this.camera.camera,this.composite.target)
+      if(this.environment?.prewarmPipelines){
+        await this.environment.prewarmPipelines(this.renderer,this.camera.camera,this.scene,this.composite.target)
+      }
+    }
     this.tacticalFields.prewarm(this.renderer,this.camera.camera,this.scene,this.composite.target)
     this.crispVfx.prewarm(this.renderer,this.camera.camera,this.scene,this.composite.target)
     this.actors.impacts.prewarm(this.renderer,this.camera.camera,this.scene,this.composite.target)
+    if(!software){
+      await this.guides.prewarm(this.renderer,this.camera.camera,this.scene,this.composite.target,view?.frame?.playerRace??'terran')
+      await this.actors.sc2?.prewarmHologramPipelines?.(this.renderer,this.camera.camera,this.scene,this.composite.target)
+      if(this.environment){
+        this.environment.withOpaqueScene(()=>this.depth.capture(this.renderer,this.scene,this.camera.camera))
+      }
+    }
     onProgress?.('正在锁定战场首帧满帧渲染管线…',1)
   }
   async prepareTerrainLab(){
@@ -215,19 +270,34 @@ export class Stage {
   appearanceReady=Promise.resolve()
   // Start only after Stage.accept has installed the new survey, including
   // when two successive selections both have the logical map id "local".
-  beginMapAppearance(whitebox,preferredStyle){
+  beginMapAppearance(whitebox,preferredStyle,previewWeather,focusFoundry=false){
     this.appearanceError=null
+    // A manual preview belongs to the previous match. Explicit review URLs persist.
+    if(this.lastAcceptedFrame?.weather&&!previewWeather){
+      this.weatherPreview=false
+      this.fallbackWeatherBlend.snap()
+      this.environment?.weatherBlend.snap()
+      this.syncBattleWeather()
+    }else{
+      const defaults=EnvironmentState.defaultWeather
+      this.configureEnvironment({...defaults,weather:this.lastAcceptedFrame?.campaign?defaults.weather:previewWeather??defaults.weather},true)
+    }
     if(whitebox||this.map==='lab'){
-      this.configureEnvironment({scene:whitebox?'whitebox':'terrain'})
+      this.configureEnvironment({scene:whitebox?'whitebox':'terrain'},true)
       this.appearanceReady=Promise.resolve()
       this.controls?.refresh()
       return
     }
-    this.configureEnvironment({scene:'terrain'})
+    this.configureEnvironment({scene:'terrain'},true)
     const style=preferredStyle||(this.map==='ashes'?'jungle':'original')
     const loading=this.setTerrainStyle(style)
     const ticket=this.appearanceRequest
-    this.appearanceReady=loading.catch(error=>{
+    this.appearanceReady=loading.then(()=>{
+      if(!focusFoundry||this.disposed||ticket!==this.appearanceRequest)return
+      const point=this.environment?.foundryFocus()
+      if(!point)throw Error('当前地图上没有可用的试点厂房。')
+      this.locateStyle(point)
+    }).catch(error=>{
       if(this.disposed||ticket!==this.appearanceRequest)return
       this.appearanceError=error?.message||'无法加载地图地貌'
       console.warn('地图地貌加载失败，保留基础地表',error)
@@ -235,31 +305,65 @@ export class Stage {
       if(!this.disposed&&ticket===this.appearanceRequest)this.controls?.refresh()
     })
   }
-  async setTerrainStyle(style){
+  async setTerrainStyle(style,fromControls=false){
     const ticket=++this.appearanceRequest
     const env=this.ensureEnvironment()
     if(!env)throw Error('地表初始化失败，暂时无法切换风貌。')
     if(this.environmentReady)await this.environmentReady
     if(this.disposed||env!==this.environment||ticket!==this.appearanceRequest)throw Error('地表不可用，已保留当前风貌。')
-    await env.setStyle(style,this.chunkLoader)
+    // Direct arrival has a separate loading-screen prewarm. In a live
+    // match prepare the next terrain while the current one still renders.
+    const upload=fromControls&&this.composite.target
+      ? {renderer:this.renderer,camera:this.camera.camera,target:this.composite.target}
+      : null
+    await env.setStyle(style,this.chunkLoader,upload)
     if(ticket!==this.appearanceRequest||this.disposed)return
     this.appearanceError=null
     this.fallbackEnvState.configure({scene:'terrain'})
     this.whitebox.root.visible=false
     this.previousDraw=null
   }
-  configureEnvironment(patch){
+  weatherPreview=false
+  syncBattleWeather(){
+    const conditions=this.weatherPreview?undefined:this.lastAcceptedFrame?.weather
+    if(conditions){
+      const settings=this.fallbackEnvState.follow(conditions)
+      if(this.fallbackTime===0){
+        const blend=this.fallbackWeatherBlend.update(0,settings,conditions)
+        this.fallbackWind.configure({windStrength:blend.windStrength,windDirection:blend.windDirection})
+      }
+    }
+    this.environment?.syncWeather(conditions)
+  }
+  configureEnvironment(patch,forceImmediate=false){
     this.previousDraw=null
-    if(patch.scene!==undefined){this.appearanceRequest++;this.appearanceError=null}
+    const immediate=forceImmediate||!this.#lastLive
+    if(immediate)this.fallbackWeatherBlend.snap()
+    if(patch.followWeather){
+      this.weatherPreview=false
+      this.syncBattleWeather()
+    }else if(['weather','intensity','snowDepth','windStrength','windDirection','thunder'].some(k=>patch[k]!==undefined)){
+      // Entering a rain/snow preview from a calm, dry phase needs visible precipitation.
+      if(!this.weatherPreview&&this.lastAcceptedFrame?.weather?.intensity===0&&patch.intensity===undefined){
+        patch={...patch,intensity:EnvironmentState.defaultWeather.intensity}
+      }
+      this.weatherPreview=true
+      this.environment?.syncWeather(undefined)
+    }
+    if(patch.scene!==undefined){this.appearanceRequest++;this.appearanceError=null;this.fallbackWeatherBlend.snap()}
     if(patch.fogVisible!==undefined)this.visibility.mesh.visible=!!patch.fogVisible
-    if(patch.upscalerMode!==undefined){this.composite.setUpscalerMode(patch.upscalerMode);this.upscalerRevision++}
+    if(patch.qualityMode!==undefined)graphicsQuality.setMode(patch.qualityMode)
+    if(patch.upscalerMode!==undefined){this.composite.setUpscalerMode(patch.upscalerMode,true);this.upscalerRevision++;this.resize()}
     if(patch.liveCreep!==undefined)this.fallbackLiveCreepVisible=!!patch.liveCreep
     const statePatch={}
     for(const k of ['scene','weather','intensity','snowDepth','windStrength','windDirection','thunder','creep','weatherVisible','vegetation']){
       if(patch[k]!==undefined)statePatch[k]=patch[k]
     }
     const fallbackSettings=this.fallbackEnvState.configure(statePatch)
-    this.fallbackWind.configure(fallbackSettings)
+    if(immediate||this.fallbackTime===0){
+      const blend=this.fallbackWeatherBlend.update(this.fallbackTime,fallbackSettings,this.weatherPreview?undefined:this.lastAcceptedFrame?.weather)
+      this.fallbackWind.configure({windStrength:blend.windStrength,windDirection:blend.windDirection})
+    }
     if(fallbackSettings.scene==='terrain'&&!this.environment&&!this.failedEnvironment){
       this.ensureEnvironment()
     }
@@ -273,7 +377,7 @@ export class Stage {
         this.fallbackCreep.root.visible=this.fallbackCreep.hasData&&this.fallbackLiveCreepVisible
       }
     }
-    const settings=this.environment?.configure(patch)??this.failedEnvironment??{...fallbackSettings,style:null,map:this.map??'training'}
+    const settings=this.environment?.configure(patch,false,immediate)??this.failedEnvironment??{...fallbackSettings,style:null,map:this.map??'training'}
     this.whitebox.root.visible=settings.scene==='whitebox'
     if(this.whitebox.root.visible)this.whitebox.setMap(this.map??'training')
     return settings
@@ -309,11 +413,16 @@ export class Stage {
         this.focusStorm(place)
         this.controls.refresh()
       },inspectMap,gmUnits,debugMarine,this.reaperDesk,debugAi,debugCheat,place=>this.focusLab(place),
-      style=>this.setTerrainStyle(style),()=>this.locateStyle())
+      style=>this.setTerrainStyle(style,true),()=>this.locateStyle())
     this.catalogAssets=new AtlasAssets(this.chunkLoader)
     this.terrainCatalog=new TerrainCatalog(this.controls.panel,this.controls.controlOptions,{
-      load:id=>this.catalogAssets.item(id),
-      motion:previewDecoration,
+      load:async id=>{
+        if(!id.startsWith('W'))return this.catalogAssets.item(id)
+        const env=this.ensureEnvironment()
+        await this.environmentReady
+        return env.aftermath.sample(id)
+      },
+      motion:(object,id)=>previewDecoration(object,id,this.environment?.aftermath),
       locations:()=>this.environment?.catalogLocations(),
       canReturn:()=>!!this.returnView,
       locate:point=>{
@@ -353,6 +462,14 @@ export class Stage {
   }
   focusLab(place){
     if(this.map!=='lab')return
+    if(place==='shift'){
+      this.configureEnvironment({scene:'terrain',labLight:'night',labAssembly:'foundry',labDecor:true,
+        weather:'rain',weatherVisible:true,intensity:.94,windStrength:.93,windDirection:-24,thunder:.73},true)
+      this.camera.setCloseView(true,500)
+      this.camera.look(terrainLab.road.focus)
+      this.previousDraw=null
+      return
+    }
     if(place==='factory'){
       const focus=this.environment?.factoryFocus()
       if(focus){
@@ -381,6 +498,20 @@ export class Stage {
     this.previousDraw=null
   }
   overview(){this.camera.overview();this.visibility.mesh.visible=false;this.previousDraw=null;this.controls?.refresh()}
+  environmentFrameSettings(){
+    if(this.environment)return this.environment.frameSettings()
+    if(this.failedEnvironment)return this.failedEnvironment
+    const fb=this.fallbackEnvState.snapshot()
+    const blend=this.fallbackWeatherBlend.update(this.fallbackTime,fb,this.weatherPreview?undefined:this.lastAcceptedFrame?.weather)
+    return {
+      ...fb,
+      windStrength:blend.windStrength,
+      windDirection:blend.windDirection,
+      weatherBlend:blend,
+      style:null,
+      map:this.map??'training',
+    }
+  }
   environmentSnapshot(){
     const map=this.map??this.environment?.map??'training'
     const s=this.environment?.snapshot()??this.failedEnvironment??{
@@ -406,16 +537,22 @@ export class Stage {
       if(site)s.labSite=site===terrainLab.road?'road':'tree'
     }
     const upscaler=this.composite.upscalerInfo(this.renderer)
-    return {...s,map,fogVisible:this.visibility.mesh.visible,renderBackend:getBackendLabel(this.renderer),upscaler,diagnostics:{...s.diagnostics,map,renderBackend:upscaler.backend,upscaler,rendererMemory:{...this.renderer.info.memory}}}
+    const quality=graphicsQuality.snapshot()
+    return {...s,map,hasBattleWeather:!!this.lastAcceptedFrame?.weather,weatherPreview:this.weatherPreview,
+      fogVisible:this.visibility.mesh.visible,renderBackend:getBackendLabel(this.renderer),upscaler,quality,diagnostics:{...s.diagnostics,map,renderBackend:upscaler.backend,upscaler,quality,rendererMemory:{...this.renderer.info.memory}}}
   }
   resize() {
     this.previousDraw=null
     this.camera.resize()
     const {width,height}=this.camera.rect
-    const ratio=Math.min(1.75,devicePixelRatio,2400/width)
+    const p=graphicsQuality.profile
+    const up=this.composite.upscalerInfo(this.renderer)
+    const useScale=(!up.supported||up.mode==='off')?p.renderScale:1
+    const displayRatio=Math.min(p.dprCap,devicePixelRatio,p.maxWidth/Math.max(1,width))
+    const ratio=Math.max(0.3,displayRatio*useScale)
     this.renderer.setPixelRatio(ratio)
     this.renderer.setSize(width,height,false)
-    this.labels.resize(this.camera.rect,ratio)
+    this.labels.resize(this.camera.rect,Math.min(1,devicePixelRatio))
   }
   accept(frame,now,playAt) {
     const map=frame.map??'training'
@@ -442,6 +579,7 @@ export class Stage {
       this.controls?.refresh()
     }
     if(frame.tick===0) {
+      graphicsQuality.resetWatchdog()
       this.pendingPreview=null
       this.controls?.reaper?.close()
       this.reaperDesk?.reset()
@@ -450,6 +588,7 @@ export class Stage {
       this.tacticalFields.reset()
       this.battleLights.reset()
       this.actors.reset()
+      this.fallbackWeatherBlend.reset()
       this.fallbackWind.reset()
       this.fallbackCreep?.reset()
       this.fallbackLiveCreepVisible=true
@@ -459,7 +598,7 @@ export class Stage {
     const time=frame.tick/HZ
     // Transfer an existing pose before sync releases units removed by the snapshot.
     this.actors.respond(frame.fx,time,playAt,frame.winner!=null)
-    this.actors.sync(frame.entities,frame.upgrades,time)
+    this.actors.sync(frame.entities,frame.upgrades,time,frame)
     for(const f of frame.fx) {
       // A passenger or a unit entering vision can absorb on its first visible tick.
       if(f.type==='mirror') {
@@ -474,14 +613,51 @@ export class Stage {
       else if(f.type==='mine' && f.shooterId!==undefined) muzzle=this.actors.muzzle(f.shooterId)
       if(!f.subject) this.effects.add(f,time,muzzle)
     }
-    this.previous=new Map(this.current.map(e=>[e.id,e]))
+    this.previous.clear()
+    for(let i=0;i<this.current.length;i++){
+      const e=this.current[i]
+      this.previous.set(e.id,e)
+    }
     this.current=frame.entities
     if(frame.tick!==this.progressTick || frame.tick===0)this.frameProgress=0
     this.progressTick=frame.tick
     this.received=now
     this.visibility.update(frame)
+    const campCam = frame.campaign?.camera
+    if (campCam && campCam.seq !== this.lastCampaignCamSeq) {
+      this.lastCampaignCamSeq = campCam.seq
+      const dur = Math.max(0, campCam.durationSec ?? 0)
+      const targetFactor = campCam.zoomFactor && campCam.zoomFactor > 0 ? campCam.zoomFactor : 1
+      if (dur > 0.05) {
+        this.campaignCameraAnim = {
+          fromX: this.camera.center.x,
+          fromY: this.camera.center.y,
+          fromFactor: this.camera.factor,
+          toX: campCam.x,
+          toY: campCam.y,
+          toFactor: targetFactor,
+          startSec: now * 0.001,
+          durationSec: dur,
+        }
+      } else {
+        this.campaignCameraAnim = null
+        if (Math.abs(this.camera.factor - targetFactor) > 0.02) {
+          this.camera.fit = false
+          this.camera.factor = targetFactor
+          this.camera.resize()
+        }
+        this.camera.look({x: campCam.x, y: campCam.y})
+      }
+    }
+    if (!frame.campaign) {
+      this.lastCampaignCamSeq = undefined
+      this.campaignCameraAnim = null
+      this.campaignVisuals.clearDoodads()
+      this.campaignVisuals.resetEffects()
+    }
     // Death is still called "blast" in the replay protocol. A charred
     // body should not generate an explosion in the weather simulation.
+    const previous=this.lastAcceptedFrame
     this.lastAcceptedFrame=frame
     this.fallbackTime=time
     this.fallbackIsSc2Match=frame.rosterMode!==undefined
@@ -495,6 +671,15 @@ export class Stage {
         this.fallbackCreep.setMap(map)
         this.fallbackCreep.accept(frame,this.fallbackEnvState.snapshot().creep)
         this.fallbackCreep.root.visible=this.fallbackCreep.hasData&&this.fallbackLiveCreepVisible
+      }
+    }
+    if(frame.weather||previous?.weather){
+      this.syncBattleWeather()
+      if(!this.weatherPreview&&this.controls){
+        if(frame.weather?.kind!==previous?.weather?.kind)this.controls.refresh()
+        else if(this.controls.opened&&Math.floor(frame.tick/HZ)!==Math.floor(previous.tick/HZ)){
+          this.controls.refreshWeather(this.fallbackEnvState.snapshot())
+        }
       }
     }
   }
@@ -516,6 +701,12 @@ export class Stage {
     this.controls?.render(outOfGame)
     this.previousDraw=null
   }
+  setCampaignDoodads(doodads){
+    return this.campaignVisuals.setDoodads(doodads,this.groundHeightAt)
+  }
+  cancelCampaignCameraAnim(){
+    this.campaignCameraAnim=null
+  }
   hibernateOutOfGame(){
     this.pendingPreview=null
     this.controls?.reaper?.close()
@@ -524,6 +715,9 @@ export class Stage {
     this.crispVfx.reset()
     this.tacticalFields.reset()
     this.battleLights.reset()
+    this.campaignVisuals.clearDoodads()
+    this.campaignVisuals.resetEffects()
+    this.campaignCameraAnim=null
     this.actors.reset()
     this.actors.sc2?.pruneCacheIfOverLimit?.(116)
     this.previous.clear()
@@ -555,6 +749,8 @@ export class Stage {
     return this.lobbyHangar.prepareRace(this.renderer,playerRace)
   }
   draw(view,ping,now,live,playAt,hoverId) {
+    this.#lastLive=Boolean(live)
+    const drawStartMs=performance.now()
     // UI updates do not require another GPU pass for a stationary, paused field.
     const nowSec=now*0.001
     // An explicit review link waits for the selected GM drop to arrive in a
@@ -571,47 +767,64 @@ export class Stage {
     const preview=this.controls?.opened&&this.reaperDesk?.advance(view,nowSec)
     const activeFeedback=preview||Boolean(ping)||this.guides.hasActivePings()||this.actors.hasActiveSelectionPulses(nowSec)||(hoverId!==undefined)
     const mapRevealed=Boolean(view.frame.cheats?.mapRevealed)
-    const key=[view.view.x,view.view.y,view.view.w,view.mode,view.tutorialBase?.id,
-      view.mode && view.cursor?.x,view.mode && view.cursor?.y,hoverId??'',view.selectSeq??0,mapRevealed,
-      this.upscalerRevision,this.composite.upscalerReady,this.environment?.revision??this.fallbackEnvState.revision,this.actors.revision,...view.selection.map(e=>e.id)].join('|')
     this.controls?.render(view.modal==='end',view)
     if(this.controls?.opened)this.terrainCatalog?.tick(now)
     else this.terrainCatalog?.suspend()
-    if(!live && !activeFeedback && key===this.previousDraw) return
-    this.previousDraw=live||activeFeedback?null:key
-    const selected=new Set(view.selection.map(e=>e.id))
+    if(!live && !activeFeedback){
+      let key=`${view.view.x}|${view.view.y}|${view.view.w}|${view.mode}|${view.tutorialBase?.id??''}|${view.mode?view.cursor?.x??'':''}|${view.mode?view.cursor?.y??'':''}|${hoverId??''}|${view.selectSeq??0}|${mapRevealed}|${this.upscalerRevision}|${this.qualityRevision}|${this.composite.upscalerReady}|${this.environment?.revision??this.fallbackEnvState.revision}|${this.actors.revision}`
+      for(let i=0;i<view.selection.length;i++)key+=`|${view.selection[i].id}`
+      if(key===this.previousDraw) return
+      this.previousDraw=key
+    }else{
+      this.previousDraw=null
+    }
+    const frameDt=this.#lastDrawAt?Math.min(0.05,Math.max(0.001,(now-this.#lastDrawAt)*0.001)):1/60
+    this.#lastDrawAt=now
+    const selected=this.#selectedSet
+    selected.clear()
+    for(let i=0;i<view.selection.length;i++)selected.add(view.selection[i].id)
     // The browser timestamps a frame before it dispatches callbacks. A
     // snapshot can arrive in between. Never rewind an already drawn pose
     // or its effects, including when resuming or slowing down mid-tick.
     const t=live?Math.max(this.frameProgress,Math.min(1,(now-this.received)*HZ*view.speed/1000)):1
     this.frameProgress=t
     const time=Math.max(0,(view.frame.tick-1+t)/HZ)
-    const poses=this.current.map(e=>{
+    const poses=this.#posesScratch
+    poses.length=this.current.length
+    for(let i=0;i<this.current.length;i++){
+      const e=this.current[i]
       const prev=this.previous.get(e.id)
       if(e.ghost && prev?.ghost?.phase===e.ghost.phase && t<1){
         const from=prev.ghost, to=e.ghost, yaw=to.aim-from.aim
         // Preserve the impact frame and any cancelled aim. Between snapshots
         // only the visible gun and body pose interpolate, never the shot count.
-        return {...e,ghost:{...to,
+        poses[i]={...e,ghost:{...to,
           progress:from.progress+(to.progress-from.progress)*t,
           aim:to.recoil>from.recoil?to.aim:from.aim+Math.atan2(Math.sin(yaw),Math.cos(yaw))*t,
           recoil:to.recoil>from.recoil?to.recoil:from.recoil+(to.recoil-from.recoil)*t}}
+        continue
       }
-      if(e.anvilSwing && prev?.anvilSwing && !e.moving && t<1)
-        return {...e,anvilSwing:interpolatePunch(prev.anvilSwing,e.anvilSwing,t)}
+      if(e.anvilSwing && prev?.anvilSwing && !e.moving && t<1){
+        poses[i]={...e,anvilSwing:interpolatePunch(prev.anvilSwing,e.anvilSwing,t)}
+        continue
+      }
       const deploying=prev?.podOpen!=null && e.podOpen!=null && e.podOpen!==prev.podOpen
-      if(!prev || (!e.moving&&!deploying) || t===1) return e
+      const dx=prev?e.x-prev.x:0, dy=prev?e.y-prev.y:0
+      const moved=prev && (dx!==0 || dy!==0) && (Math.abs(dx)+Math.abs(dy)<260)
+      const canTurn=prev && prev.kind===e.kind && e.moving && prev.moving && !e.firing && !prev.firing && prev.angle!==e.angle
+      if(!prev || (!e.moving && !moved && !deploying) || t===1){
+        poses[i]=e
+        continue
+      }
       const pose={...e}
       if(deploying)pose.podOpen=prev.podOpen+(e.podOpen-prev.podOpen)*t
-      if(!e.moving)return pose
-      pose.x=prev.x+(e.x-prev.x)*t
-      pose.y=prev.y+(e.y-prev.y)*t
-      // Turn the shoulders at the same rate as the advancing feet.
-      // Event-time aim and stationary turns still use the exact snapshot.
-      const turnWithStride=(e.kind==='sc2_marauder'&&this.actors.skinMode==='custom')||
-        (e.kind==='sc2_ghost'&&(e.ghostKit||this.actors.skinMode==='custom'))
-      if(turnWithStride &&
-          prev.kind===e.kind && prev.moving && !e.firing && !prev.firing){
+      if(moved){
+        pose.x=prev.x+dx*t
+        pose.y=prev.y+dy*t
+      }
+      // Smoothly turn moving non-firing units across 90 Hz frames while keeping
+      // event-time firing aim and stationary turns locked to the exact snapshot.
+      if(canTurn){
         const turn=e.angle-prev.angle
         pose.angle=prev.angle+Math.atan2(Math.sin(turn),Math.cos(turn))*t
       }
@@ -622,23 +835,44 @@ export class Stage {
         pose.cliffProgress=begin+(end-begin)*t
         pose.cliffHeights=e.cliffHeights??prev.cliffHeights
       }
-      return pose
-    })
+      poses[i]=pose
+    }
     // Sample the planted feet after animation, then place rings and debris
     // against the updated surface, all at the same interpolated match time.
     const snow=this.environment?.snowContacts
-    const surfacePoses=this.actors.animate(poses,time,selected,snow,nowSec,hoverId,view.selectSeq??0)
+    const surfacePoses=this.actors.animate(poses,time,selected,snow,nowSec,hoverId,view.selectSeq??0,this.camera.bounds(),frameDt)
     if(this.environment){
-      this.environment.update(time,surfacePoses,this.camera,selected)
-    }else if(this.fallbackCreep){
-      if(this.fallbackCreep.hasData&&this.fallbackLiveCreepVisible){
-        this.fallbackCreep.update(time,{...this.fallbackEnvState.snapshot(),snowCover:0},surfacePoses,null,this.camera,selected)
-      }else{
-        this.fallbackCreep.root.visible=false
+      this.environment.update(time,surfacePoses,this.camera,selected,this.renderer)
+    }else{
+      const fbSettings=this.fallbackEnvState.snapshot()
+      const fbBlend=this.fallbackWeatherBlend.update(time,fbSettings,this.weatherPreview?undefined:this.lastAcceptedFrame?.weather)
+      this.fallbackWind.configure({windStrength:fbBlend.windStrength,windDirection:fbBlend.windDirection})
+      if(this.fallbackCreep){
+        if(this.fallbackCreep.hasData&&this.fallbackLiveCreepVisible){
+          this.fallbackCreep.update(time,{...fbSettings,windStrength:fbBlend.windStrength,windDirection:fbBlend.windDirection,weatherBlend:fbBlend,snowCover:0},surfacePoses,null,this.camera,selected)
+        }else{
+          this.fallbackCreep.root.visible=false
+        }
       }
     }
-    const envSettings=this.environmentSnapshot(),flash=this.environment?.flash??0
-    this.scene.environment=this.ibl.update(this.renderer,envSettings)
+    if(this.campaignCameraAnim){
+      const anim=this.campaignCameraAnim
+      const u=Math.max(0,Math.min(1,(nowSec-anim.startSec)/Math.max(0.001,anim.durationSec)))
+      const e=u*u*(3-2*u)
+      const f=anim.fromFactor+(anim.toFactor-anim.fromFactor)*e
+      if(Math.abs(this.camera.factor-f)>0.005){
+        this.camera.fit=false
+        this.camera.factor=f
+        this.camera.resize()
+      }
+      this.camera.look({
+        x:anim.fromX+(anim.toX-anim.fromX)*e,
+        y:anim.fromY+(anim.toY-anim.fromY)*e,
+      })
+      if(u>=1)this.campaignCameraAnim=null
+    }
+    const envSettings=this.environmentFrameSettings(),flash=this.environment?.flash??0
+    this.ibl.apply(this.renderer,this.scene,envSettings)
     updateBattleWeather(envSettings,this.environment?.snowCover??0)
     this.lighting.update(this.camera.center,envSettings,flash,this.camera.bounds())
     syncStageHemiLight(this.lighting.sky)
@@ -653,25 +887,62 @@ export class Stage {
     this.effects.draw(time)
     this.crispVfx.draw(time)
     this.tacticalFields.update(view.frame,time,poses,this.battleLights)
+    this.campaignVisuals.update(view.frame,poses,this.surfaceHeightAt,nowSec)
     this.battleLights.update(time)
     if(this.visibility.mesh.visible)this.visibility.draw(this.renderer,poses,view.frame,time,now)
-    if(this.environment?.requiresDepth()){
-      const depth=this.environment.withOpaqueScene(()=>this.depth.capture(this.renderer,this.scene,this.camera.camera))
-      this.environment.setDepth(depth.texture,depth.width,depth.height)
+    // Refresh the shadow map at the active quality cadence (33/50/100 ms) or immediately on
+    // any camera pan/zoom, environment change, or non-live render; skipped when shadows are off.
+    const qProfile=graphicsQuality.profile
+    if(qProfile.shadows){
+      const envRev=this.environment?.revision??0
+      const camMoved=Math.abs(this.camera.center.x-this.#lastShadowCamX)>0.5||
+        Math.abs(this.camera.center.y-this.#lastShadowCamY)>0.5||
+        this.camera.scale!==this.#lastShadowCamScale||
+        envRev!==this.#lastShadowEnvRev
+      if(!live||camMoved||this.#lastShadowAt===0||now-this.#lastShadowAt>=qProfile.shadowCadenceMs){
+        this.lighting.key.shadow.needsUpdate=true
+        this.#lastShadowAt=now
+        this.#lastShadowCamX=this.camera.center.x
+        this.#lastShadowCamY=this.camera.center.y
+        this.#lastShadowCamScale=this.camera.scale
+        this.#lastShadowEnvRev=envRev
+      }
     }
-    const composition=this.environment?.composition()??null
-    this.actors.withImpactMaterials(time,()=>this.composite.render(
-      this.renderer,this.scene,this.camera.camera,composition,composition?this.environment.puddleCasters():null,
-      this.actors,Boolean(this.whitebox?.root?.visible),this.visibility.fogState(mapRevealed),this.camera.fit?null:envSettings))
-    this.labels.draw(this.camera,this.actors,selected)
+    // Update scene world matrices ONCE per frame across depth prepass, puddle reflection, and main pass.
+    this.scene.updateMatrixWorld()
+    const prevAutoMatrix=this.scene.matrixWorldAutoUpdate
+    this.scene.matrixWorldAutoUpdate=false
+    try{
+      if(this.environment?.requiresDepth()){
+        const depth=this.environment.withOpaqueScene(()=>this.depth.capture(this.renderer,this.scene,this.camera.camera))
+        this.environment.setDepth(depth.texture,depth.width,depth.height)
+      }
+      const composition=this.environment?.composition()??null
+      this.actors.withImpactMaterials(time,()=>this.composite.render(
+        this.renderer,this.scene,this.camera.camera,composition,composition?this.environment.puddleCasters():null,
+        this.actors,Boolean(this.whitebox?.root?.visible),this.visibility.fogState(mapRevealed),this.camera.fit?null:envSettings))
+    }finally{
+      this.scene.matrixWorldAutoUpdate=prevAutoMatrix
+    }
+    this.labels.draw(this.camera,this.actors,selected,view.frame)
     const dtMs=this.lastGpuPumpAt?Math.max(0,now-this.lastGpuPumpAt):16
     this.lastGpuPumpAt=now
-    this.tacticalFields.prewarm(this.renderer,this.camera.camera,this.scene,this.composite.target)
-    this.crispVfx.prewarm(this.renderer,this.camera.camera,this.scene,this.composite.target)
-    this.actors.pumpGpuPrewarm(this.renderer,this.camera.camera,dtMs,this.composite.target)
+    graphicsQuality.recordFrame(dtMs,live&&!this.disposed)
+    // Gate amortized idle prewarm on actual CPU draw time (not display VSync interval) so
+    // 60/75/90 Hz monitors never starve building-death shader, shrapnel & VFX texture prewarms.
+    const drawWorkMs=performance.now()-drawStartMs
+    if(drawWorkMs<=6.5&&dtMs<=22&&now-(this.lastPrewarmOpAt??0)>=32){
+      this.lastPrewarmOpAt=now
+      if(this.ibl.prewarmNextWeather(this.renderer,envSettings))return
+      this.tacticalFields.prewarm(this.renderer,this.camera.camera,this.scene,this.composite.target)
+      this.crispVfx.prewarm(this.renderer,this.camera.camera,this.scene,this.composite.target)
+      this.actors.pumpGpuPrewarm(this.renderer,this.camera.camera,drawWorkMs,this.composite.target)
+    }
   }
   dispose(){
     if(this.disposed)return;this.disposed=true
+    this.#unsubQuality?.()
+    this.#unsubQuality=null
     this.lobbyHangar?.dispose()
     this.terrainCatalog?.dispose()
     this.catalogAssets?.dispose()
@@ -680,6 +951,7 @@ export class Stage {
     this.effects.reset()
     this.crispVfx.dispose()
     this.tacticalFields.dispose()
+    this.campaignVisuals.dispose()
     this.battleLights.dispose()
     this.actors.dispose()
     this.guides.dispose()
@@ -694,6 +966,7 @@ export class Stage {
     this.skybox.dispose()
     this.ibl.dispose()
     this.scene.environment=null
+    this.scene.environmentNode=null
     this.lighting.dispose()
     this.depth.dispose()
     this.composite.dispose()

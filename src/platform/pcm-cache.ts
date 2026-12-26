@@ -5,7 +5,15 @@ import type {ChunkLoaderPort} from '../application/contracts.ts'
 
 export type RawAudioClip = string | Uint8Array
 
-const DB_NAME = 'faultline-decoded-pcm-v1'
+function resolvePcmDbName(): string {
+  if (typeof location === 'undefined' || !/^https?:$/i.test(location.protocol)) {
+    return 'faultline-decoded-pcm-v1'
+  }
+  const dir = location.pathname.replace(/\/[^/]*\.html?$/i, '/').replace(/\/+$/, '')
+  return dir && dir !== '/faultline' ? `faultline-decoded-pcm-v1:${dir}` : 'faultline-decoded-pcm-v1'
+}
+
+const DB_NAME = resolvePcmDbName()
 const DB_VERSION = 2
 const STORE_NAME = 'packs'
 const UPDATED_AT_INDEX = 'byUpdatedAt'
@@ -114,7 +122,9 @@ export async function readCachedPackAudioBuffers(
   const pcm = new Int16Array(rec.pcm16)
   const inv = 1 / 32767
   const out: Record<string, AudioBuffer[]> = {}
+  let sliceStart = performance.now()
   for (const [cueKey, list] of Object.entries(rec.cues)) {
+    if ((ctx.state as AudioContextState) === 'closed') return null
     const buffers: AudioBuffer[] = []
     for (const desc of list) {
       const numCh = desc.chOffsets.length
@@ -131,6 +141,10 @@ export async function readCachedPackAudioBuffers(
       buffers.push(ab)
     }
     if (buffers.length) out[cueKey] = buffers
+    if (performance.now() - sliceStart >= 2.0) {
+      await new Promise<void>(resolve => setTimeout(resolve, 0))
+      sliceStart = performance.now()
+    }
   }
   return Object.keys(out).length ? out : null
 }
@@ -163,6 +177,7 @@ export function writeCachedPackAudioBuffers(
     const pcm = new Int16Array(totalSamples)
     const cues: Record<string, StoredClipDesc[]> = {}
     let cursor = 0
+    let sliceStart = performance.now()
     for (const [cueKey, list] of entries) {
       if (!list.length) continue
       const descs: StoredClipDesc[] = []
@@ -182,6 +197,10 @@ export function writeCachedPackAudioBuffers(
         descs.push({sr: buf.sampleRate, len, chOffsets})
       }
       cues[cueKey] = descs
+      if (performance.now() - sliceStart >= 2.0) {
+        await new Promise<void>(resolve => setTimeout(resolve, 0))
+        sliceStart = performance.now()
+      }
     }
 
     const record: StoredPackRecord = {

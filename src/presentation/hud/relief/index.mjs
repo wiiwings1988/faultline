@@ -64,7 +64,7 @@ export class Relief {
 
   init() {
     const canvas=this.canvas
-    const context=canvas.getContext('webgl2',{alpha:true,antialias:false,depth:true,powerPreference:'low-power'})
+    const context=canvas.getContext('webgl2',{alpha:true,antialias:false,depth:true})
     if (!context) throw new Error('WebGL2 unavailable for HUD')
     this.renderer=new WebGLRenderer({canvas,context,alpha:true,antialias:false})
     this.renderer.debug.onShaderError=(gl,program,vertex,fragment)=>{
@@ -140,7 +140,7 @@ export class Relief {
       if (signature!==this.signature) {
         this.clearShapes()
         this.viewport=viewport(this.host,race)
-        const ratio=Math.min(devicePixelRatio,2,Math.sqrt(3600000/(innerWidth*innerHeight)))
+        const ratio=Math.min(devicePixelRatio,1.25,Math.sqrt(2000000/(innerWidth*innerHeight)))
         const w=Math.round(innerWidth*ratio), h=Math.round(innerHeight*ratio)
         if (this.canvas.width!==w || this.canvas.height!==h) this.renderer.setSize(w,h,false)
         this.camera.right=innerWidth
@@ -164,7 +164,7 @@ export class Relief {
         }
         this.layout=layout
       } else if (seconds===this.lastTime && pulse===this.lastPulse) return
-      else if (this.lastTime>=0 && Math.abs(seconds-this.lastTime)<0.033 && Math.abs(pulse-this.lastPulse)<0.015) return
+      else if (this.lastTime>=0 && Math.abs(seconds-this.lastTime)<0.066 && Math.abs(pulse-this.lastPulse)<0.015) return
       const {uTime,uScale,uPulse}=theme.material.uniforms
       uScale.value=scale
       uTime.value=this.lastTime=seconds

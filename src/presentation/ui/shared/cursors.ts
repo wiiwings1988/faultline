@@ -314,8 +314,10 @@ function resolveAbilityCursor(
 
   if (spec.targeting === 'unit') {
     if (!hit) return 'target-invalid'
+    const isAlly = hit.team === (frame.viewerTeam ?? 0) || Boolean(frame.allyTeams?.includes(hit.team))
+    const isEnemy = hit.team !== 2 && !isAlly
     if (FRIENDLY_ONLY_UNIT_ABILITIES.has(abilityId)) {
-      if (hit.team !== 0) return 'target-invalid-void'
+      if (!isAlly) return 'target-invalid-void'
       if (abilityId === 'repair_target') {
         const mech = isSc2Kind(hit.kind) && SC2_TERRAN_STATS[hit.kind].attributes.includes('Mechanical')
         return mech && (hit.build ?? 1) >= 1 && hit.maxHp && hit.hp < hit.maxHp ? 'target-allied' : 'target-invalid-void'
@@ -328,11 +330,11 @@ function resolveAbilityCursor(
       return 'target-allied'
     }
     if (OFFENSIVE_UNIT_ABILITIES.has(abilityId)) {
-      return hit.team === 1 ? 'target-enemy' : 'target-invalid-void'
+      return isEnemy ? 'target-enemy' : 'target-invalid-void'
     }
     // Dual friendly/enemy unit abilities (e.g. Viper Abduct)
-    if (hit.team === 0) return 'target-allied'
-    if (hit.team === 1) return 'target-enemy'
+    if (isAlly) return 'target-allied'
+    if (isEnemy) return 'target-enemy'
     return 'target-invalid-void'
   }
 
@@ -340,14 +342,20 @@ function resolveAbilityCursor(
   if (abilityId === 'calldown_mule') {
     if (hit?.kind === 'ore' || hit?.kind === 'sc2_mineral') return 'target-allied'
   }
-  if (hit?.team === 1) return 'target-enemy'
-  if (hit?.team === 0) return 'target-allied'
+  const hitAlly = Boolean(hit && (hit.team === (frame.viewerTeam ?? 0) || frame.allyTeams?.includes(hit.team)))
+  const hitEnemy = Boolean(hit && hit.team !== 2 && !hitAlly)
+  if (hitEnemy) return 'target-enemy'
+  if (hitAlly) return 'target-allied'
   return 'target-neutral'
 }
 
 /** Full StarCraft II 6-priority battlefield mouse cursor state resolver. */
 export function resolveBattlefieldCursorKey(state: BattlefieldCursorState): CursorKey {
   const {race, panning, draggingBox, edgeDx, edgeDy, mode, ground, hit, chosen, frame} = state
+  const selfTeam = frame.viewerTeam ?? 0
+  const hitOwn = Boolean(hit && hit.team === selfTeam)
+  const hitAlly = Boolean(hit && (hit.team === selfTeam || frame.allyTeams?.includes(hit.team)))
+  const hitEnemy = Boolean(hit && hit.team !== 2 && !hitAlly)
 
   // 1. Middle-mouse camera drag-panning
   if (panning) return `grip-closed-${race}`
@@ -364,7 +372,7 @@ export function resolveBattlefieldCursorKey(state: BattlefieldCursorState): Curs
     if (mode.startsWith('build:')) {
       const kind = mode.slice(6) as Kind
       if (!ground || !D[kind]) return 'target-invalid-void'
-      return siteAllowed(kind, ground, frame.entities, 0, frame.map) ? 'target-allied' : 'target-invalid-void'
+      return siteAllowed(kind, ground, frame.entities, selfTeam, frame.map, frame.creep, Boolean(frame.cheats?.mapRevealed), frame.lingeringSight, frame.allyTeams) ? 'target-allied' : 'target-invalid-void'
     }
 
     if (mode.startsWith('ability:')) {
@@ -382,8 +390,8 @@ export function resolveBattlefieldCursorKey(state: BattlefieldCursorState): Curs
       if (
         hit.kind === 'ore' ||
         hit.kind === 'sc2_mineral' ||
-        (isGasExtractorKind(hit.kind) && hit.team === 0 && (hit.build ?? 1) >= 1) ||
-        (hit.team === 0 && (hit.build ?? 1) < 1 && D[hit.kind]?.building)
+        (isGasExtractorKind(hit.kind) && hitOwn && (hit.build ?? 1) >= 1) ||
+        (hitOwn && (hit.build ?? 1) < 1 && D[hit.kind]?.building)
       ) {
         return 'target-allied'
       }
@@ -391,9 +399,9 @@ export function resolveBattlefieldCursorKey(state: BattlefieldCursorState): Curs
     }
 
     if (mode === 'attack' || mode === 'advance' || mode === 'push') {
-      if (hit?.team === 1) return 'target-enemy'
-      if (hit?.team === 0) {
-        if (mode !== 'push' && chosen.length > 0 && chosen.every(e => e.id === hit.id)) {
+      if (hitEnemy) return 'target-enemy'
+      if (hitAlly) {
+        if (mode !== 'push' && chosen.length > 0 && chosen.every(e => e.id === hit!.id)) {
           return 'target-invalid-void'
         }
         return mode === 'push' ? 'target-allied' : 'target-enemy'
@@ -402,15 +410,15 @@ export function resolveBattlefieldCursorKey(state: BattlefieldCursorState): Curs
     }
 
     // move, patrol, rally, etc.
-    if (hit?.team === 1) return 'target-enemy'
-    if (hit?.team === 0) return 'target-allied'
+    if (hitEnemy) return 'target-enemy'
+    if (hitAlly) return 'target-allied'
     return 'target-neutral'
   }
 
   // 5. Idle hover over selectable battlefield entity (friendly / neutral mineral-geyser / enemy)
   if (hit && hit.hp > 0) {
-    if (hit.team === 0) return 'select-allied'
-    if (hit.team === 1) return 'select-enemy'
+    if (hitAlly) return 'select-allied'
+    if (hitEnemy) return 'select-enemy'
     return 'select-neutral'
   }
 

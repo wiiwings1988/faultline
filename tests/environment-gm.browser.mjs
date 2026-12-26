@@ -7,6 +7,7 @@ import {fileURLToPath} from 'node:url'
 import {isAbsolute} from 'node:path'
 import {chromium} from 'playwright'
 import {W} from '../src/domain/shared.ts'
+import {WeatherPlanner} from '../src/domain/weather-planner.ts'
 import {buildHash} from '../scripts/build-hash.mjs'
 import {revealGM} from './gm-entry.mjs'
 
@@ -53,7 +54,20 @@ try{
  record('根StarCraft3为指向正式产物的相对符号链接',status.isSymbolicLink()&&!isAbsolute(target)&&await realpath(entry)===await realpath(artifact)&&sha(await readFile(entry))===sha(await readFile(artifact)),{target})
  await open()
  const opening=await state(),openingProjection=await projection(),openingEnv=await environment()
- record('根入口默认训练编制与坐标白盒',opening.scenario==='training'&&opening.frame.tick===0&&opening.frame.pop===17&&openingEnv.scene==='whitebox'&&openingEnv.weather==='clear'&&!opening.frame.entities.some(e=>e.team===1),{scenario:opening.scenario,pop:opening.frame.pop,environment:openingEnv})
+ const expected=new WeatherPlanner('training').next()
+ record('根入口默认训练编制与坐标白盒',opening.scenario==='training'&&opening.frame.tick===0&&opening.frame.pop===17&&openingEnv.scene==='whitebox'&&openingEnv.weather===expected.kind&&!opening.frame.entities.some(e=>e.team===1),{scenario:opening.scenario,pop:opening.frame.pop,environment:openingEnv})
+ const w=opening.frame.weather
+ record('开局天气、强度与风向同步到舞台',w.kind===expected.kind&&w.intensity===expected.intensity&&openingEnv.intensity===w.intensity&&openingEnv.windStrength===expected.strength&&openingEnv.windDirection===expected.direction,{expected,w})
+ const notice=page.locator('.hud-weather .weather-notice')
+ record('开局天气影响提示可见',await notice.isVisible()&&/^开局/.test(await notice.textContent()))
+ const weatherBar=page.locator('.hud-weather .weather-line'),weatherInfo=page.locator('#weather-info')
+ const weatherRect=await weatherBar.boundingBox()
+ record('天气条位于右上，默认收起详情',weatherRect&&weatherRect.x>720&&weatherRect.y<120&&await weatherInfo.isHidden(),weatherRect)
+ await weatherBar.hover()
+ const weatherText=await weatherInfo.innerText()
+ record('悬停显示地面和空军影响、风力及预报',await weatherInfo.isVisible()&&['地面移速','空军移速','风力','下次变化'].every(label=>weatherText.includes(label)),weatherText)
+ await page.mouse.move(720,450)
+ record('离开天气条收起详情且对局状态不变',await weatherInfo.isHidden()&&JSON.stringify(await state())===JSON.stringify(opening))
  record('GM默认隐藏按钮与面板',await page.locator('#gm-toggle').isHidden()&&await page.locator('#gm-toggle').getAttribute('aria-expanded')==='false'&&!(await page.locator('#gm-panel').isVisible()))
  await shot('root-default')
  await revealGM(page)

@@ -17,18 +17,20 @@ function densityAt(u, p) {
   return float(1.0).add(bank.mul(0.23)).add(pocket.mul(0.16))
 }
 
-function buildRainMaterial(u) {
+export function buildRainMaterial(u, tintAt = null) {
   const {buildFlight, landingSurface} = createFlightTsl(u, {flake: false})
   const aSeed = attribute('aSeed', 'vec4')
   const vProfile = varying(vec2(0.0), 'vRainProfile')
   const vOpacity = varying(float(0.0), 'vRainOpacity')
   const vTint = varying(float(0.0), 'vRainTint')
+  const vIncident = tintAt ? varying(vec3(0.0), 'vRainIncident') : null
 
   const mat = new MeshBasicNodeMaterial({
     transparent: true,
     depthWrite: false,
     toneMapped: false,
     side: T.DoubleSide,
+    forceSinglePass: true,
   })
 
   mat.vertexNode = Fn(() => {
@@ -36,17 +38,20 @@ function buildRainMaterial(u) {
     const clipOut = vec4(2.0, 2.0, 2.0, 1.0).toVar()
     vOpacity.assign(0.0)
     vTint.assign(0.0)
+    if (vIncident) vIncident.assign(vec3(0))
     vProfile.assign(vec2(0.0))
 
     If(f.phaseQ.lessThan(IMPACT_PHASE), () => {
       const age = clamp(u.envTime.sub(f.born), 0.0, f.fallTime)
       const weight = f.dropWeight
       const exposure = float(0.017).add(f.variety.x.mul(0.028)).add(weight.mul(0.017)).add(u.intensity.mul(0.011))
+        .mul(u.industrial?float(1).sub(u.industrial.mul(.23)):1)
       const head0 = f.flightAt(age)
       const tail0 = f.flightAt(max(0.0, age.sub(exposure)))
       const landing = f.flightAt(f.fallTime)
       const ground = landingSurface(landing.xz, f.born.add(f.fallTime))
       const head = vec3(head0.x, head0.y.add(ground).add(0.65), head0.z)
+      if (vIncident) vIncident.assign(tintAt(head))
       const tail = vec3(tail0.x, tail0.y.add(ground).add(0.65), tail0.z)
       const a = modelViewMatrix.mul(vec4(head, 1.0)).xyz
       const b = modelViewMatrix.mul(vec4(tail, 1.0)).xyz
@@ -68,7 +73,9 @@ function buildRainMaterial(u) {
           .mul(float(1.0).sub(smoothstep(IMPACT_PHASE - 0.019, IMPACT_PHASE, f.phaseQ)))
           .mul(float(0.24).add(tint.mul(0.31)))
           .mul(float(0.54).add(u.intensity.mul(0.46)))
+          .mul(smoothstep(0.0, 0.16, u.intensity))
           .mul(densityAt(u, head.xz))
+          .mul(u.industrial?float(1).sub(u.industrial.mul(.39)):1)
           .mul(min(1.0, width.mul(pixels))),
       )
     })
@@ -83,11 +90,11 @@ function buildRainMaterial(u) {
     const alpha = vOpacity.mul(core).mul(float(1.0).sub(tail.mul(0.79)).add(flash.mul(0.23)))
       .mul(smoothstep(0.0, 0.065, tail)).mul(float(1.0).sub(smoothstep(0.8, 1.0, tail)))
     If(alpha.lessThan(0.003), () => { Discard() })
-    return vec4(mix(vec3(0.50, 0.66, 0.78), vec3(0.81, 0.9, 0.97), vTint), alpha)
+    const daylight = mix(vec3(0.50, 0.66, 0.78), vec3(0.81, 0.9, 0.97), vTint)
+    return vec4(vIncident ? daylight.mul(vIncident) : daylight, alpha)
   })()
 
-  mat.colorNode = frag.rgb
-  mat.opacityNode = frag.a
+  mat.colorNode = frag
   return mat
 }
 
@@ -108,6 +115,7 @@ function buildSnowMaterial(u) {
     depthWrite: false,
     toneMapped: false,
     side: T.DoubleSide,
+    forceSinglePass: true,
   })
 
   mat.vertexNode = Fn(() => {
@@ -134,11 +142,13 @@ function buildSnowMaterial(u) {
     vTint.assign(tint)
     const pointPx = clamp(diameter.mul(pixels).mul(float(1.0).add(elongation.mul(0.66))), 1.4, 15.0)
     const halfWorld = pointPx.mul(0.5).div(pixels)
+    const snowAmt = u.snowIntensity ?? u.intensity
     vOpacity.assign(
       smoothstep(0.0, 0.038, f.phaseQ)
         .mul(float(1.0).sub(smoothstep(0.94, 1.0, f.phaseQ)))
         .mul(float(0.35).add(tint.mul(0.46)))
-        .mul(float(0.55).add(u.intensity.mul(0.45)))
+        .mul(float(0.55).add(snowAmt.mul(0.45)))
+        .mul(smoothstep(0.0, 0.16, snowAmt))
         .mul(densityAt(u, head.xz))
         .mul(min(1.0, diameter.mul(pixels).mul(0.75))),
     )
@@ -158,8 +168,7 @@ function buildSnowMaterial(u) {
     return vec4(mix(vec3(0.69, 0.81, 0.94), vec3(0.99, 0.995, 1.0), vTint), alpha)
   })()
 
-  mat.colorNode = frag.rgb
-  mat.opacityNode = frag.a
+  mat.colorNode = frag
   return mat
 }
 
@@ -176,14 +185,21 @@ export class Precipitation {
     this.snow.name = 'environment.snow.world'
     this.rain.frustumCulled = this.snow.frustumCulled = false
     this.rain.renderOrder = this.snow.renderOrder = 24
+    this.densityScale = 1
     root.add(this.rain, this.snow)
   }
-  update(kind, intensity) {
-    const amount = Math.pow(intensity, 1.2)
-    this.rain.visible = kind === 'rain'
-    this.snow.visible = kind === 'snow'
-    this.rain.geometry.instanceCount = Math.round(rainCount * amount)
-    this.snow.geometry.instanceCount = Math.round(snowCount * amount)
+  setDensityScale(scale) {
+    this.densityScale = T.MathUtils.clamp(Number(scale) || 1, 0.2, 1)
+  }
+  update(kind, intensity, blend = null) {
+    const rainAmt = blend ? blend.rain : (kind === 'rain' ? intensity : 0)
+    const snowAmt = blend ? blend.snow : (kind === 'snow' ? intensity : 0)
+    const rainInstances = rainAmt > 0.002 ? Math.round(rainCount * Math.pow(rainAmt, 1.2) * this.densityScale) : 0
+    const snowInstances = snowAmt > 0.002 ? Math.round(snowCount * Math.pow(snowAmt, 1.2) * this.densityScale) : 0
+    this.rain.visible = rainInstances > 0
+    this.snow.visible = snowInstances > 0
+    this.rain.geometry.instanceCount = rainInstances
+    this.snow.geometry.instanceCount = snowInstances
   }
   dispose() {
     for (const n of [this.rain, this.snow]) {

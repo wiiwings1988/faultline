@@ -55,11 +55,21 @@ export type FrontierMatchHandlers = {
 
 /** Uses the existing production Worker bundle and owns its independent Frontier Defense session. */
 export class FrontierMatch {
+  private queuedSnapshot: {snapshot: FrontierSnapshot, paused: boolean} | null = null
+  private flushRaf = 0
+
   private constructor(
     private readonly worker: Worker,
     private readonly source: string,
     handlers: FrontierMatchHandlers,
   ) {
+    const flushQueued = () => {
+      this.flushRaf = 0
+      const pending = this.queuedSnapshot
+      if (!pending) return
+      this.queuedSnapshot = null
+      handlers.snapshot(pending.snapshot, pending.paused)
+    }
     worker.onmessage = ({data}: MessageEvent<FrontierReply>) => {
       if (data.type === 'frontier-error') {
         handlers.error(data.message)
@@ -70,8 +80,25 @@ export class FrontierMatch {
         return
       }
       if (data.type !== 'frontier-snapshot') return
-      handlers.snapshot(data.snapshot, data.paused)
-      if (data.placement !== undefined) handlers.placement?.(data.placement)
+      if (data.placement !== undefined) {
+        // Deliver placement acknowledgements immediately without waiting for rAF.
+        if (this.flushRaf) {
+          cancelAnimationFrame(this.flushRaf)
+          this.flushRaf = 0
+        }
+        this.queuedSnapshot = null
+        handlers.snapshot(data.snapshot, data.paused)
+        handlers.placement?.(data.placement)
+        return
+      }
+      // Coalesce bursty 20 Hz ticks per animation frame while preserving any FX from intermediate snapshots.
+      if (this.queuedSnapshot?.snapshot.fx?.length && data.snapshot.fx) {
+        data.snapshot.fx = this.queuedSnapshot.snapshot.fx.concat(data.snapshot.fx)
+      }
+      this.queuedSnapshot = {snapshot: data.snapshot, paused: data.paused}
+      if (!this.flushRaf) {
+        this.flushRaf = requestAnimationFrame(flushQueued)
+      }
     }
     worker.onerror = event => {
       event.preventDefault()
@@ -122,6 +149,11 @@ export class FrontierMatch {
   pause(paused: boolean) { this.send({type: 'frontier-pause', paused}) }
   reset(mode?: FrontierMode) { this.send({type: 'frontier-reset', mode}) }
   dispose() {
+    if (this.flushRaf) {
+      cancelAnimationFrame(this.flushRaf)
+      this.flushRaf = 0
+    }
+    this.queuedSnapshot = null
     this.worker.terminate()
     URL.revokeObjectURL(this.source)
   }

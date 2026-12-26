@@ -39,7 +39,8 @@ export class ProductionSettings {
 
   reset(frame:Frame):void {
     const targets={striker:0,ranger:0,firebat:0,worker:0}
-    for (const e of frame.entities) if (e.team===0&&unit(e.kind)) targets[e.kind]++
+    const selfTeam = frame.viewerTeam ?? 0
+    for (const e of frame.entities) if (e.team===selfTeam&&unit(e.kind)) targets[e.kind]++
     this.current={targets,priority:[],reserve:0}
     this.previous=undefined
     this.slot=this.notice=''

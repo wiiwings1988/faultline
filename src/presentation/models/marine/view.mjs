@@ -14,6 +14,7 @@ export class MarineView {
   lastShot=-Infinity
   stride=0
   walking=0
+  #lastBoneSample=-Infinity
   constructor(asset,flashes,team){
     const {suit,visor,additional}=asset.palette(team)
     this.root.name=asset.variant?'marine.'+asset.variant:'marine.08'
@@ -109,7 +110,7 @@ export class MarineView {
     }
     this.lastShot=time
   }
-  update(e,time){
+  update(e,time,_wind,_hasShield,inView=true){
     const elapsed=Math.max(0,time-(this.previous??time))
     const dt=Math.min(elapsed,.15)
     this.previous=time
@@ -151,7 +152,12 @@ export class MarineView {
       const attack=active?
         T.MathUtils.lerp(this.raiseFrom,1,smoothstep(time-this.lastShot,-1/HZ,.012))*(1-smoothstep(this.clipAge,holdWindow,holdWindow+.26)):
         this.lowerFrom*(1-smoothstep(time-this.lowerAt,0,.18))
-      this.sample(time+e.id*.319,attack,active?poseAge:this.actions.Basic.time)
+      const boneCadence=!inView?0.085:(!e.moving&&!active&&this.walking<0.01&&attack<0.01?0.032:0.0155)
+      const freshShot=active&&Math.abs(time-this.lastShot)<0.004
+      if(freshShot||time<this.#lastBoneSample||time-this.#lastBoneSample>=boneCadence){
+        this.#lastBoneSample=time
+        this.sample(time+e.id*.319,attack,active?poseAge:this.actions.Basic.time)
+      }
       this.flash.update(active&&time>=this.lastShot?this.clipAge:Infinity,e.id)
       return
     }
@@ -160,7 +166,11 @@ export class MarineView {
     const attack=this.raised?smoothstep(1.12-age,0,.24):
       smoothstep(age,0,.045)*(1-smoothstep(age,.88,1.12))
     this.raised=attack===1
-    this.sample(time+e.id*.319,attack,age)
+    const boneCadence=!inView?0.085:(!e.moving&&attack<0.01&&this.walking<0.01?0.032:0.0155)
+    if(time<this.#lastBoneSample||time-this.#lastBoneSample>=boneCadence){
+      this.#lastBoneSample=time
+      this.sample(time+e.id*.319,attack,age)
+    }
     this.flash.update(age,e.id)
   }
   fall(event){

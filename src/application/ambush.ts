@@ -1,4 +1,4 @@
-import type {Frame, Pos} from '../domain/shared.ts'
+import {viewerTeamOf, type Frame, type Pos} from '../domain/shared.ts'
 import {GHOST} from '../units/ghost.ts'
 
 type Bearing = {angle: number, level: 1 | 2 | 3, until: number}
@@ -19,11 +19,13 @@ export class AmbushAlerts {
       ? {bearings: this.bearings, searches: this.searches} : undefined
   }
 
-  accept({tick, fx}: Frame): void {
+  accept(frame: Frame): void {
+    const {tick, fx} = frame
+    const selfTeam = viewerTeamOf(frame)
     if (this.bearings.length) this.bearings = this.bearings.filter(b => tick < b.until)
     if (this.searches.length) this.searches = this.searches.filter(s => tick < s.until)
     for (const f of fx) {
-      if (f.type !== 'ambush' || f.team !== 0 || !f.level || f.bearing == null) continue
+      if (f.type !== 'ambush' || f.team !== selfTeam || !f.level || f.bearing == null) continue
       const angle = f.bearing
       // The simulation counts each shooter separately. Never sum simultaneous shots.
       const same = this.bearings.find(b => Math.cos(b.angle - angle) > .99)

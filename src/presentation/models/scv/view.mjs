@@ -100,6 +100,7 @@ export class ScvView {
 
   turn=new T.Quaternion()
   lag=0
+  #lastPoseSample=-Infinity
   roll(e,dt){
     const yaw=this.root.rotation.y
     if(this.x!==undefined){
@@ -130,7 +131,8 @@ export class ScvView {
     const attacking=time-this.lastShot<.98||e.firing
     const name=e.moving?(payload?'Walk Gather':'Walk'):attacking?'Attack':working?'Work':
       payload?'Stand Gather':'Stand'
-    if(name!==this.state){
+    const stateChanged=name!==this.state
+    if(stateChanged){
       if(this.state)this.capture()
       this.transition=this.state?time:undefined
       this.since=time
@@ -145,7 +147,11 @@ export class ScvView {
     }
     if(name==='Attack'&&time-this.lastShot<.98)seconds=time-this.lastShot
     const blend=this.transition===undefined?1:smoothstep(time-this.transition,0,name==='Attack'?.07:.15)
-    this.pose(clip,seconds%this.actions.get(clip).duration,payload,blend,e.moving||name.startsWith('Stand')?this.lag:0)
+    const cadence=e.moving||working||attacking?0.016:0.032
+    if(stateChanged||time<this.#lastPoseSample||time-this.#lastPoseSample>=cadence){
+      this.#lastPoseSample=time
+      this.pose(clip,seconds%this.actions.get(clip).duration,payload,blend,e.moving||name.startsWith('Stand')?this.lag:0)
+    }
     this.welding=working&&(e.order==='build'||e.order==='repair')&&!e.moving
   }
   fire(time){this.lastShot=time}

@@ -1,7 +1,8 @@
 import * as T from 'three'
+import {skinForRoster} from '../roster.ts'
 import {suitVersion} from '../models/marauder/rig.mjs'
 import {ANVIL} from '../../units/anvil.ts'
-import {D} from '../../domain/shared.ts'
+import {D, isEnemyOfViewer} from '../../domain/shared.ts'
 import {isSc2Kind, sc2ModelKeyForEntity} from '../../units/sc2-terran.ts'
 import {sc2AttackActorForWeapon} from '../../units/sc2-gamedata.generated.ts'
 import {isBiologicalKind} from '../sc2/vfx-runtime.mjs'
@@ -20,6 +21,7 @@ import {readSoles} from './foot-contacts.mjs'
 import {RENDER_ORDER} from '../render-order.mjs'
 import {SelectionRingKit, applyTacticalGroundDepthBias} from './selection-rings.mjs'
 import {safeCompile, safeInitTexture} from './renderer.mjs'
+import {getGraphicsQualityProfile} from '../quality.ts'
 
 export const FLY_ELEVATION = 62
 
@@ -36,7 +38,10 @@ function fitFootprint(mesh, base, heightAt) {
     p.setY(i, (y - base.y) / r)
   }
   p.needsUpdate = true
-  mesh.geometry.computeBoundingSphere()
+  if (!mesh.geometry.userData.staticSphere) {
+    mesh.geometry.boundingSphere = new T.Sphere(new T.Vector3(0, 0, 0), 3.5)
+    mesh.geometry.userData.staticSphere = true
+  }
 }
 
 const ALL_AUTHORED_KEYS = ['firebat', 'marine', 'scv', 'medic', 'reaper', 'ghost']
@@ -54,8 +59,19 @@ function createPendingBody() {
 export class ActorLayer {
   industrial = new IndustrialFactory()
   #volume = null
+  #volumePromise = null
   get volume() {
-    return (this.#volume ??= new VolumeAsset())
+    return (this.#volume ??= new VolumeAsset(64))
+  }
+  #ensureVolumeAsync() {
+    if (this.#volume) return Promise.resolve(this.#volume)
+    this.#volumePromise ??= VolumeAsset.createAsync(64).then(v => {
+      if (this.disposed) { v.dispose(); return null }
+      if (!this.#volume) this.#volume = v
+      else v.dispose()
+      return this.#volume
+    }).catch(() => null)
+    return this.#volumePromise
   }
   firebat = null
   marine = null
@@ -71,6 +87,7 @@ export class ActorLayer {
   #pinnedAuthoredRemains = []
   #pinnedRupture = null
   #recoveryPool = []
+  #shadowGeoPool = new Map()
   #volumePrewarmed = false
   #compilingAuthoredAbility = false
   #compilingAuthoredDeath = false
@@ -124,6 +141,16 @@ export class ActorLayer {
   }
 
   ensureAuthored(key) {
+    if (key === 'marine' && this.marine && this.actors.size === 0 && this.fallen.size === 0) {
+      const wantLow = Boolean(getGraphicsQualityProfile().marineLowLod)
+      if (this.marine.loadedLowLod !== wantLow) {
+        const idx = this.authored.indexOf(this.marine)
+        if (idx >= 0) this.authored.splice(idx, 1)
+        this.marine.dispose()
+        this.marine = null
+        this.#authoredJobs.delete('marine')
+      }
+    }
     if (this[key]) return Promise.resolve(this[key])
     const hit = this.#authoredJobs.get(key)
     if (hit) return hit
@@ -158,7 +185,10 @@ export class ActorLayer {
       this[key] = factory
       this.authored.push(factory)
       if (key === 'firebat' || key === 'medic' || key === 'marine' || key === 'reaper') {
-        this.#authoredAbilityQueue.push(key)
+        this.#authoredAbilityQueue.push({key, team: 0})
+        // Enemy clothing uses a separate paint graph. Warm it in another
+        // idle slice so entering vision doesn't build the whole squad.
+        this.#authoredAbilityQueue.push({key, team: 1})
       }
       this.#authoredDeathQueue.push(key)
       if (key === 'firebat' || key === 'medic' || key === 'scv' || key === 'reaper') {
@@ -228,14 +258,15 @@ export class ActorLayer {
   }
 
   #wantedTag(e) {
-    if (e.kind === 'sc2_ghost' && (e.ghostKit || this.skinMode === 'custom')) return 'native:ghost'
+    const skin = skinForRoster(e.rosterMode, this.viewerFrame?.rosterMode, this.skinMode)
+    if (e.kind === 'sc2_ghost' && (e.ghostKit || skin === 'custom')) return 'native:ghost'
     if (e.kind === 'medic') return 'native:medic'
     if (e.podOpen != null) return MISSILE_SUIT
     if (e.anvil) return IRON_GUARD
-    if (e.kind === 'sc2_marauder' && this.skinMode === 'custom') return LOW_BACK
+    if (e.kind === 'sc2_marauder' && skin === 'custom') return LOW_BACK
     const morphKey = e.morphTarget ? sc2MorphModelKeyForTarget(e.morphTarget) : null
     if (morphKey) return 'sc2:' + morphKey
-    const sc2Key = sc2ModelKeyForEntity(e.kind, this.skinMode)
+    const sc2Key = sc2ModelKeyForEntity(e.kind, skin)
     if (sc2Key) return 'sc2:' + sc2Key
     if (e.kind === 'sc2_reaper') return 'native:reaper'
     if (e.kind === 'sc2_scv') return 'native:scv'
@@ -244,57 +275,64 @@ export class ActorLayer {
     return 'native:' + e.kind
   }
 
+  #visualTeam(e) {
+    if (e.team === 2) return 2
+    return isEnemyOfViewer(e.team, this.viewerFrame) ? 1 : 0
+  }
+
   #createBody(e) {
+    const skin = skinForRoster(e.rosterMode, this.viewerFrame?.rosterMode, this.skinMode)
+    const vTeam = this.#visualTeam(e)
     if (e.kind === 'sc2_ghost' && this.#wantedTag(e) === 'native:ghost') {
       if (!this.ghost) {
         void this.ensureAuthored('ghost')
         return {tag: 'pending:ghost', body: createPendingBody(), soleKind: 'ghost'}
       }
-      return {tag: 'native:ghost', body: this.ghost.create(e.team), soleKind: 'ghost'}
+      return {tag: 'native:ghost', body: this.ghost.create(vTeam), soleKind: 'ghost'}
     }
     if (e.kind === 'medic') {
       if (!this.medic) {
         void this.ensureAuthored('medic')
         return {tag: 'pending:medic', body: createPendingBody(), soleKind: 'medic'}
       }
-      return {tag: 'native:medic', body: this.medic.create(e.team), soleKind: 'medic'}
+      return {tag: 'native:medic', body: this.medic.create(vTeam), soleKind: 'medic'}
     }
     const morphKey = e.morphTarget ? sc2MorphModelKeyForTarget(e.morphTarget) : null
-    const sc2Key = morphKey ?? sc2ModelKeyForEntity(e.kind, this.skinMode)
+    const sc2Key = morphKey ?? sc2ModelKeyForEntity(e.kind, skin)
     if (sc2Key) {
-      const lowBack = e.kind === 'sc2_marauder' && (e.podOpen != null || e.anvil || this.skinMode === 'custom')
+      const lowBack = e.kind === 'sc2_marauder' && (e.podOpen != null || e.anvil || skin === 'custom')
       return {tag: lowBack ? this.#wantedTag(e) : 'sc2:' + sc2Key,
-        body: this.sc2.create(sc2Key, e.kind, e.team, e.id, e, lowBack), soleKind: e.kind}
+        body: this.sc2.create(sc2Key, e.kind, vTeam, e.id, e, lowBack), soleKind: e.kind}
     }
     if (e.kind === 'sc2_reaper') {
       if (!this.reaper) {
         void this.ensureAuthored('reaper')
         return {tag: 'pending:reaper', body: createPendingBody(), soleKind: 'reaper'}
       }
-      return {tag: 'native:reaper', body: this.reaper.create(e.team), soleKind: 'reaper'}
+      return {tag: 'native:reaper', body: this.reaper.create(vTeam), soleKind: 'reaper'}
     }
     if (e.kind === 'sc2_scv') {
       if (!this.scv) {
         void this.ensureAuthored('scv')
         return {tag: 'pending:scv', body: createPendingBody(), soleKind: 'scv'}
       }
-      return {tag: 'native:scv', body: this.scv.create(e.team), soleKind: 'scv'}
+      return {tag: 'native:scv', body: this.scv.create(vTeam), soleKind: 'scv'}
     }
     if (e.kind === 'firebat' || e.kind === 'sc2_firebat') {
       if (!this.firebat) {
         void this.ensureAuthored('firebat')
         return {tag: 'pending:firebat', body: createPendingBody(), soleKind: 'firebat'}
       }
-      return {tag: 'native:firebat', body: this.firebat.create('firebat', e.team), soleKind: 'firebat'}
+      return {tag: 'native:firebat', body: this.firebat.create('firebat', vTeam), soleKind: 'firebat'}
     }
     if (e.kind === 'marine' || e.kind === 'sc2_marine') {
       if (!this.marine) {
         void this.ensureAuthored('marine')
         return {tag: 'pending:marine', body: createPendingBody(), soleKind: 'marine'}
       }
-      return {tag: 'native:marine', body: this.marine.create('marine', e.team), soleKind: 'marine'}
+      return {tag: 'native:marine', body: this.marine.create('marine', vTeam), soleKind: 'marine'}
     }
-    return {tag: 'native:' + e.kind, body: this.industrial.create(e.kind, e.team), soleKind: e.kind}
+    return {tag: 'native:' + e.kind, body: this.industrial.create(e.kind, vTeam), soleKind: e.kind}
   }
 
   add(e) {
@@ -303,9 +341,15 @@ export class ActorLayer {
     const base = new T.Group()
     base.add(body.root)
     let shadow
+    let shadowSteps = 0
     if (body.contactDecal !== false) {
-      const steps = Math.ceil(D[e.kind].r / 4)
-      shadow = new T.Mesh(relief ? new T.PlaneGeometry(2, 2, steps, steps).rotateX(-Math.PI / 2) : this.contact, this.shade)
+      shadowSteps = Math.ceil(D[e.kind].r / 4)
+      let geo = this.contact
+      if (relief) {
+        const bucket = this.#shadowGeoPool.get(shadowSteps)
+        geo = bucket?.length ? bucket.pop() : new T.PlaneGeometry(2, 2, shadowSteps, shadowSteps).rotateX(-Math.PI / 2)
+      }
+      shadow = new T.Mesh(geo, this.shade)
       shadow.scale.setScalar(D[e.kind].r * 1.46)
       shadow.position.y = .48
       shadow.renderOrder = RENDER_ORDER.GROUND_DECAL
@@ -316,7 +360,7 @@ export class ActorLayer {
     const ringScale = this.rings.ringScaleFor(e.kind)
     base.add(ring)
     const actor = {
-      modelTag: tag, body, base, ring, ringScale, shadow, e, relief,
+      modelTag: tag, body, base, ring, ringScale, shadow, shadowSteps, e, relief,
       soles: body.soles?.bind(body) ?? readSoles(body.root, soleKind),
       flyLift: e.flying ? FLY_ELEVATION : 0,
       lastMorphTarget: e.morphTarget ?? '',
@@ -374,25 +418,33 @@ export class ActorLayer {
     a.placed = false
   }
 
-  place(a, x, z, yaw) {
+  place(a, x, z, yaw, dt = 1 / 60) {
     const p = a.base.position
     const flying = !!a.e.flying
     if (a.relief && (!a.placed || p.x !== x || p.z !== z)) {
       const sample = this.groundHeightAt
       p.set(x, sample(x, z), z)
-      if (a.shadow) {
+      const movedShadow = !a.placed || Math.abs(x - (a.shadowFitX ?? -1e9)) + Math.abs(z - (a.shadowFitZ ?? -1e9)) >= 1.5
+      if (a.shadow && movedShadow) {
         if (a.shadow.visible) {
           fitFootprint(a.shadow, p, sample)
+          a.shadowFitX = x
+          a.shadowFitZ = z
           a.shadowDirty = false
         } else {
           a.shadowDirty = true
         }
       }
-      if (a.ring.visible) {
-        this.rings.fitRelief(a.ring, p, a.ringScale, sample)
-        a.ringDirty = false
-      } else {
-        a.ringDirty = true
+      const movedRing = !a.placed || Math.abs(x - (a.ringFitX ?? -1e9)) + Math.abs(z - (a.ringFitZ ?? -1e9)) >= 1.5
+      if (movedRing) {
+        if (a.ring.visible) {
+          this.rings.fitRelief(a.ring, p, a.ringScale, sample)
+          a.ringFitX = x
+          a.ringFitZ = z
+          a.ringDirty = false
+        } else {
+          a.ringDirty = true
+        }
       }
       a.body.fitGround?.(x, p.y, z, yaw, sample)
       a.placed = true
@@ -408,7 +460,7 @@ export class ActorLayer {
     if (D[a.e.kind]?.building && a.flyLift !== undefined) {
       const targetLift = flying ? FLY_ELEVATION : 0
       if (Math.abs(targetLift - a.flyLift) < 0.35) a.flyLift = targetLift
-      else a.flyLift += (targetLift - a.flyLift) * 0.14
+      else a.flyLift += (targetLift - a.flyLift) * (1 - Math.exp(-8.5 * dt))
       a.body.root.position.y = a.flyLift
     } else if (a.e.morphTarget === 'sc2_viking_assault') {
       a.flyLift = FLY_ELEVATION * (1 - T.MathUtils.smoothstep(a.e.morphProgress ?? 0, 0.12, 0.92))
@@ -431,7 +483,20 @@ export class ActorLayer {
 
   releaseFootprint(a) {
     if (!a.relief) return
-    a.shadow?.geometry.dispose()
+    if (a.shadow?.geometry) {
+      const steps = a.shadowSteps || 0
+      if (!this.disposed && steps > 0) {
+        let bucket = this.#shadowGeoPool.get(steps)
+        if (!bucket) {
+          bucket = []
+          this.#shadowGeoPool.set(steps, bucket)
+        }
+        if (bucket.length < 32) bucket.push(a.shadow.geometry)
+        else a.shadow.geometry.dispose()
+      } else {
+        a.shadow.geometry.dispose()
+      }
+    }
     a.ring.geometry.dispose()
   }
 
@@ -493,7 +558,8 @@ export class ActorLayer {
       const surface = profile.surface
       const height = f.subject.ghost?.phase === 'prone' ? 10 : profile.height
       const preview = loss && f.cause === 'explosive' ? this.actors.get(id)?.preview : undefined
-      const ordinaryReaper = loss && this.skinMode === 'custom' && kind === 'sc2_reaper' && f.deathType === 'normal'
+      const skin = skinForRoster(f.subject.rosterMode, this.viewerFrame?.rosterMode, this.skinMode)
+      const ordinaryReaper = loss && skin === 'custom' && kind === 'sc2_reaper' && f.deathType === 'normal'
       const style = ordinaryReaper ? 'collapse' : preview ?? response(surface, f.cause, loss, f.deathType)
       const groundY = (this.groundHeightAt?.(f.x, f.y) ?? 0) +
         (kind === 'sc2_reaper' && f.subject.flying ? FLY_ELEVATION : 0)
@@ -503,15 +569,15 @@ export class ActorLayer {
           if (dt === 'eviscerate') {
             this.sc2.vfx.emitBloodSquirt(this.scene, f.x, groundY + 16, f.y, id, time, 14)
           } else if (isSc2Kind(kind) && (dt === 'normal' || dt === 'blast' || dt === 'squish' || dt === 'eat') &&
-            !(this.skinMode === 'custom' && kind === 'sc2_firebat' && (dt === 'squish' || dt === 'eat'))) {
+            !(skin === 'custom' && kind === 'sc2_firebat' && (dt === 'squish' || dt === 'eat'))) {
             this.sc2.vfx.emitBloodSquirt(this.scene, f.x, groundY + 16, f.y, id, time, dt === 'blast' ? 9 : 6)
           } else if ((isSc2Kind(kind) || kind === 'firebat') && dt === 'silentkill') {
             this.sc2.vfx.emitBloodSquirt(this.scene, f.x, groundY + 18, f.y, id, time, 2)
           }
         }
-        const jetPackBurst = this.skinMode === 'custom' && kind === 'sc2_reaper' && dt === 'blast'
+        const jetPackBurst = skin === 'custom' && kind === 'sc2_reaper' && dt === 'blast'
         const isBuilding = Boolean(D[kind]?.building)
-        if (isSc2Kind(kind) && !(this.skinMode === 'custom' && style === 'char') && (!isBiologicalKind(kind) || isBuilding || jetPackBurst)) {
+        if (isSc2Kind(kind) && !(skin === 'custom' && style === 'char') && (!isBiologicalKind(kind) || isBuilding || jetPackBurst)) {
           const burstDelay = isBuilding ? 0 : this.sc2.getUnitDeathBurstDelay(kind, id, dt)
           this.sc2.vfx.emitUnitDeathExplosion(this.scene, kind, f.x, groundY, f.y, id, time + burstDelay, dt, heading(f.subject))
         } else if (!isSc2Kind(kind) && style === 'explode') {
@@ -619,7 +685,8 @@ export class ActorLayer {
     return a?.body.workToolWorld?.() ?? a?.body.muzzleWorld?.() ?? null
   }
 
-  sync(entities, upgrades, time = this.time ?? 0) {
+  sync(entities, upgrades, time = this.time ?? 0, frame = undefined) {
+    if (frame) this.viewerFrame = frame
     if (upgrades) this.upgrades = new Set(upgrades)
     const alive = new Set(entities.map(e => e.id))
     for (const id of this.actors.keys()) if (!alive.has(id)) this.remove(id)
@@ -645,7 +712,7 @@ export class ActorLayer {
     this.finish(time, playAt, ended)
   }
 
-  animate(entities, time, selection, snow, nowSec = time, hoverId = undefined, selectSeq = 0) {
+  animate(entities, time, selection, snow, nowSec = time, hoverId = undefined, selectSeq = 0, viewBounds = null, dt = 1 / 60) {
     this.time = time
     this.ventTail = 0
     const patchy = typeof snow === 'function'
@@ -653,6 +720,10 @@ export class ActorLayer {
     this.rings.beginFrame(selection, nowSec, selectSeq)
     const hasShield = this.upgrades.has('combat_shield')
     const poses = snow ? entities.slice() : entities
+    const minX = viewBounds ? viewBounds.x - 280 : -Infinity
+    const maxX = viewBounds ? viewBounds.x + viewBounds.w + 280 : Infinity
+    const minY = viewBounds ? viewBounds.y - 280 : -Infinity
+    const maxY = viewBounds ? viewBounds.y + viewBounds.h + 520 : Infinity
     for (let i = 0; i < entities.length; i++) {
       const e = entities[i]
       const a = this.actors.get(e.id)
@@ -661,27 +732,35 @@ export class ActorLayer {
       a.e = e
       // Only a visible treatment link in the current snapshot can re-enable it.
       if (a.recovery) a.recovery.root.visible = false
-      this.place(a, e.x, e.y, heading(e))
+      this.place(a, e.x, e.y, heading(e), dt)
       const onSnow = patchy ? snow(e.x,e.y) : snow
       if (a.shadow) {
         a.shadow.visible = !onSnow && e.started !== false
         if (a.relief && a.shadowDirty && a.shadow.visible) {
           fitFootprint(a.shadow, a.base.position, this.groundHeightAt)
+          a.shadowFitX = e.x
+          a.shadowFitZ = e.y
           a.shadowDirty = false
         }
       }
       // SC2 structures have real Build A-D scaffolding animations; only procedural legacy buildings squash Y.
-      a.body.root.scale.y = a.modelTag.startsWith('sc2:') ? 1 : .075 + .925 * (e.build ?? 1)
-      this.rings.updateActorRing(a, e, selection.has(e.id), hoverId === e.id)
+      const unitScale = e.scale ?? 1
+      const buildY = a.modelTag.startsWith('sc2:') ? 1 : .075 + .925 * (e.build ?? 1)
+      a.body.root.scale.set(unitScale, unitScale * buildY, unitScale)
+      const ringEntity = this.viewerFrame ? {...e, team: this.#visualTeam(e)} : e
+      this.rings.updateActorRing(a, ringEntity, selection.has(e.id), hoverId === e.id)
       if (a.relief && a.ringDirty && a.ring.visible) {
         this.rings.fitRelief(a.ring, a.base.position, a.ringScale, this.groundHeightAt)
+        a.ringFitX = e.x
+        a.ringFitZ = e.y
         a.ringDirty = false
       }
       a.ring.position.y = .82
       const entityForBody = a.modelTag === 'native:firebat' && !e.firebat
         ? {...e, firebat: {mode: e.firing ? 'basic' : 'idle', heat: 0, yaw: e.angle, timer: 0}}
         : e
-      a.body.update(entityForBody, time, this.windAt, hasShield)
+      const inView = e.x >= minX && e.x <= maxX && e.y >= minY && e.y <= maxY
+      a.body.update(entityForBody, time, this.windAt, hasShield, inView)
       if (a.modelTag === 'native:firebat') {
         const fb = entityForBody.firebat
         if (fb?.mode === 'basic' || fb?.mode === 'push') {
@@ -902,6 +981,28 @@ export class ActorLayer {
     this.ventTail = 0
   }
 
+  async prewarmVolume(renderer, camera, fieldTarget = null) {
+    if (!renderer || !camera || this.#volumePrewarmed || this.disposed) return
+    const vol = this.#volume ?? await this.#ensureVolumeAsync()
+    if (!vol || this.disposed || this.#volumePrewarmed) return
+    this.#volumePrewarmed = true
+    safeInitTexture(renderer, vol.field)
+    const holder = new T.Group()
+    const rup = new Rupture(
+      vol,
+      holder,
+      1,
+      new T.Vector3(0, 1, 0),
+      new T.Vector3(0, 0.05, 0),
+      0,
+      'explode',
+    )
+    rup.smoke.visible = true
+    if (rup.sparks) rup.sparks.visible = true
+    this.#pinnedRupture = rup
+    await safeCompile(renderer, holder, camera, this.scene, fieldTarget)
+  }
+
   pumpGpuPrewarm(renderer, camera, frameDtMs = 16, fieldTarget = null, aggressive = false) {
     if (!renderer || !camera) return
     this.crispVfx?.prewarm?.(renderer, camera, this.scene, fieldTarget)
@@ -909,11 +1010,16 @@ export class ActorLayer {
 
     // Pre-upload 3D flow texture & pre-compile Rupture volumetric smoke/spark shaders against `fieldTarget` (post-reveal idle frame)
     if (!aggressive && !this.#volumePrewarmed) {
+      if (!this.#volume) {
+        void this.#ensureVolumeAsync()
+        return
+      }
+      if (frameDtMs > 8.5) return
       this.#volumePrewarmed = true
-      safeInitTexture(renderer, this.volume.field)
+      safeInitTexture(renderer, this.#volume.field)
       const holder = new T.Group()
       const rup = new Rupture(
-        this.volume,
+        this.#volume,
         holder,
         1,
         new T.Vector3(0, 1, 0),
@@ -931,16 +1037,17 @@ export class ActorLayer {
     // Pre-compile & pin hidden live ability / weapon shaders (`Firebat` flame + `#define VAPOR 1` steam + `VaporTrail`,
     // `Medic` activePaint + `RescueBeam` mist/motes + `RecoveryAura` veil/glints, `Marine` 11-lane `RifleFlash`, `Reaper` thrusters)
     // BEFORE their first in-combat cast so `WebGLProgram` refcounts stay >= 1 and first casts hit 0.00ms GPU cache!
-    if (!aggressive && !this.#compilingAuthoredAbility && this.#authoredAbilityQueue.length > 0 && frameDtMs <= 26) {
-      const key = this.#authoredAbilityQueue.shift()
+    if (!aggressive && !this.#compilingAuthoredAbility && this.#authoredAbilityQueue.length > 0 && frameDtMs <= 8.5) {
+      const {key, team} = this.#authoredAbilityQueue.shift()
       const factory = this[key]
       if (factory) {
         const holder = new T.Group()
         let dummy = null
         let warmAura = null
+        let airborne = null
         if (key === 'firebat') {
           safeInitTexture(renderer, this.volume.field)
-          dummy = factory.create('firebat', 0)
+          dummy = factory.create('firebat', team)
           // Step `push` -> `vent` with gust > 0 so `Embers` (`flame`), `Plume` (`vapor` `#define VAPOR 1`), and `VentTrail` (`cloudMaterial`) are ALL visible!
           dummy.update({id: 1, x: 0, y: 0, moving: false, firebat: {mode: 'push', heat: 0.65, yaw: 0, timer: 0}}, 0.24)
           dummy.update(
@@ -950,7 +1057,7 @@ export class ActorLayer {
           )
           holder.add(dummy.root)
         } else if (key === 'medic') {
-          dummy = factory.create(0)
+          dummy = factory.create(team)
           dummy.update({id: 1, x: 0, y: 0, moving: false, healingTarget: 2}, 0.25)
           dummy.link(new T.Vector3(18, 16, 0), 10, 0.25)
           warmAura = new RecoveryAura()
@@ -963,26 +1070,28 @@ export class ActorLayer {
             this.#recoveryPool.push(extra)
           }
         } else if (key === 'marine') {
-          dummy = factory.create('marine', 0)
+          dummy = factory.create('marine', team)
           const flashMesh = dummy.root.getObjectByName('RifleFlash')
           if (flashMesh) flashMesh.visible = true
           holder.add(dummy.root)
         } else if (key === 'reaper') {
           safeInitTexture(renderer, this.volume.field)
-          dummy = factory.create(0)
+          dummy = factory.create(team)
           const jets = dummy.root.getObjectByName('Reaper thrust')
           const collar = dummy.root.getObjectByName('Reaper central nozzle')
-          const wash = dummy.root.getObjectByName('Reaper ground wash')
           if (jets) jets.visible = true
           if (collar) collar.visible = true
-          if (wash) {
-            wash.count = 1
-            wash.visible = true
-          }
-          holder.add(dummy.root)
+          // The first attacker may enter vision halfway over the cliff.
+          // Its wing rig and ground suit use different vertex layouts.
+          airborne = factory.air.create(team)
+          airborne.thrust(0.2, 1, 0, 0)
+          holder.add(dummy.root, airborne.root)
         }
 
         if (dummy) {
+          holder.traverse(n => {
+            if (n.isMesh || n.isPoints || n.isSprite || n.isLine) n.frustumCulled = false
+          })
           this.#compilingAuthoredAbility = true
           const doneAbility = () => {
             holder.clear()
@@ -991,9 +1100,11 @@ export class ActorLayer {
             }
             if (this.disposed) {
               dummy.dispose()
+              airborne?.dispose()
             } else {
               // Pin offscreen dummy so Three.js never calls `gl.deleteProgram` on unique ability ShaderMaterials
               this.#pinnedAbilityObjects.push(dummy)
+              if (airborne) this.#pinnedAbilityObjects.push(airborne)
             }
             this.#compilingAuthoredAbility = false
           }
@@ -1004,7 +1115,7 @@ export class ActorLayer {
     }
 
     // Pre-compile `Remains` + `remains-depth-v2` shaders for authored custom & industrial units (1 per post-reveal idle frame)
-    if (!aggressive && !this.#compilingAuthoredDeath && this.#authoredDeathQueue.length > 0 && frameDtMs <= 24) {
+    if (!aggressive && !this.#compilingAuthoredDeath && this.#authoredDeathQueue.length > 0 && frameDtMs <= 8.5) {
       const key = this.#authoredDeathQueue.shift()
       const factory = key === 'industrial' ? this.industrial : this[key]
       if (factory) {
@@ -1016,11 +1127,16 @@ export class ActorLayer {
           if (node.isMesh) saved.push({node, liveMat: node.material})
         })
         const warmRemains = new Remains(dummy.root, false, undefined, false)
-        for (const item of saved) {
-          const mats = Array.isArray(item.node.material) ? [...item.node.material] : [item.node.material]
-          if (warmRemains.depth) mats.push(warmRemains.depth)
-          item.node.material = mats
+        if (warmRemains.depth) {
+          for (const item of saved) {
+            const mats = Array.isArray(item.node.material) ? [...item.node.material] : [item.node.material]
+            mats.push(warmRemains.depth)
+            item.node.material = mats
+          }
         }
+        dummy.root.traverse(n => {
+          if (n.isMesh || n.isPoints || n.isSprite || n.isLine) n.frustumCulled = false
+        })
         this.#compilingAuthoredDeath = true
         const done = () => {
           warmRemains.bindings.length = 0
@@ -1054,6 +1170,10 @@ export class ActorLayer {
     this.#pinnedAbilityObjects.length = 0
     for (const aura of this.#recoveryPool) aura?.dispose()
     this.#recoveryPool.length = 0
+    for (const bucket of this.#shadowGeoPool.values()) {
+      for (const g of bucket) g.dispose()
+    }
+    this.#shadowGeoPool.clear()
     for (const wr of this.#pinnedAuthoredRemains) wr?.dispose()
     this.#pinnedAuthoredRemains.length = 0
     this.#pinnedRupture?.dispose()

@@ -51,11 +51,21 @@ export function renderMainMenuView(ctx: UIPageContext): string {
               <img src="${v19UiArt.menuCardVersus}" alt="">
             </span>
             <span class="hero-btn-copy">
-              <b>进入对战</b>
-              <small>三族阵营整备 · 战场地图</small>
+              <b>单机对战</b>
+              <small>三族阵营整备 · 离线对抗电脑</small>
             </span>
           </button>
         </div>
+
+        <button type="button" class="home-hero-btn tone-net" data-ui-nav="multiplayer">
+          <span class="hero-btn-art" aria-hidden="true">
+            <img src="${v19UiArt.menuCardVersus}" alt="">
+          </span>
+          <span class="hero-btn-copy">
+            <b>联机对战</b>
+            <small>1V1–4V4 大厅 · 邀请直连 · 权威同步</small>
+          </span>
+        </button>
 
         <button type="button" class="home-hero-btn tone-steel" data-action="start">
           <span class="hero-btn-art" aria-hidden="true">
@@ -67,13 +77,13 @@ export function renderMainMenuView(ctx: UIPageContext): string {
           </span>
         </button>
 
-        <button type="button" class="home-hero-btn tone-bronze" data-ui-nav="campaign" aria-label="战役模式 · 剧情暂未开放">
+        <button type="button" class="home-hero-btn tone-bronze" data-ui-nav="campaign" aria-label="战役模式 · 星际争霸 II 三部曲">
           <span class="hero-btn-art" aria-hidden="true">
             <img src="${v19UiArt.menuCardCampaign}" alt="">
           </span>
           <span class="hero-btn-copy">
-            <span class="hero-btn-title-row">${lockSvg}<b>战役模式</b></span>
-            <small>灰潮三部曲 · 剧情暂未开放</small>
+            <b>战役模式</b>
+            <small>自由之翼 · 解放日已可出击</small>
           </span>
         </button>
 

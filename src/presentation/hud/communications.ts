@@ -61,7 +61,8 @@ function resolveHudRace(v: HudView): Sc2Race {
   if (v.scenario !== 'sc2') return 'terran'
   if (v.frame.playerRace) return v.frame.playerRace
   if (v.playerRace) return v.playerRace
-  const allies = v.frame.entities.filter(e => e.team === 0)
+  const selfTeam = v.frame.viewerTeam ?? 0
+  const allies = v.frame.entities.filter(e => e.team === selfTeam)
   if (allies.some(e => isSc2ZergKind(e.kind))) return 'zerg'
   if (allies.some(e => isSc2ProtossKind(e.kind))) return 'protoss'
   return 'terran'
@@ -212,7 +213,7 @@ export class Communications {
     }
     // Only a visible, selected member of the active type can drive the mouth.
     const owner = radio.speakingOwner()
-    const speaking = owner !== undefined && e.team === 0 &&
+    const speaking = owner !== undefined && e.team === (v.frame.viewerTeam ?? 0) &&
       (e.id === owner || v.selection.some(u => u.id === owner && u.kind === e.kind && u.team === e.team))
     const host = canvas.parentElement!
     const screen = this.portraits ??= new RadioPortraits(host, radio.loader, new RadioSignal(host))

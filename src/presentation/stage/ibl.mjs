@@ -1,5 +1,8 @@
 import * as T from 'three'
-import {createPMREMGenerator} from './renderer.mjs'
+import {pmremTexture, uniform} from 'three/tsl'
+import {createPMREMGenerator, isWebGPURenderer} from './renderer.mjs'
+
+let _nextPmremVersion = 1
 
 // Unified HDR PMREM environment generator for the battlefield stage.
 // Matches Lighting's key/sky/rim directions and adapts sky + ground bounce to
@@ -60,11 +63,22 @@ const BIOME_PROFILES = Object.freeze({
 
 const MAX_CACHE = 12
 const tmpColor = new T.Color()
+const tmpZenith = new T.Color()
+const tmpHorizon = new T.Color()
+const tmpGround = new T.Color()
+const tmpSun = new T.Color()
+const tmpToneAcc = new T.Color()
+const tmpDomTone = new T.Color()
+const tmpModeTone = new T.Color()
+
+function normalizeIblWeather(w) {
+  return w === 'rain' || w === 'snow' || w === 'sand' ? w : 'clear'
+}
 
 function resolveKey(settings) {
   const whitebox = settings?.scene === 'whitebox'
   const biome = whitebox ? 'whitebox' : (BIOME_PROFILES[settings?.style] ? settings.style : 'default')
-  const weather = whitebox ? 'clear' : (settings?.weather ?? 'clear')
+  const weather = whitebox ? 'clear' : normalizeIblWeather(settings?.weather ?? 'clear')
   const labLight = !whitebox && settings?.map === 'lab' ? (settings.labLight ?? 'day') : 'day'
   return {
     key: `${biome}|${weather}|${labLight}`,
@@ -72,6 +86,68 @@ function resolveKey(settings) {
     weather,
     labLight,
   }
+}
+
+function computeProfileTone({biome, weather, labLight}, out) {
+  const base = BIOME_PROFILES[biome] ?? BIOME_PROFILES.default
+  tmpZenith.setHex(base.zenith)
+  tmpHorizon.setHex(base.horizon)
+  tmpGround.setHex(base.ground)
+  tmpSun.setHex(base.sun)
+  let sunIntensity = base.sunIntensity
+  let skyIntensity = base.skyIntensity
+  let groundIntensity = base.groundIntensity
+
+  if (weather === 'rain') {
+    tmpZenith.lerp(tmpColor.setHex(0x6e889d), 0.62)
+    tmpHorizon.lerp(tmpColor.setHex(0x8fa4b4), 0.58)
+    tmpGround.multiplyScalar(0.76)
+    tmpSun.lerp(tmpColor.setHex(0xd4e6f2), 0.72)
+    sunIntensity = 1.65
+    skyIntensity *= 0.96
+  } else if (weather === 'snow') {
+    tmpZenith.lerp(tmpColor.setHex(0xc8e0f5), 0.52)
+    tmpHorizon.lerp(tmpColor.setHex(0xdeebf7), 0.55)
+    tmpGround.lerp(tmpColor.setHex(0x9cb1c6), 0.64)
+    tmpSun.lerp(tmpColor.setHex(0xfff5e8), 0.45)
+    sunIntensity = 2.45
+    skyIntensity *= 1.12
+    groundIntensity = Math.max(groundIntensity, 1.12)
+  } else if (weather === 'sand') {
+    tmpZenith.lerp(tmpColor.setHex(0xb99d7a), 0.52)
+    tmpHorizon.lerp(tmpColor.setHex(0xd8b07e), 0.64)
+    tmpGround.lerp(tmpColor.setHex(0x8a643d), 0.60)
+    tmpSun.lerp(tmpColor.setHex(0xffd296), 0.55)
+    sunIntensity = 2.5
+  }
+
+  if (labLight === 'night') {
+    tmpZenith.setHex(0x527384)
+    tmpHorizon.setHex(0x3e525b)
+    tmpGround.setHex(0x302a26)
+    tmpSun.setHex(0xb6d9ee)
+    sunIntensity = 1.16
+    skyIntensity = .32
+    groundIntensity = .36
+  } else if (labLight === 'dusk') {
+    tmpZenith.setHex(0x7c97cf)
+    tmpHorizon.setHex(0xe59c6c)
+    tmpSun.setHex(0xffac70)
+    sunIntensity = 3.4
+    skyIntensity = 0.95
+  } else if (labLight === 'cloud') {
+    tmpZenith.setHex(0xb2cadc)
+    tmpHorizon.setHex(0xcad9e5)
+    tmpSun.setHex(0xdcebf7)
+    sunIntensity = 1.35
+    skyIntensity = 1.35
+  }
+
+  return out.setRGB(
+    tmpZenith.r * skyIntensity * 0.36 + tmpHorizon.r * skyIntensity * 0.34 + tmpSun.r * sunIntensity * 0.16 + tmpGround.r * groundIntensity * 0.14,
+    tmpZenith.g * skyIntensity * 0.36 + tmpHorizon.g * skyIntensity * 0.34 + tmpSun.g * sunIntensity * 0.16 + tmpGround.g * groundIntensity * 0.14,
+    tmpZenith.b * skyIntensity * 0.36 + tmpHorizon.b * skyIntensity * 0.34 + tmpSun.b * sunIntensity * 0.16 + tmpGround.b * groundIntensity * 0.14,
+  )
 }
 
 function bakeProfile(pmrem, {biome, weather, labLight}) {
@@ -109,7 +185,17 @@ function bakeProfile(pmrem, {biome, weather, labLight}) {
     sunIntensity = 2.5
   }
 
-  if (labLight === 'dusk') {
+  if (labLight === 'night') {
+    sunPos = [5, 12, -16.8]
+    zenith.setHex(0x527384)
+    horizon.setHex(0x3e525b)
+    ground.setHex(0x302a26)
+    sun.setHex(0xb6d9ee)
+    rim.setHex(0x537987)
+    sunIntensity = 1.16
+    skyIntensity = .32
+    groundIntensity = .36
+  } else if (labLight === 'dusk') {
     sunPos = [15.6, 9.0, -9.3]
     zenith.setHex(0x7c97cf)
     horizon.setHex(0xe59c6c)
@@ -171,6 +257,7 @@ function bakeProfile(pmrem, {biome, weather, labLight}) {
   }
 
   const target = pmrem.fromScene(envScene, 0.035)
+  target.texture.pmremVersion = ++_nextPmremVersion
   for (const g of geometries) g.dispose()
   for (const m of materials) m.dispose()
   return target
@@ -181,6 +268,9 @@ export class BattlefieldIBL {
   #cache = new Map()
   #currentKey = null
   #currentTex = null
+  #pmremNode = null
+  #tintNode = null
+  #envNode = null
 
   update(renderer, settings) {
     if (!renderer) return null
@@ -207,7 +297,87 @@ export class BattlefieldIBL {
     }
     this.#currentKey = spec.key
     this.#currentTex = target.texture
+    if (this.#pmremNode) {
+      this.#pmremNode.value = this.#currentTex
+    }
     return this.#currentTex
+  }
+
+  /**
+   * Apply IBL to `scene` using a single persistent `PMREMNode` multiplied by a continuous
+   * radiant-energy tint uniform so switching weather (`clear <-> rain <-> snow <-> sand`)
+   * crossfades specular intensity and colour temperature seamlessly with zero extra texture
+   * bindings and zero shader recompilations.
+   */
+  apply(renderer, scene, settings) {
+    const whitebox = settings?.scene === 'whitebox'
+    const blend = !whitebox ? settings?.weatherBlend : null
+    let effectiveSettings = settings
+    if (blend) {
+      const wClear = (blend.weights.clear ?? 0) + (blend.weights.wind ?? 0)
+      const wRain = blend.weights.rain ?? 0
+      const wSnow = blend.weights.snow ?? 0
+      const wSand = blend.weights.sand ?? 0
+      let domWeather = 'clear'
+      let domWeight = wClear
+      if (wRain > domWeight) { domWeather = 'rain'; domWeight = wRain }
+      if (wSnow > domWeight) { domWeather = 'snow'; domWeight = wSnow }
+      if (wSand > domWeight) { domWeather = 'sand'; domWeight = wSand }
+      if (normalizeIblWeather(settings?.weather ?? 'clear') !== domWeather) {
+        effectiveSettings = {...settings, weather: domWeather}
+      }
+    }
+    const tex = this.update(renderer, effectiveSettings)
+    if (!tex || !scene) return tex
+    if (isWebGPURenderer(renderer)) {
+      if (!this.#pmremNode) {
+        this.#pmremNode = pmremTexture(tex)
+        this.#tintNode = uniform(new T.Color(1, 1, 1))
+        this.#envNode = this.#pmremNode.mul(this.#tintNode)
+      } else if (this.#pmremNode.value !== tex) {
+        this.#pmremNode.value = tex
+      }
+      if (blend && blend.transitioning) {
+        const spec = resolveKey(effectiveSettings)
+        const wClear = (blend.weights.clear ?? 0) + (blend.weights.wind ?? 0)
+        const wRain = blend.weights.rain ?? 0
+        const wSnow = blend.weights.snow ?? 0
+        const wSand = blend.weights.sand ?? 0
+        computeProfileTone(spec, tmpDomTone)
+        tmpToneAcc.setRGB(0, 0, 0)
+        if (wClear > 0) tmpToneAcc.add(computeProfileTone({...spec, weather: 'clear'}, tmpModeTone).multiplyScalar(wClear))
+        if (wRain > 0) tmpToneAcc.add(computeProfileTone({...spec, weather: 'rain'}, tmpModeTone).multiplyScalar(wRain))
+        if (wSnow > 0) tmpToneAcc.add(computeProfileTone({...spec, weather: 'snow'}, tmpModeTone).multiplyScalar(wSnow))
+        if (wSand > 0) tmpToneAcc.add(computeProfileTone({...spec, weather: 'sand'}, tmpModeTone).multiplyScalar(wSand))
+        this.#tintNode.value.setRGB(
+          T.MathUtils.clamp(tmpToneAcc.r / Math.max(1e-4, tmpDomTone.r), 0.25, 2.5),
+          T.MathUtils.clamp(tmpToneAcc.g / Math.max(1e-4, tmpDomTone.g), 0.25, 2.5),
+          T.MathUtils.clamp(tmpToneAcc.b / Math.max(1e-4, tmpDomTone.b), 0.25, 2.5),
+        )
+      } else {
+        this.#tintNode.value.setRGB(1, 1, 1)
+      }
+      if (scene.environment !== null) scene.environment = null
+      if (scene.environmentNode !== this.#envNode) scene.environmentNode = this.#envNode
+    } else if (scene.environment !== tex) {
+      scene.environment = tex
+    }
+    return tex
+  }
+
+  /** Pre-bake one uncached weather PMREM for the current biome during idle frames. */
+  prewarmNextWeather(renderer, settings) {
+    if (!renderer || !settings || settings.scene === 'whitebox') return false
+    const baseSpec = resolveKey(settings)
+    for (const weather of ['rain', 'snow', 'sand']) {
+      const key = `${baseSpec.biome}|${weather}|${baseSpec.labLight}`
+      if (this.#cache.has(key)) continue
+      if (!this.#pmrem) this.#pmrem = createPMREMGenerator(renderer)
+      const target = bakeProfile(this.#pmrem, {...baseSpec, weather})
+      this.#cache.set(key, target)
+      return true
+    }
+    return false
   }
 
   get texture() {
@@ -219,6 +389,11 @@ export class BattlefieldIBL {
     this.#cache.clear()
     this.#pmrem?.dispose()
     this.#pmrem = null
+    this.#pmremNode?.dispose?.()
+    this.#pmremNode = null
+    this.#tintNode = null
+    this.#envNode?.dispose?.()
+    this.#envNode = null
     this.#currentKey = null
     this.#currentTex = null
   }

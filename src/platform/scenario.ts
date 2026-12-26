@@ -1,5 +1,5 @@
 import type {LocalData} from '../domain/field-layout.ts'
-import type {FieldArt,Pos} from '../domain/shared.ts'
+import {fieldBiome,type FieldArt,type Pos} from '../domain/shared.ts'
 import {decorations} from './field-art.ts'
 
 // Classic SCM and expansion SCX carry the same terrain and start records.
@@ -103,5 +103,5 @@ export function parseScenario(bytes:Uint8Array,lookup:Uint8Array):LocalData{
   blendBanks(water,walk,columns,rows)
   const art:FieldArt={era,width,height,walk,water,elevation,tiles:sourceTiles,
     doodads:decorations(width,height,doodads,sprites)}
-  return {columns,rows,walk,elevation,ramps,water,blocksView,starts,minerals,vents,art}
+  return {columns,rows,walk,elevation,ramps,water,blocksView,starts,minerals,vents,biome:fieldBiome(art),art}
 }

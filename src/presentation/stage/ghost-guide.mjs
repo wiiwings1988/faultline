@@ -145,11 +145,11 @@ export class GhostGuide {
       this.mesh.geometry=build(T.MathUtils.ceilPowerOfTwo(count))
     }
   }
-  draw(selection,cursor,heightAt){
+  draw(selection,cursor,heightAt,viewerTeam=0){
     if(this.mesh)this.mesh.visible=false
-    const standing=cursor?selection.filter(e=>e.team===0 && e.ghostKit && !e.ghost):[]
+    const standing=cursor?selection.filter(e=>e.team===viewerTeam && e.ghostKit && !e.ghost):[]
     const yaw=cursor?ghostDirection(standing,cursor.x,cursor.y):undefined
-    const sectors=selection.filter(e=>e.team===0 && (e.ghost || (yaw!==undefined && e.ghostKit)))
+    const sectors=selection.filter(e=>e.team===viewerTeam && (e.ghost || (yaw!==undefined && e.ghostKit)))
     if(!sectors.length)return
     this.reserve(sectors.length)
     const {mesh}=this

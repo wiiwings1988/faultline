@@ -1,7 +1,7 @@
 import {BoxGeometry, InstancedBufferGeometry, Matrix4, Mesh} from 'three'
 import {MeshBasicNodeMaterial} from 'three/webgpu'
 import {
-  Fn, uniform, uniformArray, varying, positionGeometry, instanceIndex,
+  Fn, array, uniform, uniformArray, varying, positionGeometry, instanceIndex,
   modelViewMatrix, cameraViewMatrix, cameraProjectionMatrix,
   float, int, vec3, vec4, mat3,
   mix, smoothstep, clamp, sin, cos, fract, exp, sqrt, max, dot, cross, normalize,
@@ -34,11 +34,14 @@ const lanes = 11 // 2 puffs, 3 sparks, a corona, 4 ports and the hot core
 
 const hash1 = x => fract(sin(x.mul(13.73).add(2.1)).mul(368.52))
 
-function buildFlashMaterial(releasePose, pulses) {
-  const releasePoseArr = uniformArray(releasePose, 'mat4')
+// Share the graph per firing cadence. World-space smoke keeps the muzzle
+// transform recorded by its own soldier at each pulse, even in a volley.
+function buildFlashNodes(pulses) {
+  const releasePoseArr = array(pulses.map((_, i) => uniform(new Matrix4())
+    .onObjectUpdate(({material}) => material.uniforms.releasePose.value[i])))
   const peaksArr = uniformArray(pulses, 'float')
-  const ageU = uniform(0)
-  const seedU = uniform(0)
+  const ageU = uniform(0).onObjectUpdate(({material}) => material.uniforms.age.value)
+  const seedU = uniform(0).onObjectUpdate(({material}) => material.uniforms.seed.value)
 
   const vEntry = varying(vec3(0.0), 'vFlashEntry')
   const vRay = varying(vec3(0.0, 0.0, -1.0), 'vFlashRay')
@@ -46,14 +49,7 @@ function buildFlashMaterial(releasePose, pulses) {
   const vStrength = varying(float(0.0), 'vFlashStrength')
   const vPhase = varying(float(0.0), 'vFlashPhase')
 
-  const mat = new MeshBasicNodeMaterial({
-    transparent: true,
-    depthWrite: false,
-    toneMapped: false,
-  })
-  mat.uniforms = {releasePose: {value: releasePose}, peaks: {value: pulses}, age: ageU, seed: seedU}
-
-  mat.vertexNode = Fn(() => {
+  const vertexNode = Fn(() => {
     const idx = int(instanceIndex)
     const pulse = idx.div(lanes)
     const lane = idx.mod(lanes)
@@ -167,12 +163,11 @@ function buildFlashMaterial(releasePose, pulses) {
     return vec4(col, alpha)
   })()
 
-  mat.colorNode = frag.rgb
-  mat.opacityNode = frag.a
-  return mat
+  return {vertexNode, colorNode: frag.rgb, opacityNode: frag.a}
 }
 
 export class RifleFlashes {
+  #nodes = new WeakMap()
   constructor() {
     this.box = new BoxGeometry()
     this.geometries = new Map()
@@ -190,10 +185,15 @@ export class RifleFlashes {
 
   create(parent, pulses = RIFLE_PULSES) {
     const releasePose = pulses.map(()=>new Matrix4())
-    const material = buildFlashMaterial(releasePose, pulses)
-    const uniforms = material.uniforms
+    if (!this.#nodes.has(pulses)) this.#nodes.set(pulses, buildFlashNodes(pulses))
+    const material = new MeshBasicNodeMaterial({transparent: true, depthWrite: false, toneMapped: false})
+    Object.assign(material, this.#nodes.get(pulses))
+    const uniforms = material.uniforms = {
+      releasePose: {value: releasePose}, peaks: {value: pulses}, age: {value: 0}, seed: {value: 0},
+    }
     const mesh = new Mesh(this.#geometryFor(pulses.length),material)
     mesh.name = 'RifleFlash'
+    mesh.userData.skipRemains = true
     mesh.renderOrder = RENDER_ORDER.VFX_PROJECTILE
     mesh.visible = false
     mesh.raycast = ()=>{}

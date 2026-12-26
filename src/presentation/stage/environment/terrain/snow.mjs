@@ -21,6 +21,7 @@ import {
   vec4,
 } from 'three/tsl'
 import {SnowField, snowHeightScale} from './snow-state.ts'
+import {SnowUpload} from './snow-upload.mjs'
 import {groundSnow} from './snowpack.ts'
 import {groundGeometry} from './geometry.mjs'
 import {chainEnvMask, envNoise21Tsl, safeEnvMaterialColor} from '../tsl-material.mjs'
@@ -33,10 +34,13 @@ const snowGrainTsl = Fn(([p]) => {
 })
 
 export class SnowSurface {
+  #upload = new SnowUpload()
+
   constructor(root, width, height, site, makeGeometry = step => groundGeometry(width, height, step), makeMaterial = mineralSnow) {
     this.state = new SnowField(width, height, site)
     this.size = {width, height, cell: this.state.cell, columns: this.state.columns, rows: this.state.rows, heightScale: snowHeightScale}
     this.texture = new T.DataTexture(this.state.data, this.state.columns, this.state.rows, T.RGBAFormat)
+    this.texture.name = 'terrain.snowSurface'
     this.texture.minFilter = this.texture.magFilter = T.LinearFilter
     this.texture.needsUpdate = true
 
@@ -82,9 +86,12 @@ export class SnowSurface {
     root.add(this.mesh)
   }
   update(time, settings, poses) {
+    this.#upload.clear()
     const {windDirection = -18, windStrength = 0.75} = settings
     const snowDepth = groundSnow(settings)
-    const falling = settings.weather === 'snow' ? (settings.intensity ?? settings.weatherIntensity ?? 0.75) : 0
+    const falling = settings.weatherBlend
+      ? settings.weatherBlend.snow
+      : (settings.weather === 'snow' ? (settings.intensity ?? settings.weatherIntensity ?? 0.75) : 0)
     this.mesh.visible = snowDepth > 0
     if (!this.mesh.visible && !(settings.snowDepth === 0 && falling > 0)) {
       if (this.active) this.reset()
@@ -94,11 +101,24 @@ export class SnowSurface {
     this.state.configure(snowDepth, windDirection, windStrength)
     const angle = windDirection * Math.PI / 180
     this.uniforms.snowWind.value.set(Math.cos(angle), Math.sin(angle))
-    if (this.state.update(time, falling, poses)) this.texture.needsUpdate = true
+    const mask = settings.snowStored === false ? settings.snowBed : undefined
+    if (this.state.update(time, falling, poses, mask)) {
+      // SnowField includes the last vertex in each direction. Preserve it at
+      // the far edge of the non-power-of-two training and coastal textures.
+      const {x0, z0, x1, z1} = this.state.lastDirty
+      this.#upload.mark(this.texture, x0, z0, x1 + 1, z1 + 1)
+    }
   }
-  reset() {this.active = false; this.state.reset()}
+  flushUploads(renderer) {this.#upload.flush(renderer, this.texture)}
+  reset() {
+    this.#upload.clear()
+    if (this.active) this.texture.needsUpdate = true
+    this.active = false
+    this.state.reset()
+  }
   heightAt(x, z) {return this.state.heightAt(x, z)}
   dispose() {
+    this.#upload.clear()
     this.mesh.removeFromParent()
     this.mesh.geometry.dispose()
     this.material.dispose()
@@ -110,24 +130,33 @@ export class SnowSurface {
 function mineralSnow({uSnow, uSnowSize, uSnowTexel, uSnowWind, vSnowUV, snowAt, depthScale}) {
   const material = new MeshStandardNodeMaterial({color: 0xc1cdd8, roughness: 0.94, metalness: 0.015})
 
-  const evalSnow = () => {
-    const snowData = uSnow.sample(vSnowUV).level(0)
-    const p = vSnowUV.sub(uSnowTexel.mul(0.5)).div(vec2(1.0).sub(uSnowTexel)).mul(uSnowSize)
-    const grain = snowGrainTsl(p.mul(0.239))
-    const salt = envNoise21Tsl(p.mul(0.775))
-    const h = snowData.r.mul(depthScale)
-    const intact = h.add(max(snowData.g, snowData.b).mul(3.0))
-    return {snowData, p, grain, salt, h, intact}
-  }
+  // Evaluate snow map + base grain/salt ONCE per fragment via shared VarNodes
+  // instead of duplicating across maskNode, colorNode, normalNode, and roughnessNode.
+  const snowDataVar = uSnow.sample(vSnowUV).level(0).toVar('minSnowData')
+  const snowPVar = vSnowUV.sub(uSnowTexel.mul(0.5)).div(vec2(1.0).sub(uSnowTexel)).mul(uSnowSize).toVar('minSnowP')
+  const snowBaseVar = Fn(() => {
+    const grain = snowGrainTsl(snowPVar.mul(0.239))
+    const salt = envNoise21Tsl(snowPVar.mul(0.775))
+    const h = snowDataVar.r.mul(depthScale)
+    const intact = h.add(max(snowDataVar.g, snowDataVar.b).mul(3.0))
+    return vec4(grain, salt, h, intact)
+  })().toVar('minSnowBase')
 
   chainEnvMask(material, Fn(() => {
-    const {grain, salt, intact} = evalSnow()
+    const grain = snowBaseVar.x
+    const salt = snowBaseVar.y
+    const intact = snowBaseVar.w
     return intact.greaterThanEqual(float(0.12).add(grain.mul(0.51)).add(salt.mul(0.19)))
   })())
 
   material.colorNode = Fn((_, builder) => {
     if (builder.material?.isShadowPassMaterial) return vec4(1.0)
-    const {snowData, p, grain, salt, h, intact} = evalSnow()
+    const snowData = snowDataVar
+    const p = snowPVar
+    const grain = snowBaseVar.x
+    const salt = snowBaseVar.y
+    const h = snowBaseVar.z
+    const intact = snowBaseVar.w
     const air = vec2(dot(p, uSnowWind), dot(p, vec2(uSnowWind.y.negate(), uSnowWind.x)))
     const sweep = snowGrainTsl(air.add(snowGrainTsl(p.mul(0.042)).mul(2.1)).mul(vec2(0.026, 0.147)))
     const dune = snowGrainTsl(p.mul(vec2(0.015, 0.022)).add(grain.mul(0.17)))
@@ -154,7 +183,8 @@ function mineralSnow({uSnow, uSnowSize, uSnowTexel, uSnowWind, vSnowUV, snowAt, 
   })()
 
   material.normalNode = Fn(() => {
-    const {snowData, p} = evalSnow()
+    const snowData = snowDataVar
+    const p = snowPVar
     const lo = snowAt(vec2(-1.0, 0.0)), hi = snowAt(vec2(1.0, 0.0))
     const top = snowAt(vec2(0.0, -1.0)), bottom = snowAt(vec2(0.0, 1.0))
     const wideL = snowAt(vec2(-3.1, 0.0)), wideR = snowAt(vec2(3.1, 0.0))
@@ -165,6 +195,6 @@ function mineralSnow({uSnow, uSnowSize, uSnowTexel, uSnowWind, vSnowUV, snowAt, 
     return normalize(transformNormalByViewMatrix(vec3(gradient.x.add(dx.mul(0.51)), 6.8, gradient.y.add(dz.mul(0.51))), cameraViewMatrix))
   })()
 
-  material.roughnessNode = Fn(() => mix(float(0.94), float(0.73), uSnow.sample(vSnowUV).level(0).b))()
+  material.roughnessNode = Fn(() => mix(float(0.94), float(0.73), snowDataVar.b))()
   return material
 }

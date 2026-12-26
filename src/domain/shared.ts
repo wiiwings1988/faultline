@@ -1,4 +1,5 @@
 // The simulation plane has two world axes. No camera or pixel scale enters a rule.
+import { detAtan2, detCos, detHypot, detSin } from '../units/det-math.ts'
 import type { MarauderKit, PodLaunch, PodSide } from '../units/missile-pods.ts'
 import type { GhostView } from '../units/ghost.ts'
 import { FIREBAT, type FirebatState } from '../units/firebat.ts'
@@ -10,6 +11,60 @@ import {
 export type { Sc2Race }
 
 export const W = 2560, H = 1664, HZ = 20, CREEP_CELL = 32
+export const NEUTRAL_TEAM = 2
+export const MAX_TEAM_SLOTS = 9 // 0..8; 2 is reserved for neutral entities
+export const SIDE_TEAM_IDS: readonly [readonly number[], readonly number[]] = Object.freeze([
+  Object.freeze([0, 3, 4, 5]),
+  Object.freeze([1, 6, 7, 8]),
+])
+export const PLAYER_TEAM_COLORS: Readonly<Record<number, string>> = Object.freeze({
+  0: '#4ea4ff',
+  3: '#22d3ee',
+  4: '#34d399',
+  5: '#a78bfa',
+  1: '#ff5f4c',
+  6: '#fb923c',
+  7: '#facc15',
+  8: '#f472b6',
+})
+export type PlayerSide = 0 | 1
+export type MatchSeatSpec = {
+  readonly team: number
+  readonly side: PlayerSide
+  readonly slotIndex: number
+  readonly kind: 'human' | 'ai'
+  readonly name: string
+  readonly race: Sc2Race
+  /** Omitted in older match requests, which use the match-wide default. */
+  readonly rosterMode?: RosterMode
+  readonly aiProfile: AiProfile
+  readonly color?: string
+}
+export type MatchPlayerInfo = {
+  readonly team: number
+  readonly side: PlayerSide
+  readonly slotIndex: number
+  readonly kind: 'human' | 'ai'
+  readonly name: string
+  readonly race: Sc2Race
+  readonly rosterMode?: RosterMode
+  readonly color: string
+  readonly connected?: boolean
+  readonly defeated?: boolean
+}
+export function isCombatTeam(team: number): boolean {
+  return Number.isInteger(team) && team >= 0 && team < MAX_TEAM_SLOTS && team !== NEUTRAL_TEAM
+}
+export function sideOfTeam(team: number): PlayerSide {
+  return SIDE_TEAM_IDS[1].includes(team) ? 1 : 0
+}
+export function teamIdForSlot(side: PlayerSide, slotIndex: number): number {
+  const list = SIDE_TEAM_IDS[side]
+  return list[Math.max(0, Math.min(list.length - 1, slotIndex - 1))]
+}
+export function colorForTeam(team: number): string {
+  return PLAYER_TEAM_COLORS[team] ?? (sideOfTeam(team) === 1 ? '#ff5f4c' : '#4ea4ff')
+}
 export const REAPER_AIR_RANGE = 4 * SC2_SCALE
 export const REAPER_VAULT_SPEED_SCALE = 0.55
 export type Scenario = 'classic' | 'training' | 'sc2'
@@ -141,6 +196,8 @@ export type Command = {
 // Detached snapshot. Build and progress are 0..1. Angle in radians from +x toward +y.
 export type Entity = Pos & {
   id: number, kind: Kind, team: number, hp: number, maxHp?: number, angle: number, hullAngle?: number, moving?: boolean,
+  /** Terran units with the same kind may use different rules and models on opposing seats. */
+  rosterMode?: RosterMode,
   cargo?: number, gasCargo?: number, reserve?: number, activeGas?: boolean, halted?: boolean, gathering?: boolean,
   firing?: boolean, order?: string, target?: number, build?: number,
   queue?: Kind[], progress?: number, reactorJob?: Kind, reactorProgress?: number, rally?: Pos, firebat?: FirebatState, started?: boolean,
@@ -165,7 +222,8 @@ export type Entity = Pos & {
   cliffHeights?: readonly [number, number] | readonly [number, number, number],
   workers?: number, workersMax?: number,
   tumorSpent?: boolean, generatingCreep?: boolean, uprooted?: boolean,
-  guardianShield?: boolean, chronoBoosted?: boolean, prismatic?: boolean, fungalSlowed?: boolean
+  guardianShield?: boolean, chronoBoosted?: boolean, prismatic?: boolean, fungalSlowed?: boolean,
+  invulnerable?: boolean, unselectable?: boolean, hero?: boolean, customName?: string, scale?: number, scriptAnim?: string
 }
 
 type MedicParticipant = Pick<Entity, 'id' | 'kind' | 'team' | 'hp' | 'flying'>
@@ -177,7 +235,7 @@ export function inTerranHealingLayer(target: Pick<Entity, 'kind' | 'flying'>): b
 
 /** Shared snapshot/command eligibility. A full-health ally may still be approached. */
 export function canMedicHeal(healer: MedicParticipant, target: MedicParticipant): boolean {
-  if (healer.kind !== 'medic' || healer.hp <= 0 || healer.id === target.id ||
+  if ((healer.kind !== 'medic' && healer.kind !== 'sc2_camp_medic') || healer.hp <= 0 || healer.id === target.id ||
       healer.team !== target.team || target.hp <= 0 || !inTerranHealingLayer(target) || D[target.kind].building) return false
   if (!isSc2Kind(target.kind)) return target.kind === 'marine' || target.kind === 'firebat' || target.kind === 'medic'
   const attrs = SC2_TERRAN_STATS[target.kind].attributes
@@ -221,7 +279,7 @@ export type FX = Pos & {
   shooterId?: number, healTargetId?: number, readyUnitId?: number, style?: string, radius?: number, weaponEffect?: string
   // Hit and loss snapshots identify only the victim. A blast reports a
   // confirmed loss independently of the damage that caused it.
-  subject?: Pick<Entity,'id'|'kind'|'angle'|'shielded'|'build'|'flying'|'mirrorArmor'|'anvil'|'podOpen'|'ghostKit'|'ghost'>
+  subject?: Pick<Entity,'id'|'kind'|'angle'|'rosterMode'|'shielded'|'build'|'flying'|'mirrorArmor'|'anvil'|'podOpen'|'ghostKit'|'ghost'>
   anvilSide?: 'left' | 'right'
   podSide?: PodSide, podCell?: number, podFlight?: number, podTargetId?: number
   podAdjacency?: true
@@ -605,7 +663,28 @@ export function parseGmTechCommand(input: string): GmTechCommand | undefined {
   return TECH_CMD_LOOKUP.get(key)
 }
 
-export type GmSceneWeather = 'clear' | 'rain' | 'snow' | 'sand' | 'wind'
+export type WeatherKind = 'clear' | 'rain' | 'snow' | 'sand' | 'wind'
+export type GmSceneWeather = WeatherKind
+
+/** Public match conditions. Times are simulation ticks, speeds are fractions,
+ * wind blows toward the bearing in degrees from world +X toward +Y. */
+export type BattleWeather = {
+  kind: WeatherKind, startTick: number, endTick: number, next: WeatherKind,
+  peak: number, nextPeak: number,
+  intensity: number, thunder: number, windDirection: number, windStrength: number,
+  snowCover: number, groundSlow: number, airBonus: number,
+}
+
+// The Weather-02 flux drives both the simulation's snow cover and track infill.
+const snowFlux = (t: number) => t + (.39/.45)*(1-detCos(.45*t)) + (.14/1.2)*detSin(1.2*t)
+export function snowfall(from: number, to: number, intensity: number): number {
+  return Math.max(0, snowFlux(to) - snowFlux(from)) * Math.max(0, Math.min(1, intensity))
+}
+export function advanceSnowCover(level: number, from: number, to: number, snowfallIntensity: number): number {
+  return snowfallIntensity > 0
+    ? Math.min(1, level + snowfall(from, to, snowfallIntensity) / 22.5)
+    : Math.max(0, level - (to - from) / 40)
+}
 
 export type GmSceneCommand =
   | {readonly kind: 'scene', readonly target: 'terrain' | 'whitebox' | 'toggle'}
@@ -671,16 +750,245 @@ export function parseStarCraftCheat(input: string): CheatSpec | undefined {
 export const DEATH_VISION_TICKS = Math.round(2.5 * HZ)
 export type VisionZone = { x: number, y: number, r: number, team: number, flying?: boolean }
 
+export type DiplomacyStance = 'ally' | 'enemy' | 'neutral'
+export type CampaignDifficulty = 'casual' | 'normal' | 'hard' | 'brutal'
+export type CampaignObjectiveView = {
+  id: number
+  title: string
+  description?: string
+  primary: boolean
+  state: 'active' | 'completed' | 'failed'
+}
+export type CampaignTransmissionView = {
+  seq: number
+  speaker: string
+  text: string
+  soundKey?: string
+  portraitKey?: string
+  durationSec: number
+}
+export type CampaignPingView = {
+  id: number
+  x: number
+  y: number
+  color: string
+  tooltip?: string
+  scale?: number
+}
+export type CampaignTimerView = {
+  id: number
+  title: string
+  remainingSec: number
+}
+export type CampaignCameraDirective = {
+  seq: number
+  x: number
+  y: number
+  durationSec: number
+  zoomFactor?: number
+}
+export type CampaignRevealZone = {
+  id: number
+  x: number
+  y: number
+  r: number
+  team: number
+}
+export type CampaignFadeView = {
+  seq: number
+  alpha: number
+  durationSec: number
+}
+export type CampaignReticleView = {
+  id: number
+  unitId: number
+  style: 'red_small' | 'red' | 'red_large' | 'talk'
+}
+export type CampaignDropPodEvent = {
+  seq: number
+  x: number
+  y: number
+  tick: number
+}
+export type CampaignSfxEvent = {
+  seq: number
+  key: string
+  x?: number
+  y?: number
+}
+export type CampaignStatLine = {
+  label: string
+  value: string
+}
+export type CampaignAchievementView = {
+  id: string
+  title: string
+}
+export type CampaignDoodad = {
+  t: string
+  x: number
+  y: number
+  r: number
+  s: number
+}
+export type CampaignTextTagView = {
+  id: number
+  x: number
+  y: number
+  text: string
+  unitId?: number
+  color?: string
+}
+export type CampaignBossBarView = {
+  title: string
+  value: number
+  max: number
+}
+export type CampaignMercButtonView = {
+  id: string
+  name: string
+  cost: number
+  cooldownSec: number
+  ready: boolean
+}
+export type CampaignFrame = {
+  missionId: string
+  title: string
+  difficulty: CampaignDifficulty
+  objectives: CampaignObjectiveView[]
+  transmission?: CampaignTransmissionView
+  pings: CampaignPingView[]
+  timers: CampaignTimerView[]
+  cinematic: boolean
+  cinematicSkippable: boolean
+  camera?: CampaignCameraDirective
+  reveals?: CampaignRevealZone[]
+  banner?: {seq: number, text: string}
+  outcome?: 'victory' | 'defeat'
+  fade?: CampaignFadeView
+  hideResources?: boolean
+  hideSupply?: boolean
+  reticles?: CampaignReticleView[]
+  dropPods?: CampaignDropPodEvent[]
+  sfx?: CampaignSfxEvent[]
+  soundtrack?: string
+  victoryStats?: CampaignStatLine[]
+  achievements?: CampaignAchievementView[]
+  tip?: {seq: number, title: string, text: string}
+  autosave?: {seq: number, label: string}
+  textTags?: CampaignTextTagView[]
+  bossBar?: CampaignBossBarView
+  mercs?: CampaignMercButtonView[]
+  enabledTech?: string[]
+  blockedTech?: string[]
+  hasCheckpoint?: boolean
+}
+export type CampaignTerrainPayload = {
+  sc2Width: number
+  sc2Height: number
+  columns: number
+  rows: number
+  worldWidth: number
+  worldHeight: number
+  tileset: string
+  biome: string
+  walk: Uint8Array
+  elevation: Uint8Array
+  ramps: Uint8Array
+  water: Uint8Array
+  heights?: Float32Array
+}
+export type CampaignPlacedUnit = {
+  id: number
+  unitType: string
+  player: number
+  x: number
+  y: number
+  angle: number
+  scale?: number
+}
+export type CampaignPoint = {
+  id: number
+  name: string
+  x: number
+  y: number
+  angle: number
+}
+export type CampaignCameraInfo = {
+  id: number
+  name: string
+  x: number
+  y: number
+  distance: number
+  pitch: number
+  yaw: number
+}
+export type CampaignRegionShape =
+  | {type: 'circle', x: number, y: number, r: number, neg?: boolean}
+  | {type: 'rect', minX: number, minY: number, maxX: number, maxY: number, neg?: boolean}
+export type CampaignRegion = {
+  id: number
+  name: string
+  shapes: CampaignRegionShape[]
+}
+export type CampaignMapPayload = {
+  id: string
+  titleZh: string
+  titleEn: string
+  terrain: CampaignTerrainPayload
+  units: readonly CampaignPlacedUnit[]
+  doodads?: readonly CampaignDoodad[]
+  points: Readonly<Record<string, CampaignPoint>>
+  cameras: Readonly<Record<string, CampaignCameraInfo>>
+  regions: Readonly<Record<string, CampaignRegion>>
+  stringsZh: Readonly<Record<string, string>>
+  stringsEn: Readonly<Record<string, string>>
+  voicePackZh?: string
+  voicePackEn?: string
+  lang?: VoiceLang
+  purchasedUpgrades?: readonly string[]
+}
+
 export type Frame = {
   tick: number, entities: Entity[], money: number, gas?: number, pop: number, cap: number,
+  weather?: BattleWeather,
   winner: number | null, fx: FX[], note?: string, kills: number, map?:MapId,
   upgrades?: string[], rosterMode?: RosterMode, sweeps?: ScannerZone[],
   hazardZones?: HazardZoneSnapshot[],
   lingeringSight?: VisionZone[],
-  playerRace?: Sc2Race, aiRace?: Sc2Race,
+  playerRace?: Sc2Race, aiRace?: Sc2Race, aiRosterMode?: RosterMode,
   creep?: CreepSnapshot,
   aiDebug?: Sc2AiDebugSnapshot,
-  cheats?: CheatSnapshot
+  cheats?: CheatSnapshot,
+  campaign?: CampaignFrame,
+  viewerTeam?: number,
+  viewerSide?: PlayerSide,
+  allyTeams?: readonly number[],
+  players?: readonly MatchPlayerInfo[],
+  winnerSide?: PlayerSide | null,
+}
+
+export function viewerTeamOf(frame?: Pick<Frame, 'viewerTeam'>): number {
+  return frame?.viewerTeam ?? 0
+}
+export function isOwnedByViewer(team: number, frame?: Pick<Frame, 'viewerTeam'>): boolean {
+  return team === (frame?.viewerTeam ?? 0)
+}
+export function isAllyOfViewer(team: number, frame?: Pick<Frame, 'viewerTeam' | 'allyTeams'>): boolean {
+  const viewer = frame?.viewerTeam ?? 0
+  if (team === viewer) return true
+  return Boolean(frame?.allyTeams?.includes(team))
+}
+export function isEnemyOfViewer(team: number, frame?: Pick<Frame, 'viewerTeam' | 'allyTeams'>): boolean {
+  if (team === NEUTRAL_TEAM) return false
+  return !isAllyOfViewer(team, frame)
+}
+export function didViewerWin(frame?: Pick<Frame, 'winner' | 'winnerSide' | 'viewerTeam' | 'viewerSide'>): boolean {
+  if (!frame || frame.winner === null) return false
+  if (frame.winnerSide !== undefined && frame.winnerSide !== null && frame.viewerSide !== undefined) {
+    return frame.winnerSide === frame.viewerSide
+  }
+  return frame.winner === (frame.viewerTeam ?? 0)
 }
 
 export function isDeployableUnitKind(kind: unknown): kind is Kind {
@@ -711,21 +1019,23 @@ export function visibleTo(
   map?: MapId,
   sweeps?: readonly ScannerZone[],
   lingering?: readonly VisionZone[],
+  allyTeams?: readonly number[],
 ): boolean {
-  if (sweeps?.some(s => s.team === team && (s.x - p.x) ** 2 + (s.y - p.y) ** 2 <= s.r ** 2)) return true
+  const sameSide = (t: number) => t === team || Boolean(allyTeams?.includes(t))
+  if (sweeps?.some(s => sameSide(s.team) && (s.x - p.x) ** 2 + (s.y - p.y) ** 2 <= s.r ** 2)) return true
   const relief = map && hasRelief(map) && (entities.some(e => e.garrisonId === undefined && isSc2Kind(e.kind)) || Boolean(lingering?.length))
     ? stormRegion(map)
     : undefined
   const targetH = relief ? relief.heightAt(p.x, p.y) : 0
   if (lingering?.some(v => {
-    if (v.team !== team || v.r <= 0 || (v.x - p.x) ** 2 + (v.y - p.y) ** 2 > v.r ** 2) return false
+    if (!sameSide(v.team) || v.r <= 0 || (v.x - p.x) ** 2 + (v.y - p.y) ** 2 > v.r ** 2) return false
     if (!relief || v.flying) return true
     const viewerH = relief.heightAt(v.x, v.y)
     return targetH <= viewerH + 24
   })) return true
   for (let i = 0; i < entities.length; i++) {
     const e = entities[i]
-    if (e.team !== team || e.garrisonId !== undefined) continue
+    if (!sameSide(e.team) || e.garrisonId !== undefined) continue
     const radius = sightRadius(e)
     if (radius <= 0 || (e.x - p.x) ** 2 + (e.y - p.y) ** 2 > radius ** 2) continue
     if (!relief) return true
@@ -819,10 +1129,10 @@ export function findOpenGeyser(p: Pos, entities: readonly Footprint[], maxDist =
   let bestD = maxDist
   for (const e of entities) {
     if (e.kind !== 'sc2_geyser' || e.hp <= 0) continue
-    const d = Math.hypot(e.x - p.x, e.y - p.y)
+    const d = detHypot(e.x - p.x, e.y - p.y)
     if (d > bestD) continue
     const taken = entities.some(
-      b => isGasExtractorKind(b.kind) && b.hp > 0 && Math.hypot(b.x - e.x, b.y - e.y) < 32,
+      b => isGasExtractorKind(b.kind) && b.hp > 0 && detHypot(b.x - e.x, b.y - e.y) < 32,
     )
     if (!taken) { best = e; bestD = d }
   }
@@ -839,12 +1149,13 @@ export function siteAllowed(
   creep?: CreepFieldLike,
   revealAll = false,
   lingering?: readonly VisionZone[],
+  allyTeams?: readonly number[],
 ): boolean {
   if (!D[kind]?.building || kind === 'ore' || kind === 'sc2_mineral' || kind === 'sc2_geyser') return false
   const r = D[kind].r
   if (isGasExtractorKind(kind)) {
     const geyser = findOpenGeyser(p, entities)
-    return !!geyser && (revealAll || visibleTo(team, geyser, entities, map, undefined, lingering))
+    return !!geyser && (revealAll || visibleTo(team, geyser, entities, map, undefined, lingering, allyTeams))
   }
   if (
     isSc2ZergKind(kind) &&
@@ -870,15 +1181,15 @@ export function siteAllowed(
   ) {
     return false
   }
-  const blocked = (q: Pos, radius: number) => Math.hypot(q.x - p.x, q.y - p.y) < r + radius + 12
+  const blocked = (q: Pos, radius: number) => detHypot(q.x - p.x, q.y - p.y) < r + radius + 12
   const {width,height}=mapSize(map)
   const sc2Mode = isSc2Kind(kind)
   const region = hasRelief(map) ? stormRegion(map) : undefined
   const rocksToCheck = sc2Mode && region && region.vents.length > 0
-    ? mapLayout(map).rocks.filter(rk => !region.vents.some(v => Math.hypot(v.x - rk.x, v.y - rk.y) < 16))
+    ? mapLayout(map).rocks.filter(rk => !region.vents.some(v => detHypot(v.x - rk.x, v.y - rk.y) < 16))
     : mapLayout(map).rocks
   return p.x >= r + 16 && p.y >= r + 16 && p.x <= width - r - 16 && p.y <= height - r - 16
-    && (revealAll || visibleTo(team, p, entities, map, undefined, lingering))
+    && (revealAll || visibleTo(team, p, entities, map, undefined, lingering, allyTeams))
     && (!region || region.buildable(p,r+12))
     && (map !== 'coastal' || coastalWalkable(p,r+12))
     && !rocksToCheck.some(b => blocked(b, b.r))
@@ -935,7 +1246,7 @@ function signedCoastDistance(p:Pos,polygon:readonly Readonly<Pos>[]):number{
     const a=polygon[j],b=polygon[i],dx=b.x-a.x,dy=b.y-a.y
     if((a.y>p.y)!==(b.y>p.y)&&p.x<(b.x-a.x)*(p.y-a.y)/(b.y-a.y)+a.x)inside=!inside
     const t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/(dx*dx+dy*dy||1)))
-    distance=Math.min(distance,Math.hypot(p.x-a.x-dx*t,p.y-a.y-dy*t))
+    distance=Math.min(distance,detHypot(p.x-a.x-dx*t,p.y-a.y-dy*t))
   }
   return inside?distance:-distance
 }
@@ -1020,15 +1331,52 @@ function stoneNoise(x:number,z:number,scale:number,seed:number){
   return (at(i,j)*(1-u)+at(i+1,j)*u)*(1-v)+(at(i,j+1)*(1-u)+at(i+1,j+1)*u)*v
 }
 export type StormPoint=Readonly<{bed:number,water:number,flooded?:boolean,flowX:number,flowZ:number,grass:number,rock:number,walk:boolean,ramp:boolean}>
-// Read-only presentation metadata. A source tile spans 4x4 navigation
-// cells. Positions are in world units and never replace collision data.
+// The source tileset or JSON legend identifies a map before art is stripped
+// for the worker. A source tile spans 4x4 navigation cells.
 export type FieldArt=Readonly<{
   era?:number,width:number,height:number,walk:Uint8Array,water?:Uint8Array,elevation?:Uint8Array,
   tiles?:Uint16Array,labels?:readonly string[],cells?:Uint8Array,
   doodads:readonly Readonly<{code:number,x:number,z:number,sprite?:boolean,id?:string}>[]
 }>
+const fieldBiomes=['badlands','orbital','facility','volcanic','jungle','desert','glacier','twilight'] as const
+export type FieldBiome=typeof fieldBiomes[number]
+export type WeatherTerrain=Readonly<{biome:FieldBiome,water:number,highland:number}>
+const surfaceLabels:readonly [RegExp,string][]=[
+  [/magma|岩浆|流动熔岩/,'G15-01'],[/lava|ash|cinder|volcanic|火山|灰烬|熔岩/,'G16-01'],[/tar|焦油/,'G24-01'],
+  [/water|river|sea|lake|水域|湖泊|河流/,'G03-01'],[/snow|雪/,'G26-01'],[/ice|glacier|arctic|冰/,'G25-01'],
+  [/sand|dune|沙漠|沙丘/,'G22-01'],[/desert|干泥/,'G21-01'],[/jungle|forest|丛林|密叶|雨林/,'G18-01'],
+  [/grass|草/,'G04-01'],[/mud|泥/,'G02-01'],[/temple|神庙/,'G20-01'],[/ruins|遗迹/,'G19-01'],
+  [/rock|stone|gravel|碎石|岩地/,'G05-01'],[/dirt|soil|裸土/,'G01-01'],
+  [/space|orbital|太空/,'G08-01'],[/pit|facility|室内设施|深井/,'G14-01'],[/twilight|暮光|裂隙/,'G27-01'],
+]
+export function fieldSurfaceId(label:string):string|undefined{
+  if(typeof label!=='string'||!label)return
+  if(/^G\d{2}-\d{2}$/i.test(label))return label.toUpperCase()
+  const text=label.toLowerCase()
+  return surfaceLabels.find(([pattern])=>pattern.test(text))?.[1]
+}
+export function fieldBiome(art?:FieldArt):FieldBiome|undefined{
+  if(!art)return
+  if(art.era!==undefined&&Number.isInteger(art.era)&&fieldBiomes[art.era])return fieldBiomes[art.era]
+  // Vote only with tiles actually present. Unused JSON legend entries carry no weight.
+  const votes=new Map<FieldBiome,number>()
+  const byGroup:Record<string,FieldBiome>={G08:'orbital',G14:'facility',G15:'volcanic',G16:'volcanic',G18:'jungle',
+    G19:'jungle',G20:'jungle',G21:'desert',G22:'desert',G24:'desert',
+    G25:'glacier',G26:'glacier',G27:'twilight',G28:'twilight'}
+  const kinds=art.labels?.map(fieldSurfaceId)
+  let available=art.doodads.some(entry=>entry.id)
+  for(const cell of art.cells??[]){
+    const id=kinds?.[cell]
+    if(!id)continue
+    available=true
+    const style=byGroup[id.slice(0,3)]
+    if(style)votes.set(style,(votes.get(style)??0)+1)
+  }
+  return [...votes].sort((a,b)=>b[1]-a[1])[0]?.[0]??(available?'badlands':undefined)
+}
 export type TerrainRegion=Readonly<{
   art?:FieldArt,
+  weatherTerrain?:WeatherTerrain,
   size:Readonly<{width:number,height:number}>,
   layout:MapLayout,flags:readonly Pos[],vents:readonly Pos[],
   fieldAt:(x:number,z:number)=>StormPoint,heightAt:(x:number,z:number)=>number,
@@ -1063,7 +1411,7 @@ const buttresses=[
   [1680,5300,640,161,-.22],[2900,5700,384,115,.62],[3220,7190,648,205,-.76],
   [3260,900,368,206,.54],[560,860,390,190,-.36],[520,5690,460,224,1.13],
   [3310,4570,386,106,.77],[3450,3610,242,112,-.45],[2160,996,245,88,.12]
-].map(([x,z,a,b,t])=>({x,z,a,b,c:Math.cos(t),s:Math.sin(t)}))
+].map(([x,z,a,b,t])=>({x,z,a,b,c:detCos(t),s:detSin(t)}))
 function stormVertex(x:number,z:number):StormPoint {
   // Opposite sides share broad clearances. Erosion, scree and foliage vary
   // independently in world space, so moving between bases reveals new ground.
@@ -1071,32 +1419,32 @@ function stormVertex(x:number,z:number):StormPoint {
   const coarse=stoneNoise(x,z,185,173),mid=stoneNoise(x,z,57,618),chips=stoneNoise(x,z,21,408)
   const fracture=coarse*98+mid*46+chips*22
   const bend=(z-span*.5)
-  const channel=span*.5+392*Math.sin(bend*.00185)-106*Math.sin(bend*.0047)
-  const slope=.7252*Math.cos(bend*.00185)-.4982*Math.cos(bend*.0047)
-  const breadth=312+117*Math.cos(bend*.0028)+76*Math.sin(bend*.0062)+coarse*106
+  const channel=span*.5+392*detSin(bend*.00185)-106*detSin(bend*.0047)
+  const slope=.7252*detCos(bend*.00185)-.4982*detCos(bend*.0047)
+  const breadth=312+117*detCos(bend*.0028)+76*detSin(bend*.0062)+coarse*106
   // Three natural stone causeways. Their dry tops and their gaps come from
   // the very same signed shoreline as navigation and the river mesh.
   const causeway=Math.min(Math.abs(z-1792)-146,Math.abs(z-4096)-250,Math.abs(z-6400)-146)
   const river=Math.max(Math.abs(x-channel)-breadth+mid*52+chips*20, -causeway+fracture*.38)
-  const inlet=6896+108*Math.sin((u-1536)*.0032)+49*Math.sin((u-1536)*.009)
-  const estuary=Math.max(inlet-v+fracture, u-2680+Math.sin(v*.005)*116+fracture)
-  const sideBranch=4300+227*Math.sin(u*.0026)+120*Math.sin(u*.005)
+  const inlet=6896+108*detSin((u-1536)*.0032)+49*detSin((u-1536)*.009)
+  const estuary=Math.max(inlet-v+fracture, u-2680+detSin(v*.005)*116+fracture)
+  const sideBranch=4300+227*detSin(u*.0026)+120*detSin(u*.005)
   const branch=Math.max(Math.abs(v-sideBranch)-Math.max(95,434-.171*u)+fracture, u-2112+fracture)
   const sea=Math.min(river,estuary,branch)
   let fx=slope,fz=1
   if(sea!==river){
     fx=east?1:-1
-    fz=fx*(sea===branch?.59*Math.cos(u*.0026)+.60*Math.cos(u*.005):.35*Math.cos((u-1536)*.0032))
+    fz=fx*(sea===branch?.59*detCos(u*.0026)+.60*detCos(u*.005):.35*detCos((u-1536)*.0032))
   }
-  const velocity=Math.hypot(fx,fz)
+  const velocity=detHypot(fx,fz)
   const home=v>4096?westSites[0]:westSites[1]
   const dx=u-home.x,dz=v-home.y
   // The exits lead east to the nearby ore field, and along the other flank
   // toward the transverse inlet. Ramp grade is independent of surface noise.
   const south=home===westSites[0],lateral=dz-(south?-68:128)
   const longitudinal=(south?-1:1)*dz,secondAxis=dx-(south?-268:94)
-  const radius=Math.hypot(dx, dz*1.07)
-  const lip=radius-608+fracture+49*Math.sin((dx+dz)*.008)
+  const radius=detHypot(dx, dz*1.07)
+  const lip=radius-608+fracture+49*detSin((dx+dz)*.008)
   const rampA=Math.max(Math.abs(lateral)-112,342-dx,dx-825)
   const rampB=Math.max(Math.abs(secondAxis)-83,298-longitudinal,longitudinal-830)
   const cut=Math.min(rampA,rampB)
@@ -1109,7 +1457,7 @@ function stormVertex(x:number,z:number):StormPoint {
   for(const r of buttresses){
     const a=u-r.x,b=v-r.z
     if(Math.abs(a)>r.a+125||Math.abs(b)>r.a+125)continue
-    const d=Math.hypot((a*r.c+b*r.s)/r.a,(b*r.c-a*r.s)/r.b)
+    const d=detHypot((a*r.c+b*r.s)/r.a,(b*r.c-a*r.s)/r.b)
     spine=Math.min(spine,(d-1)*r.b+fracture*.64)
   }
   // Carve through the ridge at the ramp rather than leaving an invisible
@@ -1118,7 +1466,7 @@ function stormVertex(x:number,z:number):StormPoint {
   const crag=1-fade(-126,29,spine)
   const rock=Math.max(1-fade(6,98,spine),cliff,1-fade(24,78,sea))
   const ramp=cut<=0&&t>.001&&t<.999
-  const baseDistance=Math.min(radius-294,Math.hypot(dx-234,dz+18)-103)
+  const baseDistance=Math.min(radius-294,detHypot(dx-234,dz+18)-103)
   const detail=fade(0,124,baseDistance)*(1-shoulder)
   const ripple=(coarse*7+mid*3+chips*.92)*detail
   const peak=crag*(80+coarse*46+mid*55+chips*42)
@@ -1187,7 +1535,7 @@ function stormBuildable(p:Pos,r:number){
   if(!stormWalkable(p,r)||stormFieldAt(p.x,p.y).ramp)return false
   const h=stormHeightAt(p.x,p.y)
   for(let i=0;i<12;i++){
-    const a=i*Math.PI/6,x=p.x+r*Math.cos(a),z=p.y+r*Math.sin(a)
+    const a=i*Math.PI/6,x=p.x+r*detCos(a),z=p.y+r*detSin(a)
     if(stormFieldAt(x,z).ramp||Math.abs(stormHeightAt(x,z)-h)>4)return false
   }
   return true
@@ -1362,7 +1710,7 @@ function buildAshesRegion():TerrainRegion {
     if(change<.005)break
   }
   for(let z=0;z<=rows;z++)for(let x=0;x<=columns;x++){
-    direction[z*rowStride+x]=Math.atan2(1,.55+.38*Math.sin(z*.049+x*.017))
+    direction[z*rowStride+x]=detAtan2(1,.55+.38*detSin(z*.049+x*.017))
   }
   const sample=(layer:Float32Array,x:number,z:number)=>{
     const i=cellOf(x,columns),j=cellOf(z,rows),k=j*rowStride+i
@@ -1373,7 +1721,7 @@ function buildAshesRegion():TerrainRegion {
   const heightAt=(x:number,z:number)=>Math.max(waterLevel,sample(bed,x,z))
   const fieldAt=(x:number,z:number):StormPoint=>{
     const i=cellOf(z,rows)*columns+cellOf(x,columns),a=sample(direction,x,z)
-    return {bed:sample(bed,x,z),water:waterLevel,flooded:false,flowX:Math.cos(a),flowZ:Math.sin(a),
+    return {bed:sample(bed,x,z),water:waterLevel,flooded:false,flowX:detCos(a),flowZ:detSin(a),
       rock:sample(rock,x,z),grass:sample(grass,x,z),walk:!!walk[i],ramp:!!ramps[i]}
   }
   const fits=(p:Pos,r:number,building:boolean)=>{
@@ -1426,9 +1774,9 @@ export const terrainLab = Object.freeze({
   size: Object.freeze({width: 4096, height: 4096}), tree: labTree, road: labRoad,
 })
 export function labSiteAt(x:number,z:number) {
-  return [labTree,labRoad].find(site => [site.focus,site.near].some(p => Math.hypot(x-p.x,z-p.y)<1))
+  return [labTree,labRoad].find(site => [site.focus,site.near].some(p => detHypot(x-p.x,z-p.y)<1))
 }
-const roadCos = Math.cos(azimuth), roadSin = Math.sin(azimuth)
+const roadCos = detCos(azimuth), roadSin = detSin(azimuth)
 export function labRoadCoordinates(x: number, z: number) {
   const dx = (x - labRoad.x) / labRoad.scale, dz = (z - labRoad.y) / labRoad.scale
   const u = dx * roadCos + dz * roadSin, v = dz * roadCos - dx * roadSin
@@ -1520,14 +1868,14 @@ function makeLabRegion(): TerrainRegion {
     const h=heightAt(p.x,p.y)
     for (let i=0;i<8;i++) {
       const a=i*Math.PI/4
-      if (Math.abs(heightAt(p.x+r*Math.cos(a),p.y+r*Math.sin(a))-h)>5) return false
+      if (Math.abs(heightAt(p.x+r*detCos(a),p.y+r*detSin(a))-h)>5) return false
     }
     return true
   }
   function fieldAt(x:number,z:number):StormPoint {
     const walk=labWalkable({x,y:z}), bed=heightAt(x,z)
     const apron=labRoadCoordinates(x,z).inset
-    const trail=Math.abs(z-labTree.y-141-16*Math.sin((x-labTree.x)*.017))
+    const trail=Math.abs(z-labTree.y-141-16*detSin((x-labTree.x)*.017))
     const cover=.69+.42*stoneNoise(x,z,164,72)+.34*stoneNoise(x,z,58,87)
     const grass=cover*fade(21,77,trail)*(1-fade(-56,0,apron))
     return {bed,walk,water:tide,flowX:0,flowZ:0,grass,rock:walk ? .14 : .82,

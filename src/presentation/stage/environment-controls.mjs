@@ -6,6 +6,7 @@ import {ReaperControl} from './gm-reaper.mjs'
 import {TerrainLabControls} from './terrain-lab-controls.mjs'
 import {BIOMES,isAtlasStyle} from './environment/index.mjs'
 import {hasRelief,stormRegion} from '../../domain/shared.ts'
+import {formatQualitySummary} from '../quality.ts'
 
 /** Environment settings and separate, explicitly labelled match actions. */
 export class EnvironmentControls {
@@ -40,7 +41,9 @@ export class EnvironmentControls {
 #environment-map-enter{grid-column:1/-1;min-height:30px;border:1px solid #8c7b55;background:#3b3d2b;color:#f2dfa2}
 #gm-panel #environment-scene-status{grid-column:1/-1;white-space:normal;overflow-wrap:anywhere;text-align:left;color:#c6d6c6}
 #gm-panel #environment-scene-status[data-error=true]{color:#ffc3a4}
-#environment-scene-focus{grid-column:1/-1;min-height:29px;border:1px solid #657873;color:#cde5d4;background:#243b39}
+#environment-scene-focus,#environment-foundry-compare{grid-column:1/-1;min-height:29px;border:1px solid #657873;color:#cde5d4;background:#243b39}
+#environment-weather-follow{grid-column:1/-1;min-height:29px;border:1px solid #8c7b55;background:#3b3d2b;color:#f2dfa2}
+#gm-panel #environment-weather-note{grid-column:1/-1;white-space:normal;text-align:left}
 #environment-map-load{grid-column:1/-1;min-height:29px;border:1px solid #62736c;background:#253337}
 #environment-map-info{grid-column:1/-1;white-space:normal;overflow-wrap:anywhere;color:#c6d6c6;font-size:11px}
 #environment-map-info[data-error=true]{color:#ffc3a4}
@@ -70,7 +73,7 @@ export class EnvironmentControls {
   <header><h2 id="gm-title">GM 面板</h2><span>单位与场景</span><button id="gm-close" type="button" aria-label="关闭 GM 面板">×</button></header>
   <details id="gm-roster-panel" open><summary>兵种与配音<span>外观与配音实时切换</span></summary><div class="environment-options">
     <label for="gm-skin-mode">兵种版本</label><select id="gm-skin-mode"><option value="custom">新做兵种优先（含死神 01M）</option><option value="sc2">星际 II 原版兵种模型</option></select>
-    <label for="gm-voice-lang">全局配音</label><select id="gm-voice-lang"><option value="zh">中文配音（默认）</option><option value="en">英文原声</option></select>
+    <label for="gm-voice-lang">全局配音</label><select id="gm-voice-lang"><option value="en">英文原声（默认）</option><option value="zh">中文配音</option></select>
     <label for="gm-player-race">我方种族</label><select id="gm-player-race"><option value="terran">人类 Terran</option><option value="zerg">异虫 Zerg</option><option value="protoss">星灵 Protoss</option></select>
     <label for="gm-ai-race">敌方电脑</label><select id="gm-ai-race"><option value="none">无电脑 AI（训练待命）</option><option value="terran">电脑 AI · 人类</option><option value="zerg">电脑 AI · 异虫</option><option value="protoss">电脑 AI · 星灵</option></select>
     <label for="gm-roster-rule">对局规则</label><select id="gm-roster-rule"><option value="sc2:custom">星际 II 三族 · 融合新做火蝠 07</option><option value="sc2:sc2">星际 II 三族 · 纯原版兵种规则</option><option value="training:custom">断层前线 · 训练场 01</option><option value="classic:custom">断层前线 · 标准开局</option></select>
@@ -94,12 +97,15 @@ export class EnvironmentControls {
     </select>
     <output id="environment-scene-status" aria-live="polite" hidden></output>
     <button type="button" id="environment-scene-focus" hidden></button>
-    <label for="environment-weather">天气</label><select id="environment-weather"><option value="clear">晴天</option><option value="rain">降雨</option><option value="snow">降雪</option><option value="sand">沙尘暴</option><option value="wind">阵风</option></select>
+    <button type="button" id="environment-foundry-compare" hidden></button>
+    <label for="environment-weather">天气预览</label><select id="environment-weather"><option value="clear">晴天</option><option value="rain">降雨</option><option value="snow">降雪</option><option value="sand">沙尘暴</option><option value="wind">阵风</option></select>
     <label for="environment-wind">全局风力</label><div class="gm-range"><input id="environment-wind" aria-label="全局风力" type="range" min="0" max="100" step="1" aria-describedby="environment-wind-value"><output id="environment-wind-value" for="environment-wind"></output></div>
     <label for="environment-direction">风向</label><div class="gm-range"><input id="environment-direction" aria-label="全局风向" type="range" min="-180" max="180" step="1" aria-describedby="environment-direction-value"><output id="environment-direction-value" for="environment-direction"></output></div>
     <label for="environment-intensity">雨雪沙量</label><div class="gm-range"><input id="environment-intensity" aria-label="天气强度" type="range" min="0" max="100" step="1" aria-describedby="environment-intensity-value"><output id="environment-intensity-value" for="environment-intensity"></output></div>
     <label id="environment-snow-depth-label" for="environment-snow-depth" hidden>积雪厚度</label><div id="environment-snow-depth-row" class="gm-range" hidden><input id="environment-snow-depth" type="range" min="0" max="150" step="5" value="100" aria-describedby="environment-snow-depth-value" title="调节积雪厚度上限。积雪随降雪量和时间增加，雨雪沙量调到 0% 后逐渐融化。"><output id="environment-snow-depth-value" for="environment-snow-depth">100%</output></div>
     <label for="environment-thunder">雷暴</label><div class="gm-range"><input id="environment-thunder" aria-label="独立雷暴" type="range" min="0" max="100" step="1" aria-describedby="environment-thunder-value"><output id="environment-thunder-value" for="environment-thunder"></output></div>
+    <output id="environment-weather-note" hidden></output>
+    <button type="button" id="environment-weather-follow" hidden>恢复跟随对局天气</button>
   </div>
   <fieldset><legend>显示内容</legend><div class="gm-switches">
     <label><input id="environment-weather-visible" type="checkbox">天气特效</label>
@@ -108,6 +114,7 @@ export class EnvironmentControls {
     <label><input id="environment-fog" type="checkbox">地形迷雾</label>
   </div></fieldset>
   <fieldset><legend>渲染管线</legend><div class="environment-options">
+    <label for="environment-quality">画质档位</label><select id="environment-quality" aria-label="画质与性能档位"><option value="auto">自动适配（推荐）</option><option value="high">高画质（原版满效）</option><option value="medium">中画质（核显均衡）</option><option value="low">低画质（老机兼容）</option></select>
     <label for="environment-upscaler">超分辨率</label><select id="environment-upscaler" aria-label="WebGPU 超分辨率模式"><option value="off">关闭（原生分辨率）</option><option value="native-aa">FSR 原生锐化 (1.0×)</option><option value="quality">FSR 质量 (1.5×)</option><option value="balanced">FSR 均衡 (1.7×)</option><option value="performance">FSR 性能 (2.0×)</option></select>
     <output id="environment-backend-status" style="grid-column:1/-1;text-align:left;color:#b8c8c0;white-space:normal"></output>
   </div></fieldset>
@@ -146,6 +153,12 @@ export class EnvironmentControls {
     scene.append(this.atlasOptions)
     const sceneStatus=this.root.querySelector('#environment-scene-status')
     const locate=this.root.querySelector('#environment-scene-focus')
+    this.root.querySelector('#environment-foundry-compare').addEventListener('click',()=>{
+      const active=snapshot().foundryDetail
+      if(active===undefined)return
+      configure({foundryDetail:!active})
+      this.refresh()
+    },options)
     locate.addEventListener('click',()=>{
       if(!locateStyle?.())showSceneStatus(snapshot().vegetation===false?'没有可定位的地标。可在「显示内容」中开启植被。':'这张地图没有适合放置该地标的区域。')
       else showSceneStatus()
@@ -158,7 +171,7 @@ export class EnvironmentControls {
     }
     const setBusy=busy=>{
       menu.disabled=load.disabled=scene.disabled=locate.disabled=busy
-      enter.disabled=this.lab.enter.disabled=busy||!selectMap
+      enter.disabled=this.lab.enter.disabled=this.lab.nightEnter.disabled=busy||!selectMap
       ruleEnter.disabled=busy||!this.gmUnits?.onApplyRoster
     }
     setBusy(false)
@@ -233,11 +246,13 @@ export class EnvironmentControls {
         this.refresh()
       }
     },options)
-    this.lab.enter.addEventListener('click',async ()=>{
+    const enterLab=async night=>{
       setBusy(true)
       this.lab.message('正在加载丛林和工业区…')
       try{
-        await selectMap('lab')
+        await selectMap('lab',night?'shift':'tree')
+        if(this.disposed)return
+        if(night)this.setOpen(false)
         this.lab.message('')
       }catch(error){
         this.lab.message(error?.message||'无法进入地貌测试，请重试。',true)
@@ -245,7 +260,9 @@ export class EnvironmentControls {
         setBusy(false)
         if(!this.disposed)this.refresh()
       }
-    },options)
+    }
+    this.lab.enter.addEventListener('click',()=>enterLab(false),options)
+    this.lab.nightEnter.addEventListener('click',()=>enterLab(true),options)
     // After panning away, allow the same landmark to be chosen again.
     scene.addEventListener('pointerdown',()=>{if(this.lastMap==='lab')this.refresh()},options)
     scene.addEventListener('change',async ()=>{
@@ -270,7 +287,9 @@ export class EnvironmentControls {
       const focused=document.activeElement===scene
       setBusy(true)
       scene.setAttribute('aria-busy','true')
-      showSceneStatus('正在加载'+scene.selectedOptions[0].textContent+'…')
+      showSceneStatus(choice==='road'&&snapshot().map==='storm'
+        ?'正在准备工业风貌，完成后自动切换。'
+        :'正在加载'+scene.selectedOptions[0].textContent+'…')
       try{
         if(!setTerrainStyle)throw Error('当前场景暂不支持切换地貌。')
         await setTerrainStyle(choice)
@@ -323,6 +342,11 @@ export class EnvironmentControls {
     for(const event of ['keydown','pointerdown','pointerup'])this.root.addEventListener(event,e=>e.stopPropagation(),options)
     const bind=(id,event,key,read)=>this.root.querySelector('#'+id).addEventListener(event,e=>{configure({[key]:read(e.target)});this.refresh()},options)
     bind('environment-weather','change','weather',e=>e.value)
+    this.root.querySelector('#environment-weather-follow').addEventListener('click',()=>{
+      configure({followWeather:true})
+      this.refresh()
+      this.root.querySelector('#environment-weather').focus({preventScroll:true})
+    },options)
     bind('environment-wind','input','windStrength',e=>Number(e.value)*.03)
     bind('environment-direction','input','windDirection',e=>Number(e.value))
     bind('environment-intensity','input','intensity',e=>Number(e.value)/100)
@@ -340,6 +364,7 @@ export class EnvironmentControls {
       this.refresh()
     },options)
     bind('environment-fog','change','fogVisible',e=>e.checked)
+    bind('environment-quality','change','qualityMode',e=>e.value)
     bind('environment-upscaler','change','upscalerMode',e=>e.value)
     // Attaching the desk refreshes the panel, including all biome options.
     // Delayed and preloaded desks must see the same fully built controls.
@@ -386,6 +411,11 @@ export class EnvironmentControls {
     }
     else if(focus&&!this.blocked&&!this.toggle.hidden)this.toggle.focus()
   }
+  refreshWeather(s){
+    const q=id=>this.root.querySelector('#environment-'+id)
+    const wind=Math.round((s.windStrength??.75)/3*100),direction=Math.round(s.windDirection??-18),intensity=Math.round((s.intensity??.75)*100),thunder=Math.round((s.thunder??0)*100)
+    for(const [id,value,text] of [['wind',wind,wind+'%'],['direction',direction,direction+'°'],['intensity',intensity,intensity+'%'],['thunder',thunder,thunder+'%']]){q(id).value=value;q(id+'-value').textContent=text}
+  }
   refresh(){
     const s=this.snapshot(),q=id=>this.root.querySelector('#environment-'+id)
     const us=this.gmUnits?.state?.()
@@ -397,7 +427,7 @@ export class EnvironmentControls {
       if(this.lastActivePR!==activePR){this.pendingPlayerRace=activePR;this.lastActivePR=activePR}
       if(this.lastActiveAR!==activeAR){this.pendingAiRace=activeAR;this.lastActiveAR=activeAR}
       this.root.querySelector('#gm-skin-mode').value=us.skinMode??'custom'
-      this.root.querySelector('#gm-voice-lang').value=us.voiceLang??'zh'
+      this.root.querySelector('#gm-voice-lang').value=us.voiceLang??'en'
       this.root.querySelector('#gm-player-race').value=this.pendingPlayerRace
       this.root.querySelector('#gm-ai-race').value=this.pendingAiRace
       this.root.querySelector('#gm-roster-rule').value=this.pendingRule
@@ -442,7 +472,15 @@ export class EnvironmentControls {
     picker.querySelector('[value="road"]').textContent=lab?'工业·基地干道':'工业·风纹地表'
     const locate=q('scene-focus')
     locate.hidden=(!s.style||s.originalStats?.props===0)&&!s.returnView
-    const destination=isAtlasStyle(s.style)?'定位地标':s.style==='tree'?'定位盘根抱石':'定位工业设施'
+    const compare=q('foundry-compare')
+    compare.hidden=s.foundryDetail===undefined
+    compare.textContent=s.foundryDetail?'对照原厂':'显示试点'
+    const quick=this.root.querySelector('#storm-foundry-actions')
+    if(quick){
+      quick.hidden=compare.hidden
+      quick.querySelector('#storm-foundry-compare').textContent=compare.textContent
+    }
+    const destination=!compare.hidden?'定位河岸铸造厂':isAtlasStyle(s.style)?'定位地标':s.style==='tree'?'定位盘根抱石':'定位工业设施'
     locate.textContent=s.returnView?'返回原视角':destination+(s.fogVisible?' · 暂隐地形迷雾':'')
     const style=s.scene==='terrain'&&(site==='tree'||site==='road'||isAtlasStyle(site))?site:null
     const terrainName={lab:'双区地貌',local:'基础地表 · 山脊',ashes:'基础地表 · 山脊',storm:'风暴矿脊',coastal:'断潮矿湾'}[map]??'矿区地表'
@@ -453,6 +491,9 @@ export class EnvironmentControls {
     picker.querySelector('optgroup').label=lab?'地貌定位 · 同局切换':'当前地图 · 同局切换'
     if(!picker.hasAttribute('aria-busy'))picker.value=follow?'original':style||s.scene
     q('weather').value=s.weather
+    q('weather-follow').hidden=!s.hasBattleWeather||!s.weatherPreview
+    q('weather-note').hidden=!s.hasBattleWeather
+    q('weather-note').textContent=s.weatherPreview?'仅预览画面。部队移速仍以顶部天气为准。':'正在跟随对局。手动调整天气参数只改变画面。'
     q('snow-depth-label').hidden=q('snow-depth-row').hidden=s.weather!=='snow'
     const depth=Math.round((s.snowDepth??1)*100)
     q('snow-depth').value=depth
@@ -460,13 +501,13 @@ export class EnvironmentControls {
     const perennial=!!s.permanentSnow
     q('snow-depth-label').textContent=perennial?'新增积雪':'积雪厚度'
     q('snow-depth').setAttribute('aria-valuetext',depth===0?(perennial?'0%，仅保留常年积雪':'0%，隐藏地面积雪'):'积雪厚度上限 '+depth+'%')
-    const wind=Math.round((s.windStrength??.75)/3*100),direction=Math.round(s.windDirection??-18),intensity=Math.round((s.intensity??.75)*100),thunder=Math.round((s.thunder??0)*100)
-    for(const [id,value,text] of [['wind',wind,wind+'%'],['direction',direction,direction+'°'],['intensity',intensity,intensity+'%'],['thunder',thunder,thunder+'%']]){q(id).value=value;q(id+'-value').textContent=text}
+    this.refreshWeather(s)
     q('weather-visible').checked=s.weatherVisible!==false
     q('vegetation').checked=s.vegetation!==false
     q('creep').checked=hasLiveCreep?s.diagnostics.liveCreepVisible!==false:!!s.creep
     q('fog').checked=s.fogVisible!==false
-    const upSel=q('upscaler'),upStatus=q('backend-status')
+    const qSel=q('quality'),upSel=q('upscaler'),upStatus=q('backend-status')
+    if(qSel)qSel.value=s.quality?.mode??'auto'
     if(upSel&&upStatus){
       const up=s.upscaler
       const supported=Boolean(up?.supported)
@@ -476,11 +517,13 @@ export class EnvironmentControls {
       const resText=up?.active&&up.renderWidth&&up.displayWidth
         ?` · ${up.renderWidth}×${up.renderHeight} → ${up.displayWidth}×${up.displayHeight}`
         :up?.preparing?' · 正在编译 FSR 管线…':''
-      upStatus.textContent=supported
+      const qText=s.quality?formatQualitySummary(s.quality):''
+      const backendPart=supported
         ?`后端：${backendText}${resText}`
         :`后端：${backendText}（FSR 超分仅 WebGPU 可用）`
+      upStatus.textContent=qText?`画质：${qText} ｜ ${backendPart}`:backendPart
     }
-    this.root.querySelector('#gm-summary').textContent=s.scene==='whitebox'?scene:scene+' · '+(s.weatherVisible===false?'天气已隐藏':weather)
+    this.root.querySelector('#gm-summary').textContent=s.scene==='whitebox'?scene:scene+' · '+(s.weatherVisible===false?'天气已隐藏':(s.hasBattleWeather&&s.weatherPreview?'预览 ':'')+weather)
     const stats=s.originalStats
     q('message').dataset.error=String(!!(s.error||s.appearanceError))
     q('message').textContent=s.error?'正式地表加载失败，已保留坐标白盒。':

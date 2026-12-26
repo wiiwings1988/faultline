@@ -7,6 +7,10 @@ export class AmbushEdges {
   private readonly svg: SVGSVGElement
   private readonly rail: HTMLElement
   private signature = ''
+  private cachedW = 0
+  private cachedH = 0
+  private cachedRailRight = 0
+  private readonly resizeObs?: ResizeObserver
 
   constructor(host: HTMLElement) {
     this.rail = host.querySelector('.hud-left-rail')!
@@ -14,6 +18,15 @@ export class AmbushEdges {
     this.svg.setAttribute('class','ambush-edges')
     this.svg.setAttribute('aria-hidden','true')
     host.append(this.svg)
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObs = new ResizeObserver(() => {
+        this.cachedW = this.svg.clientWidth
+        this.cachedH = this.svg.clientHeight
+        this.cachedRailRight = this.rail.hidden ? 0 : this.rail.offsetLeft + this.rail.offsetWidth
+      })
+      this.resizeObs.observe(this.svg)
+      this.resizeObs.observe(this.rail)
+    }
   }
 
   render({frame, view, ambush}: HudView): void {
@@ -22,9 +35,14 @@ export class AmbushEdges {
       this.signature = ''
       return
     }
-    const w = this.svg.clientWidth, h = this.svg.clientHeight
+    if (!this.cachedW || !this.cachedH) {
+      this.cachedW = this.svg.clientWidth
+      this.cachedH = this.svg.clientHeight
+      this.cachedRailRight = this.rail.hidden ? 0 : this.rail.offsetLeft + this.rail.offsetWidth
+    }
+    const w = this.cachedW, h = this.cachedH
     if (!w || !h) return
-    const left = this.rail.hidden ? 0 : this.rail.offsetLeft + this.rail.offsetWidth
+    const left = this.rail.hidden ? 0 : this.cachedRailRight
     const next = [w,h,left,view.w,view.h,frame.tick,...ambush.bearings.map(b => [b.angle,b.level,b.until])].join()
     if (this.signature === next) return
     this.signature = next

@@ -65,7 +65,7 @@ export class VoiceChannel {
         // A stop or a higher priority line also cancels a pending decode.
         if (this.current !== clip) return
         const clips = this.clips ??= new Map<string | Uint8Array, AudioBuffer>()
-        if (clips.size >= 24) clips.delete(clips.keys().next().value!)
+        if (clips.size >= 192) clips.delete(clips.keys().next().value!)
         clips.set(source, buffer)
       }
       if (ctx.state !== 'running' || inactive()) return this.stop()

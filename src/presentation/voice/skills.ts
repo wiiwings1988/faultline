@@ -24,4 +24,4 @@ const medic:SkillTransition = (before,after)=>{
       (before.healingTarget !== undefined || after.healingTarget !== undefined)) return 'skillExhausted'
   if (before.healingTarget === undefined && after.healingTarget !== undefined) return 'skillStart'
 }
-export const skillTransitions:Partial<Record<Kind,SkillTransition>> = {firebat,medic}
+export const skillTransitions:Partial<Record<Kind,SkillTransition>> = {firebat,medic,sc2_camp_medic:medic}

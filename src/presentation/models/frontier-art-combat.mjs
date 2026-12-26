@@ -179,7 +179,7 @@ export function metalmineArt(parts, root, team, kit) {
     m.plate('team', -10, 34, -4, 30, 5, 24, 2)
     for (const s of sides) m.rail('brass', [-10 + s * 16, 10, -20], [-10 + s * 16, 44, -6], 2.2)
     m.plate('iron', 22, 4, 4, 24, 14, 36, 3, 1.4)
-    m.plate('gold', 22, 18, 4, 20, 4, 30, 2)
+    m.plate('brass', 22, 18, 4, 20, 4, 30, 2)
   })
   const drill = kit.group(root, 'metal-drill', -10, 36, 12)
   parts.drum(drill, 'auger', 0, -10, 0, 2.5, 24, 7.5, 'gold')
@@ -291,7 +291,7 @@ export function poiSupplyArt(parts, root, team) {
   parts.assembly(root, 'crashed-supply-pod', team, m => {
     m.plate('void', 0, .3, 0, 66, 1.2, 54, 8)
     m.plate('iron', -4, 4, 0, 44, 18, 28, 6, 2.5)
-    m.plate('gold', 12, 6, 4, 20, 14, 20, 4, 1.5)
+    m.plate('yellow', 12, 6, 4, 20, 14, 20, 4, 1.5)
     m.plate('team', -12, 20, -4, 24, 5, 20, 3)
   })
   const beacon = parts.box(root, 'pod-beacon', 0, 28, 0, 5, 5, 5, 'amberLit')

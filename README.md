@@ -180,7 +180,7 @@
 
 ## 实时三维战场：四季体积天气、双层风场与活体地表
 
-统一 WebGL 2 舞台同时驱动**全局慢变风**与**爆炸局部冲击波气流**，实时作用于斜雨、暴雪、横贯战场的体积沙墙、岸草与破旗；落雪动态回填行军车辙，而虫群活体菌毯蔓延之处积雪实时消融、解除雪地减速。
+主对战按[地图地貌随机生成天气](docs/Faultline-Terrain-Weather.md#battle-weather)，每场的强度和持续时间也会变化。右上角资源栏下显示地面与空军移速修正，悬停查看具体条件。变天前 10 秒预报，三族在开局及变天时共用[短提示音](assets/environment/weather-alert/01/README.md)。大雨、沙尘和积雪会拖慢地面部队，活体菌毯能免除积雪减速。场景中的雨雪、沙墙、草旗同时响应全局风与爆炸产生的局部气流。
 
 <table>
   <tr>
@@ -216,7 +216,7 @@
 >
 > 1. **严格模块隔离**：所有临时占位资源均集中隔离于 `assets/placeholder-sc2/`、`assets/placeholder-sc1/` 与 `src/presentation/sc2/packs/`，并在代码适配层显式标注 `PLACEHOLDER_SC1` / `PLACEHOLDER_SC2`，不与自有原创资产混写。
 > 2. **排除在开源授权之外**：《星际争霸》(StarCraft) 相关商标及上述经典占位资产的一切原始知识产权归 **Blizzard Entertainment, Inc.** 所有，本项目为非商业独立研发与同人精神续作实验，经典占位资产**明确不纳入本仓库的开源或二创许可范围**（详见 [NOTICE](NOTICE)）。
-> 3. **全原创清零路线图**：随着《灰潮回响》自有三族建模、动作、着色器特效与原创配音逐批交付（对战大厅已支持勾选「新做兵种优先」体验已完工原创阵容），我们将逐个单位检索清零 `PLACEHOLDER_*`，直至实现 **100% 全原创高清资产交付**。
+> 3. **全原创清零路线图**：随着《灰潮回响》自有三族建模、动作、着色器特效与原创配音逐批交付（对战大厅可选择「原创新人类」体验已接入的自研兵种），我们将逐个单位检索清零 `PLACEHOLDER_*`，直至实现 **100% 全原创高清资产交付**。
 
 ---
 
@@ -232,7 +232,7 @@
 
 ### 2. 本地克隆与离线构建
 
-本地[对战大厅 05](src/presentation/ui/README.md#对战大厅-05)在右侧选择人数、添加玩家和配置电脑。1V1 对电脑可以开局，具名玩家和 2V2 至 4V4 支持本地排阵与出战预演，尚未接入多人联机。
+本地[对战大厅](src/presentation/ui/README.md#对战大厅-05)支持 1V1 至 4V4 对电脑。左侧种族栏和右侧「自己」可切换 SC2 经典人族与原创新人类。点右侧电脑席位逐个选择，两种编制可以同场对战。[联机房间](docs/Multiplayer-Guide.md)内每人选择自己的编制，电脑由房主设置。
 
 环境要求：**Node.js >= 24**。构建完成后可直接双击根目录 [StarCraft3.html](StarCraft3.html) 离线运行（仓库工程目录代号为 `faultline`，移动构建产物时须同时保留 `out/Faultline-Training-01.html` 与 `out/runtime/`）：
 
@@ -261,7 +261,10 @@ npm run build
 | **`Enter` → `显示GM面板`** | 默认隐藏右上角 GM 按钮。点击候选或输入指令即可展开面板并显示按钮。按 `Esc` 收起，输入 `隐藏GM面板` 同时隐藏按钮。待命时按 `Shift + Enter` 打开指令栏，单按 `Enter` 仍会开始对局。 |
 | **GM → 场景风貌** | 普通开局默认[跟随原图](src/presentation/stage/environment/README.md#跟随原图)，按实际地块与装饰坐标显示。手动换风貌后可同局切回。普通地图不铺工业道路。见[逐图风貌关联表](docs/maps/terrain-art/atlas-01/地图风貌关联.csv)。 |
 | **GM → 地貌图鉴** | [94 组 209 款](docs/maps/terrain-art/atlas-01/README.md)按类别、组和款号浏览，支持转面、材质与灰模对照。[装饰物动作](src/presentation/stage/environment/README.md#装饰物动作)可重播，选 D41-01 看光伏板，选 D16-03 看菌球喷孢子。 |
+| **GM → 地貌图鉴 → 战争遗迹** | 另有 [22 款战场布景](src/presentation/stage/environment/README.md#战争遗迹)。可选 W06-01 看医疗运输机迫降，W02-06 看雷兽残骨，W05-03 看倒地的幽灵。选已落位的款号可定位交战现场。 |
 | **GM → 地貌图鉴 → 本图可定位** | 选择已摆放的款号，按「定位此款」查看实例。各款使用范围见[战场位置表](docs/maps/terrain-art/atlas-01/Placement.md)。 |
+| [**直达风暴矿脊 · 河岸铸造厂**](StarCraft3.html?scene=storm-foundry) | 工业风貌已更新岩体、材质分区与水洼外的湿路反射。右上角对照仅切换厂房细节，滚轮拉回正常战场视距。[05 版、06 版与改绘并排对照](docs/maps/terrain-art/storm-riverside/06/README.md) |
+| [**直达雨夜铸造厂**](StarCraft3.html?scene=night-shift) 或 GM → 地貌测试 → 雨夜标杆 · 铸造厂（新局） | 右上角可恢复界面，GM 可同机位对照原版。[第三版实机截图](src/presentation/stage/environment/README.md#第三版的构件与损坏)及[正式地图接入记录](docs/maps/terrain-art/Night-Shift-Integration.md) |
 | **GM → 地貌测试 → 进入双区测试（新局）→ 厂区组合** | 仅样场工业区铺设车道。原厂墙、货运检修站、光伏中继站与深井机房可同局切换。共用 [StarCraft3.html](StarCraft3.html) 入口。见[看样与投兵说明](src/presentation/stage/environment/README.md#双区地貌测试) |
 | **`P` 或 `Esc` / `Tab`** | 打开战术暂停菜单（重开、投降结算、返回大厅）/ 切换对局倍速 |
 

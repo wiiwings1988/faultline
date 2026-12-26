@@ -1,3 +1,4 @@
+import { detAtan2 } from '../units/det-math.ts'
 import type { FirebatCycle } from './firebat-cycle.ts'
 import { mirrorPenalty } from './mirror-erosion.ts'
 import { D, HZ, military, type DamageKind } from './shared.ts'
@@ -6,13 +7,13 @@ import type { Actor } from './actor.ts'
 import type { World } from './world.ts'
 import type { Movement } from './movement.ts'
 
-const bearing = (a: Actor, b: Actor) => Math.atan2(b.y - a.y, b.x - a.x)
+const bearing = (a: Actor, b: Actor) => detAtan2(b.y - a.y, b.x - a.x)
 const gap = (a: Actor, b: Actor) => distance(a,b) - D[b.kind].r
 
 export class Combat {
   private readonly world: World
   private readonly movement: Movement
-  private nextAlarm = 0
+  private readonly nextAlarm = new Map<number, number>()
 
   constructor(world: World, movement: Movement) {
     this.world = world
@@ -27,9 +28,10 @@ export class Combat {
     }
     target.accumulateDamage(amount,cause)
     if (!continuous || this.world.tick % 4 === 0) this.world.emit('hit', target, undefined, cause)
-    if (target.team === 0 && this.world.tick >= this.nextAlarm) {
+    const next = this.nextAlarm.get(target.team) ?? 0
+    if (target.team !== 2 && this.world.tick >= next) {
       this.world.emit('hurt', target)
-      this.nextAlarm = this.world.tick + 7 * HZ
+      this.nextAlarm.set(target.team, this.world.tick + 7 * HZ)
     }
   }
 
@@ -39,7 +41,7 @@ export class Combat {
     let best = Infinity
     const s = D[e.kind]
     for (const other of this.world.actors) {
-      if (other.team !== 1 - e.team || other.hp <= 0) continue
+      if (!this.world.isEnemy(e.team, other.team) || other.hp <= 0) continue
       const d = distance(other,e)
       const edge = d - D[other.kind].r
       if (d > s.sight || edge > (pinned ? s.range : Math.max(s.range,196))) continue
@@ -102,7 +104,7 @@ export class Combat {
     if (damage <= 0) return
     e.angle = state.yaw
     for (const other of this.world.actors) {
-      if (other.team !== 1 - e.team || other.hp <= 0) continue
+      if (!this.world.isEnemy(e.team, other.team) || other.hp <= 0) continue
       if (state.covers(other.x-e.x, other.y-e.y, D[other.kind].r)) this.hit(other,damage,'fire',true)
     }
   }

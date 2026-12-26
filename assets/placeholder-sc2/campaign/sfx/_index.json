@@ -1,0 +1,12 @@
+{
+  "dog_bark": "Dog_Bark",
+  "dog_howl": "Dog_Howl",
+  "emitter_crowdsmallcheering": "Emitter_CrowdSmallCheering",
+  "emitter_crowdsmalldiscussion": "Emitter_CrowdSmallDiscussion",
+  "emitter_crowdgasp": "Emitter_CrowdGasp",
+  "tuiwarningping": "TUIWarningPing",
+  "ui_terranklaxonalert": "UI_TerranKlaxonAlert",
+  "droppod_drop": "DropPod_Drop",
+  "droppod_impact": "DropPod_Impact",
+  "traynor01radiotower_death": "TRaynor01RadioTower_Death"
+}

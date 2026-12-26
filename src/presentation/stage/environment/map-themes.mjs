@@ -13,14 +13,17 @@ import {sourceRelief} from './source-relief.mjs'
 import {placementIds,populateAtlas} from './atlas-placement.mjs'
 import {fitLandmarks,separation} from './prop-seats.mjs'
 import {factorySkirts} from './factory-skirt.mjs'
+import {mountStormFoundry} from './industrial/storm-foundry.mjs'
+import {createStationLights} from './industrial/station-lights.mjs'
 import {propContact} from './prop-contact.mjs'
 import {isAtlasStyle} from './atlas-biomes.mjs'
 import {fitOutcrop,wrapShore,frontLedge,seatLedge} from './rooted-cliff.mjs'
 import {seeded} from './terrain/surface.ts'
+import {safeCloneEnvMaterial} from './tsl-material.mjs'
 
 // Landmark positions are selected once from public map geometry. Never place
 // a solid at a pointer, a camera position, or an actor's last known position.
-function sites({map,layout,size,region}){
+async function sites({map,layout,size,region},yieldFrame){
   if(!region)return layout.rocks.filter(r=>r.r>=44).map(({x,y,r})=>({
     x,z:y,h:r*.21,r:Math.min(100,r),relief:false,
   }))
@@ -38,7 +41,12 @@ function sites({map,layout,size,region}){
   const resources=[...layout.ores,...region.vents]
   const step=Math.max(32,Math.ceil(Math.max(width,height)/256))
   const sample=(x,z)=>region.fieldAt(x,z)
+  let deadline=yieldFrame?performance.now()+6:0
   for(let z=56;z<height-48;z+=step)for(let x=56;x<width-48;x+=step){
+    if(yieldFrame&&x===56&&performance.now()>=deadline){
+      await yieldFrame()
+      deadline=performance.now()+6
+    }
     if(region.walkable({x,y:z}))continue
     const p=sample(x,z)
     if(p.walk||p.flooded||p.bed<=p.water+6)continue
@@ -128,7 +136,7 @@ function fitTrees(layer,source,anchors,wings,region){
 
 // Only the ground-level sprigs of the original fern clumps belong on clear
 // soil. Keep the high ledge leaves with the rock that supports them.
-function fernPatches(layer,source,{map,region,layout,size}){
+function fernPatches(layer,source,{map,region,layout,size},liveCreep=null){
   const fern=source.getObjectByName('D1_Ferns'),geo=fern.geometry
   const position=geo.attributes.position,idx=geo.index,indices=[]
   const at=i=>idx?idx.getX(i):i
@@ -155,17 +163,28 @@ function fernPatches(layer,source,{map,region,layout,size}){
     const h=region?.heightAt(x,z)??0
     seeds.push({x,z,h,a:rand()*Math.PI*2,s:.45+rand()*.54})
   }
-  const plant=new T.Mesh(g,fern.material)
-  plant.castShadow=plant.receiveShadow=true
-  plant.name='theme.ferns'
-  for(const {x,z,h,a,s} of seeds){
-    const patch=plant.clone()
-    patch.rotation.y=a
-    patch.scale.set(s,s*.83,s)
-    patch.position.set(x,h-.34,z)
-    layer.add(patch)
+  if(!seeds.length){g.dispose();return}
+  let fernMat=fern.material
+  if(liveCreep&&fernMat?.isNodeMaterial){
+    fernMat=safeCloneEnvMaterial(fernMat)
+    liveCreep.coverGroundMask(fernMat)
   }
-  if(!seeds.length)g.dispose()
+  const inst=new T.InstancedMesh(g,fernMat,seeds.length)
+  inst.castShadow=false
+  inst.receiveShadow=true
+  inst.name='theme.ferns'
+  const dummy=new T.Object3D()
+  for(let i=0;i<seeds.length;i++){
+    const {x,z,h,a,s}=seeds[i]
+    dummy.position.set(x,h-.34,z)
+    dummy.rotation.set(0,a,0)
+    dummy.scale.set(s,s*.83,s)
+    dummy.updateMatrix()
+    inst.setMatrixAt(i,dummy.matrix)
+  }
+  inst.instanceMatrix.needsUpdate=true
+  inst.computeBoundingSphere()
+  layer.add(inst)
 }
 
 // Mount the shaft as an enclosed service box on a blocked outcrop. Its
@@ -212,20 +231,21 @@ export class MapThemes {
   layers=new Map()
   style=null
   constructor(environment){
-    const {surface,map,coastal,wind}=environment
+    const {surface,map,coastal,wind,liveCreep}=environment
     this.surface=surface
     this.wind=wind
+    this.liveCreep=liveCreep??null
     this.ground=new ThemeMaterials(surface)
     const region=hasRelief(map)?stormRegion(map):null
     this.context={map,layout:mapLayout(map),size:mapSize(map),region}
     this.windUniforms=createWindUniforms()
     this.uniforms=surface.uniforms??{
-      ...surface.materials.uniforms,noiseMap:coastal.materials.uniforms.noiseMap,
+      ...surface.materials.uniforms,noiseMap:environment.sharedCoastalMaps.uniforms.noiseMap,
       coastalSnow:{value:0},stormTracks:{value:surface.snowTexture},
       stormSnowArea:{value:new T.Vector4(0,0,this.context.size.width,this.context.size.height)}
     }
   }
-  async prepare(style,loader,art){
+  async prepare(style,loader,art,yieldFrame){
     // A manual palette and the original map may share a biome but never
     // a placement layer. Keep the two choices independently restorable.
     const key=art?'original':style
@@ -247,11 +267,23 @@ export class MapThemes {
           const contact=propContact(this.atlas,this.context.size,root,decor)
           this.layers.set(key,{root,layout,decor,relief,contact,snowBed:permanentBed(style,layout,this.context.region)})
         }else{
-          this.anchors??=sites(this.context)
+          this.anchors??=await sites(this.context)
+          if(this.disposed)throw Error('地图已切换，请重新选择风貌。')
+          if(this.layers.has(key))return
           populateAtlas(root,this.atlas,style,this.context,this.anchors)
           const fit=fitLandmarks(root,this.surface,this.context.region)
           const contact=propContact(this.atlas,this.context.size,root)
-          this.layers.set(key,{root,...fit,contact,ambient:new AmbientLayer(root,this.wind),snowBed:permanentBed(style,null,this.context.region)})
+          const ambient=new AmbientLayer(root,this.wind)
+          // Freeze static atlas prop subtrees so scene.updateMatrixWorld() skips thousands of
+          // stationary rock/tree/ruin child nodes every frame while keeping ambient joints live.
+          const animatedProps=new Set(ambient.list.map(p=>p.object))
+          root.updateMatrixWorld(true)
+          for(const child of root.children){
+            if(animatedProps.has(child)||child===ambient.particles?.mesh)continue
+            child.matrixAutoUpdate=false
+            child.matrixWorldAutoUpdate=false
+          }
+          this.layers.set(key,{root,...fit,contact,ambient,snowBed:permanentBed(style,null,this.context.region)})
         }
       }catch(error){
         releasePlacement(root)
@@ -261,9 +293,14 @@ export class MapThemes {
       return
     }
     const source=await loadTerrainPiece(loader,style)
+    let foundry,stations
     try{
       if(this.disposed)throw Error('地图已切换，请重新选择风貌。')
-      this.anchors??=sites(this.context)
+      if(this.layers.has(key)){releaseTerrainPieces(source);return}
+      this.anchors??=await sites(this.context,yieldFrame)
+      if(yieldFrame)await yieldFrame()
+      if(this.disposed)throw Error('地图已切换，请重新选择风貌。')
+      if(this.layers.has(key)){releaseTerrainPieces(source);return}
       finishTerrainPiece(source,this.uniforms,this.windUniforms)
       if(style==='tree'){
         const wings=this.anchors.some(p=>p.quay||frontLedge(p,this.context.region))?await loadTerrainPiece(loader,'wings'):null
@@ -275,35 +312,84 @@ export class MapThemes {
         fitTrees(root,source,this.anchors,wings,this.context.region)
         // Only fitted copies enter the scene. Retain the template for disposal.
         if(wings)source.add(wings)
-        fernPatches(root,source,this.context)
+        fernPatches(root,source,this.context,this.liveCreep)
       }else{
         // Only freestanding industrial props on surveyed obstructions.
         // Road, apron and channel meshes belong to TerrainLab alone.
         fitStructures(root,source,this.anchors)
       }
       const fit=style==='road'?fitLandmarks(root,this.surface,this.context.region):null
-      this.layers.set(style,{source,root,...fit,ambient:style==='road'?new AmbientLayer(root,this.wind):null})
+      if(style==='road'&&this.context.map==='storm'){
+        const lights=this.surface.siteLights
+        foundry=mountStormFoundry(root,this.context.region,this.uniforms,this.wind,this.surface.ground,lights)
+        stations=createStationLights(root,this.uniforms,lights.station)
+      }
+      this.layers.set(style,{source,root,...fit,foundry,stations,ambient:style==='road'?new AmbientLayer(root,this.wind):null})
       this.surface.root.add(root)
     }catch(error){
+      stations?.dispose()
+      foundry?.dispose()
       root.add(source)
       releaseTerrainPieces(root)
       throw error
     }
   }
+  // Compile detached representatives against the current scene so culling,
+  // camera position and the old style stay intact while the GPU is busy.
+  async warmIndustrial(compile,yieldFrame){
+    const layer=this.layers.get('road')
+    if(!layer||layer.warmed||this.active===layer)return
+    await yieldFrame()
+    this.ground.prepareIndustrial(layer.foundry?.ground)
+    await yieldFrame()
+    const group=new T.Group(),seen=new Set()
+    const add=(node,material=node.material)=>{
+      if(!node.isMesh||node.isSkinnedMesh||node.isInstancedMesh||!material||seen.has(material))return
+      seen.add(material)
+      const mesh=new T.Mesh(node.geometry,material)
+      mesh.frustumCulled=false
+      mesh.receiveShadow=node.receiveShadow
+      mesh.castShadow=node.castShadow
+      group.add(mesh)
+    }
+    const floor=this.ground.meshes[0]
+    if(floor)add(floor,this.ground.variants.get('road'))
+    for(const tile of this.surface.props.blocks.values()){
+      const rock=tile.rocks.children.find(node=>node.isMesh)
+      if(rock){add(rock,this.ground.industrialRock);break}
+    }
+    layer.root.traverse(node=>add(node))
+    try{
+      await compile(group)
+      await yieldFrame()
+      layer.warmed=true
+    }finally{
+      // The real meshes own the shared geometries and materials.
+      group.clear()
+    }
+  }
   set(style,original=false){
     const layer=this.layers.get(original?'original':style)
-    this.ground.set(style,this.atlas?.textures,layer?.layout)
     if(this.active!==layer){
-      this.active?.relief?.restore()
+      this.active?.foundry?.leave()
       try{
+        this.ground.set(style,this.atlas?.textures,layer?.layout,layer?.foundry?.ground)
+        this.active?.relief?.restore()
         layer?.relief?.apply(this.surface.ground)
+        layer?.foundry?.seat(layer.relief)
       }catch(error){
-        this.ground.set(this.style,this.atlas?.textures,this.active?.layout)
+        layer?.relief?.restore()
+        this.ground.set(this.style,this.atlas?.textures,this.active?.layout,this.active?.foundry?.ground)
         this.active?.relief?.apply(this.surface.ground)
+        this.active?.foundry?.seat(this.active.relief)
         throw error
       }
-    }
+    }else this.ground.set(style,this.atlas?.textures,layer?.layout,layer?.foundry?.ground)
     this.surface.props?.setSourceCover(layer?.decor?.cover,layer?.seats)
+    if(this.context.map==='storm'){
+      this.surface.props.rock=style==='road'?this.ground.industrialRock:this.surface.ground.rockMaterial
+      this.surface.props.setIndustrial(style==='road',layer?.relief?.heightAt)
+    }
     this.style=style
     this.active=layer
     this.ground.atlas?.contact(layer?.contact,this.allowPlants)
@@ -347,6 +433,7 @@ export class MapThemes {
   }
   landmark(center){
     if(!this.style||(this.style==='tree'&&!this.allowPlants))return
+    if(this.active.foundry)return this.active.foundry.focus
     if(this.active.decor)return this.active.decor.landmark(center,this.allowPlants)
     const root=this.active.root
     const candidates=root.children.filter(node=>isAtlasStyle(this.style)?node.userData.landmark:this.style==='tree'
@@ -384,22 +471,26 @@ export class MapThemes {
       }
     }
   }
-  update(time,settings,camera){
+  update(time,settings,camera,profile){
     if(!this.style)return
     if(!this.surface.uniforms)this.uniforms.coastalSnow.value=T.MathUtils.smoothstep(groundSnow(settings),0,.58)
     updateWindUniforms(this.windUniforms,this.wind,time)
     if(this.active.decor){
-      this.active.decor.update(time,camera,this.allowPlants)
+      this.active.decor.update(time,camera,this.allowPlants,this.liveCreep)
       return
     }
     const {x,y,w,h}=camera.bounds()
     const {root:active,ambient}=this.active
+    const creep=this.liveCreep
     for(const node of active.children){
       const p=node.position
       const withinDetail=!node.userData.id||node.userData.landmark||camera.factor>.45
-      node.visible=withinDetail&&(!node.userData.plant||this.allowPlants)&&
+      const buried=!!(creep&&/^D0[67]-/.test(node.userData.id||'')&&creep.isCoveredAt(p.x,p.z,6))
+      node.visible=withinDetail&&(!node.userData.plant||this.allowPlants)&&!buried&&
         p.x>=x-220&&p.x<=x+w+220&&p.z>=y-185&&p.z<=y+h+440
     }
+    this.active.foundry?.update(time,camera,profile)
+    this.active.stations?.update(time,camera,profile)
     ambient?.update(time)
     this.showRockDetails(camera.factor)
   }
@@ -407,10 +498,12 @@ export class MapThemes {
     this.disposed=true
     this.set(null)
     this.ground.dispose()
-    for(const {root,source,ambient,decor,contact} of this.layers.values()){
+    for(const {root,source,ambient,decor,contact,foundry,stations} of this.layers.values()){
+      stations?.dispose()
       contact?.map.dispose()
       decor?.dispose()
       ambient?.dispose()
+      foundry?.dispose()
       if(source){root.add(source);releaseTerrainPieces(root)}
       else releasePlacement(root)
     }

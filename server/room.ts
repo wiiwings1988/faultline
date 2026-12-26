@@ -1,0 +1,2394 @@
+import {createHash, randomBytes} from 'node:crypto'
+import type {Sim} from '../src/domain/sim.ts'
+import {makeLocalRegion, type LocalData} from '../src/domain/field-layout.ts'
+import {
+  HZ,
+  SIDE_TEAM_IDS,
+  colorForTeam,
+  installLocalRegion,
+  type AiProfile,
+  type Frame,
+  type MapId,
+  type MatchSeatSpec,
+  type PlayerSide,
+  type RosterMode,
+  type Sc2Race,
+  type Scenario,
+  type TerrainRegion,
+} from '../src/domain/shared.ts'
+import type {
+  BattleTacticalPing,
+  ChatChannelScope,
+  MatchmakingQueueCounts,
+  MatchmakingStateSnapshot,
+  MultiplayerMatchStart,
+  RoomChatEntry,
+  RoomMapRef,
+  RoomSeatView,
+  RoomStateSnapshot,
+  RoomSummary,
+  SyncMode,
+  TacticalPingKind,
+} from '../src/application/contracts.ts'
+import {
+  LOCKSTEP_DEFAULT_DELAY_TURNS,
+  LOCKSTEP_DEFAULT_STEP_TICKS,
+  compareLockstepActions,
+  encodeFrameDelta,
+  type ClientMessage,
+  type LockstepAction,
+  type LockstepTurnBundle,
+  type RecordedTickAction,
+  type ServerMessage,
+} from '../src/platform/net-protocol.ts'
+import {
+  applyLockstepAction,
+  createMultiplayerSim,
+  replayMatchToTick,
+  stepMultiplayerTick,
+  type MultiplayerSimBundle,
+} from '../src/platform/sim-replay.ts'
+import {pickMatchmakingMap, type MatchmakingMapPick} from './match-maps.ts'
+import type {WsConnection} from './ws.ts'
+
+const SERVER_VERSION = '0.3.0-mp-lockstep'
+const RACES: readonly Sc2Race[] = ['terran', 'zerg', 'protoss']
+const ROOM_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+const TICK_MS = Math.round(1000 / HZ)
+const COUNTDOWN_MS = 3000
+const MM_PROPOSAL_MS = 10_000
+const MM_DEFAULT_TIMEOUT_SEC = 20
+const READY_TIMEOUT_MS = 45_000
+const SWITCH_TIMEOUT_MS = 10_000
+const DISCONNECT_GRACE_MS = 90_000
+const MAX_CHAT_HISTORY = 60
+const BACKPRESSURE_LIMIT_BYTES = 1024 * 1024
+
+type MatchmakingEntry = {
+  readonly playerId: string
+  readonly teamSize: 1 | 2 | 3 | 4
+  readonly race: Sc2Race | 'random'
+  readonly rosterMode: RosterMode
+  readonly fillCpuOnTimeout: boolean
+  readonly timeoutSec: number
+  readonly startedAt: number
+}
+
+type MatchmakingProposal = {
+  readonly proposalId: string
+  readonly teamSize: 1 | 2 | 3 | 4
+  readonly entries: readonly MatchmakingEntry[]
+  readonly cpuFillCount: number
+  readonly mapPick: MatchmakingMapPick
+  readonly expiresAt: number
+  readonly accepted: Set<string>
+  timer: ReturnType<typeof setTimeout> | null
+}
+
+type ClientSession = {
+  readonly playerId: string
+  readonly token: string
+  name: string
+  ws: WsConnection | null
+  roomCode: string | null
+  disconnectedAt: number | null
+}
+
+type MatchPlayerState = {
+  readonly playerId: string
+  readonly team: number
+  readonly side: PlayerSide
+  ready: boolean
+  lastBaseline?: Frame
+  needFullResync: boolean
+}
+
+type PendingSyncSwitch = {
+  readonly toMode: SyncMode
+  readonly handoffTick: number
+  readonly expectedHash: number
+  readonly readyPlayers: Set<string>
+  readonly timer: ReturnType<typeof setTimeout>
+}
+
+function sanitizeName(raw: string | undefined, fallback: string): string {
+  const clean = String(raw ?? '').replace(/[\r\n\t]/g, ' ').trim().slice(0, 18)
+  return clean || fallback
+}
+
+function makeRoomCode(existing: ReadonlySet<string>): string {
+  for (let attempt = 0; attempt < 64; attempt++) {
+    const bytes = randomBytes(6)
+    let code = ''
+    for (let i = 0; i < 6; i++) code += ROOM_CHARS[bytes[i] % ROOM_CHARS.length]
+    if (!existing.has(code)) return code
+  }
+  return randomBytes(4).toString('hex').toUpperCase()
+}
+
+function defaultMapForSize(teamSize: 1 | 2 | 3 | 4): RoomMapRef {
+  if (teamSize === 1) return {mapId: 'ashes', title: '灰烬之地 · 战术训练场', starts: 2}
+  return {mapId: 'storm', title: '风暴矿脊 · 四高台', starts: 4}
+}
+
+function isValidRace(r: unknown): r is Sc2Race {
+  return r === 'terran' || r === 'zerg' || r === 'protoss'
+}
+
+function isValidSeatRace(r: unknown): r is Sc2Race | 'random' {
+  return isValidRace(r) || r === 'random'
+}
+
+function isValidRosterMode(mode: unknown): mode is RosterMode {
+  return mode === 'custom' || mode === 'sc2'
+}
+
+function isValidSyncMode(mode: unknown): mode is SyncMode {
+  return mode === 'state' || mode === 'lockstep'
+}
+
+function clearSeat(seat: RoomSeatView, role: 'open' | 'empty' = 'open'): void {
+  seat.role = role
+  seat.playerId = undefined
+  seat.name = ''
+  seat.race = 'random'
+  seat.rosterMode = 'custom'
+  seat.aiProfile = 'full'
+  seat.ready = false
+  seat.connected = false
+  seat.isHost = false
+}
+
+function isValidAiProfile(p: unknown): p is Exclude<AiProfile, 'none'> {
+  return p === 'full' || p === 'aggressive' || p === 'macro' || p === 'tactical'
+}
+
+function isValidMapId(m: unknown): m is MapId {
+  return m === 'ashes' || m === 'storm' || m === 'coastal' || m === 'training' || m === 'local'
+}
+
+function resolveRace(r: Sc2Race | 'random'): Sc2Race {
+  if (r !== 'random') return r
+  return RACES[randomBytes(1)[0] % RACES.length]
+}
+
+function shuffleInPlace<T>(arr: T[]): T[] {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = randomBytes(2).readUInt16LE(0) % (i + 1)
+    const tmp = arr[i]
+    arr[i] = arr[j]
+    arr[j] = tmp
+  }
+  return arr
+}
+
+export class GameRoom {
+  readonly code: string
+  name: string
+  hostPlayerId: string
+  teamSize: 1 | 2 | 3 | 4 = 2
+  scenario: Scenario = 'sc2'
+  // Older clients read this room field. It only mirrors the host's own seat.
+  get rosterMode(): RosterMode {
+    return this.seatOfPlayer(this.hostPlayerId)?.rosterMode ?? 'custom'
+  }
+  map: RoomMapRef
+  customLayout: LocalData | null = null
+  private localRegion: TerrainRegion | null = null
+  isPrivate = false
+  private passwordSalt = ''
+  private passwordHash: string | null = null
+  countdownEndsAt: number | null = null
+  private countdownTimer: ReturnType<typeof setTimeout> | null = null
+  status: 'lobby' | 'playing' = 'lobby'
+  syncMode: SyncMode = 'state'
+  readonly seats: RoomSeatView[] = []
+  readonly chat: RoomChatEntry[] = []
+  private chatSeq = 0
+  private pingSeq = 0
+  private readonly pingBuckets = new Map<string, number[]>()
+
+  private simBundle: MultiplayerSimBundle | null = null
+  private sim: Sim | null = null
+  private matchSeed = 1
+  private matchActionLog: RecordedTickAction[] = []
+  private serverActionSeq = 0
+  private lockstepStepTicks = LOCKSTEP_DEFAULT_STEP_TICKS
+  private lockstepTurn = 0
+  private lockstepTick = 0
+  private lockstepPendingActions: LockstepAction[] = []
+  private lockstepTimer: ReturnType<typeof setInterval> | null = null
+  private lockstepChecksums = new Map<number, Map<number, number>>()
+  private lockstepMatchOverReports = new Map<number, {tick: number; winnerSide: PlayerSide | null; hash: number}>()
+  private desyncReportedTicks = new Set<number>()
+  private switchPending: PendingSyncSwitch | null = null
+  private matchPlayers = new Map<string, MatchPlayerState>()
+  private matchStarted = false
+  private readyTimer: ReturnType<typeof setTimeout> | null = null
+  private tickTimer: ReturnType<typeof setInterval> | null = null
+  private resolvedSeats: MatchSeatSpec[] = []
+  private readonly manager: RoomManager
+
+  constructor(
+    manager: RoomManager,
+    code: string,
+    host: ClientSession,
+    opts?: {
+      name?: string
+      teamSize?: 1 | 2 | 3 | 4
+      map?: RoomMapRef
+      customLayout?: LocalData | null
+      scenario?: Scenario
+      rosterMode?: RosterMode
+      race?: Sc2Race
+      password?: string
+      isPrivate?: boolean
+      fillCpu?: boolean
+      syncMode?: SyncMode
+    },
+  ) {
+    this.manager = manager
+    this.code = code
+    this.hostPlayerId = host.playerId
+    this.teamSize = opts?.teamSize && opts.teamSize >= 1 && opts.teamSize <= 4 ? opts.teamSize : 2
+    this.scenario = opts?.scenario === 'classic' || opts?.scenario === 'training' ? opts.scenario : 'sc2'
+    this.syncMode = isValidSyncMode(opts?.syncMode) ? opts.syncMode : 'state'
+    this.isPrivate = Boolean(opts?.isPrivate)
+    this.setPassword(opts?.password)
+    this.map = opts?.map && isValidMapId(opts.map.mapId) ? {...opts.map} : defaultMapForSize(this.teamSize)
+    if (opts?.customLayout) {
+      try {
+        this.localRegion = makeLocalRegion(opts.customLayout)
+        this.customLayout = opts.customLayout
+        this.map = {...this.map, mapId: 'local', starts: opts.customLayout.starts.length, hasCustomLayout: true}
+      } catch {
+        this.map = defaultMapForSize(this.teamSize)
+      }
+    } else if (this.map.mapId === 'local') {
+      this.map = defaultMapForSize(this.teamSize)
+    }
+    this.name = sanitizeName(opts?.name, `${host.name} 的战区`)
+    const hostRace: Sc2Race = isValidRace(opts?.race) ? opts.race : 'terran'
+
+    const fillCpu = Boolean(opts?.fillCpu)
+    for (const side of [0, 1] as const) {
+      const teamIds = SIDE_TEAM_IDS[side]
+      for (let i = 0; i < 4; i++) {
+        const team = teamIds[i]
+        const slotIndex = i + 1
+        const isHostSeat = side === 0 && slotIndex === 1
+        const autoCpu = !isHostSeat && fillCpu && slotIndex <= this.teamSize
+        this.seats.push({
+          team,
+          side,
+          slotIndex,
+          role: isHostSeat ? 'human' : autoCpu ? 'cpu' : 'open',
+          ...(isHostSeat ? {playerId: host.playerId} : {}),
+          name: isHostSeat ? host.name : '',
+          race: isHostSeat ? hostRace : 'random',
+          rosterMode: isHostSeat && opts?.rosterMode === 'sc2' ? 'sc2' : 'custom',
+          aiProfile: 'full',
+          ready: isHostSeat || autoCpu,
+          connected: isHostSeat,
+          color: colorForTeam(team),
+          isHost: isHostSeat,
+        })
+      }
+    }
+    this.addSystemChat(
+      `${host.name} 创建了房间（${this.teamSize}V${this.teamSize} · ${this.syncMode === 'lockstep' ? '帧同步' : '状态同步'}${this.isPrivate ? ' · 私密' : ''}${this.passwordHash ? ' · 已加密' : ''}）`,
+    )
+  }
+
+  private setPassword(raw?: string | null): void {
+    const clean = typeof raw === 'string' ? raw.trim().slice(0, 32) : ''
+    if (!clean) {
+      this.passwordSalt = ''
+      this.passwordHash = null
+      return
+    }
+    this.passwordSalt = randomBytes(8).toString('hex')
+    this.passwordHash = createHash('sha256').update(this.passwordSalt + ':' + clean).digest('hex')
+  }
+
+  private verifyPassword(raw?: string): {ok: true} | {ok: false; message: string; code: string} {
+    if (!this.passwordHash) return {ok: true}
+    const clean = typeof raw === 'string' ? raw.trim().slice(0, 32) : ''
+    if (!clean) return {ok: false, message: '该房间已加密，请输入房间密码', code: 'PASSWORD_REQUIRED'}
+    const digest = createHash('sha256').update(this.passwordSalt + ':' + clean).digest('hex')
+    if (digest !== this.passwordHash) return {ok: false, message: '房间密码错误，请重试', code: 'WRONG_PASSWORD'}
+    return {ok: true}
+  }
+
+  activeSeats(): RoomSeatView[] {
+    return this.seats.filter(s => s.slotIndex <= this.teamSize)
+  }
+
+  humanSeats(): RoomSeatView[] {
+    return this.activeSeats().filter(s => s.role === 'human' && Boolean(s.playerId))
+  }
+
+  seatOfPlayer(playerId: string): RoomSeatView | undefined {
+    return this.seats.find(s => s.role === 'human' && s.playerId === playerId)
+  }
+
+  private movePlayer(source: RoomSeatView, dest: RoomSeatView): void {
+    const isHost = source.playerId === this.hostPlayerId
+    dest.role = 'human'
+    dest.playerId = source.playerId
+    dest.name = source.name
+    dest.race = source.race
+    dest.rosterMode = source.rosterMode ?? 'custom'
+    dest.connected = source.connected
+    dest.isHost = isHost
+    dest.ready = isHost
+    clearSeat(source)
+  }
+
+  private resetGuestReadiness(): void {
+    for (const seat of this.humanSeats()) {
+      if (seat.playerId !== this.hostPlayerId) seat.ready = false
+    }
+  }
+
+  snapshot(): RoomStateSnapshot {
+    return {
+      code: this.code,
+      name: this.name,
+      hostPlayerId: this.hostPlayerId,
+      teamSize: this.teamSize,
+      scenario: this.scenario,
+      rosterMode: this.rosterMode,
+      map: {...this.map, hasCustomLayout: Boolean(this.customLayout)},
+      status: this.status,
+      syncMode: this.syncMode,
+      transport: 'server',
+      hasPassword: Boolean(this.passwordHash),
+      isPrivate: this.isPrivate,
+      countdownEndsAt: this.countdownEndsAt,
+      seats: this.activeSeats().map(s => ({
+        ...s,
+        isHost: s.playerId === this.hostPlayerId && s.role === 'human',
+      })),
+      chat: this.chat.slice(),
+    }
+  }
+
+  summary(): RoomSummary {
+    const humans = this.humanSeats()
+    const maxHumans = this.activeSeats().filter(s => s.role === 'human' || s.role === 'open').length
+    const hostSeat = this.seatOfPlayer(this.hostPlayerId)
+    return {
+      code: this.code,
+      name: this.name,
+      hostName: hostSeat?.name ?? '房主',
+      teamSize: this.teamSize,
+      humanCount: humans.length,
+      maxHumans: Math.max(humans.length, maxHumans),
+      mapTitle: this.map.title,
+      status: this.status,
+      syncMode: this.syncMode,
+      hasPassword: Boolean(this.passwordHash),
+      isPrivate: this.isPrivate,
+    }
+  }
+
+  private addSystemChat(text: string): void {
+    const entry: RoomChatEntry = {
+      id: ++this.chatSeq,
+      sender: '系统',
+      text,
+      time: Date.now(),
+      system: true,
+    }
+    this.chat.push(entry)
+    if (this.chat.length > MAX_CHAT_HISTORY) this.chat.shift()
+    this.broadcast({type: 'chat', entry})
+  }
+
+  addPlayerChat(
+    client: ClientSession,
+    rawText: string,
+    opts?: {scope?: ChatChannelScope; targetTeam?: number; matchTick?: number},
+  ): void {
+    const text = String(rawText ?? '').replace(/[\r\n]/g, ' ').trim().slice(0, 200)
+    if (!text) return
+    const seat = this.seatOfPlayer(client.playerId)
+    const scope: ChatChannelScope =
+      opts?.scope === 'allies' && seat
+        ? 'allies'
+        : opts?.scope === 'whisper' && typeof opts.targetTeam === 'number'
+          ? 'whisper'
+          : 'all'
+    const matchTick = typeof opts?.matchTick === 'number' && Number.isFinite(opts.matchTick)
+      ? Math.max(0, Math.trunc(opts.matchTick))
+      : undefined
+
+    if (scope === 'whisper') {
+      const targetSeat = this.activeSeats().find(
+        s => s.team === opts?.targetTeam && (s.role === 'human' || s.role === 'cpu'),
+      )
+      if (!targetSeat) {
+        this.sendError(client, '私聊目标席位不存在')
+        return
+      }
+      const targetName = targetSeat.role === 'human'
+        ? targetSeat.name
+        : `电脑 ${targetSeat.side === 0 ? '友' : '敌'}${targetSeat.slotIndex}`
+      const entry: RoomChatEntry = {
+        id: ++this.chatSeq,
+        sender: client.name,
+        senderTeam: seat?.team,
+        senderPlayerId: client.playerId,
+        side: seat?.side,
+        color: seat?.color,
+        scope: 'whisper',
+        targetTeam: targetSeat.team,
+        targetName,
+        ...(matchTick !== undefined ? {matchTick} : {}),
+        text,
+        time: Date.now(),
+      }
+      const payload = JSON.stringify({type: 'chat', entry} satisfies ServerMessage)
+      client.ws?.sendText(payload)
+      if (targetSeat.role === 'human' && targetSeat.playerId && targetSeat.playerId !== client.playerId) {
+        this.manager.getClient(targetSeat.playerId)?.ws?.sendText(payload)
+      }
+      return
+    }
+
+    const entry: RoomChatEntry = {
+      id: ++this.chatSeq,
+      sender: client.name,
+      senderTeam: seat?.team,
+      senderPlayerId: client.playerId,
+      side: seat?.side,
+      color: seat?.color,
+      scope,
+      ...(matchTick !== undefined ? {matchTick} : {}),
+      text,
+      time: Date.now(),
+    }
+    if (scope === 'allies' && seat) {
+      this.broadcastToSide(seat.side, {type: 'chat', entry})
+      return
+    }
+    this.chat.push(entry)
+    if (this.chat.length > MAX_CHAT_HISTORY) this.chat.shift()
+    this.broadcast({type: 'chat', entry})
+  }
+
+  onTacticalPing(client: ClientSession, msg: Extract<ClientMessage, {type: 'tactical_ping'}>): void {
+    if (this.status !== 'playing') return
+    const seat = this.seatOfPlayer(client.playerId)
+    if (!seat || !Number.isFinite(msg.x) || !Number.isFinite(msg.y)) return
+    const now = Date.now()
+    const prev = (this.pingBuckets.get(client.playerId) ?? []).filter(ts => now - ts < 4000)
+    if (prev.length >= 4) {
+      this.sendError(client, '战术信号发送过于频繁，请稍候')
+      return
+    }
+    prev.push(now)
+    this.pingBuckets.set(client.playerId, prev)
+    const kind: TacticalPingKind = msg.kind === 'attack' || msg.kind === 'defend' ? msg.kind : 'alert'
+    const label = typeof msg.label === 'string' ? msg.label.replace(/[\r\n]/g, ' ').trim().slice(0, 48) : undefined
+    const matchTick = typeof msg.matchTick === 'number' && Number.isFinite(msg.matchTick)
+      ? Math.max(0, Math.trunc(msg.matchTick))
+      : undefined
+    const ping: Omit<BattleTacticalPing, 'createdAtMs'> = {
+      id: ++this.pingSeq,
+      sender: client.name,
+      senderTeam: seat.team,
+      senderPlayerId: client.playerId,
+      side: seat.side,
+      color: seat.color,
+      x: Math.round(msg.x),
+      y: Math.round(msg.y),
+      kind,
+      ...(label ? {label} : {}),
+      ...(matchTick !== undefined ? {matchTick} : {}),
+    }
+    this.broadcastToSide(seat.side, {type: 'tactical_ping', ping})
+  }
+
+  broadcastToSide(side: PlayerSide, msg: ServerMessage): void {
+    const payload = JSON.stringify(msg)
+    for (const s of this.seats) {
+      if (s.role !== 'human' || !s.playerId || s.side !== side) continue
+      const c = this.manager.getClient(s.playerId)
+      c?.ws?.sendText(payload)
+    }
+  }
+
+  broadcast(msg: ServerMessage, includeCustomLayout = false): void {
+    const payload = JSON.stringify(
+      includeCustomLayout && msg.type === 'room_state'
+        ? {...msg, customLayout: this.customLayout}
+        : msg,
+    )
+    for (const s of this.seats) {
+      if (s.role !== 'human' || !s.playerId) continue
+      const c = this.manager.getClient(s.playerId)
+      c?.ws?.sendText(payload)
+    }
+  }
+
+  broadcastState(includeCustomLayout = false): void {
+    this.broadcast({type: 'room_state', room: this.snapshot()}, includeCustomLayout)
+  }
+
+  private withLocalRegion<T>(fn: () => T): T {
+    if (this.map.mapId === 'local' && this.localRegion) {
+      installLocalRegion(this.localRegion)
+    }
+    return fn()
+  }
+
+  joinPlayer(
+    client: ClientSession,
+    preferredRace?: Sc2Race,
+    rosterMode?: RosterMode,
+    password?: string,
+  ): {ok: true} | {ok: false; message: string; code?: string} {
+    const existing = this.seatOfPlayer(client.playerId)
+    if (existing) {
+      existing.connected = true
+      existing.name = client.name
+      if (this.status === 'playing') {
+        this.resumePlayerInMatch(client, existing)
+      } else {
+        this.broadcastState(true)
+      }
+      return {ok: true}
+    }
+    if (this.status === 'playing') {
+      return {ok: false, message: '该房间已开战，无法中途加入新席位'}
+    }
+    const pwCheck = this.verifyPassword(password)
+    if (pwCheck.ok === false) return pwCheck
+    this.cancelCountdown('新玩家加入，开战倒计时已取消', false)
+    const active = this.activeSeats()
+    const target =
+      active.find(s => s.side === 1 && s.role === 'open') ??
+      active.find(s => s.role === 'open')
+    if (!target) {
+      return {ok: false, message: '房间席位已满'}
+    }
+    target.role = 'human'
+    target.playerId = client.playerId
+    target.name = client.name
+    target.race = isValidRace(preferredRace) ? preferredRace : 'terran'
+    target.rosterMode = isValidRosterMode(rosterMode) ? rosterMode : 'custom'
+    target.ready = false
+    target.connected = true
+    client.roomCode = this.code
+    this.addSystemChat(`${client.name} 加入了房间（${target.side === 0 ? '我方' : '敌方'} ${target.slotIndex}号席）`)
+    this.broadcastState(true)
+    return {ok: true}
+  }
+
+  removePlayer(playerId: string, reason = '离开了房间'): boolean {
+    const seat = this.seatOfPlayer(playerId)
+    const client = this.manager.getClient(playerId)
+    if (client && client.roomCode === this.code) client.roomCode = null
+    if (!seat) return this.humanSeats().length === 0
+
+    const name = seat.name || '玩家'
+    if (this.status === 'playing') {
+      seat.connected = false
+      const mp = this.matchPlayers.get(playerId)
+      if (mp) {
+        if (this.syncMode === 'state' && this.sim) {
+          this.recordStateAction({kind: 'surrender', team: mp.team, seq: ++this.serverActionSeq})
+          this.withLocalRegion(() => this.sim!.surrender(mp.team))
+        } else if (this.syncMode === 'lockstep') {
+          this.lockstepPendingActions.push({kind: 'surrender', team: mp.team, seq: ++this.serverActionSeq})
+        }
+        this.addSystemChat(`${name} 已退出对局并判定投降`)
+      }
+      const anyConnected = this.humanSeats().some(s => s.connected)
+      if (!anyConnected) {
+        this.stopMatch('所有玩家已断开连接')
+        return true
+      }
+      return false
+    }
+
+    clearSeat(seat)
+    this.cancelCountdown('有玩家离开，开战倒计时已取消', false)
+
+    const remaining = this.humanSeats()
+    if (remaining.length === 0) {
+      this.dispose()
+      return true
+    }
+    if (this.hostPlayerId === playerId) {
+      const nextHost = remaining[0]
+      this.hostPlayerId = nextHost.playerId!
+      nextHost.ready = true
+      nextHost.isHost = true
+      this.addSystemChat(`${name} ${reason}，房主已移交给 ${nextHost.name}`)
+    } else {
+      this.addSystemChat(`${name} ${reason}`)
+    }
+    this.broadcastState()
+    return false
+  }
+
+  onPlayerDisconnected(playerId: string): boolean {
+    const seat = this.seatOfPlayer(playerId)
+    if (!seat) return false
+    seat.connected = false
+    if (this.status === 'playing') {
+      this.addSystemChat(`${seat.name} 连接中断，等待重连（${Math.round(DISCONNECT_GRACE_MS / 1000)} 秒）…`)
+      return false
+    }
+    return this.removePlayer(playerId, '断开了连接')
+  }
+
+  updateRoom(
+    client: ClientSession,
+    msg: Extract<ClientMessage, {type: 'update_room'}>,
+  ): void {
+    if (this.status !== 'lobby') {
+      this.sendError(client, '对局进行中无法修改房间配置')
+      return
+    }
+    if (client.playerId !== this.hostPlayerId) {
+      this.sendError(client, '只有房主可以修改房间设置')
+      return
+    }
+    if (msg.rosterMode !== undefined && !isValidRosterMode(msg.rosterMode)) {
+      this.sendError(client, '无效的人族编制')
+      return
+    }
+    this.cancelCountdown('房间设置已更改，开战倒计时已取消', false)
+    let layoutChanged = false
+    if (msg.name !== undefined) {
+      this.name = sanitizeName(msg.name, this.name)
+    }
+    if (typeof msg.isPrivate === 'boolean') {
+      this.isPrivate = msg.isPrivate
+    }
+    if (msg.password !== undefined) {
+      this.setPassword(msg.password)
+      this.addSystemChat(this.passwordHash ? '房主已更新房间密码' : '房主已移除房间密码')
+    }
+    if (msg.teamSize && msg.teamSize >= 1 && msg.teamSize <= 4 && msg.teamSize !== this.teamSize) {
+      // Ensure no human is stranded beyond the new teamSize: move them into open slots first.
+      const stranded = this.seats.filter(s => s.slotIndex > msg.teamSize! && s.role === 'human' && s.playerId)
+      const destinations = this.seats.filter(d => d.slotIndex <= msg.teamSize! && d.role !== 'human')
+        .sort((a, b) => Number(a.role === 'cpu') - Number(b.role === 'cpu'))
+      if (destinations.length < stranded.length) {
+        this.sendError(client, `当前有 ${this.humanSeats().length} 名玩家，无法缩减为 ${msg.teamSize}V${msg.teamSize}`)
+        return
+      }
+      stranded.forEach((s, i) => this.movePlayer(s, destinations[i]))
+      this.teamSize = msg.teamSize
+      this.addSystemChat(`对战规模已调整为 ${this.teamSize}V${this.teamSize}`)
+    }
+    if (msg.scenario && (msg.scenario === 'sc2' || msg.scenario === 'classic' || msg.scenario === 'training')) {
+      this.scenario = msg.scenario
+    }
+    if (msg.syncMode !== undefined && isValidSyncMode(msg.syncMode) && msg.syncMode !== this.syncMode) {
+      this.syncMode = msg.syncMode
+      this.addSystemChat(
+        `同步模式已切换为：${this.syncMode === 'lockstep' ? '帧同步（转发服 · 极省算力）' : '状态同步（权威服）'}`,
+      )
+    }
+    // Legacy update_room requests may change the host's own choice only.
+    const host = this.seatOfPlayer(client.playerId)
+    if (msg.rosterMode && host) host.rosterMode = msg.rosterMode
+    if (msg.map && isValidMapId(msg.map.mapId)) {
+      this.map = {
+        mapId: msg.map.mapId,
+        title: String(msg.map.title ?? msg.map.mapId).slice(0, 64),
+        starts: Math.max(2, Math.min(8, Math.trunc(msg.map.starts || 2))),
+        ...(msg.map.catalogId ? {catalogId: msg.map.catalogId} : {}),
+        ...(msg.map.chunkFile ? {chunkFile: msg.map.chunkFile} : {}),
+        ...(msg.map.blobKey ? {blobKey: msg.map.blobKey} : {}),
+      }
+      if (msg.map.mapId !== 'local') {
+        this.customLayout = null
+        this.localRegion = null
+        layoutChanged = true
+      }
+    }
+    if (msg.customLayout !== undefined) {
+      if (msg.customLayout === null) {
+        this.customLayout = null
+        this.localRegion = null
+        layoutChanged = true
+      } else {
+        try {
+          const region = makeLocalRegion(msg.customLayout)
+          this.customLayout = msg.customLayout
+          this.localRegion = region
+          this.map = {
+            ...this.map,
+            mapId: 'local',
+            starts: msg.customLayout.starts.length,
+            hasCustomLayout: true,
+          }
+          layoutChanged = true
+        } catch (err) {
+          this.sendError(client, '自定义地图校验失败：' + (err instanceof Error ? err.message : String(err)))
+          return
+        }
+      }
+    }
+    // Reset non-host ready flags when map or mode changes
+    if (msg.map || msg.teamSize || msg.rosterMode || msg.syncMode || msg.customLayout !== undefined) {
+      this.resetGuestReadiness()
+    }
+    this.broadcastState(layoutChanged)
+  }
+
+  updateSeat(
+    client: ClientSession,
+    msg: Extract<ClientMessage, {type: 'update_seat'}>,
+  ): void {
+    if (this.status !== 'lobby') {
+      this.sendError(client, '对局进行中无法修改席位')
+      return
+    }
+    const target = this.activeSeats().find(s => s.team === msg.team)
+    if (!target) {
+      this.sendError(client, '无效的席位编号')
+      return
+    }
+    const isHost = client.playerId === this.hostPlayerId
+    const mySeat = this.seatOfPlayer(client.playerId)
+    if (!mySeat) return
+    if (msg.rosterMode !== undefined && !isValidRosterMode(msg.rosterMode)) {
+      this.sendError(client, '无效的人族编制')
+      return
+    }
+    if (this.countdownEndsAt !== null) {
+      this.cancelCountdown('席位或准备状态变动，开战倒计时已取消', false)
+    }
+
+    // Move self into an open/empty seat
+    if (msg.takeSeat) {
+      if (target === mySeat) return
+      if (target.role !== 'open' && target.role !== 'empty') {
+        this.sendError(client, '目标席位已被占用')
+        return
+      }
+      this.movePlayer(mySeat, target)
+      if (isHost) this.resetGuestReadiness()
+      this.broadcastState()
+      return
+    }
+
+    // Kick another human (host only)
+    if (msg.kick) {
+      if (!isHost) {
+        this.sendError(client, '只有房主可以移出玩家')
+        return
+      }
+      if (target.role !== 'human' || !target.playerId || target.playerId === this.hostPlayerId) return
+      const kickedClient = this.manager.getClient(target.playerId)
+      const kickedId = target.playerId
+      this.removePlayer(kickedId, '被房主移出房间')
+      if (kickedClient?.ws) {
+        kickedClient.ws.sendText(JSON.stringify({type: 'room_closed', code: this.code, reason: '你已被房主移出房间'} satisfies ServerMessage))
+      }
+      return
+    }
+
+    // Transfer host privileges to another human player (host only)
+    if (msg.transferHost) {
+      if (!isHost) {
+        this.sendError(client, '只有房主可以移交房主权限')
+        return
+      }
+      if (target.role !== 'human' || !target.playerId || target.playerId === this.hostPlayerId) return
+      const prevHost = mySeat
+      this.hostPlayerId = target.playerId
+      prevHost.isHost = false
+      prevHost.ready = false
+      target.isHost = true
+      target.ready = true
+      this.addSystemChat(`${prevHost.name} 将房主权限移交给了 ${target.name}`)
+      this.broadcastState()
+      return
+    }
+
+    // Human choices always belong to the connected player, including the host.
+    if (target === mySeat) {
+      const race = isValidSeatRace(msg.race) ? msg.race : target.race
+      const rosterMode = msg.rosterMode ?? target.rosterMode
+      if (target.race !== race || target.rosterMode !== rosterMode) {
+        target.race = race
+        target.rosterMode = rosterMode
+        if (isHost) this.resetGuestReadiness()
+        else target.ready = false
+      } else if (typeof msg.ready === 'boolean') target.ready = isHost || msg.ready
+      this.broadcastState()
+      return
+    }
+
+    // Host edits non-human seats (cpu / open / empty / race / aiProfile)
+    if (!isHost) {
+      this.sendError(client, '只有房主可以编辑其他席位')
+      return
+    }
+    if (target.role === 'human') {
+      this.sendError(client, '无法直接覆盖已就座的玩家，可先移出')
+      return
+    }
+    const previousRole = target.role
+    if (msg.role === 'empty' || msg.role === 'open') {
+      clearSeat(target, msg.role)
+      if (previousRole === 'cpu') this.resetGuestReadiness()
+    } else if (msg.role === 'cpu' || target.role === 'cpu') {
+      const race = isValidSeatRace(msg.race) ? msg.race : target.race
+      const rosterMode = msg.rosterMode ?? target.rosterMode ?? 'custom'
+      const profile = isValidAiProfile(msg.aiProfile) ? msg.aiProfile : target.aiProfile
+      if (previousRole !== 'cpu' || target.race !== race || target.rosterMode !== rosterMode || target.aiProfile !== profile) {
+        this.resetGuestReadiness()
+      }
+      target.role = 'cpu'
+      target.ready = true
+      target.race = race
+      target.rosterMode = rosterMode
+      target.aiProfile = profile
+    }
+    this.broadcastState()
+  }
+
+  cancelCountdown(reason?: string, broadcast = true): void {
+    if (this.countdownTimer) {
+      clearTimeout(this.countdownTimer)
+      this.countdownTimer = null
+    }
+    if (this.countdownEndsAt === null) return
+    this.countdownEndsAt = null
+    if (reason) this.addSystemChat(reason)
+    if (broadcast) this.broadcastState()
+  }
+
+  onCancelCountdown(client: ClientSession): void {
+    if (this.status !== 'lobby' || this.countdownEndsAt === null) return
+    if (client.playerId !== this.hostPlayerId) {
+      this.sendError(client, '只有房主可以直接取消倒计时（取消准备也可中止）')
+      return
+    }
+    this.cancelCountdown('房主已取消开战倒计时', true)
+  }
+
+  shuffleTeams(client: ClientSession): void {
+    if (this.status !== 'lobby') {
+      this.sendError(client, '对局进行中无法调整分队')
+      return
+    }
+    if (client.playerId !== this.hostPlayerId) {
+      this.sendError(client, '只有房主可以随机打乱分队')
+      return
+    }
+    const active = this.activeSeats()
+    const combatants = active
+      .filter(s => s.role === 'human' || s.role === 'cpu')
+      .map(s => ({...s}))
+    if (combatants.length < 2) {
+      this.sendError(client, '至少需要 2 名参战席位才能随机分队')
+      return
+    }
+    this.cancelCountdown('房主重排分队，开战倒计时已取消', false)
+    shuffleInPlace(combatants)
+
+    for (const s of active) clearSeat(s, 'open')
+    const side0Slots = active.filter(s => s.side === 0).sort((a, b) => a.slotIndex - b.slotIndex)
+    const side1Slots = active.filter(s => s.side === 1).sort((a, b) => a.slotIndex - b.slotIndex)
+    let i0 = 0
+    let i1 = 0
+    for (let k = 0; k < combatants.length; k++) {
+      const src = combatants[k]
+      const pickSide0 = (k % 2 === 0 && i0 < side0Slots.length) || i1 >= side1Slots.length
+      const dst = pickSide0 ? side0Slots[i0++] : side1Slots[i1++]
+      if (!dst) continue
+      dst.role = src.role
+      dst.playerId = src.playerId
+      dst.name = src.name
+      dst.race = src.race
+      dst.rosterMode = src.rosterMode ?? 'custom'
+      dst.aiProfile = src.aiProfile
+      dst.connected = src.connected
+      dst.isHost = src.role === 'human' && src.playerId === this.hostPlayerId
+      dst.ready = src.role === 'cpu' || dst.isHost
+    }
+    this.addSystemChat('房主已随机打乱阵营分队')
+    this.broadcastState()
+  }
+
+  populateMatchedPlayers(
+    participants: readonly {
+      client: ClientSession
+      race: Sc2Race | 'random'
+      rosterMode: RosterMode
+    }[],
+    cpuFillCount: number,
+  ): void {
+    const active = this.activeSeats()
+    for (const s of active) clearSeat(s, 'open')
+
+    type SlotSeed =
+      | {kind: 'human'; client: ClientSession; race: Sc2Race | 'random'; rosterMode: RosterMode}
+      | {kind: 'cpu'}
+    const seeds: SlotSeed[] = participants.map(p => ({kind: 'human', ...p}))
+    for (let i = 0; i < cpuFillCount; i++) seeds.push({kind: 'cpu'})
+    shuffleInPlace(seeds)
+
+    const side0Slots = active.filter(s => s.side === 0).sort((a, b) => a.slotIndex - b.slotIndex)
+    const side1Slots = active.filter(s => s.side === 1).sort((a, b) => a.slotIndex - b.slotIndex)
+    let i0 = 0
+    let i1 = 0
+    for (let k = 0; k < seeds.length; k++) {
+      const seed = seeds[k]
+      const pickSide0 = (k % 2 === 0 && i0 < side0Slots.length) || i1 >= side1Slots.length
+      const dst = pickSide0 ? side0Slots[i0++] : side1Slots[i1++]
+      if (!dst) continue
+      if (seed.kind === 'human') {
+        dst.role = 'human'
+        dst.playerId = seed.client.playerId
+        dst.name = seed.client.name
+        dst.race = seed.race
+        dst.rosterMode = seed.rosterMode
+        dst.connected = Boolean(seed.client.ws?.isOpen)
+        dst.isHost = seed.client.playerId === this.hostPlayerId
+        dst.ready = true
+        seed.client.roomCode = this.code
+      } else {
+        dst.role = 'cpu'
+        dst.race = 'random'
+        dst.rosterMode = 'custom'
+        dst.aiProfile = 'full'
+        dst.ready = true
+        dst.connected = false
+      }
+    }
+  }
+
+  private validateMatchReady(): {ok: true; combatants: RoomSeatView[]; side0: RoomSeatView[]; side1: RoomSeatView[]} | {ok: false; message: string} {
+    const active = this.activeSeats()
+    const combatants = active.filter(s => s.role === 'human' || s.role === 'cpu')
+    const side0 = combatants.filter(s => s.side === 0)
+    const side1 = combatants.filter(s => s.side === 1)
+    if (side0.length === 0 || side1.length === 0) {
+      return {ok: false, message: '双方至少各需要 1 名玩家或电脑才能开战'}
+    }
+    const unready = combatants.filter(s => s.role === 'human' && s.playerId !== this.hostPlayerId && !s.ready)
+    if (unready.length > 0) {
+      return {ok: false, message: `尚有玩家未准备：${unready.map(u => u.name).join('、')}`}
+    }
+    if (this.map.mapId === 'local' && !this.customLayout) {
+      return {ok: false, message: '请先由房主上传或选择有效的自定义地图'}
+    }
+    const maxStarts = this.map.mapId === 'local' && this.customLayout
+      ? this.customLayout.starts.length
+      : this.map.starts
+    if (combatants.length > maxStarts) {
+      return {
+        ok: false,
+        message: `当前地图「${this.map.title}」仅有 ${maxStarts} 个出生点，无法容纳 ${combatants.length} 席开战；请从地图库切换更大地图或减少席位`,
+      }
+    }
+    return {ok: true, combatants, side0, side1}
+  }
+
+  startMatch(client: ClientSession, opts?: {immediate?: boolean}): void {
+    if (this.status !== 'lobby') {
+      this.sendError(client, '对局已经在进行中')
+      return
+    }
+    if (!opts?.immediate && client.playerId !== this.hostPlayerId) {
+      this.sendError(client, '只有房主可以开始游戏')
+      return
+    }
+    const check = this.validateMatchReady()
+    if (check.ok === false) {
+      this.sendError(client, check.message)
+      return
+    }
+    if (!opts?.immediate) {
+      if (this.countdownEndsAt !== null) return
+      this.countdownEndsAt = Date.now() + COUNTDOWN_MS
+      this.addSystemChat('战区点火倒计时：3 秒后正式部署（房主可随时取消）…')
+      this.broadcastState()
+      this.countdownTimer = setTimeout(() => {
+        this.countdownTimer = null
+        this.countdownEndsAt = null
+        if (this.status !== 'lobby') return
+        const recheck = this.validateMatchReady()
+        if (recheck.ok === false) {
+          this.addSystemChat('开战条件已变更，部署已取消：' + recheck.message)
+          this.broadcastState()
+          return
+        }
+        const host = this.manager.getClient(this.hostPlayerId)
+        this.launchAuthoritativeMatch(recheck.combatants, recheck.side0, recheck.side1, host)
+        this.manager.broadcastRoomList()
+      }, COUNTDOWN_MS)
+      return
+    }
+    this.launchAuthoritativeMatch(check.combatants, check.side0, check.side1, client)
+  }
+
+  private recordStateAction(action: LockstepAction): void {
+    if (!this.sim) return
+    this.matchActionLog.push({tick: this.sim.tick, action})
+  }
+
+  private cancelPendingSwitch(): void {
+    if (!this.switchPending) return
+    clearTimeout(this.switchPending.timer)
+    this.switchPending = null
+  }
+
+  private launchAuthoritativeMatch(
+    combatants: RoomSeatView[],
+    side0: RoomSeatView[],
+    side1: RoomSeatView[],
+    notifyClient?: ClientSession,
+  ): void {
+    if (this.countdownTimer) {
+      clearTimeout(this.countdownTimer)
+      this.countdownTimer = null
+    }
+    this.countdownEndsAt = null
+    this.cancelPendingSwitch()
+
+    const seats: MatchSeatSpec[] = combatants.map(s => ({
+      team: s.team,
+      side: s.side,
+      slotIndex: s.slotIndex,
+      kind: s.role === 'human' ? 'human' : 'ai',
+      name: s.role === 'human' ? s.name : `电脑 ${s.side === 0 ? '友' : '敌'}${s.slotIndex}`,
+      race: resolveRace(s.race),
+      rosterMode: s.rosterMode ?? 'custom',
+      aiProfile: s.role === 'human' ? 'none' : s.aiProfile,
+      color: s.color,
+    }))
+    this.resolvedSeats = seats
+    this.matchSeed = (randomBytes(4).readUInt32LE(0) >>> 0) || 1
+    this.matchActionLog = []
+    this.serverActionSeq = 0
+    this.lockstepStepTicks = LOCKSTEP_DEFAULT_STEP_TICKS
+    this.lockstepTurn = 0
+    this.lockstepTick = 0
+    this.lockstepPendingActions = []
+    this.lockstepChecksums.clear()
+    this.lockstepMatchOverReports.clear()
+    this.desyncReportedTicks.clear()
+
+    if (this.syncMode === 'state') {
+      try {
+        this.simBundle = this.withLocalRegion(() =>
+          createMultiplayerSim({
+            scenario: 'sc2',
+            map: this.map.mapId,
+            seats,
+            matchSeed: this.matchSeed,
+            customLayout: this.customLayout,
+          }),
+        )
+        this.sim = this.simBundle.sim
+      } catch (err) {
+        if (notifyClient) {
+          this.sendError(notifyClient, '战区初始化失败：' + (err instanceof Error ? err.message : String(err)))
+        }
+        this.sim = null
+        this.simBundle = null
+        return
+      }
+    } else {
+      // Pure Lockstep Relay mode: ZERO server simulation CPU or Sim heap!
+      this.sim = null
+      this.simBundle = null
+    }
+
+    this.status = 'playing'
+    this.matchStarted = false
+    this.matchPlayers.clear()
+
+    for (const s of combatants) {
+      if (s.role !== 'human' || !s.playerId) continue
+      this.matchPlayers.set(s.playerId, {
+        playerId: s.playerId,
+        team: s.team,
+        side: s.side,
+        ready: false,
+        needFullResync: true,
+      })
+    }
+
+    const modeTag = this.syncMode === 'lockstep' ? '帧同步·转发服' : '状态同步·权威服'
+    this.addSystemChat(`战区部署开始 · ${this.map.title}（${side0.length}V${side1.length} · ${modeTag}）`)
+    this.broadcastState()
+
+    for (const [playerId, mp] of this.matchPlayers) {
+      const c = this.manager.getClient(playerId)
+      if (c?.ws) this.sendMatchStart(c.ws, mp)
+    }
+
+    // Start simulation or lockstep turn relay once all players signal match_ready or timeout expires.
+    if (this.readyTimer) clearTimeout(this.readyTimer)
+    this.readyTimer = setTimeout(() => {
+      this.readyTimer = null
+      this.beginSimulationClock()
+    }, READY_TIMEOUT_MS)
+  }
+
+  onMatchReady(client: ClientSession): void {
+    const mp = this.matchPlayers.get(client.playerId)
+    if (!mp || this.status !== 'playing') return
+    if (this.syncMode === 'state' && !this.sim) return
+    mp.ready = true
+    mp.needFullResync = true
+    if (this.syncMode === 'state') {
+      this.sendFrameToPlayer(mp, true)
+    } else if (this.matchStarted && this.lockstepTick > 0) {
+      // Reconnecting client in lockstep mode catches up via deterministic action log replay
+      client.ws?.sendText(JSON.stringify({
+        type: 'sync_mode_switch',
+        toMode: 'lockstep',
+        handoffTick: this.lockstepTick,
+        matchSeed: this.matchSeed,
+        expectedHash: 0,
+        turnStepTicks: this.lockstepStepTicks,
+        startTurn: this.lockstepTurn,
+        actionLog: this.matchActionLog,
+      } satisfies ServerMessage))
+    }
+    if (!this.matchStarted) {
+      const allReady = Array.from(this.matchPlayers.values()).every(p => {
+        const c = this.manager.getClient(p.playerId)
+        return p.ready || !c?.ws?.isOpen
+      })
+      if (allReady) {
+        if (this.readyTimer) {
+          clearTimeout(this.readyTimer)
+          this.readyTimer = null
+        }
+        this.beginSimulationClock()
+      }
+    }
+  }
+
+  private resumePlayerInMatch(client: ClientSession, seat: RoomSeatView): void {
+    const mp = this.matchPlayers.get(client.playerId)
+    if (!mp || this.status !== 'playing' || !client.ws) return
+    if (this.syncMode === 'state' && !this.sim) return
+    seat.connected = true
+    mp.needFullResync = true
+    this.sendMatchStart(client.ws, mp)
+    this.addSystemChat(`${client.name} 已重新连接战区`)
+  }
+
+  private sendMatchStart(ws: WsConnection, mp: MatchPlayerState): void {
+    const resolved = this.resolvedSeats.find(s => s.team === mp.team)
+    if (!resolved) return
+    const start: MultiplayerMatchStart = {
+      roomCode: this.code,
+      mapId: this.map.mapId,
+      mapTitle: this.map.title,
+      catalogId: this.map.catalogId,
+      chunkFile: this.map.chunkFile,
+      blobKey: this.map.blobKey,
+      hasCustomLayout: Boolean(this.customLayout),
+      scenario: 'sc2',
+      rosterMode: resolved.rosterMode ?? 'custom',
+      viewerTeam: mp.team,
+      viewerSide: mp.side,
+      playerRace: resolved.race,
+      seats: this.resolvedSeats,
+      syncMode: this.syncMode,
+      transport: 'server',
+      matchSeed: this.matchSeed,
+      turnStepTicks: this.lockstepStepTicks,
+      inputDelayTurns: LOCKSTEP_DEFAULT_DELAY_TURNS,
+    }
+    ws.sendText(JSON.stringify({
+      type: 'match_starting',
+      start,
+      ...(this.customLayout ? {customLayout: this.customLayout} : {}),
+    } satisfies ServerMessage))
+  }
+
+  private beginSimulationClock(): void {
+    if (this.matchStarted || this.status !== 'playing') return
+    if (this.syncMode === 'state') {
+      if (!this.sim) return
+      this.matchStarted = true
+      this.sendFramesToAll(true)
+      this.tickTimer = setInterval(() => this.stepTick(), TICK_MS)
+      return
+    }
+    this.matchStarted = true
+    this.lockstepTimer = setInterval(() => this.emitLockstepTurn(), TICK_MS * this.lockstepStepTicks)
+  }
+
+  onMatchCommand(client: ClientSession, msg: Extract<ClientMessage, {type: 'match_cmd'}>): void {
+    const mp = this.matchPlayers.get(client.playerId)
+    if (!mp || this.status !== 'playing' || !this.matchStarted || this.switchPending) return
+    if (this.syncMode !== 'state' || !this.sim) return
+    this.recordStateAction({kind: 'cmd', team: mp.team, seq: ++this.serverActionSeq, command: msg.command})
+    this.withLocalRegion(() => {
+      this.sim!.command(msg.command, mp.team)
+    })
+  }
+
+  onMatchPlan(client: ClientSession, msg: Extract<ClientMessage, {type: 'match_plan'}>): void {
+    const mp = this.matchPlayers.get(client.playerId)
+    if (!mp || this.status !== 'playing' || this.switchPending) return
+    if (this.syncMode !== 'state' || !this.simBundle) return
+    const action: LockstepAction = {kind: 'plan', team: mp.team, seq: ++this.serverActionSeq, value: msg.value}
+    this.recordStateAction(action)
+    applyLockstepAction(this.simBundle.sim, this.simBundle.teamPlans, action)
+  }
+
+  onMatchSurrender(client: ClientSession): void {
+    const mp = this.matchPlayers.get(client.playerId)
+    if (!mp || this.status !== 'playing') return
+    if (this.syncMode === 'lockstep') {
+      this.lockstepPendingActions.push({kind: 'surrender', team: mp.team, seq: ++this.serverActionSeq})
+      return
+    }
+    if (!this.sim) return
+    this.recordStateAction({kind: 'surrender', team: mp.team, seq: ++this.serverActionSeq})
+    this.withLocalRegion(() => {
+      this.sim!.surrender(mp.team)
+    })
+    this.sendFramesToAll(false)
+    if (this.sim.winner !== null) {
+      this.finishMatch()
+    }
+  }
+
+  onLockstepInput(client: ClientSession, msg: Extract<ClientMessage, {type: 'lockstep_input'}>): void {
+    const mp = this.matchPlayers.get(client.playerId)
+    if (!mp || this.status !== 'playing' || !this.matchStarted || this.syncMode !== 'lockstep' || this.switchPending) return
+    const a = msg.action
+    if (!a || typeof a.kind !== 'string') return
+    // Always enforce server-authenticated team ownership.
+    const seq = Number.isFinite(a.seq) ? Math.trunc(a.seq) : ++this.serverActionSeq
+    if (a.kind === 'cmd') {
+      this.lockstepPendingActions.push({kind: 'cmd', team: mp.team, seq, command: a.command})
+    } else if (a.kind === 'plan') {
+      this.lockstepPendingActions.push({kind: 'plan', team: mp.team, seq, value: a.value})
+    } else if (a.kind === 'surrender') {
+      this.lockstepPendingActions.push({kind: 'surrender', team: mp.team, seq})
+    }
+  }
+
+  onLockstepChecksum(client: ClientSession, msg: Extract<ClientMessage, {type: 'lockstep_checksum'}>): void {
+    const mp = this.matchPlayers.get(client.playerId)
+    if (!mp || this.status !== 'playing' || this.syncMode !== 'lockstep') return
+    const tick = Math.trunc(msg.tick)
+    const hash = msg.hash >>> 0
+    let bucket = this.lockstepChecksums.get(tick)
+    if (!bucket) {
+      bucket = new Map<number, number>()
+      this.lockstepChecksums.set(tick, bucket)
+    }
+    bucket.set(mp.team, hash)
+    if (bucket.size >= 2 && !this.desyncReportedTicks.has(tick)) {
+      let expectedHash: number | undefined
+      let actualHash: number | undefined
+      for (const h of bucket.values()) {
+        if (expectedHash === undefined) expectedHash = h
+        else if (h !== expectedHash) {
+          actualHash = h
+          break
+        }
+      }
+      if (actualHash !== undefined && expectedHash !== undefined) {
+        this.desyncReportedTicks.add(tick)
+        const teams = Array.from(bucket.keys()).sort((a, b) => a - b)
+        this.broadcast({
+          type: 'lockstep_desync',
+          tick,
+          expectedHash,
+          actualHash,
+          teams,
+        })
+        this.addSystemChat(`检测到帧同步偏差（tick ${tick}），房主可在暂停菜单一键切回「状态同步」纠正`)
+      }
+    }
+    // Prune stale checksum buckets
+    if (this.lockstepChecksums.size > 24) {
+      const cutoff = tick - 240
+      for (const k of this.lockstepChecksums.keys()) {
+        if (k < cutoff) this.lockstepChecksums.delete(k)
+      }
+    }
+  }
+
+  onLockstepMatchOver(client: ClientSession, msg: Extract<ClientMessage, {type: 'lockstep_match_over'}>): void {
+    const mp = this.matchPlayers.get(client.playerId)
+    if (!mp || this.status !== 'playing' || this.syncMode !== 'lockstep') return
+    this.lockstepMatchOverReports.set(mp.team, {
+      tick: Math.trunc(msg.tick),
+      winnerSide: msg.winnerSide,
+      hash: msg.hash >>> 0,
+    })
+    let connectedHumans = 0
+    for (const p of this.matchPlayers.values()) {
+      if (this.manager.getClient(p.playerId)?.ws?.isOpen) connectedHumans++
+    }
+    const needed = Math.max(1, Math.ceil(connectedHumans / 2))
+    if (this.lockstepMatchOverReports.size >= needed) {
+      this.finishMatch(msg.winnerSide)
+    }
+  }
+
+  onRequestSyncSwitch(client: ClientSession, msg: Extract<ClientMessage, {type: 'request_sync_switch'}>): void {
+    if (this.status !== 'playing' || !this.matchStarted) {
+      this.sendError(client, '仅在对局进行中可热切换同步模式')
+      return
+    }
+    if (client.playerId !== this.hostPlayerId) {
+      this.sendError(client, '只有房主可以切换对局同步模式')
+      return
+    }
+    if (!isValidSyncMode(msg.toMode)) {
+      this.sendError(client, '无效的同步模式')
+      return
+    }
+    if (this.switchPending) {
+      this.sendError(client, '正在切换同步模式，请稍候…')
+      return
+    }
+    if (msg.toMode === this.syncMode) return
+
+    if (msg.toMode === 'lockstep') {
+      // State Sync -> Lockstep Relay: freeze server Sim, send action log + expected hash, wait for client catch-up.
+      if (!this.sim) return
+      if (this.tickTimer) {
+        clearInterval(this.tickTimer)
+        this.tickTimer = null
+      }
+      const handoffTick = this.sim.tick
+      const expectedHash = this.sim.stateHash()
+      const timer = setTimeout(() => {
+        this.finalizeStateToLockstep()
+      }, SWITCH_TIMEOUT_MS)
+      this.switchPending = {
+        toMode: 'lockstep',
+        handoffTick,
+        expectedHash,
+        readyPlayers: new Set(),
+        timer,
+      }
+      this.broadcast({
+        type: 'sync_mode_switch',
+        toMode: 'lockstep',
+        handoffTick,
+        matchSeed: this.matchSeed,
+        expectedHash,
+        turnStepTicks: this.lockstepStepTicks,
+        startTurn: 0,
+        actionLog: this.matchActionLog,
+      })
+      return
+    }
+
+    // Lockstep Relay -> State Sync: pause turn relay, deterministically rebuild server Sim to handoffTick!
+    if (this.lockstepTimer) {
+      clearInterval(this.lockstepTimer)
+      this.lockstepTimer = null
+    }
+    const handoffTick = this.lockstepTick
+    let bundle: MultiplayerSimBundle
+    let expectedHash = 0
+    try {
+      bundle = this.withLocalRegion(() =>
+        createMultiplayerSim({
+          scenario: 'sc2',
+          map: this.map.mapId,
+          seats: this.resolvedSeats,
+          matchSeed: this.matchSeed,
+          customLayout: this.customLayout,
+        }),
+      )
+      expectedHash = this.withLocalRegion(() =>
+        replayMatchToTick(bundle, this.matchActionLog, handoffTick),
+      )
+    } catch (err) {
+      this.sendError(client, '切回状态同步失败：' + (err instanceof Error ? err.message : String(err)))
+      this.lockstepTimer = setInterval(() => this.emitLockstepTurn(), TICK_MS * this.lockstepStepTicks)
+      return
+    }
+    this.simBundle = bundle
+    this.sim = bundle.sim
+    this.syncMode = 'state'
+    this.desyncReportedTicks.clear()
+    this.lockstepChecksums.clear()
+    this.lockstepMatchOverReports.clear()
+    for (const mp of this.matchPlayers.values()) {
+      mp.lastBaseline = undefined
+      mp.needFullResync = true
+    }
+    this.broadcast({
+      type: 'sync_mode_switch',
+      toMode: 'state',
+      handoffTick,
+      matchSeed: this.matchSeed,
+      expectedHash,
+      turnStepTicks: this.lockstepStepTicks,
+    })
+    this.broadcast({
+      type: 'sync_mode_switched',
+      activeMode: 'state',
+      handoffTick,
+    })
+    this.addSystemChat(`房主已将对局切换为「状态同步（权威服）」（tick ${handoffTick}）`)
+    this.broadcastState()
+    this.sendFramesToAll(true)
+    this.tickTimer = setInterval(() => this.stepTick(), TICK_MS)
+  }
+
+  onSyncSwitchReady(client: ClientSession, msg: Extract<ClientMessage, {type: 'sync_switch_ready'}>): void {
+    const pending = this.switchPending
+    if (!pending) {
+      // Late-join or mid-match reconnect catch-up in lockstep mode:
+      // acknowledge completion to this client so it clears `syncSwitching`.
+      if (this.status === 'playing' && this.syncMode === 'lockstep' && this.matchPlayers.has(client.playerId)) {
+        client.ws?.sendText(JSON.stringify({
+          type: 'sync_mode_switched',
+          activeMode: 'lockstep',
+          handoffTick: msg.handoffTick,
+        } satisfies ServerMessage))
+      }
+      return
+    }
+    if (pending.toMode !== 'lockstep') return
+    if (!this.matchPlayers.has(client.playerId)) return
+    if (msg.handoffTick !== pending.handoffTick) return
+
+    if (pending.expectedHash !== 0 && (msg.hash >>> 0) !== (pending.expectedHash >>> 0)) {
+      // Abort switch safely and keep authoritative server Sim running if any client hash mismatched!
+      this.cancelPendingSwitch()
+      this.addSystemChat(`切换帧同步校验未通过（${client.name} 哈希不一致），已保持「状态同步」继续对局`)
+      this.broadcast({
+        type: 'sync_mode_switched',
+        activeMode: 'state',
+        handoffTick: pending.handoffTick,
+      })
+      if (this.sim && !this.tickTimer) {
+        this.sendFramesToAll(true)
+        this.tickTimer = setInterval(() => this.stepTick(), TICK_MS)
+      }
+      return
+    }
+
+    pending.readyPlayers.add(client.playerId)
+    const allReady = Array.from(this.matchPlayers.values()).every(p => {
+      const c = this.manager.getClient(p.playerId)
+      return pending.readyPlayers.has(p.playerId) || !c?.ws?.isOpen
+    })
+    if (allReady) {
+      this.finalizeStateToLockstep()
+    }
+  }
+
+  private finalizeStateToLockstep(): void {
+    const pending = this.switchPending
+    if (!pending || pending.toMode !== 'lockstep') return
+    this.cancelPendingSwitch()
+    // Free authoritative Sim on server immediately!
+    this.sim = null
+    this.simBundle = null
+    this.syncMode = 'lockstep'
+    this.lockstepTurn = 0
+    this.lockstepTick = pending.handoffTick
+    this.lockstepPendingActions = []
+    this.lockstepChecksums.clear()
+    this.lockstepMatchOverReports.clear()
+    this.desyncReportedTicks.clear()
+    this.broadcast({
+      type: 'sync_mode_switched',
+      activeMode: 'lockstep',
+      handoffTick: pending.handoffTick,
+    })
+    this.addSystemChat(`房主已将对局热切换为「帧同步（转发服）」，服务器已释放逻辑算力（tick ${pending.handoffTick}）`)
+    this.broadcastState()
+    this.lockstepTimer = setInterval(() => this.emitLockstepTurn(), TICK_MS * this.lockstepStepTicks)
+  }
+
+  private emitLockstepTurn(): void {
+    if (this.status !== 'playing' || this.syncMode !== 'lockstep' || this.switchPending) return
+    const now = Date.now()
+    let anyConnected = false
+    let allAbandoned = true
+    for (const mp of this.matchPlayers.values()) {
+      const c = this.manager.getClient(mp.playerId)
+      if (c?.ws?.isOpen) {
+        anyConnected = true
+        allAbandoned = false
+      } else if (c && c.disconnectedAt && now - c.disconnectedAt <= DISCONNECT_GRACE_MS) {
+        allAbandoned = false
+      } else if (c && !c.ws?.isOpen && c.disconnectedAt && now - c.disconnectedAt > DISCONNECT_GRACE_MS) {
+        this.lockstepPendingActions.push({kind: 'surrender', team: mp.team, seq: ++this.serverActionSeq})
+        c.disconnectedAt = null
+      }
+    }
+    if (!anyConnected && allAbandoned) {
+      this.stopMatch('所有玩家长时间掉线，对局已自动关闭')
+      this.manager.pruneEmptyRoom(this.code)
+      return
+    }
+
+    const actions = this.lockstepPendingActions.length > 1
+      ? this.lockstepPendingActions.slice().sort(compareLockstepActions)
+      : this.lockstepPendingActions.slice()
+    this.lockstepPendingActions.length = 0
+
+    const bundle: LockstepTurnBundle = {
+      turn: this.lockstepTurn++,
+      fromTick: this.lockstepTick,
+      stepTicks: this.lockstepStepTicks,
+      actions,
+    }
+    for (let i = 0; i < actions.length; i++) {
+      this.matchActionLog.push({tick: bundle.fromTick, action: actions[i]})
+    }
+    this.lockstepTick += bundle.stepTicks
+    this.broadcast({type: 'lockstep_turn', bundle})
+  }
+
+  private connectedTeamsSet(): Set<number> {
+    const set = new Set<number>()
+    for (const mp of this.matchPlayers.values()) {
+      const c = this.manager.getClient(mp.playerId)
+      if (c?.ws?.isOpen) set.add(mp.team)
+    }
+    return set
+  }
+
+  private sendFrameToPlayer(mp: MatchPlayerState, forceFull: boolean): void {
+    if (!this.sim) return
+    const client = this.manager.getClient(mp.playerId)
+    if (!client?.ws?.isOpen) return
+    if (client.ws.bufferedAmount > BACKPRESSURE_LIMIT_BYTES) {
+      mp.needFullResync = true
+      return
+    }
+    const connectedTeams = this.connectedTeamsSet()
+    const frame = this.withLocalRegion(() =>
+      this.sim!.frame(mp.team, {preserveEvents: true, connectedTeams}),
+    )
+    const {patch, baseline} = encodeFrameDelta(
+      forceFull || mp.needFullResync ? undefined : mp.lastBaseline,
+      frame,
+    )
+    mp.lastBaseline = baseline
+    mp.needFullResync = false
+    client.ws.sendText(JSON.stringify({type: 'frame', patch} satisfies ServerMessage))
+  }
+
+  private sendFramesToAll(forceFull: boolean): void {
+    if (!this.sim) return
+    for (const mp of this.matchPlayers.values()) {
+      this.sendFrameToPlayer(mp, forceFull)
+    }
+    this.sim.flushEvents()
+  }
+
+  private stepTick(): void {
+    if (!this.sim || !this.simBundle || this.status !== 'playing' || this.syncMode !== 'state' || this.switchPending) return
+    const t0 = performance.now()
+    const now = Date.now()
+
+    // Check prolonged disconnects during match
+    let anyConnected = false
+    let allAbandoned = true
+    for (const mp of this.matchPlayers.values()) {
+      const c = this.manager.getClient(mp.playerId)
+      if (c?.ws?.isOpen) {
+        anyConnected = true
+        allAbandoned = false
+      } else if (c && c.disconnectedAt && now - c.disconnectedAt <= DISCONNECT_GRACE_MS) {
+        allAbandoned = false
+      } else if (c && !c.ws?.isOpen && c.disconnectedAt && now - c.disconnectedAt > DISCONNECT_GRACE_MS) {
+        this.recordStateAction({kind: 'surrender', team: mp.team, seq: ++this.serverActionSeq})
+        this.withLocalRegion(() => this.sim!.surrender(mp.team))
+        c.disconnectedAt = null
+      }
+    }
+    if (!anyConnected && allAbandoned) {
+      this.stopMatch('所有玩家长时间掉线，对局已自动关闭')
+      this.manager.pruneEmptyRoom(this.code)
+      return
+    }
+
+    this.withLocalRegion(() => {
+      const {sim, teamPlans, sortedTeams} = this.simBundle!
+      stepMultiplayerTick(sim, teamPlans, sortedTeams, this.connectedTeamsSet())
+    })
+
+    this.sendFramesToAll(false)
+
+    const elapsed = performance.now() - t0
+    this.manager.recordTickMs(elapsed)
+
+    if (this.sim.winner !== null) {
+      this.finishMatch()
+    }
+  }
+
+  private finishMatch(explicitWinnerSide?: PlayerSide | null): void {
+    const winnerSide = explicitWinnerSide !== undefined ? explicitWinnerSide : (this.sim?.winnerSide ?? null)
+    this.stopMatch()
+    this.broadcast({type: 'match_ended', winnerSide})
+    // Reset seats back to lobby state for rematch
+    for (const s of this.activeSeats()) {
+      if (s.role === 'human') {
+        const c = s.playerId ? this.manager.getClient(s.playerId) : undefined
+        s.connected = Boolean(c?.ws?.isOpen)
+        s.ready = s.playerId === this.hostPlayerId
+      }
+    }
+    this.broadcastState()
+    this.manager.broadcastRoomList()
+  }
+
+  stopMatch(reason?: string): void {
+    if (this.countdownTimer) {
+      clearTimeout(this.countdownTimer)
+      this.countdownTimer = null
+    }
+    this.countdownEndsAt = null
+    this.cancelPendingSwitch()
+    if (this.readyTimer) {
+      clearTimeout(this.readyTimer)
+      this.readyTimer = null
+    }
+    if (this.tickTimer) {
+      clearInterval(this.tickTimer)
+      this.tickTimer = null
+    }
+    if (this.lockstepTimer) {
+      clearInterval(this.lockstepTimer)
+      this.lockstepTimer = null
+    }
+    this.matchStarted = false
+    this.status = 'lobby'
+    this.sim = null
+    this.simBundle = null
+    this.matchActionLog = []
+    this.lockstepPendingActions = []
+    this.lockstepChecksums.clear()
+    this.lockstepMatchOverReports.clear()
+    this.desyncReportedTicks.clear()
+    this.matchPlayers.clear()
+    if (reason) this.addSystemChat(reason)
+  }
+
+  dispose(): void {
+    this.stopMatch()
+  }
+
+  private sendError(client: ClientSession, message: string): void {
+    client.ws?.sendText(JSON.stringify({type: 'error', message} satisfies ServerMessage))
+  }
+}
+
+export class RoomManager {
+  private readonly clients = new Map<string, ClientSession>()
+  private readonly tokens = new Map<string, string>() // token -> playerId
+  private readonly rooms = new Map<string, GameRoom>()
+  private readonly mmQueues: Record<1 | 2 | 3 | 4, MatchmakingEntry[]> = {1: [], 2: [], 3: [], 4: []}
+  private readonly mmProposals = new Map<string, MatchmakingProposal>()
+  private mmSweepTimer: ReturnType<typeof setInterval> | null = null
+  private playerSeq = 0
+  private tickSamples = 0
+  private tickSumMs = 0
+  private tickMaxMs = 0
+  private readonly startedAt = Date.now()
+
+  constructor() {
+    this.mmSweepTimer = setInterval(() => this.sweepMatchmakingTimeouts(), 1000)
+    this.mmSweepTimer.unref?.()
+  }
+
+  getClient(playerId: string): ClientSession | undefined {
+    return this.clients.get(playerId)
+  }
+
+  pruneEmptyRoom(code: string): void {
+    const room = this.rooms.get(code)
+    if (!room) return
+    if (!room.humanSeats().some(s => s.connected)) {
+      room.dispose()
+      this.rooms.delete(code)
+      this.broadcastRoomList()
+    }
+  }
+
+  recordTickMs(ms: number): void {
+    this.tickSamples++
+    this.tickSumMs += ms
+    if (ms > this.tickMaxMs) this.tickMaxMs = ms
+    if (this.tickSamples >= 600) {
+      this.tickSumMs = (this.tickSumMs / this.tickSamples) * 100
+      this.tickSamples = 100
+      this.tickMaxMs *= 0.85
+    }
+  }
+
+  healthSnapshot() {
+    let playingRooms = 0
+    let stateSyncRooms = 0
+    let lockstepRooms = 0
+    for (const r of this.rooms.values()) {
+      if (r.status === 'playing') {
+        playingRooms++
+        if (r.syncMode === 'lockstep') lockstepRooms++
+        else stateSyncRooms++
+      }
+    }
+    let connectedPlayers = 0
+    for (const c of this.clients.values()) {
+      if (c.ws?.isOpen) connectedPlayers++
+    }
+    let queuedPlayers = 0
+    for (const sz of [1, 2, 3, 4] as const) queuedPlayers += this.mmQueues[sz].length
+    const mem = process.memoryUsage()
+    return {
+      ok: true,
+      version: SERVER_VERSION,
+      uptimeSec: Math.round((Date.now() - this.startedAt) / 1000),
+      rooms: this.rooms.size,
+      playingRooms,
+      stateSyncRooms,
+      lockstepRooms,
+      connectedPlayers,
+      queuedPlayers,
+      avgTickMs: this.tickSamples ? Number((this.tickSumMs / this.tickSamples).toFixed(2)) : 0,
+      maxTickMs: Number(this.tickMaxMs.toFixed(2)),
+      heapUsedMB: Number((mem.heapUsed / 1048576).toFixed(1)),
+      rssMB: Number((mem.rss / 1048576).toFixed(1)),
+    }
+  }
+
+  roomSummaries(): RoomSummary[] {
+    return Array.from(this.rooms.values()).filter(r => !r.isPrivate).map(r => r.summary())
+  }
+
+  broadcastRoomList(): void {
+    const payload = JSON.stringify({type: 'room_list', rooms: this.roomSummaries()} satisfies ServerMessage)
+    for (const c of this.clients.values()) {
+      if (c.ws?.isOpen && !c.roomCode) {
+        c.ws.sendText(payload)
+      }
+    }
+  }
+
+  attachConnection(ws: WsConnection): void {
+    let boundClient: ClientSession | null = null
+
+    ws.setHandlers({
+      onMessage: raw => {
+        let msg: ClientMessage
+        try {
+          msg = JSON.parse(raw) as ClientMessage
+        } catch {
+          ws.sendText(JSON.stringify({type: 'error', message: '无效的消息格式'} satisfies ServerMessage))
+          return
+        }
+        if (!msg || typeof msg.type !== 'string') return
+
+        if (msg.type === 'ping') {
+          ws.sendText(JSON.stringify({type: 'pong', ts: msg.ts, serverNow: Date.now()} satisfies ServerMessage))
+          return
+        }
+
+        if (msg.type === 'hello') {
+          const existingId = msg.token ? this.tokens.get(msg.token) : undefined
+          const existing = existingId ? this.clients.get(existingId) : undefined
+          if (existing) {
+            if (existing.ws && existing.ws !== ws) existing.ws.close(1000, 'replaced by new session')
+            existing.ws = ws
+            existing.disconnectedAt = null
+            if (msg.name) existing.name = sanitizeName(msg.name, existing.name)
+            boundClient = existing
+          } else {
+            const playerId = 'p_' + (++this.playerSeq).toString(36) + '_' + randomBytes(2).toString('hex')
+            const token = randomBytes(16).toString('hex')
+            const name = sanitizeName(msg.name, `指挥官 ${this.playerSeq}`)
+            boundClient = {playerId, token, name, ws, roomCode: null, disconnectedAt: null}
+            this.clients.set(playerId, boundClient)
+            this.tokens.set(token, playerId)
+          }
+
+          ws.sendText(JSON.stringify({
+            type: 'welcome',
+            playerId: boundClient.playerId,
+            token: boundClient.token,
+            name: boundClient.name,
+            serverVersion: SERVER_VERSION,
+          } satisfies ServerMessage))
+
+          // If player was in an active room/match, restore it immediately
+          if (boundClient.roomCode) {
+            const room = this.rooms.get(boundClient.roomCode)
+            if (room) {
+              room.joinPlayer(boundClient)
+              return
+            }
+            boundClient.roomCode = null
+          }
+          ws.sendText(JSON.stringify({type: 'room_list', rooms: this.roomSummaries()} satisfies ServerMessage))
+          ws.sendText(JSON.stringify({type: 'mm_state', matchmaking: this.matchmakingSnapshotFor(boundClient.playerId)} satisfies ServerMessage))
+          return
+        }
+
+        if (!boundClient) {
+          ws.sendText(JSON.stringify({type: 'error', message: '请先完成连接握手'} satisfies ServerMessage))
+          return
+        }
+
+        this.handleClientMessage(boundClient, msg)
+      },
+      onClose: () => {
+        if (!boundClient || boundClient.ws !== ws) return
+        boundClient.ws = null
+        boundClient.disconnectedAt = Date.now()
+        this.removePlayerFromMatchmaking(boundClient.playerId, true)
+        if (boundClient.roomCode) {
+          const room = this.rooms.get(boundClient.roomCode)
+          if (room) {
+            const empty = room.onPlayerDisconnected(boundClient.playerId)
+            if (empty) this.rooms.delete(room.code)
+            this.broadcastRoomList()
+          }
+        }
+      },
+    })
+  }
+
+  private handleClientMessage(client: ClientSession, msg: ClientMessage): void {
+    switch (msg.type) {
+      case 'set_name': {
+        client.name = sanitizeName(msg.name, client.name)
+        if (client.roomCode) {
+          const room = this.rooms.get(client.roomCode)
+          const seat = room?.seatOfPlayer(client.playerId)
+          if (seat && room) {
+            seat.name = client.name
+            room.broadcastState()
+          }
+        }
+        return
+      }
+      case 'list_rooms': {
+        client.ws?.sendText(JSON.stringify({type: 'room_list', rooms: this.roomSummaries()} satisfies ServerMessage))
+        client.ws?.sendText(JSON.stringify({type: 'mm_state', matchmaking: this.matchmakingSnapshotFor(client.playerId)} satisfies ServerMessage))
+        return
+      }
+      case 'create_room': {
+        this.removePlayerFromMatchmaking(client.playerId, false)
+        if (client.roomCode) this.leaveCurrentRoom(client)
+        const code = makeRoomCode(new Set(this.rooms.keys()))
+        const room = new GameRoom(this, code, client, msg)
+        this.rooms.set(code, room)
+        client.roomCode = code
+        room.broadcastState(true)
+        this.broadcastRoomList()
+        return
+      }
+      case 'join_room': {
+        const code = String(msg.code ?? '').trim().toUpperCase()
+        const room = this.rooms.get(code)
+        if (!room) {
+          client.ws?.sendText(JSON.stringify({type: 'error', message: `未找到房间 ${code}`} satisfies ServerMessage))
+          return
+        }
+        if (client.roomCode && client.roomCode !== code) this.leaveCurrentRoom(client)
+        this.removePlayerFromMatchmaking(client.playerId, false)
+        const res = room.joinPlayer(client, msg.race, msg.rosterMode, msg.password)
+        if (res.ok === false) {
+          client.ws?.sendText(JSON.stringify({
+            type: 'error',
+            message: res.message,
+            ...(res.code ? {code: res.code} : {}),
+          } satisfies ServerMessage))
+          return
+        }
+        this.broadcastRoomList()
+        return
+      }
+      case 'leave_room': {
+        this.leaveCurrentRoom(client)
+        client.ws?.sendText(JSON.stringify({type: 'room_list', rooms: this.roomSummaries()} satisfies ServerMessage))
+        client.ws?.sendText(JSON.stringify({type: 'mm_state', matchmaking: this.matchmakingSnapshotFor(client.playerId)} satisfies ServerMessage))
+        return
+      }
+      case 'update_room': {
+        const room = client.roomCode ? this.rooms.get(client.roomCode) : undefined
+        if (!room) return
+        room.updateRoom(client, msg)
+        this.broadcastRoomList()
+        return
+      }
+      case 'update_seat': {
+        const room = client.roomCode ? this.rooms.get(client.roomCode) : undefined
+        if (!room) return
+        room.updateSeat(client, msg)
+        this.broadcastRoomList()
+        return
+      }
+      case 'chat': {
+        const room = client.roomCode ? this.rooms.get(client.roomCode) : undefined
+        if (!room) return
+        room.addPlayerChat(client, msg.text, {
+          scope: msg.scope,
+          targetTeam: msg.targetTeam,
+          matchTick: msg.matchTick,
+        })
+        return
+      }
+      case 'tactical_ping': {
+        const room = client.roomCode ? this.rooms.get(client.roomCode) : undefined
+        if (!room) return
+        room.onTacticalPing(client, msg)
+        return
+      }
+      case 'start_match': {
+        const room = client.roomCode ? this.rooms.get(client.roomCode) : undefined
+        if (!room) return
+        room.startMatch(client)
+        this.broadcastRoomList()
+        return
+      }
+      case 'cancel_countdown': {
+        const room = client.roomCode ? this.rooms.get(client.roomCode) : undefined
+        if (!room) return
+        room.onCancelCountdown(client)
+        return
+      }
+      case 'shuffle_teams': {
+        const room = client.roomCode ? this.rooms.get(client.roomCode) : undefined
+        if (!room) return
+        room.shuffleTeams(client)
+        return
+      }
+      case 'quick_join': {
+        this.quickJoinRoom(client, msg)
+        return
+      }
+      case 'mm_join': {
+        this.joinMatchmaking(client, msg)
+        return
+      }
+      case 'mm_leave': {
+        this.removePlayerFromMatchmaking(client.playerId, false)
+        return
+      }
+      case 'mm_accept': {
+        this.acceptMatchmaking(client, msg.proposalId)
+        return
+      }
+      case 'mm_decline': {
+        this.declineMatchmaking(client, msg.proposalId, '你已拒绝本次匹配对局')
+        return
+      }
+      case 'match_ready': {
+        const room = client.roomCode ? this.rooms.get(client.roomCode) : undefined
+        room?.onMatchReady(client)
+        return
+      }
+      case 'match_cmd': {
+        const room = client.roomCode ? this.rooms.get(client.roomCode) : undefined
+        room?.onMatchCommand(client, msg)
+        return
+      }
+      case 'match_plan': {
+        const room = client.roomCode ? this.rooms.get(client.roomCode) : undefined
+        room?.onMatchPlan(client, msg)
+        return
+      }
+      case 'match_surrender': {
+        const room = client.roomCode ? this.rooms.get(client.roomCode) : undefined
+        room?.onMatchSurrender(client)
+        return
+      }
+      case 'lockstep_input': {
+        const room = client.roomCode ? this.rooms.get(client.roomCode) : undefined
+        room?.onLockstepInput(client, msg)
+        return
+      }
+      case 'lockstep_checksum': {
+        const room = client.roomCode ? this.rooms.get(client.roomCode) : undefined
+        room?.onLockstepChecksum(client, msg)
+        return
+      }
+      case 'lockstep_match_over': {
+        const room = client.roomCode ? this.rooms.get(client.roomCode) : undefined
+        room?.onLockstepMatchOver(client, msg)
+        return
+      }
+      case 'request_sync_switch': {
+        const room = client.roomCode ? this.rooms.get(client.roomCode) : undefined
+        room?.onRequestSyncSwitch(client, msg)
+        return
+      }
+      case 'sync_switch_ready': {
+        const room = client.roomCode ? this.rooms.get(client.roomCode) : undefined
+        room?.onSyncSwitchReady(client, msg)
+        return
+      }
+    }
+  }
+
+  private matchmakingCounts(): MatchmakingQueueCounts {
+    return {
+      '1': this.mmQueues[1].length,
+      '2': this.mmQueues[2].length,
+      '3': this.mmQueues[3].length,
+      '4': this.mmQueues[4].length,
+    }
+  }
+
+  private findQueuedEntry(playerId: string): MatchmakingEntry | undefined {
+    for (const sz of [1, 2, 3, 4] as const) {
+      const hit = this.mmQueues[sz].find(e => e.playerId === playerId)
+      if (hit) return hit
+    }
+    return undefined
+  }
+
+  private findProposalForPlayer(playerId: string): MatchmakingProposal | undefined {
+    for (const p of this.mmProposals.values()) {
+      if (p.entries.some(e => e.playerId === playerId)) return p
+    }
+    return undefined
+  }
+
+  matchmakingSnapshotFor(playerId: string): MatchmakingStateSnapshot {
+    const counts = this.matchmakingCounts()
+    const entry = this.findQueuedEntry(playerId)
+    const prop = this.findProposalForPlayer(playerId)
+    return {
+      counts,
+      ticket: entry
+        ? {
+            teamSize: entry.teamSize,
+            race: entry.race,
+            rosterMode: entry.rosterMode,
+            fillCpuOnTimeout: entry.fillCpuOnTimeout,
+            timeoutSec: entry.timeoutSec,
+            startedAt: entry.startedAt,
+            queuedCount: this.mmQueues[entry.teamSize].length,
+            neededCount: entry.teamSize * 2,
+          }
+        : null,
+      proposal: prop
+        ? {
+            proposalId: prop.proposalId,
+            teamSize: prop.teamSize,
+            mapTitle: prop.mapPick.map.title,
+            expiresAt: prop.expiresAt,
+            acceptedCount: prop.accepted.size,
+            totalHumans: prop.entries.length,
+            acceptedByMe: prop.accepted.has(playerId),
+            cpuFillCount: prop.cpuFillCount,
+          }
+        : null,
+    }
+  }
+
+  private broadcastMatchmakingState(): void {
+    for (const c of this.clients.values()) {
+      if (!c.ws?.isOpen) continue
+      if (!c.roomCode || this.findQueuedEntry(c.playerId) || this.findProposalForPlayer(c.playerId)) {
+        c.ws.sendText(JSON.stringify({
+          type: 'mm_state',
+          matchmaking: this.matchmakingSnapshotFor(c.playerId),
+        } satisfies ServerMessage))
+      }
+    }
+  }
+
+  private quickJoinRoom(client: ClientSession, msg: Extract<ClientMessage, {type: 'quick_join'}>): void {
+    if (client.roomCode) this.leaveCurrentRoom(client)
+    this.removePlayerFromMatchmaking(client.playerId, false)
+
+    const candidates = Array.from(this.rooms.values()).filter(r => {
+      if (r.status !== 'lobby' || r.isPrivate || r.summary().hasPassword) return false
+      if (msg.teamSize && r.teamSize !== msg.teamSize) return false
+      return r.activeSeats().some(s => s.role === 'open')
+    })
+
+    if (!candidates.length) {
+      client.ws?.sendText(JSON.stringify({
+        type: 'error',
+        code: 'NO_OPEN_ROOM',
+        message: msg.teamSize
+          ? `当前暂无可加入的 ${msg.teamSize}V${msg.teamSize} 公开房间，可发起自动匹配或创建房间`
+          : '当前暂无可加入的公开房间，可发起自动匹配或创建房间',
+      } satisfies ServerMessage))
+      return
+    }
+
+    candidates.sort((a, b) => {
+      const ha = a.humanSeats().length
+      const hb = b.humanSeats().length
+      if (hb !== ha) return hb - ha
+      const oa = a.activeSeats().filter(s => s.role === 'open').length
+      const ob = b.activeSeats().filter(s => s.role === 'open').length
+      return oa - ob
+    })
+
+    const target = candidates[0]
+    const res = target.joinPlayer(client, msg.race, msg.rosterMode)
+    if (res.ok === false) {
+      client.ws?.sendText(JSON.stringify({
+        type: 'error',
+        message: res.message,
+        ...(res.code ? {code: res.code} : {}),
+      } satisfies ServerMessage))
+      return
+    }
+    this.broadcastRoomList()
+  }
+
+  private joinMatchmaking(client: ClientSession, msg: Extract<ClientMessage, {type: 'mm_join'}>): void {
+    if (client.roomCode) this.leaveCurrentRoom(client)
+    this.removePlayerFromMatchmaking(client.playerId, false)
+    const teamSize: 1 | 2 | 3 | 4 = msg.teamSize >= 1 && msg.teamSize <= 4 ? msg.teamSize : 1
+    const race: Sc2Race | 'random' = isValidSeatRace(msg.race) ? msg.race : 'terran'
+    const rosterMode: RosterMode = isValidRosterMode(msg.rosterMode) ? msg.rosterMode : 'custom'
+    const timeoutSec = Math.max(8, Math.min(90, Math.round(msg.timeoutSec ?? MM_DEFAULT_TIMEOUT_SEC)))
+    const entry: MatchmakingEntry = {
+      playerId: client.playerId,
+      teamSize,
+      race,
+      rosterMode,
+      fillCpuOnTimeout: msg.fillCpuOnTimeout !== false,
+      timeoutSec,
+      startedAt: Date.now(),
+    }
+    this.mmQueues[teamSize].push(entry)
+    this.broadcastMatchmakingState()
+    this.tryFormMatch(teamSize)
+  }
+
+  private removePlayerFromMatchmaking(playerId: string, disconnected: boolean): void {
+    let changed = false
+    for (const sz of [1, 2, 3, 4] as const) {
+      const q = this.mmQueues[sz]
+      const idx = q.findIndex(e => e.playerId === playerId)
+      if (idx !== -1) {
+        q.splice(idx, 1)
+        changed = true
+      }
+    }
+    const prop = this.findProposalForPlayer(playerId)
+    if (prop) {
+      this.cancelProposal(prop, playerId, disconnected ? '有玩家断线，已重新放回匹配队列' : '有玩家取消了匹配，已重新放回匹配队列')
+      changed = true
+    }
+    if (changed) this.broadcastMatchmakingState()
+  }
+
+  private tryFormMatch(teamSize: 1 | 2 | 3 | 4, allowCpuFill = false): void {
+    const q = this.mmQueues[teamSize]
+    const needed = teamSize * 2
+    if (q.length === 0) return
+    if (q.length < needed && !allowCpuFill) return
+    const takeCount = Math.min(needed, q.length)
+    const picked = q.splice(0, takeCount)
+    const cpuFillCount = Math.max(0, needed - picked.length)
+    void this.createMatchProposal(teamSize, picked, cpuFillCount)
+  }
+
+  private async createMatchProposal(
+    teamSize: 1 | 2 | 3 | 4,
+    entries: readonly MatchmakingEntry[],
+    cpuFillCount: number,
+  ): Promise<void> {
+    const alive = entries.filter(e => {
+      const c = this.clients.get(e.playerId)
+      return Boolean(c?.ws?.isOpen && !c.roomCode)
+    })
+    if (alive.length === 0) {
+      this.broadcastMatchmakingState()
+      return
+    }
+    if (alive.length < entries.length && cpuFillCount === 0) {
+      this.mmQueues[teamSize].unshift(...alive)
+      this.broadcastMatchmakingState()
+      return
+    }
+    const mapPick = await pickMatchmakingMap(teamSize)
+    const proposalId = 'mm_' + randomBytes(5).toString('hex')
+    const finalCpuFill = Math.max(0, teamSize * 2 - alive.length)
+    const proposal: MatchmakingProposal = {
+      proposalId,
+      teamSize,
+      entries: alive,
+      cpuFillCount: finalCpuFill,
+      mapPick,
+      expiresAt: Date.now() + MM_PROPOSAL_MS,
+      accepted: new Set<string>(),
+      timer: null,
+    }
+    proposal.timer = setTimeout(() => {
+      this.expireProposal(proposalId)
+    }, MM_PROPOSAL_MS)
+    this.mmProposals.set(proposalId, proposal)
+    this.broadcastMatchmakingState()
+  }
+
+  private acceptMatchmaking(client: ClientSession, proposalId: string): void {
+    const prop = this.mmProposals.get(proposalId)
+    if (!prop) return
+    if (!prop.entries.some(e => e.playerId === client.playerId)) return
+    prop.accepted.add(client.playerId)
+    if (prop.accepted.size >= prop.entries.length) {
+      this.finalizeProposal(prop)
+      return
+    }
+    this.broadcastMatchmakingState()
+  }
+
+  private declineMatchmaking(client: ClientSession, proposalId: string, selfReason: string): void {
+    const prop = this.mmProposals.get(proposalId)
+    if (!prop) return
+    if (!prop.entries.some(e => e.playerId === client.playerId)) return
+    this.cancelProposal(prop, client.playerId, '有玩家未接受匹配，已为您重新排入队首')
+    client.ws?.sendText(JSON.stringify({type: 'error', message: selfReason} satisfies ServerMessage))
+    this.broadcastMatchmakingState()
+  }
+
+  private expireProposal(proposalId: string): void {
+    const prop = this.mmProposals.get(proposalId)
+    if (!prop) return
+    this.mmProposals.delete(proposalId)
+    if (prop.timer) {
+      clearTimeout(prop.timer)
+      prop.timer = null
+    }
+    const requeued: MatchmakingEntry[] = []
+    for (const e of prop.entries) {
+      const c = this.clients.get(e.playerId)
+      if (!c?.ws?.isOpen || c.roomCode) continue
+      if (prop.accepted.has(e.playerId)) {
+        requeued.push({...e, startedAt: Date.now()})
+        c.ws.sendText(JSON.stringify({type: 'error', message: '对方超时未确认，已自动回到队列首位'} satisfies ServerMessage))
+      } else {
+        c.ws.sendText(JSON.stringify({type: 'error', message: '匹配确认超时，已退出排队'} satisfies ServerMessage))
+      }
+    }
+    if (requeued.length) {
+      this.mmQueues[prop.teamSize].unshift(...requeued)
+    }
+    this.broadcastMatchmakingState()
+  }
+
+  private cancelProposal(prop: MatchmakingProposal, offenderPlayerId: string, noticeForOthers: string): void {
+    this.mmProposals.delete(prop.proposalId)
+    if (prop.timer) {
+      clearTimeout(prop.timer)
+      prop.timer = null
+    }
+    const requeued: MatchmakingEntry[] = []
+    for (const e of prop.entries) {
+      if (e.playerId === offenderPlayerId) continue
+      const c = this.clients.get(e.playerId)
+      if (!c?.ws?.isOpen || c.roomCode) continue
+      requeued.push(e)
+      c.ws.sendText(JSON.stringify({type: 'error', message: noticeForOthers} satisfies ServerMessage))
+    }
+    if (requeued.length) {
+      this.mmQueues[prop.teamSize].unshift(...requeued)
+    }
+  }
+
+  private finalizeProposal(prop: MatchmakingProposal): void {
+    this.mmProposals.delete(prop.proposalId)
+    if (prop.timer) {
+      clearTimeout(prop.timer)
+      prop.timer = null
+    }
+    const participants: {client: ClientSession; race: Sc2Race | 'random'; rosterMode: RosterMode}[] = []
+    for (const e of prop.entries) {
+      const c = this.clients.get(e.playerId)
+      if (c?.ws?.isOpen && !c.roomCode) {
+        participants.push({client: c, race: e.race, rosterMode: e.rosterMode})
+      }
+    }
+    if (!participants.length) {
+      this.broadcastMatchmakingState()
+      return
+    }
+    const host = participants[0].client
+    const code = makeRoomCode(new Set(this.rooms.keys()))
+    const room = new GameRoom(this, code, host, {
+      name: `自动匹配 · ${prop.teamSize}V${prop.teamSize}`,
+      teamSize: prop.teamSize,
+      map: prop.mapPick.map,
+      customLayout: prop.mapPick.customLayout,
+      scenario: 'sc2',
+      rosterMode: participants[0].rosterMode,
+      race: participants[0].race === 'random' ? 'terran' : participants[0].race,
+      isPrivate: true,
+    })
+    const cpuCount = Math.max(0, prop.teamSize * 2 - participants.length)
+    room.populateMatchedPlayers(participants, cpuCount)
+    this.rooms.set(code, room)
+    room.broadcastState(true)
+    room.startMatch(host, {immediate: true})
+    this.broadcastRoomList()
+    this.broadcastMatchmakingState()
+  }
+
+  private sweepMatchmakingTimeouts(): void {
+    const now = Date.now()
+    for (const sz of [1, 2, 3, 4] as const) {
+      const q = this.mmQueues[sz]
+      if (!q.length) continue
+      for (let i = q.length - 1; i >= 0; i--) {
+        const c = this.clients.get(q[i].playerId)
+        if (!c?.ws?.isOpen || c.roomCode) q.splice(i, 1)
+      }
+      if (!q.length) continue
+      if (q.length >= sz * 2) {
+        this.tryFormMatch(sz, false)
+        continue
+      }
+      const timedOut = q.some(e => e.fillCpuOnTimeout && now - e.startedAt >= e.timeoutSec * 1000)
+      if (timedOut) {
+        this.tryFormMatch(sz, true)
+      }
+    }
+  }
+
+  private leaveCurrentRoom(client: ClientSession): void {
+    if (!client.roomCode) return
+    const code = client.roomCode
+    const room = this.rooms.get(code)
+    client.roomCode = null
+    if (!room) return
+    const empty = room.removePlayer(client.playerId)
+    if (empty) this.rooms.delete(code)
+    this.broadcastRoomList()
+  }
+
+  disposeAll(): void {
+    if (this.mmSweepTimer) {
+      clearInterval(this.mmSweepTimer)
+      this.mmSweepTimer = null
+    }
+    for (const p of this.mmProposals.values()) {
+      if (p.timer) clearTimeout(p.timer)
+    }
+    this.mmProposals.clear()
+    for (const sz of [1, 2, 3, 4] as const) this.mmQueues[sz].length = 0
+    for (const r of this.rooms.values()) r.dispose()
+    this.rooms.clear()
+  }
+}

@@ -71,18 +71,25 @@ const starField = Fn(([ang, density, sizeScale, seed]) => {
 })
 
 export class Skybox {
+  #lastTime = null
+  #driftX = 0
+  #driftY = 0
+  #windChanged = false
+  #lastWindX = 0.95
+  #lastWindY = -0.31
+
   constructor(scene) {
     this.uniforms = {
       uResolution: uniform(new T.Vector2(1440, 900)),
       uPan: uniform(new T.Vector2(0, 0)),
       uZoomSpan: uniform(1),
       uTime: uniform(0),
-      uMode: uniform(0),
+      uWeatherMix: uniform(new T.Vector3(0, 0, 0)),
       uWhitebox: uniform(1),
       uFlash: uniform(0),
-      uWind: uniform(new T.Vector2(0.95, -0.31)),
+      uDrift: uniform(new T.Vector2(0, 0)),
     }
-    const {uResolution, uPan, uZoomSpan, uTime, uMode, uWhitebox, uFlash, uWind} = this.uniforms
+    const {uResolution, uPan, uZoomSpan, uWeatherMix, uWhitebox, uFlash, uDrift} = this.uniforms
 
     this.geometry = new T.PlaneGeometry(2, 2)
     this.material = new MeshBasicNodeMaterial({
@@ -127,7 +134,7 @@ export class Skybox {
       col.addAssign(vec3(0.038, 0.095, 0.165).mul(limbBand).mul(float(0.55).add(sunAlign.mul(0.45))))
       col.addAssign(vec3(0.140, 0.082, 0.042).mul(limbBand).mul(pow(sunAlign, 2.4)).mul(0.55))
 
-      const drift = uWind.mul(uTime.mul(0.003)).add(vec2(uTime.mul(0.0014), uTime.mul(-0.0009)))
+      const drift = uDrift
       const veil = skyFbm(skyAng.mul(vec2(2.0, 2.6)).add(drift.mul(0.35)))
       const veilMask = smoothstep(0.38, 0.86, veil)
       col.addAssign(vec3(0.016, 0.042, 0.072).mul(veilMask).mul(0.75))
@@ -138,20 +145,29 @@ export class Skybox {
       col.addAssign(stars.mul(float(1.0).sub(veilMask.mul(0.45))).mul(float(1.0).sub(limbBand.mul(0.35))))
 
       If(uWhitebox.lessThan(0.5), () => {
-        If(uMode.greaterThan(0.5).and(uMode.lessThan(1.5)), () => {
+        const baseSky = col.toVar()
+        const clearWeight = max(0.0, float(1.0).sub(uWeatherMix.x).sub(uWeatherMix.y).sub(uWeatherMix.z))
+        const outSky = baseSky.mul(clearWeight).toVar()
+        If(uWeatherMix.x.greaterThan(0.001), () => {
           const cloud = skyFbm(skyAng.mul(vec2(2.5, 3.6)).add(drift.mul(2.2)))
           const rainSky = mix(vec3(0.012, 0.021, 0.030), vec3(0.034, 0.056, 0.076), cloud)
-          col.assign(mix(col.mul(0.45), rainSky, 0.78))
+          const rainCol = mix(baseSky.mul(0.45), rainSky, 0.78).toVar()
           If(uFlash.greaterThan(0.001), () => {
-            col.addAssign(vec3(0.30, 0.45, 0.64).mul(uFlash).mul(float(0.28).add(smoothstep(0.4, 0.88, cloud).mul(0.72))))
+            rainCol.addAssign(vec3(0.30, 0.45, 0.64).mul(uFlash).mul(float(0.28).add(smoothstep(0.4, 0.88, cloud).mul(0.72))))
           })
-        }).ElseIf(uMode.greaterThan(1.5).and(uMode.lessThan(2.5)), () => {
-          const mist = skyFbm(skyAng.mul(vec2(2.1, 3.0)).add(drift.mul(1.1)))
-          col.assign(mix(col, mix(vec3(0.062, 0.090, 0.125), vec3(0.145, 0.192, 0.248), mist.mul(0.6).add(horizonT.mul(0.4))), 0.58))
-        }).ElseIf(uMode.greaterThan(2.5), () => {
-          const dust = skyFbm(skyAng.mul(vec2(2.3, 3.1)).add(drift.mul(2.6)))
-          col.assign(mix(col, mix(vec3(0.090, 0.058, 0.034), vec3(0.230, 0.155, 0.088), dust), 0.68))
+          outSky.addAssign(rainCol.mul(uWeatherMix.x))
         })
+        If(uWeatherMix.y.greaterThan(0.001), () => {
+          const mist = skyFbm(skyAng.mul(vec2(2.1, 3.0)).add(drift.mul(1.1)))
+          const snowCol = mix(baseSky, mix(vec3(0.062, 0.090, 0.125), vec3(0.145, 0.192, 0.248), mist.mul(0.6).add(horizonT.mul(0.4))), 0.58)
+          outSky.addAssign(snowCol.mul(uWeatherMix.y))
+        })
+        If(uWeatherMix.z.greaterThan(0.001), () => {
+          const dust = skyFbm(skyAng.mul(vec2(2.3, 3.1)).add(drift.mul(2.6)))
+          const sandCol = mix(baseSky, mix(vec3(0.090, 0.058, 0.034), vec3(0.230, 0.155, 0.088), dust), 0.68)
+          outSky.addAssign(sandCol.mul(uWeatherMix.z))
+        })
+        col.assign(outSky)
       }).ElseIf(uFlash.greaterThan(0.001), () => {
         col.addAssign(vec3(0.16, 0.25, 0.38).mul(uFlash).mul(0.42))
       })
@@ -183,16 +199,45 @@ export class Skybox {
     this.uniforms.uZoomSpan.value = 0.82 + 0.30 * (zoomRatio - 1)
 
     const whitebox = settings?.scene === 'whitebox'
+    const blend = settings?.weatherBlend
     const weather = settings?.weather ?? 'clear'
-    const mode = weather === 'rain' ? 1 : weather === 'snow' ? 2 : weather === 'sand' ? 3 : 0
+    const wRain = whitebox ? 0 : (blend ? blend.weights.rain : (weather === 'rain' ? 1 : 0))
+    const wSnow = whitebox ? 0 : (blend ? blend.weights.snow : (weather === 'snow' ? 1 : 0))
+    const wSand = whitebox ? 0 : (blend ? blend.weights.sand : (weather === 'sand' ? 1 : 0))
     this.uniforms.uWhitebox.value = whitebox ? 1 : 0
-    this.uniforms.uMode.value = mode
+    this.uniforms.uWeatherMix.value.set(wRain, wSnow, wSand)
     this.uniforms.uTime.value = time
     this.uniforms.uFlash.value = flash
 
-    const rad = ((settings?.windDirection ?? -18) * Math.PI) / 180
-    const strength = Math.max(0.15, settings?.windStrength ?? 0.75)
-    this.uniforms.uWind.value.set(Math.cos(rad) * strength, Math.sin(rad) * strength)
+    const rad = (((blend ? blend.windDirection : (settings?.windDirection ?? -18)) * Math.PI) / 180)
+    const strength = Math.max(0.15, blend ? blend.windStrength : (settings?.windStrength ?? 0.75))
+    const wx = Math.cos(rad) * strength
+    const wy = Math.sin(rad) * strength
+    if (this.#lastTime === null || time < this.#lastTime) {
+      this.#lastTime = time
+      this.#lastWindX = wx
+      this.#lastWindY = wy
+      this.#windChanged = false
+      this.#driftX = (wx * 0.003 + 0.0014) * time
+      this.#driftY = (wy * 0.003 - 0.0009) * time
+    } else {
+      if (Math.abs(wx - this.#lastWindX) > 1e-6 || Math.abs(wy - this.#lastWindY) > 1e-6) {
+        this.#windChanged = true
+        this.#lastWindX = wx
+        this.#lastWindY = wy
+      }
+      if (!this.#windChanged) {
+        this.#lastTime = time
+        this.#driftX = (wx * 0.003 + 0.0014) * time
+        this.#driftY = (wy * 0.003 - 0.0009) * time
+      } else if (time > this.#lastTime) {
+        const dt = time - this.#lastTime
+        this.#lastTime = time
+        this.#driftX += (wx * 0.003 + 0.0014) * dt
+        this.#driftY += (wy * 0.003 - 0.0009) * dt
+      }
+    }
+    this.uniforms.uDrift.value.set(this.#driftX, this.#driftY)
   }
 
   dispose() {

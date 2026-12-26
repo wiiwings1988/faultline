@@ -69,7 +69,7 @@ function sc2TrainControl(key: string, kind: Kind, roster: RosterMode, preset?: H
   const techHint = kind === 'sc2_ghost' && roster === 'custom' ? `需科技实验室和幽灵军校。${ghostStanceKey(preset)} 选方向，卧倒后自动狙击`
     : isSc2Kind(kind) && SC2_TERRAN_STATS[kind].needsTechLab ? '需科技实验室'
     : kind === 'firebat' ? '自研 07 版 · Q 定向平推'
-    : kind === 'medic' ? `自动治疗友方地面生物和飞行死神 · ${medicKey} 指定优先目标` : ''
+    : kind === 'medic' || kind === 'sc2_camp_medic' ? `自动治疗友方地面生物和飞行死神 · ${medicKey} 指定优先目标` : ''
   return {
     key,
     kind,
@@ -174,12 +174,14 @@ function controlsForPreset(
   preset: HotkeyPreset,
   activeSubgroup?: Kind,
   cheats?: CheatSnapshot,
+  campaignEnabledTech?: readonly string[],
+  viewerTeam = 0,
 ): Control[] {
   const first = selection[0]
-  if (!first || first.team !== 0) return []
+  if (!first || first.team !== viewerTeam) return []
   if ((first.build ?? 1) < 1) return [cancel]
 
-  if (selection.every(e => e.kind === 'medic')) {
+  if (selection.every(e => e.kind === 'medic' || e.kind === 'sc2_camp_medic')) {
     return [
       {...heal, key: medicHealKey(preset), slot: 0},
       ...medicOrdersForPreset(preset),
@@ -193,7 +195,7 @@ function controlsForPreset(
     ? new Set([...upgrades, ...FREE_TECH_ABILITY_UPGRADES])
     : completedSet
   const hasLair = freeTech || allEntities.some(
-    a => a.team === 0 && a.hp > 0 && (a.build ?? 1) >= 1 && (a.kind === 'sc2_lair' || a.kind === 'sc2_hive'),
+    a => a.team === viewerTeam && a.hp > 0 && (a.build ?? 1) >= 1 && (a.kind === 'sc2_lair' || a.kind === 'sc2_hive'),
   )
 
   // Worker 2-page build submenus (Terran SCV / Zerg Drone / Protoss Probe)
@@ -264,10 +266,10 @@ function controlsForPreset(
       e => e.kind === 'sc2_hatchery' || e.kind === 'sc2_lair' || e.kind === 'sc2_hive',
     )
     const nearbyLarvae = allEntities.filter(
-      a => a.team === 0 && a.kind === 'sc2_larva' && a.hp > 0 &&
+      a => a.team === viewerTeam && a.kind === 'sc2_larva' && a.hp > 0 &&
         selectedHatches.some(h => Math.hypot(a.x - h.x, a.y - h.y) < 240),
     )
-    const allLarvae = allEntities.filter(a => a.team === 0 && a.kind === 'sc2_larva' && a.hp > 0)
+    const allLarvae = allEntities.filter(a => a.team === viewerTeam && a.kind === 'sc2_larva' && a.hp > 0)
     const larvaCount = nearbyLarvae.length || allLarvae.length
     const larvaKey = allocateUniqueKey(preset === 'standard' ? 'S' : 'Q', usedKeys, FALLBACK_KEYS)
     out.push({
@@ -312,7 +314,7 @@ function controlsForPreset(
     const takenSlots = new Set<number>()
     const out: Control[] = []
 
-    const trainItems = sc2TrainList(first.kind, rosterMode)
+    const trainItems = sc2TrainList(first.kind, rosterMode, campaignEnabledTech)
     trainItems.forEach((item, idx) => {
       const k = allocateUniqueKey(trainSlotKey(first.kind, item.kind, idx, preset, item.key), usedKeys, FALLBACK_KEYS)
       const slot = Math.min(9, idx)
@@ -416,7 +418,7 @@ function controlsForPreset(
       label: active ? '停火' : '定向平推',
       tip: active ? '提前停火，避免过热' : '火蝠 07 自研技能：左键锁定方向推进，满热强制散热',
     })
-  } else if (focusKind === 'medic') {
+  } else if (focusKind === 'medic' || focusKind === 'sc2_camp_medic') {
     const hk = allocateUniqueKey(medicHealKey(preset), usedKeys, FALLBACK_KEYS)
     abilityButtons.push({...heal, key: hk, slot: 0})
   } else {
@@ -460,9 +462,11 @@ export function controls(
   preset?: HotkeyPreset,
   activeSubgroup?: Kind,
   cheats?: CheatSnapshot,
+  campaignEnabledTech?: readonly string[],
+  viewerTeam = 0,
 ): Control[] {
   const first = selection[0]
-  if (!first || first.team !== 0) return []
+  if (!first || first.team !== viewerTeam) return []
   if ((first.build ?? 1) < 1) return [cancel]
 
   // Legacy Faultline scenarios remain byte-for-byte unchanged
@@ -508,12 +512,12 @@ export function controls(
 
   // Modern Dual-Preset SC2 Command Card (`'grid'` = 方案 A 默认 / `'standard'` = 方案 B 星际 II 标准)
   if (preset || (rosterMode === 'custom' && selection.every(e => e.kind === 'sc2_ghost'))) {
-    return controlsForPreset(selection, rosterMode, mode, allEntities, upgrades, preset ?? 'grid', activeSubgroup, cheats)
+    return controlsForPreset(selection, rosterMode, mode, allEntities, upgrades, preset ?? 'grid', activeSubgroup, cheats, campaignEnabledTech, viewerTeam)
   }
 
   // Headless unit-test fallback when no preset was configured on Session
-  const support = selection.some(e => e.kind === 'medic') ? [heal] : []
-  if (selection.every(e => e.kind === 'medic')) {
+  const support = selection.some(e => e.kind === 'medic' || e.kind === 'sc2_camp_medic') ? [heal] : []
+  if (selection.every(e => e.kind === 'medic' || e.kind === 'sc2_camp_medic')) {
     return [
       heal,
       {key: 'A', id: 'advance', label: '推进', tip: '向指定地点推进，沿途停下救治伤员'},
@@ -526,7 +530,7 @@ export function controls(
 
   const completedSet = new Set(upgrades)
   const hasLair = allEntities.some(
-    a => a.team === 0 && a.hp > 0 && (a.build ?? 1) >= 1 && (a.kind === 'sc2_lair' || a.kind === 'sc2_hive'),
+    a => a.team === viewerTeam && a.hp > 0 && (a.build ?? 1) >= 1 && (a.kind === 'sc2_lair' || a.kind === 'sc2_hive'),
   )
 
   if (isSc2WorkerKind(first.kind)) {
@@ -576,7 +580,7 @@ export function controls(
     const usedKeys = new Set<string>()
     const out: Control[] = []
 
-    for (const item of sc2TrainList(first.kind, rosterMode)) {
+    for (const item of sc2TrainList(first.kind, rosterMode, campaignEnabledTech)) {
       usedKeys.add(item.key)
       out.push(sc2TrainControl(item.key, item.kind, rosterMode))
     }

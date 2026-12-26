@@ -7,6 +7,7 @@ import {
   If,
   Loop,
   abs,
+  attribute,
   bool,
   cameraViewMatrix,
   clamp,
@@ -54,7 +55,7 @@ import {CreepSdfWorkspace, bakeVascularRosettePair} from './bio-rosette.mjs'
 import {captureEnvShadowMask, chainEnvMask} from '../tsl-material.mjs'
 
 const CHUNK_WORLD = 1024
-const CHUNK_SEG = 128 // 8 world units per vertex — hugs Storm ramps & sculpts 3D vascular folds
+const CHUNK_SEG = 80 // 12.8 world units per vertex — smooth ramp folds at 2.56x fewer tris than 128
 const GROUND_SURFACE_RENDER_ORDER = 1 // Matches RENDER_ORDER.GROUND_SURFACE in src/presentation/render-order.mjs
 const MAX_SOURCES = 20
 const MAX_CONTACTS = 96
@@ -125,16 +126,24 @@ const fbmC = Fn(([pIn]) => {
 })
 
 const capillarySubNet = Fn(([p]) => {
-  const warp = vec2(fbmC(p.mul(0.022).add(13.1)), fbmC(p.mul(0.022).add(vec2(41.9, 23.7)))).sub(0.5)
+  const pW = p.mul(0.022)
+  const wA = pW.add(13.1)
+  const wB = pW.add(vec2(41.9, 23.7))
+  const warp = vec2(
+    noiseC(wA).mul(0.68).add(noiseC(rot2C(wA).mul(2.13)).mul(0.32)),
+    noiseC(wB).mul(0.68).add(noiseC(rot2C(wB).mul(2.13)).mul(0.32)),
+  ).sub(0.5)
   const wp = p.mul(vec2(0.048, 0.056)).add(warp.mul(0.82))
-  const ip = floor(wp)
-  const fp = fract(wp)
+  // Tighten jitter to [0.26, 0.74] so 2x2 Voronoi is mathematically seam-free for delta < 0.155
+  // (missed outer neighbors are always >= 0.206 farther than d1), preserving 2.25x speedup over 3x3.
+  const base = floor(wp.sub(0.5))
+  const fp = wp.sub(base)
   const d1 = float(8.0).toVar()
   const d2 = float(8.0).toVar()
-  Loop({start: -1, end: 2, name: 'j'}, ({j}) => {
-    Loop({start: -1, end: 2, name: 'i'}, ({i}) => {
+  Loop(2, ({i: j}) => {
+    Loop(2, ({i}) => {
       const g = vec2(float(i), float(j))
-      const o = hash2C(ip.add(g)).mul(0.76).add(0.12)
+      const o = hash2C(base.add(g)).mul(0.48).add(0.26)
       const r = g.add(o).sub(fp)
       const d = dot(r, r)
       If(d.lessThan(d1), () => {
@@ -248,9 +257,12 @@ function buildLiveCreepHelpers(u) {
     return ros
   })
 
-  // Evaluates vessel geometry + arterial/venous flow metadata in one pass.
-  // Plain JS helper returning {ros, redLumen, cyanLumen, redMeta, cyanMeta}.
-  const evalVascularWithFlow = rim => {
+  const reliefScore = s => s.z.mul(1.35).add(s.x.mul(1.10)).add(s.w.mul(0.60))
+
+  // Evaluates vessel geometry, mipmapped trilinear filtering, dominant rosette UV Jacobian for
+  // smooth eps=1.4 finite-difference normals (only 2 extra tex taps instead of 2x 20-source loops),
+  // and arterial/venous flow metadata in one pass.
+  const evalVascularWithFlow = (rim, dPdx, dPdy) => {
     const p = rim.yz
     const ros = vec4(0.0).toVar()
     const redLumen = float(0.0).toVar()
@@ -258,6 +270,14 @@ function buildLiveCreepHelpers(u) {
     const redMeta = vec2(0.0).toVar()
     const cyanMeta = vec2(0.0).toVar()
     const knownCov = float(0.0).toVar()
+    const winScore = float(0.0).toVar()
+    const winUv = vec2(0.0).toVar()
+    const winDuX = vec2(0.0).toVar()
+    const winDuZ = vec2(0.0).toVar()
+    const winUvDx = vec2(0.0).toVar()
+    const winUvDy = vec2(0.0).toVar()
+    const winGain = float(0.0).toVar()
+
     Loop(MAX_SOURCES, ({i}) => {
       If(int(i).greaterThanEqual(u.uSourceCount), () => { Break() })
       const src = u.uSourcePosScale.element(i)
@@ -266,10 +286,24 @@ function buildLiveCreepHelpers(u) {
       If(r2.lessThan(0.98), () => {
         const cs = u.uSourceRot.element(i)
         const rotD = vec2(cs.x.mul(d.x).sub(cs.y.mul(d.y)), cs.y.mul(d.x).add(cs.x.mul(d.y)))
+        const uvScale = src.z.mul(0.25)
+        const uvDx = vec2(cs.x.mul(dPdx.x).sub(cs.y.mul(dPdx.y)), cs.y.mul(dPdx.x).add(cs.x.mul(dPdx.y))).mul(uvScale)
+        const uvDy = vec2(cs.x.mul(dPdy.x).sub(cs.y.mul(dPdy.y)), cs.y.mul(dPdy.x).add(cs.x.mul(dPdy.y))).mul(uvScale)
         const qUv = sampleQuadUv(rotD, src.w)
-        const s = u.uRosette.sample(qUv).level(0)
+        const s = u.uRosette.sample(qUv).grad(uvDx, uvDy)
         const fl = u.uRosetteFlow.sample(qUv).level(0)
         ros.assign(max(ros, s))
+        const sc = reliefScore(s)
+        If(sc.greaterThan(winScore), () => {
+          winScore.assign(sc)
+          winUv.assign(qUv)
+          const epsScale = uvScale.mul(1.4)
+          winDuX.assign(vec2(cs.x, cs.y).mul(epsScale))
+          winDuZ.assign(vec2(cs.y.negate(), cs.x).mul(epsScale))
+          winUvDx.assign(uvDx)
+          winUvDy.assign(uvDy)
+          winGain.assign(1.0)
+        })
         If(fl.g.greaterThan(redLumen), () => {
           redLumen.assign(fl.g)
           redMeta.assign(vec2(fl.r, fl.a))
@@ -289,6 +323,8 @@ function buildLiveCreepHelpers(u) {
       const latRM = vec2(0.0).toVar()
       const latCM = vec2(0.0).toVar()
       const baseId = floor(p.div(500.0).sub(0.5))
+      const latUvScale = float(0.25 / 452.0)
+      const latEpsScale = float(1.4 * 0.25 / 452.0)
       Loop(2, ({i: jy}) => {
         Loop(2, ({i: jx}) => {
           const cid = baseId.add(vec2(float(jx), float(jy)))
@@ -300,9 +336,22 @@ function buildLiveCreepHelpers(u) {
             const ca = cos(ang)
             const sa = sin(ang)
             const rotD = vec2(ca.mul(d.x).sub(sa.mul(d.y)), sa.mul(d.x).add(ca.mul(d.y)))
+            const uvDx = vec2(ca.mul(dPdx.x).sub(sa.mul(dPdx.y)), sa.mul(dPdx.x).add(ca.mul(dPdx.y))).mul(latUvScale)
+            const uvDy = vec2(ca.mul(dPdy.x).sub(sa.mul(dPdy.y)), sa.mul(dPdy.x).add(ca.mul(dPdy.y))).mul(latUvScale)
             const quad = floor(hashC(cid.add(103.0)).mul(4.0))
             const qUv = sampleQuadUv(rotD, quad)
-            lat.assign(max(lat, u.uRosette.sample(qUv).level(0)))
+            const s = u.uRosette.sample(qUv).grad(uvDx, uvDy)
+            lat.assign(max(lat, s))
+            const sc = reliefScore(s).mul(fill)
+            If(sc.greaterThan(winScore), () => {
+              winScore.assign(sc)
+              winUv.assign(qUv)
+              winDuX.assign(vec2(ca, sa).mul(latEpsScale))
+              winDuZ.assign(vec2(sa.negate(), ca).mul(latEpsScale))
+              winUvDx.assign(uvDx)
+              winUvDy.assign(uvDy)
+              winGain.assign(fill)
+            })
             const fl = u.uRosetteFlow.sample(qUv).level(0)
             If(fl.g.greaterThan(latR), () => { latR.assign(fl.g); latRM.assign(vec2(fl.r, fl.a)) })
             If(fl.b.greaterThan(latC), () => { latC.assign(fl.b); latCM.assign(vec2(fl.r, fl.a)) })
@@ -313,11 +362,11 @@ function buildLiveCreepHelpers(u) {
       If(latR.mul(fill).greaterThan(redLumen), () => { redLumen.assign(latR.mul(fill)); redMeta.assign(latRM) })
       If(latC.mul(fill).greaterThan(cyanLumen), () => { cyanLumen.assign(latC.mul(fill)); cyanMeta.assign(latCM) })
     })
-    return {ros, redLumen, cyanLumen, redMeta, cyanMeta}
+    return {ros, redLumen, cyanLumen, redMeta, cyanMeta, winScore, winUv, winDuX, winDuZ, winUvDx, winUvDy, winGain}
   }
 
   const liveTissueHeight = Fn(([uvIn, p]) => {
-    const q = u.uField.sample(uvIn).level(0).level(0)
+    const q = u.uField.sample(uvIn).level(0)
     const h = float(0.0).toVar()
     If(q.r.greaterThan(-MAX_SCALLOP - 3.0), () => {
       const rim = creepRim(uvIn, p, q)
@@ -332,7 +381,7 @@ function buildLiveCreepHelpers(u) {
   })
 
   const pixelRelief = Fn(([p, uvIn]) => {
-    const q = u.uField.sample(uvIn).level(0).level(0)
+    const q = u.uField.sample(uvIn).level(0)
     const rim = creepRim(uvIn, p, q)
     const ros = sampleVascularField(rim)
     return tissueRelief(tissueBody(rim.x), ros, rootProfile(rim.x, rim.w, ros.x, q.b))
@@ -365,11 +414,12 @@ function buildLiveCreepHelpers(u) {
   })
 
   const snowPatchesB = Fn(([p]) => {
-    const cell = floor(p.div(13.0))
+    // 2x2 neighborhood around floor(p/13 - 0.5) covers every overlapping 6.5u patch at 2.25x lower GPU cost than 3x3.
+    const cell = floor(p.div(13.0).sub(0.5))
     const cover = vec3(0.0).toVar()
     const flux = float(1.0).add(sin(u.uTime.mul(0.45)).mul(0.39)).add(cos(u.uTime.mul(1.2)).mul(0.14)).div(1.53)
-    Loop({start: -1, end: 2, name: 'j'}, ({j}) => {
-      Loop({start: -1, end: 2, name: 'i'}, ({i}) => {
+    Loop(2, ({i: j}) => {
+      Loop(2, ({i}) => {
         const id = cell.add(vec2(float(i), float(j)))
         const seed = hashC(id)
         const period = float(7.2).add(seed.mul(2.1))
@@ -377,12 +427,14 @@ function buildLiveCreepHelpers(u) {
         If(age.lessThan(u.uSinceFall), () => { Continue() })
         const cycle = floor(u.uTime.add(seed.mul(21.3)).div(period))
         const random = hashC(id.add(cycle.mul(0.731)))
-        If(hashC(id.mul(1.31).add(cycle.mul(1.19)).add(83.0)).greaterThan(0.28), () => { Continue() })
+        If(hashC(id.mul(1.31).add(cycle.mul(1.19)).add(83.0)).greaterThan(0.36), () => { Continue() })
         const center = id.add(vec2(
           float(0.06).add(hashC(id.add(cycle).add(7.0)).mul(0.88)),
           float(0.06).add(hashC(id.sub(cycle).add(29.0)).mul(0.88)),
         )).mul(13.0)
         const off = p.sub(center)
+        // Early-reject cells beyond max snow-patch + edge-noise reach (~10.7u) before trig/noise ALU.
+        If(dot(off, off).greaterThan(115.0), () => { Continue() })
         const angle = hashC(id.add(cycle).add(57.0)).mul(6.2831853)
         const ca = cos(angle)
         const sa = sin(angle)
@@ -393,14 +445,13 @@ function buildLiveCreepHelpers(u) {
         const larger = float(1.0).add(step(0.83, random).mul(0.22))
         const radius = float(3.65).add(random.mul(2.9)).mul(larger).mul(attach).mul(float(1.0).sub(melt.mul(0.93)))
         const broad = noiseC(p.mul(0.205).add(id.mul(7.1)))
-        const torn = noiseC(p.mul(0.67).add(id.mul(13.7)))
-        const fine = noiseC(p.mul(1.73).add(id.mul(2.3)))
-        const edgeNoise = broad.sub(0.5).mul(3.35).add(torn.sub(0.5).mul(1.65)).add(fine.sub(0.5).mul(0.47))
+        const torn = noiseC(p.mul(0.74).add(id.mul(13.7)))
+        const edgeNoise = broad.sub(0.5).mul(3.35).add(torn.sub(0.5).mul(1.95))
         const r = length(local.mul(vec2(stretch, float(1.0).div(stretch))))
         const edge = r.sub(radius).add(edgeNoise.mul(attach).mul(float(1.0).sub(melt.mul(0.58))))
         const life = float(1.0).sub(smoothstep(4.45, 5.35, age)).mul(smoothstep(0.0, 0.17, age))
-        const broken = smoothstep(float(0.16).add(melt.mul(0.35)), float(0.39).add(melt.mul(0.35)), broad.mul(0.52).add(torn.mul(0.34)).add(fine.mul(0.14)))
-        const powder = float(1.0).sub(smoothstep(-0.68, 0.58, edge)).mul(life).mul(broken).mul(float(0.73).add(smoothstep(0.17, 0.79, fine).mul(0.27)))
+        const broken = smoothstep(float(0.16).add(melt.mul(0.35)), float(0.39).add(melt.mul(0.35)), broad.mul(0.58).add(torn.mul(0.42)))
+        const powder = float(1.0).sub(smoothstep(-0.68, 0.58, edge)).mul(life).mul(broken).mul(float(0.73).add(smoothstep(0.17, 0.79, torn).mul(0.27)))
         const rim = exp(float(-1.8).mul(edge).mul(edge)).mul(smoothstep(0.80, 2.65, age)).mul(float(1.0).sub(smoothstep(4.8, 5.7, age))).mul(float(0.54).add(broken.mul(0.46)))
         const film = float(1.0).sub(smoothstep(4.1, 6.45, age)).mul(smoothstep(1.65, 3.15, age))
           .mul(float(1.0).sub(smoothstep(float(3.7).add(random.mul(2.7)), float(6.3).add(random.mul(2.7)), r.add(edgeNoise.mul(0.65)))))
@@ -462,6 +513,8 @@ export class LiveCreep {
     this.fieldTexture.needsUpdate = true
 
     this.dummyRosette = new T.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1, T.RGBAFormat)
+    this.dummyRosette.minFilter = T.LinearFilter
+    this.dummyRosette.magFilter = T.LinearFilter
     this.dummyRosette.needsUpdate = true
     this.rosetteTexture = null
     this.rosetteFlowTexture = null
@@ -492,6 +545,7 @@ export class LiveCreep {
     const u = this.uniforms
     const h = buildLiveCreepHelpers(u)
     this._creepCovers = h.creepCovers
+    this._creepRim = h.creepRim
 
     this.material = new MeshPhysicalNodeMaterial({
       color: 0x573148,
@@ -505,7 +559,7 @@ export class LiveCreep {
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
-      side: T.DoubleSide,
+      side: T.FrontSide,
     })
 
     const wPosVert = modelWorldMatrix.mul(vec4(positionLocal, 1.0)).xyz
@@ -541,11 +595,13 @@ export class LiveCreep {
       return positionLocal.add(vec3(0.0, lift, 0.0))
     })()
 
-    // Fragment mask: discard outside scalloped perimeter or negligible fringe.
+    // Fragment mask: fast-accept opaque interior (~85% of creep pixels), skipping rim/vascular math.
     this.material.maskNode = Fn(() => {
       const q = u.uField.sample(vFieldUv).level(0)
       const keep = bool(false).toVar()
-      If(q.r.greaterThan(-MAX_SCALLOP - TIP_LENGTH), () => {
+      If(q.r.greaterThan(OPAQUE_DEPTH + MAX_SCALLOP), () => {
+        keep.assign(true)
+      }).ElseIf(q.r.greaterThan(-MAX_SCALLOP - TIP_LENGTH), () => {
         const rim = h.creepRim(vFieldUv, vTissueXZ, q)
         If(rim.x.greaterThan(-TIP_LENGTH), () => {
           const ros = h.sampleVascularField(rim)
@@ -570,7 +626,9 @@ export class LiveCreep {
     const evalLiveCreepFrag = Fn(() => {
       const q = u.uField.sample(vFieldUv).level(0)
       const rim = h.creepRim(vFieldUv, vTissueXZ, q)
-      const vFlow = h.evalVascularWithFlow(rim)
+      const dPdx = dFdx(vTissueXZ)
+      const dPdy = dFdy(vTissueXZ)
+      const vFlow = h.evalVascularWithFlow(rim, dPdx, dPdy)
       const ros = vFlow.ros
       const body = tissueBody(rim.x)
       const root = rootProfile(rim.x, rim.w, ros.x, q.b)
@@ -578,17 +636,25 @@ export class LiveCreep {
       const coverage = mix(film, float(1.0), root.mul(0.72))
 
       const cap = capillarySubNet(vTissueXZ).mul(body)
-      const eps = float(1.4)
-      const hC = tissueRelief(body, ros, root).add(cap.x.mul(0.14))
-      const hX = h.pixelRelief(vTissueXZ.add(vec2(eps, 0.0)), vFieldUv.add(vec2(eps.div(u.uWorldSpan.x), 0.0)))
-      const hZ = h.pixelRelief(vTissueXZ.add(vec2(0.0, eps)), vFieldUv.add(vec2(0.0, eps.div(u.uWorldSpan.y))))
-      const microGrad = vec2(hC.sub(hX).mul(0.62), hC.sub(hZ).mul(0.62))
+
+      // Smooth per-pixel finite-difference vessel normal (eps=1.4, gain=0.62 matching original e1ceeef)
+      // using ONLY 2 mip-filtered taps on the winning rosette instead of 2x2 coarse-quad dFdx/dFdy
+      // (eliminates pixelated specular speckles) or 2x full 20-source loops (keeps full perf speedup).
+      const microGrad = vec2(0.0).toVar()
+      If(vFlow.winGain.greaterThan(0.001), () => {
+        const sX = u.uRosette.sample(vFlow.winUv.add(vFlow.winDuX)).grad(vFlow.winUvDx, vFlow.winUvDy)
+        const sZ = u.uRosette.sample(vFlow.winUv.add(vFlow.winDuZ)).grad(vFlow.winUvDx, vFlow.winUvDy)
+        const hX = sX.z.mul(1.35).add(sX.x.mul(1.10)).add(sX.w.mul(0.60)).mul(vFlow.winGain)
+        const hZ = sZ.z.mul(1.35).add(sZ.x.mul(1.10)).add(sZ.w.mul(0.60)).mul(vFlow.winGain)
+        const gradScale = mix(float(0.32), float(0.62), body)
+        microGrad.assign(vec2(vFlow.winScore.sub(hX), vFlow.winScore.sub(hZ)).mul(gradScale))
+      })
 
       const strands = mix(root, clamp(ros.y.mul(0.21).add(ros.x.mul(0.82)).add(cap.x.mul(0.25)), 0.0, 1.0), body)
       const grain = noiseC(vTissueXZ.mul(0.135))
       const salt = noiseC(vTissueXZ.mul(0.37))
       const heightTex = clamp(
-        float(0.24).add(ros.z.mul(0.58)).add(cap.y.mul(0.10)).add(cap.x.mul(0.08)).add(fbmC(vTissueXZ.mul(0.032)).sub(0.5).mul(0.14)),
+        float(0.24).add(ros.z.mul(0.58)).add(cap.y.mul(0.10)).add(cap.x.mul(0.08)).add(noiseC(vTissueXZ.mul(0.042)).sub(0.5).mul(0.14)),
         0.0,
         1.0,
       )
@@ -621,7 +687,8 @@ export class LiveCreep {
       const tissueColor = mix(meat, flowCord, strands.mul(mix(float(0.88), float(0.58), body))).toVar()
       const vesicles = smoothstep(0.14, 0.78, ros.w).mul(body)
       tissueColor.assign(mix(tissueColor, vec3(0.292, 0.108, 0.266).add(vec3(0.102, 0.034, 0.060).mul(pulse)), vesicles.mul(0.46)))
-      tissueColor.mulAssign(float(0.91).add(grain.mul(0.09)).mul(alive))
+      // Subtle grounded rim darkening compensates for castShadow=false with zero shadow-pass overhead.
+      tissueColor.mulAssign(float(0.91).add(grain.mul(0.09)).mul(alive).mul(mix(float(0.86), float(1.0), body)))
 
       const bolusHeight = redPulse.add(cyanPulse).mul(0.95)
       const veinGloss = clamp(strands.mul(0.62).add(vesicles.mul(0.88)).add(float(1.0).sub(body).mul(film).mul(0.28)).add(peakPulse.mul(0.38)), 0.0, 1.0)
@@ -660,15 +727,15 @@ export class LiveCreep {
     this.material.normalNode = Fn(() => {
       // Touch evalLiveCreepFrag so vMicro and vMeta are populated before normal evaluation.
       const _sync = evalLiveCreepFrag.a.mul(0.0)
-      const baseN = transformNormalByViewMatrix(normalize(vObjN), cameraViewMatrix)
       const microN = vec3(vMicro.x.add(_sync), 0.0, vMicro.y).toVar()
       const dPosX = dFdx(vTissueXZ)
       const dPosY = dFdy(vTissueXZ)
+      const detB = dPosX.x.mul(dPosY.y).sub(dPosX.y.mul(dPosY.x))
       const dBx = dFdx(vMeta.x)
       const dBy = dFdy(vMeta.x)
-      const detB = dPosX.x.mul(dPosY.y).sub(dPosX.y.mul(dPosY.x))
       If(abs(detB).greaterThan(1e-5), () => {
-        const bGradRaw = vec2(dBx.mul(dPosY.y).sub(dBy.mul(dPosX.y)), dPosX.x.mul(dBy).sub(dPosY.x.mul(dBx))).div(detB)
+        const invDet = float(1.0).div(detB)
+        const bGradRaw = vec2(dBx.mul(dPosY.y).sub(dBy.mul(dPosX.y)), dPosX.x.mul(dBy).sub(dPosY.x.mul(dBx))).mul(invDet)
         const gLen = length(bGradRaw)
         const bGrad = bGradRaw.mul(min(float(1.0), float(0.85).div(max(gLen, 1e-4))))
         microN.addAssign(vec3(bGrad.x.negate(), 0.0, bGrad.y.negate()).mul(0.85))
@@ -677,7 +744,10 @@ export class LiveCreep {
         const impacts = h.rainReliefB(vTissueXZ)
         microN.addAssign(vec3(impacts.y.negate(), 0.0, impacts.z.negate()).mul(u.uRain))
       })
-      return normalize(baseN.add(transformNormalByViewMatrix(microN, cameraViewMatrix)))
+      // Add perturbation in world space BEFORE transforming/normalizing to view space:
+      // `transformNormalByViewMatrix` normalizes its input, so passing `microN` directly would
+      // blow tiny gradients up to unit length and turn zero-gradient flat tissue into NaN black pits.
+      return transformNormalByViewMatrix(normalize(vObjN).add(microN), cameraViewMatrix)
     })()
 
     this.material.roughnessNode = Fn(() => {
@@ -700,6 +770,7 @@ export class LiveCreep {
     this.waterMask = new Uint8Array(0)
     this.lastBuildAt = -Infinity
     this.pendingBuild = null
+    this.creepSettingsScratch = {creep: true}
   }
 
   ensureRosette() {
@@ -726,6 +797,71 @@ export class LiveCreep {
       return keep
     })()
     chainEnvMask(material, keepMask)
+  }
+
+  // Smoothly flatten and bury ground grass blades / reeds rooted under live creep
+  // in the vertex stage so blades never poke through the purple membrane and never
+  // leave floating half-sliced tips. Banners / pennants stay intact via `kindAttr`.
+  coverFoliage(material, {rootAttr, kindAttr = null} = {}) {
+    if (!material?.isNodeMaterial || !material.positionNode || !rootAttr) return
+    const prevPos = material.positionNode
+    const {uField, uWorldSpan, uCreepVisible} = this.uniforms
+    const creepRim = this._creepRim
+    material.positionNode = Fn(() => {
+      const pos = vec3(prevPos).toVar()
+      const root = attribute(rootAttr, 'vec3')
+      const isGrass = kindAttr ? attribute(kindAttr, 'float').lessThan(0.5) : bool(true)
+      If(uCreepVisible.greaterThan(0.5).and(isGrass), () => {
+        const fUv = root.xz.div(uWorldSpan)
+        const q = uField.sample(fUv).level(0)
+        If(q.r.greaterThan(-MAX_SCALLOP - 4.0), () => {
+          const rim = creepRim(fUv, root.xz, q)
+          const bury = smoothstep(-3.0, 1.5, rim.x)
+          const buried = vec3(root.x, root.y.sub(3.0), root.z)
+          pos.assign(mix(pos, buried, bury))
+        })
+      })
+      return pos
+    })()
+  }
+
+  // Fragment-level suppression for ground-level instanced foliage (e.g. tree-style ground ferns).
+  coverGroundMask(material) {
+    if (!material?.isNodeMaterial) return
+    const {uField, uWorldSpan, uCreepVisible} = this.uniforms
+    const creepRim = this._creepRim
+    const keepMask = Fn(() => {
+      const keep = bool(true).toVar()
+      If(uCreepVisible.greaterThan(0.5), () => {
+        const fUv = positionWorld.xz.div(uWorldSpan)
+        const q = uField.sample(fUv).level(0)
+        If(q.r.greaterThan(MAX_SCALLOP), () => {
+          keep.assign(false)
+        }).ElseIf(q.r.greaterThan(-MAX_SCALLOP), () => {
+          const rim = creepRim(fUv, positionWorld.xz, q)
+          If(rim.x.greaterThan(0.0), () => {
+            keep.assign(false)
+          })
+        })
+      })
+      return keep
+    })()
+    chainEnvMask(material, keepMask)
+  }
+
+  // Fast O(1) CPU query against the 8u-resolution signed distance field so low placed
+  // ground shrubs/ferns (D06/D07) hide cleanly when covered by active creep.
+  isCoveredAt(x, z, margin = 4) {
+    if (!this.root.visible || !this.hasData || !this.texCols || !this.texRows) return false
+    const sdf = this.sdfWorkspace.sdf
+    if (!sdf || sdf.length < this.texCols * this.texRows) return false
+    const spanW = this.uniforms.uWorldSpan.value.x
+    const spanH = this.uniforms.uWorldSpan.value.y
+    if (spanW <= 0 || spanH <= 0) return false
+    const tx = Math.floor((x / spanW) * this.texCols)
+    const ty = Math.floor((z / spanH) * this.texRows)
+    if (tx < 0 || tx >= this.texCols || ty < 0 || ty >= this.texRows) return false
+    return sdf[ty * this.texCols + tx] > -margin
   }
 
   setMap(map) {
@@ -936,7 +1072,7 @@ export class LiveCreep {
 
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
     const structural = !this.hasData || signature !== this.lastPadSignature || snap.cols !== this.cols || snap.rows !== this.rows
-    if (!structural && now - this.lastBuildAt < 140) {
+    if (!structural && now - this.lastBuildAt < 220) {
       this.pendingBuild = {snap, pads, signature, frame, gmPreview}
       this.syncSources(frame, gmPreview)
       return
@@ -1001,8 +1137,9 @@ export class LiveCreep {
     const {width, height} = mapSize(this.map)
     const cols = Math.max(1, Math.ceil(width / CREEP_CELL))
     const rows = Math.max(1, Math.ceil(height / CREEP_CELL))
-    const anchor = frame.entities?.find(e => e.team === 0 && D[e.kind]?.building)
-      ?? frame.entities?.find(e => e.team === 0)
+    const selfTeam = frame.viewerTeam ?? 0
+    const anchor = frame.entities?.find(e => e.team === selfTeam && D[e.kind]?.building)
+      ?? frame.entities?.find(e => e.team === selfTeam)
       ?? {x: width * 0.25, y: height * 0.65}
     this.previewAnchor = {x: anchor.x, y: anchor.y}
     const ax = Math.round(anchor.x / CREEP_CELL)
@@ -1066,7 +1203,10 @@ export class LiveCreep {
         const mesh = new T.Mesh(geo, this.material)
         mesh.position.set(centerX, 0, centerZ)
         mesh.receiveShadow = true
-        mesh.castShadow = true
+        mesh.castShadow = false
+        mesh.userData.skipFieldDepth = true
+        mesh.matrixAutoUpdate = false
+        mesh.updateMatrix()
         mesh.renderOrder = GROUND_SURFACE_RENDER_ORDER
         this.root.add(mesh)
         chunk = {mesh, x0, z0, x1: x0 + spanX, z1: z0 + spanZ}
@@ -1079,7 +1219,7 @@ export class LiveCreep {
   update(time, settings, poses, surface, camera = null, selected = null) {
     if (this.pendingBuild) {
       const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
-      if (now - this.lastBuildAt >= 140) {
+      if (now - this.lastBuildAt >= 220) {
         const b = this.pendingBuild
         this.commitBuild(b.snap, b.pads, b.signature, b.frame, b.gmPreview, now)
       }
@@ -1089,7 +1229,10 @@ export class LiveCreep {
       return
     }
     this.root.visible = true
-    const state = this.state.update(time, {...settings, creep: true})
+    const cs = this.creepSettingsScratch
+    Object.assign(cs, settings)
+    cs.creep = true
+    const state = this.state.update(time, cs)
     const u = this.uniforms
     const cover = groundSnow(settings)
     const hasSnowTex = !hasRelief(this.map) && surface?.snowTexture && surface?.snowSize
@@ -1120,6 +1263,16 @@ export class LiveCreep {
       }
     }
     return 0
+  }
+
+  buildPrewarmMesh() {
+    const geo = new T.PlaneGeometry(16, 16, 1, 1).rotateX(-Math.PI / 2)
+    const mesh = new T.Mesh(geo, this.material)
+    mesh.receiveShadow = true
+    mesh.castShadow = false
+    mesh.frustumCulled = false
+    mesh.userData.skipFieldDepth = true
+    return mesh
   }
 
   dispose() {

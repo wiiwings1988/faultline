@@ -35,15 +35,16 @@ import {shoreline} from './geometry.mjs'
 import {groundSnow} from '../terrain/snowpack.ts'
 import {createWindTsl, createWindUniforms, updateWindUniforms} from '../weather/wind-shader.mjs'
 import {asUniformNode} from '../tsl-material.mjs'
+import {applyBannerAssignments, evalRacialBannerClothTsl, resolveBannerAssignments} from '../racial-banners.mjs'
 
 const random = seed => () => ((seed = Math.imul(seed, 1664525) + 1013904223 | 0) >>> 0) / 4294967296
 const tau = Math.PI * 2
 
 class Builder {
-  p = []; c = []; root = []; lever = []; kind = []; scale = []; ix = []
-  vertex(p, color, root, lever, kind = 0, scale = 1) {
+  p = []; c = []; root = []; lever = []; kind = []; scale = []; race = []; ix = []
+  vertex(p, color, root, lever, kind = 0, scale = 1, race = 0) {
     const n = this.p.length / 3
-    this.p.push(...p); this.c.push(...color); this.root.push(...root); this.lever.push(...lever); this.kind.push(kind); this.scale.push(scale)
+    this.p.push(...p); this.c.push(...color); this.root.push(...root); this.lever.push(...lever); this.kind.push(kind); this.scale.push(scale); this.race.push(race)
     return n
   }
   quad(a, b, c, d) {this.ix.push(a, b, d, a, d, c)}
@@ -65,6 +66,7 @@ class Builder {
       g.setAttribute('shoreLever', new T.Float32BufferAttribute(this.lever, 2))
       g.setAttribute('shoreKind', new T.Float32BufferAttribute(this.kind, 1))
       g.setAttribute('shoreScale', new T.Float32BufferAttribute(this.scale, 1))
+      g.setAttribute('bannerRace', new T.Float32BufferAttribute(this.race, 1))
     }
     g.computeVertexNormals(); g.computeBoundingSphere()
     return g
@@ -88,10 +90,12 @@ export function buildShoreClothMaterial(uniforms, {stormMode = false} = {}) {
   const aLever = attribute('shoreLever', 'vec2')
   const aKind = attribute('shoreKind', 'float')
   const aScale = attribute('shoreScale', 'float')
+  const aBannerRace = attribute('bannerRace', 'float')
 
   const vType = varying(aKind, 'vShoreType')
   const vHeight = varying(positionGeometry.y.sub(aAnchor.y), 'vShoreHeight')
   const vChart = varying(aLever, 'vShoreChart')
+  const vBannerRace = varying(aBannerRace, 'vShoreBannerRace')
 
   material.positionNode = Fn(() => {
     const p = positionLocal
@@ -145,14 +149,7 @@ export function buildShoreClothMaterial(uniforms, {stormMode = false} = {}) {
     const vCol = vertexColor().rgb
     const grassCol0 = vCol.mul(float(0.72).add(smoothstep(0.3, 18.0, vHeight).mul(0.38)))
     const grassCol = mix(grassCol0, grassCol0.mul(vec3(1.23, 0.98, 0.61)), uArid.mul(0.68))
-
-    const h = abs(vChart.y.sub(0.51))
-    const bar = abs(vChart.x.add(h.mul(0.30)).sub(0.41))
-    const edge = float(1.0).sub(smoothstep(0.033, 0.053, bar))
-      .add(float(1.0).sub(smoothstep(0.008, 0.026, abs(bar.sub(0.119)))).mul(0.86))
-    const mark = clamp(edge, 0.0, 1.0).mul(smoothstep(0.021, 0.144, h.add(0.02))).mul(float(1.0).sub(smoothstep(0.39, 0.41, h)))
-    const flagCol = mix(vCol, vec3(0.935, 0.676, 0.374), mark.mul(0.86))
-      .mul(float(0.90).add(sin(vChart.x.mul(141.0).add(sin(vChart.y.mul(233.0)))).mul(0.09)))
+    const flagCol = evalRacialBannerClothTsl(vCol, vChart, vBannerRace)
 
     return vec4(select(vType.lessThan(0.5), grassCol, flagCol), 1.0)
   })()
@@ -174,6 +171,9 @@ function clearOfSites(x, z) {return !mapLayout('coastal').homes.concat(mapLayout
 /** 03.3 shore model construction, located by public shoreline/blocker data. */
 export class CoastalShore {
   snowAnchors = []
+  flagSites = []
+  flagRecords = []
+  bannerSig = ''
   constructor(root, wind) {
     this.wind = wind; this.root = new T.Group(); this.root.name = 'coastal.original-segmented-shore'; root.add(this.root)
     this.uniforms = {...createWindUniforms(), shoreArid: uniform(0)}
@@ -219,13 +219,17 @@ export class CoastalShore {
       tube(x, top * 0.51, z, 0.84 * s, 1.5 * s, top * 1.03, 7, metal); tube(x, 4, z, 2.6, 4.2, 9, 8, dark)
       for (const f of [0.18, 0.54, 0.66, 0.962, 1.017]) tube(x, f * top, z, 1.6, 1.8, 1.8, 7, f > 0.9 ? topMetal : oxide)
       for (const d of [-1, 1]) {rod([x + d * 9, 1, z], [x, 23 * s, z], 0.71, dark); rod([x, top * 0.61, z], [x + d * 14, 2, z + d * 2], 0.245, metal)}
+      const start = b.p.length / 3, shades = [], hoist = []
       let previous
       for (let j = 0; j <= 19; j++) {
         const row = [], v = j / 19
         for (let i = 0; i <= 41; i++) {
           const u = i / 41, a = 1.09 * Math.sin(v * 29.4), u2 = u + 0.028 * Math.sin(v * 12 + n) * u ** 3, droop = (5.1 + 0.87 * a) * Math.sin(u * Math.PI * 0.88)
-          const color = (i < 2 ? new T.Color(0xe7b577) : tone.clone()).multiplyScalar((j > 0 && j < 19 ? 0.92 : 0.44) + 0.12 * seed()).toArray()
-          row.push(b.vertex([x + 0.5 + u2 * 67 * s, top * 0.963 - v * 24 * s - droop * s + u * u * 1.2 * a * s, z - u * 67 * s * 0.235], color, [x, top * 0.963, z], [u, v], 1, s))
+          const shade = (j > 0 && j < 19 ? 0.92 : 0.44) + 0.12 * seed()
+          const color = (i < 2 ? new T.Color(0xe7b577) : tone.clone()).multiplyScalar(shade).toArray()
+          shades.push(shade)
+          hoist.push(i < 2 ? 1 : 0)
+          row.push(b.vertex([x + 0.5 + u2 * 67 * s, top * 0.963 - v * 24 * s - droop * s + u * u * 1.2 * a * s, z - u * 67 * s * 0.235], color, [x, top * 0.963, z], [u, v], 1, s, 0))
           if (!i || !j) continue
           const tail = 0.805 + 0.148 * Math.sin(43 * v + n) + 0.042 * Math.sin(v * 24) + 0.083 * seed()
           if (u > tail || ((j === 6 || j === 13 || j === 14) && u > 0.51 + 0.13 * seed()) || holes.some(([a, c, w, h]) => Math.hypot((u - a) / w, (v - c) / h) < 0.85 + 0.3 * seed()) || (j === 19 && i > 11 && seed() < 0.36)) continue
@@ -233,6 +237,14 @@ export class CoastalShore {
         }
         previous = row
       }
+      this.flagSites.push({x, z})
+      this.flagRecords.push({
+        start,
+        count: shades.length,
+        variant: n,
+        hoist: Uint8Array.from(hoist),
+        shades: Float32Array.from(shades),
+      })
     }
     for (const [i, p] of mapLayout('coastal').rocks.entries()) {
       if (i % 2) continue
@@ -250,10 +262,19 @@ export class CoastalShore {
     this.masts.castShadow = this.masts.receiveShadow = true
     this.root.add(this.masts)
     this.counts = {tufts, blades, flags, vertices: b.p.length / 3, triangles: b.ix.length / 3}
+    this.syncBanners(null)
+  }
+  syncBanners(frame) {
+    if (!this.flagSites.length) return
+    const {sig, list} = resolveBannerAssignments(this.flagSites, {layout: mapLayout('coastal'), frame})
+    if (sig === this.bannerSig) return
+    this.bannerSig = sig
+    applyBannerAssignments(this.mesh.geometry, this.flagRecords, list)
   }
   update(time, settings = {}) {
     this.root.visible = settings.vegetation !== false
-    this.uniforms.shoreArid.value = settings.weather === 'sand' ? 1 : Math.min(1, groundSnow(settings))
+    const sandArid = settings.weatherBlend ? settings.weatherBlend.arid : (settings.weather === 'sand' ? 1 : 0)
+    this.uniforms.shoreArid.value = Math.max(sandArid, Math.min(1, groundSnow(settings)))
     updateWindUniforms(this.uniforms, this.wind, time)
   }
   stats() {return {...this.counts}}

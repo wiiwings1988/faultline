@@ -110,7 +110,7 @@ GM 的风貌/天气切换维持同局。独立的“进入所选地图（新局�
 <a id="local-layout"></a>
 ### 3.3 本地布局与原图风貌
 
-地图包和本地文件共用原图解析。主线程在 `TerrainRegion.art` 持有原始地貌编号、地块及装饰记录，模拟线程只接收物理布局和点位。地图包采用有界原始 DEFLATE 解码，地形属性表为定长 zlib 流。新局首帧接入对应布局后再应用[跟随原图](../src/presentation/stage/environment/README.md#跟随原图)，GM 可同局手动覆盖或复原。地图库统计见[关联表](maps/terrain-art/atlas-01/地图风貌关联.csv)。
+地图包和本地文件共用原图解析。主线程在 `TerrainRegion.art` 持有原始地貌编号、地块及装饰记录，模拟线程接收物理布局、点位与地貌标识 `biome`，用水域和可走高地占比调整[天气权重](Faultline-Terrain-Weather.md#battle-weather)。地图包采用有界原始 DEFLATE 解码，地形属性表为定长 zlib 流。新局首帧接入对应布局后再应用[跟随原图](../src/presentation/stage/environment/README.md#跟随原图)，GM 可同局手动覆盖或复原。地图库统计见[关联表](maps/terrain-art/atlas-01/地图风貌关联.csv)。
 
 `local` 由 GM 的本地文件选择器提供数据。选中 SCM、SCX 或项目 JSON 时，`src/platform/local-map.ts` 解码文件并显示尺寸、出生点、矿点和气井数量。只有点击新局按钮才会创建对局。主线程与模拟线程各自从同一份值数据构造 `FieldSurvey`，通过 `stormRegion(map)` 读取布局和高度。候选模拟返回开局快照后，应用才接替当前对局。读取、地图准备或模拟开局报错时在 GM 中提示。当前页面重开沿用所选数据，刷新不保留文件。
 
@@ -180,7 +180,9 @@ GM 的[死亡调试](Combat-Feedback.md#gm)只经 `Session.debugDeath`、`Worker
 
 ### 人族指挥台和生产计划
 
-`src/main.ts` 把 `GameShell`、`ConsoleInput`、`ProductionOrders`、`Session` 与 `WorkerMatch` 接到同一局。无战场深链参数正常打开时，默认进入 `src/presentation/shell/` 提供的前厅主界面，由同一 `Stage` 渲染器按需驱动 `src/presentation/stage/menu-diorama.mjs` 的实时 3D 微缩场景（复用法厂已装载的火蝠 07、机枪兵 12 B2 与工业装甲低模、全息投影站台及轨道行星背景，不另开 WebGL 上下文，也不污染对局场景）：主页采用大面积 3D 留白与左侧悬浮导航及「快速测试」按钮；战役页采用三联竖幅阵营画卷并联动 3D 光影（当前标注剧情暂未开放）；对战页采用左侧种族与编制栏（人类开放，异虫与星灵暂不开放）、正中可 360° 拖动旋转的实时 3D 兵种全息站台及右侧地图库（内置三图或导入本地 SCM/SCX/JSON 并预览二维战术雷达）。从前厅「快速测试」或对战页「开始游戏」进入单局后直接启动时钟开局；`?test=1`（不含 `?menu=1`）与地图/环境深链参数直达战场且不实例化菜单微缩场景。暂停菜单支持重开、切换编制、主动投降（经 `MatchPort.surrender` 写入权威胜负）以及退回对战大厅或主菜单；胜负决出后弹出分页式战绩结算画面（战绩总览 / 部队与设施对比，支持再战一局、返回冻结战场观战、返回大厅或主菜单）。
+从[对战大厅](../src/presentation/ui/README.md#对战大厅-05)选族和选图。单机开局由 `Session` 把席位交给 `WorkerMatch`，联机由房间服组装参战席位。两边都以 `MatchSeatSpec.team` 为玩家编号，`side` 只区分阵营。同阵营的不同玩家也可以分别选人族编制。单机两席混编仍沿用原双人开局的地图出生点、工人数量和电脑逻辑。
+
+`World.rosterFor(team)` 优先读取该席的 `rosterMode`，未指定时回落到原对局默认值。生产、升级、电脑决策和攻击各按执行者的席位取值。玩家的指令卡使用 `Frame.rosterMode`，场上人族的模型、查看面板与阵亡表现使用可见实体或事件主体的编制。资源计划合并所有参战人族所需的模型。战役、快速训练和旧深链仍可不传席位。
 
 战斗区和生产区共用原生按钮、快捷键及玩家快照。`src/presentation/hud/` 负责铸件外框、编队、小地图、通讯、实体检查、调度面板与局内暂停/结算弹窗。三族战斗 HUD 的[立体外壳与材质](../tools/art/hud/20/README.md)使用 `assets/hud/20/`。三族状态窗和多选列表用生命线框，[三维通讯窗](../tools/art/hud/portraits/README.md)按主选单位加载独立的开发期占位模型。旧训练场通讯员、部分图标、弹窗和二维回退复用 `assets/hud/19/`。运行时不引用旧页。
 

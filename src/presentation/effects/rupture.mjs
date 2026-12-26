@@ -1,14 +1,16 @@
 import {Color, DynamicDrawUsage, InstancedMesh, MeshBasicMaterial, Object3D, Vector3} from 'three'
 import {RENDER_ORDER} from '../render-order.mjs'
-import {cloudMaterial} from './cloud.mjs'
+import {cloudMaterial, releaseCloudMaterial} from './cloud.mjs'
 
 const up=new Vector3(0,1,0)
 const burstCount=17, sparkCount=28, clouds=12
 const gravity=14
+const _sharedSparkMat=new MeshBasicMaterial({toneMapped:false})
 function batch(parent,box,name,material,count) {
   const mesh=new InstancedMesh(box,material,count)
   mesh.name=name
   mesh.instanceMatrix.setUsage(DynamicDrawUsage)
+  mesh.frustumCulled=false
   mesh.visible=false
   mesh.raycast=()=>{}
   parent.add(mesh)
@@ -20,7 +22,6 @@ function publish(mesh,count) {
   if(!count) return
   mesh.instanceMatrix.needsUpdate=true
   if(mesh.instanceColor) mesh.instanceColor.needsUpdate=true
-  mesh.computeBoundingSphere()
 }
 
 // Coordinates stay in the stationary frame of the impact. Only
@@ -45,7 +46,7 @@ export class Rupture {
     this.smoke=batch(parent,asset.box,'Soot',cloudMaterial(asset,this.charred?0x5c5652:0x302c29,this.states,style),clouds)
     this.smoke.renderOrder=RENDER_ORDER.VFX_SMOKE
     if(this.charred) return
-    this.sparks=batch(parent,asset.box,'HotFragments',new MeshBasicMaterial({toneMapped:false}),sparkCount)
+    this.sparks=batch(parent,asset.box,'HotFragments',_sharedSparkMat,sparkCount)
     this.sparks.renderOrder=RENDER_ORDER.VFX_GLOW
     this.traces=Array.from({length:sparkCount},(_,i)=>{
       const low=i>=burstCount, source=low?this.contact:port
@@ -124,11 +125,14 @@ export class Rupture {
     }
   }
   dispose() {
-    for(const mesh of [this.smoke,this.sparks]) {
-      if(!mesh) continue
-      mesh.removeFromParent()
-      mesh.material.dispose()
-      mesh.dispose()
+    if(this.smoke) {
+      this.smoke.removeFromParent()
+      releaseCloudMaterial(this.smoke.material)
+      this.smoke.dispose()
+    }
+    if(this.sparks) {
+      this.sparks.removeFromParent()
+      this.sparks.dispose()
     }
   }
 }

@@ -99,14 +99,18 @@ export function buildBasaltMaterial(uniforms, {color, vertexColors = false, cust
       .add(uAlbedo.sample(p.xy.div(180.0)).rgb.mul(w.z))
   }
 
-  const evalBasalt = () => {
-    const wp = positionWorld
-    const wn = normalWorldGeometry
-    const site = uLayout.sample(clamp(wp.xz.div(uMapSize), vec2(0.0), vec2(1.0))).level(0)
-    const grain = terrainGrainTsl(wp.xz)
-    const puddle = uStanding.mul(smoothstep(0.57, 0.80, envNoise21Tsl(wp.xz.mul(0.014)))).mul(smoothstep(0.72, 0.98, wn.y))
-    return {wp, wn, site, grain, puddle}
-  }
+  // Shared per-fragment VarNodes so layout/grain/puddle evaluate ONCE across color/rough/normal/output hooks.
+  const siteVar = uLayout.sample(clamp(positionWorld.xz.div(uMapSize), vec2(0.0), vec2(1.0))).level(0).toVar('basaltSite')
+  const grainVar = terrainGrainTsl(positionWorld.xz).toVar('basaltGrain')
+  const puddleVar = uStanding.mul(smoothstep(0.57, 0.80, envNoise21Tsl(positionWorld.xz.mul(0.014)))).mul(smoothstep(0.72, 0.98, normalWorldGeometry.y)).toVar('basaltPuddle')
+
+  const evalBasalt = () => ({
+    wp: positionWorld,
+    wn: normalWorldGeometry,
+    site: siteVar,
+    grain: grainVar,
+    puddle: puddleVar,
+  })
 
   const baseColorExpr = Fn((_, builder) => {
     if (builder.material?.isShadowPassMaterial) return vec4(1.0)
@@ -152,7 +156,7 @@ export function buildBasaltMaterial(uniforms, {color, vertexColors = false, cust
     const dz = terrainGrainTsl(wp.xz.add(vec2(0.0, 0.55))).sub(terrainGrainTsl(wp.xz.sub(vec2(0.0, 0.55))))
     const dy = terrainGrainTsl(wp.xy.add(vec2(0.0, 0.55))).sub(terrainGrainTsl(wp.xy.sub(vec2(0.0, 0.55))))
     const grainWorld = vec3(dx.mul(-0.44), dy.mul(-0.23).mul(float(1.0).sub(abs(wn.y))), dz.mul(-0.44))
-    const grainView = transformNormalByViewMatrix(grainWorld, cameraViewMatrix)
+    const grainView = cameraViewMatrix.mul(vec4(grainWorld, 0.0)).xyz
     return normalize(safeEnvMaterialNormal().add(grainView.mul(float(1.0).sub(puddle.mul(0.87)))))
   })
 
@@ -186,12 +190,14 @@ export function buildBasaltMaterial(uniforms, {color, vertexColors = false, cust
   material.outputNode = Fn(() => {
     const base = output
     const outCol = base.rgb.toVar()
-    const {wp, grain, puddle} = evalBasalt()
-    If(max(uWet, puddle).greaterThan(0.001), () => {
-      const n = normalWorld
-      const eye = transformNormalByInverseViewMatrix(vec3(0.0, 0.0, 1.0), cameraViewMatrix)
-      const cover = vec2(uWet.mul(float(0.33).add(grain.mul(0.46))), puddle)
-      outCol.addAssign(rainSky(wp.xz, n, eye, STAGE_LIGHT_UNIFORMS.sunDir, shadowMask, cover).mul(float(0.33).add(puddle.mul(0.26))))
+    If(max(uWet, uStanding).greaterThan(0.001), () => {
+      const {wp, grain, puddle} = evalBasalt()
+      If(max(uWet, puddle).greaterThan(0.001), () => {
+        const n = normalWorld
+        const eye = transformNormalByInverseViewMatrix(vec3(0.0, 0.0, 1.0), cameraViewMatrix)
+        const cover = vec2(uWet.mul(float(0.33).add(grain.mul(0.46))), puddle)
+        outCol.addAssign(rainSky(wp.xz, n, eye, STAGE_LIGHT_UNIFORMS.sunDir, shadowMask, cover).mul(float(0.33).add(puddle.mul(0.26))))
+      })
     })
     return vec4(outCol, base.a)
   })()

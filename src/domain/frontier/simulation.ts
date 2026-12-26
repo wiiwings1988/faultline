@@ -3,6 +3,7 @@
 // energy & battery grid (F2), entity walls/gates/auto-garrison & breachable
 // waves (F3), Hero squad RPG & finite POIs (F4), and Campaign/Endless stages
 // with full JSON checkpoint/save serialization (F5).
+import { detAtan2, detCos, detHypot, detSin } from '../../units/det-math.ts'
 import {
   BUILD_DEFS,
   FRONTIER_HZ,
@@ -403,8 +404,8 @@ export class FrontierSimulation {
       const a = (i / roles.length) * Math.PI * 2 + 0.4
       const rad = 52 + (i % 2) * 18
       const st = ENEMY_STATS[role]
-      const x = cx + Math.cos(a) * rad
-      const y = cy + Math.sin(a) * rad
+      const x = cx + detCos(a) * rad
+      const y = cy + detSin(a) * rad
       this.enemies.push({
         id: this.nextId++, role, x, y, hp: st.maxHp, maxHp: st.maxHp,
         angle: Math.PI / 2, moving: false, attacking: false, wild: true, poiId,
@@ -1313,7 +1314,7 @@ export class FrontierSimulation {
       if (score < bestScore) { bestScore = score; best = e }
     }
     if (best) {
-      b.angle = Math.atan2(best.y - b.y, best.x - b.x)
+      b.angle = detAtan2(best.y - b.y, best.x - b.x)
       if (b.attackCooldown <= 0) {
         b.attackCooldown = cd
         b.firing = true
@@ -1754,7 +1755,7 @@ export class FrontierSimulation {
           }
         }
         if (patient) {
-          u.angle = Math.atan2(patient.y - u.y, patient.x - u.x)
+          u.angle = detAtan2(patient.y - u.y, patient.x - u.x)
           u.healingTarget = patient.id
           if (u.attackCooldown <= 0) {
             u.attackCooldown = st.cdTicks
@@ -1777,7 +1778,7 @@ export class FrontierSimulation {
       }
 
       if (target) {
-        u.angle = Math.atan2(target.y - u.y, target.x - u.x)
+        u.angle = detAtan2(target.y - u.y, target.x - u.x)
         if (u.attackCooldown <= 0) {
           const cdMult = buffed ? 0.68 : 1
           u.attackCooldown = Math.max(5, Math.round(st.cdTicks * cdMult))
@@ -1798,14 +1799,14 @@ export class FrontierSimulation {
         }
       } else if (u.route.length) {
         const next = u.route[0]
-        u.angle = Math.atan2(next.y - u.y, next.x - u.x)
+        u.angle = detAtan2(next.y - u.y, next.x - u.x)
         u.moving = true
         if (advancePoint(u, next, speed)) u.route.shift()
       } else if (u.squad && this.squadOrder === 'attack') {
         // Chase nearby enemy within 260 of attack point.
         const near = this.enemies.find(e => distance(e, {x: this.squadOrderX, y: this.squadOrderY}) < 240)
         if (near && distance(u, near) > engageRange * 0.85) {
-          u.angle = Math.atan2(near.y - u.y, near.x - u.x)
+          u.angle = detAtan2(near.y - u.y, near.x - u.x)
           u.moving = true
           advancePoint(u, near, speed)
         }
@@ -1819,7 +1820,7 @@ export class FrontierSimulation {
       for (let j = i + 1; j < this.units.length; j++) {
         const b = this.units[j]
         if (b.downed) continue
-        const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy)
+        const dx = b.x - a.x, dy = b.y - a.y, d = detHypot(dx, dy)
         if (d > 0.1 && d < 24) {
           const push = (24 - d) * 0.12
           a.x -= (dx / d) * push; a.y -= (dy / d) * push
@@ -1949,12 +1950,12 @@ export class FrontierSimulation {
           if (d <= st.range) {
             this.enemyHitUnit(e, nearUnit, st)
           } else {
-            e.angle = Math.atan2(nearUnit.y - e.y, nearUnit.x - e.x)
+            e.angle = detAtan2(nearUnit.y - e.y, nearUnit.x - e.x)
             e.moving = true
             advancePoint(e, nearUnit, st.speed)
           }
         } else if (distance(e, {x: e.homeX, y: e.homeY}) > 26) {
-          e.angle = Math.atan2(e.homeY - e.y, e.homeX - e.x)
+          e.angle = detAtan2(e.homeY - e.y, e.homeX - e.x)
           e.moving = true
           advancePoint(e, {x: e.homeX, y: e.homeY}, st.speed * 0.85)
         }
@@ -1979,7 +1980,7 @@ export class FrontierSimulation {
       }
 
       if (nearSoldier && e.role !== 'breacher' && distance(e, nearSoldier) < 160) {
-        e.angle = Math.atan2(nearSoldier.y - e.y, nearSoldier.x - e.x)
+        e.angle = detAtan2(nearSoldier.y - e.y, nearSoldier.x - e.x)
         e.moving = true
         advancePoint(e, nearSoldier, st.speed)
         continue
@@ -1994,15 +1995,15 @@ export class FrontierSimulation {
       }
       if (e.route.length) {
         const next = e.route[0]
-        e.angle = Math.atan2(next.y - e.y, next.x - e.x)
+        e.angle = detAtan2(next.y - e.y, next.x - e.x)
         e.moving = true
         if (advancePoint(e, next, st.speed)) e.route.shift()
       } else if (bTarget) {
-        e.angle = Math.atan2(bTarget.y - e.y, bTarget.x - e.x)
+        e.angle = detAtan2(bTarget.y - e.y, bTarget.x - e.x)
         e.moving = true
         advancePoint(e, bTarget, st.speed)
       } else if (hq) {
-        e.angle = Math.atan2(hq.y - e.y, hq.x - e.x)
+        e.angle = detAtan2(hq.y - e.y, hq.x - e.x)
         e.moving = true
         advancePoint(e, hq, st.speed)
       }
@@ -2022,11 +2023,11 @@ export class FrontierSimulation {
   private distToBuilding(p: FrontierPoint, b: Building): number {
     const dx = Math.max(0, Math.abs(p.x - b.x) - b.width / 2)
     const dy = Math.max(0, Math.abs(p.y - b.y) - b.height / 2)
-    return Math.hypot(dx, dy)
+    return detHypot(dx, dy)
   }
 
   private enemyHitUnit(e: EnemyUnit, u: CombatUnit, st: typeof ENEMY_STATS[FrontierEnemyRole]): void {
-    e.angle = Math.atan2(u.y - e.y, u.x - e.x)
+    e.angle = detAtan2(u.y - e.y, u.x - e.x)
     e.attacking = true
     if (e.attackCooldown > 0) return
     e.attackCooldown = st.cdTicks
@@ -2036,7 +2037,7 @@ export class FrontierSimulation {
   }
 
   private enemyHitBuilding(e: EnemyUnit, b: Building, st: typeof ENEMY_STATS[FrontierEnemyRole]): void {
-    e.angle = Math.atan2(b.y - e.y, b.x - e.x)
+    e.angle = detAtan2(b.y - e.y, b.x - e.x)
     e.attacking = true
     if (e.attackCooldown > 0) return
     e.attackCooldown = st.cdTicks

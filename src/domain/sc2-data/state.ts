@@ -1,5 +1,6 @@
 // PLACEHOLDER_SC2: Per-actor runtime state & deterministic helpers for SC2 XML data-driven units.
 import type { Navigation } from '../path.ts'
+import type { MatchWeather } from '../battle-weather.ts'
 import { MissilePods, type MarauderKit } from '../../units/missile-pods.ts'
 import { ANVIL } from '../../units/anvil.ts'
 import { HZ, type CheatSnapshot, type CreepFieldLike, type DamageKind, type FX, type Kind, type MapId, type PodCue, type Pos, type RosterMode } from '../shared.ts'
@@ -17,18 +18,21 @@ export type CliffJump = {start: Pos, end: Pos}
 /** Acyclic structural view of World consumed by sc2-data runtime modules. */
 export interface Sc2WorldHost<TActor = unknown> {
   readonly tick: number
-  readonly rosterMode: RosterMode
+  rosterFor(team: number): RosterMode
   readonly marauderKit: MarauderKit
   readonly map: MapId
   readonly nav: Navigation
   readonly creep: CreepFieldLike & { hasCreepAt(x: number, y: number): boolean }
-  readonly upgrades: readonly [Set<string>, Set<string>]
+  readonly weather?: MatchWeather
+  readonly upgrades: readonly Set<string>[]
   readonly cheats?: Readonly<CheatSnapshot>
   actors: TActor[]
   add(kind: Kind, team: number, p: Pos): TActor
   find(id?: number): TActor | undefined
   findAny(id?: number): TActor | undefined
   canTarget(viewerTeam: number, target: TActor): boolean
+  isEnemy(a: number, b: number): boolean
+  isAlly(a: number, b: number): boolean
   hasMirrorArmor(unit: TActor): boolean
   emit(
     type: FX['type'],

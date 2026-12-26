@@ -68,9 +68,12 @@ export class PackFire {
   constructor(view, id) {
     this.view = view
     const volume = view.settings.volume
-    const material = buildPackFireMaterial(volume, (id * 0.618034) % 1)
-    const mesh = this.mesh = new Mesh(volume.box, material)
+    this.material = buildPackFireMaterial(volume, (id * 0.618034) % 1)
+    this.age = this.material.uniforms.age
+    const mesh = this.mesh = new Mesh(volume.box, this.material)
     mesh.name = 'Reaper damaged pack'
+    // This volume follows the dying body but owns its own shader and fade.
+    mesh.userData.skipRemains = true
     mesh.renderOrder = RENDER_ORDER.VFX_FLAME
     mesh.raycast = () => {}
     mesh.visible = false
@@ -89,10 +92,10 @@ export class PackFire {
     const h = 1.02 + 0.08 * Math.sin(age * 28)
     mesh.position.y += h * 0.5 - 0.13
     mesh.scale.set(0.81, h, 0.81)
-    mesh.material.uniforms.age.value = age
+    this.age.value = age
   }
   dispose() {
     this.mesh.removeFromParent()
-    this.mesh.material.dispose()
+    this.material.dispose()
   }
 }

@@ -1,5 +1,5 @@
-import type {Control, GroupAction, HudView, InputPort} from '../application/contracts.ts'
-import type {AiProfile, Kind, Entity, Pos, Frame, MapId, Scenario, RosterMode, Sc2Race} from '../domain/shared.ts'
+import type {ChatChannelScope, Control, GroupAction, HudView, InputPort, TacticalPingKind} from '../application/contracts.ts'
+import type {AiProfile, Kind, Entity, Pos, Frame, MapId, MatchSeatSpec, Scenario, RosterMode, Sc2Race} from '../domain/shared.ts'
 import {ProductionSettings, type Plan, type PlanView} from './production-settings.ts'
 
 type Orders = {actions(tab: Kind): Control[], dispatch(tab: Kind, id: string): void, configure(value: Plan): void}
@@ -23,7 +23,7 @@ export const matchTab = (e: Entity, tab: Kind) =>
 export class ConsoleInput {
   shelled = false
   navigate?: (target: 'home' | 'versus') => void
-  onOpenCheatBar?: () => boolean
+  onOpenCheatBar?: (forcedScope?: ChatChannelScope) => boolean
   onCloseCheatBar?: () => void
   private tab?: Kind
   private settings = new ProductionSettings()
@@ -62,10 +62,11 @@ export class ConsoleInput {
     playerRace?: Sc2Race,
     aiRace?: Sc2Race,
     aiProfile?: AiProfile,
+    seats?: readonly MatchSeatSpec[],
   ): void {
     this.close()
     this.opening = true
-    if (this.port.launch) this.port.launch(scenario, map, mapName, rosterMode, playerRace, aiRace, aiProfile)
+    if (this.port.launch) this.port.launch(scenario, map, mapName, rosterMode, playerRace, aiRace, aiProfile, seats)
     else this.port.selectMap(map)
   }
   leave(): void {
@@ -73,12 +74,19 @@ export class ConsoleInput {
     this.onCloseCheatBar?.()
     this.port.leave?.()
   }
-  openCheatBar(): boolean {
+  openCheatBar(forcedScope?: ChatChannelScope): boolean {
     if (this.shelled || !this.port.ready || this.port.modal || this.port.frame.winner !== null) return false
-    return Boolean(this.onOpenCheatBar?.())
+    return Boolean(this.onOpenCheatBar?.(forcedScope))
   }
   closeCheatBar(): void {
     this.onCloseCheatBar?.()
+  }
+  sendChat(text: string, scope: ChatChannelScope, targetTeam?: number): void {
+    if (this.port.sendChat) this.port.sendChat(text, scope, targetTeam)
+    else this.port.debugCheat?.(text)
+  }
+  sendTacticalPing(pos: Pos, kind?: TacticalPingKind, hit?: Entity): void {
+    this.port.sendTacticalPing?.(pos, kind, hit)
   }
 
   // A tap pins the full panel. A held chord (` in SC2, B in legacy) borrows the command deck.
@@ -110,7 +118,8 @@ export class ConsoleInput {
     const tab = this.tab
     if (!tab) return view
     const tabs = this.tabs
-    const sites = view.frame.entities.filter(e => e.team === 0 && matchTab(e, tab))
+    const selfTeam = view.frame.viewerTeam ?? 0
+    const sites = view.frame.entities.filter(e => e.team === selfTeam && matchTab(e, tab))
     const actions = this.orders.actions(tab)
     return {...view, actions, production: {quick: !!this.quick, tab, tabs, sites, actions}}
   }
@@ -138,7 +147,8 @@ export class ConsoleInput {
       if (this.tab) { this.playSound?.('uiClose'); return this.close() }
       const tabs = this.tabs
       const e = this.port.chosen[0]
-      this.tab = tabs.find(k => e?.team === 0 && matchTab(e, k)) ?? tabs[0]
+      const selfTeam = this.port.frame?.viewerTeam ?? 0
+      this.tab = tabs.find(k => e?.team === selfTeam && matchTab(e, k)) ?? tabs[0]
       this.playSound?.('uiTab')
       return
     }

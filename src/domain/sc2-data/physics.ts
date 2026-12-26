@@ -1,9 +1,10 @@
 // PLACEHOLDER_SC2: SC2 CUnit kinematics (Speed, Acceleration, TurningRate) & PushPriority soft separation.
+import { detAtan2, detCos, detHypot, detSin } from '../../units/det-math.ts'
 import type { Actor } from '../actor.ts'
 import { ANVIL } from '../../units/anvil.ts'
 import { GHOST } from '../../units/ghost.ts'
 import { clearOf, distance, type Disk } from '../path.ts'
-import { D, HZ, REAPER_VAULT_SPEED_SCALE, hasRelief, isOnSc2Creep, mapSize, stormRegion, type Pos } from '../shared.ts'
+import { D, HZ, REAPER_VAULT_SPEED_SCALE, hasRelief, isCombatTeam, isOnSc2Creep, mapSize, stormRegion, type Pos } from '../shared.ts'
 import { SC2_GAMEDATA, type Sc2TurretData, type Sc2UnitData } from '../../units/sc2-gamedata.generated.ts'
 import {
   DT_REAL, copyPos, gameAccelToWorld, gameSpeedToWorld, gameTurnToRadPerTick, gridToWorld, wrapAngle,
@@ -56,24 +57,34 @@ export function obstaclePaddingFor(e: Actor): number {
   return Math.max(6, Math.min(30, Math.floor(r * 0.92)))
 }
 
-const GROUND_COLLIDE_LAYERS = ['Ground', 'Colossus', 'Larva', 'Locust'] as const
-const DEFAULT_GROUND_COLLIDE: readonly string[] = ['Ground', 'Locust']
+const GROUND_COLLIDE_BITS: Record<string, number> = {
+  Ground: 1,
+  Colossus: 2,
+  Larva: 4,
+  Locust: 8,
+}
+const DEFAULT_GROUND_COLLIDE_MASK = 1 | 8
+const UNIT_COLLIDE_MASK_CACHE = new Map<string, number>()
 
-function groundCollideFlags(e: Actor): readonly string[] {
-  if (e.sc2Data) {
-    const u = SC2_GAMEDATA.units[e.sc2Data.unitId]
-    if (u && u.collide.length > 0) return u.collide
+function groundCollideMask(e: Actor): number {
+  if (!e.sc2Data) return DEFAULT_GROUND_COLLIDE_MASK
+  const uid = e.sc2Data.unitId
+  const cached = UNIT_COLLIDE_MASK_CACHE.get(uid)
+  if (cached !== undefined) return cached
+  const u = SC2_GAMEDATA.units[uid]
+  let mask = DEFAULT_GROUND_COLLIDE_MASK
+  if (u && u.collide.length > 0) {
+    mask = 0
+    for (let i = 0; i < u.collide.length; i++) {
+      mask |= GROUND_COLLIDE_BITS[u.collide[i]] ?? 0
+    }
   }
-  return DEFAULT_GROUND_COLLIDE
+  UNIT_COLLIDE_MASK_CACHE.set(uid, mask)
+  return mask
 }
 
 export function groundUnitsCollide(a: Actor, b: Actor): boolean {
-  const ca = groundCollideFlags(a)
-  const cb = groundCollideFlags(b)
-  for (const layer of GROUND_COLLIDE_LAYERS) {
-    if (ca.includes(layer) && cb.includes(layer)) return true
-  }
-  return false
+  return (groundCollideMask(a) & groundCollideMask(b)) !== 0
 }
 
 function pushPriorityOf(e: Actor): number {
@@ -100,9 +111,9 @@ function isStationaryBlocker(other: Actor): boolean {
 
 export class Sc2Physics {
   private readonly world: WorldRef
-  private readonly teamCatalogs: readonly [Sc2TeamCatalog, Sc2TeamCatalog]
+  private readonly teamCatalogs: readonly Sc2TeamCatalog[]
 
-  constructor(world: WorldRef, teamCatalogs: readonly [Sc2TeamCatalog, Sc2TeamCatalog]) {
+  constructor(world: WorldRef, teamCatalogs: readonly Sc2TeamCatalog[]) {
     this.world = world
     this.teamCatalogs = teamCatalogs
   }
@@ -239,11 +250,11 @@ export class Sc2Physics {
 
     let maxSpread = 0
     for (const e of group) {
-      const d = Math.hypot(e.x - cx, e.y - cy)
+      const d = detHypot(e.x - cx, e.y - cy)
       if (d > maxSpread) maxSpread = d
     }
 
-    const clickDist = Math.hypot(target.x - cx, target.y - cy)
+    const clickDist = detHypot(target.x - cx, target.y - cy)
     const compactRadius = Math.sqrt(group.length) * avgDiameter * 0.58
 
     // Cohesive parallel translation when kiting / marching further than cluster radius
@@ -259,7 +270,7 @@ export class Sc2Physics {
             const rad = ring * avgDiameter * 0.96
             for (let j = 0; j < count; j++) {
               const ang = (j * 2 * Math.PI) / count + (ring % 2) * 0.26
-              const cand = slot(p.x + rad * Math.cos(ang), p.y + rad * Math.sin(ang))
+              const cand = slot(p.x + rad * detCos(ang), p.y + rad * detSin(ang))
               if (isSlotOpen(cand, assigned)) {
                 found = cand
                 break
@@ -281,7 +292,7 @@ export class Sc2Physics {
       const rad = ring * avgDiameter
       for (let j = 0; j < count && slots.length < group.length; j++) {
         const ang = (j * 2 * Math.PI) / count + (ring % 2) * 0.26
-        const cand = slot(target.x + rad * Math.cos(ang), target.y + rad * Math.sin(ang))
+        const cand = slot(target.x + rad * detCos(ang), target.y + rad * detSin(ang))
         if (!isSlotOpen(cand, slots)) continue
         slots.push(cand)
       }
@@ -311,11 +322,12 @@ export class Sc2Physics {
     return result
   }
 
-  /** Effective world speed (world units / real-sec) from CUnit.Speed + upgrades + active CBehaviorBuffs + Zerg Creep / Zealot Charge. */
-  effectiveMaxWorldSpeed(e: Actor): number {
+  /** Effective world speed (world units / real-sec) from CUnit.Speed + upgrades + active CBehaviorBuffs + Zerg Creep / Zealot Charge.
+   * Pure read-only by default so Observer snapshot projection (`describePresentation`) never mutates simulation state. */
+  effectiveMaxWorldSpeed(e: Actor, allowChargeTrigger = false): number {
     const state = e.sc2Data
     const unit = state && SC2_GAMEDATA.units[state.unitId]
-    const ghost01A = e.kind === 'sc2_ghost' && this.world.rosterMode === 'custom'
+    const ghost01A = e.kind === 'sc2_ghost' && this.world.rosterFor(e.team) === 'custom'
     if (!state || !unit) {
       if (ghost01A) return GHOST.speed
       return state?.anvil ? ANVIL.speed : D[e.kind].speed
@@ -323,7 +335,7 @@ export class Sc2Physics {
     // Scale only the chassis so team upgrades, buffs and slows still apply once.
     const chassis = ghost01A ? GHOST_GAME_SPEED / unit.speed
       : state.anvil ? ANVIL_GAME_SPEED / unit.speed : 1
-    const baseSpeed = (e.team === 0 || e.team === 1)
+    const baseSpeed = isCombatTeam(e.team)
       ? this.teamCatalogs[e.team].unitSpeed(unit.id)
       : unit.speed
     let gameSpeed = Math.max(0, baseSpeed * chassis * state.moveSpeedMultiplier + state.moveSpeedBonus)
@@ -335,10 +347,11 @@ export class Sc2Physics {
       gameSpeed *= unit.speedMultiplierCreep
     }
     // Protoss Zealot Charge sprint when closing on an enemy with Charge researched
-    if (unit.id === 'Zealot' && e.focus !== undefined && (e.team === 0 || e.team === 1)) {
+    if (unit.id === 'Zealot' && e.focus !== undefined && isCombatTeam(e.team)) {
       if (e.spellAnim === 'Charge' && e.spellTicks > 0) {
         gameSpeed = Math.max(gameSpeed * 2.1, 4.725)
       } else if (
+        allowChargeTrigger &&
         this.teamCatalogs[e.team].hasXmlUpgrade('Charge') &&
         (e.abilityCds.get('charge') ?? 0) <= 0
       ) {
@@ -362,7 +375,7 @@ export class Sc2Physics {
   // A slowed heavy can legitimately advance less than .25 per tick. Use
   // the same progress floor for separation and the 12-tick route check.
   private minimumProgress(e: Actor, speed: number): number {
-    if (e.kind !== 'sc2_marauder' || this.world.rosterMode !== 'custom' || speed <= 0) return 0.25
+    if (e.kind !== 'sc2_marauder' || this.world.rosterFor(e.team) !== 'custom' || speed <= 0) return 0.25
     return Math.min(0.25, speed * DT_REAL * 0.5)
   }
 
@@ -382,16 +395,17 @@ export class Sc2Physics {
     const unit: Sc2UnitData | undefined = SC2_GAMEDATA.units[state.unitId]
     if (!unit || e.burrowed) return distance(e, p) <= reach + 4
 
-    const maxSpeed = this.effectiveMaxWorldSpeed(e)
-    if (maxSpeed <= 0) {
+    const baseSpeed = this.effectiveMaxWorldSpeed(e, true)
+    if (baseSpeed <= 0) {
       state.currentSpeed = 0
       return distance(e, p) <= reach + 4
     }
 
     if (e.flying || unit.plane === 'air') {
-      return this.stepAirMove(e, unit, p, reach, maxSpeed)
+      return this.stepAirMove(e, unit, p, reach, baseSpeed)
     }
 
+    const maxSpeed = baseSpeed * (this.world.weather?.groundFactor(e) ?? 1)
     const nav = this.world.nav
     const route = e.route
     const d = distance(e, p)
@@ -464,7 +478,7 @@ export class Sc2Physics {
 
     let remAngle = 0
     if (delta > 0.1) {
-      const desiredYaw = Math.atan2(pt.y - e.y, pt.x - e.x)
+      const desiredYaw = detAtan2(pt.y - e.y, pt.x - e.x)
       remAngle = this.turnToward(e, desiredYaw, false)
     }
 
@@ -474,7 +488,7 @@ export class Sc2Physics {
     // Low-acceleration vehicles bank/slow slightly during sharp turns; high-accel infantry pivot at full speed
     const turnScale = unit.acceleration >= 400 || remAngle < 0.85
       ? 1
-      : Math.max(0.35, Math.cos(remAngle * 0.65))
+      : Math.max(0.35, detCos(remAngle * 0.65))
     const step = state.currentSpeed * turnScale * DT_REAL
 
     const ratio = Math.min(1, step / Math.max(0.001, delta))
@@ -530,22 +544,39 @@ export class Sc2Physics {
     const hasAnyDataDriven = units.some(u => !!u.sc2Data)
     if (!hasAnyDataDriven) return
 
+    const n = units.length
+    const radii = new Float64Array(n)
+    const masks = new Uint8Array(n)
+    let maxRadius = 0
+    for (let i = 0; i < n; i++) {
+      const r = sepRadiusWorld(units[i])
+      radii[i] = r
+      if (r > maxRadius) maxRadius = r
+      masks[i] = groundCollideMask(units[i])
+    }
+    const maxPairDist = maxRadius * 2.04
+
     for (let pass = 0; pass < 4; pass++) {
       let anyContact = false
-      for (let i = 0; i < units.length; i++) {
+      for (let i = 0; i < n; i++) {
         const a = units[i]
+        const ra = radii[i]
+        const ma = masks[i]
+        const aMov = a.moving
+        const aSc2 = a.sc2Data
         for (let j = 0; j < i; j++) {
           const b = units[j]
-          if (!a.moving && !b.moving) continue
-          if (!a.sc2Data && !b.sc2Data) continue
-          if (!groundUnitsCollide(a, b)) continue
+          if (!aMov && !b.moving) continue
+          if (!aSc2 && !b.sc2Data) continue
+          const dx = a.x - b.x
+          if (dx > maxPairDist || dx < -maxPairDist) continue
+          const dy = a.y - b.y
+          if (dy > maxPairDist || dy < -maxPairDist) continue
+          if ((ma & masks[j]) === 0) continue
 
-          const ra = sepRadiusWorld(a)
-          const rb = sepRadiusWorld(b)
+          const rb = radii[j]
           const engagedPair = a.focus === b.id || b.focus === a.id
           const minDist = (ra + rb) * (a.team === b.team ? 0.98 : engagedPair ? 1.0 : 1.02)
-          const dx = a.x - b.x
-          const dy = a.y - b.y
           const dd = dx * dx + dy * dy
           if (dd >= minDist * minDist) continue
 
@@ -558,8 +589,8 @@ export class Sc2Physics {
             ny = dy / d
           } else {
             const seedAng = ((a.id * 73 + b.id * 37) % 360) * (Math.PI / 180)
-            nx = Math.cos(seedAng)
-            ny = Math.sin(seedAng)
+            nx = detCos(seedAng)
+            ny = detSin(seedAng)
           }
 
           // Case A: One walker against one stationary unit -> stationary unit moves 0, walker slides out & around
@@ -577,7 +608,7 @@ export class Sc2Physics {
             if (goalPt) {
               const gx = goalPt.x - anchor.x
               const gy = goalPt.y - anchor.y
-              const gd = Math.hypot(gx, gy)
+              const gd = detHypot(gx, gy)
               if (gd > 1) {
                 const px = -gy / gd
                 const py = gx / gd
@@ -603,10 +634,10 @@ export class Sc2Physics {
 
           const aHasStep = Boolean(a.sc2Data && (a.sc2Data.stepDirX !== 0 || a.sc2Data.stepDirY !== 0))
           const bHasStep = Boolean(b.sc2Data && (b.sc2Data.stepDirX !== 0 || b.sc2Data.stepDirY !== 0))
-          const vax = aHasStep ? a.sc2Data!.stepDirX : Math.cos(a.angle)
-          const vay = aHasStep ? a.sc2Data!.stepDirY : Math.sin(a.angle)
-          const vbx = bHasStep ? b.sc2Data!.stepDirX : Math.cos(b.angle)
-          const vby = bHasStep ? b.sc2Data!.stepDirY : Math.sin(b.angle)
+          const vax = aHasStep ? a.sc2Data!.stepDirX : detCos(a.angle)
+          const vay = aHasStep ? a.sc2Data!.stepDirY : detSin(a.angle)
+          const vbx = bHasStep ? b.sc2Data!.stepDirX : detCos(b.angle)
+          const vby = bHasStep ? b.sc2Data!.stepDirY : detSin(b.angle)
 
           const rawDotA = ax * vax + ay * vay
           const rawDotB = bx * vbx + by * vby
@@ -661,7 +692,7 @@ export class Sc2Physics {
     // Prevent treadmill walking-in-place when blocked by stationary units; trigger immediate A* reroute
     for (const u of units) {
       if (u.moving && u.sc2Data) {
-        const net = Math.hypot(u.x - u.sc2Data.preStepX, u.y - u.sc2Data.preStepY)
+        const net = detHypot(u.x - u.sc2Data.preStepX, u.y - u.sc2Data.preStepY)
         if (net < this.minimumProgress(u, u.sc2Data.currentSpeed)) {
           u.moving = false
           u.route.stuck += 2
@@ -711,10 +742,10 @@ export class Sc2Physics {
     const ratio = (d - reach + 2) / d
     const goal = {x: e.x + (p.x - e.x) * ratio, y: e.y + (p.y - e.y) * ratio}
     if (reach === MOVE_ARRIVE_RADIUS || this.world.nav.clear(goal, goal, blockers, pad)) return goal
-    const dir = Math.atan2(e.y - p.y, e.x - p.x)
+    const dir = detAtan2(e.y - p.y, e.x - p.x)
     for (let k = 1; k <= 24; k++) {
       const a = dir + Math.ceil(k / 2) * (k % 2 ? 1 : -1) * (Math.PI / 12)
-      const q = {x: p.x + (reach - 2) * Math.cos(a), y: p.y + (reach - 2) * Math.sin(a)}
+      const q = {x: p.x + (reach - 2) * detCos(a), y: p.y + (reach - 2) * detSin(a)}
       if (this.world.nav.clear(q, q, blockers, pad)) return q
     }
     return goal
@@ -728,8 +759,9 @@ export class Sc2Physics {
       this.decelerateOnStop(state, unit)
       return true
     }
-    if (d > 0.1) this.turnToward(e, Math.atan2(p.y - e.y, p.x - e.x), false)
+    if (d > 0.1) this.turnToward(e, detAtan2(p.y - e.y, p.x - e.x), false)
     const accelWorld = gameAccelToWorld(unit.acceleration)
+    maxSpeed *= this.world.weather?.airFactor(e, p, d) ?? 1
     state.currentSpeed = Math.min(maxSpeed, state.currentSpeed + accelWorld * DT_REAL)
     const step = state.currentSpeed * DT_REAL
     const ratio = Math.min(1, step / Math.max(0.001, d))
@@ -768,7 +800,7 @@ export class Sc2Physics {
     while (edge + PROBE <= length && reg.walkable(at(edge + PROBE, 0), FOOTPRINT)) edge += PROBE
     if (edge + PROBE > length) return
     const tier = this.world.map === 'storm' ? 88 : 72
-    const yaw = Math.atan2(dy, dx)
+    const yaw = detAtan2(dy, dx)
 
     const cliffObsPad = Math.max(FOOTPRINT, obstaclePaddingFor(e))
     // On jagged rims and around mines the nearest perpendicular crossing
@@ -785,7 +817,7 @@ export class Sc2Physics {
       if (top.ramp || top.flooded || !nav.clear(start,start,blockers,cliffObsPad)) continue
       const remaining = distance(start,goal)
       for (const angle of [0, 15, -15, 30, -30, 45, -45, 60, -60]) {
-        const a = yaw + angle * Math.PI/180, ux = Math.cos(a), uy = Math.sin(a)
+        const a = yaw + angle * Math.PI/180, ux = detCos(a), uy = detSin(a)
         let gap = false, farSide = false, landSpan = 0
         let peak = top.bed, trough = top.bed
         for (let span=PROBE; span<=Math.min(MAX_VAULT,remaining+48); span+=PROBE) {
@@ -857,13 +889,13 @@ export class Sc2Physics {
       return
     }
     const dx=end.x-start.x, dy=end.y-start.y
-    const span=Math.hypot(dx,dy)
+    const span=detHypot(dx,dy)
     const unit=SC2_GAMEDATA.units[state.unitId]
     const vaultScale=e.kind==='sc2_reaper'?REAPER_VAULT_SPEED_SCALE:1
     if(unusedStep===undefined){
       state.preStepX=e.x
       state.preStepY=e.y
-      const maxSpeed=this.effectiveMaxWorldSpeed(e)
+      const maxSpeed=this.effectiveMaxWorldSpeed(e)*(this.world.weather?.groundFactor(e)??1)
       // A committed crossing cannot park over rock. Under total movement
       // lock carry the last launch momentum until a safe landing.
       if(maxSpeed>0)state.currentSpeed=Math.min(maxSpeed,state.currentSpeed+gameAccelToWorld(unit.acceleration)*DT_REAL)
@@ -873,7 +905,7 @@ export class Sc2Physics {
     const left=span*(1-state.cliffProgress)
     const landed=left<=budget+1e-7
     const t=landed?1:state.cliffProgress+budget/span
-    this.turnToward(e,Math.atan2(dy,dx),false)
+    this.turnToward(e,detAtan2(dy,dx),false)
     state.stepDirX=dx/span
     state.stepDirY=dy/span
     e.x = start.x+dx*t
@@ -894,7 +926,7 @@ export class Sc2Physics {
     const extra=(budget-left)/vaultScale,order=e.order
     if(extra>0 && (order?.action==='move'||order?.action==='advance'||order?.action==='patrol') &&
        order.x!==undefined && order.y!==undefined){
-      const x=order.x-end.x,y=order.y-end.y,d=Math.hypot(x,y)
+      const x=order.x-end.x,y=order.y-end.y,d=detHypot(x,y)
       if(d>MOVE_ARRIVE_RADIUS && x*dx+y*dy>0){
         const ratio=Math.min(extra/d,1)
         const next={x:end.x+x*ratio,y:end.y+y*ratio}

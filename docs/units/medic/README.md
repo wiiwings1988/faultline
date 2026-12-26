@@ -1,5 +1,9 @@
 # 医疗兵 01C · 人族地面救护
 
+**缩略图 02 · 已接入**　[76 × 76 透明 PNG](../../../assets/units/medic/01/Medic-01C-Icon-Full-02-76.png)。按自研版保留蓝底白十字长盾、护目镜和前臂治疗器。本作医疗兵使用自研模型和彩色小图，三维通讯仍用原有战役头像。
+
+**生命线框 · 2026-12-24**　[01C 独立线框](../../../assets/units/medic/01/Medic-01C-Wire-140.png)按原版医疗兵的 140 × 140 出图。保留右手长盾与十字、左臂治疗器。[离线对照](../../../.work/hud-portraits/wire/wire-main.png) · 主工程构建通过，未实机验证。
+
 2026-12-19 · `medic` · 检查点 8，主工程与单位展示台已构建。制作人已认可[治疗表现](#治疗表现)，其余验收项单独记录。按[生产流程 2.6](../../Soldier-Production.md)仅交付战场低模。保留制作人看过的长盾、烟灰护目镜和女性体型。战场观感、平衡和配音分别记录。
 
 [主工程投放一名护士](../../../StarCraft3.html?map=storm&scenario=sc2&race=terran&roster=custom&skin=custom&medic=1) · [普通自定义人族开局](../../../StarCraft3.html?map=storm&scenario=sc2&race=terran&roster=custom&skin=custom) · [护士治疗火蝠](../../../UnitShowcase.html?clip=heal&camera=field#medic) · [40° 施术定帧](../../../UnitShowcase.html?clip=spell&camera=field&poseFrame=18#medic) · [红队编队](../../../UnitShowcase.html?view=squad&team=red&clip=walk#medic) · [低模 GLB](../../../assets/units/medic/01/Medic-01C-Low.glb)

@@ -2,6 +2,39 @@ import {Group,MathUtils,Vector3} from 'three'
 import {Remains} from './remains.mjs'
 import {Rupture} from './rupture.mjs'
 
+const _shadowMatPool = new WeakMap()
+const _shadowMatOrigin = new WeakMap()
+
+function acquireShadowMat(source) {
+  const list = _shadowMatPool.get(source)
+  if (list?.length) {
+    const mat = list.pop()
+    mat.opacity = 1
+    return mat
+  }
+  const mat = source.clone()
+  _shadowMatOrigin.set(mat, source)
+  return mat
+}
+
+function releaseShadowMat(mat) {
+  if (!mat) return
+  const origin = _shadowMatOrigin.get(mat)
+  if (origin) {
+    let list = _shadowMatPool.get(origin)
+    if (!list) {
+      list = []
+      _shadowMatPool.set(origin, list)
+    }
+    if (list.length < 24) {
+      mat.opacity = 1
+      if (!list.includes(mat)) list.push(mat)
+      return
+    }
+  }
+  mat.dispose()
+}
+
 // A unit can provide a fall pose with sockets and timed audio cues. The
 // surface treatment and volumetric burst are independent of its skeleton.
 export class Casualty {
@@ -22,7 +55,7 @@ export class Casualty {
     this.soundTimeline=pose?.soundTimeline ?? null
     this.soundCursor=0
     this.finish=new Remains(pose?.skin??body.root,this.charred,pose?.surface,pose?.keepLighting)
-    if(shadow) shadow.material=shadow.material.clone()
+    if(shadow) shadow.material=acquireShadowMat(shadow.material)
     if((style!=='collapse'||pose?.origin) && !pose?.noRupture) {
       const local=new Group()
       local.rotation.y=body.root.rotation.y
@@ -77,7 +110,7 @@ export class Casualty {
     this.effects?.removeFromParent()
     this.finish.dispose()
     this.motion?.dispose?.()
-    this.actor.shadow?.material.dispose()
+    if(this.actor.shadow?.material) releaseShadowMat(this.actor.shadow.material)
     this.actor.body.dispose()
     this.actor.base.removeFromParent()
   }

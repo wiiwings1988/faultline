@@ -1,11 +1,14 @@
+import { hashMix, hashStr, quantizeNetNumber } from '../units/det-math.ts'
 import {
-  W, H, HZ, D, MEDIC, DEATH_VISION_TICKS, homes, bays, ores, ALL_DEATH_TYPES, gmAllowsUpgrade, isDeployableUnitKind, military, parseGmTechCommand, parseStarCraftCheat, terrainLab,
-  type AiDebugAction, type AiProfile, type Command, type DamageKind, type DeathType, type GmTechCommand, type Pos, type Kind, type Frame, type Scenario, type MapId, type RosterMode, type Sc2Race,
+  W, H, HZ, D, MEDIC, DEATH_VISION_TICKS, homes, bays, ores, ALL_DEATH_TYPES, gmAllowsUpgrade, isCombatTeam, isDeployableUnitKind, military, parseGmTechCommand, parseStarCraftCheat, terrainLab,
+  type AiDebugAction, type AiProfile, type Command, type DamageKind, type DeathType, type GmTechCommand, type Pos, type Kind, type Frame, type Scenario, type MapId, type MatchSeatSpec, type RosterMode, type Sc2Race,
 } from './shared.ts'
 import { distance } from './path.ts'
 import { MISSILE_PODS } from '../units/missile-pods.ts'
 import type { Actor } from './actor.ts'
 import { World } from './world.ts'
+import { MatchWeather } from './battle-weather.ts'
+import { WeatherPlanner } from './weather-planner.ts'
 import { Movement } from './movement.ts'
 import { stepMedic } from './medic.ts'
 import { Economy } from './economy.ts'
@@ -19,6 +22,7 @@ import { Sc2Opponent } from './sc2-opponent.ts'
 import { setupStorm } from './storm-setup.ts'
 import { setupLocal } from './local-setup.ts'
 import { setupCoastal } from './coastal-setup.ts'
+import type { CampaignDriver } from './campaign-driver.ts'
 
 /** Single clock, fixed order of operations. No rule depends on display frame rate. */
 export class Sim {
@@ -33,6 +37,8 @@ export class Sim {
   private readonly sc2Engine?: Sc2Engine
   private readonly sc2Combat?: Sc2Combat
   private readonly sc2Opponent?: Sc2Opponent
+  private readonly sc2Opponents = new Map<number, Sc2Opponent>()
+  private readonly campaignDriver?: CampaignDriver
   private readonly observer = new Observer()
   private readonly opponent: Opponent
 
@@ -43,20 +49,32 @@ export class Sim {
     playerRace: Sc2Race = 'terran',
     aiRace: Sc2Race = 'terran',
     aiProfile: AiProfile = 'full',
+    campaignDriver?: CampaignDriver,
+    seats?: readonly MatchSeatSpec[],
+    // Bare classic/training simulations replay the original flat-map rules.
+    weatherMode: 'dynamic' | 'legacy' = scenario === 'classic' && map === 'training' ? 'legacy' : 'dynamic',
+    weatherSeed?: number,
+    localDuel = false,
   ) {
-    this.world = new World(map, scenario, rosterMode, playerRace, aiRace)
+    this.campaignDriver = campaignDriver
+    const effectiveScenario: Scenario = seats && seats.length > 0 ? 'sc2' : scenario
+    this.world = new World(map, effectiveScenario, rosterMode, playerRace, aiRace, '04A', seats, localDuel)
+    if (weatherMode === 'dynamic' && !campaignDriver && map !== 'lab') {
+      this.world.weather = new MatchWeather(this.world.creep, new WeatherPlanner(map, weatherSeed))
+    }
     this.movement = new Movement(this.world)
     this.economy = new Economy(this.world, this.movement)
     this.combat = new Combat(this.world, this.movement)
     this.orders = new Orders(this.world, this.economy, this.movement)
-    const enemyActive = aiProfile !== 'none'
-    this.classicAiEnabled = enemyActive
-    this.opponent = new Opponent(enemyActive)
+    const opponentProfile = localDuel ? seats?.find(s => s.team === 1)?.aiProfile ?? aiProfile : aiProfile
+    const enemyActive = this.world.multiSeat || opponentProfile !== 'none'
+    this.classicAiEnabled = !this.world.multiSeat && enemyActive
+    this.opponent = new Opponent(this.classicAiEnabled)
 
     // Each drill site starts with normal worker sight. Moving or losing the
     // worker removes that sight just as it does at the main base.
     if (map === 'lab') {
-      const worker = scenario !== 'sc2' ? 'worker' : playerRace === 'zerg' ? 'sc2_drone' : playerRace === 'protoss' ? 'sc2_probe' : 'sc2_scv'
+      const worker = effectiveScenario !== 'sc2' ? 'worker' : playerRace === 'zerg' ? 'sc2_drone' : playerRace === 'protoss' ? 'sc2_probe' : 'sc2_scv'
       for (const site of [terrainLab.tree, terrainLab.road]) {
         // Stay here until ordered away, including when idle workers normally
         // return to the mineral line after a short delay.
@@ -64,12 +82,32 @@ export class Sim {
       }
     }
 
-    if (scenario === 'sc2') {
+    if (effectiveScenario === 'sc2') {
       this.sc2Engine = new Sc2Engine(this.world, this.movement)
       this.sc2Combat = new Sc2Combat(this.world, this.movement)
-      this.sc2Opponent = new Sc2Opponent(aiProfile)
-      this.sc2Engine.setupMatch(enemyActive)
-      this.world.creep.seedOpeningSources(this.world.actors)
+      if (this.world.multiSeat) {
+        for (const seat of this.world.seats) {
+          if (seat.kind === 'ai' && seat.aiProfile !== 'none') {
+            this.sc2Opponents.set(seat.team, new Sc2Opponent(seat.aiProfile, seat.team))
+          }
+        }
+        this.sc2Opponent = this.sc2Opponents.values().next().value ?? new Sc2Opponent('none', 1)
+      } else {
+        this.sc2Opponent = new Sc2Opponent(this.campaignDriver ? 'none' : opponentProfile, 1)
+      }
+      if (this.campaignDriver) {
+        this.world.customVictory = true
+        this.world.campaignHooks = {
+          onUnitConstructed: a => this.campaignDriver?.onUnitConstructed?.(a),
+          onUnitTrained: (a, p) => this.campaignDriver?.onUnitTrained?.(a, p),
+          onPlayerPropChanged: (t, prop) => this.campaignDriver?.onPlayerPropChanged?.(t, prop),
+        }
+        this.campaignDriver.init(this.world, this.sc2Engine)
+        this.world.refresh()
+      } else {
+        this.sc2Engine.setupMatch(enemyActive)
+        this.world.creep.seedOpeningSources(this.world.actors)
+      }
       return
     }
 
@@ -99,17 +137,96 @@ export class Sim {
 
   get tick(): number { return this.world.tick }
   get winner(): number | null { return this.world.winner }
+  get winnerSide(): 0 | 1 | null { return this.world.winnerSide }
+  get activeTeams(): readonly number[] { return this.world.activeTeams }
+  get multiSeat(): boolean { return this.world.multiSeat }
 
-  command(c: Command, team = 0): void {
-    if (this.sc2Engine) this.sc2Engine.issue(c, team)
-    else this.orders.issue(c, team)
+  flushEvents(): void {
+    this.world.events.length = 0
+    this.world.clearNote()
   }
 
-  frame(team = 0): Frame {
-    const f = this.observer.frame(this.world, team)
+  command(raw: Command, team = 0): void {
+    if (this.world.defeatedTeams.has(team)) return
+    const c: Command = {
+      ...raw,
+      ...(typeof raw.x === 'number' && Number.isFinite(raw.x) ? {x: quantizeNetNumber(raw.x)} : {}),
+      ...(typeof raw.y === 'number' && Number.isFinite(raw.y) ? {y: quantizeNetNumber(raw.y)} : {}),
+    }
+    if (this.sc2Engine) {
+      this.sc2Engine.issue(c, team)
+      if (this.campaignDriver?.onActorOrder) {
+        for (const id of c.ids) {
+          const a = this.world.find(id)
+          if (a && a.team === team) this.campaignDriver.onActorOrder(a, c)
+        }
+      }
+    } else {
+      this.orders.issue(c, team)
+    }
+  }
+
+  /** Fast 32-bit deterministic simulation state checksum for lockstep verification & hot-switch checks. */
+  stateHash(): number {
+    const w = this.world
+    let h = 0x811c9dc5
+    h = hashMix(h, w.tick)
+    h = hashMix(h, w.nextActorId)
+    h = hashMix(h, w.winner === null ? -1 : w.winner)
+    h = hashMix(h, w.winnerSide === null ? -1 : w.winnerSide)
+    for (const t of w.activeTeams) {
+      h = hashMix(h, t)
+      h = hashMix(h, Math.round((w.money[t] ?? 0) * 16))
+      h = hashMix(h, Math.round((w.gas[t] ?? 0) * 16))
+      h = hashMix(h, w.kills[t] ?? 0)
+      h = hashMix(h, w.defeatedTeams.has(t) ? 1 : 0)
+    }
+    if (w.weather) {
+      const ws = w.weather.snapshot()
+      h = hashStr(h, ws.kind)
+      h = hashMix(h, Math.round(ws.intensity * 1000))
+      h = hashMix(h, Math.round(ws.snowCover * 10000))
+      h = hashMix(h, Math.round(ws.windDirection * 10))
+    }
+    h = hashMix(h, w.actors.length)
+    for (let i = 0; i < w.actors.length; i++) {
+      const a = w.actors[i]
+      h = hashMix(h, a.id)
+      h = hashMix(h, a.team)
+      h = hashStr(h, a.kind)
+      h = hashMix(h, Math.round(a.x * 16))
+      h = hashMix(h, Math.round(a.y * 16))
+      h = hashMix(h, Math.round(a.hp * 16))
+      h = hashMix(h, Math.round(a.shields * 16))
+      h = hashMix(h, Math.round(a.energy * 16))
+      h = hashMix(h, Math.round(a.build * 1000))
+      h = hashMix(h, Math.round(a.angle * 1000))
+      h = hashMix(h, a.focus ?? -1)
+    }
+    return h >>> 0
+  }
+
+  skipCinematic(): void {
+    this.campaignDriver?.onSkipCinematic?.()
+  }
+
+  callMercenary(mercId: string): void {
+    this.campaignDriver?.onCallMercenary?.(mercId)
+  }
+
+  saveCheckpoint(label?: string): boolean {
+    return this.campaignDriver?.saveCheckpoint?.(label) ?? false
+  }
+
+  loadCheckpoint(): boolean {
+    return this.campaignDriver?.loadCheckpoint?.() ?? false
+  }
+
+  frame(team = 0, opts?: {preserveEvents?: boolean; connectedTeams?: ReadonlySet<number>}): Frame {
+    const f = this.observer.frame(this.world, team, opts)
     if (this.sc2Engine && this.sc2Engine.hazardZones.length > 0) {
       const hz = this.sc2Engine.hazardZones
-        .filter(z => z.team === team || this.world.sees(team, z))
+        .filter(z => this.world.sharesVision(team, z.team) || this.world.sees(team, z))
         .map(z => ({
           kind: z.kind,
           x: z.x,
@@ -120,27 +237,53 @@ export class Sim {
         }))
       if (hz.length) f.hazardZones = hz
     }
-    if (this.sc2Opponent) f.aiDebug = this.sc2Opponent.snapshot(this.world, 1)
-    else if (!this.classicAiEnabled) {
-      f.aiDebug = {
-        profile: 'none',
-        aiActive: false,
-        aiRace: 'terran',
-        tacticalEnabled: false,
-        macroEnabled: false,
-        waveState: 'gather',
-        squadSize: 0,
-        armySize: this.world.actors.filter(a => a.team === 1 && a.hp > 0 && a.ready && military(a)).length,
-        enemyAirSeen: false,
-        enemyCloakSeen: false,
-        knownBases: 0,
-        techUnlocked: 0,
+    if (!this.world.multiSeat) {
+      if (this.sc2Opponent) f.aiDebug = this.sc2Opponent.snapshot(this.world, 1)
+      else if (!this.classicAiEnabled) {
+        f.aiDebug = {
+          profile: 'none',
+          aiActive: false,
+          aiRace: 'terran',
+          tacticalEnabled: false,
+          macroEnabled: false,
+          waveState: 'gather',
+          squadSize: 0,
+          armySize: this.world.actors.filter(a => a.team === 1 && a.hp > 0 && a.ready && military(a)).length,
+          enemyAirSeen: false,
+          enemyCloakSeen: false,
+          knownBases: 0,
+          techUnlocked: 0,
+        }
       }
+    }
+    if (this.campaignDriver) {
+      f.campaign = this.campaignDriver.snapshot()
     }
     return f
   }
   surrender(team = 0): void {
-    if (this.world.winner === null && (team === 0 || team === 1)) this.world.winner = 1 - team
+    if (this.world.winner !== null) return
+    if (!this.world.multiSeat) {
+      if (team === 0 || team === 1) this.world.winner = 1 - team
+      return
+    }
+    if (!isCombatTeam(team) || this.world.defeatedTeams.has(team)) return
+    this.world.defeatedTeams.add(team)
+    this.sc2Engine?.haltTeamOperations(team)
+    const seat = this.world.seats.find(s => s.team === team)
+    if (seat) this.world.broadcastNote(`${seat.name} 已投降退出战斗`)
+    this.checkMultiSeatVictory()
+  }
+
+  private checkMultiSeatVictory(): void {
+    const w = this.world
+    if (!w.multiSeat || w.winner !== null || w.cheats.stayingAlive || w.customVictory) return
+    const side0Alive = w.seats.some(s => s.side === 0 && !w.defeatedTeams.has(s.team))
+    const side1Alive = w.seats.some(s => s.side === 1 && !w.defeatedTeams.has(s.team))
+    if (!side0Alive || !side1Alive) {
+      w.winnerSide = side0Alive ? 0 : 1
+      w.winner = w.winnerSide
+    }
   }
 
   debugMarine(team: 0 | 1, at: Pos, kind?: Kind, count = 1): void {
@@ -154,7 +297,7 @@ export class Sim {
 
   private executeTechCommand(cmd: GmTechCommand): void {
     const w = this.world
-    if (cmd.kind === 'upgrade' && !gmAllowsUpgrade(cmd.id, this.sc2Engine ? w.rosterMode : undefined, w.marauderKit)) {
+    if (cmd.kind === 'upgrade' && !gmAllowsUpgrade(cmd.id, this.sc2Engine ? w.rosterFor(0) : undefined, w.marauderKit)) {
       w.note = cmd.id === 'concussive_shells'
         ? '震撼弹仅适用于星际 II 原版编制'
         : cmd.id === 'marauder_mirror_armor'
@@ -521,6 +664,7 @@ export class Sim {
   step(): void {
     if (this.world.winner !== null) return
     this.world.tick++
+    this.world.weather?.step(this.world.tick)
     for (let i = this.world.visionRemnants.length - 1; i >= 0; i--) {
       if (--this.world.visionRemnants[i].ticksLeft <= 0) {
         this.world.visionRemnants.splice(i, 1)
@@ -536,11 +680,23 @@ export class Sim {
     if (this.sc2Engine && this.sc2Combat && this.sc2Opponent) {
       this.world.creep.step(this.world.actors)
       this.sc2Engine.stepTimers()
-      this.sc2Opponent.step(this.world, this.sc2Engine)
+      if (this.campaignDriver) {
+        this.campaignDriver.step(this.world, this.sc2Engine)
+      } else if (this.world.multiSeat) {
+        for (const [team, ai] of this.sc2Opponents) {
+          if (!this.world.defeatedTeams.has(team)) {
+            ai.step(this.world, this.sc2Engine)
+          }
+        }
+      } else {
+        this.sc2Opponent.step(this.world, this.sc2Engine)
+      }
       const stepCombat = (a: Actor) => this.sc2Combat!.engage(a)
       const stepPassives = (a: Actor) => this.sc2Combat!.stepSpecialPassives(a)
       for (const e of this.world.actors.slice()) {
-        if (e.hp > 0 && e.garrisonId === undefined) this.sc2Engine.stepActor(e, stepCombat, stepPassives)
+        if (e.hp > 0 && !e.paused && !e.hidden && e.garrisonId === undefined) {
+          this.sc2Engine.stepActor(e, stepCombat, stepPassives)
+        }
       }
       this.movement.separate()
       this.resolve()
@@ -585,6 +741,7 @@ export class Sim {
     let refresh = false
     for (const e of w.actors) {
       if (e.damage > 0) {
+        const dealt = e.damage
         if (e.shields > 0) {
           const absorbed = Math.min(e.shields, e.damage)
           e.shields -= absorbed
@@ -592,17 +749,19 @@ export class Sim {
         }
         e.hp -= e.damage
         e.damage = 0
+        this.campaignDriver?.onActorDamaged?.(e, dealt)
       }
       if (e.hp > 0) continue
       if (e.sc2Data?.cliffJumpTicks) e.sc2Data.clearCliffJump()
       if (!e.mobile) refresh = true
-      if (e.team === 2) continue
+      if (e.kind === 'ore' || e.kind === 'sc2_mineral' || e.kind === 'sc2_geyser') continue
+      if (e.team === 2 && !this.campaignDriver) continue
       if (!e.noKillCredit && !e.ready && D[e.kind].building && e.build < 1) {
         e.fatalDeathType = 'under_construction'
       }
       if (
         w.scenario !== 'classic' &&
-        (e.team === 0 || e.team === 1) &&
+        isCombatTeam(e.team) &&
         e.started &&
         e.garrisonId === undefined &&
         e.fatalDeathType !== 'remove'
@@ -621,9 +780,19 @@ export class Sim {
       }
       if (e.fatalDeathType !== 'remove') {
         if (!e.noKillCredit && e.fatalDeathType !== 'timeout' && e.fatalDeathType !== 'salvage') {
-          w.kills[1 - e.team]++
+          if (w.multiSeat) {
+            if (isCombatTeam(e.team)) {
+              const foeSide = 1 - w.sideOf(e.team)
+              for (const t of w.activeTeams) {
+                if (w.sideOf(t) === foeSide) w.kills[t]++
+              }
+            }
+          } else if (e.team === 0 || e.team === 1) {
+            w.kills[1 - e.team]++
+          }
         }
         w.emit('blast', e)
+        this.campaignDriver?.onActorKilled?.(e, e.team === 1 ? 0 : 1)
       }
       if (this.sc2Engine) {
         this.sc2Engine.onActorDestroyed(e)
@@ -632,7 +801,19 @@ export class Sim {
         } else if (e.cargoIds.length > 0) {
           for (const cid of e.cargoIds) {
             const p = w.findAny(cid)
-            if (p) { p.hp = 0; w.kills[1 - p.team]++ }
+            if (p) {
+              p.hp = 0
+              if (w.multiSeat) {
+                if (isCombatTeam(p.team)) {
+                  const foeSide = 1 - w.sideOf(p.team)
+                  for (const t of w.activeTeams) {
+                    if (w.sideOf(t) === foeSide) w.kills[t]++
+                  }
+                }
+              } else if (p.team === 0 || p.team === 1) {
+                w.kills[1 - p.team]++
+              }
+            }
           }
           e.cargoIds.length = 0
         }
@@ -657,7 +838,22 @@ export class Sim {
     }
     w.actors = w.actors.filter(e => e.hp > 0)
     if (refresh) this.refresh()
-    if (w.cheats.stayingAlive) return
+    if (w.cheats.stayingAlive || w.customVictory) return
+    if (w.multiSeat) {
+      for (const seat of w.seats) {
+        if (w.defeatedTeams.has(seat.team)) continue
+        const alive = w.actors.some(
+          e => e.team === seat.team && D[e.kind].building && e.started &&
+            e.kind !== 'sc2_auto_turret' && e.kind !== 'sc2_creep_tumor',
+        )
+        if (!alive) {
+          w.defeatedTeams.add(seat.team)
+          w.broadcastNote(`${seat.name} 已被击败！`)
+        }
+      }
+      this.checkMultiSeatVictory()
+      return
+    }
     if (w.scenario === 'sc2') {
       const alive = [0, 1].map(t => w.actors.some(
         e => e.team === t && D[e.kind].building && e.started &&

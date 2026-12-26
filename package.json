@@ -9,8 +9,12 @@
   },
   "scripts": {
     "build": "node build.mjs",
+    "server": "node --experimental-strip-types server/index.ts",
+    "server:ws-only": "SERVE_STATIC=0 node --experimental-strip-types server/index.ts",
+    "build:campaign": "node scripts/build-campaign-packs.mjs",
     "build:web": "FAULTLINE_OUT_DIR=out-web FAULTLINE_WEB_BINARY=1 node build.mjs",
     "deploy:lan": "bash scripts/deploy-lan.sh",
+    "deploy:lan:test": "bash scripts/deploy-lan-test.sh",
     "build:maps": "node --experimental-strip-types scripts/build-map-packs.mjs",
     "build:showcase": "node tools/showcase/build.mjs",
     "assets:marine09": "node tools/art/marine/09/model/export.mjs",

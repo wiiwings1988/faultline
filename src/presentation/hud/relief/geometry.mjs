@@ -1,9 +1,10 @@
 import {BufferAttribute, BufferGeometry} from 'three'
 import {atlasWidth as W,atlasHeight as H,dies,fitRail,instruments} from './layout.mjs'
 
-const STEP=4
+const FIELD_STEP=4
+const MESH_STEP=8
 function samples(a,b,left,right) {
-  const n=Math.ceil(Math.abs(b-a)/STEP)
+  const n=Math.max(1,Math.ceil(Math.abs(b-a)/MESH_STEP))
   return Array.from({length:n+1},(_,i)=>[a+(b-a)*i/n,left+(right-left)*i/n])
 }
 
@@ -76,10 +77,10 @@ export function makeRelief(race,field,viewport,width,scale,open) {
     const feather=Math.min(17,Math.abs(last-first)*.5)
     for (let j=0; j<rows.length; j++) {
       const [sy,py]=rows[j]
-      const row=Math.floor(sy/STEP)*(W/STEP)
+      const row=Math.floor(sy/FIELD_STEP)*(W/FIELD_STEP)
       for (let i=0; i<columns.length; i++,v++) {
         const [sx,px]=columns[i]
-        const k=(row+Math.floor(sx/STEP))*2
+        const k=(row+Math.floor(sx/FIELD_STEP))*2
         const z=field[k]*thickness/255
         positions[3*v]=px
         positions[3*v+1]=-py

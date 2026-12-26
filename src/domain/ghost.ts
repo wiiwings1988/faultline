@@ -1,3 +1,4 @@
+import { detAtan2 } from '../units/det-math.ts'
 import { GHOST, GhostPost, ghostDirection, ghostSearch, inGhostSector } from '../units/ghost.ts'
 import type { Actor } from './actor.ts'
 import { distance } from './path.ts'
@@ -7,8 +8,7 @@ import type { World } from './world.ts'
 
 /** Stationary fire is a separate weapon cycle, not an auto-cast of manual snipe. */
 export function orderGhostPost(world: World, selected: readonly Actor[], point: Pos | undefined, pack: boolean): boolean {
-  if (world.rosterMode !== 'custom') return false
-  const units = selected.filter(e => e.kind === 'sc2_ghost' && e.ready &&
+  const units = selected.filter(e => world.isCustomGhost(e) && e.ready &&
     e.garrisonId === undefined && (pack ? e.ghost !== undefined && e.ghost.phase !== 'pack' : !e.ghost))
   if (!units.length) return false
   if (pack) {
@@ -37,8 +37,8 @@ export function orderGhostPost(world: World, selected: readonly Actor[], point: 
   return true
 }
 
-function inSightLine(e: Actor, foe: Actor, direction: number): boolean {
-  return foe.team === 1 - e.team && foe.garrisonId === undefined &&
+function inSightLine(world: World, e: Actor, foe: Actor, direction: number): boolean {
+  return world.isEnemy(e.team, foe.team) && foe.garrisonId === undefined &&
     foe.hp > 0 && foe.damage < foe.hp + foe.shields && !D[foe.kind].building &&
     inGhostSector(e, direction, foe) && actorAttributes(foe).includes('Biological')
 }
@@ -62,7 +62,7 @@ function acquire(world: World, e: Actor, post: GhostPost): Actor | undefined {
     }
   }
   for (const foe of world.actors) {
-    if (!inSightLine(e, foe, post.direction)) continue
+    if (!inSightLine(world, e, foe, post.direction)) continue
     if ((incoming.get(foe.id) ?? 0) >= foe.hp + foe.shields - foe.damage) continue
     const score = ghostPriority(e, foe)
     if (score > bestScore && world.canTarget(e.team, foe)) { bestScore = score; best = foe }
@@ -81,7 +81,7 @@ function shoot(world: World, shooter: Actor, post: GhostPost, foe: Actor): void 
 
   // Preserve a direction but never give the recipient an exact ray to intersect.
   const step = Math.PI / 8
-  const bearing = Math.round(Math.atan2(shooter.y - foe.y, shooter.x - foe.x) / step) * step
+  const bearing = Math.round(detAtan2(shooter.y - foe.y, shooter.x - foe.x) / step) * step
   const level = post.site.shots === 1 ? 1 : post.site.shots === 2 ? 2 : 3
   const size = mapSize(world.map)
   const search = level === 3 ? ghostSearch(post.site, size.width, size.height) : undefined
@@ -108,13 +108,13 @@ export function stepGhostPost(world: World, e: Actor, post: GhostPost): void {
   // takes exactly periodTicks between confirmed shots.
   if (world.tick + GHOST.aimTicks <= post.site.nextShot) return
   let foe = post.target !== undefined ? world.find(post.target) : undefined
-  if (!foe || !inSightLine(e, foe, post.direction) || !world.canTarget(e.team, foe)) {
+  if (!foe || !inSightLine(world, e, foe, post.direction) || !world.canTarget(e.team, foe)) {
     post.loseTarget()
     foe = acquire(world, e, post)
     if (!foe) return
     post.target = foe.id
   }
   post.lastOpportunity = world.tick
-  post.aim = Math.atan2(foe.y - e.y, foe.x - e.x)
+  post.aim = detAtan2(foe.y - e.y, foe.x - e.x)
   if (++post.focusTicks >= GHOST.aimTicks && world.tick >= post.site.nextShot) shoot(world, e, post, foe)
 }

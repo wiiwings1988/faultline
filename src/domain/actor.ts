@@ -140,7 +140,7 @@ export class ProductionQueue {
 export class Actor {
   readonly id: number
   kind: Kind
-  readonly team: number
+  team: number
   x: number
   y: number
   angle: number
@@ -156,6 +156,20 @@ export class Actor {
   fatalPodAdjacencyTick?: number
   noKillCredit = false
   godMode = false
+  invulnerable = false
+  paused = false
+  hidden = false
+  unselectable = false
+  uncommandable = false
+  hero = false
+  scale = 1
+  customName?: string
+  scriptAnim?: string
+  speedBonus = 1
+  molotovEnabled = false
+  sc2ObjectId?: number
+  sc2UnitType?: string
+  kills = 0
   helpTargetId?: number
   helpTicks = 0
   flash = 0
@@ -305,7 +319,7 @@ export class Actor {
       }
       if (
         !this.harvester && (
-          next === 'worker' || next === 'sc2_scv' || next === 'sc2_mule' ||
+          next === 'sc2_scv' || next === 'sc2_mule' ||
           next === 'sc2_drone' || next === 'sc2_probe'
         )
       ) {
@@ -335,7 +349,7 @@ export class Actor {
   // Sim resolves all damage together. Capture the first lethal crossing,
   // even if this particular hit has no visual event on the current tick.
   accumulateDamage(amount: number, cause: DamageKind, deathType?: DeathType, bypassGodMode = false): void {
-    if (this.godMode && !bypassGodMode && deathType !== 'remove' && deathType !== 'timeout' && deathType !== 'salvage') {
+    if ((this.godMode || this.invulnerable) && !bypassGodMode && deathType !== 'remove' && deathType !== 'timeout' && deathType !== 'salvage') {
       return
     }
     let remaining = amount

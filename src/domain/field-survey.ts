@@ -1,3 +1,4 @@
+import { detAtan2, detCos, detHypot, detSin } from '../units/det-math.ts'
 /** User-supplied cell layers. The rendering lattice has one extra row and
  * column so the last cell ends at exactly the same world edge as navigation. */
 export type FieldInput = Readonly<{
@@ -9,6 +10,7 @@ export type FieldInput = Readonly<{
   water: Uint8Array
   build?: Uint8Array
   blocksView?: Uint8Array
+  heights?: Float32Array
 }>
 type Point = {x:number, y:number}
 const step=16
@@ -73,7 +75,7 @@ export class FieldSurvey {
   constructor(data:FieldInput){
     const {columns=512,rows=512}=data
     for(const n of [columns,rows]){
-      if(!Number.isInteger(n)||n<256||n>1024||n%4!==0)throw Error('地图宽高需要各为 64 至 256 格')
+      if(!Number.isInteger(n)||n<128||n>1024||n%4!==0)throw Error('地图宽高需要各为 32 至 256 格')
     }
     const layers=[data.walk,data.ramps,data.water,data.elevation]
     if(data.build!==undefined)layers.push(data.build)
@@ -97,7 +99,7 @@ export class FieldSurvey {
     this.levels=data.elevation.slice()
     const edges=new Uint8Array(this.bed.length),free:number[]=[]
     for(let i=0;i<this.walk.length;i++){
-      if(this.levels[i]>2)throw Error('地形层级超出范围')
+      if(this.levels[i]>7)throw Error('地形层级超出范围')
       if(data.water[i])this.walk[i]=0
       if(!this.walk[i])this.ramps[i]=0
       if(!this.ramps[i])continue
@@ -142,12 +144,15 @@ export class FieldSurvey {
       }
     }
     slope(this.bed,edges,free,stride)
+    if(data.heights&&data.heights.length===vertices){
+      for(let i=0;i<vertices;i++)this.bed[i]=data.heights[i]
+    }
     let bestRamp=Infinity
     for(let z=0;z<rows;z++)for(let x=0;x<columns;x++){
       if(!this.ramps[z*columns+x])continue
       const X=(x+.5)*step,Z=(z+.5)*step
       const middle=Math.abs((this.heightAt(X,Z)/levelHeight)%1-.5)
-      const score=middle+Math.hypot(x/columns-.5,z/rows-.5)*.1
+      const score=middle+detHypot(x/columns-.5,z/rows-.5)*.1
       if(score<bestRamp){bestRamp=score;this.rampPoint={x:X,y:Z}}
     }
     // Bend the surface current parallel to the banks. A common downstream
@@ -156,9 +161,9 @@ export class FieldSurvey {
     for(let z=0;z<=rows;z++)for(let x=0;x<=columns;x++){
       const i=z*stride+x
       const dx=depth(x+3,z)-depth(x-3,z),dz=depth(x,z+3)-depth(x,z-3)
-      const flow=.55+.38*Math.sin(z*.049+x*.017)
+      const flow=.55+.38*detSin(z*.049+x*.017)
       const projection=(flow*dx+dz)/(dx*dx+dz*dz+54)
-      this.direction[i]=Math.atan2(1-projection*dz,flow-projection*dx)
+      this.direction[i]=detAtan2(1-projection*dz,flow-projection*dx)
     }
   }
 
@@ -174,7 +179,7 @@ export class FieldSurvey {
 
   fieldAt(x:number,z:number){
     const i=cell(z,this.rows)*this.columns+cell(x,this.columns),a=this.sample(this.direction,x,z)
-    return {bed:this.sample(this.bed,x,z),water,flooded:!!this.flooded[i],flowX:Math.cos(a),flowZ:Math.sin(a),
+    return {bed:this.sample(this.bed,x,z),water,flooded:!!this.flooded[i],flowX:detCos(a),flowZ:detSin(a),
       rock:this.sample(this.rock,x,z),grass:this.sample(this.grass,x,z),
       walk:!!this.walk[i],ramp:!!this.ramps[i]}
   }

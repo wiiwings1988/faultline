@@ -74,7 +74,9 @@ export function atlasSurface(assets, id, options = {}) {
 
   material.normalNode = Fn(() => {
     const {nrm} = sampleAtlas()
-    return normalMap(nrm)
+    // patchUv flips V (1 - uv.y) for the flipY=false top-left atlas, while NormalMapNode's
+    // tangent frame derives from unflipped uv(); flip Y scale to match the down bitangent.
+    return normalMap(nrm, vec2(1.0, -1.0))
   })()
 
   return material

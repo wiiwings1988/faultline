@@ -104,63 +104,247 @@
   flex-direction:column;
   align-items:stretch;
   justify-content:flex-start;
-  gap:12px;
-  padding:15px 18px;
+  gap:10px;
+  padding:14px 16px;
   margin-bottom:14px;
 }
-#hud .hud-modal .pause-crt > .crt-kpis {
+#hud .hud-modal .pause-tabs {
+  width:100%;
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:10px;
+  margin-bottom:10px;
+}
+#hud .hud-modal .pause-dialog button.pause-tab-btn {
+  position:relative;
+  width:100%;
+  min-width:0;
+  min-height:46px;
+  padding:0 14px;
+  gap:8px;
+  font-size:15px;
+  font-weight:800;
+  letter-spacing:2.6px;
+  white-space:nowrap;
+  justify-content:center;
+  color:#ece8d8;
+}
+#hud .hud-modal .pause-dialog button.pause-tab-btn.active {
+  color:#fff2cc;
+}
+#hud .hud-modal .pause-dialog button.pause-tab-btn.active::after {
+  content:"";
+  position:absolute;
+  left:10px;
+  right:10px;
+  bottom:-4px;
+  height:3px;
+  background:#f4c368;
+  box-shadow:0 0 10px rgba(244,195,104,0.72);
+}
+#hud .hud-modal .pause-tab-ico {
+  width:18px;
+  height:18px;
+  flex:none;
+  fill:none;
+  stroke:currentColor;
+  stroke-width:1.8;
+  stroke-linecap:round;
+  stroke-linejoin:round;
+  opacity:.9;
+}
+#hud .hud-modal .pause-dialog button.pause-tab-btn.active .pause-tab-ico {
+  opacity:1;
+}
+#hud .hud-modal .pause-tab-stage {
+  display:grid;
   width:100%;
 }
-#hud .hud-modal .pause-settings {
+#hud .hud-modal .pause-tab-pane {
+  grid-area:1 / 1;
+  align-self:start;
   width:100%;
-  padding-top:11px;
-  border-top:1px solid rgba(144,186,128,0.26);
   display:flex;
   flex-direction:column;
   align-items:stretch;
-  gap:8px;
+  gap:6px;
+  visibility:hidden;
+  pointer-events:none;
 }
-#hud[data-race="zerg"] .hud-modal .pause-settings {
-  border-top-color:rgba(182,126,88,0.3);
+#hud .hud-modal .pause-tab-pane.active {
+  visibility:visible;
+  pointer-events:auto;
 }
-#hud[data-race="protoss"] .hud-modal .pause-settings {
-  border-top-color:rgba(116,184,228,0.3);
+/* Isolate flat segmented controls & subdued utility buttons from `#hud button` and race overrides */
+#hud .hud-modal .pause-dialog button:is(.pause-sg-btn,.pause-sg-action,.pause-util-btn) {
+  background-image:none;
+  box-shadow:none;
+  outline:none;
+  filter:none;
+  transform:none;
 }
-#hud .hud-modal .pause-setting-head {
+#hud .hud-modal .pause-dialog button:is(.pause-sg-btn,.pause-sg-action,.pause-util-btn):is(:hover,:focus-visible,.active,:active) {
+  outline:none;
+  filter:none;
+  box-shadow:none;
+  transform:none;
+}
+#hud .hud-modal .pause-dialog button:is(.pause-sg-btn,.pause-sg-action,.pause-util-btn):focus-visible {
+  outline:1px solid rgba(235,197,134,0.72);
+  outline-offset:-1px;
+}
+#hud .hud-modal .pause-sg-grid2 {
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:4px 10px;
+}
+#hud .hud-modal .pause-sg-row {
   display:flex;
-  align-items:baseline;
+  align-items:center;
   justify-content:space-between;
   gap:8px;
+  min-height:36px;
+  padding:4px 6px;
+  border-bottom:1px solid rgba(132,168,118,0.14);
 }
-#hud .hud-modal .pause-setting-head b {
-  font-size:13px;
-  letter-spacing:2px;
-  color:var(--v19-gold);
-}
-#hud .hud-modal .pause-setting-head span {
-  font-size:11.5px;
-  opacity:.82;
-}
-#hud .hud-modal .pause-preset-row {
-  display:grid;
-  grid-template-columns:minmax(0,1fr) minmax(0,1fr);
-  gap:8px;
-}
-#hud .hud-modal .pause-audio-row {
-  display:grid;
-  grid-template-columns:repeat(3,minmax(0,1fr));
-  gap:8px;
-}
-#hud .hud-modal .pause-preset-row button,
-#hud .hud-modal .pause-audio-row button {
-  width:100%;
+#hud .hud-modal .pause-sg-label {
+  display:flex;
+  align-items:center;
+  gap:6px;
   min-width:0;
-  min-height:38px;
-  padding:0 10px;
+}
+#hud .hud-modal .pause-sg-label b {
   font-size:12.5px;
-  letter-spacing:1.2px;
+  font-weight:600;
+  color:#edf0e2;
+  white-space:nowrap;
+}
+#hud .hud-modal .pause-sg-tag {
+  font-style:normal;
+  font-size:9.5px;
+  font-weight:700;
+  padding:1px 5px;
+  border:1px solid rgba(235,180,82,0.62);
+  background:rgba(82,48,14,0.56);
+  color:#ffe6aa;
+  white-space:nowrap;
+}
+#hud .hud-modal .pause-sg-tag.note {
+  border-color:rgba(116,184,210,0.42);
+  background:rgba(10,32,42,0.64);
+  color:#a8e2f8;
+}
+#hud .hud-modal .pause-sg-seg {
+  display:inline-flex;
+  align-items:center;
+  gap:2px;
+  padding:2px;
+  background:rgba(2,7,4,0.86);
+  border:1px solid rgba(132,168,118,0.28);
+}
+#hud .hud-modal .pause-dialog .pause-sg-seg button.pause-sg-btn {
+  min-height:26px;
+  padding:0 10px;
+  border:1px solid transparent;
+  background:transparent;
+  color:#9bb595;
+  font-size:11.5px;
+  font-weight:600;
+  letter-spacing:0.4px;
   white-space:nowrap;
   justify-content:center;
+  transition:background-color .12s,color .12s,border-color .12s;
+}
+#hud .hud-modal .pause-dialog .pause-sg-seg button.pause-sg-btn:hover:not(.active) {
+  color:#e4f2dc;
+  background:rgba(132,174,122,0.14);
+}
+#hud .hud-modal .pause-dialog .pause-sg-seg button.pause-sg-btn.active {
+  color:#fff6db;
+  font-weight:700;
+  background:linear-gradient(180deg,#b87d24 0%,#7e4e10 100%);
+  border-color:#e8b962;
+  box-shadow:inset 0 1px 0 rgba(255,238,192,0.3);
+}
+#hud .hud-modal .pause-dialog button.pause-sg-action {
+  min-height:28px;
+  padding:0 12px;
+  border:1px solid rgba(138,168,128,0.36);
+  background:rgba(10,20,14,0.84);
+  color:#dce6d2;
+  font-size:11.5px;
+  font-weight:600;
+  letter-spacing:0.6px;
+  white-space:nowrap;
+  transition:background-color .12s,color .12s,border-color .12s;
+}
+#hud .hud-modal .pause-dialog button.pause-sg-action:hover {
+  color:#fff2cc;
+  border-color:#e4b25c;
+  background:rgba(62,42,14,0.68);
+}
+#hud .hud-modal .pause-dialog select.pause-sg-select {
+  appearance:none;
+  min-width:196px;
+  height:30px;
+  padding:0 30px 0 11px;
+  border:1px solid rgba(138,174,126,0.38);
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='none' stroke='%23e8c47a' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round' d='M2.5 4.2L6 7.8l3.5-3.6'/%3E%3C/svg%3E") right 9px center / 12px 12px no-repeat,
+    rgba(4,12,7,0.9);
+  color:#f0ead8;
+  font:600 12px/1 var(--v19-mono),"PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+  letter-spacing:0.4px;
+  cursor:var(--sc-cursor-hand,var(--v19-cursor-hi,pointer));
+  outline:none;
+  transition:border-color .12s,background-color .12s,color .12s;
+}
+#hud .hud-modal .pause-dialog select.pause-sg-select:hover,
+#hud .hud-modal .pause-dialog select.pause-sg-select:focus-visible {
+  border-color:#e4b25c;
+  color:#fff6db;
+}
+#hud .hud-modal .pause-dialog select.pause-sg-select option {
+  background:#0a150e;
+  color:#edf2e4;
+}
+#hud[data-race="zerg"] .hud-modal .pause-sg-row {
+  border-bottom-color:rgba(180,124,86,0.18);
+}
+#hud[data-race="zerg"] .hud-modal .pause-sg-seg,
+#hud[data-race="zerg"] .hud-modal .pause-dialog select.pause-sg-select {
+  background-color:rgba(18,7,9,0.88);
+  border-color:rgba(176,122,86,0.38);
+}
+#hud[data-race="zerg"] .hud-modal .pause-dialog select.pause-sg-select option {
+  background:#17080b;
+  color:#f3dfc6;
+}
+#hud[data-race="zerg"] .hud-modal .pause-dialog .pause-sg-seg button.pause-sg-btn {
+  color:#c8a892;
+}
+#hud[data-race="zerg"] .hud-modal .pause-dialog .pause-sg-seg button.pause-sg-btn:hover:not(.active) {
+  color:#f8e2c4;
+  background:rgba(186,120,76,0.18);
+}
+#hud[data-race="protoss"] .hud-modal .pause-sg-row {
+  border-bottom-color:rgba(116,184,224,0.16);
+}
+#hud[data-race="protoss"] .hud-modal .pause-sg-seg,
+#hud[data-race="protoss"] .hud-modal .pause-dialog select.pause-sg-select {
+  background-color:rgba(4,12,24,0.9);
+  border-color:rgba(116,184,224,0.38);
+}
+#hud[data-race="protoss"] .hud-modal .pause-dialog select.pause-sg-select option {
+  background:#071222;
+  color:#dcf2ff;
+}
+#hud[data-race="protoss"] .hud-modal .pause-dialog .pause-sg-seg button.pause-sg-btn {
+  color:#8ec0d8;
+}
+#hud[data-race="protoss"] .hud-modal .pause-dialog .pause-sg-seg button.pause-sg-btn:hover:not(.active) {
+  color:#dff4ff;
+  background:rgba(104,178,224,0.16);
 }
 #hud .hud-modal .pause-preset-digest {
   margin:0;
@@ -207,15 +391,46 @@
 #hud .hud-modal .pause-dialog > .pause-grid {
   display:grid;
   grid-template-columns:1fr 1fr;
-  gap:10px;
+  gap:7px 9px;
+  padding-top:10px;
+  border-top:1px solid rgba(152,162,146,0.16);
 }
 #hud .hud-modal .pause-primary-span {
   grid-column:1 / -1;
 }
-#hud .hud-modal .pause-grid button {
+#hud .hud-modal .pause-dialog .pause-grid button.v19-btn {
   width:100%;
-  min-height:42px;
+  min-height:40px;
+  font-size:14px;
   justify-content:center;
+}
+#hud .hud-modal .pause-dialog .pause-grid button.pause-util-btn {
+  width:100%;
+  min-height:33px;
+  padding:0 12px;
+  border:1px solid rgba(132,148,128,0.26);
+  background:rgba(20,24,22,0.74);
+  color:#b6bdb0;
+  font-size:12.5px;
+  font-weight:600;
+  letter-spacing:1.2px;
+  text-shadow:0 1px 2px #000b;
+  justify-content:center;
+  transition:border-color .12s,background-color .12s,color .12s;
+}
+#hud .hud-modal .pause-dialog .pause-grid button.pause-util-btn:hover {
+  color:#f5ebd0;
+  border-color:rgba(226,184,104,0.58);
+  background:rgba(48,40,24,0.84);
+}
+#hud .hud-modal .pause-dialog .pause-grid button.pause-util-btn.pause-danger {
+  border-color:rgba(186,92,72,0.34);
+  color:#d6a79b;
+}
+#hud .hud-modal .pause-dialog .pause-grid button.pause-util-btn.pause-danger:hover {
+  color:#ffd9ce;
+  border-color:rgba(232,114,84,0.74);
+  background:rgba(74,24,18,0.86);
 }
 
 /* Post-Match V19 CRT Field Terminal (`score-dialog`) */
@@ -441,8 +656,119 @@
 #hud .passenger-strip {display:flex;flex-wrap:wrap;gap:3px;margin-top:2px}
 #hud .passenger-strip img {width:20px;height:20px;object-fit:contain;background:#0a1316;border:1px solid #3c5259}
 
+/* In-game Pause Menu Multiplayer Sync Mode Switcher */
+#hud .hud-modal .pause-sync-box {
+  display:flex;
+  flex-direction:column;
+  gap:6px;
+  padding:8px 10px;
+  margin-top:8px;
+  background:rgba(7, 18, 12, 0.72);
+  border:1px solid rgba(132, 182, 126, 0.32);
+}
+#hud .hud-modal .pause-sync-row {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:8px 12px;
+}
+#hud .hud-modal .pause-sync-label {
+  display:block;
+  font-size:11px;
+  color:var(--v19-green);
+}
+#hud .hud-modal .pause-sync-mode {
+  font-size:13px;
+  color:var(--v19-green-hi);
+}
+#hud .hud-modal .pause-sync-note {
+  font-size:11.5px;
+  color:#98ad95;
+}
+#hud .hud-modal .pause-sync-warn {
+  padding:5px 8px;
+  font-size:12px;
+  color:#ffc4a3;
+  background:rgba(76, 22, 14, 0.8);
+  border:1px solid #c2553a;
+}
+
+#hud .hud-modal .pause-sg-recover-note {
+  padding:6px 10px;
+  font-size:11.5px;
+  line-height:1.45;
+  white-space:normal;
+  color:#ffe2a8;
+  background:rgba(78, 48, 12, 0.62);
+  border-left:2.5px solid #e8b962;
+}
+
+/* Sibling graphics-risk confirmation host (survives Pause Dialog re-renders & isolates race HUD buttons) */
+#hud .hud-guard-host {
+  position:absolute;
+  inset:0;
+  z-index:45;
+  pointer-events:auto;
+  cursor:var(--sc-cursor-arrow,var(--v19-cursor,default));
+}
+#hud .hud-guard-host .gfx-guard-actions button.gfx-guard-btn {
+  background-image:none;
+  box-shadow:none;
+  outline:none;
+  filter:none;
+  transform:none;
+  min-height:36px;
+  padding:0 14px;
+  border:1px solid rgba(138,168,128,0.4);
+  background:rgba(16,24,19,0.92);
+  color:#dce6d2;
+  font-size:13px;
+  font-weight:700;
+  letter-spacing:1px;
+  text-shadow:none;
+  justify-content:center;
+}
+#hud .hud-guard-host .gfx-guard-actions button.gfx-guard-btn:is(:hover,:focus-visible,.active,:active) {
+  filter:none;
+  outline:none;
+  box-shadow:none;
+  transform:none;
+}
+#hud .hud-guard-host .gfx-guard-actions button.gfx-guard-btn:hover {
+  color:#fff6db;
+  border-color:#e4b25c;
+  background:rgba(56,42,18,0.82);
+}
+#hud .hud-guard-host .gfx-guard-actions button.gfx-guard-btn:focus-visible {
+  outline:1px solid rgba(235,197,134,0.72);
+  outline-offset:-1px;
+}
+#hud .hud-guard-host .gfx-guard-actions button.gfx-guard-btn.primary {
+  color:#fff6db;
+  border-color:#e8b962;
+  background:linear-gradient(180deg,#b87d24 0%,#7e4e10 100%);
+  box-shadow:inset 0 1px 0 rgba(255,238,192,0.3);
+}
+#hud .hud-guard-host .gfx-guard-actions button.gfx-guard-btn.primary:hover {
+  background:linear-gradient(180deg,#cc8d2d 0%,#905a14 100%);
+}
+#hud .hud-guard-host .gfx-guard-actions button.gfx-guard-btn.warn {
+  color:#ffd5c6;
+  border-color:rgba(218,104,74,0.58);
+  background:rgba(76,24,18,0.85);
+}
+#hud .hud-guard-host .gfx-guard-actions button.gfx-guard-btn.warn:hover {
+  color:#fff0ea;
+  border-color:#f08462;
+  background:rgba(110,32,22,0.92);
+}
+
 @media(max-width:740px) {
   #hud .hud-modal .crt-kpis,
   #hud .hud-modal .score-breakdown,
   #hud .hud-modal .score-actions {grid-template-columns:1fr 1fr}
+}
+@media(max-width:620px) {
+  #hud .hud-modal .pause-sg-grid2 {grid-template-columns:1fr}
 }

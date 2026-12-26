@@ -18,6 +18,9 @@ export class FieldCamera {
   size=mapSize()
   relief=false
   fit=false
+  #lookTarget=new Vector3()
+  #cachedBounds={x:0,y:0,w:0,h:0}
+  #boundsDirty=true
   constructor(canvas) {
     this.canvas=canvas
     this.resize()
@@ -36,21 +39,28 @@ export class FieldCamera {
     const w=b.width/this.scale,h=b.height/this.scale
     Object.assign(this.camera,{left:-w/2,right:w/2,top:h/2,bottom:-h/2})
     this.camera.updateProjectionMatrix()
+    this.#boundsDirty=true
     this.look(this.center)
   }
   bounds() {
-    const w=this.rect.width/this.scale,h=this.rect.height/(sin*this.scale)
-    return {x:this.center.x-w/2,y:this.center.y-h/2,w,h}
+    if(this.#boundsDirty){
+      const w=this.rect.width/this.scale,h=this.rect.height/(sin*this.scale)
+      this.#cachedBounds={x:this.center.x-w/2,y:this.center.y-h/2,w,h}
+      this.#boundsDirty=false
+    }
+    return this.#cachedBounds
   }
   look(p) {
-    const {w,h}=this.bounds()
+    const w=this.rect.width/this.scale,h=this.rect.height/(sin*this.scale)
     const {width:W,height:H}=this.size
     const x=w>W+2*this.margin?W/2:clamp(p.x,w/2-this.margin,W-w/2+this.margin)
     const y=h>H+2*this.margin?H/2:clamp(p.y,h/2-this.margin,H-h/2+this.margin)
     this.center={x,y}
+    this.#cachedBounds={x:x-w/2,y:y-h/2,w,h}
+    this.#boundsDirty=false
     const d=this.relief?10000:3800
     this.camera.position.set(x,sin*d,y+cos*d)
-    this.camera.lookAt(new Vector3(x,0,y))
+    this.camera.lookAt(this.#lookTarget.set(x,0,y))
     this.camera.updateMatrixWorld()
   }
   setMap(map){

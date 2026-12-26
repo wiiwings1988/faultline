@@ -1,5 +1,6 @@
 import * as T from 'three'
 import {wave,seeded} from '../terrain/surface.ts'
+import {addIndustrialStrata} from './industrial-strata.mjs'
 
 const tau=Math.PI*2
 class StoneFaces {
@@ -25,6 +26,9 @@ class StoneFaces {
     mesh.name=name
     mesh.castShadow=shadow
     mesh.receiveShadow=true
+    if(!shadow)mesh.userData.skipFieldDepth=true
+    mesh.matrixAutoUpdate=false
+    mesh.updateMatrix()
     parent.add(mesh)
     return mesh
   }
@@ -93,6 +97,12 @@ export function addRocks(root,material,tile,sample){
   const {x,z,width,height,seed,budget}=tile,r=seeded(seed^0x67cfe91)
   const {fieldAt,heightAt}=tile.region
   const rocks=new StoneFaces(),chips=new StoneFaces()
+  if(tile.industrialFloor){
+    const counts=addIndustrialStrata(rocks,chips,tile,sample)
+    rocks.mesh(root,material,'storm.ridge.ironstone',true)
+    const talus=chips.mesh(root,material,'storm.ridge.talus',false)
+    return {...counts,talus}
+  }
   let outcrops=0,scree=0
   for(let j=0;j<width*height*budget/1300;j++){
     const X=x+r()*width,Z=z+r()*height,s=sample(X,Z)

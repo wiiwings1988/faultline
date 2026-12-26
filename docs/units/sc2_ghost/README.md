@@ -17,6 +17,12 @@
 
 离线装配图　[前片](Ghost-01A-Wrap-Front.png) · [后片](Ghost-01A-Wrap-Rear.png) · [跑动](Ghost-01A-Wrap-Run.png) · [卧姿](Ghost-01A-Wrap-Prone.png)
 
+**缩略图 02 · 已选为全组风格参考**　[76 × 76 透明 PNG](../../../assets/units/sc2_ghost/01/Ghost-01A-Icon-Full-02-76.png)。制作人指出上一版风格偏离原图，要求使用原分辨率。这版对照[二代幽灵原始按钮](../../../参考/sc2-placeholder/png/textures/btn-unit-terran-ghost.png)的身形、站位和枪口方向，保留 01A 的白盔、橙色目镜、蓝肩和半披风。自研编制或自研外观采用此图，原版编制配原版外观沿用二代图标。模型和通讯头像保持不变。
+
+**生命线框 · 2026-12-24**　[01A 独立线框](../../../assets/units/sc2_ghost/01/Ghost-01A-Wire-96.png)保留长枪、折叠脚架与半披风。旧训练场使用原有姿态图。[离线对照](../../../.work/hud-portraits/wire/wire-main.png) · 主工程构建通过，未实机验证。
+
+**旧稿 01**　[透明原图](Ghost-01A-Icon-Full-01.png) · [128 像素版](Ghost-01A-Icon-Full-01-128.png) · [离线尺寸对照](../../../.work/hud-portraits/identity/icon/Ghost-01A-Sizes.png)。头盔和枪身比例放大，已停用此方向。
+
 **展示台快捷键**　[9 大步跑](../../../UnitShowcase.html?clip=match&camera=side#ghost) · [X 同速短步跑](../../../UnitShowcase.html?clip=short&camera=side#ghost) · [2 原速跑](../../../UnitShowcase.html?clip=walk&camera=side#ghost) · [3 站射](../../../UnitShowcase.html?clip=attack#ghost) · [7 阵亡](../../../UnitShowcase.html?death=normal#ghost) · [8 全程](../../../UnitShowcase.html?clip=cycle#ghost) · [40° 战场视角](../../../UnitShowcase.html?clip=match&camera=field#ghost)
 
 | 动作 | 主工程与展示台共用版本 |

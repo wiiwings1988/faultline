@@ -1,3 +1,4 @@
+import { detAtan2, detCos, detSin } from '../units/det-math.ts'
 import { D, HZ, mapLayout, siteAllowed, type Kind, type Pos } from './shared.ts'
 import { distance } from './path.ts'
 import type { Actor } from './actor.ts'
@@ -35,7 +36,7 @@ export class Economy {
       .sort((a,b) => distance(a,p) - distance(b,p))[0]
     if (!worker) return '请选择采掘车'
     if (this.world.money[team] < D[kind].cost) return '辉晶不足'
-    if (!siteAllowed(kind, p, this.world.actors, team, this.world.map, undefined, team === 0 && this.world.cheats.mapRevealed, this.world.visionRemnants)) return '地块被占用或超出视野'
+    if (!siteAllowed(kind, p, this.world.actors, team, this.world.map, undefined, team === 0 && this.world.cheats.mapRevealed, this.world.visionRemnants, this.world.allyTeamsOf(team))) return '地块被占用或超出视野'
     if (append && worker.busy) return '指令队列已满'
     // Harvest repeats indefinitely. A queued construction order must supersede it.
     if (!append || worker.order?.action === 'harvest') this.interrupt(worker)
@@ -130,7 +131,7 @@ export class Economy {
       e.finish()
       if (!e.orders.length) this.harvest(e)
     } else if (this.movement.go(e,target,D.ore.r+23)) {
-      e.angle = Math.atan2(target.y-e.y,target.x-e.x)
+      e.angle = detAtan2(target.y-e.y,target.x-e.x)
       if (worker.extract(target)) this.world.emit('mine', e, target)
     }
   }
@@ -141,10 +142,11 @@ export class Economy {
     if (!kind) return
     const rally = e.factory?.rally
     const map=mapLayout(this.world.map)
-    const dest = rally ?? (e.kind === 'hq' ? map.workerRally[e.team] : map.homes[1-e.team])
-    const angle = Math.atan2(dest.y-e.y,dest.x-e.x)
+    const side = this.world.sideOf(e.team)
+    const dest = rally ?? (e.kind === 'hq' ? (map.workerRally[side] ?? map.workerRally[0]) : (map.homes[1 - side] ?? map.homes[0]))
+    const angle = detAtan2(dest.y-e.y,dest.x-e.x)
     const r = D[e.kind].r+28
-    const p = this.movement.spawn(kind,e.team,{x:e.x + Math.cos(angle)*r, y:e.y + Math.sin(angle)*r})
+    const p = this.movement.spawn(kind,e.team,{x:e.x + detCos(angle)*r, y:e.y + detSin(angle)*r})
     const unit = this.world.add(kind,e.team,p)
     unit.angle = angle
     if (kind === 'worker' && !rally) {
@@ -158,7 +160,7 @@ export class Economy {
         : undefined
       if (ore) this.harvest(unit,ore)
       else {
-        const q = rally ?? {x:p.x + Math.cos(angle)*55, y:p.y + Math.sin(angle)*55}
+        const q = rally ?? {x:p.x + detCos(angle)*55, y:p.y + detSin(angle)*55}
         unit.enqueue({action:'advance', ...this.movement.rallySlot(kind, e.team, q)})
       }
     }

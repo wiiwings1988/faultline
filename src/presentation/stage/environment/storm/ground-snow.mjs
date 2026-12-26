@@ -1,5 +1,6 @@
 import * as T from 'three'
 import {SnowField} from '../terrain/snow-state.ts'
+import {SnowUpload} from '../terrain/snow-upload.mjs'
 import {snowFeet,snowHeading} from '../terrain/snow-contact.ts'
 import {snowfall} from '../terrain/snowpack.ts'
 
@@ -14,6 +15,7 @@ function newField(w,h){
 }
 function trackTexture(width=1,height=1){
  const texture=new T.DataTexture(new Uint8Array(width*height*4),width,height,T.RGBAFormat)
+ texture.name='storm.snowTracks'
  texture.minFilter=texture.magFilter=T.LinearFilter
  texture.unpackAlignment=1
  texture.needsUpdate=true
@@ -51,18 +53,22 @@ function windowAxis(length,center,visible){
 }
 
 export class StormSnow {
+ #upload=new SnowUpload()
  state={marks:[]}
  tiles=new Map()
  uniform={value:trackTexture()}
  area={value:new T.Vector4(0,0,1,1)}
+ lastRasterTick=-Infinity
  constructor(size){
   this.size=size
   this.columns=Math.ceil(size.width/TILE)
   this.rows=Math.ceil(size.height/TILE)
  }
  update(time,intensity,poses,camera,mask){
+  this.#upload.clear()
   if(time<this.lastTime)this.reset()
   const flux=snowfall(this.lastTime??time,time,intensity)
+  const sameTime=this.lastTime===time
   this.lastTime=time
   const {width,height}=this.size,view=camera?.bounds?.()
   const u=windowAxis(width,camera?.center?.x??width/2,view?.w??width)
@@ -80,11 +86,14 @@ export class StormSnow {
    texture.needsUpdate=true
   }
   area.set(u.start,v.start,u.length,v.length)
+  let anyMoving=false
   for(const tile of this.tiles.values())tile.poses.length=0
-  for(const e of poses){
+  for(let pi=0;pi<poses.length;pi++){
+   const e=poses[pi]
    if(e.team===2)continue
    const feet=snowFeet(e)
    if(!feet.length||mask&&!touchesBed(mask,e,feet))continue
+   if(e.moving)anyMoving=true
    const r=e.kind==='hq'||e.kind==='bay'?150:72
    const left=Math.max(0,Math.floor((e.x-r)/TILE)),right=Math.min(this.columns-1,Math.floor((e.x+r)/TILE))
    const top=Math.max(0,Math.floor((e.y-r)/TILE)),bottom=Math.min(this.rows-1,Math.floor((e.y+r)/TILE))
@@ -99,14 +108,21 @@ export class StormSnow {
     tile.poses.push({...e,x:e.x-tile.x+PAD,y:e.y-tile.z+PAD})
    }
   }
+  // Align all tiles onto one shared raster clock so staggered tile updates never
+  // trigger 30+ full 1024x1024 GPU writeTexture uploads per second.
+  const cadence=anyMoving ? .145 : .195
+  const allowRaster=refresh||sameTime||time-this.lastRasterTick>=cadence||this.lastRasterTick===-Infinity
+  if(allowRaster)this.lastRasterTick=time
   const bytes=texture.image.data
   this.state.marks.length=0
+  let left=w,top=h,right=0,bottom=0
   for(const [key,tile] of this.tiles){
-   const {poses,x,z,tw,th}=tile
+   const {poses:tilePoses,x,z,tw,th}=tile
    const x0=Math.max(x,u.start),z0=Math.max(z,v.start)
    const x1=Math.min(x+tw,u.start+u.length),z1=Math.min(z+th,v.start+v.length)
    const visible=x1>x0&&z1>z0
-   if(tile.mask!==mask){
+   const maskChanged=tile.mask!==mask
+   if(maskChanged){
     tile.mask=mask
     tile.localMask=mask?(a,b)=>mask(a+x-PAD,b+z-PAD):undefined
     if(tile.sleeping&&mask)tile.sleeping=tile.sleeping.filter(m=>tile.localMask(m.x,m.z))
@@ -115,7 +131,7 @@ export class StormSnow {
    // actual snowfall; a stationary paused camera must not heal a footprint.
    if(tile.sleeping){
     tile.mass+=flux
-    if(!visible&&!poses.length){
+    if(!visible&&!tilePoses.length){
      if(!tile.sleeping.length||tile.mass-tile.sleeping.at(-1).mass>=14.9)this.tiles.delete(key)
      continue
     }
@@ -126,36 +142,64 @@ export class StormSnow {
     }
     tile.sleeping=null
    }
+   const isNewField=!tile.field
    const field=tile.field??=newField(tw,th)
-   const changed=field.update(time,intensity,poses,tile.localMask)
-   if(!poses.length&&!field.marks.length)this.tiles.delete(key)
+   // A stationary last occupant can vanish between raster ticks. Clear its
+   // pressure before discarding the only field that remembers the old bounds.
+   const leaving=!tilePoses.length&&!field.marks.length
+   const changed=field.update(time,intensity,tilePoses,tile.localMask,allowRaster||maskChanged||isNewField||leaving)
+   if(!tilePoses.length&&!field.marks.length&&(!sameTime||changed||refresh))this.tiles.delete(key)
    if(!visible){
-    if(!poses.length){
+    if(!tilePoses.length){
      tile.sleeping=field.marks
      tile.mass=field.deposition
      tile.field=null
     }
     continue
    }
-   for(const mark of field.marks){
+   for(let mi=0;mi<field.marks.length;mi++){
+    const mark=field.marks[mi]
     if(mark.x>=PAD&&mark.x<PAD+tw&&mark.z>=PAD&&mark.z<PAD+th)this.state.marks.push(mark)
    }
    if(!changed&&!refresh)continue
-   for(let j=z0;j<z1;j+=v.step){
-    let from=4*(((j-z+PAD)/CELL)*field.columns+(x0-x+PAD)/CELL)
-    let to=4*((j-v.start)/v.step*w+(x0-u.start)/u.step)
-    for(let i=x0;i<x1;i+=u.step,from+=4*u.step/CELL,to+=4){
-     bytes[to]=field.data[from+2]       // trail
-     bytes[to+1]=field.data[from+1]     // live sole pressure
-     bytes[to+2]=field.data[from+3]     // displaced banks
+   // When only a small dirty sub-rect changed inside the tile, copy just that sub-rect.
+   let bx0=x0,bx1=x1,bz0=z0,bz1=z1
+   if(!refresh&&!isNewField&&!maskChanged&&field.lastDirty){
+    const d=field.lastDirty
+    if(d.x0>d.x1||d.z0>d.z1)continue
+    const dx0=x-PAD+d.x0*CELL,dx1=x-PAD+(d.x1+1)*CELL
+    const dz0=z-PAD+d.z0*CELL,dz1=z-PAD+(d.z1+1)*CELL
+    bx0=Math.max(x0,Math.floor(dx0/u.step)*u.step)
+    bx1=Math.min(x1,Math.ceil(dx1/u.step)*u.step)
+    bz0=Math.max(z0,Math.floor(dz0/v.step)*v.step)
+    bz1=Math.min(z1,Math.ceil(dz1/v.step)*v.step)
+    if(bx0>=bx1||bz0>=bz1)continue
+   }
+   const stepX=4*u.step/CELL
+   const fdata=field.data,fcols=field.columns
+   for(let j=bz0;j<bz1;j+=v.step){
+    let from=4*(((j-z+PAD)/CELL)*fcols+(bx0-x+PAD)/CELL)
+    let to=4*((j-v.start)/v.step*w+(bx0-u.start)/u.step)
+    for(let i=bx0;i<bx1;i+=u.step,from+=stepX,to+=4){
+     bytes[to]=fdata[from+2]       // trail
+     bytes[to+1]=fdata[from+1]     // live sole pressure
+     bytes[to+2]=fdata[from+3]     // displaced banks
      bytes[to+3]=255
     }
    }
-   texture.needsUpdate=true
+   left=Math.min(left,(bx0-u.start)/u.step)
+   top=Math.min(top,(bz0-v.start)/v.step)
+   right=Math.max(right,(bx1-u.start)/u.step)
+   bottom=Math.max(bottom,(bz1-v.start)/v.step)
   }
+  // Recenter/resize also clears pixels outside the dirty rectangle.
+  this.#upload.mark(texture,left,top,right,bottom,refresh)
  }
+ flushUploads(renderer){this.#upload.flush(renderer,this.uniform.value)}
  reset(){
+  this.#upload.clear()
   this.lastTime=undefined
+  this.lastRasterTick=-Infinity
   this.tiles.clear()
   this.state.marks.length=0
   if(this.uniform.value.image.width!==1){
@@ -163,5 +207,5 @@ export class StormSnow {
    this.uniform.value=trackTexture()
   }
  }
- dispose(){this.tiles.clear();this.state.marks.length=0;this.uniform.value.dispose()}
+ dispose(){this.#upload.clear();this.tiles.clear();this.state.marks.length=0;this.uniform.value.dispose()}
 }

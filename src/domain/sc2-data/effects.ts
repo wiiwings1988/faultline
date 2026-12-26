@@ -1,12 +1,13 @@
 // PLACEHOLDER_SC2: Universal SC2 CValidator, CEffect (Damage, Set, Switch, Persistent, EnumArea, LaunchMissile),
 // 20 Hz deterministic projectile flight queue, timed multi-shot salvo scheduler, and CAbilEffectInstant executor.
+import { detAtan2, detCos, detSin } from '../../units/det-math.ts'
 import type { Actor } from '../actor.ts'
 import { ANVIL } from '../../units/anvil.ts'
 import { medicArmor } from '../medic.ts'
 import { addMirrorHit, mirrorPenalty } from '../mirror-erosion.ts'
 import { absorbedByMirror, directWeaponImpact } from '../mirror-armor.ts'
 import { distance } from '../path.ts'
-import { D, HZ, type DamageKind, type DeathType, type Pos } from '../shared.ts'
+import { D, HZ, isCombatTeam, type DamageKind, type DeathType, type Pos } from '../shared.ts'
 import { SC2_TERRAN_STATS, isSc2Kind } from '../../units/sc2-terran.ts'
 import {
   SC2_FASTER, SC2_GAMEDATA, sc2XmlAbilityIds,
@@ -70,9 +71,9 @@ export function actorAttributes(target: Actor): readonly string[] {
 function lifeArmor(
   target: Actor,
   world: WorldRef,
-  teamCatalogs: readonly [Sc2TeamCatalog, Sc2TeamCatalog],
+  teamCatalogs: readonly Sc2TeamCatalog[],
 ): number {
-  if (target.sc2Data && (target.team === 0 || target.team === 1)) {
+  if (target.sc2Data && isCombatTeam(target.team)) {
     let arm = teamCatalogs[target.team].unitLifeArmor(target.sc2Data.unitId) + target.sc2Data.lifeArmorBonus
     if (target.armorDebuffTicks > 0) arm -= 3
     return arm
@@ -81,7 +82,7 @@ function lifeArmor(
   if (!isSc2Kind(target.kind)) return target.kind === 'firebat' ? 1 : 0
   const spec = SC2_TERRAN_STATS[target.kind]
   let arm = spec.armor
-  const ups = (target.team === 0 || target.team === 1) ? world.upgrades[target.team] : undefined
+  const ups = isCombatTeam(target.team) ? world.upgrades[target.team] : undefined
   if (ups) {
     if (spec.armorGroup === 'infantry') {
       arm += (ups.has('infantry_armor_1') ? 1 : 0) + (ups.has('infantry_armor_2') ? 1 : 0) + (ups.has('infantry_armor_3') ? 1 : 0)
@@ -100,7 +101,7 @@ function lifeArmor(
 export function effectiveTargetArmor(
   target: Actor,
   world: WorldRef,
-  teamCatalogs: readonly [Sc2TeamCatalog, Sc2TeamCatalog],
+  teamCatalogs: readonly Sc2TeamCatalog[],
   phase: 'damage' | 'snapshot' = 'snapshot',
 ): number {
   const base = lifeArmor(target,world,teamCatalogs)
@@ -114,20 +115,22 @@ export function matchesTargetFilters(
   target: Actor,
   world: WorldRef,
   casterId?: number,
+  skipVisible = false,
 ): boolean {
-  if (target.hp <= 0 || target.garrisonId !== undefined) return false
+  if (target.hp <= 0 || target.hidden || target.garrisonId !== undefined) return false
   if (!filters) return true
   if (filters.layer === 'ground' && target.flying) return false
   if (filters.layer === 'air' && !target.flying) return false
   if (filters.excluded.includes('Self') && casterId !== undefined && target.id === casterId) return false
+  if (filters.excluded.includes('Invulnerable') && target.invulnerable) return false
   if (filters.excluded.includes('Player') && target.team === casterTeam) return false
-  if (filters.excluded.includes('Ally') && target.team === casterTeam) return false
-  if (filters.excluded.includes('Enemy') && target.team !== casterTeam && target.team !== 2) return false
-  if (filters.excluded.includes('Neutral') && target.team === 2) return false
+  if (filters.excluded.includes('Ally') && world.isAlly(casterTeam, target.team)) return false
+  if (filters.excluded.includes('Enemy') && world.isEnemy(casterTeam, target.team)) return false
+  if (filters.excluded.includes('Neutral') && !world.isAlly(casterTeam, target.team) && !world.isEnemy(casterTeam, target.team)) return false
   if (filters.excluded.includes('Dead') && target.hp <= 0) return false
   if (filters.excluded.includes('Structure') && D[target.kind].building) return false
   if (filters.required.includes('Structure') && !D[target.kind].building) return false
-  if (filters.required.includes('Visible') && !world.canTarget(casterTeam, target)) return false
+  if (!skipVisible && filters.required.includes('Visible') && !world.canTarget(casterTeam, target)) return false
   const attrs = actorAttributes(target)
   for (const req of filters.required) {
     if (req === 'Visible' || req === 'Ground' || req === 'Air' || req === 'Structure') continue
@@ -161,12 +164,12 @@ function compareNum(lhs: number, op: string, rhs: number): boolean {
 
 export class Sc2EffectExecutor {
   private readonly world: WorldRef
-  private readonly teamCatalogs: readonly [Sc2TeamCatalog, Sc2TeamCatalog]
+  private readonly teamCatalogs: readonly Sc2TeamCatalog[]
   private readonly projectiles: ActiveSc2Projectile[] = []
   private readonly bursts: ActiveSc2PersistentBurst[] = []
-  private lastHurtAlert = -999
+  private readonly lastHurtAlert = new Map<number, number>()
 
-  constructor(world: WorldRef, teamCatalogs: readonly [Sc2TeamCatalog, Sc2TeamCatalog]) {
+  constructor(world: WorldRef, teamCatalogs: readonly Sc2TeamCatalog[]) {
     this.world = world
     this.teamCatalogs = teamCatalogs
   }
@@ -265,7 +268,7 @@ export class Sc2EffectExecutor {
         return val.find === false ? !match : match
       }
       case 'CValidatorPlayerRequirement': {
-        if (caster.team !== 0 && caster.team !== 1) return false
+        if (!isCombatTeam(caster.team)) return false
         const ok = this.teamCatalogs[caster.team].evalRequirement(val.requirementValue ?? null, EMPTY_UNITS).allowed
         return val.find === false ? !ok : ok
       }
@@ -295,7 +298,7 @@ export class Sc2EffectExecutor {
     if (!eff) return false
     // Ignore stale research on the old Slow child without changing either
     // the original roster's grenade set or its damage and validator order.
-    if (eff.id === 'PunisherGrenadesSlow' && this.world.rosterMode === 'custom') return false
+    if (eff.id === 'PunisherGrenadesSlow' && this.world.rosterFor(caster.team) === 'custom') return false
     for (const vid of eff.validators) {
       if (!this.checkValidator(vid, caster, target)) return false
     }
@@ -388,9 +391,9 @@ export class Sc2EffectExecutor {
               any = true
             }
           }
-          const yaw = Math.atan2(target.y - caster.y, target.x - caster.x)
-          const fwdX = Math.cos(yaw)
-          const fwdY = Math.sin(yaw)
+          const yaw = detAtan2(target.y - caster.y, target.x - caster.x)
+          const fwdX = detCos(yaw)
+          const fwdY = detSin(yaw)
           const rightX = -fwdY
           const rightY = fwdX
           for (let i = 0; i < count; i++) {
@@ -463,17 +466,21 @@ export class Sc2EffectExecutor {
       }
       case 'CEffectEnumArea': {
         const origin: Pos = eff.impactLocation === 'Source' ? caster : (samplePoint ?? target)
-        const aimYaw = Math.atan2(target.y - caster.y, target.x - caster.x)
+        const aimYaw = detAtan2(target.y - caster.y, target.x - caster.x)
         const casterRadius = caster.sc2Data
           ? gridToWorld(SC2_GAMEDATA.units[caster.sc2Data.unitId]?.radius ?? 0.5)
           : D[caster.kind].r
         const markers = hitMarkers ?? (eff.maxCount ? new Set<number>([target.id]) : undefined)
+        let maxAreaWorld = 0
+        for (const area of eff.areas ?? []) {
+          const aw = gridToWorld(area.radius)
+          if (aw > maxAreaWorld) maxAreaWorld = aw
+        }
         const candidates: Array<{other: Actor; edge: number; rawDist: number}> = []
         for (const other of this.world.actors) {
           if (other.hp <= 0 || other.team === 2 || other.garrisonId !== undefined) continue
           if (eff.excludeTarget && samplePoint === undefined && other.id === target.id) continue
           if (markers && markers.has(other.id)) continue
-          if (!matchesTargetFilters(eff.searchFilters, caster.team, other, this.world, caster.id)) continue
           const otherRadius = other.sc2Data
             ? gridToWorld(SC2_GAMEDATA.units[other.sc2Data.unitId]?.radius ?? 0.5)
             : D[other.kind].r
@@ -481,6 +488,8 @@ export class Sc2EffectExecutor {
           const edge = eff.impactLocation === 'Source'
             ? Math.max(0, rawDist - casterRadius - otherRadius)
             : Math.max(0, rawDist - otherRadius)
+          if (edge > maxAreaWorld) continue
+          if (!matchesTargetFilters(eff.searchFilters, caster.team, other, this.world, caster.id)) continue
           candidates.push({other, edge, rawDist})
         }
         if (eff.maxCount) candidates.sort((a, b) => a.edge - b.edge)
@@ -492,7 +501,7 @@ export class Sc2EffectExecutor {
           for (const area of eff.areas ?? []) {
             if (edge > gridToWorld(area.radius)) continue
             if (area.arc < 359.9 && rawDist > 1) {
-              const ang = Math.atan2(other.y - origin.y, other.x - origin.x)
+              const ang = detAtan2(other.y - origin.y, other.x - origin.x)
               if (Math.abs(wrapAngle(ang - aimYaw)) > (area.arc * 0.5) * (Math.PI / 180)) continue
             }
             if (area.effect) {
@@ -540,7 +549,7 @@ export class Sc2EffectExecutor {
   castInstantAbility(
     casters: readonly Actor[],
     engineAbilityId: string,
-    team: 0 | 1,
+    team: number,
     ownedXmlUnits: ReadonlySet<string>,
   ): {handled: boolean; fired: boolean; errorNote?: string} {
     const xmlAbilIds = SC2_GAMEDATA.abilities[engineAbilityId]
@@ -638,7 +647,7 @@ export class Sc2EffectExecutor {
 
     // The fist has no XML effect. Infantry upgrades contribute one point
     // per rank here and a further point against armored targets below.
-    const cat = eff !== anvilImpact && (attacker.team === 0 || attacker.team === 1)
+    const cat = eff !== anvilImpact && isCombatTeam(attacker.team)
       ? this.teamCatalogs[attacker.team] : undefined
     const baseAmount = cat ? cat.effectDamageAmount(eff.id)
       : (eff.amount ?? 0) + (eff === anvilImpact ? weaponLevel : 0)
@@ -662,7 +671,7 @@ export class Sc2EffectExecutor {
         attacker.spellTicks = 0
         attacker.spellAnim = undefined
       }
-      const victimArmor = victim.shields > 0 && victim.sc2Data && (victim.team === 0 || victim.team === 1)
+      const victimArmor = victim.shields > 0 && victim.sc2Data && isCombatTeam(victim.team)
         ? this.teamCatalogs[victim.team].unitShieldArmor(victim.sc2Data.unitId)
         : effectiveTargetArmor(victim, this.world, this.teamCatalogs, 'damage')
       let finalDmg = Math.max(0.5, raw * fraction - victimArmor * armorScale)
@@ -671,7 +680,7 @@ export class Sc2EffectExecutor {
       const isRanged = eff !== anvilImpact && distance(attacker, victim) > D[attacker.kind].r + D[victim.kind].r + 36
       if (isRanged) {
         const guarded = this.world.actors.some(
-          s => s.team === victim.team && s.hp > 0 && s.guardianShieldTicks > 0 && distance(s, victim) <= gridToWorld(4.5),
+          s => this.world.isAlly(s.team, victim.team) && s.hp > 0 && s.guardianShieldTicks > 0 && distance(s, victim) <= gridToWorld(4.5),
         )
         if (guarded) finalDmg = Math.max(0.5, finalDmg - 2)
       }
@@ -686,12 +695,15 @@ export class Sc2EffectExecutor {
       const prevDmg = victim.damage
       const totalVitals = victim.hp + victim.shields
       victim.accumulateDamage(finalDmg, cause, deathType)
-      if (attacker.team === victim.team && prevDmg < totalVitals && victim.damage >= totalVitals) {
+      if (this.world.isAlly(attacker.team, victim.team) && prevDmg < totalVitals && victim.damage >= totalVitals) {
         victim.noKillCredit = true
       }
-      if (victim.team === 0 && attacker.team !== 0 && !victim.godMode && this.world.tick - this.lastHurtAlert > 7 * HZ) {
-        this.world.emit('hurt', victim)
-        this.lastHurtAlert = this.world.tick
+      if (isCombatTeam(victim.team) && this.world.isEnemy(attacker.team, victim.team) && !victim.godMode) {
+        const last = this.lastHurtAlert.get(victim.team) ?? -999
+        if (this.world.tick - last > 7 * HZ) {
+          this.world.emit('hurt', victim)
+          this.lastHurtAlert.set(victim.team, this.world.tick)
+        }
       }
     }
 
@@ -734,20 +746,13 @@ export class Sc2EffectExecutor {
         : D[splashCenter.kind].r
       const offsetRadius = eff.splashOffsetByUnitRadius ? centerRadius : 0
       const outerWorld = gridToWorld(eff.splash[eff.splash.length - 1].radius) + offsetRadius
-      const cleaveAimYaw = Math.atan2(primary.y - attacker.y, primary.x - attacker.x)
+      const cleaveAimYaw = detAtan2(primary.y - attacker.y, primary.x - attacker.x)
       // Friendly splash applies ONLY to Crucio Shock Cannon (Sieged Tank) in SC2!
       const friendlySplash = eff.id.startsWith('CrucioShockCannon')
       for (const other of this.world.actors) {
         if ((!eff.excludeOuter && other === primary) || other.hp <= 0 || other.team === 2 || other.garrisonId !== undefined) continue
         if (!friendlySplash && other.team === attacker.team && other !== primary) continue
-        if (eff.searchFilters) {
-          const filtersToCheck = other === primary && eff.excludeOuter
-            ? {...eff.searchFilters, excluded: eff.searchFilters.excluded.filter(x => x !== 'Player' && x !== 'Ally')}
-            : eff.searchFilters
-          if (!matchesTargetFilters(filtersToCheck, attacker.team, other, this.world, attacker.id)) continue
-        } else if (other.flying !== primary.flying) {
-          continue
-        }
+        if (!eff.searchFilters && other.flying !== primary.flying) continue
         if (hitMarkers && other !== primary && hitMarkers.has(other.id)) continue
         const otherRadius = other.sc2Data
           ? gridToWorld(SC2_GAMEDATA.units[other.sc2Data.unitId]?.radius ?? 0.5)
@@ -755,11 +760,17 @@ export class Sc2EffectExecutor {
         const rawDist = distance(splashCenter, other)
         const edge = Math.max(0, rawDist - otherRadius - offsetRadius)
         if (edge > outerWorld - offsetRadius) continue
+        if (eff.searchFilters) {
+          const filtersToCheck = other === primary && eff.excludeOuter
+            ? {...eff.searchFilters, excluded: eff.searchFilters.excluded.filter(x => x !== 'Player' && x !== 'Ally')}
+            : eff.searchFilters
+          if (!matchesTargetFilters(filtersToCheck, attacker.team, other, this.world, attacker.id)) continue
+        }
         let frac = 0
         for (const area of eff.splash) {
           if (edge <= gridToWorld(area.radius)) {
             if (area.arc !== undefined && area.arc < 359.9 && rawDist > 1) {
-              const ang = Math.atan2(other.y - attacker.y, other.x - attacker.x)
+              const ang = detAtan2(other.y - attacker.y, other.x - attacker.x)
               if (Math.abs(wrapAngle(ang - cleaveAimYaw)) > (area.arc * 0.5) * (Math.PI / 180)) continue
             }
             frac = area.fraction

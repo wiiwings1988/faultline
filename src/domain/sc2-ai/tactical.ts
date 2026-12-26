@@ -1,6 +1,7 @@
 // PLACEHOLDER_SC2: Per-unit Tactical AI (spellcasting, mode transforms, blink/retreat micro & hazard dodging)
 // ported from StarCraft II (3.1.4 LotV) TactTerrAI.galaxy, TactZergAI.galaxy, TactProtAI.galaxy,
 // TacticalData.xml, TargetFindData.xml & ValidatorData.xml, plus bespoke Firebat-07 push/cease integration.
+import { detAtan2, detCos, detSin } from '../../units/det-math.ts'
 import type { Actor } from '../actor.ts'
 import { ghostPriority } from '../ghost.ts'
 import { distance } from '../path.ts'
@@ -31,11 +32,10 @@ export class Sc2TacticalAI {
   lastCast?: string
   lastCastTick?: number
 
-  step(world: World, engine: Sc2Engine, team: 0 | 1 = 1): void {
+  step(world: World, engine: Sc2Engine, team = 1): void {
     const now = world.tick
     this.markers.prune(now)
 
-    const enemyTeam = (1 - team) as 0 | 1
     const own: Actor[] = []
     const visibleFoes: Actor[] = []
     const cloakedShimmers: Actor[] = []
@@ -44,10 +44,10 @@ export class Sc2TacticalAI {
       if (a.hp <= 0 || a.garrisonId !== undefined) continue
       if (a.team === team) {
         own.push(a)
-      } else if (a.team === enemyTeam) {
+      } else if (world.isEnemy(team, a.team)) {
         if (world.canTarget(team, a)) {
           visibleFoes.push(a)
-        } else if (!(world.rosterMode === 'custom' && a.kind === 'sc2_ghost') && world.sees(team, a)) {
+        } else if (!world.isCustomGhost(a) && world.sees(team, a)) {
           // Inside own sight radius, but cloaked/burrowed without local detection
           cloakedShimmers.push(a)
         }
@@ -108,7 +108,7 @@ export class Sc2TacticalAI {
     }
   }
 
-  private evadeHazardZones(world: World, engine: Sc2Engine, team: 0 | 1, own: readonly Actor[]): void {
+  private evadeHazardZones(world: World, engine: Sc2Engine, team: number, own: readonly Actor[]): void {
     const zones = engine.hazardZones
     if (!zones.length) return
     const now = world.tick
@@ -131,17 +131,17 @@ export class Sc2TacticalAI {
         if (d > dangerR) continue
 
         const ang = d > 2
-          ? Math.atan2(u.y - z.y, u.x - z.x)
+          ? detAtan2(u.y - z.y, u.x - z.x)
           : deterministicUnitFloat(now, u.id, ++this.castSeq) * Math.PI * 2
         const escapeDist = z.r + D[u.kind].r + 36
         const dest = clampToMap(world, {
-          x: z.x + Math.cos(ang) * escapeDist,
-          y: z.y + Math.sin(ang) * escapeDist,
+          x: z.x + detCos(ang) * escapeDist,
+          y: z.y + detSin(ang) * escapeDist,
         })
         if (!u.flying && !world.nav.clear(dest, dest)) {
           const alt = clampToMap(world, {
-            x: z.x + Math.cos(ang + 1.2) * escapeDist,
-            y: z.y + Math.sin(ang + 1.2) * escapeDist,
+            x: z.x + detCos(ang + 1.2) * escapeDist,
+            y: z.y + detSin(ang + 1.2) * escapeDist,
           })
           if (world.nav.clear(alt, alt)) {
             engine.issue({action: 'move', x: alt.x, y: alt.y, ids: [u.id]}, team)
@@ -157,7 +157,7 @@ export class Sc2TacticalAI {
 
   private tryArchonMerge(
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     own: readonly Actor[],
     visibleFoes: readonly Actor[],
   ): boolean {
@@ -196,7 +196,7 @@ export class Sc2TacticalAI {
     e: Actor,
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     own: readonly Actor[],
     visibleFoes: readonly Actor[],
     cloakedShimmers: readonly Actor[],
@@ -299,7 +299,7 @@ export class Sc2TacticalAI {
   private thinkCustomFirebat(
     e: Actor,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     visibleFoes: readonly Actor[],
   ): boolean {
     const fb = e.firebat
@@ -336,7 +336,7 @@ export class Sc2TacticalAI {
   private thinkCustomMedic(
     e: Actor,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     own: readonly Actor[],
   ): boolean {
     if (e.energy < 8 || e.healingTarget !== undefined) return false
@@ -364,7 +364,7 @@ export class Sc2TacticalAI {
     e: Actor,
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     own: readonly Actor[],
     visibleFoes: readonly Actor[],
     ownedReady: ReadonlySet<string>,
@@ -405,7 +405,7 @@ export class Sc2TacticalAI {
     e: Actor,
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     visibleFoes: readonly Actor[],
     ownedReady: ReadonlySet<string>,
   ): boolean {
@@ -438,7 +438,7 @@ export class Sc2TacticalAI {
     e: Actor,
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     own: readonly Actor[],
     visibleFoes: readonly Actor[],
     cloakedShimmers: readonly Actor[],
@@ -501,7 +501,7 @@ export class Sc2TacticalAI {
     }
 
     // A retreating Ghost keeps moving. Choose a direction from visible targets only.
-    if (world.rosterMode === 'custom' && e.order?.action !== 'move' &&
+    if (world.isCustomGhost(e) && e.order?.action !== 'move' &&
         !visibleFoes.some(f => isArmedThreat(f) && distance(f, e) <= GHOST.minRange) &&
         canCastSc2Ability(e, 'ghost_deploy', world, team, ownedReady)) {
       let target: Actor | undefined
@@ -551,7 +551,7 @@ export class Sc2TacticalAI {
     e: Actor,
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     visibleFoes: readonly Actor[],
     ownedReady: ReadonlySet<string>,
   ): boolean {
@@ -568,7 +568,7 @@ export class Sc2TacticalAI {
     e: Actor,
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     visibleFoes: readonly Actor[],
     ownedReady: ReadonlySet<string>,
   ): boolean {
@@ -599,7 +599,7 @@ export class Sc2TacticalAI {
     e: Actor,
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     visibleFoes: readonly Actor[],
     ownedReady: ReadonlySet<string>,
   ): boolean {
@@ -636,7 +636,7 @@ export class Sc2TacticalAI {
     e: Actor,
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     visibleFoes: readonly Actor[],
     ownedReady: ReadonlySet<string>,
   ): boolean {
@@ -665,7 +665,7 @@ export class Sc2TacticalAI {
     e: Actor,
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     visibleFoes: readonly Actor[],
     ownedReady: ReadonlySet<string>,
   ): boolean {
@@ -698,7 +698,7 @@ export class Sc2TacticalAI {
     e: Actor,
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     visibleFoes: readonly Actor[],
     ownedReady: ReadonlySet<string>,
   ): boolean {
@@ -721,7 +721,7 @@ export class Sc2TacticalAI {
     e: Actor,
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     visibleFoes: readonly Actor[],
     ownedReady: ReadonlySet<string>,
   ): boolean {
@@ -741,7 +741,7 @@ export class Sc2TacticalAI {
     e: Actor,
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     own: readonly Actor[],
     visibleFoes: readonly Actor[],
     ownedReady: ReadonlySet<string>,
@@ -769,7 +769,7 @@ export class Sc2TacticalAI {
     e: Actor,
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     visibleFoes: readonly Actor[],
     ownedReady: ReadonlySet<string>,
   ): boolean {
@@ -807,7 +807,7 @@ export class Sc2TacticalAI {
     e: Actor,
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     visibleFoes: readonly Actor[],
     ownedReady: ReadonlySet<string>,
   ): boolean {
@@ -831,7 +831,7 @@ export class Sc2TacticalAI {
     e: Actor,
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     own: readonly Actor[],
     visibleFoes: readonly Actor[],
     ownedReady: ReadonlySet<string>,
@@ -875,12 +875,12 @@ export class Sc2TacticalAI {
       const nearFoes = visibleFoes.filter(f => distance(e, f) <= 8.5 * SC2_SCALE)
       if (nearFoes.length >= (lowVit ? 1 : 2)) {
         const target = nearFoes[0]
-        const ang = Math.atan2(target.y - e.y, target.x - e.x)
+        const ang = detAtan2(target.y - e.y, target.x - e.x)
         const maxR = SC2_ABILITIES.auto_turret.range ?? 3 * SC2_SCALE
         for (const dist of [maxR - 8, maxR * 0.65, 42]) {
           const spot = clampToMap(world, {
-            x: e.x + Math.cos(ang) * dist,
-            y: e.y + Math.sin(ang) * dist,
+            x: e.x + detCos(ang) * dist,
+            y: e.y + detSin(ang) * dist,
           })
           if (
             world.nav.clear(spot, spot) &&
@@ -900,7 +900,7 @@ export class Sc2TacticalAI {
     e: Actor,
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     visibleFoes: readonly Actor[],
     ownedReady: ReadonlySet<string>,
   ): boolean {
@@ -924,7 +924,7 @@ export class Sc2TacticalAI {
     e: Actor,
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     own: readonly Actor[],
     visibleFoes: readonly Actor[],
     ownedReady: ReadonlySet<string>,
@@ -974,7 +974,7 @@ export class Sc2TacticalAI {
     e: Actor,
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     own: readonly Actor[],
     cloakedShimmers: readonly Actor[],
     ownedReady: ReadonlySet<string>,
@@ -1050,7 +1050,7 @@ export class Sc2TacticalAI {
     e: Actor,
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     own: readonly Actor[],
     ownedReady: ReadonlySet<string>,
   ): boolean {
@@ -1117,7 +1117,7 @@ export class Sc2TacticalAI {
     e: Actor,
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     own: readonly Actor[],
     ownedReady: ReadonlySet<string>,
   ): boolean {
@@ -1134,12 +1134,12 @@ export class Sc2TacticalAI {
   private findCreepAdvanceSpot(
     origin: Actor,
     world: World,
-    team: 0 | 1,
+    team: number,
     own: readonly Actor[],
     maxRange: number,
   ): Pos | undefined {
     const {width, height} = mapSize(world.map)
-    const baseDir = Math.atan2(height * 0.5 - origin.y, width * 0.5 - origin.x)
+    const baseDir = detAtan2(height * 0.5 - origin.y, width * 0.5 - origin.x)
     const angles = [0, 0.45, -0.45, 0.9, -0.9, 1.4, -1.4]
     const dists = [maxRange - 24, maxRange * 0.72, maxRange * 0.5]
 
@@ -1147,8 +1147,8 @@ export class Sc2TacticalAI {
       for (const offset of angles) {
         const ang = baseDir + offset
         const cand = clampToMap(world, {
-          x: origin.x + Math.cos(ang) * dist,
-          y: origin.y + Math.sin(ang) * dist,
+          x: origin.x + detCos(ang) * dist,
+          y: origin.y + detSin(ang) * dist,
         })
         if (!world.sees(team, cand)) continue
         if (!isOnSc2Creep(cand, world.actors, world.creep)) continue
@@ -1174,7 +1174,7 @@ export class Sc2TacticalAI {
     e: Actor,
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     own: readonly Actor[],
     visibleFoes: readonly Actor[],
     cloakedShimmers: readonly Actor[],
@@ -1233,7 +1233,7 @@ export class Sc2TacticalAI {
     e: Actor,
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     visibleFoes: readonly Actor[],
     ownedReady: ReadonlySet<string>,
   ): boolean {
@@ -1252,7 +1252,7 @@ export class Sc2TacticalAI {
     e: Actor,
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     visibleFoes: readonly Actor[],
     ownedReady: ReadonlySet<string>,
   ): boolean {
@@ -1272,7 +1272,7 @@ export class Sc2TacticalAI {
     e: Actor,
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     visibleFoes: readonly Actor[],
     ownedReady: ReadonlySet<string>,
   ): boolean {
@@ -1298,7 +1298,7 @@ export class Sc2TacticalAI {
     e: Actor,
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     own: readonly Actor[],
     visibleFoes: readonly Actor[],
     cloakedShimmers: readonly Actor[],
@@ -1337,7 +1337,7 @@ export class Sc2TacticalAI {
     e: Actor,
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     own: readonly Actor[],
     visibleFoes: readonly Actor[],
     ownedReady: ReadonlySet<string>,
@@ -1408,7 +1408,7 @@ export class Sc2TacticalAI {
     e: Actor,
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     own: readonly Actor[],
     visibleFoes: readonly Actor[],
     ownedReady: ReadonlySet<string>,
@@ -1430,12 +1430,12 @@ export class Sc2TacticalAI {
     if (!hatch) return false
 
     const {width, height} = mapSize(world.map)
-    const toCenter = Math.atan2(height * 0.5 - hatch.y, width * 0.5 - hatch.x)
+    const toCenter = detAtan2(height * 0.5 - hatch.y, width * 0.5 - hatch.x)
     for (let step = 0; step < 10; step++) {
       const ang = toCenter + (step % 2 ? 1 : -1) * Math.ceil(step / 2) * 0.38
       const cand = clampToMap(world, {
-        x: hatch.x + Math.cos(ang) * 165,
-        y: hatch.y + Math.sin(ang) * 165,
+        x: hatch.x + detCos(ang) * 165,
+        y: hatch.y + detSin(ang) * 165,
       })
       if (isOnSc2Creep(cand, world.actors, world.creep) && siteAllowed(e.kind, cand, world.actors.filter(a => a !== e), team, world.map, world.creep)) {
         engine.issue({action: 'ability', ability: 'root_crawler', x: cand.x, y: cand.y, ids: [e.id]}, team)
@@ -1454,7 +1454,7 @@ export class Sc2TacticalAI {
     e: Actor,
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     own: readonly Actor[],
     ownedReady: ReadonlySet<string>,
   ): boolean {
@@ -1484,7 +1484,7 @@ export class Sc2TacticalAI {
     e: Actor,
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     ownedReady: ReadonlySet<string>,
   ): boolean {
     if (!canCastSc2Ability(e, 'morph_warpgate', world, team, ownedReady)) return false
@@ -1498,7 +1498,7 @@ export class Sc2TacticalAI {
     e: Actor,
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     own: readonly Actor[],
     visibleFoes: readonly Actor[],
     ownedReady: ReadonlySet<string>,
@@ -1515,11 +1515,11 @@ export class Sc2TacticalAI {
       if (threat) {
         const home = own.find(b => b.kind === 'sc2_nexus' && b.ready)
         const awayAng = home
-          ? Math.atan2(home.y - e.y, home.x - e.x)
-          : Math.atan2(e.y - threat.y, e.x - threat.x)
+          ? detAtan2(home.y - e.y, home.x - e.x)
+          : detAtan2(e.y - threat.y, e.x - threat.x)
         const dest = clampToMap(world, {
-          x: e.x + Math.cos(awayAng) * maxBlink,
-          y: e.y + Math.sin(awayAng) * maxBlink,
+          x: e.x + detCos(awayAng) * maxBlink,
+          y: e.y + detSin(awayAng) * maxBlink,
         })
         if (world.nav.clear(dest, dest)) {
           engine.issue({action: 'ability', ability: 'blink', x: dest.x, y: dest.y, ids: [e.id]}, team)
@@ -1539,11 +1539,11 @@ export class Sc2TacticalAI {
         const localAllies = own.filter(a => military(a) && distance(a, chaseTarget) <= 12 * SC2_SCALE).length
         const localFoes = visibleFoes.filter(f => isArmedThreat(f) && distance(f, chaseTarget) <= 8 * SC2_SCALE).length
         if (localAllies > localFoes + 1) {
-          const ang = Math.atan2(chaseTarget.y - e.y, chaseTarget.x - e.x)
+          const ang = detAtan2(chaseTarget.y - e.y, chaseTarget.x - e.x)
           const stepDist = Math.min(maxBlink, Math.max(96, distance(e, chaseTarget) - 5 * SC2_SCALE))
           const dest = clampToMap(world, {
-            x: e.x + Math.cos(ang) * stepDist,
-            y: e.y + Math.sin(ang) * stepDist,
+            x: e.x + detCos(ang) * stepDist,
+            y: e.y + detSin(ang) * stepDist,
           })
           if (world.nav.clear(dest, dest)) {
             engine.issue({action: 'ability', ability: 'blink', x: dest.x, y: dest.y, ids: [e.id]}, team)
@@ -1560,7 +1560,7 @@ export class Sc2TacticalAI {
     e: Actor,
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     own: readonly Actor[],
     visibleFoes: readonly Actor[],
     ownedReady: ReadonlySet<string>,
@@ -1587,7 +1587,7 @@ export class Sc2TacticalAI {
     e: Actor,
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     visibleFoes: readonly Actor[],
     ownedReady: ReadonlySet<string>,
   ): boolean {
@@ -1607,7 +1607,7 @@ export class Sc2TacticalAI {
     e: Actor,
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     own: readonly Actor[],
     visibleFoes: readonly Actor[],
     cloakedShimmers: readonly Actor[],
@@ -1674,7 +1674,7 @@ export class Sc2TacticalAI {
     e: Actor,
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     own: readonly Actor[],
     visibleFoes: readonly Actor[],
     ownedReady: ReadonlySet<string>,
@@ -1709,7 +1709,7 @@ export class Sc2TacticalAI {
     e: Actor,
     world: World,
     engine: Sc2Engine,
-    team: 0 | 1,
+    team: number,
     visibleFoes: readonly Actor[],
     ownedReady: ReadonlySet<string>,
   ): boolean {

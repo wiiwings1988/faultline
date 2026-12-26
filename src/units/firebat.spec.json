@@ -30,7 +30,7 @@
     "exports": ["FIREBAT", "makeFirebat", "stepFirebat", "startPush", "stopPush", "groupPushYaw", "fireProfile", "inFlame"]
   },
   "voice": {
-    "kinds": ["firebat", "sc2_firebat"],
+    "kinds": ["firebat", "sc2_firebat", "sc2_camp_devil_dog"],
     "key": "firebat",
     "source": "PLACEHOLDER_SC2",
     "locales": {"zh": "zhTW", "en": "enUS"},

@@ -1,0 +1,375 @@
+// PLACEHOLDER_SC2: Auto-generated StarCraft II campaign-exclusive 3D model pack manifest (external DLC)
+import type { Sc2ModelPackInfo } from './manifest.ts'
+
+export const SC2_CAMPAIGN_MODEL_PACKS: Record<string, Sc2ModelPackInfo> = {
+  "camp_raynor": {
+    "minY": -0.006,
+    "maxY": 0.84,
+    "animations": [
+      "Walk",
+      "Fidget",
+      "Stand",
+      "Attack",
+      "Death",
+      "Stand 01",
+      "Stand Left",
+      "Stand Right",
+      "Death 01",
+      "Death 02",
+      "Attack 01",
+      "Spell",
+      "Unload",
+      "Unload End",
+      "Stand Left Ready",
+      "Stand Right Ready",
+      "Stand Ready"
+    ],
+    "pack": "campaign-dlc:models/camp_raynor"
+  },
+  "camp_logistics_hq": {
+    "minY": -0.208,
+    "maxY": 17.934,
+    "animations": [
+      "Stand",
+      "Stand 01",
+      "Cover Start",
+      "Cover"
+    ],
+    "pack": "campaign-dlc:models/camp_logistics_hq"
+  },
+  "camp_holoboard": {
+    "minY": -0.016,
+    "maxY": 3.397,
+    "animations": [],
+    "pack": "campaign-dlc:models/camp_holoboard"
+  },
+  "camp_mengsk_statue": {
+    "minY": -0.036,
+    "maxY": 5.189,
+    "animations": [],
+    "pack": "campaign-dlc:models/camp_mengsk_statue"
+  },
+  "camp_mengsk_statue_alone": {
+    "minY": -0.0,
+    "maxY": 5.692,
+    "animations": [],
+    "pack": "campaign-dlc:models/camp_mengsk_statue_alone"
+  },
+  "camp_civilian": {
+    "minY": 0.004,
+    "maxY": 0.995,
+    "animations": [
+      "Walk Slow",
+      "Death",
+      "Death Fire",
+      "Death Silentkill",
+      "Fidget 01",
+      "Stand Left",
+      "Stand Right",
+      "Death 01",
+      "Death Fire 01",
+      "Death 02",
+      "Death Fire 02",
+      "Death Fire 03",
+      "Walk",
+      "Walk Fast",
+      "Stand",
+      "Fidget Inferior Start",
+      "Fidget Inferior",
+      "Fidget Inferior End",
+      "Fidget Superior",
+      "Fidget",
+      "Stand Unpowered Start",
+      "Stand Unpowered",
+      "Stand Unpowered End",
+      "Talk",
+      "Talk 01",
+      "Talk 02",
+      "Talk 03",
+      "Stand Victory",
+      "Stand Victory 01",
+      "Stand Victory 02",
+      "Fidget Equal 01",
+      "Fidget Equal",
+      "Death Alternate",
+      "Walk Scared",
+      "Stand Scared",
+      "Walk Wounded",
+      "Stand Wounded Spell",
+      "Stand Work",
+      "Stand Work 01",
+      "Stand Work 02",
+      "Attack",
+      "Stand Wounded Cover Start",
+      "Stand Wounded Cover",
+      "Walk Gather",
+      "Stand Gather",
+      "Stand Wounded",
+      "Stand Victory 03",
+      "Attack 01"
+    ],
+    "pack": "campaign-dlc:models/camp_civilian"
+  },
+  "camp_civilian_female": {
+    "minY": 0.001,
+    "maxY": 0.946,
+    "animations": [
+      "Stand",
+      "Walk",
+      "Walk Fast",
+      "Fidget",
+      "Stand 01",
+      "Fidget 01",
+      "Death",
+      "Talk",
+      "Talk 01",
+      "Talk 02",
+      "Fidget Equal Start",
+      "Fidget Equal 02",
+      "Fidget Equal End",
+      "Stand Victory",
+      "Attack",
+      "Death Fire",
+      "Stand Left",
+      "Stand Right",
+      "Fidget Superior",
+      "Stand Victory 01",
+      "Fidget Equal",
+      "Fidget Equal 01",
+      "Walk Scared",
+      "Stand Scared",
+      "Walk Wounded",
+      "Stand Wounded",
+      "Stand Work",
+      "Stand Wounded Cover Start",
+      "Stand Wounded Cover",
+      "Fidget Inferior Start",
+      "Fidget Inferior",
+      "Fidget Inferior End",
+      "Walk Gather",
+      "Stand Gather",
+      "Death Silentkill",
+      "Walk Slow"
+    ],
+    "pack": "campaign-dlc:models/camp_civilian_female"
+  },
+  "camp_colonist_transport": {
+    "minY": 0.001,
+    "maxY": 2.494,
+    "animations": [
+      "Walk",
+      "Stand Left",
+      "Stand Right",
+      "Attack",
+      "Walk Start",
+      "Stand Start",
+      "Stand Work Start",
+      "Stand Work",
+      "Stand Work End"
+    ],
+    "pack": "campaign-dlc:models/camp_colonist_transport"
+  },
+  "camp_transport_truck": {
+    "minY": -0.067,
+    "maxY": 2.251,
+    "animations": [
+      "Stand",
+      "Walk"
+    ],
+    "pack": "campaign-dlc:models/camp_transport_truck"
+  },
+  "camp_critter_cow": {
+    "minY": 0.003,
+    "maxY": 0.86,
+    "animations": [
+      "Stand",
+      "Stand 01",
+      "Walk",
+      "Walk Fast",
+      "Stand Left",
+      "Stand Right"
+    ],
+    "pack": "campaign-dlc:models/camp_critter_cow"
+  },
+  "camp_critter_dog": {
+    "minY": -0.005,
+    "maxY": 0.716,
+    "animations": [
+      "Stand",
+      "Stand 01",
+      "Walk",
+      "Walk Fast",
+      "Attack"
+    ],
+    "pack": "campaign-dlc:models/camp_critter_dog"
+  },
+  "camp_special_ops_dropship": {
+    "minY": -3.711,
+    "maxY": 0.677,
+    "animations": [
+      "Stand",
+      "Walk",
+      "Death",
+      "Stand Work Start",
+      "Stand Work",
+      "Stand Work End",
+      "Spell"
+    ],
+    "pack": "campaign-dlc:models/camp_special_ops_dropship"
+  },
+  "camp_medic": {
+    "minY": -0.004,
+    "maxY": 0.844,
+    "animations": [
+      "Walk",
+      "Fidget",
+      "Spell",
+      "Death",
+      "Stand",
+      "Stand 01",
+      "Turn Left",
+      "Turn Right",
+      "Death Silentkill",
+      "Death Fire",
+      "Fidget 01",
+      "Unload End",
+      "Unload"
+    ],
+    "pack": "campaign-dlc:models/camp_medic"
+  },
+  "camp_war_pig": {
+    "minY": -0.181,
+    "maxY": 0.905,
+    "animations": [
+      "Walk",
+      "Fidget",
+      "Stand",
+      "Stand 01",
+      "Stand Left",
+      "Stand Right",
+      "Attack 01",
+      "Walk Slow",
+      "Cover",
+      "Attack Superior",
+      "Unload",
+      "Unload End"
+    ],
+    "pack": "campaign-dlc:models/camp_war_pig"
+  },
+  "camp_devil_dog": {
+    "minY": -0.003,
+    "maxY": 1.144,
+    "animations": [
+      "Fidget",
+      "Stand",
+      "Attack",
+      "Death",
+      "Stand 01",
+      "Turn Left",
+      "Turn Right",
+      "Death Silentkill",
+      "Walk",
+      "Fidget 01",
+      "Stand Ready",
+      "Unload End",
+      "Unload"
+    ],
+    "pack": "campaign-dlc:models/camp_devil_dog"
+  },
+  "camp_pallet_minerals": {
+    "minY": -0.004,
+    "maxY": 1.082,
+    "animations": [],
+    "pack": "campaign-dlc:models/camp_pallet_minerals"
+  },
+  "camp_pallet_gas": {
+    "minY": -0.002,
+    "maxY": 1.002,
+    "animations": [],
+    "pack": "campaign-dlc:models/camp_pallet_gas"
+  },
+  "camp_miner": {
+    "minY": -0.198,
+    "maxY": 1.024,
+    "animations": [
+      "Walk",
+      "Walk Fast",
+      "Fidget",
+      "Stand",
+      "Death",
+      "Stand 01",
+      "Death Fire",
+      "Death Silentkill",
+      "Stand Left",
+      "Stand Right",
+      "Death 01",
+      "Death Fire 01",
+      "Death 02",
+      "Death Fire 02",
+      "Death Fire 03",
+      "Walk Slow",
+      "Death_1",
+      "Death Fire_1",
+      "Death Silentkill_1",
+      "Fidget 01",
+      "Stand Left_1",
+      "Stand Right_1",
+      "Death 01_1",
+      "Death Fire 01_1",
+      "Death 02_1",
+      "Death Fire 02_1",
+      "Death Fire 03_1",
+      "Walk_1",
+      "Walk Fast_1",
+      "Stand_1",
+      "Fidget Inferior Start",
+      "Fidget Inferior",
+      "Fidget Inferior End",
+      "Fidget Superior",
+      "Fidget_1",
+      "Stand Unpowered Start",
+      "Stand Unpowered",
+      "Stand Unpowered End",
+      "Stand Victory",
+      "Stand Victory 01",
+      "Stand Victory 02",
+      "Fidget Equal 01",
+      "Fidget Equal",
+      "Death Alternate",
+      "Walk Scared",
+      "Stand Scared",
+      "Walk Wounded",
+      "Stand Wounded Spell",
+      "Stand Work",
+      "Stand Work 01",
+      "Stand Work 02",
+      "Stand Wounded Cover Start",
+      "Stand Wounded Cover",
+      "Walk Gather",
+      "Stand Gather",
+      "Stand Wounded",
+      "Stand Victory 03"
+    ],
+    "pack": "campaign-dlc:models/camp_miner"
+  },
+  "camp_hut": {
+    "minY": -0.017,
+    "maxY": 2.596,
+    "animations": [],
+    "pack": "campaign-dlc:models/camp_hut"
+  },
+  "camp_vulture": {
+    "minY": 0.072,
+    "maxY": 0.829,
+    "animations": [
+      "Stand",
+      "Walk",
+      "Attack Start",
+      "Attack",
+      "Attack End",
+      "Unload",
+      "Unload End"
+    ],
+    "pack": "campaign-dlc:models/camp_vulture"
+  }
+}

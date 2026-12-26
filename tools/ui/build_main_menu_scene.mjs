@@ -423,7 +423,7 @@ float snowSupportB(vec2 p){
 }
 void main(){
  vec2 ij=vec2(float(gl_VertexID/2),float(gl_InstanceID+(gl_VertexID%2)));
- vec2 p=vec2(640.,-240.)+ij*2.;
+ vec2 p=vec2(640.,-240.)+ij*4.;
  vec4 q=sampleHyphaRamp(hypha,p);
  float ground=max(-.17,elevAt(p))+.17;
  float height=ground+tissueHeightB(q);
@@ -471,15 +471,25 @@ patch(
 )
 
 // Expand powderShelf & snowLayer & colonyLayer draw widths to cover x in [0..1408]
+// + skip redundant 2.88 MB snow texture uploads when powderShelf hasn't changed, halve strip mesh density,
+//   dithered 12-slab haboob raymarching, throttled static terrain shadowFbo, and pooled spark uniform buffers.
+patch(
+  ` let powderPass=null,cover=null`,
+  ` let powderPass=program(powderVert,powderFrag),cover=tex(true),lastPowderVer=-1`,
+)
 patch(
   ` g.texImage2D(T,0,g.RGBA8,1152,512,0,g.RGBA,g.UNSIGNED_BYTE,v.powder)
    bind(q,'shadows',0,shadow);bind(q,'noiseMap',1,noise)`,
-  ` g.texImage2D(T,0,g.RGBA8,1408,512,0,g.RGBA,g.UNSIGNED_BYTE,v.powder)
+  ` if(v.powder._ver!==lastPowderVer){lastPowderVer=v.powder._ver;g.texImage2D(T,0,g.RGBA8,1408,512,0,g.RGBA,g.UNSIGNED_BYTE,v.powder)}
    bind(q,'shadows',0,shadow);bind(q,'noiseMap',1,noise);bind(q,'elevMap',5,elevTex)`,
 )
 patch(
+  `   g.uniform1f(q('cellWidth'),2)`,
+  `   g.uniform1f(q('cellWidth'),4)`,
+)
+patch(
   `   g.drawArraysInstanced(g.TRIANGLE_STRIP,0,1154,256)`,
-  `   g.drawArraysInstanced(g.TRIANGLE_STRIP,0,1410,256)`,
+  `   g.drawArraysInstanced(g.TRIANGLE_STRIP,0,706,128)`,
 )
 patch(
   `   bind(q,'heightmap',4,v.powder?cover:matAtlas);bind(q,'hypha',5,matAtlas)`,
@@ -487,12 +497,118 @@ patch(
 )
 patch(
   `   g.drawArraysInstanced(g.TRIANGLE_STRIP,0,514,224)`,
-  `   g.drawArraysInstanced(g.TRIANGLE_STRIP,0,754,224)`,
+  `   g.drawArraysInstanced(g.TRIANGLE_STRIP,0,378,112)`,
+)
+patch(
+  `vec2 off=p-center;\\n   float angle=6.2831853*hashB(id+cycle+57.);`,
+  `vec2 off=p-center;if(dot(off,off)>115.)continue;\\n   float angle=6.2831853*hashB(id+cycle+57.);`,
+)
+patch(
+  ` int count=clamp(slabs,24,32);
+ float travel=envTravel(dustTime),transmission=1.;
+ vec3 scattered=vec3(0.);
+ for(int i=0;i<32;i++){
+   if(i>=count||transmission<.11)break;
+   // More samples near the ground endpoint, with explicit interval lengths.
+   // Fixed world integration produces no camera-locked noise or temporal jitter.
+   float u0=clamp(float(i)/float(count),0.,1.),u1=clamp(float(i+1)/float(count),0.,1.);`,
+  ` int count=clamp(slabs,4,16);
+ float travel=envTravel(dustTime),transmission=1.;
+ float jitter=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453)-.5;
+ vec3 scattered=vec3(0.);
+ for(int i=0;i<16;i++){
+   if(i>=count||transmission<.11)break;
+   float u0=clamp((float(i)+jitter*.38)/float(count),0.,1.),u1=clamp((float(i+1)+jitter*.38)/float(count),0.,1.);`,
+)
+patch(
+  `     g.uniform1i(l('slabs'),28)`,
+  `     g.uniform1i(l('slabs'),v.slabs??9)`,
+)
+// Pre-compile all 4 weather terrain shaders upfront behind the curtain so switching weather hits 0 glLinks
+patch(
+  ` const cast=program(vert,shadowFrag), body=[null,null,null,program(vert,environment(3)),null], compose=program(quadVert,filmFrag), sprites=program(decalVert,decalFrag)`,
+  ` const cast=program(vert,shadowFrag), body=[null,program(vert,environment(1)),program(vert,environment(2)),program(vert,environment(3)),program(vert,environment(4))], compose=program(quadVert,filmFrag), sprites=program(decalVert,decalFrag)`,
+)
+patch(
+  ` let W=0,H=0`,
+  ` let W=0,H=0,shadowTick=0,lastShadowLook=-1,lastShadowCx=NaN,lastShadowCy=NaN,lastShadowDiam=NaN
+ const sparkPosBuf=new Float32Array(24),sparkEneBuf=new Float32Array(24)
+ function uploadSparks(loc,sparks){
+   const n=min(6,sparks.length)
+   g.uniform1i(loc('lightCount'),n)
+   if(!n)return
+   for(let i=0;i<n;i++){
+     const p=sparks[i].position,e=sparks[i].energy,o=i*4
+     sparkPosBuf[o]=p[0];sparkPosBuf[o+1]=p[1];sparkPosBuf[o+2]=p[2];sparkPosBuf[o+3]=p[3]
+     sparkEneBuf[o]=e[0];sparkEneBuf[o+1]=e[1];sparkEneBuf[o+2]=e[2];sparkEneBuf[o+3]=e[3]
+   }
+   g.uniform4fv(loc('sources[0]'),sparkPosBuf,0,n*4)
+   g.uniform4fv(loc('emission[0]'),sparkEneBuf,0,n*4)
+ }`,
+)
+patch(
+  `   g.uniform1i(q('lightCount'),v.sparks.length)
+   if(v.sparks.length){
+     g.uniform4fv(q('sources[0]'),new Float32Array(v.sparks.flatMap(s=>s.position)))
+     g.uniform4fv(q('emission[0]'),new Float32Array(v.sparks.flatMap(s=>s.energy)))
+   }
+   g.bindVertexArray(quad)`,
+  `   uploadSparks(q,v.sparks)
+   g.bindVertexArray(quad)`,
+)
+patch(
+  `   g.uniform1i(q('lightCount'),v.sparks.length)
+   if(v.sparks.length){
+     g.uniform4fv(q('sources[0]'),new Float32Array(v.sparks.flatMap(s=>s.position)))
+     g.uniform4fv(q('emission[0]'),new Float32Array(v.sparks.flatMap(s=>s.energy)))
+   }
+   // Use the underlying terrain's depth and water mask.`,
+  `   uploadSparks(q,v.sparks)
+   // Use the underlying terrain's depth and water mask.`,
+)
+patch(
+  `  g.uniform1i(loc('lightCount'),v.sparks.length)
+  if(v.sparks.length>0){
+   g.uniform4fv(loc('sources[0]'),new Float32Array(v.sparks.flatMap(s=>s.position)))
+   g.uniform4fv(loc('emission[0]'),new Float32Array(v.sparks.flatMap(s=>s.energy)))
+  }`,
+  `  uploadSparks(loc,v.sparks)`,
+)
+patch(
+  `  g.bindFramebuffer(F,shadowFbo);g.viewport(0,0,shadowSize,shadowSize)
+  g.enable(g.DEPTH_TEST);g.clear(g.DEPTH_BUFFER_BIT)
+  meshes(cast(),true)`,
+  `  g.enable(g.DEPTH_TEST)
+  const shadowMoved=v.look!==lastShadowLook||!(abs(v.cx-lastShadowCx)<.05&&abs(v.cy-lastShadowCy)<.05&&abs(v.diameter-lastShadowDiam)<.1)
+  if(shadowMoved||(!v.staticShadowOnce&&(shadowTick++&3)===0)){
+   lastShadowLook=v.look;lastShadowCx=v.cx;lastShadowCy=v.cy;lastShadowDiam=v.diameter
+   if(shadowMoved)shadowTick=1
+   g.bindFramebuffer(F,shadowFbo);g.viewport(0,0,shadowSize,shadowSize)
+   g.clear(g.DEPTH_BUFFER_BIT)
+   meshes(cast(),true)
+  }`,
 )
 
 patch(
   ` const W=1152,H=512,n=W*H`,
   ` const W=1408,H=512,n=W*H`,
+)
+patch(
+  ` let lastT=-100,ref=null`,
+  ` let lastT=-100,ref=null,ver=0`,
+)
+patch(
+  `   if(!force&&ref===scene&&t>=lastT&&t-lastT<.048)return stamp`,
+  `   if(!force&&ref===scene&&t>=lastT&&t-lastT<.115)return stamp`,
+)
+patch(
+  `     stamp[p+3]=min(255,round(lip*3.9))
+   }
+   return stamp`,
+  `     stamp[p+3]=min(255,round(lip*3.9))
+   }
+   stamp._ver=++ver
+   return stamp`,
 )
 patch(
   `   const shore=S((lip(x)-z-3)/20)*S((z+250)/15)*S((x-4)/17)*S((1149-x)/11)`,
@@ -587,14 +703,118 @@ patch(
   `       const mh=.3+high*sin(wrap(mt*(.37+energy*.29)+phase)*PI)*sqrt(clamp(mg,0,2.5)),mp=displace(mt,mx,mz,mh);`,
   `       const mh=groundD+.3+high*sin(wrap(mt*(.37+energy*.29)+phase)*PI)*sqrt(clamp(mg,0,2.5)),mp=displace(mt,mx,mz,mh);`,
 )
+// Zero-allocation weatherFX helpers, balanced storm particle counts & batched wind debris fills
 patch(
-  `   for(let i=0;i<round(420*intensity);i++){`,
-  `   for(let i=0;i<round(640*intensity);i++){`,
+  ` const intensity=clamp(view.weatherIntensity??.72,0,1),amount=pow(intensity,1.2);
+ const travel=time=>sample(time).travel;
+ const now=wind.travel;
+ const localOffset=battle3&&battle3.windOffset;
+ const displace=(time,x,z,height)=>{
+   const offset=localOffset?localOffset(time,[x,z],height):{x:0,z:0};
+   return {x:x+offset.x,z:z+offset.z,ox:offset.x,oz:offset.z};
+ };
+ // Wrap the world sampling volume, not the canvas. Keep one wrap translation
+ // for the head and its older samples, so a streak never crosses the whole
+ // frame at a volume boundary. Strong wind cannot empty the source region.
+ const volume=(x,z)=>{const a=mod(x+460,2240)-460,b=mod(z+570,1340)-570;return {x:a,z:b,sx:a-x,sz:b-z};};`,
+  ` const intensity=clamp(view.weatherIntensity??.72,0,1),fxDensity=clamp(view.fxDensity??1,.2,1),amount=pow(intensity,1.2)*fxDensity;
+ const travel=time=>wind.strength*(.78*time+(.22/.9)*(1-cos(.9*time))+(.13/2.1)*(cos(.8)-cos(2.1*time+.8)))*70;
+ const now=wind.travel;
+ const localOffset=battle3&&battle3.windOffset;
+ const hasImpulses=Boolean(view.windImpulses&&view.windImpulses.length>0);
+ const _p2=[0,0],_dRing=[{x:0,z:0,ox:0,oz:0},{x:0,z:0,ox:0,oz:0},{x:0,z:0,ox:0,oz:0}],_vol={x:0,z:0,sx:0,sz:0};
+ let _dIdx=0;
+ const displace=(time,x,z,height)=>{
+   const o=_dRing[_dIdx++%3];
+   if(!hasImpulses||!localOffset){o.x=x;o.z=z;o.ox=0;o.oz=0;return o;}
+   _p2[0]=x;_p2[1]=z;
+   const offset=localOffset(time,_p2,height);
+   o.x=x+offset.x;o.z=z+offset.z;o.ox=offset.x;o.oz=offset.z;
+   return o;
+ };
+ const fastGust=(time,x,z)=>{
+   if(hasImpulses){_p2[0]=x;_p2[1]=z;return sample(time,_p2).gust;}
+   const ph=x*X+z*Z;
+   return min(4.5,max(.05,.78+.22*sin(.9*time-ph*.006)+.13*sin(2.1*time+.8-ph*.02))*wind.strength);
+ };
+ const volume=(x,z)=>{const a=mod(x+460,2240)-460,b=mod(z+570,1340)-570;_vol.x=a;_vol.z=b;_vol.sx=a-x;_vol.sz=b-z;return _vol;};`,
 )
 patch(
-  `     const height=.5+(8+energy*38)*sin(q*PI)*sqrt(max(0,gust));`,
-  `     const groundW=baseX>885?max(0,rampFloorY(baseX,baseZ)):0;
-     const height=groundW+.5+(8+energy*38)*sin(q*PI)*sqrt(max(0,gust));`,
+  `     const count=round([4400,3000,1900][layer]*amount);`,
+  `     const count=round([2200,1500,950][layer]*amount);`,
+)
+patch(
+  `   const count=min(10600,round(9200*amount*clamp(flux,.7,1.15)));`,
+  `   const count=min(4600,round(4000*amount*clamp(flux,.7,1.15)));`,
+)
+patch(
+  `   const r=rng(220615),advect=now*3.1,batches=Array.from({length:6},()=>[]),count=round(5800*amount);`,
+  `   const r=rng(220615),advect=now*3.1,batches=Array.from({length:6},()=>[]),count=round(2400*amount);`,
+)
+patch(
+  `     const baseX=mod(seedX*1670+X*advect,1670)-245,baseZ=mod(seedZ*950+Z*advect,950)-435;
+     const gust=sample(t,[baseX,baseZ]).gust,q=wrap(t*(.37+energy*.29)+phase),localStrength=clamp(gust/.78,0,2.2);`,
+  `     const baseX=mod(seedX*1670+X*advect,1670)-245,baseZ=mod(seedZ*950+Z*advect,950)-435;
+     const gust=fastGust(t,baseX,baseZ),q=wrap(t*(.37+energy*.29)+phase),localStrength=clamp(gust/.78,0,2.2);`,
+)
+patch(
+  `     const oldX=baseX-X*priorTravel,oldZ=baseZ-Z*priorTravel,oldGust=sample(past,[oldX,oldZ]).gust;`,
+  `     const oldX=baseX-X*priorTravel,oldZ=baseZ-Z*priorTravel,oldGust=fastGust(past,oldX,oldZ);`,
+)
+patch(
+  `       const mt=(t+past)*.5,md=(now-travel(mt))*3.1,mx=baseX-X*md,mz=baseZ-Z*md,mg=sample(mt,[mx,mz]).gust;`,
+  `       const mt=(t+past)*.5,md=(now-travel(mt))*3.1,mx=baseX-X*md,mz=baseZ-Z*md,mg=fastGust(mt,mx,mz);`,
+)
+patch(
+  `   for(let i=0;i<round(420*intensity);i++){
+     const seedX=r(),seedZ=r(),phase=r(),energy=r(),turn=r(),life=3.2+r()*2.3;
+     const q=wrap(t/life+phase),age=q*life,born=t-age,drift=(now-travel(born))*3.05;
+     const x0=-155+seedX*1450,z0=-230+seedZ*475,base=volume(x0+X*drift,z0+Z*drift),movingX=base.x,movingZ=base.z;
+     const flow=sample(t,[movingX,movingZ]),gust=flow.gust,localStrength=clamp(gust/.78,0,1.5);
+     const sway=localStrength*7*sin(q*PI*2+phase*7),baseX=movingX+SX*sway,baseZ=movingZ+SZ*sway;
+     const height=.5+(8+energy*38)*sin(q*PI)*sqrt(max(0,gust));
+     const head=displace(t,baseX,baseZ,height),p=project(head.x,head.z,height);if(!visible(p,30))continue;
+     const rotation=t*(4+turn*5)+phase*PI*2,span=2.2+energy*4;
+     const acrossX=-flow.z,acrossZ=flow.x;
+     const tail=project(head.x-flow.x*span+acrossX*sin(rotation)*span*.32,head.z-flow.z*span+acrossZ*sin(rotation)*span*.32,height+cos(rotation)*1.2);
+     const color=['#b68b45','#c7a564','#80683e','#d5ae63'][i%4];
+     bevel(p,tail,k*(.38+.73*abs(cos(rotation))),color,.74*min(1,localStrength)*sin(q*PI));
+   }`,
+  `   const windColors=['#b68b45','#c7a564','#80683e','#d5ae63'];
+   const windBatches=[[],[],[],[]];
+   for(let i=0;i<round(320*intensity*fxDensity);i++){
+     const seedX=r(),seedZ=r(),phase=r(),energy=r(),turn=r(),life=3.2+r()*2.3;
+     const q=wrap(t/life+phase),age=q*life,born=t-age,drift=(now-travel(born))*3.05;
+     const x0=-155+seedX*1450,z0=-230+seedZ*475,base=volume(x0+X*drift,z0+Z*drift),movingX=base.x,movingZ=base.z;
+     let fxDir=X,fzDir=Z,gust=0;
+     if(hasImpulses){_p2[0]=movingX;_p2[1]=movingZ;const flow=sample(t,_p2);fxDir=flow.x;fzDir=flow.z;gust=flow.gust;}
+     else gust=fastGust(t,movingX,movingZ);
+     const localStrength=clamp(gust/.78,0,1.5);
+     const sway=localStrength*7*sin(q*PI*2+phase*7),baseX=movingX+SX*sway,baseZ=movingZ+SZ*sway;
+     const groundW=baseX>885?max(0,rampFloorY(baseX,baseZ)):0;
+     const height=groundW+.5+(8+energy*38)*sin(q*PI)*sqrt(max(0,gust));
+     const head=displace(t,baseX,baseZ,height),p=project(head.x,head.z,height);if(!visible(p,30))continue;
+     const rotation=t*(4+turn*5)+phase*PI*2,span=2.2+energy*4;
+     const acrossX=-fzDir,acrossZ=fxDir;
+     const tail=project(head.x-fxDir*span+acrossX*sin(rotation)*span*.32,head.z-fzDir*span+acrossZ*sin(rotation)*span*.32,height+cos(rotation)*1.2);
+     const alpha=.74*min(1,localStrength)*sin(q*PI);
+     const dxB=tail.x-p.x,dyB=tail.y-p.y,lenB=hypot(dxB,dyB);
+     if(alpha<.05||lenB<.25)continue;
+     const nB=k*(.38+.73*abs(cos(rotation)))/lenB,mxB=p.x+dxB*.19,myB=p.y+dyB*.19;
+     windBatches[i&3].push(p.x,p.y,mxB-nB*dyB,myB+nB*dxB,tail.x,tail.y,mxB+nB*dyB,myB-nB*dxB);
+   }
+   ctx.globalAlpha=.56*min(1,intensity);
+   for(let c=0;c<4;c++){
+     const pts=windBatches[c];
+     if(!pts.length)continue;
+     ctx.fillStyle=windColors[c];
+     ctx.beginPath();
+     for(let j=0;j<pts.length;j+=8){
+       ctx.moveTo(pts[j],pts[j+1]);ctx.lineTo(pts[j+2],pts[j+3]);
+       ctx.lineTo(pts[j+4],pts[j+5]);ctx.lineTo(pts[j+6],pts[j+7]);ctx.closePath();
+     }
+     ctx.fill();
+   }`,
 )
 
 patch(
@@ -655,6 +875,10 @@ vec3 linearToSrgb(vec3 v){
 vec3 applySoftKnee(vec3 d){
  return min(d,vec3(.654))+.34*(1.-exp(-max(vec3(0.),d-.654)*2.83));
 }
+float readThreeShadowDepth(vec2 suv){
+ vec4 s=texture(threeShadowMap,suv);
+ return hasThreeShadow==2?s.r:unpackRGBAToDepth(s);
+}
 float sampleThreeShadow(vec3 worldPos){
  vec4 sc=threeShadowMatrix*vec4(worldPos,1.);
  vec3 coord=sc.xyz/max(sc.w,.0001);
@@ -669,15 +893,15 @@ float sampleThreeShadow(vec3 worldPos){
  float refZ=coord.z-.00016;
  float wx0=1.-f.x,wx1=1.,wx2=f.x;
  float wy0=1.-f.y,wy1=1.,wy2=f.y;
- float s00=step(refZ,unpackRGBAToDepth(texture(threeShadowMap,baseUv+vec2(-texel.x,-texel.y))));
- float s10=step(refZ,unpackRGBAToDepth(texture(threeShadowMap,baseUv+vec2(0.,-texel.y))));
- float s20=step(refZ,unpackRGBAToDepth(texture(threeShadowMap,baseUv+vec2(texel.x,-texel.y))));
- float s01=step(refZ,unpackRGBAToDepth(texture(threeShadowMap,baseUv+vec2(-texel.x,0.))));
- float s11=step(refZ,unpackRGBAToDepth(texture(threeShadowMap,baseUv)));
- float s21=step(refZ,unpackRGBAToDepth(texture(threeShadowMap,baseUv+vec2(texel.x,0.))));
- float s02=step(refZ,unpackRGBAToDepth(texture(threeShadowMap,baseUv+vec2(-texel.x,texel.y))));
- float s12=step(refZ,unpackRGBAToDepth(texture(threeShadowMap,baseUv+vec2(0.,texel.y))));
- float s22=step(refZ,unpackRGBAToDepth(texture(threeShadowMap,baseUv+vec2(texel.x,texel.y))));
+ float s00=step(refZ,readThreeShadowDepth(baseUv+vec2(-texel.x,-texel.y)));
+ float s10=step(refZ,readThreeShadowDepth(baseUv+vec2(0.,-texel.y)));
+ float s20=step(refZ,readThreeShadowDepth(baseUv+vec2(texel.x,-texel.y)));
+ float s01=step(refZ,readThreeShadowDepth(baseUv+vec2(-texel.x,0.)));
+ float s11=step(refZ,readThreeShadowDepth(baseUv));
+ float s21=step(refZ,readThreeShadowDepth(baseUv+vec2(texel.x,0.)));
+ float s02=step(refZ,readThreeShadowDepth(baseUv+vec2(-texel.x,texel.y)));
+ float s12=step(refZ,readThreeShadowDepth(baseUv+vec2(0.,texel.y)));
+ float s22=step(refZ,readThreeShadowDepth(baseUv+vec2(texel.x,texel.y)));
  float row0=s00*wx0+s10*wx1+s20*wx2;
  float row1=s01*wx0+s11*wx1+s21*wx2;
  float row2=s02*wx0+s12*wx1+s22*wx2;
@@ -690,7 +914,7 @@ void main(){
  float threeZ=texture(threeDepthMap,uv).r;
  float covered=step(threeZ,baseZ-.000035);
  vec3 rgb=threeC.rgb;
- if(covered<.5&&hasThreeShadow==1&&baseZ<.9995){
+ if(covered<.5&&hasThreeShadow>0&&baseZ<.9995){
   vec4 worldH=invViewProj*vec4(uv*2.-1.,baseZ*2.-1.,1.);
   vec3 worldPos=worldH.xyz/max(worldH.w,.00001);
   float vis=sampleThreeShadow(worldPos);
@@ -768,7 +992,7 @@ patch(
    g.drawArrays(g.TRIANGLES,0,3)
    g.depthFunc(g.LEQUAL)
  }
- function mergeThreeTarget(threeColorTex,threeDepthTex,threeShadowTex,threeShadowMatrix,invViewProjMatrix,shadowR,shadowG,shadowB,w,h){
+ function mergeThreeTarget(threeColorTex,threeDepthTex,threeShadowTex,threeShadowMatrix,invViewProjMatrix,shadowR,shadowG,shadowB,w,h,shadowIsDepth=false){
    g.bindFramebuffer(F,postFbo);g.viewport(0,0,w,h)
    g.disable(g.CULL_FACE);g.disable(g.SCISSOR_TEST);g.disable(g.STENCIL_TEST);g.disable(g.POLYGON_OFFSET_FILL);g.disable(g.BLEND)
    g.enable(g.DEPTH_TEST);g.depthFunc(g.ALWAYS);g.depthMask(true);g.colorMask(true,true,true,true)
@@ -776,7 +1000,7 @@ patch(
    bind(q,'baseColorMap',0,color);bind(q,'baseDepthMap',1,depth)
    bind(q,'threeColorMap',2,threeColorTex);bind(q,'threeDepthMap',3,threeDepthTex)
    const hasShadow=Boolean(threeShadowTex&&threeShadowMatrix&&invViewProjMatrix)
-   g.uniform1i(q('hasThreeShadow'),hasShadow?1:0)
+   g.uniform1i(q('hasThreeShadow'),hasShadow?(shadowIsDepth?2:1):0)
    if(hasShadow){
      bind(q,'threeShadowMap',4,threeShadowTex)
      g.uniformMatrix4fv(q('threeShadowMatrix'),false,threeShadowMatrix)
@@ -938,10 +1162,12 @@ patch(
  for(let [x,z,r] of [[103,174,.09],[244,189,.04],[421,190,-.03],[810,192,.014],[886,186,-.052],[331,-201,.01],[643,-204,-.043],[876,-207,.05]])add('fence',makeFence,x,0,z,r,.84)
  for(let [x,z,r] of [[157,174,-.28],[183,169,.13],[270,-145,.02],[280,-171,1.49],[225,-82,-.4],[390,174,.17],[463,177,-.2],[872,176,.3],[860,-208,-.4],[693,-213,-.2]])add('cargo',makePallet,x,0,z,r,.92)
  const base=model('base',makeBase)
- const pulseLights=combatLighting(),paths=makeTracks();let snowShelf=null
+ const shoreDry=model('shoreDry',()=>makeShore(false))
+ const shoreArid=model('shoreArid',()=>makeShore(true))
+ const pulseLights=combatLighting(),paths=makeTracks(),snowShelf=powderShelf()
  function draw(v,scene,overlay){
    const list=statics.slice(),marks=[],contacts=[]
-   list.push(body(model('shore'+v.look,()=>makeShore(v.look===3||v.look===4))))
+   list.push(body(v.look===3||v.look===4?shoreArid:shoreDry))
    function floorInk(x,z,r,g,b,a,s,h=s){
      for(let [u,w] of [[-1,-1],[1,-1],[-1,1],[-1,1],[1,-1],[1,1]])marks.push(x+s*u,z+h*w,u,w,r,g,b,a)
    }
@@ -974,9 +1200,8 @@ patch(
    v.sparks=pulseLights(scene)
    if(v.look===3){
      const memory=paths.draw(scene,null,scene.miners||[])
-     if(!snowShelf)snowShelf=powderShelf()
      v.powder=snowShelf.update(scene,memory,contacts)
-   }else{paths.clear();if(snowShelf)snowShelf=null}
+   }else{paths.clear()}
    if(!v.previewOnly)gpu.frame(v,list,marks,overlay)
  }
  return {draw}
@@ -1133,6 +1358,8 @@ export async function createMainMenuBattlefieldScene(glCanvas, fxCanvas, options
   let curZoom = 1.0
   let lastW = 0
   let lastH = 0
+  let lastFxW = 0
+  let lastFxH = 0
   const fallbackScene = {
     t: 0,
     baseOwnerId: 0,
@@ -1148,7 +1375,7 @@ export async function createMainMenuBattlefieldScene(glCanvas, fxCanvas, options
     bioHealth: 1,
   }
 
-  function makeView(w, h, scene) {
+  function makeView(w, h, scene, quality) {
     const t = scene.t
     // Match in-game FieldCamera 1.0x normal battlefield scale (Math.min(w / 1080, h / 495)) while framing
     // Command Center (25.8%..41%) -> 10 staggered Marines -> 3 Medics -> 4 Firebats -> uphill Zerg ramp (85%..100%) in one unobstructed view.
@@ -1167,6 +1394,9 @@ export async function createMainMenuBattlefieldScene(glCanvas, fxCanvas, options
       studyColony: true,
       studyWeather: currentWeather,
       previewOnly: false,
+      slabs: quality?.menuSlabs ?? 9,
+      fxDensity: quality?.menuParticleScale ?? 1,
+      staticShadowOnce: Boolean(quality?.menuStaticShadowOnce),
       envWind: [wind.x, wind.z, wind.strength],
       windImpulses: battle3.activeWindEvents(t),
       weatherIntensity: preset.weatherIntensity,
@@ -1185,16 +1415,25 @@ export async function createMainMenuBattlefieldScene(glCanvas, fxCanvas, options
       paused = Boolean(nextPaused)
       defense?.setPaused?.(paused)
     },
-    draw({width, height, weather = 'rain', closeup = false, panYaw = 0, pointerX = 0, pointerY = 0, now = 0}) {
+    draw({width, height, weather = 'rain', closeup = false, panYaw = 0, pointerX = 0, pointerY = 0, now = 0, quality = null}) {
       if (!defenseSettled) return
-      const ratio = Math.min(1.5, window.devicePixelRatio || 1, 1920 / Math.max(1, width))
+      const dprCap = quality?.menuDprCap ?? 1.35
+      const maxW = quality?.menuMaxWidth ?? 1600
+      const fxScale = quality?.menuFxScale ?? 0.75
+      const ratio = Math.min(dprCap, window.devicePixelRatio || 1, maxW / Math.max(1, width))
       const w = Math.max(320, Math.round(width * ratio))
       const h = Math.max(180, Math.round(height * ratio))
-      if (w !== lastW || h !== lastH) {
+      const fxW = Math.max(240, Math.round(w * fxScale))
+      const fxH = Math.max(135, Math.round(h * fxScale))
+      if (w !== lastW || h !== lastH || fxW !== lastFxW || fxH !== lastFxH) {
         lastW = w
         lastH = h
-        glCanvas.width = fxCanvas.width = w
-        glCanvas.height = fxCanvas.height = h
+        lastFxW = fxW
+        lastFxH = fxH
+        glCanvas.width = w
+        glCanvas.height = h
+        fxCanvas.width = fxW
+        fxCanvas.height = fxH
       }
 
       const wantedWeather = LOOKS[weather] ? weather : 'rain'
@@ -1227,9 +1466,11 @@ export async function createMainMenuBattlefieldScene(glCanvas, fxCanvas, options
       }
 
       battle3.captureWindEvents(scene)
-      const v = makeView(w, h, scene)
+      const v = makeView(w, h, scene, quality)
       world.draw(v, scene, defense ? (bridge, view) => defense.renderOverlay(bridge, view) : null)
-      fx.clearRect(0, 0, w, h)
+      fx.setTransform(1, 0, 0, 1, 0, 0)
+      fx.clearRect(0, 0, lastFxW || fxW, lastFxH || fxH)
+      fx.setTransform((lastFxW || fxW) / w, 0, 0, (lastFxH || fxH) / h, 0, 0)
       battle3.paintFieldFX(fx, scene, v)
       if (!firstFullFrameNotified) {
         firstFullFrameNotified = true

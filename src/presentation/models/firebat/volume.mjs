@@ -202,7 +202,7 @@ export function createFirebatVolumeMaterial(inputs, vapor = false) {
     }
 
     // Flame mode
-    const N = 28
+    const N = 20
     const basic = step(0.0001, arcRatio)
     const charge = smoothstep(0.02, RED_HEAT, heatLevel).mul(0.36)
       .add(smoothstep(RED_HEAT - 0.14, RED_HEAT, heatLevel).mul(0.64))
@@ -240,7 +240,8 @@ export function createFirebatVolumeMaterial(inputs, vapor = false) {
     const rush = wind(vec3(bend.xy.mul(6.1), mid.z.mul(0.91).sub(clock.mul(1.53))).add(seed)).xyz
 
     const stepSize = stop.sub(start).div(N)
-    const p = vEntry.add(dir.mul(start.add(stepSize.mul(0.5)))).toVar()
+    const offset = float(0.42).add(dither(screenCoordinate.xy).mul(0.16))
+    const p = vEntry.add(dir.mul(start.add(stepSize.mul(offset)))).toVar()
 
     Loop(N, () => {
       const z = p.z

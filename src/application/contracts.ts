@@ -1,5 +1,5 @@
 import type {
-  AiDebugAction, AiProfile, Command, DamageKind, DeathType, Entity, Frame, HotkeyPreset, Kind, Pos, Scenario, MapId, RosterMode, SkinMode, VoiceLang, Sc2Race,
+  AiDebugAction, AiProfile, Command, DamageKind, DeathType, Entity, Frame, HotkeyPreset, Kind, Pos, Scenario, MapId, MatchSeatSpec, PlayerSide, RosterMode, SkinMode, VoiceLang, Sc2Race,
 } from '../domain/shared.ts'
 import type {AmbushView} from './ambush.ts'
 import type {TutorialView} from './tutorial.ts'
@@ -11,9 +11,41 @@ export type Control = {
 }
 export type GroupAction = boolean | 'select' | 'save' | 'append' | 'steal'
 export type Rect = Pos & {w: number, h: number}
-export type Modal = '' | 'pause' | 'freeze' | 'help' | 'end'
+export type Modal = '' | 'pause' | 'freeze' | 'help' | 'chat-log' | 'end'
+export type ChatChannelScope = 'all' | 'allies' | 'whisper'
+export type TacticalPingKind = 'alert' | 'attack' | 'defend'
+export type BattleTacticalPing = {
+  readonly id: number
+  readonly sender: string
+  readonly senderTeam: number
+  readonly senderPlayerId?: string
+  readonly side: PlayerSide
+  readonly color: string
+  readonly x: number
+  readonly y: number
+  readonly kind: TacticalPingKind
+  readonly label?: string
+  readonly createdAtMs: number
+  readonly ageSec?: number
+  readonly matchTick?: number
+}
+export type SyncMode = 'state' | 'lockstep'
+export type MultiplayerTransportMode = 'server' | 'p2p'
+export type P2pHandshakeState = {
+  readonly role: 'host' | 'guest'
+  readonly localCode: string
+  readonly connectedPeers: number
+  readonly note?: string
+}
+
 export type HudView = {
   frame: Frame
+  isRemote?: boolean
+  syncMode?: SyncMode
+  transport?: MultiplayerTransportMode
+  canSwitchSyncMode?: boolean
+  syncSwitching?: boolean
+  desyncWarning?: string
   selection: Entity[]
   groups: Map<string, number[]>
   groupSubgroups?: ReadonlyMap<string, Kind>
@@ -33,6 +65,7 @@ export type HudView = {
   rosterMode: RosterMode
   playerRace?: Sc2Race
   aiRace?: Sc2Race
+  aiProfile?: AiProfile
   skinMode: SkinMode
   voiceLang: VoiceLang
   hotkeyPreset?: HotkeyPreset
@@ -43,16 +76,178 @@ export type HudView = {
   surrendered?: boolean
   peaks?: Partial<Record<Kind, number>>
   selectSeq?: number
+  chatEntries?: readonly RoomChatEntry[]
+  tacticalPings?: readonly BattleTacticalPing[]
+  mutedTeams?: ReadonlySet<number>
 }
 export interface MatchPort {
-  reset(scenario: Scenario, map?: MapId, rosterMode?: RosterMode, playerRace?: Sc2Race, aiRace?: Sc2Race, aiProfile?: AiProfile): void
+  reset(
+    scenario: Scenario,
+    map?: MapId,
+    rosterMode?: RosterMode,
+    playerRace?: Sc2Race,
+    aiRace?: Sc2Race,
+    aiProfile?: AiProfile,
+    seats?: readonly MatchSeatSpec[],
+  ): void
   command(command: Command): void
   debugDeath(ids: number[], cause: DamageKind, deathType?: DeathType): void
   debugMarine?(team: 0 | 1, at: Pos, kind?: Kind, count?: number): void
   debugAi?(action: AiDebugAction): void
   debugCheat?(code: string): void
   surrender?(): void
+  skipCinematic?(): void
+  callMercenary?(mercId: string): void
+  saveCheckpoint?(label?: string): void
+  loadCheckpoint?(): void
   rate(speed: number): void
+  readonly isRemote?: boolean
+  readonly syncMode?: SyncMode
+}
+
+export type MultiplayerConnStatus = 'disconnected' | 'connecting' | 'connected' | 'reconnecting'
+export type RoomSeatRole = 'human' | 'cpu' | 'open' | 'empty'
+export type RoomSeatView = {
+  readonly team: number
+  readonly side: PlayerSide
+  readonly slotIndex: number
+  role: RoomSeatRole
+  playerId?: string
+  name: string
+  race: Sc2Race | 'random'
+  /** Kept on the seat even when its race will be drawn at launch. */
+  rosterMode?: RosterMode
+  aiProfile: Exclude<AiProfile, 'none'>
+  ready: boolean
+  connected: boolean
+  color: string
+  isHost?: boolean
+}
+export type RoomMapRef = {
+  readonly mapId: MapId
+  readonly title: string
+  readonly starts: number
+  readonly catalogId?: string
+  readonly chunkFile?: string
+  readonly blobKey?: string
+  readonly hasCustomLayout?: boolean
+}
+export type RoomSummary = {
+  readonly code: string
+  readonly name: string
+  readonly hostName: string
+  readonly teamSize: 1 | 2 | 3 | 4
+  readonly humanCount: number
+  readonly maxHumans: number
+  readonly mapTitle: string
+  readonly status: 'lobby' | 'playing'
+  readonly syncMode?: SyncMode
+  readonly hasPassword?: boolean
+  readonly isPrivate?: boolean
+}
+export type RoomChatEntry = {
+  readonly id: number
+  readonly sender: string
+  readonly senderTeam?: number
+  readonly senderPlayerId?: string
+  readonly side?: PlayerSide
+  readonly color?: string
+  readonly scope?: ChatChannelScope
+  readonly targetTeam?: number
+  readonly targetName?: string
+  readonly matchTick?: number
+  readonly ping?: Pos & {readonly kind?: TacticalPingKind}
+  readonly text: string
+  readonly time: number
+  readonly system?: boolean
+}
+export type MatchmakingQueueCounts = {
+  readonly '1': number
+  readonly '2': number
+  readonly '3': number
+  readonly '4': number
+}
+export type MatchmakingTicketState = {
+  readonly teamSize: 1 | 2 | 3 | 4
+  readonly race: Sc2Race | 'random'
+  readonly rosterMode: RosterMode
+  readonly fillCpuOnTimeout: boolean
+  readonly timeoutSec: number
+  readonly startedAt: number
+  readonly queuedCount: number
+  readonly neededCount: number
+}
+export type MatchmakingProposalState = {
+  readonly proposalId: string
+  readonly teamSize: 1 | 2 | 3 | 4
+  readonly mapTitle: string
+  readonly expiresAt: number
+  readonly acceptedCount: number
+  readonly totalHumans: number
+  readonly acceptedByMe: boolean
+  readonly cpuFillCount: number
+}
+export type MatchmakingStateSnapshot = {
+  readonly counts: MatchmakingQueueCounts
+  readonly ticket: MatchmakingTicketState | null
+  readonly proposal: MatchmakingProposalState | null
+}
+export type RoomStateSnapshot = {
+  readonly code: string
+  readonly name: string
+  readonly hostPlayerId: string
+  readonly teamSize: 1 | 2 | 3 | 4
+  readonly scenario: Scenario
+  /** Legacy room field. Each participant's choice lives on their seat. */
+  readonly rosterMode: RosterMode
+  readonly map: RoomMapRef
+  readonly status: 'lobby' | 'playing'
+  readonly syncMode?: SyncMode
+  readonly transport?: MultiplayerTransportMode
+  readonly hasPassword?: boolean
+  readonly isPrivate?: boolean
+  readonly countdownEndsAt?: number | null
+  readonly seats: readonly RoomSeatView[]
+  readonly chat: readonly RoomChatEntry[]
+}
+export type MultiplayerMatchStart = {
+  readonly roomCode: string
+  readonly mapId: MapId
+  readonly mapTitle: string
+  readonly catalogId?: string
+  readonly chunkFile?: string
+  readonly blobKey?: string
+  readonly hasCustomLayout?: boolean
+  readonly scenario: Scenario
+  /** The receiving player's roster. Other players are described by seats. */
+  readonly rosterMode: RosterMode
+  readonly viewerTeam: number
+  readonly viewerSide: PlayerSide
+  readonly playerRace: Sc2Race
+  readonly seats: readonly MatchSeatSpec[]
+  readonly syncMode?: SyncMode
+  readonly transport?: MultiplayerTransportMode
+  readonly matchSeed?: number
+  readonly turnStepTicks?: number
+  readonly inputDelayTurns?: number
+}
+export type MultiplayerStateSnapshot = {
+  readonly status: MultiplayerConnStatus
+  readonly transport: MultiplayerTransportMode
+  readonly activeSyncMode: SyncMode
+  readonly syncSwitching?: boolean
+  readonly desyncTick?: number | null
+  readonly p2p?: P2pHandshakeState | null
+  readonly serverUrl: string
+  readonly playerId: string
+  readonly playerName: string
+  readonly rttMs: number
+  readonly rooms: readonly RoomSummary[]
+  readonly room: RoomStateSnapshot | null
+  readonly matchmaking: MatchmakingStateSnapshot
+  readonly error: string
+  readonly errorCode?: string
+  readonly inMatch: boolean
 }
 export type StyleHandle = {disabled: boolean}
 export type RawVoiceClip = string | Uint8Array
@@ -119,13 +314,17 @@ export interface MenuBattleAudioFrame {
   readonly activeVents: number
 }
 export type Request =
-  | {type: 'reset', scenario: Scenario, manual: boolean, map?: MapId, rosterMode?: RosterMode, playerRace?: Sc2Race, aiRace?: Sc2Race, aiProfile?: AiProfile}
+  | {type: 'reset', scenario: Scenario, manual: boolean, map?: MapId, rosterMode?: RosterMode, playerRace?: Sc2Race, aiRace?: Sc2Race, aiProfile?: AiProfile, seats?: readonly MatchSeatSpec[]}
   | {type: 'command', command: Command}
   | {type: 'debug-death', ids: number[], cause: DamageKind, deathType?: DeathType}
   | {type: 'debug-marine', team: 0 | 1, at: Pos, kind?: Kind, count?: number}
   | {type: 'debug-ai', action: AiDebugAction}
   | {type: 'debug-cheat', code: string}
   | {type: 'surrender'}
+  | {type: 'skip-cinematic'}
+  | {type: 'call-merc', mercId: string}
+  | {type: 'save-checkpoint', label?: string}
+  | {type: 'load-checkpoint'}
   | {type: 'rate', speed: number}
   | {type: 'step', ticks: number, request: number}
 export type Reply = {frame: Frame, request?: number, creepUnchanged?: boolean}
@@ -141,6 +340,9 @@ export interface InputPort {
   readonly chosen: Entity[]
   use(id: string): void
   debugCheat?(code: string): void
+  sendChat?(text: string, scope: ChatChannelScope, targetTeam?: number): void
+  sendTacticalPing?(pos: Pos, kind?: TacticalPingKind, hit?: Entity): void
+  toggleMuteTeam?(team: number): void
   choose(items: Entity[], append: boolean): void
   group(key: string, save: GroupAction, double: boolean): void
   cycleSubgroup?(reverse?: boolean): boolean | void
@@ -157,6 +359,7 @@ export interface InputPort {
     playerRace?: Sc2Race,
     aiRace?: Sc2Race,
     aiProfile?: AiProfile,
+    seats?: readonly MatchSeatSpec[],
   ): void
   leave?(): void
 }

@@ -19,6 +19,7 @@ const isAlwaysLazy=file=>
   file.startsWith('presentation/models/packs/') ||
   file.startsWith('presentation/effects/packs/') ||
   file.startsWith('presentation/sc2/packs/') ||
+  file.startsWith('presentation/sc2/campaign-packs/') ||
   file.startsWith('presentation/maps/packs/') ||
   file.startsWith('presentation/ui/pages/') ||
   (file.startsWith('presentation/ui/') && file.endsWith('.css'))
@@ -419,9 +420,10 @@ async function compile(){
   const high=files.filter(f=>/-High\.glb$/.test(f))
   if(high.length)throw Error('Unexpected high model set: '+high)
   const {runtime}=JSON.parse(await read('src/units/marine.spec.json'))
-  const marineMeshes=files.filter(f=>f.startsWith('assets/units/marine/')&&f.endsWith('.glb'))
-  if(marineMeshes.length!==1||marineMeshes[0]!==runtime.geometry)
-    throw Error('Expected only '+runtime.geometry+' in the authored marine graph, got '+marineMeshes)
+  const expectedMarine=[runtime.geometry,...(runtime.geometryLow?[runtime.geometryLow]:[])].sort()
+  const marineMeshes=files.filter(f=>f.startsWith('assets/units/marine/')&&f.endsWith('.glb')).sort()
+  if(marineMeshes.length!==expectedMarine.length||marineMeshes.some((m,i)=>m!==expectedMarine[i]))
+    throw Error('Expected only '+expectedMarine.join(', ')+' in the authored marine graph, got '+marineMeshes)
   if(!files.includes(runtime.motion))throw Error('Missing native marine tracks: '+runtime.motion)
   const motion=JSON.parse(await read(runtime.motion))
   const clips=[...motion.live.clips,...motion.fall.clips]
@@ -438,6 +440,23 @@ async function compile(){
 
   const bootSet=collectBootModules(inputs,'src/main.ts')
   const microMips=[micro0,micro1,micro2]
+
+  // PLACEHOLDER_SC2: the producer selected the one-pulse 01 audition for
+  // local play. The reference library is excluded from source exports.
+  const localWeatherAlert={name:'local-weather-alert',setup(api){
+    if(WEB_BINARY || process.env.FAULTLINE_OUT_DIR)return
+    api.onLoad({filter:/weather-alert[\\/]01[\\/]radar\.wav$/},async ({path})=>{
+      if(path!==resolve('assets/environment/weather-alert/01/radar.wav'))return
+      try{
+        const contents=await readFile('参考/天气提示音试听/01-SC2-ReminderPing.wav')
+        console.log('天气提示音 · PLACEHOLDER_SC2 · 01 单响版')
+        return {contents,loader:'dataurl'}
+      }catch(error){
+        if(error.code!=='ENOENT')throw error
+        console.log('本地未提供天气提示音 01，使用随包提示音 A')
+      }
+    })
+  }}
 
   const authoredMicroPlugin={name:'authored-micro-mips',setup(api){
     api.onLoad({filter:/(?:SCV-01-Low|Reaper-01M-Field|Medic-01C-Low|Firebat-07-Low)\.glb$/},async args=>{
@@ -502,7 +521,8 @@ async function compile(){
   collectMetaDeps(compiled.metafile)
   collectMetaDeps(compiledPages.metafile)
   addDep('platform/match.js','platform/worker.js')
-  addDep('presentation/models/marine/source.js','presentation/models/packs/marine-12-b2-glb.js')
+  addDep('platform/lockstep-match.js','platform/worker.js')
+  // Marine LOD pack (`marine-12-b2-glb.js` vs `marine-12-b2-low-glb.js`) is selected dynamically by active quality tier.
   addDep('presentation/models/medic/index.js','presentation/models/packs/medic-01c-low-glb.js')
   addDep('presentation/models/firebat/index.js','presentation/models/packs/firebat-07-low-glb.js')
   addDep('presentation/models/scv/index.js','presentation/models/packs/scv-01-low-glb.js')
@@ -542,7 +562,7 @@ async function compile(){
 
   for(let i=0;i<jsPacks.length;i+=48){
     const batch=jsPacks.slice(i,i+48)
-    const res=await build({...common,loader,outdir,format:'cjs',plugins:[authoredMicroPlugin],
+    const res=await build({...common,loader,outdir,format:'cjs',plugins:[authoredMicroPlugin,localWeatherAlert],
       entryPoints:batch.map(input=>({in:input,out:modulePath(input).slice(0,-3)}))})
     collectOutputs(res.outputFiles)
   }

@@ -67,12 +67,15 @@ export function addWellheads(root,{layout,vents,heightAt}){
     throat.setMatrixAt(i,transform)
   })
   root.add(body,throat)
-  return {dispose(){
-    for(const mesh of [body,throat]){
-      mesh.removeFromParent()
-      mesh.dispose()
-      mesh.geometry.dispose()
-      mesh.material.dispose()
+  return {
+    setVisible(visible){body.visible=throat.visible=visible},
+    dispose(){
+      for(const mesh of [body,throat]){
+        mesh.removeFromParent()
+        mesh.dispose()
+        mesh.geometry.dispose()
+        mesh.material.dispose()
+      }
     }
-  }}
+  }
 }

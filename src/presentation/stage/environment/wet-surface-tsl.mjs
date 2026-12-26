@@ -1,6 +1,7 @@
 // Shared TSL wet-surface, puddle mask, and water-slope sampling for both
 // EnvironmentComposite (screen-space puddle reflection) and terrain/weather shaders.
 import {coastalTerrain, coastalToWorld} from '../../../domain/shared.ts'
+import {createDrainage} from './storm/drainage.mjs'
 import {
   Fn, float, uint, vec2, vec3, uvec2, uvec4, ivec2,
   mix, smoothstep, clamp, abs, floor, fract, max, min, length,
@@ -12,7 +13,7 @@ const BASE_ANCHORS = coastalTerrain.bases.map(p => {
   return {x: q.x, y: q.y, side: p.team ? -1 : 1}
 })
 
-// Exact TSL port of stormNoise's non-repeating bilinear integer hash cN(p)
+// Fast TSL port of stormNoise's non-repeating bilinear integer hash cN(p)
 export const stormHashNoiseTsl = Fn(([p]) => {
   const shifted = p.sub(0.5)
   const f = fract(shifted)
@@ -21,8 +22,7 @@ export const stormHashNoiseTsl = Fn(([p]) => {
   const qy = uvec4(i.y).add(uvec4(0, 0, 1, 1)).mul(uvec4(uint(0x27d4eb2d)))
   const q = bitXor(bitXor(qx, qy), uvec4(uint(0x00891338))).toVar()
   q.assign(bitXor(q, shiftRight(q, uvec4(uint(16)))).mul(uvec4(uint(0x7feb352d))))
-  q.assign(bitXor(q, shiftRight(q, uvec4(uint(15)))).mul(uvec4(uint(0x846ca68b))))
-  const n = vec4FromUvec4(bitAnd(bitXor(q, shiftRight(q, uvec4(uint(16)))), uvec4(uint(0x00ffffff)))).div(16777215.0)
+  const n = vec4FromUvec4(bitAnd(bitXor(q, shiftRight(q, uvec4(uint(15)))), uvec4(uint(0x00ffffff)))).div(16777215.0)
   const pair = mix(vec2(n.x, n.z), vec2(n.y, n.w), f.x)
   return mix(pair.x, pair.y, f.y)
 })
@@ -40,6 +40,8 @@ export function createWetSurfaceSamplingTsl(u, {storm = false} = {}) {
     .add(cN(p.mul(2.41)).mul(0.26))
     .add(cN(p.mul(5.73)).mul(0.15))
     .add(cN(p.mul(13.0)).mul(0.11))
+
+  const cFB2 = p => cN(p).mul(0.66).add(cN(p.mul(2.41)).mul(0.34))
 
   const legacyXZ = world => vec2(world.x, world.y.sub(u.coastalMapSize.y.mul(0.5)))
 
@@ -124,9 +126,9 @@ export function createWetSurfaceSamplingTsl(u, {storm = false} = {}) {
           out.assign(smoothstep(0.012, 0.31, rain).mul(smoothstep(0.004, 0.105, pitLvl)))
         }).Else(() => {
           const p = legacyXZ(world)
-          const v = cFB(p.mul(0.009).add(vec2(0.06, -0.04)))
-          const crust = cFB(p.mul(0.034))
-          const grit = cFB(p.mul(0.157))
+          const v = cFB2(p.mul(0.009).add(vec2(0.06, -0.04)))
+          const crust = cFB2(p.mul(0.034))
+          const grit = cFB2(p.mul(0.157))
           const road = coastalApron(world).z
           const pits = crust.mul(0.63).add(grit.mul(0.22)).add(v.mul(0.15))
           const coat = rainCover(world, pits, road)
@@ -134,9 +136,9 @@ export function createWetSurfaceSamplingTsl(u, {storm = false} = {}) {
         })
       } else {
         const p = legacyXZ(world)
-        const v = cFB(p.mul(0.009).add(vec2(0.06, -0.04)))
-        const crust = cFB(p.mul(0.034))
-        const grit = cFB(p.mul(0.157))
+        const v = cFB2(p.mul(0.009).add(vec2(0.06, -0.04)))
+        const crust = cFB2(p.mul(0.034))
+        const grit = cFB2(p.mul(0.157))
         const road = coastalApron(world).z
         const pits = crust.mul(0.63).add(grit.mul(0.22)).add(v.mul(0.15))
         const coat = rainCover(world, pits, road)
@@ -146,18 +148,28 @@ export function createWetSurfaceSamplingTsl(u, {storm = false} = {}) {
     return out
   })
 
+  const mineralCover = storm && u.industrialStrength ? createDrainage(u,cN,stormFieldAt) : null
   const stormWetMask = storm
     ? Fn(([world]) => {
       const field = stormFieldAt(world.xz)
       const bed = field.b.mul(320.0).sub(64.0)
       const ok = bed.greaterThanEqual(-30.0).and(abs(bed.sub(world.y)).lessThanEqual(3.0)).and(field.g.lessThanEqual(0.83))
-      return select(
+      const regular = select(
         ok,
         coastalWetMask(world.xz).mul(float(1.0).sub(smoothstep(0.15, 0.66, field.r))).mul(float(1.0).sub(field.g)),
         float(0.0),
       )
+      if(!mineralCover)return regular
+      const wet=float(0).toVar()
+      If(u.industrialStrength.greaterThan(.5),()=>{
+        // Keep above-ground actors and vertical faces out of the SSR input.
+        If(abs(bed.sub(world.y)).lessThan(2.5),()=>{
+          wet.assign(mineralCover(world.xz).y)
+        })
+      }).Else(()=>{wet.assign(regular)})
+      return wet
     })
     : null
 
-  return {cN, cFB, waterSlope, rainCover, coastalApron, coastalWetMask, stormWetMask}
+  return {cN, cFB, cFB2, waterSlope, rainCover, coastalApron, coastalWetMask, stormWetMask, mineralCover}
 }

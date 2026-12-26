@@ -41,9 +41,31 @@ function edt1d(f, n, out, v, z) {
  *                 B = venous cyan-blue inner lumen mask (0..1),
  *                 A = per-vessel phase seed (0..1, dilated across collar)
  */
+let _cachedRosettePayloads = null
+
 export function bakeVascularRosettePair() {
-  const {sqrt, max, min, sin, cos, pow, round, floor, ceil, PI} = Math
   const S = ROSETTE_ATLAS_SIZE
+  if (_cachedRosettePayloads) {
+    const rosette = new T.DataTexture(_cachedRosettePayloads.pixels, S, S, T.RGBAFormat)
+    rosette.wrapS = T.ClampToEdgeWrapping
+    rosette.wrapT = T.ClampToEdgeWrapping
+    rosette.minFilter = T.LinearMipmapLinearFilter
+    rosette.magFilter = T.LinearFilter
+    rosette.anisotropy = 4
+    rosette.flipY = false
+    rosette.generateMipmaps = true
+    rosette.needsUpdate = true
+    const flow = new T.DataTexture(_cachedRosettePayloads.flowPixels, S, S, T.RGBAFormat)
+    flow.wrapS = T.ClampToEdgeWrapping
+    flow.wrapT = T.ClampToEdgeWrapping
+    flow.minFilter = T.LinearFilter
+    flow.magFilter = T.LinearFilter
+    flow.flipY = false
+    flow.generateMipmaps = false
+    flow.needsUpdate = true
+    return {rosette, flow}
+  }
+  const {sqrt, max, min, sin, cos, pow, round, floor, ceil, PI} = Math
   const TILE = ROSETTE_TILE_SIZE
   const EXT = ROSETTE_WORLD_EXTENT
   const scale = TILE / (2 * EXT) // ~1.113 texels per world unit
@@ -269,10 +291,11 @@ export function bakeVascularRosettePair() {
   const rosette = new T.DataTexture(pixels, S, S, T.RGBAFormat)
   rosette.wrapS = T.ClampToEdgeWrapping
   rosette.wrapT = T.ClampToEdgeWrapping
-  rosette.minFilter = T.LinearFilter
+  rosette.minFilter = T.LinearMipmapLinearFilter
   rosette.magFilter = T.LinearFilter
+  rosette.anisotropy = 4
   rosette.flipY = false
-  rosette.generateMipmaps = false
+  rosette.generateMipmaps = true
   rosette.needsUpdate = true
 
   const flow = new T.DataTexture(flowPixels, S, S, T.RGBAFormat)
@@ -284,6 +307,7 @@ export function bakeVascularRosettePair() {
   flow.generateMipmaps = false
   flow.needsUpdate = true
 
+  _cachedRosettePayloads = {pixels, flowPixels}
   return {rosette, flow}
 }
 

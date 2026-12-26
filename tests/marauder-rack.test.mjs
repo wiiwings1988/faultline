@@ -55,7 +55,7 @@ async function mountedSuit(runtime=spec.runtime,pose='live'){
   host.bind(rig,new Matrix4())
   scene.add(host)
   const {body,rack,mirror,sockets}=field.mount(scene,null,0,false,pose!=='live')
-  return {scene,animations,rig,originalBinds,body,rack,mirror,sockets,dispose(){
+  return {scene,animations,rig,originalBinds,body,rack,mirror,sockets,field,dispose(){
     mirror.dispose()
     body.material.dispose()
     body.skeleton.dispose()
@@ -150,12 +150,41 @@ test('02D and 03 still swap their shoulder geometry and register only equipped i
   }
 })
 
+test('04A shares enamel nodes within one team without sharing wear or paint across teams',async t=>{
+  const first=await mountedSuit()
+  t.after(()=>first.dispose())
+  const mount=async team=>{
+    const {rig,scene}=await source()
+    const host=new SkinnedMesh()
+    host.bind(rig,new Matrix4())
+    scene.add(host)
+    const {body,mirror}=first.field.mount(scene,null,team)
+    t.after(()=>{mirror.dispose();body.material.dispose();body.skeleton.dispose()})
+    return body.material
+  }
+  const original=first.body.material, ally=await mount(0), enemy=await mount(1)
+  assert.notEqual(ally,original)
+  assert.equal(ally.colorNode,original.colorNode)
+  assert.equal(ally.customProgramCacheKey(),original.customProgramCacheKey())
+  assert.notEqual(ally.bwParams,original.bwParams)
+  assert.notEqual(getTslMeta(ally).suitEnamel.suitTeam,getTslMeta(enemy).suitEnamel.suitTeam)
+  ally.opacity=.4
+  assert.equal(original.opacity,1)
+  assert.equal(enemy.opacity,1)
+})
+
 test('04A native lids fire and retract while stale armour events leave the painted body intact',async()=>{
   const {scene,rack,body,mirror,sockets,dispose}=await mountedSuit()
   const pair=rack.lids
   const [right,left]=pair.parts
   assert.equal(pair.parts.length,2)
   assert.notEqual(right.mesh.material,left.mesh.material)
+  assert.equal(right.mesh.material.outputNode,left.mesh.material.outputNode)
+  for(const {mesh} of pair.parts){
+    assert.equal(mesh.material.positionNode,mesh.customDepthMaterial.positionNode)
+    assert.equal(mesh.material.maskNode,mesh.customDepthMaterial.maskNode)
+    assert.equal(mesh.customDepthMaterial.colorWrite,false)
+  }
   const extra=pair.parts.reduce((sum,{mesh})=>sum+mesh.geometry.index.count/3,0)
   assert.equal(extra,792)
   assert.equal(extra,spec.runtime.loadout.additionalTriangles)

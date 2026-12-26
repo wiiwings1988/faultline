@@ -26,7 +26,7 @@
     "exports": ["orderHeal", "stepMedic", "medicArmor"]
   },
   "voice": {
-    "kinds": ["medic"],
+    "kinds": ["medic", "sc2_camp_medic"],
     "key": "medic",
     "source": "PLACEHOLDER_SC2",
     "locales": {"zh": "zhTW", "en": "enUS"},

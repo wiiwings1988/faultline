@@ -1,9 +1,10 @@
+import { detHypot } from '../units/det-math.ts'
 // Navigation lives in world units; terrain art does not determine collision.
 export type Point = {x:number, y:number}
 export type Disk = Point & {r:number}
 export type TerrainClearance = (point:Point,padding:number)=>boolean
 const STEP = 16, BORDER = 16
-export const distance = (a: Point, b: Point) => Math.hypot(b.x - a.x, b.y - a.y)
+export const distance = (a: Point, b: Point) => detHypot(b.x - a.x, b.y - a.y)
 const clamp = (n:number, lo:number, hi:number) => Math.max(lo,Math.min(hi,n))
 
 /** Disks use centre clearance. A unit touching one may still step away. */

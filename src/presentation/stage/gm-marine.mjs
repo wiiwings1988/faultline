@@ -174,12 +174,9 @@ export class MarineControl {
 
     this.teamSelect.addEventListener('change',()=>{
       if(!this.userPickedRace&&this.lastView){
-        const targetRace=this.defaultRaceForView(this.lastView)
-        if(targetRace!==this.raceSelect.value){
-          this.raceSelect.value=targetRace
-          this.populateKinds(targetRace)
-        }
+        this.raceSelect.value=this.defaultRaceForView(this.lastView)
       }
+      this.populateKinds(this.raceSelect.value)
       this.syncButtonLabel()
     },options)
 
@@ -204,6 +201,7 @@ export class MarineControl {
 
   get customRoster(){
     const v=this.lastView
+    if(this.teamSelect.value==='1'&&v?.frame?.aiRosterMode)return v.frame.aiRosterMode==='custom'
     return (v?.frame?.rosterMode??v?.rosterMode)==='custom'
   }
 

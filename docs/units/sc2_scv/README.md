@@ -1,5 +1,7 @@
 # 人族农民 · SCV 01B 履带式维修机
 
+**SCV 01B 生命线框 · 制作人确认风格基准**　自研外观的单选、多选和堆叠卡使用[独立 96 × 96 线框](../../../assets/units/sc2_scv/01/SCV-01B-Wire-96.png)，按生命比例着色。生产及编组保留[76 × 76 彩色全身图](../../../assets/units/sc2_scv/01/SCV-01B-Icon-Full-02-76.png)。原版外观使用双足线框，三维通讯头像未改。[离线三版对照](../../../.work/hud-portraits/wire/SCV-01B-Compare.png) · 构建通过，未实机验证。
+
 **2026-12-18 · 制作人已认可 SCV 01B 局内观感。** [进入人族开局](../../../StarCraft3.html?map=storm&scenario=sc2&race=terran&roster=custom&skin=custom) · [高模及装配图](../../../UnitShowcase.html?art=01#scv) · [低模抱矿](../../../UnitShowcase.html?level=low&clip=mineral#scv) · [红队运瓦斯编队](../../../UnitShowcase.html?team=red&view=squad&clip=gas#scv) · [设定集与属性](SCV-01-Assembly.md)
 
 ## 01B · 矿线视角返工
@@ -24,11 +26,11 @@
 | 正交视图 | [正](SCV-01-Front.png) · [背](SCV-01-Back.png) · [左](SCV-01-Left.png) · [右](SCV-01-Right.png) · [顶](SCV-01-Top.png) · [背斜俯](SCV-01-Over.png) |
 | 同角度精度对照 | [高模](SCV-01-Hero.png) · [战场低模](SCV-01-Low.png) · [背面装备](SCV-01-Rear.png) |
 | 作业与退场 | [原地作业](SCV-01-Mining.png) · [右侧净空](SCV-01-Side.png) · [抱矿](SCV-01-Field.png) · [运瓦斯](SCV-01-Gas.png) · [红队近战](SCV-01-Attack.png) · [失去动力](SCV-01-Loss.png) |
-| 交付资产 | [高模 GLB](../../../assets/units/sc2_scv/01/SCV-01-High.glb) · [低模 GLB](../../../assets/units/sc2_scv/01/SCV-01-Low.glb) · [HUD 图标](../../../assets/units/sc2_scv/01/portrait.png) · [资产清单](../../../src/units/scv.spec.json) · [重建方法](../../../tools/art/sc2_scv/01/README.md) |
+| 交付资产 | [高模 GLB](../../../assets/units/sc2_scv/01/SCV-01-High.glb) · [低模 GLB](../../../assets/units/sc2_scv/01/SCV-01-Low.glb) · [HUD 图标](../../../assets/units/sc2_scv/01/SCV-01B-Icon-Full-02-76.png) · [资产清单](../../../src/units/scv.spec.json) · [重建方法](../../../tools/art/sc2_scv/01/README.md) |
 
 ## 接入与动作
 
-主工程「新做兵种优先」使用战场低模，单位 ID 为 `sc2_scv`，展示台和模型清单使用短名 `scv`。切换原版外观仍读取原有 SC2 模型。保留原有生产、采矿、瓦斯、维修、施工、近战、经济与配音。旧训练场 `worker` 采掘车未替换。自有外观的生产按钮与选中头像取高模透明渲染。
+主工程「新做兵种优先」使用战场低模，单位 ID 为 `sc2_scv`，展示台和模型清单使用短名 `scv`。切换原版外观仍读取原有 SC2 模型。保留原有生产、采矿、瓦斯、维修、施工、近战、经济与配音。旧训练场 `worker` 采掘车未替换。自有外观的生产按钮采用 01B 全身缩略图，训练场状态图保留原有高模透明渲染。
 
 [局内表现](../../../src/presentation/models/scv/view.mjs)读取玩家快照，移动和机身朝向由整局提供。1 模型米对应 12.6 战场单位。低模 18,711、高模 132,593 个三角面，绑定外形约宽 2.97、高 2.68、纵深 2.12 米，未按外壳调整碰撞。两档均有 99 个网格、21 种材质及三张 1024 纹理，运行时合批。车顶侧眉、两肩及履带后罩换队色。每侧 28 节履带和 5 只轮子，积雪接触采用两段底部平直区。血条复用蒙皮最高点，投影跟随当前姿势。
 

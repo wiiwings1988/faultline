@@ -1,10 +1,11 @@
+import { detAtan2, detCos, detSin } from '../units/det-math.ts'
 import { D, stormRegion, type Kind, type Pos, type ReliefMapId, type Scenario, type TerrainRegion } from './shared.ts'
 import { clearOf, distance, type Disk } from './path.ts'
 import type { World } from './world.ts'
 import type { Economy } from './economy.ts'
 
-const offset=(p:Pos,a:number,r:number)=>({x:p.x+Math.cos(a)*r,y:p.y+Math.sin(a)*r})
-const facing=(a:Pos,b:Pos)=>Math.atan2(b.y-a.y,b.x-a.x)
+const offset=(p:Pos,a:number,r:number)=>({x:p.x+detCos(a)*r,y:p.y+detSin(a)*r})
+const facing=(a:Pos,b:Pos)=>detAtan2(b.y-a.y,b.x-a.x)
 
 // Flood from the unloading ring, after the actual mines, rocks and buildings
 // have been registered. A nearby shelf across a cliff is not part of the base.

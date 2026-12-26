@@ -1,3 +1,4 @@
+import { detAtan2, detCos, detHypot, detSin } from './det-math.ts'
 import { SC2_GRID_SCALE as CELL } from './sc2-gamedata.generated.ts'
 
 /** 01A field tuning. Distances are world units, angles radians, times 20 Hz ticks. */
@@ -36,14 +37,14 @@ export function ghostDirection(units: readonly Point[], x: number, y: number): n
   let cx = 0, cy = 0
   for (const u of units) { cx += u.x; cy += u.y }
   const dx = x - cx / units.length, dy = y - cy / units.length
-  if (Math.hypot(dx, dy) > 1e-6) return Math.atan2(dy, dx)
+  if (detHypot(dx, dy) > 1e-6) return detAtan2(dy, dx)
 }
 
 export function inGhostSector(origin: Point, direction: number, target: Point): boolean {
   const dx = target.x - origin.x, dy = target.y - origin.y
-  const d = Math.hypot(dx, dy)
+  const d = detHypot(dx, dy)
   return d > GHOST.minRange && d <= GHOST.range &&
-    dx * Math.cos(direction) + dy * Math.sin(direction) >= d * Math.cos(GHOST.halfAngle) - 1e-8
+    dx * detCos(direction) + dy * detSin(direction) >= d * detCos(GHOST.halfAngle) - 1e-8
 }
 
 /** A fixed coarse search cell prevents repeated shots from triangulating the actual position. */
@@ -56,7 +57,7 @@ export function ghostSearch(point: Point, width: number, height: number): Point 
   }
   let x = middle(point.x, width)
   const y = middle(point.y, height)
-  if (Math.hypot(point.x - x, point.y - y) < CELL) {
+  if (detHypot(point.x - x, point.y - y) < CELL) {
     x += point.x > x || x + CELL >= width ? -CELL : CELL
   }
   return {x, y, r: GHOST.searchRadius}

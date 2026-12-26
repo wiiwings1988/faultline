@@ -1,5 +1,9 @@
 # 啄木鸟 04A ｜ Woodpecker
 
+**缩略图 02 · 已接入**　[76 × 76 透明 PNG](../../../assets/units/sc2_marauder/04/Marauder-04A-Icon-Full-02-76.png)。保留双肩四联装弹箱和双目引导镜，原版对照取劫掠者。自研编制始终显示啄木鸟。原版编制配自研外观使用[劫掠者 02D](../../../assets/units/sc2_marauder/02/Marauder-02D-Icon-Full-02-76.png)，配原版外观沿用二代原图。[铁卫 03 历史试装](../../../assets/units/sc2_marauder/03/Marauder-03-Icon-Full-02-76.png)仅在对应装备存在时显示，没有新增生产入口。
+
+**生命线框 · 2026-12-24**　对战选中窗和多选卡按装备取[啄木鸟 04A](../../../assets/units/sc2_marauder/04/Marauder-04A-Wire-96.png)、[劫掠者 02D](../../../assets/units/sc2_marauder/02/Marauder-02D-Wire-96.png)或[铁卫 03](../../../assets/units/sc2_marauder/03/Marauder-03-Wire-96.png)。04A 取双弹箱展开、双手举镜姿态。实际开合、引导和铁卫镜面装甲仍有状态文字，旧训练场保留动态装备图。[主表](../../../.work/hud-portraits/wire/wire-main.png) · [装备对照](../../../.work/hud-portraits/wire/wire-variants.png) · 主工程构建通过，未实机验证。
+
 2026-12-23 · 自研人族兵营 · 原生二代破甲步兵 · `sc2_marauder` · 机制已接入，数值待试装评议
 
 [二代单靶](../../../StarCraft3.html?scenario=sc2&race=terran&roster=custom&skin=custom&ai=none&map=training&direct=1&marauder=erosion-solo) · [二代对射](../../../StarCraft3.html?scenario=sc2&race=terran&roster=custom&skin=custom&ai=none&map=training&direct=1&marauder=erosion) · [出厂单兵](../../../StarCraft3.html?scenario=sc2&race=terran&roster=custom&skin=custom&ai=none&map=training&direct=1&marauder=1) · [原版编制](../../../StarCraft3.html?scenario=sc2&race=terran&roster=sc2&skin=sc2&ai=none&map=training&direct=1&marauder=1)
@@ -89,6 +93,8 @@
 补充实测从主菜单「快速训练」进入熔岩·黑曜裂谷，自研人族默认未研究镜面装甲。同一局三名蓝方 04A 强制攻击己方兵营，升级前 16 枚命中均为普通弹，出现橙色尾焰和白色爆炸，兵营扣血但无侵蚀。通过右上角 GM → 快速部署兵种 → 己方劫掠者 04A → 解锁己方镜面装甲，原三人无需重新投放，随后 18 枚命中均带侵蚀标记，实机可见兵营表面镜面化。预设镜甲链接已替玩家完成研究，不能代表快速训练的初始装备。
 
 ## 制作交接
+
+**2026-12-26 · 大部队交火**　04A 同队常规装甲复用着色节点，材质和透明度逐兵独立。悬浮舱盖的开度、命中位置与悬浮高度按左右盖各自读取，独立深度通道和主画面共用位置、开口遮罩。反甲弹保留逐发露出和释放，共用弹体着色节点。未更改武器数值或齐射节奏。见[围攻实测](../../maps/terrain-art/storm-riverside/06/Siege.md)。
 
 **2026-12-23 · 命名定稿**　制作人选定「啄木鸟」。自研编制的兵名为啄木鸟，完整型号为啄木鸟 04A，英文为 Woodpecker。原版编制仍称劫掠者。内部单位键 `sc2_marauder`、资源文件名、旧试玩参数和语音键继续沿用。历史设计稿和原动作来源保留原名。本次只更新名称和相关图文，保留反甲导弹、镜面侵蚀、动作与数值。主工程 `npm run build` 成功，本轮未运行测试或打开游戏。
 

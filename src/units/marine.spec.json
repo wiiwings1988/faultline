@@ -7,12 +7,13 @@
   "runtime": {
     "variant": "12 B2",
     "geometry": "assets/units/marine/12/Marine-12-B2.glb",
+    "geometryLow": "assets/units/marine/12/Marine-12-B2-Low.glb",
     "motion": "assets/units/marine/12/Marine-12-B2-Motion.json",
     "motionSource": "PLACEHOLDER_SC2",
     "clips": ["Stand", "Walk", "Attack", "Death"]
   },
   "voice": {
-    "kinds": ["marine", "sc2_marine"],
+    "kinds": ["marine", "sc2_marine", "sc2_camp_raynor", "sc2_camp_war_pig"],
     "key": "marine",
     "source": "PLACEHOLDER_SC2",
     "locales": {"zh": "zhTW", "en": "enUS"},

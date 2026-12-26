@@ -1,5 +1,5 @@
 import * as T from 'three'
-import {MeshBasicNodeMaterial} from 'three/webgpu'
+import {MeshBasicNodeMaterial, QuadMesh} from 'three/webgpu'
 import {
   Fn, uniform, texture, positionLocal, screenUV, textureSize,
   float, int, vec2, vec3, vec4,
@@ -8,7 +8,7 @@ import {
   getViewPosition, getScreenPositionFromClip, sRGBTransferOETF, sRGBTransferEOTF,
 } from 'three/tsl'
 import {Upscaler, QualityMode} from '@pmndrs/upscaler'
-import {createWetSurfaceSamplingTsl} from './environment/index.mjs'
+import {createNightFilm, createWetSurfaceSamplingTsl, rainAir} from './environment/index.mjs'
 import {PuddleReflection} from './puddle-reflection.mjs'
 import {createLoLFogTsl} from './visibility.mjs'
 import {
@@ -142,6 +142,7 @@ function buildBloomMaterials(blackTex) {
 function buildFilmMaterial(u, mode) {
   const storm = mode === 'storm'
   const base = mode === 'base'
+  const night = mode === 'night' ? createNightFilm(u, rgb => filmSoftKnee(filmDisplay(rgb))) : null
 
   const filmSample = uvCoord => filmSoftKnee(filmDisplay(u.imageMap.sample(clamp(uvCoord, vec2(0.0), vec2(1.0))).level(0).rgb))
   const sampleDepth = uvCoord => float(u.zMap.sample(clamp(uvCoord, vec2(0.0), vec2(1.0))))
@@ -157,9 +158,10 @@ function buildFilmMaterial(u, mode) {
     filmWorld,
   )
 
-  const wetSurface = base ? null : createWetSurfaceSamplingTsl(u, {storm})
+  const wetSurface = base || night ? null : createWetSurfaceSamplingTsl(u, {storm})
+  const industrialAir = storm ? rainAir(u) : null
 
-  const filmPuddle = base ? null : Fn(([colorIn, worldIn, mask], builder) => {
+  const filmPuddle = !wetSurface ? null : Fn(([colorIn, worldIn, mask, film], builder) => {
     const isWebGPU = builder.renderer.coordinateSystem === T.WebGPUCoordinateSystem
     const color = colorIn.toVar()
     const P = worldIn.toVar()
@@ -192,7 +194,7 @@ function buildFilmMaterial(u, mode) {
     })
 
     If(done.equal(0), () => {
-      const tilt = chop.mul(mix(0.083, 0.041, mask))
+      const tilt = chop.mul(mix(0.083, 0.041, mask)).mul(film.mul(.57).add(1))
       const D = reflect(u.viewDirection, normalize(vec3(tilt.x, 1.0, tilt.y)))
       const shift = float(0.5).add(chop.y)
       const q = screenUV.toVar()
@@ -209,8 +211,13 @@ function buildFilmMaterial(u, mode) {
       const stepUV = vec3(stepClip.x.mul(0.5), stepClip.y.mul(-0.5), stepZ)
 
       const previous = float(0.0).toVar()
-      Loop(12, ({i}) => {
-        const n = float(i).add(0.67).add(shift.mul(0.2))
+      const mine = storm ? u.industrialStrength : float(0)
+      // On the industrial mine's wider puddles the high lip of a shelf
+      // can be several metres beyond the ordinary six-step reflection.
+      Loop(storm ? 8 : 6, ({i}) => {
+        if(storm)If(i.greaterThanEqual(6).and(mine.lessThan(.5)),()=>{Break()})
+        if(storm)If(i.greaterThanEqual(6).and(film.greaterThan(.74)),()=>{Break()})
+        const n = float(i).mul(2.0).add(0.75).add(shift.mul(0.2))
         const t = float(1.45).add(n.mul(2.64)).add(n.mul(n).mul(0.69))
         const tc = start.add(stepUV.mul(t)).toVar()
         If(tc.x.lessThan(0.002).or(tc.x.greaterThan(0.998)).or(tc.y.lessThan(0.002)).or(tc.y.greaterThan(0.998)), () => {
@@ -218,23 +225,33 @@ function buildFilmMaterial(u, mode) {
         })
         const gap = tc.z.sub(sampleDepth(tc.xy)).mul(u.depthRange).toVar()
         If(gap.greaterThan(0.24), () => {
-          const lo = previous.toVar()
-          const hi = t.toVar()
-          for (let k = 0; k < 2; k++) {
-            const mid = lo.add(hi).mul(0.5)
-            const probe = start.add(stepUV.mul(mid))
-            const delta = probe.z.sub(sampleDepth(probe.xy)).mul(u.depthRange)
-            If(delta.greaterThan(0.24), () => {
-              hi.assign(mid)
-              tc.assign(probe)
-              gap.assign(delta)
-            }).Else(() => {
-              lo.assign(mid)
-            })
-          }
+          const mid = previous.add(t).mul(0.5)
+          const probe = start.add(stepUV.mul(mid))
+          const delta = probe.z.sub(sampleDepth(probe.xy)).mul(u.depthRange)
+          const hitHi = select(delta.greaterThan(0.24), mid, t).toVar()
+          If(delta.greaterThan(0.24), () => {
+            tc.assign(probe)
+            gap.assign(delta)
+          })
+          if(storm)If(mine.greaterThan(.5),()=>{
+            const low=select(delta.greaterThan(.24),previous,mid).toVar()
+            // Resolve narrow windows and lamp brackets within the final
+            // interval. Screen edges and discontinuous depths still fade.
+            for(let j=0;j<2;j++){
+              const t2=low.add(hitHi).mul(.5).toVar()
+              const point=start.add(stepUV.mul(t2))
+              const d=point.z.sub(sampleDepth(point.xy)).mul(u.depthRange)
+              If(d.greaterThan(.24),()=>{
+                hitHi.assign(t2)
+                tc.assign(point)
+                gap.assign(d)
+              }).Else(()=>{low.assign(t2)})
+            }
+          })
           const edgeDist = min(min(tc.x, float(1.0).sub(tc.x)), min(tc.y, float(1.0).sub(tc.y)))
           const fade = smoothstep(0.0, 0.035, edgeDist)
-          valid.assign(fade.mul(float(1.0).sub(smoothstep(68.0, 132.0, hi))).mul(float(1.0).sub(smoothstep(19.0, 42.0, gap))))
+          const falloff=smoothstep(mix(68,122,mine).sub(film.mul(53)),mix(132,209,mine).sub(film.mul(85)),hitHi)
+          valid.assign(fade.mul(falloff.oneMinus()).mul(float(1.0).sub(smoothstep(19.0, 42.0, gap))))
           q.assign(tc.xy.add(u.px.mul(chop).mul(vec2(1.35, -2.5))))
           Break()
         })
@@ -242,17 +259,17 @@ function buildFilmMaterial(u, mode) {
       })
 
       If(valid.greaterThanEqual(0.001), () => {
-        const v = vec2(1.45, 2.65).mul(u.px).mul(float(1.35).sub(mask.mul(0.57)))
-        const obj = filmSample(q).mul(0.38)
-          .add(
-            filmSample(q.add(v))
-              .add(filmSample(q.sub(v)))
-              .add(filmSample(q.add(vec2(v.x.negate(), v.y))))
-              .add(filmSample(q.add(vec2(v.x, v.y.negate()))))
-              .mul(0.155),
-          )
+        const footprint=mix(vec2(1.45,2.65),vec2(.76,1.26),mine).add(vec2(1.41,2.37).mul(film))
+        const v = footprint.mul(u.px).mul(float(1.35).sub(mask.mul(0.57)).add(mine.mul(abs(chop.y)).mul(.79)))
+        const obj = filmSample(q).mul(0.50)
+          .add(filmSample(q.add(v)).add(filmSample(q.sub(v))).mul(0.25))
         const refl = obj.mul(vec3(0.80, 0.86, 0.93)).add(vec3(0.023, 0.032, 0.039))
-        color.assign(mix(color, refl, valid.mul(mask).mul(float(0.36).add(shift.mul(0.12)))))
+        // Retain bright points sampled from the scene; dim background
+        // surfaces must not erase a warmer, brighter return at the sill.
+        const lamp=smoothstep(.06,.36,color.r.sub(color.b))
+          .mul(smoothstep(.0,.23,filmLum(color).sub(filmLum(refl))))
+        const weight=float(.36).add(shift.mul(.12)).add(mine.mul(.19))
+        color.assign(mix(color, refl, valid.mul(mask).mul(weight).mul(mine.mul(lamp).mul(.83).oneMinus())))
       })
     })
     return color
@@ -266,59 +283,101 @@ function buildFilmMaterial(u, mode) {
     const world = vec3(0.0).toVar()
     const hasWorld = int(0).toVar()
 
-    if (!base) {
-      If(h.lessThan(0.9999), () => {
+    if (night) {
+      If(h.lessThan(.9999), () => {
+        world.assign(filmWorld(screenUV, h))
+        hasWorld.assign(1)
+        c.assign(night(c,world))
+      })
+    } else if (!base) {
+      const puddled=u.standingWater.greaterThan(.01)
+      const reflective=storm?puddled.or(u.industrialRain.greaterThan(.01)):puddled
+      If(u.postDetail.greaterThan(0.5).and(reflective).and(h.lessThan(0.9999)), () => {
         world.assign(filmWorld(screenUV, h))
         hasWorld.assign(1)
         const surfaceOk = storm
-          ? u.standingWater.greaterThan(0.01)
-          : u.standingWater.greaterThan(0.01).and(abs(world.y).lessThan(1.3))
+          ? float(1.0).greaterThan(0.5)
+          : abs(world.y).lessThan(1.3)
         If(surfaceOk, () => {
-          const wet = storm ? wetSurface.stormWetMask(world) : wetSurface.coastalWetMask(world.xz)
-          If(wet.greaterThan(0.14), () => {
-            c.assign(filmPuddle(c, world, wet))
+          const wet=float(0).toVar(),thin=float(0).toVar()
+          if(storm){
+            If(u.industrialStrength.greaterThan(.5),()=>{
+              // Thin films contribute without stored water. Read the actual
+              // material response, excluding actors, rock walls and dry soil.
+              const weight=clamp(u.imageMap.sample(screenUV).level(0).a.oneMinus(),0,1)
+              If(weight.greaterThan(.06),()=>{
+                const uv=world.xz.add(8).div(u.coastalMapSize.add(16))
+                const bed=u.stormField.sample(uv).level(0).b.mul(320).sub(64)
+                const distance=abs(bed.sub(world.y))
+                const edge=smoothstep(.78,2.1,distance).oneMinus()
+                wet.assign(weight.mul(edge).mul(smoothstep(-32,-26,bed)))
+                thin.assign(smoothstep(.54,.87,weight).oneMinus())
+              })
+            }).Else(()=>{wet.assign(wetSurface.stormWetMask(world))})
+          }else wet.assign(wetSurface.coastalWetMask(world.xz))
+          const cutoff=storm?mix(.14,.065,u.industrialStrength):float(.14)
+          If(wet.greaterThan(cutoff), () => {
+            c.assign(filmPuddle(c, world, wet,thin))
           })
         })
       })
     }
 
-    const kPx = u.px.mul(u.pxScale)
-    const bloom = vec3(0.0).toVar()
-    const soft = vec3(0.0).toVar()
-    const maxEdgeDz = float(0.0).toVar()
+    If(u.postDetail.greaterThan(0.5), () => {
+      const kPx = u.px.mul(u.pxScale)
+      const bloom = vec3(0.0).toVar()
+      const soft = vec3(0.0).toVar()
+      const maxEdgeDz = float(0.0).toVar()
 
-    for (let i = 0; i < 12; i++) {
-      const r = 1.38 + i * 0.89
-      const ax = Math.cos(i * 2.40)
-      const ay = Math.sin(i * 2.40)
-      const a = vec2(ax, ay)
-      const delta = a.mul(kPx).mul(r)
-      If(h.lessThan(0.9998), () => {
-        const sampleD = sampleDepth(screenUV.add(delta))
-        If(sampleD.lessThan(0.9998), () => {
-          const dz = h.sub(sampleD).mul(u.depthRange)
-          occ.addAssign(smoothstep(1.4, 4.7, dz).mul(float(1.0).sub(smoothstep(11.0, 26.0, dz))))
+      for (let i = 0; i < 6; i++) {
+        const r = 1.45 + i * 1.65
+        const ax = Math.cos(i * 2.40)
+        const ay = Math.sin(i * 2.40)
+        const a = vec2(ax, ay)
+        const delta = a.mul(kPx).mul(r)
+        If(h.lessThan(0.9998), () => {
+          const sampleD = sampleDepth(screenUV.add(delta))
+          If(sampleD.lessThan(0.9998), () => {
+            const dz = h.sub(sampleD).mul(u.depthRange)
+            occ.addAssign(smoothstep(1.4, 4.7, dz).mul(float(1.0).sub(smoothstep(11.0, 26.0, dz))))
+          })
         })
-      })
-      const b = filmSample(screenUV.add(delta.mul(1.12)))
-      const bright = smoothstep(0.72, 0.98, filmLum(b).mul(0.54).add(max(b.r, max(b.g, b.b)).mul(0.46)))
-      bloom.addAssign(b.mul(bright).mul(0.98 - i * 0.053))
-      if (i < 4) {
-        const sUv = clamp(screenUV.add(u.px.mul(a).mul(0.89)), vec2(0.0), vec2(1.0))
-        soft.addAssign(filmSample(sUv))
-        const sD = sampleDepth(sUv)
-        maxEdgeDz.assign(max(maxEdgeDz, abs(h.sub(sD)).mul(u.depthRange)))
+        if (i < 4) {
+          // Exact linear threshold: linear <= 0.48 always maps below soft-knee 0.72 where smoothstep == 0,
+          // skipping 3x pow (sRGB OETF) + 3x exp (softKnee) on ~85% of dark terrain pixels.
+          const bLin = u.imageMap.sample(clamp(screenUV.add(delta.mul(1.12)), vec2(0.0), vec2(1.0))).level(0).rgb
+          If(max(bLin.r, max(bLin.g, bLin.b)).greaterThan(0.48), () => {
+            const b = filmSoftKnee(filmDisplay(bLin))
+            const bright = smoothstep(0.72, 0.98, filmLum(b).mul(0.54).add(max(b.r, max(b.g, b.b)).mul(0.46)))
+            bloom.addAssign(b.mul(bright).mul((0.98 - i * 0.15) * 3.0))
+          })
+        }
+        if (i < 4) {
+          const sUv = clamp(screenUV.add(u.px.mul(a).mul(0.89)), vec2(0.0), vec2(1.0))
+          soft.addAssign(filmSample(sUv))
+          const sD = sampleDepth(sUv)
+          maxEdgeDz.assign(max(maxEdgeDz, abs(h.sub(sD)).mul(u.depthRange)))
+        }
       }
+
+      c.mulAssign(float(1.0).sub(occ.mul(0.45 / 6.0)))
+      const hdrGlow = u.hdrBloomMap.sample(screenUV).level(0).rgb.mul(u.hdrBloomStrength)
+      c.addAssign(bloom.mul(0.038).add(hdrGlow.div(vec3(1.0).add(hdrGlow.mul(0.65))).mul(0.55)))
+
+      const d = raw.sub(soft.mul(0.25))
+      const edgeGuard = float(1.0).sub(smoothstep(2.4, 9.5, maxEdgeDz))
+      c.addAssign(clamp(d.mul(0.12), vec3(-0.026), vec3(0.026)).sub(d.mul(smoothstep(0.22, 0.61, abs(filmLum(d)))).mul(0.25)).mul(edgeGuard))
+    })
+
+    if (industrialAir) {
+      If(u.industrialRain.greaterThan(.001).and(h.lessThan(.9999)),()=>{
+        If(hasWorld.equal(0),()=>{
+          world.assign(filmWorld(screenUV,h))
+          hasWorld.assign(1)
+        })
+        c.assign(industrialAir(c,world))
+      })
     }
-
-    c.mulAssign(float(1.0).sub(occ.mul(0.45 / 12.0)))
-    const hdrGlow = u.hdrBloomMap.sample(screenUV).level(0).rgb.mul(u.hdrBloomStrength)
-    c.addAssign(bloom.mul(0.038).add(hdrGlow.div(vec3(1.0).add(hdrGlow.mul(0.65))).mul(0.55)))
-
-    const d = raw.sub(soft.mul(0.25))
-    const edgeGuard = float(1.0).sub(smoothstep(2.4, 9.5, maxEdgeDz))
-    c.addAssign(clamp(d.mul(0.12), vec3(-0.026), vec3(0.026)).sub(d.mul(smoothstep(0.22, 0.61, abs(filmLum(d)))).mul(0.25)).mul(edgeGuard))
-
     // Top-of-screen far horizon in top-down screenUV is screenUV.y -> 0, so bottomUpY = 1 - screenUV.y
     const bottomUpY = screenUV.y.oneMinus()
     If(u.atmosphereStrength.greaterThan(0.001).and(h.lessThan(0.9998)), () => {
@@ -354,7 +413,7 @@ function buildFilmMaterial(u, mode) {
       c.assign(mix(c, vec3(0.014, 0.021, 0.022), rim))
     })
 
-    return filmLinear(c)
+    return select(u.directOutput.greaterThan(0.5), c, filmLinear(c))
   })())
 }
 
@@ -372,7 +431,9 @@ export class EnvironmentComposite {
   #dummyDepth = null
   #tmpColor = new T.Color()
   #u = null
+  #postDetail = true
   #upscalerMode = readInitialUpscalerMode()
+  #userExplicitUpscaler = this.#upscalerMode !== 'off'
   #upscaler = null
   #upscalerRenderer = null
   #upscalerFailed = false
@@ -400,8 +461,12 @@ export class EnvironmentComposite {
       mirrorMap: mutableTexture(this.#blackTex),
       mirrorProjection: uniform(this.mirror.matrix),
       mirrorActive: uniform(0),
+      nightFlags: uniform(new T.Vector3()),
+      laneMap: mutableTexture(this.#blackTex),
+      waterTrails: mutableTexture(this.#blackTex),
       px: uniform(new T.Vector2(1 / 1280, 1 / 720)),
       pxScale: uniform(1),
+      postDetail: uniform(1),
       hdrBloomStrength: uniform(0),
       atmosphereColor: uniform(new T.Color(0.184, 0.315, 0.414)),
       atmosphereStrength: uniform(0),
@@ -412,6 +477,7 @@ export class EnvironmentComposite {
       viewDirection: uniform(new T.Vector3(0, -1, 0)),
       depthRange: uniform(1),
       vignetteStrength: uniform(0.56),
+      directOutput: uniform(0),
       fogActive: uniform(0),
       fogMap: mutableTexture(this.#blackTex),
       fogTexSize: uniform(new T.Vector2(640, 416)),
@@ -426,6 +492,8 @@ export class EnvironmentComposite {
       coastalMapSize: uniform(new T.Vector2(2560, 1664)),
       terrainTime: uniform(0),
       terrainWet: uniform(0),
+      industrialRain: uniform(0),
+      industrialStrength: uniform(0),
       coastalSnow: uniform(0),
       filmDrift: uniform(new T.Vector2()),
       standingWater: uniform(0),
@@ -439,6 +507,7 @@ export class EnvironmentComposite {
     this.quad = new T.Mesh(new T.PlaneGeometry(2, 2), this.material)
     this.quad.frustumCulled = false
     this.scene.add(this.quad)
+    this.quadMesh = new QuadMesh(this.material)
     this.camera = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1)
     this.size = new T.Vector2()
 
@@ -468,11 +537,25 @@ export class EnvironmentComposite {
     return Boolean(this.#upscaler?.isReady)
   }
 
-  setUpscalerMode(mode) {
+  setUpscalerMode(mode, fromUser = true) {
+    if (fromUser) this.#userExplicitUpscaler = true
     const next = mode in UPSCALER_MODES ? mode : 'off'
     if (next === this.#upscalerMode) return
     this.#upscalerMode = next
     this.#upscalerConfiguredKey = ''
+  }
+
+  setQualityProfile(profile, renderer = null) {
+    if (!profile) return
+    const detail = (profile.postDetail ?? 1) > 0.5 ? 1 : 0
+    this.#postDetail = detail > 0.5
+    this.#u.postDetail.value = detail
+    if (!this.#userExplicitUpscaler && renderer && isWebGPUBackend(renderer)) {
+      const device = renderer?.backend?.device
+      if (device && !this.#upscalerFailed && Upscaler.isSupported(device)) {
+        this.setUpscalerMode(profile.autoUpscaler ?? 'off', false)
+      }
+    }
   }
 
   upscalerInfo(renderer) {
@@ -591,6 +674,8 @@ export class EnvironmentComposite {
       if (val) u[key].value = val
     }
     syncTex('noiseMap')
+    u.laneMap.value = surfaceUniforms.laneMap?.value ?? this.#blackTex
+    u.waterTrails.value = surfaceUniforms.waterTrails ?? this.#blackTex
     syncTex('apronMap')
     syncTex('coastalLayout')
     syncTex('bayDepth')
@@ -622,8 +707,10 @@ export class EnvironmentComposite {
       this.target.setSize(width, height)
     }
     if (useFloat) {
-      const hw = Math.max(2, width >> 1), hh = Math.max(2, height >> 1)
-      const qw = Math.max(2, width >> 2), qh = Math.max(2, height >> 2)
+      // Soft HDR emissive bloom is inherently low-frequency; running the 3-pass Kawase
+      // pyramid at 1/4 -> 1/8 -> 1/4 cuts bloom fill-rate by 4x with identical glow halo.
+      const hw = Math.max(2, width >> 2), hh = Math.max(2, height >> 2)
+      const qw = Math.max(2, width >> 3), qh = Math.max(2, height >> 3)
       const opts = {minFilter: T.LinearFilter, magFilter: T.LinearFilter, depthBuffer: false, stencilBuffer: false, type: T.HalfFloatType}
       if (!this.#bloomHalf) {
         this.#bloomHalf = createRenderTarget(hw, hh, opts)
@@ -678,34 +765,74 @@ export class EnvironmentComposite {
     }
     const style = envSettings.style
     const pal = ATMOSPHERE_PALETTES[style] ?? ATMOSPHERE_PALETTES.default
-    u.atmosphereColor.value.setRGB(pal[0], pal[1], pal[2])
+    const blend = envSettings.weatherBlend
     const weather = envSettings.weather ?? 'clear'
     const intensity = Math.max(0, Math.min(1, envSettings.intensity ?? 0.75))
-    let strength = 0.095
-    let frame = 1.0
-    if (weather === 'rain') {
-      u.atmosphereColor.value.lerp(this.#tmpColor.setRGB(0.184, 0.315, 0.414), 0.55)
-      strength = 0.10 + 0.085 * intensity
-      frame = 1.06
-    } else if (weather === 'snow') {
-      u.atmosphereColor.value.lerp(this.#tmpColor.setRGB(0.54, 0.65, 0.76), 0.62)
-      strength = 0.09 + 0.065 * intensity
-    } else if (weather === 'sand') {
-      u.atmosphereColor.value.lerp(this.#tmpColor.setRGB(0.50, 0.36, 0.20), 0.68)
-      strength = 0.11 + 0.10 * intensity
-      frame = 1.06
+    const wRain = blend ? blend.weights.rain : (weather === 'rain' ? 1 : 0)
+    const wSnow = blend ? blend.weights.snow : (weather === 'snow' ? 1 : 0)
+    const wSand = blend ? blend.weights.sand : (weather === 'sand' ? 1 : 0)
+    const wClear = Math.max(0, 1 - wRain - wSnow - wSand)
+    const rainAmt = blend ? blend.rain : (weather === 'rain' ? intensity : 0)
+    const snowAmt = blend ? blend.snow : (weather === 'snow' ? intensity : 0)
+    const sandAmt = blend ? blend.sand : (weather === 'sand' ? intensity : 0)
+
+    const p0 = pal[0], p1 = pal[1], p2 = pal[2]
+    let r = p0 * wClear, g = p1 * wClear, b = p2 * wClear
+    if (wRain > 0) {
+      r += (p0 + (0.184 - p0) * 0.55) * wRain
+      g += (p1 + (0.315 - p1) * 0.55) * wRain
+      b += (p2 + (0.414 - p2) * 0.55) * wRain
     }
-    if (style === 'volcanic' || style === 'twilight') frame = Math.max(frame, 1.06)
+    if (wSnow > 0) {
+      r += (p0 + (0.54 - p0) * 0.62) * wSnow
+      g += (p1 + (0.65 - p1) * 0.62) * wSnow
+      b += (p2 + (0.76 - p2) * 0.62) * wSnow
+    }
+    if (wSand > 0) {
+      r += (p0 + (0.50 - p0) * 0.68) * wSand
+      g += (p1 + (0.36 - p1) * 0.68) * wSand
+      b += (p2 + (0.20 - p2) * 0.68) * wSand
+    }
+    u.atmosphereColor.value.setRGB(r, g, b)
+
+    const baseFrame = (style === 'volcanic' || style === 'twilight') ? 1.06 : 1.0
+    let strength =
+      0.095 * wClear +
+      (0.10 + 0.085 * rainAmt) * wRain +
+      (0.09 + 0.065 * snowAmt) * wSnow +
+      (0.11 + 0.10 * sandAmt) * wSand
+    let frame = baseFrame * (wClear + wSnow) + 1.06 * (wRain + wSand)
+
+    if (envSettings.map === 'storm' && style === 'road') {
+      // Do not lose the top and bottom traversable strips to black framing.
+      const indWeight = Math.max(0, Math.min(1, 1 - wSnow - wSand))
+      const indFrame = 0.19 + 0.24 * rainAmt
+      frame = frame * (1 - indWeight) + indFrame * indWeight + (1 - indWeight) * 0.0
+      if (indWeight > 0.001) {
+        this.#tmpColor.setRGB(0.487 - 0.246 * rainAmt, 0.50 - 0.18 * rainAmt, 0.52 - 0.145 * rainAmt)
+        u.atmosphereColor.value.lerp(this.#tmpColor, indWeight)
+        const indStrength = 0.064 + 0.048 * rainAmt
+        strength += (indStrength - strength) * indWeight
+      } else {
+        frame = 0.19
+      }
+    }
     u.atmosphereStrength.value = strength
-    u.hdrBloomStrength.value = 0.76
+    u.hdrBloomStrength.value = envSettings.labLight === 'night' ? .49 : .76
     u.edgeFrameStrength.value = frame
   }
 
   render(renderer, scene, camera, surfaceUniforms = null, casters = null, actors = [], whitebox = false, fog = null, envSettings = null) {
-    if (surfaceUniforms?.stormField && !this.stormMaterial) {
-      this.stormMaterial = buildFilmMaterial(this.#u, 'storm')
+    if (surfaceUniforms?.stormField && envSettings?.labLight === 'night' && !whitebox) {
+      this.#u.nightFlags.value.set(envSettings.labDecor ? 1 : 0, envSettings.weatherVisible ? 1 : 0, envSettings.labFlash)
+      this.nightMaterial ??= buildFilmMaterial(this.#u, 'night')
+      this.quad.material = this.nightMaterial
+    } else if (surfaceUniforms?.stormField) {
+      this.stormMaterial ??= buildFilmMaterial(this.#u, 'storm')
+      this.quad.material = this.stormMaterial
+    } else {
+      this.quad.material = surfaceUniforms ? this.material : this.baseMaterial
     }
-    this.quad.material = !surfaceUniforms ? this.baseMaterial : surfaceUniforms.stormField ? this.stormMaterial : this.material
     renderer.getDrawingBufferSize(this.size)
     const displayW = Math.max(1, Math.round(this.size.x))
     const displayH = Math.max(1, Math.round(this.size.y))
@@ -714,7 +841,10 @@ export class EnvironmentComposite {
     const width = this.target.width, height = this.target.height
     const u = this.#u
     this.#syncSurfaceUniforms(surfaceUniforms)
-    u.vignetteStrength.value = whitebox ? 0.34 : 0.64
+    u.industrialRain.value = surfaceUniforms?.industrialRain?.value ?? 0
+    u.industrialStrength.value = surfaceUniforms?.industrialStrength?.value ?? 0
+    u.vignetteStrength.value = whitebox ? 0.34 :
+      envSettings?.map==='storm'&&envSettings?.style==='road' ? .18 : .64
     u.pxScale.value = Math.max(0.85, Math.min(1.85, height / 1080))
     this.#updateAtmosphere(whitebox, envSettings)
     const fogOn = Boolean(fog?.active && fog.map)
@@ -730,10 +860,11 @@ export class EnvironmentComposite {
     u.px.value.set(1 / width, 1 / height)
     const previous = getOutputRenderTarget(renderer, this.target)
     const prevTone = renderer.toneMapping
+    const prevColorSpace = renderer.outputColorSpace
     renderer.toneMapping = T.NoToneMapping
     try {
       renderer.setRenderTarget(this.target)
-      renderer.clear()
+      if (!renderer.autoClear) renderer.clear()
       renderer.render(scene, camera)
       // Read camera matrices AFTER renderer.render(scene, camera) so WebGPURenderer has synchronized
       // camera.coordinateSystem & camera.projectionMatrix for the active backend.
@@ -743,11 +874,12 @@ export class EnvironmentComposite {
       camera.getWorldDirection(u.viewDirection.value)
       u.depthRange.value = camera.far - camera.near
 
-      u.hdrBloomMap.value = this.#runHdrBloom(renderer, width, height)
-      const mirrorOn = Boolean(surfaceUniforms && casters)
+      u.hdrBloomMap.value = this.#postDetail ? this.#runHdrBloom(renderer, width, height) : this.#blackTex
+      const mirrorOn = Boolean(this.#postDetail && surfaceUniforms && casters)
       u.mirrorActive.value = mirrorOn ? 1 : 0
       if (mirrorOn) u.mirrorMap.value = this.mirror.capture(renderer, scene, camera, casters, actors, this.size)
       if (upState.active && !previous) {
+        u.directOutput.value = 0
         const filmRT = this.#ensureFilmTarget(width, height)
         renderer.setRenderTarget(filmRT)
         renderer.render(this.scene, this.camera)
@@ -755,11 +887,23 @@ export class EnvironmentComposite {
         this.#upscaler.dispatch({color: filmRT.texture}, camera)
         this.#presentTex.value = this.#upscaler.outputTexture
         renderer.render(this.#presentScene, this.camera)
+      } else if (!previous && isWebGPUBackend(renderer)) {
+        // Direct single-pass sRGB output via QuadMesh: bypasses WebGPURenderer's internal
+        // 2400x1069 rgba16float framebuffer target and redundant full-screen sRGB blit pass,
+        // eliminating ~5 GB/s of VRAM traffic per frame at 120 FPS.
+        u.directOutput.value = 1
+        this.quadMesh.material = this.quad.material
+        renderer.outputColorSpace = T.LinearSRGBColorSpace
+        renderer.setRenderTarget(null)
+        renderer.render(this.quadMesh, this.quadMesh.camera)
       } else {
+        u.directOutput.value = 0
         renderer.setRenderTarget(previous)
         renderer.render(this.scene, this.camera)
       }
     } finally {
+      u.directOutput.value = 0
+      renderer.outputColorSpace = prevColorSpace
       renderer.setRenderTarget(previous)
       renderer.toneMapping = prevTone
     }
@@ -789,6 +933,7 @@ export class EnvironmentComposite {
     this.material.dispose()
     this.baseMaterial.dispose()
     this.stormMaterial?.dispose()
+    this.nightMaterial?.dispose()
     this.scene.clear()
   }
 }

@@ -23,6 +23,10 @@ const ACTION_PALETTES = {
 
 const RING_R_UV = 0.90 // Nominal r=1.0 maps to 0.90 of quad half-extent so outer bloom never clips quad border
 
+// Cache vertexNode by biasWorldUnits so all selection rings, placement grid lines,
+// order decals, rally beacons, and AoE reticles share the exact same WebGPU pipeline.
+const _tacticalBiasVertexNodes = new Map()
+
 /**
  * Biases clip-space depth (`gl_Position.z`) toward the camera along the view ray without shifting screen XY,
  * so grounded selection rings & tactical decals never get sliced by 3D Zerg Creep veins or triangle slope chords
@@ -30,14 +34,19 @@ const RING_R_UV = 0.90 // Nominal r=1.0 maps to 0.90 of quad half-extent so oute
  */
 export function applyTacticalGroundDepthBias(material, biasWorldUnits = 4.8) {
   const mat = ensureNodeMaterial(material)
-  const fBias = float(biasWorldUnits)
-  mat.vertexNode = Fn(() => {
-    const mvPos = modelViewMatrix.mul(vec4(positionLocal, 1.0))
-    const clipPos = cameraProjectionMatrix.mul(mvPos)
-    const biasedClip = cameraProjectionMatrix.mul(vec4(mvPos.x, mvPos.y, min(float(-0.1), mvPos.z.add(fBias)), 1.0))
-    const biasedZ = biasedClip.z.mul(clipPos.w.div(max(float(0.0001), biasedClip.w)))
-    return vec4(clipPos.x, clipPos.y, biasedZ, clipPos.w)
-  })()
+  let vNode = _tacticalBiasVertexNodes.get(biasWorldUnits)
+  if (!vNode) {
+    const fBias = float(biasWorldUnits)
+    vNode = Fn(() => {
+      const mvPos = modelViewMatrix.mul(vec4(positionLocal, 1.0))
+      const clipPos = cameraProjectionMatrix.mul(mvPos)
+      const biasedClip = cameraProjectionMatrix.mul(vec4(mvPos.x, mvPos.y, min(float(-0.1), mvPos.z.add(fBias)), 1.0))
+      const biasedZ = biasedClip.z.mul(clipPos.w.div(max(float(0.0001), biasedClip.w)))
+      return vec4(clipPos.x, clipPos.y, biasedZ, clipPos.w)
+    })()
+    _tacticalBiasVertexNodes.set(biasWorldUnits, vNode)
+  }
+  mat.vertexNode = vNode
   return mat
 }
 
@@ -49,7 +58,10 @@ function fitPlaneFootprint(mesh, baseX, baseY, baseZ, radius, heightAt) {
     p.setY(i, heightAt(wx, wz) - baseY)
   }
   p.needsUpdate = true
-  mesh.geometry.computeBoundingSphere()
+  if (!mesh.geometry.userData.staticSphere) {
+    mesh.geometry.boundingSphere = new T.Sphere(new T.Vector3(0, 0, 0), 3.5)
+    mesh.geometry.userData.staticSphere = true
+  }
 }
 
 function tierForRadius(r) {
@@ -501,7 +513,8 @@ export class SelectionRingKit {
     for (const id of this.#prevSelected) {
       if (!selectedSet.has(id)) this.#pulseStart.delete(id)
     }
-    this.#prevSelected = new Set(selectedSet)
+    this.#prevSelected.clear()
+    for (const id of selectedSet) this.#prevSelected.add(id)
   }
 
   updateActorRing(actor, entity, isSelected, isHovered) {
@@ -633,52 +646,73 @@ export class OrderFeedbackRig {
     return this.#pings.length > 0
   }
 
-  #spawnPing(ping, race, nowSec, relief, heightAt) {
-    const kind = ping.kind ?? (ping.bad ? 'attack' : 'move')
-    const isTarget = ping.targetId !== undefined
+  #pingPoolFlat = []
+  #pingPoolRelief = []
+  #aoeFitKey = ''
 
+  #acquirePingRig(relief) {
+    const pool = relief ? this.#pingPoolRelief : this.#pingPoolFlat
+    if (pool.length > 0) return pool.pop()
     const decalGeo = relief ? this.#reliefPlane.clone() : this.#flatPlane
     const decalMat = applyTacticalGroundDepthBias(
-      new T.MeshBasicMaterial({
-        map: this.#getOrderTex(race, kind),
-        transparent: true,
-        depthWrite: false,
-      }),
+      new T.MeshBasicMaterial({transparent: true, depthWrite: false}),
       6.8,
     )
     const decal = new T.Mesh(decalGeo, decalMat)
     decal.renderOrder = 7
-
     const rippleGeo = relief ? this.#reliefPlane.clone() : this.#flatPlane
     const rippleMat = applyTacticalGroundDepthBias(
-      new T.MeshBasicMaterial({
-        map: this.#getRippleTex(kind),
-        transparent: true,
-        depthWrite: false,
-      }),
+      new T.MeshBasicMaterial({transparent: true, depthWrite: false}),
       6.8,
     )
     const ripple = new T.Mesh(rippleGeo, rippleMat)
     ripple.renderOrder = 6
+    const bladeMat = new T.MeshBasicMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: T.DoubleSide,
+    })
+    const blade = new T.Mesh(this.#crossGeo, bladeMat)
+    blade.renderOrder = 8
+    return {decal, ripple, blade, relief}
+  }
 
-    let blade = null
-    if (!isTarget) {
-      const bladeMat = new T.MeshBasicMaterial({
-        map: this.#getBladeTex(kind),
-        transparent: true,
-        depthWrite: false,
-        side: T.DoubleSide,
-      })
-      blade = new T.Mesh(this.#crossGeo, bladeMat)
-      blade.renderOrder = 8
-      this.root.add(blade)
+  #spawnPing(ping, race, nowSec, relief, heightAt) {
+    const kind = ping.kind ?? (ping.bad ? 'attack' : 'move')
+    const isTarget = ping.targetId !== undefined
+
+    // Cap concurrent pool to 12 rapid clicks (recycle oldest into pool first)
+    if (this.#pings.length >= 12) {
+      this.#recyclePingItem(this.#pings.shift())
     }
 
+    const rig = this.#acquirePingRig(Boolean(relief))
+    const {decal, ripple, blade} = rig
+    const orderTex = this.#getOrderTex(race, kind)
+    if (decal.material.map !== orderTex) {
+      decal.material.map = orderTex
+      decal.material.needsUpdate = true
+    }
+    const rippleTex = this.#getRippleTex(kind)
+    if (ripple.material.map !== rippleTex) {
+      ripple.material.map = rippleTex
+      ripple.material.needsUpdate = true
+    }
+    decal.visible = true
+    ripple.visible = true
     this.root.add(ripple, decal)
 
-    // Cap concurrent pool to 12 rapid clicks
-    if (this.#pings.length >= 12) {
-      this.#disposePingItem(this.#pings.shift())
+    if (!isTarget) {
+      const bladeTex = this.#getBladeTex(kind)
+      if (blade.material.map !== bladeTex) {
+        blade.material.map = bladeTex
+        blade.material.needsUpdate = true
+      }
+      blade.visible = true
+      this.root.add(blade)
+    } else {
+      blade.visible = false
+      blade.removeFromParent()
     }
 
     const item = {
@@ -690,10 +724,11 @@ export class OrderFeedbackRig {
       life: isTarget ? 0.54 : 0.46,
       targetId: ping.targetId,
       targetRadius: ping.targetRadius ?? 20,
-      relief,
+      relief: Boolean(relief),
+      rig,
       decal,
       ripple,
-      blade,
+      blade: isTarget ? null : blade,
       fittedR: -1,
     }
     if (relief && heightAt && !isTarget) {
@@ -704,19 +739,32 @@ export class OrderFeedbackRig {
     this.#pings.push(item)
   }
 
-  #disposePingItem(item) {
+  #recyclePingItem(item) {
     if (!item) return
     item.decal.removeFromParent()
     item.ripple.removeFromParent()
-    item.decal.material.dispose()
-    item.ripple.material.dispose()
-    if (item.relief) {
-      item.decal.geometry.dispose()
-      item.ripple.geometry.dispose()
+    item.rig?.blade?.removeFromParent()
+    const pool = item.relief ? this.#pingPoolRelief : this.#pingPoolFlat
+    if (item.rig && pool.length < 12) {
+      pool.push(item.rig)
+      return
     }
-    if (item.blade) {
-      item.blade.removeFromParent()
-      item.blade.material.dispose()
+    this.#disposePingRig(item.rig ?? item)
+  }
+
+  #disposePingRig(rig) {
+    if (!rig) return
+    rig.decal.removeFromParent()
+    rig.ripple.removeFromParent()
+    rig.decal.material.dispose()
+    rig.ripple.material.dispose()
+    if (rig.relief) {
+      rig.decal.geometry.dispose()
+      rig.ripple.geometry.dispose()
+    }
+    if (rig.blade) {
+      rig.blade.removeFromParent()
+      rig.blade.material.dispose()
     }
   }
 
@@ -743,12 +791,14 @@ export class OrderFeedbackRig {
       for (const e of poses) poseMap.set(e.id, e)
     }
 
-    // 2. Animate active click confirmation rings
-    this.#pings = this.#pings.filter(item => {
+    // 2. Animate active click confirmation rings (in-place compaction, zero array allocation)
+    let write = 0
+    for (let i = 0; i < this.#pings.length; i++) {
+      const item = this.#pings[i]
       const u = Math.max(0, (nowSec - item.born) / item.life)
       if (u >= 1) {
-        this.#disposePingItem(item)
-        return false
+        this.#recyclePingItem(item)
+        continue
       }
 
       if (item.targetId !== undefined && poseMap) {
@@ -813,8 +863,9 @@ export class OrderFeedbackRig {
           }
         }
       }
-      return true
-    })
+      this.#pings[write++] = item
+    }
+    this.#pings.length = write
 
     // 3. Persistent Selected Building Rally Point Beacons
     const rCount = rallyPoints?.length ?? 0
@@ -828,7 +879,7 @@ export class OrderFeedbackRig {
       )
       mesh.renderOrder = 6
       this.root.add(mesh)
-      this.#rallyPool.push({mesh, reliefGeo: null, tag: ''})
+      this.#rallyPool.push({mesh, reliefGeo: null, tag: '', fitKey: ''})
     }
     for (let i = 0; i < this.#rallyPool.length; i++) {
       const slot = this.#rallyPool[i]
@@ -853,14 +904,20 @@ export class OrderFeedbackRig {
         if (!slot.reliefGeo) {
           slot.reliefGeo = this.#reliefPlane.clone()
           slot.mesh.geometry = slot.reliefGeo
+          slot.fitKey = ''
         }
         slot.mesh.rotation.y = 0
-        fitPlaneFootprint(slot.mesh, pt.x, gy - 1.05, pt.y, r, heightAt)
+        const fitKey = `${Math.round(pt.x * 2)}:${Math.round(pt.y * 2)}`
+        if (slot.fitKey !== fitKey) {
+          slot.fitKey = fitKey
+          fitPlaneFootprint(slot.mesh, pt.x, gy - 1.05, pt.y, 17.5, heightAt)
+        }
       } else {
         if (slot.reliefGeo) {
           slot.mesh.geometry = this.#flatPlane
           slot.reliefGeo.dispose()
           slot.reliefGeo = null
+          slot.fitKey = ''
         }
         slot.mesh.rotation.y = time * 0.65
       }
@@ -896,9 +953,16 @@ export class OrderFeedbackRig {
       this.#aoeMesh.scale.set(s, 1, s)
       this.#aoeMesh.material.opacity = 0.80
       if (relief && heightAt) {
-        if (this.#aoeMesh.geometry !== this.#aoeReliefPlane) this.#aoeMesh.geometry = this.#aoeReliefPlane
+        if (this.#aoeMesh.geometry !== this.#aoeReliefPlane) {
+          this.#aoeMesh.geometry = this.#aoeReliefPlane
+          this.#aoeFitKey = ''
+        }
         this.#aoeMesh.rotation.y = 0
-        fitPlaneFootprint(this.#aoeMesh, aoe.pos.x, gy - 1.1, aoe.pos.y, s, heightAt)
+        const aoeKey = `${Math.round(aoe.pos.x * 2)}:${Math.round(aoe.pos.y * 2)}:${Math.round(s * 2)}`
+        if (aoeKey !== this.#aoeFitKey) {
+          this.#aoeFitKey = aoeKey
+          fitPlaneFootprint(this.#aoeMesh, aoe.pos.x, gy - 1.1, aoe.pos.y, s, heightAt)
+        }
       } else {
         if (this.#aoeMesh.geometry !== this.#flatPlane) this.#aoeMesh.geometry = this.#flatPlane
         this.#aoeMesh.rotation.y = time * (race === 'zerg' ? -0.45 : 0.35)
@@ -908,9 +972,33 @@ export class OrderFeedbackRig {
     }
   }
 
+  #prewarmed = false
+
+  /** Pre-compile move/attack/rally/AoE tactical decals & blade pipelines behind the loading screen. */
+  async prewarm(renderer, camera, scene, fieldTarget = null, safeCompileFn = null, race = 'terran') {
+    if (this.#prewarmed || !renderer || !camera || !scene || !safeCompileFn) return
+    this.#prewarmed = true
+    const rig = this.#acquirePingRig(false)
+    rig.decal.material.map = this.#getOrderTex(race, 'move')
+    rig.ripple.material.map = this.#getRippleTex('move')
+    rig.blade.material.map = this.#getBladeTex('move')
+    const holder = new T.Group()
+    rig.decal.visible = rig.ripple.visible = rig.blade.visible = true
+    rig.decal.frustumCulled = rig.ripple.frustumCulled = rig.blade.frustumCulled = false
+    holder.add(rig.decal, rig.ripple, rig.blade)
+    await safeCompileFn(renderer, holder, camera, scene, fieldTarget)
+    holder.clear()
+    rig.decal.visible = rig.ripple.visible = rig.blade.visible = false
+    this.#pingPoolFlat.push(rig)
+  }
+
   dispose() {
-    for (const item of this.#pings) this.#disposePingItem(item)
+    for (const item of this.#pings) this.#disposePingRig(item.rig ?? item)
     this.#pings = []
+    for (const rig of this.#pingPoolFlat) this.#disposePingRig(rig)
+    this.#pingPoolFlat = []
+    for (const rig of this.#pingPoolRelief) this.#disposePingRig(rig)
+    this.#pingPoolRelief = []
     for (const slot of this.#rallyPool) {
       slot.mesh.removeFromParent()
       slot.mesh.material.dispose()

@@ -15,6 +15,7 @@
   font-variant-numeric: tabular-nums;
   letter-spacing: .012em;
   text-shadow: 0 1px 2px #000b;
+  white-space: normal;
   z-index: 12;
 }
 .fd-a0 * { box-sizing: border-box; }
@@ -287,14 +288,16 @@
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   justify-content: flex-start;
+  white-space: normal;
   background: linear-gradient(160deg, #34454d, #24323a 60%, #1a2931);
   border: 1px solid #62747b;
   border-radius: 3px;
 }
-.fd-builds button b { font-size: 12.5px; font-weight: 700; color: #eff4eb; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fd-builds button em { display: block; margin-top: 2px; color: #f0d49d; font: 11px/1.25 "PingFang SC", system-ui, sans-serif; font-style: normal; }
-.fd-builds button small { display: block; margin-top: 2px; color: #b6c5c5; font-size: 10.5px; line-height: 1.25; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.fd-builds button b { font-size: 12.5px; font-weight: 700; color: #eff4eb; width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fd-builds button em { display: block; margin-top: 2px; color: #f0d49d; width: 100%; font: 11px/1.25 "PingFang SC", system-ui, sans-serif; font-style: normal; }
+.fd-builds button small { display: block; margin-top: 2px; color: #b6c5c5; width: 100%; font-size: 10.5px; line-height: 1.25; white-space: normal; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .fd-builds button[data-recommended="true"] {
   border-color: #ebc586;
   box-shadow: inset 0 0 0 1px #b99b6333, inset 0 -3px #c7a269, 0 0 8px #edbd7840;

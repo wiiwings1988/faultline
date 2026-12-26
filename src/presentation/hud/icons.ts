@@ -1,12 +1,29 @@
 import worker from '../../../assets/hud/19/icons/worker.png'
 import striker from '../../../assets/hud/19/icons/striker.png'
 import ranger from '../../../assets/hud/19/icons/ranger.png'
-import firebat from '../../../assets/units/firebat/07/portrait.png'
-import marine from '../../../assets/units/marine/08/portrait.png'
-import scv from '../../../assets/units/sc2_scv/01/portrait.png'
-import medic from '../../../assets/units/medic/01/portrait.png'
-import ghost from '../../../assets/units/sc2_ghost/01/Ghost-01A-Icon.png'
-import ghostWire from '../../../assets/units/sc2_ghost/01/Ghost-01A-Wire.png'
+import firebat from '../../../assets/units/firebat/07/Firebat-07-Icon-Full-02-76.png'
+import marine from '../../../assets/units/marine/12/Marine-12-B2-Icon-Full-02-76.png'
+import scv from '../../../assets/units/sc2_scv/01/SCV-01B-Icon-Full-02-76.png'
+import scvWire from '../../../assets/units/sc2_scv/01/SCV-01B-Wire-96.png'
+import medic from '../../../assets/units/medic/01/Medic-01C-Icon-Full-02-76.png'
+import ghost from '../../../assets/units/sc2_ghost/01/Ghost-01A-Icon-Full-02-76.png'
+import reaper from '../../../assets/units/sc2_reaper/01/Reaper-01M-Icon-Full-02-76.png'
+import marauder from '../../../assets/units/sc2_marauder/02/Marauder-02D-Icon-Full-02-76.png'
+import anvil from '../../../assets/units/sc2_marauder/03/Marauder-03-Icon-Full-02-76.png'
+import woodpecker from '../../../assets/units/sc2_marauder/04/Marauder-04A-Icon-Full-02-76.png'
+import marineWire from '../../../assets/units/marine/12/Marine-12-B2-Wire-96.png'
+import marineShieldWire from '../../../assets/units/marine/12/Marine-12-B2-Shield-Wire-140.png'
+import firebatWire from '../../../assets/units/firebat/07/Firebat-07-Wire-96.png'
+import medicWire from '../../../assets/units/medic/01/Medic-01C-Wire-140.png'
+import ghostWire from '../../../assets/units/sc2_ghost/01/Ghost-01A-Wire-96.png'
+import reaperWire from '../../../assets/units/sc2_reaper/01/Reaper-01M-Wire-96.png'
+import reaperAirWire from '../../../assets/units/sc2_reaper/01/Reaper-01M-Air-Wire-96.png'
+import marauderWire from '../../../assets/units/sc2_marauder/02/Marauder-02D-Wire-96.png'
+import anvilWire from '../../../assets/units/sc2_marauder/03/Marauder-03-Wire-96.png'
+import woodpeckerWire from '../../../assets/units/sc2_marauder/04/Marauder-04A-Wire-96.png'
+import scvStatus from '../../../assets/units/sc2_scv/01/portrait.png'
+import medicStatus from '../../../assets/units/medic/01/portrait.png'
+import ghostTrainingWire from '../../../assets/units/sc2_ghost/01/Ghost-01A-Wire.png'
 import mirrorArmor from '../../../assets/units/sc2_marauder/01/mirror-armor.png'
 import push from '../../../assets/units/firebat/07/push.png'
 import move from '../../../assets/hud/19/icons/move.png'
@@ -19,10 +36,8 @@ import captain from '../../../assets/hud/19/icons/captain.png'
 import cancel from '../../../assets/hud/19/icons/cancel.png'
 import rally from '../../../assets/hud/19/icons/rally.png'
 import harvest from '../../../assets/hud/19/icons/harvest.png'
-import {D, type Kind, type RosterMode, type SkinMode} from '../../domain/shared.ts'
+import {D, type Entity, type Kind, type RosterMode, type SkinMode} from '../../domain/shared.ts'
 import {MISSILE_PODS} from '../../units/missile-pods.ts'
-import {anvilPortrait} from './anvil-icon.ts'
-import {podPortrait} from './pod-portrait.ts'
 import {SC2_TERRAN_STATS, isSc2Kind} from '../../units/sc2-terran.ts'
 // PLACEHOLDER_SC2: SC2 Terran icon & wireframe table
 import {sc2Icons, sc2Wireframes} from '../sc2/icons.ts'
@@ -38,10 +53,62 @@ function ghostAction(pack: boolean): string {
 }
 
 const images: Record<string, string> = {
-  worker, striker, ranger, firebat, marine, medic, push,
+  worker, striker, ranger, push,
   ghost_deploy: ghostAction(false), ghost_pack: ghostAction(true),
   marauder_mirror_armor: mirrorArmor,
   move, stop, advance, hold, army, center, captain, cancel, clear: cancel, rally, harvest,
+}
+
+// Pick the visible model once for both the production icon and the health art.
+type UnitArt = {icon: string, wire: string, airborne?: string, shield?: string}
+const customUnits: Record<string, UnitArt> = {
+  marine: {icon: marine, wire: marineWire, shield: marineShieldWire},
+  firebat: {icon: firebat, wire: firebatWire},
+  scv: {icon: scv, wire: scvWire},
+  reaper: {icon: reaper, wire: reaperWire, airborne: reaperAirWire},
+  ghost: {icon: ghost, wire: ghostWire},
+  marauder: {icon: marauder, wire: marauderWire},
+  medic: {icon: medic, wire: medicWire},
+  anvil: {icon: anvil, wire: anvilWire},
+  'missile-pods': {icon: woodpecker, wire: woodpeckerWire},
+}
+
+const CAMPAIGN_ICON_FALLBACK: Record<string, string> = {
+  camp_raynor: 'marine',
+  camp_logistics_hq: 'command_center',
+  camp_holoboard: 'sensor_tower',
+  camp_mengsk_statue: 'bunker',
+  camp_mengsk_statue_alone: 'bunker',
+  camp_civilian: 'scv',
+  camp_civilian_female: 'scv',
+  camp_colonist_transport: 'hellion',
+  camp_transport_truck: 'siege_tank',
+  camp_critter_cow: 'scv',
+  camp_critter_dog: 'scv',
+  camp_special_ops_dropship: 'medivac',
+  camp_medic: 'medic',
+  camp_war_pig: 'marine',
+  camp_devil_dog: 'firebat',
+  camp_pallet_minerals: 'mineral_field',
+  camp_pallet_gas: 'vespene_geyser',
+  camp_miner: 'scv',
+  camp_hut: 'supply_depot',
+  camp_vulture: 'hellion',
+  camp_beacon: 'sensor_tower',
+}
+
+// Command cards can supply a model key, selected entities supply a simulation kind.
+function modelKey(id: string): string {
+  const raw = isSc2Kind(id) ? SC2_TERRAN_STATS[id].modelKey : id
+  return CAMPAIGN_ICON_FALLBACK[raw] ?? raw
+}
+
+function customUnitArt(key: string, skin: SkinMode, roster?: RosterMode): UnitArt | undefined {
+  // The medic and roster-specific equipment keep their models across skin swaps.
+  if (key === 'medic' || key === 'anvil' || key === 'missile-pods') return customUnits[key]
+  if (roster === 'custom' && key === 'marauder') return customUnits['missile-pods']
+  if (roster === 'custom' && key === 'ghost') return customUnits.ghost
+  if (skin === 'custom' && Object.hasOwn(customUnits, key)) return customUnits[key]
 }
 
 // The barracks slot is shared across rosters. A skin swap must leave the
@@ -51,24 +118,11 @@ export function unitName(kind: Kind, roster?: RosterMode): string {
 }
 
 export function resolveIconUrl(id: string, skinMode: SkinMode = 'custom', roster?: RosterMode): string | undefined {
-  if ((skinMode === 'custom' || roster === 'custom') && (id === 'sc2_ghost' || id === 'ghost')) return ghost
-  if (id === 'missile-pods' || (roster === 'custom' && (id === 'sc2_marauder' || id === 'marauder'))) return podPortrait()
-  if (id === 'anvil') return anvilPortrait()
-  // Unit cards use the simulation kind. The worker shortcut uses the model key.
-  if (skinMode === 'custom' && (id === 'sc2_scv' || id === 'scv')) return scv
-  if (id === 'firebat' || id === 'sc2_firebat') {
-    return skinMode === 'sc2' ? (sc2Icons.firebat ?? firebat) : firebat
-  }
-  if (id === 'marine' || id === 'sc2_marine') {
-    return skinMode === 'sc2' ? (sc2Icons.marine ?? marine) : marine
-  }
-  if (isSc2Kind(id)) {
-    const key = SC2_TERRAN_STATS[id].modelKey
-    return sc2Icons[key]
-  }
-  if (Object.hasOwn(images, id)) return images[id]
-  if (Object.hasOwn(sc2Icons, id)) return sc2Icons[id]
-  return undefined
+  const key = modelKey(id)
+  const custom = customUnitArt(key, skinMode, roster)
+  if (custom) return custom.icon
+  if (Object.hasOwn(images, key)) return images[key]
+  return Object.hasOwn(sc2Icons, key) ? sc2Icons[key] : undefined
 }
 
 export function resolveWireframeUrl(
@@ -78,18 +132,29 @@ export function resolveWireframeUrl(
   roster?: RosterMode,
 ): string | undefined {
   // In the training console these units have a dedicated portrait or reel.
-  if (kind === 'medic') return medic
-  if (skinMode === 'custom' && kind === 'sc2_scv') return scv
+  if (kind === 'medic') return medicStatus
+  if (skinMode === 'custom' && kind === 'sc2_scv') return scvStatus
   if (skinMode !== 'sc2' && ['marine', 'sc2_marine', 'firebat', 'sc2_firebat'].includes(kind)) return
-  return statusWireframe(kind, skinMode, wireframeKey, roster)
+  if ((skinMode === 'custom' || roster === 'custom') && kind === 'sc2_ghost') return ghostTrainingWire
+  return originalWireframe(modelKey(kind), wireframeKey)
 }
 
-export function statusWireframe(kind: string, skinMode: SkinMode, wireframeKey?: string, roster?: RosterMode): string | undefined {
-  if ((skinMode === 'custom' || roster === 'custom') && kind === 'sc2_ghost') return ghostWire
+function originalWireframe(key: string, wireframeKey?: string): string | undefined {
   // PLACEHOLDER_SC2. Prefer the visible upgrade or morph over the base silhouette.
   if (wireframeKey && sc2Wireframes[wireframeKey]) return sc2Wireframes[wireframeKey]
-  const key = isSc2Kind(kind) ? SC2_TERRAN_STATS[kind].modelKey : kind
   return sc2Wireframes[key]
+}
+
+export function statusWireframe(
+  kind: string, skinMode: SkinMode, wireframeKey?: string, roster?: RosterMode,
+  state?: Pick<Entity, 'shielded' | 'flying'>,
+): string | undefined {
+  const key = modelKey(kind)
+  const art = customUnitArt(key, skinMode, roster)
+  if (!art) return originalWireframe(key, wireframeKey)
+  if (art.airborne && state?.flying) return art.airborne
+  if (art.shield && (state?.shielded || wireframeKey === 'marine_shield')) return art.shield
+  return art.wire
 }
 
 export function icon(id: string, skinMode: SkinMode = 'custom', roster?: RosterMode): string {

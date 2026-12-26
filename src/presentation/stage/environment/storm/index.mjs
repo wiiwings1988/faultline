@@ -16,6 +16,18 @@ export class StormTerrain {
     // replace the next match's region while this one is being disposed.
     const region=stormRegion(map),size=mapSize(map)
     this.root.name='environment.'+map
+    // Keep the light layout stable for the lifetime of this map. Adding a
+    // visible light when a culled landmark enters view invalidates the lit
+    // pipelines for everything in the scene, including player units.
+    if(map==='storm'){
+      const slot=name=>{
+        const light=new T.PointLight(0xffffff,0,.01,2)
+        light.name='storm.industrial.'+name
+        this.root.add(light)
+        return light
+      }
+      this.siteLights={door:slot('door'),road:slot('road'),station:slot('station')}
+    }
     this.ground=new StormGround(this.root,{wind,coastal,region,size})
     this.props=new StormProps(this.root,{wind,coastal,ground:this.ground,region,size})
     this.vegetationRoot=this.props.vegetationRoot
@@ -39,6 +51,12 @@ export class StormTerrain {
     parent.add(this.root)
   }
   update(time,settings,poses,camera){
+    // MapThemes updates only the active layer after this call. A hidden
+    // fixture simply leaves its slot dark, without changing the light list.
+    if(this.siteLights){
+      const {door,road,station}=this.siteLights
+      door.intensity=road.intensity=station.intensity=0
+    }
     this.ground.update(time,settings,poses,camera)
     this.props.update(time,settings,poses,camera)
   }
@@ -52,6 +70,7 @@ export class StormTerrain {
     this.weather.dispose()
     this.props.dispose()
     this.wells?.dispose()
+    if(this.siteLights)for(const light of Object.values(this.siteLights))light.dispose()
     this.ground.dispose()
     this.pad.dispose()
     this.metal.dispose()

@@ -1,7 +1,44 @@
 import * as T from 'three'
+import {PointLightNode} from 'three/webgpu'
+import {If} from 'three/tsl'
 
 const POOL_SIZE = 8
 const PARK_Y = -9000
+
+/**
+ * WebGPU/TSL PointLightNode with a warp-uniform zero-intensity skip and per-fragment
+ * cutoff skip. Prevents the 8 permanently mounted battlefield pool lights from running
+ * 8x full GGX + Clearcoat BRDF evaluations on every unit, building, and terrain pixel
+ * when idle or out of range (replacing the WebGL1/2 ShaderChunk string patch).
+ */
+class GuardedPointLightNode extends PointLightNode {
+  static get type() {
+    return 'GuardedPointLightNode'
+  }
+
+  setup(builder) {
+    this.colorNode = this.baseColorNode || this.colorNode
+
+    if (this.light.castShadow) {
+      if (builder.object.receiveShadow) {
+        this.setupShadow(builder)
+      }
+    } else if (this.shadowNode !== null) {
+      this.disposeShadow()
+    }
+
+    const colorSum = this.colorNode.r.add(this.colorNode.g).add(this.colorNode.b)
+    If(colorSum.greaterThan(0.0), () => {
+      const directLightData = this.setupDirect(builder)
+      if (directLightData) {
+        const litSum = directLightData.lightColor.r.add(directLightData.lightColor.g).add(directLightData.lightColor.b)
+        If(litSum.greaterThan(0.0), () => {
+          builder.lightsNode.setupDirectLight(builder, this, directLightData)
+        })
+      }
+    })
+  }
+}
 
 let pointLightGuardInstalled = false
 function installPointLightZeroGuard() {
@@ -51,6 +88,7 @@ export class BattlefieldLightPool {
     installPointLightZeroGuard()
     for (let i = 0; i < POOL_SIZE; i++) {
       const light = new T.PointLight(0xffffff, 0, 0.01, 0)
+      light._lightNode = GuardedPointLightNode
       light.castShadow = false
       light.position.set(0, PARK_Y, 0)
       scene.add(light)

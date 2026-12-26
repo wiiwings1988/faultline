@@ -52,6 +52,8 @@ type RunningLoop = {
   gain: GainNode
   panner?: StereoPannerNode
   stopping?: boolean
+  lastGain?: number
+  lastPan?: number
 }
 
 function decodeDataUrlBytes(dataUrl: string): Uint8Array {
@@ -129,6 +131,7 @@ export class BattleAudio {
   private thunderCursor = 0
   private prevFlash = 0
   private lastThunderAt = -99
+  private lastAmbScale = -1
 
   // Throttled proximity scan cache (~10 Hz)
   private lastScanMs = -999
@@ -286,19 +289,20 @@ export class BattleAudio {
       const raw = await loadAudioClipRecord(this.loader, packId)
       if (this.disposed || !this.ctx || this.ctx.state === 'closed') return
       const entries = Object.entries(raw).filter((e): e is [string, readonly RawAudioClip[]] => Boolean(e[1]?.length))
-      await Promise.all(entries.map(async ([key, clips]) => {
-        if (this.ambienceBuffers.has(key)) return
-        const res = await Promise.all(clips.map(async clip => {
-          if (!clip || this.disposed || !this.ctx || (this.ctx.state as AudioContextState) === 'closed') return null
+      for (const [key, clips] of entries) {
+        if (this.disposed || !this.ctx || (this.ctx.state as AudioContextState) === 'closed') return
+        if (this.ambienceBuffers.has(key)) continue
+        const decoded: AudioBuffer[] = []
+        for (const clip of clips) {
+          if (!clip || this.disposed || !this.ctx || (this.ctx.state as AudioContextState) === 'closed') return
           try {
-            return await c.decodeAudioData(clipToArrayBufferCopy(clip))
-          } catch {
-            return null
-          }
-        }))
-        const decoded = res.filter((b): b is AudioBuffer => Boolean(b))
+            const buf = await c.decodeAudioData(clipToArrayBufferCopy(clip))
+            if (buf) decoded.push(buf)
+          } catch { /* ignore */ }
+        }
         if (decoded.length) this.ambienceBuffers.set(key, decoded)
-      }))
+        await new Promise<void>(resolve => setTimeout(resolve, 0))
+      }
       this.ambienceLoaded = true
       writeCachedPackAudioBuffers(packId, c.sampleRate, this.ambienceBuffers)
     })().catch(() => {}).finally(() => {
@@ -431,10 +435,15 @@ export class BattleAudio {
       return
     }
 
+    const clampedPan = Math.max(-1, Math.min(1, pan)) * .65
     if (existing && !existing.stopping) {
-      existing.gain.gain.setTargetAtTime(targetGain, now, .22)
-      if (existing.panner) {
-        existing.panner.pan.setTargetAtTime(Math.max(-1, Math.min(1, pan)) * .65, now, .22)
+      if (Math.abs(targetGain - (existing.lastGain ?? -1)) >= .002) {
+        existing.gain.gain.setTargetAtTime(targetGain, now, .22)
+        existing.lastGain = targetGain
+      }
+      if (existing.panner && Math.abs(clampedPan - (existing.lastPan ?? 99)) >= .005) {
+        existing.panner.pan.setTargetAtTime(clampedPan, now, .22)
+        existing.lastPan = clampedPan
       }
       return
     }
@@ -446,7 +455,7 @@ export class BattleAudio {
     gain.gain.setValueAtTime(.0001, now)
     gain.gain.setTargetAtTime(targetGain, now, .28)
     const panner = c.createStereoPanner ? c.createStereoPanner() : undefined
-    if (panner) panner.pan.setValueAtTime(Math.max(-1, Math.min(1, pan)) * .65, now)
+    if (panner) panner.pan.setValueAtTime(clampedPan, now)
 
     const src = c.createBufferSource()
     src.buffer = buf
@@ -458,7 +467,7 @@ export class BattleAudio {
     } else {
       gain.connect(bus)
     }
-    const entry: RunningLoop = {src, gain, panner}
+    const entry: RunningLoop = {src, gain, panner, lastGain: targetGain, lastPan: clampedPan}
     this.runningLoops.set(key, entry)
     src.onended = () => {
       if (this.runningLoops.get(key) === entry) this.runningLoops.delete(key)
@@ -572,6 +581,7 @@ export class BattleAudio {
     this.active = false
     this.announcedWinner = null
     this.prevFlash = 0
+    this.lastAmbScale = -1
     this.stopActiveMusic(.15)
     this.stopStinger()
     for (const loop of this.runningLoops.values()) {
@@ -613,8 +623,9 @@ export class BattleAudio {
 
     // 2. Battlefield Tileset, Weather, Thunder & Proximity Loops
     const ambScale = input.paused ? .30 : (input.winner !== null ? .45 : 1.0)
-    if (this.ambienceBus) {
+    if (this.ambienceBus && Math.abs(ambScale - this.lastAmbScale) >= .002) {
       this.ambienceBus.gain.setTargetAtTime(ambScale, c.currentTime, .20)
+      this.lastAmbScale = ambScale
     }
     if (!this.ambienceLoaded) return
 
@@ -653,6 +664,7 @@ export class BattleAudio {
     this.active = false
     this.announcedWinner = null
     this.prevFlash = 0
+    this.lastAmbScale = -1
     this.stopActiveMusic(.02)
     this.stopStinger()
     for (const loop of this.runningLoops.values()) {

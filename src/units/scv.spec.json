@@ -16,7 +16,7 @@
     "unitsPerMetre": 12.6,
     "drill": {"length": 0.90, "diameter": 0.524, "anchor": "DrillTip"},
     "treads": {"offset": 0.69, "width": 0.45, "length": 1.14, "centerZ": -0.121},
-    "icon": "assets/units/sc2_scv/01/portrait.png",
+    "icon": "assets/units/sc2_scv/01/SCV-01B-Icon-Full-02-76.png",
     "blast": "assets/units/sc2_scv/01/SCV-01-Blast.json",
     "deaths": {
       "normal": "Death 03",

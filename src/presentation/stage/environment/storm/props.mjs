@@ -1,5 +1,5 @@
 import * as T from 'three'
-import {labRoadCoordinates,terrainLab} from '../../../../domain/shared.ts'
+import {isOwnedByViewer,labRoadCoordinates,terrainLab} from '../../../../domain/shared.ts'
 import {smooth} from '../terrain/surface.ts'
 import {groundSnow} from '../terrain/snowpack.ts'
 import {createWindUniforms,updateWindUniforms} from '../weather/wind-shader.mjs'
@@ -8,15 +8,17 @@ import {addGrass,bladeMaterials} from './props-grass.mjs'
 import {addRocks} from './props-rocks.mjs'
 
 const blockSize=1024
+const baseKinds=new Set(['hq','sc2_command_center','sc2_orbital_command','sc2_planetary_fortress',
+  'sc2_hatchery','sc2_lair','sc2_hive','sc2_nexus'])
 
 // Keep the approach to each base and the spaces between the crystals clear.
 // Objects near a block boundary still read the same continuous world surface.
-function siteSampler({x,z,width:spanX,height:spanZ,region},{width,height}){
+function siteSampler({x,z,width:spanX,height:spanZ,region,industrial},{width,height}){
   const {layout,vents}=region
   const sites=[]
   for(const [points,radius] of [[layout.starts,170],[layout.bays,116],[layout.ores,45],[vents,54]]){
     for(const p of points){
-      const reach=radius+84
+      const reach=radius+(industrial?178:84)
       if(p.x<x-reach||p.x>x+spanX+reach||p.y<z-reach||p.y>z+spanZ+reach)continue
       sites.push({x:p.x,z:p.y,r2:radius*radius})
     }
@@ -53,9 +55,9 @@ function dryFooting(p,{fieldAt,heightAt,vents},{width,height}){
 
 // Include the offset of cliffs projected towards the camera and the longest
 // moving flag and shadow. Adjacent blocks are ready before the seam is visible.
-function sectors(size,camera){
+function sectors(size,view){
   const {width,height}=size
-  const view=camera?.bounds?.()??{x:0,y:0,w:width,h:height}
+  view??={x:0,y:0,w:width,h:height}
   const start=(v)=>Math.max(0,Math.floor((v-512)/blockSize)*blockSize)
   const end=(v,max)=>Math.min(max,Math.ceil((v+512)/blockSize)*blockSize)
   const left=start(view.x),right=end(view.x+view.w,width)
@@ -74,6 +76,8 @@ export class StormProps {
   root=new T.Group()
   vegetationRoot=new T.Group()
   blocks=new Map()
+  prepared=new Map()
+  industrial=false
   counts={flags:0,reeds:0,leaves:0,outcrops:0,scree:0}
   constructor(root,{wind,coastal,ground,region,size}){
     this.wind=wind
@@ -91,33 +95,132 @@ export class StormProps {
     this.mats={low:bladeMaterials(this.uniforms,false),high:bladeMaterials(this.uniforms,true)}
     this.flagRoot=new T.Group()
     this.vegetationRoot.add(this.flagRoot)
-    if(flags.length)this.banners=addBanners(this.flagRoot,flags,coastal,this.uniforms,region.heightAt)
+    if(flags.length)this.banners=addBanners(this.flagRoot,flags,coastal,this.uniforms,region.heightAt,region.layout)
     this.flags=flags
     this.counts.flags=flags.length
     root.add(this.root)
   }
-  drop(key,part){
+  syncBanners(frame){
+    this.banners?.syncBanners?.(frame)
+    if(this.industrial&&!this.disposed)this.prepareBase(frame)
+  }
+  // Use only the local player's snapshot. Prepare a single offscreen base,
+  // one full-density block per idle slice, never adding it to the scene.
+  prepareBase(frame){
+    const view=this.lastView
+    if(!view||this.budget!==1||!globalThis.requestIdleCallback)return
+    const base=frame?.entities?.find(e=>isOwnedByViewer(e.team,frame)&&e.hp>0&&!e.flying&&baseKinds.has(e.kind)&&
+      (e.x<view.x||e.y<view.y||e.x>view.x+view.w||e.y>view.y+view.h))
+    if(!base){
+      this.clearPrepared()
+      return
+    }
+    const {w,h}=view
+    const {left,right,top,bottom}=sectors(this.size,{x:base.x-w/2,y:base.y-h/2,w,h})
+    if((right-left)*(bottom-top)>16*blockSize*blockSize){
+      this.clearPrepared()
+      return
+    }
+    const target=[left,right,top,bottom].join()
+    if(target!==this.target){
+      this.clearPrepared()
+      this.target=target
+    }
+    if(this.idle!=null)return
+    for(let z=top;z<bottom;z+=blockSize)for(let x=left;x<right;x+=blockSize){
+      const key=x+','+z
+      if(this.blocks.has(key)||this.prepared.has(key))continue
+      this.idle=globalThis.requestIdleCallback(deadline=>{
+        this.idle=null
+        if(deadline.timeRemaining()<3||this.blocks.has(key))return
+        this.prepared.set(key,this.buildBlock(x,z,1))
+      })
+      return
+    }
+  }
+  clearPrepared(){
+    if(this.idle!=null)globalThis.cancelIdleCallback(this.idle)
+    this.idle=null
+    this.target=null
+    for(const [key,part] of this.prepared)this.drop(key,part,this.prepared)
+  }
+  drop(key,part,store=this.blocks){
     for(const group of [part.rocks,part.plants]){
       group.removeFromParent()
       group.traverse(node=>node.geometry?.dispose())
     }
-    this.blocks.delete(key)
+    store.delete(key)
   }
   setSourceCover(cover,seats){
     if(cover===this.sourceCover&&seats===this.seats)return
     this.sourceCover=cover
     this.seats=seats
-    this.flagRoot.visible=!cover
+    this.flagRoot.visible=!this.industrial&&this.flags.length>0
+    this.clearWindow()
+  }
+  setAftermath(footprints){
+    this.footprints=footprints
+    this.clearWindow()
+  }
+  setIndustrial(active,heightAt){
+    const enabled=this.region.layout.id==='storm'&&!!active
+    const floor=enabled?(heightAt??this.region.heightAt):undefined
+    if(this.industrial===enabled&&this.industrialFloor===floor)return
+    this.industrial=enabled
+    this.flagRoot.visible=!enabled&&this.flags.length>0
+    this.industrialFloor=floor
+    this.clearWindow()
+  }
+  clearWindow(){
+    this.clearPrepared()
+    this.lastView=null
     for(const [key,part] of this.blocks)this.drop(key,part)
     this.window=null
   }
+  buildBlock(x,z,budget){
+    const seed=Math.imul(x/blockSize+1,0x45d9f3b)^Math.imul(z/blockSize+1,0x27d4eb2d)^0x316917
+    const width=Math.min(blockSize,this.size.width-x),height=Math.min(blockSize,this.size.height-z)
+    const tile={x,z,width,height,seed,budget,region:this.region,industrial:this.industrial,industrialFloor:this.industrialFloor}
+    const reach=this.industrial?178:65
+    tile.footprints=this.footprints?.filter(p=>{
+      const edge=this.industrial?reach+Math.hypot(p.rx,p.rz):80
+      return p.x+edge>x&&p.x-edge<x+width&&p.z+edge>z&&p.z-edge<z+height
+    })
+    const sampleSite=siteSampler(tile,this.size)
+    // Exclude the complete footprint and the possible overhang of a
+    // neighbouring generated boulder, not only the boulder's centre.
+    const seats=this.seats?.filter(p=>p.x+p.radius+reach>x&&p.x-p.radius-reach<x+width&&
+      p.z+p.radius+reach>z&&p.z-p.radius-reach<z+height)
+    // Industrial strata sample the entire ledge, including its ends and
+    // toe. Retain the larger centre-only margin for the old boulder field.
+    const pad=this.industrial?5:48
+    const sample=!seats?.length?sampleSite:(X,Z)=>{
+      if(seats.some(p=>(X-p.x)**2+(Z-p.z)**2<(p.radius+pad)**2))return null
+      return sampleSite(X,Z)
+    }
+    const rocks=new T.Group(),plants=new T.Group()
+    const cover=this.sourceCover
+    const rockSite=cover?(x,z)=>cover(x,z)===2?sample(x,z):null:sample
+    const grassSite=cover?(x,z)=>{
+      if(cover(x,z)!==1)return null
+      const p=sample(x,z)
+      return p&&p.walk?{...p,grass:.34+.66*p.grass,rock:0}:null
+    }:sample
+    const {outcrops,scree,fine,talus}=addRocks(rocks,this.rock,tile,rockSite)
+    const blades=addGrass(plants,this.mats,tile,grassSite,cover||this.industrial?[]:this.flags)
+    return {x,z,rocks,plants,outcrops,scree,fine,talus,blades}
+  }
   populate(camera){
-    const {left,right,top,bottom,budget}=this.region.layout.id==='storm'
-      ? {left:0,right:this.size.width,top:0,bottom:this.size.height,budget:1}
-      : sectors(this.size,camera)
+    // Switching back from the industrial layer must not regenerate every
+    // offscreen sector of the 8192-wide map on the same frame.
+    this.lastView=camera?.bounds?.()
+    const area=sectors(this.size,this.lastView)
+    const {left,right,top,bottom}=area
+    const budget=this.region.layout.id==='storm'&&!this.industrial?1:area.budget
     const key=[left,right,top,bottom,budget].join()
     if(key===this.window)return false
     this.window=key
+    if(this.budget!==budget)this.clearPrepared()
     for(const [k,part] of this.blocks){
       const {x,z}=part
       if(this.budget!==budget||x<left||x>=right||z<top||z>=bottom)this.drop(k,part)
@@ -126,33 +229,13 @@ export class StormProps {
     for(let z=top;z<bottom;z+=blockSize)for(let x=left;x<right;x+=blockSize){
       const k=x+','+z
       if(this.blocks.has(k))continue
-      const seed=Math.imul(x/blockSize+1,0x45d9f3b)^Math.imul(z/blockSize+1,0x27d4eb2d)^0x316917
-      const width=Math.min(blockSize,this.size.width-x),height=Math.min(blockSize,this.size.height-z)
-      const tile={x,z,width,height,seed,budget,region:this.region}
-      const sampleSite=siteSampler(tile,this.size)
-      // Exclude the complete footprint and the possible overhang of a
-      // neighbouring generated boulder, not only the boulder's centre.
-      const seats=this.seats?.filter(p=>p.x+p.radius+65>x&&p.x-p.radius-65<x+width&&
-        p.z+p.radius+65>z&&p.z-p.radius-65<z+height)
-      const sample=!seats?.length?sampleSite:(X,Z)=>{
-        if(seats.some(p=>(X-p.x)**2+(Z-p.z)**2<(p.radius+48)**2))return null
-        return sampleSite(X,Z)
-      }
-      const rocks=new T.Group(),plants=new T.Group()
-      const cover=this.sourceCover
-      const rockSite=cover?(x,z)=>cover(x,z)===2?sample(x,z):null:sample
-      const grassSite=cover?(x,z)=>{
-        if(cover(x,z)!==1)return null
-        const p=sample(x,z)
-        return p&&p.walk?{...p,grass:.34+.66*p.grass,rock:0}:null
-      }:sample
-      const {outcrops,scree,fine}=addRocks(rocks,this.rock,tile,rockSite)
-      const blades=addGrass(plants,this.mats,tile,grassSite,cover?[]:this.flags)
-      this.root.add(rocks)
-      this.vegetationRoot.add(plants)
-      this.blocks.set(k,{x,z,rocks,plants,outcrops,scree,fine,blades})
+      const part=this.prepared.get(k)??this.buildBlock(x,z,budget)
+      this.prepared.delete(k)
+      this.root.add(part.rocks)
+      this.vegetationRoot.add(part.plants)
+      this.blocks.set(k,part)
     }
-    this.counts={flags:this.sourceCover?0:this.flags.length,reeds:0,leaves:0,outcrops:0,scree:0}
+    this.counts={flags:this.industrial?0:this.flags.length,reeds:0,leaves:0,outcrops:0,scree:0}
     for(const part of this.blocks.values()){
       this.counts.outcrops+=part.outcrops
       this.counts.scree+=part.scree
@@ -163,7 +246,8 @@ export class StormProps {
   update(time,settings,poses,camera){
     if(this.disposed)return
     this.vegetationRoot.visible=settings.vegetation!==false
-    this.uniforms.shoreArid.value=settings.weather==='sand'?1:Math.min(1,groundSnow(settings))
+    const sandArid=settings.weatherBlend?settings.weatherBlend.arid:(settings.weather==='sand'?1:0)
+    this.uniforms.shoreArid.value=Math.max(sandArid,Math.min(1,groundSnow(settings)))
     updateWindUniforms(this.uniforms,this.wind,time)
     const factor=camera?.factor??1
     if(!this.populate(camera)&&factor===this.factor)return
@@ -174,12 +258,14 @@ export class StormProps {
         g.instanceCount=Math.round(count*Math.min(1,(isReed?canopy:density)/this.budget))
       }
       if(part.fine)part.fine.visible=factor>.32
+      if(part.talus)part.talus.visible=factor>.32
     }
   }
   stats(){return {...this.counts}}
   dispose(){
     if(this.disposed)return
     this.disposed=true
+    this.clearPrepared()
     this.root.removeFromParent()
     this.root.traverse(node=>node.geometry?.dispose())
     this.root.clear()

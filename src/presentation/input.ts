@@ -15,11 +15,11 @@ import {
 type Picking = (p: Pos) => Entity | undefined
 const legacyBindings: Record<string, string> = {
   ' ': 'hq', f1: 'firebat', f2: 'army', f3: 'workers', f4: 'bay', h: 'help', p: 'pause', enter: 'start',
-  j: 'alarm', v: 'enemy', tab: 'speed', b: 'production',
+  j: 'alarm', v: 'enemy', b: 'production',
 }
 const sc2PreventKeys = new Set([
   ' ', 'tab', 'backspace', 'escape', 'enter', 'pause',
-  'f1', 'f2', 'f3', 'f4', 'f5', 'f10', 'f12', '=', '+', '-', '_', '/', '?',
+  'f1', 'f2', 'f3', 'f4', 'f5', 'f10', 'f11', 'f12', '/', '?',
 ])
 const point = (e: MouseEvent) => ({x: e.clientX, y: e.clientY})
 const isBackquoteKey = (e: KeyboardEvent) =>
@@ -98,14 +98,19 @@ export class BattlefieldInput {
     window.addEventListener('keydown', e => {
       if (e.key !== 'Enter' || e.isComposing || this.desk.shelled || !this.port.ready) return
       // Keep plain Enter as Start while waiting for the first order.
-      if ((!this.port.playing && !e.shiftKey) || this.port.modal || this.port.frame.winner !== null) return
+      if ((!this.port.playing && !e.shiftKey && !e.ctrlKey && !e.metaKey) || this.port.modal || this.port.frame.winner !== null) return
       const active = (e.target as Element | null) ?? document.activeElement
       if (active?.matches?.('input,select,textarea')) return
-      if (active?.closest?.('#gm-panel:not([hidden]),.hud-modal:not([hidden]),.hud-cheat-bar:not([hidden]),.match-tutorial button')) return
+      if (active?.closest?.('#gm-panel:not([hidden]),.hud-modal:not([hidden]),.hud-guard-host:not([hidden]),.hud-cheat-bar:not([hidden]),.match-tutorial button')) return
       e.preventDefault()
       e.stopImmediatePropagation()
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
-      if (!e.repeat) this.desk.openCheatBar()
+      const forcedScope = (e.ctrlKey || e.metaKey)
+        ? 'allies'
+        : (e.shiftKey && this.port.playing)
+          ? 'all'
+          : undefined
+      if (!e.repeat) this.desk.openCheatBar(forcedScope)
     }, {...options, capture: true})
     window.addEventListener('keydown', e => this.key(e), options)
     window.addEventListener('keyup', e => {
@@ -124,7 +129,19 @@ export class BattlefieldInput {
   get hoverId(): number | undefined {
     return !this.pan && !this.drag ? this.hoverHit?.id : undefined
   }
-  get cursor(): Pos | null { return this.pointer ? this.camera.ground(this.pointer) : null }
+  private cursorCacheKey = ''
+  private cursorCacheVal: Pos | null = null
+
+  get cursor(): Pos | null {
+    const p = this.pointer
+    if (!p) return null
+    const cam = this.camera as unknown as {center?: Pos; scale?: number; fit?: boolean; rect?: {left: number; top: number; width: number; height: number}}
+    const key = `${p.x}|${p.y}|${cam.center?.x ?? 0}|${cam.center?.y ?? 0}|${cam.scale ?? 0}|${cam.fit ? 1 : 0}|${cam.rect?.width ?? 0}|${cam.rect?.height ?? 0}`
+    if (key === this.cursorCacheKey && this.cursorCacheVal) return this.cursorCacheVal
+    this.cursorCacheKey = key
+    this.cursorCacheVal = this.camera.ground(p)
+    return this.cursorCacheVal
+  }
   dispose() {
     this.clear()
     this.arena.style.cursor = ''
@@ -134,6 +151,8 @@ export class BattlefieldInput {
     this.desk.releaseProduction()
     this.held.clear()
     this.pointer = null
+    this.cursorCacheKey = ''
+    this.cursorCacheVal = null
     this.edgePointer = null
     this.edgeOutside = false
     this.overBlockedUi = false
@@ -160,7 +179,7 @@ export class BattlefieldInput {
     this.lastClient = p
     this.edgeOutside = false
     const el = e.target instanceof Element ? e.target : null
-    const blockedUi = Boolean(el?.closest('#environment-controls,#gm-panel,.hud-modal,.hud-cheat-bar'))
+    const blockedUi = Boolean(el?.closest('#environment-controls,#gm-panel,.hud-modal,.hud-guard-host,.hud-cheat-bar'))
     this.overBlockedUi = blockedUi
     this.overTopBarButton = Boolean(el?.closest('.hud-top button'))
     if (this.desk.shelled || this.port.modal || this.drag || this.pan || e.buttons !== 0) {
@@ -184,7 +203,7 @@ export class BattlefieldInput {
       e.buttons !== 0 ||
       document.hidden ||
       this.overBlockedUi ||
-      targetEl?.closest('#environment-controls,#gm-panel,.hud-modal,.hud-cheat-bar')
+      targetEl?.closest('#environment-controls,#gm-panel,.hud-modal,.hud-guard-host,.hud-cheat-bar')
     ) {
       this.edgePointer = null
       this.edgeOutside = false
@@ -302,6 +321,11 @@ export class BattlefieldInput {
     this.pointerDirty = true
     this.arena.setPointerCapture(e.pointerId)
     if (e.button === 1) { e.preventDefault(); this.pan = p; return }
+    if (e.altKey && e.button === 2 && !this.port.mode) {
+      e.preventDefault()
+      this.desk.sendTacticalPing(this.camera.ground(p), 'attack', this.pick(p))
+      return
+    }
     if (e.button === 2 || this.port.mode) {
       this.port.target(this.camera.ground(p), e.button === 2, e.shiftKey, this.pick(p))
       return
@@ -336,10 +360,15 @@ export class BattlefieldInput {
       return
     }
     const hit = this.pick(end)
+    if (e.altKey && !e.shiftKey) {
+      this.desk.sendTacticalPing(this.camera.ground(end), 'alert', hit)
+      return
+    }
     if (!hit) { if (!e.shiftKey) this.port.choose([], false); return }
     const {left, top, right, bottom} = this.camera.rect
-    const same = this.twice('entity' + hit.id) && hit.team === 0 && !D[hit.kind].building
-    const items = same ? this.port.frame.entities.filter(item => item.team === 0 && item.kind === hit.kind &&
+    const selfTeam = this.port.frame?.viewerTeam ?? 0
+    const same = this.twice('entity' + hit.id) && hit.team === selfTeam && !D[hit.kind].building
+    const items = same ? this.port.frame.entities.filter(item => item.team === selfTeam && item.kind === hit.kind &&
       inside({x: left, y: top}, {x: right, y: bottom}, item)) : [hit]
     this.port.choose(items, e.shiftKey)
   }
@@ -347,6 +376,7 @@ export class BattlefieldInput {
     if (this.desk.shelled || e.isComposing || !this.port.ready) return
     const target = e.target as Element | null
     if (target?.matches?.('input,select,textarea')) return
+    if (target?.closest?.('.hud-guard-host:not([hidden])') || document.querySelector('.hud-guard-host:not([hidden])')) return
     if (target?.closest?.('.match-tutorial button') && ['Enter', ' ', 'Tab'].includes(e.key)) return
     if (this.port.scenario === 'sc2') {
       this.sc2Key(e)
@@ -354,19 +384,32 @@ export class BattlefieldInput {
     }
     const key = e.key.toLowerCase(), digit = digitFromEvent(e)
     if ((e.ctrlKey || e.metaKey) && !digit) return
-    if (legacyBindings[key] || key.startsWith('arrow') || digit || key === 'escape') e.preventDefault()
+    if (e.altKey && key === 'g') {
+      e.preventDefault()
+      if (!e.repeat && !this.port.modal && this.cursor) {
+        this.desk.sendTacticalPing(this.cursor, 'alert', this.hoverHit)
+      }
+      return
+    }
+    if (legacyBindings[key] || key.startsWith('arrow') || digit || key === 'escape' || key === 'f11') e.preventDefault()
     if (e.repeat) return
     const use = (id: string) => this.desk.use(id)
     if (this.port.modal === 'end') {
       if (key === 'enter') use('restart')
+      else if (key === 'f11') use('chat-log')
       else if (key === 'escape') use('close')
       return
     }
-    if (this.port.frame.winner !== null && ['escape', 'enter', 'p'].includes(key)) {
-      use(key === 'enter' ? 'restart' : 'score')
+    if (this.port.frame.winner !== null && ['escape', 'enter', 'p', 'f11'].includes(key)) {
+      use(key === 'enter' ? 'restart' : key === 'f11' ? 'chat-log' : 'score')
       return
     }
-    if (this.port.modal) { if (['escape', 'enter', 'p', 'h', ' '].includes(key)) use('close'); return }
+    if (this.port.modal) {
+      if (key === 'f11' && this.port.modal === 'pause') { use('chat-log'); return }
+      if (['escape', 'enter', 'p', 'h', 'f11', ' '].includes(key)) use('close')
+      return
+    }
+    if (key === 'f11') { use('chat-log'); return }
     if (key === 'b') { this.desk.pressProduction(e.timeStamp); return }
     if (key === 'escape') { use(this.desk.open ? 'production' : this.port.mode ? 'clear' : 'pause'); return }
     if (digit) {
@@ -391,6 +434,13 @@ export class BattlefieldInput {
     const backquote = isBackquoteKey(e)
     const space = key === ' ' || e.code === 'Space'
     if (hasCtrl && !digit && key !== 'f1') return
+    if (e.altKey && key === 'g') {
+      e.preventDefault()
+      if (!e.repeat && !this.port.modal && this.cursor) {
+        this.desk.sendTacticalPing(this.cursor, 'alert', this.hoverHit)
+      }
+      return
+    }
     if (e.altKey && !digit && !space) return
     if (sc2PreventKeys.has(key) || backquote || space || key.startsWith('arrow') || digit) {
       e.preventDefault()
@@ -400,15 +450,19 @@ export class BattlefieldInput {
 
     if (this.port.modal === 'end') {
       if (key === 'enter') use('restart')
+      else if (key === 'f11') use('chat-log')
       else if (key === 'escape' || key === 'f10') use('close')
       return
     }
-    if (this.port.frame.winner !== null && (key === 'escape' || key === 'enter' || key === 'f10' || key === 'pause')) {
-      use(key === 'enter' ? 'restart' : 'score')
+    if (this.port.frame.winner !== null && (key === 'escape' || key === 'enter' || key === 'f10' || key === 'f11' || key === 'pause')) {
+      use(key === 'enter' ? 'restart' : key === 'f11' ? 'chat-log' : 'score')
       return
     }
     if (this.port.modal) {
       if (key === 'f12' && this.port.modal === 'pause') { use('help'); return }
+      if (key === 'f11' && this.port.modal === 'pause') { use('chat-log'); return }
+      if (this.port.modal === 'chat-log' && (key === 'f11' || key === 'escape')) { use('close'); return }
+      if (this.port.modal === 'chat-log' && key === 'f10') { use('battle-menu'); return }
       if (['escape', 'f10', 'pause'].includes(key)) { use('close'); return }
       if (this.port.modal === 'help' && (key === 'f12' || key === 'enter' || space || key === '/' || key === '?')) {
         use('close')
@@ -441,9 +495,8 @@ export class BattlefieldInput {
     if (key === 'f4') { this.dropOutsideEdge(); use('bay'); return }
     if (key === 'f5') { this.dropOutsideEdge(); use('enemy'); return }
     if (key === 'f10' || key === 'pause') { use('pause'); return }
+    if (key === 'f11') { use('chat-log'); return }
     if (key === 'f12' || key === '?' || key === '/') { use('help'); return }
-    if (key === '=' || key === '+' || e.code === 'Equal' || e.code === 'NumpadAdd') { use('speedUp'); return }
-    if (key === '-' || key === '_' || e.code === 'Minus' || e.code === 'NumpadSubtract') { use('speedDown'); return }
     if (key === 'backspace') { this.dropOutsideEdge(); use('hq'); return }
     if (space) { this.dropOutsideEdge(); use(e.altKey ? 'hq' : 'space_jump'); return }
     if (key === 'enter') {

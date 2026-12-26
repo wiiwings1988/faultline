@@ -262,19 +262,22 @@ function crownSpawn(parts, root, role) {
   const clone = parts.crown.scene.clone(true)
   const tint = role === 'breacher' ? 0x6b2833 : role === 'spitter' ? 0x3b6e35 : 0x8f3328
   const emissive = role === 'breacher' ? 0x7c220c : role === 'spitter' ? 0x2c7f22 : 0x300b08
-  const clonedMaterials = []
   clone.traverse(node => {
     if (!node.isMesh) return
     node.castShadow = node.receiveShadow = true
     if (node.material) {
-      const mat = node.material.clone()
-      mat.color?.multiply(new T.Color(tint))
-      if (mat.emissive) {
-        mat.emissive.setHex(emissive)
-        mat.emissiveIntensity = role === 'runner' ? 0.18 : 0.48
+      const matKey = `${role}|${node.material.uuid}`
+      let mat = parts.crownRoleMats.get(matKey)
+      if (!mat) {
+        mat = node.material.clone()
+        mat.color?.multiply(new T.Color(tint))
+        if (mat.emissive) {
+          mat.emissive.setHex(emissive)
+          mat.emissiveIntensity = role === 'runner' ? 0.18 : 0.48
+        }
+        parts.crownRoleMats.set(matKey, mat)
       }
       node.material = mat
-      clonedMaterials.push(mat)
     }
   })
   const holder = new T.Group()
@@ -311,7 +314,6 @@ function crownSpawn(parts, root, role) {
     dispose() {
       mixer.stopAllAction()
       mixer.uncacheRoot(clone)
-      for (const m of clonedMaterials) m.dispose()
     },
   }
 }
@@ -320,6 +322,7 @@ class Parts {
   constructor() {
     this.finishes = new Finishes()
     this.bakedGeometries = new Set()
+    this.crownRoleMats = new Map()
     this.geometries = {
       box: new RoundedBoxGeometry(1, 1, 1, 1, .075),
       drum: new T.CylinderGeometry(1, 1, 1, 16),
@@ -423,6 +426,8 @@ class Parts {
     for (const geometry of this.bakedGeometries) geometry.dispose()
     this.bakedGeometries.clear()
     for (const geometry of Object.values(this.geometries)) geometry.dispose()
+    for (const material of this.crownRoleMats.values()) material.dispose()
+    this.crownRoleMats.clear()
     for (const material of new Set(Object.values(this.materials))) material.dispose()
     this.finishes.dispose()
   }
@@ -435,7 +440,7 @@ function habitatWithUpgrade(parts, root, team, kit) {
   parts.assembly(tier2, 'community-deck', team, m => {
     m.plate('ivory', 0, 26, 0, 56, 12, 40, 5, 2)
     m.plate('team', 0, 38, 0, 48, 3.5, 34, 4)
-    m.plate('warmGlass', 0, 31, 20.4, 34, 4, 1.2)
+    m.plate('lamp', 0, 31, 20.4, 34, 4, 1.2)
   })
   tier2.visible = false
   return {

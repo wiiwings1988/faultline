@@ -5,7 +5,7 @@ import {createMapConsole} from './map-console.mjs'
 import {LobbySkin} from './foundry.mjs'
 import {createSound} from './sound.mjs'
 import {HangarView} from './hangar-view.ts'
-import {Lineup,RACES,raceForLaunch} from './lineup.ts'
+import {Lineup,RACES,raceForLaunch,type Seat} from './lineup.ts'
 import {SeatPanel} from './seats.ts'
 import {addRoomTools,renderVersusLobbyView,syncControls} from './view.ts'
 
@@ -57,6 +57,10 @@ export class VersusLobbyPage implements UIPage {
     this.scene=new HangarView(root,controller.signal)
     this.maps=createMapConsole(root.querySelector('.vs-map')!,()=>this.openVault())
     this.seats=new SeatPanel(root,this.lineup,kind=>this.edited(kind))
+    if (!ctx.services.multiplayer) {
+      const mpNav = root.querySelector<HTMLElement>('.vs-net-tabs [data-ui-nav="multiplayer"]')
+      if (mpNav) mpNav.hidden = true
+    }
     this.bindEvents(root,controller.signal)
     this.onStateChange(ctx)
     this.resize()
@@ -93,7 +97,7 @@ export class VersusLobbyPage implements UIPage {
     this.sound?.enable(!ctx.services.isMuted())
     syncControls(root,ctx)
     this.seats?.render(scenario==='sc2'||playerRace!=='terran')
-    this.maps?.sync(ctx,this.lineup.config)
+    this.maps?.sync(ctx, this.lineup.config)
     this.updateLaunch()
     if(lobbyError||busy)this.notice(lobbyNotice,lobbyError)
     else if(root.querySelector('.vs-lobby-notice')?.classList.contains('error'))this.notice('')
@@ -117,7 +121,7 @@ export class VersusLobbyPage implements UIPage {
 
   private updateLaunch(){
     if(!this.root||!this.ctx)return
-    const panel=this.root.querySelector<HTMLElement>('.vs-roster')!
+    const panel=this.root.querySelector<HTMLElement>('.vs-offline-body')!
     const text=panel.querySelector<HTMLElement>('[data-vs-status]')!
     const play=panel.querySelector<HTMLButtonElement>('[data-lobby-cmd="launch-match"]')!
     const preview=panel.querySelector<HTMLButtonElement>('[data-vs="preview"]')!
@@ -131,8 +135,8 @@ export class VersusLobbyPage implements UIPage {
     preview.disabled=busy
     preview.textContent=missing?'匹配地图':vacant?'填补空位':'出战预演'
     panel.classList.toggle('vs-planning',!live)
-    text.textContent=missing?'需要 '+this.lineup.size*2+' 个出生点':live?'':'本地排阵 · 仅预演'
-    text.title=live?'':'当前仅支持一名玩家与电脑实战。新增玩家为本地席位，不会发送邀请。'
+    text.textContent=missing?'需要 '+this.lineup.size*2+' 个出生点':live?(this.lineup.size>1?this.lineup.size+'V'+this.lineup.size+' 离线对抗电脑':''):'含本地占位玩家 · 请前往联机大厅'
+    text.title=live?'':'离线模式支持 1V1～4V4 对抗电脑；真人联机请点击上方「联机大厅 ↗」或顶部导航「联机」。'
   }
 
   resize(){
@@ -182,7 +186,11 @@ export class VersusLobbyPage implements UIPage {
     const ctx=this.ctx
     if(!ctx||ctx.state.busy)return
     const foe=this.lineup.opponent
-    if(kind==='self'){this.chooseRace(this.lineup.self.race as RaceId);return}
+    if(kind==='self'){
+      const {race,rosterMode}=this.lineup.self
+      if(race!=='random')this.chooseRace(race,rosterMode)
+      return
+    }
     ctx.services.playSound('click')
     const saved=kind==='mode'?this.bySize.get(this.lineup.size):undefined
     if(foe.role==='cpu'&&foe.race!==ctx.state.aiRace)ctx.patchState({aiRace:foe.race})
@@ -197,13 +205,16 @@ export class VersusLobbyPage implements UIPage {
       }
     }
   }
-  private chooseRace(race:RaceId){
-    if(!this.ctx||this.ctx.state.busy||!RACES.includes(race))return
-    this.scene?.resetSelection()
-    if(this.ctx.state.playerRace===race)return
-    this.sound?.play('switch',race)
-    if(race!=='terran')this.ctx.patchState({playerRace:race,scenario:'sc2'})
-    else this.ctx.patchState({playerRace:race})
+  private chooseRace(race:RaceId, rosterMode?:Seat['rosterMode']){
+    const ctx=this.ctx
+    if(!ctx||ctx.state.busy||!RACES.includes(race))return
+    const nextRoster=rosterMode??ctx.state.rosterMode
+    if(ctx.state.playerRace!==race){
+      this.scene?.resetSelection()
+      this.sound?.play('switch',race)
+    }else if(nextRoster!==ctx.state.rosterMode)ctx.services.playSound('click')
+    else if(!rosterMode)this.scene?.resetSelection()
+    ctx.patchState({playerRace:race,scenario:'sc2',rosterMode:nextRoster,skinMode:nextRoster})
   }
   private async matchMap(preferred?:string,automatic=false){
     const ctx=this.ctx
@@ -319,6 +330,8 @@ export class VersusLobbyPage implements UIPage {
       const {services,state}=ctx
       const race=btn.dataset.lobbyRace as RaceId|undefined
       if(race){this.chooseRace(race);return}
+      const roster=btn.dataset.lobbyRoster
+      if(roster==='sc2'||roster==='custom'){this.chooseRace(state.playerRace,roster);return}
       switch(btn.dataset.vs){
         case 'return': this.closePreview();return
         case 'preview': this.previewMatch();return
@@ -366,19 +379,22 @@ export class VersusLobbyPage implements UIPage {
       ctx.patchState({lobbyError:true,lobbyNotice:'请先导入一张有效的 SCM / SCX / JSON 地图'})
       return
     }
-    const scenario=state.playerRace!=='terran'?'sc2':state.scenario
-    const aiRace=raceForLaunch(this.lineup.opponent)
+    const seats=this.lineup.toOfflineSeats()
+    const scenario=(seats||state.playerRace!=='terran')?'sc2':state.scenario
+    const foe=seats?.find(s=>s.side===1)
+    const aiRace=foe?.race??raceForLaunch(this.lineup.opponent)
     services.playSound('play')
     ctx.patchState({busy:true,lobbyError:false,lobbyNotice:'正在部署战区…'})
     try{
       await services.launchMatch({
         map:state.selectedMap,scenario,playerRace:state.playerRace,aiRace,
-        aiProfile:scenario==='sc2'?this.lineup.opponent.profile:'full',
+        aiProfile:scenario==='sc2'?(foe&&foe.aiProfile!=='none'?foe.aiProfile:this.lineup.opponent.profile):'full',
         rosterMode:state.rosterMode,
-        skinMode:state.skinMode,
+        skinMode:scenario==='sc2'?state.rosterMode:state.skinMode,
         voiceLang:state.voiceLang,hotkeyPreset:state.hotkeyPreset,
         mapName:state.selectedMap==='local'&&state.localMap
           ?(state.localMap.catalogId?'':'本地 · ')+state.localMap.name:undefined,
+        ...(seats ? {seats} : {}),
       })
       // The normal launcher already navigates when it suspends the lobby.
       if(this.ctx)await ctx.navigate('battle')

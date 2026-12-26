@@ -2,9 +2,10 @@
 // Default mode is 'stream' (Subpack 1 Frame-0 Fast Entry + Subpack 2/3 Background Tech-Tree & Casualty Streaming);
 // 'full' (Upfront Full Participating-Faction Preload) remains selectable in Settings.
 import type {
-  AiProfile, DebugInfantry, Frame, MapId, RosterMode, Sc2Race, Scenario, SkinMode, VoiceLang,
+  AiProfile, DebugInfantry, Frame, MapId, MatchSeatSpec, RosterMode, Sc2Race, Scenario, SkinMode, VoiceLang,
 } from '../domain/shared.ts'
 import {runtimeAssetLoader} from './chunk-loader.ts'
+import {WEATHER_ALERT_PACK} from './weather-advisor.ts'
 
 export type AssetLoadMode = 'stream' | 'full'
 export type AuthoredUnitKey = 'firebat' | 'marine' | 'scv' | 'medic' | 'reaper' | 'ghost'
@@ -28,6 +29,11 @@ export const BATTLE_CORE_TARGETS: readonly string[] = [
   'presentation/stage/index.js',
   'presentation/hud/index.js',
   'platform/match.js',
+  'platform/remote-match.js',
+  'platform/lockstep-match.js',
+  'platform/p2p-transport.js',
+  'platform/match-router.js',
+  'platform/net-protocol.js',
   'application/session.js',
   'application/production.js',
   'presentation/console.js',
@@ -143,6 +149,8 @@ function classifyPackRace(file: string): Sc2Race | 'common' | 'ignore' {
 function filterExisting(candidates: Iterable<string>): string[] {
   const out = new Set<string>()
   for (const c of candidates) {
+    // The retired spoken weather takes are kept only for production reference.
+    if (c.startsWith('presentation/sc2/packs/advisor-') && c.endsWith('-weather.js')) continue
     if (runtimeAssetLoader.hasFile(c)) out.add(c)
   }
   return [...out]
@@ -158,6 +166,8 @@ export type MatchPlanInput = {
   readonly voiceLang: VoiceLang
   readonly playerRace: Sc2Race
   readonly aiRace: Sc2Race
+  readonly seats?: readonly MatchSeatSpec[]
+  readonly extraRaces?: readonly Sc2Race[]
   readonly aiProfile: AiProfile
   readonly previewDrop?: DebugInfantry
   readonly whitebox?: boolean
@@ -179,12 +189,26 @@ export function resolveMatchAssetPlan(input: MatchPlanInput): MatchAssetPlan {
     // Both Team 0 and Team 1 spawn their opening base & troops on Frame 0 (even when aiProfile === 'none')
     racesSet.add(input.playerRace)
     racesSet.add(input.aiRace)
+    for (const seat of input.seats ?? []) racesSet.add(seat.race)
+    if (input.extraRaces) {
+      for (const r of input.extraRaces) racesSet.add(r)
+    }
   } else {
     racesSet.add('terran')
   }
   const races = [...racesSet]
+  // Build the union of the actual Terran seats, including opponents and AI allies.
+  const modes = new Set<RosterMode>()
+  for (const seat of input.seats ?? []) {
+    if (seat.race === 'terran') modes.add(seat.rosterMode ?? input.rosterMode)
+  }
+  if (!modes.size) modes.add(input.rosterMode)
+  const terranVariants = [...modes].map(roster => ({
+    roster, skin: roster === input.rosterMode ? input.skinMode : roster,
+  }))
 
   const playable = new Set<string>(BATTLE_CORE_TARGETS)
+  if (input.map !== 'lab') playable.add(WEATHER_ALERT_PACK)
   if (input.map === 'lab') {
     for (const part of ['tree', 'wings', 'road']) playable.add(`presentation/maps/packs/terrain-lab-${part}.js`)
   } else if (!input.whitebox && (input.map === 'ashes' || input.map === 'local')) {
@@ -227,7 +251,7 @@ export function resolveMatchAssetPlan(input: MatchPlanInput): MatchAssetPlan {
     }
     for (const race of races) {
       if (race === 'terran') {
-        if (input.rosterMode === 'custom' || input.skinMode === 'custom') {
+        if (terranVariants.some(v => v.roster === 'custom' || v.skin === 'custom')) {
           optimalAuthored.add('ghost')
           if (input.previewDrop === 'sc2_ghost') {
             playableAuthored.add('ghost')
@@ -246,10 +270,13 @@ export function resolveMatchAssetPlan(input: MatchPlanInput): MatchAssetPlan {
             playable.add('presentation/sc2/packs/model-thor.js')
           }
         }
-        for (const mk of ['command_center', 'supply_depot', 'barracks', 'terran_build', 'carry_gas_terran']) {
+        for (const mk of [
+          'command_center', 'supply_depot', 'refinery', 'barracks', 'terran_build', 'carry_gas_terran',
+          'placement_supply_depot', 'placement_refinery', 'placement_barracks',
+        ]) {
           addOpeningSc2Model(mk)
         }
-        if (input.skinMode === 'custom') {
+        if (terranVariants.some(v => v.skin === 'custom')) {
           // Opening Terran camp spawns SCVs + 4 Marines + 2 Firebats on Frame 0
           for (const k of ['scv', 'marine', 'firebat'] as const) {
             playableAuthored.add(k)
@@ -265,7 +292,8 @@ export function resolveMatchAssetPlan(input: MatchPlanInput): MatchAssetPlan {
           for (const k of ['scv', 'marine', 'firebat', 'medic', 'reaper'] as const) {
             optimalAuthored.add(k)
           }
-        } else {
+        }
+        if (terranVariants.some(v => v.skin === 'sc2')) {
           for (const mk of ['scv', 'marine', 'firebat']) addOpeningSc2Model(mk)
         }
         for (const vk of ['scv', 'marine', 'firebat']) {
@@ -275,6 +303,7 @@ export function resolveMatchAssetPlan(input: MatchPlanInput): MatchAssetPlan {
         for (const mk of [
           'hatchery',
           'spawning_pool',
+          'extractor',
           'overlord',
           'larva',
           'egg',
@@ -293,6 +322,7 @@ export function resolveMatchAssetPlan(input: MatchPlanInput): MatchAssetPlan {
         for (const mk of [
           'nexus',
           'pylon',
+          'assimilator',
           'gateway',
           'probe',
           'zealot',
@@ -358,7 +388,7 @@ export function resolveMatchAssetPlan(input: MatchPlanInput): MatchAssetPlan {
       }
       const cls = classifyPackRace(file)
       if (cls === 'common' || (cls !== 'ignore' && racesSet.has(cls))) {
-        if (cls === 'terran' && isUnusedCustomTerranPack(file, input.skinMode, input.rosterMode)) {
+        if (cls === 'terran' && terranVariants.every(v => isUnusedCustomTerranPack(file, v.skin, v.roster))) {
           continue
         }
         const isDeath = file.includes('_death')
@@ -670,11 +700,11 @@ export class TechTreeStreamDirector {
     rosterMode: RosterMode,
     hooks: {
       ensureAuthored: (key: AuthoredUnitKey) => void
-      prewarmSc2Kind: (kind: string, team: number) => void
+      prewarmSc2Kind: (kind: string, team: number, skin: SkinMode, roster: RosterMode) => void
     },
     urgentPacks: string[],
   ): void {
-    const key = `${stem}:${includeDeath ? 'full' : 'live'}`
+    const key = `${rosterMode}:${skinMode}:${stem}:${includeDeath ? 'full' : 'live'}`
     if (this.seenUnitStems.has(key)) return
     this.seenUnitStems.add(key)
 
@@ -710,7 +740,7 @@ export class TechTreeStreamDirector {
     if (includeDeath) {
       urgentPacks.push(`presentation/sc2/packs/model-${stem}_death.js`)
     }
-    hooks.prewarmSc2Kind('sc2_' + stem, team)
+    hooks.prewarmSc2Kind('sc2_' + stem, team, skinMode, rosterMode)
   }
 
   /** Immediate high-priority single-unit subpack pull when GM panel or cheat spawns an arbitrary T2/T3 unit. */
@@ -722,11 +752,11 @@ export class TechTreeStreamDirector {
     rosterMode: RosterMode,
     hooks: {
       ensureAuthored: (key: AuthoredUnitKey) => void
-      prewarmSc2Kind: (kind: string, team: number) => void
+      prewarmSc2Kind: (kind: string, team: number, skin: SkinMode, roster: RosterMode) => void
     },
   ): void {
     if (!kind) return
-    this.seenLiveKinds.add(kind)
+    this.seenLiveKinds.add(`${rosterMode}:${skinMode}:${kind}`)
     const stem = kind.startsWith('sc2_') ? kind.slice(4) : kind
     const urgentPacks: string[] = []
     this.enqueueUnitStem(stem, true, team, voiceLang, skinMode, rosterMode, hooks, urgentPacks)
@@ -746,7 +776,7 @@ export class TechTreeStreamDirector {
     skinMode: SkinMode,
     hooks: {
       ensureAuthored: (key: AuthoredUnitKey) => void
-      prewarmSc2Kind: (kind: string, team: number) => void
+      prewarmSc2Kind: (kind: string, team: number, skin: SkinMode, roster: RosterMode) => void
     },
     rosterMode: RosterMode = skinMode === 'sc2' ? 'sc2' : 'custom',
   ): void {
@@ -755,41 +785,30 @@ export class TechTreeStreamDirector {
     this.lastSampleTick = frame.tick
 
     const urgentPacks: string[] = []
-    const enqueueStem = (stem: string, includeDeath: boolean, team: number) => {
-      this.enqueueUnitStem(stem, includeDeath, team, voiceLang, skinMode, rosterMode, hooks, urgentPacks)
-    }
-
     for (const e of frame.entities) {
-      // Signal 0: Newly appeared live entity (catches GM cheat spawns or summoned units immediately)
-      if (!this.seenLiveKinds.has(e.kind) && e.kind !== 'sc2_mineral' && e.kind !== 'sc2_geyser') {
-        this.seenLiveKinds.add(e.kind)
+      if (e.kind === 'sc2_mineral' || e.kind === 'sc2_geyser') continue
+      const roster = e.rosterMode ?? rosterMode
+      const skin = roster === rosterMode ? skinMode : roster
+      const key = `${roster}:${skin}:${e.kind}`
+      const enqueue = (kind: string, includeDeath: boolean) => {
+        const stem = kind.startsWith('sc2_') ? kind.slice(4) : kind
+        this.enqueueUnitStem(stem, includeDeath, e.team, voiceLang, skin, roster, hooks, urgentPacks)
+      }
+      if (!this.seenLiveKinds.has(key)) {
+        this.seenLiveKinds.add(key)
         if (e.kind.startsWith('sc2_') || e.kind === 'medic' || e.kind === 'firebat' || e.kind === 'marine') {
-          const stem = e.kind.startsWith('sc2_') ? e.kind.slice(4) : e.kind
-          enqueueStem(stem, true, e.team)
+          enqueue(e.kind, true)
         }
       }
-
-      // Signal 1: Building foundation placed or enemy structure scouted -> 30-50s early unlock prefetch!
       const unlocked = TECH_BUILDING_UNLOCKS[e.kind]
-      if (unlocked && !this.seenTechStructures.has(e.kind)) {
-        this.seenTechStructures.add(e.kind)
-        for (const stem of unlocked) enqueueStem(stem, false, e.team)
+      if (unlocked && !this.seenTechStructures.has(key)) {
+        this.seenTechStructures.add(key)
+        for (const stem of unlocked) enqueue(stem, false)
       }
-
-      // Signal 2: Active production queue or unit morph -> 12-25s urgent prefetch incl. voice & death!
-      const queue = (e as {queue?: ReadonlyArray<{kind?: string}>}).queue
-      if (Array.isArray(queue)) {
-        for (const item of queue) {
-          if (typeof item?.kind === 'string') {
-            const stem = item.kind.startsWith('sc2_') ? item.kind.slice(4) : item.kind
-            enqueueStem(stem, true, e.team)
-          }
-        }
-      }
-      if (typeof e.morphTarget === 'string' && e.morphTarget.length > 0) {
-        const stem = e.morphTarget.startsWith('sc2_') ? e.morphTarget.slice(4) : e.morphTarget
-        enqueueStem(stem, true, e.team)
-      }
+      // Queue snapshots carry kind strings, including a reactor's second slot.
+      for (const kind of e.queue ?? []) enqueue(kind, true)
+      if (e.reactorJob) enqueue(e.reactorJob, true)
+      if (e.morphTarget) enqueue(e.morphTarget, true)
     }
 
     const validUrgent = filterExisting(urgentPacks).filter(f => !runtimeAssetLoader.isLoaded(f))

@@ -1,0 +1,1620 @@
+/* ============================================================================
+ * Dedicated Multiplayer Lobby & Staging Room (`multiplayer`)
+ * Heavy V19 Cast-Iron, Tarnished Brass & Olive-Green CRT Aesthetic
+ * ============================================================================ */
+
+#game-shell[data-ui-page="multiplayer"] {
+  background:#090b0b;
+}
+
+#game-shell .mp-page {
+  --mp-blue:#8cd7fa;
+  --mp-orange:#ffac74;
+  --mp-green:#86efac;
+  --mp-warn:#fbbf24;
+  --mp-danger:#ff8f70;
+  --mp-line:rgba(165, 168, 147, 0.28);
+  --mp-well:rgba(8, 12, 11, 0.86);
+  position:relative;
+  display:flex;
+  flex-direction:column;
+  flex:1;
+  min-height:0;
+  pointer-events:auto;
+  color:var(--v19-chalk);
+  background:#090b0b;
+}
+#game-shell .mp-page::before {
+  content:"";
+  position:absolute;
+  inset:0;
+  pointer-events:none;
+  background:
+    radial-gradient(ellipse at 50% 18%, rgba(28, 38, 34, 0.32), rgba(5, 7, 7, 0.92) 78%),
+    linear-gradient(180deg, rgba(6, 9, 9, 0.72), rgba(5, 7, 8, 0.88)),
+    var(--mp-backdrop) center / cover no-repeat;
+}
+#game-shell .mp-page .shell-header {
+  position:relative;
+  z-index:10;
+}
+
+#game-shell .mp-shell {
+  position:relative;
+  z-index:2;
+  flex:1;
+  min-height:0;
+  display:flex;
+  flex-direction:column;
+  padding:clamp(10px, 1.4vh, 18px) clamp(12px, 1.8vw, 28px);
+  overflow:hidden;
+}
+
+/* Common inputs inside multiplayer page */
+#game-shell .mp-page input[type="text"],
+#game-shell .mp-page input[type="password"],
+#game-shell .mp-page input[type="search"] {
+  height:36px;
+  min-width:0;
+  padding:0 11px;
+  user-select:text;
+  -webkit-user-select:text;
+  background:linear-gradient(180deg, #07100c, #0a140f);
+  border:1px solid #59604f;
+  color:var(--v19-green-hi);
+  font:600 13px/1.2 "PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+  outline:none;
+  box-shadow:inset 0 2px 7px #000d;
+}
+#game-shell .mp-page input:focus {
+  border-color:var(--v19-gold);
+  box-shadow:inset 0 2px 7px #000d, 0 0 0 1px rgba(235, 197, 134, 0.36);
+}
+#game-shell .mp-page input::placeholder {
+  color:#728270;
+}
+
+#game-shell .mp-race-crest {
+  width:22px;
+  height:22px;
+  object-fit:contain;
+  flex:none;
+  filter:brightness(1.45) drop-shadow(0 1px 2px #000);
+}
+#game-shell .mp-race-unknown {
+  width:22px;
+  height:22px;
+  flex:none;
+  display:grid;
+  place-items:center;
+  font:800 13px/1 var(--v19-mono);
+  font-style:normal;
+  color:var(--v19-gold);
+  border:1px solid #6b634b;
+  background:#111513;
+}
+
+/* Status & RTT pills */
+#game-shell .mp-conn-dot {
+  width:10px;
+  height:10px;
+  border-radius:50%;
+  flex:none;
+  background:#6c767f;
+}
+#game-shell .mp-conn-dot.connected {
+  background:#34d399;
+  box-shadow:0 0 10px #34d399;
+}
+#game-shell .mp-conn-dot.connecting,
+#game-shell .mp-conn-dot.reconnecting {
+  background:#facc15;
+  box-shadow:0 0 10px #facc15;
+}
+#game-shell .mp-rtt-pill {
+  flex:none;
+  padding:3px 9px;
+  font:700 12px/1 var(--v19-mono);
+  letter-spacing:.6px;
+  border:1px solid #444f46;
+  background:#0c1411;
+  color:var(--v19-green-hi);
+  white-space:nowrap;
+}
+#game-shell .mp-rtt-pill.good { color:#6ee7b7; border-color:#2f6b53; }
+#game-shell .mp-rtt-pill.warn { color:#fde68a; border-color:#7d6229; }
+#game-shell .mp-rtt-pill.bad { color:#fca5a5; border-color:#7d3333; }
+#game-shell .mp-rtt-pill.idle { color:#9ca398; }
+
+/* ============================================================================
+ * View A: Lobby Room Browser
+ * ============================================================================ */
+#game-shell .mp-browser {
+  flex:1;
+  min-height:0;
+  display:flex;
+  flex-direction:column;
+  gap:10px;
+  max-width:1440px;
+  width:100%;
+  margin:0 auto;
+}
+
+#game-shell .mp-conn-bar {
+  flex:none;
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:12px 16px;
+  padding:14px 20px;
+}
+#game-shell .mp-conn-status {
+  display:flex;
+  align-items:center;
+  gap:9px;
+  min-width:170px;
+}
+#game-shell .mp-conn-label {
+  font-size:13.5px;
+  color:var(--v19-gold);
+  letter-spacing:1px;
+  white-space:nowrap;
+}
+#game-shell .mp-conn-fields {
+  flex:1;
+  min-width:260px;
+  display:flex;
+  align-items:center;
+  gap:12px;
+}
+#game-shell .mp-field-inline {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  min-width:0;
+}
+#game-shell .mp-field-inline span {
+  font-size:12px;
+  color:var(--v19-steel);
+  white-space:nowrap;
+}
+#game-shell .mp-field-inline input {
+  width:168px;
+}
+#game-shell .mp-field-server {
+  flex:1;
+}
+#game-shell .mp-field-server input {
+  width:100%;
+  min-width:190px;
+}
+#game-shell .mp-conn-btn {
+  min-height:36px;
+  padding:0 16px;
+  white-space:nowrap;
+}
+
+/* Quick Matchmaking Console */
+#game-shell .mp-mm-panel {
+  flex:none;
+  display:flex;
+  flex-direction:column;
+  gap:10px;
+  padding:14px 20px 16px;
+}
+#game-shell .mp-mm-top {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:8px 16px;
+}
+#game-shell .mp-mm-heading {
+  display:flex;
+  align-items:baseline;
+  flex-wrap:wrap;
+  gap:4px 12px;
+}
+#game-shell .mp-mm-heading h3 {
+  margin:0;
+  font-size:16px;
+  letter-spacing:2.4px;
+  color:var(--v19-gold);
+}
+#game-shell .mp-mm-heading small {
+  font-size:12px;
+  color:#a8b89f;
+}
+#game-shell .mp-mm-sizes {
+  display:flex;
+  gap:6px;
+}
+#game-shell .mp-mm-sz-btn {
+  min-height:34px;
+  padding:0 12px;
+  gap:6px;
+}
+#game-shell .mp-mm-sz-btn b {
+  font:800 13px/1 var(--v19-mono);
+  letter-spacing:.8px;
+}
+#game-shell .mp-mm-count {
+  font-style:normal;
+  font:700 11px/1 var(--v19-mono);
+  padding:2px 6px;
+  background:rgba(8, 12, 10, 0.72);
+  border:1px solid #444d44;
+  color:#a9b3a3;
+}
+#game-shell .mp-mm-count.hot {
+  color:#86efac;
+  border-color:#3a7a51;
+}
+
+#game-shell .mp-mm-config {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:10px 16px;
+}
+#game-shell .mp-mm-group {
+  display:flex;
+  align-items:center;
+  gap:7px;
+}
+#game-shell .mp-mm-lbl {
+  font-size:12px;
+  color:var(--v19-steel);
+  white-space:nowrap;
+}
+#game-shell .mp-mm-pills {
+  display:flex;
+  gap:5px;
+}
+#game-shell .mp-mm-pill-btn {
+  min-height:34px;
+  padding:0 10px;
+  font-size:12.5px;
+  gap:5px;
+}
+#game-shell .mp-mm-backfill {
+  display:inline-flex;
+  align-items:center;
+  gap:7px;
+  padding:5px 10px;
+  background:#0a120e;
+  border:1px solid #3f473e;
+  font-size:12px;
+  color:#d9d7c5;
+  cursor:pointer;
+}
+#game-shell .mp-mm-backfill input[type="checkbox"] {
+  accent-color:#e39b38;
+  width:15px;
+  height:15px;
+}
+#game-shell .mp-mm-select {
+  height:26px;
+  padding:0 6px;
+  background:#0e1712;
+  border:1px solid #59604f;
+  color:var(--v19-green-hi);
+  font:700 12px/1 var(--v19-mono);
+}
+#game-shell .mp-mm-collar {
+  margin-left:auto;
+}
+#game-shell .mp-mm-start-btn {
+  min-height:40px;
+  padding:0 24px;
+  font-size:14.5px;
+  letter-spacing:2px;
+}
+
+#game-shell .mp-mm-searching {
+  display:flex;
+  align-items:center;
+  gap:14px;
+  padding:11px 18px;
+}
+#game-shell .mp-mm-pulse {
+  width:12px;
+  height:12px;
+  border-radius:50%;
+  flex:none;
+  background:#4ade80;
+  box-shadow:0 0 12px #4ade80;
+  animation:mp-pulse-glow 1.3s ease-in-out infinite;
+}
+@keyframes mp-pulse-glow {
+  0%, 100% { opacity:1; transform:scale(1); }
+  50% { opacity:.42; transform:scale(.82); }
+}
+#game-shell .mp-mm-search-copy {
+  flex:1;
+  min-width:0;
+  display:flex;
+  flex-direction:column;
+  gap:3px;
+  position:relative;
+  z-index:3;
+}
+#game-shell .mp-mm-search-copy strong {
+  font-size:14px;
+  color:var(--v19-green-hi);
+  letter-spacing:1px;
+}
+#game-shell .mp-mm-search-copy span {
+  font-size:12px;
+  color:var(--v19-green);
+}
+#game-shell .mp-mm-timer {
+  position:relative;
+  z-index:3;
+  font:800 20px/1 var(--v19-mono);
+  letter-spacing:1.6px;
+  color:#ffe6aa;
+}
+#game-shell .mp-mm-cancel-btn {
+  position:relative;
+  z-index:3;
+  min-height:36px;
+  padding:0 16px;
+  color:#ffbaa2;
+}
+
+#game-shell .mp-action-bar {
+  flex:none;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:10px 16px;
+  padding:11px 20px;
+}
+#game-shell .mp-action-left {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:8px;
+}
+#game-shell .mp-create-btn,
+#game-shell .mp-quick-btn {
+  min-height:38px;
+  padding:0 18px;
+  font-size:13.5px;
+  letter-spacing:1.2px;
+}
+#game-shell .mp-direct-join {
+  flex:1;
+  min-width:280px;
+  display:flex;
+  align-items:center;
+  justify-content:flex-end;
+  gap:8px;
+}
+#game-shell .mp-direct-label {
+  font-size:12.5px;
+  color:var(--v19-gold);
+  letter-spacing:1px;
+  white-space:nowrap;
+}
+#game-shell .mp-direct-join input {
+  width:210px;
+  font-family:var(--v19-mono);
+  letter-spacing:1.6px;
+  text-transform:uppercase;
+}
+#game-shell .mp-act-btn {
+  min-height:36px;
+  padding:0 16px;
+  white-space:nowrap;
+}
+
+#game-shell .mp-error-banner {
+  flex:none;
+  padding:8px 14px;
+  background:rgba(76, 24, 18, 0.88);
+  border:1px solid #b85842;
+  color:#ffcab8;
+  font-size:13px;
+}
+
+#game-shell .mp-hall-panel {
+  flex:1;
+  min-height:0;
+  display:flex;
+  flex-direction:column;
+  gap:10px;
+  padding:22px 28px 26px;
+}
+#game-shell .mp-filter-row {
+  flex:none;
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:8px 10px;
+}
+#game-shell .mp-size-tabs {
+  display:flex;
+  gap:4px;
+}
+#game-shell .mp-pill {
+  min-height:30px;
+  padding:0 12px;
+  font-size:12px;
+  color:#c9c5b4;
+  background:#151a18;
+  border:1px solid #40463d;
+  cursor:pointer;
+}
+#game-shell .mp-pill:hover {
+  border-color:#7d7458;
+  color:#f5edd8;
+}
+#game-shell .mp-pill.active {
+  background:linear-gradient(180deg, #3c2e19, #211a10);
+  border-color:#d49e48;
+  color:#ffe5aa;
+  font-weight:700;
+}
+#game-shell .mp-search-box {
+  flex:1;
+  min-width:200px;
+  display:flex;
+  align-items:center;
+  gap:7px;
+  padding:0 10px;
+  height:32px;
+  background:#09100d;
+  border:1px solid #495043;
+}
+#game-shell .mp-search-icon {
+  color:#8da087;
+  font-size:14px;
+}
+#game-shell .mp-search-box input {
+  flex:1;
+  height:100%;
+  padding:0;
+  border:0;
+  background:transparent;
+  box-shadow:none;
+}
+#game-shell .mp-search-box input:focus {
+  box-shadow:none;
+}
+#game-shell .mp-hall-stats {
+  font:600 12px/1 var(--v19-mono);
+  color:#a8b89f;
+  white-space:nowrap;
+}
+
+#game-shell .mp-room-table-head,
+#game-shell .mp-room-row {
+  display:grid;
+  grid-template-columns:minmax(180px, 1.8fr) minmax(90px, .85fr) 74px minmax(140px, 1.25fr) 74px 86px 132px;
+  align-items:center;
+  gap:10px;
+  padding:0 14px;
+}
+#game-shell .mp-room-table-head {
+  flex:none;
+  height:32px;
+  border-bottom:1px solid var(--mp-line);
+  font-size:12px;
+  color:var(--v19-steel);
+  letter-spacing:1px;
+}
+#game-shell .mp-room-table-head span:last-child,
+#game-shell .mp-col-act {
+  text-align:right;
+  justify-self:end;
+}
+#game-shell .mp-room-list {
+  flex:1;
+  min-height:0;
+  overflow-y:auto;
+  display:flex;
+  flex-direction:column;
+  gap:7px;
+  padding-right:4px;
+  scrollbar-width:thin;
+}
+#game-shell .mp-room-row {
+  min-height:58px;
+  padding-block:8px;
+  background:linear-gradient(90deg, rgba(25, 32, 30, 0.92), rgba(14, 18, 17, 0.94));
+  border:1px solid #3c433b;
+  transition:border-color .14s, background .14s;
+}
+#game-shell .mp-room-row:hover {
+  border-color:#9e8047;
+  background:linear-gradient(90deg, rgba(38, 34, 24, 0.94), rgba(18, 22, 20, 0.95));
+}
+#game-shell .mp-room-row.playing {
+  opacity:.78;
+}
+#game-shell .mp-col-name {
+  min-width:0;
+  display:flex;
+  flex-direction:column;
+  gap:2px;
+}
+#game-shell .mp-room-title-line {
+  display:flex;
+  align-items:center;
+  gap:6px;
+  min-width:0;
+}
+#game-shell .mp-room-title {
+  font-size:14.5px;
+  color:#f5edd6;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+#game-shell .mp-room-code {
+  font:700 11.5px/1 var(--v19-mono);
+  letter-spacing:1.2px;
+  color:var(--v19-gold);
+  opacity:.9;
+}
+#game-shell .mp-lock-badge {
+  font-size:13px;
+  flex:none;
+}
+#game-shell .mp-col-host,
+#game-shell .mp-col-map {
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+  color:#dfd8c4;
+  font-size:13px;
+}
+#game-shell .mp-size-chip {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  padding:3px 9px;
+  font:700 12px/1 var(--v19-mono);
+  color:#ffe4a8;
+  background:#221c12;
+  border:1px solid #8a6c37;
+}
+#game-shell .mp-col-count {
+  font:700 13px/1 var(--v19-mono);
+  color:#d9f0cb;
+}
+#game-shell .mp-status-pill {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  padding:3px 9px;
+  font-size:11.5px;
+  font-weight:700;
+  border:1px solid #445047;
+}
+#game-shell .mp-status-pill.lobby { color:#86efac; border-color:#3a7a51; background:#0f2418; }
+#game-shell .mp-status-pill.full { color:#fde68a; border-color:#8a6a2a; background:#241c0d; }
+#game-shell .mp-status-pill.playing { color:#93c5fd; border-color:#3b6998; background:#101f30; }
+#game-shell .mp-row-join {
+  min-height:34px;
+  padding:0 14px;
+  font-size:12.5px;
+  white-space:nowrap;
+}
+
+#game-shell .mp-empty-state {
+  margin:auto;
+  width:min(640px, 94%);
+  padding:32px 28px;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  gap:10px;
+  text-align:center;
+}
+#game-shell .mp-empty-state strong {
+  font-size:17px;
+  color:var(--v19-green-hi);
+  letter-spacing:2px;
+}
+#game-shell .mp-empty-state p {
+  margin:0;
+  font-size:13px;
+  line-height:1.65;
+  color:var(--v19-green);
+}
+#game-shell .mp-empty-tips {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  justify-content:center;
+  gap:8px 12px;
+  margin-top:4px;
+  font-size:12px;
+  color:#a8b89f;
+}
+#game-shell .mp-empty-tips code {
+  padding:3px 9px;
+  background:#0c1710;
+  border:1px solid #4d6b47;
+  color:#d9f5c6;
+  font-family:var(--v19-mono);
+}
+#game-shell .mp-empty-cta {
+  margin-top:8px;
+  min-height:40px;
+  padding:0 24px;
+}
+#game-shell .mp-unavailable {
+  margin:auto;
+}
+
+/* ============================================================================
+ * View B: Wide 3-Column Room Staging Bay
+ * ============================================================================ */
+#game-shell .mp-room {
+  flex:1;
+  min-height:0;
+  display:grid;
+  grid-template-rows:auto minmax(0, 1fr) auto;
+  gap:10px;
+  max-width:1620px;
+  width:100%;
+  margin:0 auto;
+}
+
+#game-shell .mp-room-header {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:10px 14px;
+  padding:12px 20px;
+}
+#game-shell .mp-room-title-group {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:8px 12px;
+  min-width:0;
+}
+#game-shell .mp-room-name {
+  margin:0;
+  font-size:clamp(18px, 1.5vw, 24px);
+  color:#fff2d1;
+  letter-spacing:1.5px;
+}
+#game-shell .mp-code-pill {
+  padding:4px 10px;
+  font:700 13px/1 var(--v19-mono);
+  letter-spacing:1.2px;
+  color:var(--v19-gold);
+  background:#1f1910;
+  border:1px solid #8a6c37;
+}
+#game-shell .mp-room-badges {
+  display:flex;
+  gap:6px;
+}
+#game-shell .mp-flag-pill {
+  padding:3px 8px;
+  font-size:11.5px;
+  font-weight:700;
+  border:1px solid #595548;
+  background:#171a18;
+  color:#e4d3a7;
+}
+#game-shell .mp-flag-pill.playing { color:#93c5fd; border-color:#3d6b99; background:#0f1f30; }
+
+#game-shell .mp-room-sizes {
+  display:flex;
+  gap:4px;
+  padding:3px;
+  background:#070a09;
+  border:1px solid #3c423a;
+}
+#game-shell .mp-sz-btn {
+  min-height:32px;
+  padding:0 12px;
+  font:700 13px/1 var(--v19-mono);
+}
+#game-shell .mp-room-head-tools {
+  display:flex;
+  align-items:center;
+  gap:7px;
+}
+#game-shell .mp-head-btn {
+  min-height:34px;
+  padding:0 14px;
+  font-size:12.5px;
+  white-space:nowrap;
+}
+#game-shell .mp-leave-btn {
+  color:#ffb8a0;
+}
+
+/* 3-column body */
+#game-shell .mp-room-body {
+  min-height:0;
+  display:grid;
+  grid-template-columns:minmax(270px, 330px) minmax(0, 1.55fr) minmax(260px, 340px);
+  gap:12px;
+}
+
+#game-shell .mp-panel-head {
+  display:flex;
+  align-items:baseline;
+  justify-content:space-between;
+  gap:8px;
+  padding-bottom:6px;
+  border-bottom:1px solid var(--mp-line);
+}
+#game-shell .mp-panel-head h3 {
+  margin:0;
+  font-size:15px;
+  letter-spacing:2px;
+  color:var(--v19-gold);
+}
+#game-shell .mp-panel-meta {
+  font:600 11.5px/1 var(--v19-mono);
+  color:#a8b89f;
+}
+
+/* Left: Tactical Map Column */
+#game-shell .mp-map-panel {
+  min-height:0;
+  display:flex;
+  flex-direction:column;
+  gap:8px;
+  padding:18px 20px 20px;
+}
+#game-shell .mp-map-title {
+  font-size:18px;
+  font-weight:800;
+  color:#fff2d1;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+#game-shell .mp-map-sub {
+  font-size:12px;
+  color:#b6beac;
+}
+#game-shell .mp-radar-frame {
+  position:relative;
+  flex:1 1 auto;
+  min-height:190px;
+  max-height:360px;
+  aspect-ratio:1 / 1;
+  width:100%;
+  margin:0 auto;
+}
+#game-shell .mp-radar-screen {
+  position:absolute;
+  inset:20px 22px 24px 22px;
+  display:grid;
+  place-items:center;
+  overflow:hidden;
+  background:#060f0b;
+  box-shadow:inset 0 0 18px #000e;
+}
+#game-shell .mp-radar-canvas {
+  display:block;
+  width:100%;
+  height:100%;
+}
+#game-shell .mp-radar-empty {
+  padding:12px;
+  text-align:center;
+  font-size:12px;
+  color:var(--v19-green);
+}
+#game-shell .mp-radar-legend {
+  display:flex;
+  justify-content:space-evenly;
+  font-size:11.5px;
+  color:#c5cebd;
+}
+#game-shell .mp-radar-legend span {
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+}
+#game-shell .mp-radar-legend i {
+  width:8px;
+  height:8px;
+  display:inline-block;
+}
+#game-shell .mp-radar-legend i.ally { background:#84cffa; border-radius:50%; }
+#game-shell .mp-radar-legend i.enemy { background:#ffac72; border-radius:50%; }
+#game-shell .mp-radar-legend i.ore { background:#99e1e0; transform:rotate(45deg); }
+#game-shell .mp-radar-legend i.gas { border:2px solid #c4d999; background:transparent; }
+
+#game-shell .mp-map-warn {
+  padding:6px 10px;
+  background:rgba(76, 40, 12, 0.85);
+  border:1px solid #d98834;
+  color:#ffd9a0;
+  font-size:12px;
+}
+#game-shell .mp-map-actions {
+  display:flex;
+  gap:8px;
+}
+#game-shell .mp-map-btn {
+  flex:1;
+  min-height:38px;
+  font-size:13px;
+}
+#game-shell .mp-map-guest-hint {
+  font-size:12px;
+  color:#99a896;
+  text-align:center;
+  padding:6px 4px;
+  border-top:1px dashed var(--mp-line);
+}
+
+/* Center: Dual-Faction Seat Banks */
+#game-shell .mp-seats-panel {
+  min-height:0;
+  display:flex;
+  flex-direction:column;
+  gap:12px;
+  padding:22px 26px 24px;
+}
+#game-shell .mp-teams-grid {
+  flex:1;
+  min-height:0;
+  overflow-y:auto;
+  display:grid;
+  grid-template-columns:1fr;
+  gap:12px;
+  align-content:start;
+  padding-right:4px;
+  scrollbar-width:thin;
+}
+#game-shell .mp-team-bank {
+  --team:var(--mp-blue);
+  background:var(--mp-well);
+  border:1px solid #3c423b;
+  box-shadow:inset 0 1px 14px #000c;
+  overflow:hidden;
+}
+#game-shell .mp-team-bank.enemy {
+  --team:var(--mp-orange);
+}
+#game-shell .mp-team-head {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  padding:8px 14px;
+  background:
+    linear-gradient(90deg, color-mix(in srgb, var(--team) 18%, transparent), transparent 76%),
+    linear-gradient(180deg, #272b28, #141716);
+  border-bottom:1px solid #3c423b;
+}
+#game-shell .mp-team-head h3 {
+  margin:0;
+  display:flex;
+  align-items:center;
+  gap:10px;
+  font-size:15px;
+  letter-spacing:2px;
+  color:var(--team);
+}
+#game-shell .mp-team-head h3 small {
+  font:700 12px/1 var(--v19-mono);
+  color:#d9d5c4;
+  letter-spacing:.6px;
+}
+#game-shell .mp-team-tools {
+  display:flex;
+  gap:6px;
+}
+#game-shell .mp-mini-btn {
+  min-height:28px;
+  padding:0 10px;
+  font-size:12px;
+}
+
+#game-shell .mp-seat-list {
+  display:flex;
+  flex-direction:column;
+}
+#game-shell .mp-seat-card {
+  display:grid;
+  grid-template-columns:30px minmax(120px, 1.35fr) minmax(110px, 1fr) 86px minmax(92px, auto);
+  align-items:center;
+  gap:10px;
+  min-height:54px;
+  padding:7px 14px;
+  border-bottom:1px solid rgba(130, 140, 120, 0.16);
+  transition:background .12s;
+}
+#game-shell .mp-seat-card:last-child {
+  border-bottom:0;
+}
+#game-shell .mp-seat-card:hover {
+  background:linear-gradient(90deg, color-mix(in srgb, var(--team) 11%, transparent), transparent 82%);
+}
+#game-shell .mp-seat-card.self {
+  background:linear-gradient(90deg, color-mix(in srgb, var(--team) 18%, transparent), rgba(20, 26, 24, 0.45));
+}
+#game-shell .mp-seat-num {
+  width:28px;
+  height:28px;
+  display:grid;
+  place-items:center;
+  font:800 13px/1 var(--v19-mono);
+  color:var(--team);
+  border:2px solid var(--team);
+  background:#0b1110;
+}
+#game-shell .mp-seat-card.self .mp-seat-num {
+  color:#081214;
+}
+#game-shell .mp-seat-who {
+  min-width:0;
+}
+#game-shell .mp-seat-name-line {
+  display:flex;
+  align-items:center;
+  gap:6px;
+  min-width:0;
+}
+#game-shell .mp-seat-name-line b {
+  font-size:14px;
+  color:#f2ead5;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+#game-shell .mp-seat-name-line b.muted,
+#game-shell .muted {
+  color:#7e877e;
+  font-weight:500;
+}
+#game-shell .mp-seat-conn {
+  width:7px;
+  height:7px;
+  border-radius:50%;
+  flex:none;
+}
+#game-shell .mp-seat-conn.on { background:#34d399; box-shadow:0 0 6px #34d399; }
+#game-shell .mp-seat-conn.off { background:#ef4444; }
+#game-shell .mp-crown {
+  color:#fbbf24;
+  font-size:13px;
+  flex:none;
+}
+#game-shell .mp-me-tag {
+  flex:none;
+  font-style:normal;
+  font-size:10.5px;
+  font-weight:800;
+  padding:1px 5px;
+  background:var(--team);
+  color:#091316;
+}
+#game-shell .mp-seat-race {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  min-width:0;
+}
+#game-shell .mp-seat-race-text {
+  display:flex;
+  flex-direction:column;
+  gap:1px;
+  min-width:0;
+}
+#game-shell .mp-seat-race-text span {
+  font-size:13px;
+  color:#e8e1cc;
+}
+#game-shell .mp-roster-chip {
+  font-size:10.5px;
+  color:#9ad0b8;
+  white-space:nowrap;
+}
+#game-shell .mp-seat-pill {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  padding:3px 8px;
+  font-size:11.5px;
+  font-weight:700;
+  border:1px solid #444d44;
+  white-space:nowrap;
+}
+#game-shell .mp-seat-pill.host { color:#fde68a; border-color:#9e7b36; background:#261e10; }
+#game-shell .mp-seat-pill.ready { color:#86efac; border-color:#3a7a51; background:#0f2618; }
+#game-shell .mp-seat-pill.wait { color:#d4cfc0; border-color:#595b52; background:#191c1a; }
+#game-shell .mp-seat-pill.cpu { color:#93d5fa; border-color:#3b698a; background:#10202e; }
+#game-shell .mp-seat-pill.empty { color:#7a8279; }
+#game-shell .mp-seat-acts {
+  display:flex;
+  justify-content:flex-end;
+  gap:5px;
+}
+#game-shell .mp-slot-btn {
+  min-height:30px;
+  padding:0 10px;
+  font-size:12px;
+  white-space:nowrap;
+}
+
+/* Self Quick Loadout Strip */
+#game-shell .mp-my-loadout {
+  flex:none;
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:10px 18px;
+  padding:10px 14px;
+  background:rgba(10, 14, 13, 0.85);
+  border:1px solid #4a4c40;
+}
+#game-shell .mp-my-loadout:empty {
+  display:none;
+}
+#game-shell .mp-loadout-group {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:7px;
+}
+#game-shell .mp-loadout-label {
+  font-size:12px;
+  color:var(--v19-gold);
+  letter-spacing:.6px;
+  white-space:nowrap;
+}
+#game-shell .mp-loadout-pills {
+  display:flex;
+  flex-wrap:wrap;
+  gap:5px;
+}
+#game-shell .mp-loadout-btn {
+  min-height:32px;
+  padding:0 11px;
+  font-size:12.5px;
+  gap:5px;
+}
+
+/* Right: Dedicated Room Chat Terminal */
+#game-shell .mp-chat-panel {
+  min-height:0;
+  display:flex;
+  flex-direction:column;
+  gap:8px;
+  padding:18px 20px 20px;
+}
+#game-shell .mp-chat-well {
+  flex:1;
+  min-height:0;
+  display:flex;
+  flex-direction:column;
+  padding:10px 12px;
+}
+#game-shell .mp-chat-log {
+  position:relative;
+  z-index:3;
+  flex:1;
+  min-height:0;
+  overflow-y:auto;
+  display:flex;
+  flex-direction:column;
+  gap:6px;
+  padding-right:4px;
+  font-size:12.5px;
+  line-height:1.5;
+  scrollbar-width:thin;
+}
+#game-shell .mp-chat-entry {
+  word-break:break-word;
+  color:#e7f2df;
+}
+#game-shell .mp-chat-entry time {
+  margin-right:6px;
+  font:600 10.5px/1 var(--v19-mono);
+  color:#6e8869;
+}
+#game-shell .mp-chat-entry.sys .mp-chat-text {
+  color:#a8d59a;
+}
+#game-shell .mp-chat-entry.ally .mp-chat-sender {
+  color:#8cd7fa;
+}
+#game-shell .mp-chat-entry.enemy .mp-chat-sender {
+  color:#ffac74;
+}
+#game-shell .mp-chat-form {
+  flex:none;
+  display:flex;
+  gap:7px;
+}
+#game-shell .mp-chat-form input {
+  flex:1;
+}
+#game-shell .mp-chat-send {
+  min-height:36px;
+  padding:0 16px;
+  flex:none;
+}
+
+/* Bottom Ignition Bar */
+#game-shell .mp-room-footer {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:10px 18px;
+  padding:11px 20px;
+}
+#game-shell .mp-footer-status {
+  flex:1;
+  min-width:220px;
+  display:flex;
+  flex-direction:column;
+  gap:3px;
+}
+#game-shell .mp-footer-summary {
+  font-size:14px;
+  color:var(--v19-green-hi);
+  letter-spacing:.6px;
+}
+#game-shell .mp-footer-summary.countdown {
+  color:#ffd978;
+  font-size:15.5px;
+  font-weight:800;
+  text-shadow:0 0 12px rgba(255, 190, 68, 0.45);
+}
+#game-shell .mp-footer-error {
+  font-size:12.5px;
+  color:#ffb49a;
+}
+#game-shell .mp-ignition-collar {
+  min-width:250px;
+}
+#game-shell .mp-ignition-btn {
+  min-height:44px;
+  font-size:15.5px;
+  letter-spacing:2.4px;
+  padding:0 26px;
+}
+
+/* ============================================================================
+ * Native Modal Dialogs (Create / Settings / Password / Seat Editor)
+ * ============================================================================ */
+#game-shell .mp-dialog {
+  margin:auto;
+  padding:0;
+  border:0;
+  background:none;
+  color:var(--v19-chalk);
+  max-width:95vw;
+  max-height:94vh;
+  pointer-events:auto;
+  box-shadow:0 24px 68px #000e;
+}
+#game-shell .mp-dialog::backdrop {
+  background:rgba(2, 6, 9, 0.78);
+  backdrop-filter:blur(6px);
+}
+#game-shell .mp-create-dialog { width:min(620px, 95vw); }
+#game-shell .mp-proposal-dialog { width:min(520px, 95vw); }
+#game-shell .mp-settings-dialog { width:min(500px, 95vw); }
+#game-shell .mp-pw-dialog { width:min(440px, 95vw); }
+#game-shell .mp-seat-dialog { width:min(520px, 95vw); }
+
+#game-shell .mp-proposal-crt {
+  padding:16px 20px;
+  display:flex;
+  flex-direction:column;
+  gap:7px;
+}
+#game-shell .mp-proposal-map {
+  position:relative;
+  z-index:3;
+  font-size:16px;
+  color:#ffe7b0;
+  letter-spacing:1px;
+}
+#game-shell .mp-proposal-roster,
+#game-shell .mp-proposal-accepted {
+  position:relative;
+  z-index:3;
+  font-size:13px;
+  color:var(--v19-green-hi);
+}
+#game-shell .mp-proposal-bar-wrap {
+  display:flex;
+  align-items:center;
+  gap:10px;
+}
+#game-shell .mp-proposal-bar {
+  flex:1;
+  height:10px;
+  background:#090d0b;
+  border:1px solid #6b5a38;
+  overflow:hidden;
+}
+#game-shell .mp-proposal-bar i {
+  display:block;
+  height:100%;
+  background:linear-gradient(90deg, #c6862a, #ffe08a);
+  box-shadow:0 0 10px rgba(248, 204, 102, 0.55);
+  transition:width .1s linear;
+}
+#game-shell .mp-proposal-timer {
+  min-width:48px;
+  text-align:right;
+  font:800 14px/1 var(--v19-mono);
+  color:#ffe4a0;
+}
+#game-shell .mp-proposal-accept {
+  min-width:148px;
+}
+
+#game-shell .mp-dialog-body {
+  display:flex;
+  flex-direction:column;
+  gap:14px;
+  padding:28px 34px 30px;
+}
+#game-shell .mp-dialog-head {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  padding-bottom:10px;
+  border-bottom:1px solid var(--mp-line);
+}
+#game-shell .mp-dialog-head h3 {
+  margin:0;
+  font-size:18px;
+  letter-spacing:2px;
+  color:var(--v19-gold);
+}
+#game-shell .mp-dialog-close {
+  min-height:32px;
+  width:34px;
+  padding:0;
+  font-size:19px;
+}
+#game-shell .mp-dialog-content {
+  display:flex;
+  flex-direction:column;
+  gap:12px;
+}
+#game-shell .mp-dialog-note {
+  margin:0;
+  font-size:14px;
+  color:#f0e9d4;
+}
+#game-shell .mp-dialog-sub {
+  margin:0;
+  font-size:12.5px;
+  color:#aab5a2;
+  line-height:1.5;
+}
+#game-shell .mp-form-row {
+  display:flex;
+  flex-direction:column;
+  gap:6px;
+}
+#game-shell .mp-form-label {
+  font-size:12.5px;
+  color:var(--v19-steel);
+  letter-spacing:.6px;
+}
+#game-shell .mp-btn-group {
+  display:flex;
+  flex-wrap:wrap;
+  gap:6px;
+}
+#game-shell .mp-seg-btn {
+  flex:1;
+  min-width:92px;
+  min-height:38px;
+  padding:0 10px;
+  font-size:13px;
+}
+#game-shell .mp-draft-map-box {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:10px;
+  padding:10px 12px;
+  background:#0a110f;
+  border:1px solid #495043;
+}
+#game-shell .mp-draft-map-info {
+  flex:1;
+  min-width:180px;
+  display:flex;
+  flex-direction:column;
+  gap:3px;
+}
+#game-shell .mp-draft-map-info strong {
+  font-size:14px;
+  color:#ffe7b4;
+}
+#game-shell .mp-draft-map-info small {
+  font-size:11.5px;
+  color:#9fb29a;
+}
+#game-shell .mp-draft-map-btns {
+  display:flex;
+  gap:6px;
+}
+#game-shell .mp-sm-btn {
+  min-height:32px;
+  padding:0 12px;
+  font-size:12px;
+}
+#game-shell .mp-checks-grid {
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:8px;
+}
+#game-shell .mp-check-card {
+  display:flex;
+  align-items:flex-start;
+  gap:9px;
+  padding:9px 11px;
+  background:#0c1210;
+  border:1px solid #3c433b;
+  cursor:pointer;
+}
+#game-shell .mp-check-card input[type="checkbox"] {
+  margin-top:3px;
+  accent-color:#e39b38;
+  width:15px;
+  height:15px;
+}
+#game-shell .mp-check-copy {
+  display:flex;
+  flex-direction:column;
+  gap:2px;
+}
+#game-shell .mp-check-copy b {
+  font-size:13px;
+  color:#f0e8d4;
+}
+#game-shell .mp-check-copy small {
+  font-size:11px;
+  color:#98a493;
+  line-height:1.35;
+}
+#game-shell .mp-inline-warn {
+  font-size:12px;
+  color:#ffb888;
+}
+#game-shell .mp-dialog-foot {
+  display:flex;
+  justify-content:flex-end;
+  gap:8px;
+  padding-top:10px;
+  border-top:1px solid var(--mp-line);
+}
+#game-shell .mp-dialog-foot .v19-btn {
+  min-height:38px;
+  padding:0 18px;
+}
+#game-shell .mp-danger-btn {
+  color:#ffae96;
+}
+
+/* Toast notification */
+#game-shell .mp-toast {
+  position:fixed;
+  top:68px;
+  left:50%;
+  transform:translateX(-50%);
+  z-index:80;
+  padding:9px 20px;
+  font-size:13px;
+  color:var(--v19-green-hi);
+  background:#06110be8;
+  pointer-events:none;
+}
+#game-shell .mp-toast.error {
+  color:#ffc1aa;
+}
+
+/* Map vault overlay host */
+#game-shell .mp-map-vault-host {
+  position:relative;
+  z-index:50;
+  pointer-events:auto;
+}
+
+/* Serverless P2P Frame-Sync Bar & Sync Mode Pills */
+#game-shell .mp-p2p-bar {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:10px 16px;
+  padding:10px 18px;
+}
+#game-shell .mp-p2p-copy {
+  display:flex;
+  flex-direction:column;
+  gap:3px;
+  min-width:220px;
+}
+#game-shell .mp-p2p-copy strong {
+  font-size:13.5px;
+  color:var(--v19-gold);
+  letter-spacing:.8px;
+}
+#game-shell .mp-p2p-copy small {
+  font-size:11.5px;
+  color:#aebca9;
+}
+#game-shell .mp-p2p-actions {
+  display:flex;
+  flex-wrap:wrap;
+  gap:8px;
+}
+#game-shell .mp-p2p-btn {
+  min-height:34px;
+  padding:0 14px;
+  font-size:12.5px;
+}
+#game-shell .mp-empty-actions {
+  display:flex;
+  flex-wrap:wrap;
+  justify-content:center;
+  gap:8px;
+  margin-top:6px;
+}
+#game-shell .mp-room-sub-line {
+  display:flex;
+  align-items:center;
+  gap:6px;
+}
+#game-shell .mp-sync-pill {
+  display:inline-flex;
+  align-items:center;
+  padding:1px 6px;
+  font-size:10.5px;
+  font-weight:700;
+  border:1px solid #485948;
+  color:#b7d9b0;
+  background:#0f1f14;
+}
+#game-shell .mp-sync-pill.lockstep {
+  border-color:#4b7999;
+  color:#9fe0ff;
+  background:#0d202d;
+}
+#game-shell .mp-flag-pill.state {
+  color:#c5e8b7;
+  border-color:#466d46;
+  background:#112316;
+}
+#game-shell .mp-flag-pill.lockstep {
+  color:#9fe0ff;
+  border-color:#46789c;
+  background:#102331;
+}
+#game-shell .mp-flag-pill.p2p {
+  color:#ffe09c;
+  border-color:#a67e36;
+  background:#281e0f;
+}
+#game-shell .mp-sync-hint {
+  font-size:11.5px;
+  color:#9fb29a;
+  line-height:1.4;
+  margin-top:2px;
+}
+
+/* P2P WebRTC Handshake Dialog */
+#game-shell .mp-p2p-dialog .mp-dialog-body {
+  width:min(580px, 92vw);
+}
+#game-shell .mp-p2p-step {
+  display:flex;
+  flex-direction:column;
+  gap:7px;
+  padding:10px 12px;
+  background:rgba(8, 13, 11, 0.78);
+  border:1px solid #3c463c;
+}
+#game-shell .mp-p2p-textarea {
+  width:100%;
+  box-sizing:border-box;
+  resize:vertical;
+  min-height:66px;
+  padding:8px 10px;
+  background:#060d0a;
+  border:1px solid #465446;
+  color:#d9f0cf;
+  font:600 11.5px/1.4 var(--v19-mono);
+  word-break:break-all;
+}
+#game-shell .mp-p2p-btn-row {
+  display:flex;
+  gap:8px;
+}
+#game-shell .mp-p2p-status {
+  padding:8px 10px;
+  font-size:12px;
+  color:#b6e6a8;
+  background:rgba(14, 34, 20, 0.85);
+  border:1px solid #3e754a;
+}
+#game-shell .mp-p2p-status.error {
+  color:#ffc2a8;
+  background:rgba(56, 20, 14, 0.85);
+  border-color:#a64d36;
+}
+
+/* Responsive Breakpoints */
+@media (max-width: 1180px) {
+  #game-shell .mp-room-body {
+    grid-template-columns:250px minmax(0, 1fr);
+    grid-template-rows:minmax(0, 1fr) 210px;
+  }
+  #game-shell .mp-chat-panel {
+    grid-column:1 / -1;
+  }
+  #game-shell .mp-room-table-head,
+  #game-shell .mp-room-row {
+    grid-template-columns:minmax(140px, 1.5fr) 82px 62px minmax(110px, 1fr) 62px 74px 110px;
+    gap:6px;
+    padding-inline:10px;
+  }
+}
+
+@media (max-width: 860px) {
+  #game-shell .mp-shell {
+    overflow-y:auto;
+  }
+  #game-shell .mp-room {
+    grid-template-rows:auto auto auto;
+    height:auto;
+  }
+  #game-shell .mp-room-body {
+    grid-template-columns:1fr;
+    grid-template-rows:auto auto 240px;
+  }
+  #game-shell .mp-radar-frame {
+    max-width:290px;
+    flex:none;
+  }
+  #game-shell .mp-room-table-head {
+    display:none;
+  }
+  #game-shell .mp-room-row {
+    grid-template-columns:1fr auto;
+    row-gap:6px;
+  }
+  #game-shell .mp-col-host,
+  #game-shell .mp-col-size,
+  #game-shell .mp-col-map,
+  #game-shell .mp-col-count,
+  #game-shell .mp-col-status {
+    font-size:12px;
+  }
+  #game-shell .mp-checks-grid {
+    grid-template-columns:1fr;
+  }
+  #game-shell .mp-seat-card {
+    grid-template-columns:26px minmax(90px, 1fr) auto auto;
+    row-gap:6px;
+  }
+  #game-shell .mp-seat-acts {
+    grid-column:1 / -1;
+    justify-content:flex-start;
+  }
+}

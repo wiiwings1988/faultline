@@ -4,7 +4,7 @@
 import {
   BufferGeometry, Color, Float32BufferAttribute, MathUtils, Mesh, Vector2,
 } from 'three'
-import {MeshStandardNodeMaterial} from 'three/webgpu'
+import {MeshBasicNodeMaterial, MeshStandardNodeMaterial} from 'three/webgpu'
 import {
   Fn,
   abs,
@@ -117,16 +117,20 @@ const lidMetalTsl = Fn(([ray, uvCoord, px, clock]) => {
   )
 })
 
-function makeLid(s, pod) {
-  const [x, y, z] = pod.cells[0]
-  const u = {
-    lidClock: uniform(0),
-    lidHover: uniform(0),
-    lidOpen: uniform(0),
-    lidAge: uniform(1),
-    lidCell: uniform(new Vector2()),
-    lidSpacing: uniform(new Vector2(Math.abs(x), Math.abs(z))),
-  }
+// The same moving aperture is used by the field, depth and shadow passes.
+// The mesh survives material substitution, so read the firing state from it.
+const lidState = new WeakMap()
+const lidParam = (key, initial) => uniform(initial).onObjectUpdate(({object}) => lidState.get(object)[key].value)
+const u = {
+  lidClock: lidParam('lidClock', 0),
+  lidHover: lidParam('lidHover', 0),
+  lidOpen: lidParam('lidOpen', 0),
+  lidAge: lidParam('lidAge', 1),
+  lidCell: lidParam('lidCell', new Vector2()),
+  lidSpacing: lidParam('lidSpacing', new Vector2()),
+}
+
+function lidNodes() {
   const aPlate = attribute('floatingPlate', 'float')
   const vLidFrame = varying(vec3(positionGeometry.x, positionGeometry.z, aPlate), 'vLidFrame')
 
@@ -137,17 +141,12 @@ function makeLid(s, pod) {
     return min(gap, activePort).sub(u.lidOpen.mul(0.034))
   }
 
-  const material = new MeshStandardNodeMaterial({
-    vertexColors: true,
-    roughness: 0.41,
-    metalness: 0.65,
-  })
-  material.positionNode = positionLocal.add(vec3(0.0, aPlate.mul(u.lidHover), 0.0))
-  material.maskNode = vLidFrame.z.lessThanEqual(0.5)
+  const positionNode = positionLocal.add(vec3(0.0, aPlate.mul(u.lidHover), 0.0))
+  const maskNode = vLidFrame.z.lessThanEqual(0.5)
     .or(u.lidOpen.lessThanEqual(0.001))
     .or(lidGap(vLidFrame.xy).greaterThanEqual(0.0))
 
-  material.outputNode = Fn(() => {
+  const outputNode = Fn(() => {
     const base = output
     const lidUV = vLidFrame.xy.div(0.135)
     const lidPx = min(float(0.42), max(length(dFdx(lidUV)), length(dFdy(lidUV))))
@@ -182,8 +181,24 @@ function makeLid(s, pod) {
     return vec4(select(vLidFrame.z.greaterThan(0.5), mirrorCol, base.rgb), base.a)
   })()
 
+  return {positionNode, maskNode, outputNode}
+}
+
+const nodes = lidNodes()
+function makeLid(s, pod) {
+  const [x, y, z] = pod.cells[0]
+  const state = {
+    lidClock: {value: 0}, lidHover: {value: 0}, lidOpen: {value: 0}, lidAge: {value: 1},
+    lidCell: {value: new Vector2()}, lidSpacing: {value: new Vector2(Math.abs(x), Math.abs(z))},
+  }
+  const material = new MeshStandardNodeMaterial({vertexColors: true, roughness: 0.41, metalness: 0.65})
+  Object.assign(material, nodes)
   hardware ??= cassette()
   const mesh = new Mesh(hardware, material)
+  lidState.set(mesh, state)
+  mesh.customDepthMaterial = new MeshBasicNodeMaterial({colorWrite: false, fog: false, toneMapped: false})
+  mesh.customDepthMaterial.positionNode = nodes.positionNode
+  mesh.customDepthMaterial.maskNode = nodes.maskNode
   mesh.name = s.sign < 0 ? '04A.MirrorLid.R' : '04A.MirrorLid.L'
   mesh.position.copy(s.start)
   mesh.position.y += y + stowed
@@ -192,7 +207,7 @@ function makeLid(s, pod) {
   mesh.renderOrder = RENDER_ORDER.OPAQUE_WORLD
   mesh.raycast = () => {}
   s.module.add(mesh)
-  return {s, u, mesh, y0: mesh.position.y}
+  return {s, u: state, mesh, y0: mesh.position.y}
 }
 
 export class FloatingLids {

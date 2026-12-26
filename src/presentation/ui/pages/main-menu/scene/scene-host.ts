@@ -6,6 +6,7 @@ import type {
   MenuDefenseSessionPort,
 } from '../../../../../application/contracts.ts'
 import type {MainMenuWeather} from '../../../types.ts'
+import {graphicsQuality, type GraphicsQualityProfile} from '../../../../quality.ts'
 
 const SCENE_PACK_ID = 'presentation/ui/pages/main-menu/scene/packs/faultline-03-diorama.js'
 const DEFENSE_DIRECTOR_ID = 'presentation/stage/main-menu-defense.js'
@@ -23,7 +24,7 @@ type ScenePackInstance = {
   whenDefenseReady?(): Promise<void>
   resetClock?(): void
   setPaused?(paused: boolean): void
-  draw(args: MainMenuSceneFrameArgs & {width: number, height: number}): void
+  draw(args: MainMenuSceneFrameArgs & {width: number, height: number, quality?: GraphicsQualityProfile}): void
   dispose(): void
 }
 
@@ -81,6 +82,17 @@ export class MainMenuSceneHost {
   private failed = false
   private active = false
   private disposed = false
+  private cachedWidth = 0
+  private cachedHeight = 0
+  private lastTickAt = 0
+  private resizeObserver: ResizeObserver | null = null
+  private readonly onWindowResize = () => { this.measureSize() }
+
+  private measureSize(): void {
+    const rect = this.element.getBoundingClientRect()
+    this.cachedWidth = Math.max(1, rect.width || window.innerWidth || 1280)
+    this.cachedHeight = Math.max(1, rect.height || window.innerHeight || 720)
+  }
 
   constructor(
     chunkLoader: ChunkLoaderPort,
@@ -159,16 +171,28 @@ export class MainMenuSceneHost {
   attach(container: HTMLElement): void {
     if (this.disposed) return
     this.active = true
+    this.lastTickAt = 0
+    graphicsQuality.resetWatchdog(4200)
     this.element.hidden = false
     this.instance?.setPaused?.(false)
     this.instance?.resetClock?.()
     if (this.element.parentElement !== container) {
       container.prepend(this.element)
     }
+    this.measureSize()
+    window.addEventListener('resize', this.onWindowResize)
+    if (!this.resizeObserver && typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.measureSize())
+      this.resizeObserver.observe(this.element)
+    }
   }
 
   pauseAndDetach(): void {
     this.active = false
+    this.lastTickAt = 0
+    window.removeEventListener('resize', this.onWindowResize)
+    this.resizeObserver?.disconnect()
+    this.resizeObserver = null
     this.instance?.setPaused?.(true)
     this.element.hidden = true
     this.element.remove()
@@ -176,12 +200,15 @@ export class MainMenuSceneHost {
 
   tick(args: MainMenuSceneFrameArgs): void {
     if (!this.active || this.disposed || this.loading || this.failed || !this.instance) return
-    const rect = this.element.getBoundingClientRect()
-    const width = Math.max(1, rect.width || window.innerWidth || 1280)
-    const height = Math.max(1, rect.height || window.innerHeight || 720)
+    if (this.cachedWidth <= 0 || this.cachedHeight <= 0) this.measureSize()
+    if (this.lastTickAt > 0 && args.now > this.lastTickAt) {
+      graphicsQuality.recordFrame(args.now - this.lastTickAt, this.element.dataset.ready === 'true')
+    }
+    this.lastTickAt = args.now
     this.instance.draw({
-      width,
-      height,
+      width: this.cachedWidth,
+      height: this.cachedHeight,
+      quality: graphicsQuality.profile,
       ...args,
     })
   }
@@ -190,6 +217,9 @@ export class MainMenuSceneHost {
     if (this.disposed) return
     this.disposed = true
     this.active = false
+    window.removeEventListener('resize', this.onWindowResize)
+    this.resizeObserver?.disconnect()
+    this.resizeObserver = null
     this.instance?.dispose()
     this.instance = null
     try {

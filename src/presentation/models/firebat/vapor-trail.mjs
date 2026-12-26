@@ -1,5 +1,5 @@
 import {DynamicDrawUsage,InstancedMesh,Matrix4,Vector3} from 'three'
-import {cloudMaterial} from '../../effects/cloud.mjs'
+import {cloudMaterial, releaseCloudMaterial} from '../../effects/cloud.mjs'
 import {RENDER_ORDER} from '../../render-order.mjs'
 
 // One draw per venting suit. Alternate outlets and reuse a bounded pool.
@@ -109,7 +109,7 @@ export class VaporTrail {
   }
   dispose() {
     this.mesh.removeFromParent()
-    this.mesh.material.dispose()
+    releaseCloudMaterial(this.mesh.material)
     this.mesh.dispose()
   }
 }

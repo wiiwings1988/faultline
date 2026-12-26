@@ -31,6 +31,8 @@
 
 ### 01V 普通退场和越崖
 
+2026-12-26，背包火焰网格标记 `userData.skipRemains`，随骨架运动，保留自己的体积材质和淡出时间。改动死亡外观时须保留该标记，避免残骸材质覆盖火焰。见[制作卡及主入口实测](../../../../docs/units/sc2_reaper/README.md#siege-20261226)。
+
 [普通阵亡](../../../../src/presentation/models/reaper/power-loss.mjs)停止推进并从最后一帧交接姿势。[背包火焰](../../../../src/presentation/models/reaper/pack-fire.mjs)跟随胸背安装点，复用公共体积噪声，独立于爆炸和焦化。地面用 0.19 秒混入长倒地片段，重新取装甲支撑面。空中保留原展翼骨架，围绕机体重心翻落，按各刚性零件的包围盒处理触地，脱离的翼炮独立下坠。爆炸与其余死因仍走 [ReaperFall](../../../../src/presentation/models/reaper/fall.mjs)。
 
 01V 开始支持单层干崖的明确起落点。原三段跳跃只留作对照，默认跨越方式见上方 01X。

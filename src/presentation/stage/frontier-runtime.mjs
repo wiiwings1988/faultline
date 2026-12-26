@@ -24,6 +24,10 @@ const ROLE_NAMES = {hero: '远征队长(英雄)', marine: '机枪兵', firebat: 
 const ENEMY_NAMES = {runner: '轻型突进群', breacher: '重型破障虫', spitter: '远程酸液虫'}
 const fmt = value => Number.isFinite(value) ? Number(value.toFixed(1)).toLocaleString('zh-CN') : '—'
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
+const SHARED_FX_RING_GEO = new T.RingGeometry(12, 18, 32).rotateX(-Math.PI / 2)
+SHARED_FX_RING_GEO.userData.shared = true
+const SHARED_FX_PUFF_GEO = new T.IcosahedronGeometry(6, 0)
+SHARED_FX_PUFF_GEO.userData.shared = true
 
 function emptyStageFrame(tick, map) {
   return {tick, entities: [], fx: [], money: 0, pop: 0, cap: 0, kills: 0, winner: null, map}
@@ -31,11 +35,11 @@ function emptyStageFrame(tick, map) {
 
 function terrainRing(center, radius, color, heightAt) {
   const base = heightAt(center.x, center.y)
-  const points = Array.from({length: 64}, (_, i) => {
-    const a = i / 64 * Math.PI * 2, x = Math.cos(a) * radius, z = Math.sin(a) * radius
+  const points = Array.from({length: 65}, (_, i) => {
+    const a = (i % 64) / 64 * Math.PI * 2, x = Math.cos(a) * radius, z = Math.sin(a) * radius
     return new T.Vector3(x, heightAt(center.x + x, center.y + z) - base + 1.4, z)
   })
-  return new T.LineLoop(
+  return new T.Line(
     new T.BufferGeometry().setFromPoints(points),
     new T.LineBasicMaterial({color, transparent: true, opacity: .78, depthWrite: false}),
   )
@@ -81,9 +85,10 @@ function makeGhost(group) {
   }))
   mesh.visible = false
   group.add(mesh)
-  const border = new T.LineLoop(new T.BufferGeometry().setFromPoints([
+  const border = new T.Line(new T.BufferGeometry().setFromPoints([
     new T.Vector3(-.5, 0, -.5), new T.Vector3(.5, 0, -.5),
     new T.Vector3(.5, 0, .5), new T.Vector3(-.5, 0, .5),
+    new T.Vector3(-.5, 0, -.5),
   ]), new T.LineBasicMaterial({color: 0xa9ffca}))
   border.position.y = .85
   border.visible = false
@@ -210,7 +215,14 @@ export async function startFrontier({
 
   const panel = createPanel(host)
   const stateEls = new Map([...panel.querySelectorAll('[data-stat]')].map(el => [el.dataset.stat, el]))
+  const statPrev = new Map()
   const read = key => panel.querySelector('[data-read="' + key + '"]')
+  const buildHintEl = read('build-hint')
+  const buildCardsEl = read('build-cards')
+  const modeTagEl = read('mode-tag')
+  const modeToggleBtn = panel.querySelector('[data-action=mode-toggle]')
+  const pauseBtn = panel.querySelector('[data-action=pause]')
+  const tabButtons = [...panel.querySelectorAll('[data-tab]')]
   const eventText = panel.querySelector('.fd-event')
   const tags = document.createElement('div')
   tags.className = 'fd-tags'
@@ -246,6 +258,15 @@ export async function startFrontier({
 
   const instances = new Map()
   const hpBars = new Map()
+  const validScratch = new Set()
+  const validHpScratch = new Set()
+  const priorMaps = {
+    trucks: new Map(),
+    residents: new Map(),
+    squad: new Map(),
+    garrison: new Map(),
+    enemies: new Map(),
+  }
   const activeFx = []
   const seenFxIds = new Set()
   const keyPressed = new Set()
@@ -256,6 +277,8 @@ export async function startFrontier({
   let raf = 0, last = performance.now(), match = null, disposed = false
   let stageTick = -1, lastWeatherSig = '', guide = null, guideKey = '', guideHidden = false
   let dismissedModalKey = '', lastRightSig = '', lastWaveSig = ''
+  let lastDeckSig = '', lastGhostSig = '', ghostsVisible = false, lastMapSig = ''
+  const markerTagState = {hidden: true, x: NaN, y: NaN, text: ''}
 
   const mapCanvas = panel.querySelector('.fd-map-canvas')
   const mapContext = mapCanvas.getContext('2d')
@@ -291,7 +314,11 @@ export async function startFrontier({
       if (entry) releaseInstance(entry)
       const visual = factory.create(kind, team)
       root.add(visual.root)
-      entry = {kind, visual, tag: makeTag ? tagFor(key) : null, zone: null, contact: null, ring: null}
+      entry = {
+        kind, visual, tag: makeTag ? tagFor(key) : null,
+        tagState: makeTag ? {hidden: null, x: NaN, y: NaN, text: '', state: '', selected: '', source: '', poi: '', danger: ''} : null,
+        zone: null, contact: null, ring: null,
+      }
       instances.set(key, entry)
     }
     return entry
@@ -305,40 +332,59 @@ export async function startFrontier({
     item.tag?.remove()
   }
 
-  function positionTag(entry, p, height, text, attrs = {}) {
+  function positionTag(entry, p, height, text, attrs = {}, vw = window.innerWidth, vh = window.innerHeight) {
     if (!entry.tag) return
+    const st = entry.tagState ?? (entry.tagState = {hidden: null, x: NaN, y: NaN, text: '', state: '', selected: '', source: '', poi: '', danger: ''})
     const w = world(p), q = stage.camera.project(w.x, w.y, height)
-    const onScreen = q.x >= -40 && q.x <= window.innerWidth + 40 && q.y >= -40 && q.y <= window.innerHeight + 40
-    entry.tag.hidden = !onScreen
+    const onScreen = q.x >= -40 && q.x <= vw + 40 && q.y >= -40 && q.y <= vh + 40
+    if (st.hidden !== !onScreen) {
+      entry.tag.hidden = !onScreen
+      st.hidden = !onScreen
+    }
     if (!onScreen) return
-    entry.tag.style.left = q.x + 'px'
-    entry.tag.style.top = q.y + 'px'
-    entry.tag.textContent = text
-    entry.tag.dataset.state = attrs.state ?? ''
-    entry.tag.dataset.selected = String(!!attrs.selected)
-    entry.tag.dataset.source = String(!!attrs.source)
-    entry.tag.dataset.poi = String(!!attrs.poi)
-    entry.tag.dataset.danger = String(!!attrs.danger)
+    const rx = Math.round(q.x * 2) * .5
+    const ry = Math.round(q.y * 2) * .5
+    if (rx !== st.x) { entry.tag.style.left = rx + 'px'; st.x = rx }
+    if (ry !== st.y) { entry.tag.style.top = ry + 'px'; st.y = ry }
+    if (text !== st.text) { entry.tag.textContent = text; st.text = text }
+    const sState = attrs.state ?? ''
+    const sSel = String(!!attrs.selected)
+    const sSrc = String(!!attrs.source)
+    const sPoi = String(!!attrs.poi)
+    const sDng = String(!!attrs.danger)
+    if (sState !== st.state) { entry.tag.dataset.state = sState; st.state = sState }
+    if (sSel !== st.selected) { entry.tag.dataset.selected = sSel; st.selected = sSel }
+    if (sSrc !== st.source) { entry.tag.dataset.source = sSrc; st.source = sSrc }
+    if (sPoi !== st.poi) { entry.tag.dataset.poi = sPoi; st.poi = sPoi }
+    if (sDng !== st.danger) { entry.tag.dataset.danger = sDng; st.danger = sDng }
   }
 
-  function updateHpBar(key, p, height, hp, maxHp, team, role = '') {
-    let el = hpBars.get(key)
-    if (!el) {
-      el = document.createElement('div')
+  function updateHpBar(key, p, height, hp, maxHp, team, role = '', vw = window.innerWidth, vh = window.innerHeight) {
+    let bar = hpBars.get(key)
+    if (!bar) {
+      const el = document.createElement('div')
       el.className = 'fd-hpbar'
-      el.append(document.createElement('i'))
+      const fill = document.createElement('i')
+      el.append(fill)
       tags.append(el)
-      hpBars.set(key, el)
+      bar = {el, fill, hidden: null, x: NaN, y: NaN, team: '', role: '', pct: -1}
+      hpBars.set(key, bar)
     }
     const w = world(p), q = stage.camera.project(w.x, w.y, height)
-    const onScreen = q.x >= -30 && q.x <= window.innerWidth + 30 && q.y >= -30 && q.y <= window.innerHeight + 30
-    el.hidden = !onScreen
+    const onScreen = q.x >= -30 && q.x <= vw + 30 && q.y >= -30 && q.y <= vh + 30
+    if (bar.hidden !== !onScreen) {
+      bar.el.hidden = !onScreen
+      bar.hidden = !onScreen
+    }
     if (!onScreen) return
-    el.style.left = q.x + 'px'
-    el.style.top = q.y + 'px'
-    el.dataset.team = team
-    el.dataset.role = role
-    el.firstChild.style.width = `${Math.max(0, Math.min(100, (hp / Math.max(1, maxHp)) * 100))}%`
+    const rx = Math.round(q.x * 2) * .5
+    const ry = Math.round(q.y * 2) * .5
+    if (rx !== bar.x) { bar.el.style.left = rx + 'px'; bar.x = rx }
+    if (ry !== bar.y) { bar.el.style.top = ry + 'px'; bar.y = ry }
+    if (team !== bar.team) { bar.el.dataset.team = team; bar.team = team }
+    if (role !== bar.role) { bar.el.dataset.role = role; bar.role = role }
+    const pct = Math.round(Math.max(0, Math.min(100, (hp / Math.max(1, maxHp)) * 100)) * 2) * .5
+    if (pct !== bar.pct) { bar.fill.style.width = `${pct}%`; bar.pct = pct }
   }
 
   function spawnFxVisual(ev, now) {
@@ -347,7 +393,7 @@ export async function startFrontier({
     if (ev.kind === 'command' || ev.kind === 'breach' || ev.kind === 'loot' || ev.kind === 'order') {
       const color = ev.kind === 'breach' ? 0xff6247 : ev.kind === 'order' ? 0x74f0ff : 0xffd369
       const ring = new T.Mesh(
-        new T.RingGeometry(12, 18, 32).rotateX(-Math.PI / 2),
+        SHARED_FX_RING_GEO,
         new T.MeshBasicMaterial({color, transparent: true, opacity: .9, side: T.DoubleSide, depthWrite: false}),
       )
       ring.position.set(ev.x, localHeight(ev.x, ev.y) + 2.2, ev.y)
@@ -364,7 +410,7 @@ export async function startFrontier({
     }
     if (ev.kind === 'hit') {
       const puff = new T.Mesh(
-        new T.IcosahedronGeometry(6, 0),
+        SHARED_FX_PUFF_GEO,
         new T.MeshBasicMaterial({color: 0xffb35c, transparent: true, opacity: .9}),
       )
       puff.position.set(ev.tx, y1, ev.ty)
@@ -395,7 +441,7 @@ export async function startFrontier({
       const item = activeFx[i]
       const age = (now - item.born) / 1000
       if (age >= item.life) {
-        item.mesh.geometry.dispose()
+        if (!item.mesh.geometry.userData?.shared) item.mesh.geometry.dispose()
         item.mesh.material.dispose()
         item.mesh.removeFromParent()
         activeFx.splice(i, 1)
@@ -408,9 +454,21 @@ export async function startFrontier({
   const liveTime = now => frame ? Math.max(0, frame.time ?? frame.tick / 20) +
     (paused ? 0 : Math.min(.05, Math.max(0, now - frameAt) / 1000)) : 0
 
-  function interpolate(list, old, alpha, id) {
-    const to = list.find(item => item.id === id)
-    const from = old?.find(item => item.id === id)
+  function rebuildPriorMaps(prev) {
+    priorMaps.trucks.clear()
+    priorMaps.residents.clear()
+    priorMaps.squad.clear()
+    priorMaps.garrison.clear()
+    priorMaps.enemies.clear()
+    if (!prev) return
+    for (const item of prev.trucks ?? []) priorMaps.trucks.set(item.id, item)
+    for (const item of prev.residents ?? []) priorMaps.residents.set(item.id, item)
+    for (const item of prev.squad?.members ?? []) priorMaps.squad.set(item.id, item)
+    for (const item of prev.garrisonUnits ?? []) priorMaps.garrison.set(item.id, item)
+    for (const item of prev.enemies ?? []) priorMaps.enemies.set(item.id, item)
+  }
+
+  function interpolateFrom(to, from, alpha) {
     if (!from || !to) return to
     return {...to, x: from.x + (to.x - from.x) * alpha, y: from.y + (to.y - from.y) * alpha, moving: to.moving || distance(from, to) > .01}
   }
@@ -419,8 +477,12 @@ export async function startFrontier({
     if (!frame) return
     const time = liveTime(now)
     const alpha = paused ? 1 : Math.min(1, Math.max(0, now - frameAt) / 50)
-    const valid = new Set()
-    const validHp = new Set()
+    const vw = window.innerWidth
+    const vh = window.innerHeight
+    const valid = validScratch
+    const validHp = validHpScratch
+    valid.clear()
+    validHp.clear()
 
     function show(key, kind, e, move, tag, height = 0, angle = 0, team = 0, attrs = {}) {
       valid.add(key)
@@ -437,7 +499,7 @@ export async function startFrontier({
         item.zone = terrainRing(move, e.r, col, localHeight)
         item.visual.root.add(item.zone)
       }
-      if (tag) positionTag(item, move, height, tag, attrs)
+      if (tag) positionTag(item, move, height, tag, attrs, vw, vh)
       return item
     }
 
@@ -488,7 +550,7 @@ export async function startFrontier({
         entry = {kind: 'zone', visual: {root: ring, update() {}, dispose() { ring.geometry.dispose(); ring.material.dispose(); ring.removeFromParent() }}, tag, zone: null, contact: null, ring: null}
         instances.set(key, entry)
       }
-      positionTag(entry, z, 14, `${z.name} · 守军 ${z.present}/${z.target}`)
+      positionTag(entry, z, 14, `${z.name} · 守军 ${z.present}/${z.target}`, {}, vw, vh)
     }
 
     // Buildings
@@ -506,7 +568,7 @@ export async function startFrontier({
       })
       if (b.state !== 'ruined' && b.state !== 'construction' && b.hp < b.maxHp) {
         validHp.add('b:' + b.id)
-        updateHpBar('b:' + b.id, b, b.kind === 'hq' ? 68 : 34, b.hp, b.maxHp, 'ally')
+        updateHpBar('b:' + b.id, b, b.kind === 'hq' ? 68 : 34, b.hp, b.maxHp, 'ally', '', vw, vh)
       }
       if (b.state === 'construction') {
         const scvPos = {x: b.x + b.width / 2 + 16, y: b.y + b.height / 2 + 10}
@@ -516,13 +578,13 @@ export async function startFrontier({
 
     // Trucks & Residents & Ship
     for (const truck of frame.trucks) {
-      const move = interpolate(frame.trucks, prior?.trucks, alpha, truck.id) ?? truck
+      const move = interpolateFrom(truck, priorMaps.trucks.get(truck.id), alpha) ?? truck
       const dx = (truck.targetX ?? truck.x) - truck.x, dy = (truck.targetY ?? truck.y) - truck.y
       show('t:' + truck.id, 'hauler', truck, move, null, 0, Math.abs(dx) + Math.abs(dy) > .1 ? Math.atan2(dx, dy) : 0)
     }
     for (const resident of frame.residents) {
-      const move = interpolate(frame.residents, prior?.residents, alpha, resident.id) ?? resident
-      const old = prior?.residents.find(r => r.id === resident.id)
+      const old = priorMaps.residents.get(resident.id)
+      const move = interpolateFrom(resident, old, alpha) ?? resident
       const angle = old && distance(old, resident) > 0.01 ? Math.atan2(resident.x - old.x, resident.y - old.y) : 0
       show('r:' + resident.id, 'civilian', {...resident, moving: move.moving}, move, null, 0, angle)
     }
@@ -537,7 +599,7 @@ export async function startFrontier({
     // Squad Units
     for (const u of frame.squad?.members ?? []) {
       if (u.downed) continue
-      const move = interpolate(frame.squad.members, prior?.squad?.members, alpha, u.id) ?? u
+      const move = interpolateFrom(u, priorMaps.squad.get(u.id), alpha) ?? u
       const item = show('u:' + u.id, u.role, u, move, u.role === 'hero' ? `★ 队长 Lv.${frame.squad.heroLevel}` : null, 42, Math.PI / 2 - u.angle, 0, {selected: squadSelected})
       if (squadSelected && !item.ring) {
         item.ring = terrainRing({x: 0, y: 0}, u.role === 'hero' ? 20 : 15, 0x70ecff, () => 0)
@@ -546,27 +608,27 @@ export async function startFrontier({
       if (item.ring) item.ring.visible = squadSelected
       if (u.role === 'hero' || u.hp < u.maxHp) {
         validHp.add('u:' + u.id)
-        updateHpBar('u:' + u.id, move, 34, u.hp, u.maxHp, 'ally', u.role)
+        updateHpBar('u:' + u.id, move, 34, u.hp, u.maxHp, 'ally', u.role, vw, vh)
       }
     }
 
     // Garrison Units
     for (const u of frame.garrisonUnits ?? []) {
-      const move = interpolate(frame.garrisonUnits, prior?.garrisonUnits, alpha, u.id) ?? u
+      const move = interpolateFrom(u, priorMaps.garrison.get(u.id), alpha) ?? u
       show('u:' + u.id, u.role, u, move, null, 36, Math.PI / 2 - u.angle, 0)
       if (u.hp < u.maxHp) {
         validHp.add('u:' + u.id)
-        updateHpBar('u:' + u.id, move, 32, u.hp, u.maxHp, 'ally')
+        updateHpBar('u:' + u.id, move, 32, u.hp, u.maxHp, 'ally', '', vw, vh)
       }
     }
 
     // Enemies
     for (const e of frame.enemies ?? []) {
-      const move = interpolate(frame.enemies, prior?.enemies, alpha, e.id) ?? e
+      const move = interpolateFrom(e, priorMaps.enemies.get(e.id), alpha) ?? e
       const tag = e.role === 'breacher' ? '重型破障虫' : null
       show('e:' + e.id, e.role, e, move, tag, 54, Math.PI / 2 - e.angle, 1, {danger: e.role === 'breacher'})
       validHp.add('e:' + e.id)
-      updateHpBar('e:' + e.id, move, e.role === 'breacher' ? 48 : 30, e.hp, e.maxHp, 'enemy', e.role)
+      updateHpBar('e:' + e.id, move, e.role === 'breacher' ? 48 : 30, e.hp, e.maxHp, 'enemy', e.role, vw, vh)
     }
 
     // Ephemeral Combat FX
@@ -582,8 +644,8 @@ export async function startFrontier({
     for (const [key, item] of instances) {
       if (!valid.has(key)) { releaseInstance(item); instances.delete(key) }
     }
-    for (const [key, el] of hpBars) {
-      if (!validHp.has(key)) { el.remove(); hpBars.delete(key) }
+    for (const [key, bar] of hpBars) {
+      if (!validHp.has(key)) { bar.el.remove(); hpBars.delete(key) }
     }
   }
 
@@ -611,10 +673,20 @@ export async function startFrontier({
   }
 
   function updateGhost() {
-    for (const g of ghosts) { g.mesh.visible = false; g.border.visible = false }
-    if (!chosen || !cursor || !frame) return
+    if (!chosen || !cursor || !frame) {
+      if (ghostsVisible) {
+        for (const g of ghosts) { g.mesh.visible = false; g.border.visible = false }
+        ghostsVisible = false
+      }
+      lastGhostSig = ''
+      return
+    }
     const d = defs[chosen]
     if (chosen === 'wall' && wallDragStart) {
+      const sig = `drag|${Math.round(wallDragStart.x)}:${Math.round(wallDragStart.y)}|${Math.round(cursor.x)}:${Math.round(cursor.y)}|${Math.floor(frame.stock.material)}|${frame.buildings.length}|${frame.tick}`
+      if (sig === lastGhostSig) return
+      lastGhostSig = sig
+      for (const g of ghosts) { g.mesh.visible = false; g.border.visible = false }
       const pts = wallLinePoints(wallDragStart, cursor, ghosts.length)
       let okCount = 0
       pts.forEach((pt, idx) => {
@@ -625,13 +697,19 @@ export async function startFrontier({
         if (valid) okCount++
         setGhostSlot(ghosts[idx], pt, d.width, d.height, valid)
       })
-      read('build-hint').textContent = `连续拖拽筑墙：${okCount}/${pts.length} 段有效（耗 ${okCount * d.cost} 建材）· 松开左键确认 · 右键取消`
+      ghostsVisible = pts.length > 0
+      buildHintEl.textContent = `连续拖拽筑墙：${okCount}/${pts.length} 段有效（耗 ${okCount * d.cost} 建材）· 松开左键确认 · 右键取消`
       return
     }
     const pt = snapBuildPoint(chosen, cursor.x, cursor.y)
+    const sig = `one|${chosen}|${pt.x}:${pt.y}|${Math.floor(frame.stock.material)}|${Math.floor(frame.stock.alloy)}|${Math.floor(frame.stock.heavy)}|${frame.buildings.length}|${frame.tick}`
+    if (sig === lastGhostSig) return
+    lastGhostSig = sig
+    for (const g of ghosts) { g.mesh.visible = false; g.border.visible = false }
     const result = previewPlacement(frame, chosen, pt.x, pt.y)
     setGhostSlot(ghosts[0], pt, d.width, d.height, result.ok)
-    read('build-hint').textContent = `放置：${d.name} · ${result.ok ? (d.dragLine ? '点击或按住拖拽连续筑墙' : '左键确认 · 右键/Esc取消') : (result.reason ?? '无法部署')}`
+    ghostsVisible = true
+    buildHintEl.textContent = `放置：${d.name} · ${result.ok ? (d.dragLine ? '点击或按住拖拽连续筑墙' : '左键确认 · 右键/Esc取消') : (result.reason ?? '无法部署')}`
   }
 
   function notify(message, error = false) {
@@ -641,19 +719,27 @@ export async function startFrontier({
 
   function renderBuildDeck() {
     const tab = TABS.find(t => t.id === activeTab) ?? TABS[0]
-    for (const btn of panel.querySelectorAll('[data-tab]')) {
+    let affordBits = 0
+    for (let i = 0; i < tab.keys.length; i++) {
+      const d = defs[tab.keys[i]]
+      const ok = !frame || (frame.stock.material >= d.cost && frame.stock.alloy >= d.alloyCost && frame.stock.heavy >= d.heavyCost)
+      if (ok) affordBits |= (1 << i)
+    }
+    const sig = `${tab.id}|${chosen ?? ''}|${guide?.kind ?? ''}|${affordBits}`
+    if (sig === lastDeckSig) return
+    lastDeckSig = sig
+    for (const btn of tabButtons) {
       btn.dataset.active = String(btn.dataset.tab === tab.id)
     }
-    const container = read('build-cards')
-    container.dataset.cols = String(tab.keys.length)
-    container.replaceChildren(...tab.keys.map((kind, i) => {
+    buildCardsEl.dataset.cols = String(tab.keys.length)
+    buildCardsEl.replaceChildren(...tab.keys.map((kind, i) => {
       const d = defs[kind]
       const btn = document.createElement('button')
       btn.type = 'button'
       btn.dataset.build = kind
       btn.dataset.active = String(chosen === kind)
       btn.dataset.recommended = String(guide?.kind === kind)
-      const ok = !frame || (frame.stock.material >= d.cost && frame.stock.alloy >= d.alloyCost && frame.stock.heavy >= d.heavyCost)
+      const ok = Boolean(affordBits & (1 << i))
       btn.dataset.affordable = String(ok)
       btn.innerHTML = `<b>${i + 1} · ${d.name}</b><em>${costText(d)}</em><small>${d.description}</small>`
       return btn
@@ -898,7 +984,11 @@ export async function startFrontier({
 
   function drawGuideMarker(now) {
     const point = guideHidden || chosen ? null : guide?.point
-    if (!point) { marker.visible = false; markerTag.hidden = true; return }
+    if (!point) {
+      marker.visible = false
+      if (!markerTagState.hidden) { markerTag.hidden = true; markerTagState.hidden = true }
+      return
+    }
     const key = `${point.x}:${point.y}:${guide.kind}`
     if (markerKey !== key) {
       markerKey = key
@@ -910,14 +1000,21 @@ export async function startFrontier({
     marker.position.set(point.x, localHeight(point.x, point.y), point.y)
     markerRing.material.opacity = .72 + .24 * Math.sin(now * .005)
     const p = world(point), screen = stage.camera.project(p.x, p.y, 10)
-    markerTag.hidden = false
-    markerTag.style.left = screen.x + 'px'
-    markerTag.style.top = screen.y + 'px'
-    markerTag.textContent = '建议位置 · ' + defs[guide.kind].name
+    if (markerTagState.hidden) { markerTag.hidden = false; markerTagState.hidden = false }
+    const rx = Math.round(screen.x * 2) * .5
+    const ry = Math.round(screen.y * 2) * .5
+    if (rx !== markerTagState.x) { markerTag.style.left = rx + 'px'; markerTagState.x = rx }
+    if (ry !== markerTagState.y) { markerTag.style.top = ry + 'px'; markerTagState.y = ry }
+    const label = '建议位置 · ' + defs[guide.kind].name
+    if (label !== markerTagState.text) { markerTag.textContent = label; markerTagState.text = label }
   }
 
   function drawMap() {
     if (!frame || !mapContext) return
+    const bounds = stage.camera.bounds()
+    const mapSig = `${frame.tick}|${Math.round(bounds.x)}|${Math.round(bounds.y)}|${Math.round(bounds.w)}|${Math.round(bounds.h)}`
+    if (mapSig === lastMapSig) return
+    lastMapSig = mapSig
     const g = mapContext, w = mapCanvas.width, h = mapCanvas.height
     const sx = w / mapWidth, sy = h / mapHeight
     g.drawImage(mapBase, 0, 0)
@@ -940,14 +1037,19 @@ export async function startFrontier({
     for (const u of frame.garrisonUnits ?? []) dot(u, 2.2, '#6baeff')
     for (const u of frame.squad?.members ?? []) if (!u.downed) dot(u, u.role === 'hero' ? 3.5 : 2.5, '#6bf6ff')
     for (const e of frame.enemies ?? []) dot(e, e.role === 'breacher' ? 3.5 : 2.2, '#ff5342')
-    const bounds = stage.camera.bounds(), view = local({x: bounds.x, y: bounds.y})
+    const view = local({x: bounds.x, y: bounds.y})
     g.strokeStyle = '#f5ede0'; g.lineWidth = 1.2
     g.strokeRect(view.x * sx, view.y * sy, bounds.w * sx, bounds.h * sy)
   }
 
   function renderTopStats() {
     if (!frame) return
-    const set = (k, v) => { const el = stateEls.get(k); if (el) el.textContent = v }
+    const set = (k, v) => {
+      if (statPrev.get(k) === v) return
+      statPrev.set(k, v)
+      const el = stateEls.get(k)
+      if (el) el.textContent = v
+    }
     set('material', fmt(frame.stock.material))
     set('alloy', fmt(frame.stock.alloy))
     set('water', fmt(frame.stock.water))
@@ -960,9 +1062,12 @@ export async function startFrontier({
     set('power', `${frame.power.used}/${fmt(frame.power.capacity)}${frame.power.maxStored ? ` · 储${frame.power.stored}` : ''}`)
     set('weather', `${frame.weather.label} ${frame.weather.timeLeft}s`)
     set('arrival', `${Math.ceil(frame.nextArrival)}秒`)
-    read('mode-tag').textContent = frame.mode === 'campaign' ? `剧情模式 · 第 ${frame.chapter} 章` : `无尽模式 · 第 ${frame.wave.waveNumber + 1} 阶段`
-    panel.querySelector('[data-action=mode-toggle]').textContent = frame.mode === 'campaign' ? '切无尽模式' : '切剧情模式'
-    panel.querySelector('[data-action=pause]').textContent = paused ? '继续' : '暂停'
+    const modeTag = frame.mode === 'campaign' ? `剧情模式 · 第 ${frame.chapter} 章` : `无尽模式 · 第 ${frame.wave.waveNumber + 1} 阶段`
+    if (modeTagEl.textContent !== modeTag) modeTagEl.textContent = modeTag
+    const toggleText = frame.mode === 'campaign' ? '切无尽模式' : '切剧情模式'
+    if (modeToggleBtn.textContent !== toggleText) modeToggleBtn.textContent = toggleText
+    const pauseText = paused ? '继续' : '暂停'
+    if (pauseBtn.textContent !== pauseText) pauseBtn.textContent = pauseText
   }
 
   let lastNote = ''
@@ -971,12 +1076,14 @@ export async function startFrontier({
     if (next.tick === 0 && frame?.tick !== 0) {
       inspecting = null; chosen = null; prior = null; squadSelected = false
       stageTick = -1; guide = null; guideKey = ''; lastNote = ''; dismissedModalKey = ''
-      lastRightSig = ''; lastWaveSig = ''
+      lastRightSig = ''; lastWaveSig = ''; lastDeckSig = ''; lastGhostSig = ''; lastMapSig = ''
+      statPrev.clear()
       for (const [key, item] of instances) { releaseInstance(item); instances.delete(key) }
-      for (const [, el] of hpBars) el.remove()
+      for (const [, bar] of hpBars) bar.el.remove()
       hpBars.clear()
     }
     prior = frame
+    rebuildPriorMaps(prior)
     frame = next
     frameAt = performance.now()
     paused = isPaused
@@ -1273,9 +1380,13 @@ export async function startFrontier({
     for (const [target, type, handler, opts] of listeners) target.removeEventListener(type, handler, opts)
     for (const item of instances.values()) releaseInstance(item)
     instances.clear()
-    for (const el of hpBars.values()) el.remove()
+    for (const bar of hpBars.values()) bar.el.remove()
     hpBars.clear()
-    for (const fx of activeFx) { fx.mesh.geometry.dispose(); fx.mesh.material.dispose(); fx.mesh.removeFromParent() }
+    for (const fx of activeFx) {
+      if (!fx.mesh.geometry.userData?.shared) fx.mesh.geometry.dispose()
+      fx.mesh.material.dispose()
+      fx.mesh.removeFromParent()
+    }
     activeFx.length = 0
     for (const g of ghosts) g.dispose()
     factory.dispose()

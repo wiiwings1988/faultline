@@ -1,5 +1,5 @@
 import { groupPushYaw } from '../units/firebat.ts'
-import { D, type Command, type Pos } from './shared.ts'
+import { D, isCombatTeam, type Command, type Pos } from './shared.ts'
 import { clamp, type Movement } from './movement.ts'
 import { orderHeal } from './medic.ts'
 import type { Actor } from './actor.ts'
@@ -18,14 +18,14 @@ export class Orders {
   }
 
   issue(c: Command, team: number): void {
-    if (this.world.winner !== null || (team !== 0 && team !== 1)) return
+    if (this.world.winner !== null || !isCombatTeam(team)) return
     const units = this.world.actors.filter(e => e.team === team && e.hp > 0 && c.ids.includes(e.id))
     if (!units.length) return
     const {action,kind} = c
     const p = Number.isFinite(c.x) && Number.isFinite(c.y)
       ? {x:clamp(c.x!, this.world.nav.width), y:clamp(c.y!, this.world.nav.height)} : undefined
     const report = (message?: string) => {
-      if (team === 0 && message) this.world.note = message
+      if (message && this.world.humanTeams.has(team)) this.world.setNote(team, message)
     }
     switch (action) {
       case 'train':
@@ -55,7 +55,7 @@ export class Orders {
     const group = units.filter(u => u.mobile && (action !== 'patrol' || u.kind === 'medic'))
     if (!group.length) return
     const target = this.world.find(c.target)
-    if (action === 'attack' && (!target || target.team !== 1-team || !this.world.sees(team,target))) return
+    if (action === 'attack' && (!target || !this.world.isEnemy(team, target.team) || !this.world.sees(team,target))) return
     if (action === 'harvest' && target?.kind !== 'ore') return
     const travel = action === 'move' || action === 'advance' || action === 'patrol'
     if (travel && !p) return

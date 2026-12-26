@@ -181,3 +181,28 @@ test('animated transfers leave alternating prints and do not stamp the toe-off p
   assert.deepEqual(field.marks.map(m=>m.z),[101,91,101,91])
   assert.ok(field.marks.every(m=>m.length===5))
 })
+
+test('buried overlapping tracks and pitched boots match a fresh raster byte for byte',()=>{
+  for(const cell of [2,4]){
+    const field=new SnowField(256,192,undefined,cell)
+    const soles=[-1,1].map(sign=>({x:sign*5,yaw:sign*.14,z:0,width:6,length:11,cut:1,heel:.19,toe:.96}))
+    const idle=pose(142,{id:3,kind:'sc2_siege_tank_sieged',moving:false})
+    for(let i=0;i<24;i++){
+      const x=42+7*i
+      field.update(i/10,0,[pose(x,{soles}),pose(244-x,{id:2,kind:'sc2_siege_tank',hullAngle:i*.14}),idle])
+    }
+    assert.ok(field.marks.some(m=>m.boot)&&field.marks.some(m=>!m.boot))
+    for(const t of [5.5,8.5,11.5,14.5,21]){
+      field.update(t,1,[idle])
+      const reference=new SnowField(256,192,undefined,cell)
+      // A field restored from a sleeping tile knows only the compact marks
+      // and the amount deposited since they were made, never the cache.
+      for(const mark of field.marks)reference.marks.push({...mark,mass:mark.mass-field.deposition})
+      reference.update(t,1,[idle])
+      assert.deepEqual(field.data,reference.data)
+    }
+    assert.equal(field.marks.length,0)
+    field.reset()
+    assert.equal(field.data.some(x=>x),false)
+  }
+})

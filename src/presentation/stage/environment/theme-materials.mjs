@@ -31,6 +31,8 @@ import {AtlasMaterials} from './atlas-materials.mjs'
 import {buildBasaltMaterial} from './terrain/materials.mjs'
 import {buildCoastalSurfaceMaterial} from './coastal/materials.mjs'
 import {getEnvMeta} from './tsl-material.mjs'
+import {mineralSubstrate} from './storm/mineral-ground.mjs'
+import {shaleGrain} from './storm/shale-grain.mjs'
 
 const siteRandom = Fn(([cell]) => {
   const h = fract(vec3(cell.x, cell.y, cell.x).mul(vec3(0.1031, 0.1030, 0.0973))).toVar()
@@ -136,7 +138,7 @@ function createSiteFinish(style, wetNoise) {
   }
 }
 
-function themedMaterial(base, style, flat) {
+function themedMaterial(base, style, flat, footprint) {
   if (flat) {
     const cfg = getEnvMeta(base).basaltConfig
     if (!cfg) return base
@@ -188,6 +190,7 @@ function themedMaterial(base, style, flat) {
       finishLit = finishLit.mul(float(1.0).sub(rainy.mul(0.16)).sub(film.mul(0.13)))
       finishLit = finishLit.add(vec3(0.095, 0.118, 0.145).mul(pow(max(0.0, dot(facet, H)), 24.0)).mul(rockLit).mul(float(0.24).add(rainy.mul(0.76))))
       colour.assign(mix(colour, finishLit, finishWeight.mul(float(0.956).sub(film.mul(0.23)).sub(pool.mul(0.61)))))
+      footprint?.shade(ctx)
 
       if (style === 'tree') {
         If(slope.greaterThan(0.05), () => {
@@ -221,7 +224,32 @@ export class ThemeMaterials {
     })
     this.variants = new Map()
   }
-  set(style, textures, source = null) {
+  // Preparing a variant may span several frames. Do not change any
+  // material on the live terrain or its weather uniforms until set().
+  prepareIndustrial(footprint) {
+    if(this.variants.has('road'))return
+    const ground=this.surface.ground
+    ground.prepareIndustrial()
+    this.shale??=shaleGrain()
+    const build=(base,wall)=>{
+      const cfg=getEnvMeta(base).coastalSurfaceConfig
+      return buildCoastalSurfaceMaterial(cfg.uniforms,{
+        ...cfg,mineral:true,substrateHook:ctx=>{
+          const finish=mineralSubstrate(ctx,wall,ground.marks.map,ground.uniforms.coastalMapSize,siteNormal,this.shale)
+          if(!wall)footprint?.shade(ctx,finish)
+          return finish?.receiver
+        },
+      })
+    }
+    this.industrialRock=build(ground.rockMaterial,true)
+    this.variants.set('road',build(this.original,false))
+  }
+  set(style, textures, source = null, footprint) {
+    const ground=this.surface.ground
+    if(ground?.uniforms?.industrialStrength){
+      if(style==='road')this.prepareIndustrial(footprint)
+      ground.setIndustrial(style==='road')
+    }
     if (isAtlasStyle(style)) {
       this.atlas ??= new AtlasMaterials(this.surface, this.meshes, this.original)
       this.atlas.set(style, textures, source)
@@ -230,13 +258,15 @@ export class ThemeMaterials {
     this.atlas?.bind(false)
     let material = this.original
     if (style === 'tree' || style === 'road') {
-      if (!this.variants.has(style)) this.variants.set(style, themedMaterial(this.original, style, this.flat))
+      if (!this.variants.has(style)) this.variants.set(style, themedMaterial(this.original, style, this.flat, footprint))
       material = this.variants.get(style)
     }
     for (const mesh of this.meshes) mesh.material = material
   }
   dispose() {
     this.set(null)
+    this.industrialRock?.dispose()
+    this.shale?.value.dispose()
     this.atlas?.dispose()
     // Textures, shadow depth and wind uniforms still belong to the base map.
     for (const material of this.variants.values()) material.dispose()

@@ -1,10 +1,25 @@
-import {D,type MapLayout,type Pos,type Rock,type TerrainRegion,type FieldArt} from './shared.ts'
+import { detAtan2, detCos, detHypot, detSin } from '../units/det-math.ts'
+import {D,fieldBiome,type MapLayout,type Pos,type Rock,type TerrainRegion,type FieldArt,type FieldBiome,type WeatherTerrain} from './shared.ts'
 import {FieldSurvey,type FieldInput} from './field-survey.ts'
 
 /** Only value data crosses into the worker. No artwork, executable scripts
  * or per-player state from the source file may replace the match rules. */
-export type LocalData=FieldInput & {starts:Pos[],minerals:Pos[],vents:Pos[],art?:FieldArt}
-const distance=(a:Pos,b:Pos)=>Math.hypot(a.x-b.x,a.y-b.y)
+export type LocalData=FieldInput & {starts:Pos[],minerals:Pos[],vents:Pos[],art?:FieldArt,biome?:FieldBiome}
+
+// Heights count only where units can travel. A cliff facade does not make a plateau.
+export function weatherTerrain(data:LocalData):WeatherTerrain {
+  const biome=data.biome??fieldBiome(data.art)??'badlands'
+  let water=0,land=0,high=0
+  for(let i=0;i<data.walk.length;i++){
+    if(data.water[i])water++
+    else if(data.walk[i]){
+      land++
+      if(data.elevation[i]>0)high++
+    }
+  }
+  return Object.freeze({biome,water:water/data.walk.length,highland:high/Math.max(1,land)})
+}
+const distance=(a:Pos,b:Pos)=>detHypot(a.x-b.x,a.y-b.y)
 
 // A shelf can bend around an inlet or mineral wall. Find the cells a worker
 // can actually reach from any clear unloading slot instead of requiring a
@@ -29,7 +44,7 @@ function baseSites(home:Pos,survey:FieldSurvey,disks:readonly Rock[]){
   }
   for(let i=0;i<48;i++){
     const a=i*Math.PI/24,r=D.hq.r+25
-    visit(Math.round((home.x+r*Math.cos(a))/step)-startX,Math.round((home.y+r*Math.sin(a))/step)-startY)
+    visit(Math.round((home.x+r*detCos(a))/step)-startX,Math.round((home.y+r*detSin(a))/step)-startY)
   }
   for(let index=0;index<queue.length;index++){
     const k=queue[index],i=k%side,j=Math.floor(k/side)
@@ -59,14 +74,14 @@ export function makeLocalRegion(data:LocalData):TerrainRegion {
   // Prefer working room along both sides of a bay. A tighter legitimate
   // plot can still be used on a small island. No source object is moved.
   function site(home:Pos,r:number,reach:number,candidates:readonly Pos[]){
-    const bearing=Math.atan2(middle.y-home.y,middle.x-home.x)
+    const bearing=detAtan2(middle.y-home.y,middle.x-home.x)
     const near=reserved.filter(q=>distance(q,home)<950)
     let found:Pos|undefined,best=Infinity
     for(const p of candidates){
       const d=distance(p,home)
       if(d<D.hq.r+r+12||d>D.hq.sight&&r!==D.bay.r)continue
-      const direction=Math.atan2(p.y-home.y,p.x-home.x)
-      let score=Math.abs(d-reach)+46*(1-Math.cos(direction-bearing))
+      const direction=detAtan2(p.y-home.y,p.x-home.x)
+      let score=Math.abs(d-reach)+46*(1-detCos(direction-bearing))
       if(score>=best)continue
       let gap=Infinity
       for(const q of near){
@@ -104,7 +119,7 @@ export function makeLocalRegion(data:LocalData):TerrainRegion {
   // navigation cell as a new blocker.
   const flank=(c:Pos,from:number,to:number)=>{
     for(let r=from;r<=to;r+=24)for(let j=0;j<16;j++){
-      const a=j*.392699+Math.PI*.25,x=c.x+r*Math.cos(a),y=c.y+r*Math.sin(a)
+      const a=j*.392699+Math.PI*.25,x=c.x+r*detCos(a),y=c.y+r*detSin(a)
       if(x<28||x>size.width-28||y<28||y>size.height-28)continue
       const p={x,y},v=survey.fieldAt(x,y)
       if(v.ramp||!walkable(p,12)||!free(p,26)||flags.some(q=>distance(q,p)<330))continue
@@ -124,7 +139,43 @@ export function makeLocalRegion(data:LocalData):TerrainRegion {
     if(ramps.length>=64)break
   }
   const home=homes[0],pass=ramps.sort((a,b)=>distance(a,home)-distance(b,home))[0]??survey.rampPoint
-  return Object.freeze({layout,size,flags,vents,walkable,buildable,heightAt,art:data.art,
+  return Object.freeze({layout,size,flags,vents,walkable,buildable,heightAt,art:data.art,weatherTerrain:weatherTerrain(data),
     fieldAt:(x:number,z:number)=>survey.fieldAt(x,z),
     views:{base:home,pass,river:survey.riverPoint,ford:middle}})
+}
+
+/** Build a terrain region for scripted campaign missions without melee base-site pads/validation. */
+export function makeCampaignRegion(data: FieldInput, focus?: Pos): TerrainRegion {
+  const survey = new FieldSurvey(data)
+  const {size} = survey
+  const middle = {x: size.width / 2, y: size.height / 2}
+  const home = focus ?? middle
+  const homes = [
+    {...home, id: 'campaign-0', team: 0},
+    {...middle, id: 'campaign-1', team: 1},
+  ]
+  const layout: MapLayout = Object.freeze({
+    id: 'local',
+    // Campaign maps never spawn melee main-base circular landing pads or concrete hardstands.
+    starts: [],
+    homes,
+    bays: [],
+    ores: [],
+    rocks: [],
+    relaySpots: [],
+    turret: middle,
+    workerRally: [home, middle],
+    patrol: [middle, home],
+  })
+  return Object.freeze({
+    layout,
+    size,
+    flags: [],
+    vents: [],
+    walkable: (p: Pos, padding = 0) => survey.walkable(p, padding),
+    buildable: (p: Pos, r: number) => survey.buildable(p, r),
+    heightAt: (x: number, z: number) => survey.heightAt(x, z),
+    fieldAt: (x: number, z: number) => survey.fieldAt(x, z),
+    views: {base: home, pass: survey.rampPoint ?? middle, river: survey.riverPoint, ford: middle},
+  })
 }

@@ -5,6 +5,7 @@ import {RENDER_ORDER} from '../render-order.mjs'
 import {PushGuide} from './push-guide.mjs'
 import {GhostGuide} from './ghost-guide.mjs'
 import {OrderFeedbackRig, applyTacticalGroundDepthBias} from './selection-rings.mjs'
+import {safeCompile} from './renderer.mjs'
 import {elevation} from './camera.mjs'
 
 const UTILITY_AOE_ABILITIES = new Set(['scanner_sweep', 'blinding_cloud', 'guardian_shield'])
@@ -13,21 +14,35 @@ const UTILITY_AOE_ABILITIES = new Set(['scanner_sweep', 'blinding_cloud', 'guard
 // access ramp is separate from the elliptical deck.
 const PAD_RADIUS = 137, PAD_DEPTH = PAD_RADIUS * .91
 
+const SHARED_UNIT_CYL_OUTER = new T.CylinderGeometry(1, 1, 1, 8)
+const SHARED_UNIT_CYL_CORE = new T.CylinderGeometry(0.36, 0.36, 1, 6)
+const SHARED_RING_GEO = new T.RingGeometry(0.93, 1, 32)
+const SHARED_BLAST_GEO = new T.IcosahedronGeometry(1, 1)
+for (const g of [SHARED_UNIT_CYL_OUTER, SHARED_UNIT_CYL_CORE, SHARED_RING_GEO, SHARED_BLAST_GEO]) {
+  g.userData.shared = true
+}
+const _ribbonUp = new T.Vector3(0, 1, 0)
+const _ribbonDelta = new T.Vector3()
+const _fxStart = new T.Vector3()
+const _fxEnd = new T.Vector3()
+
 function ribbon(a, b, r, color) {
-  const d = b.clone().sub(a)
-  const len = Math.max(0.1, d.length())
-  const dir = d.normalize()
+  _ribbonDelta.subVectors(b, a)
+  const len = Math.max(0.1, _ribbonDelta.length())
+  _ribbonDelta.multiplyScalar(1 / len)
   const group = new T.Group()
   group.position.lerpVectors(a, b, .5)
-  group.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), dir)
+  group.quaternion.setFromUnitVectors(_ribbonUp, _ribbonDelta)
   const outer = new T.Mesh(
-    new T.CylinderGeometry(r, r, len, 8),
+    SHARED_UNIT_CYL_OUTER,
     new T.MeshBasicMaterial({color, transparent: true, depthWrite: false, toneMapped: false, blending: T.AdditiveBlending}),
   )
+  outer.scale.set(r, len, r)
   const core = new T.Mesh(
-    new T.CylinderGeometry(r * 0.36, r * 0.36, len, 6),
+    SHARED_UNIT_CYL_CORE,
     new T.MeshBasicMaterial({color: 0xffffff, transparent: true, depthWrite: false, toneMapped: false, blending: T.AdditiveBlending}),
   )
+  core.scale.set(r, len, r)
   group.add(outer, core)
   group.userData.mats = [outer.material, core.material]
   return group
@@ -36,7 +51,7 @@ function ribbon(a, b, r, color) {
 function release(node) {
   node.removeFromParent()
   node.traverse?.(child => {
-    child.geometry?.dispose()
+    if (child.geometry && !child.geometry.userData?.shared) child.geometry.dispose()
     if (Array.isArray(child.material)) child.material.forEach(m => m.dispose())
     else child.material?.dispose()
   })
@@ -71,19 +86,19 @@ export class Effects {
   add(f, t, muzzle = null) {
     if (f.type === 'hurt' || f.type === 'ambush') return
     const floor = this.groundHeightAt(f.x, f.y)
-    const startVec = muzzle
-      ? new T.Vector3(muzzle.x, muzzle.y, muzzle.z)
-      : new T.Vector3(f.x, floor + (f.type === 'mine' ? 12 : 20), f.y)
+    if (muzzle) _fxStart.set(muzzle.x, muzzle.y, muzzle.z)
+    else _fxStart.set(f.x, floor + (f.type === 'mine' ? 12 : 20), f.y)
     const endFloor = f.tx !== undefined ? this.groundHeightAt(f.tx, f.ty) : floor
-    const endVec = f.tx !== undefined ? new T.Vector3(f.tx, endFloor + 16, f.ty) : startVec.clone()
+    if (f.tx !== undefined) _fxEnd.set(f.tx, endFloor + 16, f.ty)
+    else _fxEnd.copy(_fxStart)
 
     // Route all SC2 weapons, 3D missiles, beams, abilities, mining & construction events
     // directly to the data-driven CASC Sc2VfxRuntime (never fallback to untextured Three.js shapes).
     if ((f.style || f.weaponEffect) && this.onSc2Event) {
-      this.onSc2Event(f, startVec, endVec, t)
+      this.onSc2Event(f, _fxStart, _fxEnd, t)
       return
     }
-    if (f.type === 'shot' && this.onSc2Event && this.onSc2Event(f, startVec, endVec, t)) {
+    if (f.type === 'shot' && this.onSc2Event && this.onSc2Event(f, _fxStart, _fxEnd, t)) {
       return
     }
 
@@ -94,11 +109,11 @@ export class Effects {
     }
     let mesh
     if (f.tx !== undefined) {
-      const b = new T.Vector3(f.tx, endFloor + 15, f.ty)
-      mesh = ribbon(startVec, b, mine ? .85 : 1.5, mine ? 0x42d6ff : f.team ? 0xff421d : 0xffb93b)
+      _fxEnd.set(f.tx, endFloor + 15, f.ty)
+      mesh = ribbon(_fxStart, _fxEnd, mine ? .85 : 1.5, mine ? 0x42d6ff : f.team ? 0xff421d : 0xffb93b)
     } else {
       mesh = new T.Mesh(
-        ready ? new T.RingGeometry(.93, 1, 32) : new T.IcosahedronGeometry(1, 1),
+        ready ? new T.RingGeometry(.93, 1, 32) : SHARED_BLAST_GEO,
         new T.MeshBasicMaterial({color: ready ? 0x3caeff : blast ? 0xff6e22 : 0xffd152, transparent: true, depthWrite: false}),
       )
       mesh.position.set(f.x, floor + (ready ? 2 : 16), f.y)
@@ -113,10 +128,13 @@ export class Effects {
   }
 
   draw(time) {
-    this.active = this.active.filter(item => {
+    if (this.active.length === 0) return
+    let write = 0
+    for (let i = 0; i < this.active.length; i++) {
+      const item = this.active[i]
       const {mesh, t, life, size, ready, step} = item
       const u = Math.max(0, (time - t) / life)
-      if (u >= 1) { release(mesh); return false }
+      if (u >= 1) { release(mesh); continue }
       if (step) {
         step(u)
       } else {
@@ -129,8 +147,9 @@ export class Effects {
         if (size) mesh.scale.setScalar(size * (.2 + u))
         if (ready) fitRing(mesh, this.groundHeightAt)
       }
-      return true
-    })
+      this.active[write++] = item
+    }
+    this.active.length = write
   }
 
   reset() {
@@ -142,9 +161,12 @@ export class Effects {
 /** Footprints and directions use the same data and ground axes as the rules. */
 export class Guides {
   lines = new T.Group()
+  #tacticalBeacons = []
+  #activeTacticalCount = 0
   #previewKind = ''
   #previewHolo = null
   #lastPreviewTime = null
+  #discFitKey = ''
 
   constructor(scene, sc2Factory = null) {
     this.scene = scene
@@ -294,9 +316,114 @@ export class Guides {
     this.line(Array.from({length: n + 1}, (_, i) => [p.x + r * Math.cos(i * 2 * Math.PI / n), p.y + r * Math.sin(i * 2 * Math.PI / n)]), color)
   }
   hasActivePings() {
-    return this.orderRig.hasActivePings()
+    return this.orderRig.hasActivePings() || this.#activeTacticalCount > 0
   }
-  draw({mode, cursor, selection, frame, scenario, playerRace}, ping, heightAt, time, nowSec = time, poses = null) {
+
+  #ensureTacticalBeacon(index) {
+    let item = this.#tacticalBeacons[index]
+    if (item) return item
+    const root = new T.Group()
+    root.renderOrder = RENDER_ORDER.GROUND_GUIDE
+    const pulseMat = applyTacticalGroundDepthBias(
+      new T.MeshBasicMaterial({
+        color: 0xfacc15,
+        transparent: true,
+        opacity: 0.7,
+        depthWrite: false,
+        toneMapped: false,
+        blending: T.AdditiveBlending,
+      }),
+      6.8,
+    )
+    const pulseRing = new T.Mesh(SHARED_RING_GEO, pulseMat)
+    pulseRing.rotation.x = -Math.PI / 2
+    pulseRing.renderOrder = RENDER_ORDER.GROUND_GUIDE
+
+    const innerMat = applyTacticalGroundDepthBias(
+      new T.MeshBasicMaterial({
+        color: 0xfacc15,
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+      6.8,
+    )
+    const innerRing = new T.Mesh(SHARED_RING_GEO, innerMat)
+    innerRing.rotation.x = -Math.PI / 2
+    innerRing.renderOrder = RENDER_ORDER.GROUND_GUIDE
+
+    const beamMat = new T.MeshBasicMaterial({
+      color: 0xfacc15,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+      toneMapped: false,
+      blending: T.AdditiveBlending,
+    })
+    const beam = new T.Mesh(SHARED_UNIT_CYL_OUTER, beamMat)
+    beam.renderOrder = RENDER_ORDER.VFX_PROJECTILE
+
+    const coreMat = new T.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+      toneMapped: false,
+      blending: T.AdditiveBlending,
+    })
+    const core = new T.Mesh(SHARED_BLAST_GEO, coreMat)
+    core.renderOrder = RENDER_ORDER.VFX_PROJECTILE
+
+    root.add(pulseRing, innerRing, beam, core)
+    this.scene.add(root)
+    item = {root, pulseRing, innerRing, beam, core, pulseMat, innerMat, beamMat, coreMat}
+    this.#tacticalBeacons[index] = item
+    return item
+  }
+
+  #drawTacticalPings(tacticalPings, heightAt) {
+    const list = tacticalPings ?? []
+    let active = 0
+    for (let i = 0; i < list.length && active < 8; i++) {
+      const tp = list[i]
+      const age = tp.ageSec ?? 0
+      const fade = age < 4.2 ? 1 : Math.max(0, 1 - (age - 4.2) / 1.3)
+      if (fade <= 0.01) continue
+      const beacon = this.#ensureTacticalBeacon(active++)
+      const hex = tp.kind === 'attack' ? 0xff4538 : tp.kind === 'defend' ? 0x2ee8a5 : 0xffd84a
+      const gy = heightAt?.(tp.x, tp.y) ?? 0
+      const wave = (age * 1.35) % 1
+      const bob = Math.sin(age * 5.2) * 5
+
+      beacon.root.visible = true
+      beacon.root.position.set(tp.x, gy + 1.2, tp.y)
+
+      beacon.pulseMat.color.setHex(hex)
+      beacon.pulseMat.opacity = fade * (1 - wave) * 0.82
+      beacon.pulseRing.scale.setScalar(26 + wave * 96)
+
+      beacon.innerMat.color.setHex(hex)
+      beacon.innerMat.opacity = fade * 0.9
+      beacon.innerRing.scale.setScalar(22 + Math.sin(age * 6.5) * 3)
+
+      const beamH = 148
+      beacon.beamMat.color.setHex(hex)
+      beacon.beamMat.opacity = fade * (0.28 + 0.14 * (1 - wave))
+      beacon.beam.position.set(0, beamH * 0.5, 0)
+      beacon.beam.scale.set(4.5, beamH, 4.5)
+
+      beacon.coreMat.color.setStyle(tp.color || '#ffffff')
+      beacon.coreMat.opacity = fade * 0.92
+      beacon.core.position.set(0, 26 + bob, 0)
+      beacon.core.scale.set(6.5, 11, 6.5)
+    }
+    this.#activeTacticalCount = active
+    for (let i = active; i < this.#tacticalBeacons.length; i++) {
+      this.#tacticalBeacons[i].root.visible = false
+    }
+  }
+  draw({mode, cursor, selection, frame, scenario, playerRace, tacticalPings}, ping, heightAt, time, nowSec = time, poses = null) {
     this.heightAt = heightAt
     this.relief = hasRelief(frame.map)
     this.n = 0
@@ -317,12 +444,13 @@ export class Guides {
       const kind = mode.slice(6), r = D[kind].r
       const snappedGeyser = isGasExtractorKind(kind) ? findOpenGeyser(cursor, frame.entities) : undefined
       const previewPos = snappedGeyser ?? cursor
-      const allowed = siteAllowed(kind, cursor, frame.entities, 0, frame.map, frame.creep, Boolean(frame.cheats?.mapRevealed), frame.lingeringSight)
+      const selfTeam = frame.viewerTeam ?? 0
+      const allowed = siteAllowed(kind, cursor, frame.entities, selfTeam, frame.map, frame.creep, Boolean(frame.cheats?.mapRevealed), frame.lingeringSight, frame.allyTeams)
       const color = allowed ? 0x098758 : 0xcf2a19
       // Show friendly Pylon power fields when placing Protoss structures!
       if (isSc2ProtossKind(kind) && kind !== 'sc2_nexus' && kind !== 'sc2_pylon' && kind !== 'sc2_assimilator') {
         for (const e of frame.entities) {
-          if (e.team === 0 && e.hp > 0 && (e.build ?? 1) >= 1) {
+          if (e.team === selfTeam && e.hp > 0 && (e.build ?? 1) >= 1) {
             if (e.kind === 'sc2_pylon') this.circle(e, 212, 0x2fb9ff)
             else if (e.kind === 'sc2_warp_prism_phasing') this.circle(e, 132, 0x2fb9ff)
           }
@@ -333,7 +461,13 @@ export class Guides {
         this.disc.visible = true
         this.disc.position.set(previewPos.x, 1 + (this.heightAt?.(previewPos.x, previewPos.y) ?? 0), previewPos.y)
         this.disc.scale.setScalar(r)
-        if (this.relief || this.discRaised) fitRing(this.disc, this.relief ? heightAt : () => 0)
+        if (this.relief || this.discRaised) {
+          const discFitKey = `${this.relief ? 1 : 0}:${Math.round(previewPos.x * 2)}:${Math.round(previewPos.y * 2)}:${r}`
+          if (discFitKey !== this.#discFitKey) {
+            fitRing(this.disc, this.relief ? heightAt : () => 0)
+            this.#discFitKey = discFitKey
+          }
+        }
         this.discRaised = this.relief
         this.disc.material.color.setHex(color)
         this.circle(previewPos, r, color)
@@ -347,8 +481,9 @@ export class Guides {
       if (kind === 'sc2_pylon') this.circle(previewPos, 212, 0x38d0ff)
       if (kind === 'sc2_bunker') this.circle(previewPos, 6 * 32, color)
     } else if (mode === 'heal') {
+      const selfTeam = frame.viewerTeam ?? 0
       for (const e of selection) {
-        if (e.kind === 'medic' && e.team === 0) this.circle(e, MEDIC.range, 0x76e4da)
+        if (e.kind === 'medic' && e.team === selfTeam) this.circle(e, MEDIC.range, 0x76e4da)
       }
     } else if (cursor && mode.startsWith('ability:')) {
       const ab = SC2_ABILITIES[mode.slice(8)]
@@ -357,7 +492,7 @@ export class Guides {
       } else if ((mode === 'ability:land_building' || mode === 'ability:root_crawler') && selection[0]) {
         const kind = selection[0].kind, r = D[kind].r
         const others = frame.entities.filter(a => a.id !== selection[0].id)
-        const ok = siteAllowed(kind, cursor, others, 0, frame.map, frame.creep, Boolean(frame.cheats?.mapRevealed), frame.lingeringSight) &&
+        const ok = siteAllowed(kind, cursor, others, frame.viewerTeam ?? 0, frame.map, frame.creep, Boolean(frame.cheats?.mapRevealed), frame.lingeringSight, frame.allyTeams) &&
           (mode !== 'ability:root_crawler' || isOnSc2Creep(cursor, others, frame.creep))
         usedHoloPreview = this.#syncHoloPreview(kind, cursor, ok, time)
         if (!usedHoloPreview) {
@@ -388,15 +523,55 @@ export class Guides {
       rallyPoints,
       aoe,
     })
-    this.push.draw(selection, mode === 'push' ? cursor : null, time, heightAt)
-    this.ghost.draw(selection, mode === 'ability:ghost_deploy' ? cursor : null, heightAt)
-    for (const line of this.lines.children.slice(this.n)) line.visible = false
+    this.#drawTacticalPings(tacticalPings, heightAt)
+    const selfTeam = frame.viewerTeam ?? 0
+    this.push.draw(selection, mode === 'push' ? cursor : null, time, heightAt, selfTeam)
+    this.ghost.draw(selection, mode === 'ability:ghost_deploy' ? cursor : null, heightAt, selfTeam)
+    for (let i = this.n; i < this.lines.children.length; i++) this.lines.children[i].visible = false
   }
+  #prewarmed = false
+
+  /** Pre-compile placement grid lines, gridPad, disc, baseGuide, and OrderFeedbackRig behind the loading screen. */
+  async prewarm(renderer, camera, scene, fieldTarget = null, race = 'terran') {
+    if (this.#prewarmed || !renderer || !camera || !scene) return
+    this.#prewarmed = true
+    this.n = 0
+    this.line([[0, 0], [10, 0]], 0x16df84)
+    const sampleLine = this.lines.children[0]
+    const prevDiscVis = this.disc.visible
+    const prevPadVis = this.gridPad.visible
+    const prevBaseVis = this.baseGuide.visible
+    const holder = new T.Group()
+    const tempNodes = [this.disc, this.gridPad, this.baseGuide, sampleLine].filter(Boolean)
+    const prevParents = tempNodes.map(n => n.parent)
+    const prevCulls = tempNodes.map(n => n.frustumCulled)
+    for (const n of tempNodes) {
+      n.visible = true
+      n.frustumCulled = false
+      holder.add(n)
+    }
+    await safeCompile(renderer, holder, camera, scene, fieldTarget)
+    holder.clear()
+    for (let i = 0; i < tempNodes.length; i++) {
+      tempNodes[i].frustumCulled = prevCulls[i]
+      prevParents[i]?.add(tempNodes[i])
+    }
+    this.disc.visible = prevDiscVis
+    this.gridPad.visible = prevPadVis
+    this.baseGuide.visible = prevBaseVis
+    if (sampleLine) sampleLine.visible = false
+    this.n = 0
+    await this.orderRig.prewarm(renderer, camera, scene, fieldTarget, safeCompile, race)
+  }
+
   dispose() {
     this.#clearHoloPreview()
     this.push.dispose()
     this.ghost.dispose()
     this.orderRig.dispose()
+    for (const b of this.#tacticalBeacons) release(b.root)
+    this.#tacticalBeacons.length = 0
+    this.#activeTacticalCount = 0
     release(this.disc)
     release(this.gridPad)
     release(this.baseGuide)

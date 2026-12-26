@@ -1,5 +1,9 @@
 # 死神 01X · 四翼猎鹰
 
+**缩略图 02 · 已接入**　[76 × 76 透明 PNG](../../../assets/units/sc2_reaper/01/Reaper-01M-Icon-Full-02-76.png)。按 01M 地面收翼形态绘制，飞羽研究不另占生产按钮。已用于自研外观的彩色小图，原版外观仍用原图。
+
+**生命线框 · 2026-12-24**　01M 的[地面收翼](../../../assets/units/sc2_reaper/01/Reaper-01M-Wire-96.png)和[空中展翼](../../../assets/units/sc2_reaper/01/Reaper-01M-Air-Wire-96.png)按快照的 `flying` 切换。短暂越崖仍属于地面形态。[离线对照](../../../.work/hud-portraits/wire/wire-main.png) · 主工程构建通过，未实机验证。
+
 <a id="field-card"></a>
 ## 多形态制作卡样板
 
@@ -182,6 +186,8 @@
 ## 全死因盘点
 
 参考依据为[两份外置死亡模型](../../../src/presentation/sc2/manifest.ts#L2873)和[事件映射](../../../src/units/sc2-gamedata.generated.ts#L40202)。下表记录自有外观的[退场分派](../../../src/presentation/models/reaper/fall.mjs)。各行均为源码记录，GM 与真实击杀未逐项实机验收。
+
+2026-12-26 已在风暴矿脊对地面普通阵亡做[基地防守专项复查](#siege-20261226)，仅覆盖背包火焰、后续绘制和结算。空中退场及其余死因仍待实机核对。
 
 **两套外壳的交接。** 01X 越崖中仍按地面目标受击，但死亡时继承可见的展翼姿势和离地高度。永久飞行同样保留空中姿势。普通死亡用 [power-loss.mjs](../../../src/presentation/models/reaper/power-loss.mjs) 处理机身坠落与分离炮；爆炸的空中段约 0.34 秒。其余特殊死因在空中先经过 0.48 秒下坠，再接对应的地面表现，已展开超过 32% 的炮体随坠落缩隐。静默移除直接释放。单独的地面动画预览不能证明这些交接正确。
 
@@ -573,6 +579,23 @@
 
 <a id="handover"></a>
 ## 交接
+
+**2026-12-26 · 雪天首次接敌。** 开局后在空闲时分别准备两队的地面和越崖模型。投弹使用的共用弹体按飞行时的原始骨骼数量和材质预编译。投弹、越崖和死亡规则均未改动。[雪天围攻实测](../../maps/terrain-art/storm-riverside/06/Snow.md)。
+
+<a id="siege-20261226"></a>
+**2026-12-26 · 基地防守时画面停住。** 在[风暴矿脊工业对局](../../../StarCraft3.html?map=storm&scenario=sc2&race=terran&ai=terran&style=road&direct=1)让电脑自行进攻。修复前 [Chrome 记录](../../../.work/storm-live-1226/siege-1/run.log)显示 01:52 出现 `PackFire.update` 读取 `age` 异常。模拟从第 2243 步推进至 2330 步，主画布取帧计数停在 12597，界面时钟也停住。没有取得制作人当局的错误日志。
+
+[背包火焰](../../../src/presentation/models/reaper/pack-fire.mjs)挂在倒地模型下，[残骸处理](../../../src/presentation/effects/remains.mjs)曾将它一并替换成缺少动画参数的材质。现由火焰自己管理材质、动画计时和释放，残骸仍处理盔甲。[专项用例](../../../tests/reaper-pack-fire.test.mjs)在 [12 月 24 日已提交版本](../../../.work/storm-live-1226/pack-b7388fe.log)和[修复前工作区](../../../.work/storm-live-1226/pack-before.log)均复现同一异常，[修复后通过](../../../.work/storm-live-1226/pack-after.log)。[整局构建](../../../.work/storm-live-1226/fix-build.log)摘要前缀为 `422cd3902f28`。
+
+修复后，Chrome 159、1600 × 1000，使用根目录主入口。未更改对战规则或单位数值。
+
+| 场景 | 实测结果 | 主画布最长取帧间隔 |
+| --- | --- | --- |
+| [桌面 Chrome，电脑自然进攻](../../../.work/storm-live-1226/siege-fix/run.log) | 部分时段镜头移入迷雾。两个指挥中心先后被毁，[04:30 结算](../../../.work/storm-live-1226/siege-fix/end.png) | 317 毫秒 |
+| [无头 Chrome，GM 集中布兵](../../../.work/storm-live-1226/pressure-2/run.log) | 守军在第 425、998 步击杀敌方死神，[建筑受击](../../../.work/storm-live-1226/pressure-2/hq-under-attack.png)后进入 [01:17 结算](../../../.work/storm-live-1226/pressure-2/end.png)。此局前段与另一局重叠 | 约 1.55 秒 |
+| [无头 Chrome，单独重跑布兵](../../../.work/storm-live-1226/pressure-solo/run.log) | 第 139、704 步再次记录两处基地的普通阵亡。[背包起火](../../../.work/storm-live-1226/pressure-solo/reaper.png)、[熄灭](../../../.work/storm-live-1226/pressure-solo/after-flame.png)后继续交火，进入 [00:59 结算](../../../.work/storm-live-1226/pressure-solo/end.png) | 838 毫秒 |
+
+GM 通过面板布兵，雨天参数只覆盖画面，击杀和胜负沿用实际对局规则。帧间隔取自开局加载完成后主画布的 WebGPU 取帧调用，包含截图和操作开销。几次停顿均自行恢复，具体耗时来源尚未定位。没有做全量回归。
 
 2026-12-20，**01X（越崖山脊与降速补充）**。按制作人要求修复同层窄山脊（起落点同为平地、中间隔山脊）因净高差为 0 而绕路的漏洞，采样峰顶高度垫高越峰弧线；并将死神翻山/越崖期间的水平推进速度下调至地面移速的 `55%`（`REAPER_VAULT_SPEED_SCALE = 0.55`，`168 → 92.4` 战场单位/秒，`208` 跨度约 `2.25` 秒，`240` 山脊约 `2.60` 秒），展翼/巡航/收翼占比调为 `26% / 48% / 26%`，突出翻山战术代价并留足四翼飞空表现时间；落地后立即恢复地面移速。同步回写 `tests/reaper-crossing.test.mjs` 基线依据。主工程已构建，未测。
 

@@ -4,6 +4,16 @@
     "striker": {"missing": "旧训练场铁卫机甲没有自有中英文录音，voiceBank 和按需语音包清单都没有对应条目。"},
     "ranger": {"missing": "旧训练场游隼战车没有自有中英文录音，voiceBank 和按需语音包清单都没有对应条目。"},
 
+    "sc2_camp_civilian": {"missing": "战役男性平民尚未绑定中英文单位应答包。"},
+    "sc2_camp_civilian_female": {"missing": "战役女性平民尚未绑定中英文单位应答包。"},
+    "sc2_camp_colonist_transport": {"missing": "战役殖民地运输车尚未绑定中英文单位应答包。"},
+    "sc2_camp_transport_truck": {"missing": "战役帝国运输卡车尚未绑定中英文单位应答包。"},
+    "sc2_camp_critter_cow": {"notApplicable": "战役场景动物牛没有玩家单位应答。"},
+    "sc2_camp_critter_dog": {"notApplicable": "战役场景动物流浪狗没有玩家单位应答。"},
+    "sc2_camp_special_ops_dropship": {"missing": "战役特种空降运输机尚未绑定中英文单位应答包。"},
+    "sc2_camp_miner": {"missing": "战役殖民地矿工尚未绑定中英文单位应答包。"},
+    "sc2_camp_vulture": "hellion",
+
     "sc2_mule": "mule",
     "sc2_hellion": "hellion",
     "sc2_hellbat": "hellbat",

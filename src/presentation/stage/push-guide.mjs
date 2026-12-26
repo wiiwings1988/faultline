@@ -12,9 +12,9 @@ import {FIREBAT,fireProfile,groupPushYaw} from '../../units/firebat.ts'
 
 // One common bearing, individual origins and heat. A basic attack has a shorter
 // reach, but aiming Q must already show the footprint of the next push.
-export function pushLanes(selection,cursor) {
+export function pushLanes(selection,cursor,viewerTeam=0) {
   if (!cursor) return null
-  const units=selection.filter(e=>e.team===0 && e.firebat && !['vent','push'].includes(e.firebat.mode))
+  const units=selection.filter(e=>e.team===viewerTeam && e.firebat && !['vent','push'].includes(e.firebat.mode))
   const yaw=groupPushYaw(units,cursor.x,cursor.y)
   if (yaw===null) return null
   const lanes=units.map(({x,y,firebat})=>{
@@ -174,8 +174,8 @@ export class PushGuide {
     this.mesh.geometry=sheet(capacity)
     this.capacity=capacity
   }
-  draw(selection,cursor,time,heightAt) {
-    const aim=pushLanes(selection,cursor)
+  draw(selection,cursor,time,heightAt,viewerTeam=0) {
+    const aim=pushLanes(selection,cursor,viewerTeam)
     this.mesh.visible=!!aim
     if(!aim) return
     const {yaw,lanes}=aim,c=Math.cos(yaw),s=Math.sin(yaw)

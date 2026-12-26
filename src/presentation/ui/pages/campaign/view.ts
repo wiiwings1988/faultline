@@ -54,13 +54,39 @@ export function renderCampaignView(): string {
         </nav>
       </section>
       <article id="campaign-brief" class="console v19-hydraulic-box" hidden aria-labelledby="campaign-operation">
-        <div class="eyebrow"><span id="campaign-page-title">任务简报</span><span id="campaign-location"></span></div>
+        <div class="eyebrow"><span id="campaign-page-title">星图与任务简报</span><span id="campaign-location"></span></div>
+        <div id="campaign-hyperion-bar" class="camp-hyperion-bar" hidden>
+          <div class="camp-hub-tabs" role="tablist" aria-label="休伯利安号舱室">
+            <button type="button" class="camp-hub-tab active" data-hub-tab="bridge">星图简报</button>
+            <button type="button" class="camp-hub-tab" data-hub-tab="armory">军械库</button>
+            <button type="button" class="camp-hub-tab" data-hub-tab="lab">实验室</button>
+            <button type="button" class="camp-hub-tab" data-hub-tab="cantina">雇佣兵</button>
+          </div>
+          <div class="camp-credits-pill" id="campaign-credits">信用点 0</div>
+        </div>
         <h2 id="campaign-operation"></h2>
-        <div class="v19-crt message">
+        <div id="campaign-mission-picker" class="camp-mission-picker" hidden></div>
+        <div id="campaign-brief-body" class="v19-crt message">
           <p id="campaign-log"></p>
           <div class="objective"><b>主要目标</b><span id="campaign-objective"></span></div>
+          <div class="objective bonus" id="campaign-bonus-row" hidden><b>奖励目标</b><span id="campaign-bonus"></span></div>
         </div>
-        <button type="button" id="campaign-back" class="v19-btn"><b>返回选择</b></button>
+        <div id="campaign-hub-panel" class="v19-crt camp-hub-panel" hidden></div>
+        <div id="campaign-dlc-bar" class="camp-dlc-bar" hidden></div>
+        <div class="camp-brief-footer">
+          <div class="camp-diff-group" id="campaign-diff-group" role="group" aria-label="战役难度" hidden>
+            <button type="button" class="v19-btn camp-diff-btn" data-diff="casual">休闲</button>
+            <button type="button" class="v19-btn camp-diff-btn active" data-diff="normal">普通</button>
+            <button type="button" class="v19-btn camp-diff-btn" data-diff="hard">困难</button>
+            <button type="button" class="v19-btn camp-diff-btn" data-diff="brutal">残酷</button>
+          </div>
+          <div class="camp-brief-actions">
+            <button type="button" id="campaign-back" class="v19-btn"><b>返回选择</b></button>
+            <div class="v19-hazard-collar" id="campaign-launch-wrap" hidden>
+              <button type="button" id="campaign-launch" class="v19-btn amber"><b>出击任务</b></button>
+            </div>
+          </div>
+        </div>
       </article>
     </div>
     <div id="campaign-notice" role="status" aria-atomic="true"></div>

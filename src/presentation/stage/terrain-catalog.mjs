@@ -1,6 +1,9 @@
 import * as T from 'three'
-import {catalog} from './terrain-items.mjs'
+import {catalog as terrainItems} from './terrain-items.mjs'
+import {aftermathItems} from './environment/index.mjs'
 import {createRenderTarget, isContextLost, isWebGPUBackend} from './renderer.mjs'
+
+const catalog=[...terrainItems,...aftermathItems]
 
 // The stage owns the atlas. A generated swatch is the only sample whose
 // buffers, material and texture handles belong to this viewer.
@@ -344,7 +347,13 @@ export class TerrainCatalog {
         this.filter(true)
       }
     }
-    const count=locations?.get(this.root.dataset.id)?.length??0
+    const points=locations?.get(this.root.dataset.id)
+    const count=points?.length??0
+    if(this.root.dataset.id?.startsWith('W')&&this.shownPlaces!==points){
+      this.shownPlaces=points
+      const names=[...new Set(points?.map(p=>p.encounter))]
+      this.q('where').textContent=names.length?'本图现场 · '+names.join('、'):'本图未摆放，可查看单件'
+    }
     const locate=this.q('locate'),back=this.q('back')
     const returning=!!this.api.canReturn?.()
     if(locate.hidden!==!count)locate.hidden=!count
@@ -391,7 +400,9 @@ export class TerrainCatalog {
     const {id,variant}=entry
     this.root.dataset.id=id
     this.instance=0
-    this.q('where').textContent=entry.where?'手动组合可见于'+entry.where:'仅供单件预览'
+    this.shownPlaces=null
+    this.q('where').textContent=entry.category==='战争遗迹'?'战场布景':
+      entry.where?'手动组合可见于'+entry.where:'仅供单件预览'
     this.q('code').textContent=id+' · '+entry.name
     this.q('page').textContent=(this.item.selectedIndex+1)+' / '+this.choices.length
     this.canvas.setAttribute('aria-label',id+' '+variant+' 三维预览')
@@ -417,6 +428,12 @@ export class TerrainCatalog {
       this.hold=false
       if(this.motion?.active){
         this.restBounds=info.bounds
+        if(this.motion.groundSpan){
+          const center=info.bounds.getCenter(new T.Vector3())
+          const half=this.motion.groundSpan*.5
+          this.restBounds.min.setX(center.x-half).setZ(center.z-half)
+          this.restBounds.max.setX(center.x+half).setZ(center.z+half)
+        }
         if(this.motion.hasParticles||this.motion.hasSpores){
           const span=this.restBounds.getSize(new T.Vector3())
           this.restBounds.max.y+=Math.max(span.x,span.y,span.z)*(this.motion.hasSpores ? .48 : .31)

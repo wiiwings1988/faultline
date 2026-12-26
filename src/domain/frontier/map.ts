@@ -1,5 +1,6 @@
 // Frontier Defense map layout, Storm Ridge survey validation, modular wall snapping,
 // and unified friendly/enemy breach-aware grid pathfinding.
+import { detHypot } from '../../units/det-math.ts'
 import {stormRegion} from '../shared.ts'
 import {
   BUILD_DEFS,
@@ -75,7 +76,7 @@ export const NAV_COLS = Math.floor(FRONTIER_MAP_WIDTH / NAV_CELL)
 export const NAV_ROWS = Math.floor(FRONTIER_MAP_HEIGHT / NAV_CELL)
 
 export function distance(a: FrontierPoint, b: FrontierPoint): number {
-  return Math.hypot(a.x - b.x, a.y - b.y)
+  return detHypot(a.x - b.x, a.y - b.y)
 }
 
 export function terrainPoint(point: FrontierPoint): FrontierPoint {
@@ -89,7 +90,7 @@ export function circleHitsRect(
 ): boolean {
   const dx = Math.max(0, Math.abs(center.x - rect.x) - rect.width / 2)
   const dy = Math.max(0, Math.abs(center.y - rect.y) - rect.height / 2)
-  return Math.hypot(dx, dy) < center.r + margin
+  return detHypot(dx, dy) < center.r + margin
 }
 
 export function snapBuildPoint(kind: FrontierBuildKind, x: number, y: number): FrontierPoint {
@@ -421,23 +422,59 @@ export class FrontierNavGrid {
     this.pred.fill(-1)
     this.dist[first] = 0
     this.pred[first] = first
-    // Small bucket/array priority queue (4200 cells max, kept fast and deterministic).
-    const open: number[] = [first]
+    // Binary min-heap priority queue (O(V log V) instead of O(V^2) linear scan; tie-broken by node id for determinism).
+    const heapNode: number[] = [first]
+    const heapDist: number[] = [0]
+    const pushHeap = (node: number, d: number) => {
+      let i = heapNode.length
+      heapNode.push(node)
+      heapDist.push(d)
+      while (i > 0) {
+        const p = (i - 1) >> 1
+        if (heapDist[p] < d || (heapDist[p] === d && heapNode[p] <= node)) break
+        heapNode[i] = heapNode[p]
+        heapDist[i] = heapDist[p]
+        i = p
+      }
+      heapNode[i] = node
+      heapDist[i] = d
+    }
+    const popHeap = (): [number, number] => {
+      const topNode = heapNode[0]
+      const topDist = heapDist[0]
+      const lastNode = heapNode.pop()!
+      const lastDist = heapDist.pop()!
+      const n = heapNode.length
+      if (n > 0) {
+        let i = 0
+        while (true) {
+          const l = (i << 1) + 1
+          if (l >= n) break
+          const r = l + 1
+          let c = l
+          if (r < n && (heapDist[r] < heapDist[l] || (heapDist[r] === heapDist[l] && heapNode[r] < heapNode[l]))) {
+            c = r
+          }
+          if (lastDist < heapDist[c] || (lastDist === heapDist[c] && lastNode <= heapNode[c])) break
+          heapNode[i] = heapNode[c]
+          heapDist[i] = heapDist[c]
+          i = c
+        }
+        heapNode[i] = lastNode
+        heapDist[i] = lastDist
+      }
+      return [topNode, topDist]
+    }
     const wallCost = preferBreach ? 45 : 140
     const dirs: readonly [number, number, number][] = [
       [1, 0, 10], [0, 1, 10], [-1, 0, 10], [0, -1, 10],
       [1, 1, 14], [-1, 1, 14], [1, -1, 14], [-1, -1, 14],
     ]
     let popped = 0
-    while (open.length && popped++ < 4800) {
-      let bestIdx = 0, bestVal = this.dist[open[0]]
-      for (let i = 1; i < open.length; i++) {
-        const d = this.dist[open[i]]
-        if (d < bestVal) { bestVal = d; bestIdx = i }
-      }
-      const cur = open[bestIdx]
-      open[bestIdx] = open[open.length - 1]
-      open.pop()
+    while (heapNode.length && popped < 4800) {
+      const [cur, bestVal] = popHeap()
+      if (bestVal > this.dist[cur]) continue
+      popped++
       if (cur === last) break
       const cx = cur % NAV_COLS, cy = Math.floor(cur / NAV_COLS)
       for (const [dx, dy, baseStep] of dirs) {
@@ -453,7 +490,7 @@ export class FrontierNavGrid {
         if (nd < this.dist[next]) {
           this.dist[next] = nd
           this.pred[next] = cur
-          open.push(next)
+          pushHeap(next, nd)
         }
       }
     }

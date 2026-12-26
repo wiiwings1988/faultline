@@ -4,7 +4,16 @@
 ;(() => {
   const base = document.currentScript.src
   const isHttp = /^https?:$/i.test(location.protocol)
-  const CACHE_NAME = 'faultline-runtime-v2'
+  const appScope = (() => {
+    if (!isHttp) return ''
+    try {
+      const dir = new URL('..', base).pathname.replace(/\/+$/, '')
+      return dir && dir !== '/faultline' ? ':' + dir : ''
+    } catch {
+      return ''
+    }
+  })()
+  const CACHE_NAME = 'faultline-runtime-v2' + appScope
   const modules = new Map()
   const bootEntries = /* MODULES */[]
   const rawLazy = /* LAZY */{}
@@ -834,8 +843,8 @@
         for (const req of keys) {
           if (!validUrls.has(req.url)) cache.delete(req).catch(() => {})
         }
-        // Clean up legacy v1 cache once v2 is active
-        caches.delete('faultline-runtime-v1').catch(() => {})
+        // Clean up legacy v1 cache once v2 is active (root deployment only)
+        if (!appScope) caches.delete('faultline-runtime-v1').catch(() => {})
       }, 10000)
       return cache
     }).catch(() => null)

@@ -1,3 +1,4 @@
+import { detAtan2, detCos, detSin } from '../units/det-math.ts'
 import { D, HZ, mapSize, type Kind, type Pos } from './shared.ts'
 import { SC2_TERRAN_STATS, isSc2Kind } from '../units/sc2-terran.ts'
 import { clearOf, distance, type Disk } from './path.ts'
@@ -22,7 +23,7 @@ export class Movement {
       const count = ring * 7 || 1
       for (let j = 0; j < count; j++) {
         const a = j * 2 * Math.PI / count
-        const p = {x:x + ring * 17 * Math.cos(a), y:y + ring * 17 * Math.sin(a)}
+        const p = {x:x + ring * 17 * detCos(a), y:y + ring * 17 * detSin(a)}
         if (p.x < 16 || p.y < 16 || p.x > this.world.nav.width - 16 || p.y > this.world.nav.height - 16) continue
         if (this.world.nav.obstacles.some(b => (p.x-b.x)**2 + (p.y-b.y)**2 < (b.r+obsClear)**2)) continue
         if (this.world.map !== 'training' && !this.world.nav.clear(p,p,[],Math.max(16, obsClear - 2))) continue
@@ -126,10 +127,10 @@ export class Movement {
     const ratio = (d - reach + 2) / d
     const goal = {x:e.x + (p.x-e.x)*ratio, y:e.y + (p.y-e.y)*ratio}
     if (reach === MOVE_RADIUS || this.world.nav.clear(goal,goal,occupied,pad)) return goal
-    const direction = Math.atan2(e.y-p.y,e.x-p.x)
+    const direction = detAtan2(e.y-p.y,e.x-p.x)
     for (let k=1;k<=24;k++) {
       const a = direction + Math.ceil(k/2)*(k%2?1:-1)*Math.PI/12
-      const q = {x:p.x + (reach-2)*Math.cos(a),y:p.y + (reach-2)*Math.sin(a)}
+      const q = {x:p.x + (reach-2)*detCos(a),y:p.y + (reach-2)*detSin(a)}
       if (this.world.nav.clear(q,q,occupied,pad)) return q
     }
     return goal
@@ -139,9 +140,9 @@ export class Movement {
     const d = distance(e, p)
     if (d <= reach + 1) { e.route.reset(); return true }
     const baseSpeed = D[e.kind].speed || (D[e.kind].building ? 48 : 100)
-    const step = baseSpeed * speedFactor / HZ
+    const step = baseSpeed * speedFactor * (this.world.weather?.airFactor(e, p, d) ?? 1) / HZ
     if (d > .1) {
-      e.angle = Math.atan2(p.y - e.y, p.x - e.x)
+      e.angle = detAtan2(p.y - e.y, p.x - e.x)
       e.hullAngle = e.angle
     }
     const ratio = Math.min(1, step / Math.max(.001, d))
@@ -179,10 +180,10 @@ export class Movement {
     }
     if (!route.path.length) return false
     // Keep the shared training path in sync with custom loadout speeds.
-    const speed = (e.kind === 'sc2_marauder' || e.kind === 'sc2_ghost') && this.world.rosterMode === 'custom'
+    const speed = (e.kind === 'sc2_marauder' || e.kind === 'sc2_ghost') && this.world.rosterFor(e.team) === 'custom'
       ? this.world.sc2Data.physics.effectiveMaxWorldSpeed(e)
       : D[e.kind].speed
-    const step = speed * speedFactor / HZ
+    const step = speed * speedFactor * (this.world.weather?.groundFactor(e) ?? 1) / HZ
     // Passing a waypoint under crowd pressure is valid if the next segment is clear.
     if (route.path.length > 1 && distance(route.path[0],e) < 32 && nav.clear(e,route.path[1],occupied,obsPad)) route.path.shift()
     const pt = route.path[0]
@@ -198,7 +199,7 @@ export class Movement {
     const ratio = Math.min(1, step / Math.max(.001,delta))
     const old = point(e)
     if (delta > .1) {
-      e.angle = Math.atan2(pt.y-e.y,pt.x-e.x)
+      e.angle = detAtan2(pt.y-e.y,pt.x-e.x)
       e.hullAngle = e.angle
     }
     e.x += (pt.x-e.x)*ratio
@@ -222,8 +223,9 @@ export class Movement {
     this.world.sc2Data.stepCrowdSeparation()
 
     const units = this.world.actors.filter(
-      e => e.mobile && !e.flying && !e.sc2Data?.cliffJump && e.garrisonId === undefined && !e.burrowed,
+      e => !e.sc2Data && e.mobile && !e.flying && e.garrisonId === undefined && !e.burrowed,
     )
+    if (units.length <= 1) return
     // Crowds can squeeze a moving unit between two neighbours and a wall.
     // Split corrections between walkers, never translate a stationary unit,
     // and never push a front walker forward along its own movement direction.
@@ -245,8 +247,8 @@ export class Movement {
           let ax = (dd ? dx/d : 1) * strength, ay = (dd ? dy/d : 0) * strength
           let bx = -ax, by = -ay
           if (a.moving && b.moving) {
-            const vax = Math.cos(a.angle), vay = Math.sin(a.angle)
-            const vbx = Math.cos(b.angle), vby = Math.sin(b.angle)
+            const vax = detCos(a.angle), vay = detSin(a.angle)
+            const vbx = detCos(b.angle), vby = detSin(b.angle)
             const dotA = ax * vax + ay * vay
             const dotB = bx * vbx + by * vby
             if (dotA > 0) { ax -= dotA * vax; ay -= dotA * vay }
@@ -285,8 +287,8 @@ export class Movement {
           const d = Math.sqrt(dd)
           const push = Math.min(limit - d, 6.0) * 0.28
           const seedAng = ((a.id * 73 + b.id * 37) % 360) * (Math.PI / 180)
-          const ux = (d > 0.01 ? dx / d : Math.cos(seedAng)) * push
-          const uy = (d > 0.01 ? dy / d : Math.sin(seedAng)) * push
+          const ux = (d > 0.01 ? dx / d : detCos(seedAng)) * push
+          const uy = (d > 0.01 ? dy / d : detSin(seedAng)) * push
           a.x = Math.max(40, Math.min(width - 40, a.x + ux))
           a.y = Math.max(40, Math.min(height - 40, a.y + uy))
           b.x = Math.max(40, Math.min(width - 40, b.x - ux))

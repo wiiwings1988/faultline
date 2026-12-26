@@ -44,8 +44,8 @@ const leafShape = [
 ]
 const leafIndices = [0, 2, 1, 0, 3, 2, 1, 2, 4, 4, 2, 5, 2, 3, 5, 5, 3, 6, 4, 5, 7, 5, 6, 7]
 const reedShape = [], reedIndices = []
-for (let j = 0; j <= 7; j++) {
-  for (const side of [-1, 1]) reedShape.push([Math.min(j / 4, 1), side, Math.max(0, (j - 4) / 3)])
+for (let j = 0; j <= 4; j++) {
+  for (const side of [-1, 1]) reedShape.push([Math.min(j / 2.5, 1), side, Math.max(0, (j - 2.5) / 1.5)])
   const i = 2 * j
   if (j) reedIndices.push(i - 2, i - 1, i + 1, i - 2, i + 1, i)
 }
@@ -169,7 +169,7 @@ export function bladeMaterials(uniforms, isReed) {
 
   colour.normalNode = Fn(() => {
     const bladeN = normalize(cross(dFdx(positionView), dFdy(positionView)))
-    return normalize(bladeN.add(transformNormalByViewMatrix(vec3(0.0, 0.42, 0.0), cameraViewMatrix)))
+    return normalize(bladeN.add(cameraViewMatrix.mul(vec4(0.0, 0.42, 0.0, 0.0)).xyz))
   })()
 
   return {colour, depth: null, isReed, dispose() {colour.dispose()}}
@@ -177,7 +177,14 @@ export function bladeMaterials(uniforms, isReed) {
 
 class Blades {
   roots = []; stems = []; forms = []; colours = []
+  constructor(footprints) {this.footprints = footprints}
   add(x, y, z, angle, length, width, bend, arc, phase, taper, tone, gain) {
+    // Cull at the final root, not at the clump seed. This keeps every
+    // unrelated tuft and its wind phase in exactly the same place.
+    if (this.footprints?.length) for (const p of this.footprints) {
+      const dx = x - p.x, dz = z - p.z
+      if (Math.abs(p.c * dx - p.s * dz) < p.rx && Math.abs(p.s * dx + p.c * dz) < p.rz) return
+    }
     this.roots.push(x, y, z)
     this.stems.push(Math.cos(angle), Math.sin(angle), length, width)
     this.forms.push(bend, arc, phase, taper)
@@ -199,7 +206,11 @@ class Blades {
     g.boundingSphere = g.boundingBox.getBoundingSphere(new T.Sphere())
     const mesh = new T.Mesh(g, colour)
     mesh.name = isReed ? 'storm.river.reeds' : 'storm.meadow.bent-leaves'
-    mesh.castShadow = mesh.receiveShadow = true
+    mesh.castShadow = false
+    mesh.receiveShadow = true
+    mesh.userData.skipFieldDepth = true
+    mesh.matrixAutoUpdate = false
+    mesh.updateMatrix()
     if (depth) mesh.customDepthMaterial = depth
     parent.add(mesh)
     return {g, count: g.instanceCount, isReed}
@@ -208,25 +219,26 @@ class Blades {
 
 const green = [0x445b2b, 0x485d2e, 0x334628, 0x4f602c, 0x41572e, 0x596332].map(c => new T.Color(c))
 const straw = [0xd9b45e, 0x96ac53, 0xbed37a, 0xebce7b, 0x779546].map(c => new T.Color(c))
+const dryStraw = [0xa68154,0x806444,0x93754f,0xb0946b,0x6d5b3e].map(c => new T.Color(c))
 const turn = 2 * Math.PI
 
 function shortPatch(b, r, x, z, sample) {
   const azimuth = turn * wave(981, x / 175, z / 145) * 1.7, extent = 14 + r() * 31
   const tone = wave(174, x / 108, z / 165)
-  for (let i = 0; i < 13; i++) {
+  for (let i = 0; i < 9; i++) {
     const a = r() * turn, d = Math.sqrt(r()) * extent
     const X = x + Math.cos(a) * d, Z = z + Math.sin(a) * d * 0.77
     const s = sample(X, Z)
     if (!s || s.ramp || !s.walk || s.grass < 0.025 || r() > s.grass ** 0.82) continue
     const edge = Math.min(1, s.grass * 2.1), yaw = azimuth + (r() - 0.5) * (r() < 0.15 ? turn : 1.65)
-    const len = (8 + r() * 15) * (0.69 + 0.31 * edge), width = (0.72 + r() * 1.18) * (0.77 + 0.23 * edge)
+    const len = (8 + r() * 15) * (0.69 + 0.31 * edge), width = (0.72 + r() * 1.18) * (0.77 + 0.23 * edge) * 1.18
     const bend = (r() - 0.5) * len * 0.34, crest = (1.8 + r() * 4.5) * (0.70 + 0.3 * edge)
     const col = green[Math.floor((tone * 0.7 + r() * 0.3) * green.length)]
     b.add(X, s.bed - 0.12, Z, yaw, len, width, bend, crest, r() * turn, 0.6 + r() * 1.6, col, 0.85 + r() * 0.33)
   }
 }
 
-function tuft(b, r, x, z, size, spikes, fieldAt) {
+function tuft(b, r, x, z, size, spikes, fieldAt, palette=straw) {
   const blades = Math.round(11 + r() * 9)
   for (let i = 0; i < blades; i++) {
     const theta = turn * r(), spread = r() ** 0.8
@@ -235,7 +247,7 @@ function tuft(b, r, x, z, size, spikes, fieldAt) {
     const soil = fieldAt(X, Z)
     if (soil.bed < soil.water + 1 || soil.ramp) continue
     const bloom = spikes && i % 6 === 0
-    b.add(X, soil.bed - 0.63, Z, theta, len, width, spread, theta + 0.8 * r(), turn * r(), bloom ? size : -size, straw[i % 5], 0.62 + 0.52 * r())
+    b.add(X, soil.bed - 0.63, Z, theta, len, width, spread, theta + 0.8 * r(), turn * r(), bloom ? size : -size, palette[i % 5], 0.62 + 0.52 * r())
   }
 }
 
@@ -258,7 +270,27 @@ function tallPatch(b, r, x, z, s, sample, {fieldAt, heightAt, layout}) {
 
 export function addGrass(parent, mats, tile, sample, flags) {
   const {x, z, width, height, seed, budget} = tile, r = seeded(seed)
-  const lo = new Blades(), hi = new Blades()
+  const lo = new Blades(tile.footprints), hi = new Blades(tile.footprints)
+  if(tile.industrial){
+    // Only dry pockets along the scarp support reeds. Follow the fitted
+    // foundation, keep the pad, the ramp and the open route bare.
+    const foot=(u,v)=>{
+      const s=tile.region.fieldAt(u,v)
+      return {...s,bed:tile.industrialFloor(u,v)}
+    }
+    for(let j=0;j<width*height*budget/6800;j++){
+      const X=x+r()*width,Z=z+r()*height,s=sample(X,Z)
+      if(!s||s.ramp||s.rock<.11||s.rock>.79||s.bed<s.water+4)continue
+      const angle=r()*turn,dx=Math.cos(angle),dz=Math.sin(angle)
+      const count=2+Math.floor(r()*5)
+      for(let i=0;i<count;i++){
+        const a=r()*42-21,u=X+dx*a,v=Z+dz*a,q=sample(u,v)
+        if(!q||q.ramp||Math.abs(foot(u,v).bed-s.bed)>8)continue
+        tuft(hi,r,u,v,7+r()*7,false,foot,dryStraw)
+      }
+    }
+    return [hi.mesh(parent,mats.high)].filter(Boolean)
+  }
   const inside = p => p.x >= x && p.x < x + width && p.y >= z && p.y < z + height
   for (let j = 0; j < width * height * budget / 700; j++) {
     const X = x + r() * width, Z = z + r() * height, s = sample(X, Z)

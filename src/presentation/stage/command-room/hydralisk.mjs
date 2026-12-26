@@ -100,7 +100,8 @@ function skin(mesh, finish) {
 
   m.outputNode = Fn(() => {
     const {soft, cavity} = evalTissue()
-    const scatter = pow(float(1.0).sub(abs(dot(normalView, positionViewDirection))), 2.0)
+    const rim = float(1.0).sub(clamp(abs(dot(normalView, positionViewDirection)), 0.0, 1.0))
+    const scatter = rim.mul(rim)
     return vec4(output.rgb.add(vec3(0.28, 0.025, 0.009).mul(soft).mul(cavity).mul(scatter)), output.a)
   })()
 

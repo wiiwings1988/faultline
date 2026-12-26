@@ -34,7 +34,8 @@ export class ProductionPanel {
     const {tab,tabs,sites,actions,quick}=production
     const hasPlan=scenario!=='sc2'
     const skin=skinMode??'custom'
-    const allies=frame.entities.filter(e=>e.team===0)
+    const selfTeam = frame.viewerTeam ?? 0
+    const allies=frame.entities.filter(e=>e.team===selfTeam)
     const race: Sc2Race = scenario==='sc2'
       ?(frame.playerRace??playerRace??(allies.some(e=>isSc2ZergKind(e.kind))?'zerg':allies.some(e=>isSc2ProtossKind(e.kind))?'protoss':'terran'))
       :'terran'

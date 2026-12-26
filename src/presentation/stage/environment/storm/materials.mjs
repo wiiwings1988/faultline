@@ -10,7 +10,7 @@ export const stormSurfaceSampling = ''
 
 // The stage already owns the decoded 03.3 source images. Borrow only the
 // texture uniforms. This map has independent placement, puddles and time.
-export function makeStormMaterials(coastal, field, snow, size) {
+export function makeStormMaterials(coastal, field, snow, size, industrial) {
   const parent = coastal.materials
   const uniforms = {
     ...filmUniforms(),
@@ -26,6 +26,7 @@ export function makeStormMaterials(coastal, field, snow, size) {
     stormPerennial: uniform(0),
     stormPackDepth: uniform(0),
     stormPrevailing: uniform(new T.Vector3(1, 0, 0)),
+    ...(industrial ? {industrialStrength: uniform(0), industrialRain: uniform(0)} : {}),
   }
   const soil = buildCoastalSurfaceMaterial(uniforms, {
     rock: false,

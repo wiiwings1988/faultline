@@ -1,4 +1,4 @@
-import {D, type Entity, type Frame, type Sc2Race, type SkinMode} from '../../domain/shared.ts'
+import {D, type Entity, type Frame, type Kind, type Sc2Race, type SkinMode} from '../../domain/shared.ts'
 import {
   SC2_ABILITIES, SC2_TERRAN_STATS, SC2_UPGRADES, isSc2Kind, isSc2ProtossKind, isSc2ZergKind, sc2PrereqMet,
 } from '../../units/sc2-terran.ts'
@@ -12,10 +12,32 @@ export function key(id: string, name: string, tip: string, content: string, styl
     (disabled ? ' disabled' : '') + '>' + content + '</button>'
 }
 
+type FrameControlIndex = {
+  owned: Set<Kind>
+  ups: Set<string>
+  byId: Map<number, Entity>
+}
+const frameControlCache = new WeakMap<Frame, FrameControlIndex>()
+
+function controlIndexFor(frame: Frame): FrameControlIndex {
+  let cached = frameControlCache.get(frame)
+  if (cached) return cached
+  const owned = new Set<Kind>()
+  const byId = new Map<number, Entity>()
+  for (let i = 0; i < frame.entities.length; i++) {
+    const e = frame.entities[i]
+    byId.set(e.id, e)
+    if (e.team === (frame.viewerTeam ?? 0) && (e.build ?? 1) >= 1) owned.add(e.kind)
+  }
+  const ups = new Set<string>(frame.upgrades ?? [])
+  cached = {owned, ups, byId}
+  frameControlCache.set(frame, cached)
+  return cached
+}
+
 export function reason(a: Control, frame: Frame, selection: readonly Entity[] = []): string {
   if (a.disabledReason) return a.disabledReason
-  const owned = new Set(frame.entities.filter(e => e.team === 0 && (e.build ?? 1) >= 1).map(e => e.kind))
-  const ups = new Set(frame.upgrades ?? [])
+  const {owned, ups, byId} = controlIndexFor(frame)
   const freeTech = Boolean(frame.cheats?.freeTech)
   const ignoreSupply = Boolean(frame.cheats?.ignoreSupply)
   const freeCast = Boolean(frame.cheats?.freeCast)
@@ -56,7 +78,7 @@ export function reason(a: Control, frame: Frame, selection: readonly Entity[] = 
     if (!freeTech && spec.needsTechLab && (a.id.startsWith('train:') || a.id.startsWith('production:train:'))) {
       const hasTl = selection.some(b => {
         if (b.addonId === undefined) return false
-        const ad = frame.entities.find(x => x.id === b.addonId)
+        const ad = byId.get(b.addonId)
         return ad?.kind === 'sc2_tech_lab' && (ad.build ?? 1) >= 1
       })
       if (!hasTl) return '需加挂科技实验室'
@@ -105,7 +127,7 @@ export function tile(
   const cdSec = a.cooldownSeconds
   const cdBadge = cdSec ? `<em class="cd-tag">${cdSec}s</em>` : extraBadge
   const price = priceLabel(a, frame.gas !== undefined)
-  const picKey = (a.kind === 'sc2_marine' || a.kind === 'marine') ? a.kind : (a.kind ?? a.iconKey ?? a.id)
+  const picKey = a.kind ?? a.iconKey ?? a.id
   const picture = a.id === 'heal' ? glyph('heal') : icon(picKey, skinMode, frame.rosterMode) || glyph(a.kind ?? a.id)
   return key(
     a.id,
@@ -149,13 +171,14 @@ export class CommandDeck {
   }: HudView, status: string): void {
     const isSc2 = scenario === 'sc2'
     const preset = hotkeyPreset ?? 'grid'
+    const selfTeam = frame.viewerTeam ?? 0
     const race: Sc2Race = isSc2
-      ? (frame.playerRace ?? playerRace ?? (frame.entities.some(e => e.team === 0 && isSc2ZergKind(e.kind)) ? 'zerg' : frame.entities.some(e => e.team === 0 && isSc2ProtossKind(e.kind)) ? 'protoss' : 'terran'))
+      ? (frame.playerRace ?? playerRace ?? (frame.entities.some(e => e.team === selfTeam && isSc2ZergKind(e.kind)) ? 'zerg' : frame.entities.some(e => e.team === selfTeam && isSc2ProtossKind(e.kind)) ? 'protoss' : 'terran'))
       : 'terran'
     const bats = selection.filter(e => e.firebat)
     const vent = !!bats.length && bats.every(e => e.firebat?.mode === 'vent')
     const next = [
-      race, isSc2, preset, activeSubgroup, subgroupCount, mode, vent, status, skinMode,
+      race, isSc2, preset, activeSubgroup, subgroupCount, mode, vent, status, skinMode, frame.rosterMode,
       ...actions.map(a => [a.id, a.key, a.label, a.slot, a.badge, reason(a, frame, selection)]),
     ].join()
     if (next === this.signature) return this.showTime(bats)

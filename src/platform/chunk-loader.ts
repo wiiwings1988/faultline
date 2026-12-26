@@ -1,5 +1,6 @@
 // Platform adapter for file:// and https:// on-demand script chunks + persistent CacheStorage scheduler.
 import type {ChunkLoaderPort, RawVoiceClip, StyleHandle} from '../application/contracts.ts'
+import {campaignDlc} from './campaign-dlc.ts'
 
 export type PreloadPriority = 'blocking' | 'predictive' | 'idle'
 
@@ -69,12 +70,18 @@ function getNativeLoader(): GlobalFaultlineLoader | undefined {
 
 export const chunkLoader: ChunkLoaderPort = {
   async loadBinary(packId: string): Promise<Uint8Array> {
+    if (packId.startsWith('campaign-dlc:')) {
+      return campaignDlc.resolveBinary(packId)
+    }
     const mod = await LOAD_CHUNK(packId)
     const data = mod?.default
     if (!(data instanceof Uint8Array)) throw new Error('无效三维资源包 ' + packId)
     return data
   },
   async loadLowPriorityBinary(packId: string): Promise<Uint8Array> {
+    if (packId.startsWith('campaign-dlc:')) {
+      return campaignDlc.resolveBinary(packId)
+    }
     const loader = getNativeLoader()
     if (loader) {
       await loader.preloadGroup([packId], {priority: 'idle', concurrency: 1})
@@ -91,6 +98,9 @@ export const chunkLoader: ChunkLoaderPort = {
     return data as Partial<Record<string, readonly RawVoiceClip[]>>
   },
   async loadModule<T = unknown>(packId: string): Promise<T> {
+    if (packId.startsWith('campaign-dlc:')) {
+      return campaignDlc.resolveModule<T>(packId)
+    }
     return (await LOAD_CHUNK(packId)) as T
   },
   async loadStyle(styleId: string): Promise<StyleHandle> {
@@ -119,6 +129,9 @@ export const chunkLoader: ChunkLoaderPort = {
     return out
   },
   isLocalOrCached(packId: string): boolean {
+    if (packId.startsWith('campaign-dlc:')) {
+      return campaignDlc.isVirtualReady(packId)
+    }
     const loader = getNativeLoader()
     if (loader?.isFileLocalOrCached) return loader.isFileLocalOrCached(packId)
     return typeof location !== 'undefined' && location.protocol === 'file:'

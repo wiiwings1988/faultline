@@ -1,7 +1,7 @@
 import {MathUtils,Vector4} from 'three'
 import {MISSILE_PODS} from '../../units/missile-pods.ts'
 import {sampleArmour,shellPaint} from './erosion-surface.mjs'
-import {erosionPaint} from './erosion-metal.mjs'
+import {erosionPaint, releaseErosionMaterial} from './erosion-metal.mjs'
 
 // Only geometry interpolates here. The worker supplies coverage and armour.
 const {first,gain}=MISSILE_PODS.erosion
@@ -127,7 +127,7 @@ class Coating {
           return copy
         })
         swap={original,versions:materials.map(m=>m?.version),paint:Array.isArray(original)?mapped:mapped[0],
-          dispose:()=>{for(const m of owned)m.dispose()}}
+          dispose:()=>{for(const m of owned)releaseErosionMaterial(m)}}
         this.swaps.set(mesh,swap)
       }
       mesh.material=swap.paint

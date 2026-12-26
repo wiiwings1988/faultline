@@ -1,8 +1,11 @@
-import type {AiProfile} from '../../../../domain/shared.ts'
+import {teamIdForSlot, colorForTeam, type AiProfile, type MatchSeatSpec, type RosterMode} from '../../../../domain/shared.ts'
 import type {RaceId, UISharedState} from '../../types.ts'
+import {ROSTER_TITLE} from '../../../roster.ts'
 
+export {ROSTER_TITLE}
 export const RACES = ['terran', 'zerg', 'protoss'] as const
 export const RACE_TITLE = {terran: '人类', zerg: '异虫', protoss: '星灵', random: '随机'}
+export const ROSTER_HINT = {sc2: '劫掠者 · 震撼弹', custom: '啄木鸟 · 医疗兵'}
 export const LEVELS = {simple: '简单', normal: '普通', hard: '困难', expert: '精英'}
 export const BRAINS = {full: '均衡', aggressive: '强攻', macro: '运营', tactical: '战术'}
 export type Side = 0 | 1
@@ -11,9 +14,17 @@ export type Seat = {
   readonly index: number
   role: 'self' | 'cpu' | 'player' | 'open' | 'empty'
   race: RaceId | 'random'
+  rosterMode: RosterMode
   name: string
   profile: Exclude<AiProfile, 'none'>
   level: keyof typeof LEVELS
+}
+
+export function raceLabel(race: Seat['race'], rosterMode: RosterMode, short = false): string {
+  if (race === 'random' && !short) return '随机（抽到人类时使用' + ROSTER_TITLE[rosterMode] + '）'
+  if (race !== 'terran') return RACE_TITLE[race]
+  if (short) return rosterMode === 'sc2' ? '经典人族' : '新人类'
+  return ROSTER_TITLE[rosterMode]
 }
 
 export function raceForLaunch(seat: Seat): RaceId {
@@ -25,8 +36,7 @@ export function occupant(seat: Seat): string {
   return {self: '自己', cpu: '电脑', open: '预留', empty: '空位'}[seat.role]
 }
 
-/** Slots are local to this cached UI page. Only the first two combatants
- * have a representation in the current simulation. */
+/** Keep each slot's Terran preference when changing race or team size. */
 export class Lineup {
   private count = 1
   private readonly records: [Seat[], Seat[]] = [[], []]
@@ -37,7 +47,7 @@ export class Lineup {
       defaults[team].forEach((race,i) => {
         this.records[team].push({
           team, index:i+1, race, role:team === 0 && i === 0 ? 'self' : 'cpu',
-          name:'', profile:'full', level:'normal',
+          name:'', profile:'full', level:'normal', rosterMode:'custom',
         })
       })
     }
@@ -46,7 +56,33 @@ export class Lineup {
   get size() { return this.count }
   get self() { return this.records[0][0] }
   get opponent() { return this.records[1][0] }
-  get canPlay() { return this.count === 1 && this.opponent.role === 'cpu' }
+  get canPlay() {
+    const active = this.current
+    if (active.some(s => s.role === 'player')) return false
+    const s0 = this.group(0).some(s => s.role === 'self' || s.role === 'cpu')
+    const s1 = this.group(1).some(s => s.role === 'cpu')
+    return s0 && s1
+  }
+  toOfflineSeats(): MatchSeatSpec[] | undefined {
+    if (this.count === 1 && this.self.rosterMode === this.opponent.rosterMode) return undefined
+    const out: MatchSeatSpec[] = []
+    for (const s of this.current) {
+      if (s.role !== 'self' && s.role !== 'cpu') continue
+      const team = teamIdForSlot(s.team, s.index)
+      out.push({
+        team,
+        side: s.team,
+        slotIndex: s.index,
+        kind: s.role === 'self' ? 'human' : 'ai',
+        name: s.role === 'self' ? '自己' : `电脑 ${s.team === 0 ? '友' : '敌'}${s.index}`,
+        race: raceForLaunch(s),
+        rosterMode: s.rosterMode,
+        aiProfile: s.role === 'self' ? 'none' : s.profile,
+        color: colorForTeam(team),
+      })
+    }
+    return out.length >= 2 ? out : undefined
+  }
   group(team: Side) { return this.records[team].slice(0, this.count) }
   get current() { return [...this.group(0), ...this.group(1)] }
   get config() {
@@ -55,6 +91,7 @@ export class Lineup {
 
   sync(state: Readonly<UISharedState>) {
     this.self.race = state.playerRace
+    this.self.rosterMode = state.rosterMode
     if (this.opponent.role === 'cpu') this.opponent.race = state.aiRace
   }
 

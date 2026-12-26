@@ -16,12 +16,12 @@ import {createPuddles} from './puddles.mjs'
 export class CoastalTerrain {
  root=new T.Group()
  seaLevel=coastalSeaLevel
- constructor(scene,{wind}={}){
+ constructor(scene,{wind,sharedMaps=null}={}){
   if(!wind)throw Error('CoastalTerrain requires the stage WindField')
   this.wind=wind;this.width=W;this.height=H;this.root.name='environment.coastal'
   // Only this terrain has a separate physical pack. The storm renderer
   // borrows the shader hooks but has its own materials and snow profile.
-  this.materials=new CoastalMaterials({coastalSnowBed:true});this.ready=this.materials.ready
+  this.materials=new CoastalMaterials({coastalSnowBed:true,sharedMaps});this.ready=this.materials.ready
   this.floor=new T.Mesh(landGeometry(),this.materials.surface.soil);this.floor.position.y=-.18;this.floor.receiveShadow=true;this.floor.name='coastal.actual-land-mask';this.root.add(this.floor)
   this.pools=createPuddles(this.materials)
   this.root.add(this.pools)

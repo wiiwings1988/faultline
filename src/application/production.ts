@@ -1,4 +1,4 @@
-import {D, type Entity, type Kind} from '../domain/shared.ts'
+import {D, viewerTeamOf, type Entity, type Kind} from '../domain/shared.ts'
 import {isSc2WorkerKind, sc2BuildList, sc2RaceForKind} from '../units/sc2-terran.ts'
 import type {Control, InputPort, MatchPort} from './contracts.ts'
 import {controls} from './actions.ts'
@@ -24,7 +24,8 @@ export class ProductionOrders {
     if (value.enabled) this.port.use('start')
   }
   private sites(tab: Kind): Entity[] {
-    return this.port.frame.entities.filter(e => e.team === 0 && !e.flying && (e.build ?? 1) >= 1 && (
+    const selfTeam = viewerTeamOf(this.port.frame)
+    return this.port.frame.entities.filter(e => e.team === selfTeam && !e.flying && (e.build ?? 1) >= 1 && (
       tab === 'sc2_command_center'
         ? (e.kind === 'sc2_command_center' || e.kind === 'sc2_orbital_command' || e.kind === 'sc2_planetary_fortress')
         : tab === 'sc2_hatchery'
@@ -39,7 +40,7 @@ export class ProductionOrders {
     const ownedSites = this.sites(tab)
     const roster = f.rosterMode ?? this.port.rosterMode
     const card = (sites: Entity[]) =>
-      controls(sites, this.port.scenario, roster, '', f.entities, f.upgrades ?? [], this.port.hotkeyPreset)
+      controls(sites, this.port.scenario, roster, '', f.entities, f.upgrades ?? [], this.port.hotkeyPreset, undefined, f.cheats, f.campaign?.enabledTech, viewerTeamOf(f))
     const siteCard = card(ownedSites)
     const brood = this.port.scenario === 'sc2' && tab === 'sc2_hatchery' && ownedSites.length > 0
     // The combined hatchery tab borrows the larva layout even between spawns.
@@ -56,8 +57,9 @@ export class ProductionOrders {
     }
     const cancel = siteCard.find(a => a.id === 'cancel')
     if (cancel && ownedSites.some(hasQueue)) actions.push(cancel)
+    const selfTeam = viewerTeamOf(f)
     if (this.port.scenario === 'sc2' && D[tab].building) {
-      const worker = f.entities.find(e => e.team === 0 && isSc2WorkerKind(e.kind))
+      const worker = f.entities.find(e => e.team === selfTeam && isSc2WorkerKind(e.kind))
       if (worker) {
         const spec = D[tab]
         const buildKey = allocateUniqueKey(actions.length ? 'B' : 'Q', used, ['G', 'N', 'V', 'Q'])
@@ -70,8 +72,8 @@ export class ProductionOrders {
         })
       }
     } else {
-      const worker = f.entities.find(e => e.team === 0 && e.kind === 'worker')
-      const build = worker && controls([worker]).find(a => a.kind === tab)
+      const worker = f.entities.find(e => e.team === selfTeam && e.kind === 'worker')
+      const build = worker && controls([worker], this.port.scenario, roster, '', f.entities, f.upgrades ?? [], this.port.hotkeyPreset, undefined, f.cheats, undefined, selfTeam).find(a => a.kind === tab)
       // The worker shortcut can coincide with a product key at a completed factory.
       if (build) actions.push({...build, key: actions.length ? 'G' : build.key, label: '建造' + D[tab].name})
     }

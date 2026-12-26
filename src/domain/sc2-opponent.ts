@@ -11,11 +11,13 @@ import type { World } from './world.ts'
 export class Sc2Opponent {
   private tactical = new Sc2TacticalAI()
   private melee = new Sc2MeleeAI()
+  readonly team: number
   profile: AiProfile
   tacticalEnabled: boolean
   macroEnabled: boolean
 
-  constructor(initialProfile: AiProfile = 'full') {
+  constructor(initialProfile: AiProfile = 'full', team = 1) {
+    this.team = team
     this.profile = initialProfile
     this.tacticalEnabled = initialProfile === 'full' || initialProfile === 'aggressive' || initialProfile === 'tactical'
     this.macroEnabled = initialProfile === 'full' || initialProfile === 'aggressive' || initialProfile === 'macro'
@@ -40,17 +42,17 @@ export class Sc2Opponent {
     this.tacticalEnabled = profile === 'full' || profile === 'aggressive' || profile === 'tactical'
     this.macroEnabled = profile === 'full' || profile === 'aggressive' || profile === 'macro'
     if (profile === 'none') {
-      engine.haltTeamOperations(1)
+      engine.haltTeamOperations(this.team)
       return
     }
     if (this.macroEnabled) {
       this.melee.activateAt(world.tick, profile === 'aggressive')
-      this.melee.think(world, engine, 1)
+      this.melee.think(world, engine, this.team)
       this.tactical.suspectCloakDanger = this.melee.enemyCloakDanger
     }
     if (this.tacticalEnabled) {
       this.tactical.suspectCloakDanger = this.melee.enemyCloakDanger
-      this.tactical.step(world, engine, 1)
+      this.tactical.step(world, engine, this.team)
     }
   }
 
@@ -66,9 +68,9 @@ export class Sc2Opponent {
     }
     if (this.macroEnabled) {
       this.melee.activateAt(world.tick, this.melee.aggressiveMode)
-      this.melee.think(world, engine, 1)
+      this.melee.think(world, engine, this.team)
     } else if (this.profile === 'none') {
-      engine.haltTeamOperations(1)
+      engine.haltTeamOperations(this.team)
     }
   }
 
@@ -76,15 +78,15 @@ export class Sc2Opponent {
     this.melee.registerGmSpawn(id)
   }
 
-  forceAttack(world: World, engine: Sc2Engine, team: 0 | 1 = 1): void {
+  forceAttack(world: World, engine: Sc2Engine, team = this.team): void {
     this.melee.forceAttack(world, engine, team)
   }
 
-  forceRetreat(world: World, engine: Sc2Engine, team: 0 | 1 = 1): void {
+  forceRetreat(world: World, engine: Sc2Engine, team = this.team): void {
     this.melee.forceRetreat(world, engine, team)
   }
 
-  snapshot(world: World, team: 0 | 1 = 1): Sc2AiDebugSnapshot {
+  snapshot(world: World, team = this.team): Sc2AiDebugSnapshot {
     const armySize = world.actors.filter(a => a.team === team && a.hp > 0 && a.ready && a.garrisonId === undefined && military(a)).length
     return {
       profile: this.profile,
@@ -108,19 +110,19 @@ export class Sc2Opponent {
     const tick = world.tick
     if (tick <= 0) return
     if (this.macroEnabled && tick % SC2_AI_CONFIG.meleeIntervalTicks === 0) {
-      this.melee.think(world, engine, 1)
+      this.melee.think(world, engine, this.team)
       this.tactical.suspectCloakDanger = this.melee.enemyCloakDanger
     }
     if (this.tacticalEnabled && tick % SC2_AI_CONFIG.tacticalIntervalTicks === 0) {
       this.tactical.suspectCloakDanger = this.melee.enemyCloakDanger
-      this.tactical.step(world, engine, 1)
+      this.tactical.step(world, engine, this.team)
     }
   }
 
   /** Direct 1 Hz compatibility entry. */
   think(world: World, engine: Sc2Engine): void {
-    if (this.macroEnabled) this.melee.think(world, engine, 1)
+    if (this.macroEnabled) this.melee.think(world, engine, this.team)
     this.tactical.suspectCloakDanger = this.melee.enemyCloakDanger
-    if (this.tacticalEnabled) this.tactical.step(world, engine, 1)
+    if (this.tacticalEnabled) this.tactical.step(world, engine, this.team)
   }
 }

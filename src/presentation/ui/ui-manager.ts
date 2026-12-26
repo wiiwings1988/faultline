@@ -4,12 +4,14 @@ import type {
 } from '../../domain/shared.ts'
 import type {ConsoleView} from '../console.ts'
 import {stamps} from '../hud/glyphs.ts'
+import {graphicsQuality, parseResolutionId, type GraphicsQualityMode} from '../quality.ts'
 import {DEFAULT_UI_PAGES} from './registry.ts'
+import {GraphicsGuardOverlay} from './shared/graphics-guard.ts'
 import {renderGuideModal} from './shared/guide-modal.ts'
-import {renderSettingsModal} from './shared/settings-modal.ts'
+import {SETTINGS_HELP_MAP, renderInspectorContent, renderSettingsModal} from './shared/settings-modal.ts'
 import {installV19Foundry} from './shared/v19-foundry.ts'
 import type {
-  AssetLoadPolicy, LocalMapSummary, MainMenuWeather, RaceId, UIPage, UIPageContext, UIPageDescriptor, UIPageId, UIPageModule, UIServices, UISharedState,
+  AssetLoadPolicy, LocalMapSummary, MainMenuWeather, RaceId, SettingsTabId, UIPage, UIPageContext, UIPageDescriptor, UIPageId, UIPageModule, UIServices, UISharedState,
 } from './types.ts'
 
 // Automatic Main Menu entry & return-to-menu strictly default to storm rain & blizzard snow;
@@ -56,6 +58,8 @@ export class UIManager {
   readonly shellRoot: HTMLElement
   private readonly pageMount: HTMLElement
   private readonly overlayMount: HTMLElement
+  private readonly guardMount: HTMLElement
+  private readonly graphicsGuard: GraphicsGuardOverlay
   private readonly services: UIServices
   private readonly descriptors = new Map<UIPageId, UIPageDescriptor>()
   private readonly instances = new Map<UIPageId, UIPage>()
@@ -67,8 +71,10 @@ export class UIManager {
   private currentPage?: UIPage
   private currentDescriptor?: UIPageDescriptor
   private hoverButton?: HTMLButtonElement
+  private activeHelpKey = ''
   private navToken = 0
   private readonly lockedMenuWeather?: MainMenuWeather
+  private readonly unsubQuality: () => void
 
   constructor(init: UIManagerInit) {
     installV19Foundry()
@@ -83,12 +89,13 @@ export class UIManager {
       playerRace: init.initialRace ?? 'terran',
       aiRace: init.initialAiRace ?? 'terran',
       skinMode: initialSkin,
-      voiceLang: init.initialLang ?? 'zh',
+      voiceLang: init.initialLang ?? 'en',
       hotkeyPreset: init.initialHotkeyPreset ?? 'grid',
       assetLoadMode: init.initialAssetLoadMode ?? 'stream',
       campaignRace: 'terran',
       guideOpen: false,
       settingsOpen: false,
+      settingsTab: 'graphics',
       busy: false,
       lobbyNotice: '支持导入星际原版 SCM / SCX 与 JSON 地图（64–256 格，自动生成三维高台、矿点与气泉）',
       lobbyError: false,
@@ -115,10 +122,27 @@ export class UIManager {
     this.pageMount.className = 'ui-page-mount'
     this.overlayMount = document.createElement('div')
     this.overlayMount.className = 'ui-overlay-mount'
-    this.shellRoot.append(stampsDefs, this.pageMount, this.overlayMount)
+    this.guardMount = document.createElement('div')
+    this.guardMount.className = 'ui-guard-mount'
+    this.guardMount.hidden = true
+    this.shellRoot.append(stampsDefs, this.pageMount, this.overlayMount, this.guardMount)
     init.parent.append(this.shellRoot)
 
+    this.graphicsGuard = new GraphicsGuardOverlay({
+      container: this.guardMount,
+      playSound: cue => this.services.playSound(cue),
+      onRefresh: () => {
+        if (this.state.settingsOpen) {
+          this.renderOverlays()
+          this.restoreSettingsInspector()
+        }
+      },
+    })
+
     this.bindGlobalShellEvents()
+    this.unsubQuality = graphicsQuality.subscribe(() => {
+      if (this.state.settingsOpen) this.renderOverlays()
+    })
   }
 
   register(descriptor: UIPageDescriptor): void {
@@ -156,6 +180,7 @@ export class UIManager {
     if (pageId === 'main-menu' && this.currentId && this.currentId !== 'main-menu' && !this.lockedMenuWeather) {
       this.state.mainMenuWeather = pickRandomMainMenuWeather(this.state.mainMenuWeather)
     }
+    this.graphicsGuard.cancelAndRevertIfActive()
     this.state.guideOpen = false
     this.state.settingsOpen = false
     this.state.busy = false
@@ -208,6 +233,7 @@ export class UIManager {
   /** Pauses and detaches active Out-of-Game page DOM & 3D scenes without disposing cached page instances. */
   suspendOutOfGamePages(): void {
     this.navToken++
+    this.graphicsGuard.cancelAndRevertIfActive()
     this.state.guideOpen = false
     this.state.settingsOpen = false
     this.state.busy = false
@@ -226,6 +252,7 @@ export class UIManager {
   /** Completely disposes and unregisters all Out-of-Game page instances & scenes before entering In-Game Battle. */
   unloadOutOfGamePages(): void {
     this.navToken++
+    this.graphicsGuard.cancelAndRevertIfActive()
     this.state.guideOpen = false
     this.state.settingsOpen = false
     this.state.busy = false
@@ -320,6 +347,8 @@ export class UIManager {
 
   dispose(): void {
     this.navToken++
+    this.unsubQuality()
+    this.graphicsGuard.dispose()
     this.currentPage?.unmount()
     for (const page of this.instances.values()) {
       page.dispose()
@@ -377,7 +406,24 @@ export class UIManager {
     }
   }
 
+  private updateSettingsInspector(helpKey?: string): void {
+    if (!helpKey || helpKey === this.activeHelpKey) return
+    const spec = SETTINGS_HELP_MAP[helpKey]
+    if (!spec) return
+    this.activeHelpKey = helpKey
+    const box = this.overlayMount.querySelector<HTMLElement>('#settings-inspector-card')
+    if (box) box.innerHTML = renderInspectorContent(spec)
+  }
+
+  private restoreSettingsInspector(): void {
+    if (!this.activeHelpKey) return
+    const spec = SETTINGS_HELP_MAP[this.activeHelpKey]
+    const box = this.overlayMount.querySelector<HTMLElement>('#settings-inspector-card')
+    if (spec && box) box.innerHTML = renderInspectorContent(spec)
+  }
+
   private renderOverlays(): void {
+    if (!this.state.settingsOpen) this.activeHelpKey = ''
     this.overlayMount.innerHTML =
       renderSettingsModal(
         this.state.settingsOpen,
@@ -386,19 +432,30 @@ export class UIManager {
         this.services.isMuted(),
         this.state.assetLoadMode,
         this.state.settingsOpen ? this.services.getCacheStatus?.() : undefined,
+        this.state.settingsOpen ? graphicsQuality.snapshot() : undefined,
+        this.state.settingsTab,
       ) +
       renderGuideModal(this.state.guideOpen, this.state.hotkeyPreset, this.state.rosterMode)
+    if (this.state.settingsOpen) this.restoreSettingsInspector()
   }
 
   private bindGlobalShellEvents(): void {
     const opts = {signal: this.abort.signal}
 
     this.shellRoot.addEventListener('pointerover', e => {
-      const btn = (e.target as Element).closest<HTMLButtonElement>('button:not(:disabled)')
+      const target = e.target as Element
+      const helpRow = target.closest<HTMLElement>('[data-setting-help]')
+      if (helpRow) this.updateSettingsInspector(helpRow.dataset.settingHelp)
+      const btn = target.closest<HTMLButtonElement>('button:not(:disabled)')
       if (btn && btn !== this.hoverButton) {
         this.hoverButton = btn
         this.services.playSound('hover')
       }
+    }, opts)
+
+    this.shellRoot.addEventListener('focusin', e => {
+      const helpRow = (e.target as Element).closest<HTMLElement>('[data-setting-help]')
+      if (helpRow) this.updateSettingsInspector(helpRow.dataset.settingHelp)
     }, opts)
 
     this.shellRoot.addEventListener('pointerout', e => {
@@ -408,9 +465,25 @@ export class UIManager {
       }
     }, opts)
 
+    this.shellRoot.addEventListener('change', e => {
+      const sel = (e.target as Element).closest<HTMLSelectElement>('select[data-ui-cmd]')
+      if (!sel || this.state.busy) return
+      if (sel.dataset.uiCmd === 'set-graphics-resolution') {
+        const parsed = parseResolutionId(sel.value)
+        if (!parsed) return
+        this.graphicsGuard.requestChange({
+          kind: 'override',
+          key: 'resolution',
+          value: `${parsed.width}x${parsed.height}`,
+        })
+      }
+    }, opts)
+
     this.shellRoot.addEventListener('click', e => {
       const target = e.target as Element
+      if (target.closest('.ui-guard-mount')) return
       if (target.classList.contains('shell-guide-backdrop') && !this.state.busy) {
+        this.graphicsGuard.cancelAndRevertIfActive()
         this.services.playSound('click')
         this.patchState({guideOpen: false, settingsOpen: false})
         return
@@ -436,8 +509,64 @@ export class UIManager {
       }
       if (cmd === 'toggle-settings') {
         const next = !this.state.settingsOpen
+        if (!next) this.graphicsGuard.cancelAndRevertIfActive()
         this.services.playSound(next ? 'popup' : 'click')
         this.patchState({settingsOpen: next, ...(next ? {guideOpen: false} : {})})
+        return
+      }
+      if (cmd === 'set-settings-tab') {
+        const raw = btn.dataset.tab
+        const nextTab: SettingsTabId =
+          raw === 'controls' || raw === 'audio' || raw === 'storage' ? raw : 'graphics'
+        if (nextTab !== this.state.settingsTab) {
+          this.activeHelpKey = ''
+          this.services.playSound('click')
+          this.patchState({settingsTab: nextTab})
+        }
+        return
+      }
+      if (cmd === 'set-graphics-quality') {
+        const raw = btn.dataset.quality
+        const nextQuality: GraphicsQualityMode =
+          raw === 'high' || raw === 'medium' || raw === 'low' ? raw : 'auto'
+        this.graphicsGuard.requestChange({kind: 'mode', mode: nextQuality})
+        return
+      }
+      if (cmd === 'set-graphics-override') {
+        const key = btn.dataset.key
+        const val = btn.dataset.val
+        if (key === 'shadows' || key === 'lowVram' || key === 'weatherLite') {
+          this.graphicsGuard.requestChange({kind: 'override', key, value: val === 'true'})
+        } else if (key === 'postDetail') {
+          this.graphicsGuard.requestChange({kind: 'override', key: 'postDetail', value: val === '0' ? 0 : 1})
+        }
+        return
+      }
+      if (cmd === 'reset-graphics-default' || cmd === 'reset-graphics-overrides') {
+        this.graphicsGuard.requestChange({kind: 'mode', mode: 'auto'})
+        return
+      }
+      if (cmd === 'set-mute') {
+        const wantMuted = btn.dataset.muted === 'true'
+        if (wantMuted !== this.services.isMuted()) {
+          this.services.toggleMute()
+        }
+        this.services.playSound('click')
+        this.renderOverlays()
+        this.restoreSettingsInspector()
+        if (this.currentPage && this.currentId) {
+          this.currentPage.onStateChange?.(this.createContext(this.currentId))
+        }
+        return
+      }
+      if (cmd === 'set-voice-lang') {
+        const nextLang: VoiceLang = btn.dataset.lang === 'zh' ? 'zh' : 'en'
+        if (nextLang !== this.state.voiceLang) {
+          this.services.setVoiceLang(nextLang)
+          this.patchState({voiceLang: nextLang})
+          this.restoreSettingsInspector()
+        }
+        this.services.playSound('click')
         return
       }
       if (cmd === 'set-hotkey-preset') {
@@ -480,6 +609,11 @@ export class UIManager {
     window.addEventListener('keydown', e => {
       if (!this.isOutOfGame || e.isComposing) return
       if (e.key === 'Escape') {
+        if (this.graphicsGuard.cancelAndRevertIfActive()) {
+          e.preventDefault()
+          this.services.playSound('click')
+          return
+        }
         if (this.state.settingsOpen || this.state.guideOpen) {
           e.preventDefault()
           this.services.playSound('click')

@@ -36,6 +36,7 @@ let cacheGeneration = 0
 let humanEnamelJob: Promise<Record<string, TexImageSource> | null> | null = null
 let humanEnamelResolved: Record<string, TexImageSource> | null = null
 let deferHdPackLoads = false
+let lowVramMode = false
 const deferredSc2Packs = new Map<string, {chunkLoader: ChunkLoaderPort, priority: 'live' | 'idle'}>()
 const deferredHumanEnamelArgs: Array<{
   maps: {
@@ -48,12 +49,32 @@ const deferredHumanEnamelArgs: Array<{
   onUpgraded?: () => void
 }> = []
 
+/** Permanently suppresses HD texture pack upgrades on low-VRAM / low-quality tier (saves ~40-60% VRAM). */
+export function setLowVramMode(enabled: boolean): void {
+  const next = Boolean(enabled)
+  if (lowVramMode === next) return
+  lowVramMode = next
+  if (next) {
+    deferHdPackLoads = true
+  } else if (!deferHdPackLoads) {
+    flushDeferredHdTexturePacks()
+  } else {
+    deferHdPackLoads = false
+    flushDeferredHdTexturePacks()
+  }
+}
+
 export function setDeferHdTexturePacks(defer: boolean): void {
+  if (lowVramMode) {
+    deferHdPackLoads = true
+    return
+  }
   deferHdPackLoads = defer
   if (!defer) flushDeferredHdTexturePacks()
 }
 
 export function flushDeferredHdTexturePacks(): void {
+  if (lowVramMode) return
   deferHdPackLoads = false
   if (deferredSc2Packs.size > 0) {
     const sc2Batch = [...deferredSc2Packs.entries()]
@@ -98,7 +119,7 @@ export function purgeHdTextureCache(): void {
   activeHdJobs.clear()
   hdSwapQueue.length = 0
   humanEnamelJob = null
-  deferHdPackLoads = false
+  deferHdPackLoads = lowVramMode
   deferredSc2Packs.clear()
   deferredHumanEnamelArgs.length = 0
 }
@@ -423,7 +444,7 @@ export function pumpHdTextureSwaps(
 ): number {
   if (!renderer || hdSwapQueue.length === 0) return 0
   if (renderer.isWebGPURenderer && typeof renderer.hasInitialized === 'function' && !renderer.hasInitialized()) return 0
-  if (frameDtMs > 24 && skippedHeavyFrames < 3) {
+  if (frameDtMs > 13.5 && skippedHeavyFrames < 4) {
     skippedHeavyFrames++
     return 0
   }

@@ -1,4 +1,31 @@
-import {chapters, platesData} from './data.ts'
+import {chapters, platesData, wolArmoryUpgrades, wolLabPerks, wolLabTiers, wolMercenaries, wolMissions} from './data.ts'
+
+const PROGRESS_KEY='sc3.sc2CampaignProgress.v1'
+function readCampaignBank(){
+  try{
+    const raw=localStorage.getItem(PROGRESS_KEY)
+    if(raw){
+      const p=JSON.parse(raw)
+      return {
+        completed:p?.completed&&typeof p.completed==='object'?p.completed:{},
+        credits:typeof p?.credits==='number'?p.credits:0,
+        achievements:Array.isArray(p?.achievements)?p.achievements:[],
+        purchasedUpgrades:Array.isArray(p?.purchasedUpgrades)?p.purchasedUpgrades:[],
+        zergResearch:typeof p?.zergResearch==='number'?p.zergResearch:0,
+        protossResearch:typeof p?.protossResearch==='number'?p.protossResearch:0,
+      }
+    }
+  }catch{}
+  return {completed:{},credits:0,achievements:[],purchasedUpgrades:[],zergResearch:0,protossResearch:0}
+}
+function buyCampaignUpgrade(upgradeId,cost){
+  const bank=readCampaignBank()
+  if(bank.purchasedUpgrades.includes(upgradeId)||bank.credits<cost)return bank
+  bank.credits-=cost
+  bank.purchasedUpgrades.push(upgradeId)
+  try{localStorage.setItem(PROGRESS_KEY,JSON.stringify(bank))}catch{}
+  return bank
+}
 import {v19UiArt} from '../../shared/v19-art.ts'
 import {whenV19FoundryReady} from '../../shared/v19-foundry.ts'
 import {buildFacade, prepareLeaf, paintGate, sat, lerp, ease} from './scene/doors.mjs'
@@ -43,7 +70,155 @@ export function attachCampaign(root,ui){
   const views=chapters.map(()=>({time:0,lookX:0,lookY:0,frame:null}));
   let weights=chapters.map((_,i)=>+(i===active)),illumination=0,elapsed=0;
   const prev=byId('prev'),next=byId('next'),sound=byId('sound'),full=byId('full');
+  const picker=byId('mission-picker'),diffGroup=byId('diff-group'),launchWrap=byId('campaign-launch-wrap')||root.querySelector('#campaign-launch-wrap'),launchBtn=byId('launch');
+  const bonusRow=byId('bonus-row'),bonusText=byId('bonus');
+  const hyperionBar=byId('hyperion-bar'),creditsEl=byId('credits'),briefBody=byId('brief-body'),hubPanel=byId('hub-panel'),dlcBar=byId('dlc-bar');
+  let selectedMissionId='TRaynor01',selectedDifficulty='normal',launching=false,activeHubTab='bridge',dlcBusy=false,dlcInspectSeq=0;
   const text=(id,copy)=>{byId(id).textContent=copy};
+
+  function formatMb(bytes){
+    return (Math.max(0,bytes)/(1024*1024)).toFixed(1)+' MB';
+  }
+
+  async function refreshDlcBar(mission){
+    if(!dlcBar)return;
+    if(!mission?.playable||!mission.dlcPacks?.length||!ui.services.inspectCampaignDlc){
+      dlcBar.hidden=true;
+      return;
+    }
+    const seq=++dlcInspectSeq;
+    dlcBar.hidden=false;
+    if(!dlcBusy){
+      dlcBar.className='camp-dlc-bar';
+      dlcBar.innerHTML='<div class="camp-dlc-info"><strong>战役扩展包检测中…</strong><small>独立于主程序体积，仅在进入战役前按需下载并离线缓存</small></div>';
+    }
+    const status=await ui.services.inspectCampaignDlc(mission.dlcPacks);
+    if(seq!==dlcInspectSeq||dlcBusy)return;
+    if(!status.manifestReady){
+      dlcBar.className='camp-dlc-bar';
+      dlcBar.innerHTML=`<div class="camp-dlc-info"><strong>未检测到战役扩展包清单</strong><small>${status.error||'请先运行 npm run build:campaign 生成外置战役包'}</small></div>`;
+      return;
+    }
+    if(status.allReady){
+      dlcBar.className='camp-dlc-bar ready';
+      dlcBar.innerHTML=`<div class="camp-dlc-info"><strong>● 战役扩展包已就绪（${formatMb(status.totalBytes)} · 已本地缓存）</strong><small>包含模型、玛尔·萨拉场景装饰、头像音效与本关双语语音（共 ${status.packCount} 个分包）</small></div>`+
+        `<div class="camp-dlc-actions"><button type="button" class="camp-dlc-btn subtle" data-dlc-cmd="clear">清理缓存</button></div>`;
+    }else{
+      dlcBar.className='camp-dlc-bar';
+      dlcBar.innerHTML=`<div class="camp-dlc-info"><strong>战役扩展包待下载（需下载 ${formatMb(status.missingBytes)} / 总计 ${formatMb(status.totalBytes)}）</strong><small>首次出击前将自动下载外置 .cpk 扩展包并缓存至本地，也可提前预下载</small></div>`+
+        `<div class="camp-dlc-actions"><button type="button" class="camp-dlc-btn" data-dlc-cmd="download">预下载扩展包</button></div>`;
+    }
+  }
+
+  function renderHubPanel(bank){
+    if(!hubPanel)return;
+    if(activeHubTab==='armory'){
+      hubPanel.innerHTML=`<div class="camp-hub-note">军械库改装将在进入《自由之翼》关卡时自动装备至己方部队。</div>`+
+        `<div class="camp-hub-grid">`+wolArmoryUpgrades.map(u=>{
+          const owned=bank.purchasedUpgrades.includes(u.id);
+          const canBuy=!owned&&bank.credits>=u.cost;
+          const btn=owned
+            ? `<button type="button" class="camp-buy-btn owned" disabled>已装备</button>`
+            : `<button type="button" class="camp-buy-btn" data-buy-upg="${u.id}" data-buy-cost="${u.cost}" ${canBuy?'':'disabled'}>购买 · ${u.cost.toLocaleString()}</button>`;
+          return `<div class="camp-hub-card"><div class="hub-card-top"><strong>${u.title}</strong><span>${u.unit}</span></div><p>${u.desc}</p>${btn}</div>`;
+        }).join('')+`</div>`;
+      return;
+    }
+    if(activeHubTab==='lab'){
+      hubPanel.innerHTML=`<div class="camp-hub-note">实验室科技改装在进入《自由之翼》关卡时立即生效（强化地堡、自动精炼、再生生化钢、细胞反应器）。</div>`+
+        wolLabTiers.map(tr=>{
+          const pts=bank[tr.key]||0;
+          const pct=Math.min(100,Math.round(pts/tr.max*100));
+          return `<div class="camp-lab-block"><div class="hub-card-top"><strong>${tr.track}</strong><span>${pts} / ${tr.max} 点</span></div>`+
+            `<div class="camp-lab-bar"><i style="width:${pct}%"></i></div>`+
+            `<div class="camp-lab-tiers">${tr.tiers.map(t=>`<span>${t}</span>`).join('')}</div></div>`;
+        }).join('')+
+        `<div class="camp-hub-grid">`+wolLabPerks.map(pk=>{
+          const owned=bank.purchasedUpgrades.includes(pk.id);
+          const canBuy=!owned&&bank.credits>=pk.cost;
+          const btn=owned
+            ? `<button type="button" class="camp-buy-btn owned" disabled>已启用</button>`
+            : `<button type="button" class="camp-buy-btn" data-buy-upg="${pk.id}" data-buy-cost="${pk.cost}" ${canBuy?'':'disabled'}>研发 · ${pk.cost.toLocaleString()}</button>`;
+          return `<div class="camp-hub-card"><div class="hub-card-top"><strong>${pk.title}</strong><span>${pk.branch}</span></div><p>${pk.desc}</p>${btn}</div>`;
+        }).join('')+`</div>`;
+      return;
+    }
+    if(activeHubTab==='cantina'){
+      hubPanel.innerHTML=`<div class="camp-hub-note">雇佣兵合同签订后，可在具备雇佣兵营地的后续基地建造关卡中呼叫增援。</div>`+
+        `<div class="camp-hub-grid">`+wolMercenaries.map(mc=>{
+          const owned=bank.purchasedUpgrades.includes(mc.id);
+          const canBuy=!owned&&bank.credits>=mc.cost;
+          const btn=owned
+            ? `<button type="button" class="camp-buy-btn owned" disabled>已签约</button>`
+            : `<button type="button" class="camp-buy-btn" data-buy-upg="${mc.id}" data-buy-cost="${mc.cost}" ${canBuy?'':'disabled'}>签约 · ${mc.cost.toLocaleString()}</button>`;
+          return `<div class="camp-hub-card"><div class="hub-card-top"><strong>${mc.name}</strong><span>${mc.baseUnit}</span></div><p>${mc.desc}</p>${btn}</div>`;
+        }).join('')+`</div>`;
+    }
+  }
+
+  function renderMissionBrief(){
+    const c=chapters[active];
+    const isWol=c.campaignId==='wol';
+    if(hyperionBar)hyperionBar.hidden=!isWol;
+    if(!isWol){
+      activeHubTab='bridge';
+      if(picker)picker.hidden=true;
+      if(diffGroup)diffGroup.hidden=true;
+      if(launchWrap)launchWrap.hidden=true;
+      if(briefBody)briefBody.hidden=false;
+      if(hubPanel)hubPanel.hidden=true;
+      if(dlcBar)dlcBar.hidden=true;
+      text('location',c.place);
+      text('operation',c.mission);
+      text('log',c.log);
+      text('objective',c.goal);
+      if(bonusRow)bonusRow.hidden=true;
+      return;
+    }
+    const bank=readCampaignBank();
+    const cleared=bank.completed||{};
+    if(creditsEl){
+      const achCount=bank.achievements?.length||0;
+      creditsEl.textContent=`信用点 ${bank.credits.toLocaleString()} · 成就 ${achCount}`;
+    }
+    const isBridge=activeHubTab==='bridge';
+    if(picker)picker.hidden=!isBridge;
+    if(briefBody)briefBody.hidden=!isBridge;
+    if(hubPanel)hubPanel.hidden=isBridge;
+    if(diffGroup)diffGroup.hidden=!isBridge;
+    if(launchWrap)launchWrap.hidden=!isBridge;
+    hyperionBar?.querySelectorAll('.camp-hub-tab').forEach(b=>b.classList.toggle('active',b.dataset.hubTab===activeHubTab));
+
+    const m=wolMissions.find(x=>x.id===selectedMissionId)||wolMissions[0];
+    selectedMissionId=m.id;
+    text('location',isBridge?m.planet:'休伯利安号 · 舰桥舱室');
+    text('operation',isBridge?`${m.code} · ${m.title}`:activeHubTab==='armory'?'休伯利安号 · 军械库':activeHubTab==='lab'?'休伯利安号 · 实验室':'乔伊雷酒吧 · 雇佣兵');
+    if(!isBridge){
+      if(dlcBar)dlcBar.hidden=true;
+      renderHubPanel(bank);
+      return;
+    }
+    void refreshDlcBar(m);
+    text('log',m.briefing);
+    text('objective',m.goal);
+    if(bonusRow&&bonusText){
+      bonusRow.hidden=!m.bonus;
+      bonusText.textContent=m.bonus||'';
+    }
+    if(picker){
+      picker.innerHTML=wolMissions.map(item=>{
+        const isSel=item.id===m.id;
+        const done=Boolean(cleared[item.id]);
+        const cls=`camp-mission-pill ${item.playable?'playable':'locked'}${isSel?' selected':''}`;
+        const tag=done?'<span class="pill-tag">已通关</span>':item.playable?'<span class="pill-tag">可出击</span>':'<span class="pill-tag wait">待导入</span>';
+        return `<button type="button" class="${cls}" data-mission="${item.id}"><span class="pill-code">${item.code}</span><span>${item.title}</span>${tag}</button>`;
+      }).join('');
+    }
+    if(launchBtn){
+      launchBtn.disabled=launching||!m.playable;
+      launchBtn.querySelector('b').textContent=launching?'正在载入战场…':m.playable?'出击任务':'待下一批导入';
+    }
+  }
 
   for(const [i,c] of chapters.entries()){
     const b=document.createElement('button');
@@ -98,8 +273,8 @@ export function attachCampaign(root,ui){
     deck.className=c.key;
     byId('badge').src=platesData['crest'+active];
     text('race',c.race+'战役');text('faction',c.faction);
-    text('title',c.title);text('pitch',c.pitch);text('location',c.place);
-    text('operation',c.mission);text('log',c.log);text('objective',c.goal);
+    text('title',c.title);text('pitch',c.pitch);
+    renderMissionBrief();
     doors.forEach((b,i)=>{
       b.setAttribute('aria-current',String(i===active));
       b.setAttribute('aria-pressed',String(i===active));
@@ -348,6 +523,81 @@ export function attachCampaign(root,ui){
   prev.onclick=()=>cycle(-1);next.onclick=()=>cycle(1);
   byId('enter').onclick=()=>showBrief(true);
   byId('back').onclick=()=>showBrief(false);
+  picker?.addEventListener('click',e=>{
+    const btn=e.target.closest?.('[data-mission]');
+    if(!btn)return;
+    selectedMissionId=btn.dataset.mission;
+    renderMissionBrief();
+  });
+  hyperionBar?.addEventListener('click',e=>{
+    const tab=e.target.closest?.('[data-hub-tab]');
+    if(!tab)return;
+    activeHubTab=tab.dataset.hubTab||'bridge';
+    renderMissionBrief();
+  });
+  hubPanel?.addEventListener('click',e=>{
+    const btn=e.target.closest?.('[data-buy-upg]');
+    if(!btn||btn.disabled)return;
+    const upgId=btn.dataset.buyUpg;
+    const cost=Number(btn.dataset.buyCost||0);
+    if(upgId){
+      buyCampaignUpgrade(upgId,cost);
+      renderMissionBrief();
+    }
+  });
+  dlcBar?.addEventListener('click',async e=>{
+    const btn=e.target.closest?.('[data-dlc-cmd]');
+    if(!btn||dlcBusy)return;
+    const cmd=btn.dataset.dlcCmd;
+    const m=wolMissions.find(x=>x.id===selectedMissionId);
+    if(cmd==='download'&&m?.dlcPacks?.length&&ui.services.downloadCampaignDlc){
+      dlcBusy=true;
+      dlcBar.className='camp-dlc-bar';
+      try{
+        await ui.services.downloadCampaignDlc(m.dlcPacks,prog=>{
+          const spd=prog.speedBps>1024?` · ${(prog.speedBps/(1024*1024)).toFixed(1)} MB/s`:'';
+          dlcBar.innerHTML=`<div class="camp-dlc-info"><strong>正在下载扩展包：${prog.activeLabel} (${prog.progressPct}%)</strong>`+
+            `<small>${formatMb(prog.loadedBytes)} / ${formatMb(prog.totalBytes)}${spd}</small>`+
+            `<div class="camp-dlc-progress"><i style="width:${prog.progressPct}%"></i></div></div>`;
+        });
+      }catch(err){
+        notice.textContent='扩展包下载失败：'+String(err?.message||err);
+      }finally{
+        dlcBusy=false;
+        void refreshDlcBar(m);
+      }
+    }else if(cmd==='clear'&&ui.services.clearCampaignDlc){
+      dlcBusy=true;
+      try{
+        await ui.services.clearCampaignDlc();
+        notice.textContent='已清理本地战役扩展包缓存';
+      }finally{
+        dlcBusy=false;
+        void refreshDlcBar(m);
+      }
+    }
+  });
+  diffGroup?.addEventListener('click',e=>{
+    const btn=e.target.closest?.('[data-diff]');
+    if(!btn)return;
+    selectedDifficulty=btn.dataset.diff;
+    diffGroup.querySelectorAll('.camp-diff-btn').forEach(b=>b.classList.toggle('active',b===btn));
+  });
+  launchBtn?.addEventListener('click',async()=>{
+    if(launching||!ui.services.launchCampaignMission)return;
+    const m=wolMissions.find(x=>x.id===selectedMissionId);
+    if(!m?.playable)return;
+    launching=true;
+    renderMissionBrief();
+    try{
+      await ui.services.launchCampaignMission({missionId:m.id,difficulty:selectedDifficulty});
+    }catch(err){
+      notice.textContent='战役启动失败：'+String(err?.message||err);
+    }finally{
+      launching=false;
+      renderMissionBrief();
+    }
+  });
   byId('nav-tab')?.addEventListener('click',()=>{if(briefing)showBrief(false)});
   const supportsFull=document.fullscreenEnabled||document.webkitFullscreenEnabled;
   if(!supportsFull)full.hidden=true;

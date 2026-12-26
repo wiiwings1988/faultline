@@ -1,6 +1,6 @@
 # 断层前线 · 3D 兵种开发规范
 
-工作版 2.4 · 2026-12-20 · 对应根工程 Three.js 三维整局
+工作版 2.5 · 2026-12-24 · 对应根工程 Three.js 三维整局
 
 [制作顺序](Soldier-Production.md) · [制作卡](units/template/Template.md) · [整局架构](Training-Architecture.md) · [资产目录](../assets/README.md) · [火蝠样本](units/firebat/README.md)
 
@@ -35,7 +35,7 @@
 | 指令与状态 | `Orders` 复查存活、归属、目标可见性、合法方向和当前状态。分开定义移动、攻击移动、停步、坚守与停止技能。暂停面板拦截战场发令。`Actor`、`Observer` 导出必要状态的值拷贝，HUD 看不到隐藏目标 |
 | 交战 | 用秒、世界单位和弧度。持续伤害按本步有效时间结算，覆盖边界考虑目标半径。瞄准、范围提示与命中复用纯查询。多束视觉效果不能意外重复扣血。不同施法者分开算，同步结算阵亡。演出阈值与技能结束条件分开 |
 | 移动 | 明确移动能否打断普攻或技能，是否保留锁向。站定者不让位，移动者绕行。检查急停、反向、窄口、坡地与出口。镜头和网格尺寸不能反推碰撞范围 |
-| HUD 与声音 | `hud/icons.ts`、`glyphs.ts`、`inspector.ts` 登记图标、状态、头像及混编显示。`stage/vitals.mjs` 按本帧头部与肩背投影定位血条，核对新骨骼名。技能语音在 `voice/skills.ts` 按状态变化触发，录音按[语音交付契约](#voice-contract)登记，缺口必须写明原因 |
+| HUD 与声音 | 按[单位图标与生命线框](#hud-wireframes)登记生产图、选中状态、通讯头像与混编显示。`stage/vitals.mjs` 按本帧头部与肩背投影定位血条，核对新骨骼名。技能语音在 `voice/skills.ts` 按状态变化触发，录音按[语音交付契约](#voice-contract)登记，缺口必须写明原因 |
 | 受击与退场 | 在 [responses.mjs](../src/presentation/effects/responses.mjs) 登记表面与可见高度，后者还影响点选。按[全死因契约](#death-routing)接入事件、模型、声画、计分和释放。GM 走已有调试消息，禁止混入玩家订单 |
 
 <a id="voice-contract"></a>
@@ -79,7 +79,20 @@
 | 相关单位与操作入口 | 从施加者和接受者两端复查攻击、治疗、装载及其例外。手动、自动、AI、指挥卡和目标提示采用一致的资格条件；各有差异时记录原因。若改了目标类别，检查混编和反向指令 |
 | 玩家快照与动作 | 只读取允许玩家看到的状态和事件。逐动作注明来源、播放部位和驱动顺序。局部瞄准或短停缓冲不得更改武器结算。记录重采样、暂停、变速、改令、切形态和退场时如何恢复姿势及释放部件 |
 | 挂点与特效 | 标明坐标系、真实发出端和命中端、每一形态的高度、接触面与离体方向。对照规则事件次数与演出次数。治疗光束、光环、投影、血条、选圈各自跟随正确对象 |
+| 选中状态 | 按[制作卡](units/template/Template.md#hud-wireframes)列明切换前后使用的生命线框、触发字段及复用条件。保持选中时也要能跟随升级或变形换图 |
 | 交付 | 列出正常操作与拒绝或中断用例。按[记录表](units/template/Template.md#dynamic-review)区分源码、构建、专项调试与正常对局，制作人发起后再执行测试。发生规则变化时同步相关单位制作卡及适用的回归用例 |
+
+<a id="hud-wireframes"></a>
+### 2.3　单位图标与生命线框
+
+按[制作流程 §1.9](Soldier-Production.md#hud-wireframes)出图。自研彩色图和灰度线框分别存入 `assets/units/<id>/<版本>/`，文件名标出造型版本、必要的形态后缀和原始尺寸。使用[离线工具](../tools/art/hud/portraits/README.md#life-wires)生成静态 PNG，运行时只取图和着色。
+
+| 接入点 | 需要保持的行为 |
+| --- | --- |
+| [外观与资源映射](../src/presentation/hud/icons.ts) | 按模型键、编制和外观选择 `UnitArt`。彩色按钮取 `icon`，对战选中取 `wire`。原版沿用原图与 `wireframeKey` 的升级或变形线框。只登记生产图标不能覆盖选中窗 |
+| [单选、多选、堆叠](../src/presentation/hud/inspector.ts) | `SelectionWireframe` 通过 `statusWireframe` 读取玩家可见的装备与形态。机枪兵按 `shielded` 或 `marine_shield`，死神按 `flying`，共用劫掠者编号的装备按 `podOpen` 是否存在及 `anvil` 区分。弹箱合拢时 `podOpen` 为 0，仍是啄木鸟 |
+| [生命色](../src/presentation/health.ts)与[显示样式](../src/presentation/hud/style.css) | 生命比例大于 2/3 为绿，大于 1/3 且不高于 2/3 为黄，不高于 1/3 为红。多选逐个着色，同类堆叠取首名成员形态及合计生命占合计上限的比例。护盾另显，团队颜色不覆盖生命色 |
+| [通讯窗](../src/presentation/hud/communications.ts) | 状态窗与通讯窗跟随同一主选对象。三维头像及应答沿用角色映射，旧训练场的专用图像与对战线框分开维护 |
 
 ## 3　造型、姿态和地面
 

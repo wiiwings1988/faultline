@@ -1,3 +1,4 @@
+import {skinForRoster} from '../roster.ts'
 import {D, HZ, MEDIC, REAPER_AIR_RANGE, isGasExtractorKind, military, type Entity, type Kind, type RosterMode, type SkinMode} from '../../domain/shared.ts'
 import {ANVIL} from '../../units/anvil.ts'
 import {GHOST} from '../../units/ghost.ts'
@@ -93,8 +94,15 @@ function podPose(e?: Entity): PodPose | undefined {
   return e.podOpen >= 1 && e.podTargetId != null ? 'aim' : 'ready'
 }
 
-const status = (e: Entity) => {
-  if (e.team !== 0) return e.team === 1 ? '敌方' : '中立'
+const status = (e: Entity, frame?: HudView['frame']) => {
+  const selfTeam = frame?.viewerTeam ?? 0
+  if (e.team !== selfTeam) {
+    if (e.team === 2) return '中立'
+    const seat = frame?.players?.find(p => p.team === e.team)
+    const isAlly = Boolean(frame?.allyTeams?.includes(e.team))
+    if (seat) return `${isAlly ? '友军' : '敌方'} · ${seat.name}`
+    return isAlly ? '友军' : '敌方'
+  }
   if ((e.build ?? 1) < 1) {
     if (e.started === false) return '待建'
     if (e.halted) return '暂停'
@@ -135,7 +143,7 @@ function medicAssignment(e: Entity, frame: HudView['frame']): string {
   const target = id !== undefined && frame.entities.find(u => u.id === id && u.team === e.team)
   if (target) {
     const label = e.healingTarget !== undefined ? '治疗' : '优先'
-    return `${label} · ${target.anvil ? ANVIL.name : unitName(target.kind, frame.rosterMode)}　${Math.ceil(target.hp)}/${target.maxHp ?? D[target.kind].hp}`
+    return `${label} · ${target.anvil ? ANVIL.name : unitName(target.kind, target.rosterMode ?? frame.rosterMode)}　${Math.ceil(target.hp)}/${target.maxHp ?? D[target.kind].hp}`
   }
   return `自动治疗 · 范围 ${MEDIC.range} · 每秒 ${MEDIC.healingPerSecond}`
 }
@@ -148,12 +156,13 @@ export function selectedHudEntity({selection, activeSubgroup, scenario}: HudView
 }
 
 export function selectedName(e: Entity, roster?: RosterMode): string {
-  return e.anvil ? ANVIL.name : unitName(e.kind, roster)
+  if (e.customName) return e.customName
+  return e.anvil ? ANVIL.name : unitName(e.kind, e.rosterMode ?? roster)
 }
 
 const wireImage = '<img class="tile-art sc2-wireframe" alt="">'
 
-/** Keep each card mounted when a research upgrade or a pod position changes. */
+/** Keep each card mounted when its equipment, skin or health changes. */
 class SelectionWireframe {
   private readonly image: HTMLImageElement
   private url?: string
@@ -164,12 +173,10 @@ class SelectionWireframe {
   }
 
   render(e: Entity, skin: SkinMode, roster: RosterMode, health: number): void {
-    // The two original heavy kits share a simulation kind with the Marauder.
-    // Use their own equipment outlines, including the current rack/mirror state.
-    const pose = podPose(e)
-    const url = pose ? podPortrait(e.team, pose)
-      : e.anvil ? anvilPortrait(e.team, e.mirrorArmor)
-      : statusWireframe(e.kind, skin, e.wireframeKey, roster) ?? resolveIconUrl(e.kind, skin, roster)
+    // Both kits share the Marauder kind. Keep the full unit visible throughout
+    // deployment; the status and armour readouts report the live equipment state.
+    const id = e.podOpen != null ? 'missile-pods' : e.anvil ? 'anvil' : e.kind
+    const url = statusWireframe(id, skin, e.wireframeKey, roster, e) ?? resolveIconUrl(id, skin, roster)
     if (this.url !== url) {
       this.url = url
       if (url) this.image.src = url
@@ -231,7 +238,7 @@ class TrainingPortrait {
         if (wfUrl) {
           slot.innerHTML = `<img class="tile-art sc2-wireframe" alt="" src="${wfUrl}">`
         } else {
-          slot.innerHTML = (e?.team === 0 && icon(e.kind, skinMode, frame.rosterMode)) || glyph(e?.kind ?? 'logo')
+          slot.innerHTML = (e?.team === (frame.viewerTeam ?? 0) && icon(e.kind, skinMode, frame.rosterMode)) || glyph(e?.kind ?? 'logo')
         }
       } else {
         slot.innerHTML = ''
@@ -265,7 +272,9 @@ class TrainingPortrait {
     const [start, count] = bands[mode]
     const step = Math.floor((tick - this.born) * 12 / HZ)
     const firebatPose = mode === 'basic' ? [0, 1, 2, 1][step % 4] : mode === 'vent' ? Math.min(count - 1, step) : step % count
-    const index = (e?.team === 1 ? 68 : 0) + start + firebatPose
+    const selfTeam = frame.viewerTeam ?? 0
+    const isFoe = e ? (e.team !== 2 && e.team !== selfTeam && !frame.allyTeams?.includes(e.team)) : false
+    const index = (isFoe ? 68 : 0) + start + firebatPose
     if (this.index === index) return
     this.index = index
     this.paint()
@@ -325,7 +334,8 @@ function readout(e: Entity): string {
 function detail(e: Entity, skinMode: SkinMode, frame: HudView['frame'], actions: HudView['actions']): string {
   const pct = e.build ?? 1
   const queue = e.queue ?? []
-  if (e.ghost && e.team === 0) {
+  const selfTeam = frame.viewerTeam ?? 0
+  if (e.ghost && e.team === selfTeam) {
     const {phase,progress,focus,shots} = e.ghost
     const range = `${GHOST.minRange / SC2_SCALE}–${GHOST.range / SC2_SCALE} 格`
     const warning = shots >= 3 ? '敌方已获范围提示' : `本阵位已开 ${shots} 枪`
@@ -333,9 +343,9 @@ function detail(e: Entity, skinMode: SkinMode, frame: HudView['frame'], actions:
       return `<strong>狙击 ${GHOST.damage}　${range}</strong><small>${warning}</small>`
     }
     const value = percent(phase === 'prone' ? focus : progress)
-    return `<strong>${status(e)}　${value}</strong><div class="meter energy"><i style="width:${value}"></i></div><small>${warning}</small>`
+    return `<strong>${status(e, frame)}　${value}</strong><div class="meter energy"><i style="width:${value}"></i></div><small>${warning}</small>`
   }
-  if (e.ghostKit && e.team === 0) {
+  if (e.ghostKit && e.team === selfTeam) {
     const deploy = actions.find(a => a.id === 'ability:ghost_deploy')
     return `<strong>站姿　能量 ${e.energy ?? 0}/${e.maxEnergy}</strong><small>${deploy ? deploy.key + ' 定向部署' : '切换到幽灵子组'} · 站姿可用 EMP</small>`
   }
@@ -361,8 +371,8 @@ function detail(e: Entity, skinMode: SkinMode, frame: HudView['frame'], actions:
   }
   if (queue.length) {
     const value = e.progress ?? 0
-    const first = unitName(queue[0], frame.rosterMode)
-    const icons = queue.map(k => icon(k, skinMode, frame.rosterMode)).join('')
+    const first = unitName(queue[0], e.rosterMode ?? frame.rosterMode)
+    const icons = queue.map(k => icon(k, skinMode, e.rosterMode ?? frame.rosterMode)).join('')
     if (e.reactorJob) {
       const rVal = e.reactorProgress ?? 0
       return '<div class="build-label">双槽 ' + first + ' ' + percent(value) + ' · ' + percent(rVal) +
@@ -375,7 +385,7 @@ function detail(e: Entity, skinMode: SkinMode, frame: HudView['frame'], actions:
       '</div><div class="meter heat"><i style="width:' + percent(value) + '"></i></div>'
   }
   if (e.passengers?.length) {
-    const pIcons = e.passengers.map(k => icon(k, skinMode, frame.rosterMode)).join('')
+    const pIcons = e.passengers.map(k => icon(k, skinMode, e.rosterMode ?? frame.rosterMode)).join('')
     return '<strong>' + readout(e) + '</strong><div class="passenger-strip">' + pIcons + '</div>'
   }
   if (e.kind === 'medic') {
@@ -395,6 +405,7 @@ function detail(e: Entity, skinMode: SkinMode, frame: HudView['frame'], actions:
 }
 
 function stableKindRank(kind: Kind): number {
+  if (kind === 'sc2_camp_raynor') return 120
   const dataUnit = sc2DataUnitForKind(kind)
   if (dataUnit) return dataUnit.subgroupPriority
   if (kind === 'firebat') return 82
@@ -437,6 +448,16 @@ export class Inspector {
   private stats: HTMLElement
   private lastSelection = ''
   private lastDetail = ''
+  private lastRenderFrame?: HudView['frame']
+  private lastRenderSeq = -1
+  private lastRenderSubgroup?: Kind
+  private lastRenderSkin?: HudView['skinMode']
+  private lastRenderScenario?: HudView['scenario']
+  private lastRenderRoster?: HudView['rosterMode']
+  private lastRenderCount = -1
+  private lastShieldW = ''
+  private lastHealthW = ''
+  private lastHealthColor = ''
   private buttons: HTMLButtonElement[] = []
   private stackKinds: Kind[] = []
   private bars: HTMLElement
@@ -463,11 +484,31 @@ export class Inspector {
   }
 
   render(view: HudView): void {
-    const {selection, frame, skinMode, scenario, rosterMode, activeSubgroup, subgroupCount} = view
-    const roster = frame.rosterMode ?? rosterMode
+    const {selection, frame, scenario, rosterMode, activeSubgroup, subgroupCount} = view
+    const e = selectedHudEntity(view)
+    const viewerRoster = frame.rosterMode ?? rosterMode
+    const skinMode = skinForRoster(e?.rosterMode, viewerRoster, view.skinMode)
+    if (
+      frame === this.lastRenderFrame &&
+      view.selectSeq === this.lastRenderSeq &&
+      activeSubgroup === this.lastRenderSubgroup &&
+      skinMode === this.lastRenderSkin &&
+      scenario === this.lastRenderScenario &&
+      rosterMode === this.lastRenderRoster &&
+      selection.length === this.lastRenderCount
+    ) {
+      return
+    }
+    this.lastRenderFrame = frame
+    this.lastRenderSeq = view.selectSeq ?? 0
+    this.lastRenderSubgroup = activeSubgroup
+    this.lastRenderSkin = skinMode
+    this.lastRenderScenario = scenario
+    this.lastRenderRoster = rosterMode
+    this.lastRenderCount = selection.length
+    const roster = e?.rosterMode ?? viewerRoster
     const mixed = (subgroupCount ?? 0) > 1
     const stacked = scenario === 'sc2' && selection.length > STACK_THRESHOLD
-    const e = selectedHudEntity(view)
     if (scenario === 'sc2') {
       if (!this.unitWire) {
         this.portrait = undefined
@@ -536,7 +577,7 @@ export class Inspector {
         : squad ? `${unitTitle} × ${selection.length}`
         : e?.podOpen != null ? podTitle : e?.anvil ? ANVIL.fullName : unitTitle
     }
-    const next = !e ? '' : mixed && scenario === 'sc2' ? 'Tab 切兵种' : selection.length > 1 && selection.some(s => status(s) !== status(e)) ? '编队' : status(e)
+    const next = !e ? '' : mixed && scenario === 'sc2' ? 'Tab 切兵种' : selection.length > 1 && selection.some(s => status(s, frame) !== status(e, frame)) ? '编队' : status(e, frame)
     if (this.state.textContent !== next) this.state.textContent = next
     // Keep this outside detail(): construction, queues, medic assignments
     // and transport passengers all have dedicated readouts.
@@ -560,8 +601,9 @@ export class Inspector {
       if (fullSh > 0) {
         const html = `<em class="sh-readout">${sh}</em><i>/</i><span>${hp}</span>`
         if (this.health.innerHTML !== html) this.health.innerHTML = html
-        this.shieldMeter.hidden = false
-        this.shieldFill.style.width = percent(sh / Math.max(1, fullSh))
+        if (this.shieldMeter.hidden) this.shieldMeter.hidden = false
+        const sw = percent(sh / Math.max(1, fullSh))
+        if (this.lastShieldW !== sw) { this.shieldFill.style.width = sw; this.lastShieldW = sw }
         const shieldText = sh + '/' + fullSh
         const hullText = hp + '/' + full
         if (this.bars.dataset.shield !== shieldText || this.bars.dataset.hull !== hullText) {
@@ -572,15 +614,17 @@ export class Inspector {
       } else {
         const label = `${hp} / ${full}`
         if (this.health.textContent !== label) this.health.textContent = label
-        this.shieldMeter.hidden = true
+        if (!this.shieldMeter.hidden) this.shieldMeter.hidden = true
         if (this.bars.dataset.shield) {
           delete this.bars.dataset.shield
           delete this.bars.dataset.hull
           delete this.bars.dataset.tip
         }
       }
-      this.healthFill.style.width = percent(hp / Math.max(1, full))
-      this.healthFill.style.backgroundColor = healthColor(hp / Math.max(1, full))
+      const hw = percent(hp / Math.max(1, full))
+      const hc = healthColor(hp / Math.max(1, full))
+      if (this.lastHealthW !== hw) { this.healthFill.style.width = hw; this.lastHealthW = hw }
+      if (this.lastHealthColor !== hc) { this.healthFill.style.backgroundColor = hc; this.lastHealthColor = hc }
     }
     if (this.buttons.length && this.stackKinds.length) {
       this.buttons.forEach((button, i) => {
@@ -596,7 +640,7 @@ export class Inspector {
         const shSum = members.reduce((s, u) => s + Math.ceil(u.shields ?? 0), 0)
         const maxShSum = members.reduce((s, u) => s + (u.maxShields ?? 0), 0)
         const hpRatio = hpSum / Math.max(1, maxSum)
-        this.cardWires[i].render(members[0], skinMode, roster, hpRatio)
+        this.cardWires[i].render(members[0], skinForRoster(members[0].rosterMode, viewerRoster, view.skinMode), members[0].rosterMode ?? roster, hpRatio)
         const hpPct = percent(hpRatio)
         const shPct = maxShSum > 0 ? percent(shSum / maxShSum) : '0%'
         const hasHeat = members.some(u => u.firebat)
@@ -631,7 +675,7 @@ export class Inspector {
         const maxU = u.maxHp ?? D[u.kind].hp
         const hpRatio = u.hp / Math.max(1, maxU)
         const hp = percent(hpRatio)
-        this.cardWires[i]?.render(u, skinMode, roster, hpRatio)
+        this.cardWires[i]?.render(u, skinForRoster(u.rosterMode, viewerRoster, view.skinMode), u.rosterMode ?? roster, hpRatio)
         const maxShU = u.maxShields ?? 0
         const shPct = maxShU > 0 ? percent((u.shields ?? 0) / maxShU) : '0%'
         const meter = u.firebat ? heatPercent(heatBar(u.firebat)) + '%'

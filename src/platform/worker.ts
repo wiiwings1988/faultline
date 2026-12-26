@@ -1,13 +1,24 @@
 import {Sim} from '../domain/sim.ts'
 import {ProductionPlan} from '../domain/production-plan.ts'
 import {HZ, installLocalRegion, type FX} from '../domain/shared.ts'
-import {makeLocalRegion} from '../domain/field-layout.ts'
+import {makeLocalRegion, makeCampaignRegion} from '../domain/field-layout.ts'
+import {SC2_CAMPAIGN_SCRIPTS} from '../domain/sc2-campaign/catalog.ts'
+import {Sc2CampaignDriver} from '../domain/sc2-campaign/runtime.ts'
 import type {Reply} from '../application/contracts.ts'
 import type {MatchRequest} from './match.ts'
 import {FrontierEconomy} from '../domain/frontier-economy.ts'
 import type {FrontierPlacement, FrontierReply, FrontierRequest} from './frontier-match.ts'
 import {MenuDefenseSimulation} from '../domain/menu-defense.ts'
 import type {MenuDefenseReply, MenuDefenseRequest} from './menu-defense-match.ts'
+import {compareLockstepActions} from './net-protocol.ts'
+import {
+  applyLockstepAction,
+  createMultiplayerSim,
+  replayMatchToTick,
+  stepMultiplayerTick,
+  type MultiplayerSimBundle,
+} from './sim-replay.ts'
+import type {LockstepFrameItem, LockstepReply, LockstepRequest} from './lockstep-match.ts'
 
 // Commands and fixed steps share one FIFO. A test driver may replace the clock only.
 class MatchClock {
@@ -51,18 +62,37 @@ class MatchClock {
       this.fraction = 0
       this.manual = r.manual
       this.lastSentCreepRev = -1
-      if (r.map === 'local') {
-        if (!r.layout) throw Error('缺少本地地图数据')
-        installLocalRegion(makeLocalRegion(r.layout))
+      if (r.campaign) {
+        const md = r.campaign.mapData
+        const script = SC2_CAMPAIGN_SCRIPTS[r.campaign.missionId]
+        if (!script) throw Error('未找到战役剧本：' + r.campaign.missionId)
+        installLocalRegion(makeCampaignRegion(md.terrain))
+        const driver = new Sc2CampaignDriver(md, script, r.campaign.difficulty)
+        this.sim = new Sim('sc2', 'local', 'sc2', r.playerRace ?? 'terran', 'terran', 'none', driver)
+      } else {
+        if (r.map === 'local') {
+          if (!r.layout) throw Error('缺少本地地图数据')
+          installLocalRegion(makeLocalRegion(r.layout))
+        }
+        // A local duel can now carry seats solely to distinguish the two rosters.
+        // Keep the original duel economy and spawn layout in that case.
+        const localDuel = r.seats?.length === 2 &&
+          r.seats.some(s => s.team === 0 && s.kind === 'human') &&
+          r.seats.some(s => s.team === 1 && s.kind === 'ai')
+        this.sim = new Sim(
+          r.scenario,
+          r.map,
+          r.rosterMode ?? 'custom',
+          r.playerRace ?? 'terran',
+          r.aiRace ?? 'terran',
+          r.aiProfile ?? 'full',
+          undefined,
+          r.seats,
+          'dynamic',
+          r.manual ? undefined : crypto.getRandomValues(new Uint32Array(1))[0],
+          localDuel,
+        )
       }
-      this.sim = new Sim(
-        r.scenario,
-        r.map,
-        r.rosterMode ?? 'custom',
-        r.playerRace ?? 'terran',
-        r.aiRace ?? 'terran',
-        r.aiProfile ?? 'full',
-      )
       this.plan = new ProductionPlan()
       this.advance(0)
     } else if (r.type === 'command') this.sim.command(r.command)
@@ -84,6 +114,22 @@ class MatchClock {
       this.sim.surrender(0)
       this.advance(0)
     }
+    else if (r.type === 'skip-cinematic') {
+      this.sim.skipCinematic()
+      this.advance(0)
+    }
+    else if (r.type === 'call-merc') {
+      this.sim.callMercenary(r.mercId)
+      this.advance(0)
+    }
+    else if (r.type === 'save-checkpoint') {
+      this.sim.saveCheckpoint(r.label)
+      this.advance(0)
+    }
+    else if (r.type === 'load-checkpoint') {
+      this.sim.loadCheckpoint()
+      this.advance(0)
+    }
     else if (r.type === 'plan') this.plan.configure(r.value)
     else if (r.type === 'rate') { this.rate = r.speed; this.last = performance.now() }
     else if (r.type === 'step' && this.manual) {
@@ -99,6 +145,13 @@ class MatchClock {
     if (!whole) return
     this.fraction -= whole
     this.advance(whole)
+  }
+  nextDelayMs(): number {
+    if (!this.rate || this.manual) return 50
+    const elapsed = Math.min(performance.now() - this.last, 200) * HZ * this.rate / 1000
+    const rem = 1 - (this.fraction + elapsed)
+    if (rem <= 0) return 1
+    return Math.max(1, Math.min(50, Math.floor(rem * 1000 / (HZ * this.rate))))
   }
 }
 
@@ -307,21 +360,190 @@ class MenuDefenseClock {
       this.fail(error)
     }
   }
+  nextDelayMs(): number {
+    if (!this.model || this.paused) return 50
+    const elapsed = Math.min(performance.now() - this.last, 160) * HZ / 1000
+    const rem = 1 - (this.fraction + elapsed)
+    if (rem <= 0) return 1
+    return Math.max(1, Math.min(50, Math.floor(rem * 1000 / HZ)))
+  }
 }
 
-function isFrontierRequest(request: MatchRequest | FrontierRequest | MenuDefenseRequest): request is FrontierRequest {
+class LockstepClock {
+  private bundle?: MultiplayerSimBundle
+  private viewerTeam = 0
+  private lastSentCreepRev = -1
+  private nextHashTick = 20
+
+  private packFrame(frame: ReturnType<Sim['frame']>): LockstepFrameItem {
+    const creepRev = frame.creep?.revision ?? -1
+    if (frame.creep && creepRev === this.lastSentCreepRev) {
+      frame.creep = undefined
+      return {frame, creepUnchanged: true}
+    }
+    this.lastSentCreepRev = creepRev
+    return {frame}
+  }
+
+  private fail(error: unknown, request?: number): void {
+    postMessage({
+      type: 'lockstep-error',
+      message: error instanceof Error ? error.message : String(error),
+      ...(request !== undefined ? {request} : {}),
+    } satisfies LockstepReply)
+  }
+
+  receive(req: LockstepRequest): void {
+    try {
+      if (req.type === 'lockstep-init') {
+        this.bundle = createMultiplayerSim({
+          scenario: req.scenario,
+          map: req.map,
+          seats: req.seats,
+          matchSeed: req.matchSeed,
+          customLayout: req.layout,
+        })
+        this.viewerTeam = req.viewerTeam
+        this.lastSentCreepRev = -1
+        this.nextHashTick = 20
+        const frame = this.bundle.sim.frame(this.viewerTeam)
+        this.lastSentCreepRev = frame.creep?.revision ?? -1
+        postMessage({
+          type: 'lockstep-ready',
+          request: req.request,
+          tick: this.bundle.sim.tick,
+          hash: this.bundle.sim.stateHash(),
+          frame,
+        } satisfies LockstepReply)
+        return
+      }
+      if (req.type === 'lockstep-replay') {
+        this.bundle = createMultiplayerSim({
+          scenario: req.scenario,
+          map: req.map,
+          seats: req.seats,
+          matchSeed: req.matchSeed,
+          customLayout: req.layout,
+        })
+        this.viewerTeam = req.viewerTeam
+        this.lastSentCreepRev = -1
+        const hash = replayMatchToTick(this.bundle, req.actionLog, req.targetTick)
+        this.nextHashTick = Math.floor(this.bundle.sim.tick / 20) * 20 + 20
+        const frame = this.bundle.sim.frame(this.viewerTeam)
+        this.lastSentCreepRev = frame.creep?.revision ?? -1
+        postMessage({
+          type: 'lockstep-ready',
+          request: req.request,
+          tick: this.bundle.sim.tick,
+          hash,
+          frame,
+        } satisfies LockstepReply)
+        return
+      }
+      if (req.type === 'lockstep-turn') {
+        if (!this.bundle) return
+        const {sim, teamPlans, sortedTeams} = this.bundle
+        const b = req.bundle
+        if (b.actions.length > 0) {
+          const ordered = b.actions.length > 1
+            ? [...b.actions].sort(compareLockstepActions)
+            : b.actions
+          for (let i = 0; i < ordered.length; i++) {
+            applyLockstepAction(sim, teamPlans, ordered[i])
+          }
+        }
+        const frames: LockstepFrameItem[] = []
+        const steps = Math.max(1, Math.trunc(b.stepTicks || 1))
+        for (let i = 0; i < steps; i++) {
+          if (sim.winner !== null) break
+          stepMultiplayerTick(sim, teamPlans, sortedTeams)
+          frames.push(this.packFrame(sim.frame(this.viewerTeam)))
+        }
+        if (frames.length === 0) {
+          frames.push(this.packFrame(sim.frame(this.viewerTeam)))
+        }
+        let hash: number | undefined
+        let hashTick: number | undefined
+        if (sim.tick >= this.nextHashTick) {
+          hash = sim.stateHash()
+          hashTick = sim.tick
+          this.nextHashTick = sim.tick + 20
+        }
+        const matchOver = sim.winner !== null
+          ? {tick: sim.tick, winnerSide: sim.winnerSide, hash: sim.stateHash()}
+          : undefined
+        postMessage({
+          type: 'lockstep-stepped',
+          turn: b.turn,
+          tick: sim.tick,
+          frames,
+          ...(hash !== undefined ? {hash, hashTick} : {}),
+          ...(matchOver ? {matchOver} : {}),
+        } satisfies LockstepReply)
+      }
+    } catch (error) {
+      const reqId = req.type === 'lockstep-init' || req.type === 'lockstep-replay' ? req.request : undefined
+      this.fail(error, reqId)
+    }
+  }
+}
+
+type AnyWorkerRequest = MatchRequest | FrontierRequest | MenuDefenseRequest | LockstepRequest
+
+function isFrontierRequest(request: AnyWorkerRequest): request is FrontierRequest {
   return request.type.startsWith('frontier-')
 }
 
-function isMenuDefenseRequest(request: MatchRequest | FrontierRequest | MenuDefenseRequest): request is MenuDefenseRequest {
+function isMenuDefenseRequest(request: AnyWorkerRequest): request is MenuDefenseRequest {
   return request.type.startsWith('menu-defense-')
+}
+
+function isLockstepRequest(request: AnyWorkerRequest): request is LockstepRequest {
+  return request.type.startsWith('lockstep-')
 }
 
 const clock = new MatchClock()
 const frontier = new FrontierClock()
 const menuDefense = new MenuDefenseClock()
-let activeMode: 'match' | 'frontier' | 'menu' = 'match'
-onmessage = (event: MessageEvent<MatchRequest | FrontierRequest | MenuDefenseRequest>) => {
+const lockstep = new LockstepClock()
+let activeMode: 'match' | 'frontier' | 'menu' | 'lockstep' = 'match'
+let pumpTimer: ReturnType<typeof setTimeout> | null = null
+
+function activeDelayMs(): number {
+  if (activeMode === 'lockstep') return 500
+  if (activeMode === 'menu') return menuDefense.nextDelayMs()
+  if (activeMode === 'frontier') return 12
+  return clock.nextDelayMs()
+}
+
+function schedulePump() {
+  if (pumpTimer !== null) clearTimeout(pumpTimer)
+  if (activeMode === 'lockstep') {
+    pumpTimer = null
+    return
+  }
+  pumpTimer = setTimeout(runPump, activeDelayMs())
+}
+
+function runPump() {
+  pumpTimer = null
+  if (activeMode === 'lockstep') return
+  if (activeMode === 'menu') menuDefense.pump()
+  else if (activeMode === 'frontier') frontier.pump()
+  else clock.pump()
+  schedulePump()
+}
+
+onmessage = (event: MessageEvent<AnyWorkerRequest>) => {
+  if (isLockstepRequest(event.data)) {
+    activeMode = 'lockstep'
+    lockstep.receive(event.data)
+    if (pumpTimer !== null) {
+      clearTimeout(pumpTimer)
+      pumpTimer = null
+    }
+    return
+  }
   if (isMenuDefenseRequest(event.data)) {
     activeMode = 'menu'
     menuDefense.receive(event.data)
@@ -332,9 +554,6 @@ onmessage = (event: MessageEvent<MatchRequest | FrontierRequest | MenuDefenseReq
     activeMode = 'match'
     clock.receive(event.data)
   }
+  schedulePump()
 }
-setInterval(() => {
-  if (activeMode === 'menu') menuDefense.pump()
-  else if (activeMode === 'frontier') frontier.pump()
-  else clock.pump()
-}, 12)
+schedulePump()

@@ -30,6 +30,8 @@ export function flightUniforms(wind, width, height) {
     seaLevel: uniform(0),
     coastalSurface: uniform(0),
     intensity: uniform(0.72),
+    snowIntensity: uniform(0.72),
+    industrial: uniform(0),
     viewport: uniform(new T.Vector2(1920, 1080)),
     bearing: uniform(0),
   }

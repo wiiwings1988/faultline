@@ -414,24 +414,42 @@ export function mountAuthenticDeathShrapnel({
   holder.name = 'sc2.authentic-shrapnel'
   if (activeParent) activeParent.add(holder)
 
-  // Share compiled material per unique `origMat` within this casualty instance.
+// Persist cleaned (non-dissolve, no-aoMap) source clones per original material so
+// `compileMaterial` hits `_compiledMaterialCache` 100% of the time instead of recompiling
+// fresh TSL NodeMaterials on every shrapnel burst.
+const _shrapnelCleanSourceCache = new WeakMap()
+
+function getShrapnelCleanSource(origMat) {
+  let cleanSrc = _shrapnelCleanSourceCache.get(origMat)
+  if (!cleanSrc) {
+    cleanSrc = origMat.clone()
+    if (cleanSrc.userData?.sc2Dissolve) {
+      cleanSrc.userData = {...origMat.userData}
+      delete cleanSrc.userData.sc2Dissolve
+    }
+    cleanSrc.aoMap = null
+    _shrapnelCleanSourceCache.set(origMat, cleanSrc)
+  }
+  return cleanSrc
+}
   // Strip M3's early pre-shatter hull `sc2Dissolve` cutout (`Early Dissolve` / `Siege_TANK` / `Standard_9`)
   // so sliced physical fragments never vanish in mid-air while casting orphan `Remains.depth` shadows;
   // end-of-life fade-out is handled uniformly for both color and shadow by `Casualty`'s `Remains` (`wreckCoverage`).
+  let activeTeam = team === 1 ? 1 : 0
   const matMap = new Map()
-  const getMat = origMat => {
-    let mat = matMap.get(origMat)
+  const getMat = (origMat, forTeam = activeTeam) => {
+    const key = `${forTeam}`
+    let perTeam = matMap.get(origMat)
+    if (!perTeam) {
+      perTeam = new Map()
+      matMap.set(origMat, perTeam)
+    }
+    let mat = perTeam.get(key)
     if (!mat) {
-      const cleanSrc = origMat.clone()
-      if (cleanSrc.userData?.sc2Dissolve) {
-        cleanSrc.userData = {...origMat.userData}
-        delete cleanSrc.userData.sc2Dissolve
-      }
-      cleanSrc.aoMap = null
-      mat = compileMaterial(cleanSrc, team, false, kind)
-      if (mat) mat.side = T.DoubleSide
-      cleanSrc.dispose()
-      matMap.set(origMat, mat)
+      const cleanSrc = getShrapnelCleanSource(origMat)
+      mat = compileMaterial(cleanSrc, forTeam, false, kind)
+      if (mat && mat.side !== T.DoubleSide) mat.side = T.DoubleSide
+      perTeam.set(key, mat)
     }
     return mat
   }
@@ -499,7 +517,7 @@ export function mountAuthenticDeathShrapnel({
     const tpl = spec.templates[(i + tplOffset) % spec.templates.length]
     const mat = getMat(tpl.origMat)
     const mesh = new T.Mesh(tpl.geo, mat)
-    mesh.castShadow = Boolean(mat && !mat.transparent)
+    mesh.castShadow = false
     mesh.receiveShadow = true
     mesh.frustumCulled = false
     mesh.visible = false
@@ -512,6 +530,14 @@ export function mountAuthenticDeathShrapnel({
 
   return {
     holder,
+    setTeam(nextTeam) {
+      const tSlot = nextTeam === 1 ? 1 : 0
+      if (tSlot === activeTeam) return
+      activeTeam = tSlot
+      for (let i = 0; i < pieces.length; i++) {
+        pieces[i].mesh.material = getMat(pieces[i].tpl.origMat, tSlot)
+      }
+    },
     setPrewarmVisible(vis) {
       for (let i = 0; i < pieces.length; i++) pieces[i].mesh.visible = vis
     },
@@ -528,7 +554,11 @@ export function mountAuthenticDeathShrapnel({
     dispose() {
       holder.removeFromParent()
       holder.clear()
-      for (const m of matMap.values()) m?.dispose()
+      for (const perTeam of matMap.values()) {
+        for (const m of perTeam.values()) {
+          if (m && !m.userData?.sc2Shared) m.dispose()
+        }
+      }
       matMap.clear()
     },
     update(age) {
@@ -536,7 +566,7 @@ export function mountAuthenticDeathShrapnel({
       if (!refRoot) return
       refRoot.getWorldPosition(worldPos)
       const rootWorldY = worldPos.y
-      const rootYaw = refRoot.rotation.y || 0
+      const rootYaw = (refRoot.rotation.y || refRoot.parent?.rotation.y) || 0
       const cosY = Math.cos(rootYaw)
       const sinY = Math.sin(rootYaw)
 

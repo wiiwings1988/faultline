@@ -7,9 +7,12 @@ import {Effects} from './feedback.mjs'
 import {BattlefieldLightPool} from '../effects/battle-lights.mjs'
 import {CrispCombatVfx} from '../effects/crisp-combat-vfx.mjs'
 import {VolumeAsset} from '../effects/volume-asset.mjs'
+import {RecoveryAura} from '../models/medic/recovery.mjs'
+import {Remains} from '../effects/remains.mjs'
 import {updateBattleWeather} from '../models/weather-coat.mjs'
 import {syncStageHemiLight} from '../models/tsl-node-material.mjs'
-import {pumpHdTextureSwaps, setDeferHdTexturePacks} from '../sc2/shared-textures.ts'
+import {pumpHdTextureSwaps, setDeferHdTexturePacks, setLowVramMode} from '../sc2/shared-textures.ts'
+import {graphicsQuality} from '../quality.ts'
 import {createRenderTarget, safeCompile, setCompileHooks} from './renderer.mjs'
 
 const EMPTY_SELECTION = new Set()
@@ -82,27 +85,6 @@ function nextFrame(gl) {
   return new Promise(resolve => requestAnimationFrame(() => resolve()))
 }
 
-function shiftEntityToPeninsula(e) {
-  return {
-    ...e,
-    y: e.y - Z_OFFSET,
-    ...(e.liberatorZone
-      ? {liberatorZone: {...e.liberatorZone, y: e.liberatorZone.y - Z_OFFSET}}
-      : {}),
-  }
-}
-
-function shiftFxToPeninsula(f) {
-  return {
-    ...f,
-    y: f.y !== undefined ? f.y - Z_OFFSET : f.y,
-    ...(f.ty !== undefined ? {ty: f.ty - Z_OFFSET} : {}),
-    ...(f.subject
-      ? {subject: {...f.subject, y: f.subject.y !== undefined ? f.subject.y - Z_OFFSET : f.subject.y}}
-      : {}),
-  }
-}
-
 export async function createMainMenuDefenseDirector({
   gl,
   glCanvas,
@@ -113,6 +95,10 @@ export async function createMainMenuDefenseDirector({
   emitBattleCue,
   isDisposed,
 }) {
+  // Detect GPU hardware tier using the live WebGL2 context before creating targets or pools
+  graphicsQuality.detectDevice({gl})
+  let activeQuality = graphicsQuality.profile
+
   // Use WebGPURenderer in WebGL2 mode sharing battle3's WebGL2 context so all TSL NodeMaterials
   // (ActorLayer, Effects, CrispCombatVfx, BattlefieldIBL) render natively into the diorama target.
   const renderer = new WebGPURenderer({
@@ -251,12 +237,16 @@ export async function createMainMenuDefenseDirector({
 
   const ibl = new BattlefieldIBL()
   const startWeather = ['clear', 'rain', 'snow', 'sand', 'wind'].includes(initialWeather) ? initialWeather : 'rain'
-  const pendingIblWeathers = ['clear', 'rain', 'snow', 'sand', 'wind'].filter(w => w !== startWeather)
+  const iblWeatherFor = w => (w === 'wind' ? 'clear' : w)
   gl.bindVertexArray(null)
   renderer.resetState()
-  // Bake ONLY the active initial weather PMREM on startup (80% faster); remaining 4 presets trickle-bake
-  // 1 every 10 idle frames after reveal inside a clean resetState() guard.
-  scene.environment = ibl.update(renderer, {scene: 'terrain', style: 'default', weather: startWeather})
+  // Pre-bake all 4 distinct weather PMREMs upfront behind the curtain ('wind' shares 'clear')
+  // and attach ONE persistent PMREMNode via `ibl.apply()` so runtime weather switches swap
+  // only the texture binding without changing `environmentNode.getCacheKey()` or recompiling shaders.
+  for (const w of ['clear', 'rain', 'snow', 'sand']) {
+    ibl.update(renderer, {scene: 'terrain', style: 'default', weather: w})
+  }
+  ibl.apply(renderer, scene, {scene: 'terrain', style: 'default', weather: iblWeatherFor(startWeather)})
   await nextFrame(gl)
   if (isDisposed?.()) {
     ;(await sessionPromise)?.dispose()
@@ -269,8 +259,9 @@ export async function createMainMenuDefenseDirector({
 
   const skyLight = new T.HemisphereLight(0xaec8e2, 0x5c6058, 1.44)
   const keyLight = new T.DirectionalLight(0xffe2ba, 2.48)
-  keyLight.castShadow = true
-  keyLight.shadow.mapSize.set(2048, 2048)
+  keyLight.castShadow = Boolean(activeQuality.menuShadows)
+  const initShadowSize = Math.max(256, Math.round(activeQuality.menuShadowSize || 1024))
+  keyLight.shadow.mapSize.set(initShadowSize, initShadowSize)
   Object.assign(keyLight.shadow.camera, {
     left: -650,
     right: 650,
@@ -312,6 +303,7 @@ export async function createMainMenuDefenseDirector({
 
   // Defer tech-tree crawl & restrict VFX to lightweight Main Menu combat pack (`vfx-menu-battle`, ~0.6 MB vs 6.07 MB)
   actors.sc2?.setDeferPrewarm?.(true)
+  actors.sc2?.setPoolLimits?.(activeQuality.livePoolPerKey, activeQuality.livePoolMax)
   actors.sc2?.vfx?.setDeferLoad?.(false)
   actors.sc2?.vfx?.setMenuOnlyMode?.(true)
 
@@ -324,15 +316,38 @@ export async function createMainMenuDefenseDirector({
 
   let disposed = false
   let session = null
+  const pinnedDummies = []
+  const applyMenuQuality = snap => {
+    if (disposed || !snap) return
+    activeQuality = snap.profile
+    setLowVramMode(Boolean(activeQuality.lowVram))
+    actors.sc2?.setPoolLimits?.(activeQuality.livePoolPerKey, activeQuality.livePoolMax)
+    keyLight.castShadow = Boolean(activeQuality.menuShadows)
+    const sz = Math.max(256, Math.round(activeQuality.menuShadowSize || 1024))
+    if (keyLight.shadow.mapSize.x !== sz || keyLight.shadow.mapSize.y !== sz) {
+      if (keyLight.shadow.map) {
+        keyLight.shadow.map.dispose()
+        keyLight.shadow.map = null
+      }
+      keyLight.shadow.mapSize.set(sz, sz)
+    }
+    if (keyLight.castShadow) keyLight.shadow.needsUpdate = true
+  }
+  const unsubQuality = graphicsQuality.subscribe(applyMenuQuality)
   const abortLoad = async () => {
     if (!isDisposed?.()) return false
     disposed = true
+    unsubQuality?.()
     ;(await sessionPromise)?.dispose()
+    for (const d of pinnedDummies) d.dispose?.()
+    pinnedDummies.length = 0
     effects.reset()
     crispVfx.dispose()
     battleLights.dispose()
     actors.dispose()
     ibl.dispose()
+    scene.environment = null
+    scene.environmentNode = null
     threeTarget?.depthTexture?.dispose()
     threeTarget?.dispose()
     threeTarget = null
@@ -342,8 +357,9 @@ export async function createMainMenuDefenseDirector({
     return true
   }
 
-  // Load ALL base economy props (minerals, carry_mineral, bunkers, building-splats, SCVs), HD textures, AND all
-  // combat unit models upfront behind the curtain so Frame 1 reveals 100% complete with zero piece-by-piece pop-in!
+  // Load ALL base economy props (minerals, carry_mineral, bunkers, building-splats, SCVs), HD textures (when not lowVram),
+  // AND all combat unit + death models upfront behind the curtain so Frame 1 reveals 100% complete with zero pop-in!
+  setLowVramMode(Boolean(activeQuality.lowVram))
   setDeferHdTexturePacks(false)
 
   const vfxJob = actors.sc2.vfx.ensureMenuLoaded
@@ -355,6 +371,7 @@ export async function createMainMenuDefenseDirector({
     'carry_mineral',
     'bunker',
     'zergling',
+    'zergling_death',
     'zergling_death_fire',
     'baneling',
     'baneling_ex1_death',
@@ -373,19 +390,16 @@ export async function createMainMenuDefenseDirector({
   await nextFrame(gl)
   if (await abortLoad()) return null
 
+  actors.sc2.enqueueDeathPrewarm?.('zergling_death', 1, 'sc2_zergling')
   actors.sc2.enqueueDeathPrewarm?.('zergling_death_fire', 1, 'sc2_zergling')
   actors.sc2.enqueueDeathPrewarm?.('baneling_ex1_death', 1, 'sc2_baneling')
-
-  // Stream secondary Zergling death variants quietly in the background
-  void actors.sc2.preloadModels(['zergling_death', 'zergling_death_eviscerate']).then(() => {
-    if (!disposed) actors.sc2.enqueueDeathPrewarm?.('zergling_death', 1, 'sc2_zergling')
-  }).catch(() => {})
 
   session = await sessionPromise
   if (await abortLoad()) return null
 
   // --- Real 20 Hz Worker `Frame` Consumer & 60 FPS Pose Interpolator ---
   let previous = new Map()
+  let previousNext = new Map()
   let current = []
   let currentTick = 0
   let progressTick = -1
@@ -393,7 +407,6 @@ export async function createMainMenuDefenseDirector({
   let receivedAt = performance.now()
   let activeWeather = startWeather
   let paused = false
-  let iblTrickleFrame = 0
   let prewarmTrickleFrame = 0
   let lastStepDtMs = 16
   let audioLive = false
@@ -401,6 +414,16 @@ export async function createMainMenuDefenseDirector({
   let currentBoltFlash = 0
   let liveFlames = 0
   let liveVents = 0
+  const posesScratch = []
+  const posePool = []
+  const terranProxies = []
+  const zergProxies = []
+  const minerProxies = []
+  const terranProxyPool = []
+  const zergProxyPool = []
+  const minerProxyPool = []
+  const entitiesScratch = []
+  const fxScratch = []
   const prevFirebatModes = new Map()
   const hurtAnnouncedIds = new Set()
   const announcedBanelingIds = new Set()
@@ -436,10 +459,25 @@ export async function createMainMenuDefenseDirector({
     simTime = tickTime
     // `makeBase` in `battle3` renders the original Main Menu showcase Command Center at `[333, 25]`;
     // `sc2_command_center` only serves as the invisible Worker domain mineral drop-off hub for SCVs.
-    const entities = rawFrame.entities
-      .filter(e => e.kind !== 'sc2_command_center')
-      .map(shiftEntityToPeninsula)
-    const fx = rawFrame.fx.map(shiftFxToPeninsula)
+    // `rawFrame` is freshly cloned from the Worker; shift coordinates in-place to avoid per-tick GC.
+    entitiesScratch.length = 0
+    for (let i = 0; i < rawFrame.entities.length; i++) {
+      const e = rawFrame.entities[i]
+      if (e.kind === 'sc2_command_center') continue
+      e.y -= Z_OFFSET
+      if (e.liberatorZone) e.liberatorZone.y -= Z_OFFSET
+      entitiesScratch.push(e)
+    }
+    fxScratch.length = 0
+    for (let i = 0; i < rawFrame.fx.length; i++) {
+      const f = rawFrame.fx[i]
+      if (f.y !== undefined) f.y -= Z_OFFSET
+      if (f.ty !== undefined) f.ty -= Z_OFFSET
+      if (f.subject && f.subject.y !== undefined) f.subject.y -= Z_OFFSET
+      fxScratch.push(f)
+    }
+    const entities = entitiesScratch
+    const fx = fxScratch
 
     actors.respond(fx, tickTime, undefined, false)
     actors.sync(entities, rawFrame.upgrades, tickTime)
@@ -578,8 +616,15 @@ export async function createMainMenuDefenseDirector({
       }
     }
 
-    previous = new Map(current.map(e => [e.id, e]))
-    current = entities
+    previousNext.clear()
+    for (let i = 0; i < current.length; i++) {
+      const e = current[i]
+      previousNext.set(e.id, e)
+    }
+    const swapPrev = previous
+    previous = previousNext
+    previousNext = swapPrev
+    current = entities.slice()
     currentTick = rawFrame.tick
     if (rawFrame.tick !== progressTick || rawFrame.tick === 0) {
       frameProgress = 0
@@ -632,15 +677,53 @@ export async function createMainMenuDefenseDirector({
     await nextFrame(gl)
     if (await abortLoad()) return null
 
-    // Pre-compile all combat unit meshes & ability shaders (Zergling, Baneling, Firebat push+vent, Medic beam, Marine flash)
-    // offscreen behind the curtain so zero shader compilation stutters occur when Zerg rush in at T=0.15s or Terran scrambles at T=1.15s!
+    // Align keyLight to real diagonal battle sun so both color AND shadow passes warm accurately.
+    keyLight.target.position.set(670, 0, -5)
+    keyLight.position.set(670 - 0.52 * 1650, 0.78 * 1650, -5 - 0.34 * 1650)
+    keyLight.updateMatrixWorld(true)
+    keyLight.target.updateMatrixWorld(true)
+
+    // Prewarm volumetric Rupture shaders + aggressive batch SC2 texture/live/death prewarm behind the curtain
+    gl.bindVertexArray(null)
+    renderer.resetState()
+    await actors.prewarmVolume?.(renderer, camera, warmTarget)
+    await nextFrame(gl)
+    if (await abortLoad()) return null
+
+    for (let slice = 0; slice < 24 && actors.sc2?.hasPendingGpuPrewarm?.(); slice++) {
+      gl.bindVertexArray(null)
+      renderer.resetState()
+      actors.sc2.pumpGpuPrewarm(renderer, scene, camera, 0, warmTarget, true)
+      await nextFrame(gl)
+      if (await abortLoad()) return null
+    }
+
+    // Drain ALL remaining authored ability (`firebat`, `medic`, `marine`), `Remains`, and SC2 death prewarms behind the curtain
+    for (let slice = 0; slice < 48 && actors.hasPendingGpuPrewarm(); slice++) {
+      gl.bindVertexArray(null)
+      renderer.resetState()
+      actors.pumpGpuPrewarm(renderer, camera, 6, warmTarget, false)
+      await nextFrame(gl)
+      if (await abortLoad()) return null
+    }
+
+    // Mount all combat unit meshes & ability shaders inside BOTH camera and keyLight shadow frustums,
+    // compile AND execute ONE real offscreen render pass (color + shadow map) behind the curtain so
+    // ZERO WebGL2 compileShader/linkProgram stalls fire when Zerg rush in at T=0.15s or Terran scrambles at T=1.15s!
     const holder = new T.Group()
-    holder.position.set(625, -900, 0)
-    const dummies = []
+    holder.position.set(625, 0, 0)
+    const recycleSc2Dummies = []
     const zDummy = actors.sc2.create('zergling', 'sc2_zergling', 1, 990001)
-    if (zDummy) { dummies.push(zDummy); holder.add(zDummy.root) }
+    if (zDummy) { recycleSc2Dummies.push(zDummy); holder.add(zDummy.root) }
     const baneDummy = actors.sc2.create('baneling', 'sc2_baneling', 1, 990004)
-    if (baneDummy) { dummies.push(baneDummy); holder.add(baneDummy.root) }
+    if (baneDummy) { recycleSc2Dummies.push(baneDummy); holder.add(baneDummy.root) }
+    const carryDummy = actors.sc2.create('carry_mineral', 'sc2_mineral', 0, 990005)
+    if (carryDummy) { pinnedDummies.push(carryDummy); holder.add(carryDummy.root) }
+    const warmAura = new RecoveryAura()
+    warmAura.root.visible = true
+    warmAura.update(0.25, 34, 14)
+    pinnedDummies.push(warmAura)
+    holder.add(warmAura.root)
     const fbDummy = actors.firebat?.create('firebat', 0)
     if (fbDummy) {
       renderer.initTexture(actors.volume.field)
@@ -650,46 +733,115 @@ export async function createMainMenuDefenseDirector({
         0.34,
         () => ({x: 1, z: 0, gust: 0.85}),
       )
-      dummies.push(fbDummy)
+      pinnedDummies.push(fbDummy)
       holder.add(fbDummy.root)
+    }
+    // Also mount a walking Firebat so `FirebatForefeet` (+2 toe bone skeleton variant) compiles upfront!
+    const fbWalkDummy = actors.firebat?.create('firebat', 0)
+    if (fbWalkDummy) {
+      fbWalkDummy.update({id: 990006, x: 0, y: 0, moving: true, firebat: {mode: 'idle', heat: 0, yaw: 0, timer: 0}}, 0.1)
+      fbWalkDummy.update({id: 990006, x: 10, y: 0, moving: true, firebat: {mode: 'idle', heat: 0, yaw: 0, timer: 0}}, 0.25)
+      pinnedDummies.push(fbWalkDummy)
+      holder.add(fbWalkDummy.root)
     }
     const medDummy = actors.medic?.create(0)
     if (medDummy) {
       medDummy.update({id: 990003, x: 0, y: 0, moving: false, healingTarget: 2}, 0.25)
       medDummy.link(new T.Vector3(18, 16, 0), 10, 0.25)
-      dummies.push(medDummy)
+      pinnedDummies.push(medDummy)
       holder.add(medDummy.root)
     }
     const marDummy = actors.marine?.create('marine', 0)
     if (marDummy) {
       const flashMesh = marDummy.root.getObjectByName('RifleFlash')
       if (flashMesh) flashMesh.visible = true
-      dummies.push(marDummy)
+      pinnedDummies.push(marDummy)
       holder.add(marDummy.root)
+    }
+    // Temporarily mount one pre-built death root per Zerg death rig so BOTH dissolve color AND
+    // alpha-tested shadow depth shaders compile behind the curtain instead of at first kill!
+    const warmDeathRoots = actors.sc2.peekReadyDeathRoots?.() ?? []
+    for (const dr of warmDeathRoots) {
+      dr.visible = true
+      holder.add(dr)
     }
     holder.traverse(n => {
       if (n.isMesh) n.frustumCulled = false
     })
     scene.add(holder)
 
-    for (let slice = 0; slice < 14 && actors.hasPendingGpuPrewarm(); slice++) {
-      gl.bindVertexArray(null)
-      renderer.resetState()
-      actors.pumpGpuPrewarm(renderer, camera, 8, warmTarget, false)
-      await nextFrame(gl)
-      if (await abortLoad()) {
-        scene.remove(holder)
-        for (const d of dummies) d.dispose?.()
-        return null
-      }
-    }
+    // Emit 1 sample Gauss ribbon + CrispCombatVfx detonation + SC2 explosion into `scene` for the
+    // behind-the-curtain warmup render so combat VFX & instanced spark/wave shaders compile upfront!
+    effects.add({type: 'shot', team: 0, style: 'gauss', x: 600, y: 0, tx: 720, ty: 0}, 0)
+    effects.draw(0.02)
+    crispVfx.emitDetonation(625, 2, 0, 1.0, 'orange', 1, 0.05)
+    crispVfx.draw(0.10)
+    actors.sc2.vfx.emitHeroExplosion(scene, 625, 4, 0, 1.0, 'orange', 1, 0.05)
+    actors.sc2.vfx.update?.(0.10)
 
     gl.bindVertexArray(null)
     renderer.resetState()
     await safeCompile(renderer, scene, camera, scene, warmTarget)
+
+    // Execute one real color + keyLight.shadow render pass into warmTarget so WebGL2 compiles & links
+    // EVERY shadow-pass depth shader + dissolve/VFX shader before Frame 1.
+    gl.bindVertexArray(null)
+    renderer.resetState()
+    renderer.setRenderTarget(warmTarget)
+    renderer.clear(true, true, false)
+    actors.withImpactMaterials(simTime, () => {
+      renderer.render(scene, camera)
+    })
+
+    // Also render one shadow+color warmup pass with `Remains` dissolve materials on Medic/Firebat/Marine
+    // so first Terran casualty at T~20s compiles 0 WebGL2 shaders!
+    const remainsBackups = []
+    for (const d of [fbDummy, medDummy, marDummy]) {
+      if (!d?.root) continue
+      const saved = []
+      d.root.traverse(n => {
+        if (n.isMesh) saved.push({node: n, mat: n.material})
+      })
+      const rem = new Remains(d.root, false, undefined, false)
+      if (rem.depth) {
+        for (const item of saved) {
+          const mats = Array.isArray(item.node.material) ? [...item.node.material] : [item.node.material]
+          mats.push(rem.depth)
+          item.node.material = mats
+        }
+      }
+      remainsBackups.push({saved, rem})
+    }
+    if (remainsBackups.length > 0) {
+      gl.bindVertexArray(null)
+      renderer.resetState()
+      renderer.setRenderTarget(warmTarget)
+      renderer.clear(true, true, false)
+      renderer.render(scene, camera)
+      for (const {saved, rem} of remainsBackups) {
+        rem.bindings.length = 0
+        for (const item of saved) item.node.material = item.mat
+        pinnedDummies.push(rem)
+      }
+    }
+
+    renderer.setRenderTarget(warmTarget)
+    renderer.clear(true, true, false)
+    renderer.setRenderTarget(null)
+
+    effects.reset()
+    crispVfx.reset()
+    actors.sc2.vfx.update?.(99)
+    for (const dr of warmDeathRoots) holder.remove(dr)
     scene.remove(holder)
     holder.clear()
-    for (const d of dummies) d.dispose?.()
+    // Recycling `zDummy` & `baneDummy` via `.dispose()` returns them directly into `actors.sc2.#liveActorPool`;
+    // `pinnedDummies` (Firebat/Medic/Marine) stay alive offscreen until director teardown so WebGL2 never evicts their programs.
+    for (const d of recycleSc2Dummies) d.dispose?.()
+    // Pre-seed live SC2 unit pool so endless Zerg waves spawn in O(1) with zero SkeletonUtils.clone hitches!
+    actors.sc2.prewarmLivePool?.('zergling', 'sc2_zergling', 1, activeQuality.menuZerglingPool)
+    actors.sc2.prewarmLivePool?.('baneling', 'sc2_baneling', 1, activeQuality.menuBanelingPool)
+
     await nextFrame(gl)
     if (await abortLoad()) return null
   }
@@ -697,15 +849,36 @@ export async function createMainMenuDefenseDirector({
   let clockReleased = false
 
   const tmpBlend = new T.Color()
+  const tmpBaseSky = new T.Color()
+  const tmpBaseGround = new T.Color()
+  const tmpBaseKey = new T.Color()
+  const tmpSkyAcc = new T.Color()
+  const tmpGroundAcc = new T.Color()
+  const tmpKeyAcc = new T.Color()
   const tmpInvVp = new T.Matrix4()
   const shadowTint = [0.36, 0.41, 0.50]
   function syncThreeLighting(v) {
     const weather = activeWeather
-    const rain = weather === 'rain'
-    const snow = weather === 'snow'
-    const sand = weather === 'sand'
-    scene.environment = ibl.update(renderer, {scene: 'terrain', style: 'default', weather})
-    updateBattleWeather({scene: 'terrain', weather}, snow ? 0.85 : 0)
+    const mw = v.menuWeatherBlend
+    const wRain = mw ? mw.rain : (weather === 'rain' ? 1 : 0)
+    const wSnow = mw ? mw.snow : (weather === 'snow' ? 1 : 0)
+    const wSand = mw ? mw.sand : (weather === 'sand' ? 1 : 0)
+    const wClear = Math.max(0, 1 - wRain - wSnow - wSand)
+    const transitioning = Boolean(mw?.transitioning)
+    const weatherBlend = {
+      weights: {clear: wClear, rain: wRain, snow: wSnow, sand: wSand, wind: 0},
+      rain: wRain,
+      snow: wSnow,
+      sand: wSand,
+      thunder: v.thunderIntensity ?? 0,
+      surfaceWet: mw ? mw.wet : wRain,
+      arid: wSand,
+      windStrength: v.envWind?.[2] ?? 2.0,
+      windDirection: 164,
+      transitioning,
+    }
+    ibl.apply(renderer, scene, {scene: 'terrain', style: 'default', weather: iblWeatherFor(weather), weatherBlend})
+    updateBattleWeather({scene: 'terrain', weather, weatherBlend}, (mw ? mw.snowCover : wSnow) * 0.85)
 
     const lx = v.light[0], ly = v.light[1], lz = v.light[2]
     const focusX = 670, focusZ = -5
@@ -715,54 +888,60 @@ export async function createMainMenuDefenseDirector({
     keyLight.target.updateMatrixWorld(true)
 
     let boltFlash = 0
-    if (rain) {
+    const thunderAmt = v.thunderIntensity ?? (wRain * 0.92)
+    if (thunderAmt > 0.005) {
       if (typeof battle3.stormFlash === 'function') {
-        boltFlash = battle3.stormFlash(v.t ?? simTime, v.thunderIntensity ?? 0.92)
+        boltFlash = battle3.stormFlash(v.t ?? simTime, thunderAmt)
       } else {
         const phase = ((simTime + 16.166667) % 12) - 6
         if (phase > -0.085 && phase < 0.37) {
           const s0 = T.MathUtils.smoothstep(phase, -0.085, 0)
           const s1 = 1 - T.MathUtils.smoothstep(phase, 0.008, 0.37)
-          boltFlash = s0 * s1
+          boltFlash = s0 * s1 * thunderAmt
         }
       }
     }
     currentBoltFlash = boltFlash
 
-    skyLight.color.setHex(0xaec8e2)
-    skyLight.groundColor.setHex(0x5c6058)
-    keyLight.color.setHex(0xffe2ba)
+    tmpBaseSky.setHex(0xaec8e2)
+    tmpBaseGround.setHex(0x5c6058)
+    tmpBaseKey.setHex(0xffe2ba)
     rimLight.color.setHex(0xbadfff)
-    if (snow) {
-      skyLight.color.lerp(tmpBlend.setHex(0xd4eaff), 0.58)
-      skyLight.groundColor.lerp(tmpBlend.setHex(0x95aac0), 0.62)
-      keyLight.color.lerp(tmpBlend.setHex(0xfff4e7), 0.50)
-      shadowTint[0] = 0.42
-      shadowTint[1] = 0.49
-      shadowTint[2] = 0.60
-    } else if (rain) {
-      skyLight.color.lerp(tmpBlend.setHex(0x819bad), 0.68)
-      skyLight.groundColor.multiplyScalar(0.82)
-      keyLight.color.lerp(tmpBlend.setHex(0xd9e8f2), 0.70)
-      const flashK = Math.min(1, boltFlash * 0.85)
-      shadowTint[0] = 0.54 - 0.24 * flashK
-      shadowTint[1] = 0.58 - 0.22 * flashK
-      shadowTint[2] = 0.65 - 0.19 * flashK
-    } else if (sand) {
-      skyLight.color.lerp(tmpBlend.setHex(0xcab08c), 0.48)
-      skyLight.groundColor.lerp(tmpBlend.setHex(0x8b6742), 0.55)
-      keyLight.color.lerp(tmpBlend.setHex(0xffd7a0), 0.50)
-      shadowTint[0] = 0.48
-      shadowTint[1] = 0.45
-      shadowTint[2] = 0.42
-    } else {
-      shadowTint[0] = 0.36
-      shadowTint[1] = 0.41
-      shadowTint[2] = 0.50
+
+    tmpSkyAcc.copy(tmpBaseSky).multiplyScalar(wClear)
+    tmpGroundAcc.copy(tmpBaseGround).multiplyScalar(wClear)
+    tmpKeyAcc.copy(tmpBaseKey).multiplyScalar(wClear)
+    let st0 = 0.36 * wClear, st1 = 0.41 * wClear, st2 = 0.50 * wClear
+
+    if (wSnow > 0) {
+      tmpSkyAcc.add(tmpBlend.copy(tmpBaseSky).lerp(skyLight.color.setHex(0xd4eaff), 0.58).multiplyScalar(wSnow))
+      tmpGroundAcc.add(tmpBlend.copy(tmpBaseGround).lerp(skyLight.groundColor.setHex(0x95aac0), 0.62).multiplyScalar(wSnow))
+      tmpKeyAcc.add(tmpBlend.copy(tmpBaseKey).lerp(keyLight.color.setHex(0xfff4e7), 0.50).multiplyScalar(wSnow))
+      st0 += 0.42 * wSnow; st1 += 0.49 * wSnow; st2 += 0.60 * wSnow
     }
-    skyLight.intensity = rain ? 1.36 : snow ? 1.64 : 1.44
-    keyLight.intensity = (rain ? 1.74 : 2.48) + boltFlash * 3.8
-    rimLight.intensity = rain ? 0.58 : 0.90
+    if (wRain > 0) {
+      tmpSkyAcc.add(tmpBlend.copy(tmpBaseSky).lerp(skyLight.color.setHex(0x819bad), 0.68).multiplyScalar(wRain))
+      tmpGroundAcc.add(tmpBlend.copy(tmpBaseGround).multiplyScalar(0.82 * wRain))
+      tmpKeyAcc.add(tmpBlend.copy(tmpBaseKey).lerp(keyLight.color.setHex(0xd9e8f2), 0.70).multiplyScalar(wRain))
+      const flashK = Math.min(1, boltFlash * 0.85)
+      st0 += (0.54 - 0.24 * flashK) * wRain
+      st1 += (0.58 - 0.22 * flashK) * wRain
+      st2 += (0.65 - 0.19 * flashK) * wRain
+    }
+    if (wSand > 0) {
+      tmpSkyAcc.add(tmpBlend.copy(tmpBaseSky).lerp(skyLight.color.setHex(0xcab08c), 0.48).multiplyScalar(wSand))
+      tmpGroundAcc.add(tmpBlend.copy(tmpBaseGround).lerp(skyLight.groundColor.setHex(0x8b6742), 0.55).multiplyScalar(wSand))
+      tmpKeyAcc.add(tmpBlend.copy(tmpBaseKey).lerp(keyLight.color.setHex(0xffd7a0), 0.50).multiplyScalar(wSand))
+      st0 += 0.48 * wSand; st1 += 0.45 * wSand; st2 += 0.42 * wSand
+    }
+    skyLight.color.copy(tmpSkyAcc)
+    skyLight.groundColor.copy(tmpGroundAcc)
+    keyLight.color.copy(tmpKeyAcc)
+    shadowTint[0] = st0; shadowTint[1] = st1; shadowTint[2] = st2
+
+    skyLight.intensity = 1.44 * (wClear + wSand) + 1.36 * wRain + 1.64 * wSnow
+    keyLight.intensity = (2.48 * (1 - wRain) + 1.74 * wRain) + boltFlash * 3.8
+    rimLight.intensity = 0.90 * (1 - wRain) + 0.58 * wRain
     syncStageHemiLight(skyLight)
   }
 
@@ -817,31 +996,33 @@ export async function createMainMenuDefenseDirector({
       if (f.age > f.life + 0.4) bridgeFx.splice(i, 1)
     }
 
-    const terranProxies = []
-    const zergProxies = []
-    const minerProxies = []
-    for (const e of poses) {
+    terranProxies.length = 0
+    zergProxies.length = 0
+    minerProxies.length = 0
+    let tIdx = 0, zIdx = 0, mIdx = 0
+    for (let i = 0; i < poses.length; i++) {
+      const e = poses[i]
       if (e.hp <= 0) continue
       if (e.kind === 'sc2_scv') {
-        minerProxies.push({id: e.id, x: e.x, z: e.y})
+        let m = minerProxyPool[mIdx]
+        if (!m) minerProxyPool[mIdx] = m = {id: 0, x: 0, z: 0}
+        m.id = e.id; m.x = e.x; m.z = e.y
+        minerProxies.push(m)
+        mIdx++
       } else if (e.team === 0 && !D[e.kind]?.building) {
-        terranProxies.push({
-          id: e.id,
-          x: e.x,
-          y: battle3.backY(e.y),
-          hp: e.hp,
-          max: e.maxHp,
-          kind: e.kind === 'sc2_siege_tank_sieged' ? 1 : 8,
-        })
+        let p = terranProxyPool[tIdx]
+        if (!p) terranProxyPool[tIdx] = p = {id: 0, x: 0, y: 0, hp: 0, max: 0, kind: 8}
+        p.id = e.id; p.x = e.x; p.y = battle3.backY(e.y)
+        p.hp = e.hp; p.max = e.maxHp; p.kind = e.kind === 'sc2_siege_tank_sieged' ? 1 : 8
+        terranProxies.push(p)
+        tIdx++
       } else if (e.team === 1 && !D[e.kind]?.building) {
-        zergProxies.push({
-          id: e.id,
-          x: e.x,
-          y: battle3.backY(e.y),
-          hp: e.hp,
-          max: e.maxHp,
-          kind: null,
-        })
+        let p = zergProxyPool[zIdx]
+        if (!p) zergProxyPool[zIdx] = p = {id: 0, x: 0, y: 0, hp: 0, max: 0, kind: null}
+        p.id = e.id; p.x = e.x; p.y = battle3.backY(e.y)
+        p.hp = e.hp; p.max = e.maxHp; p.kind = null
+        zergProxies.push(p)
+        zIdx++
       }
     }
 
@@ -881,15 +1062,24 @@ export async function createMainMenuDefenseDirector({
         simTime += Math.min(0.05, Math.max(0, dt))
       }
 
-      const poses = current.map(e => {
+      posesScratch.length = 0
+      let poolIdx = 0
+      for (let i = 0; i < current.length; i++) {
+        const e = current[i]
         const prev = previous.get(e.id)
-        if (!prev || !e.moving || t >= 1) return e
-        return {
-          ...e,
-          x: prev.x + (e.x - prev.x) * t,
-          y: prev.y + (e.y - prev.y) * t,
+        if (!prev || !e.moving || t >= 1) {
+          posesScratch.push(e)
+        } else {
+          let dst = posePool[poolIdx]
+          if (!dst) posePool[poolIdx] = dst = {}
+          Object.assign(dst, e)
+          dst.x = prev.x + (e.x - prev.x) * t
+          dst.y = prev.y + (e.y - prev.y) * t
+          posesScratch.push(dst)
+          poolIdx++
         }
-      })
+      }
+      const poses = posesScratch
 
       let flames = 0
       let vents = 0
@@ -951,31 +1141,25 @@ export async function createMainMenuDefenseDirector({
       audioLive = true
       try {
         const w = v.w, h = v.h
-        // Reset WebGL2 VAO & Three.js state cache BEFORE any Three.js call (ensureTarget / IBL / texture swaps)
-        // so battle3's bound R8/R32F textures and empty quad VAO never leak into Three.js render targets.
-        gl.bindVertexArray(null)
-        renderer.resetState()
+        const needsTargetResize = !threeTarget || targetW !== Math.max(2, w | 0) || targetH !== Math.max(2, h | 0)
+        const needsPrewarmTick = lastStepDtMs <= 12 && actors.hasPendingGpuPrewarm() && ++prewarmTrickleFrame >= 6
+        if (needsTargetResize || needsPrewarmTick) {
+          gl.bindVertexArray(null)
+          renderer.resetState()
+        }
         const target = ensureTarget(w, h)
         syncThreeLighting(v)
         syncThreeCamera(v)
 
-        // Gentle 1-item-per-frame trickle so HD texture, remaining weather IBLs & background prewarms never drop a frame
-        if (pendingIblWeathers.length > 0 && ++iblTrickleFrame >= 10) {
-          iblTrickleFrame = 0
-          const warmPreset = pendingIblWeathers.shift()
-          if (warmPreset) {
-            ibl.update(renderer, {scene: 'terrain', style: 'default', weather: warmPreset})
-            scene.environment = ibl.update(renderer, {scene: 'terrain', style: 'default', weather: activeWeather})
-          }
-        }
-        pumpHdTextureSwaps(renderer, lastStepDtMs, 1)
-        if (lastStepDtMs <= 18.5 && actors.hasPendingGpuPrewarm() && ++prewarmTrickleFrame >= 6) {
+        if (needsPrewarmTick) {
           prewarmTrickleFrame = 0
           actors.pumpGpuPrewarm(renderer, camera, lastStepDtMs, target, false)
         }
 
         let targetFbo = getTargetFbo(target)
         if (!targetFbo) {
+          gl.bindVertexArray(null)
+          renderer.resetState()
           renderer.initRenderTarget(target)
           targetFbo = getTargetFbo(target)
         }
@@ -990,6 +1174,7 @@ export async function createMainMenuDefenseDirector({
 
         gl.bindVertexArray(null)
         renderer.resetState()
+        pumpHdTextureSwaps(renderer, lastStepDtMs, 1)
         renderer.setRenderTarget(target)
         actors.withImpactMaterials(simTime, () => {
           renderer.render(scene, camera)
@@ -997,7 +1182,7 @@ export async function createMainMenuDefenseDirector({
 
         const colorGlTex = renderer.backend?.get?.(target.texture)?.textureGPU ?? null
         const depthGlTex = renderer.backend?.get?.(target.depthTexture)?.textureGPU ?? null
-        const shadowDepthTex = keyLight.shadow.map?.depthTexture ?? null
+        const shadowDepthTex = keyLight.castShadow ? (keyLight.shadow.map?.depthTexture ?? null) : null
         const shadowGlTex = shadowDepthTex
           ? renderer.backend?.get?.(shadowDepthTex)?.textureGPU ?? null
           : null
@@ -1048,15 +1233,19 @@ export async function createMainMenuDefenseDirector({
     dispose() {
       if (disposed) return
       disposed = true
+      unsubQuality?.()
       setDeferHdTexturePacks(false)
       session?.dispose()
       session = null
+      for (const d of pinnedDummies) d.dispose?.()
+      pinnedDummies.length = 0
       effects.reset()
       crispVfx.dispose()
       battleLights.dispose()
       actors.dispose()
       ibl.dispose()
       scene.environment = null
+      scene.environmentNode = null
       threeTarget?.depthTexture?.dispose()
       threeTarget?.dispose()
       threeTarget = null

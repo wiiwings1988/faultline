@@ -14,18 +14,23 @@ import {
   select,
   sin,
   smoothstep,
+  varying,
   vec2,
   vec3,
+  vec4,
+  vertexColor,
 } from 'three/tsl'
+import {mapLayout} from '../../../../domain/shared.ts'
 import {createWindTsl, createWindUniforms, updateWindUniforms} from '../weather/wind-shader.mjs'
+import {applyBannerAssignments, evalRacialBannerClothTsl, resolveBannerAssignments} from '../racial-banners.mjs'
 
 const source = seed => () => ((seed = Math.imul(seed, 1664525) + 1013904223 | 0) >>> 0) / 4294967296
 
 class Builder {
-  p = []; c = []; roots = []; levers = []; kinds = []; indices = []
-  vertex(p, c, anchor, lever, phase, kind) {
+  p = []; c = []; roots = []; levers = []; kinds = []; races = []; indices = []
+  vertex(p, c, anchor, lever, phase, kind, race = 0) {
     const i = this.p.length / 3
-    this.p.push(...p); this.c.push(...c); this.roots.push(...anchor); this.levers.push(lever, phase); this.kinds.push(kind)
+    this.p.push(...p); this.c.push(...c); this.roots.push(...anchor); this.levers.push(lever, phase); this.kinds.push(kind); this.races.push(race)
     return i
   }
   quad(a, b, c, d) {this.indices.push(a, b, d, a, d, c)}
@@ -36,6 +41,7 @@ class Builder {
     g.setAttribute('anchor', new T.Float32BufferAttribute(this.roots, 3))
     g.setAttribute('leverage', new T.Float32BufferAttribute(this.levers, 2))
     g.setAttribute('vegetationKind', new T.Float32BufferAttribute(this.kinds, 1))
+    g.setAttribute('bannerRace', new T.Float32BufferAttribute(this.races, 1))
     g.setIndex(this.indices)
     g.computeVertexNormals()
     return g
@@ -43,16 +49,24 @@ class Builder {
 }
 
 function buildVegetationMaterial(uniforms) {
-  const material = new MeshStandardNodeMaterial({vertexColors: true, roughness: 0.88, side: T.DoubleSide})
+  const material = new MeshStandardNodeMaterial({vertexColors: false, roughness: 0.88, side: T.DoubleSide})
   const {envBase, envSpring} = createWindTsl(uniforms)
   const uWind = uniforms.envWind
   const uTime = uniforms.envTime
 
+  const aLeverage = attribute('leverage', 'vec2')
+  const aKind = attribute('vegetationKind', 'float')
+  const aBannerRace = attribute('bannerRace', 'float')
+
+  const vType = varying(aKind, 'vVegType')
+  const vChart = varying(aLeverage, 'vVegChart')
+  const vBannerRace = varying(aBannerRace, 'vVegBannerRace')
+
   material.positionNode = Fn(() => {
     const p = positionLocal
     const anchor = attribute('anchor', 'vec3')
-    const leverage = attribute('leverage', 'vec2')
-    const kind = attribute('vegetationKind', 'float')
+    const leverage = aLeverage
+    const kind = aKind
     const u = leverage.x
     const q = leverage.y
     const gust = envBase(anchor.xz)
@@ -94,11 +108,20 @@ function buildVegetationMaterial(uniforms) {
     return select(kind.lessThan(0.5), grassPos, flagPos)
   })()
 
+  material.colorNode = Fn(() => {
+    const vCol = vertexColor().rgb
+    const flagCol = evalRacialBannerClothTsl(vCol, vChart, vBannerRace)
+    return vec4(select(vType.lessThan(0.5), vCol, flagCol), 1.0)
+  })()
+
   return material
 }
 
 /** Actual ribbons, spikelets, torn cloth and metal masts. One bend for both passes. */
 export class Vegetation {
+  flagSites = []
+  flagRecords = []
+  bannerSig = ''
   constructor(scene, wind, {width = 2560, height = 1664, rocks = []} = {}) {
     this.wind = wind; this.root = new T.Group(); this.root.name = 'environment.vegetation'; scene.add(this.root)
     this.uniforms = createWindUniforms()
@@ -139,12 +162,17 @@ export class Vegetation {
     flagPoints.forEach(([x, z], n) => {
       const mast = new T.Mesh(this.mastGeometry, steel); mast.position.set(x, 35, z); mast.castShadow = true; this.root.add(mast)
       const Wf = 41, Hf = 19, tone = new T.Color([0xc84b26, 0xce552a, 0xa34624][n % 3]), random = source(21 + n * 7), rows = []
+      const start = b.p.length / 3, shades = [], hoist = []
       for (let j = 0; j <= Hf; j++) {
         const row = [], v = j / Hf
         for (let i = 0; i <= Wf; i++) {
-          const u = i / Wf, a = 1.09 * Math.sin(v * 29.4), droop = (5.1 + 0.87 * a) * Math.sin(u * Math.PI * 0.88), c = tone.clone().multiplyScalar(0.75 + 0.25 * random())
+          const u = i / Wf, a = 1.09 * Math.sin(v * 29.4), droop = (5.1 + 0.87 * a) * Math.sin(u * Math.PI * 0.88)
+          const shade = 0.75 + 0.25 * random()
+          const c = tone.clone().multiplyScalar(shade)
           if (i < 2) c.setHex(0xe7b577)
-          const index = b.vertex([x + u * 67, 66 * 0.963 - v * 24 - droop + u * u * 1.2 * a, z - u * 67 * 0.235], c.toArray(), [x, 66 * 0.963, z], u, v, 1)
+          shades.push(shade)
+          hoist.push(i < 2 ? 1 : 0)
+          const index = b.vertex([x + u * 67, 66 * 0.963 - v * 24 - droop + u * u * 1.2 * a, z - u * 67 * 0.235], c.toArray(), [x, 66 * 0.963, z], u, v, 1, 0)
           row.push(index)
           if (!i || !j) continue
           const tail = 0.805 + 0.148 * Math.sin(43 * v + n) + 0.042 * Math.sin(v * 24) + 0.083 * random()
@@ -153,6 +181,14 @@ export class Vegetation {
         }
         rows.push(row)
       }
+      this.flagSites.push({x, z})
+      this.flagRecords.push({
+        start,
+        count: shades.length,
+        variant: n,
+        hoist: Uint8Array.from(hoist),
+        shades: Float32Array.from(shades),
+      })
     })
     this.steel = steel
     this.material = buildVegetationMaterial(this.uniforms)
@@ -161,6 +197,14 @@ export class Vegetation {
     this.mesh.castShadow = this.mesh.receiveShadow = true
     this.mesh.frustumCulled = false
     this.root.add(this.mesh)
+    this.syncBanners(null)
+  }
+  syncBanners(frame) {
+    if (!this.flagSites.length) return
+    const {sig, list} = resolveBannerAssignments(this.flagSites, {layout: mapLayout('training'), frame})
+    if (sig === this.bannerSig) return
+    this.bannerSig = sig
+    applyBannerAssignments(this.mesh.geometry, this.flagRecords, list)
   }
   update(time, settings = {}) {this.wind.configure(settings); updateWindUniforms(this.uniforms, this.wind, time)}
   stats() {return {vertices: this.mesh.geometry.attributes.position.count, flags: 6}}

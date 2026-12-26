@@ -8,6 +8,7 @@ import {
   SC2_FASTER, SC2_GAMEDATA, SC2_GRID_SCALE,
   type Sc2EffectData, type Sc2UnitData,
 } from './sc2-gamedata.generated.ts'
+import { SC2_CAMPAIGN_KINDS, SC2_CAMPAIGN_STATS } from './sc2-campaign-units.ts'
 
 export const SC2_SCALE = SC2_GRID_SCALE
 
@@ -121,6 +122,8 @@ export const SC2_TERRAN_KINDS = [
   'sc2_robotics_facility', 'sc2_robotics_bay', 'sc2_stargate', 'sc2_fleet_beacon',
   // --- Neutral Resources ---
   'sc2_mineral', 'sc2_geyser',
+  // --- PLACEHOLDER_SC2 Campaign Units ---
+  ...SC2_CAMPAIGN_KINDS,
 ] as const
 
 export type Sc2TerranKind = typeof SC2_TERRAN_KINDS[number]
@@ -881,6 +884,7 @@ export const SC2_TERRAN_STATS: Record<Sc2TerranKind, Sc2UnitSpec> = {
     attributes: ['Structure'], armorGroup: 'none',
     weapons: [], modelKey: 'vespene_geyser',
   },
+  ...SC2_CAMPAIGN_STATS,
 }
 
 // --- Upgrades ---
@@ -1213,6 +1217,7 @@ export function sc2BuildList(
 export function sc2TrainList(
   buildingKind: string,
   rosterMode: 'custom' | 'sc2' = 'custom',
+  campaignEnabled?: readonly string[],
 ): ReadonlyArray<{kind: Sc2TerranKind | 'firebat' | 'medic'; key: string}> {
   switch (buildingKind) {
     // Terran
@@ -1220,15 +1225,21 @@ export function sc2TrainList(
     case 'sc2_orbital_command':
     case 'sc2_planetary_fortress':
       return [{kind: 'sc2_scv', key: 'Q'}]
-    case 'sc2_barracks':
+    case 'sc2_barracks': {
+      const hasCampMedic = Boolean(campaignEnabled?.includes('sc2_camp_medic'))
       return [
         {kind: 'sc2_marine', key: 'Q'},
         {kind: rosterMode === 'custom' ? 'firebat' : 'sc2_firebat', key: 'F'},
         {kind: 'sc2_reaper', key: 'W'},
         {kind: 'sc2_marauder', key: 'E'},
         {kind: 'sc2_ghost', key: 'T'},
-        ...(rosterMode === 'custom' ? [{kind: 'medic' as const, key: 'Y'}] : []),
+        ...(hasCampMedic
+          ? [{kind: 'sc2_camp_medic' as const, key: 'Y'}]
+          : rosterMode === 'custom'
+            ? [{kind: 'medic' as const, key: 'Y'}]
+            : []),
       ]
+    }
     case 'sc2_factory':
       return [
         {kind: 'sc2_hellion', key: 'Q'},

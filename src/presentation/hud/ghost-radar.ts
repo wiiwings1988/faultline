@@ -3,8 +3,8 @@ import {GHOST, ghostDirection} from '../../units/ghost.ts'
 
 // Draw after fog, never into exploration history. A position or bearing must
 // come from an own unit in the current player snapshot, not a hit or a ping.
-export function friendlyGhost(e: Entity): boolean {
-  return e.kind === 'sc2_ghost' && e.team === 0 && e.hp > 0 && e.started !== false
+export function friendlyGhost(e: Entity, selfTeam = 0): boolean {
+  return e.kind === 'sc2_ghost' && e.team === selfTeam && e.hp > 0 && e.started !== false
 }
 
 // Canvas and the ground plane share the same clockwise X/Y axes. Use world

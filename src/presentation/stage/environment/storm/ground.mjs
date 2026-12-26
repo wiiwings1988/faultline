@@ -4,6 +4,7 @@ import {smooth} from '../terrain/surface.ts'
 import {makeStormMaterials} from './materials.mjs'
 import {StormRiver} from './river.mjs'
 import {StormSnow} from './ground-snow.mjs'
+import {HaulMarks} from './haul-marks.mjs'
 import {groundSnow} from '../terrain/snowpack.ts'
 export {stormSurfaceSampling} from './materials.mjs'
 
@@ -97,6 +98,8 @@ function section(root,shape,material,name,castShadow){
  mesh.name=name
  mesh.castShadow=castShadow
  mesh.receiveShadow=true
+ mesh.matrixAutoUpdate=false
+ mesh.updateMatrix()
  root.add(mesh)
  return mesh
 }
@@ -235,7 +238,7 @@ function buildOuterBorderApron(root,data,size,soil,water,depthMaterial){
    const skirt=geometry(positions,normals,land)
    skirt.setAttribute('driftRoom',new T.BufferAttribute(room,1))
    skirt.boundingSphere.radius+=30
-   const apronMesh=section(root,skirt,soil,'storm.apron.'+tag,true)
+   const apronMesh=section(root,skirt,soil,'storm.apron.'+tag,false)
    if(depthMaterial)apronMesh.customDepthMaterial=depthMaterial
   }
   if(channel.length){
@@ -281,7 +284,7 @@ export class StormGround {
   this.seaLevel=data.level
   this.shoreMask=data.shore
   this.snow=new StormSnow(size)
-  const {uniforms,soil,rock,depth}=makeStormMaterials(coastal,data.field,this.snow,size)
+  const {uniforms,soil,rock,depth}=makeStormMaterials(coastal,data.field,this.snow,size,region.layout.id==='storm')
   this.depthMaterial=depth
   this.uniforms=uniforms
   this.rockMaterial=rock
@@ -292,18 +295,39 @@ export class StormGround {
   }
   buildOuterBorderApron(this.root,data,size,soil,this.river.material,depth)
   parent.add(this.root)
+  this.root.updateMatrixWorld(true)
+  this.root.matrixAutoUpdate=false
+  this.root.matrixWorldAutoUpdate=false
+ }
+ prepareIndustrial(){
+  this.marks??=new HaulMarks(this.region)
+ }
+ setIndustrial(enabled){
+  const u=this.uniforms
+  if(!u.industrialStrength)return
+  u.industrialStrength.value=enabled?1:0
+  if(enabled)this.prepareIndustrial()
+  else {
+   u.industrialRain.value=0
+   this.marks?.stop()
+  }
  }
  update(time,settings={},poses=[],camera){
   const intensity=settings.intensity??.75
+  const blend=settings.weatherBlend
   const depth=T.MathUtils.clamp(groundSnow(settings),0,1.5)
-  const falling=settings.weather==='snow'?intensity:0
+  const falling=blend?blend.snow:(settings.weather==='snow'?intensity:0)
   const deposited=settings.snowStored??(depth>0)
   const active=deposited||!!settings.snowBed||(settings.snowDepth===0&&falling>0)
   if(active)this.snow.update(time,falling,poses,camera,deposited?undefined:settings.snowBed)
   else if(this.hadPack)this.snow.reset()
   this.hadPack=active
   this.uniforms.terrainTime.value=time
-  this.uniforms.terrainWet.value=settings.weather==='rain'?intensity:0
+  this.uniforms.terrainWet.value=blend?blend.surfaceWet:(settings.weather==='rain'?intensity:0)
+  if(this.uniforms.industrialStrength?.value){
+    this.uniforms.industrialRain.value=blend?blend.rain:this.uniforms.terrainWet.value
+    this.marks.update(time,poses)
+  }
   this.uniforms.stormPackDepth.value=depth
   this.uniforms.stormPerennial.value=settings.snowBed?1:0
   this.uniforms.coastalSnow.value=smooth(0,.58,depth)
@@ -311,7 +335,7 @@ export class StormGround {
   this.uniforms.stormPrevailing.value.set(Math.cos(angle),Math.sin(angle),smooth(0,2,settings.windStrength??.75))
   this.river.update(time,this.uniforms)
  }
- reset(){this.hadPack=false;this.snow.reset()}
+ reset(){this.hadPack=false;this.snow.reset();this.marks?.reset()}
  surfaceHeightAt(x,z){return this.region.heightAt(x,z)}
  dispose(){
   if(this.disposed)return
@@ -320,6 +344,7 @@ export class StormGround {
   for(const mesh of this.root.children)mesh.geometry.dispose()
   this.root.clear()
   this.river.dispose()
+  this.marks?.dispose()
   this.snow.dispose()
   this.uniforms.stormField.value.dispose()
   this.shoreMask.dispose()

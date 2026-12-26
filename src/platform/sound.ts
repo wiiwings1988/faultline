@@ -7,7 +7,8 @@ import {
   type RawAudioClip,
 } from './pcm-cache.ts'
 import type {ChunkLoaderPort} from '../application/contracts.ts'
-import type {Sc2Race, VoiceLang} from '../domain/shared.ts'
+import type {Frame, Sc2Race, VoiceLang} from '../domain/shared.ts'
+import {WeatherAnnouncements, WEATHER_ALERT_PACK} from './weather-advisor.ts'
 
 // PLACEHOLDER_SC2: Faction advisor alert keys (Terran Adjutant / Zerg Queen / Protoss Executor)
 export type AdvisorAlertKey =
@@ -36,6 +37,7 @@ const spacing: Record<string, number> = {
   uiHover: .045, uiNav: .07, uiPlay: .22, uiPopup: .10, uiScore: .25,
   uiCmd: .04, uiAction: .045, uiGroup: .05, uiSubselect: .045,
   uiIdleWorker: .06, uiMinimap: .06, uiTab: .05, uiClose: .05,
+  uiChat: .06, tacticalPing: .14,
   'sc2:gauss': .036, 'sc2:grenade': .09, 'sc2:kd8': .14,
   'sc2:flame': .11, 'sc2:blue_flame': .11, 'sc2:cannon': .09,
   'sc2:firebat_attack_launch': .11, 'sc2:firebat_attack_impact': .42, 'sc2:firebat_explode': .14,
@@ -187,7 +189,7 @@ const sc2SfxMap: Record<string, {clip: string, gain: number}> = {
 export class Sound {
   readonly voice = new VoiceChannel()
   outcomeHandler?: (win: boolean) => boolean
-  onAdvisorSpeak?: () => void
+  onAdvisorSpeak?: (seconds: number) => void
   private ctx?: AudioContext
   private master?: GainNode
   private bus?: BiquadFilterNode
@@ -202,9 +204,13 @@ export class Sound {
   private loadedPacks = new Set<string>()
   private pendingPacks = new Map<string, string>()
   private openingDecodes = new Map<string, Promise<void>>()
+  private bgDecodeChain: Promise<void> = Promise.resolve()
   private activeBldg?: {src: AudioBufferSourceNode, gain: GainNode}
-  private activeAdvisor?: {src: AudioBufferSourceNode, gain: GainNode, combat: boolean, endAt: number}
+  private activeAdvisor?: {src: AudioBufferSourceNode, gain: GainNode, combat: boolean, endAt: number, weatherAlert?: boolean}
+  private readonly weatherAnnouncements = new WeatherAnnouncements()
+  private requestedWeatherAlert = false
   private firebatStates = new Map<number, {mode: string, nextAt: number}>()
+  private readonly firebatSeenScratch = new Set<number>()
   private activeFlames: Array<{owner: number, src: AudioBufferSourceNode, gain: GainNode, endAt: number}> = []
   private activeRifleBursts = new Map<number, {src: AudioBufferSourceNode, gain: GainNode, endAt: number, fieldShooter: boolean}>()
   private lastFlameAt = -Infinity
@@ -243,7 +249,7 @@ export class Sound {
 
   private static decodePriority(rawKey: string): number {
     if (
-      rawKey.startsWith('ui_') || rawKey.startsWith('order_') ||
+      rawKey.startsWith('ui_') || rawKey.startsWith('order_') || rawKey.startsWith('weather_') ||
       rawKey.endsWith('_mine') || rawKey === 'scv_weld' || rawKey.startsWith('gas_') ||
       rawKey === 'rifle' || rawKey === 'bullet_impact' || rawKey.endsWith('_build_place')
     ) {
@@ -259,28 +265,31 @@ export class Sound {
     keyPrefix: string,
     samples: Map<string, AudioBuffer[]>,
     packOut?: Record<string, AudioBuffer[]>,
+    yieldMs = 0,
   ): Promise<void> {
-    const CONCURRENCY = 16
+    const CONCURRENCY = yieldMs > 0 ? 2 : 3
     for (let i = 0; i < entries.length; i += CONCURRENCY) {
       if (ctx.state === 'closed') return
       const slice = entries.slice(i, i + CONCURRENCY)
       await Promise.all(slice.map(async ([rawKey, clips]) => {
         const key = keyPrefix + rawKey
         if (!clips?.length || samples.has(key)) return
-        const decodedList = await Promise.all(clips.map(async clip => {
-          if (!clip) return undefined
+        const buffers: AudioBuffer[] = []
+        for (const clip of clips) {
+          if (!clip || ctx.state === 'closed') continue
           try {
-            return await ctx.decodeAudioData(clipToArrayBufferCopy(clip))
-          } catch {
-            return undefined
-          }
-        }))
-        const buffers = decodedList.filter((b): b is AudioBuffer => Boolean(b))
+            const decoded = await ctx.decodeAudioData(clipToArrayBufferCopy(clip))
+            if (decoded) buffers.push(decoded)
+          } catch { /* ignore */ }
+        }
         if (buffers.length && !samples.has(key)) {
           samples.set(key, buffers)
           if (packOut) packOut[rawKey] = buffers
         }
       }))
+      if (i + CONCURRENCY < entries.length) {
+        await new Promise<void>(resolve => setTimeout(resolve, yieldMs))
+      }
     }
   }
 
@@ -324,12 +333,19 @@ export class Sound {
       const restEntries = allEntries.filter(([k]) => Sound.decodePriority(k) !== 0)
       const packDecoded: Record<string, AudioBuffer[]> = {}
 
-      await Sound.decodeGroupBatch(ctx, priorityEntries, keyPrefix, samples, packDecoded)
+      await Sound.decodeGroupBatch(ctx, priorityEntries, keyPrefix, samples, packDecoded, 4)
       resolveOpening()
-      await Sound.decodeGroupBatch(ctx, restEntries, keyPrefix, samples, packDecoded)
-      writeCachedPackAudioBuffers(packId, ctx.sampleRate, packDecoded)
-      this.openingDecodes.delete(packId)
-      onDecoded?.()
+      // Serialize bulk background MP3 decodes across packs with 20 ms frame breathing gaps so
+      // unlocking AudioContext on the player's first click never fires 600+ concurrent decodeAudioData calls.
+      const runBulk = async () => {
+        if (ctx.state === 'closed') return
+        await Sound.decodeGroupBatch(ctx, restEntries, keyPrefix, samples, packDecoded, 20)
+        writeCachedPackAudioBuffers(packId, ctx.sampleRate, packDecoded)
+        this.openingDecodes.delete(packId)
+        onDecoded?.()
+      }
+      this.bgDecodeChain = this.bgDecodeChain.then(runBulk, runBulk)
+      await this.bgDecodeChain
     })().catch(() => {
       this.loadedPacks.delete(packId)
       this.openingDecodes.delete(packId)
@@ -357,7 +373,7 @@ export class Sound {
       }
       const advMatch = /\/advisor-(zh|en)-(terran|zerg|protoss)\.js$/.exec(packId)
       if (advMatch) {
-        this.loadPack(packId, `adv_${advMatch[1]}_${advMatch[2]}_`)
+        void this.loadPack(packId, `adv_${advMatch[1]}_${advMatch[2]}_`)
       }
     }
     return Promise.all(jobs).then(() => {})
@@ -369,6 +385,7 @@ export class Sound {
 
   /** Stops active in-match sound loops while keeping decoded AudioBuffers warm in memory for instant match re-entry. */
   suspendBattlefield(): void {
+    this.resetWeatherAlert()
     this.stopActiveBldg()
     this.stopActiveAdvisor()
     this.stopFlames()
@@ -392,6 +409,58 @@ export class Sound {
     this.loadedPacks.clear()
   }
 
+  private playAdvisorBuffer(buf: AudioBuffer, combat: boolean, weatherAlert?: boolean): void {
+    const c = this.ctx!
+    const t = c.currentTime + .01
+    const gain = c.createGain()
+    gain.gain.setValueAtTime(.64, t)
+    const src = c.createBufferSource()
+    src.buffer = buf
+    src.connect(gain)
+    gain.connect(this.master ?? this.bus!)
+    const entry = {src, gain, combat, endAt: t + buf.duration, weatherAlert}
+    this.activeAdvisor = entry
+    if (!weatherAlert) this.onAdvisorSpeak?.(Math.max(2.4, buf.duration))
+    src.onended = () => {
+      if (this.activeAdvisor === entry) this.activeAdvisor = undefined
+      src.disconnect()
+      gain.disconnect()
+    }
+    src.start(t)
+  }
+
+  stopWeatherAlert(): void {
+    if (this.activeAdvisor?.weatherAlert) this.stopActiveAdvisor()
+  }
+
+  resetWeatherAlert(): void {
+    this.stopWeatherAlert()
+    this.requestedWeatherAlert = false
+    this.weatherAnnouncements.reset()
+  }
+
+  syncWeatherAlert(frame: Frame, running: boolean): void {
+    const cue = this.weatherAnnouncements.update(frame, this.muted)
+    if (!running || this.muted || globalThis.document?.hidden || frame.winner !== null || !frame.weather) {
+      this.stopWeatherAlert()
+      return
+    }
+    const c = this.ctx
+    if (!cue || !c || c.state !== 'running') return
+    const buf = this.samples.get('weather_alert')?.[0]
+    if (!buf) {
+      if (!this.requestedWeatherAlert) {
+        this.requestedWeatherAlert = true
+        void this.loadPack(WEATHER_ALERT_PACK)
+      }
+      return
+    }
+    // The short chime waits for speech and yields to any new tactical call.
+    if (this.activeAdvisor && this.activeAdvisor.endAt > c.currentTime) return
+    this.playAdvisorBuffer(buf, false, true)
+    this.weatherAnnouncements.consume()
+  }
+
   /** Plays 3-Race bilingual tactical advisor VO (Adjutant / Queen / Executor) with per-category cooldowns. */
   advisor(race: Sc2Race, lang: VoiceLang, rawKey: string): void {
     const c = this.ctx
@@ -412,27 +481,14 @@ export class Sound {
     const prefix = `adv_${lang}_${race}_`
     const sampleKey = prefix + key
     const speakFromBuffer = (buf: AudioBuffer) => {
-      if (this.muted || !this.ctx || this.ctx.state !== 'running') return
+      if (this.muted || !this.ctx || this.ctx.state !== 'running' || globalThis.document?.hidden) return
       const t = this.ctx.currentTime
       if (this.activeAdvisor && this.activeAdvisor.endAt > t) {
         if (this.activeAdvisor.combat && !isCombat) return
         this.stopActiveAdvisor()
       }
       this.advisorLast.set(key, t)
-      const gain = this.ctx.createGain()
-      gain.gain.setValueAtTime(.64, t)
-      const src = this.ctx.createBufferSource()
-      src.buffer = buf
-      src.connect(gain)
-      gain.connect(this.master ?? this.bus!)
-      const entry = {src, gain, combat: isCombat, endAt: t + buf.duration}
-      this.activeAdvisor = entry
-      this.onAdvisorSpeak?.()
-      src.onended = () => {
-        if (this.activeAdvisor === entry) this.activeAdvisor = undefined
-        try { src.disconnect(); gain.disconnect() } catch { /* ignore */ }
-      }
-      src.start(t + .01)
+      this.playAdvisorBuffer(buf, isCombat)
     }
 
     const pool = this.samples.get(sampleKey)
@@ -486,8 +542,18 @@ export class Sound {
       }
       if (this.ctx.state !== 'running') void this.ctx.resume().catch(() => {})
       void this.ensureSc2Samples()
-      for (const [packId, prefix] of [...this.pendingPacks.entries()]) {
-        void this.loadPack(packId, prefix)
+      // Stagger pending heavy SFX packs behind the initial UI interaction pack so the first click stays < 10 ms.
+      const deferred = [...this.pendingPacks.entries()].filter(([id]) => !id.endsWith('sfx-interaction.js'))
+      this.pendingPacks.clear()
+      if (deferred.length) {
+        let idx = 0
+        const nextPack = () => {
+          if (!this.ctx || this.ctx.state === 'closed' || idx >= deferred.length) return
+          const [packId, prefix] = deferred[idx++]
+          void this.loadPack(packId, prefix)
+          if (idx < deferred.length) setTimeout(nextPack, 180)
+        }
+        setTimeout(nextPack, 120)
       }
     } catch { /* silent fallback */ }
   }
@@ -549,15 +615,26 @@ export class Sound {
     }
     if (!this.activeRifleBursts.size) return
     const now = c.currentTime
-    for (const [ownerId, entry] of [...this.activeRifleBursts.entries()]) {
+    let toStop: number[] | undefined
+    for (const [ownerId, entry] of this.activeRifleBursts) {
       if (entry.endAt <= now) {
         this.activeRifleBursts.delete(ownerId)
         continue
       }
       if (!entry.fieldShooter) continue
-      const live = entities.find(e => e.id === ownerId && e.hp > 0)
+      let live: {id: number, hp: number, moving?: boolean} | undefined
+      for (let i = 0; i < entities.length; i++) {
+        const e = entities[i]
+        if (e.id === ownerId && e.hp > 0) { live = e; break }
+      }
       if (!live || live.moving) {
-        this.stopRifleBursts(ownerId)
+        if (!toStop) toStop = []
+        toStop.push(ownerId)
+      }
+    }
+    if (toStop) {
+      for (let i = 0; i < toStop.length; i++) {
+        this.stopRifleBursts(toStop[i])
       }
     }
   }
@@ -622,9 +699,11 @@ export class Sound {
       this.stopFlames()
       return
     }
+    if (!units.length && !this.firebatStates.size) return
     const now = c.currentTime
     const margin = 160
-    const seen = new Set<number>()
+    const seen = this.firebatSeenScratch
+    seen.clear()
 
     for (const u of units) {
       const firing = u.mode === 'push' || u.mode === 'basic'
@@ -648,10 +727,12 @@ export class Sound {
       }
     }
 
-    for (const id of [...this.firebatStates.keys()]) {
-      if (!seen.has(id)) {
-        this.firebatStates.delete(id)
-        this.stopFlames(id)
+    if (this.firebatStates.size > seen.size) {
+      for (const id of this.firebatStates.keys()) {
+        if (!seen.has(id)) {
+          this.firebatStates.delete(id)
+          this.stopFlames(id)
+        }
       }
     }
   }
@@ -873,6 +954,15 @@ export class Sound {
       case 'uiClose':
         air(1900, 720, 0, .062, .13)
         tone('triangle', 587.33, 370, 0, .075, .085)
+        break
+      case 'uiChat':
+        tone('sine', 660, 880, 0, .065, .075, .004)
+        tone('sine', 990, 1188, .048, .085, .058, .004)
+        break
+      case 'tacticalPing':
+        bell(1046.5, 0, .095, .24)
+        bell(1318.5, .11, .088, .32)
+        air(2400, 1600, 0, .07, .08, 3.2)
         break
       case 'uiPlay':
       case 'uiScore':

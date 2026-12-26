@@ -1,4 +1,4 @@
-// Own-authored HD Protoss / High-Energy Plasma, Psionic Wisps & Electric Arc Flipbooks (v01/v02: 512px/cell Mantaflow hero plasma + 256px/cell standard).
+// Own-authored HD Protoss / High-Energy Plasma, Psionic Wisps & Electric Arc Flipbooks (v02: 256px/cell 8x4 = 2048x1024 cap).
 import blueboom1 from '../../../../assets/vfx/flipbooks/02/blueboom1-8x4-512.webp'
 import greenboom1 from '../../../../assets/vfx/flipbooks/01/greenboom1-8x8.webp'
 import photonenergyanim1 from '../../../../assets/vfx/flipbooks/01/photonenergyanim1-8x8.webp'
@@ -23,10 +23,10 @@ export const HD_PLASMA_FLIPBOOKS_01 = {
   group: 'plasma',
   textures: {
     blueboom1: {url: blueboom1, cols: 8, rows: 4, prewarm: true},
-    greenboom1: {url: greenboom1, cols: 8, rows: 8},
-    photonenergyanim1: {url: photonenergyanim1, cols: 8, rows: 8},
+    greenboom1: {url: greenboom1, cols: 8, rows: 4},
+    photonenergyanim1: {url: photonenergyanim1, cols: 8, rows: 4},
     plasmaburn_blue_orange1: {url: plasmaburnBlueOrange1, cols: 8, rows: 4},
-    plasmaburn_blue_orange1blur: {url: plasmaburnBlueOrange1Blur, cols: 8, rows: 8},
+    plasmaburn_blue_orange1blur: {url: plasmaburnBlueOrange1Blur, cols: 8, rows: 4},
     newboom1_blue: {url: newboom1Blue, cols: 8, rows: 4},
     photonelectroshock_anim1: {url: photonelectroshock, cols: 8, rows: 4},
     photonwisps_anim1: {url: photonwisps, cols: 8, rows: 4},
