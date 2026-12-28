@@ -43,6 +43,7 @@ import {sourceTexture, createSourceSamplingTsl} from './source-ground.mjs'
 import {buildBasaltMaterial} from './terrain/materials.mjs'
 import {buildCoastalSurfaceMaterial, buildOceanMaterial} from './coastal/materials.mjs'
 import {
+  STAGE_LIGHT_UNIFORMS,
   asUniformNode,
   captureEnvShadowMask,
   displayFromLinear,
@@ -72,6 +73,19 @@ const S_G03_01 = slot('G03-01'), S_G03_02 = slot('G03-02'), S_G08_01 = slot('G08
 const S_G10_01 = slot('G10-01'), S_G14_01 = slot('G14-01'), S_G15_01 = slot('G15-01')
 const S_G24_01 = slot('G24-01'), S_G25_01 = slot('G25-01'), S_G27_01 = slot('G27-01')
 const S_DESERT_DEPOSITS = slot(BIOMES.desert.deposits)
+
+// Display exposure, neutral mineral fraction, film retention, compression.
+// Values belong to the surface, never to the player's colour or emissive VFX.
+const finish = {
+  jungle:   [.96, .19, .58, .74],
+  badlands: [.90, .24, .62, .97],
+  orbital:  [1.05,.04, .96, .23],
+  facility: [1.02,.08, .94, .30],
+  volcanic: [1.04,.12, .78, .47],
+  desert:   [.87, .23, .42, 1.0],
+  glacier:  [.96, .06, .82, .46],
+  twilight: [1.02,.10, .76, .54],
+}
 
 const isSlotF = (fNode, id) => abs(fNode.sub(float(id))).lessThan(0.5)
 
@@ -115,7 +129,7 @@ function createAtlasSamplers(u) {
     const inBounds = st.x.greaterThanEqual(0.0).and(st.y.greaterThanEqual(0.0))
       .and(st.x.lessThanEqual(1.0)).and(st.y.lessThanEqual(1.0))
     const shade = uPropContact.sample(clamp(st, vec2(0.0), vec2(1.0))).level(0).rg
-    return select(inBounds, float(1.0).sub(max(shade.x, shade.y.mul(uPropArea.z)).mul(0.33)), float(1.0))
+    return select(inBounds, float(1.0).sub(max(shade.x, shade.y.mul(uPropArea.z)).mul(0.44)), float(1.0))
   })
 
   const sourceAt = Fn(([cell]) => {
@@ -141,7 +155,10 @@ function createAtlasSamplers(u) {
     const dx = atlasDifferential(dxIn)
     const dy = atlasDifferential(dyIn)
     const pigment = uAtlasColor.sample(uv).grad(dx, dy).rgb
-    const slope = uAtlasNormal.sample(uv).grad(dx, dy).rg.mul(2.0).sub(1.0)
+    // fields.py packs a unit (x, z, up) vector. Divide by up to
+    // recover the slope before blending brushes in terrain space.
+    const packed = uAtlasNormal.sample(uv).grad(dx, dy).rgb.mul(2).sub(1)
+    const slope = packed.rg.div(max(.52, packed.b))
     const surfRaw = uAtlasMask.sample(uv).grad(dx, dy).rgb
     const surface = vec3(surfRaw.r, surfRaw.g, max(0.0, surfRaw.b.sub(0.025)))
     return {pigment, gradient: bedGradientXZ(slope), surface}
@@ -397,12 +414,23 @@ function createAtlasSamplers(u) {
         {pigment: bPig, gradient: bGrad, surface: bSurf},
         blend,
       )
+      // Reuse the existing world-space samples at three scales. Compacted
+      // routes lose loose fines, while sheltered edges keep rough grains.
+      const response = u.atlasFinish
+      const compression = smoothstep(.25,.82,compact.mul(.76).add(breakUp.mul(.48))).mul(response.w)
+      const fines = smoothstep(.27,.73,breakUp.add(span.y.mul(.21)))
+      const wear = float(.84).add(fines.mul(.17)).add(grain.mul(.13)).sub(compression.mul(.13))
+      const pigment = mix(soilBase.pigment,vec3(bedLuma(soilBase.pigment)),response.y)
+      const roughness = clamp(soilBase.surface.x.add(fines.mul(.09)).sub(compression.mul(.21)),.16,1)
       const soil = {
-        pigment: soilBase.pigment.mul(float(0.88).add(breakUp.mul(0.16)).add(grain.mul(0.094))),
-        gradient: soilBase.gradient,
-        surface: soilBase.surface,
+        pigment: pigment.mul(wear).mul(response.x),
+        gradient: soilBase.gradient.mul(float(1.24).sub(compression.mul(.47))),
+        surface: vec3(roughness,soilBase.surface.yz),
       }
-      const wall = {pigment: wPig, gradient: wGrad, surface: wSurf}
+      // Bedding follows elevation across neighbouring faces rather than UV seams.
+      const fold = world.y.mul(.29).add(world.x.mul(.023)).sub(world.z.mul(.017)).add(drift.mul(4)).add(grain.mul(.38))
+      const seam = smoothstep(.62,.98,sin(fold)).mul(.19)
+      const wall = {pigment: wPig.mul(float(1.02).sub(seam)), gradient: wGrad.mul(1.17), surface: wSurf}
 
       if (atlasGround && srcSamplers) {
         const outPig = vec3(0.0).toVar()
@@ -433,6 +461,22 @@ function createAtlasSamplers(u) {
 
   return {seatShade, sourceAt, sourceLiquid, sourceBasin, bedBump, atlasChannel, createAtlasLand}
 }
+
+// Single scattering GGX with Schlick Fresnel and correlated Smith visibility.
+// The atlas already supplies base colour, roughness, metal and relief. Work
+// in linear light, with the same sun and shadow as the surrounding meshes.
+const bedSpecular = Fn(([n, v, l, h, roughness, f0]) => {
+  const nl = clamp(dot(n, l), 0, 1)
+  const nv = clamp(dot(n, v), .045, 1)
+  const nh = clamp(dot(n, h), 0, 1)
+  const a = roughness.mul(roughness)
+  const a2 = a.mul(a)
+  const den = nh.mul(nh).mul(a2.sub(1)).add(1)
+  const distribution = a2.div(max(.00002, den.mul(den).mul(Math.PI)))
+  const visibility = float(.5).div(max(.003, mix(nl.mul(nv).mul(2), nl.add(nv), a)))
+  const f = pow(clamp(dot(v, h), 0, 1).oneMinus(), 5)
+  return mix(f0, vec3(1), f).mul(distribution.mul(visibility).mul(nl))
+})
 
 function variant(original, uniforms, role, flat, river) {
   const samplers = createAtlasSamplers(uniforms)
@@ -572,7 +616,7 @@ function variant(original, uniforms, role, flat, river) {
     atlasGround,
     atlasSourceEnabled: uSourceEnabled,
     substrateHook: ctx => {
-      const {world, N, light, H, sky, rockLit, sun, rainy, film, pool, road, slope, field, colour, wetNoise, terrainTime, atlasPowderVar} = ctx
+      const {world, N, geomN, light, eye, H, sky, rockLit, sun, rainy, film, pool, road, slope, field, colour, wetNoise, terrainTime, atlasPowderVar, rainSky, atlasSpecular, poolEdge, crustMix, grit} = ctx
       const atlasLand = samplers.createAtlasLand({wetNoise, terrainTime, atlasGround, atlasPowderVar})
 
       const cliffMask = clamp(slope, 0.0, 1.0).toVar()
@@ -587,21 +631,71 @@ function variant(original, uniforms, role, flat, river) {
       }
 
       const floorTex = atlasLand(world, N, cliffMask, road)
-      const facetN = samplers.bedBump(N, floorTex.gradient)
+      const facetN = samplers.bedBump(N, floorTex.gradient).toVar()
       const incidence = max(0.0, dot(light, facetN))
-      const polished = mix(floorTex.surface.x, 0.21, film.mul(0.84))
-      const metal = floorTex.surface.y
-      const fill = mix(vec3(0.64, 0.706, 0.79), vec3(0.57, 0.673, 0.806), rainy)
-      const key = mix(vec3(1.12, 1.016, 0.889), vec3(0.875, 0.935, 1.04), rainy)
-      const sheen = pow(max(0.0, dot(facetN, H)), mix(67.0, 9.0, polished))
+      const metal = clamp(floorTex.surface.y, 0, 1)
       const pigment = floorTex.pigment
-      let lit = pigment.mul(fill.mul(float(0.71).add(sky.mul(0.15))).add(key.mul(rockLit).mul(incidence).mul(float(0.42).add(sun.mul(0.39)))))
-      lit = lit.mul(float(0.77).add(rockLit.mul(0.23)))
-      lit = lit.mul(float(1.0).sub(rainy.mul(0.12)).sub(film.mul(0.11)))
-      lit = lit.add(vec3(0.134, 0.171, 0.217).mul(sheen).mul(rockLit).mul(float(0.11).add(metal.mul(0.48)).add(film.mul(0.41))))
-      lit = lit.mul(samplers.seatShade(world.xz))
-      lit = lit.add(pigment.mul(floorTex.surface.z).mul(0.69))
-      colour.assign(select(max(film, pool).greaterThan(0.001), mix(colour, lit, float(0.963).sub(film.mul(0.17)).sub(pool.mul(0.49))), lit))
+      const retention = uniforms.atlasFinish.z
+      const sealed = clamp(floorTex.surface.x.oneMinus().add(road.mul(.46)).add(metal.mul(.36)),0,1)
+      const dry = max(atlasPowderVar, smoothstep(.03,.3,floorTex.surface.z))
+      const runoff = smoothstep(.33,.92,N.y)
+      const water = pool.mul(dry.oneMinus())
+      const wet = clamp(film.mul(retention).mul(float(.67).add(sealed.mul(.65)))
+        .mul(float(.44).add(runoff.mul(.56))).add(poolEdge.mul(.14)),0,1).mul(dry.oneMinus()).toVar()
+      const coat = max(wet,water).toVar()
+      // Keep emissive seams, snow, the wet layer and reflective decking out
+      // of the diffuse daylight adjustment shared by terrain substrates.
+      ctx.diffuseBed.assign(max(dry,coat).oneMinus().mul(metal.mul(.75).oneMinus()))
+      // Surface depth and coverage are different. A filled depression can
+      // return a long reflection even before the whole map is saturated.
+      const depth = smoothstep(.12,.58,water).mul(runoff).toVar()
+      const occlusion = samplers.seatShade(world.xz).toVar()
+      const roughness = clamp(mix(floorTex.surface.x, .18, coat), .245, .98)
+      const fill = mix(vec3(.48,.555,.665),vec3(.36,.453,.58),rainy)
+      const key = mix(vec3(1.1,.992,.848),vec3(.81,.908,1.02),rainy)
+      // Shadowed soil still sees directional skylight. Use the recovered
+      // micro-normal so the diffuse return preserves channels and ridges.
+      const exposedSky = clamp(dot(facetN,STAGE_LIGHT_UNIFORMS.rimDir),0,1)
+      const skyFill = mix(fill,vec3(.59,.78,1.04),rockLit.oneMinus().mul(rainy.oneMinus()))
+      const ambient = skyFill.mul(float(.27).add(sky.mul(.37)).add(exposedSky.mul(.40)))
+      const beam = key.mul(rockLit).mul(incidence).mul(float(.56).add(sun.mul(.54)))
+      let lit = pigment.mul(ambient.add(beam)).mul(float(.79).add(rockLit.mul(.21)))
+      // Wet pores absorb diffuse light. The reflected lobe is added once,
+      // after conversion to linear light. Deep pools obscure more relief.
+      lit = lit.mul(float(1).sub(rainy.mul(.14)).sub(coat.mul(.26)).sub(metal.mul(.18)))
+      lit = mix(lit,vec3(.069,.091,.106).mul(float(.62).add(rockLit.mul(.38))),water.mul(.51))
+      colour.assign(lit.mul(occlusion).add(pigment.mul(floorTex.surface.z).mul(.69)))
+
+      const f0 = mix(vec3(.032),linearFromDisplay(pigment),metal.mul(coat.oneMinus()))
+      const spec = bedSpecular(facetN,eye,light,H,roughness,f0)
+      const direct = spec.mul(STAGE_LIGHT_UNIFORMS.sunColor).mul(STAGE_LIGHT_UNIFORMS.sunIntensity)
+      atlasSpecular.assign(min(vec3(.57),direct.mul(rockLit).mul(float(.53).add(sun.mul(.35))))
+        .mul(occlusion).mul(dry.oneMinus()))
+      if (atlasGround) {
+        If(coat.greaterThan(.001),()=>{
+          // Liquid bridges the small grooves in the bed. Leave the soil's
+          // relief in diffuse shading, but filter it out of deep reflections.
+          const exposed = mix(facetN,geomN,clamp(wet.mul(.48).add(depth.mul(.84)),0,.97))
+          const filmNormal = normalize(exposed)
+          const returned = rainSky(world.xz,filmNormal,eye,light,rockLit,vec2(wet,water))
+          // Only a narrow, broken lobe catches the opening between clouds.
+          // Limit it with shelter, surface roughness and the local wet mask.
+          const cloudEdge = crustMix.sub(.5).mul(.67).add(grit.sub(.5).mul(.18))
+          const skyHalf = normalize(eye.add(normalize(vec3(light.x.mul(.34).add(cloudEdge),.56,-.81))))
+          const angle = clamp(dot(filmNormal,skyHalf),0,1)
+          const band = smoothstep(mix(.994,.94,roughness),.9998,angle)
+          const gloss = band.mul(band).mul(roughness.oneMinus()).mul(coat)
+            .mul(rockLit.mul(.76).add(.24)).mul(sun.mul(.64).add(.36))
+            .mul(smoothstep(.27,.72,crustMix).mul(.8).add(.2))
+          atlasSpecular.addAssign(returned.mul(float(.157).add(sealed.mul(.16)).add(water.mul(.10)))
+            .add(vec3(.48,.713,.93).mul(gloss).mul(.22))
+            .mul(occlusion).mul(occlusion))
+        })
+      }
+      if (atlasGround && cfg.stormMode) {
+        const slopeGate = smoothstep(.79,.97,N.y).mul(cliffMask.oneMinus())
+        return max(max(water.mul(.93),depth.mul(.89)), wet.mul(.83)).mul(slopeGate)
+      }
     },
   })
 }
@@ -628,6 +722,7 @@ export class AtlasMaterials {
       sourceEnabled: uniform(0),
       atlasWaterLevel: uniform(surface.seaLevel ?? 0),
       atlasSlots: uniform(new Vector4()),
+      atlasFinish: uniform(new Vector4(1,0,0,0)),
       atlasSpan: uniform(new Vector3(400, 300, 300)),
       waterDamp: asUniformNode(wet),
     }
@@ -678,6 +773,7 @@ export class AtlasMaterials {
     this.setSource(source)
     const u = this.uniforms
     u.atlasSlots.value.set(...land.map(slot), slot(water))
+    u.atlasFinish.value.set(...finish[style])
     u.atlasSpan.value.set(...dimensions[style])
     u.atlasColor.value = textures.color
     u.atlasNormal.value = textures.normal

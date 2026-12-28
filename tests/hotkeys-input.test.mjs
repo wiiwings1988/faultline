@@ -16,7 +16,7 @@ const {outputFiles}=await build({
 const {BattlefieldInput}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'))
 const unit=(id,kind,extra={})=>({id,kind,hp:100,team:0,x:id*30,y:80,angle:0,energy:200,...extra})
 
-function keyboard(t,desk){
+function keyboard(t,desk,guard={visible:false}){
   const listeners=new Map()
   const target={
     style:{setProperty(){}},dataset:{},
@@ -27,7 +27,13 @@ function keyboard(t,desk){
   }
   const old={window:globalThis.window,document:globalThis.document,Image:globalThis.Image}
   globalThis.window=target
-  globalThis.document={...target,documentElement:target}
+  globalThis.document={
+    ...target,documentElement:target,
+    querySelector(selector){
+      assert.equal(selector,'.hud-guard-host:not([hidden])')
+      return guard.visible?target:null
+    }
+  }
   globalThis.Image=class {}
   const input=new BattlefieldInput(target,desk,{},()=>{}, {})
   t.after(()=>{
@@ -45,6 +51,17 @@ function keyboard(t,desk){
     }
   }
 }
+
+test('a visible confirmation guard blocks and then restores battlefield shortcuts',t=>{
+  const port={ready:true,modal:'',mode:'',frame:{winner:null},scenario:'sc2'}
+  const sent=[],guard={visible:true}
+  const press=keyboard(t,{port,releaseProduction(){},view:()=>({actions:[{key:'A',id:'attack'}]}),use:id=>sent.push(id)},guard)
+  press('A')
+  assert.deepEqual(sent,[])
+  guard.visible=false
+  press('A')
+  assert.deepEqual(sent,['attack'])
+})
 
 function setup(t,entities,preset='grid'){
   const sent=[]

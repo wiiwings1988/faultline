@@ -78,6 +78,12 @@ export function bladeMaterials(uniforms, isReed) {
       : vec3(positionGeometry.x, positionGeometry.z, positionGeometry.y),
     'vPlantVary',
   )
+  // The folded blade and its midrib already provide a moving normal.
+  // Let water catch mostly on the upper fold, leaving the roots matte.
+  const tip = smoothstep(.12,.93,vPlantVary.x)
+  const exposed = isReed ? tip.mul(.72) : tip.mul(vPlantVary.y.mul(.26).add(.74))
+  const moisture = exposed.mul(uWet).mul(smoothstep(.05,.64,uSnow).oneMinus())
+  colour.roughnessNode = mix(.88,.36,moisture)
 
   colour.positionNode = Fn(() => {
     const lengthAlong = aStem.z
@@ -161,7 +167,7 @@ export function bladeMaterials(uniforms, isReed) {
         .mul(float(0.88).add(vPlantVary.y.mul(0.22)).add(rib.mul(0.08)).add(vein.mul(0.04)))
         .mul(mix(vec3(1.0), vec3(1.24, 0.92, 0.73), uArid))
     }
-    rgb = rgb.mul(float(1.0).sub(uWet.mul(0.085)))
+    rgb = rgb.mul(float(1.0).sub(uWet.mul(0.085)).sub(moisture.mul(.065)))
     const frost = uSnow.mul(smoothstep(0.52, 1.0, vPlantVary.x))
     rgb = mix(rgb, vec3(0.63, 0.73, 0.77), frost.mul(isReed ? 0.44 : 0.93))
     return vec4(rgb, 1.0)

@@ -180,6 +180,9 @@ test('02D puts the original knee and foot travel on the visible rig, including a
     mixer.update(0)
     layer.apply(entity(fieldSpeed*tick/64),tick/64,'walk',stand)
     if(tick<12)continue
+    for(const {hip,knee,ankle,toe} of layer.sides){
+      for(const j of [hip,knee,ankle,toe])assert(Math.abs(j.node.quaternion.lengthSq()-1)<1e-12)
+    }
     for(const [target,donor] of pairs){
       const delta=point(src.scene,target).addScaledVector(point(layer.march.root,donor),-.312)
       if(!offsets.has(target))offsets.set(target,delta)
@@ -197,7 +200,7 @@ test('02D puts the original knee and foot travel on the visible rig, including a
   assert.equal(before.length,2)
   assert.equal(layer.soles().length,2)
   for(const [i,foot] of layer.soles().entries()){
-    for(const key of ['x','z','heel','toe'])near(foot[key],before[i][key])
+    for(const key of ['x','z','heel','toe','length','yaw'])near(foot[key],before[i][key])
   }
 })
 

@@ -4,6 +4,7 @@ import {W,H,rocks,hasRelief,stormRegion} from '../../../domain/shared.ts'
 import {EnvironmentState} from './state.ts'
 import {WeatherBlend} from './weather-blend.ts'
 export {Lighting} from './lighting.mjs'
+export {fieldDaylight} from './daylight.mjs'
 import {coastalSurfaceSampling,createCoastalSourceMaps} from './coastal/materials.mjs'
 export {coastalSurfaceSampling}
 import {Terrain} from './terrain/index.mjs'
@@ -20,20 +21,24 @@ import {StormTerrain} from './storm/index.mjs'
 import {TerrainLab} from './terrain-lab.mjs'
 import {AtlasAssets} from './atlas-assets.mjs'
 import {MapThemes} from './map-themes.mjs'
+import {daylightDirection} from './daylight.mjs'
+import {IndirectLighting} from './indirect-lighting.mjs'
 import {Aftermath} from './aftermath.mjs'
 import {originalInfo} from './source-layout.mjs'
 import {BIOMES,isAtlasStyle} from './atlas-biomes.mjs'
 import {ensureRacialEmblemAtlas,getRacialEmblemTexture} from './racial-banners.mjs'
-import {safeCompile,safeInitTexture} from '../renderer.mjs'
 export {BIOMES,isAtlasStyle}
 export {AtlasAssets}
 export {industrialSets} from './industrial-assemblies.mjs'
 export {createNightFilm} from './night-shift/film.mjs'
 export {rainAir} from './storm/rain-air.mjs'
+export {horizonAO,resolveHorizonAO} from './horizon-ao.mjs'
+export {createIndirectUniforms,syncIndirectUniforms,applyIndirectLighting} from './indirect-material.mjs'
 export {previewDecoration} from './aftermath.mjs'
 export {aftermathItems} from './aftermath-items.mjs'
 export {stormSurfaceSampling} from './storm/ground.mjs'
 export {createWetSurfaceSamplingTsl} from './wet-surface-tsl.mjs'
+export {STAGE_LIGHT_UNIFORMS} from './tsl-material.mjs'
 export {EnvironmentState,WindField,LiveCreep,WeatherBlend}
 
 const EMPTY_POSES=[]
@@ -62,7 +67,8 @@ export class Environment {
   storm=null
   qualityProfile=null
   #userVegetationOverride=false
-  constructor(root,{scene=root,map='training'}={}){
+  constructor(root,{scene=root,map='training',schedule}={}){
+    this.indirect=new IndirectLighting(schedule,()=>{this.liveRevision++})
     this.scene=scene;this.root=root
     this.wind=new WindField()
     this.sharedCoastalMaps=createCoastalSourceMaps()
@@ -153,29 +159,49 @@ export class Environment {
     if(this.disposed){lab.dispose();throw Error('战场已关闭。')}
     this.lab=lab
   }
-  async setStyle(choice,loader,upload){
+  async setStyle(choice,loader,preparation){
     const follow=choice==='original'
-    const style=follow?this.original.style:choice
-    if(this.map==='lab'||(!follow&&!isAtlasStyle(style)&&!['road','tree'].includes(style)))throw Error('请选择当前地图支持的风貌。')
+    const style=follow?this.original.style:choice==='terrain'?null:choice
+    if(this.map==='lab'||(!follow&&!isAtlasStyle(choice)&&!['road','tree','terrain'].includes(choice)))throw Error('请选择当前地图支持的风貌。')
     const request=++this.styleRequest
-    if(style){
-      const themes=this.themes??=new MapThemes(this)
-      const warming=upload&&this.map==='storm'&&style==='road'&&!follow
-      const yieldFrame=warming?async()=>{
-        await new Promise(resolve=>requestAnimationFrame(resolve))
+    const themes=style||preparation?(this.themes??=new MapThemes(this)):this.themes
+    let prepared
+    try{
+      const check=()=>{
         if(this.disposed||this.themes!==themes||request!==this.styleRequest)throw Error('场景已改变，请重新选择风貌。')
+      }
+      const yieldFrame=preparation?async()=>{
+        await preparation.yieldFrame()
+        check()
       }:null
-      await themes.prepare(style,loader,follow?this.original.art:null,yieldFrame)
-      if(warming)await themes.warmIndustrial(group=>safeCompile(upload.renderer,group,upload.camera,this.scene,upload.target),yieldFrame)
-      if(this.disposed||this.themes!==themes||request!==this.styleRequest)throw Error('场景已改变，请重新选择风貌。')
-      themes.set(style,follow)
-    }else{
-      // Authored training, coastal and storm maps keep their own surfaces.
-      this.themes?.set(null)
+      if(style){
+        await themes.prepare(style,loader,follow?this.original.art:null,yieldFrame,preparation?.shouldYield)
+        if(preparation)await themes.warm(style,follow,preparation.compile,preparation.uploadTexture,yieldFrame,
+          this.viewCamera?.bounds?.(),preparation.shouldYield)
+      }
+      if(preparation){
+        check()
+        prepared=await themes.stageWindow(style,follow&&!!style,this.aftermath,
+          ()=>this.viewCamera?.bounds?.()??this.storm?.props.lastView,yieldFrame,preparation.shouldYield)
+      }
+      check()
+      themes?.set(style,follow&&!!style,prepared)
+      this.following=follow
+      this.liveRevision++
+      this.configure({scene:'terrain'},true)
+      // Relic packs can finish loading during preparation. Never install
+      // geometry built without the now-known exclusion footprints.
+      if(prepared&&(prepared.arrangement||!this.aftermath?.ready)){
+        this.aftermath?.arrange(this,prepared.arrangement)
+        this.storm.props.installWindow(prepared.window)
+      }
+    }finally{
+      // On cancellation release only detached buffers. A successful
+      // install transfers their ownership and empties this staging map.
+      prepared?.window.dispose()
+      prepared?.arrangement?.dispose()
+      prepared?.fit?.disposePending()
     }
-    this.following=follow
-    this.liveRevision++
-    this.configure({scene:'terrain'},true)
   }
   styleRequest=0
   styleLandmark(center){return this.themes?.landmark(center)}
@@ -192,6 +218,7 @@ export class Environment {
     const region=hasRelief(map)?stormRegion(map):undefined
     if(this.map===map&&(!region||this.storm?.ground.region===region))return
     this.styleRequest++
+    this.indirect.clear()
     this.original=originalInfo(map,region)
     this.aftermath?.clear()
     this.following=false
@@ -235,6 +262,8 @@ export class Environment {
     const vegAllowed=this.#userVegetationOverride?settings.vegetation:(settings.vegetation&&(this.qualityProfile?.vegetation??true))
     const plants=vegAllowed&&(style!=='road'||this.map==='storm')&&(!isAtlasStyle(style)||BIOMES[style].plants===true)
     this.themes?.showPlants(vegAllowed)
+    if(formal&&this.map!=='lab')this.indirect.request(this,vegAllowed)
+    else this.indirect.suspend()
     const training=this.map==='training'
     this.root.visible=formal
     if(this.terrain)this.terrain.root.visible=formal&&training
@@ -244,6 +273,7 @@ export class Environment {
     }
     if(this.storm){
       this.storm.root.visible=formal&&hasRelief(this.map)
+      this.storm.selectSiteLights(this.map==='storm',formal)
       // In roster matches the actor layer owns both open and occupied vents.
       // Keep the survey markers only in scenarios without resource actors.
       this.storm.wells?.setVisible(!this.isSc2Match)
@@ -291,6 +321,7 @@ export class Environment {
     if(this.lastFrame&&this.isSc2Match){
       this.liveCreep.accept(this.lastFrame,settings.creep)
     }
+    this.indirect.invalidateLocal()
     this.select();return settings
   }
   // Keep weather transitions independent of terrain selection and local blast history.
@@ -318,6 +349,7 @@ export class Environment {
     }
   }
   update(time,poses,camera,selected=null,renderer=null){
+    this.viewCamera=camera
     this.time=time
     const settings=this.state.snapshot(),formal=settings.scene==='terrain'
     const blend=this.weatherBlend.update(time,settings,this.matchConditions)
@@ -361,7 +393,7 @@ export class Environment {
       const trackPoses=this.qualityProfile?.snowTracks===false?EMPTY_POSES:poses
       this.aftermath?.arrange(this)
       surface.update(time,surfaceSettings,trackPoses,camera)
-      if(surface===this.storm)surface.snow.flushUploads(renderer)
+      surface.snow?.flushUploads(renderer)
       this.themes?.update(time,surfaceSettings,camera,this.qualityProfile)
       this.aftermath?.update(this,time,surfaceSettings,poses,camera)
       this.weather.update(time,{...blendedSettings,industrial:this.map==='storm'&&style==='road'},camera)
@@ -372,6 +404,10 @@ export class Environment {
         if(this.creep&&!this.liveCreep.hasData)this.creep.update(time,surfaceSettings,poses)
       }
     }
+  }
+  updateIndirect(time,camera,settings){
+    if(!this.root.visible||this.map==='lab')return null
+    return this.indirect.update(time,camera,this.scene.children,this.lastFrame?.entities??EMPTY_POSES,settings)
   }
   get flash(){return this.root.visible&&this.weather?.root.visible?this.weather.flash:0}
   composition(){
@@ -416,8 +452,9 @@ export class Environment {
   requiresDepth(){return this.root.visible&&Boolean(this.weather?.root.visible&&this.weather.volume.mesh.visible)}
   withOpaqueScene(draw){if(!this.weather)return draw();const visible=this.weather.root.visible;this.weather.root.visible=false;try{return draw()}finally{this.weather.root.visible=visible}}
   setDepth(texture,width,height){this.weather?.setDepth(texture,width,height)}
-  async prewarmPipelines(renderer,camera,scene,fieldTarget){
-    if(!renderer||!camera||!this.root)return
+  async prewarmPipelines({compile,uploadTexture}){
+    if(!this.root)return
+    this.liveCreep?.prewarmShore?.(this.lastFrame)
     const weatherVol=this.weather?.volume?.mesh
     const prevVolVis=weatherVol?weatherVol.visible:false
     const prevWeatherVis=this.weather?this.weather.root.visible:false
@@ -430,7 +467,7 @@ export class Environment {
     const emblemTex=getRacialEmblemTexture()
     if(emblemTex){
       uploadedTex.add(emblemTex)
-      safeInitTexture(renderer,emblemTex)
+      uploadTexture(emblemTex)
     }
     const uploadMaterialTextures=mat=>{
       if(!mat)return
@@ -438,7 +475,7 @@ export class Environment {
         const tex=mat[k]
         if(tex?.isTexture&&!uploadedTex.has(tex)){
           uploadedTex.add(tex)
-          safeInitTexture(renderer,tex)
+          uploadTexture(tex)
         }
       }
     }
@@ -509,23 +546,23 @@ export class Environment {
       if(activeThemeRoot){
         collectReps(activeThemeRoot,false,true)
       }
-      await safeCompile(renderer,this.root,camera,scene,fieldTarget)
+      await compile(this.root)
       const decor=this.themes?.active?.decor
       if(decor?.buildPrewarmGroup){
         decorHolder=decor.buildPrewarmGroup()
         if(decorHolder.children.length>0){
           collectReps(decorHolder,true)
-          await safeCompile(renderer,decorHolder,camera,scene,fieldTarget)
+          await compile(decorHolder)
         }
       }
       if(this.liveCreep?.buildPrewarmMesh){
         // Bake & upload deterministic vascular rosette atlases behind the loading screen so first
         // Zerg creep reveal never triggers a ~350 ms synchronous CPU bake + 132 KB shader compile.
         this.liveCreep.ensureRosette?.()
-        if(this.liveCreep.rosetteTexture)safeInitTexture(renderer,this.liveCreep.rosetteTexture)
-        if(this.liveCreep.rosetteFlowTexture)safeInitTexture(renderer,this.liveCreep.rosetteFlowTexture)
+        if(this.liveCreep.rosetteTexture)uploadTexture(this.liveCreep.rosetteTexture)
+        if(this.liveCreep.rosetteFlowTexture)uploadTexture(this.liveCreep.rosetteFlowTexture)
         creepPrewarmMesh=this.liveCreep.buildPrewarmMesh()
-        await safeCompile(renderer,creepPrewarmMesh,camera,scene,fieldTarget)
+        await compile(creepPrewarmMesh)
       }
     }finally{
       for(const n of savedWeatherVis)n.visible=false
@@ -551,19 +588,22 @@ export class Environment {
       weatherBlend:blend,
       ...(this.map==='lab'&&this.lab?{labLight:this.lab.settings.labLight,labDecor:this.lab.settings.labDecor,labFlash:this.flash}:{}),
       style:this.themes?.style??null,
+      daylight:daylightDirection(this.themes?.style),
       map:this.map,
     }
   }
   snapshot(){
     const vegetation=this.map==='training'?this.vegetation?.root:this.surface?.vegetationRoot
-    return {...this.state.snapshot(),...(this.map==='lab'&&this.lab?this.lab.settings:{}),style:this.themes?.style??null,
+    const settings=this.state.snapshot()
+    return {...settings,...(this.map==='lab'&&this.lab?this.lab.settings:{}),style:this.themes?.style??null,
+      vegetation:settings.vegetation&&(this.#userVegetationOverride||this.qualityProfile?.vegetation!==false),
       foundryDetail:this.themes?.active?.foundry?.enabled,
       following:this.following,originalName:this.original.name,originalStats:this.themes?.active?.layout?.stats,
       permanentSnow:!!this.themes?.active?.snowBed,
       map:this.map,revision:this.state.revision,diagnostics:{
       map:this.map,time:this.time,windEvents:this.wind.events.length,snowTracks:this.surface?.snow?.state.marks.length??0,
       standingWater:this.puddles.level,industrialMarks:this.storm?.ground?.marks?.count,
-      aftermath:this.aftermath?.items.length??0,
+      indirect:this.indirect.stats(),aftermath:this.aftermath?.items.length??0,
       weather:this.weather?.stats(),vegetation:hasRelief(this.map)?this.storm?.stats():this.vegetation?.stats(),
       creep:this.creep?.diagnostics()??{active:false,lazy:true},liveCreep:this.liveCreep.hasServerData,liveCreepVisible:this.liveCreepVisible,sc2CreepCapable:this.isSc2Match,
       coastal:this.map==='coastal'?this.coastal?.stats():undefined,
@@ -573,6 +613,7 @@ export class Environment {
   }
   dispose(){
     if(this.disposed)return;this.disposed=true
+    this.indirect.clear()
     this.aftermath?.dispose()
     this.themes?.dispose()
     this.lab?.dispose()

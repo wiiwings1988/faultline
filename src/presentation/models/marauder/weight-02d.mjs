@@ -61,7 +61,10 @@ class Joint {
         .applyQuaternion(tmp).divideScalar(this.parent.scale)
     }
     to.multiplyQuaternions(rotation,this.bind)
-    this.node.quaternion.copy(this.q).slerp(to,weight).premultiply(tmp)
+    // A packed bind rotation is only approximately unit length. Keep
+    // inverse rotations valid through the full hip-to-toe chain, including
+    // when the firing pose switches slerp between its two branches.
+    this.node.quaternion.copy(this.q).slerp(to,weight).premultiply(tmp).normalize()
     this.read()
   }
   brace(pitch,yaw,roll,amount){

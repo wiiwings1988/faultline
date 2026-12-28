@@ -118,12 +118,18 @@ test('the roster follows a player through a seat move and room resize', t => {
 })
 
 test('mixed 2v2 sends each viewer the correct start, allied units and reconnect roster', t => {
+  t.mock.timers.enable({apis: ['Date', 'setTimeout'], now: Date.now()})
   const {manager, host, guest, code} = lobby(t)
   guest.send('join_room', {code, race: 'terran', rosterMode: 'custom'})
   host.edit(ally, {role: 'cpu', race: 'terran', rosterMode: 'custom'})
   host.edit(enemy, {role: 'cpu', race: 'terran', rosterMode: 'sc2'})
   guest.edit(guestTeam, {ready: true})
   host.send('start_match')
+  // A room launch waits for the host's cancellation window, then rechecks
+  // the seats. Exercise that path without sleeping for three real seconds.
+  const {countdownEndsAt} = host.latest('room_state').room
+  assert.equal(countdownEndsAt - Date.now(), 3000)
+  t.mock.timers.tick(3000)
   const expected = {[hostTeam]: 'sc2', [ally]: 'custom', [guestTeam]: 'custom', [enemy]: 'sc2'}
   const byTeam = seats => Object.fromEntries(seats.map(s => [s.team, s.rosterMode]))
   for (const [client, team, teammate] of [[host, hostTeam, ally], [guest, guestTeam, enemy]]) {
@@ -137,8 +143,8 @@ test('mixed 2v2 sends each viewer the correct start, allied units and reconnect 
     assert.equal(frame.rosterMode, expected[team])
     assert.deepEqual(byTeam(frame.players), expected)
     for (const owner of [team, teammate]) {
-      const barracks = frame.entities.find(e => e.team === owner && e.kind === 'sc2_barracks')
-      assert.equal(barracks?.rosterMode, expected[owner])
+      const hall = frame.entities.find(e => e.team === owner && e.kind === 'sc2_command_center')
+      assert.equal(hall?.rosterMode, expected[owner])
     }
   }
   guest.reject('update_seat', {team: guestTeam, rosterMode: 'sc2'})

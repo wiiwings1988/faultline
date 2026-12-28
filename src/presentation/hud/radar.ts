@@ -418,7 +418,7 @@ export class Radar {
     c.drawImage(this.tactical, 0, 0, W, H)
     if (aim) {
       const clientW = this.cachedClientW || (this.cachedClientW = this.canvas.clientWidth || this.canvas.width)
-      ghostPreview(c, selection, aim, W / clientW)
+      ghostPreview(c, selection, aim, W / clientW, frame.viewerTeam)
     }
     if (alarm) {
       c.strokeStyle = '#ff6935'

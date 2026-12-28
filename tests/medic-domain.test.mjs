@@ -18,6 +18,7 @@ test('custom barracks train, refund and rally a medic through the standard queue
   assert.ok(!sc2TrainList('sc2_barracks', 'sc2').some(u => u.kind === 'medic'))
   for (const [scenario, roster] of [['classic', 'custom'], ['sc2', 'sc2'], ['sc2', 'custom']]) {
     const sim = new Sim(scenario, 'training', roster)
+    if (scenario === 'sc2') sim.add('sc2_barracks', 0, {x: 820, y: 1120})
     const start = sim.frame()
     const [barracks] = owned(start, scenario === 'classic' ? 'bay' : 'sc2_barracks')
     const ids = [barracks.id]

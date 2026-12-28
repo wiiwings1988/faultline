@@ -2,6 +2,8 @@
 
 2026-12-26 · 正式名称待定。[打开混沌星海 06](../../../out/Frontier-Tavern-06.html) · [星港版 05](../../../out/Frontier-Tavern-05.html) · [错层版 04](../../../out/Frontier-Tavern-04.html) · [宾客版 03](../../../out/Frontier-Tavern-03.html) · [两层空场 02](../../../out/Frontier-Tavern-02.html) · [首版 01](../../../out/Frontier-Tavern-01.html) · [游戏视角概念图 03](concept-art/wc-vs-sc-tavern-gameplay-03.png) · [镜头操作与重建说明](../../../experiments/frontier-tavern/README.md)
 
+普通对战中房主选择星际或魔兽规则，七族阵营与地图来源可独立选择。已确认的跨界对战方向和待讨论的局内机制见[七族对战与规则兼容](../WC-SC-Compatibility.md)。该规则选择与真实组房均待接入。
+
 ## 06 · 混沌星海与原件陈设
 
 制作人首次开页遇到 `sin is not defined`。已修正中央沙盘的首帧飞行计算并重新构建原入口。修正后尚未实机复核。

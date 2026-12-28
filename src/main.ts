@@ -827,9 +827,24 @@ async function boot() {
           if (fresh && frame.map === initialMap && frame.map !== 'training' && visual.get('overview') === '1') stage.overview()
           // Use the opening squad for the radio preview without spawning a unit.
           if (fresh && marinePortraitPreview) {
-            marinePortraitPreview = false
             const marine = frame.entities.find(e => e.team === 0 && e.kind === 'sc2_marine')
             if (marine) {
+              marinePortraitPreview = false
+              session.choose([marine])
+              stage.camera.look(marine)
+            } else {
+              const scv = frame.entities.find(e => e.team === 0 && e.kind === 'sc2_scv')
+              if (scv) {
+                const at = {x: scv.x + Math.cos(scv.angle) * 52, y: scv.y + Math.sin(scv.angle) * 52}
+                session.debugMarine(0, 'sc2_marine', at)
+              } else {
+                marinePortraitPreview = false
+              }
+            }
+          } else if (marinePortraitPreview) {
+            const marine = frame.entities.find(e => e.team === 0 && e.kind === 'sc2_marine')
+            if (marine) {
+              marinePortraitPreview = false
               session.choose([marine])
               stage.camera.look(marine)
             }
@@ -851,8 +866,7 @@ async function boot() {
             previewDrop = undefined
             const anchor = frame.entities.find(e => e.team === 0 && (e.kind === 'firebat' || e.kind === 'sc2_firebat'))
               ?? frame.entities.find(e => e.team === 0 && (e.kind === 'sc2_marine' || e.kind === 'striker'))
-              ?? (kind === 'sc2_reaper' || kind === 'sc2_marauder' || kind === 'sc2_ghost'
-                ? frame.entities.find(e => e.team === 0 && e.kind === 'sc2_scv') : undefined)
+              ?? frame.entities.find(e => e.team === 0 && e.kind === 'sc2_scv')
             if (anchor) {
               const at = {x: anchor.x + Math.cos(anchor.angle) * 52, y: anchor.y + Math.sin(anchor.angle) * 52}
               stage.camera.look(at)

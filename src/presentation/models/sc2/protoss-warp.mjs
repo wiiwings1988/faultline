@@ -179,11 +179,27 @@ function createWarpAnchorRingMaterial(timeUniform, ringUniform) {
   return mat
 }
 
+// Point lights are frame-local. Even when the animation mixer skips a
+// frame or the match is paused the visible emitter must be resubmitted.
+export function refreshWarpLight(root,vfx,radius,timeSeconds,build,unit){
+  const parent=root.parent
+  if(!parent?.parent||!vfx)return
+  const collapse=unit
+    ? T.MathUtils.smoothstep((build-.2)/.8,.84,1)
+    : T.MathUtils.smoothstep(build,.86,.995)
+  const height=unit?Math.max(16,radius*.8):Math.max(18,radius*.65)
+  vfx.pulseProtossWarpLight?.(parent.position.x,parent.position.y+root.position.y+height,
+    parent.position.z,unit?Math.max(22,radius*1.25):radius,collapse,timeSeconds)
+}
+
 /**
  * Decorate a cloned `protoss_build.glb` scene with unlit high-contrast energy shaders,
  * a smooth Fresnel cosmic-sapphire singularity core, and a crisp `fwidth()` ground warp anchor ring.
  */
 export function buildProtossWarpRig(rig, clips) {
+  const origin = rig.position.clone()
+  const rotation = rig.quaternion.clone()
+  const scale = rig.scale.clone()
   const timeUniform = uniform(0)
   const fadeUniform = uniform(1)
   const coreUniform = uniform(new T.Vector2(1, 0))
@@ -246,10 +262,38 @@ export function buildProtossWarpRig(rig, clips) {
   let activePhase = ''
   let phaseAct = null
   let nextArcAt = 0
+  let disposed = false
 
   return {
+    holder: rig,
     mixer,
     ownedMats,
+    // Keep the exact compiled meshes, bindings and independent uniforms.
+    // Stop the old actions first so the mixer restores every animated bone
+    // before the next building can jump straight into a later phase.
+    reset() {
+      rig.removeFromParent()
+      if (mixer) {
+        mixer.stopAllAction()
+        mixer.time = 0
+        glStandAct?.reset().play()
+      }
+      rig.position.copy(origin)
+      rig.quaternion.copy(rotation)
+      rig.scale.copy(scale)
+      rig.visible = true
+      activePhase = ''
+      phaseAct = null
+      nextArcAt = 0
+      timeUniform.value = 0
+      fadeUniform.value = 1
+      coreUniform.value.set(1, 0)
+      ringUniform.value.set(1, 0)
+      coreMesh.scale.setScalar(1)
+      coreMesh.position.y = 1.36
+      ringMesh.scale.setScalar(1)
+      for (const mat of ownedMats) mat.opacity = 1
+    },
     update({build, dt, timeSeconds, entityId, root, vfx, radius}) {
       const b = T.MathUtils.clamp(build ?? 0, 0, 1)
       timeUniform.value = timeSeconds
@@ -325,7 +369,7 @@ export function buildProtossWarpRig(rig, clips) {
         const wx = root.parent?.position?.x ?? root.position.x
         const wy = (root.parent?.position?.y ?? 0) + root.position.y
         const wz = root.parent?.position?.z ?? root.position.z
-        vfx.pulseProtossWarpLight?.(wx, wy + Math.max(18, radius * 0.65), wz, radius, collapseT)
+        refreshWarpLight(root,vfx,radius,timeSeconds,b,false)
         if (dt > 0 && timeSeconds >= nextArcAt) {
           nextArcAt = timeSeconds + 0.11
           vfx.emitProtossWarpPulse?.(sceneRoot, wx, wy, wz, radius, openT, collapseT, (entityId || 1) ^ Math.round(timeSeconds * 37), timeSeconds)
@@ -333,9 +377,19 @@ export function buildProtossWarpRig(rig, clips) {
       }
     },
     dispose() {
+      if (disposed) return
+      disposed = true
+      rig.removeFromParent()
       mixer?.stopAllAction()
+      mixer?.uncacheRoot(rig)
+      const skeletons = new Set()
+      rig.traverse(node => { if (node.isSkinnedMesh && node.skeleton) skeletons.add(node.skeleton) })
+      for (const skeleton of skeletons) skeleton.dispose()
       for (const m of ownedMats) m?.dispose()
       ownedMats.length = 0
+      // The factory owns source GLB textures and geometry. The two
+      // procedural geometries are shared with other active controllers.
+      rig.clear()
     },
   }
 }
@@ -450,7 +504,7 @@ export function buildProtossUnitWarpRig(radius = 18) {
         const wx = root.parent?.position?.x ?? root.position.x
         const wy = (root.parent?.position?.y ?? 0) + root.position.y
         const wz = root.parent?.position?.z ?? root.position.z
-        vfx.pulseProtossWarpLight?.(wx, wy + Math.max(16, effR * 0.8), wz, Math.max(22, effR * 1.25), collapseT)
+        refreshWarpLight(root,vfx,effR,timeSeconds,b,true)
         if (dt > 0 && timeSeconds >= nextArcAt) {
           nextArcAt = timeSeconds + 0.13
           vfx.emitProtossWarpPulse?.(

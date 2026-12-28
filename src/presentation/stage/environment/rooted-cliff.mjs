@@ -34,16 +34,31 @@ export function tintCliffPart(node){
   }
 }
 
-function deform(root,profile){
+function deform(root,profile,yieldFrame,shouldYield){
+  const meshes=[]
   root.traverse(node=>{
-    if(!node.isMesh||node.name.startsWith('D52_'))return
-    const g=node.geometry,p=g.attributes.position
-    for(let i=0;i<p.count;i++)profile(p,i,p.getX(i),p.getY(i),p.getZ(i))
-    p.needsUpdate=true
-    g.computeVertexNormals()
-    g.computeBoundingSphere()
-    g.computeBoundingBox()
+    if(node.isMesh&&!node.name.startsWith('D52_'))meshes.push(node.geometry)
   })
+  // The lab calls this synchronously. During a live style change the same
+  // vertex profile runs in slices on geometry owned by the hidden layer.
+  let index=0,i=0
+  function advance(){
+    while(index<meshes.length){
+      const g=meshes[index],p=g.attributes.position
+      const end=Math.min(i+8192,p.count)
+      for(;i<end;i++)profile(p,i,p.getX(i),p.getY(i),p.getZ(i))
+      if(i===p.count){
+        p.needsUpdate=true
+        g.computeVertexNormals()
+        g.computeBoundingSphere()
+        g.computeBoundingBox()
+        index++
+        i=0
+      }
+      if(shouldYield?.())return yieldFrame().then(advance)
+    }
+  }
+  return advance()
 }
 
 // Preserve both authored seams, running the far ends behind the host shelf
@@ -80,11 +95,12 @@ function cliffLine(region,anchor){
 
 // This seam runs along the existing south cliff. The central fork remains
 // rigid, while the shale shelves continue west and east into the headland.
-export function wrapShore(group,region,anchor){
+export function wrapShore(group,region,anchor,yieldFrame,shouldYield){
   const edge=cliffLine(region,anchor)
   group.position.set(anchor.x,anchor.h,anchor.z)
   group.scale.set(1.52,1.62,.78)
-  deform(group,(p,i,x,h,z)=>{
+  for(const node of group.children)if(node.name.startsWith('D52_'))node.position.set(-14,0,-12)
+  return deform(group,(p,i,x,h,z)=>{
     const u=x-14,side=Math.sign(u),d=Math.abs(u)
     const span=Math.max(0,d-70)
     const dx=side*(Math.min(d,70)+span/(1+span/186))
@@ -96,21 +112,20 @@ export function wrapShore(group,region,anchor){
     const apron=(1-smooth(20,76,h))*shore
     const depth=(seam+24-35*end+vein*8)*rim+apron*(dx>0?66:26)
     p.setXYZ(i,dx,h-(h*.36+16)*end+4*vein*rim,z-12+depth/group.scale.z)
-  })
-  for(const node of group.children)if(node.name.startsWith('D52_'))node.position.set(-14,0,-12)
+  },yieldFrame,shouldYield)
 }
 
 // Single stones sit inside the surveyed obstruction. Let the lip break
 // across staggered bedding instead of flattening the sides into a trapezoid.
-export function fitOutcrop(root){
-  deform(root,(p,i,x,h,z)=>{
+export function fitOutcrop(root,yieldFrame,shouldYield){
+  return deform(root,(p,i,x,h,z)=>{
     const u=x-14,d=Math.abs(u),vein=wave(438,x/12,h/9)-.5
     const edge=smooth(36,73,d)
     const step=smooth(40,74,d+vein*17)
     const shelf=smooth(16,80,h)
     p.setXYZ(i,u+edge*(vein*10-3*shelf)*Math.sign(u),
       h-step*(.64*h+17)+vein*6*edge,(z-12)*(1-.31*edge)-edge*(6+16*shelf-vein*15))
-  })
+  },yieldFrame,shouldYield)
 }
 
 // Find a front-facing, steep ledge wide enough for the whole fork. A rock
@@ -134,7 +149,7 @@ export function frontLedge(anchor,region){
   return {stations,rise,mid}
 }
 
-export function seatLedge(group,{x,r,z},ledge,region){
+export async function seatLedge(group,{x,r,z},ledge,region,yieldFrame,shouldYield){
   const {stations,rise,mid}=ledge
   const width=r/74,base=mid.floor-3,stretch=(rise+10)/79
   // Continue both strata beyond the trunk into the surrounding terrain.
@@ -166,6 +181,7 @@ export function seatLedge(group,{x,r,z},ledge,region){
     node.geometry=node.geometry.clone()
     const g=node.geometry,p=g.attributes.position
     for(let i=0;i<p.count;i++){
+      if((i&8191)===0&&shouldYield?.())await yieldFrame()
       const u=p.getX(i)-14,h=p.getY(i),v=p.getZ(i)
       const lip=smooth(72,98,h),drop=smooth(114,u<0?179:216,Math.abs(u))
       const knee=1-smooth(1,15,h)

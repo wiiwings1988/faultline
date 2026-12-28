@@ -1,13 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as T from 'three'
-import {mapLayout} from '../src/domain/shared.ts'
+import {mapLayout,stormRegion} from '../src/domain/shared.ts'
 import {SC2_MODEL_PACKS} from '../src/presentation/sc2/manifest.ts'
 import {RENDER_ORDER} from '../src/presentation/render-order.mjs'
-import {Aftermath} from '../src/presentation/stage/environment/aftermath.mjs'
+import {withTerrainImages} from './terrain-images.mjs'
 import {aftermathItems,aftermathById} from '../src/presentation/stage/environment/aftermath-items.mjs'
 import {deathPose} from '../src/presentation/stage/environment/aftermath-models.mjs'
 import {aftermathSites} from '../src/presentation/stage/environment/aftermath-sites.mjs'
+const {Aftermath}=await withTerrainImages(()=>import('../src/presentation/stage/environment/aftermath.mjs'))
 
 test('passing and stopped units leave wrecks, stains and emitters in place',t=>{
   const layer=new Aftermath(new T.Group(),null,RENDER_ORDER)
@@ -50,6 +51,47 @@ test('war relics reference unique catalogue entries and existing death clips',()
     const first=group==='W02'||group==='W03'?4:1
     for(let i=first;i<first+3;i++)assert.ok(aftermathById.has(group+'-0'+i))
   }
+})
+
+test('detached wrecks keep all encounter transforms, wet ground masks and emission ports through a switch',async t=>{
+  const layer=new Aftermath(new T.Group(),null,RENDER_ORDER)
+  t.after(()=>layer.dispose())
+  for(const id of ['W06-01','W05-01']){
+    const root=new T.Group()
+    root.userData.vents=[{position:[1,2,3],kind:'fire',size:18}]
+    layer.templates.set(id,{root,bones:[],center:new T.Vector3(1,5,-3),ground:-2,size:new T.Vector3(49,20,34)})
+    layer.stamps.set(id,{material:new T.MeshBasicMaterial(),width:74,map:new T.Texture(),crash:id==='W06-01'})
+  }
+  layer.ready=true
+  const relief=stormRegion('storm'),target={root:new T.Group(),relief,snowBed:(x,z)=>x%97+z%73>75}
+  let marks
+  const env={map:'storm',themes:{active:target,style:'jungle'},surfaceHeightAt:relief.heightAt,
+    surface:{props:{setAftermath(p){marks=p}}}}
+  let slices=0
+  const plan=await layer.prepareLayout('storm','jungle',target,relief,relief.heightAt,
+    async()=>{slices++;assert.equal(layer.items.length,0)},()=>true)
+  assert.ok(slices>=2)
+  assert.equal(plan.items.length,slices)
+  const original=plan.items.slice()
+  for(const item of original)assert.equal(item.root.parent,null)
+  layer.arrange(env,plan)
+  plan.dispose()
+  assert.equal(layer.items.length,original.length)
+  for(const item of original)assert.equal(item.root.parent,layer.root)
+  const footprints=marks,locations=layer.locations
+  layer.clear()
+  layer.arrange(env)
+  assert.deepEqual(marks,footprints)
+  assert.deepEqual(layer.locations,locations)
+  assert.equal(layer.items.length,original.length)
+  layer.items.forEach((item,i)=>{
+    const other=original[i]
+    assert.equal(item.id,other.id)
+    assert.deepEqual(item.emitters,other.emitters)
+    assert.deepEqual(item.root.matrixWorld.elements,other.root.matrixWorld.elements)
+    for(const [key,a] of Object.entries(item.stain.geometry.attributes))
+      assert.deepEqual(a.array,other.stain.geometry.attributes[key].array)
+  })
 })
 
 test('the pose and material visibility use the same numbered clip without looping',()=>{

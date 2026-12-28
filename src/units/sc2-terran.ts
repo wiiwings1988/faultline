@@ -913,7 +913,7 @@ export const SC2_UPGRADES: Record<string, Sc2UpgradeSpec> = {
   reaper_flight: {
     id: 'reaper_flight', name: '飞羽系统', icon: 'reaper', key: 'N',
     description: '需要星港。现有及新训练的死神永久升空，保留双枪对地和 KD8，下翼自动展开浮游炮对空。',
-    cost: 100, gas: 100, time: 60, prereqBuilding: 'sc2_starport',
+    cost: 100, gas: 100, time: 60, prereqBuilding: 'sc2_starport', customOnly: true,
   },
   marauder_mirror_armor: {
     id: 'marauder_mirror_armor', name: '镜面装甲', icon: 'marauder_mirror_armor', key: 'M',

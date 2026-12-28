@@ -6,7 +6,7 @@ import {
   airSepRadiusWorld, groundUnitsCollide, isFlyingReaper, obstaclePaddingFor,
 } from './sc2-data/physics.ts'
 import { point, type World } from './world.ts'
-import type { Actor } from './actor.ts'
+import type { Actor, Order } from './actor.ts'
 
 const MOVE_RADIUS = 10
 const ARRIVAL_SLACK = 64 // One grid square, for congested formation destinations only.
@@ -102,7 +102,31 @@ export class Movement {
   moveToOrder(e: Actor, speedFactor = 1): void {
     const order = e.order
     if (!order || order.x === undefined || order.y === undefined) return
-    if (this.go(e, {x:order.x, y:order.y}, MOVE_RADIUS, speedFactor)) e.finish()
+    if ((order.formation && this.settledInFormation(e, order.formation)) ||
+        this.go(e, {x:order.x, y:order.y}, MOVE_RADIUS, speedFactor)) e.finish()
+  }
+
+  // Check before taking a step: separation can push the rear rank back to
+  // its starting point despite the last movement step having succeeded.
+  private settledInFormation(e: Actor, formation: NonNullable<Order['formation']>): boolean {
+    const {route} = e
+    if (!route.goal || (route.path.length && (this.world.tick + e.id) % (2 * HZ))) return false
+    const previous = route.lastFormationPosition
+    route.lastFormationPosition = point(e)
+    if (route.path.length && (!previous || distance(previous, e) > D[e.kind].r)) return false
+
+    // Accept an exhausted path or a stalled walker only in the arrival
+    // area, on free ground next to an already settled member of this order.
+    const {center, radius, members} = formation
+    const range = radius + ARRIVAL_SLACK
+    if (distance(e, center) > range) return false
+    const pad = obstaclePaddingFor(e)
+    return members.some(id => {
+      const ally = this.world.find(id)
+      return ally && ally !== e && !ally.order && !ally.moving && ally.team === e.team &&
+        distance(e, ally) <= ARRIVAL_SLACK && distance(ally, center) <= range &&
+        this.world.nav.clear(e, ally, [], pad)
+    }) && this.world.nav.clear(e, e, this.standing(e), pad)
   }
 
   /** Only stationary bodies occupy the route. A new move order releases a

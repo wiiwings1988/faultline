@@ -91,7 +91,7 @@ export class Sc2Engine {
   }
 
   // --- Match Setup across all 4 maps ---
-  setupMatch(enemyAutoHarvest = true): void {
+  setupMatch(_enemyAutoHarvest = true): void {
     const w = this.world
     const layout = mapLayout(w.map)
     for (const t of w.activeTeams) {
@@ -138,42 +138,67 @@ export class Sc2Engine {
       }
     }
 
-    if (w.multiSeat && w.seats.length > 0) {
-      const indexedStarts = starts.map((s, origIdx) => ({...s, origIdx}))
-      const sidePools: [Array<{x: number; y: number; team: number; origIdx: number}>, Array<{x: number; y: number; team: number; origIdx: number}>] = [
-        indexedStarts.filter(s => s.team === 0),
-        indexedStarts.filter(s => s.team === 1),
-      ]
-      const assigned: Array<{x: number; y: number; team: number; origIdx?: number}> = []
-      const seatHarvest = new Map<number, boolean>()
-      for (const seat of w.seats) {
-        seatHarvest.set(seat.team, seat.kind === 'human' || seat.aiProfile !== 'none')
-        const preferred = sidePools[seat.side]
-        const fallback = sidePools[1 - seat.side]
-        let spot = preferred.shift() ?? fallback.shift()
-        if (!spot) {
-          const anchor = starts.find(s => s.team === seat.side) ?? starts[0] ?? {x: 600, y: 600, team: seat.side}
+    const assigned = this.allocateSeatStarts(starts, layout.homes)
+    this.spawnTeamStarts(
+      assigned,
+      minerals,
+      new Set(w.multiSeat && w.seats.length > 0 ? w.activeTeams : [0, 1]),
+      () => false,
+    )
+  }
+
+  /** Allocate exactly one map start location per participating player seat (matching Versus Lobby preview). */
+  private allocateSeatStarts(
+    starts: ReadonlyArray<{x: number; y: number; team: number}>,
+    homes: readonly Pos[],
+  ): Array<{x: number; y: number; team: number; origIdx?: number}> {
+    const w = this.world
+    const indexed = starts.map((s, origIdx) => ({...s, origIdx}))
+    const seatOrder: Array<{team: number; side: 0 | 1; slotIndex: number}> =
+      w.multiSeat && w.seats.length > 0
+        ? w.seats.map(s => ({team: s.team, side: s.side, slotIndex: s.slotIndex}))
+        : [
+            {team: 0, side: 0, slotIndex: 1},
+            {team: 1, side: 1, slotIndex: 1},
+          ]
+    const bySide = ([0, 1] as const).map(side =>
+      seatOrder.filter(s => s.side === side).sort((a, b) => a.slotIndex - b.slotIndex),
+    )
+    const remaining = indexed.slice()
+    const assigned: Array<{x: number; y: number; team: number; origIdx?: number}> = []
+    const rounds = Math.max(bySide[0].length, bySide[1].length)
+    for (let n = 0; n < rounds; n++) {
+      for (const side of [0, 1] as const) {
+        const seat = bySide[side][n]
+        if (!seat) continue
+        if (remaining.length > 0) {
+          const anchor = homes[side] ?? starts.find(s => s.team === side) ?? starts[side] ?? starts[0]
+          let bestIdx = 0
+          let bestDist2 = Infinity
+          for (let i = 0; i < remaining.length; i++) {
+            const p = remaining[i]
+            const d2 = (p.x - anchor.x) ** 2 + (p.y - anchor.y) ** 2
+            if (d2 < bestDist2) {
+              bestDist2 = d2
+              bestIdx = i
+            }
+          }
+          const picked = remaining.splice(bestIdx, 1)[0]
+          assigned.push({x: picked.x, y: picked.y, team: seat.team, origIdx: picked.origIdx})
+        } else {
+          const anchor = homes[side] ?? starts.find(s => s.team === side) ?? starts[0] ?? {x: 600, y: 600}
           const idx = assigned.length
           const ang = idx * 1.35
+          const {width, height} = mapSize(w.map)
           assigned.push({
-            x: Math.max(180, Math.min(mapSize(w.map).width - 180, Math.round(anchor.x + detCos(ang) * 260))),
-            y: Math.max(180, Math.min(mapSize(w.map).height - 180, Math.round(anchor.y + detSin(ang) * 260))),
+            x: Math.max(180, Math.min(width - 180, Math.round(anchor.x + detCos(ang) * 260))),
+            y: Math.max(180, Math.min(height - 180, Math.round(anchor.y + detSin(ang) * 260))),
             team: seat.team,
           })
-        } else {
-          assigned.push({x: spot.x, y: spot.y, team: seat.team, origIdx: spot.origIdx})
         }
       }
-      this.spawnTeamStarts(
-        assigned,
-        minerals,
-        new Set(w.activeTeams),
-        team => seatHarvest.get(team) ?? true,
-      )
-      return
     }
-
-    this.spawnTeamStarts(starts, minerals, new Set([0, 1]), team => team === 0 || enemyAutoHarvest)
+    return assigned
   }
 
   /** Replace Team 1's camp with the requested race without resetting Team 0's live game state. */
@@ -183,11 +208,12 @@ export class Sc2Engine {
     const starts = layout.starts.length >= 2
       ? layout.starts
       : layout.homes.map((p, i) => ({x: p.x, y: p.y, team: i}))
+    const assigned = this.allocateSeatStarts(starts, layout.homes)
     w.actors = w.actors.filter(a => a.team !== 1)
     for (let i = w.visionRemnants.length - 1; i >= 0; i--) {
       if (w.visionRemnants[i].team === 1) w.visionRemnants.splice(i, 1)
     }
-    for (const s of starts) {
+    for (const s of assigned) {
       if (s.team === 1) w.creep.clearRadius(s, 540)
     }
     w.teamRaces[1] = race
@@ -195,7 +221,7 @@ export class Sc2Engine {
     w.gas[1] = 150
     w.upgrades[1].clear()
     const minerals = w.actors.filter(a => a.kind === 'sc2_mineral' && a.hp > 0)
-    this.spawnTeamStarts(starts, minerals, new Set([1]), () => autoHarvest)
+    this.spawnTeamStarts(assigned, minerals, new Set([1]), () => autoHarvest)
     w.creep.seedOpeningSources(w.actors)
   }
 
@@ -224,9 +250,7 @@ export class Sc2Engine {
     shouldHarvest: (team: number) => boolean,
   ): void {
     const w = this.world
-    const layout = mapLayout(w.map)
-    // Spawn race-authentic starting base, workers, supply/production structure, and opening squad per start
-    const primaryDone = new Set<number>()
+    // Spawn pure StarCraft melee opening per participating seat: 1 Town Hall + 5 idle workers (+1 Overlord & 3 Larvae for Zerg)
     for (let idx = 0; idx < starts.length; idx++) {
       const s = starts[idx]
       const team = s.team
@@ -240,25 +264,12 @@ export class Sc2Engine {
       const nearMinerals = (baseCluster.length >= 3 ? baseCluster : sortedMinerals).slice(0, 8)
       const {width, height} = mapSize(w.map)
       const toCenter = detAtan2(height / 2 - s.y, width / 2 - s.x)
-      const rawBay = s.origIdx !== undefined ? layout.bays[s.origIdx] : layout.bays[idx]
-      const bayPos = (rawBay && (!w.multiSeat || distance(rawBay, s) < 450))
-        ? rawBay
-        : {
-            x: Math.round(s.x + detCos(toCenter) * 225),
-            y: Math.round(s.y + detSin(toCenter) * 225),
-          }
-      const depotPos = {
-        x: Math.round(s.x + detCos(toCenter + 0.62) * 182),
-        y: Math.round(s.y + detSin(toCenter + 0.62) * 182),
-      }
-      const isPrimary = !primaryDone.has(team)
-      primaryDone.add(team)
-      const workerCount = starts.length > 2 ? 6 : 8
+      const workerCount = 5
+      const autoRallyBase = autoHarvest && !w.humanTeams.has(team)
 
       if (race === 'zerg') {
         const hatch = w.add('sc2_hatchery', team, s)
-        if (nearMinerals[0] && hatch.factory) hatch.factory.rally = point(nearMinerals[0])
-        w.add('sc2_spawning_pool', team, bayPos)
+        if (autoRallyBase && nearMinerals[0] && hatch.factory) hatch.factory.rally = point(nearMinerals[0])
         w.refresh()
 
         const ov = w.add('sc2_overlord', team, {
@@ -274,33 +285,12 @@ export class Sc2Engine {
             ? this.movement.spawn('sc2_drone', team, {x: (s.x + ore.x) * 0.5, y: (s.y + ore.y) * 0.5})
             : this.movement.spawn('sc2_drone', team, {x: s.x + 110, y: s.y})
           const drone = w.add('sc2_drone', team, spawnPos)
+          if (ore) drone.angle = drone.hullAngle = detAtan2(ore.y - drone.y, ore.x - drone.x)
           if (ore && autoHarvest) this.assignHarvest(drone, ore)
-        }
-        for (let m = 0; m < 6; m++) {
-          const pos = this.movement.spawn('sc2_zergling', team, {
-            x: bayPos.x + detCos(toCenter) * 90 + (m - 2.5) * 24 * detSin(toCenter),
-            y: bayPos.y + detSin(toCenter) * 90 - (m - 2.5) * 24 * detCos(toCenter),
-          })
-          const ling = w.add('sc2_zergling', team, pos)
-          ling.angle = toCenter
-        }
-        if (isPrimary) {
-          const qPos = this.movement.spawn('sc2_queen', team, {
-            x: s.x + detCos(toCenter) * 116,
-            y: s.y + detSin(toCenter) * 116,
-          })
-          const queen = w.add('sc2_queen', team, qPos)
-          queen.angle = toCenter
         }
       } else if (race === 'protoss') {
         const nexus = w.add('sc2_nexus', team, s)
-        if (nearMinerals[0] && nexus.factory) nexus.factory.rally = point(nearMinerals[0])
-        const pylonPos = {
-          x: Math.round((bayPos.x + depotPos.x) * 0.5),
-          y: Math.round((bayPos.y + depotPos.y) * 0.5),
-        }
-        w.add('sc2_pylon', team, pylonPos)
-        w.add('sc2_gateway', team, bayPos)
+        if (autoRallyBase && nearMinerals[0] && nexus.factory) nexus.factory.rally = point(nearMinerals[0])
         w.refresh()
 
         for (let j = 0; j < workerCount; j++) {
@@ -309,29 +299,12 @@ export class Sc2Engine {
             ? this.movement.spawn('sc2_probe', team, {x: (s.x + ore.x) * 0.5, y: (s.y + ore.y) * 0.5})
             : this.movement.spawn('sc2_probe', team, {x: s.x + 110, y: s.y})
           const probe = w.add('sc2_probe', team, spawnPos)
+          if (ore) probe.angle = probe.hullAngle = detAtan2(ore.y - probe.y, ore.x - probe.x)
           if (ore && autoHarvest) this.assignHarvest(probe, ore)
-        }
-        for (let m = 0; m < 3; m++) {
-          const pos = this.movement.spawn('sc2_zealot', team, {
-            x: bayPos.x + detCos(toCenter) * 94 + (m - 1) * 32 * detSin(toCenter),
-            y: bayPos.y + detSin(toCenter) * 94 - (m - 1) * 32 * detCos(toCenter),
-          })
-          const zealot = w.add('sc2_zealot', team, pos)
-          zealot.angle = toCenter
-        }
-        if (isPrimary) {
-          const stPos = this.movement.spawn('sc2_stalker', team, {
-            x: bayPos.x + detCos(toCenter) * 136,
-            y: bayPos.y + detSin(toCenter) * 136,
-          })
-          const stalker = w.add('sc2_stalker', team, stPos)
-          stalker.angle = toCenter
         }
       } else {
         const cc = w.add('sc2_command_center', team, s)
-        if (nearMinerals[0] && cc.factory) cc.factory.rally = point(nearMinerals[0])
-        w.add('sc2_supply_depot', team, depotPos)
-        w.add('sc2_barracks', team, bayPos)
+        if (autoRallyBase && nearMinerals[0] && cc.factory) cc.factory.rally = point(nearMinerals[0])
         w.refresh()
 
         for (let j = 0; j < workerCount; j++) {
@@ -340,28 +313,8 @@ export class Sc2Engine {
             ? this.movement.spawn('sc2_scv', team, {x: (s.x + ore.x) * 0.5, y: (s.y + ore.y) * 0.5})
             : this.movement.spawn('sc2_scv', team, {x: s.x + 110, y: s.y})
           const scv = w.add('sc2_scv', team, spawnPos)
+          if (ore) scv.angle = scv.hullAngle = detAtan2(ore.y - scv.y, ore.x - scv.x)
           if (ore && autoHarvest) this.assignHarvest(scv, ore)
-        }
-
-        for (let m = 0; m < 4; m++) {
-          const pos = this.movement.spawn('sc2_marine', team, {
-            x: bayPos.x + detCos(toCenter) * 92 + (m - 1.5) * 28 * detSin(toCenter),
-            y: bayPos.y + detSin(toCenter) * 92 - (m - 1.5) * 28 * detCos(toCenter),
-          })
-          const marine = w.add('sc2_marine', team, pos)
-          marine.angle = toCenter
-        }
-
-        if (isPrimary) {
-          const fbKind: Kind = w.rosterFor(team) === 'custom' ? 'firebat' : 'sc2_firebat'
-          for (const offset of [-26, 26]) {
-            const pos = this.movement.spawn(fbKind, team, {
-              x: bayPos.x + detCos(toCenter) * 136 + offset * detSin(toCenter),
-              y: bayPos.y + detSin(toCenter) * 136 - offset * detCos(toCenter),
-            })
-            const fb = w.add(fbKind, team, pos)
-            fb.angle = toCenter
-          }
         }
       }
     }
@@ -408,7 +361,7 @@ export class Sc2Engine {
       for (const u of selected) {
         if (!u.harvester || ((u.harvester.cargo ?? 0) <= 0 && u.harvester.gasCargo <= 0)) continue
         if (!c.append) {
-          if (u.order?.action === 'build') this.detachOrReleaseBuildSite(u)
+          if (u.orders.some(o => o.action === 'build')) this.detachOrReleaseBuildSite(u)
           u.finish(true)
         }
         u.route.reset()
@@ -466,7 +419,10 @@ export class Sc2Engine {
           if (u === tgt || u.flying) continue
           if (tgt.kind === 'sc2_bunker' && !this.isBunkerInfantry(u.kind)) continue
           u.ghost?.pack()
-          if (!c.append) u.finish(true)
+          if (!c.append) {
+            if (u.orders.some(o => o.action === 'build')) this.detachOrReleaseBuildSite(u)
+            u.finish(true)
+          }
           u.enqueue({action: 'load', target: tgt.id})
         }
       }
@@ -482,7 +438,7 @@ export class Sc2Engine {
         for (const u of units) {
           if (u.kind !== 'sc2_scv') continue
           if (!c.append) {
-            if (u.order?.action === 'build') this.detachOrReleaseBuildSite(u)
+            if (u.orders.some(o => o.action === 'build')) this.detachOrReleaseBuildSite(u)
             u.finish(true)
           }
           u.route.reset()
@@ -499,7 +455,7 @@ export class Sc2Engine {
       for (const u of units) {
         if (!isSc2WorkerKind(u.kind) && u.kind !== 'sc2_mule') continue
         if (u.kind === 'sc2_mule' && isGasExtractorKind(tgt.kind)) continue
-        if (!c.append && u.order?.action === 'build') this.detachOrReleaseBuildSite(u)
+        if (!c.append && u.orders.some(o => o.action === 'build')) this.detachOrReleaseBuildSite(u)
         this.assignHarvest(u, tgt, !!c.append)
       }
       return
@@ -526,14 +482,14 @@ export class Sc2Engine {
       if (c.action === 'stop' || c.action === 'move' || c.action === 'advance' ||
           c.action === 'attack' || c.action === 'hold' || c.action === 'patrol') e.ghost?.pack()
       if (c.action === 'stop') {
-        if (e.order?.action === 'build') this.detachOrReleaseBuildSite(e)
+        if (e.orders.some(o => o.action === 'build')) this.detachOrReleaseBuildSite(e)
         e.firebat?.cease()
         e.sc2Data?.cancelWeaponSwing()
         e.finish(true)
         return
       }
       if (!c.append || e.order?.action === 'harvest') {
-        if (e.order?.action === 'build') this.detachOrReleaseBuildSite(e)
+        if (e.orders.some(o => o.action === 'build')) this.detachOrReleaseBuildSite(e)
         if (c.action === 'move') e.sc2Data?.cancelWeaponSwing()
         e.finish(true)
       }
@@ -780,27 +736,35 @@ export class Sc2Engine {
       site.hostGeyserId = hostGeyser.id
       site.geyserReserve = hostGeyser.geyserReserve
     }
-    if (builder.kind === 'sc2_scv') {
+    if (builder.kind === 'sc2_scv' || builder.kind === 'sc2_probe') {
       site.builderId = builder.id
     }
     this.world.refresh()
 
-    if (!append) {
-      if (builder.order?.action === 'build') this.detachOrReleaseBuildSite(builder)
+    if (!append || builder.order?.action === 'harvest') {
+      if (builder.orders.some(o => o.action === 'build')) this.detachOrReleaseBuildSite(builder)
       builder.finish(true)
     }
-    builder.route.reset()
+    if (builder.orders.length === 0) builder.route.reset()
     builder.enqueue({action: 'build', target: site.id})
     return site
   }
 
   private detachOrReleaseBuildSite(worker: Actor): void {
-    const site = this.world.find(worker.order?.target)
-    if (!site) return
-    if (!site.started && site.build === 0) {
-      this.scrap(site)
-    } else if (site.builderId === worker.id) {
-      site.builderId = undefined
+    for (const ord of worker.orders) {
+      if (ord.action !== 'build') continue
+      const site = this.world.find(ord.target)
+      if (!site) continue
+      if (!site.started && site.build === 0) {
+        this.scrap(site)
+      } else if (site.builderId === worker.id) {
+        site.builderId = undefined
+        if (isSc2ProtossKind(site.kind)) site.buildRoamTicks = 0
+      }
+    }
+    if (worker.kind === 'sc2_probe' && worker.spellAnim === 'Work') {
+      worker.spellAnim = undefined
+      worker.spellTicks = 0
     }
   }
 
@@ -820,7 +784,7 @@ export class Sc2Engine {
       }
       e.activeMinerId = undefined
     }
-    if (e.kind === 'sc2_scv' && e.order?.action === 'build') {
+    if (isSc2WorkerKind(e.kind) && e.orders.some(o => o.action === 'build')) {
       this.detachOrReleaseBuildSite(e)
     }
     if (e.harvester) {
@@ -914,7 +878,10 @@ export class Sc2Engine {
       this.cancelActor(addon)
       return
     }
-    if (e.mobile) e.finish(true)
+    if (e.mobile) {
+      if (e.orders.some(o => o.action === 'build')) this.detachOrReleaseBuildSite(e)
+      e.finish(true)
+    }
   }
 
   // --- Active Abilities ---
@@ -1762,7 +1729,7 @@ export class Sc2Engine {
     worker.harvester.idleTicks = 0
     worker.harvester.activelyWorking = false
     worker.harvester.mine = resource.id
-    worker.route.reset()
+    if (worker.orders.length === 0) worker.route.reset()
     worker.enqueue({action: 'harvest', target: resource.id})
   }
 
@@ -2158,16 +2125,6 @@ export class Sc2Engine {
       }
       return
     }
-    if (this.world.humanTeams.has(e.team) && e.harvester && isSc2WorkerKind(e.kind) && e.ready && e.garrisonId === undefined) {
-      if (!action && !e.focus && e.outOfCombatTicks > HZ) {
-        if (++e.harvester.idleTicks >= 30) {
-          e.harvester.idleTicks = 0
-          if (this.autoResumeWorkerHarvest(e)) return
-        }
-      } else {
-        e.harvester.idleTicks = 0
-      }
-    }
     if (e.sc2Data && this.world.sc2Data.stepActor(e)) return
     if (action === 'harvest' || action === 'return_cargo' || action === 'build') { this.stepWorker(e); return }
     if (action === 'repair') { this.stepRepair(e); return }
@@ -2199,12 +2156,11 @@ export class Sc2Engine {
     }
   }
 
-  private completeUpgrade(team: number, upgradeId: string, forceCustom = false): void {
+  private completeUpgrade(team: number, upgradeId: string): void {
     if (!isCombatTeam(team)) return
     // Old queued research must follow the same loadout restrictions as new orders.
     const roster = this.world.rosterFor(team)
     if (!gmAllowsUpgrade(upgradeId, roster, this.world.marauderKit)) return
-    if (upgradeId === 'reaper_flight' && !forceCustom && roster !== 'custom') return
     this.world.upgrades[team].add(upgradeId)
     for (const b of this.world.actors) {
       if (b.team === team && b.hp > 0 && b.researchJob === upgradeId) {
@@ -2236,14 +2192,14 @@ export class Sc2Engine {
       for (let i = 0; i <= targetIdx; i++) {
         const stepId = chain.steps[i]
         if (!this.world.upgrades[team].has(stepId)) {
-          this.completeUpgrade(team, stepId, true)
+          this.completeUpgrade(team, stepId)
           changed = true
         }
       }
       return changed
     }
     if (this.world.upgrades[team].has(upgradeId)) return false
-    this.completeUpgrade(team, upgradeId, true)
+    this.completeUpgrade(team, upgradeId)
     return true
   }
 
@@ -2255,7 +2211,6 @@ export class Sc2Engine {
       if (race && item.race !== race) continue
       if (!gmAllowsUpgrade(item.id, roster, this.world.marauderKit)) continue
       if (!this.world.upgrades[team].has(item.id)) {
-        if (item.id === 'reaper_flight' && roster !== 'custom') continue
         this.completeUpgrade(team, item.id)
         added++
       }
@@ -2435,9 +2390,14 @@ export class Sc2Engine {
             (a.kind === 'sc2_mineral' || (isGasExtractorKind(a.kind) && a.team === unit.team && a.ready)),
         )
         if (hitResource) { this.assignHarvest(unit, hitResource); return }
+        const dest = this.movement.rallySlot(unit.kind, unit.team, rally)
+        unit.enqueue({action: 'move', x: dest.x, y: dest.y})
+        return
       }
-      const nearMin = this.nearestMineral(hatch ?? unit)
-      if (nearMin) this.assignHarvest(unit, nearMin)
+      if (!this.world.humanTeams.has(unit.team)) {
+        const nearMin = this.nearestMineral(hatch ?? unit)
+        if (nearMin) this.assignHarvest(unit, nearMin)
+      }
     } else if (rally && unit.kind !== 'sc2_overlord') {
       const dest = unit.flying ? rally : this.movement.rallySlot(unit.kind, unit.team, rally)
       unit.enqueue({action: 'advance', x: dest.x, y: dest.y})
@@ -2482,7 +2442,9 @@ export class Sc2Engine {
       if (u.hp <= 0 || !u.mobile || u.flying || u.garrisonId !== undefined) continue
       if (builder.kind === 'sc2_drone' && u.id === builder.id) continue
       if (u.sc2Data?.cliffJumpTicks) continue
-      const minDist = D[site.kind].r + D[u.kind].r + 6
+      const minDist = u.id === builder.id && builder.kind === 'sc2_probe'
+        ? D[site.kind].r + D[u.kind].r
+        : D[site.kind].r + D[u.kind].r + 6
       const dx = u.x - site.x
       const dy = u.y - site.y
       const d = detHypot(dx, dy)
@@ -2619,7 +2581,7 @@ export class Sc2Engine {
           if (hitResource) { this.assignHarvest(unit, hitResource); continue }
           const dest = this.movement.rallySlot(unit.kind, unit.team, rally)
           unit.enqueue({action: 'move', x: dest.x, y: dest.y})
-        } else {
+        } else if (!this.world.humanTeams.has(building.team)) {
           const nearMin = this.nearestMineral(building)
           if (nearMin) this.assignHarvest(unit, nearMin)
         }
@@ -2641,18 +2603,21 @@ export class Sc2Engine {
     const harvest = e.harvester
     if (!order || !harvest) return
 
-    // Race-authentic StarCraft II 3-Race construction:
-    // - Protoss Probe: walks to edge, projects warp beam to open ProtossBuild psionic rift, and is immediately free!
+    // Race-authentic StarCraft 3-Race construction:
+    // - Protoss Probe: approaches footprint rim, halts facing the warp anchor to channel & ignite the Khalai psionic rift,
+    //   and then waits idle beside the warping structure unless follow-up orders were Shift-queued!
     // - Zerg Drone: walks into center of buildPos and morphs its own body into the ZergBuild biological cocoon!
     // - Terran SCV: 1 SCV per site, roams 6 perimeter welding points around TerranBuild scaffolding; supports Halt & Resume!
     if (order.action === 'build') {
       const site = this.world.find(order.target)
-      if (!site || site.ready || (e.kind === 'sc2_probe' && site.started)) {
+      const probeFollowThrough = e.kind === 'sc2_probe' && !!site && site.started && !site.ready &&
+        site.builderId === e.id && site.buildRoamTicks > 0
+      if (!site || site.ready || (e.kind === 'sc2_probe' && site.started && !probeFollowThrough)) {
         e.finish()
         if (e.orders.length === 0) {
           if (site && isGasExtractorKind(site.kind) && site.ready && site.team === e.team && site.geyserReserve > 0) {
             this.assignHarvest(e, site)
-          } else {
+          } else if (e.kind !== 'sc2_probe' || !this.world.humanTeams.has(e.team)) {
             this.autoResumeWorkerHarvest(e)
           }
         }
@@ -2672,16 +2637,90 @@ export class Sc2Engine {
       }
 
       if (e.kind === 'sc2_probe') {
-        if (!this.moveActorTo(e, site, D[site.kind].r + 22)) return
-        e.angle = e.hullAngle = detAtan2(site.y - e.y, site.x - e.x)
+        const fastBuild = e.team === 0 && this.world.cheats.fastBuild
+        const minEdge = D[site.kind].r + D[e.kind].r + 1
+        const edgeReach = D[site.kind].r + D[e.kind].r + 3
+
+        if (!site.started) {
+          const dist = distance(e, site)
+          if (dist < minEdge && e.route.stuck <= 12) {
+            const baseAng = dist > 1 ? detAtan2(e.y - site.y, e.x - site.x) : (e.angle + Math.PI)
+            const obsPad = obstaclePaddingFor(e)
+            let rimPos: Pos | undefined
+            for (const off of [0, 0.7854, -0.7854, 1.5708, -1.5708, 2.3562, -2.3562, Math.PI]) {
+              const cand = {
+                x: site.x + detCos(baseAng + off) * edgeReach,
+                y: site.y + detSin(baseAng + off) * edgeReach,
+              }
+              if (this.world.nav.clear(cand, cand, undefined, obsPad)) {
+                rimPos = cand
+                break
+              }
+            }
+            if (rimPos && !this.moveActorTo(e, rimPos, 3)) {
+              site.buildSpotIdx = 0
+              return
+            }
+          } else if (dist > edgeReach + 1 && !this.moveActorTo(e, site, edgeReach)) {
+            site.buildSpotIdx = 0
+            return
+          }
+
+          e.moving = false
+          if (e.sc2Data) e.sc2Data.currentSpeed = 0
+          const desiredYaw = detAtan2(site.y - e.y, site.x - e.x)
+          const turnErr = e.sc2Data
+            ? this.world.sc2Data.physics.turnToward(e, desiredYaw, true)
+            : ((e.angle = e.hullAngle = desiredYaw), 0)
+          if (turnErr > 0.14) {
+            site.buildSpotIdx = 0
+            return
+          }
+
+          // Phase 1: Stationary pincer-open warp-anchor charge (~0.65s = 13 ticks at 20 Hz)
+          site.builderId = e.id
+          harvest.activelyWorking = true
+          e.spellAnim = 'Work'
+          e.spellTicks = 6
+          if (site.buildSpotIdx === 0 || site.buildSpotIdx === 7) {
+            this.world.emit('mine', e, site, 'impact', 'probe_mine')
+          }
+          site.buildSpotIdx++
+          const chargeTicks = fastBuild ? 2 : 13
+          if (site.buildSpotIdx < chargeTicks) return
+
+          // Ignite the Khalai psionic singularity (`ProtossBuildingBirth` Stand Build Start)
+          this.startFoundation(site, e)
+          this.world.emit('mine', e, site, 'impact', 'probe_mine')
+          this.world.emit('ready', site, undefined, 'impact', 'protoss_build_start', D[site.kind].r)
+          site.builderId = e.id
+          site.buildRoamTicks = fastBuild ? 1 : 11
+          e.spellAnim = 'Work'
+          e.spellTicks = site.buildRoamTicks + 2
+          return
+        }
+
+        // Phase 2: Post-ignition warp stabilization (~0.55s = 11 ticks) while singularity blooms
+        e.moving = false
+        if (e.sc2Data) e.sc2Data.currentSpeed = 0
+        const desiredYaw = detAtan2(site.y - e.y, site.x - e.x)
+        if (e.sc2Data) this.world.sc2Data.physics.turnToward(e, desiredYaw, true)
+        else e.angle = e.hullAngle = desiredYaw
+        harvest.activelyWorking = true
         e.spellAnim = 'Work'
-        e.spellTicks = 8
-        this.startFoundation(site, e)
-        this.world.emit('mine', e, site, 'impact', 'probe_mine')
-        this.world.emit('ready', site, undefined, 'impact', 'protoss_build_start', D[site.kind].r)
-        e.finish()
-        if (e.orders.length === 0) {
-          this.autoResumeWorkerHarvest(e)
+        e.spellTicks = Math.max(2, site.buildRoamTicks)
+        if (--site.buildRoamTicks <= 0) {
+          site.builderId = undefined
+          e.spellAnim = undefined
+          e.spellTicks = 0
+          e.finish()
+          if (e.orders.length === 0) {
+            if (this.world.humanTeams.has(e.team)) {
+              harvest.mine = undefined
+            } else {
+              this.autoResumeWorkerHarvest(e)
+            }
+          }
         }
         return
       }
@@ -2730,7 +2769,7 @@ export class Sc2Engine {
         e.finish()
         if (e.orders.length === 0) {
           if (isGasExtractorKind(site.kind) && site.geyserReserve > 0) this.assignHarvest(e, site)
-          else this.autoResumeWorkerHarvest(e)
+          else if (!this.world.humanTeams.has(e.team)) this.autoResumeWorkerHarvest(e)
         }
       }
       return

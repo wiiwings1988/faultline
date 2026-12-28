@@ -52,6 +52,7 @@ export class ReaperAirRig {
     let active
     return {
       root,shell,mixer,clips,stopJets,wings,
+      thrustLight(out){return jets?.thrustLight(out)??0},
       thrust(time,drive,rise,turn){jets?.update(time,drive,rise,turn)},
       sample(key,seconds){
         wings.restore()

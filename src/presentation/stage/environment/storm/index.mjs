@@ -16,18 +16,6 @@ export class StormTerrain {
     // replace the next match's region while this one is being disposed.
     const region=stormRegion(map),size=mapSize(map)
     this.root.name='environment.'+map
-    // Keep the light layout stable for the lifetime of this map. Adding a
-    // visible light when a culled landmark enters view invalidates the lit
-    // pipelines for everything in the scene, including player units.
-    if(map==='storm'){
-      const slot=name=>{
-        const light=new T.PointLight(0xffffff,0,.01,2)
-        light.name='storm.industrial.'+name
-        this.root.add(light)
-        return light
-      }
-      this.siteLights={door:slot('door'),road:slot('road'),station:slot('station')}
-    }
     this.ground=new StormGround(this.root,{wind,coastal,region,size})
     this.props=new StormProps(this.root,{wind,coastal,ground:this.ground,region,size})
     this.vegetationRoot=this.props.vegetationRoot
@@ -49,6 +37,26 @@ export class StormTerrain {
       wetSurface:{sampling:stormSurfaceSampling,uniforms:this.uniforms,mask:'stormWetMask(p)'}})
     this.weather.setRelief(this.ground.shoreMask,this.seaLevel)
     parent.add(this.root)
+    // Hiding the survey's terrain must not change the light list of every
+    // lit unit. Both views share these exact slots, parked dark in whitebox.
+    if(map==='storm'){
+      const slot=name=>{
+        const light=new T.PointLight(0xffffff,0,.01,2)
+        light.name='storm.industrial.'+name
+        scene.add(light)
+        return light
+      }
+      this.siteLights={door:slot('door'),road:slot('road'),station:slot('station')}
+    }
+  }
+  selectSiteLights(active,formal){
+    if(!this.siteLights)return
+    // The storm surface stays cached when switching to a flat map.
+    for(const key in this.siteLights){
+      const light=this.siteLights[key]
+      light.visible=active
+      if(!active||!formal)light.intensity=0
+    }
   }
   update(time,settings,poses,camera){
     // MapThemes updates only the active layer after this call. A hidden
@@ -70,7 +78,10 @@ export class StormTerrain {
     this.weather.dispose()
     this.props.dispose()
     this.wells?.dispose()
-    if(this.siteLights)for(const light of Object.values(this.siteLights))light.dispose()
+    if(this.siteLights)for(const light of Object.values(this.siteLights)){
+      light.removeFromParent()
+      light.dispose()
+    }
     this.ground.dispose()
     this.pad.dispose()
     this.metal.dispose()

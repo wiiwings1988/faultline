@@ -2,6 +2,8 @@
 
 [62 款名称](items.json)沿用[地貌制作目录](../../../../../docs/maps/terrain-art/production/catalog.json)的 D01–D21。源为离线参数化几何，输出 [nature.glb](../../../../../assets/environment/atlas/01/nature.glb)。工程不需要外部图像、第三方模型或运行时脚本。
 
+2026-12-27 · [本轮精修范围](../../../../../docs/maps/terrain-art/Rock-Wear.md)。调整植株叶脉与分叉、花瓣、兽骨断口及巢穴内外层。岩顶与侧壁在共位顶点按夹角过渡法线，保留两套 UV 和独立冰棱。同步重建依赖冠叶的过渡包。本轮只构建，尚未实测。
+
 ## 重建
 
 在项目根目录使用 Python 3.14.3、NumPy 2.5.2、SciPy 1.18.0、Pillow 12.2.0。先用独立 Python 环境准备依赖，再运行以下命令。脚本在目标目录写入同名临时文件，完成后更新 GLB。

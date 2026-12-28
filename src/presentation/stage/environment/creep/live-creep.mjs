@@ -47,7 +47,7 @@ import {
   vec3,
   vec4,
 } from 'three/tsl'
-import {CREEP_CELL, D, coastalWalkable, hasRelief, mapSize, stormRegion} from '../../../../domain/shared.ts'
+import {CREEP_CELL, D, HZ, coastalWalkable, hasRelief, mapSize, stormRegion} from '../../../../domain/shared.ts'
 import {CreepState} from './state.ts'
 import {groundSnow} from '../terrain/snowpack.ts'
 import {disposeTree} from '../resources.mjs'
@@ -463,6 +463,33 @@ function buildLiveCreepHelpers(u) {
   })
 
   return {creepRim, creepCovers, sampleVascularField, evalVascularWithFlow, liveTissueHeight, pixelRelief, rainReliefB, snowPatchesB}
+}
+
+// Each chunk starts as an indexed PlaneGeometry with contiguous Float32
+// attributes. Preserve Three's triangle order and round after every face
+// addition so a shared edge keeps exactly the same vertex normals.
+function fitCreepChunk(geo, relief, centerX, centerZ) {
+  const p = geo.attributes.position.array
+  for (let i = 0; i < p.length; i += 3) {
+    p[i+1] = relief.heightAt(centerX + p[i], centerZ + p[i+2])
+  }
+  const index = geo.index.array, n = geo.attributes.normal.array
+  n.fill(0)
+  for (let i = 0; i < index.length; i += 3) {
+    const a = index[i]*3, b = index[i+1]*3, c = index[i+2]*3
+    const ux = p[c]-p[b], uy = p[c+1]-p[b+1], uz = p[c+2]-p[b+2]
+    const vx = p[a]-p[b], vy = p[a+1]-p[b+1], vz = p[a+2]-p[b+2]
+    const x = uy*vz-uz*vy, y = uz*vx-ux*vz, z = ux*vy-uy*vx
+    n[a] += x; n[a+1] += y; n[a+2] += z
+    n[b] += x; n[b+1] += y; n[b+2] += z
+    n[c] += x; n[c+1] += y; n[c+2] += z
+  }
+  for (let i = 0; i < n.length; i += 3) {
+    const x = n[i], y = n[i+1], z = n[i+2]
+    const s = 1 / (Math.sqrt(x*x + y*y + z*z) || 1)
+    n[i] = x*s; n[i+1] = y*s; n[i+2] = z*s
+  }
+  geo.attributes.normal.needsUpdate = true
 }
 
 /**
@@ -902,6 +929,24 @@ export class LiveCreep {
     for (const chunk of this.chunks.values()) chunk.mesh.visible = false
   }
 
+  // Shoreline and texture storage depend only on the map, not on explored
+  // terrain. Never infer a source, touch visibility or advance creep here.
+  prewarmShore(frame) {
+    if (this.hasData || (frame?.aiRace !== 'zerg' && frame?.playerRace !== 'zerg')) return
+    const {width, height} = mapSize(this.map)
+    const cols = Math.max(1, Math.ceil(width / CREEP_CELL))
+    const rows = Math.max(1, Math.ceil(height / CREEP_CELL))
+    // Keep larger custom layouts on demand.
+    if (cols * rows > 65536) return
+    this.cell = CREEP_CELL
+    this.privateEnsureBuffers(cols, rows)
+    if (width >= CHUNK_WORLD && height >= CHUNK_WORLD) this.prepareChunkPlane()
+  }
+
+  prepareChunkPlane() {
+    return this.chunkPlane ??= new T.PlaneGeometry(CHUNK_WORLD, CHUNK_WORLD, CHUNK_SEG, CHUNK_SEG).rotateX(-Math.PI / 2)
+  }
+
   privateEnsureBuffers(cols, rows) {
     const upsample = cols * rows <= 8192 ? 4 : 2 // 8 world units/texel on 2560x1664, 16 on 8192x8192
     const texCols = cols * upsample
@@ -1070,9 +1115,11 @@ export class LiveCreep {
       return
     }
 
-    const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
+    // Use the same match clock as the interpolated surface update. Pausing
+    // the game must not age a pending upload or advance creep independently.
+    const now = (frame.tick ?? 0) * 1000 / HZ
     const structural = !this.hasData || signature !== this.lastPadSignature || snap.cols !== this.cols || snap.rows !== this.rows
-    if (!structural && now - this.lastBuildAt < 220) {
+    if (!structural && now >= this.lastBuildAt && now - this.lastBuildAt < 220) {
       this.pendingBuild = {snap, pads, signature, frame, gmPreview}
       this.syncSources(frame, gmPreview)
       return
@@ -1188,18 +1235,12 @@ export class LiveCreep {
         if (spanX <= 0 || spanZ <= 0) continue
         const segX = Math.max(8, Math.round((spanX / CHUNK_WORLD) * CHUNK_SEG))
         const segZ = Math.max(8, Math.round((spanZ / CHUNK_WORLD) * CHUNK_SEG))
-        const geo = new T.PlaneGeometry(spanX, spanZ, segX, segZ).rotateX(-Math.PI / 2)
+        const geo = spanX === CHUNK_WORLD && spanZ === CHUNK_WORLD
+          ? this.prepareChunkPlane().clone()
+          : new T.PlaneGeometry(spanX, spanZ, segX, segZ).rotateX(-Math.PI / 2)
         const centerX = x0 + spanX * 0.5
         const centerZ = z0 + spanZ * 0.5
-        if (relief) {
-          const pos = geo.attributes.position
-          for (let i = 0; i < pos.count; i++) {
-            const wx = centerX + pos.getX(i)
-            const wz = centerZ + pos.getZ(i)
-            pos.setY(i, relief.heightAt(wx, wz))
-          }
-          geo.computeVertexNormals()
-        }
+        if (relief) fitCreepChunk(geo, relief, centerX, centerZ)
         const mesh = new T.Mesh(geo, this.material)
         mesh.position.set(centerX, 0, centerZ)
         mesh.receiveShadow = true
@@ -1218,7 +1259,7 @@ export class LiveCreep {
 
   update(time, settings, poses, surface, camera = null, selected = null) {
     if (this.pendingBuild) {
-      const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
+      const now = time * 1000
       if (now - this.lastBuildAt >= 220) {
         const b = this.pendingBuild
         this.commitBuild(b.snap, b.pads, b.signature, b.frame, b.gmPreview, now)
@@ -1279,6 +1320,8 @@ export class LiveCreep {
     if (this.disposed) return
     this.disposed = true
     this.clearChunks()
+    this.chunkPlane?.dispose()
+    this.chunkPlane = null
     this.root.removeFromParent()
     this.depthMaterial?.dispose()
     this.material.dispose()

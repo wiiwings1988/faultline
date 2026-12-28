@@ -51,8 +51,8 @@ export function ghostCoverage(c: CanvasRenderingContext2D, units: readonly Entit
   c.restore()
 }
 
-export function ghostPreview(c: CanvasRenderingContext2D, selection: readonly Entity[], cursor: Pos, px: number): void {
-  const casters = selection.filter(e => friendlyGhost(e) && e.ghostKit && !e.ghost)
+export function ghostPreview(c: CanvasRenderingContext2D, selection: readonly Entity[], cursor: Pos, px: number, selfTeam = 0): void {
+  const casters = selection.filter(e => friendlyGhost(e, selfTeam) && e.ghostKit && !e.ghost)
   const direction = ghostDirection(casters, cursor.x, cursor.y)
   if (direction === undefined) return
   c.save()

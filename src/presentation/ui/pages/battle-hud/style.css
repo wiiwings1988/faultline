@@ -242,6 +242,17 @@
   background:rgba(2,7,4,0.86);
   border:1px solid rgba(132,168,118,0.28);
 }
+#hud .hud-modal .pause-quality-presets {
+  flex-wrap:wrap;
+}
+#hud .hud-modal .pause-quality-presets .pause-sg-seg {
+  display:grid;
+  grid-template-columns:repeat(6,minmax(0,1fr));
+  width:min(276px,100%);
+}
+#hud .hud-modal .pause-dialog .pause-quality-presets .pause-sg-seg button.pause-sg-btn {
+  padding:0 3px;
+}
 #hud .hud-modal .pause-dialog .pause-sg-seg button.pause-sg-btn {
   min-height:26px;
   padding:0 10px;

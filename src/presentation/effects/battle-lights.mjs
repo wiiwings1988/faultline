@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {LightScheduler} from './light-scheduler.mjs'
 import {PointLightNode} from 'three/webgpu'
 import {If} from 'three/tsl'
 
@@ -83,6 +84,24 @@ export class BattlefieldLightPool {
   #lights = []
   #slots = []
   #frameCursor = 0
+  #scheduler = new LightScheduler()
+  #enabled = false
+
+  get enabled(){return this.#enabled}
+  configure(enabled,tier){
+    if(this.#enabled!==enabled)this.reset()
+    this.#enabled=enabled
+    this.#scheduler.setTier(tier)
+  }
+  near(x,y,z,r){return this.#scheduler.inView(x,y,z,r)}
+  setView(bounds){this.#scheduler.setView(bounds)}
+  offer(x,y,z,color,intensity,radius,group,key){
+    if(this.#enabled)this.#scheduler.offer(x,y,z,color,intensity,radius,group,key)
+  }
+  stats(){
+    if(this.#enabled)return {enabled:true,...this.#scheduler.stats()}
+    return {enabled:false,active:this.#lights.filter(l=>l.intensity>0).length,extra:0,groups:[]}
+  }
 
   constructor(scene) {
     installPointLightZeroGuard()
@@ -110,6 +129,7 @@ export class BattlefieldLightPool {
 
   /** Spawn a short-lived detonation / muzzle / impact illumination flash in match time. */
   flash(x, y, z, colorHex, peakIntensity, radius, time, duration = 0.30) {
+    if(this.#enabled)return this.#scheduler.flash(x,y,z,colorHex,peakIntensity,radius,time,duration)
     if (peakIntensity <= 0.05 || radius <= 1) return
     // Reserve last 2 slots preferentially for continuous frame lights (Firebat / Medic) unless needed
     let bestIdx = -1
@@ -143,7 +163,9 @@ export class BattlefieldLightPool {
   }
 
   /** Emit a single-frame continuous light (e.g. active Firebat flamethrower stream or Medic beam). */
-  pulseFrame(x, y, z, colorHex, intensity, radius) {
+  pulseFrame(x, y, z, colorHex, intensity, radius, group='action', key=null) {
+    if(this.#enabled)return this.offer(x,y,z,colorHex,intensity,radius,group,key)
+    if(group!=='action')return
     if (intensity <= 0.05 || radius <= 1) return
     // Prefer dedicated tail slots [6, 7] first, then borrow any idle transient slot [0..5] for multi-Firebat flame walls
     const n = this.#frameCursor++
@@ -171,6 +193,7 @@ export class BattlefieldLightPool {
   }
 
   update(time) {
+    if(this.#enabled)return this.#scheduler.update(time,this.#lights)
     this.#frameCursor = 0
     for (let i = 0; i < POOL_SIZE; i++) {
       const s = this.#slots[i]
@@ -219,6 +242,7 @@ export class BattlefieldLightPool {
   }
 
   reset() {
+    this.#scheduler.reset()
     this.#frameCursor = 0
     for (let i = 0; i < POOL_SIZE; i++) {
       this.#slots[i].active = false

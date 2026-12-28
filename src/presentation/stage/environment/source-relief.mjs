@@ -139,7 +139,9 @@ function charts(ground,data,undo){
     return texture.image.data
   }
   const f=edit(field),s=edit(shore)
-  for(let k=0;k<bed.length;k++){
+  const edits=data.edits
+  for(let n=0;n<(edits?.length??bed.length);n++){
+    const k=edits?edits[n]:n
     if(!relief[k])continue
     const p=k*4,y=bed[k]
     f[p+1]=0
@@ -150,10 +152,59 @@ function charts(ground,data,undo){
   }
 }
 
+// storm/ground.mjs emits regular terraces in row-major order. A seat changes
+// its own vertices and the four neighbours used by the finite differences.
+// Intersect each block separately so both copies of a seam are refreshed.
+// Irregular border strips and authored surveys keep the general mesh path.
+function fitTerrace(mesh,data,undo){
+  const source=mesh.geometry,p=source.attributes.position,last=p.count-1
+  const x0=p.getX(0)/step,z0=p.getZ(0)/step
+  const x1=p.getX(last)/step,z1=p.getZ(last)/step
+  const width=x1-x0+1
+  if(width<1||width*(z1-z0+1)!==p.count||x0<0||z0<0||x1>data.w||z1>data.h)return false
+  const {bed,relief,index,rows}=data
+  let copy
+  for(let j=z0;j<=z1;j++){
+    const row=rows[j]
+    if(!row)continue
+    for(const i of row){
+      if(i<x0||i>x1)continue
+      if(!copy){
+        copy=source.clone()
+        mesh.geometry=copy
+        undo.push(()=>{mesh.geometry=source;copy.dispose()})
+      }
+      const a=(j-z0)*width+i-x0,k=index(i,j)
+      const {position,normal,driftRoom}=copy.attributes
+      position.setY(a,bed[k])
+      if(relief[k]===2)driftRoom.setX(a,0)
+      const dx=bed[index(i-1,j)]-bed[index(i+1,j)]
+      const dz=bed[index(i,j-1)]-bed[index(i,j+1)]
+      const len=Math.hypot(dx,step*2,dz)
+      normal.setXYZ(a,dx/len,step*2/len,dz/len)
+    }
+  }
+  if(copy){
+    copy.computeBoundingSphere()
+    copy.boundingSphere.radius+=30
+  }
+  return true
+}
+
 function adjust(mesh,ground,data,waterMaterial,undo){
   const {w,h,bed,relief,level,index}=data
   const source=mesh.geometry,water=!!source.attributes.current
   if(data.local&&water)return
+  const ready=data.local&&data.pending?.get(mesh)
+  if(ready&&ready.source===source){
+    data.pending.delete(mesh)
+    if(ready.geometry!==source){
+      mesh.geometry=ready.geometry
+      undo.push(()=>{mesh.geometry=source;ready.geometry.dispose()})
+    }
+    return
+  }
+  if(data.local&&mesh.name==='storm.terrace'&&fitTerrace(mesh,data,undo))return
   const src=source.attributes.position
   const at=a=>index(src.getX(a)/step,src.getZ(a)/step)
   const inside=a=>src.getX(a)>=0&&src.getX(a)<=w*step&&src.getZ(a)>=0&&src.getZ(a)<=h*step
@@ -240,16 +291,27 @@ export function landmarkRelief(region,seats){
   return {
     heightAt:(x,z)=>active?.heightAt(x,z)??region.heightAt(x,z),
     restore(){active?.restore();active=null},
-    apply(ground){
-      if(active)return
+    // A pending style must sample its own seats before replacing the live
+    // terrain. Inputs refer to the unmodified render lattice.
+    prepare(terraces){
+      if(!seats.length)return null
       const w=region.size.width/step,h=region.size.height/step
       const bed=new Float32Array((w+1)*(h+1)),relief=new Uint8Array(bed.length)
       const level=region.fieldAt(0,0).water
+      const edits=[],rows=[]
+      function touch(i,j){
+        if(i<0||j<0||i>w||j>h)return
+        const row=rows[j]??=new Set()
+        row.add(i)
+      }
+      function dry(x,z){
+        const q=region.fieldAt(x,z)
+        return !q.walk&&!q.flooded&&!q.ramp&&q.bed>q.water+2
+      }
       // Copy the existing render lattice. No map-wide reseeding or
       // duplicate calls into the pathfinding survey on a style change.
-      for(const mesh of ground.root.children){
-        if(mesh.name!=='storm.terrace')continue
-        const p=mesh.geometry.attributes.position
+      for(const {geometry} of terraces){
+        const p=geometry.attributes.position
         for(let i=0;i<p.count;i++)bed[p.getZ(i)/step*(w+1)+p.getX(i)/step]=p.getY(i)
       }
       for(const {x,z,radius,top} of seats){
@@ -258,17 +320,54 @@ export function landmarkRelief(region,seats){
           for(let i=Math.max(0,Math.floor((x-reach)/step));i<=Math.min(w,(x+reach)/step);i++){
             const X=i*step,Z=j*step,k=j*(w+1)+i,d=Math.hypot(X-x,Z-z)
             if(d>=reach||region.walkable({x:X,y:Z},24))continue
-            if(![-8,8].every(a=>[-8,8].every(b=>{
-              const q=region.fieldAt(X+a,Z+b)
-              return !q.walk&&!q.flooded&&!q.ramp&&q.bed>q.water+2
-            })))continue
+            if(relief[k]!==2){
+              if(!dry(X-8,Z-8)||!dry(X-8,Z+8)||!dry(X+8,Z-8)||!dry(X+8,Z+8))continue
+              edits.push(k)
+              touch(i,j);touch(i-1,j);touch(i+1,j);touch(i,j-1);touch(i,j+1)
+            }
             bed[k]=T.MathUtils.lerp(top-.45,bed[k],T.MathUtils.smoothstep(d,radius+step,reach))
             relief[k]=2
           }
         }
       }
-      active=fittedSurface(bedData(w,h,bed,relief,level,region))
-      active.apply(ground)
+      if(!edits.length)return null
+      const data={...bedData(w,h,bed,relief,level,region),edits,rows}
+      const fit=fittedSurface(data)
+      return {
+        heightAt:fit.heightAt,restore:fit.restore,
+        async prepareGeometry(yieldFrame,shouldYield){
+          // Never clone the outgoing seat-adjusted mesh. The original
+          // geometry handle is checked again during the atomic handover.
+          data.pending=new Map()
+          for(const {mesh,geometry:source} of terraces){
+            if(shouldYield())await yieldFrame()
+            const part={source,geometry:source},undo=[]
+            try{
+              if(fitTerrace(part,data,undo))data.pending.set(mesh,part)
+            }catch(error){
+              undo.pop()?.()
+              throw error
+            }
+          }
+        },
+        disposePending(){
+          if(!data.pending)return
+          for(const {source,geometry} of data.pending.values())if(geometry!==source)geometry.dispose()
+          data.pending=null
+        },
+        apply(ground){
+          fit.apply(ground)
+          edits.length=0
+          rows.length=0
+        },
+      }
+    },
+    apply(ground,prepared){
+      if(active||!seats.length)return
+      active=prepared===undefined
+        ?this.prepare(ground.root.children.filter(n=>n.name==='storm.terrace'))
+        :prepared
+      active?.apply(ground)
     }
   }
 }

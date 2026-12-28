@@ -1,6 +1,50 @@
 """D22–29. Wet works, quarry entrances and twin-crescent shrines."""
 from forge import *
 
+def seated_skin(rows,col,plate=False):
+    """Convex fitting embedded in a solid seat. Keep its top and all sides."""
+    n=len(rows[0])
+    faces=[]
+    for j in range(len(rows)-1):
+        for i in range(n):
+            p=j*n+i;q=j*n+(i+1)%n
+            faces.extend(((p,p+n,q),(q,p+n,q+n)))
+    k=(len(rows)-1)*n
+    faces.extend((k,k+i+1,k+i) for i in range(1,n-1))
+    emit([p for row in rows for p in row],faces,col,plate)
+
+def seated_plate(x,y,z,w,h,d,col,cut=0,bev=0):
+    rows=[outline(x,y,z,w,d,cut),outline(x,y+h-bev,z,w,d,cut)]
+    if bev:rows.append(outline(x,y+h,z,w-2*bev,d-2*bev,cut))
+    seated_skin(rows,col,True)
+
+def seated_head(x,y,z,r,h,col,n=6):
+    seated_skin([[(x+r*cos(t),v,z+r*sin(t)) for t in loop(n)] for v in (y,y+h)],col)
+
+def grate_bar(x,y,z,w,h,d,col,e,back=False):
+    # Extrude the two long bevels as a single section. The end faces
+    # remain visible where a drain tooth has broken away from the frame.
+    u=w/2
+    section=[(-u,0),(-u,h-e),(-u+e,h),(u-e,h),(u,h-e),(u,0)]
+    skin([[(x+a,y+b,z+c) for a,b in section] for c in (-d/2,d/2)],col,True,back,True)
+
+def bent_lead(points,r,col):
+    # A continuous hexagonal jacket. Carry the section round each bend
+    # so only the two cut ends, not every span, need end caps.
+    path=np.asarray(points,dtype=float)
+    span=np.diff(path,axis=0)
+    span/=np.linalg.norm(span,axis=1)[:,None]
+    rows=[];axis=np.array(X,dtype=float)
+    for i,p in enumerate(path):
+        tangent=span[max(i-1,0)]+span[min(i,len(span)-1)]
+        tangent/=np.linalg.norm(tangent)
+        if abs(tangent@axis)>.97:axis=np.eye(3)[np.argmin(abs(tangent))]
+        side=np.cross(axis,tangent)
+        side/=np.linalg.norm(side)
+        axis=np.cross(tangent,side)
+        rows.append([p+r*(axis*cos(a)+side*sin(a)) for a in loop(6)])
+    skin(rows,col)
+
 def ruin(x,y,z,w,h,d,stone='granite',damage=.11):
     rng=randoms()
     rows=[]
@@ -25,12 +69,24 @@ def build22(v):
         B(0,4,0,57,2,105,'black',4)
         for i in range(17):
             z=i*6-48
-            B(0,5,z,52,4,2.8,'iron',.55,.4)
+            # A pair of cracked slats has lost a tooth at the right seat.
+            if i in (4,5):
+                edge=16 if i==4 else 10
+                with pose((edge-26)*.5,5,z,a=90):grate_bar(0,0,0,2.8,4,edge+26,'iron',.4)
+                with pose(24,5,z,a=90):grate_bar(0,0,0,2.8,3.1,4,'oxide',.4)
+                B(edge,5.3,z,2,2.8,2.1,'rust',.4)
+            else:
+                with pose(0,5,z,a=90):grate_bar(0,0,0,2.8,4,52,'iron',.4)
         for x in [-28,0,28]:
-            B(x,5,0,3.1,5,104,'edge',1,.33)
-            for z in (-48,0,48):C(x,10,z,1.12,.8,'coal',n=6)
+            grate_bar(x,5,0,3.1,5,104,'edge',.33,True)
+            for z in (-48,0,48):seated_head(x,9.9,z,1.12,.9,'coal')
         for i in sides:
             B(i*21,8.6,0,5,2,5,'paint',1)
+            B(i*15,5.9,0,2.7,1.2,99,'oxide')
+            for z in [-46,46]:
+                B(i*24,8.8,z,5.8,1.35,8,'lead',1)
+                B(i*24,10,z,3,.42,4,'sand')
+            B(0,5.4,i*51,52,2.5,2.5,'lead',.7,.39)
         nozzle('drain',(12,9.25,9))
         return
     w=87 if v==2 else 68
@@ -41,16 +97,38 @@ def build22(v):
         r=21 if v==1 else 16
         with pose(x,29,0,b=90):
             C(0,1,0,r,2,'black')
+            # Continuous bore. The back two collars need no inner wall
+            # where they sit in the pipe's solid jacket.
             R(0,1,0,r+2,18,6,'oxide')
-            for z in [2,15,22]:R(0,z,0,r+4,4,7,'copper' if z==15 else 'iron')
-            R(0,26,0,r+2,1.8,5,'edge')
-            bolts(0,26,0,r+2,10,1.15)
+            for z in (2,15):
+                rev(0,z,0,[(r+1,0),(r+4,0),(r+4,4),(r+.9,4)],'copper' if z==15 else 'iron',16,False)
+            R(0,22,0,r+4,4,7,'iron')
+            # Continue the bore across the exposed gap between the two
+            # flanges. The recessed strainer has its own seat and crossbar.
+            R(0,18.8,0,r+1.2,3.5,4.5,'lead')
+            R(0,16.8,0,r-3,2.5,2.3,'seal')
+            B(0,17.3,0,2*r-7,1.8,2.4,'rust',.5)
+            rev(0,25.9,0,[(r+2,0),(r+2,1.2),(r+1.35,1.9),(r-2.6,1.9),
+                         (r-3.6,1.15),(r-3.6,0),(r-2.8,0)],'edge',16,False)
+            for t in loop(10,pi/10):seated_head((r-.55)*cos(t),27.7,(r-.55)*sin(t),1.38,1,'lead')
             for i in range(-2,3):
                 h=((r-3)**2-(4*i)**2)**.5
-                B(4*i,18,0,1.45,2,2*h,'lead')
-        for i in sides:B(x+i*12,4,25,3,8,21,'seal')
+                grate_bar(4*i,18,0,1.75,2.3,2*h,'oxide' if i==1 else 'iron',.22,True)
+        # Split yellow shroud, bolted pipe feet and an oxide tide mark.
+        arc(x,29,25.95,r+3.75,1.4,.8,39,87,'paint',4)
+        arc(x,29,25.95,r+3.75,1.4,.8,97,128,'paint',3)
+        arc(x,29,27.9,r-2.5,1.4,.48,229,300,'rust',6)
+        for i in sides:
+            B(x+i*12,4,25,3,8,21,'seal')
+            seated_plate(x+i*12,4.35,26,6.8,2.9,13,'lead',1.2,.45)
+            seated_head(x+i*12,7.15,31,1.55,1.2,'bronze')
+            bar((x+i*12,6,27),(x+i*(r-4),18,16),3.6,'iron')
         nozzle('pipe'+str(x),(x,29,28),(0,.12,1))
-    B(0,54,-16,w+3,5,30,'plate',3,.7)
+    B(0,54,-16,w+3,3.8,30,'plate',3,.7)
+    for s in sides:
+        seated_plate(s*w*.235,57.65,-16,w*.44,1.35,22,'iron',2,.4)
+        Face(s*(w*.5-4),31,1.8,4,31,3,'lead',1)
+        B(s*w*.235,58.8,-11,w*.29,.18,1.5,'seal')
     for i in sides:Face(i*(w*.5-5),49,3.5,3,4,3,'signal')
 
 def build23(v):
@@ -131,6 +209,39 @@ def build25(v):
             Face(s*18,56,17,16,2,2,'cool')
     B(0,72,6,88,12,28,'iron',5,1)
     stripe(0,78,21,46,6,7)
+    # Broken jambs and the inset load path from the header to its shoes.
+    # Add these after the seeded masonry and rubble so every fracture in
+    # the existing silhouette stays in the same place.
+    B(0,70.5,8,72,2.8,21,'seal',2)
+    for s in sides:
+        taper(s*39,2,16,15,16,16,10,11,'lead',-s*2,2.5)
+        Face(s*36,60,21.4,10,21,4.2,'lead',2)
+        Face(s*36,52,23.6,9,3,1.6,'bronze')
+        Face(s*31,78,20.6,10,9,3,'navy',1.6)
+        rod((s*31,78,22),(s*31,78,24),2.6,'edge',n=6)
+        # Sheared rock scales on two different bedding planes.
+        with pose(52*s,17 if s>0 else 37,22,r=-s*12):
+            taper(0,0,0,19,12,5,10,3,'ash',s*3,1.5)
+            taper(-s*5,11,0,9,6,4,4,2,'slate',s*2,1)
+        if v==1:
+            Face(s*29,12,14,12,11,3,'lead',2)
+            Face(s*29,62,14,12,11,3,'iron',2)
+            for y in (12,62):rod((s*29,y,15),(s*29,y,18),2.4,'rust',n=6)
+            bar((s*9,3,8),(s*9,20 if s<0 else 13,8),2.8,'rust')
+        else:
+            # Armoured door leaves overlap the centre seal. Keep their
+            # illuminated slit and the original clearance to the lintel.
+            Face(s*29,35,14,4.6,54,3.5,'iron',1.3)
+            for y in (18,51):
+                Face(s*30,y,17,9,7,5,'bronze',1)
+                rod((s*30,y-4,19),(s*30,y+4,19),2,'lead',n=6)
+            Face(s*14,10,11,23,7,3,'oxide',1)
+            Face(s*13,63,12,20,3,2,'edge')
+    if v==2:
+        Face(0,36,11,3,65,4,'seal')
+        Face(0,41,18,16,12,4,'iron',2)
+        Face(0,41,20,9,7,2,'coal',1)
+        bar((-3,39,21),(3,43,21),2.3,'paint')
 
 def build26(v):
     if v==1:
@@ -141,6 +252,17 @@ def build26(v):
         R(0,29,0,19,4,3,'bronze',12)
         ruin(0,60,0,29,16,30,'ash',.85)
         rubble(0,0,8,34)
+        # One missing sector in the cornice exposes the shaft beneath.
+        with pose(0,18,0,b=90):
+            arc(0,0,0,22,4,3,12,198,'slate',10)
+            arc(0,0,0,21,4,3,212,331,'lime',7)
+        R(0,27,0,19.7,2.4,3,'basalt',12)
+        R(0,33,0,19.3,1.7,3,'patina',12)
+        with pose(0,58,0,b=90):
+            arc(0,0,0,17.5,4,4,-32,90,'ash',5)
+            arc(0,0,0,18,4,6,105,273,'granite',7)
+        taper(-8,53,12,10,9,5,6,3,'slate',3,1.2)
+        taper(7,7,19,13,8,9,8,6,'ash',-2,2)
     elif v==2:
         for i,n in enumerate([4,2,2,1]):
             for j in range(n):
@@ -149,12 +271,25 @@ def build26(v):
         Face(-33,33,14,23,8,6,'slate',1)
         for i in range(3):B(-41+8*i,31,17,4,4,2,'bronze')
         rubble(38,2,6,22)
+        for x,y in [(-38,14),(-32,46),(-13,14),(10,14)]:
+            taper(x,y,14,19,3.5,3,16,2,'basalt',-1,1)
+        taper(-27,3,15,20,9,7,14,4,'slate',2,1.4)
+        with pose(-8,18,14,r=-26):B(0,0,0,5,12,4,'lime',1.5,.6)
     else:
         with pose(-43,20,0,b=90,r=-75):
             C(0,0,0,17,88,'granite',13,10)
             for y in [0,9,51,78]:C(0,y,0,21 if y<10 else 17,6,'ash',n=10)
         rubble(-27,-7,7,26)
         ruin(37,0,17,24,21,23,'slate',.26)
+        with pose(-43,20,0,b=90,r=-75):
+            # The surviving flutes lie along the fallen column's own axis.
+            # Vary the broken ends independently of the angular stone bed.
+            for a,end in [(-20,46),(-55,38),(-92,44),(-128,30),(-164,47)]:
+                t=radians(a)
+                rod((16*cos(t),14,16*sin(t)),(15*cos(t),end,15*sin(t)),2.5,'lime',1.2,5)
+            R(0,48.8,0,16.9,2.5,3,'basalt',10)
+            R(0,56.8,0,16.2,2.3,2.5,'patina',10)
+            with pose(0,74,0,b=90):arc(0,0,0,16,4,5,20,152,'slate',7)
 
 def build27(v):
     if v==1:
@@ -169,7 +304,22 @@ def build27(v):
                 B(x*34,13,z*31,12,17,12,'ash',2)
                 B(x*34,30,z*31,10,3,10,'bronze',2)
         B(0,32,0,34,1.2,34,'patina',6)
-        B(0,33,0,26,1,26,'slate',5)
+        B(0,33,0,26,.55,26,'basalt',5)
+        # A recessed broken seal on the top step. The stone keys stand
+        # just proud of the centre, within the surviving corner caps.
+        with pose(0,33.65,0,b=90):
+            arc(0,0,0,11,2.7,.7,18,143,'bronze',7)
+            arc(0,0,0,11,2.7,.7,192,303,'patina',6)
+        with pose(0,33.4,0,a=45):B(0,0,0,7,.6,7,'lime',1)
+        for s in sides:
+            B(s*22,31.4,0,6,1.35,35,'ash',1.5,.38)
+            for z in sides:
+                B(s*34,25,z*31,13,2.8,13,'basalt',2)
+                B(s*34,28,z*31,13,2,13,'granite',2)
+                B(s*18,15,z*34,17,1.5,4,'slate',1)
+            B(s*9,23,28,16,2.3,5,'ash',1.3,.42)
+            B(s*10,15,35,18,2.1,6,'granite',1,.42)
+            B(s*11,7,42,20,2.2,6,'ash',1.2,.4)
     else:
         for x in [-24,23]:
             ruin(x,0,0,47,12,65,'slate')

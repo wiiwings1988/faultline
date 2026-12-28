@@ -185,6 +185,7 @@ class Decoration {
 
 export class AmbientLayer {
   list=[]
+  beacons=[]
   constructor(space,wind,preview=false){
     this.space=space
     this.wind=wind
@@ -192,11 +193,40 @@ export class AmbientLayer {
     for(const object of preview?[space]:space.children){
       const prop=new Decoration(object,preview)
       if(prop.gestures.length)this.list.push(prop)
+      // Keep actual lamp sockets only. Do not invent a light at the centre
+      // of every building, rock or canopy.
+      for(const gesture of prop.gestures)for(const joint of gesture.joints){
+        if(joint.kind!=='glow'||!joint.source?.emissive||!joint.node.geometry)continue
+        const {geometry}=joint.node
+        if(!geometry.boundingBox)geometry.computeBoundingBox()
+        this.beacons.push({object,node:joint.node,local:geometry.boundingBox.getCenter(new T.Vector3()),world:new T.Vector3()})
+      }
     }
     this.active=this.list.length>0
     this.hasSpores=this.list.some(prop=>prop.spores)
     this.hasParticles=this.list.some(prop=>prop.emits)
     if(this.hasParticles)this.particles=new DecorationParticles(space)
+  }
+  lightRain(slot,camera,rain){
+    if(!slot||rain<.02||camera.fit||!this.beacons.length)return
+    const {x,y,w,h}=camera.bounds()
+    let pick,first=Infinity,next=Infinity
+    for(const lamp of this.beacons){
+      if(!lamp.object.visible||!lamp.node.visible)continue
+      const p=lamp.node.localToWorld(lamp.world.copy(lamp.local))
+      const d=Math.max(Math.abs((p.x-x)/w-.5),Math.abs((p.z-p.y/Math.tan(.7)-y)/h-.5))
+      if(d<first){next=first;first=d;pick=lamp}
+      else if(d<next)next=d
+    }
+    if(!pick||first>=.55)return
+    const {emissive,emissiveIntensity}=pick.node.material
+    const brightness=Math.max(emissive.r,emissive.g,emissive.b)
+    if(brightness<=.001)return
+    slot.position.copy(pick.world)
+    slot.color.copy(emissive).multiplyScalar(1/brightness)
+    slot.distance=72
+    slot.intensity=920*rain*Math.min(1,brightness*emissiveIntensity)*
+      (1-ease(first,.39,.55))*ease(next-first,0,.06)
   }
   update(time){
     const previous=this.playing

@@ -42,6 +42,8 @@ export const STAGE_LIGHT_UNIFORMS = Object.freeze({
   sunColor: uniform(new T.Color(0xffedd5)),
   sunIntensity: uniform(2.31),
   sunGain: uniform(1.0),
+  daylight: uniform(0),
+  exteriorShade: uniform(0),
   rimDir: uniform(new T.Vector3(50, 50, -100).normalize()),
   rimColor: uniform(new T.Color(0xbadfff)),
   rimIntensity: uniform(1.2),
@@ -55,8 +57,10 @@ export const STAGE_LIGHT_UNIFORMS = Object.freeze({
 
 const _tmpDir = new T.Vector3()
 
-export function syncStageLights(lighting) {
+export function syncStageLights(lighting, receiverSky) {
   if (!lighting) return
+  STAGE_LIGHT_UNIFORMS.daylight.value = lighting.daylight ?? 0
+  STAGE_LIGHT_UNIFORMS.exteriorShade.value = lighting.exteriorShade ?? 0
   if (lighting.key) {
     _tmpDir.copy(lighting.key.position).sub(lighting.key.target.position)
     if (_tmpDir.lengthSq() > 1e-6) STAGE_LIGHT_UNIFORMS.sunDir.value.copy(_tmpDir.normalize())
@@ -84,7 +88,9 @@ export function syncStageLights(lighting) {
   if (lighting.sky) {
     STAGE_LIGHT_UNIFORMS.skyColor.value.copy(lighting.sky.color)
     STAGE_LIGHT_UNIFORMS.groundColor.value.copy(lighting.sky.groundColor)
-    STAGE_LIGHT_UNIFORMS.skyIntensity.value = lighting.sky.intensity
+    // Used only by extractCombatPointLight. The irradiance subtracted there
+    // includes broad environment light, beyond the physical sky's diffuse BRDF.
+    STAGE_LIGHT_UNIFORMS.skyIntensity.value = receiverSky ?? lighting.sky.intensity
   }
 }
 

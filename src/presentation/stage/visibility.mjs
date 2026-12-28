@@ -64,7 +64,7 @@ function sampleBicubicRG(fogMapNode, uvIn, texSize) {
  * on perceptual display-sRGB `sceneCol` (`[0..1]`) right before linear output conversion.
  */
 export function createLoLFogTsl({fogMap, fogTexSize, fogMapSize, fogTime}, filmWorld) {
-  return Fn(([sceneCol, suv, rawDepth, worldPos]) => {
+  return Fn(([sceneCol, suv, rawDepth, worldPos, historyCol = sceneCol]) => {
     const out = sceneCol.toVar()
     // Off-platform pixels look past the floating tactical slab into the 3D orbital skybox.
     If(rawDepth.lessThan(0.9998), () => {
@@ -129,8 +129,10 @@ export function createLoLFogTsl({fogMap, fogTexSize, fogMapSize, fogTime}, filmW
           out.assign(unexploredCol)
         }).Else(() => {
           // Zone 1: Explored Tactical Fog
-          const luma = dot(sceneCol, vec3(0.238, 0.654, 0.108))
-          const desat = mix(sceneCol, vec3(luma), 0.76)
+          // Do not apply the visible-field contrast or split tint again
+          // to the explored ground or use it to drive the shroud rim.
+          const luma = dot(historyCol, vec3(0.238, 0.654, 0.108))
+          const desat = mix(historyCol, vec3(luma), 0.76)
           const nocturnalCurve = pow(max(desat, vec3(0.0)), vec3(1.26))
           const moonTint = mix(vec3(0.22, 0.33, 0.49), vec3(0.29, 0.42, 0.60), billow)
           const exploredCol = nocturnalCurve.mul(moonTint).toVar()
@@ -268,6 +270,7 @@ export class Visibility {
 
   #clearRequested = true
   #snapDecay = false
+  #blurPending = false
   #lastTick = 0
   #historyQueue = []
   #lastSweeps = []
@@ -600,7 +603,7 @@ export class Visibility {
   }
 
   /** Stage 0: Update 60/120 FPS revealer masks and run 2-iteration separable 9-tap Gaussian blur. */
-  draw(renderer, poses, frame, time, nowMs) {
+  draw(renderer, poses, frame, time, nowMs, forceReveal = false) {
     if (!this.mesh || !this.#rawVisionTarget || !this.#rawHistoryTarget || !this.#blurredFogTarget) return
     if (frame) {
       this.#viewerFrame = frame
@@ -630,7 +633,10 @@ export class Visibility {
       }
     }
 
-    const urgent = this.#clearRequested || this.#snapDecay
+    // Do not lose exploration history or leave current vision stale while
+    // revealed. Only the final blur is unobserved. Refresh it on the first
+    // normal draw, even if the camera and all casters are stationary.
+    const urgent = this.#clearRequested || this.#snapDecay || (this.#blurPending && !forceReveal)
     const mustRun = urgent || this.#historyQueue.length > 0
     if (mustRun || castersChanged) {
       this.#decayRemaining = 0.36
@@ -724,6 +730,10 @@ export class Visibility {
         renderer.render(this.#stampScene, this.#passCamera)
       }
 
+      if (forceReveal) {
+        this.#blurPending = true
+        return
+      }
       const invW = 1 / this.#texSize.x
       const invH = 1 / this.#texSize.y
 
@@ -739,6 +749,7 @@ export class Visibility {
       this.#uAxisStep.value.set(0, invH * 1.45)
       renderer.setRenderTarget(this.#blurredFogTarget)
       renderer.render(this.#blurScene, this.#passCamera)
+      this.#blurPending = false
     } finally {
       renderer.setRenderTarget(prevTarget)
       renderer.autoClear = prevAutoClear

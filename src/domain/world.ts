@@ -37,8 +37,8 @@ export class World {
   readonly teamRaces: Sc2Race[] = Array.from({length: MAX_TEAM_SLOTS}, () => 'terran')
   readonly teamSides: number[] = Array.from({length: MAX_TEAM_SLOTS}, (_, i) => i === NEUTRAL_TEAM ? -1 : sideOfTeam(i))
   readonly humanTeams = new Set<number>([0])
-  readonly money: number[] = Array.from({length: MAX_TEAM_SLOTS}, () => 240)
-  readonly gas: number[] = Array.from({length: MAX_TEAM_SLOTS}, () => 0)
+  readonly money: number[]
+  readonly gas: number[]
   readonly kills: number[] = Array.from({length: MAX_TEAM_SLOTS}, () => 0)
   readonly upgrades: Set<string>[] = Array.from({length: MAX_TEAM_SLOTS}, () => new Set<string>())
   readonly sweeps: ActiveSweep[] = []
@@ -105,6 +105,11 @@ export class World {
   ) {
     this.map = map
     this.scenario = scenario
+    // Classic and training maps have two economies even when a side owns
+    // multiple starting bases. SC2 also supports sparse seat IDs and campaigns.
+    const ledgers = scenario === 'sc2' || seats?.length ? MAX_TEAM_SLOTS : 2
+    this.money = Array(ledgers).fill(240)
+    this.gas = Array(ledgers).fill(0)
     this.marauderKit = marauderKit
     this.rosterMode = rosterMode
     this.teamRaces[0] = playerRace
@@ -410,6 +415,7 @@ export class World {
 
   canTarget(viewerTeam: number, target: Actor): boolean {
     if (target.hp <= 0 || target.hidden || target.invulnerable || target.garrisonId !== undefined) return false
+    if (this.scenario === 'sc2' && !target.started && target.team !== viewerTeam) return false
     if (!this.sees(viewerTeam, target)) return false
     if ((target.concealed || target.burrowed) && !this.isDetected(viewerTeam, target)) return false
     return true

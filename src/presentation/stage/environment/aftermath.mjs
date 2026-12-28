@@ -150,42 +150,84 @@ export class Aftermath {
     this.emitting.length=0
     this.fx.update(0,null,this.emitting)
   }
-  arrange(env){
-    if(!this.ready||env.map==='lab')return
-    const map=env.map,layer=env.themes?.active,style=env.themes?.style
-    if(this.map===map&&this.layer===layer)return
-    this.clear()
+  // Decide footprints before building rocks and grass. During a live style
+  // change the incoming terrain is still detached, so sample its own relief.
+  layout(map,style,layer,relief=layer?.relief){
+    const target=relief===layer?.relief?layer:{...layer,relief}
+    const sites=aftermathSites(map,style,target,this.templates)
     const footprints=[]
-    this.map=map
-    this.layer=layer
-    for(const site of aftermathSites(map,style,layer,this.templates)){
-      const {id,size:span,x,y,z,seed,yaw}=site
-      const model=this.sample(id),{size,center,ground}=this.templates.get(id)
-      const root=new T.Group(),scale=Math.min(1.15,span/Math.hypot(size.x,size.z))
+    for(const site of sites){
+      const {id,size:span,x,z,yaw}=site
+      const {size}=this.templates.get(id)
+      const scale=Math.min(1.15,span/Math.hypot(size.x,size.z))
+      site.scale=scale
       const c=Math.cos(yaw),s=Math.sin(yaw),mark=this.stamps.get(id)
       footprints.push({x,z,c,s,rx:size.x*scale*.5+6,rz:size.z*scale*.5+6})
       if(mark.crash){
         const length=mark.width*scale
         footprints.push({x:x-s*length*.28,z:z-c*length*.28,c,s,rx:length*.105,rz:length*.15})
       }
-      root.name='battlefield.'+id
-      root.position.set(x,y,z)
-      root.rotation.y=yaw
-      root.scale.setScalar(scale)
-      model.position.set(-center.x,-ground-.52/scale,-center.z)
-      root.add(model)
-      const stain=groundPrint(mark,this.order,env,site,scale)
-      root.add(stain)
-      this.root.add(root)
-      const emitters=ports(model,scale,seed)
-      const pieces=[stain]
-      model.traverse(n=>{if(n.isMesh)pieces.push(n)})
-      this.items.push({...site,root,pieces,stain,emitters})
-      if(!this.locations.has(id))this.locations.set(id,[])
-      this.locations.get(id).push({x,y:z-(y+(center.y-ground)*scale)/Math.tan(.70),
-        depth:315,encounter:site.encounter})
     }
-    env.surface.props?.setAftermath(footprints)
+    return {sites,footprints,items:[],locations:new Map(),dispose(){
+      for(const item of this.items)item.stain.geometry.dispose()
+      this.items.length=0
+    }}
+  }
+  makeItem(plan,env,site){
+    const {id,x,y,z,seed,yaw,scale}=site
+    const model=this.sample(id),{center,ground}=this.templates.get(id)
+    const root=new T.Group(),mark=this.stamps.get(id)
+    root.name='battlefield.'+id
+    root.position.set(x,y,z)
+    root.rotation.y=yaw
+    root.scale.setScalar(scale)
+    model.position.set(-center.x,-ground-.52/scale,-center.z)
+    root.add(model)
+    const stain=groundPrint(mark,this.order,env,site,scale)
+    root.add(stain)
+    const emitters=ports(model,scale,seed)
+    const pieces=[stain]
+    model.traverse(n=>{if(n.isMesh)pieces.push(n)})
+    plan.items.push({...site,root,pieces,stain,emitters})
+    if(!plan.locations.has(id))plan.locations.set(id,[])
+    plan.locations.get(id).push({x,y:z-(y+(center.y-ground)*scale)/Math.tan(.70),
+      depth:315,encounter:site.encounter})
+  }
+  async prepareLayout(map,style,layer,relief,heightAt,yieldFrame,shouldYield){
+    const plan=this.layout(map,style,layer,relief)
+    const env={map,themes:{active:layer},surfaceHeightAt:relief?.heightAt??heightAt}
+    try{
+      for(const site of plan.sites){
+        if(shouldYield())await yieldFrame()
+        this.makeItem(plan,env,site)
+      }
+      return plan
+    }catch(error){
+      plan.dispose()
+      throw error
+    }
+  }
+  arrange(env,prepared){
+    if(!this.ready||env.map==='lab')return
+    const map=env.map,layer=env.themes?.active,style=env.themes?.style
+    if(this.map===map&&this.layer===layer)return
+    const plan=prepared??this.layout(map,style,layer)
+    if(!prepared){
+      try{
+        for(const site of plan.sites)this.makeItem(plan,env,site)
+      }catch(error){
+        plan.dispose()
+        throw error
+      }
+    }
+    this.clear()
+    this.map=map
+    this.layer=layer
+    this.items=plan.items
+    plan.items=[]
+    this.locations=plan.locations
+    for(const item of this.items)this.root.add(item.root)
+    env.surface.props?.setAftermath(plan.footprints)
   }
   catalog(base){
     if(!this.locations.size)return base

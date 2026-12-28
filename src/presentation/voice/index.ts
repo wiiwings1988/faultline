@@ -38,6 +38,7 @@ export class UnitVoices implements UnitVoicePort {
   private readonly pulsesScratch = new Map<number, number>()
   private readonly ensuredPacks = new Set<string>()
   private pending?: Line
+  private lastSpeaker?: number
   private variants = new Map<readonly VoiceClip[], number>()
   private tick = -1
   private selfTeam = 0
@@ -80,6 +81,7 @@ export class UnitVoices implements UnitVoicePort {
 
   silence() {
     this.pending = undefined
+    this.lastSpeaker = undefined
     this.channel.stop()
     this.clicks = undefined
   }
@@ -176,6 +178,7 @@ export class UnitVoices implements UnitVoicePort {
     const {clips} = line
     const index = this.variants.get(clips) ?? 0
     if (!this.channel.play(owner.id, clips[index], priority[cue])) return
+    this.lastSpeaker = owner.id
     this.variants.set(clips, (index + 1) % clips.length)
     this.last.set(this.cueKey(owner, cue), this.tick)
   }
@@ -254,13 +257,18 @@ export class UnitVoices implements UnitVoicePort {
     }
     const stopUnit = (id: number) => {
       if (this.pending?.owner.id === id) this.pending = undefined
+      if (this.lastSpeaker === id) this.lastSpeaker = undefined
       this.channel.stop(id)
     }
     const leftField = (id: number) => {
       const unit = before.get(id)
       return unit && bunkerSpeakers.has(unit.kind) && !current.has(id)
     }
-    for (const id of before.keys()) if (leftField(id)) stopUnit(id)
+    // A pickup can remove a whole squad at once. Only the radio owner
+    // and an outstanding voice request can need interruption on departure.
+    const departed = this.lastSpeaker !== undefined && leftField(this.lastSpeaker) ? this.lastSpeaker : undefined
+    if (departed !== undefined) stopUnit(departed)
+    if (this.pending && leftField(this.pending.owner.id)) this.pending = undefined
     // Match the same living allied bunker in both snapshots. A load order,
     // a transport pickup and forced ejection on destruction are not cues.
     for (const [host, passengers] of bunkers) {
@@ -291,7 +299,8 @@ export class UnitVoices implements UnitVoicePort {
       if (f.team === selfTeam && f.type === 'shot' && f.style === 'heal' &&
           f.healTargetId !== undefined && f.shooterId !== undefined) pulses.set(f.shooterId, f.healTargetId)
       if (f.team === 2 || f.type !== 'blast' || !f.subject || D[f.subject.kind].building) continue
-      if (!leftField(f.subject.id)) stopUnit(f.subject.id)
+      // A confirmed death must stop its owner even if no voice set loaded.
+      if (f.subject.id !== departed) stopUnit(f.subject.id)
       const dt = f.deathType
       if (dt && silentDeaths.has(dt)) {
         continue

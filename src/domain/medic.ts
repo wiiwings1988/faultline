@@ -1,9 +1,14 @@
 import { detAtan2 } from '../units/det-math.ts'
 import type { Actor } from './actor.ts'
-import type { Movement } from './movement.ts'
 import { distance } from './path.ts'
-import { HZ, MEDIC, canMedicHeal } from './shared.ts'
-import type { World } from './world.ts'
+import { HZ, MEDIC, canMedicHeal, type Pos } from './shared.ts'
+import type { Sc2WorldHost } from './sc2-data/state.ts'
+
+type MedicWorld = Pick<Sc2WorldHost<Actor>, 'actors' | 'tick' | 'find' | 'emit'>
+interface MedicMovement {
+  go(actor: Actor, point: Pos, reach: number, speed: number): boolean
+  moveToOrder(actor: Actor, speed: number): void
+}
 
 export function medicArmor(e: Actor, upgrades: readonly ReadonlySet<string>[]): number {
   const team = upgrades[e.team]
@@ -27,7 +32,7 @@ export function orderHeal(selected: readonly Actor[], patient?: Actor, append = 
   }
 }
 
-function nearbyPatient(e: Actor, world: World): Actor | undefined {
+function nearbyPatient(e: Actor, world: MedicWorld): Actor | undefined {
   let best: Actor | undefined
   for (const ally of world.actors) {
     if (ally.hp >= ally.maxHp || !eligible(e, ally) || distance(e, ally) > MEDIC.range) continue
@@ -39,7 +44,7 @@ function nearbyPatient(e: Actor, world: World): Actor | undefined {
 }
 
 /** Shared by the training ground and SC2. Move/load orders run before this step. */
-export function stepMedic(e: Actor, world: World, movement: Movement): void {
+export function stepMedic(e: Actor, world: MedicWorld, movement: MedicMovement): void {
   const speed = e.slowTicks > 0 ? 0.5 : 1
   const order = e.order
   let patient: Actor | undefined

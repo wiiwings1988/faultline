@@ -3,6 +3,7 @@ import {
   If,
   abs,
   clamp,
+  cos,
   dFdx,
   dFdy,
   float,
@@ -134,6 +135,9 @@ export function createSourceSamplingTsl({
   const S_G27_01 = S('G27-01')
 
   const snowBrush = id => select(id.equal(S_G26_01).or(id.equal(S_G26_02)), float(1.0), float(0.0))
+  const isGravel = id => id.equal(S_G05_01).or(id.equal(S_G05_02))
+  const mineralBrush = id => select(id.equal(S_G01_01).or(isGravel(id)), float(1), float(0))
+  const jungle = isSlotF(uAtlasSlots.w, S_G03_01)
 
   const looseSoil = biome => {
     let col = vec3(0.267, 0.207, 0.141)
@@ -155,7 +159,9 @@ export function createSourceSamplingTsl({
       If(id.equal(S_G22_01).or(id.equal(S_G27_01)), () => { span.assign(551.0) })
       If(id.equal(S_G25_01).or(id.equal(S_G22_02)), () => { span.assign(432.0) })
 
-      const coord = p.div(span).toVar()
+      const uv = p.div(span)
+      const coord = uv.toVar()
+      const jacobian = vec2(1).toVar()
       const amount = float(0.89).toVar()
       const station = isSlotF(uAtlasSlots.w, S_G08_01)
       const indoor = isSlotF(uAtlasSlots.w, S_G14_01)
@@ -164,18 +170,26 @@ export function createSourceSamplingTsl({
       const ash = isSlotF(uAtlasSlots.w, S_G15_01)
 
       If(id.equal(S_G19_01).or(id.equal(S_G19_02)).or(id.equal(S_G20_01)).or(id.equal(S_G20_02)), () => {
+        // These windows fold back over the same atlas cell. Carry the
+        // signed derivative into both mip selection and tangent slopes.
         If(id.equal(S_G19_02), () => {
-          coord.assign(vec2(0.125, 0.0625).add(vec2(0.088, 0.041).mul(sin(coord.mul(8.0)))))
+          const phase = uv.mul(8.0)
+          jacobian.assign(cos(phase).mul(vec2(.704, .328)))
+          coord.assign(vec2(0.125, 0.0625).add(vec2(0.088, 0.041).mul(sin(phase))))
         })
         If(id.equal(S_G20_01).or(id.equal(S_G20_02)), () => {
-          coord.assign(vec2(0.25).add(sin(coord.mul(5.0)).mul(0.182)))
+          const phase = uv.mul(5.0)
+          jacobian.assign(cos(phase).mul(.91))
+          coord.assign(vec2(0.25).add(sin(phase).mul(0.182)))
         })
         amount.assign(float(0.10).add(smoothstep(0.37, 0.69, wear).mul(0.74)))
       })
 
-      const bed = bedGradient(float(id), coord, dx.div(span), dy.div(span))
+      const scale = jacobian.div(span)
+      const bed = bedGradient(float(id), coord, dx.mul(scale), dy.mul(scale))
       const bedPig = bed.pigment.mul(float(0.83).add(wear.mul(0.29))).toVar()
-      const bedGrad = bed.gradient.toVar()
+      const slope = bed.gradient.xz.mul(jacobian)
+      const bedGrad = vec3(slope.x, slope.x.mul(.44).sub(slope.y.mul(.61)), slope.y).toVar()
       const bedSurf = bed.surface.toVar()
       const mottling = clamp(bedLuma(bedPig).sub(0.36).mul(0.76).add(wear.sub(0.5).mul(0.75)), -0.35, 0.32)
 
@@ -207,13 +221,23 @@ export function createSourceSamplingTsl({
         outSurf.assign(mix(fallback.surface, bedSurf, 0.966))
       }).Else(() => {
         If(id.equal(S_G01_01), () => {
-          bedPig.assign(looseSoil(uAtlasSlots.w).mul(float(1.0).add(mottling.mul(0.83))))
-          bedGrad.mulAssign(0.53)
+          // Preserve the atlas's cool mineral and warm silt fractions.
+          // Keep the biome tint dominant outside the jungle.
+          const tint = looseSoil(uAtlasSlots.w).mul(float(1).add(mottling.mul(.52)))
+          const soil = bed.pigment.mul(vec3(.62, .65, .69))
+          bedPig.assign(mix(tint, soil, select(jungle, float(.64), float(.16))))
+          bedGrad.mulAssign(select(jungle, float(.87), float(.69)))
           amount.assign(0.968)
         })
-        If(id.equal(S_G05_01).or(id.equal(S_G05_02)), () => {
-          bedPig.assign(mix(looseSoil(uAtlasSlots.w).mul(float(0.84).add(mottling.mul(0.6))), bedPig, 0.23))
-          bedGrad.mulAssign(0.71)
+        If(isGravel(id), () => {
+          // G05 packs smoother stone crowns over a rough bed of fines.
+          // Use that transition for colour and relief without a second tap.
+          const crown = float(1).sub(smoothstep(.69, .88, bedSurf.x))
+          const fines = looseSoil(uAtlasSlots.w).mul(float(.87).add(mottling.mul(.36)))
+          const stone = bed.pigment.mul(select(jungle, vec3(.72,.75,.79), vec3(.88)))
+          const reveal = select(jungle, float(.49), float(.26)).add(crown.mul(.23))
+          bedPig.assign(mix(fines, stone, reveal))
+          bedGrad.mulAssign(float(.78).add(crown.mul(.18)))
         })
         If(id.equal(S_G04_01).and(isSlotF(uAtlasSlots.w, S_G25_01)), () => {
           bedPig.assign(mix(bedPig.mul(vec3(0.56, 0.76, 0.54)), vec3(0.129, 0.21, 0.069), 0.49))
@@ -272,7 +296,7 @@ export function createSourceSamplingTsl({
     }).ElseIf(isSlotF(uAtlasSlots.w, S_G27_01), () => {
       wallPig.assign(vec3(0.134, 0.14, 0.239).mul(float(0.69).add(bedLuma(wallPig))))
     }).ElseIf(isSlotF(uAtlasSlots.w, S_G03_01), () => {
-      wallPig.assign(mix(wallPig, vec3(0.395, 0.328, 0.247), 0.53))
+      wallPig.assign(mix(wallPig, vec3(0.35, 0.303, 0.238), 0.29))
     }).ElseIf(isSlotF(uAtlasSlots.w, S_G15_01), () => {
       wallPig.mulAssign(vec3(0.73, 0.57, 0.53))
     })
@@ -409,6 +433,35 @@ export function createSourceSamplingTsl({
       })
     })
 
+    // Resolve the finer grain once per fragment, after mixing neighbours.
+    If(organicBiome.and(hasBasin.not()), () => {
+      const grit = wetNoise(xz.mul(.52).add(warp.mul(1.35)))
+      const chip = wetNoise(xz.mul(.167).add(warp.mul(.63)))
+      const wash = smoothstep(.29, .73, wear.add(chip.sub(.5).mul(.28)))
+      const flecks = smoothstep(.68, .81, grit.mul(.58).add(chip.mul(.42)))
+      const patina = mix(vec3(.83,.8,.74), vec3(1.08,1.11,1.1), wash)
+      const stain = patina.mul(grit.mul(.26).add(.86)).add(flecks.mul(.31)).toVar()
+      const relief = float(1.03).add(chip.mul(.69)).toVar()
+      const rough = wash.sub(.5).mul(.32).toVar()
+      If(jungle, () => {
+        // Interpolate the same four brush IDs as the substrate. Keep the
+        // broader alluvial bands off leaves, rock walls and masonry.
+        const soil = mix(mix(mineralBrush(id0), mineralBrush(id1), f.x),
+          mix(mineralBrush(id2), mineralBrush(id3), f.x), f.y).mul(cliff.oneMinus())
+        // Bend the existing world-space warp across its other axis. Let
+        // broad mineral veins carry the contrast, leaving sparse fine grit.
+        const curl = warp.y.mul(warp.x.mul(1.23).add(.65)).sub(warp.x.mul(.81))
+        const silt = smoothstep(-.31, .32, curl.add(chip.sub(.5).mul(.12)))
+        const tint = mix(vec3(.79,.88,.99), vec3(1.09,1.03,.92), silt)
+        const fines = grit.mul(.074).add(.96).add(flecks.mul(.056))
+        stain.assign(mix(stain, tint.mul(fines), soil))
+        relief.assign(mix(relief, float(1.04).add(chip.mul(.17)), soil))
+        rough.assign(mix(rough, silt.sub(.5).mul(.13), soil))
+      })
+      hostPig.mulAssign(stain)
+      hostGrad.mulAssign(relief)
+      hostSurf.x.assign(clamp(hostSurf.x.add(rough),.12,.96))
+    })
     return {pigment: hostPig, gradient: hostGrad, surface: hostSurf}
   }
 

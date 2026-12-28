@@ -124,7 +124,9 @@ export class Remains {
     mat = safeCloneMaterial(live)
     mat.alphaHash = true
     mat.wreckParams = this.params
-    if (live.sc2DissolveParams) mat.sc2DissolveParams = live.sc2DissolveParams
+    // Three includes enumerable null fields in the program key. Match
+    // the pooled shape on the first draw, including non-dissolving pieces.
+    mat.sc2DissolveParams = live.sc2DissolveParams ?? null
     _remainsPoolMeta.set(mat, {owner: nodeOwner, cacheKey})
 
     let perLive = _remainsNodeCache.get(nodeOwner)

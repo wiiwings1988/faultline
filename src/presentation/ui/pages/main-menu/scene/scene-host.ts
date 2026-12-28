@@ -202,7 +202,7 @@ export class MainMenuSceneHost {
     if (!this.active || this.disposed || this.loading || this.failed || !this.instance) return
     if (this.cachedWidth <= 0 || this.cachedHeight <= 0) this.measureSize()
     if (this.lastTickAt > 0 && args.now > this.lastTickAt) {
-      graphicsQuality.recordFrame(args.now - this.lastTickAt, this.element.dataset.ready === 'true')
+      graphicsQuality.recordFrame(args.now - this.lastTickAt, this.element.dataset.ready === 'true', false)
     }
     this.lastTickAt = args.now
     this.instance.draw({

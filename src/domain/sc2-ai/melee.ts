@@ -2,8 +2,8 @@
 // composition adaptation, detection response, and Gather/Attack/Defend/Retreat wave state machine)
 // ported from StarCraft II (3.1.4 LotV) MeleeAI.galaxy, MeleeWaveAI.galaxy, Terran.galaxy, Zerg.galaxy & Protoss.galaxy.
 import { detAtan2, detCos, detHypot, detSin } from '../../units/det-math.ts'
-import type { Actor } from '../actor.ts'
-import { distance } from '../path.ts'
+import { Actor } from '../actor.ts'
+import { distance, type Disk } from '../path.ts'
 import type { Sc2Engine } from '../sc2-economy.ts'
 import {
   D, HZ, isGasExtractorKind, isInSc2PowerMatrix, isOnSc2Creep,
@@ -172,6 +172,63 @@ function isPureEscortKind(kind: Kind): boolean {
   return isMobileDetectorKind(kind) || kind === 'sc2_medivac' || kind === 'medic'
 }
 
+function isGroundProductionStructure(kind: Kind): boolean {
+  return kind === 'sc2_barracks' || kind === 'sc2_factory' ||
+    kind === 'sc2_gateway' || kind === 'sc2_warpgate' || kind === 'sc2_robotics_facility'
+}
+
+function canAttachTerranAddon(kind: Kind): boolean {
+  return kind === 'sc2_barracks' || kind === 'sc2_factory' || kind === 'sc2_starport'
+}
+
+function pointToSegmentDist(p: Pos, a: Pos, b: Pos): number {
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  const len2 = dx * dx + dy * dy
+  if (len2 <= 1) return detHypot(p.x - a.x, p.y - a.y)
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2))
+  return detHypot(p.x - (a.x + dx * t), p.y - (a.y + dy * t))
+}
+
+function pointToPolylineDist(p: Pos, pts: readonly Pos[], maxPrefixLen = Infinity): number {
+  if (pts.length === 0) return Infinity
+  if (pts.length === 1) return detHypot(p.x - pts[0].x, p.y - pts[0].y)
+  let best = Infinity
+  let walked = 0
+  for (let i = 0; i < pts.length - 1 && walked < maxPrefixLen; i++) {
+    const a = pts[i]
+    const b = pts[i + 1]
+    const segLen = detHypot(b.x - a.x, b.y - a.y)
+    if (segLen <= 0.5) continue
+    let end = b
+    if (walked + segLen > maxPrefixLen) {
+      const ratio = (maxPrefixLen - walked) / segLen
+      end = {x: a.x + (b.x - a.x) * ratio, y: a.y + (b.y - a.y) * ratio}
+    }
+    const d = pointToSegmentDist(p, a, end)
+    if (d < best) best = d
+    walked += segLen
+  }
+  return best
+}
+
+function polylineLength(start: Pos, route: readonly Pos[]): number {
+  let len = 0
+  let cur = start
+  for (let i = 0; i < route.length; i++) {
+    len += detHypot(route[i].x - cur.x, route[i].y - cur.y)
+    cur = route[i]
+  }
+  return len
+}
+
+// Sweep 24 angles (15° increments) starting on the left/right flanks (±60°..±120°)
+// so buildings naturally line the sides of the base plaza instead of plugging the front exit (0°) or rear mineral line (π).
+const FLANK_FIRST_ANGLE_OFFSETS: readonly number[] = Object.freeze([
+  5, -5, 6, -6, 4, -4, 7, -7, 3, -3, 8, -8,
+  9, -9, 2, -2, 10, -10, 1, -1, 11, -11, 0, 12,
+].map(step => (step * Math.PI) / 12))
+
 export class Sc2MeleeAI {
   private waveState: WaveState = 'gather'
   private wavesLaunched = 0
@@ -247,7 +304,7 @@ export class Sc2MeleeAI {
     const t = this.aiSec(world)
     const own = world.actors.filter(e => e.team === team && e.hp > 0 && e.garrisonId === undefined)
     const townHalls = own.filter(e => isTownHallKind(e.kind) && e.ready && !e.flying)
-    const gatherPoint = townHalls.length ? this.computeGatherPoint(world, townHalls) : mapLayout(world.map).homes[team]
+    const gatherPoint = townHalls.length ? this.computeGatherPoint(world, townHalls, team) : mapLayout(world.map).homes[team]
     const army = own.filter(u => u.ready && military(u))
     if (!army.length || !gatherPoint) return
     this.attackSquad.clear()
@@ -275,7 +332,7 @@ export class Sc2MeleeAI {
       return
     }
     const home = townHalls[0]
-    const gatherPoint = this.computeGatherPoint(world, townHalls)
+    const gatherPoint = this.computeGatherPoint(world, townHalls, team)
 
     // 2. Rally points, idle worker recovery, base worker balance & natural expansion
     this.maintainEconomyAndExpansions(world, engine, team, race, own, townHalls, gatherPoint, t)
@@ -391,19 +448,91 @@ export class Sc2MeleeAI {
   //  2. MULTI-BASE ECONOMY, EXPANSION, RALLY & WORKER MANAGEMENT
   // ============================================================================
 
-  private computeGatherPoint(world: World, townHalls: readonly Actor[]): Pos {
+  private outwardMapGoal(world: World, team: number, from: Pos): Pos {
+    for (const pos of this.knownEnemyBuildings.values()) {
+      if (distance(from, pos) >= 420) return pos
+    }
+    const layout = mapLayout(world.map)
+    const mySide = world.sideOf(team)
+    const enemyStarts = layout.starts.filter(s => s.team !== mySide && distance(from, s) >= 420)
+    if (enemyStarts.length > 0) {
+      return enemyStarts.slice().sort((a, b) => distance(from, a) - distance(from, b))[0]
+    }
+    const enemyHome = layout.homes[1 - mySide]
+    if (enemyHome && distance(from, enemyHome) >= 420) return enemyHome
+    const farStart = layout.starts.slice().sort((a, b) => distance(from, b) - distance(from, a))[0]
+    if (farStart && distance(from, farStart) >= 420) return farStart
+    const {width, height} = mapSize(world.map)
+    return {x: width * 0.5, y: height * 0.5}
+  }
+
+  private basePerimeterPoint(world: World, base: Pos, baseR: number, preferredAng: number): Pos | undefined {
+    const reach = Math.max(baseR, 80) + 34
+    for (let step = 0; step < 12; step++) {
+      const off = (step % 2 ? 1 : -1) * Math.ceil(step / 2) * (Math.PI / 6)
+      const cand = clampToMap(world, {
+        x: Math.round(base.x + detCos(preferredAng + off) * reach),
+        y: Math.round(base.y + detSin(preferredAng + off) * reach),
+      }, 24)
+      if (world.nav.clear(cand, cand)) return cand
+    }
+    return undefined
+  }
+
+  private computeGatherPoint(world: World, townHalls: readonly Actor[], team = 1): Pos {
     const {width, height} = mapSize(world.map)
     const center = {x: width * 0.5, y: height * 0.5}
     const frontBase = townHalls.slice().sort((a, b) => distance(a, center) - distance(b, center))[0]
-    const ang = detAtan2(center.y - frontBase.y, center.x - frontBase.x)
-    for (const dist of [240, 190, 145]) {
-      const cand = clampToMap(world, {
-        x: frontBase.x + detCos(ang) * dist,
-        y: frontBase.y + detSin(ang) * dist,
-      })
-      if (world.nav.clear(cand, cand)) return cand
+    const outward = this.outwardMapGoal(world, team, frontBase)
+    const ang = detAtan2(outward.y - frontBase.y, outward.x - frontBase.x)
+    const nonResourceSpot = (p: Pos) =>
+      world.nav.clear(p, p) &&
+      !world.actors.some(
+        r => r.hp > 0 && (r.kind === 'sc2_mineral' || r.kind === 'sc2_geyser' || isGasExtractorKind(r.kind)) &&
+          distance(r, p) < D[r.kind].r + 52,
+      )
+
+    // Trace the real ground exit path out of the base clearing / ramp so units never rally into tree walls or back onto the Town Hall hull
+    const hub = this.basePerimeterPoint(world, frontBase, D[frontBase.kind].r, ang)
+    if (hub) {
+      const exitRoute = world.nav.route(hub, outward)
+      if (exitRoute.length > 0) {
+        const poly = [hub, ...exitRoute]
+        for (const targetWalk of [270, 225, 180]) {
+          let acc = 0
+          for (let i = 0; i < poly.length - 1; i++) {
+            const a = poly[i]
+            const b = poly[i + 1]
+            const seg = detHypot(b.x - a.x, b.y - a.y)
+            if (seg <= 1) continue
+            if (acc + seg >= targetWalk) {
+              const t = (targetWalk - acc) / seg
+              const cand = clampToMap(world, {
+                x: Math.round(a.x + (b.x - a.x) * t),
+                y: Math.round(a.y + (b.y - a.y) * t),
+              }, 24)
+              if (distance(cand, frontBase) >= D[frontBase.kind].r + 52 && nonResourceSpot(cand)) {
+                return cand
+              }
+              break
+            }
+            acc += seg
+          }
+        }
+      }
     }
-    return {x: frontBase.x, y: frontBase.y}
+
+    for (const dist of [245, 195, 155]) {
+      for (let step = 0; step < 16; step++) {
+        const off = (step % 2 ? 1 : -1) * Math.ceil(step / 2) * (Math.PI / 8)
+        const cand = clampToMap(world, {
+          x: Math.round(frontBase.x + detCos(ang + off) * dist),
+          y: Math.round(frontBase.y + detSin(ang + off) * dist),
+        }, 24)
+        if (nonResourceSpot(cand)) return cand
+      }
+    }
+    return hub ?? {x: frontBase.x, y: frontBase.y}
   }
 
   private maintainEconomyAndExpansions(
@@ -475,7 +604,8 @@ export class Sc2MeleeAI {
             (e.kind === 'sc2_egg' && e.eggTarget && e.eggTarget !== 'sc2_drone' && e.eggTarget !== 'sc2_overlord'),
         ).length
         const needArmyFirst = allTeamWorkers >= 14 && armyCount < 8 && world.money[team] < 150
-        if (droneEggs < townHalls.length && !needArmyFirst && (t % 3 === 0 || allTeamWorkers < 15)) {
+        const savingForPool = !own.some(e => e.kind === 'sc2_spawning_pool') && allTeamWorkers >= 9 && world.money[team] < 200
+        if (droneEggs < townHalls.length && !needArmyFirst && !savingForPool && (t % 3 === 0 || allTeamWorkers < 15)) {
           engine.issue({action: 'train', kind: 'sc2_drone', ids: [townHalls[0].id]}, team)
         }
       } else {
@@ -632,7 +762,7 @@ export class Sc2MeleeAI {
       const cy = cluster.reduce((s, m) => s + m.y, 0) / cluster.length
       const toCenter = detAtan2(height * 0.5 - cy, width * 0.5 - cx)
 
-      for (const dist of [205, 235, 180, 265, 300]) {
+      for (const dist of [220, 245, 195, 275, 305]) {
         for (let step = 0; step < 16; step++) {
           const ang = toCenter + (step % 2 ? 1 : -1) * Math.ceil(step / 2) * (Math.PI / 8)
           const cand = clampToMap(world, {
@@ -643,7 +773,7 @@ export class Sc2MeleeAI {
           if (!world.nav.clear(cand, cand)) continue
           const overlapsResource = world.actors.some(
             r => r.hp > 0 && (r.kind === 'sc2_mineral' || r.kind === 'sc2_geyser') &&
-              distance(r, cand) < D[r.kind].r + thR + 36,
+              distance(r, cand) < D[r.kind].r + thR + 52,
           )
           if (!overlapsResource) return cand
         }
@@ -653,20 +783,24 @@ export class Sc2MeleeAI {
   }
 
   private refineVisibleExpansionPlot(world: World, team: number, anchor: Pos, thKind: Kind): Pos | undefined {
-    if (siteAllowed(thKind, anchor, world.actors, team, world.map, world.creep)) return anchor
-    for (const r of [36, 72, 108]) {
-      for (let step = 0; step < 12; step++) {
-        const ang = (step * Math.PI) / 6
-        const cand = clampToMap(world, {
-          x: anchor.x + detCos(ang) * r,
-          y: anchor.y + detSin(ang) * r,
-        }, D[thKind].r + 20)
-        const nearResource = world.actors.some(
-          res => res.hp > 0 && (res.kind === 'sc2_mineral' || res.kind === 'sc2_geyser') &&
-            distance(res, cand) < D[res.kind].r + D[thKind].r + 30,
-        )
-        if (nearResource) continue
-        if (siteAllowed(thKind, cand, world.actors, team, world.map, world.creep)) return cand
+    const clearOfResources = (p: Pos, minGap: number) => !world.actors.some(
+      res => res.hp > 0 && (res.kind === 'sc2_mineral' || res.kind === 'sc2_geyser' || isGasExtractorKind(res.kind)) &&
+        distance(res, p) < D[res.kind].r + D[thKind].r + minGap,
+    )
+    if (clearOfResources(anchor, 48) && siteAllowed(thKind, anchor, world.actors, team, world.map, world.creep)) {
+      return anchor
+    }
+    for (const minGap of [48, 36]) {
+      for (const r of [36, 72, 108, 144]) {
+        for (let step = 0; step < 12; step++) {
+          const ang = (step * Math.PI) / 6
+          const cand = clampToMap(world, {
+            x: Math.round(anchor.x + detCos(ang) * r),
+            y: Math.round(anchor.y + detSin(ang) * r),
+          }, D[thKind].r + 20)
+          if (!clearOfResources(cand, minGap)) continue
+          if (siteAllowed(thKind, cand, world.actors, team, world.map, world.creep)) return cand
+        }
       }
     }
     return undefined
@@ -678,44 +812,296 @@ export class Sc2MeleeAI {
     anchor: Pos,
     kind: Kind,
     worker: Actor,
-    maxDist = 420,
+    maxDist = 520,
     reserveAddonRight = false,
   ): Pos | undefined {
-    const {width, height} = mapSize(world.map)
-    const toCenter = detAtan2(height * 0.5 - anchor.y, width * 0.5 - anchor.x)
-    const rings = [115, 165, 220, 280, 345, maxDist].filter(d => d <= maxDist + 10)
+    const buildR = D[kind].r
+    const addonR = D.sc2_tech_lab.r
+    const knownActors = world.actors.filter(
+      a => a.hp > 0 && a.garrisonId === undefined &&
+        (a.team === team || a.kind === 'sc2_mineral' || a.kind === 'sc2_geyser' || world.sees(team, a)),
+    )
+    const friendlyBases = knownActors.filter(a => a.team === team && !a.flying && isTownHallKind(a.kind))
+    const refBase = friendlyBases
+      .filter(b => distance(b, anchor) <= 680)
+      .sort((a, b) => distance(a, anchor) - distance(b, anchor))[0]
 
-    for (const dist of rings) {
-      for (let step = 0; step < 16; step++) {
-        const ang = toCenter + (step % 2 ? 1 : -1) * Math.ceil(step / 2) * 0.39
-        const cand = {
-          x: Math.round(anchor.x + detCos(ang) * dist),
-          y: Math.round(anchor.y + detSin(ang) * dist),
-        }
-        if (distance(cand, worker) > 1250) continue
-        // Avoid blocking mineral lines
-        const blocksMining = world.actors.some(
-          r => r.hp > 0 && (r.kind === 'sc2_mineral' || r.kind === 'sc2_geyser') &&
-            distance(r, cand) < D[r.kind].r + D[kind].r + 42,
+    // 1. Collect all mineral, geyser & built gas extractor nodes plus Town-Hall-to-resource harvesting corridors
+    const resources = knownActors.filter(
+      r => r.kind === 'sc2_mineral' || r.kind === 'sc2_geyser' || isGasExtractorKind(r.kind),
+    )
+    const miningCorridors: Array<{from: Pos; to: Pos}> = []
+    for (const th of friendlyBases) {
+      for (const res of resources) {
+        if (distance(th, res) <= 580) miningCorridors.push({from: th, to: res})
+      }
+    }
+
+    // 2. Collect existing/pending buildings, reserved right-side Terran add-on bays, and production exit doorways
+    const existingStructures = knownActors.filter(
+      b => !b.flying && D[b.kind].building &&
+        b.kind !== 'sc2_mineral' && b.kind !== 'sc2_geyser' && b.kind !== 'sc2_creep_tumor',
+    )
+    const reservedAddonBays: Disk[] = []
+    const pendingNavDisks: Disk[] = []
+    const outward = this.outwardMapGoal(world, team, refBase ?? anchor)
+    const productionExits: Pos[] = []
+
+    for (const b of existingStructures) {
+      if (b.team === team && (!b.started || b.kind === 'sc2_supply_depot_lowered')) {
+        pendingNavDisks.push({x: b.x, y: b.y, r: D[b.kind].r + 20})
+      }
+      if (b.team === team && canAttachTerranAddon(b.kind)) {
+        const bayPos = {x: b.x + ADDON_DX, y: b.y + ADDON_DY}
+        const occupied = existingStructures.some(
+          other => other.id !== b.id && distance(other, bayPos) < D[other.kind].r + 12,
         )
-        if (blocksMining) continue
-        if (!siteAllowed(kind, cand, world.actors, team, world.map, world.creep)) continue
-
-        if (reserveAddonRight) {
-          const addonPos = {x: cand.x + ADDON_DX, y: cand.y + ADDON_DY}
-          if (
-            world.sees(team, addonPos) &&
-            !siteAllowed('sc2_tech_lab', addonPos, world.actors, team, world.map, world.creep)
-          ) {
-            continue
-          }
-          const crowdsExistingAddonSlot = world.actors.some(
-            b => b.hp > 0 && (b.kind === 'sc2_barracks' || b.kind === 'sc2_factory' || b.kind === 'sc2_starport') &&
-              distance({x: b.x + ADDON_DX, y: b.y + ADDON_DY}, cand) < D[kind].r + 44,
-          )
-          if (crowdsExistingAddonSlot) continue
+        if (!occupied) {
+          reservedAddonBays.push({x: bayPos.x, y: bayPos.y, r: addonR})
+          pendingNavDisks.push({x: bayPos.x, y: bayPos.y, r: addonR + 18})
         }
-        return cand
+      }
+      if (b.team === team && isGroundProductionStructure(b.kind)) {
+        const exitTarget = b.factory?.rally ?? outward
+        const dir = detAtan2(exitTarget.y - b.y, exitTarget.x - b.x)
+        productionExits.push({
+          x: b.x + detCos(dir) * (D[b.kind].r + 32),
+          y: b.y + detSin(dir) * (D[b.kind].r + 32),
+        })
+      }
+    }
+
+    // 3. Precompute baseline ground exit route & resource dock connectivity from refBase
+    const toOutward = detAtan2(outward.y - (refBase ?? anchor).y, outward.x - (refBase ?? anchor).x)
+    const baseHub = refBase
+      ? this.basePerimeterPoint(world, refBase, D[refBase.kind].r, toOutward)
+      : undefined
+    let baselineExitRoute: Pos[] = []
+    let baselineExitEnd: Pos | undefined
+    let baselineExitLen = 0
+    const validResourceDocks: Pos[] = []
+
+    if (refBase && baseHub) {
+      const rawExit = world.nav.route(baseHub, outward, pendingNavDisks)
+      const rawEnd = rawExit[rawExit.length - 1]
+      if (rawEnd && distance(rawEnd, outward) <= 96) {
+        baselineExitRoute = rawExit
+        baselineExitEnd = rawEnd
+        baselineExitLen = polylineLength(baseHub, rawExit)
+      }
+
+      const localMinerals = resources
+        .filter(r => r.kind === 'sc2_mineral' && distance(refBase, r) <= 560)
+        .sort((a, b) =>
+          detAtan2(a.y - refBase.y, a.x - refBase.x) - detAtan2(b.y - refBase.y, b.x - refBase.x),
+        )
+      const sampleMinerals = localMinerals.length <= 2
+        ? localMinerals
+        : [localMinerals[0], localMinerals[localMinerals.length - 1]]
+      const localGas = resources.filter(
+        r => (r.kind === 'sc2_geyser' || isGasExtractorKind(r.kind)) && distance(refBase, r) <= 560,
+      )
+      // Deduplicate geyser + built extractor sitting on the same spot
+      const sampleResources: Actor[] = [...sampleMinerals]
+      for (const g of localGas) {
+        if (!sampleResources.some(s => distance(s, g) < 36)) sampleResources.push(g)
+      }
+      for (const res of sampleResources) {
+        const toBase = detAtan2(refBase.y - res.y, refBase.x - res.x)
+        const dock = {
+          x: Math.round(res.x + detCos(toBase) * (D[res.kind].r + 28)),
+          y: Math.round(res.y + detSin(toBase) * (D[res.kind].r + 28)),
+        }
+        const dockRoute = world.nav.route(baseHub, dock, pendingNavDisks)
+        const dockEnd = dockRoute[dockRoute.length - 1]
+        if (dockEnd && distance(dockEnd, dock) <= 36) validResourceDocks.push(dockEnd)
+      }
+    }
+
+    const exitBoulevard = baseHub && baselineExitRoute.length > 0
+      ? [baseHub, ...baselineExitRoute]
+      : []
+    const sweepForwardAng = exitBoulevard.length >= 2
+      ? detAtan2(exitBoulevard[1].y - (refBase ?? anchor).y, exitBoulevard[1].x - (refBase ?? anchor).x)
+      : detAtan2(outward.y - anchor.y, outward.x - anchor.x)
+    const isPylonMatrixSearch = maxDist <= 212 && kind !== 'sc2_pylon'
+    const anchorActor = anchor instanceof Actor
+      ? anchor
+      : existingStructures.find(b => distance(b, anchor) < 8)
+    const anchorIsTownHall = !!anchorActor && isTownHallKind(anchorActor.kind)
+    const anchorR = anchorActor ? (anchorIsTownHall ? Math.max(D[anchorActor.kind].r, 80) : D[anchorActor.kind].r) : 0
+
+    // Two-pass layout planner:
+    // - Pass 0 (Spacious SimCity): 84wu Town Hall plaza, 64wu 2-tile streets, 360° terrain breathing room & open front boulevard
+    // - Pass 1 (Compact-Safe Fallback): 62wu Town Hall plaza, 46wu streets, full mining corridor & A* ground connectivity guaranteed
+    const passes = [
+      {
+        thGap: 84, streetGap: 64, pylonSep: 185, resGap: 64, corridorPad: 68,
+        exitDoorPad: 48, boulevardPad: 42, rimClear: 30, navInflate: 22, maxDetourRatio: 1.45,
+      },
+      {
+        thGap: 62, streetGap: 46, pylonSep: 124, resGap: 52, corridorPad: 56,
+        exitDoorPad: 36, boulevardPad: 0, rimClear: 0, navInflate: 18, maxDetourRatio: 1.65,
+      },
+    ] as const
+
+    for (const pass of passes) {
+      const rings: number[] = []
+      if (isPylonMatrixSearch) {
+        // Place powered Protoss structures on the spacious outer perimeter of the 212-unit Pylon power field first
+        for (const d of [186, 204, 164, 144]) {
+          if (d <= maxDist) rings.push(d)
+        }
+      } else {
+        const minRing = anchorR > 0
+          ? anchorR + buildR + (anchorIsTownHall ? pass.thGap : pass.streetGap)
+          : Math.min(180, maxDist)
+        for (let d = minRing; d <= maxDist + 4; d += 56) {
+          rings.push(Math.min(maxDist, Math.round(d)))
+        }
+        if (rings.length === 0 || rings[rings.length - 1] < maxDist - 18) {
+          if (maxDist >= minRing) rings.push(maxDist)
+        }
+      }
+
+      for (const dist of rings) {
+        for (const off of FLANK_FIRST_ANGLE_OFFSETS) {
+          const ang = sweepForwardAng + off
+          const cand = {
+            x: Math.round(anchor.x + detCos(ang) * dist),
+            y: Math.round(anchor.y + detSin(ang) * dist),
+          }
+          if (distance(cand, worker) > 1450) continue
+
+          const footprints: Disk[] = reserveAddonRight
+            ? [{x: cand.x, y: cand.y, r: buildR}, {x: cand.x + ADDON_DX, y: cand.y + ADDON_DY, r: addonR}]
+            : [{x: cand.x, y: cand.y, r: buildR}]
+
+          // A. Hard exclusion around all minerals, geysers & gas extractors, plus Town-Hall-to-resource harvesting corridors
+          let blocksEconomy = false
+          for (const fp of footprints) {
+            for (const res of resources) {
+              if (distance(res, fp) < D[res.kind].r + fp.r + pass.resGap) {
+                blocksEconomy = true
+                break
+              }
+            }
+            if (blocksEconomy) break
+            for (const lane of miningCorridors) {
+              if (pointToSegmentDist(fp, lane.from, lane.to) < fp.r + pass.corridorPad) {
+                blocksEconomy = true
+                break
+              }
+            }
+            if (blocksEconomy) break
+          }
+          if (blocksEconomy) continue
+
+          // B. SimCity walkable street spacing against all buildings, Town Hall plazas, reserved add-on bays & production doors
+          let crowdsStructure = false
+          for (const b of existingStructures) {
+            const bEffR = isTownHallKind(b.kind) ? Math.max(D[b.kind].r, 80) : D[b.kind].r
+            const reqGap = isTownHallKind(b.kind) ? pass.thGap : pass.streetGap
+            for (const fp of footprints) {
+              if (distance(b, fp) < bEffR + fp.r + reqGap) {
+                crowdsStructure = true
+                break
+              }
+            }
+            if (crowdsStructure) break
+            if (kind === 'sc2_pylon' && b.team === team && b.kind === 'sc2_pylon' && distance(b, cand) < pass.pylonSep) {
+              crowdsStructure = true
+              break
+            }
+          }
+          if (crowdsStructure) continue
+
+          for (const bay of reservedAddonBays) {
+            if (footprints.some(fp => distance(bay, fp) < bay.r + fp.r + pass.streetGap)) {
+              crowdsStructure = true
+              break
+            }
+          }
+          if (crowdsStructure) continue
+
+          for (const door of productionExits) {
+            if (footprints.some(fp => distance(door, fp) < fp.r + pass.exitDoorPad)) {
+              crowdsStructure = true
+              break
+            }
+          }
+          if (crowdsStructure) continue
+
+          // C. Keep main base exit boulevard & new production building's own front doorway clear
+          if (pass.boulevardPad > 0 && exitBoulevard.length >= 2) {
+            if (footprints.some(fp => pointToPolylineDist(fp, exitBoulevard, 400) < fp.r + pass.boulevardPad)) {
+              continue
+            }
+          }
+
+          if (!siteAllowed(kind, cand, world.actors, team, world.map, world.creep)) continue
+          if (reserveAddonRight) {
+            const addonPos = footprints[1]
+            // Fog-honest terrain/rock/known-obstacle check so a Barracks never places its Tech Lab bay inside trees or cliffs
+            if (!siteAllowed('sc2_tech_lab', addonPos, knownActors, team, world.map, world.creep, true)) {
+              continue
+            }
+          }
+
+          if (isGroundProductionStructure(kind)) {
+            const ownExitDir = detAtan2(outward.y - cand.y, outward.x - cand.x)
+            const ownDoor = {
+              x: Math.round(cand.x + detCos(ownExitDir) * (buildR + 30)),
+              y: Math.round(cand.y + detSin(ownExitDir) * (buildR + 30)),
+            }
+            if (!world.nav.clear(ownDoor, ownDoor)) continue
+          }
+
+          // D. Pass 0 terrain/tree rim clearance so buildings don't fuse with forest walls or cliff edges
+          if (pass.rimClear > 0) {
+            let rimPinched = false
+            for (const fp of footprints) {
+              const rimR = fp.r + pass.rimClear
+              for (let k = 0; k < 8; k++) {
+                const ka = (k * Math.PI) / 4
+                const rimPt = {x: fp.x + detCos(ka) * rimR, y: fp.y + detSin(ka) * rimR}
+                if (!world.nav.clear(rimPt, rimPt)) {
+                  rimPinched = true
+                  break
+                }
+              }
+              if (rimPinched) break
+            }
+            if (rimPinched) continue
+          }
+
+          // E. Authoritative A* ground connectivity check: never wall off the base exit or any mineral/refinery dock!
+          if (baseHub && (baselineExitEnd || validResourceDocks.length > 0)) {
+            const overlay: Disk[] = [
+              ...pendingNavDisks,
+              ...footprints.map(fp => ({x: fp.x, y: fp.y, r: fp.r + pass.navInflate})),
+            ]
+            if (baselineExitEnd) {
+              const testExit = world.nav.route(baseHub, outward, overlay)
+              const testEnd = testExit[testExit.length - 1]
+              if (!testEnd || distance(testEnd, baselineExitEnd) > 32) continue
+              const testLen = polylineLength(baseHub, testExit)
+              if (testLen > baselineExitLen * pass.maxDetourRatio + 160) continue
+            }
+            let trapsDock = false
+            for (const dock of validResourceDocks) {
+              const testDock = world.nav.route(baseHub, dock, overlay)
+              const testDockEnd = testDock[testDock.length - 1]
+              if (!testDockEnd || distance(testDockEnd, dock) > 32) {
+                trapsDock = true
+                break
+              }
+            }
+            if (trapsDock) continue
+          }
+
+          return cand
+        }
       }
     }
     return undefined
@@ -767,6 +1153,25 @@ export class Sc2MeleeAI {
     const scvs = own.filter(e => e.kind === 'sc2_scv')
     const availScvs = scvs.filter(e => e.order?.action !== 'build' && e.order?.action !== 'repair' && e.id !== this.expandWorkerId)
     const {pop, cap} = world.population(team)
+    const findTerranYardPlot = (
+      kind: Kind,
+      builder: Actor,
+      preferredBase: Actor,
+      maxDist = 580,
+      reserveAddon = false,
+    ): Pos | undefined => {
+      const anchors: Pos[] = [
+        preferredBase,
+        ...townHalls.filter(th => th.id !== preferredBase.id),
+      ]
+      for (const base of anchors) {
+        const plot = this.findBuildPlot(world, team, base, kind, builder, maxDist, reserveAddon)
+        if (plot) return plot
+      }
+      // Spill out into an outpost yard near the forward gather staging point when tight forest clearings fill up
+      const forwardYard = this.computeGatherPoint(world, townHalls, team)
+      return this.findBuildPlot(world, team, forwardYard, kind, builder, 420, reserveAddon)
+    }
 
     // 1. Resume halted Terran construction & auto-repair damaged bases / mech
     const haltedSite = own.find(
@@ -775,7 +1180,8 @@ export class Sc2MeleeAI {
         (b.builderId === undefined || !world.find(b.builderId)),
     )
     if (haltedSite && availScvs[0]) {
-      engine.issue({action: 'harvest', target: haltedSite.id, ids: [availScvs[0].id]}, team)
+      const worker = availScvs.shift()!
+      engine.issue({action: 'harvest', target: haltedSite.id, ids: [worker.id]}, team)
     }
 
     const activeRepairers = scvs.filter(s => s.order?.action === 'repair').length
@@ -786,7 +1192,8 @@ export class Sc2MeleeAI {
         return D[a.kind].building || townHalls.some(th => distance(a, th) < 380)
       })
       if (damagedAsset) {
-        engine.issue({action: 'repair', target: damagedAsset.id, ids: [availScvs[0].id]}, team)
+        const worker = availScvs.shift()!
+        engine.issue({action: 'repair', target: damagedAsset.id, ids: [worker.id]}, team)
       }
     }
 
@@ -797,8 +1204,11 @@ export class Sc2MeleeAI {
       (pop >= cap - supplyBuffer || !own.some(e => e.kind === 'sc2_supply_depot' || e.kind === 'sc2_supply_depot_lowered')) &&
       cap < 200 && depotsBuilding < (t > 140 ? 2 : 1) && world.money[team] >= 100 && availScvs[0]
     ) {
-      const plot = this.findBuildPlot(world, team, home, 'sc2_supply_depot', availScvs[0], 390)
-      if (plot) engine.issue({action: 'build', kind: 'sc2_supply_depot', x: plot.x, y: plot.y, ids: [availScvs[0].id]}, team)
+      const plot = findTerranYardPlot('sc2_supply_depot', availScvs[0], home, 560)
+      if (plot) {
+        const worker = availScvs.shift()!
+        engine.issue({action: 'build', kind: 'sc2_supply_depot', x: plot.x, y: plot.y, ids: [worker.id]}, team)
+      }
     }
 
     // 3. Upgrade Command Centers to Orbital Command (or Planetary Fortress on 3rd base)
@@ -821,9 +1231,10 @@ export class Sc2MeleeAI {
       if (world.money[team] < spec.cost || world.gas[team] < spec.gas) return false
       if (!sc2PrereqMet(spec.prereq, ownedReady)) return false
       const anchor = townHalls[allBarracks.length % townHalls.length] ?? home
-      const plot = this.findBuildPlot(world, team, anchor, kind, availScvs[0], 430, reserveAddon)
+      const plot = findTerranYardPlot(kind, availScvs[0], anchor, 580, reserveAddon)
       if (!plot) return false
-      engine.issue({action: 'build', kind, x: plot.x, y: plot.y, ids: [availScvs[0].id]}, team)
+      const worker = availScvs.shift()!
+      engine.issue({action: 'build', kind, x: plot.x, y: plot.y, ids: [worker.id]}, team)
       return true
     }
 
@@ -846,10 +1257,13 @@ export class Sc2MeleeAI {
 
     const turrets = own.filter(e => e.kind === 'sc2_missile_turret')
     if (ownedReady.has('sc2_engineering_bay') && (this.enemyCloakDanger || this.enemyHasAir) && turrets.length < townHalls.length) {
-      const unprotectedBase = townHalls.find(th => !turrets.some(tr => distance(tr, th) < 280))
+      const unprotectedBase = townHalls.find(th => !turrets.some(tr => distance(tr, th) < 320))
       if (unprotectedBase && availScvs[0] && world.money[team] >= 100) {
-        const plot = this.findBuildPlot(world, team, unprotectedBase, 'sc2_missile_turret', availScvs[0], 240)
-        if (plot) engine.issue({action: 'build', kind: 'sc2_missile_turret', x: plot.x, y: plot.y, ids: [availScvs[0].id]}, team)
+        const plot = this.findBuildPlot(world, team, unprotectedBase, 'sc2_missile_turret', availScvs[0], 300)
+        if (plot) {
+          const worker = availScvs.shift()!
+          engine.issue({action: 'build', kind: 'sc2_missile_turret', x: plot.x, y: plot.y, ids: [worker.id]}, team)
+        }
       }
     }
 
@@ -1098,9 +1512,10 @@ export class Sc2MeleeAI {
         ...own.filter(t => t.kind === 'sc2_creep_tumor' && t.ready),
       ]
       for (const candAnchor of creepAnchors) {
-        const plot = this.findBuildPlot(world, team, candAnchor, kind, drones[0], 360)
+        const plot = this.findBuildPlot(world, team, candAnchor, kind, drones[0], 420)
         if (plot) {
-          engine.issue({action: 'build', kind, x: plot.x, y: plot.y, ids: [drones[0].id]}, team)
+          const worker = drones.shift()!
+          engine.issue({action: 'build', kind, x: plot.x, y: plot.y, ids: [worker.id]}, team)
           return true
         }
       }
@@ -1325,8 +1740,8 @@ export class Sc2MeleeAI {
     // 1. Pylons for supply & psionic power matrix across bases
     const pylons = own.filter(e => e.kind === 'sc2_pylon')
     const readyPylons = pylons.filter(p => p.ready)
-    const pylonsBuilding = pylons.filter(p => !p.ready).length
-    const unpoweredBase = townHalls.find(th => !pylons.some(p => distance(p, th) < 280))
+    let pylonsBuilding = pylons.filter(p => !p.ready).length
+    const unpoweredBase = townHalls.find(th => !pylons.some(p => distance(p, th) < 320))
     const supplyBuffer = t > 100 ? 8 : 4
 
     if (
@@ -1339,9 +1754,11 @@ export class Sc2MeleeAI {
         ...readyPylons,
       ]
       for (const anchor of pylonAnchors) {
-        const plot = this.findBuildPlot(world, team, anchor, 'sc2_pylon', probes[0], 420)
+        const plot = this.findBuildPlot(world, team, anchor, 'sc2_pylon', probes[0], 520)
         if (plot) {
-          engine.issue({action: 'build', kind: 'sc2_pylon', x: plot.x, y: plot.y, ids: [probes[0].id]}, team)
+          const worker = probes.shift()!
+          engine.issue({action: 'build', kind: 'sc2_pylon', x: plot.x, y: plot.y, ids: [worker.id]}, team)
+          pylonsBuilding++
           break
         }
       }
@@ -1354,17 +1771,20 @@ export class Sc2MeleeAI {
       if (world.money[team] < spec.cost || world.gas[team] < spec.gas) return false
       if (!sc2PrereqMet(spec.prereq, ownedReady)) return false
       for (const py of readyPylons) {
-        const plot = this.findBuildPlot(world, team, py, kind, probes[0], 195)
+        const plot = this.findBuildPlot(world, team, py, kind, probes[0], 206)
         if (plot) {
-          engine.issue({action: 'build', kind, x: plot.x, y: plot.y, ids: [probes[0].id]}, team)
+          const worker = probes.shift()!
+          engine.issue({action: 'build', kind, x: plot.x, y: plot.y, ids: [worker.id]}, team)
           return true
         }
       }
       if (pylonsBuilding === 0 && world.money[team] >= 100) {
         for (const anchor of [...townHalls.slice().reverse(), ...readyPylons]) {
-          const pyPlot = this.findBuildPlot(world, team, anchor, 'sc2_pylon', probes[0], 420)
+          const pyPlot = this.findBuildPlot(world, team, anchor, 'sc2_pylon', probes[0], 520)
           if (pyPlot) {
-            engine.issue({action: 'build', kind: 'sc2_pylon', x: pyPlot.x, y: pyPlot.y, ids: [probes[0].id]}, team)
+            const worker = probes.shift()!
+            engine.issue({action: 'build', kind: 'sc2_pylon', x: pyPlot.x, y: pyPlot.y, ids: [worker.id]}, team)
+            pylonsBuilding++
             break
           }
         }

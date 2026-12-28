@@ -9,6 +9,7 @@ import {
   max,
   mix,
   normalize,
+  output,
   positionGeometry,
   positionLocal,
   smoothstep,
@@ -35,6 +36,7 @@ const snowGrainTsl = Fn(([p]) => {
 
 export class SnowSurface {
   #upload = new SnowUpload()
+  #previous = null
 
   constructor(root, width, height, site, makeGeometry = step => groundGeometry(width, height, step), makeMaterial = mineralSnow) {
     this.state = new SnowField(width, height, site)
@@ -72,6 +74,15 @@ export class SnowSurface {
     }
 
     this.material = makeMaterial(snowCtx)
+    // Flat fields and the coastal shore render a separate, fully lit snow
+    // mesh. Preserve the shore's feathered alpha and the original hue while
+    // rolling off sunlit powder before the scene's display conversion.
+    const litSnow = this.material.outputNode ?? output
+    this.material.outputNode = Fn(() => {
+      const energy = dot(litSnow.rgb, vec3(.24, .67, .09))
+      const shoulder = float(1).add(max(0, energy.sub(.32)).mul(1.08))
+      return vec4(litSnow.rgb.div(shoulder), litSnow.a)
+    })()
     this.material.positionNode = Fn(() => {
       const h = uSnow.sample(vertSnowUV).level(0).r.mul(fDepthScale).add(0.025)
       return positionLocal.add(vec3(0.0, h, 0.0))
@@ -105,13 +116,46 @@ export class SnowSurface {
     if (this.state.update(time, falling, poses, mask)) {
       // SnowField includes the last vertex in each direction. Preserve it at
       // the far edge of the non-power-of-two training and coastal textures.
-      const {x0, z0, x1, z1} = this.state.lastDirty
-      this.#upload.mark(this.texture, x0, z0, x1 + 1, z1 + 1)
+      this.#markChanges(this.state.lastDirty)
     }
+  }
+  #markChanges({x0, z0, x1, z1}) {
+    const {width, height, data} = this.texture.image
+    const area = (x1 - x0 + 1) * (z1 - z0 + 1)
+    // Opposite static mine pads can span most of the terrain even when only
+    // one vehicle moved. Narrow those conservative bounds at the byte level.
+    // Uniform snow-height changes and small rectangles need no comparison.
+    if (area < width * height / 2 || area === width * height) {
+      this.#previous = null
+      this.#upload.mark(this.texture, x0, z0, x1 + 1, z1 + 1)
+      return
+    }
+    const pixels = new Uint32Array(data.buffer, data.byteOffset, width * height)
+    const previous = this.#previous
+    if (!previous) {
+      this.#previous = pixels.slice()
+      this.#upload.mark(this.texture, x0, z0, x1 + 1, z1 + 1)
+      return
+    }
+    let left = width, top = height, right = 0, bottom = 0
+    for (let z = z0; z <= z1; z++) {
+      const start = z * width
+      let i = x0, end = x1
+      while (i <= end && previous[start + i] === pixels[start + i]) i++
+      if (i > end) continue
+      while (end > i && previous[start + end] === pixels[start + end]) end--
+      previous.set(pixels.subarray(start + i, start + end + 1), start + i)
+      left = Math.min(left, i)
+      right = Math.max(right, end + 1)
+      top = Math.min(top, z)
+      bottom = z + 1
+    }
+    this.#upload.mark(this.texture, left, top, right, bottom)
   }
   flushUploads(renderer) {this.#upload.flush(renderer, this.texture)}
   reset() {
     this.#upload.clear()
+    this.#previous = null
     if (this.active) this.texture.needsUpdate = true
     this.active = false
     this.state.reset()
@@ -119,6 +163,7 @@ export class SnowSurface {
   heightAt(x, z) {return this.state.heightAt(x, z)}
   dispose() {
     this.#upload.clear()
+    this.#previous = null
     this.mesh.removeFromParent()
     this.mesh.geometry.dispose()
     this.material.dispose()

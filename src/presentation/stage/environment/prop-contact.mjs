@@ -25,7 +25,7 @@ function soleSamples(assets,id){
     if(!n.isMesh||n.userData.ambient||/leaf|Crown/.test(n.name))return
     const g=n.geometry,p=g.attributes.position
     const vertex=(v,i)=>v.fromBufferAttribute(p,g.index?g.index.getX(i):i).applyMatrix4(n.matrixWorld)
-    const count=g.index?.count??p.count
+    const count=g.userData.contactIndexCount??g.index?.count??p.count
     for(let j=0;j<count;j+=3){
       vertex(a,j);vertex(b,j+1);vertex(c,j+2)
       if(Math.min(a.y,b.y,c.y)>rise)continue
@@ -50,7 +50,7 @@ function soleSamples(assets,id){
 
 // One world-space contact map, up to 2048², sampled below the rain and
 // snow layers. R holds fixed props, G keeps the vegetation toggle reversible.
-export function propContact(assets,size,root,decor){
+export async function propContact(assets,size,root,decor,yieldFrame,shouldYield){
   const pitch=Math.max(3,Math.ceil(Math.max(size.width,size.height)/2048))
   const width=Math.ceil(size.width/pitch),height=Math.ceil(size.height/pitch)
   const data=new Uint8Array(width*height*2),cache=new Map()
@@ -72,11 +72,12 @@ export function propContact(assets,size,root,decor){
       }
     }
   }
-  if(decor){
-    for(const p of decor.items)if(!p.wall&&!p.crossing)add(p.id,p.x,p.z,p.k,p.yaw,p.plant)
-  }else{
-    for(const p of root.children)add(p.userData.id,p.position.x,p.position.z,p.scale.x,p.rotation.y,p.userData.plant)
+  for(const p of decor?decor.items:root.children){
+    if(shouldYield?.())await yieldFrame()
+    if(!decor)add(p.userData.id,p.position.x,p.position.z,p.scale.x,p.rotation.y,p.userData.plant)
+    else if(!p.wall&&!p.crossing)add(p.id,p.x,p.z,p.k,p.yaw,p.plant)
   }
+  if(decor?.rims?.material)await decor.rims.shadeFeet(data,width,height,pitch,yieldFrame,shouldYield)
   const map=new T.DataTexture(data,width,height,T.RGFormat)
   map.minFilter=map.magFilter=T.LinearFilter
   map.unpackAlignment=1

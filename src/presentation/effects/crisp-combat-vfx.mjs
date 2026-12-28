@@ -336,6 +336,10 @@ export class CrispCombatVfx {
     this.#lightPool?.pulseFrame(x, y, z, colorHex, intensity, radius)
   }
 
+  pulseFlightLight(x, y, z, colorHex, intensity, radius, key) {
+    this.#lightPool?.offer(x, y, z, colorHex, intensity, radius, 'combat', key)
+  }
+
   draw(time) {
     // 1. Update 3D Ballistic Bouncing Sparks
     const d = this.#dummy
