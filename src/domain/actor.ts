@@ -10,6 +10,7 @@ import {
 export type Order = {
   action: Extract<Action, 'move' | 'advance' | 'attack' | 'hold' | 'harvest' | 'return_cargo' | 'build' | 'patrol' | 'repair' | 'heal' | 'load' | 'ability'>
   x?: number, y?: number, target?: number, originX?: number, originY?: number, ability?: string, buildKind?: Kind
+  formation?: {center: Pos, radius: number, members: readonly number[]}
 }
 
 export class Route {
@@ -21,6 +22,7 @@ export class Route {
   stuck = 0
   waypoint?: Pos
   remaining = Infinity
+  lastFormationPosition?: Pos
 
   reset(): void {
     this.path = []
@@ -28,6 +30,7 @@ export class Route {
     this.goal = this.waypoint = undefined
     this.stuck = 0
     this.remaining = Infinity
+    this.lastFormationPosition = undefined
   }
 }
 

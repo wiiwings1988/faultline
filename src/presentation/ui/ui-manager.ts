@@ -4,7 +4,7 @@ import type {
 } from '../../domain/shared.ts'
 import type {ConsoleView} from '../console.ts'
 import {stamps} from '../hud/glyphs.ts'
-import {graphicsQuality, parseResolutionId, type GraphicsQualityMode} from '../quality.ts'
+import {graphicsQuality, isGraphicsQualityMode, parseResolutionId} from '../quality.ts'
 import {DEFAULT_UI_PAGES} from './registry.ts'
 import {GraphicsGuardOverlay} from './shared/graphics-guard.ts'
 import {renderGuideModal} from './shared/guide-modal.ts'
@@ -529,9 +529,7 @@ export class UIManager {
       }
       if (cmd === 'set-graphics-quality') {
         const raw = btn.dataset.quality
-        const nextQuality: GraphicsQualityMode =
-          raw === 'high' || raw === 'medium' || raw === 'low' ? raw : 'auto'
-        this.graphicsGuard.requestChange({kind: 'mode', mode: nextQuality})
+        if (isGraphicsQualityMode(raw)) this.graphicsGuard.requestChange({kind: 'mode', mode: raw})
         return
       }
       if (cmd === 'set-graphics-override') {

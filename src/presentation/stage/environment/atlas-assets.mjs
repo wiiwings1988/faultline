@@ -1,3 +1,4 @@
+import {detailSalvage} from './detail-salvage.mjs'
 import * as T from 'three'
 import {MeshStandardNodeMaterial} from 'three/webgpu'
 import {Fn, texture, uv} from 'three/tsl'
@@ -9,6 +10,35 @@ import {safeEnvMaterialColor, safeEnvMaterialEmissive} from './tsl-material.mjs'
 const pack=name=>'presentation/maps/packs/terrain-atlas-'+name+'.js'
 const packFor=id=>id==='D52-02'?'tree':id.startsWith('E')||id==='D52-01'?'edges':
   Number(id.slice(1,3))<=21?'nature':'structures'
+
+// Only the embedded bitmap source changes. GLTFLoader still handles its
+// sampler, orientation, material colour space, texture cache and associations.
+// Avoid registering dozens of temporary blob URLs on the rendering thread.
+function embeddedBitmaps(parser){
+  const original=parser.loadImageSource
+  if(typeof original==='function'&&typeof createImageBitmap==='function'&&parser.textureLoader?.isImageBitmapLoader){
+    const decoded=new Map()
+    parser.loadImageSource=function(index,loader){
+      const image=this.json.images[index]
+      if(image.bufferView===undefined||!loader.isImageBitmapLoader)return original.call(this,index,loader)
+      if(decoded.has(index))return decoded.get(index).then(texture=>texture.clone())
+      const source=this.getDependency('bufferView',image.bufferView).then(async bytes=>{
+        const blob=new Blob([bytes],{type:image.mimeType})
+        const bitmap=await createImageBitmap(blob,{...loader.options,colorSpaceConversion:'none'})
+        const texture=new T.Texture(bitmap)
+        texture.userData={...image.extras,mimeType:image.mimeType}
+        texture.needsUpdate=true
+        return texture
+      }).catch(error=>{
+        console.warn('地貌内嵌图解码失败，重试标准加载器',index,error)
+        return original.call(this,index,loader)
+      })
+      decoded.set(index,source)
+      return source
+    }
+  }
+  return {name:'terrainEmbeddedBitmaps'}
+}
 
 // One owner per map. The placement groups share geometry and texture objects.
 // Never release a shared buffer when toggling or discarding a single layer.
@@ -72,19 +102,31 @@ export class AtlasAssets {
       else{
         const bytes=await this.loader.loadBinary(pack(name))
         const buffer=bytes.byteOffset||bytes.byteLength!==bytes.buffer.byteLength?bytes.slice().buffer:bytes.buffer
-        source=(await new GLTFLoader().parseAsync(buffer,'')).scene
+        source=(await new GLTFLoader().register(embeddedBitmaps).parseAsync(buffer,'')).scene
       }
       try{
         if(this.disposed)throw Error('场景已关闭。')
+        if(name==='structures')detailSalvage(source)
         this.finish(source)
         this.sources.set(name,source)
         return source
       }catch(error){releaseTerrainPieces(source);throw error}
     })
   }
-  async prepare(ids){
+  async prepare(ids,yieldFrame){
     const keys=new Set(ids.map(packFor))
-    await Promise.all([this.surfaces(),...[...keys].map(k=>this.models(k))])
+    if(!yieldFrame){
+      await Promise.all([this.surfaces(),...[...keys].map(k=>this.models(k))])
+      return
+    }
+    // Keep texture decode on the existing worker. On an interactive switch
+    // avoid materializing three large binary modules in the same frame.
+    await Promise.all([this.surfaces(),(async()=>{
+      for(const key of keys){
+        if(!this.pending.has(key))await yieldFrame()
+        await this.models(key)
+      }
+    })()])
   }
   async item(id){
     if(id.startsWith('G')){

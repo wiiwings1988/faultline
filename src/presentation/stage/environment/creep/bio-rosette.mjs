@@ -5,6 +5,26 @@ export const ROSETTE_TILE_SIZE = 1024
 export const ROSETTE_WORLD_EXTENT = 460
 
 const EDT_INF = 1e9
+const EXTERIOR_LIMIT = 140
+const CONTOUR_PASSES = 3
+
+// Merge neighbouring occupied spans, including their dependency halo.
+// Disconnected bases must not force a single map-wide transform. The
+// Cartesian product of these runs may include empty rectangles but never
+// omits any covered texel and never visits one twice.
+function spans(active, out, margin) {
+  let count=0
+  for (let i=0; i<active.length; i++) {
+    if (!active[i]) continue
+    const start=Math.max(0,i-margin)
+    if (!count || start>out[count-1]) {
+      out[count]=start
+      count+=2
+    }
+    out[count-1]=Math.min(active.length,i+margin+1)
+  }
+  return count
+}
 
 function edt1d(f, n, out, v, z) {
   let k = 0
@@ -324,80 +344,104 @@ export class CreepSdfWorkspace {
   texRows = 0
 
   ensure(texCols, texRows, waterMask) {
-    if (this.texCols === texCols && this.texRows === texRows) return
+    if (this.texCols === texCols && this.texRows === texRows && this.waterMask === waterMask) return
+    // Two imported layouts can have equal dimensions but different shores.
+    this.waterMask = waterMask
     this.texCols = texCols
     this.texRows = texRows
     const n = texCols * texRows
     const maxDim = Math.max(texCols, texRows)
 
     this.interpMass = new Float32Array(n)
-    this.distField = new Float32Array(n)
-    this.vigorField = new Float32Array(n)
     this.sdf = new Float32Array(n)
     this.tmp = new Float32Array(n)
     this.tmpG = new Float32Array(n)
     this.tmpA = new Float32Array(n)
     this.distOutSq = new Float32Array(n)
     this.distInSq = new Float32Array(n)
-    this.shoreSmooth = new Float32Array(n)
 
+    this.activeX = new Uint8Array(texCols)
+    this.activeY = new Uint8Array(texRows)
+    this.boundsX = new Int32Array(texCols*2)
+    this.boundsY = new Int32Array(texRows*2)
+    this.rowStart = new Int32Array(texRows)
+    this.rowEnd = new Int32Array(texRows)
     this.edtF = new Float64Array(maxDim)
     this.edtD = new Float64Array(maxDim)
     this.edtV = new Int32Array(maxDim)
     this.edtZ = new Float64Array(maxDim + 1)
 
     // Pre-smooth water/cliff mask so root tendrils retract naturally near shorelines
-    for (let i = 0; i < n; i++) this.shoreSmooth[i] = waterMask[i] ? 1.0 : 0.0
-    this.blurScalar(this.shoreSmooth, 3)
+    // The SDF isn't needed until build(). Reuse it for the startup blur.
+    const shoreSmooth = this.sdf
+    for (let i = 0; i < n; i++) shoreSmooth[i] = waterMask[i] ? 1.0 : 0.0
+    this.blurScalar(shoreSmooth, 3)
     const toHalf = T.DataUtils.toHalfFloat
     this.shoreHalf = new Uint16Array(n)
+    // Bake the exact untouched texels with the shoreline. G and A now
+    // interpolate directly into their blur buffers, freeing the same bytes.
+    const blank = this.blankHalf = new Uint16Array(n * 4)
+    const land = toHalf(-110), blocked = toHalf(-28), one = toHalf(1), low = toHalf(.28)
     for (let i = 0; i < n; i++) {
-      this.shoreHalf[i] = toHalf(Math.max(0, Math.min(1, this.shoreSmooth[i])))
+      this.shoreHalf[i] = toHalf(Math.max(0, Math.min(1, shoreSmooth[i])))
+      blank[4*i] = waterMask[i] ? land : blocked
+      blank[4*i+1] = one
+      blank[4*i+2] = waterMask[i] ? this.shoreHalf[i] : 0
+      blank[4*i+3] = low
+    }
+    this.clearSupport()
+    this.dirty = false
+  }
+
+  clearSupport() {
+    this.sdf.fill(-EXTERIOR_LIMIT)
+    this.interpMass.fill(0)
+    this.tmpG.fill(1)
+    this.tmpA.fill(.28)
+    this.distOutSq.fill(EDT_INF)
+    this.distInSq.fill(0)
+  }
+
+  blurScalar(buf, passes, left=0, top=0, right=this.texCols, bottom=this.texRows) {
+    const {texCols: stride, tmp} = this
+    // Work bounds are exclusive at right and bottom. The halo is constant
+    // there, or the interval ends at the true edge of the texture.
+    for (let pass=0; pass<passes; pass++) {
+      for (let y=top; y<bottom; y++) {
+        const start=y*stride+left, end=y*stride+right
+        for (let i=start; i<end; i++) {
+          const outer=buf[Math.max(start,i-2)]+buf[Math.min(end-1,i+2)]
+          const inner=buf[Math.max(start,i-1)]+buf[Math.min(end-1,i+1)]
+          tmp[i]=outer/16+inner/4+buf[i]*.375
+        }
+      }
+      // Keep both passes row-major, so neighbouring outputs reuse all
+      // five cache lines. The tap weights and Float32 rounding are unchanged.
+      for (let y=top; y<bottom; y++) {
+        const a=Math.max(top,y-2)*stride, b=Math.min(bottom-1,y+2)*stride
+        const c=Math.max(top,y-1)*stride, d=Math.min(bottom-1,y+1)*stride
+        const row=y*stride
+        for (let x=left; x<right; x++) {
+          buf[row+x]=(tmp[a+x]+tmp[b+x])/16+(tmp[c+x]+tmp[d+x])/4+tmp[row+x]*.375
+        }
+      }
     }
   }
 
-  blurScalar(buf, passes) {
-    const {texCols, texRows, tmp} = this
-    const w0 = 1 / 16, w1 = 4 / 16, w2 = 6 / 16
-    for (let pass = 0; pass < passes; pass++) {
-      for (let y = 0; y < texRows; y++) {
-        const off = y * texCols
-        for (let x = 0; x < texCols; x++) {
-          const xm2 = off + Math.max(0, x - 2)
-          const xm1 = off + Math.max(0, x - 1)
-          const x0 = off + x
-          const xp1 = off + Math.min(texCols - 1, x + 1)
-          const xp2 = off + Math.min(texCols - 1, x + 2)
-          tmp[x0] = (buf[xm2] + buf[xp2]) * w0 + (buf[xm1] + buf[xp1]) * w1 + buf[x0] * w2
-        }
-      }
-      for (let x = 0; x < texCols; x++) {
-        for (let y = 0; y < texRows; y++) {
-          const ym2 = Math.max(0, y - 2) * texCols + x
-          const ym1 = Math.max(0, y - 1) * texCols + x
-          const y0 = y * texCols + x
-          const yp1 = Math.min(texRows - 1, y + 1) * texCols + x
-          const yp2 = Math.min(texRows - 1, y + 2) * texCols + x
-          buf[y0] = (tmp[ym2] + tmp[yp2]) * w0 + (tmp[ym1] + tmp[yp1]) * w1 + tmp[y0] * w2
-        }
-      }
+  runEdt2d(gridSq, left=0, top=0, right=this.texCols, bottom=this.texRows) {
+    const {texCols: stride, edtF, edtD, edtV, edtZ} = this
+    const width=right-left,height=bottom-top
+    for (let y=top; y<bottom; y++) {
+      const row=y*stride+left
+      for (let x=0; x<width; x++) edtF[x]=gridSq[row+x]
+      edt1d(edtF,width,edtD,edtV,edtZ)
+      for (let x=0; x<width; x++) gridSq[row+x]=edtD[x]
     }
-  }
-
-  runEdt2d(gridSq) {
-    const {texCols, texRows, edtF, edtD, edtV, edtZ} = this
-    // 1D EDT along rows
-    for (let y = 0; y < texRows; y++) {
-      const off = y * texCols
-      for (let x = 0; x < texCols; x++) edtF[x] = gridSq[off + x]
-      edt1d(edtF, texCols, edtD, edtV, edtZ)
-      for (let x = 0; x < texCols; x++) gridSq[off + x] = edtD[x]
-    }
-    // 1D EDT along columns
-    for (let x = 0; x < texCols; x++) {
-      for (let y = 0; y < texRows; y++) edtF[y] = gridSq[y * texCols + x]
-      edt1d(edtF, texRows, edtD, edtV, edtZ)
-      for (let y = 0; y < texRows; y++) gridSq[y * texCols + x] = edtD[y]
+    for (let x=left; x<right; x++) {
+      const col=top*stride+x
+      for (let y=0; y<height; y++) edtF[y]=gridSq[col+y*stride]
+      edt1d(edtF,height,edtD,edtV,edtZ)
+      for (let y=0; y<height; y++) gridSq[col+y*stride]=edtD[y]
     }
   }
 
@@ -418,8 +462,25 @@ export class CreepSdfWorkspace {
     chunksZ,
     activeChunks,
   }) {
-    const {texCols, texRows, interpMass, distField, vigorField, sdf, distOutSq, distInSq, shoreSmooth, tmpG, tmpA} = this
+    const {texCols, texRows, interpMass, sdf, distOutSq, distInSq, tmpG, tmpA} = this
     const invUp = 1 / upsample
+    const {activeX,activeY,boundsX,boundsY,rowStart,rowEnd}=this
+    if (this.dirty) this.clearSupport()
+    this.dirty = true
+    activeX.fill(0)
+    activeY.fill(0)
+
+    // Rows with no encoded cells on either side of a bilinear sample
+    // have identical defaults on land and water. Include nonzero cells
+    // even with zero mass; they can still carry distance and vigor.
+    for (let y=0; y<rows; y++) {
+      const row = y * cols
+      let first = 0, end = cols
+      while (first < cols && !raw[row+first]) first++
+      while (end > first && !raw[row+end-1]) end--
+      rowStart[y] = first
+      rowEnd[y] = first < cols ? end : 0
+    }
 
     // 1. Bilinearly upsample cell mass (0..1), source distance (0..1), and fed vigor (0.28..1.0)
     for (let ty = 0; ty < texRows; ty++) {
@@ -431,17 +492,15 @@ export class CreepSdfWorkspace {
       const r0 = y0 * cols
       const r1 = y1 * cols
       const tRow = ty * texCols
+      const first = Math.min(rowStart[y0], rowStart[y1])
+      if (first === cols) continue
+      // A bilinear sample can touch a cell on either side of the union.
+      const start = Math.max(0, (first - 1) * upsample)
+      const end = Math.min(texCols, (Math.max(rowEnd[y0], rowEnd[y1]) + 1) * upsample)
 
-      for (let tx = 0; tx < texCols; tx++) {
+      for (let tx = start; tx < end; tx++) {
         const idx = tRow + tx
-        if (waterMask[idx] === 0) {
-          interpMass[idx] = 0
-          distField[idx] = 1
-          vigorField[idx] = 0.28
-          distOutSq[idx] = EDT_INF
-          distInSq[idx] = 0
-          continue
-        }
+        if (waterMask[idx] === 0) continue
         const gx = (tx + 0.5) * invUp - 0.5
         const x0 = Math.max(0, Math.min(cols - 1, Math.floor(gx)))
         const x1 = Math.max(0, Math.min(cols - 1, x0 + 1))
@@ -453,15 +512,11 @@ export class CreepSdfWorkspace {
         const p01 = raw[r1 + x0]
         const p11 = raw[r1 + x1]
 
-        if ((p00 | p10 | p01 | p11) === 0) {
-          interpMass[idx] = 0
-          distField[idx] = 1
-          vigorField[idx] = 0.28
-          distOutSq[idx] = EDT_INF
-          distInSq[idx] = 0
-          continue
-        }
+        if ((p00 | p10 | p01 | p11) === 0) continue
 
+        // Include the entire interpolated support, even weak or decaying
+        // cells below the visible threshold: they still affect G and A.
+        activeX[tx]=activeY[ty]=1
         const m00 = (p00 & 63) / 63
         const m10 = (p10 & 63) / 63
         const m01 = (p01 & 63) / 63
@@ -491,8 +546,8 @@ export class CreepSdfWorkspace {
         const v01 = p01 ? (((p01 >> 6) & 1) ? 1.0 : 0.28) : 0.28
         const v11 = p11 ? (((p11 >> 6) & 1) ? 1.0 : 0.28) : 0.28
 
-        distField[idx] = (d00 * mw00 + d10 * mw10 + d01 * mw01 + d11 * mw11) / mwSum
-        vigorField[idx] = (v00 * mw00 + v10 * mw10 + v01 * mw01 + v11 * mw11) / mwSum
+        tmpG[idx] = (d00 * mw00 + d10 * mw10 + d01 * mw01 + d11 * mw11) / mwSum
+        tmpA[idx] = (v00 * mw00 + v10 * mw10 + v01 * mw01 + v11 * mw11) / mwSum
 
         const inside = m >= 0.42
         distOutSq[idx] = inside ? 0 : EDT_INF
@@ -500,22 +555,30 @@ export class CreepSdfWorkspace {
       }
     }
 
-    // 2. Exact 2D Euclidean Distance Transform for outside and inside masks
-    this.runEdt2d(distOutSq)
-    this.runEdt2d(distInSq)
-
-    const n = texCols * texRows
-    for (let i = 0; i < n; i++) {
-      const m = interpMass[i]
-      const inside = waterMask[i] !== 0 && m >= 0.42
-      let d = inside
-        ? (Math.sqrt(distInSq[i]) - 0.5) * texelWorld
-        : -(Math.sqrt(distOutSq[i]) - 0.5) * texelWorld
-      // Sub-texel continuous glide during 1.0s birth blend and 4.0s edge decay
-      if (Math.abs(d) < texelWorld * 1.75 && waterMask[i] !== 0) {
-        d += (m - 0.42) * texelWorld * 0.92
+    // 2. All pixels beyond this halo have distance <= -140 even
+    // after the half-texel adjustment. Keep one exterior sample on
+    // every side so the inward distance also stays exact. Always clear
+    // old support on shrink/relocation, including the CPU occlusion field.
+    const halo=Math.ceil(EXTERIOR_LIMIT/texelWorld+.5)+1
+    const colsEnd=spans(activeX,boundsX,halo)
+    const rowsEnd=spans(activeY,boundsY,halo)
+    for (let j=0;j<rowsEnd;j+=2) for(let k=0;k<colsEnd;k+=2) {
+      const top=boundsY[j],bottom=boundsY[j+1],left=boundsX[k],right=boundsX[k+1]
+      this.runEdt2d(distOutSq,left,top,right,bottom)
+      this.runEdt2d(distInSq,left,top,right,bottom)
+      for (let y=top; y<bottom; y++) {
+        const end=y*texCols+right
+        for(let i=y*texCols+left; i<end; i++){
+          const m=interpMass[i]
+          const inside=waterMask[i]!==0 && m>=.42
+          let d=inside ? (Math.sqrt(distInSq[i])-.5)*texelWorld
+                       : -(Math.sqrt(distOutSq[i])-.5)*texelWorld
+          if(Math.abs(d)<texelWorld*1.75 && waterMask[i]!==0){
+            d+=(m-.42)*texelWorld*.92
+          }
+          sdf[i]=Math.max(-EXTERIOR_LIMIT,Math.min(220,d))
+        }
       }
-      sdf[i] = Math.max(-140, Math.min(220, d))
     }
 
     // 3. Organically wrap grounded Zerg structures sitting on/near creep so base claws never overhang bare dirt
@@ -531,6 +594,8 @@ export class CreepSdfWorkspace {
         const maxX = Math.min(texCols - 1, Math.ceil((pad.x + margin) / texelWorld))
         const minY = Math.max(0, Math.floor((pad.y - margin) / texelWorld))
         const maxY = Math.min(texRows - 1, Math.ceil((pad.y + margin) / texelWorld))
+        activeX.fill(1,minX,maxX+1)
+        activeY.fill(1,minY,maxY+1)
         for (let ty = minY; ty <= maxY; ty++) {
           const wz = (ty + 0.5) * texelWorld
           const rowOff = ty * texCols
@@ -545,49 +610,36 @@ export class CreepSdfWorkspace {
       }
     }
 
-    // 4. 3-pass separable 5-tap Gaussian contour smoothing — erases all 32-unit grid staircases into C2 curves
-    this.blurScalar(sdf, 3)
-
-    // Lightly smooth distField & vigorField (1 pass)
-    tmpG.set(distField)
-    tmpA.set(vigorField)
-    this.blurScalar(tmpG, 1)
-    this.blurScalar(tmpA, 1)
+    // 4. Three five-tap passes can influence six additional texels.
+    // Include that whole margin, including any pad beyond the EDT box.
+    const border=halo+2*CONTOUR_PASSES
+    const blurCols=spans(activeX,boundsX,border)
+    const blurRows=spans(activeY,boundsY,border)
+    for (let j=0;j<blurRows;j+=2) for(let k=0;k<blurCols;k+=2) {
+      const top=boundsY[j],bottom=boundsY[j+1],left=boundsX[k],right=boundsX[k+1]
+      this.blurScalar(sdf,CONTOUR_PASSES,left,top,right,bottom)
+      this.blurScalar(tmpG,1,left,top,right,bottom)
+      this.blurScalar(tmpA,1,left,top,right,bottom)
+    }
 
     // 5. Pack HalfFloat RGBA16F and mark active 1024x1024 terrain chunks
     const toHalf = T.DataUtils.toHalfFloat
-    const zeroHalf = toHalf(0)
-    const oneHalf = toHalf(1)
-    const lowVigorHalf = toHalf(0.28)
-    const blockedSdfHalf = toHalf(-28)
-    const farSdfHalf = toHalf(-110)
-    const shoreHalf = this.shoreHalf
-
-    for (let y = 0; y < texRows; y++) {
+    // Copying the immutable background also clears old bases and supports
+    // a recycled texture or a different destination on any build. Preserve
+    // the row-major chunk discovery order across disconnected windows.
+    outHalf.set(this.blankHalf)
+    for (let j=0; j<blurRows; j+=2) for (let y=boundsY[j]; y<boundsY[j+1]; y++) {
       const wz = (y + 0.5) * texelWorld
       const rowOff = y * texCols
-      for (let x = 0; x < texCols; x++) {
+      for (let k=0; k<blurCols; k+=2) for (let x=boundsX[k]; x<boundsX[k+1]; x++) {
         const idx = rowOff + x
-        const o = idx * 4
-        if (waterMask[idx] === 0) {
-          outHalf[o] = blockedSdfHalf
-          outHalf[o + 1] = oneHalf
-          outHalf[o + 2] = zeroHalf
-          outHalf[o + 3] = lowVigorHalf
-          continue
-        }
+        if (waterMask[idx] === 0) continue
         const rawD = sdf[idx]
-        if (rawD <= -109.9 && tmpG[idx] >= 0.9995 && tmpA[idx] <= 0.2805) {
-          outHalf[o] = farSdfHalf
-          outHalf[o + 1] = oneHalf
-          outHalf[o + 2] = shoreHalf[idx]
-          outHalf[o + 3] = lowVigorHalf
-          continue
-        }
+        if (rawD <= -109.9 && tmpG[idx] >= 0.9995 && tmpA[idx] <= 0.2805) continue
+        const o = idx * 4
         const d = Math.max(-110, Math.min(190, rawD))
         outHalf[o] = toHalf(d)
         outHalf[o + 1] = toHalf(Math.max(0, Math.min(1, tmpG[idx])))
-        outHalf[o + 2] = shoreHalf[idx]
         outHalf[o + 3] = toHalf(Math.max(0.24, Math.min(1, tmpA[idx])))
 
         // Root tendrils can reach up to +36 world units beyond sdf = 0

@@ -5,7 +5,8 @@ import {groundSnow} from '../terrain/snowpack.ts'
 import {createWindUniforms,updateWindUniforms} from '../weather/wind-shader.mjs'
 import {addBanners} from './props-banner.mjs'
 import {addGrass,bladeMaterials} from './props-grass.mjs'
-import {addRocks} from './props-rocks.mjs'
+import {rockLayers} from './props-rocks.mjs'
+import {beddingFor} from './natural-strata.mjs'
 
 const blockSize=1024
 const baseKinds=new Set(['hq','sc2_command_center','sc2_orbital_command','sc2_planetary_fortress',
@@ -78,6 +79,7 @@ export class StormProps {
   blocks=new Map()
   prepared=new Map()
   industrial=false
+  bedding=null
   counts={flags:0,reeds:0,leaves:0,outcrops:0,scree:0}
   constructor(root,{wind,coastal,ground,region,size}){
     this.wind=wind
@@ -103,7 +105,7 @@ export class StormProps {
   }
   syncBanners(frame){
     this.banners?.syncBanners?.(frame)
-    if(this.industrial&&!this.disposed)this.prepareBase(frame)
+    if((this.industrial||this.bedding)&&!this.disposed)this.prepareBase(frame)
   }
   // Use only the local player's snapshot. Prepare a single offscreen base,
   // one full-density block per idle slice, never adding it to the scene.
@@ -159,6 +161,21 @@ export class StormProps {
     this.flagRoot.visible=!this.industrial&&this.flags.length>0&&!(cover&&this.region.crosscraft?.source==='warcraft')
     this.clearWindow()
   }
+  setBiome(style,material=this.rock){
+    // Authored cells, built structures and the industrial survey each
+    // own their geometry. Only a manual natural palette reshapes basalt.
+    const bedding=this.industrial||this.sourceCover?null:beddingFor(style)
+    this.rock=material
+    if(this.bedding!==bedding){
+      this.bedding=bedding
+      this.clearWindow()
+    }else{
+      // Detached blocks aren't visited by the terrain material swap.
+      for(const blocks of [this.blocks,this.prepared]){
+        for(const part of blocks.values())for(const mesh of part.rocks.children)mesh.material=material
+      }
+    }
+  }
   setAftermath(footprints){
     this.footprints=footprints
     this.clearWindow()
@@ -178,29 +195,95 @@ export class StormProps {
     for(const [key,part] of this.blocks)this.drop(key,part)
     this.window=null
   }
-  buildBlock(x,z,budget){
+  // Generate a complete incoming window without touching the current scene,
+  // its banner/plant visibility or its offscreen base cache. A moving camera
+  // gets one catch-up pass; populate still covers any later movement.
+  async prepareWindow(config,bounds,yieldFrame,shouldYield){
+    const blocks=new Map()
+    const dispose=()=>{
+      for(const [key,part] of blocks)this.drop(key,part,blocks)
+    }
+    let budget
+    try{
+      for(let pass=0;pass<2;pass++){
+        const view=bounds()
+        if(!view)break
+        const area=sectors(this.size,view)
+        const {left,right,top,bottom}=area
+        const next=this.region.layout.id==='storm'&&!config.industrial?1:area.budget
+        for(const [key,part] of blocks){
+          if(next!==budget||part.x<left||part.x>=right||part.z<top||part.z>=bottom)this.drop(key,part,blocks)
+        }
+        budget=next
+        for(let z=top;z<bottom;z+=blockSize)for(let x=left;x<right;x+=blockSize){
+          const key=x+','+z
+          if(blocks.has(key))continue
+          if(shouldYield())await yieldFrame()
+          if(!config.industrial){
+            blocks.set(key,this.buildBlock(x,z,budget,config))
+            continue
+          }
+          // The largest ironstone sector alone can exceed a frame.
+          // Pause between complete strata, without reseeding the layout.
+          const job=this.blockLayers(x,z,budget,config)
+          try{
+            let part=job.next()
+            while(!part.done){
+              if(shouldYield())await yieldFrame()
+              part=job.next()
+            }
+            blocks.set(key,part.value)
+          }finally{job.return()}
+        }
+      }
+      if(shouldYield())await yieldFrame()
+      return {blocks,budget,dispose}
+    }catch(error){
+      dispose()
+      throw error
+    }
+  }
+  installWindow({blocks,budget}){
+    if(!blocks.size)return
+    this.clearWindow()
+    this.budget=budget
+    for(const [key,part] of blocks){
+      this.root.add(part.rocks)
+      this.vegetationRoot.add(part.plants)
+      this.blocks.set(key,part)
+    }
+    blocks.clear()
+  }
+  buildBlock(x,z,budget,config=this){
+    const job=this.blockLayers(x,z,budget,config)
+    let result=job.next()
+    while(!result.done)result=job.next()
+    return result.value
+  }
+  *blockLayers(x,z,budget,config){
     const seed=Math.imul(x/blockSize+1,0x45d9f3b)^Math.imul(z/blockSize+1,0x27d4eb2d)^0x316917
     const width=Math.min(blockSize,this.size.width-x),height=Math.min(blockSize,this.size.height-z)
-    const tile={x,z,width,height,seed,budget,region:this.region,industrial:this.industrial,industrialFloor:this.industrialFloor}
-    const reach=this.industrial?178:65
-    tile.footprints=this.footprints?.filter(p=>{
-      const edge=this.industrial?reach+Math.hypot(p.rx,p.rz):80
+    const {industrial,industrialFloor,sourceCover:cover,footprints,rock}=config
+    const tile={x,z,width,height,seed,budget,region:this.region,industrial,industrialFloor}
+    if(!cover&&!industrial)tile.bedding=config.bedding
+    const reach=industrial?178:65
+    tile.footprints=footprints?.filter(p=>{
+      const edge=industrial?reach+Math.hypot(p.rx,p.rz):80
       return p.x+edge>x&&p.x-edge<x+width&&p.z+edge>z&&p.z-edge<z+height
     })
     const sampleSite=siteSampler(tile,this.size)
     // Exclude the complete footprint and the possible overhang of a
     // neighbouring generated boulder, not only the boulder's centre.
-    const seats=this.seats?.filter(p=>p.x+p.radius+reach>x&&p.x-p.radius-reach<x+width&&
+    const seats=config.seats?.filter(p=>p.x+p.radius+reach>x&&p.x-p.radius-reach<x+width&&
       p.z+p.radius+reach>z&&p.z-p.radius-reach<z+height)
     // Industrial strata sample the entire ledge, including its ends and
     // toe. Retain the larger centre-only margin for the old boulder field.
-    const pad=this.industrial?5:48
+    const pad=industrial?5:48
     const sample=!seats?.length?sampleSite:(X,Z)=>{
       if(seats.some(p=>(X-p.x)**2+(Z-p.z)**2<(p.radius+pad)**2))return null
       return sampleSite(X,Z)
     }
     const rocks=new T.Group(),plants=new T.Group()
-    const cover=this.sourceCover
     const warcraft=this.ground.warcraftSurvey
     if(warcraft){tile.warcraft=warcraft;tile.cliffSite=sample}
     const rockSite=cover?(x,z)=>!warcraft?.sample(x,z)&&cover(x,z)===2?sample(x,z):null:sample
@@ -209,11 +292,18 @@ export class StormProps {
       const p=sample(x,z)
       return p&&p.walk?{...p,grass:.34+.66*p.grass,rock:0}:null
     }:sample
-    const {outcrops,scree,fine,talus}=addRocks(rocks,this.rock,tile,rockSite)
-    // Native terrain already carries painted ground cover and authored clumps.
-    if(warcraft)tile.budget*=.48
-    const blades=addGrass(plants,this.mats,tile,grassSite,cover||this.industrial?[]:this.flags)
-    return {x,z,rocks,plants,outcrops,scree,fine,talus,blades}
+    let complete=false
+    try{
+      const {outcrops,scree,fine,talus}=yield* rockLayers(rocks,rock,tile,rockSite)
+      if(industrial)yield
+      // Native terrain already carries painted ground cover and authored clumps.
+      if(warcraft)tile.budget*=.48
+      const blades=addGrass(plants,this.mats,tile,grassSite,cover||industrial?[]:this.flags)
+      complete=true
+      return {x,z,rocks,plants,outcrops,scree,fine,talus,blades}
+    }finally{
+      if(!complete)for(const group of [rocks,plants])group.traverse(node=>node.geometry?.dispose())
+    }
   }
   populate(camera){
     // Switching back from the industrial layer must not regenerate every

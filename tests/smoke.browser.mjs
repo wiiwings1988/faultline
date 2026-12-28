@@ -1,10 +1,12 @@
 // npm run smoke — use the offline build, real inputs and the existing worker clock.
 import assert from 'node:assert/strict'
-import {execFileSync} from 'node:child_process'
+import {execFile} from 'node:child_process'
+import {promisify} from 'node:util'
 import {appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync} from 'node:fs'
 import {join} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {buildHash} from '../scripts/build-hash.mjs'
+import {launchBattleBrowser} from './battle-browser.mjs'
 
 const start = performance.now()
 const root = '.work/smoke'
@@ -74,6 +76,21 @@ async function click(x,y,button='left',height=0) {
   const p = await page.evaluate(args => window.trainingProbe.project(...args), [x,y,height])
   await page.mouse.click(p.x,p.y,{button})
 }
+async function startMatch(search){
+  await page.goto(pathToFileURL(html).href+search)
+  await page.locator('[data-action="start"]').waitFor({state:'visible'})
+  const gate = page.locator('[data-boot-gate="locked"] .home-boot-gate')
+  if (await gate.isVisible()) {
+    await page.keyboard.press('Enter')
+    await page.locator('.home-boot-gate').waitFor({state:'detached'})
+  }
+  await page.locator('[data-action="start"]').click()
+  assert.equal(await page.evaluate(() => 'trainingProbe' in window),false)
+  await page.waitForFunction(() => {
+    const time = document.querySelector('#hud-time')?.innerText ?? ''
+    return /^\d\d:\d\d$/.test(time) && time!=='00:00'
+  })
+}
 async function battlefield(name) {
   const arena = page.locator('#arena')
   assert.ok(await arena.evaluate(canvas => {
@@ -103,50 +120,16 @@ async function battlefield(name) {
   return stats
 }
 
-try {
-  log('日志 '+logFile+' · Node '+process.version)
-  const build = process.env.npm_execpath ? [process.env.npm_execpath,'run','build'] : ['build.mjs']
-  const compile = () => execFileSync(process.execPath,build, {
-    env:{...process.env,FAULTLINE_OUT_DIR:output}, encoding:'utf8',timeout:20000,stdio:'pipe',
-  }).trim()
-  await check('构建离线页',compile)
-  const initialBuild = await buildHash(output)
-  await check('入口只启动模块，重复构建不重写',async()=>{
-    assert.deepEqual(readFileSync(html),readFileSync('src/index.html'))
-    const files=[html,...['start.js','main.js','platform/worker.js','presentation/hud/index.js',
-      'presentation/stage/environment/index.js','presentation/models/firebat/march.js']
-      .map(f=>join(output,'runtime',f))]
-    const revisions=()=>files.map(f=>statSync(f,{bigint:true}).mtimeNs)
-    const before=revisions()
-    compile()
-    assert.deepEqual(revisions(),before)
-    assert.equal(await buildHash(output),initialBuild)
-    return {files:files.length}
-  })
-  await check('启动正式页并检查实时时钟', async () => {
-    const {chromium} = await import('playwright')
-    browser = await chromium.launch({timeout:12000,args:['--single-process','--use-angle=swiftshader-webgl','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']})
-    page = await browser.newPage({viewport:{width:1280,height:800}})
-    page.setDefaultTimeout(10000)
-    await monitor()
-    await page.goto(pathToFileURL(html).href)
-    await page.locator('[data-action="start"]').waitFor({state:'visible'})
-    const gate = page.locator('[data-boot-gate="locked"] .home-boot-gate')
-    if (await gate.isVisible()) {
-      await page.keyboard.press('Enter')
-      await page.locator('.home-boot-gate').waitFor({state:'detached'})
-    }
-    await page.locator('[data-action="start"]').click()
-    assert.equal(await page.evaluate(() => 'trainingProbe' in window),false)
-    await page.waitForFunction(() => {
-      const time = document.querySelector('#hud-time')?.innerText ?? ''
-      return /^\d\d:\d\d$/.test(time) && time!=='00:00'
-    })
+async function verifyWhitebox() {
+  // The existing absolute luminance gate was calibrated on the coordinate
+  // whitebox. The default terrain match has its own live clock check.
+  await check('从主菜单检查正式白盒战场',async()=>{
+    await startMatch('?backend=webgl&menu=1&scene=whitebox')
     return {chromium:browser.version(),clock:await page.locator('#hud-time').innerText(),...await battlefield('live')}
   })
   let opening
   await check('打开默认白盒', async () => {
-    await page.goto(pathToFileURL(html).href+'?test=1')
+    await page.goto(pathToFileURL(html).href+'?test=1&backend=webgl')
     await page.waitForFunction(() => window.trainingProbe?.view()?.frame.tick===0 && document.getElementById('loading').hidden)
     const environment = await page.evaluate(() => window.trainingProbe.environment())
     assert.equal(environment.scene,'whitebox')
@@ -215,6 +198,56 @@ try {
     assert.deepEqual(ids(fresh),ids(opening))
     return {tick:fresh.frame.tick,...await battlefield('restart')}
   })
+}
+
+try {
+  log('日志 '+logFile+' · Node '+process.version)
+  const build = process.env.npm_execpath ? [process.env.npm_execpath,'run','build'] : ['build.mjs']
+  const run = promisify(execFile)
+  const compile = async () => (await run(process.execPath,build, {
+    env:{...process.env,FAULTLINE_OUT_DIR:output}, encoding:'utf8',timeout:20000,
+  })).stdout.trim()
+  await check('构建离线页',compile)
+  const initialBuild = await buildHash(output)
+  await check('启动正式页并检查实时时钟',async()=>{
+    const {chromium} = await import('playwright')
+    browser = await launchBattleBrowser(chromium,{timeout:12000})
+    page = await browser.newPage({viewport:{width:1280,height:800}})
+    page.setDefaultTimeout(10000)
+    await monitor()
+    await startMatch('')
+    const clock=await page.locator('#hud-time').innerText()
+    await page.waitForFunction(t => {
+      const time=document.querySelector('#hud-time')?.innerText
+      return /^\d\d:\d\d$/.test(time) && time>t
+    },clock)
+    assert.ok(await page.locator('#arena').evaluate(c => c.width>400 && c.height>300))
+    await page.locator('#arena').screenshot({path:join(output,'default-match.png')})
+    return {chromium:browser.version(),clock,advanced:await page.locator('#hud-time').innerText()}
+  })
+  // The default map needs the renderer for the initial shader compilation.
+  // Only overlap the lighter whitebox scene with the no-op rebuild, then
+  // join both paths before final hash verification or cleanup.
+  const checkRebuild = async()=>{
+    assert.deepEqual(readFileSync(html),readFileSync('src/index.html'))
+    const files=[html,...['start.js','main.js','platform/worker.js','presentation/hud/index.js',
+      'presentation/stage/environment/index.js','presentation/models/firebat/march.js']
+      .map(f=>join(output,'runtime',f))]
+    const revisions=()=>files.map(f=>statSync(f,{bigint:true}).mtimeNs)
+    const before=revisions()
+    await compile()
+    assert.deepEqual(revisions(),before)
+    assert.equal(await buildHash(output),initialBuild)
+    return {files:files.length}
+  }
+  const repeatBuild=check('入口只启动模块，重复构建不重写',checkRebuild)
+  const [repeat,openingPage]=await Promise.allSettled([repeatBuild,verifyWhitebox()])
+  if(repeat.status==='rejected'){
+    current='入口只启动模块，重复构建不重写'
+    if(openingPage.status==='rejected')log('战场交互也未通过 '+openingPage.reason.stack)
+    throw repeat.reason
+  }
+  if(openingPage.status==='rejected')throw openingPage.reason
   await check('入口与运行模块保持一致', async () => {
     const digest = await buildHash(output)
     assert.equal(digest,initialBuild,'Offline build changed during smoke checks')

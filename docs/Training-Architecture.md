@@ -207,7 +207,7 @@ GM 的[死亡调试](Combat-Feedback.md#gm)只经 `Session.debugDeath`、`Worker
 | 模型动作 | `npm run check:rig` 验证队色隔离、共享几何、独立骨架、腿甲绑定、双膝活动幅度、步态、发射与散热方向 |
 | 环境回归 | `npm run browser:environment` 检查两种开局下的场景切换、暂停与资源加载失败回退 |
 | 人族界面 | `npm run browser:hud` 在 800×600 至 1920×1080 检查两种布局和控件命中，另测手动/自动生产、预留、优先、连续调节、保存、重开和重新加载 |
-| 完整回归与 CI | `npm run verify` 按上述顺序运行完整回归。`.github/workflows/training.yml` 在推送、合并请求和人工触发时先运行独立的 [白盒冒烟](../tests/smoke.browser.mjs) `npm run smoke`，通过后再运行完整回归 |
+| 完整回归与 CI | `npm run verify` 按上述顺序运行完整回归。`.github/workflows/training.yml` 在推送、合并请求和人工触发时先运行独立的 [主菜单与白盒冒烟](../tests/smoke.browser.mjs) `npm run smoke`，通过后再运行完整回归 |
 | 源码交接 | `npm run pack:source` 另建可移植仓库，逐字节核对 Git 提交中的施工规则、工程规范、兵种卡与方向图、反馈矩阵、地形专项文档和 Weather-02 说明。CI 在验证后单独执行 |
 
 标准开局沿用原有两份脚本逐帧比对。站位与出兵规则改变后，经独立复核及制作人授权，待机败局从 3,097 步变为 3,035 步，生产胜局从 2,867 步变为 2,798 步。记录覆盖共 5,833 步，两条原摘要保留在 `tests/parity.test.mjs`。摘要包含玩家可见实体、位置、生命、朝向、订单、队列、资源、事件和胜负。浮点值保留六位小数，移动标志归为布尔值。新增预约字段另做单测。旧客户端和旧规则均不参与现行构建。未验证大规模同屏兵力、移动端、跨浏览器浮点一致性和网络同步。

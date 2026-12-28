@@ -30,6 +30,24 @@ def grid(h,w):
     i=(np.arange(h-1)[:,None]*w+np.arange(w-1)).ravel()
     return (i[:,None]+np.array([0,1,w,1,w+1,w])).reshape(-1,3)
 
+def soften_lip(pos,normal):
+    """Bridge UV splits at worn crowns without rounding a sheared face."""
+    # A cap has planar UVs and the wall wraps around the stone. Only their
+    # shared positions should exchange normals, never their texture coordinates.
+    _,key,count=np.unique(pos,axis=0,return_inverse=True,return_counts=True)
+    key=key.reshape(-1)
+    shared=np.flatnonzero(count[key]>1)
+    if not len(shared):return
+    sums=np.zeros((len(count),3))
+    np.add.at(sums,key[shared],normal[shared])
+    mean=sums[key[shared]]
+    mean/=np.maximum(1e-9,np.linalg.norm(mean,axis=1,keepdims=True))
+    old=normal[shared]
+    agreement=np.sum(mean*old,axis=1,keepdims=True)
+    wear=np.clip((agreement-.65)*2.7,0.,.72)*np.clip(mean[:,1:2]*2,0.,1.)
+    smooth=old+wear*(mean-old)
+    normal[shared]=smooth/np.maximum(1e-9,np.linalg.norm(smooth,axis=1,keepdims=True))
+
 class Model:
     def __init__(self,key):
         self.key=key
@@ -158,6 +176,8 @@ class Model:
         length=np.linalg.norm(normal,axis=1)
         normal/=np.maximum(length[:,None],1.e-8)
         normal[length<1.e-8]=Y
+        if self.key[:3] in {'D08','D09','D10','D11','D12','D17','D20','D21'} and mat in ('rock','reef','shale','cinder'):
+            soften_lip(pos,normal)
         pigment=np.concatenate(c)
         # Slight colour occlusion near buried contacts, never a baked ground disk.
         pigment=np.clip(pigment/255.,0,1)

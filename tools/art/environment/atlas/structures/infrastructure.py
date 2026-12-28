@@ -1,5 +1,6 @@
 """D45–51. Lifting gear, machinery, utility rails and return pipework."""
 from forge import *
+from stoneworks import seated_plate,seated_head
 
 def hook(x,y,z):
     B(x,y-11,z,14,12,9,'paint',2,.55)
@@ -57,14 +58,30 @@ def gear(x,y,z,r,teeth,col,solid=False):
     with pose(x,y,z):
         R(0,0,0,r,10,r*.22,col,teeth*2)
         R(0,9.9,0,r*.94,1.1,1.4,'edge',teeth*2)
+        # The tooth root lies inside the rim. Keep the two face bevels and
+        # both leading corners but stop at the embedded rear edge.
+        u=1.6*r/teeth
+        tip=r+1+r*.105
+        def tooth_row(y,d):
+            w=u-d;z=tip-d
+            return [(-w,y,r-.8),(w,y,r-.8),(w,y,z-.8),(w-.8,y,z),
+                    (-w+.8,y,z),(-w,y,z-.8)]
+        tooth=[tooth_row(y,d) for y,d in ((.25,.44),(.69,0),(9.31,0),(9.75,.44))]
         for i in range(teeth):
             with pose(a=i*360/teeth):
-                B(0,.25,r+1,3.2*r/teeth,9.5,r*.21,'iron' if solid else 'bronze',.8,.44)
+                skin(tooth,'iron' if solid else 'bronze',True,False,True)
         if solid:C(0,1,0,r*.795,6,'oxide',n=teeth*2)
         for a in range(6):
             with pose(a=a*60):
                 B(0,2,r*.52,r*.2,6,r*.68,col,1)
-                C(0,8,r*.62,1.37,1.14,'chrome',n=6)
+                seated_head(0,8,r*.62,1.37,1.14,'chrome')
+                if not solid and r>20:
+                    # A broad foot where the spoke meets the toothed rim.
+                    taper(0,7.75,r*.76,8,1.25,5,6,3,'lead',cut=.75)
+        # The bearing cage and its missing paint turn with the gear. The
+        # shaft and its square-ended key stay in the stationary frame.
+        rev(0,8,0,[(r*.28,0),(r*.43,0),(r*.43,2.6),(r*.28,2.6)],'iron' if solid else 'oxide',12,False)
+        seated_plate(0,10.45,r*.36,r*.21,.75,r*.13,'paint')
         C(0,-1,0,r*.32,13,'lead')
         R(0,11,0,r*.27,3,2.5,'edge',12)
         C(0,12,0,r*.16,2,'seal',n=8)
@@ -72,21 +89,41 @@ def gear(x,y,z,r,teeth,col,solid=False):
 def build46(v):
     if v==1:
         pad(93,69,4)
+        seated_head(-17,4.25,0,27,1.2,'seal',20)
+        seated_head(27,4.25,0,16,1.3,'lead',14)
+        for s in sides:
+            seated_plate(18,4.3,s*25,40,2.7,7,'navy',1.4,.6)
+            seated_plate(14,6.8,s*25,20,.72,3.8,'iron',.75)
+            seated_head(34,6.8,s*25,2.4,1.6,'bronze')
         with joint('driver','turn',(-17,6,0),Y,36):gear(-17,6,0,26,14,'copper')
         with joint('idler','turn',(27,6,0),Y,-56):gear(27,6,0,15,9,'iron')
-        for x in [-17,27]:C(x,16,0,3,9,'edge',n=6)
+        for x in [-17,27]:
+            C(x,16,0,3,8.8,'edge',n=6)
+            C(x,20,0,3.8,2.3,'bronze',n=8)
+            B(x,24.65,0,4.4,.35,1.5,'seal')
     else:
         pad(105,55,5)
         for x in [-31,31]:
+            seated_head(x,5.4,0,17.4,1.52,'seal',16)
             with joint('sprocket'+str(x),'swing',(x,7,0),Y,2.5):
                 gear(x,7,0,16,11,'plate',True)
         for s in sides:
-            for j in range(11):B(j*6-30,11,s*19,5.8,5,5,'iron' if j%2 else 'lead',1)
+            for j in range(11):
+                x=j*6-30
+                B(x,11,s*19,5.8,5,5,'iron' if j%2 else 'lead',1)
+                if j%2:
+                    B(x,15.6,s*19,8.8,1.4,4.9,'oxide',1.25)
+                    seated_head(x,16.8,s*19,1.44,1,'edge')
             for j in range(9):
                 with pose(31*s,0,0,a=s*(j+1)*18):
                     B(0,11,19,5.7,5,5,'iron' if j%2 else 'lead',1)
+                    if j%2==0:seated_head(0,15.8,19,1.65,1.4,'bronze')
+            seated_plate(0,5.3,s*22,49,4.6,6,'lead',1.5,.6)
+            seated_plate(0,9.6,s*22,27,1.1,3.3,'paint')
         B(0,5,0,14,7,17,'navy',2)
         stripe(0,12,9,13,4)
+        seated_plate(0,11.75,0,13,3.5,11,'iron',2,.55)
+        seated_plate(0,15,0,8,.86,6,'seal',1)
 
 def build47(v):
     pad(92,62,6)
@@ -152,8 +189,17 @@ def build48(v):
             B(0,0,0,84,6,32,'iron',3)
             for j in range(6):
                 with pose(-37+j*14,5,(-3,0,2,3,-3,1)[j],a=(-14,0,0,5,0,12)[j],b=(8,0,-4,0,-11,3)[j]):
-                    B(0,0,0,12,2,45,'green' if j%2 else 'navy',1)
-                    bar((0,2,22),(0,2,-22),1.6,'rust')
+                    # Shear the inner panels at their free edge without
+                    # moving the outermost plates or the seeded wire ends.
+                    lower=outline(0,0,0,12,45,1)
+                    upper=outline(0,2,0,12,45,1)
+                    if j in (1,3):
+                        end=17 if j==1 else 19
+                        for row,y in ((lower,0),(upper,1.6)):
+                            row[3]=(6,y,end-1)
+                            row[4]=(5,y,end)
+                    skin([lower,upper],('navy','oxide','green','green','navy','green')[j],plate=True)
+                    bar((0,2,19 if j in (1,3) else 22),(0,2,-22),1.6,'iron' if j==2 else 'rust')
             Face(-18,12,-13,47,15,4,'oxide')
             stripe(-16,12,-10,36,6,8)
         for i in range(6):
@@ -163,8 +209,13 @@ def build48(v):
         for j in range(8):
             with pose(26*cos(j*2.4),7,19*sin(j*2.4),a=j*66,r=q.uniform(-28,28)):
                 h=q.uniform(18,39)
-                taper(0,0,0,22,h,18,8,12,'slate' if j%2 else 'patina',4,3)
-                B(0,7,8,6,h*.68,3,'bronze')
+                crown=outline(4,h,0,8,12,3)
+                # Break the crown toward alternating sides of the relief.
+                i=4 if j%2 else 5
+                x,_,z=crown[i]
+                crown[i]=(x,h*.78,z)
+                skin([outline(0,0,0,22,18,3),crown],'slate' if j%2 else 'patina')
+                taper(0,7,8,6,h*.68,3,3.5,2.7,'bronze' if j%3 else 'oxide',1.4)
                 Face(0,15,10,2,8,2,'cool')
         with pose(0,10,-13,r=35):
             arc(0,13,0,27,7,10,20,177,'bronze')
@@ -175,48 +226,59 @@ def build49(v):
         for i in range(5):
             x=i*31-62
             B(x,0,0,12,4,16,'seal',1)
-            B(x,3,0,5,26,7,'iron',1)
-            B(x,26,0,5,5,8,'paint',1)
+            taper(x,3,0,6.5,26,8,4.6,6,'iron',cut=1)
+            taper(x,26,0,5,5,8,4.5,6,'paint' if i!=2 else 'oxide',cut=1)
         for j in [13,27]:
-            rod((-67,j,0),(67,j,0),2.3,'edge')
+            rod((-67,j,0),(67,j,0),2.3,'edge' if j==27 else 'lead')
         for x in [-46,46]:stripe(x,20,2,23,9,5)
     elif v==2:
         B(0,0,0,125,8,37,'seal',4,1)
         for s in sides:
-            taper(30*s,6,0,59,23,29,56,16,'iron',0,3)
+            taper(30*s,6,0,59,23,29,54,16,'iron',-s*1.5,3)
             B(30*s,29,0,57,15,17,'green',3,1)
-            Face(30*s,36,9,47,9,2,'lead',1)
+            with pose(30*s,36,8,b=90):seated_plate(0,0,0,47,2,9,'seal',1)
             stripe(30*s,36,11,34,5,7)
         for x in [-60,0,60]:
-            B(x,5,0,7,40,26,'navy',1)
+            taper(x,5,0,7,40,26,7,23,'bronze' if not x else 'navy',cut=1)
             B(x,44,0,7,3,23,'signal')
     else:
         for x in [-57,0,57]:
             for s in sides:
                 B(x,0,s*17,13,5,15,'lead',2)
                 B(x,3,s*17,6,57,7,'iron',1)
-            for j in (19,44,59):B(x,j,0,9,5,42,'plate',1)
+            for j in (19,44,59):taper(x,j,0,9,5,42,7.5,39,'lead' if j==19 else 'plate',cut=1)
         for j in range(3):
             y=13+j*14
-            rod((-68,y,0),(68,y,0),5.8,'oxide' if j<2 else 'teal',n=12)
-            for x in [-65,-31,31,65]:rod((x-2,y,0),(x+2,y,0),7,'edge',n=10)
+            rod((-68,y,0),(68,y,0),5.8,('oxide','copper','teal')[j],n=12)
+            for x in [-65,-31,31,65]:
+                outer=abs(x)>50
+                rod((x-2,y,0),(x+2,y,0),7,'edge' if outer else 'iron',6.4 if outer else 7,10)
         for s in sides:bar((53*s,52,18),(3*s,9,18),4,'paint')
 
 def build50(v):
     pad(88,90,4)
     C(0,4,0,37,2,'black',n=20)
-    R(0,5,0,37,4,6,'iron',20)
+    rev(0,5,0,[(37,0),(37,4),(31,4),(31,0)],'iron',20,False)
+    rev(0,6,0,[(31.4,1.25),(26,1.25),(26,0)],'oxide',20,False)
+    rev(0,6,0,[(9,0),(9,1.48),(7.1,1.48),(7.1,0)],'lead',12,False)
     bolts(0,9,0,34,10)
     for j in range(6):
         with pose(a=60*j):
             # Sliding petals leave the dark centre open.
             skin([[(x,y,z) for x,z in [(-4,9),(6,8),(15,23),(9,29),(-11,27)]] for y in [6,8]],'plate')
-            B(1,8,22,2,1,8,'navy')
+            bar((-3,8.14,10),(-8.8,8.14,25),1.65,'lead',.94)
+            bar((5.4,8.14,10),(12.7,8.14,23),1.88,'bronze' if j!=4 else 'rust',.94)
+            seated_plate(0,7.9,14,7,1.04,3,'navy')
+            seated_plate(1,8,22,2,1,8,'navy')
             B(1,9,26,3,.6,3,'signal',.4)
     for x in sides:
         for z in sides:
             B(32*x,4.4,32*z,13,3,13,'lead',2)
-            B(32*x,7,32*z,8,1.3,4,'paint')
+            seated_plate(32*x,7.2,32*z,10,1.4,8,'seal',1)
+            seated_plate(32*x,8.4,32*z,8,.83,4,'paint' if x==z else 'sand')
+            seated_plate(25*x,4.25,30*z,5,2.45,8,'iron',.85)
+        seated_plate(39*x,4.25,0,5.2,2.5,24,'lead',1.5,.4)
+        for z in (-6,0,6):seated_plate(39*x,6.5,z,3.4,1,2,'bronze')
 
 def build51(v):
     def flange(x,h,z):

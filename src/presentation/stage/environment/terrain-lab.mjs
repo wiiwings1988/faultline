@@ -7,8 +7,11 @@ import {
   diffuseColor,
   dot,
   float,
+  max,
+  min,
   mix,
   modelWorldMatrix,
+  normalize,
   normalView,
   normalWorld,
   positionGeometry,
@@ -19,6 +22,7 @@ import {
   select,
   smoothstep,
   textureSize,
+  transformNormalByInverseViewMatrix,
   transformNormalByViewMatrix,
   uniform,
   vec2,
@@ -79,11 +83,24 @@ function sway(material, wind, [lo, hi]) {
   return mat
 }
 
-function coat(material, uniforms) {
+function coat(material, uniforms, foliage) {
+  // Each GLB primitive already carries its own ORM and normal maps. The
+  // gunmetal batch includes rubber, paint, rust and polished hardware.
+  const name = material.name
+  const metal = name === 'Gunmetal & enamel' || name === 'Nature_iron'
+  const bone = name === 'Nature_ivory'
+  const leaf = /^Nature_(leaf|stem)$/.test(name) || (foliage && !name.startsWith('Nature_'))
+  const stone = name === 'Votive sandstone & canvas' || /^Nature_(rock|reef|shale|cinder|soil|bark)$/.test(name)
+  if (metal || bone || leaf || stone) {
+    const finish = {metal, bone, leaf}
+    return wetDeck(material, uniforms, (mat, film) => coatSurface(mat, uniforms, film, finish))
+  }
   const mat = wetDeck(material, uniforms)
-  const meta = getEnvMeta(mat)
-  const wetCoat = meta.wetDeckCoat ?? float(0.0)
-  const wetNoise = meta.wetNoise
+  return coatSurface(mat, uniforms, getEnvMeta(mat))
+}
+
+function coatSurface(mat, uniforms, film, finish) {
+  const {wetNoise} = film
   const uCoastalSnow = asUniformNode(uniforms.coastalSnow)
   const uStormTracks = asTextureNode(uniforms.stormTracks)
   const uSnowArea = asUniformNode(uniforms.stormSnowArea)
@@ -108,17 +125,90 @@ function coat(material, uniforms) {
 
   const baseColor = consumeEnvBaseColor(mat)
   const baseMetal = getEnvBaseMetalness(mat)
-  const baseRough = getEnvBaseRoughness(mat)
+  const snow = evalSnow()
+  let wetCoat = film.wetDeckCoat ?? float(0)
+  let rough = film.baseRough ?? getEnvBaseRoughness(mat)
+  if (finish) {
+    const {metal, bone, leaf} = finish
+    const {wet, shadowMask, prevOut} = film
+    const n = normalWorld
+    // Slant the old two coverage samples up the face of the prop. A
+    // vertical panel sheds water faster than its rolled shoulder.
+    const p = positionWorld.xz.add(positionWorld.y.mul(vec2(0.17, -0.29)))
+    const bead = wetNoise(p.mul(.27))
+    const patch = smoothstep(.28, .76, wetNoise(p.mul(.052)).add(bead.mul(.17)))
+    const sky = smoothstep(-.34, .78, n.y)
+    const coverage = wet.mul(float(1.46).sub(wet.mul(.46)))
+      .mul(patch.mul(.62).add(.38)).mul(sky.mul(.62).add(.38))
+    wetCoat = coverage.mul(bone ? .61 : leaf ? .76 : 1)
+    // Preserve the contrast between the ribs, paint and oxide rather
+    // than moving the entire batch to the same mirror finish.
+    // The same ORM sheet has nearly black seals at the bottom end,
+    // weathered enamel and oxide in the middle, and copper/steel above.
+    const shell = metal ? smoothstep(.066, .173, baseMetal) : float(0)
+    const polish = metal ? smoothstep(.22, .68, baseMetal) : float(0)
+    const grain = rough
+    const clean = grain.mul(float(1).sub(polish.mul(.14)))
+    const damp = grain.mul(bone ? .66 : leaf ? .36 : metal ? .30 : .41)
+      .add(metal ? .18 : .14).sub(shell.mul(.077)).sub(polish.mul(.042))
+    rough = mix(clean, min(damp, clean), coverage)
+    const {sunDir, sunColor, sunIntensity, rimDir, rimColor, rimIntensity} = STAGE_LIGHT_UNIFORMS
+    const skyGain = uniforms.deckSkyGain ?? float(1)
+    mat.outputNode = Fn(() => {
+      const base = prevOut
+      const eye = transformNormalByInverseViewMatrix(vec3(0, 0, 1), cameraViewMatrix)
+      const nv = clamp(dot(n, eye), 0, 1)
+      const grazing = nv.oneMinus().pow(3)
+      // Broken highlights follow the actual normal-mapped bevels and the
+      // battlefield key/rim directions. Preserve shadowed recesses.
+      const key = smoothstep(.926, .997, dot(n, normalize(eye.add(sunDir))))
+      const rim = smoothstep(.929, .996, dot(n, normalize(eye.add(rimDir))))
+      const glint = sunColor.mul(sunIntensity).mul(key.mul(key)).mul(shadowMask).mul(.49)
+        .add(rimColor.mul(rimIntensity).mul(rim.mul(rim)).mul(.86))
+      const reflectivity = metal ? polish.mul(.44).add(shell.mul(.61)).add(.085)
+        : float(bone ? .095 : leaf ? .40 : .23)
+      const clear = metal ? polish.mul(.10).add(.026) : float(leaf ? .014 : .005)
+      const highlight = glint.mul(clear.add(coverage.mul(.17))).mul(reflectivity)
+      // Height of the reflected ray above the horizon. Catch the narrow
+      // band of sky on a sloped edge, without washing out flat panels.
+      const rayY = nv.mul(n.y).mul(2).sub(eye.y)
+      const band = smoothstep(-.18,.19,rayY).mul(smoothstep(.22,.62,rayY).oneMinus())
+      const sheen = band.mul(.117).add(grazing.mul(.135)).add(sky.mul(.031))
+        .mul(coverage).mul(bead.mul(.54).add(.72)).mul(reflectivity)
+        .mul(shadowMask.mul(.64).add(.36))
+      let light = highlight.add(vec3(.52,.74,.97).mul(sheen))
+      if (metal) {
+        // A narrow sky opening in the water film, broken by the same
+        // droplet field as the roughness. Restrict it to the sky-facing
+        // facet of rolled pipe and slanted panels, away from dark seals.
+        const ray = n.mul(nv.mul(2)).sub(eye)
+        const opening = normalize(vec3(sunDir.x.mul(.43),.65,-.74))
+        const glimmer = smoothstep(.974,.999,dot(ray,opening))
+        const beads = smoothstep(.32,.79,bead)
+        const catchSky = glimmer.mul(coverage).mul(beads.mul(.15).add(.029))
+          .mul(shadowMask.mul(.68).add(.32))
+        // Chamfers catch light from the key and the cooler opposite
+        // rim even where the broad face of the cabinet is in shadow.
+        const facet = smoothstep(.14,.53,n.y).mul(smoothstep(.78,.96,n.y).oneMinus())
+        const cut = facet.mul(coverage.mul(.137).add(.036)).mul(polish.mul(.68).add(.32))
+        const keySide = max(0,dot(n,sunDir)).mul(sunIntensity).mul(shadowMask).mul(.53)
+        const rimSide = max(0,dot(n,rimDir)).mul(rimIntensity)
+        const bevel = sunColor.mul(keySide).add(rimColor.mul(rimSide)).mul(cut)
+        light = light.add(bevel.add(vec3(.55,.78,.98).mul(catchSky)).mul(shell))
+      }
+      const exposed = smoothstep(.002,metal ? .026 : .043,max(base.r,max(base.g,base.b)))
+      return vec4(base.rgb.add(light.mul(exposed).mul(snow.oneMinus()).mul(skyGain)), base.a)
+    })()
+  }
 
   mat.colorNode = Fn(() => {
-    const snow = evalSnow()
     let rgb = baseColor.rgb.mul(float(1.0).sub(wetCoat.mul(0.19)))
     rgb = mix(rgb, vec3(0.71, 0.80, 0.88), snow)
     return vec4(rgb, baseColor.a)
   })()
 
-  mat.metalnessNode = Fn(() => baseMetal.mul(evalSnow().oneMinus()))()
-  mat.roughnessNode = Fn(() => mix(baseRough, float(0.86), evalSnow()))()
+  mat.metalnessNode = Fn(() => baseMetal.mul(snow.oneMinus()))()
+  mat.roughnessNode = Fn(() => mix(rough, float(0.86), snow))()
   return mat
 }
 
@@ -165,13 +255,15 @@ export async function loadTerrainPiece(loader, id) {
 function foliageTranslucency(material) {
   const mat = ensureEnvNodeMaterial(material)
   const prevOut = getEnvBaseOutput(mat)
+  const leaf = mat.name === 'Nature_leaf'
   mat.outputNode = Fn(() => {
     const base = prevOut
     const leafV = positionViewDirection
     const leafL = transformNormalByViewMatrix(STAGE_LIGHT_UNIFORMS.sunDir, cameraViewMatrix)
     const back = pow(clamp(dot(leafV, leafL.negate()), 0.0, 1.0), 2.2)
     const wrap = clamp(dot(normalView, leafL).add(0.55).div(1.55), 0.0, 1.0)
-    const sss = wrap.mul(0.14).add(back.mul(0.26)).mul(smoothstep(0.08, 0.55, diffuseColor.g))
+    const tissue = leaf ? smoothstep(.016,.24,diffuseColor.g) : smoothstep(.08,.55,diffuseColor.g)
+    const sss = wrap.mul(0.14).add(back.mul(0.26)).mul(tissue)
     const sunCol = STAGE_LIGHT_UNIFORMS.sunColor.mul(STAGE_LIGHT_UNIFORMS.sunIntensity)
     return vec4(base.rgb.add(diffuseColor.rgb.mul(vec3(1.08, 1.22, 0.56)).mul(sunCol).mul(sss.mul(0.42))), base.a)
   })()
@@ -194,7 +286,7 @@ export function finishTerrainPiece(root, uniforms, wind) {
       if (!orig || (!orig.isMeshStandardMaterial && !orig.isMeshStandardNodeMaterial)) return orig
       let mat = ensureEnvNodeMaterial(orig)
       mat.envMapIntensity = isFoliage ? 0.32 : 0.82
-      mat = coat(mat, uniforms)
+      mat = coat(mat, uniforms, isFoliage)
       if (isFoliage) mat = foliageTranslucency(mat)
       if (range && wind) mat = sway(mat, wind, range)
       coated.set(orig, mat)

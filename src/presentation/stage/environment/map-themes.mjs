@@ -21,6 +21,7 @@ import {mountStormFoundry} from './industrial/storm-foundry.mjs'
 import {createStationLights} from './industrial/station-lights.mjs'
 import {propContact} from './prop-contact.mjs'
 import {isAtlasStyle} from './atlas-biomes.mjs'
+import {beddingFor} from './storm/natural-strata.mjs'
 import {fitOutcrop,wrapShore,frontLedge,seatLedge} from './rooted-cliff.mjs'
 import {seeded} from './terrain/surface.ts'
 import {safeCloneEnvMaterial} from './tsl-material.mjs'
@@ -95,7 +96,7 @@ function copyNodes(source,names){
   return group
 }
 
-function fitTrees(layer,source,anchors,wings,region){
+async function fitTrees(layer,source,anchors,wings,region,yieldFrame,shouldYield){
   const names=source.children.map(n=>n.name)
   if(anchors.some(p=>p.quay)){
     const shore=copyNodes(source,names)
@@ -103,7 +104,7 @@ function fitTrees(layer,source,anchors,wings,region){
     for(const node of wings.children)shore.add(node.clone())
     for(const node of shore.children)if(!node.name.startsWith('D52_'))node.geometry=node.geometry.clone()
     layer.add(shore)
-    wrapShore(shore,region,anchors.find(p=>p.quay))
+    await wrapShore(shore,region,anchors.find(p=>p.quay),yieldFrame,shouldYield)
   }
   // Break up identical silhouettes along a single ridge. Distant sites can
   // share one model, with individually fitted faces reserved for steep lips.
@@ -117,11 +118,11 @@ function fitTrees(layer,source,anchors,wings,region){
     const group=copyNodes(source,names)
     group.name='theme.rooted-cliff'
     for(const node of wings.children)group.add(node.clone())
-    seatLedge(group,p,ledge,region)
     layer.add(group)
+    await seatLedge(group,p,ledge,region,yieldFrame,shouldYield)
     ledges++
   }
-  fitOutcrop(source)
+  await fitOutcrop(source,yieldFrame,shouldYield)
   for(const {x,z,r,h,relief} of isolated){
     const group=copyNodes(source,names)
     for(const n of group.children)if(n.name.startsWith('D52_'))n.position.set(-14,0,-12)
@@ -243,6 +244,10 @@ export class MapThemes {
       }
     }
     this.ground=new ThemeMaterials(surface)
+    // Store only references to the original lattice, never the current
+    // seat-adjusted clone of an outgoing layer.
+    this.terraces=surface.ground?.root.children.filter(n=>n.name==='storm.terrace')
+      .map(mesh=>({mesh,geometry:mesh.geometry}))
     const region=hasRelief(map)?stormRegion(map):null
     this.context={map,layout:mapLayout(map),size:mapSize(map),region}
     this.windUniforms=createWindUniforms()
@@ -264,10 +269,11 @@ export class MapThemes {
       this.atlas??=new AtlasAssets(loader,this.uniforms,this.windUniforms)
       const layout=art?resolveSource(art,this.context.region):null
       const ids=layout?[...new Set(layout.anchors.map(p=>p.id))]:placementIds(style)
-      await this.atlas.prepare(ids)
+      await this.atlas.prepare(ids,yieldFrame)
+      if(yieldFrame)await yieldFrame()
       if(this.disposed)throw Error('地图已切换，请重新选择风貌。')
       if(this.layers.has(key))return
-      let sceneryProps
+      let decor,contact,ambient,sceneryProps
       try{
         if(layout){
           const relief=sourceRelief(layout,this.context.region)
@@ -279,18 +285,24 @@ export class MapThemes {
             if(this.layers.has(key)){layout.native?.dispose();sceneryProps?.dispose();return}
             if(sceneryProps)root.add(sceneryProps.root)
           }
-          const decor=new SourceDecor(root,this.atlas,{...this.context.region,heightAt:relief.heightAt},layout,this.wind)
-          const contact=propContact(this.atlas,this.context.size,root,decor,sceneryProps?.groups)
+          decor=new SourceDecor(root,this.atlas,{...this.context.region,heightAt:relief.heightAt},layout,this.wind)
+          if(yieldFrame)await yieldFrame()
+          contact=await propContact(this.atlas,this.context.size,root,decor,yieldFrame,shouldYield,sceneryProps?.groups)
+          if(this.disposed)throw Error('地图已切换，请重新选择风貌。')
           layout.stats.props+=sceneryProps?.count??0
           this.layers.set(key,{root,layout,decor,sceneryProps,relief,contact,snowBed:permanentBed(style,layout,this.context.region)})
         }else{
-          this.anchors??=await sites(this.context)
+          this.anchors??=await sites(this.context,yieldFrame,shouldYield)
+          if(yieldFrame)await yieldFrame()
           if(this.disposed)throw Error('地图已切换，请重新选择风貌。')
           if(this.layers.has(key))return
-          populateAtlas(root,this.atlas,style,this.context,this.anchors)
+          await populateAtlas(root,this.atlas,style,this.context,this.anchors,yieldFrame,shouldYield)
+          if(yieldFrame)await yieldFrame()
           const fit=fitLandmarks(root,this.surface,this.context.region)
-          const contact=propContact(this.atlas,this.context.size,root)
-          const ambient=new AmbientLayer(root,this.wind)
+          if(yieldFrame)await yieldFrame()
+          contact=await propContact(this.atlas,this.context.size,root,null,yieldFrame,shouldYield)
+          if(this.disposed)throw Error('地图已切换，请重新选择风貌。')
+          ambient=new AmbientLayer(root,this.wind)
           // Freeze static atlas prop subtrees so scene.updateMatrixWorld() skips thousands of
           // stationary rock/tree/ruin child nodes every frame while keeping ambient joints live.
           const animatedProps=new Set(ambient.list.map(p=>p.object))
@@ -305,6 +317,9 @@ export class MapThemes {
       }catch(error){
         layout?.native?.dispose()
         sceneryProps?.dispose()
+        ambient?.dispose()
+        contact?.map.dispose()
+        decor?.dispose()
         releasePlacement(root)
         throw error
       }
@@ -321,6 +336,7 @@ export class MapThemes {
       if(this.disposed)throw Error('地图已切换，请重新选择风貌。')
       if(this.layers.has(key)){releaseTerrainPieces(source);return}
       finishTerrainPiece(source,this.uniforms,this.windUniforms)
+      if(yieldFrame)await yieldFrame()
       if(style==='tree'){
         const wings=this.anchors.some(p=>p.quay||frontLedge(p,this.context.region))?await loadTerrainPiece(loader,'wings'):null
         if(wings){
@@ -328,7 +344,7 @@ export class MapThemes {
           if(this.disposed)throw Error('地图已切换，请重新选择风貌。')
           finishTerrainPiece(wings,this.uniforms,this.windUniforms)
         }
-        fitTrees(root,source,this.anchors,wings,this.context.region)
+        await fitTrees(root,source,this.anchors,wings,this.context.region,yieldFrame,shouldYield)
         // Only fitted copies enter the scene. Retain the template for disposal.
         if(wings)source.add(wings)
         fernPatches(root,source,this.context,this.plantCover)
@@ -339,6 +355,7 @@ export class MapThemes {
       }
       const fit=style==='road'?fitLandmarks(root,this.surface,this.context.region):null
       if(style==='road'&&this.context.map==='storm'){
+        if(yieldFrame)await yieldFrame()
         const lights=this.surface.siteLights
         foundry=mountStormFoundry(root,this.context.region,this.uniforms,this.wind,this.surface.ground,lights)
         stations=createStationLights(root,this.uniforms,lights.station)
@@ -355,46 +372,119 @@ export class MapThemes {
   }
   // Compile detached representatives against the current scene so culling,
   // camera position and the old style stay intact while the GPU is busy.
-  async warmIndustrial(compile,yieldFrame){
-    const layer=this.layers.get('road')
-    if(!layer||layer.warmed||this.active===layer)return
+  async warm(style,original,compile,uploadTexture,yieldFrame,bounds,shouldYield){
+    const layer=this.layers.get(original?'original':style)
+    if(!layer||this.active===layer)return
+    if(bounds)await layer.decor?.rims.prepare(bounds,yieldFrame,shouldYield)
+    if(layer.warmed)return
     await yieldFrame()
-    this.ground.prepareIndustrial(layer.foundry?.ground)
+    if(layer.foundry){
+      const fit=layer.relief.prepare(this.terraces)
+      await yieldFrame()
+      layer.foundry.prepareSeat(fit??layer.relief)
+      await yieldFrame()
+    }
+    const target=this.ground.prepare(style,this.atlas?.textures,layer.foundry?.ground)
+    if(isAtlasStyle(style)){
+      if(!this.ground.atlas.active){
+        for(const texture of Object.values(this.atlas.textures)){
+          uploadTexture(texture)
+          await yieldFrame()
+        }
+      }
+      if(layer.contact?.map)uploadTexture(layer.contact.map)
+    }
     await yieldFrame()
     const group=new T.Group(),seen=new Set()
-    const add=(node,material=node.material)=>{
-      if(!node.isMesh||node.isSkinnedMesh||node.isInstancedMesh||!material||seen.has(material))return
-      seen.add(material)
+    const add=(node,material=node?.material)=>{
+      if(!node?.isMesh||node.isSkinnedMesh||node.isInstancedMesh||!material)return
+      // Quantized GLBs and fitted versions can share a material but require
+      // different GPU vertex layouts. Warm each layout once in a single batch.
+      const layout=Object.entries(node.geometry.attributes).map(([key,a])=>
+        key+':'+a.array.constructor.name+'/'+a.itemSize+(a.normalized?'N':'')).join(',')
+      const ids=Array.isArray(material)?material.map(m=>m.id).join(','):material.id
+      const signature=ids+'|'+layout+'|'+node.receiveShadow
+      if(seen.has(signature))return
+      seen.add(signature)
       const mesh=new T.Mesh(node.geometry,material)
       mesh.frustumCulled=false
       mesh.receiveShadow=node.receiveShadow
       mesh.castShadow=node.castShadow
       group.add(mesh)
     }
-    const floor=this.ground.meshes[0]
-    if(floor)add(floor,this.ground.variants.get('road'))
-    for(const tile of this.surface.props.blocks.values()){
-      const rock=tile.rocks.children.find(node=>node.isMesh)
-      if(rock){add(rock,this.ground.industrialRock);break}
-    }
-    layer.root.traverse(node=>add(node))
+    let decor
     try{
-      await compile(group)
+      const surface=this.surface
+      if(!isAtlasStyle(style)||!this.ground.atlas.active){
+        add(this.ground.meshes[0],target.soil)
+        if(layer.foundry?.riverMaterial){
+          add(surface.ground.root.getObjectByName('storm.river'),layer.foundry.riverMaterial)
+        }
+        if(target.rock){
+          if(surface.props){
+            for(const tile of surface.props.blocks.values()){
+              const rock=tile.rocks.children.find(node=>node.isMesh)
+              if(rock){add(rock,target.rock);break}
+            }
+          }else add(surface.cliffs??surface.shelf,target.rock)
+        }
+        if(target.liquid){
+          const liquid=surface.ground?.root.getObjectByProperty('material',this.ground.atlas.base.liquid)
+          add(liquid??surface.ocean??surface.water,target.liquid)
+        }
+      }
+      decor=layer.decor?.buildPrewarmGroup()
+      const placements=decor??layer.root
+      placements.traverse(node=>add(node))
+      if(group.children.length)await compile(group)
       await yieldFrame()
       layer.warmed=true
     }finally{
       // The real meshes own the shared geometries and materials.
       group.clear()
+      decor?.clear()
     }
   }
-  set(style,original=false){
+  async stageWindow(style,original,aftermath,bounds,yieldFrame,shouldYield=()=>false){
+    const props=this.surface.props
     const layer=this.layers.get(original?'original':style)
+    if(!props||!bounds()||(layer===this.active&&props.blocks.size))return
+    if(shouldYield())await yieldFrame()
+    const fit=layer?.relief?.prepare?.(this.terraces)
+    const {map,region}=this.context
+    let arrangement
+    try{
+      if(fit)await fit.prepareGeometry(yieldFrame,shouldYield)
+      if(shouldYield())await yieldFrame()
+      if(aftermath?.ready)arrangement=await aftermath.prepareLayout(map,style,layer,
+        fit??layer?.relief,region.heightAt,yieldFrame,shouldYield)
+      const target=this.ground.prepare(style,this.atlas?.textures,layer?.foundry?.ground)
+      const industrial=map==='storm'&&style==='road'
+      const incoming={
+        industrial,industrialFloor:industrial?(fit?.heightAt??region.heightAt):undefined,
+        sourceCover:layer?.decor?.cover,seats:layer?.seats,
+        footprints:arrangement?.footprints,
+        bedding:original||layer?.layout?null:beddingFor(style),
+        rock:target.rock??this.surface.ground.rockMaterial,
+      }
+      const window=await props.prepareWindow(incoming,bounds,yieldFrame,shouldYield)
+      return {window,fit,arrangement}
+    }catch(error){
+      fit?.disposePending()
+      arrangement?.dispose()
+      throw error
+    }
+  }
+  set(style,original=false,prepared){
+    const layer=this.layers.get(original?'original':style)
+    const props=this.surface.props,previousRock=props?.rock
+    let target
     if(this.active!==layer){
       this.active?.foundry?.leave()
       try{
-        this.ground.set(style,this.atlas?.textures,layer?.layout,layer?.foundry?.ground)
+        target=this.ground.set(style,this.atlas?.textures,layer?.layout,layer?.foundry?.ground)
         this.active?.relief?.restore()
-        layer?.relief?.apply(this.surface.ground)
+        layer?.relief?.apply(this.surface.ground,prepared?.fit)
         layer?.foundry?.seat(layer.relief)
       }catch(error){
         layer?.relief?.restore()
@@ -403,11 +493,15 @@ export class MapThemes {
         this.active?.foundry?.seat(this.active.relief)
         throw error
       }
-    }else this.ground.set(style,this.atlas?.textures,layer?.layout,layer?.foundry?.ground)
-    this.surface.props?.setSourceCover(layer?.decor?.cover,layer?.seats)
-    if(this.context.map==='storm'){
-      this.surface.props.rock=style==='road'?this.ground.industrialRock:this.surface.ground.rockMaterial
-      this.surface.props.setIndustrial(style==='road',layer?.relief?.heightAt)
+    }else target=this.ground.set(style,this.atlas?.textures,layer?.layout,layer?.foundry?.ground)
+    if(props){
+      props.setSourceCover(layer?.decor?.cover,layer?.seats)
+      // bind() updates existing meshes. New and detached sectors must use
+      // the same surface as those meshes, including after an atlas switch.
+      props.rock=target.rock??this.surface.ground.rockMaterial
+      if(previousRock!==props.rock)props.clearPrepared?.()
+      if(this.context.map==='storm')props.setIndustrial(style==='road',layer?.relief?.heightAt)
+      props.setBiome?.(original||layer?.layout?null:style,props.rock)
     }
     this.style=style
     this.active=layer
@@ -512,6 +606,9 @@ export class MapThemes {
     this.active.foundry?.update(time,camera,profile)
     this.active.stations?.update(time,camera,profile)
     ambient?.update(time)
+    if(ambient&&profile?.tier!=='low'){
+      ambient.lightRain(this.surface.siteLights?.station,camera,settings.weatherBlend?.rain??0)
+    }
     this.showRockDetails(camera.factor)
   }
   dispose(){

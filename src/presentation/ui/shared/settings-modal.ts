@@ -1,6 +1,7 @@
 import type {HotkeyPreset, VoiceLang} from '../../../domain/shared.ts'
 import {
   getSupportedDisplayResolutions,
+  GRAPHICS_PRESETS,
   graphicsQuality,
   resolveActiveResolutionId,
   type GraphicsQualitySnapshot,
@@ -54,7 +55,7 @@ export const SETTINGS_HELP_MAP: Readonly<Record<string, SettingHelpSpec>> = {
   },
   'graphics:preset': {
     title: '画质预设档位',
-    desc: '「自动」会按设备性能自动分档，并在连续帧率偏低时平滑降档；手动选择高 / 中 / 低将锁定对应预设并清除下方自定义微调。',
+    desc: '自动模式按硬件选档，以 60 帧为目标。持续掉帧时降低画质，稳定后可恢复，最高升至极高。电影档仅手动可选。重新选档会清除自定义微调。',
     timing: 'instant',
     timingText: '实时生效',
   },
@@ -196,11 +197,11 @@ export function renderSettingsModal(
           <b>画质预设</b>
           ${qualitySnap.hasOverrides ? '<em class="sg-tag warn">已自定义</em>' : qMode === 'auto' ? `<em class="sg-tag">${escapeHtml(p.label)}</em>` : ''}
         </div>
-        <div class="sg-seg" role="radiogroup" aria-label="画质预设">
-          <button type="button" role="radio" aria-checked="${qMode === 'auto' && !qualitySnap.hasOverrides}" class="sg-seg-btn${qMode === 'auto' && !qualitySnap.hasOverrides ? ' active' : ''}" data-ui-cmd="set-graphics-quality" data-quality="auto">自动</button>
-          <button type="button" role="radio" aria-checked="${qMode === 'high' && !qualitySnap.hasOverrides}" class="sg-seg-btn${qMode === 'high' && !qualitySnap.hasOverrides ? ' active' : ''}" data-ui-cmd="set-graphics-quality" data-quality="high">高</button>
-          <button type="button" role="radio" aria-checked="${qMode === 'medium' && !qualitySnap.hasOverrides}" class="sg-seg-btn${qMode === 'medium' && !qualitySnap.hasOverrides ? ' active' : ''}" data-ui-cmd="set-graphics-quality" data-quality="medium">中</button>
-          <button type="button" role="radio" aria-checked="${qMode === 'low' && !qualitySnap.hasOverrides}" class="sg-seg-btn${qMode === 'low' && !qualitySnap.hasOverrides ? ' active' : ''}" data-ui-cmd="set-graphics-quality" data-quality="low">低</button>
+        <div class="sg-seg sg-quality-presets" role="radiogroup" aria-label="画质预设">
+          ${GRAPHICS_PRESETS.map(({id, label, tip}) => {
+            const selected = qMode === id && !qualitySnap.hasOverrides
+            return `<button type="button" role="radio" aria-checked="${selected}" class="sg-seg-btn${selected ? ' active' : ''}" data-ui-cmd="set-graphics-quality" data-quality="${id}" title="${tip}">${label}</button>`
+          }).join('')}
         </div>
       </div>
     </div>

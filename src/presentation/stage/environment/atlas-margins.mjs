@@ -221,7 +221,7 @@ export function survey({region,map}){
   }
 }
 
-export function populateMargins(root,assets,style,context){
+export async function populateMargins(root,assets,style,context,yieldFrame,shouldYield){
   const palette=groups[style]
   if(!palette||!marginPalette[style].length)return
   const {layout,region,size:{width,height}}=context
@@ -240,6 +240,7 @@ export function populateMargins(root,assets,style,context){
   const bins={ramp:[],shore:[],relief:[],fringe:[]}
   const step=Math.max(44,Math.ceil(Math.sqrt(width*height/31000)))
   for(let i=0;i*step<width-80;i++)for(let j=0;j*step<height-80;j++){
+    if(j===0&&shouldYield?.())await yieldFrame()
     const x=72+i*step+Math.floor(lump(31,i,j)*step)
     const z=72+j*step+Math.floor(lump(73,i,j)*step)
     if(x>=width-72||z>=height-72)continue
@@ -262,6 +263,7 @@ export function populateMargins(root,assets,style,context){
     let remaining=limits[kind]
     // Deterministic shuffle gives every map quadrant a chance before the cap.
     for(let i=points.length-1;i>=0&&remaining;i--){
+      if((i&31)===0&&shouldYield?.())await yieldFrame()
       const j=Math.min(i,Math.floor(lump(167,i,17)*(i+1)))
       const {x,z,q}=points[j]
       points[j]=points[i]
@@ -279,6 +281,9 @@ export function populateMargins(root,assets,style,context){
         if(near(site.x+d*site.c,site.z-d*site.s,58)||near(site.x-d*site.c,site.z+d*site.s,58))continue
       }else if(near(site.x,site.z,r))continue
       if(site.fringe&&walk&&!walk({x,y:z},r))continue
+      // Fitting samples the entire cross-section and bends a private mesh.
+      // Keep the original trial order and cap even across frame boundaries.
+      if(shouldYield?.())await yieldFrame()
       if(!fit(root,assets,context,site))continue
       reserved.push({x:site.x,z:site.z,r:r+86})
       remaining--

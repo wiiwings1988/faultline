@@ -183,5 +183,9 @@ export function evalStormSnowReliefTsl({
   const cutShade = float(0.48).add(smoothstep(0.5, 6.6, snowHeight).mul(0.43))
   snowColour = mix(snowColour, min(floorIce, snowColour.mul(0.84)), compact.mul(contactLayer).mul(cutShade))
   snowColour = snowColour.add(vec3(0.83, 0.94, 1.0).mul(rimHeight.mul(contactLayer).mul(float(0.045).add(snowLight.mul(0.155)))))
+  // Permanent ice has both a pale atlas and a settled layer. Roll off the
+  // combined highlights before tone mapping, retaining ridges and footprints.
+  const excess = max(snowColour.sub(.56), vec3(0))
+  snowColour = snowColour.sub(excess.mul(fixedSnow).mul(.38))
   return snowColour
 }

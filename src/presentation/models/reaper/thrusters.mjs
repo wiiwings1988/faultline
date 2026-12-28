@@ -125,6 +125,16 @@ class JetSet {
     jets.visible=collar.visible=false
     parent.add(collar,jets)
   }
+  // Pick the live exhaust instance, not a static copy of the authored port.
+  thrustLight(out){
+    const jets=this.jets
+    if(!jets.visible||!jets.parent)return 0
+    const m=jets.instanceMatrix.array
+    const length=Math.hypot(m[8],m[9],m[10])
+    if(length<.01)return 0
+    jets.localToWorld(out.set(m[12],m[13],m[14]))
+    return Math.min(1,length*1.3)
+  }
   mount(frame,base,hinge){
     this.origin.copy(hinge).applyMatrix4(frame).addScaledVector(this.dir,.12)
     this.collar.position.copy(base).applyMatrix4(frame)

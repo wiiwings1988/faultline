@@ -1,0 +1,27 @@
+# 分镜绘制记录
+
+使用内置 imagegen。UI 文字和按钮在独立排版时加入。七族角色来自工作区既有模型。
+
+## 门前
+
+参考上一版[酒馆室内概念图](../../ui-flow-01/storyboard/tavern-art.png)以及工作区 assets/placeholder-sc2/terran/ui/ 下的 crest_terran.png、crest_zerg.png、crest_protoss.png。三枚盾徽是美术化浮雕示意。
+
+```text
+Create ONE landscape 16:9 widescreen still concept painting for an original inviting fantasy tavern entrance. Straight-on camera at human eye level, a close cozy evening view of a small old timber-and-stone inn from its porch. Exuberantly hand-painted chunky wood shapes, golden glow, saturated warm caramel and dusk-blue palette, subtle skewed whimsical joinery, richly tactile and beautifully gathered detail, like a welcoming Hearthstone-style fantasy inn illustration. This is original environmental concept art. The first reference is a palette and mood reference for what is BEHIND this closed front door only. No people and no interior scene.
+Most important: It should be unmistakably an actual neighborhood TAVERN. A carved, weathered, fat wooden overhead hanging sign with a highly legible large tankard of foaming ale in relief, barley and hops below it, lit from below, centered just above the door. Big bulging oak beer barrels and iron hoops at foot of the doorway, hand tap, a few frothing mugs, bottles of golden ale, dwarf lanterns, and cute small candles on the barrel tops. Worn curving stone doorstep and irregular cobblestone below. Soft amber light pours from lattice-paned windows in deep timber alcoves on both sides. Little tufts of ivy and rich dwarf carvings, hints of blue night or early winter at corners. Tavern should feel lively, safe, warm. No sci-fi airlock or throne room. 
+Frame composition: ONLY ONE large CLOSED pair of chunky plank doors at EXACTLY picture center, occupying just the middle 44% of image width, set back under a heavy hewn wooden lintel below a rounded masonry arch. Upright rectangular leaves, entire straight narrow golden seam at x=50%, top hinges at around y=19% and sill at y=90%, two iron handles where the leaves meet, a few round brass rivets and round amber stained-glass portholes with diamond lattice. No ornament straddling the seam, no floating interface. Keep the doorway and steps completely clear of props and free to open. 
+To the viewer’s LEFT only, next to the door, hang exactly TWO large, distinct, slightly frayed embroidered cloth Warcraft war banners side-by-side from a wood beam off the fixed wall. LEFT blue with bold golden Alliance lion head, next to it red with bold black Horde horned emblem. Only on LEFT. 
+On the viewer’s RIGHT only, next to the door on the fixed wall, hang THREE MATCHING substantial round shield-sized carved plaques, in a neat triangle, TWO on top and ONE centered below. Give each a thick copper boss frame. Each of the three shows a large distinct metallic bas-relief StarCraft crest, following the provided reference icons very closely: image 2 Terran eagle (steel blue), image 3 Zerg curved spiked spiral (amethyst purple), image 4 elegant Protoss flame eye (rich gold with cyan gemstone). They should be an important part of the composition not tiny details. No other heraldry, no scrolls or signage anywhere else. 
+Everything visually centered and clear, the two banners balance the three plaques. No written words, no letters, no numbers, no caption, no loading bar. Beautiful high-quality stylized painterly 3D game art, stylized shapes and pools of light, slightly worn wood grain and chiseled stone.
+```
+
+## 四族指挥空间
+
+```text
+Create a production sheet of FOUR environment backdrops for a heroic fantasy faction selector, 2x2 grid. Overall image near-portrait 4:5 aspect. Each tile itself is portrait aspect 0.82:1. The four tiles meet exactly at the center. No borders, no gutters, no text, no UI, no characters or figurines anywhere. Consistent crisp, high-end hand painted fantasy videogame environments with rich materials, believable 3D lighting, deep chiaroscuro and exquisite details. Each tile is a distinct mysterious medieval interior, eye height facing straight ahead, a large empty central space for a person to be added later, a grounded and lit circular stone pedestal on the floor near the bottom. Contrast and richness at the margins, diffuse light beams and mist in the distance behind the future silhouette, calm dark upper left corners for labels. Clear walkable floor in bottom 30%. Warm and cool accent lighting. 
+TOP LEFT: a monumental royal alliance knight's hall with tall blue and gold fabric banners, grey crenellated stone, arched windows casting soft golden shafts from high up, glowing braziers by far columns.
+TOP RIGHT: a rustic orc warlord yurt of enormous hewn beams, dark weathered red cloth banners, torchlight, black forged iron spikes, animal hides, fire smoke and poppy orange sparks in the air.
+BOTTOM LEFT: a cold gothic undead knight's fortress, tall icy gothic pointed arches, ornate blue-black fluted pillars, mist bordering a few patches of hoarfrost and blue magic flames by the side columns, a narrow cyan beam through dim mist from a pale moon behind the central space, dark gray and ice blue. 
+BOTTOM RIGHT: a moonlit elven sanctum full of giant curving ancient roots winding through silver intricately carved column ruins, luminous deep blue periwinkle and teal purple leaves, tiny fireflies, moonlight on a stone floor.
+All four have the same visual quality, perspective and scale. Leave all four scenes empty of any characters, no statues, no thrones, no monsters, no symbols, no logos or lettering.
+```

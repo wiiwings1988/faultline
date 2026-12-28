@@ -43,8 +43,15 @@ def point(m,x,z,r,h,c='665f51',mat='rock',y=-.35,aspect=.7,tilt=0,n=8):
     ring=np.array([V(r*cos(a)*R(.77,1.13),0,-r*sin(a)*aspect*R(.76,1.18)) for a in t])
     q=V(x,y,z)
     rows=[]
+    mineral=mat in ('rock','shale','reef')
+    if mineral:
+        strata=np.sin(.16*(x+ring[:,0])-.09*(z+ring[:,2]))[:,None]
     for f,k in ((0,.94),(.35,1),(.83,.79),(1,.54)):
-        rows.append(q+V(f*tilt,0,0)+k*ring+Y*h*(f+np.array([R(-.074,.074) for _ in t])[:,None]))
+        chip=np.array([R(-.074,.074) for _ in t])[:,None]
+        if mineral:
+            chip=.45*chip+.093*f*strata
+            k=k*(1-f*.092*np.maximum(0,strata))
+        rows.append(q+V(f*tilt,0,0)+k*ring+Y*h*(f+chip))
     m.patch(rows,rgb(c)*np.array([.60,.79,.92,1.08])[:,None],mat,(1,[0,.38,.72,1]),True)
     m.cap(rows[-1],c,mat,bump=Y*h*.067)
     m.cap(rows[0],c,mat,True)
@@ -75,6 +82,7 @@ def fan(m,p,size,tone=None,n=11):
         w=R(.05,.15)*size;length=size*R(.55,1.17);s=R(.26,.78)
         t=np.linspace(0,1,6)
         mid=p+t[:,None]*length*dr+Y*length*(s*t+.3*np.sin(t*3.8))[:,None]
+        mid+=cross*w*(sin(3*a)*np.sin(t*3.14)*.81)[:,None]
         width=w*(.04+np.sin(t**1.4*3.14))[:,None]
         q=np.stack([mid-cross*width,mid+Y*width*.38,mid+cross*width],1)
         m.patch(q,(.46+.63*t[:,None])*rgb(tone or pick(pine)),'leaf',(1,t))
@@ -196,7 +204,7 @@ def ridgeTree(m):
         for k in range(6):
             q=end+V(R(-11,11),R(-3,4),R(-9,9))
             m.sweep([end,q],[.64,.23],'665237','bark',5)
-            crown(m,q,R(5.2,10.7),[C(c) for c in pine],wide=True)
+            crown(m,q,R(5.2,10.7),[C(c) for c in pine],wide=True,habit='broad')
 
 def bank(m):
     edge=lambda x:5*sin(x*.18)+7*cos(x*.064)

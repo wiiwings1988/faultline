@@ -46,9 +46,10 @@ test('ambient state rejected in deterministic modules, ignoring comments, fields
   inspect({[src]: `// Date.now(), import('three')
     const label = "document.body and Math.random()"
     const record = {window: 8}
-    const distance = Math.hypot(record.window, 4)
+    const distance = Math.sqrt(record.window * record.window + 4 * 4)
   `})
   for (const input of ['document.body', 'new Worker(url)', 'Math.random()', "Math['random']()",
+    'Math.hypot(3, 4)', "Math['hypot'](3, 4)",
     'const {random} = Math', 'performance.now()', 'new Date()', 'setTimeout(tick, 50)',
     'crypto.getRandomValues(bytes)', 'globalThis.location', 'type View = HTMLCanvasElement']) {
     assert.throws(() => inspect({[src]: input}), /rules.ts:1:\d+ forbidden ambient/, input)

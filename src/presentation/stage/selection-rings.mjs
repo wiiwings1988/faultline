@@ -83,9 +83,13 @@ function bakeSelectionDataTexture(tier, teamIdx, dashed) {
   const invR = 1 / (S * 0.5 * RING_R_UV)
   const twoPi = Math.PI * 2
 
-  for (let y = 0; y < S; y++) {
+  // Both the solid ring and the eight-segment hover mask repeat after a
+  // quarter turn. Rotate finished RGBA pixels rather than recomputing the
+  // radial gradients and angular caps on first hover in the other quadrants.
+  const pixels = new Uint32Array(data.buffer)
+  for (let y = 0; y < S / 2; y++) {
     const dy = (y - center) * invR
-    for (let x = 0; x < S; x++) {
+    for (let x = 0; x < S / 2; x++) {
       const dx = (x - center) * invR
       const r = Math.hypot(dx, dy)
       const i = (y * S + x) * 4
@@ -136,6 +140,10 @@ function bakeSelectionDataTexture(tier, teamIdx, dashed) {
       data[i + 1] = Math.min(255, Math.round(9 * (1 - colorWeight) + pg * colorWeight))
       data[i + 2] = Math.min(255, Math.round(10 * (1 - colorWeight) + pb * colorWeight))
       data[i + 3] = Math.min(255, Math.round(alpha * 255))
+      const rgba = pixels[i / 4]
+      pixels[x * S + S - 1 - y] = rgba
+      pixels[(S - 1 - y) * S + S - 1 - x] = rgba
+      pixels[(S - 1 - x) * S + y] = rgba
     }
   }
 
@@ -424,6 +432,7 @@ function createVerticalCrossGeo() {
  */
 export class SelectionRingKit {
   flatPlane = new T.PlaneGeometry(2, 2).rotateX(-Math.PI / 2)
+  #inactive = new T.MeshBasicMaterial({visible: false})
   #solidMats = new Map()
   #hoverMats = new Map()
   #pulseStart = new Map()
@@ -484,10 +493,13 @@ export class SelectionRingKit {
   }
 
   createMesh(entity, relief) {
-    const r = D[entity.kind]?.r ?? 18
-    const steps = Math.max(4, Math.min(20, Math.ceil(r / 5)))
-    const geo = relief ? new T.PlaneGeometry(2, 2, steps, steps).rotateX(-Math.PI / 2) : this.flatPlane
-    const mesh = new T.Mesh(geo, this.getSolidMaterial(r, entity.team))
+    // Invisible rings can share an unmodified plane until the first
+    // terrain fit. Keep the original subdivision even across a morph.
+    const mesh = new T.Mesh(this.flatPlane, this.#inactive)
+    if (relief) {
+      const r = D[entity.kind]?.r ?? 18
+      mesh.userData.reliefSteps = Math.max(4, Math.min(20, Math.ceil(r / 5)))
+    }
     const s = this.ringScaleFor(entity.kind)
     mesh.scale.set(s, 1, s)
     mesh.position.y = 0.82
@@ -497,7 +509,18 @@ export class SelectionRingKit {
   }
 
   fitRelief(mesh, basePos, baseScale, sample) {
+    if (mesh.geometry === this.flatPlane) {
+      const steps = mesh.userData.reliefSteps
+      if (!steps) return
+      mesh.geometry = new T.PlaneGeometry(2, 2, steps, steps).rotateX(-Math.PI / 2)
+    }
     fitPlaneFootprint(mesh, basePos.x, basePos.y, basePos.z, baseScale, sample)
+  }
+
+  releaseRelief(mesh) {
+    if (mesh.geometry === this.flatPlane) return
+    mesh.geometry.dispose()
+    mesh.geometry = this.flatPlane
   }
 
   beginFrame(selectedSet, nowSec, selectSeq = 0) {
@@ -517,7 +540,7 @@ export class SelectionRingKit {
     for (const id of selectedSet) this.#prevSelected.add(id)
   }
 
-  updateActorRing(actor, entity, isSelected, isHovered) {
+  updateActorRing(actor, entity, isSelected, isHovered, visualTeam = entity.team) {
     const ring = actor.ring
     if (!isSelected && !isHovered) {
       ring.visible = false
@@ -529,7 +552,7 @@ export class SelectionRingKit {
     const baseScale = this.ringScaleFor(entity.kind)
 
     if (isSelected) {
-      const solidMat = this.getSolidMaterial(r, entity.team)
+      const solidMat = this.getSolidMaterial(r, visualTeam)
       if (ring.material !== solidMat) ring.material = solidMat
       if (!actor.relief) ring.rotation.y = 0
 
@@ -547,7 +570,7 @@ export class SelectionRingKit {
       // Keep Y scale = 1 so terrain relief Y vertex offsets never distort during snap-pop!
       ring.scale.set(baseScale * mult, 1, baseScale * mult)
     } else {
-      const hoverMat = this.getHoverMaterial(r, entity.team)
+      const hoverMat = this.getHoverMaterial(r, visualTeam)
       if (ring.material !== hoverMat) ring.material = hoverMat
       // Only spin around Y on flat ground; on relief meshes vertices carry world-aligned heights
       ring.rotation.y = actor.relief ? 0 : this.#nowSec * 0.58
@@ -564,6 +587,7 @@ export class SelectionRingKit {
 
   dispose() {
     this.flatPlane.dispose()
+    this.#inactive.dispose()
     for (const m of this.#solidMats.values()) {
       m.map?.dispose()
       m.dispose()

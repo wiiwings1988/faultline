@@ -118,7 +118,7 @@ test('marine 11 exports neutral vertex paint with a dedicated player colour on t
 })
 
 test('marine 11 player paint can be changed per instance without replacing metal or the crest',()=>{
-  const scene=dummy(['L1','L2','L3','Mantle_L'])
+  const scene=dummy(['L1','L2','L3','SupportGlove','Mantle_L'])
   const paint=scene.getObjectByName('L3').material
   const crest=scene.getObjectByName('Mantle_L').material
   paint.userData.playerColor=true

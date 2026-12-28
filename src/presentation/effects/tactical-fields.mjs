@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {HAZARD_LIGHTS} from './field-light-catalog.mjs'
 import {MeshBasicNodeMaterial} from 'three/webgpu'
 import {
   Fn, uniform, attribute, varying, uv, positionGeometry, normalView, positionViewDirection,
@@ -477,15 +478,17 @@ export class TacticalFieldVfx {
       for (let i = 0; i < frame.hazardZones.length; i++) {
         const hz = frame.hazardZones[i]
         const gy = this.#surfaceHeightAt(hz.x, hz.y)
+        const lamp=HAZARD_LIGHTS[hz.kind]
+        if(lamp&&battleLights)battleLights.pulseFrame(hz.x,gy+lamp.height,hz.y,lamp.color,lamp.peak,hz.r*lamp.scale,'hazard',hz)
         const phase = ((Math.round(hz.x * 0.13 + hz.y * 0.17) & 255) / 255) * 6.28
         if (hz.kind === 'psi_storm') {
           pushDisc(hz.x, gy, hz.y, hz.r * 1.06, 1.0, hz.progress, hz.team, phase)
           pushPillar(hz.x, gy, hz.y, hz.r * 0.88, hz.r * 1.65, 2.0, hz.progress, 0, phase)
-          battleLights?.pulse?.(`psi_${i}`, hz.x, gy + 26, hz.y, 0x2ca8ff, 0.65, hz.r * 2.2, 0.12)
+
         } else if (hz.kind === 'purification_nova') {
           pushDisc(hz.x, gy, hz.y, hz.r, 4.0, hz.progress, hz.team, phase)
           pushDome(hz.x, gy + 12, hz.y, 11, 11, 2.0, hz.progress, hz.team, phase)
-          battleLights?.pulse?.(`nova_${i}`, hz.x, gy + 20, hz.y, 0xffaa28, 0.85, hz.r * 2.2, 0.12)
+
         } else if (hz.kind === 'corrosive_bile') {
           pushDisc(hz.x, gy, hz.y, hz.r, 5.0, hz.progress, hz.team, phase)
         } else if (hz.kind === 'blinding_cloud') {

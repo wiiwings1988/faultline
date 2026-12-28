@@ -84,22 +84,24 @@ export class BattlefieldLightPool {
   #lights = []
   #slots = []
   #frameCursor = 0
-  #buildings = new LightScheduler()
-  #available = []
+  #scheduler = new LightScheduler()
   #enabled = false
 
-  get enabled(){ return this.#enabled }
+  get enabled(){return this.#enabled}
   configure(enabled,tier){
-    if(this.#enabled!==enabled)this.#buildings.reset()
+    if(this.#enabled!==enabled)this.reset()
     this.#enabled=enabled
-    this.#buildings.setTier(tier)
+    this.#scheduler.setTier(tier)
   }
-  near(x,y,z,r){return this.#buildings.inView(x,y,z,r)}
-  setView(bounds){this.#buildings.setView(bounds)}
+  near(x,y,z,r){return this.#scheduler.inView(x,y,z,r)}
+  setView(bounds){this.#scheduler.setView(bounds)}
   offer(x,y,z,color,intensity,radius,group,key){
-    if(this.#enabled)this.#buildings.offer(x,y,z,color,intensity,radius,group,key)
+    if(this.#enabled)this.#scheduler.offer(x,y,z,color,intensity,radius,group,key)
   }
-  buildingStats(){return {enabled:this.#enabled,...this.#buildings.stats()}}
+  stats(){
+    if(this.#enabled)return {enabled:true,...this.#scheduler.stats()}
+    return {enabled:false,active:this.#lights.filter(l=>l.intensity>0).length,extra:0,groups:[]}
+  }
 
   constructor(scene) {
     installPointLightZeroGuard()
@@ -127,6 +129,7 @@ export class BattlefieldLightPool {
 
   /** Spawn a short-lived detonation / muzzle / impact illumination flash in match time. */
   flash(x, y, z, colorHex, peakIntensity, radius, time, duration = 0.30) {
+    if(this.#enabled)return this.#scheduler.flash(x,y,z,colorHex,peakIntensity,radius,time,duration)
     if (peakIntensity <= 0.05 || radius <= 1) return
     // Reserve last 2 slots preferentially for continuous frame lights (Firebat / Medic) unless needed
     let bestIdx = -1
@@ -160,7 +163,9 @@ export class BattlefieldLightPool {
   }
 
   /** Emit a single-frame continuous light (e.g. active Firebat flamethrower stream or Medic beam). */
-  pulseFrame(x, y, z, colorHex, intensity, radius) {
+  pulseFrame(x, y, z, colorHex, intensity, radius, group='action', key=null) {
+    if(this.#enabled)return this.offer(x,y,z,colorHex,intensity,radius,group,key)
+    if(group!=='action')return
     if (intensity <= 0.05 || radius <= 1) return
     // Prefer dedicated tail slots [6, 7] first, then borrow any idle transient slot [0..5] for multi-Firebat flame walls
     const n = this.#frameCursor++
@@ -188,6 +193,7 @@ export class BattlefieldLightPool {
   }
 
   update(time) {
+    if(this.#enabled)return this.#scheduler.update(time,this.#lights)
     this.#frameCursor = 0
     for (let i = 0; i < POOL_SIZE; i++) {
       const s = this.#slots[i]
@@ -233,19 +239,10 @@ export class BattlefieldLightPool {
       light.distance = s.radius * (0.88 + 0.18 * Math.min(1, u * 3))
       light.intensity = s.peak * attack * Math.min(1.15, spike + body) * jitter
     }
-    // Preserve all shots, spells and one-frame beams. A frame-only slot
-    // already cleared its active flag above but still has nonzero intensity.
-    if (this.#enabled) {
-      const free = this.#available
-      free.length = 0
-      for (const light of this.#lights) if (light.intensity === 0) free.push(light)
-      this.#buildings.update(time,free)
-    }
   }
 
   reset() {
-    this.#available.length = 0
-    this.#buildings.reset()
+    this.#scheduler.reset()
     this.#frameCursor = 0
     for (let i = 0; i < POOL_SIZE; i++) {
       this.#slots[i].active = false

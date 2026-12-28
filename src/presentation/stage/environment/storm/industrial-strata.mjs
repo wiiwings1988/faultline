@@ -369,7 +369,7 @@ function jointedFace(rock,at,bed,x,z,angle,span,lift){
   return count
 }
 
-function beds(rock,tile,at,bed,coarse){
+function* beds(rock,tile,at,bed,coarse){
   const {x,z,width,height}=tile
   let count=0
   for(const [u,v,a,len,lift] of [
@@ -391,6 +391,7 @@ function beds(rock,tile,at,bed,coarse){
   // A single seed owns a whole set of displaced sheets. Each cluster
   // stays within the sector's 178-unit exclusion-query margin.
   for(let i=x;i<x+width;i+=64)for(let j=z;j<z+height;j+=64){
+    if(j===z)yield
     const seed=Math.imul(i+27,0x4f9939f5)^Math.imul(j-39,0x1ef1565b)
     const r=seeded(seed)
     const X=i+64*r(),Z=j+64*r(),q=at(X,Z)
@@ -444,16 +445,18 @@ function shard(batch,r,at,bed,x,z,rad,yaw){
   return true
 }
 
-export function addIndustrialStrata(rock,chips,tile,sample){
+export function* industrialStrata(rock,chips,tile,sample){
   const {x,z,width,height,industrialFloor,seed,footprints,budget}=tile
   const at=(u,v)=>available(sample,footprints,u,v)
   const coarse=budget<1
-  const outcrops=beds(rock,tile,at,industrialFloor,coarse)
+  const outcrops=yield* beds(rock,tile,at,industrialFloor,coarse)
   let scree=0
   if(!coarse){
+    yield
     scree+=addTalus(rock,chips,tile,at,industrialFloor)
     const r=seeded(seed^0x1acce4)
     for(let i=0;i<width*height/742;i++){
+      if(i%128===0)yield
       const X=x+r()*width,Z=z+r()*height,q=at(X,Z)
       if(!q||q.rock<.068||q.bed<q.water-5||r()>.105+.68*q.rock)continue
       const yaw=wave(23,X/91,Z/94)*tau

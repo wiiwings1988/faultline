@@ -463,6 +463,27 @@ async function compile(){
     })
   }}
 
+  // The offline atlas packs contain up to 10 MiB each. Decode the same
+  // bytes with the browser's native decoder rather than a JS bit loop on
+  // the render thread. Web binary delivery bypasses the offline wrapper.
+  const atlasBinary={name:'offline-atlas-bytes',setup(api){
+    if(WEB_BINARY)return
+    api.onLoad({filter:/[\\/]assets[\\/]environment[\\/]atlas[\\/]01[\\/](?:edges|nature|structures)\.glb$/},async ({path})=>{
+      const raw=await readFile(path)
+      return {loader:'js',contents:`
+        const encoded=${JSON.stringify(raw.toString('base64'))}
+        function decode(text){
+          if(typeof Uint8Array.fromBase64==='function')return Uint8Array.fromBase64(text)
+          const binary=atob(text)
+          const bytes=new Uint8Array(binary.length)
+          for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i)
+          return bytes
+        }
+        export default decode(encoded)
+      `}
+    })
+  }}
+
   const authoredMicroPlugin={name:'authored-micro-mips',setup(api){
     api.onLoad({filter:/(?:SCV-01-Low|Reaper-01M-Field|Medic-01C-Low|Firebat-07-Low)\.glb$/},async args=>{
       const raw=await readFile(args.path)
@@ -567,7 +588,7 @@ async function compile(){
 
   for(let i=0;i<jsPacks.length;i+=48){
     const batch=jsPacks.slice(i,i+48)
-    const res=await build({...common,loader,outdir,format:'cjs',plugins:[authoredMicroPlugin,localWeatherAlert],
+    const res=await build({...common,loader,outdir,format:'cjs',plugins:[authoredMicroPlugin,localWeatherAlert,atlasBinary],
       entryPoints:batch.map(input=>({in:input,out:modulePath(input).slice(0,-3)}))})
     collectOutputs(res.outputFiles)
   }

@@ -1,6 +1,6 @@
 import * as T from 'three'
 import {pmremTexture, uniform} from 'three/tsl'
-import {createPMREMGenerator, isWebGPURenderer} from './renderer.mjs'
+import {createPMREMGenerator, isWebGPUBackend, isWebGPURenderer} from './renderer.mjs'
 
 let _nextPmremVersion = 1
 
@@ -84,6 +84,7 @@ function resolveKey(settings) {
     key: `${biome}|${weather}|${labLight}`,
     biome,
     weather,
+    daylight:!whitebox&&settings?.daylight,
     labLight,
   }
 }
@@ -150,7 +151,7 @@ function computeProfileTone({biome, weather, labLight}, out) {
   )
 }
 
-function bakeProfile(pmrem, {biome, weather, labLight}) {
+function bakeProfile(pmrem, {biome, weather, daylight, labLight}) {
   const base = BIOME_PROFILES[biome] ?? BIOME_PROFILES.default
   const zenith = new T.Color(base.zenith)
   const horizon = new T.Color(base.horizon)
@@ -161,6 +162,10 @@ function bakeProfile(pmrem, {biome, weather, labLight}) {
   let skyIntensity = base.skyIntensity
   let groundIntensity = base.groundIntensity
   let sunPos = [-10.2, 17.2, -7.4]
+  if(daylight && weather==='clear' && daylight[1]!==1450){
+    const length=Math.hypot(...daylight)
+    sunPos=daylight.map(n=>n*21/length)
+  }
 
   if (weather === 'rain') {
     zenith.lerp(tmpColor.setHex(0x6e889d), 0.62)
@@ -266,38 +271,60 @@ function bakeProfile(pmrem, {biome, weather, labLight}) {
 export class BattlefieldIBL {
   #pmrem = null
   #cache = new Map()
+  #resident = null
   #currentKey = null
   #currentTex = null
   #pmremNode = null
   #tintNode = null
   #envNode = null
 
+  #profile(renderer, spec) {
+    let target = this.#cache.get(spec.key)
+    if (!target) {
+      this.#pmrem ??= createPMREMGenerator(renderer)
+      target = bakeProfile(this.#pmrem, spec)
+    } else {
+      this.#cache.delete(spec.key)
+    }
+    this.#cache.set(spec.key, target)
+    // Both background baking and foreground changes share the same limit.
+    // Keep the current profile alive even when prewarming several weather fronts.
+    const limit = MAX_CACHE - (this.#resident ? 1 : 0)
+    if (this.#cache.size > limit) {
+      for (const [key, old] of this.#cache) {
+        if (key === this.#currentKey || key === spec.key) continue
+        this.#cache.delete(key)
+        old.dispose()
+        break
+      }
+    }
+    return target
+  }
+
   update(renderer, settings) {
     if (!renderer) return null
     const spec = resolveKey(settings)
     if (spec.key === this.#currentKey && this.#currentTex) return this.#currentTex
-    let target = this.#cache.get(spec.key)
-    if (!target) {
-      if (!this.#pmrem) {
-        this.#pmrem = createPMREMGenerator(renderer)
-      }
-      target = bakeProfile(this.#pmrem, spec)
-      this.#cache.set(spec.key, target)
-      if (this.#cache.size > MAX_CACHE) {
-        const oldestKey = this.#cache.keys().next().value
-        if (oldestKey !== spec.key) {
-          this.#cache.get(oldestKey)?.dispose()
-          this.#cache.delete(oldestKey)
+    const target = this.#profile(renderer, spec)
+    if (isWebGPUBackend(renderer)) {
+      // Cached bind groups (including those of hidden meshes) can still name
+      // an old texture after PMREMNode.value changes. Never expose an LRU
+      // entry to them. Keep the first target as the scene's permanent cube.
+      if (!this.#resident) {
+        this.#cache.delete(spec.key)
+        this.#resident = target
+      } else {
+        const box = new T.Box3(new T.Vector3(), new T.Vector3())
+        const levels = target.texture.mipmaps
+        for (let i = 0; i < levels.length; i++) {
+          box.max.set(levels[i].width, levels[i].height, 6)
+          renderer.copyTextureToTexture(target.texture, this.#resident.texture, box, null, i, i)
         }
       }
-    } else {
-      // Refresh LRU ordering
-      this.#cache.delete(spec.key)
-      this.#cache.set(spec.key, target)
     }
     this.#currentKey = spec.key
-    this.#currentTex = target.texture
-    if (this.#pmremNode) {
+    this.#currentTex = (this.#resident ?? target).texture
+    if (this.#pmremNode && this.#pmremNode.value !== this.#currentTex) {
       this.#pmremNode.value = this.#currentTex
     }
     return this.#currentTex
@@ -371,10 +398,8 @@ export class BattlefieldIBL {
     const baseSpec = resolveKey(settings)
     for (const weather of ['rain', 'snow', 'sand']) {
       const key = `${baseSpec.biome}|${weather}|${baseSpec.labLight}`
-      if (this.#cache.has(key)) continue
-      if (!this.#pmrem) this.#pmrem = createPMREMGenerator(renderer)
-      const target = bakeProfile(this.#pmrem, {...baseSpec, weather})
-      this.#cache.set(key, target)
+      if (key === this.#currentKey || this.#cache.has(key)) continue
+      this.#profile(renderer, {...baseSpec, key, weather})
       return true
     }
     return false
@@ -387,6 +412,8 @@ export class BattlefieldIBL {
   dispose() {
     for (const target of this.#cache.values()) target.dispose()
     this.#cache.clear()
+    this.#resident?.dispose()
+    this.#resident = null
     this.#pmrem?.dispose()
     this.#pmrem = null
     this.#pmremNode?.dispose?.()

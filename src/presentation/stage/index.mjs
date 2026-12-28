@@ -7,6 +7,8 @@ import {interpolatePunch} from '../models/marauder/anvil-pose.mjs'
 import {ActorLayer} from './actors.mjs'
 import {hasBlastWave} from '../effects/responses.mjs'
 import {Vitals,buildingEllipse} from './vitals.mjs'
+import {updateFieldMatrices} from './field-matrices.mjs'
+import {FieldProjection} from './field-projection.mjs'
 import {FieldCamera} from './camera.mjs'
 import {Visibility} from './visibility.mjs'
 import {getWarcraftScenery,prepareWarcraftScenery,Environment,Lighting,EnvironmentState,WindField,LiveCreep,Blight,WeatherBlend,AtlasAssets,previewDecoration} from './environment/index.mjs'
@@ -19,6 +21,7 @@ import {updateBattleWeather} from '../models/weather-coat.mjs'
 import {FieldDepth} from './depth.mjs'
 import {EnvironmentControls} from './environment-controls.mjs'
 import {Effects,Guides} from './feedback.mjs'
+import {ActorLights} from '../effects/actor-lights.mjs'
 import {BattlefieldLightPool} from '../effects/battle-lights.mjs'
 import {TerranPorts} from '../effects/terran-ports.mjs'
 import {integrationSites} from '../effects/integration-sites.mjs'
@@ -63,6 +66,7 @@ export class Stage {
     this.ibl=new BattlefieldIBL()
     this.lighting=new Lighting(this.scene)
     this.heroLoot=new HeroLootLayer(this.scene)
+    this.fieldProjection=new FieldProjection(this.renderer,this.scene,this.camera.camera,this.lighting.key.shadow.camera)
     this.ibl.apply(this.renderer,this.scene,{scene:'whitebox',weather:'clear'})
     this.whitebox=new Range(this.scene)
     const environmentRoot=new T.Group()
@@ -85,7 +89,8 @@ export class Stage {
     this.surfaceHeightAt=(x,z)=>this.environment?.surfaceHeightAt(x,z)??this.groundHeightAt(x,z)
     this.battleLights=new BattlefieldLightPool(this.scene)
     this.ports=new TerranPorts(this.scene,this.battleLights,this.surfaceHeightAt,integrationSites)
-    this.buildingLightsEnabled=new URLSearchParams(globalThis.location?.search??'').get('battleLights')!=='0'
+    this.actorLights=new ActorLights(this.battleLights,this.ports)
+    this.battleLightsEnabled=new URLSearchParams(globalThis.location?.search??'').get('battleLights')!=='0'
     this.crispVfx=new CrispCombatVfx(this.scene,this.surfaceHeightAt,this.battleLights)
     this.tacticalFields=new TacticalFieldVfx(this.scene,this.surfaceHeightAt)
     this.chunkLoader=chunkLoader
@@ -111,19 +116,22 @@ export class Stage {
     this.#unsubQuality=graphicsQuality.subscribe(snap=>this.applyQuality(snap))
     this.applyQuality(graphicsQuality.snapshot())
   }
-  configureBuildingLights(enabled,tier){
-    if(enabled!==this.buildingLightsEnabled){
-      this.ports.reset()
-      this.ports.power.reset()
-      this.buildingLightsEnabled=enabled
-    }
-    this.battleLights.configure(enabled,tier)
-    this.actors.buildingLights=enabled?this.ports:null
+  setBattleLightsEnabled(enabled){
+    this.battleLightsEnabled=!!enabled
+    this.actorLights.reset()
+    this.#syncLightProfile(graphicsQuality.profile)
+    this.environment?.indirect?.invalidateLocal()
+    this.previousDraw=null
+  }
+  #syncLightProfile(p){
+    this.battleLights.configure(this.battleLightsEnabled,p.tier)
+    this.actors.fieldLights=this.battleLightsEnabled?this.actorLights:null
+    this.actors.sc2.vfx.setFlightLights(this.battleLightsEnabled)
   }
   applyQuality(snap){
     if(this.disposed||!snap)return
     const p=snap.profile
-    this.configureBuildingLights(this.buildingLightsEnabled,p.tier)
+    this.#syncLightProfile(p)
     setLowVramMode(Boolean(p.lowVram))
     this.actors.sc2?.setPoolLimits?.(p.livePoolPerKey,p.livePoolMax)
     this.lighting.setShadowQuality(p)
@@ -140,6 +148,7 @@ export class Stage {
   get creepActive(){
     return Boolean(this.environment?.creepActive||(this.fallbackCreep?.root.visible&&this.fallbackCreep?.hasData))
   }
+  #vegetationRequested=false
   ensureEnvironment(){
     if(this.environment)return this.environment
     if(this.failedEnvironment)return null
@@ -149,12 +158,15 @@ export class Stage {
     }
     this.fallbackBlight?.dispose()
     this.fallbackBlight=null
-    const env=new Environment(this.environmentRoot,{scene:this.scene,map:this.map??'training'})
+    const env=new Environment(this.environmentRoot,{scene:this.scene,map:this.map??'training',schedule:()=>this.#environmentPreparation()})
     this.environment=env
     env.weatherBlend.copyFrom(this.fallbackWeatherBlend)
     env.setQualityProfile(graphicsQuality.profile)
     env.configure({
       ...this.fallbackEnvState.snapshot(),
+      // A default-on value carried across scene creation is not a manual
+      // GM choice. Leave low-tier foliage and its occluders under the preset.
+      vegetation:this.#vegetationRequested?this.fallbackEnvState.snapshot().vegetation:undefined,
       liveCreep:this.fallbackLiveCreepVisible,
     },false,!this.#lastLive)
     if(this.lastAcceptedFrame){
@@ -344,6 +356,15 @@ export class Stage {
   }
   async setTerrainStyle(style,fromControls=false){
     const ticket=++this.appearanceRequest
+    if(fromControls&&style==='whitebox'){
+      const region=this.region
+      const current=()=>!this.disposed&&this.region===region&&ticket===this.appearanceRequest
+      if(region&&this.composite.target){
+        if(!await this.whitebox.prepareSurvey(region,this.#environmentPreparation(),current))return
+      }
+      if(current())this.configureEnvironment({scene:'whitebox'})
+      return
+    }
     const env=this.ensureEnvironment()
     if(!env)throw Error('地表初始化失败，暂时无法切换风貌。')
     if(this.environmentReady)await this.environmentReady
@@ -387,7 +408,8 @@ export class Stage {
     }
     if(patch.scene!==undefined){this.appearanceRequest++;this.appearanceError=null;this.fallbackWeatherBlend.snap()}
     if(patch.fogVisible!==undefined)this.visibility.mesh.visible=!!patch.fogVisible
-    if(patch.battleLights!==undefined)this.configureBuildingLights(!!patch.battleLights,graphicsQuality.profile.tier)
+    if(patch.vegetation!==undefined)this.#vegetationRequested=true
+    if(patch.battleLights!==undefined)this.setBattleLightsEnabled(patch.battleLights)
     if(patch.qualityMode!==undefined)graphicsQuality.setMode(patch.qualityMode)
     if(patch.upscalerMode!==undefined){this.composite.setUpscalerMode(patch.upscalerMode,true);this.upscalerRevision++;this.resize()}
     if(patch.liveCreep!==undefined)this.fallbackLiveCreepVisible=!!patch.liveCreep
@@ -575,7 +597,7 @@ export class Stage {
     const upscaler=this.composite.upscalerInfo(this.renderer)
     const quality=graphicsQuality.snapshot()
     return {...s,map,hasBattleWeather:!!this.lastAcceptedFrame?.weather,weatherPreview:this.weatherPreview,
-      battleLights:this.buildingLightsEnabled,fogVisible:this.visibility.mesh.visible,renderBackend:getBackendLabel(this.renderer),upscaler,quality,diagnostics:{...s.diagnostics,buildingLights:this.battleLights.buildingStats(),map,renderBackend:upscaler.backend,upscaler,quality,rendererMemory:{...this.renderer.info.memory}}}
+      battleLights:this.battleLightsEnabled,fogVisible:this.visibility.mesh.visible,renderBackend:getBackendLabel(this.renderer),upscaler,quality,diagnostics:{...s.diagnostics,lightPool:this.battleLights.stats(),map,renderBackend:upscaler.backend,upscaler,quality,rendererMemory:{...this.renderer.info.memory}}}
   }
   resize() {
     this.previousDraw=null
@@ -623,7 +645,7 @@ export class Stage {
       this.effects.reset()
       this.crispVfx.reset()
       this.tacticalFields.reset()
-      this.battleLights.reset();this.ports.reset();this.ports.power.reset()
+      this.battleLights.reset();this.actorLights.reset()
       this.actors.reset()
       this.fallbackWeatherBlend.reset()
       this.fallbackWind.reset()
@@ -637,7 +659,7 @@ export class Stage {
     // Transfer an existing pose before sync releases units removed by the snapshot.
     this.actors.respond(frame.fx,time,playAt,frame.winner!=null)
     this.actors.sync(frame.entities,frame.upgrades,time,frame)
-    if(this.buildingLightsEnabled)this.ports.power.sync(this.actors.actors,frame)
+    this.actorLights.sync(this.actors.actors,frame)
     for(const f of frame.fx) {
       if(f.type==='spell'){this.actors.emitSpell(f,time);continue}
       // Warcraft site and harvesting effects follow their visible model.
@@ -654,6 +676,7 @@ export class Stage {
       let muzzle=null
       if(f.type==='shot' && f.shooterId!==undefined) muzzle=this.actors.fire(f.shooterId,time,f.style,f.targetAir,f.anvilSide,f)
       else if(f.type==='mine' && f.shooterId!==undefined) muzzle=this.actors.muzzle(f.shooterId)
+      if(f.type==='mine'&&muzzle)this.actorLights.tool(f,this.actors.actors.get(f.shooterId),muzzle,time,this.surfaceHeightAt)
       if(!f.subject) this.effects.add(f,time,muzzle)
     }
     this.previous.clear()
@@ -761,7 +784,7 @@ export class Stage {
     this.effects.reset()
     this.crispVfx.reset()
     this.tacticalFields.reset()
-    this.battleLights.reset();this.ports.reset();this.ports.power.reset()
+    this.battleLights.reset();this.actorLights.reset()
     this.campaignVisuals.clearDoodads()
     this.campaignVisuals.resetEffects()
     this.campaignCameraAnim=null
@@ -924,7 +947,7 @@ export class Stage {
     this.ibl.apply(this.renderer,this.scene,envSettings)
     updateBattleWeather(envSettings,this.environment?.snowCover??0)
     const moon=view.frame.rules==='warcraft'?Math.max(nightWeight(view.frame.tick), (view.frame.moonUntil??0)>view.frame.tick?1:0):0
-    this.lighting.update(this.camera.center,envSettings,flash,this.camera.bounds(),moon)
+    this.lighting.update(this.camera.center,envSettings,flash,this.camera.bounds(),this.camera.fit,moon)
     this.heroLoot.sync(view.frame.heroLoot,this.surfaceHeightAt,time)
     syncStageHemiLight(this.lighting.sky)
     this.skybox.update(this.camera,envSettings,time,flash)
@@ -941,7 +964,8 @@ export class Stage {
     this.campaignVisuals.update(view.frame,poses,this.surfaceHeightAt,nowSec)
     this.ports.draw(time,envSettings,this.camera.fit)
     this.battleLights.update(time)
-    if(this.visibility.mesh.visible)this.visibility.draw(this.renderer,poses,view.frame,time,now)
+    if(this.environment)envSettings.indirect=this.environment.updateIndirect(time,this.camera,envSettings)
+    if(this.visibility.mesh.visible)this.visibility.draw(this.renderer,poses,view.frame,time,now,mapRevealed)
     // Refresh the shadow map at the active quality cadence (33/50/100 ms) or immediately on
     // any camera pan/zoom, environment change, or non-live render; skipped when shadows are off.
     const qProfile=graphicsQuality.profile
@@ -961,7 +985,7 @@ export class Stage {
       }
     }
     // Update scene world matrices ONCE per frame across depth prepass, puddle reflection, and main pass.
-    this.scene.updateMatrixWorld()
+    updateFieldMatrices(this.scene,this.fieldProjection)
     const prevAutoMatrix=this.scene.matrixWorldAutoUpdate
     this.scene.matrixWorldAutoUpdate=false
     try{
@@ -970,10 +994,12 @@ export class Stage {
         this.environment.setDepth(depth.texture,depth.width,depth.height)
       }
       const composition=this.environment?.composition()??null
+      this.fieldProjection.begin()
       this.actors.withImpactMaterials(time,()=>this.composite.render(
         this.renderer,this.scene,this.camera.camera,composition,composition?this.environment.puddleCasters():null,
         this.actors,Boolean(this.whitebox?.root?.visible),this.visibility.fogState(mapRevealed),this.camera.fit?null:envSettings))
     }finally{
+      this.fieldProjection.end()
       this.scene.matrixWorldAutoUpdate=prevAutoMatrix
     }
     this.labels.draw(this.camera,this.actors,selected,view.frame)
@@ -989,6 +1015,11 @@ export class Stage {
       this.tacticalFields.prewarm(this.renderer,this.camera.camera,this.scene,this.composite.target)
       this.crispVfx.prewarm(this.renderer,this.camera.camera,this.scene,this.composite.target)
       this.actors.pumpGpuPrewarm(this.renderer,this.camera.camera,drawWorkMs,this.composite.target)
+    }else if(live&&hasPendingHdTextureSwaps()&&now-(this.lastPrewarmOpAt??0)>=32){
+      // Populated views can stay above the speculative warm-up budget for
+      // the entire battle. Give already decoded HD maps a bounded lane of
+      // their own. The uploader backs off for up to four heavy frames.
+      if(pumpHdTextureSwaps(this.renderer,drawWorkMs,1))this.lastPrewarmOpAt=now
     }
   }
   dispose(){
@@ -1004,6 +1035,7 @@ export class Stage {
     this.crispVfx.dispose()
     this.tacticalFields.dispose()
     this.campaignVisuals.dispose()
+    this.fieldProjection.dispose()
     this.ports.dispose()
     this.battleLights.dispose()
     this.actors.dispose()
@@ -1011,12 +1043,7 @@ export class Stage {
     this.fallbackCreep?.dispose()
     this.fallbackBlight?.dispose()
     this.environment?.dispose()
-    this.whitebox.root.removeFromParent()
-    const geos=new Set(),materials=new Set(),maps=new Set()
-    this.whitebox.root.traverse(n=>{if(n.geometry)geos.add(n.geometry);if(n.material){materials.add(n.material);if(n.material.map)maps.add(n.material.map)}})
-    for(const map of maps)map.dispose()
-    for(const material of materials)material.dispose()
-    for(const geometry of geos)geometry.dispose()
+    this.whitebox.dispose()
     this.skybox.dispose()
     this.ibl.dispose()
     this.scene.environment=null

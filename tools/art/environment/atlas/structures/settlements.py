@@ -1,5 +1,6 @@
 """D30–37. Field markets, service buildings, cargo and salvage."""
 from forge import *
+from stoneworks import seated_plate,seated_head,grate_bar,bent_lead
 
 def emblem(x,y,z,r=10,paint='ivory'):
     # Split horizon insignia, raised paint on the sign face.
@@ -76,36 +77,37 @@ def build31(v):
     if v==1:
         pad(77,24,4)
         for s in sides:
-            B(s*25,4,0,5,51,5,'edge')
-            B(s*25,4,0,9,11,10,'navy',1)
-        Face(0,43,3,80,37,7,'coal',4)
-        Face(0,43,7,75,32,2,'green',3)
+            taper(s*25,4,0,6,51,6,4,4,'iron')
+            taper(s*25,4,0,10,11,10,7,8,'oxide',cut=1)
+        with pose(0,43,3,b=90):
+            taper(0,-3.5,0,80,7,37,78,35,'lead',cut=4)
+            seated_plate(0,3,0,75,2,32,'green',3)
         emblem(-20,43,9,13)
-        for i,w in enumerate([29,24,18]):Face(1+w/2,50-7*i,9,w,2,1,'ivory')
+        for i,w in enumerate([29,24,18]):Face(1+w/2,50-7*i,9,w,2,1,'sand' if i==2 else 'ivory')
         for s in sides:Face(s*34,31,9,4,2,1,'paint')
     elif v==2:
         # A vertical anchor fits into a wall. The right-hand bracket
         # separates the two-faced sign from the masonry.
         B(-28,0,-4,10,65,12,'iron',2)
-        bar((-28,60,-3),(29,60,-3),4,'plate')
-        bar((-26,38,-4),(-4,60,-4),2.8,'lead')
+        with pose(-28,60,-3,r=-90):taper(0,0,0,5.5,57,5,3.2,3.2,'plate')
+        bar((-26,38,-4),(-4,60,-4),2.8,'bronze')
         with joint('sign','swing',(5,60,-3),X,4):
             for x in [-8,18]:
-                rod((x,60,-3),(x,38,-3),1.2,'copper')
+                rod((x,60,-3),(x,38,-3),1.55,'copper',1)
                 rod((x,39,-7),(x,39,1),2.1,'lead')
             with pose(5,29,-3,r=45):
                 Face(0,0,0,36,36,6,'bronze',3)
-                Face(0,0,3.5,32,32,2,'ochre',2)
+                with pose(b=90):seated_plate(0,2.5,0,32,2,32,'ochre',2)
             emblem(5,29,2.4,12,'linen')
         for y in (8,34,56):rod((-28,y,2),(-28,y,4),2,'edge',n=6)
     else:
         pad(39,31)
-        taper(0,5,0,33,16,22,25,16,'lead',cut=3)
+        taper(0,5,0,33,16,22,26,17,'iron',cut=3)
         B(0,18,0,36,66,18,'navy',4,2)
         for s in sides:Face(s*14,53,10,3.5,53,2,'cool',1)
         emblem(0,65,10,10,'cool')
-        for j,w in enumerate([15,11,13]):Face(0,46-j*6,10,w,2,2,'ivory')
-        B(0,84,0,38,3,21,'iron',3)
+        for j,w in enumerate([15,11,13]):Face(0,46-j*6,10,w,2,2,'paint' if j==2 else 'ivory')
+        taper(0,84,0,38,3,21,34,17,'plate',cut=3)
 
 def vent(x,y,z,r):
     C(x,y,z,r+1,2,'iron',n=16)
@@ -236,15 +238,92 @@ def build34(v):
 
 def crate(x,y,z,w=42,colour='teal'):
     with pose(x,y,z,k=w/42):
-        B(0,0,0,42,34,37,colour,4,1.15)
-        B(0,33,0,42,3,37,'iron',3.5)
-        B(0,36,0,35,1,29,colour,2)
+        B(0,0,0,42,32.4,37,colour,4,1.15)
+        # Only the side of the gasket is exposed between the two shells.
+        skin([outline(0,y,0,39.5,34.4,4) for y in (32,34)],'seal',False,True,True)
+        B(0,33.8,0,42,2.2,37,'iron',3.5,.55)
+        seated_plate(0,36,0,35,1,29,colour,2,.38)
         for s in sides:
             B(s*15,0,0,4,38,39,'lead',.8)
-            B(s*15,37,0,4,2,9,'edge')
+            seated_plate(s*15,37.8,0,4,1.2,9,'edge')
             for zed in sides:B(s*17,0,zed*16.5,7,6,6,'iron',1)
-        Face(0,18,18.9,22,10,1.5,'seal',1)
-        for i in [-6,0,6]:Face(i,18,20,3,5,1,'paint')
+            # Separate the rib from the latch so the straps read around
+            # the front edge even on the small stores inside a rack.
+            seated_plate(0,36.8,s*10,22,1.35,3.1,'plate')
+            with pose(s*15,30,18.4,b=90):taper(0,0,0,6.6,1.9,7.7,5.3,6.2,'bronze')
+            if w>=30:
+                Face(s*15,29,20.2,2.8,5,.5,'lead')
+                seated_plate(s*9,37,0,2.4,.85,13,'navy')
+                Face(s*13,7,18.7,8,2.6,1.5,'oxide')
+        if w>=30:
+            seated_plate(0,36.9,0,12,1,6.7,'coal',1.6)
+            seated_plate(0,37.8,0,10,.95,2.4,'bronze')
+            Face(0,26,18.65,17,2.7,1.5,'iron')
+        with pose(0,18,0,b=90):
+            seated_plate(0,18.15,0,22,1.5,10,'seal',1)
+            for i in (-6,0,6):seated_plate(i,19.5,0,3,1,5,'paint')
+
+def scrap_details():
+    # The original tilted casting is still hollow. The retaining ring has
+    # sheared off at one ear, leaving a dark seat and a bare copper edge.
+    with pose(0,16,0,b=62):
+        rev(0,0,0,[(11.4,11),(9.7,11),(9.7,3),(11.4,3)],'seal',12,False)
+        rev(0,0,0,[(11.7,11.8),(9.9,11.8),(9.9,10.5)],'rust',12,False)
+        with pose(0,12.25,0,b=90):
+            arc(0,0,0,14.7,2.2,1.2,11,141,'iron',7)
+            arc(0,0,0,14.7,2.2,1.2,179,265,'oxide',5)
+        for x,z in [(-13,1),(12,3),(1,13)]:
+            seated_head(x,11.7,z,1.6,2.4,'lead')
+    # A collapsed motor tray, end plates and a pair of pulled leads sit
+    # inside the seeded scatter. No additions to its random draw sequence.
+    with pose(-17,11,-6,a=-22,b=16,r=-14):
+        B(0,0,0,25,4,18,'iron',2,.8)
+        seated_plate(0,3.7,0,20,1,13,'seal',1)
+        for i in range(4):
+            with pose(i*4.6-7,4,0,a=8 if i==2 else 0):
+                grate_bar(0,0,0,2.5,3,11 if i!=2 else 7,'rust' if i==2 else 'plate',.5)
+        B(-10,3,0,3,6,14,'oxide',.75)
+    with pose(18,11,-10,a=31,r=-11):
+        B(0,1,0,19,7,13,'green',2,.75)
+        seated_plate(0,7.7,0,13,1.3,10,'lead',1.1)
+        seated_plate(2,8.8,0,4,.55,8,'paint')
+        for x in (-5,5):C(x,8.7,-3,1.4,2.3,'bronze',n=6)
+    bent_lead([(-19,15,-2),(-18,22,3),(-11,25,4),(-3,23,1),(10,12,-10)],1.45,'coal')
+    bent_lead([(13,21,-10),(6,26,-14),(2,25,-17),(-2,19,-15)],1.1,'copper')
+    bar((-3,6,17),(17,10,22),3.6,'oxide',5)
+    bar((17,10,22),(23,12,18),3.6,'plate',5)
+
+def wreck_details():
+    # Work in the fuselage frame so the skylight, louvers and damaged
+    # wing inherit the same bank and pitch as the original wreck.
+    with pose(-4,6,-9,a=24,b=6,r=-10):
+        for s in sides:
+            bar((s*5.4,22.9,2),(s*5.4,22.9,14),1.38,'plate')
+            B(s*6,16,-15,1.5,2.35,17.5,'iron',.45)
+            B(s*5.5,15.65,25,3.4,1.2,7,'oxide',.8)
+        bar((-6,23.1,9),(6,23.1,9),1.55,'bronze')
+        seated_plate(0,15.8,25,5.5,1.25,9,'lead',1.4,.35)
+        seated_plate(0,16.9,25,3.2,.67,5.4,'ivory')
+        # Restrained bands around the surviving exhaust and the broken
+        # spar ends. The torn outer tips and tail fin remain untouched.
+        with pose(9,10,-36,b=90):
+            rev(0,0,0,[(5.55,0),(7.55,0),(7.55,2),(5.55,2)],'lead',10,False)
+            rev(0,9,0,[(5.22,0),(7.22,0),(7.22,2.7),(5.22,2.7)],'bronze',10,False)
+        for z in (-7,-2,3):
+            bar((-10,10,z),(-20,8+z*.5,z-2),1.8,'plate')
+        bent_lead([(-7,14,-6),(-15,17,-6),(-17,12,-3),(-22,8,-1)],1,'copper')
+        with pose(25,6,0,a=24):
+            B(-2,5.65,0,2,.7,11,'lead')
+            B(-10,4.8,0,2,1.4,16,'bronze',.35)
+            for z in sides:B(1,4.9,z*7,11,1.2,2.3,'plate',.45)
+            B(10,5.66,2,4.2,.45,3,'sand')
+    with pose(-32,2.2,3,a=-18,r=-11):
+        B(4,4.7,0,6,1.4,11,'lead',1.15)
+        B(4,5.96,0,2,.55,8,'rust')
+    with pose(18,6,16,a=27,b=90):
+        R(0,5,0,4.25,2.3,1.3,'iron',10)
+        C(0,3,0,3.85,2,'seal',n=10)
+        C(0,5,0,1.7,1.8,'bronze',n=6)
 
 def build35(v):
     q=randoms()
@@ -305,13 +384,18 @@ def build35(v):
         with pose(18,6,16,a=27,b=90):R(0,-6,0,6,14,2,'oxide',10)
     for i in range(9):
         with pose(q.uniform(-42,42),0,q.uniform(8,29),a=q.uniform(0,180)):B(0,0,0,9,2,4,q.choice(['oxide','lead','iron']))
+    if v==2:scrap_details()
+    if v==4:wreck_details()
 
 def build36(v):
     if v==1:crate(0,0,0,54,'green')
     elif v==2:
         for s in sides:crate(s*23,0,0,40,'bronze' if s>0 else 'navy')
         with pose(1,37,-2,a=-12):crate(0,0,0,39,'teal')
-        for s in sides:bar((42*s,2,0),(14*s,71,0),2,'paint')
+        for s in sides:
+            bar((42*s,2,0),(14*s,71,0),2,'paint')
+            B(s*26,36,0,12,2,28,'lead',1.5)
+            Face(s*23,34,18,10,4,2,'iron',.85)
     else:
         for x in [-57,0,57]:
             for s in sides:B(x,0,s*19,4,70,4,'iron')
@@ -321,31 +405,53 @@ def build36(v):
         for x in [-40,-13,15,41]:crate(x,7,0,22,'green')
         for x in [-29,26,43]:crate(x,39,0,16,'red')
         for x in [-30,30]:stripe(x,68,22,23,3,6)
+        for s in sides:
+            bar((s*54,6,-18),(0,34,-18),3.8,'iron')
+            bar((0,34,-18),(s*54,65,-18),3.8,'iron')
+            for y in (5,36,65):
+                B(s*57,y-3,19,7.4,7,5,'plate',.85)
+                Face(s*57,y,21.6,4.4,3.5,1,'bronze')
 
 def build37(v):
     if v==2:
         pad(76,76,4)
         B(0,4,0,65,2,65,'black',3)
-        for i in range(13):B((i-6)*4.8,6,0,2.2,4,60,'plate')
+        for i in range(13):
+            grate_bar((i-6)*4.8,6,0,2.2,4,60,'oxide' if i==3 else 'plate',.33)
         for x in (0,-31,31):B(0,9,x,64,2,3,'edge')
-        for s in sides:B(s*32,6,0,3,5,64,'iron')
+        for s in sides:
+            B(s*32,6,0,3,5,64,'iron')
+            B(0,5.9,16*s,61,1.8,3.8,'lead')
+            for z in sides:
+                B(s*32,5.6,z*31,7,4,7,'iron',1.5)
+                seated_head(s*34,9.3,z*33,1.65,1.5,'bronze')
+            B(34*s,5,0,4.6,3,13,'bronze',1.1,.5)
     else:
         C(0,0,0,35,7,'lead',n=24)
-        C(0,7,0,32,1,'black',n=24)
+        seated_head(0,7,0,32,1,'black',24)
         R(0,6,0,35,6,4,'iron',24)
         bolts(0,12,0,33,12,1.25)
+        rev(0,8,0,[(31.6,2.4),(29.6,2.4),(29.6,0)],'oxide',24,False)
+        for s in sides:
+            with pose(a=s*90):B(0,11.85,33,8,.7,2.4,'sand',.55)
         if v==1:
             for i in range(-5,6):
                 x=i*5
-                B(x,8,0,3,3,2*(31**2-x*x)**.5,'edge')
+                grate_bar(x,8,0,3,3,2*(31**2-x*x)**.5,'iron' if i%3 else 'plate',.44)
             R(0,11,0,22,2,2,'bronze',20)
+            for s in sides:B(0,7.8,12*s,53,2,3.8,'rust')
+            B(0,10.8,0,44,1.5,3.1,'edge',.65)
         else:
             with joint('fan','spin',(0,8,0),Y,360):
                 for t in loop(7):
                     with pose(a=t*180/pi):
                         skin([outline(17,8,0,21,9,2),outline(18,10,4,22,8,2)],'plate')
+                        bar((8,10,1),(26,10,4),1.65,'lead')
+                        seated_plate(25,9.88,5,3.4,.52,5,'sand')
                 C(0,8,0,9,5,'bronze',6,10)
-                C(0,13,0,4,1,'seal')
+                C(0,13,0,4,.87,'seal')
+                C(0,12.7,0,5.65,.85,'edge',n=8)
+                C(0,13.45,0,2.7,.55,'iron',n=6)
     outlet={1:(7.5,11.2,5),2:(7.2,10.2,8),3:(13,12.2,4)}
     nozzle('exhaust',outlet[v])
 

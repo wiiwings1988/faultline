@@ -73,7 +73,7 @@ function staticSupportVerts(geo) {
 
 function roof(mesh, m) {
   const last = roofs.get(mesh)
-  if (last && last.x === m[1] && last.y === m[5] && last.z === m[9]) return m[13] + last.top
+  if (last && last.geometry === mesh.geometry && last.x === m[1] && last.y === m[5] && last.z === m[9]) return m[13] + last.top
   const verts = staticSupportVerts(mesh.geometry)
   if (!verts) return -Infinity
   const m1 = m[1], m5 = m[5], m9 = m[9]
@@ -82,7 +82,7 @@ function roof(mesh, m) {
     const y = m1 * verts[i] + m5 * verts[i + 1] + m9 * verts[i + 2]
     if (y > top) top = y
   }
-  roofs.set(mesh, {x: m1, y: m5, z: m9, top})
+  roofs.set(mesh, {geometry: mesh.geometry, x: m1, y: m5, z: m9, top})
   return m[13] + top
 }
 
@@ -222,22 +222,76 @@ export function buildingEllipse(camera, actor, frame = undefined) {
   }
 }
 
+// Three dispatches child changes on the immediate parent. Listen throughout
+// the rig so attaching a part even to a previously empty bone invalidates all
+// enclosing lists. The shared handler retains no root after a reparent.
+const hullLists = new WeakMap()
+function invalidateHull() {
+  for (let n = this; n; n = n.parent) hullLists.delete(n)
+}
+
+function hullMeshes(root) {
+  let meshes = hullLists.get(root)
+  if (!meshes) {
+    meshes = []
+    root.traverse(node => {
+      node.addEventListener('childadded', invalidateHull)
+      if (!node.isMesh) return
+      meshes.push(node)
+      // Removing a joint-only branch cannot change the list. Watch only
+      // paths to actual meshes for removals, not every bone in a skin.
+      if (node !== root) {
+        for (let p = node.parent; p; p = p.parent) {
+          p.addEventListener('childremoved', invalidateHull)
+          if (p === root) break
+        }
+      }
+    })
+    hullLists.set(root, meshes)
+  }
+  return meshes
+}
+
+function visibleInRoot(mesh, root) {
+  for (let node = mesh; node; node = node.parent) {
+    if (node.visible === false) return false
+    if (node === root) return true
+  }
+  return false
+}
+
+// The padded SC2 skeleton has a fixed joint table after normalization.
+// Retain references only. Both transforms and the animated surface stay live.
+const rigJoints = new WeakMap()
+function labelJoints(skeleton) {
+  const bones = skeleton.bones
+  let result = rigJoints.get(skeleton)
+  if (!result || result.bones !== bones || result.count !== bones.length) {
+    result = {bones, count: bones.length, head: skeleton.getBoneByName('B1_Head'), helmet: skeleton.getBoneByName('Helmet')}
+    rigJoints.set(skeleton, result)
+  }
+  return result
+}
+
 export function overhead(camera, root) {
   const {width, height} = camera.rect
   const inv = camera.camera.matrixWorldInverse
   let center = point.setFromMatrixPosition(root.matrixWorld).applyMatrix4(inv).x
   let top = -Infinity
   let sampledHelmet = false
-  root.traverseVisible(mesh => {
-    if (!isOverheadHullMesh(mesh)) return
+  const meshes = hullMeshes(root)
+  for (let i = 0; i < meshes.length; i++) {
+    const mesh = meshes[i]
+    if (!visibleInRoot(mesh, root) || !isOverheadHullMesh(mesh)) continue
     view.multiplyMatrices(inv, mesh.matrixWorld)
     if (!mesh.isSkinnedMesh) {
       top = Math.max(top, roof(mesh, view.elements))
-      return
+      continue
     }
     const detached = mesh.bindMode === DetachedBindMode
     const boneToView = detached ? view : inv
-    const head = mesh.skeleton?.getBoneByName('B1_Head')
+    const joints = mesh.skeleton?.__sc2Padded ? labelJoints(mesh.skeleton) : null
+    const head = joints ? joints.head : mesh.skeleton?.getBoneByName('B1_Head')
     if (head) {
       // Detached 01A joints are in model space. A standing hull profile
       // cannot predict the top of the lowered helmet or the spread feet.
@@ -245,10 +299,10 @@ export function overhead(camera, root) {
       center = p.x
       const ve = boneToView.elements
       top = Math.max(top, p.y + 0.15 * Math.hypot(ve[1], ve[5], ve[9]))
-      return
+      continue
     }
     if (!sampledHelmet) {
-      const helmet = mesh.skeleton?.getBoneByName('Helmet')
+      const helmet = joints ? joints.helmet : mesh.skeleton?.getBoneByName('Helmet')
       if (helmet) {
         center = point.setFromMatrixPosition(helmet.matrixWorld).applyMatrix4(boneToView).x
         sampledHelmet = true
@@ -259,7 +313,7 @@ export function overhead(camera, root) {
       const y = mesh.getVertexPosition(indices[k], point).applyMatrix4(view).y
       if (y > top) top = y
     }
-  })
+  }
   if (!Number.isFinite(top)) {
     top = point.setFromMatrixPosition(root.matrixWorld).applyMatrix4(inv).y + 24
   }
@@ -307,16 +361,17 @@ export class Vitals {
     for (const {body, e} of actors) {
       if (e.hp <= 0) continue
       if (Number.isFinite(e.x) && Number.isFinite(e.y) && (e.x < minX || e.x > maxX || e.y < minY || e.y > maxY)) continue
-      if (isOwnedByViewer(e.team, frame) && e.workers !== undefined && e.workersMax !== undefined) {
-        pills.push({body, e})
-      }
+      const owned = isOwnedByViewer(e.team, frame)
+      const pill = owned && e.workers !== undefined && e.workersMax !== undefined ? {body, e, anchor: null} : null
+      if (pill) pills.push(pill)
       if (e.kind === 'ore' || e.kind === 'sc2_mineral' || e.kind === 'sc2_geyser') continue
       const stat = D[e.kind], selected = selection.has(e.id)
       const fullHp = e.maxHp ?? stat.hp
       const fullShields = e.maxShields ?? 0
       const shieldsDamaged = fullShields > 0 && (e.shields ?? fullShields) < fullShields
-      if (!selected && !e.heroView?.level && isOwnedByViewer(e.team, frame) && e.hp >= fullHp && !shieldsDamaged && !e.firing && !e.queue?.length && !e.research && e.firebat?.mode !== 'vent') continue
+      if (!selected && !e.heroView?.level && owned && e.hp >= fullHp && !shieldsDamaged && !e.firing && !e.queue?.length && !e.research && e.firebat?.mode !== 'vent') continue
       const p = overhead(camera, body.root)
+      if (pill) pill.anchor = p
       const w = Math.round(sx * Math.min(96, Math.max(24, stat.r * 1.45 * camera.scale)))
       const shieldH = fullShields > 0 ? Math.max(2 * px, Math.round(bar * 0.72)) + px : 0
       const shieldFrac = fullShields > 0 ? Math.max(0, Math.min(1, (e.shields ?? 0) / fullShields)) : 0
@@ -372,8 +427,8 @@ export class Vitals {
     if (pills.length) {
       pillCoords = []
       for (let i = 0; i < pills.length; i++) {
-        const {body, e} = pills[i]
-        const p = overhead(camera, body.root)
+        const {body, e, anchor} = pills[i]
+        const p = anchor ?? overhead(camera, body.root)
         const cx = Math.round(p.x * sx), cy = Math.round(p.y * sy) - yOff
         if (cy < 4 || cy >= height || cx < 10 || cx >= width - 10) continue
         pillCoords.push({cx, cy, workers: e.workers, workersMax: e.workersMax})

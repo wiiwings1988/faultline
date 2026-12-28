@@ -94,6 +94,18 @@ test('loss interrupts its own speaker and uses the cause, even without a registe
   empty.frame(1,[],[{type:'blast',team:0,subject:units[0],cause:'impact',x:100,y:80}])
   assert.deepEqual(empty.played,[])
   assert.equal(empty.stopped.at(-1),1)
+  assert.deepEqual(empty.stopped.filter(id=>id!==undefined),[1])
+})
+
+test('a simultaneous pickup and casualty interrupt their own lines, not unrelated infantry',()=>{
+  const units=[1,2,3,4].map(id=>firebat(id))
+  const {frame,session,played,stopped}=setup(units)
+  session.choose([units[1]])
+  assert.deepEqual(played,[[2,'select']])
+  stopped.length=0
+  frame(1,[],[{type:'blast',team:0,subject:units[0],cause:'impact',x:100,y:80}])
+  assert.deepEqual(stopped,[2,1])
+  assert.deepEqual(played.at(-1),[1,'death'])
 })
 
 test('a rejected response does not consume the first variant or its cooldown',()=>{

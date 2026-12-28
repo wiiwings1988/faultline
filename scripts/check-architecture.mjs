@@ -24,11 +24,13 @@ const queries = new Map([
   ['src/units/anvil.ts', new Set(['ANVIL'])],
   ['src/units/firebat.ts', new Set(['FIREBAT', 'fireProfile', 'groupPushYaw', 'inFlame'])],
   ['src/units/wc3-catalog.ts', new Set([
-    'WC3_UNIT_SPECS', 'WC3_ROSTERS', 'WC3_DEPENDENCIES', 'WC3_RACES', 'isWc3Kind', 'isWc3Race',
+    'WC3_UNIT_SPECS', 'WC3_ROSTERS', 'WC3_DEPENDENCIES', 'WC3_RACES', 'isWc3Kind', 'isWc3Race', 'isWispBuilding',
     'WC3_UPGRADES', 'WC3_ABILITIES', 'WC3_ITEMS',
   ])],
+  ['src/units/wc3-footprints.ts', new Set(['WC3_FOOTPRINTS'])],
+  ['src/units/wc3-types.ts', new Set()],
   ['src/units/sc-hero-catalog.ts', new Set([
-    'SC_HERO_ALL_SPECS', 'isScHeroKind', 'isScFacilityKind', 'scHeroBuildingsFor', 'scHeroTrainList',
+    'SC_HERO_ALL_SPECS', 'SC_HERO_FACILITIES', 'isScHeroKind', 'isScFacilityKind', 'scHeroBuildingsFor', 'scHeroTrainList',
   ])],
   ['src/units/crosscraft-map-types.ts', new Set()],
   ['src/units/wc3-ugc-types.ts', new Set()],
@@ -85,7 +87,7 @@ function permits(source, target, node) {
   const to = layer(target)
   if (from === 'entry') return true
   if (source === shared || from === 'application' || from === 'presentation') {
-    if (queries.has(target)) return namedQueries(node, queries.get(target))
+    if (queries.has(target)) return typeOnly(node) || namedQueries(node, queries.get(target))
     if (source === shared) return false // public rule data must not re-export Sim or commands
     return from === to || target === shared || target === ports
   }

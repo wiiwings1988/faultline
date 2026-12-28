@@ -18,10 +18,22 @@ const post={...unit,ghost:{phase:'prone',direction:Math.PI/2,aim:1.2}}
 
 test('the minimap only highlights live friendly ghosts, including unselected ones',()=>{
   const c=recorder()
-  const ghosts=[unit,{...post,team:1},{...unit,hp:0},{...unit,kind:'sc2_marine'}].filter(friendlyGhost)
+  // filter's second callback argument is the array index, not the viewer's team.
+  const ghosts=[unit,{...post,team:1},{...unit,hp:0},{...unit,kind:'sc2_marine'}].filter(e=>friendlyGhost(e,0))
   ghostMarkers(c,ghosts,null,10)
   assert.equal(c.points.length,1)
   assert.equal(c.points[0][0],unit.x)
+})
+
+test('a nonzero viewer sees only its own live markers and deployment preview',()=>{
+  const c=recorder()
+  const mine={...unit,team:3,x:468}
+  const selection=[unit,mine,{...mine,x:610,hp:0},{...mine,x:790,started:false}]
+  ghostMarkers(c,selection.filter(e=>friendlyGhost(e,3)),null,10)
+  assert.deepEqual(c.points.map(point=>point[0]),[mine.x])
+  ghostPreview(c,selection,{x:mine.x,y:800},10,3)
+  assert.deepEqual(c.arcs.map(a=>a[0]),[mine.x,mine.x])
+  assert.equal(c.arcs[0][3],Math.PI/2-GHOST.halfAngle)
 })
 
 test('an active sector uses the fixed heading, full range and unfilled inner arc',()=>{

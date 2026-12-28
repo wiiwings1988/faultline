@@ -1,6 +1,7 @@
 import { groupPushYaw } from '../units/firebat.ts'
 import { D, isCombatTeam, type Command, type Pos } from './shared.ts'
 import { clamp, type Movement } from './movement.ts'
+import { distance } from './path.ts'
 import { orderHeal } from './medic.ts'
 import type { Actor } from './actor.ts'
 import type { World } from './world.ts'
@@ -60,6 +61,11 @@ export class Orders {
     const travel = action === 'move' || action === 'advance' || action === 'patrol'
     if (travel && !p) return
     const slots = travel && p ? this.movement.formation(group,p) : []
+    const formation = action === 'move' && p && slots.length > 1 && group.every(unit => !unit.sc2Data && !unit.flying) ? {
+      center: p,
+      radius: slots.reduce((r, slot) => Math.max(r, distance(p, slot)), 0),
+      members: group.map(unit => unit.id),
+    } : undefined
     for (const [index,e] of group.entries()) {
       if (action === 'attack' && e.kind === 'medic') continue
       if (action === 'harvest' && !e.harvester) continue
@@ -71,6 +77,7 @@ export class Orders {
       if (action === 'stop' || e.busy) continue
       if (action === 'harvest') this.economy.harvest(e,target)
       else if (action === 'patrol') e.enqueue({action, ...slots[index], originX:e.x, originY:e.y})
+      else if (formation) e.enqueue({action, target:c.target, ...slots[index], formation})
       else e.enqueue({action, target:c.target, ...slots[index]})
     }
   }

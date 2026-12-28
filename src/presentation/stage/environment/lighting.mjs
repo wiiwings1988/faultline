@@ -1,6 +1,10 @@
 import * as T from 'three'
+import {daylightDirection,fieldDaylight} from './daylight.mjs'
 import {hasRelief} from '../../../domain/shared.ts'
 import {syncStageLights} from './tsl-material.mjs'
+
+// Art control for clear exteriors. Zero restores the previous diffuse and film balance.
+const CLEAR_EXTERIOR_SHADE=1
 
 // Restrained per-biome sky/ground/key tints so units & buildings inherit
 // ambient colour from the active ground without distorting red/blue team paint.
@@ -31,6 +35,7 @@ const tmpIndRim = new T.Color()
 export class Lighting {
   constructor(scene){
     this.scene=scene
+    this.baseEnvironmentIntensity=scene.environmentIntensity??1
     this.sky=new T.HemisphereLight(0xe8f2ff,0xb3a396,1.46)
     this.key=new T.DirectionalLight(0xffedd5,2.31)
     this.key.castShadow=true
@@ -59,7 +64,8 @@ export class Lighting {
     }
     if(enabled)this.key.shadow.needsUpdate=true
   }
-  update(center,settings,flash=0,bounds,moon=0){
+  update(center,settings,flash=0,bounds,overview=false,moon=0){
+    if(typeof overview==='number'){moon=overview;overview=false}
     const storm=hasRelief(settings.map)
     // Fit the shadow frustum tightly to the active camera viewport (quantized in
     // 32-unit steps) so zoomed-in and normal combat views keep crisp shadow texels
@@ -147,6 +153,62 @@ export class Lighting {
         this.rim.intensity+=(.83-.13*cloud-this.rim.intensity)*indWeight
         this.front.intensity+=(.31-.085*cloud-this.front.intensity)*indWeight
       }
+    }else if(!whitebox&&settings.map!=='lab'){
+      // Keep the biome's bounce colour. A thick rain front cuts direct
+      // sunlight faster than rim light; unit silhouettes and local emissive
+      // surfaces stay readable without adding another shadow-casting light.
+      const rain=blend?.rain??(settings.weather==='rain'?(settings.intensity??.75):0)
+      const cloud=T.MathUtils.smoothstep(rain,.08,1)
+      const sheltered=settings.style==='facility'||settings.style==='orbital'
+      const cover=cloud*(sheltered?.57:1)
+      const [sx,sy,sz]=daylightDirection(settings.style)
+      const direct=wClear*distance
+      this.key.position.x+=(sx+860)*direct
+      this.key.position.y+=(sy-1450)*direct
+      this.key.position.z+=(sz+620)*direct
+      if(sy<1450){
+        // Rebalance the sun against open sky as the ground loses frontal
+        // light. Do not change the rainy-day deposit or specular response.
+        this.key.intensity+=.5*wClear
+        this.sky.color.lerp(tmpBlend.setHex(0x8bb0d6),wClear*.47)
+        this.sky.groundColor.lerp(tmpBlend.setHex(0x72523e),wClear*.36)
+        this.rim.intensity+=.21*wClear
+      }
+      this.key.color.lerp(tmpBlend.setHex(0xaccfe2),.65*cover)
+      this.sky.color.lerp(tmpBlend.setHex(0x799bb2),.48*cover)
+      this.rim.color.lerp(tmpBlend.setHex(0x9ed7ee),.55*cover)
+      this.key.intensity+=(.15*wClear-.87*cover)*keyMul
+      this.sky.intensity-=(.41*cover+.08*wClear)*skyMul
+      this.rim.intensity+=cover*.16
+      this.front.intensity+=.02*wClear
+      if(storm&&biome&&!sheltered){
+        // Separate the sunlit face from the ambient side of a ledge.
+        // Keep snow, sand, whitebox and indoor rigs on their original values.
+        const relief=wClear+wRain
+        this.sky.intensity*=1-.14*relief
+        this.front.intensity*=1-.37*relief
+        this.key.intensity+=keyMul*(.24*wClear+.33*cover)
+        this.rim.intensity+=.17*wClear+.21*cover
+      }
+    }
+    // Keep the sun direction matched to the baked transport. Take energy
+    // out of the broad fill rather than making deep occlusion black.
+    const direct=overview?0:fieldDaylight(settings)
+    this.daylight=direct
+    const clear=blend?.weights.clear??(settings.weather==='wind'?0:wClear)
+    this.exteriorShade=CLEAR_EXTERIOR_SHADE*direct*clear
+    this.scene.environmentIntensity=this.baseEnvironmentIntensity*(1-.095*direct)
+    let receiverSky
+    if(direct>0){
+      this.key.intensity+=.32*keyMul*direct
+      // Keep the terrain receiver's rejection threshold at its calibrated
+      // level. Lowering it with the fill lets skylight leak into local lights.
+      receiverSky=this.sky.intensity*(1-.17*direct)
+      // Reduce diffuse fill by about 11% at full daylight. Keep the key,
+      // reflection environment and rim unchanged for metal and silhouettes.
+      this.sky.intensity*=1-.26*direct
+      this.front.intensity*=1-.41*direct
+      this.rim.intensity*=1-.075*direct
     }
     if(settings.map==='lab'&&settings.labLight==='night'&&!whitebox){
       // A break in the clouds behind the lane picks out silhouette edges.
@@ -179,9 +241,10 @@ export class Lighting {
       this.sky.color.lerp(tmpBlend.setHex(0x87a1cf),moon*.65)
       this.key.intensity=(this.key.intensity-flash*4.5)*(1-.58*moon)+flash*4.5
       this.sky.intensity*=1-.43*moon
+      if(receiverSky!==undefined)receiverSky*=1-.43*moon
       this.rim.intensity*=1-.12*moon
     }
-    syncStageLights(this)
+    syncStageLights(this,receiverSky)
   }
   dispose(){for(const n of [this.sky,this.key,this.key.target,this.rim,this.front])n.removeFromParent();this.key.shadow.dispose()}
 }

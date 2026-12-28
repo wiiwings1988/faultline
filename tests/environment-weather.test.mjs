@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import {Scene} from 'three'
 import {WindField} from '../src/presentation/stage/environment/weather/wind-field.mjs'
 import {Weather} from '../src/presentation/stage/environment/weather/index.mjs'
-import {Vegetation} from '../src/presentation/stage/environment/vegetation/index.mjs'
+import {withTerrainImages} from './terrain-images.mjs'
+const {Vegetation}=await withTerrainImages(()=>import('../src/presentation/stage/environment/vegetation/index.mjs'))
 const event={x:700,z:600,start:4,life:5,radius:260,strength:6,speed:520,width:50}
 function field(){const wind=new WindField({strength:0});wind.add(event);return wind}
 test('local air preserves particle birth history and residual displacement',()=>{
