@@ -9,6 +9,10 @@ import {AtlasAssets} from './atlas-assets.mjs'
 import {AmbientLayer} from './decoration-motion.mjs'
 import {resolveSource} from './source-layout.mjs'
 import {SourceDecor} from './source-decor.mjs'
+import {getWarcraftScenery} from './warcraft-scenery.mjs'
+import {warcraftLand} from './warcraft-land.mjs'
+import {surfaceIds} from './atlas-materials.mjs'
+import {warcraftDoodads} from './warcraft-doodads.mjs'
 import {sourceRelief} from './source-relief.mjs'
 import {placementIds,populateAtlas} from './atlas-placement.mjs'
 import {fitLandmarks,separation} from './prop-seats.mjs'
@@ -23,7 +27,7 @@ import {safeCloneEnvMaterial} from './tsl-material.mjs'
 
 // Landmark positions are selected once from public map geometry. Never place
 // a solid at a pointer, a camera position, or an actor's last known position.
-async function sites({map,layout,size,region},yieldFrame){
+async function sites({map,layout,size,region},yieldFrame,shouldYield){
   if(!region)return layout.rocks.filter(r=>r.r>=44).map(({x,y,r})=>({
     x,z:y,h:r*.21,r:Math.min(100,r),relief:false,
   }))
@@ -41,12 +45,8 @@ async function sites({map,layout,size,region},yieldFrame){
   const resources=[...layout.ores,...region.vents]
   const step=Math.max(32,Math.ceil(Math.max(width,height)/256))
   const sample=(x,z)=>region.fieldAt(x,z)
-  let deadline=yieldFrame?performance.now()+6:0
   for(let z=56;z<height-48;z+=step)for(let x=56;x<width-48;x+=step){
-    if(yieldFrame&&x===56&&performance.now()>=deadline){
-      await yieldFrame()
-      deadline=performance.now()+6
-    }
+    if(yieldFrame&&x===56&&shouldYield?.())await yieldFrame()
     if(region.walkable({x,y:z}))continue
     const p=sample(x,z)
     if(p.walk||p.flooded||p.bed<=p.water+6)continue
@@ -235,6 +235,13 @@ export class MapThemes {
     this.surface=surface
     this.wind=wind
     this.liveCreep=liveCreep??null
+    this.plantCover={
+      isCoveredAt:(x,z,r)=>liveCreep?.isCoveredAt(x,z,r)||environment.blight?.isCoveredAt(x,z),
+      coverGroundMask:mat=>{
+        liveCreep?.coverGroundMask(mat)
+        environment.blight?.skin.coverGroundMask(mat)
+      }
+    }
     this.ground=new ThemeMaterials(surface)
     const region=hasRelief(map)?stormRegion(map):null
     this.context={map,layout:mapLayout(map),size:mapSize(map),region}
@@ -245,7 +252,7 @@ export class MapThemes {
       stormSnowArea:{value:new T.Vector4(0,0,this.context.size.width,this.context.size.height)}
     }
   }
-  async prepare(style,loader,art,yieldFrame){
+  async prepare(style,loader,art,yieldFrame,shouldYield){
     // A manual palette and the original map may share a biome but never
     // a placement layer. Keep the two choices independently restorable.
     const key=art?'original':style
@@ -260,12 +267,22 @@ export class MapThemes {
       await this.atlas.prepare(ids)
       if(this.disposed)throw Error('地图已切换，请重新选择风貌。')
       if(this.layers.has(key))return
+      let sceneryProps
       try{
         if(layout){
           const relief=sourceRelief(layout,this.context.region)
+          const scene=layout.warcraft&&getWarcraftScenery(this.context.region)
+          if(scene){
+            layout.native=await warcraftLand(scene,style,surfaceIds,this.atlas.textures,loader)
+            sceneryProps=await warcraftDoodads(scene,this.context.region,loader,relief)
+            if(this.disposed)throw Error('地图已切换，请重新选择风貌。')
+            if(this.layers.has(key)){layout.native?.dispose();sceneryProps?.dispose();return}
+            if(sceneryProps)root.add(sceneryProps.root)
+          }
           const decor=new SourceDecor(root,this.atlas,{...this.context.region,heightAt:relief.heightAt},layout,this.wind)
-          const contact=propContact(this.atlas,this.context.size,root,decor)
-          this.layers.set(key,{root,layout,decor,relief,contact,snowBed:permanentBed(style,layout,this.context.region)})
+          const contact=propContact(this.atlas,this.context.size,root,decor,sceneryProps?.groups)
+          layout.stats.props+=sceneryProps?.count??0
+          this.layers.set(key,{root,layout,decor,sceneryProps,relief,contact,snowBed:permanentBed(style,layout,this.context.region)})
         }else{
           this.anchors??=await sites(this.context)
           if(this.disposed)throw Error('地图已切换，请重新选择风貌。')
@@ -286,6 +303,8 @@ export class MapThemes {
           this.layers.set(key,{root,...fit,contact,ambient,snowBed:permanentBed(style,null,this.context.region)})
         }
       }catch(error){
+        layout?.native?.dispose()
+        sceneryProps?.dispose()
         releasePlacement(root)
         throw error
       }
@@ -297,7 +316,7 @@ export class MapThemes {
     try{
       if(this.disposed)throw Error('地图已切换，请重新选择风貌。')
       if(this.layers.has(key)){releaseTerrainPieces(source);return}
-      this.anchors??=await sites(this.context,yieldFrame)
+      this.anchors??=await sites(this.context,yieldFrame,shouldYield)
       if(yieldFrame)await yieldFrame()
       if(this.disposed)throw Error('地图已切换，请重新选择风貌。')
       if(this.layers.has(key)){releaseTerrainPieces(source);return}
@@ -312,7 +331,7 @@ export class MapThemes {
         fitTrees(root,source,this.anchors,wings,this.context.region)
         // Only fitted copies enter the scene. Retain the template for disposal.
         if(wings)source.add(wings)
-        fernPatches(root,source,this.context,this.liveCreep)
+        fernPatches(root,source,this.context,this.plantCover)
       }else{
         // Only freestanding industrial props on surveyed obstructions.
         // Road, apron and channel meshes belong to TerrainLab alone.
@@ -471,17 +490,18 @@ export class MapThemes {
       }
     }
   }
-  update(time,settings,camera,profile){
+  update(time,settings,camera,profile,poses){
     if(!this.style)return
     if(!this.surface.uniforms)this.uniforms.coastalSnow.value=T.MathUtils.smoothstep(groundSnow(settings),0,.58)
     updateWindUniforms(this.windUniforms,this.wind,time)
     if(this.active.decor){
-      this.active.decor.update(time,camera,this.allowPlants,this.liveCreep)
+      this.active.sceneryProps?.update(time,this.allowPlants,camera,poses,this.wind)
+      this.active.decor.update(time,camera,this.allowPlants,this.plantCover)
       return
     }
     const {x,y,w,h}=camera.bounds()
     const {root:active,ambient}=this.active
-    const creep=this.liveCreep
+    const creep=this.plantCover
     for(const node of active.children){
       const p=node.position
       const withinDetail=!node.userData.id||node.userData.landmark||camera.factor>.45
@@ -498,7 +518,9 @@ export class MapThemes {
     this.disposed=true
     this.set(null)
     this.ground.dispose()
-    for(const {root,source,ambient,decor,contact,foundry,stations} of this.layers.values()){
+    for(const {root,source,ambient,decor,contact,foundry,stations,layout,sceneryProps} of this.layers.values()){
+      layout?.native?.dispose()
+      sceneryProps?.dispose()
       stations?.dispose()
       contact?.map.dispose()
       decor?.dispose()

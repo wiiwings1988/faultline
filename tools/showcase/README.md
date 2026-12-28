@@ -11,6 +11,18 @@
 
 - [机枪兵通讯头像](../../UnitShowcase.html#marine-comms)也可从机枪兵展示页按 H 进入，空格暂停或继续，拖动进度可停在单帧，Esc 返回。头像为独立展示，离线搬运还需保留 `assets/units/marine/08/comms.webp`。素材与编译步骤见[制作卡](../../docs/units/marine/README.md)。
 
+工作树可以通过符号链接复用主工程的 `node_modules`。两次打包都保留工作树内的解析路径，第三方依赖在清单和代码中统一使用 `vendor/`。发布清单前，构建器按离线加载器使用的模块名逐条核对外部引用，缺失时中止本次输出。
+
+## 恶魔猎手 · 高清模型上的经典和重制动作
+
+**双刃对比**　[直接看重制版攻击 2](../../UnitShowcase.html?clip=attack2&motion=reforged&pose=swing#demon-hunter)。E 开关刀光，S 开关音效，K 停在当前版本挥刀峰值，再按一次移至下一刀。刀光默认打开，声音需手动开启。保留 F 的 0.30 秒出手定位。音效按钮下的细条反映实际 Web Audio 输出电平。离线携带新增的 `.work/edem-motion/weapon-sfx.js`，重建方式见[双刃和武器音效](../../docs/gameplay/WC-SC-Weapon-Art-P0.md)。
+
+[直接进入经典攻击](../../UnitShowcase.html#demon-hunter) · [重制攻击出手帧](../../UnitShowcase.html?motion=reforged&clip=attack&poseFrame=18#demon-hunter) · [制作卡与离线姿势图](../../docs/units/wc3_Edem/README.md)
+
+顶部选「恶魔猎手」。点右上两版按钮或按 **C**，同一高清模型按当前动作进度切换。按 **F** 停在两套普攻各自的 0.30 秒出手点，切换时保持对齐。空格暂停、拖进度条、左右键步进，1–8 直选常用动作。下拉菜单提供 22 组片段。自动轮播与调速沿用展示台控制。
+
+在整合工作树根目录运行 `npm run build:showcase`。检测到本地 SD 恶魔猎手 MDX 和既有 HD 战场模型时，用 Python 3、NumPy 生成对应骨架的经典动作。模型与动作包装在本机 `.work/edem-motion/`，按需加载。缺少输入时其余展示单位仍可使用。素材来源、原有动作与适配细节见制作卡。整局不依赖展示台。
+
 ## 幽灵 01A · 前短后长半披风
 
 [前斜视角自动环绕](../../UnitShowcase.html?clip=match&camera=wrap#ghost) · [从背后看跑动](../../UnitShowcase.html?clip=match&camera=cape#ghost) · [看收步和卧倒](../../UnitShowcase.html?clip=cycle&camera=cape#ghost)

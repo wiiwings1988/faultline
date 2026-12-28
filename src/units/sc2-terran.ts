@@ -2,6 +2,8 @@
 // Units compiled into `sc2-gamedata.generated.ts` derive their base stats directly from official SC2 XMLs.
 // Spatial conversion: 1.0 SC2 grid = 32 world units (2x 16-unit navigation cells).
 // Temporal conversion: Faster real seconds * 20 Hz fixed simulation ticks.
+import { WC3_KINDS, WC3_ROSTERS, WC3_DEPENDENCIES, WC3_UNIT_SPECS, WC3_UPGRADES, isWc3Kind, isWc3Race, type Wc3Race } from './wc3-catalog.ts'
+import { SC_HERO_ALL_KINDS, SC_HERO_ALL_SPECS, scHeroTrainList, scHeroBuildingsFor, isScFacilityKind } from './sc-hero-catalog.ts'
 import type { MarauderKit } from './missile-pods.ts'
 import { GHOST, type GhostPhase } from './ghost.ts'
 import {
@@ -12,36 +14,21 @@ import { SC2_CAMPAIGN_KINDS, SC2_CAMPAIGN_STATS } from './sc2-campaign-units.ts'
 
 export const SC2_SCALE = SC2_GRID_SCALE
 
-export type Sc2Race = 'terran' | 'zerg' | 'protoss'
-
-export type Sc2Attribute =
-  | 'Light' | 'Armored' | 'Biological' | 'Mechanical' | 'Psionic' | 'Massive' | 'Structure' | 'Heroic' | 'Summoned'
-
-export type Sc2TargetLayer = 'ground' | 'air' | 'both'
-
-export interface Sc2SplashRing {
-  readonly radius: number // world units
-  readonly fraction: number
+export type NativeRace = 'terran' | 'zerg' | 'protoss'
+export type Sc2Race = NativeRace | Wc3Race
+export type MatchRules = 'starcraft' | 'warcraft'
+export const FACTIONS = {
+  terran: '人类', zerg: '异虫', protoss: '星灵',
+  wc_human: '联盟人族', wc_orc: '兽人', wc_undead: '亡灵', wc_nightelf: '暗夜精灵',
+} as const
+export function presentationRace(race: Sc2Race): NativeRace {
+  if (race === 'wc_orc' || race === 'wc_undead') return 'zerg'
+  if (race === 'wc_nightelf') return 'protoss'
+  return race === 'wc_human' ? 'terran' : race
 }
 
-export interface Sc2WeaponSpec {
-  readonly id: string
-  readonly name: string
-  readonly damage: number
-  readonly attacks: number
-  readonly range: number // world units (edge-to-edge or center-to-edge)
-  readonly minRange?: number
-  readonly cd: number // Faster real seconds
-  readonly target: Sc2TargetLayer
-  readonly bonus?: Partial<Record<Sc2Attribute, number>>
-  readonly upgradeGroup: 'infantry' | 'vehicle' | 'ship' | 'none'
-  readonly upgradePerLevel?: number
-  readonly splash?: readonly Sc2SplashRing[]
-  readonly lineSplashWidth?: number
-  readonly coneSplashAngle?: number
-  readonly fireWhileMoving?: boolean
-  readonly slows?: boolean
-}
+import type {Sc2WeaponSpec, Sc2Attribute, Sc2TargetLayer, Sc2SplashRing} from './weapon-spec.ts'
+export type {Sc2WeaponSpec, Sc2Attribute, Sc2TargetLayer, Sc2SplashRing} from './weapon-spec.ts'
 
 export interface Sc2UnitSpec {
   readonly id: Sc2TerranKind
@@ -124,6 +111,7 @@ export const SC2_TERRAN_KINDS = [
   'sc2_mineral', 'sc2_geyser',
   // --- PLACEHOLDER_SC2 Campaign Units ---
   ...SC2_CAMPAIGN_KINDS,
+  ...WC3_KINDS, ...SC_HERO_ALL_KINDS,
 ] as const
 
 export type Sc2TerranKind = typeof SC2_TERRAN_KINDS[number]
@@ -885,6 +873,7 @@ export const SC2_TERRAN_STATS: Record<Sc2TerranKind, Sc2UnitSpec> = {
     weapons: [], modelKey: 'vespene_geyser',
   },
   ...SC2_CAMPAIGN_STATS,
+  ...WC3_UNIT_SPECS, ...SC_HERO_ALL_SPECS,
 }
 
 // --- Upgrades ---
@@ -899,6 +888,7 @@ export interface Sc2UpgradeSpec {
   readonly gas: number
   readonly time: number
   readonly prereqBuilding?: Sc2TerranKind
+  readonly requires?: readonly string[]
   readonly prereqUpgrade?: string
   readonly customOnly?: boolean
 }
@@ -906,6 +896,10 @@ export interface Sc2UpgradeSpec {
 export const MIRROR_ARMOR_CHANCE = 0.2
 
 export const SC2_UPGRADES: Record<string, Sc2UpgradeSpec> = {
+  march: {id:'march',name:'不息行军',description:'荒芜之外也可脱战恢复生命并提升移动速度',icon:'AUau',key:'G',cost:125,gas:50,time:30},
+  insight: {id:'insight',name:'奥术研习',description:'提高部队法力恢复',icon:'AHab',key:'G',cost:125,gas:50,time:30},
+  devotion: {id:'devotion',name:'氏族战歌',description:'提升全军恢复速度',icon:'AOae',key:'G',cost:125,gas:50,time:30},
+  moon_blessing: {id:'moon_blessing',name:'月神祝福',description:'提高部队脱战治疗',icon:'AEar',key:'G',cost:125,gas:50,time:30},
   // Terran
   stimpack: {id: 'stimpack', name: '兴奋剂', icon: 'stimpack', key: 'Q', cost: 100, gas: 100, time: 100},
   combat_shield: {id: 'combat_shield', name: '战斗护盾（枪兵+10生命）', icon: 'combat_shield', key: 'W', cost: 100, gas: 100, time: 79},
@@ -913,7 +907,7 @@ export const SC2_UPGRADES: Record<string, Sc2UpgradeSpec> = {
   reaper_flight: {
     id: 'reaper_flight', name: '飞羽系统', icon: 'reaper', key: 'N',
     description: '需要星港。现有及新训练的死神永久升空，保留双枪对地和 KD8，下翼自动展开浮游炮对空。',
-    cost: 100, gas: 100, time: 60, prereqBuilding: 'sc2_starport',
+    cost: 100, gas: 100, time: 60, prereqBuilding: 'sc2_starport', customOnly: true,
   },
   marauder_mirror_armor: {
     id: 'marauder_mirror_armor', name: '镜面装甲', icon: 'marauder_mirror_armor', key: 'M',
@@ -1092,6 +1086,18 @@ export const SC2_ABILITIES: Record<string, Sc2AbilitySpec> = {
 
 // --- Pure Queries ---
 
+for (const [id, upgrade] of Object.entries(WC3_UPGRADES)) {
+  for (let rank = 0; rank < Math.max(upgrade.maxLevel,1); rank++) {
+    const key = rank ? id + '_' + (rank + 1) : id
+    SC2_UPGRADES[key] = {
+      id:key, name:upgrade.rankNames[rank] ?? upgrade.name, icon:id, key:'R',
+      cost:upgrade.cost + rank * upgrade.goldIncrement, gas:upgrade.gas + rank * upgrade.lumberIncrement,
+      time:Math.max(1,upgrade.time + rank * upgrade.timeIncrementSec),
+      requires:upgrade.requirements?.[rank],
+      prereqUpgrade:rank > 1 ? id + '_' + rank : rank ? id : undefined,
+    }
+  }
+}
 const KIND_SET = new Set<string>(SC2_TERRAN_KINDS)
 
 export function isSc2Kind(kind: string): kind is Sc2TerranKind {
@@ -1112,6 +1118,7 @@ export function isSc2ProtossKind(kind: string): kind is Sc2TerranKind {
 }
 
 export function isSc2WorkerKind(kind: string): boolean {
+  if (isWc3Kind(kind)) return WC3_UNIT_SPECS[kind].worker
   return kind === 'sc2_scv' || kind === 'sc2_drone' || kind === 'sc2_probe'
 }
 
@@ -1126,6 +1133,13 @@ export function isSc2TerranBuilding(kind: string): boolean {
 export function sc2PrereqMet(prereq: readonly Sc2TerranKind[] | undefined, ownedKinds: ReadonlySet<string>): boolean {
   if (!prereq || !prereq.length) return true
   for (const req of prereq) {
+    if (isWc3Kind(req)) {
+      const {upgradesTo:next,alternatives} = WC3_DEPENDENCIES[req]
+      if (['wc3_halt','wc3_oalt','wc3_eate','wc3_uaod'].includes(req) && ownedKinds.has('rule:starcraft')) continue
+      if (ownedKinds.has(req) || alternatives.some(k=>ownedKinds.has(k)) || next.some(k => ownedKinds.has(k) ||
+          WC3_DEPENDENCIES[k].upgradesTo.some(t => ownedKinds.has(t)))) continue
+      return false
+    }
     if (req === 'sc2_command_center') {
       if (!ownedKinds.has('sc2_command_center') && !ownedKinds.has('sc2_orbital_command') && !ownedKinds.has('sc2_planetary_fortress')) return false
     } else if (req === 'sc2_supply_depot') {
@@ -1145,10 +1159,52 @@ export function sc2PrereqMet(prereq: readonly Sc2TerranKind[] | undefined, owned
   return true
 }
 
+export function wcEvolutionCost(current:string, next:string, rules?:MatchRules) {
+  if (!isWc3Kind(current) || !isWc3Kind(next) || !WC3_DEPENDENCIES[current].upgradesTo.includes(next)) return
+  // Buildings in the source table include the investment in the previous tier.
+  const from = WC3_UNIT_SPECS[current]
+  const to = WC3_UNIT_SPECS[next]
+  const deltaCost = Math.max(0,to.cost-from.cost)
+  const deltaGas = Math.max(0,to.gas-from.gas)
+  if (rules !== 'starcraft') return {cost:deltaCost, gas:deltaGas, time:to.time}
+  const round5 = (n:number) => Math.round(n / 5) * 5
+  const tower = current === 'wc3_hwtw' || current === 'wc3_uzig'
+  return {
+    cost: round5(deltaCost * (tower ? .8 : .75)),
+    gas: tower ? (next === 'wc3_hctw' || next === 'wc3_hatw' ? round5(deltaGas * .5) : 0) : round5(deltaGas * .55),
+    time: tower ? Math.max(10, Math.round(to.time * .65)) : Math.min(75, Math.round(to.time * .6)),
+  }
+}
+
+export function missingResearch(up:Sc2UpgradeSpec, owned:ReadonlySet<string>, completed:ReadonlySet<string>):string {
+  const requirements = [...up.requires ?? []]
+  if (up.prereqUpgrade) requirements.push(up.prereqUpgrade)
+  if (up.prereqBuilding) requirements.push(up.prereqBuilding)
+  const missing:string[] = []
+  for (const key of requirements) {
+    if (isSc2Kind(key)) {
+      if (!sc2PrereqMet([key],owned)) missing.push(SC2_TERRAN_STATS[key].name)
+    } else if (!completed.has(key)) missing.push(SC2_UPGRADES[key]?.name ?? key)
+  }
+  return missing.length ? '需要' + missing.join('、') : ''
+}
+
 export function sc2BuildList(
   page: 'basic' | 'advanced',
   race: Sc2Race = 'terran',
+  rules?: MatchRules,
 ): ReadonlyArray<{kind: Sc2TerranKind; key: string}> {
+  const keys = 'QWERASDFZXCV'
+  if (isWc3Race(race)) {
+    const worker = WC3_ROSTERS[race].worker
+    const buildings = WC3_DEPENDENCIES[worker].builds.filter(kind =>
+      rules === 'warcraft' || !WC3_ROSTERS[race].heroes.some(hero => WC3_DEPENDENCIES[kind].trains.includes(hero)))
+    return (page === 'basic' ? buildings.slice(0, 7) : buildings.slice(7)).map((kind, i) => ({kind, key: keys[i]}))
+  }
+  if (rules === 'warcraft' && page === 'advanced') {
+    const original = sc2BuildList(page, race)
+    return [...original, ...scHeroBuildingsFor(race).map((kind,i) => ({kind,key: ['G','H'][i]}))]
+  }
   if (race === 'zerg') {
     if (page === 'basic') {
       return [
@@ -1214,11 +1270,24 @@ export function sc2BuildList(
   ]
 }
 
+/** Melee rtma upgrades replace a production button in place. Issuing a
+ * command for the old slot still recruits the team's current variant. */
+export function wcTrainedKind<T extends string>(kind: T, completed: ReadonlySet<string>): T | 'wc3_hrtt' | 'wc3_otbk' {
+  if (kind === 'wc3_hmtt' && completed.has('Rhrt')) return 'wc3_hrtt'
+  if (kind === 'wc3_ohun' && completed.has('Robk')) return 'wc3_otbk'
+  return kind
+}
+
 export function sc2TrainList(
   buildingKind: string,
   rosterMode: 'custom' | 'sc2' = 'custom',
   campaignEnabled?: readonly string[],
+  completedUpgrades?: ReadonlySet<string>,
 ): ReadonlyArray<{kind: Sc2TerranKind | 'firebat' | 'medic'; key: string}> {
+  if (isScFacilityKind(buildingKind)) return scHeroTrainList(buildingKind).map((kind,i) => ({kind, key: 'QWER'[i]}))
+  if (isWc3Kind(buildingKind)) return WC3_DEPENDENCIES[buildingKind].trains
+    .filter(kind=>kind !== 'wc3_hrtt' && kind !== 'wc3_otbk')
+    .map((kind,i) => ({kind:completedUpgrades ? wcTrainedKind(kind,completedUpgrades) : kind, key:'QWERTY'[i]}))
   switch (buildingKind) {
     // Terran
     case 'sc2_command_center':
@@ -1333,6 +1402,17 @@ export function sc2ResearchList(
   rosterMode: 'custom' | 'sc2' = 'custom',
   kit: MarauderKit = '04A',
 ): readonly Sc2UpgradeSpec[] {
+  if (isWc3Kind(buildingKind)) {
+    // Reinforced Defenses only switches the Warcraft armor class to Fortified.
+    const scRules = completedUpgrades.has('rule:starcraft')
+    const tech = WC3_DEPENDENCIES[buildingKind].researches.filter(id => !scRules || id !== 'Rorb')
+    const leanTech:Record<string,string> = {wc3_ugrv:'march',wc3_hlum:'insight',wc3_ofor:'devotion',wc3_edob:'moon_blessing'}
+    if (scRules && leanTech[buildingKind]) tech.push(leanTech[buildingKind])
+    return tech.flatMap(id => {
+      const next = [id, id + '_2', id + '_3'].find(key => SC2_UPGRADES[key] && !completedUpgrades.has(key))
+      return next ? [SC2_UPGRADES[next]] : []
+    })
+  }
   const pickNext = (chain: readonly string[]): Sc2UpgradeSpec | null => {
     for (const id of chain) {
       if (!completedUpgrades.has(id)) return SC2_UPGRADES[id]
@@ -1440,6 +1520,8 @@ export function sc2UnitAbilities(
     rosterMode?: 'custom' | 'sc2'; ghost?: {phase: GhostPhase}},
 ): readonly Sc2AbilitySpec[] {
   switch (kind) {
+    case 'wc3_nzep':
+      return cargoCount > 0 ? [SC2_ABILITIES.unload_all] : []
     // Terran
     case 'sc2_scv':
       return [SC2_ABILITIES.repair_target]

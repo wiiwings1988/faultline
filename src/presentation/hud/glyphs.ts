@@ -4,6 +4,13 @@ import {humanCrest} from '../human-crest.mjs'
 // silhouettes in buttons as well as the large non-animated inspection screen.
 const symbols: Record<string, string> = {
   logo: humanCrest.hud,
+  goldCoins: '<g stroke="#ffc553" stroke-width=".9"><path fill="#a96217" d="M2 8h13v10c0 4-13 4-13 0Z"/><ellipse fill="#ffe593" cx="8.5" cy="8" rx="6.5" ry="3"/><path d="M2 11q6 5 13 0M2 14q6 5 13 0M2 17q6 5 13 0"/><circle fill="#e69c24" cx="16" cy="14" r="6.5"/><path fill="#ffedac" d="m16 10 3 4-3 4-3-4Z"/></g>',
+  lumber: '<g stroke="#65351a" stroke-width="1"><path fill="#b27540" d="m2 14 11-10 6 2 3 5-10 10-7-1Z"/><path stroke="#ffce88" d="m7 14 10-9m-6 11 9-9"/><circle fill="#ffda9b" cx="6" cy="16" r="4"/><circle fill="#e6ac60" cx="12" cy="18" r="3.5"/><circle fill="#ffdb8a" cx="10" cy="12" r="3"/><path fill="#4d904e" stroke="#9ace79" d="M9 8Q6 1 2 3q0 6 7 5Z"/></g>',
+  food: '<path stroke="#ffc16d" fill="#bd642b" d="M7 16C2 6 17-1 21 6c5 9-9 12-14 10Z"/><path stroke="#fff1c5" d="m8 16-4 4m-2-2 4 4M11 7l3-1"/>',
+  daylight: '<circle cx="12" cy="12" r="5" stroke="#ffe280" fill="#e6a027"/><path stroke="#ffda61" d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/>',
+  moonlight: '<path fill="#b9d4ff" stroke="#e0ecff" d="M15 2a10 10 0 1 0 7 14A9 9 0 0 1 15 2Z"/><path stroke="#ece5ff" d="M18 5v5m-2-3h4"/>',
+  champion: '<path fill="#79582e" stroke="#f9d580" d="m2 7 6 4 4-8 4 8 6-4-3 12H5Z"/><path d="M6 16h12"/>',
+  satchel: '<path fill="#805333" stroke="#dfb476" d="M5 6h14l2 14H3ZM8 6V3h8v3M4 10l8 4 8-4M12 12v4"/>',
   mineralCluster: `
     <g stroke-width=".55" stroke-linejoin="round">
       <path d="M3 17 1 9l3-2 5 4 2 10Z" fill="#1a9ce5" stroke="#4ce6ff"/>

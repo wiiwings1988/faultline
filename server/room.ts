@@ -1,3 +1,4 @@
+import {encodeRoomMessage, decodeRoomMessage} from '../src/platform/room-layout.ts'
 import {createHash, randomBytes} from 'node:crypto'
 import type {Sim} from '../src/domain/sim.ts'
 import {makeLocalRegion, type LocalData} from '../src/domain/field-layout.ts'
@@ -10,6 +11,7 @@ import {
   type Frame,
   type MapId,
   type MatchSeatSpec,
+  type MatchRules,
   type PlayerSide,
   type RosterMode,
   type Sc2Race,
@@ -31,6 +33,7 @@ import type {
   TacticalPingKind,
 } from '../src/application/contracts.ts'
 import {
+  ROOM_RACES, isMatchRules,
   LOCKSTEP_DEFAULT_DELAY_TURNS,
   LOCKSTEP_DEFAULT_STEP_TICKS,
   compareLockstepActions,
@@ -52,7 +55,7 @@ import {pickMatchmakingMap, type MatchmakingMapPick} from './match-maps.ts'
 import type {WsConnection} from './ws.ts'
 
 const SERVER_VERSION = '0.3.0-mp-lockstep'
-const RACES: readonly Sc2Race[] = ['terran', 'zerg', 'protoss']
+const LEGACY_RACES: readonly Sc2Race[] = ['terran', 'zerg', 'protoss']
 const ROOM_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const TICK_MS = Math.round(1000 / HZ)
 const COUNTDOWN_MS = 3000
@@ -132,7 +135,7 @@ function defaultMapForSize(teamSize: 1 | 2 | 3 | 4): RoomMapRef {
 }
 
 function isValidRace(r: unknown): r is Sc2Race {
-  return r === 'terran' || r === 'zerg' || r === 'protoss'
+  return ROOM_RACES.some(race => race === r)
 }
 
 function isValidSeatRace(r: unknown): r is Sc2Race | 'random' {
@@ -167,9 +170,10 @@ function isValidMapId(m: unknown): m is MapId {
   return m === 'ashes' || m === 'storm' || m === 'coastal' || m === 'training' || m === 'local'
 }
 
-function resolveRace(r: Sc2Race | 'random'): Sc2Race {
+function resolveRace(r: Sc2Race | 'random', rules?: MatchRules): Sc2Race {
   if (r !== 'random') return r
-  return RACES[randomBytes(1)[0] % RACES.length]
+  const races = rules ? ROOM_RACES : LEGACY_RACES
+  return races[randomBytes(1)[0] % races.length]
 }
 
 function shuffleInPlace<T>(arr: T[]): T[] {
@@ -188,6 +192,13 @@ export class GameRoom {
   hostPlayerId: string
   teamSize: 1 | 2 | 3 | 4 = 2
   scenario: Scenario = 'sc2'
+  private configuredRules?: MatchRules
+  get rules(): MatchRules | undefined {
+    if (this.configuredRules) return this.configuredRules
+    const cross = this.customLayout?.crosscraft?.source === 'warcraft' ||
+      this.activeSeats().some(seat => seat.race.startsWith('wc_'))
+    return cross ? 'starcraft' : undefined
+  }
   // Older clients read this room field. It only mirrors the host's own seat.
   get rosterMode(): RosterMode {
     return this.seatOfPlayer(this.hostPlayerId)?.rosterMode ?? 'custom'
@@ -239,6 +250,7 @@ export class GameRoom {
       map?: RoomMapRef
       customLayout?: LocalData | null
       scenario?: Scenario
+      rules?: MatchRules
       rosterMode?: RosterMode
       race?: Sc2Race
       password?: string
@@ -251,6 +263,7 @@ export class GameRoom {
     this.code = code
     this.hostPlayerId = host.playerId
     this.teamSize = opts?.teamSize && opts.teamSize >= 1 && opts.teamSize <= 4 ? opts.teamSize : 2
+    this.configuredRules = isMatchRules(opts?.rules) ? opts.rules : undefined
     this.scenario = opts?.scenario === 'classic' || opts?.scenario === 'training' ? opts.scenario : 'sc2'
     this.syncMode = isValidSyncMode(opts?.syncMode) ? opts.syncMode : 'state'
     this.isPrivate = Boolean(opts?.isPrivate)
@@ -358,6 +371,7 @@ export class GameRoom {
       hostPlayerId: this.hostPlayerId,
       teamSize: this.teamSize,
       scenario: this.scenario,
+      rules: this.rules,
       rosterMode: this.rosterMode,
       map: {...this.map, hasCustomLayout: Boolean(this.customLayout)},
       status: this.status,
@@ -381,6 +395,7 @@ export class GameRoom {
     return {
       code: this.code,
       name: this.name,
+      rules: this.rules,
       hostName: hostSeat?.name ?? '房主',
       teamSize: this.teamSize,
       humanCount: humans.length,
@@ -521,7 +536,7 @@ export class GameRoom {
   }
 
   broadcast(msg: ServerMessage, includeCustomLayout = false): void {
-    const payload = JSON.stringify(
+    const payload = encodeRoomMessage(
       includeCustomLayout && msg.type === 'room_state'
         ? {...msg, customLayout: this.customLayout}
         : msg,
@@ -662,6 +677,10 @@ export class GameRoom {
       this.sendError(client, '无效的人族编制')
       return
     }
+    if (msg.rules !== undefined && !isMatchRules(msg.rules)) {
+      this.sendError(client, '对战规则无效')
+      return
+    }
     this.cancelCountdown('房间设置已更改，开战倒计时已取消', false)
     let layoutChanged = false
     if (msg.name !== undefined) {
@@ -738,7 +757,8 @@ export class GameRoom {
       }
     }
     // Reset non-host ready flags when map or mode changes
-    if (msg.map || msg.teamSize || msg.rosterMode || msg.syncMode || msg.customLayout !== undefined) {
+    if (msg.rules !== undefined) this.configuredRules = msg.rules
+    if (msg.rules || msg.map || msg.teamSize || msg.rosterMode || msg.syncMode || msg.customLayout !== undefined) {
       this.resetGuestReadiness()
     }
     this.broadcastState(layoutChanged)
@@ -1065,7 +1085,8 @@ export class GameRoom {
       slotIndex: s.slotIndex,
       kind: s.role === 'human' ? 'human' : 'ai',
       name: s.role === 'human' ? s.name : `电脑 ${s.side === 0 ? '友' : '敌'}${s.slotIndex}`,
-      race: resolveRace(s.race),
+      race: resolveRace(s.race, this.rules),
+      ...(this.rules ? {rules: this.rules} : {}),
       rosterMode: s.rosterMode ?? 'custom',
       aiProfile: s.role === 'human' ? 'none' : s.aiProfile,
       color: s.color,
@@ -1209,7 +1230,7 @@ export class GameRoom {
       turnStepTicks: this.lockstepStepTicks,
       inputDelayTurns: LOCKSTEP_DEFAULT_DELAY_TURNS,
     }
-    ws.sendText(JSON.stringify({
+    ws.sendText(encodeRoomMessage({
       type: 'match_starting',
       start,
       ...(this.customLayout ? {customLayout: this.customLayout} : {}),
@@ -1793,7 +1814,7 @@ export class RoomManager {
       onMessage: raw => {
         let msg: ClientMessage
         try {
-          msg = JSON.parse(raw) as ClientMessage
+          msg = decodeRoomMessage<ClientMessage>(raw)
         } catch {
           ws.sendText(JSON.stringify({type: 'error', message: '无效的消息格式'} satisfies ServerMessage))
           return
@@ -1889,6 +1910,10 @@ export class RoomManager {
         return
       }
       case 'create_room': {
+        if (msg.rules !== undefined && !isMatchRules(msg.rules)) {
+          client.ws?.sendText(JSON.stringify({type: 'error', message: '对战规则无效'} satisfies ServerMessage))
+          return
+        }
         this.removePlayerFromMatchmaking(client.playerId, false)
         if (client.roomCode) this.leaveCurrentRoom(client)
         const code = makeRoomCode(new Set(this.rooms.keys()))

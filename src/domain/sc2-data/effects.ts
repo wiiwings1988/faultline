@@ -1,5 +1,7 @@
 // PLACEHOLDER_SC2: Universal SC2 CValidator, CEffect (Damage, Set, Switch, Persistent, EnumArea, LaunchMissile),
 // 20 Hz deterministic projectile flight queue, timed multi-shot salvo scheduler, and CAbilEffectInstant executor.
+import {recordImpact} from '../crosscraft/combat-impact.ts'
+import {combatCategory, crossAttributes, durability, ruleAbilityScale, ruleArmorScale, weaponAllowed, weaponDamage, wcBonus} from '../crosscraft/battle.ts'
 import { detAtan2, detCos, detSin } from '../../units/det-math.ts'
 import type { Actor } from '../actor.ts'
 import { ANVIL } from '../../units/anvil.ts'
@@ -47,6 +49,7 @@ export interface ActiveSc2Projectile {
 }
 
 export interface ActiveSc2PersistentBurst {
+  readonly charged?:boolean
   remainingGameSec: number
   readonly subEffectId: string
   readonly casterId: number
@@ -60,9 +63,9 @@ export interface ActiveSc2PersistentBurst {
 
 export function actorAttributes(target: Actor): readonly string[] {
   if (target.sc2Data) {
-    return SC2_GAMEDATA.units[target.sc2Data.unitId]?.attributes ?? []
+    return crossAttributes(target.kind, SC2_GAMEDATA.units[target.sc2Data.unitId]?.attributes ?? [])
   }
-  if (isSc2Kind(target.kind)) return SC2_TERRAN_STATS[target.kind].attributes
+  if (isSc2Kind(target.kind)) return crossAttributes(target.kind, SC2_TERRAN_STATS[target.kind].attributes)
   if (target.kind === 'firebat') return ['Armored', 'Biological']
   if (target.kind === 'medic') return ['Light', 'Biological']
   return D[target.kind].building ? ['Armored', 'Mechanical', 'Structure'] : ['Armored', 'Mechanical']
@@ -72,13 +75,17 @@ function lifeArmor(
   target: Actor,
   world: WorldRef,
   teamCatalogs: readonly Sc2TeamCatalog[],
+  includeDebuff = true,
 ): number {
   if (target.sc2Data && isCombatTeam(target.team)) {
     let arm = teamCatalogs[target.team].unitLifeArmor(target.sc2Data.unitId) + target.sc2Data.lifeArmorBonus
-    if (target.armorDebuffTicks > 0) arm -= 3
+    if (includeDebuff && target.armorDebuffTicks > 0) arm -= 3
     return arm
   }
-  if (target.kind === 'medic') return medicArmor(target, world.upgrades)
+  if (target.kind === 'medic') {
+    const raw = medicArmor(target, world.upgrades)
+    return !includeDebuff && target.armorDebuffTicks > 0 ? raw + 3 : raw
+  }
   if (!isSc2Kind(target.kind)) return target.kind === 'firebat' ? 1 : 0
   const spec = SC2_TERRAN_STATS[target.kind]
   let arm = spec.armor
@@ -92,7 +99,7 @@ function lifeArmor(
       arm += 2
     }
   }
-  if (target.armorDebuffTicks > 0) arm -= 3
+  if (includeDebuff && target.armorDebuffTicks > 0) arm -= 3
   return arm
 }
 
@@ -103,10 +110,81 @@ export function effectiveTargetArmor(
   world: WorldRef,
   teamCatalogs: readonly Sc2TeamCatalog[],
   phase: 'damage' | 'snapshot' = 'snapshot',
+  includeDebuff = true,
 ): number {
-  const base = lifeArmor(target,world,teamCatalogs)
-  if (phase === 'damage' && target.shields > 0) return base
+  const base = lifeArmor(target,world,teamCatalogs,includeDebuff)
+  if (phase === 'damage' && target.shields > (world.rules ? target.damage : 0)) return base
   return base - mirrorPenalty(target,world.tick,phase)
+}
+
+/** Shared by XML weapons and incoming cross-faction projectiles. */
+export function weaponArmor(victim:Actor, world:WorldRef, catalogs:readonly Sc2TeamCatalog[], includeDebuff = true):number {
+  // Damage is committed at the end of the step. A preceding round can
+  // already have emptied the shield even though Actor.shields is unchanged.
+  if (victim.shields > (world.rules ? victim.damage : 0)) {
+    if (victim.sc2Data && isCombatTeam(victim.team)) return catalogs[victim.team].unitShieldArmor(victim.sc2Data.unitId)
+    if (world.rules) return 0
+  }
+  return effectiveTargetArmor(victim,world,catalogs,'damage',includeDebuff)
+}
+
+export function ruleEffectiveArmor(
+  target:Actor,
+  world:WorldRef,
+  catalogs:readonly Sc2TeamCatalog[],
+  phase:'damage'|'snapshot' = 'damage',
+):number {
+  const tech = world.upgrades[target.team]
+  const ownScale = ruleArmorScale(target.kind, world.rules, target.hero)
+  const rawBase = phase === 'damage'
+    ? weaponArmor(target, world, catalogs, false)
+    : effectiveTargetArmor(target, world, catalogs, 'snapshot', false)
+  const techBonus = wcBonus(target, tech, 'armor') * ownScale
+  const heroBuff = world.heroes?.armorBonus(target) ?? 0
+  let debuff = 0
+  if (target.armorDebuffTicks > 0) {
+    const wcDebuff = Boolean(world.heroes && 'hasWcArmorDebuff' in world.heroes &&
+      typeof world.heroes.hasWcArmorDebuff === 'function' && world.heroes.hasWcArmorDebuff(target))
+    debuff = wcDebuff
+      ? 3 * (world.rules === 'starcraft' ? .4 : 1)
+      : 3 * (world.rules === 'warcraft' ? 2 : 1)
+  }
+  return rawBase * ownScale + techBonus + heroBuff - debuff
+}
+
+/** Both unit catalogs enter here once per real projectile or melee round.
+ * Targets in the ethereal plane are resolved before consuming barriers. */
+export function factionRound(world:WorldRef,catalogs:readonly Sc2TeamCatalog[],attacker:Actor,
+  target:Actor,raw:number,type:string,ranged:boolean,armorScale=1):number {
+  if (!world.rules || raw<=0 || target.damage>=target.hp+target.shields ||
+      !weaponAllowed(target,type,world.heroes)) return 0
+  const tech=world.upgrades[target.team]
+  const armor=ruleEffectiveArmor(target,world,catalogs,'damage')*armorScale
+  if (type==='magic' && world.heroes?.ethereal?.(target)) raw*=1.66
+  const result=armorScale>0 ? weaponDamage(attacker,target,raw,armor,world.rules,tech,type) : raw
+  return result>0 ? defendWithShields(world,target,ranged,result) : 0
+}
+
+export function defendWithShields(world:WorldRef, victim:Actor, isRanged:boolean, finalDmg:number):number {
+  // Sentry Guardian Shield (-2 ranged damage within 4.5 grids; scaled under WC rules)
+  if (isRanged) {
+    const guarded = world.actors.some(
+      s => world.isAlly(s.team, victim.team) && s.hp > 0 && s.guardianShieldTicks > 0 && distance(s, victim) <= gridToWorld(4.5),
+    )
+    if (guarded) {
+      const shieldBlock = 2 * (world.rules === 'warcraft' ? 1.8 : 1)
+      finalDmg = Math.max(0.5, finalDmg - shieldBlock)
+    }
+  }
+
+  // Protoss Immortal passive Barrier (triggers on first hit when off cooldown, absorbs up to 100 damage for 2s)
+  if (victim.kind === 'sc2_immortal' && victim.barrierTicks <= 0 && (victim.abilityCds.get('barrier') ?? 0) <= 0) {
+    victim.barrierTicks = Math.round(2.0 * HZ)
+    victim.barrierHp = Math.round(100 * ruleAbilityScale(false, world.rules))
+    victim.abilityCds.set('barrier', 32 * HZ)
+  }
+
+  return finalDmg
 }
 
 export function matchesTargetFilters(
@@ -189,7 +267,8 @@ export class Sc2EffectExecutor {
       if (b.shotStyle) {
         this.world.emit('shot', caster, target, b.causeOverride ?? 'impact', b.shotStyle, b.splashWorld, b.rootWeaponEffect)
       }
-      this.executeEffect(b.subEffectId, caster, target, b.causeOverride, b.weaponLevel, b.rootWeaponEffect)
+      this.executeEffect(b.subEffectId, caster, target, b.causeOverride, b.weaponLevel, b.rootWeaponEffect,
+        b.charged ? {style:'melee', charged:true} : undefined)
     }
 
     // 2. In-flight 20 Hz CMoverMissile projectiles (detonate on arrival even if shooter died in flight!)
@@ -289,7 +368,7 @@ export class Sc2EffectExecutor {
     causeOverride?: DamageKind,
     weaponLevel = 0,
     rootWeaponEffect?: string,
-    shotMeta?: {style: string; splashWorld?: number; podFlight?: number; podAdjacency?: true},
+    shotMeta?: {style: string; splashWorld?: number; podFlight?: number; podAdjacency?: true; charged?:boolean},
     hitMarkers?: Set<number>,
     samplePoint?: Pos,
     launchOrigin?: Pos,
@@ -314,11 +393,21 @@ export class Sc2EffectExecutor {
       case 'CEffectDamage': {
         if (hitMarkers && hitMarkers.has(target.id)) return false
         if (hitMarkers) hitMarkers.add(target.id)
-        this.applyDamageEffect(eff, caster, target, causeOverride, weaponLevel, rootWeaponEffect, hitMarkers, shotMeta?.podAdjacency)
+        this.applyDamageEffect(eff, caster, target, causeOverride, weaponLevel, rootWeaponEffect, hitMarkers, shotMeta?.podAdjacency, shotMeta?.charged)
         return true
       }
       case 'CEffectApplyBehavior': {
         const recipient = eff.whichUnit === 'Caster' ? caster : target
+        if (this.world.rules && eff.id==='PunisherGrenadesSlow') {
+          if (!weaponAllowed(recipient,'pierce',this.world.heroes)) return false
+          if (!recipient.sc2Data) {
+            // WC units have no XML behavior container. The research,
+            // structure, massive and friendly checks above still apply.
+            const slow=SC2_GAMEDATA.behaviors.Slow
+            recipient.slowTicks=Math.max(recipient.slowTicks,Math.round(slow.duration/SC2_FASTER*HZ))
+            return true
+          }
+        }
         if (!recipient.sc2Data || !eff.behavior) return false
         const applied = recipient.sc2Data.applyBehavior(eff.behavior, eff.count ?? 1)
         if (!applied) return false
@@ -426,6 +515,9 @@ export class Sc2EffectExecutor {
             any = true
           }
         }
+        // The first blade consumes the charge state. Carry its bonus only
+        // to the other blade of that same swing, not to a later order.
+        const charged=!!this.world.rules && eff.id==='PsiBladesBurst' && caster.spellAnim==='Charge' && caster.spellTicks>0
         let cumulativeDelay = 0
         for (let i = 0; i < count; i++) {
           const sub = list[i % Math.max(1, list.length)]
@@ -435,7 +527,10 @@ export class Sc2EffectExecutor {
               any = true
             }
           } else {
-            const stepDelay = periods.length > 0 ? periods[(i - 1) % periods.length] : 0
+            // A per-shot schedule includes the leading zero for shot 1.
+            // A single period, by contrast, is reused for each gap.
+            const delayIndex = this.world.rules && periods[0]===0 && periods.length===count ? i : i-1
+            const stepDelay = periods.length > 0 ? periods[delayIndex % periods.length] : 0
             cumulativeDelay += stepDelay
             if (cumulativeDelay <= 0.03) {
               if (this.executeEffect(sub, caster, target, causeOverride, weaponLevel, rootWeaponEffect, shotMeta, hitMarkers)) {
@@ -444,6 +539,7 @@ export class Sc2EffectExecutor {
             } else {
               this.bursts.push({
                 remainingGameSec: cumulativeDelay,
+                charged,
                 subEffectId: sub,
                 casterId: caster.id,
                 targetId: target.id,
@@ -587,10 +683,11 @@ export class Sc2EffectExecutor {
       const state = caster.sc2Data!
       if (!freeCast && (state.abilCooldownGameSec.get(abilId) ?? 0) > 0) continue
       // SC2 Vital.Life costs are strictly non-lethal (hp must remain > 0)
-      if (!godMode && abil.costLife > 0 && caster.hp <= abil.costLife) continue
+      const lifeCost = abil.costLife > 0 ? Math.round(abil.costLife * durability(caster.kind, this.world.rules)) : 0
+      if (!godMode && lifeCost > 0 && caster.hp <= lifeCost) continue
       if (!freeCast && abil.costEnergy > 0 && caster.energy < abil.costEnergy) continue
 
-      if (!godMode && abil.costLife > 0) caster.hp -= abil.costLife
+      if (!godMode && lifeCost > 0) caster.hp -= lifeCost
       if (!freeCast && abil.costEnergy > 0) caster.energy -= abil.costEnergy
       if (!freeCast && abil.cooldown > 0) {
         state.abilCooldownGameSec.set(abilId, abil.cooldown)
@@ -632,6 +729,7 @@ export class Sc2EffectExecutor {
     rootWeaponEffect?: string,
     hitMarkers?: Set<number>,
     podAdjacency?: true,
+    charged=false,
   ): void {
     // Self-sacrifice kill effect (e.g. Baneling Suicide: Flags.Kill=1, Flags.NoKillCredit=1, ImpactLocation=SourceUnit)
     if (eff.killFlag) {
@@ -658,43 +756,46 @@ export class Sc2EffectExecutor {
 
     const hitSingle = (victim: Actor, fraction: number) => {
       const attrs = actorAttributes(victim)
+      const melee=eff===anvilImpact || eff.damageKind==='Melee' ||
+        (eff.damageKind!=='Ranged' && D[attacker.kind].range<90)
+      const category=melee ? 'normal' : combatCategory(attacker)
       let raw = baseAmount
       for (const a of attrs) {
+        if (this.world.rules === 'warcraft' && category === 'magic' && a === 'Armored') continue
         const bonus = cat ? cat.effectAttributeBonus(eff.id, a) : (eff.attributeBonus?.[a] ?? 0)
-        if (bonus) raw += bonus + weaponLevel
+        // CUpgrade has already mutated both Amount and AttributeBonus.
+        // The local Anvil has no XML damage row and uses its own level.
+        if (bonus) raw += bonus + (this.world.rules && cat ? 0 : weaponLevel)
       }
       if (attacker.prismaticTicks > 0 && eff.id.startsWith('VoidRaySwarm') && attrs.includes('Armored')) {
         raw += 6
       }
-      if (attacker.spellAnim === 'Charge' && attacker.spellTicks > 0 && eff.id === 'PsiBlades' && victim === primary) {
+      if ((charged || (attacker.spellAnim === 'Charge' && attacker.spellTicks > 0)) && eff.id === 'PsiBlades' && victim === primary) {
         raw += 4 // +4 on each of twin PsiBlades = +8 Charge impact damage
-        attacker.spellTicks = 0
-        attacker.spellAnim = undefined
+        if (!charged) {
+          attacker.spellTicks = 0
+          attacker.spellAnim = undefined
+        }
       }
-      const victimArmor = victim.shields > 0 && victim.sc2Data && isCombatTeam(victim.team)
-        ? this.teamCatalogs[victim.team].unitShieldArmor(victim.sc2Data.unitId)
-        : effectiveTargetArmor(victim, this.world, this.teamCatalogs, 'damage')
-      let finalDmg = Math.max(0.5, raw * fraction - victimArmor * armorScale)
-
-      // Sentry Guardian Shield (-2 ranged damage within 4.5 grids)
-      const isRanged = eff !== anvilImpact && distance(attacker, victim) > D[attacker.kind].r + D[victim.kind].r + 36
-      if (isRanged) {
-        const guarded = this.world.actors.some(
-          s => this.world.isAlly(s.team, victim.team) && s.hp > 0 && s.guardianShieldTicks > 0 && distance(s, victim) <= gridToWorld(4.5),
-        )
-        if (guarded) finalDmg = Math.max(0.5, finalDmg - 2)
-      }
-
-      // Protoss Immortal passive Barrier (triggers on first hit when off cooldown, absorbs up to 100 damage for 2s)
-      if (victim.kind === 'sc2_immortal' && victim.barrierTicks <= 0 && (victim.abilityCds.get('barrier') ?? 0) <= 0) {
-        victim.barrierTicks = Math.round(2.0 * HZ)
-        victim.barrierHp = 100
-        victim.abilityCds.set('barrier', 32 * HZ)
+      let finalDmg:number
+      if (this.world.rules) {
+        raw+=this.world.heroes?.attackBonus(attacker)??0
+        finalDmg=factionRound(this.world,this.teamCatalogs,attacker,victim,raw*fraction,category,!melee,armorScale)
+        if (finalDmg<=0) return false
+      } else {
+        const armor=weaponArmor(victim,this.world,this.teamCatalogs)*armorScale
+        const ranged=eff!==anvilImpact && distance(attacker,victim)>D[attacker.kind].r+D[victim.kind].r+36
+        finalDmg=defendWithShields(this.world,victim,ranged,Math.max(.5,raw*fraction-armor))
       }
 
       const prevDmg = victim.damage
       const totalVitals = victim.hp + victim.shields
+      if (this.world.rules && prevDmg >= totalVitals) return false
       victim.accumulateDamage(finalDmg, cause, deathType)
+      if (this.world.rules && victim.damage > prevDmg && this.world.isEnemy(attacker.team, victim.team)) {
+        this.world.heroes?.onHit(attacker,victim,victim.damage - prevDmg,category,melee)
+      }
+      if (this.world.rules && !recordImpact(this.world,attacker,victim,prevDmg,cause,deathType,undefined,false)) return false
       if (this.world.isAlly(attacker.team, victim.team) && prevDmg < totalVitals && victim.damage >= totalVitals) {
         victim.noKillCredit = true
       }
@@ -705,11 +806,12 @@ export class Sc2EffectExecutor {
           this.lastHurtAlert.set(victim.team, this.world.tick)
         }
       }
+      return true
     }
 
     if (!eff.excludeOuter) {
       const before = primary.damage
-      hitSingle(primary, 1)
+      const hit = hitSingle(primary, 1)
       // A blocked round or a late hit on an already defeated target cannot
       // claim the impact or the lethal cue.
       const vitals = primary.hp + primary.shields
@@ -723,7 +825,7 @@ export class Sc2EffectExecutor {
       }
       // A fully blocked round preserves the original event and audio.
       const style = podAdjacency && !landed ? 'adjacency-blocked' : undefined
-      this.world.emit('hit', primary, undefined, cause, style, undefined, rootWeaponEffect ?? eff.id,
+      if (hit || podAdjacency) this.world.emit('hit', primary, undefined, cause, style, undefined, rootWeaponEffect ?? eff.id,
         erosionHit ? {podAdjacency:true} : undefined)
     }
 
@@ -779,9 +881,9 @@ export class Sc2EffectExecutor {
         }
         if (frac > 0) {
           if (hitMarkers) hitMarkers.add(other.id)
-          hitSingle(other, frac)
-          if (eff.excludeOuter && other === primary) {
-            this.world.emit('hit', primary, undefined, cause, undefined, undefined, rootWeaponEffect ?? eff.id)
+          const hit=hitSingle(other, frac)
+          if (hit && ((eff.excludeOuter && other === primary) || this.world.rules)) {
+            this.world.emit('hit', other, undefined, cause, undefined, undefined, rootWeaponEffect ?? eff.id)
           }
         }
       }

@@ -34,10 +34,11 @@ export const MULTIPLAYER_TARGETS = [
 export const DEFAULT_UI_PAGES: readonly UIPageDescriptor[] = [
   {
     id: 'main-menu',
-    title: '主菜单 · Main Menu',
+    title: 'Craft Chronicles · 酒馆',
     outOfGame: true,
     modulePath: 'presentation/ui/pages/main-menu/index.js',
-    styles: [SHARED_CHROME, 'presentation/ui/pages/main-menu/style.css'],
+    styles: [SHARED_CHROME, 'presentation/ui/pages/main-menu/style.css',
+      'presentation/ui/pages/main-menu/tavern-page.css', 'presentation/ui/pages/main-menu/tavern-ui.css'],
     keepAlive: true,
   },
   {

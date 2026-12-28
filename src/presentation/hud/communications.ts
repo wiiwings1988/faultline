@@ -1,3 +1,8 @@
+import {isWc3Kind,isWc3Race,WC3_UNIT_SPECS} from '../../units/wc3-catalog.ts'
+import {portraitForm, portraitPack, wcPortraitProvider} from '../models/wc3/portrait.mjs'
+import {resolveIconUrl, resolveWireframeUrl} from './icons.ts'
+import {defaultWcIcon, factionHud} from './warcraft.ts'
+import {presentationRace, type NativeRace} from '../../units/sc2-terran.ts'
 import captain from '../../../assets/hud/19/advisor-terran.webp'
 import zergAdvisorUrl from '../../../assets/hud/19/advisor-zerg.webp'
 import protossAdvisorUrl from '../../../assets/hud/19/advisor-protoss.webp'
@@ -16,7 +21,7 @@ export interface RadioOptions {
 
 type Clip = keyof typeof reel.ranges
 
-const ADVISOR_LABELS: Record<Sc2Race, string> = {
+const ADVISOR_LABELS: Record<NativeRace, string> = {
   terran: '前线通讯',
   zerg: '虫群意志',
   protoss: '卡拉链接',
@@ -57,10 +62,10 @@ const RACIAL_DURATIONS: Record<Clip, number> = {
   cast: 1.78,
 }
 
-function resolveHudRace(v: HudView): Sc2Race {
+function resolveHudRace(v: HudView): NativeRace {
   if (v.scenario !== 'sc2') return 'terran'
-  if (v.frame.playerRace) return v.frame.playerRace
-  if (v.playerRace) return v.playerRace
+  if (v.frame.playerRace) return presentationRace(v.frame.playerRace)
+  if (v.playerRace) return presentationRace(v.playerRace)
   const selfTeam = v.frame.viewerTeam ?? 0
   const allies = v.frame.entities.filter(e => e.team === selfTeam)
   if (allies.some(e => isSc2ZergKind(e.kind))) return 'zerg'
@@ -87,6 +92,7 @@ export class Communications {
 
   private readoutEl: HTMLElement | null
   private portraits?: RadioPortraits
+  private insetArt = ''
   private previousTick = -1
   private displayTime = 0
   private poseTime = 0
@@ -116,6 +122,13 @@ export class Communications {
   }
 
   render(v: HudView, frameSeconds?: number): void {
+    if (v.scenario === 'sc2' && !this.radio) {
+      const unit = selectedHudEntity(v)
+      if (unit ? isWc3Kind(unit.kind) : defaultWcIcon(v.frame.playerRace ?? v.playerRace ?? 'terran')) {
+        this.renderSelection(v)
+        return
+      }
+    }
     if (v.scenario === 'sc2' && this.radio) {
       // The HUD gets every display frame, including frames that share a
       // snapshot. Keep spoken replies at playback speed even in fast games.
@@ -132,6 +145,9 @@ export class Communications {
       return
     }
     if (this.ctx.canvas.hidden) {
+      this.insetArt = ''
+      delete this.ctx.canvas.parentElement!.dataset.fantasyPortrait
+      if (this.readoutEl) delete this.readoutEl.dataset.tip
       this.previousTick = -1
       this.portraits?.render(undefined)
       this.ctx.canvas.hidden = false
@@ -195,32 +211,49 @@ export class Communications {
     this.ctx.drawImage(this.terranAtlas, i % cols * S + 1, Math.floor(i / cols) * S + 1, S - 2, S - 2, 0, 0, S, S)
   }
 
-  private renderSelection(v: HudView, radio: RadioOptions): void {
+  private renderSelection(v: HudView, radio?: RadioOptions): void {
     const canvas = this.ctx.canvas
-    if (!canvas.hidden) {
-      canvas.hidden = true
-      canvas.parentElement!.style.backgroundImage = 'url(' + radioStandby + ')'
-    }
+    const host = canvas.parentElement!
     const e = selectedHudEntity(v)
-    const race = e && sc2RaceForKind(e.kind)
-    const key = e && radioModel(e.kind, D[e.kind].building, race)
+    const viewer = v.frame.viewerTeam ?? 0
+    const faction = v.frame.playerRace ?? v.playerRace ?? 'terran'
+    const kind = e ? (e.heroView?.polymorph ?? (e.resource?.appearance === 'goldMine' ? 'wc3_ngol' : e.kind))
+      : defaultWcIcon(faction)
+    const wc = kind && isWc3Kind(kind) ? kind : undefined
+    const race = wc ? WC3_UNIT_SPECS[wc].race ?? (isWc3Race(faction) ? faction : 'wc_human')
+      : e ? sc2RaceForKind(e.kind) : faction
+    const key = wc ? portraitPack(wc) : e && radioModel(e.kind, D[e.kind].building, race)
     const roster = v.frame.rosterMode ?? v.rosterMode
-    const label = e ? selectedName(e, roster) : ''
-    if (this.readoutEl && this.readoutEl.textContent !== label) this.readoutEl.textContent = label
-    if (!e || !key) {
+    const label = e ? selectedName(e, roster) : factionHud(faction)?.hall ?? ''
+    if (this.readoutEl && this.readoutEl.textContent !== label) {
+      this.readoutEl.textContent = label
+      if (label) this.readoutEl.dataset.tip = label
+      else delete this.readoutEl.dataset.tip
+    }
+    // Retain the correct unit's art during asynchronous loading or if local
+    // media is absent. The live receiver completely covers it on first paint.
+    const identity = wc ?? 'standby'
+    if (!canvas.hidden || this.insetArt !== identity) {
+      canvas.hidden = true
+      this.insetArt = identity
+      const art = wc ? resolveIconUrl(wc) ?? resolveWireframeUrl(wc) : radioStandby
+      host.style.backgroundImage = art ? 'url(' + art + ')' : 'none'
+      host.toggleAttribute('data-fantasy-portrait', !!wc)
+    }
+    if (!radio || !key) {
       this.portraits?.render(undefined)
       return
     }
-    // Only a visible, selected member of the active type can drive the mouth.
     const owner = radio.speakingOwner()
-    const speaking = owner !== undefined && e.team === (v.frame.viewerTeam ?? 0) &&
+    const speaking = !!e && owner !== undefined && e.team === viewer && !v.muted &&
       (e.id === owner || v.selection.some(u => u.id === owner && u.kind === e.kind && u.team === e.team))
-    const host = canvas.parentElement!
     const screen = this.portraits ??= new RadioPortraits(host, radio.loader, new RadioSignal(host))
     screen.render({
-      key, race, label, id: e.id, team: e.team, speaking, time: this.displayTime, poseTime: this.poseTime,
-      visor: e.kind === 'sc2_viking_fighter' || e.kind === 'sc2_hellbat' ||
-        e.kind === 'sc2_liberator_ag' || (e.kind === 'sc2_banshee' && e.cloaked),
+      key, race, label, id: e?.id ?? -1, team: e?.team ?? viewer, speaking,
+      time: this.displayTime, poseTime: this.poseTime,
+      kind: wc, form: wc ? portraitForm(wc,e) : undefined, provider: wc ? wcPortraitProvider : undefined,
+      visor: e?.kind === 'sc2_viking_fighter' || e?.kind === 'sc2_hellbat' ||
+        e?.kind === 'sc2_liberator_ag' || (e?.kind === 'sc2_banshee' && e.cloaked),
     })
   }
 

@@ -111,7 +111,7 @@ export class UIManager {
     this.shellRoot.id = 'game-shell'
     this.shellRoot.hidden = true
     this.shellRoot.setAttribute('role', 'region')
-    this.shellRoot.setAttribute('aria-label', '星际争霸：灰潮回响界面系统')
+    this.shellRoot.setAttribute('aria-label', 'Craft Chronicles 界面系统')
 
     const stampsDefs = document.createElement('div')
     stampsDefs.className = 'v19-stamps-defs'
@@ -215,7 +215,9 @@ export class UIManager {
     this.shellRoot.dataset.uiPage = pageId
     document.documentElement.classList.toggle('shell-active', descriptor.outOfGame)
     this.services.onPageChange?.(pageId, descriptor.outOfGame)
-    this.services.syncMenuMusic?.(this.state.mainMenuWeather, descriptor.outOfGame, pageId === 'main-menu')
+    if (!page.deferMenuMusic) {
+      this.services.syncMenuMusic?.(this.state.mainMenuWeather, descriptor.outOfGame, pageId === 'main-menu')
+    }
 
     const ctx = this.createContext(pageId)
     await page.mount(this.pageMount, ctx)
@@ -298,7 +300,7 @@ export class UIManager {
     const prevWeather = this.state.mainMenuWeather
     const prevWarmKey = `${this.state.selectedMap}|${this.state.scenario}|${this.state.rosterMode}|${this.state.playerRace}|${this.state.aiRace}|${this.state.skinMode}|${this.state.voiceLang}`
     Object.assign(this.state, patch)
-    if (this.state.mainMenuWeather !== prevWeather && this.currentDescriptor) {
+    if (this.state.mainMenuWeather !== prevWeather && this.currentDescriptor && !this.currentPage?.deferMenuMusic) {
       this.services.syncMenuMusic?.(this.state.mainMenuWeather, this.isOutOfGame, this.currentId === 'main-menu')
     }
     const nextWarmKey = `${this.state.selectedMap}|${this.state.scenario}|${this.state.rosterMode}|${this.state.playerRace}|${this.state.aiRace}|${this.state.skinMode}|${this.state.voiceLang}`

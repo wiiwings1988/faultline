@@ -1,5 +1,7 @@
+import {heroDetails, wcPortrait} from './warcraft.ts'
+import {isWc3Kind,WC3_UNIT_SPECS} from '../../units/wc3-catalog.ts'
 import {skinForRoster} from '../roster.ts'
-import {D, HZ, MEDIC, REAPER_AIR_RANGE, isGasExtractorKind, military, type Entity, type Kind, type RosterMode, type SkinMode} from '../../domain/shared.ts'
+import {D, HZ, MEDIC, isBlighted, blightRadius, REAPER_AIR_RANGE, isGasExtractorKind, military, type Entity, type Kind, type RosterMode, type SkinMode} from '../../domain/shared.ts'
 import {ANVIL} from '../../units/anvil.ts'
 import {GHOST} from '../../units/ghost.ts'
 import {MISSILE_PODS} from '../../units/missile-pods.ts'
@@ -108,7 +110,14 @@ const status = (e: Entity, frame?: HudView['frame']) => {
     if (e.halted) return '暂停'
     return isSc2ProtossKind(e.kind) ? '折跃' : isSc2ZergKind(e.kind) ? '变异' : '施工'
   }
+  if (e.boundSlot !== undefined && e.kind === 'wc3_uaco') return '驻矿'
+  if (e.boundSlot !== undefined && e.kind === 'wc3_ewsp') {
+    const target = frame?.entities.find(a=>a.id === e.target)
+    return target?.kind === 'wc3_egol' ? '驻矿' : target?.resource?.appearance === 'tree' ? '附着树木' : '附着晶矿'
+  }
   if (e.powered === false) return '断电'
+  if (e.militiaSeconds) return '民兵 ' + e.militiaSeconds + ' 秒'
+  if (e.factionJob) return e.factionJob
   if (e.order === 'morph') return '改造'
   if (e.research) return '研发'
   if (e.kind === 'sc2_reaper' && e.flying) {
@@ -292,16 +301,25 @@ function unitDescription(e: Entity): string {
   if (!isSc2Kind(e.kind)) return ''
   const spec = SC2_TERRAN_STATS[e.kind]
   const tags: string[] = []
-  if (spec.attributes.length) tags.push(spec.attributes.join(' · '))
+  if (isWc3Kind(e.kind)) {
+    const unit=WC3_UNIT_SPECS[e.kind]
+    tags.push(unit.hero ? '英雄' : unit.ancient ? '古树' : unit.building ? '建筑' : unit.worker ? '工人' : e.flying ? '空中单位' : '地面单位')
+    if (unit.undead) tags.push('亡灵')
+    if (unit.detector) tags.push('侦测')
+  } else if (spec.attributes.length) tags.push(spec.attributes.join(' · '))
   if (e.maxShields) tags.push(`护盾 ${e.shields ?? 0}/${e.maxShields}`)
-  if (e.armor !== undefined) tags.push('护甲 ' + e.armor)
-  if (e.maxEnergy) tags.push(`能量 ${e.energy ?? 0}/${e.maxEnergy}`)
+  if (e.armor !== undefined && (!isWc3Kind(e.kind) || !D[e.kind].damage)) tags.push('护甲 ' + e.armor)
+  if (e.maxEnergy) tags.push((e.kind.startsWith('wc3_') ? '法力 ' : '能量 ') + (e.energy ?? 0) + '/' + e.maxEnergy)
   if (e.cargoCap) tags.push(`载员 ${e.cargoCount ?? 0}/${e.cargoCap}`)
   return tags.join('　')
 }
 
 function readout(e: Entity): string {
   const d = D[e.kind]
+  if (e.kind === 'wc3_etrp') {
+    const weapon = SC2_TERRAN_STATS[e.kind].weapons[e.uprooted ? 0 : 1]
+    return (e.uprooted ? '近战对地' : '远程对空、对地') + '　射程 ' + weapon.range
+  }
   if (e.podOpen != null) return `导弹 ${MISSILE_PODS.damage} × 2　重甲 +${MISSILE_PODS.armoredBonus}/枚`
   if (e.anvil) return `${ANVIL.weapon}　基础 ${ANVIL.damage}　对重甲 +${ANVIL.armoredBonus}`
   if (e.kind === 'sc2_reaper' && e.flying) {
@@ -314,24 +332,43 @@ function readout(e: Entity): string {
     const label = isRedHot(e.firebat.heat) ? '红温 ' : '热量 '
     return label + heatPercent(e.firebat.heat) + '%' + timer
   }
+  if (e.boundSlot !== undefined && (e.kind === 'wc3_ewsp' || e.kind === 'wc3_uaco')) return '持续采集 · 直接入账'
+  if (e.kind === 'wc3_ugho' && (e.cargo || e.gasCargo)) {
+    return e.gasCargo ? (e.rules === 'warcraft' ? '携木 ' : '载气 ') + e.gasCargo
+      : (e.rules === 'warcraft' ? '携金 ' : '载矿 ') + e.cargo
+  }
   if (e.kind === 'worker' || isSc2WorkerKind(e.kind) || e.kind === 'sc2_mule') {
-    if (e.gasCargo) return '载气 ' + e.gasCargo
-    return '载矿 ' + (e.cargo ?? 0)
+    if (e.gasCargo) return (e.rules === 'warcraft' ? '携木 ' : '载气 ') + e.gasCargo
+    return (e.rules === 'warcraft' ? '携金 ' : '载矿 ') + (e.cargo ?? 0)
+  }
+  if (e.resource || (e.rules && isGasExtractorKind(e.kind))) {
+    if (e.resource?.role === 'none') return '地形林木 · 遮挡地面视野'
+    const deposit = e.resource?.shape === 'deposit' || isGasExtractorKind(e.kind)
+    const currency = e.rules === 'warcraft' ? (deposit ? '黄金' : '木材') : (deposit ? '瓦斯' : '晶矿')
+    return '剩余' + currency + ' ' + (deposit ? e.reserve : e.hp)
   }
   if (e.kind === 'sc2_mineral' || e.kind === 'ore') return '剩余晶矿 ' + e.hp
   if (e.kind === 'sc2_geyser') return `高能瓦斯泉 · 剩余瓦斯 ${e.reserve ?? 2250}`
   if (isGasExtractorKind(e.kind)) return `剩余高能瓦斯 ${e.reserve ?? 2250}`
   if (d.damage) return '伤害 ' + d.damage + '　射程 ' + d.range + (e.armor !== undefined ? '　护甲 ' + e.armor : '')
-  if (e.maxEnergy) return `能量 ${e.energy ?? 0} / ${e.maxEnergy}`
-  if (d.cap) return '补给上限 +' + d.cap
+  if (e.maxEnergy) return (isWc3Kind(e.kind) ? '法力 ' : '能量 ') + (e.energy ?? 0) + ' / ' + e.maxEnergy
+  if (d.cap) return (e.rules === 'warcraft' ? '食物上限 +' : '补给上限 +') + d.cap
   if (e.cargoCap) return `驻军/载员 ${e.cargoCount ?? 0} / ${e.cargoCap}`
   if (d.building) {
+    if (e.kind.startsWith('wc3_')) return '阵营建筑'
     return isSc2ProtossKind(e.kind) ? '星际 II 星灵设施' : isSc2ZergKind(e.kind) ? '星际 II 异虫建筑' : '星际 II 人族设施'
   }
   return '战术待命'
 }
 
 function detail(e: Entity, skinMode: SkinMode, frame: HudView['frame'], actions: HudView['actions']): string {
+  if ((e.kind === 'wc3_egol' || e.kind === 'wc3_ugol') && (e.build ?? 1) >= 1 && e.workers !== undefined) {
+    const resource = e.rules === 'warcraft' ? '黄金' : '瓦斯'
+    return '<strong>' + (e.kind==='wc3_egol'?'小精灵 ':'侍僧 ') + e.workers + ' / ' + e.workersMax + '</strong><small>剩余' + resource + ' ' + e.reserve + '</small>'
+  }
+  if (e.boundSlot !== undefined && (e.kind === 'wc3_ewsp' || e.kind === 'wc3_uaco')) {
+    return '<strong>' + status(e,frame) + '</strong><small>持续采集 · 收益直接入账</small>'
+  }
   const pct = e.build ?? 1
   const queue = e.queue ?? []
   const selfTeam = frame.viewerTeam ?? 0
@@ -353,10 +390,15 @@ function detail(e: Entity, skinMode: SkinMode, frame: HudView['frame'], actions:
     const label = e.started === false
       ? '等待工人就位'
       : e.halted
-        ? '施工已暂停 ' + percent(pct) + ' · 派 SCV 右键继续'
+        ? '施工已暂停 ' + percent(pct) + (e.kind.startsWith('wc3_') ? ' · 派农夫右键继续' : ' · 派 SCV 右键继续')
         : (isSc2ProtossKind(e.kind) ? '正在折跃 ' : isSc2ZergKind(e.kind) ? '正在变异 ' : '正在施工 ') + percent(pct)
     return '<div class="build-label">' + label +
       '</div><div class="meter heat"><i style="width:' + percent(pct) + '"></i></div>'
+  }
+  if (e.factionJob) {
+    const val = e.progress ?? 0
+    return '<div class="build-label">' + e.factionJob + ' ' + percent(val) +
+      '</div><div class="meter heat"><i style="width:' + percent(val) + '"></i></div>'
   }
   if (e.order === 'morph' && (e.progress ?? 0) > 0) {
     const val = e.progress ?? 0
@@ -424,13 +466,13 @@ function unitButton(e: Entity, i: number, detailed: boolean, art: string, roster
     art + text + '<i class="shield" hidden></i><i class="life"></i><i class="temp"></i></button>'
 }
 
-function stackButton(members: readonly Entity[], roster: RosterMode, subgroupActive: boolean): string {
+function stackButton(members: readonly Entity[], roster: RosterMode, subgroupActive: boolean, art: string): string {
   const {kind} = members[0]
   const name = selectedName(members[0], roster)
   const count = members.length
   const cls = ['stack-card', kind === 'medic' ? 'medic' : '', subgroupActive ? 'subgroup-active' : ''].filter(Boolean).join(' ')
   return `<button data-action="stack:${kind}" aria-label="${name} × ${count}" class="${cls}">` +
-    wireImage +
+    art +
     `<em class="stack-count">×${count}</em><i class="shield" hidden></i><i class="life"></i><i class="temp" hidden></i></button>`
 }
 
@@ -448,11 +490,13 @@ export class Inspector {
   private stats: HTMLElement
   private lastSelection = ''
   private lastDetail = ''
+  private lastInspectMode = ''
   private lastRenderFrame?: HudView['frame']
   private lastRenderSeq = -1
   private lastRenderSubgroup?: Kind
   private lastRenderSkin?: HudView['skinMode']
   private lastRenderScenario?: HudView['scenario']
+  private lastRenderWcPortraits = false
   private lastRenderRoster?: HudView['rosterMode']
   private lastRenderCount = -1
   private lastShieldW = ''
@@ -483,27 +527,31 @@ export class Inspector {
     this.healthFill = this.bars.querySelector('.hull-meter i')!
   }
 
-  render(view: HudView): void {
+  render(view: HudView, wcPortraits = false): void {
     const {selection, frame, scenario, rosterMode, activeSubgroup, subgroupCount} = view
     const e = selectedHudEntity(view)
     const viewerRoster = frame.rosterMode ?? rosterMode
     const skinMode = skinForRoster(e?.rosterMode, viewerRoster, view.skinMode)
     if (
+      view.mode === this.lastInspectMode &&
       frame === this.lastRenderFrame &&
       view.selectSeq === this.lastRenderSeq &&
       activeSubgroup === this.lastRenderSubgroup &&
       skinMode === this.lastRenderSkin &&
       scenario === this.lastRenderScenario &&
+      wcPortraits === this.lastRenderWcPortraits &&
       rosterMode === this.lastRenderRoster &&
       selection.length === this.lastRenderCount
     ) {
       return
     }
+    this.lastInspectMode = view.mode
     this.lastRenderFrame = frame
     this.lastRenderSeq = view.selectSeq ?? 0
     this.lastRenderSubgroup = activeSubgroup
     this.lastRenderSkin = skinMode
     this.lastRenderScenario = scenario
+    this.lastRenderWcPortraits = wcPortraits
     this.lastRenderRoster = rosterMode
     this.lastRenderCount = selection.length
     const roster = e?.rosterMode ?? viewerRoster
@@ -547,26 +595,30 @@ export class Inspector {
     const sigBody = stacked
       ? 'stack:' + orderedStackKinds.map(k => `${k}:${byKind.get(k)!.length}`).join(',')
       : selection.map(s => s.id + ':' + s.kind).join(',') || '-'
-    const signature = [skinMode, scenario, roster, activeSubgroup ?? '-', sigBody, e?.podOpen != null].join('|')
+    const signature = [skinMode, scenario, wcPortraits, roster, activeSubgroup ?? '-', sigBody, e?.podOpen != null].join('|')
     if (this.lastSelection !== signature) {
       this.lastSelection = signature
       this.lastDetail = ''
       const squad = selection.length > 1
       this.stats.classList.toggle('squad', squad)
+      this.stats.classList.toggle('wc-cards', squad && wcPortraits)
       this.stats.classList.toggle('stacked', stacked)
       this.stats.classList.toggle('dense-stacks', stacked && orderedStackKinds.length > 14)
       const detailed = !stacked && squad && selection.length <= 3 && selection.every(u => u.firebat)
       this.stats.classList.toggle('fireteam', detailed)
+      const cardArt = (kind: Kind) => {
+        if (wcPortraits) return wcPortrait(kind, skinMode, roster)
+        return scenario === 'sc2' ? wireImage : icon(kind, skinMode, roster) || glyph(kind)
+      }
+      const highlighted = wcPortraits ? e?.kind : activeSubgroup
       this.stats.innerHTML = !squad
         ? ''
         : stacked
-          ? orderedStackKinds.map(k => stackButton(byKind.get(k)!, roster, k === activeSubgroup)).join('')
-          : selection.map((u, i) => {
-            const art = scenario === 'sc2' ? wireImage : icon(u.kind, skinMode, roster) || glyph(u.kind)
-            return unitButton(u, i, detailed, art, roster, mixed && u.kind === activeSubgroup)
-          }).join('')
+          ? orderedStackKinds.map(k => stackButton(byKind.get(k)!, roster, k === highlighted, cardArt(k))).join('')
+          : selection.map((u, i) => unitButton(u, i, detailed, cardArt(u.kind), roster,
+            (wcPortraits || mixed) && u.kind === highlighted)).join('')
       this.buttons = Array.from(this.stats.querySelectorAll('button'))
-      this.cardWires = scenario === 'sc2' ? this.buttons.map(button => new SelectionWireframe(button)) : []
+      this.cardWires = scenario === 'sc2' && !wcPortraits ? this.buttons.map(button => new SelectionWireframe(button)) : []
       this.stackKinds = stacked ? orderedStackKinds : []
       this.bars.hidden = !e
       const isMixed = e && selection.some(s => s.kind !== e.kind)
@@ -578,7 +630,13 @@ export class Inspector {
         : e?.podOpen != null ? podTitle : e?.anvil ? ANVIL.fullName : unitTitle
     }
     const next = !e ? '' : mixed && scenario === 'sc2' ? 'Tab 切兵种' : selection.length > 1 && selection.some(s => status(s, frame) !== status(e, frame)) ? '编队' : status(e, frame)
-    if (this.state.textContent !== next) this.state.textContent = next
+    const corrupted = e && selection.length===1 && frame.blight && isBlighted(e,frame.blight) &&
+      isSc2Kind(e.kind) && SC2_TERRAN_STATS[e.kind].race==='wc_undead'
+    const label = corrupted ? next+' · 腐地' : next
+    if (this.state.textContent !== label) this.state.textContent = label
+    if (corrupted) this.state.dataset.tip = blightRadius(e)>0 ?
+      '维持周围腐地，可供亡灵召唤建筑、恢复生命。' : '位于腐地，具有腐地恢复能力的单位会持续回血。'
+    else delete this.state.dataset.tip
     // Keep this outside detail(): construction, queues, medic assignments
     // and transport passengers all have dedicated readouts.
     const reading = erosionReading(selection)
@@ -640,7 +698,7 @@ export class Inspector {
         const shSum = members.reduce((s, u) => s + Math.ceil(u.shields ?? 0), 0)
         const maxShSum = members.reduce((s, u) => s + (u.maxShields ?? 0), 0)
         const hpRatio = hpSum / Math.max(1, maxSum)
-        this.cardWires[i].render(members[0], skinForRoster(members[0].rosterMode, viewerRoster, view.skinMode), members[0].rosterMode ?? roster, hpRatio)
+        this.cardWires[i]?.render(members[0], skinForRoster(members[0].rosterMode, viewerRoster, view.skinMode), members[0].rosterMode ?? roster, hpRatio)
         const hpPct = percent(hpRatio)
         const shPct = maxShSum > 0 ? percent(shSum / maxShSum) : '0%'
         const hasHeat = members.some(u => u.firebat)
@@ -655,6 +713,7 @@ export class Inspector {
         if (button.dataset.reading !== tag) {
           button.dataset.reading = tag
           button.style.setProperty('--hp', hpPct)
+          if (wcPortraits) button.style.setProperty('--life', healthColor(hpRatio))
           const shBar = button.querySelector<HTMLElement>('.shield')
           if (shBar) {
             shBar.hidden = maxShSum <= 0
@@ -684,7 +743,7 @@ export class Inspector {
         if (button.dataset.reading !== tag) {
           button.dataset.reading = tag
           button.style.setProperty('--hp', hp)
-          if (scenario !== 'sc2') button.style.setProperty('--life', healthColor(hpRatio))
+          if (scenario !== 'sc2' || wcPortraits) button.style.setProperty('--life', healthColor(hpRatio))
           const shBar = button.querySelector<HTMLElement>('.shield')
           if (shBar) {
             shBar.hidden = maxShU <= 0
@@ -715,7 +774,8 @@ export class Inspector {
     const emptyHint = scenario === 'sc2'
       ? '<strong>左键点选或框选部队</strong><small>F12 查看指挥手册 · F10 快捷键设置</small>'
       : '<strong>左键点选或框选部队</strong><small>H　查看指挥手册</small>'
-    const info = e ? detail(e, skinMode, frame, view.actions) : emptyHint
+    const profile = e?.heroView ? heroDetails(e,frame,skinMode,view.mode,readout(e)) : undefined
+    const info = profile ?? (e ? detail(e, skinMode, frame, view.actions) : emptyHint)
     if (info !== this.lastDetail) {
       this.lastDetail = info
       this.stats.innerHTML = info

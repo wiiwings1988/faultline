@@ -1,3 +1,6 @@
+import {isFactionBase} from '../domain/shared.ts'
+import {scHeroBuildingsFor} from '../units/sc-hero-catalog.ts'
+import {isWc3Race,WC3_ROSTERS} from '../units/wc3-catalog.ts'
 import type {ChatChannelScope, Control, GroupAction, HudView, InputPort, TacticalPingKind} from '../application/contracts.ts'
 import type {AiProfile, Kind, Entity, Pos, Frame, MapId, MatchSeatSpec, Scenario, RosterMode, Sc2Race} from '../domain/shared.ts'
 import {ProductionSettings, type Plan, type PlanView} from './production-settings.ts'
@@ -11,7 +14,7 @@ const sc2TerranTabs: Kind[] = ['sc2_barracks', 'sc2_factory', 'sc2_starport', 's
 const sc2ZergTabs: Kind[] = ['sc2_hatchery', 'sc2_larva', 'sc2_spawning_pool', 'sc2_evolution_chamber']
 const sc2ProtossTabs: Kind[] = ['sc2_gateway', 'sc2_robotics_facility', 'sc2_stargate', 'sc2_nexus']
 export const matchTab = (e: Entity, tab: Kind) =>
-  tab === 'sc2_command_center'
+  tab.startsWith('wc3_') && isFactionBase(tab) ? isFactionBase(e.kind) : tab === 'sc2_command_center'
     ? (e.kind === 'sc2_command_center' || e.kind === 'sc2_orbital_command' || e.kind === 'sc2_planetary_fortress')
     : tab === 'sc2_hatchery'
       ? (e.kind === 'sc2_hatchery' || e.kind === 'sc2_lair' || e.kind === 'sc2_hive')
@@ -48,7 +51,18 @@ export class ConsoleInput {
   private get tabs(): Kind[] {
     if (this.port.scenario !== 'sc2') return legacyTabs
     const race = this.port.frame?.playerRace ?? 'terran'
-    return race === 'zerg' ? sc2ZergTabs : race === 'protoss' ? sc2ProtossTabs : sc2TerranTabs
+    const wc = this.port.frame?.rules === 'warcraft'
+    if (isWc3Race(race)) {
+      const lines:Record<typeof race, Kind[]> = {
+        wc_human:['wc3_hbar','wc3_hars',wc?'wc3_halt':'wc3_harm'],
+        wc_orc:['wc3_obar','wc3_obea',wc?'wc3_oalt':'wc3_osld'],
+        wc_undead:['wc3_usep','wc3_uslh',wc?'wc3_uaod':'wc3_utod'],
+        wc_nightelf:['wc3_eaom','wc3_eaoe',wc?'wc3_eate':'wc3_eaow'],
+      }
+      return [...lines[race],WC3_ROSTERS[race].base]
+    }
+    const tabs = race === 'zerg' ? sc2ZergTabs : race === 'protoss' ? sc2ProtossTabs : sc2TerranTabs
+    return wc ? [tabs[0],tabs[1],scHeroBuildingsFor(race)[0],tabs[3]] : tabs
   }
   get open(): boolean { return !!this.tab }
   close(): void { this.tab = undefined; this.quick = undefined; this.settings.confirm = false }
@@ -173,6 +187,6 @@ export class ConsoleInput {
     if (['army', 'army_focus', 'firebat', 'workers', 'idle_worker', 'all_idle_workers', 'bay', 'hq', 'send'].includes(id) || id.startsWith('focus:')) {
       this.close()
     }
-    this.port.use(id)
+    this.port.use(id,shift)
   }
 }

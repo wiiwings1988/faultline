@@ -54,17 +54,22 @@
   #game-shell .vs-room .vs-personal-roster button{height:34px;min-height:0}
   .vs-personal-roster small{display:none}
 }
-.vs-factions{--vs-frame:clamp(11px,1.47vh,19px);padding:var(--vs-frame);display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
-#game-shell .vs-room .versus-plaque{
-  height:clamp(56px,7.61vh,113px);position:relative;padding:0 .32em;gap:clamp(6px,.66vw,16px);
-  background:linear-gradient(#10131317,#0406068c);color:var(--vs-muted);font-size:clamp(14px,min(1.16vw,2.02vh),23px);
+.vs-race-switch{
+  position:absolute;inset:50% 4.5% auto;transform:translateY(-50%);z-index:2;
+  display:flex;justify-content:space-between;pointer-events:none
 }
-#game-shell .vs-room .versus-plaque+.versus-plaque{box-shadow:-1px 0 #000e,inset 1px 0 #fbd8}
-#game-shell .vs-room .versus-plaque img{height:67%;width:37%;min-width:0;object-fit:contain;filter:grayscale(.45) brightness(1.34) drop-shadow(0 2px 3px #000);transition:filter .23s,transform .23s}
-#game-shell .vs-room .versus-plaque[data-lobby-race=zerg] img{filter:brightness(1.66) drop-shadow(0 2px 3px #000)}
-#game-shell .vs-room .versus-plaque:is(:hover,.active){background:linear-gradient(transparent,color-mix(in srgb,var(--vs-glow) 23%,transparent));color:#fff4d4}
-#game-shell .vs-room .versus-plaque:is(:hover,.active) img{filter:brightness(1.8) drop-shadow(0 0 6px color-mix(in srgb,var(--vs-glow) 46%,transparent));transform:translateY(-2px)}
-.versus-plaque.active::after{content:"";position:absolute;bottom:0;left:10%;right:10%;height:2px;background:var(--vs-glow);box-shadow:0 0 10px var(--vs-glow)}
+#game-shell .vs-room .vs-race-switch button{
+  --vs-key-rim:clamp(7px,.64vw,12px);width:clamp(44px,3.6vw,70px);height:clamp(56px,8.2vh,96px);
+  padding:0;pointer-events:auto;touch-action:manipulation;cursor:var(--v19-cursor-hi,pointer);
+  color:var(--vs-accent);filter:drop-shadow(0 3px 10px #000b)
+}
+.vs-race-switch svg{width:58%;fill:none;stroke:currentColor;stroke-width:2.7;stroke-linecap:round;stroke-linejoin:round}
+#game-shell .vs-room .vs-race-switch button:is(:hover,:focus-visible){color:#fff5df;filter:drop-shadow(0 0 9px var(--vs-glow))}
+#game-shell .vs-room:is(.vs-fullview,.vs-deploy) .vs-race-switch{display:none}
+.vs-top-controls{display:grid;gap:clamp(5px,.7vh,10px);min-width:0}
+.vs-mode-label{display:grid;place-items:center;color:var(--vs-accent);background:linear-gradient(#66432766,#190f0b44);border-bottom:2px solid var(--vs-glow);letter-spacing:.1em}
+.vs-match-info{padding:5px 8px;color:var(--vs-crt-hi);border:1px solid var(--vs-line);background:var(--vs-well);font-size:max(12px,.86em);line-height:1.45}
+#game-shell .vs-room .vs-unit-dock:has(.vs-personal-roster[hidden]){display:none}
 
 #game-shell .vs-instruments{
   position:absolute;top:50%;transform:translateY(-50%);right:var(--vs-edge);width:calc(100% - var(--vs-left) - var(--vs-edge));
@@ -105,7 +110,6 @@
   #game-shell .vs-room .vs-instruments{height:96%}
   #game-shell .vs-room .vs-map{--vm-gap:4px;--vm-key:28px;--vs-frame:9px;padding:12px}
   #game-shell .vs-room .shell-header{height:48px}
-  #game-shell .vs-room .versus-plaque{height:45px}
   .vs-unit-dock{bottom:2%}
 }
 @media(max-width:960px),(max-aspect-ratio:6/5){
@@ -121,7 +125,6 @@
   #game-shell .vs-room .shell-settings-trigger b{display:none}
   #game-shell .vs-room .shell-tab{padding-inline:8px;min-width:0}
   #game-shell .vs-room .shell-nav{gap:4px}
-  .vs-factions{--vs-frame:10px}
   .vs-unit-dock{bottom:2%}
 }
 @media(max-width:765px){
@@ -139,6 +142,13 @@
   #game-shell .vs-room .vs-hall{background:linear-gradient(to bottom,transparent var(--first),var(--vs-well) calc(var(--first) + 8px))}
   #game-shell .vs-room.vs-fullview .vs-hall{background:none}
   #game-shell .vs-room .shell-tools{flex:1 1 100%}
-  #game-shell .vs-room .versus-plaque{height:53px}
 }
 @media(prefers-reduced-motion:reduce){#game-shell .vs-room *{transition:none!important}}
+
+.vs-rules {
+  display:flex; align-items:center; justify-content:space-between; gap:6px; white-space:nowrap; min-width:0;
+  color:var(--vs-accent); padding:5px 7px; background:var(--vs-well);
+  border:1px solid #977950; font-size:clamp(12px,1.55vh,16px);
+}
+.vs-rules[hidden] {display:none}
+.vs-rules select {flex:1;color:#fff0c9; font:inherit; background:#20292c; border:1px solid #715b3d; padding:5px; min-width:0}

@@ -38,6 +38,12 @@ export const units={
     angle:.055,elevation:.143,stride:1.28,
     clips:[clip('待机',2.8),clip('行进',.68,null,3),clip('点射',.85,.167,3),clip('倒地',1.1,.77)]
   },
+  // PLACEHOLDER_WC3. Both local files are optional. The paired animation
+  // manifest supplies the clip menu when this unit is selected.
+  'demon-hunter':{
+    title:'恶魔猎手',call:'DEMON HUNTER',serial:'HD',type:'暗夜精灵',role:'高清模型',gear:'按 C 切换动作版本',
+    models:{},angle:.38,elevation:.19,stride:0,clips:[]
+  },
   marine09:{
     title:'机枪兵 09',call:'MARINE',serial:'09',type:'人族',role:'高肩重甲',gear:'腰际持枪',
     models:{high:'assets/units/marine/09/Marine-09-High.glb',low:'assets/units/marine/09/Marine-09-Low.glb'},

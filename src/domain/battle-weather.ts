@@ -1,8 +1,9 @@
 import { detCos, detSin } from '../units/det-math.ts'
 import {isSc2WorkerKind} from '../units/sc2-terran.ts'
 import {advanceSnowCover, HZ, type BattleWeather, type Kind, type Pos} from './shared.ts'
-import type {CreepGrid} from './creep-grid.ts'
 import type {WeatherFront, WeatherPlanner} from './weather-planner.ts'
+
+type SnowCoverProbe = {ignoresSnowSlowAt(x: number, y: number): boolean}
 
 const snowPenalty = .02
 const stormPenalty = .01
@@ -18,10 +19,10 @@ export class MatchWeather {
   private snow = 0
   private windX = 0
   private windY = 0
-  private readonly creep: Pick<CreepGrid, 'ignoresSnowSlowAt'>
+  private readonly creep: SnowCoverProbe
   private conditions: BattleWeather
 
-  constructor(creep: Pick<CreepGrid, 'ignoresSnowSlowAt'>, planner: Pick<WeatherPlanner, 'next'>) {
+  constructor(creep: SnowCoverProbe, planner: Pick<WeatherPlanner, 'next'>) {
     this.creep = creep
     this.planner = planner
     this.current = planner.next()

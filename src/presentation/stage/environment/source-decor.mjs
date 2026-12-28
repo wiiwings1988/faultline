@@ -2,6 +2,7 @@ import * as T from 'three'
 import {AmbientLayer} from './decoration-motion.mjs'
 import {surfaceIds} from './atlas-materials.mjs'
 import {sourceCells} from './source-ground.mjs'
+import {brushCover} from './warcraft-brush.mjs'
 import {fitCrossing,seatCrossing} from './source-crossings.mjs'
 import {fitBench,fitWall,mountWall} from './source-wall.mjs'
 
@@ -138,7 +139,9 @@ function coverMask(layout){
   // It must not inherit their free-standing boulders and gravel.
   if(layout.era===1||layout.era===2)return ()=>0
   const {anchors}=layout,width=layout.width*4,height=layout.height*4
-  const mask=Uint8Array.from(sourceCells(layout,surfaceIds),id=>bits[id]??0)
+  const slots=sourceCells(layout,surfaceIds)
+  if(layout.warcraft)return brushCover(layout,slots,bits)
+  const mask=Uint8Array.from(slots,id=>bits[id]??0)
   for(const {x,z,w,h} of anchors){
     const left=Math.max(0,Math.floor(x/16-w*2)),top=Math.max(0,Math.floor(z/16-h*2))
     const right=Math.min(width,Math.ceil(x/16+w*2)),bottom=Math.min(height,Math.ceil(z/16+h*2))

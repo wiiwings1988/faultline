@@ -4,13 +4,13 @@ import type {
   RoomStateSnapshot,
   SyncMode,
 } from '../../../../application/contracts.ts'
-import type {RosterMode} from '../../../../domain/shared.ts'
+import type {MatchRules, RosterMode} from '../../../../domain/shared.ts'
 import {getCatalogMapById} from '../../../maps/map-library.ts'
 import type {LocalMapSummary, RaceId} from '../../types.ts'
 import {drawRadar} from '../versus-lobby/tactical.mjs'
 import {
   BRAINS,
-  RACE_TITLE,
+  RACES, RACE_TITLE, hasCrosscraftPacks, RULES, RULE_TITLE, RULE_DESC,
   ROSTER_SHORT,
   ROSTER_TITLE,
   SIDES,
@@ -28,6 +28,7 @@ import {
 export type RoomViewCallbacks = {
   onCopyInvite: (room: RoomStateSnapshot) => void
   onOpenP2pInvite: () => void
+  onSetRules: (rules: MatchRules) => void
   onToggleSyncMode: (nextMode: SyncMode) => void
   onOpenSettings: (room: RoomStateSnapshot) => void
   onShuffleTeams: () => void
@@ -67,6 +68,8 @@ export class MultiplayerRoomView {
   private readonly copyBtn: HTMLButtonElement
   private readonly leaveBtn: HTMLButtonElement
 
+  private readonly legend = el('div', 'mp-radar-legend')
+  private readonly rulesBtns = new Map<MatchRules, HTMLButtonElement>()
   private readonly mapTitleEl: HTMLElement
   private readonly mapMetaEl: HTMLElement
   private readonly mapSubEl: HTMLElement
@@ -167,13 +170,21 @@ export class MultiplayerRoomView {
     radarScreen.append(this.mapCanvas, this.mapEmptyEl)
     radarFrame.append(radarScreen)
 
-    const legend = el('div', 'mp-radar-legend')
+    const legend = this.legend
     for (const [cls, txt] of [['ally', '我方'], ['enemy', '敌方'], ['ore', '晶矿'], ['gas', '瓦斯']] as const) {
       const item = el('span', '')
       item.append(el('i', cls), document.createTextNode(txt))
       legend.append(item)
     }
 
+    const rulesGroup = el('div', 'mp-btn-group mp-room-rules')
+    rulesGroup.setAttribute('aria-label', '全场对战规则')
+    for (const rule of RULES) {
+      const button = mkBtn(RULE_TITLE[rule], 'v19-btn mp-seg-btn', RULE_DESC[rule])
+      button.onclick = () => this.cb.onSetRules(rule)
+      this.rulesBtns.set(rule, button)
+      rulesGroup.append(button)
+    }
     this.mapWarnEl = el('div', 'mp-map-warn', '')
     this.mapWarnEl.hidden = true
 
@@ -192,6 +203,7 @@ export class MultiplayerRoomView {
       this.mapSubEl,
       radarFrame,
       legend,
+      ...(hasCrosscraftPacks ? [rulesGroup] : []),
       this.mapWarnEl,
       this.mapActionsEl,
       this.mapGuestHintEl,
@@ -311,6 +323,12 @@ export class MultiplayerRoomView {
     // Header
     const combatantsCount = room.seats.filter(s => s.role === 'human' || s.role === 'cpu').length
     const syncMode: SyncMode = room.syncMode ?? 'state'
+    for (const [rule, button] of this.rulesBtns) {
+      const selected = rule === (room.rules ?? 'starcraft')
+      button.classList.toggle('amber', selected)
+      button.setAttribute('aria-pressed', String(selected))
+      button.disabled = !isHost || room.status !== 'lobby' || selected
+    }
     const headSig = `${room.code}|${room.name}|${room.teamSize}|${syncMode}|${room.transport ?? 'server'}|${room.hasPassword ? 1 : 0}|${room.isPrivate ? 1 : 0}|${isHost ? 1 : 0}|${room.status}|${combatantsCount}`
     if (headSig !== this.lastHeaderSig) {
       this.lastHeaderSig = headSig
@@ -355,6 +373,10 @@ export class MultiplayerRoomView {
       this.mapTitleEl.title = room.map.title
       this.mapMetaEl.textContent = `${meta.sizeLabel} · ${room.map.starts} 出生点`
       this.mapSubEl.textContent = `${meta.eraLabel} · ${meta.resourcesLabel}`
+      const forest = room.map.mapId === 'local' && localMap?.region.crosscraft?.source === 'warcraft'
+      this.legend.querySelector('i.ore')!.nextSibling!.textContent = forest ? '林木' : '晶矿'
+      this.legend.querySelector('i.gas')!.nextSibling!.textContent = forest ? '金矿' : '瓦斯'
+      this.legend.classList.toggle('forest', forest)
       this.mapActionsEl.hidden = !isHost
       this.mapGuestHintEl.hidden = isHost
       this.mapWarnEl.hidden = !lacking
@@ -632,7 +654,7 @@ export class MultiplayerRoomView {
     const raceGroup = el('div', 'mp-loadout-group')
     raceGroup.append(el('span', 'mp-loadout-label', '我的出战种族'))
     const raceBtns = el('div', 'mp-loadout-pills')
-    for (const r of ['terran', 'zerg', 'protoss', 'random'] as const) {
+    for (const r of [...RACES, 'random'] as const) {
       const b = mkBtn(RACE_TITLE[r], 'v19-btn mp-loadout-btn' + (mySeat.race === r ? ' amber' : ''))
       b.prepend(raceBadge(r))
       b.disabled = room.status !== 'lobby'

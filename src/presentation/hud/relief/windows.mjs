@@ -47,6 +47,8 @@ function glassMask(image, box) {
 export function windowStyles(race,image) {
   const {radar,radio,unit,selection,selectionEnd,skills,orders,top,cutoff}=instruments(race)
   const vars={}
+  // Reuse the decoded die for the council's crowns, rails and posts.
+  if (race.startsWith('wc_')) vars['--council-atlas']='url("'+image.src+'")'
   for (const [name,box] of Object.entries({radar,radio})) {
     const prefix='--well-'+name+'-'
     const {mask,side}=glassMask(image,box)

@@ -1,4 +1,4 @@
-import {D, HZ, NEUTRAL_TEAM, colorForTeam, isAllyOfViewer, isEnemyOfViewer, mapSize, mapLayout, coastalWalkable, stormRegion,hasRelief,sightRadius, type Pos, type MapId,type MapLayout, type ReliefMapId, type Sc2Race} from '../../domain/shared.ts'
+import {D, HZ, BLIGHT_CELL, NEUTRAL_TEAM, colorForTeam, isFactionBase, isAllyOfViewer, isEnemyOfViewer, mapSize, mapLayout, coastalWalkable, stormRegion,hasRelief,sightRadius, type Pos, type MapId,type MapLayout, type ReliefMapId, type Sc2Race} from '../../domain/shared.ts'
 import type {HudView} from '../../application/contracts.ts'
 import {friendlyGhost, ghostCoverage, ghostMarkers, ghostPreview} from './ghost-radar.ts'
 import {getCursorAtlasRevision, getCursorCss, resolveMinimapCursorKey, type CursorKey} from '../ui/shared/cursors.ts'
@@ -363,6 +363,14 @@ export class Radar {
       this.tacticalKey = tKey
       const t = this.tacticalCtx
       t.drawImage(this.baseChart, 0, 0, W, H)
+      if (frame.blight) {
+        const {cols,runs}=frame.blight
+        t.fillStyle='rgba(74,137,82,.75)'
+        for (let i=0;i<runs.length;i+=2) {
+          const row=Math.floor(runs[i]/cols),col=runs[i]%cols
+          t.fillRect(col*BLIGHT_CELL,row*BLIGHT_CELL,runs[i+1]*BLIGHT_CELL,BLIGHT_CELL+1)
+        }
+      }
       if (!mapRevealed) t.drawImage(this.fog, 0, 0, W, H)
       if (this.surround.canvas.isConnected) this.surround.drawImage(this.tactical, 0, 0, 64, 64)
       const selectedSet = selection.length ? new Set(selection.map(s => s.id)) : null
@@ -373,12 +381,14 @@ export class Radar {
       ghostCoverage(t, ghosts, px)
       for (const e of frame.entities) {
         if (friendlyGhost(e, selfTeam)) continue
-        const isTown = e.kind === 'hq' || e.kind === 'sc2_command_center' || e.kind === 'sc2_orbital_command' || e.kind === 'sc2_planetary_fortress' ||
-          e.kind === 'sc2_hatchery' || e.kind === 'sc2_lair' || e.kind === 'sc2_hive' || e.kind === 'sc2_nexus'
+        const isTown = e.kind === 'hq' || isFactionBase(e.kind)
         const isRes = e.kind === 'ore' || e.kind === 'sc2_mineral' || e.kind === 'sc2_geyser'
-        const size = (isTown ? 86 : D[e.kind].building ? 52 : 36) * (storm ? (isRes ? 1.6 : 2.6) : 1)
+        const size = e.resource?.appearance === 'tree' ? 22 : (isTown ? 86 : D[e.kind].building ? 52 : 36) * (storm ? (isRes ? 1.6 : 2.6) : 1)
         const multi = Boolean(frame.players?.length)
-        t.fillStyle = e.kind === 'sc2_geyser' ? '#48e582'
+        t.fillStyle = e.resource?.appearance === 'tree' ? '#58834f'
+          : e.resource?.appearance === 'goldMine' ? '#f6ce66'
+          : e.camp ? ['#a1da68', '#ffbf50', '#ff835f'][e.camp.tier-1]
+          : e.kind === 'sc2_geyser' ? '#48e582'
           : e.kind === 'sc2_camp_holoboard' ? '#fb923c'
           : e.team === NEUTRAL_TEAM ? '#52d9f7'
           : selectedSet?.has(e.id) ? '#fff9d4'

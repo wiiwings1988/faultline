@@ -9,6 +9,7 @@ import type {
   MapId,
   MatchPlayerInfo,
   MatchSeatSpec,
+  MatchRules,
   PlayerSide,
   RosterMode,
   Sc2Race,
@@ -49,6 +50,14 @@ export type LockstepTurnBundle = {
   readonly actions: readonly LockstepAction[]
 }
 
+export const ROOM_RACES: readonly Sc2Race[] = [
+  'terran', 'zerg', 'protoss', 'wc_human', 'wc_orc', 'wc_undead', 'wc_nightelf',
+]
+
+export function isMatchRules(value: unknown): value is MatchRules {
+  return value === 'starcraft' || value === 'warcraft'
+}
+
 export const LOCKSTEP_DEFAULT_STEP_TICKS = 2
 export const LOCKSTEP_DEFAULT_DELAY_TURNS = 2
 
@@ -84,6 +93,11 @@ export type NetFramePatch =
       readonly hazardZones?: readonly HazardZoneSnapshot[] | null
       readonly lingeringSight?: readonly VisionZone[] | null
       readonly creep?: CreepSnapshot | null
+      readonly moonUntil?: number | null
+      readonly blight?: Frame['blight'] | null
+      readonly blightZones?: Frame['blightZones'] | null
+      readonly corpses?: Frame['corpses'] | null
+      readonly heroLoot?: Frame['heroLoot'] | null
       readonly weather?: Frame['weather'] | null
       readonly players?: readonly MatchPlayerInfo[]
     }
@@ -99,6 +113,7 @@ export type ClientMessage =
       map?: RoomMapRef
       customLayout?: LocalData | null
       scenario?: Scenario
+      rules?: MatchRules
       rosterMode?: RosterMode
       race?: Sc2Race
       password?: string
@@ -115,6 +130,7 @@ export type ClientMessage =
       map?: RoomMapRef
       customLayout?: LocalData | null
       scenario?: Scenario
+      rules?: MatchRules
       rosterMode?: RosterMode
       password?: string | null
       isPrivate?: boolean
@@ -244,7 +260,7 @@ export function quantizeFrame(frame: Frame): Frame {
 export function encodeFrameDelta(prev: Frame | undefined, rawNext: Frame): {patch: NetFramePatch; baseline: Frame} {
   const next = quantizeFrame(rawNext)
   if (!prev || next.tick === 0 || prev.map !== next.map || prev.viewerTeam !== next.viewerTeam ||
-      prev.rosterMode !== next.rosterMode || prev.aiRosterMode !== next.aiRosterMode) {
+      prev.rules !== next.rules || prev.rosterMode !== next.rosterMode || prev.aiRosterMode !== next.aiRosterMode) {
     return {
       patch: {kind: 'full', frame: next},
       baseline: next,
@@ -318,6 +334,11 @@ export function encodeFrameDelta(prev: Frame | undefined, rawNext: Frame): {patc
     hazardZones?: HazardZoneSnapshot[] | null
     lingeringSight?: VisionZone[] | null
     creep?: CreepSnapshot | null
+    moonUntil?: number | null
+    blight?: Frame['blight'] | null
+    blightZones?: Frame['blightZones'] | null
+    corpses?: Frame['corpses'] | null
+    heroLoot?: Frame['heroLoot'] | null
     weather?: Frame['weather'] | null
     players?: readonly MatchPlayerInfo[]
   } = {
@@ -345,6 +366,11 @@ export function encodeFrameDelta(prev: Frame | undefined, rawNext: Frame): {patc
   if ((prev.creep?.revision ?? -1) !== (next.creep?.revision ?? -1)) {
     patch.creep = next.creep ?? null
   }
+  if (prev.moonUntil !== next.moonUntil) patch.moonUntil = next.moonUntil ?? null
+  if (prev.blight?.revision !== next.blight?.revision) patch.blight = next.blight ?? null
+  if (!shallowEqualValue(prev.blightZones,next.blightZones)) patch.blightZones = next.blightZones ?? null
+  if (!shallowEqualValue(prev.corpses, next.corpses)) patch.corpses = next.corpses ?? null
+  if (!shallowEqualValue(prev.heroLoot, next.heroLoot)) patch.heroLoot = next.heroLoot ?? null
   if (!shallowEqualValue(prev.weather, next.weather)) patch.weather = next.weather ?? null
   if (!shallowEqualValue(prev.players, next.players)) patch.players = next.players
 
@@ -424,6 +450,18 @@ export function applyFrameDelta(prev: Frame | undefined, patch: NetFramePatch): 
   if (patch.creep !== undefined) {
     if (patch.creep === null) delete next.creep
     else next.creep = patch.creep
+  }
+  if (patch.moonUntil === null) delete next.moonUntil
+  else if (patch.moonUntil !== undefined) next.moonUntil = patch.moonUntil
+  if (patch.blight === null) delete next.blight
+  else if (patch.blight) next.blight = patch.blight
+  if (patch.blightZones === null) delete next.blightZones
+  else if (patch.blightZones) next.blightZones = patch.blightZones.map(zone=>({...zone}))
+  if (patch.corpses === null) delete next.corpses
+  else if (patch.corpses) next.corpses=patch.corpses.map(body=>({...body}))
+  if (patch.heroLoot !== undefined) {
+    if (patch.heroLoot === null) delete next.heroLoot
+    else next.heroLoot = patch.heroLoot.map(item => ({...item}))
   }
   if (patch.weather !== undefined) {
     if (patch.weather === null) delete next.weather

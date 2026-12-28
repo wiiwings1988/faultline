@@ -2,7 +2,7 @@ import type { Frame } from '../domain/shared.ts'
 import type { MenuDefenseSessionHandlers, MenuDefenseSessionPort } from '../application/contracts.ts'
 
 export type MenuDefenseRequest =
-  | { type: 'menu-defense-start' }
+  | { type: 'menu-defense-start', attackFaction?: 'undead' }
   | { type: 'menu-defense-pause', paused: boolean }
   | { type: 'menu-defense-unlock', kinds: readonly string[] }
 
@@ -21,6 +21,7 @@ export class MenuDefenseMatch implements MenuDefenseSessionPort {
     private readonly worker: Worker,
     private readonly source: string,
     handlers: MenuDefenseSessionHandlers,
+    attackFaction?: 'undead',
   ) {
     worker.onmessage = ({ data }: MessageEvent<MenuDefenseReply>) => {
       if (this.disposed) return
@@ -38,10 +39,10 @@ export class MenuDefenseMatch implements MenuDefenseSessionPort {
         handlers.error?.(event.message || '主菜单战场模拟线程发生错误')
       }
     }
-    this.send({ type: 'menu-defense-start' })
+    this.send({ type: 'menu-defense-start', attackFaction })
   }
 
-  static async create(handlers: MenuDefenseSessionHandlers): Promise<MenuDefenseMatch> {
+  static async create(handlers: MenuDefenseSessionHandlers, attackFaction?: 'undead'): Promise<MenuDefenseMatch> {
     const code: unknown = await LOAD_CHUNK('platform/worker.js')
     if (typeof code !== 'string') throw new Error('主菜单战场模拟线程加载失败')
     const source = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }))
@@ -52,7 +53,7 @@ export class MenuDefenseMatch implements MenuDefenseSessionPort {
       URL.revokeObjectURL(source)
       throw error
     }
-    return new MenuDefenseMatch(worker, source, handlers)
+    return new MenuDefenseMatch(worker, source, handlers, attackFaction)
   }
 
   private send(request: MenuDefenseRequest): void {

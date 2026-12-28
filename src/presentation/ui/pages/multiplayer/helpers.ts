@@ -1,19 +1,25 @@
 import type {RoomMapRef, RoomSeatView, RoomStateSnapshot} from '../../../../application/contracts.ts'
 import type {RosterMode} from '../../../../domain/shared.ts'
 import {getCatalogMapById} from '../../../maps/map-library.ts'
+import {wc3Icons, wc3ModelPacks} from '../../../models/wc3/assets.ts'
 import {v19UiArt} from '../../shared/v19-art.ts'
 import type {LocalMapSummary, RaceId} from '../../types.ts'
-import {BRAINS, RACE_TITLE, ROSTER_HINT, ROSTER_TITLE} from '../versus-lobby/lineup.ts'
+import {BRAINS, RACES as allRaces, RACE_TITLE, ROSTER_HINT, ROSTER_TITLE} from '../versus-lobby/lineup.ts'
 
 export {BRAINS, RACE_TITLE, ROSTER_HINT, ROSTER_TITLE}
 export const SIDES = ['我方阵营', '敌方阵营'] as const
-export const RACES: readonly RaceId[] = ['terran', 'zerg', 'protoss']
+export const hasCrosscraftPacks = Boolean(wc3ModelPacks.wc3_hpea)
+export const RACES = hasCrosscraftPacks ? allRaces : allRaces.filter(id => !id.startsWith('wc_'))
+export const RULES = ['starcraft', 'warcraft'] as const
+export const RULE_TITLE = {starcraft: '星际规则', warcraft: '魔兽规则'}
+export const RULE_DESC = {starcraft: '200 人口 · 无英雄', warcraft: '100 人口 · 英雄 · 维护费'}
 export const ROSTER_SHORT: Record<RosterMode, string> = {
   custom: '新人类',
   sc2: '经典人族',
 }
 
-export const RACE_CRESTS: Record<RaceId, string> = {
+export const RACE_CRESTS: Partial<Record<RaceId, string>> = {
+  wc_human: wc3Icons.Hamg, wc_orc: wc3Icons.Obla, wc_undead: wc3Icons.Udea, wc_nightelf: wc3Icons.Edem,
   terran: v19UiArt.crestTerran,
   zerg: v19UiArt.crestZerg,
   protoss: v19UiArt.crestProtoss,
@@ -41,9 +47,11 @@ export function mkBtn(label: string, cls = 'v19-btn', title = ''): HTMLButtonEle
 
 export function raceBadge(race: RaceId | 'random'): HTMLElement {
   if (race === 'random') return el('i', 'mp-race-unknown', '?')
+  const crest = RACE_CRESTS[race]
+  if (!crest) return el('i', 'mp-race-unknown', RACE_TITLE[race].slice(0, 1))
   const img = document.createElement('img')
   img.className = 'mp-race-crest'
-  img.src = RACE_CRESTS[race]
+  img.src = crest
   img.alt = ''
   img.draggable = false
   return img
@@ -140,7 +148,10 @@ export function roomMapMetaText(room: RoomStateSnapshot, localMap?: LocalMapSumm
     const sizeLabel = lm?.sizeLabel ?? cat?.sizeLabel ?? (lm?.region ? `${lm.region.size.width / 64}×${lm.region.size.height / 64}` : '自定义')
     const ores = lm?.minerals ?? cat?.minerals ?? lm?.region?.layout.ores.length
     const vents = lm?.vents ?? cat?.vents ?? lm?.region?.vents.length
-    const resourcesLabel = ores !== undefined ? `${ores}矿 · ${vents ?? 0}气` : '随房主同步'
+    const isWc3 = lm?.region.crosscraft?.source === 'warcraft' || cat?.game === 'wc3'
+    const resourcesLabel = isWc3 && ores !== undefined
+      ? `树木 ${ores} · 金矿 ${vents ?? 0}`
+      : ores !== undefined ? `${ores}矿 · ${vents ?? 0}气` : '随房主同步'
     const eraLabel = lm?.era ?? cat?.era ?? '联机自定义'
     return {sizeLabel, resourcesLabel, eraLabel}
   }
@@ -153,5 +164,5 @@ export function roomMapMetaText(room: RoomStateSnapshot, localMap?: LocalMapSumm
 }
 
 export function plainMapTitle(title: string): string {
-  return title.replace(/^训练场\s*·\s*/, '').replace(/\.(scm|scx|json)$/i, '')
+  return title.replace(/^训练场\s*·\s*/, '').replace(/\.(scm|scx|w3m|w3x|json)$/i, '')
 }

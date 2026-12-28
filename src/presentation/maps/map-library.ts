@@ -16,12 +16,109 @@ import {
 
 export type {ClassicMapCategory, ClassicMapSubtag, MapPackSpec}
 
+export type MapGameSource = 'official' | 'sc1' | 'wc3'
+export type GameSourceFilter = 'all' | 'sc1' | 'wc3'
+export type MapDomain = 'starcraft' | 'warcraft'
+export type MapTrack = 'competitive' | 'ugc'
+export type MapSubFilter =
+  | 'all'
+  | 'featured'
+  | 'esports'
+  | 'lt'
+  | 'melee'
+  | 'observer'
+  | 'wc3_w3c'
+  | 'wc3_official'
+  | 'wc3_ffa'
+  | 'comm_rich'
+  | 'comm_island'
+  | 'comm_rush'
+  | 'comm_macro'
 export type MapPoolCategory = 'builtin' | ClassicMapCategory
-export type CompetitiveSubFilter = 'all' | 'esports' | 'lt' | 'melee' | 'observer'
+export type CompetitiveSubFilter = 'all' | 'esports' | 'wc3_w3c' | 'wc3_official' | 'lt' | 'melee' | 'observer'
+
+export const MAP_DOMAIN_META: readonly {
+  readonly id: MapDomain
+  readonly label: string
+  readonly subtitle: string
+}[] = [
+  {id: 'starcraft', label: '星际地图', subtitle: '内置三维战场 · 职业赛事天梯 · 社区玩家 UGC'},
+  {id: 'warcraft', label: '魔兽地图', subtitle: '暴雪官方经典 · W3C 赛事天梯 · 社区混战与 UGC'},
+]
+
+export const MAP_TRACK_META: readonly {
+  readonly id: MapTrack
+  readonly label: string
+  readonly subtitle: string
+}[] = [
+  {id: 'competitive', label: '对战赛事', subtitle: '官方经典 · 职业天梯 · 锦标赛标准图'},
+  {id: 'ugc', label: '用户 UGC', subtitle: '社区玩家创作 · 趣味改装 · 本地工坊导入'},
+]
+
+export function getMapDomain(entry: Pick<CatalogMapEntry, 'game'>): MapDomain {
+  return entry.game === 'wc3' ? 'warcraft' : 'starcraft'
+}
+
+export function getMapTrack(entry: Pick<CatalogMapEntry, 'category'>): MapTrack {
+  return entry.category === 'official' || entry.category === 'competitive' ? 'competitive' : 'ugc'
+}
+
+export function getSubFiltersFor(
+  domain: MapDomain,
+  track: MapTrack,
+): readonly {readonly id: MapSubFilter; readonly label: string}[] {
+  if (domain === 'starcraft' && track === 'competitive') {
+    return [
+      {id: 'all', label: '全部对战赛事'},
+      {id: 'featured', label: '内置与精选'},
+      {id: 'esports', label: '职业赛事天梯'},
+      {id: 'lt', label: '失落神庙 LT'},
+      {id: 'melee', label: '标准竞技对战'},
+      {id: 'observer', label: '赛事观战 OB'},
+    ]
+  }
+  if (domain === 'starcraft' && track === 'ugc') {
+    return [
+      {id: 'all', label: '全部用户 UGC'},
+      {id: 'featured', label: '精选代表图'},
+      {id: 'comm_rich', label: '富矿爽图'},
+      {id: 'comm_island', label: '空投岛战'},
+      {id: 'comm_rush', label: '快攻与特殊对抗'},
+      {id: 'comm_macro', label: '社区运营与团战'},
+    ]
+  }
+  if (domain === 'warcraft' && track === 'competitive') {
+    return [
+      {id: 'all', label: '全部对战赛事'},
+      {id: 'featured', label: '精选名图'},
+      {id: 'wc3_w3c', label: 'W3C 赛事天梯'},
+      {id: 'wc3_official', label: '官方经典对战'},
+    ]
+  }
+  return [
+    {id: 'all', label: '全部用户 UGC'},
+    {id: 'wc3_ffa', label: '社区混战与 ATR 改装'},
+  ]
+}
+
+export function matchesSubFilter(entry: CatalogMapEntry, sub: MapSubFilter): boolean {
+  switch (sub) {
+    case 'all': return true
+    case 'featured': return entry.kind === 'official' || entry.featured
+    case 'comm_rich':
+    case 'comm_island':
+    case 'comm_rush':
+    case 'comm_macro':
+      return entry.category === sub
+    default:
+      return entry.subtag === sub
+  }
+}
 
 export interface CatalogMapEntry {
   readonly id: string
   readonly kind: 'official' | 'classic'
+  readonly game: MapGameSource
   readonly officialMapId?: Exclude<MapId, 'local' | 'training'>
   readonly title: string
   readonly rawName: string
@@ -74,9 +171,11 @@ export const COMPETITIVE_SUBFILTERS: readonly {
   readonly label: string
 }[] = [
   {id: 'all', label: '全部赛事对战'},
-  {id: 'esports', label: '赛事天梯'},
+  {id: 'esports', label: '星际赛事天梯'},
+  {id: 'wc3_w3c', label: 'W3C 赛事天梯'},
+  {id: 'wc3_official', label: '魔兽官方对战'},
   {id: 'lt', label: '失落神庙 LT'},
-  {id: 'melee', label: '常规对战'},
+  {id: 'melee', label: '星际常规对战'},
   {id: 'observer', label: '赛事观战 OB'},
 ]
 
@@ -89,9 +188,12 @@ const CATEGORY_NAMES: Record<'official' | ClassicMapCategory, string> = {
   comm_macro: '社区 · 常规运营与团战',
 }
 
-const SUBTAG_LABELS: Record<'official' | ClassicMapSubtag, string> = {
+const SUBTAG_LABELS: Record<string, string> = {
   official: '官方自带',
   esports: '赛事天梯',
+  wc3_w3c: 'W3C 赛事天梯',
+  wc3_official: '魔兽官方对战',
+  wc3_ffa: '魔兽混战 FFA',
   lt: '失落神庙 LT',
   melee: '标准对战',
   observer: '赛事观战 OB',
@@ -105,8 +207,9 @@ const SUBTAG_LABELS: Record<'official' | ClassicMapSubtag, string> = {
 
 function readStoredInstalledPacks(): Set<string> {
   const out = new Set<string>()
+  const isLocalFile = typeof location !== 'undefined' && location.protocol === 'file:'
   for (const p of MAP_PACK_SPECS) {
-    if (p.builtin) out.add(p.id)
+    if (p.builtin || isLocalFile) out.add(p.id)
   }
   try {
     const raw = localStorage.getItem(INSTALLED_PACKS_KEY)
@@ -146,6 +249,7 @@ function buildOfficialEntries(): CatalogMapEntry[] {
     return {
       id,
       kind: 'official' as const,
+      game: 'official' as const,
       officialMapId: id,
       title: preset.name,
       rawName: `${preset.id}.faultline`,
@@ -190,14 +294,20 @@ export function getCatalogMaps(): readonly CatalogMapEntry[] {
     ] = r
     const featured = (flags & 1) !== 0
     const isObserver = (flags & 2) !== 0
+    const isWc3 = (flags & 4) !== 0 || id.startsWith('wc3_')
+    const game: MapGameSource = isWc3 ? 'wc3' : 'sc1'
     const sizeLabel = `${widthTiles}×${heightTiles}`
-    const subtagLabel = SUBTAG_LABELS[subtag]
+    const subtagLabel = SUBTAG_LABELS[subtag] ?? subtag
     const catName = CATEGORY_NAMES[category]
     const obsHint = isObserver ? '（附带裁判观战位）' : ''
-    const brief = `${catName} [${subtagLabel}]${obsHint} · ${era}地貌（${sizeLabel} 格），共 ${starts} 处起始基地点位、${minerals} 簇晶矿与 ${vents} 座高能瓦斯井。来源：${source}。`
+    const brief = isWc3
+      ? `${catName} [${subtagLabel}] · 魔兽争霸Ⅲ ${era}地貌（${sizeLabel} 格），共 ${starts} 处起始基地点位、${minerals} 棵可采伐林木与 ${vents} 座黄金矿洞。来源：${source}。`
+      : `${catName} [${subtagLabel}]${obsHint} · ${era}地貌（${sizeLabel} 格），共 ${starts} 处起始基地点位、${minerals} 簇晶矿与 ${vents} 座高能瓦斯井。来源：${source}。`
+    const gameTokens = isWc3 ? '魔兽 wc3 warcraft w3x w3m' : '星际 sc1 starcraft scm scx'
     return {
       id,
       kind: 'classic',
+      game,
       title,
       rawName,
       category,
@@ -220,7 +330,7 @@ export function getCatalogMaps(): readonly CatalogMapEntry[] {
       layout12,
       featured,
       isObserver,
-      searchKey: `${title} ${rawName} ${era} ${source} ${sizeLabel} ${catName} ${subtagLabel}`.toLowerCase(),
+      searchKey: `${title} ${rawName} ${era} ${source} ${sizeLabel} ${catName} ${subtagLabel} ${gameTokens}`.toLowerCase(),
     }
   })
   cachedCatalog = [...official, ...classic]
@@ -258,24 +368,23 @@ export function isMapReadyLocal(entry: CatalogMapEntry): boolean {
   return false
 }
 
-/** Syncs stored pack flags with browser CacheStorage on HTTPS. */
+/** Syncs stored pack flags with local disk (`file://`) or browser CacheStorage (`http(s):`). */
 export async function reconcileInstalledMapPacks(services: UIServices): Promise<void> {
   if (!services.areMapChunksCached) return
-  if (typeof location !== 'undefined' && /^https?:$/i.test(location.protocol)) {
-    let changed = false
-    for (const spec of MAP_PACK_SPECS) {
-      if (spec.builtin) continue
-      const cached = await services.areMapChunksCached(spec.chunkFiles)
-      if (cached && !installedPacks.has(spec.id)) {
-        installedPacks.add(spec.id)
-        changed = true
-      } else if (!cached && installedPacks.has(spec.id)) {
-        installedPacks.delete(spec.id)
-        changed = true
-      }
+  const isLocalFile = typeof location !== 'undefined' && location.protocol === 'file:'
+  let changed = false
+  for (const spec of MAP_PACK_SPECS) {
+    if (spec.builtin) continue
+    const cached = await services.areMapChunksCached(spec.chunkFiles)
+    if (cached && !installedPacks.has(spec.id)) {
+      installedPacks.add(spec.id)
+      changed = true
+    } else if (!cached && !isLocalFile && installedPacks.has(spec.id)) {
+      installedPacks.delete(spec.id)
+      changed = true
     }
-    if (changed) writeStoredInstalledPacks(installedPacks)
   }
+  if (changed && !isLocalFile) writeStoredInstalledPacks(installedPacks)
 }
 
 export function downloadMapPack(
@@ -306,6 +415,15 @@ export function downloadMapPack(
 }
 
 export function formatMapSummary(entry: CatalogMapEntry): string {
+  if (entry.game === 'wc3') {
+    return [
+      `${entry.sizeLabel}`,
+      `${entry.starts} 个出生点`,
+      `树木 ${entry.minerals}`,
+      `金矿 ${entry.vents}`,
+      `${entry.era}地貌`,
+    ].join(' · ')
+  }
   return [
     `${entry.sizeLabel}`,
     `${entry.starts} 个出生点`,

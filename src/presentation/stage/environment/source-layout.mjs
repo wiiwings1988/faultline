@@ -168,5 +168,6 @@ export function resolveSource(art,region){
   }
   const {anchors,...counts}=sourceAnchors(art,footprints)
   return {era,width,height,slots,secondary,masks,walk,water,waterBeds,anchors,elevation:art.elevation,
+    warcraft:region?.crosscraft?.source==='warcraft',
     stats:{mapped,tiles:slots.length,props:anchors.length,...counts}}
 }

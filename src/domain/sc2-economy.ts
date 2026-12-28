@@ -1,3 +1,14 @@
+import {directImpact} from './crosscraft/combat-impact.ts'
+import {canEvolveHere, canMine, evolve, gatherCrossResource, nearestResource, onBlight, rootAncient, stepRoot, setupMelee, stepFaction} from './crosscraft/economy.ts'
+import {buildingExit} from './crosscraft/building-exit.ts'
+import {entangleMine, entangleTicks, reattachWisp, releaseWisps, severRoots, wispOrder} from './crosscraft/night-elf.ts'
+import {canAttackTree} from './crosscraft/combat-weapons.ts'
+import {battleStations, leavePit, ringBell, standDown, stepFactionOrder} from './crosscraft/faction-orders.ts'
+import {isHero} from './crosscraft/hero-state.ts'
+import {inAbilityReach,scSpellTarget,scAreaTarget} from './crosscraft/hero-targets.ts'
+import {adjustVitals, durability, ruleAbilityScale, ruleAoeFactor} from './crosscraft/battle.ts'
+import {isWc3Kind, isWispBuilding, WC3_ABILITIES, WC3_UNIT_SPECS, WC3_UPGRADES} from '../units/wc3-catalog.ts'
+import {isScHeroKind,isScFacilityKind} from '../units/sc-hero-catalog.ts'
 import { detAtan2, detCos, detHypot, detSin } from '../units/det-math.ts'
 import type { Actor } from './actor.ts'
 import type { Movement } from './movement.ts'
@@ -9,14 +20,14 @@ import { groupPushYaw } from '../units/firebat.ts'
 import { ANVIL } from '../units/anvil.ts'
 import { MISSILE_PODS } from '../units/missile-pods.ts'
 import {
-  D, GM_TECH_ABILITIES, GM_UPGRADE_CHAINS, HZ, MEDIC, findOpenGeyser, footprintTouchesSc2Creep, hasRelief, isCombatTeam, isGasExtractorKind, isInSc2PowerMatrix, isOnSc2Creep,
-  gmAllowsUpgrade, mapLayout, mapSize, siteAllowed, stormRegion,
+  D, trainingCost, trainingCount, trainingFood, trainingGas, trainingSeconds, GM_TECH_ABILITIES, GM_UPGRADE_CHAINS, HZ, MEDIC, depositSlots, findOpenGeyser, footprintTouchesSc2Creep, hasRelief, isCombatTeam, isGasExtractorKind, canRepairKind, isInSc2PowerMatrix, isOnSc2Creep,
+  gmAllowsUpgrade, isLumberDepot, isLifeTree, isFactionBase as isTownHall, mapLayout, mapSize, movingRadius, siteAllowed, stormRegion, wallRadius,
   type Command, type Kind, type Pos, type Sc2Race,
 } from './shared.ts'
 import {
   SC2_ABILITIES, SC2_SCALE, SC2_TERRAN_STATS, SC2_UPGRADES,
   isSc2Kind, isSc2ProtossKind, isSc2WorkerKind, isSc2ZergKind,
-  sc2PrereqMet, sc2RaceForKind, sc2ResearchList, sc2TrainList,
+  sc2BuildList, sc2PrereqMet, wcTrainedKind, wcEvolutionCost, missingResearch, sc2RaceForKind, sc2ResearchList, sc2TrainList,
   type Sc2TerranKind,
 } from '../units/sc2-terran.ts'
 import { point, type World } from './world.ts'
@@ -24,16 +35,17 @@ import { point, type World } from './world.ts'
 const ADDON_DX = 84
 const ADDON_DY = 14
 
+// builderId records which wisp owns the blueprint. Keep it until completion
+// so only cancelling a foundation that absorbed a real wisp can return one.
+function wispFoundation(site: Actor): boolean {
+  return site.builderId !== undefined && isWispBuilding(site.kind)
+}
+
 function cargoSize(kind: Kind): number {
   if (isSc2Kind(kind)) return SC2_TERRAN_STATS[kind].cargoSize ?? 1
   return kind === 'medic' ? 1 : 2
 }
 
-function isTownHall(kind: Kind): boolean {
-  return kind === 'sc2_command_center' || kind === 'sc2_orbital_command' || kind === 'sc2_planetary_fortress' ||
-    kind === 'sc2_hatchery' || kind === 'sc2_lair' || kind === 'sc2_hive' ||
-    kind === 'sc2_nexus'
-}
 
 export interface ActiveHazardZone {
   readonly kind: 'psi_storm' | 'corrosive_bile' | 'purification_nova' | 'blinding_cloud'
@@ -49,6 +61,7 @@ export class Sc2Engine {
   readonly world: World
   readonly movement: Movement
   private readonly zones: ActiveHazardZone[] = []
+  private readonly unloadingBurrows = new WeakSet<Actor>()
 
   get hazardZones(): readonly Readonly<ActiveHazardZone>[] { return this.zones }
 
@@ -58,12 +71,17 @@ export class Sc2Engine {
   }
 
   private fail(team: number, message: string): false {
-    if (this.world.humanTeams.has(team)) this.world.setNote(team, message)
+    if (this.world.humanTeams.has(team)) {
+      const note = this.world.rules === 'warcraft'
+        ? message.replaceAll('高能瓦斯','木材').replaceAll('晶矿','黄金') : message
+      this.world.setNote(team,note)
+    }
     return false
   }
 
   private ownedReadyKinds(team: number): Set<string> {
     const s = new Set<string>()
+    if (this.world.rules) s.add('rule:' + this.world.rules)
     for (const e of this.world.actors) {
       if (e.team === team && e.hp > 0 && e.ready) s.add(e.kind)
     }
@@ -93,6 +111,11 @@ export class Sc2Engine {
   // --- Match Setup across all 4 maps ---
   setupMatch(enemyAutoHarvest = true): void {
     const w = this.world
+    if (w.rules) {
+      setupMelee(w, this.movement, (worker,mine) => this.assignHarvest(worker,mine),
+        (base,count) => this.spawnLarvaeAround(base,count), enemyAutoHarvest)
+      return
+    }
     const layout = mapLayout(w.map)
     for (const t of w.activeTeams) {
       w.money[t] = 400
@@ -375,7 +398,10 @@ export class Sc2Engine {
     const allowed = Math.max(0, Math.min(count, 19 - existing))
     for (let i = 0; i < allowed; i++) {
       const idx = existing + i
-      const ang = Math.PI * 0.5 + ((idx % 7) - 3) * 0.28
+      const baseAng = this.world.rules
+        ? detAtan2(this.world.nav.height / 2 - hatch.y, this.world.nav.width / 2 - hatch.x)
+        : Math.PI * 0.5
+      const ang = baseAng + ((idx % 7) - 3) * 0.28
       const dist = D[hatch.kind].r + 20 + Math.floor(idx / 7) * 18
       const raw = {x: hatch.x + detCos(ang) * dist, y: hatch.y + detSin(ang) * dist}
       const pos = this.movement.spawn('sc2_larva', hatch.team, raw)
@@ -387,18 +413,94 @@ export class Sc2Engine {
   issue(c: Command, team: number): void {
     const w = this.world
     if (w.winner !== null || !isCombatTeam(team)) return
+    if (c.action === 'ability' && (c.ability?.startsWith('ugc:') || c.ability?.startsWith('hero:use:')) &&
+        w.campaignHooks?.issueUgcAction?.(c, team)) {
+      return
+    }
     const selected = (c.ids ?? []).map(id => w.find(id)).filter(
-      (e): e is Actor => !!e && e.team === team && !e.uncommandable && !e.paused && !e.hidden,
+      (e): e is Actor => !!e && e.team === team && !e.uncommandable && !e.paused && !e.hidden && (!e.rootTicks || c.action === 'cancel' || c.action === 'stop'),
     )
     const p = Number.isFinite(c.x) && Number.isFinite(c.y) ? {x: c.x!, y: c.y!} : undefined
 
+    if (!selected.length) return
+    if (w.rules && !c.append && !c.ability?.startsWith('hero:') &&
+        !['train','research','rally'].includes(c.action)) {
+      for (const e of selected) {
+        w.heroes.interrupt(e)
+        if (e.rootTicks && (c.action === 'stop' || c.action === 'cancel')) {
+          e.rootTicks = e.spellTicks = 0
+          e.spellAnim = undefined
+        }
+        if (c.ability === 'auto_repair' || c.ability === 'prefer_air') continue
+        if (e.shadowHold) e.fieldCloakTicks = 0
+        e.shadowHold = false
+        e.shadowTicks = 0
+      }
+    }
+    if (w.rules && c.action === 'ability') {
+      if (c.ability === 'prefer_air') {
+        const first = selected.find(e=>e.kind==='wc3_ugar')
+        if (!first) return
+        const enabled = !first.preferAir
+        for (const unit of selected) if (unit.kind === 'wc3_ugar') unit.preferAir = enabled
+        return
+      }
+      if (c.ability === 'auto_repair') {
+        const enabled = !selected[0].autoRepair
+        for (const worker of selected) if (isWc3Kind(worker.kind) && WC3_UNIT_SPECS[worker.kind].worker) worker.autoRepair = enabled
+        return
+      }
+      if (c.ability === 'back_to_work') {
+        for (const hall of selected) ringBell(w,hall,false)
+        return
+      }
+      if (c.ability === 'battle_stations') {
+        for (const host of selected) this.unloadingBurrows.delete(host)
+        if (!selected.map(a=>battleStations(w,a)).some(Boolean)) this.fail(team,'附近没有可入驻的苦工或地洞已满')
+        return
+      }
+      if (c.ability === 'hero:cast:Aent') {
+        const tree = selected.find(e=>isLifeTree(e.kind))
+        const target = w.find(c.target) ?? p
+        if (!target || !tree || !entangleMine(w,tree,target)) this.fail(team,'请选择扎根的生命之树附近可见、未被占用的矿洞')
+        return
+      }
+      if (c.ability === 'wisp_release' && selected[0].kind === 'wc3_egol') {
+        releaseWisps(w,selected[0])
+        return
+      }
+      if (c.ability?.startsWith('evolve:')) {
+        const next=c.ability.slice(7) as Kind
+        if (!evolve(w,selected[0],next)) {
+          const blocked=isWc3Kind(next) && !selected[0].uprooted && !canEvolveHere(w,selected[0],next)
+          this.fail(team, blocked ? '升级所需的建筑空间被占用' : '升级需要空闲的建筑、足够资源和前置科技')
+        }
+        return
+      }
+      if (c.ability === 'ancient_root') {
+        if (!rootAncient(w, selected[0])) this.fail(team,'古树正忙或当前位置不能扎根')
+        return
+      }
+      if (c.ability === 'burrow_exit' && selected[0].kind === 'wc3_otrb') {
+        for (const host of selected) if (host.kind === 'wc3_otrb') {
+          standDown(w,host)
+          this.unloadAllCargo(host)
+        }
+        return
+      }
+      if (w.heroes.issue(c,team)) return
+    }
     if (c.action === 'train' && c.kind) { this.enqueueTrain(selected, c.kind, team); return }
     if (c.action === 'research' && c.upgrade) { this.startResearch(selected, c.upgrade, team); return }
     if (c.action === 'build' && c.kind && p) { this.reserveBuild(selected, c.kind, p, team, !!c.append); return }
-    if (c.action === 'ability' && c.ability) { this.useAbility(selected, c.ability, p, c.target, team); return }
+    if (c.action === 'ability' && c.ability) {
+      const casters = w.rules ? selected.filter(a => !w.heroes.silenced(a) && !w.heroes.stunned(a)) : selected
+      if (casters.length) this.useAbility(casters,c.ability,p,c.target,team)
+      return
+    }
     if (c.action === 'halt_build') {
       for (const e of selected) {
-        if (e.kind !== 'sc2_scv' || e.order?.action !== 'build') continue
+        if ((e.kind !== 'sc2_scv' && e.kind !== 'wc3_hpea') || e.order?.action !== 'build') continue
         this.detachOrReleaseBuildSite(e)
         e.finish(true)
       }
@@ -412,7 +514,7 @@ export class Sc2Engine {
           u.finish(true)
         }
         u.route.reset()
-        u.enqueue({action: 'return_cargo'})
+        u.enqueue({action:'return_cargo',target:c.target})
       }
       return
     }
@@ -444,14 +546,17 @@ export class Sc2Engine {
     const units = selected.filter(e => e.mobile || ((c.action === 'attack' || c.action === 'stop') && canStaticFight(e)))
     if (!units.length) return
 
-    if (c.action === 'heal') return orderHeal(units, w.find(c.target), c.append)
+    if (c.action === 'heal') return orderHeal(units, w.find(c.target), c.append,w)
 
     if (c.action === 'repair' && c.target !== undefined) {
       const tgt = w.find(c.target)
-      if (!tgt || tgt.team !== team) return
+      if (!tgt || !(w.rules ? w.isAlly(tgt.team,team) : tgt.team === team)) return
       for (const u of units) {
-        if (u.kind !== 'sc2_scv' && u.kind !== 'sc2_mule') continue
-        if (!c.append) u.finish(true)
+        if (!canRepairKind(u.kind,tgt.kind) || u === tgt || !tgt.ready || tgt.hp >= tgt.maxHp) continue
+        if (!c.append) {
+          if (u.order?.action === 'build') this.detachOrReleaseBuildSite(u)
+          u.finish(true)
+        }
         u.enqueue({action: 'repair', target: tgt.id})
       }
       return
@@ -465,6 +570,7 @@ export class Sc2Engine {
         for (const u of units) {
           if (u === tgt || u.flying) continue
           if (tgt.kind === 'sc2_bunker' && !this.isBunkerInfantry(u.kind)) continue
+          if (tgt.kind === 'wc3_otrb' && u.kind !== 'wc3_opeo') continue
           u.ghost?.pack()
           if (!c.append) u.finish(true)
           u.enqueue({action: 'load', target: tgt.id})
@@ -476,6 +582,31 @@ export class Sc2Engine {
     if (c.action === 'harvest') {
       const tgt = w.find(c.target)
       if (!tgt) return
+      if (w.rules && (tgt.resource || isGasExtractorKind(tgt.kind))) {
+        let assigned = false
+        for (const u of units) {
+          const mine = wispOrder(w,u,tgt)
+          if (!mine || !canMine(w,u,mine)) continue
+          assigned = true
+          if (!c.append && u.order?.action === 'build') this.detachOrReleaseBuildSite(u)
+          this.assignHarvest(u,mine,!!c.append)
+        }
+        if (!assigned && units.some(u=>u.harvester)) {
+          const unharvestableTree = tgt.resource?.role === 'none' || (tgt.resource?.appearance === 'tree' && w.rules !== 'warcraft')
+          const hint = unharvestableTree ? '星际规则下树木不产资源，请采集晶矿簇或瓦斯' :
+            units.some(u=>u.kind === 'wc3_ewsp') ? '先在矿洞旁扎根生命之树，缠绕后派小精灵进矿' :
+            tgt.kind === 'sc2_mineral' ? '请派食尸鬼采集木材' : '请先在矿洞上建造本族采集设施'
+          this.fail(team,hint)
+        }
+        return
+      }
+      if (w.rules && tgt.team === team && !tgt.ready && isWc3Kind(tgt.kind) && WC3_UNIT_SPECS[tgt.kind].race === 'wc_human') {
+        for (const u of units) if (u.kind === 'wc3_hpea') {
+          if (!c.append) u.finish(true)
+          u.enqueue({action:'build', target:tgt.id})
+        }
+        return
+      }
       // Right-clicking an unfinished friendly Terran building with SCVs resumes construction!
       if (tgt.team === team && !tgt.ready && !tgt.mobile && sc2RaceForKind(tgt.kind) === 'terran') {
         if (tgt.kind === 'sc2_tech_lab' || tgt.kind === 'sc2_reactor') return
@@ -507,7 +638,8 @@ export class Sc2Engine {
 
     if (c.action === 'attack') {
       const tgt = w.find(c.target)
-      if (!tgt || !w.canTarget(team, tgt)) return
+      if (!tgt || (!w.canTarget(team,tgt) &&
+          !(w.rules && w.sees(team,tgt) && units.some(a=>canAttackTree(a,tgt,w.upgrades[team]))))) return
     }
     if ((c.action === 'move' || c.action === 'advance' || c.action === 'patrol') && !p) return
 
@@ -557,10 +689,15 @@ export class Sc2Engine {
 
   // --- Production, Larva Morphs, Warp-Ins & Add-ons ---
   enqueueTrain(producers: readonly Actor[], kind: Kind, team: number): boolean {
+    if (this.world.rules) kind = wcTrainedKind(kind,this.world.upgrades[team])
+    if (!Object.hasOwn(D,kind) || !this.world.heroes.canTrain(team,kind)) return this.fail(team,'该英雄已招募或当前科技等级不足')
+    if ((isWc3Kind(kind) || isScHeroKind(kind)) && !this.world.rules) return false
+    if ((isScHeroKind(kind) || isWc3Kind(kind) && WC3_UNIT_SPECS[kind].hero) && this.world.rules !== 'warcraft') return false
     const roster = this.world.rosterFor(team)
     const owned = this.ownedReadyKinds(team)
-    const gasCost = D[kind].gas ?? (kind === 'firebat' ? 25 : 0)
-    const minCost = D[kind].cost
+    const freeHero = this.world.rules === 'warcraft' && isHero(kind) && !this.world.heroes.hasHero(team)
+    const gasCost = freeHero ? 0 : trainingGas(kind,this.world.rules)
+    const minCost = freeHero ? 0 : trainingCost(kind,this.world.rules)
     const freeTech = team === 0 && this.world.cheats.freeTech
     const ignoreSupply = team === 0 && this.world.cheats.ignoreSupply
     const fastBuild = team === 0 && this.world.cheats.fastBuild
@@ -572,7 +709,8 @@ export class Sc2Engine {
     }
 
     // 1. Zerg Larva -> Egg -> Unit Morph (Zergling spawns 2 per Larva!)
-    if (isSc2ZergKind(kind) && kind !== 'sc2_queen') {
+    if (isSc2ZergKind(kind) && !isScHeroKind(kind) && kind !== 'sc2_queen') {
+      if (this.world.rules && !sc2TrainList('sc2_larva').some(t=>t.kind===kind)) return false
       let larva = producers.find(e => e.kind === 'sc2_larva' && e.hp > 0 && !e.morphTarget)
       if (!larva) {
         const hatches = producers.filter(
@@ -587,8 +725,8 @@ export class Sc2Engine {
       }
       if (!larva) return this.fail(team, '缺少可用幼虫，请等待自动孵化或使用虫后孵化幼虫')
 
-      const spawnCount = kind === 'sc2_zergling' ? 2 : 1
-      const popNeed = Math.ceil(D[kind].pop * spawnCount)
+      const spawnCount = trainingCount(kind)
+      const popNeed = Math.ceil(trainingFood(kind))
       const {pop, cap} = this.world.population(team)
       if (!ignoreSupply && popNeed > 0 && pop + popNeed > cap) return this.fail(team, '补给不足，请孵化王虫')
       if (this.world.money[team] < minCost) return this.fail(team, '晶矿不足')
@@ -597,12 +735,11 @@ export class Sc2Engine {
       this.world.money[team] -= minCost
       this.world.gas[team] -= gasCost
       larva.finish(true)
-      larva.morphKind('sc2_egg')
-      this.world.sc2Data.rebindMorphedActor(larva)
+      this.world.sc2Data.morph(larva,'sc2_egg')
       larva.eggTarget = kind
       larva.eggCount = spawnCount
       larva.morphTarget = kind
-      const rawEggTicks = Math.max(20, Math.round(D[kind].time * HZ))
+      const rawEggTicks = Math.max(20, Math.round(trainingSeconds(kind,this.world.rules) * HZ))
       larva.morphTicks = larva.morphTotal = fastBuild ? Math.max(2, Math.round(rawEggTicks / 20)) : rawEggTicks
       return true
     }
@@ -639,11 +776,12 @@ export class Sc2Engine {
     }
 
     const validSites = producers.filter(e => {
-      if (!e.ready || e.flying || !e.factory || e.morphTarget || e.kind === 'sc2_warpgate') return false
+      if (!e.ready || e.rootTicks || e.uprooted || e.flying || !e.factory || e.revival || e.morphTarget || e.kind === 'sc2_warpgate') return false
       if (isSc2ProtossKind(e.kind) && e.kind !== 'sc2_nexus' && !isInSc2PowerMatrix(e, this.world.actors, team)) {
         return false
       }
-      const list = sc2TrainList(e.kind, roster, this.world.campaignEnabledTech)
+      if (isWc3Kind(e.kind) && (e.researchJob || e.unsummoning)) return false
+      const list = sc2TrainList(e.kind, roster, this.world.campaignEnabledTech,this.world.upgrades[team])
       if (!list.some(item => item.kind === kind)) return false
       if (!freeTech && isSc2Kind(kind) && SC2_TERRAN_STATS[kind].needsTechLab && !this.hasReadyTechLab(e)) return false
       return !e.factory.full
@@ -667,7 +805,7 @@ export class Sc2Engine {
     }
 
     const {pop, cap} = this.world.population(team)
-    const supplyHint = isSc2ProtossKind(kind) ? '水晶塔' : isSc2ZergKind(kind) ? '王虫' : '补给站'
+    const supplyHint = isWc3Kind(kind) ? '人口建筑' : isSc2ProtossKind(kind) ? '水晶塔' : isSc2ZergKind(kind) ? '王虫' : '补给站'
     if (!ignoreSupply && pop + D[kind].pop > cap) return this.fail(team, '补给不足，请建造' + supplyHint)
     if (this.world.money[team] < minCost) return this.fail(team, '晶矿不足')
     if (this.world.gas[team] < gasCost) return this.fail(team, '高能瓦斯不足')
@@ -675,6 +813,7 @@ export class Sc2Engine {
     this.world.money[team] -= minCost
     this.world.gas[team] -= gasCost
     site.factory!.enqueue(kind)
+    if (freeHero) site.freeRecruit = kind
     return true
   }
 
@@ -689,11 +828,8 @@ export class Sc2Engine {
     const freeTech = team === 0 && this.world.cheats.freeTech
     const completed = this.world.upgrades[team]
     if (completed.has(upgradeId)) return this.fail(team, '该升级已完成')
-    if (!freeTech && up.prereqUpgrade && !completed.has(up.prereqUpgrade)) return this.fail(team, '需先完成上一级升级')
-    const owned = this.ownedReadyKinds(team)
-    if (!freeTech && up.prereqBuilding && !sc2PrereqMet([up.prereqBuilding], owned)) {
-      return this.fail(team, '需要建造 ' + D[up.prereqBuilding].name)
-    }
+    const missing = missingResearch(up,this.ownedReadyKinds(team),completed)
+    if (!freeTech && missing) return this.fail(team,missing)
     // Prevent duplicate research across buildings
     if (this.world.actors.some(a => a.team === team && a.hp > 0 && a.researchJob === upgradeId)) {
       return this.fail(team, '该科技正在研发中')
@@ -702,7 +838,8 @@ export class Sc2Engine {
     // Can initiate research from any race's matching tech building OR via an attached Terran Tech Lab
     let researcher: Actor | undefined
     for (const b of buildings) {
-      if (!b.ready || b.flying || b.morphTarget) continue
+      if (!b.ready || b.rootTicks || b.uprooted || b.flying || b.revival || b.morphTarget) continue
+      if (isWc3Kind(b.kind) && (b.unsummoning || b.factory?.jobs.length)) continue
       if (isSc2ProtossKind(b.kind) && b.kind !== 'sc2_nexus' && !isInSc2PowerMatrix(b, this.world.actors, team)) continue
       const parentKind = b.parentId !== undefined ? this.world.find(b.parentId)?.kind : undefined
       if (!b.researchJob && sc2ResearchList(b.kind, parentKind, completed, roster, this.world.marauderKit).some(r => r.id === upgradeId)) {
@@ -731,8 +868,29 @@ export class Sc2Engine {
 
   // --- Construction ---
   reserveBuild(workers: readonly Actor[], kind: Kind, p: Pos, team: number, append = false): Actor | undefined {
-    const validWorkers = workers.filter(e => isSc2WorkerKind(e.kind))
-    if (!validWorkers.length) { this.fail(team, '需要选中工人单位（SCV / 工蜂 / 探机）'); return }
+    if (!Object.hasOwn(D,kind) || !D[kind]?.building) return
+    if ((isScFacilityKind(kind) && this.world.rules !== 'warcraft') || (isWc3Kind(kind) && !this.world.rules)) return
+    const validWorkers = workers.filter(e => {
+      if (!isSc2WorkerKind(e.kind)) return false
+      if (e.kind === 'wc3_ewsp') {
+        if (e.team !== team || e.hp <= 0 || e.damage >= e.hp + e.shields || e.garrisonId !== undefined) return false
+        // A Shift chain may use a second selected wisp, never reserve a
+        // second paid foundation for a wisp that will cease to exist.
+        if (append && (e.busy || e.orders.some(o=>o.action === 'build' && this.world.find(o.target)))) return false
+      }
+      if (!this.world.rules) return true
+      const race = sc2RaceForKind(e.kind)
+      return (['basic','advanced'] as const).some(page=>sc2BuildList(page,race,this.world.rules).some(b=>b.kind === kind))
+    })
+    if (isWc3Kind(kind) && WC3_UNIT_SPECS[kind].race === 'wc_undead' &&
+        !isTownHall(kind) && !isGasExtractorKind(kind) && !onBlight(this.world,p)) {
+      this.fail(team,'亡灵建筑需要荒芜之地')
+      return
+    }
+    if (!validWorkers.length) {
+      this.fail(team, workers.some(e=>e.kind==='wc3_ewsp') ? '每座建筑需要一只可用的小精灵' : '需要选中工人单位（SCV / 工蜂 / 探机）')
+      return
+    }
     const freeTech = team === 0 && this.world.cheats.freeTech
     const revealAll = team === 0 && this.world.cheats.mapRevealed
     const owned = this.ownedReadyKinds(team)
@@ -740,16 +898,16 @@ export class Sc2Engine {
       this.fail(team, '缺少前置建筑，无法建造 ' + D[kind].name)
       return
     }
-    const minCost = D[kind].cost
-    const gasCost = isSc2Kind(kind) ? SC2_TERRAN_STATS[kind].gas : 0
+    const minCost = trainingCost(kind,this.world.rules)
+    const gasCost = trainingGas(kind,this.world.rules)
     if (this.world.money[team] < minCost) { this.fail(team, '晶矿不足'); return }
     if (this.world.gas[team] < gasCost) { this.fail(team, '高能瓦斯不足'); return }
-    if (!siteAllowed(kind, p, this.world.actors, team, this.world.map, this.world.creep, revealAll, this.world.visionRemnants, this.world.allyTeamsOf(team))) {
+    if (!siteAllowed(kind, p, this.world.actors, team, this.world.map, this.world.creep, revealAll, this.world.visionRemnants, this.world.allyTeamsOf(team), this.world.blightZones, this.world.blight.initialized ? this.world.blight : undefined)) {
       if (isGasExtractorKind(kind)) {
-        this.fail(team, '瓦斯采集建筑必须建在可见的高能瓦斯泉上')
+        this.fail(team, kind==='wc3_ugol' ? '请选择有足够空间的可见空矿' : '瓦斯采集建筑必须建在可见的高能瓦斯泉上')
       } else if (isSc2ZergKind(kind) && kind !== 'sc2_hatchery' && !isOnSc2Creep(p, this.world.actors, this.world.creep)) {
         this.fail(team, '异虫建筑必须建造在菌毯范围内')
-      } else if (!isSc2ZergKind(kind) && !isGasExtractorKind(kind) && footprintTouchesSc2Creep(p, D[kind].r, this.world.actors, this.world.creep)) {
+      } else if (!isWc3Kind(kind) && !isSc2ZergKind(kind) && !isGasExtractorKind(kind) && footprintTouchesSc2Creep(p, D[kind].r, this.world.actors, this.world.creep)) {
         this.fail(team, '无法在异虫菌毯上建造建筑')
       } else if (isSc2ProtossKind(kind) && kind !== 'sc2_nexus' && kind !== 'sc2_pylon' && !isInSc2PowerMatrix(p, this.world.actors, team)) {
         this.fail(team, '星灵建筑必须放置在水晶塔灵能矩阵内')
@@ -780,12 +938,13 @@ export class Sc2Engine {
       site.hostGeyserId = hostGeyser.id
       site.geyserReserve = hostGeyser.geyserReserve
     }
-    if (builder.kind === 'sc2_scv') {
+    if (builder.kind === 'sc2_scv' || builder.kind === 'wc3_hpea' || builder.kind === 'wc3_ewsp') {
       site.builderId = builder.id
     }
     this.world.refresh()
 
-    if (!append) {
+    // Tree and mine channels have no return-cargo step to drain a queue.
+    if (!append || (builder.kind === 'wc3_ewsp' && builder.orders.length === 1 && builder.order?.action === 'harvest')) {
       if (builder.order?.action === 'build') this.detachOrReleaseBuildSite(builder)
       builder.finish(true)
     }
@@ -805,6 +964,12 @@ export class Sc2Engine {
   }
 
   onActorDestroyed(e: Actor): void {
+    if (e.sacrificeId !== undefined) leavePit(this.world,e,(u,p)=>this.movement.spawn(u.kind,u.team,p),true)
+    if (this.world.rules && (isLifeTree(e.kind) || e.kind === 'wc3_egol')) severRoots(this.world,e)
+    if (e.builderId && isWc3Kind(e.kind)) {
+      if (this.world.findAny(e.builderId)?.garrisonId === e.id) this.world.refresh()
+      this.releaseBuilder(e)
+    }
     if (isGasExtractorKind(e.kind)) {
       const host = this.world.findAny(e.hostGeyserId)
       if (host) host.geyserReserve = e.geyserReserve
@@ -820,7 +985,7 @@ export class Sc2Engine {
       }
       e.activeMinerId = undefined
     }
-    if (e.kind === 'sc2_scv' && e.order?.action === 'build') {
+    if ((e.kind === 'sc2_scv' || isWc3Kind(e.kind)) && e.order?.action === 'build') {
       this.detachOrReleaseBuildSite(e)
     }
     if (e.harvester) {
@@ -831,43 +996,52 @@ export class Sc2Engine {
   }
 
   scrap(site: Actor): void {
+    if (site.hp <= 0) return
+    if (site.kind === 'wc3_egol') severRoots(this.world,site)
+    if (site.started && isWc3Kind(site.kind) && D[site.kind].building)
+      this.world.emit('ready',site,undefined,'impact','wc_build_cancel')
     const refundRatio = site.started ? 0.75 : 1
-    this.world.money[site.team] += Math.floor(D[site.kind].cost * refundRatio)
-    if (isSc2Kind(site.kind)) {
-      this.world.gas[site.team] += Math.floor(SC2_TERRAN_STATS[site.kind].gas * refundRatio)
-    }
+    this.world.money[site.team] += Math.floor(trainingCost(site.kind,this.world.rules) * refundRatio)
+    this.world.gas[site.team] += Math.floor(trainingGas(site.kind,this.world.rules) * refundRatio)
     if (isGasExtractorKind(site.kind)) {
       const host = this.world.findAny(site.hostGeyserId)
       if (host) host.geyserReserve = site.geyserReserve
     }
+    const returnWisp = site.started && wispFoundation(site)
     const respawnDrone = site.started && isSc2ZergKind(site.kind) && D[site.kind].building && site.kind !== 'sc2_creep_tumor'
-    const dronePos = {x: site.x, y: site.y}
+    const foundation = {x: site.x, y: site.y}
     const team = site.team
     site.hp = 0
     this.world.actors = this.world.actors.filter(a => a.hp > 0)
-    if (respawnDrone) {
-      const pos = this.movement.spawn('sc2_drone', team, dronePos)
-      this.world.add('sc2_drone', team, pos)
+    // A cancelled building no longer blocks the returning wisp or peon.
+    if (isWc3Kind(site.kind)) {
+      this.world.refresh()
+      if (site.builderId) this.releaseBuilder(site)
     }
-    this.world.refresh()
+    if (returnWisp || respawnDrone) {
+      const kind = returnWisp ? 'wc3_ewsp' : 'sc2_drone'
+      const pos = this.movement.spawn(kind, team, foundation)
+      this.world.add(kind, team, pos)
+    }
+    if (!isWc3Kind(site.kind)) this.world.refresh()
   }
 
   cancelActor(e: Actor): void {
+    if (e.revival) { this.world.heroes.cancelRevival(e); return }
+    if (e.sacrificeId !== undefined) return leavePit(this.world,e,(u,p)=>this.movement.spawn(u.kind,u.team,p),true)
+    if (e.unsummoning) { e.unsummoning = 0; return }
     if (!e.ready) {
       this.scrap(e)
       return
     }
     if (e.kind === 'sc2_egg' && e.eggTarget) {
-      this.world.money[e.team] += Math.floor(D[e.eggTarget].cost * 0.75)
-      if (isSc2Kind(e.eggTarget)) {
-        this.world.gas[e.team] += Math.floor(SC2_TERRAN_STATS[e.eggTarget].gas * 0.75)
-      }
+      this.world.money[e.team] += Math.floor(trainingCost(e.eggTarget,this.world.rules) * 0.75)
+      this.world.gas[e.team] += Math.floor(trainingGas(e.eggTarget,this.world.rules) * 0.75)
       e.eggTarget = undefined
       e.eggCount = 1
       e.morphTarget = undefined
       e.morphTicks = e.morphTotal = 0
-      e.morphKind('sc2_larva')
-      this.world.sc2Data.rebindMorphedActor(e)
+      this.world.sc2Data.morph(e,'sc2_larva')
       return
     }
     if (e.morphTarget) {
@@ -877,9 +1051,13 @@ export class Sc2Engine {
           'sc2_baneling', 'sc2_ravager', 'sc2_lurker', 'sc2_overseer', 'sc2_brood_lord',
           'sc2_lair', 'sc2_hive', 'sc2_greater_spire',
         ])
-        if (paidMorphs.has(e.morphTarget)) {
-          this.world.money[e.team] += Math.floor(D[e.morphTarget].cost * 0.75)
-          this.world.gas[e.team] += Math.floor(SC2_TERRAN_STATS[e.morphTarget].gas * 0.75)
+        if (paidMorphs.has(e.morphTarget) || isWc3Kind(e.morphTarget)) {
+          const paid = wcEvolutionCost(e.kind,e.morphTarget,this.world.rules) ?? {
+            cost: trainingCost(e.morphTarget,this.world.rules),
+            gas: trainingGas(e.morphTarget,this.world.rules),
+          }
+          this.world.money[e.team] += Math.floor(paid.cost * 0.75)
+          this.world.gas[e.team] += Math.floor(paid.gas * 0.75)
         }
       }
       e.morphTarget = undefined
@@ -899,8 +1077,9 @@ export class Sc2Engine {
     if (e.factory) {
       const last = e.factory.cancel()
       if (last) {
-        this.world.money[e.team] += D[last].cost
-        this.world.gas[e.team] += D[last].gas ?? (last === 'firebat' ? 25 : 0)
+        if (e.freeRecruit === last) { e.freeRecruit = undefined; return }
+        this.world.money[e.team] += trainingCost(last,this.world.rules)
+        this.world.gas[e.team] += trainingGas(last,this.world.rules)
         return
       }
     }
@@ -924,10 +1103,11 @@ export class Sc2Engine {
     if (abilityId === 'ghost_deploy' || abilityId === 'ghost_pack') {
       return orderGhostPost(this.world, casters.filter(e => e.team === team), p, abilityId === 'ghost_pack')
     }
-    if (spec.targeting === 'unit') {
-      const target = this.world.find(targetId)
-      if (target && target.team !== team && this.world.isCustomGhost(target) && !this.world.canTarget(team, target)) return false
+    const target = spec.targeting === 'unit' ? this.world.find(targetId) : undefined
+    if (spec.targeting === 'unit' && this.world.rules && !casters.some(a=>scSpellTarget(this.world,a,abilityId,target))) {
+      return this.fail(team,'目标不可见或不符合该技能条件')
     }
+    if (target && !this.world.rules && target.team !== team && this.world.isCustomGhost(target) && !this.world.canTarget(team, target)) return false
     // Mixed selections may still contain an independently capable standing Ghost.
     if (casters.some(e => e.ghost)) casters = casters.filter(e => !e.ghost)
     if (!casters.length) return false
@@ -992,17 +1172,21 @@ export class Sc2Engine {
       }
     }
 
-    let distantGhost = false
+    let distantGhost = false, beyondReach = false
     for (const e of remainingCasters) {
       if (!e.ready) continue
       const cdLeft = e.abilityCds.get(abilityId) ?? 0
       if (!freeCast && cdLeft > 0) continue
       if (!freeCast && spec.energy && e.energy < spec.energy) continue
+      if (this.world.rules && !inAbilityReach(e,abilityId,spec.range,p,target)) {
+        beyondReach = true
+        continue
+      }
 
       switch (abilityId) {
         case 'stimpack': {
           if (e.kind !== 'sc2_firebat' && e.kind !== 'sc2_marauder') break
-          const hpCost = e.kind === 'sc2_marauder' ? 20 : 10
+          const hpCost = Math.round((e.kind === 'sc2_marauder' ? 20 : 10) * durability(e.kind, this.world.rules))
           if (!godMode && e.hp <= hpCost) break
           if (!godMode) e.hp -= hpCost
           e.stimTicks = Math.round(11 * HZ)
@@ -1015,18 +1199,19 @@ export class Sc2Engine {
           e.abilityCds.set(abilityId, 14 * HZ)
           e.spellAnim = 'Spell'; e.spellTicks = 12
           this.world.emit('shot', e, p, 'explosive', 'kd8', 56)
-          for (const foe of this.world.actors) {
-            if (foe.team === e.team || foe.team === 2 || foe.hp <= 0 || foe.flying || D[foe.kind].building || foe.garrisonId !== undefined) continue
-            const d = distance(p, foe)
-            if (d <= 56 + D[foe.kind].r) {
-              foe.accumulateDamage(12, 'explosive', 'blast')
-              if (foe.sc2Data?.cliffJumpTicks) foe.sc2Data.clearCliffJump()
-              const ang = detAtan2(foe.y - p.y, foe.x - p.x)
-              foe.x += detCos(ang) * 26
-              foe.y += detSin(ang) * 26
-              foe.ghost?.pack()
-              this.world.nav.constrain(foe)
-            }
+          const kd8Victims = this.world.actors.filter(foe =>
+            scAreaTarget(this.world,team,abilityId,foe) && foe.hp > 0 && !foe.flying &&
+            !D[foe.kind].building && foe.garrisonId === undefined && distance(p, foe) <= 56 + D[foe.kind].r,
+          )
+          const kd8Dmg = 12 * ruleAbilityScale(false, this.world.rules) * ruleAoeFactor(kd8Victims.length, this.world.rules)
+          for (const foe of kd8Victims) {
+            directImpact(this.world,e,foe,kd8Dmg,'explosive','blast')
+            if (foe.sc2Data?.cliffJumpTicks) foe.sc2Data.clearCliffJump()
+            const ang = detAtan2(foe.y - p.y, foe.x - p.x)
+            foe.x += detCos(ang) * 26
+            foe.y += detSin(ang) * 26
+            foe.ghost?.pack()
+            this.world.nav.constrain(foe)
           }
           fired = true
           break
@@ -1046,8 +1231,7 @@ export class Sc2Engine {
           e.angle = detAtan2(tgt.y - e.y, tgt.x - e.x)
           e.spellAnim = 'Spell A'; e.spellTicks = 14
           this.world.emit('shot', e, tgt, 'impact', 'snipe')
-          tgt.accumulateDamage(170, 'impact', 'silentkill')
-          this.world.emit('hit', tgt, undefined, 'impact')
+          directImpact(this.world,e,tgt,170 * ruleAbilityScale(false, this.world.rules),'impact','silentkill',true)
           fired = true
           break
         }
@@ -1062,11 +1246,12 @@ export class Sc2Engine {
           e.angle = detAtan2(p.y - e.y, p.x - e.x)
           e.spellAnim = 'Spell B'; e.spellTicks = 14
           this.world.emit('shot', e, p, 'explosive', 'emp', radius)
+          const shieldDrain = Math.round(100 * (this.world.rules === 'warcraft' ? 2.8 : 1))
           for (const foe of this.world.actors) {
-            if (foe.team === e.team || foe.team === 2 || foe.hp <= 0 || foe.garrisonId !== undefined) continue
+            if (!scAreaTarget(this.world,team,abilityId,foe) || foe.hp <= 0 || foe.garrisonId !== undefined) continue
             if (distance(p, foe) <= radius + D[foe.kind].r) {
               foe.energy = Math.max(0, foe.energy - 100)
-              foe.shields = Math.max(0, foe.shields - 100)
+              foe.shields = Math.max(0, foe.shields - shieldDrain)
               foe.outOfCombatTicks = 0
               if (!isSc2Kind(foe.kind) || !SC2_TERRAN_STATS[foe.kind].permanentCloak) {
                 foe.cloaked = false
@@ -1196,12 +1381,14 @@ export class Sc2Engine {
           e.energy -= 75
           e.spellAnim = 'Spell'; e.spellTicks = 14
           this.world.emit('shot', e, tgt, 'explosive', 'anti_armor', 64)
-          for (const foe of this.world.actors) {
-            if (foe.team === e.team || foe.team === 2 || foe.hp <= 0 || foe.garrisonId !== undefined) continue
-            if (distance(tgt, foe) <= 64 + D[foe.kind].r) {
-              foe.armorDebuffTicks = 15 * HZ
-              foe.accumulateDamage(5, 'explosive', 'blast')
-            }
+          const aamVictims = this.world.actors.filter(foe =>
+            scAreaTarget(this.world,team,abilityId,foe) && foe.hp > 0 && foe.garrisonId === undefined &&
+            distance(tgt, foe) <= 64 + D[foe.kind].r,
+          )
+          const aamDmg = 5 * ruleAbilityScale(false, this.world.rules) * ruleAoeFactor(aamVictims.length, this.world.rules)
+          for (const foe of aamVictims) {
+            foe.armorDebuffTicks = 15 * HZ
+            directImpact(this.world,e,foe,aamDmg,'explosive','blast')
           }
           fired = true
           break
@@ -1284,8 +1471,7 @@ export class Sc2Engine {
         }
         case 'lower_depot':
           if (e.kind === 'sc2_supply_depot') {
-            e.morphKind('sc2_supply_depot_lowered')
-            this.world.sc2Data.rebindMorphedActor(e)
+            this.world.sc2Data.morph(e,'sc2_supply_depot_lowered')
             this.world.refresh()
             fired = true
           }
@@ -1296,8 +1482,7 @@ export class Sc2Engine {
               u => u !== e && u.mobile && !u.flying && u.team !== e.team && distance(u, e) < D[u.kind].r + e.maxHp * 0 + 38,
             )
             if (blocked) { this.fail(team, '补给站上方有敌军阻挡'); break }
-            e.morphKind('sc2_supply_depot')
-            this.world.sc2Data.rebindMorphedActor(e)
+            this.world.sc2Data.morph(e,'sc2_supply_depot')
             this.world.refresh()
             fired = true
           }
@@ -1365,7 +1550,8 @@ export class Sc2Engine {
         }
         case 'repair_target': {
           const tgt = this.world.find(targetId)
-          if ((e.kind !== 'sc2_scv' && e.kind !== 'sc2_mule') || !tgt || tgt.team !== team) break
+          if ((e.kind !== 'sc2_scv' && e.kind !== 'sc2_mule') || !tgt ||
+              (this.world.rules ? !canRepairKind(e.kind,tgt.kind) : tgt.team !== team)) break
           e.finish(true)
           e.enqueue({action: 'repair', target: tgt.id})
           fired = true
@@ -1394,8 +1580,8 @@ export class Sc2Engine {
           const pair = targetMap[abilityId]
           if (!pair || e.kind !== pair[0] || e.morphTarget) break
           const nextKind = pair[1]
-          const mCost = D[nextKind].cost
-          const gCost = SC2_TERRAN_STATS[nextKind].gas
+          const mCost = trainingCost(nextKind,this.world.rules)
+          const gCost = trainingGas(nextKind,this.world.rules)
           const popDelta = Math.max(0, Math.ceil(D[nextKind].pop - D[e.kind].pop))
           const {pop, cap} = this.world.population(team)
           if (!ignoreSupply && popDelta > 0 && pop + popDelta > cap) {
@@ -1416,8 +1602,7 @@ export class Sc2Engine {
           if (e.kind === 'sc2_lurker' && !e.morphTarget) {
             e.finish(true)
             e.burrowed = true
-            e.morphKind('sc2_lurker_burrowed')
-            this.world.sc2Data.rebindMorphedActor(e)
+            this.world.sc2Data.morph(e,'sc2_lurker_burrowed')
             this.world.emit('ready', e, undefined, 'impact', 'burrow_down')
             fired = true
           }
@@ -1425,8 +1610,7 @@ export class Sc2Engine {
         case 'unburrow_lurker':
           if (e.kind === 'sc2_lurker_burrowed' && !e.morphTarget) {
             e.burrowed = false
-            e.morphKind('sc2_lurker')
-            this.world.sc2Data.rebindMorphedActor(e)
+            this.world.sc2Data.morph(e,'sc2_lurker')
             this.world.emit('ready', e, undefined, 'impact', 'burrow_up')
             fired = true
           }
@@ -1442,26 +1626,33 @@ export class Sc2Engine {
           ) {
             this.fail(team, '请选择己方孵化场 / 虫穴 / 虫巢'); break
           }
-          e.energy -= 25
-          e.spellAnim = 'Spell'; e.spellTicks = 16
-          if (tgt.injectTicks <= 0) {
-            tgt.injectTicks = Math.round(18 * HZ)
+          if (tgt.injectTicks>0) {
+            this.fail(team,'这座基地已有幼虫正在孵化')
+            break
           }
-          this.spawnLarvaeAround(tgt, 3)
+          if (distance(e,tgt) > (spec.range ?? 0)+D[e.kind].r+D[tgt.kind].r) {
+            beyondReach=true
+            break
+          }
+          if (!freeCast) e.energy -= 25
+          e.spellAnim = 'Spell'; e.spellTicks = 16
+          // One payment, one delivery. Natural larvae have their own clock.
+          tgt.injectTicks = 18 * HZ
           this.world.emit('ready', tgt, undefined, 'impact', 'queen_inject')
           fired = true
           break
         }
         case 'transfusion': {
           const tgt = this.world.find(targetId)
-          if (e.kind !== 'sc2_queen' || !tgt || tgt.team !== team || tgt.hp >= tgt.maxHp) break
+          if (e.kind !== 'sc2_queen' || !tgt || (!this.world.rules && tgt.team !== team) || tgt.hp >= tgt.maxHp) break
+          if (this.world.rules && D[tgt.kind].building && !isSc2ZergKind(tgt.kind)) break
           const attrs = isSc2Kind(tgt.kind) ? SC2_TERRAN_STATS[tgt.kind].attributes : ['Biological']
           if (!attrs.includes('Biological') && !isSc2ZergKind(tgt.kind)) {
             this.fail(team, '输血仅对生物单位与异虫建筑有效'); break
           }
           e.energy -= 50
           e.spellAnim = 'Spell'; e.spellTicks = 14
-          tgt.hp = Math.min(tgt.maxHp, tgt.hp + 125)
+          tgt.hp = Math.min(tgt.maxHp, tgt.hp + Math.round(125 * ruleAbilityScale(false, this.world.rules)))
           this.world.emit('shot', e, tgt, 'impact', 'heal')
           fired = true
           break
@@ -1578,13 +1769,15 @@ export class Sc2Engine {
           e.energy -= 75
           e.spellAnim = 'Spell'; e.spellTicks = 14
           this.world.emit('shot', e, p, 'explosive', 'acid_burst', 72)
-          for (const foe of this.world.actors) {
-            if (foe.team === e.team || foe.team === 2 || foe.hp <= 0 || D[foe.kind].building || foe.garrisonId !== undefined) continue
-            if (distance(p, foe) <= 72 + D[foe.kind].r) {
-              foe.slowTicks = Math.max(foe.slowTicks, 4 * HZ)
-              foe.empRevealTicks = Math.max(foe.empRevealTicks, 4 * HZ)
-              foe.accumulateDamage(30, 'explosive', 'disintegrate')
-            }
+          const fgVictims = this.world.actors.filter(foe =>
+            scAreaTarget(this.world,team,abilityId,foe) && foe.hp > 0 && !D[foe.kind].building &&
+            foe.garrisonId === undefined && distance(p, foe) <= 72 + D[foe.kind].r,
+          )
+          const fgDmg = 30 * ruleAbilityScale(false, this.world.rules) * ruleAoeFactor(fgVictims.length, this.world.rules)
+          for (const foe of fgVictims) {
+            foe.slowTicks = Math.max(foe.slowTicks, 4 * HZ)
+            foe.empRevealTicks = Math.max(foe.empRevealTicks, 4 * HZ)
+            directImpact(this.world,e,foe,fgDmg,'explosive','disintegrate',false,'poison')
           }
           fired = true
           break
@@ -1696,8 +1889,7 @@ export class Sc2Engine {
           const drained = tgt.energy
           tgt.energy = 0
           this.world.emit('shot', e, tgt, 'impact', 'psi_storm')
-          tgt.accumulateDamage(drained, 'impact', 'electrocute')
-          this.world.emit('hit', tgt, undefined, 'impact')
+          directImpact(this.world,e,tgt,drained,'impact','electrocute',true)
           fired = true
           break
         }
@@ -1725,27 +1917,43 @@ export class Sc2Engine {
         e.abilityCds.delete(abilityId)
       }
     }
+    if (beyondReach && !fired) return this.fail(team,'目标超出施法距离')
     if (distantGhost && !fired) return this.fail(team, '目标超出幽灵施法距离')
     return fired
   }
 
   unloadAllCargo(host: Actor): void {
     const ids = host.cargoIds.splice(0, host.cargoIds.length)
+    const burrow = host.kind === 'wc3_otrb'
+    if (burrow && host.hp <= 0) this.world.refresh()
     let unloaded = 0
     for (const cid of ids) {
       const passenger = this.world.findAny(cid)
       if (!passenger) continue
       const fly = passenger.kind === 'sc2_reaper' && this.world.spawnsFlying(passenger.kind, passenger.team)
-      const drop = fly
-        ? this.world.airSpawn(passenger.kind, host)
-        : this.movement.spawn(passenger.kind, passenger.team, {x: host.x, y: host.y + D[host.kind].r + 18})
+      const drop = burrow
+        ? host.hp > 0
+          ? buildingExit(this.world, host, passenger.kind, this.world.find(passenger.harvester?.mine), cid)
+          : this.movement.spawn(passenger.kind, passenger.team, point(host))
+        : fly
+          ? this.world.airSpawn(passenger.kind, host)
+          : this.movement.spawn(passenger.kind, passenger.team, {x: host.x, y: host.y + D[host.kind].r + 18})
+      if (!drop) {
+        host.cargoIds.push(cid)
+        continue
+      }
       passenger.garrisonId = undefined
       passenger.sc2Data?.pods?.stow()
       if (fly) passenger.liftReaper()
       passenger.x = drop.x
       passenger.y = drop.y
       passenger.route.reset()
+      if (host.kind === 'wc3_otrb') this.autoResumeWorkerHarvest(passenger)
       unloaded++
+    }
+    if (burrow) {
+      if (host.cargoIds.length) this.unloadingBurrows.add(host)
+      else this.unloadingBurrows.delete(host)
     }
     if (unloaded > 0) {
       const style = host.kind === 'sc2_overlord' || host.kind === 'sc2_overseer'
@@ -1757,7 +1965,13 @@ export class Sc2Engine {
 
   assignHarvest(worker: Actor, resource: Actor, append = false): void {
     if (!worker.harvester) return
+    if (this.world.rules && append && worker.order) {
+      worker.enqueue({action:'harvest',target:resource.id})
+      return
+    }
     if (!append) worker.finish(true)
+    if (this.world.rules) worker.harvester.lastSource=resource.kind==='sc2_mineral' ?
+      (resource.resource?.appearance==='tree' ? 'tree' : 'mineral') : 'deposit'
     worker.harvester.reset()
     worker.harvester.idleTicks = 0
     worker.harvester.activelyWorking = false
@@ -1767,6 +1981,12 @@ export class Sc2Engine {
   }
 
   private findSmartWorkResource(worker: Actor): Actor | undefined {
+    if (this.world.rules) {
+      const task = worker.harvester?.lastSource
+      const wc = this.world.rules==='warcraft'
+      const primary = task ? (task==='deposit')===wc : worker.kind!=='wc3_ugho' || !wc
+      return nearestResource(this.world,worker,worker.team,primary,task ? task==='tree' : undefined)
+    }
     const assignedTo = (resId: number) => this.world.actors.filter(
       w => w.team === worker.team && w.hp > 0 && w.id !== worker.id && isSc2WorkerKind(w.kind) &&
         ((w.order?.action === 'harvest' && w.order.target === resId) || w.harvester?.mine === resId || w.garrisonId === resId),
@@ -1778,7 +1998,7 @@ export class Sc2Engine {
 
     for (const base of bases) {
       const localMinerals = this.world.actors.filter(
-        m => (m.kind === 'sc2_mineral' || m.kind === 'ore') && m.hp > 0 && distance(m, base) <= 560,
+        m => (m.kind === 'sc2_mineral' || m.kind === 'ore') && m.resource?.role !== 'none' && m.hp > 0 && distance(m, base) <= 560,
       )
       const localGas = this.world.actors.filter(
         g => isGasExtractorKind(g.kind) && g.team === worker.team && g.hp > 0 && g.ready && g.geyserReserve > 0 && distance(g, base) <= 560,
@@ -1816,11 +2036,12 @@ export class Sc2Engine {
 
   private autoResumeWorkerHarvest(worker: Actor): boolean {
     const h = worker.harvester
-    if (!h || !isSc2WorkerKind(worker.kind) || worker.hp <= 0 || !worker.ready || worker.garrisonId !== undefined || worker.morphTarget) {
+    if (!h || (!isSc2WorkerKind(worker.kind) && worker.kind !== 'wc3_ugho') || worker.hp <= 0 || !worker.ready || worker.garrisonId !== undefined || worker.morphTarget) {
       return false
     }
     if ((h.cargo ?? 0) > 0 || h.gasCargo > 0) {
-      const hasBase = this.world.actors.some(a => a.team === worker.team && a.hp > 0 && a.ready && !a.flying && isTownHall(a.kind))
+      const hasBase = this.world.actorsForTeam(worker.team).some(a => a.ready && !a.flying && !a.uprooted &&
+        (isTownHall(a.kind) || (this.world.rules === 'warcraft' && h.gasCargo>0 && isLumberDepot(a.kind))))
       if (hasBase) {
         worker.route.reset()
         worker.enqueue({action: 'return_cargo'})
@@ -1829,12 +2050,16 @@ export class Sc2Engine {
     }
     if (h.mine !== undefined) {
       const prev = this.world.find(h.mine)
-      if (prev && (prev.kind === 'sc2_mineral' || prev.kind === 'ore') && prev.hp > 0) {
+      if (this.world.rules && prev && canMine(this.world,worker,prev)) {
+        this.assignHarvest(worker,prev)
+        return true
+      }
+      if (!this.world.rules && prev && (prev.kind === 'sc2_mineral' || prev.kind === 'ore') && prev.hp > 0) {
         const chosen = this.findBetterClusterMineral(worker, prev) ?? prev
         this.assignHarvest(worker, chosen)
         return true
       }
-      if (prev && isGasExtractorKind(prev.kind) && prev.team === worker.team && prev.ready && prev.geyserReserve > 0) {
+      if (!this.world.rules && prev && isGasExtractorKind(prev.kind) && prev.team === worker.team && prev.ready && prev.geyserReserve > 0) {
         const gasCount = this.world.actors.filter(
           w => w.team === worker.team && w.hp > 0 && w.id !== worker.id &&
             ((w.order?.action === 'harvest' && w.order.target === prev.id) || w.garrisonId === prev.id),
@@ -1855,7 +2080,7 @@ export class Sc2Engine {
     let best: Actor | undefined
     let bestD = Infinity
     for (const a of this.world.actors) {
-      if ((a.kind !== 'sc2_mineral' && a.kind !== 'ore') || a.hp <= 0) continue
+      if ((a.kind !== 'sc2_mineral' && a.kind !== 'ore') || a.resource?.role === 'none' || a.hp <= 0) continue
       const d = distance(from, a)
       if (d < bestD) { bestD = d; best = a }
     }
@@ -1871,12 +2096,14 @@ export class Sc2Engine {
       const z = this.zones[i]
       z.ticksLeft--
       if (z.kind === 'psi_storm') {
-        const dmgPerTick = 80 / Math.max(1, z.totalTicks)
-        for (const u of this.world.actors) {
-          if (u.hp <= 0 || u.team === 2 || D[u.kind].building || u.garrisonId !== undefined) continue
-          if (distance(z, u) <= z.r + D[u.kind].r * 0.5) {
-            u.accumulateDamage(dmgPerTick, 'explosive', 'electrocute')
-          }
+        const scZoneScale = ruleAbilityScale(false, this.world.rules)
+        const victims = this.world.actors.filter(u =>
+          u.hp > 0 && scAreaTarget(this.world,z.team,z.kind,u) && !D[u.kind].building &&
+          u.garrisonId === undefined && distance(z, u) <= z.r + D[u.kind].r * 0.5,
+        )
+        const dmgPerTick = (80 * scZoneScale * ruleAoeFactor(victims.length, this.world.rules)) / Math.max(1, z.totalTicks)
+        for (const u of victims) {
+          directImpact(this.world,z,u,dmgPerTick,'explosive','electrocute')
         }
         if (z.ticksLeft > 0 && z.ticksLeft % 9 === 0) {
           const anchor = this.world.actors.find(a => a.team === z.team && a.hp > 0)
@@ -1884,27 +2111,33 @@ export class Sc2Engine {
         }
       } else if (z.kind === 'blinding_cloud') {
         for (const u of this.world.actors) {
-          if (u.hp <= 0 || u.team === z.team || u.team === 2 || u.flying || D[u.kind].building || u.garrisonId !== undefined) continue
+          if (u.hp <= 0 || !scAreaTarget(this.world,z.team,z.kind,u) || u.flying || D[u.kind].building || u.garrisonId !== undefined) continue
           if (distance(z, u) <= z.r) u.slowTicks = Math.max(u.slowTicks, 4)
         }
       } else if (z.ticksLeft <= 0 && z.kind === 'corrosive_bile') {
+        const scZoneScale = ruleAbilityScale(false, this.world.rules)
         const anchor = this.world.actors.find(a => a.team === z.team && a.hp > 0)
         if (anchor) this.world.emit('ready', anchor, {x: z.x, y: z.y}, 'explosive', 'corrosive_bile_impact', z.r)
-        for (const u of this.world.actors) {
-          if (u.hp <= 0 || u.team === 2 || u.garrisonId !== undefined) continue
-          if (distance(z, u) <= z.r + D[u.kind].r * 0.5) {
-            u.accumulateDamage(60, 'explosive', 'disintegrate')
-          }
+        const victims = this.world.actors.filter(u =>
+          u.hp > 0 && scAreaTarget(this.world,z.team,z.kind,u) && u.garrisonId === undefined &&
+          distance(z, u) <= z.r + D[u.kind].r * 0.5,
+        )
+        const bileDmg = 60 * scZoneScale * ruleAoeFactor(victims.length, this.world.rules)
+        for (const u of victims) {
+          directImpact(this.world,z,u,bileDmg,'explosive','disintegrate',false,'poison')
         }
       } else if (z.ticksLeft <= 0 && z.kind === 'purification_nova') {
+        const scZoneScale = ruleAbilityScale(false, this.world.rules)
         const anchor = this.world.actors.find(a => a.team === z.team && a.hp > 0)
         if (anchor) this.world.emit('ready', anchor, {x: z.x, y: z.y}, 'explosive', 'psionic_shock', z.r)
-        for (const u of this.world.actors) {
-          if (u.hp <= 0 || u.team === 2 || u.flying || D[u.kind].building || u.garrisonId !== undefined) continue
-          if (distance(z, u) <= z.r + D[u.kind].r * 0.5) {
-            const dmg = 145 + (u.maxShields > 0 ? 55 : 0)
-            u.accumulateDamage(dmg, 'explosive', 'electrocute')
-          }
+        const victims = this.world.actors.filter(u =>
+          u.hp > 0 && scAreaTarget(this.world,z.team,z.kind,u) && !u.flying && !D[u.kind].building &&
+          u.garrisonId === undefined && distance(z, u) <= z.r + D[u.kind].r * 0.5,
+        )
+        const novaCap = ruleAoeFactor(victims.length, this.world.rules)
+        for (const u of victims) {
+          const dmg = (145 + (u.maxShields > 0 ? 55 : 0)) * scZoneScale * novaCap
+          directImpact(this.world,z,u,dmg,'explosive','electrocute')
         }
       }
       if (z.ticksLeft <= 0) this.zones.splice(i, 1)
@@ -1953,7 +2186,8 @@ export class Sc2Engine {
     }
 
     // Energy regeneration & cloak upkeep (Dark Templar / Observer / Creep Tumor permanentCloak costs 0 energy!)
-    if (e.maxEnergy > 0 && e.ready && !freeCast) {
+    // Heroes already regenerate from their attributes in HeroCombat.
+    if (e.maxEnergy > 0 && e.ready && !freeCast && !isWc3Kind(e.kind) && !e.hero) {
       const permCloak = isSc2Kind(e.kind) && Boolean(SC2_TERRAN_STATS[e.kind].permanentCloak)
       if (e.cloaked && !permCloak) {
         e.energy -= 1.1 / HZ
@@ -1964,6 +2198,26 @@ export class Sc2Engine {
       }
     }
 
+    if (this.world.rules) {
+      if (this.world.heroes.stunned(e)) return
+      if (this.world.heroes.preparing(e)) { stepFaction(this.world,e); return }
+      if (e.rootTicks) { stepRoot(this.world,e); return }
+      if ((e.militiaTicks || e.sacrificeId !== undefined || e.unsummoning || e.order?.action === 'ability') &&
+          stepFactionOrder(this.world,e,(p,r)=>this.moveActorTo(e,p,r),(u,p)=>this.movement.spawn(u.kind,u.team,p))) return
+      stepFaction(this.world,e)
+      if (e.shadowHold) return
+      if (e.autoRepair && (this.world.tick + e.id) % (HZ / 2) === 0 && e.ready &&
+          (!e.order || e.order.action === 'hold' || (e.order.action === 'harvest' && !e.harvester?.inEntangledMine)) &&
+          e.harvester && !e.harvester.cargo && !e.harvester.gasCargo) {
+        const target = this.world.actors.filter(a=>a !== e && a.ready && !a.unsummoning && a.hp < a.maxHp &&
+          a.garrisonId === undefined && !a.hidden && this.world.isAlly(a.team,e.team) && canRepairKind(e.kind,a.kind) &&
+          distance(e,a) <= 185 && this.world.sees(e.team,a)).sort((a,b)=>distance(a,e)-distance(b,e))[0]
+        if (target) {
+          e.finish(true)
+          e.enqueue({action:'repair',target:target.id})
+        }
+      }
+    }
     // Cast windups (Yamato Cannon / Tactical Jump)
     if (e.castAbility) {
       if (--e.castTicks <= 0) {
@@ -1971,10 +2225,9 @@ export class Sc2Engine {
         e.castAbility = undefined
         if (ab === 'yamato_cannon') {
           const tgt = this.world.find(e.castTargetId)
-          if (tgt) {
+          if (tgt && (!this.world.rules || scSpellTarget(this.world,e,ab,tgt))) {
             this.world.emit('shot', e, tgt, 'explosive', 'yamato')
-            tgt.accumulateDamage(240, 'explosive', 'blast')
-            this.world.emit('hit', tgt, undefined, 'explosive')
+            directImpact(this.world,e,tgt,240 * ruleAbilityScale(false, this.world.rules),'explosive','blast',true)
           }
         } else if (ab === 'tactical_jump' && e.castPoint) {
           this.world.emit('ready', e, undefined, 'impact', 'jump')
@@ -1991,11 +2244,19 @@ export class Sc2Engine {
     // - Zerg buildings self-morph once Drone consumes itself (started = true)
     // - Protoss buildings & WarpGate units self-warp once Probe / WarpGate places warp beacon (started = true)
     if (!e.ready) {
-      if (e.kind === 'sc2_tech_lab' || e.kind === 'sc2_reactor') {
+      if (!e.started && wispFoundation(e)) {
+        // A queued order can be replaced before it becomes the active one.
+        // A paid blueprint without its owner must not survive that change.
+        if (!this.reservedWisp(e)) this.scrap(e)
+      } else if (e.kind === 'sc2_tech_lab' || e.kind === 'sc2_reactor') {
         const parent = this.world.find(e.parentId)
         if (parent && parent.ready && !parent.flying) {
           this.advanceBuild(e)
         }
+      } else if (e.kind === 'wc3_egol' && e.started) {
+        this.advanceBuild(e,entangleTicks / HZ)
+      } else if (e.started && isWc3Kind(e.kind) && WC3_UNIT_SPECS[e.kind].race !== 'wc_human') {
+        this.advanceBuild(e)
       } else if (e.started && (isSc2ZergKind(e.kind) || isSc2ProtossKind(e.kind))) {
         const fastWarpUnit = !D[e.kind].building
         this.advanceBuild(e, fastWarpUnit ? 3.6 : undefined)
@@ -2003,11 +2264,36 @@ export class Sc2Engine {
       return
     }
 
+    // A completed building keeps its peon sheltered until an exit opens.
+    if (e.builderId !== undefined && isWc3Kind(e.kind)) this.releaseBuilder(e)
+    if (e.kind === 'wc3_otrb' && this.unloadingBurrows.has(e)) this.unloadAllCargo(e)
+
+    // Bases continue producing larvae while the same structure upgrades.
+    // Only finished foundations reach here. Production queues stay separate.
+    // Zerg Hatchery / Lair / Hive automatic Larva spawning (up to 3 natural Larva every 11s + Queen inject pop)
+    if (e.kind === 'sc2_hatchery' || e.kind === 'sc2_lair' || e.kind === 'sc2_hive') {
+      if (e.injectTicks > 0 && --e.injectTicks <= 0) {
+        this.spawnLarvaeAround(e, 3)
+      }
+      if (--e.larvaTicks <= 0) {
+        e.larvaTicks = 11 * HZ
+        const nearbyLarvae = this.world.actors.filter(
+          a => a.team === e.team && a.kind === 'sc2_larva' && a.hp > 0 && distance(a, e) < 240,
+        ).length
+        if (nearbyLarvae < 3) this.spawnLarvaeAround(e, 1)
+      }
+    }
+
     // Active morphs (Orbital, Planetary, Siege, Viking, Hellbat, Liberator, Zerg Egg -> Unit, Baneling/Ravager/Lurker/BroodLord/Lair/Hive, WarpGate/Archon)
     if (e.morphTarget) {
       e.morphTicks -= fastMult
       if (e.morphTicks <= 0) {
         const next = e.morphTarget
+        if (!this.prepareEvolution(e, next)) {
+          if (e.morphTicks > -fastMult) this.fail(e.team,'升级空间被占用，清空后自动完成')
+          e.morphTicks = 0
+          return
+        }
         const wasEgg = e.kind === 'sc2_egg'
         const wasMobile = e.mobile
         const extraCount = wasEgg ? Math.max(1, e.eggCount) - 1 : 0
@@ -2015,8 +2301,11 @@ export class Sc2Engine {
         e.morphTotal = 0
         e.eggTarget = undefined
         e.eggCount = 1
-        e.morphKind(next)
-        this.world.sc2Data.rebindMorphedActor(e)
+        this.world.sc2Data.morph(e,next)
+        if (this.world.rules) {
+          if (!e.sc2Data) adjustVitals(e,this.world.rules)
+          this.world.updateSight(e)
+        }
         if (wasEgg || next === 'sc2_archon') {
           e.hp = e.maxHp
           e.shields = e.maxShields
@@ -2032,23 +2321,9 @@ export class Sc2Engine {
         }
         if (!wasMobile || !e.mobile) this.world.refresh()
         else if (!e.flying) this.world.nav.constrain(e, obstaclePaddingFor(e))
-        this.world.emit('ready', e)
+        this.world.emit('ready', e,undefined,'impact',isWc3Kind(e.kind) && D[e.kind].building?'wc_upgrade':undefined)
       }
       return
-    }
-
-    // Zerg Hatchery / Lair / Hive automatic Larva spawning (up to 3 natural Larva every 11s + Queen inject pop)
-    if (e.kind === 'sc2_hatchery' || e.kind === 'sc2_lair' || e.kind === 'sc2_hive') {
-      if (e.injectTicks > 0 && --e.injectTicks <= 0) {
-        this.spawnLarvaeAround(e, 3)
-      }
-      if (--e.larvaTicks <= 0) {
-        e.larvaTicks = 11 * HZ
-        const nearbyLarvae = this.world.actors.filter(
-          a => a.team === e.team && a.kind === 'sc2_larva' && a.hp > 0 && distance(a, e) < 240,
-        ).length
-        if (nearbyLarvae < 3) this.spawnLarvaeAround(e, 1)
-      }
     }
 
     const powered = !isSc2ProtossKind(e.kind) || !D[e.kind].building ||
@@ -2121,7 +2396,7 @@ export class Sc2Engine {
           e.offCreepTicks = 0
         }
       }
-      if (isGasExtractorKind(e.kind) && e.ready) {
+      if (!this.world.rules && isGasExtractorKind(e.kind) && e.ready) {
         this.stepGasChamber(e)
       }
       if (e.factory && powered) this.produce(e, chronoRate * fastMult)
@@ -2164,7 +2439,7 @@ export class Sc2Engine {
           e.harvester.idleTicks = 0
           if (this.autoResumeWorkerHarvest(e)) return
         }
-      } else {
+      } else if (!this.world.rules || action !== 'harvest') {
         e.harvester.idleTicks = 0
       }
     }
@@ -2177,7 +2452,7 @@ export class Sc2Engine {
     }
     if (action === 'move' && !e.firebat) {
       const spd = (e.stimTicks > 0 ? 1.5 : 1) * (e.afterburnerTicks > 0 ? 1.7 : 1) * (e.slowTicks > 0 ? 0.5 : 1)
-      this.movement.moveToOrder(e, spd)
+      this.movement.moveToOrder(e, spd * e.speedBonus)
       return
     }
     if (e.kind === 'medic' || e.kind === 'sc2_camp_medic') return stepMedic(e, this.world, this.movement)
@@ -2223,6 +2498,7 @@ export class Sc2Engine {
       }
       return
     }
+    if (this.world.rules && (WC3_UPGRADES[upgradeId.split('_')[0]] || ['devotion','insight','march','moon_blessing'].includes(upgradeId))) return
     this.world.sc2Data.applyUpgrade(team, upgradeId)
   }
 
@@ -2350,8 +2626,12 @@ export class Sc2Engine {
     for (const a of this.world.actors.slice()) {
       if (a.team !== team || a.hp <= 0) continue
       if (!a.ready) {
-        if (!a.started) {
-          this.startFoundation(a, a)
+        if (!a.started && wispFoundation(a)) {
+          const worker = this.reservedWisp(a)
+          if (!worker) { this.scrap(a); continue }
+          if (!this.startFoundation(a, worker)) continue
+        } else if (!a.started) {
+          if (!this.startFoundation(a, a)) continue
           for (const w of this.world.actors) {
             if (w.team === team && w.hp > 0 && w.order?.action === 'build' && w.order.target === a.id) {
               if (w.kind === 'sc2_drone') {
@@ -2366,7 +2646,7 @@ export class Sc2Engine {
           }
         }
         a.build = 1
-        a.builderId = undefined
+        this.releaseBuilder(a)
         a.hp = a.maxHp
         if (a.maxShields > 0) a.shields = a.maxShields
         for (const w of this.world.actors) {
@@ -2386,6 +2666,10 @@ export class Sc2Engine {
       }
       if (a.morphTarget) {
         const next = a.morphTarget
+        if (!this.prepareEvolution(a, next)) {
+          a.morphTicks = 0
+          continue
+        }
         const wasEgg = a.kind === 'sc2_egg'
         const extraCount = wasEgg ? Math.max(1, a.eggCount) - 1 : 0
         a.morphTarget = undefined
@@ -2393,8 +2677,11 @@ export class Sc2Engine {
         a.morphTotal = 0
         a.eggTarget = undefined
         a.eggCount = 1
-        a.morphKind(next)
-        this.world.sc2Data.rebindMorphedActor(a)
+        this.world.sc2Data.morph(a,next)
+        if (this.world.rules) {
+          if (!a.sc2Data) adjustVitals(a,this.world.rules)
+          this.world.updateSight(a)
+        }
         if (wasEgg || next === 'sc2_archon') {
           a.hp = a.maxHp
           a.shields = a.maxShields
@@ -2408,13 +2695,14 @@ export class Sc2Engine {
             this.rallyHatchedZergUnit(twin)
           }
         }
-        refreshNeeded = true
+        if (isWc3Kind(next) && D[next].building) this.world.refresh()
+        else refreshNeeded = true
         count++
       }
       if (a.factory && (a.factory.jobs.length > 0 || a.factory.reactorJob)) {
         let guard = 0
         while ((a.factory.jobs.length > 0 || a.factory.reactorJob) && guard++ < 12) {
-          this.produce(a, 99999)
+          if (!this.produce(a, 99999)) break
           count++
         }
       }
@@ -2431,8 +2719,8 @@ export class Sc2Engine {
     if (unit.kind === 'sc2_drone') {
       if (rally) {
         const hitResource = this.world.actors.find(
-          a => a.hp > 0 && distance(a, rally) < 58 &&
-            (a.kind === 'sc2_mineral' || (isGasExtractorKind(a.kind) && a.team === unit.team && a.ready)),
+          a => a.hp > 0 && a.resource?.role !== 'none' && distance(a, rally) < 58 &&
+            (this.world.rules ? canMine(this.world, unit, a) : (a.kind === 'sc2_mineral' || (isGasExtractorKind(a.kind) && a.team === unit.team && a.ready))),
         )
         if (hitResource) { this.assignHarvest(unit, hitResource); return }
       }
@@ -2447,13 +2735,20 @@ export class Sc2Engine {
   private advanceBuild(site: Actor, customDurationSec?: number): boolean {
     const prevBuild = site.build
     const fastMult = site.team === 0 && this.world.cheats.fastBuild ? 20 : 1
-    const durationTicks = Math.max(16, (customDurationSec ?? D[site.kind].time) * HZ)
+    const durationTicks = Math.max(16, (customDurationSec ?? trainingSeconds(site.kind,this.world.rules)) * HZ)
     site.build = Math.min(1, site.build + fastMult / durationTicks)
     site.hp = Math.min(site.maxHp, site.hp + site.maxHp * 0.90 * fastMult / durationTicks)
     if (site.maxShields > 0) {
       site.shields = Math.min(site.maxShields, site.shields + site.maxShields * 0.90 * fastMult / durationTicks)
     }
-    if (
+    const wcBuilding=isWc3Kind(site.kind) && D[site.kind].building
+    if(wcBuilding){
+      // Progress, not elapsed wall time, drives the pulse. A stalled human
+      // site and a cancelled queue cannot keep making hammering noises.
+      const beat=Math.round(HZ*1.25)
+      if(prevBuild>.01 && site.build>prevBuild && site.build<.999999 && (this.world.tick+site.id)%beat===0)
+        this.world.emit('ready',site,undefined,'impact','wc_build_loop')
+    }else if (
       D[site.kind].building && !isSc2ZergKind(site.kind) && !isSc2ProtossKind(site.kind) &&
       ((prevBuild < 0.34 && site.build >= 0.34) || (prevBuild < 0.68 && site.build >= 0.68))
     ) {
@@ -2461,21 +2756,92 @@ export class Sc2Engine {
     }
     if (site.build >= 0.999999) {
       site.build = 1
-      site.builderId = undefined
+      this.releaseBuilder(site)
       site.hp = Math.min(site.maxHp, Math.round(site.hp))
       if (site.maxShields > 0) site.shields = Math.min(site.maxShields, Math.round(site.shields))
-      const endStyle = D[site.kind].building
+      const endStyle = wcBuilding ? 'wc_build_end' : D[site.kind].building
         ? (isSc2ZergKind(site.kind) ? 'zerg_build_end' : isSc2ProtossKind(site.kind) ? 'protoss_build_end' : 'terran_build_end')
         : undefined
       this.world.emit('ready', site, undefined, 'impact', endStyle, D[site.kind].r)
+      if (this.world.rules && isLifeTree(site.kind)) entangleMine(this.world,site)
       this.world.campaignHooks?.onUnitConstructed?.(site)
       return true
     }
     return false
   }
 
-  private startFoundation(site: Actor, builder: Actor): void {
-    if (site.started) return
+  private reservedWisp(site: Actor): Actor | undefined {
+    const worker = this.world.find(site.builderId)
+    return worker?.kind === 'wc3_ewsp' && worker.team === site.team && worker.damage < worker.hp + worker.shields &&
+      worker.orders.some(o=>o.action === 'build' && o.target === site.id) ? worker : undefined
+  }
+
+  private mergeWisp(worker: Actor): void {
+    worker.finish(true)
+    worker.noKillCredit = true
+    worker.fatalDeathType = 'remove'
+    // Removal settles with the tick, including any temporary barrier.
+    worker.accumulateDamage(worker.hp + worker.shields + Math.max(0,worker.barrierHp) + 1, 'impact', 'remove')
+  }
+
+  private prepareEvolution(site: Actor, next: Kind): boolean {
+    if (!isWc3Kind(next) || !D[next].building) return true
+    return canEvolveHere(this.world, site, next) &&
+      (wallRadius(next) <= wallRadius(site.kind) || this.clearWcSite(site, next))
+  }
+
+  /** A foundation or expanding wall is one transaction. Reserve exits in
+   * actor order and roll back the whole group if any body has no free slot. */
+  private clearWcSite(site: Actor, kind: Kind, entering?: Actor): boolean {
+    const radius = wallRadius(kind)
+    const target = {kind, team: site.team, x: site.x, y: site.y}
+    const displaced = this.world.actors.filter(u =>
+      u !== entering && u !== site && u.hp > 0 && u.mobile && !u.flying && u.garrisonId === undefined &&
+      !u.sc2Data?.cliffJumpTicks && !u.harvester?.inEntangledMine &&
+      distance(site, u) < radius + Math.max(movingRadius(u), obstaclePaddingFor(u)))
+    if (!displaced.length) return true
+    if (displaced.some(u => u.uprooted && u.rootTicks)) return false
+    const pending = new Set(displaced)
+    const occupancy = {
+      nav: this.world.nav,
+      actors: this.world.actors.filter(u => u !== entering && !pending.has(u)),
+    }
+    const moved = new Map<Actor, Pos>()
+    for (const unit of displaced) {
+      const dest = buildingExit(occupancy, target, unit.kind, unit)
+      if (!dest) {
+        for (const [u, original] of moved) Object.assign(u, original)
+        return false
+      }
+      moved.set(unit, point(unit))
+      Object.assign(unit, dest)
+      occupancy.actors.push(unit)
+    }
+    for (const unit of displaced) unit.route.reset()
+    return true
+  }
+
+  private startFoundation(site: Actor, builder: Actor): boolean {
+    if (site.started) return true
+    if (isWc3Kind(site.kind)) {
+      const entering = builder.kind === 'wc3_ewsp' || builder.kind === 'wc3_opeo' ? builder : undefined
+      if (!this.clearWcSite(site, site.kind, entering)) return false
+      site.started = true
+      this.world.emit('ready',site,undefined,'impact','wc_build_start',D[site.kind].r)
+      if (builder.kind === 'wc3_opeo') {
+        builder.garrisonId = site.id
+        site.builderId = builder.id
+      }
+      this.world.refresh()
+      if (builder.kind === 'wc3_ewsp') {
+        // Refresh constrains every live ground actor. Complete the conversion
+        // inside the site, not at the projected navigation position.
+        builder.x = site.x
+        builder.y = site.y
+        this.mergeWisp(builder)
+      }
+      return true
+    }
     site.started = true
     const clearR = D[site.kind].r + 16
     for (const u of this.world.actors) {
@@ -2496,6 +2862,7 @@ export class Sc2Engine {
       }
     }
     this.world.refresh()
+    return true
   }
 
   private activeMineralWorker(mineral: Actor): Actor | undefined {
@@ -2515,7 +2882,7 @@ export class Sc2Engine {
 
   private findBetterClusterMineral(worker: Actor, busyMineral: Actor): Actor | undefined {
     const cluster = this.world.actors.filter(
-      m => m.kind === 'sc2_mineral' && m.hp > 0 && m.id !== busyMineral.id && distance(m, busyMineral) <= 225,
+      m => m.kind === 'sc2_mineral' && m.resource?.role !== 'none' && m.hp > 0 && m.id !== busyMineral.id && distance(m, busyMineral) <= 225,
     )
     if (!cluster.length) return undefined
     const assignedCount = (patchId: number) => this.world.actors.filter(
@@ -2594,17 +2961,34 @@ export class Sc2Engine {
     this.world.emit('ready', extractor, miner, 'impact', gasStyle, D[extractor.kind].r)
   }
 
-  private produce(building: Actor, rate = 1): void {
-    if (!building.factory) return
-    const finished = building.factory.stepWithReactor(this.hasReadyReactor(building), rate)
+  private produce(building: Actor, rate = 1): number {
+    const factory = building.factory
+    if (!factory || (!factory.jobs.length && !factory.reactorJob)) return 0
+    // WC buildings have one production slot. Check it before consuming the
+    // paid job, its supply reservation, or the first hero's free recruitment.
+    let exit: Pos | undefined
+    const waiting = factory.progress === 1
+    const toward = factory.rally ?? {x: this.world.nav.width / 2, y: this.world.nav.height / 2}
+    const canFinish = isWc3Kind(building.kind) ? (kind: Kind) => {
+      if (this.world.spawnsFlying(kind, building.team)) return true
+      exit = buildingExit(this.world, building, kind, toward)
+      if (!exit && !waiting) this.fail(building.team, D[building.kind].name + '出口受阻，清空后自动出兵')
+      return !!exit
+    } : undefined
+    const finished = factory.stepWithReactor(this.hasReadyReactor(building), rate, this.world.rules, canFinish)
     for (const unitKind of finished) {
-      const rally = building.factory.rally
-      const dir = rally ? detAtan2(rally.y - building.y, rally.x - building.x) : (building.team ? 2.5 : -0.64)
-      const r = D[building.kind].r + D[unitKind].r + 14
+      if (building.freeRecruit === unitKind) building.freeRecruit = undefined
+      const rally = factory.rally
+      const dir = rally
+        ? detAtan2(rally.y - building.y, rally.x - building.x)
+        : this.world.rules
+          ? detAtan2(this.world.nav.height / 2 - building.y, this.world.nav.width / 2 - building.x)
+          : (building.team ? 2.5 : -0.64)
+      const r = wallRadius(building.kind) + D[unitKind].r + 14
       const raw = {x: building.x + detCos(dir) * r, y: building.y + detSin(dir) * r}
-      const pos = this.world.spawnsFlying(unitKind, building.team)
+      const pos = exit ?? (this.world.spawnsFlying(unitKind, building.team)
         ? (unitKind === 'sc2_reaper' ? this.world.airSpawn(unitKind, raw) : raw)
-        : this.movement.spawn(unitKind, building.team, raw)
+        : this.movement.spawn(unitKind, building.team, raw))
       const unit = this.world.add(unitKind, building.team, pos)
       unit.angle = dir
       this.world.emit('ready', unit)
@@ -2614,13 +2998,20 @@ export class Sc2Engine {
         if (rally) {
           const hitResource = this.world.actors.find(
             a => a.hp > 0 && distance(a, rally) < 58 &&
-              (a.kind === 'sc2_mineral' || (isGasExtractorKind(a.kind) && a.team === building.team && a.ready)),
+              (this.world.rules ? canMine(this.world,unit,a) :
+                a.kind === 'sc2_mineral' || (isGasExtractorKind(a.kind) && a.team === building.team && a.ready)),
           )
-          if (hitResource) { this.assignHarvest(unit, hitResource); continue }
+          if (hitResource) {
+            const target = unitKind === 'wc3_ewsp' && hitResource.kind === 'wc3_egol' &&
+              this.world.actorsForTeam(unit.team).filter(a=>a.order?.action==='harvest' && a.order.target===hitResource.id).length >= depositSlots(this.world.rules)
+              ? nearestResource(this.world,building,unit.team,this.world.rules!=='warcraft') : hitResource
+            if (target) this.assignHarvest(unit,target)
+            continue
+          }
           const dest = this.movement.rallySlot(unit.kind, unit.team, rally)
           unit.enqueue({action: 'move', x: dest.x, y: dest.y})
         } else {
-          const nearMin = this.nearestMineral(building)
+          const nearMin = this.world.rules ? nearestResource(this.world,building,unit.team,true) : this.nearestMineral(building)
           if (nearMin) this.assignHarvest(unit, nearMin)
         }
       } else if (rally) {
@@ -2628,12 +3019,36 @@ export class Sc2Engine {
         unit.enqueue({action: 'advance', x: dest.x, y: dest.y})
       }
     }
+    return finished.length
   }
 
   private moveActorTo(e: Actor, target: Pos, reach: number): boolean {
     return e.sc2Data
       ? this.world.sc2Data.physics.stepMoveTo(e, target, reach)
       : this.movement.go(e, target, reach)
+  }
+
+  private releaseBuilder(site: Actor): void {
+    const worker = this.world.findAny(site.builderId)
+    if (worker?.garrisonId !== site.id || !isWc3Kind(site.kind)) {
+      site.builderId = undefined
+      return
+    }
+    const hall = this.world.actorsForTeam(site.team).filter(a => a.hp > 0 && isTownHall(a.kind) && a !== site)
+      .sort((a, b) => distance(a, site) - distance(b, site))[0]
+    const toward = hall ?? {x: this.world.nav.width / 2, y: this.world.nav.height / 2}
+    // A destroyed foundation frees its own floor. No worker may stay bound
+    // to a building that is about to disappear.
+    const pos = site.hp <= 0
+      ? this.movement.spawn(worker.kind, worker.team, point(site))
+      : buildingExit(this.world, site, worker.kind, toward, worker.id)
+    if (!pos) return
+    worker.garrisonId = undefined
+    worker.route.reset()
+    worker.x = pos.x
+    worker.y = pos.y
+    site.builderId = undefined
+    if (!worker.order) this.autoResumeWorkerHarvest(worker)
   }
 
   private stepWorker(e: Actor): void {
@@ -2659,6 +3074,35 @@ export class Sc2Engine {
         return
       }
 
+      if (e.kind === 'wc3_ewsp' && isWispBuilding(site.kind)) {
+        if (site.started || site.team !== e.team || site.builderId !== e.id) { e.finish(); return }
+        if (e.damage >= e.hp + e.shields || !this.moveActorTo(e, site, 16)) return
+        this.startFoundation(site, e)
+        return
+      }
+      if (isWc3Kind(e.kind) && isWc3Kind(site.kind)) {
+        if (!this.moveActorTo(e, site, wallRadius(site.kind) + 26)) return
+        if (!this.startFoundation(site, e)) return
+        if (e.kind === 'wc3_hpea') {
+          harvest.activelyWorking = true
+          if (!site.builderId || this.world.find(site.builderId)?.order?.target !== site.id) site.builderId = e.id
+          const assisting = site.builderId !== e.id
+          const repair = WC3_ABILITIES.Ahrp.levelStats[0].data
+          const duration = trainingSeconds(site.kind,this.world.rules) / (assisting ? Number(repair.D) : 1)
+          if (assisting) {
+            const progress = Math.min(1-site.build,(e.team===0 && this.world.cheats.fastBuild ? 20 : 1)/(duration*HZ))
+            const fraction = progress * Number(repair.C) / Number(repair.D)
+            const gold = trainingCost(site.kind,this.world.rules)*fraction, lumber = trainingGas(site.kind,this.world.rules)*fraction
+            if (this.world.money[e.team] < gold || this.world.gas[e.team] < lumber) return
+            this.world.money[e.team] -= gold
+            this.world.gas[e.team] -= lumber
+          }
+          if (!this.advanceBuild(site,duration)) return
+        }
+        e.finish()
+        if (!e.order && e.garrisonId === undefined) this.autoResumeWorkerHarvest(e)
+        return
+      }
       if (e.kind === 'sc2_drone') {
         const droneReach = isGasExtractorKind(site.kind) ? D[site.kind].r + 22 : 16
         if (!this.moveActorTo(e, site, droneReach)) return
@@ -2737,23 +3181,26 @@ export class Sc2Engine {
     }
 
     // Deliver carried minerals or gas to nearest ready Town Hall (harvest return leg OR explicit return_cargo)
-    if (order.action === 'return_cargo' || (harvest.cargo ?? 0) > 0 || harvest.gasCargo > 0) {
+    if (harvest.chopping && !this.world.find(order.target)) harvest.reset()
+    if (order.action === 'return_cargo' || (harvest.cargo ?? 0) > 0 || (harvest.gasCargo > 0 && !harvest.chopping)) {
       if ((harvest.cargo ?? 0) <= 0 && harvest.gasCargo <= 0) {
         e.finish()
         return
       }
-      const bases = this.world.actors
-        .filter(a => a.team === e.team && a.ready && !a.flying && isTownHall(a.kind))
+      const lumber = this.world.rules === 'warcraft' && harvest.gasCargo > 0 && !harvest.cargo
+      const bases = this.world.actorsForTeam(e.team)
+        .filter(a => a.ready && !a.flying && !a.uprooted && !a.unsummoning &&
+          (isTownHall(a.kind) || (lumber && isLumberDepot(a.kind))))
         .sort((a, b) => distance(a, e) - distance(b, e))
-      const base = bases[0]
+      const base = (order.action === 'return_cargo' && bases.find(a=>a.id===order.target)) || bases[0]
       if (!base) return
-      if (this.moveActorTo(e, base, D[base.kind].r + 24)) {
+      if (this.moveActorTo(e, base, wallRadius(base.kind) + 24)) {
         if ((harvest.cargo ?? 0) > 0) {
-          this.world.money[e.team] += harvest.unload()
+          this.world.collect(e.team,harvest.unload(),0)
           this.world.campaignHooks?.onPlayerPropChanged?.(e.team, 'minerals')
         }
         if (harvest.gasCargo > 0) {
-          this.world.gas[e.team] += harvest.unloadGas()
+          this.world.collect(e.team,0,harvest.unloadGas())
           this.world.campaignHooks?.onPlayerPropChanged?.(e.team, 'gas')
         }
         e.route.reset()
@@ -2770,8 +3217,16 @@ export class Sc2Engine {
     // Gather from Mineral Field or Vespene Gas Building
     let target = this.world.find(order.target)
     if (!target) {
+      const lostTree = harvest.boundSource === 'tree'
       e.finish()
-      if (e.orders.length === 0) this.autoResumeWorkerHarvest(e)
+      if (!e.order) {
+        if (lostTree) reattachWisp(this.world,e)
+        else this.autoResumeWorkerHarvest(e)
+      }
+      return
+    }
+    if (this.world.rules) {
+      gatherCrossResource(this.world,e,target,(p,r)=>this.moveActorTo(e,p,r))
       return
     }
     if (isGasExtractorKind(target.kind)) {
@@ -2857,24 +3312,32 @@ export class Sc2Engine {
 
   private stepRepair(e: Actor): void {
     const tgt = this.world.find(e.order?.target)
-    if (!tgt || tgt.kind === 'medic' || tgt.team !== e.team || !tgt.ready || tgt.hp >= tgt.maxHp) {
+    if (!tgt || tgt.unsummoning || tgt.kind === 'medic' || !this.world.isAlly(tgt.team,e.team) || !tgt.ready || tgt.hp >= tgt.maxHp) {
       e.finish()
       if (e.orders.length === 0) this.autoResumeWorkerHarvest(e)
       return
     }
-    const attrs = isSc2Kind(tgt.kind) ? SC2_TERRAN_STATS[tgt.kind].attributes : ['Mechanical']
-    if (!attrs.includes('Mechanical')) {
+    if (!canRepairKind(e.kind,tgt.kind)) {
       e.finish()
       if (e.orders.length === 0) this.autoResumeWorkerHarvest(e)
       return
     }
-    if (!this.moveActorTo(e, tgt, D[tgt.kind].r + 24)) return
+    if (!this.moveActorTo(e, tgt, (tgt.uprooted ? movingRadius(tgt) : wallRadius(tgt.kind)) + 24)) return
     e.angle = e.hullAngle = detAtan2(tgt.y - e.y, tgt.x - e.x)
     if (e.harvester) e.harvester.activelyWorking = true
-    const heal = Math.min(tgt.maxHp - tgt.hp, 24 / HZ)
+    const restoring = isWc3Kind(e.kind)
+    const source = isWc3Kind(tgt.kind) ? WC3_UNIT_SPECS[tgt.kind] : undefined
+    const repair = WC3_ABILITIES[e.kind === 'wc3_uaco' ? 'Arst' : e.kind === 'wc3_hpea' ? 'Ahrp' :
+      e.kind === 'wc3_ewsp' ? 'Aren' : 'Arep'].levelStats[0].data
+    const seconds = source?.repairTime || D[tgt.kind].time
+    const rate = restoring
+      ? tgt.maxHp / (Number(repair.B) * Math.max(1,seconds))
+      : this.world.rules ? tgt.maxHp / Math.max(1, seconds) : 24
+    const heal = Math.min(tgt.maxHp - tgt.hp, rate / HZ)
     const frac = heal / Math.max(1, tgt.maxHp)
-    const mCost = D[tgt.kind].cost * 0.25 * frac
-    const gCost = (isSc2Kind(tgt.kind) ? SC2_TERRAN_STATS[tgt.kind].gas : 0) * 0.25 * frac
+    const repairCost = restoring ? Number(repair.A) : .25
+    const mCost = (source?.repairCost ?? D[tgt.kind].cost) * repairCost * frac
+    const gCost = (source?.repairLumber ?? D[tgt.kind].gas ?? 0) * repairCost * frac
     if (this.world.money[e.team] < mCost || this.world.gas[e.team] < gCost) {
       e.finish()
       if (e.orders.length === 0) this.autoResumeWorkerHarvest(e)
@@ -2883,7 +3346,11 @@ export class Sc2Engine {
     this.world.money[e.team] = Math.max(0, this.world.money[e.team] - mCost)
     this.world.gas[e.team] = Math.max(0, this.world.gas[e.team] - gCost)
     tgt.hp = Math.min(tgt.maxHp, tgt.hp + heal)
-    if (this.world.tick % 10 === 0) this.world.emit('mine', e, tgt, 'impact', 'scv_weld')
+    if (restoring) {
+      e.spellAnim = 'Work'
+      e.spellTicks = 8
+    }
+    if (this.world.tick % 10 === 0) this.world.emit('mine', e, tgt, 'impact', isWc3Kind(e.kind)?'wc_repair':restoring ? 'probe_mine' : 'scv_weld')
     if (tgt.hp >= tgt.maxHp) {
       e.finish()
       if (e.orders.length === 0) this.autoResumeWorkerHarvest(e)
@@ -2902,14 +3369,11 @@ export class Sc2Engine {
       return sum + (p ? cargoSize(p.kind) : 0)
     }, 0)
     const size = cargoSize(e.kind)
-    if (host.kind === 'sc2_bunker' ? host.cargoIds.length >= cap : used + size > cap) {
+    if ((host.kind === 'sc2_bunker' || host.kind === 'wc3_otrb') ? host.cargoIds.length >= cap : used + size > cap) {
       e.finish()
       return
     }
-    const reached = e.sc2Data
-      ? this.world.sc2Data.physics.stepMoveTo(e, host, D[host.kind].r + 26)
-      : this.movement.go(e, host, D[host.kind].r + 26)
-    if (!reached) return
+    if (!this.moveActorTo(e, host, wallRadius(host.kind) + 26)) return
     e.finish(true)
     e.sc2Data?.pods?.stow()
     e.garrisonId = host.id

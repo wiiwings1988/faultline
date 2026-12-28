@@ -17,6 +17,10 @@ const tracks: Record<Sc2Race | 'legacy', Track> = {
     bases: ['sc2_hatchery', 'sc2_lair', 'sc2_hive'], producer: 'sc2_larva', unit: 'sc2_zergling',
     worker: 'sc2_drone', supply: 'sc2_overlord', mineral: 'sc2_mineral', rig: 'sc2_extractor',
   },
+  wc_human: {bases:['wc3_htow','wc3_hkee','wc3_hcas'],producer:'wc3_hbar',unit:'wc3_hfoo',worker:'wc3_hpea',supply:'wc3_hhou',mineral:'sc2_mineral'},
+  wc_orc: {bases:['wc3_ogre','wc3_ostr','wc3_ofrt'],producer:'wc3_obar',unit:'wc3_ogru',worker:'wc3_opeo',supply:'wc3_otrb',mineral:'sc2_mineral'},
+  wc_undead: {bases:['wc3_unpl','wc3_unp1','wc3_unp2'],producer:'wc3_usep',unit:'wc3_ugho',worker:'wc3_uaco',supply:'wc3_uzig',mineral:'sc2_mineral'},
+  wc_nightelf: {bases:['wc3_etol','wc3_etoa','wc3_etoe'],producer:'wc3_eaom',unit:'wc3_earc',worker:'wc3_ewsp',supply:'wc3_emow',mineral:'sc2_mineral'},
   legacy: {bases: ['hq'], producer: 'bay', unit: 'striker', worker: 'worker', supply: 'relay', mineral: 'ore'},
 }
 

@@ -1,5 +1,7 @@
 # 地貌美术资产清单
 
+[七族整合版建筑照明](Faction-Building-Lights.md)记录灯位、状态和接入范围。六族常规建筑及形态 89 项，另有四项星灵与异虫跨族设施复用原型。
+
 2026-12-21 · 项目内现有地图统计与原创资产制作估算
 
 [原画、建模与拼接](production/README.md) · [坡口拆件图](cards/E03-04/01.md) · [局内评分](production/Review.md) · [排期与评审模板](production/地貌生产与评审模板.xlsx)

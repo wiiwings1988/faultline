@@ -242,8 +242,18 @@ type BunkerRunner = {
   garrisoned: boolean
 }
 
+// A column arrives from the same pass as the original Zerg waves. Only the
+// roster and cadence are scripted. World.add applies the match's vitals.
+const UNDEAD_WAVES = [
+  ['wc3_uske', 'wc3_ugho', 'wc3_ugho', 'wc3_uske'],
+  ['wc3_ugho', 'wc3_uske', 'wc3_uskm', 'wc3_uske', 'wc3_ugho'],
+  ['wc3_uske', 'wc3_ugho', 'wc3_uabo', 'wc3_ugho', 'wc3_uske'],
+  ['wc3_uske', 'wc3_uskm', 'wc3_ugho', 'wc3_uske', 'wc3_ugho', 'wc3_uske'],
+] as const
+type RampKind = 'sc2_zergling' | 'sc2_baneling' | typeof UNDEAD_WAVES[number][number]
+
 /**
- * Authentic 20 Hz domain simulation driving the Main Menu Terran-vs-Zerg uphill-ramp defense.
+ * Authentic 20 Hz domain simulation driving the Main Menu uphill-ramp defense.
  * Runs inside the background Web Worker (`MenuDefenseClock`) using the real `World`, `Movement`,
  * `Sc2Engine`, `Sc2Combat`, `FirebatCycle`, `stepMedic`, and `Observer` rule pipeline.
  *
@@ -283,9 +293,9 @@ export class MenuDefenseSimulation {
   private readonly scvs: Actor[] = []
   private readonly slots: DefenderSlot[] = []
 
-  constructor(warmupTicks = 0) {
+  constructor(warmupTicks = 0, attackFaction: 'zerg' | 'undead' = 'zerg') {
     installLocalRegion(buildMenuPeninsulaRegion())
-    this.world = new World('local', 'sc2', 'custom', 'terran', 'zerg')
+    this.world = new World('local', 'sc2', 'custom', 'terran', attackFaction === 'undead' ? 'wc_undead' : 'zerg')
     this.movement = new Movement(this.world)
     this.combat = new Combat(this.world, this.movement)
     this.sc2Engine = new Sc2Engine(this.world, this.movement)
@@ -333,8 +343,10 @@ export class MenuDefenseSimulation {
     //   Unlock Lv.3 Zerg Ground Carapace (+3 armor) + Lv.1 Melee Attacks (+1 claw dmg) so Zerglings survive
     //   rifle chip damage and trade 2..4 melee claw blows toe-to-toe with the Front-Rank Firebats!
     this.sc2Engine.unlockUpgradeById(0, 'combat_shield')
-    this.sc2Engine.unlockUpgradeById(1, 'zerg_carapace_2')
-    this.sc2Engine.unlockUpgradeById(1, 'zerg_melee_1')
+    if (w.teamRaces[1] === 'zerg') {
+      this.sc2Engine.unlockUpgradeById(1, 'zerg_carapace_2')
+      this.sc2Engine.unlockUpgradeById(1, 'zerg_melee_1')
+    }
 
     // 1. Left-side mineral crystal line, Command Center & 4 actively harvesting SCVs ready on Frame 0!
     for (const [mx, mz] of MINERAL_SPOTS) {
@@ -388,19 +400,26 @@ export class MenuDefenseSimulation {
   }
 
   /**
-   * Spawn Zerg units on the uphill ramp and aim each lane toward its corresponding Front-Rank Firebat
+   * Spawn units on the uphill ramp and aim each lane toward its corresponding Front-Rank Firebat
    * (or hold on the upper mountain pass `x = 965` while waiting for `'firebat'` on ultra-slow networks).
    */
   private issueDistributedRampAdvance(
-    packs: readonly (readonly ['sc2_zergling' | 'sc2_baneling', number, number])[],
+    packs: readonly (readonly [RampKind, number, number])[],
     targetX = 576,
     zerglingHp = 92,
   ): void {
     const laneBuckets: [number[], number[], number[], number[]] = [[], [], [], []]
     for (const [kind, x, laneFrac] of packs) {
-      const unit = this.spawnRampZerg(kind, x, laneFrac, zerglingHp)
-      if (!unit) continue
+      const unit = this.spawnRampAttacker(kind, x, laneFrac, zerglingHp)
       const bucketIdx = laneFrac < -0.38 ? 0 : laneFrac < 0 ? 1 : laneFrac < 0.38 ? 2 : 3
+      if (kind === 'wc3_uskm') {
+        // Clear the lip before acquiring targets. Otherwise the mages stop
+        // above the pass, out of both flamethrower and rifle range forever.
+        const y = MENU_DEFENSE_Z_OFFSET + FIREBAT_SLOTS[bucketIdx][1]
+        this.sc2Engine.issue({action: 'move', ids: [unit.id], x: 846, y}, 1)
+        this.sc2Engine.issue({action: 'advance', ids: [unit.id], x: targetX, y, append: true}, 1)
+        continue
+      }
       laneBuckets[bucketIdx].push(unit.id)
     }
     for (let b = 0; b < 4; b++) {
@@ -514,12 +533,12 @@ export class MenuDefenseSimulation {
     }
   }
 
-  private spawnRampZerg(
-    kind: 'sc2_zergling' | 'sc2_baneling',
+  private spawnRampAttacker(
+    kind: RampKind,
     rawX: number,
     laneFrac: number,
     zerglingHp = 92,
-  ): Actor | null {
+  ): Actor {
     const rc = menuRampCenterZ(rawX)
     const rw = Math.max(46, menuRampHalfW(rawX) - 18)
     const rawZ = rawX > 890 ? rc + laneFrac * rw : laneFrac * 124
@@ -530,11 +549,27 @@ export class MenuDefenseSimulation {
     if (kind === 'sc2_zergling') {
       unit.maxHp = zerglingHp
       unit.hp = zerglingHp
-    } else {
+    } else if (kind === 'sc2_baneling') {
       unit.maxHp = 64
       unit.hp = 64
     }
     return unit
+  }
+
+  private sendUndeadWave(alive: number): void {
+    const tick = this.world.tick
+    if (tick < this.nextWaveTick || alive >= 30) return
+    const index = this.waveIndex++
+    const ranks = UNDEAD_WAVES[index % UNDEAD_WAVES.length]
+    const x = Math.min(1268, 1056 + index * 78)
+    const count = Math.min(ranks.length, 30 - alive)
+    const packs: [RampKind, number, number][] = []
+    for (let i = 0; i < count; i++) {
+      const lane = ((i + .5) / count - .5) * 1.66 + (this.rand() - .5) * .13
+      packs.push([ranks[i], x + (i % 2) * 31 + this.rand() * 8, lane])
+    }
+    this.issueDistributedRampAdvance(packs)
+    this.nextWaveTick = tick + (index < 3 ? HZ : HZ + 4)
   }
 
   private maintainRampVisionAndResources(): void {
@@ -603,7 +638,9 @@ export class MenuDefenseSimulation {
     // 1. Zerg attack emerges FIRST (`tick = 2`, right at the 16:9 canyon edge `x = 1052..1100` so they visibly charge
     //    down the slope for a full 1.0s before Terran scrambles at `tick = 23`; early vanguard waves scale up as Marines deploy)
     const maxSwarm = firebatReady ? 44 : 4
-    if (this.unlockedKinds.has('sc2_zergling') && w.tick >= this.nextWaveTick && enemySwarm.length < maxSwarm) {
+    if (w.teamRaces[1] === 'wc_undead') {
+      this.sendUndeadWave(enemySwarm.length)
+    } else if (this.unlockedKinds.has('sc2_zergling') && w.tick >= this.nextWaveTick && enemySwarm.length < maxSwarm) {
       const waveNo = this.waveIndex++
       const desiredCount = !firebatReady
         ? 2
@@ -787,6 +824,13 @@ export class MenuDefenseSimulation {
 
     w.creep.step(w.actors)
     this.sc2Engine.stepTimers()
+    if (w.rules) {
+      // Match the normal cross-faction simulation. In particular, advancing
+      // the weapon clock releases both melee windups and flying missiles.
+      w.blight.step(w)
+      this.sc2Combat.stepWeapons()
+      w.heroes.step()
+    }
     const stepCombat = (a: Actor) => {
       if (a.firebat) {
         // Enforce two-handed `push` & pure `vent` only: never allow `engageCustomFirebat` to enter single-hand `basic`,
@@ -813,7 +857,13 @@ export class MenuDefenseSimulation {
     const stepPassives = (a: Actor) => this.sc2Combat.stepSpecialPassives(a)
     for (const e of w.actors.slice()) {
       if (e.hp > 0 && e.garrisonId === undefined) {
+        if (w.rules && w.tick % HZ === 0) w.updateSight(e)
+        const x = e.x, y = e.y
         this.sc2Engine.stepActor(e, stepCombat, stepPassives)
+        if (e.moving && e.kind.startsWith('wc3_') && D[e.kind].speed) {
+          const speed = Math.sqrt((e.x - x) ** 2 + (e.y - y) ** 2) * HZ
+          e.moveRate = Math.min(4, Math.round(100 * speed / D[e.kind].speed) / 100)
+        }
       }
     }
     this.movement.separate()
@@ -841,13 +891,14 @@ export class MenuDefenseSimulation {
       if (e.sc2Data?.cliffJumpTicks) e.sc2Data.clearCliffJump()
       if (!e.mobile) refresh = true
       if (e.team === 2) continue
+      if (w.rules) w.heroes.onDeath(e)
       if (
         (e.team === 0 || e.team === 1) &&
         e.started &&
         e.garrisonId === undefined &&
         e.fatalDeathType !== 'remove'
       ) {
-        const deadSight = e.build >= 1 ? D[e.kind].sight : 110
+        const deadSight = e.build >= 1 ? (e.sight ?? D[e.kind].sight) : 110
         if (deadSight > 0) {
           w.visionRemnants.push({
             x: e.x,

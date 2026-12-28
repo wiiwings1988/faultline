@@ -10,6 +10,7 @@ import {SC2_VOICE_PACKS} from '../src/presentation/sc2/manifest.ts'
 import {bunkerSpeakers, priority, silentDeaths, voiceFallback} from '../src/presentation/voice/events.ts'
 import {skillTransitions} from '../src/presentation/voice/skills.ts'
 import {readVoiceOverrides,readVoicePack} from './voice-pack.mjs'
+import {checkCrosscraftVoices, localWc3Media} from './wc3-packs.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const readJson = file => JSON.parse(readFileSync(resolve(root, file), 'utf8'))
@@ -61,8 +62,9 @@ export function checkVoiceSpec({id, runtime, voice}) {
     return
   }
   exactKeys(voice, ['kinds','key','source','locales','events'],label)
-  assert(typeof voice.key === 'string' && /^[a-z][a-z0-9_-]*$/.test(voice.key), label + ' 无效语音键')
-  assert(['original','PLACEHOLDER_SC1','PLACEHOLDER_SC2'].includes(voice.source), label + ' 需要标注录音来源')
+  const format = voice.source === 'PLACEHOLDER_WC3' ? /^wc3_[a-zA-Z0-9]{4}$/ : /^[a-z][a-z0-9_-]*$/
+  assert(typeof voice.key === 'string' && format.test(voice.key), label + ' 无效语音键')
+  assert(['original','PLACEHOLDER_SC1','PLACEHOLDER_SC2','PLACEHOLDER_WC3'].includes(voice.source), label + ' 需要标注录音来源')
   exactKeys(voice.locales,languages,label + '.locales')
   exactKeys(voice.events,events,label + '.events')
   for (const lang of languages) {
@@ -152,7 +154,7 @@ function inventory() {
   return {specs,archived,legacy}
 }
 
-export function checkVoiceDelivery() {
+export function checkVoiceDelivery(media = localWc3Media()) {
   const {specs,archived,legacy} = inventory()
   const covered = new Set(), packs = new Map(), notes = new Map()
   const bank = readVoiceOverrides(), overrides = new Map()
@@ -214,6 +216,7 @@ export function checkVoiceDelivery() {
       }
     }
   }
+  const wc3Cards = checkCrosscraftVoices({media, covered, packs, report, checkVoiceSpec, verifyVoicePack})
   for (const [kind,unit] of Object.entries(D)) {
     if (kind !== 'ore' && !unit.building) assert(covered.has(kind),kind + ' 未交付语音声明，请补兵种清单或说明缺失原因')
   }
@@ -222,7 +225,7 @@ export function checkVoiceDelivery() {
   }
   for (const [cue,reason] of Object.entries(legacy.missingEvents)) report('历史阵容/' + cue,reason)
   for (const kind of bank.keys()) assert(covered.has(kind),'未登记的自有配音 ' + kind)
-  return {packs,overrides,notes,units:covered.size,specs:specs.length,cards:specs}
+  return {packs,overrides,notes,units:covered.size,specs:specs.length,cards:[...specs,...wc3Cards]}
 }
 
 export function printVoiceReport({packs,notes,units,specs}) {

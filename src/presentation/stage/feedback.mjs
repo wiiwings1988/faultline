@@ -1,5 +1,5 @@
 import * as T from 'three'
-import {D, MEDIC, findOpenGeyser, isGasExtractorKind, isOnSc2Creep, siteAllowed, hasRelief} from '../../domain/shared.ts'
+import {D, MEDIC, placementRadius, findOpenGeyser, isGasExtractorKind, isOnSc2Creep, siteAllowed, hasRelief} from '../../domain/shared.ts'
 import {SC2_ABILITIES, isSc2ProtossKind, isSc2ZergKind} from '../../units/sc2-terran.ts'
 import {RENDER_ORDER} from '../render-order.mjs'
 import {PushGuide} from './push-guide.mjs'
@@ -265,7 +265,7 @@ export class Guides {
       })
     }
 
-    const r = D[kind]?.r ?? 40
+    const r = D[kind] ? placementRadius(kind) : 40
     const gridColor = allowed ? 0x16df84 : 0xee2c1d
     this.gridPad.visible = true
     this.gridPad.position.set(pos.x, 0.9 + groundY, pos.y)
@@ -441,11 +441,11 @@ export class Guides {
     }
     // Active Liberator Defender Zones & Orbital Scanner Sweeps are rendered in 3D shader space by `TacticalFieldVfx`.
     if (cursor && mode.startsWith('build:')) {
-      const kind = mode.slice(6), r = D[kind].r
+      const kind = mode.slice(6), r = placementRadius(kind)
       const snappedGeyser = isGasExtractorKind(kind) ? findOpenGeyser(cursor, frame.entities) : undefined
       const previewPos = snappedGeyser ?? cursor
       const selfTeam = frame.viewerTeam ?? 0
-      const allowed = siteAllowed(kind, cursor, frame.entities, selfTeam, frame.map, frame.creep, Boolean(frame.cheats?.mapRevealed), frame.lingeringSight, frame.allyTeams)
+      const allowed = siteAllowed(kind, cursor, frame.entities, selfTeam, frame.map, frame.creep, Boolean(frame.cheats?.mapRevealed), frame.lingeringSight, frame.allyTeams, frame.blightZones, frame.blight)
       const color = allowed ? 0x098758 : 0xcf2a19
       // Show friendly Pylon power fields when placing Protoss structures!
       if (isSc2ProtossKind(kind) && kind !== 'sc2_nexus' && kind !== 'sc2_pylon' && kind !== 'sc2_assimilator') {
@@ -478,6 +478,7 @@ export class Guides {
       ) {
         this.circle(previewPos, D[kind].range, color)
       }
+      if (kind === 'wc3_etrp') this.circle(previewPos, D[kind].range, color)
       if (kind === 'sc2_pylon') this.circle(previewPos, 212, 0x38d0ff)
       if (kind === 'sc2_bunker') this.circle(previewPos, 6 * 32, color)
     } else if (mode === 'heal') {
@@ -486,13 +487,22 @@ export class Guides {
         if (e.kind === 'medic' && e.team === selfTeam) this.circle(e, MEDIC.range, 0x76e4da)
       }
     } else if (cursor && mode.startsWith('ability:')) {
-      const ab = SC2_ABILITIES[mode.slice(8)]
-      if (ab?.radius) {
+      const abilityId = mode.slice(8)
+      const caster = selection.find(e=>e.heroView?.actions.some(a=>a.id===abilityId))
+      const skill = caster?.heroView.actions.find(a=>a.id===abilityId)
+      const ab = SC2_ABILITIES[abilityId]
+      if (caster && skill?.range && skill.range < 1200) this.circle(caster,skill.range,0x93cbeb)
+      if (skill?.radius) {
+        aoe = {pos:cursor,radius:skill.radius,offensive:skill.aim!=='ally'}
+      } else if (abilityId==='hero:cast:Aent') {
+        const free = findOpenGeyser(cursor,frame.entities)
+        this.circle(free ?? cursor,free?.resource?.radius ?? 38,free ? 0x47d582 : 0xcf2a19)
+      } else if (ab?.radius) {
         aoe = {pos: cursor, radius: ab.radius, offensive: !UTILITY_AOE_ABILITIES.has(ab.id)}
       } else if ((mode === 'ability:land_building' || mode === 'ability:root_crawler') && selection[0]) {
         const kind = selection[0].kind, r = D[kind].r
         const others = frame.entities.filter(a => a.id !== selection[0].id)
-        const ok = siteAllowed(kind, cursor, others, frame.viewerTeam ?? 0, frame.map, frame.creep, Boolean(frame.cheats?.mapRevealed), frame.lingeringSight, frame.allyTeams) &&
+        const ok = siteAllowed(kind, cursor, others, frame.viewerTeam ?? 0, frame.map, frame.creep, Boolean(frame.cheats?.mapRevealed), frame.lingeringSight, frame.allyTeams, frame.blightZones, frame.blight) &&
           (mode !== 'ability:root_crawler' || isOnSc2Creep(cursor, others, frame.creep))
         usedHoloPreview = this.#syncHoloPreview(kind, cursor, ok, time)
         if (!usedHoloPreview) {

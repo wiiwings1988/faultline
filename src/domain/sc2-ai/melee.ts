@@ -44,6 +44,7 @@ interface CounterEntry {
  * Ported from `InitCounters` in `mods/void.sc2mod/base.sc2data/triggerlibs/{terran,zerg,protoss}/*.galaxy` (L19-73).
  */
 const COUNTER_TABLES: Readonly<Record<Sc2Race, readonly CounterEntry[]>> = {
+  wc_human: [], wc_orc: [], wc_undead: [], wc_nightelf: [],
   terran: [
     // vs Protoss
     {enemy: 'sc2_zealot', primary: 'sc2_marauder', primaryRatio: 0.8, secondary: 'sc2_hellbat', secondaryRatio: 0.6},

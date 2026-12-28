@@ -1,8 +1,10 @@
-import {D, HZ, MEDIC, type CheatSnapshot, type Kind, type Entity, type HotkeyPreset, type RosterMode, type Scenario} from '../domain/shared.ts'
+import {D, HZ, trainingCost, trainingFood, trainingGas, trainingSeconds, MEDIC, type CheatSnapshot, type Kind, type Entity, type HotkeyPreset, type RosterMode, type Scenario} from '../domain/shared.ts'
+import {isWc3Kind,WC3_DEPENDENCIES,WC3_UNIT_SPECS} from '../units/wc3-catalog.ts'
+import type {HeroAction} from '../units/sc-hero-catalog.ts'
 import {GHOST} from '../units/ghost.ts'
 import {MISSILE_PODS} from '../units/missile-pods.ts'
 import {
-  SC2_SCALE, SC2_TERRAN_STATS, SC2_UPGRADES, isSc2Kind, isSc2WorkerKind, sc2BuildList, sc2RaceForKind, sc2ResearchList, sc2TrainList, sc2UnitAbilities,
+  wcEvolutionCost, SC2_SCALE, SC2_TERRAN_STATS, SC2_UPGRADES, isSc2Kind, isSc2WorkerKind, sc2BuildList, sc2RaceForKind, sc2ResearchList, sc2TrainList, sc2UnitAbilities,
   type Sc2AbilitySpec, type Sc2UpgradeSpec,
 } from '../units/sc2-terran.ts'
 import type {Control} from './contracts.ts'
@@ -178,7 +180,20 @@ function controlsForPreset(
   viewerTeam = 0,
 ): Control[] {
   const first = selection[0]
-  if (!first || first.team !== viewerTeam) return []
+  if (!first) return []
+  if (first.team !== viewerTeam) {
+    const ugcActions = first.heroView?.actions.filter(a => a.id.startsWith('ugc:'))
+    if (!ugcActions?.length) return []
+    return ugcActions.slice(0, 15).map((a, idx) => ({
+      key: '',
+      id: 'ability:' + a.id,
+      label: a.name,
+      tip: a.description,
+      iconKey: a.icon ?? a.id.split(':').at(-1),
+      slot: idx,
+      disabledReason: a.disabled,
+    }))
+  }
   if ((first.build ?? 1) < 1) return [cancel]
 
   if (selection.every(e => e.kind === 'medic' || e.kind === 'sc2_camp_medic')) {
@@ -202,8 +217,11 @@ function controlsForPreset(
   if (isSc2WorkerKind(first.kind)) {
     const race = sc2RaceForKind(first.kind)
     if (mode === 'menu:basic' || mode === 'menu:advanced') {
-      const list = sc2BuildList(mode === 'menu:basic' ? 'basic' : 'advanced', race)
-      const buildDesc = race === 'zerg'
+      const list = sc2BuildList(mode === 'menu:basic' ? 'basic' : 'advanced', race, first.rules)
+      const buildDesc = race === 'wc_undead' ? '侍僧召唤建筑，荒芜之地内可建造'
+        : race === 'wc_nightelf' ? '小精灵进入地基后化为建筑，取消施工可返还小精灵'
+        : race === 'wc_human' ? '农夫可协同施工' : race === 'wc_orc' ? '苦工进入建筑施工'
+        : race === 'zerg'
         ? '工蜂变异为异虫建筑'
         : race === 'protoss'
           ? '探机折跃召唤星灵建筑（放下信标即可离开）'
@@ -314,7 +332,7 @@ function controlsForPreset(
     const takenSlots = new Set<number>()
     const out: Control[] = []
 
-    const trainItems = sc2TrainList(first.kind, rosterMode, campaignEnabledTech)
+    const trainItems = sc2TrainList(first.kind, rosterMode, campaignEnabledTech, completedSet)
     trainItems.forEach((item, idx) => {
       const k = allocateUniqueKey(trainSlotKey(first.kind, item.kind, idx, preset, item.key), usedKeys, FALLBACK_KEYS)
       const slot = Math.min(9, idx)
@@ -336,7 +354,18 @@ function controlsForPreset(
     // technologies have disappeared or the next level replaces the first.
     const families = researches.length
       ? sc2ResearchList(first.kind, parent?.kind, new Set<string>(), rosterMode) : []
-    researches.forEach((up, visibleIndex) => {
+    if (isWc3Kind(first.kind)) {
+      const available = new Map(researches.map(up => [up.id.replace(/_[23]$/, ''),up]))
+      const sequence = sc2ResearchList(first.kind,undefined,
+        new Set(upgrades.filter(id => id.startsWith('rule:'))),rosterMode)
+      // Reserve the original slot even after another research finishes.
+      sequence.forEach((family,index) => {
+        const slot = trainItems.length + index
+        const key = allocateUniqueKey('QWERTASDFGZCVBY'[slot],usedKeys,FALLBACK_KEYS)
+        const up = available.get(family.id)
+        if (up) out.push({...researchControl(key,up),slot})
+      })
+    } else researches.forEach((up, visibleIndex) => {
       const family = up.id.replace(/_[23]$/, '_1')
       const index = families.findIndex(item => item.id === family)
       const idx = index < 0 ? visibleIndex : index
@@ -451,6 +480,181 @@ function controlsForPreset(
   return [...abilityButtons, ...combatOrders]
 }
 
+// Card art follows the visible form and current order; spell IDs and targeting
+// remain the same snapshot actions consumed by the keyboard and command router.
+const wcBuildIcons: Record<string,readonly [string,string]> = {
+  wc_human:['wc_action:build-human','wc3_hcas'],
+  wc_orc:['wc3_obar','wc3_obea'],
+  wc_undead:['wc_action:build-undead','wc3_utod'],
+  wc_nightelf:['wc_action:build-elf','wc3_eaom'],
+}
+// Reverse forms are depicted by the destination, using the original Unart
+// whenever it is provided by the local ability record.
+const wcReverse: Record<string, {kind?: Kind, label: string, forward?: string}> = {
+  Abur:{kind:'wc3_ucrm',label:'钻出地面',forward:'钻入地下'},
+  Abu2:{kind:'wc3_ucsB',label:'钻出地面',forward:'钻入地下'},
+  Abu3:{kind:'wc3_ucsC',label:'钻出地面',forward:'钻入地下'},
+  Astn:{kind:'wc3_ugrm',label:'恢复飞行',forward:'石像形态'},
+  Abrf:{kind:'wc3_edcm',label:'恢复人形',forward:'巨熊形态'},
+  Arav:{kind:'wc3_edtm',label:'恢复人形',forward:'风暴乌鸦形态'},
+  Acpf:{kind:'wc3_ospw',label:'转为虚体',forward:'恢复实体'},
+  ANrg:{kind:'wc3_Nrob',label:'解除机械地精'},
+  Amil:{kind:'wc3_hmil',label:'返回工作'},
+  Adef:{label:'关闭防御姿态'},
+  AEim:{label:'关闭献祭'},
+  ANms:{label:'关闭法力护盾'},
+}
+
+function wcHeroCardArt(actor: Entity, a: HeroAction): {iconKey: string, label: string} {
+  const code = a.id.split(':').at(-1)!
+  const raw = a.icon ?? code
+  if (!isWc3Kind(actor.kind)) return {iconKey:raw,label:a.name}
+  if (a.id.startsWith('hero:auto:') && a.name.startsWith('关闭自动')) {
+    return {iconKey:'wc_action:reverse:' + code,label:a.name}
+  }
+  if (!a.id.startsWith('hero:cast:')) return {iconKey:raw,label:a.name}
+  const form = wcReverse[code]
+  const reverse = form && (form.kind ? actor.kind === form.kind : a.name.startsWith('关闭'))
+  return reverse
+    ? {iconKey:'wc_action:reverse:' + code,label:form.label}
+    : {iconKey:raw,label:form?.forward ?? a.name}
+}
+
+function crossControls(base:Control[], actor:Entity, mode:string, selected:readonly Entity[]):Control[] {
+  if (actor.factionJob) return [{...cancel,tip:'取消' + actor.factionJob}]
+  base = base.map(item=>{
+    if (!item.kind || (!item.id.startsWith('train:') && !item.id.startsWith('build:'))) return {...item}
+    const spec = D[item.kind]
+    const baseGas = isSc2Kind(item.kind) ? SC2_TERRAN_STATS[item.kind].gas : (item.kind === 'firebat' ? 25 : (spec.gas ?? 0))
+    const cost = trainingCost(item.kind, actor.rules)
+    const gas = trainingGas(item.kind, actor.rules)
+    const duration=Number(trainingSeconds(item.kind,actor.rules).toFixed(2))
+    let tip = item.tip.replace(spec.cost+' 晶矿',cost+' 晶矿')
+      .replace(spec.time+' 秒',duration+' 秒')
+      .replace(spec.pop+' 人口',trainingFood(item.kind)+' 人口'+(item.kind==='sc2_zergling'?' · 每批两只':''))
+    if (baseGas !== gas) {
+      if (baseGas > 0 && gas > 0) tip = tip.replace(baseGas+' 瓦斯', gas+' 瓦斯')
+      else if (baseGas > 0 && gas === 0) tip = tip.replace(' · '+baseGas+' 瓦斯', '').replace(baseGas+' 瓦斯 · ', '')
+      else if (baseGas === 0 && gas > 0) tip = tip.replace(cost+' 晶矿', cost+' 晶矿 · '+gas+' 瓦斯')
+    }
+    return {...item,tip}
+  })
+  if (actor.rules === 'warcraft') {
+    for (const item of base) {
+      item.tip = item.tip.replaceAll('晶矿','黄金').replaceAll('瓦斯','木材')
+      if (item.kind && item.id.startsWith('train:')) {
+        if (actor.unavailableHeroes?.includes(item.kind)) item.disabledReason = '英雄已招募或需升级主基地'
+        if (actor.firstHeroFree) {
+          const d = D[item.kind]
+          item.badge = 0
+          item.tip = '首位英雄免费 · ' + d.pop + ' 人口 · ' + d.time + ' 秒'
+        }
+      }
+      if (item.id === 'harvest') {
+        item.label = '采集黄金或木材'
+        item.tip = '矿洞提供黄金，树木或散落的晶矿提供木材'
+      }
+    }
+  }
+  if (isWc3Kind(actor.kind) && (actor.research || actor.queue?.length)) {
+    base = base.map(item => (actor.research && item.id.startsWith('train:')) ||
+      (actor.queue?.length && item.id.startsWith('research:')) ? {...item,disabledReason:'建筑正忙'} : item)
+  }
+  if (actor.kind === 'wc3_uaco') {
+    base = base.map(item=>item.id==='harvest' ? {...item,label:'驻矿采集',tip:actor.rules==='warcraft' ?
+      '在闹鬼金矿采金，直接入账。木材由食尸鬼采集。' : '采集晶矿，或在闹鬼矿洞驻守采气。'} : item)
+  }
+  if (actor.kind === 'wc3_ewsp') {
+    base = base.map(item=>item.id === 'harvest' ? {
+      ...item,label:'附着采集',tip:actor.rules === 'warcraft' ? '附着在树上取得木材，进缠绕金矿采金。直接入账，无需往返。' :
+        '附着树木或晶矿采集主资源，进入缠绕矿采集瓦斯。直接入账，无需往返。',
+    } : item)
+  }
+  if (isWc3Kind(actor.kind) && WC3_UNIT_SPECS[actor.kind].worker) {
+    const art = wcBuildIcons[sc2RaceForKind(actor.kind)]
+    for (const item of base) {
+      if (item.id === 'menu:basic' && art) item.iconKey = art[0]
+      if (item.id === 'menu:advanced' && art) item.iconKey = art[1]
+      if (item.id === 'harvest') {
+        item.iconKey = actor.kind === 'wc3_ewsp' ? 'wc3_ewsp' : actor.kind === 'wc3_uaco' ? 'wc3_ugol' : 'Ahar'
+      }
+      if (item.id === 'return_cargo') item.iconKey = 'wc_action:return-cargo'
+    }
+  }
+  if (mode === 'menu:basic' || mode === 'menu:advanced') return base
+  const extra:Control[] = []
+  if (isWc3Kind(actor.kind)) {
+    for (const kind of WC3_DEPENDENCIES[actor.kind].upgradesTo) {
+      const price = wcEvolutionCost(actor.kind,kind,actor.rules)
+      if (!price || actor.uprooted || actor.morphTarget) continue
+      const currency = actor.rules === 'warcraft' ? ['黄金','木材'] : ['晶矿','瓦斯']
+      extra.push({key:'',id:'ability:evolve:' + kind,label:'升级' + D[kind].name,iconKey:kind,
+        tip:price.cost + ' ' + currency[0] + ' · ' + price.gas + ' ' + currency[1] + ' · ' + price.time + ' 秒'})
+    }
+    const spec = WC3_UNIT_SPECS[actor.kind]
+    if (spec.building && spec.ancient) {
+      extra.push({key:'',id:'ability:ancient_root',label:actor.uprooted?'扎根':'拔根',iconKey:actor.uprooted?'Aro1':'wc_action:reverse:Aro1',tip:'扎根后恢复生产与研究'})
+      if (actor.uprooted) base = [...sc2CombatOrders]
+    }
+    if (actor.kind === 'wc3_egol' && actor.workers) {
+      extra.push({key:'',id:'ability:wisp_release',label:'撤出小精灵',iconKey:'wc_action:unload',tip:'让矿中的小精灵退出采集并原地待命'})
+    }
+    if (actor.kind === 'wc3_ugar') extra.push({key:'',id:'ability:prefer_air',iconKey:actor.preferAir?'wc_action:reverse:Aatp':'Aatp',
+      label:actor.preferAir?'取消优先攻击':'优先攻击空军',tip:'自动接敌时优先攻击飞行单位，手动命令优先'})
+    if (actor.kind === 'wc3_otrb' && (actor.build ?? 1) >= 1) {
+      extra.push({key:'',id:'ability:battle_stations',label:'战斗戒备',iconKey:'Abtl',tip:'附近苦工入驻地洞投矛，最多四人',
+        disabledReason:(actor.cargoCount ?? 0) >= 4 ? '地洞已满' : undefined})
+      extra.push({key:'',id:'ability:burrow_exit',label:'解除戒备',iconKey:'Astd',tip:'撤出苦工并恢复采集，取消途中苦工的入驻命令'})
+    }
+    if (actor.heroView?.actions.some(a=>a.id === 'hero:cast:Amic')) {
+      extra.push({key:'',id:'ability:back_to_work',label:'返回工作',iconKey:'Astd',tip:'召回附近民兵，解除武装并恢复采集'})
+    }
+    if (actor.kind === 'wc3_hpea' && actor.order === 'build' && !base.some(c=>c.id==='halt_build')) {
+      extra.push({key:'',id:'halt_build',label:'暂停施工',tip:'退出施工，其他农夫可继续建造',iconKey:'halt_build'})
+    }
+    if (actor.kind === 'wc3_ugho') {
+      extra.push({key:'',id:'harvest',label:'采集',iconKey:'Ahar',tip:'采集树木或地表晶矿，魔兽规则下可带回 20 木材'})
+      if (actor.cargo || actor.gasCargo) extra.push({key:'',id:'return_cargo',label:'交付资源',iconKey:'wc_action:return-cargo',tip:'将资源送往附近的基地或坟场'})
+    }
+    if (spec.worker) {
+      const restore = actor.kind === 'wc3_ewsp'
+      extra.push({key:'',id:'ability:auto_repair',label:(actor.autoRepair ? '关闭自动' : '自动') + (restore ? '复苏' : '维修'),
+        iconKey:actor.autoRepair?'wc_action:reverse:' + (restore?'Aren':'Ahrp'):(restore?'Aren':'Ahrp'),tip:'空闲或采集间隙，自动修复附近受损的友方目标，消耗对应资源'})
+      extra.push({key:'',id:'ability:repair_target',label:restore?'复苏':'维修',iconKey:restore?'Aren':'Ahrp',
+        tip:restore ? '修复己方或友军的古树、建筑和机械' : '维修己方或友军的机械与建筑'})
+    }
+  }
+  const hero = actor.heroView
+  if (hero) {
+    for (const current of hero.actions) {
+      const a = current.disabled && current.id.startsWith('hero:cast:') ?
+        selected.filter(e=>e.kind===actor.kind).flatMap(e=>e.heroView?.actions??[])
+          .find(option=>option.id===current.id && !option.disabled) ?? current : current
+      extra.push({key:'',id:'ability:' + a.id, ...wcHeroCardArt(actor,a), tip:[a.description,a.level ? '等级 ' + a.level : '',
+        a.cost ? '能量 ' + a.cost : ''].filter(Boolean).join(' · '),
+        cooldownSeconds: Math.ceil(a.cd) || undefined, disabledReason:a.disabled})
+    }
+  }
+  if (!extra.length) return base
+  const used = new Set([...base.map(item=>item.key),'X','Tab'])
+  const deck = base.filter(a=>!['move','advance','stop','hold','rally','patrol','cancel','clear'].includes(a.id))
+  const freeSlots = 15 - deck.length
+  const pages = extra.length > freeSlots ? Math.ceil(extra.length / Math.max(1,freeSlots-1)) : 1
+  const current = mode.startsWith('menu:hero:') ? Number(mode.slice(10)) % pages : 0
+  const count = pages > 1 ? Math.max(1,freeSlots-1) : freeSlots
+  const shown = extra.slice(current*count,(current+1)*count)
+  if (pages > 1) shown.push({key:'',id:'menu:hero:' + ((current+1)%pages), label:'更多 ' + (current+1) + '/' + pages,
+    tip:'翻页查看技能、招募及物品', iconKey:'wc_action:pages'})
+  const occupied = new Set(deck.map(item=>item.slot))
+  let slot = 0
+  for (const item of shown) {
+    while (occupied.has(slot)) slot++
+    item.slot = slot++
+    item.key = allocateUniqueKey('Q',used,FALLBACK_KEYS)
+  }
+  return [...shown,...base]
+}
+
 // Both keyboard and HUD consume the same action list.
 export function controls(
   selection: Entity[],
@@ -466,7 +670,20 @@ export function controls(
   viewerTeam = 0,
 ): Control[] {
   const first = selection[0]
-  if (!first || first.team !== viewerTeam) return []
+  if (!first) return []
+  if (first.team !== viewerTeam) {
+    const ugcActions = first.heroView?.actions.filter(a => a.id.startsWith('ugc:'))
+    if (!ugcActions?.length) return []
+    return ugcActions.slice(0, 15).map((a, idx) => ({
+      key: '',
+      id: 'ability:' + a.id,
+      label: a.name,
+      tip: a.description,
+      iconKey: a.icon ?? a.id.split(':').at(-1),
+      slot: idx,
+      disabledReason: a.disabled,
+    }))
+  }
   if ((first.build ?? 1) < 1) return [cancel]
 
   // Legacy Faultline scenarios remain byte-for-byte unchanged
@@ -511,8 +728,11 @@ export function controls(
   }
 
   // Modern Dual-Preset SC2 Command Card (`'grid'` = 方案 A 默认 / `'standard'` = 方案 B 星际 II 标准)
-  if (preset || (rosterMode === 'custom' && selection.every(e => e.kind === 'sc2_ghost'))) {
-    return controlsForPreset(selection, rosterMode, mode, allEntities, upgrades, preset ?? 'grid', activeSubgroup, cheats, campaignEnabledTech, viewerTeam)
+  if (first.rules || preset || (rosterMode === 'custom' && selection.every(e => e.kind === 'sc2_ghost'))) {
+    const base = controlsForPreset(selection, rosterMode, mode, allEntities, upgrades, preset ?? 'grid', activeSubgroup, cheats, campaignEnabledTech, viewerTeam)
+    if (!first.rules) return base
+    const actor = selection.find(e => e.kind === activeSubgroup) ?? first
+    return crossControls(base, actor, mode, selection)
   }
 
   // Headless unit-test fallback when no preset was configured on Session
@@ -536,8 +756,11 @@ export function controls(
   if (isSc2WorkerKind(first.kind)) {
     const race = sc2RaceForKind(first.kind)
     if (mode === 'menu:basic' || mode === 'menu:advanced') {
-      const list = sc2BuildList(mode === 'menu:basic' ? 'basic' : 'advanced', race)
-      const buildDesc = race === 'zerg'
+      const list = sc2BuildList(mode === 'menu:basic' ? 'basic' : 'advanced', race, first.rules)
+      const buildDesc = race === 'wc_undead' ? '侍僧召唤建筑，荒芜之地内可建造'
+        : race === 'wc_nightelf' ? '小精灵进入地基后化为建筑，取消施工可返还小精灵'
+        : race === 'wc_human' ? '农夫可协同施工' : race === 'wc_orc' ? '苦工进入建筑施工'
+        : race === 'zerg'
         ? '工蜂变异为异虫建筑'
         : race === 'protoss'
           ? '探机折跃召唤星灵建筑（放下信标即可离开）'
@@ -580,7 +803,7 @@ export function controls(
     const usedKeys = new Set<string>()
     const out: Control[] = []
 
-    for (const item of sc2TrainList(first.kind, rosterMode, campaignEnabledTech)) {
+    for (const item of sc2TrainList(first.kind, rosterMode, campaignEnabledTech, completedSet)) {
       usedKeys.add(item.key)
       out.push(sc2TrainControl(item.key, item.kind, rosterMode))
     }

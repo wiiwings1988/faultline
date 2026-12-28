@@ -2,6 +2,16 @@
 
 统一试玩入口仍为根目录 `StarCraft3.html`（`src/index.html` → `src/main.ts`），所有局外与局内页面由 **`UIManager`** 统一注册、按需加载与调度生命周期，兼容无服务器 `file://` 双击离线直开。
 
+## Craft Chronicles 酒馆主页
+
+WC3 工作树的默认主页由 `pages/main-menu/tavern-page.ts` 负责。[开场与大厅](../../../docs/gameplay/frontier-tavern/README.md)先显示 05B 标志和主干终端提示。第一次点击启用声音并显示半岛战场，兽人和陆战队员在前景持柄对战。第二次点击向上拉远，交火在中央圆桌的立体沙盘上继续。点击中央桌看近景，按 Esc 回大厅。系统启用减少动态效果时直接显示大厅。同一页面回桌不重播开场。根入口加 `?menu=1&tavernEntrance=1` 可显式重播，`?menu=1&legacyMenu=1` 保留旧菜单及虫群进攻。
+
+大厅铺满游戏视口。首次进入时，[刺蛇老板](pages/main-menu/tavern-scene/README.md)在柜台后自称「小刺刺」并讲解酒馆规则。点吧台左侧书架或「经典战役」铭牌进入现有战役选择页，点老板进入创作工坊。WC3 整合版提供七族各一个酒馆形象。不同角色拥有独立步速、动作节奏和局内移动应答。点左下角头像可以更换形象或重听介绍。WASD、方向键或点地板在一楼走动，滚轮缩放，F 切换浏览器全屏，H 收展指令台。快速开局和开桌按钮在指令台收起时仍可用。
+
+桌号仅表示场景本地位置，联机房间以服务端房号识别和确认。落座后的经典对战方法通过 `UISharedState.tavernLaunch` 传给原对战整备页，七族通过左右箭头切换，匹配按服务端支持的范围发起。正常联机结算可回原桌。UGC 目前接入本地地图布局入口，在线作品目录及编辑器待实现。
+
+舞台接口和资源边界见[酒馆三维舞台](pages/main-menu/tavern-scene/README.md)。以下各节保留原页面的工程与美术基线说明。
+
 ## 目录结构
 
 ```text
@@ -89,4 +99,4 @@ src/presentation/ui/
 1. **V19 重工铸铁母体统一**：局外主菜单、战役、对战大厅与局内暂停/战绩结算终端全部与局内指挥台共用 `assets/hud/19/plate.png` 六套铸铁模具、黑黄警示条与八角磷光绿 CRT 玻璃罩（零 `PLACEHOLDER_SC2` 临时 UI 贴图依赖）。
 2. **按需加载与样式隔离**：`build.mjs` 自动扫描 `src/presentation/ui/pages/*/index.ts` 与 `src/presentation/ui/**/*.css` 生成按需模块清单（`LAZY`）；`UIManager` 切换页面时自动禁用非当前页面的样式表。
 3. **三维背景与机库高模驻场**：主菜单半岛交火场景仅在 `main-menu` 挂载时运行；对战大厅中可切换的原版 3D 双英雄机库舞台（`src/presentation/stage/lobby-hangar.mjs` + `src/presentation/stage/lobby-hangar-deck.mjs`）共享 `Stage.renderer`，将《星际争霸 II》六套剧情高模（`sm_armoryviking` 维京双足陆战机甲 + `smx3_nova` 幽灵特工诺娃、`smx1_hydralisk` + `smx1_roach`、`smx2_zealot` + `smx2_fenix`，均标注 `PLACEHOLDER_SC2`，由 `tools/sc2/build_storymode_ui_packs.py` 离线转换并校准为项目重工旧化 PBR 材质与原厂待机动作循环）置于实体三维穿孔钢格栅旋转检修转盘与铸铁围栏甲板上，采用与远景峡谷龙门吊探照灯及熔炉方向一致的后上方逆光照明（向前投射软阴影）+ 体积峡谷烟雾，并通过与局内 `EnvironmentComposite` 同源的 `Environment-03.3 filmFrag` 深度合成管线（12-tap 线性深度 SSAO、潮湿拉丝钢甲板反射、克制高光泛光、金属接缝微反差与冷灰暗部抬升）统一影调；两侧铸铁操控柱对称收边，中央走廊零 UI 遮挡。
-4. **主菜单默认暴风雨雪与手动换天配乐**：每次打开或从战局返回 `main-menu` 时，默认仅在暴风级 `rain`（雷雨）与 `snow`（降雪）两档重天象间自动轮换（`wind` 阵风、`sand` 沙尘与 `clear` 晴天不自动出现，仅在主菜单面板手动点击切换，亦可通过 `?menuWeather=clear|rain|snow|wind|sand` 锁定调试），由 `src/platform/bgm.ts` 按需加载与当前天气一一对应的单曲懒加载包（`bgm-clear`《拓荒星穹》、`bgm-rain`《雷霆战云》、`bgm-snow`《凛冬孤军》、`bgm-wind`《疾风铁骑》、`bgm-sand`《荒漠游骑》，标注 `PLACEHOLDER_SC1` / `PLACEHOLDER_SC2`）；手动切换天气或点击顶部磷光 CRT 的 `♪` 曲目键换曲时自动平滑交叉淡化，进入对局（`battle`）时平滑淡出停播。
+4. **开场天气曲和酒馆配乐**　开场默认在雷雨和降雪间抽取天气，可通过 `?menuWeather=clear|rain|snow|wind|sand` 锁定调试。天气曲使用项目已有的 `bgm-clear`、`bgm-rain`、`bgm-snow`、`bgm-wind`、`bgm-sand`（PLACEHOLDER_SC1 / PLACEHOLDER_SC2）。本地整合版从升镜开始转入[酒馆配乐](pages/main-menu/tavern-scene/README.md#酒馆配乐)，切换局外页面保持进度。全屏加载画面停乐，进入对局后按出战阵营播放。旧菜单和缺少酒馆音源的版本仍采用天气配乐。

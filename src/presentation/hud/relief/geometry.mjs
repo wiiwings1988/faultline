@@ -86,7 +86,7 @@ export function makeRelief(race,field,viewport,width,scale,open) {
         positions[3*v+1]=-py
         positions[3*v+2]=z
         uv[2*v]=sx/W
-        uv[2*v+1]=sy/H
+        uv[2*v+1]=sy/(dies[race].height ?? H)
         const distance=Math.min(Math.abs(sx-first),Math.abs(sx-last))
         tissue[v]=field[k+1]*Math.min(1,distance/11)
         if (startOffset || endOffset) {

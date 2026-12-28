@@ -341,6 +341,7 @@ export class StormGround {
   if(this.disposed)return
   this.disposed=true
   this.root.removeFromParent()
+  this.releaseWarcraft?.()
   for(const mesh of this.root.children)mesh.geometry.dispose()
   this.root.clear()
   this.river.dispose()

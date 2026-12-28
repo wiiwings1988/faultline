@@ -315,7 +315,7 @@ export class Vitals {
       const fullHp = e.maxHp ?? stat.hp
       const fullShields = e.maxShields ?? 0
       const shieldsDamaged = fullShields > 0 && (e.shields ?? fullShields) < fullShields
-      if (!selected && isOwnedByViewer(e.team, frame) && e.hp >= fullHp && !shieldsDamaged && !e.firing && !e.queue?.length && !e.research && e.firebat?.mode !== 'vent') continue
+      if (!selected && !e.heroView?.level && isOwnedByViewer(e.team, frame) && e.hp >= fullHp && !shieldsDamaged && !e.firing && !e.queue?.length && !e.research && e.firebat?.mode !== 'vent') continue
       const p = overhead(camera, body.root)
       const w = Math.round(sx * Math.min(96, Math.max(24, stat.r * 1.45 * camera.scale)))
       const shieldH = fullShields > 0 ? Math.max(2 * px, Math.round(bar * 0.72)) + px : 0
@@ -334,7 +334,10 @@ export class Vitals {
       const life = Math.max(0, Math.min(1, e.hp / Math.max(1, fullHp)))
       const cells = Math.min(16, Math.max(4, Math.ceil(fullHp / 30)), Math.floor(w / (4 * sx)))
       const hostile = frame ? isEnemyOfViewer(e.team, frame) : Boolean(e.team)
-      marks.push({x, y, w, h, life, shieldH, shieldFrac, cells, value, isEnergy, isTimedLife, hostile, e, priority: (selected ? 2 : 0) + 1 - life * 0.7 - (fullShields > 0 ? shieldFrac * 0.3 : 0.3)})
+      const rank = e.camp ? e.camp.tier * 2 - 1 : e.heroView?.level
+      const badge = rank ? Math.round(15 * sy) : 0
+      marks.push({x, y, w, h, life, shieldH, shieldFrac, cells, value, isEnergy, isTimedLife, hostile, e, rank, badge,
+        priority: (selected ? 2 : 0) + (rank ? .5 : 0) + 1 - life * 0.7 - (fullShields > 0 ? shieldFrac * 0.3 : 0.3)})
     }
     if (!marks.length && !pills.length) {
       if (this.hadContent) {
@@ -353,13 +356,15 @@ export class Vitals {
       let overlaps = false
       for (let j = 0; j < placed.length; j++) {
         const b = placed[j]
-        if (m.x < b.x + b.w + px && b.x < m.x + m.w + px && m.y < b.y + b.h + px && b.y < m.y + m.h + px) {
+        if (m.x - m.badge < b.x + b.w + px && b.x - b.badge < m.x + m.w + px &&
+          m.y - m.badge * .5 < b.y + b.h + px + b.badge * .5 && b.y - b.badge * .5 < m.y + m.h + px + m.badge * .5) {
           overlaps = true
           break
         }
       }
       if (overlaps) continue
       placed.push(m)
+      if (m.rank) sig += '@' + m.rank + '/' + (m.e.camp?.tier ?? 0)
       sig += `|${m.x},${m.y},${m.w},${m.h},${Math.round(m.life * 100)},${Math.round(m.shieldFrac * 100)},${Math.round(m.value * 100)},${m.hostile ? 1 : 0}`
     }
     let pillCoords = null
@@ -413,8 +418,19 @@ export class Vitals {
       }
     }
   }
-  paint({x, y, w, h, life, shieldH, shieldFrac, cells, value, isEnergy, isTimedLife, hostile, e}, px, bar) {
+  paint({x, y, w, h, life, shieldH, shieldFrac, cells, value, isEnergy, isTimedLife, hostile, e, rank, badge}, px, bar) {
     const g = this.g
+    if (rank) {
+      const top = Math.round(y + (h-badge)/2)
+      const accent = e.camp ? ['','#8de976','#ffd05f','#ff8062'][e.camp.tier] : '#ffe7ab'
+      fillRect(g, accent, x-badge, top, badge, badge)
+      fillRect(g, '#151819', x-badge+px, top+px, badge-2*px, badge-2*px)
+      g.font = '700 ' + Math.round(.73*badge) + 'px system-ui,sans-serif'
+      g.textAlign = 'center'
+      g.textBaseline = 'middle'
+      g.fillStyle = accent
+      g.fillText(String(rank), x-badge/2, top+badge/2)
+    }
     const edge = '#040605', inner = w - 2 * px
     fillRect(g, edge, x, y, w, h)
     x += px; y += px

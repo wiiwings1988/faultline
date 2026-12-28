@@ -24,6 +24,11 @@ const frame=`<div id="stage"></div>
  <button data-mode="high" title="单体精雕模型">高模</button>
  <button data-mode="low" title="战场使用的低模">战场低模</button>
  <button data-mode="squad" title="编队视角 (G)">编队 ×12</button>
+</nav>
+<nav id="hunterMotion" class="switch" aria-label="高清模型动作版本" hidden>
+ <button data-cut="old" title="在高清模型上播放经典版动作 (C)">经典版动作</button>
+ <button data-cut="new" title="在同一高清模型上播放重制版动作 (C)">重制版动作</button>
+ <kbd title="切换动作版本">C</kbd>
 </nav></header>
 <section class="identity">
  <div class="index" id="serial"></div>
@@ -31,6 +36,10 @@ const frame=`<div id="stage"></div>
  <div class="latin" id="latin"></div>
  <button id="reaperUpdate" hidden>载入新版死神</button>
  <div class="role" id="role"></div>
+ <div id="hunterTimes" hidden>
+   <div>经典版 <b id="hunterSd"></b></div>
+   <div>重制版 <b id="hunterHd"></b></div>
+ </div>
  <div id="teams" class="team-swatches" role="group" aria-label="队色">
   <span>队色</span>${teamButtons}
  </div>
@@ -82,7 +91,9 @@ const frame=`<div id="stage"></div>
 <section class="transport" aria-label="动作控制">
 <div class="clipinfo">
 <select id="reaperTrack" aria-label="死神全部动作与来源" hidden>${reaperTracks}</select>
+<label id="hunterList" hidden>全部动作<select id="hunterTrack" aria-label="恶魔猎手全部动作"></select></label>
 <span id="elapsed">0.00</span><input type="range" min="0" max="1000" step="1" value="0" aria-label="动作进度"><span id="duration">0.75s</span>
+<button id="hunterPeak" hidden title="暂停在挥刀峰值，再按一次看下一刀 (K)">挥刀帧</button>
 <button id="impact" title="暂停在命中瞬间 (F)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5"/><path d="M12 1v6m0 10v6M1 12h6m10 0h6"/></svg>命中帧</button></div>
 <div class="actions">
 <button id="play" title="暂停 / 继续 (空格)" aria-label="暂停"><svg viewBox="0 0 24 24" fill="currentColor"><path id="playIcon" d="M7 5v14M17 5v14" stroke-width="3.5"/></svg></button>
@@ -93,6 +104,7 @@ const frame=`<div id="stage"></div>
 <nav class="demos" aria-label="演示设置">
 <button id="tour" title="切换自动轮播 (T)" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M5 8a8 8 0 0 1 13-2l2 2m0-5v5h-5m4 8a8 8 0 0 1-13 2l-2-2m0 5v-5h5"/></svg>自动轮播</button>
 <button id="effects" title="切换动作特效 (E)" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M9.5 4C9 11 8 12 2 13.5 8 15 9 16 9.5 23 11 16 12 15 17 13.5 12 12 11 11 9.5 4Z"/><path d="M18 1v8m-4-4h8"/></svg>特效</button>
+<button id="hunterAudio" hidden title="挥刀音效 (S)" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-5v16l-5-5H3zM16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14"/></svg><span>音效关</span><kbd>S</kbd></button>
 </nav>
 </div>`
 
@@ -102,7 +114,7 @@ export function mount(){
 }
 
 export function identity(id,variant){
-  const u=edition(id,variant)
+  const u=edition(id,variant),hunter=id==='demon-hunter'
   byId('roster').querySelector('[data-unit="marine12"]').textContent=edition('marine12',variant).title
   const versions=byId('assemblies').querySelector('.marine-version')
   versions.hidden=id!=='marine12'
@@ -117,9 +129,13 @@ export function identity(id,variant){
   byId('shell').classList.toggle('scv',id==='scv')
   byId('shell').classList.toggle('reaper',id==='reaper')
   byId('shell').classList.toggle('ghost',id==='ghost')
+  byId('shell').classList.toggle('hunter',hunter)
   byId('shell').classList.toggle('wide-sheet',!!u.sheet)
   byId('stage').classList.toggle('wide-sheet',!!u.sheet)
   byId('effects').hidden=id==='scv'||id==='reaper'
+  byId('hunterAudio').hidden=!hunter
+  byId('effects').lastChild.textContent=hunter?'双刃特效':'特效'
+  byId('effects').title=hunter?'攻击 1 和攻击 2 的双刃轨迹 (E)':'切换动作特效 (E)'
   byId('medicLoss').hidden=!u.deaths
   if(u.deaths){
     const picker=byId('medicDeath')
@@ -127,6 +143,8 @@ export function identity(id,variant){
     picker.replaceChildren(...Object.entries(u.deaths).map(([key,name])=>new Option(name,key)))
   }
   byId('reaperTrack').hidden=id!=='reaper'
+  byId('hunterList').hidden=byId('hunterMotion').hidden=!hunter
+  byId('hunterTimes').hidden=byId('hunterPeak').hidden=true
   byId('shell').querySelector('[data-mode="high"]').hidden=!u.models.high
   const single=byId('shell').querySelector('[data-mode="low"]')
   single.textContent=id==='reaper'?'基础模型':'战场低模'
@@ -135,10 +153,10 @@ export function identity(id,variant){
   byId('shell').classList.toggle('parts-view',!!u.parts)
   byId('assemblies').hidden=!u.parts
   byId('partList').innerHTML=Object.entries(u.parts??{}).map(([key,part])=>button('part',key,part.label)).join('')
-  byId('shell').querySelector('.modes').hidden=!!u.still
+  byId('shell').querySelector('.modes').hidden=!!u.still||hunter
   for(const panel of document.querySelectorAll('#shell .transport,#shell .demos'))panel.hidden=!!u.still
   const study=referenceOnly(id),teams=byId('teams')
-  teams.hidden=Boolean(u.classic||u.still&&!study)
+  teams.hidden=Boolean(hunter||u.classic||u.still&&!study)
   byId('variants').hidden=id!=='crown'
   byId('reference').hidden=id!=='marine'&&!u.art
   byId('reference').title=u.sheet?'同屏对照 '+u.sheet+' (A)':id==='marine12'?'同屏对照 '+u.serial+' 主原画 (A)':study?'同屏对照 S01 持枪正面 (A)':u.art?'同屏对照 09 方向图 (A)':'同屏查看 A3 定稿 (A)'
@@ -167,11 +185,21 @@ export function identity(id,variant){
   byId('inspectSuit').hidden=id!=='marine09'
   byId('chooseModels').hidden=id!=='marine09'
   byId('comms').hidden=id!=='marine'
-  // The compact strip keeps the original ten hotkeys, including X for recall.
-  const quick=id==='reaper'?u.clips.slice(0,clipKeys.length):u.clips
-  byId('tracks').innerHTML=quick.map((clip,i)=>button('clip',i,clip.name)).join('')
-  for(const [i,b] of [...byId('tracks').children].entries())b.title=u.clips[i].name+' ('+clipKeys[i].toUpperCase()+')'
+  showTracks(id,u.clips)
   byId('roster').querySelector('[data-unit="'+id+'"]').scrollIntoView({block:'nearest',inline:'nearest'})
+}
+
+export function showTracks(id,clips){
+  const hunter=id==='demon-hunter'
+  if(hunter)byId('hunterTrack').replaceChildren(...clips.map(({name},i)=>new Option(name,String(i))))
+  const quick=clips.slice(0,hunter?8:clipKeys.length)
+  byId('tracks').replaceChildren(...quick.map(({name},i)=>{
+    const b=document.createElement('button')
+    b.dataset.clip=i
+    b.textContent=name
+    b.title=name+' ('+clipKeys[i].toUpperCase()+')'
+    return b
+  }))
 }
 
 export function reflect(s,stage){
@@ -205,6 +233,20 @@ export function reflect(s,stage){
       clip.key==='silentkill'?' · 仅展示身体动画':''
     picker.title='全部动作 · '+detail+note
   }
+  if(s.id==='demon-hunter'&&stage){
+    const picker=byId('hunterTrack'),pair=stage.asset.pairs[s.clip]
+    const times=byId('hunterTimes')
+    const attack=pair.key==='attack'||pair.key==='attack2'
+    byId('role').textContent=attack?'C 切版本   ·   E 切特效   ·   S 切音效':'双刃特效与音效适用于攻击 1、2'
+    byId('effects').lastChild.textContent=s.effects?'特效开':'特效关'
+    byId('hunterPeak').hidden=!attack||!pair.cues?.[s.classic?'classic':'reforged']?.length
+    times.hidden=false
+    times.classList.toggle('classic',s.classic)
+    byId('hunterSd').textContent=pair.classic.duration.toFixed(3)+' s'
+    byId('hunterHd').textContent=pair.reforged.duration.toFixed(3)+' s'
+    picker.value=String(s.clip)
+    picker.title='经典版 '+pair.classic.name+' · 重制版 '+pair.reforged.name
+  }
   for(const id of ['tour','effects','spin','reference'])pressed(byId(id),s[id])
   byId('art').hidden=!s.reference
   byId('influenceKey').hidden=s.id!=='marine09'||s.inspection!==2
@@ -229,6 +271,10 @@ export function reflect(s,stage){
     byId('duration').textContent=stage.duration(s).toFixed(2)+'s'
     byId('impact').lastChild.textContent=s.id.startsWith('marine')?'枪口帧':s.id==='firebat'?'红温帧':s.id==='medic'?'施术帧':s.id==='reaper'?'展炮帧':s.id==='ghost'?'卧射帧':'命中帧'
     byId('impact').title=s.id==='medic'?'暂停在施术姿势 (F)':s.id==='reaper'?'暂停在双炮展开姿势 (F)':s.id==='ghost'?'暂停在卧射姿势 (F)':'暂停在命中瞬间 (F)'
+    if(s.id==='demon-hunter'){
+      byId('impact').lastChild.textContent='出手帧'
+      byId('impact').title='暂停在普通攻击 0.30 秒 (F)'
+    }
     if(s.id==='ghost'&&units.ghost.clips[s.clip].key==='attack'){
       byId('impact').lastChild.textContent='击发帧'
       byId('impact').title='暂停在站射击发瞬间 (F)'

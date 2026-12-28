@@ -1,3 +1,6 @@
+import {FACTIONS} from '../units/sc2-terran.ts'
+import {stepCamp} from './crosscraft/map-setup.ts'
+import {stepCrossAi} from './crosscraft/opponent.ts'
 import { hashMix, hashStr, quantizeNetNumber } from '../units/det-math.ts'
 import {
   W, H, HZ, D, MEDIC, DEATH_VISION_TICKS, homes, bays, ores, ALL_DEATH_TYPES, gmAllowsUpgrade, isCombatTeam, isDeployableUnitKind, military, parseGmTechCommand, parseStarCraftCheat, terrainLab,
@@ -178,6 +181,7 @@ export class Sim {
       h = hashMix(h, t)
       h = hashMix(h, Math.round((w.money[t] ?? 0) * 16))
       h = hashMix(h, Math.round((w.gas[t] ?? 0) * 16))
+      if (w.rules === 'warcraft') h = hashMix(h,w.pendingIncomeTenths(t))
       h = hashMix(h, w.kills[t] ?? 0)
       h = hashMix(h, w.defeatedTeams.has(t) ? 1 : 0)
     }
@@ -202,6 +206,39 @@ export class Sim {
       h = hashMix(h, Math.round(a.build * 1000))
       h = hashMix(h, Math.round(a.angle * 1000))
       h = hashMix(h, a.focus ?? -1)
+      if (w.rules && (a.kind==='sc2_hatchery' || a.kind==='sc2_lair' || a.kind==='sc2_hive')) {
+        h=hashMix(hashMix(h,a.larvaTicks),a.injectTicks)
+      }
+      if (w.rules && a.kind.startsWith('wc3_')) {
+        h = hashMix(hashMix(hashMix(h,a.militiaTicks),a.sacrificeTicks),a.sacrificeId ?? -1)
+        h = hashMix(hashMix(h,a.shadowTicks),Number(a.shadowHold))
+        h = hashMix(h,Math.round(a.unsummoning*16))
+        h = hashMix(h,Number(a.startingHall))
+        h = hashMix(h,a.eatTreeTicks)
+        h = hashMix(hashMix(h,a.rootTicks),Number(a.autoRepair))
+        h = hashMix(h,Number(a.preferAir))
+      }
+      if (w.rules && a.freeRecruit) h = hashStr(h,a.freeRecruit)
+      if (w.rules && (a.harvester || a.hostGeyserId !== undefined || a.kind === 'sc2_geyser')) {
+        h = hashMix(h,a.harvester?.boundSlot ?? -1)
+        if (a.harvester?.boundSource) h = hashStr(h,a.harvester.boundSource)
+        h = hashMix(h,a.harvester?.mine ?? -1)
+        h = hashMix(h,a.entangledBy ?? -1)
+        h = hashMix(h,a.geyserReserve)
+        h = hashMix(h,a.goldReadyAt)
+        h = hashMix(h,Number(a.harvester?.chopping))
+        if(a.harvester?.lastSource) h=hashStr(h,a.harvester.lastSource)
+      }
+    }
+    if (w.rules) {
+      h = hashStr(h, w.rules)
+      for (const team of w.activeTeams) {
+        h = hashStr(h, w.teamRaces[team])
+        for (const tech of w.upgrades[team]) h = hashStr(h, tech)
+      }
+      h = w.blight.stateHash(h)
+      h = w.heroes.stateHash(h)
+      if (this.sc2Combat) h = this.sc2Combat.stateHash(h)
     }
     return h >>> 0
   }
@@ -322,7 +359,7 @@ export class Sim {
       return
     }
 
-    const raceTitle: Record<Sc2Race, string> = {terran: '人类', zerg: '异虫', protoss: '星灵'}
+    const raceTitle = FACTIONS
     switch (cmd.kind) {
       case 'all': {
         const added = this.sc2Engine.unlockAllUpgrades(0)
@@ -375,7 +412,11 @@ export class Sim {
       }
       case 'finish_active': {
         const count = this.sc2Engine.finishActiveWork(0)
-        w.note = count > 0
+        const blocked = w.actorsForTeam(0).some(a=>a.hp>0 && a.kind.startsWith('wc3_') &&
+          (a.factory?.progress===1 || (a.morphTarget && a.morphTicks===0) || (!a.ready && !a.started)))
+        w.note = blocked
+          ? 'Cheat Enabled · 已完成 ' + count + ' 项，余下任务等待出口或施工空间'
+          : count > 0
           ? `Cheat Enabled · 已秒完我方 ${count} 项在建建筑、在研科技与孵化队列`
           : 'Cheat Enabled · 当前没有进行中的建造、研发或孵化任务'
         return
@@ -408,6 +449,7 @@ export class Sim {
   debugCheat(rawCode: string): void {
     const trimmed = typeof rawCode === 'string' ? rawCode.trim() : ''
     if (!trimmed) return
+    if (this.campaignDriver?.onPlayerChat?.(0, trimmed)) return
     const techCmd = parseGmTechCommand(trimmed)
     if (techCmd) {
       this.executeTechCommand(techCmd)
@@ -513,6 +555,25 @@ export class Sim {
 
   debugAi(action: AiDebugAction): void {
     if (this.winner !== null) return
+    if (this.world.rules && this.sc2Engine && this.sc2Opponent &&
+        (action.startsWith('assign_ai:') || action.startsWith('set_profile:') ||
+         action === 'toggle_tactical' || action === 'toggle_macro')) {
+      const ai = this.sc2Opponents.get(1) ?? this.sc2Opponent
+      if (action.startsWith('assign_ai:') && action.split(':')[1] !== this.world.teamRaces[1] && !action.endsWith(':none')) {
+        this.world.note = '七族对战请在整备页或兵种与配音面板切换阵营并开始新局'
+        return
+      }
+      let profile = action.split(':').at(-1) as AiProfile
+      if (action.startsWith('toggle_')) {
+        const tactical = action === 'toggle_tactical' ? !ai.tacticalEnabled : ai.tacticalEnabled
+        const macro = action === 'toggle_macro' ? !ai.macroEnabled : ai.macroEnabled
+        profile = tactical ? (macro ? 'full' : 'tactical') : (macro ? 'macro' : 'none')
+      }
+      if (!['none','full','aggressive','tactical','macro'].includes(profile)) return
+      ai.resetBrain(profile,this.world.tick)
+      if (profile === 'none') this.sc2Engine.haltTeamOperations(1)
+      return
+    }
     if (action.startsWith('assign_ai:')) {
       const parts = action.split(':')
       const race = (parts[1] === 'zerg' || parts[1] === 'protoss' ? parts[1] : 'terran') as Sc2Race
@@ -680,7 +741,18 @@ export class Sim {
     if (this.sc2Engine && this.sc2Combat && this.sc2Opponent) {
       this.world.creep.step(this.world.actors)
       this.sc2Engine.stepTimers()
-      if (this.campaignDriver) {
+      if (this.world.rules) {
+        this.world.blight.step(this.world)
+        this.sc2Combat.stepWeapons()
+        this.world.heroes.step()
+        if (this.campaignDriver) {
+          this.campaignDriver.step(this.world, this.sc2Engine)
+        } else if (this.world.multiSeat) {
+          for (const [team,ai] of this.sc2Opponents) {
+            if (!this.world.defeatedTeams.has(team)) stepCrossAi(this.world,this.sc2Engine,team,ai.profile)
+          }
+        } else stepCrossAi(this.world,this.sc2Engine,1,this.sc2Opponent.profile)
+      } else if (this.campaignDriver) {
         this.campaignDriver.step(this.world, this.sc2Engine)
       } else if (this.world.multiSeat) {
         for (const [team, ai] of this.sc2Opponents) {
@@ -695,7 +767,15 @@ export class Sim {
       const stepPassives = (a: Actor) => this.sc2Combat!.stepSpecialPassives(a)
       for (const e of this.world.actors.slice()) {
         if (e.hp > 0 && !e.paused && !e.hidden && e.garrisonId === undefined) {
+          if (e.resource && e.team === 2) continue
+          if (this.world.rules && this.world.tick % HZ === 0) this.world.updateSight(e)
+          if (e.camp && stepCamp(e, this.world)) continue
+          const oldX = e.x, oldY = e.y
           this.sc2Engine.stepActor(e, stepCombat, stepPassives)
+          if (e.moving && e.kind.startsWith('wc3_') && D[e.kind].speed) {
+            const speed = Math.sqrt((e.x-oldX)**2 + (e.y-oldY)**2)*HZ
+            e.moveRate = Math.min(4,Math.round(100*speed/D[e.kind].speed)/100)
+          }
         }
       }
       this.movement.separate()
@@ -736,10 +816,11 @@ export class Sim {
     this.combat.engage(e)
   }
 
-  private resolve(): void {
+  private settleDeaths(settled?:Set<Actor>):boolean {
     const w = this.world
     let refresh = false
     for (const e of w.actors) {
+      if (settled?.has(e)) continue
       if (e.damage > 0) {
         const dealt = e.damage
         if (e.shields > 0) {
@@ -749,16 +830,27 @@ export class Sim {
         }
         e.hp -= e.damage
         e.damage = 0
-        this.campaignDriver?.onActorDamaged?.(e, dealt)
+        // Commands issued between steps accumulate immediately. Their final
+        // hit must remain the lethal cue when the next step resolves them.
+        if (w.rules && e.hp<=0 && e.lastHitTick===w.tick-1 && e.lastHitType===e.fatalDeathType) {
+          e.lastHitTick=w.tick
+        }
+        this.campaignDriver?.onActorDamaged?.(
+          e,
+          dealt,
+          e.lastHitSourceId !== undefined ? w.findAny(e.lastHitSourceId) : undefined,
+        )
       }
       if (e.hp > 0) continue
+      settled?.add(e)
       if (e.sc2Data?.cliffJumpTicks) e.sc2Data.clearCliffJump()
       if (!e.mobile) refresh = true
       if (e.kind === 'ore' || e.kind === 'sc2_mineral' || e.kind === 'sc2_geyser') continue
       if (e.team === 2 && !this.campaignDriver) continue
-      if (!e.noKillCredit && !e.ready && D[e.kind].building && e.build < 1) {
+      if (!e.noKillCredit && D[e.kind].building && e.build < 1) {
         e.fatalDeathType = 'under_construction'
       }
+      if (w.rules) w.heroes.onDeath(e)
       if (
         w.scenario !== 'classic' &&
         isCombatTeam(e.team) &&
@@ -766,7 +858,7 @@ export class Sim {
         e.garrisonId === undefined &&
         e.fatalDeathType !== 'remove'
       ) {
-        const deadSight = e.build >= 1 ? D[e.kind].sight : 110
+        const deadSight = e.build >= 1 ? (e.sight ?? D[e.kind].sight) : 110
         if (deadSight > 0) {
           w.visionRemnants.push({
             x: e.x,
@@ -780,7 +872,16 @@ export class Sim {
       }
       if (e.fatalDeathType !== 'remove') {
         if (!e.noKillCredit && e.fatalDeathType !== 'timeout' && e.fatalDeathType !== 'salvage') {
-          if (w.multiSeat) {
+          if (w.rules) {
+            // A flight, dot or hazard retains the firing seat after its caster
+            // dies. Neutral camp kills and friendly deaths credit no player.
+            const killer=e.lastHitTick===w.tick ? e.lastHitTeam : undefined
+            if (killer!==undefined && isCombatTeam(killer) && isCombatTeam(e.team) && w.isEnemy(killer,e.team)) {
+              w.kills[killer]++
+              const source=w.findAny(e.lastHitSourceId)
+              if (source && source.team===killer) source.kills++
+            }
+          } else if (w.multiSeat) {
             if (isCombatTeam(e.team)) {
               const foeSide = 1 - w.sideOf(e.team)
               for (const t of w.activeTeams) {
@@ -791,19 +892,30 @@ export class Sim {
             w.kills[1 - e.team]++
           }
         }
-        w.emit('blast', e)
-        this.campaignDriver?.onActorKilled?.(e, e.team === 1 ? 0 : 1)
+        if (!w.rules || e.garrisonId===undefined) w.emit('blast', e)
+        this.campaignDriver?.onActorKilled?.(e, e.lastHitTeam ?? (e.team === 1 ? 0 : 1))
       }
       if (this.sc2Engine) {
         this.sc2Engine.onActorDestroyed(e)
-        if (e.kind === 'sc2_bunker' && e.cargoIds.length > 0) {
+        if ((e.kind === 'sc2_bunker' || e.kind === 'wc3_otrb') && e.cargoIds.length > 0) {
           this.sc2Engine.unloadAllCargo(e)
         } else if (e.cargoIds.length > 0) {
           for (const cid of e.cargoIds) {
             const p = w.findAny(cid)
             if (p) {
               p.hp = 0
-              if (w.multiSeat) {
+              if (w.rules) {
+                // The ordinary casualty pass handles the passenger exactly
+                // once, including when its roster index precedes the hull.
+                p.fatalCause=e.fatalCause
+                p.fatalDeathType='blast'
+                p.noKillCredit ||= e.noKillCredit
+                p.lastHitSourceId=e.lastHitSourceId
+                p.lastHitTeam=e.lastHitTeam
+                p.lastHitTick=e.lastHitTick
+                p.x=e.x
+                p.y=e.y
+              } else if (w.multiSeat) {
                 if (isCombatTeam(p.team)) {
                   const foeSide = 1 - w.sideOf(p.team)
                   for (const t of w.activeTeams) {
@@ -836,18 +948,33 @@ export class Sim {
         this.economy.abandon(e)
       }
     }
+    return refresh
+  }
+
+  private resolve(): void {
+    const w = this.world
+    // Death callbacks can damage an earlier actor or destroy passengers,
+    // summons or construction sites. Drain only those newly affected, before
+    // checking victory. An actor's death callback cannot run twice.
+    const settled = w.rules ? new Set<Actor>() : undefined
+    let refresh=this.settleDeaths(settled)
+    while (settled?.size && w.actors.some(a=>!settled.has(a) && (a.hp<=0 || a.damage>0))) {
+      refresh=this.settleDeaths(settled) || refresh
+    }
     w.actors = w.actors.filter(e => e.hp > 0)
     if (refresh) this.refresh()
     if (w.cheats.stayingAlive || w.customVictory) return
+    const strategic = (e:Actor) => D[e.kind].building && e.started &&
+      e.kind!=='sc2_auto_turret' && e.kind!=='sc2_creep_tumor' &&
+      (!w.rules || (!e.timedLifeTicks && !e.timedLifeMax && !e.camp && e.hostGeyserId===undefined &&
+        e.kind!=='wc3_egol' && e.kind!=='wc3_ugol' && e.kind!=='sc2_tech_lab' && e.kind!=='sc2_reactor'))
     if (w.multiSeat) {
       for (const seat of w.seats) {
         if (w.defeatedTeams.has(seat.team)) continue
-        const alive = w.actors.some(
-          e => e.team === seat.team && D[e.kind].building && e.started &&
-            e.kind !== 'sc2_auto_turret' && e.kind !== 'sc2_creep_tumor',
-        )
+        const alive = w.actors.some(e=>e.team===seat.team && strategic(e))
         if (!alive) {
           w.defeatedTeams.add(seat.team)
+          if (w.rules) this.sc2Engine?.haltTeamOperations(seat.team)
           w.broadcastNote(`${seat.name} 已被击败！`)
         }
       }
@@ -855,10 +982,7 @@ export class Sim {
       return
     }
     if (w.scenario === 'sc2') {
-      const alive = [0, 1].map(t => w.actors.some(
-        e => e.team === t && D[e.kind].building && e.started &&
-          e.kind !== 'sc2_auto_turret' && e.kind !== 'sc2_creep_tumor',
-      ))
+      const alive = [0,1].map(t=>w.actors.some(e=>e.team===t && strategic(e)))
       if (!alive[0] || !alive[1]) w.winner = alive[0] ? 0 : 1
     } else {
       const alive = [0, 1].map(t => w.actors.some(e => e.team === t && e.kind === 'hq' && e.started))

@@ -1,13 +1,14 @@
 import {
-  D, HZ, NEUTRAL_TEAM, canMedicHeal, colorForTeam, didViewerWin, footprintTouchesSc2Creep, isAllyOfViewer, isDeployableUnitKind, isEnemyOfViewer, isGasExtractorKind, isInSc2PowerMatrix, isOnSc2Creep, isOwnedByViewer, mapLayout, military, parseGmSceneCommand, parseGmTechCommand, parseStarCraftCheat, sideOfTeam, siteAllowed, viewerTeamOf, ALL_DEATH_TYPES, labSiteAt,
+  D, HZ, trainingCost, trainingFood, trainingGas, isFactionBase, isBlighted, isLumberDepot, NEUTRAL_TEAM, canMedicHeal, canRepairKind, colorForTeam, didViewerWin, footprintTouchesSc2Creep, isAllyOfViewer, isDeployableUnitKind, isEnemyOfViewer, isGasExtractorKind, isInSc2PowerMatrix, isOnSc2Creep, isOwnedByViewer, mapLayout, military, parseGmSceneCommand, parseGmTechCommand, parseStarCraftCheat, sideOfTeam, siteAllowed, placementRadius, viewerTeamOf, ALL_DEATH_TYPES, labSiteAt,
   type AiDebugAction, type AiProfile, type Command, type DamageKind, type DeathType, type Entity, type Frame, type GmSceneCommand, type HotkeyPreset, type Kind, type Pos,
-  type Scenario, type MapId, type MatchSeatSpec, type RosterMode, type SkinMode, type VoiceLang, type Sc2Race,
+  type Scenario, type MapId, type MatchRules, type MatchSeatSpec, type RosterMode, type SkinMode, type VoiceLang, type Sc2Race,
 } from '../domain/shared.ts'
 import {
-  SC2_ABILITIES, SC2_TERRAN_STATS, SC2_UPGRADES, isSc2Kind, isSc2ProtossKind, isSc2WorkerKind, isSc2ZergKind,
-  sc2PrereqMet, sc2TrainList,
+  missingResearch, FACTIONS, SC2_ABILITIES, SC2_TERRAN_STATS, SC2_UPGRADES, isSc2Kind, isSc2ProtossKind, isSc2WorkerKind, isSc2ZergKind,
+  sc2PrereqMet, sc2TrainList, sc2RaceForKind,
 } from '../units/sc2-terran.ts'
 import {controls} from './actions.ts'
+import {isWc3Kind, isWc3Race, WC3_UNIT_SPECS} from '../units/wc3-catalog.ts'
 import {ANVIL} from '../units/anvil.ts'
 import {MISSILE_PODS} from '../units/missile-pods.ts'
 import {ghostDirection} from '../units/ghost.ts'
@@ -87,6 +88,10 @@ const BUILDING_SELECT_CUE: Partial<Record<Kind, string>> = {
 
 function buildingSelectCue(e: Entity, entities: readonly Entity[], selfTeam = 0): string | undefined {
   if (e.team !== selfTeam || e.hp <= 0 || !D[e.kind]?.building) return undefined
+  if (isWc3Kind(e.kind)) {
+    const race=WC3_UNIT_SPECS[e.kind].race
+    return race ? 'wc-faction:'+race+':'+((e.build??1)<1?'build':'select') : undefined
+  }
   if ((e.build ?? 1) < 1) {
     if (isSc2ZergKind(e.kind)) return 'bldg:zerg_construct'
     if (isSc2ProtossKind(e.kind)) return 'bldg:protoss_construct'
@@ -240,7 +245,26 @@ export class Session {
     else this.match.reset(scenario, map, rosterMode, playerRace, aiRace, aiProfile, seats)
   }
 
-  selectMap(map: MapId) { this.reset(this.scenario, map, this.rosterMode, false, this.playerRace, this.aiRace, this.aiProfile) }
+  /** A GM map or roster change starts a new local match. Carry the same
+   * resolved players and rules, including the original per-seat rosters. */
+  exerciseSeats(rules: MatchRules | undefined, player = this.playerRace, enemy = this.aiRace,
+    profile = this.aiProfile, roster = this.rosterMode): readonly MatchSeatSpec[] | undefined {
+    if (!rules) return
+    const seats: readonly MatchSeatSpec[] = this.matchSeats ?? [
+      {team:0, side:0, slotIndex:1, name:'指挥官', kind:'human', race:player, aiProfile:'none'},
+      {team:1, side:1, slotIndex:1, name:'电脑', kind:'ai', race:enemy, aiProfile:profile},
+    ]
+    return seats.map(s => {
+      if (s.team === 0) return {...s, rules, race:player, rosterMode:roster}
+      if (s.team === 1) return {...s, rules, race:enemy, aiProfile:profile}
+      return {...s, rules}
+    })
+  }
+
+  selectMap(map: MapId) {
+    const seats = map === 'lab' ? undefined : this.exerciseSeats(this.frame?.rules)
+    this.reset(this.scenario, map, this.rosterMode, false, this.playerRace, this.aiRace, this.aiProfile, seats)
+  }
 
   launch(
     scenario: Scenario,
@@ -361,19 +385,33 @@ export class Session {
       if (this.scenario === 'sc2') {
         const bats = this.allies.filter(e => e.kind === 'firebat' || e.kind === 'sc2_firebat')
         const fallback = this.allies.filter(
-          e => e.kind === 'sc2_command_center' || e.kind === 'sc2_hatchery' || e.kind === 'sc2_nexus',
+          e => isFactionBase(e.kind),
         )
-        this.choose(bats.length ? bats : fallback)
-        if (this.opening && (frame.viewerTeam !== undefined || fallback[0])) {
-          const home = fallback[0] ?? this.allies[0]
+        const ugcStarter = !bats.length && !fallback.length && frame.campaign
+          ? this.allies.filter(e => !e.unselectable && !D[e.kind].building)
+          : []
+        const openingUnits = bats.length ? bats : fallback.length ? fallback : ugcStarter
+        this.choose(openingUnits)
+        if (this.opening && (frame.viewerTeam !== undefined || openingUnits[0])) {
+          const home = openingUnits[0] ?? this.allies[0]
           if (home) this.camera.look(home)
         }
       } else {
         this.choose(this.allies.filter(e => e.kind === (this.scenario === 'training' ? 'firebat' : 'hq')))
       }
+    } else if (frame.campaign?.missionId.startsWith('wc3_ugc:') && previous) {
+      // Auto-select & focus any newly acquired controllable hero (whether spawned fresh or transferred from Neutral Passive)!
+      const prevOwnHeroIds = new Set(
+        previous.entities.filter(e => e.team === this.viewerTeam && e.hero && !e.unselectable).map(e => e.id),
+      )
+      const newOwnHero = this.allies.find(e => e.hero && !e.unselectable && !prevOwnHeroIds.has(e.id))
+      if (newOwnHero) {
+        this.choose([newOwnHero])
+        this.camera.look(newOwnHero)
+      }
     } else if (this.opening && this.match.isRemote) {
       const home = this.allies.find(
-        e => e.kind === 'sc2_command_center' || e.kind === 'sc2_hatchery' || e.kind === 'sc2_nexus' || e.kind === 'hq',
+        e => isFactionBase(e.kind) || e.kind === 'hq',
       ) ?? this.allies[0]
       if (home) this.camera.look(home)
       if (!this.playing && frame.winner === null) this.start(false)
@@ -398,7 +436,7 @@ export class Session {
     }
     // The opening selection is automatic and must not solve the first lesson.
     if (this.opening) {
-      if (!this.tutorialDismissed && !frame.campaign && !this.match.isRemote) this.startTutorial(this.tutorialStartCollapsed)
+      if (!this.tutorialDismissed && !frame.rules && !frame.campaign && !this.match.isRemote) this.startTutorial(this.tutorialStartCollapsed)
     } else if (!frame.campaign && !this.match.isRemote) this.tutorial?.accept(frame)
     this.opening = false
     if (!frame.tick && this.autoStart && frame.winner === null) this.start(false)
@@ -434,7 +472,7 @@ export class Session {
         if (announce) {
           this.lastHurtAlarmTick = frame.tick
           this.say(this.scenario === 'sc2' ? `${alertTitle} · 按 空格 跳转` : '前线遇袭 · 按 J 跳转')
-          this.feedback.play('alarm')
+          if(!isWc3Race(this.playerRace))this.feedback.play('alarm')
           if (this.scenario === 'sc2' && !this.muted) {
             this.feedback.advisor?.(
               this.playerRace,
@@ -447,7 +485,7 @@ export class Session {
       }
       if (this.scenario !== 'sc2' || frame.tick <= 0 || f.team !== selfTeam || f.type !== 'ready') continue
 
-      if (f.style === 'terran_build_end' || f.style === 'zerg_build_end' || f.style === 'protoss_build_end') {
+      if (f.style === 'wc_build_end' || f.style === 'terran_build_end' || f.style === 'zerg_build_end' || f.style === 'protoss_build_end') {
         const bldg = frame.entities.find(e => e.team === selfTeam && D[e.kind]?.building && Math.hypot(e.x - f.x, e.y - f.y) < 14)
         this.pushAlert(f.x, f.y, frame.tick, (bldg ? D[bldg.kind].name : '建筑') + '建造完成')
         if (!this.muted && bldg && (bldg.kind === 'sc2_tech_lab' || bldg.kind === 'sc2_reactor')) {
@@ -677,7 +715,9 @@ export class Session {
         this.debugCheat(slashStripped)
         return
       }
-      if (trimmed.startsWith('/')) {
+      if (this.frame.campaign?.missionId.startsWith('wc3_ugc:')) {
+        this.match.debugCheat?.(trimmed)
+      } else if (trimmed.startsWith('/')) {
         this.feedback.play('error')
         this.say('未知局内指令：' + trimmed.slice(0, 28))
         return
@@ -854,9 +894,9 @@ export class Session {
   private notifyErrorAdvisor(note: string): void {
     if (this.scenario !== 'sc2' || this.muted) return
     let key: string | undefined
-    if (note.includes('晶矿不足') || note.includes('晶矿或瓦斯不足') || note.includes('需要 150 晶矿') || note.includes('资源不足')) {
+    if (note.includes('金币不足') || note.includes('黄金不足') || note.includes('晶矿不足') || note.includes('晶矿或瓦斯不足') || note.includes('需要 150 晶矿') || note.includes('资源不足')) {
       key = 'minerals'
-    } else if (note.includes('瓦斯不足')) {
+    } else if (note.includes('瓦斯不足') || note.includes('木材不足')) {
       key = 'gas'
     } else if (note.includes('补给不足') || note.includes('人口不足')) {
       key = 'supply'
@@ -897,6 +937,9 @@ export class Session {
   choose(es: Entity[], add = false) {
     if (es.length) this.selectSeq++
     this.selection.choose(es, this.frame.entities, add)
+    if (!this.opening && !add && es.length === 1 && this.frame.campaign?.missionId.startsWith('wc3_ugc:')) {
+      this.match.callMercenary?.('ugc:select:' + es[0].id)
+    }
     this.selected(es)
   }
   box(es: Entity[], add: boolean, workers: boolean) {
@@ -915,7 +958,7 @@ export class Session {
       const picked = new Set(es.map(e => e.id))
       this.tutorial.select(this.chosen.filter(e => picked.has(e.id)))
     }
-    if (!this.opening && es.length) this.feedback.play('select')
+    if (!this.opening && es.length && !isWc3Kind(es[0].kind)) this.feedback.play('select')
     if (this.opening || this.modal || this.muted) return
     const picked = new Set(es.map(e => e.id))
     const active = this.chosen.filter(e => picked.has(e.id))
@@ -928,18 +971,20 @@ export class Session {
   }
 
   private matchesQuick(e: Entity, id: string): boolean {
-    if (id === 'army' || id === 'army_focus') return military(e)
+    if (id === 'army' || id === 'army_focus') {
+      // Keep the Undead wood line intact. A direct selection or control
+      // group can still turn any chopping ghoul into a fighter.
+      if (e.kind==='wc3_ugho' && (e.order==='harvest' || e.order==='return_cargo')) return false
+      return military(e)
+    }
     if (id === 'hq') {
-      return e.kind === 'hq' ||
-        e.kind === 'sc2_command_center' || e.kind === 'sc2_orbital_command' || e.kind === 'sc2_planetary_fortress' ||
-        e.kind === 'sc2_hatchery' || e.kind === 'sc2_lair' || e.kind === 'sc2_hive' ||
-        e.kind === 'sc2_nexus'
+      return e.kind === 'hq' || isFactionBase(e.kind)
     }
     if (id === 'workers' || id === 'idle_worker' || id === 'all_idle_workers') {
       return e.kind === 'worker' || isSc2WorkerKind(e.kind)
     }
     if (id === 'bay') {
-      return e.kind === 'bay' ||
+      return e.kind === 'bay' || (e.kind.startsWith('wc3_') && !isFactionBase(e.kind) && sc2TrainList(e.kind).length > 0) ||
         e.kind === 'sc2_barracks' || e.kind === 'sc2_factory' || e.kind === 'sc2_starport' ||
         e.kind === 'sc2_larva' ||
         e.kind === 'sc2_gateway' || e.kind === 'sc2_warpgate' || e.kind === 'sc2_robotics_facility' || e.kind === 'sc2_stargate'
@@ -1049,13 +1094,16 @@ export class Session {
       tactical: '战术微操 AI（仅施法走位）',
       macro: '宏观运营 AI（仅采矿爆兵）',
     }
-    const raceLabels: Record<Sc2Race, string> = {terran: '人类', zerg: '异虫', protoss: '星灵'}
+    const raceLabels = FACTIONS
 
     if (action.startsWith('assign_ai:')) {
       const parts = action.split(':')
       const race = (parts[1] === 'zerg' || parts[1] === 'protoss' ? parts[1] : 'terran') as Sc2Race
       const profile = (['none', 'full', 'aggressive', 'tactical', 'macro'].includes(parts[2]) ? parts[2] : 'full') as AiProfile
-      this.aiRace = race
+      if (this.frame?.rules && race !== this.aiRace && profile !== 'none') {
+        return this.say('请在兵种与配音面板切换阵营并开始新局')
+      }
+      if (!this.frame?.rules) this.aiRace = race
       this.aiProfile = profile
       if (profile !== 'none') {
         this.start(false)
@@ -1130,7 +1178,12 @@ export class Session {
 
   private issue(command: Omit<Command, 'ids'>, actors = this.chosen) {
     const selfTeam = this.viewerTeam
-    const units = actors.filter(e => e.team === selfTeam)
+    const allowUgcTarget = command.action === 'ability' && Boolean(
+      command.ability?.startsWith('ugc:pickhero:') ||
+      command.ability?.startsWith('ugc:buyitem:') ||
+      command.ability?.startsWith('ugc:buyunit:'),
+    )
+    const units = allowUgcTarget ? actors : actors.filter(e => e.team === selfTeam)
     const ids = units.map(e => e.id)
     if (!ids.length || this.modal || this.frame.winner !== null) return
     this.start()
@@ -1144,6 +1197,8 @@ export class Session {
     const f = this.frame
     if (!f || typeof f.money !== 'number') return ''
     const selfTeam = this.viewerTeam
+    const primary = f.rules === 'warcraft' ? '黄金不足' : '晶矿不足'
+    const secondary = f.rules === 'warcraft' ? '木材不足' : '高能瓦斯不足'
     const owned = new Set(f.entities.filter(e => e.team === selfTeam && (e.build ?? 1) >= 1).map(e => e.kind))
     const ups = new Set(f.upgrades ?? [])
     const freeTech = Boolean(f.cheats?.freeTech)
@@ -1153,9 +1208,10 @@ export class Session {
     if (id.startsWith('research:')) {
       const up = SC2_UPGRADES[id.slice(9)]
       if (!up) return ''
-      if (!freeTech && up.prereqBuilding && !sc2PrereqMet([up.prereqBuilding], owned)) return '需' + D[up.prereqBuilding].name
-      if (up.cost > f.money) return '晶矿不足'
-      if (up.gas > (f.gas ?? 0)) return '高能瓦斯不足'
+      const requirement = missingResearch(up,owned,ups)
+      if (!freeTech && requirement) return requirement
+      if (up.cost > f.money) return primary
+      if (up.gas > (f.gas ?? 0)) return secondary
       return ''
     }
 
@@ -1168,7 +1224,7 @@ export class Session {
       const control = this.activeControls().find(item => item.id === id)
       if (!freeCast && control?.cooldownSeconds) return '技能冷却中'
       if (!freeCast && control?.energyShortfall) return '能量不足'
-      if (ab.id === 'morph_orbital' && f.money < 150) return '晶矿不足'
+      if (ab.id === 'morph_orbital' && f.money < 150) return primary
       if (ab.id === 'morph_planetary' && (f.money < 150 || (f.gas ?? 0) < 150)) return '资源不足'
       if (ab.id === 'build_tech_lab' && (f.money < 50 || (f.gas ?? 0) < 25)) return '资源不足'
       if (ab.id === 'build_reactor' && (f.money < 50 || (f.gas ?? 0) < 50)) return '资源不足'
@@ -1191,20 +1247,35 @@ export class Session {
           })
           if (!hasTl) return '需加挂科技实验室'
         }
-        if (!ignoreSupply && typeof f.pop === 'number' && typeof f.cap === 'number' && d.pop > 0 && f.pop + d.pop > f.cap) return '补给不足'
-        if (d.cost > f.money) return '晶矿不足'
-        if (spec.gas > (f.gas ?? 0)) return '高能瓦斯不足'
+        if (!ignoreSupply && typeof f.pop === 'number' && typeof f.cap === 'number' && d.pop > 0 && f.pop + trainingFood(kind) > f.cap) return f.rules === 'warcraft' ? '食物不足' : '补给不足'
+        const building = this.chosen[0]
+        if (building?.unavailableHeroes?.includes(kind)) return '英雄已招募或需升级主基地'
+        if (building?.firstHeroFree && f.rules === 'warcraft') return ''
+        if (trainingCost(kind,f.rules) > f.money) return primary
+        if (trainingGas(kind,f.rules) > (f.gas ?? 0)) return secondary
         return ''
       }
-      if (kind === 'firebat' && f.gas !== undefined && 25 > f.gas) return '高能瓦斯不足'
-      if ((d.gas ?? 0) > (f.gas ?? 0)) return '高能瓦斯不足'
+      if (trainingGas(kind,f.rules) > (f.gas ?? 0)) return secondary
       if (!ignoreSupply && typeof f.pop === 'number' && typeof f.cap === 'number' && d.pop > 0 && f.pop + d.pop > f.cap) return '人口不足'
-      if (d.cost > f.money) return f.gas !== undefined ? '晶矿不足' : '辉晶不足'
+      if (trainingCost(kind,f.rules) > f.money) return f.gas !== undefined ? primary : '辉晶不足'
     }
     return ''
   }
 
-  use(id: string) {
+  private abilityCaster(id:string,append=false) {
+    const group=this.selection.activeSubgroup(this.frame.entities)
+    const suitable=this.chosen.filter(e=>(!group || e.kind===group) && e.heroView?.actions.some(a=>a.id===id))
+    const available=suitable.filter(e=>e.heroView?.actions.some(a=>a.id===id && !a.disabled))
+    // A second manual spell should use an idle member of the active subgroup
+    // before interrupting another caster. Shift preserves the original queue.
+    if (!append && id.startsWith('hero:cast:')) {
+      const idle=available.find(e=>!e.castWindup && !e.spell?.startsWith('Channel:'))
+      if (idle) return idle
+    }
+    return available[0] ?? suitable[0]
+  }
+
+  use(id: string, append = false) {
     if (id.startsWith('cheat:')) {
       this.debugCheat(id.slice(6))
       return
@@ -1416,7 +1487,7 @@ export class Session {
       if (this.mode) { this.mode = ''; this.feedback.play('uiClose') }
       return
     }
-    if (id === 'menu:basic' || id === 'menu:advanced') {
+    if (id === 'menu:basic' || id === 'menu:advanced' || id.startsWith('menu:hero:')) {
       this.mode = id
       this.feedback.play('uiCmd')
       return
@@ -1437,6 +1508,30 @@ export class Session {
     }
     if (id.startsWith('ability:')) {
       const abilityId = id.slice(8)
+      if (this.frame.rules && !SC2_ABILITIES[abilityId]) {
+        const control = this.activeControls().find(item => item.id === id)
+        const caster = this.abilityCaster(abilityId,append) ?? this.chosen[0]
+        const action = caster?.heroView?.actions.find(a=>a.id===abilityId)
+        // The six bag slots stay usable when a shop or spell occupies the
+        // current command page. Only accept a live, owned item's exact action.
+        const fromBag = this.frame.rules === 'warcraft' && this.chosen.length === 1 &&
+          caster?.team === this.viewerTeam && caster.heroView?.level && action && abilityId.startsWith('hero:use:')
+        if (!control && !fromBag) return
+        const locked = control?.disabledReason || action?.disabled
+        if (locked) return this.say(locked)
+        if (action && action.targeting !== 'instant') {
+          this.mode = this.mode === id ? '' : id
+          return
+        }
+        if (this.mode.startsWith('ability:')) this.mode = ''
+        const groupOrder = ['battle_stations','burrow_exit','back_to_work','auto_repair','prefer_air'].includes(abilityId)
+        if (abilityId === 'hero:cast:Amil') {
+          for (const unit of this.chosen) if (unit.kind === caster.kind) this.issue({action:'ability',ability:abilityId},[unit])
+          return
+        }
+        const queueable = abilityId.startsWith('hero:cast:') || abilityId.startsWith('hero:use:')
+        return this.issue({action:'ability',ability:abilityId,append:append && queueable},groupOrder ? this.chosen : [caster])
+      }
       const spec = SC2_ABILITIES[abilityId]
       if (!spec) return
       if (abilityId === 'ghost_deploy' || abilityId === 'ghost_pack') {
@@ -1471,17 +1566,18 @@ export class Session {
       return this.issue({action: 'train', kind})
     }
     if (id.startsWith('build:')) {
-      if (D[kind].cost > this.frame.money) {
+      if (trainingCost(kind,this.frame.rules) > this.frame.money) {
         this.feedback.play('error')
-        const msg = this.scenario === 'sc2' ? '晶矿不足' : '辉晶不足'
+        const msg = this.frame.rules === 'warcraft' ? '黄金不足' : this.scenario === 'sc2' ? '晶矿不足' : '辉晶不足'
         this.notifyErrorAdvisor(msg)
         return this.say(msg)
       }
-      const gasReq = isSc2Kind(kind) ? SC2_TERRAN_STATS[kind].gas : 0
+      const gasReq = trainingGas(kind,this.frame.rules)
       if (gasReq > (this.frame.gas ?? 0)) {
         this.feedback.play('error')
-        this.notifyErrorAdvisor('高能瓦斯不足')
-        return this.say('高能瓦斯不足')
+        const msg = this.frame.rules === 'warcraft' ? '木材不足' : '高能瓦斯不足'
+        this.notifyErrorAdvisor(msg)
+        return this.say(msg)
       }
       if (isSc2Kind(kind) && typeof this.frame.money === 'number' && !this.frame.cheats?.freeTech) {
         const selfTeam = this.viewerTeam
@@ -1519,7 +1615,7 @@ export class Session {
     let mode = this.mode
     if (mode.startsWith('menu:')) mode = ''
     const healers = hit && (mode === 'heal' || (!mode && isAllyOfViewer(hit.team, this.frame)))
-      ? selected.filter(e => e.kind === 'medic' && canMedicHeal(e, hit))
+      ? selected.filter(e => e.kind === 'medic' && canMedicHeal(e,hit,!!this.frame.rules && isAllyOfViewer(hit.team,this.frame)))
       : []
 
     const attackableHit = (t?: Entity) => Boolean(
@@ -1534,7 +1630,7 @@ export class Session {
         (SC2_TERRAN_STATS[first.kind].weapons.length > 0 || (first.kind === 'sc2_bunker' && (first.cargoCount ?? 0) > 0))
       if (armedBuilding && attackableHit(hit)) {
         mode = 'attack'
-      } else if (D[first.kind].building && !first.flying) {
+      } else if (D[first.kind].building && !first.flying && !first.uprooted) {
         const canRally = first.kind === 'hq' || first.kind === 'bay' || sc2TrainList(first.kind, this.rosterMode).length > 0
         if (!canRally) return
         mode = 'rally'
@@ -1543,21 +1639,21 @@ export class Session {
       } else if (healers.length) {
         mode = 'heal'
       } else if (
-        hit?.kind === 'sc2_geyser' &&
+        hit?.kind === 'sc2_geyser' && !this.frame.rules &&
         selected.some(e => isSc2WorkerKind(e.kind) || e.kind === 'sc2_mule')
       ) {
         this.feedback.play('error')
         return this.say('请先在高能瓦斯泉上建造精炼厂 / 萃取场 / 同化炉')
       } else if (
-        (hit?.kind === 'ore' || hit?.kind === 'sc2_mineral' || (hit && isGasExtractorKind(hit.kind) && hit.team === selfTeam && (hit.build ?? 1) >= 1)) &&
-        selected.some(e => e.kind === 'worker' || isSc2WorkerKind(e.kind) || e.kind === 'sc2_mule')
+        (hit?.kind === 'ore' || hit?.kind === 'sc2_mineral' || (this.frame.rules && hit?.kind === 'sc2_geyser') || (hit && isGasExtractorKind(hit.kind) && hit.team === selfTeam && ((hit.build ?? 1) >= 1 || hit.kind === 'wc3_egol'))) &&
+        selected.some(e => e.kind === 'worker' || e.kind === 'wc3_ugho' || isSc2WorkerKind(e.kind) || e.kind === 'sc2_mule')
       ) {
         mode = 'harvest'
       } else if (
         hit && hit.team === selfTeam && (hit.build ?? 1) >= 1 &&
         (
-          hit.kind === 'sc2_command_center' || hit.kind === 'sc2_orbital_command' || hit.kind === 'sc2_planetary_fortress' ||
-          hit.kind === 'sc2_hatchery' || hit.kind === 'sc2_lair' || hit.kind === 'sc2_hive' || hit.kind === 'sc2_nexus'
+          isFactionBase(hit.kind) || (this.frame.rules === 'warcraft' && isLumberDepot(hit.kind) &&
+            selected.some(e => (e.gasCargo ?? 0) > 0))
         ) &&
         selected.some(e => (e.cargo ?? 0) > 0 || (e.gasCargo ?? 0) > 0)
       ) {
@@ -1565,13 +1661,12 @@ export class Session {
       } else if (
         hit && hit.team === selfTeam && (hit.build ?? 1) < 1 && D[hit.kind].building &&
         !isSc2ZergKind(hit.kind) && !isSc2ProtossKind(hit.kind) &&
-        selected.some(e => e.kind === 'sc2_scv')
+        selected.some(e => e.kind === 'sc2_scv' || e.kind === 'wc3_hpea')
       ) {
         mode = 'harvest' // SCV resumes building unfinished friendly Terran structure
       } else if (
         hit && isAllyOfViewer(hit.team, this.frame) && (hit.build ?? 1) >= 1 && hit.maxHp && hit.hp < hit.maxHp &&
-        isSc2Kind(hit.kind) && SC2_TERRAN_STATS[hit.kind].attributes.includes('Mechanical') &&
-        selected.some(e => e.kind === 'sc2_scv' || e.kind === 'sc2_mule')
+        selected.some(e => canRepairKind(e.kind,hit.kind))
       ) {
         mode = 'repair'
       } else if (
@@ -1593,14 +1688,16 @@ export class Session {
       this.feedback.play('uiAction')
     } else if (mode.startsWith('build:')) {
       const kind = mode.slice(6) as Kind
-      if (!siteAllowed(kind, p, this.frame.entities, selfTeam, this.frame.map, this.frame.creep, Boolean(this.frame.cheats?.mapRevealed), this.frame.lingeringSight, this.frame.allyTeams)) {
+      if (!siteAllowed(kind, p, this.frame.entities, selfTeam, this.frame.map, this.frame.creep, Boolean(this.frame.cheats?.mapRevealed), this.frame.lingeringSight, this.frame.allyTeams, this.frame.blightZones, this.frame.blight)) {
         this.feedback.play('error')
-        const r = D[kind].r
-        let msg = '请选择视野内的平坦空地'
-        if (isGasExtractorKind(kind)) msg = '请点选可见的空闲高能瓦斯泉'
+        const r = placementRadius(kind)
+        let msg = kind.startsWith('wc3_') ? '请留出完整地基和升级空间，并选择视野内的平地' : '请选择视野内的平坦空地'
+        if (isGasExtractorKind(kind)) msg = kind==='wc3_ugol' ? '请选择可见的空矿，并留出闹鬼金矿的建造空间' : '请点选可见的空闲高能瓦斯泉'
+        else if (D[kind].building && sc2RaceForKind(kind)==='wc_undead' && !isFactionBase(kind) &&
+            (!this.frame.blight || !isBlighted(p,this.frame.blight))) msg = '需在腐地上召唤，可先建造浮空城、闹鬼金矿或使用献祭之颅'
         else if (isSc2ZergKind(kind) && kind !== 'sc2_hatchery' && !isOnSc2Creep(p, this.frame.entities, this.frame.creep)) {
           msg = '异虫建筑必须放置在菌毯范围内'
-        } else if (isSc2Kind(kind) && !isSc2ZergKind(kind as string) && !isGasExtractorKind(kind) && footprintTouchesSc2Creep(p, r, this.frame.entities, this.frame.creep)) {
+        } else if (!kind.startsWith('wc3_') && isSc2Kind(kind) && !isSc2ZergKind(kind as string) && !isGasExtractorKind(kind) && footprintTouchesSc2Creep(p, r, this.frame.entities, this.frame.creep)) {
           msg = '无法在异虫菌毯上建造建筑'
         } else if (isSc2ProtossKind(kind) && kind !== 'sc2_nexus' && kind !== 'sc2_pylon' && !isInSc2PowerMatrix(p, this.frame.entities, selfTeam)) {
           msg = '星灵建筑必须放置在水晶塔灵能矩阵内'
@@ -1609,23 +1706,31 @@ export class Session {
         return this.say(msg)
       }
       this.issue({action: 'build', kind, ...p, append})
-      const placeSound = isSc2ZergKind(kind)
+      // Warcraft starts at the actual foundation. A queued blueprint may
+      // still be cancelled or refused before its builder reaches the site.
+      const placeSound = isWc3Kind(kind) ? undefined : isSc2ZergKind(kind)
         ? 'sc2:zerg_build_place'
         : isSc2ProtossKind(kind)
           ? 'sc2:protoss_build_place'
           : isSc2Kind(kind)
             ? 'sc2:terran_build_place'
             : 'build'
-      this.feedback.play(placeSound)
+      if(placeSound)this.feedback.play(placeSound)
     } else if (mode.startsWith('ability:')) {
       const abilityId = mode.slice(8)
-      const spec = SC2_ABILITIES[abilityId]
+      const caster = this.abilityCaster(abilityId,append)
+      const spec = SC2_ABILITIES[abilityId] ?? caster?.heroView?.actions.find(a=>a.id===abilityId)
       if (!spec) return
       if (spec.targeting === 'unit' && !hit) {
         this.feedback.play('error')
         return this.say('请左键点选目标单位')
       }
-      if (abilityId === 'repair_target' && hit) {
+      if (caster) {
+        const tree = hit?.resource?.appearance === 'tree' &&
+          ['hero:cast:Aeat','hero:cast:Agra','hero:cast:Aesn','hero:cast:AEfn'].includes(abilityId)
+        const point = tree ? {x:hit.x,y:hit.y} : p
+        this.issue({action:'ability',ability:abilityId,...point,target:hit?.id,append},[caster])
+      } else if (abilityId === 'repair_target' && hit) {
         this.issue({action: 'repair', target: hit.id, append})
       } else if (abilityId === 'ghost_deploy') {
         const casters = selected.filter(e => e.ghostKit && !e.ghost && e.team === selfTeam)
@@ -1637,25 +1742,26 @@ export class Session {
       } else {
         this.issue({action: 'ability', ability: abilityId, ...p, target: hit?.id, append})
       }
-      this.feedback.play('attack')
+      if(!selected[0] || !isWc3Kind(selected[0].kind))this.feedback.play('attack')
     } else {
       if (
         mode === 'harvest' &&
-        hit?.kind === 'sc2_geyser'
+        hit?.kind === 'sc2_geyser' && !this.frame.rules
       ) {
         this.feedback.play('error')
         return this.say('请先在高能瓦斯泉上建造精炼厂 / 萃取场 / 同化炉')
       }
       if (
         mode === 'harvest' &&
-        hit?.kind !== 'ore' && hit?.kind !== 'sc2_mineral' &&
+        hit?.kind !== 'ore' && hit?.kind !== 'sc2_mineral' && !(this.frame.rules && hit?.kind === 'sc2_geyser') &&
         !(hit && isGasExtractorKind(hit.kind) && hit.team === selfTeam) &&
         !(hit && hit.team === selfTeam && (hit.build ?? 1) < 1)
       ) {
         this.feedback.play('error')
         return this.say(this.scenario === 'sc2' ? '请点选晶矿簇或瓦斯采集建筑' : '请点选辉晶矿')
       }
-      if (mode === 'advance' && hit && (attackableHit(hit) || (this.scenario === 'sc2' && isAllyOfViewer(hit.team, this.frame)))) {
+      if (mode === 'advance' && hit && (attackableHit(hit) ||
+          (hit.resource?.appearance === 'tree' && selected.some(e=>e.canTargetTrees)) || (this.scenario === 'sc2' && isAllyOfViewer(hit.team, this.frame)))) {
         mode = 'attack'
       }
       if (mode === 'attack' && hit && selected.every(e => e.id === hit.id)) {
@@ -1670,9 +1776,9 @@ export class Session {
         action: mode as Command['action'],
         ...p,
         append,
-        target: mode === 'attack' || mode === 'harvest' || mode === 'repair' || mode === 'load' ? hit?.id : undefined,
+        target: mode === 'attack' || mode === 'harvest' || mode === 'repair' || mode === 'load' || mode === 'return_cargo' ? hit?.id : undefined,
       })
-      this.feedback.play(
+      if(!selected[0] || !isWc3Kind(selected[0].kind))this.feedback.play(
         mode === 'attack' || mode === 'advance' || mode === 'push'
           ? 'attack'
           : mode === 'rally'

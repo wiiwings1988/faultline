@@ -232,6 +232,12 @@
 
 ### 2. 本地克隆与离线构建
 
+[四族建筑占地、碰撞和出兵](docs/gameplay/WC-SC-Building-Footprints.md)记录所有建筑形态的尺寸与贴墙判定。
+
+[魔兽四族战场动作与指令界面](docs/gameplay/WC-SC-Art-P1.md)记录施法、受击、阵亡、图标及生命线框。[武器、技能与战斗音效](docs/gameplay/WC-SC-Combat-Art.md)记录双槽、法球、命中和本地素材接入。
+
+本地整合工作树的[魔兽战场美术](docs/gameplay/WC-SC-Art-P0.md)收录场景连续性、四族建筑和技能特效的重建入口。[第八轮平衡与换边记录](docs/gameplay/WC-SC-Round-08.md)覆盖七族和两套规则。[七族战斗与跨图运输](docs/gameplay/WC-SC-Round-07.md)记录施法时序、对战覆盖及第七轮首发英雄时间。魔兽地图使用独立的显示资源包。原版地表、树木与装饰的构建方法、走查记录及未验项见[第五轮三图走查](docs/gameplay/WC-SC-Round-05.md)和[第六轮雪地、沙漠、海岛、地下城](docs/gameplay/WC-SC-Round-06.md)。
+
 本地[对战大厅](src/presentation/ui/README.md#对战大厅-05)支持 1V1 至 4V4 对电脑。左侧种族栏和右侧「自己」可切换 SC2 经典人族与原创新人类。点右侧电脑席位逐个选择，两种编制可以同场对战。[联机房间](docs/Multiplayer-Guide.md)内每人选择自己的编制，电脑由房主设置。
 
 环境要求：**Node.js >= 24**。构建完成后可直接双击根目录 [StarCraft3.html](StarCraft3.html) 离线运行（仓库工程目录代号为 `faultline`，移动构建产物时须同时保留 `out/Faultline-Training-01.html` 与 `out/runtime/`）：
@@ -285,6 +291,7 @@ npm run build
 
 #### 单位三维展示台与专项入口
 
+- [恶魔猎手经典与重制动作切换](UnitShowcase.html#demon-hunter)在同一高清模型上比较 22 组片段，按 **C** 切换，按 **F** 对齐出手点。详见[制作卡](docs/units/wc3_Edem/README.md)。
 - **单位展示台**：运行 `npm run build:showcase` 后打开 [UnitShowcase.html](UnitShowcase.html)（维护见 [tools/showcase/README.md](tools/showcase/README.md)），支持检视 [机枪兵 12 B2](UnitShowcase.html?variant=b2&art=12#marine12)、[历史机枪兵 11](UnitShowcase.html?art=11#marine11)、火蝠 07、[医疗兵 01C](UnitShowcase.html?clip=spell#medic)、[履带式 SCV 01B](UnitShowcase.html?level=low&clip=mineral#scv)、死神、铁卫·砧式与冕镰虫的多角度材质、红蓝队色、骨骼动作与九类阵亡表现。
 - **快捷战场直达参数**：
   - [风暴矿脊 · 自定义人族新兵种开局](StarCraft3.html?map=storm&scenario=sc2&race=terran&ai=terran&roster=custom&skin=custom)

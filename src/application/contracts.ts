@@ -1,5 +1,5 @@
 import type {
-  AiDebugAction, AiProfile, Command, DamageKind, DeathType, Entity, Frame, HotkeyPreset, Kind, Pos, Scenario, MapId, MatchSeatSpec, PlayerSide, RosterMode, SkinMode, VoiceLang, Sc2Race,
+  AiDebugAction, AiProfile, Command, DamageKind, DeathType, Entity, Frame, HotkeyPreset, Kind, Pos, Scenario, MapId, MatchSeatSpec, MatchRules, PlayerSide, RosterMode, SkinMode, VoiceLang, Sc2Race,
 } from '../domain/shared.ts'
 import type {AmbushView} from './ambush.ts'
 import type {TutorialView} from './tutorial.ts'
@@ -133,6 +133,7 @@ export type RoomMapRef = {
   readonly hasCustomLayout?: boolean
 }
 export type RoomSummary = {
+  readonly rules?: MatchRules
   readonly code: string
   readonly name: string
   readonly hostName: string
@@ -193,6 +194,7 @@ export type MatchmakingStateSnapshot = {
   readonly proposal: MatchmakingProposalState | null
 }
 export type RoomStateSnapshot = {
+  readonly rules?: MatchRules
   readonly code: string
   readonly name: string
   readonly hostPlayerId: string
@@ -285,6 +287,8 @@ export interface MenuDefenseSessionPort {
   unlockKinds?(kinds: readonly string[]): void
   dispose(): void
 }
+/** Full-screen battle (preload), first crane frame, or direct hall entry. */
+export type TavernMusicPhase = 'intro' | 'lifting' | 'hall'
 export type MenuBattleCueKind =
   | 'rifle'
   | 'flame_launch'
@@ -338,7 +342,7 @@ export interface InputPort {
   readonly playing?: boolean
   readonly ready: boolean
   readonly chosen: Entity[]
-  use(id: string): void
+  use(id: string, append?: boolean): void
   debugCheat?(code: string): void
   sendChat?(text: string, scope: ChatChannelScope, targetTeam?: number): void
   sendTacticalPing?(pos: Pos, kind?: TacticalPingKind, hit?: Entity): void

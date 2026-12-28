@@ -12,6 +12,7 @@ import {MedicStage,pairAngle} from './units/medic.mjs'
 import {ReaperStage} from './units/reaper.mjs'
 import {GhostStage} from './units/ghost.mjs'
 import {ScvStage} from './units/scv.mjs'
+import {createDemonHunter} from './units/demon-hunter.mjs'
 import {classicStage} from './units/classic.mjs'
 import {units,referenceOnly} from './catalog.mjs'
 
@@ -35,9 +36,15 @@ export async function createStage(s,bytes){
   const displayed=id==='reaper'?gltf.scene.getObjectByName('ReaperGround'):gltf.scene
   displayed.traverse(o=>{if(o.isMesh)triangles+=(o.geometry.index?.count??o.geometry.attributes.position.count)/3})
   const Adapter=adapters[id]
-  const stage=new Studio(canvas,new Adapter(gltf),field,referenceOnly(id)?s.reviewTeam:team,id)
-  stage.triangles=triangles+(stage.asset.triangleDelta??0)
-  return stage
+  const asset=id==='demon-hunter'?await createDemonHunter(gltf,bytes.clips):new Adapter(gltf)
+  try{
+    const stage=new Studio(canvas,asset,field,referenceOnly(id)?s.reviewTeam:team,id)
+    stage.triangles=triangles+(asset.triangleDelta??0)
+    return stage
+  }catch(error){
+    asset.dispose()
+    throw error
+  }
 }
 
 class Studio {
@@ -51,10 +58,10 @@ class Studio {
     const renderer=this.renderer=new T.WebGLRenderer({canvas,alpha:true,antialias:true})
     renderer.setClearColor(0,0)
     renderer.shadowMap.enabled=true
-    renderer.shadowMap.type=T.PCFSoftShadowMap
+    renderer.shadowMap.type=T.PCFShadowMap
     renderer.toneMapping=T.ACESFilmicToneMapping
     renderer.toneMappingExposure=1.05
-    const wide=id==='firebat'||id==='scv'||id==='reaper'
+    const wide=id==='firebat'||id==='scv'||id==='reaper'||id==='demon-hunter'
     this.light=new Lighting(this.scene,renderer,field,wide)
     const slots=units[id].formation
     this.instances=Array.from({length:field?(slots?.length??12):1},(_,i)=>{
@@ -69,7 +76,7 @@ class Studio {
     else if(id==='reaper')this.setTeam=team=>asset.setTeam(team)
   }
   resize(w,h){this.renderer.setSize(w,h,false)}
-  duration(s){return units[this.id].still?0:this.asset.duration?.(s.clip)??units[this.id].clips[s.clip].duration}
+  duration(s){return units[this.id].still?0:this.asset.duration?.(s.clip,s.classic)??units[this.id].clips[s.clip].duration}
   frame(s){
     const {camera,canvas,center}=this
     const {angle,elevation,field,clip,zoom}=s
@@ -169,6 +176,16 @@ class Studio {
         w=4.8;h=3.65
       }
     }
+    if(this.id==='demon-hunter'){
+      // Both sources share the crop, including the full wing span during morph.
+      const {spread,key}=this.asset.pairs[clip]
+      const rise=key.startsWith('dissipate')
+      // The uncut Dissipate 1 ascends over eleven studio units. Keep
+      // the ground and the entire ascent in one frame for both sources.
+      center.set(0,rise?(spread?4.1:6.15):spread?1.85:1.29,spread?-.35:.2)
+      w=spread?8.15:5.1
+      h=(rise?(spread?9.65:14.1):spread?5.7:3.65)+Math.sin(elevation)*(spread?2.3:1.2)
+    }
     const height=Math.max(h,w/aspect)/zoom/s.fit
     // Offset the optical centre a little right of the information column.
     const off=aligned||s.compact||field?0:.035
@@ -187,6 +204,7 @@ class Studio {
       const phase=i===0||this.id==='reaper'||this.id==='ghost'?s.phase:(s.phase+i*.381966)%1
       instance.inspect?.(s.inspection)
       if(this.id==='scv')instance.sample(s.clip,phase*this.duration(s),s.effects,s.stride+i*.381966*units.scv.stride)
+      else if(this.id==='demon-hunter')instance.sample(s.clip,phase*this.duration(s),s.classic,s.effects)
       else if(units[this.id].deaths)instance.sample(s.clip,phase*this.duration(s),s.effects,s.death,s.field)
       else instance.sample(s.clip,phase*this.duration(s),s.effects)
     }

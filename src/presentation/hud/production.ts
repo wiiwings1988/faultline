@@ -1,4 +1,5 @@
-import {D, type Entity, type Kind, type Sc2Race} from '../../domain/shared.ts'
+import {factionHud} from './warcraft.ts'
+import {D, trainingCost, trainingFood, trainingSeconds, type Entity, type Kind, type Sc2Race} from '../../domain/shared.ts'
 import {isSc2ProtossKind, isSc2ZergKind} from '../../units/sc2-terran.ts'
 import {matchTab, type ConsoleView as HudView} from '../console.ts'
 import {key,reason,tile} from './controls.ts'
@@ -48,7 +49,7 @@ export class ProductionPanel {
     })
     const counts=(kind:Kind)=>allies.filter(e=>e.kind===kind).length
     const queued=(kind:Kind)=>sites.reduce((sum,e)=>sum+(e.queue??[]).filter(k=>k===kind).length,0)
-    const sig=JSON.stringify([race,quick,hasPlan,skin,frame.rosterMode,hotkeyPreset,tab,summary,sites.map(e=>[e.id,e.kind,e.queue,operating(e)]),
+    const sig=JSON.stringify([race,frame.rules,quick,hasPlan,skin,frame.rosterMode,hotkeyPreset,tab,summary,sites.map(e=>[e.id,e.kind,e.queue,e.firstHeroFree,e.factionJob,operating(e)]),
       actions.map(a=>[a.id,a.key,reason(a,frame,sites),a.kind&&counts(a.kind)])])
     if (sig!==this.structure) {
       this.structure=sig
@@ -60,21 +61,21 @@ export class ProductionPanel {
       }).join('')
       const cards=units.map(a=>{
         const kind=a.kind!
-        const spec=D[kind],lock=reason(a,frame,sites)
-        const costBadge=spec.gas?`${spec.cost}/${spec.gas}`:String(spec.cost)
+        const spec=D[kind],cost=trainingCost(kind,frame.rules),lock=reason(a,frame,sites)
+        const costBadge=a.badge===0?'免费':spec.gas?`${cost}/${spec.gas}`:String(cost)
         const manual=key(a.id,a.label,a.key+'　手动加造一名　'+a.tip,
           '<i>'+icon(a.iconKey??kind,skin,frame.rosterMode)+'<kbd>'+a.key+'</kbd><small>'+costBadge+'</small></i><span><b>'+a.label+
           '</b><small></small></span>','product'+(lock?' locked':''))
         if (!hasPlan) {
-          const price=spec.cost+'矿'+(spec.gas?' '+spec.gas+'气':'')
-          return '<div class="product-row">'+manual+'<b>'+counts(kind)+'</b><span>'+price+'</span><span>'+spec.pop+' 人口</span></div>'
+          const price=a.badge===0?'首位免费':cost+(frame.rules==='warcraft'?'金':'矿')+(spec.gas?' '+spec.gas+(frame.rules==='warcraft'?'木':'气'):'')
+          return '<div class="product-row">'+manual+'<b>'+counts(kind)+'</b><span>'+price+'</span><span>'+trainingFood(kind)+' 人口</span></div>'
         }
         const planKind=kind as keyof typeof plan.targets
         return '<div class="product-row">'+manual+'<b>'+counts(kind)+'</b>'+stepper(planKind)+priority(planKind)+'</div>'
       }).join('')
       const list=sites.map((site,i)=>{
         const job=site.queue?.[0]
-        const order=job?unitName(job,frame.rosterMode):operating(site)?'就绪':'施工'
+        const order=site.factionJob ?? (job?unitName(job,frame.rosterMode):operating(site)?'就绪':'施工')
         const icons=site.queue?.map(k=>icon(k,skin,frame.rosterMode)).join('')??''
         return key('focus:'+site.id,'选中'+D[site.kind].name+(i+1),'收起面板，选中这座'+D[site.kind].name,
           '<b>'+D[site.kind].name+' '+(i+1)+'</b><span>'+order+'</span><i>'+icons+
@@ -82,14 +83,14 @@ export class ProductionPanel {
       }).join('')
       const description=tab==='relay'?'每座增加 '+D.relay.cap+' 人口上限，解锁游隼战车。':
         tab==='turret'?'自动迎敌，射程 '+D.turret.range+'。':'建成后可以训练部队。'
-      const panelTitle=race==='zerg'?'虫群孵化':race==='protoss'?'折跃调度':'生产调度'
+      const panelTitle=factionHud(race)?.production ?? (race==='zerg'?'虫群孵化':race==='protoss'?'折跃调度':'生产调度')
       const backLabel=race==='zerg'?'虫群意志':race==='protoss'?'卡拉指挥':'战斗指挥'
-      const workerNeed=race==='zerg'?'需要工蜂才能变异建筑':race==='protoss'?'需要探机才能折跃建筑':'需要工程车/SCV才能建造'
+      const workerNeed=race.startsWith('wc_')?'需要本族工人施工':race==='zerg'?'需要工蜂才能变异建筑':race==='protoss'?'需要探机才能折跃建筑':'需要工程车/SCV才能建造'
       const prodKey=scenario==='sc2'?'~':'B'
       const back=key('production','返回战斗',prodKey+' / Esc　收起'+panelTitle,backLabel+' <kbd>'+prodKey+'</kbd>')
-      const gasCost=D[tab].gas?' '+glyph('gas')+D[tab].gas:''
+      const gasCost=D[tab].gas?' '+glyph(frame.rules==='warcraft'?'lumber':'gas')+D[tab].gas:''
       const addition=build?key(build.id,build.label,build.key+'　'+build.tip,'<kbd>'+build.key+'</kbd> '+build.label+
-        '　'+glyph('ore')+D[tab].cost+gasCost,'add-site'):'<span>'+workerNeed+'</span>'
+        '　'+glyph(frame.rules==='warcraft'?'goldCoins':'ore')+D[tab].cost+gasCost,'add-site'):'<span>'+workerNeed+'</span>'
       const facilities='<div class="facilities">'+(list||'<p>尚未建造'+D[tab].name+'</p>')+'</div>'
       const cols=hasPlan
         ?'<div class="columns"><span>兵种 / 进度</span><span>现役</span><span>目标数量</span><span>优先</span></div>'
@@ -115,9 +116,10 @@ export class ProductionPanel {
       const a=units[i],kind=a.kind!
       const active=sites.filter(s=>s.queue?.[0]===kind)
       const waiting=queued(kind)-active.length
-      const seconds=Math.ceil(D[kind].time*(1-Math.max(0,...active.map(e=>e.progress??0))))
+      const duration=trainingSeconds(kind,frame.rules)
+      const seconds=Math.ceil(duration*(1-Math.max(0,...active.map(e=>e.progress??0))))
       const lock=reason(a,frame)
-      let status=lock||D[kind].time+' 秒 · '+D[kind].pop+' 人口'
+      let status=lock||Number(duration.toFixed(2))+' 秒 · '+trainingFood(kind)+' 人口'
       if (active.length) status='在造 '+active.length+(waiting?' · 排队 '+waiting:' · '+seconds+' 秒')
       else if (waiting) status='排队 '+waiting
       else if (hasPlan) {
@@ -127,7 +129,7 @@ export class ProductionPanel {
         if (gated) status=need>0?'已预设 · 需供能塔':lock
         else if (plan.enabled) {
           status=need<=0?(need<0?'保留现役':'已达标'):lock||
-            (frame.money<D[kind].cost+plan.reserve?'为预留停产':sites.every(e=>!operating(e)||e.queue?.length)?'等待空位':'等待调度')
+            (frame.money<trainingCost(kind,frame.rules)+plan.reserve?'为预留停产':sites.every(e=>!operating(e)||e.queue?.length)?'等待空位':'等待调度')
         }
       }
       el.textContent=status

@@ -1,11 +1,12 @@
 // PLACEHOLDER_SC2: Unified runtime coordinator for SC2 XML data-driven units (physics, weapons, effects, buffs, upgrades).
+import {durability} from '../crosscraft/battle.ts'
 import type { Actor } from '../actor.ts'
-import { MAX_TEAM_SLOTS, REAPER_VAULT_SPEED_SCALE, isCombatTeam, type Pos } from '../shared.ts'
+import { MAX_TEAM_SLOTS, REAPER_VAULT_SPEED_SCALE, isCombatTeam, type Kind, type Pos } from '../shared.ts'
 import { SC2_TERRAN_STATS, isSc2Kind } from '../../units/sc2-terran.ts'
 import {
   SC2_GAMEDATA, sc2DataUnitForKind,
 } from '../../units/sc2-gamedata.generated.ts'
-import { Sc2EffectExecutor, effectiveTargetArmor } from './effects.ts'
+import { Sc2EffectExecutor, effectiveTargetArmor, ruleEffectiveArmor } from './effects.ts'
 import { Sc2Physics } from './physics.ts'
 import { ANVIL } from '../../units/anvil.ts'
 import { Sc2ActorRuntimeState, gameSpeedToWorld, type Sc2WorldHost } from './state.ts'
@@ -15,6 +16,13 @@ import { Sc2WeaponRuntime } from './weapons.ts'
 export { Sc2ActorRuntimeState } from './state.ts'
 
 type WorldRef = Sc2WorldHost<Actor>
+type Vitals = Pick<Actor,'hp'|'maxHp'|'shields'|'maxShields'>
+
+function transfer(value:number, previousMax:number, nextMax:number) {
+  if (!previousMax) return nextMax
+  if (previousMax===nextMax) return Math.min(value,nextMax)
+  return Math.min(nextMax,value * nextMax / previousMax)
+}
 
 export interface Sc2ActorSnapshotHints {
   readonly firing: boolean
@@ -72,8 +80,17 @@ export class Sc2DataRuntime {
     }
   }
 
+  // Capture the actual health before Actor.morphKind sets the unscaled
+  // prototype. Rounding to prototype health on every stance switch can heal
+  // the same unit repeatedly or consume the last point of a shield.
+  morph(actor:Actor,next:Kind):void {
+    const previous=this.world.rules ? {hp:actor.hp,maxHp:actor.maxHp,shields:actor.shields,maxShields:actor.maxShields} : undefined
+    actor.morphKind(next)
+    this.rebindMorphedActor(actor,previous)
+  }
+
   /** Rebind actor's compiled CUnit / CWeapon / CTurret state after a morph (Siege, Viking, Hellbat, Liberator, Orbital, Planetary, Depot). */
-  rebindMorphedActor(actor: Actor): void {
+  rebindMorphedActor(actor: Actor, previous?:Vitals): void {
     const unit = sc2DataUnitForKind(actor.kind)
     if (!unit) {
       actor.sc2Data = undefined
@@ -87,6 +104,7 @@ export class Sc2DataRuntime {
         nextState.behaviors.push({...b})
       }
     }
+    if (this.world.rules) nextState.factionAttackRate = this.world.heroes?.attackRate(actor) ?? 1
     nextState.recomputeModifiers()
     actor.sc2Data = nextState
     actor.flying = unit.plane === 'air' || (actor.kind === 'sc2_reaper' && actor.flying)
@@ -101,10 +119,22 @@ export class Sc2DataRuntime {
     const nextMaxShields = isCombatTeam(actor.team)
       ? this.teamCatalogs[actor.team].unitShieldsMax(unit.id)
       : unit.shieldsMax
-    actor.maxHp = nextMax
-    actor.hp = Math.max(1, Math.round(nextMax * ratio))
-    actor.maxShields = nextMaxShields
-    actor.shields = Math.round(nextMaxShields * shieldRatio)
+    if (this.world.rules) {
+      // initActor is scaled by World.add. This is the single scale point
+      // for an existing actor changing to a compiled SC form.
+      const scale=durability(actor.kind,this.world.rules)
+      const life=Math.round(nextMax*scale), shields=Math.round(nextMaxShields*scale)
+      const old=previous??actor
+      actor.hp=transfer(old.hp,old.maxHp,life)
+      actor.shields=transfer(old.shields,old.maxShields,shields)
+      actor.maxHp=life
+      actor.maxShields=shields
+    } else {
+      actor.maxHp = nextMax
+      actor.hp = Math.max(1, Math.round(nextMax * ratio))
+      actor.maxShields = nextMaxShields
+      actor.shields = Math.round(nextMaxShields * shieldRatio)
+    }
     if (isSc2Kind(actor.kind)) {
       actor.cloaked = Boolean(SC2_TERRAN_STATS[actor.kind].permanentCloak)
     }
@@ -119,6 +149,7 @@ export class Sc2DataRuntime {
   stepStaticStructure(e: Actor): void {
     const state = e.sc2Data
     if (!state) return
+    if (this.world.rules) state.factionAttackRate = this.world.heroes?.attackRate(e) ?? 1
     state.stepBehaviorsAndCooldowns()
     if (state.weapons.length > 0) {
       this.weapons.engage(e)
@@ -128,7 +159,7 @@ export class Sc2DataRuntime {
   applyUpgrade(team: number, upgradeId: string): void {
     if (!isCombatTeam(team)) return
     const teamActors = this.world.actors.filter(a => a.team === team && a.hp > 0)
-    this.teamCatalogs[team].applyUpgrade(upgradeId, teamActors)
+    this.teamCatalogs[team].applyUpgrade(upgradeId, teamActors, this.world.rules)
   }
 
   castInstantAbility(
@@ -164,6 +195,7 @@ export class Sc2DataRuntime {
 
   private stepActorOrder(e: Actor, state: Sc2ActorRuntimeState): boolean {
     if (e.helpTicks > 0 && --e.helpTicks <= 0) e.helpTargetId = undefined
+    if (this.world.rules) state.factionAttackRate = this.world.heroes?.attackRate(e) ?? 1
     const expired = state.stepBehaviorsAndCooldowns()
     if (expired.includes('Stimpack') || expired.includes('StimpackMarauder')) {
       this.world.emit('ready', e, undefined, 'impact', 'stimpack_end')
@@ -230,6 +262,7 @@ export class Sc2DataRuntime {
 
   stepGarrisoned(soldier: Actor, bunker: Actor): boolean {
     if (!soldier.sc2Data) return false
+    if (this.world.rules) soldier.sc2Data.factionAttackRate = this.world.heroes?.attackRate(soldier) ?? 1
     this.weapons.stepGarrisoned(soldier, bunker, 1.0)
     soldier.sc2Data.pods?.finishTick(this.world.tick)
     return true
@@ -240,6 +273,7 @@ export class Sc2DataRuntime {
   }
 
   armorOf(e: Actor, phase: 'damage' | 'snapshot' = 'snapshot'): number {
+    if (this.world.rules) return Number(ruleEffectiveArmor(e, this.world, this.teamCatalogs, phase).toFixed(2))
     return effectiveTargetArmor(e, this.world, this.teamCatalogs, phase)
   }
 

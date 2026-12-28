@@ -1,4 +1,7 @@
 import {ShaderMaterial} from 'three'
+import {bindCryptField,cryptFire} from './crypt-fire.mjs'
+import {groveEyes} from './grove-eyes.mjs'
+import {jewels} from './jewels.mjs'
 
 // Only the soft parts of the brood sacs pulse out of the shell. The
 // border of every instrument and all hit areas stay where they were laid out.
@@ -31,7 +34,7 @@ const vertexShader = /* glsl */`
   }
 `
 
-const fragmentShader = /* glsl */`
+const fragmentShader = (lighting) => /* glsl */`
   uniform sampler2D uPlate;
   uniform float uTime;
   uniform float uPulse;
@@ -41,6 +44,8 @@ const fragmentShader = /* glsl */`
   varying vec3 vPosition;
   varying vec3 vNormal;
   varying float vPulse;
+
+  ${lighting}
 
   // Head and trailing wake have different widths. Each sweep lives in the
   // local coordinates of its metal band and never illuminates empty glass.
@@ -73,7 +78,28 @@ const fragmentShader = /* glsl */`
     vec3 col = mix(tint,paint * (.87+.18*diffuse),raised);
     col += vec3(1.,.91,.81)*spec*raised*.07;
 
-    #ifdef PSIONIC
+    #ifdef CITADEL
+      // A warm glint travels over the relief, never over text or glass.
+      float gilt = smoothstep(.16,.54,paint.r-paint.b)*smoothstep(.36,.88,paint.g);
+      float enamel = smoothstep(.18,.61,paint.b-paint.r);
+      col += vec3(.80,.58,.28)*gilt*(.25*spec+.54*sweep(.0014*vPosition.x,.21*uTime));
+      col += vec3(.07,.23,.50)*enamel*(.32*wash+uPulse);
+    #elif defined(WARBAND)
+      float ember=smoothstep(.26,.72,paint.r-paint.b)*smoothstep(.34,.80,paint.g);
+      float coal=.40+.14*sin(3.3*uTime+27.*x)+.07*sin(6.7*uTime-38.*x);
+      col+=vec3(.92,.39,.055)*ember*(coal+uPulse*.55);
+    #elif defined(CRYPT)
+      float soul=smoothstep(.16,.58,min(paint.g,paint.b)-paint.r);
+      float drift=.47+.23*sin(2.4*uTime+23.*y+10.*x);
+      col+=vec3(.045,.52,.69)*soul*(drift+.7*uPulse);
+      col+=vec3(.02,.048,.074)*raised*spec;
+      col=illuminateCrypt(col,paint,n,raised);
+    #elif defined(GROVE)
+      float spirit=smoothstep(.13,.46,paint.b-paint.g)*smoothstep(.45,.88,paint.b);
+      float tide=.36+.18*cos(1.45*uTime-13.*x);
+      col+=vec3(.33,.17,.59)*spirit*(tide+.56*uPulse);
+      col+=vec3(.11,.19,.28)*raised*spec*wash;
+    #elif defined(PSIONIC)
       float gold = smoothstep(.035,.24,paint.r-paint.b) * smoothstep(.26,.78,paint.r);
       float porcelain = smoothstep(.48,.85, min(paint.g,paint.r));
       float metal = max(gold,porcelain*.28);
@@ -94,20 +120,35 @@ const fragmentShader = /* glsl */`
       col += vec3(1.,.72,.30) * lamp * (.32*cycle+.38*uPulse*smoothstep(.4,.62,x));
       col += vec3(.34,.54,.72)*spec*raised*.08;
     #endif
+    #if defined(CITADEL) || defined(WARBAND) || defined(GROVE)
+      vec2 p=vAtlas*vec2(2172.,852.);
+      #if defined(GROVE)
+        if (p.x>170. && p.x<280. && p.y>378. && p.y<408.) col=owlEye(col,p);
+      #endif
+      col=polishJewels(col,paint,p);
+    #endif
     // The photographic colour atlas and UI palette are both display-referred.
     gl_FragColor = vec4(col,texel.a);
   }
 `
 
-export function surface(race, atlas) {
-  const psionic = race==='protoss', brood = race==='zerg'
-  return new ShaderMaterial({
-    vertexShader,fragmentShader,
-    defines: psionic ? {PSIONIC:1} : brood ? {BROOD:1} : {},
+export function surface(race, atlas, field) {
+  const [feature,glass]=({
+    terran:['STEEL',[.055,.074,.075]], zerg:['BROOD',[.093,.047,.066]],
+    protoss:['PSIONIC',[.027,.077,.122]],
+    wc_human:['CITADEL',[.036,.065,.116]], wc_orc:['WARBAND',[.095,.052,.032]],
+    wc_undead:['CRYPT',[.034,.061,.076]], wc_nightelf:['GROVE',[.064,.043,.103]],
+  })[race]
+  const lighting = {CRYPT:cryptFire, GROVE:groveEyes+jewels, CITADEL:jewels, WARBAND:jewels}
+  const material = new ShaderMaterial({
+    vertexShader,fragmentShader:fragmentShader(lighting[feature] ?? ''),
+    defines:{[feature]:1},
     uniforms:{
       uPlate:{value:atlas},uTime:{value:0},uPulse:{value:0},uScale:{value:1},
-      uGlass:{value:psionic ? [.027,.077,.122] : brood ? [.093,.047,.066] : [.055,.074,.075]},
+      uGlass:{value:glass},
     },
     transparent:true,
   })
+  if (feature==='CRYPT') bindCryptField(material,atlas,field)
+  return material
 }

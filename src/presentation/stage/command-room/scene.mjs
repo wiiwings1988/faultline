@@ -141,12 +141,20 @@ function bay(scene,library,race,art,resources,optics){
   ao.scale.set(race==='zerg'?20:17,race==='zerg'?16:13,1)
   ao.material.opacity=.76
   root.visible=false
-  return {root,update(t,attention,order,turn,camera){
+  let shown
+  return {root,update(t,attention,order,turn,camera,commander){
     // The fixtures stay in their deployed position, with ambient movement.
     room(t,1,order)
     hangar?.(t,camera)
     base.update(t,1)
-    unit.update(t,attention,order,turn)
+    if (shown !== commander) {
+      shown?.group.removeFromParent()
+      shown = commander
+      if (shown) support.add(shown.group)
+      unit.group.visible = !shown
+    }
+    if (shown) shown.update(t,order,turn)
+    else unit.update(t,attention,order,turn)
   }}
 }
 
@@ -160,7 +168,7 @@ export function createRooms(scene,library,art,resources,optics){
   }
   const lamp=lights(scene),motes=dust(scene,optics.makeSparkTexture,resources.owned)
   let active
-  return (race,t,attention,order,turn,camera)=>{
+  return (race,t,attention,order,turn,camera,commander)=>{
     const changed=active!==race
     if(changed){
       if(active)spaces[active].root.visible=false
@@ -168,7 +176,7 @@ export function createRooms(scene,library,art,resources,optics){
       scene.environment=race==='zerg'?library.finish.hive:optics.environment
       spaces[active].root.visible=true
     }
-    spaces[race].update(t,attention,order,turn,camera)
+    spaces[race].update(t,attention,order,turn,camera,commander)
     lamp(race,t,order)
     motes(race,t)
     return changed

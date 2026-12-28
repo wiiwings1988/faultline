@@ -33,8 +33,30 @@ export class Navigation {
   private searchId=0
   parent:Int32Array
   private readonly terrain?:TerrainClearance
-  constructor(w:number,h:number,terrain?:TerrainClearance) {
+  private readonly useSmallClearance:boolean
+  private readonly smallGrids = new Map<number,Uint8Array>()
+  // Pads above 30 belong to walking ancients. Cache terrain clearance by
+  // trunk size, independently of the building grid that changes every build.
+  private readonly wideTerrain = new Map<number,Uint8Array>()
+  private wideGrid(pad:number) {
+    let cells=this.wideTerrain.get(pad)
+    if (!cells) {
+      cells=this.terrainFree.slice()
+      for (let i=0;i<cells.length;i++) {
+        if (!cells[i]) continue
+        const p=this.point(i)
+        if (p.x<pad || p.y<pad || p.x>this.width-pad || p.y>this.height-pad ||
+            (this.terrain && !this.terrain(p,pad))) cells[i]=0
+      }
+      this.wideTerrain.set(pad,cells)
+    }
+    const free=cells.slice()
+    this.block(free,this.obstacles,pad)
+    return free
+  }
+  constructor(w:number,h:number,terrain?:TerrainClearance,useSmallClearance=false) {
     this.terrain=terrain
+    this.useSmallClearance=useSmallClearance
     this.width=w; this.height=h
     this.nx=Math.ceil(w/STEP); this.ny=Math.ceil(h/STEP)
     const n=this.nx*this.ny
@@ -51,6 +73,7 @@ export class Navigation {
   reset(blockers:Disk[]) {
     this.version++
     this.obstacles=blockers
+    this.smallGrids.clear()
     this.free.set(this.terrainFree)
     this.block(this.free,blockers,BORDER)
   }
@@ -72,15 +95,15 @@ export class Navigation {
     const edgePad=Math.max(BORDER,pad)
     a.x=clamp(a.x,edgePad,this.width-edgePad)
     a.y=clamp(a.y,edgePad,this.height-edgePad)
-    if(this.terrain&&!this.terrain(a,BORDER)){
-      const node=this.node(a)
+    if(this.terrain&&!this.terrain(a,pad>30?pad:BORDER)){
+      const node=this.node(a,pad>30 ? this.wideGrid(pad) : this.free)
       if(node>=0)Object.assign(a,this.point(node))
     }
   }
   clear(a:Point,b:Point,occupied:readonly Disk[]=[],pad=BORDER) {
     if(this.terrain){
       const steps=Math.max(1,Math.ceil(distance(a,b)/8))
-      for(let i=0;i<=steps;i++){const q=i/steps;if(!this.terrain({x:a.x+(b.x-a.x)*q,y:a.y+(b.y-a.y)*q},BORDER))return false}
+      for(let i=0;i<=steps;i++){const q=i/steps;if(!this.terrain({x:a.x+(b.x-a.x)*q,y:a.y+(b.y-a.y)*q},pad>30?pad:BORDER))return false}
     }
     return clearOf(a,b,this.obstacles,pad) && clearOf(a,b,occupied)
   }
@@ -109,11 +132,42 @@ export class Navigation {
     this.constrain(b,pad)
     if(this.clear(a,b,occupied,pad)) return [b]
     // Overlay this mover's clearances without invalidating the building grid.
-    const free=(occupied.length || pad>BORDER) ? this.free.slice() : this.free
-    if(pad>BORDER) this.block(free,this.obstacles,pad)
+    const free=pad>30 ? this.wideGrid(pad) : (occupied.length || pad>BORDER) ? this.free.slice() : this.free
+    if(pad>BORDER && pad<=30) this.block(free,this.obstacles,pad)
     if(occupied.length) this.block(free,occupied,0)
+    const usual=this.search(a,b,occupied,slack,pad,free)
+    if(usual.reached || !this.useSmallClearance || pad>=BORDER || pad<0) return usual.path
+
+    // Closely spaced trees can seal a pocket on the common 16-unit grid
+    // even though a small mover can walk through its entrance. Retry only
+    // failed searches. Terrain retains its full clearance and every disk
+    // retains its real radius, including construction and harvested trees.
+    const clearance=Math.ceil(pad)
+    let small=this.smallGrids.get(clearance)
+    if(!small){
+      small=this.terrainFree.slice()
+      this.block(small,this.obstacles,clearance)
+      this.smallGrids.set(clearance,small)
+    }
+    if(occupied.length){
+      small=small.slice()
+      this.block(small,occupied,0)
+    }
+    const retry=this.search(a,b,occupied,slack,pad,small)
+    if(!retry.reached) return usual.path
+    // Check the connection to a projected starting cell as well as every
+    // turn. If a link cannot be walked, preserve the original nearest stop.
+    let from=a
+    for(const p of retry.path){
+      if(!this.clear(from,p,occupied,pad)) return usual.path
+      from=p
+    }
+    return retry.path
+  }
+
+  private search(a:Point,b:Point,occupied:readonly Disk[],slack:number,pad:number,free:Uint8Array){
     const start=this.node(a,free), end=this.node(b,free)
-    if(end<0||start<0) return []
+    if(end<0||start<0) return {path:[],reached:false}
     const goal=this.point(end)
     const width=this.nx, height=this.ny
     const directions=[1,-1,width,-width,width+1,width-1,-width+1,-width-1]
@@ -187,6 +241,6 @@ export class Navigation {
       prev=p
     }
     if(!this.clear(a,path[path.length-1],occupied,pad))path.push(prev)
-    return path.reverse()
+    return {path:path.reverse(),reached:nearest===end || nearest===alternate}
   }
 }

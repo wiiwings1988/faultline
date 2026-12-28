@@ -2,6 +2,7 @@ import type {ChunkLoaderPort, UnitVoicePort} from '../../application/contracts.t
 import {D, HZ, MEDIC, type Command, type Entity, type Frame, type Pos, type VoiceLang} from '../../domain/shared.ts'
 import {isSc2WorkerKind, sc2VoiceKeyForKind} from '../../units/sc2-terran.ts'
 import {SC2_VOICE_PACKS} from '../sc2/manifest.ts'
+import {wc3VoicePacks} from '../models/wc3/assets.ts'
 import {priority, type VoiceBank, type VoiceClip, type VoiceCue, type VoiceSet} from './bank.ts'
 import {bunkerSpeakers, silentDeaths, voiceFallback} from './events.ts'
 import {skillTransitions} from './skills.ts'
@@ -105,7 +106,7 @@ export class UnitVoices implements UnitVoicePort {
   private ensurePack(vkey: string, lang = this.lang): VoiceSet | Loading | undefined {
     const cached = this.lazyCache[lang].get(vkey)
     if (cached) return cached
-    const packId = SC2_VOICE_PACKS[lang]?.[vkey]
+    const packId = wc3VoicePacks[vkey] ?? SC2_VOICE_PACKS[lang]?.[vkey]
     if (!packId || !this.loader) return undefined
     const key = lang + ':' + vkey
     const pending = this.loading.get(key)
@@ -128,6 +129,7 @@ export class UnitVoices implements UnitVoicePort {
   }
 
   private resolveSet(kind: Entity['kind']): VoiceSet | Loading | undefined {
+    if (wc3VoicePacks[kind] && this.loader) return this.ensurePack(kind,this.lang)
     if (this.lang === 'zh' && this.hasAuthoredClips(kind)) return this.bank[kind]
     const vkey = sc2VoiceKeyForKind(kind)
     if (vkey && this.loader) return this.ensurePack(vkey, this.lang)
@@ -201,7 +203,7 @@ export class UnitVoices implements UnitVoicePort {
       if (action === 'heal' && (unit.kind !== 'medic' || !patient ||
           Math.hypot(unit.x - patient.x, unit.y - patient.y) <= MEDIC.range)) continue
       if (unit.kind === 'medic' && (action === 'attack' || action === 'ability')) continue
-      if ((cue === 'harvest' || cue === 'build') && unit.kind !== 'worker' && !isSc2WorkerKind(unit.kind)) continue
+      if ((cue === 'harvest' || cue === 'build') && unit.kind !== 'worker' && unit.kind!=='wc3_ugho' && !isSc2WorkerKind(unit.kind)) continue
       const line = this.candidate(unit, cue)
       if (line) return this.say(line)
     }
@@ -229,7 +231,7 @@ export class UnitVoices implements UnitVoicePort {
       if (isOwnedUnit(e, selfTeam)) current.set(e.id, e)
       if (e.team === selfTeam && e.kind === 'sc2_bunker' && e.hp > 0) bunkers.set(e.id, e.passengerIds ?? EMPTY_IDS)
       if (e.hp > 0 && !D[e.kind].building) {
-        const vk = sc2VoiceKeyForKind(e.kind)
+        const vk = wc3VoicePacks[e.kind] ? e.kind : sc2VoiceKeyForKind(e.kind)
         if (vk && !this.ensuredPacks.has(vk)) {
           this.ensuredPacks.add(vk)
           this.ensurePack(vk, this.lang)

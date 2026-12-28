@@ -9,17 +9,32 @@
 //      * `comm_rush`   — 快攻竞技（64格袖珍快攻、独木桥狭路对抗、预设部队微操/特殊对抗）
 //      * `comm_macro`  — 常规团战（社区均衡运营对战与 5–8 人大型团战混战）
 import {createHash} from 'node:crypto'
-import {mkdir, readFile, writeFile} from 'node:fs/promises'
+import {mkdir, readdir, readFile, rm, writeFile} from 'node:fs/promises'
+import {registerHooks} from 'node:module'
 import {join} from 'node:path'
 import {deflateRawSync} from 'node:zlib'
-import {readScenario} from '../src/platform/mpq.ts'
+import {readLayoutMember, readScenario} from '../src/platform/mpq.ts'
+import {parsePackedWarcraftBlob, parseWarcraftSections, readWarcraftCustomTrees} from '../src/platform/wc3-map.ts'
 import {parseScenario} from '../src/platform/scenario.ts'
 import {decorations} from '../src/platform/field-art.ts'
-import {originalInfo,resolveSource} from '../src/presentation/stage/environment/source-layout.mjs'
-import {surfaceIds} from '../src/presentation/stage/environment/atlas-materials.mjs'
 import {inflateBounded} from '../src/platform/unpack-sector.ts'
 
+const assetHook = registerHooks({
+  load(url, context, next) {
+    if (/\.(?:png|webp|jpe?g|glb|bin)$/i.test(url)) {
+      return {format: 'module', shortCircuit: true, source: 'export default ' + JSON.stringify(url)}
+    }
+    return next(url, context)
+  },
+})
+const [{originalInfo, resolveSource}, {surfaceIds}] = await Promise.all([
+  import('../src/presentation/stage/environment/source-layout.mjs'),
+  import('../src/presentation/stage/environment/atlas-materials.mjs'),
+])
+assetHook.deregister()
+
 const CSV_PATH = 'map/地图索引.csv'
+const WC3_CSV_PATH = 'map/wc3/魔兽地图索引.csv'
 const OUT_DIR = 'src/presentation/maps'
 const PACKS_DIR = join(OUT_DIR, 'packs')
 // The sharding budget uses the original layout payload so a new scenery
@@ -46,13 +61,52 @@ const COMPETITIVE_FEATURED = [
   '05-观战版/Ar3sgice/(4)GoodNight(OB).scx',
 ]
 
+// Curated iconic Warcraft III melee representatives pre-bundled in `pack-featured`
+const WC3_FEATURED = [
+  '02-冰封王座官方/(2)echoisles.w3x',
+  '02-冰封王座官方/(4)twistedmeadows.w3x',
+  '02-冰封王座官方/(2)terenasstand_lv.w3x',
+  '04-W3C赛事与天梯/1v1_2v2_TurtleRock_v2.0.w3x',
+  '03-官方社区天梯/(2)amazonia.w3x',
+  '03-官方社区天梯/(2)lastrefuge_s2_v1.5.w3x',
+  '03-官方社区天梯/(2)autumnleaves_s2_v2.0.w3x',
+  '03-官方社区天梯/(2)concealedhill.w3x',
+  '03-官方社区天梯/(2)northernisles.w3x',
+  '03-官方社区天梯/(2)shallowgrave_s2_v1.5.w3x',
+  '02-冰封王座官方/(4)losttemple.w3x',
+  '02-冰封王座官方/(6)gnollwood.w3x',
+  '01-混乱之治官方/(2)bootybay.w3m',
+  '02-冰封王座官方/(8)marketsquare.w3x',
+]
+
 const PACK_META = [
   {
     id: 'pack-featured',
-    name: '各玩法精选代表图（随端预置）',
+    name: '各玩法精选代表图（随端预置 · 星际 & 魔兽）',
     category: 'featured',
-    desc: '覆盖赛事与对战（含 LT、观战 OB）及社区四大玩法类型的代表性名图，随端预置无需下载即可直接预览与开战。',
+    desc: '覆盖星际与魔兽Ⅲ赛事天梯（含 Echo Isles、Twisted Meadows、Turtle Rock、Fighting Spirit、LT）及社区四大玩法类型的代表名图，随端预置无需下载即可直接预览与开战。',
     builtin: true,
+  },
+  {
+    id: 'pack-wc3-official',
+    name: '魔兽争霸Ⅲ · 官方经典与天梯地图包',
+    category: 'competitive',
+    desc: '收录《混乱之治》《冰封王座》及官方天梯赛季内置经典对战地图（1v1 / 2v2 / 3v3 / 4v4 / 6–12 人大图）。',
+    builtin: false,
+  },
+  {
+    id: 'pack-wc3-w3c',
+    name: '魔兽争霸Ⅲ · W3Champions 赛事天梯包',
+    category: 'competitive',
+    desc: '收录 W3Champions 历届赛季与锦标赛标准竞技对战地图（1v1 / 2v2 / 4v4 / Tournament）。',
+    builtin: false,
+  },
+  {
+    id: 'pack-wc3-ffa',
+    name: '魔兽争霸Ⅲ · 混战 FFA 与特殊对抗包',
+    category: 'comm_macro',
+    desc: '收录 W3Champions 多人混战（FFA）与全随机（ATR）竞技地图，适合多人混战与跨族大乱斗。',
+    builtin: false,
   },
   {
     id: 'pack-competitive-pro',
@@ -132,6 +186,119 @@ function makeSection(tag4, payload) {
   buf.writeInt32LE(payload.length, 4)
   Buffer.from(payload.buffer, payload.byteOffset, payload.byteLength).copy(buf, 8)
   return buf
+}
+
+function makeLengthSlice(payload) {
+  const buf = Buffer.allocUnsafe(4 + payload.byteLength)
+  buf.writeUInt32LE(payload.byteLength, 0)
+  Buffer.from(payload.buffer, payload.byteOffset, payload.byteLength).copy(buf, 4)
+  return buf
+}
+
+/** Strips non-tree decorations and trailing special doodads from war3map.doo into compact W3do v8.9 records. */
+function stripWarcraftDoodads(doodads, treeCodes) {
+  const dv = new DataView(doodads.buffer, doodads.byteOffset, doodads.byteLength)
+  const sig = String.fromCharCode(doodads[0], doodads[1], doodads[2], doodads[3])
+  if (sig !== 'W3do') throw new Error('Invalid war3map.doo signature')
+  const ver = dv.getUint32(4, true)
+  const subver = dv.getUint32(8, true)
+  const count = dv.getUint32(12, true)
+  let p = 16
+  const kept = []
+  const hasAsciiSkin = off => {
+    if (off + 4 > doodads.byteLength) return false
+    for (let k = 0; k < 4; k++) {
+      const b = doodads[off + k]
+      if (b < 48 || b > 122) return false
+    }
+    return true
+  }
+  for (let i = 0; i < count; i++) {
+    const code = String.fromCharCode(doodads[p], doodads[p + 1], doodads[p + 2], doodads[p + 3])
+    const geomSlice = doodads.subarray(p + 4, p + 36) // variation(4) + x,y,z,angle,sx,sy,sz(28)
+    p += 36
+    if (subver >= 11 || hasAsciiSkin(p)) p += 4
+    const flags = doodads[p++]
+    const life = doodads[p++]
+    if (ver >= 8) {
+      p += 4
+      const sets = dv.getUint32(p, true); p += 4
+      for (let s = 0; s < sets; s++) {
+        const sz = dv.getUint32(p, true); p += 4 + sz * 8
+      }
+    }
+    const creationId = dv.getUint32(p, true); p += 4
+    if (flags && life && treeCodes.has(code)) {
+      const rec = Buffer.alloc(50)
+      // Normalize any custom w3b tree rawcode to standard LTlt so runtime needs no war3map.w3b
+      const stdCode = /^[A-Z][Tts][a-z0-9]{2}$/.test(code) ? code : 'LTlt'
+      rec.write(stdCode, 0, 4, 'latin1')
+      Buffer.from(geomSlice.buffer, geomSlice.byteOffset, 32).copy(rec, 4)
+      rec[36] = flags
+      rec[37] = life
+      rec.writeInt32LE(-1, 38)
+      rec.writeUInt32LE(0, 42)
+      rec.writeUInt32LE(creationId, 46)
+      kept.push(rec)
+    }
+  }
+  const hdr = Buffer.alloc(16)
+  hdr.write('W3do', 0, 4, 'ascii')
+  hdr.writeUInt32LE(8, 4)
+  hdr.writeUInt32LE(9, 8)
+  hdr.writeUInt32LE(kept.length, 12)
+  return Buffer.concat([hdr, ...kept], 16 + kept.length * 50)
+}
+
+function stripWarcraftTerrainEntropy(land) {
+  const out = Buffer.from(land.buffer, land.byteOffset, land.byteLength)
+  const dv = new DataView(out.buffer, out.byteOffset, out.byteLength)
+  const ver = dv.getUint32(4, true)
+  const stride = ver === 12 ? 8 : 7
+  let p = 13
+  const ng = dv.getUint32(p, true); p += 4 + ng * 4
+  const nc = dv.getUint32(p, true); p += 4 + nc * 4
+  const mx = dv.getUint32(p, true), my = dv.getUint32(p + 4, true); p += 16
+  const pts = mx * my
+  for (let i = 0; i < pts; i++) {
+    const off = p + i * stride
+    // Zero unused waterAndEdge(2..3), random tile variation, and cliff texture upper nibble
+    out[off + 2] = 0
+    out[off + 3] = 0
+    if (ver === 12) {
+      out[off + 4] &= 0x7f
+      out[off + 5] = 0
+      out[off + 6] = 0
+      out[off + 7] &= 0x0f
+    } else {
+      out[off + 4] &= 0x1f
+      out[off + 5] = 0
+      out[off + 6] &= 0x0f
+    }
+  }
+  return out
+}
+
+async function analyzeAndStripWc3(rawBytes) {
+  const [land, path, doodads, units, w3b] = await Promise.all([
+    readLayoutMember(rawBytes, 'WAR3MAP.W3E'),
+    readLayoutMember(rawBytes, 'WAR3MAP.WPM'),
+    readLayoutMember(rawBytes, 'WAR3MAP.DOO'),
+    readLayoutMember(rawBytes, 'WAR3MAPUNITS.DOO'),
+    readLayoutMember(rawBytes, 'WAR3MAP.W3B').catch(() => undefined),
+  ])
+  const treeCodes = readWarcraftCustomTrees(w3b)
+  const minLand = stripWarcraftTerrainEntropy(land)
+  const minDoo = stripWarcraftDoodads(doodads, treeCodes)
+  const packed = Buffer.concat([
+    Buffer.from('WC3L', 'ascii'),
+    makeLengthSlice(minLand),
+    makeLengthSlice(path),
+    makeLengthSlice(minDoo),
+    makeLengthSlice(units),
+  ])
+  const parsed = parsePackedWarcraftBlob(new Uint8Array(packed.buffer, packed.byteOffset, packed.byteLength))
+  return {packed, parsed}
 }
 
 /** Extracts minimal CHK sections + counts active-player preplaced combat units (`owner <= 7`). */
@@ -323,6 +490,9 @@ async function main() {
   const iLayout = col('逻辑布局指纹')
 
   await mkdir(PACKS_DIR, {recursive: true})
+  for (const existing of await readdir(PACKS_DIR)) {
+    if (/^pack-.*\.ts$/.test(existing)) await rm(join(PACKS_DIR, existing), {force: true})
+  }
 
   const allItems = []
   const associations = [['地图编号','地图相对路径','原图地貌编号','进入战场的风貌','地块数','直接匹配地块',
@@ -375,6 +545,7 @@ async function main() {
       }
 
       allItems.push({
+        game: 'sc1',
         relPath,
         rawName: row[iName],
         title: cleanDisplayName(row[iName]),
@@ -410,12 +581,12 @@ async function main() {
   // 1) Explicit competitive classics
   const compFeatSet = new Set(COMPETITIVE_FEATURED)
   for (const item of allItems) {
-    if (compFeatSet.has(item.relPath)) item.featured = true
+    if (item.game === 'sc1' && compFeatSet.has(item.relPath)) item.featured = true
   }
   // 2) Pick 4 diverse representatives (clean ASCII/readable names, diverse eras/player counts) from each of the 4 community gameplay buckets
   for (const commCat of ['comm_rich', 'comm_island', 'comm_rush', 'comm_macro']) {
     const candidates = allItems
-      .filter(m => m.category === commCat && /^[\x20-\x7e\u4e00-\u9fa5]+$/.test(m.title))
+      .filter(m => m.game === 'sc1' && m.category === commCat && /^[\x20-\x7e\u4e00-\u9fa5]+$/.test(m.title))
       .sort((a, b) => a.starts - b.starts || a.title.localeCompare(b.title))
     const pickedEras = new Set()
     let count = 0
@@ -433,11 +604,99 @@ async function main() {
     }
   }
 
+  // Load and strip WC3 melee maps from `map/wc3/魔兽地图索引.csv` if present
+  let wc3CsvRaw = ''
+  try {
+    wc3CsvRaw = (await readFile(WC3_CSV_PATH, 'utf8')).replace(/^\uFEFF/, '')
+  } catch (err) {
+    if (err?.code !== 'ENOENT') throw err
+  }
+  if (wc3CsvRaw) {
+    const wLines = wc3CsvRaw.split(/\r?\n/).filter(Boolean)
+    const wHeaders = parseCsvLine(wLines[0])
+    const wCol = name => wHeaders.indexOf(name)
+    const wPath = wCol('相对路径')
+    const wTitle = wCol('地图名')
+    const wFmt = wCol('格式')
+    const wSize = wCol('尺寸')
+    const wBiome = wCol('进入战场风貌')
+    const wStatus = wCol('解析状态')
+    const wSrc = wCol('来源')
+    const wSha = wCol('SHA-256')
+    const wLayout = wCol('逻辑布局指纹')
+
+    const wc3FeatSet = new Set(WC3_FEATURED)
+    const seenWc3LayoutsInCatalog = new Set()
+
+    for (let li = 1; li < wLines.length; li++) {
+      const row = parseCsvLine(wLines[li])
+      if (row[wStatus] !== '布局可读') continue
+      const relPath = row[wPath]
+      const layoutFull = row[wLayout] || ''
+      // Keep all featured maps and all distinct logical layouts (avoiding duplicate-layout version spam in packs)
+      const isExplicitFeat = wc3FeatSet.has(relPath)
+      if (!isExplicitFeat && layoutFull && seenWc3LayoutsInCatalog.has(layoutFull)) continue
+      const rawFile = join('map/wc3', relPath)
+      try {
+        const rawBytes = new Uint8Array(await readFile(rawFile))
+        const {packed, parsed} = await analyzeAndStripWc3(rawBytes)
+        if (layoutFull) seenWc3LayoutsInCatalog.add(layoutFull)
+        const deflated = deflateRawSync(packed, {level: 9})
+        const b64 = deflated.toString('base64')
+        const layoutKey = blobId(deflated)
+        const [wStr, hStr] = (row[wSize] || '128×128').split('×')
+        const width = Number(wStr) || Math.round(parsed.columns / 3)
+        const height = Number(hStr) || Math.round(parsed.rows / 3)
+        const isFfaFolder = relPath.startsWith('05-混战与特殊对战/')
+        const isW3cFolder = relPath.startsWith('04-W3C赛事与天梯/')
+        const category = isFfaFolder ? 'comm_macro' : 'competitive'
+        const subtag = isFfaFolder ? 'wc3_ffa' : isW3cFolder ? 'wc3_w3c' : 'wc3_official'
+        const rawFileName = relPath.split('/').pop() || relPath
+
+        allItems.push({
+          game: 'wc3',
+          relPath,
+          rawName: rawFileName,
+          title: row[wTitle] || cleanDisplayName(rawFileName),
+          category,
+          subtag,
+          format: row[wFmt] || 'w3x',
+          width,
+          height,
+          starts: parsed.starts.length,
+          minerals: parsed.minerals.length,
+          vents: parsed.vents.length,
+          era: row[wBiome] || '丛林绿野',
+          art: null,
+          isObs: false,
+          source: row[wSrc] || 'Reforged-1.36.1',
+          sha12: (row[wSha] || '').slice(0, 12),
+          layout12: layoutFull.slice(0, 12) || layoutKey,
+          featured: isExplicitFeat,
+          packId: '',
+          blobKey: layoutKey,
+          layoutKey,
+          layoutBytes: 4 * Math.ceil(deflated.byteLength / 3) + 24,
+          b64,
+        })
+      } catch (err) {
+        skipped++
+        console.warn('Skipped unparseable WC3 map:', relPath, err?.message ?? err)
+      }
+    }
+  }
+
   // Assign packId
   const packBuckets = new Map(PACK_META.map(p => [p.id, []]))
   for (const item of allItems) {
     if (item.featured) {
       item.packId = 'pack-featured'
+    } else if (item.game === 'wc3') {
+      item.packId = item.subtag === 'wc3_ffa'
+        ? 'pack-wc3-ffa'
+        : item.subtag === 'wc3_w3c'
+          ? 'pack-wc3-w3c'
+          : 'pack-wc3-official'
     } else if (item.category === 'competitive') {
       item.packId = item.subtag === 'melee' ? 'pack-competitive-melee' : 'pack-competitive-pro'
     } else if (item.category === 'comm_rich') {
@@ -452,9 +711,18 @@ async function main() {
     packBuckets.get(item.packId).push(item)
   }
 
-  // Sort items deterministically: featured in curated order, others by subtag priority / starts / title
-  const subtagRank = {esports: 0, lt: 1, melee: 2, observer: 3, rich: 0, island: 0, rush: 0, arena: 1, macro: 0, team: 1}
+  // Sort items deterministically: SC1 featured first (preserving sc1_0001..sc1_0032 IDs!), then WC3 featured, others by subtag/starts/title
+  const subtagRank = {
+    esports: 0, wc3_w3c: 0, wc3_official: 1, lt: 1, melee: 2, observer: 3,
+    rich: 0, island: 0, rush: 0, arena: 1, macro: 0, team: 1, wc3_ffa: 2,
+  }
   packBuckets.get('pack-featured').sort((a, b) => {
+    if (a.game !== b.game) return a.game === 'sc1' ? -1 : 1
+    if (a.game === 'wc3') {
+      const wa = WC3_FEATURED.indexOf(a.relPath)
+      const wb = WC3_FEATURED.indexOf(b.relPath)
+      return (wa >= 0 ? wa : 999) - (wb >= 0 ? wb : 999)
+    }
     const ia = COMPETITIVE_FEATURED.indexOf(a.relPath)
     const ib = COMPETITIVE_FEATURED.indexOf(b.relPath)
     if (ia >= 0 && ib >= 0) return ia - ib
@@ -473,7 +741,8 @@ async function main() {
 
   const catalogRows = []
   const packSpecsOut = []
-  let mapSeq = 1
+  let sc1Seq = 1
+  let wc3Seq = 1
   let totalShardBytes = 0
 
   for (const meta of PACK_META) {
@@ -488,11 +757,12 @@ async function main() {
       curBytes = 0
     }
 
+    const shardBudget = meta.builtin ? Infinity : LAYOUT_SHARD_TEXT_BYTES
     const layoutShardIdx = new Map()
     for (const item of items) {
       let si = layoutShardIdx.get(item.layoutKey)
       if (si === undefined) {
-        if (curBytes + item.layoutBytes > LAYOUT_SHARD_TEXT_BYTES) flushShard()
+        if (curBytes + item.layoutBytes > shardBudget) flushShard()
         si = shards.length
         layoutShardIdx.set(item.layoutKey, si)
         curBytes += item.layoutBytes
@@ -515,8 +785,11 @@ async function main() {
       const fileBase = `${meta.id}${suffix}`
       const tsPath = join(PACKS_DIR, `${fileBase}.ts`)
       const runtimeChunk = `presentation/maps/packs/${fileBase}.js`
+      const isWc3Pack = meta.id.startsWith('pack-wc3-')
       const linesOut = [
-        '// PLACEHOLDER_SC1: Auto-generated lossless classic map layout pack (deflateRaw minimal scenario.chk).',
+        isWc3Pack
+          ? '// PLACEHOLDER_WC3: Auto-generated lossless Warcraft III melee layout pack (deflateRaw WC3L sections).'
+          : '// PLACEHOLDER_SC1: Auto-generated lossless classic map layout pack (deflateRaw minimal scenario.chk).',
         'const blobs: Record<string, string> = {',
       ]
       for (const [k, v] of shardMap) {
@@ -533,9 +806,12 @@ async function main() {
     for (const item of items) {
       const si = layoutShardIdx.get(item.layoutKey)
       const chunkFile = chunkFiles[si]
-      const id = `sc1_${String(mapSeq++).padStart(4, '0')}`
-      associations.push([id,...item.art])
-      const flags = (item.featured ? 1 : 0) | (item.isObs ? 2 : 0)
+      const isWc3 = item.game === 'wc3'
+      const id = isWc3
+        ? `wc3_${String(wc3Seq++).padStart(4, '0')}`
+        : `sc1_${String(sc1Seq++).padStart(4, '0')}`
+      if (!isWc3 && item.art) associations.push([id,...item.art])
+      const flags = (item.featured ? 1 : 0) | (item.isObs ? 2 : 0) | (isWc3 ? 4 : 0)
       catalogRows.push([
         id,
         item.title,
@@ -582,11 +858,11 @@ async function main() {
   console.log('Category totals:', byCat)
 
   const catalogTs = [
-    '// PLACEHOLDER_SC1: Auto-generated classic map library index & on-demand pack manifest.',
+    '// PLACEHOLDER_SC1 & PLACEHOLDER_WC3: Auto-generated classic map library index & on-demand pack manifest.',
     '// Generated by `npm run build:maps` — do not edit manually.',
     '',
     "export type ClassicMapCategory = 'competitive' | 'comm_rich' | 'comm_island' | 'comm_rush' | 'comm_macro'",
-    "export type ClassicMapSubtag = 'esports' | 'lt' | 'melee' | 'observer' | 'rich' | 'island' | 'rush' | 'arena' | 'macro' | 'team'",
+    "export type ClassicMapSubtag = 'esports' | 'wc3_w3c' | 'wc3_official' | 'wc3_ffa' | 'lt' | 'melee' | 'observer' | 'rich' | 'island' | 'rush' | 'arena' | 'macro' | 'team'",
     '',
     'export interface MapPackSpec {',
     '  readonly id: string',

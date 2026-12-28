@@ -9,6 +9,7 @@ import {CrispCombatVfx} from '../effects/crisp-combat-vfx.mjs'
 import {VolumeAsset} from '../effects/volume-asset.mjs'
 import {RecoveryAura} from '../models/medic/recovery.mjs'
 import {Remains} from '../effects/remains.mjs'
+import {DeathAccent, deathArtProfile} from '../models/wc3/death-art.mjs'
 import {updateBattleWeather} from '../models/weather-coat.mjs'
 import {syncStageHemiLight} from '../models/tsl-node-material.mjs'
 import {pumpHdTextureSwaps, setDeferHdTexturePacks, setLowVramMode} from '../sc2/shared-textures.ts'
@@ -16,6 +17,8 @@ import {graphicsQuality} from '../quality.ts'
 import {createRenderTarget, safeCompile, setCompileHooks} from './renderer.mjs'
 
 const EMPTY_SELECTION = new Set()
+// PLACEHOLDER_WC3. Only the local cross-faction menu selects this roster.
+const UNDEAD_ATTACKERS = ['wc3_uske', 'wc3_ugho', 'wc3_uabo', 'wc3_uskm']
 /** Matches `MENU_DEFENSE_Z_OFFSET = 256` in `src/domain/menu-defense.ts` (`worldZ = simY - 256`). */
 const Z_OFFSET = 256
 
@@ -91,10 +94,12 @@ export async function createMainMenuDefenseDirector({
   battle3,
   chunkLoader,
   createMenuDefenseSession,
+  attackFaction = 'zerg',
   initialWeather = 'rain',
   emitBattleCue,
   isDisposed,
 }) {
+  const undead = attackFaction === 'undead'
   // Detect GPU hardware tier using the live WebGL2 context before creating targets or pools
   graphicsQuality.detectDevice({gl})
   let activeQuality = graphicsQuality.profile
@@ -199,9 +204,8 @@ export async function createMainMenuDefenseDirector({
     return threeTarget
   }
 
-  // Start the dedicated 20 Hz real `Sim` Web Worker at Tick 0 (complete base + 7 minerals + 4 actively mining SCVs +
-  // 2 flank Bunkers, 0 combat units) and hold its clock paused until Frame 1 reveals so the user ALWAYS witnesses
-  // the exact T=0 calm base -> 1.0s Zerg canyon rush -> Terran scramble defense sequence from the very beginning!
+  // Both rosters start with the mining base. The Worker holds tick zero
+  // until the host presents the scene, independent of shader warmup time.
   let pendingFrames = []
   let acceptFrame = rawFrame => {
     pendingFrames.push(rawFrame)
@@ -366,21 +370,17 @@ export async function createMainMenuDefenseDirector({
     ? actors.sc2.vfx.ensureMenuLoaded()
     : actors.sc2.vfx.ensureLoaded()
   const splatJob = actors.sc2.loadBuildingSplats?.() ?? Promise.resolve()
-  const sc2AllJob = actors.sc2.preloadModels([
-    'mineral_field',
-    'carry_mineral',
-    'bunker',
-    'zergling',
-    'zergling_death',
-    'zergling_death_fire',
-    'baneling',
-    'baneling_ex1_death',
+  const economy = ['mineral_field', 'carry_mineral', 'bunker']
+  const sc2AllJob = actors.sc2.preloadModels(undead ? economy : [
+    ...economy, 'zergling', 'zergling_death', 'zergling_death_fire', 'baneling', 'baneling_ex1_death',
   ])
+  if (undead) actors.wcEffects.prepare(UNDEAD_ATTACKERS.map(kind => ({kind})))
 
   await Promise.all([
     vfxJob,
     splatJob,
     sc2AllJob,
+    ...(undead ? UNDEAD_ATTACKERS.map(kind => actors.wc3.load(kind)) : []),
     actors.ensureAuthored('scv'),
     actors.ensureAuthored('firebat'),
     actors.ensureAuthored('medic'),
@@ -390,9 +390,11 @@ export async function createMainMenuDefenseDirector({
   await nextFrame(gl)
   if (await abortLoad()) return null
 
-  actors.sc2.enqueueDeathPrewarm?.('zergling_death', 1, 'sc2_zergling')
-  actors.sc2.enqueueDeathPrewarm?.('zergling_death_fire', 1, 'sc2_zergling')
-  actors.sc2.enqueueDeathPrewarm?.('baneling_ex1_death', 1, 'sc2_baneling')
+  if (!undead) {
+    actors.sc2.enqueueDeathPrewarm?.('zergling_death', 1, 'sc2_zergling')
+    actors.sc2.enqueueDeathPrewarm?.('zergling_death_fire', 1, 'sc2_zergling')
+    actors.sc2.enqueueDeathPrewarm?.('baneling_ex1_death', 1, 'sc2_baneling')
+  }
 
   session = await sessionPromise
   if (await abortLoad()) return null
@@ -417,14 +419,15 @@ export async function createMainMenuDefenseDirector({
   const posesScratch = []
   const posePool = []
   const terranProxies = []
-  const zergProxies = []
+  const attackerProxies = []
   const minerProxies = []
   const terranProxyPool = []
-  const zergProxyPool = []
+  const attackerProxyPool = []
   const minerProxyPool = []
   const entitiesScratch = []
   const fxScratch = []
   const prevFirebatModes = new Map()
+  const preparedFlames = new WeakSet()
   const hurtAnnouncedIds = new Set()
   const announcedBanelingIds = new Set()
   let commRoundRobin = 0
@@ -479,10 +482,39 @@ export async function createMainMenuDefenseDirector({
     const entities = entitiesScratch
     const fx = fxScratch
 
+    // The WC3 corpse and spell layers use the same projected snapshot as
+    // living entities, including the peninsula's offset from simulation Y.
+    if (undead && rawFrame.corpses) {
+      for (const record of rawFrame.corpses) record.y -= Z_OFFSET
+    }
     actors.respond(fx, tickTime, undefined, false)
-    actors.sync(entities, rawFrame.upgrades, tickTime)
+    actors.sync(entities, rawFrame.upgrades, tickTime, undead ? rawFrame : undefined)
+
+    // The two nozzles carry per-suit node uniforms. Prepare each new
+    // pair as its owner leaves the base, before several suits ignite
+    // together. A detached proxy never changes the actor's visible pose.
+    if (threeTarget && !paused) {
+      for (const e of entities) {
+        if (e.kind !== 'firebat') continue
+        const body = actors.actors.get(e.id)?.body
+        if (!body || preparedFlames.has(body)) continue
+        preparedFlames.add(body)
+        const pair = new T.Group()
+        body.root.traverse(mesh => {
+          if (!mesh.isMesh || !mesh.name.startsWith('Plume_')) return
+          const proxy = new T.Mesh(mesh.geometry, mesh.material)
+          proxy.frustumCulled = false
+          pair.add(proxy)
+        })
+        if (pair.children.length) void safeCompile(renderer, pair, camera, scene, threeTarget)
+      }
+    }
 
     for (const f of fx) {
+      if (f.type === 'spell') {
+        actors.emitSpell(f, tickTime)
+        continue
+      }
       if (f.type === 'mirror') {
         if (f.subject) actors.absorb(f.subject.id, tickTime, f.style)
         continue
@@ -512,7 +544,7 @@ export async function createMainMenuDefenseDirector({
               emitBattleCue('voice_marine_comm', worldToPan(f.x))
             }
           }
-        } else if (f.team === 1 && audioLive && emitBattleCue) {
+        } else if (f.team === 1 && !undead && audioLive && emitBattleCue) {
           emitBattleCue('zerg_claw', worldToPan(f.x))
           if ((zergClawCounter++ % 3) === 0) {
             emitBattleCue('zerg_shriek', worldToPan(f.x))
@@ -535,13 +567,13 @@ export async function createMainMenuDefenseDirector({
               emitBattleCue('voice_marine_death', worldToPan(f.x))
             }
           } else if (f.team === 1) {
-            if (isExplosive) {
+            if (isExplosive && !undead) {
               emitBattleCue('baneling_burst', worldToPan(f.x))
             } else if (f.cause === 'fire' || f.deathType === 'fire') {
-              emitBattleCue('zerg_death', worldToPan(f.x))
+              if (!undead) emitBattleCue('zerg_death', worldToPan(f.x))
               emitBattleCue('death_fire', worldToPan(f.x))
               emitBattleCue('flame_impact', worldToPan(f.x))
-            } else {
+            } else if (!undead) {
               emitBattleCue('zerg_death', worldToPan(f.x))
               emitBattleCue('death_gore', worldToPan(f.x))
             }
@@ -558,6 +590,7 @@ export async function createMainMenuDefenseDirector({
       for (const e of entities) {
         if (e.hp <= 0) continue
         if (e.team === 1) {
+          if (undead) continue
           const prev = previous.get(e.id)
           if (e.x >= 740 && e.x <= 1080) {
             rampZergCount++
@@ -633,13 +666,13 @@ export async function createMainMenuDefenseDirector({
     receivedAt = nowMs
   }
 
-  // Drain Tick-0 frame (7 minerals + 4 actively mining SCVs + 2 flank Bunkers, 0 combat units)
-  // and pre-upload all HD textures + pre-compile all combat unit & ability shaders BEFORE Frame 1 reveals!
+  // Warm the opening base and miners. Reinforcements are prepared offscreen below.
   acceptFrame = applyWorkerFrame
   if (pendingFrames.length > 0) {
     const latest = pendingFrames[pendingFrames.length - 1]
     pendingFrames = []
     applyWorkerFrame(latest)
+    if (undead) await actors.wc3.awaitLivePendingLoads()
     actors.animate(current, simTime, EMPTY_SELECTION, false, simTime)
     actors.finish(simTime, undefined, false, undefined, 1)
   }
@@ -707,16 +740,30 @@ export async function createMainMenuDefenseDirector({
       if (await abortLoad()) return null
     }
 
-    // Mount all combat unit meshes & ability shaders inside BOTH camera and keyLight shadow frustums,
-    // compile AND execute ONE real offscreen render pass (color + shadow map) behind the curtain so
-    // ZERO WebGL2 compileShader/linkProgram stalls fire when Zerg rush in at T=0.15s or Terran scrambles at T=1.15s!
+    // Warm both passes for the reinforcements before they reach the ramp.
     const holder = new T.Group()
     holder.position.set(625, 0, 0)
     const recycleSc2Dummies = []
-    const zDummy = actors.sc2.create('zergling', 'sc2_zergling', 1, 990001)
-    if (zDummy) { recycleSc2Dummies.push(zDummy); holder.add(zDummy.root) }
-    const baneDummy = actors.sc2.create('baneling', 'sc2_baneling', 1, 990004)
-    if (baneDummy) { recycleSc2Dummies.push(baneDummy); holder.add(baneDummy.root) }
+    const undeadDummies = []
+    if (undead) {
+      for (const [index, kind] of UNDEAD_ATTACKERS.entries()) {
+        // Always use an isolated rig: the live force may already include
+        // this kind when its two casualty material variants are prepared.
+        const body = actors.wc3.create(kind, 1, {id: 990010 + index, kind, team: 1, moving: true, x: 625, y: 0})
+        holder.add(body.root)
+        undeadDummies.push(body)
+        pinnedDummies.push(body)
+      }
+      // Wc3Body mounts a skeleton in a resolved load() callback even on
+      // cache hits. Let those callbacks run before traversal and compilation.
+      await actors.wc3.awaitLivePendingLoads()
+      if (await abortLoad()) return null
+    } else {
+      const zDummy = actors.sc2.create('zergling', 'sc2_zergling', 1, 990001)
+      if (zDummy) { recycleSc2Dummies.push(zDummy); holder.add(zDummy.root) }
+      const baneDummy = actors.sc2.create('baneling', 'sc2_baneling', 1, 990004)
+      if (baneDummy) { recycleSc2Dummies.push(baneDummy); holder.add(baneDummy.root) }
+    }
     const carryDummy = actors.sc2.create('carry_mineral', 'sc2_mineral', 0, 990005)
     if (carryDummy) { pinnedDummies.push(carryDummy); holder.add(carryDummy.root) }
     const warmAura = new RecoveryAura()
@@ -765,6 +812,21 @@ export async function createMainMenuDefenseDirector({
       dr.visible = true
       holder.add(dr)
     }
+    if (undead) {
+      // These effects normally appear only when the first wave reaches
+      // the ramp. Draw them on the private target, never on the live field.
+      const skeleton = undeadDummies[0]
+      const accent = new DeathAccent(skeleton, {subject: skeleton.entity},
+        deathArtProfile(skeleton.spec, 'normal', false), new T.Vector3(0, 16, 0), 0)
+      accent.update(.08)
+      pinnedDummies.push(accent)
+      const impact = {type:'hit', x:625, y:0, subject:skeleton.entity, hitElement:'death'}
+      actors.wcEffects.contact(impact, 0, 32)
+      actors.wcEffects.draw(.08)
+      actors.impacts.emit('sparks', impact, 14, 32, 1, 0, 0)
+      actors.impacts.emit('ichor', impact, 14, 32, 2, 0, 0)
+      actors.impacts.draw(.05)
+    }
     holder.traverse(n => {
       if (n.isMesh) n.frustumCulled = false
     })
@@ -773,11 +835,14 @@ export async function createMainMenuDefenseDirector({
     // Emit 1 sample Gauss ribbon + CrispCombatVfx detonation + SC2 explosion into `scene` for the
     // behind-the-curtain warmup render so combat VFX & instanced spark/wave shaders compile upfront!
     effects.add({type: 'shot', team: 0, style: 'gauss', x: 600, y: 0, tx: 720, ty: 0}, 0)
+    // Exercise the live muzzle, textured tracer and brass casing path as
+    // well as the generic gauss ribbon. No audio callback is active here.
+    effects.add({type:'shot', team:0, weaponEffect:'GuassRifle', x:600, y:0, tx:720, ty:0}, .05)
     effects.draw(0.02)
     crispVfx.emitDetonation(625, 2, 0, 1.0, 'orange', 1, 0.05)
     crispVfx.draw(0.10)
     actors.sc2.vfx.emitHeroExplosion(scene, 625, 4, 0, 1.0, 'orange', 1, 0.05)
-    actors.sc2.vfx.update?.(0.10)
+    actors.sc2.vfx.draw(0.10)
 
     gl.bindVertexArray(null)
     renderer.resetState()
@@ -793,37 +858,40 @@ export async function createMainMenuDefenseDirector({
       renderer.render(scene, camera)
     })
 
-    // Also render one shadow+color warmup pass with `Remains` dissolve materials on Medic/Firebat/Marine
-    // so first Terran casualty at T~20s compiles 0 WebGL2 shaders!
-    const remainsBackups = []
-    for (const d of [fbDummy, medDummy, marDummy]) {
-      if (!d?.root) continue
-      const saved = []
-      d.root.traverse(n => {
-        if (n.isMesh) saved.push({node: n, mat: n.material})
-      })
-      const rem = new Remains(d.root, false, undefined, false)
-      if (rem.depth) {
-        for (const item of saved) {
-          const mats = Array.isArray(item.node.material) ? [...item.node.material] : [item.node.material]
-          mats.push(rem.depth)
-          item.node.material = mats
+    // Warm both WC3 casualty variants in the same lighting, shadow and
+    // target format as the field. Keep the offscreen materials pinned:
+    // returning them immediately to the reuse pool changes their node keys
+    // before the first live death. Only detached replicas are modified.
+    async function warmLosses(losses) {
+      if (!losses.length) return
+      try {
+        if (undead) await safeCompile(renderer, holder, camera, scene, warmTarget)
+        if (isDisposed?.()) return
+        gl.bindVertexArray(null)
+        renderer.resetState()
+        renderer.setRenderTarget(warmTarget)
+        renderer.clear(true, true, false)
+        renderer.render(scene, camera)
+      } finally {
+        for (const loss of losses) {
+          for (const {mesh, live, depth} of loss.bindings) {
+            mesh.material = live
+            mesh.customDepthMaterial = depth
+          }
+          loss.bindings.length = 0
+          pinnedDummies.push(loss)
         }
       }
-      remainsBackups.push({saved, rem})
     }
-    if (remainsBackups.length > 0) {
-      gl.bindVertexArray(null)
-      renderer.resetState()
-      renderer.setRenderTarget(warmTarget)
-      renderer.clear(true, true, false)
-      renderer.render(scene, camera)
-      for (const {saved, rem} of remainsBackups) {
-        rem.bindings.length = 0
-        for (const item of saved) item.node.material = item.mat
-        pinnedDummies.push(rem)
-      }
+    if (undead) {
+      await warmLosses(undeadDummies.map(body => new Remains(body.rig ?? body.root, false, undefined, true)))
+      if (await abortLoad()) return null
     }
+    const fallen = [fbDummy, medDummy, marDummy].filter(body => body?.root)
+      .map(body => new Remains(body.root, false, undefined, false))
+    for (const body of undeadDummies) fallen.push(new Remains(body.rig ?? body.root, true))
+    await warmLosses(fallen)
+    if (await abortLoad()) return null
 
     renderer.setRenderTarget(warmTarget)
     renderer.clear(true, true, false)
@@ -831,7 +899,13 @@ export async function createMainMenuDefenseDirector({
 
     effects.reset()
     crispVfx.reset()
-    actors.sc2.vfx.update?.(99)
+    battleLights.reset()
+    if (undead) {
+      actors.impacts.reset()
+      actors.wcEffects.reset()
+    }
+    // Retire the offscreen explosion before the first peaceful mining frame.
+    actors.sc2.vfx.reset()
     for (const dr of warmDeathRoots) holder.remove(dr)
     scene.remove(holder)
     holder.clear()
@@ -839,8 +913,10 @@ export async function createMainMenuDefenseDirector({
     // `pinnedDummies` (Firebat/Medic/Marine) stay alive offscreen until director teardown so WebGL2 never evicts their programs.
     for (const d of recycleSc2Dummies) d.dispose?.()
     // Pre-seed live SC2 unit pool so endless Zerg waves spawn in O(1) with zero SkeletonUtils.clone hitches!
-    actors.sc2.prewarmLivePool?.('zergling', 'sc2_zergling', 1, activeQuality.menuZerglingPool)
-    actors.sc2.prewarmLivePool?.('baneling', 'sc2_baneling', 1, activeQuality.menuBanelingPool)
+    if (!undead) {
+      actors.sc2.prewarmLivePool?.('zergling', 'sc2_zergling', 1, activeQuality.menuZerglingPool)
+      actors.sc2.prewarmLivePool?.('baneling', 'sc2_baneling', 1, activeQuality.menuBanelingPool)
+    }
 
     await nextFrame(gl)
     if (await abortLoad()) return null
@@ -984,9 +1060,9 @@ export async function createMainMenuDefenseDirector({
     miners: [],
     snowContacts: STATIC_SNOW_CONTACTS,
     fx: [],
-    bioLevel: 0.90,
-    bioLive: true,
-    bioHealth: 1,
+    bioLevel: undead ? 0 : 0.90,
+    bioLive: !undead,
+    bioHealth: undead ? 0 : 1,
   }
 
   function updateSceneBridge(poses) {
@@ -997,7 +1073,7 @@ export async function createMainMenuDefenseDirector({
     }
 
     terranProxies.length = 0
-    zergProxies.length = 0
+    attackerProxies.length = 0
     minerProxies.length = 0
     let tIdx = 0, zIdx = 0, mIdx = 0
     for (let i = 0; i < poses.length; i++) {
@@ -1017,18 +1093,18 @@ export async function createMainMenuDefenseDirector({
         terranProxies.push(p)
         tIdx++
       } else if (e.team === 1 && !D[e.kind]?.building) {
-        let p = zergProxyPool[zIdx]
-        if (!p) zergProxyPool[zIdx] = p = {id: 0, x: 0, y: 0, hp: 0, max: 0, kind: null}
+        let p = attackerProxyPool[zIdx]
+        if (!p) attackerProxyPool[zIdx] = p = {id: 0, x: 0, y: 0, hp: 0, max: 0, kind: null}
         p.id = e.id; p.x = e.x; p.y = battle3.backY(e.y)
         p.hp = e.hp; p.max = e.maxHp; p.kind = null
-        zergProxies.push(p)
+        attackerProxies.push(p)
         zIdx++
       }
     }
 
     sceneBridge.t = simTime
     sceneBridge.squads[0] = terranProxies
-    sceneBridge.foes = zergProxies
+    sceneBridge.foes = attackerProxies
     sceneBridge.miners = minerProxies
     sceneBridge.snowContacts = STATIC_SNOW_CONTACTS
     sceneBridge.fx = bridgeFx
@@ -1040,6 +1116,21 @@ export async function createMainMenuDefenseDirector({
   return {
     whenFrontlineReady() {
       return Promise.resolve()
+    },
+    // Only the detached opening view uses this path. Retire its skeletons
+    // in small groups without pausing or disposing the table's worker.
+    releaseActorsSlice() {
+      if (disposed || !paused) return true
+      const until = performance.now() + 2
+      for (const id of actors.actors.keys()) {
+        actors.remove(id)
+        if (performance.now() >= until) return false
+      }
+      while (pinnedDummies.length) {
+        pinnedDummies.pop().dispose?.()
+        if (performance.now() >= until) return false
+      }
+      return true
     },
     setPaused(nextPaused) {
       paused = Boolean(nextPaused)

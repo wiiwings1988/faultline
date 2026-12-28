@@ -16,6 +16,7 @@ import {
 } from './state.ts'
 import type { Sc2TeamCatalog } from './team-catalog.ts'
 import { anvilWeapon } from './anvil.ts'
+import { meleeWallReach,scSingleMelee,touchingWall } from '../crosscraft/melee-contact.ts'
 
 type WorldRef = Sc2WorldHost<Actor>
 
@@ -267,7 +268,7 @@ export class Sc2WeaponRuntime {
   engage(e: Actor): void {
     const state = e.sc2Data
     if (!state) return
-    if (e.burrowed && e.kind !== 'sc2_lurker_burrowed') {
+    if ((this.world.rules && this.world.heroes?.disarmed(e)) || (e.burrowed && e.kind !== 'sc2_lurker_burrowed')) {
       state.cancelWeaponSwing()
       e.focus = undefined
       return
@@ -302,10 +303,14 @@ export class Sc2WeaponRuntime {
         const tgt = this.world.find(slot.targetId)
         const baseRange = effectiveRange(weapon, cat)
         const maxSlopWorld = gridToWorld(baseRange + weapon.rangeSlop)
+        const reach = tgt && meleeWallReach(e,tgt,scSingleMelee(weapon))
+        const edge = tgt ? distance(e,tgt)-myRadius-targetRadiusWorld(tgt) : Infinity
+        const outOfRange = reach!==undefined && edge>gridToWorld(baseRange)
+          ? !touchingWall(e,tgt!,reach) : edge>maxSlopWorld
         if (
           !tgt ||
           !matchesTargetFilters(weapon.targetFilters, e.team, tgt, this.world, e.id) ||
-          distance(e, tgt) - myRadius - targetRadiusWorld(tgt) > maxSlopWorld
+          outOfRange
         ) {
           slot.phase = 'idle'
           slot.phaseGameSec = 0
@@ -405,8 +410,10 @@ export class Sc2WeaponRuntime {
     const rangeWorld = gridToWorld(rangeGrids)
     const minRangeWorld = gridToWorld(weapon.minRange)
 
-    if (edge > rangeWorld || (minRangeWorld > 0 && edge < minRangeWorld)) {
-      if (!pinned && edge > rangeWorld) {
+    const wallReach = meleeWallReach(e,target,scSingleMelee(weapon))
+    const beyondRange = edge>rangeWorld && !touchingWall(e,target,wallReach)
+    if (beyondRange || (minRangeWorld > 0 && edge < minRangeWorld)) {
+      if (!pinned && beyondRange) {
         if (slot.phase === 'backswing') {
           slot.phase = 'idle'
           slot.phaseGameSec = 0
@@ -414,7 +421,8 @@ export class Sc2WeaponRuntime {
         const chaseMargin = rangeWorld <= 12
           ? Math.max(0.8, rangeWorld * 0.5)
           : Math.max(4, rangeWorld - 3)
-        this.physics.stepMoveTo(e, target, myRadius + tgtRadius + chaseMargin)
+        const approach = myRadius + tgtRadius + chaseMargin
+        this.physics.stepMoveTo(e,target,Math.max(approach,wallReach??0))
       }
       return
     }
@@ -606,7 +614,7 @@ export class Sc2WeaponRuntime {
     skipVisible = false,
   ): {slot: Sc2WeaponSlotState; weapon: Sc2WeaponData} | undefined {
     const state = attacker.sc2Data
-    if (!state) return undefined
+    if (!state || (this.world.rules && this.world.heroes?.ethereal?.(target))) return undefined
     const cat = isCombatTeam(attacker.team) ? this.teamCatalogs[attacker.team] : undefined
     let bestInBand: {slot: Sc2WeaponSlotState; weapon: Sc2WeaponData; range: number} | undefined
     let bestFallback: {slot: Sc2WeaponSlotState; weapon: Sc2WeaponData; range: number} | undefined
@@ -671,7 +679,7 @@ export class Sc2WeaponRuntime {
     }
 
     const cat = isCombatTeam(attacker.team) ? this.teamCatalogs[attacker.team] : undefined
-    const sightWorld = gridToWorld(unit.sight)
+    const sightWorld = attacker.sight ?? gridToWorld(unit.sight)
     let maxCenterDist = sightWorld
     const state = attacker.sc2Data
     if (state) {

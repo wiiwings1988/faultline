@@ -87,6 +87,7 @@ export class StormProps {
     this.size=size
     this.region=region
     this.rock=ground.rockMaterial
+    this.ground=ground
     const flags=region.flags.map(p=>dryFooting(p,region,size)).filter(Boolean)
     this.uniforms={
       ...createWindUniforms(),
@@ -155,7 +156,7 @@ export class StormProps {
     if(cover===this.sourceCover&&seats===this.seats)return
     this.sourceCover=cover
     this.seats=seats
-    this.flagRoot.visible=!this.industrial&&this.flags.length>0
+    this.flagRoot.visible=!this.industrial&&this.flags.length>0&&!(cover&&this.region.crosscraft?.source==='warcraft')
     this.clearWindow()
   }
   setAftermath(footprints){
@@ -200,13 +201,17 @@ export class StormProps {
     }
     const rocks=new T.Group(),plants=new T.Group()
     const cover=this.sourceCover
-    const rockSite=cover?(x,z)=>cover(x,z)===2?sample(x,z):null:sample
+    const warcraft=this.ground.warcraftSurvey
+    if(warcraft){tile.warcraft=warcraft;tile.cliffSite=sample}
+    const rockSite=cover?(x,z)=>!warcraft?.sample(x,z)&&cover(x,z)===2?sample(x,z):null:sample
     const grassSite=cover?(x,z)=>{
-      if(cover(x,z)!==1)return null
+      if(warcraft?.sample(x,z)||cover(x,z)!==1)return null
       const p=sample(x,z)
       return p&&p.walk?{...p,grass:.34+.66*p.grass,rock:0}:null
     }:sample
     const {outcrops,scree,fine,talus}=addRocks(rocks,this.rock,tile,rockSite)
+    // Native terrain already carries painted ground cover and authored clumps.
+    if(warcraft)tile.budget*=.48
     const blades=addGrass(plants,this.mats,tile,grassSite,cover||this.industrial?[]:this.flags)
     return {x,z,rocks,plants,outcrops,scree,fine,talus,blades}
   }

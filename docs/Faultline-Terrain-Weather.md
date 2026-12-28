@@ -1,6 +1,6 @@
 # 《断层前线》地形、材质与天气要求
 
-更新于 2026-12-26。主对战已接入[自动天气与机动](#battle-weather)。GM 支持[在当前地图切换风貌](../src/presentation/stage/environment/README.md#在当前地图切换风貌)，保留[双区地貌测试](../src/presentation/stage/environment/README.md#双区地貌测试)供完整拼装看样。[动态菌毯边缘](../src/presentation/stage/environment/README.md#动态菌毯边缘)维持原验收范围。地貌工作从[原画到拼接的制作流程](maps/terrain-art/production/README.md)进入，按[资产清单](maps/terrain-art/README.md)的组号和款号维护。分组、试行评分和[丛林断崖概念稿](maps/terrain-art/jungle-01/README.md)待制作人判断。
+更新于 2026-12-28。主对战已接入[自动天气与机动](#battle-weather)。GM 支持[在当前地图切换风貌](../src/presentation/stage/environment/README.md#在当前地图切换风貌)，保留[双区地貌测试](../src/presentation/stage/environment/README.md#双区地貌测试)供完整拼装看样。[动态菌毯边缘](../src/presentation/stage/environment/README.md#动态菌毯边缘)维持原验收范围。地貌工作从[原画到拼接的制作流程](maps/terrain-art/production/README.md)进入，按[资产清单](maps/terrain-art/README.md)的组号和款号维护。分组、试行评分和[丛林断崖概念稿](maps/terrain-art/jungle-01/README.md)待制作人判断。
 
 2026-12-20 的工程记录保留如下。**相机已对齐《星际争霸》原版对战镜头设计：收紧水平 `XY` 平面地图边界钳制，并将垂直 `Z` 轴滚轮缩放锁定为 `1.00×–1.89×`（开局默认 `1.00×` 即实战最远视距，对应 SC2 `CameraData.xml` 的 `Distance 34.0 → 18.0` 五档比例与 SC1 约 `11.6` 格纵深，仅允许滚轮拉近特写、禁止拉远缩成微缩蚂蚁），同时保留纯着色器代码实现的零贴图兜底天空盒（`stage/skybox.mjs`）与白盒台地侧壁**；**训练场默认试玩地图已替换为 64×64 双人小地图地形 `ashes`（源自 `map/03-对战合集/2起点/BWMapDB/(2)Ashes to Ashes.scm`，4096×4096 世界单位，标注 `PLACEHOLDER_SC1`），保持三维坐标白盒呈现**；原 2560×1664 平地 `training` 基线保留供 `?test=1`、GM 切换与历史回放对账。本轮已构建，未跑测试。
 
@@ -10,7 +10,30 @@
 
 ## 1. 制作范围与工作方式
 
-**独立室内看样**　[酒馆 06](gameplay/frontier-tavern/README.md)以三维混沌星海替换 05 的空港，调整窗影、暖灯、磨损和地面反光。未修改正式战场的环境、天气或镜头基线。
+**七族对战**　2026-12-27，制作人确认亡灵荒芜之地与异虫菌毯可独立生效。制作人反馈原先不易看出腐蚀领地。第二轮改用已知腐地格，统一地表、枯草、小地图、建造许可和站位恢复，见[荒芜之地](../src/presentation/stage/environment/README.md#荒芜之地)，恢复与建造规则见[七族对战设计](gameplay/WC-SC-Compatibility.md)。[第三轮整局](gameplay/WC-SC-Round-03.md)补齐闹鬼金矿靠主基地一侧的初始腐地。
+
+**星际地图补树。** 制作人要求七族对战的星际图也能使用依赖树木的战术。两套规则都在开局时按可用地形补入可采集、可消耗的树木。树干阻挡、技能目标和采集共用实体，详见[双向地图资源适配](gameplay/WC-SC-Compatibility.md#2-已确认的双向地图资源适配)。
+
+**地精实验室与跨岛运输。** 第七轮在星际规则保留原图实验室的飞艇服务。地形、坡道和可走格仍取原图。详见[正常视野下的跨岛往返](gameplay/WC-SC-Round-07.md)。
+
+**魔兽战场局部美术。** [连续性修订](gameplay/WC-SC-Continuity.md)限原图岸线、坡肩、悬崖、草土和树群的表现处理，保留导入与通行数据，原有主干渲染基线不变。
+
+**七族本地地图。** [W3M 与 W3X 导入](Training-Architecture.md#local-layout)在现有地形、天气与战争迷雾流程中读取通行、出生点、可砍伐树木和金矿。参考资源仅本地开发使用。第五轮通过小精灵在三图的主路、浅滩、坡口、分矿与对侧基地之间来回移动，改用本地高清地表、原树变体和装饰记录。详见[三图走查](gameplay/WC-SC-Round-05.md)。[第六轮](gameplay/WC-SC-Round-06.md)核对冰冠冰川、贫瘠之地、沉没遗迹和地下城，修正误用深坑材质、原图水深与崖壁选层、石梯遮挡以及泉水、瀑布和烟雾。第四轮按制作人关于地块不连续的反馈，让魔兽原图的相邻画笔、草丛和碎石共享连续边界，见[实景对照](gameplay/WC-SC-Round-04.md#魔兽地表)。
+
+
+**酒馆入场**　WC3 工作树的[开场 18](gameplay/frontier-tavern/README.md)从静音标题开始。初次点击启用音频，前景两名玩家持手柄交替抢攻，天气战场从采矿、部署发展到交火。默认天气从雨雪中抽取。再次点击后镜头抬高，战场和天气画布一起收束到桌沿内，立体半岛上的星际人族和魔兽亡灵继续同一场战斗。点击中央桌近看，按 Esc 返回全景。正式对局环境、天气和镜头基线不变。
+
+**酒馆大厅**　[大厅 32](gameplay/frontier-tavern/README.md)按 01G 试做室内暗调。升镜落稳时水平右绕 15°、放大 1.15 倍。舷窗的冷光穿过卡座，楼梯转角及吧台保留暖光，中央沙盘照亮桌边观众。走动、缩放、桌位拾取共用正交相机。此处只改 WC3 整合版酒馆，保留正式对局环境与镜头基线。
+
+**首次到访**　[首访 22](gameplay/frontier-tavern/README.md)在大厅镜头落稳后压暗背景。刺蛇老板自称「小刺刺」。柜台和刺蛇高模沿用原渲染器，在对话区域单独取景。七族基础形象分别取景，确认后恢复大厅亮度与行走输入。
+
+**酒馆装备**　[大厅 27](gameplay/frontier-tavern/README.md)恢复魔兽形象和宾客的随身武器。握持装备不计入身高、脚底和主角标记的定位。
+
+**酒馆选角**　[大厅 29](gameplay/frontier-tavern/README.md)首访、换角和资料栏使用静态头像。星灵迷你金甲虫略高于椅面，行走时五节背甲依次起伏，转向时后甲跟随。暗夜女猎手骑黑豹慢行。角色选择不再为七张卡片单独取景。
+
+**角色走动**　[大厅 30](gameplay/frontier-tavern/README.md)七个角色各有独立步速、起停和转身节奏。键盘与点击行走共用控制逻辑。移动应答只来自玩家当前形象。战场机动规则、天气与酒馆相机不变。
+
+**经典战役**　[大厅 23](gameplay/frontier-tavern/README.md)在吧台左侧书架放置立体编年史，书架拾取和铭牌定位沿用大厅相机。点击进入现有战役选择页，按 Esc 返回大厅。
 
 <a id="battle-weather"></a>
 ### 自动天气与机动
@@ -47,6 +70,8 @@
 **验收注意**　旧地表、GM 专项的本地保护清单要求规则源码不变。本次明确新增了对战规则，涉及两份清单中的移动、世界、模拟与快照源码。两份基线和断言均原样保留，后续统一验收需单独审阅这些差异。
 
 ### 主工程接入现状
+
+- 2026-12-28，制作人要求按真实结构和种族特色补齐其余六族的建筑照明。[七族整合版建筑照明](maps/terrain-art/Faction-Building-Lights.md)记录本工作树的范围。仅构建，不进行测试。
 
 - 2026-12-26 [风暴矿脊工业风貌固定雪天实测](maps/terrain-art/storm-riverside/06/Snow.md)。雪面复用履带与鞋底的轮廓数据，局部更新高差地表的雪迹纹理，修复单位离开时的静态压力残留。没有改变降雪通量、低温机动、脚印间距或天气档位。其他地貌的接入范围和待验项见专项记录。
 - [风暴矿脊工业基地围攻复查](maps/terrain-art/storm-riverside/06/Siege.md)覆盖电脑自然进攻及两处基地集中交火。工业岩层与碎石在空闲时准备另一处己方基地的分块，沿用原几何和材质。此项不变更 06 美术基线。
@@ -317,6 +342,27 @@ node test/browser.mjs
 
 | 内容 | 实现状态 | 已有证据/本轮复查 | 尚未证明 |
 | --- | --- | --- | --- |
+| 七族整合版建筑照明 | 构建 `5e3dc0f9810e`，[七族整合版建筑照明](maps/terrain-art/Faction-Building-Lights.md) | 六族常规建筑及形态 89 项，另有四项星灵与异虫跨族设施复用原型。 | 未测实机、性能或回归。 |
+| 酒馆大厅 32 | 斜向机位、窗光和尘粒、两支动态烛火、桌沿补光和地面反射 | [01G 概念图](gameplay/frontier-tavern/concept-art/01G/01G.png) · [主入口实机](gameplay/frontier-tavern/hall-32/hall.webp) | 未测本版性能、跨设备画面或正式对局，待制作人看样 |
+| 酒馆大厅 31 | 兵种巡走节奏、唯一刺蛇、升镜预热与资源回收 | [同条件帧耗时及实机图](gameplay/frontier-tavern/README.md)，升镜最长间隔 111.0 毫秒降至 49.9 和 50.3 毫秒 | 快速点击时，升镜前载入仍有长帧。未做跨设备验收 |
+| 酒馆移速 30 | 七族直行速度和起停节奏分开调校 | [速度表](gameplay/frontier-tavern/README.md)，WC3 构建完成 | 未实机验收手感 |
+| 酒馆形象 29 | 金甲虫放大约 16%，强化分节起伏 | [大厅 29](gameplay/frontier-tavern/README.md)，WC3 构建完成 | 未实机验收动作与间距 |
+| 酒馆选角 28 | 迷你金甲虫替换高阶圣堂武士，按需加载模型和四条回应 | [大厅 28](gameplay/frontier-tavern/README.md)，WC3 构建完成 | 按制作人要求只构建，未实机验收 |
+| 酒馆装备 27 | 恢复魔兽武器，单独处理落座步兵剑盾 | [大厅 27](gameplay/frontier-tavern/README.md)，WC3 构建完成 | 未实机验收持械与遮挡 |
+| 酒馆选角 26 | 女猎手替换小鹿，适配坐骑步态、脚圈和桌边站位 | [大厅 26](gameplay/frontier-tavern/README.md)，WC3 构建完成 | 未实机核对步态、避障和语音 |
+| 酒馆选角 25 | 高阶圣堂武士、七族静态头像 | [头像来源与角色表现](../src/presentation/ui/pages/main-menu/tavern-scene/README.md)，WC3 构建完成 | 未实机核对界面、移动和语音 |
+| 酒馆形象 24 | 矮人火枪手、苦工、小鹿加入选角，玩家按形象移动和应答 | [步速与接入范围](gameplay/frontier-tavern/README.md)，WC3 构建完成 | 未实机核对步态和试听 |
+| 酒馆书架 23 | 刺蛇老板保留工坊入口，书架进入经典战役 | [书架](gameplay/frontier-tavern/bookshelf-23/book.webp)、[战役选择](gameplay/frontier-tavern/bookshelf-23/campaign.webp)、[返回大厅](gameplay/frontier-tavern/bookshelf-23/returned.webp) | 缺少本地战役扩展包清单，未下载或启动关卡 |
+| 酒馆首访 22 | 小刺刺自我介绍，七族基础兵种共用选角、换角与大厅行走 | [七人选角](gameplay/frontier-tavern/welcome-22/seven.webp)、[跳虫](gameplay/frontier-tavern/welcome-22/zergling-start.webp)、[弓箭手](gameplay/frontier-tavern/welcome-22/earc.webp) | 未做联机、正式对局和全量回归 |
+| 酒馆首访 21 | 压暗大厅、三维柜台与刺蛇高模、四人选角 | [老板特写](gameplay/frontier-tavern/welcome-21/hello.webp)、[选角](gameplay/frontier-tavern/welcome-21/choose.webp)、[恢复行动](gameplay/frontier-tavern/welcome-21/entered.webp) | 尚未联机或性能验收，语音与 AI 未接入 |
+| 酒馆大厅 19 | 全屏构图、镜头跟随、一楼可走动、宾客动画 | [全景](gameplay/frontier-tavern/hall-19/hall.webp)、[近景](gameplay/frontier-tavern/hall-19/close.webp)、[经过沙盘](gameplay/frontier-tavern/hall-19/side.webp) | 仅专项核对默认形象，未做全阵容、联网与性能验收 |
+| 酒馆开场 18 | 持柄对战，升镜直接合成画布，分帧准备模型、纹理和光影 | [实机与逐帧采样](gameplay/frontier-tavern/README.md)，升镜最长帧间隔由 142.4 毫秒降至 47.5 和 47.4 毫秒 | 冷预载和入厅后仍有短顿，未做多设备和整局测试 |
+| 中央沙盘 17 | 升镜露出立体海湾、采矿线和亡灵坡道。沙盘与开场共用观战模拟和指挥中心模型 | [升镜](gameplay/frontier-tavern/opening-17/room.webp)、[观战](gameplay/frontier-tavern/opening-17/near.webp)、[交火](gameplay/frontier-tavern/opening-17/fire.webp)、[回到全景](gameplay/frontier-tavern/opening-17/back.webp) | 仅核对 1440 × 810 雨景，性能和其他画幅未验 |
+| 酒馆开场 16 | 保留天气与交火，扩大半岛取景，实时投到大厅圆桌，升镜至大厅 | [升镜四帧](gameplay/frontier-tavern/opening-16/camera.jpg)、[桌边近景](gameplay/frontier-tavern/opening-16/watchers.webp)、[大厅全景](gameplay/frontier-tavern/opening-16/wide.webp) | 多画幅、性能和听感本轮未验 |
+| 酒馆门厅 10 | 主页入口沿用 09 原画的构图方向，立体门叶、装备、石阶与天空均随透视镜头绘制 | [原画与实机](gameplay/frontier-tavern/entry-10/art-vs-scene.jpg)及[入场三帧](gameplay/frontier-tavern/entry-10/before-after.jpg) | 连续推镜流畅度、其他画幅和制作人美术验收 |
+| 亡灵荒芜之地 | 两套规则的腐地格、亡灵初始矿区、渐进蔓延、维护与清除、压草枯叶、可见裂纹和迷雾记忆已接入 | 2026-12-27 [主入口扩建对照](gameplay/WC-SC-Round-02.md)，[地表专项](../tests/environment-crosscraft-blight.test.mjs)检查同格回血、建造、驱散、视野、菌毯叠加及帧同步 | 大规模覆盖性能、双层同屏、雪地和多地图美术验收 |
+| 星际图补树与暗夜矿区 | 两套规则支持树木采集、吃树、拔树、哨兵与树人。根须随地形伸展，树木被消耗后释放占地 | [地图专项](../tests/environment-crosscraft-resources.test.mjs)覆盖内置图与本地布局样例。主入口灰烬之地[附树和驻矿](../.work/night-gather.jpg)、[重新缠绕](../.work/night-rebound.jpg)已实操 | 密集林地、狭窄出生位、全图寻路与多天气观感待验 |
+| 七族地图 · W3M / W3X | 本地匹配的魔兽原图按 W3E 顶点混合高清地表，区分可走浅滩与禁行深水。树种和装饰按原始点位显示。小单位可从被常规寻路格封闭的树隙离开。已接入湿侧羽化、坡肩岩层和树冠色差 | [本轮构建](gameplay/WC-SC-Art-P0.md)通过，实景待验。[第五轮走查](gameplay/WC-SC-Round-05.md)覆盖三图 47 个路点。[第六轮](gameplay/WC-SC-Round-06.md)另走 61 个路点，纷争沙漠用飞艇往返。[第七轮](gameplay/WC-SC-Round-07.md)补查星际规则下的正常迷雾与原图运输服务。早期本地主入口导入 Echo Isles 后，亡灵和异虫在魔兽规则下开局，100 步后双方资源采集生效，重开保留地图及规则。[局内截图](../.work/wc-map/stage.jpg) | 地图集逐图通行、性能和制作人美术验收待做 |
 | 风暴矿脊 · 固定雪天围攻 | 已构建，运行目录摘要前缀 `281e27d3468c`。积雪轮廓缓存、WebGPU 局部上传及战斗材质预热 | [双场景实拍和数据](maps/terrain-art/storm-riverside/06/Snow.md)。有分块重绘时，电脑进攻和集中布兵的平均积雪 CPU 耗时分别从 8.10、3.97 降至 5.15、2.58 毫秒 | 集中交火的峰值帧间隔没有下降。其他地图、WebGL 和低显存实机待测 |
 | 风暴矿脊 · 工业基地围攻长帧 | 已构建，运行目录摘要前缀 `b06caef142d4`。分块、作战材质和装备切换预热已调整 | [实机数据及前后截图](maps/terrain-art/storm-riverside/06/Siege.md)。集中布兵同轮对照的最长取帧间隔 132 → 50 毫秒，正常视距和密度保留 | 天气、击杀顺序与缓存状态存在变化，不能用单局峰值推断整机性能。未做全量回归 |
 | 风暴矿脊 · 工业基地防守 | 已构建，运行目录摘要前缀 `422cd3902f28` | [主入口复查](../.work/storm-live-1226/release-switch/report.json)覆盖风貌切换、转雨、河岸直达和缩放。电脑自然进攻和 GM 布兵均可进入[败局结算](units/sc2_reaper/README.md#siege-20261226) | 首次切换仍有 241 毫秒帧间隔。限本机专项，未做全地图性能验收 |
@@ -427,6 +473,39 @@ node test/browser.mjs
 
 | 日期 | 变更 | 依据与限制 |
 | --- | --- | --- |
+| 2026-12-28 | [七族整合版建筑照明](maps/terrain-art/Faction-Building-Lights.md) | 联盟人族、兽人、暗夜精灵和亡灵分别使用暖窗、炉火、月光和幽火。场景共用原灯池。未进行实机验收。 |
+| 2026-12-28 | 制作人要求按 01G 试做外冷内暖的酒馆，并保留较强的地面反光。 | [大厅 32](gameplay/frontier-tavern/README.md) 由 WC3 主入口专项查看升镜、走动、缩放与两次烛光变化。未做联机与全量回归。 |
+| 2026-12-28 | 制作人要求酒馆宾客按兵种巡走，只留刺蛇老板，修复战场升镜停顿。补齐战斗材质预热，收束时减少双画布重复绘制。 | [大厅 31](gameplay/frontier-tavern/README.md) 本地构建完成，主入口专项对比改前改后和首访。未做全量回归。 |
+| 2026-12-28 | 制作人要求七族保持各自移速。调整酒馆角色移动，保留金甲虫速度和蠕动。 | WC3 本地构建通过，按要求只构建。 |
+| 2026-12-28 | 制作人要求金甲虫稍大、蠕动更明显。五节背甲按路程起伏，步速不变。 | WC3 本地构建通过，未打开游戏或运行测试。 |
+| 2026-12-28 | 制作人指定星灵酒馆形象为迷你金甲虫。保留原头像和行进动作，叠加后甲转向跟随。 | WC3 本地构建通过，未打开游戏或运行测试。 |
+| 2026-12-28 | 制作人反馈酒馆魔兽单位武器缺失，恢复原装备，坐姿另放剑盾。 | WC3 本地构建通过，未实机验收。 |
+| 2026-12-28 | 制作人选定女猎手作为酒馆暗夜形象，保留旧存档小鹿。 | WC3 本地构建通过，未实机验收。 |
+| 2026-12-28 | 制作人指定星灵改高阶圣堂武士、选角改静态肖像。反馈小鹿动画欠佳，替换角色待定。 | WC3 本地构建通过，未实机验收。 |
+| 2026-12-28 | 制作人要求酒馆按角色调整速度、动作节奏，并用局内语音回应移动。兽族暂选苦工。 | WC3 本地构建通过，未实机验收。 |
+| 2026-12-27 | 制作人指定「小刺刺」只在自我介绍中出现，吧台书架接经典战役。修复返回时共享高清贴图提前释放。 | WC3 本地构建通过，主入口核对称呼、两种点击和两种返回路径。 |
+| 2026-12-27 | 制作人指定酒馆采用七族基础兵种，刺蛇老板取名小刺刺并先自我介绍。[首访 22](gameplay/frontier-tavern/README.md)适配不同身形的卡片取景和行走。 | WC3 本地构建通过，主入口专项核对首访及换角。 |
+| 2026-12-27 | 制作人指定首次进酒馆由三维高模刺蛇迎客。[首访 21](gameplay/frontier-tavern/README.md)沿用主入口镜头和渲染器，选角后回原大厅。 | WC3 本地构建通过，临时存档核对首访与重进、移动和四种窗口尺寸。 |
+| 2026-12-27 | 魔兽岸线与坡口、草土画笔和林带明暗局部调整。 | [美术三项](gameplay/WC-SC-Art-P0.md) · [构建](../.work/wc-art-p0/build.log)通过，待同机位实景、性能和切图检查。 |
+| 2026-12-27 | 制作人要求酒馆全屏、接入试走主角并调整宾客。 [大厅 19](gameplay/frontier-tavern/README.md)改用铺满视口的跟随视角，沿用现有单位与动作。 | WC3 本地构建完成。专项核对四种画幅、浏览器全屏切换、默认剑圣走动与宾客姿态，未进房间或对局。 |
+| 2026-12-27 | 制作人反馈升镜卡顿并要求两人持柄连按对战。[开场 18](gameplay/frontier-tavern/README.md)采用手腕和手指分层动作，保留实时战场与原镜头曲线，取消逐帧跨画布复制。 | WC3 本地构建通过。只核对主入口雨景的两次点击、手柄画面和帧耗时。 |
+| 2026-12-27 | 制作人要求升镜后用两族微缩对战替换浮岛。[中央桌 17](gameplay/frontier-tavern/README.md)沿用开场指挥中心与战斗快照，接入酒馆内的立体地形、模型、动作和交火。 | WC3 本地构建完成。专项检查至默认形象进入大厅、点中央桌近看和 Esc 返回，未进入正式对局。 |
+| 2026-12-27 | 制作人选用 05B 标志，指定[开场 16](gameplay/frontier-tavern/README.md)从棋盘直接升镜到酒馆。移除门厅入场，复用半岛实景、天气及原大厅。 | WC3 本地构建完成。已核对根入口的两次点击、升镜中间帧和到达大厅，未进入正式对局。 |
+| 2026-12-27 | 制作人指定[开场 14](gameplay/frontier-tavern/README.md)独立切换中央和左上角 Logo，加载期间不展示临时静态背景，恢复主干从采矿到交火的过程。 | WC3 主入口构建完成，已核对两次点击至大厅。 |
+| 2026-12-27 | 制作人指定[开场 13](gameplay/frontier-tavern/README.md)第一次点击启用声音并显示战场与玩家，第二次点击进入大厅，提示文字缓慢显隐。 | 完成主入口构建。在两种浏览器自动播放策略下核对音频状态及两次点击至大厅，未进入对局。 |
+| 2026-12-27 | 制作人明确[开场 12](gameplay/frontier-tavern/README.md)使用主干全屏战场，去掉桌面。复用原主菜单场景包、天气及 20 Hz 战斗 Worker。 | 本地主入口构建完成。在雨、雪环境下核对了开场画面，保留旧菜单及大厅内的桌位。 |
+| 2026-12-27 | 制作人指定[主页沙盘](gameplay/frontier-tavern/README.md)由星际人族抵御亡灵，前景两名玩家独立浮动。 | 主入口已构建，仅查看开场画面，不改变正式对局或旧版半岛演练。 |
+| 2026-12-27 | 根据制作人反馈重做[三维门厅](gameplay/frontier-tavern/README.md)的镜头、造型、材质与照明，补足推门时的室内顶梁遮挡。 | 本地主入口构建及门外、近门、开门三帧对照。未扩展到正式战场、其他玩法或性能测试。 |
+| 2026-12-27 | 第六轮复走四种地貌，按原图水位和崖壁类型区分材质，排除深坑槽位。天堂岛八处石梯按行走面贴合，冰门为已可见的单位局部淡化。 | [四图走查与复拍](gameplay/WC-SC-Round-06.md) · [水深与悬崖](gameplay/WC-SC-Relief-06.md) · [瀑布](gameplay/WC-SC-Falls-06.md) · [树木](gameplay/WC-SC-Trees-06.md)。未验全地图、多人或 WebGPU。 |
+| 2026-12-27 | 星际规则下地精实验室限售飞艇，未改动导入器和地图通行。 | [纷争沙漠双向装卸](gameplay/WC-SC-Round-07.md) · [原始记录](../.work/round7/crossing/desert/walk.json)。未验全图库或多船协作。 |
+| 2026-12-27 | 第五轮对照本地重制版，补原图画笔、浅滩、陡壁、坡肩、树种与场景摆件。[坡道和水](gameplay/WC-SC-Relief-05.md) · [树木](gameplay/WC-SC-Trees-05.md) · [树隙通行](gameplay/WC-SC-Routes-05.md) | [实机走查](gameplay/WC-SC-Round-05.md)在回音群岛、扭曲草地、强盗山脊走过 47 个路点并返回。WPM 可走格保留，坡道内部高度最大调整 9 个世界单位。战争遗迹避开涉水地带及原图装饰，实际阵亡与遗骸仍按对局显示。全图库与 WebGPU 未验。 |
+| 2026-12-27 | 制作人指出魔兽地面有方块拼接感。按原图画笔中心插值，颜色、表面法线、粗糙度和积雪覆盖共用过渡，草石据此渐变散布。 | [回音群岛修改前](../.work/round4-field/human-base/town.jpg)、[修改后](../.work/round4-field/human-smooth/town.jpg)、[扭曲草地](../.work/round4-field/orc-meadows/town.jpg)。Chrome WebGL2 正式入口检查，未改通行、岸线和资源。多风貌和全图库未验。 |
+| 2026-12-27 | 对照本地开局脚本，亡灵开局在闹鬼金矿近基地侧额外铺设半径 288 的腐地。持续维护仍由建筑承担。 | 灰烬之地正式入口复核[默认魔兽](../.work/round3/undead-default.jpg)和[手选星际](../.work/round3/undead-starcraft.jpg)，第二十四秒两类资源均有收入。未验证全地图边角。 |
+| 2026-12-27 | 根据制作人关于亡灵领地不可见的反馈，增加持久腐地和战场反馈，保留异虫独立判定。 | 已重新打开 Weather-02 和 03.3 暴风原件。灰烬之地主入口实拍[旧效果](../.work/r2-before-opening.jpg)、[开局](../.work/r2-delivery-opening.jpg)、[扩建后](../.work/r2-delivery-complete.jpg)、[反召唤后](../.work/r2-delivery-removed.jpg)。仍待跨图、跨后端对照。 |
+| 2026-12-27 | 追加星际图树木与暗夜缠绕采集。月亮石临时夜晚和临时荒芜区域随玩家快照同步。 | [树木规划](../src/domain/crosscraft/map-rules.ts)、[采集树木](../src/presentation/stage/harvest-forest.mjs)、[根须](../src/presentation/models/wc3/roots.mjs)。灰烬之地两人魔兽规则开局实测 54 棵树。临时效果验证到快照增量，逐图与表现验收待做。 |
+| 2026-12-27 | WC 与 SC 共用对局地表，[荒芜之地](../src/presentation/stage/environment/blight.mjs)使用独立图层，按实际水位筛选，出生位依据已见魔兽主基地隐藏星际作业盘 | 已查阅 Weather-02 与 03.3 旧场景。新图层沿用 `PLACEHOLDER_WC3` 本地参考，主入口实拍覆盖亡灵开局，其余天气和种族组合待复核。 |
+| 2026-12-27 | 魔兽规则下，昼夜按对局时钟切换视野、营地与光照。 | [昼夜查询](../src/domain/shared.ts)、[舞台灯光](../src/presentation/stage/environment/lighting.mjs)。白昼 150 秒与夜间 90 秒为试行值，夜视切换专项通过，全部风貌的昼夜观感待验。 |
+| 2026-12-27 | 制作人确认七族双规则与资源互换。新增 W3M / W3X 本地布局，修正出生地过高造成的裁切与同层遮视。 | Echo Isles、Twisted Meadows、Dustwallow Keys 已读取布局，Echo Isles 复核开局与重开。早期 Lost Temple 实测四处缺气分矿，按规则各转换一处边缘晶矿。 |
 | 2026-12-26 | 制作人指定固定雪天复查两种围攻及偶发 GPU 等待，要求保持画质。见[实机对照与推广范围](maps/terrain-art/storm-riverside/06/Snow.md) | 核对真实积雪数据、触地、回填、GPU 纹理内容和战斗首帧。诊断与正常测量分开，未据单局耗时推断其他设备表现。 |
 | 2026-12-26 | 修复主菜单三维士兵/建筑/矿脉全部消失，并同步恢复主菜单 Three.js 阴影深度解码与贴图上传 GL 状态隔离 | 制作人反馈主菜单士兵渲染全部消失（实机截图可见地形、雪地脚印与 `bridgeFx` 火焰亮斑仍在，证明模拟器在跑但 Three.js 叠层整帧跳过）。排查定位直接根因：[`main-menu-defense.mjs`](../src/presentation/stage/main-menu-defense.mjs) 的 `syncThreeLighting` 在降雪/降雨/沙尘权重混色时对 3 个 `THREE.Color`（`tmpSkyAcc`/`tmpGroundAcc`/`tmpKeyAcc`）调用了不存在的 `.addScaledVector(...)`（同日局内 [`lighting.mjs`](../src/presentation/stage/environment/lighting.mjs) 已改为 `.add(...multiplyScalar(w))`，主菜单漏改），每帧抛 `TypeError` 被 `renderOverlay` 捕获并返回 `false`，导致整层 Three.js 单位、矿脉、地堡与 3D 特效完全不画；同步将 `pumpHdTextureSwaps` 移至 `gl.bindVertexArray(null); renderer.resetState()` 之后执行，避免在 `battle3` 脏状态上传纹理；同时在 [`build_main_menu_scene.mjs`](../tools/ui/build_main_menu_scene.mjs) 与 [`faultline-03-diorama.js`](../src/presentation/ui/pages/main-menu/scene/packs/faultline-03-diorama.js) 恢复 `readThreeShadowDepth`（`hasThreeShadow==2` 读原 `.r` 深度）与 `mergeThreeTarget` 的 `shadowIsDepth` 参数，防止重跑生成脚本再次回退 WebGPURenderer 阴影深度解码。`npx tsc --noEmit` 0 错，`npm run build` 构建通过（`3/1437` 运行文件更新，哈希 `82aa28e20eac`，[`StarCraft3.html`](../StarCraft3.html) 软链保持）；按制作人收回测试权限约定未运行任何浏览器或自动测试 |
 | 2026-12-26 | 制作人要求保留画质，继续查自然进攻和集中出兵的卡顿。[基地围攻专项](maps/terrain-art/storm-riverside/06/Siege.md)记录首次接敌、密集齐射和跳转基地的开销 | [工业分块用例](../tests/environment-storm-props-cache.test.mjs)检查几何、索引、缓存上限与风貌切换回收。历史峰值缺少调用栈，等待时间的来源未完全确定。 |

@@ -27,7 +27,7 @@
   display:block;width:1.24em;height:1.24em;
   fill:none;stroke:currentColor;stroke-width:2;pointer-events:none;
 }
-#game-shell .vs-map :is(.vm-heading,.vm-meta,.vm-actions,.vm-bar,.vm-foot,.vm-keys,.vm-quick,.vm-legend) {
+#game-shell .vs-map :is(.vm-heading,.vm-meta,.vm-actions,.vm-bar,.vm-foot,.vm-keys,.vm-legend) {
   display:flex;align-items:center;min-width:0;gap:clamp(5px,.52vw,10px);
 }
 #game-shell .vs-map .vm-heading .v19-btn {
@@ -93,23 +93,13 @@
 }
 #game-shell .vs-map .vm-legend span:nth-child(3)::before {background:#99e1e0;transform:rotate(45deg)}
 #game-shell .vs-map .vm-legend span:nth-child(4)::before {border:2px solid #c4d999}
-#game-shell .vs-map .vm-quick {
-  gap:0;border-block:1px solid var(--vs-line);background:#06090d8a;
+#game-shell .vs-map .vm-actions button {
+  height:calc(var(--vm-key)*1.16);
+  flex:1;
+  justify-content:center;
+  letter-spacing:.12em;
+  color:var(--vs-accent);
 }
-#game-shell .vs-map .vm-quick button {
-  flex:1 1 0;height:calc(var(--vm-key)*.88);
-  color:var(--vs-muted);font-size:max(.92em,11px);letter-spacing:.018em;
-}
-#game-shell .vs-map .vm-quick button+button {box-shadow:inset 1px 0 var(--vs-line)}
-#game-shell .vs-map .vm-quick .vm-capable {color:var(--vs-crt-hi)}
-#game-shell .vs-map .vm-quick [aria-pressed="true"] {
-  color:var(--vs-accent);background:linear-gradient(0deg,color-mix(in srgb,var(--vs-accent) 17%,transparent),transparent);
-}
-#game-shell .vs-map .vm-quick [aria-pressed="true"]::after {
-  content:"";position:absolute;bottom:-1px;left:9%;right:9%;height:2px;background:var(--vs-accent);
-}
-#game-shell .vs-map .vm-actions button {height:calc(var(--vm-key)*1.16);flex:1;letter-spacing:.05em}
-#game-shell .vs-map .vm-actions [data-lobby-cmd="open-map-vault"] {flex:1.69;color:var(--vs-accent)}
 
 /* Native modal stays in the top layer and inherits the current room's dies. */
 #game-shell .vs-map .vm-preview {

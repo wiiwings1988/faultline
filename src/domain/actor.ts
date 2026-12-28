@@ -1,9 +1,9 @@
 import { FirebatCycle } from './firebat-cycle.ts'
 import type { GhostPost, GhostSite } from '../units/ghost.ts'
 import type { CliffJump, Sc2ActorRuntimeState } from './sc2-data/state.ts'
-import { SC2_TERRAN_STATS, isSc2Kind } from '../units/sc2-terran.ts'
+import { SC2_TERRAN_STATS, isSc2Kind, isSc2WorkerKind, sc2TrainList } from '../units/sc2-terran.ts'
 import {
-  D, HZ, MEDIC, defaultDeathTypeForCause, isGasExtractorKind,
+  D, HZ, MEDIC, trainingSeconds, type MatchRules, defaultDeathTypeForCause, isGasExtractorKind,
   type Action, type DamageKind, type DeathType, type Kind, type Pos,
 } from './shared.ts'
 
@@ -34,19 +34,39 @@ export class Route {
 /** Workers carry minerals or vespene gas. Interruption clears work progress, never carried cargo. */
 export class Harvester {
   mine?: number
+  // A depleted point disappears before the return trip can finish. Keep
+  // the assignment so the worker looks for the same kind of work nearby.
+  lastSource?: 'tree'|'mineral'|'deposit'
+  // A bound worker owns its slot until it leaves or loses the resource.
+  boundSlot?: number
+  boundSource?: 'tree' | 'mine' | 'mineral' | 'haunted'
+  get inEntangledMine() { return this.boundSource === 'mine' }
+
+  channel(periodTicks:number, gateOpen=true):boolean {
+    if (++this.ticks < periodTicks || !gateOpen) return false
+    this.ticks = 0
+    return true
+  }
   cargo?: number
   gasCargo = 0
+  chopping = false
   gasInsideTicks = 0
   idleTicks = 0
   activelyWorking = false
   private ticks = 0
 
-  reset(): void { this.ticks = 0 }
+  reset(): void {
+    this.ticks = 0
+    this.boundSlot = undefined
+    this.boundSource = undefined
+    this.chopping = false
+    this.activelyWorking = false
+  }
 
   extract(ore: Actor, yieldAmount = 8, durationSec = 1.45): boolean {
     const pulse = this.ticks % 5 === 0
     if (++this.ticks >= Math.round(HZ * durationSec)) {
-      if (isGasExtractorKind(ore.kind)) {
+      if (isGasExtractorKind(ore.kind) || ore.kind === 'sc2_geyser') {
         this.gasCargo = Math.min(ore.geyserReserve, yieldAmount)
         ore.geyserReserve = Math.max(0, ore.geyserReserve - this.gasCargo)
       } else {
@@ -103,16 +123,18 @@ export class ProductionQueue {
     return last
   }
 
-  step(rate = 1): Kind | undefined {
+  step(rate = 1, rules?:MatchRules, canFinish?:(kind:Kind)=>boolean): Kind | undefined {
     const job = this.jobs[0]
     if (!job) return
-    this.progress = Math.min(1, this.progress + rate / (Math.max(1, D[job].time) * HZ))
+    this.progress = Math.min(1, this.progress + rate / (Math.max(1, trainingSeconds(job,rules)) * HZ))
     if (this.progress < .999999) return
+    // A blocked exit keeps the paid job, its supply and its place in line.
+    if (canFinish && !canFinish(job)) { this.progress = 1; return }
     this.progress = 0
     return this.queue.shift()
   }
 
-  stepWithReactor(hasReactor: boolean, rate = 1): Kind[] {
+  stepWithReactor(hasReactor: boolean, rate = 1, rules?:MatchRules, canFinish?:(kind:Kind)=>boolean): Kind[] {
     const finished: Kind[] = []
     if (hasReactor && !this.reactorJob && this.queue.length >= 2) {
       const second = this.queue[1]
@@ -123,11 +145,11 @@ export class ProductionQueue {
         this.reactorProgress = 0
       }
     }
-    const primary = this.step(rate)
+    const primary = this.step(rate,rules,canFinish)
     if (primary) finished.push(primary)
     if (this.reactorJob) {
-      this.reactorProgress = Math.min(1, this.reactorProgress + rate / (Math.max(1, D[this.reactorJob].time) * HZ))
-      if (this.reactorProgress >= .999999) {
+      this.reactorProgress = Math.min(1, this.reactorProgress + rate / (Math.max(1, trainingSeconds(this.reactorJob,rules)) * HZ))
+      if (this.reactorProgress >= .999999 && (!canFinish || canFinish(this.reactorJob))) {
         finished.push(this.reactorJob)
         this.reactorJob = undefined
         this.reactorProgress = 0
@@ -147,16 +169,46 @@ export class Actor {
   hullAngle: number
   hp: number
   maxHp: number
+  sight?: number
+  resource?: import('../units/crosscraft-map-types.ts').MapResource
+  goldReadyAt = 0
+  startingHall = false
+  militiaTicks = 0
+  unsummoning = 0
+  sacrificeId?: number
+  sacrificeTicks = 0
+  freeRecruit?: Kind
+  revival?: {kind:Kind, cost:number, start:number, end:number}
+  eatTreeTicks = 0
+  rootTicks = 0
+  autoRepair = false
+  preferAir = false
+  shadowHold = false
+  shadowTicks = 0
+  camp?: import('../units/crosscraft-map-types.ts').CampState
   build = 1
   started = true
   moving = false
+  moveRate = 1
   damage = 0
+  lastHitDamage = 0
+  lastHitAngle?: number
+  lastHitTeam?: number
+  lastHitSourceId?: number
+  lastHitTick = -1
+  lastHitType?: DeathType
+  hitElement?: 'frost'|'poison'|'death'|'holy'
+  corpseUntil?: number
   fatalCause: DamageKind = 'impact'
   fatalDeathType: DeathType = 'normal'
   fatalPodAdjacencyTick?: number
   noKillCredit = false
   godMode = false
-  invulnerable = false
+  private protectedByEffect = false
+  get invulnerable():boolean {
+    return this.protectedByEffect || !!this.harvester?.inEntangledMine
+  }
+  set invulnerable(value:boolean) { this.protectedByEffect = value }
   paused = false
   hidden = false
   unselectable = false
@@ -164,6 +216,11 @@ export class Actor {
   hero = false
   scale = 1
   customName?: string
+  ugcRawcode?: string
+  ugcModel?: string
+  ugcIcon?: string
+  ugcAttackDelta = 0
+  ugcArmorDelta = 0
   scriptAnim?: string
   speedBonus = 1
   molotovEnabled = false
@@ -212,9 +269,12 @@ export class Actor {
   timedLifeMax = 0
   spellAnim?: string
   spellTicks = 0
+  // Only timing data goes to the observer. Attack targets remain private.
+  attackWindup?: {due:number,rate:number,slot:1|2}
   extraSupply = false
   geyserReserve = 2250
   hostGeyserId?: number
+  entangledBy?: number
   activeMinerId?: number
   builderId?: number
   buildSpotIdx = 0
@@ -261,13 +321,12 @@ export class Actor {
     this.hp = D[kind].hp
     this.maxHp = D[kind].hp
     if (
-      kind === 'worker' || kind === 'sc2_scv' || kind === 'sc2_mule' ||
-      kind === 'sc2_drone' || kind === 'sc2_probe'
+      kind === 'worker' || isSc2WorkerKind(kind) || kind === 'sc2_mule' || kind === 'wc3_ugho'
     ) {
       this.harvester = new Harvester()
     }
     if (
-      kind === 'hq' || kind === 'bay' ||
+      kind === 'hq' || kind === 'bay' || (D[kind].building && !kind.startsWith('sc2_') && sc2TrainList(kind).length > 0) ||
       kind === 'sc2_command_center' || kind === 'sc2_orbital_command' || kind === 'sc2_planetary_fortress' ||
       kind === 'sc2_barracks' || kind === 'sc2_factory' || kind === 'sc2_starport' ||
       kind === 'sc2_hatchery' || kind === 'sc2_lair' || kind === 'sc2_hive' ||
@@ -319,7 +378,7 @@ export class Actor {
       }
       if (
         !this.harvester && (
-          next === 'sc2_scv' || next === 'sc2_mule' ||
+          isSc2WorkerKind(next) || next === 'sc2_mule' ||
           next === 'sc2_drone' || next === 'sc2_probe'
         )
       ) {
@@ -327,7 +386,7 @@ export class Actor {
       }
       if (
         !this.factory && (
-          next === 'sc2_lair' || next === 'sc2_hive' ||
+          (D[next].building && sc2TrainList(next).length > 0) || next === 'sc2_lair' || next === 'sc2_hive' ||
           next === 'sc2_orbital_command' || next === 'sc2_planetary_fortress' ||
           next === 'sc2_gateway' || next === 'sc2_warpgate'
         )

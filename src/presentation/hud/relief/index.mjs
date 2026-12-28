@@ -14,6 +14,14 @@ const plates = {
   terran: [terran,terranField], protoss:[protoss,protossField], zerg:[zerg,zergField],
 }
 
+// Loading a classic match must not force four other material packs to decode.
+const fantasy = {
+  wc_human:()=>import('./wc_human.mjs'),
+  wc_orc:()=>import('./wc_orc.mjs'),
+  wc_undead:()=>import('./wc_undead.mjs'),
+  wc_nightelf:()=>import('./wc_nightelf.mjs'),
+}
+
 function viewport(host,race) {
   const screenW=innerWidth, screenH=innerHeight
   const header=headerLayout(race,screenW)
@@ -45,18 +53,21 @@ export class Relief {
 
   prepare(race) {
     if (this.themes.has(race)) return this.themes.get(race).ready
-    const [url,field]=plates[race]
-    const image=new Image()
-    const theme={field}
+    const theme={}
     this.themes.set(race,theme)
-    image.src=url
-    theme.ready=image.decode().then(()=>{
+    theme.ready=(async()=>{
+      const [url,field]=plates[race] ?? (await fantasy[race]()).plate
+      const image=new Image()
+      image.src=url
+      await image.decode()
+      if (this.themes.get(race)!==theme) return
+      theme.field=field
       theme.windows=windowStyles(race,image)
       const atlas=new Texture(image)
       atlas.flipY=false
       atlas.needsUpdate=true
-      theme.material=surface(race,atlas)
-    }).catch(error=>{
+      theme.material=surface(race,atlas,field)
+    })().catch(error=>{
       console.warn('HUD 外壳载入失败，保留旧版',race,error)
     })
     return theme.ready
@@ -164,7 +175,7 @@ export class Relief {
         }
         this.layout=layout
       } else if (seconds===this.lastTime && pulse===this.lastPulse) return
-      else if (this.lastTime>=0 && Math.abs(seconds-this.lastTime)<0.066 && Math.abs(pulse-this.lastPulse)<0.015) return
+      else if (this.lastTime>=0 && Math.abs(seconds-this.lastTime)<(fantasy[race] ? .031 : .066) && Math.abs(pulse-this.lastPulse)<.015) return
       const {uTime,uScale,uPulse}=theme.material.uniforms
       uScale.value=scale
       uTime.value=this.lastTime=seconds

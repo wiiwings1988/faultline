@@ -23,8 +23,8 @@ export function renderTopBar(ctx: UIPageContext): string {
   const onHome = activeId === 'main-menu'
 
   return `<header class="shell-header">
-    <button type="button" class="shell-home-emblem${onHome ? ' active' : ''}" data-ui-nav="main-menu" aria-label="返回主页" title="星际争霸：灰潮回响 · 返回主菜单">
-      <img class="top-brand-logo" src="${v19UiArt.starcraftLogo}" alt="StarCraft: Ashen Echoes">
+    <button type="button" class="shell-home-emblem${onHome ? ' active' : ''}" data-ui-nav="main-menu" aria-label="返回主页" title="Craft Chronicles · 返回酒馆">
+      <img class="top-brand-logo" src="${v19UiArt.starcraftLogo}" alt="Craft Chronicles">
     </button>
     <nav class="shell-nav" aria-label="主导航">
       ${tab('main-menu', '主页')}

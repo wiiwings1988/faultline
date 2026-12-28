@@ -1,0 +1,328 @@
+/* Tavern HUD. The stage keeps all pointer events outside the dock and labels. */
+#game-shell .tavern-ui {
+  --tv-gap:clamp(4px, .8vh, 9px);
+  position:absolute; inset:0; z-index:4;
+  color:#f7ead1; pointer-events:none;
+}
+#game-shell .tavern-ui :is(button,dialog,.tv-dock) {pointer-events:auto}
+#game-shell .tavern-ui button {font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif}
+#game-shell .tavern-ui button:not(:disabled):hover {filter:brightness(1.22)}
+#game-shell .tavern-ui button:focus-visible {outline:2px solid #ffdc8b;outline-offset:-3px}
+#game-shell .tavern-ui .tv-dock {
+  position:absolute; z-index:2; top:1.5vh; left:clamp(10px,1.5vw,30px);
+  width:min(94vw,clamp(323px,28vw,450px));
+  max-height:97vh; display:flex; flex-direction:column; gap:var(--tv-gap);
+  filter:drop-shadow(0 5px 18px #060809bb);
+}
+#game-shell .tavern-ui.tv-folded .tv-dock {width:auto}
+#game-shell .tavern-ui.tv-folded .home-command-mount {display:none}
+#game-shell .tavern-ui .tv-head {display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 4px}
+#game-shell .tavern-ui .tv-head img {
+  min-width:0; width:62%; height:clamp(42px,9.6vh,112px); object-fit:contain;
+  filter:drop-shadow(0 3px 7px #09070a);
+}
+#game-shell .tavern-ui .tv-head button {flex:none}
+#game-shell .tavern-ui .tv-head button {font-size:clamp(13px,1vw,16px);min-height:clamp(36px,5vh,48px)}
+#game-shell .tavern-ui .home-command-mount {
+  margin:0; padding:clamp(21px,3.2vh,32px) clamp(24px,2.1vw,33px) clamp(25px,4vh,36px);
+  grid-template-columns:minmax(0,1fr);
+  gap:var(--tv-gap); overflow:auto; scrollbar-width:thin; scrollbar-color:#82653c #161513;
+  box-shadow:0 10px 24px #07050499;
+}
+#game-shell .tavern-ui .tv-shortcuts {display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-bottom:3px}
+#game-shell .tavern-ui .tv-shortcuts button {
+  min-height:clamp(53px,8.5vh,86px); padding:0;
+  flex-direction:column;gap:3px;white-space:nowrap;
+}
+#game-shell .tavern-ui .tv-shortcuts b {font-size:clamp(18px,min(1.67vw,3vh),27px);letter-spacing:2px;line-height:1.2}
+#game-shell .tavern-ui .tv-shortcuts small {font-size:clamp(11px,min(.9vw,1.6vh),15px);letter-spacing:0}
+#game-shell .tavern-ui .tv-shortcuts [data-tavern=quick] {color:#def9ff}
+#game-shell .tavern-ui .tv-shortcuts [data-tavern=quick]::before {filter:hue-rotate(162deg) saturate(.67)}
+#game-shell .tavern-ui button.home-hero-btn {
+  height:clamp(46px,8.55vh,84px); min-height:0; padding:3px 8px 3px clamp(12px,1.25vw,23px);
+}
+#game-shell .tavern-ui .hero-btn-copy {gap:clamp(2px,.5vh,6px);max-width:76%}
+#game-shell .tavern-ui button.home-hero-btn .hero-btn-copy b {font-size:clamp(17px,min(1.44vw,2.6vh),24px);letter-spacing:2.2px}
+#game-shell .tavern-ui .hero-btn-copy small {font-size:clamp(11px,min(.88vw,1.58vh),15px);letter-spacing:.4px}
+#game-shell .tavern-ui [data-ui-nav=multiplayer] img {width:47%;margin-left:auto;object-fit:contain;object-position:center;filter:brightness(1.3)}
+#game-shell .tavern-ui .home-command-mount footer {display:flex;align-items:center;justify-content:space-between;gap:6px}
+#game-shell .tavern-ui footer button {font-size:clamp(14px,1vw,17px)}
+#game-shell .tavern-ui [data-tavern=avatar] {flex:1;justify-content:flex-start;text-align:left;min-width:0;padding:3px;gap:12px}
+#game-shell .tavern-ui [data-tavern=avatar] span {min-width:0}
+#game-shell .tavern-ui [data-tavern=avatar] b {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#game-shell .tavern-ui [data-tavern=avatar] small {display:block;font-size:clamp(11px,.9vw,15px);letter-spacing:0;color:#dac5a3;margin-top:4px}
+#game-shell .tavern-ui [data-tavern=avatar] img {width:clamp(40px,7vh,66px);aspect-ratio:1;border:1px solid #e0b168;background:#121314;object-fit:cover}
+#game-shell .tavern-ui .tv-tables {position:absolute;right:2vw;bottom:3.4vh}
+#game-shell .tavern-ui .tv-tables button {min-height:clamp(44px,6.1vh,66px);font-weight:700;font-size:clamp(14px,1.18vw,20px);padding:0 23px}
+#game-shell .tavern-ui :is(.tv-owner,.tv-bookshelf,.tv-pin) {
+  position:absolute; top:12vh; right:2vw; min-height:40px;
+  background:linear-gradient(#372c24ed,#151110fa); padding:8px 14px;
+  font-size:clamp(13px,1vw,17px);white-space:nowrap;color:#ffe1a1;
+  border:1px solid #f6ce83; box-shadow:0 0 0 3px #1c140eed,0 5px 12px #100705aa;
+}
+#game-shell .tavern-ui .tv-anchored {right:auto;transform:translate(-50%,-50%)}
+#game-shell .tavern-ui .tv-anchored::after {content:"";position:absolute;top:100%;left:calc(50% - 7px);border:7px solid transparent;border-top-color:#f6ce83}
+#game-shell .tavern-ui .tv-owner small {color:#f5dec1;font-size:.9em}
+#game-shell .tavern-ui .tv-bookshelf {
+  min-height:36px;padding:5px 12px;gap:7px;color:#ffdfa0;
+  background:linear-gradient(#472f1bf5,#23170df5);font-weight:700;
+}
+#game-shell .craft-home[data-shelf-hover] .craft-home-canvas {cursor:var(--v19-cursor-hi,pointer)}
+#game-shell .craft-home[data-shelf-hover] .tv-bookshelf,
+#game-shell .tavern-ui .tv-bookshelf:focus-visible {
+  color:#fff5cf;border-color:#ffe7a1;
+  box-shadow:0 0 0 3px #271907,0 0 18px #ffb32aa8,inset 0 0 14px #e29d4229;
+}
+#game-shell .tavern-ui .tv-pin b {color:#92ecc8}
+
+#game-shell .tavern-ui .tv-dialog {
+  position:fixed; inset:0; height:fit-content;
+  width:min(740px,96vw); max-width:none; max-height:94vh; margin:auto;
+  padding:clamp(34px,5vh,53px) clamp(30px,3.8vw,60px);
+  border:0; background:#101211; color:var(--v19-chalk); font-size:clamp(14px,1vw,17px);
+  overflow:auto; overflow-wrap:anywhere; text-align:center; scrollbar-color:#897552 #101211;
+}
+#game-shell .tavern-ui .tv-dialog::backdrop {background:#06090db0;backdrop-filter:blur(3px)}
+#game-shell .tavern-ui .tv-dialog h2 {margin:0 0 18px;color:#ffdea2;font-size:clamp(22px,2.2vw,36px);letter-spacing:2px}
+#game-shell .tavern-ui .tv-dialog h3 {margin:16px 0 8px;text-align:left;font-size:1em;color:#eac993}
+#game-shell .tavern-ui .tv-dialog p {margin:12px 0 16px;line-height:1.6}
+#game-shell .tavern-ui .tv-dialog small {color:#c2beaf;font-size:.92em}
+#game-shell .tavern-ui .tv-dialog button {min-height:44px;font-size:inherit;letter-spacing:.7px}
+#game-shell .tavern-ui .tv-dialog input {width:55%;height:40px;padding:8px;background:#101613;color:#eddec8;border:1px solid #997742}
+#game-shell .tavern-ui .tv-options {display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+#game-shell .tavern-ui .tv-options button {min-height:clamp(48px,6.8vh,68px);font-weight:700;font-size:clamp(15px,1.25vw,21px);padding:0 8px}
+#game-shell .tavern-ui .tv-actions {display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:23px}
+#game-shell .tavern-ui .tv-actions button {padding:0 24px;min-height:49px}
+#game-shell .tavern-ui .tv-players {display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
+#game-shell .tavern-ui :is(.tv-players span,.tv-info) {
+  display:flex;flex-direction:column;align-items:center;gap:10px;padding:15px;
+  background:linear-gradient(#17231f,#0c1512);border:1px solid #656549;
+}
+#game-shell .tavern-ui .tv-dialog:has(.tv-avatars) {width:min(96vw,1200px)}
+#game-shell .tavern-ui .tv-avatars small {font-size:12px;color:#d5b988}
+#game-shell .tavern-ui .tv-players span {min-width:100px;max-width:46%}
+#game-shell .tavern-ui .tv-public {border-top:1px solid #685a43;padding-top:12px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+#game-shell .tavern-ui .tv-public strong {margin-right:auto;color:#ebc586}
+#game-shell .tavern-ui .tv-public button {min-height:38px;font-size:14px}
+#game-shell .tavern-ui .tv-list {max-height:21vh;overflow:auto;margin-top:7px;color:#d7e6c7;scrollbar-width:thin}
+#game-shell .tavern-ui .tv-list button {display:grid;width:100%;grid-template-columns:1fr 1.3fr auto;text-align:left;gap:8px;background:#0c1512;border-bottom:1px solid #494432;padding:4px 10px;font-size:.9em}
+#game-shell .tavern-ui .tv-list em {color:#93ebc2;font-style:normal}
+#game-shell .tavern-ui .tv-error {color:#ffa778}
+#game-shell .tavern-ui .tv-error:empty {display:none}
+@media (max-height:660px) {
+  #game-shell .tavern-ui .home-command-mount {padding:20px 23px 24px;gap:4px}
+  #game-shell .tavern-ui .home-command-mount::after {border-width:19px 23px 24px}
+  #game-shell .tavern-ui .tv-head img {height:46px}
+}
+@media (max-width:650px) {
+  #game-shell .tavern-ui:not(.tv-folded) :is(.tv-tables,.tv-owner,.tv-bookshelf,.tv-pins) {display:none}
+  #game-shell .tavern-ui .tv-dialog {padding:34px 26px}
+  #game-shell .tavern-ui .tv-actions button {padding:0 12px}
+}
+
+/* Hall view. Compact controls stay on the perimeter of the rendered room. */
+#game-shell .tavern-ui.tv-folded .tv-head {gap:14px}
+#game-shell .tavern-ui.tv-folded .tv-head img {
+  display:block;width:clamp(130px,13.8vw,238px);height:auto;
+}
+#game-shell .tavern-ui.tv-folded .tv-head [data-tavern=fold]{font-size:14px}
+#game-shell .tavern-ui .tv-tools {position:absolute;top:2.2vh;right:1.8vw;z-index:3}
+#game-shell .tavern-ui .tv-tools button {min-width:46px;padding:0 12px}
+#game-shell .tavern-ui .tv-profile {
+  position:absolute;bottom:3vh;left:1.8vw;display:flex;align-items:flex-start;
+  gap:9px;flex-direction:column-reverse;filter:drop-shadow(0 3px 6px #030207c7);
+}
+#game-shell .tavern-ui:not(.tv-folded) :is(.tv-profile,.tv-tables [data-tavern=quick]) {display:none}
+#game-shell .tavern-ui .tv-portrait {
+  padding:5px 18px 5px 5px;gap:11px;min-width:176px;justify-content:flex-start;
+  text-align:left;background:linear-gradient(115deg,#0e1519f5,#211d1af2);
+  border:1px solid #bd9258;box-shadow:0 0 0 3px #201810ef,inset 0 0 0 2px #493729;
+}
+#game-shell .tavern-ui .tv-portrait img {
+  width:clamp(39px,6.4vh,62px);aspect-ratio:1;object-fit:cover;background:#0b1014;
+  border:1px solid #d9b06c;
+}
+#game-shell .tavern-ui .tv-portrait b {display:block;color:#ffde9e;font-size:15px;max-width:146px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#game-shell .tavern-ui .tv-portrait small {display:block;color:#e6d9bd;font-size:12px;margin-top:5px}
+#game-shell .tavern-ui .tv-move-hint {
+  padding:4px 8px;background:linear-gradient(90deg,#130f0de8,#130f0d9a 75%,transparent);
+  font-size:13px;color:#ffebc0;white-space:nowrap;
+}
+#game-shell .craft-home[data-stepped] .tv-move-hint {display:none}
+#game-shell .tavern-ui .tv-tables {display:flex;gap:8px;filter:drop-shadow(0 3px 6px #030207c7)}
+#game-shell .tavern-ui .tv-tables [data-tavern=quick] {color:#b8eeff}
+#game-shell .tavern-ui.tv-clear-left .tv-profile,
+#game-shell .tavern-ui.tv-clear-right .tv-tables {bottom:auto;top:23vh}
+#game-shell .tavern-ui .tv-player {
+  position:absolute;top:0;left:0;width:0;height:0;pointer-events:none;
+  filter:drop-shadow(0 1px 2px black);
+}
+#game-shell .tavern-ui .tv-player::before {
+  content:"";position:absolute;bottom:2px;left:-11px;width:22px;height:14px;
+  background:linear-gradient(#fff9c6,#ffce58 48%,#f28e22 90%);
+  clip-path:polygon(0 0,50% 25%,100% 0,50% 100%);
+}
+@media (max-width:820px) {
+  #game-shell .tavern-ui .tv-portrait span{display:none}
+  #game-shell .tavern-ui .tv-portrait {min-width:0;padding:3px}
+  #game-shell .tavern-ui .tv-tables button {padding:0 13px;font-size:13px}
+  #game-shell .tavern-ui .tv-move-hint{font-size:11px}
+  #game-shell .tavern-ui.tv-folded .tv-head img{width:120px}
+}
+@media (max-width:650px) {
+  #game-shell .tavern-ui:not(.tv-folded) .tv-tools,
+  #game-shell .tavern-ui .tv-move-hint {display:none}
+  #game-shell .tavern-ui .tv-tables {flex-direction:column;right:2vw;bottom:2vh}
+  #game-shell .tavern-ui .tv-tables button {min-height:38px}
+}
+
+/* The scene slot sets the high-poly keeper's viewport on the room renderer.
+   The top layer carries only text and controls. */
+#game-shell .tv-welcoming > :not(.keeper-welcome) {visibility:hidden}
+#game-shell .keeper-welcome {
+  position:fixed;inset:0;margin:0;padding:0;max-width:none;max-height:none;width:100%;height:100%;
+  overflow:auto;border:none;background:transparent;color:#ffe7b3;box-shadow:none;
+  --keeper-font:"Songti SC","STSong","Noto Serif CJK SC",serif;
+}
+#game-shell .keeper-welcome::backdrop{background:transparent}
+#game-shell .keeper-layout {
+  min-height:100%;width:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  padding:2vh 0;
+}
+#game-shell .keeper-scene {
+  width:min(99vw,113vh,1260px);height:min(65vh,68vw,735px);
+  flex:none;pointer-events:none;
+}
+#game-shell .keeper-ledger {
+  position:relative;isolation:isolate;flex:none;width:min(92vw,102vh,1100px);margin-top:max(-11vh,-12vw);
+  padding:clamp(14px,2.2vh,30px) clamp(23px,3.6vw,56px) clamp(17px,2.8vh,36px);
+  background:linear-gradient(180deg,#532e14 0,#29190f 5px,#191410 12px,#0f1012 100%);
+  box-shadow:0 0 0 2px #29190e,0 0 0 4px #ae7840,0 0 0 6px #321c10,0 18px 42px #030205bc;
+  border:1px solid #ffd385;border-radius:9px;
+}
+#game-shell .keeper-ledger::before {
+  content:"";position:absolute;inset:7px;z-index:-1;pointer-events:none;
+  background:radial-gradient(ellipse at 50% 0%,#58321252,transparent 73%),repeating-linear-gradient(0deg,#08090500,#08090500 3px,#24181430 4px);
+  border:1px solid #97602fa6;border-radius:5px;
+}
+#game-shell .keeper-ledger::after {
+  content:"";position:absolute;inset:-3px;pointer-events:none;
+  --stud:radial-gradient(circle at center,#ffeba2,#aa6121 27%,#422213 33%,#b47838 41%,#321f13 51%,transparent 55%);
+  background:var(--stud) left top,var(--stud) right top,var(--stud) left bottom,var(--stud) right bottom;
+  background-size:22px 22px;background-repeat:no-repeat;
+}
+#game-shell .keeper-ledger header {display:flex;gap:22px;align-items:center;justify-content:center}
+#game-shell .keeper-ledger header i {
+  height:1px;position:relative;flex:1;
+  background:linear-gradient(90deg,transparent,#daa660);
+}
+#game-shell .keeper-ledger header i::after {
+  position:absolute;content:"";width:7px;height:7px;right:0;top:-3px;
+  transform:rotate(45deg);background:#e6ac50;box-shadow:0 0 6px #ffa02887;
+}
+#game-shell .keeper-ledger header i:last-child {transform:rotate(180deg)}
+#game-shell .keeper-ledger h2 {
+  margin:0;font:800 clamp(18px,2.65vh,32px)/1.65 var(--keeper-font);letter-spacing:.22em;color:#ffcf7d;
+}
+#game-shell #keeper-line {
+  margin:1.1vh 0 2.2vh;font:700 clamp(18px,min(2.72vh,2.12vw),31px)/1.72 var(--keeper-font);
+  letter-spacing:.035em;text-align:center;color:#fff3d5;white-space:pre-line;text-wrap:balance;
+}
+#game-shell .keeper-ledger footer {
+  display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:8px;
+}
+#game-shell .keeper-ledger button[data-keeper=next] {
+  justify-self:end;min-height:clamp(44px,6vh,64px);min-width:clamp(144px,12vw,213px);
+  font-size:clamp(15px,min(2vh,1.4vw),20px);padding:0 22px;white-space:nowrap;letter-spacing:.08em;
+}
+#game-shell .keeper-ledger [data-keeper=prev] {
+  justify-self:start;padding-left:0;color:#d8bd90;font-size:15px;min-height:40px;
+}
+#game-shell .keeper-ledger [data-keeper=prev]::before {content:'‹';font-size:26px}
+#game-shell .keeper-beads {display:flex;align-items:center;gap:13px}
+#game-shell .keeper-beads i {
+  display:block;width:8px;height:8px;border:1px solid #bc8753;transform:rotate(45deg);
+}
+#game-shell .keeper-beads i.is-current {background:#ffcf76;box-shadow:0 0 12px #f89e37;border-color:#ffe5a1}
+#game-shell .keeper-welcome [data-keeper=pick] {
+  position:absolute;right:2.6vw;top:3vh;padding:8px 13px;font-size:14px;
+  color:#efdfbc;background:#150f09ad;border:1px solid #a4794b8c;border-radius:4px;
+}
+#game-shell .keeper-welcome [data-keeper=pick]::after {content:'›';font-size:19px}
+#game-shell .keeper-welcome.is-picking .keeper-scene {width:min(98vw,88vh);height:min(48vh,58vw)}
+#game-shell .keeper-welcome.is-picking .keeper-ledger {margin-top:max(-8.5vh,-10vw);width:min(94vw,143vh,1310px)}
+#game-shell .keeper-welcome.is-picking #keeper-line {margin:.4vh 0 1.25vh}
+#game-shell .keeper-cards {display:flex;gap:clamp(6px,.78vw,13px);justify-content:center}
+#game-shell .keeper-cards button {max-width:clamp(102px,calc(14.7vh + 8px),156px);position:relative;container-type:inline-size}
+#game-shell .keeper-cards button:nth-child(5) {margin-left:clamp(4px,.7vw,12px)}
+#game-shell .keeper-cards button {
+  flex:1 1 0;min-width:0;gap:0;flex-direction:column;padding:3px 3px 8px;overflow:hidden;
+  border:1px solid #907658;border-radius:5px;background:linear-gradient(#28221e,#111013);
+}
+#game-shell .keeper-cards button[aria-pressed=true] {
+  border-color:#ffe59a;box-shadow:0 0 0 2px #be7826,0 0 20px #ff9b274a;background:#412511;
+}
+#game-shell .keeper-cards button[aria-pressed=true]::after {
+  content:"✓";font:700 15px/25px system-ui;position:absolute;top:4px;right:4px;
+  color:#27140b;background:#ffe19a;border-radius:50%;width:25px;height:25px;
+}
+#game-shell .keeper-cards button div {min-width:0;position:relative;width:100%;aspect-ratio:1;max-height:14.7vh}
+#game-shell .keeper-cards img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+/* Frame the vertical SC portraits at eye level, including the small profile. */
+#game-shell img[data-face=marine] {object-position:50% 7%}
+#game-shell img[data-face=zergling] {object-position:50% 62%}
+#game-shell img[data-face=high_templar] {object-position:50% 36%}
+#game-shell img[data-face=reaver] {object-position:50% 50%}
+#game-shell img[data-face=zealot] {object-position:50% 26%}
+#game-shell .keeper-cards button div::after {
+  content:"";position:absolute;inset:0;
+  background:radial-gradient(ellipse at 50% 39%,transparent 27%,#190b0230 70%,#10090790),
+             linear-gradient(transparent 78%,#0d090677);
+  box-shadow:inset 0 0 0 1px #d4aa5e45;
+}
+#game-shell .keeper-cards span {margin:6px 0 4px;font-weight:750;font-size:clamp(13px,min(1.55vw,2.05vh),20px);white-space:nowrap;letter-spacing:0}
+#game-shell .keeper-cards small {font-size:12px;color:#d5b988}
+#game-shell .keeper-pick p {text-align:center;font-size:clamp(13px,1.8vh,17px);color:#dbcab0;margin:1.45vh 0}
+@media (max-width:700px),(max-height:540px){
+  #game-shell .keeper-layout{padding:42px 0 14px}
+  #game-shell .keeper-ledger,#game-shell .keeper-welcome.is-picking .keeper-ledger {width:min(94vw,780px);padding:13px 18px 16px}
+  #game-shell .keeper-welcome [data-keeper=pick] {top:9px;right:12px;padding:4px 9px;font-size:12px}
+  #game-shell #keeper-line{font:600 16px/1.58 var(--keeper-font);white-space:normal;margin:6px 0 9px;letter-spacing:0}
+  #game-shell .keeper-ledger header h2{font-size:16px}
+  #game-shell .keeper-ledger footer{grid-template-columns:1fr auto}
+  #game-shell .keeper-beads{display:none}
+  #game-shell .keeper-ledger button[data-keeper=next]{font-size:14px;padding:0 14px;min-height:40px}
+  #game-shell .keeper-cards button {padding:2px 2px 6px}
+  #game-shell .keeper-cards span{font-size:13px;letter-spacing:0}
+  #game-shell .keeper-cards button div{height:min(18vw,13vh)}
+  #game-shell .keeper-cards small{font-size:10px}
+  #game-shell .keeper-cards button[aria-pressed=true]::after{font-size:12px;width:18px;height:18px;line-height:18px}
+}
+@media (max-width:810px),(max-height:530px) and (min-aspect-ratio:3/2) {
+  #game-shell .keeper-cards {display:flex;flex-wrap:wrap;gap:7px}
+  #game-shell .keeper-cards button {flex:0 0 calc((100% - 21px)/4);max-width:none;padding:2px 2px 5px}
+  #game-shell .keeper-cards button:nth-child(5){margin-left:0}
+  #game-shell .keeper-cards button div{height:min(10vh,17vw,115px);max-width:min(10vh,17vw,115px);margin-inline:auto}
+  #game-shell .keeper-cards small {font-size:11px;white-space:nowrap;letter-spacing:0}
+  #game-shell .keeper-cards span {font-size:clamp(12px,3.4vw,15px);margin:5px 0 3px;letter-spacing:0}
+  #game-shell .keeper-pick p{font-size:12px}
+  #game-shell .keeper-welcome.is-picking .keeper-scene{width:min(98vw,62vh);height:min(36vh,56vw)}
+  #game-shell .keeper-welcome.is-picking .keeper-ledger {margin-top:max(-6.4vh,-10vw)}
+  #game-shell .tavern-ui .tv-dialog:has(.tv-avatars) {padding:28px 20px}
+  #game-shell .tavern-ui .tv-dialog:has(.tv-avatars) .tv-actions button {padding:0 13px;font-size:13px}
+}
+@media (max-height:530px) and (min-aspect-ratio: 3/2) {
+  #game-shell .keeper-layout {flex-direction:row;gap:1.3vw;padding:12px 1.8vw}
+  #game-shell .keeper-welcome .keeper-scene,
+  #game-shell .keeper-welcome.is-picking .keeper-scene {width:40vw;height:24vw;max-height:92vh}
+  #game-shell .keeper-welcome .keeper-ledger,
+  #game-shell .keeper-welcome.is-picking .keeper-ledger {margin:0;width:54vw;padding:12px 16px}
+  #game-shell .keeper-welcome [data-keeper=pick] {right:auto;left:16px}
+  #game-shell .keeper-cards button div {height:clamp(37px,14vh,75px);max-width:clamp(37px,14vh,75px)}
+  #game-shell .keeper-cards button small {display:none}
+  #game-shell .keeper-pick p {font-size:12px}
+  #game-shell .keeper-ledger button[data-keeper=next] {min-width:0}
+}
+@container (max-width:96px) {
+  #game-shell .keeper-cards span {font-size:clamp(11px,16cqi,14px);white-space:normal;text-wrap:balance;line-height:1.15}
+}

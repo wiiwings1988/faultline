@@ -4,6 +4,7 @@ import {D,fieldBiome} from '../domain/shared.ts'
 import type {Pos} from '../domain/shared.ts'
 import {dimensions,blendBanks,parseScenario} from './scenario.ts'
 import {readScenario} from './mpq.ts'
+import {isPackedWarcraftBlob, parsePackedWarcraftBlob, readWarcraftLayout} from './wc3-map.ts'
 import {inflateBounded} from './unpack-sector.ts'
 import {jsonArt} from './field-art.ts'
 
@@ -122,6 +123,7 @@ function seatIndoorBases(data:LocalData):LocalData{
 }
 export async function readPackedScenarioMap(deflatedChk:Uint8Array,index:Uint8Array):Promise<LocalData>{
   const scenario=await unpackLayout(deflatedChk)
+  if(isPackedWarcraftBlob(scenario))return parsePackedWarcraftBlob(scenario)
   lookup??=await inflateBounded(index,8*32768*16)
   return seatIndoorBases(parseScenario(scenario,lookup))
 }
@@ -129,7 +131,8 @@ export async function readLocalMap(file:File,index:Uint8Array):Promise<LocalData
   if(!file?.size||file.size>64*1024*1024)throw Error('请选择 64 MB 以内的本地地图')
   const suffix=file.name.split('.').pop()?.toLowerCase()
   if(suffix==='json')return seatIndoorBases(parseFieldJSON(await file.text()))
-  if(suffix!=='scm'&&suffix!=='scx')throw Error('请选择 SCM、SCX 或地图 JSON')
+  if(suffix==='w3x'||suffix==='w3m')return readWarcraftLayout(new Uint8Array(await file.arrayBuffer()))
+  if(suffix!=='scm'&&suffix!=='scx')throw Error('请选择 SCM、SCX、W3M、W3X 或地图 JSON')
   const scenario=await readScenario(new Uint8Array(await file.arrayBuffer()))
   lookup??=await inflateBounded(index,8*32768*16)
   return seatIndoorBases(parseScenario(scenario,lookup))

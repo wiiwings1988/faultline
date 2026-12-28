@@ -18,6 +18,7 @@ export interface CampaignDriver {
   onUnitConstructed?(actor: Actor): void
   onUnitTrained?(actor: Actor, producer?: Actor): void
   onPlayerPropChanged?(team: number, prop: 'minerals' | 'gas'): void
+  onPlayerChat?(team: number, text: string): boolean
   onCallMercenary?(mercId: string): void
   saveCheckpoint?(label?: string): boolean
   loadCheckpoint?(): boolean

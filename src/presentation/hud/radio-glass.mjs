@@ -14,6 +14,7 @@ const fragmentShader = /* glsl */`
   uniform sampler2D uPortrait;
   uniform vec2 uSpan;
   uniform int uChannel;
+  uniform vec3 uRelic;
   uniform float uClock, uAge, uVoice, uSpeech;
   varying vec2 vUv;
 
@@ -267,7 +268,19 @@ const fragmentShader = /* glsl */`
     p.y = 1.-p.y;
     float radius = length((p-vec2(.5,.45))*vec2(2.,1.82));
     float rim = smoothstep(.48,.88,radius);
-    if (uChannel == 1) {
+    if (uChannel == 3) {
+      // Keep the original face and background in full colour. A brief rim
+      // catches the connection, then responds to the actual voice channel.
+      vec4 portrait = texture2D(uPortrait,vUv);
+      float contact = 1.-smoothstep(0.,.36,uAge);
+      float reply = uVoice*(.55+.16*sin(6.*uSpeech));
+      float halo = pow(rim,2.)*(.035+.17*contact+.10*reply);
+      vec3 backdrop = vec3(.008,.012,.018)+uRelic*.052*(1.-rim);
+      vec3 rgb = portrait.rgb+(1.-portrait.a)*backdrop;
+      gl_FragColor = vec4(rgb*(1.-.25*rim)+uRelic*halo,1.);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    } else if (uChannel == 1) {
       gl_FragColor = vec4(hive(p,rim),1.);
     } else if (uChannel == 2) {
       gl_FragColor = psionic(p);
@@ -283,6 +296,10 @@ const fragmentShader = /* glsl */`
   }
 `
 
+const relicColors = {
+  wc_human:0xffcf79, wc_orc:0xff7533, wc_undead:0x50dfff, wc_nightelf:0xbd89ff,
+}
+
 export class RadioGlass {
   constructor(renderer) {
     const hdr = renderer.extensions.has('EXT_color_buffer_float')
@@ -292,7 +309,7 @@ export class RadioGlass {
     })
     this.uniforms = {
       uPortrait:{value:this.target.texture}, uSpan:{value:new T.Vector2(1,1)},
-      uChannel:{value:0}, uClock:{value:0}, uAge:{value:0}, uVoice:{value:0}, uSpeech:{value:0},
+      uRelic:{value:new T.Color()}, uChannel:{value:0}, uClock:{value:0}, uAge:{value:0}, uVoice:{value:0}, uSpeech:{value:0},
     }
     this.material = new T.ShaderMaterial({
       vertexShader, fragmentShader, uniforms:this.uniforms,
@@ -305,7 +322,9 @@ export class RadioGlass {
 
   present(renderer, paint, race, aspect, clock, age, speaking, speech) {
     const u = this.uniforms
-    u.uChannel.value = race === 'terran' ? 0 : race === 'zerg' ? 1 : 2
+    const relic = relicColors[race]
+    u.uChannel.value = relic ? 3 : race === 'terran' ? 0 : race === 'zerg' ? 1 : 2
+    if (relic) u.uRelic.value.setHex(relic)
     u.uSpan.value.set(Math.min(1,aspect/.8),Math.min(1,.8/aspect))
     u.uClock.value = clock
     u.uAge.value = age

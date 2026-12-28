@@ -30,6 +30,8 @@ export class CampaignHud {
   private readonly cinemaTopEl: HTMLElement
   private readonly cinemaBotEl: HTMLElement
   private readonly skipBtn: HTMLButtonElement
+  private readonly ugcBoardEl: HTMLElement
+  private readonly ugcDialogEl: HTMLElement
   private readonly outcomeEl: HTMLElement
 
   private voiceBank: Record<string, string> = {}
@@ -48,6 +50,9 @@ export class CampaignHud {
   private lastObjSig = ''
   private lastMercSig = ''
   private lastCpSig = ''
+  private lastDialogSig = ''
+  private lastBoardSig = ''
+  private ugcOutcomeDismissed = false
   private seenSfxSeq = 0
   private currentTrack = ''
 
@@ -57,6 +62,9 @@ export class CampaignHud {
 
   private audioEl: HTMLAudioElement | null = null
   private musicEl: HTMLAudioElement | null = null
+  private musicAllowed = false
+  private musicTarget = .115
+  private lastMusicAt = 0
   private muted = false
 
   constructor(
@@ -100,6 +108,8 @@ export class CampaignHud {
           <p class="camp-trans-text"></p>
         </div>
       </section>
+      <aside class="camp-ugc-board" aria-label="战况面板" hidden></aside>
+      <div class="camp-ugc-dialog-overlay" role="dialog" aria-modal="true" hidden></div>
       <div class="camp-outcome-overlay" role="dialog" aria-modal="true" hidden></div>
     `
     host.appendChild(wrap)
@@ -122,6 +132,8 @@ export class CampaignHud {
     this.cinemaTopEl = wrap.querySelector('.camp-cinema-top')!
     this.cinemaBotEl = wrap.querySelector('.camp-cinema-bot')!
     this.skipBtn = wrap.querySelector('.camp-skip-btn')!
+    this.ugcBoardEl = wrap.querySelector('.camp-ugc-board')!
+    this.ugcDialogEl = wrap.querySelector('.camp-ugc-dialog-overlay')!
     this.outcomeEl = wrap.querySelector('.camp-outcome-overlay')!
 
     this.skipBtn.addEventListener('click', e => {
@@ -130,9 +142,16 @@ export class CampaignHud {
     })
     const bindActionClick = (el: HTMLElement) => {
       el.addEventListener('pointerdown', e => {
-        if ((e.target as Element).closest('[data-camp-action]')) e.stopPropagation()
+        if ((e.target as Element).closest('[data-camp-action],[data-camp-dismiss]')) e.stopPropagation()
       })
       el.addEventListener('click', e => {
+        const dismissBtn = (e.target as Element).closest<HTMLButtonElement>('[data-camp-dismiss]')
+        if (dismissBtn) {
+          e.stopPropagation()
+          this.ugcOutcomeDismissed = true
+          this.outcomeEl.hidden = true
+          return
+        }
         const btn = (e.target as Element).closest<HTMLButtonElement>('[data-camp-action]')
         if (!btn || btn.disabled) return
         e.stopPropagation()
@@ -143,6 +162,7 @@ export class CampaignHud {
     bindActionClick(this.outcomeEl)
     bindActionClick(this.checkpointBarEl)
     bindActionClick(this.mercBarEl)
+    bindActionClick(this.ugcDialogEl)
   }
 
   private ensureSharedMedia(): void {
@@ -221,16 +241,46 @@ export class CampaignHud {
       this.musicEl.pause()
       this.musicEl = null
     }
-    if (!track || this.muted) return
+    if (!track || this.muted || !this.musicAllowed) return
     const url = this.musicBank[track]
     if (!url) return
     try {
       const el = new Audio(url)
       el.loop = track === 'terran_main'
-      el.volume = 0.24
+      el.volume = 0
       this.musicEl = el
-      void el.play().catch(() => {})
+      void el.play().catch(() => {
+        // A rejected or unavailable mission cue leaves space for the
+        // normal race soundtrack. A newer cue may already own the player.
+        if (this.musicEl === el) this.musicEl = null
+      })
     } catch { /* autoplay guard */ }
+  }
+
+  get hasMusic(): boolean { return !!this.musicEl }
+
+  /** A campaign can render several HUD frames while the loader still covers
+   * the stage. Only the revealed, active battlefield can start its score. */
+  setMusicPlayback(allowed: boolean, ducked = false): void {
+    const enable = allowed && !this.muted
+    if (!enable) {
+      this.musicAllowed = false
+      this.musicEl?.pause()
+      this.musicEl = null
+      return
+    }
+    const now = performance.now()
+    if (!this.musicAllowed) {
+      this.musicAllowed = true
+      this.lastMusicAt = now
+      if (this.currentTrack) this.startMusicTrack(this.currentTrack)
+    }
+    this.musicTarget = ducked ? .045 : .115
+    if (this.musicEl) {
+      const decay = Math.exp(-(now - this.lastMusicAt) / (ducked ? 45 : 430))
+      this.musicEl.volume = this.musicTarget + (this.musicEl.volume - this.musicTarget) * decay
+    }
+    this.lastMusicAt = now
   }
 
   private stopAllAudio(): void {
@@ -262,6 +312,9 @@ export class CampaignHud {
         this.lastObjSig = ''
         this.lastMercSig = ''
         this.lastCpSig = ''
+        this.lastDialogSig = ''
+        this.lastBoardSig = ''
+        this.ugcOutcomeDismissed = false
         this.seenSfxSeq = 0
         this.currentTrack = ''
         this.mediaLoaded = false
@@ -269,6 +322,8 @@ export class CampaignHud {
         this.textTagsEl.replaceChildren()
         this.fadeEl.style.transitionDuration = '0s'
         this.fadeEl.style.opacity = '0'
+        this.ugcBoardEl.hidden = true
+        this.ugcDialogEl.hidden = true
         this.outcomeEl.hidden = true
       }
       return
@@ -335,16 +390,52 @@ export class CampaignHud {
       this.bossBarEl.hidden = true
     }
 
-    const cpSig = `${camp.cinematic ? 1 : 0}:${camp.hasCheckpoint ? 1 : 0}`
+    const isWc3Ugc = camp.missionId.startsWith('wc3_ugc:')
+    const cpSig = `${isWc3Ugc ? 1 : 0}:${camp.cinematic ? 1 : 0}:${camp.hasCheckpoint ? 1 : 0}`
     if (cpSig !== this.lastCpSig) {
       this.lastCpSig = cpSig
-      if (camp.cinematic) {
+      if (camp.cinematic || isWc3Ugc) {
         this.checkpointBarEl.hidden = true
       } else {
         this.checkpointBarEl.hidden = false
         this.checkpointBarEl.innerHTML =
           `<button type="button" class="camp-cp-btn" data-camp-action="camp-save">保存检查点</button>` +
           (camp.hasCheckpoint ? `<button type="button" class="camp-cp-btn" data-camp-action="camp-load">读取检查点</button>` : '')
+      }
+    }
+
+    // 3a. Warcraft III UGC Modal Dialog & Multiboard
+    const dlg = camp.dialog
+    const dlgSig = dlg ? `${dlg.id}:${dlg.title}:${dlg.buttons.map(b => `${b.id}:${b.label}`).join('|')}` : ''
+    if (dlgSig !== this.lastDialogSig) {
+      this.lastDialogSig = dlgSig
+      if (!dlg) {
+        this.ugcDialogEl.hidden = true
+      } else {
+        this.ugcDialogEl.hidden = false
+        this.ugcDialogEl.innerHTML = `
+          <div class="camp-ugc-dialog">
+            <div class="camp-ugc-dialog-title">${formatWc3Text(dlg.title)}</div>
+            <div class="camp-ugc-dialog-buttons">
+              ${dlg.buttons.map(b => `<button type="button" class="camp-ugc-dialog-btn" data-camp-action="camp-merc:ugc:dialog:${dlg.id}:${b.id}">${formatWc3Text(b.label)}</button>`).join('')}
+            </div>
+          </div>
+        `
+      }
+    }
+
+    const brd = camp.board
+    const brdSig = brd ? `${brd.title}:${brd.minimized ? 1 : 0}:${brd.rows.map(r => r.map(c => c.text).join('\t')).join('\n')}` : ''
+    if (brdSig !== this.lastBoardSig) {
+      this.lastBoardSig = brdSig
+      if (!brd || !brd.rows.length) {
+        this.ugcBoardEl.hidden = true
+      } else {
+        this.ugcBoardEl.hidden = false
+        const bodyHtml = brd.minimized ? '' : `<table class="camp-ugc-board-table"><tbody>${
+          brd.rows.map(row => `<tr>${row.map(c => `<td>${formatWc3Text(c.text)}</td>`).join('')}</tr>`).join('')
+        }</tbody></table>`
+        this.ugcBoardEl.innerHTML = `<div class="camp-ugc-board-head">${formatWc3Text(brd.title)}</div>${bodyHtml}`
       }
     }
 
@@ -468,28 +559,43 @@ export class CampaignHud {
               camp.achievements!.map(a => `<span class="camp-ach-badge">★ ${escapeHtml(a.title)}</span>`).join('')
             }</div></div>`
           : ''
+        const kicker = isWc3Ugc
+          ? `魔兽自定义地图 · ${escapeHtml(camp.title)}`
+          : `自由之翼 · ${escapeHtml(camp.title)} · ${diffLabel}难度`
+        const heading = isWc3Ugc
+          ? (win ? '成功守卫 · 战役通关' : '城池失守 · 挑战失败')
+          : (win ? '任务完成 · 战区解放' : '任务失败 · 阵线失守')
+        const actionsHtml = isWc3Ugc
+          ? (win
+              ? `<button type="button" class="camp-out-btn" data-camp-dismiss="1">继续游览战场</button>` +
+                `<button type="button" class="camp-out-btn primary" data-camp-action="lobby">返回选图大厅</button>`
+              : `<button type="button" class="camp-out-btn primary" data-camp-action="lobby">返回选图大厅</button>` +
+                `<button type="button" class="camp-out-btn" data-camp-action="restart">重新挑战</button>`)
+          : `<button type="button" class="camp-out-btn primary" data-camp-action="campaign-lobby">${win ? '返回休伯利安号' : '返回战役大厅'}</button>` +
+            `${!win && camp.hasCheckpoint ? '<button type="button" class="camp-out-btn" data-camp-action="camp-load">读取检查点</button>' : ''}` +
+            `<button type="button" class="camp-out-btn" data-camp-action="campaign-replay">重玩本关</button>`
         this.outcomeEl.innerHTML = `
           <div class="camp-out-card ${win ? 'is-win' : 'is-loss'}">
-            <div class="camp-out-kicker">自由之翼 · ${escapeHtml(camp.title)} · ${diffLabel}难度</div>
-            <h2>${win ? '任务完成 · 战区解放' : '任务失败 · 阵线失守'}</h2>
+            <div class="camp-out-kicker">${kicker}</div>
+            <h2>${heading}</h2>
             ${statsHtml}
             ${achHtml}
             <div class="camp-out-actions">
-              <button type="button" class="camp-out-btn primary" data-camp-action="campaign-lobby">${win ? '返回休伯利安号' : '返回战役大厅'}</button>
-              ${!win && camp.hasCheckpoint ? '<button type="button" class="camp-out-btn" data-camp-action="camp-load">读取检查点</button>' : ''}
-              <button type="button" class="camp-out-btn" data-camp-action="campaign-replay">重玩本关</button>
+              ${actionsHtml}
             </div>
           </div>
         `
       }
-      this.outcomeEl.hidden = false
-    } else if (!this.outcomeEl.hidden) {
+      this.outcomeEl.hidden = Boolean(isWc3Ugc && this.ugcOutcomeDismissed)
+    } else if (!this.outcomeEl.hidden || this.ugcOutcomeDismissed) {
       this.outcomeEl.hidden = true
       this.lastOutcomeSig = ''
+      this.ugcOutcomeDismissed = false
     }
   }
 
   dispose(): void {
+    this.musicAllowed = false
     this.stopAllAudio()
     this.root.remove()
   }
@@ -499,4 +605,9 @@ function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, ch => (
     ch === '&' ? '&amp;' : ch === '<' ? '&lt;' : ch === '>' ? '&gt;' : ch === '"' ? '&quot;' : '&#39;'
   ))
+}
+
+function formatWc3Text(raw: string): string {
+  const plain = raw.replace(/\|[cC][0-9a-fA-F]{8}/g, '').replace(/\|[rR]/g, '').replace(/\|[nN]/g, ' ')
+  return escapeHtml(plain.trim())
 }

@@ -6,7 +6,7 @@ import type {
 import type {RosterMode} from '../../../../domain/shared.ts'
 import type {RaceId} from '../../types.ts'
 import {
-  RACE_TITLE,
+  RACES, RACE_TITLE, RULE_TITLE,
   ROSTER_SHORT,
   connStatusLabel,
   el,
@@ -204,7 +204,7 @@ export class MultiplayerBrowserView {
     const raceGrp = el('div', 'mp-mm-group')
     raceGrp.append(el('span', 'mp-mm-lbl', '出战种族'))
     const raceBtns = el('div', 'mp-mm-pills')
-    for (const r of ['terran', 'zerg', 'protoss', 'random'] as const) {
+    for (const r of [...RACES, 'random'] as const) {
       const b = mkBtn(RACE_TITLE[r], 'v19-btn mp-mm-pill-btn' + (r === this.mmRace ? ' amber' : ''))
       b.prepend(raceBadge(r))
       b.onclick = () => {
@@ -650,6 +650,7 @@ export class MultiplayerBrowserView {
         `mp-sync-pill ${r.syncMode === 'lockstep' ? 'lockstep' : 'state'}`,
         r.syncMode === 'lockstep' ? '帧同步' : '状态同步',
       ))
+      if (r.rules) codeLine.append(el('small', 'mp-room-code', RULE_TITLE[r.rules]))
       nameCell.append(titleLine, codeLine)
 
       const hostCell = el('div', 'mp-col-host', r.hostName)

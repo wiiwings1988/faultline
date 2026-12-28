@@ -1,4 +1,5 @@
-import type {AiProfile, Command, PlayerSide, RosterMode, Sc2Race, Scenario} from '../domain/shared.ts'
+import {encodeRoomMessage, decodeRoomMessage} from './room-layout.ts'
+import type {AiProfile, Command, MatchRules, PlayerSide, RosterMode, Sc2Race, Scenario} from '../domain/shared.ts'
 import type {LocalData} from '../domain/field-layout.ts'
 import type {ProductionPlanValue} from '../domain/production-plan.ts'
 import type {
@@ -119,6 +120,12 @@ function emptyMatchmaking(): MatchmakingStateSnapshot {
 }
 
 export class MultiplayerClient {
+  private readonly hasCrosscraftPacks: boolean
+
+  constructor(hasCrosscraftPacks = true) {
+    this.hasCrosscraftPacks = hasCrosscraftPacks
+  }
+
   private ws: WebSocket | null = null
   private p2pHost: P2pRoomHost | null = null
   private p2pGuest: P2pGuestPeer | null = null
@@ -304,7 +311,7 @@ export class MultiplayerClient {
       if (this.ws !== socket || typeof ev.data !== 'string') return
       let msg: ServerMessage
       try {
-        msg = JSON.parse(ev.data) as ServerMessage
+        msg = decodeRoomMessage<ServerMessage>(ev.data)
       } catch {
         return
       }
@@ -391,6 +398,7 @@ export class MultiplayerClient {
     map?: RoomMapRef
     customLayout?: LocalData | null
     scenario?: Scenario
+    rules?: MatchRules
     rosterMode?: RosterMode
     race?: Sc2Race
     fillCpu?: boolean
@@ -431,6 +439,7 @@ export class MultiplayerClient {
       map: opts?.map,
       customLayout: opts?.customLayout,
       scenario: opts?.scenario,
+      rules: opts?.rules,
       rosterMode: opts?.rosterMode,
       race: opts?.race,
       fillCpu: opts?.fillCpu,
@@ -573,7 +582,7 @@ export class MultiplayerClient {
     }
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false
     try {
-      this.ws.send(JSON.stringify(msg))
+      this.ws.send(encodeRoomMessage(msg))
       return true
     } catch {
       return false
@@ -581,6 +590,19 @@ export class MultiplayerClient {
   }
 
   private handleMessage(msg: ServerMessage): void {
+    if (!this.hasCrosscraftPacks && (msg.type === 'room_state' || msg.type === 'match_starting')) {
+      const unsupported = msg.type === 'room_state'
+        ? msg.room.rules || msg.room.seats.some(s => s.race.startsWith('wc_'))
+        : msg.start.seats.some(s => s.rules || s.race.startsWith('wc_'))
+      if (unsupported || msg.customLayout?.crosscraft?.source === 'warcraft') {
+        this.leaveRoom()
+        this.error = '当前版本缺少 WC3 本地资源包，无法加入七族对战房间'
+        this.errorCode = 'MISSING_WC3_PACKS'
+        this.emitState()
+        for (const cb of this.errorListeners) cb(this.error)
+        return
+      }
+    }
     switch (msg.type) {
       case 'welcome': {
         this.status = 'connected'
@@ -738,6 +760,7 @@ export class MultiplayerClient {
     map?: RoomMapRef
     customLayout?: LocalData | null
     scenario?: Scenario
+    rules?: MatchRules
     rosterMode?: RosterMode
     race?: Sc2Race
     password?: string
@@ -800,6 +823,7 @@ export class MultiplayerClient {
     map?: RoomMapRef
     customLayout?: LocalData | null
     scenario?: Scenario
+    rules?: MatchRules
     rosterMode?: RosterMode
     password?: string | null
     isPrivate?: boolean

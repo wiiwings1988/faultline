@@ -1,6 +1,7 @@
 import type {MainMenuWeather, UIPage, UIPageContext} from '../../types.ts'
 import {MainMenuSceneHost} from './scene/scene-host.ts'
 import {renderMainMenuView} from './view.ts'
+import {TavernMainMenuPage} from './tavern-page.ts'
 
 const weatherOrder: readonly MainMenuWeather[] = ['rain', 'snow', 'wind', 'sand', 'clear']
 
@@ -239,7 +240,9 @@ export class MainMenuPage implements UIPage {
 }
 
 export function createPage(): UIPage {
-  return new MainMenuPage()
+  return new URLSearchParams(location.search).has('legacyMenu')
+    ? new MainMenuPage()
+    : new TavernMainMenuPage()
 }
 
 export default {createPage}

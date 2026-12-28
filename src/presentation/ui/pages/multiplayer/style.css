@@ -269,6 +269,7 @@
 }
 #game-shell .mp-mm-pills {
   display:flex;
+  flex-wrap:wrap;
   gap:5px;
 }
 #game-shell .mp-mm-pill-btn {
@@ -766,10 +767,20 @@
 /* Left: Tactical Map Column */
 #game-shell .mp-map-panel {
   min-height:0;
+  overflow-y:auto;
   display:flex;
   flex-direction:column;
   gap:8px;
   padding:18px 20px 20px;
+}
+#game-shell .mp-room-rules .mp-seg-btn {
+  min-width:0;
+  min-height:32px;
+  padding:0 6px;
+  white-space:nowrap;
+}
+#game-shell .mp-room-rules .mp-seg-btn[aria-pressed="true"] {
+  opacity:1;
 }
 #game-shell .mp-map-title {
   font-size:18px;
@@ -1618,3 +1629,6 @@
     justify-content:flex-start;
   }
 }
+
+#game-shell .mp-radar-legend.forest i.ore {background:#608452}
+#game-shell .mp-radar-legend.forest i.gas {background:#f6ce66}

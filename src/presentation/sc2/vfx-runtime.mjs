@@ -323,6 +323,9 @@ const WEAPON_MISSILE_SPECS = {
 }
 
 const STYLE_MISSILE_SPECS = {
+  wc_arrow: {boltTex: 'firestreak7', boltHex: 0xc2a47a, coreHex: 0xffefd2, width: 3, len: 21, speed: 540, arc: 11},
+  wc_lob: {boltTex: 'smokelit', boltHex: 0x76574a, additive: false, width: 15, len: 16, speed: 355, arc: 74, trail: 'smokelit', impact: 'impact:SiegeTankAttack'},
+  wc_blight: {boltTex: 'flare1_blue', boltHex: 0x80ea75, coreHex: 0xcaffe4, width: 12, len: 19, speed: 390, arc: 15, trail: 'glow_haze1'},
   grenade: {glb: 'missile_marauder', scale: 1.55, speed: 430, arc: 18, impact: 'impact:PunisherGrenadesLaunchSet', trail: 'smokelit', wakeHex: 0xff8c24, wakeLen: 26},
   kd8: {glb: 'missile_marauder', scale: 1.65, speed: 340, arc: 36, impact: 'impact:SiegeTankAttack', trail: 'glow_orange1', wakeHex: 0xff7018, wakeLen: 26},
   missile: {glb: 'missile_viking', scale: 1.95, speed: 520, arc: 10, impact: 'impact:LanzerTorpedoes', trail: 'smokelit', wakeHex: 0xff9428, wakeLen: 28},
@@ -2676,7 +2679,7 @@ export class Sc2VfxRuntime {
   }
 
   /** Emit CActorAction ImpactMap[None] (parsed M3 PAR_ flipbooks/sparks) and ImpactMap[Flesh] (BloodSquirtRandom_R1). */
-  emitImpact(scene, f, time, groundY = 0) {
+  emitImpact(scene, f, time, groundY = 0, surface = null) {
     this.ensureLoaded()
     if (!this.#ready || !f.subject) return false
     const weaponEffect = f.weaponEffect
@@ -2684,7 +2687,8 @@ export class Sc2VfxRuntime {
 
     const victimKind = f.subject.kind
     const radius = D[victimKind]?.r ?? 14
-    const isFlesh = isBiologicalKind(victimKind) && (!act || !!act.fleshModelKey || f.cause === 'impact')
+    const isFlesh = (surface ? surface==='blood' : isBiologicalKind(victimKind)) &&
+      (!act || !!act.fleshModelKey || f.cause === 'impact')
 
     const next = makeRng(f.subject.id || 1, time)
     const isLargeHull = Boolean(D[victimKind]?.building) || radius >= 30
@@ -2728,6 +2732,9 @@ export class Sc2VfxRuntime {
     if (f.cause === 'explosive') {
       this.#crispVfx?.emitDetonation(hitX, hitY, hitZ, isLargeHull ? 1.15 : 0.82, isSc2ProtossKind(victimKind) ? 'blue' : 'orange', f.subject.id, time)
     }
+    // Opaque, undead and magical WC bodies get their material fragments
+    // from the shared impact batches. No additional human blood or hot metal.
+    if (surface && surface!=='blood' && surface!=='metal') return false
     if (isFlesh && f.cause !== 'fire') {
       this.emitBloodSquirt(scene, hitX, hitY, hitZ, f.subject.id, time, 5)
     } else if (f.cause !== 'fire') {

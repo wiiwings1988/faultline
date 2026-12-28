@@ -2,6 +2,10 @@
 
 所有可移动的己方兵种共用下表。语音为兵种必交项。按[工程契约](../../../docs/Soldier-Engineering.md#voice-contract)登记双语录音、复用、回退和例外。缺录音或不适用时，须明确填写对应语言、事件及原因。火蝠（`firebat` / `sc2_firebat`）已取消单独语音下拉项，与机枪兵及三族所有兵种统一跟随大厅及 GM 面板的**「全局配音（中文配音 / 英文原声）」**（`voiceLang`，按需加载 [voice-zh-firebat.ts](../sc2/packs/voice-zh-firebat.ts) 与 [voice-en-firebat.ts](../sc2/packs/voice-en-firebat.ts)，带 `PLACEHOLDER_SC2` 隔离标记）；[bank.ts](bank.ts) 仅保留自研原创录音覆盖槽位，正式发布前替换为自有原创录音并清零占位标记。
 
+## 酒馆里的移动回应
+
+[酒馆形象](../ui/pages/main-menu/tavern-scene/README.md)使用 `move` 和游戏语音通道，不向对局发送操作。WC3 形象沿用现有 enUS 包，星际常规单位按全局配音语言加载。迷你金甲虫只在本地酒馆提供，在两种语言设置下共用原有四条机械接令音（PLACEHOLDER_SC2），不使用移动底噪。局外移动由玩家实际起步触发，宾客和沙盘单位保持安静。
+
 ## 语音交付记录
 
 2026-12-19，语音纳入[标准生产流程](../../../docs/Soldier-Production.md#voice-workflow)。主工程已带检查构建成功。按[独立清单与历史阵容](../../../docs/Soldier-Engineering.md#voice-contract)核对运行时映射、录音引用和输出包。缺失原因与事件覆盖见[本次成功构建的报告](../../../out/Voice-Coverage.md)。未执行回归或实机试听。

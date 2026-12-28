@@ -23,12 +23,22 @@ const queries = new Map([
   ['src/units/missile-pods.ts', new Set(['MISSILE_PODS'])],
   ['src/units/anvil.ts', new Set(['ANVIL'])],
   ['src/units/firebat.ts', new Set(['FIREBAT', 'fireProfile', 'groupPushYaw', 'inFlame'])],
+  ['src/units/wc3-catalog.ts', new Set([
+    'WC3_UNIT_SPECS', 'WC3_ROSTERS', 'WC3_DEPENDENCIES', 'WC3_RACES', 'isWc3Kind', 'isWc3Race',
+    'WC3_UPGRADES', 'WC3_ABILITIES', 'WC3_ITEMS',
+  ])],
+  ['src/units/sc-hero-catalog.ts', new Set([
+    'SC_HERO_ALL_SPECS', 'isScHeroKind', 'isScFacilityKind', 'scHeroBuildingsFor', 'scHeroTrainList',
+  ])],
+  ['src/units/crosscraft-map-types.ts', new Set()],
+  ['src/units/wc3-ugc-types.ts', new Set()],
   ['src/units/sc2-terran.ts', new Set([
+    'FACTIONS', 'presentationRace',
     'SC2_SCALE', 'SC2_TERRAN_KINDS', 'SC2_TERRAN_STATS', 'SC2_UPGRADES',
     'SC2_ABILITIES', 'isSc2Kind', 'isSc2TerranUnit', 'isSc2TerranBuilding',
     'isSc2ZergKind', 'isSc2ProtossKind', 'isSc2WorkerKind', 'sc2RaceForKind',
     'sc2TrainList', 'sc2BuildList', 'sc2ResearchList', 'sc2UnitAbilities',
-    'sc2PrereqMet', 'sc2ModelKeyForEntity', 'sc2VoiceKeyForKind',
+    'wcEvolutionCost', 'missingResearch', 'sc2PrereqMet', 'sc2ModelKeyForEntity', 'sc2VoiceKeyForKind',
   ])],
   ['src/units/sc2-gamedata.generated.ts', new Set([
     'SC2_FASTER', 'SC2_GRID_SCALE', 'SC2_GAMEDATA',

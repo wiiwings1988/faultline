@@ -22,7 +22,7 @@ function pitch(points) {
   return (y-x)/Math.abs(v-u)
 }
 
-for (const race of ['terran','zerg','protoss']) {
+for (const race of ['terran','zerg','protoss','wc_human','wc_orc','wc_undead','wc_nightelf']) {
   test(race+' HUD has equal X/Y pitch and continuous spans in all three layouts',()=>{
     const die=dies[race], fit=instruments(race)
     for (const box of [fit.radar,fit.radio]) near(box.width/box.height,(box.r-box.l)/(box.b-box.t))

@@ -1,6 +1,7 @@
 import {coastalWalkable,hasRelief,mapLayout,mapSize,stormRegion} from '../../../domain/shared.ts'
 import {seeded} from './terrain/surface.ts'
 import {aftermathById} from './aftermath-items.mjs'
+import {getWarcraftScenery} from './warcraft-scenery.mjs'
 
 // The lead faces local +Z. Each partner has a bearing from the lead, a gap
 // between their footprints, and its own yaw relative to the lead (radians).
@@ -48,6 +49,16 @@ function exclusions(layout,region,layer){
     }
   }
   for(const p of layout.rocks)reserve(p.x,p.y,p.r+20)
+  // The authored objects and the shared war relics use different layers.
+  // Reserve the true transformed footprints, including asymmetric rocks.
+  for(const group of layer?.sceneryProps?.groups.values()??[]){
+    const {min,max}=group.bounds
+    const width=Math.max(Math.abs(min[0]),Math.abs(max[0]))
+    const depth=Math.max(Math.abs(min[2]),Math.abs(max[2]))
+    for(const p of group.items){
+      reserve(p.x,p.y,Math.hypot(width*p.scaleX,depth*p.scaleY)+6)
+    }
+  }
   for(const p of layer?.layout?.anchors??[])reserve(p.x,p.z,Math.hypot(p.w,p.h)*32+8)
   if(!layer?.decor)for(const obj of layer?.root.children??[]){
     const {id,landmark,seat}=obj.userData
@@ -69,6 +80,7 @@ function exclusions(layout,region,layer){
 export function aftermathSites(map,style,layer,templates=aftermathById){
   const {width,height}=mapSize(map),layout=mapLayout(map)
   const region=hasRelief(map)?stormRegion(map):null
+  const scenery=layer?.layout?.warcraft?getWarcraftScenery(region):null
   const floor=layer?.relief?.heightAt??region?.heightAt
   const open=region?.walkable??(map==='coastal'?coastalWalkable:null)
   const sites=[],candidates=[],used=exclusions(layout,region,layer)
@@ -98,6 +110,15 @@ export function aftermathSites(map,style,layer,templates=aftermathById){
     if(x<r+28||z<r+28||x>width-r-28||z>height-r-28||!used.free(x,z,r))return false
     if(open&&!open({x,y:z},r+7))return false
     if(!region)return true
+    // A ford is walkable. It cannot support a burning wreck or a blood pool.
+    if(scenery){
+      const {columns,rows,shallow,flooded}=scenery
+      for(let j=Math.max(0,Math.floor((z-r-12)/16));j<=Math.min(rows-1,Math.floor((z+r+12)/16));j++){
+        for(let i=Math.max(0,Math.floor((x-r-12)/16));i<=Math.min(columns-1,Math.floor((x+r+12)/16));i++){
+          if(shallow[j*columns+i]||flooded[j*columns+i])return false
+        }
+      }
+    }
     const y=floor(x,z)
     if(region.fieldAt(x,z).ramp)return false
     for(const [vx,vz] of spokes){

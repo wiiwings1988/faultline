@@ -105,6 +105,7 @@ function createAtlasSamplers(u) {
   const uPropContact = u.propContact
   const uPropArea = u.propArea
   const uSourceGrid = u.sourceGrid
+  const nativeSlots = u.nativeSlots
   const uSourceEnabled = u.sourceEnabled
   const uWaterDamp = u.waterDamp
   const uAtlasSlots = u.atlasSlots
@@ -252,26 +253,39 @@ function createAtlasSamplers(u) {
     const rockSurf = vec3(0.0).toVar()
     const rockGrad = vec3(0.0).toVar()
     If(cliff.greaterThan(0.0), () => {
+      const facade=uSourceGrid.sample(world.xz.div(vec2(textureSize(uSourceGrid)).mul(16))).level(0).a
+      const stone=(uv,dx,dy)=>{
+        const base=bedGradient(uAtlasSlots.z,uv,dx,dy)
+        const pigment=base.pigment.toVar(),gradient=base.gradient.toVar(),surface=base.surface.toVar()
+        If(nativeSlots.x.greaterThanEqual(0).and(facade.greaterThan(.001)),()=>{
+          const other=bedGradient(nativeSlots.x,uv,dx,dy)
+          const weight=smoothstep(.08,.92,facade)
+          pigment.assign(mix(pigment,other.pigment,weight))
+          gradient.assign(mix(gradient,other.gradient,weight))
+          surface.assign(mix(surface,other.surface,weight))
+        })
+        return {pigment,gradient,surface}
+      }
       const w0 = clamp(abs(n), face.mul(0.4), face.mul(2.0))
       const w2 = w0.mul(w0)
       const w4 = max(w2.mul(w2).sub(0.001), vec3(0.0))
       const w = w4.div(max(dot(w4, vec3(1.0)), 1e-6))
       If(w.x.greaterThan(0.0), () => {
-        const side = bedGradient(uAtlasSlots.z, pos.zy, dx.zy, dy.zy)
+        const side = stone(pos.zy, dx.zy, dy.zy)
         rockPig.addAssign(side.pigment.mul(w.x))
         rockSurf.addAssign(side.surface.mul(w.x))
         rockGrad.y.addAssign(side.gradient.z.mul(w.x))
         rockGrad.z.addAssign(side.gradient.x.mul(w.x))
       })
       If(w.y.greaterThan(0.0), () => {
-        const cap = bedGradient(uAtlasSlots.z, pos.xz, dx.xz, dy.xz)
+        const cap = stone(pos.xz, dx.xz, dy.xz)
         rockPig.addAssign(cap.pigment.mul(w.y))
         rockSurf.addAssign(cap.surface.mul(w.y))
         rockGrad.x.addAssign(cap.gradient.x.mul(w.y))
         rockGrad.z.addAssign(cap.gradient.z.mul(w.y))
       })
       If(w.z.greaterThan(0.0), () => {
-        const front = bedGradient(uAtlasSlots.z, pos.xy, dx.xy, dy.xy)
+        const front = stone(pos.xy, dx.xy, dy.xy)
         rockPig.addAssign(front.pigment.mul(w.z))
         rockSurf.addAssign(front.surface.mul(w.z))
         rockGrad.x.addAssign(front.gradient.x.mul(w.z))
@@ -293,6 +307,10 @@ function createAtlasSamplers(u) {
         bedMix,
         bedLuma,
         sourceAt,
+        brushStride: u.brushStride,
+        nativeSlots,
+        brushShift: xz => uSourceGrid.sample(xz.div(vec2(textureSize(uSourceGrid)).mul(16))).level(0)
+          .gb.mul(255).sub(127.5).mul(.25),
         sourceLiquid,
         sourceBasin,
         atlasChannel,
@@ -626,6 +644,8 @@ export class AtlasMaterials {
       propArea: uniform(new Vector3(1, 1, 1)),
       sourceGrid: Object.assign(texture(this._dummySource), {mergeable: false}),
       sourceEnabled: uniform(0),
+      brushStride: uniform(1),
+      nativeSlots: uniform(new Vector4(-1,-1,-1,-1)),
       atlasWaterLevel: uniform(surface.seaLevel ?? 0),
       atlasSlots: uniform(new Vector4()),
       atlasSpan: uniform(new Vector3(400, 300, 300)),
@@ -670,13 +690,17 @@ export class AtlasMaterials {
     this._ownedSourceTex = next
     this.uniforms.sourceGrid.value = next ?? this._dummySource
     this.uniforms.sourceEnabled.value = next ? 1 : 0
+    this.uniforms.brushStride.value = source?.native ? 3 : source?.warcraft ? 4 : 1
     this.source = source
   }
   set(style, textures, source = null) {
+    textures = source?.native?.textures ?? textures
     const {land, water} = BIOMES[style]
     if (!textures?.color || !textures.normal || !textures.mask) throw Error('缺少地表材质图集')
     this.setSource(source)
     const u = this.uniforms
+    const native=source?.native
+    u.nativeSlots.value.set(native?.cliffSlots?.[0]??-1,native?.snowIds[0]??-1,native?.snowIds[1]??-1,native?.lavaId??-1)
     u.atlasSlots.value.set(...land.map(slot), slot(water))
     u.atlasSpan.value.set(...dimensions[style])
     u.atlasColor.value = textures.color

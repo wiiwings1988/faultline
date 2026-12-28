@@ -2298,7 +2298,10 @@ html.shell-active #labels {
   transform: translateX(-50%);
   display: flex;
   gap: 10px;
+  z-index: 46;
 }
+.camp-boss-bar:not([hidden]) ~ .camp-timers { top: 96px; }
+.camp-boss-bar:not([hidden]) ~ .camp-timers:not([hidden]) ~ .camp-banner { top: 138px; }
 .camp-timer-pill {
   background: rgba(10, 17, 29, 0.88);
   border: 1px solid rgba(251, 191, 36, 0.5);
@@ -2643,3 +2646,292 @@ html.shell-active #labels {
   text-shadow: 0 1px 3px #000;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
 }
+
+/* Crosscraft. Appearance belongs to the viewer's faction; the economy and
+   character information are driven independently by the room's rules. */
+#hud[data-race="wc_human"] {
+  --portrait-trim:linear-gradient(135deg,#fff5bd,#e4a946 25%,#629ff2 40%,#225ab2 61%,#fed474 80%,#fff6c6);
+  --ink:#ffdfa0;--digits:#ffefcf;--edge:#b38e4b;--light:#8dc8ff;--gold:#f6d083;
+  --key-top:#27446b;--key-base:#0a1425;--pane:#091423;--rim:#95b4d058;
+  --curve:6px 6px 2px 2px;--steel:#bacddd;--green:#95c9fe;--crest:#396dba;
+}
+#hud[data-race="wc_orc"] {
+  --portrait-trim:linear-gradient(115deg,#fff2c9,#d28242 17%,#a72c11 20%,#ff973a 47%,#ffe2a0 53%,#bd3212 80%,#ffd796 84%);
+  --ink:#ffda98;--digits:#ffedd3;--edge:#ae6335;--light:#ffad57;--gold:#ffbf77;
+  --key-top:#542d21;--key-base:#170e0a;--pane:#180e09;--rim:#dbab7359;
+  --curve:2px 7px 2px 5px;--steel:#cebaa1;--green:#ffa46d;--crest:#aa3822;
+}
+#hud[data-race="wc_undead"] {
+  --portrait-trim:linear-gradient(#d9ffff,#67f4ff 23%,#347895 50%,#aac3c6 78%,#4fe3ff);
+  --ink:#e8e3d4;--digits:#e3ffff;--edge:#577d88;--light:#69f0ff;--gold:#ded1b6;
+  --key-top:#233a46;--key-base:#070d15;--pane:#080f14;--rim:#8cdce753;
+  --curve:10px 10px 2px 2px;--steel:#adc8ce;--green:#7be8f7;--crest:#28778d;
+}
+#hud[data-race="wc_nightelf"] {
+  --portrait-trim:linear-gradient(45deg,#a182ff,#fbf4ff 29%,#b075fb 46%,#8851de 56%,#ebe6ff 80%,#ab8dff);
+  --ink:#ede0ff;--digits:#fff2ff;--edge:#8272b3;--light:#bba0ff;--gold:#f3ccff;
+  --key-top:#3c3260;--key-base:#0f0d20;--pane:#100d1f;--rim:#b49bd660;
+  --curve:12px 4px 11px 4px;--steel:#c4bede;--green:#a5dcfd;--crest:#805ac7;
+}
+#hud[data-race^="wc_"] {
+  --paint:linear-gradient(160deg,var(--key-top),var(--key-base));
+  --case:linear-gradient(132deg,var(--key-top),var(--pane) 38%,var(--key-base));
+  --well:inset 0 2px 6px #000b,inset 0 0 0 1px var(--rim);
+}
+#hud[data-race^="wc_"] .hud-left-rail button.rail-btn,
+#hud[data-race^="wc_"] .factory-panel button:not(.product),
+#hud[data-race^="wc_"] .factory-dock button:not(.tile) {
+  background:var(--paint);border:1px solid var(--edge);border-radius:var(--curve);
+  box-shadow:inset 0 1px #ffffff25,0 2px 3px #0009;color:var(--ink);
+}
+#hud[data-race^="wc_"] .hud-left-rail button.rail-btn i {
+  background:radial-gradient(ellipse,var(--key-top),var(--pane));
+  border-color:var(--rim);border-radius:var(--curve);padding:1px;
+}
+#hud[data-race^="wc_"] .hud-left-rail .rail-btn :is(b,kbd) {
+  border-color:var(--edge);color:var(--ink);background:var(--pane);
+}
+#hud[data-race^="wc_"] .hud-left-rail button.rail-btn.active,
+#hud[data-race^="wc_"] .factory-panel button.active {
+  box-shadow:inset 0 0 8px var(--crest),0 0 5px var(--light);border-color:var(--light);
+}
+#hud[data-race^="wc_"] .hud-left-rail .rail-divider {background:linear-gradient(90deg,transparent,var(--edge),transparent)}
+
+/* The square frame surrounds only the portrait. The life bar is a separate
+   row, including when the rail compacts or the selection folds into stacks. */
+#hud[data-race^="wc_"] .hud-left-rail button.rail-btn.rail-group,
+#hud[data-race^="wc_"] .hud-deck .squad.wc-cards:not(.fireteam) button {
+  border:0;border-radius:0;background:none;box-shadow:none;overflow:visible;filter:none;outline:none;
+}
+#hud[data-race^="wc_"] .hud-left-rail button.rail-group {margin-bottom:6px}
+#hud[data-race^="wc_"] .wc-portrait {
+  position:absolute;top:0;left:0;width:100%;aspect-ratio:1;min-height:0;overflow:hidden;pointer-events:none;
+  display:flex;align-items:center;justify-content:center;padding:2px;border-radius:var(--curve);
+  background:linear-gradient(150deg,var(--edge),var(--key-base) 56%,var(--rim));
+  box-shadow:inset 0 0 0 1px #0007,0 1px 2px #000c;
+}
+#hud[data-race^="wc_"] button .wc-portrait img {
+  display:block;width:100%;height:100%;object-fit:contain;opacity:1;border-radius:inherit;
+  background:var(--pane);box-shadow:0 0 0 1px #0009;
+}
+#hud[data-race^="wc_"] button:is(:hover,:focus-visible) > .wc-portrait {
+  outline:1px solid var(--ink);outline-offset:0;
+}
+#hud[data-race^="wc_"] button:is(.active,.subgroup-active) > .wc-portrait {
+  background:var(--portrait-trim);box-shadow:0 0 0 1px var(--light),0 0 6px var(--crest);
+}
+#hud[data-race^="wc_"] .hud-deck .squad.wc-cards:not(.fireteam) button {
+  box-sizing:content-box;padding:0 0 calc(6px + var(--extra-bars,0px));
+}
+#hud .squad.wc-cards button:has(> :is(.temp,.shield):not([hidden])) {--extra-bars:4px}
+#hud .squad.wc-cards button:has(> .temp:not([hidden])):has(> .shield:not([hidden])) {--extra-bars:8px}
+#hud .squad.wc-cards button i.shield {bottom:calc(var(--extra-bars) - 4px)}
+#hud .squad.wc-cards button.stack-card em.stack-count {
+  top:3px;right:3px;color:var(--ink);border-color:var(--edge);background:var(--pane);
+}
+#hud .hud-left-rail .wc-group-life,
+#hud .squad.wc-cards button i.life {
+  position:absolute;left:2px;right:2px;width:auto;height:4px;bottom:var(--extra-bars,0px);pointer-events:none;
+  border-radius:1px;outline:1px solid #020506;
+  background:linear-gradient(#ffffff52,transparent 40%,#0005),linear-gradient(90deg,var(--life) var(--hp),#111619 var(--hp));
+}
+#hud .hud-left-rail .wc-group-life {bottom:-6px}
+@container (min-width:221px) and (max-width:275px) {
+  #hud[data-race^="wc_"] .hud-deck .squad.wc-cards:not(.fireteam) button {width:32px;height:32px}
+}
+
+#hud[data-race^="wc_"] :is(.factory-panel header,.factory-panel .product-row,.facility,.readout,.hud-tip,.quick-queue,.hud-message) {
+  color:var(--ink);border-color:var(--edge);background-color:var(--pane);
+}
+#hud[data-race^="wc_"] .factory-panel .product-row {background:linear-gradient(110deg,var(--pane),var(--key-top))}
+#hud[data-race^="wc_"] .factory-panel header i {background:var(--light);box-shadow:0 0 6px var(--crest)}
+#hud[data-race^="wc_"] .hud-deck .orders .order i,
+#hud[data-race^="wc_"] .hud-deck .sc2-card-grid .tile i {
+  border-color:var(--edge);padding:2px;overflow:hidden;
+}
+#hud[data-race^="wc_"] .hud-deck .orders .order img,
+#hud[data-race^="wc_"] .hud-deck .sc2-card-grid .tile i img {border-radius:var(--curve)}
+#hud[data-race^="wc_"] .hud-deck .hud-actions :is(kbd,small.count-tag) {
+  color:var(--digits);background:var(--pane);border-color:var(--edge);
+}
+#hud[data-race^="wc_"] .hud-deck .hud-title b {letter-spacing:.25px}
+#hud[data-race^="wc_"] .hud-deck .radio .readout {
+  font-size:12px;letter-spacing:0;text-align:center;display:block;
+  padding:8px 5px 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+#hud .hud-deck .radio .glass[data-fantasy-portrait] {
+  background-size:contain;background-position:center;background-repeat:no-repeat;background-color:var(--pane);
+}
+#hud .hud-deck .radio .glass[data-fantasy-portrait]::after {
+  background:radial-gradient(ellipse,transparent 43%,var(--pane) 92%);
+  box-shadow:inset 0 0 12px #000c;
+}
+#hud[data-race^="wc_"] .hud-modal .v19-btn::before {
+  border:1px solid var(--edge);border-image:none;background:var(--paint);border-radius:var(--curve);
+}
+#hud[data-race^="wc_"] .hud-modal .v19-btn:is(.active,.amber)::before {
+  border-color:var(--light);background:linear-gradient(var(--crest),var(--key-base));
+}
+#hud[data-race^="wc_"] .hud-modal .v19-boiler-hazard::before {background:var(--case)}
+#hud[data-race^="wc_"] .hud-modal .v19-boiler-hazard::after {
+  border:4px double var(--edge);border-image:none;border-radius:14px;box-shadow:inset 0 0 20px #000b;
+}
+#hud[data-race^="wc_"] .hud-modal .score-crown {
+  margin:-52px auto 8px;width:72px;height:72px;background:var(--paint);
+  border:2px solid var(--edge);border-radius:var(--curve);overflow:hidden;
+}
+#hud[data-race^="wc_"] .hud-modal .score-crown .v19-crest-img {object-fit:contain;width:100%;height:100%}
+#hud[data-rules="warcraft"] .hud-top .telemetry {justify-content:space-evenly;gap:3px}
+#hud[data-rules="warcraft"] .hud-top .telemetry span {gap:3px}
+#hud[data-rules="warcraft"] .hud-top .telemetry b {font-size:clamp(12px,1vw,16px)}
+#hud[data-rules="warcraft"] .hud-top .telemetry .stamp {height:clamp(14px,1.2vw,19px);width:clamp(14px,1.2vw,19px)}
+#hud #hud-upkeep {font-size:12px;color:#bada93;letter-spacing:0}
+#hud #hud-upkeep[data-income="7"] {color:#ffc579}
+#hud #hud-upkeep[data-income="4"] {color:#ff977b}
+@media(max-width:1140px) {
+  #hud[data-rules="warcraft"] .hud-bank #hud-clock-box .stamp {display:none}
+  #hud[data-rules="warcraft"] .hud-top .telemetry {gap:1px}
+  #hud[data-rules="warcraft"] .hud-top .telemetry span {gap:2px}
+  #hud #hud-upkeep {font-size:10px}
+}
+#hud .wc-fill {display:block;height:5px;background:#04080b;border-radius:2px;overflow:hidden;box-shadow:0 1px #fff1}
+#hud .wc-fill > i {display:block;height:100%;background:linear-gradient(#a0ef78,#52ae49)}
+#hud .wc-fill.mp > i {background:linear-gradient(#8ecfff,#4989f9)}
+#hud .wc-fill.xp > i {background:linear-gradient(#efe29b,#be872c)}
+#hud .hud-left-rail .rail-btn.champion {margin-bottom:9px}
+#hud .hud-left-rail .rail-btn.champion .wc-fill {
+  position:absolute;left:0;right:0;bottom:-5px;height:4px;pointer-events:none;box-shadow:0 0 0 1px #000;
+}
+#hud .hud-left-rail .rail-btn.champion .wc-fill.mp {bottom:-10px}
+#hud .hud-left-rail button.rail-btn.champion .wc-fill > i {
+  border:0;border-radius:0;box-shadow:none;padding:0;display:block;height:100%;
+}
+#hud .hud-left-rail button.rail-btn.champion b {color:#ffdc80}
+#hud .inspector-body:has(.hero-sheet) {padding:1px 2px;display:flex;align-items:center}
+#hud .hero-sheet {display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;font-size:12px}
+#hud .hero-lines {flex:1;min-width:0;display:grid;gap:4px;color:var(--chalk);white-space:normal}
+#hud .hero-lines strong {color:var(--ink);font-size:13px}
+#hud .wc-attributes {display:flex;gap:6px;color:var(--steel);font-size:11px}
+#hud .wc-inventory {display:grid;grid-template-columns:repeat(3,36px);gap:3px}
+#hud .wc-inventory .bag-slot {
+  display:grid;place-items:center;position:relative;aspect-ratio:1;min-width:0;padding:2px;
+  border:1px solid var(--edge);border-radius:5px;background:var(--paint);
+  box-shadow:0 2px 3px #0008,inset 0 1px #fff2;overflow:hidden;
+}
+#hud .wc-inventory .bag-slot.vacant {opacity:.4;box-shadow:inset 0 2px 6px #000b;background:var(--pane)}
+#hud .wc-inventory .bag-slot:is(.active,:hover):not(.vacant) {border-color:var(--light)}
+#hud .wc-inventory .bag-slot img {width:100%;height:100%;object-fit:contain}
+#hud .wc-inventory .bag-slot b,#hud .wc-inventory .bag-slot em {
+  position:absolute;bottom:0;right:0;background:#040409cd;font:700 11px var(--mono);padding:1px;color:var(--ink);
+}
+#hud .wc-inventory .bag-slot em {inset:0;display:grid;place-items:center;font-size:12px}
+#hud[data-race="zerg"] .wc-inventory button.bag-slot::before {display:none}
+@container (max-width:260px) {
+  #hud .hero-sheet {gap:4px;font-size:11px}
+  #hud .hero-lines {gap:2px}
+  #hud .hero-lines strong {font-size:12px}
+  #hud .wc-inventory {grid-template-columns:repeat(2,31px)}
+}
+@container (max-width:194px) {
+  #hud .hero-sheet {flex-direction:column;align-items:stretch;gap:4px}
+  #hud .hero-lines {grid-template-columns:1fr 1fr;gap:3px;font-size:10px}
+  #hud .hero-lines :is(strong,.wc-fill,.wc-attributes) {grid-column:1/-1}
+  #hud .hero-lines .xp {display:none}
+  #hud .wc-inventory {grid-template-columns:repeat(6,minmax(0,1fr));gap:2px}
+}
+
+.camp-ugc-dialog-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 54;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(5, 8, 14, 0.58);
+  backdrop-filter: blur(2px);
+}
+.camp-ugc-dialog {
+  min-width: 320px;
+  max-width: 440px;
+  padding: 20px 22px;
+  border-radius: 6px;
+  border: 1.5px solid #c99a45;
+  background: linear-gradient(180deg, rgba(20, 17, 13, 0.96), rgba(10, 9, 8, 0.97));
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.8), inset 0 1px 0 rgba(255, 224, 150, 0.25);
+  color: #f6e7c1;
+}
+.camp-ugc-dialog-title {
+  font-size: 15px;
+  font-weight: 700;
+  text-align: center;
+  margin-bottom: 14px;
+  color: #ffd97d;
+  letter-spacing: 0.04em;
+}
+.camp-ugc-dialog-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.camp-ugc-dialog-btn {
+  padding: 10px 14px;
+  border-radius: 4px;
+  border: 1px solid rgba(201, 154, 69, 0.62);
+  background: linear-gradient(180deg, rgba(52, 41, 23, 0.92), rgba(28, 22, 13, 0.95));
+  color: #fef3c7;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: center;
+}
+.camp-ugc-dialog-btn:hover {
+  border-color: #fbbf24;
+  filter: brightness(1.16);
+}
+.camp-ugc-board {
+  position: fixed;
+  top: 56px;
+  right: 16px;
+  z-index: 45;
+  min-width: 196px;
+  max-width: 310px;
+  border-radius: 4px;
+  border: 1px solid rgba(201, 154, 69, 0.55);
+  background: rgba(12, 13, 17, 0.86);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55);
+  color: #e5e7eb;
+  font-size: 11.5px;
+  pointer-events: auto;
+  overflow: hidden;
+}
+.camp-ugc-board-head {
+  padding: 5px 10px;
+  font-weight: 700;
+  color: #fcd34d;
+  background: rgba(45, 35, 18, 0.78);
+  border-bottom: 1px solid rgba(201, 154, 69, 0.35);
+}
+.camp-ugc-board-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.camp-ugc-board-table td {
+  padding: 3px 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  white-space: nowrap;
+}
+
+/* The WC operation mark occupies the unused top right corner. Hotkey, price,
+   item slot and cooldown retain their own positions and stay legible. */
+#hud .tile i .wc-command-mark {
+  position:absolute;top:2px;right:2px;z-index:2;
+  display:grid;place-items:center;width:17px;height:17px;
+  border:1px solid #d9b76b;border-radius:3px;background:#211a0ded;
+  color:#ffe5aa;box-shadow:0 1px 3px #000c;pointer-events:none;
+}
+#hud .tile i .wc-command-mark svg {width:14px;height:14px;display:block}
+#hud .tile i .wc-mark-auto-on {background:#123c28f5;color:#a6ffc5;border-color:#a6ffc5}
+#hud .tile i .wc-mark-auto-off {background:#28282df5;color:#e0e3e7;border-color:#9a9da6}
+#hud .tile i :is(.wc-mark-learn,.wc-mark-research) {background:#223953ed;color:#cbeaff;border-color:#8cbded}
+#hud .tile i :is(.wc-mark-drop,.wc-mark-sell,.wc-mark-reverse) {background:#4c2418ef;color:#ffdbbd;border-color:#e6a87a}

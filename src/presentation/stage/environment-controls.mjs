@@ -1,3 +1,5 @@
+import {wc3ModelPacks} from '../models/wc3/assets.ts'
+import {FACTIONS} from '../../units/sc2-terran.ts'
 import {AiDebugControl} from './gm-ai.mjs'
 import {CheatControl} from './gm-cheats.mjs'
 import {DeathControl} from './gm-death.mjs'
@@ -83,8 +85,8 @@ export class EnvironmentControls {
   <details id="environment-map-panel"><summary>地图演练<span>进入将开启新局</span></summary><div class="environment-options">
     <label for="environment-map">地图演练</label><select id="environment-map"><option value="ashes">灰烬之地 · 双人雨林遗址训练场</option><option value="coastal">断潮矿湾 · 双基地演练</option><option value="storm">风暴矿脊 · 四高台</option><option value="training">原训练矿区 · 旧平地基线</option></select>
     <button type="button" id="environment-map-load">选择本地地图…</button>
-    <input id="environment-map-file" type="file" accept=".scm,.scx,.json,application/json" hidden>
-    <output id="environment-map-info" aria-live="polite">SCM、SCX 或 JSON · 2–8 个出生点 · 自动匹配原图风貌</output>
+    <input id="environment-map-file" type="file" accept=".scm,.scx,.w3m,.w3x,.json,application/json" hidden>
+    <output id="environment-map-info" aria-live="polite">SCM、SCX、W3M、W3X 或 JSON · 2–8 个出生点 · 自动匹配原图风貌</output>
     <button id="environment-map-enter" type="button">进入所选地图（新局）</button><button id="environment-map-overview" type="button">地形总览</button><output id="environment-map-status"></output>
     <div id="environment-storm-views" hidden aria-label="地貌定位"><button type="button" data-focus="base">主矿</button><button type="button" data-focus="pass">坡口</button><button type="button" data-focus="river">河湾</button><button type="button" data-focus="ford">中路</button></div>
   </div></details><div class="environment-options">
@@ -111,6 +113,7 @@ export class EnvironmentControls {
     <label><input id="environment-weather-visible" type="checkbox">天气特效</label>
     <label><input id="environment-vegetation" type="checkbox">植被与破旗</label>
     <label><input id="environment-creep" type="checkbox">菌毯</label>
+    <label><input id="environment-building-lights" type="checkbox">建筑灯光</label>
     <label><input id="environment-fog" type="checkbox">地形迷雾</label>
   </div></fieldset>
   <fieldset><legend>渲染管线</legend><div class="environment-options">
@@ -138,6 +141,15 @@ export class EnvironmentControls {
     const pRaceSelect=this.root.querySelector('#gm-player-race')
     const aiRaceSelect=this.root.querySelector('#gm-ai-race')
     const ruleSelect=this.root.querySelector('#gm-roster-rule')
+    if(wc3ModelPacks.wc3_hpea)for(const [id, label] of Object.entries(FACTIONS)){
+      if(!id.startsWith('wc_'))continue
+      pRaceSelect.add(new Option(label,id))
+      aiRaceSelect.add(new Option('电脑 AI · '+label,id))
+    }
+    if(wc3ModelPacks.wc3_hpea)for(const [id, title] of [['starcraft','星际规则'],['warcraft','魔兽规则']]){
+      ruleSelect.add(new Option(title+' · 新人类','sc2:custom:'+id))
+      ruleSelect.add(new Option(title+' · 经典人族','sc2:sc2:'+id))
+    }
     const ruleEnter=this.root.querySelector('#gm-roster-enter')
     const mapControl=id=>this.root.querySelector('#environment-map'+id)
     const menu=mapControl(''),file=mapControl('-file'),load=mapControl('-load'),enter=mapControl('-enter')
@@ -204,11 +216,11 @@ export class EnvironmentControls {
     },options)
     ruleEnter.addEventListener('click',async ()=>{
       if(!this.gmUnits?.onApplyRoster)return
-      const [scenario,rosterMode]=this.pendingRule.split(':')
+      const [scenario,rosterMode,rules]=this.pendingRule.split(':')
       setBusy(true)
       pRaceSelect.disabled=aiRaceSelect.disabled=ruleSelect.disabled=true
       try{
-        await this.gmUnits.onApplyRoster(scenario,rosterMode||'custom',this.pendingPlayerRace,this.pendingAiRace)
+        await this.gmUnits.onApplyRoster(scenario,rosterMode||'custom',this.pendingPlayerRace,this.pendingAiRace,rules)
       }finally{
         pRaceSelect.disabled=aiRaceSelect.disabled=ruleSelect.disabled=false
         setBusy(false)
@@ -217,7 +229,12 @@ export class EnvironmentControls {
     },options)
     const initialMap=snapshot().map??'training'
     this.pendingMap=initialMap==='lab'?menu.options[0].value:initialMap
-    const info=mapControl('-info'),hint=info.textContent
+    const info=mapControl('-info')
+    if(!wc3ModelPacks.wc3_hpea){
+      file.accept='.scm,.scx,.json,application/json'
+      info.textContent='SCM、SCX 或 JSON · 2–8 个出生点 · 自动匹配原图风貌'
+    }
+    const hint=info.textContent
     const tell=(message,error=false)=>{info.textContent=message;info.dataset.error=String(error)}
     menu.addEventListener('change',()=>{
       this.pendingMap=menu.value
@@ -364,6 +381,7 @@ export class EnvironmentControls {
       this.refresh()
     },options)
     bind('environment-fog','change','fogVisible',e=>e.checked)
+    bind('environment-building-lights','change','battleLights',e=>e.checked)
     bind('environment-quality','change','qualityMode',e=>e.value)
     bind('environment-upscaler','change','upscalerMode',e=>e.value)
     // Attaching the desk refreshes the panel, including all biome options.
@@ -420,7 +438,7 @@ export class EnvironmentControls {
     const s=this.snapshot(),q=id=>this.root.querySelector('#environment-'+id)
     const us=this.gmUnits?.state?.()
     if(us){
-      const activeRule=`${us.scenario}:${us.scenario==='sc2'?us.rosterMode:'custom'}`
+      const activeRule=`${us.scenario}:${us.scenario==='sc2'?us.rosterMode:'custom'}`+(us.rules?':'+us.rules:'')
       if(this.lastActiveRule!==activeRule){this.pendingRule=activeRule;this.lastActiveRule=activeRule}
       const activePR=us.playerRace??'terran'
       const activeAR=us.aiProfile==='none'?'none':(us.aiRace??'terran')
@@ -430,12 +448,19 @@ export class EnvironmentControls {
       this.root.querySelector('#gm-voice-lang').value=us.voiceLang??'en'
       this.root.querySelector('#gm-player-race').value=this.pendingPlayerRace
       this.root.querySelector('#gm-ai-race').value=this.pendingAiRace
-      this.root.querySelector('#gm-roster-rule').value=this.pendingRule
-      const raceTitle={terran:'人类',zerg:'异虫',protoss:'星灵'}
+      const rules=this.root.querySelector('#gm-roster-rule')
+      const needsRules=this.pendingPlayerRace.startsWith('wc_')||this.pendingAiRace.startsWith('wc_')||
+        (s.map==='local'&&stormRegion('local').crosscraft?.source==='warcraft')
+      for(const option of rules.options)option.disabled=needsRules&&option.value.split(':').length<3
+      if(needsRules&&this.pendingRule.split(':').length<3)this.pendingRule='sc2:'+us.rosterMode+':starcraft'
+      rules.value=this.pendingRule
+      const raceTitle=FACTIONS
       const enemySummary=us.aiProfile==='none'
         ?`无电脑 AI（${raceTitle[us.aiRace]||'人类'}待命）`
         :`AI ${raceTitle[us.aiRace]||'人类'}`
-      const ruleText=us.scenario==='sc2'
+      const ruleText=us.rules
+        ?`${us.rules==='warcraft'?'魔兽规则':'星际规则'} · ${raceTitle[activePR]} vs ${enemySummary}`
+        :us.scenario==='sc2'
         ?`当前：星际 II ${raceTitle[activePR]||'人类'} vs ${enemySummary}（${us.rosterMode==='custom'?'保留自研火蝠 07':'纯原版规则'}）。`
         :(us.scenario==='classic'?'当前：断层前线标准开局。':'当前：断层前线训练场 01。')
       const skinText=us.skinMode==='sc2'?'外观：全星际 II 原版模型':'自有外观 · 火蝠 07 / 机枪兵 12 B2 / 死神 01M'
@@ -506,6 +531,7 @@ export class EnvironmentControls {
     q('vegetation').checked=s.vegetation!==false
     q('creep').checked=hasLiveCreep?s.diagnostics.liveCreepVisible!==false:!!s.creep
     q('fog').checked=s.fogVisible!==false
+    q('building-lights').checked=s.battleLights!==false
     const qSel=q('quality'),upSel=q('upscaler'),upStatus=q('backend-status')
     if(qSel)qSel.value=s.quality?.mode??'auto'
     if(upSel&&upStatus){

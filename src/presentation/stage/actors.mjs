@@ -2,13 +2,25 @@ import * as T from 'three'
 import {skinForRoster} from '../roster.ts'
 import {suitVersion} from '../models/marauder/rig.mjs'
 import {ANVIL} from '../../units/anvil.ts'
-import {D, isEnemyOfViewer} from '../../domain/shared.ts'
+import {D, HZ, isEnemyOfViewer} from '../../domain/shared.ts'
 import {isSc2Kind, sc2ModelKeyForEntity} from '../../units/sc2-terran.ts'
 import {sc2AttackActorForWeapon} from '../../units/sc2-gamedata.generated.ts'
 import {isBiologicalKind} from '../sc2/vfx-runtime.mjs'
 import {RecoveryAura} from '../models/medic/recovery.mjs'
 import {IndustrialFactory} from '../models/industrial/index.mjs'
 import {Sc2ModelFactory, sc2ChassisHeading, sc2MorphModelKeyForTarget} from '../models/sc2/index.mjs'
+import {Wc3ModelFactory, fieldKind} from '../models/wc3/field.mjs'
+import {syncVisibleCorpses, wcDeathStyle, wcImpactStyle} from '../models/wc3/casualty.mjs'
+import {contactSound,contactStyle,impactSurface} from '../models/wc3/surface.mjs'
+import {landingCues} from '../models/wc3/weapon-cues.ts'
+import {wc3WeaponPack} from '../models/wc3/assets.ts'
+import {CrossRemains} from '../models/wc3/cross-remains.mjs'
+import {isWc3Kind, WC3_UNIT_SPECS} from '../../units/wc3-catalog.ts'
+import {MineRoots} from '../models/wc3/roots.mjs'
+import {FieldInsignia} from '../models/wc3/insignia.mjs'
+import {SC_HERO_ALL_SPECS} from '../../units/sc-hero-catalog.ts'
+import {WarcraftEffects} from './wc3-effects/index.mjs'
+import {HarvestForest} from './harvest-forest.mjs'
 import {awaitPendingLocalHdPacks, upgradeHumanEnamelMaps} from '../sc2/shared-textures.ts'
 import {VolumeAsset} from '../effects/volume-asset.mjs'
 import {Casualty} from '../effects/casualty.mjs'
@@ -25,7 +37,7 @@ import {getGraphicsQualityProfile} from '../quality.ts'
 
 export const FLY_ELEVATION = 62
 
-const heading = e => sc2ChassisHeading(e)
+const heading = e => fieldKind(e) && D[e.kind]?.building && !e.uprooted ? -Math.PI / 4 : sc2ChassisHeading(e)
 const LOW_BACK = 'sc2:marauder:02d'
 const IRON_GUARD = 'sc2:marauder:03'
 const MISSILE_SUIT = 'sc2:marauder:04a'
@@ -92,6 +104,8 @@ export class ActorLayer {
   #compilingAuthoredAbility = false
   #compilingAuthoredDeath = false
   #passengers = new Set()
+  #occupied = new Map()
+  #firstContacts = new Map()
   #patientPoint = new T.Vector3()
   sc2
   skinMode = 'custom'
@@ -109,7 +123,13 @@ export class ActorLayer {
     this.surfaceHeightAt = surfaceHeightAt
     this.chunkLoader = chunkLoader
     this.authored = []
-    this.sc2 = new Sc2ModelFactory(chunkLoader, surfaceHeightAt)
+    this.wc3 = new Wc3ModelFactory(chunkLoader)
+    this.wcEffects = new WarcraftEffects(scene,surfaceHeightAt,crispVfx,chunkLoader,this.actors)
+    this.wc3.setBladeSweep((id,tracks,time,tone,meta)=>this.wcEffects.bladeSweep(id,tracks,time,tone,meta))
+    this.sc2 = new Sc2ModelFactory(chunkLoader, surfaceHeightAt, this.wc3)
+    this.crossRemains = new CrossRemains(scene,this.sc2,surfaceHeightAt)
+    this.forest = new HarvestForest(scene, surfaceHeightAt)
+    this.mineRoots = new MineRoots(scene,surfaceHeightAt)
     this.sc2.vfx.setCrispVfx(crispVfx)
     this.impacts = new Impacts(scene, surfaceHeightAt)
     this.erosion = new MirrorErosion()
@@ -222,11 +242,15 @@ export class ActorLayer {
   }
 
   async awaitLivePendingLoads() {
+    await this.forest.loading
+    await this.wc3.awaitLivePendingLoads()
     await Promise.allSettled([...this.#authoredJobs.values()])
     await this.sc2?.awaitLivePendingLoads?.()
   }
 
   async awaitPendingLoads() {
+    await this.forest.loading
+    await this.wc3.awaitLivePendingLoads()
     await Promise.allSettled([...this.#authoredJobs.values()])
     await this.sc2?.awaitPendingLoads?.()
     await awaitPendingLocalHdPacks()
@@ -248,7 +272,7 @@ export class ActorLayer {
   }
   [Symbol.iterator]() { return this.actors.values() }
 
-  get revision() { return (this.sc2?.revision ?? 0) + this.#skinRevision }
+  get revision() { return (this.sc2?.revision ?? 0) + this.wc3.revision + this.forest.revision + this.#skinRevision }
 
   setSkinMode(mode) {
     if ((mode !== 'custom' && mode !== 'sc2') || this.skinMode === mode) return
@@ -258,6 +282,8 @@ export class ActorLayer {
   }
 
   #wantedTag(e) {
+    const wc = fieldKind(e)
+    if (wc) return 'wc3:' + wc
     const skin = skinForRoster(e.rosterMode, this.viewerFrame?.rosterMode, this.skinMode)
     if (e.kind === 'sc2_ghost' && (e.ghostKit || skin === 'custom')) return 'native:ghost'
     if (e.kind === 'medic') return 'native:medic'
@@ -276,13 +302,15 @@ export class ActorLayer {
   }
 
   #visualTeam(e) {
-    if (e.team === 2) return 2
+    if (e.team === 2 || e.camp) return 2
     return isEnemyOfViewer(e.team, this.viewerFrame) ? 1 : 0
   }
 
   #createBody(e) {
     const skin = skinForRoster(e.rosterMode, this.viewerFrame?.rosterMode, this.skinMode)
     const vTeam = this.#visualTeam(e)
+    const wc = fieldKind(e)
+    if (wc) return {tag: 'wc3:' + wc, body: this.wc3.create(wc, vTeam, e), soleKind: wc}
     if (e.kind === 'sc2_ghost' && this.#wantedTag(e) === 'native:ghost') {
       if (!this.ghost) {
         void this.ensureAuthored('ghost')
@@ -364,6 +392,10 @@ export class ActorLayer {
       soles: body.soles?.bind(body) ?? readSoles(body.root, soleKind),
       flyLift: e.flying ? FLY_ELEVATION : 0,
       lastMorphTarget: e.morphTarget ?? '',
+    }
+    const officer = SC_HERO_ALL_SPECS[e.kind]
+    if (officer || e.hero && tag.startsWith('wc3:')) {
+      actor.insignia = new FieldInsignia(base,officer ?? D[e.kind],D[e.kind].r,applyTacticalGroundDepthBias)
     }
     if (e.x !== undefined && e.y !== undefined) {
       this.place(actor, e.x, e.y, heading(e))
@@ -482,6 +514,7 @@ export class ActorLayer {
   }
 
   releaseFootprint(a) {
+    a.insignia?.dispose()
     if (!a.relief) return
     if (a.shadow?.geometry) {
       const steps = a.shadowSteps || 0
@@ -538,6 +571,8 @@ export class ActorLayer {
   respond(events, time, playAt, ended = false) {
     if (!events.length) return
     const lethal = new Set(), shown = new Set()
+    this.wcEffects.receiveHits(events)
+    const landed = landingCues(events)
     for (const f of events) if (f.type === 'blast' && f.subject) lethal.add(f.subject.id)
     for (const f of events) {
       if (!f.subject) continue
@@ -545,6 +580,12 @@ export class ActorLayer {
       // A swallowed round and a real hit can occur in the same simulation step.
       // The mirror must not consume the normal hit/death budget for that actor.
       if (f.type === 'mirror' || (f.type === 'hit' && f.style === 'adjacency-blocked')) continue
+      const wc = isWc3Kind(kind) ? WC3_UNIT_SPECS[kind] : undefined
+      const victim = wc && this.actors.get(id)
+      if (wc && f.type === 'hit' && !lethal.has(id)) {
+        if (victim) victim.body.hit?.(f,time)
+        else this.#firstContacts.set(id,f)
+      }
       // The target snapshot owns erosion, even if some shot FX were
       // culled or batched. Do not also spawn a generic orange explosion.
       if (f.podAdjacency && f.type === 'hit') continue
@@ -556,16 +597,36 @@ export class ActorLayer {
       shown.add(id)
       const profile = profiles[kind] ?? {surface: 'machine', height: 32}
       const surface = profile.surface
-      const height = f.subject.ghost?.phase === 'prone' ? 10 : profile.height
+      const landingSound=landed.get(id)
+      if (landingSound && wc3WeaponPack) playAt?.('wc3:'+landingSound,f)
+      const fromWc = f.style==='wc_impact' || !!landingSound || !!f.wcContact
+      const hitSurface = wc || fromWc ? impactSurface(wc,kind,this.actors.get(id)?.e?.shields>0) : null
+      const height = f.subject.ghost?.phase === 'prone' ? 10 : victim?.body.bounds?.maxY ?? profile.height
+      // A visible projectile owns its elemental landing. Keep the separate
+      // surface response and give shields priority, even for splash.
+      const elemental=f.hitElement && hitSurface!=='shield' &&
+        !this.wcEffects.renderedHits.has(f.wcContact?.shot)
+      if (elemental || loss && (wc || f.hitDamage!=null)) {
+        const handled=this.wcEffects.contact(f,time,height)
+        if (handled && !wc && !loss && !f.weaponEffect) {
+          const cue=fromWc && contactSound(hitSurface)
+          if(cue && !landingSound && wc3WeaponPack)playAt?.('wc3:'+cue,f)
+          continue
+        }
+      }
       const preview = loss && f.cause === 'explosive' ? this.actors.get(id)?.preview : undefined
       const skin = skinForRoster(f.subject.rosterMode, this.viewerFrame?.rosterMode, this.skinMode)
       const ordinaryReaper = loss && skin === 'custom' && kind === 'sc2_reaper' && f.deathType === 'normal'
-      const style = ordinaryReaper ? 'collapse' : preview ?? response(surface, f.cause, loss, f.deathType)
+      const style = ordinaryReaper ? 'collapse' : preview ?? (wc ? loss ? wcDeathStyle(wc,f) : wcImpactStyle(wc,f) :
+        response(surface, f.cause, loss, f.deathType))
       const groundY = (this.groundHeightAt?.(f.x, f.y) ?? 0) +
-        (kind === 'sc2_reaper' && f.subject.flying ? FLY_ELEVATION : 0)
+        ((wc || kind === 'sc2_reaper') && f.subject.flying ? FLY_ELEVATION : 0)
       if (loss && style !== 'rupture' && style !== 'shatter') {
         const dt = f.deathType ?? (f.cause === 'fire' ? 'fire' : f.cause === 'explosive' ? 'blast' : 'normal')
-        if (isBiologicalKind(kind)) {
+        if (wc && !wc.building && !wc.attributes.includes('Mechanical') &&
+            ['normal','blast','squish','eviscerate'].includes(dt)) {
+          this.impacts.emit(contactStyle(hitSurface,f),f,wc.r,height,id,time,groundY)
+        } else if (!wc && isBiologicalKind(kind)) {
           if (dt === 'eviscerate') {
             this.sc2.vfx.emitBloodSquirt(this.scene, f.x, groundY + 16, f.y, id, time, 14)
           } else if (isSc2Kind(kind) && (dt === 'normal' || dt === 'blast' || dt === 'squish' || dt === 'eat') &&
@@ -577,7 +638,7 @@ export class ActorLayer {
         }
         const jetPackBurst = skin === 'custom' && kind === 'sc2_reaper' && dt === 'blast'
         const isBuilding = Boolean(D[kind]?.building)
-        if (isSc2Kind(kind) && !(skin === 'custom' && style === 'char') && (!isBiologicalKind(kind) || isBuilding || jetPackBurst)) {
+        if (!wc && isSc2Kind(kind) && !(skin === 'custom' && style === 'char') && (!isBiologicalKind(kind) || isBuilding || jetPackBurst)) {
           const burstDelay = isBuilding ? 0 : this.sc2.getUnitDeathBurstDelay(kind, id, dt)
           this.sc2.vfx.emitUnitDeathExplosion(this.scene, kind, f.x, groundY, f.y, id, time + burstDelay, dt, heading(f.subject))
         } else if (!isSc2Kind(kind) && style === 'explode') {
@@ -610,18 +671,24 @@ export class ActorLayer {
           )
         }
         const atkActor = !loss && f.weaponEffect ? sc2AttackActorForWeapon(f.weaponEffect) : undefined
-        const usedSc2Vfx = !loss && (atkActor || isSc2Kind(kind))
-          ? this.sc2.vfx.emitImpact(this.scene, f, birth, groundY)
+        // Preserve the SC attacker's own impact art, but let the actual
+        // material determine whether a Warcraft target sheds blood or chips.
+        const usedSc2Vfx = !loss && !fromWc && (atkActor || !wc && isSc2Kind(kind))
+          ? this.sc2.vfx.emitImpact(this.scene, f, birth, groundY, hitSurface)
           : false
         if (!usedSc2Vfx) {
-          this.impacts.emit(style, f, D[kind].r, height, id, birth, groundY)
-          if (!loss && style === 'sparks') {
+          const responseStyle=!loss && hitSurface ? contactStyle(hitSurface,f) : style
+          this.impacts.emit(responseStyle, f, D[kind].r, height, id, birth, groundY)
+          if (!loss && responseStyle === 'sparks') {
             this.crispVfx?.emitSparkSpray(f.x, groundY + height * 0.56, f.y, 0, 0, 6, 'orange', id, birth, 2.4)
           }
         }
-        if (style !== 'singe') {
-          const cue = atkActor?.impactSoundKey ?? (loss ? 'blast' : 'hit')
-          playAt?.(cue, f)
+        // main.ts owns explicit SC weapon sounds. A WC hit owns only its
+        // confirmed contact, never the attacker's earlier swing/flight cue.
+        if (style !== 'singe' && !atkActor?.impactSoundKey && !landingSound) {
+          const sound = !loss && (fromWc||wc) && wc3WeaponPack && contactSound(hitSurface)
+          if(sound)playAt?.('wc3:'+sound,f)
+          else if(!wc && !fromWc)playAt?.(loss?'blast':'hit',f)
         }
       }
     }
@@ -636,6 +703,7 @@ export class ActorLayer {
     const a = this.actors.get(id)
     this.actors.delete(id)
     this.#releaseRecoveryAura(a.recovery)
+    if (a.insignia) a.insignia.mesh.visible = false
     a.recovery = null
     a.ring.removeFromParent()
     this.place(a, event.x, event.y, heading(event.subject))
@@ -643,7 +711,7 @@ export class ActorLayer {
     // Attach corrosive acid or high-voltage arc rig even on bespoke custom units without dedicated SC2 Death*.m3
     if (!a.modelTag.startsWith('sc2:') && !casualty.extraRig) {
       const anchor=casualty.motion?.anchor
-      const cue=name=>{if (casualty.failure!==name)playAt?.(name,event)}
+      const cue=name=>{if (!isWc3Kind(kind) && casualty.failure!==name)playAt?.(name,event)}
       if (event.deathType === 'disintegrate') {
         this.sc2.vfx.ensureLoaded()
         casualty.extraRig = this.sc2.vfx.createAcidDeathRig(a.body.root,anchor)
@@ -660,11 +728,28 @@ export class ActorLayer {
       }
     }
     this.fallen.set(id, casualty)
+    return casualty
+  }
+
+  #discardLoss(id,loss) {
+    this.releaseFootprint(loss.actor)
+    loss.dispose()
+    this.fallen.delete(id)
+  }
+
+  #restoreCorpse(record) {
+    // This path is reached on first sight or unloading. Rebuild the pose
+    // directly without replaying the impact, blast or audio.
+    const {id,kind,angle=0,team,x,y,created}=record
+    const projection={subject:{id,kind,angle},team,x,y,restored:true}
+    return this.fall(projection,created/HZ,'collapse',D[kind].r*2)
   }
 
   absorb(id, time, side) {
     this.actors.get(id)?.body.absorb?.(time, side)
   }
+
+  weaponClip(id) { return this.actors.get(id)?.body?.active?.name }
 
   fire(id, time, style, targetAir, anvilSide, event) {
     const a = this.actors.get(id)
@@ -674,7 +759,13 @@ export class ActorLayer {
     if (a.e.mirrorArmor || isSuit(a.modelTag) || a.modelTag === 'native:ghost') this.place(a, a.e.x, a.e.y, heading(a.e))
     if (a.e.podOpen != null && event?.podSide) return a.body.launchCell?.(time,event,a.e) ?? null
     if (a.e.anvil) return a.body.strike?.(time, anvilSide ?? a.e.anvilSwing?.side ?? 'right', a.e) ?? null
-    if (a.modelTag === 'native:ghost') a.body.fire(time, a.e)
+    if (a.modelTag.startsWith('wc3:') && event) {
+      const yaw = !D[a.e.kind].building && event.tx!=null && event.ty!=null ?
+        Math.atan2(event.tx-event.x,event.ty-event.y) : heading(a.e)
+      this.place(a,event.x,event.y,yaw)
+      a.body.fire(time,!!targetAir,event.weaponSlot)
+      return a.body.muzzleWorld?.(event.weaponSlot) ?? null
+    } else if (a.modelTag === 'native:ghost') a.body.fire(time, a.e)
     else if (a.modelTag === 'native:reaper') a.body.fire(time, style, targetAir)
     else a.body.fire?.(time)
     return a.body.muzzleWorld?.() ?? null
@@ -688,11 +779,26 @@ export class ActorLayer {
   sync(entities, upgrades, time = this.time ?? 0, frame = undefined) {
     if (frame) this.viewerFrame = frame
     if (upgrades) this.upgrades = new Set(upgrades)
+    this.forest.sync(entities,frame?.blight,this.treePlacements)
+    if (frame?.rules) this.wcEffects.prepare(entities)
+    this.mineRoots.sync(entities,time,frame?.viewerTeam ?? 0)
+    this.#occupied.clear()
     const alive = new Set(entities.map(e => e.id))
     for (const id of this.actors.keys()) if (!alive.has(id)) this.remove(id)
+    syncVisibleCorpses(frame,this.fallen,record=>this.#restoreCorpse(record),(id,loss)=>this.#discardLoss(id,loss))
+    this.crossRemains.sync(frame,this.fallen,(id,loss)=>this.#discardLoss(id,loss))
     for (const e of entities) {
+      if (e.resource?.appearance === 'tree') continue
+      if (e.kind === 'wc3_ewsp' && e.gathering && e.target != null && e.boundSlot != null) {
+        const mask = this.#occupied.get(e.target) ?? 0
+        this.#occupied.set(e.target,mask | (1 << e.boundSlot))
+      }
+      const current = this.actors.get(e.id)
+      if (current && current.e.team !== e.team) this.remove(e.id)
       if (!this.actors.has(e.id)) {
         this.add(e)
+        const hit=this.#firstContacts.get(e.id)
+        if (hit) this.actors.get(e.id).body.hit?.(hit,time)
         if (e.kind === 'sc2_reaper' && this.#passengers.has(e.id)) this.actors.get(e.id).body.unload?.(time)
       }
       this.erosion.observe(e,time,Boolean(D[e.kind]?.building))
@@ -703,6 +809,7 @@ export class ActorLayer {
         actor.body.syncMirror?.(e.mirrorArmor)
       }
     }
+    this.#firstContacts.clear()
     this.#passengers.clear()
     for (const e of entities) if (e.passengerIds) for (const id of e.passengerIds) this.#passengers.add(id)
   }
@@ -718,6 +825,9 @@ export class ActorLayer {
     const patchy = typeof snow === 'function'
     this.shade.visible = patchy || !snow
     this.rings.beginFrame(selection, nowSec, selectSeq)
+    this.forest.highlight(selection,hoverId)
+    this.mineRoots.draw(time)
+    this.fxBounds = viewBounds
     const hasShield = this.upgrades.has('combat_shield')
     const poses = snow ? entities.slice() : entities
     const minX = viewBounds ? viewBounds.x - 280 : -Infinity
@@ -732,7 +842,16 @@ export class ActorLayer {
       a.e = e
       // Only a visible treatment link in the current snapshot can re-enable it.
       if (a.recovery) a.recovery.root.visible = false
-      this.place(a, e.x, e.y, heading(e), dt)
+      const tree = e.gathering ? this.forest.at(e.target) : null
+      if (a.modelTag.startsWith('wc3:')) a.body.harvestTree = !!tree
+      if (a.body.mine) a.body.mine.slots = this.#occupied.get(e.id) ?? 0
+      if (tree && e.kind === 'wc3_ewsp') {
+        const phase = time * 1.94 + e.id * 2.39996
+        const radius = Math.max(18, tree.resource.radius + 8)
+        this.place(a,tree.x+Math.cos(phase)*radius,tree.y+Math.sin(phase)*radius,-phase,dt)
+      } else {
+        this.place(a, e.x, e.y, heading(e), dt)
+      }
       const onSnow = patchy ? snow(e.x,e.y) : snow
       if (a.shadow) {
         a.shadow.visible = !onSnow && e.started !== false
@@ -744,8 +863,8 @@ export class ActorLayer {
         }
       }
       // SC2 structures have real Build A-D scaffolding animations; only procedural legacy buildings squash Y.
-      const unitScale = e.scale ?? 1
-      const buildY = a.modelTag.startsWith('sc2:') ? 1 : .075 + .925 * (e.build ?? 1)
+      const unitScale = (e.scale ?? 1) * (SC_HERO_ALL_SPECS[e.kind]?.modelScale ?? 1)
+      const buildY = a.modelTag.startsWith('sc2:') || a.modelTag.startsWith('wc3:') ? 1 : .075 + .925 * (e.build ?? 1)
       a.body.root.scale.set(unitScale, unitScale * buildY, unitScale)
       const ringEntity = this.viewerFrame ? {...e, team: this.#visualTeam(e)} : e
       this.rings.updateActorRing(a, ringEntity, selection.has(e.id), hoverId === e.id)
@@ -761,6 +880,8 @@ export class ActorLayer {
         : e
       const inView = e.x >= minX && e.x <= maxX && e.y >= minY && e.y <= maxY
       a.body.update(entityForBody, time, this.windAt, hasShield, inView)
+      if (inView && this.buildingLights && D[e.kind]?.building) this.buildingLights.collect(a,e)
+      a.insignia?.update(e,time,this.groundHeightAt,a.base.position)
       if (a.modelTag === 'native:firebat') {
         const fb = entityForBody.firebat
         if (fb?.mode === 'basic' || fb?.mode === 'push') {
@@ -845,9 +966,16 @@ export class ActorLayer {
     return poses
   }
 
+  emitSpell(f,time) { this.wcEffects.spell(f,time) }
+
   emitFieldEvent(f, startVec, endVec, time, groundHeightAt) {
+    if (this.wcEffects.shot(f,startVec,endVec,time)) return true
     if (f.type === 'ambush') return true
     if (f.type === 'shot') {
+      if (f.style === 'melee') {
+        this.crispVfx?.emitSparkSpray(endVec.x,endVec.y,endVec.z,endVec.x-f.x,endVec.z-f.y,6,'orange',f.shooterId,time,2.2)
+        return true
+      }
       if (f.weaponEffect === ANVIL.effect) {
         // The resolved contact is already at the knuckles. No muzzle,
         // launch flash, ribbon or second damage effect on this path.
@@ -926,12 +1054,11 @@ export class ActorLayer {
       }
     }
     this.impacts.draw(time)
+    this.wcEffects.draw(time,this.fxBounds)
     this.sc2.vfx.draw(time, id => this.actors.get(id), playAt, simSpeed)
     for (const [id, loss] of this.fallen) {
       if (!loss.update(time, this.windAt, playAt, ended)) {
-        this.releaseFootprint(loss.actor)
-        loss.dispose()
-        this.fallen.delete(id)
+        this.#discardLoss(id,loss)
       } else {
         this.ventTail = Math.max(this.ventTail, loss.actor.body.ventTail ?? 0)
         const burst=loss.motion?.splatter
@@ -953,21 +1080,33 @@ export class ActorLayer {
 
   pick(p, camera) {
     let closest, best = 1.25
-    for (const {e,body} of this.actors.values()) {
+    for (const {e,body,base} of this.actors.values()) {
       const prof = profiles[e.kind] ?? {height: 32}
-      const height = prof.height * (.075 + .925 * (e.build ?? 1))
+      const height = (body.bounds?.maxY ?? prof.height) * (.075 + .925 * (e.build ?? 1))
       const lift = e.flying ? FLY_ELEVATION : body.vault ? body.local.position.y : 0
-      const low = camera.project(e.x, e.y, lift + 2)
-      const high = camera.project(e.x, e.y, lift + height * .8)
-      const radius = Math.max(9, D[e.kind].r * camera.scale)
+      const x = body.wisp ? base.position.x : e.x
+      const z = body.wisp ? base.position.z : e.y
+      if (body.wisp) {
+        const glow = camera.project(x,z,body.wisp.root.position.y)
+        if (Math.hypot(p.x-glow.x,p.y-glow.y) < Math.max(8,11*camera.scale)) return e
+      }
+      const low = camera.project(x, z, lift + 2)
+      const high = camera.project(x, z, lift + height * .8)
+      const radius = Math.max(9, Math.max(D[e.kind].r, body.bounds?.radius ?? 0) * camera.scale)
       const dy = Math.max(0, high.y - p.y, p.y - low.y)
       const d = Math.hypot((p.x - low.x) / radius, dy / (radius * .68))
       if (d < best) { closest = e; best = d }
     }
-    return closest
+    return closest ?? this.forest.pick(p, camera)
   }
 
   reset() {
+    this.#occupied.clear()
+    this.#firstContacts.clear()
+    this.forest.reset()
+    this.mineRoots.reset()
+    this.wcEffects.reset()
+    this.crossRemains.reset()
     this.#passengers.clear()
     for (const id of this.actors.keys()) this.remove(id)
     for (const loss of this.fallen.values()) {
@@ -1181,6 +1320,9 @@ export class ActorLayer {
     this.industrial.dispose()
     for (const factory of this.authored) factory.dispose()
     this.sc2.dispose()
+    this.wc3.dispose()
+    this.wcEffects.dispose()
+    this.forest.dispose()
     this.#volume?.dispose()
     this.impacts.dispose()
     this.rings.dispose()

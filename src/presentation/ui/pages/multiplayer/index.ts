@@ -3,7 +3,7 @@ import {applyClassicCatalogMap, getCatalogMapById, isMapReadyLocal} from '../../
 import {renderTopBar} from '../../shared/top-bar.ts'
 import {v19UiArt} from '../../shared/v19-art.ts'
 import type {LocalMapSummary, UIPage, UIPageContext} from '../../types.ts'
-import {VersusMapVaultController} from '../versus-lobby/map-browser.ts'
+import {VersusMapVaultController, type MapVaultOpenOptions} from '../versus-lobby/map-browser.ts'
 import {MultiplayerBrowserView} from './browser-view.ts'
 import {
   CreateRoomDialog,
@@ -13,7 +13,7 @@ import {
   RoomSettingsDialog,
   SeatEditorDialog,
 } from './dialogs.ts'
-import {buildInviteUrl, resolveMapRef} from './helpers.ts'
+import {buildInviteUrl, hasCrosscraftPacks, resolveMapRef} from './helpers.ts'
 import {MultiplayerRoomView} from './room-view.ts'
 
 export class MultiplayerPage implements UIPage {
@@ -118,6 +118,8 @@ export class MultiplayerPage implements UIPage {
           scenario: 'sc2',
           rosterMode: curState.rosterMode,
           race: curState.playerRace,
+          ...(hasCrosscraftPacks ? {rules: mapRef.mapId === 'local' && curState.localMap?.region.crosscraft?.source === 'warcraft'
+            ? 'warcraft' : 'starcraft'} : {}),
           fillCpu: false,
         })
         this.toast('已建立无服 P2P 帧同步房，点击右上角「邀请直连（P2P）」即可邀友对战')
@@ -162,6 +164,10 @@ export class MultiplayerPage implements UIPage {
         ctx.services.playSound('popup')
         const p2p = mp.getState().p2p
         this.p2pDialog?.showHost(p2p?.connectedPeers ?? 0, p2p?.localCode ?? '')
+      },
+      onSetRules: rules => {
+        ctx.services.playSound('click')
+        mp.updateRoom({rules})
       },
       onToggleSyncMode: nextMode => {
         ctx.services.playSound('click')
@@ -252,7 +258,7 @@ export class MultiplayerPage implements UIPage {
     })
 
     this.createDialog = new CreateRoomDialog({
-      onOpenMapVault: () => this.openMapVault('create'),
+      onOpenMapVault: opts => this.openMapVault('create', opts),
       onImportLocalMap: () => {
         this.mapPickTarget = 'create'
         this.fileInput?.click()
@@ -275,6 +281,7 @@ export class MultiplayerPage implements UIPage {
           scenario: 'sc2',
           rosterMode: draft.rosterMode,
           race: draft.race,
+          rules: hasCrosscraftPacks ? draft.rules : undefined,
           syncMode: draft.syncMode,
           fillCpu: draft.fillCpu,
           isPrivate: draft.isPrivate,
@@ -315,7 +322,7 @@ export class MultiplayerPage implements UIPage {
 
     this.fileInput = document.createElement('input')
     this.fileInput.type = 'file'
-    this.fileInput.accept = '.scm,.scx,.json,application/json'
+    this.fileInput.accept = hasCrosscraftPacks ? '.scm,.scx,.w3m,.w3x,.json,application/json' : '.scm,.scx,.json,application/json'
     this.fileInput.hidden = true
     this.fileInput.addEventListener('change', () => void this.handleFileSelect(), {signal: controller.signal})
 
@@ -463,6 +470,10 @@ export class MultiplayerPage implements UIPage {
 
   private handleJoinFromList(room: RoomSummary): void {
     this.ctx?.services.playSound('click')
+    if (room.rules && !hasCrosscraftPacks) {
+      this.toast('当前版本缺少 WC3 本地资源包，无法加入七族对战房间', true)
+      return
+    }
     if (room.hasPassword) {
       this.lastJoinCode = room.code
       this.pwDialog?.show(room.code, room.name, '', (code, pw) => {
@@ -513,12 +524,12 @@ export class MultiplayerPage implements UIPage {
     }
   }
 
-  private openMapVault(target: 'create' | 'room'): void {
+  private openMapVault(target: 'create' | 'room', opts?: MapVaultOpenOptions): void {
     if (!this.ctx) return
     this.mapPickTarget = target
     this.ctx.services.playSound('popup')
     this.mapVault.updateContext(this.makeVaultProxyContext(this.ctx))
-    this.mapVault.openModal()
+    this.mapVault.openModal(opts)
   }
 
   private async handleFileSelect(): Promise<void> {

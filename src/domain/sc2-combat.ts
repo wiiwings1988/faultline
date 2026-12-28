@@ -1,12 +1,20 @@
+import {directImpact, recordImpact, wcImpact} from './crosscraft/combat-impact.ts'
+import {combatCategory, crossAttributes, durability, ruleAbilityScale, ruleAoeFactor, weaponAllowed, wcBonus} from './crosscraft/battle.ts'
+import {CombatPassives} from './crosscraft/combat-passives.ts'
+import {CombatTiming, type Strike} from './crosscraft/combat-timing.ts'
+import {meleeWallReach,specSingleMelee,touchingWall} from './crosscraft/melee-contact.ts'
+import {availableTarget, canAttackTree, splashRadius, wcAreaProc, wcBounce, wcLine, wcSplash, wcWeapon} from './crosscraft/combat-weapons.ts'
+import {isWc3Kind, WC3_UNIT_SPECS, type Wc3Weapon} from '../units/wc3-catalog.ts'
 import { detAtan2, detCos, detSin } from '../units/det-math.ts'
 import type { Actor } from './actor.ts'
 import { absorbedByMirror, directSpecAttack } from './mirror-armor.ts'
 import type { Movement } from './movement.ts'
 import { distance } from './path.ts'
-import { D, HZ, REAPER_AIR_RANGE, inTerranHealingLayer, isCombatTeam, military, type DamageKind, type DeathType, type Pos } from './shared.ts'
+import { D, HZ, REAPER_AIR_RANGE, inTerranHealingLayer, isCombatTeam, military, type DamageKind, type DeathType, type FX, type Pos } from './shared.ts'
 import {
   SC2_SCALE, SC2_TERRAN_STATS, isSc2Kind, isSc2ZergKind, type Sc2Attribute, type Sc2WeaponSpec,
 } from '../units/sc2-terran.ts'
+import { factionRound } from './sc2-data/effects.ts'
 import { REAPER_WING_EFFECT } from './sc2-data/weapons.ts'
 import type { World } from './world.ts'
 
@@ -31,15 +39,93 @@ const civilianMolotovWeapon: Sc2WeaponSpec = {
 export class Sc2Combat {
   private readonly world: World
   private readonly movement: Movement
+  private readonly timing: CombatTiming
+  private readonly passives: CombatPassives
   private readonly lastAlert = new Map<number, number>()
+  // Correlation is visual only, not part of a strike or the lockstep hash.
+  private readonly releases = new WeakMap<Strike,NonNullable<FX['wcContact']>>()
+  private immediateShot?: {strike: Strike, event: FX}
 
   constructor(world: World, movement: Movement) {
     this.world = world
     this.movement = movement
+    this.passives = new CombatPassives(world)
+    this.timing = new CombatTiming(world,s=>this.launch(s),s=>this.impact(s))
+  }
+
+  stepWeapons(): void { this.timing.step(); this.passives.step() }
+  stateHash(h:number): number { return this.passives.stateHash(this.timing.stateHash(h)) }
+
+  private launch(s:Strike):void {
+    const {cause} = wcImpact(s.a,s.weapon)
+    const prev = this.world.events.at(-1)
+    const aim = s.weapon.weaponType === 'artillery' ? s.aim : s.target
+    this.world.emit('shot',s.a,aim,cause,this.shotStyleFor(s.a,s.weapon),splashRadius(s.weapon) || undefined,
+      undefined,undefined,(s.due-s.released)/HZ,s.weapon.slot)
+    const launched = this.world.events.at(-1)
+    if (!launched || launched === prev || launched.type !== 'shot') return
+    if (launched.id!=null) this.releases.set(s,{
+      shot:launched.id,weapon:s.a.kind.slice(4)+':'+s.weapon.slot,
+      ...(launched.orb ? {orb:launched.orb} : {}),
+    })
+    if (s.due === s.released) {
+      launched.hitDamage = 0
+      this.immediateShot = {strike: s, event: launched}
+    }
+  }
+
+  private impact(s:Strike):void {
+    const immediate = this.immediateShot?.strike === s ? this.immediateShot.event : undefined
+    this.immediateShot = undefined
+    const {a,target,weapon,raw} = s
+    const w = this.world
+    if (!w.rules) return
+    if (target.kind === 'sc2_marauder' && weapon.weaponType !== 'normal' && directSpecAttack(weapon) &&
+        absorbedByMirror(w,target,a.team,s.from)) return
+    const {cause,deathType,element} = wcImpact(a,weapon)
+    const center = weapon.weaponType === 'artillery' ? s.aim : target
+    const hit = (t:Actor, amount:number, type = weapon.attackType, primary = false) => {
+      const before = t.damage
+      const secondary=type==='spells' && weapon.attackType!=='spells'
+      const damage = factionRound(w,w.sc2Data.teamCatalogs,a,t,amount,
+        secondary ? weapon.attackType : type,weapon.weaponType!=='normal',secondary?0:1)
+      if (damage<=0) return
+      t.accumulateDamage(damage,cause,deathType)
+      if (t.damage <= before) return
+      if (w.isEnemy(a.team,t.team)) {
+        if (primary) {
+          w.heroes.onHit(a,t,t.damage - before,type,weapon.weaponType === 'normal')
+          if (t.damage > before) this.passives.strike(a,t)
+        } else w.heroes.creditHit(a,t)
+      }
+      const contact = primary && a.kind==='wc3_hgyr' && weapon.slot===2 ? 'wc_impact_bomb' :
+        primary && a.kind==='wc3_echm' && weapon.slot===1 ? 'wc_impact_acid' : 'wc_impact'
+      const recorded = recordImpact(w,{id:a.id,team:a.team,...s.from},t,before,cause,deathType,element,contact,
+        primary ? this.releases.get(s) : undefined)
+      if (recorded && primary && immediate) immediate.hitDamage = t.lastHitDamage
+      if (recorded && w.isEnemy(a.team,t.team)) this.notifyHurt(t)
+    }
+    const gap = Math.max(0,distance(center,target) - D[target.kind].r)
+    const fraction = !gap ? 1 : weapon.splash?.find(r=>gap <= r.radius)?.fraction ?? 0
+    if (availableTarget(target) && fraction) hit(target,raw * fraction,weapon.attackType,true)
+    if (weapon.weaponType === 'mbounce') wcBounce(w,a,target,weapon,raw,hit)
+    if (weapon.weaponType === 'mline') wcLine(w,a,target,weapon,s.from,raw,hit)
+    if (splashRadius(weapon)) {
+      wcSplash(w,a,target,weapon,center,raw,hit)
+      if (weapon.splashTargets.includes('tree')) w.heroes.destroyTrees(center,splashRadius(weapon))
+    }
+    this.passives.ground(a,center)
+    wcAreaProc(w,a,target,center,s.released,hit)
+  }
+
+  private attackRate(a:Actor):number {
+    const stim = a.stimTicks > 0 ? 1.5 : 1
+    return this.world.rules ? Math.max(.2,stim * this.world.heroes.attackRate(a)) : stim
   }
 
   speedFactor(e: Actor): number {
-    let f = e.speedBonus || 1
+    let f = e.speedBonus
+    if (this.world.upgrades[e.team]?.has('march')) f *= 1.12
     if (e.firebat) f *= e.firebat.mobility
     if (e.stimTicks > 0) f *= 1.5
     if (e.afterburnerTicks > 0) f *= 1.7
@@ -48,7 +134,7 @@ export class Sc2Combat {
   }
 
   private targetAttributes(target: Actor): readonly Sc2Attribute[] {
-    if (isSc2Kind(target.kind)) return SC2_TERRAN_STATS[target.kind].attributes
+    if (isSc2Kind(target.kind)) return crossAttributes(target.kind, SC2_TERRAN_STATS[target.kind].attributes)
     if (target.kind === 'firebat') return ['Armored', 'Biological']
     if (target.kind === 'medic') return ['Light', 'Biological']
     return D[target.kind].building ? ['Armored', 'Mechanical', 'Structure'] : ['Armored', 'Mechanical']
@@ -70,7 +156,7 @@ export class Sc2Combat {
   }
 
   private extraRange(attacker: Actor, rangeBonus = 0): number {
-    let bonus = rangeBonus
+    let bonus = rangeBonus + (this.world.rules ? this.world.heroes.rangeBonus(attacker) : 0)
     if (isCombatTeam(attacker.team) && this.world.upgrades[attacker.team].has('hisec_autotracking')) {
       if (
         attacker.kind === 'sc2_missile_turret' ||
@@ -81,6 +167,13 @@ export class Sc2Combat {
       }
     }
     return bonus
+  }
+
+  // Ancients and the enlarged SC melee hero have collision radii larger
+  // than their nominal melee reach. Contact must suffice in hard collision.
+  private baseRange(a:Actor, weapon:Sc2WeaponSpec):number {
+    return this.world.rules && (isWc3Kind(a.kind) || a.hero)
+      ? Math.max(weapon.range,D[a.kind].r + 5) : weapon.range
   }
 
   private matchesLayer(w: Sc2WeaponSpec, target: Actor): boolean {
@@ -97,6 +190,14 @@ export class Sc2Combat {
       // airSlot selects a separate cooldown, which the two wing cannons never get.
       return {weapon: reaperWingCannon, airSlot: false}
     }
+    if (this.world.rules && isWc3Kind(attacker.kind)) {
+      const tree = attacker.kind === 'wc3_emtg' && this.world.heroes.wieldingTree(attacker)
+      const orb = target.flying && attacker.hero && this.world.heroes.hasAttackOrb(attacker)
+      const weapon = wcWeapon(attacker,target,this.world.upgrades[attacker.team],tree,orb)
+      return weapon && (target.resource || weaponAllowed(target,weapon.attackType,this.world.heroes))
+        ? {weapon,airSlot:false} : null
+    }
+    if (this.world.rules && !weaponAllowed(target,combatCategory(attacker),this.world.heroes)) return null
     const list = SC2_TERRAN_STATS[attacker.kind].weapons
     for (let i = 0; i < list.length; i++) {
       if (this.matchesLayer(list[i], target)) {
@@ -124,6 +225,11 @@ export class Sc2Combat {
       if (attacker.kind === 'sc2_hellion') perHit += 5
       else if (attacker.kind === 'sc2_hellbat') perHit += 12
     }
+    if (this.world.rules) {
+      perHit += this.world.heroes.attackBonus(attacker) + wcBonus(attacker, this.world.upgrades[attacker.team], 'attack')
+      return factionRound(this.world,this.world.sc2Data.teamCatalogs,attacker,target,
+        perHit*fraction,combatCategory(attacker),weapon.range>=90)
+    }
     return Math.max(0.5, perHit * fraction - this.world.sc2Data.armorOf(target,'damage'))
   }
 
@@ -142,7 +248,7 @@ export class Sc2Combat {
       attacker.kind === 'sc2_siege_tank_sieged' ||
       attacker.kind === 'sc2_planetary_fortress' ||
       attacker.kind === 'sc2_liberator_ag' ||
-      (weapon.splash && weapon.splash.length > 0)
+      (weapon.splash && weapon.splash.length > 0 && (!('weaponType' in weapon) || weapon.weaponType !== 'mbounce'))
     ) {
       return {cause: 'explosive', deathType: 'blast'}
     }
@@ -160,6 +266,24 @@ export class Sc2Combat {
 
   private shotStyleFor(attacker: Actor, weapon: Sc2WeaponSpec): string {
     const k = attacker.kind
+    if (isWc3Kind(k)) {
+      const attack = WC3_UNIT_SPECS[k].weaponSlots.find(w => w.id === weapon.id)
+      if (attack ? attack.weaponType === 'normal' : weapon.range < 60) return 'melee'
+      if (k === 'wc3_uloc') return 'wc_blight'
+      if (attack?.attackType === 'siege') return 'wc_lob'
+      if (k === 'wc3_hrif' || k === 'wc3_hgyr') return 'gauss'
+      if (k === 'wc3_ucry' || k === 'wc3_ubsp' || k === 'wc3_unec') return 'wc_blight'
+      if (attack?.attackType === 'pierce' || k === 'wc3_Emoo' || k === 'wc3_Nbrn') return 'wc_arrow'
+      return 'plasma'
+    }
+    if (k.startsWith('scx_hero_')) {
+      if (weapon.range < 80) return 'melee'
+      if (k === 'scx_hero_cinder') return 'flame'
+      if (k === 'scx_hero_bastion') return 'grenade'
+      if (k === 'scx_hero_marshal') return 'gauss'
+      if (k === 'scx_hero_shade') return 'snipe'
+      return isSc2ZergKind(k) ? 'acid' : 'plasma'
+    }
     if (weapon === civilianMolotovWeapon) return 'grenade'
     if (weapon === reaperWingCannon) return 'gauss'
     if (k === 'sc2_hellion' || k === 'sc2_hellbat' || k === 'sc2_firebat') {
@@ -195,11 +319,23 @@ export class Sc2Combat {
     }
 
     const hitTarget = (victim: Actor, frac: number) => {
-      const dmg = this.damagePerRound(attacker, weapon, victim, frac) * hits
       const prevDmg = victim.damage
       const totalVitals = victim.hp + victim.shields
-      victim.accumulateDamage(dmg, cause, deathType)
-      if (prevDmg < totalVitals && victim.damage >= totalVitals) {
+      if (this.world.rules && prevDmg>=totalVitals) return
+      if (this.world.rules) {
+        for (let i=0;i<hits && victim.damage<totalVitals;i++) {
+          const amount=this.damagePerRound(attacker,weapon,victim,frac)
+          if (amount<=0) break
+          victim.accumulateDamage(amount,cause,deathType)
+        }
+      } else victim.accumulateDamage(this.damagePerRound(attacker,weapon,victim,frac)*hits,cause,deathType)
+      if (this.world.rules && victim.damage > prevDmg && this.world.isEnemy(attacker.team, victim.team)) {
+        this.world.heroes.onHit(attacker,victim,victim.damage - prevDmg,combatCategory(attacker),weapon.range < 90)
+      }
+      if (this.world.rules) {
+        if (!recordImpact(this.world,attacker,victim,prevDmg,cause,deathType,undefined,false)) return
+        this.world.emit('hit',victim,undefined,cause,undefined,undefined,visualEffect)
+      } else if (prevDmg < totalVitals && victim.damage >= totalVitals) {
         if (this.world.isAlly(attacker.team, victim.team)) victim.noKillCredit = true
         else attacker.kills++
       }
@@ -216,7 +352,7 @@ export class Sc2Combat {
     }
 
     hitTarget(primary, 1)
-    this.world.emit('hit', primary, undefined, cause, undefined, undefined, visualEffect)
+    if (!this.world.rules) this.world.emit('hit', primary, undefined, cause, undefined, undefined, visualEffect)
 
     // Radial splash (Siege Tank, Planetary Fortress, Thor AA, Liberator AA)
     if (weapon.splash && weapon.splash.length) {
@@ -293,22 +429,24 @@ export class Sc2Combat {
     }
 
     const extraR = this.extraRange(e, rangeBonus)
-    const sightR = D[e.kind].sight
+    const sightR = e.sight ?? D[e.kind].sight
     let best: Actor | undefined
     let bestScore = Infinity
     for (const t of this.world.actors) {
       if (!this.world.isEnemy(e.team, t.team) || t.hp <= 0 || t.garrisonId !== undefined) continue
       const picked = this.pickWeapon(e, t)
       if (!picked) continue
-      const wRange = picked.weapon.range + extraR
+      const wRange = this.baseRange(e,picked.weapon) + extraR
       const minR = picked.weapon.minRange ?? 0
       const dist = distance(origin, t)
       const edge = dist - D[t.kind].r
       if (minR > 0 && edge < minR) continue
-      const scanLimit = pinned ? wRange : Math.max(wRange, ENGAGE_RANGE, sightR * 0.85)
+      const scanLimit = pinned ? wRange : isWc3Kind(e.kind)
+        ? Math.max(wRange,WC3_UNIT_SPECS[e.kind].acquire) : Math.max(wRange, ENGAGE_RANGE, sightR * 0.85)
       if (dist > Math.max(sightR, wRange + 40) || edge > scanLimit) continue
       const priority = military(t) || D[t.kind].damage > 0 ? 0 : !D[t.kind].building ? 90 : 140
-      const score = edge - (e.focus === t.id ? 24 : 0) + priority
+      const airPriority = e.kind === 'wc3_ugar' && e.preferAir && t.flying
+      const score = edge - (e.focus === t.id ? 24 : 0) + priority - (airPriority ? 1000 : 0)
       if (score >= bestScore) continue
       if (!this.world.canTarget(e.team, t)) continue
       bestScore = score; best = t
@@ -317,21 +455,23 @@ export class Sc2Combat {
   }
 
   stepSpecialPassives(e: Actor): void {
+    const vitScale = durability(e.kind, this.world.rules)
+    const scAbilScale = ruleAbilityScale(false, this.world.rules, e.hero)
     // 0a. Zerg passive biological regeneration (+0.38 HP/sec across all Zerg units & buildings)
     if (isSc2ZergKind(e.kind) && e.hp > 0 && e.hp < e.maxHp) {
-      e.hp = Math.min(e.maxHp, e.hp + 0.3828 / HZ)
+      e.hp = Math.min(e.maxHp, e.hp + (0.3828 * vitScale) / HZ)
     }
 
     // 0b. Protoss plasma shield regeneration (after ~7.14s / 10 game-s out of combat, +2.8 Shields/sec)
     if (e.maxShields > 0 && e.shields < e.maxShields && e.outOfCombatTicks >= Math.round((10 / 1.4) * HZ)) {
-      e.shields = Math.min(e.maxShields, e.shields + 2.8 / HZ)
+      e.shields = Math.min(e.maxShields, e.shields + (2.8 * vitScale) / HZ)
     }
 
     // 0c. Protoss Mothership Cloaking Field (cloaks nearby friendly units & structures within 5.0 grids)
     if (e.kind === 'sc2_mothership' && e.ready) {
       const r = 5 * SC2_SCALE
       for (const ally of this.world.actors) {
-        if (ally === e || ally.team !== e.team || ally.hp <= 0 || ally.kind === 'sc2_mothership') continue
+        if (ally === e || !(this.world.rules ? this.world.isAlly(e.team,ally.team) : ally.team === e.team) || ally.hp <= 0 || ally.kind === 'sc2_mothership') continue
         if (distance(e, ally) <= r + D[ally.kind].r) {
           ally.fieldCloakTicks = 6
         }
@@ -355,7 +495,7 @@ export class Sc2Combat {
 
     // 1. Reaper out-of-combat Combat Drugs regeneration (after 10s out of combat, +20 HP/sec)
     if (e.kind === 'sc2_reaper' && e.hp < e.maxHp && e.outOfCombatTicks >= 10 * HZ) {
-      e.hp = Math.min(e.maxHp, e.hp + 20 / HZ)
+      e.hp = Math.min(e.maxHp, e.hp + (20 * vitScale) / HZ)
     }
 
     // 2. Medivac automatic biological healing beam
@@ -363,7 +503,7 @@ export class Sc2Combat {
       let patient: Actor | undefined
       let lowestRatio = 1
       for (const ally of this.world.actors) {
-        if (ally.team !== e.team || ally.hp <= 0 || ally.hp >= ally.maxHp || ally.garrisonId !== undefined || !inTerranHealingLayer(ally)) continue
+        if (!(this.world.rules ? this.world.isAlly(e.team,ally.team) : ally.team === e.team) || ally.hp <= 0 || ally.hp >= ally.maxHp || ally.garrisonId !== undefined || !inTerranHealingLayer(ally)) continue
         const attrs = this.targetAttributes(ally)
         if (!attrs.includes('Biological') || D[ally.kind].building) continue
         if (distance(e, ally) > 4.5 * SC2_SCALE) continue
@@ -371,9 +511,11 @@ export class Sc2Combat {
         if (ratio < lowestRatio) { lowestRatio = ratio; patient = ally }
       }
       if (patient) {
-        const heal = Math.min(patient.maxHp - patient.hp, 12.6 / HZ)
+        const healRate = 12.6 * scAbilScale
+        const hpPerMana = 3 * scAbilScale
+        const heal = Math.min(patient.maxHp - patient.hp, healRate / HZ)
         patient.hp += heal
-        e.energy = Math.max(0, e.energy - heal / 3)
+        e.energy = Math.max(0, e.energy - heal / hpPerMana)
         e.angle = detAtan2(patient.y - e.y, patient.x - e.x)
         if (this.world.tick % 4 === 0) this.world.emit('shot', e, patient, 'impact', 'heal')
       }
@@ -394,17 +536,18 @@ export class Sc2Combat {
         }
         if (victim) {
           e.abilityCds.set('sentinel_missile', 29 * HZ)
-          e.empRevealTicks = Math.max(e.empRevealTicks, 3 * HZ) // revealed while reloading if seen? In LotV Widow Mine reveals until Armory Drilling Claws!
+          e.empRevealTicks = Math.max(e.empRevealTicks, 3 * HZ)
           this.world.emit('shot', e, victim, 'explosive', 'missile', 1.75 * SC2_SCALE)
-          victim.accumulateDamage(125, 'explosive', 'blast')
-          this.world.emit('hit', victim, undefined, 'explosive')
+          directImpact(this.world,e,victim,125 * scAbilScale,'explosive','blast',true)
           this.notifyHurt(victim)
-          for (const other of this.world.actors) {
-            if (other === victim || other.team === 2 || other.hp <= 0 || D[other.kind].building || other.garrisonId !== undefined) continue
-            if (distance(victim, other) - D[other.kind].r <= 1.75 * SC2_SCALE) {
-              other.accumulateDamage(40, 'explosive', 'blast')
-              this.notifyHurt(other)
-            }
+          const splashTargets = this.world.actors.filter(other =>
+            other !== victim && other.team !== 2 && other.hp > 0 && !D[other.kind].building &&
+            other.garrisonId === undefined && distance(victim, other) - D[other.kind].r <= 1.75 * SC2_SCALE,
+          )
+          const aoeCap = ruleAoeFactor(splashTargets.length, this.world.rules)
+          for (const other of splashTargets) {
+            directImpact(this.world,e,other,40 * scAbilScale * aoeCap,'explosive','blast')
+            this.notifyHurt(other)
           }
         }
       }
@@ -420,8 +563,9 @@ export class Sc2Combat {
         e.lockTicks--
         e.angle = detAtan2(locked.y - e.y, locked.x - e.x)
         if (this.world.tick % 10 === 0) {
+          const streamScale = this.world.rules === 'warcraft' ? .65 : 1
           this.world.emit('shot', e, locked, 'explosive', 'missile')
-          locked.accumulateDamage(14, 'explosive', 'blast')
+          directImpact(this.world,e,locked,14 * streamScale,'explosive','blast')
           this.notifyHurt(locked)
         }
       }
@@ -431,7 +575,7 @@ export class Sc2Combat {
     if (e.kind === 'sc2_bunker' && e.ready && e.cargoIds.length > 0) {
       for (const cid of e.cargoIds) {
         const soldier = this.world.findAny(cid)
-        if (!soldier) continue
+        if (!soldier || (this.world.rules && this.world.heroes.disarmed(soldier))) continue
         if (this.world.sc2Data.stepGarrisoned(soldier, e)) continue
         soldier.x = e.x
         soldier.y = e.y
@@ -450,7 +594,8 @@ export class Sc2Combat {
           const yaw = nearFoe ? detAtan2(nearFoe.y - e.y, nearFoe.x - e.x) : null
           const dmg = soldier.firebat.step(1 / HZ, yaw)
           if (dmg > 0 && nearFoe) {
-            nearFoe.accumulateDamage(dmg, 'fire')
+            const flameScale = this.world.rules === 'warcraft' ? .65 : 1
+            directImpact(this.world,soldier,nearFoe,dmg * flameScale,'fire','fire')
             e.flash = 4
             this.notifyHurt(nearFoe)
           }
@@ -460,7 +605,7 @@ export class Sc2Combat {
         if (!target) continue
         const picked = this.pickWeapon(soldier, target)
         if (!picked || soldier.cooldown > 0) continue
-        const cdFactor = soldier.stimTicks > 0 ? 1 / 1.5 : 1
+        const cdFactor = 1 / this.attackRate(soldier)
         soldier.cooldown = Math.max(1, Math.round(picked.weapon.cd * cdFactor * HZ))
         e.flash = 4
         this.dealWeaponHit(soldier, e, picked.weapon, target)
@@ -469,10 +614,12 @@ export class Sc2Combat {
   }
 
   engage(e: Actor): void {
+    if (e.kind === 'wc3_otrb' && !e.cargoIds.length) return
     if (e.sc2Data) {
       this.world.sc2Data.weapons.engage(e)
       return
     }
+    if (this.world.rules && (this.timing.windingUp(e) || this.world.heroes.disarmed(e))) return
     // Custom Firebat-07 inside SC2 match!
     if (e.firebat) {
       return this.engageCustomFirebat(e)
@@ -481,14 +628,15 @@ export class Sc2Combat {
     const order = e.order
     const explicit = order?.action === 'attack'
     let target = explicit ? this.world.find(order.target) : undefined
-    if (explicit && (!target || target.id === e.id || !this.world.canTarget(e.team, target))) {
+    const tree = target && this.world.rules && canAttackTree(e,target,this.world.upgrades[e.team])
+    if (explicit && (!target || target.id === e.id || !(tree ? this.world.sees(e.team,target) : this.world.canTarget(e.team,target)))) {
       e.finish()
       return
     }
 
     // Patrol order pauses to fight nearby enemies, otherwise shuttles between origin and destination
     const patrolling = order?.action === 'patrol'
-    const pinned = order?.action === 'hold' || (!e.flying && D[e.kind].speed <= 0)
+    const pinned = order?.action === 'hold' || !e.mobile || (!e.flying && D[e.kind].speed <= 0)
     target ??= this.acquireSc2(e, e, 0, pinned)
 
     if (!target) {
@@ -515,13 +663,16 @@ export class Sc2Combat {
     }
 
     e.focus = target.id
-    const wRange = picked.weapon.range + this.extraRange(e)
+    const wRange = this.baseRange(e,picked.weapon) + this.extraRange(e)
     const minR = picked.weapon.minRange ?? 0
     const edge = distance(e, target) - D[target.kind].r
 
-    if (edge > wRange || (minR > 0 && edge < minR)) {
-      if (!pinned && edge > wRange) {
-        this.movement.go(e, target, D[target.kind].r + Math.max(12, wRange - 4), this.speedFactor(e))
+    const wallReach = meleeWallReach(e,target,specSingleMelee(picked.weapon))
+    const beyondRange = edge > wRange && !touchingWall(e,target,wallReach)
+    if (beyondRange || (minR > 0 && edge < minR)) {
+      if (!pinned && beyondRange) {
+        const approach = D[target.kind].r + Math.max(12,wRange-4)
+        this.movement.go(e,target,Math.max(approach,wallReach??0),this.speedFactor(e))
       }
       // Battlecruiser fires while moving if another target is in range, or chases until in range
       return
@@ -537,8 +688,13 @@ export class Sc2Combat {
     e.angle = detAtan2(target.y - e.y, target.x - e.x)
     const cdField = picked.airSlot ? 'cooldownAir' : 'cooldown'
     if (e[cdField] > 0) return
-    const cdFactor = e.stimTicks > 0 ? 1 / 1.5 : 1
-    e[cdField] = Math.max(1, Math.round(picked.weapon.cd * cdFactor * HZ))
+    const rate = this.attackRate(e)
+    const garrisonRate = e.kind === 'wc3_otrb' ? Math.max(1,e.cargoIds.length) : 1
+    e[cdField] = Math.max(1, Math.round(picked.weapon.cd * HZ / (rate * garrisonRate)))
+    if (this.world.rules && isWc3Kind(e.kind)) {
+      this.timing.start(e,target,picked.weapon as Wc3Weapon,rate)
+      return
+    }
     e.flash = 4
     this.dealWeaponHit(e, e, picked.weapon, target)
   }
@@ -587,14 +743,14 @@ export class Sc2Combat {
     }
     if (state.firing) e.angle = state.yaw
     if (damage <= 0) return
-    const lvlBonus = 1 + 0.12 * this.weaponLevel(e.team, 'infantry')
+    const lvlBonus = (1 + 0.12 * this.weaponLevel(e.team, 'infantry')) * (this.world.rules === 'warcraft' ? .65 : 1)
     for (const victim of this.world.actors) {
       const isForceAlly = explicit && target !== undefined && victim.id === target.id && victim.id !== e.id
       if ((!this.world.isEnemy(e.team, victim.team) && !isForceAlly) || victim.team === 2 || victim.hp <= 0 || victim.flying || victim.garrisonId !== undefined) continue
       if (!state.covers(victim.x - e.x, victim.y - e.y, D[victim.kind].r)) continue
       const prevDmg = victim.damage
       const totalVitals = victim.hp + victim.shields
-      victim.accumulateDamage(damage * lvlBonus, 'fire')
+      directImpact(this.world,e,victim,damage * lvlBonus,'fire','fire')
       if (this.world.isAlly(e.team, victim.team) && prevDmg < totalVitals && victim.damage >= totalVitals) {
         victim.noKillCredit = true
       }

@@ -1,3 +1,4 @@
+import {presentationRace, type NativeRace} from '../units/sc2-terran.ts'
 import {
   D,
   NEUTRAL_TEAM,
@@ -40,7 +41,7 @@ type AiSpeaker = {
   readonly isAlly: boolean
 }
 
-const ENEMY_GREETINGS: Record<Sc2Race, readonly string[]> = {
+const ENEMY_GREETINGS: Record<NativeRace, readonly string[]> = {
   terran: [
     'GL HF！战术雷达已上线，祝好运，指挥官。',
     '祝好运，指挥官。前线见真章。',
@@ -58,7 +59,7 @@ const ENEMY_GREETINGS: Record<Sc2Race, readonly string[]> = {
   ],
 }
 
-const ALLY_GREETINGS: Record<Sc2Race, readonly string[]> = {
+const ALLY_GREETINGS: Record<NativeRace, readonly string[]> = {
   terran: [
     'GL HF！友军通讯畅通，随时协同推进。',
     '收到，指挥官！我方防线与你并肩作战。',
@@ -73,7 +74,7 @@ const ALLY_GREETINGS: Record<Sc2Race, readonly string[]> = {
   ],
 }
 
-const CHEATED_GG_LINES: Record<Sc2Race, readonly string[]> = {
+const CHEATED_GG_LINES: Record<NativeRace, readonly string[]> = {
   terran: [
     'GG？指挥官，我雷达上可全是你敲秘籍的读数。',
     '好家伙，带神秘代码参战是吧……GG！',
@@ -88,7 +89,7 @@ const CHEATED_GG_LINES: Record<Sc2Race, readonly string[]> = {
   ],
 }
 
-const LOSING_GG_LINES: Record<Sc2Race, readonly string[]> = {
+const LOSING_GG_LINES: Record<NativeRace, readonly string[]> = {
   terran: [
     'GG WP！防线被彻底打穿了，指挥漂亮。',
     'GG，你这波兵力推进确实顶不住。',
@@ -103,7 +104,7 @@ const LOSING_GG_LINES: Record<Sc2Race, readonly string[]> = {
   ],
 }
 
-const NORMAL_GG_LINES: Record<Sc2Race, readonly string[]> = {
+const NORMAL_GG_LINES: Record<NativeRace, readonly string[]> = {
   terran: [
     'GG！打得痛快，随时奉陪下一局。',
     'GG WP，好局！',
@@ -118,7 +119,7 @@ const NORMAL_GG_LINES: Record<Sc2Race, readonly string[]> = {
   ],
 }
 
-const ALLY_TACTICAL_LINES: Record<Sc2Race, readonly string[]> = {
+const ALLY_TACTICAL_LINES: Record<NativeRace, readonly string[]> = {
   terran: [
     '收到！友军机动部队正在集结响应。',
     '明白，指挥官，随时留意小地图战术信号。',
@@ -133,7 +134,7 @@ const ALLY_TACTICAL_LINES: Record<Sc2Race, readonly string[]> = {
   ],
 }
 
-const ENEMY_BANTER_LINES: Record<Sc2Race, readonly string[]> = {
+const ENEMY_BANTER_LINES: Record<NativeRace, readonly string[]> = {
   terran: [
     '通讯信号正常，指挥官。有话不妨用火力说。',
     '别分心打字了，小心你的矿区！',
@@ -285,30 +286,30 @@ export function planSinglePlayerAiReply(args: {
     category = 'gg'
     cooldownSec = 10
     if (!speaker.isAlly && hasAnyActiveCheat(frame)) {
-      line = pickLine(CHEATED_GG_LINES[speaker.race], seed)
+      line = pickLine(CHEATED_GG_LINES[presentationRace(speaker.race)], seed)
     } else if (!speaker.isAlly && isAiHeavilyBehind(frame, speaker.team)) {
-      line = pickLine(LOSING_GG_LINES[speaker.race], seed)
+      line = pickLine(LOSING_GG_LINES[presentationRace(speaker.race)], seed)
     } else {
-      line = pickLine(NORMAL_GG_LINES[speaker.race], seed)
+      line = pickLine(NORMAL_GG_LINES[presentationRace(speaker.race)], seed)
     }
   } else if (isGreeting) {
     category = 'greeting'
     cooldownSec = 18
-    line = pickLine(speaker.isAlly ? ALLY_GREETINGS[speaker.race] : ENEMY_GREETINGS[speaker.race], seed)
+    line = pickLine(speaker.isAlly ? ALLY_GREETINGS[presentationRace(speaker.race)] : ENEMY_GREETINGS[presentationRace(speaker.race)], seed)
   } else if (isAllyTactical) {
     category = 'tactical'
     cooldownSec = 8
-    line = pickLine(ALLY_TACTICAL_LINES[speaker.race], seed)
+    line = pickLine(ALLY_TACTICAL_LINES[presentationRace(speaker.race)], seed)
   } else if (isBanter && !speaker.isAlly) {
     category = 'banter'
     cooldownSec = 15
-    line = pickLine(ENEMY_BANTER_LINES[speaker.race], seed)
+    line = pickLine(ENEMY_BANTER_LINES[presentationRace(speaker.race)], seed)
   } else if (scope === 'whisper') {
     category = 'whisper'
     cooldownSec = 8
     line = speaker.isAlly
-      ? pickLine(ALLY_TACTICAL_LINES[speaker.race], seed)
-      : pickLine(ENEMY_BANTER_LINES[speaker.race], seed)
+      ? pickLine(ALLY_TACTICAL_LINES[presentationRace(speaker.race)], seed)
+      : pickLine(ENEMY_BANTER_LINES[presentationRace(speaker.race)], seed)
   }
 
   if (!category || !line) return undefined

@@ -1,9 +1,13 @@
-import {MenuMusic, type MenuWeatherId} from './platform/bgm.ts'
+import {wc3ModelPacks, wc3WeaponPack} from './presentation/models/wc3/assets.ts'
+import {workCue,factionCue} from './presentation/models/wc3/faction-cues.ts'
+import {landingCues,warcraftCastCue,warcraftShotCue} from './presentation/models/wc3/weapon-cues.ts'
+import {MenuMusic, TAVERN_BGM_PACK, type MenuWeatherId} from './platform/bgm.ts'
 import type {BattleAudio, AmbienceWeatherId} from './platform/battle-audio.ts'
 import {MenuBattleAudio} from './platform/menu-battle-audio.ts'
 import {MenuDefenseMatch} from './platform/menu-defense-match.ts'
 import {MultiplayerClient} from './platform/multiplayer-client.ts'
 import {Sound} from './platform/sound.ts'
+import {priority as voicePriority} from './presentation/voice/events.ts'
 import type {ChatChannelScope, MultiplayerMatchStart} from './application/contracts.ts'
 import {raceTitle, skinForRoster} from './presentation/roster.ts'
 import {graphicsQuality} from './presentation/quality.ts'
@@ -24,7 +28,7 @@ import {
   type AuthoredUnitKey,
 } from './platform/asset-packs.ts'
 import type {
-  AiDebugAction, AiProfile, CampaignDifficulty, Entity, Frame, GmSceneCommand, HotkeyPreset, Kind, MapId, MatchSeatSpec, Pos,
+  AiDebugAction, AiProfile, CampaignDifficulty, Entity, Frame, GmSceneCommand, HotkeyPreset, Kind, MapId, MatchRules, MatchSeatSpec, Pos,
   DamageKind, DeathType, RosterMode, Scenario, SkinMode, VoiceLang,
   Sc2Race, DebugInfantry,
 } from './domain/shared.ts'
@@ -112,13 +116,13 @@ type BattleRuntime = {
 }
 
 async function boot() {
-  document.title = '星际争霸：灰潮回响 · StarCraft: Ashen Echoes'
   const visual = new URLSearchParams(location.search)
   if (visual.get('mode') === 'frontier-defense') {
-    const [{startFrontier}, {FrontierMatch}, frontier] = await Promise.all([
+    const [{startFrontier}, {FrontierMatch}, frontier, {BattleAudio}] = await Promise.all([
       import('./presentation/stage/frontier-runtime.mjs'),
       import('./platform/frontier-match.ts'),
       import('./domain/frontier-economy.ts'),
+      import('./platform/battle-audio.ts'),
     ])
     await startFrontier({
       arena: document.querySelector<HTMLCanvasElement>('#arena')!,
@@ -135,6 +139,8 @@ async function boot() {
       mapWidth: frontier.FRONTIER_MAP_WIDTH,
       mapHeight: frontier.FRONTIER_MAP_HEIGHT,
       createMatch: FrontierMatch.create,
+      music: new BattleAudio(chunkLoader, id => runtimeAssetLoader.hasFile(id)),
+      muted: visual.get('muted') === '1',
     })
     return
   }
@@ -186,7 +192,7 @@ async function boot() {
   const ensureBattleLoader = (): Promise<BattleLoaderOverlay> => {
     if (battleLoader) return Promise.resolve(battleLoader)
     battleLoaderJob ??= import('./presentation/ui/shared/battle-loader-overlay.ts').then(mod => {
-      battleLoader = new mod.BattleLoaderOverlay(document.body)
+      battleLoader = new mod.BattleLoaderOverlay(document.body, setMusicLoading)
       return battleLoader
     })
     return battleLoaderJob
@@ -207,7 +213,8 @@ async function boot() {
   let fullCacheActive = false
   let fullCachePct = 0
 
-  const mpClient = new MultiplayerClient()
+  const hasCrosscraftPacks = Boolean(wc3ModelPacks.wc3_hpea)
+  const mpClient = new MultiplayerClient(hasCrosscraftPacks)
   let activeMpStart: MultiplayerMatchStart | null = null
   let activeMpLayout: LocalData | null = null
   let pendingInviteRoom: string | null = visual.get('room')?.trim().toUpperCase() || null
@@ -252,10 +259,14 @@ async function boot() {
   let battleAudio: BattleAudio | undefined
   let battleAudioJob: Promise<BattleAudio> | undefined
   let battleAudioUnlocked = false
+  let musicLoading = false
+  let combatUntil = 0
+  let combatPulse = false
+  let advisorUntil = 0
   const ensureBattleAudio = (): Promise<BattleAudio> => {
     if (battleAudio) return Promise.resolve(battleAudio)
     battleAudioJob ??= import('./platform/battle-audio.ts').then(mod => {
-      const inst = new mod.BattleAudio(chunkLoader)
+      const inst = new mod.BattleAudio(chunkLoader, id => runtimeAssetLoader.hasFile(id))
       inst.mute(battle ? battle.session.muted : curMuted)
       inst.setHidden(document.hidden)
       if (battleAudioUnlocked) inst.unlock()
@@ -265,8 +276,11 @@ async function boot() {
     return battleAudioJob
   }
   const menuBattleAudio = new MenuBattleAudio(chunkLoader)
-  sound.onAdvisorSpeak = seconds => battleAudio?.duckMusic(seconds)
-  sound.outcomeHandler = win => (
+  sound.onAdvisorSpeak = seconds => {
+    advisorUntil = Math.max(advisorUntil, performance.now() + seconds * 1000)
+    battleAudio?.duckMusic(seconds)
+  }
+  sound.outcomeHandler = win => musicLoading || (
     battle?.session.scenario === 'sc2' && battleAudio
       ? battleAudio.playOutcomeStinger(battle.session.playerRace, win)
       : false
@@ -278,7 +292,17 @@ async function boot() {
     } else {
       lockTimer = window.setTimeout(() => uiManager?.patchState({bgmLocked: false}), 50)
     }
-  })
+  }, !visual.has('legacyMenu') && runtimeAssetLoader.hasFile(TAVERN_BGM_PACK))
+  function setMusicLoading(visible: boolean): void {
+    musicLoading = visible
+    bgm.setLoading(visible)
+    if (visible) {
+      combatUntil = advisorUntil = 0
+      combatPulse = false
+      battleAudio?.suspendBattlefield()
+      battle?.hud.campaignHud.setMusicPlayback(false)
+    }
+  }
   const unlock = () => {
     battleAudioUnlocked = true
     sound.unlock()
@@ -400,6 +424,7 @@ async function boot() {
     battleLoader?.hideStreamPill()
     firstFrameWaiters = []
     if (battle) {
+      battle.hud.campaignHud.setMusicPlayback(false)
       battle.desk.shelled = true
       battle.input.clear()
       battle.voices?.silence?.()
@@ -426,12 +451,12 @@ async function boot() {
       ? '多人联机 · 联机大厅与整备室'
       : isVersus
         ? '战备机库 · 三族阵营整备大厅'
-        : '星际争霸：灰潮回响'
+        : 'Craft Chronicles · 两界酒馆'
     const subtitle = isMp
       ? '正在返回联机房间整备室'
       : isVersus
         ? '正在切换至三族高模整备大厅'
-        : '正在切换至主界面双军态势'
+        : '正在返回酒馆大厅'
     const outTargets = isMp
       ? MULTIPLAYER_TARGETS
       : isVersus
@@ -443,8 +468,12 @@ async function boot() {
             'presentation/ui/shared/chrome.css',
             'presentation/ui/pages/main-menu/index.js',
             'presentation/ui/pages/main-menu/style.css',
-            'presentation/ui/pages/main-menu/scene/packs/faultline-03-diorama.js',
-            'presentation/stage/main-menu-defense.js',
+            'presentation/ui/pages/main-menu/tavern-page.css',
+            'presentation/ui/pages/main-menu/tavern-ui.css',
+            ...(visual.has('legacyMenu') ? [
+              'presentation/ui/pages/main-menu/scene/packs/faultline-03-diorama.js',
+              'presentation/stage/main-menu-defense.js',
+            ] : []),
           ]
 
     const outCached = await runtimeAssetLoader.isGroupLocalOrCached(outTargets)
@@ -492,7 +521,7 @@ async function boot() {
           ? '正在装载多人联机大厅界面…'
           : isVersus
             ? '正在装载战备机库与阵营高模资产…'
-            : '正在装载主界面与实时双军态势场景…'
+            : '正在装载酒馆界面与三维场景…'
         updateOutLoader({
           kind,
           title,
@@ -560,7 +589,7 @@ async function boot() {
           kind,
           title,
           subtitle,
-          phaseText: '正在初始化主界面双军半岛态势首帧…',
+          phaseText: '正在初始化酒馆首帧…',
           progressPct: 84,
         })
         await uiManager?.open('main-menu', {scenario: returnScenario, map: returnMap})
@@ -570,14 +599,14 @@ async function boot() {
             kind,
             title,
             subtitle,
-            phaseText: '主界面画面合成完毕…',
+            phaseText: '酒馆画面合成完毕…',
             progressPct: 97,
           })
           await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
         }
         window.clearTimeout(outShowTimer)
         if (loaderShown) {
-          await outLoader?.finishAndHide('指挥终端就绪', outCached)
+          await outLoader?.finishAndHide('酒馆就绪', outCached)
         }
         scheduleOutOfGamePrewarm(550)
       }
@@ -642,7 +671,35 @@ async function boot() {
     return hangarInitJob
   }
 
+  function describeLocalMap(data: LocalData) {
+    const warcraft = data.crosscraft?.source === 'warcraft'
+    const cells = warcraft ? 3 : 4
+    const sizeLabel = (data.columns ?? 512) / cells + '×' + (data.rows ?? 512) / cells
+    const ugc = data.crosscraft?.mode === 'ugc_scripted' ? data.crosscraft.ugc : undefined
+    if (ugc) {
+      const summary = [
+        sizeLabel,
+        '魔兽 UGC 脚本场景',
+        Object.keys(ugc.units).length + ' 单位',
+        Object.keys(ugc.items).length + ' 装备',
+        Object.keys(ugc.assets ?? {}).length + ' 随图资产',
+      ].join(' · ')
+      return {sizeLabel, summary}
+    }
+    const original = data.crosscraft?.originalStarts ?? data.starts.length
+    const summary = [
+      sizeLabel,
+      data.starts.length + (original > 8 ? ' 个可用出生点（原图 ' + original + '）' : ' 个出生点'),
+      data.minerals.length + (warcraft ? ' 棵树' : ' 处矿点'),
+      data.vents.length + (warcraft ? ' 座金矿' : ' 处气井'),
+    ].join(' · ')
+    return {sizeLabel, summary}
+  }
+
   async function inspectLocalFile(file: File) {
+    if (!hasCrosscraftPacks && /\.w3[mx]$/i.test(file.name)) {
+      throw Error('当前版本缺少 WC3 本地资源包，无法导入魔兽地图')
+    }
     const [{readLocalMap}, {makeLocalRegion}, {terrainIndex}] = await Promise.all([
       import('./platform/local-map.ts'),
       import('./domain/field-layout.ts'),
@@ -650,24 +707,19 @@ async function boot() {
     ])
     const data = await readLocalMap(file, terrainIndex)
     const region = makeLocalRegion(data)
+    const ugcTitle = data.crosscraft?.ugc?.mapName
     pendingLayout = data
-    pendingLocalName = file.name
-    const sizeLabel = (data.columns ?? 512) / 4 + '×' + (data.rows ?? 512) / 4
-    const summary = [
-      sizeLabel,
-      data.starts.length + ' 个出生点',
-      data.minerals.length + ' 处矿点',
-      data.vents.length + ' 处气井',
-    ].join(' · ')
+    pendingLocalName = ugcTitle || file.name
+    const {sizeLabel, summary} = describeLocalMap(data)
     const loaded = {
-      name: file.name,
+      name: ugcTitle ? `${ugcTitle} (${file.name})` : file.name,
       summary,
       region,
       sizeLabel,
       starts: data.starts.length,
       minerals: data.minerals.length,
       vents: data.vents.length,
-      era: ['荒原','太空平台','室内设施','熔岩','丛林','沙漠','冰原','暮光'][data.art?.era ?? -1] ?? '本地布局',
+      era: ['荒原','太空平台','室内设施','熔岩','丛林','沙漠','冰原','暮光'][region.art?.era ?? -1] ?? '本地布局',
       categoryLabel: '本地导入',
     }
     uiManager?.syncLocalMap(loaded)
@@ -729,7 +781,7 @@ async function boot() {
           {BattlefieldInput},
           {Hud},
           {sc2AttackActorForWeapon, sc2DataActorForKind},
-          {D, mapLayout, mapSize, hasRelief, viewerTeamOf},
+          {D, HZ, mapLayout, mapSize, hasRelief, viewerTeamOf},
         ] = await Promise.all([
           import('./application/production.ts'),
           import('./presentation/console.ts'),
@@ -779,6 +831,7 @@ async function boot() {
         const exhaust = createSound()
         sound.bindSc2Sfx(chunkLoader)
 
+        let snapshotAt=0
         function playAt(
           name: string,
           point: Pos,
@@ -786,6 +839,16 @@ async function boot() {
         ) {
           const {x, y, w, h} = stage.camera.bounds()
           if (point.x >= x && point.x <= x + w && point.y >= y && point.y <= y + h) {
+            // A live frame interpolates from tick - 1. Schedule its WC
+            // launch/impact on that same boundary, discounting older events
+            // in a batched frame and time already spent processing it.
+            if(name.startsWith('wc3:') && opts?.delay==null && 'type' in point &&
+                ['shot','hit','spell','blast'].includes(String(point.type)) && 'tick' in point &&
+                typeof point.tick==='number' && session?.frame){
+              const remaining=(point.tick+1-session.frame.tick)/(HZ*Math.max(.5,session.speed||1))
+              const delay=remaining-(performance.now()-snapshotAt)*.001
+              if(delay>0)opts={...opts,delay:Math.min(.1,delay)}
+            }
             sound.play(name, (point.x - x) * 2 / w - 1, opts)
           }
         }
@@ -793,26 +856,44 @@ async function boot() {
         let session: any
         let desk: any
         let input: any
+        let wcAudioRequested=false
         let awaitingMarauder = false
+        let lastCampaignCamSeq = -1
         let labArrival: 'tree' | 'shift' | 'preview' = nightPreview ? 'preview' : 'tree'
 
         function accept(frame: Frame, now = performance.now()) {
+          snapshotAt=now
           const fresh = desk.accept(frame)
           const selfTeam = viewerTeamOf(frame)
-          if (fresh) { closePreviewView(); input.clear(); stage.camera.reset(); sound.resetWeatherAlert() }
+          if (fresh) { closePreviewView(); input.clear(); stage.camera.reset(); sound.resetWeatherAlert(); lastCampaignCamSeq = -1 }
           session.accept(frame)
+          if (frame.rules && wc3WeaponPack && (fresh || !frame.tick || !wcAudioRequested)) {
+            wcAudioRequested=true
+            void sound.prepareWarcraftSounds(wc3WeaponPack)
+          }else if(!frame.rules)wcAudioRequested=false
           stage.accept(frame, now, session.running ? playAt : undefined)
           if (fresh) {
+            const home = frame.rules && frame.entities.find(e=>e.team===selfTeam &&
+              ['wc3_unpl','wc3_etol','wc3_htow','wc3_ogre'].includes(e.kind))
+            const miners = home && frame.entities.filter(e=>e.team===selfTeam && e.order==='harvest')
+            const firstMine = miners && frame.entities.find(e=>e.team===selfTeam && (e.kind==='wc3_ugol'||e.kind==='wc3_egol'))
+            const work = firstMine || (miners && miners[0])
             const focusFoundry = foundryArrival && frame.map === 'storm' && !match.isRemote
             foundryArrival = false
             if (focusFoundry) previewView = new NightPreview(stage, true)
             stage.beginMapAppearance(startsWhitebox(frame.map ?? 'training'), focusFoundry ? 'road' : requestedStyle, previewWeather, focusFoundry)
-            if (frame.map === 'lab') {
+            if (frame.campaign?.camera) {
+              lastCampaignCamSeq = frame.campaign.camera.seq
+              stage.camera.look(frame.campaign.camera)
+            } else if (frame.map === 'lab') {
               // Select the requested site before the first battlefield shader warmup.
               if (labArrival === 'preview' && !match.isRemote) previewView = new NightPreview(stage)
               stage.focusLab(labArrival === 'preview' ? 'shift' : labArrival)
               labArrival = 'tree'
               stage.controls?.refresh()
+            } else if (home && work) {
+              // Keep the town, the workers and the initial ghoul together.
+              stage.camera.look({x:home.x+(work.x-home.x)*.43,y:home.y+(work.y-home.y)*.43})
             } else if (frame.viewerTeam !== undefined) {
               const myBase = frame.entities.find(e => e.team === selfTeam && D[e.kind]?.building)
                 ?? frame.entities.find(e => e.team === selfTeam)
@@ -823,6 +904,9 @@ async function boot() {
               if (frame.map === 'coastal') stage.camera.look(mapLayout('coastal').homes[0])
               if (hasRelief(frame.map)) stage.focusStorm('base')
             }
+          } else if (frame.campaign?.camera && frame.campaign.camera.seq !== lastCampaignCamSeq) {
+            lastCampaignCamSeq = frame.campaign.camera.seq
+            stage.camera.look(frame.campaign.camera)
           }
           if (fresh && frame.map === initialMap && frame.map !== 'training' && visual.get('overview') === '1') stage.overview()
           // Use the opening squad for the radio preview without spawning a unit.
@@ -862,10 +946,44 @@ async function boot() {
             }
           }
           sound.syncRifleShooters(frame.entities, session.running && !session.muted)
+          // Hold the music down across successive shots. Off-screen fights
+          // must not make the score pump while the player is at their base.
+          if (session.running && !musicLoading && !desk.shelled && frame.fx.length) {
+            const view = stage.camera.bounds()
+            if (frame.fx.some(fx =>
+              (fx.type === 'shot' || fx.type === 'blast' || fx.type === 'hit' || fx.type === 'hurt') &&
+              fx.x >= view.x && fx.x <= view.x + view.w && fx.y >= view.y && fx.y <= view.y + view.h)) {
+              combatUntil = performance.now() + 650
+              combatPulse = true
+            }
+          }
+          const wcLandings=frame.rules && frame.fx.length ? landingCues(frame.fx) : undefined
           for (const event of frame.fx) {
             if (event.type === 'ambush') continue
+            if (event.type==='blast' && wc3WeaponPack && event.subject && wcLandings?.has(event.subject.id)) continue
+            if(event.wcRace && (event.type==='ready'||event.type==='mine')){
+              if(!session.running || session.muted)continue
+              const own=event.team===selfTeam
+              if(!own && (event.type==='ready' && !event.style?.startsWith('wc_build_')))continue
+              const unit=event.readyUnitId==null?undefined:frame.entities.find(e=>e.id===event.readyUnitId)?.kind
+              const cue=workCue(event,unit)
+              if(cue){
+                if(own && (event.style==='wc_build_end'||event.style==='wc_upgrade'||event.readyUnitId!=null))sound.play(cue)
+                else playAt(cue,event)
+              }
+              continue
+            }
+            if(event.type==='blast' && event.subject?.kind.startsWith('wc3_')){
+              // UnitVoice owns the actor's death line. Do not stack a Terran
+              // explosion on each corpse. Buildings use a local collapse cue.
+              if(event.wcRace && D[event.subject.kind].building && session.running && !session.muted){
+                const cue=factionCue(event.wcRace,'collapse')
+                if(cue)playAt(cue,event)
+              }
+              continue
+            }
             if (event.type === 'hurt') {
-              if (event.cause === 'fire') playAt('sc2:firebat_attack_impact', event)
+              if (event.cause === 'fire' && !event.wcRace) playAt('sc2:firebat_attack_impact', event)
               continue
             }
             if (event.type === 'blast' && event.subject?.kind === 'firebat') {
@@ -885,6 +1003,37 @@ async function boot() {
                 continue
               }
               playAt('sc2:explode', event)
+              continue
+            }
+            if (event.type==='spell' && wc3WeaponPack && frame.rules) {
+              const cue=warcraftCastCue(event)
+              if(cue && session.running && !session.muted){
+                const at=event.phase==='hit' && event.tx!=null && event.ty!=null ? {...event,x:event.tx,y:event.ty} : event
+                playAt('wc3:'+cue,at)
+              }
+              continue
+            }
+            if (event.type === 'shot' && wc3WeaponPack && frame.rules) {
+              const cue = warcraftShotCue(event, event.sourceKind==='wc3_Edem' ?
+                stage.actors.weaponClip(event.shooterId) : undefined)
+              if (cue) {
+                if (session.running && !session.muted) {
+                  playAt('wc3:'+cue,event)
+                  if (event.sourceKind==='wc3_Edem' && event.weaponSlot!==2) {
+                    playAt(cue==='blade2'?'wc3:edem2':'wc3:edem1',event)
+                  }
+                }
+                continue
+              }
+            }
+            if (event.type==='shot' && event.sourceKind?.startsWith('wc3_')) continue
+            if (event.type==='shot' && !event.sourceKind && event.style?.startsWith('wc_')) {
+              // Safe styles survive projection but no longer identify an
+              // actor. Do not synthesize a generic gunshot for an unknown cue.
+              const sample = event.style==='wc_bullet'?'gauss':event.style==='wc_rocket'?'missile':
+                event.style.startsWith('wc_arrow')?'wc_arrow':event.style==='wc_blight'?'wc_blight':
+                event.style==='wc_artillery'||event.style==='wc_lob'?'wc_lob':undefined
+              if(sample && session.running && !session.muted)playAt('sc2:'+sample,event)
               continue
             }
             if (event.type === 'shot' && event.anvilSide) {
@@ -1073,6 +1222,7 @@ async function boot() {
             if (id === 'camp-load') { match.loadCheckpoint(); return }
             if (id.startsWith('camp-merc:')) { match.callMercenary(id.slice('camp-merc:'.length)); return }
             if (id === 'campaign-lobby') {
+              hud.campaignHud.setMusicPlayback(false)
               activeCampaignMissionId = ''
               match.clearCampaign?.()
               desk.shelled = true
@@ -1100,7 +1250,14 @@ async function boot() {
         desk.onCloseCheatBar = () => hud.closeCheatBar()
         desk.navigate = (target: string) => {
           const isRemote = Boolean(battle?.match.isRemote)
+          const launch = uiManager?.sharedState.tavernLaunch
+          // Normal multiplayer settlement keeps the server room and its seats.
+          // When the player came through the tavern, return to that table.
+          const returnToTable = target === 'versus' && isRemote &&
+            (launch === 'room' || launch === 'match') &&
+            !mpClient.snapshot.inMatch && !!mpClient.snapshot.room
           const pageId: 'main-menu' | 'versus' | 'multiplayer' =
+            returnToTable ? 'main-menu' :
             target === 'multiplayer' || (target === 'versus' && isRemote)
               ? 'multiplayer'
               : target === 'versus'
@@ -1114,7 +1271,19 @@ async function boot() {
           async (map: MapId, site: 'tree' | 'shift' = 'tree') => {
             labArrival = site
             try {
-              await preloadAndStartMatch(map, session.scenario, false, '', session.rosterMode, session.playerRace, session.aiRace, session.aiProfile, false)
+              const scriptedUgc = map === 'local' && pendingLayout?.crosscraft?.mode === 'ugc_scripted'
+              const native = map === 'local' && pendingLayout?.crosscraft?.source === 'warcraft'
+              const rules = map === 'lab' ? undefined : session.frame?.rules ?? (native ? 'starcraft' : undefined)
+              const seats = session.exerciseSeats(rules)
+              if (seats && !scriptedUgc) {
+                const layout = map === 'local' ? undefined : mapLayout(map)
+                const capacity = layout ? layout.starts.length || layout.homes.length : pendingLayout?.starts.length
+                if (capacity !== undefined && seats.length > capacity) {
+                  throw Error('地图的出生点少于当前参战席位，请在整备页调整人数')
+                }
+              }
+              await preloadAndStartMatch(map, rules ? 'sc2' : session.scenario, scriptedUgc, '', session.rosterMode,
+                session.playerRace, session.aiRace, session.aiProfile, false, false, seats)
             } catch (error) {
               labArrival = 'tree'
               throw error
@@ -1127,6 +1296,7 @@ async function boot() {
               skinMode: session.skinMode,
               voiceLang: session.voiceLang,
               scenario: session.scenario,
+              rules: session.frame?.rules,
               rosterMode: session.rosterMode,
               playerRace: session.playerRace,
               aiRace: session.aiRace,
@@ -1149,9 +1319,15 @@ async function boot() {
               rosterMode: RosterMode,
               playerRace: Sc2Race = session.playerRace,
               aiChoice: Sc2Race | 'none' = session.aiRace,
+              rules?: MatchRules,
             ) => {
               const nextAiProfile: AiProfile = aiChoice === 'none' ? 'none' : 'full'
               const nextAiRace: Sc2Race = aiChoice === 'none' ? session.aiRace : aiChoice
+              const requiresRules = playerRace.startsWith('wc_') || nextAiRace.startsWith('wc_') ||
+                (session.mapId === 'local' && activeLayout?.crosscraft?.source === 'warcraft')
+              if (requiresRules && !rules) rules = 'starcraft'
+              if (rules) scenario = 'sc2'
+              const seats = session.exerciseSeats(rules, playerRace, nextAiRace, nextAiProfile, rosterMode)
               const nextSkin: SkinMode = scenario === 'sc2' && rosterMode === 'sc2' ? 'sc2' : 'custom'
               curSkin = nextSkin
               curScenario = scenario
@@ -1160,7 +1336,7 @@ async function boot() {
               curAiRace = nextAiRace
               curAiProfile = nextAiProfile
               if (session.mapId === 'local' && activeLayout) {
-                await match.prepareLocal(activeLayout, scenario, rosterMode, playerRace, nextAiRace, nextAiProfile)
+                await match.prepareLocal(activeLayout, scenario, rosterMode, playerRace, nextAiRace, nextAiProfile, seats)
               }
               stage.setSkinMode(nextSkin)
               session.setSkinMode(nextSkin)
@@ -1170,7 +1346,7 @@ async function boot() {
               session.playerRace = playerRace
               session.aiRace = nextAiRace
               session.aiProfile = nextAiProfile
-              session.applyRosterMode(rosterMode, scenario)
+              session.reset(scenario, session.mapId, rosterMode, false, playerRace, nextAiRace, nextAiProfile, seats)
             },
           },
           (team: 0 | 1, kind?: Kind, count?: number) => {
@@ -1248,6 +1424,26 @@ async function boot() {
             project: (x: number, y: number, h = 0) => stage.camera.project(x, y, h),
             environment: () => stage.environmentSnapshot(),
             step: (ticks: number) => match.step(ticks),
+            // Local manual-clock playtests use the same selection, command
+            // card and targeting paths as the mouse. No simulation access.
+            select: (ids:number[]) => {
+              if (!session.ready || match.isRemote) return
+              const own:Entity[]=session.frame.entities.filter((e:Entity)=>e.team===session.viewerTeam && !e.unselectable)
+              session.choose(ids.map(id=>own.find(e=>e.id===id)).filter((e):e is Entity=>!!e))
+            },
+            focus: (p:Pos) => {
+              if (!match.isRemote && Number.isFinite(p.x) && Number.isFinite(p.y)) session.map(p,false,false)
+            },
+            action: (id:string,shift=false) => {
+              if (match.isRemote || !session.ready || !desk.view(input.cursor).actions.some((c:{id:string})=>c.id===id)) return false
+              desk.use(id,shift)
+              return true
+            },
+            target: (p:Pos,id?:number,right=false,append=false) => {
+              if (match.isRemote || !session.ready || !Number.isFinite(p.x) || !Number.isFinite(p.y)) return
+              const hit=session.frame.entities.find((e:Entity)=>e.id===id)
+              if (id===undefined || hit) session.target(p,right,append,hit)
+            },
           }})
         }
 
@@ -1309,13 +1505,28 @@ async function boot() {
       activeMpLayout = null
       rt.match.useLocal()
       rt.match.clearCampaign?.()
-      if (!selected) return
+      const {wc3UgcAssets} = await import('./presentation/wc3-ugc/asset-pool.ts')
+      if (!selected) {
+        wc3UgcAssets.clear()
+        return
+      }
+      wc3UgcAssets.install(selected.crosscraft?.ugc?.assets)
       const [{makeLocalRegion}, {installLocalRegion}] = await Promise.all([
         import('./domain/field-layout.ts'),
         import('./domain/shared.ts'),
       ])
       const region = makeLocalRegion(selected)
-      const {art: _art, ...physics} = selected
+      await rt.stage.prepareMapArt(region)
+      const {art: _art, ...rest} = selected
+      const physics = rest.crosscraft?.ugc
+        ? {
+            ...rest,
+            crosscraft: {
+              ...rest.crosscraft,
+              ugc: {...rest.crosscraft.ugc, assets: undefined},
+            },
+          }
+        : rest
       await rt.match.prepareLocal(physics, scenario, rosterMode, playerRace, aiRace, aiProfile, seats)
       installLocalRegion(region)
       activeLayout = physics
@@ -1517,7 +1728,8 @@ async function boot() {
         ensureBattleRuntime(initialAuthored, plan.races, plan.playableSc2ModelKeys, mapStartsWhitebox),
         whenV19FoundryReady(),
         Promise.race([
-          sound.prepareBattlePacks(plan.playableTargets),
+          Promise.all([sound.prepareBattlePacks(plan.playableTargets),
+            sound.prepareWarcraftSounds(plan.races.some(race=>race.startsWith('wc_')) ? wc3WeaponPack : undefined)]),
           new Promise<void>(resolve => window.setTimeout(resolve, alreadyLocal ? 80 : 400)),
         ]),
       ])
@@ -1777,7 +1989,8 @@ async function boot() {
         ensureBattleRuntime(initialAuthored, plan.races, plan.playableSc2ModelKeys, mapStartsWhitebox),
         whenV19FoundryReady(),
         Promise.race([
-          sound.prepareBattlePacks(plan.playableTargets),
+          Promise.all([sound.prepareBattlePacks(plan.playableTargets),
+            sound.prepareWarcraftSounds(plan.races.some(race=>race.startsWith('wc_')) ? wc3WeaponPack : undefined)]),
           new Promise<void>(resolve => window.setTimeout(resolve, alreadyLocal ? 80 : 350)),
         ]),
       ])
@@ -1799,6 +2012,7 @@ async function boot() {
         }
         if (region) {
           const {installLocalRegion} = await import('./domain/shared.ts')
+          await rt.stage.prepareMapArt(region)
           installLocalRegion(region)
         }
       }
@@ -2147,6 +2361,8 @@ async function boot() {
       ? reqMenuWeather
       : undefined
 
+  // The local avatar has no match entity. Never stop a live unit's radio.
+  const tavernSpeaker = -1
   const cueMap: Record<UISoundCue, string> = {
     click: 'click',
     error: 'error',
@@ -2190,6 +2406,7 @@ async function boot() {
             map: opts?.map,
             ...(customLayout ? {customLayout} : {}),
             scenario: opts?.scenario,
+            rules: opts?.rules,
             rosterMode: opts?.rosterMode,
             race: opts?.race,
             ...(opts?.password !== undefined ? {password: opts.password} : {}),
@@ -2214,6 +2431,7 @@ async function boot() {
             map: patch.map,
             ...(customLayout !== undefined ? {customLayout} : {}),
             scenario: patch.scenario,
+            rules: patch.rules,
             rosterMode: patch.rosterMode,
             ...(patch.password !== undefined ? {password: patch.password} : {}),
             ...(patch.isPrivate !== undefined ? {isPrivate: patch.isPrivate} : {}),
@@ -2240,13 +2458,7 @@ async function boot() {
           pendingLayout = data
           const title = mpClient.snapshot.room?.map.title || '联机自定义地图'
           pendingLocalName = title
-          const sizeLabel = (data.columns ?? 512) / 4 + '×' + (data.rows ?? 512) / 4
-          const summary = [
-            sizeLabel,
-            data.starts.length + ' 个出生点',
-            data.minerals.length + ' 处矿点',
-            data.vents.length + ' 处气井',
-          ].join(' · ')
+          const {sizeLabel, summary} = describeLocalMap(data)
           const loaded = {
             name: title,
             summary,
@@ -2274,6 +2486,7 @@ async function boot() {
             map: opts?.map,
             ...(customLayout ? {customLayout} : {}),
             scenario: opts?.scenario,
+            rules: opts?.rules,
             rosterMode: opts?.rosterMode,
             race: opts?.race,
             fillCpu: opts?.fillCpu,
@@ -2433,6 +2646,10 @@ async function boot() {
         menuBattleAudio.mute(curMuted)
       },
       isMuted: () => battle ? battle.session.muted : curMuted,
+      tavernVoice: {
+        play: clip => sound.voice.play(tavernSpeaker, clip, voicePriority.move),
+        stop: () => sound.voice.stop(tavernSpeaker),
+      },
       playSound: (cue: UISoundCue) => sound.play(cueMap[cue]),
       renderBattleHud: (view, dt) => battle?.hud.render(view, manual ? undefined : dt),
       setBattleHudVisible: visible => { hudHost.hidden = !visible },
@@ -2487,6 +2704,7 @@ async function boot() {
           menuBattleAudio.mute(battle.session.muted)
           if (isOutOfGame) {
             sound.stopWeatherAlert()
+            battle.hud.campaignHud.setMusicPlayback(false)
             battleAudio?.suspendBattlefield()
           }
           battle.stage.setOutOfGame(isOutOfGame)
@@ -2507,9 +2725,9 @@ async function boot() {
           runtimeAssetLoader.setBackgroundPrefetchPaused(true)
         }
       },
-      syncMenuMusic: (weather, outOfGame, onMainMenu) => {
+      syncMenuMusic: (weather, outOfGame, onMainMenu, tavern) => {
         bgm.mute(battle ? battle.session.muted : curMuted)
-        bgm.sync(weather, outOfGame, onMainMenu)
+        bgm.sync(weather, outOfGame, onMainMenu, tavern)
       },
       syncMenuBattleAudio: frame => {
         menuBattleAudio.mute(battle ? battle.session.muted : curMuted)
@@ -2518,7 +2736,7 @@ async function boot() {
       emitMenuBattleCue: (kind, pan) => {
         menuBattleAudio.emitCue(kind, pan)
       },
-      createMenuDefenseSession: handlers => MenuDefenseMatch.create(handlers),
+      createMenuDefenseSession: (handlers, attackFaction) => MenuDefenseMatch.create(handlers, attackFaction),
     },
   })
 
@@ -2526,6 +2744,7 @@ async function boot() {
   // the first render loop is registered.
   let last = performance.now()
   if (openMenu) {
+    bgm.setLoading(true)
     // Open Main Menu (or Multiplayer Lobby directly when arriving via a ?room=CODE invite link)
     const bootPage: UIPageId = pendingInviteRoom ? 'multiplayer' : 'main-menu'
     if (pendingInviteRoom) {
@@ -2539,6 +2758,7 @@ async function boot() {
       whenV19PlatesReady(),
     ])
     loading.hidden = true
+    bgm.setLoading(false)
     void runtimeAssetLoader.initCache()
     void uiManager.whenCurrentPageSceneReady()
       .catch(() => {})
@@ -2579,6 +2799,7 @@ async function boot() {
   const onVisibility = () => {
     silence()
     bgm.setHidden(document.hidden)
+    if (document.hidden) battle?.hud.campaignHud.setMusicPlayback(false)
     battleAudio?.setHidden(document.hidden)
     menuBattleAudio.setHidden(document.hidden)
   }
@@ -2655,7 +2876,7 @@ async function boot() {
       }
       sound.updateFirebats(firebatsScratch, liveAudio, v.view)
       battle.exhaust.update(firebatsScratch, !liveAudio, battle.stage.ventTail)
-      if (!manual) {
+      if (!manual && !musicLoading) {
         const envInst = battle.stage.environment
         const envState = battle.stage.environmentFrameSettings?.() ?? envInst?.state?.snapshot?.() ?? battle.stage.failedEnvironment
         const rawWeather = envState?.weatherVisible === false ? 'clear' : envState?.weather
@@ -2663,12 +2884,20 @@ async function boot() {
           rawWeather === 'rain' || rawWeather === 'snow' || rawWeather === 'wind' || rawWeather === 'sand'
             ? rawWeather
             : 'clear'
+        const combat = now < combatUntil
+        const paused = Boolean(battle.session.modal && battle.session.modal !== 'end')
+        battle.hud.campaignHud.setMusicPlayback(
+          Boolean(v.frame.campaign && battle.session.playing && !document.hidden && !battle.session.muted),
+          combat || paused || now < advisorUntil || !!v.frame.campaign?.transmission,
+        )
         battleAudio?.update(now, {
           scenario: battle.session.scenario,
           playerRace: battle.session.playerRace,
+          combat: combatPulse,
+          campaignMusic: battle.hud.campaignHud.hasMusic,
           tick: v.frame.tick,
           playing: battle.session.playing,
-          paused: Boolean(battle.session.modal && battle.session.modal !== 'end'),
+          paused,
           muted: battle.session.muted,
           winner: v.frame.winner,
           entities: v.frame.entities,
@@ -2681,6 +2910,7 @@ async function boot() {
             creepActive: Boolean(battle.stage.creepActive ?? envInst?.creepActive),
           },
         })
+        combatPulse = false
       }
       loading.hidden = true
     }

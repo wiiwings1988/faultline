@@ -97,6 +97,12 @@ function closeBitmapLike(bmp: unknown): void {
   }
 }
 
+// A model owns its preview image. Decoded HD images can outlive the scene
+// and are still needed by the tavern when returning from the campaign page.
+export function closeUnsharedBitmap(bmp: unknown): void {
+  if (bmp && typeof bmp === 'object' && !sharedBitmaps.has(bmp)) closeBitmapLike(bmp)
+}
+
 export function purgeHdTextureCache(): void {
   cacheGeneration++
   for (const bmp of hdBitmapCache.values()) {
@@ -463,9 +469,7 @@ export function pumpHdTextureSwaps(
     tex.needsUpdate = true
     try { renderer.initTexture?.(tex) } catch {}
 
-    if (prevData && prevData !== (bitmap as unknown) && !sharedBitmaps.has(prevData as object) && typeof prevData.close === 'function') {
-      try { prevData.close() } catch {}
-    }
+    if (prevData !== bitmap) closeUnsharedBitmap(prevData)
     onDone?.()
     uploaded++
   }

@@ -191,7 +191,7 @@ export class RadioPortraits {
     this.canvas.addEventListener('webglcontextrestored', this.restored)
   }
 
-  async request(key, race) {
+  async request(key, race, provider) {
     this.pending.add(key)
     try {
       if (!this.renderer) {
@@ -200,20 +200,37 @@ export class RadioPortraits {
         this.renderer.toneMapping = T.ACESFilmicToneMapping
         this.renderer.toneMappingExposure = 1.14
       }
-      const bytes = await this.loader.loadBinary('presentation/sc2/packs/radio-' + key + '.js')
-      if (this.current?.key !== key) return
-      const data = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
-        ? bytes.buffer : bytes.slice().buffer
-      const asset = await new GLTFLoader().parseAsync(data, '')
+      let asset
+      if (provider) {
+        asset = await provider.load(this.loader,key)
+      } else {
+        const bytes = await this.loader.loadBinary('presentation/sc2/packs/radio-' + key + '.js')
+        if (this.current?.key !== key) return
+        const data = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+          ? bytes.buffer : bytes.slice().buffer
+        asset = await new GLTFLoader().parseAsync(data, '')
+      }
+      const discard = () => provider ? provider.release(asset) : release(asset.scene)
       if (this.current?.key !== key) {
-        release(asset.scene)
+        discard()
         return
       }
       try {
-        this.cache.set(key, createPortrait(asset, race, key, this.ibl))
+        const actor = provider ? provider.create(asset, this.ibl) : createPortrait(asset, race, key, this.ibl)
+        actor.provider = provider
+        this.cache.set(key, actor)
       } catch (error) {
-        release(asset.scene)
+        discard()
         throw error
+      }
+      // Keep heavy LOD0 head textures bounded even when cycling armies.
+      if (provider) {
+        const matching = [...this.cache.entries()].filter(([,a]) => a.provider === provider)
+        if (matching.length > provider.limit) {
+          const [oldest,actor] = matching[0]
+          actor.dispose()
+          this.cache.delete(oldest)
+        }
       }
       if (this.cache.size > 24) {
         const oldest = this.cache.keys().next().value
@@ -238,7 +255,7 @@ export class RadioPortraits {
     if (!actor) {
       // One slow request must not block the next selected unit. Avoid a
       // backlog of decodes if the player cycles several groups quickly.
-      if (this.pending.size < 2 && !this.pending.has(key)) void this.request(key, race)
+      if (this.pending.size < 2 && !this.pending.has(key)) void this.request(key, race, state.provider)
       return
     }
     // Portrait clips are authored at ~30 fps; throttling the secondary WebGL2 context to 30 Hz
@@ -253,7 +270,7 @@ export class RadioPortraits {
     this.lastSpeaking = speaking
     try {
       this.receiver.present(this.renderer, state, () =>
-        actor.paint(this.renderer, time, id, team, speaking, state.visor, state.poseTime))
+        actor.paint(this.renderer, time, id, team, speaking, state.visor, state.poseTime, state))
       if (this.canvas.hidden) this.canvas.hidden = false
     } catch (error) {
       this.failed = key
@@ -267,7 +284,7 @@ export class RadioPortraits {
     if (!state || state.key !== this.current?.key) this.receiver.clear()
     const changed = state?.key !== this.current?.key || state?.id !== this.current?.id ||
       state?.label !== this.current?.label || state?.visor !== this.current?.visor ||
-      state?.team !== this.current?.team
+      state?.team !== this.current?.team || state?.form !== this.current?.form || state?.race !== this.current?.race
     this.current = state
     if (changed) {
       this.failed = this.lastFrame = undefined

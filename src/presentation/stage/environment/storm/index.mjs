@@ -36,7 +36,8 @@ export class StormTerrain {
     this.seaLevel=this.ground.seaLevel
     this.pad=landingPadGeometry()
     this.metal=wetDeck(new T.MeshStandardMaterial({vertexColors:true,roughness:.71,metalness:.32,side:T.DoubleSide}),this.uniforms)
-    for(const site of region.layout.starts){
+    const pads = region.crosscraft?.source === 'warcraft' ? [] : region.layout.starts
+    for(const site of pads){
       const mesh=new T.Mesh(this.pad,this.metal)
       mesh.name='storm.apron.'+site.id
       mesh.position.set(site.x,region.heightAt(site.x,site.y)+.08,site.y)

@@ -1,7 +1,8 @@
+import {presentationRace} from '../../../units/sc2-terran.ts'
 import cursorAtlasUrl from '../../../../assets/ui/v19/cursors-hd-atlas.png'
 import {
   D,
-  canMedicHeal,
+  canMedicHeal, canRepairKind, matchesAbilityProfile,
   isGasExtractorKind,
   siteAllowed,
   type Entity,
@@ -12,8 +13,6 @@ import {
 } from '../../../domain/shared.ts'
 import {
   SC2_ABILITIES,
-  SC2_TERRAN_STATS,
-  isSc2Kind,
   isSc2WorkerKind,
 } from '../../../units/sc2-terran.ts'
 
@@ -105,7 +104,7 @@ const SLOTS: Record<CursorKey, CursorSlot> = (() => {
   ]
   for (const {race, row} of races) {
     SCROLL_DIRS.forEach((s, col) => {
-      base[`scroll-${s.dir}-${race}`] = {col, row, hx: s.hx, hy: s.hy, fallback: s.fallback}
+      base[`scroll-${s.dir}-${presentationRace(race)}`] = {col, row, hx: s.hx, hy: s.hy, fallback: s.fallback}
     })
   }
   return base as Record<CursorKey, CursorSlot>
@@ -153,10 +152,10 @@ function publishRootVars(): void {
 function applyRaceRootVars(race: Sc2Race): void {
   if (typeof document === 'undefined') return
   const rootStyle = document.documentElement.style
-  rootStyle.setProperty('--sc-cursor-arrow', getCursorCss(`arrow-${race}`))
-  rootStyle.setProperty('--sc-cursor-hand', getCursorCss(`hyperlink-${race}`))
+  rootStyle.setProperty('--sc-cursor-arrow', getCursorCss(`arrow-${presentationRace(race)}`))
+  rootStyle.setProperty('--sc-cursor-hand', getCursorCss(`hyperlink-${presentationRace(race)}`))
   rootStyle.setProperty('--sc-cursor-grip-open', getCursorCss('grip-open-terran'))
-  rootStyle.setProperty('--sc-cursor-grip-closed', getCursorCss(`grip-closed-${race}`))
+  rootStyle.setProperty('--sc-cursor-grip-closed', getCursorCss(`grip-closed-${presentationRace(race)}`))
   rootStyle.setProperty('--sc-cursor-target-neutral', getCursorCss('target-neutral'))
   rootStyle.setProperty('--sc-cursor-target-enemy', getCursorCss('target-enemy'))
   rootStyle.setProperty('--sc-cursor-ibeam', getCursorCss('ibeam'))
@@ -250,7 +249,7 @@ export function setEdgeScrollCursor(race: Sc2Race, dx: number, dy: number): void
     delete html.dataset.edgeScroll
     return
   }
-  html.style.setProperty('--sc-cursor-edge-scroll', getCursorCss(`scroll-${dir}-${race}`))
+  html.style.setProperty('--sc-cursor-edge-scroll', getCursorCss(`scroll-${dir}-${presentationRace(race)}`))
   html.dataset.edgeScroll = '1'
 }
 
@@ -259,13 +258,13 @@ export function isTargetingMode(mode: string): boolean {
 }
 
 export function resolveMinimapCursorKey(race: Sc2Race, mode: string, dragging: boolean): CursorKey {
-  if (dragging) return `grip-closed-${race}`
+  if (dragging) return `grip-closed-${presentationRace(race)}`
   if (isTargetingMode(mode)) {
     if (mode.startsWith('build:') || mode === 'heal') return 'target-invalid-void'
     if (mode === 'attack' || mode === 'advance' || mode === 'push') return 'target-enemy'
     return 'target-neutral'
   }
-  return `arrow-${race}`
+  return `arrow-${presentationRace(race)}`
 }
 
 export interface BattlefieldCursorState {
@@ -310,16 +309,33 @@ function resolveAbilityCursor(
   }
 
   const spec = SC2_ABILITIES[abilityId]
-  if (!spec) return 'target-neutral'
+  if (!spec) {
+    const caster = chosen.find(e=>e.heroView?.actions.some(a=>a.id===abilityId && !a.disabled)) ??
+      chosen.find(e=>e.heroView?.actions.some(a=>a.id===abilityId))
+    const action = caster?.heroView?.actions.find(a=>a.id===abilityId)
+    if (!action) return 'target-neutral'
+    if (['hero:cast:Aeat','hero:cast:Agra','hero:cast:Aesn'].includes(abilityId)) {
+      return hit?.resource?.appearance==='tree' ? 'target-allied' : 'target-invalid-void'
+    }
+    if (abilityId==='hero:cast:Aent') return hit?.kind==='sc2_geyser' ? 'target-allied' : 'target-invalid-void'
+    if (action.targeting !== 'unit') return ground ? 'target-neutral' : 'target-invalid-void'
+    if (!hit) return 'target-invalid'
+    const friendly = hit.team === (frame.viewerTeam ?? 0) || frame.allyTeams?.includes(hit.team)
+    if (action.aim === 'ally' && !friendly || action.aim === 'enemy' && (friendly || hit.team===2)) return 'target-invalid-void'
+    if (caster && abilityId.startsWith('hero:cast:') &&
+        !matchesAbilityProfile(caster,hit,abilityId.slice(10),!!friendly,action.level)) return 'target-invalid-void'
+    return friendly ? 'target-allied' : hit.team===2 ? 'target-neutral' : 'target-enemy'
+  }
 
   if (spec.targeting === 'unit') {
     if (!hit) return 'target-invalid'
     const isAlly = hit.team === (frame.viewerTeam ?? 0) || Boolean(frame.allyTeams?.includes(hit.team))
     const isEnemy = hit.team !== 2 && !isAlly
+    if (frame.rules && !chosen.some(e=>matchesAbilityProfile(e,hit,abilityId,isAlly))) return 'target-invalid-void'
     if (FRIENDLY_ONLY_UNIT_ABILITIES.has(abilityId)) {
       if (!isAlly) return 'target-invalid-void'
       if (abilityId === 'repair_target') {
-        const mech = isSc2Kind(hit.kind) && SC2_TERRAN_STATS[hit.kind].attributes.includes('Mechanical')
+        const mech = chosen.some(worker=>canRepairKind(worker.kind,hit.kind))
         return mech && (hit.build ?? 1) >= 1 && hit.maxHp && hit.hp < hit.maxHp ? 'target-allied' : 'target-invalid-void'
       }
       if (abilityId === 'spawn_larva') {
@@ -340,6 +356,7 @@ function resolveAbilityCursor(
 
   // Point / AoE abilities
   if (abilityId === 'calldown_mule') {
+    if (hit?.resource?.role === 'none') return 'target-invalid-void'
     if (hit?.kind === 'ore' || hit?.kind === 'sc2_mineral') return 'target-allied'
   }
   const hitAlly = Boolean(hit && (hit.team === (frame.viewerTeam ?? 0) || frame.allyTeams?.includes(hit.team)))
@@ -358,21 +375,21 @@ export function resolveBattlefieldCursorKey(state: BattlefieldCursorState): Curs
   const hitEnemy = Boolean(hit && hit.team !== 2 && !hitAlly)
 
   // 1. Middle-mouse camera drag-panning
-  if (panning) return `grip-closed-${race}`
+  if (panning) return `grip-closed-${presentationRace(race)}`
 
   // 2. 8-direction screen-edge camera scrolling
   const scrollDir = scrollDirFromDelta(edgeDx, edgeDy)
-  if (scrollDir && !draggingBox) return `scroll-${scrollDir}-${race}`
+  if (scrollDir && !draggingBox) return `scroll-${scrollDir}-${presentationRace(race)}`
 
   // 3. Left-mouse marquee selection box dragging keeps steady racial arrow
-  if (draggingBox) return `arrow-${race}`
+  if (draggingBox) return `arrow-${presentationRace(race)}`
 
   // 4. Active command / placement / ability targeting mode
   if (isTargetingMode(mode)) {
     if (mode.startsWith('build:')) {
       const kind = mode.slice(6) as Kind
       if (!ground || !D[kind]) return 'target-invalid-void'
-      return siteAllowed(kind, ground, frame.entities, selfTeam, frame.map, frame.creep, Boolean(frame.cheats?.mapRevealed), frame.lingeringSight, frame.allyTeams) ? 'target-allied' : 'target-invalid-void'
+      return siteAllowed(kind, ground, frame.entities, selfTeam, frame.map, frame.creep, Boolean(frame.cheats?.mapRevealed), frame.lingeringSight, frame.allyTeams, frame.blightZones, frame.blight) ? 'target-allied' : 'target-invalid-void'
     }
 
     if (mode.startsWith('ability:')) {
@@ -381,12 +398,16 @@ export function resolveBattlefieldCursorKey(state: BattlefieldCursorState): Curs
 
     if (mode === 'heal') {
       if (!hit) return 'target-invalid'
-      return chosen.some(e => canMedicHeal(e, hit)) ? 'target-allied' : 'target-invalid-void'
+      return chosen.some(e => canMedicHeal(e, hit,!!frame.rules && hitAlly)) ? 'target-allied' : 'target-invalid-void'
     }
 
     if (mode === 'harvest') {
-      if (!hit) return 'target-invalid'
-      if (hit.kind === 'sc2_geyser') return 'target-invalid-void'
+      if (!hit || hit.resource?.role === 'none') return hit ? 'target-invalid-void' : 'target-invalid'
+      if (hit.kind === 'sc2_geyser') {
+        const gather = frame.rules && chosen.some(e=>['wc3_ewsp','wc3_hpea','wc3_opeo'].includes(e.kind))
+        return gather ? 'target-allied' : 'target-invalid-void'
+      }
+      if (frame.rules === 'warcraft' && hit.kind === 'sc2_mineral' && chosen.every(e=>e.kind==='wc3_uaco')) return 'target-invalid-void'
       if (
         hit.kind === 'ore' ||
         hit.kind === 'sc2_mineral' ||
@@ -399,6 +420,9 @@ export function resolveBattlefieldCursorKey(state: BattlefieldCursorState): Curs
     }
 
     if (mode === 'attack' || mode === 'advance' || mode === 'push') {
+      if (mode !== 'push' && hit?.resource?.appearance === 'tree') {
+        return chosen.some(e=>e.canTargetTrees) ? 'target-enemy' : 'target-invalid-void'
+      }
       if (hitEnemy) return 'target-enemy'
       if (hitAlly) {
         if (mode !== 'push' && chosen.length > 0 && chosen.every(e => e.id === hit!.id)) {
@@ -426,5 +450,5 @@ export function resolveBattlefieldCursorKey(state: BattlefieldCursorState): Curs
   void isSc2WorkerKind
 
   // 6. Default racial tactical pointer
-  return `arrow-${race}`
+  return `arrow-${presentationRace(race)}`
 }

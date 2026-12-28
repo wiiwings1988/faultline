@@ -8,7 +8,7 @@ import type {
 import type {MainMenuWeather} from '../../../types.ts'
 import {graphicsQuality, type GraphicsQualityProfile} from '../../../../quality.ts'
 
-const SCENE_PACK_ID = 'presentation/ui/pages/main-menu/scene/packs/faultline-03-diorama.js'
+export const SCENE_PACK_ID = 'presentation/ui/pages/main-menu/scene/packs/faultline-03-diorama.js'
 const DEFENSE_DIRECTOR_ID = 'presentation/stage/main-menu-defense.js'
 
 export type MainMenuSceneFrameArgs = {
@@ -18,6 +18,7 @@ export type MainMenuSceneFrameArgs = {
   pointerX: number
   pointerY: number
   now: number
+  tableView?: {scale: number, pitch: number}
 }
 
 type ScenePackInstance = {
@@ -28,9 +29,10 @@ type ScenePackInstance = {
   dispose(): void
 }
 
-type CreateMenuDefenseSession = (handlers: MenuDefenseSessionHandlers) => Promise<MenuDefenseSessionPort>
+type CreateMenuDefenseSession = (handlers: MenuDefenseSessionHandlers, attackFaction?: 'undead') => Promise<MenuDefenseSessionPort>
 
 type DefenseDirectorFactory = (args: {
+  attackFaction?: 'undead'
   gl: WebGL2RenderingContext
   glCanvas: HTMLCanvasElement
   battle3: unknown
@@ -39,7 +41,7 @@ type DefenseDirectorFactory = (args: {
   initialWeather?: MainMenuWeather
   emitBattleCue?: (kind: MenuBattleCueKind, pan: number) => void
   isDisposed?: () => boolean
-}) => Promise<unknown>
+}) => Promise<{releaseActorsSlice?(): boolean} | null>
 
 type DefenseDirectorModule = {
   createMainMenuDefenseDirector?: DefenseDirectorFactory
@@ -67,17 +69,22 @@ type ScenePackModule = {
 }
 
 /**
- * Dedicated background scene host owned exclusively by `MainMenuPage`.
+ * Common battlefield for the opening and the original menu.
  * Mounts stacked WebGL2 + 2D FX canvases inside the Main Menu page container,
- * loads the Environment-03.3 uphill-ramp peninsula + formal Terran vs Zerg defense scene on demand,
+ * loads the Environment-03.3 peninsula and a dedicated combat simulation,
  * and pauses cleanly with zero GPU overhead whenever Main Menu unmounts.
  */
 export class MainMenuSceneHost {
   readonly element: HTMLElement
   readonly ready: Promise<void>
+  private resolveFirstFrame!: () => void
+  /** Resolves on the first presented frame or on teardown / failure.
+   * Unlike ready, this does not fire while a successfully preloaded host is detached. */
+  readonly firstFrame = new Promise<void>(resolve => { this.resolveFirstFrame = resolve })
   private readonly glCanvas: HTMLCanvasElement
   private readonly fxCanvas: HTMLCanvasElement
   private instance: ScenePackInstance | null = null
+  private releaseActors?: () => boolean
   private loading = false
   private failed = false
   private active = false
@@ -89,9 +96,10 @@ export class MainMenuSceneHost {
   private readonly onWindowResize = () => { this.measureSize() }
 
   private measureSize(): void {
-    const rect = this.element.getBoundingClientRect()
-    this.cachedWidth = Math.max(1, rect.width || window.innerWidth || 1280)
-    this.cachedHeight = Math.max(1, rect.height || window.innerHeight || 720)
+    // A pullback transforms the entire layer. Keep its render size independent
+    // of the transformed bounding box, including during window resizes.
+    this.cachedWidth = Math.max(1, this.element.clientWidth || window.innerWidth || 1280)
+    this.cachedHeight = Math.max(1, this.element.clientHeight || window.innerHeight || 720)
   }
 
   constructor(
@@ -100,12 +108,13 @@ export class MainMenuSceneHost {
     initialWeather: MainMenuWeather = 'rain',
     onAudioFrame?: (frame: MenuBattleAudioFrame) => void,
     emitBattleCue?: (kind: MenuBattleCueKind, pan: number) => void,
+    options: {attackFaction?: 'undead', onFailure?: (error: unknown) => void} = {},
   ) {
     const root = document.createElement('div')
     root.className = 'main-menu-scene-stage'
     root.dataset.ready = 'false'
     root.setAttribute('aria-hidden', 'true')
-    root.style.background = '#080c10'
+    root.style.backgroundColor = '#000'
 
     const glCanvas = document.createElement('canvas')
     glCanvas.className = 'main-menu-scene-gl'
@@ -116,11 +125,20 @@ export class MainMenuSceneHost {
     this.element = root
     this.glCanvas = glCanvas
     this.fxCanvas = fxCanvas
+    glCanvas.addEventListener('webglcontextlost', () => {
+      if (this.disposed) return
+      this.failed = true
+      this.resolveFirstFrame()
+      options.onFailure?.(new Error('开场战场图形上下文丢失'))
+    })
 
     const revealStage = () => {
       if (this.disposed || root.dataset.ready === 'true') return
       requestAnimationFrame(() => {
-        if (!this.disposed) root.dataset.ready = 'true'
+        if (this.disposed) return
+        root.dataset.ready = 'true'
+        this.resolveFirstFrame()
+        if (this.active) this.instance?.setPaused?.(false)
       })
     }
 
@@ -135,11 +153,34 @@ export class MainMenuSceneHost {
           const factory = mod?.createMainMenuBattlefieldScene ?? mod?.default?.createMainMenuBattlefieldScene
           const createDefenseDirector =
             defMod?.createMainMenuDefenseDirector ?? defMod?.default?.createMainMenuDefenseDirector
-          if (!factory || this.disposed) return null
+          if (this.disposed) return null
+          if (!factory || !createDefenseDirector) throw new Error('主菜单战场模块不可用')
+          const {attackFaction} = options
           return factory(this.glCanvas, this.fxCanvas, {
-            createDefenseDirector,
+            createDefenseDirector: args => createDefenseDirector({...args, attackFaction})
+              .then(director => {
+                if (!this.disposed) this.releaseActors = director?.releaseActorsSlice?.bind(director)
+                return director
+              })
+              .catch(error => {
+                if (!this.disposed) options.onFailure?.(error)
+                throw error
+              }),
             chunkLoader,
-            createMenuDefenseSession,
+            createMenuDefenseSession: createMenuDefenseSession && (async handlers => {
+              const session = await createMenuDefenseSession({
+                ...handlers,
+                error: message => {
+                  handlers.error?.(message)
+                  if (!this.disposed) options.onFailure?.(message)
+                },
+              }, attackFaction).catch(error => {
+                if (!this.disposed) options.onFailure?.(error)
+                throw error
+              })
+              if (this.disposed) session.dispose()
+              return session
+            }),
             initialWeather,
             onFirstFullFrame: revealStage,
             onAudioFrame,
@@ -152,18 +193,23 @@ export class MainMenuSceneHost {
             return
           }
           this.instance = inst
-          this.instance?.setPaused?.(!this.active)
+          // Preload the meshes and render the mining base while the
+          // simulation waits for revealStage, even on very slow devices.
+          this.instance?.setPaused?.(true)
           this.loading = false
           await inst?.whenDefenseReady?.()
         })
         .catch(err => {
+          if (this.disposed) return
           console.error('Main menu scene pack failed to load:', err)
           this.failed = true
           this.loading = false
+          options.onFailure?.(err)
           revealStage()
         })
     } else {
       root.dataset.ready = 'true'
+      this.resolveFirstFrame()
       this.ready = Promise.resolve()
     }
   }
@@ -174,7 +220,7 @@ export class MainMenuSceneHost {
     this.lastTickAt = 0
     graphicsQuality.resetWatchdog(4200)
     this.element.hidden = false
-    this.instance?.setPaused?.(false)
+    this.instance?.setPaused?.(this.element.dataset.ready !== 'true')
     this.instance?.resetClock?.()
     if (this.element.parentElement !== container) {
       container.prepend(this.element)
@@ -198,10 +244,14 @@ export class MainMenuSceneHost {
     this.element.remove()
   }
 
+  releaseDetachedActors(): boolean {
+    return this.active || this.disposed || (this.releaseActors?.() ?? true)
+  }
+
   tick(args: MainMenuSceneFrameArgs): void {
     if (!this.active || this.disposed || this.loading || this.failed || !this.instance) return
     if (this.cachedWidth <= 0 || this.cachedHeight <= 0) this.measureSize()
-    if (this.lastTickAt > 0 && args.now > this.lastTickAt) {
+    if (!args.tableView && this.lastTickAt > 0 && args.now > this.lastTickAt) {
       graphicsQuality.recordFrame(args.now - this.lastTickAt, this.element.dataset.ready === 'true')
     }
     this.lastTickAt = args.now
@@ -216,11 +266,13 @@ export class MainMenuSceneHost {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.resolveFirstFrame()
     this.active = false
     window.removeEventListener('resize', this.onWindowResize)
     this.resizeObserver?.disconnect()
     this.resizeObserver = null
     this.instance?.dispose()
+    this.releaseActors = undefined
     this.instance = null
     try {
       const gl = this.glCanvas.getContext('webgl2') ?? this.glCanvas.getContext('webgl')

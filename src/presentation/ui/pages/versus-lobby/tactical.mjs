@@ -128,11 +128,11 @@ function allocate(starts,homes,seats) {
   return assigned
 }
 
-function symbols(ctx,layout,vents,sx,sy,u,seats,large) {
+function symbols(ctx,layout,vents,sx,sy,u,seats,large,forest) {
   const tau = Math.PI*2
   const px = p => p.x*sx, py = p => p.y*sy
   const ores = new Path2D(), gas = new Path2D()
-  const dot = clamp(29*sx,1.32*u,2.14*u)
+  const dot = forest ? Math.max(.6,12*sx) : clamp(29*sx,1.32*u,2.14*u)
   for (const p of layout.ores) {
     const x=px(p), y=py(p)
     ores.moveTo(x-dot,y); ores.lineTo(x,y-dot*1.13)
@@ -141,8 +141,9 @@ function symbols(ctx,layout,vents,sx,sy,u,seats,large) {
   for (const p of vents) gas.rect(px(p)-2.2*u,py(p)-2.2*u,4.4*u,4.4*u)
   ctx.strokeStyle = background
   ctx.lineJoin = 'round'; ctx.lineWidth = 1.55*u
-  ctx.stroke(ores); ctx.fillStyle = '#99e1e0'; ctx.fill(ores)
-  ctx.stroke(gas); ctx.fillStyle = '#c4d999'; ctx.fill(gas)
+  if (!forest) ctx.stroke(ores)
+  ctx.fillStyle = forest ? '#608452' : '#99e1e0'; ctx.fill(ores)
+  ctx.stroke(gas); ctx.fillStyle = forest ? '#f6ce66' : '#c4d999'; ctx.fill(gas)
   ctx.fillStyle = '#243327'
   for (const p of vents) ctx.fillRect(px(p)-u,py(p)-u,2*u,2*u)
 
@@ -206,7 +207,7 @@ function paintTactical(canvas,{entry,region},seats,accent,large) {
   grid(ctx,w,h,scale,finish.grid)
   ctx.restore()
   // Let edge markers extend into the margin, keeping their true centres.
-  symbols(ctx,layout,field?.vents ?? [],sx,sy,u,seats,large || Math.min(cw,ch)>340)
+  symbols(ctx,layout,field?.vents ?? [],sx,sy,u,seats,large || Math.min(cw,ch)>340,field?.crosscraft?.source==='warcraft')
   ctx.restore()
   return {width:w/cw,height:h/ch}
 }

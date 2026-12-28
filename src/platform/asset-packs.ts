@@ -552,6 +552,8 @@ export function resolveSilentBackgroundQueue(input: SilentPrefetchInput): readon
   const restCore: string[] = []
   for (const file of allLazyFiles) {
     if (ordered.has(file)) continue
+    // Dedicated local close-ups are pulled by the selection, not the idle prefetch wave.
+    if (file.startsWith('presentation/models/wc3/packs/portrait-')) continue
     if (file.startsWith(wrongVoicePrefix) || file.startsWith(wrongAdvisorPrefix)) continue
     if (isOptionalMapOrLabPack(file)) continue
     if (file.startsWith('presentation/sc2/packs/shared-tex-')) {

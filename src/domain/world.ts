@@ -1,6 +1,10 @@
 import { detCos, detHypot, detSin } from '../units/det-math.ts'
 import type { MarauderKit } from '../units/missile-pods.ts'
 import { GHOST } from '../units/ghost.ts'
+import {BlightField} from './crosscraft/blight.ts'
+import { HeroRuntime } from './crosscraft/heroes.ts'
+import {adjustVitals, nightAt} from './crosscraft/battle.ts'
+import {isWc3Kind, isWc3Race, WC3_UNIT_SPECS} from '../units/wc3-catalog.ts'
 import { Actor } from './actor.ts'
 import { createCheatState, type CheatState } from './cheats.ts'
 import { CreepGrid } from './creep-grid.ts'
@@ -9,14 +13,28 @@ import { Sc2DataRuntime } from './sc2-data/index.ts'
 import { anvilSide, anvilWeapon } from './sc2-data/anvil.ts'
 import { obstaclePaddingFor } from './sc2-data/physics.ts'
 import { isSc2Kind, sc2RaceForKind, SC2_TERRAN_STATS } from '../units/sc2-terran.ts'
+import type { HeroView } from '../units/sc-hero-catalog.ts'
+import type { CrosscraftMapSource } from '../units/crosscraft-map-types.ts'
 import {
-  D, MAX_TEAM_SLOTS, NEUTRAL_TEAM, colorForTeam, isCombatTeam, isGasExtractorKind, mapSize, hasRelief, sideOfTeam, stormRegion, mapLayout, coastalWalkable, visibleTo,
-  type CampaignRevealZone, type DamageKind, type DiplomacyStance, type Kind, type Pos, type FX, type MapId, type MatchPlayerInfo, type MatchSeatSpec, type PlayerSide, type PodCue, type Scenario,
-  type RosterMode, type ScannerZone, type Sc2Race, type VisionZone,
+  D, wallRadius, MAX_TEAM_SLOTS, NEUTRAL_TEAM, buildTreeSightField, colorForTeam, isCombatTeam, isGasExtractorKind, mapSize, hasRelief, sideOfTeam, stormRegion, mapLayout, coastalWalkable, visibleTo,
+  type CampaignRevealZone, type Command, type DamageKind, type DiplomacyStance, type Kind, type Pos, type FX, type MapId, type MatchPlayerInfo, type MatchSeatSpec, type PlayerSide, type PodCue, type Scenario,
+  type MatchRules, type RosterMode, type ScannerZone, type Sc2Race, type TreeSightField, type VisionZone,
 } from './shared.ts'
 import { Navigation, distance } from './path.ts'
 
 export function point(p: Pos): Pos { return { x: p.x, y: p.y } }
+
+// Saturation only. Keep original event order, especially release → impact
+// and channel → end. Do not let extra splash cues erase a principal shot.
+function eventPriority(f:FX):number {
+  if(f.type==='ambush')return 5
+  if(f.style==='wc_build_loop')return 0
+  if(f.type==='blast'||f.type==='ready'||f.phase==='end')return 4
+  if(f.type==='spell')return f.phase==='hit'?1:3
+  if(f.type==='shot')return f.fromId==null?3:1
+  if(f.type==='hit')return f.wcContact||f.weaponEffect?3:1
+  return f.type==='mine'?0:2
+}
 
 export type ActiveSweep = ScannerZone & { ticksLeft: number }
 export type ActiveVisionRemnant = VisionZone & { ticksLeft: number }
@@ -27,12 +45,50 @@ export class World {
   winner: number | null = null
   winnerSide: PlayerSide | null = null
   readonly scenario: Scenario
+  readonly rules?: MatchRules
+  readonly heroes: HeroRuntime
+  moonUntil = 0
+  readonly blight: BlightField
+  readonly blightZones: (Pos & {r:number,until:number})[] = []
+
+  isNight():boolean {
+    return this.rules === 'warcraft' && (this.moonUntil > this.tick || nightAt(this.tick))
+  }
+
+  private readonly upkeepRemainder = Array<number>(MAX_TEAM_SLOTS).fill(0)
+
+  pendingIncomeTenths(team:number):number { return this.upkeepRemainder[team] }
+
+  // Food reserved in queues counts towards the cap but never towards upkeep.
+  goldIncomeTenths(team:number):4|7|10 {
+    const population = this.population(team, false).pop
+    return population > 80 ? 4 : population > 50 ? 7 : 10
+  }
+
+  collect(team:number, primary:number, secondary:number):void {
+    if (this.rules === 'warcraft' && primary > 0) {
+      const tenths = primary * this.goldIncomeTenths(team) + this.upkeepRemainder[team]
+      this.upkeepRemainder[team] = tenths % 10
+      primary = Math.floor(tenths / 10)
+    }
+    this.money[team] += primary
+    this.gas[team] += secondary
+  }
+
+  updateSight(actor: Actor):void {
+    if (this.rules !== 'warcraft') return
+    const spec = isWc3Kind(actor.kind) ? WC3_UNIT_SPECS[actor.kind] : undefined
+    const improved = isWc3Kind(actor.kind) && spec?.upgrades.includes('Reuv') && this.upgrades[actor.team]?.has('Reuv')
+    const night = this.isNight() && !improved
+    actor.sight = night ? (spec?.sightNight || Math.round(D[actor.kind].sight * .62)) : D[actor.kind].sight
+  }
   readonly marauderKit: MarauderKit
   rosterMode: RosterMode = 'custom'
   private readonly teamRosters: (RosterMode | undefined)[] = []
   readonly multiSeat: boolean
   readonly seats: readonly MatchSeatSpec[]
   readonly activeTeams: readonly number[]
+  readonly openingSites = new Map<number,Pos>()
   readonly defeatedTeams = new Set<number>()
   readonly teamRaces: Sc2Race[] = Array.from({length: MAX_TEAM_SLOTS}, () => 'terran')
   readonly teamSides: number[] = Array.from({length: MAX_TEAM_SLOTS}, (_, i) => i === NEUTRAL_TEAM ? -1 : sideOfTeam(i))
@@ -50,6 +106,12 @@ export class World {
     onUnitConstructed?: (actor: Actor) => void
     onUnitTrained?: (actor: Actor, producer?: Actor) => void
     onPlayerPropChanged?: (team: number, prop: 'minerals' | 'gas') => void
+    describeHeroView?: (actor: Actor, viewerTeam: number, base?: HeroView) => HeroView | undefined
+    issueUgcAction?: (cmd: Command, team: number) => boolean
+  }
+
+  get localCrosscraft(): CrosscraftMapSource | undefined {
+    return this.map === 'local' ? stormRegion('local').crosscraft : undefined
   }
   private diplomacy?: Map<number, Map<number, {stance: DiplomacyStance, vision?: boolean}>>
   readonly cheats: CheatState = createCheatState()
@@ -68,6 +130,10 @@ export class World {
   private indexedHasSc2 = false
   private indexedActors: Actor[] | null = null
   private indexedCount = -1
+  private treeSightTick = -1
+  private treeSightCount = -1
+  private treeSightHash = 0
+  private treeSightField?: TreeSightField
   private readonly notes: Array<string | undefined> = Array.from({length: MAX_TEAM_SLOTS}, () => undefined)
   private nextId = 1
 
@@ -135,8 +201,16 @@ export class World {
       this.seats = []
       this.activeTeams = [0, 1]
     }
+    const requested = seats?.find(seat => seat.rules)?.rules
+    if (requested && requested !== 'warcraft' && requested !== 'starcraft') throw new Error('对战规则无效')
+    if (seats?.some(seat => seat.rules && seat.rules !== requested)) throw new Error('同一局只能使用一套对战规则')
+    this.rules = requested ?? (this.teamRaces.some(isWc3Race) || (map === 'local' && stormRegion(map).crosscraft)
+      ? 'starcraft' : undefined)
+    if (this.rules) for (const team of this.activeTeams) this.upgrades[team].add('rule:' + this.rules)
+    this.heroes = new HeroRuntime(this)
     this.sc2Data = new Sc2DataRuntime(this)
     this.creep = new CreepGrid(map)
+    this.blight = new BlightField(map)
     const {width, height} = mapSize(map)
     this.nav = new Navigation(
       width,
@@ -146,6 +220,7 @@ export class World {
         : map === 'coastal'
           ? (p, padding) => coastalWalkable(p, Math.max(24, padding))
           : undefined,
+      Boolean(this.rules) || (map==='local' && stormRegion(map).crosscraft?.source==='warcraft'),
     )
   }
 
@@ -226,6 +301,7 @@ export class World {
   invalidateIndex(): void {
     this.indexedActors = null
     this.indexedCount = -1
+    this.treeSightTick = -1
   }
 
   setDiplomacy(from: number, to: number, stance: DiplomacyStance, vision?: boolean): void {
@@ -287,6 +363,11 @@ export class World {
       if (!this.indexedHasSc2 && isSc2Kind(actor.kind)) this.indexedHasSc2 = true
       this.indexedCount = this.actors.length
     }
+    if (this.rules) {
+      adjustVitals(actor, this.rules)
+      this.updateSight(actor)
+      this.heroes.actorAdded(actor)
+    }
     return actor
   }
 
@@ -310,6 +391,7 @@ export class World {
   }
 
   refresh(): void {
+    this.treeSightTick = -1
     const coveredGeyserIds = new Set<number>()
     for (const a of this.actors) {
       if (a.hp > 0 && isGasExtractorKind(a.kind) && a.hostGeyserId !== undefined) {
@@ -322,7 +404,7 @@ export class World {
           !coveredGeyserIds.has(e.id) &&
           e.kind !== 'sc2_supply_depot_lowered' && e.kind !== 'sc2_creep_tumor',
       )
-      .map(e => ({ ...point(e), r: D[e.kind].r }))
+      .map(e => ({ ...point(e), r: e.resource?.radius ?? wallRadius(e.kind) }))
     const relief = hasRelief(this.map) ? stormRegion(this.map) : undefined
     const baseRocks = this.scenario === 'sc2' && relief && relief.vents.length > 0
       ? mapLayout(this.map).rocks.filter(rk => !relief.vents.some(v => detHypot(v.x - rk.x, v.y - rk.y) < 16))
@@ -351,13 +433,37 @@ export class World {
         const e = list[i]
         if (e.team !== t || e.hp <= 0 || !e.ready || e.garrisonId !== undefined) continue
         if (target.ghost?.phase === 'prone' && e.mobile && distance(e, target) <= GHOST.minRange) return true
-        if (isSc2Kind(e.kind) && SC2_TERRAN_STATS[e.kind].detector) {
-          const sr = D[e.kind].sight
+        if (isSc2Kind(e.kind) && (SC2_TERRAN_STATS[e.kind].detector || e.kind === 'wc3_nowl' || e.kind === 'wc3_now2' || e.kind === 'wc3_now3')) {
+          const detector = isWc3Kind(e.kind) ? WC3_UNIT_SPECS[e.kind] : undefined
+          if (detector?.detectorUpgrade && !this.upgrades[t].has(detector.detectorUpgrade)) continue
+          const sr = detector?.detectorRange ?? e.sight ?? D[e.kind].sight
           if ((e.x - target.x) ** 2 + (e.y - target.y) ** 2 <= sr * sr) return true
         }
       }
     }
     return false
+  }
+
+  private currentTreeSight(): TreeSightField | undefined {
+    if (this.scenario !== 'sc2' && !this.rules) return undefined
+    this.syncIndex()
+    if (this.treeSightField && this.treeSightTick === this.tick) return this.treeSightField
+    const neutrals = this.teamActors[NEUTRAL_TEAM]
+    let count = 0
+    let hash = 2166136261 >>> 0
+    for (let i = 0; i < neutrals.length; i++) {
+      const a = neutrals[i]
+      if (a.hp <= 0 || a.resource?.appearance !== 'tree') continue
+      count++
+      hash = Math.imul(hash ^ a.id, 16777619) >>> 0
+    }
+    if (!this.treeSightField || count !== this.treeSightCount || hash !== this.treeSightHash) {
+      this.treeSightCount = count
+      this.treeSightHash = hash
+      this.treeSightField = buildTreeSightField(neutrals, this.map)
+    }
+    this.treeSightTick = this.tick
+    return this.treeSightField
   }
 
   sees(team: number, p: Pos): boolean {
@@ -367,33 +473,28 @@ export class World {
       if (this.sharesVision(team, r.team) && (r.x - p.x) ** 2 + (r.y - p.y) ** 2 <= r.r ** 2) return true
     }
     this.syncIndex()
-    if (this.multiSeat) {
+    const treeSight = this.currentTreeSight()
+    if (this.multiSeat || this.rules) {
       const allies = this.allyTeamsOf(team)
       for (let ti = 0; ti < allies.length; ti++) {
         const t = allies[ti]
         const viewers = t >= 0 && t < MAX_TEAM_SLOTS ? this.teamActors[t] : this.actors
-        if (visibleTo(t, p, viewers, this.scenario === 'sc2' ? this.map : undefined, this.sweeps, this.visionRemnants)) {
+        if (visibleTo(t, p, viewers, this.scenario === 'sc2' ? this.map : undefined, this.sweeps, this.visionRemnants, undefined, treeSight)) {
           return true
         }
       }
       return false
     }
     if (this.diplomacy) {
-      for (let i = 0; i < this.actors.length; i++) {
-        const e = this.actors[i]
-        if (e.hp <= 0 || e.hidden || e.garrisonId !== undefined) continue
-        if (!this.sharesVision(team, e.team)) continue
-        const sr = e.build >= 1 ? D[e.kind].sight : 110
-        if (sr > 0 && (e.x - p.x) ** 2 + (e.y - p.y) ** 2 <= sr * sr) return true
+      const allies = this.allyTeamsOf(team)
+      for (let ti = 0; ti < allies.length; ti++) {
+        const t = allies[ti]
+        const viewers = t >= 0 && t < MAX_TEAM_SLOTS ? this.teamActors[t] : this.actors
+        if (visibleTo(t, p, viewers, this.scenario === 'sc2' ? this.map : undefined, this.sweeps, this.visionRemnants, undefined, treeSight)) {
+          return true
+        }
       }
-      return visibleTo(
-        team,
-        p,
-        team >= 0 && team < MAX_TEAM_SLOTS ? this.teamActors[team] : this.actors,
-        this.scenario === 'sc2' ? this.map : undefined,
-        this.sweeps,
-        this.visionRemnants,
-      )
+      return false
     }
     const viewers = isCombatTeam(team) && (this.scenario !== 'sc2' || this.indexedHasSc2)
       ? this.teamActors[team]
@@ -405,6 +506,8 @@ export class World {
       this.scenario === 'sc2' ? this.map : undefined,
       this.sweeps,
       this.visionRemnants,
+      undefined,
+      treeSight,
     )
   }
 
@@ -415,35 +518,113 @@ export class World {
     return true
   }
 
-  population(team: number): { pop: number, cap: number } {
+  population(team: number, includeQueued = true): { pop: number, cap: number } {
     let pop = 0, cap = 0
     for (const e of this.actors) {
       if (e.team !== team || e.hp <= 0) continue
-      pop += D[e.kind].pop
-      if (e.kind === 'sc2_egg' && e.eggTarget) {
+      if (!this.rules || !e.timedLifeTicks && !e.timedLifeMax) pop += D[e.kind].pop
+      // Morph work reserves only the increase; the source still pays upkeep.
+      // Eggs reserve the whole brood below (two zerglings per egg).
+      if (this.rules && includeQueued && e.morphTarget && e.kind !== 'sc2_egg' && !e.timedLifeMax) {
+        pop += Math.max(0,D[e.morphTarget].pop - D[e.kind].pop)
+      }
+      if (includeQueued && e.kind === 'sc2_egg' && e.eggTarget) {
         pop += D[e.eggTarget].pop * e.eggCount
       }
       if (e.ready) {
         cap += D[e.kind].cap + (e.extraSupply ? 8 : 0)
       }
-      if (e.factory) {
+      if (includeQueued && e.revival) pop += D[e.revival.kind].pop
+      if (includeQueued && e.factory) {
         for (const k of e.factory.jobs) pop += D[k].pop
         if (e.factory.reactorJob) pop += D[e.factory.reactorJob].pop
       }
     }
-    if (this.scenario === 'sc2') cap = Math.min(200, cap)
+    if (includeQueued && this.rules==='warcraft') pop+=this.heroes.rebirthSupply(team)
+    if (this.scenario === 'sc2') cap = Math.min(this.rules === 'warcraft' ? 100 : 200, cap)
     return { pop: Math.ceil(pop), cap }
   }
 
+  private effectSequence = 0
+  private readonly hitSources = new WeakMap<FX,number>()
+  hitSource(f:FX):number|undefined {return this.hitSources.get(f)}
+
+  dispelBlight(at:Pos, radius:number) {
+    this.blight.dispel(at,radius)
+  }
+
+  emitSpell(caster:Actor, id:string, at:Pos, seconds:number, radius:number, target?:Actor,
+      phase:'cast'|'hit'|'end'='cast', origin:Pos=caster, missileIndex?:number, travelSeconds?:number, interrupted=false):void {
+    if (!this.rules) return
+    const event:FX = {type:'spell', spellId:id, phase, seconds, radius, team:caster.team,
+      shooterId:caster.id,sourceKind:caster.kind, ...point(origin), tx:at.x, ty:at.y}
+    if (missileIndex !== undefined) event.missileIndex = missileIndex
+    if (interrupted && phase==='end') event.interrupted=true
+    if (travelSeconds !== undefined) {
+      event.travelSeconds = travelSeconds
+      if(travelSeconds>0 && target) event.trackedMissile=true
+    }
+    if (target) {
+      event.targetId = target.id
+      if (target.flying) event.targetAir = true
+      if (target.concealed || target.burrowed) this.concealGhostEvent(event,target)
+    }
+    if (caster.concealed || caster.burrowed) this.concealGhostEvent(event,caster)
+    this.queueEffect(event)
+  }
+
+  /** A validated spell flight, including heals and snares. No caster id or
+   * launch position. This consumes an existing visual, never starts a cast. */
+  spellLanded(target:Actor,id:string,supported=false):void {
+    if(!this.rules)return
+    const event:FX={type:'spell',phase:'land',spellId:id,team:target.team,
+      targetId:target.id,...point(target)}
+    if(supported)event.supported=true
+    if(target.concealed||target.burrowed)this.concealGhostEvent(event,target)
+    this.queueEffect(event)
+  }
+
   private queueEffect(event: FX): void {
-    // Keep a confirmed sniper warning through a burst of ordinary weapon effects.
-    // In a frame without warnings this is the usual bounded FIFO.
+    if (event.sourceKind || (this.rules && (event.type==='blast' || event.type==='hit' || event.phase==='land' || event.fromId!==undefined))) {
+      event.id = ++this.effectSequence
+      event.tick = this.tick
+    }
     if (this.events.length >= 150) {
-      const index = this.events.findIndex(f => f.type !== 'ambush')
-      if (index < 0 && event.type !== 'ambush') return
-      this.events.splice(Math.max(0, index), 1)
+      if(this.rules){
+        let index=-1, lowest=eventPriority(event)
+        for(let i=0;i<this.events.length;i++){
+          const priority=eventPriority(this.events[i])
+          if(priority<lowest || (priority===lowest && index<0)){
+            lowest=priority
+            index=i
+            if(priority===0)break
+          }
+        }
+        if(index<0)return
+        this.events.splice(index,1)
+      }else{
+        const index=this.events.findIndex(f=>f.type!=='ambush')
+        if(index<0 && event.type!=='ambush')return
+        this.events.splice(Math.max(0,index),1)
+      }
     }
     this.events.push(event)
+  }
+
+  /** Secondary bounce and line-pierce segments carry only spatial endpoints,
+   * never shooterId or sourceKind, so hidden shooters stay concealed and
+   * previous victims never play an attack animation. */
+  emitSecondary(team: number, from: Actor, to: Actor, style: string, missileIndex?: number): FX {
+    const event: FX = {
+      type: 'shot', team, style, ...point(from), tx: to.x, ty: to.y,
+      fromId: from.id, targetId: to.id, travelSeconds: 0,
+    }
+    if (missileIndex !== undefined) event.missileIndex = missileIndex
+    if (to.flying) event.targetAir = true
+    if (from.concealed || from.burrowed) this.concealGhostEvent(event, from)
+    if (to.concealed || to.burrowed) this.concealGhostEvent(event, to)
+    this.queueEffect(event)
+    return event
   }
 
   warnAmbush(victim: Actor, bearing: number, level: 1 | 2 | 3, search?: Pos & {r: number}): void {
@@ -475,8 +656,33 @@ export class World {
     radius?: number,
     weaponEffect?: string,
     pod?: PodCue,
+    travelSeconds?: number,
+    weaponSlot?: 1|2,
+    wcContact?: FX['wcContact'],
   ): void {
     const event: FX = {type, team: e.team, ...point(e)}
+    // A mixed army may contain both production systems. Route the emitting
+    // object, never the player's chosen rules or the target resource.
+    if(this.rules && (type==='mine'||type==='ready'||type==='blast'||type==='hurt') && isWc3Kind(e.kind)){
+      const race=WC3_UNIT_SPECS[e.kind]?.race
+      if(race)event.wcRace=race
+    }
+    if (type === 'shot' && travelSeconds !== undefined) {
+      event.sourceKind = e.kind
+      event.travelSeconds = travelSeconds
+      if (weaponSlot !== undefined) event.weaponSlot = weaponSlot
+      if (e.hero && weaponSlot!==undefined) {
+        const orb=this.heroes.attackOrb(e)
+        if(orb) event.orb=orb
+      }
+      if (target instanceof Actor) {
+        event.targetId = target.id
+        if(travelSeconds>0 && weaponSlot!==undefined)event.trackedMissile=true
+        if (target.flying) event.targetAir = true
+        if (target.concealed || target.burrowed) this.concealGhostEvent(event,target)
+      }
+      if (e.concealed || e.burrowed) this.concealGhostEvent(event,e)
+    }
     if (type === 'shot' || type === 'mine') event.shooterId = e.id
     if (type === 'shot' && pod && 'podSide' in pod) Object.assign(event, pod)
     if (type === 'hit' && pod?.podAdjacency) event.podAdjacency = true
@@ -507,10 +713,23 @@ export class World {
         kind: e.kind,
         angle: e.angle,
         ...(e.sc2Data?.anvil ? {anvil: true} : {}),
-        ...(e.kind === 'sc2_reaper' && e.flying ? {flying: true} : {}),
+        ...((this.rules || e.kind === 'sc2_reaper') && e.flying ? {flying:true} : {}),
         ...(type === 'blast' && this.hasMirrorArmor(e) ? {mirrorArmor: true} : {}),
         ...(shielded !== undefined ? {shielded} : {}),
         ...(e.build < 1 ? {build: e.build} : {}),
+      }
+      if (this.rules) {
+        if (e.lastHitTick===this.tick) {
+          if (e.lastHitDamage>0) event.hitDamage=e.lastHitDamage
+          if (type==='hit' && e.lastHitType) event.deathType=e.lastHitType
+          if (e.lastHitSourceId!==undefined) {
+            this.hitSources.set(event,e.lastHitSourceId)
+            if(e.lastHitAngle!==undefined) event.hitAngle=e.lastHitAngle
+            if(wcContact && type==='hit' && event.hitDamage)event.wcContact=wcContact
+          }
+          if (e.hitElement) event.hitElement=e.hitElement
+        }
+        if (type==='blast' && e.corpseUntil!==undefined) event.corpseUntil=e.corpseUntil
       }
       event.cause = type === 'blast' ? e.fatalCause : cause
       if (type === 'blast') event.deathType = e.fatalDeathType
@@ -525,7 +744,13 @@ export class World {
         event.subject.ghostKit = true
         if (e.ghost) event.subject.ghost = e.ghost.snapshot(this.tick)
       }
-      if (e.concealed) this.concealGhostEvent(event, e)
+      if (e.concealed && type!=='hit' && type!=='blast') this.concealGhostEvent(event, e)
+    }
+    // A line or splash may touch a hidden body even when the ground is
+    // visible. Suppress both its effect and its positional audio without
+    // relying on that actor surviving until the next frame is projected.
+    if ((type==='hit'||type==='blast') && (e.concealed||e.burrowed)) {
+      this.concealGhostEvent(event,e)
     }
     // Resolve the patient's own kit, even if a different seat emitted the beam.
     if (target instanceof Actor && this.isCustomGhost(target) && target.concealed) {

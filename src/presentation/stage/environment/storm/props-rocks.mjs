@@ -1,6 +1,7 @@
 import * as T from 'three'
 import {wave,seeded} from '../terrain/surface.ts'
 import {addIndustrialStrata} from './industrial-strata.mjs'
+import {addWarcraftCliffs} from './warcraft-cliff.mjs'
 
 const tau=Math.PI*2
 class StoneFaces {
@@ -103,7 +104,7 @@ export function addRocks(root,material,tile,sample){
     const talus=chips.mesh(root,material,'storm.ridge.talus',false)
     return {...counts,talus}
   }
-  let outcrops=0,scree=0
+  let outcrops=tile.warcraft?addWarcraftCliffs(rocks,tile,tile.cliffSite):0,scree=0
   for(let j=0;j<width*height*budget/1300;j++){
     const X=x+r()*width,Z=z+r()*height,s=sample(X,Z)
     if(!s||s.ramp)continue
@@ -117,7 +118,7 @@ export function addRocks(root,material,tile,sample){
       }
       continue
     }
-    if(s.rock<.28||s.bed<s.water-17)continue
+    if(tile.warcraft||s.rock<.28||s.bed<s.water-17)continue
     const angle=wave(75,X/284,Z/319)*tau+.31*(r()-.5)
     const shore=s.bed<s.water+21
     const max=shore?15:31

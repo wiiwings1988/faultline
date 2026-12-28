@@ -1,10 +1,11 @@
+import {FACTIONS} from '../../../../units/sc2-terran.ts'
 import {teamIdForSlot, colorForTeam, type AiProfile, type MatchSeatSpec, type RosterMode} from '../../../../domain/shared.ts'
 import type {RaceId, UISharedState} from '../../types.ts'
 import {ROSTER_TITLE} from '../../../roster.ts'
 
 export {ROSTER_TITLE}
-export const RACES = ['terran', 'zerg', 'protoss'] as const
-export const RACE_TITLE = {terran: '人类', zerg: '异虫', protoss: '星灵', random: '随机'}
+export const RACES = Object.keys(FACTIONS) as RaceId[]
+export const RACE_TITLE = {...FACTIONS, random: '随机'}
 export const ROSTER_HINT = {sc2: '劫掠者 · 震撼弹', custom: '啄木鸟 · 医疗兵'}
 export const LEVELS = {simple: '简单', normal: '普通', hard: '困难', expert: '精英'}
 export const BRAINS = {full: '均衡', aggressive: '强攻', macro: '运营', tactical: '战术'}
@@ -27,8 +28,9 @@ export function raceLabel(race: Seat['race'], rosterMode: RosterMode, short = fa
   return ROSTER_TITLE[rosterMode]
 }
 
-export function raceForLaunch(seat: Seat): RaceId {
-  return seat.race === 'random' ? RACES[Math.floor(Math.random() * RACES.length)] : seat.race
+export function raceForLaunch(seat: Seat, rules?:MatchSeatSpec['rules']): RaceId {
+  const pool = rules ? RACES : ['terran','zerg','protoss'] as const
+  return seat.race === 'random' ? pool[Math.floor(Math.random() * pool.length)] : seat.race
 }
 
 export function occupant(seat: Seat): string {
@@ -38,15 +40,15 @@ export function occupant(seat: Seat): string {
 
 /** Keep each slot's Terran preference when changing race or team size. */
 export class Lineup {
-  private count = 1
+  private count: 1|2|3|4 = 1
   private readonly records: [Seat[], Seat[]] = [[], []]
 
-  constructor() {
+  constructor(otherSlots:'cpu'|'open'='cpu') {
     const defaults = [['terran','protoss','random','zerg'], ['terran','terran','protoss','random']] as const
     for (const team of [0, 1] as const) {
       defaults[team].forEach((race,i) => {
         this.records[team].push({
-          team, index:i+1, race, role:team === 0 && i === 0 ? 'self' : 'cpu',
+          team, index:i+1, race, role:team === 0 && i === 0 ? 'self' : otherSlots,
           name:'', profile:'full', level:'normal', rosterMode:'custom',
         })
       })
@@ -63,8 +65,8 @@ export class Lineup {
     const s1 = this.group(1).some(s => s.role === 'cpu')
     return s0 && s1
   }
-  toOfflineSeats(): MatchSeatSpec[] | undefined {
-    if (this.count === 1 && this.self.rosterMode === this.opponent.rosterMode) return undefined
+  toOfflineSeats(rules?:MatchSeatSpec['rules']): MatchSeatSpec[] | undefined {
+    if (!rules && this.count === 1 && this.self.rosterMode === this.opponent.rosterMode) return undefined
     const out: MatchSeatSpec[] = []
     for (const s of this.current) {
       if (s.role !== 'self' && s.role !== 'cpu') continue
@@ -75,7 +77,8 @@ export class Lineup {
         slotIndex: s.index,
         kind: s.role === 'self' ? 'human' : 'ai',
         name: s.role === 'self' ? '自己' : `电脑 ${s.team === 0 ? '友' : '敌'}${s.index}`,
-        race: raceForLaunch(s),
+        race: raceForLaunch(s,rules),
+        ...(rules ? {rules} : {}),
         rosterMode: s.rosterMode,
         aiProfile: s.role === 'self' ? 'none' : s.profile,
         color: colorForTeam(team),
@@ -96,7 +99,7 @@ export class Lineup {
   }
 
   resize(n: number) {
-    if (Number.isInteger(n) && n >= 1 && n <= 4) this.count = n
+    if (n===1 || n===2 || n===3 || n===4) this.count = n
   }
 
   /** Prefer a free socket, then the next pair, then an explicitly identified

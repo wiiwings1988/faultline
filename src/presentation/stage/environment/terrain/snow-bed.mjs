@@ -9,10 +9,11 @@ export function permanentBed(style,layout,region){
     return (x,z)=>!region?.fieldAt(x,z).flooded
   }
   const {sampled,width,height}=layout
-  if(!sampled?.some(id=>powder[id]))return null
+  const native=layout.native?.snow
+  if(native?!native.includes(1):!sampled?.some(id=>powder[id]))return null
   const stride=width*4
   return (x,z)=>{
     const i=Math.floor(x/16),j=Math.floor(z/16)
-    return i>=0&&j>=0&&i<stride&&j<height*4&&powder[sampled[j*stride+i]]===true
+    return i>=0&&j>=0&&i<stride&&j<height*4&&(native?native[j*stride+i]===1:powder[sampled[j*stride+i]]===true)
   }
 }

@@ -47,7 +47,7 @@ import {
   vec3,
   vec4,
 } from 'three/tsl'
-import {CREEP_CELL, D, coastalWalkable, hasRelief, mapSize, stormRegion} from '../../../../domain/shared.ts'
+import {CREEP_CELL, D, HZ, coastalWalkable, hasRelief, mapSize, stormRegion} from '../../../../domain/shared.ts'
 import {CreepState} from './state.ts'
 import {groundSnow} from '../terrain/snowpack.ts'
 import {disposeTree} from '../resources.mjs'
@@ -1070,9 +1070,11 @@ export class LiveCreep {
       return
     }
 
-    const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
+    // Use the same match clock as the interpolated surface update. Pausing
+    // the game must not age a pending upload or advance creep independently.
+    const now = (frame.tick ?? 0) * 1000 / HZ
     const structural = !this.hasData || signature !== this.lastPadSignature || snap.cols !== this.cols || snap.rows !== this.rows
-    if (!structural && now - this.lastBuildAt < 220) {
+    if (!structural && now >= this.lastBuildAt && now - this.lastBuildAt < 220) {
       this.pendingBuild = {snap, pads, signature, frame, gmPreview}
       this.syncSources(frame, gmPreview)
       return
@@ -1218,7 +1220,7 @@ export class LiveCreep {
 
   update(time, settings, poses, surface, camera = null, selected = null) {
     if (this.pendingBuild) {
-      const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
+      const now = time * 1000
       if (now - this.lastBuildAt >= 220) {
         const b = this.pendingBuild
         this.commitBuild(b.snap, b.pads, b.signature, b.frame, b.gmPreview, now)

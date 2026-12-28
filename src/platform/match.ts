@@ -105,6 +105,7 @@ export class WorkerMatch implements MatchPort {
     seats?: readonly MatchSeatSpec[],
   ): Promise<void> {
     this.candidate?.cancel()
+    this.layout = layout
     const worker = new Worker(this.source)
     return new Promise((resolve, reject) => {
       const cancel = (message = '已取消打开本地地图') => {
@@ -205,16 +206,21 @@ export class WorkerMatch implements MatchPort {
     const ar = aiRace ?? 'terran'
     const ap = aiProfile ?? 'full'
     const seatSig = (list?: readonly MatchSeatSpec[]) => list ? JSON.stringify(list) : ''
-    const next = map === 'local' &&
-      this.candidate?.scenario === scenario &&
-      this.candidate.rosterMode === rm &&
-      (this.candidate.playerRace ?? 'terran') === pr &&
-      (this.candidate.aiRace ?? 'terran') === ar &&
-      (this.candidate.aiProfile ?? 'full') === ap &&
-      seatSig(this.candidate.seats) === seatSig(seats) &&
-      this.candidate.initial
+    const isPreparedUgc = map === 'local' &&
+      this.candidate?.initial &&
+      this.candidate.layout?.crosscraft?.mode === 'ugc_scripted'
+    const next = isPreparedUgc
       ? this.candidate
-      : undefined
+      : map === 'local' &&
+        this.candidate?.scenario === scenario &&
+        this.candidate.rosterMode === rm &&
+        (this.candidate.playerRace ?? 'terran') === pr &&
+        (this.candidate.aiRace ?? 'terran') === ar &&
+        (this.candidate.aiProfile ?? 'full') === ap &&
+        seatSig(this.candidate.seats) === seatSig(seats) &&
+        this.candidate.initial
+        ? this.candidate
+        : undefined
     if (!next) this.candidate?.cancel()
     if (next) {
       this.layout = next.layout

@@ -1,8 +1,11 @@
 // Artwork coordinates on each 2172 x 724 master. A pixel on either axis
 // has the same size. The only variable spans are cuts between fixed fittings.
+import {fantasyFrames} from './fantasy.mjs'
+
 export const atlasWidth = 2172
 export const atlasHeight = 724
 export const dies = {
+  ...fantasyFrames,
   zerg: {
     header: [44,125,804,1040,30,65,108,154], rail: [357,686], gauge:.42,
     deck: [52,2125,162,697], pitch:.615, insert:[708,1026],

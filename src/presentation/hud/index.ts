@@ -1,4 +1,7 @@
+import {isWc3Kind,isWc3Race,WC3_ROSTERS,WC3_UNIT_SPECS} from '../../units/wc3-catalog.ts'
+import {isFactionBase,nightAt} from '../../domain/shared.ts'
 import {raceTitle} from '../roster.ts'
+import {crosscraftHelp, factionHud, heroRail, updateGroupHealth, updateHeroRail, wcPortrait} from './warcraft.ts'
 import type {ConsoleView as HudView} from '../console.ts'
 import {
   D, HZ, didViewerWin, isEnemyOfViewer, isOwnedByViewer, military, viewerTeamOf,
@@ -15,7 +18,7 @@ import {GHOST} from '../../units/ghost.ts'
 import {Housing} from './housing.mjs'
 import {Communications, type RadioOptions} from './communications.ts'
 import {CommandDeck, key} from './controls.ts'
-import {icon, unitName} from './icons.ts'
+import {icon, unitName, resolveIconUrl} from './icons.ts'
 import {ProductionPanel} from './production.ts'
 import {dispatchStatus} from './dispatch.ts'
 import {glyph, stamps} from './glyphs.ts'
@@ -65,10 +68,11 @@ const shell = `${stamps}
   </div>
   <aside class="hud-weather" aria-label="战场天气与移速" hidden></aside>
   <div class="hud-bank telemetry">
-    <span data-tip="战场时间">${glyph('clock')}<b id="hud-time"></b></span>
+    <span id="hud-clock-box" data-tip="战场时间">${glyph('clock')}<b id="hud-time"></b></span>
     <span id="hud-money-box" data-tip="晶矿 / 辉晶储量">${glyph('mineralCluster')}<b id="hud-money"></b></span>
     <span id="hud-gas-box" data-tip="高能瓦斯储量" hidden>${glyph('gasCells')}<b id="hud-gas">0</b></span>
     <span id="hud-pop-box" data-tip="已用人口 / 上限">${glyph('capacity')}<b id="hud-pop"></b></span>
+    <span id="hud-upkeep" hidden></span>
   </div>
 </header>
 <aside class="hud-message" role="status"></aside>
@@ -208,6 +212,11 @@ function resolveActiveRace(v: HudView): Sc2Race {
   if (v.playerRace) return v.playerRace
   const selfTeam = viewerTeamOf(v.frame)
   const allies = v.frame.entities.filter(e => e.team === selfTeam)
+  const base = allies.find(e=>isFactionBase(e.kind))
+  if (base && isWc3Kind(base.kind)) {
+    const race = WC3_UNIT_SPECS[base.kind].race
+    if (race) return race
+  }
   if (allies.some(e => isSc2ZergKind(e.kind))) return 'zerg'
   if (allies.some(e => isSc2ProtossKind(e.kind))) return 'protoss'
   return 'terran'
@@ -331,9 +340,10 @@ class Dialog {
     const swap = scenario === 'training' ? '切换至标准开局' : scenario === 'classic' ? '切换至星际 II 人族' : '切换至训练场 01'
     if (modal === 'help') {
       const manualHtml = scenario === 'sc2'
-        ? buildSc2Help(activeRace, preset, roster)
+        ? (isWc3Race(activeRace) || frame.rules==='warcraft' ? crosscraftHelp(activeRace,frame.rules==='warcraft') : '') +
+          (isWc3Race(activeRace) ? '' : buildSc2Help(activeRace,preset,roster))
         : legacyHelp
-      const manualTitle = activeRace === 'zerg' ? '虫群进化与战术手册' : activeRace === 'protoss' ? '卡拉星灵战术法典' : '战地指挥手册'
+      const manualTitle = isWc3Race(activeRace) ? raceTitle(activeRace,roster)+'战术手册' : activeRace === 'zerg' ? '虫群进化与战术手册' : activeRace === 'protoss' ? '卡拉星灵战术法典' : '战地指挥手册'
       this.root.innerHTML = `<section role="dialog" aria-modal="true" class="pause-dialog v19-boiler-hazard" data-race="${activeRace}" aria-label="指挥手册">
         <div class="v19-modal-titleplate v19-plate-box"><h2>${manualTitle}</h2></div>
         <div class="pause-crt v19-crt"><dl class="hud-help-dl">${manualHtml}</dl></div>
@@ -347,7 +357,7 @@ class Dialog {
       return
     }
     if (modal === 'pause') {
-      const pauseTitle = activeRace === 'zerg' ? '主巢意识 · 暂停' : activeRace === 'protoss' ? '星灵枢纽 · 暂停' : '战术终端 · 暂停'
+      const pauseTitle = isWc3Race(activeRace) ? factionHud(activeRace)!.title+' · 暂停' : activeRace === 'zerg' ? '主巢意识 · 暂停' : activeRace === 'protoss' ? '星灵枢纽 · 暂停' : '战术终端 · 暂停'
       const qs = qSnap ?? graphicsQuality.snapshot()
       const qp = qs.profile
       const qWeatherLite = qp.weatherParticleScale <= 0.45 && !qp.snowTracks && !qp.vegetation
@@ -491,10 +501,12 @@ class Dialog {
             ${v.desyncWarning ? `<div class="pause-sync-warn">${escapeText(v.desyncWarning)}</div>` : ''}
           </div>`
         : ''
-      return void (this.root.innerHTML = `<section role="dialog" aria-modal="true" class="pause-dialog v19-boiler-hazard" data-race="${activeRace}" aria-label="演练暂停">
-        <div class="v19-modal-titleplate v19-plate-box"><h2>${pauseHeading}</h2></div>
+      const council = isWc3Race(activeRace)
+      return void (this.root.innerHTML = `<section role="dialog" aria-modal="true" class="pause-dialog ${council ? 'wc-council' : 'v19-boiler-hazard'}" data-race="${activeRace}" aria-label="演练暂停">
+        ${council ? '<span class="council-rim" aria-hidden="true"><i><b></b></i><i><b></b></i></span>' : ''}
+        <div class="${council ? 'council-title' : 'v19-modal-titleplate v19-plate-box'}"><h2>${pauseHeading}</h2></div>
         ${pauseTabsHtml}
-        <div class="pause-crt v19-crt">
+        <div class="pause-crt${council ? '' : ' v19-crt'}">
           ${syncPanel}
           <div class="pause-tab-stage">
             ${controlsPane}
@@ -503,7 +515,7 @@ class Dialog {
           </div>
         </div>
         <div class="pause-grid">
-          <div class="v19-hazard-collar pause-primary-span">
+          <div class="pause-primary-span${council ? '' : ' v19-hazard-collar'}">
             ${key('close', '返回战场', 'Esc / F10　继续当前对局', '返回战场', 'v19-btn amber pause-primary')}
           </div>
           ${isMulti ? '' : key('restart', '重开本局', '按当前地图与编制重新开始', '重开本局', 'pause-util-btn')}
@@ -523,9 +535,7 @@ class Dialog {
     const liveCount = (k: Kind) => allies.filter(e => e.kind === k).length
     const peakCount = (k: Kind) => Math.max(liveCount(k), v.peaks?.[k] ?? 0)
 
-    const playerRace = scenario === 'sc2'
-      ? (frame.playerRace ?? (allies.some(e => isSc2ZergKind(e.kind)) ? 'zerg' : allies.some(e => isSc2ProtossKind(e.kind)) ? 'protoss' : 'terran'))
-      : 'terran'
+    const playerRace = activeRace
     const playerRaceCn = raceTitle(playerRace, frame.rosterMode)
 
     let units: Kind[]
@@ -541,14 +551,14 @@ class Dialog {
       units = seenKeys.filter(k => !D[k]?.building)
       facilities = seenKeys.filter(k => !!D[k]?.building)
       if (!units.length) {
-        units = playerRace === 'zerg'
+        units = isWc3Race(playerRace) ? [WC3_ROSTERS[playerRace].worker] : playerRace === 'zerg'
           ? ['sc2_drone', 'sc2_zergling', 'sc2_hydralisk']
           : playerRace === 'protoss'
             ? ['sc2_probe', 'sc2_zealot', 'sc2_stalker']
             : ['sc2_scv', 'sc2_marine', 'firebat']
       }
       if (!facilities.length) {
-        facilities = playerRace === 'zerg'
+        facilities = isWc3Race(playerRace) ? [WC3_ROSTERS[playerRace].base] : playerRace === 'zerg'
           ? ['sc2_hatchery', 'sc2_spawning_pool']
           : playerRace === 'protoss'
             ? ['sc2_nexus', 'sc2_pylon', 'sc2_gateway']
@@ -561,7 +571,7 @@ class Dialog {
 
     const isWorkerKind = (k: Kind) => k === 'worker' || isSc2WorkerKind(k) || k === 'sc2_mule'
     const workerKinds: readonly Kind[] = scenario === 'sc2'
-      ? (playerRace === 'zerg' ? ['sc2_drone'] : playerRace === 'protoss' ? ['sc2_probe'] : ['sc2_scv'])
+      ? (isWc3Race(playerRace) ? [WC3_ROSTERS[playerRace].worker] : playerRace === 'zerg' ? ['sc2_drone'] : playerRace === 'protoss' ? ['sc2_probe'] : ['sc2_scv'])
       : ['worker']
     const combatLive = units.filter(k => !isWorkerKind(k)).reduce((s, k) => s + liveCount(k), 0)
     const combatPeak = units.filter(k => !isWorkerKind(k)).reduce((s, k) => s + peakCount(k), 0)
@@ -594,8 +604,8 @@ class Dialog {
     }).join('')
 
     const playerOutcome = win ? '胜利' : v.surrendered ? '投降' : '战败'
-    const popLabel = playerRace === 'zerg' ? '控制' : playerRace === 'protoss' ? '灵能' : '人口'
-    const workerLabel = playerRace === 'zerg' ? '工蜂单位' : playerRace === 'protoss' ? '探机单位' : '工程单位'
+    const popLabel = frame.rules === 'warcraft' ? '食物' : playerRace === 'zerg' ? '控制' : playerRace === 'protoss' ? '灵能' : '人口'
+    const workerLabel = factionHud(playerRace)?.worker ?? (playerRace === 'zerg' ? '工蜂单位' : playerRace === 'protoss' ? '探机单位' : '工程单位')
     const facilityLabel = playerRace === 'zerg' ? '虫巢建筑' : playerRace === 'protoss' ? '星灵建筑' : '战区设施'
     const isMulti = v.isRemote ?? Boolean(frame.players?.length)
     const matchupHtml = frame.players?.length
@@ -621,7 +631,7 @@ class Dialog {
     const summaryCrt = `<div class="crt-kpis">
         <div><span>用时</span><b>${timer(frame.tick)}</b></div>
         <div><span>歼敌</span><b>${frame.kills}</b></div>
-        <div><span>${frame.gas !== undefined ? '晶矿' : '辉晶'}</span><b>${Math.floor(frame.money)}</b></div>
+        <div><span>${frame.rules === 'warcraft' ? '黄金' : frame.gas !== undefined ? '晶矿' : '辉晶'}</span><b>${Math.floor(frame.money)}</b></div>
         <div><span>${popLabel}</span><b>${frame.pop}/${frame.cap}</b></div>
       </div>
       <div class="crt-matchup" aria-label="${escapeText(mapTitle(frame.map ?? v.map, v.mapName))}">
@@ -644,7 +654,7 @@ class Dialog {
         </div>
       </div>`
 
-    const crownImg = playerRace === 'zerg'
+    const crownImg = isWc3Race(playerRace) ? resolveIconUrl(WC3_ROSTERS[playerRace].base,skinMode,roster) : playerRace === 'zerg'
       ? v19UiArt.crestZerg
       : playerRace === 'protoss'
         ? v19UiArt.crestProtoss
@@ -656,7 +666,7 @@ class Dialog {
 
     this.root.innerHTML = `<section role="dialog" aria-modal="true" class="score-dialog v19-boiler-hazard" data-race="${playerRace}" data-outcome="${win ? 'victory' : 'defeat'}" aria-label="${title}">
       <div class="score-crown" aria-hidden="true">
-        <img class="v19-crest-img" alt="" src="${crownImg}">
+        ${crownImg ? `<img class="v19-crest-img" alt="" src="${crownImg}">` : glyph('champion')}
       </div>
       <div class="v19-modal-titleplate v19-plate-box">
         <h2>${title}</h2>
@@ -726,6 +736,7 @@ export class Hud {
   private activePlayerRace: Sc2Race = 'terran'
   private pulseAt = -HZ
   private lastTick = -1
+  private reliefTime = 0
   private activeTechRoster?: RosterMode
   private cheatHistory: string[] = []
   private cheatHistoryIdx = -1
@@ -1201,23 +1212,49 @@ export class Hud {
     const hideRes = Boolean(f.campaign?.hideResources)
     const hideSup = Boolean(f.campaign?.hideSupply)
     const frozen = v.modal === 'freeze'
-    const head = [race, money, gas, f.pop, f.cap, ignoreSupply, hideRes, hideSup, clock, v.playing, ended, frozen].join()
+    const wc = f.rules === 'warcraft'
+    const night = wc && (nightAt(f.tick) || (f.moonUntil ?? 0) > f.tick)
+    const head = [race, f.rules, night, f.goldIncomeTenths, money, gas, f.pop, f.cap, ignoreSupply, hideRes, hideSup, clock, v.playing, ended, frozen].join()
     if (head === this.head) return
     this.head = head
     const text = (selector: string, value: string | number) => {
       const el = this.root.querySelector(selector)!
       if (el.textContent !== String(value)) el.textContent = String(value)
     }
-    text('#hud-time', clock)
-    text('#hud-money', money)
-    this.root.querySelector<HTMLElement>('#hud-money-box')!.hidden = hideRes
-    this.root.querySelector<HTMLElement>('#hud-gas-box')!.hidden = hideRes || gas === undefined
-    if (gas !== undefined) text('#hud-gas', gas)
-    this.root.querySelector<HTMLElement>('#hud-pop-box')!.hidden = hideSup
+    const rules = wc ? 'warcraft' : 'starcraft'
+    const clockBox = this.root.querySelector<HTMLElement>('#hud-clock-box')!
+    const moneyBox = this.root.querySelector<HTMLElement>('#hud-money-box')!
+    const gasBox = this.root.querySelector<HTMLElement>('#hud-gas-box')!
+    const popBox = this.root.querySelector<HTMLElement>('#hud-pop-box')!
+    const upkeep = this.root.querySelector<HTMLElement>('#hud-upkeep')!
+    const period = wc ? (night ? '夜' : '昼') : ''
+    if (this.root.dataset.rules !== rules || clockBox.dataset.period !== period) {
+      this.root.dataset.rules = rules
+      clockBox.dataset.period = period
+      clockBox.querySelector('.stamp')!.outerHTML = glyph(wc ? (night ? 'moonlight' : 'daylight') : 'clock')
+      moneyBox.querySelector('.stamp')!.outerHTML = glyph(wc ? 'goldCoins' : 'mineralCluster')
+      gasBox.querySelector('.stamp')!.outerHTML = glyph(wc ? 'lumber' : 'gasCells')
+      popBox.querySelector('.stamp')!.outerHTML = glyph(wc ? 'food' : 'capacity')
+    }
+    text('#hud-time', wc ? period + ' ' + clock : clock)
+    text('#hud-money',money)
+    if (gas !== undefined) text('#hud-gas',gas)
     text('#hud-pop', f.pop + '/' + f.cap)
-    this.root.querySelector('#hud-pop')!.classList.toggle('low', !ignoreSupply && f.pop >= f.cap)
-    this.root.querySelector<HTMLElement>('#hud-pop-box')!.dataset.tip =
+    moneyBox.hidden = hideRes
+    gasBox.hidden = hideRes || gas === undefined
+    popBox.hidden = hideSup
+    moneyBox.dataset.tip = wc ? '黄金 · 矿洞采集' : '晶矿 / 辉晶储量'
+    gasBox.dataset.tip = wc ? '木材 · 从树木或地表矿簇采集' : '高能瓦斯储量'
+    popBox.dataset.tip = wc ? '食物 · 包含训练与复活的预留人口' :
       race === 'zerg' ? '虫群控制 / 王虫上限' : race === 'protoss' ? '已用灵能 / 水晶塔上限' : '已用补给 / 上限'
+    this.root.querySelector('#hud-pop')!.classList.toggle('low', !ignoreSupply && f.pop >= f.cap)
+    upkeep.hidden = !wc || hideRes || hideSup || f.goldIncomeTenths === undefined
+    if (!upkeep.hidden) {
+      const income = f.goldIncomeTenths!
+      upkeep.dataset.income = String(income)
+      upkeep.textContent = income===10 ? '无维护' : income===7 ? '低维护' : '高维护'
+      upkeep.dataset.tip = '黄金收入 ' + income*10 + '%　按已出场人口计算，超过 50 / 80 人口分别保留 70% / 40%'
+    }
 
     const menu = this.root.querySelector<HTMLButtonElement>('[data-action="battle-menu"]')!
     const pause = this.root.querySelector<HTMLButtonElement>('[data-action="freeze"]')!
@@ -1421,11 +1458,7 @@ export class Hud {
     const allyById = new Map<number, (typeof allies)[number]>()
     for (const a of allies) allyById.set(a.id, a)
 
-    const hqCount = allies.filter(e => (e.build ?? 1) >= 1 && (
-      e.kind === 'sc2_command_center' || e.kind === 'sc2_orbital_command' || e.kind === 'sc2_planetary_fortress' ||
-      e.kind === 'sc2_hatchery' || e.kind === 'sc2_lair' || e.kind === 'sc2_hive' ||
-      e.kind === 'sc2_nexus'
-    )).length
+    const hqCount = allies.filter(e => (e.build ?? 1) >= 1 && isFactionBase(e.kind)).length
     const prodOpen = Boolean(v.production)
     const selectedIds = new Set(v.selection.map(e => e.id))
 
@@ -1441,7 +1474,8 @@ export class Hud {
     }
 
     const groupDigits = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'] as const
-    const activeGroups: Array<{digit: string; iconId: Kind | 'anvil'; total: number; active: boolean; summary: string}> = []
+    const wcGroups = isWc3Race(race)
+    const activeGroups: Array<{digit: string; iconId: Kind | 'anvil'; total: number; active: boolean; summary: string; health: number}> = []
     for (const d of groupDigits) {
       const ids = v.groups.get(d)
       if (!ids || !ids.length) continue
@@ -1451,7 +1485,12 @@ export class Hud {
       let leadKind = members[0].kind
       let hasAnvil = false
       let bestPrio = -1
+      let hp = 0, maxHp = 0
       for (const m of members) {
+        if (wcGroups) {
+          hp += Math.ceil(m.hp)
+          maxHp += m.maxHp ?? D[m.kind].hp
+        }
         if (m.anvil) hasAnvil = true
         counts.set(m.kind, (counts.get(m.kind) ?? 0) + 1)
         const p = leadRank(m.kind)
@@ -1469,19 +1508,26 @@ export class Hud {
           ? remembered
           : leadKind
       const iconId = hasAnvil && avatarKind === 'sc2_marauder' ? 'anvil' : avatarKind
-      activeGroups.push({digit: d, iconId, total: members.length, active, summary})
+      activeGroups.push({digit: d, iconId, total: members.length, active, summary, health: hp / Math.max(1, maxHp)})
     }
 
+    const heroes = v.frame.rules === 'warcraft' ? allies.filter(a=>a.heroView?.level).sort((a,b)=>a.id-b.id) : []
     const sig = [
       race, roster, v.skinMode, hqCount, prodOpen,
+      ...heroes.map(h=>[h.id,h.kind,h.heroView!.level,h.heroView!.points,selectedIds.has(h.id)].join('/')),
       activeGroups.map(g => `${g.digit}:${g.iconId}:${g.total}:${g.active ? 1 : 0}:${g.summary}`).join('|'),
     ].join(':')
-    if (sig === this.leftRailKey) return
+    // Health changes must not replace a group button between clicks.
+    const updateVitals = () => {
+      updateHeroRail(this.leftRail, heroes)
+      if (wcGroups) updateGroupHealth(this.leftRail, activeGroups)
+    }
+    if (sig === this.leftRailKey) return updateVitals()
     this.leftRailKey = sig
 
-    const hqLabel = race === 'zerg' ? '主巢' : race === 'protoss' ? '星灵枢纽' : '基地'
-    const hqIconKey = race === 'zerg' ? 'sc2_hatchery' : race === 'protoss' ? 'sc2_nexus' : 'sc2_command_center'
-    const prodLabel = race === 'zerg' ? '虫群孵化' : race === 'protoss' ? '折跃调度' : '生产调度'
+    const hqLabel = factionHud(race)?.hall ?? (race === 'zerg' ? '主巢' : race === 'protoss' ? '星灵枢纽' : '基地')
+    const hqIconKey = isWc3Race(race) ? WC3_ROSTERS[race].base : race === 'zerg' ? 'sc2_hatchery' : race === 'protoss' ? 'sc2_nexus' : 'sc2_command_center'
+    const prodLabel = factionHud(race)?.production ?? (race === 'zerg' ? '虫群孵化' : race === 'protoss' ? '折跃调度' : '生产调度')
 
     const railBtn = (
       id: string,
@@ -1520,19 +1566,23 @@ export class Hud {
 
     const groupButtons = activeGroups.map(g => {
       const tip = `编队 ${g.digit}（共 ${g.total}：${g.summary}）　[${g.digit}] 选中 · 双击定位 · Shift+${g.digit} 增编 · Ctrl+${g.digit} 覆盖`
-      const pic = icon(g.iconId, v.skinMode, roster) || glyph(g.iconId)
+      const portrait = wcGroups
+        ? wcPortrait(g.iconId, v.skinMode, roster) + '<span class="wc-group-life" aria-hidden="true"></span>'
+        : `<i>${icon(g.iconId, v.skinMode, roster) || glyph(g.iconId)}</i>`
       return key(
         'group:' + g.digit,
         '编队 ' + g.digit,
         escapeText(tip),
-        `<i>${pic}</i><kbd>${g.digit}</kbd><b>${g.total}</b>`,
+        `${portrait}<kbd>${g.digit}</kbd><b>${g.total}</b>`,
         'rail-btn rail-group' + (g.active ? ' active' : ''),
       )
     })
 
+    if (heroes.length) topButtons.push(heroRail(heroes,selectedIds,v.frame,v.skinMode))
     this.leftRail.innerHTML = groupButtons.length
       ? topButtons.join('') + '<span class="rail-divider" aria-hidden="true"></span>' + groupButtons.join('')
       : topButtons.join('')
+    updateVitals()
   }
 
   prepareRace(race: Sc2Race): Promise<void> {
@@ -1599,12 +1649,20 @@ export class Hud {
     // Simulation time keeps the material still while paused and during postgame.
     if (tick < this.lastTick || activeRace !== this.activePlayerRace) this.pulseAt = -HZ
     const tickChanged = tick !== this.lastTick
-    if (v.playing && !v.modal && v.frame.winner === null) {
+    const running = v.playing && !v.modal && v.frame.winner === null
+    if (running) {
       const targeting = v.mode !== this.currentMode && v.mode.startsWith('ability:')
       const firing = tickChanged && tick - this.pulseAt >= HZ && v.selection.length > 0 && v.frame.fx.some(fx =>
         fx.type === 'shot' && fx.team === viewerTeamOf(v.frame) && v.selection.some(unit => unit.id === fx.shooterId))
       if (targeting || firing) this.pulseAt = tick
     }
+    // Smooth the fantasy relief between snapshots without advancing beyond the match
+    // clock. Manual steps, new matches and faction changes use exact ticks.
+    if (isWc3Race(activeRace) && activeRace === this.activePlayerRace &&
+        tick >= this.lastTick && frameSeconds !== undefined) {
+      const dt = running && !document.hidden ? frameSeconds * v.speed : 0
+      this.reliefTime = Math.min(tick / HZ, Math.max((tick - 1) / HZ, this.reliefTime + dt))
+    } else this.reliefTime = tick / HZ
     const modeChanged = v.mode !== this.currentMode
     this.lastTick = tick
     this.currentMode = v.mode
@@ -1617,13 +1675,13 @@ export class Hud {
       if (ids.length) groupsSig += `${k}:${ids.join(',')};`
     }
     const pulse = Math.max(0, 1 - (tick - this.pulseAt) / (HZ * .55)) ** 2
-    this.housing.render(!!v.production, v.production?.quick, activeRace, tick / HZ, pulse)
+    this.housing.render(!!v.production, v.production?.quick, activeRace, this.reliefTime, pulse)
     this.header(v, activeRace)
     this.weather.render(v.frame)
     this.renderLeftRail(v, activeRace, selSig, groupsSig)
     this.ambush.render(v)
     this.radar.render(v)
-    this.inspector.render(v)
+    this.inspector.render(v, isWc3Race(activeRace))
     this.production.render(v)
     if (!v.production) {
       this.commands.render(v, dispatchStatus(v.plan, v.frame))
@@ -1635,10 +1693,13 @@ export class Hud {
     this.chatFeed.render(v, !this.cheatForm.hidden)
     this.campaignHud.render(v.frame.campaign, v.muted, v.voiceLang)
     const aim = v.actions.find(a => a.id === v.mode)
-    const label = aim ? aim.label : v.mode.startsWith('build:') ? D[v.mode.slice(6) as Kind]?.name : ''
+    const heroAim = v.mode.startsWith('ability:hero:')
+      ? v.selection.find(e => !v.activeSubgroup || e.kind === v.activeSubgroup)?.heroView?.actions.find(a=>'ability:'+a.id===v.mode)
+      : undefined
+    const label = heroAim?.name ?? (aim ? aim.label : v.mode.startsWith('build:') ? D[v.mode.slice(6) as Kind]?.name : '')
     const line = v.message || (v.mode === 'ability:ghost_deploy' ? `左键定向 · 最远 ${GHOST.range/SC2_SCALE} 格 · 近 ${GHOST.minRange/SC2_SCALE} 格盲区 · 斜纹需补视野 · 右键取消`
       : v.mode === 'heal' ? '优先治疗　左键指定友方地面生物或飞行死神 · 右键取消'
-      : label ? label + '　左键指定位置 · 右键取消' : '')
+      : label ? label + (heroAim?.targeting==='unit' ? '　左键选择目标单位 · 右键取消' : '　左键指定位置 · 右键取消') : '')
     if (this.messageEl.textContent !== line) this.messageEl.textContent = line
     if (this.activeTip) {
       if (!this.activeTip.isConnected || this.activeTip.hidden) {

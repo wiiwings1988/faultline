@@ -10,6 +10,7 @@ import zergHoodRightUrl from '../../../assets/hud/19/zerg-hood-right.webp'
 import zergKitUrl from '../../../assets/hud/19/zerg-kit.webp'
 import {makeWallMaps} from './housing-maps.mjs'
 import {Relief} from './relief/index.mjs'
+import {fantasyFrames} from './relief/fantasy.mjs'
 
 const ZERG_OVER = 68
 
@@ -748,9 +749,11 @@ export class Housing {
   }
 
   async prepareRace(race = 'terran') {
+    // Only the V19 fallback and its stock button casts are limited to three dies.
     const normRace = race === 'zerg' || race === 'protoss' ? race : 'terran'
+    const faction = Object.hasOwn(fantasyFrames,race) ? race : normRace
     const theme = this.#ensureTheme(normRace)
-    const jobs = [theme.ready ? Promise.resolve() : theme.readyPromise, this.relief.prepare(normRace)]
+    const jobs = [theme.ready ? Promise.resolve() : theme.readyPromise, this.relief.prepare(faction)]
     if (normRace === 'zerg') {
       const zergOrg = this.#ensureZergOrganic()
       if (!zergOrg.ready) jobs.push(zergOrg.readyPromise)
@@ -767,14 +770,16 @@ export class Housing {
   }
 
   render(open, quick = false, race = 'terran', seconds = 0, pulse = 0) {
+    // Only the V19 fallback and its stock button casts are limited to three dies.
     const normRace = race === 'zerg' || race === 'protoss' ? race : 'terran'
-    this.lastArgs = [open, quick, normRace, seconds, pulse]
+    const faction = Object.hasOwn(fantasyFrames,race) ? race : normRace
+    this.lastArgs = [open, quick, faction, seconds, pulse]
     if (this.race !== normRace) {
       this.race = normRace
       this.signature = ''
     }
-    if (this.host.dataset.race !== normRace) {
-      this.host.dataset.race = normRace
+    if (this.host.dataset.race !== faction) {
+      this.host.dataset.race = faction
     }
 
     const theme = this.#ensureTheme(normRace)
@@ -787,7 +792,7 @@ export class Housing {
     const scale=min(1.35,innerWidth/1280,innerHeight/800)
     const dpr=min(2,devicePixelRatio)
     const width=innerWidth/scale-(open&&!quick?424:0)
-    this.relief.render(normRace,width,scale,open,seconds,pulse)
+    this.relief.render(faction,width,scale,open,seconds,pulse)
     const key=[normRace,theme.ready,useZergOrg,width,innerHeight,scale,dpr,open,quick,!!activeTheme?.walls].join()
     if(this.signature===key)return
     this.signature=key

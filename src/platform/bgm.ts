@@ -1,12 +1,12 @@
-// PLACEHOLDER_SC1 / PLACEHOLDER_SC2: Weather-paired Main Menu & Glue screen BGM controller.
+// PLACEHOLDER_SC1 / PLACEHOLDER_SC2: Menu weather and tavern BGM controller.
 // Strictly gates AudioBufferSourceNode creation on `AudioContext.state === 'running'`:
-// 1. Pre-fetches the active weather's lazy BGM chunk immediately on load (0 KB startup overhead).
+// 1. Pre-fetches the selected lazy BGM chunk immediately on load (0 KB startup overhead).
 // 2. Attempts immediate AudioContext resume on boot (plays at 0.0s with zero clicks whenever
 //    browser site audio permission / engagement allows autoplay).
 // 3. When cold `file://` reload blocks unmuted autoplay, keeps `current` clean (never starting a
 //    dead pre-gesture node) and automatically starts via `statechange` on the very first gesture.
-import type {ChunkLoaderPort} from '../application/contracts.ts'
-import {loadAudioClipRecord} from './pcm-cache.ts'
+import type {ChunkLoaderPort, TavernMusicPhase} from '../application/contracts.ts'
+import {clipToArrayBufferCopy, loadAudioClipRecord} from './pcm-cache.ts'
 
 export type MenuWeatherId = 'clear' | 'rain' | 'snow' | 'wind' | 'sand'
 
@@ -56,8 +56,16 @@ export const MENU_BGM_TRACKS: Record<MenuWeatherId, MenuBgmInfo> = {
   },
 }
 
+// PLACEHOLDER_SC2 · Jem's Tune. The local lossless master contains the
+// auditioned intro, one loop and 100 ms of lookahead for output resampling.
+export const TAVERN_BGM_PACK = 'presentation/sc2/packs/bgm-tavern.js'
+const tracks = {...MENU_BGM_TRACKS, tavern: {packId: TAVERN_BGM_PACK, gain: .41}}
+type MenuTrackId = keyof typeof tracks
+const tavernLoopStart = 586530 / 44100
+const tavernLoopEnd = 5208964 / 44100
+
 type ActiveNode = {
-  weather: MenuWeatherId
+  track: MenuTrackId
   src: AudioBufferSourceNode
   gain: GainNode
 }
@@ -67,13 +75,19 @@ export class MenuMusic {
   private readonly onLockChange?: (locked: boolean) => void
   private ctx?: AudioContext
   private master?: GainNode
-  private readonly rawBytes = new Map<MenuWeatherId, Uint8Array>()
-  private readonly rawInflight = new Map<MenuWeatherId, Promise<Uint8Array | undefined>>()
-  private readonly buffers = new Map<MenuWeatherId, AudioBuffer>()
-  private readonly decodeInflight = new Map<MenuWeatherId, Promise<AudioBuffer | undefined>>()
+  private readonly rawBytes = new Map<MenuTrackId, Uint8Array>()
+  private readonly rawInflight = new Map<MenuTrackId, Promise<Uint8Array | undefined>>()
+  private readonly buffers = new Map<MenuTrackId, AudioBuffer>()
+  private readonly decodeInflight = new Map<MenuTrackId, Promise<AudioBuffer | undefined>>()
   private current?: ActiveNode
-  private startingWeather?: MenuWeatherId
-  private desiredWeather: MenuWeatherId = 'clear'
+  private startingTrack?: MenuTrackId
+  private desiredTrack: MenuTrackId = 'clear'
+  private fallbackWeather: MenuWeatherId = 'rain'
+  private tavernPlayed = false
+  private inTavern = false
+  private loading = false
+  private tavernAvailable: boolean
+  private liftStartAt = 0
   private active = false
   private fullPresence = true
   private muted = false
@@ -82,8 +96,9 @@ export class MenuMusic {
   private disposed = false
   private token = 0
 
-  constructor(loader: ChunkLoaderPort, onLockChange?: (locked: boolean) => void) {
+  constructor(loader: ChunkLoaderPort, onLockChange?: (locked: boolean) => void, tavernAvailable = true) {
     this.loader = loader
+    this.tavernAvailable = tavernAvailable
     this.onLockChange = onLockChange
   }
 
@@ -98,7 +113,7 @@ export class MenuMusic {
   }
 
   private targetMasterGain(): number {
-    if (this.muted || this.hidden || !this.active) return 0
+    if (this.muted || this.hidden || this.loading || !this.active) return 0
     return this.fullPresence ? 1 : .72
   }
 
@@ -133,18 +148,21 @@ export class MenuMusic {
     }
     const t = c.currentTime
     m.gain.cancelScheduledValues(t)
-    m.gain.setValueAtTime(m.gain.value, t)
-    m.gain.linearRampToValueAtTime(target, t + rampSec)
+    if (rampSec <= 0) m.gain.setValueAtTime(target, t)
+    else {
+      m.gain.setValueAtTime(m.gain.value, t)
+      m.gain.linearRampToValueAtTime(target, t + rampSec)
+    }
   }
 
   private handleStateChange(): void {
     if (this.disposed) return
     const c = this.ctx
     const running = c?.state === 'running'
-    this.setLocked(this.active && !running)
-    if (running && this.active) {
+    this.setLocked(this.active && !this.loading && !running)
+    if (running && this.active && !this.loading) {
       this.syncMasterGain(.18)
-      if (this.current?.weather !== this.desiredWeather && this.startingWeather !== this.desiredWeather) {
+      if (this.current?.track !== this.desiredTrack && this.startingTrack !== this.desiredTrack) {
         this.startDesiredOnRunningCtx()
       }
     }
@@ -177,35 +195,65 @@ export class MenuMusic {
     }
   }
 
-  sync(weather: MenuWeatherId, outOfGame: boolean, onMainMenu = true): void {
+  // Only a full loading screen interrupts the music. Keep the destination
+  // while it is covered, including when an attempted launch fails.
+  setLoading(visible: boolean): void {
+    if (this.disposed || visible === this.loading) return
+    this.loading = visible
+    if (visible) {
+      this.token++
+      this.startingTrack = undefined
+      this.setLocked(false)
+      this.fadeOutCurrent(0)
+      this.syncMasterGain(0)
+    } else if (this.active) {
+      this.handleStateChange()
+    }
+  }
+
+  sync(weather: MenuWeatherId, outOfGame: boolean, onMainMenu = true, tavern?: TavernMusicPhase): void {
     if (this.disposed) return
-    this.desiredWeather = weather
-    this.fullPresence = onMainMenu
+    if (tavern === 'intro') this.inTavern = false
+    else if (tavern === 'lifting' || tavern === 'hall' || (outOfGame && !onMainMenu)) this.inTavern = true
+    const track = this.tavernAvailable && this.inTavern ? 'tavern' : weather
+    this.fallbackWeather = weather
+    if (track !== this.desiredTrack) {
+      this.token++
+      this.startingTrack = undefined
+      this.desiredTrack = track
+    }
+    this.fullPresence = onMainMenu || track === 'tavern'
 
     if (!outOfGame) {
       this.setLocked(false)
       if (!this.active && !this.current) return
       this.active = false
-      this.startingWeather = undefined
+      this.startingTrack = undefined
       this.token++
-      this.fadeOutCurrent(.75)
+      this.fadeOutCurrent(0)
+      this.syncMasterGain(0)
       return
     }
 
     const wasActive = this.active
     this.active = true
 
-    // Always pre-fetch the active weather's raw MP3 chunk immediately (even before AudioContext unlocks)
-    void this.loadRawBytes(weather)
+    // Pre-fetch even while the browser is waiting for an audio gesture.
+    void this.loadRawBytes(track)
 
     const c = this.ensureContext()
     if (!c) return
 
+    // Warm the hall during the live battle without starting an audio source.
+    if (tavern === 'intro' && this.tavernAvailable) void this.decodeTrack('tavern', c)
+    // The band enters at 3.32 s in the master, at the end of the 3.6 s lift.
+    this.liftStartAt = tavern === 'lifting' ? c.currentTime + .28 : 0
+    if (this.loading) return
     this.syncMasterGain(wasActive ? .45 : .15)
 
     if (c.state === 'running') {
       this.setLocked(false)
-      if (this.current?.weather === weather || this.startingWeather === weather) return
+      if (this.current?.track === track || this.startingTrack === track) return
       this.startDesiredOnRunningCtx()
     } else {
       // Try automatic resume right away (succeeds when site audio permission / engagement allows)
@@ -221,8 +269,8 @@ export class MenuMusic {
     const c = this.ctx
     if (!c || c.state === 'closed') return
     try {
-      if (c.state !== 'running') {
-        prev.src.stop()
+      if (c.state !== 'running' || fadeSec === 0) {
+        prev.src.stop(c.currentTime)
         prev.src.disconnect()
         prev.gain.disconnect()
         return
@@ -235,81 +283,90 @@ export class MenuMusic {
     } catch { /* already stopped */ }
   }
 
-  private loadRawBytes(weather: MenuWeatherId): Promise<Uint8Array | undefined> {
-    if (this.buffers.has(weather)) return Promise.resolve(this.rawBytes.get(weather))
-    const cached = this.rawBytes.get(weather)
+  private loadRawBytes(track: MenuTrackId): Promise<Uint8Array | undefined> {
+    if (this.buffers.has(track)) return Promise.resolve(this.rawBytes.get(track))
+    const cached = this.rawBytes.get(track)
     if (cached) return Promise.resolve(cached)
-    const pending = this.rawInflight.get(weather)
+    const pending = this.rawInflight.get(track)
     if (pending) return pending
 
-    const info = MENU_BGM_TRACKS[weather]
+    const info = tracks[track]
     const task = loadAudioClipRecord(this.loader, info.packId)
       .then(pack => {
         const clip = pack.bgm?.[0]
         if (!clip || this.disposed) return undefined
-        if (clip instanceof Uint8Array) {
-          const copy = new Uint8Array(clip.byteLength)
-          copy.set(clip)
-          this.rawBytes.set(weather, copy)
-          return copy
-        }
-        const comma = clip.indexOf(',')
-        const b64 = comma >= 0 ? clip.slice(comma + 1) : clip
-        const bin = atob(b64)
-        const bytes = new Uint8Array(bin.length)
-        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
-        this.rawBytes.set(weather, bytes)
+        const bytes = new Uint8Array(clipToArrayBufferCopy(clip))
+        this.rawBytes.set(track, bytes)
         return bytes
       })
-      .catch(() => undefined)
-      .finally(() => { this.rawInflight.delete(weather) })
+      .catch(error => {
+        console.warn('菜单配乐载入失败', info.packId, error)
+        return undefined
+      })
+      .finally(() => { this.rawInflight.delete(track) })
 
-    this.rawInflight.set(weather, task)
+    this.rawInflight.set(track, task)
     return task
   }
 
-  private decodeTrack(weather: MenuWeatherId, ctx: AudioContext): Promise<AudioBuffer | undefined> {
-    const cached = this.buffers.get(weather)
+  private decodeTrack(track: MenuTrackId, ctx: AudioContext): Promise<AudioBuffer | undefined> {
+    const cached = this.buffers.get(track)
     if (cached) return Promise.resolve(cached)
-    const pending = this.decodeInflight.get(weather)
+    const pending = this.decodeInflight.get(track)
     if (pending) return pending
 
-    const task = this.loadRawBytes(weather)
+    const task = this.loadRawBytes(track)
       .then(async bytes => {
-        if (!bytes || this.disposed || ctx.state !== 'running') return undefined
+        if (!bytes || this.disposed || ctx.state === 'closed') return undefined
         const copy = new Uint8Array(bytes.byteLength)
         copy.set(bytes)
         const decoded = await ctx.decodeAudioData(copy.buffer)
-        this.buffers.set(weather, decoded)
-        this.rawBytes.delete(weather)
+        if (this.disposed || this.ctx !== ctx) return undefined
+        if (track === 'tavern' && decoded.duration < tavernLoopEnd) {
+          throw new Error('酒馆录音短于指定的循环终点')
+        }
+        this.buffers.set(track, decoded)
+        this.rawBytes.delete(track)
         return decoded
       })
-      .catch(() => undefined)
-      .finally(() => { this.decodeInflight.delete(weather) })
+      .catch(error => {
+        console.warn('菜单配乐解码失败', track, error)
+        return undefined
+      })
+      .finally(() => { this.decodeInflight.delete(track) })
 
-    this.decodeInflight.set(weather, task)
+    this.decodeInflight.set(track, task)
     return task
   }
 
   private startDesiredOnRunningCtx(): void {
     const c = this.ctx, master = this.master
-    if (!c || !master || c.state !== 'running' || !this.active || this.disposed) return
+    if (!c || !master || c.state !== 'running' || !this.active || this.loading || this.disposed) return
 
-    const weather = this.desiredWeather
-    if (this.current?.weather === weather) return
+    const track = this.desiredTrack
+    if (this.current?.track === track) return
 
-    this.startingWeather = weather
+    this.startingTrack = track
     const reqToken = ++this.token
 
-    void this.decodeTrack(weather, c).then(buffer => {
-      if (this.startingWeather === weather) this.startingWeather = undefined
-      if (!buffer || this.disposed || !this.active || reqToken !== this.token || c.state !== 'running') return
-      if (this.current?.weather === weather) return
+    void this.decodeTrack(track, c).then(buffer => {
+      if (reqToken !== this.token || this.disposed || !this.active || this.loading) return
+      this.startingTrack = undefined
+      if (c.state !== 'running' || this.current?.track === track) return
+      if (!buffer) {
+        if (track === 'tavern') {
+          console.warn('酒馆配乐不可用，保留天气配乐')
+          this.tavernAvailable = false
+          this.sync(this.fallbackWeather, true, this.fullPresence)
+        }
+        return
+      }
 
       const hadPrev = !!this.current
-      this.fadeOutCurrent(hadPrev ? .75 : .2)
+      const lifting = track === 'tavern' && !this.tavernPlayed && this.liftStartAt > 0
+      this.fadeOutCurrent(lifting ? 2.6 : .75)
 
-      const info = MENU_BGM_TRACKS[weather]
+      const info = tracks[track]
       const gain = c.createGain()
       const src = c.createBufferSource()
       src.buffer = buffer
@@ -326,17 +383,27 @@ export class MenuMusic {
         src.disconnect()
         gain.disconnect()
       }
-      src.start(t + .004)
-      this.current = {weather, src, gain}
+      if (track === 'tavern') {
+        // One sample clock for the intro and every repeat. A return after
+        // leaving the page goes straight to the loop, even after a match.
+        src.loopStart = tavernLoopStart
+        src.loopEnd = tavernLoopEnd
+        const when = lifting ? Math.max(t + .004, this.liftStartAt) : t + .004
+        src.start(when, this.tavernPlayed ? tavernLoopStart : 0)
+        this.tavernPlayed = true
+      } else {
+        src.start(t + .004)
+      }
+      this.current = {track, src, gain}
       this.setLocked(false)
     })
   }
 
-  /** Unloads all raw MP3 bytes & decoded PCM AudioBuffers when entering In-Game Battle, while keeping MenuMusic reusable on return. */
+  /** Unloads all raw audio bytes & decoded PCM AudioBuffers when entering In-Game Battle, while keeping MenuMusic reusable on return. */
   unloadAssets(): void {
     if (this.disposed) return
     this.active = false
-    this.startingWeather = undefined
+    this.startingTrack = undefined
     this.setLocked(false)
     this.token++
     const prev = this.current
@@ -362,7 +429,7 @@ export class MenuMusic {
     if (this.disposed) return
     this.disposed = true
     this.active = false
-    this.startingWeather = undefined
+    this.startingTrack = undefined
     this.token++
     this.fadeOutCurrent(.04)
     if (this.ctx && this.ctx.state !== 'closed') {

@@ -1,7 +1,9 @@
 import {units,referenceOnly,assetKey,edition,clipKeys} from './catalog.mjs'
-import {mount,identity,reflect,byId} from './panel.mjs'
+import {mount,identity,showTracks,reflect,byId} from './panel.mjs'
 import {cameraControls,resetCamera,resize} from './camera.mjs'
 import {createStage} from './studio.mjs'
+import {HunterAudio} from './hunter-audio.mjs'
+import {readDemonHunter} from './units/demon-hunter.mjs'
 import {createComms} from './comms.mjs'
 import {createMotion} from './motion.mjs'
 import {maxGlbBytes} from '../art/generation/glb.mjs'
@@ -16,9 +18,40 @@ export async function showcase(bytes,newerAsset){
   const host=byId('stage'),status=byId('status'),slider=document.querySelector('.clipinfo input')
   let stage,loadId=0,dirty=true,last=0,frames=0,start=0,cycles=0,prior='high'
   const artUrls=new Map()
+  const audioButton=byId('hunterAudio')
+  let hunterAudio
+  function showLevel(peak){
+    audioButton.style.setProperty('--hunter-level',peak+'%')
+  }
+  function updateAudio(text){
+    audioButton.setAttribute('aria-pressed',String(!!hunterAudio?.enabled))
+    audioButton.querySelector('span').textContent=text??(hunterAudio?.enabled?'音效开':'音效关')
+  }
+  async function toggleHunterSound(){
+    if(s.id!=='demon-hunter'||audioButton.disabled||!stage)return
+    const player=hunterAudio??=new HunterAudio(bytes,showLevel)
+    if(player.enabled){player.disable();updateAudio();return}
+    audioButton.disabled=true
+    updateAudio('载入中')
+    try{
+      await player.enable()
+      if(hunterAudio!==player){player.dispose();return}
+      audioButton.title='挥刀音效 (S)'
+      updateAudio()
+    }catch(e){
+      if(hunterAudio===player){
+        audioButton.title=e.message
+        updateAudio('重试音效')
+        console.error('恶魔猎手音效未能载入',e)
+      }
+    }finally{if(hunterAudio===player)audioButton.disabled=false}
+  }
+  audioButton.onclick=toggleHunterSound
+  window.addEventListener('pagehide',()=>hunterAudio?.stop())
   const refresh=()=>{reflect(s,stage);dirty=true}
   const fit=()=>{if(stage)resize(stage,s);dirty=true}
-  const clipInfo=()=>units[s.id].clips[s.clip]
+  const clips=()=>s.id==='demon-hunter'&&stage?stage.asset.pairs:units[s.id].clips
+  const clipInfo=()=>clips()[s.clip]
   const updateButton=byId('reaperUpdate')
   async function checkReaper(){
     if(!newerAsset||document.hidden||s.id!=='reaper')return
@@ -67,6 +100,7 @@ export async function showcase(bytes,newerAsset){
   }
   async function load(){
     const token=++loadId
+    hunterAudio?.stop()
     stage?.dispose();stage=null
     host.replaceChildren()
     status.textContent='正在装载'+edition(s.id,s.variant).title+'…'
@@ -77,11 +111,13 @@ export async function showcase(bytes,newerAsset){
       const file=s.preview?.items[s.preview.index]
       if(file&&(!/\.glb$/i.test(file.name)||file.size>maxGlbBytes))throw Error('请选择不超过 128 MB 的 GLB')
       const level=s.level
-      const buffer=file?new Uint8Array(await file.arrayBuffer()):await bytes(assetKey(s.id,s.variant),level)
+      const buffer=file?new Uint8Array(await file.arrayBuffer()):
+        s.id==='demon-hunter'?await readDemonHunter(bytes):await bytes(assetKey(s.id,s.variant),level)
       if(token!==loadId)return
       const next=await createStage({...s},buffer)
       if(token!==loadId){next.dispose();return}
       stage=next
+      if(s.id==='demon-hunter')showTracks(s.id,clips())
       if(s.id==='marine12')stage.canvas.setAttribute('aria-label',edition(s.id,s.variant).title+'三维模型，拖动旋转，滚轮缩放')
       if(referenceOnly(s.id))stage.setTeam(s.reviewTeam)
       host.append(stage.canvas)
@@ -99,14 +135,26 @@ export async function showcase(bytes,newerAsset){
     }catch(e){if(token===loadId)error(e)}
   }
   function change(id){
+    if(s.id==='demon-hunter'){
+      hunterAudio?.dispose()
+      hunterAudio=undefined
+      audioButton.disabled=false
+      updateAudio()
+      s.effects=s.otherEffects
+    }
+    if(id==='demon-hunter'){
+      s.otherEffects=s.effects
+      s.effects=params.get('effects')!=='0'
+    }
     s.preview=null
     s.id=id;s.clip=units[id].defaultClip??(id==='crown'?2:0)
     s.part=units[id].parts?'all':null
     s.inspection=0
-    s.classic=s.reference=s.tour=false
+    s.classic=id==='demon-hunter'
+    s.reference=s.tour=false
     s.phase=s.stride=cycles=0;s.playing=!units[id].still
-    if(units[id].still){s.field=false;s.level='high'}
-    if(!units[id].models.high){s.level='low';prior='low'}
+    if(!units[id].models.low){s.field=false;s.level='high'}
+    else if(!units[id].models.high){s.level='low';prior='low'}
     s.death='normal'
     s.transition=null
     identity(id,s.variant)
@@ -127,7 +175,8 @@ export async function showcase(bytes,newerAsset){
     return load()
   }
   function motion(index,auto=false){
-    if(!units[s.id].clips[index])return
+    if(!clips()[index])return
+    hunterAudio?.stop()
     if(s.id==='medic'&&s.field&&units.medic.clips[index].key==='heal'){
       index=auto?0:units.medic.impactClip
     }
@@ -154,6 +203,11 @@ export async function showcase(bytes,newerAsset){
   }
   function impact(){
     if(!stage)return
+    if(s.id==='demon-hunter'){
+      if(!['attack','attack2'].includes(clipInfo().key))motion(0)
+      scrub(Math.min(1,.3/stage.duration(s)))
+      return
+    }
     const time=s.id==='ghost'?stage.asset.impact(s):undefined
     const localPeak=s.id==='ghost'&&(time!=null||clipInfo()?.peak!=null)
     motion(treating()||localPeak?s.clip:units[s.id].impactClip??(s.id==='firebat'?3:2))
@@ -161,10 +215,25 @@ export async function showcase(bytes,newerAsset){
     s.playing=false
     refresh()
   }
+  function hunterPeak(){
+    if(!stage||s.id!=='demon-hunter')return
+    if(!['attack','attack2'].includes(clipInfo()?.key))motion(0)
+    const cues=clipInfo().cues?.[s.classic?'classic':'reforged']
+    if(!cues?.length)return
+    const now=s.phase*stage.duration(s)
+    const next=s.playing?0:(cues.findIndex(t=>t>now+.005))
+    scrub(cues[Math.max(0,next)]/stage.duration(s))
+  }
+  byId('hunterPeak').onclick=hunterPeak
   function compare(old){
-    if(s.id!=='crown')return
+    if(s.id!=='crown'&&s.id!=='demon-hunter')return
+    // F pins the logical strike; during ordinary scrubbing compare phase.
+    const pinned=s.id==='demon-hunter'&&stage&&!s.playing&&['attack','attack2'].includes(clipInfo().key)&&
+      Math.abs(s.phase*stage.duration(s)-.3)<1e-6
+    hunterAudio?.stop()
     s.classic=old
-    if(s.clip!==2)motion(2)
+    if(pinned)s.phase=.3/stage.duration(s)
+    if(s.id==='crown'&&s.clip!==2)motion(2)
     refresh()
   }
   function choosePart(part){
@@ -232,19 +301,21 @@ export async function showcase(bytes,newerAsset){
   }
   function scrub(phase){
     if(!stage)return
+    hunterAudio?.stop()
     advanceDeck(phase-s.phase)
     s.phase=phase;s.playing=s.tour=false;s.transition=null
     refresh()
   }
   function tick(elapsed){
     const step=elapsed/stage.duration(s)
+    if(s.id==='demon-hunter')hunterAudio?.advance(clipInfo(),s.classic,s.phase,step,s.rate)
     if(s.transition&&(s.transition.age+=elapsed)>=.12)s.transition=null
     s.time+=elapsed
     advanceDeck(step)
     s.phase+=step
     if(s.phase<1)return
     s.phase%=1
-    if(s.tour&&++cycles>=clipInfo().repeat)motion((s.clip+1)%units[s.id].clips.length,true)
+    if(s.tour&&++cycles>=clipInfo().repeat)motion((s.clip+1)%clips().length,true)
   }
   const camera=cameraControls(host,s,refresh)
   function returnToModel(variant,firebatTeam){
@@ -302,8 +373,8 @@ export async function showcase(bytes,newerAsset){
     inspectSuit(){if(s.id==='marine09'){s.inspection=(s.inspection+1)%3;refresh()}},
     effects(){if(!byId('effects').disabled)s.effects=!s.effects;refresh()},
     tour(){s.tour=!s.tour;cycles=0;if(s.tour)s.playing=true;refresh()},
-    play(){s.playing=!s.playing;refresh()},
-    speed(){const rates=[1,.5,.25,1.5];s.rate=rates[(rates.indexOf(s.rate)+1)%rates.length];refresh()}
+    play(){s.playing=!s.playing;if(!s.playing)hunterAudio?.stop();refresh()},
+    speed(){hunterAudio?.stop();const rates=[1,.5,.25,1.5];s.rate=rates[(rates.indexOf(s.rate)+1)%rates.length];refresh()}
   }
   for(const [id,run] of Object.entries(controls))byId(id).onclick=run
   byId('shell').addEventListener('click',event=>{
@@ -332,8 +403,8 @@ export async function showcase(bytes,newerAsset){
     motion(units[s.id].clips.findIndex(c=>c.key==='death'))
     if(!event.currentTarget.matches(':focus-visible'))event.currentTarget.blur()
   }
-  byId('reaperTrack').onchange=event=>{
-    if(s.id!=='reaper')return
+  for(const [id,menu] of [['reaper','reaperTrack'],['demon-hunter','hunterTrack']])byId(menu).onchange=event=>{
+    if(s.id!==id)return
     const picker=event.currentTarget
     motion(+picker.value)
     if(!picker.matches(':focus-visible'))picker.blur()
@@ -355,9 +426,23 @@ export async function showcase(bytes,newerAsset){
       const opensMotion=referenceOnly(s.id)&&key==='c'
       if(!opensMotion&&!['a','r','v','0','escape','+','=','-','arrowleft','arrowright'].includes(key))return
     }
-    if(e.target===slider&&key.startsWith('arrow'))return
+    if(e.target===slider&&key.startsWith('arrow')&&s.id!=='demon-hunter')return
+    if(s.id==='demon-hunter'&&(key==='s'||key==='k')){
+      if(!e.repeat){
+        if(key==='s')void toggleHunterSound()
+        else hunterPeak()
+      }
+      e.preventDefault()
+      return
+    }
+    if(s.id==='demon-hunter'&&['arrowleft','arrowright','home'].includes(key)){
+      const step=(key==='arrowleft'?-1:1)/(30*stage.duration(s))
+      scrub(key==='home'?0:Math.min(1,Math.max(0,s.phase+step)))
+      e.preventDefault()
+      return
+    }
     const binding={' ':controls.play,'0':camera.reset,r:camera.spin,v:camera.orbit,
-      t:controls.tour,e:controls.effects,f:impact,c:()=>s.id==='crown'?compare(!s.classic):motionCompare(),a:reference,h:comms,
+      t:controls.tour,e:controls.effects,f:impact,c:()=>s.id==='crown'||s.id==='demon-hunter'?compare(!s.classic):motionCompare(),a:reference,h:comms,
       w:controls.inspectSuit,
       g:()=>mode(s.field?prior:'squad'),l:()=>mode(s.level==='high'?'low':'high'),
       '+':camera.zoomIn,'=':camera.zoomIn,'-':camera.zoomOut,
@@ -365,7 +450,7 @@ export async function showcase(bytes,newerAsset){
       arrowleft:()=>{s.angle-=.1;s.spin=false;refresh()},
       escape:()=>{if(s.reference)reference()}}
     const track=clipKeys.indexOf(key)
-    if(track>=0&&units[s.id].clips[track])motion(track)
+    if(track>=0&&clips()[track])motion(track)
     else if(Object.hasOwn(binding,key)){
       if(!e.repeat||key.startsWith('arrow'))binding[key]()
     }else return
@@ -373,7 +458,7 @@ export async function showcase(bytes,newerAsset){
   })
   window.addEventListener('resize',fit)
   window.addEventListener('focus',checkReaper)
-  document.addEventListener('visibilitychange',()=>{last=start=frames=0;dirty=true})
+  document.addEventListener('visibilitychange',()=>{hunterAudio?.stop();last=start=frames=0;dirty=true})
   function frame(now){
     requestAnimationFrame(frame)
     if(portrait.open){portrait.draw(now);return}
@@ -388,6 +473,7 @@ export async function showcase(bytes,newerAsset){
       // A tour can switch to the paired track during tick().
       if(treating()&&!stage.asset.patient)return
       stage.draw(s)
+      hunterAudio?.updateLevel()
       if(s.id==='reaper'){
         const label=stage.instances[0].playback
         const readout=byId('latin')
@@ -419,7 +505,7 @@ export async function showcase(bytes,newerAsset){
     motionCompare()
     return
   }
-  const namedClips=id==='scv'||id==='medic'||id==='reaper'||id==='ghost'
+  const namedClips=id==='scv'||id==='medic'||id==='reaper'||id==='ghost'||id==='demon-hunter'
   if(namedClips){
     s.team=Number(params.get('team')==='red')
     s.field=params.get('view')==='squad'
@@ -431,7 +517,8 @@ export async function showcase(bytes,newerAsset){
   const art=params.get('art')
   if(s.id!==id)return
   if(namedClips){
-    const index=units[id].clips.findIndex(c=>c.key===params.get('clip'))
+    if(id==='demon-hunter'&&params.get('motion')==='reforged')compare(false)
+    const index=clips().findIndex(c=>c.key===params.get('clip'))
     if(units[id].deaths&&Object.hasOwn(units[id].deaths,params.get('death'))){
       s.death=params.get('death')
       motion(units[id].clips.findIndex(c=>c.key==='death'))
@@ -447,6 +534,7 @@ export async function showcase(bytes,newerAsset){
       s.angle=.35;s.elevation=.25;s.spin=true;s.zoom=1.09
       refresh()
     }
+    if(id==='demon-hunter' && params.get('pose')==='swing')hunterPeak()
     const frame=params.get('poseFrame')
     if(/^\d{1,4}$/.test(frame??''))scrub(Math.min(1,Number(frame)/60/stage.duration(s)))
     return

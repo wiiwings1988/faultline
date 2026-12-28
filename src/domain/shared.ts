@@ -9,10 +9,40 @@ import {
 } from '../units/sc2-terran.ts'
 
 export type { Sc2Race }
+export type { MatchRules } from '../units/sc2-terran.ts'
+import type { MatchRules } from '../units/sc2-terran.ts'
+import type { HeroLoot, HeroView } from '../units/sc-hero-catalog.ts'
+import type { CrosscraftMapSource, MapResource, CampState } from '../units/crosscraft-map-types.ts'
+export type {
+  Wc3UgcAbilitySpec,
+  Wc3UgcAssetMap,
+  Wc3UgcBoardCellView,
+  Wc3UgcBoardView,
+  Wc3UgcCoordTransform,
+  Wc3UgcDialogButtonView,
+  Wc3UgcDialogView,
+  Wc3UgcItemSpec,
+  Wc3UgcPayload,
+  Wc3UgcPlacedUnit,
+  Wc3UgcPlayerSlot,
+  Wc3UgcUnitSpec,
+} from '../units/wc3-ugc-types.ts'
+import type { Wc3UgcBoardView, Wc3UgcDialogView } from '../units/wc3-ugc-types.ts'
+import { WC3_FOOTPRINTS } from '../units/wc3-footprints.ts'
+import { isWc3Kind, WC3_UNIT_SPECS, WC3_DEPENDENCIES, WC3_ABILITIES } from '../units/wc3-catalog.ts'
 
 export const W = 2560, H = 1664, HZ = 20, CREEP_CELL = 32
+export const DAY_TICKS = 150 * HZ
+export const DAY_CYCLE_TICKS = 240 * HZ
+export const nightAt = (tick:number) => tick % DAY_CYCLE_TICKS >= DAY_TICKS
+export function nightWeight(tick:number):number {
+  const time = tick % DAY_CYCLE_TICKS
+  const twilight = 10 * HZ
+  return Math.max(0, Math.min(1, (time - DAY_TICKS + twilight/2) / twilight, (DAY_CYCLE_TICKS - time) / twilight))
+}
 export const NEUTRAL_TEAM = 2
-export const MAX_TEAM_SLOTS = 9 // 0..8; 2 is reserved for neutral entities
+export const CAMP_TEAM = 9
+export const MAX_TEAM_SLOTS = 16 // 0..9 melee/camps (2 passive, 9 guards camps); 10..15 extended campaign/UGC script slots
 export const SIDE_TEAM_IDS: readonly [readonly number[], readonly number[]] = Object.freeze([
   Object.freeze([0, 3, 4, 5]),
   Object.freeze([1, 6, 7, 8]),
@@ -26,6 +56,12 @@ export const PLAYER_TEAM_COLORS: Readonly<Record<number, string>> = Object.freez
   6: '#fb923c',
   7: '#facc15',
   8: '#f472b6',
+  10: '#60a5fa',
+  11: '#c084fc',
+  12: '#2dd4bf',
+  13: '#fb7185',
+  14: '#a3e635',
+  15: '#f59e0b',
 })
 export type PlayerSide = 0 | 1
 export type MatchSeatSpec = {
@@ -37,6 +73,7 @@ export type MatchSeatSpec = {
   readonly race: Sc2Race
   /** Omitted in older match requests, which use the match-wide default. */
   readonly rosterMode?: RosterMode
+  readonly rules?: MatchRules
   readonly aiProfile: AiProfile
   readonly color?: string
 }
@@ -53,7 +90,7 @@ export type MatchPlayerInfo = {
   readonly defeated?: boolean
 }
 export function isCombatTeam(team: number): boolean {
-  return Number.isInteger(team) && team >= 0 && team < MAX_TEAM_SLOTS && team !== NEUTRAL_TEAM
+  return Number.isInteger(team) && team >= 0 && team < MAX_TEAM_SLOTS && team !== NEUTRAL_TEAM && team !== CAMP_TEAM
 }
 export function sideOfTeam(team: number): PlayerSide {
   return SIDE_TEAM_IDS[1].includes(team) ? 1 : 0
@@ -142,7 +179,7 @@ function stat(name: string, spec: Stats): Stat {
 const sc2StatEntries = Object.fromEntries(
   SC2_TERRAN_KINDS.map(k => {
     const s = SC2_TERRAN_STATS[k]
-    const w = s.weapons[0]
+    const w = k === 'wc3_etrp' ? s.weapons[1] : s.weapons[0]
     return [k, {
       name: s.name, r: s.r, hp: s.hp, cost: s.cost, gas: s.gas, time: s.time,
       pop: s.pop, cap: s.cap, speed: s.speed,
@@ -186,6 +223,21 @@ export const D: Record<Kind, Stat> = {
   ...sc2StatEntries,
 }
 
+// These geometry queries are shared by the command preview, rules and AI.
+// D[kind].r remains the combat radius, including while upgrading.
+export function placementRadius(kind:Kind):number {
+  return (isWc3Kind(kind) ? WC3_FOOTPRINTS[kind]?.[0] : undefined) ?? D[kind].r
+}
+
+export function wallRadius(kind:Kind):number {
+  return (isWc3Kind(kind) ? WC3_FOOTPRINTS[kind]?.[1] : undefined) ?? D[kind].r
+}
+
+export function movingRadius(e:{kind:Kind,uprooted?:boolean}):number {
+  if (e.uprooted && isWc3Kind(e.kind)) return WC3_FOOTPRINTS[e.kind]?.[2] ?? D[e.kind].r
+  return D[e.kind].r
+}
+
 export type Action = 'move' | 'attack' | 'advance' | 'harvest' | 'return_cargo' | 'build' | 'halt_build' | 'train' |
   'stop' | 'hold' | 'rally' | 'cancel' | 'push' | 'cease' |
   'patrol' | 'research' | 'ability' | 'repair' | 'heal' | 'load'
@@ -195,6 +247,29 @@ export type Command = {
 }
 // Detached snapshot. Build and progress are 0..1. Angle in radians from +x toward +y.
 export type Entity = Pos & {
+  resource?: MapResource
+  boundSlot?: number
+  entangledBy?: number
+  camp?: CampState
+  heroView?: HeroView
+  canTargetTrees?: boolean
+  firstHeroFree?: boolean
+  unavailableHeroes?: Kind[]
+  factionJob?: string
+  militiaSeconds?: number
+  autoRepair?: boolean
+  preferAir?: boolean
+  rules?: MatchRules
+  sight?: number
+  ugcRawcode?: string
+  ugcModel?: string
+  ugcIcon?: string
+  customName?: string
+  scriptAnim?: string
+  scale?: number
+  invulnerable?: boolean
+  unselectable?: boolean
+  hero?: boolean
   id: number, kind: Kind, team: number, hp: number, maxHp?: number, angle: number, hullAngle?: number, moving?: boolean,
   /** Terran units with the same kind may use different rules and models on opposing seats. */
   rosterMode?: RosterMode,
@@ -205,7 +280,7 @@ export type Entity = Pos & {
   healingTarget?: number, medicTarget?: number,
   cloaked?: boolean, detected?: boolean, burrowed?: boolean, stimmed?: boolean,
   combatReady?: boolean, aimAir?: boolean, shielded?: boolean, mirrorArmor?: boolean, wireframeKey?: string,
-  moveRate?: number, attackRate?: number, marauderWalkRate?: number,
+  moveRate?: number, attackRate?: number, attackWindup?: number, attackSlot?: 1|2, marauderWalkRate?: number,
   /** 04A rack fraction, including closed (0). Guide IDs are visibility-filtered. */
   podOpen?: number, podTargetId?: number,
   ghostKit?: true, ghost?: GhostView,
@@ -215,7 +290,7 @@ export type Entity = Pos & {
   anvilSwing?: {side: 'left' | 'right', phase: 'windup' | 'recovery', progress: number},
   cargoCount?: number, cargoCap?: number, passengers?: Kind[], passengerIds?: number[], addonId?: number, parentId?: number,
   research?: string, morphTarget?: Kind, morphProgress?: number, liberatorZone?: {x: number, y: number, r: number},
-  spell?: string, lifeRatio?: number, cooldowns?: Record<string, number>,
+  spell?: string, castWindup?: number, lifeRatio?: number, cooldowns?: Record<string, number>,
   /** Remaining steps at current speed (estimate), and actual planar distance fraction. */
   cliffJumpTicks?: number,
   cliffProgress?: number,
@@ -223,7 +298,6 @@ export type Entity = Pos & {
   workers?: number, workersMax?: number,
   tumorSpent?: boolean, generatingCreep?: boolean, uprooted?: boolean,
   guardianShield?: boolean, chronoBoosted?: boolean, prismatic?: boolean, fungalSlowed?: boolean,
-  invulnerable?: boolean, unselectable?: boolean, hero?: boolean, customName?: string, scale?: number, scriptAnim?: string
 }
 
 type MedicParticipant = Pick<Entity, 'id' | 'kind' | 'team' | 'hp' | 'flying'>
@@ -234,12 +308,55 @@ export function inTerranHealingLayer(target: Pick<Entity, 'kind' | 'flying'>): b
 }
 
 /** Shared snapshot/command eligibility. A full-health ally may still be approached. */
-export function canMedicHeal(healer: MedicParticipant, target: MedicParticipant): boolean {
+export function canMedicHeal(healer: MedicParticipant, target: MedicParticipant, allied = false): boolean {
   if ((healer.kind !== 'medic' && healer.kind !== 'sc2_camp_medic') || healer.hp <= 0 || healer.id === target.id ||
-      healer.team !== target.team || target.hp <= 0 || !inTerranHealingLayer(target) || D[target.kind].building) return false
+      (!allied && healer.team !== target.team) || target.hp <= 0 || !inTerranHealingLayer(target) || D[target.kind].building) return false
   if (!isSc2Kind(target.kind)) return target.kind === 'marine' || target.kind === 'firebat' || target.kind === 'medic'
   const attrs = SC2_TERRAN_STATS[target.kind].attributes
   return attrs.includes('Biological') && !attrs.includes('Mechanical')
+}
+
+type SpellUnit = Pick<Entity,'id'|'team'|'kind'|'hero'|'flying'|'invulnerable'>
+
+/** Shared by simulated actors and visible cursor targets. Do not infer
+ * unreported statuses, mana or exact health from a rounded player frame. */
+export function matchesAbilityProfile(caster:SpellUnit,target:SpellUnit,id:string,ally:boolean,rank=1):boolean {
+  const kind = target.kind
+  const building = D[kind].building
+  const organic = isSc2Kind(kind) ? SC2_TERRAN_STATS[kind].attributes.includes('Biological') :
+    kind==='marine' || kind==='medic' || kind==='firebat'
+  const wc = isWc3Kind(kind) ? WC3_UNIT_SPECS[kind] : undefined
+  const undead = !!wc?.undead
+  const flags = WC3_ABILITIES[id]?.levelStats[rank-1]?.targets
+  if (target.team===NEUTRAL_TEAM || (!ally && target.invulnerable)) return false
+  if (flags?.length) {
+    if (flags.includes('notself') && caster.id===target.id || flags.includes('nonhero') && target.hero) return false
+    if (flags.includes('organic') && !organic || flags.includes('nonancient') && wc?.ancient) return false
+    if (flags.includes('player') && !flags.includes('ally') && !flags.includes('enemy') && caster.team!==target.team) return false
+    if (building && !flags.includes('structure')) return false
+    if (!building && flags.includes('structure') && !flags.includes('air') && !flags.includes('ground')) return false
+    if (flags.includes('nonsapper') && kind==='wc3_ngsp') return false
+    if (!building && (target.flying ? flags.includes('ground') && !flags.includes('air') :
+        flags.includes('air') && !flags.includes('ground'))) return false
+  }
+  if (!ally && (flags || id==='feedback' || id==='abduct') && isWc3Kind(kind) &&
+      WC3_DEPENDENCIES[kind].abilities.some(a=>a==='Amim' || a==='ACmi')) return false
+  switch (id) {
+    case 'AUdc': return undead===ally
+    case 'AHhb': return undead!==ally
+    case 'AUdr': case 'AUdp': return undead && caster.id!==target.id && !target.invulnerable
+    case 'Aco2': return kind==='wc3_ehip' && caster.team===target.team
+    case 'Aco3': return kind==='wc3_earc' && caster.team===target.team
+    case 'Asac': return kind==='wc3_uaco'
+    case 'Alam': return kind==='wc3_usap'
+    case 'fieldKit': case 'mend': return ally && organic && !building
+    case 'transfusion': return ally && (isSc2ZergKind(kind) || organic && !building)
+    case 'snipe': return !ally && organic && !building
+    case 'feedback': case 'lock_on': case 'anti_armor_missile': case 'yamato_cannon': return !ally
+    case 'abduct': return !building && caster.id!==target.id
+    case 'spawn_larva': case 'extra_supplies': case 'chrono_boost': return caster.team===target.team
+    default: return true
+  }
 }
 
 export type DamageKind = 'impact' | 'fire' | 'explosive'
@@ -273,7 +390,16 @@ export function defaultDeathTypeForCause(cause: DamageKind): DeathType {
 // frozen visual cue, never the attacker's identity or launch coordinates.
 export type PodCue = (PodLaunch & {podAdjacency?: true}) | {podAdjacency: true}
 export type FX = Pos & {
-  type: 'shot' | 'hit' | 'mirror' | 'blast' | 'mine' | 'ready' | 'hurt' | 'ambush', tx?: number, ty?: number, team: number
+  id?: number, tick?: number, sourceKind?: Kind, fromId?: number, targetId?: number, travelSeconds?: number, weaponSlot?: 1|2
+  /** Presentation only. No item id, inventory or emitter position on contacts. */
+  wcRace?: import('../units/wc3-types.ts').Wc3Race
+  trackedMissile?: true, releaseOnly?: true, interrupted?: true, supported?: true
+  orb?: 'fire'|'frost'|'lightning'|'venom'|'corruption'
+  wcContact?: {shot?: number, weapon?: string, spell?: string, orb?: FX['orb']}
+  hitDamage?: number, hitAngle?: number, corpseUntil?: number
+  hitElement?: 'frost'|'poison'|'death'|'holy'
+  spellId?: string, seconds?: number, missileIndex?: number, phase?: 'cast'|'hit'|'end'|'land'
+  type: 'shot' | 'hit' | 'mirror' | 'blast' | 'mine' | 'ready' | 'hurt' | 'ambush' | 'spell', tx?: number, ty?: number, team: number
   /** Ambush is addressed exclusively to the victim's team. No attacker identity or exact origin. */
   bearing?: number, level?: 1 | 2 | 3, search?: Pos & {r: number}
   shooterId?: number, healTargetId?: number, readyUnitId?: number, style?: string, radius?: number, weaponEffect?: string
@@ -882,6 +1008,8 @@ export type CampaignFrame = {
   enabledTech?: string[]
   blockedTech?: string[]
   hasCheckpoint?: boolean
+  dialog?: Wc3UgcDialogView
+  board?: Wc3UgcBoardView
 }
 export type CampaignTerrainPayload = {
   sc2Width: number
@@ -950,6 +1078,13 @@ export type CampaignMapPayload = {
 }
 
 export type Frame = {
+  goldIncomeTenths?: 4 | 7 | 10
+  heroLoot?: HeroLoot[]
+  corpses?: (Pos & {id:number, kind:Kind, team:number, angle?:number, created:number, until:number, artificial?:boolean})[]
+  moonUntil?: number
+  blight?: BlightSnapshot
+  blightZones?: (Pos & {r:number,until:number})[]
+  rules?: MatchRules
   tick: number, entities: Entity[], money: number, gas?: number, pop: number, cap: number,
   weather?: BattleWeather,
   winner: number | null, fx: FX[], note?: string, kills: number, map?:MapId,
@@ -999,18 +1134,303 @@ export function isDeployableUnitKind(kind: unknown): kind is Kind {
     k !== 'sc2_egg' && k !== 'sc2_larva' && k !== 'sc2_interceptor'
 }
 
+export function canRepairKind(worker:Kind,target:Kind):boolean {
+  const restoring = worker === 'wc3_ewsp'
+  if (!restoring && worker !== 'wc3_uaco' && worker !== 'wc3_hpea' && worker !== 'wc3_opeo' &&
+      worker !== 'sc2_scv' && worker !== 'sc2_mule') return false
+  if (!isSc2Kind(target) || target === 'sc2_geyser' || target === 'sc2_mineral') return false
+  if (restoring && D[target].building) return true
+  return SC2_TERRAN_STATS[target].attributes.includes('Mechanical')
+}
+
+// Prices and population are per order. Host conversions never mutate the
+// catalogue shared by concurrent matches, campaigns and ordinary training.
+export function trainingCount(kind:Kind):number {
+  return kind === 'sc2_zergling' ? 2 : 1
+}
+
+export function trainingFood(kind:Kind):number {
+  return D[kind].pop * trainingCount(kind)
+}
+
+const round5 = (n:number) => Math.round(n / 5) * 5
+
+function scHarvester(kind:Kind) {
+  return kind==='sc2_scv' || kind==='sc2_drone' || kind==='sc2_probe'
+}
+
+const wcZeroGasInSc = new Set<Kind>([
+  'wc3_htow', 'wc3_ogre', 'wc3_unpl', 'wc3_etol', 'wc3_ugol', 'wc3_egol',
+  'wc3_hhou', 'wc3_otrb', 'wc3_uzig', 'wc3_emow',
+  'wc3_hbar', 'wc3_obar', 'wc3_usep', 'wc3_eaom',
+  'wc3_hbla', 'wc3_hlum', 'wc3_ofor', 'wc3_ugrv', 'wc3_edob',
+  'wc3_hwtw', 'wc3_hgtw', 'wc3_owtw', 'wc3_etrp', 'wc3_uzg1', 'wc3_uzg2',
+])
+const wcHalfGasInSc = new Set<Kind>([
+  'wc3_hctw', 'wc3_hatw', 'wc3_hvlt', 'wc3_ovln', 'wc3_utom', 'wc3_eden',
+])
+const scUpgradeStructures = new Set<Kind>([
+  'sc2_orbital_command', 'sc2_planetary_fortress', 'sc2_tech_lab', 'sc2_reactor',
+  'sc2_lair', 'sc2_hive', 'sc2_greater_spire', 'sc2_creep_tumor',
+])
+
+// Nominal seconds before chrono boost or other temporary acceleration.
+// Away workers, units and foundations convert onto the host production clock.
+export function trainingSeconds(kind:Kind,rules?:MatchRules):number {
+  if (!rules || kind.startsWith('scx_')) return D[kind].time
+  if (rules==='warcraft') {
+    if (scHarvester(kind)) return 15
+    return D[kind].time
+  }
+  if (!isWc3Kind(kind) || WC3_UNIT_SPECS[kind].hero) return D[kind].time
+  if (!D[kind].building) {
+    if (kind === 'wc3_ewsp') return 11
+    if (WC3_UNIT_SPECS[kind].worker) return 12
+    return D[kind].time / 1.12
+  }
+  if (kind === 'wc3_egol') return D[kind].time
+  if (kind === 'wc3_ugol') return 21
+  if (kind === 'wc3_hbar' || kind === 'wc3_obar' || kind === 'wc3_usep' || kind === 'wc3_eaom') return 60
+  if (kind === 'wc3_htow' || kind === 'wc3_ogre' || kind === 'wc3_etol') return 75
+  if (kind === 'wc3_unpl') return 65
+  return Math.max(10, Math.round(D[kind].time * .72))
+}
+
+export function trainingCost(kind:Kind,rules?:MatchRules):number {
+  if (!rules || kind.startsWith('scx_')) return D[kind].cost
+  if (rules==='warcraft') {
+    if (isWc3Kind(kind)) return D[kind].cost
+    if (scHarvester(kind)) return 75
+    if (kind === 'sc2_overlord') return 100
+    if (!D[kind].building) return round5(D[kind].cost * 1.3)
+    if (scUpgradeStructures.has(kind)) return D[kind].cost
+    if (kind.startsWith('sc2_') && (
+      kind === 'sc2_hatchery' || kind === 'sc2_spawning_pool' || kind === 'sc2_evolution_chamber' ||
+      kind === 'sc2_roach_warren' || kind === 'sc2_baneling_nest' || kind === 'sc2_spine_crawler' ||
+      kind === 'sc2_spore_crawler' || kind === 'sc2_hydralisk_den' || kind === 'sc2_lurker_den' ||
+      kind === 'sc2_infestation_pit' || kind === 'sc2_spire' || kind === 'sc2_nydus_network' ||
+      kind === 'sc2_ultralisk_cavern'
+    )) return Math.max(25, D[kind].cost - 25)
+    return D[kind].cost
+  }
+  if (!isWc3Kind(kind) || WC3_UNIT_SPECS[kind].hero) return D[kind].cost
+  if (!D[kind].building) {
+    if (kind === 'wc3_ewsp') return 45
+    if (WC3_UNIT_SPECS[kind].worker) return 50
+    return round5(D[kind].cost * .75)
+  }
+  if (kind === 'wc3_egol') return 0
+  if (kind === 'wc3_ugol' || kind === 'wc3_hhou') return 75
+  if (kind === 'wc3_otrb' || kind === 'wc3_uzig' || kind === 'wc3_emow') return 100
+  if (kind === 'wc3_htow' || kind === 'wc3_ogre') return 400
+  if (kind === 'wc3_etol') return 350
+  if (kind === 'wc3_unpl') return 300
+  if (wcZeroGasInSc.has(kind)) return round5(D[kind].cost * .85)
+  return round5(D[kind].cost * .8)
+}
+
+export function trainingGas(kind:Kind,rules?:MatchRules):number {
+  const base = D[kind].gas ?? (kind === 'firebat' ? 25 : 0)
+  if (!rules || kind.startsWith('scx_')) return base
+  if (rules==='warcraft') {
+    if (isWc3Kind(kind)) return base
+    if (scHarvester(kind)) return 0
+    if (kind === 'sc2_overlord') return 20
+    if (!D[kind].building) return round5(base * .55)
+    if (isGasExtractorKind(kind) || kind === 'sc2_creep_tumor') return 0
+    if (scUpgradeStructures.has(kind)) return base
+    if (kind === 'sc2_command_center' || kind === 'sc2_nexus' || kind === 'sc2_hatchery') return 120
+    if (kind === 'sc2_supply_depot' || kind === 'sc2_supply_depot_lowered' || kind === 'sc2_pylon') return 20
+    if (kind === 'sc2_bunker' || kind === 'sc2_photon_cannon' || kind === 'sc2_spine_crawler' ||
+        kind === 'sc2_spore_crawler' || kind === 'sc2_missile_turret') return 25
+    return base > 0 ? round5(base * .75) : 40
+  }
+  if (!isWc3Kind(kind) || WC3_UNIT_SPECS[kind].hero) return base
+  if (!D[kind].building) {
+    if (WC3_UNIT_SPECS[kind].worker) return 0
+    if (kind === 'wc3_earc') return 10
+    return round5(base * 1.25)
+  }
+  if (wcZeroGasInSc.has(kind)) return 0
+  if (wcHalfGasInSc.has(kind)) return round5(base * .5)
+  return round5(base * .85)
+}
+
+export function depositSlots(rules?:MatchRules):number {
+  return rules === 'warcraft' ? 5 : 3
+}
+
+export function isLumberDepot(kind:Kind):boolean {
+  return kind === 'wc3_hlum' || kind === 'wc3_ofor' || kind === 'wc3_ugrv'
+}
+
+export function isLifeTree(kind:Kind):boolean {
+  return kind === 'wc3_etol' || kind === 'wc3_etoa' || kind === 'wc3_etoe'
+}
+
+// The supplied ANst data emits two beasts/sec at 500 Warcraft units/sec.
+// Alternating lanes span the selected circle in the direction of the cast.
+export function stampedeAt(x:number,y:number,tx:number,ty:number,radius:number,seconds:number,index:number) {
+  const age=seconds-index*.5
+  if (age<0) return
+  const span=detHypot(tx-x,ty-y)
+  const dx=span?(tx-x)/span:1, dy=span?(ty-y)/span:0
+  const side=(((index*3+3)%7)-3)*radius*.23
+  const half=Math.sqrt(Math.max(0,radius*radius-side*side))
+  const along=age*187.5-half
+  if (along>half) return
+  return {x:tx+dx*along-dy*side,y:ty+dy*along+dx*side,yaw:detAtan2(dy,dx)}
+}
+
+export const BLIGHT_CELL = 16
+export type BlightSnapshot = {cols:number, rows:number, revision:number, runs:readonly number[]}
+export type BlightView = BlightSnapshot | {hasBlightAt(x:number,y:number):boolean}
+
+export function isBlighted(p:Pos, field:BlightView):boolean {
+  if ('hasBlightAt' in field) return field.hasBlightAt(p.x,p.y)
+  const col=Math.floor(p.x/BLIGHT_CELL), row=Math.floor(p.y/BLIGHT_CELL)
+  if(col<0 || row<0 || col>=field.cols || row>=field.rows) return false
+  const at=row*field.cols+col
+  let lo=0, hi=field.runs.length/2
+  while(lo<hi) {
+    const mid=(lo+hi)>>>1, start=field.runs[mid*2]
+    if(at<start) hi=mid
+    else if(at>=start+field.runs[mid*2+1]) lo=mid+1
+    else return true
+  }
+  return false
+}
+
+export function blightRadius(e:Pick<Entity,'kind'|'build'|'hp'|'uprooted'|'started'>):number {
+  if (e.hp <= 0 || e.started === false || (e.build ?? 1) < 1 || e.uprooted || !isWc3Kind(e.kind)) return 0
+  const spec = WC3_UNIT_SPECS[e.kind]
+  if (!spec.building || spec.race !== 'wc_undead') return 0
+  const ids = WC3_DEPENDENCIES[e.kind].abilities
+  const id=ids.includes('Abgl') ? 'Abgl' : ids.includes('Abgs') ? 'Abgs' : undefined
+  return id ? WC3_ABILITIES[id].levelStats[0].area*.375 : 0
+}
+
+export function isFactionBase(kind:Kind):boolean {
+  return ['wc3_htow','wc3_hkee','wc3_hcas','wc3_ogre','wc3_ostr','wc3_ofrt','wc3_unpl','wc3_unp1','wc3_unp2',
+    'wc3_etol','wc3_etoa','wc3_etoe','sc2_command_center','sc2_orbital_command','sc2_planetary_fortress',
+    'sc2_hatchery','sc2_lair','sc2_hive','sc2_nexus'].includes(kind)
+}
+
 export function military(e: Pick<Entity, 'kind'>): boolean {
-  return !D[e.kind].building &&
+  return !D[e.kind].building && !['wc3_hpea','wc3_opeo','wc3_uaco','wc3_ewsp'].includes(e.kind) &&
     e.kind !== 'worker' && e.kind !== 'sc2_scv' && e.kind !== 'sc2_mule' &&
     e.kind !== 'sc2_drone' && e.kind !== 'sc2_probe' &&
     e.kind !== 'sc2_larva' && e.kind !== 'sc2_egg' &&
     e.kind !== 'sc2_overlord' && e.kind !== 'sc2_queen' && e.kind !== 'sc2_interceptor'
 }
 
-type Footprint = Pick<Entity, 'kind' | 'x' | 'y' | 'team' | 'hp' | 'started' | 'build' | 'flying'> & {garrisonId?: number}
+type Footprint = Pick<Entity, 'kind' | 'x' | 'y' | 'team' | 'hp' | 'started' | 'build' | 'flying' | 'resource' | 'sight' | 'uprooted' | 'morphProgress'> & {garrisonId?: number, rootTicks?: number}
+export const TREE_SIGHT_CELL = 16
+const TREE_SIGHT_EMPTY = -32768
+export const BASE_DEPOSIT_MIN_DIST = 272
+export const BASE_MINERAL_MIN_DIST = 192
+
+export type TreeSightField = {
+  readonly cols: number
+  readonly rows: number
+  readonly heights: Int16Array
+  readonly empty: boolean
+}
+
+const EMPTY_TREE_SIGHT: TreeSightField = Object.freeze({
+  cols: 1,
+  rows: 1,
+  heights: new Int16Array(0),
+  empty: true,
+})
+
+export function buildTreeSightField(
+  entities: readonly Pick<Footprint, 'x' | 'y' | 'hp' | 'resource'>[],
+  map?: MapId,
+): TreeSightField {
+  const {width, height} = map ? mapSize(map) : {width: W, height: H}
+  const cols = Math.max(1, Math.ceil(width / TREE_SIGHT_CELL))
+  const rows = Math.max(1, Math.ceil(height / TREE_SIGHT_CELL))
+  const relief = map && hasRelief(map) ? stormRegion(map) : undefined
+  let heights: Int16Array | undefined
+  // Stamp an r=16 canopy sight-occlusion disk per living tree so 24x48 staggered
+  // brick tree walls seal diagonal sightlines without widening trunk collision.
+  const rSight = 16
+  const rSightSq = rSight * rSight
+  for (let i = 0; i < entities.length; i++) {
+    const e = entities[i]
+    if (e.hp <= 0 || e.resource?.appearance !== 'tree') continue
+    if (!heights) {
+      heights = new Int16Array(cols * rows)
+      heights.fill(TREE_SIGHT_EMPTY)
+    }
+    const th = relief ? Math.round(relief.heightAt(e.x, e.y)) : 0
+    const minCx = Math.max(0, Math.floor((e.x - rSight) / TREE_SIGHT_CELL))
+    const maxCx = Math.min(cols - 1, Math.floor((e.x + rSight) / TREE_SIGHT_CELL))
+    const minCy = Math.max(0, Math.floor((e.y - rSight) / TREE_SIGHT_CELL))
+    const maxCy = Math.min(rows - 1, Math.floor((e.y + rSight) / TREE_SIGHT_CELL))
+    for (let cy = minCy; cy <= maxCy; cy++) {
+      const py = cy * TREE_SIGHT_CELL + TREE_SIGHT_CELL * 0.5
+      const dy = py - e.y
+      for (let cx = minCx; cx <= maxCx; cx++) {
+        const px = cx * TREE_SIGHT_CELL + TREE_SIGHT_CELL * 0.5
+        const dx = px - e.x
+        if (dx * dx + dy * dy <= rSightSq) {
+          const idx = cy * cols + cx
+          if (th > heights[idx]) heights[idx] = th
+        }
+      }
+    }
+  }
+  return heights ? {cols, rows, heights, empty: false} : EMPTY_TREE_SIGHT
+}
+
+let cachedClientTreeSig = ''
+let cachedClientTreeField: TreeSightField = EMPTY_TREE_SIGHT
+
+function resolveTreeSightField(entities: readonly Footprint[], map?: MapId): TreeSightField {
+  let count = 0
+  let hash = 2166136261 >>> 0
+  for (let i = 0; i < entities.length; i++) {
+    const e = entities[i]
+    if (e.hp <= 0 || e.resource?.appearance !== 'tree') continue
+    count++
+    hash = Math.imul(hash ^ ((e.x << 12) ^ e.y), 16777619) >>> 0
+  }
+  if (!count) return EMPTY_TREE_SIGHT
+  const sig = `${map ?? 'training'}:${count}:${hash}`
+  if (sig !== cachedClientTreeSig) {
+    cachedClientTreeSig = sig
+    cachedClientTreeField = buildTreeSightField(entities, map)
+  }
+  return cachedClientTreeField
+}
+
+export function treeBlocksSight(field: TreeSightField, from: Pos, to: Pos, viewerH: number): boolean {
+  if (field.empty) return false
+  const dx = to.x - from.x
+  const dy = to.y - from.y
+  const dist = detHypot(dx, dy)
+  // Stop 22 units short of `to` so front-row tree trunks themselves remain
+  // visible to target/eat/perch, while units or inner rows behind them are hidden.
+  if (dist <= 42) return false
+  const ux = dx / dist
+  const uy = dy / dist
+  const limit = dist - 22
+  const {cols, rows, heights} = field
+  for (let t = 20; t <= limit; t += 12) {
+    const cx = Math.floor((from.x + ux * t) / TREE_SIGHT_CELL)
+    const cy = Math.floor((from.y + uy * t) / TREE_SIGHT_CELL)
+    if (cx < 0 || cy < 0 || cx >= cols || cy >= rows) continue
+    const th = heights[cy * cols + cx]
+    if (th > TREE_SIGHT_EMPTY && viewerH < th + 28) return true
+  }
+  return false
+}
+
 export function sightRadius(e: Footprint): number {
   if (e.hp <= 0 || e.started === false || e.garrisonId !== undefined) return 0
-  return (e.build ?? 1) >= 1 ? D[e.kind].sight : 110
+  return (e.build ?? 1) >= 1 ? (e.sight ?? D[e.kind].sight) : 110
 }
 export function visibleTo(
   team: number,
@@ -1020,6 +1440,7 @@ export function visibleTo(
   sweeps?: readonly ScannerZone[],
   lingering?: readonly VisionZone[],
   allyTeams?: readonly number[],
+  treeSight?: TreeSightField,
 ): boolean {
   const sameSide = (t: number) => t === team || Boolean(allyTeams?.includes(t))
   if (sweeps?.some(s => sameSide(s.team) && (s.x - p.x) ** 2 + (s.y - p.y) ** 2 <= s.r ** 2)) return true
@@ -1027,28 +1448,32 @@ export function visibleTo(
     ? stormRegion(map)
     : undefined
   const targetH = relief ? relief.heightAt(p.x, p.y) : 0
+  const trees = treeSight ?? resolveTreeSightField(entities, map)
   if (lingering?.some(v => {
     if (!sameSide(v.team) || v.r <= 0 || (v.x - p.x) ** 2 + (v.y - p.y) ** 2 > v.r ** 2) return false
-    if (!relief || v.flying) return true
-    const viewerH = relief.heightAt(v.x, v.y)
-    return targetH <= viewerH + 24
+    if (v.flying) return true
+    const viewerH = relief ? relief.heightAt(v.x, v.y) : 0
+    if (relief && targetH > viewerH + 24) return false
+    return !treeBlocksSight(trees, v, p, viewerH)
   })) return true
   for (let i = 0; i < entities.length; i++) {
     const e = entities[i]
     if (!sameSide(e.team) || e.garrisonId !== undefined) continue
     const radius = sightRadius(e)
     if (radius <= 0 || (e.x - p.x) ** 2 + (e.y - p.y) ** 2 > radius ** 2) continue
-    if (!relief) return true
-    const flying = e.flying ?? (isSc2Kind(e.kind) ? SC2_TERRAN_STATS[e.kind].flying : false)
+    const flying = e.flying ??
+      (e.kind === 'wc3_nowl' || e.kind === 'wc3_now2' || e.kind === 'wc3_now3' ||
+        (isSc2Kind(e.kind) ? SC2_TERRAN_STATS[e.kind].flying : false))
     if (flying) return true
-    const viewerH = relief.heightAt(e.x, e.y)
-    if (targetH <= viewerH + 24) return true
+    const viewerH = relief ? relief.heightAt(e.x, e.y) : 0
+    if (relief && targetH > viewerH + 24) continue
+    if (!treeBlocksSight(trees, e, p, viewerH)) return true
   }
   return false
 }
 
 export function isGasExtractorKind(kind: Kind): boolean {
-  return kind === 'sc2_refinery' || kind === 'sc2_extractor' || kind === 'sc2_assimilator'
+  return kind === 'wc3_ugol' || kind === 'wc3_egol' || kind === 'sc2_refinery' || kind === 'sc2_extractor' || kind === 'sc2_assimilator'
 }
 
 export function sampleCreepSnapshotPacked(creep: CreepSnapshot, cx: number, cy: number): number {
@@ -1139,6 +1564,24 @@ export function findOpenGeyser(p: Pos, entities: readonly Footprint[], maxDist =
   return best
 }
 
+// Walking ancients only occupy their trunk. Once rooting begins the full
+// foundation is reserved, both on the simulation and on the visible preview.
+export function footprintRadius(e:Pick<Footprint,'kind'|'resource'|'uprooted'|'rootTicks'|'morphProgress'>):number {
+  if (e.resource?.radius!=null) return e.resource.radius
+  if (e.uprooted && isWc3Kind(e.kind) && !e.rootTicks && e.morphProgress === undefined) return movingRadius(e)
+  return placementRadius(e.kind)
+}
+
+// Covers snap to a fixed resource socket. Keep the original mine and its
+// neighbouring map resources. Other structures cannot encroach on the ring.
+export function mineCoverFits(kind:Kind, mine:Pos, entities:readonly Footprint[]):boolean {
+  if (kind!=='wc3_egol' && kind!=='wc3_ugol') return true
+  const r = placementRadius(kind)
+  return !entities.some(e=>e.hp>0 && !e.flying && !e.resource && e.kind!=='sc2_geyser' &&
+    e.kind!=='sc2_mineral' && D[e.kind].building &&
+    (e.x-mine.x)**2+(e.y-mine.y)**2 < (r+footprintRadius(e)+12)**2)
+}
+
 // The preview sees only known entities. The authoritative check also sees hidden blockers.
 export function siteAllowed(
   kind: Kind,
@@ -1150,12 +1593,18 @@ export function siteAllowed(
   revealAll = false,
   lingering?: readonly VisionZone[],
   allyTeams?: readonly number[],
+  blightZones?: Frame['blightZones'],
+  blight?: BlightView,
 ): boolean {
   if (!D[kind]?.building || kind === 'ore' || kind === 'sc2_mineral' || kind === 'sc2_geyser') return false
-  const r = D[kind].r
+  const r = placementRadius(kind)
+  if (isWc3Kind(kind) && WC3_UNIT_SPECS[kind].race === 'wc_undead' && !isGasExtractorKind(kind) &&
+      !isFactionBase(kind) && (blight ? !isBlighted(p,blight) :
+        !blightZones?.some(a => (a.x-p.x)**2 + (a.y-p.y)**2 < a.r**2) &&
+        !entities.some(a => (a.x-p.x)**2 + (a.y-p.y)**2 < blightRadius(a)**2))) return false
   if (isGasExtractorKind(kind)) {
     const geyser = findOpenGeyser(p, entities)
-    return !!geyser && (revealAll || visibleTo(team, geyser, entities, map, undefined, lingering, allyTeams))
+    return !!geyser && mineCoverFits(kind,geyser,entities) && (revealAll || visibleTo(team, geyser, entities, map, undefined, lingering, allyTeams))
   }
   if (
     isSc2ZergKind(kind) &&
@@ -1168,7 +1617,7 @@ export function siteAllowed(
   if (
     isSc2Kind(kind) &&
     !isSc2ZergKind(kind as string) &&
-    !isGasExtractorKind(kind) &&
+    !isGasExtractorKind(kind) && !isWc3Kind(kind) &&
     creep !== undefined &&
     footprintTouchesSc2Creep(p, r, entities, creep)
   ) {
@@ -1181,6 +1630,23 @@ export function siteAllowed(
   ) {
     return false
   }
+  // Enforce Town Hall resource exclusion rings (3A: >=272 from deposits, >=192 from crystals)
+  // so expansions, lifted Command Centers, and uprooted Ancients cannot zero out mining walk time.
+  if (isFactionBase(kind)) {
+    for (let i = 0; i < entities.length; i++) {
+      const e = entities[i]
+      if (e.hp <= 0 || e.resource?.tightSite || e.resource?.appearance === 'tree') continue
+      if (e.kind === 'sc2_geyser' || isGasExtractorKind(e.kind)) {
+        if ((e.x - p.x) ** 2 + (e.y - p.y) ** 2 < BASE_DEPOSIT_MIN_DIST ** 2) return false
+      } else if (e.kind === 'sc2_mineral' || e.kind === 'ore') {
+        if ((e.x - p.x) ** 2 + (e.y - p.y) ** 2 < BASE_MINERAL_MIN_DIST ** 2) return false
+      }
+    }
+  }
+  // A hall may immediately bind the nearby vent. Reserve its eventual
+  // covering structure, not just the smaller neutral socket it replaces.
+  const cover = isLifeTree(kind) ? placementRadius('wc3_egol') :
+    kind==='wc3_unpl' ? placementRadius('wc3_ugol') : 0
   const blocked = (q: Pos, radius: number) => detHypot(q.x - p.x, q.y - p.y) < r + radius + 12
   const {width,height}=mapSize(map)
   const sc2Mode = isSc2Kind(kind)
@@ -1193,7 +1659,8 @@ export function siteAllowed(
     && (!region || region.buildable(p,r+12))
     && (map !== 'coastal' || coastalWalkable(p,r+12))
     && !rocksToCheck.some(b => blocked(b, b.r))
-    && !entities.some(e => e.hp > 0 && !(e.flying) && D[e.kind].building && blocked(e, D[e.kind].r))
+    && !entities.some(e => e.hp > 0 && !e.flying && D[e.kind].building &&
+      blocked(e, e.kind==='sc2_geyser' ? Math.max(cover,footprintRadius(e)) : footprintRadius(e)))
 }
 
 
@@ -1375,6 +1842,7 @@ export function fieldBiome(art?:FieldArt):FieldBiome|undefined{
   return [...votes].sort((a,b)=>b[1]-a[1])[0]?.[0]??(available?'badlands':undefined)
 }
 export type TerrainRegion=Readonly<{
+  crosscraft?: CrosscraftMapSource,
   art?:FieldArt,
   weatherTerrain?:WeatherTerrain,
   size:Readonly<{width:number,height:number}>,

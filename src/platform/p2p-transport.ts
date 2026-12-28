@@ -1,3 +1,4 @@
+import {encodeRoomMessage, decodeRoomMessage} from './room-layout.ts'
 import {
   HZ,
   SIDE_TEAM_IDS,
@@ -5,6 +6,7 @@ import {
   type AiProfile,
   type MapId,
   type MatchSeatSpec,
+  type MatchRules,
   type PlayerSide,
   type RosterMode,
   type Sc2Race,
@@ -22,6 +24,7 @@ import type {
   TacticalPingKind,
 } from '../application/contracts.ts'
 import {
+  ROOM_RACES, isMatchRules,
   LOCKSTEP_DEFAULT_DELAY_TURNS,
   LOCKSTEP_DEFAULT_STEP_TICKS,
   compareLockstepActions,
@@ -39,7 +42,7 @@ const COUNTDOWN_MS = 3000
 const READY_TIMEOUT_MS = 18_000
 const TICK_MS = Math.round(1000 / HZ)
 const MAX_CHAT_HISTORY = 60
-const RACES: readonly Sc2Race[] = ['terran', 'zerg', 'protoss']
+const LEGACY_RACES: readonly Sc2Race[] = ['terran', 'zerg', 'protoss']
 
 const RTC_CONFIG: RTCConfiguration = {
   iceServers: [
@@ -224,7 +227,7 @@ function defaultMapForSize(teamSize: 1 | 2 | 3 | 4): RoomMapRef {
 }
 
 function isValidRace(r: unknown): r is Sc2Race {
-  return r === 'terran' || r === 'zerg' || r === 'protoss'
+  return ROOM_RACES.some(race => race === r)
 }
 
 function isValidSeatRace(r: unknown): r is Sc2Race | 'random' {
@@ -243,9 +246,10 @@ function isValidMapId(m: unknown): m is MapId {
   return m === 'ashes' || m === 'storm' || m === 'coastal' || m === 'training' || m === 'local'
 }
 
-function resolveRace(r: Sc2Race | 'random'): Sc2Race {
+function resolveRace(r: Sc2Race | 'random', rules?: MatchRules): Sc2Race {
   if (r !== 'random') return r
-  return RACES[randomUint32() % RACES.length]
+  const races = rules ? ROOM_RACES : LEGACY_RACES
+  return races[randomUint32() % races.length]
 }
 
 function clearSeat(seat: RoomSeatView, role: 'open' | 'empty' = 'open'): void {
@@ -284,6 +288,7 @@ export type P2pHostOptions = {
   readonly map?: RoomMapRef
   readonly customLayout?: LocalData | null
   readonly scenario?: Scenario
+  readonly rules?: MatchRules
   readonly rosterMode?: RosterMode
   readonly race?: Sc2Race
   readonly fillCpu?: boolean
@@ -302,6 +307,13 @@ export class P2pRoomHost {
   readonly hostPlayerId: string
   teamSize: 1 | 2 | 3 | 4 = 2
   scenario: Scenario = 'sc2'
+  private configuredRules?: MatchRules
+  get rules(): MatchRules | undefined {
+    if (this.configuredRules) return this.configuredRules
+    const cross = this.customLayout?.crosscraft?.source === 'warcraft' ||
+      this.activeSeats().some(seat => seat.race.startsWith('wc_'))
+    return cross ? 'starcraft' : undefined
+  }
   map: RoomMapRef
   customLayout: LocalData | null = null
   status: 'lobby' | 'playing' = 'lobby'
@@ -341,6 +353,7 @@ export class P2pRoomHost {
     this.hostPlayerId = opts.hostPlayerId
     this.code = 'P2P-' + (randomUint32() % 0xffff).toString(36).toUpperCase().padStart(4, '0')
     this.teamSize = opts.teamSize && opts.teamSize >= 1 && opts.teamSize <= 4 ? opts.teamSize : 2
+    this.configuredRules = isMatchRules(opts?.rules) ? opts.rules : undefined
     this.scenario = opts.scenario === 'classic' || opts.scenario === 'training' ? opts.scenario : 'sc2'
     this.map = opts.map && isValidMapId(opts.map.mapId) ? {...opts.map} : defaultMapForSize(this.teamSize)
     if (opts.customLayout) {
@@ -447,7 +460,7 @@ export class P2pRoomHost {
     const bindChannel = (channel: RTCDataChannel) => {
       const wrapped = new ChunkedChannel(channel, raw => {
         try {
-          const msg = JSON.parse(raw) as ClientMessage
+          const msg = decodeRoomMessage<ClientMessage>(raw)
           this.handleClientMessage(peer, msg)
         } catch { /* ignore */ }
       })
@@ -531,6 +544,7 @@ export class P2pRoomHost {
       hostPlayerId: this.hostPlayerId,
       teamSize: this.teamSize,
       scenario: this.scenario,
+      rules: this.rules,
       rosterMode: this.rosterMode,
       map: {...this.map, hasCustomLayout: Boolean(this.customLayout)},
       status: this.status,
@@ -553,7 +567,7 @@ export class P2pRoomHost {
       return
     }
     if (!peer.open || !peer.channel?.isOpen) return
-    peer.channel.sendText(JSON.stringify(msg))
+    peer.channel.sendText(encodeRoomMessage(msg))
   }
 
   private sendError(peer: P2pPeerSession, message: string): void {
@@ -565,7 +579,7 @@ export class P2pRoomHost {
       includeCustomLayout && msg.type === 'room_state'
         ? {...msg, customLayout: this.customLayout}
         : msg
-    const serialized = JSON.stringify(out)
+    const serialized = encodeRoomMessage(out)
     for (const peer of this.peers.values()) {
       if (peer.isLocalHost) {
         this.onHostMessage(out)
@@ -868,6 +882,10 @@ export class P2pRoomHost {
       this.sendError(peer, '只有房主可以修改房间设置')
       return
     }
+    if (msg.rules !== undefined && !isMatchRules(msg.rules)) {
+      this.sendError(peer, '对战规则无效')
+      return
+    }
     this.cancelCountdown('房间设置已更改，开战倒计时已取消', false)
     let layoutChanged = false
     if (msg.name !== undefined) this.name = sanitizeName(msg.name, this.name)
@@ -910,7 +928,8 @@ export class P2pRoomHost {
       }
       layoutChanged = true
     }
-    if (msg.map || msg.teamSize || msg.rosterMode || msg.customLayout !== undefined) {
+    if (msg.rules !== undefined) this.configuredRules = msg.rules
+    if (msg.rules || msg.map || msg.teamSize || msg.rosterMode || msg.customLayout !== undefined) {
       this.resetGuestReadiness()
     }
     this.broadcastState(layoutChanged)
@@ -1079,7 +1098,8 @@ export class P2pRoomHost {
       slotIndex: s.slotIndex,
       kind: s.role === 'human' ? 'human' : 'ai',
       name: s.role === 'human' ? s.name : `电脑 ${s.side === 0 ? '友' : '敌'}${s.slotIndex}`,
-      race: resolveRace(s.race),
+      race: resolveRace(s.race, this.rules),
+      ...(this.rules ? {rules: this.rules} : {}),
       rosterMode: s.rosterMode ?? 'custom',
       aiProfile: s.role === 'human' ? 'none' : s.aiProfile,
       color: s.color,
@@ -1288,7 +1308,7 @@ export class P2pGuestPeer {
     pc.ondatachannel = ev => {
       const ch = new ChunkedChannel(ev.channel, raw => {
         try {
-          const msg = JSON.parse(raw) as ServerMessage
+          const msg = decodeRoomMessage<ServerMessage>(raw)
           this.handlers.onMessage(msg)
         } catch { /* ignore */ }
       })
@@ -1320,7 +1340,7 @@ export class P2pGuestPeer {
 
   send(msg: ClientMessage): boolean {
     if (!this.channel?.isOpen) return false
-    return this.channel.sendText(JSON.stringify(msg))
+    return this.channel.sendText(encodeRoomMessage(msg))
   }
 
   private finishClose(reason: string): void {

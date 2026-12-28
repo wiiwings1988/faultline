@@ -1,9 +1,15 @@
 import { detAtan2 } from '../units/det-math.ts'
 import type { Actor } from './actor.ts'
-import type { Movement } from './movement.ts'
 import { distance } from './path.ts'
-import { HZ, MEDIC, canMedicHeal } from './shared.ts'
-import type { World } from './world.ts'
+import { HZ, MEDIC, canMedicHeal, type Pos } from './shared.ts'
+import { ruleAbilityScale } from './crosscraft/battle.ts'
+import type { Sc2WorldHost } from './sc2-data/state.ts'
+
+type MedicWorld = Pick<Sc2WorldHost<Actor>, 'actors' | 'tick' | 'find' | 'emit' | 'rules' | 'isAlly'>
+interface MedicMovement {
+  go(actor: Actor, point: Pos, reach: number, speed: number): boolean
+  moveToOrder(actor: Actor, speed: number): void
+}
 
 export function medicArmor(e: Actor, upgrades: readonly ReadonlySet<string>[]): number {
   const team = upgrades[e.team]
@@ -12,25 +18,25 @@ export function medicArmor(e: Actor, upgrades: readonly ReadonlySet<string>[]): 
   return armor - (e.armorDebuffTicks > 0 ? 3 : 0)
 }
 
-function eligible(e: Actor, patient: Actor): boolean {
+function eligible(e: Actor, patient: Actor, world?:MedicWorld): boolean {
   return patient.ready && patient.garrisonId === undefined &&
-    patient.damage < patient.hp + patient.shields && canMedicHeal(e, patient)
+    patient.damage < patient.hp + patient.shields && canMedicHeal(e,patient,!!world?.rules && world.isAlly(e.team,patient.team))
 }
 
 /** Invalid orders leave the previous task intact, including other members of a mixed selection. */
-export function orderHeal(selected: readonly Actor[], patient?: Actor, append = false): void {
+export function orderHeal(selected: readonly Actor[], patient?: Actor, append = false, world?:MedicWorld): void {
   if (!patient) return
   for (const e of selected) {
-    if (!eligible(e, patient)) continue
+    if (!eligible(e, patient,world)) continue
     if (!append) e.finish(true)
     e.enqueue({action: 'heal', target: patient.id})
   }
 }
 
-function nearbyPatient(e: Actor, world: World): Actor | undefined {
+function nearbyPatient(e: Actor, world: MedicWorld): Actor | undefined {
   let best: Actor | undefined
   for (const ally of world.actors) {
-    if (ally.hp >= ally.maxHp || !eligible(e, ally) || distance(e, ally) > MEDIC.range) continue
+    if (ally.hp >= ally.maxHp || !eligible(e, ally,world) || distance(e, ally) > MEDIC.range) continue
     // Finish the current treatment before triaging again. Actor insertion order breaks ties.
     if (ally.id === e.healingTarget) return ally
     if (!best || ally.hp / ally.maxHp < best.hp / best.maxHp) best = ally
@@ -39,13 +45,13 @@ function nearbyPatient(e: Actor, world: World): Actor | undefined {
 }
 
 /** Shared by the training ground and SC2. Move/load orders run before this step. */
-export function stepMedic(e: Actor, world: World, movement: Movement): void {
+export function stepMedic(e: Actor, world: MedicWorld, movement: MedicMovement): void {
   const speed = e.slowTicks > 0 ? 0.5 : 1
   const order = e.order
   let patient: Actor | undefined
   if (order?.action === 'heal') {
     patient = world.find(order.target)
-    if (!patient || !eligible(e, patient)) {
+    if (!patient || !eligible(e, patient,world)) {
       e.finish()
       return
     }
@@ -68,9 +74,10 @@ export function stepMedic(e: Actor, world: World, movement: Movement): void {
     e.route.reset()
     e.angle = e.hullAngle = detAtan2(patient.y - e.y, patient.x - e.x)
     if (e.energy < 1) return
-    const hp = Math.min(patient.maxHp - patient.hp, MEDIC.healingPerSecond / HZ)
+    const healScale = ruleAbilityScale(false, world.rules)
+    const hp = Math.min(patient.maxHp - patient.hp, (MEDIC.healingPerSecond * healScale) / HZ)
     patient.hp += hp
-    e.energy -= hp / MEDIC.hpPerEnergy
+    e.energy -= hp / (MEDIC.hpPerEnergy * healScale)
     e.healingTarget = patient.id
     if (previous !== patient.id || world.tick % 4 === 0) world.emit('shot', e, patient, 'impact', 'heal')
     if (order?.action === 'heal' && patient.hp >= patient.maxHp) e.finish()

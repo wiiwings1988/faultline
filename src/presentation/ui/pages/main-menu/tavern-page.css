@@ -1,0 +1,240 @@
+/* The fullscreen battle stays live until the room renderer takes over its picture. */
+#game-shell .craft-home {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  isolation: isolate;
+  background: #000;
+  pointer-events: auto;
+}
+#game-shell .craft-home-stage,
+#game-shell .craft-home-interface,
+#game-shell .craft-home-welcome {
+  position: absolute;
+  inset: 0;
+}
+#game-shell .craft-home-stage { z-index: 0 }
+#game-shell .craft-home-canvas,
+#game-shell .craft-home-fallback {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+#game-shell .craft-home-fallback {
+  object-fit: cover;
+  pointer-events: none;
+}
+#game-shell .craft-home-canvas {
+  opacity: 0;
+  transition: opacity .24s;
+  touch-action: manipulation;
+}
+#game-shell .craft-home[data-scene="ready"] .craft-home-canvas { opacity: 1 }
+/* First launch owns the original full-window peninsula canvases. No
+   tavern art or UI intervenes between the weather and the spectators. */
+#game-shell .craft-home-stage { pointer-events: none }
+#game-shell .craft-home[data-phase="hall"] .craft-home-stage { pointer-events: auto }
+#game-shell .craft-home[data-phase="lifting"] .craft-home-canvas { transition: none }
+/* The battle canvases share one transform above the room. Both remain on
+   the compositor without a round trip through a second graphics context. */
+#game-shell[data-ui-page="main-menu"] .craft-home[data-phase="lifting"] .main-menu-scene-stage {
+  z-index: 1;
+  transform-origin: 50% 50%;
+  will-change: transform, clip-path;
+}
+#game-shell[data-ui-page="main-menu"] .craft-home[data-phase="lifting"] .main-menu-scene-stage::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: radial-gradient(ellipse var(--lens, 100% 100%),
+    transparent 85%, #35c6ff18 93%, #40d7ff4d 98%, #90f5ffde 100%);
+  opacity: var(--rim, 0);
+}
+#game-shell .craft-home:is([data-phase="preparing"], [data-phase="lifting"]) .craft-home-welcome {
+  opacity: 0;
+  transition: opacity .42s ease;
+  pointer-events: none;
+}
+#game-shell .craft-home[data-phase="lifting"] .craft-watcher { transform: translateY(12%); transition: transform .45s ease }
+#game-shell .craft-home[data-phase="lifting"] :is(.craft-home-logo, .craft-home-enter) { opacity: 0 }
+#game-shell .craft-home[data-phase="lifting"] .craft-home-interface {
+  opacity: var(--dock-reveal, 0);
+  transform: translateX(calc((var(--dock-reveal, 0) - 1) * 26px));
+}
+#game-shell .craft-home:not([data-phase="hall"]) .tavern-ui > :not(.tv-dock),
+#game-shell .craft-home:is([data-phase="failed"], [data-phase="preparing"]) .craft-home-interface { visibility: hidden }
+/* Use the original home-boot-gate styling in style.css on a solid background. */
+#game-shell .craft-home[data-phase="title"] { background: #080c10 }
+/* Keep the full-screen hit target live, even during a cold load. The
+   battlefield host publishes data-ready only after it draws the first frame. */
+#game-shell .craft-home[data-phase="intro"][data-battlefield-failed] .main-menu-scene-stage,
+#game-shell .craft-home .main-menu-scene-stage[data-ready="false"] { visibility: hidden }
+#game-shell .craft-home[data-phase="intro"][data-battlefield-failed] .craft-home-welcome > *,
+#game-shell .craft-home .main-menu-scene-stage[data-ready="false"] ~ .craft-home-welcome > * {
+  display: none;
+}
+@keyframes craft-reveal { from { opacity: 0 } to { opacity: 1 } }
+#game-shell .craft-home[data-phase="intro"] .craft-corner-logo {
+  animation: craft-reveal .28s ease-out both;
+}
+#game-shell .craft-home[data-phase="intro"] .craft-watcher {
+  animation: craft-reveal .83s .12s ease-out both;
+}
+#game-shell[data-ui-page="main-menu"] .craft-home .main-menu-scene-stage {
+  position: absolute;
+}
+#game-shell[data-ui-page="main-menu"] .craft-home .main-menu-scene-stage::after {
+  background:
+    radial-gradient(ellipse at 12% 4%, #050912a6, transparent 35%),
+    linear-gradient(0deg, #050710db, transparent 23%);
+}
+#game-shell .craft-home-interface { z-index: 3; pointer-events: none }
+#game-shell .craft-home-welcome {
+  z-index: 2;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 0 0 7.2vh;
+  cursor: var(--v19-cursor-hi, pointer);
+  pointer-events: auto;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+#game-shell .craft-home-welcome[hidden] { display: none }
+#game-shell .craft-home-welcome:focus-visible { outline: 1px solid #dba661; outline-offset: -3px }
+#game-shell .craft-home-logo {
+  position: absolute;
+  height: auto;
+  filter: drop-shadow(0 3px 3px #030307ef) drop-shadow(0 9px 18px #050307b0);
+  pointer-events: none;
+}
+#game-shell .craft-corner-logo {
+  top: max(3.6vh, 12px);
+  left: 2.45vw;
+  width: min(30vw, 49vh, 575px);
+}
+#game-shell .craft-watcher {
+  position: absolute;
+  bottom: 0;
+  translate: 0 7.3%;
+  line-height: 0;
+  pointer-events: none;
+  filter: brightness(calc(.84 + var(--battle-flash, 0) * .42)) saturate(.86) drop-shadow(0 -4px 13px #0711246b);
+  transition: filter .12s;
+}
+#game-shell .craft-orc { left: -1.6vw; width: min(34.5vw, 59vh); transform-origin: 16% 100% }
+#game-shell .craft-marine { right: -1.4vw; width: min(34vw, 58vh); transform-origin: 87% 100% }
+#game-shell .craft-home[data-weather="snow"] .craft-watcher {
+  filter: brightness(calc(.9 + var(--battle-flash, 0) * .34)) saturate(.7) drop-shadow(0 -4px 12px #12213970);
+}
+#game-shell .craft-watcher :is(img,canvas) {
+  width: 100%;
+  height: auto;
+  transform-origin: inherit;
+  animation: craft-orc-lean 5.8s ease-in-out -1.6s infinite;
+}
+#game-shell .craft-watcher canvas:not([hidden]) + img { display: none }
+#game-shell .craft-marine :is(img,canvas) { animation: craft-marine-lean 4.45s ease-in-out -.3s infinite }
+@keyframes craft-orc-lean {
+  0%,100% { transform: translateY(0) rotate(-.3deg) }
+  44% { transform: translateY(-1.9%) rotate(.62deg) }
+  68% { transform: translateY(-.73%) rotate(.7deg) }
+}
+@keyframes craft-marine-lean {
+  0%,100% { transform: translateY(0) rotate(0) }
+  54% { transform: translateY(-1.54%) rotate(-.81deg) }
+}
+#game-shell .craft-home-enter {
+  position: relative;
+  color: #fff0be;
+  font-family: "Kaiti SC", "STKaiti", "KaiTi", "Songti SC", "STSong", "Noto Serif CJK SC", serif;
+  font-size: clamp(21px, min(2.27vw, 4.2vh), 42px);
+  font-weight: 800;
+  text-shadow: none;
+  letter-spacing: .16em;
+  line-height: 1.48;
+  white-space: nowrap;
+  pointer-events: none;
+  background-image: linear-gradient(180deg,#ffd797 12%,#fff9dc 36%,#ffe6aa 58%,#d49242 82%);
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 2px 1px #180d05) drop-shadow(0 1px 5px #08070a) drop-shadow(0 0 10px #eda44361);
+  animation: craft-invitation 4s ease-in-out infinite;
+}
+@keyframes craft-invitation {
+  0%, 10%, 100% { opacity: 1 }
+  55% { opacity: .04 }
+}
+@media (max-aspect-ratio: 13/10) {
+  #game-shell .craft-corner-logo { width: 40vw; left: 3.1vw; top: 3.1vh }
+  #game-shell .craft-orc { width: 36vw; left: -3vw }
+  #game-shell .craft-marine { width: 37vw; right: -3vw }
+  #game-shell .craft-home-enter { font-size: clamp(17px,3.65vw,28px); letter-spacing: .09em }
+}
+@media (prefers-reduced-motion: reduce) {
+  #game-shell .craft-watcher canvas { display: none }
+  #game-shell .craft-watcher canvas:not([hidden]) + img { display: block }
+  #game-shell .craft-home .home-boot-crt .boot-prompt,
+  #game-shell .craft-watcher img, #game-shell .craft-home-enter { animation: none }
+  #game-shell .craft-home[data-phase="intro"] :is(.craft-corner-logo,.craft-watcher) { animation: none }
+  #game-shell .craft-home[data-weather] .craft-watcher { filter: brightness(.91) saturate(.86) }
+}
+@media (forced-colors: active) {
+  #game-shell .craft-home-enter { -webkit-text-fill-color: CanvasText }
+}
+#game-shell .craft-home-notice {
+  position: absolute;
+  z-index: 6;
+  right: clamp(16px, 2vw, 38px);
+  bottom: clamp(72px, 12vh, 140px);
+  max-width: min(380px, 85vw);
+  padding: 12px 19px;
+  pointer-events: none;
+  font-size: 13px;
+  background: #161c16df;
+  color: #fff3d5;
+  text-align: left;
+}
+
+/* A slow initial load leaves the animated battlefield in sight. Only a
+   failure blocks it and presents retry or the accessible hall menu. */
+#game-shell .craft-gate {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  pointer-events: auto;
+}
+#game-shell .craft-gate-status {
+  position: absolute;
+  bottom: 6vh;
+  left: 0;
+  right: 0;
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  color: #ffe7ae;
+  text-shadow: 0 2px 7px #000;
+  font-size: 17px;
+  letter-spacing: .12em;
+}
+#game-shell .craft-gate-status:not(.failed) {
+  animation: craft-reveal .28s 1s both;
+}
+#game-shell .craft-gate-status.failed { font-size: clamp(17px, 1.45vw, 23px); }
+#game-shell .craft-gate-detail {
+  max-width: min(780px, 85vw);
+  color: #ffe0ba;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-align: center;
+  font: 500 clamp(12px, 1.2vw, 16px)/1.45 "PingFang SC", sans-serif;
+  letter-spacing: 0;
+}
+#game-shell .craft-gate-actions { display: flex; gap: 12px }
+#game-shell .craft-gate-actions button { min-height: 44px; padding: 4px 18px }

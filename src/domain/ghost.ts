@@ -3,6 +3,8 @@ import { GHOST, GhostPost, ghostDirection, ghostSearch, inGhostSector } from '..
 import type { Actor } from './actor.ts'
 import { distance } from './path.ts'
 import { actorAttributes } from './sc2-data/effects.ts'
+import { directImpact } from './crosscraft/combat-impact.ts'
+import { ruleAbilityScale } from './crosscraft/battle.ts'
 import { D, mapSize, type Pos } from './shared.ts'
 import type { World } from './world.ts'
 
@@ -54,11 +56,12 @@ export function ghostPriority(e: Actor, foe: Actor): number {
 function acquire(world: World, e: Actor, post: GhostPost): Actor | undefined {
   let best: Actor | undefined
   let bestScore = -Infinity
+  const shotDmg = GHOST.damage * ruleAbilityScale(false, world.rules)
   const incoming = new Map<number, number>()
   for (const ally of world.actors) {
     const id = ally.ghost?.target
     if (id !== undefined && ally.team === e.team && ally.hp > 0) {
-      incoming.set(id, (incoming.get(id) ?? 0) + GHOST.damage)
+      incoming.set(id, (incoming.get(id) ?? 0) + shotDmg)
     }
   }
   for (const foe of world.actors) {
@@ -76,8 +79,13 @@ function shoot(world: World, shooter: Actor, post: GhostPost, foe: Actor): void 
   post.loseTarget()
   shooter.flash = 3
   world.emit('shot', shooter, foe, 'impact', 'snipe')
-  foe.accumulateDamage(GHOST.damage, 'impact', 'silentkill')
-  world.emit('hit', foe, undefined, 'impact')
+  const shotDmg = GHOST.damage * ruleAbilityScale(false, world.rules)
+  if (world.rules) {
+    directImpact(world, shooter, foe, shotDmg, 'impact', 'silentkill')
+  } else {
+    foe.accumulateDamage(shotDmg, 'impact', 'silentkill')
+    world.emit('hit', foe, undefined, 'impact')
+  }
 
   // Preserve a direction but never give the recipient an exact ray to intersect.
   const step = Math.PI / 8

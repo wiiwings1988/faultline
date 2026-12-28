@@ -1,6 +1,7 @@
 import * as T from 'three'
 import {surfaceIds} from './atlas-materials.mjs'
 import {sourceCells} from './source-ground.mjs'
+import {originalWarcraft} from './storm/warcraft-water.mjs'
 
 // All distances are world units. These are the same lattice and terrace
 // heights as the local survey. This module never changes the survey itself.
@@ -229,6 +230,7 @@ function adjust(mesh,ground,data,waterMaterial,undo){
 }
 
 export function sourceRelief(layout,region){
+  if(layout.warcraft)return originalWarcraft(layout,region)
   return fittedSurface(survey(layout,region))
 }
 

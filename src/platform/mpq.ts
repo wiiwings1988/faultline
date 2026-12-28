@@ -14,7 +14,7 @@ function range(bytes:Uint8Array,start:number,size:number){
 }
 
 // The five MPQ lookup pages are fixed by the archive format. All keys used
-// below are derived from the two standard table labels and the scenario name.
+// below are derived from the two standard table labels and the selected map member name.
 function makePages(){
   const pages=new Uint32Array(1280)
   let seed=0x100001
@@ -57,19 +57,31 @@ function archiveStart(input:Uint8Array){
       if(offset>=p+16&&offset<=input.length-32&&file.getUint32(offset,true)===signature)return offset
     }
   }
-  throw Error('未找到有效的 SCM / SCX 地图包')
+  throw Error('未找到有效的 MPQ 地图包')
 }
 
-function scenarioBlock(input:Uint8Array){
+type LayoutMember = 'STAREDIT\\SCENARIO.CHK' | 'WAR3MAP.W3E' | 'WAR3MAP.WPM' | 'WAR3MAP.DOO' | 'WAR3MAPUNITS.DOO' | 'WAR3MAP.W3B'
+
+type MpqDirectory = {
+  archive: Uint8Array
+  header: DataView
+  version: number
+  shift: number
+  headerSize: number
+  hashes: DataView
+  blocks: DataView
+}
+
+function openMpqDirectory(input: Uint8Array): MpqDirectory {
   const start=archiveStart(input)
   const header=view(input.subarray(start))
   const version=header.getUint16(12,true),shift=header.getUint16(14,true)
   const headerSize=header.getUint32(4,true),size=header.getUint32(8,true)
   if(version>1||shift>15)throw Error('暂不支持此地图包版本或扇区大小')
   if(headerSize<(version===1?44:32)||size<headerSize)throw Error('地图包头长度异常')
-  const archive=range(input,start,size)
-  // Browser imports are limited to archives smaller than 4 GiB. A v1
-  // extended block table, if present, must use a zero high word for the CHK.
+  // Protection tools sometimes pad or under-report header archive size; clamp safely to available input when needed.
+  const effectiveSize=Math.min(input.length-start,Math.max(size,headerSize))
+  const archive=range(input,start,effectiveSize)
   if(version===1&&(header.getUint32(36,true)||header.getUint32(40,true)))
     throw Error('地图包的扩展偏移量超出文件范围')
   function directory(name:'HASH'|'BLOCK',pos:number){
@@ -77,9 +89,24 @@ function scenarioBlock(input:Uint8Array){
     if(offset<headerSize||!count||count>maxEntries)throw Error('地图包目录异常')
     return view(decode(range(archive,offset,count*16),nameHash('('+name+' TABLE)',3)))
   }
-  const hashes=directory('HASH',16),blocks=directory('BLOCK',20)
-  const path='STAREDIT\\SCENARIO.CHK'
-  const a=nameHash(path,1),b=nameHash(path,2)
+  return {
+    archive,
+    header,
+    version,
+    shift,
+    headerSize,
+    hashes: directory('HASH',16),
+    blocks: directory('BLOCK',20),
+  }
+}
+
+export function normalizeMpqPath(rawPath: string): string {
+  return rawPath.trim().replace(/\//g, '\\').replace(/^\\+/, '').toUpperCase()
+}
+
+function findBlockInDirectory(dir: MpqDirectory, normalizedUpperPath: string, limitBytes = maxScenario) {
+  const {archive, header, version, shift, headerSize, hashes, blocks} = dir
+  const a=nameHash(normalizedUpperPath,1),b=nameHash(normalizedUpperPath,2)
   let index=-1
   for(let pos=0;pos<hashes.byteLength;pos+=16){
     if(hashes.getUint32(pos,true)!==a||hashes.getUint32(pos+4,true)!==b)continue
@@ -88,22 +115,21 @@ function scenarioBlock(input:Uint8Array){
     index=candidate
     if(hashes.getUint16(pos+8,true)===0)break
   }
-  if(index<0)throw Error('地图包缺少 scenario.chk')
+  if(index<0)return undefined
   const high=version===1?header.getUint32(32,true):0
-  if(high&&view(range(archive,high+index*2,2)).getUint16(0,true))throw Error('场景偏移量超出文件范围')
+  if(high&&view(range(archive,high+index*2,2)).getUint16(0,true))return undefined
   const pos=index*16,offset=blocks.getUint32(pos,true),stored=blocks.getUint32(pos+4,true)
   const length=blocks.getUint32(pos+8,true),flags=blocks.getUint32(pos+12,true)
-  if(!(flags&exists)||(flags&(deleted|patch)))throw Error('地图包没有完整的场景数据')
-  if(!length||length>maxScenario||!stored||offset<headerSize)throw Error('地图场景为空或超过 16 MB 限制')
-  const key=nameHash('SCENARIO.CHK',3)
+  if(!(flags&exists)||(flags&(deleted|patch)))return undefined
+  if(!length||length>limitBytes||!stored||offset<headerSize||offset+stored>archive.length)return undefined
+  const baseName=normalizedUpperPath.substring(normalizedUpperPath.lastIndexOf('\\')+1)
+  const key=nameHash(baseName,3)
   return {bytes:range(archive,offset,stored),length,flags,sector:512*2**shift,
     fileKey:flags&adjustKey?((key+offset)^length)>>>0:key}
 }
 
-/** Read only the conventional map scenario. No listfile enumeration, script
- * execution, file-system access or archive-specific fallback to stored maps. */
-export async function readScenario(input:Uint8Array):Promise<Uint8Array>{
-  const {bytes,length,flags,sector,fileKey}=scenarioBlock(input)
+async function unpackBlock(block: NonNullable<ReturnType<typeof findBlockInDirectory>>): Promise<Uint8Array> {
+  const {bytes,length,flags,sector,fileKey}=block
   const units=flags&single?1:Math.ceil(length/sector)
   const hasTable=!(flags&single)&&!!(flags&packed)
   let offsets:DataView|undefined
@@ -123,9 +149,51 @@ export async function readScenario(input:Uint8Array):Promise<Uint8Array>{
     if(end<=begin||end-begin>expected)throw Error('地图场景扇区长度异常')
     const data=range(bytes,begin,end-begin)
     const raw=flags&encrypted?decode(data,(fileKey+i)>>>0):data
-    const block=raw.length===expected?raw:await unpackSector(raw,expected,flags)
-    if(block.length!==expected)throw Error('地图场景解压后长度不符')
-    result.set(block,destination)
+    const chunk=raw.length===expected?raw:await unpackSector(raw,expected,flags)
+    if(chunk.length!==expected)throw Error('地图场景解压后长度不符')
+    result.set(chunk,destination)
   }
   return result
+}
+
+/** Read only the conventional map scenario. No listfile enumeration, script
+ * execution, file-system access or archive-specific fallback to stored maps. */
+export async function readScenario(input:Uint8Array):Promise<Uint8Array>{
+  return readLayoutMember(input,'STAREDIT\\SCENARIO.CHK')
+}
+
+export async function readLayoutMember(input:Uint8Array,path:LayoutMember):Promise<Uint8Array>{
+  const dir=openMpqDirectory(input)
+  const found=findBlockInDirectory(dir,path)
+  if(!found)throw Error('地图包缺少 '+path.substring(path.lastIndexOf('\\')+1).toLowerCase())
+  return unpackBlock(found)
+}
+
+/**
+ * Reusable MPQ reader session for probing multiple internal members in O(1)
+ * via (HashA, HashB) even when map optimizers stripped `(listfile)`.
+ */
+export class MpqArchiveReader {
+  private readonly dir: MpqDirectory
+
+  constructor(input: Uint8Array) {
+    this.dir = openMpqDirectory(input)
+  }
+
+  has(rawPath: string, limitBytes = maxScenario): boolean {
+    const norm = normalizeMpqPath(rawPath)
+    return Boolean(norm && findBlockInDirectory(this.dir, norm, limitBytes))
+  }
+
+  async tryRead(rawPath: string, limitBytes = maxScenario): Promise<Uint8Array | undefined> {
+    const norm = normalizeMpqPath(rawPath)
+    if (!norm) return undefined
+    const block = findBlockInDirectory(this.dir, norm, limitBytes)
+    if (!block) return undefined
+    try {
+      return await unpackBlock(block)
+    } catch {
+      return undefined
+    }
+  }
 }

@@ -48,7 +48,9 @@ import {
 } from 'three/tsl'
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js'
+import {LightSockets} from './light-sockets.mjs'
 import {ANVIL} from '../../../units/anvil.ts'
+import {SC_HERO_ALL_SPECS} from '../../../units/sc-hero-catalog.ts'
 import {D, isGasExtractorKind} from '../../../domain/shared.ts'
 import {
   SC2_SCALE, SC2_TERRAN_STATS, isSc2Kind, isSc2ProtossKind, isSc2WorkerKind, isSc2ZergKind,
@@ -59,7 +61,7 @@ import {
 import {SC2_MODEL_PACKS as BASE_SC2_MODEL_PACKS, SC2_PLACEMENT_MODELS} from '../../sc2/manifest.ts'
 import {SC2_CAMPAIGN_MODEL_PACKS} from '../../sc2/campaign-manifest.ts'
 const SC2_MODEL_PACKS = {...BASE_SC2_MODEL_PACKS, ...SC2_CAMPAIGN_MODEL_PACKS}
-import {parseSc2Gltf, pumpHdTextureSwaps} from '../../sc2/shared-textures.ts'
+import {closeUnsharedBitmap, parseSc2Gltf, pumpHdTextureSwaps} from '../../sc2/shared-textures.ts'
 import {safeCompile, safeInitTexture} from '../../stage/renderer.mjs'
 import {RENDER_ORDER} from '../../render-order.mjs'
 import {Remains} from '../../effects/remains.mjs'
@@ -235,7 +237,7 @@ const SC2_BUILDING_FACING_DEG = {
 }
 
 export function sc2BuildingFacingYaw(kind) {
-  const deg = SC2_BUILDING_FACING_DEG[kind] ?? 0
+  const deg = SC2_BUILDING_FACING_DEG[SC_HERO_ALL_SPECS[kind]?.prototype ?? kind] ?? 0
   return deg === 0 ? 0 : normalizeAngle((deg * Math.PI) / 180)
 }
 
@@ -676,7 +678,7 @@ function padSkeletonForSharing(skeleton) {
   return skeleton
 }
 
-function normalizeSkinnedRigs(root) {
+export function normalizeSkinnedRigs(root) {
   if (!root) return
   const seen = new Set()
   root.traverse(node => {
@@ -687,7 +689,7 @@ function normalizeSkinnedRigs(root) {
   })
 }
 
-function enablePaddedCulling(node) {
+export function enablePaddedCulling(node) {
   const geo = node.geometry
   if (!geo) {
     node.frustumCulled = false
@@ -803,6 +805,12 @@ function evictCompiledMaterialsForSource(sourceMat) {
   _dissolveNodeCache.delete(sourceMat)
 }
 
+function teamLivery(team, kind) {
+  const base = TEAM_COLORS[team] ?? TEAM_COLORS[0]
+  const hero = SC_HERO_ALL_SPECS[kind]
+  return hero ? base.clone().lerp(new T.Color(hero.tint), .37) : base
+}
+
 function compileTeamMaterial(sourceMat, team, cloaked = false, kind = '', unique = false) {
   const hasDissolve = Boolean(sourceMat.userData?.sc2Dissolve && sourceMat.aoMap)
   const shareable = !unique && !hasDissolve
@@ -824,7 +832,7 @@ function compileTeamMaterial(sourceMat, team, cloaked = false, kind = '', unique
       const spec = sourceMat.userData.sc2Dissolve
       recycled.sc2DissolveParams.set(spec.initMid ?? 0, spec.initBright ?? 1, spec.cutout ?? 0.015)
       recycled.opacity = cloaked ? 0.36 : (sourceMat.opacity ?? 1)
-      const tint = TEAM_COLORS[team] ?? TEAM_COLORS[0]
+      const tint = teamLivery(team, kind)
       recycled.sc2TeamColor = tint
       if (sourceMat.userData?.sc2TeamEmissive && recycled.emissiveMap && recycled.emissive) {
         recycled.emissive.copy(tint).lerp(_teamWhiteScratch, 0.16)
@@ -871,7 +879,9 @@ function compileTeamMaterial(sourceMat, team, cloaked = false, kind = '', unique
 
   let mat = safeCloneMaterial(sourceMat)
   const rawEvioLayer = extractEvioSphereLayer(mat, sourceMat)
-  const tint = TEAM_COLORS[team] ?? TEAM_COLORS[0]
+  const tint = teamLivery(team, kind)
+  const hero = SC_HERO_ALL_SPECS[kind]
+  if (hero && mat.color) mat.color.lerp(new T.Color(hero.tint), .32)
   if (isZerg && !isAdditive && !isCrystal) {
     mat = upgradeZergToPhysicalMaterial(mat)
   }
@@ -1977,6 +1987,8 @@ class Sc2ActorView {
   #team = 0
   #baseY = 0
   #modelRoot = null
+  #lightSockets = null
+  #buildLightSockets = null
   #fallback = null
   #disposed = false
   #sourceMaterials = new WeakMap()
@@ -2139,7 +2151,7 @@ class Sc2ActorView {
 
     let primaryCrystalMat = null
     const damageNodes = []
-    cloned.traverse(node => {
+    const bindPart = node => {
       const nm = node.name || ''
       if (nm.startsWith('Ref_Weapon')) {
         if (modelKey === 'thor' && !/^Ref_Weapon 0[5678]$/.test(nm)) {
@@ -2188,7 +2200,9 @@ class Sc2ActorView {
       node.castShadow = !firstMat?.transparent
       node.receiveShadow = true
       enablePaddedCulling(node)
-    })
+    }
+    if (D[kind]?.building) this.#lightSockets = new LightSockets(gltf, cloned, bindPart)
+    else cloned.traverse(bindPart)
 
     if (this.#lowBack) {
       const field = this.#factory.suitField(this.#version)
@@ -2389,6 +2403,34 @@ class Sc2ActorView {
       if (!this.#marauderWeight) this.#mixer.update(0)
     }
     this.pulseMuzzle()
+  }
+
+  get hasPortStructure() {
+    return !this.#dying && !this.#disposed && !this.#pooled && (!this.#cloaked || this.#kind === 'sc2_creep_tumor') &&
+      this.#ghostMode === 'none' && !!(this.#modelRoot?.visible || this.#buildRigHolder?.visible)
+  }
+
+  tumorSurface(anchor, out) {
+    return this.#kind === 'sc2_creep_tumor' && this.hasPortStructure &&
+      this.#lightSockets?.surface(anchor, out)
+  }
+
+  // Scaffolding and the finished hull have independent node indices.
+  constructionLight(anchor, out) {
+    if (!this.#buildLightSockets || !this.hasPortStructure) return false
+    return anchor.kind === 'triangle'
+      ? this.#buildLightSockets.surface(anchor, out)
+      : this.#buildLightSockets.centroid(anchor, out)
+  }
+
+  lightAnchor(indices, out) {
+    if (!this.#lightSockets || this.#dying || this.#pooled || this.#disposed || this.#cloaked || this.#ghostMode !== 'none') return false
+    return this.#lightSockets.centroid(indices, out)
+  }
+
+  lightSurface(anchor, out) {
+    if (!this.#lightSockets || this.#dying || this.#pooled || this.#disposed || this.#cloaked || this.#ghostMode !== 'none') return false
+    return this.#lightSockets.surface(anchor, out)
   }
 
   workToolWorld() {
@@ -3141,6 +3183,7 @@ class Sc2ActorView {
         node.customDepthMaterial?.dispose()
       })
     }
+    this.#buildLightSockets = null
     this.#buildRigHolder.removeFromParent()
     this.#buildRigHolder = null
     this.#buildRigKey = ''
@@ -3335,7 +3378,7 @@ class Sc2ActorView {
         this.#buildRigMixer = null
       } else {
         const rigDissolves = []
-        rig.traverse(node => {
+        this.#buildLightSockets = new LightSockets(gltf, rig, node => {
           if (!node.isMesh) return
           const orig = node.material
           if (isSc2HiddenPassMaterial(orig)) {
@@ -4060,6 +4103,7 @@ class Sc2ActorView {
       if (Array.isArray(node.material)) node.material.forEach(disposeSc2Material)
       else disposeSc2Material(node.material)
     })
+    this.#lightSockets = null
     this.#modelRoot = null
     this.#muzzleHolder = null
     this.#hardpointNode = null
@@ -4110,7 +4154,8 @@ export class Sc2ModelFactory {
   #deferPrewarm = false
   #deferredActorPrewarm = new Map()
 
-  constructor(chunkLoader, surfaceHeightAt = null) {
+  constructor(chunkLoader, surfaceHeightAt = null, wc3 = null) {
+    this.wc3 = wc3
     this.#loader = chunkLoader
     this.surfaceHeightAt = surfaceHeightAt
     this.vfx = new Sc2VfxRuntime(chunkLoader, this)
@@ -4171,7 +4216,7 @@ export class Sc2ModelFactory {
   }
 
   getBuildingSplat(kind) {
-    const entry = this.#splatPack?.[kind]
+    const entry = this.#splatPack?.[SC_HERO_ALL_SPECS[kind]?.prototype ?? kind]
     if (!entry) return null
     let tex = this.#splatTextures.get(entry.tex)
     if (!tex) {
@@ -4933,16 +4978,20 @@ export class Sc2ModelFactory {
   }
 
   hasPlacementModel(kind) {
-    const plKey = SC2_PLACEMENT_MODELS[kind]?.modelKey
+    if (this.wc3?.hasPlacementModel(kind)) return true
+    const plKey = SC2_PLACEMENT_MODELS[SC_HERO_ALL_SPECS[kind]?.prototype ?? kind]?.modelKey
     return Boolean(plKey && SC2_MODEL_PACKS[plKey])
   }
 
   buildingFacingYaw(kind) {
+    if (this.wc3?.hasPlacementModel(kind)) return -Math.PI/4
     return sc2BuildingFacingYaw(kind)
   }
 
   createPlacementHologram(kind, onReady) {
-    const info = SC2_PLACEMENT_MODELS[kind]
+    if (this.wc3?.hasPlacementModel(kind)) return this.wc3.createPlacementHologram(kind,onReady)
+    const hero = SC_HERO_ALL_SPECS[kind]
+    const info = SC2_PLACEMENT_MODELS[hero?.prototype ?? kind]
     if (!info || !SC2_MODEL_PACKS[info.modelKey]) return null
     const gltf = this.getResolvedGltf(info.modelKey)
     if (!gltf) {
@@ -4954,7 +5003,9 @@ export class Sc2ModelFactory {
       }).catch(() => {})
       return null
     }
-    return createSc2HologramRig(gltf, kind, info.modelKey, info.dedicated)
+    const rig = createSc2HologramRig(gltf, hero?.prototype ?? kind, info.modelKey, info.dedicated)
+    if (hero) rig.root.scale.setScalar(hero.modelScale)
+    return rig
   }
 
   preloadBuildRigs(races) {
@@ -5145,10 +5196,7 @@ export class Sc2ModelFactory {
           for (const k of ['map', 'normalMap', 'metalnessMap', 'roughnessMap', 'emissiveMap', 'aoMap', 'alphaMap']) {
             const tex = m[k]
             if (!tex) continue
-            const img = tex.source?.data ?? tex.image
-            if (img && typeof img.close === 'function') {
-              try { img.close() } catch { /* ignore */ }
-            }
+            closeUnsharedBitmap(tex.source?.data ?? tex.image)
             tex.dispose?.()
           }
           evictCompiledMaterialsForSource(m)

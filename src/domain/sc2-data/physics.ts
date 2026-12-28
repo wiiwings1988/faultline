@@ -4,7 +4,7 @@ import type { Actor } from '../actor.ts'
 import { ANVIL } from '../../units/anvil.ts'
 import { GHOST } from '../../units/ghost.ts'
 import { clearOf, distance, type Disk } from '../path.ts'
-import { D, HZ, REAPER_VAULT_SPEED_SCALE, hasRelief, isCombatTeam, isOnSc2Creep, mapSize, stormRegion, type Pos } from '../shared.ts'
+import { D, movingRadius, HZ, REAPER_VAULT_SPEED_SCALE, hasRelief, isCombatTeam, isOnSc2Creep, mapSize, stormRegion, type Pos } from '../shared.ts'
 import { SC2_GAMEDATA, type Sc2TurretData, type Sc2UnitData } from '../../units/sc2-gamedata.generated.ts'
 import {
   DT_REAL, copyPos, gameAccelToWorld, gameSpeedToWorld, gameTurnToRadPerTick, gridToWorld, wrapAngle,
@@ -41,7 +41,7 @@ export function sepRadiusWorld(e: Actor): number {
       return e.harvester ? Math.max(xmlR, D[e.kind].r * 0.96) : xmlR
     }
   }
-  return D[e.kind].r * 0.93
+  return movingRadius(e) * 0.93
 }
 
 export function airSepRadiusWorld(e: Actor): number {
@@ -53,6 +53,9 @@ export function airSepRadiusWorld(e: Actor): number {
 }
 
 export function obstaclePaddingFor(e: Actor): number {
+  // A walking ancient is a broad moving trunk. The normal infantry cap
+  // would let it clip a wall even if the centre had a clear route.
+  if (e.uprooted && e.kind.startsWith('wc3_')) return movingRadius(e)
   const r = sepRadiusWorld(e)
   return Math.max(6, Math.min(30, Math.floor(r * 0.92)))
 }
@@ -232,7 +235,7 @@ export class Sc2Physics {
       : this.world.actors
           .filter(
             o => !groupIds.has(o.id) && o.hp > 0 && o.mobile && !o.flying &&
-              !o.burrowed && !o.sc2Data?.cliffJump && o.garrisonId === undefined &&
+              !o.burrowed && !o.sc2Data?.cliffJump && o.garrisonId === undefined && !o.harvester?.inEntangledMine &&
               isStationaryBlocker(o) && group.some(g => groundUnitsCollide(g, o)),
           )
           .map(o => ({x: o.x, y: o.y, r: avgSep + sepRadiusWorld(o)}))
@@ -368,8 +371,10 @@ export class Sc2Physics {
       }
     }
     if (e.prismaticTicks > 0) gameSpeed *= 0.75
-    const externalSlow = e.slowTicks > 0 ? 0.5 : 1
-    return gameSpeedToWorld(gameSpeed) * externalSlow
+    // Concussive Shells publishes slowTicks to the HUD and also runs the
+    // XML Slow behavior. Count the shared slow only once in a mixed match.
+    const externalSlow = e.slowTicks > 0 && !(this.world.rules && state.hasBehavior('Slow')) ? 0.5 : 1
+    return gameSpeedToWorld(gameSpeed) * externalSlow * e.speedBonus
   }
 
   // A slowed heavy can legitimately advance less than .25 per tick. Use
@@ -537,12 +542,12 @@ export class Sc2Physics {
   stepCrowdSeparation(): void {
     const units = this.world.actors.filter(
       e => e.hp > 0 && e.mobile && !e.flying && !e.sc2Data?.cliffJump &&
-        e.garrisonId === undefined && !e.burrowed,
+        e.garrisonId === undefined && !e.burrowed && !e.harvester?.inEntangledMine,
     )
     if (units.length <= 1) return
 
     const hasAnyDataDriven = units.some(u => !!u.sc2Data)
-    if (!hasAnyDataDriven) return
+    if (!hasAnyDataDriven && this.world.rules !== 'starcraft') return
 
     const n = units.length
     const radii = new Float64Array(n)
@@ -567,7 +572,7 @@ export class Sc2Physics {
         for (let j = 0; j < i; j++) {
           const b = units[j]
           if (!aMov && !b.moving) continue
-          if (!aSc2 && !b.sc2Data) continue
+          if (!aSc2 && !b.sc2Data && this.world.rules !== 'starcraft') continue
           const dx = a.x - b.x
           if (dx > maxPairDist || dx < -maxPairDist) continue
           const dy = a.y - b.y
@@ -724,7 +729,7 @@ export class Sc2Physics {
       if (
         other === e || (e.focus !== undefined && other.id === e.focus) ||
         !other.mobile || other.hp <= 0 || other.flying ||
-        other.sc2Data?.cliffJump || other.garrisonId !== undefined || other.burrowed
+        other.sc2Data?.cliffJump || other.garrisonId !== undefined || other.burrowed || other.harvester?.inEntangledMine
       ) {
         continue
       }

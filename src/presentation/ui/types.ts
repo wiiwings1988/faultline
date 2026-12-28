@@ -5,17 +5,19 @@ import type {
   MenuDefenseSessionHandlers,
   MenuDefenseSessionPort,
   MultiplayerStateSnapshot,
+  RawVoiceClip,
   RoomMapRef,
   RoomSeatRole,
   SyncMode,
+  TavernMusicPhase,
 } from '../../application/contracts.ts'
 import type {
-  AiProfile, CampaignDifficulty, HotkeyPreset, MapId, MatchSeatSpec, RosterMode, Scenario, SkinMode, TerrainRegion, VoiceLang,
+  AiProfile, CampaignDifficulty, HotkeyPreset, MapId, MatchSeatSpec, MatchRules, RosterMode, Scenario, SkinMode, TerrainRegion, VoiceLang,
 } from '../../domain/shared.ts'
 import type {ConsoleView} from '../console.ts'
 
 export type UIPageId = 'main-menu' | 'campaign' | 'versus' | 'multiplayer' | 'battle'
-export type RaceId = 'terran' | 'zerg' | 'protoss'
+export type RaceId = import('../../domain/shared.ts').Sc2Race
 export type MainMenuWeather = 'clear' | 'rain' | 'snow' | 'wind' | 'sand'
 export type UISoundCue = 'click' | 'error' | 'hover' | 'nav' | 'play' | 'popup'
 export type AssetLoadPolicy = 'full' | 'stream'
@@ -65,6 +67,8 @@ export type UISharedState = {
   mainMenuWeather: MainMenuWeather
   mainMenuCloseup: boolean
   bgmLocked?: boolean
+  /** Origin and requested opening method in the shared tavern. */
+  tavernLaunch?: 'solo' | 'room' | 'match'
 }
 
 export type UILaunchConfig = {
@@ -95,6 +99,7 @@ export type UIMultiplayerService = {
     map?: RoomMapRef
     syncLocalLayout?: boolean
     scenario?: Scenario
+    rules?: MatchRules
     rosterMode?: RosterMode
     race?: RaceId
     password?: string
@@ -110,6 +115,7 @@ export type UIMultiplayerService = {
     map?: RoomMapRef
     syncLocalLayout?: boolean
     scenario?: Scenario
+    rules?: MatchRules
     rosterMode?: RosterMode
     password?: string | null
     isPrivate?: boolean
@@ -151,6 +157,7 @@ export type UIMultiplayerService = {
     map?: RoomMapRef
     syncLocalLayout?: boolean
     scenario?: Scenario
+    rules?: MatchRules
     rosterMode?: RosterMode
     race?: RaceId
     fillCpu?: boolean
@@ -183,7 +190,7 @@ export type CampaignDlcDownloadProgress = {
 export type UIServices = {
   readonly chunkLoader: ChunkLoaderPort
   readonly multiplayer?: UIMultiplayerService
-  createMenuDefenseSession?(handlers: MenuDefenseSessionHandlers): Promise<MenuDefenseSessionPort>
+  createMenuDefenseSession?(handlers: MenuDefenseSessionHandlers, attackFaction?: 'undead'): Promise<MenuDefenseSessionPort>
   launchMatch(config: UILaunchConfig): Promise<void>
   launchCampaignMission?(config: {missionId: string, difficulty: CampaignDifficulty}): Promise<void>
   inspectCampaignDlc?(packIds: readonly string[]): Promise<CampaignDlcStatusSummary>
@@ -209,6 +216,10 @@ export type UIServices = {
   requestFullClientCache?(): void
   toggleMute(): void
   isMuted(): boolean
+  readonly tavernVoice?: {
+    play(clip: RawVoiceClip): boolean
+    stop(): void
+  }
   playSound(cue: UISoundCue): void
   renderBattleHud(view: ConsoleView, frameSeconds: number): void
   setBattleHudVisible(visible: boolean): void
@@ -230,7 +241,7 @@ export type UIServices = {
   }): void
   onPageChange?(pageId: UIPageId, isOutOfGame: boolean): void
   onOutOfGameStateChange?(state: Readonly<UISharedState>): void
-  syncMenuMusic?(weather: MainMenuWeather, outOfGame: boolean, onMainMenu: boolean): void
+  syncMenuMusic?(weather: MainMenuWeather, outOfGame: boolean, onMainMenu: boolean, tavern?: TavernMusicPhase): void
   syncMenuBattleAudio?(frame: MenuBattleAudioFrame | null): void
   emitMenuBattleCue?(kind: MenuBattleCueKind, pan: number): void
 }
@@ -247,6 +258,8 @@ export interface UIPageContext {
 
 export interface UIPage {
   readonly id: UIPageId
+  /** The page owns the current cue. Skip automatic page and weather changes. */
+  readonly deferMenuMusic?: boolean
   mount(container: HTMLElement, ctx: UIPageContext): void | Promise<void>
   whenReady?(): Promise<void>
   whenSceneReady?(): Promise<void>

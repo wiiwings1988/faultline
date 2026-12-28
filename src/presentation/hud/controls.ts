@@ -1,14 +1,21 @@
-import {D, type Entity, type Frame, type Kind, type Sc2Race, type SkinMode} from '../../domain/shared.ts'
+import {D, trainingCost, trainingFood, type Entity, type Frame, type Kind, type Sc2Race, type SkinMode} from '../../domain/shared.ts'
 import {
-  SC2_ABILITIES, SC2_TERRAN_STATS, SC2_UPGRADES, isSc2Kind, isSc2ProtossKind, isSc2ZergKind, sc2PrereqMet,
+  missingResearch, wcEvolutionCost, SC2_ABILITIES, SC2_TERRAN_STATS, SC2_UPGRADES, isSc2Kind, isSc2ProtossKind, isSc2ZergKind, sc2PrereqMet,
 } from '../../units/sc2-terran.ts'
 import type {Control, HudView} from '../../application/contracts.ts'
 import {icon} from './icons.ts'
 import {glyph} from './glyphs.ts'
+import {commandMark, commandPictureKey, itemSlot} from './wc-command-art.ts'
 import {secondsToFull} from '../firebat-heat.ts'
 
+function escapeHtmlAttr(s: string): string {
+  return s.replace(/[&<>"']/g, ch =>
+    ch === '&' ? '&amp;' : ch === '<' ? '&lt;' : ch === '>' ? '&gt;' : ch === '"' ? '&quot;' : '&#39;')
+}
+
 export function key(id: string, name: string, tip: string, content: string, style = '', disabled = false): string {
-  return '<button data-action="' + id + '" aria-label="' + name + '" data-tip="' + tip + '" class="' + style + '"' +
+  return '<button data-action="' + escapeHtmlAttr(id) + '" aria-label="' + escapeHtmlAttr(name) +
+    '" data-tip="' + escapeHtmlAttr(tip) + '" class="' + style + '"' +
     (disabled ? ' disabled' : '') + '>' + content + '</button>'
 }
 
@@ -36,6 +43,8 @@ function controlIndexFor(frame: Frame): FrameControlIndex {
 }
 
 export function reason(a: Control, frame: Frame, selection: readonly Entity[] = []): string {
+  const primary = frame.rules === 'warcraft' ? '黄金不足' : '晶矿不足'
+  const secondary = frame.rules === 'warcraft' ? '木材不足' : '瓦斯不足'
   if (a.disabledReason) return a.disabledReason
   const {owned, ups, byId} = controlIndexFor(frame)
   const freeTech = Boolean(frame.cheats?.freeTech)
@@ -45,12 +54,28 @@ export function reason(a: Control, frame: Frame, selection: readonly Entity[] = 
   if (a.id.startsWith('research:')) {
     const up = SC2_UPGRADES[a.id.slice(9)]
     if (!up) return ''
-    if (!freeTech && up.prereqBuilding && !sc2PrereqMet([up.prereqBuilding], owned)) return '需' + D[up.prereqBuilding].name
-    if (up.cost > frame.money) return '晶矿不足'
-    if (up.gas > (frame.gas ?? 0)) return '瓦斯不足'
+    const requirement = missingResearch(up,owned,ups)
+    if (!freeTech && requirement) return requirement
+    if (up.cost > frame.money) return primary
+    if (up.gas > (frame.gas ?? 0)) return secondary
     return ''
   }
 
+  if (a.id.startsWith('ability:evolve:') && selection.length) {
+    const next = a.id.slice('ability:evolve:'.length)
+    const from = selection[0]
+    const price = wcEvolutionCost(from.kind,next,frame.rules)
+    if (!price || !isSc2Kind(next)) return '无法升级'
+    if (from.research || from.queue?.length || from.morphTarget) return '建筑正忙'
+    const required = SC2_TERRAN_STATS[next].prereq ?? []
+    const have = new Set<string>(owned)
+    if (frame.rules) have.add('rule:' + frame.rules)
+    const missing = required.filter(k=>!sc2PrereqMet([k],have))
+    if (missing.length) return '需要' + missing.map(k=>D[k].name).join('、')
+    if (price.cost > frame.money) return primary
+    if (price.gas > (frame.gas ?? 0)) return secondary
+    return ''
+  }
   if (a.id.startsWith('ability:')) {
     const abId = a.id.slice(8)
     const ab = SC2_ABILITIES[abId]
@@ -59,7 +84,7 @@ export function reason(a: Control, frame: Frame, selection: readonly Entity[] = 
     if (!freeTech && ab.reqBuilding && !sc2PrereqMet([ab.reqBuilding], owned)) return '需' + D[ab.reqBuilding].name
     if (!freeCast && a.cooldownSeconds) return '冷却 ' + a.cooldownSeconds + 's'
     if (!freeCast && a.energyShortfall) return '能量不足'
-    if (ab.id === 'morph_orbital' && frame.money < 150) return '晶矿不足'
+    if (ab.id === 'morph_orbital' && frame.money < 150) return primary
     if (ab.id === 'morph_planetary' && (frame.money < 150 || (frame.gas ?? 0) < 150)) return '资源不足'
     if (ab.id === 'build_tech_lab' && (frame.money < 50 || (frame.gas ?? 0) < 25)) return '资源不足'
     if (ab.id === 'build_reactor' && (frame.money < 50 || (frame.gas ?? 0) < 50)) return '资源不足'
@@ -83,23 +108,36 @@ export function reason(a: Control, frame: Frame, selection: readonly Entity[] = 
       })
       if (!hasTl) return '需加挂科技实验室'
     }
-    if (!ignoreSupply && frame.pop + d.pop > frame.cap && d.pop) return '补给不足'
-    if (d.cost > frame.money) return '晶矿不足'
-    if (spec.gas > (frame.gas ?? 0)) return '瓦斯不足'
+    if (!ignoreSupply && frame.pop + trainingFood(a.kind) > frame.cap && d.pop) return frame.rules === 'warcraft' ? '食物不足' : '补给不足'
+    if (frame.rules === 'warcraft' && (a.id.startsWith('train:') || a.id.startsWith('production:train:')) && selection[0]?.firstHeroFree) return ''
+    if (trainingCost(a.kind,frame.rules) > frame.money) return primary
+    if (spec.gas > (frame.gas ?? 0)) return secondary
     return ''
   }
-  if (a.kind === 'firebat' && frame.gas !== undefined && 25 > frame.gas) return '瓦斯不足'
-  if ((d.gas ?? 0) > (frame.gas ?? 0)) return '瓦斯不足'
+  if (a.kind === 'firebat' && frame.gas !== undefined && 25 > frame.gas) return secondary
+  if ((d.gas ?? 0) > (frame.gas ?? 0)) return secondary
   if (!ignoreSupply && frame.pop + d.pop > frame.cap && d.pop) return '人口不足'
-  return d.cost > frame.money ? (frame.gas !== undefined ? '晶矿不足' : '辉晶不足') : ''
+  return d.cost > frame.money ? (frame.gas !== undefined ? primary : '辉晶不足') : ''
 }
 
-function priceLabel(a: Control, isSc2: boolean): string {
+const heroLabels: Record<string,string> = {
+  use:'使用', drop:'放下', give:'转交', sell:'出售', buy:'购买', loot:'拾取', learn:'学习',
+  revive:'复活', awaken:'酒馆复活', auto:'自动',
+}
+
+function priceLabel(a: Control, frame: Frame): string {
+  const isSc2 = frame.gas !== undefined
+  if (a.id.startsWith('ability:hero:')) {
+    const operation = a.id.split(':')[2]
+    const label = heroLabels[operation]
+    if (label) return '<small class="count-tag">' + label + (itemSlot(a) ?? '') + '</small>'
+  }
+  if (a.id.startsWith('menu:hero:')) return '<small class="count-tag">翻页</small>'
   if (a.badge !== undefined) {
     return `<small class="count-tag">${a.badge}</small>`
   }
   if (a.kind) {
-    const m = D[a.kind].cost
+    const m = trainingCost(a.kind,frame.rules)
     const g = isSc2Kind(a.kind) ? SC2_TERRAN_STATS[a.kind].gas : (isSc2 && a.kind === 'firebat' ? 25 : D[a.kind].gas ?? 0)
     return g > 0 ? `<small>${m}/${g}</small>` : `<small>${m}</small>`
   }
@@ -123,17 +161,19 @@ export function tile(
   extraBadge = '',
 ): string {
   const lock = reason(a, frame, selection)
-  const title = a.key + '　' + a.label + '　' + a.tip + (lock ? '　[' + lock + ']' : '')
+  const slot = itemSlot(a)
+  const title = a.key + '　' + a.label + (slot ? '（背包 ' + slot + '）' : '') + '　' + a.tip + (lock ? '　[' + lock + ']' : '')
   const cdSec = a.cooldownSeconds
   const cdBadge = cdSec ? `<em class="cd-tag">${cdSec}s</em>` : extraBadge
-  const price = priceLabel(a, frame.gas !== undefined)
-  const picKey = a.kind ?? a.iconKey ?? a.id
-  const picture = a.id === 'heal' ? glyph('heal') : icon(picKey, skinMode, frame.rosterMode) || glyph(a.kind ?? a.id)
+  const price = priceLabel(a, frame)
+  const picKey = commandPictureKey(a,frame)
+  const fallback = a.id.startsWith('ability:hero:loot:') ? 'satchel' : a.kind ?? a.id
+  const picture = a.id === 'heal' ? glyph('heal') : icon(picKey, skinMode, frame.rosterMode) || glyph(fallback)
   return key(
     a.id,
     a.label,
     title,
-    '<i>' + picture + '<kbd>' + a.key.replace('Shift+', '⇧') + '</kbd>' + price + cdBadge + '</i><span>' + a.label + '</span>',
+    '<i>' + picture + '<kbd>' + a.key.replace('Shift+', '⇧') + '</kbd>' + price + cdBadge + commandMark(a) + '</i><span>' + escapeHtmlAttr(a.label) + '</span>',
     'tile' + (lock ? ' locked' : '') + (active ? ' active' : ''),
   )
 }
@@ -178,8 +218,8 @@ export class CommandDeck {
     const bats = selection.filter(e => e.firebat)
     const vent = !!bats.length && bats.every(e => e.firebat?.mode === 'vent')
     const next = [
-      race, isSc2, preset, activeSubgroup, subgroupCount, mode, vent, status, skinMode, frame.rosterMode,
-      ...actions.map(a => [a.id, a.key, a.label, a.slot, a.badge, reason(a, frame, selection)]),
+      race, frame.rules, isSc2, preset, activeSubgroup, subgroupCount, mode, vent, status, skinMode, frame.rosterMode,
+      ...actions.map(a => [a.id, a.key, a.label, a.slot, a.badge, commandPictureKey(a,frame), a.cooldownSeconds, reason(a, frame, selection)]),
     ].join()
     if (next === this.signature) return this.showTime(bats)
     this.signature = next

@@ -36,11 +36,14 @@ import captain from '../../../assets/hud/19/icons/captain.png'
 import cancel from '../../../assets/hud/19/icons/cancel.png'
 import rally from '../../../assets/hud/19/icons/rally.png'
 import harvest from '../../../assets/hud/19/icons/harvest.png'
-import {D, type Entity, type Kind, type RosterMode, type SkinMode} from '../../domain/shared.ts'
+import {D, type Kind, type RosterMode, type SkinMode} from '../../domain/shared.ts'
 import {MISSILE_PODS} from '../../units/missile-pods.ts'
 import {SC2_TERRAN_STATS, isSc2Kind} from '../../units/sc2-terran.ts'
 // PLACEHOLDER_SC2: SC2 Terran icon & wireframe table
 import {sc2Icons, sc2Wireframes} from '../sc2/icons.ts'
+import {wc3Icons, wc3Wires} from '../models/wc3/assets.ts'
+import {wcWireKey,type WireState} from '../models/wc3/wire-state.ts'
+import {wc3UgcAssets} from '../wc3-ugc/asset-pool.ts'
 
 // The inner gap in the fan is deliberate: deployment has a close blind zone.
 function ghostAction(pack: boolean): string {
@@ -97,6 +100,22 @@ const CAMPAIGN_ICON_FALLBACK: Record<string, string> = {
   camp_beacon: 'sensor_tower',
 }
 
+// PLACEHOLDER_SC2. Associate the mixed-rule hero skills with their field icons.
+const officerSkills: Record<string,string> = {
+  burst:'stimpack', rally:'rally', fieldKit:'heal', barrage:'siege_mode',
+  shockRound:'concussive_shells', bunkerShield:'bunker', hull:'building_armor', seismic:'thor',
+  railShot:'snipe', shroud:'cloak', recon:'scanner_sweep', blackout:'emp',
+  fireline:'infernal_preigniter', cleanBurn:'deactivate_mine', thermal:'medivac', flashover:'hellbat',
+  charge:'charge', carapace:'chitinous_plating', crush:'zerg_melee_3', stampede:'ultralisk',
+  acid:'corrosive_bile', pin:'abduct', barbs:'grooved_spines', quills:'lurker',
+  mend:'transfusion', nest:'spawn_larva', nurture:'build_creep_tumor', hatchWave:'broodling',
+  spores:'fungal_growth', leech:'viper', scoutSpore:'overseer', hiveMind:'infestor',
+  lunge:'charge', oath:'protoss_ground_armor_1', riposte:'protoss_ground_weapons_2', sunblade:'zealot',
+  phaseStep:'blink', phaseLance:'feedback', overcharge:'guardian_shield', collapse:'purification_nova',
+  arc:'archon_warp', nullWave:'disruptor', insight:'templar_archive', tempest:'psi_storm',
+  prism:'guardian_shield', mirrorHost:'psionic_transfer', refraction:'protoss_shields_2', recall:'warp_prism_phasing',
+}
+
 // Command cards can supply a model key, selected entities supply a simulation kind.
 function modelKey(id: string): string {
   const raw = isSc2Kind(id) ? SC2_TERRAN_STATS[id].modelKey : id
@@ -117,11 +136,33 @@ export function unitName(kind: Kind, roster?: RosterMode): string {
   return roster === 'custom' && kind === 'sc2_marauder' ? MISSILE_PODS.name : D[kind].name
 }
 
+// Local command supplements share the WC3 icon registry. With a partial local
+// package the semantic operation keeps its existing base art and HUD mark.
+const wcCommandFallback: Record<string,string> = {
+  'wc_action:build-human':'wc3_hbar',
+  'wc_action:build-elf':'wc3_eaow',
+  'wc_action:build-undead':'wc3_usep',
+  'wc_action:return-cargo':'return_cargo',
+  'wc_action:unload':'Amed',
+  'wc_action:pages':'rally',
+}
+
 export function resolveIconUrl(id: string, skinMode: SkinMode = 'custom', roster?: RosterMode): string | undefined {
+  const ugcUrl = wc3UgcAssets.resolveIconUrl(id)
+  if (ugcUrl) return ugcUrl
+  const raw = id.startsWith('wc3_') ? id.slice(4) : id
+  if (Object.hasOwn(wc3Icons, raw)) return wc3Icons[raw]
+  if (id.startsWith('wc_action:reverse:')) {
+    return resolveIconUrl(id.slice('wc_action:reverse:'.length),skinMode,roster)
+  }
+  if (Object.hasOwn(wcCommandFallback,id)) {
+    return resolveIconUrl(wcCommandFallback[id],skinMode,roster)
+  }
   const key = modelKey(id)
   const custom = customUnitArt(key, skinMode, roster)
   if (custom) return custom.icon
   if (Object.hasOwn(images, key)) return images[key]
+  if (Object.hasOwn(officerSkills, key) && !Object.hasOwn(sc2Icons, key)) return sc2Icons[officerSkills[key]]
   return Object.hasOwn(sc2Icons, key) ? sc2Icons[key] : undefined
 }
 
@@ -140,6 +181,7 @@ export function resolveWireframeUrl(
 }
 
 function originalWireframe(key: string, wireframeKey?: string): string | undefined {
+  if (key.startsWith('wc3_')) return wc3Wires[key.slice(4)]
   // PLACEHOLDER_SC2. Prefer the visible upgrade or morph over the base silhouette.
   if (wireframeKey && sc2Wireframes[wireframeKey]) return sc2Wireframes[wireframeKey]
   return sc2Wireframes[key]
@@ -147,8 +189,10 @@ function originalWireframe(key: string, wireframeKey?: string): string | undefin
 
 export function statusWireframe(
   kind: string, skinMode: SkinMode, wireframeKey?: string, roster?: RosterMode,
-  state?: Pick<Entity, 'shielded' | 'flying'>,
+  state?: WireState,
 ): string | undefined {
+  const wire=wcWireKey(kind,state)
+  if(wire && wc3Wires[wire])return wc3Wires[wire]
   const key = modelKey(kind)
   const art = customUnitArt(key, skinMode, roster)
   if (!art) return originalWireframe(key, wireframeKey)

@@ -17,10 +17,64 @@ declare module 'three' {
     source: Source
     image: unknown
     channel: number
+    colorSpace: string
+    flipY: boolean
+    wrapS: number
+    wrapT: number
     userData: Record<string, any>
     needsUpdate: boolean
     dispose(): void
   }
+  export class DataTexture extends Texture {
+    constructor(data: ArrayBufferView | ArrayLike<number>, width: number, height: number, format?: number)
+  }
+  export class TextureLoader {
+    load(url: string): Texture
+  }
+  export class BufferAttribute {
+    count: number
+    constructor(array: ArrayLike<number>, itemSize: number, normalized?: boolean)
+  }
+  export class BufferGeometry {
+    attributes: Record<string, BufferAttribute>
+    setAttribute(name: string, attribute: BufferAttribute): this
+    setIndex(index: BufferAttribute | number[] | null): this
+    computeVertexNormals(): void
+    computeBoundingSphere(): void
+    computeBoundingBox(): void
+    dispose(): void
+  }
+  export class Material {
+    dispose(): void
+  }
+  export class MeshStandardMaterial extends Material {
+    constructor(params?: Record<string, any>)
+  }
+  export class Object3D {
+    name: string
+    add(...objects: Object3D[]): this
+    traverse(callback: (object: Object3D) => void): void
+    updateMatrixWorld(force?: boolean): void
+  }
+  export class Group extends Object3D {}
+  export class Mesh extends Object3D {
+    readonly isMesh?: boolean
+    geometry: BufferGeometry
+    material: Material | Material[]
+    constructor(geometry?: BufferGeometry, material?: Material | Material[])
+  }
+  export class AnimationClip {
+    name: string
+    duration: number
+    constructor(name?: string, duration?: number, tracks?: unknown[])
+  }
+  export const RGBAFormat: number
+  export const SRGBColorSpace: string
+  export const RepeatWrapping: number
+  export const FrontSide: number
+  export const DoubleSide: number
+  export const NormalBlending: number
+  export const AdditiveBlending: number
   export class RenderTarget {
     width: number
     height: number

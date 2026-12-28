@@ -4,7 +4,7 @@ import {v19UiArt} from '../../shared/v19-art.ts'
 export function renderCampaignView(): string {
   return `<div class="campaign-screen">
   <header class="shell-header">
-    <button type="button" class="brand shell-home-emblem" data-ui-nav="main-menu" title="星际争霸：灰潮回响 · 返回主菜单" aria-label="返回主页"><img class="top-brand-logo" src="${v19UiArt.starcraftLogo}" alt="灰潮回响"></button>
+    <button type="button" class="brand shell-home-emblem" data-ui-nav="main-menu" title="Craft Chronicles · 返回酒馆" aria-label="返回主页"><img class="top-brand-logo" src="${v19UiArt.starcraftLogo}" alt="Craft Chronicles"></button>
     <nav class="shell-nav" aria-label="主导航">
       <button type="button" class="shell-tab v19-btn" data-ui-nav="main-menu" aria-current="false"><b>主页</b></button>
       <button type="button" class="shell-tab v19-btn active amber" id="campaign-nav-tab" data-ui-nav="campaign" aria-current="page"><b>战役</b></button>
@@ -34,7 +34,7 @@ export function renderCampaignView(): string {
       <button type="button" class="v19-btn shell-icon-key" id="campaign-settings" data-ui-cmd="toggle-settings" aria-label="游戏设置" title="游戏设置" aria-expanded="false">⚙</button>
     </aside>
   </header>
-  <main id="campaign-stage" aria-label="灰潮回响 战役选择">
+  <main id="campaign-stage" aria-label="Craft Chronicles 战役选择">
     <canvas aria-hidden="true"></canvas>
     <div id="campaign-chapters" role="group" aria-label="战役舱门"></div>
     <div id="campaign-deck">

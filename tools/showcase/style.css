@@ -477,14 +477,30 @@ input::-moz-range-thumb{background:#91f0e2;width:9px;height:9px;border:0;border-
 #shell.reaper #latin{display:block;color:var(--gold);letter-spacing:.045em;line-height:1.4}
 #reaperUpdate{margin-top:9px;height:30px;padding:0 11px;border:1px solid var(--gold);border-radius:5px;background:#132232;color:var(--gold);font-size:12px;pointer-events:auto}
 #shell.wide-sheet #art img{width:100%;margin:0}
-#reaperTrack{height:26px;width:174px;flex-shrink:0;padding:0 6px;border:1px solid #66849a68;border-radius:5px;background:#101d29;color:var(--gold);font:12px -apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif;cursor:pointer}
+#reaperTrack,#hunterTrack{height:26px;width:174px;flex-shrink:0;padding:0 6px;border:1px solid #66849a68;border-radius:5px;background:#101d29;color:var(--gold);font:12px -apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif;cursor:pointer}
 #reaperTrack.authored{color:#ffc877}
 #reaperTrack option{color:var(--txt)}
 #shell.reaper #tracks button{min-width:clamp(48px,4.65vw,70px);padding-inline:6px}
+#hunterTimes{display:grid;gap:7px;width:158px;margin-top:14px;font-size:13px;color:var(--pale)}
+#hunterTimes div{display:flex;justify-content:space-between;align-items:center;border-left:2px solid var(--line);padding-left:9px}
+#hunterTimes b{font:13px var(--mono);font-variant-numeric:tabular-nums}
+#hunterTimes.classic div:first-child,#hunterTimes:not(.classic) div:last-child{color:var(--gold);border-color:var(--gold)}
+@media(max-width:920px),(max-height:610px){#hunterTimes{display:none}}
+#hunterMotion{flex-shrink:0;margin-left:10px;border-color:#6ce2d17a}
+#hunterMotion button{font-weight:600;padding-inline:12px}
+#hunterMotion button[aria-pressed=true]{background:var(--gold);color:#0b282a}
+#hunterMotion kbd{margin:0 7px;padding:2px 5px;border:1px solid var(--line);border-radius:4px;color:var(--pale);font:12px var(--mono)}
+#hunterList{display:flex;align-items:center;gap:8px;white-space:nowrap;font:12px -apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif}
+#hunterTrack{width:135px}
+#shell.hunter #tracks button{min-width:clamp(50px,5.4vw,82px);padding-inline:8px}
 @media(max-width:1200px){
-  #shell.reaper :is(.hint,.metrics){display:none}
+  #shell:is(.reaper,.hunter) :is(.hint,.metrics){display:none}
 }
 @media(max-width:715px),(max-aspect-ratio:4/5){
+  #hunterMotion{margin-left:0}
+  #shell.hunter #tracks{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px}
+  #shell.hunter #tracks button{min-width:0;padding:0;height:28px}
+  #shell.hunter .demos{bottom:123px}
   #shell.ghost #tracks{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:2px}
   #shell.ghost #tracks button{min-width:0;padding:0;height:28px}
   #shell.ghost .demos{bottom:123px}
@@ -493,6 +509,11 @@ input::-moz-range-thumb{background:#91f0e2;width:9px;height:9px;border:0;border-
   #shell.reaper .demos{bottom:123px}
 }
 @media(max-width:440px){
+  #hunterList{font-size:0;gap:0}
+  #hunterTrack{width:108px;padding-inline:2px;font-size:11px}
+  #shell.hunter .clipinfo{gap:6px;padding:0}
+  #shell.hunter #impact{padding:0 4px}
+  #shell.hunter #impact svg{display:none}
   #reaperTrack{width:152px;font-size:11px;padding-inline:2px}
   #shell.reaper .clipinfo{gap:5px;padding:0}
   #shell.reaper #impact{padding:0 4px}
@@ -577,4 +598,30 @@ input::-moz-range-thumb{background:#91f0e2;width:9px;height:9px;border:0;border-
   #assemblies{bottom:10px;gap:4px}
   #assemblies .switch{gap:1px}
   #assemblies button{height:31px;padding-inline:clamp(3px,1.3vw,9px);letter-spacing:0;font-size:11px}
+}
+
+/* Independent comparison switches live beside the existing clip controls. */
+#hunterAudio{border:1px solid var(--line);border-radius:5px;gap:7px}
+#hunterAudio svg{width:17px;height:17px}
+#hunterAudio kbd,#shell.hunter #effects::after{font:11px var(--mono);color:inherit;opacity:.8}
+#shell.hunter #effects::after{content:'E'}
+#hunterAudio[aria-pressed=true]{border-color:#74e1d46b;background:#0c4344ad}
+#shell.hunter .role{white-space:pre-wrap;letter-spacing:.045em}
+@media(max-width:715px),(max-aspect-ratio:4/5){
+  #shell.hunter .demos{flex-direction:row}
+  #shell.hunter .demos button{padding-inline:7px}
+  #hunterAudio kbd,#shell.hunter #effects::after{display:none}
+}
+
+#hunterPeak{height:24px;color:var(--gold);border:1px solid #74e1d44d;font:12px -apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif;padding:0 8px;flex-shrink:0}
+@media(max-width:560px){#shell.hunter .clipinfo{gap:4px}#shell.hunter #impact svg{display:none}#hunterPeak{font-size:11px;padding:0 4px}}
+
+#shell.hunter .brand{white-space:nowrap;flex-shrink:0;margin-right:16px}
+#hunterAudio{position:relative;overflow:hidden}
+#hunterAudio::after{content:'';position:absolute;left:0;bottom:0;width:var(--hunter-level,0%);height:3px;background:#a7ffdd;box-shadow:0 -2px 8px #37ffb166}
+#hunterAudio[aria-pressed=false]::after{display:none}
+@media(max-width:1350px){
+  #shell.hunter .brand{display:none}
+  #shell.hunter #roster{flex:1 1 auto}
+  #shell.hunter #roster button{padding-inline:10px}
 }

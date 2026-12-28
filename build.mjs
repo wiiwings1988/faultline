@@ -7,9 +7,12 @@ import {publish} from './scripts/publish-build.mjs'
 import {checkVoiceDelivery, printVoiceReport} from './scripts/check-voices.mjs'
 import {voiceReport} from './scripts/voice-report.mjs'
 import {checkVoiceOutput} from './scripts/voice-pack.mjs'
+import {appendWc3Packs, localWc3Media, prepareWc3Packs} from './scripts/wc3-packs.mjs'
+import {appendLocalWc3Scores} from './scripts/wc3-match-music.mjs'
 
 const WEB_BINARY = process.env.FAULTLINE_WEB_BINARY === '1'
-const common={bundle:true,write:false,minify:true,charset:'utf8',target:'es2022',metafile:true}
+const LOCAL_MEDIA = process.env.FAULTLINE_LOCAL_MEDIA === '1' || (!WEB_BINARY && !process.env.FAULTLINE_OUT_DIR)
+const common={bundle:true,preserveSymlinks:true,write:false,minify:true,charset:'utf8',target:'es2022',metafile:true}
 const loader={'.glb':'binary','.bin':'binary','.webp':'dataurl','.png':'dataurl','.jpg':'dataurl',
   '.wav':'dataurl','.mp3':'dataurl','.ogg':'dataurl'}
 const read=path=>readFile(path,'utf8')
@@ -402,7 +405,9 @@ function collectBootModules(inputs, entry='src/main.ts'){
 }
 
 async function compile(){
-  const voices=checkVoiceDelivery()
+  prepareWc3Packs()
+  const wc3Media=localWc3Media()
+  const voices=checkVoiceDelivery(wc3Media)
   const [packs,uiPages,uiStyles,micro0,micro1,micro2]=await Promise.all([
     discoverPacks(),
     discoverUiPages(),
@@ -444,7 +449,7 @@ async function compile(){
   // PLACEHOLDER_SC2: the producer selected the one-pulse 01 audition for
   // local play. The reference library is excluded from source exports.
   const localWeatherAlert={name:'local-weather-alert',setup(api){
-    if(WEB_BINARY || process.env.FAULTLINE_OUT_DIR)return
+    if(!LOCAL_MEDIA)return
     api.onLoad({filter:/weather-alert[\\/]01[\\/]radar\.wav$/},async ({path})=>{
       if(path!==resolve('assets/environment/weather-alert/01/radar.wav'))return
       try{
@@ -573,6 +578,22 @@ async function compile(){
     output.set(relative('src',cssFile).split(sep).join('/'),await read(cssFile))
   }
 
+  await appendWc3Packs(output, voices, wc3Media)
+  if(wc3Media)await appendLocalWc3Scores(output)
+  // PLACEHOLDER_SC2: keep the selected jukebox recording local and lazy.
+  // Source exports and web builds retain the weather track in the hall.
+  if(LOCAL_MEDIA){
+    try{
+      const track=await readFile('参考/酒馆配乐试听/A-Jems-Tune-Tavern.flac')
+      const bgm=['data:audio/flac;base64,'+track.toString('base64')]
+      output.set('presentation/sc2/packs/bgm-tavern.js',
+        'document.currentScript.factory=module=>{module.exports={default:'+JSON.stringify({bgm})+'}}\n')
+      console.log('酒馆配乐 · PLACEHOLDER_SC2 · Jem’s Tune · 本地循环版')
+    }catch(error){
+      if(error.code!=='ENOENT')throw error
+      console.log('本地未提供酒馆配乐，保留天气配乐')
+    }
+  }
   const bytesOf=val=>Buffer.isBuffer(val)?val:Buffer.from(val,'utf8')
   const hashOf=file=>createHash('sha256').update(bytesOf(output.get(file))).digest('hex').slice(0,16)
   const sizeOf=file=>bytesOf(output.get(file)).byteLength

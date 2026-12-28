@@ -3,6 +3,7 @@
 import {createCanvas, loadImage} from '@napi-rs/canvas'
 import {mkdir, writeFile} from 'node:fs/promises'
 import {fileURLToPath} from 'node:url'
+import {fantasyFrames, gap} from '../../../../src/presentation/hud/relief/fantasy.mjs'
 
 const out = new URL('../../../../assets/hud/20/', import.meta.url)
 const stride = 4
@@ -47,13 +48,45 @@ function distanceToEdge(d, w, h) {
   }
 }
 
+// Cut in the green space between each crown and the menu above it.
+function rowBoundary(race,x) {
+  if (race==='wc_undead') {
+    if (x<960 || x>1410) return 172
+    if (x<1150) return 113
+    if (x<=1210) return 74
+    if (x<1230) return 99
+    if (x<1260) return 116
+    if (x<=1305) return 139
+    return 165
+  }
+  if (race==='wc_human') {
+    if (x<1130 || x>1320) return 166
+    if (x<1214) return 116
+    if (x<1238) return 131
+    if (x<1260) return 144
+    return 150
+  }
+  return race==='wc_orc' ? 155 : 151
+}
+
 async function bake(race) {
   const master = race === 'zerg' ? 'zerg-brood' : race
   const img = await loadImage(fileURLToPath(new URL('masters/' + master + '.png', import.meta.url)))
-  const {width: w, height: h} = img
+  const w=img.width, fantasy=fantasyFrames[race]
+  if (w!==2172 || img.height!==724) throw new Error('Unexpected HUD master size: '+race)
+  const h=fantasy?.height ?? img.height
   const canvas = createCanvas(w,h)
   const ctx = canvas.getContext('2d')
-  ctx.drawImage(img, 0, 0)
+  if (fantasy) {
+    for (let x=0;x<w;) {
+      const cut=rowBoundary(race,x)
+      let end=x+1
+      while(end<w && cut===rowBoundary(race,end)) end++
+      ctx.drawImage(img,x,0,end-x,cut,x,0,end-x,cut)
+      ctx.drawImage(img,x,cut,end-x,img.height-cut,x,cut+gap,end-x,img.height-cut)
+      x=end
+    }
+  } else ctx.drawImage(img, 0, 0)
   const pixels = ctx.getImageData(0, 0, w,h)
   const rgb = pixels.data
   const edge = new Float32Array(w*h)
@@ -61,7 +94,7 @@ async function bake(race) {
     const i = p * 4
     const r = rgb[i], g = rgb[i+1], b = rgb[i+2]
     const spill = g - Math.max(r,b)
-    const cover = 1 - ease((spill - 8) / 202)
+    const cover = rgb[i+3]/255 * (1 - ease((spill - 8) / 202))
     rgb[i+1] = Math.min(g, Math.max(r,b)+4)
     rgb[i+3] = 255 * cover
     if (cover > .48 && Math.max(r,rgb[i+1],b) > 15) edge[p] = 80
@@ -91,4 +124,4 @@ async function bake(race) {
   await writeFile(new URL(race+'.bin',out),field)
 }
 await mkdir(out,{recursive:true})
-for (const race of ['terran','protoss','zerg']) await bake(race)
+for (const race of ['terran','protoss','zerg',...Object.keys(fantasyFrames)]) await bake(race)

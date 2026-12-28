@@ -112,7 +112,9 @@ GM 的风貌/天气切换维持同局。独立的“进入所选地图（新局�
 
 地图包和本地文件共用原图解析。主线程在 `TerrainRegion.art` 持有原始地貌编号、地块及装饰记录，模拟线程接收物理布局、点位与地貌标识 `biome`，用水域和可走高地占比调整[天气权重](Faultline-Terrain-Weather.md#battle-weather)。地图包采用有界原始 DEFLATE 解码，地形属性表为定长 zlib 流。新局首帧接入对应布局后再应用[跟随原图](../src/presentation/stage/environment/README.md#跟随原图)，GM 可同局手动覆盖或复原。地图库统计见[关联表](maps/terrain-art/atlas-01/地图风貌关联.csv)。
 
-`local` 由 GM 的本地文件选择器提供数据。选中 SCM、SCX 或项目 JSON 时，`src/platform/local-map.ts` 解码文件并显示尺寸、出生点、矿点和气井数量。只有点击新局按钮才会创建对局。主线程与模拟线程各自从同一份值数据构造 `FieldSurvey`，通过 `stormRegion(map)` 读取布局和高度。候选模拟返回开局快照后，应用才接替当前对局。读取、地图准备或模拟开局报错时在 GM 中提示。当前页面重开沿用所选数据，刷新不保留文件。
+`local` 由 GM 的本地文件选择器提供数据。选中 SCM、SCX、W3M、W3X 或项目 JSON 时，`src/platform/local-map.ts` 解码文件并显示尺寸、出生点、矿点和气井数量。只有点击新局按钮才会创建对局。主线程与模拟线程各自从同一份值数据构造 `FieldSurvey`，通过 `stormRegion(map)` 读取布局和高度。候选模拟返回开局快照后，应用才接替当前对局。读取、地图准备或模拟开局报错时在 GM 中提示。当前页面重开沿用所选数据，刷新不保留文件。
+
+**七族对战的 W3M 与 W3X。** [地图读取器](../src/platform/wc3-map.ts)仅取本地对战图或 `WC3L` 地图分块包的 W3E v11/v12、WPM v0、装饰物和预置单位两份 DOO（及可选 `war3map.w3b` 自定义树木派生标识）。文件中的剧情、脚本和自带媒体资源均不载入。每格 128 个 WC3 水平单位映射为 48 个世界单位，路径格按方向翻转和中心采样从 4×4 投影到现有 3×3 网格；深水桥梁按两岸可通行陆地平顺插值桥面高程。保留原图的悬崖级差，同一台地的雕刻起伏控制在视野高差阈值以下。只在开局前根据 [所选规则](gameplay/WC-SC-Compatibility.md) [生成矿点和中立营地](../src/domain/crosscraft/map-rules.ts)。树木按官方 30 种树木类型过滤并使用有储量的实体阻挡，资源耗尽时由现有导航刷新移除。房间支持 2–8 个出生点，更大地图仅开放按玩家序号排序的前八个位置，选图摘要显示原始数量。
 
 SCM 和 SCX 由 `mpq.ts` 读取 MPQ 格式号 0 或 1 的固定场景条目。支持原始、PKWARE DCL、zlib 与非随机化 BZip2 扇区。地图文件最大 64 MiB，解压后的场景最大 16 MiB。损坏分段、非常规跳转、未知图块和未实现的组合压缩会报错。仅解析 [CHK 地图数据](https://wiki.staredit.net/wiki/Scenario.chk) 中的尺寸、地貌、地形和点位记录。八种地貌的[数值索引](../tools/art/environment/map-logic/README.md)以二进制内嵌，运行时在本机解压。DCL 固定码长参考 [blast](https://github.com/madler/zlib/tree/develop/contrib/blast)，授权说明保留在 `src/platform/unpack-sector.ts`。
 
@@ -175,6 +177,7 @@ GM 的[死亡调试](Combat-Feedback.md#gm)只经 `Session.debugDeath`、`Worker
 ### 移动与站位
 
 - `Movement` 按单位半径计算间隔。待机、驻守、站定普攻和原地平推的单位不参与被动位移。移动者之间平分碰撞修正，遇见站定者时只修正移动者。
+- [魔兽四族建筑尺寸](gameplay/WC-SC-Building-Footprints.md)使用 `placementRadius` 判断地基和升级预留，`wallRadius` 进入静态导航，拔根后采用 `movingRadius`。攻击与伤害继续读取单位目录原半径。
 - `Navigation` 复用建筑、矿石与岩壁的导航网格。需要绕行时临时叠加站定单位的占用范围，路线受阻则重算。移动者会绕过站定者到达其后方。普通移动和攻击移动的目的地若被完全占住，可以停在已抵达的合法路径终点。采集、建造和追击沿用各自的距离要求。
 - 编队后排优先分配近侧落点，减少先到者堵住入口的情况。Q 平推保留队形。出兵位置已被占用时先找空位，再创建新兵。见 `tests/standing-units.test.mjs`。
 
@@ -184,7 +187,7 @@ GM 的[死亡调试](Combat-Feedback.md#gm)只经 `Session.debugDeath`、`Worker
 
 `World.rosterFor(team)` 优先读取该席的 `rosterMode`，未指定时回落到原对局默认值。生产、升级、电脑决策和攻击各按执行者的席位取值。玩家的指令卡使用 `Frame.rosterMode`，场上人族的模型、查看面板与阵亡表现使用可见实体或事件主体的编制。资源计划合并所有参战人族所需的模型。战役、快速训练和旧深链仍可不传席位。
 
-战斗区和生产区共用原生按钮、快捷键及玩家快照。`src/presentation/hud/` 负责铸件外框、编队、小地图、通讯、实体检查、调度面板与局内暂停/结算弹窗。三族战斗 HUD 的[立体外壳与材质](../tools/art/hud/20/README.md)使用 `assets/hud/20/`。三族状态窗和多选列表用生命线框，[三维通讯窗](../tools/art/hud/portraits/README.md)按主选单位加载独立的开发期占位模型。旧训练场通讯员、部分图标、弹窗和二维回退复用 `assets/hud/19/`。运行时不引用旧页。
+战斗区和生产区共用原生按钮、快捷键及玩家快照。`src/presentation/hud/` 负责铸件外框、编队、小地图、通讯、实体检查、调度面板与局内暂停/结算弹窗。七族战斗 HUD 的[立体外壳与材质](../tools/art/hud/20/README.md)使用 `assets/hud/20/`。[跨阵营 HUD](gameplay/WC-SC-HUD.md) 按玩家阵营选择外观，按本局规则显示资源、英雄和物品。七族主选状态窗和星际三族多选列表用生命线框。魔兽四族左侧编队和底部多选使用彩色头像与独立血条。[三维通讯窗](../tools/art/hud/portraits/README.md)按主选单位加载独立的开发期占位模型。魔兽肖像仅在有本机参考库的开发构建中装入，按播放中的语音触发原有应答片段。旧训练场通讯员、部分图标、弹窗和二维回退复用 `assets/hud/19/`。运行时不引用旧页。
 
 - `ProductionSettings` 保存玩家所选的生产目标及本机预设。重开或切换阵容后，由新局首帧建立目标，自动生产关闭。输入接管只在面板展开或按住 B 时生效。松开长按、收起面板或离开窗口均要结束临时调度。
 - 手动插单沿用 `train`，撤销沿用 `cancel`。编辑计划经 `ProductionOrders.configure` 和 `WorkerMatch.plan` 传入同一条有序消息队列。HUD 不改实体、余额或订单。

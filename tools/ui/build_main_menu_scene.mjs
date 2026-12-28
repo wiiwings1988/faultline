@@ -9,7 +9,8 @@ const worktreeRoot = path.resolve(__dirname, '../..')
 const repoRoot = fs.existsSync(path.join(worktreeRoot, 'experiments/environment-03/review/r3/Faultline-Environment-03.html'))
   ? worktreeRoot
   : path.resolve(worktreeRoot, '../..')
-const env033Path = path.join(repoRoot, 'experiments/environment-03/review/r3/Faultline-Environment-03.html')
+// Linked worktrees need not contain a second copy of the pinned 03.3 study.
+const env033Path = process.env.FAULTLINE_ENV_03_HTML || path.join(repoRoot, 'experiments/environment-03/review/r3/Faultline-Environment-03.html')
 const outAssetDir = path.join(worktreeRoot, 'assets/ui/main-menu/scene')
 const outPackFile = path.join(
   worktreeRoot,
@@ -1211,7 +1212,7 @@ patch(
 // Export terrain, storm lightning & ramp helpers on battle3 so main-menu-defense.mjs uses the exact same math
 patch(
   `battle3={sharedWind,configureWind,windOffset,addWindGust,captureWindEvents,activeWindEvents,stormFlash,paintStormLightning,swatches,makeWorld,cameraView,paintFieldFX}`,
-  `battle3={sharedWind,configureWind,windOffset,addWindGust,captureWindEvents,activeWindEvents,stormFlash,paintStormLightning,swatches,makeWorld,cameraView,paintFieldFX,grotto,lip,wall,rampCenterZ,rampHalfW,rampFloorY,toZ,backY,ZM}`,
+  `battle3={sharedWind,configureWind,windOffset,addWindGust,captureWindEvents,activeWindEvents,stormFlash,paintStormLightning,swatches,makeWorld,cameraView,paintFieldFX,grotto,lip,wall,rampCenterZ,rampHalfW,rampFloorY,toZ,backY,ZM,makeBase,makePad}`,
 )
 
 const ASSETS_ROOT = '../../../../../../../assets'
@@ -1228,6 +1229,12 @@ let battle3 = null
 let bioField = null
 
 ${core}
+
+// The inn consumes the same CPU geometry as the opening, even on a direct
+// return to the hall. There is no second WebGL context or weather instance.
+export function createMenuBaseMeshes() {
+  return {base: battle3.makeBase(), pad: battle3.makePad()}
+}
 
 const LOOKS = {clear: 1, rain: 2, snow: 3, sand: 4, wind: 1}
 const EMPTY_CHOSEN = new Set()
@@ -1375,12 +1382,14 @@ export async function createMainMenuBattlefieldScene(glCanvas, fxCanvas, options
     bioHealth: 1,
   }
 
-  function makeView(w, h, scene, quality) {
+  function makeView(w, h, scene, quality, tableView) {
     const t = scene.t
     // Match in-game FieldCamera 1.0x normal battlefield scale (Math.min(w / 1080, h / 495)) while framing
     // Command Center (25.8%..41%) -> 10 staggered Marines -> 3 Medics -> 4 Firebats -> uphill Zerg ramp (85%..100%) in one unobstructed view.
-    const scale = Math.min(w / 1080, h / 495) * curZoom
-    const v = battle3.cameraView(w, h, scale, curCx, curCy, 0.13, 0.70, t, 1, 0, LOOKS[currentWeather] ?? 1, 0)
+    // Expose more actual terrain around the battlefield as the circular
+    // table comes into view. Its camera supplies the live elevation.
+    const scale = Math.min(w / 1080, h / 495) * curZoom * (tableView?.scale ?? 1)
+    const v = battle3.cameraView(w, h, scale, curCx, curCy, 0.13, tableView?.pitch ?? 0.70, t, 1, 0, LOOKS[currentWeather] ?? 1, 0)
     const wind = battle3.sharedWind(t)
     const preset = WEATHER_PRESETS[currentWeather] || WEATHER_PRESETS.clear
     return Object.assign(v, {
@@ -1391,7 +1400,7 @@ export async function createMainMenuBattlefieldScene(glCanvas, fxCanvas, options
       legacy: false,
       lightPlan: 0,
       clean: true,
-      studyColony: true,
+      studyColony: scene.bioLive !== false,
       studyWeather: currentWeather,
       previewOnly: false,
       slabs: quality?.menuSlabs ?? 9,
@@ -1415,7 +1424,7 @@ export async function createMainMenuBattlefieldScene(glCanvas, fxCanvas, options
       paused = Boolean(nextPaused)
       defense?.setPaused?.(paused)
     },
-    draw({width, height, weather = 'rain', closeup = false, panYaw = 0, pointerX = 0, pointerY = 0, now = 0, quality = null}) {
+    draw({width, height, weather = 'rain', closeup = false, panYaw = 0, pointerX = 0, pointerY = 0, now = 0, quality = null, tableView}) {
       if (!defenseSettled) return
       const dprCap = quality?.menuDprCap ?? 1.35
       const maxW = quality?.menuMaxWidth ?? 1600
@@ -1466,7 +1475,7 @@ export async function createMainMenuBattlefieldScene(glCanvas, fxCanvas, options
       }
 
       battle3.captureWindEvents(scene)
-      const v = makeView(w, h, scene, quality)
+      const v = makeView(w, h, scene, quality, tableView)
       world.draw(v, scene, defense ? (bridge, view) => defense.renderOverlay(bridge, view) : null)
       fx.setTransform(1, 0, 0, 1, 0, 0)
       fx.clearRect(0, 0, lastFxW || fxW, lastFxH || fxH)
@@ -1496,7 +1505,7 @@ export async function createMainMenuBattlefieldScene(glCanvas, fxCanvas, options
   }
 }
 
-export default {createMainMenuBattlefieldScene}
+export default {createMainMenuBattlefieldScene, createMenuBaseMeshes}
 `
 
 fs.writeFileSync(outPackFile, moduleCode)

@@ -15,6 +15,8 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import {clone as cloneSkeleton} from 'three/addons/utils/SkeletonUtils.js'
 import hangarUrl from '../../../assets/ui/v19/hangar-backdrop.webp'
 import {STORYMODE_UI_HEROES} from '../sc2/storymode-ui-manifest.ts'
+import {loadWc3Rig, hangarModels} from '../models/wc3/load.mjs'
+import {presentationRace} from '../../units/sc2-terran.ts'
 import {awaitAllPendingHdPacks, parseSc2Gltf, pumpHdTextureSwaps} from '../sc2/shared-textures.ts'
 import {LobbyHangarDeck} from './lobby-hangar-deck.mjs'
 import {
@@ -366,7 +368,7 @@ function computeLiveSkinnedBounds(modelRoot) {
   let count = 0
 
   modelRoot.traverse(node => {
-    if (!node.isMesh || !node.geometry?.attributes?.position) return
+    if (!node.isMesh || !node.visible || !node.geometry?.attributes?.position) return
     const mat = Array.isArray(node.material) ? node.material[0] : node.material
     if (mat?.transparent && mat?.blending === T.AdditiveBlending) return
     const pos = node.geometry.attributes.position
@@ -554,6 +556,11 @@ export class LobbyHangar {
     let cached = this.gltfCache.get(spec.id)
     if (!cached) {
       cached = (async () => {
+        if (spec.wc3) {
+          const gltf = await loadWc3Rig(this.chunkLoader, spec.id)
+          const animations = gltf.animations.filter(clip => /^stand( [0-9]+)?$/i.test(clip.name))
+          return {...gltf, animations}
+        }
         const bytes = await this.chunkLoader.loadBinary(spec.packPath)
         return parseSc2Gltf(bytes, this.chunkLoader)
       })()
@@ -629,6 +636,7 @@ export class LobbyHangar {
       mixer.update(0.001)
     }
 
+    if (spec.wc3) modelRoot.traverse(node => { if (node.isMesh) node.visible = node.scale.x > .001 })
     const liveBox = computeLiveSkinnedBounds(modelRoot)
     let cx = spec.posedOrigin[0]
     let minY = spec.posedOrigin[1]
@@ -714,9 +722,9 @@ export class LobbyHangar {
   }
 
   #syncSquad(playerRace) {
-    const race = playerRace === 'zerg' || playerRace === 'protoss' ? playerRace : 'terran'
-    if (this.activeRace === race) return
-    this.activeRace = race
+    const race = presentationRace(playerRace)
+    if (this.activeRace === playerRace) return
+    this.activeRace = playerRace
     const token = ++this.loadToken
 
     this.#clearSquad()
@@ -737,7 +745,11 @@ export class LobbyHangar {
     }
     this.deck.setFactionAccent(race)
 
-    const pair = STORYMODE_UI_HEROES[race]
+    const wc = hangarModels[playerRace]
+    const officer = (id, targetHeight) => ({
+      id, wc3:true, primaryClip:'Stand 1', targetHeight, posedOrigin:[0,0,0], posedSize:[40,55,40], alignYaw:0,
+    })
+    const pair = wc ? {left:officer(wc[0], 27),right:officer(wc[1], 20)} : STORYMODE_UI_HEROES[race]
     if (!this.chunkLoader) {
       this.squadReady = Promise.resolve()
       return

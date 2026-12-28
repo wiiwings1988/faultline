@@ -1,7 +1,5 @@
-// PLACEHOLDER_SC2: In-match victory/defeat stingers & dynamic battlefield ambience mixer (no in-match BGM).
-// Keeps Main Menu boot 0 KB heavier by lazy-loading `music-<race>.js` (outcome stingers only) and `sfx-ambience.js` in battle,
-// crossfading tileset/weather beds + camera-proximity world loops (Vespene Geysers, Zerg Creep, burning
-// Terran structures, coastal/river water) and syncing thunderclaps to live lightning flashes.
+// PLACEHOLDER_SC2 / PLACEHOLDER_WC3. Lazy local battle tracks, SC outcome
+// stingers and environmental beds. Only the backing track ducks for combat.
 import {D, isGasExtractorKind, type Entity, type MapId, type Sc2Race, type Scenario} from '../domain/shared.ts'
 import type {ChunkLoaderPort, Rect} from '../application/contracts.ts'
 import {
@@ -30,10 +28,14 @@ export interface BattleAudioFrameInput {
   readonly paused: boolean
   readonly muted: boolean
   readonly winner: number | null
+  readonly campaignMusic?: boolean
+  readonly combat?: boolean
   readonly entities: readonly Entity[]
   readonly view: Rect
   readonly env: BattleEnvironmentAudioInput
 }
+
+type ScoreState = Pick<BattleAudioFrameInput, 'scenario'|'playerRace'|'winner'|'playing'|'paused'|'muted'|'combat'|'campaignMusic'>
 
 type LoopKey =
   | 'amb_clear'
@@ -56,14 +58,11 @@ type RunningLoop = {
   lastPan?: number
 }
 
-function decodeDataUrlBytes(dataUrl: string): Uint8Array {
-  const comma = dataUrl.indexOf(',')
-  const b64 = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl
-  const bin = atob(b64)
-  const bytes = new Uint8Array(bin.length)
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
-  return bytes
+const musicLevel = {normal: .115, combat: .048, advisor: .035, pause: .032}
+const fallbackScore: Partial<Record<Sc2Race, Sc2Race>> = {
+  wc_human: 'terran', wc_orc: 'terran', wc_undead: 'zerg', wc_nightelf: 'protoss',
 }
+const musicPackId = (race: Sc2Race) => `presentation/sc2/packs/music-${race}.js`
 
 function isTerranBuildingKind(kind: Entity['kind']): boolean {
   if (!D[kind]?.building) return false
@@ -102,25 +101,28 @@ export class BattleAudio {
   private active = false
   private disposed = false
 
-  // Racial music & stingers
-  private readonly musicPacks = new Map<Sc2Race, {
+  // Only the most recently requested race keeps its long decoded tracks.
+  // The small cursor survives a round trip through the hall.
+  private musicPack?: {
+    race: Sc2Race
     tracks: AudioBuffer[]
     victory: AudioBuffer[]
     defeat: AudioBuffer[]
-  }>()
-  private readonly musicLoading = new Set<Sc2Race>()
-  private readonly musicJobs = new Map<Sc2Race, Promise<void>>()
-  private desiredRace: Sc2Race = 'terran'
+  }
+  private musicJob?: {race: Sc2Race; promise: Promise<void>}
+  private readonly missingScores = new Set<Sc2Race>()
+  private musicEpoch = 0
   private activeMusic?: {
     race: Sc2Race
-    trackIdx: number
+    level: number
     src: AudioBufferSourceNode
     gain: GainNode
   }
-  private trackCursor: Record<Sc2Race, number> = {terran: 0, zerg: 0, protoss: 0}
+  private readonly trackCursor: Partial<Record<Sc2Race, number>> = {}
   private activeStinger?: {src: AudioBufferSourceNode; gain: GainNode}
   private announcedWinner: number | null = null
   private duckUntil = 0
+  private combatUntil = 0
 
   // Ambience & proximity world loops
   private ambienceLoaded = false
@@ -142,8 +144,11 @@ export class BattleAudio {
   private proxFirePan = 0
   private proxWater = 0
 
-  constructor(loader: ChunkLoaderPort) {
+  private readonly hasPack?: (id: string) => boolean
+
+  constructor(loader: ChunkLoaderPort, hasPack?: (id: string) => boolean) {
     this.loader = loader
+    this.hasPack = hasPack
   }
 
   private ensureContext(): AudioContext | undefined {
@@ -200,8 +205,11 @@ export class BattleAudio {
   /** Briefly ducks in-match music when tactical advisor VO speaks. */
   duckMusic(durationSec = 2.4): void {
     const c = this.ctx
-    if (!c || c.state !== 'running') return
+    if (!c || !this.active || c.state !== 'running') return
     this.duckUntil = Math.max(this.duckUntil, c.currentTime + durationSec)
+    if (this.activeMusic && this.activeMusic.level > musicLevel.advisor) {
+      this.adjustScore(musicLevel.advisor, c.currentTime)
+    }
   }
 
   private syncMasterGain(rampSec = .2): void {
@@ -218,28 +226,29 @@ export class BattleAudio {
     m.gain.linearRampToValueAtTime(target, t + rampSec)
   }
 
+  // Missing or undecodable WC3 packs borrow only a score. The player's
+  // actual race remains authoritative for outcome cues.
+  private scoreRace(player: Sc2Race): Sc2Race {
+    const fallback = fallbackScore[player]
+    if (!fallback) return player
+    if (this.missingScores.has(player)) return fallback
+    if (this.musicPack?.race === player || this.musicJob?.race === player) return player
+    return this.hasPack?.(musicPackId(player)) ? player : fallback
+  }
+
   private ensureMusicPack(race: Sc2Race): Promise<void> {
-    if (this.musicPacks.has(race)) return Promise.resolve()
-    const existing = this.musicJobs.get(race)
-    if (existing) return existing
+    if (this.musicPack?.race === race) return Promise.resolve()
+    if (this.musicJob?.race === race) return this.musicJob.promise
     const c = this.ensureContext()
     if (!c || c.state === 'closed') return Promise.resolve()
-    this.musicLoading.add(race)
-    const packId = `presentation/sc2/packs/music-${race}.js`
+    this.musicPack = undefined
+    const epoch = ++this.musicEpoch
+    const packId = musicPackId(race)
     const job = (async () => {
       const cached = await readCachedPackAudioBuffers(c, packId)
-      if (cached) {
-        if (!this.disposed) {
-          this.musicPacks.set(race, {
-            tracks: [],
-            victory: cached.victory ?? [],
-            defeat: cached.defeat ?? [],
-          })
-        }
-        return
-      }
+      if (this.disposed || epoch !== this.musicEpoch) return
       const raw = await loadAudioClipRecord(this.loader, packId)
-      if (this.disposed || !this.ctx || this.ctx.state === 'closed') return
+      if (this.disposed || epoch !== this.musicEpoch || c.state === 'closed') return
       const decodeGroup = async (clips?: readonly RawAudioClip[]): Promise<AudioBuffer[]> => {
         if (!clips?.length) return []
         const res = await Promise.all(clips.map(async clip => {
@@ -252,19 +261,28 @@ export class BattleAudio {
         }))
         return res.filter((b): b is AudioBuffer => Boolean(b))
       }
-      const [victory, defeat] = await Promise.all([
-        decodeGroup(raw.victory),
-        decodeGroup(raw.defeat),
+      const [tracks, victory, defeat] = await Promise.all([
+        decodeGroup(raw.tracks),
+        cached?.victory ?? decodeGroup(raw.victory),
+        cached?.defeat ?? decodeGroup(raw.defeat),
       ])
-      if (!this.disposed && (victory.length || defeat.length)) {
-        this.musicPacks.set(race, {tracks: [], victory, defeat})
+      if (this.disposed || epoch !== this.musicEpoch) return
+      if (!tracks.length) this.missingScores.add(race)
+      this.musicPack = {race, tracks, victory, defeat}
+      // Keep long recordings out of the short-sample PCM cache. They can
+      // exceed its entire per-pack budget, even with just two tracks.
+      if (!cached && (victory.length || defeat.length)) {
         writeCachedPackAudioBuffers(packId, c.sampleRate, {victory, defeat})
       }
-    })().catch(() => {}).finally(() => {
-      this.musicLoading.delete(race)
-      this.musicJobs.delete(race)
+    })().catch(error => {
+      if (this.disposed || epoch !== this.musicEpoch) return
+      console.warn('战场配乐载入失败', packId, error)
+      this.missingScores.add(race)
+      this.musicPack = {race, tracks: [], victory: [], defeat: []}
+    }).finally(() => {
+      if (epoch === this.musicEpoch) this.musicJob = undefined
     })
-    this.musicJobs.set(race, job)
+    this.musicJob = {race, promise: job}
     return job
   }
 
@@ -313,42 +331,26 @@ export class BattleAudio {
     return job
   }
 
-  /** Pre-warms racial stingers & battlefield ambience (instant when warm or cached in IndexedDB; capped so progress bar never stalls). */
-  async prepareForMatch(scenario: Scenario, playerRace: Sc2Race, maxWaitMs = 120): Promise<void> {
+  /** Decoding may overlap loading. Playback belongs exclusively to visible battle frames. */
+  async prepareForMatch(_scenario: Scenario, playerRace: Sc2Race, maxWaitMs = 120): Promise<void> {
     if (this.disposed) return
     this.ensureContext()
-    const jobs: Promise<void>[] = [this.ensureAmbiencePack()]
-    if (scenario === 'sc2') {
-      jobs.push(this.ensureMusicPack(playerRace))
-    }
+    const jobs = [this.ensureAmbiencePack(), this.ensureMusicPack(this.scoreRace(playerRace))]
     await Promise.race([
       Promise.allSettled(jobs).then(() => {}),
       new Promise<void>(resolve => window.setTimeout(resolve, maxWaitMs)),
     ])
   }
 
-  private stopActiveMusic(fadeSec = .5): void {
+  private stopActiveMusic(): void {
     const prev = this.activeMusic
     if (!prev) return
     this.activeMusic = undefined
-    const c = this.ctx
-    if (!c || c.state === 'closed') return
     try {
       prev.src.onended = null
-      if (c.state !== 'running' || fadeSec <= .02) {
-        prev.src.stop()
-        prev.src.disconnect()
-        prev.gain.disconnect()
-        return
-      }
-      const t = c.currentTime
-      prev.gain.gain.cancelScheduledValues(t)
-      prev.gain.gain.setValueAtTime(prev.gain.gain.value, t)
-      prev.gain.gain.linearRampToValueAtTime(.0001, t + fadeSec)
-      prev.src.stop(t + fadeSec + .04)
-      window.setTimeout(() => {
-        try { prev.src.disconnect(); prev.gain.disconnect() } catch { /* ignore */ }
-      }, Math.ceil((fadeSec + .1) * 1000))
+      prev.src.stop()
+      prev.src.disconnect()
+      prev.gain.disconnect()
     } catch { /* already stopped */ }
   }
 
@@ -366,15 +368,16 @@ export class BattleAudio {
 
   /** Plays authentic racial Victory / Defeat stinger; returns true if decoded stinger was ready and played. */
   playOutcomeStinger(race: Sc2Race, win: boolean): boolean {
+    if (race.startsWith('wc_') || !this.active || this.hidden) return false
     const c = this.ensureContext()
     if (!c || !this.musicBus || this.muted || c.state !== 'running') return false
-    const pack = this.musicPacks.get(race)
+    const pack = this.musicPack?.race === race ? this.musicPack : undefined
     const pool = win ? pack?.victory : pack?.defeat
     if (!pool?.length) {
       this.ensureMusicPack(race)
       return false
     }
-    this.stopActiveMusic(.45)
+    this.stopActiveMusic()
     this.stopStinger()
     const buf = pool[0]
     const gain = c.createGain()
@@ -394,18 +397,23 @@ export class BattleAudio {
     return true
   }
 
-  private pumpMusic(race: Sc2Race, _paused: boolean, winner: number | null): void {
+  private adjustScore(level: number, now: number): void {
+    const current = this.activeMusic
+    if (!current || current.level === level) return
+    // Quick attack, slower release. Do not enqueue automation on every frame.
+    current.gain.gain.setTargetAtTime(level, now, level < current.level ? .035 : .32)
+    current.level = level
+  }
+
+  private pumpMusic(input: ScoreState): void {
     const c = this.ctx, bus = this.musicBus
     if (!c || !bus || c.state !== 'running' || !this.active) return
-
-    if (this.activeMusic) {
-      this.stopActiveMusic(.25)
-    }
-
+    const {playerRace, campaignMusic, winner, playing, paused, combat} = input
     if (winner !== null) {
-      if (this.announcedWinner !== winner) {
+      this.stopActiveMusic()
+      if (input.scenario === 'sc2' && this.announcedWinner !== winner) {
         this.announcedWinner = winner
-        this.playOutcomeStinger(race, winner === 0)
+        if (!this.activeStinger) this.playOutcomeStinger(playerRace, winner === 0)
       }
       return
     }
@@ -414,9 +422,44 @@ export class BattleAudio {
       this.stopStinger()
     }
 
-    // Pre-decode lightweight Victory/Defeat stingers only; in-match continuous BGM is disabled by producer decision.
-    this.desiredRace = race
-    void this.ensureMusicPack(race)
+    const race = this.scoreRace(playerRace)
+    if (campaignMusic || !playing || (this.activeMusic && this.activeMusic.race !== race)) {
+      this.stopActiveMusic()
+    }
+    if (campaignMusic || !playing || this.muted || this.hidden) return
+
+    const now = c.currentTime
+    if (combat) this.combatUntil = now + .65
+    const level = paused ? musicLevel.pause : now < this.duckUntil ? musicLevel.advisor :
+      now < this.combatUntil ? musicLevel.combat : musicLevel.normal
+    if (this.activeMusic) {
+      this.adjustScore(level, now)
+      return
+    }
+    if (paused || this.activeStinger) return
+
+    const pack = this.musicPack
+    if (pack?.race !== race) {
+      void this.ensureMusicPack(race)
+      return
+    }
+    if (!pack.tracks.length) return
+    const index = (this.trackCursor[race] ?? 0) % pack.tracks.length
+    this.trackCursor[race] = (index + 1) % pack.tracks.length
+    const gain = c.createGain()
+    const src = c.createBufferSource()
+    src.buffer = pack.tracks[index]
+    gain.gain.setValueAtTime(.0001, now)
+    gain.gain.setTargetAtTime(level, now, .3)
+    src.connect(gain)
+    gain.connect(bus)
+    this.activeMusic = {race, src, gain, level}
+    src.onended = () => {
+      if (this.activeMusic?.src === src) this.activeMusic = undefined
+      src.disconnect()
+      gain.disconnect()
+    }
+    src.start(now + .01)
   }
 
   private setLoopTarget(key: LoopKey, targetGain: number, pan = 0): void {
@@ -582,7 +625,8 @@ export class BattleAudio {
     this.announcedWinner = null
     this.prevFlash = 0
     this.lastAmbScale = -1
-    this.stopActiveMusic(.15)
+    this.combatUntil = this.duckUntil = 0
+    this.stopActiveMusic()
     this.stopStinger()
     for (const loop of this.runningLoops.values()) {
       try {
@@ -597,8 +641,8 @@ export class BattleAudio {
     this.syncMasterGain(.15)
   }
 
-  /** Called every render frame while in an active battle view. */
-  update(nowMs: number, input: BattleAudioFrameInput): void {
+  /** Frontier owns its own environment and only needs the race score. */
+  updateScore(input: ScoreState): void {
     if (this.disposed) return
     this.mute(input.muted)
     if (!this.active) {
@@ -606,21 +650,16 @@ export class BattleAudio {
       this.syncMasterGain(.25)
     }
 
-    const c = this.ensureContext()
-    if (!c) return
+    if (this.ensureContext()?.state === 'running') this.pumpMusic(input)
+  }
+
+  /** Called every render frame while in an active battle view. */
+  update(nowMs: number, input: BattleAudioFrameInput): void {
+    this.updateScore(input)
+    const c = this.ctx
+    if (this.disposed || !c) return
     this.ensureAmbiencePack()
-    if (input.scenario === 'sc2') {
-      this.ensureMusicPack(input.playerRace)
-    }
     if (c.state !== 'running') return
-
-    // 1. Racial BGM & Victory/Defeat Stingers
-    if (input.scenario === 'sc2') {
-      this.pumpMusic(input.playerRace, input.paused, input.winner)
-    } else {
-      this.stopActiveMusic(.4)
-    }
-
     // 2. Battlefield Tileset, Weather, Thunder & Proximity Loops
     const ambScale = input.paused ? .30 : (input.winner !== null ? .45 : 1.0)
     if (this.ambienceBus && Math.abs(ambScale - this.lastAmbScale) >= .002) {
@@ -665,7 +704,7 @@ export class BattleAudio {
     this.announcedWinner = null
     this.prevFlash = 0
     this.lastAmbScale = -1
-    this.stopActiveMusic(.02)
+    this.stopActiveMusic()
     this.stopStinger()
     for (const loop of this.runningLoops.values()) {
       try {
@@ -677,9 +716,10 @@ export class BattleAudio {
       } catch { /* ignore */ }
     }
     this.runningLoops.clear()
-    this.musicPacks.clear()
-    this.musicLoading.clear()
-    this.musicJobs.clear()
+    this.musicPack = this.musicJob = undefined
+    this.missingScores.clear()
+    this.musicEpoch++
+    this.combatUntil = this.duckUntil = 0
     this.ambienceBuffers.clear()
     this.ambienceLoaded = false
     this.ambienceLoading = false

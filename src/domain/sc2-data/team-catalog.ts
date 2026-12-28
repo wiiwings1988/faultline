@@ -1,4 +1,6 @@
 // PLACEHOLDER_SC2: Per-team live catalog state executing SC2 CUpgrade EffectArray mutations & CRequirement ASTs.
+import {durability} from '../crosscraft/battle.ts'
+import type { MatchRules } from '../shared.ts'
 import type { Actor } from '../actor.ts'
 import {
   SC2_GAMEDATA, sc2XmlUpgradeId,
@@ -26,7 +28,7 @@ export class Sc2TeamCatalog {
   }
 
   /** Execute CUpgrade.EffectArray mutations and apply live LifeMax deltas to existing units on this team. */
-  applyUpgrade(engineOrXmlUpgradeId: string, teamActors: readonly Actor[]): void {
+  applyUpgrade(engineOrXmlUpgradeId: string, teamActors: readonly Actor[], rules?:MatchRules): void {
     const xmlId = SC2_GAMEDATA.upgrades[engineOrXmlUpgradeId]
       ? engineOrXmlUpgradeId
       : sc2XmlUpgradeId(engineOrXmlUpgradeId)
@@ -46,26 +48,19 @@ export class Sc2TeamCatalog {
         rec[mut.field] = next
 
         // Live vital expansion (e.g. ShieldWall: Unit,Marine,LifeMax +10 / AdeptShieldUpgrade)
-        if (mut.field === 'LifeMax') {
-          const delta = next - prev
-          if (delta !== 0) {
-            for (const actor of teamActors) {
-              if (actor.hp > 0 && actor.sc2Data?.unitId === mut.id) {
-                actor.maxHp = Math.max(1, actor.maxHp + delta)
-                if (delta > 0) actor.hp = Math.min(actor.maxHp, actor.hp + delta)
-                else actor.hp = Math.min(actor.maxHp, actor.hp)
-              }
-            }
-          }
-        } else if (mut.field === 'ShieldsMax') {
-          const delta = next - prev
-          if (delta !== 0) {
-            for (const actor of teamActors) {
-              if (actor.hp > 0 && actor.sc2Data?.unitId === mut.id) {
-                actor.maxShields = Math.max(0, actor.maxShields + delta)
-                if (delta > 0) actor.shields = Math.min(actor.maxShields, actor.shields + delta)
-                else actor.shields = Math.min(actor.maxShields, actor.shields)
-              }
+        if ((mut.field === 'LifeMax' || mut.field === 'ShieldsMax') && next!==prev) {
+          for (const actor of teamActors) {
+            if (actor.hp<=0 || actor.sc2Data?.unitId!==mut.id) continue
+            // Apply the difference of the two rounded maxima. This preserves
+            // existing wounds and matches a unit trained after the research.
+            const scale=durability(actor.kind,rules)
+            const delta=scale===1 ? next-prev : Math.round(next*scale)-Math.round(prev*scale)
+            if (mut.field==='LifeMax') {
+              actor.maxHp = Math.max(1,actor.maxHp + delta)
+              actor.hp = Math.min(actor.maxHp,actor.hp + Math.max(0,delta))
+            } else {
+              actor.maxShields = Math.max(0,actor.maxShields + delta)
+              actor.shields = Math.min(actor.maxShields,actor.shields + Math.max(0,delta))
             }
           }
         }

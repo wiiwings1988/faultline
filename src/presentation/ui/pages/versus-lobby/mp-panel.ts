@@ -5,11 +5,13 @@ import type {
   RoomSeatView,
   RoomStateSnapshot,
 } from '../../../../application/contracts.ts'
+import {wc3Icons} from '../../../models/wc3/assets.ts'
 import {v19UiArt} from '../../shared/v19-art.ts'
 import type {RaceId, UIMultiplayerService} from '../../types.ts'
 import {BRAINS, RACE_TITLE, ROSTER_TITLE, raceLabel, type Seat} from './lineup.ts'
 
 const crests: Record<RaceId, string> = {
+  wc_human:wc3Icons.Hpal,wc_orc:wc3Icons.Obla,wc_undead:wc3Icons.Udea,wc_nightelf:wc3Icons.Edem,
   terran: v19UiArt.crestTerran,
   zerg: v19UiArt.crestZerg,
   protoss: v19UiArt.crestProtoss,

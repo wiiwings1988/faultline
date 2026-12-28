@@ -4746,8 +4746,14 @@ function paintFieldFX(ctx,scene,view){
  ctx.restore()
 }
 
-battle3={sharedWind,configureWind,windOffset,addWindGust,captureWindEvents,activeWindEvents,stormFlash,paintStormLightning,swatches,makeWorld,cameraView,paintFieldFX,grotto,lip,wall,rampCenterZ,rampHalfW,rampFloorY,toZ,backY,ZM}
+battle3={sharedWind,configureWind,windOffset,addWindGust,captureWindEvents,activeWindEvents,stormFlash,paintStormLightning,swatches,makeWorld,cameraView,paintFieldFX,grotto,lip,wall,rampCenterZ,rampHalfW,rampFloorY,toZ,backY,ZM,makeBase,makePad}
 })();
+
+// The inn consumes the same CPU geometry as the opening, even on a direct
+// return to the hall. There is no second WebGL context or weather instance.
+export function createMenuBaseMeshes() {
+  return {base: battle3.makeBase(), pad: battle3.makePad()}
+}
 
 const LOOKS = {clear: 1, rain: 2, snow: 3, sand: 4, wind: 1}
 const EMPTY_CHOSEN = new Set()
@@ -4898,11 +4904,13 @@ export async function createMainMenuBattlefieldScene(glCanvas, fxCanvas, options
     bioHealth: 1,
   }
 
-  function makeView(w, h, scene, quality) {
+  function makeView(w, h, scene, quality, tableView) {
     const t = scene.t
     // Match in-game FieldCamera 1.0x normal battlefield scale (Math.min(w / 1080, h / 495)) while framing
     // Command Center (25.8%..41%) -> 10 staggered Marines -> 3 Medics -> 4 Firebats -> uphill Zerg ramp (85%..100%) in one unobstructed view.
-    const scale = Math.min(w / 1080, h / 495) * curZoom
+    // Expose more actual terrain around the battlefield as the circular
+    // table comes into view. Its camera supplies the live elevation.
+    const scale = Math.min(w / 1080, h / 495) * curZoom * (tableView?.scale ?? 1)
     const s = transitionProgress >= 1 ? 1 : transitionProgress * transitionProgress * (3 - 2 * transitionProgress)
     const transitioning = s < 0.999 && prevWeather !== currentWeather
     const fromPreset = WEATHER_PRESETS[prevWeather] || WEATHER_PRESETS.clear
@@ -4920,7 +4928,7 @@ export async function createMainMenuBattlefieldScene(glCanvas, fxCanvas, options
     const rainMix = (prevWeather === 'rain' ? 1 - s : 0) + (currentWeather === 'rain' ? s : 0)
     const snowAlpha = (prevWeather === 'snow' ? 1 - s : 0) + (currentWeather === 'snow' ? s : 0)
     const sandWeight = (prevWeather === 'sand' ? 1 - s : 0) + (currentWeather === 'sand' ? s : 0)
-    const v = battle3.cameraView(w, h, scale, curCx, curCy, 0.13, 0.70, t, 1, 0, activeLook, 0)
+    const v = battle3.cameraView(w, h, scale, curCx, curCy, 0.13, tableView?.pitch ?? 0.70, t, 1, 0, activeLook, 0)
     const wind = battle3.sharedWind(t)
     return Object.assign(v, {
       group: [],
@@ -4930,7 +4938,7 @@ export async function createMainMenuBattlefieldScene(glCanvas, fxCanvas, options
       legacy: false,
       lightPlan: 0,
       clean: true,
-      studyColony: true,
+      studyColony: scene.bioLive !== false,
       studyWeather: currentWeather,
       previewOnly: false,
       slabs: quality?.menuSlabs ?? 9,
@@ -4969,7 +4977,7 @@ export async function createMainMenuBattlefieldScene(glCanvas, fxCanvas, options
       paused = Boolean(nextPaused)
       defense?.setPaused?.(paused)
     },
-    draw({width, height, weather = 'rain', closeup = false, panYaw = 0, pointerX = 0, pointerY = 0, now = 0, quality = null}) {
+    draw({width, height, weather = 'rain', closeup = false, panYaw = 0, pointerX = 0, pointerY = 0, now = 0, quality = null, tableView}) {
       if (!defenseSettled) return
       const dprCap = quality?.menuDprCap ?? 1.35
       const maxW = quality?.menuMaxWidth ?? 1600
@@ -5036,7 +5044,7 @@ export async function createMainMenuBattlefieldScene(glCanvas, fxCanvas, options
       }
 
       battle3.captureWindEvents(scene)
-      const v = makeView(w, h, scene, quality)
+      const v = makeView(w, h, scene, quality, tableView)
       world.draw(v, scene, defense ? (bridge, view) => defense.renderOverlay(bridge, view) : null)
       fx.setTransform(1, 0, 0, 1, 0, 0)
       fx.clearRect(0, 0, lastFxW || fxW, lastFxH || fxH)
@@ -5066,4 +5074,4 @@ export async function createMainMenuBattlefieldScene(glCanvas, fxCanvas, options
   }
 }
 
-export default {createMainMenuBattlefieldScene}
+export default {createMainMenuBattlefieldScene, createMenuBaseMeshes}

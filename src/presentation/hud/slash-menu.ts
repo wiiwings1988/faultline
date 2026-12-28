@@ -475,6 +475,7 @@ function buildGmTree(ctx: SlashMenuContext): SlashMenuItem {
     ...(['terran', 'zerg', 'protoss'] as const).filter(r => r !== ctx.race),
   ]
   const raceNames: Record<Sc2Race, string> = {
+    wc_human:'联盟科技', wc_orc:'兽人科技', wc_undead:'亡灵科技', wc_nightelf:'暗夜科技',
     terran: '人类单项科技',
     zerg: '异虫单项科技',
     protoss: '星灵单项科技',

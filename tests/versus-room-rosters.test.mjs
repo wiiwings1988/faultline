@@ -118,12 +118,16 @@ test('the roster follows a player through a seat move and room resize', t => {
 })
 
 test('mixed 2v2 sends each viewer the correct start, allied units and reconnect roster', t => {
+  t.mock.timers.enable({apis: ['Date', 'setTimeout']})
   const {manager, host, guest, code} = lobby(t)
   guest.send('join_room', {code, race: 'terran', rosterMode: 'custom'})
   host.edit(ally, {role: 'cpu', race: 'terran', rosterMode: 'custom'})
   host.edit(enemy, {role: 'cpu', race: 'terran', rosterMode: 'sc2'})
   guest.edit(guestTeam, {ready: true})
   host.send('start_match')
+  const deadline = host.latest('room_state').room.countdownEndsAt
+  assert.equal(deadline - Date.now(), 3000)
+  t.mock.timers.tick(3000)
   const expected = {[hostTeam]: 'sc2', [ally]: 'custom', [guestTeam]: 'custom', [enemy]: 'sc2'}
   const byTeam = seats => Object.fromEntries(seats.map(s => [s.team, s.rosterMode]))
   for (const [client, team, teammate] of [[host, hostTeam, ally], [guest, guestTeam, enemy]]) {
@@ -145,4 +149,28 @@ test('mixed 2v2 sends each viewer the correct start, allied units and reconnect 
   guest.close()
   const resumed = connect(manager, '玩家', guest.latest('welcome').token)
   assert.deepEqual(resumed.latest('match_starting').start, guest.latest('match_starting').start)
+})
+
+test('a host rule change revokes readiness and follows every resolved seat', t => {
+  t.mock.timers.enable({apis: ['Date', 'setTimeout']})
+  const {host, guest, code} = lobby(t, {teamSize: 1, rules: 'starcraft', race: 'wc_undead'})
+  guest.send('join_room', {code, race: 'zerg'})
+  guest.edit(guestTeam, {ready: true})
+  guest.reject('update_room', {rules: 'warcraft'})
+  host.reject('update_room', {rules: 'unsupported'})
+  assert.equal(host.latest('room_state').room.rules, 'starcraft')
+  host.send('update_room', {rules: 'warcraft'})
+  assert.equal(host.seat(guestTeam).ready, false)
+  host.reject('start_match')
+  guest.edit(guestTeam, {ready: true})
+  host.send('start_match')
+  t.mock.timers.tick(3000)
+  for (const client of [host, guest]) {
+    const {start} = client.latest('match_starting')
+    assert.deepEqual(start.seats.map(s => [s.race, s.rules]), [['wc_undead', 'warcraft'], ['zerg', 'warcraft']])
+    client.send('match_ready')
+    const frame = applyFrameDelta(undefined, client.latest('frame').patch)
+    assert.equal(frame.rules, 'warcraft')
+    assert.ok(frame.entities.some(e => e.kind === (client === host ? 'wc3_unpl' : 'sc2_hatchery')))
+  }
 })

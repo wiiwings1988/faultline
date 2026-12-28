@@ -19,16 +19,12 @@ const weatherBgmMeta: Record<MainMenuWeather, {readonly title: string, readonly 
   sand: {title: '荒漠游骑', origin: "Heaven's Devils"},
 }
 
-export function renderMainMenuView(ctx: UIPageContext): string {
-  const weather = ctx.state.mainMenuWeather
+/** The original audio gate is also the tavern's first screen. */
+export function renderMainMenuBootGate(weather: MainMenuWeather): string {
   const bgm = weatherBgmMeta[weather]
-  const muted = ctx.services.isMuted()
-  const locked = !!ctx.state.bgmLocked && !muted
-  const bgmTitle = `当前配乐：《${bgm.title}》（${bgm.origin}） · 点击随机切换天气与配乐`
-
-  const bootGate = locked ? `<div class="home-boot-gate" role="button" tabindex="0" aria-label="点击任意处或按任意键接入指挥终端">
+  return `<div class="home-boot-gate" role="button" tabindex="0" aria-label="点击任意处或按任意键接入指挥终端">
     <div class="home-boot-center">
-      <img class="home-boot-logo" src="${v19UiArt.starcraftLogo}" alt="StarCraft: Ashen Echoes">
+      <img class="home-boot-logo" src="${v19UiArt.starcraftLogo}" alt="Craft Chronicles">
       <div class="home-boot-plate v19-plate-box">
         <div class="home-boot-crt v19-crt">
           <span class="boot-telemetry">气象·${weatherLabels[weather]}　／　♪ ${bgm.title}</span>
@@ -36,13 +32,22 @@ export function renderMainMenuView(ctx: UIPageContext): string {
         </div>
       </div>
     </div>
-  </div>` : ''
+  </div>`
+}
+
+export function renderMainMenuView(ctx: UIPageContext): string {
+  const weather = ctx.state.mainMenuWeather
+  const bgm = weatherBgmMeta[weather]
+  const muted = ctx.services.isMuted()
+  const locked = !!ctx.state.bgmLocked && !muted
+  const bgmTitle = `当前配乐：《${bgm.title}》（${bgm.origin}） · 点击随机切换天气与配乐`
+  const bootGate = locked ? renderMainMenuBootGate(weather) : ''
 
   return `<main class="shell-stage-home">
     <section class="home-stage-viewport" aria-label="实时三维半岛两军交火舞台"></section>
 
     <div class="home-left-stack">
-      <img class="home-brand-logo" src="${v19UiArt.starcraftLogo}" alt="StarCraft: Ashen Echoes">
+      <img class="home-brand-logo" src="${v19UiArt.starcraftLogo}" alt="Craft Chronicles">
 
       <aside class="home-command-mount v19-boiler-box" aria-label="主菜单指令台">
         <div class="v19-hazard-collar">
@@ -52,7 +57,7 @@ export function renderMainMenuView(ctx: UIPageContext): string {
             </span>
             <span class="hero-btn-copy">
               <b>单机对战</b>
-              <small>三族阵营整备 · 离线对抗电脑</small>
+              <small>选择阵营与地图 · 离线对抗电脑</small>
             </span>
           </button>
         </div>

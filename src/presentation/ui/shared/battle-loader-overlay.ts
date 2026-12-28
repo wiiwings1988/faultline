@@ -1,3 +1,4 @@
+import {wc3Icons} from '../../models/wc3/assets.ts'
 import type {Sc2Race} from '../../../domain/shared.ts'
 import type {AssetLoadPolicy} from '../types.ts'
 import {v19UiArt} from './v19-art.ts'
@@ -26,6 +27,10 @@ export type BattleLoaderView = {
 }
 
 const RACE_META: Record<Sc2Race, {readonly zh: string, readonly en: string, readonly crest: string}> = {
+  wc_human: {zh:'联盟人族', en:'ALLIANCE', crest:wc3Icons.Hamg},
+  wc_orc: {zh:'兽人', en:'HORDE', crest:wc3Icons.Obla},
+  wc_undead: {zh:'亡灵', en:'UNDEAD', crest:wc3Icons.Udea},
+  wc_nightelf: {zh:'暗夜精灵', en:'NIGHT ELVES', crest:wc3Icons.Edem},
   terran: {zh: '人类', en: 'TERRAN DOMINION', crest: v19UiArt.crestTerran},
   zerg: {zh: '异虫', en: 'ZERG SWARM', crest: v19UiArt.crestZerg},
   protoss: {zh: '星灵', en: 'PROTOSS KHALA', crest: v19UiArt.crestProtoss},
@@ -51,7 +56,7 @@ function fmtSpeed(bps: number): string {
 }
 
 /**
- * Full-Screen StarCraft: Ashen Echoes Loading Screen & V19 Heavy-Industrial Progress Dock.
+ * Full-screen Craft Chronicles loading screen and V19 progress dock.
  * Covers all three scene gates (`boot` -> Main Menu, `hangar` -> Versus Lobby, `battle` -> Match)
  * so every screen reveals 100% complete on Frame 1 with zero black-canvas pop-in.
  */
@@ -94,7 +99,9 @@ export class BattleLoaderOverlay {
   private readonly pillTextEl: HTMLElement
   private readonly pillFillEl: HTMLElement
 
-  constructor(parent: HTMLElement) {
+  private readonly onVisibilityChange?: (visible: boolean) => void
+  constructor(parent: HTMLElement, onVisibilityChange?: (visible: boolean) => void) {
+    this.onVisibilityChange = onVisibilityChange
     const style = document.createElement('style')
     style.textContent = `
       @keyframes bloKenBurns {
@@ -527,14 +534,14 @@ export class BattleLoaderOverlay {
     root.dataset.kind = 'boot'
     root.dataset.race = 'terran'
     root.setAttribute('role', 'dialog')
-    root.setAttribute('aria-label', '星际争霸：灰潮回响 场景装载画面')
+    root.setAttribute('aria-label', 'Craft Chronicles 场景装载画面')
     root.innerHTML = `
       <img class="blo-backdrop" src="${v19UiArt.loadingMain}" alt="" aria-hidden="true">
       <div class="blo-vignette" aria-hidden="true"></div>
 
       <header class="blo-upper">
         <div class="blo-logo-wrap">
-          <img class="blo-brand-logo" src="${v19UiArt.starcraftLogo}" alt="StarCraft: Ashen Echoes">
+          <img class="blo-brand-logo" src="${v19UiArt.starcraftLogo}" alt="Craft Chronicles">
         </div>
         <div class="blo-map-plaque" hidden>
           <h2 class="blo-title">灰烬之地 · 战术训练场</h2>
@@ -645,6 +652,7 @@ export class BattleLoaderOverlay {
     if (this.artImgEl.getAttribute('src') !== targetSrc) {
       this.artImgEl.src = targetSrc
     }
+    if (this.root.hidden) this.onVisibilityChange?.(true)
     this.root.hidden = false
     this.update(view)
   }
@@ -753,6 +761,7 @@ export class BattleLoaderOverlay {
         this.root.hidden = true
         this.root.style.transitionDuration = ''
         delete this.root.dataset.fading
+        this.onVisibilityChange?.(false)
         resolve()
       }, fadeMs)
     })
@@ -762,7 +771,9 @@ export class BattleLoaderOverlay {
     window.clearTimeout(this.fadeTimer)
     this.fadeTimer = 0
     delete this.root.dataset.fading
+    const wasVisible = !this.root.hidden
     this.root.hidden = true
+    if (wasVisible) this.onVisibilityChange?.(false)
     this.onEarlyEnter = undefined
   }
 

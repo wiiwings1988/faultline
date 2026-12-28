@@ -1,3 +1,4 @@
+import {presentationRace} from '../units/sc2-terran.ts'
 import {D, type Entity, type Pos, type Sc2Race} from '../domain/shared.ts'
 import type {GroupAction} from '../application/contracts.ts'
 import type {ConsoleInput} from './console.ts'
@@ -250,7 +251,7 @@ export class BattlefieldInput {
     syncBattleCursorTheme(race)
     if (this.desk.shelled || this.port.modal) {
       this.clear()
-      this.applyArenaCursor(`arrow-${race}`)
+      this.applyArenaCursor(`arrow-${presentationRace(race)}`)
       return
     }
     if (this.edgeOutside && document.hidden) this.dropOutsideEdge()
@@ -393,7 +394,7 @@ export class BattlefieldInput {
     }
     if (legacyBindings[key] || key.startsWith('arrow') || digit || key === 'escape' || key === 'f11') e.preventDefault()
     if (e.repeat) return
-    const use = (id: string) => this.desk.use(id)
+    const use = (id: string) => this.desk.use(id,e.shiftKey)
     if (this.port.modal === 'end') {
       if (key === 'enter') use('restart')
       else if (key === 'f11') use('chat-log')
@@ -446,7 +447,7 @@ export class BattlefieldInput {
       e.preventDefault()
     }
     if (e.repeat) return
-    const use = (id: string) => this.desk.use(id)
+    const use = (id: string) => this.desk.use(id,e.shiftKey)
 
     if (this.port.modal === 'end') {
       if (key === 'enter') use('restart')

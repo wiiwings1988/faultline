@@ -203,6 +203,7 @@ function createPanel(host) {
  */
 export async function startFrontier({
   arena, labels, host, loading, chunkLoader, defs,
+  music, muted = false,
   previewPlacement, snapBuildPoint, wallLinePoints,
   map, origin, mapWidth = 2400, mapHeight = 1800, createMatch,
 }) {
@@ -1195,6 +1196,12 @@ export async function startFrontier({
 
   function onKey(e) {
     if (['SELECT', 'INPUT', 'TEXTAREA'].includes(e.target?.tagName)) return
+    if (e.code === 'KeyM' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && music) {
+      muted = !muted
+      music.mute(muted)
+      notify(muted ? '配乐已静音' : '配乐已开启')
+      return
+    }
     if (e.code === 'Escape') { chosen = null; wallDragStart = null; updateGhost(); renderBuildDeck(); e.preventDefault(); return }
     if (e.code === 'F1') {
       squadSelected = true; inspecting = null; chosen = null; lastRightSig = ''
@@ -1226,7 +1233,12 @@ export async function startFrontier({
   const onKeyUp = e => keyPressed.delete(e.code)
   const onBlur = () => { keyPressed.clear(); panDrag = null; wallDragStart = null }
   const onResize = () => stage.resize()
+  const unlockMusic = () => music?.unlock()
+  const syncVisibility = () => music?.setHidden(document.hidden)
+  syncVisibility()
   const listeners = [
+    [window, 'pointerdown', unlockMusic, true], [window, 'keydown', unlockMusic, true],
+    [document, 'visibilitychange', syncVisibility],
     [arena, 'pointermove', onMove], [arena, 'pointerdown', onDown],
     [window, 'pointerup', onUp], [arena, 'contextmenu', onContext],
     [arena, 'wheel', onWheel, {passive: false}], [window, 'keydown', onKey],
@@ -1368,6 +1380,13 @@ export async function startFrontier({
         frame: emptyStageFrame(frame.tick, map), view: stage.camera.bounds(),
         selection: [], mode: '', cursor: null, speed: 1, scenario: 'training', modal: '', selectSeq: 0,
       }, undefined, now, true, undefined, undefined)
+      if (music && loading.hidden) {
+        const over = frame.objective.defeated || frame.objective.stageComplete
+        music.updateScore({
+          scenario: 'training', playerRace: 'terran', winner: null, playing: !over, paused, muted,
+          combat: frame.fx?.some(fx => fx.kind === 'hit' || fx.kind === 'shot' || fx.kind === 'breach'),
+        })
+      }
     }
     raf = requestAnimationFrame(render)
   }
@@ -1376,6 +1395,7 @@ export async function startFrontier({
     if (disposed) return
     disposed = true
     cancelAnimationFrame(raf)
+    music?.dispose()
     match?.dispose()
     for (const [target, type, handler, opts] of listeners) target.removeEventListener(type, handler, opts)
     for (const item of instances.values()) releaseInstance(item)

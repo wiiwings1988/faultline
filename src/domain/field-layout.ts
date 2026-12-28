@@ -1,10 +1,12 @@
 import { detAtan2, detCos, detHypot, detSin } from '../units/det-math.ts'
 import {D,fieldBiome,type MapLayout,type Pos,type Rock,type TerrainRegion,type FieldArt,type FieldBiome,type WeatherTerrain} from './shared.ts'
+export type {CrosscraftMapSource} from '../units/crosscraft-map-types.ts'
+import type {CrosscraftMapSource} from '../units/crosscraft-map-types.ts'
 import {FieldSurvey,type FieldInput} from './field-survey.ts'
 
 /** Only value data crosses into the worker. No artwork, executable scripts
  * or per-player state from the source file may replace the match rules. */
-export type LocalData=FieldInput & {starts:Pos[],minerals:Pos[],vents:Pos[],art?:FieldArt,biome?:FieldBiome}
+export type LocalData=FieldInput & {starts:Pos[],minerals:Pos[],vents:Pos[],art?:FieldArt,biome?:FieldBiome,crosscraft?:CrosscraftMapSource}
 
 // Heights count only where units can travel. A cliff facade does not make a plateau.
 export function weatherTerrain(data:LocalData):WeatherTerrain {
@@ -53,10 +55,41 @@ function baseSites(home:Pos,survey:FieldSurvey,disks:readonly Rock[]){
   return points
 }
 
+// A WC ramp can rise 48 units in a single 48-unit source tile. In the
+// battle projection its near lip then folds back over the lane. Spread the
+// rise only inside the marked ramp. Freeze all dry landings, walls and water.
+// Use this one survey for picking, the worker, the mesh and unit feet.
+function rampSurvey(data:LocalData):FieldInput {
+  const {columns:w,rows:h,heights,ramps,walk,water}=data
+  if(data.crosscraft?.source!=='warcraft'||!heights||!w||!h||!ramps.includes(1))return data
+  const stride=w+1
+  const floor=(i:number)=>ramps[i]&&walk[i]&&!water[i]
+  const interior:number[]=[]
+  for(let z=1;z<h;z++)for(let x=1;x<w;x++){
+    const i=z*w+x
+    if(!floor(i)||!floor(i-1)||!floor(i-w)||!floor(i-w-1))continue
+    const k=z*stride+x
+    if(Math.max(Math.abs(heights[k+1]-heights[k]),Math.abs(heights[k-1]-heights[k]),
+      Math.abs(heights[k+stride]-heights[k]),Math.abs(heights[k-stride]-heights[k]))>24)continue
+    interior.push(k)
+  }
+  if(!interior.length)return data
+  const bed=heights.slice(),pending=new Float32Array(interior.length)
+  for(let pass=0;pass<12;pass++){
+    for(let j=0;j<interior.length;j++){
+      const k=interior[j],v=(bed[k-1]+bed[k+1]+bed[k-stride]+bed[k+stride]+4*bed[k])/8
+      pending[j]=Math.max(heights[k]-9,Math.min(heights[k]+9,v))
+    }
+    for(let j=0;j<interior.length;j++)bed[interior[j]]=pending[j]
+  }
+  return {...data,heights:bed}
+}
+
 export function makeLocalRegion(data:LocalData):TerrainRegion {
+  if (data.crosscraft?.mode === 'ugc_scripted') return makeUgcScriptedRegion(data)
   if(data.starts.length<2||data.starts.length>8)throw Error('地图需要 2 至 8 个出生点')
   if(!data.minerals.length)throw Error('地图缺少可用矿点')
-  const survey=new FieldSurvey(data)
+  const survey=new FieldSurvey(rampSurvey(data))
   const {size,columns}=survey
   const middle={x:size.width/2,y:size.height/2}
   const heightAt=(x:number,z:number)=>survey.heightAt(x,z)
@@ -139,7 +172,14 @@ export function makeLocalRegion(data:LocalData):TerrainRegion {
     if(ramps.length>=64)break
   }
   const home=homes[0],pass=ramps.sort((a,b)=>distance(a,home)-distance(b,home))[0]??survey.rampPoint
-  return Object.freeze({layout,size,flags,vents,walkable,buildable,heightAt,art:data.art,weatherTerrain:weatherTerrain(data),
+  const ground = data.crosscraft?.ground
+  const art = ground ? {
+    width: columns/4, height: survey.rows/4, era: ground.era, walk: data.walk, water: data.water,
+    ...(data.heights ? {} : {elevation: data.elevation}),
+    labels: ground.labels, cells: Uint8Array.from(ground.cells), doodads: [],
+  } : data.art
+  return Object.freeze({layout,size,flags,vents,walkable,buildable,heightAt,art,weatherTerrain:weatherTerrain(data),
+    ...(data.crosscraft ? {crosscraft:data.crosscraft} : {}),
     fieldAt:(x:number,z:number)=>survey.fieldAt(x,z),
     views:{base:home,pass,river:survey.riverPoint,ford:middle}})
 }
@@ -176,6 +216,56 @@ export function makeCampaignRegion(data: FieldInput, focus?: Pos): TerrainRegion
     buildable: (p: Pos, r: number) => survey.buildable(p, r),
     heightAt: (x: number, z: number) => survey.heightAt(x, z),
     fieldAt: (x: number, z: number) => survey.fieldAt(x, z),
+    views: {base: home, pass: survey.rampPoint ?? middle, river: survey.riverPoint, ford: middle},
+  })
+}
+
+function makeUgcScriptedRegion(data: LocalData): TerrainRegion {
+  const survey = new FieldSurvey(data)
+  const {size, columns} = survey
+  const middle = {x: size.width / 2, y: size.height / 2}
+  const home = data.starts[0] ?? middle
+  const second = data.starts[1] ?? middle
+  const homes = [
+    {...home, id: 'ugc-0', team: 0},
+    {...second, id: 'ugc-1', team: 1},
+  ]
+  const layout: MapLayout = Object.freeze({
+    id: 'local',
+    starts: [],
+    homes,
+    bays: [],
+    ores: [],
+    rocks: [],
+    relaySpots: [],
+    turret: middle,
+    workerRally: [home, second],
+    patrol: [middle, home],
+  })
+  const ground = data.crosscraft?.ground
+  const art = ground ? {
+    width: columns / 4,
+    height: survey.rows / 4,
+    era: ground.era,
+    walk: data.walk,
+    water: data.water,
+    ...(data.heights ? {} : {elevation: data.elevation}),
+    labels: ground.labels,
+    cells: Uint8Array.from(ground.cells),
+    doodads: [],
+  } : data.art
+  return Object.freeze({
+    layout,
+    size,
+    flags: [],
+    vents: [],
+    walkable: (p: Pos, padding = 0) => survey.walkable(p, padding),
+    buildable: (p: Pos, r: number) => survey.buildable(p, r),
+    heightAt: (x: number, z: number) => survey.heightAt(x, z),
+    fieldAt: (x: number, z: number) => survey.fieldAt(x, z),
+    art,
+    weatherTerrain: weatherTerrain(data),
+    ...(data.crosscraft ? {crosscraft: data.crosscraft} : {}),
     views: {base: home, pass: survey.rampPoint ?? middle, river: survey.riverPoint, ford: middle},
   })
 }

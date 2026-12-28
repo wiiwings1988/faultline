@@ -1,4 +1,5 @@
-import {DataTexture, RedFormat, UnsignedByteType, NearestFilter} from 'three'
+import {DataTexture, RedFormat, RGBAFormat, UnsignedByteType, NearestFilter, LinearFilter} from 'three'
+import {brushPixels} from './warcraft-brush.mjs'
 import {
   If,
   abs,
@@ -92,9 +93,10 @@ export function sourceCells(source, ids) {
 
 export function sourceTexture(source, ids) {
   const pixels = sourceCells(source, ids)
-  const tex = new DataTexture(pixels, source.width * 4, source.height * 4, RedFormat, UnsignedByteType)
+  const tex = new DataTexture(source.warcraft ? brushPixels(source,pixels) : pixels,
+    source.width * 4, source.height * 4, source.warcraft ? RGBAFormat : RedFormat, UnsignedByteType)
   tex.name = 'environment.source.ground'
-  tex.minFilter = tex.magFilter = NearestFilter
+  tex.minFilter = tex.magFilter = source.warcraft ? LinearFilter : NearestFilter
   tex.generateMipmaps = false
   tex.flipY = false
   tex.needsUpdate = true
@@ -120,6 +122,9 @@ export function createSourceSamplingTsl({
   bedMix,
   bedLuma,
   sourceAt,
+  brushStride,
+  nativeSlots,
+  brushShift,
   sourceLiquid,
   sourceBasin,
   atlasChannel,
@@ -133,7 +138,8 @@ export function createSourceSamplingTsl({
   const S_G24_01 = S('G24-01'), S_G25_01 = S('G25-01'), S_G26_01 = S('G26-01'), S_G26_02 = S('G26-02')
   const S_G27_01 = S('G27-01')
 
-  const snowBrush = id => select(id.equal(S_G26_01).or(id.equal(S_G26_02)), float(1.0), float(0.0))
+  const snowBrush = id => select(id.equal(S_G26_01).or(id.equal(S_G26_02))
+    .or(float(id).equal(nativeSlots.y)).or(float(id).equal(nativeSlots.z)),float(1),float(0))
 
   const looseSoil = biome => {
     let col = vec3(0.267, 0.207, 0.141)
@@ -155,6 +161,7 @@ export function createSourceSamplingTsl({
       If(id.equal(S_G22_01).or(id.equal(S_G27_01)), () => { span.assign(551.0) })
       If(id.equal(S_G25_01).or(id.equal(S_G22_02)), () => { span.assign(432.0) })
 
+      If(brushStride.equal(3.0), () => { span.assign(240.0) })
       const coord = p.div(span).toVar()
       const amount = float(0.89).toVar()
       const station = isSlotF(uAtlasSlots.w, S_G08_01)
@@ -163,7 +170,7 @@ export function createSourceSamplingTsl({
       const desert = isSlotF(uAtlasSlots.w, S_G24_01)
       const ash = isSlotF(uAtlasSlots.w, S_G15_01)
 
-      If(id.equal(S_G19_01).or(id.equal(S_G19_02)).or(id.equal(S_G20_01)).or(id.equal(S_G20_02)), () => {
+      If(brushStride.notEqual(3.0).and(id.equal(S_G19_01).or(id.equal(S_G19_02)).or(id.equal(S_G20_01)).or(id.equal(S_G20_02))), () => {
         If(id.equal(S_G19_02), () => {
           coord.assign(vec2(0.125, 0.0625).add(vec2(0.088, 0.041).mul(sin(coord.mul(8.0)))))
         })
@@ -179,7 +186,27 @@ export function createSourceSamplingTsl({
       const bedSurf = bed.surface.toVar()
       const mottling = clamp(bedLuma(bedPig).sub(0.36).mul(0.76).add(wear.sub(0.5).mul(0.75)), -0.35, 0.32)
 
-      If(station.or(indoor), () => {
+      If(brushStride.equal(3.0), () => {
+        // Coastal performs the final display-to-linear conversion. Preserve
+        // low light detail here; dark stone should not turn into black holes.
+        // Offset and rotate the secondary read in world space so isolated
+        // features on the source sheet do not repeat in straight rows.
+        const turn=v=>vec2(v.y.negate(),v.x).mul(.73)
+        const alt=bedGradient(float(id),turn(coord).add(vec2(.32,.61)),turn(dx.div(span)),turn(dy.div(span)))
+        const alternate=smoothstep(.22,.8,wear).mul(.56)
+        const color=mix(bedPig,alt.pigment,alternate)
+        const shade=mix(color,vec3(bedLuma(color)),.08).mul(.94).add(vec3(.014,.015,.017))
+        outPig.assign(mix(fallback.pigment,shade,.968))
+        outGrad.assign(mix(bedGrad,vec3(alt.gradient.z,alt.gradient.y,alt.gradient.x.negate()),alternate))
+        outSurf.assign(mix(bedSurf,alt.surface,alternate))
+        If(float(id).equal(nativeSlots.w),()=>{
+          // Localized fissures only where W3E paints the underground lava brush.
+          const pulse=sin(uTerrainTime.mul(1.65).add(p.x.mul(.025)).sub(p.y.mul(.014)))
+          const veins=smoothstep(.26,.6,bedLuma(color).add(wear.mul(.1)))
+          outPig.addAssign(vec3(.55,.15,.035).mul(veins).mul(pulse.mul(.22).add(.78)))
+          outSurf.z.assign(veins.mul(.64))
+        })
+      }).ElseIf(station.or(indoor), () => {
         If(station.and(id.equal(S_G12_01)), () => {
           bedPig.assign(bedPig.mul(vec3(0.66, 0.62, 0.58)))
           bedSurf.y.assign(0.57)
@@ -302,13 +329,25 @@ export function createSourceSamplingTsl({
       fringe.assign(edge.mul(clamp(warp.mul(12.0).add(fleck.mul(9.0)), vec2(-6.0), vec2(6.0))))
     })
 
-    const q = xz.add(select(basin, vec2(0.0), fringe)).div(16.0).sub(0.5)
-    const cell = ivec2(floor(q))
-    const f = smoothstep(vec2(0.05), vec2(0.95), fract(q))
+    // Interpolate the original WC brush centres, never the four repeated
+    // survey samples or the numeric material IDs. Keep SC subcell masks.
+    const wide = brushStride.greaterThan(1.0)
+    If(wide, () => {
+      const detail = vec2(wetNoise(xz.mul(.113)),wetNoise(xz.mul(.087).add(11.4))).sub(.5)
+      fringe.assign(brushShift(xz).add(detail.mul(7.0)))
+    })
+    // W3E vertices live on a 48-unit lattice, unlike the 64-unit centres
+    // in the generic local layout. Do not shift the original paths by half a tile.
+    const native = brushStride.equal(3.0)
+    const q = xz.add(select(basin, vec2(0.0), fringe)).div(brushStride.mul(16.0))
+      .sub(select(native,float(0),float(.5)))
+    const cell = ivec2(floor(q).mul(brushStride).add(select(native,float(0),floor(brushStride.mul(.5)))))
+    const stepX = ivec2(int(brushStride),0), stepZ = ivec2(0,int(brushStride))
+    const f = select(wide, smoothstep(vec2(0),vec2(1),fract(q)),smoothstep(vec2(0.05), vec2(0.95), fract(q)))
     const id0 = sourceAt(cell)
-    const id1 = sourceAt(cell.add(ivec2(1, 0)))
-    const id2 = sourceAt(cell.add(ivec2(0, 1)))
-    const id3 = sourceAt(cell.add(ivec2(1, 1)))
+    const id1 = sourceAt(cell.add(stepX))
+    const id2 = sourceAt(cell.add(stepZ))
+    const id3 = sourceAt(cell.add(stepX).add(stepZ))
 
     const snowDrift = vec2(wetNoise(xz.mul(0.029).add(4.7)), wetNoise(xz.mul(0.037).sub(11.2))).sub(0.5)
     const snowFine = vec2(wetNoise(xz.mul(0.091).add(17.1)), wetNoise(xz.mul(0.113).sub(6.4))).sub(0.5)
@@ -316,13 +355,19 @@ export function createSourceSamplingTsl({
     const sCell = ivec2(floor(snowQ))
     const sf0 = fract(snowQ)
     const sf = sf0.mul(sf0).mul(vec2(3.0).sub(sf0.mul(2.0)))
-    const coverageSnow = mix(
+    const fineSnow = mix(
       mix(snowBrush(sourceAt(sCell)), snowBrush(sourceAt(sCell.add(ivec2(1, 0)))), sf.x),
       mix(snowBrush(sourceAt(sCell.add(ivec2(0, 1)))), snowBrush(sourceAt(sCell.add(ivec2(1, 1)))), sf.x),
       sf.y,
     )
+    const coverageSnow = select(wide, mix(mix(snowBrush(id0),snowBrush(id1),f.x),
+      mix(snowBrush(id2),snowBrush(id3),f.x),f.y),fineSnow)
     if (atlasPowderVar) {
-      atlasPowderVar.assign(select(sourceBasin(center), float(0.0), smoothstep(0.22, 0.88, coverageSnow).mul(float(1.0).sub(cliff))))
+      // Let the native snow crystals remain visible through a thin settled
+      // layer. Weather-driven accumulation and fresh tracks remain separate.
+      const pack=select(native,float(.63).add(wear.mul(.24)),float(1))
+      const snowEdge=select(native,smoothstep(.12,.94,coverageSnow),smoothstep(.22,.88,coverageSnow))
+      atlasPowderVar.assign(select(sourceBasin(center),float(0),snowEdge.mul(float(1).sub(cliff)).mul(pack)))
     }
 
     const bWarp = clamp(warp.mul(9.0).add(vec2(wetNoise(xz.mul(0.073).add(3.1)), wetNoise(xz.mul(0.089).sub(9.4))).sub(0.5).mul(6.5)), vec2(-6.0), vec2(6.0))

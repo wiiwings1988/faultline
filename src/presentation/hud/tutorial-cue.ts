@@ -1,5 +1,5 @@
 import type {Control, HudView} from '../../application/contracts.ts'
-import {D, mapLayout, military, siteAllowed, type Entity, type Kind, type Pos} from '../../domain/shared.ts'
+import {D, trainingCost, mapLayout, military, siteAllowed, type Entity, type Kind, type Pos} from '../../domain/shared.ts'
 import {reason} from './controls.ts'
 
 type Lesson = NonNullable<HudView['tutorial']>
@@ -260,12 +260,12 @@ export function tutorialCue(v: HudView, t: Lesson): Cue {
   }
   if (current === 'workers') {
     const title = t.delivered ? `工人送回了 ${t.delivered} ${ore}` : '让更多工人采矿'
-    const hint = `花 ${D[worker].cost} ${ore}再造一名工人。矿区还有空位时，多一个工人就能多一份收入。`
+    const hint = `花 ${trainingCost(worker,v.frame.rules)} ${ore}再造一名工人。矿区还有空位时，多一个工人就能多一份收入。`
     return {...trainCue(v, t, worker, title, hint), resource: 'money', receipt: t.delivered}
   }
   if (current === 'train' || !target) {
     const title = unit === 'sc2_zergling' ? '孵化一对跳虫' : '训练' + D[unit].name
-    const hint = `用 ${D[unit].cost} ${ore}补充兵力。开始训练就会占用 ${Math.ceil(D[unit].pop)} 人口，不用等新兵出来。`
+    const hint = `用 ${trainingCost(unit,v.frame.rules)} ${ore}补充兵力。开始训练就会占用 ${Math.ceil(D[unit].pop)} 人口，不用等新兵出来。`
     return {...trainCue(v, t, unit, title, hint), resource: 'money'}
   }
   return armyCue(v, t, target)

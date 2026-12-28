@@ -27,7 +27,7 @@ function keyboard(t,desk){
   }
   const old={window:globalThis.window,document:globalThis.document,Image:globalThis.Image}
   globalThis.window=target
-  globalThis.document={...target,documentElement:target}
+  globalThis.document={...target,documentElement:target,querySelector:()=>null}
   globalThis.Image=class {}
   const input=new BattlefieldInput(target,desk,{},()=>{}, {})
   t.after(()=>{

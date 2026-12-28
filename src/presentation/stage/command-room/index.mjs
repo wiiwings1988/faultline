@@ -6,6 +6,8 @@ import {RoomResources} from './resources.mjs'
 import {RoomDissolve} from './dissolve.mjs'
 import {createRooms} from './scene.mjs'
 import {createRoomPrewarm} from './prewarm.mjs'
+import {createCommanders} from './wc3.mjs'
+import {presentationRace} from '../../../units/sc2-terran.ts'
 
 const {lerp,clamp,smoothstep}=T.MathUtils
 
@@ -38,12 +40,13 @@ function projection(camera) {
   }
 }
 
-function createDrawing(resources,optics,library,art) {
+function createDrawing(resources,optics,library,art,loader) {
   const scene=new T.Scene()
   resources.roots.add(scene)
   const camera=new T.PerspectiveCamera(26,1,10,232)
   const project=projection(camera)
   const update=createRooms(scene,library,art,resources,optics)
+  const commanderFor=createCommanders(loader,resources,optics)
   const composite=new optics.LobbyHangarComposite()
   const dissolve=new RoomDissolve()
   resources.owned.add(composite)
@@ -57,8 +60,10 @@ function createDrawing(resources,optics,library,art) {
     renderer.getDrawingBufferSize(size)
     if(!size.width||!size.height)return
     const {room,playerRace,now}=args
-    const next=playerRace==='zerg'||playerRace==='protoss'?playerRace:'terran'
+    const next=presentationRace(playerRace)
+    const commander=commanderFor(playerRace)
     const ready=prewarm(renderer,next,race)
+    if(commander&&!commander.update)return false
     if(!race&&!ready)return false
     const changed=ready&&race!==undefined&&race!==next
     const dt=previous===undefined ? .016 : clamp((now-previous)*.001,0,.067)
@@ -70,7 +75,7 @@ function createDrawing(resources,optics,library,art) {
     const {turn,attention}=project(args,size,dt,clock,order,changed)
     // Three r170 submits shadows before updating the light counts. Prime the
     // active room's lights after a switch or an offscreen prewarm draw.
-    if(update(race,clock,attention,order,turn,camera)&&!renderer.isWebGPURenderer){
+    if(update(race,clock,attention,order,turn,camera,race===next?commander:null)&&!renderer.isWebGPURenderer){
       renderer.compile(lightsOnly,camera,scene)
     }
 
@@ -121,7 +126,7 @@ export async function createCommandRoom(loader,optics,signal) {
   try{
     const {library,art}=await Promise.race([resources.load(loader),interrupted])
     signal.throwIfAborted()
-    return {draw:createDrawing(resources,optics,library,art),dispose}
+    return {draw:createDrawing(resources,optics,library,art,loader),dispose}
   }catch(error){
     dispose()
     throw error

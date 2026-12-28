@@ -1,10 +1,57 @@
 import type { Actor } from './actor.ts'
+import {isAltar} from './crosscraft/hero-state.ts'
+import {rootDuration} from './crosscraft/economy.ts'
+import {canTargetTrees} from './crosscraft/combat-weapons.ts'
+import {factionJob} from './crosscraft/faction-orders.ts'
+import {wcBonus} from './crosscraft/battle.ts'
 import { snapshotCheats } from './cheats.ts'
 import { mirrorCoverage, mirrorPenalty } from './mirror-erosion.ts'
 import { anvilSwing } from './sc2-data/anvil.ts'
-import { SC2_TERRAN_STATS, isSc2Kind, isSc2ProtossKind, isSc2WorkerKind, sc2RaceForKind } from '../units/sc2-terran.ts'
-import { D, hasRelief, stormRegion, isGasExtractorKind, isInSc2PowerMatrix, type Entity, type Frame } from './shared.ts'
+import { SC2_TERRAN_STATS, isSc2Kind, isSc2ProtossKind, isSc2WorkerKind, sc2TrainList, sc2RaceForKind } from '../units/sc2-terran.ts'
+import { isWc3Kind, WC3_UNIT_SPECS } from '../units/wc3-catalog.ts'
+import { D, HZ, depositSlots, isLifeTree, hasRelief, stormRegion, isGasExtractorKind, isInSc2PowerMatrix, type Entity, type FX, type Frame } from './shared.ts'
 import { point, type World } from './world.ts'
+
+type SeenLaunches = {weapons:Set<number>, spells:Set<string>}
+function spellArrival(f:FX):string {
+  return f.spellId+':'+f.targetId+':'+((f.tick??0)+Math.round((f.travelSeconds??0)*HZ))
+}
+function remember<T>(ids:Set<T>,id:T):void {
+  ids.add(id)
+  if(ids.size>1024)ids.delete(ids.values().next().value!)
+}
+
+function hiddenWcShotStyle(f: FX): string | undefined {
+  if (f.type !== 'shot' || !f.sourceKind || !isWc3Kind(f.sourceKind)) return undefined
+  const k = f.sourceKind.slice(4)
+  if (f.style === 'melee') return k.toLowerCase().startsWith('u') ? 'wc_slash_soul' : 'wc_slash'
+  if ((k === 'hrtt' || k === 'hmtt') && (f.weaponSlot === 2 || f.targetAir)) return 'wc_rocket'
+  if ((k === 'hrtt' || k === 'hmtt') && !f.travelSeconds) return 'wc_cannon'
+  if (k === 'hgyr' && (f.weaponSlot === 2 || (!f.targetAir && (f.travelSeconds ?? 0) > 0))) return 'wc_bomb'
+  if (f.style === 'gauss') return 'wc_bullet'
+  if (k === 'echm' && (f.weaponSlot === 1 || f.style === 'wc_lob')) return 'wc_acid'
+  if (k === 'uloc') return 'wc_locust'
+  if (k === 'ucry') return 'wc_web'
+  if (k === 'okod') return 'wc_axe'
+  if (k === 'otbr') return 'wc_flask'
+  if (k === 'uban') return 'wc_shriek'
+  if (k === 'Edmm') return 'wc_chaos'
+  if (k === 'hwat' || k === 'hwt2' || k === 'hwt3') return 'wc_water'
+  if (['ohun','otbk','otrb','owyv','edry'].includes(k)) return 'wc_spear'
+  if (f.orb && f.weaponSlot===2) return f.travelSeconds?'wc_orb':'wc_orb_ray'
+  const slot = WC3_UNIT_SPECS[f.sourceKind]?.weaponSlots.find(w => w.slot === f.weaponSlot)
+  const artillery = slot ? slot.weaponType === 'artillery' : k === 'ebal'
+  if (k === 'esen' || k === 'ebal') return artillery ? 'wc_glaive_lob' : 'wc_glaive'
+  if (k === 'ufro' || k === 'uzg2' || k === 'unp1' || k === 'unp2' || k === 'Ulic') return 'wc_frost'
+  if (k === 'echm' || k === 'Ofar' || k === 'oshm' || k === 'hgry') return 'wc_arc'
+  if (k === 'umtw') return artillery ? 'wc_plague_lob' : 'wc_plague_stone'
+  if (f.style === 'wc_blight') return 'wc_blight'
+  if (k === 'etrp' || k === 'ngst' || k === 'nggr') return 'wc_grove_stone'
+  if (f.style === 'wc_lob') return artillery ? 'wc_artillery' : 'wc_lob'
+  if (k === 'hphx' || k === 'Hamg' || k === 'Nfir' || k === 'Hblm') return 'wc_flame'
+  if (f.style === 'wc_arrow') return k === 'edry' || k === 'owyv' ? 'wc_arrow_grove' : k.toLowerCase().startsWith('e') ? 'wc_arrow_moon' : 'wc_arrow'
+  return k.toLowerCase().startsWith('u') ? 'wc_bolt_decay' : k.toLowerCase().startsWith('o') ? 'wc_bolt_ember' : 'wc_bolt'
+}
 
 type FrameIndex = {
   readonly workersByMine: Map<number, number>
@@ -14,11 +61,61 @@ type FrameIndex = {
 
 /** Snapshot projection is the visibility and ownership boundary. Returned objects are detached. */
 export class Observer {
+  // Keep only release markers already sent to this viewer. A projectile may
+  // outlive the caster without revealing a previously unseen attacker.
+  private readonly launches=new WeakMap<World,Map<number,SeenLaunches>>()
+  private seenLaunches(world:World, team:number, fx:FX[]):SeenLaunches{
+    let teams=this.launches.get(world)
+    if(!teams)this.launches.set(world,teams=new Map())
+    let seen=teams.get(team)
+    if(!seen)teams.set(team,seen={weapons:new Set(),spells:new Set()})
+    for(const f of fx)if(f.trackedMissile && f.id!=null){
+      if(f.type==='shot')remember(seen.weapons,f.id)
+      if(f.type==='spell')remember(seen.spells,spellArrival(f))
+    }
+    return seen
+  }
+
   private describe(e: Actor, team: number, world: World, index?: FrameIndex): Entity {
     const {id, kind, hp, angle, hullAngle, moving, build} = e
     const view: Entity = {
       id, kind, hp: Math.ceil(hp), angle, moving, cargo: e.harvester?.cargo, build,
       team: e.team, ...point(e), firing: e.flash > 0,
+    }
+    if (world.rules) {
+      view.rules = world.rules
+      if (e.resource) {
+        const {openingFor: _owner, ...resource} = e.resource
+        view.resource = resource
+      }
+      if (e.camp) view.camp = {...e.camp}
+      if (e.sight !== undefined) view.sight = e.sight
+      if (e.moving && e.kind.startsWith('wc3_')) view.moveRate = e.moveRate
+      if (e.attackWindup && e.attackWindup.due > world.tick && e.focus !== undefined) {
+        view.attackWindup = (e.attackWindup.due - world.tick) / HZ
+        view.attackRate = e.attackWindup.rate
+        view.attackSlot = e.attackWindup.slot
+      }
+      if (!e.resource) {
+        const baseHero = world.heroes.snapshot(e,team)
+        view.heroView = world.campaignHooks?.describeHeroView
+          ? world.campaignHooks.describeHeroView(e, team, baseHero)
+          : baseHero
+      }
+      if (e.team === team && isLifeTree(kind) && e.ready && !e.uprooted) {
+        const bound = world.actorsForTeam(team).some(a=>a.hp>0 && a.entangledBy === e.id)
+        view.heroView ??= {actions:[]}
+        view.heroView.actions.push({
+          id:'hero:cast:Aent',name:'缠绕金矿',description:'选择附近空闲矿洞，根须长成后派小精灵入驻。每棵生命之树可维持一座矿。',
+          targeting:'point',aim:'point',cost:0,cd:0,
+          disabled:bound ? '已连接矿洞' : e.morphTarget ? '正在升级主基地' : undefined,
+        })
+      }
+      if (e.entangledBy !== undefined) view.entangledBy = e.entangledBy
+      if (e.harvester?.boundSlot !== undefined && e.harvester.activelyWorking) {
+        view.boundSlot = e.harvester.boundSlot
+        view.target = e.order?.target
+      }
     }
     const roster = world.terranRosterOf(e)
     if (roster) view.rosterMode = roster
@@ -71,7 +168,7 @@ export class Observer {
       }
       if (
         D[kind].building && e.started && build < 1 &&
-        sc2RaceForKind(kind) === 'terran' &&
+        (sc2RaceForKind(kind) === 'terran' || sc2RaceForKind(kind) === 'wc_human') &&
         kind !== 'sc2_tech_lab' && kind !== 'sc2_reactor'
       ) {
         const activeBuilder = e.builderId !== undefined ? world.find(e.builderId) : undefined
@@ -107,7 +204,11 @@ export class Observer {
       if (e.concealed) view.cloaked = true
       if (e.burrowed) view.burrowed = true
       if ((e.concealed || e.burrowed) && e.team !== team) view.detected = true
-      if (e.spellAnim && e.spellTicks > 0) view.spell = e.spellAnim
+      if (e.spellAnim && e.spellTicks > 0) {
+        view.spell = e.spellAnim
+        const remaining=world.heroes.windupRemaining(e)
+        if (remaining && remaining>0) view.castWindup=remaining
+      }
       if (kind === 'sc2_reaper' && !e.flying && moving && e.sc2Data && e.sc2Data.cliffJumpTicks > 0) {
         view.cliffJumpTicks = e.sc2Data.cliffJumpTicks
         view.cliffProgress = e.sc2Data.cliffProgress
@@ -149,6 +250,11 @@ export class Observer {
       if (e.tumorSpent) view.tumorSpent = true
       if (e.generatingCreep) view.generatingCreep = true
       if (e.uprooted) view.uprooted = true
+      if (e.rootTicks) view.morphProgress = 1-e.rootTicks/rootDuration
+      if (e.focus !== undefined && (kind === 'wc3_hgyr' || kind === 'wc3_hrtt' || kind === 'wc3_Nalc')) {
+        const aim = world.find(e.focus)
+        if (aim?.flying && (aim.team === team || world.canTarget(team,aim))) view.aimAir = true
+      }
       if (e.guardianShieldTicks > 0) view.guardianShield = true
       if (e.chronoTicks > 0) view.chronoBoosted = true
       if (e.prismaticTicks > 0) view.prismatic = true
@@ -157,12 +263,18 @@ export class Observer {
       if (e.unselectable) view.unselectable = true
       if (e.hero) view.hero = true
       if (e.customName) view.customName = e.customName
+      if (e.ugcRawcode) view.ugcRawcode = e.ugcRawcode
+      if (e.ugcModel) view.ugcModel = e.ugcModel
+      if (e.ugcIcon) view.ugcIcon = e.ugcIcon
       if (e.scriptAnim) view.scriptAnim = e.scriptAnim
       if (Math.abs(e.scale - 1) > 0.02) view.scale = e.scale
     }
     if (e.firebat) {
       view.firebat = e.firebat.snapshot()
       view.firing = e.firebat.firing
+    }
+    if (world.rules && view.armor !== undefined && !e.resource) {
+      view.armor = world.sc2Data.armorOf(e, 'snapshot')
     }
     if (view.armor === undefined && (coverage || kind === 'medic')) view.armor = world.sc2Data.armorOf(e)
     if (kind === 'medic') {
@@ -172,7 +284,7 @@ export class Observer {
     if (e.team === team) {
       if (!e.started) view.started = false
       view.order = e.morphTarget ? 'morph' : (e.researchJob ? 'research' : (e.order?.action || 'idle'))
-      view.target = e.focus ?? e.order?.target
+      view.target ??= e.focus ?? e.order?.target
       if (e.abilityCds.size > 0) {
         const cds: Record<string, number> = {}
         for (const [ab, ticks] of e.abilityCds) {
@@ -185,7 +297,7 @@ export class Observer {
           view.workers = index
             ? (index.workersByMine.get(e.id) ?? 0)
             : world.actors.filter(w => w.team === team && w.hp > 0 && w.harvester?.mine === e.id).length
-          view.workersMax = 3
+          view.workersMax = depositSlots(world.rules)
         } else if (
           kind === 'sc2_command_center' || kind === 'sc2_orbital_command' || kind === 'sc2_planetary_fortress' ||
           kind === 'sc2_hatchery' || kind === 'sc2_lair' || kind === 'sc2_hive' ||
@@ -208,14 +320,33 @@ export class Observer {
             view.workersMax = Math.min(16, Math.max(8, patchCount * 2))
           } else {
             const nearPatches = new Set(
-              world.actors.filter(m => m.kind === 'sc2_mineral' && m.hp > 0 && (m.x - e.x) ** 2 + (m.y - e.y) ** 2 <= 420 ** 2).map(m => m.id),
+              world.actors.filter(m => m.kind === 'sc2_mineral' && m.resource?.role !== 'none' && m.hp > 0 && (m.x - e.x) ** 2 + (m.y - e.y) ** 2 <= 420 ** 2).map(m => m.id),
             )
             view.workers = world.actors.filter(w => w.team === team && isSc2WorkerKind(w.kind) && w.hp > 0 && w.harvester?.mine !== undefined && nearPatches.has(w.harvester.mine)).length
             view.workersMax = Math.min(16, Math.max(8, nearPatches.size * 2))
           }
         }
       }
-      if (e.morphTarget && e.morphTotal > 0) {
+      if (world.rules && canTargetTrees(e,world.upgrades[team])) view.canTargetTrees = true
+      if (e.autoRepair) view.autoRepair = true
+      if (e.preferAir) view.preferAir = true
+      if (e.militiaTicks) view.militiaSeconds = Math.ceil(e.militiaTicks/20)
+      if (world.rules === 'warcraft' && isAltar(kind)) {
+        if (!world.heroes.hasHero(team)) view.firstHeroFree = true
+        const blocked = sc2TrainList(kind).filter(item=>!world.heroes.canTrain(team,item.kind))
+        if (blocked.length) view.unavailableHeroes = blocked.map(item=>item.kind)
+      }
+      const job = world.rules && factionJob(e)
+      if (e.rootTicks) {
+        view.factionJob = e.uprooted ? '扎根' : '拔根'
+        view.progress = 1-e.rootTicks/rootDuration
+      } else if (e.revival) {
+        view.factionJob = '复活 ' + D[e.revival.kind].name
+        view.progress = Math.min(1,(world.tick-e.revival.start)/Math.max(1,e.revival.end-e.revival.start))
+      } else if (job) {
+        view.factionJob = job.name
+        view.progress = job.progress
+      } else if (e.morphTarget && e.morphTotal > 0) {
         view.progress = Math.min(1, 1 - e.morphTicks / e.morphTotal)
       } else if (e.researchJob) {
         view.research = e.researchJob
@@ -251,11 +382,13 @@ export class Observer {
       const a = world.actors[i]
       if (a.hp <= 0) continue
       if (a.kind === 'sc2_mineral') {
-        minerals.push(a)
+        if (a.resource?.role !== 'none') minerals.push(a)
       } else if (a.kind === 'sc2_geyser') {
         geysers.push(a)
       }
-      if (isSc2 && a.team === team && a.harvester?.mine !== undefined) {
+      if (isSc2 && a.team === team && a.harvester?.mine !== undefined &&
+          (!world.rules || (a.order?.action === 'harvest' && a.harvester.mine === a.order.target &&
+            ((a.kind !== 'wc3_ewsp' && a.kind !== 'wc3_uaco') || a.harvester.activelyWorking)))) {
         const mid = a.harvester.mine
         workersByMine.set(mid, (workersByMine.get(mid) ?? 0) + 1)
         if (isSc2WorkerKind(a.kind)) {
@@ -291,6 +424,11 @@ export class Observer {
     // Distance-based vision alone is insufficient for cloaked, loaded or lost patients.
     const visible = new Set(entities.map(e => e.id))
     for (const e of entities) {
+      if (e.entangledBy !== undefined && !visible.has(e.entangledBy)) delete e.entangledBy
+      if (e.boundSlot !== undefined && !visible.has(e.target!)) {
+        delete e.boundSlot
+        delete e.target
+      }
       if (e.podOpen !== undefined) {
         if (e.podTargetId !== undefined && !visible.has(e.podTargetId)) delete e.podTargetId
         if (e.target !== undefined && !visible.has(e.target)) delete e.target
@@ -304,7 +442,7 @@ export class Observer {
     }
     // Both versions of the launcher may hit after losing sight. Hit events
     // identify the victim, not the shooter. Blast visibility is independent.
-    const fx = world.events.filter(f =>
+    let fx = world.events.filter(f =>
       world.eventAllowed(f, team) &&
       (f.type !== 'hit' || f.weaponEffect !== 'PunisherGrenadesLaunchSet' ||
         (f.subject !== undefined && visible.has(f.subject.id))) &&
@@ -313,17 +451,56 @@ export class Observer {
       (f.healTargetId === undefined || (visible.has(f.shooterId!) && visible.has(f.healTargetId))) &&
       ((f.type === 'ready' || f.type === 'hurt')
         ? f.team === team
-        : (f.team === team || world.sharesVision(team, f.team) || world.sees(team, f))) &&
+        : (((f.type !== 'shot' || f.shooterId !== undefined) &&
+            (f.team === team || world.sharesVision(team, f.team))) ||
+           world.sees(team, f))) &&
       (f.tx === undefined || world.sees(team, {x: f.tx, y: f.ty!})))
+    const seen=world.rules && fx.length ? this.seenLaunches(world,team,fx) : undefined
+    if(seen && fx.some(f=>f.phase==='land'))fx=fx.filter(f=>f.phase!=='land' || seen.spells.has(spellArrival(f)))
+    const lethal = new Set<number>()
+    for (let i = 0; i < fx.length; i++) {
+      const s = fx[i].subject
+      if (fx[i].type === 'blast' && s !== undefined) lethal.add(s.id)
+    }
     for (let i = 0; i < fx.length; i++) {
       const f = fx[i]
       const hidePod = f.podTargetId !== undefined && !visible.has(f.podTargetId)
       const hideMirror = f.mirrorTargetId !== undefined && !visible.has(f.mirrorTargetId)
-      if (!hidePod && !hideMirror) continue
+      const hideFrom = f.fromId !== undefined && !visible.has(f.fromId) && !lethal.has(f.fromId)
+      const hideTarget = f.targetId !== undefined && !visible.has(f.targetId) && !lethal.has(f.targetId)
+      const hideSource = f.sourceKind && f.shooterId !== undefined && !visible.has(f.shooterId)
+      const hideAngle = (f.hitAngle!==undefined || !!f.wcContact) && !visible.has(world.hitSource(f)??-1)
+      if (!hidePod && !hideMirror && !hideFrom && !hideTarget && !hideSource && !hideAngle) continue
       // Other viewers may still see this target when the server projects their own frame.
       const projected = fx[i] = {...f}
+      if (hideAngle) {
+        delete projected.hitAngle
+        const shot=f.wcContact?.shot
+        if(shot!=null && seen?.weapons.has(shot))projected.wcContact={shot}
+        else delete projected.wcContact
+      }
       if (hidePod) delete projected.podTargetId
       if (hideMirror) delete projected.mirrorTargetId
+      if (hideFrom) {
+        delete projected.fromId
+        delete projected.missileIndex
+      }
+      if (hideTarget) {
+        delete projected.targetId
+        delete projected.targetAir
+        if (f.type === 'shot') {
+          delete projected.hitDamage
+          if(f.sourceKind?.startsWith('wc3_') || f.style?.startsWith('wc_'))projected.releaseOnly=true
+        }
+      }
+      if (hideSource) {
+        const safeStyle = hiddenWcShotStyle(f)
+        if (safeStyle) projected.style = safeStyle
+        delete projected.shooterId
+        delete projected.sourceKind
+        delete projected.orb
+        delete projected.weaponSlot
+      }
     }
     const note = world.noteFor(team)
     if (!opts?.preserveEvents) {
@@ -333,6 +510,7 @@ export class Observer {
       world.clearNote(team)
     }
     const base: Frame = {
+      ...(world.rules ? {rules:world.rules} : {}),
       ...(world.map !== 'training' ? {map: world.map} : {}),
       ...(world.weather ? {weather: world.weather.snapshot()} : {}),
       tick: world.tick,
@@ -343,6 +521,19 @@ export class Observer {
       fx,
       note,
       kills: world.kills[team] ?? 0,
+    }
+    if (world.rules) {
+      const corpses=world.heroes.corpsesFor(team)
+      if(corpses?.length)base.corpses=corpses
+      const blight = world.blight.snapshot(world,team)
+      if (blight) base.blight = blight
+    }
+    if (world.rules === 'warcraft') {
+      base.goldIncomeTenths = world.goldIncomeTenths(team)
+      base.heroLoot = world.heroes.lootFor(team)
+      if (world.isNight() && world.moonUntil > world.tick) base.moonUntil = world.moonUntil
+      const zones = world.blightZones.filter(zone=>zone.until>world.tick && world.sees(team,zone))
+      if (zones.length) base.blightZones = zones.map(zone=>({...zone}))
     }
     if (world.multiSeat) {
       base.viewerTeam = team

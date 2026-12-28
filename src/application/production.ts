@@ -1,4 +1,4 @@
-import {D, viewerTeamOf, type Entity, type Kind} from '../domain/shared.ts'
+import {D, isFactionBase, trainingCost, trainingGas, viewerTeamOf, type Entity, type Kind} from '../domain/shared.ts'
 import {isSc2WorkerKind, sc2BuildList, sc2RaceForKind} from '../units/sc2-terran.ts'
 import type {Control, InputPort, MatchPort} from './contracts.ts'
 import {controls} from './actions.ts'
@@ -26,7 +26,7 @@ export class ProductionOrders {
   private sites(tab: Kind): Entity[] {
     const selfTeam = viewerTeamOf(this.port.frame)
     return this.port.frame.entities.filter(e => e.team === selfTeam && !e.flying && (e.build ?? 1) >= 1 && (
-      tab === 'sc2_command_center'
+      tab.startsWith('wc3_') && isFactionBase(tab) ? isFactionBase(e.kind) : tab === 'sc2_command_center'
         ? (e.kind === 'sc2_command_center' || e.kind === 'sc2_orbital_command' || e.kind === 'sc2_planetary_fortress')
         : tab === 'sc2_hatchery'
           ? (e.kind === 'sc2_hatchery' || e.kind === 'sc2_lair' || e.kind === 'sc2_hive')
@@ -62,13 +62,15 @@ export class ProductionOrders {
       const worker = f.entities.find(e => e.team === selfTeam && isSc2WorkerKind(e.kind))
       if (worker) {
         const spec = D[tab]
+        const buildCost = trainingCost(tab, f.rules), buildGas = trainingGas(tab, f.rules)
+        const cur = f.rules === 'warcraft' ? ['黄金', '木材'] : ['晶矿', '瓦斯']
         const buildKey = allocateUniqueKey(actions.length ? 'B' : 'Q', used, ['G', 'N', 'V', 'Q'])
         actions.push({
           id: 'build:' + tab,
           key: buildKey,
           kind: tab,
           label: '建造' + spec.name,
-          tip: `${spec.cost} 晶矿${spec.gas ? ' · ' + spec.gas + ' 瓦斯' : ''} · 调遣工人前往建造`,
+          tip: `${buildCost} ${cur[0]}${buildGas ? ' · ' + buildGas + ' ' + cur[1] : ''} · 调遣工人前往建造`,
         })
       }
     } else {
@@ -84,13 +86,14 @@ export class ProductionOrders {
     const a = this.actions(tab).find(item => item.id === id)
     if (!a) return
     if (id.startsWith('production:build:')) {
-      const gasOk = (this.port.frame.gas ?? 0) >= (D[tab].gas ?? 0)
+      const rules = this.port.frame.rules
+      const gasOk = (this.port.frame.gas ?? 0) >= trainingGas(tab, rules)
       const build = 'build:' + tab
-      if (this.port.frame.money < D[tab].cost || !gasOk) return this.port.use(build)
+      if (this.port.frame.money < trainingCost(tab, rules) || !gasOk) return this.port.use(build)
       this.port.use('workers')
       if (this.port.scenario !== 'sc2') return this.port.use(build)
       // Session accepts placement only from the worker's active build page.
-      const basic = sc2BuildList('basic', sc2RaceForKind(tab)).some(item => item.kind === tab)
+      const basic = sc2BuildList('basic', sc2RaceForKind(tab), this.port.frame.rules).some(item => item.kind === tab)
       const menu = basic ? 'menu:basic' : 'menu:advanced'
       this.port.use(menu)
       this.port.use(build)

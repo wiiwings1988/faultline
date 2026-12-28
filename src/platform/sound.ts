@@ -56,6 +56,7 @@ const spacing: Record<string, number> = {
   // PLACEHOLDER_SC2: Weapon, ability, warp-in, burrow, cloak & transport SFX spacing
   'sc2:thermal_lance': .10, 'sc2:colossus_attack_launch': .10, 'sc2:colossus_attack_impact': .09,
   'sc2:acid': .075, 'sc2:acid_burst': .12, 'sc2:spine': .09, 'sc2:glaive': .075, 'sc2:melee': .065,
+  'sc2:wc_arrow': .085, 'sc2:wc_lob': .16, 'sc2:wc_blight': .095,
   'sc2:void_beam': .10, 'sc2:psionic_shock': .14, 'sc2:plasma': .07,
   'sc2:blink': .10, 'sc2:adept_transfer': .12, 'sc2:psi_storm': .16, 'sc2:archon_warp': .20,
   'sc2:queen_inject': .16, 'sc2:fungal_growth': .12, 'sc2:corrosive_bile': .12, 'sc2:corrosive_bile_impact': .12,
@@ -150,6 +151,9 @@ const sc2SfxMap: Record<string, {clip: string, gain: number}> = {
   'sc2:spine': {clip: 'lurker_spine', gain: .48},
   'sc2:glaive': {clip: 'acid_spines_attack_impact', gain: .42},
   'sc2:melee': {clip: 'zealot_attack_impact', gain: .44},
+  'sc2:wc_arrow': {clip: 'acid_spines_attack_launch', gain: .26},
+  'sc2:wc_lob': {clip: 'siege', gain: .37},
+  'sc2:wc_blight': {clip: 'acid_spines_attack_impact', gain: .34},
   'sc2:void_beam': {clip: 'void_beam', gain: .44},
   'sc2:psionic_shock': {clip: 'psionic_shock', gain: .54},
   'sc2:plasma': {clip: 'stalker_attack_launch', gain: .44},
@@ -249,7 +253,7 @@ export class Sound {
 
   private static decodePriority(rawKey: string): number {
     if (
-      rawKey.startsWith('ui_') || rawKey.startsWith('order_') || rawKey.startsWith('weather_') ||
+      rawKey.startsWith('wc3_') || rawKey.startsWith('ui_') || rawKey.startsWith('order_') || rawKey.startsWith('weather_') ||
       rawKey.endsWith('_mine') || rawKey === 'scv_weld' || rawKey.startsWith('gas_') ||
       rawKey === 'rifle' || rawKey === 'bullet_impact' || rawKey.endsWith('_build_place')
     ) {
@@ -377,6 +381,10 @@ export class Sound {
       }
     }
     return Promise.all(jobs).then(() => {})
+  }
+
+  prepareWarcraftSounds(packId?: string): Promise<void> {
+    return packId ? this.loadPack(packId) : Promise.resolve()
   }
 
   warmCombatSamples(): Promise<void> {
@@ -759,9 +767,14 @@ export class Sound {
   ): void {
     const c = this.ctx, bus = this.bus, buffer = this.noise
     if (!c || !bus || !buffer || this.muted || c.state === 'closed') return
+    const isWcWeapon = name.startsWith('wc3:')
+    // Never play a delayed weapon sample for an old shot after decoding.
+    // A cache miss must not turn a sword into a synthesized rifle.
+    if (isWcWeapon && (c.state !== 'running' || globalThis.document?.hidden ||
+        !this.samples.get('wc3_'+name.slice(4))?.length)) return
     const isSc2Battle = name.startsWith('sc2:')
     const isBldg = name.startsWith('bldg:')
-    const gap = spacing[name] ?? (isBldg ? .08 : isSc2Battle ? .065 : undefined)
+    const gap = spacing[name] ?? (isWcWeapon ? .085 : isBldg ? .08 : isSc2Battle ? .065 : undefined)
     if (typeof gap !== 'number') return
     const now = c.currentTime
     if (opts?.ownerId !== undefined) this.stopRifleBursts(opts.ownerId)
@@ -771,7 +784,7 @@ export class Sound {
     // must not silence either one, or a second failure mask a landing.
     const loss = name === 'firebatFail' || name === 'firebatFall' || name === 'burnout'
     if (loss && (c.state !== 'running' || globalThis.document?.hidden)) return
-    const battle = isSc2Battle || name === 'anvilHit' || name === 'mine' || name === 'shot' || name === 'hit' || name === 'blast'
+    const battle = isWcWeapon || isSc2Battle || name === 'anvilHit' || name === 'mine' || name === 'shot' || name === 'hit' || name === 'blast'
     if (battle) {
       // Keep command feedback audible even with many simultaneous impacts.
       this.impacts = this.impacts.filter(end => end > now)
@@ -781,6 +794,7 @@ export class Sound {
     this.last.set(name, now)
 
     const sfxEntry = sc2SfxMap[name]
+      ?? (isWcWeapon ? {clip:'wc3_'+name.slice(4), gain:name.startsWith('wc3:edem') ? .19 : .40} : undefined)
       ?? (isBldg ? {clip: 'bldg_' + name.slice(5), gain: .52} : undefined)
       ?? (isSc2Battle ? {clip: name.slice(4), gain: .44} : undefined)
     let pool = sfxEntry ? this.samples.get(sfxEntry.clip) : undefined

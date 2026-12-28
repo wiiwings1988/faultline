@@ -54,7 +54,7 @@ export class Casualty {
     this.life=pose?.duration ?? (this.explode?1.7:this.charred?6.4:3.45)
     this.soundTimeline=pose?.soundTimeline ?? null
     this.soundCursor=0
-    this.finish=new Remains(pose?.skin??body.root,this.charred,pose?.surface,pose?.keepLighting)
+    if (!pose?.deferred) this.finish=new Remains(pose?.skin??body.root,this.charred,pose?.surface,pose?.keepLighting)
     if(shadow) shadow.material=acquireShadowMat(shadow.material)
     if((style!=='collapse'||pose?.origin) && !pose?.noRupture) {
       const local=new Group()
@@ -72,6 +72,12 @@ export class Casualty {
   }
 
   update(time,windAt,playAt,ended) {
+    if (!this.finish && !this.motion.deferred) {
+      const pose=this.motion
+      this.life=pose.duration
+      this.finish=new Remains(pose.skin,this.charred,pose.surface,pose.keepLighting)
+      this.previous=-1
+    }
     // A match ending on the fatal tick has no later draw at which to show
     // the lost HQ or collapsed suit. Keep the end screen on an impact pose.
     const age=Math.max(ended?(this.explode ? .37 : this.motion?.endPoseTime??.96):0,time-this.start)
@@ -95,9 +101,14 @@ export class Casualty {
     const wind=actor.body.ventTail || this.burst?.active ? windAt?.(event.x,event.y) : undefined
     motion?.update(age,wind)
     this.burst?.update(age,wind)
-    this.extraRig?.update(age,this.life)
+    if (this.extraRig && motion?.corpse && age>motion.effectDuration) {
+      this.extraRig.dispose()
+      this.extraRig=null
+    }
+    this.extraRig?.update(age,this.motion?.effectDuration ?? this.life)
     this.opacity=this.explode ? 1-MathUtils.smoothstep(age,.055,.31) : 1-MathUtils.smoothstep(age,this.life-.9,this.life)
-    this.finish.update(age,this.opacity)
+    if (motion?.coverage!=null) this.opacity*=motion.coverage
+    this.finish?.update(age,this.opacity)
     if(actor.shadow) actor.shadow.material.opacity=this.opacity
     if(!this.opacity) (motion?.skin??actor.body.root).visible=false
     this.previous=age
@@ -108,7 +119,7 @@ export class Casualty {
     this.burst?.dispose()
     this.extraRig?.dispose()
     this.effects?.removeFromParent()
-    this.finish.dispose()
+    this.finish?.dispose()
     this.motion?.dispose?.()
     if(this.actor.shadow?.material) releaseShadowMat(this.actor.shadow.material)
     this.actor.body.dispose()

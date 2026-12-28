@@ -59,7 +59,7 @@ export class Lighting {
     }
     if(enabled)this.key.shadow.needsUpdate=true
   }
-  update(center,settings,flash=0,bounds){
+  update(center,settings,flash=0,bounds,moon=0){
     const storm=hasRelief(settings.map)
     // Fit the shadow frustum tightly to the active camera viewport (quantized in
     // 32-unit steps) so zoomed-in and normal combat views keep crisp shadow texels
@@ -173,6 +173,13 @@ export class Lighting {
       this.key.color.setHex(0xd9e9f6)
       this.key.intensity=.74+flash*4.5
       this.rim.intensity=.38
+    }
+    if(moon>0){
+      this.key.color.lerp(tmpBlend.setHex(0xa8c8fc),moon*.92)
+      this.sky.color.lerp(tmpBlend.setHex(0x87a1cf),moon*.65)
+      this.key.intensity=(this.key.intensity-flash*4.5)*(1-.58*moon)+flash*4.5
+      this.sky.intensity*=1-.43*moon
+      this.rim.intensity*=1-.12*moon
     }
     syncStageLights(this)
   }

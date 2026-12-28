@@ -1,7 +1,8 @@
-import {v19UiArt} from '../../shared/v19-art.ts'
-import {BRAINS, LEVELS, Lineup, RACE_TITLE, ROSTER_TITLE, occupant, raceForLaunch, raceLabel, type Seat, type Side} from './lineup.ts'
+import {FACTIONS} from '../../../../units/sc2-terran.ts'
+import {badges as crests,hasWcAssets} from './view.ts'
+import {BRAINS, LEVELS, Lineup, RACE_TITLE, ROSTER_TITLE, occupant, raceLabel, type Seat, type Side} from './lineup.ts'
 
-const crests = {terran:v19UiArt.crestTerran,zerg:v19UiArt.crestZerg,protoss:v19UiArt.crestProtoss}
+
 const sides = ['我方','敌方']
 const button = (label:string, cls='v19-btn') => {
   const b = document.createElement('button')
@@ -47,6 +48,7 @@ export class SeatPanel {
     private readonly root: HTMLElement,
     private readonly lineup: Lineup,
     private readonly change: (type:Change)=>void,
+    private readonly mode: 'solo'|'room'|'match' = 'solo',
   ) {
     this.roster=root.querySelector<HTMLElement>('.vs-roster')!
     this.panel=root.querySelector<HTMLElement>('.vs-offline-body')!
@@ -83,7 +85,9 @@ export class SeatPanel {
       }
       modes.append(b)
     }
-    this.panel.querySelector<HTMLButtonElement>('[data-vs-batch]')!.onclick=()=>this.batch()
+    const batch=this.panel.querySelector<HTMLButtonElement>('[data-vs-batch]')!
+    batch.hidden=this.mode!=='solo'
+    batch.onclick=()=>this.batch()
   }
 
   get editing(){return this.picker.open}
@@ -97,6 +101,7 @@ export class SeatPanel {
     group.setAttribute('aria-label',label)
     section.append(el('h4','',label),group)
     for(const key of Object.keys(values) as T[]){
+      if (badges && !hasWcAssets && key.startsWith('wc_')) continue
       const b=button(values[key]!)
       if(badges)b.prepend(raceBadge(key as Seat['race']))
       const select=(yes:boolean)=>{
@@ -161,7 +166,7 @@ export class SeatPanel {
       if(k==='player')input.focus()
     })
     this.options.append(field)
-    const race=this.field<Seat['race']>('种族',self?{terran:'人类',zerg:'异虫',protoss:'星灵'}:RACE_TITLE,draft.race,k=>{
+    const race=this.field<Seat['race']>('种族',self?FACTIONS:RACE_TITLE,draft.race,k=>{
       draft.race=k
       update()
     },true)
@@ -222,19 +227,20 @@ export class SeatPanel {
 
   private row(s:Seat,summary=false) {
     const row=el('div','vs-slot '+s.role)
-    const empty=s.role==='empty'
+    const waiting=this.mode!=='solo' && s.role!=='self'
+    const empty=s.role==='empty'||waiting
     const id=s.team+'-'+s.index
     const who=el('span','vs-who')
-    who.append(el('i','vs-slot-number',String(s.index)),el('b','vs-player-name',occupant(s)))
+    who.append(el('i','vs-slot-number',String(s.index)),el('b','vs-player-name',waiting?(this.mode==='match'?'待匹配':'空位'):occupant(s)))
     const species=el('span','vs-species')
     const label=raceLabel(s.race,s.rosterMode)
     if(!empty)species.append(raceBadge(s.race),el('span','',raceLabel(s.race,s.rosterMode,true)))
     else species.textContent='—'
     if(!empty)species.title=label
-    const brain=s.role!=='cpu'?'—':this.lineup.size>1?LEVELS[s.level]:this.normalGame?BRAINS[s.profile]:'默认'
+    const brain=this.mode!=='solo'?(waiting?(this.mode==='match'?'自动':'开放'):(this.mode==='match'?'自己':'房主')):s.role!=='cpu'?'—':this.lineup.size>1?LEVELS[s.level]:this.normalGame?BRAINS[s.profile]:'默认'
     const level=el('span','vs-brain',brain)
     row.append(who,species,level)
-    if(summary)return row
+    if(summary||waiting)return row
     const key=button('','vs-edit-slot')
     key.dataset.slot=id
     key.setAttribute('aria-haspopup','dialog')
@@ -273,9 +279,10 @@ export class SeatPanel {
       add.title=candidate?'在'+sides[side]+'新增玩家':'队伍已满'
       add.setAttribute('aria-label',add.title)
       add.onclick=()=>{if(candidate)this.edit(candidate,true)}
-      header.append(el('h3','',sides[side]),add)
+      header.append(el('h3','',sides[side]))
+      if(this.mode==='solo')header.append(add)
       const labels=el('div','vs-columns')
-      for(const label of ['席位','种族 / 编制',this.lineup.size===1?'策略':'难度'])labels.append(el('span','',label))
+      for(const label of ['席位','种族 / 编制',this.mode!=='solo'?'状态':this.lineup.size===1?'策略':'难度'])labels.append(el('span','',label))
       tray.append(header,labels,...this.lineup.group(side).map(s=>this.row(s)))
       return tray
     }))
@@ -283,7 +290,7 @@ export class SeatPanel {
 
   summary(scope: HTMLElement){
     for(const side of [0,1] as Side[]){
-      const rows=this.lineup.group(side).map(s=>this.row({...s,race:raceForLaunch(s)},true))
+      const rows=this.lineup.group(side).map(s=>this.row(s,true))
       scope.querySelector('[data-team="'+side+'"]')!.replaceChildren(...rows)
     }
   }

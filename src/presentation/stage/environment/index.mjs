@@ -15,6 +15,7 @@ import {Weather} from './weather/index.mjs'
 import {Vegetation} from './vegetation/index.mjs'
 import {Creep} from './creep/index.mjs'
 import {LiveCreep} from './creep/live-creep.mjs'
+import {Blight} from './blight.mjs'
 import {CoastalTerrain} from './coastal/index.mjs'
 import {StormTerrain} from './storm/index.mjs'
 import {TerrainLab} from './terrain-lab.mjs'
@@ -24,7 +25,6 @@ import {Aftermath} from './aftermath.mjs'
 import {originalInfo} from './source-layout.mjs'
 import {BIOMES,isAtlasStyle} from './atlas-biomes.mjs'
 import {ensureRacialEmblemAtlas,getRacialEmblemTexture} from './racial-banners.mjs'
-import {safeCompile,safeInitTexture} from '../renderer.mjs'
 export {BIOMES,isAtlasStyle}
 export {AtlasAssets}
 export {industrialSets} from './industrial-assemblies.mjs'
@@ -34,7 +34,8 @@ export {previewDecoration} from './aftermath.mjs'
 export {aftermathItems} from './aftermath-items.mjs'
 export {stormSurfaceSampling} from './storm/ground.mjs'
 export {createWetSurfaceSamplingTsl} from './wet-surface-tsl.mjs'
-export {EnvironmentState,WindField,LiveCreep,WeatherBlend}
+export {EnvironmentState,WindField,LiveCreep,WeatherBlend,Blight}
+export {getWarcraftScenery,prepareWarcraftScenery} from './warcraft-scenery.mjs'
 
 const EMPTY_POSES=[]
 
@@ -75,6 +76,7 @@ export class Environment {
       coastalSnow:uniform(0),
     }
     this.liveCreep=new LiveCreep(scene)
+    this.blight=new Blight(scene)
     this.map=''
     this.setMap(map)
   }
@@ -109,6 +111,7 @@ export class Environment {
       this.terrain=new Terrain(this.root,{width:W,height:H,rocks})
       this.vegetation=new Vegetation(this.root,this.wind,{width:W,height:H,rocks})
       this.liveCreep.coverFoliage(this.vegetation.material,{rootAttr:'anchor',kindAttr:'vegetationKind'})
+      this.blight.coverFoliage(this.vegetation.material,{rootAttr:'anchor',kindAttr:'vegetationKind'})
       this.creep=new Creep(this.root,this.terrain)
       void this.creep.load().catch(()=>{})
       this.#syncBanners()
@@ -121,6 +124,7 @@ export class Environment {
       this.coastal=new CoastalTerrain(this.root,{wind:this.wind,sharedMaps:this.sharedCoastalMaps})
       this.liveCreep.coverLandingPad(this.coastal.padMaterial)
       this.liveCreep.coverFoliage(this.coastal.plants.material,{rootAttr:'shoreAnchor',kindAttr:'shoreKind'})
+      this.blight.coverFoliage(this.coastal.plants.material,{rootAttr:'shoreAnchor',kindAttr:'shoreKind'})
       const cu=this.coastal.materials.uniforms
       this.localWetUniforms.apronMap=cu.apronMap
       this.localWetUniforms.coastalLayout=cu.coastalLayout
@@ -162,11 +166,11 @@ export class Environment {
       const themes=this.themes??=new MapThemes(this)
       const warming=upload&&this.map==='storm'&&style==='road'&&!follow
       const yieldFrame=warming?async()=>{
-        await new Promise(resolve=>requestAnimationFrame(resolve))
+        await upload.yieldFrame()
         if(this.disposed||this.themes!==themes||request!==this.styleRequest)throw Error('场景已改变，请重新选择风貌。')
       }:null
-      await themes.prepare(style,loader,follow?this.original.art:null,yieldFrame)
-      if(warming)await themes.warmIndustrial(group=>safeCompile(upload.renderer,group,upload.camera,this.scene,upload.target),yieldFrame)
+      await themes.prepare(style,loader,follow?this.original.art:null,yieldFrame,upload?.shouldYield)
+      if(warming)await themes.warmIndustrial(upload.compile,yieldFrame)
       if(this.disposed||this.themes!==themes||request!==this.styleRequest)throw Error('场景已改变，请重新选择风貌。')
       themes.set(style,follow)
     }else{
@@ -209,7 +213,9 @@ export class Environment {
       this.storm=new StormTerrain(this.root,{wind:this.wind,coastal:stormCoastalProxy,scene:this.scene,map})
       this.liveCreep.coverLandingPad(this.storm.metal)
       this.liveCreep.coverFoliage(this.storm.props.mats.low.colour,{rootAttr:'plantRoot'})
+      this.blight.coverFoliage(this.storm.props.mats.low.colour,{rootAttr:'plantRoot'})
       this.liveCreep.coverFoliage(this.storm.props.mats.high.colour,{rootAttr:'plantRoot'})
+      this.blight.coverFoliage(this.storm.props.mats.high.colour,{rootAttr:'plantRoot'})
       this.#syncBanners()
       if(map==='lab'&&this.lab)this.lab.attach(this.storm)
       old?.dispose()
@@ -311,6 +317,7 @@ export class Environment {
     this.isSc2Match=frame.rosterMode!==undefined
     this.#syncBanners(frame)
     this.liveCreep.accept(frame,this.state.snapshot().creep)
+    this.blight.accept(frame,this.map,hasRelief(this.map)?this.storm:this.coastal,this.root.visible?this.themes?.active?.relief?.heightAt:undefined)
     this.select()
     if(this.state.snapshot().scene==='terrain'){
       this.weather?.accept(frame,time)
@@ -335,6 +342,10 @@ export class Environment {
     // maps evaluate the perennial layer locally in the terrain shader.
     const cover=snowBed&&!hasRelief(this.map) ? .47+.78*depth : depth
     const surfaceSettings={...blendedSettings,snowBed,snowStored:this.snowpack.covered,snowCover:Math.round(cover*240)/240}
+    const relief=formal?this.themes?.active?.relief?.heightAt:undefined
+    if(this.lastFrame?.blight && this.blight.heightFn!==relief)this.blight.accept(this.lastFrame,this.map,this.surface,relief)
+    this.blight.snowSurface=formal && !hasRelief(this.map) ? this.surface : null
+    this.blight.update(surfaceSettings,time)
     const style=this.themes?.style
     const vegAllowed=this.#userVegetationOverride?settings.vegetation:(settings.vegetation&&(this.qualityProfile?.vegetation??true))
     if(!vegAllowed||(style==='road'&&this.map!=='storm')||(isAtlasStyle(style)&&!BIOMES[style].plants))surfaceSettings.vegetation=false
@@ -362,7 +373,7 @@ export class Environment {
       this.aftermath?.arrange(this)
       surface.update(time,surfaceSettings,trackPoses,camera)
       if(surface===this.storm)surface.snow.flushUploads(renderer)
-      this.themes?.update(time,surfaceSettings,camera,this.qualityProfile)
+      this.themes?.update(time,surfaceSettings,camera,this.qualityProfile,poses)
       this.aftermath?.update(this,time,surfaceSettings,poses,camera)
       this.weather.update(time,{...blendedSettings,industrial:this.map==='storm'&&style==='road'},camera)
       if(this.map==='lab')this.lab?.update(time,this.flash,this.qualityProfile?.shadows!==false,poses)
@@ -384,7 +395,7 @@ export class Environment {
     if(this.map!=='coastal'||!this.root.visible||!bay?.pools.visible)return null
     return [bay.rocks,bay.decor,bay.vegetationRoot]
   }
-  get revision(){return this.state.revision+this.liveRevision}
+  get revision(){return this.state.revision+this.liveRevision+this.blight.revision}
   // The grid hides terrain and weather geometry, not the air moving unit FX.
   // Only the terrain view accepts local blast events. Switching resets them.
   windAt(x,z,time=this.time){return this.wind.sample(time,[x,z])}
@@ -416,8 +427,8 @@ export class Environment {
   requiresDepth(){return this.root.visible&&Boolean(this.weather?.root.visible&&this.weather.volume.mesh.visible)}
   withOpaqueScene(draw){if(!this.weather)return draw();const visible=this.weather.root.visible;this.weather.root.visible=false;try{return draw()}finally{this.weather.root.visible=visible}}
   setDepth(texture,width,height){this.weather?.setDepth(texture,width,height)}
-  async prewarmPipelines(renderer,camera,scene,fieldTarget){
-    if(!renderer||!camera||!this.root)return
+  async prewarmPipelines({compile,uploadTexture}){
+    if(!this.root)return
     const weatherVol=this.weather?.volume?.mesh
     const prevVolVis=weatherVol?weatherVol.visible:false
     const prevWeatherVis=this.weather?this.weather.root.visible:false
@@ -430,7 +441,7 @@ export class Environment {
     const emblemTex=getRacialEmblemTexture()
     if(emblemTex){
       uploadedTex.add(emblemTex)
-      safeInitTexture(renderer,emblemTex)
+      uploadTexture(emblemTex)
     }
     const uploadMaterialTextures=mat=>{
       if(!mat)return
@@ -438,7 +449,7 @@ export class Environment {
         const tex=mat[k]
         if(tex?.isTexture&&!uploadedTex.has(tex)){
           uploadedTex.add(tex)
-          safeInitTexture(renderer,tex)
+          uploadTexture(tex)
         }
       }
     }
@@ -509,23 +520,23 @@ export class Environment {
       if(activeThemeRoot){
         collectReps(activeThemeRoot,false,true)
       }
-      await safeCompile(renderer,this.root,camera,scene,fieldTarget)
+      await compile(this.root)
       const decor=this.themes?.active?.decor
       if(decor?.buildPrewarmGroup){
         decorHolder=decor.buildPrewarmGroup()
         if(decorHolder.children.length>0){
           collectReps(decorHolder,true)
-          await safeCompile(renderer,decorHolder,camera,scene,fieldTarget)
+          await compile(decorHolder)
         }
       }
       if(this.liveCreep?.buildPrewarmMesh){
         // Bake & upload deterministic vascular rosette atlases behind the loading screen so first
         // Zerg creep reveal never triggers a ~350 ms synchronous CPU bake + 132 KB shader compile.
         this.liveCreep.ensureRosette?.()
-        if(this.liveCreep.rosetteTexture)safeInitTexture(renderer,this.liveCreep.rosetteTexture)
-        if(this.liveCreep.rosetteFlowTexture)safeInitTexture(renderer,this.liveCreep.rosetteFlowTexture)
+        if(this.liveCreep.rosetteTexture)uploadTexture(this.liveCreep.rosetteTexture)
+        if(this.liveCreep.rosetteFlowTexture)uploadTexture(this.liveCreep.rosetteFlowTexture)
         creepPrewarmMesh=this.liveCreep.buildPrewarmMesh()
-        await safeCompile(renderer,creepPrewarmMesh,camera,scene,fieldTarget)
+        await compile(creepPrewarmMesh)
       }
     }finally{
       for(const n of savedWeatherVis)n.visible=false
@@ -540,7 +551,7 @@ export class Environment {
       this.root.visible=prevRootVis
     }
   }
-  reset(){this.weatherBlend.reset();this.matchConditions=undefined;this.matchSnow=undefined;this.snowpack.reset();this.puddles.reset();this.wind.reset();this.weather?.reset();this.terrain?.reset();this.coastal?.reset();this.storm?.reset();this.creep?.reset();this.liveCreep.reset();this.liveCreepVisible=true;this.lastFrame=null;this.time=0}
+  reset(){this.weatherBlend.reset();this.matchConditions=undefined;this.matchSnow=undefined;this.snowpack.reset();this.puddles.reset();this.wind.reset();this.weather?.reset();this.terrain?.reset();this.coastal?.reset();this.storm?.reset();this.creep?.reset();this.liveCreep.reset();this.blight.reset();this.liveCreepVisible=true;this.lastFrame=null;this.time=0}
   frameSettings(){
     const s=this.state.snapshot()
     const blend=this.weatherBlend.update(this.time,s,this.matchConditions)
@@ -564,6 +575,7 @@ export class Environment {
       map:this.map,time:this.time,windEvents:this.wind.events.length,snowTracks:this.surface?.snow?.state.marks.length??0,
       standingWater:this.puddles.level,industrialMarks:this.storm?.ground?.marks?.count,
       aftermath:this.aftermath?.items.length??0,
+      blight:{tiles:this.blight.tiles.size,revision:this.blight.mask?.revision},
       weather:this.weather?.stats(),vegetation:hasRelief(this.map)?this.storm?.stats():this.vegetation?.stats(),
       creep:this.creep?.diagnostics()??{active:false,lazy:true},liveCreep:this.liveCreep.hasServerData,liveCreepVisible:this.liveCreepVisible,sc2CreepCapable:this.isSc2Match,
       coastal:this.map==='coastal'?this.coastal?.stats():undefined,
@@ -574,6 +586,7 @@ export class Environment {
   dispose(){
     if(this.disposed)return;this.disposed=true
     this.aftermath?.dispose()
+    this.blight.dispose()
     this.themes?.dispose()
     this.lab?.dispose()
     this.storm?.dispose();this.terrain?.dispose();this.coastal?.dispose();this.localWeather?.dispose();this.vegetation?.dispose();this.creep?.dispose();this.liveCreep.dispose();this.sharedCoastalMaps?.dispose();this.root.removeFromParent()

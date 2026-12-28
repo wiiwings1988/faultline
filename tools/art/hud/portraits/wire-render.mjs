@@ -42,14 +42,14 @@ function rasterize(scene,{turn=0,tilt=0,roll=0,span=77,accent},n){
       bounds.expandByPoint(v)
       vertices.push({v,norm})
     }
-    meshes.push({vertices,indices:o.geometry.index.array,accent:accent?.(o),cut:o.userData.wireCut})
+    meshes.push({vertices,indices:o.geometry.index.array,accent:accent?.(o),cut:o.userData.wireCut,sample:o.userData.wireSample})
   })
   const center=bounds.getCenter(new Vector3()),dim=bounds.getSize(new Vector3())
   // Leave space for the one-pixel condition glow added by the HUD.
   const scale=n/96*span/Math.max(dim.x,dim.y)
   const z=new Float32Array(n*n).fill(-Infinity),nx=new Float32Array(n*n),ny=new Float32Array(n*n),nz=new Float32Array(n*n)
   const highlights=new Float32Array(n*n)
-  for(const {vertices,indices,accent,cut} of meshes){
+  for(const {vertices,indices,accent,cut,sample} of meshes){
     for(const {v} of vertices){
       v.sub(center).multiplyScalar(scale)
       v.x=n/2+v.x-.5
@@ -68,11 +68,13 @@ function rasterize(scene,{turn=0,tilt=0,roll=0,span=77,accent},n){
         const id=y*n+x,depth=h*a.z+j*b.z+k*c.z
         if(depth<=z[id])continue
         if(cut && cut(i,h,j,k))continue
+        const ink=sample?sample(i,h,j,k):0
+        if(ink===undefined)continue
         z[id]=depth
         nx[id]=s.x*h+t.x*j+u.x*k
         ny[id]=s.y*h+t.y*j+u.y*k
         nz[id]=s.z*h+t.z*j+u.z*k
-        highlights[id]=accent ? accent(indices[i],x*96/n,y*96/n,nx[id],ny[id],nz[id]) : 0
+        highlights[id]=ink+(accent ? accent(indices[i],x*96/n,y*96/n,nx[id],ny[id],nz[id]) : 0)
       }
     }
   }

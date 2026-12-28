@@ -17,6 +17,18 @@ export type CliffJump = {start: Pos, end: Pos}
 
 /** Acyclic structural view of World consumed by sc2-data runtime modules. */
 export interface Sc2WorldHost<TActor = unknown> {
+  readonly rules?: 'starcraft' | 'warcraft'
+  readonly heroes?: {
+    attackBonus(actor:TActor):number
+    armorBonus(actor:TActor):number
+    onHit(attacker:TActor, target:TActor, damage:number, attackType?:string, melee?:boolean):void
+    attackRate(actor:TActor):number
+    disarmed(actor:TActor):boolean
+    magicAllowed?(actor:TActor):boolean
+    absorbSpell?(actor:TActor,damage:number):number
+    ethereal?(actor:TActor):boolean
+    hasWcArmorDebuff?(actor:TActor):boolean
+  }
   readonly tick: number
   rosterFor(team: number): RosterMode
   readonly marauderKit: MarauderKit
@@ -43,6 +55,9 @@ export interface Sc2WorldHost<TActor = unknown> {
     radius?: number,
     weaponEffect?: string,
     pod?: PodCue,
+    travelSeconds?: number,
+    weaponSlot?: 1|2,
+    wcContact?: FX['wcContact'],
   ): void
 }
 
@@ -135,7 +150,9 @@ export class Sc2ActorRuntimeState {
   // Cached aggregated CBehaviorBuff modifiers for the current tick
   moveSpeedMultiplier = 1
   moveSpeedBonus = 0
-  attackSpeedMultiplier = 1
+  private behaviorAttackRate = 1
+  factionAttackRate = 1
+  get attackSpeedMultiplier() { return this.behaviorAttackRate * this.factionAttackRate }
   lifeArmorBonus = 0
 
   constructor(unit: Sc2UnitData, roster: RosterMode = 'sc2', kit: MarauderKit = '04A') {
@@ -261,7 +278,7 @@ export class Sc2ActorRuntimeState {
     }
     this.moveSpeedMultiplier = moveMult
     this.moveSpeedBonus = moveAdd
-    this.attackSpeedMultiplier = atkMult
+    this.behaviorAttackRate = atkMult
     this.lifeArmorBonus = armorAdd
   }
 

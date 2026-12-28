@@ -4,6 +4,7 @@ import {HZ, installLocalRegion, type FX} from '../domain/shared.ts'
 import {makeLocalRegion, makeCampaignRegion} from '../domain/field-layout.ts'
 import {SC2_CAMPAIGN_SCRIPTS} from '../domain/sc2-campaign/catalog.ts'
 import {Sc2CampaignDriver} from '../domain/sc2-campaign/runtime.ts'
+import {Wc3UgcDriver} from '../domain/wc3-ugc/driver.ts'
 import type {Reply} from '../application/contracts.ts'
 import type {MatchRequest} from './match.ts'
 import {FrontierEconomy} from '../domain/frontier-economy.ts'
@@ -74,24 +75,33 @@ class MatchClock {
           if (!r.layout) throw Error('缺少本地地图数据')
           installLocalRegion(makeLocalRegion(r.layout))
         }
-        // A local duel can now carry seats solely to distinguish the two rosters.
-        // Keep the original duel economy and spawn layout in that case.
-        const localDuel = r.seats?.length === 2 &&
-          r.seats.some(s => s.team === 0 && s.kind === 'human') &&
-          r.seats.some(s => s.team === 1 && s.kind === 'ai')
-        this.sim = new Sim(
-          r.scenario,
-          r.map,
-          r.rosterMode ?? 'custom',
-          r.playerRace ?? 'terran',
-          r.aiRace ?? 'terran',
-          r.aiProfile ?? 'full',
-          undefined,
-          r.seats,
-          'dynamic',
-          r.manual ? undefined : crypto.getRandomValues(new Uint32Array(1))[0],
-          localDuel,
-        )
+        const wc3Ugc = r.map === 'local' && r.layout?.crosscraft?.mode === 'ugc_scripted'
+          ? r.layout.crosscraft.ugc
+          : undefined
+        if (wc3Ugc) {
+          const seed = r.manual ? 0x5eed1234 : crypto.getRandomValues(new Uint32Array(1))[0]
+          const driver = new Wc3UgcDriver(wc3Ugc, seed)
+          this.sim = new Sim('sc2', 'local', 'sc2', r.playerRace ?? 'wc_human', 'wc_orc', 'none', driver, undefined, 'dynamic', seed)
+        } else {
+          // A local duel can now carry seats solely to distinguish the two rosters.
+          // Keep the original duel economy and spawn layout in that case.
+          const localDuel = r.seats?.length === 2 &&
+            r.seats.some(s => s.team === 0 && s.kind === 'human') &&
+            r.seats.some(s => s.team === 1 && s.kind === 'ai')
+          this.sim = new Sim(
+            r.scenario,
+            r.map,
+            r.rosterMode ?? 'custom',
+            r.playerRace ?? 'terran',
+            r.aiRace ?? 'terran',
+            r.aiProfile ?? 'full',
+            undefined,
+            r.seats,
+            'dynamic',
+            r.manual ? undefined : crypto.getRandomValues(new Uint32Array(1))[0],
+            localDuel,
+          )
+        }
       }
       this.plan = new ProductionPlan()
       this.advance(0)
@@ -328,8 +338,10 @@ class MenuDefenseClock {
   receive(request: MenuDefenseRequest) {
     try {
       if (request.type === 'menu-defense-start') {
-        this.model = new MenuDefenseSimulation(0)
-        this.paused = false
+        // Publish the mining base immediately. Only the first visible
+        // battlefield frame may release the clock and begin deployment.
+        this.model = new MenuDefenseSimulation(0, request.attackFaction)
+        this.paused = true
         this.fraction = 0
         this.last = performance.now()
         this.publish()

@@ -130,10 +130,16 @@ try {
     page.setDefaultTimeout(10000)
     await monitor()
     await page.goto(pathToFileURL(html).href)
+    await page.locator('[data-action="start"]').waitFor({state:'visible'})
+    const gate = page.locator('[data-boot-gate="locked"] .home-boot-gate')
+    if (await gate.isVisible()) {
+      await page.keyboard.press('Enter')
+      await page.locator('.home-boot-gate').waitFor({state:'detached'})
+    }
     await page.locator('[data-action="start"]').click()
     assert.equal(await page.evaluate(() => 'trainingProbe' in window),false)
     await page.waitForFunction(() => {
-      const time = document.querySelector('#hud-time').innerText
+      const time = document.querySelector('#hud-time')?.innerText ?? ''
       return /^\d\d:\d\d$/.test(time) && time!=='00:00'
     })
     return {chromium:browser.version(),clock:await page.locator('#hud-time').innerText(),...await battlefield('live')}

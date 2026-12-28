@@ -77,7 +77,7 @@ export class HangarView {
     this.turn=this.yaw=0
     this.root.classList.toggle('vs-fullview',this.expanded)
     this.root.classList.toggle('vs-classic-mode',kind==='classic')
-    this.root.querySelectorAll<HTMLElement>('.shell-header,.vs-unit-dock,.vs-instruments').forEach(el=>{
+    this.root.querySelectorAll<HTMLElement>('.shell-header,.vs-unit-dock,.vs-race-switch,.vs-instruments').forEach(el=>{
       el.inert=this.expanded
     })
     this.tip.hidden=!this.expanded

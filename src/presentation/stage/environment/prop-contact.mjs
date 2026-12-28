@@ -5,9 +5,11 @@ import * as T from 'three'
 // Moving heads, canopy leaves and raised crossbars must not cast a second
 // full silhouette. Ordinary shadows still come from the directional light.
 const side=32
-function soleSamples(assets,id){
-  const model=assets.copy(id)
-  const {size,center}=assets.extent(id)
+function soleSamples(assets,id,authored){
+  const model=authored??assets.copy(id)
+  const box=authored?new T.Box3().setFromObject(model):null
+  const {size,center}=box?{size:box.getSize(new T.Vector3()),center:box.getCenter(new T.Vector3())}:assets.extent(id)
+  if(!size.x||!size.z)return {samples:[],span:0}
   const rise=Math.min(15,Math.max(1.7,.19*size.y))
   const points=new Uint8Array(side*side)
   const a=new T.Vector3(),b=new T.Vector3(),c=new T.Vector3()
@@ -43,25 +45,25 @@ function soleSamples(assets,id){
   })
   const samples=[]
   for(let i=0;i<points.length;i++)if(points[i]){
-    samples.push([((i%side+.5)/side-.5)*size.x,((Math.floor(i/side)+.5)/side-.5)*size.z,points[i]])
+    samples.push([((i%side+.5)/side-.5)*size.x+(box?center.x:0),((Math.floor(i/side)+.5)/side-.5)*size.z+(box?center.z:0),points[i]])
   }
   return {samples,span:Math.max(size.x,size.z)}
 }
 
 // One world-space contact map, up to 2048², sampled below the rain and
 // snow layers. R holds fixed props, G keeps the vegetation toggle reversible.
-export function propContact(assets,size,root,decor){
+export function propContact(assets,size,root,decor,authored){
   const pitch=Math.max(3,Math.ceil(Math.max(size.width,size.height)/2048))
   const width=Math.ceil(size.width/pitch),height=Math.ceil(size.height/pitch)
   const data=new Uint8Array(width*height*2),cache=new Map()
-  function add(id,x,z,k,yaw,plant){
-    if(!id||!/^D/.test(id)||/^D(12|13|17|18|19|23|24|27)-/.test(id))return
-    if(!cache.has(id))cache.set(id,soleSamples(assets,id))
+  function add(id,x,z,k,yaw,plant,kz=k,mesh){
+    if(!mesh&&(!id||!/^D/.test(id)||/^D(12|13|17|18|19|23|24|27)-/.test(id)))return
+    if(!cache.has(id))cache.set(id,soleSamples(assets,id,mesh))
     const {samples,span}=cache.get(id)
-    const c=k*Math.cos(yaw),s=k*Math.sin(yaw),channel=plant?1:0
+    const c=Math.cos(yaw),s=Math.sin(yaw),channel=plant?1:0
     const spread=T.MathUtils.clamp(span*k*.098,3.8,14)/pitch
     for(const [u,v,value] of samples){
-      const X=(x+c*u+s*v)/pitch-.5,Z=(z-s*u+c*v)/pitch-.5
+      const X=(x+c*k*u+s*kz*v)/pitch-.5,Z=(z-s*k*u+c*kz*v)/pitch-.5
       const l=Math.max(0,Math.ceil(X-spread)),r=Math.min(width-1,X+spread)
       const t=Math.max(0,Math.ceil(Z-spread)),b=Math.min(height-1,Z+spread)
       for(let j=t;j<=b;j++)for(let i=l;i<=r;i++){
@@ -76,6 +78,10 @@ export function propContact(assets,size,root,decor){
     for(const p of decor.items)if(!p.wall&&!p.crossing)add(p.id,p.x,p.z,p.k,p.yaw,p.plant)
   }else{
     for(const p of root.children)add(p.userData.id,p.position.x,p.position.z,p.scale.x,p.rotation.y,p.userData.plant)
+  }
+  if(authored)for(const {label,items,model,floating,plant} of authored.values()){
+    if(floating)continue
+    for(const p of items)add(label,p.x,p.y,p.scaleX,p.angle,plant,p.scaleY,model)
   }
   const map=new T.DataTexture(data,width,height,T.RGFormat)
   map.minFilter=map.magFilter=T.LinearFilter

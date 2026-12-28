@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {LightScheduler} from './light-scheduler.mjs'
 import {PointLightNode} from 'three/webgpu'
 import {If} from 'three/tsl'
 
@@ -83,6 +84,22 @@ export class BattlefieldLightPool {
   #lights = []
   #slots = []
   #frameCursor = 0
+  #buildings = new LightScheduler()
+  #available = []
+  #enabled = false
+
+  get enabled(){ return this.#enabled }
+  configure(enabled,tier){
+    if(this.#enabled!==enabled)this.#buildings.reset()
+    this.#enabled=enabled
+    this.#buildings.setTier(tier)
+  }
+  near(x,y,z,r){return this.#buildings.inView(x,y,z,r)}
+  setView(bounds){this.#buildings.setView(bounds)}
+  offer(x,y,z,color,intensity,radius,group,key){
+    if(this.#enabled)this.#buildings.offer(x,y,z,color,intensity,radius,group,key)
+  }
+  buildingStats(){return {enabled:this.#enabled,...this.#buildings.stats()}}
 
   constructor(scene) {
     installPointLightZeroGuard()
@@ -216,9 +233,19 @@ export class BattlefieldLightPool {
       light.distance = s.radius * (0.88 + 0.18 * Math.min(1, u * 3))
       light.intensity = s.peak * attack * Math.min(1.15, spike + body) * jitter
     }
+    // Preserve all shots, spells and one-frame beams. A frame-only slot
+    // already cleared its active flag above but still has nonzero intensity.
+    if (this.#enabled) {
+      const free = this.#available
+      free.length = 0
+      for (const light of this.#lights) if (light.intensity === 0) free.push(light)
+      this.#buildings.update(time,free)
+    }
   }
 
   reset() {
+    this.#available.length = 0
+    this.#buildings.reset()
     this.#frameCursor = 0
     for (let i = 0; i < POOL_SIZE; i++) {
       this.#slots[i].active = false

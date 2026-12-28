@@ -1,10 +1,10 @@
 import type {MatchmakingProposalState, RoomSeatRole, RoomSeatView, RoomStateSnapshot, SyncMode} from '../../../../application/contracts.ts'
-import type {AiProfile, RosterMode} from '../../../../domain/shared.ts'
-import {getCatalogMaps, isMapReadyLocal} from '../../../maps/map-library.ts'
+import type {AiProfile, MatchRules, RosterMode} from '../../../../domain/shared.ts'
+import {getCatalogMapById, getMapDomain, getMapTrack, type MapDomain, type MapTrack} from '../../../maps/map-library.ts'
 import type {LocalMapSummary, RaceId} from '../../types.ts'
 import {
   BRAINS,
-  RACE_TITLE,
+  RACES, RACE_TITLE, hasCrosscraftPacks, RULES, RULE_TITLE, RULE_DESC,
   ROSTER_HINT,
   ROSTER_TITLE,
   SIDES,
@@ -23,6 +23,7 @@ export type CreateRoomDraft = {
   localMap?: LocalMapSummary
   rosterMode: RosterMode
   race: RaceId
+  rules: MatchRules
   syncMode: SyncMode
   fillCpu: boolean
   isPrivate: boolean
@@ -30,7 +31,7 @@ export type CreateRoomDraft = {
 }
 
 export type CreateRoomCallbacks = {
-  onOpenMapVault: () => void
+  onOpenMapVault: (opts?: {domain?: MapDomain; track?: MapTrack}) => void
   onImportLocalMap: () => void
   onConfirm: (draft: CreateRoomDraft) => void
   onCancel?: () => void
@@ -76,6 +77,7 @@ export class CreateRoomDialog {
   private readonly mapWarnEl: HTMLElement
   private readonly submitBtn: HTMLButtonElement
   private readonly sizeBtns = new Map<1 | 2 | 3 | 4, HTMLButtonElement>()
+  private readonly rulesBtns = new Map<MatchRules, HTMLButtonElement>()
   private readonly raceBtns = new Map<RaceId, HTMLButtonElement>()
   private readonly rosterBtns = new Map<RosterMode, HTMLButtonElement>()
   private readonly syncBtns = new Map<SyncMode, HTMLButtonElement>()
@@ -88,6 +90,7 @@ export class CreateRoomDialog {
     selectedMap: 'storm',
     rosterMode: 'custom',
     race: 'terran',
+    rules: 'starcraft',
     syncMode: 'state',
     fillCpu: false,
     isPrivate: false,
@@ -137,21 +140,31 @@ export class CreateRoomDialog {
     mapInfo.append(this.mapNameEl, this.mapMetaEl, this.mapWarnEl)
 
     const mapBtns = el('div', 'mp-draft-map-btns')
-    const vaultBtn = mkBtn('地图库', 'v19-btn amber mp-sm-btn')
-    vaultBtn.onclick = () => this.cb.onOpenMapVault()
-    const importBtn = mkBtn('导入本地', 'v19-btn mp-sm-btn')
-    importBtn.onclick = () => this.cb.onImportLocalMap()
-    const autoBtn = mkBtn('自动匹配', 'v19-btn mp-sm-btn', '按当前规模自动匹配出生点足够的内置地图')
-    autoBtn.onclick = () => this.autoMatchMap()
-    mapBtns.append(vaultBtn, importBtn, autoBtn)
+    const switchBtn = mkBtn('切换地图', 'v19-btn amber mp-sm-btn', '打开战略地图档案库选择星际或魔兽地图')
+    switchBtn.onclick = () => this.cb.onOpenMapVault()
+    mapBtns.append(switchBtn)
     mapBox.append(mapInfo, mapBtns)
     mapRow.append(mapBox)
 
     // Race
+    const rulesRow = el('div', 'mp-form-row')
+    rulesRow.append(el('span', 'mp-form-label', '全场对战规则'))
+    const rulesGroup = el('div', 'mp-btn-group')
+    for (const rule of RULES) {
+      const button = mkBtn(RULE_TITLE[rule] + ' · ' + RULE_DESC[rule], 'v19-btn mp-seg-btn')
+      button.onclick = () => {
+        this.draft.rules = rule
+        this.syncUI()
+      }
+      this.rulesBtns.set(rule, button)
+      rulesGroup.append(button)
+    }
+    rulesRow.append(rulesGroup)
+
     const raceRow = el('div', 'mp-form-row')
     raceRow.append(el('span', 'mp-form-label', '我的出战种族'))
     const raceGrp = el('div', 'mp-btn-group')
-    for (const r of ['terran', 'zerg', 'protoss'] as const) {
+    for (const r of RACES) {
       const b = mkBtn(RACE_TITLE[r], 'v19-btn mp-seg-btn')
       b.prepend(raceBadge(r))
       b.onclick = () => {
@@ -228,7 +241,7 @@ export class CreateRoomDialog {
     this.pwInput.oninput = () => { this.draft.password = this.pwInput.value }
     pwRow.append(this.pwInput)
 
-    shell.content.append(nameRow, sizeRow, mapRow, raceRow, this.rosterSec, syncRow, optsRow, pwRow)
+    shell.content.append(nameRow, sizeRow, mapRow, ...(hasCrosscraftPacks ? [rulesRow] : []), raceRow, this.rosterSec, syncRow, optsRow, pwRow)
 
     const cancelBtn = mkBtn('取消', 'v19-btn')
     cancelBtn.onclick = () => { this.close(); this.cb.onCancel?.() }
@@ -257,6 +270,7 @@ export class CreateRoomDialog {
       localMap: init.localMap,
       rosterMode: init.rosterMode,
       race: init.playerRace,
+      rules: init.localMap?.region.crosscraft?.source === 'warcraft' && startMap === 'local' ? 'warcraft' : 'starcraft',
       syncMode: 'state',
       fillCpu: false,
       isPrivate: false,
@@ -282,19 +296,6 @@ export class CreateRoomDialog {
     this.closeFn()
   }
 
-  private autoMatchMap(): void {
-    const needed = this.draft.teamSize * 2
-    const candidate = getCatalogMaps().find(e => e.officialMapId && e.starts >= needed && isMapReadyLocal(e))
-      ?? getCatalogMaps().find(e => !e.isObserver && e.starts >= needed && isMapReadyLocal(e))
-    if (!candidate) return
-    if (candidate.officialMapId) {
-      this.draft.selectedMap = candidate.officialMapId
-      this.syncUI()
-    } else {
-      this.cb.onOpenMapVault()
-    }
-  }
-
   private ensureMapCompatibleHint(): void {
     // Only refresh warning state; never silently override user's picked map
     const ref = resolveMapRef(this.draft.selectedMap, this.draft.localMap)
@@ -302,7 +303,7 @@ export class CreateRoomDialog {
     const lacking = ref.starts < needed
     this.mapWarnEl.hidden = !lacking
     if (lacking) {
-      this.mapWarnEl.textContent = `出生点不足：需要至少 ${needed} 点（当前 ${ref.starts} 点），请换图或点「自动匹配」`
+      this.mapWarnEl.textContent = `出生点不足：需要至少 ${needed} 点（当前 ${ref.starts} 点），请点「切换地图」选择`
     }
   }
 
@@ -311,6 +312,10 @@ export class CreateRoomDialog {
       const sel = this.draft.teamSize === sz
       b.classList.toggle('amber', sel)
       b.setAttribute('aria-pressed', String(sel))
+    }
+    for (const [rule, button] of this.rulesBtns) {
+      button.classList.toggle('amber', rule === this.draft.rules)
+      button.setAttribute('aria-pressed', String(rule === this.draft.rules))
     }
     for (const [r, b] of this.raceBtns) {
       const sel = this.draft.race === r
@@ -336,7 +341,12 @@ export class CreateRoomDialog {
     const needed = this.draft.teamSize * 2
     const lacking = ref.starts < needed
     this.mapNameEl.textContent = plainMapTitle(ref.title)
-    this.mapMetaEl.textContent = `${ref.starts} 个出生点 · ${ref.mapId === 'local' ? '自定义/地图库地图' : '内置战场'}`
+    const cat = this.draft.selectedMap === 'local' && this.draft.localMap?.catalogId
+      ? getCatalogMapById(this.draft.localMap.catalogId)
+      : getCatalogMapById(this.draft.selectedMap)
+    const isWcMap = cat ? getMapDomain(cat) === 'warcraft' : this.draft.localMap?.region.crosscraft?.source === 'warcraft'
+    const isUgcMap = cat ? getMapTrack(cat) === 'ugc' : this.draft.selectedMap === 'local'
+    this.mapMetaEl.textContent = `${ref.starts} 个出生点 · ${isWcMap ? '魔兽地图' : '星际地图'} · ${isUgcMap ? '用户 UGC' : '对战赛事'}`
     this.mapWarnEl.hidden = !lacking
     if (lacking) {
       this.mapWarnEl.textContent = `出生点不足：${this.draft.teamSize}V${this.draft.teamSize} 需要 ${needed} 点，当前仅 ${ref.starts} 点`
@@ -598,6 +608,7 @@ export class SeatEditorDialog {
       sec.append(el('span', 'mp-form-label', label))
       const grp = el('div', 'mp-btn-group')
       for (const k of Object.keys(map) as T[]) {
+        if (badges && !hasCrosscraftPacks && k.startsWith('wc_')) continue
         const b = mkBtn(map[k]!, 'v19-btn mp-seg-btn' + (k === selected ? ' amber' : ''))
         if (badges) b.prepend(raceBadge(k as RaceId | 'random'))
         b.onclick = () => {

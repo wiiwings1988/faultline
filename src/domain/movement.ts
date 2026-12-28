@@ -1,5 +1,5 @@
 import { detAtan2, detCos, detSin } from '../units/det-math.ts'
-import { D, HZ, mapSize, type Kind, type Pos } from './shared.ts'
+import { D, HZ, movingRadius, mapSize, type Kind, type Pos } from './shared.ts'
 import { SC2_TERRAN_STATS, isSc2Kind } from '../units/sc2-terran.ts'
 import { clearOf, distance, type Disk } from './path.ts'
 import {
@@ -10,7 +10,7 @@ import type { Actor } from './actor.ts'
 
 const MOVE_RADIUS = 10
 const ARRIVAL_SLACK = 64 // One grid square, for congested formation destinations only.
-const spacing = (a:Pick<Actor,'kind'|'team'>,b:Actor) => (D[a.kind].r + D[b.kind].r) * (a.team === b.team ? .93 : 1)
+const spacing = (a:Pick<Actor,'kind'|'team'> & {uprooted?:boolean},b:Actor) => (movingRadius(a) + movingRadius(b)) * (a.team === b.team ? .93 : 1)
 export const clamp = (n: number, max: number) => Math.max(16, Math.min(n, max - 16))
 
 export class Movement {
@@ -45,7 +45,7 @@ export class Movement {
     const isColossus = kind === 'sc2_colossus'
     const occupied = this.world.actors
       .filter(e => {
-        if (!e.mobile || e.hp <= 0 || isFlyingReaper(e) || e.flying || e.burrowed || e.garrisonId !== undefined) return false
+        if (!e.mobile || e.hp <= 0 || isFlyingReaper(e) || e.flying || e.burrowed || e.garrisonId !== undefined || e.harvester?.inEntangledMine) return false
         if (isLarva) return e.kind === 'sc2_larva'
         if (e.kind === 'sc2_larva') return false
         if (isColossus) return e.kind === 'sc2_colossus'
@@ -53,7 +53,8 @@ export class Movement {
         return true
       })
       .map(e=>({x:e.x,y:e.y,r:spacing({kind,team},e)}))
-    return clearOf(p,p,occupied) ? p : this.slot(p.x,p.y,[],occupied,obsClear)
+    return clearOf(p,p,occupied) && this.world.nav.clear(p,p,[],Math.max(16,obsClear-2))
+      ? p : this.slot(p.x,p.y,[],occupied,obsClear)
   }
 
   /** Pick the nearest open ground slot around a building rally flag so newly trained soldiers
@@ -63,7 +64,7 @@ export class Movement {
     const isColossus = kind === 'sc2_colossus'
     const occupied = this.world.actors
       .filter(e => {
-        if (!e.mobile || e.hp <= 0 || e.flying || isFlyingReaper(e) || e.burrowed || e.garrisonId !== undefined) return false
+        if (!e.mobile || e.hp <= 0 || e.flying || isFlyingReaper(e) || e.burrowed || e.garrisonId !== undefined || e.harvester?.inEntangledMine) return false
         if (e.kind === 'sc2_larva') return false
         if (isColossus) return e.kind === 'sc2_colossus'
         if (e.kind === 'sc2_colossus') return false
@@ -110,7 +111,7 @@ export class Movement {
   private standing(e: Actor): Disk[] {
     const disks: Disk[] = []
     for (const other of this.world.actors) {
-      if (other === e || !other.mobile || other.hp <= 0 || other.flying || other.burrowed || other.sc2Data?.cliffJump || other.garrisonId !== undefined) continue
+      if (other === e || !other.mobile || other.hp <= 0 || other.flying || other.burrowed || other.sc2Data?.cliffJump || other.garrisonId !== undefined || other.harvester?.inEntangledMine) continue
       if (!groundUnitsCollide(e, other)) continue
       const action = other.order?.action
       const working = !other.moving && (other.focus !== undefined || other.healingTarget !== undefined || action === 'build' || action === 'repair')
@@ -220,12 +221,13 @@ export class Movement {
 
   separate(): void {
     // Run SC2 SeparationRadius + PushPriority soft crowd pushing for data-driven units first
-    this.world.sc2Data.stepCrowdSeparation()
+    const hard = this.world.rules === 'warcraft'
+    if (!hard) this.world.sc2Data.stepCrowdSeparation()
 
-    const units = this.world.actors.filter(
-      e => !e.sc2Data && e.mobile && !e.flying && e.garrisonId === undefined && !e.burrowed,
+    const units = this.world.rules === 'starcraft' ? [] : this.world.actors.filter(
+      e => (hard || !e.sc2Data) && !e.sc2Data?.cliffJump && e.mobile && !e.flying && e.garrisonId === undefined && !e.burrowed && !e.harvester?.inEntangledMine,
     )
-    if (units.length <= 1) return
+    if (!this.world.rules && units.length <= 1) return
     // Crowds can squeeze a moving unit between two neighbours and a wall.
     // Split corrections between walkers, never translate a stationary unit,
     // and never push a front walker forward along its own movement direction.
@@ -235,11 +237,11 @@ export class Movement {
         const a=units[i]
         for (let j=0;j<i;j++) {
           const b=units[j]
-          if (a.sc2Data || b.sc2Data) continue
+          if (!hard && (a.sc2Data || b.sc2Data)) continue
           if (!a.moving && !b.moving) continue
           if (!groundUnitsCollide(a, b)) continue
           const dx = a.x-b.x, dy = a.y-b.y, dd = dx*dx+dy*dy
-          const limit = spacing(a,b)
+          const limit = hard ? movingRadius(a) + movingRadius(b) : spacing(a,b)
           if (dd >= limit*limit) continue
           contact = true
           const d = Math.sqrt(dd)
