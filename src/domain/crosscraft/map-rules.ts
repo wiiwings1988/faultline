@@ -114,11 +114,15 @@ export function crosscraftMapPlan(
     return resource
   }
 
+  const mapRocks = region?.vents.length
+    ? layout.rocks.filter(rk => !region.vents.some(v => distanceSq(v, rk) < 16 ** 2))
+    : layout.rocks
+
   function walkable(p: Pos, radius: number): boolean {
     if (p.x < radius || p.y < radius || p.x > width - radius || p.y > height - radius) return false
     if (region && !region.walkable(p, radius)) return false
     if (map === 'coastal' && !coastalWalkable(p, radius)) return false
-    return !layout.rocks.some(q => distanceSq(p, q) < (radius + q.r) ** 2)
+    return !mapRocks.some(q => distanceSq(p, q) < (radius + q.r) ** 2)
   }
 
   function buildable(p: Pos, radius: number): boolean {
@@ -269,22 +273,23 @@ export function crosscraftMapPlan(
       placeWarcraftGoldMineNearStart(emptyStart)
     }
 
-    // Spawn expansion Gold Mines for every non-start mineral cluster
-    for (const {group, mid} of authoredClusters) {
-      if (group.length < (original ? 5 : 3)) continue
-      if (near(mid, starts, original ? 520 : 340) || near(mid, deposits, 260)) continue
+    // Spawn expansion Gold Mines for every non-start mineral cluster and SC1 expansion geyser pocket
+    const startClear = original ? 680 : 340
+    const depositClear = original ? 360 : 260
+    const placeExpansionGoldMine = (mid: Pos, groupLen: number) => {
+      if (near(mid, starts, startClear) || near(mid, deposits, depositClear)) return
 
       // Fairness invariant: opposing center clusters straddling the midpoint merge to exact mapMiddle
-      if (group.length >= 4 && distanceSq(mid, mapMiddle) <= 64 ** 2) {
+      if (groupLen >= 4 && distanceSq(mid, mapMiddle) <= 64 ** 2) {
         if (!near(mapMiddle, deposits, 140) && buildable(mapMiddle, 44)) {
           addResource(mapMiddle, 'goldMine', mineStock, 44, {converted: true})
-          continue
+          return
         }
       }
 
       if (buildable(mid, 48) && !near(mid, starts, 276) && hasHallLandingOutsideRing(mid)) {
         addResource(mid, 'goldMine', mineStock, 44, {converted: true})
-        continue
+        return
       }
 
       let placed: Pos | undefined
@@ -300,11 +305,34 @@ export function crosscraftMapPlan(
         }
         if (placed) break
       }
+      if (!placed) {
+        for (const r of [0, 36, 72, 108]) {
+          const steps = r === 0 ? 1 : 16
+          for (let k = 0; k < steps && !placed; k++) {
+            const a = awayFromMid + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 8)
+            const q = r === 0 ? mid : {x: symRound(mid.x + r * detCos(a), halfX), y: symRound(mid.y + r * detSin(a), halfY)}
+            if (!walkable(q, 44) || near(q, starts, 276) || near(q, deposits, 180)) continue
+            if (hasHallLandingOutsideRing(q, 206, 276)) {
+              placed = q
+              tight = true
+            }
+          }
+          if (placed) break
+        }
+      }
       if (!placed && walkable(mid, 44) && !near(mid, deposits, 180)) {
         placed = mid
         tight = true
       }
       if (placed) addResource(placed, 'goldMine', mineStock, 44, {converted: true, tightSite: tight})
+    }
+
+    for (const {group, mid} of authoredClusters) {
+      if (group.length < 3) continue
+      placeExpansionGoldMine(mid, group.length)
+    }
+    for (const vent of region?.vents ?? []) {
+      placeExpansionGoldMine(vent, 3)
     }
   } else {
     // 4) StarCraft map under StarCraft rules: keep authored minerals & geysers

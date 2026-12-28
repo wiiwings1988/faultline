@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {gramophoneSite as deck} from './gramophone.mjs'
 import {tables,festival,level,campaignShelf} from './venue.mjs'
 
 // World coordinates are shared by camera movement, interactive picks and
@@ -22,6 +23,8 @@ export function createView(canvas,camera,venue,player) {
   const shelfBounds=new T.Box3().setFromCenterAndSize(
     new T.Vector3(shelf.x,shelf.y+shelf.height/2,shelf.z),
     new T.Vector3(shelf.width,shelf.height,shelf.depth))
+  const deckBounds=new T.Box3().setFromCenterAndSize(
+    new T.Vector3(deck.x,deck.height/2,deck.z),new T.Vector3(deck.width,deck.height,deck.depth))
   const point=new T.Vector3()
   let width=1,height=1,focus=null,blend=1,start,pose
   const distance=camera.userData.focusDistance=41
@@ -101,6 +104,11 @@ export function createView(canvas,camera,venue,player) {
       point.set(player.state.x,player.head,player.state.z).project(camera)
       return {x:(point.x+1)*width*.5,y:(1-point.y)*height*.5,feet,visible:Math.abs(point.x)<1&&Math.abs(point.y)<1}
     }
+    if(index==='gramophone'){
+      if(focus!==null)return null
+      point.set(deck.x,deck.height,deck.z).project(camera)
+      return {x:(point.x+1)*width*.5,y:(1-point.y)*height*.5,visible:Math.abs(point.x)<1&&Math.abs(point.y)<1}
+    }
     if(index==='bookshelf'){
       if(focus!==null)return null
       point.set(shelf.x,shelf.y+shelf.height,shelf.z).project(camera)
@@ -117,13 +125,14 @@ export function createView(canvas,camera,venue,player) {
     plane.constant=-y
     return ray.ray.intersectPlane(plane,point)&&Math.hypot(point.x-t.x,point.z-t.z)<=r
   }
-  /** @returns {{kind:'table',index:number}|{kind:'host'}|{kind:'bookshelf'}|{kind:'floor',x:number,z:number}|null} */
+  /** @returns {{kind:'table',index:number}|{kind:'host'}|{kind:'bookshelf'}|{kind:'gramophone'}|{kind:'floor',x:number,z:number}|null} */
   function hitTest(clientX,clientY) {
     const rect=canvas.getBoundingClientRect()
     if(!rect.width||!rect.height)return null
     const x=(clientX-rect.left)/rect.width*2-1,y=1-(clientY-rect.top)/rect.height*2
     if(Math.abs(x)>1||Math.abs(y)>1)return null
     ray.setFromCamera({x,y},camera)
+    if(focus===null&&ray.ray.intersectsBox(deckBounds))return {kind:'gramophone'}
     if(focus===null&&ray.ray.intersectsBox(shelfBounds))return {kind:'bookshelf'}
     if(intersects(host)||intersects(host,2.23))return {kind:'host'}
     // A gallery guest must not accidentally pick a lower-floor table.

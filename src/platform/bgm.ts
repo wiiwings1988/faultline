@@ -5,8 +5,9 @@
 //    browser site audio permission / engagement allows autoplay).
 // 3. When cold `file://` reload blocks unmuted autoplay, keeps `current` clean (never starting a
 //    dead pre-gesture node) and automatically starts via `statechange` on the very first gesture.
-import type {ChunkLoaderPort, TavernMusicPhase} from '../application/contracts.ts'
+import type {ChunkLoaderPort, TavernJukebox, TavernMusicPhase} from '../application/contracts.ts'
 import {clipToArrayBufferCopy, loadAudioClipRecord} from './pcm-cache.ts'
+import {localRecords} from './tavern-records.mjs'
 
 export type MenuWeatherId = 'clear' | 'rain' | 'snow' | 'wind' | 'sand'
 
@@ -56,21 +57,39 @@ export const MENU_BGM_TRACKS: Record<MenuWeatherId, MenuBgmInfo> = {
   },
 }
 
-// PLACEHOLDER_SC2 · Jem's Tune. The local lossless master contains the
-// auditioned intro, one loop and 100 ms of lookahead for output resampling.
+// PLACEHOLDER_SC2 · Jem's Tune. Stop at the end of the recorded section,
+// omitting the extra 100 ms of resampling lookahead in the local master.
 export const TAVERN_BGM_PACK = 'presentation/sc2/packs/bgm-tavern.js'
-const tracks = {...MENU_BGM_TRACKS, tavern: {packId: TAVERN_BGM_PACK, gain: .41}}
+// The jukebox only references music already registered in this build.
+const tracks = {
+  ...MENU_BGM_TRACKS,
+  ...localRecords,
+  tavern: {packId: TAVERN_BGM_PACK, gain: .41, title: 'Jem’s Tune', origin: '酒馆乐队'},
+  // PLACEHOLDER_WC3 · local packs may contain just one recording.
+  grove: {packId: 'presentation/sc2/packs/music-wc_nightelf.js', gain: .28, title:'月下林地', origin:'暗夜精灵'},
+  keep: {packId: 'presentation/sc2/packs/music-wc_human.js', gain: .29, title:'城堡之夜', origin:'联盟人族'},
+}
 type MenuTrackId = keyof typeof tracks
-const tavernLoopStart = 586530 / 44100
-const tavernLoopEnd = 5208964 / 44100
+const tavernIntroEnd = 586530 / 44100
+const tavernEnd = 5208964 / 44100
 
 type ActiveNode = {
   track: MenuTrackId
   src: AudioBufferSourceNode
   gain: GainNode
+  startedAt: number
+  offset: number
 }
 
-export class MenuMusic {
+export class MenuMusic implements TavernJukebox {
+  readonly records: ReadonlyArray<{id: MenuTrackId, title: string, origin: string, sleeve: string}>
+  private readonly rotation: MenuTrackId[]
+  private readonly unavailable = new Set<MenuTrackId>()
+  private hallTrack?: MenuTrackId
+  loadedRecordId?: MenuTrackId
+  private resumeAt?: number
+  recordPaused = false
+  recordError = ''
   private readonly loader: ChunkLoaderPort
   private readonly onLockChange?: (locked: boolean) => void
   private ctx?: AudioContext
@@ -83,10 +102,8 @@ export class MenuMusic {
   private startingTrack?: MenuTrackId
   private desiredTrack: MenuTrackId = 'clear'
   private fallbackWeather: MenuWeatherId = 'rain'
-  private tavernPlayed = false
   private inTavern = false
   private loading = false
-  private tavernAvailable: boolean
   private liftStartAt = 0
   private active = false
   private fullPresence = true
@@ -96,10 +113,74 @@ export class MenuMusic {
   private disposed = false
   private token = 0
 
-  constructor(loader: ChunkLoaderPort, onLockChange?: (locked: boolean) => void, tavernAvailable = true) {
+  constructor(loader: ChunkLoaderPort, onLockChange?: (locked: boolean) => void, tavernAvailable = true,
+    hasPack: (packId:string) => boolean = () => false) {
     this.loader = loader
-    this.tavernAvailable = tavernAvailable
     this.onLockChange = onLockChange
+    const available = (id:MenuTrackId) => id === 'tavern' ? tavernAvailable : hasPack(tracks[id].packId)
+    const standard: MenuTrackId[] = ['tavern','sand','grove','clear','keep','rain','wind','snow']
+    const automatic: [string,MenuTrackId[]][] = [
+      ['酒馆乐队',['tavern','rumble','dimlights','scribblin','terranupthenight','zergshotgunyou']],
+      ['公路金曲',['sweethomealabama','freebird','rawpower','suspiciousminds','americantrilogy','sand']],
+    ]
+    const expanded = Object.values(localRecords).some(r=>hasPack(r.packId))
+    const sleeves: [string,MenuTrackId[]][] = expanded ? [
+      ...automatic,
+      ['两界原声',['comradeship','bloodelftheme','grove','keep','clear','rain']],
+    ] : [['酒馆精选',standard.filter(available).slice(0,6)]]
+    this.records = sleeves.flatMap(([sleeve,ids]) => ids.filter(available)
+      .map(id => ({id, title:tracks[id].title, origin:tracks[id].origin, sleeve})))
+    // Draw once before prefetch and again on natural completion, never
+    // on a menu refresh. Manual choices may be from any sleeve.
+    this.rotation = automatic.flatMap(([,ids])=>ids.filter(available))
+    this.hallTrack = expanded ? this.drawRecord() : tavernAvailable ? 'tavern' : undefined
+  }
+
+  private drawRecord(exclude?: MenuTrackId) {
+    const pool = this.rotation.filter(id => id !== exclude && !this.unavailable.has(id))
+    return pool.length ? pool[Math.floor(Math.random() * pool.length)] : undefined
+  }
+
+  private advanceRecord() {
+    const next = this.drawRecord(this.loadedRecordId)
+    this.resumeAt = undefined
+    if (!next) {
+      // A partial installation may have no second playable disc.
+      this.recordPaused = true
+      this.recordError = '暂无其他可自动播放的唱片'
+      return
+    }
+    this.selectRecord(next)
+  }
+
+  get recordId() { return this.hallTrack ?? this.fallbackWeather }
+  get recordPending() { return this.inTavern && !!this.startingTrack }
+  get recordPlaying() {
+    return this.inTavern && this.active && !!this.current && this.ctx?.state === 'running' &&
+      !this.loading && !this.hidden && !this.muted && !this.recordPaused
+  }
+
+  selectRecord(id: string) {
+    const next = this.records.find(record => record.id === id)
+    if (!next || !this.inTavern || !this.active || this.loading || this.disposed) return
+    this.unavailable.delete(next.id)
+    if (next.id !== this.hallTrack) this.resumeAt = undefined
+    this.hallTrack = next.id
+    this.recordPaused = false
+    this.recordError = ''
+    this.sync(this.fallbackWeather, true, true, 'hall')
+  }
+
+  pauseRecord() {
+    if (!this.inTavern || !this.active || this.loading || this.disposed) return
+    if (this.recordPaused) { this.selectRecord(this.recordId); return }
+    const node = this.current
+    if (!node || !this.ctx || this.recordPending || !node.src.buffer) return
+    const pos = node.offset + Math.max(0, this.ctx.currentTime - node.startedAt)
+    const end = node.track === 'tavern' ? tavernEnd : node.src.buffer.duration
+    this.resumeAt = Math.min(pos, end - .001)
+    this.recordPaused = true
+    this.fadeOutCurrent(.12)
   }
 
   get isAutoplayLocked(): boolean {
@@ -215,14 +296,14 @@ export class MenuMusic {
     if (this.disposed) return
     if (tavern === 'intro') this.inTavern = false
     else if (tavern === 'lifting' || tavern === 'hall' || (outOfGame && !onMainMenu)) this.inTavern = true
-    const track = this.tavernAvailable && this.inTavern ? 'tavern' : weather
+    const track = this.inTavern ? this.hallTrack ?? weather : weather
     this.fallbackWeather = weather
     if (track !== this.desiredTrack) {
       this.token++
       this.startingTrack = undefined
       this.desiredTrack = track
     }
-    this.fullPresence = onMainMenu || track === 'tavern'
+    this.fullPresence = onMainMenu || (this.inTavern && !!this.hallTrack)
 
     if (!outOfGame) {
       this.setLocked(false)
@@ -237,6 +318,12 @@ export class MenuMusic {
 
     const wasActive = this.active
     this.active = true
+    if (this.inTavern && this.recordPaused) return
+    if (this.current?.track === track) {
+      // The weather track may itself be the first requested disc.
+      this.current.src.loop = !this.inTavern
+      if (this.inTavern) this.loadedRecordId = track
+    }
 
     // Pre-fetch even while the browser is waiting for an audio gesture.
     void this.loadRawBytes(track)
@@ -245,7 +332,7 @@ export class MenuMusic {
     if (!c) return
 
     // Warm the hall during the live battle without starting an audio source.
-    if (tavern === 'intro' && this.tavernAvailable) void this.decodeTrack('tavern', c)
+    if (tavern === 'intro' && this.hallTrack) void this.decodeTrack(this.hallTrack, c)
     // The band enters at 3.32 s in the master, at the end of the 3.6 s lift.
     this.liftStartAt = tavern === 'lifting' ? c.currentTime + .28 : 0
     if (this.loading) return
@@ -293,7 +380,8 @@ export class MenuMusic {
     const info = tracks[track]
     const task = loadAudioClipRecord(this.loader, info.packId)
       .then(pack => {
-        const clip = pack.bgm?.[0]
+        const clip = track === 'grove' ? pack.tracks?.[1] ?? pack.tracks?.[0] :
+          track === 'keep' ? pack.tracks?.[0] : pack.bgm?.[0]
         if (!clip || this.disposed) return undefined
         const bytes = new Uint8Array(clipToArrayBufferCopy(clip))
         this.rawBytes.set(track, bytes)
@@ -318,12 +406,24 @@ export class MenuMusic {
     const task = this.loadRawBytes(track)
       .then(async bytes => {
         if (!bytes || this.disposed || ctx.state === 'closed') return undefined
+        if (this.desiredTrack !== track && this.hallTrack !== track) {
+          this.rawBytes.delete(track)
+          return undefined
+        }
         const copy = new Uint8Array(bytes.byteLength)
         copy.set(bytes)
         const decoded = await ctx.decodeAudioData(copy.buffer)
         if (this.disposed || this.ctx !== ctx) return undefined
-        if (track === 'tavern' && decoded.duration < tavernLoopEnd) {
-          throw new Error('酒馆录音短于指定的循环终点')
+        if (track === 'tavern' && decoded.duration < tavernEnd) {
+          throw new Error('酒馆录音短于指定的播放终点')
+        }
+        // Switching between long records must not pin the whole catalog in PCM.
+        if (this.desiredTrack !== track && this.hallTrack !== track) {
+          this.rawBytes.delete(track)
+          return undefined
+        }
+        for (const id of this.buffers.keys()) {
+          if (id !== this.desiredTrack && id !== this.hallTrack) this.buffers.delete(id)
         }
         this.buffers.set(track, decoded)
         this.rawBytes.delete(track)
@@ -331,6 +431,7 @@ export class MenuMusic {
       })
       .catch(error => {
         console.warn('菜单配乐解码失败', track, error)
+        this.rawBytes.delete(track)
         return undefined
       })
       .finally(() => { this.decodeInflight.delete(track) })
@@ -343,6 +444,7 @@ export class MenuMusic {
     const c = this.ctx, master = this.master
     if (!c || !master || c.state !== 'running' || !this.active || this.loading || this.disposed) return
 
+    if (this.inTavern && this.recordPaused) return
     const track = this.desiredTrack
     if (this.current?.track === track) return
 
@@ -354,23 +456,29 @@ export class MenuMusic {
       this.startingTrack = undefined
       if (c.state !== 'running' || this.current?.track === track) return
       if (!buffer) {
-        if (track === 'tavern') {
-          console.warn('酒馆配乐不可用，保留天气配乐')
-          this.tavernAvailable = false
+        if (this.inTavern && this.hallTrack === track) {
+          this.unavailable.add(track)
+          if (!this.current) {
+            this.advanceRecord()
+            return
+          }
+          this.recordError = '唱片暂时无法播放，请另选一首'
+          this.hallTrack = this.current.track
+          this.resumeAt = undefined
           this.sync(this.fallbackWeather, true, this.fullPresence)
         }
         return
       }
 
       const hadPrev = !!this.current
-      const lifting = track === 'tavern' && !this.tavernPlayed && this.liftStartAt > 0
+      const lifting = track === 'tavern' && this.loadedRecordId !== track && this.liftStartAt > 0
       this.fadeOutCurrent(lifting ? 2.6 : .75)
 
       const info = tracks[track]
       const gain = c.createGain()
       const src = c.createBufferSource()
       src.buffer = buffer
-      src.loop = true
+      src.loop = !this.inTavern
 
       const t = c.currentTime
       gain.gain.setValueAtTime(.0001, t)
@@ -379,22 +487,30 @@ export class MenuMusic {
       src.connect(gain)
       gain.connect(master)
       src.onended = () => {
-        if (this.current?.src === src) this.current = undefined
         src.disconnect()
         gain.disconnect()
+        // stop() also dispatches ended. A pause, skip, loading screen or
+        // battle removes the old node from current before stopping it.
+        if (this.current?.src !== src) return
+        this.current = undefined
+        if (this.inTavern && this.active && !this.disposed && !this.loading &&
+            !this.recordPaused && !this.startingTrack && this.desiredTrack === track) {
+          this.advanceRecord()
+        }
       }
+      let offset = this.inTavern ? this.resumeAt : undefined
+      const when = lifting ? Math.max(t + .004, this.liftStartAt) : t + .004
       if (track === 'tavern') {
-        // One sample clock for the intro and every repeat. A return after
-        // leaving the page goes straight to the loop, even after a match.
-        src.loopStart = tavernLoopStart
-        src.loopEnd = tavernLoopEnd
-        const when = lifting ? Math.max(t + .004, this.liftStartAt) : t + .004
-        src.start(when, this.tavernPlayed ? tavernLoopStart : 0)
-        this.tavernPlayed = true
-      } else {
-        src.start(t + .004)
+        // New picks include the intro. Returning to this same disc after
+        // a match skips it, and resuming a pause preserves the playhead.
+        offset ??= this.loadedRecordId === track ? tavernIntroEnd : 0
+        src.start(when, offset, tavernEnd - offset)
+      } else src.start(when, offset ?? 0)
+      this.current = {track, src, gain, startedAt: when, offset: offset ?? 0}
+      if (this.inTavern) {
+        this.resumeAt = undefined
+        this.loadedRecordId = track
       }
-      this.current = {track, src, gain}
       this.setLocked(false)
     })
   }

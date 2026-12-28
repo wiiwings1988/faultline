@@ -5,6 +5,7 @@ import {localCombatSounds} from './wc3-weapon-audio.mjs'
 import {execFileSync} from 'node:child_process'
 import {existsSync, readFileSync, statSync} from 'node:fs'
 import {readFile} from 'node:fs/promises'
+import {gzipSync} from 'node:zlib'
 import {fileURLToPath} from 'node:url'
 import {resolve} from 'node:path'
 import {WC3_KINDS, WC3_UNIT_SPECS} from '../src/units/wc3-catalog.ts'
@@ -160,9 +161,48 @@ function payload(data) {
   return 'document.currentScript.factory=module=>{module.exports={default:' + JSON.stringify(data) + '}}\n'
 }
 
+// PLACEHOLDER_SC2. Keep the hall's full-size cast separate from both the
+// miniature and the field. Each model remains an independent lazy pack.
+async function appendTavernRigs(output) {
+  const packs={}
+  if(!localBuild || process.env.FAULTLINE_WEB_BINARY==='1')return packs
+  const cache=resolve(root,'.work/tavern-hd')
+  const sources=existsSync(resolve(root,'参考/sc2-casc/SC2Data')) &&
+    existsSync(resolve(root,'参考/sc2-placeholder/data/casc_all_files.txt'))
+  const entries={
+    Marauder:'marauder/marauder',Zealot:'zealot/zealot',
+    hall_zergling:'detail/zergling',reaver:'detail/reaver',high_templar:'detail/high_templar'
+  }
+  if(sources){
+    for(const [step,files] of [
+      ['marauder',[entries.Marauder]],['zealot',[entries.Zealot]],
+      ['zergling',['zergling/zergling']],
+      ['detail',[entries.hall_zergling,entries.reaver,entries.high_templar]]
+    ]){
+      const script='tools/sc2/build_tavern_'+step+'.py'
+      const inputs=[resolve(root,script)]
+      if(step==='detail')inputs.push(resolve(cache,'zergling/zergling.glb'))
+      const newest=Math.max(...inputs.map(f=>statSync(f).mtimeMs))
+      if(files.some(file=>{
+        const path=resolve(cache,file+'.glb')
+        return !existsSync(path)||statSync(path).mtimeMs<newest
+      }))execFileSync('python3',['-B',script],{cwd:root,stdio:'inherit'})
+    }
+  }
+  for(const [id,file] of Object.entries(entries)){
+    const path=resolve(cache,file+'.glb')
+    if(!existsSync(path))continue
+    const pack='presentation/ui/pages/main-menu/scene/packs/guest-'+id+'.js'
+    output.set(pack,payload(gzipSync(await readFile(path)).toString('base64')))
+    packs[id]=pack
+  }
+  console.log('酒馆高模 · PLACEHOLDER_SC2 · '+Object.keys(packs).join(' / '))
+  return packs
+}
+
 // PLACEHOLDER_SC2. This private appearance belongs only to the local
 // crossover inn. It is not a unit in either battle or campaign catalogs.
-async function appendTavernReaver(output) {
+async function appendTavernReaver(output,detailPack) {
   const cache = resolve(root,'.work/tavern-reaver/reaver-v1.json')
   if (!localBuild) return
   if (!existsSync(cache)) {
@@ -175,8 +215,8 @@ async function appendTavernReaver(output) {
     move?.length===4 && move.every(clip=>clip.startsWith('data:audio/mpeg;base64,')),
     '金甲虫素材不完整，请用 tools/sc2/build_tavern_reaver.py 重建')
   const base = 'presentation/ui/pages/main-menu/scene/packs/'
-  const modelPack = base+'reaver.js', voicePack = base+'reaver-orders.js'
-  output.set(modelPack,payload(model))
+  const modelPack = detailPack??base+'reaver.js', voicePack = base+'reaver-orders.js'
+  if(!detailPack)output.set(modelPack,payload(model))
   output.set(voicePack,payload({move}))
   console.log('酒馆形象 · PLACEHOLDER_SC2 · 迷你金甲虫 · 静态头像、按需模型和 4 条移动应答')
   return {portrait,modelPack,voicePack}
@@ -261,7 +301,8 @@ export async function appendWc3Packs(output, delivery, media) {
       output.set(pack,payload(bytes.toString('base64')))
     }
   }
-  const tavernReaver = await appendTavernReaver(output)
+  const tavernRigs = await appendTavernRigs(output)
+  const tavernReaver = await appendTavernReaver(output,tavernRigs.reaver)
   const effectsAudio = localBuild ? localCombatSounds() : undefined
   const wc3FactionCues=effectsAudio && appendFactionAudio(effectsAudio.sounds)
   let wc3WeaponPack
@@ -270,7 +311,7 @@ export async function appendWc3Packs(output, delivery, media) {
     const samples=Object.fromEntries(Object.entries(effectsAudio.sounds).map(([key,v])=>['wc3_'+key,v]))
     output.set(wc3WeaponPack,payload(samples))
   }
-  const registry = {wc3WeaponPack,wc3FactionCues,wc3SoundRoutes:effectsAudio?.routes,wc3ModelPacks:{...models,...effectMeshes}, wc3PortraitPacks, wc3VoicePacks:voices, wc3Icons, wc3TavernPortraits, wc3Wires,tavernReaver}
+  const registry = {wc3WeaponPack,wc3FactionCues,wc3SoundRoutes:effectsAudio?.routes,wc3ModelPacks:{...models,...effectMeshes}, wc3PortraitPacks, wc3VoicePacks:voices, wc3Icons, wc3TavernPortraits, wc3Wires,tavernReaver,tavernRigs}
   output.set(assetModule, 'document.currentScript.factory=module=>{module.exports=' + JSON.stringify(registry) + '}\n')
   const treeModule='presentation/stage/wc3-tree-pack.js'
   if(existsSync(resolve(base,'trees.json'))){

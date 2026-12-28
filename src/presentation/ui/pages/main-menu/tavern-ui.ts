@@ -1,5 +1,6 @@
 import type {MultiplayerStateSnapshot, RoomSummary} from '../../../../application/contracts.ts'
 import type {UIPageContext, UIServices} from '../../types.ts'
+import {recordPanel,showSleeve,syncRecordPanel} from './tavern-jukebox.ts'
 import {TavernWelcome, hasMetKeeper, keeperTitle, welcomeKey, type KeeperCue} from './tavern-welcome.ts'
 import {escapeHtml as esc} from '../../shared/top-bar.ts'
 import {v19MenuArt} from '../../shared/v19-menu-art.ts'
@@ -29,7 +30,7 @@ const shortcuts = [
 
 type Launch = 'room' | 'solo' | 'match'
 type Mode = 'classic' | 'story' | 'ugc'
-type Panel = 'avatar' | 'table' | 'join' | 'workshop' | 'room' | 'queue'
+type Panel = 'jukebox' | 'avatar' | 'table' | 'join' | 'workshop' | 'room' | 'queue'
 type Visit = {
   avatar: string
   table: number
@@ -155,6 +156,9 @@ export class TavernUI {
           <path d="M5 9q2-.5 4 .4M15 9.4q2-.9 4-.4M5 13q2-.5 4 .4M15 13.4q2-.9 4-.4"/>
         </svg>经典战役
       </button>
+      <button type="button" class="tv-record-pin" data-tavern="jukebox" aria-label="酒馆点唱机" title="酒馆点唱机" hidden>
+        <svg viewBox="0 0 24 24" width="23" height="23" fill="currentColor" aria-hidden="true"><path d="M8 5 21 2v14a4 3.3-16 1 1-2-2.8V7L10 9v9a4 3.3-16 1 1-2-2.8Z"/></svg>
+      </button>
       <div class="tv-tables"></div><div class="tv-pins"></div>
       <input type="file" hidden accept=".scm,.scx,${wcMaps?'.w3m,.w3x,':''}.json,application/json">`
     this.dialog.className = 'tv-dialog v19-boiler-box'
@@ -246,8 +250,9 @@ export class TavernUI {
       this.show('table')
       return
     }
+    const keepCamera=this.panel==='jukebox'
     this.panel = undefined
-    this.callbacks.onTableFocus?.(null)
+    if(!keepCamera)this.callbacks.onTableFocus?.(null)
     this.dialog.close()
     this.dialog.replaceChildren()
     this.lastPanelHtml = ''
@@ -304,9 +309,9 @@ export class TavernUI {
       if (slot) this.visit.table = slot[0]
       this.visit.roomCode = room.code
     }
-    if (room && this.panel && this.panel!=='avatar') this.panel='room'
+    if (room && this.panel && this.panel!=='avatar' && this.panel!=='jukebox') this.panel='room'
     if (!room && this.panel==='room') this.panel='table'
-    if (!room && (queue?.ticket || queue?.proposal) && this.panel && this.panel!=='avatar') this.panel='queue'
+    if (!room && (queue?.ticket || queue?.proposal) && this.panel && this.panel!=='avatar' && this.panel!=='jukebox') this.panel='queue'
     if (this.panel==='queue' && !queue?.ticket && !queue?.proposal) this.panel='table'
     this.updateAvatar()
     const first = this.tableRooms.entries().next().value
@@ -336,9 +341,20 @@ export class TavernUI {
     this.root.querySelector(selector)!.innerHTML=html
   }
 
+  openJukebox():void {
+    if(!this.controller || this.modalOpen || this.busy || this.joining || this.ctx.state.busy ||
+      !this.ctx.services.jukebox?.records.length)return
+    this.show('jukebox')
+  }
+
   /** Anchors are projected by the same camera used to pick the 3D tables. */
-  updateAnchors(getAnchor:(target:number|'host'|'player'|'bookshelf')=>{x:number,y:number,feet?:number,visible:boolean}|null|undefined):void {
-    if (!this.controller || this.modalOpen) return
+  updateAnchors(getAnchor:(target:number|'host'|'player'|'bookshelf'|'gramophone')=>{x:number,y:number,feet?:number,visible:boolean}|null|undefined):void {
+    if (!this.controller) return
+    const music=this.ctx.services.jukebox
+    if (this.modalOpen) {
+      if (this.panel==='jukebox' && music) syncRecordPanel(this.dialog,music,this.ctx.services.isMuted())
+      return
+    }
     const player=getAnchor('player')
     const marker=this.root.querySelector<HTMLElement>('.tv-player')!
     marker.toggleAttribute('hidden',!player?.visible)
@@ -350,13 +366,27 @@ export class TavernUI {
       if(marker.style.transform!==position)marker.style.transform=position
     }
     const left = this.root.classList.contains('tv-folded') ? 6 : this.root.querySelector<HTMLElement>('.tv-dock')!.getBoundingClientRect().right + 10
+    const pin=this.root.querySelector<HTMLButtonElement>('.tv-record-pin')!
+    const deck=getAnchor('gramophone')
+    // Keep the horn and the sign behind it clear. When the cabinet leaves
+    // the viewport the same control sits beside the fullscreen button.
+    const onCabinet=!!deck?.visible && deck.x>left+24 && deck.x<innerWidth-78 && deck.y>66 && deck.y<innerHeight-136
+    pin.toggleAttribute('hidden',!music?.records.length)
+    if(onCabinet && deck){
+      const x=Math.round(deck.x+45)+'px', y=Math.round(deck.y+34)+'px'
+      if(pin.style.left!==x)pin.style.left=x
+      if(pin.style.top!==y)pin.style.top=y
+    }else if(pin.style.left){
+      pin.style.left=''; pin.style.top=''
+    }
     const placed: {x:number,y:number,w:number}[]=[]
+    if(!pin.hidden && onCabinet && deck)placed.push({x:deck.x+45,y:deck.y+34,w:24})
     let emptyShown=false
     for (const button of Array.from(this.root.querySelectorAll<HTMLButtonElement>('.tv-owner,.tv-bookshelf,.tv-pin'))) {
       const isHost=button.dataset.tavern==='workshop'
       const isShelf=button.dataset.tavern==='bookshelf'
       const isEmpty=button.dataset.tavern?.startsWith('empty:')
-      if (placed.length>=5 || (isEmpty && emptyShown)) {
+      if (placed.length>=6 || (isEmpty && emptyShown)) {
         if (!button.hidden) button.hidden=true
         continue
       }
@@ -369,7 +399,12 @@ export class TavernUI {
         !placed.some(prev=>Math.abs(prev.x-p.x)<prev.w+w && Math.abs(prev.y-y)<62)
       if (!show || !p) {
         if (!isHost && !button.hidden) button.hidden=true
-        if (isHost && button.style.left) { button.style.left=''; button.style.top=''; button.classList.remove('tv-anchored') }
+        if (isHost) {
+          if(button.style.left){button.style.left='';button.style.top='';button.classList.remove('tv-anchored')}
+          // The boss button docks at the right when the counter is out of
+          // view. Reserve its space before placing any of the table pins.
+          placed.push({x:innerWidth*.98-89,y:Math.max(innerHeight*.12,82)+20,w:94})
+        }
         continue
       }
       if (isEmpty) emptyShown=true
@@ -418,6 +453,16 @@ export class TavernUI {
     const seat = this.visit
     const online = state?.status==='connected' && state.transport==='server'
     let title='', content='', primary='', cancel='返回酒馆'
+    if (this.panel==='jukebox' && this.ctx.services.jukebox) {
+      const music=this.ctx.services.jukebox
+      const html=recordPanel(music)
+      if (html!==this.lastPanelHtml){
+        this.dialog.innerHTML=html
+        this.lastPanelHtml=html
+      }
+      syncRecordPanel(this.dialog,music,this.ctx.services.isMuted())
+      return
+    }
     if (this.panel==='avatar') {
       title='选择酒馆形象'
       const old=!avatars.some(a=>a.id===seat.avatar)&&storedAppearance(seat.avatar)
@@ -517,6 +562,23 @@ export class TavernUI {
     if (cmd==='bookshelf') { this.openCampaign(); return }
     this.ctx.services.playSound('click')
     switch (cmd) {
+      case 'jukebox': this.openJukebox(); return
+      case 'sleeve': showSleeve(this.dialog,arg); return
+      case 'record':
+      case 'skip':
+      case 'pause': {
+        const music=this.ctx.services.jukebox
+        if (!music?.records.length || this.panel!=='jukebox') return
+        if (cmd==='pause') music.pauseRecord()
+        else if (cmd==='record') music.selectRecord(arg)
+        else {
+          const list=music.records
+          const at=list.findIndex(r=>r.id===music.recordId)
+          music.selectRecord(list[(at+(arg==='prev'?-1:1)+list.length)%list.length].id)
+        }
+        syncRecordPanel(this.dialog,music,this.ctx.services.isMuted())
+        return
+      }
       case 'fold': {
         this.toggleMenu()
         return

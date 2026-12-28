@@ -62,6 +62,7 @@
 }
 #game-shell .tavern-ui .tv-anchored {right:auto;transform:translate(-50%,-50%)}
 #game-shell .tavern-ui .tv-anchored::after {content:"";position:absolute;top:100%;left:calc(50% - 7px);border:7px solid transparent;border-top-color:#f6ce83}
+#game-shell .tavern-ui .tv-owner:not(.tv-anchored) {top:max(12vh,82px)}
 #game-shell .tavern-ui .tv-owner small {color:#f5dec1;font-size:.9em}
 #game-shell .tavern-ui .tv-bookshelf {
   min-height:36px;padding:5px 12px;gap:7px;color:#ffdfa0;
@@ -325,4 +326,166 @@
 }
 @container (max-width:96px) {
   #game-shell .keeper-cards span {font-size:clamp(11px,16cqi,14px);white-space:normal;text-wrap:balance;line-height:1.15}
+}
+
+/* The pin stays beside the bell. Only the fallback uses the HUD corner. */
+#game-shell .craft-home[data-record-hover] .craft-home-canvas {cursor:var(--v19-cursor-hi,pointer)}
+#game-shell .tavern-ui .tv-record-pin {
+  position:absolute;top:calc(2.2vh + 22px);right:calc(1.8vw + 35px);transform:translate(-50%,-50%);
+  width:39px;height:39px;min-width:0;min-height:0;padding:0;display:grid;place-items:center;
+  color:#ffe8a7;border-radius:50%;border:2px solid #e6bc72;
+  background:radial-gradient(ellipse at 44% 0,#684325,#24160f 57%,#130e0c);
+  box-shadow:0 2px 8px #090607,0 0 0 3px #170e09de,inset 0 0 0 2px #100c09;
+}
+#game-shell .tavern-ui .tv-record-pin[hidden]{display:none}
+#game-shell .craft-home[data-record-hover] .tv-record-pin,
+#game-shell .tavern-ui .tv-record-pin:focus-visible {color:#fffde5;box-shadow:0 0 0 2px #160e09,0 0 18px #ffb53e}
+#game-shell .tavern-ui .tv-dialog:has(.tv-jukebox) {width:min(710px,96vw);padding:36px 42px 42px}
+#game-shell .tv-jukebox {position:relative;text-shadow:0 2px 2px #000}
+#game-shell .tv-jukebox h2 {display:flex;align-items:center;justify-content:center;gap:18px;font-size:25px;letter-spacing:4px}
+#game-shell .tv-jukebox h2::before,#game-shell .tv-jukebox h2::after {
+  content:"";height:1px;width:15%;background:linear-gradient(90deg,transparent,#c29252)
+}
+#game-shell .tv-jukebox h2::after {transform:rotate(180deg)}
+#game-shell .tv-jukebox [data-tavern=close] {
+  position:absolute;right:-10px;top:-7px;display:grid;place-items:center;min-width:0;
+  width:42px;padding:0;border:none;background:none;color:#edca91
+}
+#game-shell .tv-juke-grid {display:grid;grid-template-columns:46% 1fr;align-items:center;gap:22px}
+#game-shell .tv-juke-deck {display:grid;justify-items:center;gap:15px}
+#game-shell .tv-turntable {
+  width:100%;aspect-ratio:1.19;position:relative;isolation:isolate;border:2px solid #976234;border-radius:10px;
+  overflow:hidden;--arm-angle:0deg;--change-time:1.04s;
+  background:linear-gradient(115deg,#ffc5731c,transparent 47%,#10030065),repeating-linear-gradient(178deg,#481f0f 0,#68391d 4px,#57301b 7px,#402116 11px);
+  box-shadow:inset 0 0 0 3px #2a150d,inset 0 0 0 4px #ad7349,inset 0 0 22px #160904,0 4px 0 #21130d,0 6px 12px #050303aa
+}
+#game-shell .tv-turntable::before,#game-shell .tv-vinyl {
+  position:absolute;left:6.5%;top:7%;width:72%;aspect-ratio:1;border-radius:50%;
+}
+#game-shell .tv-turntable::before {
+  content:"";
+  background:radial-gradient(circle,#ffefbe 0 1.2%,#b5793e 1.6%,#191311 2.5% 7%,#9a683f 7.5%,transparent 8.5%),
+    repeating-radial-gradient(circle,#211e20 0 5px,#363031 6px,#151316 8px);
+  box-shadow:0 0 0 2px #070509,0 0 0 4px #ac8051,0 5px 0 4px #211107,0 9px 12px #120706
+}
+#game-shell .tv-vinyl {
+  background:repeating-radial-gradient(circle,#0e0e12 0 1px,#26242b 1.4px 2px,#121117 2.5px 3px);
+  box-shadow:0 0 0 1px #070509,0 2px 3px #100807a8
+}
+#game-shell .tv-vinyl::before {
+  content:"";position:absolute;inset:0;border-radius:50%;
+  background:conic-gradient(from 12deg,transparent 12%,#b1cbe232 20%,transparent 29%,transparent 61%,#9ebdd939 70%,transparent 78%)
+}
+#game-shell .tv-vinyl i {position:absolute;inset:0;border-radius:50%;animation:tv-vinyl-spin 1.8s linear infinite paused}
+#game-shell .tv-vinyl canvas {
+  display:block;position:absolute;left:28%;top:28%;width:44%;height:44%;border-radius:50%;
+  box-shadow:0 0 0 1px #08070a,0 0 0 3px #3c313180;pointer-events:none
+}
+#game-shell .tv-vinyl i::after {content:"";position:absolute;top:2%;left:48%;height:1.7%;width:4%;background:#fcdb97}
+#game-shell .tv-tonearm {
+  position:absolute;left:85%;top:22%;width:3%;height:52%;border-radius:6px;
+  background:linear-gradient(90deg,#664025,#f8cd79 34%,#fff0bf 47%,#8a5524);
+  transform-origin:50% 0;transform:rotate(var(--arm-angle));transition:transform .5s ease;
+  filter:drop-shadow(3px 4px 2px #090603bb)
+}
+#game-shell .tv-tonearm::before {
+  content:"";position:absolute;width:370%;aspect-ratio:1;left:-135%;top:-13%;border-radius:50%;
+  background:radial-gradient(circle at 38% 32%,#ffe9a5,#a76e2e 42%,#55391b 56%,#1e1712 60%);box-shadow:0 0 0 2px #d39a51
+}
+#game-shell .tv-tonearm::after {
+  content:"";position:absolute;bottom:-8%;left:-64%;width:204%;height:19%;background:#251b15;
+  border:1px solid #d8a65a;box-shadow:0 3px #a67643;border-radius:3px
+}
+#game-shell .tv-jukebox[data-spinning] .tv-turntable {--arm-angle:31deg}
+#game-shell .tv-jukebox[data-spinning] .tv-turntable:not([data-changing]) .tv-vinyl i {animation-play-state:running}
+@keyframes tv-vinyl-spin {to{transform:rotate(360deg)}}
+/* The brass rim and spindle stay on the deck as each record clears it. */
+@media (prefers-reduced-motion:no-preference) {
+  #game-shell .tv-turntable[data-changing] .tv-tonearm {
+    transition:none;animation:tv-lift-needle var(--change-time) ease-in-out both
+  }
+  #game-shell .tv-turntable[data-changing] .tv-vinyl[data-out] {
+    animation:tv-eject-disc var(--change-time) ease-in-out both
+  }
+  #game-shell .tv-turntable[data-changing] .tv-vinyl:not([data-out]) {
+    animation:tv-seat-disc var(--change-time) cubic-bezier(.22,.74,.32,1) both
+  }
+}
+@keyframes tv-lift-needle {
+  0% {transform:var(--arm-start)}
+  6% {transform:var(--arm-start) scaleY(.96);filter:drop-shadow(6px 9px 3px #090603b0)}
+  19%,80% {transform:rotate(-3deg) scaleY(.96);filter:drop-shadow(6px 9px 3px #090603b0)}
+  94% {transform:rotate(var(--arm-angle)) scaleY(.96);filter:drop-shadow(6px 9px 3px #090603b0)}
+  100% {transform:rotate(var(--arm-angle))}
+}
+@keyframes tv-eject-disc {
+  0%,17% {transform:none}
+  25% {transform:translateY(-2%) scale(1.04) rotate(-4deg);box-shadow:0 9px 10px #090403b0}
+  48%,100% {transform:translate(-118%,15%) scale(1.04) rotate(-32deg);box-shadow:0 9px 10px #090403b0}
+}
+@keyframes tv-seat-disc {
+  0%,45% {transform:translate(-52%,-124%) scale(1.05) rotate(-25deg);box-shadow:0 10px 12px #090403bf}
+  70% {transform:translateY(-2%) scale(1.04) rotate(-3deg);box-shadow:0 8px 10px #090403b0}
+  77% {transform:scale(.992)}
+  81%,100% {transform:none}
+}
+#game-shell .tv-jukebox .tv-juke-readout {display:grid;gap:3px;color:#fee2a7;font-size:19px}
+#game-shell .tv-jukebox .tv-juke-readout small {color:#e2b975;font-size:13px;letter-spacing:1.8px}
+#game-shell .tv-playback {display:flex;align-items:center;gap:15px}
+#game-shell .tv-jukebox .tv-playback button {
+  display:grid;place-items:center;width:44px;height:44px;min-width:0;min-height:0;border-radius:50%;padding:0;
+  background:linear-gradient(#473528,#211d19 48%,#16120f);color:#fcd89c;border:1px solid #c79862;
+  box-shadow:inset 0 0 0 3px #16100c,0 3px 4px #090505
+}
+#game-shell .tv-jukebox .tv-playback [data-tavern=pause] {
+  width:52px;height:52px;border-color:#ffd186;background:radial-gradient(ellipse at top,#b56824,#552508 78%);color:#fff4ca
+}
+#game-shell .tv-jukebox .tv-records {display:grid;gap:5px}
+#game-shell .tv-jukebox .tv-sleeves {display:flex;gap:5px;margin-bottom:10px}
+#game-shell .tv-jukebox .tv-sleeves button {
+  flex:1;min-width:0;min-height:37px;padding:6px 0;font-size:14px;font-weight:600;letter-spacing:0;
+  color:#ccb28e;background:linear-gradient(#372a21,#211912);border:1px solid #674729
+}
+#game-shell .tv-jukebox .tv-sleeves button[aria-pressed=true] {
+  background:linear-gradient(#804722,#472511);color:#ffdf9e;border-color:#cc9958;box-shadow:inset 0 -2px #e1a24c
+}
+#game-shell .tv-jukebox .tv-records button[hidden] {display:none}
+#game-shell .tv-jukebox:has(.tv-sleeves) .tv-records b {font-size:15px;letter-spacing:.1px}
+#game-shell .tv-jukebox:has(.tv-sleeves) .tv-juke-readout b {font-size:17px;text-wrap:balance}
+#game-shell .tv-jukebox .tv-records button {
+  display:grid;grid-template-columns:32px 1fr 18px;align-items:center;gap:10px;
+  text-align:left;line-height:1.25;color:#f4dcb4;min-height:57px;padding:7px 14px;border:1px solid #72533488;
+  background:linear-gradient(110deg,#241e19ed,#120f0ed4);box-shadow:inset 0 0 8px #0a080666
+}
+#game-shell .tv-jukebox .tv-records button span:first-child {font:16px Georgia,serif;color:#c6a775}
+#game-shell .tv-jukebox .tv-records b {display:block;font-size:16px}
+#game-shell .tv-jukebox .tv-records small {display:block;margin-top:3px;font-size:12px;color:#c3ad90}
+#game-shell .tv-jukebox .tv-records [aria-pressed=true] {
+  border-color:#d6a65c;color:#ffe6ab;background:linear-gradient(105deg,#744119,#361d10 90%);box-shadow:inset 3px 0 #ffcc6e
+}
+#game-shell .tv-jukebox .tv-records [aria-pressed=true] i {
+  width:11px;aspect-ratio:1;border:2px solid #ffc366;transform:rotate(45deg);box-shadow:0 0 9px #ff982544
+}
+#game-shell .tv-jukebox[data-spinning]:not([data-pending]) .tv-records [aria-pressed=true] i {background:#ffce75;box-shadow:0 0 9px #ff982588}
+@media(max-width:650px),(max-height:520px) {
+  #game-shell .tv-jukebox .tv-sleeves button {min-height:35px;font-size:12px}
+  #game-shell .tavern-ui .tv-dialog:has(.tv-jukebox) {padding:25px}
+  #game-shell .tv-jukebox h2 {font-size:19px;letter-spacing:1px;margin-bottom:12px}
+  #game-shell .tv-juke-grid {gap:14px}
+  #game-shell .tv-juke-deck {gap:10px}
+  #game-shell .tv-jukebox .tv-records button {min-height:41px;padding:5px 7px;grid-template-columns:18px 1fr 12px;gap:6px}
+  #game-shell .tv-jukebox .tv-records b {font-size:14px}
+}
+@media(max-width:550px) {
+  #game-shell .tv-juke-grid {grid-template-columns:1fr}
+  #game-shell .tv-juke-deck {grid-template-columns:36% 1fr}
+  #game-shell .tv-juke-deck .tv-turntable {grid-row:span 2}
+  #game-shell .tv-juke-deck .tv-playback {gap:6px}
+  #game-shell .tv-jukebox .tv-juke-readout {font-size:15px}
+  #game-shell .tv-juke-deck .tv-playback button {width:38px;height:38px}
+}
+@media(prefers-reduced-motion:reduce) {
+  #game-shell .tv-vinyl i {animation:none}
+  #game-shell .tv-vinyl[data-out] {display:none}
+  #game-shell .tv-tonearm {transition:none}
 }

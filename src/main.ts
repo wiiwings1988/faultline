@@ -1,5 +1,5 @@
-import {wc3ModelPacks, wc3WeaponPack} from './presentation/models/wc3/assets.ts'
-import {workCue,factionCue} from './presentation/models/wc3/faction-cues.ts'
+import {wc3ModelPacks, wc3WeaponPack,wc3FactionCues} from './presentation/models/wc3/assets.ts'
+import {workCue,factionCue,withFactionFeedback} from './presentation/models/wc3/faction-cues.ts'
 import {landingCues,warcraftCastCue,warcraftShotCue} from './presentation/models/wc3/weapon-cues.ts'
 import {MenuMusic, TAVERN_BGM_PACK, type MenuWeatherId} from './platform/bgm.ts'
 import type {BattleAudio, AmbienceWeatherId} from './platform/battle-audio.ts'
@@ -255,6 +255,7 @@ async function boot() {
 
   let lockTimer = 0
   const sound = new Sound()
+  sound.bindWarcraftFactions(wc3FactionCues)
   sound.bindSc2Sfx(chunkLoader)
   let battleAudio: BattleAudio | undefined
   let battleAudioJob: Promise<BattleAudio> | undefined
@@ -292,7 +293,8 @@ async function boot() {
     } else {
       lockTimer = window.setTimeout(() => uiManager?.patchState({bgmLocked: false}), 50)
     }
-  }, !visual.has('legacyMenu') && runtimeAssetLoader.hasFile(TAVERN_BGM_PACK))
+  }, !visual.has('legacyMenu') && runtimeAssetLoader.hasFile(TAVERN_BGM_PACK),
+  pack => !visual.has('legacyMenu') && runtimeAssetLoader.hasFile(pack))
   function setMusicLoading(visible: boolean): void {
     musicLoading = visible
     bgm.setLoading(visible)
@@ -831,7 +833,27 @@ async function boot() {
         const exhaust = createSound()
         sound.bindSc2Sfx(chunkLoader)
 
-        let snapshotAt=0
+        // Match attacks to the submitted animation frame, including on a
+        // slow or variable-refresh display. Never replay a stale frame.
+        const pendingSounds:Array<{name:string,point:Pos,time:number,queued:number}>=[]
+        stage.setCombatAudioClock((at:number)=>{
+          if(!pendingSounds.length)return
+          if(!session?.running || session.muted || document.hidden){
+            pendingSounds.length=0
+            return
+          }
+          const now=performance.now(), view=stage.camera.bounds()
+          let keep=0
+          for(const cue of pendingSounds){
+            if(now-cue.queued>250 || at-cue.time>.15)continue
+            if(cue.time>at+1e-6){pendingSounds[keep++]=cue;continue}
+            const {x,y}=cue.point
+            if(x>=view.x && x<=view.x+view.w && y>=view.y && y<=view.y+view.h){
+              sound.play(cue.name,(x-view.x)*2/view.w-1)
+            }
+          }
+          pendingSounds.length=keep
+        })
         function playAt(
           name: string,
           point: Pos,
@@ -839,15 +861,11 @@ async function boot() {
         ) {
           const {x, y, w, h} = stage.camera.bounds()
           if (point.x >= x && point.x <= x + w && point.y >= y && point.y <= y + h) {
-            // A live frame interpolates from tick - 1. Schedule its WC
-            // launch/impact on that same boundary, discounting older events
-            // in a batched frame and time already spent processing it.
-            if(name.startsWith('wc3:') && opts?.delay==null && 'type' in point &&
-                ['shot','hit','spell','blast'].includes(String(point.type)) && 'tick' in point &&
-                typeof point.tick==='number' && session?.frame){
-              const remaining=(point.tick+1-session.frame.tick)/(HZ*Math.max(.5,session.speed||1))
-              const delay=remaining-(performance.now()-snapshotAt)*.001
-              if(delay>0)opts={...opts,delay:Math.min(.1,delay)}
+            if(name.startsWith('wc3:') && !opts && 'tick' in point && typeof point.tick==='number'){
+              if(!document.hidden && session?.running && !session.muted && pendingSounds.length<300){
+                pendingSounds.push({name,point,time:point.tick/HZ,queued:performance.now()})
+              }
+              return
             }
             sound.play(name, (point.x - x) * 2 / w - 1, opts)
           }
@@ -862,8 +880,8 @@ async function boot() {
         let labArrival: 'tree' | 'shift' | 'preview' = nightPreview ? 'preview' : 'tree'
 
         function accept(frame: Frame, now = performance.now()) {
-          snapshotAt=now
           const fresh = desk.accept(frame)
+          if(fresh || !frame.tick || !session.running)pendingSounds.length=0
           const selfTeam = viewerTeamOf(frame)
           if (fresh) { closePreviewView(); input.clear(); stage.camera.reset(); sound.resetWeatherAlert(); lastCampaignCamSeq = -1 }
           session.accept(frame)
@@ -959,7 +977,7 @@ async function boot() {
           }
           const wcLandings=frame.rules && frame.fx.length ? landingCues(frame.fx) : undefined
           for (const event of frame.fx) {
-            if (event.type === 'ambush') continue
+            if (event.type === 'ambush' || (frame.rules && (!session.running || session.muted))) continue
             if (event.type==='blast' && wc3WeaponPack && event.subject && wcLandings?.has(event.subject.id)) continue
             if(event.wcRace && (event.type==='ready'||event.type==='mine')){
               if(!session.running || session.muted)continue
@@ -977,7 +995,7 @@ async function boot() {
               // UnitVoice owns the actor's death line. Do not stack a Terran
               // explosion on each corpse. Buildings use a local collapse cue.
               if(event.wcRace && D[event.subject.kind].building && session.running && !session.muted){
-                const cue=factionCue(event.wcRace,'collapse')
+                const cue=factionCue(event.wcRace,'buildingDeath')
                 if(cue)playAt(cue,event)
               }
               continue
@@ -1109,7 +1127,8 @@ async function boot() {
         }, chunkLoader)
         voices.setLanguage(curLang)
 
-        session = new Session(match, stage.camera, sound, voices, curScenario)
+        const feedback=withFactionFeedback(sound,()=>session?.playerRace??curPlayerRace)
+        session = new Session(match, stage.camera, feedback, voices, curScenario)
         session.tutorialStartCollapsed = Boolean(previewDrop || marinePortraitPreview || visual.get('overview') === '1')
         try { session.tutorialDismissed = localStorage.getItem(TUTORIAL_STORAGE_KEY) === '1' } catch { /* storage unavailable */ }
         session.onTutorialDismissed = () => {
@@ -2725,6 +2744,7 @@ async function boot() {
           runtimeAssetLoader.setBackgroundPrefetchPaused(true)
         }
       },
+      jukebox: bgm,
       syncMenuMusic: (weather, outOfGame, onMainMenu, tavern) => {
         bgm.mute(battle ? battle.session.muted : curMuted)
         bgm.sync(weather, outOfGame, onMainMenu, tavern)

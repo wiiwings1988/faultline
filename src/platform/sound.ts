@@ -190,6 +190,65 @@ const sc2SfxMap: Record<string, {clip: string, gain: number}> = {
   'sc2:gas_depleted': {clip: 'ui_popup', gain: .42},
 }
 
+const DEFAULT_WC3_WEAPON_PACK = 'presentation/models/wc3/packs/sfx-wc3-attacks.js'
+const MAX_BATTLE_VOICES = 12
+
+const WC_SURFACE_CONTACTS: ReadonlySet<string> = new Set([
+  'flesh', 'metal', 'wood', 'stone',
+])
+
+const WC_PURE_IMPACTS: ReadonlySet<string> = new Set([
+  'acid', 'cannonHit', 'rocketHit', 'poisonHit', 'feedbackHit',
+  'catapultHit', 'meatWagonHit', 'frostHit', 'demonChaosHit',
+  'ballistaHit', 'boulderHit',
+])
+
+const WC_WEAPON_LAUNCHES: ReadonlySet<string> = new Set([
+  'edem1', 'edem2', 'acidLaunch', 'blade1', 'blade2', 'axe', 'claw', 'drop',
+  'glaive', 'pierce', 'hammerSwing', 'ancientSwing', 'rifle', 'gyroGun',
+  'steamCannon', 'cannonLaunch', 'mortarLaunch', 'towerArrow', 'spearThrow',
+  'bowArrow', 'bloodMageLaunch', 'phoenixLaunch', 'waterBolt', 'priestCast',
+  'sorcLaunch', 'farseerLaunch', 'shadowHunterLaunch', 'witchDoctorLaunch',
+  'wardBolt', 'batFireLaunch', 'siegeLaunch', 'frostBoltLaunch', 'frostBreath',
+  'zigguratLaunch', 'cryptFiendLaunch', 'gargoyleLaunch', 'bansheeLaunch',
+  'necroLaunch', 'destroyerLaunch', 'orbCorruptLaunch', 'demonChaosLaunch',
+  'ballistaLaunch', 'talonLaunch', 'faerieLaunch', 'fireballLaunch', 'arcaneBolt',
+])
+
+const WC3_OPENING_CUES: ReadonlySet<string> = new Set([
+  'wc3_flesh', 'wc3_metal', 'wc3_wood', 'wc3_stone',
+  'wc3_acid', 'wc3_bomb', 'wc3_lightning', 'wc3_frostHit', 'wc3_fireballHit',
+  'wc3_cannonHit', 'wc3_rocketHit', 'wc3_poisonHit', 'wc3_boulderHit',
+  'wc3_edem1', 'wc3_edem2', 'wc3_blade1', 'wc3_blade2', 'wc3_axe', 'wc3_claw',
+  'wc3_drop', 'wc3_glaive', 'wc3_pierce', 'wc3_bowArrow', 'wc3_rifle',
+  'wc3_spearThrow', 'wc3_hammerSwing', 'wc3_ancientSwing', 'wc3_towerArrow',
+  'wc3_frostBoltLaunch', 'wc3_arcaneBolt', 'wc3_fireballLaunch', 'wc3_waterBolt',
+  'wc3_siegeLaunch', 'wc3_mortarLaunch', 'wc3_steamCannon', 'wc3_rocketLaunch',
+  'wc3_necroLaunch', 'wc3_cryptFiendLaunch', 'wc3_acidLaunch',
+  'wc3_heal', 'wc3_stormBoltLaunch', 'wc3_blizzardCast', 'wc3_holyLight',
+  'wc3_warStomp', 'wc3_healingWave',
+])
+
+type WcCueTier = 0 | 1 | 2 | 3
+
+type BattleVoiceSlot = {
+  startedAt: number
+  endAt: number
+  tier: WcCueTier
+  wc?: boolean
+  evictableByWc?: boolean
+  src?: AudioBufferSourceNode
+  sources?: AudioScheduledSourceNode[]
+  gain?: GainNode
+  stopped?: boolean
+}
+
+type PackDecodeJob = {
+  opening: Promise<void>
+  full: Promise<void>
+  done: boolean
+}
+
 export class Sound {
   readonly voice = new VoiceChannel()
   outcomeHandler?: (win: boolean) => boolean
@@ -199,15 +258,29 @@ export class Sound {
   private bus?: BiquadFilterNode
   private noise?: AudioBuffer
   private muted = false
+  private gestureUnlocked = false
+  private unlockResuming = false
+  private unlockResumeTimer = 0
+  private silentPrimed = false
+  private lastAutoResumeMs = -Infinity
+  private decodeEpoch = 0
+  private wcPackId?: string
+  private wcFaction:Readonly<Record<string,Readonly<Record<string,string>>>>={}
+  bindWarcraftFactions(routes:Readonly<Record<string,Readonly<Record<string,string>>>>|undefined) {
+    this.wcFaction=routes??{}
+  }
   private last = new Map<string, number>()
   private advisorLast = new Map<string, number>()
   private impacts: number[] = []
+  private battleVoices: BattleVoiceSlot[] = []
+  private activeWcSources = new Set<AudioBufferSourceNode>()
   private chunkLoader?: ChunkLoaderPort
   private samples = new Map<string, AudioBuffer[]>()
+  private prefetchedPacks = new Map<string, Promise<Partial<Record<string, readonly RawAudioClip[]>> | null>>()
   private variantCursor = new Map<string, number>()
   private loadedPacks = new Set<string>()
+  private packJobs = new Map<string, PackDecodeJob>()
   private pendingPacks = new Map<string, string>()
-  private openingDecodes = new Map<string, Promise<void>>()
   private bgDecodeChain: Promise<void> = Promise.resolve()
   private activeBldg?: {src: AudioBufferSourceNode, gain: GainNode}
   private activeAdvisor?: {src: AudioBufferSourceNode, gain: GainNode, combat: boolean, endAt: number, weatherAlert?: boolean}
@@ -221,6 +294,209 @@ export class Sound {
 
   bindSc2Sfx(loader: ChunkLoaderPort): void {
     this.chunkLoader = loader
+    if (this.pendingPacks.size > 0) {
+      this.flushPendingPacks()
+    }
+  }
+
+  private static isWarcraftPack(packId: string): boolean {
+    return packId.includes('/wc3/') || packId.includes('sfx-wc3')
+  }
+
+  private static loaderHasFile(packId: string): boolean {
+    const loader = (globalThis as {__FAULTLINE_LOADER__?: {hasFile?: (f: string) => boolean}}).__FAULTLINE_LOADER__
+    return Boolean(loader?.hasFile?.(packId))
+  }
+
+  private static classifyWcCueTier(wcKey: string): WcCueTier {
+    if (wcKey.startsWith('faction_'))return /Build$|Chop|Coin|Repair/.test(wcKey)?0:2
+    if (WC_SURFACE_CONTACTS.has(wcKey)) return 0
+    if (WC_PURE_IMPACTS.has(wcKey)) return 1
+    if (WC_WEAPON_LAUNCHES.has(wcKey)) return 2
+    return 3
+  }
+
+  private clearUnlockResuming(): void {
+    this.unlockResuming = false
+    if (this.unlockResumeTimer) {
+      clearTimeout(this.unlockResumeTimer)
+      this.unlockResumeTimer = 0
+    }
+  }
+
+  private clearBattleVoices(): void {
+    for (const src of this.activeWcSources) {
+      try { src.stop() } catch { /* already ended */ }
+    }
+    this.activeWcSources.clear()
+    this.impacts.length = 0
+    this.battleVoices.length = 0
+  }
+
+  private syncMasterGain(immediate = false): void {
+    const c = this.ctx, m = this.master
+    if (!c || !m || c.state === 'closed') return
+    const target = this.muted ? 0 : .66
+    if (immediate || c.state !== 'running' || typeof m.gain.setValueAtTime !== 'function') {
+      try { m.gain.cancelScheduledValues?.(0) } catch { /* ignore */ }
+      m.gain.value = target
+      return
+    }
+    const t = c.currentTime
+    m.gain.cancelScheduledValues(t)
+    m.gain.setValueAtTime(m.gain.value, t)
+    m.gain.setTargetAtTime(target, t, .009)
+  }
+
+  private resumeContext(fromGesture: boolean): void {
+    const c = this.ctx
+    if (!c || c.state === 'closed') return
+    if (c.state === 'running') {
+      this.clearUnlockResuming()
+      this.syncMasterGain()
+      return
+    }
+    if (fromGesture) {
+      this.unlockResuming = true
+      if (this.unlockResumeTimer) clearTimeout(this.unlockResumeTimer)
+      this.unlockResumeTimer = setTimeout(() => {
+        this.unlockResumeTimer = 0
+        this.unlockResuming = false
+      }, 260) as unknown as number
+      if (!this.silentPrimed && typeof c.createBuffer === 'function' && typeof c.createBufferSource === 'function') {
+        this.silentPrimed = true
+        try {
+          const silent = c.createBuffer(1, 1, c.sampleRate)
+          const prime = c.createBufferSource()
+          prime.buffer = silent
+          prime.connect(c.destination)
+          prime.onended = () => { try { prime.disconnect() } catch { /* ignore */ } }
+          prime.start(0)
+        } catch { /* ignore */ }
+      }
+    }
+    if (typeof c.resume === 'function') {
+      void c.resume().then(
+        () => {
+          if (this.ctx !== c) return
+          this.clearUnlockResuming()
+          this.syncMasterGain()
+        },
+        () => {
+          if (fromGesture && this.ctx === c) this.clearUnlockResuming()
+        },
+      )
+    }
+  }
+
+  private tryAutoResume(): void {
+    if (this.muted || globalThis.document?.hidden) return
+    const c = this.ctx
+    if (!c || c.state === 'running' || c.state === 'closed' || typeof c.resume !== 'function') return
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now()
+    const cooldownMs = this.gestureUnlocked ? 350 : 1500
+    if (nowMs - this.lastAutoResumeMs < cooldownMs) return
+    this.lastAutoResumeMs = nowMs
+    this.resumeContext(false)
+  }
+
+  private isContextAudible(c: AudioContext | undefined): c is AudioContext {
+    if (!c || c.state === 'closed') return false
+    if (c.state === 'running') return true
+    this.tryAutoResume()
+    return false
+  }
+
+  private ensureContext(fromGesture = false): AudioContext | undefined {
+    if (this.ctx && this.ctx.state !== 'closed') {
+      if (fromGesture && this.ctx.state !== 'running') {
+        this.resumeContext(true)
+      }
+      return this.ctx
+    }
+    if (typeof window === 'undefined') return this.ctx
+    try {
+      const Audio = window.AudioContext ??
+        (window as Window & {webkitAudioContext?: typeof AudioContext}).webkitAudioContext
+      if (!Audio) return undefined
+      const ctx = new Audio({latencyHint: 'interactive'})
+      const bus = ctx.createDynamicsCompressor()
+      bus.threshold.value = -19
+      bus.knee.value = 9
+      bus.ratio.value = 5
+      bus.attack.value = .004
+      bus.release.value = .16
+      const master = ctx.createGain()
+      master.gain.value = this.muted ? 0 : .66
+      const rolloff = ctx.createBiquadFilter()
+      rolloff.type = 'lowpass'
+      rolloff.frequency.value = Math.min(6500, ctx.sampleRate * .42)
+      rolloff.Q.value = -.8
+      rolloff.connect(bus)
+      bus.connect(master)
+      master.connect(ctx.destination)
+
+      const noise = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * 1.6), ctx.sampleRate)
+      const samples = noise.getChannelData(0)
+      for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1
+      ctx.addEventListener?.('statechange', () => {
+        if (this.ctx !== ctx) return
+        if (ctx.state === 'running') {
+          this.clearUnlockResuming()
+          this.syncMasterGain()
+        }
+      })
+
+      this.ctx = ctx
+      this.noise = noise
+      this.bus = rolloff
+      this.master = master
+      this.silentPrimed = false
+      this.voice.bind(ctx, master)
+      this.last.clear()
+      this.clearBattleVoices()
+      if (!this.muted && !globalThis.document?.hidden && ctx.state !== 'running') {
+        this.resumeContext(fromGesture)
+      }
+      return ctx
+    } catch {
+      return undefined
+    }
+  }
+
+  private flushPendingPacks(): void {
+    if (!this.chunkLoader || !this.pendingPacks.size) return
+    const entries = [...this.pendingPacks.entries()]
+    this.pendingPacks.clear()
+    const deferred: Array<[string, string]> = []
+    for (const [packId, prefix] of entries) {
+      if (packId.endsWith('sfx-interaction.js') || Sound.isWarcraftPack(packId) || packId === WEATHER_ALERT_PACK) {
+        void this.loadPack(packId, prefix)
+      } else {
+        deferred.push([packId, prefix])
+      }
+    }
+    if (deferred.length) {
+      let idx = 0
+      const nextPack = () => {
+        if (idx >= deferred.length) return
+        const [packId, prefix] = deferred[idx++]
+        void this.loadPack(packId, prefix)
+        if (idx < deferred.length) setTimeout(nextPack, 120)
+      }
+      setTimeout(nextPack, 80)
+    }
+  }
+
+  private prefetchPackRecord(
+    loader: ChunkLoaderPort,
+    packId: string,
+  ): Promise<Partial<Record<string, readonly RawAudioClip[]>> | null> {
+    const existing = this.prefetchedPacks.get(packId)
+    if (existing) return existing
+    const job = loadAudioClipRecord(loader, packId).catch(() => null)
+    this.prefetchedPacks.set(packId, job)
+    return job
   }
 
   private stopActiveBldg(): void {
@@ -251,111 +527,264 @@ export class Sound {
     } catch { /* already stopped */ }
   }
 
-  private static decodePriority(rawKey: string): number {
+  private static decodePriority(sampleKey: string): number {
     if (
-      rawKey.startsWith('wc3_') || rawKey.startsWith('ui_') || rawKey.startsWith('order_') || rawKey.startsWith('weather_') ||
-      rawKey.endsWith('_mine') || rawKey === 'scv_weld' || rawKey.startsWith('gas_') ||
-      rawKey === 'rifle' || rawKey === 'bullet_impact' || rawKey.endsWith('_build_place')
+      WC3_OPENING_CUES.has(sampleKey) ||
+      /^wc3_faction_(?:buildPlace|ui[A-Z]|[a-z]+(?:Build|Complete|Attack|BaseAttack|NoGold|NoFood|NoLumber))/.test(sampleKey) ||
+      sampleKey.startsWith('ui_') || sampleKey.startsWith('order_') || sampleKey.startsWith('weather_') ||
+      sampleKey.endsWith('_mine') || sampleKey === 'scv_weld' || sampleKey.startsWith('gas_') ||
+      sampleKey === 'rifle' || sampleKey === 'bullet_impact' || sampleKey.endsWith('_build_place')
     ) {
       return 0
     }
-    if (rawKey.startsWith('bldg_')) return 2
+    if (sampleKey.startsWith('wc3_')) return 0.5
+    if (sampleKey.startsWith('bldg_')) return 2
     return 1
   }
 
   private static async decodeGroupBatch(
     ctx: AudioContext,
-    entries: ReadonlyArray<readonly [string, readonly RawAudioClip[]]>,
-    keyPrefix: string,
+    entries: ReadonlyArray<readonly [string, string, readonly RawAudioClip[]]>,
     samples: Map<string, AudioBuffer[]>,
-    packOut?: Record<string, AudioBuffer[]>,
-    yieldMs = 0,
-  ): Promise<void> {
-    const CONCURRENCY = yieldMs > 0 ? 2 : 3
-    for (let i = 0; i < entries.length; i += CONCURRENCY) {
-      if (ctx.state === 'closed') return
-      const slice = entries.slice(i, i + CONCURRENCY)
-      await Promise.all(slice.map(async ([rawKey, clips]) => {
-        const key = keyPrefix + rawKey
-        if (!clips?.length || samples.has(key)) return
+    packOut: Record<string, AudioBuffer[]> | undefined,
+    opts: {concurrency: number, yieldMs: number, timeSliceMs?: number, isCancelled?: () => boolean},
+  ): Promise<{decodedGroups: number, failedGroups: number}> {
+    let decodedGroups = 0
+    let failedGroups = 0
+    let sliceStart = typeof performance !== 'undefined' ? performance.now() : Date.now()
+    const step = Math.max(1, opts.concurrency)
+    for (let i = 0; i < entries.length; i += step) {
+      if (ctx.state === 'closed' || opts.isCancelled?.()) break
+      const slice = entries.slice(i, i + step)
+      await Promise.all(slice.map(async ([rawKey, sampleKey, clips]) => {
+        if (!clips?.length) return
+        const existing = samples.get(sampleKey)
+        if (existing?.length) {
+          if (packOut) packOut[rawKey] = existing
+          decodedGroups++
+          return
+        }
         const buffers: AudioBuffer[] = []
         for (const clip of clips) {
-          if (!clip || ctx.state === 'closed') continue
+          if (!clip || ctx.state === 'closed' || opts.isCancelled?.()) continue
           try {
             const decoded = await ctx.decodeAudioData(clipToArrayBufferCopy(clip))
-            if (decoded) buffers.push(decoded)
-          } catch { /* ignore */ }
+            if (decoded && decoded.length > 0) buffers.push(decoded)
+          } catch { /* ignore single clip error */ }
         }
-        if (buffers.length && !samples.has(key)) {
-          samples.set(key, buffers)
-          if (packOut) packOut[rawKey] = buffers
+        if (buffers.length > 0) {
+          const cur = samples.get(sampleKey)
+          if (!cur?.length) {
+            samples.set(sampleKey, buffers)
+            if (packOut) packOut[rawKey] = buffers
+          } else if (packOut) {
+            packOut[rawKey] = cur
+          }
+          decodedGroups++
+        } else {
+          failedGroups++
         }
       }))
-      if (i + CONCURRENCY < entries.length) {
-        await new Promise<void>(resolve => setTimeout(resolve, yieldMs))
+      if (i + step < entries.length) {
+        const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now()
+        if (opts.timeSliceMs !== undefined) {
+          if (nowMs - sliceStart >= opts.timeSliceMs) {
+            await new Promise<void>(resolve => setTimeout(resolve, opts.yieldMs))
+            sliceStart = typeof performance !== 'undefined' ? performance.now() : Date.now()
+          }
+        } else {
+          await new Promise<void>(resolve => setTimeout(resolve, opts.yieldMs))
+        }
       }
     }
+    return {decodedGroups, failedGroups}
   }
 
   private loadPack(packId: string, keyPrefix = '', onDecoded?: () => void): Promise<void> {
-    if (!this.chunkLoader || !this.ctx || this.ctx.state === 'closed') {
+    if (Sound.isWarcraftPack(packId)) {
+      this.wcPackId ??= packId
+    }
+    if (!this.chunkLoader) {
       this.pendingPacks.set(packId, keyPrefix)
       return Promise.resolve()
     }
-    this.pendingPacks.delete(packId)
-    if (this.loadedPacks.has(packId)) {
-      const inflightOpening = this.openingDecodes.get(packId)
-      if (!inflightOpening) onDecoded?.()
-      return inflightOpening ?? Promise.resolve()
-    }
-    this.loadedPacks.add(packId)
     const loader = this.chunkLoader
-    const ctx = this.ctx
-    const samples = this.samples
-    let resolveOpening!: () => void
-    const openingReady = new Promise<void>(r => { resolveOpening = r })
-    this.openingDecodes.set(packId, openingReady)
+    const ctx = this.ensureContext(false)
+    if (!ctx || ctx.state === 'closed') {
+      this.pendingPacks.set(packId, keyPrefix)
+      void this.prefetchPackRecord(loader, packId)
+      return Promise.resolve()
+    }
+    this.pendingPacks.delete(packId)
 
-    ;(async () => {
+    const existingJob = this.packJobs.get(packId)
+    if (existingJob) {
+      if (existingJob.done) {
+        onDecoded?.()
+        return Promise.resolve()
+      }
+      if (onDecoded) {
+        void existingJob.full.then(() => {
+          if (this.packJobs.get(packId)?.done) onDecoded()
+        })
+      }
+      return existingJob.opening
+    }
+
+    this.loadedPacks.add(packId)
+    const samples = this.samples
+    const epoch = this.decodeEpoch
+    const isWcPack = Sound.isWarcraftPack(packId)
+    const isCancelled = () => epoch !== this.decodeEpoch || (ctx.state as AudioContextState) === 'closed'
+    const toSampleKey = (rawKey: string) =>
+      keyPrefix
+        ? keyPrefix + rawKey
+        : isWcPack && !rawKey.startsWith('wc3_')
+          ? 'wc3_' + rawKey
+          : rawKey
+
+    let resolveOpening!: () => void
+    const opening = new Promise<void>(r => { resolveOpening = r })
+    const jobRecord: PackDecodeJob = {opening, full: Promise.resolve(), done: false}
+
+    const full = (async () => {
       // Fast path: restore pre-decoded 16-bit PCM directly from IndexedDB (~15-30 ms, zero MP3 decode)
-      const cached = await readCachedPackAudioBuffers(ctx, packId)
+      const cached = await readCachedPackAudioBuffers(ctx, packId).catch(()=>null)
+      if (isCancelled()) {
+        throw new Error('decode cancelled')
+      }
       if (cached) {
+        let restored = 0
         for (const [rawKey, buffers] of Object.entries(cached)) {
-          const key = keyPrefix + rawKey
-          if (buffers.length && !samples.has(key)) samples.set(key, buffers)
+          if (!buffers.length) continue
+          const key = toSampleKey(rawKey)
+          if (!samples.has(key)) samples.set(key, buffers)
+          restored++
         }
-        this.openingDecodes.delete(packId)
-        resolveOpening()
+        if (restored > 0) {
+          this.prefetchedPacks.delete(packId)
+          jobRecord.done = true
+          resolveOpening()
+          onDecoded?.()
+          return
+        }
+      }
+
+      const prefetched = this.prefetchedPacks.get(packId)
+      this.prefetchedPacks.delete(packId)
+      const pack = (prefetched ? await prefetched : null) ?? await loadAudioClipRecord(loader, packId)
+      if (isCancelled()) {
+        throw new Error('decode cancelled')
+      }
+
+      const allEntries: Array<readonly [string, string, readonly RawAudioClip[]]> = []
+      for (const [rawKey, clips] of Object.entries(pack)) {
+        if (Array.isArray(clips) && clips.length > 0) {
+          allEntries.push([rawKey, toSampleKey(rawKey), clips] as const)
+        }
+      }
+      if (!allEntries.length) {
+        throw new Error('empty audio pack ' + packId)
+      }
+
+      allEntries.sort((a, b) => Sound.decodePriority(a[1]) - Sound.decodePriority(b[1]))
+      const priorityEntries = allEntries.filter(([, sampleKey]) => Sound.decodePriority(sampleKey) === 0)
+      const wcWaveEntries = allEntries.filter(([, sampleKey]) => Sound.decodePriority(sampleKey) === 0.5)
+      const restEntries = allEntries.filter(([, sampleKey]) => Sound.decodePriority(sampleKey) >= 1)
+      const packDecoded: Record<string, AudioBuffer[]> = {}
+
+      const priRes = await Sound.decodeGroupBatch(ctx, priorityEntries, samples, packDecoded, {
+        concurrency: isWcPack ? 6 : 4,
+        yieldMs: 0,
+        timeSliceMs: 6,
+        isCancelled,
+      })
+      resolveOpening()
+
+      if (isWcPack || (!restEntries.length && wcWaveEntries.length > 0)) {
+        // Decode remaining WC3 weapon & spell cues immediately in 6 ms time-sliced waves instead of
+        // waiting behind 490 bulk SC2 explosion clips on `bgDecodeChain`.
+        const wcRes = await Sound.decodeGroupBatch(ctx, wcWaveEntries, samples, packDecoded, {
+          concurrency: 6,
+          yieldMs: 0,
+          timeSliceMs: 6,
+          isCancelled,
+        })
+        const restRes = restEntries.length
+          ? await Sound.decodeGroupBatch(ctx, restEntries, samples, packDecoded, {
+              concurrency: 4,
+              yieldMs: 4,
+              timeSliceMs: 6,
+              isCancelled,
+            })
+          : {decodedGroups: 0, failedGroups: 0}
+        const totalDecoded = priRes.decodedGroups + wcRes.decodedGroups + restRes.decodedGroups
+        let totalFailed = priRes.failedGroups + wcRes.failedGroups + restRes.failedGroups
+        if(totalFailed && !isCancelled()){
+          const retry=allEntries.filter(([,key])=>!samples.get(key)?.length)
+          const recovered=await Sound.decodeGroupBatch(ctx,retry,samples,packDecoded,{
+            concurrency:2,yieldMs:4,timeSliceMs:6,isCancelled,
+          })
+          totalFailed=recovered.failedGroups
+          if(totalFailed)console.warn('本地魔兽声音缺少可播放片段',retry.filter(([,key])=>!samples.get(key)?.length).map(([,key])=>key))
+        }
+        if (isCancelled() || (totalDecoded <= 0 && !Object.keys(packDecoded).length)) {
+          throw new Error('wc3 audio decode incomplete')
+        }
+        if (totalFailed === 0 && Object.keys(packDecoded).length === allEntries.length) {
+          writeCachedPackAudioBuffers(packId, ctx.sampleRate, packDecoded)
+        }
+        jobRecord.done = true
         onDecoded?.()
         return
       }
 
-      const pack = await loadAudioClipRecord(loader, packId)
-      const allEntries = Object.entries(pack).filter((e): e is [string, readonly RawAudioClip[]] => Array.isArray(e[1]))
-      allEntries.sort((a, b) => Sound.decodePriority(a[0]) - Sound.decodePriority(b[0]))
-      const priorityEntries = allEntries.filter(([k]) => Sound.decodePriority(k) === 0)
-      const restEntries = allEntries.filter(([k]) => Sound.decodePriority(k) !== 0)
-      const packDecoded: Record<string, AudioBuffer[]> = {}
-
-      await Sound.decodeGroupBatch(ctx, priorityEntries, keyPrefix, samples, packDecoded, 4)
-      resolveOpening()
-      // Serialize bulk background MP3 decodes across packs with 20 ms frame breathing gaps so
-      // unlocking AudioContext on the player's first click never fires 600+ concurrent decodeAudioData calls.
-      const runBulk = async () => {
-        if (ctx.state === 'closed') return
-        await Sound.decodeGroupBatch(ctx, restEntries, keyPrefix, samples, packDecoded, 20)
-        writeCachedPackAudioBuffers(packId, ctx.sampleRate, packDecoded)
-        this.openingDecodes.delete(packId)
+      if (!restEntries.length) {
+        if (isCancelled() || priRes.decodedGroups <= 0) {
+          throw new Error('audio decode incomplete')
+        }
+        if (priRes.failedGroups === 0 && Object.keys(packDecoded).length === allEntries.length) {
+          writeCachedPackAudioBuffers(packId, ctx.sampleRate, packDecoded)
+        }
+        jobRecord.done = true
         onDecoded?.()
+        return
+      }
+
+      // Serialize bulk background MP3 decodes across heavy SC2 packs with frame breathing gaps so
+      // unlocking AudioContext never fires 600+ concurrent decodeAudioData calls.
+      let bulkRes = {decodedGroups: 0, failedGroups: 0}
+      const runBulk = async () => {
+        if (isCancelled()) return
+        bulkRes = await Sound.decodeGroupBatch(ctx, restEntries, samples, packDecoded, {
+          concurrency: 2,
+          yieldMs: 20,
+          isCancelled,
+        })
       }
       this.bgDecodeChain = this.bgDecodeChain.then(runBulk, runBulk)
       await this.bgDecodeChain
+      const totalDecoded = priRes.decodedGroups + bulkRes.decodedGroups
+      const totalFailed = priRes.failedGroups + bulkRes.failedGroups
+      if (isCancelled() || totalDecoded <= 0) {
+        throw new Error('bulk audio decode incomplete')
+      }
+      if (totalFailed === 0 && Object.keys(packDecoded).length === allEntries.length) {
+        writeCachedPackAudioBuffers(packId, ctx.sampleRate, packDecoded)
+      }
+      jobRecord.done = true
+      onDecoded?.()
     })().catch(() => {
-      this.loadedPacks.delete(packId)
-      this.openingDecodes.delete(packId)
+      if (this.packJobs.get(packId) === jobRecord) {
+        this.packJobs.delete(packId)
+        this.loadedPacks.delete(packId)
+      }
       resolveOpening()
     })
-    return openingReady
+
+    jobRecord.full = full
+    this.packJobs.set(packId, jobRecord)
+    return opening
   }
 
   private ensureSc2Samples(includeBattle = false): Promise<void> {
@@ -366,6 +795,13 @@ export class Sound {
       jobs.push(this.loadPack('presentation/sc2/packs/sfx-abilities.js'))
     }
     return Promise.all(jobs).then(() => {})
+  }
+
+  private ensureWarcraftSamples(): void {
+    const target = this.wcPackId ?? (Sound.loaderHasFile(DEFAULT_WC3_WEAPON_PACK) ? DEFAULT_WC3_WEAPON_PACK : undefined)
+    if (target) {
+      void this.loadPack(target)
+    }
   }
 
   prepareBattlePacks(packIds: readonly string[]): Promise<void> {
@@ -384,11 +820,18 @@ export class Sound {
   }
 
   prepareWarcraftSounds(packId?: string): Promise<void> {
-    return packId ? this.loadPack(packId) : Promise.resolve()
+    if (!packId) return Promise.resolve()
+    this.wcPackId = packId
+    const opening=this.loadPack(packId)
+    return this.packJobs.get(packId)?.full ?? opening
   }
 
   warmCombatSamples(): Promise<void> {
-    return this.ensureSc2Samples(true)
+    const jobs = [this.ensureSc2Samples(true)]
+    if (this.wcPackId && !this.packJobs.get(this.wcPackId)?.done) {
+      jobs.push(this.loadPack(this.wcPackId))
+    }
+    return Promise.all(jobs).then(() => {})
   }
 
   /** Stops active in-match sound loops while keeping decoded AudioBuffers warm in memory for instant match re-entry. */
@@ -400,17 +843,19 @@ export class Sound {
     this.stopRifleBursts()
     this.firebatStates.clear()
     this.advisorLast.clear()
-    this.impacts.length = 0
+    this.clearBattleVoices()
     this.lastFlameAt = -Infinity
     this.voice.stop()
   }
 
   unloadBattleAssets(): void {
+    this.decodeEpoch++
     this.suspendBattlefield()
     this.voice.clearClips()
     this.variantCursor.clear()
     this.pendingPacks.clear()
-    this.openingDecodes.clear()
+    this.prefetchedPacks.clear()
+    this.packJobs.clear()
     for (const key of [...this.samples.keys()]) {
       if (!key.startsWith('ui_')) this.samples.delete(key)
     }
@@ -454,7 +899,7 @@ export class Sound {
       return
     }
     const c = this.ctx
-    if (!cue || !c || c.state !== 'running') return
+    if (!cue || !this.isContextAudible(c)) return
     const buf = this.samples.get('weather_alert')?.[0]
     if (!buf) {
       if (!this.requestedWeatherAlert) {
@@ -469,10 +914,10 @@ export class Sound {
     this.weatherAnnouncements.consume()
   }
 
-  /** Plays 3-Race bilingual tactical advisor VO (Adjutant / Queen / Executor) with per-category cooldowns. */
+  /** Use the same interruption and cooldown policy for both rosters. */
   advisor(race: Sc2Race, lang: VoiceLang, rawKey: string): void {
     const c = this.ctx
-    if (!c || this.muted || c.state !== 'running' || globalThis.document?.hidden) return
+    if (this.muted || globalThis.document?.hidden || !this.isContextAudible(c)) return
     const key = rawKey as AdvisorAlertKey
     const isCombat = key === 'base_attack' || key === 'economy_attack' || key === 'forces_attack'
     const isDoneOrDepleted =
@@ -486,10 +931,19 @@ export class Sound {
       return
     }
 
-    const prefix = `adv_${lang}_${race}_`
-    const sampleKey = prefix + key
+    const wc=race.startsWith('wc_')
+    const prefix = wc ? 'wc3_' : `adv_${lang}_${race}_`
+    const aliases:Partial<Record<AdvisorAlertKey,string>> = {
+      base_attack:'baseAttack',forces_attack:'attack',economy_attack:'attack',
+      upgrade_done:'upgrade',research_done:'research',special_done:'complete',
+      build_error:'buildError',place_rule:'placeRule',place_geyser:'buildError',
+      minerals_depleted:'mineCollapsed',gas_depleted:'mineCollapsed',
+    }
+    const clip=wc?this.wcFaction[race]?.[aliases[key]??key]:key
+    if(!clip)return
+    const sampleKey = prefix + clip
     const speakFromBuffer = (buf: AudioBuffer) => {
-      if (this.muted || !this.ctx || this.ctx.state !== 'running' || globalThis.document?.hidden) return
+      if (this.muted || globalThis.document?.hidden || !this.isContextAudible(this.ctx)) return
       const t = this.ctx.currentTime
       if (this.activeAdvisor && this.activeAdvisor.endAt > t) {
         if (this.activeAdvisor.combat && !isCombat) return
@@ -505,6 +959,18 @@ export class Sound {
       return
     }
     const requestedAt = now
+    // No SC advisor fallback for a WC race. A stale warning must never be
+    // replayed after returning to another battle or after a mute.
+    if(wc){
+      const id=this.wcPackId ?? (Sound.loaderHasFile(DEFAULT_WC3_WEAPON_PACK) ? DEFAULT_WC3_WEAPON_PACK : undefined)
+      if(id)void this.prepareWarcraftSounds(id).then(()=>{
+        if(this.ctx!==c || (this.wcPackId && this.wcPackId!==id) || c.currentTime-requestedAt>.75 ||
+          (this.advisorLast.get(key)??-Infinity)>=requestedAt)return
+        const loaded=this.samples.get(sampleKey)
+        if(loaded?.length)speakFromBuffer(loaded[0])
+      })
+      return
+    }
     this.loadPack(`presentation/sc2/packs/advisor-${lang}-${race}.js`, prefix, () => {
       if (!this.ctx || this.ctx.currentTime - requestedAt > .95) return
       const loaded = this.samples.get(sampleKey)
@@ -516,53 +982,16 @@ export class Sound {
   unlock(): void {
     if (typeof window === 'undefined') return
     try {
-      if (!this.ctx || this.ctx.state === 'closed') {
-        const Audio = window.AudioContext ??
-          (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
-        if (!Audio) return
-        const ctx = new Audio({ latencyHint: 'interactive' })
-        const bus = ctx.createDynamicsCompressor()
-        bus.threshold.value = -19
-        bus.knee.value = 9
-        bus.ratio.value = 5
-        bus.attack.value = .004
-        bus.release.value = .16
-        const master = ctx.createGain()
-        master.gain.value = this.muted ? 0 : .66
-        const rolloff = ctx.createBiquadFilter()
-        rolloff.type = 'lowpass'
-        rolloff.frequency.value = Math.min(6500, ctx.sampleRate * .42)
-        rolloff.Q.value = -.8
-        rolloff.connect(bus)
-        bus.connect(master)
-        master.connect(ctx.destination)
-
-        const noise = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * 1.6), ctx.sampleRate)
-        const samples = noise.getChannelData(0)
-        for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1
-        this.ctx = ctx
-        this.noise = noise
-        this.bus = rolloff
-        this.master = master
-        this.voice.bind(ctx, master)
-        this.last.clear()
-        this.impacts.length = 0
+      this.gestureUnlocked = true
+      const ctx = this.ensureContext(true)
+      if (!ctx) return
+      if (ctx.state !== 'running') {
+        this.resumeContext(true)
+      } else {
+        this.syncMasterGain()
       }
-      if (this.ctx.state !== 'running') void this.ctx.resume().catch(() => {})
       void this.ensureSc2Samples()
-      // Stagger pending heavy SFX packs behind the initial UI interaction pack so the first click stays < 10 ms.
-      const deferred = [...this.pendingPacks.entries()].filter(([id]) => !id.endsWith('sfx-interaction.js'))
-      this.pendingPacks.clear()
-      if (deferred.length) {
-        let idx = 0
-        const nextPack = () => {
-          if (!this.ctx || this.ctx.state === 'closed' || idx >= deferred.length) return
-          const [packId, prefix] = deferred[idx++]
-          void this.loadPack(packId, prefix)
-          if (idx < deferred.length) setTimeout(nextPack, 180)
-        }
-        setTimeout(nextPack, 120)
-      }
+      this.flushPendingPacks()
     } catch { /* silent fallback */ }
   }
 
@@ -617,7 +1046,7 @@ export class Sound {
     active: boolean,
   ): void {
     const c = this.ctx
-    if (!active || this.muted || !c || c.state !== 'running' || globalThis.document?.hidden) {
+    if (!active || this.muted || globalThis.document?.hidden || !this.isContextAudible(c)) {
       this.stopRifleBursts()
       return
     }
@@ -649,7 +1078,7 @@ export class Sound {
 
   private spawnFirebatFlame(owner: number, mode: string, heat: number, pan: number): void {
     const c = this.ctx
-    if (!c || this.muted || c.state !== 'running') return
+    if (this.muted || !this.isContextAudible(c)) return
     const now = c.currentTime
     if (now - this.lastFlameAt < .045) return
     this.activeFlames = this.activeFlames.filter(f => f.endAt > now)
@@ -702,7 +1131,7 @@ export class Sound {
     bounds: {x: number, y: number, w: number, h: number},
   ): void {
     const c = this.ctx
-    if (!active || this.muted || !c || c.state !== 'running' || globalThis.document?.hidden) {
+    if (!active || this.muted || globalThis.document?.hidden || !this.isContextAudible(c)) {
       if (this.firebatStates.size) this.firebatStates.clear()
       this.stopFlames()
       return
@@ -753,11 +1182,127 @@ export class Sound {
       this.stopActiveAdvisor()
       this.stopFlames()
       this.stopRifleBursts()
+      this.clearBattleVoices()
+      this.syncMasterGain()
+      return
     }
-    if (!this.master || !this.ctx || this.ctx.state === 'closed') return
-    const t = this.ctx.currentTime
-    this.master.gain.cancelScheduledValues(t)
-    this.master.gain.setTargetAtTime(muted ? 0 : .66, t, .009)
+    if (!this.ctx && this.gestureUnlocked) {
+      this.ensureContext(false)
+    }
+    this.syncMasterGain()
+    if (this.ctx && this.ctx.state !== 'running' && this.ctx.state !== 'closed' && !globalThis.document?.hidden) {
+      this.resumeContext(this.gestureUnlocked)
+    }
+    this.flushPendingPacks()
+  }
+
+  private pruneBattleVoices(now: number): void {
+    let write = 0
+    for (let i = 0; i < this.battleVoices.length; i++) {
+      const v = this.battleVoices[i]
+      if (!v.stopped && v.endAt > now) {
+        this.battleVoices[write++] = v
+      }
+    }
+    this.battleVoices.length = write
+  }
+
+  private evictBattleVoice(c: AudioContext, now: number, maxTier: WcCueTier, minAgeSec = 0): boolean {
+    for (let tier: WcCueTier = 0; tier <= maxTier; tier = (tier + 1) as WcCueTier) {
+      let bestIdx = -1
+      let oldestStart = Infinity
+      for (const wcOnly of [true, false]) {
+        for (let i = 0; i < this.battleVoices.length; i++) {
+          const v = this.battleVoices[i]
+          if (v.stopped || v.tier !== tier) continue
+          if (wcOnly ? !v.wc : !v.evictableByWc) continue
+          if (minAgeSec > 0 && now - v.startedAt < minAgeSec) continue
+          if (v.startedAt < oldestStart) {
+            oldestStart = v.startedAt
+            bestIdx = i
+          }
+        }
+        if (bestIdx >= 0) break
+      }
+      if (bestIdx >= 0) {
+        const victim = this.battleVoices[bestIdx]
+        victim.stopped = true
+        this.battleVoices.splice(bestIdx, 1)
+        if (c.state !== 'closed') {
+          try {
+            if (victim.gain) {
+              victim.gain.gain.cancelScheduledValues(now)
+              victim.gain.gain.setValueAtTime(victim.gain.gain.value, now)
+              victim.gain.gain.linearRampToValueAtTime(0.0001, now + 0.012)
+            }
+            if (victim.src) {
+              victim.src.stop(now + 0.016)
+            }
+            if (victim.sources) {
+              for (const s of victim.sources) {
+                try { s.stop(now + 0.016) } catch { /* already stopped */ }
+              }
+            }
+          } catch { /* already ended */ }
+        }
+        return true
+      }
+    }
+    return false
+  }
+
+  private acquireBattleVoiceSlot(
+    c: AudioContext,
+    now: number,
+    isWcWeapon: boolean,
+    wcTier: WcCueTier,
+    holdDur: number,
+    evictableByWc = false,
+  ): BattleVoiceSlot | null {
+    this.pruneBattleVoices(now)
+    const count = this.battleVoices.length
+
+    if (!isWcWeapon) {
+      // Non-WC battle concurrency stays strictly unchanged at 12 slots.
+      if (count >= MAX_BATTLE_VOICES) return null
+      const slot: BattleVoiceSlot = {startedAt: now, endAt: now + holdDur, tier: 1, evictableByWc}
+      this.battleVoices.push(slot)
+      return slot
+    }
+
+    // WC3 4-race team-battle lane protection within the same 12-voice global ceiling:
+    // `stage.accept()` emits surface contacts (`flesh`/`metal`/`wood`/`stone`) and death `blast`s
+    // BEFORE `main.ts` dispatches `warcraftCastCue` and `warcraftShotCue` in the same 20 Hz tick.
+    // Partitioning headroom and fading out lower-tier hits prevents 12-voice congestion from swallowing attacks & spells.
+    if (wcTier === 0) {
+      if (count >= 6) return null
+    } else if (wcTier === 1) {
+      if (count >= 9 && !this.evictBattleVoice(c, now, 0)) return null
+    } else if (wcTier === 2) {
+      let attackCount = 0
+      let spellCount = 0
+      for (let i = 0; i < this.battleVoices.length; i++) {
+        const t = this.battleVoices[i].tier
+        if (t === 2) attackCount++
+        else if (t === 3) spellCount++
+      }
+      const maxAttacks = Math.max(2, MAX_BATTLE_VOICES - Math.max(2, spellCount))
+      if (attackCount >= maxAttacks) {
+        if (!this.evictBattleVoice(c, now, 2, 0.085)) return null
+      } else if (this.battleVoices.length >= MAX_BATTLE_VOICES) {
+        if (!this.evictBattleVoice(c, now, 1)) return null
+      }
+    } else {
+      if (this.battleVoices.length >= MAX_BATTLE_VOICES) {
+        if (!this.evictBattleVoice(c, now, 2) && !this.evictBattleVoice(c, now, 3, 0.07)) {
+          return null
+        }
+      }
+    }
+
+    const slot: BattleVoiceSlot = {startedAt: now, endAt: now + holdDur, tier: wcTier,wc:true}
+    this.battleVoices.push(slot)
+    return slot
   }
 
   play(
@@ -765,16 +1310,34 @@ export class Sound {
     pan = 0,
     opts?: {rate?: number, delay?: number, offset?: number, ownerId?: number, fieldShooter?: boolean, maxDuration?: number},
   ): void {
-    const c = this.ctx, bus = this.bus, buffer = this.noise
-    if (!c || !bus || !buffer || this.muted || c.state === 'closed') return
     const isWcWeapon = name.startsWith('wc3:')
+    if (this.muted) return
+    const c = this.ctx ?? (this.gestureUnlocked ? this.ensureContext(false) : undefined)
+    const bus = this.bus, buffer = this.noise
+    if (!c || !bus || !buffer || !this.isContextAudible(c)) {
+      if (isWcWeapon) this.ensureWarcraftSamples()
+      return
+    }
+
+    const wcKey = isWcWeapon ? name.slice(4) : ''
+    const wcSampleKey = isWcWeapon ? 'wc3_' + wcKey : ''
+    const wcPool = isWcWeapon ? this.samples.get(wcSampleKey) : undefined
     // Never play a delayed weapon sample for an old shot after decoding.
     // A cache miss must not turn a sword into a synthesized rifle.
-    if (isWcWeapon && (c.state !== 'running' || globalThis.document?.hidden ||
-        !this.samples.get('wc3_'+name.slice(4))?.length)) return
+    if (isWcWeapon) {
+      if (globalThis.document?.hidden) return
+      if (!wcPool?.length) {
+        this.ensureWarcraftSamples()
+        return
+      }
+    }
+
+    const wcTier: WcCueTier = isWcWeapon ? Sound.classifyWcCueTier(wcKey) : 1
     const isSc2Battle = name.startsWith('sc2:')
     const isBldg = name.startsWith('bldg:')
-    const gap = spacing[name] ?? (isWcWeapon ? .085 : isBldg ? .08 : isSc2Battle ? .065 : undefined)
+    const wcDefaultGap = wcKey.startsWith('faction_') && /Build$|Chop|Coin|Repair/.test(wcKey) ? .24 :
+      wcTier === 3 ? .045 : wcTier === 2 ? .055 : wcTier === 1 ? .075 : .085
+    const gap = spacing[name] ?? (isWcWeapon ? wcDefaultGap : isBldg ? .08 : isSc2Battle ? .065 : undefined)
     if (typeof gap !== 'number') return
     const now = c.currentTime
     if (opts?.ownerId !== undefined) this.stopRifleBursts(opts.ownerId)
@@ -783,23 +1346,25 @@ export class Sound {
     // Animation cues have independent limits. A full hit queue
     // must not silence either one, or a second failure mask a landing.
     const loss = name === 'firebatFail' || name === 'firebatFall' || name === 'burnout'
-    if (loss && (c.state !== 'running' || globalThis.document?.hidden)) return
+    if (loss && globalThis.document?.hidden) return
     const battle = isWcWeapon || isSc2Battle || name === 'anvilHit' || name === 'mine' || name === 'shot' || name === 'hit' || name === 'blast'
+    let battleSlot: BattleVoiceSlot | null = null
     if (battle) {
       // Keep command feedback audible even with many simultaneous impacts.
-      this.impacts = this.impacts.filter(end => end > now)
-      if (this.impacts.length >= 12) return
-      this.impacts.push(now + (name === 'blast' || name === 'sc2:explode' ? .75 : .24))
+      const defaultHold = name === 'blast' || name === 'sc2:explode' ? .75 : .24
+      const genericFallback = name === 'blast' || name === 'hit' || name === 'mine' || name.startsWith('sc2:wc_')
+      battleSlot = this.acquireBattleVoiceSlot(c, now, isWcWeapon, wcTier, defaultHold, genericFallback)
+      if (!battleSlot) return
     }
     this.last.set(name, now)
 
     const sfxEntry = sc2SfxMap[name]
-      ?? (isWcWeapon ? {clip:'wc3_'+name.slice(4), gain:name.startsWith('wc3:edem') ? .19 : .40} : undefined)
+      ?? (isWcWeapon ? {clip: wcSampleKey, gain: name.startsWith('wc3:edem') ? .19 : .40} : undefined)
       ?? (isBldg ? {clip: 'bldg_' + name.slice(5), gain: .52} : undefined)
       ?? (isSc2Battle ? {clip: name.slice(4), gain: .44} : undefined)
-    let pool = sfxEntry ? this.samples.get(sfxEntry.clip) : undefined
+    let pool = isWcWeapon ? wcPool : (sfxEntry ? this.samples.get(sfxEntry.clip) : undefined)
     if (!pool?.length && name === 'error') pool = this.samples.get('ui_error')
-    if (!pool?.length && (isSc2Battle || isBldg || battle)) {
+    if (!pool?.length && !isWcWeapon && (isSc2Battle || isBldg || battle)) {
       this.ensureSc2Samples(true)
     }
     if (pool && pool.length > 0) {
@@ -834,6 +1399,18 @@ export class Sound {
         gain.gain.linearRampToValueAtTime(0.0001, holdUntil + 0.036)
         endAt = holdUntil + 0.040
       }
+      if (isWcWeapon) {
+        this.activeWcSources.add(src)
+      }
+      if (battleSlot) {
+        battleSlot.src = src
+        battleSlot.gain = gain
+        if (isWcWeapon) {
+          // Account for the actual tail. A 1.5 s build sound does not give
+          // its slot back after just the first impact.
+          battleSlot.endAt = endAt
+        }
+      }
       if (opts?.ownerId !== undefined) {
         this.activeRifleBursts.set(opts.ownerId, {
           src,
@@ -843,6 +1420,8 @@ export class Sound {
         })
       }
       src.onended = () => {
+        if (isWcWeapon) this.activeWcSources.delete(src)
+        if (battleSlot) battleSlot.stopped = true
         if (this.activeBldg?.src === src) this.activeBldg = undefined
         if (opts?.ownerId !== undefined && this.activeRifleBursts.get(opts.ownerId)?.src === src) {
           this.activeRifleBursts.delete(opts.ownerId)
@@ -856,6 +1435,10 @@ export class Sound {
       return
     }
     if ((name === 'win' || name === 'loss') && this.outcomeHandler?.(name === 'win')) {
+      if (battleSlot) {
+        battleSlot.stopped = true
+        this.pruneBattleVoices(now)
+      }
       return
     }
     if (isSc2Battle) {
@@ -879,6 +1462,10 @@ export class Sound {
         name === 'sc2:afterburners' || name === 'sc2:stimpack_end' ||
         name === 'sc2:mineral_depleted' || name === 'sc2:gas_depleted'
       ) {
+        if (battleSlot) {
+          battleSlot.stopped = true
+          this.pruneBattleVoices(now)
+        }
         return
       }
       if (name.startsWith('sc2:death_')) name = 'hit'
@@ -889,7 +1476,16 @@ export class Sound {
 
     const out = c.createStereoPanner ? c.createStereoPanner() : c.createGain()
     if ('pan' in out) out.pan.value = Math.max(-1, Math.min(1, pan || 0)) * .76
-    out.connect(bus)
+    const synthGain = battleSlot ? c.createGain() : undefined
+    if (synthGain && battleSlot) {
+      synthGain.gain.setValueAtTime(1, now)
+      out.connect(synthGain)
+      synthGain.connect(bus)
+      battleSlot.gain = synthGain
+      battleSlot.sources = []
+    } else {
+      out.connect(bus)
+    }
     const jitter = battle || loss ? .93 + .14 * Math.random() : 1
     const t = now + .003
     let active = 0
@@ -904,12 +1500,17 @@ export class Sound {
       env.gain.linearRampToValueAtTime(0, at + duration + .005)
       input.connect(env)
       env.connect(out)
+      battleSlot?.sources?.push(source)
       active++
       source.onended = () => {
         source.disconnect()
         if (source !== input) input.disconnect()
         env.disconnect()
-        if (--active === 0) out.disconnect()
+        if (--active === 0) {
+          if (battleSlot) battleSlot.stopped = true
+          out.disconnect()
+          synthGain?.disconnect()
+        }
       }
       source.stop(at + duration + .01)
     }

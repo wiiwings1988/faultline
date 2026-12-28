@@ -4,6 +4,7 @@ export const wc3Icons: Readonly<Record<string, string>> = {}
 export const wc3TavernPortraits: Readonly<Record<string, string>> = {}
 // PLACEHOLDER_SC2. Only supplied by the local crossover build.
 export const tavernReaver: Readonly<{portrait:string, modelPack:string, voicePack:string}> | undefined = undefined
+export const tavernRigs: Readonly<Record<string,string>> = {}
 export const wc3Wires: Readonly<Record<string, string>> = {}
 export const wc3ModelPacks: Readonly<Record<string, string>> = {}
 export const wc3PortraitPacks: Readonly<Record<string, string>> = {}

@@ -306,6 +306,7 @@ export class Wc3Loss {
         b.rig.position.y=this.baseLift-t*height*(this.ruin ? .035 : .08)
         b.section.collapse(this.progress,this.evolving,t,this.ruin)
       } else {
+        b.orcSite?.collapse(this.progress,this.evolving,t)
         b.rig.position.y=MathUtils.lerp(this.baseLift,0,t)
         b.rig.scale.y=this.baseScaleY*Math.max(.001,1-t)
       }

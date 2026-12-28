@@ -9,6 +9,7 @@ import {voiceReport} from './scripts/voice-report.mjs'
 import {checkVoiceOutput} from './scripts/voice-pack.mjs'
 import {appendWc3Packs, localWc3Media, prepareWc3Packs} from './scripts/wc3-packs.mjs'
 import {appendLocalWc3Scores} from './scripts/wc3-match-music.mjs'
+import {localRecords} from './src/platform/tavern-records.mjs'
 
 const WEB_BINARY = process.env.FAULTLINE_WEB_BINARY === '1'
 const LOCAL_MEDIA = process.env.FAULTLINE_LOCAL_MEDIA === '1' || (!WEB_BINARY && !process.env.FAULTLINE_OUT_DIR)
@@ -580,19 +581,24 @@ async function compile(){
 
   await appendWc3Packs(output, voices, wc3Media)
   if(wc3Media)await appendLocalWc3Scores(output)
-  // PLACEHOLDER_SC2: keep the selected jukebox recording local and lazy.
+  // PLACEHOLDER_SC2 / PLACEHOLDER_WC3: independent local jukebox recordings.
   // Source exports and web builds retain the weather track in the hall.
   if(LOCAL_MEDIA){
-    try{
-      const track=await readFile('参考/酒馆配乐试听/A-Jems-Tune-Tavern.flac')
-      const bgm=['data:audio/flac;base64,'+track.toString('base64')]
-      output.set('presentation/sc2/packs/bgm-tavern.js',
-        'document.currentScript.factory=module=>{module.exports={default:'+JSON.stringify({bgm})+'}}\n')
-      console.log('酒馆配乐 · PLACEHOLDER_SC2 · Jem’s Tune · 本地循环版')
-    }catch(error){
-      if(error.code!=='ENOENT')throw error
-      console.log('本地未提供酒馆配乐，保留天气配乐')
+    async function appendRecord(file,packId,format){
+      let track
+      try{track=await readFile(file)}
+      catch(error){if(error.code==='ENOENT')return false;throw error}
+      const bgm=['data:audio/'+format+';base64,'+track.toString('base64')]
+      output.set(packId,'document.currentScript.factory=module=>{module.exports={default:'+JSON.stringify({bgm})+'}}\n')
+      return true
     }
+    const house=await appendRecord('参考/酒馆配乐试听/A-Jems-Tune-Tavern.flac','presentation/sc2/packs/bgm-tavern.js','flac')
+    let extra=0
+    if(!WEB_BINARY)for(const [id,record] of Object.entries(localRecords)){
+      const file=record.format==='ogg'?'jukebox_'+id+'.ogg':id+'.flac'
+      if(await appendRecord(join('.work/tavern-records',file),record.packId,record.format))extra++
+    }
+    console.log('酒馆配乐 · '+(house?'Jem’s Tune':'默认天气曲')+' · 另有 '+extra+' 张本地唱片')
   }
   const bytesOf=val=>Buffer.isBuffer(val)?val:Buffer.from(val,'utf8')
   const hashOf=file=>createHash('sha256').update(bytesOf(output.get(file))).digest('hex').slice(0,16)

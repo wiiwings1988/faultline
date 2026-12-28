@@ -1,4 +1,5 @@
 import {Vector3} from 'three'
+import {isAlternateClip,nodePositionInRoot,rootPointToWorld} from './pose-cache.mjs'
 import {bindWeaponSockets,weaponMuzzleWorld} from './weapon-sockets.mjs'
 
 // Exported attachment names contain spaces. GLTFLoader converts them to
@@ -22,6 +23,14 @@ const fallback = {bone_chest:'chest', bone_head:'head', bone_hand_left:'left', b
   bone_hand_left_alternate:'altLeft', bone_hand_right_alternate:'altRight'}
 const chestJoints = {bone_chest:'chestJoint',bone_chest_alternate:'altChestJoint'}
 
+function extractSpellCode(raw) {
+  if (typeof raw !== 'string') return undefined
+  const first = raw.indexOf(':')
+  if (first < 0) return undefined
+  const second = raw.indexOf(':', first + 1)
+  return second >= 0 ? raw.slice(first + 1, second) : raw.slice(first + 1)
+}
+
 
 export class Wc3Sockets {
   bind(node) {
@@ -38,16 +47,18 @@ export class Wc3Sockets {
   // Reforged sometimes collapses a hidden mesh or attachment to the origin.
   local(body,node,out,minY=1) {
     if (!node) return
-    body.root.worldToLocal(node.getWorldPosition(out))
+    if (body.root) nodePositionInRoot(body.root,node,out)
+    else node.getWorldPosition(out)
     const extent=Math.max(40,body.bounds?.maxY ?? 0,(body.spec?.r ?? 12)*2)
-    if (out.lengthSq()<1 || !(out.lengthSq()<extent*extent*4)) return
+    const lenSq=out.lengthSq()
+    if (lenSq<1 || !(lenSq<extent*extent*4)) return
     const airborne=minY<=1 && Boolean(body.entity?.flying ?? body.spec?.flying)
     const floorY=airborne ? Math.min(minY,(body.bounds?.minY ?? -36)-6) : minY
     out.y=Math.max(floorY,out.y)
     return out
   }
 
-  alternate(body) { return /\balternate\b/i.test(body.active?.name ?? '') }
+  alternate(body) { return isAlternateClip(body.active) }
 
   // Chest bones, rather than attachment helpers, can take an additive
   // contact rotation. The rider joint leaves the mount's gait intact.
@@ -55,26 +66,40 @@ export class Wc3Sockets {
     return this.alternate(body) ? this.altChestJoint ?? this.chestJoint : this.chestJoint
   }
 
-  world(body,role,slot) {
-    if (role==='weapon') return weaponMuzzleWorld(body,this,slot)
-    const out=new Vector3()
+  #pickLocal(body,out,a,b,c,d) {
+    return Boolean(
+      (a && this.local(body,a,out)) ||
+      (b && this.local(body,b,out)) ||
+      (c && this.local(body,c,out)) ||
+      (d && this.local(body,d,out))
+    )
+  }
+
+  world(body,role,slot,out=new Vector3()) {
+    if (role==='weapon') return weaponMuzzleWorld(body,this,slot,out)
     const alt=this.alternate(body)
-    const right=alt ? this.altRight ?? this.right : this.right
-    const left=alt ? this.altLeft ?? this.left : this.left
     const chest=alt ? this.altChest ?? this.chest : this.chest
-    const weapon=(alt ? this.altWeapon : this.weapon) ?? this.rightWeapon ?? this.leftWeapon ?? this.grip
-    const spell=body.entity?.spell?.split(':')[1] ?? body.casting?.spell?.split(':')[1]
-    const options=role==='weapon' ? [weapon,right,left] : role==='impact' ? [chest,this.mountChest] :
-      spell==='Adev' ? [this.mountHead,chest,right,weapon] :
-      spell==='AHtb' ? [this.rightWeapon,weapon,right,left] :
-      [right,weapon,left,chest]
-    // A hidden alternate's attachment can collapse to zero. Try the rest
-    // of the current form's chain before using the visible body bounds.
-    if (!options.some(node=>this.local(body,node,out))) {
+    let found=false
+    if (role==='impact') {
+      found=this.#pickLocal(body,out,chest,this.mountChest)
+    } else {
+      const right=alt ? this.altRight ?? this.right : this.right
+      const left=alt ? this.altLeft ?? this.left : this.left
+      const weapon=(alt ? this.altWeapon : this.weapon) ?? this.rightWeapon ?? this.leftWeapon ?? this.grip
+      const spell=extractSpellCode(body.entity?.spell) ?? extractSpellCode(body.casting?.spell)
+      // A hidden alternate's attachment can collapse to zero. Try the rest
+      // of the current form's chain before using the visible body bounds.
+      found=spell==='Adev'
+        ? this.#pickLocal(body,out,this.mountHead,chest,right,weapon)
+        : spell==='AHtb'
+          ? this.#pickLocal(body,out,this.rightWeapon,weapon,right,left)
+          : this.#pickLocal(body,out,right,weapon,left,chest)
+    }
+    if (!found) {
       const height=body.bounds?.maxY ?? (body.spec.building ? 64 : 36)
       out.set(0,Math.max(4,height*(role==='cast' ? .62 : .5)),role==='impact' ? 0 : body.spec.r)
     }
-    return body.root.localToWorld(out)
+    return body.root ? rootPointToWorld(body.root,out) : out
   }
 
   // Existing acid and arc rigs are already children of body.root. A world

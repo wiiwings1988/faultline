@@ -304,12 +304,13 @@ function air(parent,port,uniforms) {
         if(edge<=0.)discard;
         float lit=texture(innDepth,innCoord(p,row));
         float fog=innNoise(innWorld.xz*.61+vec2(innWorld.y*.6,innClock*.037));
-        // Brighter shafts at two breaks in the upper window frame.
-        float slit=abs(fract((p.x+.005*p.y)*3.)-.46);
-        float beams=mix(.024,1.,1.-smoothstep(.0,.215,slit));
-        float upper=smoothstep(.36,.9,p.y);
-        beams*=mix(1.,(.16+upper*3.1)*smoothstep(.15,.34,p.x),aperturePower);
-        float brightness=mix(.012,.058,fog)*edge*(.017+.983*lit)*(1.21-p.z)*beams*aperturePower;
+        // The pane's depth projection already contains the real mullions.
+        // Feather the light over the bay as it travels and let the dust
+        // density drift through it. No repeated strip mask over the seats.
+        float falloff=1.-smoothstep(.015,.73,p.z);
+        float aperture=smoothstep(.01,.49,p.y)*(.45+.55*falloff);
+        float density=mix(.38,1.,fog);
+        float brightness=.018*density*edge*aperture*(.04+.96*lit)*aperturePower;
         float lengthScale=.71/max(abs(viewMatrix[1].z),.325);
         gl_FragColor=vec4(vec3(.337,.641,1.)*brightness*lengthScale,1.);
       }`

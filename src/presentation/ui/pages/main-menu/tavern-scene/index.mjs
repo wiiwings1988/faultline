@@ -53,7 +53,7 @@ export async function createTavernScene(canvas,services,options={}) {
     const model=storedAppearance(id)?.model
     if(!model)return
     selected=id
-    if(library.files.has(model))company.setAvatar(id)
+    if(library.people.has(model))company.setAvatar(id)
     else library.avatar(model).then(()=>{
       if(!disposed&&selected===id)company.setAvatar(id)
     }).catch(error=>{if(!disposed)console.error('酒馆角色载入失败',error)})
@@ -204,7 +204,7 @@ export async function createTavernScene(canvas,services,options={}) {
     dust.push(motes(group(stage,-9.45,0,2)),motes(group(stage,9.45,0,2)),
       motes(group(stage,0,4.8,-8+venue.galleryOffset)))
     illuminate=dressInn(kit,venue,scene,renderer)
-    company=createCompany(kit,venue,library.files,renderer,illuminate.guestPass)
+    company=createCompany(kit,venue,library.people,renderer,illuminate.guestPass)
     company.setHall(true)
     if(options.avatar)company.setAvatar(options.avatar)
     film=makeOptics(renderer,camera)
@@ -267,6 +267,12 @@ export async function createTavernScene(canvas,services,options={}) {
         company.focus(physicalTable(index))
       },
       hitTest(x,y){return disposed||journey||!view?null:view.hitTest(x,y)},
+      setRecordPlaying(active,id){
+        if(disposed)return
+        venue.gramophone.setRecord(id)
+        venue.gramophone.setPlaying(active)
+      },
+      highlightGramophone(active){if(!disposed)venue.gramophone.highlight(active)},
       highlightShelf(active){if(!disposed)venue.highlightShelf(active)},
       getAnchor(index){return disposed||journey||!view?null:view.getAnchor(index)}
     }

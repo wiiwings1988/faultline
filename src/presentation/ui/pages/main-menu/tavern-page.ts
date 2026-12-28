@@ -213,6 +213,8 @@ export class TavernMainMenuPage implements UIPage {
     }
     if (this.phase === 'failed') return
     if (this.phase === 'hall' && !this.canWalk()) this.stopWalking()
+    const jukebox=this.ctx?.services.jukebox
+    this.scene?.setRecordPlaying(!!jukebox?.recordPlaying,jukebox?.loadedRecordId)
     this.scene?.tick(now)
     if (this.phase === 'lifting' && this.scene && this.root) {
       // Drive the dock from the lens, not a separate wall-clock animation.
@@ -536,18 +538,22 @@ export class TavernMainMenuPage implements UIPage {
 
   private bindEvents(root: HTMLElement, canvas: HTMLCanvasElement, signal: AbortSignal) {
     this.bindCanvas(canvas, signal)
-    const highlightShelf = (active:boolean) => {
-      if (root.hasAttribute('data-shelf-hover') === active) return
-      root.toggleAttribute('data-shelf-hover',active)
-      this.scene?.highlightShelf(active)
+    const highlight = (target?:string) => {
+      const shelf=target==='bookshelf'
+      root.toggleAttribute('data-shelf-hover',shelf)
+      this.scene?.highlightShelf(shelf)
+      const deck=target==='gramophone'
+      root.toggleAttribute('data-record-hover',deck)
+      this.scene?.highlightGramophone(deck)
     }
     root.addEventListener('pointermove', e => {
       if (e.pointerType === 'touch') return
       const target=e.target as Element
-      highlightShelf(this.canWalk() && (target.closest('.tv-bookshelf') !== null ||
-        (target === this.canvas && this.scene?.hitTest(e.clientX,e.clientY)?.kind === 'bookshelf')))
+      if(!this.canWalk())return highlight()
+      highlight(target===this.canvas ? this.scene?.hitTest(e.clientX,e.clientY)?.kind :
+        target.closest('.tv-bookshelf') ? 'bookshelf' : target.closest('.tv-record-pin') ? 'gramophone' : undefined)
     }, {signal})
-    root.addEventListener('pointerleave', () => highlightShelf(false), {signal})
+    root.addEventListener('pointerleave', () => highlight(), {signal})
     window.addEventListener('blur', () => this.stopWalking(), {signal})
     document.addEventListener('visibilitychange', () => this.stopWalking(), {signal})
     document.addEventListener('fullscreenchange', () => this.syncFullscreen(), {signal})
@@ -638,6 +644,7 @@ export class TavernMainMenuPage implements UIPage {
         this.startWalking()
         this.scene?.walkTo(hit)
       } else if (hit?.kind === 'bookshelf') this.ui?.openCampaign()
+      else if (hit?.kind === 'gramophone') this.ui?.openJukebox()
       else if (hit?.kind === 'host') this.ui?.openWorkshop()
       else if (hit?.kind === 'table') {
         if (hit.index === 14) {

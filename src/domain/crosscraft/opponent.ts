@@ -30,7 +30,7 @@ type Plan = {
 const plans: Record<Sc2Race, Plan> = {
   wc_human: {
     base:'wc3_htow', supply:'wc3_hhou', line:'wc3_hbar', altar:'wc3_halt', shop:'wc3_hvlt',
-    train:['wc3_hfoo','wc3_hrif','wc3_hmpr','wc3_hkni','wc3_hgry','wc3_hmtm'],
+    train:['wc3_hfoo','wc3_hrif','wc3_hmpr','wc3_hsor','wc3_hspt','wc3_hkni','wc3_hgry','wc3_hmtm'],
     tech:['wc3_hbla','wc3_hlum','wc3_hars','wc3_harm','wc3_hgra'],
   },
   wc_orc: {
@@ -187,8 +187,17 @@ function siteRecentlyStalled(state:Memory, p:Pos, radius:number, tick:number):bo
 
 function maintainConstruction(w:World, engine:Sc2Engine, team:number, state:Memory, own:Actor[], builders:Actor[]) {
   for (const [id] of state.progress) if (!own.some(a=>a.id===id && !a.ready)) state.progress.delete(id)
+  const human = w.teamRaces[team] === 'wc_human'
   for (const site of own) {
     if (site.ready || !D[site.kind].building) continue
+    const activeBuilders = own.filter(a=>a.order?.action==='build' && a.order.target===site.id)
+    if (human && activeBuilders.length===1 && site.started && site.build>.05 && site.build<.85 &&
+        (site.kind==='wc3_hbar' || townHall(site.kind)) &&
+        w.money[team]>=260 && (w.gas[team]>=80 || trainingGas(site.kind,w.rules)===0)) {
+      const helper = nearest(builders.filter(a=>a.kind==='wc3_hpea' && a.order?.action!=='build' &&
+        distance(a,site)<360 && !state.fleet?.across(a,site) && canReachSite(w,a,site,site.kind,36)),site)
+      if (helper) engine.issue({ids:[helper.id],action:'harvest',target:site.id},team)
+    }
     const prev = state.progress.get(site.id)
     if (!prev || prev.build !== site.build) {
       state.progress.set(site.id,{build:site.build,tick:w.tick})
@@ -200,7 +209,7 @@ function maintainConstruction(w:World, engine:Sc2Engine, team:number, state:Memo
       recordStalledSite(state,site,w.tick + 75*HZ)
       continue
     }
-    if (age < 4*HZ || own.some(a=>a.order?.action==='build' && a.order.target===site.id)) continue
+    if (age < 4*HZ || activeBuilders.length) continue
     const builder = nearest(builders.filter(a=>(a.kind==='wc3_hpea' || a.kind==='sc2_scv') &&
       !state.fleet?.across(a,site) && canReachSite(w,a,site,site.kind,36)),site)
     if (builder) engine.issue({ids:[builder.id],action:'harvest',target:site.id},team)
@@ -251,7 +260,9 @@ function place(w:World, engine:Sc2Engine, team:number, known:Actor[], builders:A
   const producers = solid.filter(a=>a.team===team).map(a=>({a,r:outputRadius(a.kind)})).filter(({r})=>r>0)
   const exitRadius = outputRadius(kind)
   const terrain = hasRelief(w.map) ? stormRegion(w.map) : undefined
-  const rocks = mapLayout(w.map).rocks
+  const rocks = terrain?.vents.length
+    ? mapLayout(w.map).rocks.filter(rk => !terrain.vents.some(v => distance(v, rk) < 16))
+    : mapLayout(w.map).rocks
   const clearExit = (center:Pos, buildingRadius:number, unitRadius:number, newSite?:Pos) => {
     const clearance = exitClearance(unitRadius)
     const toward = {x:w.nav.width/2,y:w.nav.height/2}
@@ -368,9 +379,16 @@ export function assignGatherers(w:World, engine:Sc2Engine, team:number, resource
   // Move at most one additional worker for a budget imbalance. Under SC
   // rules a cutting ghoul already contributes to the primary mineral line.
   const n=ordinary.length
-  const baseCrew=wc ? Math.min(3,Math.max(1,Math.floor(n/4))) : Math.max(1,Math.floor(miners.length/3))
+  const gasCap=bases.length>1 && w.gas[team]<180 ? 5 : 3
+  const baseCrew=wc ? Math.min(bases.length>1 && w.gas[team]<180 ? 5 : 3,Math.max(1,Math.floor(n/4)))
+    : Math.min(gasCap,Math.max(1,Math.floor(miners.length/3)))
   const primaryFloor=n===1 && short ? 0 : Math.min(n,Math.max(0,(n>=4 ? 2 : 1)-(wc ? 0 : cutters.length)))
-  const secondary=Math.min(n-primaryFloor,Math.max(1,baseCrew+(short ? 1 : ample ? -1 : 0)))
+  const rawSecondary=!wc && w.tick<30*HZ && miners.length<=6 && w.gas[team]>=50 ? 0 :
+    !wc && w.gas[team]>=400 && w.money[team]<350 ? 0 :
+    !wc && w.gas[team]>=260 && w.money[team]<300 ? 1 :
+    wc && w.gas[team]>=420 && w.money[team]<240 ? 1 :
+    Math.max(1,baseCrew+(short ? 1 : ample ? -1 : 0))
+  const secondary=Math.min(n-primaryFloor,rawSecondary)
   const mining=Math.min(capacity,wc ? (undead ? n : n-secondary) : secondary)
   const current = (u:Actor) => u.order?.action === 'harvest' ? w.find(u.order.target) : undefined
   const priority=(u:Actor)=>{
@@ -440,13 +458,32 @@ function expand(w:World, engine:Sc2Engine, team:number, state:Memory, plan:Plan,
       return last===undefined || w.tick-last > 90*HZ
     })
     const localSites=sites.filter(p=>builders.some(a=>!state.fleet?.across(a,p)))
-    const target=nearest(localSites.length?localSites:sites,bases[0])
+    const routeDistance=(from:Pos,to:Actor)=>{
+      const probe=builders.find(a=>!state.fleet?.across(a,to))
+      if(!probe)return distance(from,to)
+      const path=w.nav.route(from,to,[],0,obstaclePaddingFor(probe))
+      if(!path.length)return distance(from,to)+9999
+      let sum=0,prev:Pos=from
+      for(const wp of path){sum+=distance(prev,wp);prev=wp}
+      const end=path.at(-1)!
+      return sum+(distance(end,to)>160?9999:0)
+    }
+    let target:Actor|undefined,walkSpan=0
+    if(localSites.length){
+      const ranked=localSites.map(p=>({p,d:routeDistance(bases[0],p)})).sort((a,b)=>a.d-b.d)
+      target=ranked[0]?.p
+      walkSpan=ranked[0]?.d ?? 0
+    }else{
+      target=nearest(sites,bases[0])
+      walkSpan=target ? distance(bases[0],target) : 0
+    }
     if (!target) return false
     const builder = nearest(builders.filter(a=>!state.fleet?.across(a,target)),target) ??
       nearest(builders.filter(a=>isPresent(a) && !state.fleet?.across(a,bases[0])),target)
     if(!builder)return false
     const overseas=state.fleet?.across(builder,target)
-    active = {point:{x:target.x,y:target.y},builder:builder.id,until:w.tick+(overseas?180:65)*HZ}
+    const walkBudgetSec=Math.max(65,Math.min(160,Math.round(Math.min(4800,walkSpan)/34+35)))
+    active = {point:{x:target.x,y:target.y},builder:builder.id,until:w.tick+(overseas?180:walkBudgetSec)*HZ}
     state.expansion = active
   }
   const builder = builders.find(a=>a.id===active!.builder)
@@ -602,6 +639,29 @@ export function stepCrossAi(w:World,engine:Sc2Engine,team:number,profile:AiProfi
   const force=lineFood(army)
   const defending=enemies.some(e=>isCombatTeam(e.team) && D[e.kind].damage>0 &&
     bases.some(h=>distance(e,h)<510))
+  if (race==='wc_orc') {
+    for (const burrow of ready) {
+      if (burrow.kind!=='wc3_otrb') continue
+      const raided=enemies.some(e=>isCombatTeam(e.team) && D[e.kind].damage>0 && distance(e,burrow)<330)
+      if (raided && !burrow.cargoIds.length) engine.issue({ids:[burrow.id],action:'ability',ability:'battle_stations'},team)
+      else if (!raided && burrow.cargoIds.length &&
+          !enemies.some(e=>isCombatTeam(e.team) && D[e.kind].damage>0 && distance(e,burrow)<420)) {
+        engine.issue({ids:[burrow.id],action:'ability',ability:'burrow_exit'},team)
+      }
+    }
+  } else if (race==='wc_human') {
+    for (const hall of bases) {
+      if (hall.kind!=='wc3_hkee' && hall.kind!=='wc3_hcas' && !(hall.kind==='wc3_htow' && hall.startingHall)) continue
+      const raiderFood=lineFood(enemies.filter(e=>isCombatTeam(e.team) && !e.flying && D[e.kind].damage>0 && distance(e,hall)<300))
+      const guardFood=lineFood(army.filter(a=>distance(a,hall)<390))
+      if (raiderFood>=3 && raiderFood>guardFood+1 && !own.some(a=>a.kind==='wc3_hmil')) {
+        engine.issue({ids:[hall.id],action:'ability',ability:'hero:cast:Amic'},team)
+      } else if (own.some(a=>a.kind==='wc3_hmil' && distance(a,hall)<420) &&
+          !enemies.some(e=>isCombatTeam(e.team) && D[e.kind].damage>0 && distance(e,hall)<380)) {
+        engine.issue({ids:[hall.id],action:'ability',ability:'back_to_work'},team)
+      }
+    }
+  }
   const trainable=(k:Kind)=>unlocked(k) && affordable(budgetFor(k))
   const altar = wc ? plan.altar ?? scHeroBuildingsFor(race)[0] : undefined
   const firstHero = !!altar && !w.heroes.hasHero(team)
@@ -783,26 +843,49 @@ export function stepCrossAi(w:World,engine:Sc2Engine,team:number,profile:AiProfi
       (force>=3 || w.money[team]>=225) && !defending && (!firstHero || spare>5) &&
       !hasPendingWorker(own,workerKind)) train(workerKind)
 
-  if (!exposed) reinforce()
-  // A real surplus and a busy line justify a second (or high-surplus third) production building.
-  // Zerg army throughput is handled by larvae, queens and new hatcheries.
+  // Commit key combat upgrades and a second production line before ongoing unit
+  // queues drain every 50-65 gold delivery below the 100-150 threshold.
   const linePrice = budgetFor(plan.line), firstUnitPrice = budgetFor(plan.train[0])
   const lineCount = structures.filter(a=>a.kind===plan.line).length
   const busyLines = ready.filter(a=>a.kind===plan.line)
+  const keyUpgrades = new Set([
+    'stimpack','combat_shield','concussive_shells','zergling_speed','roach_speed','grooved_spines',
+    'warpgate_research','charge','blink_tech','extended_thermal_lance','psi_storm_tech',
+    'Rhde','Rora','Reib','Ruwb','Rhar','Rhme','Rora','Rume','Ruar','Rema','Resm',
+    'infantry_weapons_1','infantry_armor_1','ground_weapons_1','ground_armor_1','zerg_missile_weapons_1','zerg_carapace_1',
+  ])
+  if (!exposed && !defending && (canAdvance && force>=6 || race==='terran' && force>=4) && w.tick % (2*HZ)===0) {
+    for (const site of ready) {
+      if (!D[site.kind].building || site.researchJob || site.morphTarget) continue
+      if (isWc3Kind(site.kind) && site.factory?.jobs.length && force<8) continue
+      const parentKind = site.parentId !== undefined ? w.find(site.parentId)?.kind : undefined
+      const options = sc2ResearchList(site.kind,parentKind,w.upgrades[team],w.rosterFor(team),w.marauderKit)
+        .filter(u=>!missingResearch(u,owned,w.upgrades[team]))
+      const priority = options.find(u=>keyUpgrades.has(u.id)) ?? (w.tick % (4*HZ)===0 ? options[0] : undefined)
+      if (!priority) continue
+      if (affordable(priority)) {
+        if (engine.startResearch([site],priority.id,team)) break
+      } else if (keyUpgrades.has(priority.id) && !own.some(a=>!!a.researchJob) &&
+          w.gas[team]>=(priority.gas??0) && w.money[team]>=priority.cost*.55) {
+        reserve(priority)
+        break
+      }
+    }
+  }
+  if (race!=='zerg' && !placed && !exposed && !defending && has(firstTech) && lineCount===1 &&
+      force>=(wc ? 8 : 6) && busyLines.some(a=>a.factory?.jobs.length) &&
+      (affordable(linePrice) || w.gas[team]>=(linePrice.gas??0) && w.money[team]>=linePrice.cost*.7)) {
+    build(plan.line)
+  }
+
+  if (!exposed) reinforce()
+  // A real surplus and a busy line justify a second (or high-surplus third) production building.
+  // Zerg army throughput is handled by larvae, queens and new hatcheries.
   if (race!=='zerg' && !placed && has(firstTech) && force>=5 &&
       (lineCount===1 && busyLines.some(a=>a.factory?.jobs.length) &&
         affordable({cost:linePrice.cost+firstUnitPrice.cost,gas:(linePrice.gas??0)+(firstUnitPrice.gas??0)}) ||
-       lineCount===2 && w.money[team]>=750 && busyLines.length>=2 && busyLines.every(a=>a.factory?.jobs.length) &&
+       lineCount===2 && w.money[team]>=650 && busyLines.length>=2 && busyLines.every(a=>a.factory?.jobs.length) &&
         affordable(linePrice))) build(plan.line)
-  if ((canAdvance && force>=6 || race==='terran' && force>=4) && !defending && w.tick % (4*HZ)===0) {
-    for (const site of ready) {
-      if (!D[site.kind].building || site.researchJob || site.morphTarget) continue
-      const parentKind = site.parentId !== undefined ? w.find(site.parentId)?.kind : undefined
-      const options = sc2ResearchList(site.kind,parentKind,w.upgrades[team],w.rosterFor(team),w.marauderKit)
-      const upgrade = options.find(u=>affordable(u) && !missingResearch(u,owned,w.upgrades[team]))
-      if (upgrade && engine.startResearch([site],upgrade.id,team)) break
-    }
-  }
 }
 
 function hasPendingWorker(own: Actor[], worker:Kind) {

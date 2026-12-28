@@ -325,10 +325,11 @@ export function gatherCrossResource(w:World, actor:Actor, target:Actor, move:(p:
     actor.route.reset()
     return
   }
-  // Away WC workers now match the 50-mineral SC harvester cost; align per-trip
-  // mineral loads to 6 for 1-pop workers and 9 for 2-pop Ghouls.
+  // Away WC workers match the 50-mineral SC harvester cost; 71.25 u/s Peasants
+  // and Peons carry 7 minerals/trip (vs 6 for faster 88-126 u/s workers and 9 for
+  // 2-pop Ghouls) to equalize real per-worker minerals/minute across map sizes.
   const quantity = !scatter ? 4 : actor.kind === 'sc2_mule' ? (wc ? 12 : 25) :
-    wc ? 5 : actor.kind==='wc3_ugho' ? 9 : 6
+    wc ? 5 : actor.kind==='wc3_ugho' ? 9 : (actor.kind==='wc3_hpea' || actor.kind==='wc3_opeo') ? 7 : 6
   if (h.extract(target,quantity,wc ? 1.65 : 1.45)) w.emit('mine',actor,target,'impact',
     isWc3Kind(actor.kind)?(scatter?'wc_wood':'wc_gold'):scatter?'scv_mine':'probe_mine')
   const amount = h.cargo || h.gasCargo

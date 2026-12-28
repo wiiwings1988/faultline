@@ -1,6 +1,7 @@
 import * as T from 'three'
 import {box,mesh,disk,panel,rod,lightPaint,randomStream} from './workshop.mjs'
 import {group,floor,chart,mapBoard,banner,dockView,porthole,lounge,cask,fern} from './hall.mjs'
+import {buildGramophone} from './gramophone.mjs'
 import {buildBar} from './bar.mjs'
 import {buildTables} from './tables.mjs'
 import {buildDiorama} from './dioramas.mjs'
@@ -332,10 +333,11 @@ export async function buildVenue(kit,renderer,terrace=false,yieldIfBusy=async()=
   const atlas=buildAtlas({...kit,stage:group(main,festival.x,0,festival.z)})
   // Keep the moving pages and light separate from the merged wall meshes.
   const book=buildCampaignTome(kit,group(main,campaignShelf.x,campaignShelf.y,campaignShelf.z))
+  const gramophone=buildGramophone(kit,main)
   let shelfHover=false
   await yieldIfBusy()
   const updates=[
-    atlas.update,
+    atlas.update,gramophone.update,
     time=>book(time,shelfHover),
     buildBar({...kit,stage:group(main,0,0,-5.72)})
   ]
@@ -356,7 +358,7 @@ export async function buildVenue(kit,renderer,terrace=false,yieldIfBusy=async()=
   }
   const illuminate=practicals(stage,galleryOffset,stairLamp)
   let last=''
-  return {atlas,stairs,stairPath,terrace,galleryOffset,port:!!kit.ports,floors:[main,up],
+  return {atlas,gramophone,stairs,stairPath,terrace,galleryOffset,port:!!kit.ports,floors:[main,up],
     highlightShelf(active){shelfHover=active},
     update(t,camera,cut,overlook){
     const state=cut?'lower':overlook?'lookout':'both'

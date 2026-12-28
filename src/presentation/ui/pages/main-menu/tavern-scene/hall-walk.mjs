@@ -1,5 +1,6 @@
 // Ground-floor walking in the tavern's X/Z frame. This is a local menu
 // interaction, independent of the match map, unit selection and commands.
+import {gramophoneSite as deck} from './gramophone.mjs'
 import {festival,tables} from './venue.mjs'
 import {occupied,stationaryGuests} from './guests.mjs'
 import {seatFrame} from './tables.mjs'
@@ -32,12 +33,13 @@ for(const {x,z,r} of stationaryGuests)circle(x,z,r)
 circle(-3.25,7.9,1.03)
 circle(3.25,7.9,.84)
 circle(2.73,8.33,.42)
-circle(12.11,-11.48,.95)
+circle(12.63,-11.89,.54) // keg behind the gramophone
 circle(12.06,-10.75,.43)
 circle(-1.75,-12.27,.27)
 circle(-8.65,-12.1,.27)
 // Counter and stools, map bench, rear lounge, plants and barrel clusters.
 box(1.6,-13.6,10.84,-9.04)
+box(deck.x-deck.width/2,deck.z-deck.depth/2,deck.x+deck.width/2,deck.z+deck.depth/2)
 for(const x of [2.74,3.82,4.9,6.2,7.48,9.25,10.31])circle(x,-8.4+.068*Math.sin(x*14),.37)
 box(-8.29,-11,-2.49,-9.09)
 for(const side of [-1,1])circle(-5.39+.816*side,-8.55,.38)

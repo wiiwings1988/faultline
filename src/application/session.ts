@@ -491,6 +491,9 @@ export class Session {
         if (!this.muted && bldg && (bldg.kind === 'sc2_tech_lab' || bldg.kind === 'sc2_reactor')) {
           this.feedback.advisor?.(this.playerRace, this.voiceLang, 'special_done')
         }
+      } else if (f.style==='wc_upgrade'){
+        const b=frame.entities.find(e=>e.team===selfTeam && D[e.kind]?.building && Math.hypot(e.x-f.x,e.y-f.y)<14)
+        this.pushAlert(f.x,f.y,frame.tick,(b?D[b.kind].name:'建筑')+'升级完成')
       } else if (f.readyUnitId !== undefined) {
         const unit = frame.entities.find(e => e.id === f.readyUnitId)
         if (

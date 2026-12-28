@@ -9,6 +9,7 @@ import type {
   RoomMapRef,
   RoomSeatRole,
   SyncMode,
+  TavernJukebox,
   TavernMusicPhase,
 } from '../../application/contracts.ts'
 import type {
@@ -241,6 +242,7 @@ export type UIServices = {
   }): void
   onPageChange?(pageId: UIPageId, isOutOfGame: boolean): void
   onOutOfGameStateChange?(state: Readonly<UISharedState>): void
+  readonly jukebox?: TavernJukebox
   syncMenuMusic?(weather: MainMenuWeather, outOfGame: boolean, onMainMenu: boolean, tavern?: TavernMusicPhase): void
   syncMenuBattleAudio?(frame: MenuBattleAudioFrame | null): void
   emitMenuBattleCue?(kind: MenuBattleCueKind, pan: number): void

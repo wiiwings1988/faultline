@@ -156,7 +156,7 @@ export function gatherWisp(w:World, unit:Actor, target:Actor, move:(p:Pos,reach:
   h.boundSource = mine ? 'mine' : tree ? 'tree' : 'mineral'
   h.activelyWorking = true
   const wc = w.rules === 'warcraft'
-  const seconds = mine ? (wc ? Number(mineData.B)*depositSlots(w.rules) : 5.2) : (wc ? wispHarvest.durationSec : 4.4)
+  const seconds = mine ? (wc ? Number(mineData.B)*depositSlots(w.rules) : 5.2) : (wc ? wispHarvest.durationSec : 4.85)
   if (!h.channel(Math.round(HZ * seconds))) return true
   const primary = mine === wc
   let amount = mine ? (wc ? Number(mineData.A) : 4) : (wc ? Number(wispHarvest.data.A) : 7)

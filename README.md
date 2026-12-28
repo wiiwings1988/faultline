@@ -234,6 +234,10 @@
 
 [四族建筑占地、碰撞和出兵](docs/gameplay/WC-SC-Building-Footprints.md)记录所有建筑形态的尺寸与贴墙判定。
 
+[四族团战性能与等画质对照](docs/gameplay/WC-SC-Teamfight-Performance.md)记录无重负载时的帧耗、绘制优化和实机画面对照。
+
+[四族团战实机与兽族施工](docs/gameplay/WC-SC-Teamfight-Review.md)提供本机声画取样和性能记录。
+
 [魔兽四族战场动作与指令界面](docs/gameplay/WC-SC-Art-P1.md)记录施法、受击、阵亡、图标及生命线框。[武器、技能与战斗音效](docs/gameplay/WC-SC-Combat-Art.md)记录双槽、法球、命中和本地素材接入。
 
 本地整合工作树的[魔兽战场美术](docs/gameplay/WC-SC-Art-P0.md)收录场景连续性、四族建筑和技能特效的重建入口。[第八轮平衡与换边记录](docs/gameplay/WC-SC-Round-08.md)覆盖七族和两套规则。[七族战斗与跨图运输](docs/gameplay/WC-SC-Round-07.md)记录施法时序、对战覆盖及第七轮首发英雄时间。魔兽地图使用独立的显示资源包。原版地表、树木与装饰的构建方法、走查记录及未验项见[第五轮三图走查](docs/gameplay/WC-SC-Round-05.md)和[第六轮雪地、沙漠、海岛、地下城](docs/gameplay/WC-SC-Round-06.md)。

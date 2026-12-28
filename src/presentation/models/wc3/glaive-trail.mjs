@@ -2,6 +2,12 @@
 // shared by the UnitShowcase turntable and live Warcraft III battlefield actors.
 import * as T from 'three'
 import {RENDER_ORDER} from '../../render-order.mjs'
+import {
+  getClipTrackMap,
+  getInverseObjectWorldMatrix,
+  getObjectWorldMatrix,
+  getObjectWorldRevision,
+} from './pose-cache.mjs'
 
 const sat = x => (x < 0 ? 0 : x > 1 ? 1 : x)
 const smooth = (a, b, x) => {
@@ -145,6 +151,72 @@ export const GLAIVE_SWING_PROFILES = Object.freeze({
 })
 
 const NON_MELEE_CLIP = /\b(?:alternate|morph|spell|throw|channel|walk|stand|ready|death|dissipate|decay|birth|hit)\b/i
+const WING_KEYS = Object.freeze(['front', 'rear'])
+
+const STATIC_PROFILES = Object.freeze({
+  attack: Object.freeze({
+    classic: Object.freeze({key: 'attack', variant: 'classic', windows: GLAIVE_SWING_PROFILES.attack.classic, cues: GLAIVE_CUES.attack.classic}),
+    reforged: Object.freeze({key: 'attack', variant: 'reforged', windows: GLAIVE_SWING_PROFILES.attack.reforged, cues: GLAIVE_CUES.attack.reforged}),
+  }),
+  attack2: Object.freeze({
+    classic: Object.freeze({key: 'attack2', variant: 'classic', windows: GLAIVE_SWING_PROFILES.attack2.classic, cues: GLAIVE_CUES.attack2.classic}),
+    reforged: Object.freeze({key: 'attack2', variant: 'reforged', windows: GLAIVE_SWING_PROFILES.attack2.reforged, cues: GLAIVE_CUES.attack2.reforged}),
+  }),
+})
+
+const clipKeyCache = new WeakMap()
+const winMoteSpecs = new WeakMap()
+
+function classifyGlaiveClipKey(clip) {
+  if (!clip || typeof clip !== 'object') return null
+  const rawName = clip.name ?? ''
+  const hit = clipKeyCache.get(clip)
+  if (hit && hit.name === rawName) return hit.key
+  const raw = rawName.trim()
+  let key = null
+  if (raw && !NON_MELEE_CLIP.test(raw)) {
+    if (/^attack(?:\s*[-_]?\s*2|\s+two)\b/i.test(raw)) key = 'attack2'
+    else if (/^attack(?:\s*[-_]?\s*1|\s+one)?$/i.test(raw)) key = 'attack'
+  }
+  clipKeyCache.set(clip, {name: rawName, key})
+  return key
+}
+
+function getWindowMoteSpecs(win) {
+  const frozen = typeof win === 'object' && win !== null && Object.isFrozen(win)
+  if (frozen) {
+    const cached = winMoteSpecs.get(win)
+    if (cached) return cached
+  }
+  const count = win.motes ?? 0
+  const span = win.end - win.start
+  let list
+  if (count <= 0 || span <= 0.02) {
+    list = []
+  } else {
+    const dtProbe = 0.008
+    list = Array.from({length: count}, (_, k) => {
+      const seed = win.seed + k * 19.37
+      const jitter = (hash(seed) - 0.5) * 0.014
+      const tBorn = Math.max(win.start + 0.01, Math.min(win.end - 0.008,
+        win.start + span * ((k + 0.45) / count) + jitter))
+      return {
+        tBorn,
+        tPrev: Math.max(0, tBorn - dtProbe),
+        dtProbe,
+        life: 0.11 + 0.05 * hash(seed + 7.1),
+        edgeT: 0.02 + 0.22 * hash(seed + 13.7),
+        outThrow: 11 + 11 * hash(seed + 23.3),
+        tanCarry: 13 + 12 * hash(seed + 31.9),
+        curl: (hash(seed + 41.1) - 0.5) * 9,
+        halfLenBase: 0.90 + 0.77 * hash(seed + 53.5),
+        halfWidBase: 0.31 + 0.24 * hash(seed + 61.7),
+      }
+    })
+  }
+  if (frozen) winMoteSpecs.set(win, list)
+  return list
+}
 
 export function resolveGlaiveProfile(clip, options = {}) {
   if (Array.isArray(options.windows)) {
@@ -153,17 +225,13 @@ export function resolveGlaiveProfile(clip, options = {}) {
   let key = options.key
   if (key && key !== 'attack' && key !== 'attack2') return null
   if (!key) {
-    const raw = (clip?.name ?? '').trim()
-    if (!raw || NON_MELEE_CLIP.test(raw)) return null
-    if (/^attack(?:\s*[-_]?\s*2|\s+two)\b/i.test(raw)) key = 'attack2'
-    else if (/^attack(?:\s*[-_]?\s*1|\s+one)?$/i.test(raw)) key = 'attack'
-    else return null
+    key = classifyGlaiveClipKey(clip)
+    if (!key) return null
   }
-  const table = GLAIVE_SWING_PROFILES[key]
+  const table = STATIC_PROFILES[key]
   if (!table) return null
   const classic = options.classic ?? ((clip?.duration ?? 2) < 1.08)
-  const variant = classic ? 'classic' : 'reforged'
-  return {key, variant, windows: table[variant], cues: GLAIVE_CUES[key][variant]}
+  return classic ? table.classic : table.reforged
 }
 
 export function hasGlaiveRig(rig) {
@@ -342,88 +410,220 @@ function releaseSharedMaterial() {
   }
 }
 
+const IDENTITY_MAT = new T.Matrix4()
+const INVALID_WEAPON_SAMPLE = Object.freeze({valid: false, mat: null})
+
 // Evaluates weapon_01_bind_jnt / weapon_02_bind_jnt transforms directly from the
 // AnimationClip's KeyframeTracks at any arbitrary timestamp tau without mutating
 // the live AnimationMixer or bone hierarchy.
 class ClipWeaponSampler {
+  #nodes = []
+  #fallbackRev = 0
+  #cache = {left: new Map(), right: new Map()}
+  _p = new T.Vector3()
+  _q = new T.Quaternion()
+  _s = new T.Vector3()
+  _m = new T.Matrix4()
+
   constructor(rig, hands, clip) {
     this.duration = Math.max(1e-4, clip.duration || 0)
-    const byTarget = new Map()
-    for (const track of clip.tracks ?? []) {
-      const dot = track.name.lastIndexOf('.')
-      if (dot < 0) continue
-      const target = track.name.slice(0, dot)
-      const prop = track.name.slice(dot + 1)
-      let bucket = byTarget.get(target)
-      if (!bucket) {
-        bucket = {}
-        byTarget.set(target, bucket)
-      }
-      bucket[prop] = track.createInterpolant()
-    }
-    const lookup = node => byTarget.get(node.uuid) ?? (node.name ? byTarget.get(node.name) : undefined)
-    this.chains = {}
-    this.meshVis = {}
+    const trackMap = getClipTrackMap(clip)
+    const lookup = node => trackMap?.get(node.uuid) ?? (node.name ? trackMap?.get(node.name) : undefined)
+    const nodeIndexMap = new Map()
     this.hasTracks = false
+
+    const ensureNode = node => {
+      if (!node || node === rig) return -1
+      const existing = nodeIndexMap.get(node)
+      if (existing !== undefined) return existing
+      const parentIdx = node.parent && node.parent !== rig ? ensureNode(node.parent) : -1
+      const tracks = lookup(node)
+      const pos = tracks?.position ? tracks.position.createInterpolant() : null
+      const quat = tracks?.quaternion ? tracks.quaternion.createInterpolant() : null
+      const scale = tracks?.scale ? tracks.scale.createInterpolant() : null
+      if (pos || quat || scale) this.hasTracks = true
+      const idx = this.#nodes.length
+      this.#nodes.push({
+        node,
+        parentIdx,
+        pos,
+        quat,
+        scale,
+        staticOnly: !pos && !quat && !scale,
+        localDirty: false,
+        px: NaN, py: NaN, pz: NaN,
+        qx: NaN, qy: NaN, qz: NaN, qw: NaN,
+        sx: NaN, sy: NaN, sz: NaN,
+        localMat: new T.Matrix4(),
+        cumMat: new T.Matrix4(),
+        evalRev: -1,
+        evalT: -1,
+        evalValid: false,
+      })
+      nodeIndexMap.set(node, idx)
+      return idx
+    }
+
+    this.handNodeIdx = {}
+    this.meshVis = {}
     for (const key of ['left', 'right']) {
       const {bone, mesh} = hands[key]
-      const chain = []
-      let cur = bone
-      while (cur && cur !== rig) {
-        const tracks = lookup(cur)
-        if (tracks && (tracks.position || tracks.quaternion || tracks.scale)) this.hasTracks = true
-        chain.unshift({
-          node: cur,
-          pos: tracks?.position ?? null,
-          quat: tracks?.quaternion ?? null,
-          scale: tracks?.scale ?? null,
-        })
-        cur = cur.parent
-      }
-      this.chains[key] = chain
+      this.handNodeIdx[key] = ensureNode(bone)
       const meshTracks = mesh ? lookup(mesh) : null
-      this.meshVis[key] = {mesh, scale: meshTracks?.scale ?? null}
+      this.meshVis[key] = {
+        mesh,
+        scale: meshTracks?.scale ? meshTracks.scale.createInterpolant() : null,
+        fallbackVisible: true,
+      }
     }
-    this._p = new T.Vector3()
-    this._q = new T.Quaternion()
-    this._s = new T.Vector3()
-    this._m = new T.Matrix4()
   }
 
-  evaluate(handKey, tau, rigWorldMatrix, boneNode, outMatrix) {
-    const t = Math.max(0, Math.min(this.duration, tau))
-    const vis = this.meshVis[handKey]
-    if (vis.scale) {
-      const sv = vis.scale.evaluate(t)
-      if (sv[0] <= 0.001) return false
-    } else if (vis.mesh && (!vis.mesh.visible || vis.mesh.scale.x <= 0.001)) {
+  syncFallback() {
+    let changed = this.#fallbackRev === 0
+    for (let i = 0; i < this.#nodes.length; i++) {
+      const e = this.#nodes[i]
+      const n = e.node
+      if (!e.pos) {
+        const p = n.position
+        if (p.x !== e.px || p.y !== e.py || p.z !== e.pz) {
+          e.px = p.x; e.py = p.y; e.pz = p.z
+          e.localDirty = true
+          changed = true
+        }
+      }
+      if (!e.quat) {
+        const q = n.quaternion
+        if (q._x !== e.qx || q._y !== e.qy || q._z !== e.qz || q._w !== e.qw) {
+          e.qx = q._x; e.qy = q._y; e.qz = q._z; e.qw = q._w
+          e.localDirty = true
+          changed = true
+        }
+      }
+      if (!e.scale) {
+        const s = n.scale
+        if (s.x !== e.sx || s.y !== e.sy || s.z !== e.sz) {
+          e.sx = s.x; e.sy = s.y; e.sz = s.z
+          e.localDirty = true
+          changed = true
+        }
+      }
+      if (e.staticOnly && e.localDirty) {
+        e.localMat.compose(n.position, n.quaternion, n.scale)
+        e.localDirty = false
+      }
+    }
+    for (const key of ['left', 'right']) {
+      const vis = this.meshVis[key]
+      if (!vis.scale) {
+        const nowVis = !vis.mesh || Boolean(vis.mesh.visible && vis.mesh.scale.x > 0.001)
+        if (nowVis !== vis.fallbackVisible) {
+          vis.fallbackVisible = nowVis
+          changed = true
+        }
+      }
+    }
+    if (changed) {
+      this.#fallbackRev++
+      this.#cache.left.clear()
+      this.#cache.right.clear()
+    }
+    return this.#fallbackRev
+  }
+
+  #evalNode(idx, t) {
+    if (idx < 0) return true
+    const e = this.#nodes[idx]
+    const rev = this.#fallbackRev
+    if (e.evalRev === rev && e.evalT === t) return e.evalValid
+    e.evalRev = rev
+    e.evalT = t
+    if (e.parentIdx >= 0 && !this.#evalNode(e.parentIdx, t)) {
+      e.evalValid = false
       return false
     }
+    let stepMat
+    if (e.staticOnly) {
+      if (e.sx <= 0.001) {
+        e.evalValid = false
+        return false
+      }
+      stepMat = e.localMat
+    } else {
+      const s = this._s
+      if (e.scale) {
+        const v = e.scale.evaluate(t)
+        s.set(v[0], v[1], v[2])
+      } else {
+        s.set(e.sx, e.sy, e.sz)
+      }
+      if (s.x <= 0.001) {
+        e.evalValid = false
+        return false
+      }
+      const p = this._p, q = this._q
+      if (e.pos) {
+        const v = e.pos.evaluate(t)
+        p.set(v[0], v[1], v[2])
+      } else {
+        p.set(e.px, e.py, e.pz)
+      }
+      if (e.quat) {
+        const v = e.quat.evaluate(t)
+        q.set(v[0], v[1], v[2], v[3]).normalize()
+      } else {
+        q.set(e.qx, e.qy, e.qz, e.qw)
+      }
+      stepMat = this._m.compose(p, q, s)
+    }
+    if (e.parentIdx >= 0) {
+      e.cumMat.multiplyMatrices(this.#nodes[e.parentIdx].cumMat, stepMat)
+    } else {
+      e.cumMat.copy(stepMat)
+    }
+    e.evalValid = true
+    return true
+  }
+
+  evaluate(handKey, tau, rigWorldMatrix, boneNode, outMatrix, retain = false) {
+    if (this.#fallbackRev === 0) this.syncFallback()
+    const t = Math.max(0, Math.min(this.duration, tau))
     if (!this.hasTracks) {
-      boneNode.updateWorldMatrix(true, false)
-      outMatrix.copy(boneNode.matrixWorld)
+      const vis = this.meshVis[handKey]
+      if (vis.scale) {
+        if (vis.scale.evaluate(t)[0] <= 0.001) return false
+      } else if (!vis.fallbackVisible) {
+        return false
+      }
+      outMatrix.copy(getObjectWorldMatrix(boneNode))
       return true
     }
-    outMatrix.copy(rigWorldMatrix)
-    const p = this._p, q = this._q, s = this._s, m = this._m
-    for (const step of this.chains[handKey]) {
-      const {node} = step
-      if (step.pos) {
-        const v = step.pos.evaluate(t)
-        p.set(v[0], v[1], v[2])
-      } else p.copy(node.position)
-      if (step.quat) {
-        const v = step.quat.evaluate(t)
-        q.set(v[0], v[1], v[2], v[3]).normalize()
-      } else q.copy(node.quaternion)
-      if (step.scale) {
-        const v = step.scale.evaluate(t)
-        s.set(v[0], v[1], v[2])
-      } else s.copy(node.scale)
-      if (s.x <= 0.001) return false
-      m.compose(p, q, s)
-      outMatrix.multiply(m)
+    // Only motes reuse exact birth times. A moving ribbon uses the current
+    // interpolated transform directly, without evicting fixed samples.
+    if(!retain){
+      const vis=this.meshVis[handKey], idx=this.handNodeIdx[handKey]
+      if(!(vis.scale ? vis.scale.evaluate(t)[0]>.001 : vis.fallbackVisible) || !this.#evalNode(idx,t))return false
+      outMatrix.multiplyMatrices(rigWorldMatrix,idx>=0?this.#nodes[idx].cumMat:IDENTITY_MAT)
+      return true
     }
+    const cache = this.#cache[handKey]
+    let hit = cache.get(t)
+    if (!hit) {
+      const vis = this.meshVis[handKey]
+      const meshOk = vis.scale ? vis.scale.evaluate(t)[0] > 0.001 : vis.fallbackVisible
+      const endIdx = this.handNodeIdx[handKey]
+      if (!meshOk || !this.#evalNode(endIdx, t)) {
+        hit = INVALID_WEAPON_SAMPLE
+      } else {
+        hit = {
+          valid: true,
+          mat: endIdx >= 0 ? this.#nodes[endIdx].cumMat.clone() : IDENTITY_MAT,
+        }
+      }
+      if (cache.size >= 256) cache.clear()
+      cache.set(t, hit)
+    }
+    if (!hit.valid) return false
+    outMatrix.multiplyMatrices(rigWorldMatrix, hit.mat)
     return true
   }
 }
@@ -472,6 +672,15 @@ export class GlaiveTrail {
   #moteGrip = new T.Vector3()
   #motePrevTip = new T.Vector3()
   #slices
+  #lastSampleValid = false
+  #lastClip = null
+  #lastSeconds = NaN
+  #lastOpacity = NaN
+  #lastWindows = null
+  #lastFallbackRev = -1
+  #lastRigWorldRev = -1
+  #lastParentRef = null
+  #lastParentWorldRev = -1
 
   constructor(rig, options = {}) {
     const leftBone = rig?.getObjectByName?.(GLAIVE_LANDMARKS.left.bone)
@@ -582,12 +791,11 @@ export class GlaiveTrail {
     return Math.max(1e-5, Math.hypot(e[0], e[1], e[2]))
   }
 
-  #sampleSwingWindow(sampler, win, seconds, globalOpacity) {
+  #sampleSwingWindow(sampler, win, seconds, globalOpacity, rigWorld) {
     if (seconds < win.start + 0.005 || seconds > win.end + win.fade + 0.16) return
     const hand = this.hands[win.hand]
     if (!hand) return
     const {spec, palette, bone} = hand
-    const rigWorld = this.rig.matrixWorld
 
     // 1. Reconstruct curved world-space crescent arc & thin bright rim
     if (seconds <= win.end + win.fade) {
@@ -610,7 +818,8 @@ export class GlaiveTrail {
             validCount++
             s.scale = this.#matrixScale(this.#boneMat)
             this.#transformLandmark(spec.grip, this.#boneMat, s.grip)
-            for (const wingKey of ['front', 'rear']) {
+            for (let wIdx = 0; wIdx < 2; wIdx++) {
+              const wingKey = WING_KEYS[wIdx]
               const wSpec = spec[wingKey]
               const wOut = s[wingKey]
               this.#transformLandmark(wSpec.tip, this.#boneMat, wOut.tip)
@@ -628,7 +837,8 @@ export class GlaiveTrail {
               const prev = i > 0 && this.#slices[i - 1].valid ? this.#slices[i - 1] : cur
               const next = i < SLICE_STEPS && this.#slices[i + 1].valid ? this.#slices[i + 1] : cur
               const dt = Math.max(1e-4, Math.abs(prev.tau - next.tau))
-              for (const wingKey of ['front', 'rear']) {
+              for (let wIdx = 0; wIdx < 2; wIdx++) {
+                const wingKey = WING_KEYS[wIdx]
                 const wc = cur[wingKey]
                 this.#tan.subVectors(prev[wingKey].tip, next[wingKey].tip)
                 const dist = this.#tan.length()
@@ -641,17 +851,15 @@ export class GlaiveTrail {
               }
             }
 
-            for (const [wingKey, baseWeight] of [['front', win.frontWeight], ['rear', win.rearWeight]]) {
-              if (baseWeight <= 0.01) continue
-              this.#emitWingRibbon(wingKey, baseWeight * envelope, palette)
-            }
+            if (win.frontWeight > 0.01) this.#emitWingRibbon('front', win.frontWeight * envelope, palette)
+            if (win.rearWeight > 0.01) this.#emitWingRibbon('rear', win.rearWeight * envelope, palette)
           }
         }
       }
     }
 
     // 2. Deterministic clip-time-seeded cyan-emerald motes (restrained, zero ghosting)
-    this.#emitDeterministicMotes(sampler, win, hand, seconds, globalOpacity)
+    this.#emitDeterministicMotes(sampler, win, hand, seconds, globalOpacity, rigWorld)
   }
 
   #emitWingRibbon(wingKey, weight, palette) {
@@ -705,16 +913,22 @@ export class GlaiveTrail {
       // vertical edge-on cleaves stay razor-sharp without rectangular cutoffs.
       const finW0 = 0.86 * s0.scale * (1 - 0.45 * u0)
       const finW1 = 0.86 * s1.scale * (1 - 0.45 * u1)
-      for (const sign of [1, -1]) {
-        this.#vA.copy(w0.tip).addScaledVector(w0.fin, sign * finW0)
-        this.#vB.copy(w1.tip).addScaledVector(w1.fin, sign * finW1)
-        this.#pushQuad(
-          w0.tip, this.#vA, this.#vB, w1.tip,
-          palette.rimHot, palette.rimCore,
-          0.76 * rim0, 0.76 * rim1, 0, 0,
-          u0, u1, V_RIBBON_TOP, V_RIBBON_RIM,
-        )
-      }
+      this.#vA.copy(w0.tip).addScaledVector(w0.fin, finW0)
+      this.#vB.copy(w1.tip).addScaledVector(w1.fin, finW1)
+      this.#pushQuad(
+        w0.tip, this.#vA, this.#vB, w1.tip,
+        palette.rimHot, palette.rimCore,
+        0.76 * rim0, 0.76 * rim1, 0, 0,
+        u0, u1, V_RIBBON_TOP, V_RIBBON_RIM,
+      )
+      this.#vA.copy(w0.tip).addScaledVector(w0.fin, -finW0)
+      this.#vB.copy(w1.tip).addScaledVector(w1.fin, -finW1)
+      this.#pushQuad(
+        w0.tip, this.#vA, this.#vB, w1.tip,
+        palette.rimHot, palette.rimCore,
+        0.76 * rim0, 0.76 * rim1, 0, 0,
+        u0, u1, V_RIBBON_TOP, V_RIBBON_RIM,
+      )
     }
 
     // Leading-edge razor glint clinging to the physical crescent cutting edge only at high speed
@@ -748,41 +962,56 @@ export class GlaiveTrail {
     }
   }
 
-  #emitDeterministicMotes(sampler, win, hand, seconds, globalOpacity) {
-    const count = win.motes ?? 0
-    if (count <= 0 || globalOpacity <= 0.01) return
+  #pushMoteDiamond(p0, halfLen, halfWid, perp, alpha) {
+    this.#vB.copy(p0).addScaledVector(this.#side, -halfLen).addScaledVector(perp, -halfWid)
+    this.#vC.copy(p0).addScaledVector(this.#side, -halfLen).addScaledVector(perp, halfWid)
+    this.#vD.copy(p0).addScaledVector(this.#side, halfLen).addScaledVector(perp, halfWid)
+    const vE = this.#motePrevTip.copy(p0).addScaledVector(this.#side, halfLen).addScaledVector(perp, -halfWid)
+    this.#pushQuad(
+      this.#vB, this.#vC, this.#vD, vE,
+      this.#col, this.#col,
+      alpha, alpha, alpha, alpha,
+      0, 1, V_MOTE_TOP, V_MOTE_BOT,
+    )
+  }
+
+  #emitDeterministicMotes(sampler, win, hand, seconds, globalOpacity, rigWorld) {
+    if (globalOpacity <= 0.01) return
+    const motes = getWindowMoteSpecs(win)
+    if (!motes.length) return
     const {spec, palette, bone} = hand
-    const rigWorld = this.rig.matrixWorld
-    const span = win.end - win.start
-    if (span <= 0.02) return
 
-    for (let k = 0; k < count; k++) {
-      const seed = win.seed + k * 19.37
-      const jitter = (hash(seed) - 0.5) * 0.014
-      const tBorn = Math.max(win.start + 0.01, Math.min(win.end - 0.008,
-        win.start + span * ((k + 0.45) / count) + jitter))
-      const life = 0.11 + 0.05 * hash(seed + 7.1)
-      const age = seconds - tBorn
-      if (age < 0 || age > life) continue
+    for (let k = 0; k < motes.length; k++) {
+      const mote = motes[k]
+      const age = seconds - mote.tBorn
+      if (age < 0 || age > mote.life) continue
 
-      const dtProbe = 0.008
-      if (!sampler.evaluate(win.hand, tBorn, rigWorld, bone, this.#boneMat)) continue
-      if (!sampler.evaluate(win.hand, Math.max(0, tBorn - dtProbe), rigWorld, bone, this.#boneMatPrev)) continue
+      if (!sampler.evaluate(win.hand, mote.tBorn, rigWorld, bone, this.#boneMat, true)) continue
+      if (!sampler.evaluate(win.hand, mote.tPrev, rigWorld, bone, this.#boneMatPrev, true)) continue
 
       const scale = this.#matrixScale(this.#boneMat)
       this.#transformLandmark(spec.grip, this.#boneMat, this.#moteGrip)
 
       // Pick the faster active wing at tBorn
       let bestWing = null, bestScore = 0
-      for (const [wingKey, wWeight] of [['front', win.frontWeight], ['rear', win.rearWeight]]) {
-        if (wWeight <= 0.05) continue
-        this.#transformLandmark(spec[wingKey].tip, this.#boneMat, this.#moteTip)
-        this.#transformLandmark(spec[wingKey].tip, this.#boneMatPrev, this.#motePrevTip)
-        const spd = this.#moteTip.distanceTo(this.#motePrevTip) / (dtProbe * scale)
-        const score = spd * wWeight
+      if (win.frontWeight > 0.05) {
+        this.#transformLandmark(spec.front.tip, this.#boneMat, this.#moteTip)
+        this.#transformLandmark(spec.front.tip, this.#boneMatPrev, this.#motePrevTip)
+        const spd = this.#moteTip.distanceTo(this.#motePrevTip) / (mote.dtProbe * scale)
+        const score = spd * win.frontWeight
         if (score > bestScore) {
           bestScore = score
-          bestWing = wingKey
+          bestWing = 'front'
+        }
+      }
+      if (win.rearWeight > 0.05) {
+        this.#transformLandmark(spec.rear.tip, this.#boneMat, this.#moteTip)
+        this.#transformLandmark(spec.rear.tip, this.#boneMatPrev, this.#motePrevTip)
+        const spd = this.#moteTip.distanceTo(this.#motePrevTip) / (mote.dtProbe * scale)
+        const score = spd * win.rearWeight
+        if (score > bestScore) {
+          bestScore = score
+          bestWing = 'rear'
         }
       }
       if (!bestWing || bestScore < 500) continue
@@ -793,8 +1022,7 @@ export class GlaiveTrail {
       this.#transformLandmark(wSpec.root, this.#boneMat, this.#moteRoot)
       this.#transformLandmark(wSpec.tip, this.#boneMatPrev, this.#motePrevTip)
 
-      const edgeT = 0.02 + 0.22 * hash(seed + 13.7)
-      const p0 = bezierPoint(this.#vA, this.#moteTip, this.#moteMid, this.#moteRoot, edgeT)
+      const p0 = bezierPoint(this.#vA, this.#moteTip, this.#moteMid, this.#moteRoot, mote.edgeT)
 
       this.#tan.subVectors(this.#moteTip, this.#motePrevTip)
       if (this.#tan.lengthSq() < 1e-10) continue
@@ -809,38 +1037,26 @@ export class GlaiveTrail {
       else this.#norm.normalize()
 
       // Short, restrained outward & tangential shear wake (max ~3.2 source units = ~13 cm)
-      const u = age / life
+      const u = age / mote.life
       const drift = age * (1 - 0.42 * u) * scale
-      const outThrow = 11 + 11 * hash(seed + 23.3)
-      const tanCarry = 13 + 12 * hash(seed + 31.9)
-      const curl = (hash(seed + 41.1) - 0.5) * 9
-      p0.addScaledVector(this.#rad, outThrow * drift)
-        .addScaledVector(this.#tan, tanCarry * drift)
-        .addScaledVector(this.#norm, curl * drift)
+      p0.addScaledVector(this.#rad, mote.outThrow * drift)
+        .addScaledVector(this.#tan, mote.tanCarry * drift)
+        .addScaledVector(this.#norm, mote.curl * drift)
 
       const fade = smooth(0, 0.14, u) * Math.pow(1 - u, 1.85) * smooth(500, 1050, bestScore) * globalOpacity
       if (fade <= 0.015) continue
 
-      const halfLen = (0.90 + 0.77 * hash(seed + 53.5)) * scale * (1 - 0.28 * u)
-      const halfWid = (0.31 + 0.24 * hash(seed + 61.7)) * scale * (1 - 0.38 * u)
+      const halfLen = mote.halfLenBase * scale * (1 - 0.28 * u)
+      const halfWid = mote.halfWidBase * scale * (1 - 0.38 * u)
 
       // Axis of shard aligned with local wake velocity
       this.#side.copy(this.#tan).multiplyScalar(0.72).addScaledVector(this.#rad, 0.52).normalize()
       this.#col.copy(palette.moteHot).lerp(palette.moteTint, u * 0.78)
 
       // Two crossed orthogonal 3D diamond micro-quads so the glint reads from any camera angle
-      for (const perp of [this.#norm, this.#rad]) {
-        this.#vB.copy(p0).addScaledVector(this.#side, -halfLen).addScaledVector(perp, -halfWid)
-        this.#vC.copy(p0).addScaledVector(this.#side, -halfLen).addScaledVector(perp, halfWid)
-        this.#vD.copy(p0).addScaledVector(this.#side, halfLen).addScaledVector(perp, halfWid)
-        const vE = this.#motePrevTip.copy(p0).addScaledVector(this.#side, halfLen).addScaledVector(perp, -halfWid)
-        this.#pushQuad(
-          this.#vB, this.#vC, this.#vD, vE,
-          this.#col, this.#col,
-          fade * 0.86, fade * 0.86, fade * 0.86, fade * 0.86,
-          0, 1, V_MOTE_TOP, V_MOTE_BOT,
-        )
-      }
+      const alpha = fade * 0.86
+      this.#pushMoteDiamond(p0, halfLen, halfWid, this.#norm, alpha)
+      this.#pushMoteDiamond(p0, halfLen, halfWid, this.#rad, alpha)
     }
   }
 
@@ -859,22 +1075,40 @@ export class GlaiveTrail {
       return 0
     }
 
-    this.rig.updateWorldMatrix(true, false)
+    const sampler = this.#samplerFor(clip)
+    const fallbackRev = sampler.syncFallback()
+    const dur = Math.max(1e-4, clip.duration || sampler.duration)
+    const clampedSeconds = Math.max(0, Math.min(dur, seconds))
+    const rigWorld = getObjectWorldMatrix(this.rig)
+    const rigWorldRev = getObjectWorldRevision(this.rig)
     const parent = this.mesh.parent
+    let parentWorldRev = -1
     if (parent) {
-      parent.updateWorldMatrix(true, false)
-      this.#toLocal.copy(parent.matrixWorld).invert()
+      getInverseObjectWorldMatrix(parent, this.#toLocal)
+      parentWorldRev = getObjectWorldRevision(parent)
       this.#hasParentTransform = true
     } else {
       this.#hasParentTransform = false
     }
 
+    if (
+      !Array.isArray(opts.windows) &&
+      this.#lastSampleValid &&
+      this.#lastClip === clip &&
+      Object.is(this.#lastSeconds, clampedSeconds) &&
+      this.#lastOpacity === opacity &&
+      this.#lastWindows === profile.windows &&
+      this.#lastFallbackRev === fallbackRev &&
+      this.#lastRigWorldRev === rigWorldRev &&
+      this.#lastParentRef === parent &&
+      this.#lastParentWorldRev === parentWorldRev
+    ) {
+      return this.vertexCount
+    }
+
     this.vertexCount = 0
-    const sampler = this.#samplerFor(clip)
-    const dur = Math.max(1e-4, clip.duration || sampler.duration)
-    const clampedSeconds = Math.max(0, Math.min(dur, seconds))
-    for (const win of profile.windows) {
-      this.#sampleSwingWindow(sampler, win, clampedSeconds, opacity)
+    for (let i = 0; i < profile.windows.length; i++) {
+      this.#sampleSwingWindow(sampler, profile.windows[i], clampedSeconds, opacity, rigWorld)
     }
 
     if (!this.vertexCount) {
@@ -883,12 +1117,26 @@ export class GlaiveTrail {
     }
 
     this.geometry.setDrawRange(0, this.vertexCount)
-    for (const attr of [this.posAttr, this.colAttr, this.uvAttr]) {
-      attr.clearUpdateRanges()
-      attr.addUpdateRange(0, this.vertexCount * attr.itemSize)
-      attr.needsUpdate = true
-    }
+    this.posAttr.clearUpdateRanges()
+    this.posAttr.addUpdateRange(0, this.vertexCount * 3)
+    this.posAttr.needsUpdate = true
+    this.colAttr.clearUpdateRanges()
+    this.colAttr.addUpdateRange(0, this.vertexCount * 4)
+    this.colAttr.needsUpdate = true
+    this.uvAttr.clearUpdateRanges()
+    this.uvAttr.addUpdateRange(0, this.vertexCount * 2)
+    this.uvAttr.needsUpdate = true
     this.mesh.visible = true
+
+    this.#lastSampleValid = true
+    this.#lastClip = clip
+    this.#lastSeconds = clampedSeconds
+    this.#lastOpacity = opacity
+    this.#lastWindows = profile.windows
+    this.#lastFallbackRev = fallbackRev
+    this.#lastRigWorldRev = rigWorldRev
+    this.#lastParentRef = parent
+    this.#lastParentWorldRev = parentWorldRev
     return this.vertexCount
   }
 
@@ -908,6 +1156,7 @@ export class GlaiveTrail {
   }
 
   clear() {
+    this.#lastSampleValid = false
     this.vertexCount = 0
     this.geometry.setDrawRange(0, 0)
     this.mesh.visible = false

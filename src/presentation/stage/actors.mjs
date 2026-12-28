@@ -571,6 +571,15 @@ export class ActorLayer {
   respond(events, time, playAt, ended = false) {
     if (!events.length) return
     const lethal = new Set(), shown = new Set()
+    // Only an observed cancellation owns a teardown. Losing sight,
+    // switching building tiers and resetting the match are not cancels.
+    for(const f of events){
+      if(f.wcRace!=='wc_orc'||f.siteId==null)continue
+      const body=this.actors.get(f.siteId)?.body
+      if(!body)continue
+      if(f.style==='wc_build_cancel')this.wc3.emitOrcCancel(body,time)
+      if(f.style==='wc_build_loop')body.workSoundAt=(f.tick??time*HZ)/HZ
+    }
     this.wcEffects.receiveHits(events)
     const landed = landingCues(events)
     for (const f of events) if (f.type === 'blast' && f.subject) lethal.add(f.subject.id)
@@ -1053,6 +1062,7 @@ export class ActorLayer {
         a.lastMorphTarget = mt
       }
     }
+    this.wc3.tickOrcTransients(time,this.windAt)
     this.impacts.draw(time)
     this.wcEffects.draw(time,this.fxBounds)
     this.sc2.vfx.draw(time, id => this.actors.get(id), playAt, simSpeed)
@@ -1105,6 +1115,8 @@ export class ActorLayer {
     this.#firstContacts.clear()
     this.forest.reset()
     this.mineRoots.reset()
+    this.wc3.clearOrcTransients()
+    this.wc3.recentOrcUpgrades.clear()
     this.wcEffects.reset()
     this.crossRemains.reset()
     this.#passengers.clear()
@@ -1118,6 +1130,67 @@ export class ActorLayer {
     this.erosion.reset()
     this.sc2.vfx.reset()
     this.ventTail = 0
+  }
+
+  // Compile the combat atlas and resident projectile variants against
+  // the real field target before the first volley. No actor, flight time
+  // or effect slot is consumed. Loaded templates are never drawn directly.
+  async prewarmWarcraft(renderer,camera,fieldTarget=null){
+    if(this.disposed || !this.viewerFrame?.rules || !renderer || !camera)return
+    const {models,b}=this.wcEffects
+    await Promise.allSettled([...models.pending])
+    if(this.disposed)return
+    const holder=new T.Group(), prepared=[]
+    if(!this.wcBrushWarm){
+      if(b.ready && b.texture)safeInitTexture(renderer,b.texture)
+      for(const layer of b.batches){
+        const m=new T.Mesh(layer.geo,layer.mesh.material)
+        m.frustumCulled=false
+        holder.add(m)
+      }
+    }
+    for(const entry of models.loaded.values()){
+      if(entry.warmed || entry.gltf.scene.parent)continue
+      holder.add(entry.gltf.scene)
+      prepared.push(entry)
+    }
+    const releaseLosses=this.wc3.prepareLosses(holder)
+    if(!holder.children.length)return
+    try{
+      await safeCompile(renderer,holder,camera,this.scene,fieldTarget)
+      this.wcBrushWarm=true
+      for(const entry of prepared)entry.warmed=true
+    }finally{
+      releaseLosses?.()
+      holder.clear()
+    }
+  }
+
+  // The first wooden scaffold uses instanced timber, cutout hide, dust
+  // and a sectioned building material. Compile them on the loading screen,
+  // never in response to a player click. The temporary body has no actor.
+  async prewarmOrcSite(renderer,camera,fieldTarget=null){
+    if(this.disposed || !renderer || !camera || this.orcSiteWarm)return
+    if(![...this.actors.values()].some(a=>a.e?.kind==='wc3_opeo'||a.body?.isOrcSite))return
+    const kind='wc3_otrb'
+    if(!this.wc3.hasPlacementModel(kind))return
+    let body
+    try{
+      await this.wc3.load(kind)
+      if(this.disposed)return
+      body=this.wc3.create(kind,0,{id:-1,kind,team:0,started:true,build:.58,hp:200,angle:0})
+      await Promise.resolve()
+      if(!body.rig||!body.orcSite || this.disposed)return
+      body.workSoundAt=0
+      body.update(body.entity,.21,null,false,true)
+      body.root.updateMatrixWorld(true)
+      await safeCompile(renderer,body.root,camera,this.scene,fieldTarget)
+      this.orcSiteWarm=true
+    }catch(error){
+      console.warn('兽族施工预热未完成，保留正常按需加载',error)
+    }finally{
+      body?.dispose()
+    }
   }
 
   async prewarmVolume(renderer, camera, fieldTarget = null) {

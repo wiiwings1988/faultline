@@ -38,6 +38,10 @@
 
 [四族武器与技能](../../../../docs/gameplay/WC-SC-Combat-Art.md)记录完整战场接线和专项边界。模型只向舞台提供当前可见姿态和槽位的出手点。整局构建按需调用 `scripts/wc3-emitters.py` 和 `scripts/wc3-extra-sounds.py`，原始音源及清单路径留在本地。
 
+[四族实机与施工声音](../../../../docs/gameplay/WC-SC-Teamfight-Review.md)记录兽族 12 种建筑的施工模块、特效预热、战斗音频和实际取样。通过本地脚本 `scripts/wc3-faction-sounds.py` 生成 `.work/wc-fight-1228/faction-sounds.json`，由战场构建按需更新。
+
+[团战性能与保真](../../../../docs/gameplay/WC-SC-Teamfight-Performance.md)记录同体合批、部件骨骼数据、死亡预热及实机基线。模型合批后再建立部件骨骼表，阵亡前拆除合批代理，保留完整动作层级。
+
 ## 战场与整备
 
 建筑视觉大小统一由 [fieldModelScale](scale.mjs) 在原始模型倍率上按种类调整。放置预览、实体和接地网格共用换算结果，投影和拾取包围盒读取缩放后的实体。单位、地图自定义模型和矿口保留原值。模型转换及目录数据仍使用原刻度，避免影响碰撞、寻路与地图。见[七族尺寸对照](../../../../docs/gameplay/WC-SC-Building-Art.md#七族建筑尺寸对照)。

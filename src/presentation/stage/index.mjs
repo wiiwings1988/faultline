@@ -280,6 +280,8 @@ export class Stage {
       const settleEnv=this.environmentFrameSettings()
       while(this.ibl.prewarmNextWeather(this.renderer,settleEnv)){}
       await this.actors.prewarmVolume?.(this.renderer,this.camera.camera,this.composite.target)
+      await this.actors.prewarmWarcraft?.(this.renderer,this.camera.camera,this.composite.target)
+      await this.actors.prewarmOrcSite?.(this.renderer,this.camera.camera,this.composite.target)
       if(this.environment?.prewarmPipelines){
         await this.environment.prewarmPipelines(this.#environmentPreparation())
       }
@@ -590,6 +592,8 @@ export class Stage {
     this.renderer.setSize(width,height,false)
     this.labels.resize(this.camera.rect,Math.min(1,devicePixelRatio))
   }
+  setCombatAudioClock(callback){this.onCombatFrame=callback}
+
   accept(frame,now,playAt) {
     const map=frame.map??'training'
     const region=hasRelief(map)?stormRegion(map):undefined
@@ -930,6 +934,7 @@ export class Stage {
     this.skybox.update(this.camera,envSettings,time,flash)
     const needSurfaceLift=snow||this.creepActive
     this.actors.finish(time,playAt,view.frame.winner!=null,needSurfaceLift?this.snowTop:undefined,view.speed)
+    this.onCombatFrame?.(time)
     const base=view.tutorialBase
     const onPad=base&&!this.whitebox.root.visible&&mapLayout(view.frame.map).starts.some(
       p=>Math.abs(p.x-base.x)<.5&&Math.abs(p.y-base.y)<.5)

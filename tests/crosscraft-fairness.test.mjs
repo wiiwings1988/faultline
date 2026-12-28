@@ -233,10 +233,21 @@ test('Scope B economic closed-loop aligns away costs, wood chopping rate, Protos
   assert.equal(trainingCost('sc2_spawning_pool', 'warcraft'), 175)
   assert.equal(trainingCost('wc3_hpea', 'starcraft'), 50)
   assert.equal(trainingCost('wc3_ewsp', 'starcraft'), 45)
+  assert.equal(trainingCost('wc3_emow', 'starcraft'), 125)
   assert.equal(trainingGas('wc3_emow', 'starcraft'), 0)
   assert.equal(trainingGas('wc3_hbar', 'starcraft'), 0)
   assert.equal(trainingCost('wc3_ugol', 'starcraft'), 75)
   assert.equal(trainingGas('wc3_ugol', 'starcraft'), 0)
+
+  // Ashes SC1 map in Warcraft rules spawns 2 symmetric main mines + 6 symmetric expansion mines (8 total)
+  const ashesWc = duel('wc_human', 'terran', 'warcraft', 0, 1, 'none')
+  const ashesPlanSim = new Sim('sc2', 'ashes', 'sc2', 'wc_human', 'terran', 'none', undefined, [
+    {team: 0, side: 0, slotIndex: 1, race: 'wc_human', name: 'a', rules: 'warcraft', kind: 'human', aiProfile: 'none'},
+    {team: 1, side: 1, slotIndex: 1, race: 'terran', name: 'b', rules: 'warcraft', kind: 'human', aiProfile: 'none'},
+  ], 'legacy', 19, true)
+  void ashesWc
+  const ashesMines = ashesPlanSim.world.actors.filter(a => a.kind === 'sc2_geyser')
+  assert.equal(ashesMines.length, 8, 'Ashes spawns 8 symmetric Gold Mines under Warcraft rules')
 
   // 2. Protoss 2nd hero requires a true Tier-2 building (not Cybernetics Core), and Zealot WC durability is 3.1x (465 total vitals)
   const wcSim = duel('protoss', 'wc_human', 'warcraft', 0, 1, 'none')

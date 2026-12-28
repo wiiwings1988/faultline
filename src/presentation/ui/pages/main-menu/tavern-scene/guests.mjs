@@ -137,7 +137,7 @@ function stroll(actor,lane){
     // A half turn shifts the weight to the other foot. Keep the small
     // pivot steps separate from actual translation through the aisle.
     const pivoting=4*turn*(1-turn)
-    const footTravel=(leg+turn)*specs[id].stride*.5
+    const footTravel=(leg+turn)*actor.strideLength*.5
     actor.pose(t,Math.max(pace,.59*pivoting),metres+footTravel)
   }
 }
@@ -155,7 +155,7 @@ function guestPaint(guestPass){
     hrif:[0x3569b9],opeo:[0xc34426],edry:[0x437e72],esen:[0x8355ae],
     Nbrn:[0x82628c], Npbm:[0x8d5033]
   }
-  return (root,id,seq,player,observer)=>{
+  return (root,id,seq,player,observer,authored)=>{
     const sc=['Marine','Zealot','high_templar','reaver','Marauder','Hydralisk','zergling'].includes(id)
     const palette=colors[id]
     const tint=observer||player
@@ -170,12 +170,17 @@ function guestPaint(guestPass){
       cache.set(key,mat)
       mat.metalness=Math.min(mat.metalness,.55)
       mat.aoMapIntensity=.75
-      mat.customProgramCacheKey=()=>sc?'guest-enamel':'guest-trim'
+      if(id==='Hydralisk'){
+        mat.metalness=0
+        mat.roughness=.63
+        if(src.name==='SMX1_HydraliskEye')mat.emissive.setHex(0xffaa31)
+      }
+      mat.customProgramCacheKey=()=>authored?'guest-campaign':sc?'guest-enamel':'guest-trim'
       mat.onBeforeCompile=shader=>{
         shader.uniforms.guestTint={value:new T.Color(tint)}
         shader.uniforms.guestLight={value:player?1:0}
         shader.fragmentShader='uniform vec3 guestTint; uniform float guestLight;\n'+shader.fragmentShader
-        if(sc){
+        if(sc&&!authored){
           shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`
             #include <map_fragment>
             float enamel=smoothstep(.04,.23,1.-diffuseColor.a);
@@ -183,7 +188,8 @@ function guestPaint(guestPass){
             diffuseColor.rgb=mix(diffuseColor.rgb,guestTint*(.14+1.63*value),enamel*.94);
             diffuseColor.a=1.;
           `)
-        }else{
+        }else if(!authored){
+          // Local cinematic sheets already include their final armour colours.
           shader.fragmentShader=shader.fragmentShader.replace('#include <metalnessmap_fragment>',`
             #include <metalnessmap_fragment>
             #ifdef USE_METALNESSMAP
@@ -236,7 +242,7 @@ export function createCompany(kit,venue,files,renderer,guestPass) {
   function spawn(floor,id,clip,moving=false,controlled=false) {
     if(!data.has(id))data.set(id,prepare(id,files.get(id)))
     const actor=visitor(kit,floor===-1?observers:floors[floor],data,id,clip,++seq,moving,controlled)
-    paint(actor.anchor,id,seq,controlled,floor===-1)
+    paint(actor.anchor,id,seq,controlled,floor===-1,files.get(id).tavernHD)
     actor.anchor.traverse(o=>{if(o.castShadow)o.layers.enable(shadowLayer)})
     mixers.push(actor.mixer)
     return actor

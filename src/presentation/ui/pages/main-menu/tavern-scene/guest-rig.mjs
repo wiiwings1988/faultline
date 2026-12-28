@@ -3,6 +3,7 @@
 import * as T from 'three'
 import {clone} from 'three/addons/utils/SkeletonUtils.js'
 import {group} from './hall.mjs'
+import {makeMarineIdle,makeMarineWalk} from './marine-gait.mjs'
 
 const {smoothstep}=T.MathUtils
 // Hall-only metres/second. Keep the field's broad speed order and separate
@@ -42,7 +43,7 @@ export const specs={
   Obla:      {height:2.12,radius:.54,idle:'Stand 1',walk:'Cinematic Walk One',stride:1.59},
   Nbrn:      {height:1.85,radius:.36,idle:'Stand 1',accent:'Stand 2'},
   Npbm:      {height:2.06,radius:.62,idle:'Stand 1'},
-  Marine:    {height:1.94,radius:.53,idle:'Stand',walk:'Walk Slow',stride:2.41,accent:'Stand 01'},
+  Marine:    {height:1.94,radius:.53,idle:'Stand A 06',moveIdle:'Hall Stand',walk:'Hall Walk',alignYaw:-.78,gaitBlend:.19},
   Marauder:  {height:2.26,radius:.78,idle:'Stand',accent:'Stand 01'},
   Zealot:    {height:2.18,radius:.49,idle:'Stand',walk:'Walk',stride:4.09,accent:'Stand 03'},
   high_templar:{height:2.10,radius:.49,idle:'Stand',walk:'Walk',stride:2.42,gaitBlend:.25,hover:.16},
@@ -55,8 +56,22 @@ export function prepare(id,model){
   // A cutscene head, pennant or carried object should not resize the entire
   // visitor. Keep these visibility decisions off the source rigs shared by
   // wall pennants, the table battle and the other exhibits.
-  const scene=clone(model.scene), spec=specs[id]
+  const scene=clone(model.scene), spec={...specs[id]}
   const clips=new Map(model.animations.map(clip=>[clip.name,clip]))
+  // Bake once per loaded rig. Stationary guests use the full take, while
+  // patrols and the player blend the two-footed stance into the walk.
+  if(id==='Marine'){
+    const take=clips.get(spec.idle)
+    const stand=makeMarineIdle(take)
+    const {clip,stride}=makeMarineWalk(scene,take)
+    clips.set(stand.name,stand)
+    clips.set(clip.name,clip)
+    spec.stride=stride
+  }
+  if(model.tavernHD&&id==='Zealot'){
+    spec.stride=1.97
+    spec.gaitBlend=.18
+  }
   const mixer=new T.AnimationMixer(scene)
   mixer.clipAction(clips.get(spec.measure??spec.idle)).play()
   mixer.update(0)
@@ -66,13 +81,9 @@ export function prepare(id,model){
   scene.traverse(o=>{
     if(!o.isMesh)return
     const name=o.userData.name||o.name
-    // The SC marine shield is a separate rigid primitive sharing the body
-    // material. Blending Cover over an idle only shrank it halfway.
-    const joint=o.geometry.attributes.skinIndex
-    const shield=id==='Marine'&&joint&&o.skeleton?.bones[joint.getX(0)]?.name==='Shield'
     // Equipped gear stays on its original animated joints. Only remove
     // harvested cargo, loose projectiles, the tall banner and death meshes.
-    if(shield||(id==='Zealot'&&o.material.name==='Standard_blue')||
+    if((id==='Zealot'&&o.material.name==='Standard_blue')||
       (id==='opeo'&&/(lumber|gold)_geo/i.test(name))||
       (id==='earc'&&/arrow_geo/i.test(name))||(id==='ugho'&&/wood_geo/i.test(name))||
       /skeleton_geo|organs_geo|flag_geo/i.test(name)){
@@ -90,16 +101,35 @@ export function prepare(id,model){
       low=Math.min(low,point.y);high=Math.max(high,point.y)
     }
   })
+  // Stand A 06 was authored off-centre in its original group shot.
+  // Centre the ankle line, not the rifle, on the old spectator footprint.
+  const origin=new T.Vector3()
+  if(id==='Marine'){
+    const left=scene.getObjectByName('MR3_Ctrl_LeftAnkle_SkinPoint')
+    const right=scene.getObjectByName('MR3_Ctrl_RightAnkle_SkinPoint')
+    left.getWorldPosition(origin).lerp(right.getWorldPosition(point),.5)
+    origin.y=0
+  }
   mixer.stopAllAction()
   mixer.uncacheRoot(scene)
   if(!(high>low))throw new Error('模型没有可用的站立网格 '+id)
+  const basicLing=id==='zergling'&&model.tavernHD
+  if(basicLing)spec.height=1.15
   const scale=spec.height/(high-low)
+  if(basicLing){
+    // Wingless T1. The exporter plants all four feet on the ground and
+    // leaves the native jump arcs intact. Centre the feet, not the tail.
+    spec.markerLift=.12
+    spec.stride=5.6*scale
+    origin.set(-.01,0,.05)
+  }
   // Installed rigs use field units. Measure culling bounds in that local
   // space and keep the additional headroom needed for flags and capes.
   scene.traverse(o=>{
-    if(o.isSkinnedMesh)o.boundingSphere=new T.Sphere(new T.Vector3(0,(low+high)/2,0),1.62*(high-low))
+    if(o.isSkinnedMesh)o.boundingSphere=new T.Sphere(new T.Vector3(origin.x,(low+high)/2,origin.z),1.62*(high-low))
   })
-  return {scene,clips,scale,lift:-low*scale}
+  scene.position.sub(origin)
+  return {scene,clips,scale,spec,lift:-low*scale}
 }
 
 // A seated guest outside the moving camera can reuse its last world pose,
@@ -232,12 +262,13 @@ function reaverMotion(actor){
 }
 
 export function visitor(k,parent,data,id,baseName,seq,moving=false,player=false){
-  const body=data.get(id),spec=specs[id],seated=baseName==='Cinematic Sitting One'
+  const body=data.get(id),spec=body.spec,seated=baseName==='Cinematic Sitting One'
   const anchor=new GuestAnchor()
   parent.add(anchor)
   const pivot=group(anchor,0,0,0)
   const size=player?1.12:1
   pivot.scale.setScalar(body.scale*size)
+  pivot.rotation.y=spec.alignYaw??0
   const actor=clone(body.scene)
   pivot.add(actor)
   const mixer=new T.AnimationMixer(actor)
@@ -247,10 +278,14 @@ export function visitor(k,parent,data,id,baseName,seq,moving=false,player=false)
     return mixer.clipAction(clip).play()
   }
   const nod=baseName==='Cinematic Headnod One'
-  const rest=start(nod?spec.idle:baseName||spec.idle)
+  const rest=start(nod?spec.idle:baseName||(moving&&spec.moveIdle)||spec.idle)
   const accent=nod?baseName:!seated&&!moving&&spec.accent
   const gesture=accent&&body.clips.has(accent)?start(accent):null
   const walk=moving?start(spec.walk):null
+  // The marine's travel is measured from its generated clip at rig
+  // preparation time. Share the resolved value with the patrol planner.
+  const strideLength=walk?spec.stride*size:0
+  if(walk&&!(Number.isFinite(strideLength)&&strideLength>0))throw Error('酒馆角色缺少有效步幅 '+id)
   const phase=(seq*.618033989)%1
   const rate=(gaits[id]?.idle??1)*(player?1:.95+.10*((seq*.371)%1))
   const glance=seated?seatedGlance(actor,phase):null
@@ -309,7 +344,7 @@ export function visitor(k,parent,data,id,baseName,seq,moving=false,player=false)
       previousDistance=distance
       // A dormant avatar can be re-equipped after another rig has walked
       // across the room. Do not apply that entire trip to its next stride.
-      if(!player||speed>0)stride=(stride+travel/(spec.stride*size))%1
+      if(!player||speed>0)stride=(stride+travel/strideLength)%1
       rest.setEffectiveWeight(1-blend)
       walk.setEffectiveWeight(blend)
       walk.time=stride*walk.getClip().duration
@@ -319,11 +354,11 @@ export function visitor(k,parent,data,id,baseName,seq,moving=false,player=false)
     shell?.apply(t,anchor.rotation.y,stride,stepWeight)
   }
   // As the ghoul drops onto its knuckles, keep the player marker near
-  // its shoulders. The zergling's raised spikes need a little clearance.
+  // its shoulders. The field variant has higher spines than the T1 rig.
   const height=spec.height*size+(spec.hover??0)
-  return {anchor,pose,mixer,height,get markerHeight(){
+  return {anchor,pose,mixer,height,strideLength,get markerHeight(){
     if(id==='ugho')return height-.47*stepWeight
-    if(id==='zergling')return height+.42
+    if(id==='zergling')return height+(spec.markerLift??.42)
     if(id==='reaver')return height+.34
     if(id==='edry')return height+.16*stepWeight
     return height

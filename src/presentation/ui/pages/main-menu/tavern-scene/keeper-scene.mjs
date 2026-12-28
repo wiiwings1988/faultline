@@ -11,6 +11,19 @@ import {buildWelcomeBar} from './welcome-bar.mjs'
 const {sin,max,min,exp}=Math
 const {smoothstep}=T.MathUtils
 
+// The bar rig and the close-up share the same body geometry. Install
+// its original fourth UV set once, before either view clones the skeleton.
+export function prepareKeeperUV(scene){
+  scene.traverse(mesh=>{
+    if(!mesh.isMesh||mesh.material.name!=='SMX1_HydraliskBody')return
+    const bytes=new DataView(bodyUV.buffer,bodyUV.byteOffset,bodyUV.byteLength)
+    const coords=new Float32Array(bodyUV.byteLength/2)
+    if(mesh.geometry.attributes.position.count*2!==coords.length)throw Error('酒馆刺蛇身体与第四组贴图坐标不匹配')
+    for(let i=0;i<coords.length;i++)coords[i]=bytes.getInt16(2*i,true)/2048
+    mesh.geometry.setAttribute('uv',new T.BufferAttribute(coords,2))
+  })
+}
+
 function dress(mesh,bodyMap,partsMap){
   const src=mesh.material
   mesh.frustumCulled=false
@@ -20,13 +33,6 @@ function dress(mesh,bodyMap,partsMap){
     return
   }
   const body=src.name==='SMX1_HydraliskBody'
-  if(body){
-    const bytes=new DataView(bodyUV.buffer,bodyUV.byteOffset,bodyUV.byteLength)
-    const coords=new Float32Array(bodyUV.byteLength/2)
-    if(mesh.geometry.attributes.position.count*2!==coords.length)throw Error('酒馆刺蛇身体与第四组贴图坐标不匹配')
-    for(let i=0;i<coords.length;i++)coords[i]=bytes.getInt16(2*i,true)/2048
-    mesh.geometry.setAttribute('uv',new T.BufferAttribute(coords,2))
-  }
   const mat=new T.MeshPhysicalMaterial()
   T.MeshStandardMaterial.prototype.copy.call(mat,src)
   mat.defines={STANDARD:'',PHYSICAL:''}

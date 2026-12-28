@@ -289,6 +289,19 @@ export interface MenuDefenseSessionPort {
 }
 /** Full-screen battle (preload), first crane frame, or direct hall entry. */
 export type TavernMusicPhase = 'intro' | 'lifting' | 'hall'
+/** The bar controls the local out-of-match player. No room messages. */
+export interface TavernJukebox {
+  readonly records: ReadonlyArray<{id: string, title: string, origin: string, sleeve: string}>
+  readonly recordId: string
+  /** Committed disc, retained during pause and while another one decodes. */
+  readonly loadedRecordId?: string
+  readonly recordPlaying: boolean
+  readonly recordPaused: boolean
+  readonly recordPending: boolean
+  readonly recordError: string
+  selectRecord(id: string): void
+  pauseRecord(): void
+}
 export type MenuBattleCueKind =
   | 'rifle'
   | 'flame_launch'

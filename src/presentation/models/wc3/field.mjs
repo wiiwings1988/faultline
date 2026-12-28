@@ -3,17 +3,21 @@ import * as T from 'three'
 import {attackPoint, attackWeapon, CastPose, clipRate, fieldAction, poseRemaining, selectWc3Clip, selectWc3HitClip, isChannelLoop, swingPoseTime} from './animation.mjs'
 import {EntangledMine, WispLight} from './channel.mjs'
 import {ConstructionSection} from './construction.mjs'
+import {OrcConstructionAssets, OrcConstructionRig, isOrcBuildingSpec} from './orc-construction.mjs'
 import {fieldModelScale} from './scale.mjs'
 import {MovingCast} from './moving-cast.mjs'
 import {applyCastGesture,Wc3PoseOffsets} from './pose-offsets.mjs'
 import {Wc3Sockets} from './sockets.mjs'
+import {LossWarmup} from './loss-warmup.mjs'
+import {compactBodyPalettes} from './compact-palette.mjs'
+import {attachWc3BodyBatch,canonicalWc3MaterialKey} from './field-batching.mjs'
 import {GlaiveTrail,hasGlaiveRig} from './glaive-trail.mjs'
 import {createWeaponTrail} from './weapon-trails.mjs'
 import {LightSockets} from '../sc2/light-sockets.mjs'
 import {applyContact, newContact, Wc3Loss} from './casualty.mjs'
 import {loadWc3Rig, disposeRig} from './load.mjs'
 import {clone as cloneRig} from 'three/addons/utils/SkeletonUtils.js'
-import {Fn, atan, diffuseColor, dot, max, mix, positionGeometry, sin, smoothstep, texture, uniform, vec3, vec4} from 'three/tsl'
+import {Fn, atan, diffuseColor, dot, max, materialReference, mix, positionGeometry, sin, smoothstep, texture, uniform, vec3, vec4} from 'three/tsl'
 import {WC3_UNIT_SPECS, isWc3Kind, isWispBuilding} from '../../../units/wc3-catalog.ts'
 import {wc3ModelPacks} from './assets.ts'
 import {wc3UgcAssets} from '../../wc3-ugc/asset-pool.ts'
@@ -38,26 +42,43 @@ export function fieldKind(entity) {
   return isWc3Kind(entity.kind) ? entity.kind : undefined
 }
 
-function materialFor(source, team, building) {
+// Only share the graph for stock, opaque/cutout GLBs with default UVs.
+// The ORM texture remains a material reference, never the first model's map.
+// Each team has its own constant dye. Impact flashes stay object uniforms.
+const stockEmission = new Map()
+function materialFor(source, team, building, stock = false) {
   const mat = ensureNodeMaterial(source)
   const orm = mat.metalnessMap
+  const share = stock && source.type==='MeshStandardMaterial' && mat.map && orm &&
+    !mat.colorNode && !mat.emissiveNode && !mat.positionNode && !mat.transparent &&
+    !orm.channel && !orm.rotation && !orm.offset.x && !orm.offset.y &&
+    orm.repeat.x===1 && orm.repeat.y===1 && orm.matrixAutoUpdate
+  const key = share
+    ? ['wc3-field',team,mat.side,+!!mat.vertexColors,+!!mat.emissiveMap,+!!mat.normalMap,+!!mat.alphaMap,
+       +!!mat.roughnessMap,+!!mat.aoMap,mat.alphaTest].join(':') : ''
   if (orm && mat.map) {
     const base = consumeBaseColor(mat)
     const dye = uniform(colors[team] ?? colors[2])
+    const tint = share ? materialReference('metalnessMap','texture') : texture(orm)
     mat.colorNode = Fn((_, builder) => {
       if (builder.material?.isShadowPassMaterial) return vec4(1, 1, 1, base.a)
       const light = max(.14, dot(base.rgb, vec3(.32, .52, .16)).mul(1.72))
-      return vec4(mix(base.rgb, dye.mul(light), texture(orm).a), base.a)
+      return vec4(mix(base.rgb, dye.mul(light), tint.a), base.a)
     })()
   }
   if (mat.transparent) mat.depthWrite = false
   if (mat.aoMap) mat.aoMapIntensity = .76
-  const weather = attachBattleWeatherCoat(mat, {structure:building})
+  const weather = attachBattleWeatherCoat(mat, {structure:building,archetypeKey:key})
+  if(key && stockEmission.has(key)){
+    weather.emissiveNode=stockEmission.get(key)
+    return weather
+  }
   if (weather.emissive) {
     // Let wood grain, armor and team paint show through even on a direct hit.
     // The small floor keeps contact readable on black fabrics at night.
     const response = diffuseColor.rgb.mul(.7).add(.12).mul(building ? .55 : 1)
     weather.emissiveNode = getBaseEmissive(weather).add(flash.mul(response))
+    if(key)stockEmission.set(key,weather.emissiveNode)
   }
   return weather
 }
@@ -68,6 +89,16 @@ export class Wc3ModelFactory {
   materials = new Map()
   splats = new Map()
   bounds = new Map()
+  liveBodies = new Set()
+  orcTransients = new Set()
+  recentOrcUpgrades = new Map()
+  lossWarmup = new LossWarmup()
+
+  prepareLosses(holder) {
+    return this.lossWarmup.stage(this.liveBodies,holder)
+  }
+  orcAssets = null
+  lastClock = -1
   disposed = false
   revision = 0
 
@@ -106,10 +137,11 @@ export class Wc3ModelFactory {
     return Promise.all(this.jobs.values())
   }
 
-  material(source, team, building, phase = '') {
-    const key = source.uuid + ':' + team + ':' + phase
+  material(source, team, building, phase = '', stock=false) {
+    const id=stock ? canonicalWc3MaterialKey(source) : source.uuid
+    const key = id + ':' + team + ':' + phase + ':' + Number(building)
     if (!this.materials.has(key)) {
-      const mat = materialFor(source, team, building)
+      const mat = materialFor(source, team, building,stock && !phase)
       if (phase) {
         mat.transparent = true
         mat.depthWrite = false
@@ -139,6 +171,39 @@ export class Wc3ModelFactory {
 
   create(kind, team, entity) {
     return new Wc3Body(this, kind, team, entity)
+  }
+
+  getOrcAssets() {
+    return this.orcAssets ??= new OrcConstructionAssets()
+  }
+
+  tickOrcTransients(time, wind = null) {
+    if (this.lastClock >= 0 && time < this.lastClock - .05) {
+      this.clearOrcTransients()
+      this.recentOrcUpgrades.clear()
+    }
+    this.lastClock = time
+    for (const item of this.orcTransients) {
+      if (item.step(time, wind)) {
+        item.dispose()
+        this.orcTransients.delete(item)
+      }
+    }
+    if (this.recentOrcUpgrades.size) {
+      for (const [id, rec] of this.recentOrcUpgrades) {
+        if (time - rec.time > 3) this.recentOrcUpgrades.delete(id)
+      }
+    }
+  }
+
+  clearOrcTransients() {
+    for (const item of this.orcTransients) item.dispose()
+    this.orcTransients.clear()
+  }
+
+  emitOrcCancel(target, time = Math.max(0, this.lastClock)) {
+    const body = target?.cancelConstruction ? target : target?.body
+    return Boolean(body?.cancelConstruction?.(time))
   }
 
   hasPlacementModel(kind) {
@@ -199,6 +264,12 @@ export class Wc3ModelFactory {
 
   dispose() {
     this.disposed = true
+    this.clearOrcTransients()
+    this.recentOrcUpgrades.clear()
+    this.liveBodies.clear()
+    this.lossWarmup.dispose()
+    this.orcAssets?.dispose()
+    this.orcAssets = null
     for (const gltf of this.rigs.values()) disposeRig(gltf)
     for (const mat of this.materials.values()) mat.dispose()
     for (const splat of this.splats.values()) splat?.tex.dispose()
@@ -209,57 +280,115 @@ export class Wc3ModelFactory {
   }
 }
 
-// Project only low triangles of the actual standing geosets. The two feathered
-// passes form contact occlusion and disturbed ground, with a transparent rim.
-function baseSplat(meshes) {
-  const triangles = []
-  let radius = 1
+// Project low ground-contact triangles of the actual posed standing geosets.
+// Skinned HD structures carry root bone offsets, so sample posed space rather
+// than raw bind attributes; Orc bases add scorched earth and trampled mud.
+function baseSplat(rig, meshes, race = '') {
+  if (typeof document === 'undefined') return null
+  if (rig?.parent) rig.parent.updateWorldMatrix(true, false)
+  rig?.updateMatrixWorld(true)
+  const inverse = rig?.parent ? rig.parent.matrixWorld.clone().invert() : new T.Matrix4()
+  const unscale = 1 / Math.max(.001, rig?.scale?.x ?? 1)
+  const local = new T.Matrix4()
+  const va = new T.Vector3(), vb = new T.Vector3(), vc = new T.Vector3()
+  const triangles = [], fallback = []
+  let radius = 1, fallbackRadius = 1
   for (const mesh of meshes) {
     if (!mesh.visible || !mesh.geometry.index || mesh.material.transparent) continue
-    const p = mesh.geometry.attributes.position
+    local.multiplyMatrices(inverse, mesh.matrixWorld)
     const idx = mesh.geometry.index.array
     for (let i = 0; i < idx.length; i += 3) {
-      const a = idx[i], b = idx[i + 1], c = idx[i + 2]
-      if (Math.min(p.getY(a), p.getY(b), p.getY(c)) > 6) continue
-      for (const k of [a,b,c]) {
-        const x = p.getX(k), z = p.getZ(k)
-        triangles.push(x, z)
-        radius = Math.max(radius, Math.abs(x), Math.abs(z))
+      mesh.getVertexPosition(idx[i], va).applyMatrix4(local).multiplyScalar(unscale)
+      mesh.getVertexPosition(idx[i + 1], vb).applyMatrix4(local).multiplyScalar(unscale)
+      mesh.getVertexPosition(idx[i + 2], vc).applyMatrix4(local).multiplyScalar(unscale)
+      const minY = Math.min(va.y, vb.y, vc.y)
+      const maxY = Math.max(va.y, vb.y, vc.y)
+      if (minY > 8) continue
+      for (const v of [va, vb, vc]) {
+        fallback.push(v.x, v.z)
+        fallbackRadius = Math.max(fallbackRadius, Math.abs(v.x), Math.abs(v.z))
+      }
+      if (maxY < -14) continue
+      for (const v of [va, vb, vc]) {
+        triangles.push(v.x, v.z)
+        radius = Math.max(radius, Math.abs(v.x), Math.abs(v.z))
       }
     }
   }
-  if (!triangles.length) return null
-  const size = 256, width = radius * 2.6
+  const pts = triangles.length ? triangles : fallback
+  const spanRadius = triangles.length ? radius : fallbackRadius
+  if (!pts.length) return null
+  const isOrc = race === 'wc_orc'
+  const size = 256, width = spanRadius * (isOrc ? 2.74 : 2.6)
   const mask = document.createElement('canvas')
   mask.width = mask.height = size
   const g = mask.getContext('2d')
   g.translate(size / 2, size / 2)
   g.scale(size / width, size / width)
-  for (let i = 0; i < triangles.length; i += 6) {
+  for (let i = 0; i < pts.length; i += 6) {
     g.beginPath()
-    g.moveTo(triangles[i], triangles[i + 1])
-    g.lineTo(triangles[i + 2], triangles[i + 3])
-    g.lineTo(triangles[i + 4], triangles[i + 5])
+    g.moveTo(pts[i], pts[i + 1])
+    g.lineTo(pts[i + 2], pts[i + 3])
+    g.lineTo(pts[i + 4], pts[i + 5])
     g.fill()
   }
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = size
   const ctx = canvas.getContext('2d')
-  ctx.globalAlpha = .55
-  ctx.filter = 'blur(9px)'
-  ctx.drawImage(mask, 0, 0)
-  ctx.globalAlpha = .83
-  ctx.filter = 'blur(3px)'
-  ctx.drawImage(mask, 0, 0)
-  ctx.clearRect(0, 0, size, 2)
-  ctx.clearRect(0, size-2, size, 2)
-  ctx.clearRect(0, 0, 2, size)
-  ctx.clearRect(size-2, 0, 2, size)
-  return {width, tex: new T.CanvasTexture(canvas)}
+  if (isOrc) {
+    // Three-pass Horde grounding: scorched earth feather, packed mud skirt,
+    // and deep timber/stone wall contact occlusion, strictly zeroed at UV rim.
+    const tintPass = (hex, blurPx, alpha, scale = 1) => {
+      const layer = document.createElement('canvas')
+      layer.width = layer.height = size
+      const lg = layer.getContext('2d')
+      lg.translate(size / 2, size / 2)
+      lg.scale(scale, scale)
+      lg.drawImage(mask, -size / 2, -size / 2)
+      lg.globalCompositeOperation = 'source-in'
+      lg.fillStyle = hex
+      lg.fillRect(-size / 2, -size / 2, size, size)
+      ctx.save()
+      ctx.globalAlpha = alpha
+      ctx.filter = `blur(${blurPx}px)`
+      ctx.drawImage(layer, 0, 0)
+      ctx.restore()
+    }
+    tintPass('#4b2f1b', 14, .56, 1.08)
+    tintPass('#28180e', 6, .74, 1.02)
+    tintPass('#0a0705', 2.5, .88, .98)
+    ctx.globalCompositeOperation = 'destination-in'
+    const rim = ctx.createRadialGradient(size / 2, size / 2, size * .30, size / 2, size / 2, size * .485)
+    rim.addColorStop(0, 'rgba(255,255,255,1)')
+    rim.addColorStop(.82, 'rgba(255,255,255,.88)')
+    rim.addColorStop(1, 'rgba(255,255,255,0)')
+    ctx.fillStyle = rim
+    ctx.fillRect(0, 0, size, size)
+    ctx.globalCompositeOperation = 'source-over'
+    ctx.clearRect(0, 0, size, 3)
+    ctx.clearRect(0, size - 3, size, 3)
+    ctx.clearRect(0, 0, 3, size)
+    ctx.clearRect(size - 3, 0, 3, size)
+  } else {
+    ctx.globalAlpha = .55
+    ctx.filter = 'blur(9px)'
+    ctx.drawImage(mask, 0, 0)
+    ctx.globalAlpha = .83
+    ctx.filter = 'blur(3px)'
+    ctx.drawImage(mask, 0, 0)
+    ctx.clearRect(0, 0, size, 2)
+    ctx.clearRect(0, size-2, size, 2)
+    ctx.clearRect(0, 0, 2, size)
+    ctx.clearRect(size-2, 0, 2, size)
+  }
+  const tex = new T.CanvasTexture(canvas)
+  tex.wrapS = tex.wrapT = T.ClampToEdgeWrapping
+  return {width, tex}
 }
 
-function contactMesh(spec) {
-  const geometry = new T.PlaneGeometry(spec.width, spec.width, 12, 12).rotateX(-Math.PI / 2)
+function contactMesh(spec, race = '') {
+  const segs = race === 'wc_orc' ? 18 : 12
+  const geometry = new T.PlaneGeometry(spec.width, spec.width, segs, segs).rotateX(-Math.PI / 2)
   const material = new T.MeshBasicMaterial({
     map:spec.tex, transparent:true, depthWrite:false, polygonOffset:true,
     polygonOffsetFactor:-1, polygonOffsetUnits:-2,
@@ -308,7 +437,10 @@ class Wc3Body {
   disposed = false
   lastTime = 0
   meleeSweep = null
+  orcSite = null
   #weaponTrail = null
+  #upgradeMeshSets = null
+  #cancelEmitted = false
 
   get weaponTrail() {
     return this.#weaponTrail?.supportsCurrentForm(this) ? this.#weaponTrail : null
@@ -331,10 +463,29 @@ class Wc3Body {
     if (kind === 'wc3_egol') this.mine = new EntangledMine(this.root)
     if (kind === 'wc3_uplg') return
     const customRig = !!entity?.ugcModel && wc3UgcAssets.hasModel(entity.ugcModel)
+    this.batchEligible = !customRig && !this.spec.building && kind!=='wc3_Edem'
+    this.isOrcSite = isOrcBuildingSpec(this.spec) && !customRig
+    this.prevStarted = entity?.started
+    this.prevBuild = entity?.build ?? 1
+    this.prevMorphTarget = entity?.morphTarget ?? ''
+    this.prevMorphProgress = entity?.morphProgress ?? 0
+    if (this.isOrcSite && entity?.started !== false && this.prevBuild < .12 && !entity?.morphTarget) {
+      this.pendingOrcEntry = true
+    }
+    if (this.isOrcSite && this.prevBuild >= 1 && entity?.id != null) {
+      const recent = factory.recentOrcUpgrades.get(entity.id)
+      if (recent && recent.toKind === kind) {
+        factory.recentOrcUpgrades.delete(entity.id)
+        this.pendingOrcUpgradeFinish = true
+      }
+    }
+    factory.liveBodies.add(this)
     const rigBoundKey = customRig ? 'ugc:' + kind + ':' + entity.ugcModel : kind
     const modelScale = fieldModelScale(this.spec, customRig)
     factory.load(kind, entity?.ugcModel).then(gltf => {
       if (!gltf || this.disposed) return
+      // Replace the early survey pegs with the final measured footprint.
+      if(this.orcSite && !this.rig)this.#clearOrcSite()
       this.rig = cloneRig(gltf.scene)
       this.rig.scale.setScalar(modelScale)
       this.rig.position.y = this.spec.hoverHeight
@@ -342,7 +493,7 @@ class Wc3Body {
       const bindPart = node => {
         this.sockets.bind(node)
         if (!node.isMesh) return
-        const mat = factory.material(node.material, team, this.spec.building)
+        const mat = factory.material(node.material, team, this.spec.building,'',this.batchEligible)
         this.meshes.push(node)
         this.sources.push(node.material)
         if (node.skeleton && this.skeleton && node.skeleton.bones[0] === this.skeleton.bones[0]) {
@@ -373,14 +524,16 @@ class Wc3Body {
       if (!factory.bounds.has(rigBoundKey)) factory.bounds.set(rigBoundKey, visibleBounds(this.rig, this.meshes))
       this.bounds = factory.bounds.get(rigBoundKey)
       if (this.spec.building) {
-        if (!factory.splats.has(rigBoundKey)) factory.splats.set(rigBoundKey, baseSplat(this.meshes))
+        if (!factory.splats.has(rigBoundKey)) factory.splats.set(rigBoundKey, baseSplat(this.rig, this.meshes, this.spec.race))
         const splat = factory.splats.get(rigBoundKey)
         if (splat) {
-          this.contact = contactMesh({...splat, width:splat.width * modelScale})
+          this.contact = contactMesh({...splat, width:splat.width * modelScale}, this.spec.race)
           this.root.add(this.contact)
           if (this.lastFit) this.fitGround(...this.lastFit)
         }
       }
+      if(!this.dead && this.batchEligible)this.batch=attachWc3BodyBatch(this,gltf)
+      if(!customRig)this.compactPalettes=compactBodyPalettes(this)
       if (this.dead) this.loss.attach()
       else {
         if (kind==='wc3_Edem' && !customRig && hasGlaiveRig(this.rig)) {
@@ -409,6 +562,7 @@ class Wc3Body {
 
   constructionLight(fixtures, out) {
     if (!this.hasPortStructure) return false
+    if (this.orcSite?.lightAnchor(out)) return true
     if (this.section) {
       // The visible brace is already fitted to ground and follows the
       // construction frontier. It retracts along with the actual scaffold.
@@ -429,6 +583,7 @@ class Wc3Body {
 
   fitGround(x, y, z, yaw, sample) {
     this.lastFit = [x,y,z,yaw,sample]
+    this.orcSite?.fitGround()
     if (!this.contact) return
     const p = this.contact.geometry.attributes.position
     const c = Math.cos(yaw), s = Math.sin(yaw)
@@ -511,6 +666,7 @@ class Wc3Body {
       if (this.action === 'spin' && !this.dead) mesh.scale.setScalar(1)
       mesh.visible = mesh.scale.x > .001
     }
+    this.batch?.sync()
   }
 
   clearSection() {
@@ -544,11 +700,71 @@ class Wc3Body {
     return this.probes.get(clip)
   }
 
+  #ensureOrcSite() {
+    if (!this.isOrcSite || this.dead || this.disposed) return null
+    return this.orcSite ??= new OrcConstructionRig(this, this.factory.getOrcAssets(), this.spec, this.bounds, this.team)
+  }
+
+  #clearOrcSite() {
+    this.orcSite?.dispose()
+    this.orcSite = null
+  }
+
+  #orcUpgradeBaseMeshes(targetSpec) {
+    if (!this.isOrcSite || !targetSpec || targetSpec === this.spec) return null
+    this.#upgradeMeshSets ??= new Map()
+    if (!this.#upgradeMeshSets.has(targetSpec.id)) {
+      const baseStand = selectWc3Clip(this.clips, this.spec, 'stand', {})
+      if (baseStand) {
+        const a0 = this.pose(baseStand, true)
+        if (a0) a0.time = .01
+        this.sample(0)
+      }
+      const baseVisible = this.meshes.filter(m => m.visible)
+      const nextStand = selectWc3Clip(this.clips, targetSpec, 'stand', {})
+      if (nextStand) {
+        const a1 = this.pose(nextStand, true)
+        if (a1) a1.time = .01
+        this.sample(0)
+      }
+      const nextSet = new Set(this.meshes.filter(m => m.visible))
+      const baseOnly = new Set(baseVisible.filter(m => !nextSet.has(m)))
+      this.#upgradeMeshSets.set(targetSpec.id, baseOnly.size && nextSet.size ? baseOnly : null)
+    } else {
+      const nextStand = selectWc3Clip(this.clips, targetSpec, 'stand', {})
+      if (nextStand) {
+        const a1 = this.pose(nextStand, true)
+        if (a1) a1.time = .01
+        this.sample(0)
+      }
+    }
+    return this.#upgradeMeshSets.get(targetSpec.id)
+  }
+
+  cancelConstruction(time = this.lastTime) {
+    if (!this.isOrcSite || this.dead || this.#cancelEmitted) return false
+    this.#cancelEmitted = true
+    const base = this.root.parent
+    const scene = base?.parent
+    if (!scene) return false
+    const site = this.orcSite ?? this.#ensureOrcSite()
+    if (!site) return false
+    this.orcSite = null
+    const item = site.detachCancelToScene(scene,this.root.getWorldPosition(new T.Vector3()),
+      this.root.rotation.y,this.root.getWorldScale(new T.Vector3()),time)
+    if (item) this.factory.orcTransients.add(item)
+    return Boolean(item)
+  }
+
   constructionPose(spec,e,progress,ruin=false) {
     if (this.sectionSpec !== spec) this.clearSection()
     if (!this.section) {
+      const baseMeshes = !ruin && e.morphTarget ? this.#orcUpgradeBaseMeshes(spec) : null
       const bounds = spec === this.spec ? this.bounds : visibleBounds(this.rig,this.meshes)
-      this.section = new ConstructionSection(this,spec,bounds,ruin)
+      this.section = new ConstructionSection(this,spec,bounds,ruin,{
+        baseMeshes,
+        suppressDetails: Boolean(this.isOrcSite && !ruin),
+      })
       this.sectionSpec = spec
     }
     this.section.update(progress,!!e.morphTarget)
@@ -569,6 +785,15 @@ class Wc3Body {
 
   update(e, time, wind, shield, inView) {
     const build = e.build ?? 1
+    if (this.isOrcSite) {
+      if ((this.prevStarted === false && e.started !== false && build < 1 && !e.morphTarget) || this.pendingOrcEntry) {
+        this.orcEntryAt = time
+        this.pendingOrcEntry = false
+      }
+      if (e.morphTarget && e.started !== false && e.id != null) {
+        this.factory.recentOrcUpgrades.set(e.id, {fromKind: this.kind, toKind: e.morphTarget, time})
+      }
+    }
     if (this.entity?.started === false && e.started !== false && isWispBuilding(this.kind) &&
         build < 1 && !e.morphTarget) {
       this.foundationEntry = new WispLight(this.root, colors[this.team])
@@ -589,10 +814,37 @@ class Wc3Body {
     this.wisp?.update(e,time)
     this.mine?.update(e,time)
     if (!this.rig) {
+      if(this.isOrcSite && inView && !this.dead && build<1){
+        this.root.visible=true
+        this.#ensureOrcSite()?.updateSurvey(time)
+      }
+      this.prevStarted = e.started
+      this.prevBuild = build
+      this.prevMorphTarget = e.morphTarget ?? ''
+      this.prevMorphProgress = e.morphProgress ?? 0
       this.lastTime = time
       return
     }
-    if (!inView && this.active && dt < .25) {
+    if (this.isOrcSite && e.started === false) {
+      this.clearSection()
+      this.rig.visible = false
+      if (this.contact) this.contact.visible = false
+      this.root.visible = true
+      this.#ensureOrcSite()?.updateSurvey(time)
+      this.prevStarted = false
+      this.prevBuild = build
+      this.prevMorphTarget = ''
+      this.prevMorphProgress = 0
+      this.lastTime = time
+      return
+    }
+    if (this.isOrcSite && !this.dead && !this.rig.visible) this.rig.visible = true
+    const orcStateShift = this.isOrcSite && (
+      this.prevStarted !== e.started ||
+      (this.prevBuild < 1) !== (build < 1) ||
+      this.prevMorphTarget !== (e.morphTarget ?? '')
+    )
+    if (!inView && this.active && dt < .25 && !orcStateShift) {
       this.glaive?.clear()
       this.#weaponTrail?.clear(this,time)
       return
@@ -608,11 +860,12 @@ class Wc3Body {
       this.clearSection()
       this.phase = phase
       this.meshes.forEach((node,index) => {
-        const mat = this.factory.material(this.sources[index],this.team,this.spec.building,phase)
+        const mat = this.factory.material(this.sources[index],this.team,this.spec.building,phase,this.batchEligible)
         node.material = mat
         node.castShadow = !mat.transparent
         node.renderOrder = mat.transparent ? RENDER_ORDER.MODEL_TRANSPARENT : RENDER_ORDER.OPAQUE_WORLD
       })
+      this.batch?.sync()
     }
     let action = fieldAction(this.spec,e,time < this.fireUntil || e.firing,this.harvestTree)
     const contact=this.reaction
@@ -718,19 +971,82 @@ class Wc3Body {
     applyCastGesture(this,e,this.casting)
     if (this.reaction) applyContact(this,time,action==='stand hit')
     this.root.visible = e.started !== false
+    if (this.isOrcSite) {
+      const upgrading = Boolean(e.morphTarget && spec.building)
+      const constructing = build < 1 && !upgrading
+      if (constructing || upgrading) {
+        const site = this.#ensureOrcSite()
+        if (site) {
+          if (this.orcEntryAt != null) {
+            site.triggerEntry(this.orcEntryAt)
+            this.orcEntryAt = null
+          }
+          const progress = T.MathUtils.clamp(upgrading ? (e.morphProgress ?? 0) : build, 0, 1)
+          site.updateWorking(progress, time, wind, upgrading, Boolean(e.halted))
+        }
+      } else if ((this.prevBuild < 1 && build >= 1) || (this.pendingOrcUpgradeFinish && build >= 1)) {
+        const fromUpgrade = Boolean(this.pendingOrcUpgradeFinish)
+        this.pendingOrcUpgradeFinish = false
+        if (inView) {
+          const site = this.#ensureOrcSite()
+          site?.startCompletion(time, fromUpgrade)
+          if (site?.updateTransition(time, wind)) this.#clearOrcSite()
+        } else {
+          this.#clearOrcSite()
+        }
+      } else if (this.prevMorphTarget && !e.morphTarget && e.kind === this.kind) {
+        if (e.id != null) this.factory.recentOrcUpgrades.delete(e.id)
+        if (inView) {
+          const site = this.#ensureOrcSite()
+          site?.startCancel(time, this.prevMorphProgress || .25, true)
+          if (site?.updateTransition(time, wind)) this.#clearOrcSite()
+        } else {
+          this.#clearOrcSite()
+        }
+      } else if (this.orcSite && (this.orcSite.mode === 'finishing' || this.orcSite.mode === 'cancelling')) {
+        if (!inView || this.orcSite.updateTransition(time, wind)) this.#clearOrcSite()
+      } else if (this.orcSite) {
+        this.#clearOrcSite()
+      }
+      this.prevStarted = e.started
+      this.prevBuild = build
+      this.prevMorphTarget = e.morphTarget ?? ''
+      this.prevMorphProgress = e.morphProgress ?? 0
+    }
     // The blade follows the prepared clip, including cancelled wind-ups,
     // never a simulated hit. The orb's ranged slot has a different cue.
     this.glaive?.updateBody(this, inView && view.attackSlot!==2 && !view.heroView?.polymorph)
     this.#weaponTrail?.updateBody(this, time, inView)
     if (this.contact) {
-      const contact = rooting ? (e.uprooted ? rootProgress : 1-rootProgress) : e.uprooted ? 0 : build
-      this.contact.visible = !e.flying && contact > .08
-      this.contact.material.opacity = T.MathUtils.smoothstep(contact, .08, .9)
+      if (this.isOrcSite) {
+        const upgrading = Boolean(e.morphTarget && spec.building)
+        const p = upgrading ? T.MathUtils.clamp(e.morphProgress ?? 0, 0, 1) : build
+        this.contact.visible = !e.flying && e.started !== false
+        this.contact.material.opacity = upgrading ? 1 : Math.max(.26, T.MathUtils.smoothstep(p, 0, .76))
+        // Ground vertices are sampled in place. Fade the footprint without sliding it uphill.
+      } else {
+        const contact = rooting ? (e.uprooted ? rootProgress : 1-rootProgress) : e.uprooted ? 0 : build
+        this.contact.visible = !e.flying && contact > .08
+        this.contact.material.opacity = T.MathUtils.smoothstep(contact, .08, .9)
+      }
     }
   }
 
+  releaseBatch() {
+    if(!this.batch)return
+    // Remains and the original GEOA tracks must see only native meshes.
+    const count=this.batch.proxies.length
+    this.batch.dispose()
+    this.meshes.length-=count
+    this.sources.length-=count
+    this.batch=null
+  }
+
   fall(event, start, style) {
+    this.releaseBatch()
     this.dead = true
+    this.factory.liveBodies.delete(this)
+    if (this.entity?.id != null) this.factory.recentOrcUpgrades.delete(this.entity.id)
     this.glaive?.dispose()
     this.glaive=undefined
     this.#weaponTrail?.dispose(this,start)
@@ -743,12 +1059,19 @@ class Wc3Body {
     if (this.wisp) this.wisp.root.visible = false
     this.foundationEntry?.dispose()
     this.foundationEntry = undefined
+    if (this.orcSite && (this.orcSite.mode === 'finishing' || this.orcSite.mode === 'cancelling' || this.orcSite.mode === 'survey')) {
+      this.#clearOrcSite()
+    }
     this.loss = new Wc3Loss(this,event,start)
     return this.loss
   }
 
   dispose() {
+    this.factory.liveBodies.delete(this)
+    this.releaseBatch()
     this.disposed = true
+    this.#clearOrcSite()
+    if (this.factory.liveBodies.size === 0) this.factory.clearOrcTransients()
     this.glaive?.dispose()
     this.#weaponTrail?.dispose(this,this.lastTime)
     this.#weaponTrail = null
@@ -758,6 +1081,7 @@ class Wc3Body {
     this.root.removeFromParent()
     this.mixer?.stopAllAction()
     if (this.rig) this.mixer.uncacheRoot(this.rig)
+    this.compactPalettes?.dispose()
     this.skeleton?.dispose()
     this.mine?.dispose()
     this.wisp?.dispose()

@@ -112,7 +112,6 @@ export function furnish(kit,venue){
     [main,'standard',-8.65,.025,-12.10,2.62,'Stand 1',-.88],
     [upper,'standard',-10.99,0,-11.05,2.33,'Stand 1',-.87],
     [upper,'pylon',11.14,.01,-10.57,2.1,'Stand',-.62],
-    [main,'command_center',12.11,.012,-11.48,1.86,'Stand Work',-.66],
     [main,'mineral_field',12.06,.012,-10.75,.89,'Stand',-.926]
   ]
   for(const [parent,id,x,y,z,size,clip,angle] of sites){

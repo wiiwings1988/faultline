@@ -62,6 +62,16 @@ export class Sc2Engine {
   readonly movement: Movement
   private readonly zones: ActiveHazardZone[] = []
   private readonly unloadingBurrows = new WeakSet<Actor>()
+  private readonly workBeats = new WeakMap<Actor,number>()
+
+  private workPulse(site:Actor,ticksLeft:number,first=false):void {
+    const now=this.world.tick
+    const last=this.workBeats.get(site)
+    // Do not start a fresh 1.5 s hammer take just as the site finishes.
+    if(ticksLeft<HZ*1.55 || (!first && last!=null && now-last<Math.ceil(HZ*1.65)))return
+    this.workBeats.set(site,now)
+    this.world.emit('ready',site,undefined,'impact','wc_build_loop')
+  }
 
   get hazardZones(): readonly Readonly<ActiveHazardZone>[] { return this.zones }
 
@@ -1060,6 +1070,8 @@ export class Sc2Engine {
           this.world.gas[e.team] += Math.floor(paid.gas * 0.75)
         }
       }
+      if(isWc3Kind(e.kind) && D[e.kind].building && isWc3Kind(e.morphTarget))
+        this.world.emit('ready',e,undefined,'impact','wc_upgrade_cancel')
       e.morphTarget = undefined
       e.morphTicks = e.morphTotal = 0
       return
@@ -2286,6 +2298,8 @@ export class Sc2Engine {
 
     // Active morphs (Orbital, Planetary, Siege, Viking, Hellbat, Liberator, Zerg Egg -> Unit, Baneling/Ravager/Lurker/BroodLord/Lair/Hive, WarpGate/Archon)
     if (e.morphTarget) {
+      if(isWc3Kind(e.kind) && D[e.kind].building && isWc3Kind(e.morphTarget) && e.morphTicks>0)
+        this.workPulse(e,e.morphTicks/fastMult,e.morphTicks===e.morphTotal)
       e.morphTicks -= fastMult
       if (e.morphTicks <= 0) {
         const next = e.morphTarget
@@ -2647,6 +2661,8 @@ export class Sc2Engine {
         }
         a.build = 1
         this.releaseBuilder(a)
+        if(isWc3Kind(a.kind) && D[a.kind].building)
+          this.world.emit('ready',a,undefined,'impact','wc_build_end',D[a.kind].r)
         a.hp = a.maxHp
         if (a.maxShields > 0) a.shields = a.maxShields
         for (const w of this.world.actors) {
@@ -2695,8 +2711,10 @@ export class Sc2Engine {
             this.rallyHatchedZergUnit(twin)
           }
         }
-        if (isWc3Kind(next) && D[next].building) this.world.refresh()
-        else refreshNeeded = true
+        if (isWc3Kind(next) && D[next].building) {
+          this.world.refresh()
+          this.world.emit('ready',a,undefined,'impact','wc_upgrade')
+        } else refreshNeeded = true
         count++
       }
       if (a.factory && (a.factory.jobs.length > 0 || a.factory.reactorJob)) {
@@ -2745,9 +2763,7 @@ export class Sc2Engine {
     if(wcBuilding){
       // Progress, not elapsed wall time, drives the pulse. A stalled human
       // site and a cancelled queue cannot keep making hammering noises.
-      const beat=Math.round(HZ*1.25)
-      if(prevBuild>.01 && site.build>prevBuild && site.build<.999999 && (this.world.tick+site.id)%beat===0)
-        this.world.emit('ready',site,undefined,'impact','wc_build_loop')
+      if(site.build>prevBuild)this.workPulse(site,(1-site.build)*durationTicks/fastMult)
     }else if (
       D[site.kind].building && !isSc2ZergKind(site.kind) && !isSc2ProtossKind(site.kind) &&
       ((prevBuild < 0.34 && site.build >= 0.34) || (prevBuild < 0.68 && site.build >= 0.68))
@@ -2827,6 +2843,7 @@ export class Sc2Engine {
       const entering = builder.kind === 'wc3_ewsp' || builder.kind === 'wc3_opeo' ? builder : undefined
       if (!this.clearWcSite(site, site.kind, entering)) return false
       site.started = true
+      this.workBeats.set(site,this.world.tick-Math.ceil(HZ*.95))
       this.world.emit('ready',site,undefined,'impact','wc_build_start',D[site.kind].r)
       if (builder.kind === 'wc3_opeo') {
         builder.garrisonId = site.id

@@ -2,6 +2,7 @@
 // measured from converted HD .glb.gz rigs and unitweaponsskin.txt.
 import {Vector3} from 'three'
 import {attackWeapon} from './animation.mjs'
+import {rigPointToRoot as cachedRigPointToRoot,rootPointToWorld} from './pose-cache.mjs'
 import {fieldModelScale} from './scale.mjs'
 
 const tmpB = new Vector3()
@@ -59,10 +60,13 @@ export function resolveWeaponSlot(body, slot) {
 }
 
 function rigPointToRoot(body, x, y, z, out) {
+  if (body.rig && body.root) {
+    return cachedRigPointToRoot(body.root, body.rig, x, y, z, out)
+  }
   if (body.rig) {
     out.set(x, y, z)
     body.rig.updateWorldMatrix(true, false)
-    return body.root.worldToLocal(body.rig.localToWorld(out))
+    return body.rig.localToWorld(out)
   }
   const s = body.spec ? fieldModelScale(body.spec) : 1
   return out.set(x * s, y * s + (body.spec?.hoverHeight ?? 0), z * s)
@@ -81,10 +85,11 @@ function buildingAimLocal(body, y, radialOffset, out) {
   return out.set(Math.sin(relYaw) * radialOffset, y, Math.cos(relYaw) * radialOffset)
 }
 
-function pickFirst(body, sockets, nodes, out) {
-  for (const node of nodes) {
-    if (node && sockets.local(body, node, out)) return out
-  }
+function pickFirst(body, sockets, out, a, b, c, d) {
+  if (a && sockets.local(body, a, out)) return out
+  if (b && sockets.local(body, b, out)) return out
+  if (c && sockets.local(body, c, out)) return out
+  if (d && sockets.local(body, d, out)) return out
   return null
 }
 
@@ -98,9 +103,23 @@ function isConditionalOrbSlot2(body, resolvedSlot) {
   if (resolvedSlot !== 2) return false
   const slots = body.spec?.weaponSlots
   if (!Array.isArray(slots) || slots.length < 2) return false
-  const w1 = slots.find(w => w.slot === 1)
-  const w2 = slots.find(w => w.slot === 2)
-  return w1?.weaponType === 'normal' && Boolean(w2 && w2.weaponType !== 'normal')
+  let w1Normal = false, w2Special = false
+  for (let i = 0; i < slots.length; i++) {
+    const w = slots[i]
+    if (w.slot === 1 && w.weaponType === 'normal') w1Normal = true
+    else if (w.slot === 2 && w.weaponType !== 'normal') w2Special = true
+  }
+  return w1Normal && w2Special
+}
+
+function scoreOrbCandidate(body, sockets, cand, bestScore, out) {
+  if (!cand || !sockets.local(body, cand, tmpB)) return bestScore
+  const score = tmpB.z * 1.4 + tmpB.y * 0.6 - Math.abs(tmpB.x) * 0.25
+  if (score > bestScore) {
+    out.copy(tmpB)
+    return score
+  }
+  return bestScore
 }
 
 export function weaponLocal(body, sockets, slot, out = new Vector3()) {
@@ -233,12 +252,12 @@ export function weaponLocal(body, sockets, slot, out = new Vector3()) {
         if (midpointLocal(body, sockets, sockets.left, sockets.right, out)) return out
         return out.set(0, 122, 6)
       }
-      if (pickFirst(body, sockets, [sockets.right, sockets.left], out)) return out
+      if (pickFirst(body, sockets, out, sockets.right, sockets.left)) return out
       break
     }
 
     case 'wc3_eaoe':
-      if (pickFirst(body, sockets, [sockets.weaponStretch, sockets.right, sockets.left], out)) return out
+      if (pickFirst(body, sockets, out, sockets.weaponStretch, sockets.right, sockets.left)) return out
       break
 
     // --- Catapults & Siege Throwers ---
@@ -257,17 +276,17 @@ export function weaponLocal(body, sockets, slot, out = new Vector3()) {
     // --- Aerial Jaws, Beaks, Spears & Lances ---
     case 'wc3_echm': {
       if (resolvedSlot === 1) {
-        if (pickFirst(body, sockets, [sockets.leftJaw, sockets.leftHead], out)) return out
+        if (pickFirst(body, sockets, out, sockets.leftJaw, sockets.leftHead)) return out
         return rigPointToRoot(body, 4, -26, 39, out)
       }
-      if (pickFirst(body, sockets, [sockets.rightJaw, sockets.altHead, sockets.rightHead, sockets.head], out)) {
+      if (pickFirst(body, sockets, out, sockets.rightJaw, sockets.altHead, sockets.rightHead, sockets.head)) {
         return out
       }
       return rigPointToRoot(body, -10.2, -19.8, 47.8, out)
     }
 
     case 'wc3_ufro':
-      if (pickFirst(body, sockets, [sockets.jaw, sockets.head], out)) {
+      if (pickFirst(body, sockets, out, sockets.jaw, sockets.head)) {
         out.y -= 1
         out.z += 2.5
         return out
@@ -276,10 +295,10 @@ export function weaponLocal(body, sockets, slot, out = new Vector3()) {
 
     case 'wc3_ugar': {
       if (resolvedSlot === 1) {
-        if (pickFirst(body, sockets, [sockets.right, sockets.left], out)) return out
+        if (pickFirst(body, sockets, out, sockets.right, sockets.left)) return out
         break
       }
-      if (pickFirst(body, sockets, [sockets.jaw, sockets.head], out)) {
+      if (pickFirst(body, sockets, out, sockets.jaw, sockets.head)) {
         out.y -= 1
         out.z += 2.5
         return out
@@ -288,31 +307,31 @@ export function weaponLocal(body, sockets, slot, out = new Vector3()) {
     }
 
     case 'wc3_efdr':
-      if (pickFirst(body, sockets, [sockets.jaw, sockets.head], out)) {
+      if (pickFirst(body, sockets, out, sockets.jaw, sockets.head)) {
         out.z += 2
         return out
       }
       break
 
     case 'wc3_edtm':
-      if (pickFirst(body, sockets, [sockets.stormCrowJaw, sockets.altWeapon, sockets.jaw, sockets.head], out)) {
+      if (pickFirst(body, sockets, out, sockets.stormCrowJaw, sockets.altWeapon, sockets.jaw, sockets.head)) {
         return out
       }
       break
 
     case 'wc3_ehip':
-      if (pickFirst(body, sockets, [sockets.mountJaw, sockets.jaw, sockets.head], out)) return out
+      if (pickFirst(body, sockets, out, sockets.mountJaw, sockets.jaw, sockets.head)) return out
       break
 
     case 'wc3_owyv':
-      if (pickFirst(body, sockets, [sockets.weaponJoint, sockets.weapon, sockets.right], out)) {
+      if (pickFirst(body, sockets, out, sockets.weaponJoint, sockets.weapon, sockets.right)) {
         out.z = Math.max(28, out.z + 22)
         return out
       }
       break
 
     case 'wc3_hdhw':
-      if (pickFirst(body, sockets, [sockets.weapon, sockets.right], out)) {
+      if (pickFirst(body, sockets, out, sockets.weapon, sockets.right)) {
         out.y -= 1.2
         out.z += 28
         return out
@@ -320,7 +339,7 @@ export function weaponLocal(body, sockets, slot, out = new Vector3()) {
       break
 
     case 'wc3_ubsp':
-      if (pickFirst(body, sockets, [sockets.weapon02Stretch, sockets.weaponStretch, sockets.head], out)) {
+      if (pickFirst(body, sockets, out, sockets.weapon02Stretch, sockets.weaponStretch, sockets.head)) {
         return out
       }
       break
@@ -330,7 +349,7 @@ export function weaponLocal(body, sockets, slot, out = new Vector3()) {
 
     // --- Ground Throwers, Demon Form, Staves & Multi-Slot ---
     case 'wc3_ohun':
-      if (pickFirst(body, sockets, [sockets.weapon01Joint, sockets.right, sockets.weapon], out)) {
+      if (pickFirst(body, sockets, out, sockets.weapon01Joint, sockets.right, sockets.weapon)) {
         out.y = Math.max(36, out.y)
         out.z = Math.max(15, out.z + 18)
         return out
@@ -338,7 +357,7 @@ export function weaponLocal(body, sockets, slot, out = new Vector3()) {
       break
 
     case 'wc3_otbk':
-      if (pickFirst(body, sockets, [sockets.weapon01Joint, sockets.weapon, sockets.right], out)) {
+      if (pickFirst(body, sockets, out, sockets.weapon01Joint, sockets.weapon, sockets.right)) {
         out.y += 2.5
         out.z = Math.max(36, out.z + 24)
         return out
@@ -346,7 +365,7 @@ export function weaponLocal(body, sockets, slot, out = new Vector3()) {
       break
 
     case 'wc3_esen':
-      if (pickFirst(body, sockets, [sockets.weapon, sockets.right], out)) {
+      if (pickFirst(body, sockets, out, sockets.weapon, sockets.right)) {
         out.y = Math.max(33, out.y)
         out.z = Math.max(18, out.z)
         return out
@@ -354,7 +373,7 @@ export function weaponLocal(body, sockets, slot, out = new Vector3()) {
       break
 
     case 'wc3_Edmm':
-      if (pickFirst(body, sockets, [sockets.altRight, sockets.right], out)) {
+      if (pickFirst(body, sockets, out, sockets.altRight, sockets.right)) {
         out.y += 1.5
         out.z += 4.5
         return out
@@ -362,7 +381,7 @@ export function weaponLocal(body, sockets, slot, out = new Vector3()) {
       break
 
     case 'wc3_hmpr':
-      if (pickFirst(body, sockets, [sockets.right, sockets.left], out)) {
+      if (pickFirst(body, sockets, out, sockets.right, sockets.left)) {
         out.y += 1
         out.z += 2.5
         return out
@@ -370,7 +389,7 @@ export function weaponLocal(body, sockets, slot, out = new Vector3()) {
       break
 
     case 'wc3_uskm':
-      if (pickFirst(body, sockets, [sockets.weaponStretch, sockets.right], out)) {
+      if (pickFirst(body, sockets, out, sockets.weaponStretch, sockets.right)) {
         out.y += 2
         out.z += 3
         return out
@@ -378,11 +397,11 @@ export function weaponLocal(body, sockets, slot, out = new Vector3()) {
       break
 
     case 'wc3_odoc':
-      if (pickFirst(body, sockets, [sockets.weaponStretch, sockets.weapon, sockets.right], out)) return out
+      if (pickFirst(body, sockets, out, sockets.weaponStretch, sockets.weapon, sockets.right)) return out
       break
 
     case 'wc3_unec':
-      if (pickFirst(body, sockets, [sockets.weapon01Stretch, sockets.weaponStretch, sockets.right], out)) {
+      if (pickFirst(body, sockets, out, sockets.weapon01Stretch, sockets.weaponStretch, sockets.right)) {
         out.y += 2
         out.z += 5
         return out
@@ -390,7 +409,7 @@ export function weaponLocal(body, sockets, slot, out = new Vector3()) {
       break
 
     case 'wc3_edot':
-      if (pickFirst(body, sockets, [sockets.weaponTassel, sockets.weapon, sockets.right], out)) return out
+      if (pickFirst(body, sockets, out, sockets.weaponTassel, sockets.weapon, sockets.right)) return out
       break
 
     case 'wc3_uobs':
@@ -401,7 +420,7 @@ export function weaponLocal(body, sockets, slot, out = new Vector3()) {
       break
 
     case 'wc3_Hamg':
-      if (pickFirst(body, sockets, [sockets.weapon, sockets.right], out)) {
+      if (pickFirst(body, sockets, out, sockets.weapon, sockets.right)) {
         out.y += 1.5
         out.z += 5.5
         return out
@@ -409,32 +428,32 @@ export function weaponLocal(body, sockets, slot, out = new Vector3()) {
       break
 
     case 'wc3_hspt':
-      if (pickFirst(body, sockets, [sockets.weaponStretch, sockets.weapon, sockets.right], out)) {
+      if (pickFirst(body, sockets, out, sockets.weaponStretch, sockets.weapon, sockets.right)) {
         out.y = Math.max(16, out.y)
         return out
       }
       break
 
     case 'wc3_Nalc':
-      if (resolvedSlot === 2 && pickFirst(body, sockets, [sockets.goblinWeapon, sockets.goblinRightHand], out)) {
+      if (resolvedSlot === 2 && pickFirst(body, sockets, out, sockets.goblinWeapon, sockets.goblinRightHand)) {
         return out
       }
       break
 
     case 'wc3_ngst':
     case 'wc3_nggr':
-      if (resolvedSlot === 2 && pickFirst(body, sockets, [sockets.left, sockets.right], out)) {
+      if (resolvedSlot === 2 && pickFirst(body, sockets, out, sockets.left, sockets.right)) {
         return out
       }
       break
   }
 
   if (BARE_HAND_ANCIENTS.has(kind)) {
-    if (pickFirst(body, sockets, [sockets.right, sockets.left], out)) return out
+    if (pickFirst(body, sockets, out, sockets.right, sockets.left)) return out
   }
 
   if (SERPENT_WARDS.has(kind)) {
-    if (pickFirst(body, sockets, [sockets.jaw, sockets.head], out)) return out
+    if (pickFirst(body, sockets, out, sockets.jaw, sockets.head)) return out
   }
 
   // Generic bow rigs (including neutral skeleton/forest archers) with bowstring joints.
@@ -455,17 +474,16 @@ export function weaponLocal(body, sockets, slot, out = new Vector3()) {
   if (isConditionalOrbSlot2(body, resolvedSlot)) {
     const chestY = sockets.local(body, chest, tmpB)?.y ?? 28
     let bestScore = -Infinity
-    let found = false
-    for (const cand of [weapon, sockets.rightWeapon, sockets.leftWeapon, right, left]) {
-      if (!cand || !sockets.local(body, cand, tmpB)) continue
-      const score = tmpB.z * 1.4 + tmpB.y * 0.6 - Math.abs(tmpB.x) * 0.25
-      if (score > bestScore) {
-        bestScore = score
-        out.copy(tmpB)
-        found = true
-      }
-    }
-    if (found) {
+    const rw = sockets.rightWeapon !== weapon ? sockets.rightWeapon : null
+    const lw = sockets.leftWeapon !== weapon && sockets.leftWeapon !== rw ? sockets.leftWeapon : null
+    const rHand = right !== weapon && right !== rw && right !== lw ? right : null
+    const lHand = left !== weapon && left !== rw && left !== lw && left !== rHand ? left : null
+    bestScore = scoreOrbCandidate(body, sockets, weapon, bestScore, out)
+    bestScore = scoreOrbCandidate(body, sockets, rw, bestScore, out)
+    bestScore = scoreOrbCandidate(body, sockets, lw, bestScore, out)
+    bestScore = scoreOrbCandidate(body, sockets, rHand, bestScore, out)
+    bestScore = scoreOrbCandidate(body, sockets, lHand, bestScore, out)
+    if (bestScore > -Infinity) {
       out.x = Math.max(-22, Math.min(22, out.x))
       out.y = Math.max(24, chestY * 0.9, out.y)
       out.z = Math.max(12, body.spec?.r ?? 12, out.z)
@@ -473,13 +491,14 @@ export function weaponLocal(body, sockets, slot, out = new Vector3()) {
     }
   }
 
-  if (!pickFirst(body, sockets, [weapon, right, left], out)) {
+  if (!pickFirst(body, sockets, out, weapon, right, left)) {
     const height = body.bounds?.maxY ?? (body.spec?.building ? 64 : 36)
     out.set(0, Math.max(4, height * 0.5), body.spec?.r ?? 12)
   }
   return out
 }
 
-export function weaponMuzzleWorld(body, sockets, slot) {
-  return body.root.localToWorld(weaponLocal(body, sockets, slot, new Vector3()))
+export function weaponMuzzleWorld(body, sockets, slot, out = new Vector3()) {
+  weaponLocal(body, sockets, slot, out)
+  return body.root ? rootPointToWorld(body.root, out) : out
 }

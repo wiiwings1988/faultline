@@ -1,4 +1,4 @@
-import {D,HZ,matchesAbilityProfile} from '../shared.ts'
+import {D,HZ,matchesAbilityProfile,type Pos} from '../shared.ts'
 import {distance} from '../path.ts'
 import {isSc2Kind,SC2_TERRAN_STATS,SC2_SCALE} from '../../units/sc2-terran.ts'
 import type {Actor} from '../actor.ts'
@@ -111,6 +111,9 @@ export function combatOrders(w:World,engine:Sc2Engine,team:number,army:Actor[],e
     const cast=(ability:string,target?:Actor)=>{
       if(!a.abilityCds.has(ability))engine.issue({ids:[a.id],action:'ability',ability,target:target?.id},team)
     }
+    const castAt=(ability:string,pt:Pos)=>{
+      if(!a.abilityCds.has(ability))engine.issue({ids:[a.id],action:'ability',ability,x:pt.x,y:pt.y},team)
+    }
     const nearby=(range:number,air?:boolean)=>enemies.find(b=>(air===undefined || b.flying===air) &&
       distance(a,b)<=range+D[a.kind].r+D[b.kind].r)
     switch(a.kind){
@@ -131,6 +134,92 @@ export function combatOrders(w:World,engine:Sc2Engine,team:number,army:Actor[],e
         if(!a.stimTicks && a.hp>a.maxHp*.68 && w.upgrades[team].has('stimpack') &&
            nearby((a.kind==='sc2_marauder'?6:5)*SC2_SCALE))cast('stimpack')
         break
+      case 'sc2_ghost': {
+        if(a.energy>=75){
+          let bestPt:Actor|undefined,bestDrain=139
+          for(const b of enemies){
+            if(distance(a,b)>10*SC2_SCALE)continue
+            const drain=enemies.reduce((s,e)=>distance(e,b)<=56?s+e.shields+e.energy:s,0)
+            if(drain>bestDrain){bestDrain=drain;bestPt=b}
+          }
+          if(bestPt){castAt('emp_round',bestPt);break}
+        }
+        if(a.energy>=50){
+          const minHp=w.rules==='warcraft'?210:85
+          const bio=enemies.filter(b=>distance(a,b)<=10*SC2_SCALE && isSc2Kind(b.kind) &&
+            SC2_TERRAN_STATS[b.kind].attributes.includes('Biological') && (b.hero || b.hp>=minHp))
+            .sort((b,c)=>Number(!!c.hero)-Number(!!b.hero) || c.hp-b.hp)[0]
+          if(bio)cast('snipe',bio)
+        }
+        break
+      }
+      case 'sc2_sentry': {
+        if(!a.guardianShieldTicks && a.energy>=75 &&
+            enemies.some(b=>D[b.kind].damage>0 && D[b.kind].range>=95 && distance(a,b)<=9.5*SC2_SCALE) &&
+            army.filter(f=>distance(a,f)<=4.5*SC2_SCALE).length>=2){
+          cast('guardian_shield')
+        }
+        break
+      }
+      case 'sc2_stalker': {
+        if(w.upgrades[team].has('blink_tech') && !a.abilityCds.has('blink') &&
+            a.shields<=8 && a.hp<a.maxHp*.52){
+          const threat=nearby(7*SC2_SCALE)
+          if(threat){
+            const span=Math.max(1,distance(a,threat))
+            const dest={
+              x:Math.round(a.x+(a.x-threat.x)/span*165),
+              y:Math.round(a.y+(a.y-threat.y)/span*165),
+            }
+            if(w.nav.clear(dest,dest))castAt('blink',dest)
+          }
+        }
+        break
+      }
+      case 'sc2_high_templar': {
+        if(w.upgrades[team].has('psi_storm_tech') && a.energy>=75){
+          let bestPt:Actor|undefined,bestScore=2
+          for(const b of enemies){
+            if(distance(a,b)>9*SC2_SCALE)continue
+            if(engine.hazardZones.some(z=>z.kind==='psi_storm' && distance(z,b)<=z.r*.85))continue
+            const hits=enemies.filter(e=>distance(e,b)<=56).length
+            const friendly=ready.filter(f=>f.mobile && distance(f,b)<=56).length
+            if(hits-friendly*1.5>bestScore){bestScore=hits-friendly*1.5;bestPt=b}
+          }
+          if(bestPt){castAt('psi_storm',bestPt);break}
+        }
+        if(a.energy>=50){
+          const manaFloor=w.rules==='warcraft'?75:55
+          const caster=enemies.filter(b=>distance(a,b)<=10*SC2_SCALE && b.maxEnergy>0 &&
+            b.energy>=manaFloor && w.heroes.magicAllowed(b))
+            .sort((b,c)=>c.energy-b.energy)[0]
+          if(caster)cast('feedback',caster)
+        }
+        break
+      }
+      case 'sc2_infestor': {
+        if(a.energy>=75){
+          let bestPt:Actor|undefined,bestHits=1
+          for(const b of enemies){
+            if(b.flying || b.slowTicks>HZ || distance(a,b)>10*SC2_SCALE)continue
+            const hits=enemies.filter(e=>!e.flying && distance(e,b)<=72).length
+            if(hits>bestHits){bestHits=hits;bestPt=b}
+          }
+          if(bestPt)castAt('fungal_growth',bestPt)
+        }
+        break
+      }
+      case 'sc2_ravager': {
+        if(!a.abilityCds.has('corrosive_bile')){
+          const target=enemies.filter(b=>distance(a,b)<=9*SC2_SCALE &&
+            !engine.hazardZones.some(z=>z.kind==='corrosive_bile' && distance(z,b)<=28) &&
+            (b.kind==='sc2_siege_tank_sieged' || b.kind==='sc2_liberator_ag' ||
+             D[b.kind].building && D[b.kind].damage>0 ||
+             !b.moving && enemies.filter(e=>distance(e,b)<=42).length>=2))[0]
+          if(target)castAt('corrosive_bile',target)
+        }
+        break
+      }
       case 'sc2_void_ray': {
         const target=nearby(6*SC2_SCALE)
         if(target && isSc2Kind(target.kind) && SC2_TERRAN_STATS[target.kind].attributes.includes('Armored'))cast('prismatic_alignment')
@@ -143,8 +232,7 @@ export function combatOrders(w:World,engine:Sc2Engine,team:number,army:Actor[],e
         break
       case 'wc3_hfoo': {
         if(!w.upgrades[team].has('Rhde'))break
-        const incoming=enemies.some(b=>distance(a,b)<335 && isSc2Kind(b.kind) &&
-          SC2_TERRAN_STATS[b.kind].weapons.some(s=>s.target!=='air' && s.range>=95))
+        const incoming=enemies.some(b=>distance(a,b)<305 && D[b.kind].damage>0 && D[b.kind].range>=95)
         if(incoming!==!!w.heroes.snapshot(a,team)?.defending)cast('hero:cast:Adef')
         break
       }

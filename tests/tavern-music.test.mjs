@@ -4,7 +4,7 @@ import {setImmediate as settled} from 'node:timers/promises'
 import {MenuMusic, TAVERN_BGM_PACK} from '../src/platform/bgm.ts'
 
 // Record Web Audio scheduling without loading the local-only soundtrack.
-function player(t, ready = Promise.resolve()) {
+function player(t, ready = Promise.resolve(), hasPack) {
   const sources = [], loads = []
   const original = globalThis.window
   const node = {connect() {}, disconnect() {}}
@@ -16,10 +16,11 @@ function player(t, ready = Promise.resolve()) {
       return {...node, gain: {cancelScheduledValues() {}, setValueAtTime() {}, linearRampToValueAtTime() {}}}
     }
     createBufferSource() {
-      return {...node, start(when, offset = 0) {
+      return {...node, start(when, offset = 0, duration) {
         sources.push(this)
         this.when = when
         this.offset = offset
+        this.duration = duration
       }, stop(when) { this.stopAt = when }}
     }
     async decodeAudioData(bytes) {
@@ -33,7 +34,7 @@ function player(t, ready = Promise.resolve()) {
   const music = new MenuMusic({async loadVoiceSet(id) {
     loads.push(id)
     return {bgm: [Uint8Array.of(id === TAVERN_BGM_PACK ? 1 : 0)]}
-  }})
+  }}, undefined, true, hasPack)
   t.after(() => {
     music.dispose()
     if (original === undefined) delete globalThis.window
@@ -54,9 +55,9 @@ test('only the weather plays before lift, then the intro plays once across battl
   assert.ok(weather.stopAt > song.when)
   assert.equal(song.when, 10.28)
   assert.equal(song.offset, 0)
-  assert.equal(song.loop, true)
-  assert.equal(song.loopStart, 13.3)
-  assert.equal(song.loopEnd, 5208964 / 44100)
+  assert.equal(weather.loop, true)
+  assert.equal(song.loop, false)
+  assert.equal(song.duration, 5208964 / 44100)
   music.sync('rain', true, true, 'hall')
   music.unlock()
   await settled()
@@ -65,8 +66,46 @@ test('only the weather plays before lift, then the intro plays once across battl
   music.sync('snow', true, true, 'hall')
   await settled()
   assert.deepEqual(sources.map(s => s.buffer.tavern), [false, true, true])
-  assert.equal(sources[2].offset, song.loopStart)
+  assert.equal(sources[2].offset, 13.3)
+  assert.equal(sources[2].duration, 5208964 / 44100 - 13.3)
   assert.equal(loads.filter(id => id === TAVERN_BGM_PACK).length, 1)
+})
+
+test('natural endings change the disc in the two music sleeves, including after a manual soundtrack', async t => {
+  const {music, sources} = player(t, undefined, () => true)
+  const pool = music.records.filter(r=>['酒馆乐队','公路金曲'].includes(r.sleeve)).map(r=>r.id)
+  assert.equal(pool.length, 12)
+  music.sync('rain', true, true, 'hall')
+  await settled()
+  assert.ok(pool.includes(music.loadedRecordId))
+  music.selectRecord('grove')
+  await settled()
+  sources[0].onended() // stopped by the manual selection
+  await settled()
+  assert.equal(music.loadedRecordId, 'grove')
+  assert.equal(sources.length, 2)
+  for (let i = 0; i < 4; i++) {
+    const before = music.loadedRecordId
+    assert.equal(sources.at(-1).loop, false)
+    sources.at(-1).onended()
+    await settled()
+    assert.equal(sources.length, 3+i)
+    assert.ok(pool.includes(music.loadedRecordId))
+    assert.notEqual(music.loadedRecordId, before)
+    assert.equal(music.recordId, music.loadedRecordId)
+  }
+  music.pauseRecord()
+  sources.at(-1).onended()
+  await settled()
+  assert.equal(music.recordPaused, true)
+  assert.equal(sources.length, 6)
+  music.pauseRecord()
+  await settled()
+  assert.equal(sources.length, 7)
+  music.setLoading(true)
+  sources.at(-1).onended()
+  await settled()
+  assert.equal(sources.length, 7)
 })
 
 test('leaving during decode cancels the start without consuming the first direct entrance', async t => {

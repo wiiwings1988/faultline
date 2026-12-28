@@ -666,6 +666,10 @@ export class World {
     if(this.rules && (type==='mine'||type==='ready'||type==='blast'||type==='hurt') && isWc3Kind(e.kind)){
       const race=WC3_UNIT_SPECS[e.kind]?.race
       if(race)event.wcRace=race
+      if(type==='ready' && style?.startsWith('wc_') && D[e.kind].building){
+        event.siteId=e.id
+        event.tick=this.tick
+      }
     }
     if (type === 'shot' && travelSeconds !== undefined) {
       event.sourceKind = e.kind

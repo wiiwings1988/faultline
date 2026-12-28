@@ -392,7 +392,7 @@ export type PodCue = (PodLaunch & {podAdjacency?: true}) | {podAdjacency: true}
 export type FX = Pos & {
   id?: number, tick?: number, sourceKind?: Kind, fromId?: number, targetId?: number, travelSeconds?: number, weaponSlot?: 1|2
   /** Presentation only. No item id, inventory or emitter position on contacts. */
-  wcRace?: import('../units/wc3-types.ts').Wc3Race
+  wcRace?: import('../units/wc3-types.ts').Wc3Race, siteId?: number
   trackedMissile?: true, releaseOnly?: true, interrupted?: true, supported?: true
   orb?: 'fire'|'frost'|'lightning'|'venom'|'corruption'
   wcContact?: {shot?: number, weapon?: string, spell?: string, orb?: FX['orb']}
@@ -1221,7 +1221,8 @@ export function trainingCost(kind:Kind,rules?:MatchRules):number {
   }
   if (kind === 'wc3_egol') return 0
   if (kind === 'wc3_ugol' || kind === 'wc3_hhou') return 75
-  if (kind === 'wc3_otrb' || kind === 'wc3_uzig' || kind === 'wc3_emow') return 100
+  if (kind === 'wc3_otrb' || kind === 'wc3_uzig') return 100
+  if (kind === 'wc3_emow') return 125
   if (kind === 'wc3_htow' || kind === 'wc3_ogre') return 400
   if (kind === 'wc3_etol') return 350
   if (kind === 'wc3_unpl') return 300

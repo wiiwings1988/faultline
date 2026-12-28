@@ -635,8 +635,11 @@ export class OrcConstructionRig {
       }
 
       // Rhythmic hammering vibration while the Peon works inside.
-      const beatPhase = time * 14.5 + i * 2.17 + this.seed
-      const jolt = activeBeat * Math.max(0, Math.sin(beatPhase)) ** 6 * 0.045 * retract
+      // The audible strikes of the Orc construction take peak around
+      // 0.16, 0.66 and 1.14 seconds. Their origin is the confirmed work cue.
+      const age = time - (this.body?.workSoundAt ?? -10)
+      const beat = Math.min(Math.abs(age-.16),Math.abs(age-.66),Math.abs(age-1.14))
+      const jolt = activeBeat * Math.max(0,1-beat/.105)**2 * .045 * retract
       const bayGrow = T.MathUtils.clamp(stageReach + (detHash(i * 7.3) - 0.5) * 0.1, 0.18, 1.04)
       const h = this.height * bayGrow * drive * (0.35 + 0.65 * retract) * (1 + jolt)
       const lean = this.profile.lean * (evolving ? 0.82 : 1) + jolt * 0.5
@@ -712,10 +715,11 @@ export class OrcConstructionRig {
       const chipCount = evolving ? 10 : 8
       const chipBaseR = Math.max(0.45, poleRadius * 0.42)
       for (let c = 0; c < chipCount && tCount < this.maxTimber; c++) {
-        const period = 0.78 + (c % 3) * 0.19
-        const raw = (time + c * 0.23 + detHash(c * 13.7 + this.seed)) / period
-        const cycle = Math.floor(raw)
-        const phase = raw - cycle
+        const age=time-(this.body?.workSoundAt??-10)
+        const beat=c%3, onset=beat===0?.16:beat===1?.66:1.14
+        const phase=(age-onset-.025*Math.floor(c/3))/.56
+        if(phase<0 || phase>1)continue
+        const cycle=Math.floor(Math.max(0,time-age)*20)+beat
         const bay = this.bays[(cycle + c * 3) % this.bays.length]
         if (bay.topY <= bay.baseY + 3) continue
         // First 62% of cycle is ballistic flight to ground; remaining 38% rests on ground before fading.
@@ -784,7 +788,7 @@ export class OrcConstructionRig {
     // Poles unlash, tip outward (or buckle on cancel) and sink into the ground.
     const drop = t * t
     const flare = finishing ? 0.22 + 0.38 * t : 0.24 + 0.68 * t * (this.lastEvolving ? 0.8 : 1)
-    for (let i = 0; i < this.bays.length; i++) {
+    for (let i = 0; !finishing && i < this.bays.length; i++) {
       const bay = this.bays[i]
       bay.baseY = this.groundAt(bay.x, bay.z)
       const sign = !finishing && i % 2 === 1 ? -0.45 : 1
@@ -828,7 +832,8 @@ export class OrcConstructionRig {
     }
 
     // Hide tarps drop rapidly toward the foundation as bindings release.
-    this.#updateTarps(baseProgress, time, wind, 1 - T.MathUtils.smoothstep(t, 0.05, 0.62), drop, 0)
+    // Completion follows the final retraction; never respawn the scaffold.
+    this.#updateTarps(baseProgress,time,wind,finishing?0:1-T.MathUtils.smoothstep(t,.05,.62),drop,0)
 
     // Radial ground-hugging dust shockwave ring.
     const pCount = this.#buildBurstPuffs(t, time, wind, finishing)
@@ -887,8 +892,8 @@ export class OrcConstructionRig {
       const [wx, , wz] = this.body.lastFit
       const sample = wind(wx, wz, time)
       if (sample) {
-        windX = (sample.x ?? sample[0] ?? 0) * 0.32
-        windZ = (sample.z ?? sample.y ?? sample[1] ?? 0) * 0.32
+        windX = (sample.x ?? sample[0] ?? 0) * (sample.gust ?? 1) * 0.32
+        windZ = (sample.z ?? sample.y ?? sample[1] ?? 0) * (sample.gust ?? 1) * 0.32
       }
     }
 
@@ -955,8 +960,8 @@ export class OrcConstructionRig {
       const [wx, , wz] = this.body.lastFit
       const w = wind(wx, wz, time)
       if (w) {
-        wxDrift = (w.x ?? w[0] ?? 0) * 8
-        wzDrift = (w.z ?? w.y ?? w[1] ?? 0) * 8
+        wxDrift = (w.x ?? w[0] ?? 0) * (w.gust ?? 1) * 8
+        wzDrift = (w.z ?? w.y ?? w[1] ?? 0) * (w.gust ?? 1) * 8
       }
     }
 
@@ -984,10 +989,11 @@ export class OrcConstructionRig {
     // Rhythmic Peon hammering sawdust clouds around the active construction ring.
     const dustSlots = 5
     for (let i = 0; i < dustSlots && count < this.maxPuffs - 3; i++) {
-      const period = 1.15 + (i % 3) * 0.27
-      const raw = (time + i * 0.31 + detHash(i * 17.3 + this.seed)) / period
-      const cycle = Math.floor(raw)
-      const phase = raw - cycle
+      const age=time-(this.body?.workSoundAt??-10)
+      const beat=i%3, onset=beat===0?.16:beat===1?.66:1.14
+      const phase=(age-onset+.045)/.58
+      if(phase<0 || phase>1)continue
+      const cycle=Math.floor(Math.max(0,time-age)*20)+beat
       const fade = Math.sin(phase * Math.PI)
       if (fade < 0.08) continue
       const bay = this.bays[(cycle * 2 + i * 3) % this.bays.length]
@@ -1038,8 +1044,8 @@ export class OrcConstructionRig {
       const [wx, , wz] = this.body.lastFit
       const w = wind(wx, wz, time)
       if (w) {
-        wxDrift = (w.x ?? w[0] ?? 0) * 10 * t
-        wzDrift = (w.z ?? w.y ?? w[1] ?? 0) * 10 * t
+        wxDrift = (w.x ?? w[0] ?? 0) * (w.gust ?? 1) * 10 * t
+        wzDrift = (w.z ?? w.y ?? w[1] ?? 0) * (w.gust ?? 1) * 10 * t
       }
     }
     const n = 8
@@ -1079,7 +1085,7 @@ export class OrcConstructionRig {
     this.apronMesh.visible = apronOpacity > 0.015
     if (this.apronMesh.visible) {
       this.apronMat.opacity = apronOpacity
-      this.apronMesh.scale.set(apronScale, 1, apronScale)
+      // Preserve sampled relief. Only opacity changes as the apron disappears.
     }
   }
 

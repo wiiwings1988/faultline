@@ -262,7 +262,11 @@ export class UnitVoices implements UnitVoicePort {
       const unit = before.get(id)
       return unit && bunkerSpeakers.has(unit.kind) && !current.has(id)
     }
-    for (const id of before.keys()) if (leftField(id)) stopUnit(id)
+    // A disappearance can be a garrison entry or a confirmed loss in
+    // this same frame. Let the loss own its speaker interruption once.
+    for (const id of before.keys()) {
+      if(leftField(id) && !frame.fx.some(f=>f.type==='blast' && f.subject?.id===id))stopUnit(id)
+    }
     // Match the same living allied bunker in both snapshots. A load order,
     // a transport pickup and forced ejection on destruction are not cues.
     for (const [host, passengers] of bunkers) {
@@ -293,7 +297,7 @@ export class UnitVoices implements UnitVoicePort {
       if (f.team === selfTeam && f.type === 'shot' && f.style === 'heal' &&
           f.healTargetId !== undefined && f.shooterId !== undefined) pulses.set(f.shooterId, f.healTargetId)
       if (f.team === 2 || f.type !== 'blast' || !f.subject || D[f.subject.kind].building) continue
-      if (!leftField(f.subject.id)) stopUnit(f.subject.id)
+      stopUnit(f.subject.id)
       const dt = f.deathType
       if (dt && silentDeaths.has(dt)) {
         continue
