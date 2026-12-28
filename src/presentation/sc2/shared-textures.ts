@@ -383,6 +383,15 @@ export function upgradeHumanEnamelMaps(
 ): void {
   const loadModule = chunkLoader?.loadModule
   if (!maps || !loadModule || !chunkLoader) return
+  if (
+    humanEnamelResolved &&
+    Object.values(humanEnamelResolved).some(
+      bmp => bmp && typeof bmp === 'object' && 'width' in bmp && (bmp as {width: number}).width === 0,
+    )
+  ) {
+    humanEnamelResolved = null
+    humanEnamelJob = null
+  }
   if (deferHdPackLoads && !humanEnamelResolved && !humanEnamelJob) {
     deferredHumanEnamelArgs.push({maps, chunkLoader, onUpgraded})
     return

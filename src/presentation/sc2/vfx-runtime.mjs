@@ -645,7 +645,7 @@ export class Sc2VfxRuntime {
               if (!directBmp && !url) continue
               const installHdTex = tex => {
                 if (this.#disposed) {
-                  tex.image?.close?.()
+                  if (!tex.userData?.sharedBitmap) tex.image?.close?.()
                   tex.dispose()
                   return
                 }
@@ -682,6 +682,7 @@ export class Sc2VfxRuntime {
               }
               if (directBmp) {
                 const tex = new T.Texture(directBmp)
+                tex.userData.sharedBitmap = true
                 tex.flipY = false
                 tex.needsUpdate = true
                 installHdTex(tex)
@@ -731,13 +732,11 @@ export class Sc2VfxRuntime {
       const texDecodes = []
       for (const [key, val] of batch) {
         if (this.#hdOverrideKeys.has(key) || this.#textures[key]) {
-          if (isBitmapLike(val)) {
-            try { val.close() } catch { /* ignore */ }
-          }
           continue
         }
         if (isBitmapLike(val)) {
           const tex = new T.Texture(val)
+          tex.userData.sharedBitmap = true
           tex.flipY = false
           tex.colorSpace = T.SRGBColorSpace
           configureVfxBillboardTexture(tex)
@@ -4266,9 +4265,11 @@ export class Sc2VfxRuntime {
     this.#axialForwardGeo.dispose()
     for (const tex of Object.values(this.#textures)) {
       if (!tex) continue
-      const img = tex.source?.data ?? tex.image
-      if (img && typeof img.close === 'function') {
-        try { img.close() } catch { /* ignore */ }
+      if (!tex.userData?.sharedBitmap) {
+        const img = tex.source?.data ?? tex.image
+        if (img && typeof img.close === 'function') {
+          try { img.close() } catch { /* ignore */ }
+        }
       }
       tex.dispose()
     }
