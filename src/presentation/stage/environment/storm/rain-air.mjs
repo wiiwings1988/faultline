@@ -5,7 +5,7 @@ import {Fn,Loop,clamp,dot,exp,float,max,min,mix,smoothstep,vec2,vec3} from 'thre
 export function rainAir(u){
   const noise=p=>u.noiseMap.sample(p.div(256)).level(0).r
   return Fn(([rgb,world])=>{
-    const rain=u.industrialRain
+    const rain=u.rainMist
     const ratio=u.viewDirection.xz.div(min(-.02,u.viewDirection.y))
     const density=float(0).toVar()
     const gust=u.filmDrift.mul(1.63)

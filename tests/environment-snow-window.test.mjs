@@ -1,8 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {StormSnow} from '../src/presentation/stage/environment/storm/ground-snow.mjs'
-import {permanentBed} from '../src/presentation/stage/environment/terrain/snow-bed.mjs'
-import {surfaceIds} from '../src/presentation/stage/environment/atlas-materials.mjs'
+import {withTerrainImages} from './terrain-images.mjs'
+const [{permanentBed},{surfaceIds}]=await withTerrainImages(()=>Promise.all([
+  import('../src/presentation/stage/environment/terrain/snow-bed.mjs'),
+  import('../src/presentation/stage/environment/atlas-materials.mjs'),
+]))
 
 const view=(x,y,w=1060,h=780)=>({center:{x,y},bounds:()=>({x:x-w/2,y:y-h/2,w,h})})
 const soles=[-1,1].map(side=>({tread:true,x:side*10,z:0,width:6,length:16,cut:1,heel:0,toe:0}))

@@ -160,11 +160,17 @@ export const waterFilm = ''
 
 // A real metal deck has its own geometry and PBR material. Keep the
 // original seams and markings, and add a patchy glossy top coat when wet.
-export function wetDeck(material, uniforms) {
+export function wetDeck(material, uniforms, fitting = null) {
   const mat = ensureEnvNodeMaterial(material)
   const uTerrainWet = asUniformNode(uniforms.terrainWet)
   const noiseTex = asTextureNode(uniforms.noiseMap)
   const wetNoise = p => noiseTex.sample(p.div(256.0)).level(0).r
+  const baseRough = getEnvBaseRoughness(mat)
+  const shadowMask = captureEnvShadowMask(mat)
+  const prevOut = getEnvBaseOutput(mat)
+  // Curved fittings retain a film instead of a horizontal pool. They use
+  // the same rain history, shadow, noise and PBR inputs as the deck.
+  if (fitting) return fitting(mat, {wet: uTerrainWet, wetNoise, baseRough, shadowMask, prevOut})
   const {rainSky} = createWaterFilmTsl(uniforms, wetNoise)
 
   const coat = uTerrainWet.mul(
@@ -172,11 +178,8 @@ export function wetDeck(material, uniforms) {
   )
   setEnvMeta(mat, {wetDeckCoat: coat, wetNoise})
 
-  const baseRough = getEnvBaseRoughness(mat)
   mat.roughnessNode = mix(baseRough, float(0.23), coat)
 
-  const shadowMask = captureEnvShadowMask(mat)
-  const prevOut = getEnvBaseOutput(mat)
   mat.outputNode = Fn(() => {
     const base = prevOut
     const outCol = base.rgb.toVar()

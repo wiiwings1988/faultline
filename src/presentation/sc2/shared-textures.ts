@@ -2,6 +2,8 @@
 // Models parse and render on Frame 0 using embedded 64px/128px micro-WebP mips; full-res HD
 // bitmaps decode off-main-thread in AssetDecodeWorker and swap 1 texture/frame via initTexture().
 import * as T from 'three'
+import {embeddedImages} from './embedded-images.mjs'
+import {denseAnimationAccessors} from './dense-animation.mjs'
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import type {GLTF} from 'three/addons/loaders/GLTFLoader.js'
 import type {ChunkLoaderPort} from '../../application/contracts.ts'
@@ -17,8 +19,11 @@ type SwapJob = {
   readonly onDone?: () => void
 }
 
-const gltfLoader = new GLTFLoader()
-const utf8Decoder = new TextDecoder()
+const gltfLoader = new GLTFLoader() as GLTFLoader & {
+  register(plugin: typeof embeddedImages | typeof denseAnimationAccessors): GLTFLoader
+}
+gltfLoader.register(embeddedImages)
+gltfLoader.register(denseAnimationAccessors)
 
 const hdBitmapCache = new Map<string, TexImageSource>()
 const sharedBitmaps = new WeakSet<object>()
@@ -215,39 +220,28 @@ function enqueueSwap(tex: T.Texture, bitmap: TexImageSource, onDone?: () => void
   hdSwapQueue.push({tex, bitmap, onDone})
 }
 
-function readGlbHdImageMap(bytes: Uint8Array): {
-  readonly imageSpecs: ReadonlyMap<number, HdImageSpec>
-  readonly textureToImage: ReadonlyMap<number, number>
-} | null {
-  if (bytes.byteLength < 28) return null
-  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  if (dv.getUint32(0, true) !== 0x46546c67 || dv.getUint32(4, true) !== 2) return null
-  const jsonLen = dv.getUint32(12, true)
-  if (20 + jsonLen > bytes.byteLength || dv.getUint32(16, true) !== 0x4e4f534a) return null
-  const jsonText = utf8Decoder.decode(bytes.subarray(20, 20 + jsonLen))
-  if (!jsonText.includes('"hdUri"')) return null
-  try {
-    const parsed = JSON.parse(jsonText) as {
-      images?: Array<{extras?: {hdUri?: unknown, hdPack?: unknown}}>
-      textures?: Array<{source?: unknown}>
-    }
-    const imageSpecs = new Map<number, HdImageSpec>()
-    parsed.images?.forEach((im, idx) => {
-      const hdUri = im?.extras?.hdUri
-      const hdPack = im?.extras?.hdPack
-      if (typeof hdUri === 'string' && typeof hdPack === 'string') {
-        imageSpecs.set(idx, {hdUri, hdPack})
-      }
-    })
-    if (!imageSpecs.size) return null
-    const textureToImage = new Map<number, number>()
-    parsed.textures?.forEach((t, tIdx) => {
-      if (typeof t?.source === 'number') textureToImage.set(tIdx, t.source)
-    })
-    return {imageSpecs, textureToImage}
-  } catch {
-    return null
+type FieldParser = {
+  json?: {
+    images?: Array<{extras?: {hdUri?: unknown, hdPack?: unknown}}>
+    textures?: Array<{source?: unknown}>
   }
+  extensions?: {KHR_binary_glTF?: {header?: {version?: number}}}
+  associations?: Map<unknown, {textures?: number}>
+}
+
+function glbHdImages(parser: FieldParser): ReadonlyMap<number, HdImageSpec> | null {
+  // Use the GLB document Three already decoded, including the original
+  // texture indices. The parser can also read plain JSON, which has no HD pack.
+  if (parser.extensions?.KHR_binary_glTF?.header?.version !== 2) return null
+  const images = parser.json?.images
+  if (!Array.isArray(images)) return null
+  const specs = new Map<number, HdImageSpec>()
+  images.forEach((image, idx) => {
+    const hdUri = image?.extras?.hdUri
+    const hdPack = image?.extras?.hdPack
+    if (typeof hdUri === 'string' && typeof hdPack === 'string') specs.set(idx, {hdUri, hdPack})
+  })
+  return specs.size ? specs : null
 }
 
 function ensureHdPackLoaded(
@@ -316,16 +310,17 @@ export async function parseSc2Gltf(
   onTextureUpgraded?: () => void,
   priority: 'live' | 'idle' = 'live',
 ): Promise<GLTF> {
-  const hdMeta = readGlbHdImageMap(bytes)
   const ab = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
     ? (bytes.buffer as ArrayBuffer)
-    : (bytes.slice().buffer as ArrayBuffer)
+    : (bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer)
 
   // Instant Frame-0 parse using embedded 64px micro-WebP mips (zero network wait)
   const gltf = await gltfLoader.parseAsync(ab, '')
 
-  if (hdMeta && chunkLoader?.loadModule) {
-    const associations = (gltf.parser as unknown as {associations?: Map<unknown, {textures?: number}>})?.associations
+  const parser = gltf.parser as FieldParser
+  const imageSpecs = chunkLoader?.loadModule ? glbHdImages(parser) : null
+  if (imageSpecs && chunkLoader?.loadModule) {
+    const {associations, json} = parser
     const seenTex = new Set<T.Texture>()
     const neededPacks = new Set<string>()
 
@@ -339,14 +334,14 @@ export async function parseSc2Gltf(
           if (!(tex instanceof T.Texture) || seenTex.has(tex)) continue
           seenTex.add(tex)
           const gltfTexIdx = associations?.get(tex)?.textures
-          const imgIdx = gltfTexIdx === undefined ? undefined : hdMeta.textureToImage.get(gltfTexIdx)
-          let spec = imgIdx === undefined ? undefined : hdMeta.imageSpecs.get(imgIdx)
+          const imgIdx = gltfTexIdx === undefined ? undefined : json?.textures?.[gltfTexIdx]?.source
+          let spec = typeof imgIdx === 'number' ? imageSpecs.get(imgIdx) : undefined
           // GLTFLoader r170 clones textures that use another UV set, without
           // copying the parser association. The clone retains the image extras.
           // Resolve only entries declared by this GLB, including the zealot's
           // UV1 emissive mask, which would otherwise stay at preview resolution.
           if (!spec && tex.channel > 0 && tex.userData.hdUri) {
-            for (const image of hdMeta.imageSpecs.values()) {
+            for (const image of imageSpecs.values()) {
               if (image.hdUri === tex.userData.hdUri && image.hdPack === tex.userData.hdPack) {
                 spec = image
                 break
@@ -388,6 +383,15 @@ export function upgradeHumanEnamelMaps(
 ): void {
   const loadModule = chunkLoader?.loadModule
   if (!maps || !loadModule || !chunkLoader) return
+  if (
+    humanEnamelResolved &&
+    Object.values(humanEnamelResolved).some(
+      bmp => bmp && typeof bmp === 'object' && 'width' in bmp && (bmp as {width: number}).width === 0,
+    )
+  ) {
+    humanEnamelResolved = null
+    humanEnamelJob = null
+  }
   if (deferHdPackLoads && !humanEnamelResolved && !humanEnamelJob) {
     deferredHumanEnamelArgs.push({maps, chunkLoader, onUpgraded})
     return

@@ -133,6 +133,7 @@ export function createStationLights(layer,uniforms,light) {
     // MapThemes already ran its per-child cull before calling update.
     if(!choice){light.intensity=0;light.distance=1;return}
     const {source,scale,shaft,viewZ}=choice
+    light.color.setHex(0xffa758)
     const edge=Math.min(source.x-x,x+w-source.x,viewZ-y,y+h-viewZ)
     // Dim to zero as the two best stations approach a tie, avoiding a
     // visible point-light jump even when panning the camera during pause.

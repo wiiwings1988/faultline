@@ -53,11 +53,12 @@ export function mountStormFoundry(layer,region,surface,wind,terrain,lights){
   lamp.color.set(lens.color)
   lamp.distance=host.scale.x*53
   lamp.position.set(lens.x+1,lens.y-1.4,lens.z+1).applyMatrix4(mount.matrixWorld)
-  let enabled=true,footing,contact,post
+  let enabled=true,footing,intake,contact,post
   surfaceFinish.show(true)
   return {
     focus,ground,
     get enabled(){return enabled},
+    get riverMaterial(){return contact?.material},
     configure(value){
       enabled=!!value
       ground.enabled.value=enabled?1:0
@@ -67,27 +68,42 @@ export function mountStormFoundry(layer,region,surface,wind,terrain,lights){
       contact?.show(enabled)
     },
     leave(){contact?.show(false)},
-    seat(relief){
-      if(footing){contact?.show(enabled);return}
-      // Must run after the actual terrain relief has been applied.
-      footing=buildFooting(mount,region,relief)
+    // The caller can supply the pending fitted lattice before the terrain
+    // handover. All of these meshes then take part in material prewarming.
+    prepareSeat(relief){
+      if(footing)return
+      const count=panes.length
+      try{
+        footing=buildFooting(mount,region,relief)
+        attach(footing)
+        post=buildRoadLamp(region,relief,storm,lights.road)
+        if(post){
+          finishTerrainPiece(post.root,surface)
+          post.root.traverse(n=>{if(n.material?.isMeshBasicNodeMaterial)n.castShadow=false})
+          post.attachLight()
+          layer.add(post.root)
+        }
+        intake=buildIntake(mount,region,relief)
+        if(intake){
+          attach(intake)
+          contact=riverContact(terrain,mount)
+        }
+      }catch(error){
+        panes.length=count
+        for(const part of [footing,intake,post])if(part){
+          part.root.removeFromParent()
+          part.dispose()
+        }
+        footing=intake=post=null
+        throw error
+      }
       parts.push(footing)
-      attach(footing)
-      post=buildRoadLamp(region,relief,storm,lights.road)
-      if(post){
-        finishTerrainPiece(post.root,surface)
-        post.root.traverse(n=>{if(n.material?.isMeshBasicNodeMaterial)n.castShadow=false})
-        post.attachLight()
-        layer.add(post.root)
-        ground.postHeight.value=post.level
-      }
-      const intake=buildIntake(mount,region,relief)
-      if(intake){
-        parts.push(intake)
-        attach(intake)
-        contact=riverContact(terrain,mount)
-        contact.show(enabled)
-      }
+      if(intake)parts.push(intake)
+      if(post)ground.postHeight.value=post.level
+    },
+    seat(relief){
+      this.prepareSeat(relief)
+      contact?.show(enabled)
     },
     update(time,camera,profile){
       const full=profile?.tier!=='low'&&!camera.fit

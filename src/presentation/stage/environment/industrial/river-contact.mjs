@@ -12,7 +12,10 @@ export function riverContact(ground,mount){
   const scale=new T.Vector3().setFromMatrixScale(mount.matrixWorld).x
   const blocks=[]
   ground.root.traverse(mesh=>{
-    if(mesh.material!==original)return
+    // The live river may still be wearing another atlas while we prepare.
+    // Match the surveyed water geometry, then check material ownership
+    // again on activation, after the outgoing atlas has been unbound.
+    if(!mesh.isMesh||!mesh.name.startsWith('storm.river')||!mesh.geometry.attributes.current)return
     const g=mesh.geometry
     if(!g.boundingBox)g.computeBoundingBox()
     const a=g.boundingBox.clone().expandByScalar(44)
@@ -47,6 +50,7 @@ export function riverContact(ground,mount){
     },
   })
   return {
+    material,
     show(active){
       for(const node of blocks){
         if(active&&node.material===original)node.material=material

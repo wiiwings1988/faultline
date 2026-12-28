@@ -8,7 +8,7 @@ import {ReaperControl} from './gm-reaper.mjs'
 import {TerrainLabControls} from './terrain-lab-controls.mjs'
 import {BIOMES,isAtlasStyle} from './environment/index.mjs'
 import {hasRelief,stormRegion} from '../../domain/shared.ts'
-import {formatQualitySummary} from '../quality.ts'
+import {formatQualitySummary, GRAPHICS_PRESETS, QUALITY_PROFILES} from '../quality.ts'
 
 /** Environment settings and separate, explicitly labelled match actions. */
 export class EnvironmentControls {
@@ -113,11 +113,11 @@ export class EnvironmentControls {
     <label><input id="environment-weather-visible" type="checkbox">天气特效</label>
     <label><input id="environment-vegetation" type="checkbox">植被与破旗</label>
     <label><input id="environment-creep" type="checkbox">菌毯</label>
-    <label><input id="environment-building-lights" type="checkbox">建筑灯光</label>
+    <label><input id="environment-battle-lights" type="checkbox">动态光源</label>
     <label><input id="environment-fog" type="checkbox">地形迷雾</label>
   </div></fieldset>
   <fieldset><legend>渲染管线</legend><div class="environment-options">
-    <label for="environment-quality">画质档位</label><select id="environment-quality" aria-label="画质与性能档位"><option value="auto">自动适配（推荐）</option><option value="high">高画质（原版满效）</option><option value="medium">中画质（核显均衡）</option><option value="low">低画质（老机兼容）</option></select>
+    <label for="environment-quality">画质档位</label><select id="environment-quality" aria-label="画质与性能档位">${GRAPHICS_PRESETS.map(({id,tip})=>`<option value="${id}" title="${tip}">${id==='auto'?'自动适配（推荐）':QUALITY_PROFILES[id].label}</option>`).join('')}</select>
     <label for="environment-upscaler">超分辨率</label><select id="environment-upscaler" aria-label="WebGPU 超分辨率模式"><option value="off">关闭（原生分辨率）</option><option value="native-aa">FSR 原生锐化 (1.0×)</option><option value="quality">FSR 质量 (1.5×)</option><option value="balanced">FSR 均衡 (1.7×)</option><option value="performance">FSR 性能 (2.0×)</option></select>
     <output id="environment-backend-status" style="grid-column:1/-1;text-align:left;color:#b8c8c0;white-space:normal"></output>
   </div></fieldset>
@@ -286,12 +286,12 @@ export class EnvironmentControls {
       if(scene.disabled)return
       const choice=scene.value
       showSceneStatus()
-      if(choice==='terrain'||choice==='whitebox'){
+      if((choice==='whitebox'||choice==='terrain')&&(this.lastMap==='lab'||!setTerrainStyle)){
         configure({scene:choice})
         this.refresh()
         return
       }
-      if(choice!=='original'&&choice!=='tree'&&choice!=='road'&&!isAtlasStyle(choice))return
+      if(choice!=='whitebox'&&choice!=='terrain'&&choice!=='original'&&choice!=='tree'&&choice!=='road'&&!isAtlasStyle(choice))return
       if(snapshot().map==='lab'){
         if(choice==='original'||isAtlasStyle(choice)){this.refresh();return}
         configure({scene:'terrain'})
@@ -381,7 +381,7 @@ export class EnvironmentControls {
       this.refresh()
     },options)
     bind('environment-fog','change','fogVisible',e=>e.checked)
-    bind('environment-building-lights','change','battleLights',e=>e.checked)
+    bind('environment-battle-lights','change','battleLights',e=>e.checked)
     bind('environment-quality','change','qualityMode',e=>e.value)
     bind('environment-upscaler','change','upscalerMode',e=>e.value)
     // Attaching the desk refreshes the panel, including all biome options.
@@ -530,8 +530,8 @@ export class EnvironmentControls {
     q('weather-visible').checked=s.weatherVisible!==false
     q('vegetation').checked=s.vegetation!==false
     q('creep').checked=hasLiveCreep?s.diagnostics.liveCreepVisible!==false:!!s.creep
+    q('battle-lights').checked=s.battleLights!==false
     q('fog').checked=s.fogVisible!==false
-    q('building-lights').checked=s.battleLights!==false
     const qSel=q('quality'),upSel=q('upscaler'),upStatus=q('backend-status')
     if(qSel)qSel.value=s.quality?.mode??'auto'
     if(upSel&&upStatus){

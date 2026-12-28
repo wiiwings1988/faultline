@@ -1,0 +1,298 @@
+id	scope	status	bindings	meshSHA256Prefix	reason
+sc2_scv	terran	auto	1	2695b786739414fc	
+sc2_mule	terran	off	0	f30aed04e910116e	
+sc2_marine	terran	reuse	0	8c91b9f5b8d15c5c	
+sc2_firebat	terran	review	0	d061e24bc90d7554	发光范围较广或随动作变化，选择主光源或仅保留自发光
+sc2_marauder	terran	review	1	57f99375bee66bf9	仅限普通弹体，排除相邻发射及替换套件
+sc2_reaper	terran	review	0	965cfa891885f60b	远程攻击未匹配明确的弹体发光段，核对武器事件
+sc2_ghost	terran	review	1	b607a16686579f49	远程攻击未匹配明确的弹体发光段，核对武器事件
+sc2_hellion	terran	reuse	0	068fdcc18ef38902	
+sc2_hellbat	terran	reuse	0	2fc2879ba6dcdfe5	
+sc2_widow_mine	terran	review	0	33cd0663334a3132	检查技能触发、弹体或落点，不使用常亮灯
+sc2_siege_tank	terran	reuse	0	10c77e9855318324	
+sc2_siege_tank_sieged	terran	reuse	0	c9f8bc66a1fe4175	
+sc2_cyclone	terran	auto	1	d1ddf4cefafc2131	
+sc2_thor	terran	custom	1	bc21a6cee488696d	
+sc2_viking_fighter	terran	auto	2	54d36bb8672e7a7e	
+sc2_viking_assault	terran	custom	0	9f296c7911719ef5	
+sc2_medivac	terran	auto	1	7c1ae29420bd47ac	
+sc2_liberator	terran	auto	2	2cfb18b020b15eb1	
+sc2_liberator_ag	terran	auto	1	915b73ea2b9d796c	
+sc2_raven	terran	auto	1	ca56f7a11ae94d83	
+sc2_auto_turret	terran	review	0	2d67a770e76651ea	远程攻击未匹配明确的弹体发光段，核对武器事件
+sc2_banshee	terran	auto	1	eb81e2d57b0ee097	
+sc2_battlecruiser	terran	auto	3	251498e84eb63eb4	
+sc2_command_center	terran	auto	1	3133007c63a68643	
+sc2_orbital_command	terran	auto	1	3133007c63a68643	
+sc2_planetary_fortress	terran	review	0	3133007c63a68643	警示灯可能只需自身发光，核对体量与灯罩方向
+sc2_supply_depot	terran	auto	1	6c101fa3379eae09	
+sc2_supply_depot_lowered	terran	auto	1	6c101fa3379eae09	
+sc2_refinery	terran	off	0	8e377783b193748b	
+sc2_barracks	terran	auto	1	cac7a8475c0573b4	
+sc2_engineering_bay	terran	off	0	09db19a6cfce1da9	
+sc2_bunker	terran	review	0	ce4d7e4bb85998f8	发光范围较广或随动作变化，选择主光源或仅保留自发光
+sc2_missile_turret	terran	auto	1	3904c212b55e0f35	
+sc2_sensor_tower	terran	review	0	c3d8ad9c2e9adca6	警示灯可能只需自身发光，核对体量与灯罩方向
+sc2_ghost_academy	terran	auto	1	70ba9ecfc234c929	
+sc2_factory	terran	auto	1	e2fdf084b33c5a9e	
+sc2_armory	terran	off	0	e57921e59fffd3bf	
+sc2_starport	terran	auto	1	54e393cef6d8c67e	
+sc2_fusion_core	terran	review	0	830f5f949e964bad	发光范围较广或随动作变化，选择主光源或仅保留自发光
+sc2_tech_lab	terran	off	0	a81f8ac798abe986	
+sc2_reactor	terran	off	0	bbc3571bab0174e1	
+sc2_larva	zerg	off	0	af51dc902fafab69	
+sc2_egg	zerg	off	0	de52b7a21c9dce50	
+sc2_drone	zerg	off	0	3df4abddd241047d	
+sc2_overlord	zerg	off	0	b154e5ac1dfd135a	
+sc2_overseer	zerg	off	0	86c64c6587b17a9b	
+sc2_zergling	zerg	off	0	a78f5d2645ba9b33	
+sc2_baneling	zerg	off	0	38800ee5495f7957	
+sc2_queen	zerg	auto	2	9b71d57295b4a77b	
+sc2_roach	zerg	review	0	5c9328edc8c2c037	远程攻击未匹配明确的弹体发光段，核对武器事件
+sc2_ravager	zerg	auto	2	5aad107c8a776856	
+sc2_hydralisk	zerg	auto	1	728bbf8c18475599	
+sc2_lurker	zerg	off	0	23e2f6aea65bc591	
+sc2_lurker_burrowed	zerg	review	0	23e2f6aea65bc591	远程攻击未匹配明确的弹体发光段，核对武器事件
+sc2_mutalisk	zerg	review	0	282660b6c36c0b64	远程攻击未匹配明确的弹体发光段，核对武器事件
+sc2_corruptor	zerg	auto	2	e2374f57687d7dfb	
+sc2_brood_lord	zerg	review	1	5f05f7598e33c537	远程攻击未匹配明确的弹体发光段，核对武器事件
+sc2_broodling	zerg	off	0	e58679286e5d49eb	
+sc2_swarm_host	zerg	off	0	b4f3a61a88871504	
+sc2_locust	zerg	auto	1	436461699cc478ae	
+sc2_infestor	zerg	review	0	1c6d6ccff7399e81	检查技能触发、弹体或落点，不使用常亮灯
+sc2_viper	zerg	review	0	0daf20f2e105d7fb	检查技能触发、弹体或落点，不使用常亮灯
+sc2_ultralisk	zerg	off	0	38584ac352c812c1	
+sc2_hatchery	zerg	off	0	aefa01499eb1fae1	
+sc2_lair	zerg	off	0	aefa01499eb1fae1	
+sc2_hive	zerg	off	0	aefa01499eb1fae1	
+sc2_extractor	zerg	off	0	86fc22189d1a213b	
+sc2_spawning_pool	zerg	auto	1	331fa46e279df309	
+sc2_evolution_chamber	zerg	off	0	70c4df2f464b92dd	
+sc2_roach_warren	zerg	off	0	490875aa164c87e3	
+sc2_baneling_nest	zerg	off	0	61291a85acb127c8	
+sc2_spine_crawler	zerg	review	0	bab6285df20f5752	远程攻击未匹配明确的弹体发光段，核对武器事件
+sc2_spore_crawler	zerg	review	0	48f54d60171fea9b	远程攻击未匹配明确的弹体发光段，核对武器事件
+sc2_hydralisk_den	zerg	off	0	07b1598cb0d4c5e9	
+sc2_lurker_den	zerg	off	0	a6414aa30405015d	
+sc2_spire	zerg	off	0	dfd738058acde16d	
+sc2_greater_spire	zerg	off	0	eada7bff4eb43ab9	
+sc2_infestation_pit	zerg	off	0	2523bbb96fc62197	
+sc2_nydus_network	zerg	off	0	cf9befee8a5725e9	
+sc2_ultralisk_cavern	zerg	off	0	ed09b323b4b4730d	
+sc2_creep_tumor	zerg	off	0	6bac8d8c98214589	
+sc2_probe	protoss	review	0	285d6c2043b6f744	发光范围较广或随动作变化，选择主光源或仅保留自发光
+sc2_zealot	protoss	off	0	2e765d20ef1e3b14	
+sc2_stalker	protoss	auto	1	21caab43c6b90caa	
+sc2_sentry	protoss	review	1	0cd1debd522839fd	发光范围较广或随动作变化，选择主光源或仅保留自发光
+sc2_adept	protoss	review	0	abe8ccc695d7cea7	远程攻击未匹配明确的弹体发光段，核对武器事件
+sc2_high_templar	protoss	custom	0	1bb067347b931938	
+sc2_dark_templar	protoss	review	0	3e96014ee2dfcffa	发光范围较广或随动作变化，选择主光源或仅保留自发光
+sc2_archon	protoss	review	1	024ac6edf77dea23	多个发光区域，选择主光源或仅保留自发光
+sc2_observer	protoss	review	0	8a3d3f6f68c183b2	发光范围较广或随动作变化，选择主光源或仅保留自发光
+sc2_warp_prism	protoss	review	0	053a75e60f370516	发光范围较广或随动作变化，选择主光源或仅保留自发光
+sc2_warp_prism_phasing	protoss	review	0	053a75e60f370516	发光范围较广或随动作变化，选择主光源或仅保留自发光
+sc2_immortal	protoss	review	0	9e16177f3de937fa	发光范围较广或随动作变化，选择主光源或仅保留自发光。远程攻击未匹配明确的弹体发光段，核对武器事件
+sc2_colossus	protoss	review	0	45ad386386379d3b	远程攻击未匹配明确的弹体发光段，核对武器事件
+sc2_disruptor	protoss	custom	0	993171a93d0c2e3a	
+sc2_phoenix	protoss	review	1	b49492f31b056807	多个发光区域，选择主光源或仅保留自发光
+sc2_void_ray	protoss	review	0	e963eca335a49654	发光范围较广或随动作变化，选择主光源或仅保留自发光。远程攻击未匹配明确的弹体发光段，核对武器事件
+sc2_oracle	protoss	auto	1	ffad8879f9aab1b7	
+sc2_tempest	protoss	review	0	27b331d7c84135dd	多个发光区域，选择主光源或仅保留自发光。远程攻击未匹配明确的弹体发光段，核对武器事件
+sc2_carrier	protoss	custom	0	ec6615d63fcb1ac1	多个发光区域，选择主光源或仅保留自发光
+sc2_interceptor	protoss	review	1	86ca28b15c85adbd	发光范围较广或随动作变化，选择主光源或仅保留自发光
+sc2_mothership	protoss	review	0	03d6db7b0ff636e3	远程攻击未匹配明确的弹体发光段，核对武器事件
+sc2_nexus	protoss	auto	1	7cb30943a41c992f	
+sc2_pylon	protoss	auto	1	aa488d2212acb692	
+sc2_assimilator	protoss	off	0	935e659baa74adb7	
+sc2_gateway	protoss	auto	1	0592531c3baf93cc	
+sc2_warpgate	protoss	auto	1	0592531c3baf93cc	
+sc2_forge	protoss	review	0	2bf5fa3dad529472	发光范围较广或随动作变化，选择主光源或仅保留自发光
+sc2_photon_cannon	protoss	review	1	122821dfd4603fda	发光范围较广或随动作变化，选择主光源或仅保留自发光
+sc2_cybernetics_core	protoss	review	0	79ac4305d61fa7aa	发光范围较广或随动作变化，选择主光源或仅保留自发光
+sc2_twilight_council	protoss	review	0	8331103a1b19252e	发光范围较广或随动作变化，选择主光源或仅保留自发光
+sc2_templar_archive	protoss	review	0	7314976f48675248	发光范围较广或随动作变化，选择主光源或仅保留自发光
+sc2_dark_shrine	protoss	review	0	4f9619cbd9f9470b	发光范围较广或随动作变化，选择主光源或仅保留自发光
+sc2_robotics_facility	protoss	review	0	9d086e19000279c5	发光范围较广或随动作变化，选择主光源或仅保留自发光
+sc2_robotics_bay	protoss	review	0	7c091f18816688fd	发光范围较广或随动作变化，选择主光源或仅保留自发光
+sc2_stargate	protoss	review	0	2cef1dca266832d0	发光范围较广或随动作变化，选择主光源或仅保留自发光
+sc2_fleet_beacon	protoss	review	0	8afad50cfaf94b82	发光范围较广或随动作变化，选择主光源或仅保留自发光
+wc3_Edem	wc_nightelf	review	0	e162476164b4c384	发光范围较广或随动作变化，选择主光源或仅保留自发光
+wc3_Edmm	wc_nightelf	review	0	e162476164b4c384	发光范围较广或随动作变化，选择主光源或仅保留自发光
+wc3_Ekee	wc_nightelf	review	0	60955bc8d78a33c0	有持续技能或光环，核对实际生效阶段与现有施法光
+wc3_Emoo	wc_nightelf	review	0	1b1d196de67833b3	有持续技能或光环，核对实际生效阶段与现有施法光
+wc3_Ewar	wc_nightelf	review	0	e44414521837dc07	有持续技能或光环，核对实际生效阶段与现有施法光
+wc3_Hamg	wc_human	review	2	52940430a5880820	发光范围较广或随动作变化，选择主光源或仅保留自发光
+wc3_Hblm	wc_human	review	2	0e2a72dc7870c2e1	英雄技能或变身须核对触发阶段
+wc3_Hmkg	wc_human	review	1	e192face82cf52ea	英雄技能或变身须核对触发阶段
+wc3_Hpal	wc_human	review	1	5dd70837e25af2c5	发光范围较广或随动作变化，选择主光源或仅保留自发光
+wc3_Obla	wc_orc	review	0	a61fd79d571e2876	有持续技能或光环，核对实际生效阶段与现有施法光
+wc3_Ofar	wc_orc	review	1	445b6375e795df93	HeroFarSeerSpellChainLightning ×1。核实是否只用于装饰或技能
+wc3_Oshd	wc_orc	review	0	8274852fd9b3f22e	有持续技能或光环，核对实际生效阶段与现有施法光
+wc3_Otch	wc_orc	review	0	8517a87083dc5992	英雄技能或变身须核对触发阶段
+wc3_Ucrl	wc_undead	review	0	a6e0549d62df3062	有持续技能或光环，核对实际生效阶段与现有施法光
+wc3_Udea	wc_undead	review	0	9d1a45353eb1775f	Glow ×6，Stand 2 / Stand 1 / Stand Ready 1。核实是否只用于装饰或技能
+wc3_Udre	wc_undead	review	0	7ca74a2df23765f1	有持续技能或光环，核对实际生效阶段与现有施法光
+wc3_Ulic	wc_undead	review	2	bae4db17ffd2167f	发光范围较广或随动作变化，选择主光源或仅保留自发光
+wc3_eaoe	wc_nightelf	review	0	c9963ea9296b72eb	有持续技能或光环，核对实际生效阶段与现有施法光
+wc3_eaom	wc_nightelf	review	0	5f7ef764752d1a58	有持续技能或光环，核对实际生效阶段与现有施法光
+wc3_eaow	wc_nightelf	review	0	31f9888e15d48394	发光范围较广或随动作变化，选择主光源或仅保留自发光
+wc3_earc	wc_nightelf	review	0	73a1e89a6959fc26	有持续技能或光环，核对实际生效阶段与现有施法光
+wc3_eate	wc_nightelf	review	0	ca8a7abf48b4cec3	AOE_Glow ×1，Stand Work 1。核实是否只用于装饰或技能
+wc3_ebal	wc_nightelf	off	0	bbf69ec74ddea0fb	
+wc3_echm	wc_nightelf	auto	1	4ae5d45df12e1d48	
+wc3_edcm	wc_nightelf	off	0	0377a9d67eb52274	
+wc3_eden	wc_nightelf	review	0	cae591ab15da1656	AoW_Glow ×1，Stand 1 / Stand 2 / Stand Alternate 1。核实是否只用于装饰或技能
+wc3_edob	wc_nightelf	custom	0	7e25858dca763ea2	
+wc3_edoc	wc_nightelf	review	0	0377a9d67eb52274	有持续技能或光环，核对实际生效阶段与现有施法光
+wc3_edos	wc_nightelf	review	0	7a3adfe85d0fd8dd	多个发光区域，选择主光源或仅保留自发光
+wc3_edot	wc_nightelf	auto	1	4e04633ce7d4f24f	
+wc3_edry	wc_nightelf	off	0	65b44396ce7e4cd8	
+wc3_edtm	wc_nightelf	review	0	4e04633ce7d4f24f	有持续技能或光环，核对实际生效阶段与现有施法光
+wc3_efdr	wc_nightelf	review	0	9d38ad121527600d	发光范围较广或随动作变化，选择主光源或仅保留自发光
+wc3_efon	wc_nightelf	off	0	1462c713af43c305	
+wc3_egol	wc_nightelf	off	0	a207219531b7d8ba	
+wc3_ehip	wc_nightelf	off	0	f07dbdb22f79b709	
+wc3_ehpr	wc_nightelf	off	0	99f0e831f74793a4	
+wc3_emow	wc_nightelf	off	0	b8deada077e03636	
+wc3_emtg	wc_nightelf	off	0	95e90bee57c2073d	
+wc3_esen	wc_nightelf	review	0	fc1264f8535cb24a	有持续技能或光环，核对实际生效阶段与现有施法光
+wc3_espv	wc_nightelf	review	0	ac7574da696549a6	多个发光区域，选择主光源或仅保留自发光
+wc3_etoa	wc_nightelf	review	0	acf3d07b67fc0199	有持续技能或光环，核对实际生效阶段与现有施法光
+wc3_etoe	wc_nightelf	review	0	acf3d07b67fc0199	有持续技能或光环，核对实际生效阶段与现有施法光
+wc3_etol	wc_nightelf	review	0	acf3d07b67fc0199	有持续技能或光环，核对实际生效阶段与现有施法光
+wc3_etrp	wc_nightelf	review	0	c1f58cf42d38550e	有持续技能或光环，核对实际生效阶段与现有施法光
+wc3_even	wc_nightelf	review	0	ac74376fef83316b	多个发光区域，选择主光源或仅保留自发光
+wc3_ewsp	wc_nightelf	off	0	7165741e14b89834	
+wc3_halt	wc_human	custom	0	e34250409c793dab	
+wc3_harm	wc_human	review	0	50fcf972123f8257	发光范围较广或随动作变化，选择主光源或仅保留自发光
+wc3_hars	wc_human	off	0	136aabd0be71cbf2	
+wc3_hatw	wc_human	off	0	b21cda0234ef378e	
+wc3_hbar	wc_human	custom	0	574c1ae2e36a1412	
+wc3_hbla	wc_human	custom	0	006102b6c0d261be	
+wc3_hcas	wc_human	custom	0	bb979b2853921fc9	
+wc3_hctw	wc_human	off	0	b21cda0234ef378e	
+wc3_hdhw	wc_human	review	0	bdc538262e0c6c36	有持续技能或光环，核对实际生效阶段与现有施法光
+wc3_hfoo	wc_human	off	0	87b64f67a6b64065	
+wc3_hgra	wc_human	custom	0	813b68b7f9776660	
+wc3_hgry	wc_human	auto	2	04a55625381d46d5	
+wc3_hgtw	wc_human	off	0	b21cda0234ef378e	
+wc3_hgyr	wc_human	review	1	1cf472d2cb4fca30	发光范围较广或随动作变化，选择主光源或仅保留自发光
+wc3_hhou	wc_human	off	0	1cde338f1c874a38	
+wc3_hkee	wc_human	custom	0	bb979b2853921fc9	
+wc3_hkni	wc_human	off	0	87dd19a46fad81db	
+wc3_hlum	wc_human	off	0	64153289f8a50c32	
+wc3_hmil	wc_human	off	0	89d233ddde976285	
+wc3_hmpr	wc_human	auto	2	ac69037d30711592	
+wc3_hmtm	wc_human	off	0	ae6ce675d96c590b	
+wc3_hmtt	wc_human	off	0	bf94f07526500618	
+wc3_hpea	wc_human	off	0	a8b7a05bc27de0ca	
+wc3_hphx	wc_human	review	1	110dbe358bd982bd	多个发光区域，选择主光源或仅保留自发光
+wc3_hpxe	wc_human	review	0	110dbe358bd982bd	多个发光区域，选择主光源或仅保留自发光
+wc3_hrif	wc_human	auto	1	66b043a7a7a4a16f	
+wc3_hrtt	wc_human	auto	1	bf94f07526500618	
+wc3_hsor	wc_human	auto	1	26dd0a978590eaf3	
+wc3_hspt	wc_human	off	0	36d24e0397dc14b3	
+wc3_htow	wc_human	custom	0	bb979b2853921fc9	
+wc3_hvlt	wc_human	off	0	4544f7abb4466051	
+wc3_hwat	wc_human	off	0	fb3b873371672b04	
+wc3_hwt2	wc_human	off	0	9cbe4a2f4d0d3fb7	
+wc3_hwt3	wc_human	off	0	e7343df31437a521	
+wc3_hwtw	wc_human	off	0	b21cda0234ef378e	
+wc3_now2	wc_nightelf	review	0	7a0483b12257ee86	发光范围较广或随动作变化，选择主光源或仅保留自发光
+wc3_now3	wc_nightelf	review	0	8c2a30c5de5a6fe9	发光范围较广或随动作变化，选择主光源或仅保留自发光
+wc3_nowl	wc_nightelf	review	0	11fb1e8e62365060	发光范围较广或随动作变化，选择主光源或仅保留自发光
+wc3_nwad	wc_orc	review	0	a7ea994fa23bd586	发光范围较广或随动作变化，选择主光源或仅保留自发光
+wc3_oalt	wc_orc	custom	0	19146ae744bda8e2	
+wc3_obar	wc_orc	custom	0	70044c3f229acaa3	
+wc3_obea	wc_orc	off	0	0a35051902f63eac	
+wc3_ocat	wc_orc	review	0	65ab11776a2707c8	发光范围较广或随动作变化，选择主光源或仅保留自发光
+wc3_odoc	wc_orc	auto	1	779e1855cbba77fb	
+wc3_oeye	wc_orc	review	0	eef7478425e01c09	发光范围较广或随动作变化，选择主光源或仅保留自发光
+wc3_ofor	wc_orc	custom	0	a6ed396ae3738d0d	
+wc3_ofrt	wc_orc	custom	0	594dd812d3a0a129	
+wc3_ogre	wc_orc	custom	0	594dd812d3a0a129	
+wc3_ogru	wc_orc	off	0	0c4c3c564d0998f4	
+wc3_ohun	wc_orc	review	0	b2938e926b3991f8	有持续技能或光环，核对实际生效阶段与现有施法光
+wc3_ohwd	wc_orc	off	0	29311b1f080ec8db	
+wc3_okod	wc_orc	off	0	766b67afe6619650	
+wc3_opeo	wc_orc	off	0	120f8dd838b7e94d	
+wc3_orai	wc_orc	review	0	724dac13ec36c469	有持续技能或光环，核对实际生效阶段与现有施法光
+wc3_oshm	wc_orc	auto	1	5369820e070e9073	
+wc3_osld	wc_orc	off	0	d543e8c0779618ce	
+wc3_osp1	wc_orc	review	0	aebf416d559e2651	发光范围较广或随动作变化，选择主光源或仅保留自发光
+wc3_osp2	wc_orc	review	0	57f21a0e9e82a42e	发光范围较广或随动作变化，选择主光源或仅保留自发光
+wc3_osp3	wc_orc	review	0	47dd5ff1dfcbda1d	发光范围较广或随动作变化，选择主光源或仅保留自发光
+wc3_osp4	wc_orc	review	0	8f3b20956a75b20c	发光范围较广或随动作变化，选择主光源或仅保留自发光
+wc3_ospm	wc_orc	off	0	947267288b79c0ef	
+wc3_ospw	wc_orc	auto	1	947267288b79c0ef	
+wc3_ostr	wc_orc	custom	0	594dd812d3a0a129	
+wc3_osw1	wc_orc	off	0	f5bb3d7754d72ca1	
+wc3_osw2	wc_orc	off	0	a6c56cebd629f699	
+wc3_osw3	wc_orc	off	0	f49f4293bd49fbe1	
+wc3_otau	wc_orc	off	0	71dfba6bc00e27a1	
+wc3_otbk	wc_orc	review	0	b2938e926b3991f8	有持续技能或光环，核对实际生效阶段与现有施法光
+wc3_otbr	wc_orc	off	0	06579f1e5f0a3ac8	
+wc3_otot	wc_orc	off	0	e4b986fbc2f63d2c	
+wc3_otrb	wc_orc	off	0	0b105bec2dc8fa66	
+wc3_otto	wc_orc	custom	0	355d6ede33da26bc	
+wc3_ovln	wc_orc	off	0	67da67430b4e6616	
+wc3_owtw	wc_orc	off	0	cd96cab43d0fb1a6	
+wc3_owyv	wc_orc	off	0	5e08b61a30ead7b1	
+wc3_uabo	wc_undead	review	0	5e0e27c9266680d4	有持续技能或光环，核对实际生效阶段与现有施法光
+wc3_uaco	wc_undead	off	0	0436b15fc77a318b	
+wc3_uaod	wc_undead	custom	0	5981d1bc9839a7f8	
+wc3_uban	wc_undead	auto	3	e4ea593bfedb3f68	
+wc3_ubon	wc_undead	custom	0	4e339658394ea1db	
+wc3_ubsp	wc_undead	auto	2	2e4926ab1ba42075	
+wc3_ucrm	wc_undead	review	0	c4aa3d3be90c4719	有持续技能或光环，核对实际生效阶段与现有施法光
+wc3_ucry	wc_undead	auto	1	c4aa3d3be90c4719	
+wc3_ucs1	wc_undead	off	0	8dc8cbe552aa25f2	
+wc3_ucs2	wc_undead	off	0	d9ea2d7695f3a927	
+wc3_ucs3	wc_undead	off	0	5bb6a73118d6580e	
+wc3_ucsB	wc_undead	off	0	d9ea2d7695f3a927	
+wc3_ucsC	wc_undead	off	0	5bb6a73118d6580e	
+wc3_ufro	wc_undead	review	2	f6a27d7fb06cbddd	多个发光区域，选择主光源或仅保留自发光
+wc3_ugar	wc_undead	off	0	e0a7b1ac8ad453de	
+wc3_ugho	wc_undead	review	0	1c5bec3b81b51e51	有持续技能或光环，核对实际生效阶段与现有施法光
+wc3_ugol	wc_undead	review	0	5bcc9fa6ec26b642	HauntedMine_Glow ×1。核实是否只用于装饰或技能
+wc3_ugrm	wc_undead	off	0	e0a7b1ac8ad453de	
+wc3_ugrv	wc_undead	off	0	56a58aa46ac39a90	
+wc3_uloc	wc_undead	off	0	8d8e35974821126e	
+wc3_umtw	wc_undead	off	0	485c8ba2f35a92e9	
+wc3_unec	wc_undead	auto	1	cd0ba1fd62e9148e	
+wc3_unp1	wc_undead	review	1	c2bb63ef97d4aed7	多个发光区域，选择主光源或仅保留自发光
+wc3_unp2	wc_undead	review	1	c2bb63ef97d4aed7	多个发光区域，选择主光源或仅保留自发光
+wc3_unpl	wc_undead	review	0	c2bb63ef97d4aed7	多个发光区域，选择主光源或仅保留自发光
+wc3_uobs	wc_undead	auto	1	2e4926ab1ba42075	
+wc3_uplg	wc_undead	custom	0	-	
+wc3_usap	wc_undead	custom	0	8531463d1b8cf704	
+wc3_usep	wc_undead	review	0	3613bb89fef54432	UndeadCrypt_Glow ×1，Stand 1 / Stand Work 1 / Stand 2。核实是否只用于装饰或技能
+wc3_ushd	wc_undead	off	0	4e8d3d8043862c91	
+wc3_uske	wc_undead	off	0	03f22c2d6d873773	
+wc3_uskm	wc_undead	review	0	c85500637cab35d6	发光范围较广或随动作变化，选择主光源或仅保留自发光
+wc3_uslh	wc_undead	off	0	e9792a151d995d02	
+wc3_utod	wc_undead	custom	0	83dbe7501fca44b6	
+wc3_utom	wc_undead	off	0	f305e146bf12f051	
+wc3_uzg1	wc_undead	review	0	4f84277bbe206416	多个发光区域，选择主光源或仅保留自发光
+wc3_uzg2	wc_undead	review	1	4f84277bbe206416	多个发光区域，选择主光源或仅保留自发光
+wc3_uzig	wc_undead	review	0	4f84277bbe206416	多个发光区域，选择主光源或仅保留自发光
+scx_hero_marshal	terran	review	0	8c91b9f5b8d15c5c	远程攻击未匹配明确的弹体发光段，核对武器事件
+scx_hero_bastion	terran	review	0	57f99375bee66bf9	远程攻击未匹配明确的弹体发光段，核对武器事件
+scx_hero_shade	terran	review	0	b607a16686579f49	发光范围较广或随动作变化，选择主光源或仅保留自发光。远程攻击未匹配明确的弹体发光段，核对武器事件
+scx_hero_cinder	terran	review	0	d061e24bc90d7554	发光范围较广或随动作变化，选择主光源或仅保留自发光。远程攻击未匹配明确的弹体发光段，核对武器事件
+scx_hero_ram	zerg	review	0	38584ac352c812c1	英雄技能或变身须核对触发阶段
+scx_hero_thorn	zerg	review	0	728bbf8c18475599	远程攻击未匹配明确的弹体发光段，核对武器事件
+scx_hero_matron	zerg	review	0	9b71d57295b4a77b	远程攻击未匹配明确的弹体发光段，核对武器事件
+scx_hero_mind	zerg	review	0	1c6d6ccff7399e81	远程攻击未匹配明确的弹体发光段，核对武器事件
+scx_hero_vow	protoss	review	0	2e765d20ef1e3b14	发光范围较广或随动作变化，选择主光源或仅保留自发光
+scx_hero_flicker	protoss	review	0	21caab43c6b90caa	发光范围较广或随动作变化，选择主光源或仅保留自发光。远程攻击未匹配明确的弹体发光段，核对武器事件
+scx_hero_oracle	protoss	review	0	1bb067347b931938	发光范围较广或随动作变化，选择主光源或仅保留自发光。远程攻击未匹配明确的弹体发光段，核对武器事件
+scx_hero_weaver	protoss	review	0	0cd1debd522839fd	发光范围较广或随动作变化，选择主光源或仅保留自发光。远程攻击未匹配明确的弹体发光段，核对武器事件
+scx_officer_corps	terran	auto	1	70ba9ecfc234c929	
+scx_supply_post	terran	off	0	09db19a6cfce1da9	
+scx_brood_cradle	zerg	off	0	2523bbb96fc62197	
+scx_nutrient_vault	zerg	off	0	70c4df2f464b92dd	
+scx_memory_spire	protoss	review	0	7314976f48675248	发光范围较广或随动作变化，选择主光源或仅保留自发光
+scx_prism_vault	protoss	review	0	2bf5fa3dad529472	发光范围较广或随动作变化，选择主光源或仅保留自发光
+firebat	terran	reuse	0	bd4132dfbcb3e382	
+medic	terran	reuse	0	a3003b66ccfaecbd	

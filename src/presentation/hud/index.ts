@@ -50,7 +50,8 @@ import {
   graphicsQuality,
   parseResolutionId,
   resolveActiveResolutionId,
-  type GraphicsQualityMode,
+  GRAPHICS_PRESETS,
+  isGraphicsQualityMode,
 } from '../quality.ts'
 import {GraphicsGuardOverlay} from '../ui/shared/graphics-guard.ts'
 
@@ -409,13 +410,10 @@ class Dialog {
 
       const graphicsPane = `<div ${paneAttr('graphics')} aria-label="图像设置">
           ${qs.safeBootRecovered ? '<div class="pause-sg-recover-note">检测到上次高配置启动异常，已自动恢复本机推荐画质</div>' : ''}
-          <div class="pause-sg-row">
-            <div class="pause-sg-label"><b>画质预设</b>${qs.hasOverrides ? '<em class="pause-sg-tag">自定义</em>' : ''}</div>
+          <div class="pause-sg-row pause-quality-presets">
+            <div class="pause-sg-label"><b>画质预设</b>${qs.hasOverrides ? '<em class="pause-sg-tag">自定义</em>' : qs.mode === 'auto' ? `<em class="pause-sg-tag note">${qp.label}</em>` : ''}</div>
             <div class="pause-sg-seg">
-              ${segBtn('quality-mode:auto', '自动', '按设备性能自动选档并在帧率偏低时平滑降档', qs.mode === 'auto' && !qs.hasOverrides)}
-              ${segBtn('quality-mode:high', '高', '完整原版画质：高精度阴影、完整后处理与高清贴图', qs.mode === 'high' && !qs.hasOverrides)}
-              ${segBtn('quality-mode:medium', '中', '中端设备均衡：适度降低分辨率与阴影开销', qs.mode === 'medium' && !qs.hasOverrides)}
-              ${segBtn('quality-mode:low', '低', '低配兼容：降低分辨率、关闭实时阴影与复杂后处理', qs.mode === 'low' && !qs.hasOverrides)}
+              ${GRAPHICS_PRESETS.map(({id, label, tip}) => segBtn('quality-mode:' + id, label, tip, qs.mode === id && !qs.hasOverrides)).join('')}
             </div>
           </div>
           <div class="pause-sg-row">
@@ -1125,8 +1123,7 @@ export class Hud {
       }
       if (id.startsWith('quality-mode:')) {
         const raw = id.slice(13)
-        const nextMode: GraphicsQualityMode = raw === 'high' || raw === 'medium' || raw === 'low' ? raw : 'auto'
-        this.graphicsGuard.requestChange({kind: 'mode', mode: nextMode})
+        if (isGraphicsQualityMode(raw)) this.graphicsGuard.requestChange({kind: 'mode', mode: raw})
         return
       }
       if (id === 'quality-reset') {

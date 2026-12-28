@@ -8,6 +8,31 @@ import {SC2_SCALE} from '../../../units/sc2-terran.ts'
 const HELPER_NODE_RE = /^(Torus|Star2|Omni|Ref_|Evt_|fx |Distortion|SC2SplRbn|Blinkie|Splat|Shadow)/i
 const shrapnelSpecCache = new Map()
 const burstTimeCache = new Map()
+// Both the team material and Remains key their node graphs by source
+// identity. Keep one clean copy across *all* bursts from the same GLB.
+const cleanSources = new WeakMap()
+
+function getShrapnelCleanSource(origMat) {
+  let clean = cleanSources.get(origMat)
+  if (!clean) {
+    clean = origMat.clone()
+    if (clean.userData?.sc2Dissolve) {
+      clean.userData = {...origMat.userData}
+      delete clean.userData.sc2Dissolve
+    }
+    clean.aoMap = null
+    cleanSources.set(origMat, clean)
+  }
+  return clean
+}
+
+export function releaseShrapnelSource(source, evict) {
+  const clean = cleanSources.get(source)
+  if (!clean) return
+  cleanSources.delete(source)
+  evict(clean)
+  clean.dispose()
+}
 
 function makeRng(seed) {
   let state = (Math.imul((seed || 1) | 0, 2654435761) ^ 0x9e3779b9) >>> 0
@@ -414,24 +439,6 @@ export function mountAuthenticDeathShrapnel({
   holder.name = 'sc2.authentic-shrapnel'
   if (activeParent) activeParent.add(holder)
 
-// Persist cleaned (non-dissolve, no-aoMap) source clones per original material so
-// `compileMaterial` hits `_compiledMaterialCache` 100% of the time instead of recompiling
-// fresh TSL NodeMaterials on every shrapnel burst.
-const _shrapnelCleanSourceCache = new WeakMap()
-
-function getShrapnelCleanSource(origMat) {
-  let cleanSrc = _shrapnelCleanSourceCache.get(origMat)
-  if (!cleanSrc) {
-    cleanSrc = origMat.clone()
-    if (cleanSrc.userData?.sc2Dissolve) {
-      cleanSrc.userData = {...origMat.userData}
-      delete cleanSrc.userData.sc2Dissolve
-    }
-    cleanSrc.aoMap = null
-    _shrapnelCleanSourceCache.set(origMat, cleanSrc)
-  }
-  return cleanSrc
-}
   // Strip M3's early pre-shatter hull `sc2Dissolve` cutout (`Early Dissolve` / `Siege_TANK` / `Standard_9`)
   // so sliced physical fragments never vanish in mid-air while casting orphan `Remains.depth` shadows;
   // end-of-life fade-out is handled uniformly for both color and shadow by `Casualty`'s `Remains` (`wreckCoverage`).
@@ -540,6 +547,18 @@ function getShrapnelCleanSource(origMat) {
     },
     setPrewarmVisible(vis) {
       for (let i = 0; i < pieces.length; i++) pieces[i].mesh.visible = vis
+    },
+    // A burst takes a seeded subset. Include a temporary representative
+    // for each other original finish without adding any visible fragments.
+    addPrewarmVariants(group) {
+      const seen = new Set(pieces.map(piece => piece.tpl.origMat))
+      for (const tpl of spec.templates) {
+        if (seen.has(tpl.origMat)) continue
+        seen.add(tpl.origMat)
+        const mesh = new T.Mesh(tpl.geo, getMat(tpl.origMat))
+        mesh.receiveShadow = true
+        group.add(mesh)
+      }
     },
     attach(targetRoot, nextSeed = 1, nextOverrideBurstSec = undefined) {
       activeParent = targetRoot

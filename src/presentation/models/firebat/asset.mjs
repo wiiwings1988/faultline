@@ -20,6 +20,7 @@ import {
 import legParts from '../../../../assets/units/firebat/07/leg-parts.json'
 import {attachBattleWeatherCoat} from '../weather-coat.mjs'
 import {setTslMeta, suitReliefFactor} from '../tsl-node-material.mjs'
+import {closeUnsharedBitmap} from '../../sc2/shared-textures.ts'
 
 // Battle palette for the cast plates. Tint the base metal before wear and lighting.
 const castIron = new Color(0x948f87)
@@ -171,7 +172,7 @@ export class SuitAsset {
     for (const mat of this.materials.values()) mat.dispose()
     for (const map of new Set(Object.values(this.maps))) {
       map.dispose()
-      map.image.close?.()
+      closeUnsharedBitmap(map.source?.data ?? map.image)
     }
   }
 }

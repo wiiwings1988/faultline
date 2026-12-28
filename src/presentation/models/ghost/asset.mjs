@@ -8,6 +8,7 @@ import {
   getBaseRoughness,
 } from '../tsl-node-material.mjs'
 import {attachBattleWeatherCoat} from '../weather-coat.mjs'
+import {closeUnsharedBitmap} from '../../sc2/shared-textures.ts'
 import {ghostLong,standingShot,collapse} from './takes.mjs'
 import {releaseOldMantle} from './cape.mjs'
 import {createGhostFabric,disposeGhostFabric} from './fabric.mjs'
@@ -117,7 +118,7 @@ export class GhostAsset {
     const {map,normalMap,roughnessMap,metalnessMap}=this.paints[0][0]
     for(const m of this.paints.flat())m.dispose()
     for(const t of new Set([map,normalMap,roughnessMap,metalnessMap])){
-      t?.dispose();t?.image?.close?.()
+      t?.dispose();closeUnsharedBitmap(t?.source?.data ?? t?.image)
     }
     this.geometry.dispose()
     this.bind.dispose()

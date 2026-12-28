@@ -42,14 +42,17 @@ test('teach a full economic opening before sending the army to attack', () => {
   const well = session.frame.entities.find(e => e.kind === 'sc2_geyser')
   const rig = {...well, kind: 'sc2_refinery', team: 0, build: 0.1, id: 9250, reserve: 100}
   accept([...session.frame.entities.filter(e => e.id !== well.id), rig])
-  const site = {...owned('sc2_supply_depot'), id: 9999, build: 0}
-  accept([...session.frame.entities, {...site, started: false}])
+  const cc = owned('sc2_command_center')
+  const site = {id: 9999, kind: 'sc2_supply_depot', team: 0, x: cc.x + 150, y: cc.y, hp: 400, build: 0, angle: 0, moving: false, firing: false}
+  const barracks = {id: 9998, kind: 'sc2_barracks', team: 0, x: cc.x + 220, y: cc.y + 80, hp: 1000, build: 1, angle: 0, moving: false, firing: false, queue: []}
+  const marine = {id: 9997, kind: 'sc2_marine', team: 0, x: cc.x + 260, y: cc.y + 120, hp: 45, build: 1, angle: 0, moving: false, firing: false}
+  accept([...session.frame.entities, {...site, started: false}, barracks])
   assert.equal(progress().current, 'supply')
   update(site.id, {started: true, build: .05})
   session.use('bay')
   session.use('train:sc2_marine')
   assert.equal(progress().current, 'train')
-  update(owned('sc2_barracks').id, {queue: ['sc2_marine']})
+  accept([...session.frame.entities.map(e => e.id === barracks.id ? {...e, queue: ['sc2_marine']} : e), marine])
   assert.equal(progress().current, 'select')
   session.use('workers')
   session.group('3', 'save')
@@ -137,8 +140,8 @@ test('no available geyser omits gas, a completed extractor keeps the gathering l
 
 test('warp-in without a queue counts once, and replay ignores the existing warp-in', () => {
   const {session, progress, accept} = opening('sc2', 'protoss')
-  const zealot = session.frame.entities.find(e => e.team === 0 && e.kind === 'sc2_zealot')
-  const warped = {...zealot, id: 9999, build: .2, started: true}
+  const nexus = session.frame.entities.find(e => e.team === 0 && e.kind === 'sc2_nexus')
+  const warped = {id: 9999, kind: 'sc2_zealot', team: 0, x: nexus.x + 120, y: nexus.y, hp: 100, angle: 0, moving: false, firing: false, build: .2, started: true}
   accept([...session.frame.entities, warped])
   assert.equal(progress().status.train, 'done')
   session.use('tutorial:replay')

@@ -530,7 +530,7 @@ export class ActorLayer {
         a.shadow.geometry.dispose()
       }
     }
-    a.ring.geometry.dispose()
+    this.rings.releaseRelief?.(a.ring)
   }
 
   #acquireRecoveryAura() {
@@ -776,7 +776,7 @@ export class ActorLayer {
       return a.body.muzzleWorld?.(event.weaponSlot) ?? null
     } else if (a.modelTag === 'native:ghost') a.body.fire(time, a.e)
     else if (a.modelTag === 'native:reaper') a.body.fire(time, style, targetAir)
-    else a.body.fire?.(time)
+    else a.body.fire?.(time,event)
     return a.body.muzzleWorld?.() ?? null
   }
 
@@ -875,8 +875,9 @@ export class ActorLayer {
       const unitScale = (e.scale ?? 1) * (SC_HERO_ALL_SPECS[e.kind]?.modelScale ?? 1)
       const buildY = a.modelTag.startsWith('sc2:') || a.modelTag.startsWith('wc3:') ? 1 : .075 + .925 * (e.build ?? 1)
       a.body.root.scale.set(unitScale, unitScale * buildY, unitScale)
-      const ringEntity = this.viewerFrame ? {...e, team: this.#visualTeam(e)} : e
-      this.rings.updateActorRing(a, ringEntity, selection.has(e.id), hoverId === e.id)
+      const selected = selection.has(e.id), hovered = hoverId === e.id
+      const ringTeam = this.viewerFrame && (selected || hovered) ? this.#visualTeam(e) : e.team
+      this.rings.updateActorRing(a, e, selected, hovered, ringTeam)
       if (a.relief && a.ringDirty && a.ring.visible) {
         this.rings.fitRelief(a.ring, a.base.position, a.ringScale, this.groundHeightAt)
         a.ringFitX = e.x
@@ -889,7 +890,7 @@ export class ActorLayer {
         : e
       const inView = e.x >= minX && e.x <= maxX && e.y >= minY && e.y <= maxY
       a.body.update(entityForBody, time, this.windAt, hasShield, inView)
-      if (inView && this.buildingLights && D[e.kind]?.building) this.buildingLights.collect(a,e)
+      if(inView&&this.fieldLights)this.fieldLights.sample(a,e,time)
       a.insignia?.update(e,time,this.groundHeightAt,a.base.position)
       if (a.modelTag === 'native:firebat') {
         const fb = entityForBody.firebat
@@ -1038,7 +1039,7 @@ export class ActorLayer {
         )
       }
     }
-    return this.sc2.vfx.emitFieldEvent(this.scene, f, startVec, endVec, time, groundHeightAt)
+    return this.sc2.vfx.emitFieldEvent(this.scene, f, startVec, endVec, time, groundHeightAt, this.actors.get(f.shooterId))
   }
 
   hasActiveSelectionPulses(nowSec) {

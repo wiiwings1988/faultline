@@ -17,7 +17,7 @@ import hangarUrl from '../../../assets/ui/v19/hangar-backdrop.webp'
 import {STORYMODE_UI_HEROES} from '../sc2/storymode-ui-manifest.ts'
 import {loadWc3Rig, hangarModels} from '../models/wc3/load.mjs'
 import {presentationRace} from '../../units/sc2-terran.ts'
-import {awaitAllPendingHdPacks, parseSc2Gltf, pumpHdTextureSwaps} from '../sc2/shared-textures.ts'
+import {awaitAllPendingHdPacks, closeUnsharedBitmap, parseSc2Gltf, pumpHdTextureSwaps} from '../sc2/shared-textures.ts'
 import {LobbyHangarDeck} from './lobby-hangar-deck.mjs'
 import {
   attachDepthTexture,
@@ -927,10 +927,7 @@ export class LobbyHangar {
           for (const k of ['map', 'normalMap', 'metalnessMap', 'roughnessMap', 'emissiveMap', 'aoMap', 'alphaMap']) {
             const tex = m[k]
             if (!tex) continue
-            const img = tex.source?.data ?? tex.image
-            if (img && typeof img.close === 'function') {
-              try { img.close() } catch { /* ignore */ }
-            }
+            closeUnsharedBitmap(tex.source?.data ?? tex.image)
             tex.dispose?.()
           }
           m.dispose?.()

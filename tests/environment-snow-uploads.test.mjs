@@ -173,5 +173,20 @@ for(const coast of [false,true]){
     snow.reset()
     assert.deepEqual(draw(),['full'])
     assert.equal(bytes.some(v=>v!==0),false)
+
+    // Widely separated static units should not turn one moving boot into
+    // a full upload. draw() compares every byte, including untouched rows.
+    renderer.backend.isWebGPUBackend=true
+    const squad=x=>[actor(20,20,1),actor(228,170,2),actor(x,84,3)]
+    snow.update(2,pack,squad(74))
+    draw()
+    snow.update(2.2,pack,squad(80))
+    draw()
+    snow.update(2.4,pack,squad(86))
+    const narrow=draw()
+    assert.equal(narrow.length,1)
+    assert.ok(Array.isArray(narrow[0])&&narrow[0][0]<width/2&&narrow[0][1]<height)
+    snow.update(2.6,pack,squad(86))
+    draw()
   })
 }

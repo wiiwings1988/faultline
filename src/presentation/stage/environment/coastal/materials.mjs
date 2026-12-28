@@ -6,7 +6,6 @@ import {
   Loop,
   abs,
   attribute,
-  cameraPosition,
   cameraViewMatrix,
   clamp,
   cos,
@@ -352,7 +351,9 @@ export function buildCoastalSurfaceMaterial(uniforms, {
     const world = positionWorld
     const N = normalize(normalWorld)
     const geomN = normalize(normalWorldGeometry)
-    const eye = normalize(cameraPosition.sub(world))
+    // All battlefield rays are parallel in the orthographic camera.
+    // Match the water pass so a pan cannot drag a highlight over the bed.
+    const eye = transformNormalByInverseViewMatrix(vec3(0, 0, 1), cameraViewMatrix)
     const light = STAGE_LIGHT_UNIFORMS.sunDir
     const rockLit = shadowMask
     const field = stormMode ? stormFieldAt(world.xz) : null
@@ -414,7 +415,7 @@ export function buildCoastalSurfaceMaterial(uniforms, {
     const coat = vec3(0.0).toVar()
     const evalCoat = () => {
       if (!stormMode && uBayDepth) {
-        const hasPits = textureSize(uBayDepth).x.greaterThan(1)
+        const hasPits = vec2(textureSize(uBayDepth)).x.greaterThan(1.0)
         If(hasPits, () => {
           const rain = uStandingWater
           const dry = float(1.0).sub(rain)
@@ -589,36 +590,32 @@ export function buildCoastalSurfaceMaterial(uniforms, {
       }
     }
 
-    if (atlasSurveyed) {
-      // Atlas themes replace 80-96% of the coastal asphalt substrate inside substrateHook;
-      // in rain we only need the wet sky reflection & puddle specular return, skipping
-      // unused coastal basalt strata, cracks, moss, and procedural stormBladesTsl loops.
-      If(max(film, pool).greaterThan(0.001), () => {
-        const wetBed = mix(vec3(0.11, 0.145, 0.175), vec3(0.24, 0.30, 0.35), sky.mul(0.55).add(nl.mul(0.45).mul(rockLit))).toVar()
-        wetBed.mulAssign(float(0.68).add(rockLit.mul(0.32)))
-        if (!rock) {
-          const toEye = transformNormalByInverseViewMatrix(vec3(0.0, 0.0, 1.0), cameraViewMatrix)
-          const water = vec2(film.mul(0.86), pool)
-          wetBed.addAssign(rainSky(world.xz, N, toEye, light, rockLit, water).mul(float(0.85).add(road.mul(0.19))))
-        }
-        colour.assign(wetBed)
-      })
-    } else if (!mineralCover) {
-      evalCoastalBase()
-    }
+    // The atlas hook owns its reflected sky. Keep it separate from the
+    // display-space pigment, so blending the soil cannot erase the reflection.
+    const atlasSpecular = atlasSurveyed ? vec3(0).toVar() : null
+    if (!atlasSurveyed && !mineralCover) evalCoastalBase()
 
     // Pluggable pre-snow substrate hook (ThemeMaterials / AtlasMaterials)
     const atlasPowderVar = float(0.0).toVar()
+    const diffuseBed = atlasSurveyed ? float(0).toVar() : float(1)
     let reflectionWeight
     if (substrateHook) {
       const ripples=vec2(0).toVar()
       if(mineralCover&&!rock)If(needWet,()=>{ripples.assign(waterSlope(world.xz))})
       reflectionWeight=substrateHook({
         world, N, geomN, light, eye, H, sky, nl, rockLit, sun, rainy, film, pool, road, slope,
-        field, colour, wetNoise: cN, terrainTime: uTime, atlasPowderVar, poolEdge:coat.z,stormFieldAt,
-        waterSlope:ripples,
+        field, colour, wetNoise: cN, terrainTime: uTime, atlasPowderVar, diffuseBed, poolEdge:coat.z,stormFieldAt,
+        waterSlope:ripples, rainSky, atlasSpecular, crustMix, grit,
       })
     }
+
+    // Atlas, industrial and coastal substrates each supply their own sky
+    // fill. Shape the diffuse term here, before snow, reflected light and
+    // combat lights are added. The wet-film channel remains independent.
+    const lee = smoothstep(.06, .72, nl.mul(rockLit)).oneMinus()
+    const dryBed = clamp(max(film, pool).mul(1.3).add(atlasPowderVar), 0, 1).oneMinus()
+    const shade = lee.mul(dryBed).mul(STAGE_LIGHT_UNIFORMS.daylight)
+    colour.mulAssign(vec3(1).sub(vec3(.13,.105,.072).mul(shade)))
 
     // Snow composition
     If(snowCond, () => {
@@ -670,14 +667,38 @@ export function buildCoastalSurfaceMaterial(uniforms, {
 
     const oldColour = max(vec3(0.002), colour)
     const gained = vColNode ? oldColour.mul(STAGE_LIGHT_UNIFORMS.sunGain).mul(vColNode) : oldColour.mul(STAGE_LIGHT_UNIFORMS.sunGain)
-    let lin = linearFromDisplay(gained)
+    const diffuse = linearFromDisplay(gained).toVar()
+    let lin = diffuse
+    if (atlasSpecular) {
+      const snowCover = max(atlasPowderVar, smoothstep(.015, .32, uCoastalSnow))
+      lin = lin.add(atlasSpecular.mul(snowCover.oneMinus()))
+    }
     const combat = extractCombatPointLight(baseOut.rgb, N, shadowMask, 0.92)
     const cAlbedo = clamp(lin.mul(1.55).add(0.04), 0.04, 0.86)
-    lin = lin.add(combat.mul(cAlbedo.mul(1.55).add(0.18)))
-    // Only the opaque mineral floor uses the spare alpha of the offscreen
+    if (!rock) {
+      // Shape the sunlit floor in linear light. Keep both the original
+      // point-light response above and the independently added specular.
+      const peak = max(diffuse.r, max(diffuse.g, diffuse.b))
+      const mid = smoothstep(.045, .16, peak).mul(smoothstep(.38, .72, peak).oneMinus())
+      const litBed = lee.oneMinus().mul(smoothstep(.62, .95, geomN.y))
+        .mul(dryBed).mul(diffuseBed).mul(smoothstep(.015, .32, uCoastalSnow).oneMinus())
+      const existing = mid.mul(litBed).mul(STAGE_LIGHT_UNIFORMS.daylight).mul(.16)
+      // Darken exposed dry soil in linear space. Retain the toe and leave
+      // the actual environment reflections and light receiver unscaled.
+      const exposed = smoothstep(.012, .105, peak).mul(smoothstep(.48, .91, peak).oneMinus())
+      const coolShade = vec3(.56,.46,.29).mul(exposed).mul(litBed).mul(STAGE_LIGHT_UNIFORMS.exteriorShade)
+      lin = lin.sub(diffuse.mul(coolShade.mul(existing.oneMinus()).add(existing)))
+    }
+    // The low residual includes the renderer's broad environment fill.
+    // Reflect that through the actual rough bed, retaining high-energy flashes.
+    const flashGain = atlasSpecular
+      ? mix(vec3(.042), vec3(.18), smoothstep(.18,.75,max(combat.r,max(combat.g,combat.b))))
+      : vec3(.18)
+    lin = lin.add(combat.mul(cAlbedo.mul(1.55).add(flashGain)))
+    // Only opaque ground receivers use the spare alpha of the offscreen
     // colour attachment. Opaque foreground surfaces overwrite it with one.
     // The final display pass consumes RGB and writes its own opaque output.
-    if(mineral&&!rock&&reflectionWeight){
+    if(stormMode&&!rock&&reflectionWeight){
       const receive=reflectionWeight.mul(smoothstep(.015,.32,uCoastalSnow).oneMinus())
       return vec4(lin,clamp(receive,0,1).oneMinus())
     }

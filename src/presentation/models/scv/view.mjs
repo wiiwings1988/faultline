@@ -160,6 +160,10 @@ export class ScvView {
     return this.local.localToWorld(p)
   }
   muzzleWorld(){return this.outlet(this.tip)}
+  workLightPoint(name){
+    const joint=name==='WeldTip'?this.welder:name==='DrillTip'?this.tip:null
+    return joint?this.outlet(joint):null
+  }
   workToolWorld(){return this.outlet(this.welding?this.welder:this.tip)}
   fall(event,start,style){return new ScvFall(this,event,style)}
   dispose(){

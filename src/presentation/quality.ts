@@ -2,8 +2,20 @@
 // Shared across Main Menu (`faultline-03-diorama` + `main-menu-defense`) and In-Game (`Stage`).
 // Keeps 20 Hz simulation rules and gameplay determinism 100% untouched.
 
-export type GraphicsQualityMode = 'auto' | 'high' | 'medium' | 'low'
-export type GraphicsQualityTier = 'high' | 'medium' | 'low'
+const TIERS = ['low', 'medium', 'high', 'ultra', 'cinematic'] as const
+export type GraphicsQualityTier = typeof TIERS[number]
+export type GraphicsQualityMode = 'auto' | GraphicsQualityTier
+type LightingQuality = 0 | 1 | 2 | 3 | 4
+
+/** Shared by the main menu, pause panel and GM inspector. */
+export const GRAPHICS_PRESETS = [
+  {id: 'auto', label: '自动', tip: '按设备选档，战场以 60 帧为目标自动调整'},
+  {id: 'low', label: '低', tip: '基础光照，关闭实时阴影和屏幕空间遮蔽'},
+  {id: 'medium', label: '中', tip: '降低渲染分辨率，保留实时阴影与基础动态光照'},
+  {id: 'high', label: '高', tip: '高清贴图、完整后处理与实时光影'},
+  {id: 'ultra', label: '极高', tip: '与高画质同分辨率，提高间接光、环境遮蔽和阴影精度'},
+  {id: 'cinematic', label: '电影', tip: '最高光影精度，默认渲染宽度上限 3072 像素，仅手动选择'},
+] as const satisfies readonly {id: GraphicsQualityMode, label: string, tip: string}[]
 
 export type DisplayResolutionOption = {
   readonly id: string
@@ -31,6 +43,8 @@ export type GraphicsQualityProfile = {
   readonly autoUpscaler: 'off' | 'quality' | 'balanced' | 'performance'
   // Post-processing (AO, SSR puddle reflections, 3-pass HDR bloom)
   readonly postDetail: number
+  readonly indirectQuality: LightingQuality
+  readonly aoQuality: LightingQuality
   // In-game shadows
   readonly shadows: boolean
   readonly shadowMapSize: number
@@ -61,6 +75,15 @@ export type GraphicsQualityProfile = {
 export type GraphicsSettingsState = {
   readonly mode: GraphicsQualityMode
   readonly overrides: GraphicsQualityOverrides
+  // Transient rollback state for a manual preview, never saved to disk.
+  readonly automatic?: {
+    readonly tier: GraphicsQualityTier | undefined
+    readonly reason: string
+    readonly provenRank: number
+    readonly ceiling: number
+    readonly trial: boolean
+    readonly cooldownMs: number
+  }
 }
 
 export type GraphicsChangeAction =
@@ -96,36 +119,58 @@ export type GraphicsQualitySnapshot = {
   readonly profile: GraphicsQualityProfile
 }
 
+const HIGH_PROFILE: GraphicsQualityProfile = Object.freeze({
+  tier: 'high',
+  label: '高画质',
+  dprCap: 1.75,
+  maxWidth: 2400,
+  renderScale: 1.0,
+  autoUpscaler: 'off',
+  postDetail: 1,
+  indirectQuality: 2,
+  aoQuality: 2,
+  shadows: true,
+  shadowMapSize: 2048,
+  shadowCadenceMs: 33,
+  marineLowLod: false,
+  lowVram: false,
+  livePoolPerKey: 24,
+  livePoolMax: 96,
+  weatherParticleScale: 1.0,
+  sandSteps: 8,
+  snowTracks: true,
+  vegetation: true,
+  menuMaxWidth: 1600,
+  menuDprCap: 1.35,
+  menuFxScale: 0.75,
+  menuSlabs: 9,
+  menuParticleScale: 1.0,
+  menuShadows: true,
+  menuShadowSize: 1024,
+  menuStaticShadowOnce: false,
+  menuZerglingPool: 14,
+  menuBanelingPool: 5,
+})
+
 export const QUALITY_PROFILES: Readonly<Record<GraphicsQualityTier, GraphicsQualityProfile>> = Object.freeze({
-  high: Object.freeze({
-    tier: 'high',
-    label: '高画质',
-    dprCap: 1.75,
-    maxWidth: 2400,
-    renderScale: 1.0,
-    autoUpscaler: 'off',
-    postDetail: 1,
-    shadows: true,
-    shadowMapSize: 2048,
-    shadowCadenceMs: 33,
-    marineLowLod: false,
-    lowVram: false,
-    livePoolPerKey: 24,
-    livePoolMax: 96,
-    weatherParticleScale: 1.0,
-    sandSteps: 8,
-    snowTracks: true,
-    vegetation: true,
-    menuMaxWidth: 1600,
-    menuDprCap: 1.35,
-    menuFxScale: 0.75,
-    menuSlabs: 9,
-    menuParticleScale: 1.0,
-    menuShadows: true,
-    menuShadowSize: 1024,
-    menuStaticShadowOnce: false,
-    menuZerglingPool: 14,
-    menuBanelingPool: 5,
+  high: HIGH_PROFILE,
+  ultra: Object.freeze({
+    ...HIGH_PROFILE,
+    tier: 'ultra',
+    label: '极高画质',
+    indirectQuality: 3,
+    aoQuality: 3,
+    shadowMapSize: 3072,
+  }),
+  cinematic: Object.freeze({
+    ...HIGH_PROFILE,
+    tier: 'cinematic',
+    label: '电影画质',
+    maxWidth: 3072,
+    dprCap: 2,
+    indirectQuality: 4,
+    aoQuality: 4,
+    shadowMapSize: 4096,
   }),
   medium: Object.freeze({
     tier: 'medium',
@@ -135,6 +180,8 @@ export const QUALITY_PROFILES: Readonly<Record<GraphicsQualityTier, GraphicsQual
     renderScale: 0.85,
     autoUpscaler: 'quality',
     postDetail: 1,
+    indirectQuality: 1,
+    aoQuality: 1,
     shadows: true,
     shadowMapSize: 1024,
     shadowCadenceMs: 50,
@@ -165,6 +212,8 @@ export const QUALITY_PROFILES: Readonly<Record<GraphicsQualityTier, GraphicsQual
     renderScale: 0.72,
     autoUpscaler: 'balanced',
     postDetail: 0,
+    indirectQuality: 0,
+    aoQuality: 0,
     shadows: false,
     shadowMapSize: 512,
     shadowCadenceMs: 100,
@@ -198,7 +247,10 @@ const WEAK_GPU_RE = /swiftshader|llvmpipe|software|warp|microsoft basic|intel.*(
 // Mid-tier GPUs: Intel Iris Xe / Arc A3xx, AMD 660M/680M/740M/760M/780M, GTX 1050/1650, RX 460/550/560/6400
 const MID_GPU_RE = /iris\s*xe|arc\s*a3\d\d|radeon.*(660m|680m|740m|760m|780m)|gtx\s*105\d|gtx\s*165\d|rx\s*(460|550|560|6400)/i
 
-const TIER_RANK: Readonly<Record<GraphicsQualityTier, number>> = {low: 0, medium: 1, high: 2}
+// Upper tiers start at high. Only a sustained battlefield sample can promote
+// an automatic preset to ultra. Cinematic always requires explicit selection.
+const FAST_GPU_RE = /\bm\d+\s*(?:pro|max|ultra)\b|\brtx\s*(?:30[789]|[45]0[6789])\d\b|\brx\s*(?:6[89]|[79][789])\d\d\b/i
+const TIER_RANK: Readonly<Record<GraphicsQualityTier, number>> = {low: 0, medium: 1, high: 2, ultra: 3, cinematic: 4}
 
 function readBootGuardPending(): boolean {
   try {
@@ -225,7 +277,7 @@ function isConfigAboveTier(
   detectedTier: GraphicsQualityTier,
 ): boolean {
   if (mode !== 'auto' && TIER_RANK[mode] > TIER_RANK[detectedTier]) return true
-  if (detectedTier === 'high') return false
+  if (TIER_RANK[detectedTier] >= TIER_RANK.high) return false
   const res = parseResolutionId(overrides.resolution)
   if (detectedTier === 'low') {
     if (overrides.shadows === true) return true
@@ -239,15 +291,15 @@ function isConfigAboveTier(
   return false
 }
 
-function isValidMode(v: unknown): v is GraphicsQualityMode {
-  return v === 'auto' || v === 'high' || v === 'medium' || v === 'low'
+export function isGraphicsQualityMode(v: unknown): v is GraphicsQualityMode {
+  return v === 'auto' || (typeof v === 'string' && Object.hasOwn(QUALITY_PROFILES, v))
 }
 
 function readUrlQuality(): GraphicsQualityMode | null {
   try {
     if (typeof location === 'undefined') return null
     const q = new URLSearchParams(location.search).get('quality')
-    return isValidMode(q) ? q : null
+    return isGraphicsQualityMode(q) ? q : null
   } catch {
     return null
   }
@@ -257,7 +309,7 @@ function readStoredQuality(): GraphicsQualityMode {
   try {
     if (typeof localStorage === 'undefined') return 'auto'
     const v = localStorage.getItem(STORAGE_KEY)
-    return isValidMode(v) ? v : 'auto'
+    return isGraphicsQualityMode(v) ? v : 'auto'
   } catch {
     return 'auto'
   }
@@ -375,6 +427,7 @@ function applyOverridesToProfile(base: GraphicsQualityProfile, ov: GraphicsQuali
   }
   if (ov.postDetail !== undefined) {
     next.postDetail = ov.postDetail
+    next.aoQuality = ov.postDetail === 0 ? 0 : Math.max(1, base.aoQuality)
   }
   if (ov.lowVram !== undefined) {
     next.lowVram = ov.lowVram
@@ -421,7 +474,7 @@ function extractGpuName(probe?: {renderer?: any, gl?: WebGL2RenderingContext | W
   try {
     if (isWebGPU) {
       const adapter = renderer.backend?.adapter
-      const info = adapter?.info
+      const info = adapter?.info ?? renderer.backend?.device?.adapterInfo
       const parts = [info?.vendor, info?.architecture, info?.device, info?.description].filter(Boolean)
       const desc = parts.join(' ').trim()
       const isSoftware = Boolean(adapter?.isFallbackAdapter) || /swiftshader|llvmpipe|software|warp/i.test(desc)
@@ -459,7 +512,7 @@ function extractGpuName(probe?: {renderer?: any, gl?: WebGL2RenderingContext | W
   return {gpuName: '', isSoftware: false, isWebGPU: false}
 }
 
-class GraphicsQualityManager {
+export class GraphicsQualityManager {
   #mode: GraphicsQualityMode = 'auto'
   #detectedTier: GraphicsQualityTier = 'high'
   #effectiveTier: GraphicsQualityTier = 'high'
@@ -468,9 +521,12 @@ class GraphicsQualityManager {
   #isWebGPU = false
   #cores = 0
   #memGb = 0
-  #probed = false
-  #probedWithRenderer = false
-  #autoDowngraded = false
+  #probePriority = -1
+  #adaptiveTier: GraphicsQualityTier | undefined
+  #adaptiveReason = ''
+  #provenRank = 0
+  #ceiling = TIER_RANK.ultra
+  #trial = false
   #safeBootRecovered = false
   #wasBootGuardPending = false
   #bootGuardArmed = false
@@ -482,8 +538,11 @@ class GraphicsQualityManager {
   // Runtime frame-time watchdog state (active only in `auto` mode)
   #graceRemainingMs = 3800
   #cooldownRemainingMs = 0
-  #slowElapsedMs = 0
-  #emaDtMs = 16.6
+  #windowMs = 0
+  #frames = 0
+  #lateFrames = 0
+  #slowWindows = 0
+  #stableWindows = 0
 
   constructor() {
     const urlMode = readUrlQuality()
@@ -503,7 +562,7 @@ class GraphicsQualityManager {
     this.#safeBootRecovered = true
     this.#mode = 'auto'
     this.#overrides = {}
-    this.#autoDowngraded = false
+    this.#resetAdaptation()
     writeBootGuardPending(false)
     this.#persistCurrent()
     this.#syncEffective(false)
@@ -530,15 +589,17 @@ class GraphicsQualityManager {
   }
 
   detectDevice(probe?: {renderer?: any, gl?: WebGL2RenderingContext | WebGLRenderingContext | null}): GraphicsQualitySnapshot {
-    const hasExplicitProbe = Boolean(probe?.renderer || probe?.gl)
-    if (this.#probed && (!hasExplicitProbe || this.#probedWithRenderer)) {
-      return this.snapshot()
-    }
-    this.#probed = true
-    if (hasExplicitProbe) this.#probedWithRenderer = true
+    // The menu runs a WebGL2 diorama even on systems capable of WebGPU.
+    // It can refine the startup guess, but cannot lock out the battle adapter.
+    const priority = probe?.renderer ? 2 : probe?.gl ? 1 : 0
+    if (priority <= this.#probePriority) return this.snapshot()
+    this.#probePriority = priority
 
     const {gpuName, isSoftware, isWebGPU} = extractGpuName(probe)
-    if (gpuName) this.#gpuName = gpuName
+    // AdapterInfo may report just "apple" or no model, while the startup
+    // WebGL probe may already have identified the same hardware by name.
+    const previousName = this.#gpuName
+    if (gpuName && (gpuName !== 'WebGPU Hardware' || !previousName)) this.#gpuName = gpuName
     if (probe?.renderer) this.#isWebGPU = isWebGPU
     const cores = typeof navigator !== 'undefined' ? Number((navigator as any).hardwareConcurrency) || 0 : 0
     const memGb = typeof navigator !== 'undefined' ? Number((navigator as any).deviceMemory) || 0 : 0
@@ -556,23 +617,33 @@ class GraphicsQualityManager {
     } else if (gpuName && WEAK_GPU_RE.test(gpuName)) {
       tier = 'low'
       reason = '入门核显/老旧显卡'
+    } else if ((memGb > 0 && memGb <= 4) || (cores > 0 && cores <= 2)) {
+      tier = 'low'
+      reason = memGb > 0 && memGb <= 4 ? `${memGb}GB 低内存` : `${cores} 核低配 CPU`
     } else if (gpuName && MID_GPU_RE.test(gpuName)) {
       tier = 'medium'
       reason = '中端核显/入门独显'
     } else if (rendererKnownWebGlOnly) {
       tier = 'medium'
       reason = 'WebGL2 回退后端'
-    } else if ((memGb > 0 && memGb <= 4) || (cores > 0 && cores <= 2)) {
-      tier = 'low'
-      reason = memGb > 0 && memGb <= 4 ? `${memGb}GB 低内存` : `${cores} 核低配 CPU`
-    } else if ((memGb > 0 && memGb <= 8) || (cores > 0 && cores <= 4)) {
+    } else if (cores > 0 && cores <= 4) {
       tier = 'medium'
-      reason = memGb > 0 && memGb <= 8 ? `${memGb}GB 内存` : `${cores} 核 CPU`
+      reason = `${cores} 核 CPU`
+    } else if (isWebGPU && (FAST_GPU_RE.test(this.#gpuName) ||
+               (/apple/i.test(gpuName) && (FAST_GPU_RE.test(previousName) || cores >= 10)))) {
+      tier = 'ultra'
+      reason = '高性能 WebGPU'
+    } else if (memGb > 0 && (memGb < 8 || (memGb === 8 && !isWebGPU))) {
+      // The deviceMemory API can saturate at 8 GB even on a 48 GB Mac.
+      // Do not cap a known WebGPU adapter solely because it reports 8.
+      tier = 'medium'
+      reason = '设备内存较小或后端受限'
     }
 
     const prevTier = this.#effectiveTier
     this.#detectedTier = tier
     this.#reason = reason
+    if (this.#adaptiveTier && TIER_RANK[this.#adaptiveTier] > TIER_RANK[tier]) this.#resetAdaptation()
     this.#checkSafeBootRecovery(false)
     this.#syncEffective(false)
     this.#rebuildProfile()
@@ -600,12 +671,12 @@ class GraphicsQualityManager {
       mode: this.#mode,
       detectedTier: this.#detectedTier,
       effectiveTier: this.#effectiveTier,
-      reason: this.#reason,
+      reason: this.#adaptiveReason || this.#reason,
       gpuName: this.#gpuName,
       isWebGPU: this.#isWebGPU,
       cores: this.#cores,
       memGb: this.#memGb,
-      autoDowngraded: this.#autoDowngraded,
+      autoDowngraded: this.#adaptiveTier !== undefined && TIER_RANK[this.#effectiveTier] < TIER_RANK[this.#detectedTier],
       safeBootRecovered: this.#safeBootRecovered,
       overrides: Object.freeze({...this.#overrides}),
       hasOverrides,
@@ -617,14 +688,31 @@ class GraphicsQualityManager {
     return {
       mode: this.#mode,
       overrides: {...this.#overrides},
+      automatic: this.#mode === 'auto' ? {
+        tier: this.#adaptiveTier,
+        reason: this.#adaptiveReason,
+        provenRank: this.#provenRank,
+        ceiling: this.#ceiling,
+        trial: this.#trial,
+        cooldownMs: this.#cooldownRemainingMs,
+      } : undefined,
     }
   }
 
   restoreState(state: GraphicsSettingsState, persist = true): GraphicsQualitySnapshot {
-    this.#mode = isValidMode(state.mode) ? state.mode : 'auto'
+    this.#mode = isGraphicsQualityMode(state.mode) ? state.mode : 'auto'
     this.#overrides = {...state.overrides}
-    this.#autoDowngraded = false
-    this.#resetWatchdog()
+    this.#resetAdaptation()
+    const auto = state.automatic
+    if (auto && this.#mode === 'auto' &&
+        (!auto.tier || TIER_RANK[auto.tier] <= TIER_RANK[this.#detectedTier])) {
+      this.#adaptiveTier = auto.tier
+      this.#adaptiveReason = auto.reason
+      this.#provenRank = auto.provenRank
+      this.#ceiling = auto.ceiling
+      this.#trial = auto.trial
+      this.#cooldownRemainingMs = auto.cooldownMs
+    }
     if (persist) this.#persistCurrent()
     this.#syncEffective(false)
     this.#rebuildProfile()
@@ -667,13 +755,12 @@ class GraphicsQualityManager {
   }
 
   setMode(nextMode: GraphicsQualityMode, persist = true): GraphicsQualitySnapshot {
-    if (!isValidMode(nextMode)) return this.snapshot()
+    if (!isGraphicsQualityMode(nextMode)) return this.snapshot()
     const hadOverrides = Object.keys(this.#overrides).length > 0
-    const changed = nextMode !== this.#mode || this.#autoDowngraded || hadOverrides
+    const changed = nextMode !== this.#mode || this.#adaptiveTier !== undefined || hadOverrides
     this.#mode = nextMode
-    this.#autoDowngraded = false
     this.#overrides = {}
-    this.#resetWatchdog()
+    this.#resetAdaptation()
     if (persist) {
       try {
         if (typeof localStorage !== 'undefined') {
@@ -702,6 +789,7 @@ class GraphicsQualityManager {
     if (value === undefined) delete next[key]
     else next[key] = value
     this.#overrides = next
+    this.#resetWatchdog()
     this.#rebuildProfile()
     if (persist) {
       try {
@@ -718,10 +806,9 @@ class GraphicsQualityManager {
   }
 
   clearOverrides(persist = true): GraphicsQualitySnapshot {
-    if (Object.keys(this.#overrides).length === 0 && !this.#autoDowngraded) return this.snapshot()
+    if (Object.keys(this.#overrides).length === 0 && !this.#adaptiveTier) return this.snapshot()
     this.#overrides = {}
-    this.#autoDowngraded = false
-    this.#resetWatchdog()
+    this.#resetAdaptation()
     if (persist) {
       try {
         if (typeof localStorage !== 'undefined') localStorage.removeItem(OVERRIDES_STORAGE_KEY)
@@ -741,43 +828,69 @@ class GraphicsQualityManager {
   }
 
   /**
-   * Feed per-frame wall delta (ms) during active rendering.
-   * Only in `auto` mode: if sustained frame time stays above 38.5 ms (<26 FPS) for 4.0s
-   * after startup grace, automatically steps down one tier with a 15s cooldown.
+   * Use one-second presentation windows around a 60 Hz target. A cold shader
+   * or an isolated long frame can spoil one window, never trigger a downgrade.
+   * Menus retain overload protection, but never qualify a battlefield upgrade.
    */
-  recordFrame(dtMs: number, active = true): boolean {
-    if (!active || this.#mode !== 'auto' || this.#effectiveTier === 'low') return false
-    if (!Number.isFinite(dtMs) || dtMs <= 2 || dtMs > 250) return false
-
+  recordFrame(dtMs: number, active = true, battlefield = true): boolean {
+    if (!active || this.#mode !== 'auto' || (typeof document !== 'undefined' && document.hidden)) return false
+    if (!Number.isFinite(dtMs) || dtMs <= 2) return false
+    // A very long compile can only spend a quarter of one window. Keeping
+    // this bounded sample also lets a genuinely overloaded 3 FPS device recover.
+    dtMs = Math.min(dtMs, 250)
     if (this.#graceRemainingMs > 0) {
-      this.#graceRemainingMs = Math.max(0, this.#graceRemainingMs - dtMs)
+      this.#graceRemainingMs -= dtMs
       return false
     }
     if (this.#cooldownRemainingMs > 0) {
-      this.#cooldownRemainingMs = Math.max(0, this.#cooldownRemainingMs - dtMs)
+      this.#cooldownRemainingMs -= dtMs
       return false
     }
 
-    this.#emaDtMs = this.#emaDtMs * 0.94 + dtMs * 0.06
-    // Threshold: 38.5 ms (~26 FPS); hysteresis recovery below 32 ms (~31 FPS)
-    if (this.#emaDtMs > 38.5) {
-      this.#slowElapsedMs += dtMs
-      if (this.#slowElapsedMs >= 4000) {
-        const nextTier: GraphicsQualityTier = this.#effectiveTier === 'high' ? 'medium' : 'low'
-        this.#effectiveTier = nextTier
-        this.#autoDowngraded = true
-        this.#reason = '帧率偏低已自动降档'
-        this.#slowElapsedMs = 0
-        this.#emaDtMs = 16.6
-        this.#cooldownRemainingMs = 15000
-        this.#rebuildProfile()
-        this.#emit()
-        return true
+    this.#windowMs += dtMs
+    this.#frames++
+    if (dtMs > 23) this.#lateFrames++
+    if (this.#windowMs < 1000) return false
+    const average = this.#windowMs / this.#frames
+    const late = this.#lateFrames / this.#frames
+    this.#windowMs = this.#frames = this.#lateFrames = 0
+    const rank = TIER_RANK[this.#effectiveTier]
+    this.#slowWindows = average > 18.5 || late > .15 ? this.#slowWindows + 1 : 0
+    this.#stableWindows = battlefield && average <= 17.35 && late <= .035 ? this.#stableWindows + 1 : 0
+
+    if (rank > 0 && this.#slowWindows >= 4) {
+      // An unsuccessful trial is not an invitation to oscillate forever.
+      // A tier sustained in a real battle can be restored after heavy combat.
+      if (battlefield) {
+        const limit = this.#trial ? rank - 1 : Math.max(rank - 1, this.#provenRank)
+        this.#ceiling = Math.min(this.#ceiling, limit)
       }
-    } else if (this.#emaDtMs < 32) {
-      this.#slowElapsedMs = Math.max(0, this.#slowElapsedMs - dtMs * 1.5)
+      this.#changeAutomaticTier(TIERS[rank - 1], false)
+      return true
+    }
+    if (this.#stableWindows >= 6) {
+      this.#provenRank = Math.max(this.#provenRank, rank)
+      this.#trial = false
+    }
+    if (this.#stableWindows >= 10 && rank < Math.min(this.#ceiling, TIER_RANK[this.#detectedTier])) {
+      this.#changeAutomaticTier(TIERS[rank + 1], true)
+      return true
     }
     return false
+  }
+
+  #initialTier(): GraphicsQualityTier {
+    return this.#detectedTier === 'ultra' ? 'high' : this.#detectedTier
+  }
+
+  #changeAutomaticTier(tier: GraphicsQualityTier, upwards: boolean): void {
+    this.#adaptiveTier = this.#effectiveTier = tier
+    this.#adaptiveReason = upwards ? '帧率稳定已升档' : '持续掉帧已降档'
+    this.#trial = upwards
+    this.#resetWatchdog(upwards ? 2500 : 0)
+    this.#cooldownRemainingMs = upwards ? 0 : 15000
+    this.#rebuildProfile()
+    this.#emit()
   }
 
   subscribe(listener: (snap: GraphicsQualitySnapshot) => void): () => void {
@@ -787,9 +900,18 @@ class GraphicsQualityManager {
 
   #resetWatchdog(graceMs = 3800): void {
     this.#graceRemainingMs = graceMs
+    this.#windowMs = this.#frames = this.#lateFrames = 0
+    this.#slowWindows = this.#stableWindows = 0
+  }
+
+  #resetAdaptation(): void {
+    this.#adaptiveTier = undefined
+    this.#adaptiveReason = ''
+    this.#provenRank = 0
+    this.#ceiling = TIER_RANK.ultra
+    this.#trial = false
     this.#cooldownRemainingMs = 0
-    this.#slowElapsedMs = 0
-    this.#emaDtMs = 16.6
+    this.#resetWatchdog()
   }
 
   #rebuildProfile(): void {
@@ -798,7 +920,7 @@ class GraphicsQualityManager {
 
   #syncEffective(emit = true): void {
     const target: GraphicsQualityTier = this.#mode === 'auto'
-      ? (this.#autoDowngraded ? this.#effectiveTier : this.#detectedTier)
+      ? (this.#adaptiveTier ?? this.#initialTier())
       : this.#mode
     if (target !== this.#effectiveTier) {
       this.#effectiveTier = target
@@ -849,7 +971,7 @@ export function evaluateGraphicsChangeRisk(
     if (action.mode === 'auto') return safe
     if (TIER_RANK[action.mode] <= TIER_RANK[tier]) return safe
     const targetLabel = QUALITY_PROFILES[action.mode].label
-    const highRisk = tier === 'low' && action.mode === 'high'
+    const highRisk = TIER_RANK[action.mode] - TIER_RANK[tier] >= 2
     return {
       risky: true,
       severity: highRisk ? 'high' : 'warn',
@@ -866,7 +988,7 @@ export function evaluateGraphicsChangeRisk(
     const parsed = parseResolutionId(action.value)
     if (!parsed) return safe
     const limitW = QUALITY_PROFILES[tier].maxWidth
-    if (tier === 'high' || parsed.width <= limitW) return safe
+    if (TIER_RANK[tier] >= TIER_RANK.high || parsed.width <= limitW) return safe
     const highRisk = tier === 'low' && parsed.width >= 1920
     return {
       risky: true,

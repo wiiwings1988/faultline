@@ -6,20 +6,16 @@ const travelBasis=t=>.78*t+.22/.9*(1-Math.cos(.9*t))+.13/2.1*(Math.cos(.8)-Math.
 export const windMedia=Object.freeze({rain:{gain:.42,drag:7.5,lift:.015},snow:{gain:1.15,drag:1.6,lift:.14},dust:{gain:1.35,drag:1.35,lift:.18},sand:{gain:.7,drag:4,lift:.05}})
 export class WindField {
   events=[]
-  #travelTime=null
+  #travelTime=0
+  #lastBasis=0
   #travel=0
-  #strengthChanged=false
   constructor(settings={}){this.strength=.75;this.direction=-18;this.configure(settings)}
   configure(settings={}){
     const s=settings.windStrength??settings.strength,d=settings.windDirection??settings.direction
-    if(Number.isFinite(s)){
-      const next=clamp(s,0,3)
-      if(this.#travelTime!==null&&Math.abs(next-this.strength)>1e-6)this.#strengthChanged=true
-      this.strength=next
-    }
+    if(Number.isFinite(s))this.strength=clamp(s,0,3)
     if(Number.isFinite(d))this.direction=d
   }
-  reset(){this.events=[];this.#travelTime=null;this.#travel=0;this.#strengthChanged=false}
+  reset(){this.events=[];this.#travelTime=0;this.#lastBasis=0;this.#travel=0}
   add(event){
     const n=(key,fallback)=>Number.isFinite(event[key])?event[key]:fallback
     const item={x:n('x',0),z:n('z',event.y??0),start:n('start',0),radius:clamp(n('radius',240),25,500),strength:clamp(n('strength',4),0,8),life:clamp(n('life',4),.3,8),speed:clamp(n('speed',520),40,900),width:clamp(n('width',40),8,100)}
@@ -76,23 +72,15 @@ export class WindField {
     const strength=this.strength,sway=(5*Math.sin(.11*time)+2*Math.sin(.027*time))*strength,a=(this.direction+sway)*Math.PI/180,x=Math.cos(a),z=Math.sin(a)
     const q=p??[0,0],phase=q[0]*x+q[1]*z,baseGust=Math.max(.05,.78+.22*Math.sin(.9*time-phase*.006)+.13*Math.sin(2.1*time+.8-phase*.02))*strength
     const local=p?this.local(time,p):{x:0,z:0},vx=x*baseGust+local.x,vz=z*baseGust+local.z,total=Math.hypot(vx,vz)
-    let travel
-    if(this.#travelTime===null||time<this.#travelTime){
+    // Exhaust and debris sample their birth times after the global wind.
+    // Those lookups must never rebase sand and ripple travel at a new
+    // strength. Only reset() starts a new timeline.
+    if(time>this.#travelTime){
+      const basis=travelBasis(time)
+      this.#travel+=strength*(basis-this.#lastBasis)*70
       this.#travelTime=time
-      this.#travel=strength*travelBasis(time)*70
-      this.#strengthChanged=false
-      travel=this.#travel
-    }else if(!this.#strengthChanged){
-      this.#travelTime=time
-      this.#travel=strength*travelBasis(time)*70
-      travel=this.#travel
-    }else{
-      if(time>this.#travelTime){
-        this.#travel+=strength*(travelBasis(time)-travelBasis(this.#travelTime))*70
-        this.#travelTime=time
-      }
-      travel=this.#travel
+      this.#lastBasis=basis
     }
-    return {x:total>.00001?vx/total:x,z:total>.00001?vz/total:z,strength,gust:Math.min(4.5,total),travel,baseGust,localX:local.x,localZ:local.z}
+    return {x:total>.00001?vx/total:x,z:total>.00001?vz/total:z,strength,gust:Math.min(4.5,total),travel:this.#travel,baseGust,localX:local.x,localZ:local.z}
   }
 }

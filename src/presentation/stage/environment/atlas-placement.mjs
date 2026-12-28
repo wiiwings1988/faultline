@@ -71,12 +71,13 @@ function drape(part,region){
   part.userData.dispose=()=>{for(const geo of owned)geo.dispose()}
 }
 
-function smallSites(root,assets,{map,layout,region,size},palette,random){
+async function smallSites(root,assets,{map,layout,region,size},palette,random,yieldFrame,shouldYield){
   const keep=[...layout.ores,...layout.homes,...layout.bays,...(region?.vents??[])]
   const {width,height}=size
   const stride=Math.max(132,Math.ceil(Math.sqrt(width*height/1550)))
   const pick=sampler(palette,random)
   for(let z=0;z<height;z+=stride)for(let x=0;x<width;x+=stride){
+    if(x===0&&shouldYield?.())await yieldFrame()
     const u=x+stride*(.14+.72*random()),v=z+stride*(.14+.72*random())
     if(u<36||v<36||u>width-36||v>height-36)continue
     if(keep.some(p=>(u-p.x)**2+(v-p.y)**2<110**2))continue
@@ -104,7 +105,7 @@ function smallSites(root,assets,{map,layout,region,size},palette,random){
   }
 }
 
-function shoreSites(root,assets,context,style,rand){
+async function shoreSites(root,assets,context,style,rand,yieldFrame,shouldYield){
   const {map,region,size}=context
   if((!region&&map!=='coastal')||!shorePalette[style])return
   const field=survey(context)
@@ -113,6 +114,7 @@ function shoreSites(root,assets,context,style,rand){
   const rim=Array.from({length:12},(_,i)=>[46*Math.sin(i*Math.PI/6),46*Math.cos(i*Math.PI/6)])
   const step=Math.max(195,Math.floor(Math.sqrt(size.width*size.height/1800)))
   for(let z=80;z<size.height-80;z+=step)for(let x=80;x<size.width-80;x+=step){
+    if(x===80&&shouldYield?.())await yieldFrame()
     const u=x+rand()*45,v=z+rand()*45,p=field(u,v)
     if(p.walk||p.flooded===false||p.bed>p.water-4||p.bed<p.water-80)continue
     if(!offsets.some(([a,b])=>field(u+a*154,v+b*154).walk))continue
@@ -127,7 +129,7 @@ function shoreSites(root,assets,context,style,rand){
   }
 }
 
-export function populateAtlas(root,assets,style,context,sites){
+export async function populateAtlas(root,assets,style,context,sites,yieldFrame,shouldYield){
   const biome=BIOMES[style]
   const random=seeded([...style].reduce((n,c)=>Math.imul(n^c.charCodeAt(0),16777619),17233))
   // Reserve one already-blocked site for the signature prop. Never invent
@@ -141,6 +143,7 @@ export function populateAtlas(root,assets,style,context,sites){
   const ruins=ruinPalette[style]??[]
   const pick=sampler([...biome.major,...ruins],random,feature&&biome.feature)
   for(const spot of sites){
+    if(shouldYield?.())await yieldFrame()
     // The narrow quay was surveyed only for the bespoke rooted cliff.
     // A circular obstruction is required for free-standing models.
     if(spot.quay)continue
@@ -161,7 +164,7 @@ export function populateAtlas(root,assets,style,context,sites){
     prop.userData.feature=id===biome.feature
     root.add(prop)
   }
-  smallSites(root,assets,context,biome.minor,random)
-  shoreSites(root,assets,context,style,random)
-  populateMargins(root,assets,style,context)
+  await smallSites(root,assets,context,biome.minor,random,yieldFrame,shouldYield)
+  await shoreSites(root,assets,context,style,random,yieldFrame,shouldYield)
+  await populateMargins(root,assets,style,context,yieldFrame,shouldYield)
 }

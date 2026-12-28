@@ -28,6 +28,7 @@ import {
   vertexColor,
 } from 'three/tsl'
 import {attachBattleWeatherCoat} from '../weather-coat.mjs'
+import {closeUnsharedBitmap} from '../../sc2/shared-textures.ts'
 import {setTslMeta, suitReliefFactor} from '../tsl-node-material.mjs'
 
 // Each indexed batch is local to one joint. Share a single rigidly skinned
@@ -221,6 +222,6 @@ export class MarineAsset {
     this.palettes.clear()
     this.geometry.dispose()
     this.glass?.dispose()
-    for (const t of new Set(Object.values(this.maps))) {t.dispose(); t.image.close?.()}
+    for (const t of new Set(Object.values(this.maps))) {t.dispose(); closeUnsharedBitmap(t.source?.data ?? t.image)}
   }
 }

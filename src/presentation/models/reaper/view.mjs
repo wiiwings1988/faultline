@@ -234,6 +234,10 @@ export class ReaperView {
     out.y+=.13
     return this.local.localToWorld(out)
   }
+  thrustLight(out){
+    const air=this.flight??this.vault
+    return air?air.rig.thrustLight(out):this.thrusters?.thrustLight(out)??0
+  }
   muzzleWorld(){
     if(this.flight)return this.flight.muzzle(this.flight.shotAir)
     if(this.vault)return this.vault.muzzle(false)

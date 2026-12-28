@@ -20,6 +20,7 @@ import {
 import {prepareDeathSurface} from '../firebat/death-surface.mjs'
 import {attachBattleWeatherCoat} from '../weather-coat.mjs'
 import {setTslMeta, suitReliefFactor} from '../tsl-node-material.mjs'
+import {closeUnsharedBitmap} from '../../sc2/shared-textures.ts'
 import {optimizedClip, polishedNames} from './optimized.mjs'
 import {makeGlide} from './glide.mjs'
 import {ThrusterKit} from './thrusters.mjs'
@@ -172,6 +173,6 @@ export class ReaperAsset {
     this.thrusters.dispose()
     this.geometry.dispose()
     for (const paint of this.paint) paint.dispose()
-    for (const t of new Set(Object.values(this.maps))) {t.dispose(); t.image?.close?.()}
+    for (const t of new Set(Object.values(this.maps))) {t.dispose(); closeUnsharedBitmap(t.source?.data ?? t.image)}
   }
 }

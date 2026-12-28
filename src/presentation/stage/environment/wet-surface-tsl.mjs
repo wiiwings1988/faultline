@@ -115,7 +115,7 @@ export function createWetSurfaceSamplingTsl(u, {storm = false} = {}) {
     const out = float(0.0).toVar()
     If(u.standingWater.greaterThan(0.012), () => {
       if (!storm && u.bayDepth) {
-        const hasPits = textureSize(u.bayDepth).x.greaterThan(1)
+        const hasPits = vec2(textureSize(u.bayDepth)).x.greaterThan(1.0)
         If(hasPits, () => {
           const rain = u.standingWater
           const dry = float(1.0).sub(rain)

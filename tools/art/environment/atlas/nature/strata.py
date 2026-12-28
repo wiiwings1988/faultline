@@ -1,4 +1,4 @@
-"""D08-D13 and D17-D21. Faceted strata, blind holes, fissures and thin overlays."""
+"""D08-D13 and D17-D21. Weathered beds, blind holes, fissures and thin overlays."""
 from kit import C,V,O,X,Y,Z,PI,TAU,cos,sin,unit,lerp,ray,R,pick,np
 
 BASALT=C('62636a')
@@ -19,14 +19,25 @@ def perimeter(n,irregular=.19):
     return np.array([ray(TAU*(i+R(-.22,.22))/n)*R(1-irregular,1+irregular) for i in range(n)])
 
 def facet(g,p,base,profile,color,m='rock',*,lean=O,slope=O,noise=.085,detail=True,ice=False):
-    # Two vertices straddle each corner to give chamfers their own normals.
+    # Wear follows the two faces of a corner. Keep the sheltered breaks in
+    # schist narrow and let surf roll the exposed shoulders farther back.
+    mineral=m in ('rock','shale','reef','cinder') and g.key[:3] not in ('D18','D19')
     if detail:
-        base=np.array([lerp(pt,base[(i+s)%len(base)],.086) for i,pt in enumerate(base) for s in (-1,1)])
+        chamfer={'rock':.22,'shale':.127,'reef':.295,'cinder':.17}.get(m,.086)
+        run=np.sin(base[:,0]*.067+base[:,2]*.119+p[0]*.14-p[2]*.073)
+        radius=chamfer*(1+.26*run) if mineral else np.full(len(base),.086)
+        base=np.array([lerp(pt,base[(i+s)%len(base)],radius[i]) for i,pt in enumerate(base) for s in (-1,1)])
     n=len(base)
     h=sum(abs(b[0]-a[0]) for a,b in zip(profile,profile[1:]))
     length=np.linalg.norm(np.roll(base,1,axis=0)-base,axis=1).sum()
     cross=np.array([R(-1,1) for _ in base])
     palette=np.array([R(.77,1.1) for _ in base])[:,None]
+    if mineral:
+        # Adjacent bevels share the same erosion rather than changing value
+        # at each triangle. Retain a few dark crevices between loaded beds.
+        cross=.56*cross+.22*(np.roll(cross,1)+np.roll(cross,-1))
+        palette=.48*palette+.26*(np.roll(palette,1,axis=0)+np.roll(palette,-1,axis=0))
+        bedding=np.sin(.103*(base[:,0]+p[0])-.081*(base[:,2]+p[2])+cross)
     rings=[]
     shades=[]
     seams=[]
@@ -34,13 +45,23 @@ def facet(g,p,base,profile,color,m='rock',*,lean=O,slope=O,noise=.085,detail=Tru
         rough=R(.36,1.)
         line=p+(r+noise*.51*np.sin(cross[:,None]*3+i))*base+Y*y+lean*(y/max(h,.001))
         line[:,1]+=h*noise*rough*cross+(base@slope)*r
+        if mineral and i:
+            t=np.clip(y/max(h,.001),0.,1.)
+            line[:,1]+=min(h*.055,2.2)*t*bedding
+            line-=base*(r*.065*t*np.maximum(bedding,0.)**3)[:,None]
         rings.append(line)
         level=max(.45,min(1.23,.79+.35*y/max(h,.01)))*R(.91,1.07)
         if ice:level=.63+.60*max(0,y/max(h,.01))
         shades.append(palette*color*level)
         seams.append(y/max(38.,h*.48))
     g.patch(rings,shades,m,(max(1,round(length/59)),seams),True)
-    g.cap(rings[-1],(WHITE if ice else color*1.18),m,bump=Y*h*noise*.34)
+    if mineral:
+        shoulder=shades[-1]*.80+color*.225
+        cap=np.vstack((shoulder,color*1.15))
+        offset=np.mean(rings[-1],axis=0)-rings[-1][0]
+        g.cap(rings[-1],cap,m,bump=offset*.095+Y*min(2.7,h*noise*.49))
+    else:
+        g.cap(rings[-1],WHITE if ice else color*1.18,m,bump=Y*h*noise*.34)
     g.cap(rings[0],color*.58,m,reverse=True)
     return np.asarray(rings)
 
@@ -62,8 +83,8 @@ def talus(g,center,radius,count,size,color=SLATE,m='rock',aspect=1.,angle=None):
 
 def outcrop(g,k):
     if k==1:
-        rock(g,O,(37,72,32),C('827d70'),'rock',[(0,.91),(.18,1),(.27,.94),(.66,.91),(.93,.81),(1,.65)],
-             lean=V(-8,0,-2),tilt=V(.21,0,.034))
+        rock(g,O,(37,72,32),C('827d70'),'rock',[(0,.91),(.23,1),(.38,.87),(.65,.91),(.86,.78),(1,.51)],
+             lean=V(-8,0,-2),tilt=V(.21,0,.034),chop=.145)
         rock(g,V(-25,0,13),(11,39,19),SLATE*.93,'rock',lean=V(-7),n=6)
         # Offset inclusion follows the same bedding direction on two faces.
         rock(g,V(21,0,17),(13,26,12),C('a59076'),'shale',lean=-5*X,tilt=V(.25))
@@ -71,8 +92,8 @@ def outcrop(g,k):
     if k==2:
         for side,ht in [(-1,99),(1,73)]:
             rock(g,V(side*18,0,side*5),(26,ht,24),SLATE*R(.92,1.1),'rock',
-                 [(0,.92),(.22,1),(.47,.82),(.84,.63),(.99,.51)],tilt=V(side*.26,0,.12),
-                 lean=V(side*10,0,-7),n=7)
+                 [(0,.92),(.22,1),(.47,.82),(.79,.70),(.99,.45+.08*side)],tilt=V(side*.23,0,.12),
+                 lean=V(side*9,0,-7),n=7,noise=.061)
             rock(g,V(side*32,0,-12),(17,ht*.45,18),BASALT,'shale',lean=V(side*6))
             for front in (-1,1):
                 rock(g,V(side*6,0,front*22),(8,ht*.31,12),SLATE*.95,'rock',lean=V(side*4))
@@ -81,14 +102,16 @@ def outcrop(g,k):
         for i in range(16):
             a=i*2.399
             r=8+8*(i**.5)
-            rock(g,ray(a)*r,(R(12,21),R(18,33)*(1.26-.041*i),R(12,20)),SLATE*R(.83,1.15),
-                 'rock',a=a,tilt=V(.12,0,-.12))
+            p=ray(a)*r
+            rock(g,p,(R(12,21),R(18,33)*(1.26-.041*i),R(12,20)),SLATE*R(.83,1.15),
+                 'rock',a=.31+.27*sin(a),tilt=V(.12,0,-.12),lean=V(-3,0,2))
         talus(g,O,61,14,4)
     if k==4:
         for i in range(18):
             p=ray(i*2.4)*np.sqrt(i)*14*V(1,0,.68)
             size=R(5,12)*(1.11-.018*i)
-            rock(g,p,(size*1.23,size*R(.64,1.42),size*.93),SLATE*R(.68,1.21),a=i*.71,n=7)
+            rock(g,p,(size*1.23,size*R(.64,1.42),size*.93),SLATE*R(.68,1.21),a=i*.71,n=7,
+                 profile=PLATE if i%3==1 else BLOCK,tilt=ray(i*.71)*.17)
             talus(g,p,size*1.55,3,size*.37)
     # Lichen hugs the ground rather than replacing the moving cast shadow.
     for i in range(7):
@@ -98,24 +121,24 @@ def schist(g,k):
     if k==1:
         # Thin broken foliation, almost parallel, opening towards the front.
         for i in range(8):
-            z=i*6-20
+            z=i*6-20+1.35*sin(i*1.83)
             rock(g,V(R(-8,8),0,z),(R(24,45),7+2*(7-i),R(8,14)),SLATE*R(.83,1.13),
-                 'shale',PLATE,a=.14+i*.026,tilt=V(.08,0,-.37),lean=-Z*1.7,noise=.038)
+                 'shale',PLATE,a=.14+i*.026,tilt=V(.08,0,-.31),lean=-Z*1.7,noise=.049)
         talus(g,O,50,13,4,SLATE,'shale',.61)
     elif k==2:
         for i in range(29):
             p=ray(i*2.38)*8*np.sqrt(i)
             y=max(0,17-np.linalg.norm(p)*.66)
             w=R(7,18)
-            rock(g,p+Y*y,(w,w*.69,w*.54),SLATE*R(.71,1.21),'shale',PLATE,a=R(0,PI),
-                 tilt=ray(i)*.24,noise=.093,n=6)
+            rock(g,p+Y*y,(w,w*(.57+.13*cos(i)),w*.54),SLATE*R(.71,1.21),'shale',PLATE,a=R(0,PI),
+                 tilt=ray(i)*.24,noise=.075,n=6)
         talus(g,O,49,41,6,SLATE,'rock')
     else:
         for i in range(7):
             size=R(21,44)*(1-i*.052)
             p=V(i*8-27,-size*.54,R(-15,15))
             rock(g,p,(size*.43,size,size*.81),SLATE*R(.76,1.12),'shale',PLATE,
-                 a=.12,lean=V(7,0,-14),tilt=V(.31,0,.26),n=6)
+                 a=.12+.11*sin(i),lean=V(7,0,-14),tilt=V(.31,0,.26),n=6)
         talus(g,O,43,19,6,CLAY,'soil',.7)
 
 def spires(g,k):
@@ -143,6 +166,16 @@ def crater(g,p,rad,profile,col,m='cinder',n=25,twist=0.,variation=.11):
     """Outer shoulder, broken scarp, undercut, then a closed recessed floor."""
     base=perimeter(n,variation)
     marks=np.array([R(-1,1) for _ in base])
+    # Preserve the floor and soften the exposed bank. Impact fans have a
+    # breached side, collapsed basins retain blocks, whirlpools spiral in.
+    if g.key.startswith('D17-'):
+        azimuth=np.arctan2(-base[:,2],base[:,0])
+        if g.key=='D17-01':
+            marks=.51*marks-2.45*np.maximum(0,np.cos(azimuth+.82))**12
+        elif g.key=='D17-02':
+            marks=.63*marks+.74*np.sin(azimuth*4.+.9)
+        else:
+            marks=.46*marks+.52*np.sin(azimuth*3.)
     rings=[]
     colors=[]
     for i,(r,h,tint) in enumerate(profile):
@@ -201,13 +234,17 @@ def reef(g,k):
                 lean=X*h*.28,n=8,tilt=V(.17,0,.16))
         a=rows[1].copy()
         a[:,1]=2.
-        band=np.array([a-V(0,2.25),a+Y*.21,lerp(a,rows[2],.15)+Y*.38])
+        # Salt deposits break at the waterline. The upper limit follows
+        # the local overhang rather than a constant painted stripe.
+        lick=np.sin(a[:,0]*.32+a[:,2]*.122)[:,None]
+        band=np.array([a-V(0,2.25),a+Y*(.21+.39*lick),lerp(a,rows[2],.15)+Y*(.56+.46*lick)])
         band=p+(band-p)*1.041
         g.patch(band,[SHORE*.56,C('617c58'),C('b4a575')],'reef',(3,[0,.21,.49]),True)
         for i in range(5):
-            pos=rows[2,i*2]
-            g.pod(pos,(1.78,1.31,1.78),MILK*.89,'rock',6,4)
-            g.pod(pos+V(1,1),(.94,.76,.9),MILK,'rock',5,4)
+            pos=lerp(rows[2,i*2],rows[2,i*2+1],.32)
+            size=.86+.22*cos(i*2.21+p[0])
+            g.pod(pos,(1.78*size,1.31*size,1.78*size),MILK*.82,'rock',6,4)
+            g.pod(pos+V(.36,.86*size),(.94*size,.76,.9*size),MILK,'rock',5,4)
     talus(g,O,44,13,5,SHORE,'reef',.72)
 
 def frost(g,k):
@@ -223,10 +260,12 @@ def frost(g,k):
         row=rock(g,p,size,ICE*R(.85,1.09),'ice',PLATE if k!=3 else BLADE,
                  lean=ray(i*2.4+.63)*size[1]*.26,tilt=ray(.2+i)*.19,
                  n=6,detail=True,ice=True,noise=.045)
-        start=row[-1].mean(axis=0)+Y*.5
+        # Fracture at a different point on each floe, keep the glassy
+        # edges and vary the width of the white stress lines.
+        start=lerp(row[-1].mean(axis=0),row[-1,(i*5)%12],.19)+Y*.5
         for j in range(1,11,4):
-            mid=lerp(start,row[-1,j],.6)+Y*.45
-            g.sweep([start,mid,row[-1,j]],[.27,.54,.22],WHITE,'ice',4)
+            mid=lerp(start,row[-1,j],.59)+Y*.45+ray(j+i)*(.058*size[0])
+            g.sweep([start,mid,row[-1,j]],[.28,.57 if k==1 else .42,.11],WHITE,'ice',4)
         if k==1:
             for j in (1,2,6,8):
                 pt=row[-1,j]
@@ -292,8 +331,9 @@ def fissure(g,coords,w,color,m='soil',core=None,level=.31):
         z=level+.035*sin(i)
         width=w*(.18+.81*sin(i*PI/(len(coords)-1)))*R(.74,1.19)
         p=p+Y*z
-        stations.append([p+side*width*2,p+side*width+Y*.61,p+side*.58*width,p-side*.61*width,
-                         p-side*width+Y*.49,p-side*width*2])
+        lip=sin(.24*p[0]-.17*p[2])*.19
+        stations.append([p+side*width*2,p+side*width+Y*(.61+lip),p+side*(.49+lip)*width,
+                         p-side*(.55-lip)*width,p-side*width+Y*(.49-lip),p-side*width*2])
     stations=np.array(stations)
     shades=np.array([color*.69,color*1.43,color*.21,color*.23,color*1.13,color*.71])
     g.patch(stations,np.broadcast_to(shades,stations.shape),m,reverse=True)
@@ -304,8 +344,9 @@ def cracks(g,k):
     if k==1:
         pts=[ray(i*2.4)*9.25*np.sqrt(i) for i in range(31)]
         for p,section in voronoi(pts,np.array([ray(i*TAU/16)*50 for i in range(16)])):
-            base=section*.899
-            facet(g,p,base,[(-.5,.86),(.23,1),(1.1,.96),(1.5,.78)],CLAY*R(.83,1.11),'soil',noise=.076,detail=False)
+            base=section*(.899+.035*cos(p[2]*.21))
+            facet(g,p,base,[(-.5,.86),(.23,1),(1.1,.96),(1.5,.78)],CLAY*R(.83,1.11),'soil',
+                  slope=ray(.23*p[0])*.039,noise=.076,detail=False)
         talus(g,O,51,15,1.86,CLAY,'soil')
         return
     base=SLATE if k==2 else ICE
@@ -332,7 +373,9 @@ def repair(g,k):
         pts=[V(R(-31,31),0,R(-24,24)) for i in range(15)]
         bounds=np.array([V(-42,0,-27),V(-42,0,27),V(42,0,27),V(42,0,-27)])
         for p,section in voronoi(pts,bounds):
-            facet(g,p,section*.925,[(-1,.91),(.71,1),(R(1.55,2.41),.96)],SLATE*R(.8,1.19),
+            # An off-centre impact opens the joints toward one end.
+            bruising=np.exp(-((p[0]-15)**2+(p[2]+7)**2)/330)
+            facet(g,p,section*(.955-.12*bruising),[(-1,.91),(.71,1),(R(1.55,2.41),.96-.08*bruising)],SLATE*R(.8,1.19),
                   'shale',slope=ray(R(0,TAU))*.09,noise=.018)
         talus(g,O,39,21,3,SLATE,'shale',.84)
     if k==2:
@@ -342,7 +385,11 @@ def repair(g,k):
             for row in range(3):
                 z=(row-1)*14
                 pts=np.array([V(-13,0,-6.6),V(-13,0,6.6),V(13,0,6.6),V(13,0,-6.6)])
-                facet(g,V(14*s,0,z),pts,[(.37,.94),(1.77,1),(2.17,.95)],IRON*R(.89,1.16),'iron',noise=.009)
+                plate=IRON*R(.89,1.16)
+                # The replacement plate is cleaner, with a narrower lip.
+                new=s>0 and row==1
+                facet(g,V(14*s,0,z),pts,[(.37,.94),(1.77,1),(2.17,.97 if new else .92)],
+                      plate*1.18 if new else plate*V(.94,.91,.86),'iron',noise=.009)
                 for x in (-9,9):
                     p=V(14*s+x,2.08,z-3)
                     g.sweep([p,p+Y*.42],[.97,.82],C('a99877'),'iron',6)
@@ -356,9 +403,10 @@ def repair(g,k):
             w=R(2.53,14)
             rock(g,p,(w*1.3,R(.32,1.23),w),BASALT*R(.57,1.28),'cinder',PLATE,n=7,detail=False)
         for j in range(11):
-            p=V(j*7-36,1.21,10)
+            p=V(j*7-36,1.21,10+.61*sin(j*.79))
             if j%3!=1:
-                rock(g,p,(R(2,5),.44,R(.92,2.11)),C('bf9960'),'soil',PLATE,n=6,detail=False)
+                rock(g,p,(R(2,5),.44,R(.92,2.11)),C('bf9960')*(.88+.12*cos(j)),'soil',PLATE,
+                     n=6,detail=False,a=.13*sin(j))
         fissure(g,[V(x,1.17,R(-5,4)) for x in range(-44,43,6)],.95,SLATE,'soil')
         talus(g,O,42,54,1.79,SLATE,'soil',.67)
 
@@ -376,7 +424,8 @@ def cave(g,k):
                           (-27 if k==2 else -6,.53,.14 if k==2 else .45)]:
         arr=[]
         for a,_,b in rim:
-            q=center+X*a*w*span+up*(-b*w*span*.83)+axis*depth
+            wear=sin(3.71*a+2.4*b)*min(1.,max(0.,(depth+28)/30))
+            q=center+X*a*w*span+up*(-b*w*span*.83)+axis*(depth+wear*(2.9 if k==2 else 1.6))
             q[1]=max(q[1],-2.2)
             arr.append(q)
         rings.append(np.asarray(arr))
@@ -401,7 +450,7 @@ def scar(g,k):
     if k==1:
         for row in range(5):
             for col in range(3):
-                p=V((col-1)*30,0,-25+row*12)
+                p=V((col-1)*30+3*sin(row+col),0,-25+row*12+2*cos(col+row))
                 rock(g,p,(R(18,24),48-row*9+R(-2,2),R(13,17)),SLATE*R(.8,1.11),'shale',
                      PLATE,a=R(-.09,.09),tilt=V(-.069,0,-.14),n=7,noise=.029)
     elif k==2:
@@ -409,14 +458,16 @@ def scar(g,k):
             rock(g,V(j*21-33,0,-23),(17,R(27,59),18),SLATE,'shale',lean=V(-5,0,-4))
         for i in range(15):
             w=R(6,16)
-            rock(g,V(R(-41,41),0,R(-11,37)),(w,R(9,28),w*.73),SLATE*R(.74,1.12),'rock',
-                 tilt=ray(i*2.4)*.29,n=6)
+            pos=V(R(-41,41),0,R(-11,37))
+            fall=(pos[2]+11)/48
+            rock(g,pos,(w,R(9,28)*(1-.38*fall),w*.73),SLATE*R(.74,1.12),'rock',
+                 tilt=ray(i*2.4)*.29,a=.36*sin(i),n=6)
         talus(g,Z*29,34,24,4,SLATE,'rock')
     else:
         rock(g,V(0,0,-24),(41,16,13),BASALT,'rock',PLATE)
         for sign in (-1,1):
             for j in range(4):
-                p=V(sign*(25+j*4),0,j*13-32)
+                p=V(sign*(25+j*4+2*sin(1.82*j)),0,j*13-32)
                 rock(g,p,(21,R(33,57)-j*4,17),SLATE*R(.77,1.11),'rock',PLATE,
                      tilt=V(sign*.43,0,-.26),lean=X*sign*7)
         for i in range(6):

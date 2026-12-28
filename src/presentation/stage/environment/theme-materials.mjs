@@ -208,6 +208,11 @@ function themedMaterial(base, style, flat, footprint) {
           colour.assign(mix(colour, ledge, slope.mul(smoothstep(-36.0, -20.0, world.y))))
         })
       }
+      if (cfg.stormMode) {
+        const hard = road.mul(.36).add(style === 'tree' ? .17 : .31)
+        const retention = hard.mul(smoothstep(.76,.97,facet.y))
+        return max(pool.mul(.93), film.mul(retention)).mul(finishWeight)
+      }
     },
   })
 }
@@ -244,24 +249,38 @@ export class ThemeMaterials {
     this.industrialRock=build(ground.rockMaterial,true)
     this.variants.set('road',build(this.original,false))
   }
-  set(style, textures, source = null, footprint) {
-    const ground=this.surface.ground
-    if(ground?.uniforms?.industrialStrength){
-      if(style==='road')this.prepareIndustrial(footprint)
-      ground.setIndustrial(style==='road')
-    }
+  // Build the exact target materials without swapping a live mesh. A second
+  // palette uses the same atlas nodes and must keep the first one's selector
+  // and contact uniforms untouched until the switch commits.
+  prepare(style, textures, footprint) {
     if (isAtlasStyle(style)) {
+      if (!textures?.color || !textures.normal || !textures.mask) throw Error('缺少地表材质图集')
       this.atlas ??= new AtlasMaterials(this.surface, this.meshes, this.original)
-      this.atlas.set(style, textures, source)
-      return
+      if (!this.atlas.active) {
+        const u = this.atlas.uniforms
+        u.atlasColor.value = textures.color
+        u.atlasNormal.value = textures.normal
+        u.atlasMask.value = textures.mask
+      }
+      return this.atlas.applied
     }
-    this.atlas?.bind(false)
-    let material = this.original
+    if (style === 'road' && this.surface.ground?.uniforms?.industrialStrength) this.prepareIndustrial(footprint)
     if (style === 'tree' || style === 'road') {
       if (!this.variants.has(style)) this.variants.set(style, themedMaterial(this.original, style, this.flat, footprint))
-      material = this.variants.get(style)
     }
-    for (const mesh of this.meshes) mesh.material = material
+    return {soil: this.variants.get(style) ?? this.original, rock: style === 'road' ? this.industrialRock : null}
+  }
+  set(style, textures, source = null, footprint) {
+    const target = this.prepare(style, textures, footprint)
+    if (isAtlasStyle(style)) {
+      this.atlas.set(style, textures, source)
+    } else {
+      this.atlas?.bind(false)
+      for (const mesh of this.meshes) mesh.material = target.soil
+    }
+    const ground = this.surface.ground
+    if (ground?.uniforms?.industrialStrength) ground.setIndustrial(style === 'road')
+    return target
   }
   dispose() {
     this.set(null)

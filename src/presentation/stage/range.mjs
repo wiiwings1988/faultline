@@ -21,7 +21,7 @@ import {
   vec4,
   vertexColor,
 } from 'three/tsl'
-import {W,H,rocks,coastalWalkable,mapLayout,mapSize,stormRegion,hasRelief} from '../../domain/shared.ts'
+import {W,H,rocks,coastalWalkable,mapLayout,stormRegion,hasRelief} from '../../domain/shared.ts'
 
 // The printed coordinate sheet, boundary walls and barriers share world units.
 const grid=64, major=4*grid
@@ -197,33 +197,75 @@ function plinthMesh(width,height,step,topAt,baseY=-156) {
   return mesh
 }
 
-function surveyRange(region) {
-  const {width,height}=mapSize(region.layout.id),step=16,pad=256
+// Fill the same indexed PlaneGeometry lattice row by row. A full Storm
+// survey has 297,025 vertices. Avoid large temporary arrays and let a live
+// switch pause between rows, before allocating a material or GPU resources.
+function* surveyRange(region) {
+  const {width,height}=region.size,step=16,pad=256
   const totalW=width+2*pad,totalH=height+2*pad
-  const nx=totalW/step,nz=totalH/step
-  const root=new T.Group(),material=surveyMaterial(width,height,pad)
+  const nx=totalW/step,nz=totalH/step,stride=nx+1,count=stride*(nz+1)
   const low=new T.Color(0xb8c3c2),high=new T.Color(0xe1e4e6),ramp=new T.Color(0xe3bd76)
   const blocked=new T.Color(0x697987),water=new T.Color(0x397d99)
   const waterLevel=region.fieldAt(0,0).water
   const sampleClamped=(wx,wz)=>region.fieldAt(Math.max(0,Math.min(width,wx)),Math.max(0,Math.min(height,wz)))
-  root.name='storm.survey'
   // PlaneGeometry splits each cell along the same NE–SW diagonal used by
   // the elevation query. Keep the bed below the water for an exact shore,
   // and extend a 256-unit horizontal border shelf so elevated south cliffs never expose a vertical wall.
-  const ground=new T.PlaneGeometry(totalW,totalH,nx,nz)
-  const p=ground.attributes.position,colors=new Float32Array(p.count*3)
+  const positions=new Float32Array(count*3),colors=new Float32Array(count*3)
+  const normals=new Float32Array(count*3),texcoords=new Float32Array(count*2)
+  const indices=count>65535?new Uint32Array(nx*nz*6):new Uint16Array(nx*nz*6)
   let hasWater=false
-  for(let i=0;i<p.count;i++) {
-    const wx=i%(nx+1)*step-pad,wz=Math.floor(i/(nx+1))*step-pad
-    const inside=wx>=0&&wx<=width&&wz>=0&&wz<=height
-    const v=sampleClamped(wx,wz)
-    p.setZ(i,v.bed)
-    if(v.flooded||v.bed<=waterLevel+.5)hasWater=true
-    const shade=!inside?(!v.walk?blocked:v.bed>44?high:low):!v.walk?blocked:v.ramp?ramp:v.bed>44?high:low
-    shade.toArray(colors,3*i)
+  for(let z=0;z<=nz;z++){
+    const wz=z*step-pad
+    for(let x=0;x<=nx;x++){
+      const i=z*stride+x,wx=x*step-pad
+      const v=sampleClamped(wx,wz)
+      positions[3*i]=x*step-totalW/2
+      positions[3*i+1]=-(z*step-totalH/2)
+      positions[3*i+2]=v.bed
+      texcoords[2*i]=x/nx
+      texcoords[2*i+1]=1-z/nz
+      if(v.flooded||v.bed<=waterLevel+.5)hasWater=true
+      const inside=wx>=0&&wx<=width&&wz>=0&&wz<=height
+      const shade=!v.walk?blocked:inside&&v.ramp?ramp:v.bed>44?high:low
+      shade.toArray(colors,3*i)
+    }
+    yield
   }
+  // On a regular grid the two face cross products reduce to signed
+  // height differences times the cell pitch. Accumulate in triangle
+  // order and round on every Float32 write as computeVertexNormals does.
+  function add(i,x,y){
+    normals[3*i]+=x
+    normals[3*i+1]+=y
+    normals[3*i+2]+=step*step
+  }
+  let k=0
+  for(let z=0;z<nz;z++){
+    for(let x=0;x<nx;x++){
+      const a=z*stride+x,b=a+stride,c=b+1,d=a+1
+      indices[k++]=a;indices[k++]=b;indices[k++]=d
+      indices[k++]=b;indices[k++]=c;indices[k++]=d
+      const ha=positions[3*a+2],hb=positions[3*b+2],hc=positions[3*c+2],hd=positions[3*d+2]
+      const ax=step*(ha-hd),ay=step*(hb-ha),cx=step*(hb-hc),cy=step*(hc-hd)
+      add(a,ax,ay);add(b,ax,ay);add(d,ax,ay)
+      add(b,cx,cy);add(c,cx,cy);add(d,cx,cy)
+    }
+    yield
+  }
+  const normal=new T.Vector3()
+  for(let z=0;z<=nz;z++){
+    for(let i=3*z*stride,end=i+3*stride;i<end;i+=3)normal.fromArray(normals,i).normalize().toArray(normals,i)
+    yield
+  }
+  const root=new T.Group(),material=surveyMaterial(width,height,pad)
+  root.name='storm.survey'
+  const ground=new T.BufferGeometry()
+  ground.setIndex(new T.BufferAttribute(indices,1))
+  ground.setAttribute('position',new T.BufferAttribute(positions,3))
+  ground.setAttribute('normal',new T.BufferAttribute(normals,3))
+  ground.setAttribute('uv',new T.BufferAttribute(texcoords,2))
   ground.setAttribute('color',new T.BufferAttribute(colors,3))
-  ground.computeVertexNormals()
   const groundMesh=new T.Mesh(ground,material)
   groundMesh.rotation.x=-Math.PI/2
   groundMesh.position.set(width/2,0,height/2)
@@ -247,6 +289,19 @@ function surveyRange(region) {
   plinth.position.set(-pad,0,-pad)
   root.add(plinth)
   return root
+}
+
+function releaseRange(root){
+  root.removeFromParent()
+  const resources=new Set()
+  root.traverse(node=>{
+    if(node.isInstancedMesh)resources.add(node)
+    if(node.geometry)resources.add(node.geometry)
+    if(node.material)resources.add(node.material)
+    if(node.material?.map)resources.add(node.material.map)
+  })
+  for(const resource of resources)resource.dispose()
+  root.clear()
 }
 
 export class Range {
@@ -275,6 +330,67 @@ export class Range {
     this.showReliefBlocks=next
     if(this.stormBlocks)this.stormBlocks.visible=next
   }
+  #surveyBlocks(root,region){
+    if(!region.layout.rocks.length)return null
+    const blocks=new T.Group()
+    blocks.visible=this.showReliefBlocks
+    root.add(blocks)
+    this.blocks(blocks,region.layout.rocks,false,region.heightAt)
+    return blocks
+  }
+  #installSurvey(region,root,blocks){
+    if(this.storm)releaseRange(this.storm)
+    this.region=region
+    this.storm=root
+    this.stormBlocks=blocks
+    if(blocks)blocks.visible=this.showReliefBlocks
+    this.root.add(root)
+    this.surveyWarmed=false
+  }
+  async prepareSurvey(region,{shouldYield,yieldFrame,compile,uploadTexture},current){
+    const fresh=this.region!==region
+    if(!fresh&&this.surveyWarmed)return current()
+    let root,blocks
+    try{
+      await yieldFrame()
+      if(!current())return false
+      if(fresh){
+        const rows=surveyRange(region)
+        let row=rows.next()
+        while(!row.done){
+          if(shouldYield()){
+            await yieldFrame()
+            if(!current())return false
+          }
+          row=rows.next()
+        }
+        root=row.value
+        blocks=this.#surveyBlocks(root,region)
+      }else root=this.storm
+      // Warm the actual meshes, including an earlier hidden survey built
+      // during map acceptance. The terrain remains visible throughout.
+      await yieldFrame()
+      if(!current())return false
+      const bed=root.children[0]
+      if(!bed.geometry.boundingSphere)bed.geometry.computeBoundingSphere()
+      uploadTexture(bed.material.map)
+      await yieldFrame()
+      if(!current())return false
+      await compile(root)
+      if(!current())return false
+      await yieldFrame()
+      if(!current())return false
+      if(fresh)this.#installSurvey(region,root,blocks)
+      this.surveyWarmed=true
+      return true
+    }finally{
+      if(fresh&&root&&this.storm!==root)releaseRange(root)
+    }
+  }
+  dispose(){
+    releaseRange(this.root)
+    this.region=this.storm=this.stormBlocks=null
+  }
   setMap(map='training'){
     if(map==='training'&&this.root.visible)this.ensureTraining()
     if(map==='coastal'&&this.root.visible&&!this.coastal){
@@ -292,25 +408,10 @@ export class Range {
     }
     const region=hasRelief(map)?stormRegion(map):undefined
     if(region && this.root.visible && this.region!==region) {
-      if(this.storm){
-        this.storm.removeFromParent()
-        const materials=new Set()
-        this.storm.traverse(n=>{
-          n.geometry?.dispose()
-          if(n.material)materials.add(n.material)
-        })
-        for(const m of materials){m.map?.dispose();m.dispose()}
-      }
-      this.region=region
-      this.storm=surveyRange(region)
-      this.stormBlocks=null
-      if(region.layout.rocks.length){
-        this.stormBlocks=new T.Group()
-        this.stormBlocks.visible=this.showReliefBlocks
-        this.blocks(this.stormBlocks,region.layout.rocks,false,region.heightAt)
-        this.storm.add(this.stormBlocks)
-      }
-      this.root.add(this.storm)
+      const rows=surveyRange(region)
+      let row=rows.next()
+      while(!row.done)row=rows.next()
+      this.#installSurvey(region,row.value,this.#surveyBlocks(row.value,region))
     }
     this.training.visible=map==='training'
     if(this.coastal)this.coastal.visible=map==='coastal'

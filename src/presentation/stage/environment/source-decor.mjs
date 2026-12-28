@@ -1,3 +1,4 @@
+import {SourceRims} from './source-rims.mjs'
 import * as T from 'three'
 import {AmbientLayer} from './decoration-motion.mjs'
 import {surfaceIds} from './atlas-materials.mjs'
@@ -12,6 +13,25 @@ const groundDetail=/^D(06|07|09|13|14|17|18|37|46|50)-|^D22-03$/
 const grass=new Set(['G04-01','G18-01'])
 const stone=new Set(['G05-01','G05-02','G17-01','G23-01'])
 const bits=surfaceIds.map(id=>grass.has(id)?1:stone.has(id)?2:0)
+const scatter=/^D(0[67]-0[123]|08-0[34]|09-02|14-04|15-03|16-0[13])$/
+
+// Repeated grass tufts, fallen bones and loose stones have no prescribed
+// facing. Use the same local transform for their mesh, contact and sockets.
+// Reject angles that would require shrinking or displacing the piece.
+function scatterAngle(item,size,k,width,depth,swap){
+  const {id,x,z}=item
+  const base=swap?Math.PI/2:0
+  if(!scatter.test(id))return base
+  const hash=Math.imul(x,73856093)^Math.imul(z,19349663)
+  const facing=base+(hash<0?Math.PI:0)
+  const phase=((hash>>>7)&65535)/65535-.5
+  for(const turn of [2.7,.9,.3]){
+    const yaw=facing+phase*turn
+    const c=Math.abs(Math.cos(yaw)),s=Math.abs(Math.sin(yaw))
+    if(k*(c*size.x+s*size.z)<=width&&k*(c*size.z+s*size.x)<=depth)return yaw
+  }
+  return facing
+}
 
 // Free-positioned industrial sprites sometimes describe tightly packed
 // rows on a single ledge. Respect both neighbours without coalescing anchors.
@@ -61,11 +81,14 @@ function fit(item,assets,region,scaleLimit=Infinity){
   const desert=region.art?.era===5
   const vertical=stump?23:aquatic?24:id==='D15-03'?45:id==='D15-01'?22:
     desert&&id==='D05-01'?44:desert&&id.startsWith('D35-')?25:
-    id==='D31-01'?121:low?18:site.ramp?20:site.walk?(plant?80:44):148
+    id==='D31-01'?121:id==='D14-01'?21:low?18:site.ramp?20:site.walk?(plant?80:44):148
   const k=Math.min(scaleLimit,span*width/Math.max(1,swap?size.z:size.x),
     span*depth/Math.max(1,swap?size.x:size.z),vertical/Math.max(1,size.y))
   const height=size.y*k
-  const yaw=swap?Math.PI/2:0
+  // Fallen trophies need not all face the camera. Keep the longest
+  // projected dimension within their original footprint.
+  const yaw=id==='D14-01'&&!swap ? .38*Math.sin(x*.031+z*.095) :
+    scatterAngle(item,size,k,span*width,span*depth,swap)
   const bench=fitBench(item,region,size,k,yaw,scaleLimit*Math.hypot(size.x,size.z)/2)
   if(bench)return bench
   const wall=fitWall(item,assets,region)
@@ -182,6 +205,7 @@ export class SourceDecor {
     }
     layout.stats.props=this.items.length
     this.cover=coverMask(layout)
+    this.rims=new SourceRims(root,layout,region,assets.uniforms,this.items)
   }
   locations(plants){
     if(this.index&&this.indexPlants===plants)return this.index
@@ -215,6 +239,7 @@ export class SourceDecor {
   }
   update(time,camera,plants,creep=null){
     const {x,y,w,h}=camera.bounds()
+    this.rims.update({x,y,w,h},camera.factor)
     for(const block of this.blocks.values()){
       const {left,top,pad}=block
       if(camera.factor<.35||left+sector<x-240-pad||left>x+w+240+pad||top+sector<y-240-pad||top>y+h+465+pad){
@@ -259,6 +284,7 @@ export class SourceDecor {
   buildPrewarmGroup(){
     const group=new T.Group()
     const seen=new Set()
+    for(const mesh of this.rims.cache.values())if(mesh){group.add(mesh.clone());break}
     for(const item of this.items){
       if(seen.has(item.id))continue
       seen.add(item.id)
@@ -266,6 +292,6 @@ export class SourceDecor {
     }
     return group
   }
-  reset(){for(const block of this.blocks.values())this.drop(block);this.mountedOrder.length=0}
-  dispose(){this.reset();this.blocks.clear();this.items.length=0}
+  reset(){this.rims.reset();for(const block of this.blocks.values())this.drop(block);this.mountedOrder.length=0}
+  dispose(){this.reset();this.rims.dispose();this.blocks.clear();this.items.length=0}
 }

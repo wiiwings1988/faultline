@@ -8,6 +8,7 @@
     "node": ">=24"
   },
   "scripts": {
+    "scan:lights": "node tools/light-scan/scan.mjs",
     "build": "node build.mjs",
     "server": "node --experimental-strip-types server/index.ts",
     "server:ws-only": "SERVE_STATIC=0 node --experimental-strip-types server/index.ts",

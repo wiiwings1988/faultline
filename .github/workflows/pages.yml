@@ -27,15 +27,17 @@ jobs:
           cache: npm
       - run: npm ci
       - run: FAULTLINE_WEB_BINARY=1 npm run build
+      - run: npm run build:campaign
       - name: Assemble static site
         run: |
           mkdir -p _site
           cp out/Faultline-Training-01.html _site/index.html
           cp out/Faultline-Training-01.html _site/Faultline-Training-01.html
           cp -R out/runtime _site/runtime
+          cp -R out/campaign-dlc _site/campaign-dlc
           touch _site/.nojekyll
           printf '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=./"><script>location.replace("./"+location.search+location.hash)</script>\n' > _site/StarCraft3.html
-          du -sh _site _site/runtime
+          du -sh _site _site/runtime _site/campaign-dlc
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
