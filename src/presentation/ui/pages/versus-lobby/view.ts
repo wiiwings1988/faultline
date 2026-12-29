@@ -19,7 +19,7 @@ export function renderVersusLobbyView(ctx:UIPageContext):string {
   return `${renderTopBar(ctx)}
     <main class="vs-hall shell-stage-versus">
       <div class="vs-shadow"></div>
-      <section class="versus-hero-viewport" aria-label="阵营整备场景，拖动可旋转单位">
+      <section class="versus-hero-viewport" aria-label="阵营整备场景，拖动可旋转查看">
         <div class="vs-identity" aria-live="polite" aria-atomic="true"><h2></h2></div>
         <div class="vs-stage-note" role="status">正在载入整备场景…</div>
         <nav class="vs-race-switch" aria-label="切换出战阵营">

@@ -2,12 +2,12 @@
 import * as T from 'three'
 import {createArmory} from './raynor.mjs'
 import {hydralisk} from './hydralisk.mjs'
-import {zealot} from './zealot.mjs'
+import {createArtanisRoom} from './artanis.mjs'
 
 export const factions={
   terran:  {unit:'吉姆·雷诺',createRoom:createArmory},
   zerg:    {unit:'刺蛇',height:23.9,yaw:.58,create:hydralisk},
-  protoss: {unit:'狂热者',height:23.2,yaw:-.39,create:zealot},
+  protoss: {unit:'阿塔尼斯',createRoom:createArtanisRoom},
 }
 
 export function createUnit(library,race,computeLiveSkinnedBounds,mixers){
