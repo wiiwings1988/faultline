@@ -115,8 +115,9 @@ function currentMap(organic){
   return texture(values,1,256)
 }
 
-function hive(root,kits){
-  const maps=kits ? kits.base('zerg') : createBaseTextures(true),flow=currentMap(true)
+function hive(root){
+  // The archived incubation floor no longer needs a texture kit at lobby load.
+  const maps=createBaseTextures(true),flow=currentMap(true)
   const wet={...maps,metalness:0,roughness:.43,clearcoat:.78,clearcoatRoughness:.145,
     clearcoatNormalMap:maps.normalMap,clearcoatNormalScale:new T.Vector2(.33,.33)}
   const bed=layer(root,'creep',{
@@ -356,7 +357,7 @@ function temple(root,kits){
 export function createBases(scene,race,kits){
   const root=new T.Group()
   root.name=race+' command floor'
-  const update=race==='zerg'?hive(root,kits):race==='protoss'?temple(root,kits):()=>{}
+  const update=race==='zerg'?hive(root):race==='protoss'?temple(root,kits):()=>{}
   scene.add(root)
   update(0,1)
   return {root,update}

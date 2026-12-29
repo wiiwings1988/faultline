@@ -5,7 +5,9 @@ import {parseSc2Gltf} from '../../sc2/shared-textures.ts'
 import {loadTextureKits} from './deck-textures.mjs'
 import {loadBayOptics} from './bay-optics.mjs'
 import terran from '../../../../assets/ui/versus/05/terran.webp'
-import zerg from '../../../../assets/ui/versus/05/zerg.webp'
+import zerg from '../../../../assets/ui/versus/05/kerrigan-sky-05.webp'
+import carapaceUrl from '../../../../assets/ui/versus/05/kerrigan-chitin-05.webp'
+import faceUrl from '../../../../assets/ui/versus/05/kerrigan-face-05.webp'
 import protoss from '../../../../assets/ui/versus/05/aiur-01.webp'
 import aiurRibbon from '../../../../assets/placeholder-sc2/lobby/aiur-streamer.webp'
 
@@ -83,7 +85,7 @@ export class RoomResources {
 
   async load(loader) {
     const images = new T.TextureLoader()
-    const walls = Promise.all(Object.entries({terran,zerg,protoss,aiurRibbon}).map(async ([id,url]) => {
+    const walls = Promise.all(Object.entries({terran,zerg,protoss,chitin:carapaceUrl,portrait:faceUrl,aiurRibbon}).map(async ([id,url]) => {
       const tex = await images.loadAsync(url)
       tex.colorSpace = T.SRGBColorSpace
       if (this.disposed) tex.dispose()
@@ -98,16 +100,18 @@ export class RoomResources {
       }
       return textures
     })
-    const [files,human,hydra,artanis,ruins,kits,finish] = await Promise.all([
-      walls, this.loadModel(loader,'sm_raynormarine'), this.loadModel(loader,'smx1_hydralisk'),
+    const [files,human,queen,artanis,ruins,kits,finish,brood] = await Promise.all([
+      walls, this.loadModel(loader,'sm_raynormarine'), this.loadModel(loader,'smx1_kerrigan'),
       this.loadModel(loader,'smx2_artanis'), this.loadModel(loader,'aiur_ruins'),
       loadTextureKits(), coating,
+      Promise.all(['zergling','hydralisk','mutalisk'].map(async id=>[id,await this.loadModel(loader,id)])),
     ])
     this.textureKits = kits
-    const {aiurRibbon:ribbon,...art}=Object.fromEntries(files)
+    const {chitin,portrait,aiurRibbon:ribbon,...art}=Object.fromEntries(files)
+    const swarm={...Object.fromEntries(brood),chitin,portrait}
     return {
       art,
-      library:{terran:human,zerg:hydra,protoss:artanis,finish,ruins,ribbon},
+      library:{terran:human,zerg:queen,protoss:artanis,finish,swarm,ruins,ribbon},
     }
   }
 

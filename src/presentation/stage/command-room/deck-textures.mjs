@@ -4,13 +4,9 @@ import * as T from 'three'
 import apron from '../../../../assets/ui/lobby-deck/apron-map.webp'
 import apronNormal from '../../../../assets/ui/lobby-deck/apron-normalMap.webp'
 import apronRough from '../../../../assets/ui/lobby-deck/apron-roughnessMap.webp'
-import zerg from '../../../../assets/ui/lobby-deck/zerg-map.webp'
-import zergNormal from '../../../../assets/ui/lobby-deck/zerg-normalMap.webp'
-import zergRough from '../../../../assets/ui/lobby-deck/zerg-roughnessMap.webp'
 
 const sources = {
   apron: {map: apron, normalMap: apronNormal, roughnessMap: apronRough},
-  zerg: {map: zerg, normalMap: zergNormal, roughnessMap: zergRough},
 }
 
 async function decode() {
@@ -30,16 +26,12 @@ async function decode() {
 
   // Cache only decoded images. Each visit owns its own textures and UV state.
   function maps(surface, anisotropy) {
-    const data = surface === 'zerg'
     const result = {}
     for (const [key, image] of Object.entries(images[surface])) {
       const texture = new T.Texture(image)
       texture.anisotropy = anisotropy
-      // The hive deck came from linear DataTextures, the other sheets
-      // from CanvasTextures. Never invert the normal map's Y channel.
-      texture.flipY = !data
-      if (data || surface === 'apron') texture.wrapS = texture.wrapT = T.RepeatWrapping
-      if (!data && (key === 'map' || key === 'emissiveMap')) texture.colorSpace = T.SRGBColorSpace
+      texture.wrapS = texture.wrapT = T.RepeatWrapping
+      if (key === 'map' || key === 'emissiveMap') texture.colorSpace = T.SRGBColorSpace
       texture.needsUpdate = true
       result[key] = texture
     }

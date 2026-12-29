@@ -12,7 +12,7 @@ import {createCommanders} from './wc3.mjs'
 const {lerp,clamp,smoothstep}=T.MathUtils
 
 function projection(camera) {
-  let centerX,centerY,width,height,span,aiurGate,x=0,y=0,turn=0,attention=0
+  let centerX,centerY,width,height,span,queenSpan,queenAim,aiurGate,x=0,y=0,turn=0,attention=0
   return (args,buffer,dt,t,order,changed,race)=>{
     const {room,yaw=0,pointerX=0,pointerY=0}=args
     const ratio=buffer.width/buffer.height
@@ -33,10 +33,25 @@ function projection(camera) {
     turn=lerp(changed?0:turn,clamp(yaw,-1.6,1.6),1-Math.exp(-dt*12))
     attention=lerp(attention,Math.abs(yaw)>.04 ? .86 : Math.max(0,.57-Math.abs(pointerX)*.42),glide)
     const cx=lerp(centerX,.5,order*.78),cy=lerp(centerY,.5,order*.78)
+    if(race!=='protoss')aiurGate=undefined
     if(race==='protoss'){
+      queenSpan=queenAim=undefined
       aiurGate=projectArtanis(camera,ratio,rw,rh,room.cinema,order,aiurGate,glide,turn)
+    }else if(race==='zerg'){
+      // Frame the head and palms, letting the backswept wing joints extend
+      // beyond the top. The wide H view follows the supplied landscape crop.
+      const queenHeight=room.cinema?21.3:clamp(22.35*rh/(ratio*rw),23.9,29.6)/rh
+      const aim=room.cinema?14.22:13.65
+      queenSpan=lerp(queenSpan??queenHeight,queenHeight,glide)
+      queenAim=lerp(queenAim??aim,aim,glide)
+      // Orbit the whole set. The palms, gates and wing joints share a
+      // fixed stage, with the near blades and the troop ranks at real depth.
+      const azimuth=-turn*.47, radius=68-4*order
+      camera.position.set(radius*Math.sin(azimuth)+x*.7,4.8+y*.72,radius*Math.cos(azimuth))
+      camera.lookAt(0,queenAim+1.02*order,0)
+      camera.fov=2*Math.atan(lerp(queenSpan,22,order)/136)*180/Math.PI
     }else{
-      aiurGate=undefined
+      queenSpan=queenAim=undefined
       const seated=race==='terran'
       camera.position.set(x*3.1+.5*Math.sin(t*.42),(seated?32.2:17.25)+y*1.12-order*2.8,82-10*order)
       camera.lookAt(0,(seated?15:11.15)+order*2.03,0)
@@ -93,7 +108,7 @@ function createDrawing(resources,optics,library,art,loader) {
 
     // Cross-fade two finished views. Switching never resets the room clock
     // or runs an actor reveal, and the outgoing side is a single GPU image.
-    const edge=commander||race==='protoss' ? 0 : room.cinema||room.launch?1.05:room.x+room.width+.065
+    const edge=commander||race!=='terran' ? 0 : room.cinema||room.launch?1.05:room.x+room.width+.065
     if(changed){
       const cap=dissolve.prepareCapture(size.width,size.height)
       const prevRt=renderer.getRenderTarget()

@@ -22,7 +22,7 @@ export const VERSUS_TARGETS = [
   'presentation/ui/pages/versus-lobby/index.js',
   'presentation/stage/command-room/index.js',
   'presentation/sc2/packs/model-sm_firebat.js',
-  'presentation/sc2/packs/model-smx1_hydralisk.js',
+  'presentation/sc2/packs/model-smx1_kerrigan.js',
   'presentation/sc2/packs/model-smx2_zealot.js',
 ]
 
