@@ -7,7 +7,7 @@ const {sin,cos,PI}=Math
 const palettes={
   terran:{hemisphere:0xa5bdcf,floor:0x334c68,back:0xffbd7c,rim:0x84ceff,key:0xceebff,mist:0x101b2d,glint:0xffbb84},
   zerg:{hemisphere:0xb0a1d4,floor:0x882433,back:0xff7439,rim:0xb6cbff,key:0xffdec5,mist:0x280e23,glint:0xff5425},
-  protoss:{hemisphere:0xb8dbff,floor:0x5d6f92,back:0x88dcff,rim:0xffca62,key:0xffebcd,mist:0x192b4e,glint:0x5cdbff}
+  protoss:{hemisphere:0xb0c5ef,floor:0x57474c,back:0xffcc94,rim:0x89bcff,key:0xa3bbf6,mist:0x182234,glint:0x5cafff}
 }
 
 function lights(scene){
@@ -45,32 +45,39 @@ function lights(scene){
     const pal=palettes[race]
     const bay=race==='terran'
     const hive=race==='zerg'
-    lamp.visible=bay||hive
+    rear.position.set(-28,46,-28)
     lamp.color.setHex(hive?0xe7edff:0xffebd5)
-    lamp.intensity=hive?1.73:bay?2.35:1.12
-    sky.intensity=bay?.68:hive?.54:1.04
-    rear.intensity=bay?4.9:hive?3.8:3.02
-    rim.intensity=bay?4:hive?2.47:2.16
-    key.intensity=bay?1.38:hive?1.23:1.56
-    if(hive){
+    lamp.intensity=hive?1.73:bay?2.35:2.48
+    sky.intensity=bay?.68:hive?.54:.42
+    rear.intensity=bay?4.9:hive?3.8:3.17
+    rim.intensity=bay?4:hive?2.47:1.7
+    key.intensity=bay?1.38:hive?1.23:.56
+    if(race==='protoss'){
+      // Warm opening on the right. Cool reflected sky on the braced arm.
+      rear.position.set(36,36,-22)
+      lamp.position.set(34,39,18)
+      rim.position.set(-31,37,-13)
+      key.position.set(-13,13,32)
+    }else if(hive){
       lamp.position.set(-28+sin(.46*t)*4,32,16)
       key.position.set(27,28,28)
       rim.position.set(27,22,-16)
     }else{
-      lamp.position.set((bay?-17:-22)+sin(.55*t)*3,bay?39:37,bay?31:24)
-      key.position.set(bay?24:16,bay?26:32,bay?40:48)
-      rim.position.set(24,bay?25:32,bay?-19:-22)
+      lamp.position.set(-17+sin(.55*t)*3,39,31)
+      key.position.set(24,26,40)
+      rim.position.set(24,25,-19)
     }
     scene.fog.density=bay?.0038:.0024
     sky.color.setHex(pal.hemisphere);sky.groundColor.setHex(pal.floor)
     rear.color.setHex(pal.back);rim.color.setHex(pal.rim);key.color.setHex(pal.key)
     scene.fog.color.setHex(pal.mist)
     bounce.color.setHex(pal.glint)
-    bounce.intensity=hive?62+12*sin(t*1.8):bay?26:107+23*sin(t*2.1)+2.8*cos(t*12)
+    bounce.intensity=hive?62+12*sin(t*1.8):bay?26:7+1.8*sin(t*1.47)
     if(bay)ignition.position.set(.6,26.1,2.5)
-    else ignition.position.set(3,19,7)
+    else if(hive)ignition.position.set(3,19,7)
+    else ignition.position.set(-3,15.3,9.7)
     ignition.color.setHex(pal.glint)
-    ignition.intensity=bay?16+6*order:24+125*order
+    ignition.intensity=bay?16+6*order:hive?24+125*order:.25+.09*sin(1.47*t)+.3*order
   }
 }
 
@@ -78,23 +85,18 @@ function dust(scene,makeSparkTexture,owned){
   const n=120,coords=new T.BufferAttribute(new Float32Array(n*3),3)
   const data=Array.from({length:n},()=>[(Math.random()-.5)*60,Math.random()*36,Math.random()*40-31,Math.random()*3.3+1])
   const texture=makeSparkTexture()
-  const neutral=document.createElement('canvas')
-  neutral.width=neutral.height=48
-  const c=neutral.getContext('2d'),r=c.createRadialGradient(24,24,0,24,24,24)
-  r.addColorStop(0,'white');r.addColorStop(.2,'#ffffffcb');r.addColorStop(.46,'#ffffff33');r.addColorStop(1,'#ffffff00')
-  c.fillStyle=r;c.fillRect(0,0,48,48)
-  const pearl=new T.CanvasTexture(neutral)
-  owned.add(texture);owned.add(pearl)
+  owned.add(texture)
   const geo=new T.BufferGeometry()
   geo.setAttribute('position',coords)
   const m=new T.PointsMaterial({map:texture,color:0xffad5e,size:.31,opacity:.79,transparent:true,depthWrite:false,blending:T.AdditiveBlending})
   const sparks=new T.Points(geo,m)
   sparks.frustumCulled=false;scene.add(sparks)
   return (race,t)=>{
-    m.map=race==='protoss'?pearl:texture
+    sparks.visible=race!=='protoss'
+    if(!sparks.visible)return
     m.color.setHex(palettes[race].glint)
     m.size=race==='zerg'?.54:.35
-    const speed=race==='terran'?1:race==='zerg'?.48:.23
+    const speed=race==='terran'?1:.48
     for(let i=0;i<n;i++){
       const [x,y,z,v]=data[i]
       coords.setXYZ(i,x+sin(i+t*.9)*1.6,(y+t*v*speed)%36-1,z+.73*sin(t+i))

@@ -7,14 +7,10 @@ import apronRough from '../../../../assets/ui/lobby-deck/apron-roughnessMap.webp
 import zerg from '../../../../assets/ui/lobby-deck/zerg-map.webp'
 import zergNormal from '../../../../assets/ui/lobby-deck/zerg-normalMap.webp'
 import zergRough from '../../../../assets/ui/lobby-deck/zerg-roughnessMap.webp'
-import protoss from '../../../../assets/ui/lobby-deck/protoss-map.webp'
-import protossNormal from '../../../../assets/ui/lobby-deck/protoss-normalMap.webp'
-import protossRough from '../../../../assets/ui/lobby-deck/protoss-roughnessMap.webp'
 
 const sources = {
   apron: {map: apron, normalMap: apronNormal, roughnessMap: apronRough},
   zerg: {map: zerg, normalMap: zergNormal, roughnessMap: zergRough},
-  protoss: {map: protoss, normalMap: protossNormal, roughnessMap: protossRough},
 }
 
 async function decode() {
@@ -34,12 +30,12 @@ async function decode() {
 
   // Cache only decoded images. Each visit owns its own textures and UV state.
   function maps(surface, anisotropy) {
-    const data = surface === 'zerg' || surface === 'protoss'
+    const data = surface === 'zerg'
     const result = {}
     for (const [key, image] of Object.entries(images[surface])) {
       const texture = new T.Texture(image)
       texture.anisotropy = anisotropy
-      // The two alien decks came from linear DataTextures, the other sheets
+      // The hive deck came from linear DataTextures, the other sheets
       // from CanvasTextures. Never invert the normal map's Y channel.
       texture.flipY = !data
       if (data || surface === 'apron') texture.wrapS = texture.wrapT = T.RepeatWrapping

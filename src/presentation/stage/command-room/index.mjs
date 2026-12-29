@@ -5,12 +5,13 @@ import {pumpHdTextureSwaps} from '../../sc2/shared-textures.ts'
 import {RoomResources} from './resources.mjs'
 import {RoomDissolve} from './dissolve.mjs'
 import {createRooms} from './scene.mjs'
+import {projectArtanis} from './artanis.mjs'
 import {createRoomPrewarm} from './prewarm.mjs'
 
 const {lerp,clamp,smoothstep}=T.MathUtils
 
 function projection(camera) {
-  let centerX,centerY,span,x=0,y=0,turn=0,attention=0
+  let centerX,centerY,span,aiurGate,x=0,y=0,turn=0,attention=0
   return (args,buffer,dt,t,order,changed,race)=>{
     const {room,yaw=0,pointerX=0,pointerY=0}=args
     const ratio=buffer.width/buffer.height
@@ -29,11 +30,15 @@ function projection(camera) {
     turn=lerp(changed?0:turn,clamp(yaw,-1.6,1.6),1-Math.exp(-dt*12))
     attention=lerp(attention,Math.abs(yaw)>.04 ? .86 : Math.max(0,.57-Math.abs(pointerX)*.42),glide)
     const cx=lerp(centerX,.5,order*.78),cy=lerp(centerY,.5,order*.78)
-    // Preserve the shared lens and optical centre. Only the seated Terran view is higher.
-    const seated=race==='terran'
-    camera.position.set(x*3.1+.5*Math.sin(t*.42),(seated?32.2:17.25)+y*1.12-order*2.8,82-10*order)
-    camera.lookAt(0,(seated?15:11.15)+order*2.03,0)
-    camera.fov=2*Math.atan(lerp(span,42,order)/164)*180/Math.PI
+    if(race==='protoss'){
+      aiurGate=projectArtanis(camera,ratio,rw,rh,room.cinema,order,aiurGate,glide,turn)
+    }else{
+      aiurGate=undefined
+      const seated=race==='terran'
+      camera.position.set(x*3.1+.5*Math.sin(t*.42),(seated?32.2:17.25)+y*1.12-order*2.8,82-10*order)
+      camera.lookAt(0,(seated?15:11.15)+order*2.03,0)
+      camera.fov=2*Math.atan(lerp(span,42,order)/164)*180/Math.PI
+    }
     camera.setViewOffset(buffer.width,buffer.height,(.5-cx)*buffer.width,(.5-cy)*buffer.height,buffer.width,buffer.height)
 
     return {turn,attention}
@@ -78,7 +83,7 @@ function createDrawing(resources,optics,library,art) {
 
     // Cross-fade two finished views. Switching never resets the room clock
     // or runs an actor reveal, and the outgoing side is a single GPU image.
-    const edge=room.cinema||room.launch?1.05:room.x+room.width+.065
+    const edge=race==='protoss' ? 0 : room.cinema||room.launch?1.05:room.x+room.width+.065
     if(changed){
       const cap=dissolve.prepareCapture(size.width,size.height)
       const prevRt=renderer.getRenderTarget()
