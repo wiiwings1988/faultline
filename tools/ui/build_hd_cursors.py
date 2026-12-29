@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
 """
-Build the 8x6 (512x384 @2x = 64x64 per cell) HD Retina RTS Mouse Cursor Atlas
-`assets/ui/v19/cursors-hd-atlas.png` for StarCraft: Ashen Echoes.
+Build the 8x14 (512x896 @2x = 64x64 per cell) HD Retina 7-Race RTS Mouse Cursor Atlas
+`assets/ui/v19/cursors-hd-atlas.png` for CrossCraft (feat/wc-sc-integration).
 
-Covers all 42 StarCraft II core mouse states + 6 racial hand/context variants (48 slots total):
-- Row 0: 4 Main Arrows (Lobby, Terran, Zerg, Protoss) + Context-Lobby + 3 Hover Select Brackets
-- Row 1: 5 Command Target Reticles (Allied, Neutral, Enemy, Invalid, Invalid-Void) + 3 Lobby Hands (Hyperlink, GripOpen, GripClosed)
-- Row 2: 7 Racial Hands/Grips (Terran/Zerg/Protoss Hyperlink & Grip) + Tactical I-Beam
-- Row 3: Terran 8-way Edge-Scroll Chevrons (N, NE, E, SE, S, SW, W, NW)
-- Row 4: Zerg 8-way Edge-Scroll Chevrons (N, NE, E, SE, S, SW, W, NW)
-- Row 5: Protoss 8-way Edge-Scroll Chevrons (N, NE, E, SE, S, SW, W, NW)
+Covers all 7 playable races (`terran`, `zerg`, `protoss`, `wc_human`, `wc_orc`, `wc_undead`, `wc_nightelf`)
+plus `lobby`, with bespoke Normal & Clicked primary pointers, pointing hands, open grips, clicked clenched fists,
+and 8-direction racial edge-scroll chevrons:
+- Row 0: 4 SC/Lobby Normal Arrows (Lobby, Terran, Zerg, Protoss) + Context-Lobby + 3 Hover Select Brackets
+- Row 1: 5 Command Target Reticles + 3 Lobby Hands (Hyperlink, GripOpen, GripClosed)
+- Row 2: 4 SC/Lobby Clicked Arrows (Lobby, Terran, Zerg, Protoss) + 3 SC Open Grips + Tactical I-Beam
+- Row 3: 6 Bespoke SC Racial Pointing & Clicked Clenched Hands (Terran, Zerg, Protoss)
+- Rows 4..6: Terran, Zerg, Protoss 8-way Edge-Scroll Chevrons
+- Row 7: 8 Warcraft Racial Normal & Clicked Primary Pointers (Human, Orc, Undead, Night Elf)
+- Row 8: 8 Warcraft Racial Pointing & Clicked Clenched Hands (Human, Orc, Undead, Night Elf)
+- Row 9: 4 Warcraft Racial Open Grips (Human, Orc, Undead, Night Elf)
+- Rows 10..13: Human, Orc, Undead, Night Elf 8-way Edge-Scroll Chevrons
 """
 import math
 import os
@@ -22,14 +27,45 @@ MASTERS = os.path.join(ROOT, "tools/ui/masters")
 OUT_ATLAS = os.path.join(ROOT, "assets/ui/v19/cursors-hd-atlas.png")
 
 
-def extract_quadrant_cutout(img: Image.Image, qx: int, qy: int, bg_thresh: int = 26) -> Image.Image:
+def largest_connected_component(mask: np.ndarray) -> np.ndarray:
+    """Keep only the primary connected foreground object so stray dust/glint specks cannot shift hotspots."""
+    h, w = mask.shape
+    vis = np.zeros((h, w), dtype=bool)
+    best_coords = []
+    for y in range(h):
+        for x in range(w):
+            if mask[y, x] and not vis[y, x]:
+                comp = []
+                q = deque([(y, x)])
+                vis[y, x] = True
+                while q:
+                    cy, cx = q.popleft()
+                    comp.append((cy, cx))
+                    for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                        ny, nx = cy + dy, cx + dx
+                        if 0 <= ny < h and 0 <= nx < w and mask[ny, nx] and not vis[ny, nx]:
+                            vis[ny, nx] = True
+                            q.append((ny, nx))
+                if len(comp) > len(best_coords):
+                    best_coords = comp
+    out = np.zeros((h, w), dtype=bool)
+    for cy, cx in best_coords:
+        out[cy, cx] = True
+    return out
+
+
+def extract_quadrant_cutout(img: Image.Image, qx: int, qy: int, bg_thresh: int = 24) -> tuple[Image.Image, Image.Image]:
+    """
+    Extract (rgba_cutout, solid_core_mask) from a 512x512 master quadrant:
+    - Morphological closing on bright pixels bridges all dark armor/bone/chitin joints
+      while excluding faint outer glow halos; morphological opening trims thin 2px lens-flare whiskers.
+    """
     w, h = img.size
     hw, hh = w // 2, h // 2
     sub = np.array(img.crop((qx * hw, qy * hh, (qx + 1) * hw, (qy + 1) * hh)).convert("RGBA"), dtype=np.float32)
     sh, sw = sub.shape[:2]
     max_c = sub[:, :, :3].max(axis=2)
 
-    # Exterior BFS flood-fill from all 4 border edges so dark internal crevices remain 100% opaque
     ext = np.zeros((sh, sw), dtype=bool)
     q = deque()
     for x in range(sw):
@@ -42,7 +78,6 @@ def extract_quadrant_cutout(img: Image.Image, qx: int, qy: int, bg_thresh: int =
             if not ext[y, x] and max_c[y, x] <= bg_thresh:
                 ext[y, x] = True
                 q.append((y, x))
-
     while q:
         y, x = q.popleft()
         for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
@@ -51,35 +86,59 @@ def extract_quadrant_cutout(img: Image.Image, qx: int, qy: int, bg_thresh: int =
                 ext[ny, nx] = True
                 q.append((ny, nx))
 
-    # Also trim faint outer glow halo adjacent to exterior background (max_c < 48 within 8px of ext)
+    fg = ~ext
+
+    bright_img = Image.fromarray(((fg & (max_c > 76)).astype(np.uint8) * 255), mode="L")
+    closed = bright_img.filter(ImageFilter.MaxFilter(21)).filter(ImageFilter.MinFilter(21))
+    opened = closed.filter(ImageFilter.MinFilter(7)).filter(ImageFilter.MaxFilter(7))
+    solid_raw = fg & (np.array(opened) > 127)
+    grouped = largest_connected_component(
+        np.array(Image.fromarray((solid_raw.astype(np.uint8) * 255), mode="L").filter(ImageFilter.MaxFilter(15))) > 127
+    )
+    solid_mask = solid_raw & grouped
+    if not solid_mask.any():
+        solid_mask = fg
+
     ext_img = Image.fromarray((ext.astype(np.uint8) * 255), mode="L")
     near_ext = np.array(ext_img.filter(ImageFilter.MaxFilter(9))) > 0
     alpha = np.where(ext, 0.0, 255.0)
-    fringe = (~ext) & near_ext
-    alpha = np.where(fringe, np.clip((max_c - bg_thresh) / 28.0, 0.0, 1.0) * 255.0, alpha)
+    fringe = fg & near_ext & (~solid_mask)
+    alpha = np.where(fringe, np.clip((max_c - bg_thresh) / 34.0, 0.0, 1.0) * 225.0, alpha)
+    aura_only = fg & (~solid_mask)
+    alpha = np.where(aura_only, np.minimum(alpha, np.clip((max_c - bg_thresh) / 76.0, 0.0, 0.80) * 255.0), alpha)
 
-    # Clean largest connected component(s) and un-darken semi-transparent edge RGB
+    solid_img = Image.fromarray((solid_mask.astype(np.uint8) * 255), mode="L")
+    keep_zone = np.array(solid_img.filter(ImageFilter.MaxFilter(25))) > 0
+    alpha = np.where(keep_zone, alpha, 0.0)
+
     out = np.zeros_like(sub, dtype=np.uint8)
-    scale = np.where(alpha > 8, np.minimum(1.35, 255.0 / np.maximum(alpha, 64.0)), 1.0)
+    scale = np.where(alpha > 8, np.minimum(1.32, 255.0 / np.maximum(alpha, 76.0)), 1.0)
     for c in range(3):
         out[:, :, c] = np.clip(sub[:, :, c] * scale, 0, 255).astype(np.uint8)
     out[:, :, 3] = np.clip(alpha, 0, 255).astype(np.uint8)
 
-    ys, xs = np.where(out[:, :, 3] > 20)
-    pad = 4
-    x0, x1 = max(0, xs.min() - pad), min(sw, xs.max() + pad + 1)
-    y0, y1 = max(0, ys.min() - pad), min(sh, ys.max() + pad + 1)
-    return Image.fromarray(out[y0:y1, x0:x1], mode="RGBA")
+    ys, xs = np.where(alpha > 12)
+    pad = 6
+    x0, x1 = max(0, int(xs.min()) - pad), min(sw, int(xs.max()) + pad + 1)
+    y0, y1 = max(0, int(ys.min()) - pad), min(sh, int(ys.max()) + pad + 1)
+    return (
+        Image.fromarray(out[y0:y1, x0:x1], mode="RGBA"),
+        Image.fromarray((solid_mask[y0:y1, x0:x1].astype(np.uint8) * 255), mode="L"),
+    )
 
 
-def add_outline_and_shadow(icon: Image.Image, outline_rgb=(4, 6, 8), shadow_alpha=150) -> Image.Image:
-    """Wrap a 64x64 RGBA cursor in a crisp 1px dark contrast rim + subtle drop shadow."""
-    a = icon.split()[3]
-    rim_a = a.filter(ImageFilter.MaxFilter(3))
-    shd_a = a.filter(ImageFilter.GaussianBlur(1.3))
+def add_outline_and_shadow(
+    icon: Image.Image,
+    solid_alpha: Image.Image | None = None,
+    outline_rgb=(4, 6, 8),
+    shadow_alpha=155,
+) -> Image.Image:
+    """Wrap the solid body of a 64x64 RGBA cursor in a crisp 1px dark contrast rim + drop shadow."""
+    base_a = solid_alpha if solid_alpha is not None else icon.split()[3]
+    rim_a = base_a.filter(ImageFilter.MaxFilter(3))
+    shd_a = base_a.filter(ImageFilter.GaussianBlur(1.35))
 
     canvas = Image.new("RGBA", icon.size, (0, 0, 0, 0))
-    # Drop shadow offset (+1, +2)
     shd = Image.new("RGBA", icon.size, (0, 0, 0, 0))
     shd_arr = np.array(shd_a, dtype=np.float32) * (shadow_alpha / 255.0)
     shd_layer = Image.new("RGBA", icon.size, (0, 0, 0, 255))
@@ -87,20 +146,31 @@ def add_outline_and_shadow(icon: Image.Image, outline_rgb=(4, 6, 8), shadow_alph
     shd.paste(shd_layer, (1, 2))
     canvas.alpha_composite(shd)
 
-    # Dark 1px high-contrast rim
     rim = Image.new("RGBA", icon.size, (*outline_rgb, 255))
     rim.putalpha(rim_a)
     canvas.alpha_composite(rim)
 
-    # Crisp foreground icon
     canvas.alpha_composite(icon)
     return canvas
 
 
-def place_arrow_64(cutout: Image.Image, target_span: int = 53, boost_glow=1.0) -> Image.Image:
-    scale = min(target_span / cutout.width, target_span / cutout.height)
+def place_arrow_64(
+    cutout_pair: tuple[Image.Image, Image.Image],
+    target_span: int = 53,
+    boost_glow: float = 1.0,
+    click_spark_rgb: tuple[int, int, int] | None = None,
+) -> Image.Image:
+    cutout, solid = cutout_pair
+    s_arr = np.array(solid)
+    sys, sxs = np.where(s_arr > 127)
+    solid_w = max(1, int(sxs.max() - sxs.min() + 1))
+    solid_h = max(1, int(sys.max() - sys.min() + 1))
+    scale = min(target_span / solid_w, target_span / solid_h)
+
     nw, nh = max(1, round(cutout.width * scale)), max(1, round(cutout.height * scale))
     resized = cutout.resize((nw, nh), Image.LANCZOS)
+    solid_resized = solid.resize((nw, nh), Image.LANCZOS)
+
     sharp = resized.filter(ImageFilter.UnsharpMask(radius=0.85, percent=95, threshold=2))
     sharp.putalpha(resized.split()[3])
 
@@ -109,49 +179,49 @@ def place_arrow_64(cutout: Image.Image, target_span: int = 53, boost_glow=1.0) -
         arr[:, :, :3] = np.clip(arr[:, :, :3] * boost_glow, 0, 255)
         sharp = Image.fromarray(arr.astype(np.uint8))
 
-    # Align the exact top-left tip pixel (minimizing x + y among opaque pixels) to (4, 4) -> 1x hotspot (2, 2)!
-    a = np.array(sharp.split()[3])
-    ys, xs = np.where(a > 96)
+    tip_probe = np.array(solid_resized.filter(ImageFilter.MinFilter(3)))
+    ys, xs = np.where(tip_probe > 110)
+    if len(xs) == 0:
+        ys, xs = np.where(np.array(solid_resized) > 96)
     idx = np.argmin(xs + ys)
     tip_x, tip_y = int(xs[idx]), int(ys[idx])
 
     cell = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    solid_cell = Image.new("L", (64, 64), 0)
     ox, oy = 4 - tip_x, 4 - tip_y
     cell.alpha_composite(sharp, (ox, oy))
-    return add_outline_and_shadow(cell)
+    solid_cell.paste(solid_resized, (ox, oy))
+
+    out = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    if click_spark_rgb is not None:
+        glow_l = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+        ImageDraw.Draw(glow_l).ellipse([3, 3, 17, 17], fill=(*click_spark_rgb, 150))
+        out.alpha_composite(glow_l.filter(ImageFilter.GaussianBlur(2.2)))
+
+    out.alpha_composite(add_outline_and_shadow(cell, solid_cell))
+    out_arr = np.array(out, dtype=np.float32)
+    ramp = np.minimum(np.arange(64, dtype=np.float32), np.arange(63, -1, -1, dtype=np.float32))
+    edge_fade = np.clip(ramp / 2.0, 0.0, 1.0)
+    out_arr[:, :, 3] *= np.minimum(edge_fade[None, :], edge_fade[:, None])
+    return Image.fromarray(out_arr.astype(np.uint8), mode="RGBA")
 
 
-def grade_hand(cutout: Image.Image, faction: str) -> Image.Image:
-    """Grade the neutral gunmetal + cyan-glow armored gauntlet to faction materials."""
+def grade_mechanical_hand(cutout: Image.Image, faction: str, clicked: bool = False) -> Image.Image:
     arr = np.array(cutout, dtype=np.float32)
     r, g, b, a = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2], arr[:, :, 3]
     lum = 0.299 * r + 0.587 * g + 0.114 * b
-    # Detect cyan holographic energy glow (high blue-red delta or very high lum)
     cyan_ness = np.clip((b - r) / 55.0 + np.clip((lum - 195.0) / 55.0, 0.0, 0.7), 0.0, 1.0)
+    flare = 1.28 if clicked else 1.0
 
     if faction == "lobby":
-        # Brushed gunmetal + crisp ice-cyan & warm gold-rim energy
-        nr = r * 0.96 + 8 * cyan_ness
-        ng = g * 1.00 + 14 * cyan_ness
-        nb = b * 1.04 + 18 * cyan_ness
+        nr = r * 0.96 + (26 if clicked else 8) * cyan_ness
+        ng = g * 1.00 + (34 if clicked else 14) * cyan_ness * flare
+        nb = b * 1.04 + (42 if clicked else 18) * cyan_ness * flare
     elif faction == "terran":
-        # Dark cast-iron armor + glowing military phosphor-green (#36ff4a) energy plates
         metal_r, metal_g, metal_b = lum * 0.78 + 6, lum * 0.82 + 8, lum * 0.76 + 6
-        glow_r, glow_g, glow_b = 75 + lum * 0.35, 225 + lum * 0.14, 78 + lum * 0.22
-        nr = metal_r * (1 - cyan_ness) + glow_r * cyan_ness
-        ng = metal_g * (1 - cyan_ness) + glow_g * cyan_ness
-        nb = metal_b * (1 - cyan_ness) + glow_b * cyan_ness
-    elif faction == "zerg":
-        # Warm reddish-bronze chitin carapace + glowing bio-amber (#ff8620) nerve plates
-        metal_r, metal_g, metal_b = lum * 0.96 + 18, lum * 0.56 + 6, lum * 0.38 + 3
-        glow_r, glow_g, glow_b = 255, 138 + lum * 0.32, 30 + lum * 0.18
-        nr = metal_r * (1 - cyan_ness) + glow_r * cyan_ness
-        ng = metal_g * (1 - cyan_ness) + glow_g * cyan_ness
-        nb = metal_b * (1 - cyan_ness) + glow_b * cyan_ness
-    elif faction == "protoss":
-        # Forged Khalai gold armor (#f0be52) + brilliant Khaydarin cyan (#30dcff) crystal plates
-        metal_r, metal_g, metal_b = lum * 1.16 + 18, lum * 0.90 + 10, lum * 0.44 + 2
-        glow_r, glow_g, glow_b = 58 + lum * 0.35, 218 + lum * 0.16, 255
+        glow_r = (115 if clicked else 75) + lum * 0.35
+        glow_g = (255 if clicked else 225) + lum * 0.14
+        glow_b = (96 if clicked else 78) + lum * 0.22
         nr = metal_r * (1 - cyan_ness) + glow_r * cyan_ness
         ng = metal_g * (1 - cyan_ness) + glow_g * cyan_ness
         nb = metal_b * (1 - cyan_ness) + glow_b * cyan_ness
@@ -162,78 +232,95 @@ def grade_hand(cutout: Image.Image, faction: str) -> Image.Image:
     return Image.fromarray(out, mode="RGBA")
 
 
-def place_hand_64(cutout: Image.Image, faction: str, mode: str) -> Image.Image:
-    graded = grade_hand(cutout, faction)
-    target_h = 54 if mode == "point" else (52 if mode == "open" else 48)
-    scale = min(54 / graded.width, target_h / graded.height)
-    nw, nh = max(1, round(graded.width * scale)), max(1, round(graded.height * scale))
-    resized = graded.resize((nw, nh), Image.LANCZOS)
-    sharp = resized.filter(ImageFilter.UnsharpMask(radius=0.8, percent=90, threshold=2))
+def place_hand_64(
+    cutout_pair: tuple[Image.Image, Image.Image],
+    mode: str,
+    mechanical_grade: str | None = None,
+    boost_glow: float = 1.0,
+) -> Image.Image:
+    cutout, solid = cutout_pair
+    if mechanical_grade is not None:
+        cutout = grade_mechanical_hand(cutout, mechanical_grade, clicked=(mode == "closed"))
+
+    s_arr = np.array(solid)
+    sys, sxs = np.where(s_arr > 127)
+    solid_w = max(1, int(sxs.max() - sxs.min() + 1))
+    solid_h = max(1, int(sys.max() - sys.min() + 1))
+
+    target_h = 54 if mode == "point" else (52 if mode == "open" else 47)
+    scale = min(54 / solid_w, target_h / solid_h)
+    nw, nh = max(1, round(cutout.width * scale)), max(1, round(cutout.height * scale))
+    resized = cutout.resize((nw, nh), Image.LANCZOS)
+    solid_resized = solid.resize((nw, nh), Image.LANCZOS)
+
+    sharp = resized.filter(ImageFilter.UnsharpMask(radius=0.8, percent=92, threshold=2))
     sharp.putalpha(resized.split()[3])
 
+    if boost_glow != 1.0:
+        arr = np.array(sharp, dtype=np.float32)
+        arr[:, :, :3] = np.clip(arr[:, :, :3] * boost_glow, 0, 255)
+        sharp = Image.fromarray(arr.astype(np.uint8))
+
     cell = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    solid_cell = Image.new("L", (64, 64), 0)
+
     if mode == "point":
-        # Align top fingertip to exact @2x pixel (28, 4) -> 1x hotspot (14, 2)!
-        a = np.array(sharp.split()[3])
-        ys, xs = np.where(a > 96)
+        probe = np.array(solid_resized.filter(ImageFilter.MinFilter(3)))
+        ys, xs = np.where(probe > 120)
+        if len(xs) == 0:
+            ys, xs = np.where(np.array(solid_resized) > 96)
         min_y = int(ys.min())
         top_xs = xs[ys <= min_y + 3]
         tip_x = int(round(top_xs.mean()))
-        ox = int(np.clip(28 - tip_x, 2, 62 - nw))
+        ox = int(np.clip(28 - tip_x, 1, 63 - nw))
         oy = 4 - min_y
-        cell.alpha_composite(sharp, (ox, oy))
     else:
-        ox = (64 - nw) // 2
-        oy = (64 - nh) // 2
-        cell.alpha_composite(sharp, (ox, oy))
-    return add_outline_and_shadow(cell)
+        ys, xs = np.where(np.array(solid_resized) > 96)
+        cx = int(round(0.5 * (xs.min() + xs.max())))
+        cy = int(round(0.5 * (ys.min() + ys.max())))
+        ox = 32 - cx
+        oy = 32 - cy
+
+    cell.alpha_composite(sharp, (ox, oy))
+    solid_cell.paste(solid_resized, (ox, oy))
+    return add_outline_and_shadow(cell, solid_cell)
 
 
 def render_select_bracket_64(main_rgb, hi_rgb) -> Image.Image:
-    """4x supersampled (256->64) SC2 double-bracket hover selection reticle `[ · ]` centered at (32, 32)."""
     S = 256
     base = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    dr = ImageDraw.Draw(base)
 
-    def draw_pass(color, w_main, w_echo):
-        # Inner main brackets `[` and `]`
+    def draw_pass(dr, color, w_main, w_echo):
         xL, xR = 62, S - 62
         yT, yB = 50, S - 50
         arm = 30
         for sgn, x in ((1, xL), (-1, xR)):
             pts = [(x + sgn * arm, yT), (x, yT), (x, yB), (x + sgn * arm, yB)]
             dr.line(pts, fill=color, width=w_main, joint="curve")
-        # Outer echo brackets `(` and `)`
         exL, exR = 36, S - 36
         eyT, eyB = 68, S - 68
         earm = 18
         for sgn, x in ((1, exL), (-1, exR)):
             pts = [(x + sgn * earm, eyT), (x, eyT), (x, eyB), (x + sgn * earm, eyB)]
             dr.line(pts, fill=color, width=w_echo, joint="curve")
-        # Center pip
         r = w_main * 0.72
         dr.ellipse([128 - r, 128 - r, 128 + r, 128 + r], fill=color)
 
-    # Soft outer glow
     glow_layer = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    dr = ImageDraw.Draw(glow_layer)
-    draw_pass((*main_rgb, 150), 22, 16)
-    glow_layer = glow_layer.filter(ImageFilter.GaussianBlur(10))
-    base.alpha_composite(glow_layer)
+    draw_pass(ImageDraw.Draw(glow_layer), (*main_rgb, 150), 22, 16)
+    base.alpha_composite(glow_layer.filter(ImageFilter.GaussianBlur(10)))
 
-    # Dark armor casing -> main color -> bright specular core
     casing = Image.new("RGBA", (S, S), (0, 0, 0, 0))
     dr = ImageDraw.Draw(casing)
-    draw_pass((5, 8, 9, 250), 24, 18)
-    draw_pass((*main_rgb, 255), 14, 9)
-    draw_pass((*hi_rgb, 245), 6, 4)
+    draw_pass(dr, (5, 8, 9, 250), 24, 18)
+    draw_pass(dr, (*main_rgb, 255), 14, 9)
+    draw_pass(dr, (*hi_rgb, 245), 6, 4)
     base.alpha_composite(casing)
 
     return base.resize((64, 64), Image.LANCZOS)
 
 
 def render_target_crosshair_64(main_rgb, hi_rgb, glow_alpha=155) -> Image.Image:
-    """4x supersampled (256->64) SC2 notched tactical command crosshair `+` centered at (32, 32)."""
     S = 256
     base = Image.new("RGBA", (S, S), (0, 0, 0, 0))
 
@@ -243,7 +330,6 @@ def render_target_crosshair_64(main_rgb, hi_rgb, glow_alpha=155) -> Image.Image:
         outer = 108
         tick_pos = 66
         tick_len = 22
-        # 4 main arms + cross-bars
         for dx, dy in ((0, -1), (0, 1), (-1, 0), (1, 0)):
             x0, y0 = c + dx * gap, c + dy * gap
             x1, y1 = c + dx * outer, c + dy * outer
@@ -252,14 +338,12 @@ def render_target_crosshair_64(main_rgb, hi_rgb, glow_alpha=155) -> Image.Image:
             px, py = -dy, dx
             dr.line([(tx - px * tick_len, ty - py * tick_len), (tx + px * tick_len, ty + py * tick_len)],
                     fill=color, width=w_tick)
-        # 4 outer corner framing ticks
         cb = 88
         cl = 20
         for sx in (-1, 1):
             for sy in (-1, 1):
                 cx0, cy0 = c + sx * cb, c + sy * cb
                 dr.line([(cx0 - sx * cl, cy0), (cx0, cy0), (cx0, cy0 - sy * cl)], fill=color, width=w_tick)
-        # Center pip
         r = max(4, w_arm * 0.62)
         dr.ellipse([c - r, c - r, c + r, c + r], fill=color)
 
@@ -278,25 +362,21 @@ def render_target_crosshair_64(main_rgb, hi_rgb, glow_alpha=155) -> Image.Image:
 
 
 def render_prohibition_void_64() -> Image.Image:
-    """4x supersampled (256->64) 3D-beveled Legacy of the Void crimson invalid-target circle-slash."""
     S = 256
     yy, xx = np.mgrid[0:S, 0:S].astype(np.float32)
     dx, dy = xx - 127.5, yy - 127.5
     r = np.hypot(dx, dy)
 
-    # Ring: r in [64, 96]; Slash (45 deg `\`): |dx - dy|/sqrt(2) <= 16 inside r <= 84
     ring_dist = np.abs(r - 80.0) - 16.0
     slash_perp = np.abs(dx - dy) / math.sqrt(2.0) - 15.0
     slash_dist = np.maximum(slash_perp, r - 82.0)
     sdf = np.minimum(ring_dist, slash_dist)
 
-    # Height profile inside sdf < 0 for 3D bevel normal lighting
     inside = np.clip(-sdf / 14.0, 0.0, 1.0)
     gy, gx = np.gradient(inside)
     nz = 0.55
     norm = np.sqrt(gx * gx + gy * gy + nz * nz) + 1e-6
     nx, ny, nzz = -gx / norm, -gy / norm, nz / norm
-    # Light from top-left (-0.55, -0.65, 0.52)
     ndotl = np.clip(nx * -0.55 + ny * -0.65 + nzz * 0.52, 0.0, 1.0)
     spec = np.power(np.clip(ndotl, 0.0, 1.0), 8.0)
 
@@ -304,7 +384,6 @@ def render_prohibition_void_64() -> Image.Image:
     col_g = np.clip(16 + 38 * ndotl + 115 * spec, 0, 255)
     col_b = np.clip(16 + 30 * ndotl + 95 * spec, 0, 255)
 
-    # Dark 7px casing outside sdf=0..7
     body_a = np.clip((1.5 - sdf) / 2.5, 0.0, 1.0)
     rim_a = np.clip((8.5 - sdf) / 2.5, 0.0, 1.0)
 
@@ -336,51 +415,57 @@ def render_ibeam_64() -> Image.Image:
 
 def render_edgescroll_chevron_64(race: str, angle_deg: float) -> Image.Image:
     """
-    4x supersampled (256->64) 3D-lit 3-stacked racial Edge-Scroll chevron cursor!
-    angle_deg: 0=North(Up), 45=NE, 90=East(Right), 135=SE, 180=South(Down), 225=SW, 270=West(Left), 315=NW.
+    4x supersampled (256->64) 3D-lit 3-stacked racial Edge-Scroll chevron cursor across all 7 SC+WC races!
     """
     S = 256
     yy, xx = np.mgrid[0:S, 0:S].astype(np.float32)
-    # Transform screen coords into canonical North-pointing frame (u = right, v = up toward screen edge)
     rad = math.radians(angle_deg)
     dx, dy = xx - 127.5, yy - 127.5
-    # Screen up is -dy, screen right is +dx. For angle_deg clockwise from North:
-    # forward unit vector = (sin(rad), -cos(rad)), right unit vector = (cos(rad), sin(rad))
     fx, fy = math.sin(rad), -math.cos(rad)
     rx, ry = math.cos(rad), math.sin(rad)
     u = dx * rx + dy * ry
-    v = dx * fx + dy * fy  # +v points toward the target screen edge!
-
-    # Push the stack slightly forward toward +v so tip sits close to the screen edge hotspot
+    v = dx * fx + dy * fy
     v_shifted = v - 12.0
 
-    # Build 3 stacked chevron SDFs (idx 0 = outer leading chevron, 1 = middle, 2 = inner trailing)
     au = np.abs(u)
+    curve_map = {
+        "terran": 0.0,
+        "zerg": 0.0022,
+        "protoss": 0.0012,
+        "wc_human": 0.0005,
+        "wc_orc": 0.0024,
+        "wc_undead": -0.0010,
+        "wc_nightelf": 0.0028,
+    }
+    curve = curve_map.get(race, 0.001)
     sdfs = []
-    for idx, (v_center, half_span, thick, slope, curve) in enumerate([
-        (54.0, 68.0, 10.5, 0.58, 0.0022 if race == "zerg" else (0.0012 if race == "protoss" else 0.0)),
-        (8.0,  58.0,  9.5, 0.58, 0.0022 if race == "zerg" else (0.0012 if race == "protoss" else 0.0)),
-        (-36.0, 48.0, 8.5, 0.58, 0.0022 if race == "zerg" else (0.0012 if race == "protoss" else 0.0)),
-    ]):
+    for v_center, half_span, thick, slope in [
+        (54.0, 68.0, 10.5, 0.58),
+        (8.0,  58.0,  9.5, 0.58),
+        (-36.0, 48.0, 8.5, 0.58),
+    ]:
         spine_v = v_center - slope * au - curve * (au ** 2)
-        # Vertical thickness converted to perpendicular distance
         perp = np.abs(v_shifted - spine_v) / math.hypot(1.0, slope)
         end_cut = au - half_span
-        if race == "zerg":
-            # Taper tips to razor organic talons
-            local_thick = thick * np.clip(1.12 - 0.58 * (au / half_span), 0.25, 1.15)
-        elif race == "protoss":
-            # Flared wing crest
-            local_thick = thick * (0.92 + 0.22 * np.sin(np.clip(au / half_span, 0, 1) * math.pi))
+        t = np.clip(au / half_span, 0.0, 1.0)
+        if race in ("zerg", "wc_orc"):
+            local_thick = thick * np.clip(1.14 - 0.60 * t, 0.25, 1.18)
+        elif race in ("protoss", "wc_human"):
+            local_thick = thick * (0.94 + 0.22 * np.sin(t * math.pi))
+        elif race == "wc_undead":
+            # Gothic barbed necropolis bone-rib taper
+            barb = 0.22 * np.exp(-((t - 0.52) / 0.14) ** 2)
+            local_thick = thick * np.clip(1.08 - 0.52 * t + barb, 0.24, 1.25)
+        elif race == "wc_nightelf":
+            # Graceful Kaldorei crescent-blade taper
+            local_thick = thick * np.clip(1.05 * np.cos(t * 1.18), 0.22, 1.12)
         else:
             local_thick = thick
-        d_chev = np.maximum(perp - local_thick, end_cut)
-        sdfs.append(d_chev)
+        sdfs.append(np.maximum(perp - local_thick, end_cut))
 
     sdf_all = np.minimum(np.minimum(sdfs[0], sdfs[1]), sdfs[2])
     is_lead = (sdfs[0] <= sdfs[1]) & (sdfs[0] <= sdfs[2])
 
-    # 3D bevel normals computed in SCREEN SPACE so top-left light never inverts!
     height = np.clip(-sdf_all / 9.5, 0.0, 1.0)
     gy, gx = np.gradient(height)
     nz = 0.52
@@ -391,34 +476,81 @@ def render_edgescroll_chevron_64(race: str, angle_deg: float) -> Image.Image:
     core = np.clip(-sdf_all / 7.5, 0.0, 1.0)
 
     if race == "terran":
-        # Phosphor-green illuminated chevrons in dark cast-iron bevels
         col_r = 22 + 52 * ndotl + 95 * core * spec
         col_g = 128 + 110 * core + 55 * spec
         col_b = 26 + 48 * core + 80 * spec
         glow_rgb = (46, 238, 68)
         rim_rgb = (5, 9, 7)
     elif race == "zerg":
-        # Chitinous dark brown-crimson outer ridge + fiery bio-amber core
         col_r = 135 + 118 * core + 40 * spec
         col_g = 36 + 112 * (core ** 1.25) + 65 * spec
         col_b = 8 + 26 * core + 35 * spec
         glow_rgb = (255, 112, 20)
         rim_rgb = (22, 7, 3)
-    else:
-        # Protoss: SC2 authentic! Outer leading chevron = Khalai forged gold; inner 2 = Khaydarin cyan-blue!
+    elif race == "protoss":
         gold_r = 158 + 88 * ndotl + 65 * spec
         gold_g = 108 + 84 * ndotl + 62 * spec
         gold_b = 22 + 38 * ndotl + 55 * spec
-
         cyan_r = 16 + 75 * core + 110 * spec
         cyan_g = 135 + 105 * core + 60 * spec
         cyan_b = 215 + 40 * core + 40 * spec
-
         col_r = np.where(is_lead, gold_r, cyan_r)
         col_g = np.where(is_lead, gold_g, cyan_g)
         col_b = np.where(is_lead, gold_b, cyan_b)
         glow_rgb = (36, 188, 255)
         rim_rgb = (7, 10, 16)
+    elif race == "wc_human":
+        # Alliance Royal Gold + Faceted Sapphire Blue
+        gold_r = 168 + 82 * ndotl + 65 * spec
+        gold_g = 126 + 86 * ndotl + 58 * spec
+        gold_b = 34 + 44 * ndotl + 52 * spec
+        blue_r = 22 + 62 * core + 125 * spec
+        blue_g = 86 + 112 * core + 88 * spec
+        blue_b = 195 + 58 * core + 45 * spec
+        col_r = np.where(is_lead, gold_r, blue_r)
+        col_g = np.where(is_lead, gold_g, blue_g)
+        col_b = np.where(is_lead, gold_b, blue_b)
+        glow_rgb = (56, 146, 255)
+        rim_rgb = (8, 12, 22)
+    elif race == "wc_orc":
+        # Horde Ivory Bone-Tusk Leading Crest + Crimson-Iron & Molten Amber Core
+        tusk_r = 156 + 78 * ndotl + 52 * spec
+        tusk_g = 132 + 72 * ndotl + 48 * spec
+        tusk_b = 86 + 52 * ndotl + 42 * spec
+        fire_r = 152 + 102 * core + 45 * spec
+        fire_g = 32 + 108 * (core ** 1.35) + 68 * spec
+        fire_b = 12 + 22 * core + 34 * spec
+        col_r = np.where(is_lead, tusk_r, fire_r)
+        col_g = np.where(is_lead, tusk_g, fire_g)
+        col_b = np.where(is_lead, tusk_b, fire_b)
+        glow_rgb = (255, 96, 22)
+        rim_rgb = (20, 7, 5)
+    elif race == "wc_undead":
+        # Scourge Bleached Necropolis Bone Leading Crest + Spectral Soulfire Cyan-Teal
+        bone_r = 138 + 78 * ndotl + 48 * spec
+        bone_g = 128 + 74 * ndotl + 48 * spec
+        bone_b = 98 + 56 * ndotl + 46 * spec
+        soul_r = 14 + 82 * core + 115 * spec
+        soul_g = 156 + 92 * core + 55 * spec
+        soul_b = 158 + 88 * core + 52 * spec
+        col_r = np.where(is_lead, bone_r, soul_r)
+        col_g = np.where(is_lead, bone_g, soul_g)
+        col_b = np.where(is_lead, bone_b, soul_b)
+        glow_rgb = (38, 242, 224)
+        rim_rgb = (7, 13, 15)
+    else:
+        # Night Elf Kaldorei Moon-Silver Filigree Leading Crest + Radiant Amethyst Moonstone
+        silv_r = 142 + 88 * ndotl + 58 * spec
+        silv_g = 150 + 88 * ndotl + 58 * spec
+        silv_b = 176 + 72 * ndotl + 48 * spec
+        moon_r = 118 + 108 * core + 72 * spec
+        moon_g = 52 + 96 * core + 95 * spec
+        moon_b = 192 + 62 * core + 48 * spec
+        col_r = np.where(is_lead, silv_r, moon_r)
+        col_g = np.where(is_lead, silv_g, moon_g)
+        col_b = np.where(is_lead, silv_b, moon_b)
+        glow_rgb = (192, 108, 255)
+        rim_rgb = (12, 8, 22)
 
     body_a = np.clip((1.4 - sdf_all) / 2.4, 0.0, 1.0)
     rim_a = np.clip((8.0 - sdf_all) / 2.5, 0.0, 1.0)
@@ -440,25 +572,70 @@ def render_edgescroll_chevron_64(race: str, angle_deg: float) -> Image.Image:
 
 def main():
     arrows_img = Image.open(os.path.join(MASTERS, "arrows_2x2.jpg"))
+    arrows_click_img = Image.open(os.path.join(MASTERS, "arrows_sc_click_2x2.jpg"))
     hands_img = Image.open(os.path.join(MASTERS, "hands_2x2.jpg"))
+    hands_zp_img = Image.open(os.path.join(MASTERS, "hands_zerg_protoss_2x2.jpg"))
+    hands_open_a_img = Image.open(os.path.join(MASTERS, "hands_open_a_2x2.jpg"))
+    hands_open_b_img = Image.open(os.path.join(MASTERS, "hands_open_b_2x2.jpg"))
+    wc_arrows_ho_img = Image.open(os.path.join(MASTERS, "wc_arrows_human_orc_2x2.jpg"))
+    wc_arrows_un_img = Image.open(os.path.join(MASTERS, "wc_arrows_undead_nightelf_2x2.jpg"))
+    wc_hands_ho_img = Image.open(os.path.join(MASTERS, "wc_hands_human_orc_2x2.jpg"))
+    wc_hands_un_img = Image.open(os.path.join(MASTERS, "wc_hands_undead_nightelf_2x2.jpg"))
 
     c_arrow_lobby = extract_quadrant_cutout(arrows_img, 0, 0)
     c_arrow_terran = extract_quadrant_cutout(arrows_img, 1, 0)
     c_arrow_zerg = extract_quadrant_cutout(arrows_img, 0, 1)
     c_arrow_protoss = extract_quadrant_cutout(arrows_img, 1, 1)
 
+    c_arrow_click_lobby = extract_quadrant_cutout(arrows_click_img, 0, 0)
+    c_arrow_click_terran = extract_quadrant_cutout(arrows_click_img, 1, 0)
+    c_arrow_click_zerg = extract_quadrant_cutout(arrows_click_img, 0, 1)
+    c_arrow_click_protoss = extract_quadrant_cutout(arrows_click_img, 1, 1)
+
     c_hand_point = extract_quadrant_cutout(hands_img, 0, 0)
     c_hand_open = extract_quadrant_cutout(hands_img, 1, 0)
     c_hand_closed = extract_quadrant_cutout(hands_img, 0, 1)
     c_arrow_context = extract_quadrant_cutout(hands_img, 1, 1)
 
-    atlas = Image.new("RGBA", (8 * 64, 6 * 64), (0, 0, 0, 0))
+    c_zerg_point = extract_quadrant_cutout(hands_zp_img, 0, 0)
+    c_zerg_closed = extract_quadrant_cutout(hands_zp_img, 1, 0)
+    c_protoss_point = extract_quadrant_cutout(hands_zp_img, 0, 1)
+    c_protoss_closed = extract_quadrant_cutout(hands_zp_img, 1, 1)
+
+    c_zerg_open = extract_quadrant_cutout(hands_open_a_img, 0, 0)
+    c_protoss_open = extract_quadrant_cutout(hands_open_a_img, 1, 0)
+    c_human_open = extract_quadrant_cutout(hands_open_a_img, 0, 1)
+    c_orc_open = extract_quadrant_cutout(hands_open_a_img, 1, 1)
+    c_undead_open = extract_quadrant_cutout(hands_open_b_img, 0, 0)
+    c_nightelf_open = extract_quadrant_cutout(hands_open_b_img, 1, 0)
+
+    c_arrow_human = extract_quadrant_cutout(wc_arrows_ho_img, 0, 0)
+    c_arrow_click_human = extract_quadrant_cutout(wc_arrows_ho_img, 1, 0)
+    c_arrow_orc = extract_quadrant_cutout(wc_arrows_ho_img, 0, 1)
+    c_arrow_click_orc = extract_quadrant_cutout(wc_arrows_ho_img, 1, 1)
+
+    c_arrow_undead = extract_quadrant_cutout(wc_arrows_un_img, 0, 0)
+    c_arrow_click_undead = extract_quadrant_cutout(wc_arrows_un_img, 1, 0)
+    c_arrow_nightelf = extract_quadrant_cutout(wc_arrows_un_img, 0, 1)
+    c_arrow_click_nightelf = extract_quadrant_cutout(wc_arrows_un_img, 1, 1)
+
+    c_human_point = extract_quadrant_cutout(wc_hands_ho_img, 0, 0)
+    c_human_closed = extract_quadrant_cutout(wc_hands_ho_img, 1, 0)
+    c_orc_point = extract_quadrant_cutout(wc_hands_ho_img, 0, 1)
+    c_orc_closed = extract_quadrant_cutout(wc_hands_ho_img, 1, 1)
+
+    c_undead_point = extract_quadrant_cutout(wc_hands_un_img, 0, 0)
+    c_undead_closed = extract_quadrant_cutout(wc_hands_un_img, 1, 0)
+    c_nightelf_point = extract_quadrant_cutout(wc_hands_un_img, 0, 1)
+    c_nightelf_closed = extract_quadrant_cutout(wc_hands_un_img, 1, 1)
+
+    atlas = Image.new("RGBA", (8 * 64, 14 * 64), (0, 0, 0, 0))
 
     def put(col: int, row: int, tile: Image.Image):
         assert tile.size == (64, 64)
         atlas.paste(tile, (col * 64, row * 64))
 
-    # Row 0: 4 Main Arrows + Context Arrow + 3 Select Hover Brackets
+    # Row 0: 4 Main Normal Arrows + Context Arrow + 3 Select Hover Brackets
     put(0, 0, place_arrow_64(c_arrow_lobby))
     put(1, 0, place_arrow_64(c_arrow_terran))
     put(2, 0, place_arrow_64(c_arrow_zerg))
@@ -474,23 +651,62 @@ def main():
     put(2, 1, render_target_crosshair_64((255, 52, 34), (255, 204, 186)))
     put(3, 1, render_target_crosshair_64((146, 156, 162), (222, 228, 232), glow_alpha=50))
     put(4, 1, render_prohibition_void_64())
-    put(5, 1, place_hand_64(c_hand_point, "lobby", "point"))
-    put(6, 1, place_hand_64(c_hand_open, "lobby", "open"))
-    put(7, 1, place_hand_64(c_hand_closed, "lobby", "closed"))
+    put(5, 1, place_hand_64(c_hand_point, "point", mechanical_grade="lobby"))
+    put(6, 1, place_hand_64(c_hand_open, "open", mechanical_grade="lobby"))
+    put(7, 1, place_hand_64(c_hand_closed, "closed", mechanical_grade="lobby"))
 
-    # Row 2: Racial Hands & Grips (Terran, Zerg, Protoss) + Tactical I-Beam
-    put(0, 2, place_hand_64(c_hand_point, "terran", "point"))
-    put(1, 2, place_hand_64(c_hand_open, "terran", "open"))
-    put(2, 2, place_hand_64(c_hand_closed, "terran", "closed"))
-    put(3, 2, place_hand_64(c_hand_point, "zerg", "point"))
-    put(4, 2, place_hand_64(c_hand_closed, "zerg", "closed"))
-    put(5, 2, place_hand_64(c_hand_point, "protoss", "point"))
-    put(6, 2, place_hand_64(c_hand_closed, "protoss", "closed"))
+    # Row 2: 4 Clicked Primary Arrows + 3 SC Open Grips + Tactical I-Beam
+    put(0, 2, place_arrow_64(c_arrow_click_lobby, target_span=50, boost_glow=1.08, click_spark_rgb=(96, 224, 255)))
+    put(1, 2, place_arrow_64(c_arrow_click_terran, target_span=50, boost_glow=1.08, click_spark_rgb=(72, 255, 96)))
+    put(2, 2, place_arrow_64(c_arrow_click_zerg, target_span=50, boost_glow=1.08, click_spark_rgb=(255, 152, 36)))
+    put(3, 2, place_arrow_64(c_arrow_click_protoss, target_span=50, boost_glow=1.08, click_spark_rgb=(72, 228, 255)))
+    put(4, 2, place_hand_64(c_hand_open, "open", mechanical_grade="terran"))
+    put(5, 2, place_hand_64(c_zerg_open, "open"))
+    put(6, 2, place_hand_64(c_protoss_open, "open"))
     put(7, 2, render_ibeam_64())
 
-    # Rows 3, 4, 5: 8-Direction Edge-Scroll Chevrons (N, NE, E, SE, S, SW, W, NW)
+    # Row 3: Bespoke SC Racial Pointing & Clicked Clenched Hands (Terran, Zerg, Protoss)
+    put(0, 3, place_hand_64(c_hand_point, "point", mechanical_grade="terran"))
+    put(1, 3, place_hand_64(c_hand_closed, "closed", mechanical_grade="terran"))
+    put(2, 3, place_hand_64(c_zerg_point, "point"))
+    put(3, 3, place_hand_64(c_zerg_closed, "closed", boost_glow=1.12))
+    put(4, 3, place_hand_64(c_protoss_point, "point"))
+    put(5, 3, place_hand_64(c_protoss_closed, "closed", boost_glow=1.08))
+
+    # Rows 4, 5, 6: SC 8-Direction Edge-Scroll Chevrons
     angles = [0, 45, 90, 135, 180, 225, 270, 315]
-    for row, race in [(3, "terran"), (4, "zerg"), (5, "protoss")]:
+    for row, race in [(4, "terran"), (5, "zerg"), (6, "protoss")]:
+        for col, ang in enumerate(angles):
+            put(col, row, render_edgescroll_chevron_64(race, ang))
+
+    # Row 7: Warcraft 4 Races Normal & Clicked Primary Pointers
+    put(0, 7, place_arrow_64(c_arrow_human, target_span=54))
+    put(1, 7, place_arrow_64(c_arrow_click_human, target_span=51, boost_glow=1.08, click_spark_rgb=(108, 196, 255)))
+    put(2, 7, place_arrow_64(c_arrow_orc, target_span=54))
+    put(3, 7, place_arrow_64(c_arrow_click_orc, target_span=51, boost_glow=1.08, click_spark_rgb=(255, 132, 32)))
+    put(4, 7, place_arrow_64(c_arrow_undead, target_span=54))
+    put(5, 7, place_arrow_64(c_arrow_click_undead, target_span=51, boost_glow=1.08, click_spark_rgb=(64, 248, 232)))
+    put(6, 7, place_arrow_64(c_arrow_nightelf, target_span=54))
+    put(7, 7, place_arrow_64(c_arrow_click_nightelf, target_span=51, boost_glow=1.08, click_spark_rgb=(218, 148, 255)))
+
+    # Row 8: Warcraft 4 Races Interactive Pointing & Clicked Clenched Hands
+    put(0, 8, place_hand_64(c_human_point, "point"))
+    put(1, 8, place_hand_64(c_human_closed, "closed", boost_glow=1.08))
+    put(2, 8, place_hand_64(c_orc_point, "point"))
+    put(3, 8, place_hand_64(c_orc_closed, "closed", boost_glow=1.08))
+    put(4, 8, place_hand_64(c_undead_point, "point"))
+    put(5, 8, place_hand_64(c_undead_closed, "closed", boost_glow=1.08))
+    put(6, 8, place_hand_64(c_nightelf_point, "point"))
+    put(7, 8, place_hand_64(c_nightelf_closed, "closed", boost_glow=1.08))
+
+    # Row 9: Warcraft 4 Races Open Grips
+    put(0, 9, place_hand_64(c_human_open, "open"))
+    put(1, 9, place_hand_64(c_orc_open, "open"))
+    put(2, 9, place_hand_64(c_undead_open, "open"))
+    put(3, 9, place_hand_64(c_nightelf_open, "open"))
+
+    # Rows 10, 11, 12, 13: Warcraft 8-Direction Edge-Scroll Chevrons
+    for row, race in [(10, "wc_human"), (11, "wc_orc"), (12, "wc_undead"), (13, "wc_nightelf")]:
         for col, ang in enumerate(angles):
             put(col, row, render_edgescroll_chevron_64(race, ang))
 

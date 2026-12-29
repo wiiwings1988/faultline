@@ -1,5 +1,6 @@
 import {wc3ModelPacks} from '../models/wc3/assets.ts'
 import {FACTIONS} from '../../units/sc2-terran.ts'
+import {dayPeriods} from '../day-periods.ts'
 import {AiDebugControl} from './gm-ai.mjs'
 import {CheatControl} from './gm-cheats.mjs'
 import {DeathControl} from './gm-death.mjs'
@@ -76,8 +77,8 @@ export class EnvironmentControls {
   <details id="gm-roster-panel" open><summary>兵种与配音<span>外观与配音实时切换</span></summary><div class="environment-options">
     <label for="gm-skin-mode">兵种版本</label><select id="gm-skin-mode"><option value="custom">新做兵种优先（含死神 01M）</option><option value="sc2">星际 II 原版兵种模型</option></select>
     <label for="gm-voice-lang">全局配音</label><select id="gm-voice-lang"><option value="en">英文原声（默认）</option><option value="zh">中文配音</option></select>
-    <label for="gm-player-race">我方种族</label><select id="gm-player-race"><option value="terran">人类 Terran</option><option value="zerg">异虫 Zerg</option><option value="protoss">星灵 Protoss</option></select>
-    <label for="gm-ai-race">敌方电脑</label><select id="gm-ai-race"><option value="none">无电脑 AI（训练待命）</option><option value="terran">电脑 AI · 人类</option><option value="zerg">电脑 AI · 异虫</option><option value="protoss">电脑 AI · 星灵</option></select>
+    <label for="gm-player-race">我方种族</label><select id="gm-player-race"><option value="terran">${FACTIONS.terran} Terran</option><option value="zerg">异虫 Zerg</option><option value="protoss">星灵 Protoss</option></select>
+    <label for="gm-ai-race">敌方电脑</label><select id="gm-ai-race"><option value="none">无电脑 AI（训练待命）</option><option value="terran">电脑 AI · ${FACTIONS.terran}</option><option value="zerg">电脑 AI · 异虫</option><option value="protoss">电脑 AI · 星灵</option></select>
     <label for="gm-roster-rule">对局规则</label><select id="gm-roster-rule"><option value="sc2:custom">星际 II 三族 · 融合新做火蝠 07</option><option value="sc2:sc2">星际 II 三族 · 纯原版兵种规则</option><option value="training:custom">断层前线 · 训练场 01</option><option value="classic:custom">断层前线 · 标准开局</option></select>
     <button id="gm-roster-enter" type="button">切换所选种族与规则（新局）</button>
     <output id="gm-roster-status" aria-live="polite"></output>
@@ -100,6 +101,10 @@ export class EnvironmentControls {
     <output id="environment-scene-status" aria-live="polite" hidden></output>
     <button type="button" id="environment-scene-focus" hidden></button>
     <button type="button" id="environment-foundry-compare" hidden></button>
+    <label for="environment-daytime">昼夜时刻</label><select id="environment-daytime">
+      <option value="follow">跟随对局时钟</option>
+      ${dayPeriods.map(p=>`<option value="${p.id}">${p.name} · ${p.sample.clock24}</option>`).join('')}
+    </select>
     <label for="environment-weather">天气预览</label><select id="environment-weather"><option value="clear">晴天</option><option value="rain">降雨</option><option value="snow">降雪</option><option value="sand">沙尘暴</option><option value="wind">阵风</option></select>
     <label for="environment-wind">全局风力</label><div class="gm-range"><input id="environment-wind" aria-label="全局风力" type="range" min="0" max="100" step="1" aria-describedby="environment-wind-value"><output id="environment-wind-value" for="environment-wind"></output></div>
     <label for="environment-direction">风向</label><div class="gm-range"><input id="environment-direction" aria-label="全局风向" type="range" min="-180" max="180" step="1" aria-describedby="environment-direction-value"><output id="environment-direction-value" for="environment-direction"></output></div>
@@ -358,6 +363,7 @@ export class EnvironmentControls {
     // own release is consumed above together with the close gesture.
     for(const event of ['keydown','pointerdown','pointerup'])this.root.addEventListener(event,e=>e.stopPropagation(),options)
     const bind=(id,event,key,read)=>this.root.querySelector('#'+id).addEventListener(event,e=>{configure({[key]:read(e.target)});this.refresh()},options)
+    bind('environment-daytime','change','daytime',e=>e.value)
     bind('environment-weather','change','weather',e=>e.value)
     this.root.querySelector('#environment-weather-follow').addEventListener('click',()=>{
       configure({followWeather:true})
@@ -456,12 +462,12 @@ export class EnvironmentControls {
       rules.value=this.pendingRule
       const raceTitle=FACTIONS
       const enemySummary=us.aiProfile==='none'
-        ?`无电脑 AI（${raceTitle[us.aiRace]||'人类'}待命）`
-        :`AI ${raceTitle[us.aiRace]||'人类'}`
+        ?`无电脑 AI（${raceTitle[us.aiRace]||FACTIONS.terran}待命）`
+        :`AI ${raceTitle[us.aiRace]||FACTIONS.terran}`
       const ruleText=us.rules
         ?`${us.rules==='warcraft'?'魔兽规则':'星际规则'} · ${raceTitle[activePR]} vs ${enemySummary}`
         :us.scenario==='sc2'
-        ?`当前：星际 II ${raceTitle[activePR]||'人类'} vs ${enemySummary}（${us.rosterMode==='custom'?'保留自研火蝠 07':'纯原版规则'}）。`
+        ?`当前：星际 II ${raceTitle[activePR]||FACTIONS.terran} vs ${enemySummary}（${us.rosterMode==='custom'?'保留自研火蝠 07':'纯原版规则'}）。`
         :(us.scenario==='classic'?'当前：断层前线标准开局。':'当前：断层前线训练场 01。')
       const skinText=us.skinMode==='sc2'?'外观：全星际 II 原版模型':'自有外观 · 火蝠 07 / 机枪兵 12 B2 / 死神 01M'
       const langText=us.voiceLang==='en'?'英文配音':'中文配音'
@@ -515,6 +521,10 @@ export class EnvironmentControls {
     picker.querySelector('[value="terrain"]').textContent=lab?'双区地貌':relief?'基础地表 · 山脊':map==='coastal'?'海岸地表':'矿区地表'
     picker.querySelector('optgroup').label=lab?'地貌定位 · 同局切换':'当前地图 · 同局切换'
     if(!picker.hasAttribute('aria-busy'))picker.value=follow?'original':style||s.scene
+    const daytime=q('daytime')
+    daytime.disabled=lab||s.scene==='whitebox'
+    daytime.title=lab?'双区地貌使用独立光照':s.scene==='whitebox'?'请先切换到正式地表':'在当前天气下平滑预览昼夜，保留对局时钟'
+    daytime.value=s.daytime??'follow'
     q('weather').value=s.weather
     q('weather-follow').hidden=!s.hasBattleWeather||!s.weatherPreview
     q('weather-note').hidden=!s.hasBattleWeather
@@ -549,7 +559,8 @@ export class EnvironmentControls {
         :`后端：${backendText}（FSR 超分仅 WebGPU 可用）`
       upStatus.textContent=qText?`画质：${qText} ｜ ${backendPart}`:backendPart
     }
-    this.root.querySelector('#gm-summary').textContent=s.scene==='whitebox'?scene:scene+' · '+(s.weatherVisible===false?'天气已隐藏':(s.hasBattleWeather&&s.weatherPreview?'预览 ':'')+weather)
+    const daytimeLabel=lab?'':dayPeriods.find(p=>p.id===s.daytime)?.name??''
+    this.root.querySelector('#gm-summary').textContent=s.scene==='whitebox'?scene:scene+' · '+(daytimeLabel?daytimeLabel+' · ':'')+(s.weatherVisible===false?'天气已隐藏':(s.hasBattleWeather&&s.weatherPreview?'预览 ':'')+weather)
     const stats=s.originalStats
     q('message').dataset.error=String(!!(s.error||s.appearanceError))
     q('message').textContent=s.error?'正式地表加载失败，已保留坐标白盒。':

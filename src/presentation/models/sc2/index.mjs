@@ -419,7 +419,7 @@ function compileResourceMaterial(sourceMat, kind) {
       const geyserSeam = smoothstep(-0.3, 4.5, vGeyserY)
       return vec4(c.rgb.mul(mix(float(0.18), float(1.0), geyserSeam)), c.a)
     })()
-    return attachBattleWeatherCoat(mat, {structure: true, snowWeight: 0.52, wetWeight: 0.9, groundDust: 0.25})
+    return attachBattleWeatherCoat(mat, {structure: true, scenery: true, snowWeight: 0.52, wetWeight: 0.9, groundDust: 0.25})
   }
   return mat
 }
@@ -789,6 +789,12 @@ function resolveSc2TeamColor(object, material) {
   return null
 }
 
+// Materials can be shared by many bases, but each crystal has its own
+// match-clock pulse. Unlit objects and non-field previews keep zero gain.
+const _nexusRadiance = uniform(0).onObjectUpdate(({object}, self) => {
+  self.value = object?.nexusRadiance ?? 0
+})
+
 const _sc2TeamColorRef = uniform(new T.Color(0x041585)).onObjectUpdate(({object, material}, self) => {
   const src = resolveSc2TeamColor(object, material)
   if (src) self.value.copy(src)
@@ -917,6 +923,7 @@ function compileTeamMaterial(sourceMat, team, cloaked = false, kind = '', unique
   const isTerran = !isZerg && !isProtoss
   const isStructure = Boolean(D[kind]?.building && kind !== 'sc2_mineral' && kind !== 'sc2_geyser')
   const isCrystal = Boolean(sourceMat.userData?.sc2Crystal)
+  const nexusCrystal = isCrystal && kind === 'sc2_nexus'
 
   let mat = safeCloneMaterial(sourceMat)
   const rawEvioLayer = extractEvioSphereLayer(mat, sourceMat)
@@ -1039,7 +1046,7 @@ function compileTeamMaterial(sourceMat, team, cloaked = false, kind = '', unique
     ? _dissolveNodeCache.get(sourceMat)?.get(nodeKey) ?? null
     : null
   const applyTeamTint = !isCrystal && isOpaqueBody && Boolean(mat.map)
-  const canShareArchetype = !dissolveState && !evioLayer
+  const canShareArchetype = !dissolveState && !evioLayer && !nexusCrystal
   const bwSnowWeight = isStructure ? (isZerg ? 0.42 : 0.72) : (isZerg ? 0.16 : 0.24)
   const bwWetWeight = isZerg ? 0.72 : 1.0
   const bwGroundDust = isStructure ? (isZerg ? 0.12 : 0.36) : 0.0
@@ -1073,9 +1080,9 @@ function compileTeamMaterial(sourceMat, team, cloaked = false, kind = '', unique
     return cacheAndReturn(mat)
   }
 
+  const vLocalPos = varying(positionGeometry, 'vSc2LocalPos')
   if (isOpaqueBody || applyTeamTint || isZergWetSac || dissolveState || isCrystal || evioLayer) {
     const isBlendDissolve = Boolean(dissolveState && (dissolveState.spec.blend ?? 0) >= 1)
-    const vLocalPos = varying(positionGeometry, 'vSc2LocalPos')
     const vDecalUv1 = decalNode ? varying(uv(1), 'vSc2DecalUv1') : null
     const vDissolveUv = dissolveState ? varying(buildDissolveUvTsl(dissolveState.spec), 'vSc2DissolveUv') : null
     const specColorMap = mat.specularColorMap ?? null
@@ -1315,6 +1322,12 @@ function compileTeamMaterial(sourceMat, team, cloaked = false, kind = '', unique
         if (isCrystal) {
           const crysFres = pow(float(1.0).sub(clamp(abs(dot(normalView, positionViewDirection)), 0.0, 1.0)), 2.5)
           e = e.add(vec3(0.18, 0.76, 1.0).mul(crysFres.mul(0.48)))
+          if (nexusCrystal) {
+            // Give the crystal itself a luminous core. Retain its normal
+            // response and brighter Fresnel edges rather than flattening it.
+            const radiance = _nexusRadiance.mul(crysFres.mul(.45).add(.72))
+            e = e.add(vec3(.065,.69,1.46).mul(radiance))
+          }
         }
         return e
       })()
@@ -1352,6 +1365,7 @@ function compileTeamMaterial(sourceMat, team, cloaked = false, kind = '', unique
     attachBattleWeatherCoat(mat, {
       structure: isStructure,
       snowWeight: bwSnowWeight,
+      restPosition: vLocalPos,
       wetWeight: bwWetWeight,
       groundDust: bwGroundDust,
       archetypeKey: archetypeKey ? `sc2:${archetypeKey}` : '',
@@ -2490,6 +2504,12 @@ class Sc2ActorView {
   get hasPortStructure() {
     return !this.#dying && !this.#disposed && !this.#pooled && (!this.#cloaked || this.#kind === 'sc2_creep_tumor') &&
       this.#ghostMode === 'none' && !!(this.#modelRoot?.visible || this.#buildRigHolder?.visible)
+  }
+
+  get nexusCrystal() {
+    if (this.#kind !== 'sc2_nexus' || !this.hasPortStructure) return null
+    // Only the crystal primitive of the visible hull, never its team panels.
+    return this.#lightSockets?.visiblePart(1, 0, 4) ?? null
   }
 
   tumorSurface(anchor, out) {

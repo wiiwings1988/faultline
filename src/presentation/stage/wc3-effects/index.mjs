@@ -4,6 +4,7 @@ import {WC3_UNIT_SPECS,WC3_ABILITIES} from '../../../units/wc3-catalog.ts'
 import {attackWeapon} from '../../models/wc3/animation.mjs'
 import {wcDeathMaterial} from '../../models/wc3/death-art.mjs'
 import {Brush,point,sat} from './brush.mjs'
+import {FrameEffectsCache} from './frame-cache.mjs'
 import {CombatModels} from './models.mjs'
 import {palette,spellStyle,weaponStyle} from './plans.mjs'
 import {field} from './fields.mjs'
@@ -130,6 +131,10 @@ export class WarcraftEffects {
     this.b=new Brush(scene,height,light)
     this.models=new CombatModels(scene,loader)
     this.actors=actors
+    this.frameCache=new FrameEffectsCache()
+  }
+  setFrameAuraActors(actorsList){
+    ;(this.frameCache ??= new FrameEffectsCache()).setFrameAuraActors(actorsList)
   }
   /** Optional bone-sampled blade tracks from ActorLayer (e.g. Demon Hunter
    * left/right warglaives). Suppresses the procedural twin-arc fallback for
@@ -151,7 +156,7 @@ export class WarcraftEffects {
     if(hit && (tick==null || hit.tick===tick))return hit.point
   }
   prepare(entities){
-    this.models.prepare(entities)
+    ;(this.frameCache ??= new FrameEffectsCache()).prepareEntities(this.models,entities)
   }
   seen(f,time){
     if(f.id==null)return false
@@ -190,11 +195,12 @@ export class WarcraftEffects {
     // The draw follows pose interpolation. Read the hand once for missiles,
     // continuously for tethers. Never move an origin across a teleport or
     // replace a chain spell's previous victim with the original caster.
-    const caster=this.actors.get(s.source)
+    const cache=this.frameCache
+    const caster=cache?.inDraw ? cache.actor(s.source,this.actors) : this.actors.get(s.source)
     if(s.hand && caster?.base) {
       const {x,z}=caster.base.position
       if(Math.hypot(x-s.start.x,z-s.start.z)<30) {
-        const hand=caster.body?.castWorld?.()
+        const hand=cache?.inDraw ? cache.castPoint(s.source,this.actors) : caster.body?.castWorld?.()
         if(hand)s.start.copy(hand)
       }
     }
@@ -267,17 +273,23 @@ export class WarcraftEffects {
     // Only leave the short arrival flash at the original cast point.
     if (id==='ANto') plan={shape:'summon',tone:'storm',mode:'flash'}
     if(end || (f.phase!=='hit' && ['follow','aura','tether'].includes(plan.mode))) {
-      this.active=this.active.filter(s=>{
-        if(s.id!==id || s.flight || s.plan.mode==='residue')return true
-        // Two anonymous casts need not have the same caster. Do not clear
-        // unrelated fields when projection strips the source.
-        if(f.shooterId==null)return f.targetId==null || s.target!==f.targetId
-        if(s.source!==f.shooterId)return true
-        // Self auras and channels are caster-owned. Only independently
-        // dispellable target buffs need an extra target check on end.
-        if(end && (s.plan.mode!=='follow'||f.targetId==null))return false
-        return s.target!==f.targetId
-      })
+      let kept=0
+      for(let i=0;i<this.active.length;i++){
+        const s=this.active[i]
+        let keep=true
+        if(s.id===id && !s.flight && s.plan.mode!=='residue'){
+          // Two anonymous casts need not have the same caster. Do not clear
+          // unrelated fields when projection strips the source.
+          if(f.shooterId==null)keep=f.targetId==null || s.target!==f.targetId
+          else if(s.source===f.shooterId){
+            // Self auras and channels are caster-owned. Only independently
+            // dispellable target buffs need an extra target check on end.
+            keep=!(end && (s.plan.mode!=='follow'||f.targetId==null)) && s.target!==f.targetId
+          }
+        }
+        if(keep)this.active[kept++]=s
+      }
+      this.active.length=kept
     }
     // Only surviving storm/earth/fire spirits issue this end event.
     if(end){
@@ -311,13 +323,19 @@ export class WarcraftEffects {
     // cannot tell us whether it hit, was resisted or has been dispelled.
     if(snares.has(id) && !f.travelSeconds)plan={shape:'burst',tone:plan.tone,mode:'flash'}
     const {shape,mode,tone}=plan
+    const shooter=this.actors.get(f.shooterId)
     const p=this.b.floor(point(f.tx??f.x,0,f.ty??f.y),f.targetAir?62:1)
-    const start=this.b.floor(point(f.x,0,f.y),21+(this.actors.get(f.shooterId)?.flyLift??0))
+    const start=this.b.floor(point(f.x,0,f.y),21+(shooter?.flyLift??0))
     if (shape==='rail') {
       // A finisher replaces the previous instant tracer. Do not leave
       // the preceding red beam hanging at the rifle's old idle position.
-      this.active=this.active.filter(s=>s.id!=='shade-rifle'||s.source!==f.shooterId)
-      const socket=this.actors.get(f.shooterId)?.body?.muzzleWorld?.()
+      let kept=0
+      for(let i=0;i<this.active.length;i++){
+        const s=this.active[i]
+        if(s.id!=='shade-rifle'||s.source!==f.shooterId)this.active[kept++]=s
+      }
+      this.active.length=kept
+      const socket=shooter?.body?.muzzleWorld?.()
       if (socket) start.copy(socket)
     }
     const wave=waves.has(id) && f.phase!=='hit' ? alignWave(id,start,p,this.b) : undefined
@@ -330,17 +348,19 @@ export class WarcraftEffects {
     const life=proc ? (['AOre','AIrc','Afrz'].includes(id) && seconds>0?seconds:.46) : flight ? travel+.35 :mode==='flash'||!seconds?
       (shape==='arc'||shape==='rail'?.32:shape==='burst'?.52:1.02):Math.min(120,Math.max(.25,seconds))
     const born=f.tick==null?time:f.tick/HZ
-    if(launch)this.actors.get(f.shooterId)?.body?.spellRelease?.(id,born,travel>0)
+    if(launch)shooter?.body?.spellRelease?.(id,born,travel>0)
     const radius=effectiveRadius(f.radius,mode)
-    const key='wcfx_s'+id
-    this.models.load(key)
+    const cache=(this.frameCache ??= new FrameEffectsCache())
+    const key=cache.spellKey(id)
+    cache.loadModel(this.models,key)
     this.push({id,phase:f.phase,start,p,plan,pal,radius,life,travel,key,born,flight,launch,
       needsHit:f.trackedMissile===true,
       wave,hand:launch && !wave && shape!=='gate' && shape!=='rail',seed:f.id??f.shooterId??1,
       target:f.targetId,source:f.shooterId,track:id==='Afrz'?f.targetId:follows(plan,f),arch:Math.min(34,d*.16)})
   }
   shot(f,start,end,time){
-    if (f.type==='shot' && f.style==='snipe' && this.actors.get(f.shooterId)?.e?.kind==='scx_hero_shade') {
+    const shooter=f.shooterId!=null ? this.actors.get(f.shooterId) : undefined
+    if (f.type==='shot' && f.style==='snipe' && shooter?.e?.kind==='scx_hero_shade') {
       const p=this.b.floor(end.clone(),f.targetAir?62:0)
       this.push({id:'shade-rifle',start:start.clone(),p,plan:{shape:'rail',mode:'flash'},pal:palette.blood,
         born:time,life:.18,travel:0,radius:12,source:f.shooterId,seed:f.id??f.shooterId})
@@ -358,7 +378,7 @@ export class WarcraftEffects {
     const p=fatal ? fatal.clone() : end.clone()
     if(!fatal && f.targetAir)p.y+=62
     const spec=f.sourceKind?WC3_UNIT_SPECS[f.sourceKind]:undefined
-    const weapon=spec?attackWeapon(spec,f.targetAir,f.weaponSlot,this.actors.get(f.shooterId)?.e?.uprooted):undefined
+    const weapon=spec?attackWeapon(spec,f.targetAir,f.weaponSlot,shooter?.e?.uprooted):undefined
     const artillery=weapon ? weapon.weaponType==='artillery'
       : (f.style==='wc_artillery'||f.style==='wc_plague_lob'||f.style==='wc_glaive_lob'||(f.style==='wc_lob'&&f.targetId==null))
     if(artillery)this.b.floor(p,1)
@@ -378,11 +398,11 @@ export class WarcraftEffects {
       plan.shape==='arrow'||plan.shape==='spear'?Math.min(18,distance*.065):
       Math.min(26,distance*.09)
     const key=shotModelKey(f,plan)
-    if(key)this.models.load?.(key)
+    if(key)(this.frameCache ??= new FrameEffectsCache()).loadModel(this.models,key)
     const life=plan.shape==='pierce'?.26:plan.shape==='bounce'?.28:
       meleeShapes.has(plan.shape)?.24:(plan.shape==='cannon'||plan.shape==='orb_ray')?.28:travel+.35
     const target=(artillery || fatal || (f.targetId!=null && !this.actors.has(f.targetId))) ? undefined : f.targetId
-    const body=this.actors.get(f.shooterId)?.body
+    const body=shooter?.body
     const liveBlade=meleeShapes.has(plan.shape) && f.shooterId!=null &&
       ((plan.shape==='twin' && !!body?.glaive) ||
        Math.abs(time-(this.bladeTracks.get(f.shooterId)?.drawnAt??-9))<.09)
@@ -396,114 +416,128 @@ export class WarcraftEffects {
   }
   draw(time,bounds){
     const b=this.b
+    const cache=(this.frameCache ??= new FrameEffectsCache())
     b.reset()
     this.models.begin()
     const visible=this.visible
     this.contacts.clear()
     visible.length=0
-    for(const [actorId,entry] of this.bladeTracks){
-      if(time-entry.time>.18 || (entry.bound && !this.actors.has(actorId))){
-        this.bladeTracks.delete(actorId)
-        continue
+    cache.beginDraw(this.actors)
+    try{
+      for(const [actorId,entry] of this.bladeTracks){
+        if(time-entry.time>.18 || (entry.bound && !cache.actor(actorId,this.actors))){
+          this.bladeTracks.delete(actorId)
+          continue
+        }
+        for(const track of entry.blades??[]){
+          const tip=track?.at?.(-1)?.tip
+          if(bounds && tip && (tip.x<bounds.x-160 || tip.x>bounds.x+bounds.w+160 ||
+             tip.z<bounds.y-160 || tip.z>bounds.y+bounds.h+160))continue
+          const span=entry.style==='hammer'?.36:entry.style==='claw'?.42:.56
+          if(drawBladeTrack(b,track,entry.pal,{time,bladeSpan:span}))entry.drawnAt=time
+        }
       }
-      for(const track of entry.blades??[]){
-        const tip=track?.at?.(-1)?.tip
-        if(bounds && tip && (tip.x<bounds.x-160 || tip.x>bounds.x+bounds.w+160 ||
-           tip.z<bounds.y-160 || tip.z>bounds.y+bounds.h+160))continue
-        const span=entry.style==='hammer'?.36:entry.style==='claw'?.42:.56
-        if(drawBladeTrack(b,track,entry.pal,{time,bladeSpan:span}))entry.drawnAt=time
-      }
-    }
-    let kept=0
-    for(const s of this.active) {
-      let t=time-s.born
-      if(t>=s.life)continue
-      if (s.plan.shape==='rail') {
-        const socket=this.actors.get(s.source)?.body?.muzzleWorld?.()
-        if (socket) s.start.copy(socket)
-      }
-      if(t<0) {
+      let kept=0
+      for(const s of this.active) {
+        let t=time-s.born
+        if(t>=s.life)continue
+        if (s.plan.shape==='rail') {
+          const socket=cache.muzzlePoint(s.source,this.actors)
+          if (socket) s.start.copy(socket)
+        }
+        if(t<0) {
+          this.active[kept++]=s
+          continue
+        }
+        if(s.track!=null && !s.flight){
+          const tracked=cache.actor(s.track,this.actors)
+          if(!tracked?.base || lostVisibleMark(s,tracked))continue
+          const tp=tracked.base.position
+          s.p.set(tp.x,tp.y+(tracked.flyLift??0),tp.z)
+          if(s.plan.shape==='tornado')b.floor(s.p,0)
+        }
+        if(s.plan.mode==='tether'){
+          const src=cache.castOrActorPoint(s.source,25,this.actors)
+          if(!src)continue
+          s.start.copy(src)
+        }
+        if(s.launch)this.launch(s,time)
+        if(s.flight && s.target!=null && !s.landed){
+          const dest=cache.impactPoint(s.target,this.actors)
+          if(dest){
+            s.p.copy(dest)
+            if(s.plan.shape==='bomb')b.floor(s.p,2)
+          }
+          // A skipped render frame must not turn fog loss or an earlier
+          // death into a hit at the previous (possibly stale) location.
+          else if(s.travel>0 || s.plan.shape==='net')continue
+          s.landed=t>=s.travel
+        }
+        if(s.plan.mode==='tether' || s.plan.shape==='rail'){
+          const imp=cache.impactPoint(s.target,this.actors)
+          s.center=imp ? (s._centerVec ??= point(0,0,0)).copy(imp) : undefined
+        }
+        if(s.plan.mode==='contact' && !s.reason && t<.08){
+          const imp=cache.impactPoint(s.target,this.actors)
+          if(imp) s.center ? s.center.copy(imp) : (s.center=imp.clone())
+        }
         this.active[kept++]=s
-        continue
-      }
-      if(s.track!=null && !s.flight){
-        const q=this.actorPoint(s.track)
-        if(!q || lostVisibleMark(s,this.actors.get(s.track)))continue
-        if(s.plan.shape==='tornado')this.b.floor(q,0)
-        s.p.copy(q)
-      }
-      if(s.plan.mode==='tether'){
-        const src=this.actors.get(s.source)?.body?.castWorld?.() ?? this.actorPoint(s.source,25)
-        if(!src)continue
-        s.start.copy(src)
-      }
-      if(s.launch)this.launch(s,time)
-      if(s.flight && s.target!=null && !s.landed){
-        const dest=this.impactPoint(s.target)
-        if(dest){
-          s.p.copy(dest)
-          if(s.plan.shape==='bomb')this.b.floor(s.p,2)
+        if(bounds){
+          const margin=s.radius+180+(s.flight||s.wave||s.plan.mode==='tether'?s.start.distanceTo(s.p):0)
+          if(s.p.x<bounds.x-margin || s.p.x>bounds.x+bounds.w+margin ||
+             s.p.z<bounds.y-margin || s.p.z>bounds.h+bounds.y+margin)continue
         }
-        // A skipped render frame must not turn fog loss or an earlier
-        // death into a hit at the previous (possibly stale) location.
-        else if(s.travel>0 || s.plan.shape==='net')continue
-        s.landed=t>=s.travel
-      }
-      if(s.plan.mode==='tether' || s.plan.shape==='rail')s.center=this.impactPoint(s.target)
-      if(s.plan.mode==='contact' && !s.reason && t<.08)s.center=this.impactPoint(s.target) ?? s.center
-      this.active[kept++]=s
-      if(bounds){
-        const margin=s.radius+180+(s.flight||s.wave||s.plan.mode==='tether'?s.start.distanceTo(s.p):0)
-        if(s.p.x<bounds.x-margin || s.p.x>bounds.x+bounds.w+margin ||
-           s.p.z<bounds.y-margin || s.p.z>bounds.y+bounds.h+margin)continue
-      }
-      if(s.needsHit && t>=s.travel && !s.confirmed)continue
-      // Count only simultaneous, already visible impacts on one victim.
-      // A flight track should remain readable even in a crowded volley.
-      if(s.target!=null && ((s.flight && t>=s.travel && !s.missed) || s.plan.mode==='contact')){
-        this.contacts.set(s.target,(this.contacts.get(s.target)??0)+1)
-      }
-      visible.push(s)
-    }
-    this.active.length=kept
-    // A dense 56-unit fight peaked below the old 48-effect threshold.
-    // Preserve cast silhouettes and projectile cores, shed side particles.
-    const crowded=visible.length>=28
-    if(crowded)visible.sort((a,b)=>priority(b,time)-priority(a,time))
-    for(let i=0;i<visible.length;i++){
-      const s=visible[i],t=time-s.born
-      const overlap=s.target!=null && (s.plan.mode==='contact'||s.flight && t>=s.travel)
-        ? this.contacts.get(s.target)??1 : 1
-      b.exposure(overlap>1?Math.max(.46,1/Math.sqrt(overlap)):1)
-      s.reduced=crowded || overlap>=3 || b.light.count>b.light.cap*.62
-      b.reserve(visible.length-i-1)
-      if(s.plan.mode==='residue'){
-        groundResidue(b,s,t)
-        continue
-      }
-      if(s.plan.mode==='contact') {
-        contact(b,s,t)
-      }else if(s.plan.mode==='proc') {
-        drawProc(b,s,s.p,t)
-      }else if(s.flight){
-        // A valid rig can still have a slow/hidden weapon in this clip.
-        // Suppress the fallback only once its actual ribbon is visible.
-        if(!s.boneRibbon && meleeShapes.has(s.plan.shape)){
-          const ribbon=this.bladeTracks.get(s.source)
-          if(ribbon?.drawnAt===time && (ribbon.slot==null||ribbon.slot===s.weaponSlot))s.boneRibbon=true
+        if(s.needsHit && t>=s.travel && !s.confirmed)continue
+        // Count only simultaneous, already visible impacts on one victim.
+        // A flight track should remain readable even in a crowded volley.
+        if(s.target!=null && ((s.flight && t>=s.travel && !s.missed) || s.plan.mode==='contact')){
+          this.contacts.set(s.target,(this.contacts.get(s.target)??0)+1)
         }
-        projectile(b,this.models,s,s.p,t)
-      }else{
-        const alpha=sat((s.life-t)*3.6)
-        if(s.hand && s.plan.shape!=='net' && t<.36 && s.start.distanceTo(s.p)>30)spark(b,s.start,s.pal,t/.36,18,s.seed,5)
-        field(b,this.models,s,s.p,t,alpha)
+        visible.push(s)
       }
-      if(!s.reduced && (s.id || s.weaponRaw))nativeAccents(b,s,t)
+      this.active.length=kept
+      // A dense 56-unit fight peaked below the old 48-effect threshold.
+      // Preserve cast silhouettes and projectile cores, shed side particles.
+      const crowded=visible.length>=28
+      if(crowded)cache.sortVisible(visible,time,priority)
+      for(let i=0;i<visible.length;i++){
+        const s=visible[i],t=time-s.born
+        const overlap=s.target!=null && (s.plan.mode==='contact'||s.flight && t>=s.travel)
+          ? this.contacts.get(s.target)??1 : 1
+        b.exposure(overlap>1?Math.max(.46,1/Math.sqrt(overlap)):1)
+        s.reduced=crowded || overlap>=3 || b.light.count>b.light.cap*.62
+        b.reserve(visible.length-i-1)
+        if(s.plan.mode==='residue'){
+          groundResidue(b,s,t)
+          continue
+        }
+        if(s.plan.mode==='contact') {
+          contact(b,s,t)
+        }else if(s.plan.mode==='proc') {
+          drawProc(b,s,s.p,t)
+        }else if(s.flight){
+          // A valid rig can still have a slow/hidden weapon in this clip.
+          // Suppress the fallback only once its actual ribbon is visible.
+          if(!s.boneRibbon && meleeShapes.has(s.plan.shape)){
+            const ribbon=this.bladeTracks.get(s.source)
+            if(ribbon?.drawnAt===time && (ribbon.slot==null||ribbon.slot===s.weaponSlot))s.boneRibbon=true
+          }
+          projectile(b,this.models,s,s.p,t)
+        }else{
+          const alpha=sat((s.life-t)*3.6)
+          if(s.hand && s.plan.shape!=='net' && t<.36 && s.start.distanceTo(s.p)>30)spark(b,s.start,s.pal,t/.36,18,s.seed,5)
+          field(b,this.models,s,s.p,t,alpha)
+        }
+        if(!s.reduced && (s.id || s.weaponRaw))nativeAccents(b,s,t)
+      }
+      b.reserve(0)
+      b.exposure(1)
+      const auraActors=cache.consumeAuraActors(this.actors)
+      if(auraActors?.values)drawAuras(b,auraActors,time,bounds,palette,this.models,crowded)
+      b.finish()
+    }finally{
+      cache.endDraw()
     }
-    b.reserve(0)
-    b.exposure(1)
-    if(this.actors?.values)drawAuras(b,this.actors,time,bounds,palette,this.models,crowded)
-    b.finish()
   }
   reset(){
     this.active.length=0
@@ -514,6 +548,7 @@ export class WarcraftEffects {
     this.contacts.clear()
     this.renderedHits.clear()
     this.bladeTracks.clear()
+    this.frameCache?.reset()
     this.models.begin()
     this.b.reset()
   }

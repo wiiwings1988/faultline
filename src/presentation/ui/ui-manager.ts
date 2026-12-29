@@ -9,7 +9,7 @@ import {DEFAULT_UI_PAGES} from './registry.ts'
 import {GraphicsGuardOverlay} from './shared/graphics-guard.ts'
 import {renderGuideModal} from './shared/guide-modal.ts'
 import {SETTINGS_HELP_MAP, renderInspectorContent, renderSettingsModal} from './shared/settings-modal.ts'
-import {installV19Foundry} from './shared/v19-foundry.ts'
+import {installV19Foundry, syncV19CursorTheme} from './shared/v19-foundry.ts'
 import type {
   AssetLoadPolicy, LocalMapSummary, MainMenuWeather, RaceId, SettingsTabId, UIPage, UIPageContext, UIPageDescriptor, UIPageId, UIPageModule, UIServices, UISharedState,
 } from './types.ts'
@@ -37,6 +37,7 @@ export type UIManagerInit = {
   initialMap?: MapId
   initialScenario?: Scenario
   initialRace?: RaceId
+  firstLobbyRace?: RaceId
   initialAiRace?: RaceId
   initialSkin?: SkinMode
   initialRoster?: RosterMode
@@ -73,12 +74,14 @@ export class UIManager {
   private hoverButton?: HTMLButtonElement
   private activeHelpKey = ''
   private navToken = 0
+  private firstLobbyRace?: RaceId
   private readonly lockedMenuWeather?: MainMenuWeather
   private readonly unsubQuality: () => void
 
   constructor(init: UIManagerInit) {
     installV19Foundry()
     this.services = init.services
+    this.firstLobbyRace = init.firstLobbyRace
     this.lockedMenuWeather = init.initialMenuWeather
 
     const initialSkin = init.initialSkin ?? 'custom'
@@ -211,9 +214,21 @@ export class UIManager {
     this.currentDescriptor = descriptor
     this.currentPage = page
 
+    // Apply the menu default once, before the hangar or room form reads
+    // the selection. Direct training starts and restored seats own theirs.
+    if (this.firstLobbyRace && (pageId === 'versus' || pageId === 'multiplayer')) {
+      const lobby = this.services.multiplayer?.getState()
+      if (!lobby?.room && !lobby?.matchmaking.ticket && !lobby?.matchmaking.proposal) {
+        this.state.playerRace = this.firstLobbyRace
+        this.services.onOutOfGameStateChange?.(this.state)
+      }
+      this.firstLobbyRace = undefined
+    }
+
     this.shellRoot.hidden = !descriptor.outOfGame
     this.shellRoot.dataset.uiPage = pageId
     document.documentElement.classList.toggle('shell-active', descriptor.outOfGame)
+    this.syncPageCursorTheme()
     this.services.onPageChange?.(pageId, descriptor.outOfGame)
     if (!page.deferMenuMusic) {
       this.services.syncMenuMusic?.(this.state.mainMenuWeather, descriptor.outOfGame, pageId === 'main-menu')
@@ -297,9 +312,11 @@ export class UIManager {
   }
 
   patchState(patch: Partial<UISharedState>): void {
+    if (patch.playerRace !== undefined) this.firstLobbyRace = undefined
     const prevWeather = this.state.mainMenuWeather
     const prevWarmKey = `${this.state.selectedMap}|${this.state.scenario}|${this.state.rosterMode}|${this.state.playerRace}|${this.state.aiRace}|${this.state.skinMode}|${this.state.voiceLang}`
     Object.assign(this.state, patch)
+    this.syncPageCursorTheme()
     if (this.state.mainMenuWeather !== prevWeather && this.currentDescriptor && !this.currentPage?.deferMenuMusic) {
       this.services.syncMenuMusic?.(this.state.mainMenuWeather, this.isOutOfGame, this.currentId === 'main-menu')
     }
@@ -359,6 +376,16 @@ export class UIManager {
     document.documentElement.classList.remove('shell-active')
     this.abort.abort()
     this.shellRoot.remove()
+  }
+
+  private syncPageCursorTheme(): void {
+    if (this.currentId === 'multiplayer') {
+      syncV19CursorTheme(this.state.playerRace)
+    } else if (this.currentId === 'campaign') {
+      syncV19CursorTheme(this.state.campaignRace)
+    } else if (this.currentId === 'main-menu' || this.currentId === 'versus') {
+      syncV19CursorTheme('lobby')
+    }
   }
 
   private createContext(pageId: UIPageId): UIPageContext {

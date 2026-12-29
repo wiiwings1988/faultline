@@ -38,7 +38,8 @@ export const DEFAULT_UI_PAGES: readonly UIPageDescriptor[] = [
     outOfGame: true,
     modulePath: 'presentation/ui/pages/main-menu/index.js',
     styles: [SHARED_CHROME, 'presentation/ui/pages/main-menu/style.css',
-      'presentation/ui/pages/main-menu/tavern-page.css', 'presentation/ui/pages/main-menu/tavern-ui.css'],
+      'presentation/ui/pages/main-menu/tavern-page.css', 'presentation/ui/pages/main-menu/tavern-ui.css',
+      'presentation/ui/pages/main-menu/tavern-social.css'],
     keepAlive: true,
   },
   {

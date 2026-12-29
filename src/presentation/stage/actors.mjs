@@ -14,6 +14,9 @@ import {syncVisibleCorpses, wcDeathStyle, wcImpactStyle} from '../models/wc3/cas
 import {contactSound,contactStyle,impactSurface} from '../models/wc3/surface.mjs'
 import {landingCues} from '../models/wc3/weapon-cues.ts'
 import {wc3WeaponPack} from '../models/wc3/assets.ts'
+import {prepareSites} from '../models/wc3/site-warmup.mjs'
+import {GuardLossWarmup} from '../models/wc3/guard-loss-warmup.mjs'
+import {prepareHalls} from '../models/wc3/hall-warmup.mjs'
 import {CrossRemains} from '../models/wc3/cross-remains.mjs'
 import {isWc3Kind, WC3_UNIT_SPECS} from '../../units/wc3-catalog.ts'
 import {MineRoots} from '../models/wc3/roots.mjs'
@@ -37,7 +40,8 @@ import {getGraphicsQualityProfile} from '../quality.ts'
 
 export const FLY_ELEVATION = 62
 
-const heading = e => fieldKind(e) && D[e.kind]?.building && !e.uprooted ? -Math.PI / 4 : sc2ChassisHeading(e)
+const EMPTY_MAP = new Map()
+const heading = (e, def = D[e.kind]) => fieldKind(e) && def?.building && !e.uprooted ? -Math.PI / 4 : sc2ChassisHeading(e)
 const LOW_BACK = 'sc2:marauder:02d'
 const IRON_GUARD = 'sc2:marauder:03'
 const MISSILE_SUIT = 'sc2:marauder:04a'
@@ -107,6 +111,22 @@ export class ActorLayer {
   #occupied = new Map()
   #firstContacts = new Map()
   #patientPoint = new T.Vector3()
+  #splatterPoint = new T.Vector3()
+  #aliveIds = new Set()
+  #lethalIds = new Set()
+  #shownIds = new Set()
+  #pendingSc2Loads = new Set()
+  #forestHighlightDirty = true
+  #lastForestRev = -1
+  #lastForestHoverId = undefined
+  #lastForestSelection = []
+  #animatedAllActors = false
+  #actorSequence = 0
+  #podEntities = []
+  #healingMedics = []
+  #visibleRingActors = []
+  #morphChangedActors = []
+  #auraActors = []
   sc2
   skinMode = 'custom'
   #skinRevision = 0
@@ -365,20 +385,21 @@ export class ActorLayer {
 
   add(e) {
     const {tag, body, soleKind} = this.#createBody(e)
+    const def = D[e.kind]
     const relief = !!this.groundHeightAt
     const base = new T.Group()
     base.add(body.root)
     let shadow
     let shadowSteps = 0
     if (body.contactDecal !== false) {
-      shadowSteps = Math.ceil(D[e.kind].r / 4)
+      shadowSteps = Math.ceil(def.r / 4)
       let geo = this.contact
       if (relief) {
         const bucket = this.#shadowGeoPool.get(shadowSteps)
         geo = bucket?.length ? bucket.pop() : new T.PlaneGeometry(2, 2, shadowSteps, shadowSteps).rotateX(-Math.PI / 2)
       }
       shadow = new T.Mesh(geo, this.shade)
-      shadow.scale.setScalar(D[e.kind].r * 1.46)
+      shadow.scale.setScalar(def.r * 1.46)
       shadow.position.y = .48
       shadow.renderOrder = RENDER_ORDER.GROUND_DECAL
       shadow.visible = e.started !== false
@@ -387,26 +408,84 @@ export class ActorLayer {
     const ring = this.rings.createMesh(e, relief)
     const ringScale = this.rings.ringScaleFor(e.kind)
     base.add(ring)
+    const officer = SC_HERO_ALL_SPECS[e.kind]
+    const wc = tag.startsWith('wc3:') ? tag.slice(4) : undefined
     const actor = {
       modelTag: tag, body, base, ring, ringScale, shadow, shadowSteps, e, relief,
       soles: body.soles?.bind(body) ?? readSoles(body.root, soleKind),
       flyLift: e.flying ? FLY_ELEVATION : 0,
       lastMorphTarget: e.morphTarget ?? '',
+      defKind: e.kind,
+      def,
+      heroScale: officer?.modelScale ?? 1,
+      wcKind: wc,
+      tagSettled: !tag.startsWith('pending:') && (wc !== undefined || tag === this.#wantedTag(e)),
+      tagKind: e.kind,
+      tagMorph: e.morphTarget ?? '',
+      tagRoster: e.rosterMode,
+      tagViewerRoster: this.viewerFrame?.rosterMode,
+      tagSkin: this.skinMode,
+      tagPod: e.podOpen != null,
+      tagAnvil: Boolean(e.anvil),
+      tagGhostKit: Boolean(e.ghostKit),
+      _wasNetted: false,
+      sequence: ++this.#actorSequence,
     }
-    const officer = SC_HERO_ALL_SPECS[e.kind]
-    if (officer || e.hero && tag.startsWith('wc3:')) {
-      actor.insignia = new FieldInsignia(base,officer ?? D[e.kind],D[e.kind].r,applyTacticalGroundDepthBias)
+    if (officer || e.hero && wc !== undefined) {
+      actor.insignia = new FieldInsignia(base,officer ?? def,def.r,applyTacticalGroundDepthBias)
     }
     if (e.x !== undefined && e.y !== undefined) {
-      this.place(actor, e.x, e.y, heading(e))
+      this.place(actor, e.x, e.y, heading(e, def))
     }
     this.scene.add(base)
     this.actors.set(e.id, actor)
   }
 
+  #stampSettledTag(a, e, wc) {
+    a.wcKind = wc
+    a.tagSettled = true
+    a.tagKind = e.kind
+    a.tagMorph = e.morphTarget ?? ''
+    a.tagRoster = e.rosterMode
+    a.tagViewerRoster = this.viewerFrame?.rosterMode
+    a.tagSkin = this.skinMode
+    a.tagPod = e.podOpen != null
+    a.tagAnvil = Boolean(e.anvil)
+    a.tagGhostKit = Boolean(e.ghostKit)
+  }
+
+  #refreshActorDef(a, kind) {
+    if (a.defKind === kind) return a.def
+    a.defKind = kind
+    a.def = D[kind]
+    a.heroScale = SC_HERO_ALL_SPECS[kind]?.modelScale ?? 1
+    return a.def
+  }
+
   #refreshBodyIfChanged(a, e) {
-    const wantedTag = this.#wantedTag(e)
-    if (a.modelTag === wantedTag) return
+    const wc = fieldKind(e)
+    if (wc !== undefined) {
+      if (a.wcKind === wc) return
+    } else if (
+      a.tagSettled &&
+      a.wcKind === undefined &&
+      a.tagKind === e.kind &&
+      a.tagMorph === (e.morphTarget ?? '') &&
+      a.tagRoster === e.rosterMode &&
+      a.tagViewerRoster === this.viewerFrame?.rosterMode &&
+      a.tagSkin === this.skinMode &&
+      a.tagPod === (e.podOpen != null) &&
+      a.tagAnvil === Boolean(e.anvil) &&
+      a.tagGhostKit === Boolean(e.ghostKit)
+    ) {
+      return
+    }
+    const wantedTag = wc !== undefined ? 'wc3:' + wc : this.#wantedTag(e)
+    if (a.modelTag === wantedTag) {
+      this.#stampSettledTag(a, e, wc)
+      return
+    }
+    a.tagSettled = false
     if (wantedTag.startsWith('native:')) {
       const nativeKey = wantedTag.slice(7)
       if (ALL_AUTHORED_KEYS.includes(nativeKey) && !this[nativeKey]) {
@@ -422,17 +501,26 @@ export class ActorLayer {
       }
       // Keep the live unit mesh visible while a dedicated morph/target GLB finishes streaming (never flash fallback cylinder)
       if (!this.sc2.getResolvedGltf(wantedSc2Key)) {
-        this.sc2.loadGltf(wantedSc2Key).then(loaded => {
-          if (loaded) this.#skinRevision++
-        }).catch(() => {})
+        if (!this.#pendingSc2Loads.has(wantedSc2Key)) {
+          this.#pendingSc2Loads.add(wantedSc2Key)
+          this.sc2.loadGltf(wantedSc2Key).then(loaded => {
+            this.#pendingSc2Loads.delete(wantedSc2Key)
+            if (loaded) this.#skinRevision++
+          }).catch(error => {
+            console.warn('变形模型加载失败，保留当前模型',wantedSc2Key,error)
+            this.#pendingSc2Loads.delete(wantedSc2Key)
+          })
+        }
         return
       }
       if (!isSuit(a.modelTag) && !isSuit(wantedTag) &&
           a.modelTag.startsWith('sc2:') && a.body.retargetMorph?.(wantedSc2Key, e.kind)) {
+        const def = this.#refreshActorDef(a, e.kind)
         a.modelTag = wantedTag
+        this.#stampSettledTag(a, e, undefined)
         a.ringScale = this.rings.ringScaleFor(e.kind)
         a.ring.scale.set(a.ringScale, 1, a.ringScale)
-        if (a.shadow) a.shadow.scale.setScalar(D[e.kind].r * 1.46)
+        if (a.shadow) a.shadow.scale.setScalar(def.r * 1.46)
         a.soles = readSoles(a.body.root, e.kind)
         a.placed = false
         return
@@ -440,12 +528,15 @@ export class ActorLayer {
     }
     a.body.dispose()
     const {tag, body, soleKind} = this.#createBody(e)
+    const def = this.#refreshActorDef(a, e.kind)
     a.modelTag = tag
+    if (tag === wantedTag) this.#stampSettledTag(a, e, wc)
+    else a.wcKind = tag.startsWith('wc3:') ? tag.slice(4) : undefined
     a.body = body
     a.base.add(body.root)
     a.ringScale = this.rings.ringScaleFor(e.kind)
     a.ring.scale.set(a.ringScale, 1, a.ringScale)
-    if (a.shadow) a.shadow.scale.setScalar(D[e.kind].r * 1.46)
+    if (a.shadow) a.shadow.scale.setScalar(def.r * 1.46)
     a.soles = body.soles?.bind(body) ?? readSoles(body.root, soleKind)
     a.placed = false
   }
@@ -453,6 +544,7 @@ export class ActorLayer {
   place(a, x, z, yaw, dt = 1 / 60) {
     const p = a.base.position
     const flying = !!a.e.flying
+    const def = this.#refreshActorDef(a, a.e.kind)
     if (a.relief && (!a.placed || p.x !== x || p.z !== z)) {
       const sample = this.groundHeightAt
       p.set(x, sample(x, z), z)
@@ -480,8 +572,8 @@ export class ActorLayer {
       }
       a.body.fitGround?.(x, p.y, z, yaw, sample)
       a.placed = true
-      if (!flying && D[a.e.kind].speed) {
-        const d = D[a.e.kind].r * .68
+      if (!flying && def.speed) {
+        const d = def.r * .68
         a.dx = (sample(x + d, z) - sample(x - d, z)) / (2 * d)
         a.dz = (sample(x, z + d) - sample(x, z - d)) / (2 * d)
       } else {
@@ -489,7 +581,7 @@ export class ActorLayer {
       }
     }
     if (!a.relief) p.set(x, 0, z)
-    if (D[a.e.kind]?.building && a.flyLift !== undefined) {
+    if (def?.building && a.flyLift !== undefined) {
       const targetLift = flying ? FLY_ELEVATION : 0
       if (Math.abs(targetLift - a.flyLift) < 0.35) a.flyLift = targetLift
       else a.flyLift += (targetLift - a.flyLift) * (1 - Math.exp(-8.5 * dt))
@@ -570,10 +662,15 @@ export class ActorLayer {
 
   respond(events, time, playAt, ended = false) {
     if (!events.length) return
-    const lethal = new Set(), shown = new Set()
+    const lethal = this.#lethalIds, shown = this.#shownIds
+    lethal.clear()
+    shown.clear()
+    let hasDamagingHit = false
     // Only an observed cancellation owns a teardown. Losing sight,
     // switching building tiers and resetting the match are not cancels.
     for(const f of events){
+      if (f.type === 'blast' && f.subject) lethal.add(f.subject.id)
+      else if (f.type === 'hit' && f.subject && f.hitDamage > 0) hasDamagingHit = true
       if(f.wcRace!=='wc_orc'||f.siteId==null)continue
       const body=this.actors.get(f.siteId)?.body
       if(!body)continue
@@ -581,16 +678,16 @@ export class ActorLayer {
       if(f.style==='wc_build_loop')body.workSoundAt=(f.tick??time*HZ)/HZ
     }
     this.wcEffects.receiveHits(events)
-    const landed = landingCues(events)
-    for (const f of events) if (f.type === 'blast' && f.subject) lethal.add(f.subject.id)
+    const landed = hasDamagingHit ? landingCues(events) : EMPTY_MAP
     for (const f of events) {
       if (!f.subject) continue
       const {id, kind} = f.subject
       // A swallowed round and a real hit can occur in the same simulation step.
       // The mirror must not consume the normal hit/death budget for that actor.
       if (f.type === 'mirror' || (f.type === 'hit' && f.style === 'adjacency-blocked')) continue
+      const actor = this.actors.get(id)
       const wc = isWc3Kind(kind) ? WC3_UNIT_SPECS[kind] : undefined
-      const victim = wc && this.actors.get(id)
+      const victim = wc ? actor : undefined
       if (wc && f.type === 'hit' && !lethal.has(id)) {
         if (victim) victim.body.hit?.(f,time)
         else this.#firstContacts.set(id,f)
@@ -609,7 +706,7 @@ export class ActorLayer {
       const landingSound=landed.get(id)
       if (landingSound && wc3WeaponPack) playAt?.('wc3:'+landingSound,f)
       const fromWc = f.style==='wc_impact' || !!landingSound || !!f.wcContact
-      const hitSurface = wc || fromWc ? impactSurface(wc,kind,this.actors.get(id)?.e?.shields>0) : null
+      const hitSurface = wc || fromWc ? impactSurface(wc,kind,actor?.e?.shields>0) : null
       const height = f.subject.ghost?.phase === 'prone' ? 10 : victim?.body.bounds?.maxY ?? profile.height
       // A visible projectile owns its elemental landing. Keep the separate
       // surface response and give shields priority, even for splash.
@@ -623,7 +720,7 @@ export class ActorLayer {
           continue
         }
       }
-      const preview = loss && f.cause === 'explosive' ? this.actors.get(id)?.preview : undefined
+      const preview = loss && f.cause === 'explosive' ? actor?.preview : undefined
       const skin = skinForRoster(f.subject.rosterMode, this.viewerFrame?.rosterMode, this.skinMode)
       const ordinaryReaper = loss && skin === 'custom' && kind === 'sc2_reaper' && f.deathType === 'normal'
       const style = ordinaryReaper ? 'collapse' : preview ?? (wc ? loss ? wcDeathStyle(wc,f) : wcImpactStyle(wc,f) :
@@ -787,40 +884,84 @@ export class ActorLayer {
 
   sync(entities, upgrades, time = this.time ?? 0, frame = undefined) {
     if (frame) this.viewerFrame = frame
-    if (upgrades) this.upgrades = new Set(upgrades)
+    if (upgrades && upgrades!==this.upgrades) {
+      this.upgrades.clear()
+      for (const u of upgrades) this.upgrades.add(u)
+    }
     this.forest.sync(entities,frame?.blight,this.treePlacements)
+    this.#forestHighlightDirty = true
     if (frame?.rules) this.wcEffects.prepare(entities)
-    this.mineRoots.sync(entities,time,frame?.viewerTeam ?? 0)
     this.#occupied.clear()
-    const alive = new Set(entities.map(e => e.id))
+    const alive = this.#aliveIds
+    alive.clear()
+    let hasEntangledMine = this.mineRoots.links.size > 0
+    for (let i = 0; i < entities.length; i++) {
+      const e = entities[i]
+      alive.add(e.id)
+      if (!hasEntangledMine && e.kind === 'wc3_egol') hasEntangledMine = true
+    }
+    if (hasEntangledMine) this.mineRoots.sync(entities,time,frame?.viewerTeam ?? 0)
     for (const id of this.actors.keys()) if (!alive.has(id)) this.remove(id)
+    alive.clear()
     syncVisibleCorpses(frame,this.fallen,record=>this.#restoreCorpse(record),(id,loss)=>this.#discardLoss(id,loss))
     this.crossRemains.sync(frame,this.fallen,(id,loss)=>this.#discardLoss(id,loss))
-    for (const e of entities) {
+    for (let i = 0; i < entities.length; i++) {
+      const e = entities[i]
       if (e.resource?.appearance === 'tree') continue
       if (e.kind === 'wc3_ewsp' && e.gathering && e.target != null && e.boundSlot != null) {
         const mask = this.#occupied.get(e.target) ?? 0
         this.#occupied.set(e.target,mask | (1 << e.boundSlot))
       }
-      const current = this.actors.get(e.id)
-      if (current && current.e.team !== e.team) this.remove(e.id)
-      if (!this.actors.has(e.id)) {
-        this.add(e)
-        const hit=this.#firstContacts.get(e.id)
-        if (hit) this.actors.get(e.id).body.hit?.(hit,time)
-        if (e.kind === 'sc2_reaper' && this.#passengers.has(e.id)) this.actors.get(e.id).body.unload?.(time)
+      let actor = this.actors.get(e.id)
+      if (actor && actor.e.team !== e.team) {
+        this.remove(e.id)
+        actor = undefined
       }
-      this.erosion.observe(e,time,Boolean(D[e.kind]?.building))
-      if (e.kind === 'sc2_ghost') this.actors.get(e.id).e = e
+      if (!actor) {
+        this.add(e)
+        actor = this.actors.get(e.id)
+        const hit=this.#firstContacts.get(e.id)
+        if (hit) actor.body.hit?.(hit,time)
+        if (e.kind === 'sc2_reaper' && this.#passengers.has(e.id)) actor.body.unload?.(time)
+      }
+      const def = this.#refreshActorDef(actor, e.kind)
+      this.erosion.observe(e,time,Boolean(def?.building))
+      if (e.kind === 'sc2_ghost') actor.e = e
       if (e.kind === 'sc2_marauder') {
-        const actor = this.actors.get(e.id)
         actor.e = e
         actor.body.syncMirror?.(e.mirrorArmor)
       }
     }
     this.#firstContacts.clear()
     this.#passengers.clear()
-    for (const e of entities) if (e.passengerIds) for (const id of e.passengerIds) this.#passengers.add(id)
+    for (let i = 0; i < entities.length; i++) {
+      const pids = entities[i].passengerIds
+      if (pids) for (let j = 0; j < pids.length; j++) this.#passengers.add(pids[j])
+    }
+  }
+
+  #syncForestHighlight(selection, hoverId) {
+    const rev = this.forest.revision
+    const prevSel = this.#lastForestSelection
+    let sameSel = !this.#forestHighlightDirty &&
+      rev === this.#lastForestRev &&
+      hoverId === this.#lastForestHoverId &&
+      selection.size === prevSel.length
+    if (sameSel) {
+      for (let i = 0; i < prevSel.length; i++) {
+        if (!selection.has(prevSel[i])) {
+          sameSel = false
+          break
+        }
+      }
+    }
+    if (sameSel) return
+    this.#forestHighlightDirty = false
+    this.#lastForestRev = rev
+    this.#lastForestHoverId = hoverId
+    prevSel.length = 0
+    for (const id of selection) prevSel.push(id)
+    this.forest.highlight(selection, hoverId)
   }
 
   draw(entities, time, selection, playAt, ended = false) {
@@ -834,8 +975,8 @@ export class ActorLayer {
     const patchy = typeof snow === 'function'
     this.shade.visible = patchy || !snow
     this.rings.beginFrame(selection, nowSec, selectSeq)
-    this.forest.highlight(selection,hoverId)
-    this.mineRoots.draw(time)
+    this.#syncForestHighlight(selection, hoverId)
+    if (this.mineRoots.links.size) this.mineRoots.draw(time)
     this.fxBounds = viewBounds
     const hasShield = this.upgrades.has('combat_shield')
     const poses = snow ? entities.slice() : entities
@@ -843,23 +984,40 @@ export class ActorLayer {
     const maxX = viewBounds ? viewBounds.x + viewBounds.w + 280 : Infinity
     const minY = viewBounds ? viewBounds.y - 280 : -Infinity
     const maxY = viewBounds ? viewBounds.y + viewBounds.h + 520 : Infinity
+    const podEntities = this.#podEntities
+    const healingMedics = this.#healingMedics
+    const visibleRings = this.#visibleRingActors
+    const morphChanged = this.#morphChangedActors
+    const auraActors = this.#auraActors
+    podEntities.length = 0
+    healingMedics.length = 0
+    visibleRings.length = 0
+    morphChanged.length = 0
+    auraActors.length = 0
+    let visitedActors = 0, lastSequence = 0, ordered = true
     for (let i = 0; i < entities.length; i++) {
       const e = entities[i]
       const a = this.actors.get(e.id)
       if (!a) continue
+      visitedActors++
+      if (a.sequence<=lastSequence) ordered=false
+      lastSequence=a.sequence
+      if (e.podOpen != null) podEntities.push(e)
+      if (e.kind === 'medic' && e.healingTarget != null) healingMedics.push(e)
       this.#refreshBodyIfChanged(a, e)
       a.e = e
+      const def = this.#refreshActorDef(a, e.kind)
       // Only a visible treatment link in the current snapshot can re-enable it.
       if (a.recovery) a.recovery.root.visible = false
       const tree = e.gathering ? this.forest.at(e.target) : null
-      if (a.modelTag.startsWith('wc3:')) a.body.harvestTree = !!tree
+      if (a.wcKind !== undefined) a.body.harvestTree = !!tree
       if (a.body.mine) a.body.mine.slots = this.#occupied.get(e.id) ?? 0
       if (tree && e.kind === 'wc3_ewsp') {
         const phase = time * 1.94 + e.id * 2.39996
         const radius = Math.max(18, tree.resource.radius + 8)
         this.place(a,tree.x+Math.cos(phase)*radius,tree.y+Math.sin(phase)*radius,-phase,dt)
       } else {
-        this.place(a, e.x, e.y, heading(e), dt)
+        this.place(a, e.x, e.y, heading(e, def), dt)
       }
       const onSnow = patchy ? snow(e.x,e.y) : snow
       if (a.shadow) {
@@ -872,19 +1030,35 @@ export class ActorLayer {
         }
       }
       // SC2 structures have real Build A-D scaffolding animations; only procedural legacy buildings squash Y.
-      const unitScale = (e.scale ?? 1) * (SC_HERO_ALL_SPECS[e.kind]?.modelScale ?? 1)
-      const buildY = a.modelTag.startsWith('sc2:') || a.modelTag.startsWith('wc3:') ? 1 : .075 + .925 * (e.build ?? 1)
+      const unitScale = (e.scale ?? 1) * a.heroScale
+      const buildY = a.wcKind !== undefined || a.modelTag.startsWith('sc2:') ? 1 : .075 + .925 * (e.build ?? 1)
       a.body.root.scale.set(unitScale, unitScale * buildY, unitScale)
       const selected = selection.has(e.id), hovered = hoverId === e.id
       const ringTeam = this.viewerFrame && (selected || hovered) ? this.#visualTeam(e) : e.team
       this.rings.updateActorRing(a, e, selected, hovered, ringTeam)
-      if (a.relief && a.ringDirty && a.ring.visible) {
-        this.rings.fitRelief(a.ring, a.base.position, a.ringScale, this.groundHeightAt)
-        a.ringFitX = e.x
-        a.ringFitZ = e.y
-        a.ringDirty = false
+      if (a.ring.visible) {
+        visibleRings.push(a)
+        if (a.relief && a.ringDirty) {
+          this.rings.fitRelief(a.ring, a.base.position, a.ringScale, this.groundHeightAt)
+          a.ringFitX = e.x
+          a.ringFitZ = e.y
+          a.ringDirty = false
+        }
       }
       a.ring.position.y = .82
+      if ((e.morphTarget ?? '') !== a.lastMorphTarget) morphChanged.push(a)
+      if (e.castWindup > 0 || e.spell || e.heroView || e.kind === 'wc3_uplg' || a._wasNetted) {
+        const view = e.heroView
+        const netted = Boolean(view?.netted)
+        const casting = e.castWindup > 0 && Boolean(e.spell?.startsWith('Spell:'))
+        const channeling = !casting && Boolean(e.spell?.startsWith('Channel:'))
+        const aura = e.kind === 'wc3_uplg' || Boolean(view && (
+          view.auraIds?.length || view.immolation || view.manaShield || netted ||
+          view.defending || view.avatar || view.chemicalRage || view.wieldingTree || view.polymorph
+        ))
+        if (casting || channeling || aura || a._wasNetted) auraActors.push(a)
+        a._wasNetted = netted
+      }
       const entityForBody = a.modelTag === 'native:firebat' && !e.firebat
         ? {...e, firebat: {mode: e.firing ? 'basic' : 'idle', heat: 0, yaw: e.angle, timer: 0}}
         : e
@@ -909,9 +1083,14 @@ export class ActorLayer {
       if (snow && a.soles && !e.flying) poses[i] = {...e, soles: a.soles()}
       this.ventTail = Math.max(this.ventTail, a.body.ventTail ?? 0)
     }
+    // Reentry through fog can change Map insertion order. Preserve the old
+    // draw and cue priority if the snapshot order no longer matches it.
+    this.#animatedAllActors = ordered && visitedActors === this.actors.size
+    this.wcEffects.setFrameAuraActors(this.#animatedAllActors ? auraActors : null)
     // Resolve both ends after terrain placement. Use only current visible
     // actors, including during a target change or a short loss of contact.
-    for (const e of entities) if (e.podOpen != null) {
+    for (let i = 0; i < podEntities.length; i++) {
+      const e = podEntities[i]
       const target = e.podTargetId != null ? this.actors.get(e.podTargetId) : null
       let point = null
       if (target && !e.moving) {
@@ -928,7 +1107,8 @@ export class ActorLayer {
     }
     // Resolve both ends only after every visible actor has moved onto the
     // current terrain. The simulation alone chooses a patient.
-    for (const e of entities) if (e.kind === 'medic' && e.healingTarget != null) {
+    for (let i = 0; i < healingMedics.length; i++) {
+      const e = healingMedics[i]
       const target = this.actors.get(e.healingTarget)
       const medic = this.actors.get(e.id)?.body
       if (!medic || typeof medic.link !== 'function') continue
@@ -1046,21 +1226,34 @@ export class ActorLayer {
     return this.rings.hasActivePulses(nowSec)
   }
 
+  #morphCue(a,playAt) {
+    const e=a.e, mt=e.morphTarget ?? ''
+    if (mt===a.lastMorphTarget) return
+    if (mt && (e.morphProgress ?? 0) < 0.38) {
+      if (mt === 'sc2_siege_tank_sieged') playAt?.('sc2:siege_morph', e)
+      else if (mt === 'sc2_siege_tank') playAt?.('sc2:tank_morph', e)
+      else if (mt === 'sc2_viking_assault') playAt?.('sc2:viking_land', e)
+      else if (mt === 'sc2_viking_fighter') playAt?.('sc2:viking_lift', e)
+    }
+    a.lastMorphTarget=mt
+  }
+
   finish(time, playAt, ended, selectionHeight, simSpeed = 1) {
-    for (const a of this.actors.values()) {
-      const e = a.e
-      if (selectionHeight && a.ring.visible) {
-        a.ring.position.y = selectionHeight(e.x, e.y, a.ringScale) + .82
-      }
-      const mt = e.morphTarget ?? ''
-      if (mt !== a.lastMorphTarget) {
-        if (mt && (e.morphProgress ?? 0) < 0.38) {
-          if (mt === 'sc2_siege_tank_sieged') playAt?.('sc2:siege_morph', e)
-          else if (mt === 'sc2_siege_tank') playAt?.('sc2:tank_morph', e)
-          else if (mt === 'sc2_viking_assault') playAt?.('sc2:viking_land', e)
-          else if (mt === 'sc2_viking_fighter') playAt?.('sc2:viking_lift', e)
+    if (this.#animatedAllActors) {
+      this.#animatedAllActors = false
+      if (selectionHeight) {
+        const rings = this.#visibleRingActors
+        for (let i = 0; i < rings.length; i++) {
+          const a = rings[i], e = a.e
+          if (a.ring.visible) a.ring.position.y = selectionHeight(e.x, e.y, a.ringScale) + .82
         }
-        a.lastMorphTarget = mt
+      }
+      for (const a of this.#morphChangedActors) this.#morphCue(a,playAt)
+    } else {
+      for (const a of this.actors.values()) {
+        const e=a.e
+        if (selectionHeight && a.ring.visible) a.ring.position.y=selectionHeight(e.x,e.y,a.ringScale)+.82
+        this.#morphCue(a,playAt)
       }
     }
     this.wc3.tickOrcTransients(time,this.windAt)
@@ -1076,7 +1269,7 @@ export class ActorLayer {
         if(burst&&!loss.emittedSplatter&&loss.previous>=burst.at){
           loss.emittedSplatter=true
           if(loss.previous-burst.at<.32){
-            const point=new T.Vector3().setFromMatrixPosition(burst.bone.matrixWorld)
+            const point=this.#splatterPoint.setFromMatrixPosition(burst.bone.matrixWorld)
             loss.motion.skin.localToWorld(point)
             this.sc2.vfx.emitBloodSquirt(this.scene,point.x,point.y,point.z,id,time,burst.count)
           }
@@ -1114,6 +1307,16 @@ export class ActorLayer {
   reset() {
     this.#occupied.clear()
     this.#firstContacts.clear()
+    this.#forestHighlightDirty = true
+    this.#lastForestRev = -1
+    this.#lastForestHoverId = undefined
+    this.#lastForestSelection.length = 0
+    this.#animatedAllActors = false
+    this.#podEntities.length = 0
+    this.#healingMedics.length = 0
+    this.#visibleRingActors.length = 0
+    this.#morphChangedActors.length = 0
+    this.#auraActors.length = 0
     this.forest.reset()
     this.mineRoots.reset()
     this.wc3.clearOrcTransients()
@@ -1136,12 +1339,12 @@ export class ActorLayer {
   // Compile the combat atlas and resident projectile variants against
   // the real field target before the first volley. No actor, flight time
   // or effect slot is consumed. Loaded templates are never drawn directly.
-  async prewarmWarcraft(renderer,camera,fieldTarget=null){
+  async prewarmWarcraft(renderer,camera,fieldTarget=null,shadow=null){
     if(this.disposed || !this.viewerFrame?.rules || !renderer || !camera)return
     const {models,b}=this.wcEffects
     await Promise.allSettled([...models.pending])
     if(this.disposed)return
-    const holder=new T.Group(), prepared=[]
+    const holder=new T.Group()
     if(!this.wcBrushWarm){
       if(b.ready && b.texture)safeInitTexture(renderer,b.texture)
       for(const layer of b.batches){
@@ -1150,47 +1353,78 @@ export class ActorLayer {
         holder.add(m)
       }
     }
-    for(const entry of models.loaded.values()){
-      if(entry.warmed || entry.gltf.scene.parent)continue
-      holder.add(entry.gltf.scene)
-      prepared.push(entry)
+    const prepared=models.prepareShaders(holder)
+    if(this.wc3.liveBodies.size && !this.wcBrushWarm){
+      // The shared one-instance prewarm has a different WebGPU layout
+      // from the full impact rings. Keep the exact layouts resident.
+      for(const ring of [this.impacts.hot,this.impacts.droplets]){
+        const proxy=ring.mesh.clone(false)
+        proxy.visible=true
+        proxy.frustumCulled=false
+        holder.add(proxy)
+        this.#pinnedAbilityObjects.push(proxy)
+      }
+      // Warm the actual pulse shader of a revealed rifleman, without
+      // touching its visibility, pulse ages, socket or sound events.
+      for(const {body,e} of this.actors.values()){
+        if(e.kind!=='sc2_marine' && e.kind!=='marine')continue
+        const flash=body?.root?.getObjectByName('RifleFlash')
+        if(!flash)continue
+        const proxy=flash.clone(false)
+        proxy.visible=true
+        proxy.frustumCulled=false
+        holder.add(proxy)
+        break
+      }
     }
-    const releaseLosses=this.wc3.prepareLosses(holder)
-    if(!holder.children.length)return
+    const releaseHalls=await prepareHalls(this.wc3,this.viewerFrame.players,holder,p=>this.#visualTeam(p))
+    let releaseLosses, releaseGuards
     try{
+      if(this.disposed)return
+      if(this.wc3.liveBodies.size){
+        this.guardLosses ??= new GuardLossWarmup()
+        releaseGuards=await this.guardLosses.stage(this,holder,renderer,e=>this.#wantedTag(e))
+        if(this.disposed)return
+      }
+      releaseLosses=this.wc3.prepareLosses(holder)
+      if(!holder.children.length)return
       await safeCompile(renderer,holder,camera,this.scene,fieldTarget)
+      if(!this.disposed && fieldTarget && shadow && this.wc3.liveBodies.size){
+        this.#warmFieldShadows(holder,renderer,camera,fieldTarget,shadow)
+      }
       this.wcBrushWarm=true
       for(const entry of prepared)entry.warmed=true
     }finally{
       releaseLosses?.()
+      releaseGuards?.(!this.disposed)
+      releaseHalls()
       holder.clear()
     }
   }
 
-  // The first wooden scaffold uses instanced timber, cutout hide, dust
-  // and a sectioned building material. Compile them on the loading screen,
-  // never in response to a player click. The temporary body has no actor.
-  async prewarmOrcSite(renderer,camera,fieldTarget=null){
-    if(this.disposed || !renderer || !camera || this.orcSiteWarm)return
-    if(![...this.actors.values()].some(a=>a.e?.kind==='wc3_opeo'||a.body?.isOrcSite))return
-    const kind='wc3_otrb'
-    if(!this.wc3.hasPlacementModel(kind))return
-    let body
-    try{
-      await this.wc3.load(kind)
+  async prewarmBuildingSites(renderer,camera,fieldTarget,shadow){
+    if(this.disposed || !this.viewerFrame?.rules || !fieldTarget)return
+    await prepareSites(this.wc3,this.viewerFrame.playerRace,async holder=>{
+      await safeCompile(renderer,holder,camera,this.scene,fieldTarget)
       if(this.disposed)return
-      body=this.wc3.create(kind,0,{id:-1,kind,team:0,started:true,build:.58,hp:200,angle:0})
-      await Promise.resolve()
-      if(!body.rig||!body.orcSite || this.disposed)return
-      body.workSoundAt=0
-      body.update(body.entity,.21,null,false,true)
-      body.root.updateMatrixWorld(true)
-      await safeCompile(renderer,body.root,camera,this.scene,fieldTarget)
-      this.orcSiteWarm=true
-    }catch(error){
-      console.warn('兽族施工预热未完成，保留正常按需加载',error)
+      this.#warmFieldShadows(holder,renderer,camera,fieldTarget,shadow)
+    })
+  }
+
+  // Reuse the construction warmup's offscreen pass for casualties.
+  // compileAsync only projects the main camera. Keep the real shadow
+  // material and alpha mask, and never defer the first frame of a death.
+  #warmFieldShadows(holder,renderer,camera,fieldTarget,shadow){
+    const previous=renderer.getRenderTarget()
+    try{
+      this.scene.add(holder)
+      shadow.needsUpdate=true
+      renderer.setRenderTarget(fieldTarget)
+      renderer.render(this.scene,camera)
     }finally{
-      body?.dispose()
+      holder.removeFromParent()
+      renderer.setRenderTarget(previous)
+      shadow.needsUpdate=true
     }
   }
 
@@ -1393,6 +1627,7 @@ export class ActorLayer {
     this.#pinnedRupture = null
     this.industrial.dispose()
     for (const factory of this.authored) factory.dispose()
+    this.guardLosses?.dispose()
     this.sc2.dispose()
     this.wc3.dispose()
     this.wcEffects.dispose()

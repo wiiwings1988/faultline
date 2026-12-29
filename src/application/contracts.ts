@@ -4,6 +4,10 @@ import type {
 import type {AmbushView} from './ambush.ts'
 import type {TutorialView} from './tutorial.ts'
 
+export * as tavernFloor from './tavern-floor.mjs'
+export {TavernRegulars, regularProfiles, hallGaits} from './tavern-regulars.ts'
+export type * from './tavern.ts'
+
 export type Control = {
   id: string, key: string, label: string, tip: string, kind?: Kind, iconKey?: string,
   cooldownSeconds?: number, energyShortfall?: boolean,
@@ -296,10 +300,16 @@ export interface TavernJukebox {
   /** Committed disc, retained during pause and while another one decodes. */
   readonly loadedRecordId?: string
   readonly recordPlaying: boolean
+  readonly recordMuted: boolean
+  /** Effective deck level, 0–100. Unmuting restores the last positive level. */
+  readonly recordVolume: number
   readonly recordPaused: boolean
   readonly recordPending: boolean
+  readonly recordChanging: boolean
   readonly recordError: string
   selectRecord(id: string): void
+  setRecordMuted(muted: boolean): void
+  setRecordVolume(percent: number): void
   pauseRecord(): void
 }
 export type MenuBattleCueKind =
@@ -349,6 +359,7 @@ export interface InputPort {
   readonly frame: Frame
   readonly scenario: Scenario
   readonly rosterMode: RosterMode
+  readonly playerRace?: Sc2Race
   readonly hotkeyPreset?: HotkeyPreset
   readonly mode: string
   readonly modal: Modal

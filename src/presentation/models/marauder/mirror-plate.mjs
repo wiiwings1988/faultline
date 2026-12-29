@@ -80,7 +80,8 @@ export function attachMirrorPlate(material, unitId = 0) {
   const uClock = uniform(0)
   const uAge = uniform(new Vector2(1, 1))
   const uSector = uniform(new Vector2())
-  const phase = ((unitId * 0.61803398875) % 1) * 9.7
+  const phaseFor = id => ((id * 0.61803398875) % 1) * 9.7
+  let phase = phaseFor(unitId)
   let right = -Infinity, left = -Infinity
 
   // 02D vertex contract: x = ordinary / convertible / permanent seam (0/1/2),
@@ -222,6 +223,14 @@ export function attachMirrorPlate(material, unitId = 0) {
   })
 
   return {
+    // A detached shader warmup has no wearer. Transfer it once with the
+    // actual phase, never an impact clock from another unit.
+    bindWearer(id) {
+      phase = phaseFor(id)
+      uClock.value = 0
+      uSector.value.set(0,0)
+      this.equip(false)
+    },
     equip(enabled) {
       uActive.value = enabled ? 1 : 0
       if (!enabled) {

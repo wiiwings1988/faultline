@@ -535,12 +535,15 @@ export class Observer {
       const zones = world.blightZones.filter(zone=>zone.until>world.tick && world.sees(team,zone))
       if (zones.length) base.blightZones = zones.map(zone=>({...zone}))
     }
+    const sharedAllies = world.allyTeamsOf(team)
     if (world.multiSeat) {
       base.viewerTeam = team
       base.viewerSide = world.sideOf(team)
-      base.allyTeams = world.allyTeamsOf(team)
+      base.allyTeams = sharedAllies
       base.players = world.playerInfos(opts?.connectedTeams)
       base.winnerSide = world.winnerSide
+    } else if (sharedAllies.length > 1) {
+      base.allyTeams = sharedAllies
     }
     if (team === 0 && !world.multiSeat) {
       const cheatSnap = snapshotCheats(world.cheats)
@@ -575,7 +578,7 @@ export class Observer {
         world.sweeps,
         team === 0 && !world.multiSeat && world.cheats.mapRevealed,
         world.visionRemnants,
-        world.multiSeat ? world.allyTeamsOf(team) : undefined,
+        (world.multiSeat || sharedAllies.length > 1) ? sharedAllies : undefined,
       )
       if (creepSnap) base.creep = creepSnap
     }

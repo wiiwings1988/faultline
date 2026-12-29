@@ -7,6 +7,7 @@ export const tavernReaver: Readonly<{portrait:string, modelPack:string, voicePac
 export const tavernRigs: Readonly<Record<string,string>> = {}
 export const wc3Wires: Readonly<Record<string, string>> = {}
 export const wc3ModelPacks: Readonly<Record<string, string>> = {}
+export const wc3CommandPacks: Readonly<Record<string, string>> = {}
 export const wc3PortraitPacks: Readonly<Record<string, string>> = {}
 export type CombatSoundRoutes = {
   weapons: Readonly<Record<string,{launch?:string,impact?:string}>>

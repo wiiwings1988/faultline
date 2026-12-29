@@ -1,8 +1,11 @@
 import {
+  getBaseWc3ItemAbilityBonus,
+  getBaseWc3ItemMeta,
   getBaseWc3UnitFlags,
   inferWc3BaseUnitRawcode,
   isKnownWc3AbilityCode,
   isKnownWc3ItemCode,
+  listBaseWc3ItemCodes,
 } from '../../domain/wc3-ugc/catalog-ref.ts'
 import type {Wc3UgcAbilitySpec, Wc3UgcItemSpec, Wc3UgcUnitSpec} from '../../domain/shared.ts'
 import {decodeWc3Text, resolveTrigStr, stripWc3Colors} from './wts.ts'
@@ -348,6 +351,9 @@ export function buildMatchObjectCatalog(
       speed: numOrUndef(b.spd),
       scale: numOrUndef(ui.modelScale),
       sight: numOrUndef(b.sight),
+      goldCost: numOrUndef(b.goldcost),
+      lumberCost: numOrUndef(b.lumbercost),
+      foodCost: numOrUndef(b.fused),
       bountyBase: numOrUndef(b.bountyplus),
       bountyDice: numOrUndef(b.bountydice),
       bountySides: numOrUndef(b.bountysides),
@@ -433,6 +439,8 @@ export function buildMatchObjectCatalog(
       dataA: numOrUndef(d.DataA1),
       dataB: numOrUndef(d.DataB1),
       dataC: numOrUndef(d.DataC1),
+      spellList: d.code === 'Aspb' && d.DataA1 ? splitCodeList(d.DataA1) : undefined,
+      summonUnit: d.UnitID1 ? splitCodeList(d.UnitID1)[0] : undefined,
     })
   }
 
@@ -455,7 +463,11 @@ export function buildMatchObjectCatalog(
       const s = typeof mod.value === 'string' ? mod.value : undefined
       const n = typeof mod.value === 'number' ? mod.value : Number(mod.value)
       switch (mod.id) {
-        case 'unam': cur.name = cleanText(s) || cur.name; break
+        case 'unam': {
+          const nm = cleanText(s)
+          if (nm && !(cur.isHero && cur.properName)) cur.name = nm
+          break
+        }
         case 'upro': {
           const p = cleanText(s)?.split(',')[0]?.trim()
           if (p) { cur.properName = p; if (cur.isHero) cur.name = p }
@@ -468,6 +480,9 @@ export function buildMatchObjectCatalog(
         case 'umpi': if (Number.isFinite(n)) cur.manaInitial = n; break
         case 'umpm': if (Number.isFinite(n)) cur.mana = n; break
         case 'udef': if (Number.isFinite(n)) cur.armor = n; break
+        case 'ugol': if (Number.isFinite(n)) cur.goldCost = n; break
+        case 'ulum': if (Number.isFinite(n)) cur.lumberCost = n; break
+        case 'ufoo': if (Number.isFinite(n)) cur.foodCost = n; break
         case 'ubba': if (Number.isFinite(n)) cur.bountyBase = n; break
         case 'ubdi': if (Number.isFinite(n)) cur.bountyDice = n; break
         case 'ubsi': if (Number.isFinite(n)) cur.bountySides = n; break
@@ -517,9 +532,19 @@ export function buildMatchObjectCatalog(
   }
 
   for (const entry of parseW3oBinary(inputs.w3t, false, wts)) {
+    const baseMeta = getBaseWc3ItemMeta(entry.baseRawcode) ?? getBaseWc3ItemMeta(entry.rawcode)
     const cur: MutableItem = items.get(entry.rawcode) ?? {
       rawcode: entry.rawcode,
-      baseRawcode: isKnownWc3ItemCode(entry.baseRawcode) ? entry.baseRawcode : 'ratf',
+      baseRawcode: isKnownWc3ItemCode(entry.baseRawcode) ? entry.baseRawcode : (baseMeta ? entry.baseRawcode : 'ratf'),
+      ...(baseMeta ? {
+        name: baseMeta.name,
+        goldCost: baseMeta.goldCost,
+        charges: baseMeta.charges || undefined,
+        usable: baseMeta.usable,
+        perishable: baseMeta.perishable,
+        powerup: baseMeta.powerup,
+        abilities: [...baseMeta.abilities],
+      } : {}),
     }
     for (const mod of entry.mods) {
       const s = typeof mod.value === 'string' ? mod.value : undefined
@@ -543,6 +568,24 @@ export function buildMatchObjectCatalog(
       }
     }
     items.set(entry.rawcode, cur)
+  }
+
+  // Seed unmodified stock WC3 items so shops & JASS triggers referencing standard rawcodes (e.g. 'rst1', 'rde1', 'sor2', 'bspd') resolve full metadata & bonuses
+  for (const rawcode of listBaseWc3ItemCodes()) {
+    if (items.has(rawcode)) continue
+    const baseMeta = getBaseWc3ItemMeta(rawcode)
+    if (!baseMeta) continue
+    items.set(rawcode, {
+      rawcode,
+      baseRawcode: isKnownWc3ItemCode(rawcode) ? rawcode : 'ratf',
+      name: baseMeta.name,
+      goldCost: baseMeta.goldCost,
+      charges: baseMeta.charges || undefined,
+      usable: baseMeta.usable,
+      perishable: baseMeta.perishable,
+      powerup: baseMeta.powerup,
+      abilities: [...baseMeta.abilities],
+    })
   }
 
   for (const entry of parseW3oBinary(inputs.w3a, true, wts)) {
@@ -578,8 +621,47 @@ export function buildMatchObjectCatalog(
         case 'Iagi':
         case 'Ocr1':
         case 'Rel1':
+        case 'Ocl1':
+        case 'Htb1':
+        case 'Ctb1':
+        case 'Udc1':
+        case 'Ufn1':
+        case 'Ucs1':
+        case 'Osh1':
+        case 'Uim1':
+        case 'Wrs1':
+        case 'Htc1':
+        case 'Hhb1':
+        case 'Ohw1':
+        case 'Efk1':
+        case 'Hfs1':
+        case 'Hbz2':
           if (mod.level <= 1 && Number.isFinite(n)) cur.dataA = n
           break
+        case 'spb1':
+          if (mod.level <= 1 && s) cur.spellList = splitCodeList(s)
+          break
+        case 'Unit':
+        case 'Swu1':
+        case 'Hwe1':
+        case 'Sfu1':
+        case 'hwdu':
+          if (mod.level <= 1 && s) cur.summonUnit = splitCodeList(s)[0]
+          break
+        case 'Neg3':
+        case 'Neg4':
+        case 'Neg5':
+        case 'Neg6': {
+          if (mod.level === 1 && s) {
+            const pair = splitCodeList(s)
+            if (pair.length === 2 && pair[0] !== pair[1]) {
+              const nextMap = {...(cur.upgradeMap ?? {})}
+              nextMap[pair[0]] = pair[1]
+              cur.upgradeMap = nextMap
+            }
+          }
+          break
+        }
         case 'Iint':
         case 'Ocr2':
           if (mod.level <= 1 && Number.isFinite(n)) cur.dataB = n
@@ -599,16 +681,19 @@ export function buildMatchObjectCatalog(
     let atk = 0, arm = 0, hp = 0, mp = 0, str = 0, agi = 0, int = 0, regen = 0, critC = 0, critM = 0
     for (const abId of it.abilities) {
       const ab = abilities.get(abId)
-      if (!ab) continue
-      const code = ab.baseRawcode
-      const a = ab.dataA ?? 0, b = ab.dataB ?? 0, c = ab.dataC ?? 0
+      const fallback = !ab ? getBaseWc3ItemAbilityBonus(abId) : undefined
+      if (!ab && !fallback) continue
+      const code = ab?.baseRawcode ?? fallback!.code
+      const a = ab?.dataA ?? fallback?.a ?? 0
+      const b = ab?.dataB ?? fallback?.b ?? 0
+      const c = ab?.dataC ?? fallback?.c ?? 0
       if (code === 'AIat') atk += a
       else if (code === 'AIde') arm += a
       else if (code === 'AIml') hp += a
       else if (code === 'AImm') mp += a
       else if (code === 'AIab') { agi += a; int += b; str += c }
       else if (code === 'Arel') regen += a
-      else if (code === 'AOcr' && a > 0 && b > 1) { critC = Math.max(critC, a); critM = Math.max(critM, b) }
+      else if ((code === 'AOcr' || code === 'ACct') && a > 0 && b > 1) { critC = Math.max(critC, a); critM = Math.max(critM, b) }
     }
     if (atk) it.attackBonus = (it.attackBonus ?? 0) + atk
     if (arm) it.armorBonus = (it.armorBonus ?? 0) + arm

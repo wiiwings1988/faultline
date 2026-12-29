@@ -5,12 +5,12 @@ import {createMapConsole} from './map-console.mjs'
 import {LobbySkin} from './foundry.mjs'
 import {createSound} from './sound.mjs'
 import {HangarView} from './hangar-view.ts'
-import {Lineup,RACES,raceForLaunch,type Seat} from './lineup.ts'
+import {Lineup,raceForLaunch,type Seat} from './lineup.ts'
 import {SeatPanel} from './seats.ts'
 import {requestOnlineStart} from './online-start.ts'
 import {addRoomTools,availableRaces,hasWcAssets,renderVersusLobbyView,syncControls} from './view.ts'
 
-const aiCycleOrder: readonly (RaceId | 'random')[] = ['random', ...availableRaces]
+const aiCycleOrder: readonly (RaceId | 'random')[] = [...availableRaces, 'random']
 type FullPage=HTMLElement & {webkitRequestFullscreen?:()=>Promise<void>}
 type FullDocument=Document & {webkitFullscreenEnabled?:boolean,webkitFullscreenElement?:Element,webkitExitFullscreen?:()=>Promise<void>}
 
@@ -34,7 +34,6 @@ export class VersusLobbyPage implements UIPage {
   private abort?: AbortController
   private preview?: HTMLDialogElement
   private launchAt?:number
-  private race?: RaceId
   private casting:Promise<void>=Promise.resolve()
   private hintTimer=0
 
@@ -59,7 +58,11 @@ export class VersusLobbyPage implements UIPage {
     container.replaceChildren(root)
     this.mapVault.attach(vault,ctx,()=>input.click())
     this.preview=root.querySelector<HTMLDialogElement>('.vs-plan')!
-    this.skin.mount(root)
+    this.casting=this.skin.mount(root).catch(error=>{
+      if(this.root!==root)return
+      console.error('对战面板材质载入失败',error)
+      this.notice('对战面板加载失败，保留当前外壳。')
+    })
     this.sound=createSound()
     this.scene=new HangarView(root,controller.signal)
     this.maps=createMapConsole(root.querySelector('.vs-map')!,()=>this.openVault())
@@ -108,14 +111,6 @@ export class VersusLobbyPage implements UIPage {
     if(this.mode!=='match' && !busy && !lobbyError && this.starts>=2*this.lineup.size){
       const key=ctx.state.selectedMap==='local'?ctx.state.localMap?.catalogId??'local':ctx.state.selectedMap
       this.bySize.set(this.lineup.size,key)
-    }
-    if(this.race!==playerRace){
-      this.race=playerRace
-      this.casting=this.skin.set(playerRace).catch(error=>{
-        if(this.root!==root)return
-        console.error('大厅材质载入失败',error)
-        this.notice('种族面板加载失败，保留当前外壳。')
-      })
     }
     this.sound?.enable(!ctx.services.isMuted())
     syncControls(root,ctx)
@@ -218,7 +213,6 @@ export class VersusLobbyPage implements UIPage {
     this.root=undefined
     this.fileInput=undefined
     this.launchAt=undefined
-    this.race=undefined
   }
   dispose(){this.unmount();this.skin.dispose();clearClassicMapPreviewCache()}
 
@@ -271,7 +265,7 @@ export class VersusLobbyPage implements UIPage {
     if(!ctx||ctx.state.busy)return
     if(this.isScriptedUgc||(automatic&&ctx.state.selectedMap==='local'&&ctx.state.localMap&&!ctx.state.localMap.catalogId))return
     const count=this.lineup.size*2
-    const options=getCatalogMaps().filter(entry=>entry.starts>=count&&!entry.isObserver&&isMapReadyLocal(entry))
+    const options=getCatalogMaps().filter(entry=>entry.starts>=count&&!entry.isObserver&&!entry.isScriptedUgc&&isMapReadyLocal(entry))
     const remembered=options.find(e=>e.id===preferred)
     if(!remembered&&this.starts>=count)return
     let candidate=remembered??options.find(e=>e.starts===count)??options[0]
@@ -372,7 +366,7 @@ export class VersusLobbyPage implements UIPage {
       else if(key==='f'&&!full.hidden)void this.fullscreen()
       else if(key==='m')root.querySelector<HTMLButtonElement>('[data-vs="mute"]')?.click()
       else if(key==='g'&&!this.scene?.expanded)this.openVault()
-      else if(/^[1-7]$/.test(key))this.chooseRace(RACES[Number(key)-1])
+      else if(/^[1-7]$/.test(key)&&Number(key)<=availableRaces.length)this.chooseRace(availableRaces[Number(key)-1])
       else if(key===' '&&!this.scene?.expanded&&!(e.target as Element)?.closest?.('button'))this.previewMatch()
       else return
       e.preventDefault()

@@ -14,7 +14,7 @@ import {
   type JassValue,
 } from './jass-ast.ts'
 import type {JassVm} from './jass-vm.ts'
-import {teamToWc3Player, wc3PlayerToTeam, type Wc3UgcRuntimeState} from './state.ts'
+import type {Wc3UgcRuntimeState} from './state.ts'
 
 const WORLD_SCALE = 3 / 8
 
@@ -145,7 +145,7 @@ export function installWc3Natives(vm: JassVm, st: Wc3UgcRuntimeState): void {
 
   // 2. Players, Alliances & Resources
   reg('Player', a => makeJassHandle('player', Math.max(0, Math.min(15, int(a[0])))))
-  reg('GetLocalPlayer', () => makeJassHandle('player', 0))
+  reg('GetLocalPlayer', () => makeJassHandle('player', st.humanWcPlayer))
   reg('GetPlayerId', a => Math.max(0, hid(a[0], 'player')))
   reg('GetConvertedPlayerId', a => Math.max(0, hid(a[0], 'player')) + 1)
   reg('ConvertedPlayer', a => makeJassHandle('player', Math.max(0, Math.min(15, int(a[0]) - 1))))
@@ -170,16 +170,16 @@ export function installWc3Natives(vm: JassVm, st: Wc3UgcRuntimeState): void {
   })
   reg('GetPlayerState', a => {
     const p = hid(a[0], 'player'), stateId = int(a[1])
-    const team = wc3PlayerToTeam(p)
+    const team = st.wc3ToTeam(p)
     if (stateId === 1) return Math.floor(st.world.money[team] ?? 0)
     if (stateId === 2) return Math.floor(st.world.gas[team] ?? 0)
     if (stateId === 4) return st.playerFoodCaps.get(p) ?? 100
-    if (stateId === 5) return st.world.population(team, false).pop
+    if (stateId === 5) return st.getPlayerFoodUsed(p)
     if (stateId === 6) return 100
     return 0
   })
   const setPlayerState = (p: number, stateId: number, val: number) => {
-    const team = wc3PlayerToTeam(p)
+    const team = st.wc3ToTeam(p)
     if (stateId === 1) st.world.money[team] = Math.max(0, Math.trunc(val))
     else if (stateId === 2) st.world.gas[team] = Math.max(0, Math.trunc(val))
     else if (stateId === 4) st.playerFoodCaps.set(p, Math.max(0, Math.trunc(val)))
@@ -188,7 +188,7 @@ export function installWc3Natives(vm: JassVm, st: Wc3UgcRuntimeState): void {
   reg('SetPlayerStateBJ', a => { setPlayerState(hid(a[0], 'player'), int(a[1]), int(a[2])); return null })
   reg('AdjustPlayerStateBJ', a => {
     const delta = int(a[0]), p = hid(a[1], 'player'), stateId = int(a[2])
-    const team = wc3PlayerToTeam(p)
+    const team = st.wc3ToTeam(p)
     if (stateId === 1) st.world.money[team] = Math.max(0, (st.world.money[team] ?? 0) + delta)
     else if (stateId === 2) st.world.gas[team] = Math.max(0, (st.world.gas[team] ?? 0) + delta)
     return null
@@ -197,7 +197,7 @@ export function installWc3Natives(vm: JassVm, st: Wc3UgcRuntimeState): void {
     const p1 = hid(a[0], 'player'), p2 = hid(a[1], 'player')
     const kind = int(a[2]), flag = bool(a[3])
     if (p1 >= 0 && p2 >= 0 && p1 !== p2 && (kind === 0 || kind === 5)) {
-      const t1 = wc3PlayerToTeam(p1), t2 = wc3PlayerToTeam(p2)
+      const t1 = st.wc3ToTeam(p1), t2 = st.wc3ToTeam(p2)
       if (kind === 0) st.world.setDiplomacy(t1, t2, flag ? 'ally' : 'enemy', flag)
     }
     return null
@@ -205,18 +205,33 @@ export function installWc3Natives(vm: JassVm, st: Wc3UgcRuntimeState): void {
   reg('SetPlayerAllianceStateAllyBJ', a => {
     const p1 = hid(a[0], 'player'), p2 = hid(a[1], 'player'), flag = bool(a[2])
     if (p1 >= 0 && p2 >= 0 && p1 !== p2) {
-      st.world.setDiplomacy(wc3PlayerToTeam(p1), wc3PlayerToTeam(p2), flag ? 'ally' : 'enemy', flag)
+      st.world.setDiplomacy(st.wc3ToTeam(p1), st.wc3ToTeam(p2), flag ? 'ally' : 'enemy', flag)
     }
     return null
   })
-  reg('SetPlayerAllianceStateVisionBJ', () => null)
+  reg('SetPlayerAllianceStateBJ', a => {
+    const p1 = hid(a[0], 'player'), p2 = hid(a[1], 'player'), state = int(a[2])
+    if (p1 >= 0 && p2 >= 0 && p1 !== p2) {
+      const ally = state !== 0 // bj_ALLIANCE_UNALLIED === 0
+      st.world.setDiplomacy(st.wc3ToTeam(p1), st.wc3ToTeam(p2), ally ? 'ally' : 'enemy', ally)
+    }
+    return null
+  })
+  reg('SetPlayerAllianceStateVisionBJ', a => {
+    const p1 = hid(a[0], 'player'), p2 = hid(a[1], 'player'), flag = bool(a[2])
+    if (p1 >= 0 && p2 >= 0 && p1 !== p2) {
+      const t1 = st.wc3ToTeam(p1), t2 = st.wc3ToTeam(p2)
+      st.world.setDiplomacy(t1, t2, st.world.isAlly(t1, t2) ? 'ally' : 'enemy', flag)
+    }
+    return null
+  })
   reg('ShareEverythingWithTeam', () => null)
   reg('GetPlayerAlliance', a => {
     const p1 = hid(a[0], 'player'), p2 = hid(a[1], 'player')
-    return st.world.isAlly(wc3PlayerToTeam(p1), wc3PlayerToTeam(p2))
+    return st.world.isAlly(st.wc3ToTeam(p1), st.wc3ToTeam(p2))
   })
-  reg('IsPlayerAlly', a => st.world.isAlly(wc3PlayerToTeam(hid(a[0], 'player')), wc3PlayerToTeam(hid(a[1], 'player'))))
-  reg('IsPlayerEnemy', a => st.world.isEnemy(wc3PlayerToTeam(hid(a[0], 'player')), wc3PlayerToTeam(hid(a[1], 'player'))))
+  reg('IsPlayerAlly', a => st.world.isAlly(st.wc3ToTeam(hid(a[0], 'player')), st.wc3ToTeam(hid(a[1], 'player'))))
+  reg('IsPlayerEnemy', a => st.world.isEnemy(st.wc3ToTeam(hid(a[0], 'player')), st.wc3ToTeam(hid(a[1], 'player'))))
   reg('SetPlayerHandicapXPBJ', a => { st.playerHandicapXp.set(hid(a[0], 'player'), num(a[1], 100)); return null })
   reg('SetPlayerHandicapBJ', a => { st.setPlayerHandicap(hid(a[0], 'player'), num(a[1], 100) / 100); return null })
   reg('SetPlayerHandicap', a => { st.setPlayerHandicap(hid(a[0], 'player'), num(a[1], 1)); return null })
@@ -226,7 +241,16 @@ export function installWc3Natives(vm: JassVm, st: Wc3UgcRuntimeState): void {
   reg('SetPlayerAbilityAvailable', () => null)
   reg('SetPlayerAbilityAvailableBJ', () => null)
   reg('SetPlayerFlagBJ', () => null)
-  reg('SetPlayerTechMaxAllowed', () => null)
+  reg('SetPlayerTechMaxAllowed', a => {
+    const p = hid(a[0], 'player'), code = st.decodeRawcode(a[1]), max = int(a[2])
+    if (p >= 0) st.setPlayerTechMax(p, code, max)
+    return null
+  })
+  reg('SetPlayerTechMaxAllowedSwap', a => {
+    const code = st.decodeRawcode(a[0]), max = int(a[1]), p = hid(a[2], 'player')
+    if (p >= 0) st.setPlayerTechMax(p, code, max)
+    return null
+  })
   reg('SetPlayerTechResearched', () => null)
   reg('SetPlayerTechResearchedSwap', () => null)
   reg('GetPlayerTechResearched', () => true)
@@ -250,6 +274,11 @@ export function installWc3Natives(vm: JassVm, st: Wc3UgcRuntimeState): void {
     const l1 = st.locations.get(hid(a[0], 'location')), l2 = st.locations.get(hid(a[1], 'location'))
     if (!l1 || !l2) return 0
     return (detAtan2(l2.y - l1.y, l2.x - l1.x) * 180) / DET_PI
+  })
+  reg('PolarProjectionBJ', a => {
+    const l = st.locations.get(hid(a[0], 'location')) ?? {x: 0, y: 0}
+    const dist = num(a[1]), rad = (num(a[2]) * DET_PI) / 180
+    return makeLoc(l.x + dist * detCos(rad), l.y + dist * detSin(rad))
   })
   const makeRect = (minX: number, minY: number, maxX: number, maxY: number): JassHandle => {
     const id = st.allocId()
@@ -413,8 +442,8 @@ export function installWc3Natives(vm: JassVm, st: Wc3UgcRuntimeState): void {
     st.scriptSpellEffects++
     const u = actorOf(a[0]), newP = hid(a[1], 'player')
     if (u && newP >= 0) {
-      const prevOwner = teamToWc3Player(u.team)
-      u.team = wc3PlayerToTeam(newP)
+      const prevOwner = st.teamToWc3(u.team)
+      u.team = st.wc3ToTeam(newP)
       st.world.invalidateIndex()
       st.fireUnitEvent(u, JASS_EVENT.PLAYER_UNIT_CHANGE_OWNER, JASS_EVENT.UNIT_CHANGE_OWNER, {
         changingUnitId: u.id,
@@ -425,10 +454,16 @@ export function installWc3Natives(vm: JassVm, st: Wc3UgcRuntimeState): void {
   })
   reg('GetOwningPlayer', a => {
     const u = actorOf(a[0])
-    return makeJassHandle('player', u ? teamToWc3Player(u.team) : WC3_PLAYER_NEUTRAL_PASSIVE)
+    return makeJassHandle('player', u ? st.teamToWc3(u.team) : WC3_PLAYER_NEUTRAL_PASSIVE)
   })
   reg('GetUnitTypeId', a => { const u = actorOf(a[0]); return u ? st.rawcodeIntOf(u) : 0 })
   reg('GetUnitName', a => { const u = actorOf(a[0]); return u ? (u.customName ?? D[u.kind].name) : '' })
+  reg('GetHeroProperName', a => {
+    const u = actorOf(a[0])
+    if (!u) return ''
+    const sp = u.ugcRawcode ? st.payload.units[u.ugcRawcode] : undefined
+    return sp?.properName ?? u.customName ?? D[u.kind].name
+  })
   reg('GetObjectName', a => {
     const code = st.decodeRawcode(a[0])
     return st.payload.units[code]?.name ?? st.payload.items[code]?.name ?? st.payload.abilities[code]?.name ?? code
@@ -474,6 +509,26 @@ export function installWc3Natives(vm: JassVm, st: Wc3UgcRuntimeState): void {
     }
     return null
   })
+  reg('SetUnitPositionLocFacingLocBJ', a => {
+    const u = actorOf(a[0]), l = st.locations.get(hid(a[1], 'location')), look = st.locations.get(hid(a[2], 'location'))
+    if (u && l) {
+      u.x = st.toWorldX(l.x); u.y = st.toWorldY(l.y)
+      if (look) {
+        const angDeg = (detAtan2(look.y - l.y, look.x - l.x) * 180) / DET_PI
+        u.angle = u.hullAngle = st.toWorldAngle(angDeg)
+      }
+      u.finish(true)
+    }
+    return null
+  })
+  reg('SetUnitFacingToFaceUnitTimed', a => {
+    const u = actorOf(a[0]), target = actorOf(a[1])
+    if (u && target) {
+      const angDeg = (detAtan2(st.toWc3Y(target.y) - st.toWc3Y(u.y), st.toWc3X(target.x) - st.toWc3X(u.x)) * 180) / DET_PI
+      u.angle = u.hullAngle = st.toWorldAngle(angDeg)
+    }
+    return null
+  })
   reg('GetUnitFacing', a => { const u = actorOf(a[0]); return u ? st.toWc3AngleDeg(u.angle) : 270 })
   reg('SetUnitFacing', a => { const u = actorOf(a[0]); if (u) u.angle = u.hullAngle = st.toWorldAngle(num(a[1])); return null })
   reg('GetUnitState', a => {
@@ -510,22 +565,36 @@ export function installWc3Natives(vm: JassVm, st: Wc3UgcRuntimeState): void {
   reg('IsUnitDeadBJ', a => { const u = actorOf(a[0]); return !u || u.hp <= 0 })
   reg('IsUnitAlly', a => {
     const u = actorOf(a[0]), p = hid(a[1], 'player')
-    return Boolean(u && p >= 0 && st.world.isAlly(u.team, wc3PlayerToTeam(p)))
+    return Boolean(u && p >= 0 && st.world.isAlly(u.team, st.wc3ToTeam(p)))
   })
   reg('IsUnitEnemy', a => {
     const u = actorOf(a[0]), p = hid(a[1], 'player')
-    return Boolean(u && p >= 0 && st.world.isEnemy(u.team, wc3PlayerToTeam(p)))
+    return Boolean(u && p >= 0 && st.world.isEnemy(u.team, st.wc3ToTeam(p)))
   })
   reg('IsUnitType', a => {
     const u = actorOf(a[0]), t = int(a[1])
     if (!u) return t === 1
+    if (st.unitExtras.get(u.id)?.addedUnitTypes.has(t)) return true
     if (t === 0) return u.hero
     if (t === 1) return u.hp <= 0
     if (t === 2) return D[u.kind].building
     if (t === 3) return u.flying
     if (t === 4) return !u.flying
-    if (t === 10) return u.timedLifeMax > 0
+    if (t === 10 || t === 14) return u.timedLifeMax > 0
     return false
+  })
+  reg('IsUnitIdType', a => {
+    const code = st.decodeRawcode(a[0]), t = int(a[1])
+    const sp = st.payload.units[code]
+    const bKind = st.resolveBaseWc3Kind(code)
+    if (t === 0) return sp?.isHero ?? WC3_UNIT_SPECS[bKind].hero
+    if (t === 2) return sp?.isBuilding ?? WC3_UNIT_SPECS[bKind].building
+    return false
+  })
+  reg('UnitAddType', a => {
+    const u = actorOf(a[0]), ext = u ? st.unitExtras.get(u.id) : undefined
+    if (ext) ext.addedUnitTypes.add(int(a[1]))
+    return true
   })
   reg('GetUnitLevel', a => { const u = actorOf(a[0]); return u ? (st.unitExtras.get(u.id)?.level ?? 1) : 0 })
   reg('GetHeroLevel', a => { const u = actorOf(a[0]); return u ? (st.unitExtras.get(u.id)?.level ?? 1) : 0 })
@@ -598,8 +667,12 @@ export function installWc3Natives(vm: JassVm, st: Wc3UgcRuntimeState): void {
   reg('GetUnitPointValue', a => { const u = actorOf(a[0]); return u ? (st.unitExtras.get(u.id)?.pointValue ?? 100) : 0 })
   reg('SetUnitAcquireRange', () => null)
   reg('SetUnitAnimation', a => { const u = actorOf(a[0]); if (u) u.scriptAnim = str(a[1]); return null })
+  reg('SetUnitAnimationWithRarity', a => { const u = actorOf(a[0]); if (u) u.scriptAnim = str(a[1]); return null })
   reg('ResetUnitAnimation', a => { const u = actorOf(a[0]); if (u) u.scriptAnim = undefined; return null })
   reg('SetUnitTimeScale', () => null)
+  reg('SetUnitTimeScalePercent', () => null)
+  reg('SetUnitColor', () => null)
+  reg('GetUnitDefaultFlyHeight', () => 0)
   reg('SetUnitVertexColor', () => null)
   reg('SetUnitVertexColorBJ', () => null)
   reg('UnitSuspendDecay', () => null)
@@ -638,7 +711,7 @@ export function installWc3Natives(vm: JassVm, st: Wc3UgcRuntimeState): void {
   reg('UnitRemoveAbilityBJ', a => vm.natives.get('UnitRemoveAbility')!([a[1], a[0]], vm))
   reg('GetUnitAbilityLevel', a => {
     const u = actorOf(a[0]), code = st.decodeRawcode(a[1])
-    return (u ? st.unitExtras.get(u.id)?.abilities.get(code) : 0) ?? 0
+    return st.getAbilityLevel(u ? st.unitExtras.get(u.id) : undefined, code)
   })
   reg('GetUnitAbilityLevelSwapped', a => vm.natives.get('GetUnitAbilityLevel')!([a[1], a[0]], vm))
   reg('SetUnitAbilityLevel', a => {
@@ -967,7 +1040,7 @@ export function installWc3Natives(vm: JassVm, st: Wc3UgcRuntimeState): void {
     return vm.natives.get('GroupEnumUnitsInRange')!([a[0], loc.x, loc.y, a[2], a[3]], vm)
   })
   reg('GroupEnumUnitsOfPlayer', a => {
-    const g = st.groups.get(hid(a[0], 'group')), team = wc3PlayerToTeam(hid(a[1], 'player'))
+    const g = st.groups.get(hid(a[0], 'group')), team = st.wc3ToTeam(hid(a[1], 'player'))
     if (!g) return null
     g.clear()
     for (const u of st.world.actorsForTeam(team)) {
@@ -976,7 +1049,7 @@ export function installWc3Natives(vm: JassVm, st: Wc3UgcRuntimeState): void {
     return null
   })
   reg('GroupEnumUnitsOfType', () => null)
-  const makeGroupMatching = (pred: (u: {id: number, x: number, y: number, team: number, hp: number, hidden?: boolean, resource?: unknown}) => boolean, filter: JassValue) => {
+  const makeGroupMatching = (pred: (u: {id: number, x: number, y: number, team: number, hp: number, hidden?: boolean, resource?: unknown, ugcRawcode?: string, kind: string}) => boolean, filter: JassValue) => {
     const id = st.allocId(), set = new Set<number>()
     for (const u of st.world.actors) {
       if (!u.resource && u.hp > 0 && !u.hidden && pred(u) && evalFilterUnit(filter, u.id)) set.add(u.id)
@@ -993,25 +1066,117 @@ export function installWc3Natives(vm: JassVm, st: Wc3UgcRuntimeState): void {
     return makeGroupMatching(u => Boolean(r && st.rectContainsWorld(r, u.x, u.y)), a[1])
   })
   reg('GetUnitsInRectOfPlayer', a => {
-    const r = st.rects.get(hid(a[0], 'rect')), team = wc3PlayerToTeam(hid(a[1], 'player'))
+    const r = st.rects.get(hid(a[0], 'rect')), team = st.wc3ToTeam(hid(a[1], 'player'))
     return makeGroupMatching(u => Boolean(r && u.team === team && st.rectContainsWorld(r, u.x, u.y)), null)
   })
   reg('GetUnitsOfPlayerMatching', a => {
-    const team = wc3PlayerToTeam(hid(a[0], 'player'))
+    const team = st.wc3ToTeam(hid(a[0], 'player'))
     return makeGroupMatching(u => u.team === team, a[1])
+  })
+  reg('GetUnitsOfPlayerAndTypeId', a => {
+    const team = st.wc3ToTeam(hid(a[0], 'player')), typeId = int(a[1])
+    return makeGroupMatching(u => u.team === team && st.rawcodeIntOf(u as Parameters<typeof st.rawcodeIntOf>[0]) === typeId, null)
+  })
+  reg('GetUnitsOfTypeIdAll', a => {
+    const typeId = int(a[0])
+    return makeGroupMatching(u => st.rawcodeIntOf(u as Parameters<typeof st.rawcodeIntOf>[0]) === typeId, null)
   })
   reg('GetUnitsInRangeOfLocMatching', a => {
     const rad = num(a[0]) * WORLD_SCALE, loc = st.locations.get(hid(a[1], 'location')) ?? {x: 0, y: 0}
     const cx = st.toWorldX(loc.x), cy = st.toWorldY(loc.y)
     return makeGroupMatching(u => detHypot(u.x - cx, u.y - cy) <= rad, a[2])
   })
+  reg('GetUnitsInRangeOfLocAll', a => {
+    const rad = num(a[0]) * WORLD_SCALE, loc = st.locations.get(hid(a[1], 'location')) ?? {x: 0, y: 0}
+    const cx = st.toWorldX(loc.x), cy = st.toWorldY(loc.y)
+    return makeGroupMatching(u => detHypot(u.x - cx, u.y - cy) <= rad, null)
+  })
+  reg('GetRandomSubGroup', a => {
+    const count = Math.max(0, int(a[0]))
+    const src = st.groups.get(hid(a[1], 'group'))
+    const id = st.allocId()
+    const pool = src ? [...src] : []
+    const picked = new Set<number>()
+    while (picked.size < count && pool.length > 0) {
+      const idx = st.randInt(0, pool.length - 1)
+      picked.add(pool[idx])
+      pool.splice(idx, 1)
+    }
+    st.groups.set(id, picked)
+    return makeJassHandle('group', id)
+  })
   reg('CountLivingPlayerUnitsOfTypeId', a => {
-    const typeId = int(a[0]), team = wc3PlayerToTeam(hid(a[1], 'player'))
+    const typeId = int(a[0]), team = st.wc3ToTeam(hid(a[1], 'player'))
     let c = 0
     for (const u of st.world.actorsForTeam(team)) {
       if (u.hp > 0 && !u.hidden && !u.resource && st.rawcodeIntOf(u) === typeId) c++
     }
     return c
+  })
+  // Selection tracking & Destructable (tree) enumeration
+  const ensurePlayerSel = (p: number) => {
+    let s = st.playerSelections.get(p)
+    if (!s) { s = new Set(); st.playerSelections.set(p, s) }
+    return s
+  }
+  reg('ClearSelectionForPlayer', a => { ensurePlayerSel(hid(a[0], 'player')).clear(); return null })
+  reg('SelectUnitAddForPlayer', a => {
+    const u = actorOf(a[0]), p = hid(a[1], 'player')
+    if (u && p >= 0) ensurePlayerSel(p).add(u.id)
+    return null
+  })
+  reg('SelectUnitRemoveForPlayer', a => {
+    const u = actorOf(a[0]), p = hid(a[1], 'player')
+    if (u && p >= 0) ensurePlayerSel(p).delete(u.id)
+    return null
+  })
+  reg('SelectUnitForPlayerSingle', a => {
+    const u = actorOf(a[0]), p = hid(a[1], 'player')
+    if (u && p >= 0) {
+      const sel = ensurePlayerSel(p)
+      sel.clear()
+      sel.add(u.id)
+    }
+    return null
+  })
+  reg('SelectUnitAdd', a => { const u = actorOf(a[0]); if (u) ensurePlayerSel(st.humanWcPlayer).add(u.id); return null })
+  reg('SelectUnitRemove', a => { const u = actorOf(a[0]); if (u) ensurePlayerSel(st.humanWcPlayer).delete(u.id); return null })
+  reg('GetUnitsSelectedAll', a => {
+    const p = hid(a[0], 'player')
+    const sel = st.playerSelections.get(p)
+    const id = st.allocId()
+    const out = new Set<number>()
+    if (sel) {
+      for (const uid of sel) {
+        const u = st.world.findAny(uid)
+        if (u && u.hp > 0 && !u.hidden) out.add(uid)
+      }
+    }
+    st.groups.set(id, out)
+    return makeJassHandle('group', id)
+  })
+  reg('EnumDestructablesInCircleBJ', a => {
+    const rad = num(a[0]) * WORLD_SCALE
+    const loc = st.locations.get(hid(a[1], 'location'))
+    const fn = codeFn(a[2])
+    if (!loc || !fn || rad <= 0) return null
+    const cx = st.toWorldX(loc.x), cy = st.toWorldY(loc.y)
+    for (const u of [...st.world.actors]) {
+      if (u.hp <= 0 || u.resource?.appearance !== 'tree') continue
+      if (detHypot(u.x - cx, u.y - cy) <= rad) {
+        vm.enumDestructableStack.push(u.id)
+        try { vm.runSync(fn) } finally { vm.enumDestructableStack.pop() }
+      }
+    }
+    return null
+  })
+  reg('GetEnumDestructable', () => {
+    const id = vm.enumDestructableStack[vm.enumDestructableStack.length - 1]
+    return id ? makeJassHandle('destructable', id) : null
+  })
+  reg('GetDestructableMaxLife', a => {
+    const u = st.world.findAny(hid(a[0], 'destructable'))
+    return u?.maxHp ?? 100
   })
   reg('EnumItemsInRect', a => {
     const r = st.rects.get(hid(a[0], 'rect')), fn = codeFn(a[2])
@@ -1059,7 +1224,7 @@ export function installWc3Natives(vm: JassVm, st: Wc3UgcRuntimeState): void {
   reg('GetPlayersAllies', a => {
     const p = Math.max(0, hid(a[0], 'player')), id = st.allocId(), set = new Set<number>()
     for (let i = 0; i < 12; i++) {
-      if (st.world.isAlly(wc3PlayerToTeam(p), wc3PlayerToTeam(i))) set.add(i)
+      if (st.world.isAlly(st.wc3ToTeam(p), st.wc3ToTeam(i))) set.add(i)
     }
     st.forces.set(id, set)
     return makeJassHandle('force', id)
@@ -1200,6 +1365,24 @@ export function installWc3Natives(vm: JassVm, st: Wc3UgcRuntimeState): void {
     }
     return null
   })
+  reg('TriggerRegisterLeaveRegion', a => {
+    const t = st.triggers.get(hid(a[0], 'trigger')), rid = hid(a[1], 'region')
+    const regObj = st.regions.get(rid)
+    if (regObj) seedRegionActors(regObj)
+    if (t && rid > 0) t.bindings.push({kind: 'leave_region', regionId: rid})
+    return null
+  })
+  reg('TriggerRegisterLeaveRectSimple', a => {
+    const t = st.triggers.get(hid(a[0], 'trigger')), rect = st.rects.get(hid(a[1], 'rect'))
+    if (t && rect) {
+      const rid = st.allocId()
+      const regObj = {id: rid, rects: [rect], insideActors: new Set<number>()}
+      seedRegionActors(regObj)
+      st.regions.set(rid, regObj)
+      t.bindings.push({kind: 'leave_region', regionId: rid})
+    }
+    return null
+  })
   reg('TriggerRegisterUnitInRange', a => {
     const t = st.triggers.get(hid(a[0], 'trigger')), uid = hid(a[1], 'unit'), rangeWorld = Math.max(24, num(a[2]) * WORLD_SCALE)
     if (t && uid > 0) {
@@ -1248,6 +1431,11 @@ export function installWc3Natives(vm: JassVm, st: Wc3UgcRuntimeState): void {
     return id ? makeJassHandle('trigger', id) : null
   })
   reg('GetTriggerUnit', () => unitHandle(st.findActor(vm.currentContext.triggerUnitId ?? -1)))
+  reg('GetEnteringUnit', () => unitHandle(st.findActor(vm.currentContext.triggerUnitId ?? -1)))
+  reg('GetLeavingUnit', () => unitHandle(st.findActor(vm.currentContext.triggerUnitId ?? -1)))
+  reg('GetManipulatingUnit', () => unitHandle(st.findActor(vm.currentContext.triggerUnitId ?? -1)))
+  reg('GetSummonedUnit', () => unitHandle(st.findActor(vm.currentContext.summonedUnitId ?? vm.currentContext.triggerUnitId ?? -1)))
+  reg('GetSummoningUnit', () => unitHandle(st.findActor(vm.currentContext.summoningUnitId ?? -1)))
   reg('GetDyingUnit', () => unitHandle(st.findActor(vm.currentContext.dyingUnitId ?? vm.currentContext.triggerUnitId ?? -1)))
   reg('GetKillingUnit', () => unitHandle(st.findActor(vm.currentContext.killingUnitId ?? -1)))
   reg('GetKillingUnitBJ', () => vm.natives.get('GetKillingUnit')!([], vm))
@@ -1489,17 +1677,20 @@ export function installWc3Natives(vm: JassVm, st: Wc3UgcRuntimeState): void {
   })
   reg('SetTextTagColorBJ', a => vm.natives.get('SetTextTagColor')!(a, vm))
   reg('SetTextTagPermanent', a => { const tt = st.textTags.get(hid(a[0], 'texttag')); if (tt) tt.permanent = bool(a[1]); return null })
+  reg('SetTextTagPermanentBJ', a => vm.natives.get('SetTextTagPermanent')!(a, vm))
   reg('SetTextTagLifespan', a => {
     const tt = st.textTags.get(hid(a[0], 'texttag'))
     if (tt) tt.expireTick = st.world.tick + Math.max(5, Math.round(num(a[1]) * HZ))
     return null
   })
+  reg('SetTextTagLifespanBJ', a => vm.natives.get('SetTextTagLifespan')!(a, vm))
+  reg('SetTextTagFadepointBJ', () => null)
 
-  reg('DisplayTextToPlayer', a => { if (hid(a[0], 'player') === 0) st.postMessage(str(a[3])); return null })
-  reg('DisplayTimedTextToPlayer', a => { if (hid(a[0], 'player') === 0) st.postMessage(str(a[4])); return null })
+  reg('DisplayTextToPlayer', a => { if (hid(a[0], 'player') === st.humanWcPlayer) st.postMessage(str(a[3])); return null })
+  reg('DisplayTimedTextToPlayer', a => { if (hid(a[0], 'player') === st.humanWcPlayer) st.postMessage(str(a[4])); return null })
   reg('DisplayTimedTextFromPlayer', a => { st.postMessage(str(a[4])); return null })
-  reg('DisplayTextToForce', a => { if (st.forces.get(hid(a[0], 'force'))?.has(0)) st.postMessage(str(a[1])); return null })
-  reg('DisplayTimedTextToForce', a => { if (st.forces.get(hid(a[0], 'force'))?.has(0)) st.postMessage(str(a[2])); return null })
+  reg('DisplayTextToForce', a => { if (st.forces.get(hid(a[0], 'force'))?.has(st.humanWcPlayer)) st.postMessage(str(a[1])); return null })
+  reg('DisplayTimedTextToForce', a => { if (st.forces.get(hid(a[0], 'force'))?.has(st.humanWcPlayer)) st.postMessage(str(a[2])); return null })
   reg('BJDebugMsg', a => { st.postMessage(str(a[0])); return null })
   reg('ClearTextMessages', () => null)
   reg('ClearTextMessagesBJ', () => null)
@@ -1518,14 +1709,14 @@ export function installWc3Natives(vm: JassVm, st: Wc3UgcRuntimeState): void {
     if (c) st.panPlayerCamera(p, c.wx, c.wy, num(a[3]))
     return null
   })
-  reg('PanCameraToTimed', a => { st.panPlayerCamera(0, num(a[0]), num(a[1]), num(a[2])); return null })
+  reg('PanCameraToTimed', a => { st.panPlayerCamera(st.humanWcPlayer, num(a[0]), num(a[1]), num(a[2])); return null })
   reg('PanCameraToTimedForPlayer', a => { st.panPlayerCamera(hid(a[0], 'player'), num(a[1]), num(a[2]), num(a[3])); return null })
   reg('PanCameraToTimedLocForPlayer', a => {
     const l = st.locations.get(hid(a[1], 'location'))
     if (l) st.panPlayerCamera(hid(a[0], 'player'), l.x, l.y, num(a[2]))
     return null
   })
-  reg('SetCameraPosition', a => { st.panPlayerCamera(0, num(a[0]), num(a[1]), 0); return null })
+  reg('SetCameraPosition', a => { st.panPlayerCamera(st.humanWcPlayer, num(a[0]), num(a[1]), 0); return null })
   reg('SetCameraQuickPosition', () => null)
   reg('PingMinimap', a => {
     st.pings.push({id: st.allocId(), x: st.toWorldX(num(a[0])), y: st.toWorldY(num(a[1])), color: '#ffcf5c', untilTick: st.world.tick + Math.round(num(a[2], 3) * HZ)})
@@ -1534,7 +1725,7 @@ export function installWc3Natives(vm: JassVm, st: Wc3UgcRuntimeState): void {
   reg('PingMinimapEx', a => vm.natives.get('PingMinimap')!([a[0], a[1], a[2]], vm))
   reg('PingMinimapLocForForce', a => {
     const l = st.locations.get(hid(a[1], 'location'))
-    if (l && st.forces.get(hid(a[0], 'force'))?.has(0)) vm.natives.get('PingMinimap')!([l.x, l.y, a[2]], vm)
+    if (l && st.forces.get(hid(a[0], 'force'))?.has(st.humanWcPlayer)) vm.natives.get('PingMinimap')!([l.x, l.y, a[2]], vm)
     return null
   })
   reg('PingMinimapLocForForceEx', a => vm.natives.get('PingMinimapLocForForce')!([a[0], a[1], a[2]], vm))
@@ -1557,11 +1748,18 @@ export function installWc3Natives(vm: JassVm, st: Wc3UgcRuntimeState): void {
   reg('FogModifierStart', () => { st.world.cheats.mapRevealed = true; return null })
   reg('FogModifierStop', () => null)
   reg('CustomVictoryBJ', a => {
-    if (hid(a[0], 'player') === 0) { st.outcome = 'victory'; st.world.winner = 0 }
+    if (hid(a[0], 'player') === st.humanWcPlayer) { st.outcome = 'victory'; st.world.winner = 0 }
     return null
   })
   reg('CustomDefeatBJ', a => {
-    if (hid(a[0], 'player') === 0) { st.outcome = 'defeat'; st.world.winner = 1; st.postMessage(str(a[1])) }
+    if (hid(a[0], 'player') === st.humanWcPlayer) {
+      const msg = str(a[1])
+      // Maps like 《真·三国无双 V3.9d》 call CustomDefeatBJ(Player(1), "蜀國勝利了！...") to show an immediate victory dialog!
+      const isWin = /胜利|勝利|获胜|獲勝|通关|通關|victory|\bwin\b/i.test(msg)
+      st.outcome = isWin ? 'victory' : 'defeat'
+      st.world.winner = isWin ? 0 : 1
+      st.postMessage(msg)
+    }
     return null
   })
   reg('RemovePlayer', () => null)
@@ -1651,6 +1849,97 @@ export function installWc3Natives(vm: JassVm, st: Wc3UgcRuntimeState): void {
     st.locations.delete(locId)
     return res
   })
+  const castDummySpell = (
+    caster: ReturnType<typeof actorOf>,
+    targetUnit?: ReturnType<typeof actorOf>,
+    targetPos?: {x: number, y: number},
+    oid = 0,
+  ): boolean => {
+    if (!caster || caster.hp <= 0) return false
+    const ext = st.unitExtras.get(caster.id)
+    if (!ext) return false
+    let chosenCode = ''
+    let chosenRank = 1
+    for (const [code, rank] of ext.abilities) {
+      if (code === 'Aloc' || code === 'Avul' || code === 'AInv' || rank <= 0) continue
+      chosenCode = code
+      chosenRank = rank
+      break
+    }
+    if (!chosenCode) return false
+    st.scriptSpellEffects++
+    const aSpec = st.payload.abilities[chosenCode]
+    const baseCode = aSpec?.baseRawcode ?? chosenCode
+    if (oid === 852069 || baseCode === 'Aivs') {
+      const tgt = targetUnit ?? caster
+      tgt.fieldCloakTicks = Math.max(tgt.fieldCloakTicks, 10 * HZ)
+      st.world.emitSpell(caster, 'Aivs', tgt, 10, 36, tgt, 'cast', tgt)
+      return true
+    }
+    if (baseCode === 'AHhb' || baseCode === 'AOhw' || baseCode === 'ANhw' || baseCode === 'AChv' || baseCode === 'Ablo' || baseCode === 'Ainf') {
+      const tgt = targetUnit && st.world.isAlly(caster.team, targetUnit.team) ? targetUnit : caster
+      tgt.hp = Math.min(tgt.maxHp, tgt.hp + (aSpec?.dataA && aSpec.dataA > 5 ? aSpec.dataA : 100 * chosenRank))
+      st.world.emitSpell(caster, 'AHhb', tgt, 0.7, 36, tgt, 'hit', tgt)
+      return true
+    }
+
+    // Directional wave / laser beam dummy orders (e.g. 852218 Carrion Swarm / Shockwave in 诸葛亮-卧龙光线)
+    const isWave = Boolean(
+      targetPos && (
+        oid === 852218 || oid === 852219 || oid === 852255 ||
+        baseCode === 'AUcs' || baseCode === 'AOsh' || baseCode === 'AUim' || baseCode === 'ANbf'
+      ),
+    )
+    if (isWave && targetPos) {
+      const dx = targetPos.x - caster.x, dy = targetPos.y - caster.y
+      const len = detHypot(dx, dy)
+      const ux = len > 1 ? dx / len : 1, uy = len > 1 ? dy / len : 0
+      const reach = 270
+      const halfWidth = Math.max(48, Math.min(96, ((aSpec?.area ?? 120) * WORLD_SCALE)))
+      const endPt = {x: caster.x + ux * reach, y: caster.y + uy * reach}
+      const waveDmg = Math.max(100 + 50 * (chosenRank - 1), aSpec?.dataA && aSpec.dataA > 5 ? aSpec.dataA : 100)
+      st.world.emitSpell(caster, baseCode === 'AUcs' ? 'AUcs' : 'AOsh', endPt, 0.7, halfWidth, undefined, 'cast', {x: caster.x, y: caster.y})
+      for (const foe of st.world.actors.slice()) {
+        if (foe.hp <= 0 || foe.hidden || foe.resource || foe.invulnerable || !st.world.isEnemy(caster.team, foe.team)) continue
+        const rx = foe.x - caster.x, ry = foe.y - caster.y
+        const along = rx * ux + ry * uy
+        if (along < -24 || along > reach + 24) continue
+        const perp = Math.abs(rx * uy - ry * ux)
+        if (perp <= halfWidth + D[foe.kind].r) {
+          vm.natives.get('UnitDamageTarget')!([makeJassHandle('unit', caster.id), makeJassHandle('unit', foe.id), waveDmg], vm)
+        }
+      }
+      return true
+    }
+
+    const isStomp = oid === 852127 || oid === 852128 || baseCode === 'Awrg' || baseCode === 'Awrs' || baseCode === 'AHtc' || baseCode === 'AOws'
+    const dmg = isStomp
+      ? Math.max(70 + 55 * (chosenRank - 1), aSpec?.dataA && aSpec.dataA > 5 ? aSpec.dataA : 70)
+      : Math.max(80 * chosenRank, (aSpec?.dataA && aSpec.dataA > 5 ? aSpec.dataA : 110 * chosenRank))
+    if (targetUnit && st.world.isEnemy(caster.team, targetUnit.team) && !isStomp && (aSpec?.area ?? 0) <= 0) {
+      if (oid === 852095 || baseCode === 'AHtb' || baseCode === 'ACtb') {
+        targetUnit.rootTicks = Math.max(targetUnit.rootTicks, Math.round(1.6 * HZ))
+        st.world.emitSpell(caster, 'AHtb', targetUnit, 0.55, 28, targetUnit, 'cast', {x: caster.x, y: caster.y})
+      } else {
+        st.world.emitSpell(caster, baseCode === 'AUfn' ? 'AUfn' : 'AOcl', targetUnit, 0.5, 32, targetUnit, 'hit', {x: caster.x, y: caster.y})
+      }
+      vm.natives.get('UnitDamageTarget')!([makeJassHandle('unit', caster.id), makeJassHandle('unit', targetUnit.id), dmg], vm)
+      return true
+    }
+    const center = targetPos ?? (targetUnit ? {x: targetUnit.x, y: targetUnit.y} : {x: caster.x, y: caster.y})
+    const rad = Math.max(96, Math.min(360, (aSpec?.area ?? 220) * WORLD_SCALE))
+    st.world.emitSpell(caster, baseCode === 'Awrg' || baseCode === 'AUfn' ? 'AUfn' : 'AHtc', center, 1.0, rad, undefined, 'cast', center)
+    for (const foe of st.world.actors.slice()) {
+      if (foe.hp <= 0 || foe.hidden || foe.resource || foe.invulnerable || !st.world.isEnemy(caster.team, foe.team)) continue
+      if (detHypot(foe.x - center.x, foe.y - center.y) <= rad) {
+        if (isStomp && !D[foe.kind].building) {
+          foe.rootTicks = Math.max(foe.rootTicks, 2 * HZ)
+        }
+        vm.natives.get('UnitDamageTarget')!([makeJassHandle('unit', caster.id), makeJassHandle('unit', foe.id), dmg], vm)
+      }
+    }
+    return true
+  }
   const orderIdToName = (oid: number): string => {
     if (oid === 851983 || oid === 851971) return 'attack'
     if (oid === 851990) return 'patrol'
@@ -1658,13 +1947,27 @@ export function installWc3Natives(vm: JassVm, st: Wc3UgcRuntimeState): void {
     if (oid === 851972) return 'stop'
     return 'move'
   }
-  reg('IssueImmediateOrderById', a => vm.natives.get('IssueImmediateOrder')!([a[0], orderIdToName(int(a[1]))], vm))
-  reg('IssuePointOrderById', a => issuePoint(actorOf(a[0]), orderIdToName(int(a[1])), num(a[2]), num(a[3])))
-  reg('IssuePointOrderByIdLoc', a => {
-    const l = st.locations.get(hid(a[2], 'location'))
-    return l ? issuePoint(actorOf(a[0]), orderIdToName(int(a[1])), l.x, l.y) : false
+  reg('IssueImmediateOrderById', a => {
+    const oid = int(a[1])
+    if (oid >= 852000) return castDummySpell(actorOf(a[0]), undefined, undefined, oid)
+    return vm.natives.get('IssueImmediateOrder')!([a[0], orderIdToName(oid)], vm)
   })
-  reg('IssueTargetOrderById', a => vm.natives.get('IssueTargetOrder')!([a[0], orderIdToName(int(a[1])), a[2]], vm))
+  reg('IssuePointOrderById', a => {
+    const oid = int(a[1]), u = actorOf(a[0]), wx = num(a[2]), wy = num(a[3])
+    if (oid >= 852000) return castDummySpell(u, undefined, {x: st.toWorldX(wx), y: st.toWorldY(wy)}, oid)
+    return issuePoint(u, orderIdToName(oid), wx, wy)
+  })
+  reg('IssuePointOrderByIdLoc', a => {
+    const oid = int(a[1]), u = actorOf(a[0]), l = st.locations.get(hid(a[2], 'location'))
+    if (!l) return false
+    if (oid >= 852000) return castDummySpell(u, undefined, {x: st.toWorldX(l.x), y: st.toWorldY(l.y)}, oid)
+    return issuePoint(u, orderIdToName(oid), l.x, l.y)
+  })
+  reg('IssueTargetOrderById', a => {
+    const oid = int(a[1])
+    if (oid >= 852000) return castDummySpell(actorOf(a[0]), actorOf(a[2]), undefined, oid)
+    return vm.natives.get('IssueTargetOrder')!([a[0], orderIdToName(oid), a[2]], vm)
+  })
   reg('UnitUseItem', a => {
     const u = actorOf(a[0]), it = st.items.get(hid(a[1], 'item'))
     if (u && it) {
@@ -1709,9 +2012,9 @@ export function installWc3Natives(vm: JassVm, st: Wc3UgcRuntimeState): void {
     const f = st.forces.get(hid(a[0], 'force')), baseP = hid(a[1], 'player')
     if (f && baseP >= 0) {
       f.clear()
-      const bt = wc3PlayerToTeam(baseP)
+      const bt = st.wc3ToTeam(baseP)
       for (let p = 0; p < 16; p++) {
-        if (st.world.isAlly(bt, wc3PlayerToTeam(p)) && evalFilterPlayer(a[2], p)) f.add(p)
+        if (st.world.isAlly(bt, st.wc3ToTeam(p)) && evalFilterPlayer(a[2], p)) f.add(p)
       }
     }
     return null
@@ -1752,19 +2055,41 @@ export function installWc3Natives(vm: JassVm, st: Wc3UgcRuntimeState): void {
   reg('CreateDeadDestructableZ', () => makeJassHandle('destructable', st.allocId()))
   reg('GetLocalizedHotkey', a => str(a[0]))
 
+  reg('KillDestructable', a => {
+    const u = st.world.findAny(hid(a[0], 'destructable'))
+    if (u && u.resource?.appearance === 'tree' && u.hp > 0) u.hp = 0
+    return null
+  })
+  reg('DestructableRestoreLife', a => {
+    const u = st.world.findAny(hid(a[0], 'destructable'))
+    if (u && u.resource?.appearance === 'tree') u.hp = Math.max(1, Math.min(u.maxHp, num(a[1], 100)))
+    return null
+  })
+  reg('UnitRemoveType', a => {
+    const u = actorOf(a[0]), ext = u ? st.unitExtras.get(u.id) : undefined
+    if (ext) ext.addedUnitTypes.delete(int(a[1]))
+    return true
+  })
+
+  reg('InitBlizzard', () => {
+    initBlizzardGlobals(vm, st)
+    return null
+  })
+
   for (const noop of [
-    'InitBlizzard', 'SetMapName', 'SetMapDescription', 'SetPlayers', 'SetTeams', 'SetGamePlacement',
+    'SetMapName', 'SetMapDescription', 'SetPlayers', 'SetTeams', 'SetGamePlacement',
     'SetStartLocPrioCount', 'SetStartLocPrio', 'SetDayNightModels', 'SetTerrainFogEx', 'NewSoundEnvironment',
     'SetAmbientDaySound', 'SetAmbientNightSound', 'SetMapMusic', 'SetSoundChannel', 'SetSoundVolume',
     'SetSoundPitch', 'SetSoundDuration', 'AttachSoundToUnit', 'StartSound', 'StopSound', 'PlaySoundBJ',
-    'PlaySoundOnUnitBJ', 'StopSoundBJ', 'EndThematicMusic', 'VolumeGroupSetVolume', 'VolumeGroupReset',
+    'PlaySoundOnUnitBJ', 'PlaySoundAtPointBJ', 'KillSoundWhenDone', 'StopSoundBJ', 'EndThematicMusic',
+    'VolumeGroupSetVolume', 'VolumeGroupReset', 'RemoveWeatherEffect', 'SetTimeOfDay',
     'CinematicModeBJ', 'CinematicFadeBJ', 'SetCinematicScene', 'EndCinematicScene', 'EnableUserControl',
     'EnableUserUI', 'ShowInterface', 'PauseCompAI', 'SetMapFlag',
     'UnitMakeAbilityPermanent', 'TriggerRegisterPlayerKeyEventBJ', 'SetItemDroppable', 'SetItemPawnable',
     'SetTextTagFadepoint', 'SetUnitFlyHeight', 'SetUnitAnimationByIndex', 'QuestItemSetCompleted',
-    'QuestItemSetDescription', 'SetUnitPathing', 'SetSoundParamsFromLabel', 'UnitRemoveType',
-    'TriggerRegisterPlayerStateEvent', 'KillDestructable', 'RemoveAllGuardPositions', 'UnitRemoveBuffsEx',
-    'UnitRemoveBuffs', 'PauseGameOn', 'StoreInteger', 'DestroyLightning', 'DestructableRestoreLife',
+    'QuestItemSetDescription', 'SetUnitPathing', 'SetSoundParamsFromLabel',
+    'TriggerRegisterPlayerStateEvent', 'RemoveAllGuardPositions', 'UnitRemoveBuffsEx',
+    'UnitRemoveBuffs', 'PauseGameOn', 'StoreInteger', 'DestroyLightning',
     'SetUnitUseFood', 'UpdateStockAvailability', 'EnumDestructablesInRect', 'EnumDestructablesInRectAll',
     'SetTimeOfDayScale', 'SetCreepCampFilterState', 'ForceCinematicSubtitles', 'MultiboardSetItemsStyle',
     'MultiboardSetItemsWidth', 'FlushStoredMission', 'FlushGameCache', 'TriggerRegisterDeathEvent',
@@ -1775,4 +2100,20 @@ export function installWc3Natives(vm: JassVm, st: Wc3UgcRuntimeState): void {
     'InitMapRects', 'InitSummonableCaps', 'DetectGameStarted', 'TriggerRegisterUnitLifeEvent',
     'TriggerRegisterGameStateEventTimeOfDay',
   ]) reg(noop, () => null)
+
+  initBlizzardGlobals(vm, st)
+}
+
+export function initBlizzardGlobals(vm: JassVm, st: Wc3UgcRuntimeState): void {
+  vm.natives.get('GetPlayersAll')?.([], vm)
+  for (let i = 0; i < 16; i++) {
+    if (!isJassHandle(vm.getGlobalArray('bj_FORCE_PLAYER', i), 'force')) {
+      const id = st.allocId()
+      st.forces.set(id, new Set([i]))
+      vm.setGlobalArray('bj_FORCE_PLAYER', i, makeJassHandle('force', id))
+    }
+  }
+  if (st.world) {
+    vm.natives.get('GetPlayableMapRect')?.([], vm)
+  }
 }

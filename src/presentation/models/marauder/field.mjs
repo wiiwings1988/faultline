@@ -126,11 +126,11 @@ function bindKit(source, rig, split) {
   return {ordinary: g, plated}
 }
 
-function armourControl(body, ordinary, plated, rack, unitId) {
+function armourControl(body, ordinary, plated, rack, unitId, prepared) {
   // Old snapshots can still request armour or report an absorption. Keep
   // the existing live/death cleanup path without attaching a plate shader.
   if (rack) return {equip() {}, absorb() {}, update() {}, dispose() {rack.dispose()}}
-  const finish = attachMirrorPlate(body.material, unitId)
+  const finish = prepared ?? attachMirrorPlate(body.material, unitId)
   return {
     equip(enabled) {
       body.geometry = enabled ? plated : ordinary
@@ -162,6 +162,7 @@ async function loadThorWalk(loader, thorPack, loaded) {
 export class MarauderField {
   #bound = new Map()
   #enamel = new Map()
+  #fallPaint = new Map()
   #source
   #maps
   static async load(loader, onUpgraded, thorPack, thor, version = '02D') {
@@ -190,7 +191,7 @@ export class MarauderField {
 
   // Work only on the cloned rig. Cache index and weight buffers separately for
   // each original layout, never replace the factory's shared source meshes.
-  mount(root, environment, team, cloaked = false, fallen = false, unitId = 0) {
+  mount(root, environment, team, cloaked = false, fallen = false, unitId = 0, prime = false) {
     let body
     root.traverse(o => {
       if (o.isSkinnedMesh && o.skeleton.getBoneByName('BoneArmR') &&
@@ -216,7 +217,24 @@ export class MarauderField {
     }
     body.customDepthMaterial?.dispose()
     body.customDepthMaterial = undefined
-    if (rack && !environment && !cloaked) {
+    let finish
+    // A 02D/03 material owns private mirror uniforms. Reserve one unused
+    // one per team during loading and transfer ownership on the first fall.
+    // Its identity also keeps Remains' compiled graph valid.
+    if (!rack && fallen && !environment && !cloaked && (prime || this.#fallPaint.has(team))) {
+      let paint = this.#fallPaint.get(team)
+      if (!paint) {
+        const material = castEnamel(this.#maps, team, null, false)
+        paint = {material, finish: attachMirrorPlate(material)}
+        this.#fallPaint.set(team, paint)
+      }
+      body.material = paint.material
+      finish = paint.finish
+      if (!prime) {
+        this.#fallPaint.delete(team)
+        finish.bindWearer(unitId)
+      }
+    } else if (rack && !environment && !cloaked) {
       // 04A's moving lids are separate meshes. Only its paint graph is
       // invariant across a squad. Keep opacity and disposal per wearer.
       const key = team === 0 || team === 1 ? team : 2
@@ -237,7 +255,7 @@ export class MarauderField {
     body.receiveShadow = true
     body.renderOrder = cloaked ? RENDER_ORDER.MODEL_TRANSPARENT : RENDER_ORDER.OPAQUE_WORLD
     body.frustumCulled = false
-    const mirror = armourControl(body, ordinary, plated, rack, unitId)
+    const mirror = armourControl(body, ordinary, plated, rack, unitId, finish)
     const sockets = {}
     if (!fallen) for (const {side, joint, tip} of this.#source.userData.ports)
       sockets[side] = attachMuzzle(body.skeleton, joint, ...tip)
@@ -247,6 +265,8 @@ export class MarauderField {
   dispose() {
     for (const material of this.#enamel.values()) material.dispose()
     this.#enamel.clear()
+    for (const paint of this.#fallPaint.values()) paint.material.dispose()
+    this.#fallPaint.clear()
     for (const {ordinary, plated} of this.#bound.values()) {
       ordinary.dispose()
       plated?.dispose()

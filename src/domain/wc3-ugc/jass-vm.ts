@@ -25,6 +25,8 @@ export type JassEventContext = {
   readonly sellingUnitId?: number
   readonly changingUnitId?: number
   readonly prevOwnerPlayerId?: number
+  readonly summonedUnitId?: number
+  readonly summoningUnitId?: number
   readonly learnedSkillId?: number
   readonly expiredTimerId?: number
   readonly clickedButtonId?: number
@@ -105,6 +107,7 @@ export class JassVm {
   readonly enumUnitStack: (number | undefined)[] = []
   readonly enumPlayerStack: (number | undefined)[] = []
   readonly enumItemStack: (number | undefined)[] = []
+  readonly enumDestructableStack: (number | undefined)[] = []
   readonly filterUnitStack: (number | undefined)[] = []
   readonly filterPlayerStack: (number | undefined)[] = []
 

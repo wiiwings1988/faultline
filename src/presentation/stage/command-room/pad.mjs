@@ -1,6 +1,8 @@
 import * as T from 'three'
 
 const TAU = 2 * Math.PI
+export const PAD_TOP = .88
+export const PAD_RADIUS = 11.74
 const up = (a,b,p) => T.MathUtils.smoothstep(p,a,b)
 const metal = (color,roughness=.46,metalness=.8) =>
   new T.MeshStandardMaterial({color,roughness,metalness})
@@ -12,14 +14,14 @@ function add(root,geometry,material) {
   return object
 }
 
-function collar(root,mat,profile) {
+export function collar(root,mat,profile) {
   const points=profile.map(([r,y])=>new T.Vector2(r,y))
   return add(root,new T.LatheGeometry(points,128),mat)
 }
 
 // Build an entire series of inclined glass lenses or angled safety stripes
 // as a single mesh. Both radii have their own elevation and angular offset.
-function segments(root,mat,inner,outer,n,fill,skew=0,offset=0) {
+export function segments(root,mat,inner,outer,n,fill,skew=0,offset=0) {
   const v=[],indices=[],step=TAU/n, divisions=Math.ceil(128/n)
   for(let i=0;i<n;i++){
     const base=v.length/3
@@ -75,7 +77,7 @@ export function createPad(parent,side,material) {
   add(parent,new T.CircleGeometry(10.2,128).rotateX(-Math.PI/2),metal(0x080b0e)).position.y=.014
   collar(parent,wall,[[11.3,-.14],[11.72,.06],[11.72,.21],[11.54,.52],[11.28,.68],
     [10.22,.68],[10.06,.53],[10.06,.005]])
-  collar(parent,edge,[[11.74,.06],[11.74,.174],[11.71,.197]])
+  collar(parent,edge,[[PAD_RADIUS,.06],[PAD_RADIUS,.174],[11.71,.197]])
   collar(parent,edge,[[11.558,.529],[11.29,.699],[11.18,.699]])
   collar(parent,enamel,[[11.17,.698],[10.37,.698]])
   segments(parent,lens,[11.56,.52],[11.74,.211],12,.81,.016)
@@ -93,7 +95,7 @@ export function createPad(parent,side,material) {
   segments(lift,lens,[9.43,.014],[9.73,-.035],12,.69,.017)
   const glyphs=Object.entries(motifs).map(([name,m])=>[name,
     segments(lift,accent,[8.39,.027],[8.78,.027],m.count,m.fill,m.skew)])
-  lift.position.y=.88
+  lift.position.y=PAD_TOP
 
   return {update(race,p,t){
     const config=motifs[race]??motifs.terran
@@ -101,7 +103,7 @@ export function createPad(parent,side,material) {
     const breath=(.5+.5*Math.sin(phase))**(race==='zerg'?3:1)
     const lock=up(.64,.74,p)*(1-up(.74,.98,p))
     const deploy=race==='terran'?up(.06,.74,p):1
-    lift.position.y=-.28+1.16*deploy
+    lift.position.y=PAD_TOP-1.16*(1-deploy)
     lens.emissiveIntensity=.59+.13*breath+1.4*lock
     accent.emissive.setHex(config.color)
     accent.emissiveIntensity=.26+.27*breath+1.04*lock

@@ -1,9 +1,10 @@
 import * as T from 'three'
+import {tavernFloor} from '../../../../../application/contracts.ts'
 import {printRecordLabel} from '../tavern-record-art.ts'
 import {group} from './hall.mjs'
 import {box,disk,mesh,path,rod,painted,lacquer,lightPaint} from './workshop.mjs'
 
-export const gramophoneSite={x:11.91,z:-9.42,width:1.86,depth:1.55,height:2.65}
+export const {gramophoneSite}=tavernFloor
 const tau=Math.PI*2
 
 // Draw the bell from its throat towards the listener. Its pressed flutes,
@@ -190,7 +191,7 @@ export function buildGramophone(kit,main){
     setPlaying(active){playing=!!active},
     setRecord(id){
       // A pause or a decode gap can clear the player's live source. Keep
-      // the disc on the deck until another track has actually started.
+      // the disc on the deck until another track has a scheduled drop.
       if(!id||id===requested)return
       requested=id
       if(!mounted||reduced?.matches)relabel()

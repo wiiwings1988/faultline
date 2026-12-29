@@ -17,7 +17,7 @@ const lines = [
   {text:'中间的沙盘只供观战。点空桌开房，找空位入座。\n赶时间的话，点「快速开局」，我帮你找对手。',reply:'能玩自己的地图吗？'},
   {text:'当然！点我头上的「创作工坊」，就能选本地地图。\n想重温经典战役？点吧台旁边的书架，挑一章吧。',reply:'明白了'},
 ]
-const prompt='对了，还没问你呢。你是谁？'
+const prompt='最后，在名册上签个名吧。你想让我怎么称呼你？'
 
 export function hasMetKeeper(){
   try{return localStorage.getItem(welcomeKey)==='done'}catch{return false}
@@ -28,14 +28,15 @@ export class TavernWelcome {
   private readonly viewport:HTMLElement
   private readonly avatars:Avatar[]
   private readonly cue:(cue:KeeperCue|null)=>void
-  private readonly confirm:(id:string)=>void
+  private readonly name:HTMLInputElement
+  private readonly confirm:(id:string,name:string)=>void
   private readonly clickSound:()=>void
   private beat=0
   private selected:string
   private readonly events=new AbortController()
 
   constructor(container:HTMLElement,avatars:Avatar[],current:string,cue:(cue:KeeperCue|null)=>void,
-    confirm:(id:string)=>void,clickSound:()=>void){
+    confirm:(id:string,name:string)=>void,clickSound:()=>void,initialName:string,skipToRegister=false){
     this.avatars=avatars
     this.selected=storedAppearance(current)?.id??avatars[0].id
     this.cue=cue
@@ -51,8 +52,9 @@ export class TavernWelcome {
         <header><i></i><h2 id="keeper-name">${keeperTitle}</h2><i></i></header>
         <p id="keeper-line" aria-live="polite"></p>
         <div class="keeper-pick" hidden>
+          <label class="keeper-signature"><span>你的名字</span><input type="text" maxlength="18" autocomplete="off" spellcheck="false" aria-describedby="keeper-hint" placeholder="输入你的昵称" required></label>
           <div class="keeper-cards" role="group" aria-label="选择酒馆形象"></div>
-          <p>形象只在酒馆使用，出战阵营可以另选。</p>
+          <p id="keeper-hint">联网后保存昵称和形象，在本浏览器自动认回。出战阵营另选。</p>
         </div>
         <footer>
           <button type="button" data-keeper="prev">上一句</button>
@@ -62,6 +64,9 @@ export class TavernWelcome {
       </section>
       <button type="button" data-keeper="pick">直接选角色</button>
     </div>`
+    this.name=root.querySelector<HTMLInputElement>('.keeper-signature input')!
+    this.name.value=initialName
+    this.name.addEventListener('input',()=>this.name.setCustomValidity(''),{signal:this.events.signal})
     this.viewport=root.querySelector<HTMLElement>('.keeper-scene')!
     this.viewport.setAttribute('role','img')
     this.viewport.setAttribute('aria-label',`站在柜台后向你打招呼的${keeperTitle}`)
@@ -84,7 +89,7 @@ export class TavernWelcome {
       switch(target.dataset.keeper){
         case 'prev':this.showBeat(this.beat-1);break
         case 'next':
-          if(this.beat===lines.length)this.confirm(this.selected)
+          if(this.beat===lines.length)this.finish()
           else this.showBeat(this.beat+1)
           break
         case 'pick':this.showBeat(lines.length);break
@@ -98,6 +103,10 @@ export class TavernWelcome {
     root.addEventListener('keydown',e=>{
       e.stopPropagation()
       if(e.isComposing||e.metaKey||e.ctrlKey||e.altKey)return
+      if(e.target===this.name){
+        if(e.key==='Enter'&&!e.repeat){e.preventDefault();this.finish()}
+        return
+      }
       if(e.repeat&&(e.key==='Enter'||e.code==='Space')){e.preventDefault();return}
       if(e.key!=='ArrowLeft'&&e.key!=='ArrowRight')return
       e.preventDefault()
@@ -108,14 +117,28 @@ export class TavernWelcome {
         this.select(this.avatars[(start+step+this.avatars.length)%this.avatars.length].id)
       }else this.showBeat(this.beat+step)
     },{signal})
-    this.showBeat(0)
+    this.showBeat(skipToRegister?lines.length:0)
     root.showModal()
     this.focusNext()
     this.notify()
   }
 
   get open(){return this.dialog.open}
+  private finish(){
+    const name=this.name.value.trim().replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,'').trim()
+    if(!name){
+      this.name.setCustomValidity('请先写下你的名字')
+      this.name.reportValidity()
+      this.name.focus()
+      return
+    }
+    this.confirm(this.selected,name)
+  }
   private focusNext(){
+    if(this.beat===lines.length&&!this.name.value.trim()){
+      this.name.focus({preventScroll:true})
+      return
+    }
     this.dialog.querySelector<HTMLButtonElement>('[data-keeper=next]')!.focus({preventScroll:true})
   }
   private notify(){
@@ -152,7 +175,7 @@ export class TavernWelcome {
     for(const el of Array.from(this.dialog.querySelectorAll<HTMLButtonElement>('[data-avatar]')))
       el.setAttribute('aria-pressed',String(el.dataset.avatar===this.selected))
     this.dialog.querySelector('[data-keeper=next]')!.textContent=lines[this.beat]?.reply??
-      (choice?'我是'+choice.title+'，进酒馆':'继续用'+(storedAppearance(this.selected)?.title??'当前形象'))
+      (choice?'以'+choice.title+'入馆':'继续用'+(storedAppearance(this.selected)?.title??'当前形象'))
   }
   dispose(){
     this.events.abort()

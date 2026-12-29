@@ -818,7 +818,10 @@ export class LobbyHangar {
     const state = this.command
     if (!state?.scene) return
     try {
-      if (!state.scene.draw(renderer, args)) return
+      if (!state.scene.draw(renderer, args)) {
+        state.painted = false
+        return
+      }
       if (!state.painted) {
         state.painted = true
         room.onReady()

@@ -7,7 +7,7 @@ import {makeOptics,lightRoom,motes} from './optics.mjs'
 import {buildVenue} from './venue.mjs'
 import {group} from './hall.mjs'
 import {makeCollection,furnish} from './collection.mjs'
-import {occupied,createCompany} from './guests.mjs'
+import {createCompany} from './guests.mjs'
 import {linkPorts} from './ports.mjs'
 import {dressInn} from './inn-light.mjs'
 import {addInsignia} from './insignia.mjs'
@@ -46,6 +46,7 @@ export async function createTavernScene(canvas,services,options={}) {
   scene.add(stage)
   let renderer,kit,venue,company,film,view,windows,probe,illuminate,player
   let journey,previous=0,time=2.27
+  let hoverTable=null,localTable=null
   let keeper,keeperJob,cue,shade=0
   let selected=options.avatar
   function setAvatar(id){
@@ -92,6 +93,7 @@ export async function createTavernScene(canvas,services,options={}) {
     const eye=active?active.path.frame(dt,width,height,camera):camera
     if(active?.path.covered&&dt>0)return
     kit.collection.update(time)
+    venue.updateDesks(time,hoverTable,company.occupiedTables,localTable)
     venue.update(time,eye,false,false)
     // The bar figure and the close-up represent the same innkeeper.
     company.showKeeperCloseup(!!keeper&&!!cue?.viewport.isConnected)
@@ -195,7 +197,6 @@ export async function createTavernScene(canvas,services,options={}) {
     check()
     kit=createKit(stage)
     kit.makeMenuBase=makeMenuBase
-    kit.occupied=library.hasLocal('hfoo')?occupied:new Map()
     kit.collection=makeCollection(library.files)
     kit.undead=options.undead
     windows=kit.ports=linkPorts(kit,renderer,scene)
@@ -204,7 +205,7 @@ export async function createTavernScene(canvas,services,options={}) {
     dust.push(motes(group(stage,-9.45,0,2)),motes(group(stage,9.45,0,2)),
       motes(group(stage,0,4.8,-8+venue.galleryOffset)))
     illuminate=dressInn(kit,venue,scene,renderer)
-    company=createCompany(kit,venue,library.people,renderer,illuminate.guestPass)
+    company=createCompany(kit,venue,library,renderer,illuminate.guestPass)
     company.setHall(true)
     if(options.avatar)company.setAvatar(options.avatar)
     film=makeOptics(renderer,camera)
@@ -212,7 +213,7 @@ export async function createTavernScene(canvas,services,options={}) {
       // A fast selection can precede the arrival of the new rig.
       if(company.playerModel===storedAppearance(selected)?.model)options.onMove?.()
     })
-    view=createView(canvas,camera,venue,player)
+    view=createView(canvas,camera,venue,player,company)
     resize()
   }
   signal?.addEventListener('abort',dispose,{once:true})
@@ -255,11 +256,30 @@ export async function createTavernScene(canvas,services,options={}) {
       acceptBattleFrame(frame){if(!disposed)venue.atlas.accept(frame)},
       get liftProgress(){return journey?.path.progress??1},
       setAvatar,
+      /** @param {import('../../../../../application/contracts.ts').TavernSnapshot|null} state */
+      setTavern(state){if(!disposed)company.setTavern(state)},
+      /** @param {number} x @param {number} z @param {number} [yaw] */
+      placeGuest(x,z,yaw){if(!disposed)player.place(x,z,yaw)},
+      /** @returns {import('../../../../../application/contracts.ts').TavernPose} */
+      getHallPose(){
+        const {x,z,yaw}=player.state
+        return {x,z,yaw}
+      },
+      /** @returns {import('../tavern-social-heads.ts').TavernPlate[]} */
+      getNameplates(){return disposed||journey?[]:view.getNameplates()},
       enterHall(){if(!disposed)player.enable()},
       steer(x,z){if(!disposed)player.steer(x,z)},
       walkTo(point){if(!disposed)player.walkTo(point)},
       stopMoving(){if(!disposed)player.stop()},
       zoomBy(delta){if(!disposed)view.zoomBy(delta)},
+      /** @param {number|null} slot
+       * @param {{mapId?:import('../../../../../domain/shared.ts').MapId,region?:import('../../../../../domain/shared.ts').TerrainRegion,status?:'lobby'|'playing'}|null} seat */
+      setLocalTable(slot,seat){
+        const index=physicalTable(slot)
+        localTable=seat&&index!==null?{...seat,index}:null
+      },
+      /** @param {number|null} slot */
+      highlightTable(slot){hoverTable=physicalTable(slot)},
       focusTable(index){
         if(disposed||journey||!view)return
         view.focusTable(index)

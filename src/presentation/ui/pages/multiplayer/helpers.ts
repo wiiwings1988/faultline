@@ -1,8 +1,8 @@
 import type {RoomMapRef, RoomSeatView, RoomStateSnapshot} from '../../../../application/contracts.ts'
 import type {RosterMode} from '../../../../domain/shared.ts'
 import {getCatalogMapById} from '../../../maps/map-library.ts'
-import {wc3Icons, wc3ModelPacks} from '../../../models/wc3/assets.ts'
-import {v19UiArt} from '../../shared/v19-art.ts'
+import {wc3ModelPacks} from '../../../models/wc3/assets.ts'
+import {raceCrests} from '../../shared/race-crests.ts'
 import type {LocalMapSummary, RaceId} from '../../types.ts'
 import {BRAINS, RACES as allRaces, RACE_TITLE, ROSTER_HINT, ROSTER_TITLE} from '../versus-lobby/lineup.ts'
 
@@ -18,12 +18,7 @@ export const ROSTER_SHORT: Record<RosterMode, string> = {
   sc2: '经典人族',
 }
 
-export const RACE_CRESTS: Partial<Record<RaceId, string>> = {
-  wc_human: wc3Icons.Hamg, wc_orc: wc3Icons.Obla, wc_undead: wc3Icons.Udea, wc_nightelf: wc3Icons.Edem,
-  terran: v19UiArt.crestTerran,
-  zerg: v19UiArt.crestZerg,
-  protoss: v19UiArt.crestProtoss,
-}
+export const RACE_CRESTS = raceCrests
 
 export function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,

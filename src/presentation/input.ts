@@ -1,5 +1,6 @@
-import {presentationRace} from '../units/sc2-terran.ts'
-import {D, type Entity, type Pos, type Sc2Race} from '../domain/shared.ts'
+import {isSc2ProtossKind, isSc2ZergKind} from '../units/sc2-terran.ts'
+import {WC3_UNIT_SPECS, isWc3Kind} from '../units/wc3-catalog.ts'
+import {D, isFactionBase, viewerTeamOf, type Entity, type Pos, type Sc2Race} from '../domain/shared.ts'
 import type {GroupAction} from '../application/contracts.ts'
 import type {ConsoleInput} from './console.ts'
 import type {FieldCamera} from './stage/camera.mjs'
@@ -7,6 +8,7 @@ import {
   getCursorAtlasRevision,
   getCursorCss,
   installHdCursors,
+  isTargetingMode,
   resolveBattlefieldCursorKey,
   setEdgeScrollCursor,
   syncBattleCursorTheme,
@@ -46,6 +48,8 @@ export class BattlefieldInput {
   private hoverTick = -1
   private lastCursorKey?: CursorKey
   private lastCursorRev = -1
+  private pressingButton = -1
+  private clickPulseUntil = 0
   private drag?: Pos
   private pan?: Pos
   private lastKey = ''
@@ -125,7 +129,22 @@ export class BattlefieldInput {
     }, options)
   }
   private get activeRace(): Sc2Race {
-    return this.port.scenario === 'sc2' ? (this.port.frame?.playerRace ?? 'terran') : 'terran'
+    if (this.port.scenario !== 'sc2') return 'terran'
+    const frame = this.port.frame
+    if (frame?.playerRace) return frame.playerRace
+    if (this.port.playerRace) return this.port.playerRace
+    if (frame?.entities) {
+      const selfTeam = viewerTeamOf(frame)
+      const allies = frame.entities.filter(e => e.team === selfTeam)
+      const base = allies.find(e => isFactionBase(e.kind))
+      if (base && isWc3Kind(base.kind)) {
+        const race = WC3_UNIT_SPECS[base.kind].race
+        if (race) return race
+      }
+      if (allies.some(e => isSc2ZergKind(e.kind))) return 'zerg'
+      if (allies.some(e => isSc2ProtossKind(e.kind))) return 'protoss'
+    }
+    return 'terran'
   }
   get hoverId(): number | undefined {
     return !this.pan && !this.drag ? this.hoverHit?.id : undefined
@@ -159,6 +178,8 @@ export class BattlefieldInput {
     this.overBlockedUi = false
     this.overTopBarButton = false
     this.hoverHit = undefined
+    this.pressingButton = -1
+    this.clickPulseUntil = 0
     this.pan = this.drag = undefined
     this.marquee.hidden = true
     setEdgeScrollCursor(this.activeRace, 0, 0)
@@ -251,7 +272,7 @@ export class BattlefieldInput {
     syncBattleCursorTheme(race)
     if (this.desk.shelled || this.port.modal) {
       this.clear()
-      this.applyArenaCursor(`arrow-${presentationRace(race)}`)
+      this.applyArenaCursor(`arrow-${race}`)
       return
     }
     if (this.edgeOutside && document.hidden) this.dropOutsideEdge()
@@ -279,10 +300,15 @@ export class BattlefieldInput {
       this.hoverHit = undefined
     }
 
+    const pressed =
+      this.pressingButton === 0 ||
+      this.pressingButton === 2 ||
+      performance.now() < this.clickPulseUntil
     const cursorKey = resolveBattlefieldCursorKey({
       race,
       panning: !!this.pan,
       draggingBox,
+      pressed,
       edgeDx: dx,
       edgeDy: dy,
       mode: this.port.mode,
@@ -321,7 +347,13 @@ export class BattlefieldInput {
     const p = this.pointer = point(e)
     this.pointerDirty = true
     this.arena.setPointerCapture(e.pointerId)
-    if (e.button === 1) { e.preventDefault(); this.pan = p; return }
+    if (e.button === 1) { e.preventDefault(); this.pan = p; this.applyArenaCursor(`grip-closed-${this.activeRace}`); return }
+    if (e.button === 0 || e.button === 2) {
+      const wasTargeting = isTargetingMode(this.port.mode)
+      this.pressingButton = e.button
+      this.clickPulseUntil = performance.now() + 115
+      if (!wasTargeting) this.applyArenaCursor(`arrow-click-${this.activeRace}`)
+    }
     if (e.altKey && e.button === 2 && !this.port.mode) {
       e.preventDefault()
       this.desk.sendTacticalPing(this.camera.ground(p), 'attack', this.pick(p))
@@ -329,6 +361,7 @@ export class BattlefieldInput {
     }
     if (e.button === 2 || this.port.mode) {
       this.port.target(this.camera.ground(p), e.button === 2, e.shiftKey, this.pick(p))
+      if (!isTargetingMode(this.port.mode)) this.applyArenaCursor(`arrow-click-${this.activeRace}`)
       return
     }
     this.drag = p
@@ -347,6 +380,7 @@ export class BattlefieldInput {
     }
   }
   private up(e: PointerEvent) {
+    if ((e.buttons & 5) === 0) this.pressingButton = -1
     this.pan = undefined
     this.marquee.hidden = true
     const start = this.drag, end = point(e)

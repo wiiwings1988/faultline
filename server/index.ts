@@ -4,10 +4,12 @@ import {extname, join, normalize, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {attachWebSocketServer} from './ws.ts'
 import {RoomManager} from './room.ts'
+import {tavernFile} from './tavern-accounts.ts'
 
 const ROOT_DIR = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const HOST = process.env.HOST || '0.0.0.0'
 const PORT = Math.max(1, Math.min(65535, Number(process.env.PORT || 8787) || 8787))
+const databaseFile = tavernFile()
 
 function resolveStaticDir(): string | null {
   if (process.env.SERVE_STATIC === '0') return null
@@ -62,10 +64,14 @@ function serveStatic(req: IncomingMessage, res: ServerResponse, staticDir: strin
   const urlPath = decodeURIComponent((req.url ?? '/').split('?')[0])
   let rel = urlPath === '/' || urlPath === '/StarCraft3.html'
     ? (existsSync(join(staticDir, 'index.html')) ? 'index.html' : 'Faultline-Training-01.html')
-    : urlPath.replace(/^\/+/, '')
+    // StarCraft3.html also works as a root symlink in the file build,
+    // so it requests out/runtime/. Here the static root is out itself.
+    : urlPath.replace(/^\/out\/runtime\//,'runtime/').replace(/^\/+/, '')
   rel = normalize(rel).replace(/^(\.\.(\/|\\|$))+/, '')
   const filePath = join(staticDir, rel)
   if (!filePath.startsWith(staticDir)) return false
+  // A custom STATIC_DIR must not expose the account store or its journals.
+  if (filePath === databaseFile || filePath.startsWith(databaseFile+'-') || filePath+'.gz' === databaseFile) return false
   if (!existsSync(filePath)) return false
   const st = statSync(filePath)
   if (!st.isFile()) return false

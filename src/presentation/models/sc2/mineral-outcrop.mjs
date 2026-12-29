@@ -887,7 +887,7 @@ export function getMineralHostRockMaterial(envMap = null) {
     return select(isVein, veinCol, select(isCleft.greaterThan(0.5), cleftGlow, vec3(0.0)))
   })()
 
-  attachBattleWeatherCoat(mat, {structure: true, snowWeight: 0.48, wetWeight: 0.85, groundDust: 0.22})
+  attachBattleWeatherCoat(mat, {structure: true, scenery: true, snowWeight: 0.48, wetWeight: 0.85, groundDust: 0.22})
   _rockMat = mat
   return mat
 }

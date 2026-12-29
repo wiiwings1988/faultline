@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {tavernFloor} from '../../../../../application/contracts.ts'
 import { box, mesh as part } from './workshop.mjs'
 
 const { PI, sin, cos } = Math
@@ -137,19 +138,6 @@ function pedestal(parent, p, r) {
   }
 }
 
-function projector(parent, p, r, color) {
-  const radius = .78 * r
-  const signal = new T.MeshBasicMaterial({ color })
-  // Only the outer lens and inset light rise above the playing surface.
-  turned(parent, p.iron, [[radius + .033, TOP - .018], [radius + .033, TOP + .005], [radius + .02, TOP + .016], [radius, TOP + .016], [radius, TOP]])
-  turned(parent, signal, [[radius + .016, TOP + .017], [radius + .002, TOP + .017]])
-  for (let k = 0; k < 8; k++) {
-    const g = radial(parent, (k + .5) * TAU / 8, radius + .028, TOP)
-    block(g, p.bronze[0], 0, .014, 0, .12, .044, .054, .009)
-    block(g, signal, 0, .037, 0, .064, .005, .018)
-  }
-}
-
 // Retain subdivisions across the broad centre of each padded face, then
 // bend the rounded box, including its normals, around the occupant.
 function backrest(w, h, d, fillet) {
@@ -283,14 +271,7 @@ function pennant(g, p) {
   for (const x of [-.182, .182]) stud(g, p.brass, x, .034, -.065, .019)
 }
 
-// Both the chair and the occupant use this frame. Local +Z points to the backrest.
-export function seatFrame(table,i,occupied=false){
-  const seats=table.kind==='duel'?2:4
-  const angle=table.turn+i*TAU/seats
-  const d=table.r+(occupied ? .73 : i===0 ? .666 : .47)
-  const yaw=angle+(occupied ? .043*sin(2.7*i+table.turn) : i===0 ? .18 : .046*sin(2.7*i+table.turn))
-  return {x:d*sin(angle),z:d*cos(angle),yaw}
-}
+export const {seatFrame}=tavernFloor
 export async function buildTables(kit, tables, yieldIfBusy = async () => {}) {
   const { stage, wood, metal, leather, shade, batch } = kit
   const root = node(stage)
@@ -307,7 +288,6 @@ export async function buildTables(kit, tables, yieldIfBusy = async () => {}) {
     crockery: new T.MeshStandardMaterial({color: 0x275466, roughness: .22}),
     cloth: new T.MeshStandardMaterial({color: 0xb81d26, side: T.DoubleSide, roughness: .91})
   }
-  const colors = { siege: 0x4dfbff, duel: 0xffa533, colony: 0xa0d678 }
   const feet = []
   for (const table of tables) {
     const {x, z, r, kind, turn}=table
@@ -321,18 +301,12 @@ export async function buildTables(kit, tables, yieldIfBusy = async () => {}) {
     hoop(g, p, r, rimWidth, .837, .198, r > 1.8 ? 30 : 24)
     turned(g, p.brass, [[rimInner + .023, TOP + .006], [rimInner + .011, TOP + .006]])
     turned(g, p.iron, [[r - .034, TOP + .006], [r - .044, TOP + .006]])
-    if (!empty) projector(g, p, r, colors[kind])
-    const seats = kind === 'duel' ? 2 : 4
+    // Only wood, metal and props are baked into the furniture. Venue owns
+    // the switchable projection and rim, including on the old 'empty' desks.
+    const seats = tavernFloor.seatCount(table)
     for (let i = 0; i < seats; i++) {
-      const seated=kit.occupied?.get(table)?.has(i)
-      const at=seatFrame(table,i,seated)
+      const at=seatFrame(table,i)
       const seat=node(g,at.x,0,at.z,at.yaw)
-      if(seated){
-        // The original sitting clip rests the boots high on a tavern stool.
-        for(const side of [-1,1])block(seat,p.bronze[0],side*.322,.436,-.481,.056,.062,.47,.01)
-        block(seat,p.darkOak,0,.463,-.60,.96,.053,.35,.012)
-        block(seat,p.brass,0,.464,-.434,.971,.056,.022,.008)
-      }
       seat.updateMatrix()
       const contacts = []
       chair(seat, p, shade, contacts)

@@ -1,4 +1,4 @@
-import {DataTexture, LinearFilter, Vector3} from 'three'
+import {DataTexture, LinearFilter, Vector3, Vector4} from 'three'
 import {bakeIndirect} from './indirect-bake.mjs'
 import {LocalBounce} from './indirect-local.mjs'
 import {indirectSurvey} from './indirect-survey.mjs'
@@ -85,6 +85,8 @@ export class IndirectLighting {
         albedo:result.albedo,heights:result.heights,
         data:packed.subarray(0,result.data.length),upward:packed.subarray(result.data.length)},q)
       install({layer,plants,q,width,height,step,baked,grid,local:grid.local,window:grid.window,
+        bakedSun:new Vector3().fromArray(survey.sunDirection).normalize(),
+        lightDelta:new Vector3(),horizon:new Vector4(0,0,0,0),
         illumination:new Vector3(1,1,1),strength:1,dynamic:0,obstacles:survey.obstacles.length})
     }
     this.pending=prepare().catch(error=>{
@@ -102,8 +104,51 @@ export class IndirectLighting {
     field.grid.update(time,camera.bounds(),lights,entities)
     const {rain=0,snow=0,sand=0}=settings.weatherBlend??{}
     const strength=1-.56*rain-.25*snow-.17*sand
-    field.illumination.set(1.30-.55*rain,1.01-.20*rain,.81+.25*rain+.23*snow).multiplyScalar(2.15*strength)
-    field.strength=1.04-.19*rain-.25*snow
+    let ir=1.30-.55*rain,ig=1.01-.20*rain,ib=.81+.25*rain+.23*snow
+    let fStrength=1.04-.19*rain-.25*snow
+    const dc=settings.scene!=='whitebox'&&settings.map!=='lab'?settings.dayCycle:null
+    field.lightDelta.set(0,0,0)
+    field.horizon.set(0,0,0,0)
+    if(dc){
+      const sunVis=Math.max(.32,1-.58*rain-.28*snow)
+      // Measure against this field's bake, including during quality swaps.
+      // Reuse the height channel of the existing snapped window for a
+      // short, soft visibility check towards the actual key light.
+      const key=settings.keyDirection
+      if(key){
+        const delta=field.lightDelta.subVectors(key,field.bakedSun)
+        const turn=Math.min(1,delta.length()*1.6)
+        if(field.q>=2 && turn>.001){
+          const reach=64
+          field.horizon.set(key.x*reach*field.window.z,key.z*reach*field.window.w,
+            Math.max(0,key.y)*reach,turn*sunVis*.48)
+        }
+        delta.multiplyScalar(.46*sunVis)
+      }
+      if(dc.morning>0){
+        const m=dc.morning*sunVis
+        ir+=.11*m
+        ib-=.06*m
+        fStrength*=1-.10*dc.morning
+      }
+      if(dc.dusk>0){
+        const d=settings.duskGlow??dc.dusk*sunVis
+        ir+=.55*d
+        ig+=.025*d
+        ib-=.39*d
+        fStrength*=1-.16*dc.dusk
+      }
+      if(dc.night>0){
+        const n=dc.night
+        const moon=settings.moonlight??n
+        ir=ir*(1-.88*n)+.085*moon
+        ig=ig*(1-.78*n)+.17*moon
+        ib=ib*(1-.68*n)+.40*moon
+        fStrength*=1-.53*n
+      }
+    }
+    field.illumination.set(ir,ig,ib).multiplyScalar(2.15*strength)
+    field.strength=fStrength
     field.dynamic=field.q?1:0
     return field
   }

@@ -6,6 +6,7 @@ import {
   getBaseEmissive,
   getBaseMetalness,
   getBaseRoughness,
+  setTslMeta,
 } from '../tsl-node-material.mjs'
 import {attachBattleWeatherCoat} from '../weather-coat.mjs'
 import {closeUnsharedBitmap} from '../../sc2/shared-textures.ts'
@@ -35,6 +36,7 @@ function palette(source,team,hidden) {
   const baseEmis=getBaseEmissive(m)
   const isGlass=vCoat.z.greaterThan(1.5)
   const isEnamel=vCoat.z.greaterThan(0.5).and(isGlass.not())
+  setTslMeta(m,{teamMaskNode:select(isEnamel,1,0)})
   m.colorNode=Fn(()=>{
     const enamelRgb=suitTint.mul(clamp(baseColor.b.mul(2.32),0.24,1.0))
     return vec4(select(isEnamel,enamelRgb,baseColor.rgb),baseColor.a)

@@ -28,6 +28,7 @@ import type {
   ServerMessage,
 } from './net-protocol.ts'
 import {P2pGuestPeer, P2pRoomHost} from './p2p-transport.ts'
+import {TavernClient} from './tavern-client.ts'
 
 function resolveAppSubpath(): string {
   if (typeof location === 'undefined' || !/^https?:$/i.test(location.protocol)) return ''
@@ -75,17 +76,17 @@ function readStoredName(): string {
   return `指挥官${suffix}`
 }
 
-function readSessionToken(): string | undefined {
+function readSessionToken(url:string): string | undefined {
   try {
-    return sessionStorage.getItem(TOKEN_SESSION_KEY) ?? undefined
+    return sessionStorage.getItem(TOKEN_SESSION_KEY+':'+url) ?? undefined
   } catch {
     return undefined
   }
 }
 
-function writeSessionToken(token: string): void {
+function writeSessionToken(url:string,token: string): void {
   try {
-    sessionStorage.setItem(TOKEN_SESSION_KEY, token)
+    sessionStorage.setItem(TOKEN_SESSION_KEY+':'+url, token)
   } catch { /* ignore */ }
 }
 
@@ -137,7 +138,6 @@ export class MultiplayerClient {
   private status: MultiplayerConnStatus = 'disconnected'
   private serverUrl = defaultMultiplayerServerUrl()
   private playerId = ''
-  private token: string | undefined = readSessionToken()
   private playerName = readStoredName()
   private rttMs = 0
   private rooms: RoomSummary[] = []
@@ -152,6 +152,23 @@ export class MultiplayerClient {
   private reconnectAttempt = 0
   private pingTimer = 0
   private pendingJoin: Extract<ClientMessage, {type: 'join_room'}> | null = null
+  readonly tavern=new TavernClient({
+    endpoint:()=>this.ws?.url??this.serverUrl,
+    ready:()=>this.transport==='server' && this.status==='connected' && this.ws?.readyState===WebSocket.OPEN,
+    direct:()=>this.transport==='p2p',
+    connect:()=>this.connect(),
+    push:action=>{
+      if(this.transport!=='server')return false
+      if(action.action==='move' && (this.ws?.bufferedAmount??0)>65536)return true
+      return this.send({type:'tavern',...action})
+    },
+    identify:name=>{
+      if(name===this.playerName)return
+      this.playerName=name
+      try{localStorage.setItem(NAME_STORAGE_KEY,name)}catch{ /* Local storage may be disabled. */ }
+      this.emitState()
+    },
+  })
 
   private readonly stateListeners = new Set<(state: MultiplayerStateSnapshot) => void>()
   private readonly matchStartListeners = new Set<(ev: MatchStartEvent) => void>()
@@ -256,6 +273,7 @@ export class MultiplayerClient {
     this.playerName = clean
     try { localStorage.setItem(NAME_STORAGE_KEY, clean) } catch { /* ignore */ }
     if (this.status === 'connected') this.send({type: 'set_name', name: clean})
+    if (this.transport==='server') this.tavern.renameLocal(clean)
     this.emitState()
   }
 
@@ -293,6 +311,7 @@ export class MultiplayerClient {
       socket = new WebSocket(this.serverUrl)
     } catch (err) {
       this.status = 'disconnected'
+      this.tavern.onDisconnect()
       this.error = '联机服务器地址无效：' + (err instanceof Error ? err.message : String(err))
       this.emitState()
       return
@@ -303,7 +322,8 @@ export class MultiplayerClient {
       if (this.ws !== socket) return
       this.reconnectAttempt = 0
       this.error = ''
-      this.send({type: 'hello', name: this.playerName, ...(this.token ? {token: this.token} : {})})
+      const token=readSessionToken(socket.url)
+      this.send({type: 'hello', name: this.playerName, ...(token ? {token} : {})})
       this.startPingLoop()
     }
 
@@ -324,10 +344,15 @@ export class MultiplayerClient {
       this.emitState()
     }
 
-    socket.onclose = () => {
+    socket.onclose = event => {
       if (this.ws !== socket) return
       this.ws = null
       this.stopPingLoop()
+      this.tavern.onDisconnect()
+      if(event.code===1000 && event.reason==='replaced by new session'){
+        this.wantConnected=false
+        this.error='当前会话已在另一窗口打开'
+      }
       if (!this.wantConnected) {
         this.status = 'disconnected'
         this.emitState()
@@ -346,6 +371,7 @@ export class MultiplayerClient {
   }
 
   disconnect(): void {
+    this.tavern.onDisconnect()
     this.teardownP2p(false)
     this.wantConnected = false
     this.pendingJoin = null
@@ -604,13 +630,17 @@ export class MultiplayerClient {
       }
     }
     switch (msg.type) {
+      case 'tavern': {
+        if(this.transport==='server')this.tavern.receive(msg)
+        return
+      }
       case 'welcome': {
         this.status = 'connected'
         this.playerId = msg.playerId
-        this.token = msg.token
-        writeSessionToken(msg.token)
+        if(this.transport==='server'&&this.ws)writeSessionToken(this.ws.url,msg.token)
         this.playerName = msg.name
         this.error = ''
+        this.tavern.onConnected()
         this.emitState()
         if (this.pendingJoin) {
           this.send(this.pendingJoin)

@@ -9,6 +9,7 @@ import {gzipSync} from 'node:zlib'
 import {fileURLToPath} from 'node:url'
 import {resolve} from 'node:path'
 import {WC3_KINDS, WC3_UNIT_SPECS} from '../src/units/wc3-catalog.ts'
+import {commanders} from '../src/presentation/models/wc3/commanders.ts'
 import {SC_HERO_SPECS} from '../src/units/sc-hero-catalog.ts'
 import {sc2VoiceKeyForKind} from '../src/units/sc2-terran.ts'
 import {priority} from '../src/presentation/voice/events.ts'
@@ -161,6 +162,52 @@ function payload(data) {
   return 'document.currentScript.factory=module=>{module.exports={default:' + JSON.stringify(data) + '}}\n'
 }
 
+// Independent lazy packs. Leave field, tavern and radio texture caches alone.
+async function appendCommanders(output) {
+  const packs = {}
+  if (!localBuild || process.env.FAULTLINE_WEB_BINARY === '1') return packs
+  const script = resolve(root, 'scripts/wc3-commanders.py')
+  const entries = Object.values(commanders).map(({code,dye}) => {
+    const key = code + '-' + dye + (code==='Udea' ? '-throne' : '')
+    return {code, key, path:resolve(base,'commanders',key+'.glb.gz')}
+  })
+  const converter = resolve(root, '参考/tools/mdx_to_glb.py')
+  const scenes = [
+    {id:'icecrown',code:'Udea'},
+    {id:'terrace',code:'Hjai'},
+    {id:'moonwell',code:'Edem'},
+  ].map(entry=>({...entry,path:resolve(base,'commanders',entry.id+'.glb.gz')}))
+  if (existsSync(converter) && existsSync(resolve(root,'参考/wc3-casc')) &&
+      existsSync(resolve(root,'参考/wc3-placeholder/data/catalog.json'))) {
+    const newest = Math.max(...[script,converter,resolve(root,'scripts/wc3-models.py')].map(f=>statSync(f).mtimeMs))
+    const throne = statSync(resolve(root,'scripts/wc3-throne.py')).mtimeMs
+    const pending = entries.filter(e => !existsSync(e.path) ||
+      statSync(e.path).mtimeMs < (e.code==='Udea' ? Math.max(newest,throne) : newest))
+    if (pending.length) execFileSync('python3',['-B',script,...pending.map(e=>e.key)],{cwd:root,stdio:'inherit'})
+    for (const {id,path,code} of scenes) {
+      if (!entries.some(e=>e.code===code)) continue
+      const scenery = resolve(root,'scripts/wc3-'+id+'.py')
+      const kit = id==='icecrown' ? 0 : Math.max(...['terrace','portraits'].map(k=>statSync(resolve(root,'scripts/wc3-'+k+'.py')).mtimeMs))
+      if (!existsSync(path) || statSync(path).mtimeMs < Math.max(newest,kit,statSync(scenery).mtimeMs)) {
+        execFileSync('python3',['-B',scenery],{cwd:root,stdio:'inherit'})
+      }
+    }
+  }
+  for (const {code,path} of entries) {
+    if (!existsSync(path)) continue
+    const pack = meshId('commander-' + code)
+    output.set(pack,payload((await readFile(path)).toString('base64')))
+    packs[code] = pack
+  }
+  console.log('四族整备 · PLACEHOLDER_WC3 · 独立 PBR 模型', Object.keys(packs).join(' / ') || '本地仅有战场包')
+  for (const {id,path,code} of scenes) {
+    if (!packs[code] || !existsSync(path)) continue
+    packs[id] = meshId('commander-'+id)
+    output.set(packs[id],payload((await readFile(path)).toString('base64')))
+  }
+  return packs
+}
+
 // PLACEHOLDER_SC2. Keep the hall's full-size cast separate from both the
 // miniature and the field. Each model remains an independent lazy pack.
 async function appendTavernRigs(output) {
@@ -301,6 +348,12 @@ export async function appendWc3Packs(output, delivery, media) {
       output.set(pack,payload(bytes.toString('base64')))
     }
   }
+  const wc3CommandPacks = await appendCommanders(output)
+  for (const {code,portrait} of Object.values(commanders)) {
+    if (!portrait || !wc3CommandPacks[code]) continue
+    const path = resolve(root,'参考/wc3-placeholder/png/icons_hd',portrait+'.png')
+    if (existsSync(path)) wc3Icons[code] = 'data:image/png;base64,'+(await readFile(path)).toString('base64')
+  }
   const tavernRigs = await appendTavernRigs(output)
   const tavernReaver = await appendTavernReaver(output,tavernRigs.reaver)
   const effectsAudio = localBuild ? localCombatSounds() : undefined
@@ -311,7 +364,7 @@ export async function appendWc3Packs(output, delivery, media) {
     const samples=Object.fromEntries(Object.entries(effectsAudio.sounds).map(([key,v])=>['wc3_'+key,v]))
     output.set(wc3WeaponPack,payload(samples))
   }
-  const registry = {wc3WeaponPack,wc3FactionCues,wc3SoundRoutes:effectsAudio?.routes,wc3ModelPacks:{...models,...effectMeshes}, wc3PortraitPacks, wc3VoicePacks:voices, wc3Icons, wc3TavernPortraits, wc3Wires,tavernReaver,tavernRigs}
+  const registry = {wc3CommandPacks,wc3WeaponPack,wc3FactionCues,wc3SoundRoutes:effectsAudio?.routes,wc3ModelPacks:{...models,...effectMeshes}, wc3PortraitPacks, wc3VoicePacks:voices, wc3Icons, wc3TavernPortraits, wc3Wires,tavernReaver,tavernRigs}
   output.set(assetModule, 'document.currentScript.factory=module=>{module.exports=' + JSON.stringify(registry) + '}\n')
   const treeModule='presentation/stage/wc3-tree-pack.js'
   if(existsSync(resolve(base,'trees.json'))){

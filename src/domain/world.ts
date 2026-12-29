@@ -249,7 +249,10 @@ export class World {
   allyTeamsOf(team: number): number[] {
     if (!this.multiSeat && !this.diplomacy) return [team]
     const out: number[] = [team]
-    for (const other of this.activeTeams) {
+    const candidates = this.diplomacy
+      ? new Set([...this.activeTeams, ...(this.diplomacy.get(team)?.keys() ?? [])])
+      : this.activeTeams
+    for (const other of candidates) {
       if (other !== team && this.sharesVision(team, other)) out.push(other)
     }
     return out

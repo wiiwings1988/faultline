@@ -170,9 +170,10 @@
   background: rgba(15, 22, 30, 0.85);
   border: 1px solid #59564c;
   color: #d6d3c4;
-  cursor: pointer;
+  cursor: var(--v19-cursor-hi, pointer);
   white-space: nowrap;
 }
+.camp-mission-pill:active { cursor: var(--v19-cursor-hi-click, grabbing); }
 .camp-mission-pill.playable { border-color: #c28e3a; color: #fff2cc; }
 .camp-mission-pill.selected { background: linear-gradient(#48351e, #241b11); border-color: #f5b942; color: #fff7dc; box-shadow: 0 0 8px rgba(245, 185, 66, 0.35); }
 .camp-mission-pill.locked { opacity: 0.52; }
@@ -188,7 +189,7 @@
 .camp-brief-actions #campaign-launch-wrap { flex: 1; }
 #game-shell .campaign-screen #campaign-launch { width: 100%; height: clamp(40px, 5.3vh, 60px); }
 #game-shell .campaign-screen #campaign-launch b { font-size: clamp(14px, 2vh, 22px); letter-spacing: .23em; text-indent: .23em; }
-#game-shell .campaign-screen #campaign-launch:disabled { opacity: 0.45; cursor: not-allowed; }
+#game-shell .campaign-screen #campaign-launch:disabled { opacity: 0.45; cursor: var(--v19-cursor, not-allowed); }
 .camp-hyperion-bar {
   display: flex;
   align-items: center;
@@ -205,8 +206,9 @@
   background: rgba(13, 20, 30, 0.88);
   border: 1px solid #59564c;
   color: #cbd5e1;
-  cursor: pointer;
+  cursor: var(--v19-cursor-hi, pointer);
 }
+.camp-hub-tab:active { cursor: var(--v19-cursor-hi-click, grabbing); }
 .camp-hub-tab.active {
   background: linear-gradient(#4c371d, #231a10);
   border-color: #f5b942;
@@ -247,9 +249,10 @@
   background: linear-gradient(#92400e, #78350f);
   border: 1px solid #f59e0b;
   color: #fef3c7;
-  cursor: pointer;
+  cursor: var(--v19-cursor-hi, pointer);
 }
-.camp-buy-btn:disabled { opacity: 0.48; cursor: not-allowed; }
+.camp-buy-btn:active:not(:disabled) { cursor: var(--v19-cursor-hi-click, grabbing); }
+.camp-buy-btn:disabled { opacity: 0.48; cursor: var(--v19-cursor, not-allowed); }
 .camp-buy-btn.owned { background: rgba(22, 101, 52, 0.4); border-color: #4ade80; color: #bbf7d0; opacity: 1; }
 .camp-lab-block { margin-bottom: 10px; }
 .camp-lab-bar { height: 6px; background: rgba(148, 163, 184, 0.2); border-radius: 3px; overflow: hidden; margin: 4px 0 6px; }
@@ -285,8 +288,9 @@
   border: 1px solid rgba(56, 189, 248, 0.55);
   background: rgba(14, 46, 74, 0.85);
   color: #e0f2fe;
-  cursor: pointer;
+  cursor: var(--v19-cursor-hi, pointer);
 }
+.camp-dlc-btn:active:not(:disabled) { cursor: var(--v19-cursor-hi-click, grabbing); }
 .camp-dlc-btn.subtle { border-color: rgba(148, 163, 184, 0.4); background: rgba(30, 41, 59, 0.72); color: #cbd5e1; }
-.camp-dlc-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.camp-dlc-btn:disabled { opacity: 0.5; cursor: var(--v19-cursor, not-allowed); }
 .camp-dlc-btn:hover:not(:disabled) { filter: brightness(1.15); }

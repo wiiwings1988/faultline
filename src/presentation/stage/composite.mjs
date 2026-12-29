@@ -976,8 +976,33 @@ export class EnvironmentComposite {
       const cloud = rainAmt * rainAmt
       u.atmosphereColor.value.lerp(this.#tmpColor.setRGB(.185,.265,.314),cloud*.56)
     }
+    let bloomStrength = envSettings.labLight === 'night' ? .49 : .76
+    const dc = envSettings.map !== 'lab' && envSettings.scene !== 'whitebox' ? envSettings.dayCycle : null
+    if (dc && (dc.morning > 0 || dc.dusk > 0 || dc.night > 0)) {
+      const sunVis = Math.max(0.30, 1 - 0.60 * rainAmt - 0.30 * snowAmt)
+      if (dc.morning > 0) {
+        u.atmosphereColor.value.lerp(this.#tmpColor.setRGB(0.49, 0.38, 0.33), 0.34 * dc.morning * sunVis)
+      }
+      if (dc.dusk > 0) {
+        const dVis = envSettings.duskGlow ?? dc.dusk * sunVis
+        u.atmosphereColor.value.lerp(this.#tmpColor.setRGB(.68, .30, .125), .83 * dVis)
+        strength *= 1 + .33 * dVis
+      }
+      if (dc.night > 0) {
+        // Keep the navigable flanks and the existing team-paint mask.
+        // Reduce the veil instead of crushing shadows with global exposure.
+        u.atmosphereColor.value.lerp(this.#tmpColor.setRGB(.037, .073, .146), .91 * dc.night)
+        strength *= 1 - .14 * dc.night
+        frame *= 1 - .22 * dc.night
+        bloomStrength += (.69 - bloomStrength) * dc.night
+      }
+      if (u.fieldGrade.value.x > 0.5) {
+        u.fieldGrade.value.y *= Math.max(0, 1 - .15 * dc.morning - .48 * dc.dusk - .92 * dc.night)
+        u.fieldGrade.value.w *= 1 - .17 * dc.night
+      }
+    }
     u.atmosphereStrength.value = strength
-    u.hdrBloomStrength.value = envSettings.labLight === 'night' ? .49 : .76
+    u.hdrBloomStrength.value = bloomStrength
     u.edgeFrameStrength.value = frame
   }
 

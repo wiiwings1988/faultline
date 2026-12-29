@@ -6,6 +6,7 @@ import {
   type RosterMode,
   type Sc2Race,
 } from '../../domain/shared.ts'
+import {FACTIONS} from '../../units/sc2-terran.ts'
 import type {TacticalPingKind} from '../../application/contracts.ts'
 import {escapeChatHtml, type ChatRecipientOption} from './chat.ts'
 
@@ -476,7 +477,7 @@ function buildGmTree(ctx: SlashMenuContext): SlashMenuItem {
   ]
   const raceNames: Record<Sc2Race, string> = {
     wc_human:'联盟科技', wc_orc:'兽人科技', wc_undead:'亡灵科技', wc_nightelf:'暗夜科技',
-    terran: '人类单项科技',
+    terran: FACTIONS.terran + '单项科技',
     zerg: '异虫单项科技',
     protoss: '星灵单项科技',
   }

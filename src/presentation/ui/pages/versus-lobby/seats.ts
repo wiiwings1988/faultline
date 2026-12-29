@@ -1,7 +1,5 @@
-import {FACTIONS} from '../../../../units/sc2-terran.ts'
 import {badges as crests,hasWcAssets} from './view.ts'
-import {BRAINS, LEVELS, Lineup, RACE_TITLE, ROSTER_TITLE, occupant, raceLabel, type Seat, type Side} from './lineup.ts'
-
+import {BRAINS, LEVELS, Lineup, RACE_CHOICES, RACE_TITLE, ROSTER_TITLE, occupant, raceLabel, type Seat, type Side} from './lineup.ts'
 
 const sides = ['我方','敌方']
 const button = (label:string, cls='v19-btn') => {
@@ -18,7 +16,11 @@ const el = (tag:string, cls:string, label='') => {
   return node
 }
 function raceBadge(race: Seat['race']) {
-  if (race === 'random') return el('i','vs-unknown','?')
+  if (race === 'random') {
+    const mark = el('i','vs-unknown','?')
+    mark.setAttribute('aria-hidden','true')
+    return mark
+  }
   const badge = document.createElement('img')
   badge.src = crests[race]
   badge.alt = ''
@@ -102,8 +104,9 @@ export class SeatPanel {
     section.append(el('h4','',label),group)
     for(const key of Object.keys(values) as T[]){
       if (badges && !hasWcAssets && key.startsWith('wc_')) continue
-      const b=button(values[key]!)
-      if(badges)b.prepend(raceBadge(key as Seat['race']))
+      const b=button('')
+      if(badges)b.append(raceBadge(key as Seat['race']))
+      b.append(el('span','vs-radio-label',values[key]!))
       const select=(yes:boolean)=>{
         b.setAttribute('aria-pressed',String(yes))
         b.classList.toggle('amber',yes)
@@ -152,7 +155,7 @@ export class SeatPanel {
       field.hidden=draft.role!=='player'
       race.hidden=draft.role==='empty'
       roster.hidden=race.hidden||draft.role==='open'||(draft.race!=='terran'&&draft.race!=='random')
-      roster.querySelector('h4')!.textContent=draft.race==='random'?'抽到人类时使用':'人族编制'
+      roster.querySelector('h4')!.textContent=draft.race==='random'?`抽到${RACE_TITLE.terran}时使用`:'人族编制'
       difficulty.hidden=draft.role!=='cpu' || !strategies && draft.index===1 && wasSize===1
       this.error.textContent=''
       const msg=draft.role==='player'?'玩家名称仅用于本地排阵，不发送邀请。':
@@ -166,7 +169,7 @@ export class SeatPanel {
       if(k==='player')input.focus()
     })
     this.options.append(field)
-    const race=this.field<Seat['race']>('种族',self?FACTIONS:RACE_TITLE,draft.race,k=>{
+    const race=this.field<Seat['race']>('种族',self?RACE_CHOICES:RACE_TITLE,draft.race,k=>{
       draft.race=k
       update()
     },true)

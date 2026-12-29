@@ -1,0 +1,194 @@
+/* Only the controls take pointer input. The play surface between them stays live. */
+#game-shell .tv-social {
+  --rail-end:calc(1.8vw + 109px);
+  --brass:#e3bc7f;
+  --party:#a3dcff;
+  --companion:#9fe9bd;
+  position:absolute;inset:0;z-index:3;pointer-events:none;
+  color:var(--v19-chalk);font:14px/1.45 "PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+  text-shadow:0 1px 3px #070400;
+}
+#game-shell .tv-social :is(.tv-social-nav,.tv-social-sheet,.tv-social-chat.writing) {pointer-events:auto}
+#game-shell .tv-social button {letter-spacing:.3px;font-size:14px}
+#game-shell .tv-social .v19-btn {min-height:36px;padding:4px 13px;white-space:nowrap;font-size:13px}
+#game-shell .tv-social :is(input,.tv-social-id) {user-select:text}
+#game-shell .tv-social input {
+  min-width:0;height:36px;flex:1;padding:5px 9px;background:#0c100fff;
+  border:1px solid #796246;box-shadow:inset 1px 2px 5px #020406;
+  font:inherit;color:#f4eddb;
+}
+#game-shell .tv-social input:focus {outline:none;border-color:#dbb370}
+#game-shell .tv-social input::placeholder {color:#b8b2a2}
+
+/* A narrow brass rail leaves room for both the horn control and fullscreen. */
+#game-shell .tv-social-nav {
+  position:absolute;right:var(--rail-end);top:calc(2.2vh + 2px);display:flex;align-items:center;
+  padding:1px 4px;min-height:36px;background:linear-gradient(#352d24ee,#151211f5);
+  border:1px solid #a27c4a;box-shadow:0 0 0 2px #120f0dcd,inset 0 1px 0 #ffe4b82b,0 3px 12px #050200ab;
+}
+#game-shell .tv-social-nav button {
+  min-height:32px;gap:6px;padding:0 clamp(10px,1vw,18px);font-weight:600;white-space:nowrap;color:#efdbb8;
+}
+#game-shell .tv-social-nav button+button::before {
+  position:absolute;content:"";height:14px;width:1px;left:0;background:#856643;
+}
+#game-shell .tv-social-nav button:is(:hover,[aria-expanded=true]) {
+  color:#ffdf9d;background:linear-gradient(transparent,#ffac3624);
+  box-shadow:inset 0 -2px #cea15a;
+}
+#game-shell .tv-social-nav i {
+  width:7px;height:7px;border-radius:50%;background:#af9384;box-shadow:0 0 0 2px #0f0d0a;
+}
+#game-shell .tv-social-nav[data-status=online] i {background:#a8e8ac;box-shadow:0 0 6px #51ce75}
+#game-shell .tv-social-nav[data-status=connecting] i {background:#f8c274}
+#game-shell .tv-social-nav:not([data-status=online]) :is([data-social=party],[data-social=board]),
+#game-shell .tv-social-nav span:empty {display:none}
+#game-shell .tv-social-nav [data-social=party] span {color:var(--party);font:700 15px var(--v19-mono)}
+#game-shell .tv-social-nav b {
+  min-width:18px;padding:1px 4px;background:#7c2a1c;box-shadow:0 0 0 1px #e49f55;
+  border-radius:8px;color:#ffe6c0;font:700 13px/16px var(--v19-mono);
+}
+
+#game-shell .tv-social-sheet {
+  position:absolute;z-index:3;top:calc(2.2vh + 49px);right:var(--rail-end);
+  display:flex;flex-direction:column;padding:21px 22px 24px;width:min(400px,96vw);max-height:calc(92vh - 54px);
+  background:#10110ffe;box-shadow:0 9px 26px #070403ce;
+}
+#game-shell .tv-social-sheet header {display:flex;align-items:center;justify-content:space-between;padding:0 0 6px;border-bottom:1px solid #7f6640}
+#game-shell .tv-social-sheet h3 {font-size:19px;letter-spacing:2px;margin:0;color:#ffdc9e}
+#game-shell .tv-social-sheet h4 {margin:12px 0 4px;color:var(--brass);font-size:14px;font-weight:600}
+#game-shell .tv-social :is([data-social=close],[data-social=cancel]) {
+  min-width:32px;min-height:32px;padding:0;color:var(--brass);font:22px/1 system-ui,sans-serif;
+}
+#game-shell .tv-social-body {
+  flex:1 1 auto;min-height:0;overflow:auto;overflow-wrap:anywhere;overscroll-behavior:contain;
+  scrollbar-width:thin;scrollbar-color:#907140 #171613;
+}
+#game-shell .tv-social-hint {margin:12px 0;color:#dbcfb7;line-height:1.6}
+#game-shell .tv-social-row {
+  min-height:50px;padding:7px 1px;display:flex;align-items:center;gap:5px;border-bottom:1px solid #7863465e;
+}
+#game-shell .tv-social-row:last-child {border-bottom:none}
+#game-shell .tv-social-row>:first-child {flex:1;min-width:0}
+#game-shell .tv-social .tv-social-member,
+#game-shell .tv-social-person {display:flex;gap:9px;align-items:center;justify-content:flex-start;text-align:left;padding:0}
+#game-shell .tv-social .tv-social-member:hover b {color:#ffdc9e}
+#game-shell .tv-social-sheet span {display:block;min-width:0}
+#game-shell .tv-social-sheet b {display:block;font-size:14px;color:#f4e9d3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#game-shell .tv-social-sheet small {display:block;margin-top:3px;font-size:12px;line-height:1.45;color:#c3b9a6}
+#game-shell .tv-social-sheet small.online {color:var(--companion)}
+#game-shell .tv-social-sheet img {
+  width:36px;height:36px;border:1px solid #8a724d;background:#0c1012;object-fit:cover;flex:none;
+}
+#game-shell .tv-social-person {margin-top:16px;gap:14px}
+#game-shell .tv-social-person img {width:56px;height:56px}
+#game-shell .tv-social-person b {font-size:18px;white-space:normal}
+#game-shell .tv-social-id {margin:12px 0;color:#c3b9a6;font-size:13px}
+#game-shell .tv-social-actions,
+#game-shell .tv-social-rename {display:flex;align-items:center;flex-wrap:wrap;gap:7px;margin-top:14px}
+#game-shell .tv-social-lines {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));gap:6px;margin-top:12px}
+#game-shell .tv-social-lines .v19-btn.amber:disabled {color:#ffdf9b}
+#game-shell .tv-social-notice {
+  position:absolute;z-index:4;bottom:12vh;left:50%;transform:translateX(-50%);pointer-events:none;
+  padding:9px 17px;max-width:min(85vw,440px);text-align:center;overflow-wrap:anywhere;
+  background:#11130ff2;color:#ffe1ab;border-block:1px solid #917447;box-shadow:0 3px 13px #040402b3;
+}
+#game-shell .tv-social-notice.error {color:#ffb48c;border-color:#9f603a}
+
+/* Keep labels distinct from clickable brass table signs. */
+#game-shell .tv-head-label {
+  position:absolute;left:0;top:0;display:flex;flex-direction:column;align-items:center;width:max-content;
+  max-width:47vw;gap:5px;pointer-events:none;--name:#f5e9d2;
+}
+#game-shell .tv-head-label[data-kind=self] {--name:#ffda7c}
+#game-shell .tv-head-label[data-kind=friend] {--name:var(--companion)}
+#game-shell .tv-head-label[data-kind=party] {--name:var(--party)}
+#game-shell .tv-social .tv-simulated {
+  display:inline-block;vertical-align:middle;flex:none;padding:0 3px;
+  font:500 11px/14px "PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+  color:#e1d6c6;background:#2a2723;border:1px solid #8c806c;border-radius:3px;
+}
+#game-shell .tv-social-sheet .tv-simulated {margin-right:6px}
+#game-shell .tv-head-label .tv-nameplate {
+  display:flex;align-items:center;gap:4px;padding:2px 12px;max-width:min(160px,42vw);white-space:nowrap;
+  background:linear-gradient(90deg,transparent,#0e0b0be0 14%,#0e0b0be0 86%,transparent);
+  color:var(--name);font:650 13px/19px "PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+  text-shadow:0 0 3px #000,0 1px 2px #000,1px 0 2px #000;
+}
+#game-shell .tv-nameplate>span {min-width:0;overflow:hidden;text-overflow:ellipsis}
+#game-shell .tv-head-label .tv-nameplate[data-projection]::before {content:"◇ ";color:#8cdfff}
+#game-shell .tv-head-label .tv-nameplate:hover {text-decoration:underline;text-underline-offset:3px}
+#game-shell .tv-speech {
+  max-width:min(214px,45vw);padding:5px 10px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;
+  color:#f9f0d9;background:#17110df2;border:1px solid #b08e5f;border-radius:6px;
+  overflow:hidden;overflow-wrap:anywhere;box-shadow:0 3px 8px #060302a1;font-size:14px;line-height:20px;
+}
+#game-shell .tv-speech[data-scope=party] {color:var(--party);background:#091c29ee;border-color:#53799b}
+
+/* Quiet until someone speaks. Only the expanded transcript intercepts the stage. */
+#game-shell .tv-social-chat {
+  position:absolute;z-index:2;bottom:calc(3vh + clamp(39px,6.4vh,62px) + 63px);left:1.8vw;
+  width:fit-content;max-width:calc(100% - 3.6vw);
+}
+#game-shell .craft-home[data-stepped] .tv-social-chat {bottom:calc(3vh + clamp(39px,6.4vh,62px) + 30px)}
+#game-shell .tavern-ui:not(.tv-folded) .tv-social-chat {
+  left:calc(clamp(10px,1.5vw,30px) + clamp(323px,28vw,450px) + 16px);
+  bottom:12vh;max-width:calc(96vw - clamp(323px,28vw,450px));
+}
+#game-shell .tv-social-chat [data-social=chat] {
+  display:flex;justify-content:flex-start;gap:7px;padding:4px 17px 4px 8px;font-size:13px;
+  color:#ebd8b8;background:linear-gradient(90deg,#130f0de8,#130f0d99 78%,transparent);
+}
+#game-shell .tv-social-chat kbd {font:12px/16px var(--v19-mono);padding:0 4px;border:1px solid #b69d72;border-radius:3px}
+#game-shell .tv-social-log {
+  width:min(405px,100%);overflow:hidden;max-height:114px;margin-bottom:4px;
+  color:#f1eadb;overflow-wrap:anywhere;line-height:1.6;opacity:0;visibility:hidden;
+  text-shadow:0 1px 3px #000,1px 0 2px #000;
+  background:linear-gradient(90deg,#090a0bce,#0a0b0bb8 78%,transparent);
+  transition:opacity 1s,visibility 0s 1s;
+}
+#game-shell .tv-social-log>div {padding:2px 18px 2px 9px}
+#game-shell .tv-social-log [data-social=person] {
+  display:inline;pointer-events:none;padding:0;color:#f1cb83;font:inherit;letter-spacing:0;
+}
+#game-shell .tv-social-log [data-scope=party] [data-social=person],
+#game-shell .tv-social-write[data-scope=party] [data-social=scope] {color:var(--party)}
+#game-shell .tv-social-chat:is(.writing,.recent) .tv-social-log {opacity:1;visibility:visible;transition:opacity .15s}
+#game-shell .tv-social-chat.writing {
+  width:min(426px,96vw);padding:7px 8px;border:1px solid #a47d47;
+  background:#101110f2;box-shadow:0 0 0 2px #120e0bde,0 6px 14px #080302a8;
+}
+#game-shell .tv-social-chat.writing .tv-social-log {
+  width:100%;max-height:min(26vh,220px);overflow:auto;overscroll-behavior:contain;
+  scrollbar-width:thin;scrollbar-color:#866736 transparent;user-select:text;
+}
+#game-shell .tv-social-chat.writing .tv-social-log [data-social=person] {pointer-events:auto}
+#game-shell .tv-social-write {display:flex;align-items:center;gap:4px}
+#game-shell .tv-social-write [data-social=scope] {padding:0 6px;white-space:nowrap;min-height:36px;color:#f1cb83}
+#game-shell .tv-social-write [data-social=scope]:disabled {color:#e2be7c}
+#game-shell .tv-social-write [data-social=scope]:enabled:hover {text-decoration:underline}
+
+@media (max-width:910px) {
+  #game-shell .tv-social-nav button {padding:0 8px;font-size:13px}
+  #game-shell .tv-social-sheet {right:1.8vw}
+  #game-shell .tv-social-chat {max-width:51vw}
+}
+@media (max-width:780px) {
+  #game-shell .tv-social-nav {right:1.8vw;top:calc(2.2vh + 52px)}
+  #game-shell .tv-social-sheet {top:calc(2.2vh + 94px);max-height:calc(96vh - 102px)}
+  #game-shell .tavern-ui:has(.tv-social) .tv-owner:not(.tv-anchored) {top:max(18vh,121px)}
+  #game-shell .tavern-ui:not(.tv-folded) .tv-social-chat {display:none}
+  #game-shell .tavern-ui:not(.tv-folded) .tv-social-chat.writing {display:block;left:1.8vw;bottom:3vh;max-width:96vw}
+}
+@media (max-width:650px) {
+  #game-shell .tavern-ui:not(.tv-folded) .tv-social-nav {display:none}
+  #game-shell .tv-social-chat {bottom:calc(3vh + 82px)}
+  #game-shell .tv-social-chat.writing {max-width:96vw}
+  #game-shell .tv-social-nav button {gap:4px;padding:0 7px}
+  #game-shell .tv-social-sheet {padding-inline:18px}
+  #game-shell .tv-social-sheet .v19-btn {padding-inline:10px}
+  #game-shell .tv-social-lines {grid-template-columns:1fr}
+}
+@media (prefers-reduced-motion:reduce) {
+  #game-shell .tv-social-chat .tv-social-log {transition:none}
+}

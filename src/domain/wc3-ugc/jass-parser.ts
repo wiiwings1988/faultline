@@ -43,7 +43,15 @@ export function tokenizeJass(src: string): Tok[] {
   let i = 0
   while (i < n) {
     const ch = src.charCodeAt(i)
-    if (ch === 32 || ch === 9 || ch === 13) {
+    if (ch === 32 || ch === 9) {
+      i++
+      continue
+    }
+    if (ch === 13) {
+      if (i + 1 < n && src.charCodeAt(i + 1) === 10) i++
+      if (out.length && out[out.length - 1].kind !== 'nl') {
+        out.push({kind: 'nl', text: '\n'})
+      }
       i++
       continue
     }
@@ -57,7 +65,7 @@ export function tokenizeJass(src: string): Tok[] {
     // Line comment `//`
     if (ch === 47 && i + 1 < n && src.charCodeAt(i + 1) === 47) {
       i += 2
-      while (i < n && src.charCodeAt(i) !== 10) i++
+      while (i < n && src.charCodeAt(i) !== 10 && src.charCodeAt(i) !== 13) i++
       continue
     }
     // String literal `"..."`

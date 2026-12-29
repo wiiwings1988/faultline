@@ -1,10 +1,11 @@
 import * as T from 'three'
+import {tavernFloor} from '../../../../../application/contracts.ts'
 import {box,mesh,disk,panel,rod,lightPaint,randomStream} from './workshop.mjs'
 import {group,floor,chart,mapBoard,banner,dockView,porthole,lounge,cask,fern} from './hall.mjs'
 import {buildGramophone} from './gramophone.mjs'
 import {buildBar} from './bar.mjs'
 import {buildTables} from './tables.mjs'
-import {buildDiorama} from './dioramas.mjs'
+import {buildTableLens} from './dioramas.mjs'
 import {buildAtlas} from './atlas.mjs'
 import {buildSuites} from './suites.mjs'
 import {buildUpper} from './upper.mjs'
@@ -12,27 +13,10 @@ import {buildCampaignTome} from './campaign-tome.mjs'
 
 const {PI,cos,sin}=Math
 export const level=4.85
-export const festival={x:0,z:1.5,r:3.16}
+export const {festival,exhibits,tables}=tavernFloor
 // Single placement shared by the bookcase, its physical hit box and label.
 export const campaignShelf={x:-.02,y:.03,z:-12.64,width:2.302,height:3.8,depth:.674}
 const palette={duel:0xff9221, siege:0x38ceff, colony:0xaadd69}
-export const tables=[
-  // The open axial path follows the brass compass towards the feature table.
-  [-14.15,-.29,1.83,'colony',.82],
-  [-13.78,7.28,1.68,'empty',-.69],
-  [-6.39,6.27,1.68,'duel',1.36],
-  [6.58,.28,2.04,'siege',.73],
-  [6.06,8.3,1.63,'empty',-.76],
-  [14.04,.06,1.63,'duel',1.24],
-  [13.72,7.49,1.76,'colony',.83],
-  [15.77,-8.06,1.6,'siege',-.82],
-  [-9.07,-9.14,1.55,'empty',.81,1],
-  [-3.05,-8.35,1.63,'colony',.77,1],
-  [3.13,-8.14,1.61,'duel',1.49,1],
-  [9.22,-9.17,1.58,'siege',.88,1],
-  [-15.95,-9.43,1.64,'siege',.79,1],
-  [15.95,-9.43,1.64,'empty',-.72,1]
-].map(([x,z,r,kind,turn,storey=0])=>({x,z,r,kind,turn,storey}))
 
 function perimeter(k,g,x,y,z,yaw,count,span,height){
   const wall=group(g,x,y,z,yaw)
@@ -262,20 +246,36 @@ async function shell(k,main,up,terrace,yieldIfBusy){
 }
 
 function projector(k,table,i){
-  const {x,z,kind,r}=table
+  const {x,z,r}=table
+  // 'empty' describes the original furniture, not whether someone is seated.
+  const kind=table.kind==='empty'?'siege':table.kind
+  const edge=new T.Mesh(new T.RingGeometry(r-.056,r-.014,88),
+    new T.MeshBasicMaterial({color:0xffc167,transparent:true,depthWrite:false}))
+  edge.rotation.x=-PI/2
+  edge.position.set(x,1.046,z)
+  k.stage.add(edge)
   const node=group(k.stage,x,1.034,z)
+  edge.visible=node.visible=false
   node.scale.setScalar(.77*r)
   const glow=k.glow(node,0,.25,0,2.43,palette[kind],.079)
-  const tick=buildDiorama(node,kind)
-  return t=>{
-    tick(t+i*1.46)
-    glow.material.opacity=.066+.017*sin(2.67*t+i)
+  const tick=buildTableLens(node,kind)
+  return {
+    node,color:palette[kind],
+    update(t,hover,room){
+      node.visible=!!room
+      edge.visible=hover&&!node.visible
+      if(edge.visible)edge.material.opacity=.65+.15*sin(4*t)
+      if(!node.visible)return
+      const map=room.mapId==='local'?room.region:room.mapId
+      tick(t+i*1.46,map,room.status==='playing')
+      glow.material.opacity=.066+.017*sin(2.67*t+i)
+    }
   }
 }
 
 // Keep the primary sources tied to the fixtures even when the camera
 // follows a guest. Secondary tables share a fixed number of light slots.
-function practicals(stage,offset,stairLamp) {
+function practicals(stage,offset,stairLamp,desks) {
   const fixed=(color,power,reach,x,y,z)=>{
     const lamp=new T.PointLight(color,power,reach,2)
     lamp.position.set(x,y,z)
@@ -289,9 +289,9 @@ function practicals(stage,offset,stairLamp) {
   fixed(0xffad4c,3.64,4.67,0,2.27,-11.36).name='Campaign shelf'
   fixed(0xffa751,9.2,6.6,6.85,3.38,-11.72)
   fixed(0xff862c,5.1,6.7,15.95,5.98,-11.86+offset)
-  const emitters=tables.filter(t=>t.kind!=='empty').map(t=>({
+  const emitters=tables.map((t,i)=>({
     point:new T.Vector3(t.x,level*t.storey+1.8,t.z+(t.storey?offset:0)),
-    color:palette[t.kind],power:t.r*t.r*(t.storey ? .17 : .30),radius:t.r*2.09,upper:t.storey
+    lens:desks[i].node,color:desks[i].color,power:t.r*t.r*(t.storey ? .17 : .30),radius:t.r*2.09,upper:t.storey
   }))
   // The two exhibits beside the compass share the secondary table pool.
   emitters.push({point:new T.Vector3(-3.52,2.11,8.61),color:0xffb457,power:2.65,radius:3.27})
@@ -301,6 +301,7 @@ function practicals(stage,offset,stairLamp) {
   return (camera,open,t)=>{
     stair.intensity=10.8+.45*sin(5.37*t)+.28*sin(t*9.1+.4)
     for(const f of emitters){
+      if(f.lens&&!f.lens.visible){f.weight=0;continue}
       p.copy(f.point).project(camera)
       f.weight=f.upper&&open?0:(.6+.4*f.power)/(.52+p.x*p.x+p.y*p.y)
     }
@@ -344,6 +345,7 @@ export async function buildVenue(kit,renderer,terrace=false,yieldIfBusy=async()=
   await yieldIfBusy()
   // Batch adjacent tables together. Distant wings and the upstairs interiors
   // can be culled as a unit without accidentally swallowing a projected scene.
+  const desks=[]
   for(const [storey,parent] of [main,up].entries()){
     const local={...kit,stage:parent}
     const row=tables.filter(t=>t.storey===storey)
@@ -351,15 +353,23 @@ export async function buildVenue(kit,renderer,terrace=false,yieldIfBusy=async()=
       await buildTables(local,row.filter(t=>Math.sign(t.x)===side),yieldIfBusy)
       await yieldIfBusy()
     }
-    row.forEach((table,i)=>{
-      if(table.kind!=='empty')updates.push(projector(local,table,i+storey))
-    })
+    for(const table of row){
+      const index=tables.indexOf(table)
+      desks[index]=projector(local,table,index)
+    }
     await yieldIfBusy()
   }
-  const illuminate=practicals(stage,galleryOffset,stairLamp)
+  const illuminate=practicals(stage,galleryOffset,stairLamp,desks)
   let last=''
   return {atlas,gramophone,stairs,stairPath,terrace,galleryOffset,port:!!kit.ports,floors:[main,up],
     highlightShelf(active){shelfHover=active},
+    hasProjection(index){return !!desks[index]?.node.visible},
+    updateDesks(time,hover,occupied,local){
+      for(let i=0;i<desks.length;i++){
+        const room=i===local?.index&&local.mapId ? local : occupied.get(i)??(i===local?.index?local:null)
+        desks[i].update(time,i===hover,room)
+      }
+    },
     update(t,camera,cut,overlook){
     const state=cut?'lower':overlook?'lookout':'both'
     if(state!==last){

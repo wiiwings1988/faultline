@@ -1,4 +1,5 @@
 import {D} from '../../domain/shared.ts'
+import {FACTIONS} from '../../units/sc2-terran.ts'
 import {MISSILE_PODS} from '../../units/missile-pods.ts'
 
 const RACE_UNITS = {
@@ -13,7 +14,7 @@ const RACE_UNITS = {
       ],
     },
     {
-      group: '星际 II · 人类部队',
+      group: `星际 II · ${FACTIONS.terran}部队`,
       items: [
         ['sc2_marine', '兴奋剂'],
         ['sc2_marauder', '双臂榴弹炮 / 震撼弹'],
@@ -138,7 +139,7 @@ export class MarineControl {
   </div>
   <label for="gm-deploy-race">兵种种族</label>
   <select id="gm-deploy-race">
-    <option value="terran">人类 Terran</option>
+    <option value="terran">${FACTIONS.terran} Terran</option>
     <option value="zerg">异虫 Zerg</option>
     <option value="protoss">星灵 Protoss</option>
     <option value="classic">断层前线原创</option>

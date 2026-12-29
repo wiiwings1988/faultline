@@ -26,6 +26,7 @@ export interface HeroHost extends Sc2WorldHost<Actor> {
   population(team: number): {pop: number, cap: number}
   setNote(team: number, message: string | undefined): void
   sees(team: number, p: Pos): boolean
+  readonly campaignHooks?: {readonly describeHeroView?: unknown}
   invalidateIndex(): void
   updateSight(actor: Actor): void
   refresh(): void

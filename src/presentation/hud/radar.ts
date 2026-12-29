@@ -82,6 +82,8 @@ export class Radar {
   private tacticalKey = ''
   private last = ''
   private dragging = false
+  private pressing = false
+  private clickPulseTimer = 0
   private deployCursor?: Pos
   private lastRace: Sc2Race = 'terran'
   private lastMode = ''
@@ -134,12 +136,21 @@ export class Radar {
       const p = mapPoint(e)
       if (p) input(p, e.button === 2, e.shiftKey, e.altKey)
     }
+    const armClickPulse = () => {
+      this.pressing = true
+      if (this.clickPulseTimer) window.clearTimeout(this.clickPulseTimer)
+      this.clickPulseTimer = window.setTimeout(() => {
+        this.clickPulseTimer = 0
+        if (!this.pressing) this.syncCursor()
+      }, 115)
+    }
     host.onpointerdown = e => {
       if (e.button !== 0 && e.button !== 2) return
       // The new glass extends past the playable plot. Never issue an order
       // from a decorative edge. Captured drags still clamp at the map limits.
       if (e.target !== canvas && this.host.closest('[data-relief]')) return
       e.preventDefault()
+      armClickPulse()
       if (e.altKey) {
         this.dragging = false
         this.syncCursor()
@@ -163,12 +174,18 @@ export class Radar {
     host.onpointerleave = () => { this.deployCursor = undefined }
     host.onlostpointercapture = host.onpointerup = host.onpointercancel = () => {
       this.dragging = false
+      this.pressing = false
       this.syncCursor()
     }
   }
 
   private syncCursor(): void {
-    const key = resolveMinimapCursorKey(this.lastRace, this.lastMode, this.dragging)
+    const key = resolveMinimapCursorKey(
+      this.lastRace,
+      this.lastMode,
+      this.dragging,
+      this.pressing || this.clickPulseTimer !== 0,
+    )
     const rev = getCursorAtlasRevision()
     if (key === this.lastCursorKey && rev === this.lastCursorRev) return
     this.lastCursorKey = key

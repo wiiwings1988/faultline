@@ -88,6 +88,16 @@ export function createHallPlayer(stage,venue,company,onMove){
     get head(){return (company.playerHeight||2.35)+.22},
     setViewYaw(yaw){viewX=cos(yaw);viewZ=sin(yaw)},
     enable(){active=true},
+    place(x,z,yaw){
+      if(!Number.isFinite(x)||!Number.isFinite(z))return
+      // The line's arrival point can overlap an exhibit or a chair in a
+      // different version of the room. Use the nearest reachable point.
+      stop()
+      const point=walkPath(state,{x,z}).at(-1)
+      if(point){state.x=point.x;state.z=point.z}
+      if(Number.isFinite(yaw))state.yaw=yaw
+      company.setPlayerPose(state)
+    },
     focus(value){focused=value;stop()},
     stop,
     steer(x,z){
@@ -119,7 +129,7 @@ export function createHallPlayer(stage,venue,company,onMove){
         const steps=Math.ceil(dt*60)
         for(let i=0;i<steps;i++)step(dt/steps)
       }
-      company.setPlayerPose(state,walkStep)
+      company.setPlayerPose(state)
       if(!ring.root.visible)return
       ring.root.position.set(state.x,.094,state.z)
       const depth=company.gait.ringDepth??1

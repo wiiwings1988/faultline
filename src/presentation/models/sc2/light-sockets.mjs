@@ -90,22 +90,30 @@ export class LightSockets {
     return true
   }
 
+  // Respect the active hull and the material of this specific primitive,
+  // including packs where the loader keeps several groups on one mesh.
+  visiblePart(node, mesh, primitive) {
+    const record = this.surfaces[node]
+    if (!record || record.mesh !== mesh) return null
+    const part = record.parts[primitive] ?? record.merged
+    if (!part || !active(part, this.root)) return null
+    const group = Array.isArray(part.material) ? part.geometry.groups[primitive] : null
+    const material = group ? part.material[group.materialIndex] : part.material
+    if (!material?.visible || (material.transparent && material.opacity <= 0)) return null
+    return part
+  }
+
   surface(anchor, out) {
     if (anchor?.kind !== 'triangle' || !out) return false
     const {node, mesh, primitive, triangle, corner} = anchor
     if (!Number.isInteger(node) || !Number.isInteger(primitive) || primitive < 0 ||
         !Number.isInteger(triangle) || triangle < 0 || !Number.isInteger(corner) || corner < 0 || corner > 2) return false
-    const record = this.surfaces[node]
-    if (!record || record.mesh !== mesh) return false
-    const part = record.parts[primitive] ?? record.merged
-    if (!part || !active(part, this.root)) return false
+    const part = this.visiblePart(node, mesh, primitive)
+    if (!part) return false
     const geometry = part.geometry
     const {index, attributes, drawRange} = geometry
-    // Some exporters merge primitives into one mesh with a material group
-    // per primitive. Triangle indices are always local to their primitive.
+    // Triangle indices are always local to their primitive.
     const group = Array.isArray(part.material) ? geometry.groups[primitive] : null
-    const material = group ? part.material[group.materialIndex] : part.material
-    if (!material?.visible || (material.transparent && material.opacity <= 0)) return false
     const first = (group?.start ?? 0) + triangle * 3
     if (group && first + 2 >= group.start + group.count) return false
     if (!attributes.position || first + 2 >= (index?.count ?? attributes.position.count) ||

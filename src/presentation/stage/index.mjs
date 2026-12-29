@@ -1,6 +1,7 @@
 import * as T from 'three'
 import {HeroLootLayer} from './hero-loot.mjs'
-import {HZ,nightWeight,hasRelief,mapLayout,stormRegion,terrainLab,labSiteAt} from '../../domain/shared.ts'
+import {DaytimePreview} from './environment/daytime-preview.ts'
+import {HZ,hasRelief,mapLayout,stormRegion,terrainLab,labSiteAt} from '../../domain/shared.ts'
 import {SC2_SCALE} from '../../units/sc2-terran.ts'
 import {RENDER_ORDER} from '../render-order.mjs'
 import {interpolatePunch} from '../models/marauder/anvil-pose.mjs'
@@ -48,6 +49,11 @@ export class Stage {
   upscalerRevision=0
   qualityRevision=0
   #unsubQuality=null
+  #daytime=new DaytimePreview()
+  #resetDaytime(){
+    this.#daytime.reset()
+    this.clockLighting.preview=this.clockLighting.transition=null
+  }
   #selectedSet=new Set()
   #posesScratch=[]
   #lastDrawAt=0
@@ -65,6 +71,8 @@ export class Stage {
     this.skybox=new Skybox(this.scene)
     this.ibl=new BattlefieldIBL()
     this.lighting=new Lighting(this.scene)
+    // Stable colour references, read by the HUD after the light rig updates.
+    this.clockLighting={sky:this.lighting.sky.color,key:this.lighting.key.color,preview:null,transition:null}
     this.heroLoot=new HeroLootLayer(this.scene)
     this.fieldProjection=new FieldProjection(this.renderer,this.scene,this.camera.camera,this.lighting.key.shadow.camera)
     this.ibl.apply(this.renderer,this.scene,{scene:'whitebox',weather:'clear'})
@@ -292,8 +300,8 @@ export class Stage {
       const settleEnv=this.environmentFrameSettings()
       while(this.ibl.prewarmNextWeather(this.renderer,settleEnv)){}
       await this.actors.prewarmVolume?.(this.renderer,this.camera.camera,this.composite.target)
-      await this.actors.prewarmWarcraft?.(this.renderer,this.camera.camera,this.composite.target)
-      await this.actors.prewarmOrcSite?.(this.renderer,this.camera.camera,this.composite.target)
+      await this.actors.prewarmWarcraft?.(this.renderer,this.camera.camera,this.composite.target,this.lighting.key.shadow)
+      await this.actors.prewarmBuildingSites?.(this.renderer,this.camera.camera,this.composite.target,this.lighting.key.shadow)
       if(this.environment?.prewarmPipelines){
         await this.environment.prewarmPipelines(this.#environmentPreparation())
       }
@@ -321,17 +329,20 @@ export class Stage {
   appearanceReady=Promise.resolve()
   // Start only after Stage.accept has installed the new survey, including
   // when two successive selections both have the logical map id "local".
-  beginMapAppearance(whitebox,preferredStyle,previewWeather,focusFoundry=false){
+  beginMapAppearance(whitebox,preferredStyle,previewWeather,focusFoundry=false,previewDaytime){
     this.appearanceError=null
+    this.#resetDaytime()
+    const daytime=previewDaytime??'follow'
     // A manual preview belongs to the previous match. Explicit review URLs persist.
     if(this.lastAcceptedFrame?.weather&&!previewWeather){
       this.weatherPreview=false
+      this.configureEnvironment({daytime},true)
       this.fallbackWeatherBlend.snap()
       this.environment?.weatherBlend.snap()
       this.syncBattleWeather()
     }else{
       const defaults=EnvironmentState.defaultWeather
-      this.configureEnvironment({...defaults,weather:this.lastAcceptedFrame?.campaign?defaults.weather:previewWeather??defaults.weather},true)
+      this.configureEnvironment({...defaults,daytime,weather:this.lastAcceptedFrame?.campaign?defaults.weather:previewWeather??defaults.weather},true)
     }
     if(whitebox||this.map==='lab'){
       this.configureEnvironment({scene:whitebox?'whitebox':'terrain'},true)
@@ -395,7 +406,9 @@ export class Stage {
   }
   configureEnvironment(patch,forceImmediate=false){
     this.previousDraw=null
-    const immediate=forceImmediate||!this.#lastLive
+    // Changing only the time preview must not snap an in-progress weather front.
+    const daytimeOnly=patch.daytime!==undefined&&Object.keys(patch).length===1
+    const immediate=forceImmediate||(!this.#lastLive&&!daytimeOnly)
     if(immediate)this.fallbackWeatherBlend.snap()
     if(patch.followWeather){
       this.weatherPreview=false
@@ -416,7 +429,7 @@ export class Stage {
     if(patch.upscalerMode!==undefined){this.composite.setUpscalerMode(patch.upscalerMode,true);this.upscalerRevision++;this.resize()}
     if(patch.liveCreep!==undefined)this.fallbackLiveCreepVisible=!!patch.liveCreep
     const statePatch={}
-    for(const k of ['scene','weather','intensity','snowDepth','windStrength','windDirection','thunder','creep','weatherVisible','vegetation']){
+    for(const k of ['scene','daytime','weather','intensity','snowDepth','windStrength','windDirection','thunder','creep','weatherVisible','vegetation']){
       if(patch[k]!==undefined)statePatch[k]=patch[k]
     }
     const fallbackSettings=this.fallbackEnvState.configure(statePatch)
@@ -642,6 +655,7 @@ export class Stage {
       this.controls?.refresh()
     }
     if(frame.tick===0) {
+      this.#resetDaytime()
       graphicsQuality.resetWatchdog()
       this.pendingPreview=null
       this.controls?.reaper?.close()
@@ -782,6 +796,7 @@ export class Stage {
     this.campaignCameraAnim=null
   }
   hibernateOutOfGame(){
+    this.#resetDaytime()
     this.pendingPreview=null
     this.controls?.reaper?.close()
     this.reaperDesk?.reset()
@@ -839,7 +854,7 @@ export class Stage {
       }
     }
     const preview=this.controls?.opened&&this.reaperDesk?.advance(view,nowSec)
-    const activeFeedback=preview||Boolean(ping)||this.guides.hasActivePings()||this.actors.hasActiveSelectionPulses(nowSec)||(hoverId!==undefined)
+    const activeFeedback=this.#daytime.interactive||preview||Boolean(ping)||this.guides.hasActivePings()||this.actors.hasActiveSelectionPulses(nowSec)||(hoverId!==undefined)
     const mapRevealed=Boolean(view.frame.cheats?.mapRevealed)
     this.controls?.render(view.modal==='end',view)
     if(this.controls?.opened)this.terrainCatalog?.tick(now)
@@ -948,10 +963,22 @@ export class Stage {
       if(u>=1)this.campaignCameraAnim=null
     }
     const envSettings=this.environmentFrameSettings(),flash=this.environment?.flash??0
+    const field=envSettings.scene!=='whitebox'&&envSettings.map!=='lab'
+    if(!field)this.#resetDaytime()
+    const dayCycle=field?this.#daytime.update(envSettings.daytime??'follow',time*HZ,
+      view.frame.rules==='warcraft'?(view.frame.moonUntil??0):0,nowSec,!!view.frame.campaign,live):null
+    envSettings.dayCycle=dayCycle
+    this.clockLighting.preview=this.#daytime.preview
+    this.clockLighting.transition=this.#daytime.blending?dayCycle:null
+    if(this.#daytime.refreshBounce)this.environment?.indirect?.invalidateLocal()
+    // Overlap lamp turn-on with sunset so openings never dim at the hand-off.
+    const twilight=dayCycle?Math.min(1,dayCycle.night+dayCycle.dusk*.70):0
+    this.lighting.update(this.camera.center,envSettings,flash,this.camera.bounds(),this.camera.fit,dayCycle??0)
+    envSettings.keyDirection=this.lighting.direction
+    envSettings.duskGlow=this.lighting.duskGlow
+    envSettings.moonlight=this.lighting.moonlight
     this.ibl.apply(this.renderer,this.scene,envSettings)
     updateBattleWeather(envSettings,this.environment?.snowCover??0)
-    const moon=view.frame.rules==='warcraft'?Math.max(nightWeight(view.frame.tick), (view.frame.moonUntil??0)>view.frame.tick?1:0):0
-    this.lighting.update(this.camera.center,envSettings,flash,this.camera.bounds(),this.camera.fit,moon)
     this.heroLoot.sync(view.frame.heroLoot,this.surfaceHeightAt,time)
     syncStageHemiLight(this.lighting.sky)
     this.skybox.update(this.camera,envSettings,time,flash)
@@ -967,7 +994,7 @@ export class Stage {
     this.crispVfx.draw(time)
     this.tacticalFields.update(view.frame,time,poses,this.battleLights)
     this.campaignVisuals.update(view.frame,poses,this.surfaceHeightAt,nowSec)
-    this.ports.draw(time,envSettings,this.camera.fit)
+    this.ports.draw(time,envSettings,this.camera.fit,twilight)
     this.battleLights.update(time)
     if(this.environment)envSettings.indirect=this.environment.updateIndirect(time,this.camera,envSettings)
     if(this.visibility.mesh.visible)this.visibility.draw(this.renderer,poses,view.frame,time,now,mapRevealed)
@@ -999,7 +1026,7 @@ export class Stage {
         this.environment.setDepth(depth.texture,depth.width,depth.height)
       }
       const composition=this.environment?.composition()??null
-      this.fieldProjection.begin()
+      this.fieldProjection.begin(this.actors.wc3.crowdBatches)
       this.actors.withImpactMaterials(time,()=>this.composite.render(
         this.renderer,this.scene,this.camera.camera,composition,composition?this.environment.puddleCasters():null,
         this.actors,Boolean(this.whitebox?.root?.visible),this.visibility.fogState(mapRevealed),this.camera.fit?null:envSettings))

@@ -1,7 +1,7 @@
 import * as T from 'three'
 import {LobbyHangarDeck} from '../lobby-hangar-deck.mjs'
 import {createUnit,factions} from './units.mjs'
-import {createPad} from './pad.mjs'
+import {createPad,PAD_TOP} from './pad.mjs'
 import {createBases} from './bases.mjs'
 import {furnish} from './interior.mjs'
 
@@ -133,7 +133,7 @@ function bay(scene,library,race,art,resources,optics){
   }
   const unit=createUnit(library,race,optics.computeLiveSkinnedBounds,resources.mixers)
   const support=new T.Group()
-  support.position.y=.88
+  support.position.y=PAD_TOP
   support.add(unit.group)
   root.add(support)
   const ao=contact()
@@ -141,20 +141,12 @@ function bay(scene,library,race,art,resources,optics){
   ao.scale.set(race==='zerg'?20:17,race==='zerg'?16:13,1)
   ao.material.opacity=.76
   root.visible=false
-  let shown
-  return {root,update(t,attention,order,turn,camera,commander){
+  return {root,update(t,attention,order,turn,camera){
     // The fixtures stay in their deployed position, with ambient movement.
     room(t,1,order)
     hangar?.(t,camera)
     base.update(t,1)
-    if (shown !== commander) {
-      shown?.group.removeFromParent()
-      shown = commander
-      if (shown) support.add(shown.group)
-      unit.group.visible = !shown
-    }
-    if (shown) shown.update(t,order,turn)
-    else unit.update(t,attention,order,turn)
+    unit.update(t,attention,order,turn)
   }}
 }
 
@@ -168,7 +160,7 @@ export function createRooms(scene,library,art,resources,optics){
   }
   const lamp=lights(scene),motes=dust(scene,optics.makeSparkTexture,resources.owned)
   let active
-  return (race,t,attention,order,turn,camera,commander)=>{
+  return (race,t,attention,order,turn,camera)=>{
     const changed=active!==race
     if(changed){
       if(active)spaces[active].root.visible=false
@@ -176,7 +168,7 @@ export function createRooms(scene,library,art,resources,optics){
       scene.environment=race==='zerg'?library.finish.hive:optics.environment
       spaces[active].root.visible=true
     }
-    spaces[race].update(t,attention,order,turn,camera,commander)
+    spaces[race].update(t,attention,order,turn,camera)
     lamp(race,t,order)
     motes(race,t)
     return changed

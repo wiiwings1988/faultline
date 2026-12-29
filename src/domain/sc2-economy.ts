@@ -2145,6 +2145,10 @@ export class Sc2Engine {
     if (e.spellTicks > 0 && --e.spellTicks <= 0) e.spellAnim = undefined
     if (e.timedLifeTicks > 0 && --e.timedLifeTicks <= 0) {
       e.noKillCredit = true
+      if (e.hidden) {
+        e.hp = 0
+        return
+      }
       e.accumulateDamage(e.hp + e.shields + 999, 'impact', 'timeout')
       return
     }

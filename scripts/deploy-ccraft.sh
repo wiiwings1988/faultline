@@ -47,6 +47,7 @@ for sub in application domain platform units; do
 done
 
 rsync -a --delete \
+  --filter='P .work/***' \
   --chmod=Du=rwx,Dg=rx,Do=rx,Fu=rw,Fg=r,Fo=r \
   "$MP_STAGE_DIR/" "$MP_TARGET"
 

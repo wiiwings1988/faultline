@@ -7,6 +7,9 @@ import hallArt from '../../../../../assets/ui/tavern/hall.webp'
 import {v19MenuArt} from '../../shared/v19-menu-art.ts'
 import type {UIPage, UIPageContext} from '../../types.ts'
 import {TavernUI, currentAvatar, needsWelcome} from './tavern-ui.ts'
+import type {TavernSnapshot,TavernPose} from '../../../../application/contracts.ts'
+import {TavernPresence} from './tavern-presence.ts'
+import {TavernSocial} from './tavern-social.ts'
 import {TavernVoice} from './tavern-voice.ts'
 import {renderMainMenuBootGate} from './view.ts'
 
@@ -24,6 +27,12 @@ export class TavernMainMenuPage implements UIPage {
   private root?: HTMLElement
   private canvas?: HTMLCanvasElement
   private ui?: TavernUI
+  private social?:TavernSocial
+  private presence?:TavernPresence
+  private lastTavern:TavernSnapshot|null=null
+  private lastMove?:TavernPose
+  private walkingFrom=''
+  private nextMoveAt=0
   private battlefield?: MainMenuSceneHost
   private retired?: MainMenuSceneHost
   private defense?: TableDefense
@@ -41,6 +50,7 @@ export class TavernMainMenuPage implements UIPage {
   private avatar = ''
   private readonly voice = new TavernVoice()
   private tableFocus: number | null = null
+  private hoverSlot: number | null = null
   private pointerDown?: {x: number, y: number, id: number}
   private readonly movement = new Set<string>()
 
@@ -215,6 +225,13 @@ export class TavernMainMenuPage implements UIPage {
     if (this.phase === 'hall' && !this.canWalk()) this.stopWalking()
     const jukebox=this.ctx?.services.jukebox
     this.scene?.setRecordPlaying(!!jukebox?.recordPlaying,jukebox?.loadedRecordId)
+    if(!this.canWalk())this.hoverSlot=null
+    const hover=this.ui?.emptySlot(this.hoverSlot)??null
+    if(this.phase==='hall'&&this.scene&&this.ui){
+      if(this.ui.registered)this.syncHall(now,this.scene)
+      this.scene.setLocalTable(this.tableFocus,this.ui.localDisplay(this.tableFocus))
+      this.scene.highlightTable(hover)
+    }
     this.scene?.tick(now)
     if (this.phase === 'lifting' && this.scene && this.root) {
       // Drive the dock from the lens, not a separate wall-clock animation.
@@ -222,8 +239,50 @@ export class TavernMainMenuPage implements UIPage {
       this.root.style.setProperty('--dock-reveal', String(u * u * (3 - 2 * u)))
     }
     if (this.phase === 'hall' && this.scene && this.ui) {
-      this.ui.updateAnchors(target => this.scene?.getAnchor(target))
+      this.ui.updateAnchors(target => this.scene?.getAnchor(target),hover)
+      const plates=this.scene.getNameplates()
+      if(!this.lastTavern){
+        const p=this.scene.getAnchor('player')
+        if(p?.visible)plates.push({id:'local',x:p.x,y:p.y,feet:p.feet??p.y,projected:false})
+      }
+      this.social?.tick(plates)
     }
+  }
+
+  private syncHall(now:number,scene:TavernScene){
+    const service=this.presence
+    service?.tick(now,scene.getHallPose())
+    const state=service?.snapshot().state??null
+    if(state!==this.lastTavern){
+      const arrived=!!state && (!this.lastTavern || this.lastTavern.self.id!==state.self.id ||
+        this.lastTavern.line!==state.line)
+      scene.setTavern(state)
+      this.lastTavern=state
+      if(arrived && state){
+        this.walkingFrom=''
+        this.stopWalking()
+        const me=state.people.find(p=>p.id===state.self.id)
+        if(me)scene.placeGuest(me.x,me.z,me.yaw)
+        this.lastMove=undefined
+        this.nextMoveAt=0
+      }
+    }
+    if(!state || !service || state.self.id==='local')return
+    const room=this.ctx?.services.multiplayer?.getState().room
+    const roaming=room&&(this.tableFocus===null||this.tableFocus===14)?room.code:''
+    if(this.walkingFrom!==roaming){
+      this.walkingFrom=roaming
+      if(room)service.send({action:'roam',active:!!roaming})
+    }
+    if(this.tableFocus!==null || now<this.nextMoveAt || document.hidden)return
+    this.nextMoveAt=now+96
+    const pose=scene.getHallPose()
+    const x=Math.round(pose.x*100)/100, z=Math.round(pose.z*100)/100
+    const yaw=Math.round(Math.atan2(Math.sin(pose.yaw),Math.cos(pose.yaw))*100)/100
+    const old=this.lastMove
+    if(old && old.x===x && old.z===z && old.yaw===yaw)return
+    this.lastMove={x,z,yaw}
+    service.send({action:'move',x,z,yaw})
   }
 
   private battleFrame(now: number) {
@@ -244,6 +303,12 @@ export class TavernMainMenuPage implements UIPage {
     this.phase = 'title'
     this.mountAbort?.abort()
     this.stageAbort?.abort()
+    this.social?.dispose()
+    this.social=undefined
+    this.presence?.dispose()
+    this.presence=undefined
+    this.lastTavern=null
+    this.lastMove=undefined
     this.ui?.dispose()
     this.scene?.dispose()
     this.root?.remove()
@@ -257,6 +322,7 @@ export class TavernMainMenuPage implements UIPage {
     this.preloadStarted = false
     this.hallMounted = false
     this.tableFocus = null
+    this.hoverSlot = null
     this.pointerDown = undefined
   }
 
@@ -483,6 +549,20 @@ export class TavernMainMenuPage implements UIPage {
     this.prepareDock()
     this.hallMounted = true
     this.ui?.mount()
+    if(this.ui && this.ctx.services.multiplayer?.tavern){
+      const mp=this.ctx.services.multiplayer
+      this.presence=new TavernPresence(mp.tavern!,()=>({
+        id:'local',name:mp.getState().playerName||'指挥官',avatar:this.avatar,
+      }))
+      this.social=new TavernSocial(this.ui.socialMount,{
+        tavern:this.presence,
+        context:()=>this.ctx!,
+        blocked:()=>this.phase!=='hall'||!this.ui?.registered||!!this.ui?.modalOpen||
+          !!this.ctx?.state.settingsOpen||!!this.ctx?.state.guideOpen||!!this.ctx?.state.busy,
+        stopWalking:()=>this.stopWalking(),
+        joinRoom:code=>this.ui?.openPublicRoom(code),
+      })
+    }
     if(this.scene&&this.root.dataset.scene==='ready')this.ui?.hallReady()
   }
 
@@ -495,7 +575,7 @@ export class TavernMainMenuPage implements UIPage {
 
   private canWalk() {
     return this.phase === 'hall' && !!this.scene && this.tableFocus === null &&
-      !this.ui?.modalOpen && !this.ctx?.state.settingsOpen && !this.ctx?.state.guideOpen &&
+      !this.ui?.modalOpen && !this.social?.modalOpen && !this.ctx?.state.settingsOpen && !this.ctx?.state.guideOpen &&
       !this.ctx?.state.busy && !document.hidden
   }
 
@@ -538,7 +618,8 @@ export class TavernMainMenuPage implements UIPage {
 
   private bindEvents(root: HTMLElement, canvas: HTMLCanvasElement, signal: AbortSignal) {
     this.bindCanvas(canvas, signal)
-    const highlight = (target?:string) => {
+    const highlight = (target?:string,slot:number|null=null) => {
+      this.hoverSlot=slot
       const shelf=target==='bookshelf'
       root.toggleAttribute('data-shelf-hover',shelf)
       this.scene?.highlightShelf(shelf)
@@ -550,11 +631,13 @@ export class TavernMainMenuPage implements UIPage {
       if (e.pointerType === 'touch') return
       const target=e.target as Element
       if(!this.canWalk())return highlight()
-      highlight(target===this.canvas ? this.scene?.hitTest(e.clientX,e.clientY)?.kind :
-        target.closest('.tv-bookshelf') ? 'bookshelf' : target.closest('.tv-record-pin') ? 'gramophone' : undefined)
+      const hit=target===this.canvas?this.scene?.hitTest(e.clientX,e.clientY):null
+      const pin=target.closest<HTMLElement>('.tv-pin[data-tavern^="empty:"]')
+      highlight(hit?.kind??(target.closest('.tv-bookshelf')?'bookshelf':target.closest('.tv-record-pin')?'gramophone':undefined),
+        hit?.kind==='table'?hit.index:pin?Number(pin.dataset.slot):null)
     }, {signal})
     root.addEventListener('pointerleave', () => highlight(), {signal})
-    window.addEventListener('blur', () => this.stopWalking(), {signal})
+    window.addEventListener('blur', () => {highlight();this.stopWalking()}, {signal})
     document.addEventListener('visibilitychange', () => this.stopWalking(), {signal})
     document.addEventListener('fullscreenchange', () => this.syncFullscreen(), {signal})
     window.addEventListener('keyup', e => {
@@ -589,7 +672,7 @@ export class TavernMainMenuPage implements UIPage {
     }, {signal})
     window.addEventListener('keydown', e => {
       if (!this.ctx || e.isComposing || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return
-      if (this.ctx.state.settingsOpen || this.ctx.state.guideOpen) return
+      if (this.ctx.state.settingsOpen || this.ctx.state.guideOpen || this.social?.modalOpen) return
       if (this.phase === 'hall' && !this.ui?.modalOpen && !this.ctx.state.busy &&
           !(e.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable=true]')) {
         if (this.canWalk() && /^(Key[WASD]|Arrow(Up|Left|Down|Right))$/.test(e.code)) {
@@ -616,8 +699,7 @@ export class TavernMainMenuPage implements UIPage {
         this.advanceWelcome()
       } else if (this.phase === 'hall' && e.key === 'Escape' && !this.ui?.modalOpen && this.tableFocus !== null) {
         if (this.tableFocus === 14) this.notice('')
-        this.tableFocus = null
-        this.scene?.focusTable(null)
+        this.ui?.leaveTableView()
       }
     }, {signal})
   }
@@ -625,6 +707,7 @@ export class TavernMainMenuPage implements UIPage {
   private bindCanvas(canvas: HTMLCanvasElement, signal: AbortSignal) {
     canvas.addEventListener('wheel', e => {
       if (!this.canWalk() || e.ctrlKey || e.metaKey) return
+      this.hoverSlot=null
       e.preventDefault()
       this.scene?.zoomBy(e.deltaY * (e.deltaMode === 1 ? 18 : e.deltaMode === 2 ? canvas.clientHeight : 1))
     }, {signal,passive:false})
@@ -637,9 +720,10 @@ export class TavernMainMenuPage implements UIPage {
       const press = this.pointerDown
       this.pointerDown = undefined
       if (!press || press.id !== e.pointerId || Math.hypot(e.clientX-press.x,e.clientY-press.y)>8 ||
-          this.phase !== 'hall' || this.ui?.modalOpen || this.ctx?.state.settingsOpen || this.ctx?.state.guideOpen) return
+          this.phase !== 'hall' || this.ui?.modalOpen || this.social?.modalOpen || this.ctx?.state.settingsOpen || this.ctx?.state.guideOpen) return
       const hit = this.scene?.hitTest(e.clientX, e.clientY)
-      if (hit?.kind === 'floor' && this.canWalk()) {
+      if (hit?.kind === 'person')this.social?.openPerson(hit.id)
+      else if (hit?.kind === 'floor' && this.canWalk()) {
         this.movement.clear()
         this.startWalking()
         this.scene?.walkTo(hit)

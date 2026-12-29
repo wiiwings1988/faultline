@@ -2,6 +2,10 @@ import type {TavernJukebox} from '../../../../application/contracts.ts'
 import {escapeHtml as esc} from '../../shared/top-bar.ts'
 import {printRecordLabel} from './tavern-record-art.ts'
 
+const speaker = 'M2 9H6L12 4V20L6 15H2Z'
+const waves = 'M15 8Q19 12 15 16 M18 5Q25 12 18 19'
+const silent = 'M16 9L22 15 M22 9L16 15'
+
 const control = (cmd:string,label:string,path:string) => `<button type="button" data-tavern="${cmd}" aria-label="${label}" title="${label}">
   <svg viewBox="0 0 24 24" aria-hidden="true" width="20" height="20" fill="currentColor"><path d="${path}"/></svg>
 </button>`
@@ -22,6 +26,20 @@ export function recordPanel(player:TavernJukebox):string {
           ${control('skip:prev','上一首','M5 5H8V19H5ZM19 5V19L9 12Z')}
           ${control('pause','暂停','M6 4H10V20H6ZM14 4H18V20H14Z')}
           ${control('skip:next','下一首','M16 5H19V19H16ZM5 5V19L15 12Z')}
+          <div class="tv-volume">
+            <button type="button" data-tavern="record-mute" aria-label="留声机静音" aria-pressed="false">
+              <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true">
+                <path d="${speaker}" fill="currentColor"/>
+                <path d="${waves}" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/>
+              </svg>
+            </button>
+            <div class="tv-volume-pop">
+              <div class="tv-volume-level">
+                <span aria-hidden="true"></span>
+                <input type="range" min="0" max="100" step="1" aria-label="留声机音量" data-record-volume>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
       <div class="tv-crate">
@@ -89,16 +107,36 @@ export function syncRecordPanel(dialog:HTMLDialogElement,player:TavernJukebox,mu
   const pending=player.recordPending, paused=player.recordPaused
   const playing=player.recordPlaying
   const loaded=player.loadedRecordId ?? ''
-  // The highlighted request may still fail. Only exchange a seated disc
-  // when the audio service confirms the next one actually started.
+  // Start the visual exchange only after decode, when the audio clock
+  // has committed the next disc and scheduled its needle drop.
   if(deck.dataset.loaded!==loaded)seatRecord(deck,loaded,id)
-  const state=player.recordError || (pending?'正在加载':paused?'已暂停':muted?'游戏已静音':playing?'正在播放':'等待播放')
-  if(deck.dataset.record===id && deck.dataset.status===state && deck.hasAttribute('data-spinning')===playing)return
+  // Keep the live input mounted through room updates, song changes and
+  // pointer drags. A volume-only change need not redraw the track list.
+  const volume=String(player.recordVolume)
+  if(deck.dataset.volume!==volume){
+    deck.dataset.volume=volume
+    const slider=deck.querySelector<HTMLInputElement>('[data-record-volume]')!
+    if(slider.value!==volume)slider.value=volume
+    slider.setAttribute('aria-valuetext',volume+'%')
+    deck.style.setProperty('--record-volume',volume+'%')
+    deck.querySelector('.tv-volume-level span')!.textContent=volume+'%'
+  }
+  const quiet=player.recordMuted
+  const state=player.recordError || (pending?'正在加载':paused?'已暂停':muted?'游戏已静音':
+    quiet?'留声机已静音':player.recordChanging?'正在换片':playing?'正在播放':'等待播放')
+  if(deck.dataset.record===id && deck.dataset.status===state && deck.hasAttribute('data-pending')===pending &&
+    deck.hasAttribute('data-spinning')===playing &&
+    deck.hasAttribute('data-record-muted')===quiet)return
   const changed=deck.dataset.record!==id
   deck.dataset.record=id
   deck.dataset.status=state
   deck.toggleAttribute('data-spinning',playing)
   deck.toggleAttribute('data-pending',pending)
+  deck.toggleAttribute('data-record-muted',quiet)
+  const mute=deck.querySelector<HTMLButtonElement>('[data-tavern=record-mute]')!
+  mute.setAttribute('aria-pressed',String(quiet))
+  mute.title=quiet?'恢复留声机声音':'仅静音留声机'
+  mute.querySelector('path:last-child')!.setAttribute('d',quiet?silent:waves)
   deck.querySelector('.tv-juke-readout small')!.textContent=state
   deck.querySelector('.tv-juke-readout b')!.textContent=player.records.find(r=>r.id===id)?.title ?? ''
   const pause=deck.querySelector<HTMLButtonElement>('[data-tavern=pause]')!

@@ -7,8 +7,14 @@ const symbols: Record<string, string> = {
   goldCoins: '<g stroke="#ffc553" stroke-width=".9"><path fill="#a96217" d="M2 8h13v10c0 4-13 4-13 0Z"/><ellipse fill="#ffe593" cx="8.5" cy="8" rx="6.5" ry="3"/><path d="M2 11q6 5 13 0M2 14q6 5 13 0M2 17q6 5 13 0"/><circle fill="#e69c24" cx="16" cy="14" r="6.5"/><path fill="#ffedac" d="m16 10 3 4-3 4-3-4Z"/></g>',
   lumber: '<g stroke="#65351a" stroke-width="1"><path fill="#b27540" d="m2 14 11-10 6 2 3 5-10 10-7-1Z"/><path stroke="#ffce88" d="m7 14 10-9m-6 11 9-9"/><circle fill="#ffda9b" cx="6" cy="16" r="4"/><circle fill="#e6ac60" cx="12" cy="18" r="3.5"/><circle fill="#ffdb8a" cx="10" cy="12" r="3"/><path fill="#4d904e" stroke="#9ace79" d="M9 8Q6 1 2 3q0 6 7 5Z"/></g>',
   food: '<path stroke="#ffc16d" fill="#bd642b" d="M7 16C2 6 17-1 21 6c5 9-9 12-14 10Z"/><path stroke="#fff1c5" d="m8 16-4 4m-2-2 4 4M11 7l3-1"/>',
-  daylight: '<circle cx="12" cy="12" r="5" stroke="#ffe280" fill="#e6a027"/><path stroke="#ffda61" d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/>',
-  moonlight: '<path fill="#b9d4ff" stroke="#e0ecff" d="M15 2a10 10 0 1 0 7 14A9 9 0 0 1 15 2Z"/><path stroke="#ece5ff" d="M18 5v5m-2-3h4"/>',
+  // Inherit the sampled sky colour from the clock. Each silhouette is
+  // distinct even when the weather desaturates the light.
+  dawn: '<path d="M2 16h20M5 20h14M7 16a5 5 0 0 1 10 0M12 8V2m-3 3 3-3 3 3M3 9l2 2M21 9l-2 2"/>',
+  sunrise: '<circle cx="14" cy="9" r="4" fill="currentColor" fill-opacity=".48"/><path d="M14 1v1M7 3l1 1M21 3l-1 1M6 9h1M21 9h1M2 15h10M5 19h14M16 15h6"/>',
+  daylight: '<circle cx="12" cy="12" r="5" fill="currentColor" fill-opacity=".75"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/>',
+  sunset: '<path fill="currentColor" fill-opacity=".75" d="M5 16a7 7 0 0 1 14 0Z"/><path d="M2 16h20M5 20h14M12 2v4M9.5 4 12 6.5 14.5 4M3 7l2 2M21 7l-2 2"/>',
+  nightfall: '<path d="M13 3A8 8 0 1 0 21 14 9 9 0 0 1 13 3Z" fill="currentColor" fill-opacity=".42"/><path d="M19 3v5m-2.5-2.5h5M3 21h15"/>',
+  moonlight: '<circle cx="10" cy="14" r="7.5" fill="currentColor" fill-opacity=".82"/><path d="M18 1v6M15 4h6M21 10v3m-1.5-1.5h3"/><path stroke="#24335b" stroke-opacity=".65" d="M6 13v1m3-4h.5m2.5 7h1"/>',
   champion: '<path fill="#79582e" stroke="#f9d580" d="m2 7 6 4 4-8 4 8 6-4-3 12H5Z"/><path d="M6 16h12"/>',
   satchel: '<path fill="#805333" stroke="#dfb476" d="M5 6h14l2 14H3ZM8 6V3h8v3M4 10l8 4 8-4M12 12v4"/>',
   mineralCluster: `

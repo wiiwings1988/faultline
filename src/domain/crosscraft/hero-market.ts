@@ -203,20 +203,22 @@ export class HeroMarket {
         if (shopOpen) add('sell:' + index + ':' + id, '出售 ' + label,'回收 ' + this.sellPrice(id,charges) + ' 主资源')
       })
     }
-    for (const v of vendors) {
-      const offer = (id: string, name: string, cost: number, gas: number, problem?: string) => {
-        const cooldown = this.stockWait(v.id,id)
-        const reason = problem ?? (cooldown > 0 ? '等待到货' :
-          w.money[a.team] < cost || w.gas[a.team] < gas ? '资源不足' : undefined)
-        add('buy:' + v.id + ':' + id, name, price(cost,gas) + ' · ' + D[v.kind].name, reason,cooldown)
-      }
-      if (carry) {
-        for (const id of stockItems(v.kind)) {
-          const item = WC3_ITEMS[id]
-          offer(id,'购买 ' + item.name,item.cost,item.gas,full ? '背包已满' : undefined)
+    if (!w.campaignHooks?.describeHeroView) {
+      for (const v of vendors) {
+        const offer = (id: string, name: string, cost: number, gas: number, problem?: string) => {
+          const cooldown = this.stockWait(v.id,id)
+          const reason = problem ?? (cooldown > 0 ? '等待到货' :
+            w.money[a.team] < cost || w.gas[a.team] < gas ? '资源不足' : undefined)
+          add('buy:' + v.id + ':' + id, name, price(cost,gas) + ' · ' + D[v.kind].name, reason,cooldown)
         }
+        if (carry) {
+          for (const id of stockItems(v.kind)) {
+            const item = WC3_ITEMS[id]
+            offer(id,'购买 ' + item.name,item.cost,item.gas,full ? '背包已满' : undefined)
+          }
+        }
+        for (const kind of stockUnits(v.kind)) this.offerUnit(a,v,kind,add)
       }
-      for (const kind of stockUnits(v.kind)) this.offerUnit(a,v,kind,add)
     }
   }
 

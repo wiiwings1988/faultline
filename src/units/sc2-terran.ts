@@ -18,7 +18,7 @@ export type NativeRace = 'terran' | 'zerg' | 'protoss'
 export type Sc2Race = NativeRace | Wc3Race
 export type MatchRules = 'starcraft' | 'warcraft'
 export const FACTIONS = {
-  terran: '人类', zerg: '异虫', protoss: '星灵',
+  terran: '泰伦帝国', zerg: '异虫', protoss: '星灵',
   wc_human: '联盟人族', wc_orc: '兽人', wc_undead: '亡灵', wc_nightelf: '暗夜精灵',
 } as const
 export function presentationRace(race: Sc2Race): NativeRace {

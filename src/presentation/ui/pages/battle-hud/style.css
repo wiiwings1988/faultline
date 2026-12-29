@@ -6,6 +6,9 @@
 #hud .hud-modal {
   cursor:var(--sc-cursor-arrow,var(--v19-cursor,default));
 }
+html[data-cursor-pressed="1"] #hud .hud-modal {
+  cursor:var(--sc-cursor-arrow-click,var(--v19-cursor-click,default));
+}
 
 #hud .hud-modal section.pause-dialog,
 #hud .hud-modal section.score-dialog {
@@ -30,11 +33,18 @@
   color:#e2dfd0;
   cursor:var(--sc-cursor-hand,var(--v19-cursor-hi,pointer));
 }
+#hud .hud-modal button.v19-btn:active:not(:disabled),
+html[data-cursor-pressed="1"] #hud .hud-modal button.v19-btn:hover:not(:disabled) {
+  cursor:var(--sc-cursor-hand-click,var(--v19-cursor-hi-click,grabbing));
+}
 #hud .hud-modal button.v19-btn:last-child:not(.amber):not(.active):not(.pause-danger) {
   color:#e2dfd0;
 }
 #hud .hud-modal button.v19-btn:disabled {
   cursor:var(--sc-cursor-arrow,var(--v19-cursor,default));
+}
+html[data-cursor-pressed="1"] #hud .hud-modal button.v19-btn:disabled {
+  cursor:var(--sc-cursor-arrow-click,var(--v19-cursor-click,default));
 }
 #hud .hud-modal button.v19-btn:hover:not(:disabled),
 #hud .hud-modal button.v19-btn:focus-visible,
@@ -309,6 +319,9 @@
   cursor:var(--sc-cursor-hand,var(--v19-cursor-hi,pointer));
   outline:none;
   transition:border-color .12s,background-color .12s,color .12s;
+}
+#hud .hud-modal .pause-dialog select.pause-sg-select:active {
+  cursor:var(--sc-cursor-hand-click,var(--v19-cursor-hi-click,grabbing));
 }
 #hud .hud-modal .pause-dialog select.pause-sg-select:hover,
 #hud .hud-modal .pause-dialog select.pause-sg-select:focus-visible {
@@ -722,6 +735,9 @@
   z-index:45;
   pointer-events:auto;
   cursor:var(--sc-cursor-arrow,var(--v19-cursor,default));
+}
+html[data-cursor-pressed="1"] #hud .hud-guard-host {
+  cursor:var(--sc-cursor-arrow-click,var(--v19-cursor-click,default));
 }
 #hud .hud-guard-host .gfx-guard-actions button.gfx-guard-btn {
   background-image:none;

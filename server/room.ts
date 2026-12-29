@@ -52,6 +52,7 @@ import {
   type MultiplayerSimBundle,
 } from '../src/platform/sim-replay.ts'
 import {pickMatchmakingMap, type MatchmakingMapPick} from './match-maps.ts'
+import {Tavern} from './tavern.ts'
 import type {WsConnection} from './ws.ts'
 
 const SERVER_VERSION = '0.3.0-mp-lockstep'
@@ -92,6 +93,7 @@ type ClientSession = {
   readonly playerId: string
   readonly token: string
   name: string
+  tavernName?: string
   ws: WsConnection | null
   roomCode: string | null
   disconnectedAt: number | null
@@ -583,7 +585,9 @@ export class GameRoom {
     if (pwCheck.ok === false) return pwCheck
     this.cancelCountdown('新玩家加入，开战倒计时已取消', false)
     const active = this.activeSeats()
+    const side=this.manager.teammateSide(client.playerId,this)
     const target =
+      active.find(s => s.side === side && s.role === 'open') ??
       active.find(s => s.side === 1 && s.role === 'open') ??
       active.find(s => s.role === 'open')
     if (!target) {
@@ -1720,6 +1724,7 @@ export class RoomManager {
   private readonly clients = new Map<string, ClientSession>()
   private readonly tokens = new Map<string, string>() // token -> playerId
   private readonly rooms = new Map<string, GameRoom>()
+  private readonly tavern = new Tavern(this.rooms)
   private readonly mmQueues: Record<1 | 2 | 3 | 4, MatchmakingEntry[]> = {1: [], 2: [], 3: [], 4: []}
   private readonly mmProposals = new Map<string, MatchmakingProposal>()
   private mmSweepTimer: ReturnType<typeof setInterval> | null = null
@@ -1736,6 +1741,10 @@ export class RoomManager {
 
   getClient(playerId: string): ClientSession | undefined {
     return this.clients.get(playerId)
+  }
+
+  teammateSide(playerId:string,room:GameRoom) {
+    return this.tavern.teammateSide(playerId,room)
   }
 
   pruneEmptyRoom(code: string): void {
@@ -1787,6 +1796,7 @@ export class RoomManager {
       lockstepRooms,
       connectedPlayers,
       queuedPlayers,
+      tavern: this.tavern.healthSnapshot(),
       avgTickMs: this.tickSamples ? Number((this.tickSumMs / this.tickSamples).toFixed(2)) : 0,
       maxTickMs: Number(this.tickMaxMs.toFixed(2)),
       heapUsedMB: Number((mem.heapUsed / 1048576).toFixed(1)),
@@ -1798,13 +1808,14 @@ export class RoomManager {
     return Array.from(this.rooms.values()).filter(r => !r.isPrivate).map(r => r.summary())
   }
 
-  broadcastRoomList(): void {
+  broadcastRoomList(created?: GameRoom): void {
     const payload = JSON.stringify({type: 'room_list', rooms: this.roomSummaries()} satisfies ServerMessage)
     for (const c of this.clients.values()) {
-      if (c.ws?.isOpen && !c.roomCode) {
+      if (c.ws?.isOpen && (!c.roomCode || this.tavern.present(c.playerId))) {
         c.ws.sendText(payload)
       }
     }
+    this.tavern.roomsChanged(created)
   }
 
   attachConnection(ws: WsConnection): void {
@@ -1827,13 +1838,20 @@ export class RoomManager {
         }
 
         if (msg.type === 'hello') {
+          if (boundClient) return
           const existingId = msg.token ? this.tokens.get(msg.token) : undefined
           const existing = existingId ? this.clients.get(existingId) : undefined
           if (existing) {
-            if (existing.ws && existing.ws !== ws) existing.ws.close(1000, 'replaced by new session')
+            if (existing.ws && existing.ws !== ws) {
+              // A room reconnect token never authorizes the new socket to act
+              // as the previous tavern account, even if close is asynchronous.
+              this.tavern.disconnect(existing.playerId)
+              existing.ws.close(1000, 'replaced by new session')
+            }
             existing.ws = ws
             existing.disconnectedAt = null
-            if (msg.name) existing.name = sanitizeName(msg.name, existing.name)
+            if (existing.tavernName) existing.name = existing.tavernName
+            else if (msg.name) existing.name = sanitizeName(msg.name, existing.name)
             boundClient = existing
           } else {
             const playerId = 'p_' + (++this.playerSeq).toString(36) + '_' + randomBytes(2).toString('hex')
@@ -1866,7 +1884,7 @@ export class RoomManager {
           return
         }
 
-        if (!boundClient) {
+        if (!boundClient || boundClient.ws !== ws) {
           ws.sendText(JSON.stringify({type: 'error', message: '请先完成连接握手'} satisfies ServerMessage))
           return
         }
@@ -1877,6 +1895,7 @@ export class RoomManager {
         if (!boundClient || boundClient.ws !== ws) return
         boundClient.ws = null
         boundClient.disconnectedAt = Date.now()
+        this.tavern.disconnect(boundClient.playerId)
         this.removePlayerFromMatchmaking(boundClient.playerId, true)
         if (boundClient.roomCode) {
           const room = this.rooms.get(boundClient.roomCode)
@@ -1892,14 +1911,24 @@ export class RoomManager {
 
   private handleClientMessage(client: ClientSession, msg: ClientMessage): void {
     switch (msg.type) {
+      case 'tavern':
       case 'set_name': {
-        client.name = sanitizeName(msg.name, client.name)
-        if (client.roomCode) {
+        const previous = client.name
+        if (msg.type === 'tavern') {
+          this.tavern.handle(client, msg)
+          if (msg.action === 'enter' && client.roomCode && this.tavern.present(client.playerId)) {
+            client.ws?.sendText(JSON.stringify({type: 'room_list', rooms: this.roomSummaries()} satisfies ServerMessage))
+          }
+        } else if (!this.tavern.rename(client, msg.name)) {
+          client.name = sanitizeName(msg.name, client.name)
+        }
+        if (client.roomCode && previous !== client.name) {
           const room = this.rooms.get(client.roomCode)
           const seat = room?.seatOfPlayer(client.playerId)
           if (seat && room) {
             seat.name = client.name
             room.broadcastState()
+            this.broadcastRoomList()
           }
         }
         return
@@ -1921,7 +1950,7 @@ export class RoomManager {
         this.rooms.set(code, room)
         client.roomCode = code
         room.broadcastState(true)
-        this.broadcastRoomList()
+        this.broadcastRoomList(room)
         return
       }
       case 'join_room': {
@@ -2373,6 +2402,16 @@ export class RoomManager {
 
   private sweepMatchmakingTimeouts(): void {
     const now = Date.now()
+    this.tavern.sweep(now)
+    // Never remove a disconnected participant before the simulation or
+    // lockstep relay has handled its own reconnect grace and surrender.
+    for (const [id,client] of this.clients) {
+      if (client.ws || (client.disconnectedAt !== null && now-client.disconnectedAt <= DISCONNECT_GRACE_MS)) continue
+      if (client.roomCode && this.rooms.get(client.roomCode)?.status === 'playing') continue
+      if (client.roomCode) this.leaveCurrentRoom(client)
+      this.tokens.delete(client.token)
+      this.clients.delete(id)
+    }
     for (const sz of [1, 2, 3, 4] as const) {
       const q = this.mmQueues[sz]
       if (!q.length) continue
@@ -2404,6 +2443,7 @@ export class RoomManager {
   }
 
   disposeAll(): void {
+    this.tavern.dispose()
     if (this.mmSweepTimer) {
       clearInterval(this.mmSweepTimer)
       this.mmSweepTimer = null

@@ -11,6 +11,7 @@ import type {
   SyncMode,
   TavernJukebox,
   TavernMusicPhase,
+  TavernService,
 } from '../../application/contracts.ts'
 import type {
   AiProfile, CampaignDifficulty, HotkeyPreset, MapId, MatchSeatSpec, MatchRules, RosterMode, Scenario, SkinMode, TerrainRegion, VoiceLang,
@@ -87,6 +88,7 @@ export type UILaunchConfig = {
 }
 
 export type UIMultiplayerService = {
+  readonly tavern?: TavernService
   getState(): MultiplayerStateSnapshot
   subscribe(listener: (state: MultiplayerStateSnapshot) => void): () => void
   connect(serverUrl?: string): void

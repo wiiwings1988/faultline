@@ -1,6 +1,7 @@
 // PLACEHOLDER_WC3 / PLACEHOLDER_SC2. Local presentation only. The cinematic
 // walk clips are authored at a very different stride from the field runs.
 import * as T from 'three'
+import {hallGaits} from '../../../../../application/contracts.ts'
 import {clone} from 'three/addons/utils/SkeletonUtils.js'
 import {group} from './hall.mjs'
 import {makeMarineIdle,makeMarineWalk} from './marine-gait.mjs'
@@ -10,13 +11,7 @@ const {smoothstep}=T.MathUtils
 // similar units by their gait. Clicks and keyboard use the same profile.
 // The stride advances by actual distance, including when yielding a lane.
 export const gaits={
-  opeo:     {speed:1.78,accel:8,brake:11,turnRate:10.5,idle:1.07},
-  reaver:   {speed:2.16,accel:10.5,brake:13,turnRate:7.2,idle:.94,ringDepth:1.45},
-  Marine:   {speed:2.48,accel:12,brake:20,turnRate:9.8,idle:.92,stroll:1.58},
-  hrif:     {speed:2.84,accel:15,brake:17,turnRate:9.5,idle:.88},
-  ugho:     {speed:3.22,accel:24,brake:24,turnRate:15,idle:1.18},
-  esen:     {speed:3.74,accel:18,brake:22,turnRate:8.6,idle:.91,ringDepth:1.95},
-  zergling: {speed:4.52,accel:36,brake:34,turnRate:19,idle:1.26},
+  ...hallGaits, Marine:hallGaits.marine,
   // Previously equipped avatars retain their individual handling.
   edry:     {speed:3.94,accel:24,brake:23,turnRate:13,idle:.96},
   hfoo:     {speed:2.55,accel:16,brake:20,turnRate:11,idle:1.00,stroll:1.94},
@@ -91,7 +86,10 @@ export function prepare(id,model){
       return
     }
     o.castShadow=o.receiveShadow=true
-    if(o.material.transparent)o.material.depthWrite=false
+    if(o.material.transparent&&o.material.depthWrite){
+      o.material=o.material.clone()
+      o.material.depthWrite=false
+    }
     // A raised axe or a sword tip below the boots must not change the
     // body scale, stride calibration, player marker or ground contact.
     if(o.scale.y<.0001||/(sword|shield|weapon(_\d+)?|sidearm|axe)_geo/i.test(name))return
@@ -290,6 +288,7 @@ export function visitor(k,parent,data,id,baseName,seq,moving=false,player=false)
   const rate=(gaits[id]?.idle??1)*(player?1:.95+.10*((seq*.371)%1))
   const glance=seated?seatedGlance(actor,phase):null
   const shell=id==='reaver'?reaverMotion(actor):null
+  let contact
   if(seated){
     // Match the 0.6995m cushion/back and the 0.49m footboard. The seated
     // pelvis in this registered footman rig is 0.27m behind its origin.
@@ -304,7 +303,7 @@ export function visitor(k,parent,data,id,baseName,seq,moving=false,player=false)
   }else{
     pivot.position.y=body.lift*size
     const d=spec.radius*2.61*size
-    k.shade(anchor,0,.015,0,d,d*(spec.depth??(id==='Hydralisk'?1.39:.93)),.63)
+    contact=k.shade(anchor,0,.015,0,d,d*(spec.depth??(id==='Hydralisk'?1.39:.93)),.63)
   }
   let stride=phase,previousDistance=0,stepWeight=0,previousTime=0
   function pose(t,speed=0,distance=0){
@@ -356,7 +355,7 @@ export function visitor(k,parent,data,id,baseName,seq,moving=false,player=false)
   // As the ghoul drops onto its knuckles, keep the player marker near
   // its shoulders. The field variant has higher spines than the T1 rig.
   const height=spec.height*size+(spec.hover??0)
-  return {anchor,pose,mixer,height,strideLength,get markerHeight(){
+  return {anchor,pose,mixer,height,strideLength,contact,get markerHeight(){
     if(id==='ugho')return height-.47*stepWeight
     if(id==='zergling')return height+(spec.markerLift??.42)
     if(id==='reaver')return height+.34

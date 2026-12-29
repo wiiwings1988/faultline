@@ -1,4 +1,5 @@
 import {GM_TECH_ABILITIES, GM_UPGRADE_CHAINS, STARCRAFT_CHEATS, gmAllowsUpgrade} from '../../domain/shared.ts'
+import {FACTIONS} from '../../units/sc2-terran.ts'
 
 const QUICK_CHEAT_IDS = [
   'show_me_the_money',
@@ -16,7 +17,7 @@ const QUICK_CHEAT_IDS = [
 ]
 
 const RACE_TABS = [
-  ['terran', '人类 Terran'],
+  ['terran', FACTIONS.terran+' Terran'],
   ['zerg', '异虫 Zerg'],
   ['protoss', '星灵 Protoss'],
 ]

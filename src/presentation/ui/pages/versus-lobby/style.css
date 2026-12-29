@@ -33,10 +33,7 @@
   position:absolute;top:5.3%;left:5.9%;display:grid;justify-items:start;pointer-events:none;
   text-shadow:0 2px 5px #000,0 3px 19px #030609e8;transition:opacity .28s
 }
-.vs-identity small{display:flex;align-items:center;gap:.64em;color:var(--vs-accent);font-weight:650;font-size:.97em;letter-spacing:.15em}
-.vs-identity small::before{content:"";width:1.7em;height:2px;background:var(--vs-glow);box-shadow:0 0 6px var(--vs-glow)}
 .vs-identity h2{font-size:clamp(34px,min(3.05vw,5.72vh),79px);letter-spacing:.085em;color:#fff5e1;line-height:1.2;margin:.09em 0}
-.vs-identity span{font-size:1.05em;letter-spacing:.18em;color:#f7efde}
 .vs-unit-dock{position:absolute;bottom:3.35%;left:50%;transform:translateX(-50%);width:min(88%,55vh);cursor:var(--v19-cursor,default);filter:drop-shadow(0 6px 14px #000a);transition:opacity .22s}
 .vs-personal-roster{
   display:grid;grid-template-columns:1fr 1fr;gap:4px;
@@ -64,6 +61,14 @@
   color:var(--vs-accent);filter:drop-shadow(0 3px 10px #000b)
 }
 .vs-race-switch svg{width:58%;fill:none;stroke:currentColor;stroke-width:2.7;stroke-linecap:round;stroke-linejoin:round}
+.versus-hero-viewport .vs-identity::before{
+  content:"";position:absolute;inset:-42% -25% -38% -45%;z-index:-1;
+  background:radial-gradient(ellipse,#0709129c,transparent 70%)
+}
+#game-shell .vs-room.vs-classic-mode .vs-stage-note{display:none}
+@media(max-width:960px){
+  .versus-hero-viewport .vs-identity h2{font-size:clamp(24px,4.2vw,36px)}
+}
 #game-shell .vs-room .vs-race-switch button:is(:hover,:focus-visible){color:#fff5df;filter:drop-shadow(0 0 9px var(--vs-glow))}
 #game-shell .vs-room:is(.vs-fullview,.vs-deploy) .vs-race-switch{display:none}
 .vs-top-controls{display:grid;gap:clamp(5px,.7vh,10px);min-width:0}

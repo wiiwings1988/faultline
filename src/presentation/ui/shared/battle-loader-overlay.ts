@@ -1,4 +1,5 @@
-import {wc3Icons} from '../../models/wc3/assets.ts'
+import {FACTIONS} from '../../../units/sc2-terran.ts'
+import {raceCrests} from './race-crests.ts'
 import type {Sc2Race} from '../../../domain/shared.ts'
 import type {AssetLoadPolicy} from '../types.ts'
 import {v19UiArt} from './v19-art.ts'
@@ -27,13 +28,13 @@ export type BattleLoaderView = {
 }
 
 const RACE_META: Record<Sc2Race, {readonly zh: string, readonly en: string, readonly crest: string}> = {
-  wc_human: {zh:'联盟人族', en:'ALLIANCE', crest:wc3Icons.Hamg},
-  wc_orc: {zh:'兽人', en:'HORDE', crest:wc3Icons.Obla},
-  wc_undead: {zh:'亡灵', en:'UNDEAD', crest:wc3Icons.Udea},
-  wc_nightelf: {zh:'暗夜精灵', en:'NIGHT ELVES', crest:wc3Icons.Edem},
-  terran: {zh: '人类', en: 'TERRAN DOMINION', crest: v19UiArt.crestTerran},
-  zerg: {zh: '异虫', en: 'ZERG SWARM', crest: v19UiArt.crestZerg},
-  protoss: {zh: '星灵', en: 'PROTOSS KHALA', crest: v19UiArt.crestProtoss},
+  wc_human: {zh:'联盟人族', en:'ALLIANCE', crest:raceCrests.wc_human},
+  wc_orc: {zh:'兽人', en:'HORDE', crest:raceCrests.wc_orc},
+  wc_undead: {zh:'亡灵', en:'UNDEAD', crest:raceCrests.wc_undead},
+  wc_nightelf: {zh:'暗夜精灵', en:'NIGHT ELVES', crest:raceCrests.wc_nightelf},
+  terran: {zh: FACTIONS.terran, en: 'TERRAN DOMINION', crest:raceCrests.terran},
+  zerg: {zh: '异虫', en: 'ZERG SWARM', crest:raceCrests.zerg},
+  protoss: {zh: '星灵', en: 'PROTOSS KHALA', crest:raceCrests.protoss},
 }
 
 const TACTICAL_TIPS: readonly string[] = [
@@ -554,7 +555,7 @@ export class BattleLoaderOverlay {
           <div class="blo-crest-box"><img class="blo-ally-crest" src="${v19UiArt.crestTerran}" alt=""></div>
           <div class="blo-combatant-meta">
             <span class="blo-combatant-role blo-ally-role">我方指挥官 · TERRAN</span>
-            <strong class="blo-combatant-name blo-ally-name">人类</strong>
+            <strong class="blo-combatant-name blo-ally-name">${RACE_META.terran.zh}</strong>
           </div>
         </div>
         <div class="blo-vs-medallion" aria-hidden="true">VS</div>

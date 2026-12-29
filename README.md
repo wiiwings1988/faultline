@@ -234,6 +234,10 @@
 
 [四族建筑占地、碰撞和出兵](docs/gameplay/WC-SC-Building-Footprints.md)记录所有建筑形态的尺寸与贴墙判定。
 
+[团战阴影与主线程复测](docs/gameplay/WC-SC-Teamfight-Shadows.md)记录本轮实际帧耗、资源预取和未达到的性能目标。
+
+[首次阵亡与固定高画质团战](docs/gameplay/WC-SC-Teamfight-First-Loss.md)记录 32 与 56 单位的同版对照、加载代价和 60 / 90 FPS 的达成情况。
+
 [四族团战性能与等画质对照](docs/gameplay/WC-SC-Teamfight-Performance.md)记录无重负载时的帧耗、绘制优化和实机画面对照。
 
 [四族团战实机与兽族施工](docs/gameplay/WC-SC-Teamfight-Review.md)提供本机声画取样和性能记录。

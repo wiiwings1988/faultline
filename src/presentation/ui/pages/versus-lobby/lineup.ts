@@ -4,8 +4,20 @@ import type {RaceId, UISharedState} from '../../types.ts'
 import {ROSTER_TITLE} from '../../../roster.ts'
 
 export {ROSTER_TITLE}
-export const RACES = Object.keys(FACTIONS) as RaceId[]
-export const RACE_TITLE = {...FACTIONS, random: '随机'}
+// All race pickers share the same order. Keep the launch pool independent
+// so a UI reorder does not change which race a random draw resolves to.
+export const RACE_CHOICES = {
+  wc_human: FACTIONS.wc_human,
+  terran: FACTIONS.terran,
+  wc_orc: FACTIONS.wc_orc,
+  zerg: FACTIONS.zerg,
+  wc_undead: FACTIONS.wc_undead,
+  protoss: FACTIONS.protoss,
+  wc_nightelf: FACTIONS.wc_nightelf,
+} satisfies Record<RaceId,string>
+export const RACES = Object.keys(RACE_CHOICES) as RaceId[]
+export const RACE_TITLE = {...RACE_CHOICES, random: '随机'}
+const launchRaces = Object.keys(FACTIONS) as RaceId[]
 export const ROSTER_HINT = {sc2: '劫掠者 · 震撼弹', custom: '啄木鸟 · 医疗兵'}
 export const LEVELS = {simple: '简单', normal: '普通', hard: '困难', expert: '精英'}
 export const BRAINS = {full: '均衡', aggressive: '强攻', macro: '运营', tactical: '战术'}
@@ -22,14 +34,14 @@ export type Seat = {
 }
 
 export function raceLabel(race: Seat['race'], rosterMode: RosterMode, short = false): string {
-  if (race === 'random' && !short) return '随机（抽到人类时使用' + ROSTER_TITLE[rosterMode] + '）'
+  if (race === 'random' && !short) return `随机（抽到${RACE_TITLE.terran}时使用${ROSTER_TITLE[rosterMode]}）`
   if (race !== 'terran') return RACE_TITLE[race]
   if (short) return rosterMode === 'sc2' ? '经典人族' : '新人类'
   return ROSTER_TITLE[rosterMode]
 }
 
 export function raceForLaunch(seat: Seat, rules?:MatchSeatSpec['rules']): RaceId {
-  const pool = rules ? RACES : ['terran','zerg','protoss'] as const
+  const pool = rules ? launchRaces : ['terran','zerg','protoss'] as const
   return seat.race === 'random' ? pool[Math.floor(Math.random() * pool.length)] : seat.race
 }
 
@@ -89,7 +101,7 @@ export class Lineup {
   group(team: Side) { return this.records[team].slice(0, this.count) }
   get current() { return [...this.group(0), ...this.group(1)] }
   get config() {
-    return {mode:this.count, race:this.self.race, seats:this.current.filter(s => s.role !== 'empty')}
+    return {mode:this.count, seats:this.current.filter(s => s.role !== 'empty')}
   }
 
   sync(state: Readonly<UISharedState>) {

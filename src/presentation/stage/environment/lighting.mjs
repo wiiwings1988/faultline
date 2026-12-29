@@ -35,6 +35,9 @@ const tmpIndRim = new T.Color()
 export class Lighting {
   constructor(scene){
     this.scene=scene
+    this.direction=new T.Vector3()
+    this.duskGlow=0
+    this.moonlight=0
     this.baseEnvironmentIntensity=scene.environmentIntensity??1
     this.sky=new T.HemisphereLight(0xe8f2ff,0xb3a396,1.46)
     this.key=new T.DirectionalLight(0xffedd5,2.31)
@@ -64,8 +67,8 @@ export class Lighting {
     }
     if(enabled)this.key.shadow.needsUpdate=true
   }
-  update(center,settings,flash=0,bounds,overview=false,moon=0){
-    if(typeof overview==='number'){moon=overview;overview=false}
+  update(center,settings,flash=0,bounds,overview=false,cycle=0){
+    if(typeof overview==='number'||(overview&&typeof overview==='object')){cycle=overview;overview=false}
     const storm=hasRelief(settings.map)
     // Fit the shadow frustum tightly to the active camera viewport (quantized in
     // 32-unit steps) so zoomed-in and normal combat views keep crisp shadow texels
@@ -99,6 +102,7 @@ export class Lighting {
     this.sky.groundColor.setHex(whitebox?0xb3a396:(biome?.ground??0x66685c))
     this.key.color.setHex(whitebox?0xffedd5:(biome?.key??0xffe1b9))
     this.rim.color.setHex(whitebox?0xbadfff:(biome?.rim??0xbadfff))
+    this.front.color.setHex(0xe5f0ff)
     if(!whitebox&&(wRain>0||wSnow>0||wSand>0)){
       // Scale the temporary colour only. The base colours are reused by
       // every contributing weather front during a transition.
@@ -236,13 +240,68 @@ export class Lighting {
       this.key.intensity=.74+flash*4.5
       this.rim.intensity=.38
     }
-    if(moon>0){
-      this.key.color.lerp(tmpBlend.setHex(0xa8c8fc),moon*.92)
-      this.sky.color.lerp(tmpBlend.setHex(0x87a1cf),moon*.65)
-      this.key.intensity=(this.key.intensity-flash*4.5)*(1-.58*moon)+flash*4.5
-      this.sky.intensity*=1-.43*moon
-      if(receiverSky!==undefined)receiverSky*=1-.43*moon
-      this.rim.intensity*=1-.12*moon
+    const field=!whitebox&&settings.map!=='lab'
+    const orbit=field&&typeof cycle==='object'?cycle:null
+    const morning=orbit?.morning??0, dusk=orbit?.dusk??0
+    const night=orbit?.night??(typeof cycle==='number'?cycle:0)
+    const rain=blend?.rain??(settings.weather==='rain'?(settings.intensity??.75):0)
+    const visibility=Math.max(.25,1-.62*T.MathUtils.smoothstep(rain,.08,1)-.32*wSnow-.38*wSand)
+    const amber=this.duskGlow=dusk*(.40+.60*visibility)*(1-.80*night)
+    const moon=this.moonlight=night*(.74+.26*visibility)
+    const deep=night*(1-.15*(orbit?.moonArc??0)**2)
+
+    // One shadow caster. Both arcs pass behind the field, so the hand-off
+    // never crosses the zenith. At noon retain the authored biome direction.
+    const dir=this.direction.subVectors(this.key.position,this.key.target.position)
+    if(orbit){
+      const sun=orbit.sunArc??0, lunar=orbit.moonArc??0
+      const travel=sun*sun
+      const east=sun<0
+      const horizon=visibility*travel
+      dir.x+=((east?1260:-1650)*distance-dir.x)*travel
+      dir.y+=((east?760:610)*distance-dir.y)*horizon
+      dir.z+=((east?-1090:-650)*distance-dir.z)*travel
+      dir.x+=((470-880*lunar)*distance-dir.x)*night
+      dir.y+=((1410-480*lunar*lunar)*distance-dir.y)*night
+      dir.z+=(-1120*distance-dir.z)*night
+      this.key.position.copy(this.key.target.position).add(dir)
+    }
+    dir.normalize()
+    if(morning>0||dusk>0||night>0){
+      if(morning>0){
+        const m=morning*visibility
+        this.key.color.lerp(tmpBlend.setHex(0xffc994),m*.58)
+        this.sky.color.lerp(tmpBlend.setHex(0x9ec4e8),morning*.42)
+        this.sky.groundColor.lerp(tmpBlend.setHex(0x786254),m*.32)
+        this.rim.color.lerp(tmpBlend.setHex(0xd6ecff),morning*.35)
+      }
+      if(amber>0){
+        // Sky and ground return carry the sunset into the shadow side too.
+        this.key.color.lerp(tmpBlend.setHex(0xff873a),.96*amber)
+        this.sky.color.lerp(tmpBlend.setHex(0xffaf76),.81*amber)
+        this.sky.groundColor.lerp(tmpBlend.setHex(0xab603d),.80*amber)
+        this.rim.color.lerp(tmpBlend.setHex(0xffbc80),.55*amber)
+        this.front.color.lerp(tmpBlend.setHex(0xffcc9d),.44*amber)
+      }
+      if(night>0){
+        // A silver key and a legible silhouette above a much darker sky
+        // and ground. Keep some neutral frontal fill for paint and infantry.
+        this.key.color.lerp(tmpBlend.setHex(0xa7caff),night*.95)
+        this.sky.color.lerp(tmpBlend.setHex(0x607da9),night*.86)
+        this.sky.groundColor.lerp(tmpBlend.setHex(0x303b50),night*.81)
+        this.rim.color.lerp(tmpBlend.setHex(0x9ccaff),night*.72)
+        this.front.color.lerp(tmpBlend.setHex(0xc7d9f2),night*.53)
+      }
+      const fill=(1-.13*morning-.22*amber)*(1-.63*deep)
+      const key=(1-.14*morning-.13*amber)*(1-.68*night)
+      this.key.intensity=(this.key.intensity-flash*4.5)*key+flash*4.5
+      this.sky.intensity*=fill
+      if(receiverSky!==undefined)receiverSky*=fill
+      this.front.intensity*=1-.13*amber-.21*night
+      this.rim.intensity*=1-.12*night+.075*moon
+      this.exteriorShade*=(1-.25*morning-.94*amber)*(1-.65*night)
+      this.daylight*=Math.max(0,1-.16*morning-.48*amber-.91*night)
+      this.scene.environmentIntensity*=(1-.08*morning-.16*amber)*(1-.63*deep)
     }
     syncStageLights(this,receiverSky)
   }

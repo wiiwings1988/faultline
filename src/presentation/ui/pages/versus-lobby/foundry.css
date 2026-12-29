@@ -1,5 +1,4 @@
-/* Only the room changes material. Dimensions, padding and hit targets remain
-   with the view. --vs-frame and --vs-key-rim take a single length each. */
+/* Shared V19 iron palette for every faction in the versus room. */
 #game-shell .vs-room {
   --vs-ink:#f0e9d9;
   --vs-muted:#c1bfb2;
@@ -12,7 +11,6 @@
   --vs-glass:#0b190e;
   --vs-crt:#bdd9ad;
   --vs-crt-hi:#daefc1;
-  --vs-key-hue:0deg;
   --v19-gold:var(--vs-accent);
   --v19-amber:var(--vs-glow);
   --v19-steel:var(--vs-muted);
@@ -20,34 +18,6 @@
   --v19-green:var(--vs-crt);
   --v19-green-hi:var(--vs-crt-hi);
   color:var(--vs-ink);
-}
-#game-shell .vs-room[data-race="zerg"] {
-  --vs-ink:#ffebdc;
-  --vs-muted:#d4b5ae;
-  --vs-accent:#ffc493;
-  --vs-glow:#ff8742;
-  --vs-line:#cb927b50;
-  --vs-well:#160a11;
-  --vs-metal:#3c1e27;
-  --vs-bevel:#96614d;
-  --vs-glass:#251018;
-  --vs-crt:#f4b795;
-  --vs-crt-hi:#ffdbab;
-  --vs-key-hue:-17deg;
-}
-#game-shell .vs-room[data-race="protoss"] {
-  --vs-ink:#fff1d7;
-  --vs-muted:#bfd0dc;
-  --vs-accent:#f3d398;
-  --vs-glow:#6deaff;
-  --vs-line:#86bdd44f;
-  --vs-well:#080f1c;
-  --vs-metal:#1a2841;
-  --vs-bevel:#94774a;
-  --vs-glass:#081e2b;
-  --vs-crt:#a7e2f3;
-  --vs-crt-hi:#d3f8ff;
-  --vs-key-hue:154deg;
 }
 
 /* Every die uses ONE scale for all four corners. For example, the boiler's
@@ -122,17 +92,16 @@
     linear-gradient(#ae6820d6,#8d4c13bf),
     #6b451b var(--v19-gunmetal-tile) center / 164px 164px repeat;
   box-shadow:inset 0 0 8px #551b05a8,0 0 12px #ffa8353d,0 3px 8px #000d;
-  filter:hue-rotate(var(--vs-key-hue));
 }
 #game-shell .vs-room[data-vs-foundry] .v19-btn:is(.amber,.active):not(:disabled):is(:hover,:focus-visible)::before {
-  filter:hue-rotate(var(--vs-key-hue)) brightness(1.21);
+  filter:brightness(1.21);
 }
 #game-shell .vs-room[data-vs-foundry] .v19-btn:not(:disabled):active::before {
   filter:brightness(.77);
   box-shadow:inset 0 2px 9px #000e;
 }
 #game-shell .vs-room[data-vs-foundry] .v19-btn:is(.amber,.active):not(:disabled):active::before {
-  filter:hue-rotate(var(--vs-key-hue)) brightness(.84);
+  filter:brightness(.84);
 }
 #game-shell .vs-room[data-vs-foundry] .v19-btn:disabled::before {
   filter:grayscale(.65) brightness(.64);

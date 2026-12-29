@@ -30,6 +30,7 @@ export type MapSubFilter =
   | 'wc3_w3c'
   | 'wc3_official'
   | 'wc3_ffa'
+  | 'wc3_ugc'
   | 'comm_rich'
   | 'comm_island'
   | 'comm_rush'
@@ -97,6 +98,7 @@ export function getSubFiltersFor(
   }
   return [
     {id: 'all', label: '全部用户 UGC'},
+    {id: 'wc3_ugc', label: '内置对抗与 RPG'},
     {id: 'wc3_ffa', label: '社区混战与 ATR 改装'},
   ]
 }
@@ -142,6 +144,7 @@ export interface CatalogMapEntry {
   readonly layout12: string
   readonly featured: boolean
   readonly isObserver: boolean
+  readonly isScriptedUgc: boolean
   readonly searchKey: string
 }
 
@@ -194,6 +197,7 @@ const SUBTAG_LABELS: Record<string, string> = {
   wc3_w3c: 'W3C 赛事天梯',
   wc3_official: '魔兽官方对战',
   wc3_ffa: '魔兽混战 FFA',
+  wc3_ugc: '内置经典对抗',
   lt: '失落神庙 LT',
   melee: '标准对战',
   observer: '赛事观战 OB',
@@ -271,6 +275,7 @@ function buildOfficialEntries(): CatalogMapEntry[] {
       layout12: `official-${id}`,
       featured: true,
       isObserver: false,
+      isScriptedUgc: false,
       searchKey: `${preset.name} ${preset.tag} ${era} ${sizeLabel} official 官方自带`.toLowerCase(),
     }
   })
@@ -295,15 +300,20 @@ export function getCatalogMaps(): readonly CatalogMapEntry[] {
     const featured = (flags & 1) !== 0
     const isObserver = (flags & 2) !== 0
     const isWc3 = (flags & 4) !== 0 || id.startsWith('wc3_')
+    const isScriptedUgc = (flags & 8) !== 0 || subtag === 'wc3_ugc'
     const game: MapGameSource = isWc3 ? 'wc3' : 'sc1'
     const sizeLabel = `${widthTiles}×${heightTiles}`
     const subtagLabel = SUBTAG_LABELS[subtag] ?? subtag
     const catName = CATEGORY_NAMES[category]
     const obsHint = isObserver ? '（附带裁判观战位）' : ''
-    const brief = isWc3
-      ? `${catName} [${subtagLabel}] · 魔兽争霸Ⅲ ${era}地貌（${sizeLabel} 格），共 ${starts} 处起始基地点位、${minerals} 棵可采伐林木与 ${vents} 座黄金矿洞。来源：${source}。`
-      : `${catName} [${subtagLabel}]${obsHint} · ${era}地貌（${sizeLabel} 格），共 ${starts} 处起始基地点位、${minerals} 簇晶矿与 ${vents} 座高能瓦斯井。来源：${source}。`
-    const gameTokens = isWc3 ? '魔兽 wc3 warcraft w3x w3m' : '星际 sc1 starcraft scm scx'
+    const brief = isScriptedUgc
+      ? `随端内置魔兽 UGC 经典名作 [${subtagLabel}] · ${era}（${sizeLabel} 格），5v5 蜀魏三路推塔对抗（${starts} 个武将席位、${vents} 位三国名将、${minerals} 棵林木），内置完整 JASS 脚本与自定义武将/武具资产，无需导入本地地图。来源：${source}。`
+      : isWc3
+        ? `${catName} [${subtagLabel}] · 魔兽争霸Ⅲ ${era}地貌（${sizeLabel} 格），共 ${starts} 处起始基地点位、${minerals} 棵可采伐林木与 ${vents} 座黄金矿洞。来源：${source}。`
+        : `${catName} [${subtagLabel}]${obsHint} · ${era}地貌（${sizeLabel} 格），共 ${starts} 处起始基地点位、${minerals} 簇晶矿与 ${vents} 座高能瓦斯井。来源：${source}。`
+    const gameTokens = isScriptedUgc
+      ? '魔兽 wc3 warcraft w3x ugc moba 真三国无双 真三 三国 蜀魏 内置'
+      : isWc3 ? '魔兽 wc3 warcraft w3x w3m' : '星际 sc1 starcraft scm scx'
     return {
       id,
       kind: 'classic',
@@ -330,6 +340,7 @@ export function getCatalogMaps(): readonly CatalogMapEntry[] {
       layout12,
       featured,
       isObserver,
+      isScriptedUgc,
       searchKey: `${title} ${rawName} ${era} ${source} ${sizeLabel} ${catName} ${subtagLabel} ${gameTokens}`.toLowerCase(),
     }
   })
@@ -339,6 +350,10 @@ export function getCatalogMaps(): readonly CatalogMapEntry[] {
 
 export function getCatalogMapById(id: string): CatalogMapEntry | undefined {
   return getCatalogMaps().find(m => m.id === id)
+}
+
+export function getBuiltinScriptedUgcMaps(): readonly CatalogMapEntry[] {
+  return getCatalogMaps().filter(m => m.isScriptedUgc && isPackInstalled(m.packId))
 }
 
 export function getCategoryDisplayName(cat: 'official' | ClassicMapCategory): string {
@@ -415,6 +430,15 @@ export function downloadMapPack(
 }
 
 export function formatMapSummary(entry: CatalogMapEntry): string {
+  if (entry.isScriptedUgc) {
+    return [
+      `${entry.sizeLabel}`,
+      `5v5 蜀魏三路对抗`,
+      `${entry.vents} 位三国武将`,
+      `树木 ${entry.minerals}`,
+      `随端内置 UGC`,
+    ].join(' · ')
+  }
   if (entry.game === 'wc3') {
     return [
       `${entry.sizeLabel}`,

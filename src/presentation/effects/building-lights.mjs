@@ -2,10 +2,17 @@ import {Color,MathUtils} from 'three'
 import {SC2_TERRAN_STATS} from '../../units/sc2-terran.ts'
 import {BuildingLightBatch,HALO,LAMP,SHAFT,SPILL} from './building-light-batch.mjs'
 import {BuildingPower} from './building-power.mjs'
+import {elevation} from '../stage/camera.mjs'
 
 const {smoothstep}=MathUtils
 const TAU=2*Math.PI
+// Keep the halo fixed in projection as the joint rises and spins. Only
+// the glint is displaced toward the camera; the point lamp stays on the joint.
+const crownLift=8*Math.sin(elevation),crownDepth=8*Math.cos(elevation)
 const emberCore=new Color(0xffd279)
+// Match the same day/night transition as the directional rig. The lamps
+// keep their own hue; only the local energy and visible glow change.
+const nightBoost={terran:.34,protoss:.32,zerg:.26,wc_human:.38,wc_orc:.32,wc_nightelf:.42,wc_undead:.32}
 const cocoon=[
   {kind:'triangle',node:1,mesh:0,primitive:5,triangle:543,corner:1},
   {kind:'triangle',node:1,mesh:0,primitive:5,triangle:291,corner:1},
@@ -42,13 +49,29 @@ function rhythm(mode,t){
 
 export class BuildingLights extends BuildingLightBatch {
   power=new BuildingPower()
+  moon=0
+  crowns=[]
+  clearCrowns(){
+    for(const mesh of this.crowns)mesh.nexusRadiance=0
+    this.crowns.length=0
+  }
+  reset(){
+    this.clearCrowns()
+    super.reset()
+  }
+  draw(time,env,overview,moon=0){
+    this.moon=moon
+    this.clearCrowns()
+    super.draw(time,env,overview)
+  }
   constructor(scene,lights,heightAt,sites){
     super(scene,lights,heightAt)
     this.sites=Object.create(null)
     for(const [kind,layout] of Object.entries(sites)){
       const spec=SC2_TERRAN_STATS[kind]
       const tag=kind.startsWith('wc3_')?'wc3:'+kind:'sc2:'+spec.modelKey
-      this.sites[kind]={...layout,tag,race:spec.race,radius:spec.r}
+      const twilight=nightBoost[spec.race]??0
+      this.sites[kind]={...layout,tag,race:spec.race,radius:spec.r,twilight}
     }
   }
   collect(a,e){
@@ -156,7 +179,8 @@ export class BuildingLights extends BuildingLightBatch {
       a.body.root.worldToLocal(p)
       if(!(p.y>1&&Number.isFinite(p.x+p.y+p.z)))continue
       this.orient(a)
-      const t=clock+i*1.3,flux=fade*rhythm(style.mode,t)*(a.e.halted ? .16 : 1)
+      const t=clock+i*1.3
+      const flux=fade*rhythm(style.mode,t)*(a.e.halted ? .16 : 1)*(1+site.twilight*this.moon)
       this.color.setHex(style.color)
       this.emit(style.mode,flux,7*k,8*k,t,0)
       if(!lit){
@@ -164,6 +188,23 @@ export class BuildingLights extends BuildingLightBatch {
         lit=true
       }
     }
+  }
+  crown(a,f,clock,busy){
+    const mesh=a.body.nexusCrystal
+    if(!mesh)return
+    // One smooth cycle even while producing. Keep the low phase lit and
+    // avoid the short, sharp peaks used for the smaller crystal fixtures.
+    const pulse=1+.21*Math.sin(clock)
+    const flux=pulse*(busy?1.10:1)*(1+.22*this.moon)
+    mesh.nexusRadiance=flux
+    this.crowns.push(mesh)
+    const y=this.anchor.y
+    const {width:w,height:h}=f
+    this.color.setHex(f.color)
+    this.face(HALO,flux*.36,0,y+crownLift,crownDepth,w*3.2,h*1.55)
+    this.face(HALO,flux*.69,0,y+crownLift,crownDepth,w*.74,h*.83)
+    this.face(HALO,flux*.34,0,y+crownLift,crownDepth,w*2.45,h*.09)
+    this.offer(a,0,y,0,f.color,f.power*flux,f.range)
   }
   building(a,time){
     const e=a.e,site=this.sites[e.kind]
@@ -190,23 +231,35 @@ export class BuildingLights extends BuildingLightBatch {
     }
     // A compound SC upgrade animates the current hull, not a separate
     // build rig. Its active surfaces still follow the original skeleton.
-    const busy=working(e)||!!e.morphTarget
+    const warcraft=site.race.startsWith('wc_')
+    const busy=working(e)||!!e.morphTarget||(warcraft&&a.body.action==='stand work')
+    const localGain=1+site.twilight*this.moon
     const surge=site.race==='protoss'?this.power.pulse(a,time):0
     let lit=false
     for(let i=0;i<site.fixtures.length;i++){
       const f=site.fixtures[i]
       if((f.workOnly&&!busy)||(f.idleOnly&&busy)||!this.locate(a.body,f))continue
       this.orient(a,f.axis)
+      if(f.mode==='crown'){
+        this.crown(a,f,clock,busy)
+        lit=true
+        continue
+      }
       const t=clock-i*.82
-      const gain=rhythm(f.mode,t)*(busy?1.32:1)+.68*surge
+      const gain=rhythm(f.mode,t)*(busy?1.32:1)*localGain+.68*surge
       this.color.setHex(f.color)
       this.emit(f.mode,gain,f.width,f.height,t,f.axis?f.reach:0)
-      if(!lit&&f.range){
-        const power=Math.max((f.power??2.4)*gain,4.6*surge)
-        const reach=Math.max(f.range*(busy?1.13:1),surge>0?Math.max(80,site.radius*1.8):0)
-        this.offer(a,0,this.anchor.y,1.2,f.color,power,reach,busy||surge||f.range>=70?'base':'accent')
-        lit=true
-      }
+      if(lit)continue
+      // If a WC tier or pose retracts its primary fixture, use a *visible*
+      // secondary on that same rig at reduced range, never the building centre.
+      const fallback=warcraft&&!f.range&&i>0
+      if(!f.range&&!fallback)continue
+      const range=f.range??Math.min(38,site.radius*.8)
+      const power=Math.max((fallback?1.45:f.power??2.4)*gain,4.6*surge)
+      const reach=Math.max(range*(busy?1.13:1),surge>0?Math.max(80,site.radius*1.8):0)
+      const main=busy||surge||range>=70||(warcraft&&!fallback&&range>=40)
+      this.offer(a,0,this.anchor.y,1.2,f.color,power,reach,main?'base':'accent')
+      lit=true
     }
   }
 }

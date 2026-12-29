@@ -95,7 +95,7 @@
 | 规则与席位 | [开局世界](../../src/domain/world.ts)校验整局规则，按席位保存阵营与原有人类编制。联机、重开与帧同步沿用这份数据。 |
 | 地图 | [本地布局](../Training-Architecture.md#local-layout)支持 SCM、SCX、W3M、W3X 和项目 JSON。WC3 水平距离按 0.375 换算，读取标准对战图的通行、出生、地貌和预置单位。支持 W3E v11/v12、WPM v0 与 `WC3L` 按需分块包，最多八个参战位置。场景脚本、战役和 UGC 扩展另行处理。 |
 | 经济和战斗 | [生产和建造](../../src/domain/sc2-economy.ts)、[技能](../../src/domain/crosscraft/hero-combat.ts)、[战斗](../../src/domain/sc2-combat.ts)接入共同的命令与快照通道。跨族电脑按[各族开局与进攻计划](../../src/domain/crosscraft/opponent.ts)分配工人、储备英雄费用、升级基地和科技，按已知位置侦察并护送扩张。复杂地形下的扩张成功率和针对性转兵仍需完善。 |
-| 表现 | [模型和音频](../../src/presentation/models/wc3/README.md)按本地包加载，复用舞台的镜头、地表、照明、阴影和现有 HUD。四族整备沿用现有三个指挥空间。WC3 暂用英语语音和中文文本。 |
+| 表现 | [模型和音频](../../src/presentation/models/wc3/README.md)按本地包加载，复用战场的镜头、地表、照明、阴影和现有 HUD。魔兽四族在[对战整备](../../src/presentation/models/wc3/README.md#对战整备近景)各有独立绘景、灯光和展示角色。WC3 暂用英语语音和中文文本。 |
 
 ### 魔兽地图并行接入
 
@@ -104,6 +104,7 @@
 - **本地地图库与按需分块**：`tools/wc3/collect-maps.ts` 从本地重制版 `1.36.1` CASC 与 W3Champions 开源天梯库去重整理 **917** 张 `.w3m/.w3x` 地图至 [map/wc3/](../../map/wc3/README.md)（生成 `魔兽地图索引.csv` 与 `下载来源.csv`，其中 **905** 张标准对战图通过全链路布局校验、覆盖 **481** 种互异布局指纹，12 张非对战特殊图归档于 `90-暂不兼容/`）。`npm run build:maps` 将 14 张经典代表图（Echo Isles、Twisted Meadows、Terenas Stand LV、Turtle Rock v2.0、Amazonia 等）随端预置进 `pack-featured`，其余互异布局生成 `pack-wc3-official`、`pack-wc3-w3c`、`pack-wc3-ffa` 三组 `WC3L` 按需扩展包；战略地图档案库支持按「全部图源 / 星际图 / 魔兽图」筛选并按林木与金矿展示参数。
 - **导入与地形适配**：导入端从 [local-map.ts](../../src/platform/local-map.ts) 进入 [wc3-map.ts](../../src/platform/wc3-map.ts)，共用 [MPQ 数据读取](../../src/platform/mpq.ts)。兼容 W3E v11（7 字节顶点）与 Reforged 2.0 W3E v12（8 字节顶点、最多 64 种地表画笔），修正 `W3do v8.11` 空皮肤偏移与非随机单位标志位，按官方 `destructabledata.slk` 30 种真实树木编码及可选 `war3map.w3b` 派生识别林木（剔除桥梁、视线/通行阻挡器等 232 种非树木可破坏物），去重重叠出生点并平顺抬升深水桥面高程。脚本、触发器与随图媒体未载入。坐标、路径与保留项见[本地布局](../Training-Architecture.md#local-layout)。
 - **共享契约与边界**：双方共用 [LocalData](../../src/domain/field-layout.ts) 与 [CrosscraftMapSource](../../src/units/crosscraft-map-types.ts)。导入端提供原始地图的 `source: 'warcraft'`、`trees`、`goldMines`、`neutrals`、地表和出生点；兼容现有地图预览的 `minerals`、`vents` 只映射点位。对局端由 [资源和营地规划](../../src/domain/crosscraft/map-rules.ts) 与 [实例化](../../src/domain/crosscraft/map-setup.ts) 根据房主规则及参战种族决定主副资源、营地、开局矿位与星际图异星林带（`treeStyle: 'xeno'`），[舞台林木层](../../src/presentation/stage/harvest-forest.mjs)按需加载 `XT-01..XT-03` 异星植物网格并保留魔兽图传统林木外观。导入时无需额外生成缠绕矿、树木或工人。
+- **随端内置经典 UGC 地图（`pack-wc3-ugc`）**：2026-12-29 将经典 5v5 MOBA《真·三国无双 V3.9d》（`wc3_ugc_zhensan_39d`，`128×128`，蜀魏双军团电脑 + 10 武将位、1,594 棵树、43 位可选武将）随端内置进 [pack-wc3-ugc.ts](../../src/presentation/maps/packs/pack-wc3-ugc.ts)（`builtin: true`），从边疆酒馆「UGC 地图 / 创作工坊」或战略地图档案库「魔兽地图 → 用户 UGC → 内置对抗与 RPG」直接选图开局，无需加载本地 `.w3x` 文件。同步补齐经典 TFT `W3do v8.11` 无 `skinId` 树木回退解析、`Wc3UgcDriver` 首个人类席位动态双向映射（`Player(1) ↔ Team 0`）、酒馆 12 槽选将（金币/木材/人口与旁侧小精灵距离校验）、283 项魔兽标准基础物品与 `AI*` 被动属性继承、38 个缺失 JASS 原生/BJ 接口、可折叠计分板及单机确定性 3v3 武将 AI（[moba-bot.ts](../../src/domain/wc3-ugc/moba-bot.ts)）；原图与参考物编继续按 `PLACEHOLDER_WC3` 隔离。
 
 ## 7. 当前实现与验收状态
 

@@ -632,7 +632,7 @@ export class SeatEditorDialog {
       let draftRoster: RosterMode = seat.rosterMode ?? room.rosterMode
       const syncRoster = () => {
         rosterSec.hidden = !seat.rosterMode || (draftRace !== 'terran' && draftRace !== 'random')
-        rosterSec.querySelector('.mp-form-label')!.textContent = draftRace === 'random' ? '抽到人类时使用' : '我的人族编制'
+        rosterSec.querySelector('.mp-form-label')!.textContent = draftRace === 'random' ? `抽到${RACE_TITLE.terran}时使用` : '我的人族编制'
       }
       addGroup<RaceId | 'random'>('出战种族', RACE_TITLE, draftRace, k => {
         draftRace = k
@@ -688,7 +688,7 @@ export class SeatEditorDialog {
         raceRow.hidden = !isCpu
         aiRow.hidden = !isCpu
         rosterRow.hidden = !isCpu || !seat.rosterMode || (draftRace !== 'terran' && draftRace !== 'random')
-        rosterRow.querySelector('.mp-form-label')!.textContent = draftRace === 'random' ? '电脑抽到人类时使用' : '电脑人族编制'
+        rosterRow.querySelector('.mp-form-label')!.textContent = draftRace === 'random' ? `电脑抽到${RACE_TITLE.terran}时使用` : '电脑人族编制'
       }
       addGroup<'open' | 'cpu' | 'empty'>('席位类型', {open: '开放入座', cpu: '电脑 AI', empty: '关闭席位'}, draftRole, k => {
         draftRole = k

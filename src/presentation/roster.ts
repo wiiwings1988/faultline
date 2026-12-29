@@ -4,7 +4,7 @@ import type {RosterMode, Sc2Race, SkinMode} from '../domain/shared.ts'
 export const ROSTER_TITLE = {sc2: 'SC2 经典人族', custom: '原创新人类'} as const
 
 export function raceTitle(race: Sc2Race, roster?: RosterMode): string {
-  if (race === 'terran') return roster ? ROSTER_TITLE[roster] : '人类'
+  if (race === 'terran' && roster) return ROSTER_TITLE[roster]
   return FACTIONS[race]
 }
 

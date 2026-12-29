@@ -85,11 +85,13 @@ export class Skybox {
       uZoomSpan: uniform(1),
       uTime: uniform(0),
       uWeatherMix: uniform(new T.Vector3(0, 0, 0)),
+      uDayCycle: uniform(new T.Vector3(0, 0, 0)),
+      uKeyDir: uniform(new T.Vector3(-.56, .58, -.59).normalize()),
       uWhitebox: uniform(1),
       uFlash: uniform(0),
       uDrift: uniform(new T.Vector2(0, 0)),
     }
-    const {uResolution, uPan, uZoomSpan, uWeatherMix, uWhitebox, uFlash, uDrift} = this.uniforms
+    const {uResolution, uPan, uZoomSpan, uWeatherMix, uDayCycle, uKeyDir, uWhitebox, uFlash, uDrift} = this.uniforms
 
     this.geometry = new T.PlaneGeometry(2, 2)
     this.material = new MeshBasicNodeMaterial({
@@ -119,30 +121,42 @@ export class Skybox {
       const dir = normalize(fwd.add(right.mul(ndc.x.mul(aspect).mul(span))).add(up.mul(ndc.y.mul(span))))
       const skyAng = vec2(atan(dir.x, dir.z.negate()), asin(clamp(dir.y, -1.0, 1.0)))
 
-      const sunDir = normalize(vec3(-0.56, 0.58, -0.59))
-      const sunAlign = max(dot(dir, sunDir), 0.0)
+      const sunAlign = max(dot(dir, uKeyDir), 0.0)
 
       const horizonT = smoothstep(-0.60, 0.20, dir.y)
       const zenithT = smoothstep(-0.02, 0.56, dir.y)
-      const abyssCol = vec3(0.009, 0.016, 0.028)
-      const horizonCol = vec3(0.024, 0.048, 0.084)
-      const zenithCol = vec3(0.007, 0.012, 0.022)
+      const morningW = uDayCycle.x
+      const duskW = uDayCycle.y
+      const nightW = uDayCycle.z
+      const abyssCol = mix(vec3(0.013, 0.022, 0.038), vec3(0.007, 0.012, 0.024), nightW)
+      const baseHorizon = mix(
+        mix(vec3(0.036, 0.068, 0.114), vec3(0.088, 0.056, 0.044), morningW.mul(0.7)),
+        vec3(0.180, 0.078, 0.038),
+        duskW,
+      )
+      const horizonCol = mix(baseHorizon, vec3(0.010, 0.021, 0.047), nightW.mul(0.92))
+      const baseZenith = mix(vec3(0.012, 0.022, 0.040), vec3(0.038, 0.024, 0.056), duskW.mul(0.72))
+      const zenithCol = mix(baseZenith, vec3(0.005, 0.009, 0.018), nightW.mul(0.82))
       const col = mix(mix(abyssCol, horizonCol, horizonT), zenithCol, zenithT).toVar()
 
       const limbCurve = dir.y.add(0.14).add(dir.x.mul(dir.x).mul(0.10))
       const limbBand = exp(abs(limbCurve).mul(-6.5))
-      col.addAssign(vec3(0.038, 0.095, 0.165).mul(limbBand).mul(float(0.55).add(sunAlign.mul(0.45))))
-      col.addAssign(vec3(0.140, 0.082, 0.042).mul(limbBand).mul(pow(sunAlign, 2.4)).mul(0.55))
+      col.addAssign(vec3(0.038, 0.095, 0.165).mul(limbBand).mul(float(0.55).add(sunAlign.mul(0.45))).mul(float(1.0).sub(duskW.mul(0.55))))
+      // The same visible lobe changes from amber sunlight to silver moonlight.
+      const halo = mix(vec3(.140, .082, .042), vec3(.058, .108, .210), nightW)
+      col.addAssign(halo.mul(limbBand).mul(pow(sunAlign, 2.4)).mul(float(.55).add(morningW.mul(.65)).add(duskW.mul(1.85)).add(nightW.mul(.44))))
+      col.addAssign(vec3(0.280, 0.105, 0.032).mul(limbBand).mul(duskW).mul(float(1.0).sub(nightW.mul(0.70))))
 
       const drift = uDrift
       const veil = skyFbm(skyAng.mul(vec2(2.0, 2.6)).add(drift.mul(0.35)))
       const veilMask = smoothstep(0.38, 0.86, veil)
-      col.addAssign(vec3(0.016, 0.042, 0.072).mul(veilMask).mul(0.75))
+      col.addAssign(mix(vec3(0.016, 0.042, 0.072), vec3(0.072, 0.034, 0.018), duskW).mul(veilMask).mul(0.75))
 
       const stars = starField(skyAng, float(28.0), float(1.05), float(4.1))
         .add(starField(skyAng, float(58.0), float(0.80), float(21.7)).mul(0.65))
         .add(starField(skyAng, float(112.0), float(0.58), float(53.9)).mul(0.38))
-      col.addAssign(stars.mul(float(1.0).sub(veilMask.mul(0.45))).mul(float(1.0).sub(limbBand.mul(0.35))))
+      const starVis = mix(float(0.34), float(1.18), nightW).mul(float(1.0).sub(duskW.mul(0.42)))
+      col.addAssign(stars.mul(starVis).mul(float(1.0).sub(veilMask.mul(0.45))).mul(float(1.0).sub(limbBand.mul(0.35))))
 
       If(uWhitebox.lessThan(0.5), () => {
         const baseSky = col.toVar()
@@ -204,8 +218,12 @@ export class Skybox {
     const wRain = whitebox ? 0 : (blend ? blend.weights.rain : (weather === 'rain' ? 1 : 0))
     const wSnow = whitebox ? 0 : (blend ? blend.weights.snow : (weather === 'snow' ? 1 : 0))
     const wSand = whitebox ? 0 : (blend ? blend.weights.sand : (weather === 'sand' ? 1 : 0))
+    const dc = !whitebox && settings?.map !== 'lab' ? settings?.dayCycle : null
     this.uniforms.uWhitebox.value = whitebox ? 1 : 0
     this.uniforms.uWeatherMix.value.set(wRain, wSnow, wSand)
+    this.uniforms.uDayCycle.value.set(dc?.morning ?? 0, dc ? (settings.duskGlow ?? dc.dusk) : 0, dc?.night ?? 0)
+    if (dc && settings.keyDirection) this.uniforms.uKeyDir.value.copy(settings.keyDirection)
+    else this.uniforms.uKeyDir.value.set(-.56, .58, -.59).normalize()
     this.uniforms.uTime.value = time
     this.uniforms.uFlash.value = flash
 

@@ -1,5 +1,6 @@
 import {isWc3Kind,isWc3Race,WC3_ROSTERS,WC3_UNIT_SPECS} from '../../units/wc3-catalog.ts'
-import {isFactionBase,nightAt} from '../../domain/shared.ts'
+import {isFactionBase} from '../../domain/shared.ts'
+import {BattleClock, battleClockMarkup, timer, type ClockLighting} from './battle-clock.ts'
 import {raceTitle} from '../roster.ts'
 import {crosscraftHelp, factionHud, heroRail, updateGroupHealth, updateHeroRail, wcPortrait} from './warcraft.ts'
 import type {ConsoleView as HudView} from '../console.ts'
@@ -18,7 +19,7 @@ import {GHOST} from '../../units/ghost.ts'
 import {Housing} from './housing.mjs'
 import {Communications, type RadioOptions} from './communications.ts'
 import {CommandDeck, key} from './controls.ts'
-import {icon, unitName, resolveIconUrl} from './icons.ts'
+import {icon, unitName} from './icons.ts'
 import {ProductionPanel} from './production.ts'
 import {dispatchStatus} from './dispatch.ts'
 import {glyph, stamps} from './glyphs.ts'
@@ -43,6 +44,7 @@ import {
   type SlashActionPayload,
 } from './slash-menu.ts'
 import {v19UiArt} from '../ui/shared/v19-art.ts'
+import {raceCrests} from '../ui/shared/race-crests.ts'
 import {syncBattleCursorTheme} from '../ui/shared/cursors.ts'
 import {installV19Foundry} from '../ui/shared/v19-foundry.ts'
 import {
@@ -55,11 +57,6 @@ import {
 } from '../quality.ts'
 import {GraphicsGuardOverlay} from '../ui/shared/graphics-guard.ts'
 
-function timer(tick: number): string {
-  const seconds = Math.floor(tick / HZ)
-  return [Math.floor(seconds / 60), seconds % 60].map(v => String(v).padStart(2, '0')).join(':')
-}
-
 const shell = `${stamps}
 <header class="hud-top">
   <div class="hud-port">
@@ -69,7 +66,7 @@ const shell = `${stamps}
   </div>
   <aside class="hud-weather" aria-label="战场天气与移速" hidden></aside>
   <div class="hud-bank telemetry">
-    <span id="hud-clock-box" data-tip="战场时间">${glyph('clock')}<b id="hud-time"></b></span>
+    ${battleClockMarkup}
     <span id="hud-money-box" data-tip="晶矿 / 辉晶储量">${glyph('mineralCluster')}<b id="hud-money"></b></span>
     <span id="hud-gas-box" data-tip="高能瓦斯储量" hidden>${glyph('gasCells')}<b id="hud-gas">0</b></span>
     <span id="hud-pop-box" data-tip="已用人口 / 上限">${glyph('capacity')}<b id="hud-pop"></b></span>
@@ -583,7 +580,7 @@ class Dialog {
       ? '异虫'
       : enemies.some(e => isSc2ProtossKind(e.kind))
         ? '星灵'
-        : '人类'
+        : raceTitle('terran')
 
     const renderSegBar = (live: number, peak: number, cells = 16) => {
       const lit = peak > 0 ? Math.max(live > 0 ? 1 : 0, Math.min(cells, Math.round((live / peak) * cells))) : 0
@@ -652,11 +649,7 @@ class Dialog {
         </div>
       </div>`
 
-    const crownImg = isWc3Race(playerRace) ? resolveIconUrl(WC3_ROSTERS[playerRace].base,skinMode,roster) : playerRace === 'zerg'
-      ? v19UiArt.crestZerg
-      : playerRace === 'protoss'
-        ? v19UiArt.crestProtoss
-        : (win ? v19UiArt.victoryCrest : v19UiArt.crestTerran)
+    const crownImg = playerRace === 'terran' && win ? v19UiArt.victoryCrest : raceCrests[playerRace]
 
     const primaryScoreBtn = isMulti
       ? key('lobby', '返回联机房间', '返回对战大厅房间准备再战', '返回房间', 'v19-btn amber score-primary')
@@ -701,6 +694,7 @@ export class Hud {
   private inspector: Inspector
   private radar: Radar
   private ambush: AmbushEdges
+  private readonly battleClock: BattleClock
   private weather: WeatherReadout
   private tutorial: TutorialPanel
   readonly campaignHud: CampaignHud
@@ -752,6 +746,7 @@ export class Hud {
     tutorialOptions?: TutorialOptions,
     radio?: RadioOptions,
     projectWorld?: (x: number, y: number, h?: number) => {x: number, y: number, visible?: boolean} | null,
+    clockLighting?: ClockLighting,
   ) {
     installV19Foundry()
     this.root = host
@@ -786,6 +781,7 @@ export class Hud {
     window.addEventListener('keydown', this.onGuardKeyDown, {capture: true})
     this.leftRail = host.querySelector('.hud-left-rail')!
     this.ambush = new AmbushEdges(host)
+    this.battleClock = new BattleClock(host.querySelector<HTMLElement>('#hud-clock-box')!, clockLighting)
     this.weather = new WeatherReadout(host.querySelector('.hud-weather')!)
     this.tutorial = new TutorialPanel(host, tutorialOptions)
     this.campaignHud = new CampaignHud(host, () => use('skip-cinematic'), radio?.loader, id => use(id), projectWorld)
@@ -1202,7 +1198,7 @@ export class Hud {
   private header(v: HudView, race: Sc2Race): void {
     const f = v.frame
     const ended = f.winner !== null
-    const clock = timer(f.tick)
+    this.battleClock.render(f)
     const money = Math.floor(f.money)
     const gas = f.gas !== undefined ? Math.floor(f.gas) : undefined
     const ignoreSupply = Boolean(f.cheats?.ignoreSupply)
@@ -1210,8 +1206,7 @@ export class Hud {
     const hideSup = Boolean(f.campaign?.hideSupply)
     const frozen = v.modal === 'freeze'
     const wc = f.rules === 'warcraft'
-    const night = wc && (nightAt(f.tick) || (f.moonUntil ?? 0) > f.tick)
-    const head = [race, f.rules, night, f.goldIncomeTenths, money, gas, f.pop, f.cap, ignoreSupply, hideRes, hideSup, clock, v.playing, ended, frozen].join()
+    const head = [race, f.rules, f.goldIncomeTenths, money, gas, f.pop, f.cap, ignoreSupply, hideRes, hideSup, v.playing, ended, frozen].join()
     if (head === this.head) return
     this.head = head
     const text = (selector: string, value: string | number) => {
@@ -1219,21 +1214,16 @@ export class Hud {
       if (el.textContent !== String(value)) el.textContent = String(value)
     }
     const rules = wc ? 'warcraft' : 'starcraft'
-    const clockBox = this.root.querySelector<HTMLElement>('#hud-clock-box')!
     const moneyBox = this.root.querySelector<HTMLElement>('#hud-money-box')!
     const gasBox = this.root.querySelector<HTMLElement>('#hud-gas-box')!
     const popBox = this.root.querySelector<HTMLElement>('#hud-pop-box')!
     const upkeep = this.root.querySelector<HTMLElement>('#hud-upkeep')!
-    const period = wc ? (night ? '夜' : '昼') : ''
-    if (this.root.dataset.rules !== rules || clockBox.dataset.period !== period) {
+    if (this.root.dataset.rules !== rules) {
       this.root.dataset.rules = rules
-      clockBox.dataset.period = period
-      clockBox.querySelector('.stamp')!.outerHTML = glyph(wc ? (night ? 'moonlight' : 'daylight') : 'clock')
       moneyBox.querySelector('.stamp')!.outerHTML = glyph(wc ? 'goldCoins' : 'mineralCluster')
       gasBox.querySelector('.stamp')!.outerHTML = glyph(wc ? 'lumber' : 'gasCells')
       popBox.querySelector('.stamp')!.outerHTML = glyph(wc ? 'food' : 'capacity')
     }
-    text('#hud-time', wc ? period + ' ' + clock : clock)
     text('#hud-money',money)
     if (gas !== undefined) text('#hud-gas',gas)
     text('#hud-pop', f.pop + '/' + f.cap)
@@ -1690,7 +1680,7 @@ export class Hud {
     this.chatFeed.render(v, !this.cheatForm.hidden)
     this.campaignHud.render(v.frame.campaign, v.muted, v.voiceLang)
     const aim = v.actions.find(a => a.id === v.mode)
-    const heroAim = v.mode.startsWith('ability:hero:')
+    const heroAim = (v.mode.startsWith('ability:hero:') || v.mode.startsWith('ability:ugc:cast:'))
       ? v.selection.find(e => !v.activeSubgroup || e.kind === v.activeSubgroup)?.heroView?.actions.find(a=>'ability:'+a.id===v.mode)
       : undefined
     const label = heroAim?.name ?? (aim ? aim.label : v.mode.startsWith('build:') ? D[v.mode.slice(6) as Kind]?.name : '')

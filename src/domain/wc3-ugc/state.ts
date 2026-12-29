@@ -5,6 +5,7 @@ import type {Actor} from '../actor.ts'
 import {
   D,
   HZ,
+  NEUTRAL_TEAM,
   type CampaignCameraDirective,
   type CampaignObjectiveView,
   type CampaignPingView,
@@ -22,18 +23,18 @@ import type {JassEventContext, JassVm} from './jass-vm.ts'
 
 const WORLD_SCALE = 3 / 8
 
-/** Bijective 16-slot mapping: WC3 Player(0..15) <-> Faultline Team(0..15). */
-const WC3_TO_TEAM = [0, 3, 4, 5, 6, 7, 8, 10, 11, 1, 12, 13, 9, 14, 15, 2] as const
-const TEAM_TO_WC3 = [0, 9, 15, 1, 2, 3, 4, 5, 6, 12, 7, 8, 10, 11, 13, 14] as const
+/** Default bijective 16-slot mapping: WC3 Player(0..15) <-> Faultline Team(0..15). */
+const BASE_WC3_TO_TEAM = [0, 3, 4, 5, 6, 7, 8, 10, 11, 1, 12, 13, 9, 14, 15, 2] as const
+const BASE_TEAM_TO_WC3 = [0, 9, 15, 1, 2, 3, 4, 5, 6, 12, 7, 8, 10, 11, 13, 14] as const
 
 export function wc3PlayerToTeam(wcPlayer: number): number {
-  if (wcPlayer < 0 || wcPlayer >= WC3_TO_TEAM.length) return 2
-  return WC3_TO_TEAM[wcPlayer]
+  if (wcPlayer < 0 || wcPlayer >= BASE_WC3_TO_TEAM.length) return 2
+  return BASE_WC3_TO_TEAM[wcPlayer]
 }
 
 export function teamToWc3Player(team: number): number {
-  if (team < 0 || team >= TEAM_TO_WC3.length) return WC3_PLAYER_NEUTRAL_PASSIVE
-  return TEAM_TO_WC3[team]
+  if (team < 0 || team >= BASE_TEAM_TO_WC3.length) return WC3_PLAYER_NEUTRAL_PASSIVE
+  return BASE_TEAM_TO_WC3[team]
 }
 
 export type UgcRect = {
@@ -142,6 +143,7 @@ export type UgcUnitExtra = {
   readonly items: (number | null)[]
   readonly sellItems: string[]
   readonly sellUnits: string[]
+  readonly addedUnitTypes: Set<number>
 }
 
 export type UgcTriggerBinding =
@@ -151,6 +153,7 @@ export type UgcTriggerBinding =
   | {kind: 'timer_single', dueTick: number, fired?: boolean}
   | {kind: 'timer_expire', timerId: number}
   | {kind: 'enter_region', regionId: number}
+  | {kind: 'leave_region', regionId: number}
   | {kind: 'unit_in_range', centerActorId: number, radiusWorld: number, insideActors: Set<number>}
   | {kind: 'chat', wcPlayer: number, match: string, exact: boolean}
   | {kind: 'dialog', dialogId: number}
@@ -170,6 +173,10 @@ export type UgcTrigger = {
 export class Wc3UgcRuntimeState {
   world!: World
   readonly vm: JassVm
+  /** Primary WC3 player index bound to local human Team 0 (0 in 守卫剑阁, 1 in 真三国无双 / DotA). */
+  readonly humanWcPlayer: number
+  private readonly wc3ToTeamArr: readonly number[]
+  private readonly teamToWc3Arr: readonly number[]
   private nextHandle = 1000
   private rngState = 0x5eed1234
   private eventDepth = 0
@@ -206,6 +213,8 @@ export class Wc3UgcRuntimeState {
   readonly playerHandicapXp = new Map<number, number>()
   readonly playerHandicapHp = new Map<number, number>()
   readonly playerStarts = new Map<number, {wx: number, wy: number}>()
+  readonly playerTechMax = new Map<string, number>()
+  readonly playerSelections = new Map<number, Set<number>>()
   readonly randomDist: {id: number, weight: number}[] = []
 
   readonly pings: (CampaignPingView & {untilTick: number})[] = []
@@ -219,11 +228,24 @@ export class Wc3UgcRuntimeState {
 
   constructor(readonly payload: Wc3UgcPayload, vm: JassVm) {
     this.vm = vm
+    const firstUserSlot = payload.players.find(s => s.id >= 0 && s.id < 12 && s.controller === 1)
+    this.humanWcPlayer = firstUserSlot ? firstUserSlot.id : 0
+    const w2t = [...BASE_WC3_TO_TEAM]
+    if (this.humanWcPlayer !== 0) {
+      const tAtHuman = w2t[this.humanWcPlayer]
+      w2t[this.humanWcPlayer] = w2t[0]
+      w2t[0] = tAtHuman
+    }
+    const t2w = new Array<number>(16).fill(WC3_PLAYER_NEUTRAL_PASSIVE)
+    for (let p = 0; p < 16; p++) t2w[w2t[p]] = p
+    this.wc3ToTeamArr = w2t
+    this.teamToWc3Arr = t2w
+
     for (let p = 0; p < 16; p++) {
       this.playerNames.set(p, p === 12 ? '中立敌对' : p === 15 ? '中立被动' : `玩家 ${p + 1}`)
-      this.playerControllers.set(p, p === 0 ? 0 : 1) // 0=USER, 1=COMPUTER in common.j
-      this.playerSlotStates.set(p, p === 0 ? 1 : 0) // 1=PLAYING, 0=EMPTY
-      this.playerForces.set(p, p < 9 ? 0 : 1)
+      this.playerControllers.set(p, p === this.humanWcPlayer ? 0 : 1) // 0=USER, 1=COMPUTER in common.j
+      this.playerSlotStates.set(p, p === this.humanWcPlayer ? 1 : 0) // 1=PLAYING, 0=EMPTY
+      this.playerForces.set(p, p < 6 ? 0 : 1)
       this.playerFoodCaps.set(p, 0)
       this.playerHandicapXp.set(p, 100)
       this.playerHandicapHp.set(p, 1)
@@ -233,14 +255,102 @@ export class Wc3UgcRuntimeState {
       // w3i controller: 1=User, 2=Computer -> common.j: 0=USER, 1=COMPUTER
       const ctrl = slot.controller === 1 ? 0 : slot.controller === 2 ? 1 : 3
       this.playerControllers.set(slot.id, ctrl)
-      // Single-player host puts Player(0) and all Computer slots in PLAYING state; other human slots start EMPTY so RPG wave scalers count 1 human player accurately!
-      this.playerSlotStates.set(slot.id, slot.id === 0 || ctrl === 1 ? 1 : 0)
+      // Single-player host puts primary human slot and all Computer slots in PLAYING state
+      this.playerSlotStates.set(slot.id, slot.id === this.humanWcPlayer || ctrl === 1 ? 1 : 0)
       this.playerForces.set(slot.id, slot.force)
       this.playerStarts.set(slot.id, {
         wx: this.toWc3X(slot.startX),
         wy: this.toWc3Y(slot.startY),
       })
     }
+  }
+
+  wc3ToTeam(wcPlayer: number): number {
+    if (wcPlayer < 0 || wcPlayer >= this.wc3ToTeamArr.length) return NEUTRAL_TEAM
+    return this.wc3ToTeamArr[wcPlayer]
+  }
+
+  teamToWc3(team: number): number {
+    if (team < 0 || team >= this.teamToWc3Arr.length) return WC3_PLAYER_NEUTRAL_PASSIVE
+    return this.teamToWc3Arr[team]
+  }
+
+  setPlayerTechMax(wcPlayer: number, rawcode: string, max: number): void {
+    this.playerTechMax.set(`${wcPlayer}:${rawcode}`, max)
+  }
+
+  getPlayerTechMax(wcPlayer: number, rawcode: string): number {
+    return this.playerTechMax.get(`${wcPlayer}:${rawcode}`) ?? -1
+  }
+
+  getPlayerFoodUsed(wcPlayer: number): number {
+    const team = this.wc3ToTeam(wcPlayer)
+    let used = 0
+    for (const u of this.world.actorsForTeam(team)) {
+      if (u.hp <= 0 || u.hidden || u.resource) continue
+      const uSpec = u.ugcRawcode ? this.payload.units[u.ugcRawcode] : undefined
+      used += uSpec?.foodCost ?? (u.hero ? 5 : 0)
+    }
+    return used
+  }
+
+  hasShopPatronNearby(team: number, shop: Actor): boolean {
+    if (shop.team === team) return true
+    const ext = this.unitExtras.get(shop.id)
+    const isHeroTavern = Boolean(ext?.sellUnits.some(c => this.payload.units[c]?.isHero))
+    const maxDist = isHeroTavern ? 210 : 380
+    for (const u of this.world.actorsForTeam(team)) {
+      if (u.hp <= 0 || u.hidden || u.resource || D[u.kind].building) continue
+      if (detHypot(u.x - shop.x, u.y - shop.y) <= maxDist) return true
+    }
+    return false
+  }
+
+  buyUnitFromShop(team: number, shop: Actor, unitCode: string): Actor | null {
+    if (!shop || shop.hp <= 0) return null
+    const wcPlayer = this.teamToWc3(team)
+    if (this.getPlayerTechMax(wcPlayer, unitCode) === 0) {
+      if (team === 0) this.world.setNote(0, '该武将或兵种已被征召')
+      return null
+    }
+    if (!this.hasShopPatronNearby(team, shop)) {
+      if (team === 0) this.world.setNote(0, '请选己方阵营酒馆（需有选将小精灵或武将在旁）')
+      return null
+    }
+    const uSpec = this.payload.units[unitCode]
+    const gold = uSpec?.goldCost ?? 0
+    const wood = uSpec?.lumberCost ?? 0
+    const food = uSpec?.foodCost ?? (uSpec?.isHero ? 5 : 0)
+    if ((this.world.money[team] ?? 0) < gold || (this.world.gas[team] ?? 0) < wood) {
+      if (team === 0) this.world.setNote(0, '黄金或木材不足，无法征召该单位')
+      return null
+    }
+    const foodCap = this.playerFoodCaps.get(wcPlayer) ?? 100
+    if (food > 0 && foodCap > 0 && this.getPlayerFoodUsed(wcPlayer) + food > foodCap) {
+      if (team === 0) this.world.setNote(0, '统御上限已满，每名玩家限选一位主将')
+      return null
+    }
+    if (food > 0 && foodCap === 0 && uSpec?.isHero) {
+      if (team === 0) this.world.setNote(0, '已选定出战主将，不可重复选将')
+      return null
+    }
+    this.world.money[team] = Math.max(0, (this.world.money[team] ?? 0) - gold)
+    this.world.gas[team] = Math.max(0, (this.world.gas[team] ?? 0) - wood)
+    const spawned = this.spawnUnit(wcPlayer, unitCode, this.toWc3X(shop.x), this.toWc3Y(shop.y) - 96, 270)
+    this.fireUnitEvent(shop, JASS_EVENT.PLAYER_UNIT_SELL, JASS_EVENT.UNIT_SELL, {
+      triggerUnitId: shop.id,
+      sellingUnitId: shop.id,
+      soldUnitId: spawned.id,
+      triggerPlayerId: wcPlayer,
+    })
+    if (team === 0) {
+      const hero = (spawned.hp > 0 && !spawned.hidden && spawned.hero ? spawned : undefined) ??
+        this.world.actorsForTeam(0).find(a => a.hp > 0 && !a.hidden && a.hero)
+      if (hero) {
+        this.panPlayerCamera(this.humanWcPlayer, this.toWc3X(hero.x), this.toWc3Y(hero.y), 0)
+      }
+    }
+    return spawned
   }
 
   allocId(): number { return ++this.nextHandle }
@@ -257,7 +367,7 @@ export class Wc3UgcRuntimeState {
     this.playerHandicapHp.set(wcPlayer, next)
     if (Math.abs(next - prev) < 0.001) return
     const ratio = next / prev
-    const team = wc3PlayerToTeam(wcPlayer)
+    const team = this.wc3ToTeam(wcPlayer)
     for (const u of this.world.actorsForTeam(team)) {
       if (u.hp <= 0 || u.resource) continue
       u.maxHp = Math.max(1, Math.round(u.maxHp * ratio))
@@ -336,10 +446,10 @@ export class Wc3UgcRuntimeState {
 
   syncAlliancesToWorld(): void {
     for (let a = 0; a < 16; a++) {
-      const ta = wc3PlayerToTeam(a)
+      const ta = this.wc3ToTeam(a)
       for (let b = 0; b < 16; b++) {
         if (a === b) continue
-        const tb = wc3PlayerToTeam(b)
+        const tb = this.wc3ToTeam(b)
         if (a === WC3_PLAYER_NEUTRAL_PASSIVE || b === WC3_PLAYER_NEUTRAL_PASSIVE) continue
         if (a === WC3_PLAYER_NEUTRAL_AGGRESSIVE || b === WC3_PLAYER_NEUTRAL_AGGRESSIVE) {
           this.world.setDiplomacy(ta, tb, 'enemy', false)
@@ -356,6 +466,17 @@ export class Wc3UgcRuntimeState {
     if (isWc3Kind(direct)) return direct
     const spec = this.payload.units[rawcode]
     if (spec) {
+      const isLocust = Boolean(spec.locust || spec.abilities?.includes('Aloc'))
+      // Stationary non-locust invulnerable selector circles (e.g. CircleOfPower cloned from 'hpea') must not expose melee Peasant worker commands
+      if (
+        !isLocust &&
+        !spec.isHero &&
+        !spec.isBuilding &&
+        spec.speed === 0 &&
+        (spec.invulnerable || spec.abilities?.includes('Avul'))
+      ) {
+        return 'wc3_oeye'
+      }
       const base = 'wc3_' + spec.baseRawcode
       if (isWc3Kind(base)) return base
     }
@@ -368,8 +489,17 @@ export class Wc3UgcRuntimeState {
     const baseKind = this.resolveBaseWc3Kind(rawcode)
     const baseSpec = WC3_UNIT_SPECS[baseKind]
     const custom = this.payload.units[rawcode]
-    const team = wc3PlayerToTeam(wcPlayer)
-    const pos = this.findClearSpawn({x: this.toWorldX(wx), y: this.toWorldY(wy)}, D[baseKind].r, custom?.isBuilding ?? baseSpec.building)
+    const team = this.wc3ToTeam(wcPlayer)
+    const isDummyLocust = Boolean(
+      custom?.locust ||
+      custom?.abilities?.includes('Aloc') ||
+      custom?.modelPath === '.mdl' ||
+      custom?.modelPath === 'none.mdl',
+    )
+    const rawPos = {x: this.toWorldX(wx), y: this.toWorldY(wy)}
+    const pos = isDummyLocust
+      ? rawPos
+      : this.findClearSpawn(rawPos, D[baseKind].r, custom?.isBuilding ?? baseSpec.building)
     const actor = this.world.add(baseKind, team, pos)
     const rad = this.toWorldAngle(facingDeg)
     actor.angle = rad
@@ -421,7 +551,13 @@ export class Wc3UgcRuntimeState {
       actor.speedBonus = Math.max(0.25, Math.min(3.0, (custom.speed * WORLD_SCALE) / baseSpec.speed))
     }
     if (custom?.invulnerable) actor.invulnerable = true
-    if (custom?.locust) {
+    if (
+      custom?.locust ||
+      custom?.abilities?.includes('Aloc') ||
+      custom?.modelPath === '.mdl' ||
+      custom?.modelPath === 'none.mdl'
+    ) {
+      actor.hidden = true
       actor.unselectable = true
       actor.invulnerable = true
     }
@@ -456,19 +592,20 @@ export class Wc3UgcRuntimeState {
       items: [null, null, null, null, null, null],
       sellItems: [...(custom?.sellItems ?? [])],
       sellUnits: [...(custom?.sellUnits ?? [])],
+      addedUnitTypes: new Set(),
     }
     for (const ab of custom?.abilities ?? []) extra.abilities.set(ab, 1)
     this.actorRegistry.set(actor.id, actor)
     this.unitExtras.set(actor.id, extra)
     this.recomputeUnitCombatDeltas(actor, extra)
 
-    // Auto-detect primary defending objective (e.g. Kongming 诸葛亮 on allied computer slot) for HUD BossBar
+    // Auto-detect primary defending objective (e.g. Kongming 诸葛亮 or 蜀国本阵 on allied computer slot) for HUD BossBar
     if (
       this.bossActorId === undefined &&
-      wcPlayer !== 0 &&
+      wcPlayer !== this.humanWcPlayer &&
       wcPlayer !== WC3_PLAYER_NEUTRAL_PASSIVE &&
-      this.playerForces.get(wcPlayer) === this.playerForces.get(0) &&
-      (actor.maxHp >= 4000 || /孔明|诸葛亮|基地|剑阁/.test(actor.customName ?? ''))
+      this.playerForces.get(wcPlayer) === this.playerForces.get(this.humanWcPlayer) &&
+      (actor.maxHp >= 4000 || /孔明|诸葛亮|基地|剑阁|本阵|主城/.test(actor.customName ?? ''))
     ) {
       this.bossActorId = actor.id
     }
@@ -666,7 +803,7 @@ export class Wc3UgcRuntimeState {
   notifyUnitKilled(actor: Actor, killer?: Actor, fallbackKillerTeam?: number): void {
     if (this.removedActorIds.has(actor.id)) return
     const killerTeam = killer?.team ?? actor.lastHitTeam ?? fallbackKillerTeam ?? (actor.team === 1 ? 0 : 1)
-    if (!this.bountyAwardedIds.has(actor.id) && !actor.resource && this.world.isEnemy(0, actor.team)) {
+    if (!this.bountyAwardedIds.has(actor.id) && !actor.resource && killerTeam >= 0 && killerTeam !== NEUTRAL_TEAM && this.world.isEnemy(killerTeam, actor.team)) {
       this.bountyAwardedIds.add(actor.id)
       const ext = this.unitExtras.get(actor.id)
       const uSpec = ext ? this.payload.units[ext.rawcode] : undefined
@@ -680,10 +817,15 @@ export class Wc3UgcRuntimeState {
       }
       const woodBounty = Math.max(0, uSpec?.lumberBounty ?? 0)
       const xp = Math.max(35, lv * 48)
-      if (killerTeam === 0 || this.world.isAlly(0, killerTeam)) {
-        const share = killerTeam === 0 || bounty >= 400 ? bounty : Math.max(1, Math.round(bounty * 0.75))
-        this.world.money[0] = (this.world.money[0] ?? 0) + share
-        if (woodBounty > 0) this.world.gas[0] = (this.world.gas[0] ?? 0) + woodBounty
+      this.world.money[killerTeam] = (this.world.money[killerTeam] ?? 0) + bounty
+      if (woodBounty > 0) this.world.gas[killerTeam] = (this.world.gas[killerTeam] ?? 0) + woodBounty
+      if (killerTeam !== 0 && this.world.isAlly(0, killerTeam)) {
+        const heroNearby = this.world.actorsForTeam(0).some(h => h.hp > 0 && h.hero && detHypot(h.x - actor.x, h.y - actor.y) <= 950)
+        if (heroNearby || bounty >= 250) {
+          const share = bounty >= 400 ? bounty : Math.max(1, Math.round(bounty * 0.55))
+          this.world.money[0] = (this.world.money[0] ?? 0) + share
+          if (woodBounty > 0) this.world.gas[0] = (this.world.gas[0] ?? 0) + woodBounty
+        }
       }
       for (const h of this.world.actors) {
         if (h.hp > 0 && h.hero && this.world.isAlly(h.team, killerTeam) && detHypot(h.x - actor.x, h.y - actor.y) <= 850) {
@@ -838,7 +980,7 @@ export class Wc3UgcRuntimeState {
 
   fireUnitEvent(actor: Actor, playerEventId: number, unitEventId: number, ctx: JassEventContext): void {
     if (this.eventDepth > 8) return
-    const wcPlayer = teamToWc3Player(actor.team)
+    const wcPlayer = this.teamToWc3(actor.team)
     const fullCtx: JassEventContext = {
       triggerPlayerId: wcPlayer,
       triggerUnitId: actor.id,
@@ -869,10 +1011,11 @@ export class Wc3UgcRuntimeState {
       (actor.team === 2 || this.world.isAlly(viewerTeam, actor.team))
 
     if (!isOwn && !isFriendlyShop) {
+      const viewerWc = this.teamToWc3(viewerTeam)
       if (actor.team === 2 && actor.hero) {
-        const canSelectHero = (this.playerFoodCaps.get(0) ?? 0) < 5 &&
+        const canSelectHero = (this.playerFoodCaps.get(viewerWc) ?? 0) < 5 &&
           [...this.triggers.values()].some(t => t.enabled && !t.destroyed &&
-            t.bindings.some(b => b.kind === 'player_unit' && b.eventId === JASS_EVENT.PLAYER_UNIT_SELECTED && b.wcPlayer === 0))
+            t.bindings.some(b => b.kind === 'player_unit' && b.eventId === JASS_EVENT.PLAYER_UNIT_SELECTED && b.wcPlayer === viewerWc))
         if (canSelectHero) {
           const heroLabel = actor.customName || D[actor.kind].name
           return {
@@ -894,7 +1037,42 @@ export class Wc3UgcRuntimeState {
 
     const actions: HeroAction[] = []
     if (isFriendlyShop) {
-      for (const itemCode of ext.sellItems.slice(0, 12)) {
+      const viewerWc = this.teamToWc3(viewerTeam)
+      const patronNear = this.hasShopPatronNearby(viewerTeam, actor)
+      const foodCap = this.playerFoodCaps.get(viewerWc) ?? 100
+      const foodUsed = this.getPlayerFoodUsed(viewerWc)
+      for (const unitCode of ext.sellUnits.slice(0, 12)) {
+        const uSpec = this.payload.units[unitCode]
+        const gold = uSpec?.goldCost ?? 0
+        const wood = uSpec?.lumberCost ?? 0
+        const food = uSpec?.foodCost ?? (uSpec?.isHero ? 5 : 0)
+        const taken = this.getPlayerTechMax(viewerWc, unitCode) === 0 ||
+          (Boolean(uSpec?.isHero) && this.world.actors.some(a => a.hp > 0 && a.ugcRawcode === unitCode))
+        const disabled = !patronNear
+          ? '需己方小精灵或武将在旁'
+          : taken
+            ? '已被征召'
+            : (food > 0 && foodCap === 0 && uSpec?.isHero)
+              ? '已选定主将'
+              : (food > 0 && foodCap > 0 && foodUsed + food > foodCap)
+                ? '统御人口已满'
+                : (this.world.money[viewerTeam] < gold ? '黄金不足' : (this.world.gas[viewerTeam] < wood ? '木材不足' : undefined))
+        const costParts: string[] = []
+        if (gold > 0) costParts.push(`${gold} 黄金`)
+        if (wood > 0) costParts.push(`${wood} 木材`)
+        actions.push({
+          id: `ugc:buyunit:${actor.id}:${unitCode}`,
+          name: uSpec?.name || unitCode,
+          description: `${costParts.length ? costParts.join(' · ') + ' — ' : ''}征召「${uSpec?.name || unitCode}」出战`,
+          icon: uSpec?.iconPath ? `${uSpec.iconPath}|${uSpec.baseRawcode || unitCode}` : (uSpec?.baseRawcode || unitCode),
+          targeting: 'instant',
+          cost: gold,
+          cd: 0,
+          disabled,
+        })
+      }
+      const remSlots = Math.max(0, 12 - actions.length)
+      for (const itemCode of ext.sellItems.slice(0, remSlots)) {
         const iSpec = this.payload.items[itemCode]
         const baseItem = Object.hasOwn(WC3_ITEMS, itemCode) ? WC3_ITEMS[itemCode] : undefined
         const gold = iSpec?.goldCost ?? baseItem?.cost ?? 100
@@ -902,43 +1080,135 @@ export class Wc3UgcRuntimeState {
         actions.push({
           id: `ugc:buyitem:${actor.id}:${itemCode}`,
           name: iSpec?.name || baseItem?.name || itemCode,
-          description: `${gold} 黄金${wood ? ` · ${wood} 木材` : ''} — ${iSpec?.description || baseItem?.name || '购买该装备至附近英雄背包'}`,
-          icon: iSpec?.iconPath || itemCode,
+          description: `${gold} 黄金${wood ? ` · ${wood} 木材` : ''} — ${iSpec?.description || baseItem?.name || '购买该装备至英雄背包'}`,
+          icon: iSpec?.iconPath ? `${iSpec.iconPath}|${iSpec.baseRawcode || itemCode}` : (iSpec?.baseRawcode || itemCode),
           targeting: 'instant',
           cost: gold,
           cd: 0,
-          disabled: this.world.money[viewerTeam] < gold ? '黄金不足' : (this.world.gas[viewerTeam] < wood ? '木材不足' : undefined),
-        })
-      }
-      for (const unitCode of ext.sellUnits.slice(0, 8)) {
-        const uSpec = this.payload.units[unitCode]
-        actions.push({
-          id: `ugc:buyunit:${actor.id}:${unitCode}`,
-          name: uSpec?.name || unitCode,
-          description: '征召该单位加入麾下',
-          icon: uSpec?.iconPath || unitCode,
-          targeting: 'instant',
-          cost: 0,
-          cd: 0,
+          disabled: !patronNear
+            ? '需己方小精灵或武将在旁'
+            : this.world.money[viewerTeam] < gold
+              ? '黄金不足'
+              : (this.world.gas[viewerTeam] < wood ? '木材不足' : undefined),
         })
       }
       return {actions}
     }
 
     // Own hero / unit custom skills + learn menu
+    // Native WC3 ordering: active learned Q/W/E/R skills ALWAYS stay first so leveling up mid-fight never hijacks Q/W/E/R!
+    const lockedInnateActions: HeroAction[] = []
+    const orderedAbilities: [string, number][] = []
+    const seenCast = new Set<string>()
+    for (const hs of ext.heroSkills) {
+      const r = ext.abilities.get(hs) ?? 0
+      if (r > 0) {
+        orderedAbilities.push([hs, r])
+        seenCast.add(hs)
+      }
+    }
+    for (const [abCode, rank] of ext.abilities) {
+      if (!seenCast.has(abCode)) orderedAbilities.push([abCode, rank])
+    }
+
+    for (const [baseSkillCode, rank] of orderedAbilities) {
+      if (rank <= 0 || baseSkillCode === 'Avul' || baseSkillCode === 'Aloc' || baseSkillCode === 'AInv') continue
+      const abCode = this.resolveMorphedAbility(ext, baseSkillCode)
+      const aSpec = this.payload.abilities[abCode]
+      const baseCode = aSpec?.baseRawcode ?? abCode
+      const baseAb = Object.hasOwn(WC3_ABILITIES, baseCode) ? WC3_ABILITIES[baseCode] : undefined
+      if (isPassiveWc3AbilityBase(baseCode, aSpec)) continue
+
+      // Spell Book (`Aspb`, e.g. 诸葛亮-天变 A088): expand sub-spells once reqLevel is met; keep locked preview after learn buttons!
+      if (baseCode === 'Aspb') {
+        const reqLv = aSpec?.reqLevel ?? 1
+        const bookCdKey = 'ugc:cast:' + abCode
+        const bookCdLeft = Math.ceil((actor.abilityCds.get(bookCdKey) ?? 0) / HZ)
+        const subCodes = aSpec?.spellList?.length
+          ? aSpec.spellList
+          : (abCode === 'A088' ? ['A089', 'A08B', 'A082'] : [])
+        if (ext.level < reqLv || !subCodes.length) {
+          lockedInnateActions.push({
+            id: bookCdKey,
+            name: aSpec?.name || '法术书',
+            description: aSpec?.uberTip || aSpec?.tip || '开启法术书子技能',
+            icon: aSpec?.iconPath ? `${aSpec.iconPath}|${baseCode}` : baseCode,
+            targeting: 'instant',
+            aim: 'self',
+            cost: 0,
+            cd: bookCdLeft,
+            level: rank,
+            disabled: ext.level < reqLv ? `需要英雄达到 ${reqLv} 级` : (bookCdLeft > 0 ? '冷却中' : undefined),
+          })
+        } else {
+          for (const subCode of subCodes) {
+            const subSpec = this.payload.abilities[subCode]
+            const subBase = subSpec?.baseRawcode ?? subCode
+            const subMana = subSpec?.manaCost ?? 0
+            const subCdLeft = Math.max(bookCdLeft, Math.ceil((actor.abilityCds.get('ugc:cast:' + subCode) ?? 0) / HZ))
+            actions.push({
+              id: `ugc:cast:${subCode}`,
+              name: subSpec?.tip || subSpec?.name || subCode,
+              description: subSpec?.uberTip || aSpec?.uberTip || '施放法术书技能',
+              icon: subSpec?.iconPath ? `${subSpec.iconPath}|${subBase}` : (aSpec?.iconPath ? `${aSpec.iconPath}|${baseCode}` : subBase),
+              targeting: 'instant',
+              aim: 'self',
+              cost: subMana,
+              cd: subCdLeft,
+              level: 1,
+              disabled: subCdLeft > 0 ? '冷却中' : (actor.energy < subMana ? '法力不足' : undefined),
+            })
+          }
+        }
+        continue
+      }
+
+      const profile = resolveUgcSpellProfile(aSpec, abCode)
+      const mana = aSpec?.manaCost ?? baseAb?.levelStats[0]?.manaCost ?? 0
+      const isLearnedHeroSkill = ext.heroSkills.includes(baseSkillCode)
+      const reqLv = !isLearnedHeroSkill ? (aSpec?.reqLevel ?? 1) : 1
+      const cdTicks = Math.max(
+        actor.abilityCds.get('ugc:cast:' + baseSkillCode) ?? 0,
+        actor.abilityCds.get('ugc:cast:' + abCode) ?? 0,
+      )
+      const cdLeft = Math.ceil(cdTicks / HZ)
+      const castEntry: HeroAction = {
+        id: 'ugc:cast:' + abCode,
+        name: aSpec?.name || baseAb?.nameZh || abCode,
+        description: aSpec?.uberTip || aSpec?.tip || '施放技能',
+        icon: aSpec?.iconPath ? `${aSpec.iconPath}|${baseCode}` : baseCode,
+        targeting: profile.targeting,
+        aim: profile.aim,
+        range: profile.rangeWorld,
+        radius: profile.radiusWorld,
+        cost: mana,
+        cd: cdLeft,
+        level: rank,
+        disabled: ext.level < reqLv
+          ? `需要英雄达到 ${reqLv} 级`
+          : (cdLeft > 0 ? '冷却中' : (actor.energy < mana ? '法力不足' : undefined)),
+      }
+      if (!isLearnedHeroSkill && ext.level < reqLv) lockedInnateActions.push(castEntry)
+      else actions.push(castEntry)
+    }
+
     if (actor.hero && ext.skillPoints > 0) {
-      for (const abCode of ext.heroSkills.slice(0, 5)) {
-        const aSpec = this.payload.abilities[abCode]
-        const baseAb = Object.hasOwn(WC3_ABILITIES, abCode) ? WC3_ABILITIES[abCode] : undefined
-        const curRank = ext.abilities.get(abCode) ?? 0
-        const maxLv = aSpec?.levels ?? baseAb?.levels ?? 4
-        const reqLv = (aSpec?.reqLevel ?? baseAb?.reqLevel ?? 1) + curRank * 2
+      for (const baseSkillCode of ext.heroSkills.slice(0, 5)) {
+        const displayCode = this.resolveMorphedAbility(ext, baseSkillCode)
+        const aSpec = this.payload.abilities[displayCode] ?? this.payload.abilities[baseSkillCode]
+        const baseSpec = this.payload.abilities[baseSkillCode]
+        const baseCode = aSpec?.baseRawcode ?? displayCode
+        const baseAb = Object.hasOwn(WC3_ABILITIES, baseCode) ? WC3_ABILITIES[baseCode] : undefined
+        const curRank = ext.abilities.get(baseSkillCode) ?? 0
+        const maxLv = baseSpec?.levels ?? aSpec?.levels ?? baseAb?.levels ?? 4
+        const baseReq = baseSpec?.reqLevel ?? aSpec?.reqLevel ?? baseAb?.reqLevel ?? 1
+        const reqLv = baseReq + curRank * (baseReq >= 6 ? 5 : 2)
         if (curRank < maxLv) {
           actions.push({
-            id: `ugc:learn:${abCode}`,
-            name: `学习 ${aSpec?.name || baseAb?.nameZh || abCode}`,
+            id: `ugc:learn:${baseSkillCode}`,
+            name: `学习 ${aSpec?.name || baseAb?.nameZh || (baseCode === 'Aamk' ? '属性加成' : baseSkillCode)}`,
             description: aSpec?.uberTip || aSpec?.tip || '消耗 1 点技能点学习或升级该技能',
-            icon: aSpec?.iconPath || abCode,
+            icon: aSpec?.iconPath ? `${aSpec.iconPath}|${baseCode}` : baseCode,
             targeting: 'instant',
             cost: 0,
             cd: 0,
@@ -949,33 +1219,7 @@ export class Wc3UgcRuntimeState {
       }
     }
 
-    for (const [abCode, rank] of ext.abilities) {
-      if (rank <= 0 || abCode === 'Avul' || abCode === 'Aloc' || abCode === 'AInv') continue
-      const aSpec = this.payload.abilities[abCode]
-      const baseAb = Object.hasOwn(WC3_ABILITIES, abCode) ? WC3_ABILITIES[abCode] : undefined
-      const baseCode = aSpec?.baseRawcode ?? abCode
-      if (isPassiveWc3AbilityBase(baseCode, aSpec)) continue
-      const mana = aSpec?.manaCost ?? baseAb?.levelStats[0]?.manaCost ?? 0
-      const range = aSpec?.castRange ?? baseAb?.levelStats[0]?.castRange ?? 0
-      const targeting = classifyWc3AbilityTargeting(baseCode, range)
-      const cdKey = 'ugc:cast:' + abCode
-      const cdLeft = Math.ceil((actor.abilityCds.get(cdKey) ?? 0) / HZ)
-      actions.push({
-        id: cdKey,
-        name: aSpec?.name || baseAb?.nameZh || abCode,
-        description: aSpec?.uberTip || aSpec?.tip || '施放技能',
-        icon: aSpec?.iconPath || abCode,
-        targeting,
-        aim: targeting === 'unit'
-          ? ((baseCode === 'AHhb' || baseCode === 'AOhw' || baseCode === 'ANhw') ? 'ally' : 'either')
-          : targeting === 'point' ? 'point' : 'self',
-        range: range > 0 ? range * WORLD_SCALE : undefined,
-        cost: mana,
-        cd: cdLeft,
-        level: rank,
-        disabled: cdLeft > 0 ? '冷却中' : (actor.energy < mana ? '法力不足' : undefined),
-      })
-    }
+    actions.push(...lockedInnateActions)
 
     // Nearby ground loot pickup buttons (within 480 world units)
     const nearbyGround = [...this.items.values()]
@@ -1002,7 +1246,9 @@ export class Wc3UgcRuntimeState {
       const inst = this.items.get(itemId)
       if (!inst) continue
       const iSpec = this.payload.items[inst.rawcode]
-      const iconKey = iSpec?.iconPath || inst.rawcode
+      const iconKey = iSpec?.iconPath
+        ? `${iSpec.iconPath}|${iSpec.baseRawcode || inst.rawcode}`
+        : (iSpec?.baseRawcode || inst.rawcode)
       const slotIdx = bagSlots.length
       bagSlots.push({id: iconKey, charges: inst.charges})
       inventory.push(inst.name + (inst.charges > 1 ? ` ×${inst.charges}` : ''))
@@ -1030,6 +1276,52 @@ export class Wc3UgcRuntimeState {
     const bag = {capacity: 6, slots: bagSlots}
 
     if (!actor.hero) {
+      if (!D[actor.kind].building && actions.length === 0 && inventory.length === 0) {
+        const viewerWc = this.teamToWc3(viewerTeam)
+        const foodCap = this.playerFoodCaps.get(viewerWc) ?? 100
+        const hasOwnHero = this.world.actorsForTeam(viewerTeam).some(a => a.hp > 0 && !a.hidden && a.hero)
+        if (!hasOwnHero && foodCap > 0) {
+          const foodUsed = this.getPlayerFoodUsed(viewerWc)
+          const neutralTeam = this.wc3ToTeam(WC3_PLAYER_NEUTRAL_PASSIVE)
+          const nearbyTaverns = this.world.actorsForTeam(neutralTeam)
+            .filter(t => {
+              if (t.hp <= 0 || detHypot(t.x - actor.x, t.y - actor.y) > 210) return false
+              const tExt = this.unitExtras.get(t.id)
+              return Boolean(tExt?.sellUnits.some(c => this.payload.units[c]?.isHero))
+            })
+            .sort((a, b) => a.id - b.id)
+          for (const tav of nearbyTaverns) {
+            const tExt = this.unitExtras.get(tav.id)!
+            const tavLabel = tav.customName || '酒馆'
+            for (const unitCode of tExt.sellUnits) {
+              const uSpec = this.payload.units[unitCode]
+              const gold = uSpec?.goldCost ?? 0
+              const wood = uSpec?.lumberCost ?? 0
+              const food = uSpec?.foodCost ?? (uSpec?.isHero ? 5 : 0)
+              const taken = this.getPlayerTechMax(viewerWc, unitCode) === 0 ||
+                (Boolean(uSpec?.isHero) && this.world.actors.some(a => a.hp > 0 && a.ugcRawcode === unitCode))
+              const disabled = taken
+                ? '已被征召'
+                : (food > 0 && foodUsed + food > foodCap)
+                  ? '统御人口已满'
+                  : (this.world.money[viewerTeam] < gold ? '黄金不足' : (this.world.gas[viewerTeam] < wood ? '木材不足' : undefined))
+              const costParts: string[] = []
+              if (gold > 0) costParts.push(`${gold} 黄金`)
+              if (wood > 0) costParts.push(`${wood} 木材`)
+              actions.push({
+                id: `ugc:buyunit:${tav.id}:${unitCode}`,
+                name: uSpec?.name || unitCode,
+                description: `${costParts.length ? costParts.join(' · ') + ' — ' : ''}从「${tavLabel}」征召「${uSpec?.name || unitCode}」出战`,
+                icon: uSpec?.iconPath ? `${uSpec.iconPath}|${uSpec.baseRawcode || unitCode}` : (uSpec?.baseRawcode || unitCode),
+                targeting: 'instant',
+                cost: gold,
+                cd: 0,
+                disabled,
+              })
+            }
+          }
+        }
+      }
       return actions.length || inventory.length ? {actions, inventory, bag} : base
     }
 
@@ -1061,7 +1353,7 @@ export class Wc3UgcRuntimeState {
 
   snapshotDialog(): Wc3UgcDialogView | undefined {
     for (const d of this.dialogs.values()) {
-      if (d.visibleTo.has(0) && d.buttons.length > 0) {
+      if (d.visibleTo.has(this.humanWcPlayer) && d.buttons.length > 0) {
         return {
           id: d.id,
           title: this.cleanUiText(d.title) || '请选择游戏模式',
@@ -1163,7 +1455,7 @@ export class Wc3UgcRuntimeState {
   }
 
   panPlayerCamera(wcPlayer: number, wx: number, wy: number, durationSec = 0): void {
-    if (wcPlayer !== 0) return
+    if (wcPlayer !== this.humanWcPlayer) return
     this.pendingCamera = {
       seq: ++this.cameraSeq,
       x: this.toWorldX(wx),
@@ -1186,18 +1478,120 @@ export class Wc3UgcRuntimeState {
     if (typeof val === 'string' && val.length === 4) return val
     return 'hfoo'
   }
+
+  /** Apply active `ANeg` Engineering Upgrade morphs (e.g. 诸葛亮 A07X/A080/A07Z morphing A083 -> A07R/A07I/A07M). */
+  resolveMorphedAbility(ext: {abilities: Map<string, number>}, baseCode: string): string {
+    let cur = baseCode
+    for (const [negCode, rank] of ext.abilities) {
+      if (rank <= 0) continue
+      const spec = this.payload.abilities[negCode]
+      if ((spec?.baseRawcode ?? negCode) !== 'ANeg' || !spec?.upgradeMap) continue
+      const mapped = spec.upgradeMap[cur]
+      if (mapped && mapped !== cur) cur = mapped
+    }
+    return cur
+  }
+
+  /** Reverse-map a morphed `ANeg` ability back to its learned base heroSkill when sharing rank & cooldown. */
+  resolveBaseAbility(ext: {abilities: Map<string, number>, heroSkills?: readonly string[]}, castCode: string): string {
+    if ((ext.abilities.get(castCode) ?? 0) > 0) return castCode
+    for (const hs of ext.heroSkills ?? []) {
+      if ((ext.abilities.get(hs) ?? 0) > 0 && this.resolveMorphedAbility(ext, hs) === castCode) {
+        return hs
+      }
+    }
+    for (const [owned, r] of ext.abilities) {
+      if (r > 0 && this.resolveMorphedAbility(ext, owned) === castCode) return owned
+    }
+    return castCode
+  }
+
+  getAbilityLevel(ext: {abilities: Map<string, number>, heroSkills?: readonly string[]} | undefined, queryCode: string): number {
+    if (!ext) return 0
+    const direct = ext.abilities.get(queryCode) ?? 0
+    if (direct > 0) return direct
+    const base = this.resolveBaseAbility(ext, queryCode)
+    return base !== queryCode ? (ext.abilities.get(base) ?? 0) : 0
+  }
 }
 
 const PASSIVE_WC3_BASES = new Set([
+  'AInv', 'Aloc', 'Avul', 'Asph', 'ANeg', 'Apiv', 'Agho',
   'Aamk', 'AOcr', 'ACct', 'AEev', 'ACev', 'AHbh', 'AHad', 'AHab', 'AOae',
   'AUau', 'AUav', 'AEah', 'AEar', 'AOac', 'ANpi', 'ANic', 'ANth', 'AUts', 'Apxf',
+  'ACac', 'AEsb', 'AHca', 'ANca', 'ANdb', 'Aakb', 'Aegr', 'Agyb', 'Aliq', 'Amgl', 'Amgr',
   'AIat', 'AIde', 'AIml', 'AImm', 'AIab', 'Arel', 'AIhe', 'AIas', 'AIsr', 'AIdd',
 ])
 
 const UNIT_TARGET_WC3_BASES = new Set([
-  'AHtb', 'ACtb', 'AEsh', 'AHhb', 'AOhw', 'AUdc', 'AUfn', 'AOcl', 'ACcl',
+  'AHtb', 'ACtb', 'AEsh', 'AHhb', 'AOhw', 'ANhw', 'AUdc', 'AUfn', 'AOcl', 'ACcl',
   'ANht', 'ANso', 'ANfd', 'AHbn', 'AUsl', 'AEer', 'ANfb', 'ANch', 'AOre',
+  'AEmb', 'AHdr', 'ANdr', 'AOhx', 'Aply', 'Acyc', 'ACcy', 'Aens', 'ACen', 'Acrs', 'Acri', 'Afae', 'Afod', 'Amls',
 ])
+
+const POINT_TARGET_WC3_BASES = new Set([
+  'AOsh', 'AUcs', 'AUim', 'ANbf', 'ANcs', 'AEbl',
+  'AHbz', 'AHfs', 'ANrf', 'ACrf', 'ANsi', 'AUdd', 'AUin', 'ANvc', 'AOeq', 'ANst', 'ANhs', 'AEst',
+  'AIsw', 'ANto', 'AOsw', 'Ahwd', 'Asta', 'Aeye', 'AIpm',
+])
+
+const INSTANT_WC3_BASES = new Set([
+  'AHtc', 'ACtc', 'AOws', 'Awrs', 'Awrg', 'AEfk', 'Awrh', 'AOww',
+  'AHav', 'AHds', 'Absk', 'AOwk', 'ANwk', 'Ashm', 'AOmi', 'AEtq', 'AEsf', 'AUls',
+  'Aroa', 'Ara2', 'Atau', 'ANta', 'AHwe', 'ANsg', 'ANsq', 'ANsw', 'AEfn', 'AOsf', 'Aspb',
+])
+
+const DEFAULT_WC3_CAST_RANGE: Readonly<Record<string, number>> = {
+  AOcl: 700, ACcl: 700, AHtb: 600, ACtb: 600, AEsh: 600, AUdc: 600, AUfn: 700,
+  AHhb: 800, AOhw: 700, ANhw: 700, AEmb: 550, AEer: 600, AOhx: 500, Aply: 500, Acyc: 600, ACcy: 600,
+  AOsh: 700, AUcs: 700, AUim: 700, ANbf: 650, ANcs: 700, AEbl: 900,
+  AHbz: 800, AHfs: 800, ANrf: 800, ACrf: 800, ANsi: 700, AUdd: 800, AUin: 800, AOeq: 750, ANst: 800,
+  AIsw: 550, ANto: 650, AOsw: 500, Ahwd: 500, Asta: 500, Aeye: 500, AIpm: 400,
+}
+
+const VFX_ID_FALLBACK: Readonly<Record<string, string>> = {
+  ACcl: 'AOcl', ACtb: 'AHtb', ANhw: 'AOhw', Awrg: 'AUfn', Awrs: 'AOws',
+  Awrh: 'AOws', AIsw: 'ANto', ANcs: 'Aroc', Afod: 'AUdc', AIpm: 'Asta', Aspb: 'AEtq',
+}
+
+export type UgcSpellProfile = {
+  readonly baseCode: string
+  readonly targeting: 'unit' | 'point' | 'instant'
+  readonly aim: 'ally' | 'either' | 'point' | 'self'
+  readonly rangeWc3: number
+  readonly rangeWorld?: number
+  readonly radiusWorld?: number
+  readonly vfxId: string
+}
+
+export function resolveUgcSpellProfile(
+  aSpec: {baseRawcode?: string, castRange?: number, area?: number} | undefined,
+  abCode: string,
+): UgcSpellProfile {
+  const baseCode = aSpec?.baseRawcode ?? abCode
+  const baseAb = Object.hasOwn(WC3_ABILITIES, baseCode) ? WC3_ABILITIES[baseCode] : undefined
+  let targeting: 'unit' | 'point' | 'instant'
+  if (INSTANT_WC3_BASES.has(baseCode)) targeting = 'instant'
+  else if (UNIT_TARGET_WC3_BASES.has(baseCode)) targeting = 'unit'
+  else if (POINT_TARGET_WC3_BASES.has(baseCode)) targeting = 'point'
+  else {
+    const rawR = aSpec?.castRange ?? baseAb?.levelStats[0]?.castRange ?? 0
+    targeting = rawR > 0 ? 'point' : 'instant'
+  }
+  const rawRange = aSpec?.castRange ?? baseAb?.levelStats[0]?.castRange ?? DEFAULT_WC3_CAST_RANGE[baseCode] ?? 0
+  const rangeWc3 = targeting === 'instant' ? 0 : Math.max(rawRange, targeting === 'unit' || targeting === 'point' ? 500 : 0)
+  const rawArea = aSpec?.area ?? baseAb?.levelStats[0]?.area ?? 0
+  const allyHeal = baseCode === 'AHhb' || baseCode === 'AOhw' || baseCode === 'ANhw'
+  return {
+    baseCode,
+    targeting,
+    aim: targeting === 'unit' ? (allyHeal ? 'ally' : 'either') : targeting === 'point' ? 'point' : 'self',
+    rangeWc3,
+    rangeWorld: rangeWc3 > 0 ? rangeWc3 * WORLD_SCALE : undefined,
+    radiusWorld: rawArea > 0 ? rawArea * WORLD_SCALE : undefined,
+    vfxId: VFX_ID_FALLBACK[baseCode] ?? baseCode,
+  }
+}
 
 function isPassiveWc3AbilityBase(
   baseCode: string,
@@ -1214,10 +1608,4 @@ function isPassiveWc3AbilityBase(
     return PASSIVE_WC3_BASES.has(baseCode)
   }
   return false
-}
-
-function classifyWc3AbilityTargeting(baseCode: string, range: number): 'unit' | 'point' | 'instant' {
-  if (UNIT_TARGET_WC3_BASES.has(baseCode)) return 'unit'
-  if (range > 0) return 'point'
-  return 'instant'
 }

@@ -13,7 +13,7 @@ const {sin,cos,max}=Math
 const host={x:5.82,y:1.28,z:-11.19,r:1.56}
 const openingZoom=1.15,openingYaw=Math.PI/12
 
-export function createView(canvas,camera,venue,player) {
+export function createView(canvas,camera,venue,player,company) {
   const targets=slots.map(i=>tables[i]).map(({x,z,r,storey})=>({
     x,z:z+storey*venue.galleryOffset,y:level*storey+1.04,r:r+.53
   }))
@@ -121,26 +121,66 @@ export function createView(canvas,camera,venue,player) {
     return {x:(point.x+1)*width*.5,y:(1-point.y)*height*.5,
       visible:Math.abs(point.x)<1&&Math.abs(point.y)<1&&Math.abs(point.z)<1}
   }
-  function intersects(t,y=t.y,r=t.r) {
-    plane.constant=-y
-    return ray.ray.intersectPlane(plane,point)&&Math.hypot(point.x-t.x,point.z-t.z)<=r
+  const feetPoint=new T.Vector3(),headPoint=new T.Vector3()
+  /** @returns {import('../tavern-social-heads.ts').TavernPlate[]} */
+  function getNameplates(){
+    const labels=[]
+    company.forEachPerson((id,actor,radius,projected)=>{
+      if(!actor.anchor.visible)return
+      // The anchor already includes the gallery's level and rear offset.
+      feetPoint.setFromMatrixPosition(actor.anchor.matrixWorld)
+      headPoint.copy(feetPoint)
+      headPoint.y+=actor.markerHeight+.22
+      headPoint.project(camera)
+      if(Math.abs(headPoint.x)>=1||Math.abs(headPoint.y)>=1||Math.abs(headPoint.z)>=1)return
+      feetPoint.project(camera)
+      labels.push({id,x:(headPoint.x+1)*width*.5,y:(1-headPoint.y)*height*.5,
+        feet:(1-feetPoint.y)*height*.5,projected})
+    })
+    return labels
   }
-  /** @returns {{kind:'table',index:number}|{kind:'host'}|{kind:'bookshelf'}|{kind:'gramophone'}|{kind:'floor',x:number,z:number}|null} */
+  // A capsule follows the same body and changing stance as the label. Avoid
+  // raycasting every animated triangle of every HD rig on each pointermove.
+  function pickPerson(){
+    let id,distance=Infinity
+    company.forEachPerson((key,actor,radius)=>{
+      if(!actor.anchor.visible)return
+      const h=actor.markerHeight,r=Math.min(h*.49,radius*1.12)
+      feetPoint.setFromMatrixPosition(actor.anchor.matrixWorld)
+      headPoint.copy(feetPoint)
+      feetPoint.y+=r
+      headPoint.y+=h-r
+      const d2=ray.ray.distanceSqToSegment(feetPoint,headPoint,point)
+      if(d2>r*r)return
+      const near=point.distanceTo(ray.ray.origin)-Math.sqrt(r*r-d2)
+      if(near<distance){id=key;distance=near}
+    })
+    return {id,distance}
+  }
+  function inFront(distance){return point.distanceToSquared(ray.ray.origin)<distance*distance}
+  function intersects(distance,t,y=t.y,r=t.r) {
+    plane.constant=-y
+    return ray.ray.intersectPlane(plane,point)&&Math.hypot(point.x-t.x,point.z-t.z)<=r&&inFront(distance)
+  }
+  /** @returns {{kind:'person',id:string}|{kind:'table',index:number}|{kind:'host'}|{kind:'bookshelf'}|{kind:'gramophone'}|{kind:'floor',x:number,z:number}|null} */
   function hitTest(clientX,clientY) {
     const rect=canvas.getBoundingClientRect()
     if(!rect.width||!rect.height)return null
     const x=(clientX-rect.left)/rect.width*2-1,y=1-(clientY-rect.top)/rect.height*2
     if(Math.abs(x)>1||Math.abs(y)>1)return null
     ray.setFromCamera({x,y},camera)
-    if(focus===null&&ray.ray.intersectsBox(deckBounds))return {kind:'gramophone'}
-    if(focus===null&&ray.ray.intersectsBox(shelfBounds))return {kind:'bookshelf'}
-    if(intersects(host)||intersects(host,2.23))return {kind:'host'}
+    const {id,distance}=pickPerson()
+    if(focus===null&&ray.ray.intersectBox(deckBounds,point)&&inFront(distance))return {kind:'gramophone'}
+    if(focus===null&&ray.ray.intersectBox(shelfBounds,point)&&inFront(distance))return {kind:'bookshelf'}
+    if(intersects(distance,host)||intersects(distance,host,2.23))return {kind:'host'}
     // A gallery guest must not accidentally pick a lower-floor table.
     for(let i=display;i>=0;i--) {
       const t=targets[i]
-      if(intersects(t)||intersects(t,t.y+(i===display?1.42:.63),t.r*.83))
+      const raised=i===display||venue.hasProjection(physicalTable(i))
+      if(intersects(distance,t)||(raised&&intersects(distance,t,t.y+(i===display?1.42:.63),t.r*.83)))
         return {kind:'table',index:i}
     }
+    if(id)return {kind:'person',id}
     plane.constant=0
     if(focus===null&&ray.ray.intersectPlane(plane,point)&&Math.abs(point.x)<19.5&&point.z>-13.2&&point.z<12.3){
       return {kind:'floor',x:point.x,z:point.z}
@@ -148,7 +188,7 @@ export function createView(canvas,camera,venue,player) {
     return null
   }
   return {
-    update,hitTest,getAnchor:anchor,
+    update,hitTest,getNameplates,getAnchor:anchor,
     zoomBy(delta){if(focus===null)targetZoom=clamp(targetZoom*Math.exp(-delta*.0012),1,2.22)},
     resize(w,h){width=w;height=h;update(0)},
     focusTable(index){

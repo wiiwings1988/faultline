@@ -4,7 +4,7 @@ import {D,fieldBiome} from '../domain/shared.ts'
 import type {Pos} from '../domain/shared.ts'
 import {dimensions,blendBanks,parseScenario} from './scenario.ts'
 import {readScenario} from './mpq.ts'
-import {isPackedWarcraftBlob, parsePackedWarcraftBlob, readWarcraftLayout} from './wc3-map.ts'
+import {isPackedWarcraftBlob, isWarcraftArchiveBlob, parsePackedWarcraftBlob, readWarcraftLayout} from './wc3-map.ts'
 import {inflateBounded} from './unpack-sector.ts'
 import {jsonArt} from './field-art.ts'
 
@@ -80,9 +80,9 @@ async function unpackLayout(bytes:Uint8Array){
     const {value,done}=await reader.read()
     if(done)break
     total+=value.byteLength
-    if(total>4*1024*1024){
+    if(total>16*1024*1024){
       await reader.cancel()
-      throw Error('地图布局解压后超过 4 MiB')
+      throw Error('地图布局解压后超过 16 MiB')
     }
     parts.push(value)
   }
@@ -124,6 +124,7 @@ function seatIndoorBases(data:LocalData):LocalData{
 export async function readPackedScenarioMap(deflatedChk:Uint8Array,index:Uint8Array):Promise<LocalData>{
   const scenario=await unpackLayout(deflatedChk)
   if(isPackedWarcraftBlob(scenario))return parsePackedWarcraftBlob(scenario)
+  if(isWarcraftArchiveBlob(scenario))return readWarcraftLayout(scenario)
   lookup??=await inflateBounded(index,8*32768*16)
   return seatIndoorBases(parseScenario(scenario,lookup))
 }

@@ -53,6 +53,7 @@ export class CampaignHud {
   private lastDialogSig = ''
   private lastBoardSig = ''
   private ugcOutcomeDismissed = false
+  private ugcBoardExpandedOverride: boolean | null = null
   private seenSfxSeq = 0
   private currentTrack = ''
 
@@ -163,6 +164,16 @@ export class CampaignHud {
     bindActionClick(this.checkpointBarEl)
     bindActionClick(this.mercBarEl)
     bindActionClick(this.ugcDialogEl)
+    this.ugcBoardEl.addEventListener('pointerdown', e => {
+      if ((e.target as Element).closest('[data-ugc-board-toggle]')) e.stopPropagation()
+    })
+    this.ugcBoardEl.addEventListener('click', e => {
+      if (!(e.target as Element).closest('[data-ugc-board-toggle]')) return
+      e.stopPropagation()
+      const currentlyHidden = !this.ugcBoardEl.querySelector('.camp-ugc-board-table')
+      this.ugcBoardExpandedOverride = currentlyHidden
+      this.lastBoardSig = ''
+    })
   }
 
   private ensureSharedMedia(): void {
@@ -315,6 +326,7 @@ export class CampaignHud {
         this.lastDialogSig = ''
         this.lastBoardSig = ''
         this.ugcOutcomeDismissed = false
+        this.ugcBoardExpandedOverride = null
         this.seenSfxSeq = 0
         this.currentTrack = ''
         this.mediaLoaded = false
@@ -425,17 +437,21 @@ export class CampaignHud {
     }
 
     const brd = camp.board
-    const brdSig = brd ? `${brd.title}:${brd.minimized ? 1 : 0}:${brd.rows.map(r => r.map(c => c.text).join('\t')).join('\n')}` : ''
+    const effectiveMin = brd
+      ? (this.ugcBoardExpandedOverride !== null ? !this.ugcBoardExpandedOverride : Boolean(brd.minimized))
+      : true
+    const brdSig = brd ? `${brd.title}:${effectiveMin ? 1 : 0}:${brd.rows.map(r => r.map(c => c.text).join('\t')).join('\n')}` : ''
     if (brdSig !== this.lastBoardSig) {
       this.lastBoardSig = brdSig
       if (!brd || !brd.rows.length) {
         this.ugcBoardEl.hidden = true
       } else {
         this.ugcBoardEl.hidden = false
-        const bodyHtml = brd.minimized ? '' : `<table class="camp-ugc-board-table"><tbody>${
+        const bodyHtml = effectiveMin ? '' : `<table class="camp-ugc-board-table"><tbody>${
           brd.rows.map(row => `<tr>${row.map(c => `<td>${formatWc3Text(c.text)}</td>`).join('')}</tr>`).join('')
         }</tbody></table>`
-        this.ugcBoardEl.innerHTML = `<div class="camp-ugc-board-head">${formatWc3Text(brd.title)}</div>${bodyHtml}`
+        const toggleHint = effectiveMin ? ' ▾' : ' ▴'
+        this.ugcBoardEl.innerHTML = `<div class="camp-ugc-board-head" data-ugc-board-toggle="1" style="cursor:pointer" title="点击展开或收起战况统计板">${formatWc3Text(brd.title)}${toggleHint}</div>${bodyHtml}`
       }
     }
 

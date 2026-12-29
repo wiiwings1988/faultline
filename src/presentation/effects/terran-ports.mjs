@@ -15,6 +15,9 @@ for(const facility of Object.values(SC_HERO_FACILITIES)){
 }
 const smoothstep=(lo,hi,x)=>MathUtils.smoothstep(x,lo,hi)
 const arcColor=0x85dfff
+// Concentrate the boost in the lit openings, not the signal lights,
+// welding arc, or range of the pooled light on the surrounding terrain.
+const interiorBoost=.46
 const flightLimit=.25
 const weldHeads=[[61],[66]]
 // Faces on the two moving front columns of the construction gantry.
@@ -76,7 +79,7 @@ export class TerranPorts extends BuildingLights {
       const color=i?0xffaa45:arcColor
       this.color.setHex(color)
       const z=p.z+.28*k
-      const energy=gain*visible*(i ? .79 : 1)
+      const energy=gain*visible*(i ? .79*(1+.24*this.moon) : 1)
       this.face(HALO,energy*1.7,p.x,p.y,z,13*k,10*k)
       this.face(LAMP,energy*6,p.x,p.y,z,4*k,2.4*k)
       this.panel(SHAFT,energy*(.48+.24*this.wet),p.x,p.y,z,5*k,p.x,null,z+26*k,21*k)
@@ -120,6 +123,7 @@ export class TerranPorts extends BuildingLights {
   drawFixtures(a,fixtures,time,phase,pulse,cos,sin){
     const {body,e}=a,activity=this.activity(e)
     const sweep=Math.sin(phase+time*2.15)
+    const nightGain=1+interiorBoost*this.moon,signalGain=1+.18*this.moon
     let offered=false
     for(const f of fixtures){
       if(f.occupied&&!(e.cargoCount>0))continue
@@ -149,7 +153,7 @@ export class TerranPorts extends BuildingLights {
       this.nz=cos*dz-sin*dx
       this.rx=this.nz;this.rz=-this.nx
       const x=p.x*dz-p.z*dx,y=p.y,z=p.x*dx+p.z*dz+.28
-      const flux=visible*(f.signal ? .29+.78*smoothstep(.7,1.17,pulse) : activity*pulse)
+      const flux=visible*(f.signal ? (.29+.78*smoothstep(.7,1.17,pulse))*signalGain : activity*pulse*nightGain)
       this.color.setHex(f.color)
       if(f.sill!=null){
         const working=activity>1
@@ -184,12 +188,14 @@ export class TerranPorts extends BuildingLights {
     const open=this.opening(a.body,hall,false)
     const work=!!(e.queue?.length||e.research||e.progress>0)
     const sweep=Math.sin(phase+time*2.15)
-    const power=work ? (1.57+.26*sweep)*pulse : .88*pulse
+    const nightGain=1+interiorBoost*this.moon
+    const power=(work ? (1.57+.26*sweep)*pulse : .88*pulse)*nightGain
     const reach=(work?1.24:.94)*(.8+.2*pulse)
-    const intensity=work?1.45+3.15*pulse:2.36*pulse
+    const intensity=(work?1.45+3.15*pulse:2.36*pulse)*(1+.34*this.moon)
     const range=hall.radius*.46+37
     if(open>0){
       this.color.setHex(hall.tint)
+      this.color.b*=1-.22*this.moon
       this.aperture(power*open,reach,hall.segments,work?sweep*.54:.8,...hall.main)
       const [x,y,z,w,h]=hall.main
       if(work){

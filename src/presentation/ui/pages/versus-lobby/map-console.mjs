@@ -28,6 +28,7 @@ function currentMap({selectedMap:id,localMap:local}){
     id:saved?.id ?? 'local',kind:saved?'classic':'local',
     game:isWc3?'wc3':'sc1',
     category:saved?.category ?? 'comm_macro',
+    isScriptedUgc:Boolean(saved?.isScriptedUgc||region.crosscraft?.mode==='ugc_scripted'),
     title:local.name,
     starts:local.starts ?? region.layout.starts.length,
     minerals:local.minerals ?? region.layout.ores.length,
@@ -82,7 +83,7 @@ function magnifier(dialog,signal){
   },{signal})
   canvas.addEventListener('lostpointercapture',()=>{drag=null;apply()},{signal})
   return {
-    paint(model,seats,race){area=drawRadar(canvas,model,seats,race,true);apply()},
+    paint(model,seats){area=drawRadar(canvas,model,seats,undefined,true);apply()},
     step(delta){zoom(scale+delta)},
     reset(){drag=null;zoom(1)}
   }
@@ -145,9 +146,9 @@ export function createMapConsole(root, openVault){
   const sound=cue=>ctx?.services.playSound(cue)
   function resize(){
     if(!model||signal.aborted)return
-    drawRadar(mini,model,config.seats,config.race)
-    if(dialog.open)view.paint(model,config.seats,config.race)
-    if(plan?.isConnected)drawRadar(plan,model,config.seats,config.race,true)
+    drawRadar(mini,model,config.seats)
+    if(dialog.open)view.paint(model,config.seats)
+    if(plan?.isConnected)drawRadar(plan,model,config.seats,undefined,true)
   }
   const observer=new ResizeObserver(resize)
   observer.observe(mini)
@@ -158,7 +159,7 @@ export function createMapConsole(root, openVault){
     sound('popup')
     dialog.showModal()
     view.reset()
-    view.paint(model,config.seats,config.race)
+    view.paint(model,config.seats)
   }
   function close(){
     if(!dialog.open)return
@@ -217,12 +218,13 @@ export function createMapConsole(root, openVault){
       text.classList.toggle('vm-short',!!short)
     }
     const native=model?.region?.crosscraft?.source==='warcraft'||entry?.game==='wc3'
+    const scripted=Boolean(entry?.isScriptedUgc||model?.region?.crosscraft?.mode==='ugc_scripted')
     for(const text of all('[data-vm-ores]')){
       text.previousSibling.textContent=native?'林木 ':'晶矿 '
       text.textContent=entry?.minerals??'—'
     }
     for(const text of all('[data-vm-vents]')){
-      text.previousSibling.textContent=native?'金矿 ':'瓦斯 '
+      text.previousSibling.textContent=scripted?'武将 ':native?'金矿 ':'瓦斯 '
       text.textContent=entry?.vents??'—'
     }
     find('[data-vm-empty]').hidden=!!model
@@ -240,7 +242,7 @@ export function createMapConsole(root, openVault){
         if(plan)observer.unobserve(plan)
         plan=canvas;observer.observe(plan)
       }
-      drawRadar(plan,model,config.seats,config.race,true)
+      drawRadar(plan,model,config.seats,undefined,true)
     },
     dispose(){
       observer.disconnect()

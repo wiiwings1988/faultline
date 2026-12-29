@@ -151,6 +151,14 @@ function computeProfileTone({biome, weather, labLight}, out) {
   )
 }
 
+// The disk centre is part of the weather profile, never the time-of-day
+// cache key. Rotate the lookup from this exact axis rather than rebaking.
+const profileSun = [-10.2, 17.2, -7.4]
+const vertical = new T.Vector3(0, 1, 0)
+function sunAxis(weather, daylight) {
+  return daylight && weather === 'clear' && daylight[1] !== 1450 ? daylight : profileSun
+}
+
 function bakeProfile(pmrem, {biome, weather, daylight, labLight}) {
   const base = BIOME_PROFILES[biome] ?? BIOME_PROFILES.default
   const zenith = new T.Color(base.zenith)
@@ -161,11 +169,9 @@ function bakeProfile(pmrem, {biome, weather, daylight, labLight}) {
   let sunIntensity = base.sunIntensity
   let skyIntensity = base.skyIntensity
   let groundIntensity = base.groundIntensity
-  let sunPos = [-10.2, 17.2, -7.4]
-  if(daylight && weather==='clear' && daylight[1]!==1450){
-    const length=Math.hypot(...daylight)
-    sunPos=daylight.map(n=>n*21/length)
-  }
+  const axis = sunAxis(weather, daylight)
+  const radiusScale = 21 / Math.hypot(...axis)
+  let sunPos = axis === profileSun ? axis : axis.map(n => n * radiusScale)
 
   if (weather === 'rain') {
     zenith.lerp(tmpColor.setHex(0x6e889d), 0.62)
@@ -277,6 +283,26 @@ export class BattlefieldIBL {
   #pmremNode = null
   #tintNode = null
   #envNode = null
+  #source = new T.Vector3()
+  #aligned = new T.Vector3()
+  #yaw = new T.Quaternion()
+  #tilt = new T.Quaternion()
+
+  #alignSky(scene, direction) {
+    if (!scene.environmentRotation) return
+    if (!direction) {
+      scene.environmentRotation.set(0, 0, 0)
+      return
+    }
+    // Pan first, then adjust elevation in the same vertical plane. A direct
+    // shortest-arc rotation rolls the horizon during the sun/moon hand-off.
+    const src = this.#source
+    const yaw = Math.atan2(direction.x, direction.z) - Math.atan2(src.x, src.z)
+    this.#yaw.setFromAxisAngle(vertical, yaw)
+    this.#aligned.copy(src).applyQuaternion(this.#yaw)
+    this.#tilt.setFromUnitVectors(this.#aligned, direction)
+    scene.environmentRotation.setFromQuaternion(this.#tilt.multiply(this.#yaw))
+  }
 
   #profile(renderer, spec) {
     let target = this.#cache.get(spec.key)
@@ -322,6 +348,7 @@ export class BattlefieldIBL {
         }
       }
     }
+    this.#source.fromArray(sunAxis(spec.weather, spec.daylight)).normalize()
     this.#currentKey = spec.key
     this.#currentTex = (this.#resident ?? target).texture
     if (this.#pmremNode && this.#pmremNode.value !== this.#currentTex) {
@@ -356,6 +383,8 @@ export class BattlefieldIBL {
     }
     const tex = this.update(renderer, effectiveSettings)
     if (!tex || !scene) return tex
+    const dc = !whitebox && settings?.map !== 'lab' ? settings?.dayCycle : null
+    this.#alignSky(scene, dc && settings.keyDirection)
     if (isWebGPURenderer(renderer)) {
       if (!this.#pmremNode) {
         this.#pmremNode = pmremTexture(tex)
@@ -383,6 +412,22 @@ export class BattlefieldIBL {
         )
       } else {
         this.#tintNode.value.setRGB(1, 1, 1)
+      }
+      if (dc && (dc.morning > 0 || dc.dusk > 0 || dc.night > 0)) {
+        const rainAmt = blend ? blend.rain : (settings?.weather === 'rain' ? (settings?.intensity ?? 0.75) : 0)
+        const snowAmt = blend ? blend.snow : (settings?.weather === 'snow' ? (settings?.intensity ?? 0.75) : 0)
+        const sunVis = Math.max(0.32, 1 - 0.58 * rainAmt - 0.28 * snowAmt)
+        const m = dc.morning * sunVis
+        const d = settings.duskGlow ?? dc.dusk * sunVis
+        const n = dc.night
+        const tr = (1 + .11 * m + .40 * d) * (1 - .34 * n)
+        const tg = (1 + .01 * m - .06 * d) * (1 - .09 * n)
+        const tb = (1 - .12 * m - .46 * d) * (1 + .34 * (settings.moonlight ?? n))
+        this.#tintNode.value.setRGB(
+          T.MathUtils.clamp(this.#tintNode.value.r * tr, 0.2, 2.8),
+          T.MathUtils.clamp(this.#tintNode.value.g * tg, 0.2, 2.8),
+          T.MathUtils.clamp(this.#tintNode.value.b * tb, 0.2, 2.8),
+        )
       }
       if (scene.environment !== null) scene.environment = null
       if (scene.environmentNode !== this.#envNode) scene.environmentNode = this.#envNode

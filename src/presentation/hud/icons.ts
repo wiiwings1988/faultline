@@ -147,9 +147,90 @@ const wcCommandFallback: Record<string,string> = {
   'wc_action:pages':'rally',
 }
 
+const wcBtnStemFallback: Record<string, string> = {
+  btnpriest: 'hmpr',
+  btnsorceress: 'hsor',
+  btnfootman: 'hfoo',
+  btnrifleman: 'hrif',
+  btnknight: 'hkni',
+  btngryphonrider: 'hgry',
+  btnflyingmachine: 'hgyr',
+  btnmortarteam: 'hmtm',
+  btnsiegeengine: 'hmtt',
+  btnpeasant: 'hpea',
+  btnpaladin: 'Hpal',
+  btnheromage: 'Hamg',
+  btnheromountainking: 'Hmkg',
+  btnherobloodelfprince: 'Hblm',
+  btngrunt: 'ogru',
+  btnheadhunter: 'ohun',
+  btnraider: 'orai',
+  btnkodo: 'okod',
+  btnshaman: 'oshm',
+  btnwitchdoctor: 'odoc',
+  btntauren: 'otau',
+  btncatapult: 'ocat',
+  btnheroblademaster: 'Obla',
+  btnherofarseer: 'Ofar',
+  btnherotaurenchieftain: 'Otch',
+  btnshadowhunter: 'Oshd',
+  btnghoul: 'ugho',
+  btncryptfiend: 'ucry',
+  btnabomination: 'uabo',
+  btnnecromancer: 'unec',
+  btnbanshee: 'uban',
+  btnherodeathknight: 'Udea',
+  btnlichversion2: 'Ulic',
+  btnherodreadlord: 'Udre',
+  btnherocryptlord: 'Ucrl',
+  btnarcher: 'earc',
+  btnhuntress: 'esen',
+  btndryad: 'edry',
+  btndruidoftheclaw: 'edoc',
+  btnwisp: 'ewsp',
+  btnpriestessofthemoon: 'Emoo',
+  btnherodemonhunter: 'Edem',
+  btnherowarden: 'Ewar',
+  btnkeeperofthegrove: 'Ekee',
+  btnboots: 'bspd',
+  btngloves: 'gcel',
+  btnsobimask: 'rwiz',
+  btnhealingward: 'AOhw',
+  btnsentryward: 'AOws',
+  btnambush: 'AEsh',
+  btntornado: 'ntor',
+  btnfrost: 'AUfn',
+  btntranquility: 'AEtq',
+  btnchainlightning: 'AOcl',
+  btnearthquake: 'AOeq',
+  btnstarfall: 'AEsf',
+  btnmonsoon: 'ACmo',
+  btnfrostbolt: 'ACcb',
+  btnlocustswarm: 'AUls',
+  btnorboffrost: 'ofro',
+  btnorboffire: 'ofir',
+  btnorboflightning: 'olig',
+  btnorbofcorruption: 'ocor',
+  btnorbofvenom: 'oven',
+  btngolemstormbolt: 'AHtb',
+  btnmanaflare: 'AEmb',
+  btntimberwolf: 'osw3',
+  btnselectheroon: 'ntav',
+  btnstatup: 'Aamk',
+}
+
 export function resolveIconUrl(id: string, skinMode: SkinMode = 'custom', roster?: RosterMode): string | undefined {
+  if (id.includes('|')) {
+    const [primary, fallback] = id.split('|', 2)
+    return resolveIconUrl(primary, skinMode, roster) ?? (fallback ? resolveIconUrl(fallback, skinMode, roster) : undefined)
+  }
   const ugcUrl = wc3UgcAssets.resolveIconUrl(id)
   if (ugcUrl) return ugcUrl
+  if (id.includes('\\') || id.includes('/') || /\.(blp|tga)$/i.test(id)) {
+    const stem = id.replace(/\//g, '\\').split('\\').pop()?.replace(/\.(blp|tga)$/i, '').toLowerCase() ?? ''
+    const mapped = wcBtnStemFallback[stem]
+    if (mapped && Object.hasOwn(wc3Icons, mapped)) return wc3Icons[mapped]
+  }
   const raw = id.startsWith('wc3_') ? id.slice(4) : id
   if (Object.hasOwn(wc3Icons, raw)) return wc3Icons[raw]
   if (id.startsWith('wc_action:reverse:')) {

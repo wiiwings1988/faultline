@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {tavernFloor} from '../../../../../application/contracts.ts'
 import { mesh, box, disk, rod, path, lightPaint, randomStream, painted } from './workshop.mjs'
 
 const { PI, sin, cos } = Math
@@ -25,13 +26,8 @@ function terraceHeight(s) {
   return (Math.min(18,s) + Math.max(0,s-23)) * TERRACE_RISE
 }
 function terraceSection(s, offset = 0, height = terraceHeight(s)) {
-  const a = (s < 9 ? s : 18 - s) * PI / 18
-  const p = new T.Vector3()
-  if (s < 9) p.set(-8.34 + (2.14 + offset) * cos(a), height, -.33 - (2.14 + offset) * sin(a))
-  else if (s < 18) p.set(-8.34 - (2.14 - offset) * cos(a), height, -4.61 + (2.14 - offset) * sin(a))
-  else if (s < 23) p.set(-10.48 + offset, height, -4.61 - (s - 18) * 1.79 / 5)
-  else p.set(-10.48 + offset, height, -6.4 - (s - 23) * .4)
-  return p
+  const {x,z} = tavernFloor.terraceSection(s,offset)
+  return new T.Vector3(x,height,z)
 }
 
 // Loft between two transverse sections. This preserves the inner and outer
@@ -321,11 +317,13 @@ export function buildUpper({stage, metal, wood, leather, batch, glow, shade}, te
   const section = terrace ? terraceSection : gallerySection
   const elevation = terrace ? terraceHeight : s=>s*RISE
   const span = loft.bind(null,section)
-  const count = terrace ? 41 : STEPS
+  const count = terrace ? tavernFloor.terraceSteps : STEPS
   const rise = terrace ? TERRACE_RISE : RISE
   const rail = terrace ? 1.005 : RAIL
   const width = terrace ? 1.05 : 1.14
-  const stairPath = [terrace ? new T.Vector3(-6.2,0,0) : new T.Vector3(-10.16,0,2.55)]
+  const stairPath = terrace
+    ? tavernFloor.terracePath.map(({x,z},i)=>new T.Vector3(x,i>count?LEVEL:elevation(i),z))
+    : [new T.Vector3(-10.16,0,2.55)]
   let fabric=0
   function runner(from,to,y,h,len){
     const {uv}=span(stairs,carpet,from,to,-.703,.703,y,y,h).geometry.attributes
@@ -334,7 +332,7 @@ export function buildUpper({stage, metal, wood, leather, batch, glow, shade}, te
   }
   for(let i=0;i<count;i++) {
     const y=elevation(i+1), landing=terrace && i>=18 && i<23
-    stairPath.push(section(i+.5,0,y))
+    if(!terrace)stairPath.push(section(i+.5,0,y))
     span(stairs,dark,i,i+1,-width,width,y-.049,y-.049,i===0?rise-.049:rise+.074)
     span(stairs,i%2?cedar:oak,i,i+1,.001-width,width-.001,y,y,.053)
     if (!landing) runner(i-.012,i+.01,y+.002,rise,rise)
@@ -352,7 +350,7 @@ export function buildUpper({stage, metal, wood, leather, batch, glow, shade}, te
       pin.rotation.y=PI/4
     }
   }
-  stairPath.push(section(count,0,LEVEL))
+  if(!terrace)stairPath.push(section(count,0,LEVEL))
 
   if (terrace) {
     // Faceted timber enclosure down to the hall floor. The landing rests

@@ -8,6 +8,7 @@
 import type {ChunkLoaderPort, TavernJukebox, TavernMusicPhase} from '../application/contracts.ts'
 import {clipToArrayBufferCopy, loadAudioClipRecord} from './pcm-cache.ts'
 import {localRecords} from './tavern-records.mjs'
+import {TavernVinyl} from './tavern-vinyl.ts'
 
 export type MenuWeatherId = 'clear' | 'rain' | 'snow' | 'wind' | 'sand'
 
@@ -72,6 +73,15 @@ const tracks = {
 type MenuTrackId = keyof typeof tracks
 const tavernIntroEnd = 586530 / 44100
 const tavernEnd = 5208964 / 44100
+// Keep the needle in sync with the changer. Let the groove play alone
+// before starting the new recording and its gain ramp together.
+const discFadeOut = .45
+const needleDrop = 1
+const grooveLeadIn = .5
+const discFadeIn = .75
+const discTail = .9
+const recordMuteKey = 'wc-sc.tavern.jukebox.muted'
+const recordVolumeKey = 'wc-sc.tavern.jukebox.volume'
 
 type ActiveNode = {
   track: MenuTrackId
@@ -79,6 +89,16 @@ type ActiveNode = {
   gain: GainNode
   startedAt: number
   offset: number
+  changing: boolean
+  endsAt: number
+}
+
+function fadeRecordTail(node:ActiveNode, from:number, remaining:number) {
+  const end = from + remaining
+  node.endsAt = end
+  const tail = Math.min(discTail, remaining * .45)
+  node.gain.gain.setValueAtTime(tracks[node.track].gain, end - tail)
+  node.gain.gain.linearRampToValueAtTime(0, end)
 }
 
 export class MenuMusic implements TavernJukebox {
@@ -94,11 +114,16 @@ export class MenuMusic implements TavernJukebox {
   private readonly onLockChange?: (locked: boolean) => void
   private ctx?: AudioContext
   private master?: GainNode
+  private recordBus?: GainNode
+  private jukeboxMuted = false
+  private jukeboxVolume = 100
   private readonly rawBytes = new Map<MenuTrackId, Uint8Array>()
   private readonly rawInflight = new Map<MenuTrackId, Promise<Uint8Array | undefined>>()
   private readonly buffers = new Map<MenuTrackId, AudioBuffer>()
   private readonly decodeInflight = new Map<MenuTrackId, Promise<AudioBuffer | undefined>>()
   private current?: ActiveNode
+  private readonly fading = new Set<ActiveNode>()
+  private readonly vinyl = new TavernVinyl()
   private startingTrack?: MenuTrackId
   private desiredTrack: MenuTrackId = 'clear'
   private fallbackWeather: MenuWeatherId = 'rain'
@@ -117,6 +142,12 @@ export class MenuMusic implements TavernJukebox {
     hasPack: (packId:string) => boolean = () => false) {
     this.loader = loader
     this.onLockChange = onLockChange
+    try {
+      this.jukeboxMuted = window.localStorage.getItem(recordMuteKey) === '1'
+      const volume = Number(window.localStorage.getItem(recordVolumeKey))
+      if (Number.isInteger(volume) && volume >= 1 && volume <= 100) this.jukeboxVolume = volume
+    }
+    catch { /* Storage may be unavailable for a local file. */ }
     const available = (id:MenuTrackId) => id === 'tavern' ? tavernAvailable : hasPack(tracks[id].packId)
     const standard: MenuTrackId[] = ['tavern','sand','grove','clear','keep','rain','wind','snow']
     const automatic: [string,MenuTrackId[]][] = [
@@ -154,7 +185,12 @@ export class MenuMusic implements TavernJukebox {
   }
 
   get recordId() { return this.hallTrack ?? this.fallbackWeather }
+  get recordMuted() { return this.jukeboxMuted }
+  get recordVolume() { return this.jukeboxMuted ? 0 : this.jukeboxVolume }
   get recordPending() { return this.inTavern && !!this.startingTrack }
+  get recordChanging() {
+    return !!this.current?.changing && !!this.ctx && this.ctx.currentTime < this.current.startedAt
+  }
   get recordPlaying() {
     return this.inTavern && this.active && !!this.current && this.ctx?.state === 'running' &&
       !this.loading && !this.hidden && !this.muted && !this.recordPaused
@@ -164,11 +200,53 @@ export class MenuMusic implements TavernJukebox {
     const next = this.records.find(record => record.id === id)
     if (!next || !this.inTavern || !this.active || this.loading || this.disposed) return
     this.unavailable.delete(next.id)
-    if (next.id !== this.hallTrack) this.resumeAt = undefined
+    if (next.id !== this.hallTrack) {
+      this.resumeAt = undefined
+      // Don't let a cancelled disc land while a later choice decodes.
+      // A song already audible keeps playing until the replacement is ready.
+      this.vinyl.stop()
+      if (this.current && this.recordChanging) {
+        this.stopNode(this.current)
+        this.current = undefined
+      }
+    }
     this.hallTrack = next.id
     this.recordPaused = false
     this.recordError = ''
     this.sync(this.fallbackWeather, true, true, 'hall')
+  }
+
+  // Zero and a click on the speaker both silence the deck while retaining
+  // its last non-zero setting. Neither operation changes the playhead.
+  setRecordMuted(muted: boolean): void {
+    this.applyRecordLevel(muted ? 0 : this.jukeboxVolume, muted ? .06 : .18)
+  }
+
+  setRecordVolume(percent: number): void {
+    if (!Number.isFinite(percent)) return
+    this.applyRecordLevel(Math.round(Math.max(0,Math.min(100,percent))), .025)
+  }
+
+  private applyRecordLevel(percent: number, ramp: number): void {
+    if (this.disposed || percent === this.recordVolume) return
+    const wasMuted = this.jukeboxMuted
+    this.jukeboxMuted = percent === 0
+    if (this.jukeboxMuted) this.vinyl.stop()
+    else this.jukeboxVolume = percent
+    try {
+      if (percent) window.localStorage.setItem(recordVolumeKey,String(percent))
+      if (wasMuted !== this.jukeboxMuted) window.localStorage.setItem(recordMuteKey,this.jukeboxMuted ? '1' : '0')
+    }
+    catch { /* Keep the setting in memory for this session. */ }
+    const c = this.ctx, level = this.recordBus?.gain
+    if (!level || !c || c.state === 'closed') return
+    const t = c.currentTime, target = percent / 100, current = level.value
+    level.cancelScheduledValues(t)
+    if (c.state !== 'running') level.setValueAtTime(target,t)
+    else {
+      level.setValueAtTime(current,t)
+      level.linearRampToValueAtTime(target,t + ramp)
+    }
   }
 
   pauseRecord() {
@@ -209,6 +287,10 @@ export class MenuMusic implements TavernJukebox {
         const master = ctx.createGain()
         master.gain.value = this.targetMasterGain()
         master.connect(ctx.destination)
+        const recordBus = ctx.createGain()
+        recordBus.gain.value = this.recordVolume / 100
+        recordBus.connect(master)
+        this.recordBus = recordBus
         ctx.addEventListener('statechange', () => this.handleStateChange())
         this.ctx = ctx
         this.master = master
@@ -264,12 +346,14 @@ export class MenuMusic implements TavernJukebox {
   mute(muted: boolean): void {
     if (this.muted === muted) return
     this.muted = muted
+    if (muted) this.vinyl.stop()
     this.syncMasterGain(.08)
   }
 
   setHidden(hidden: boolean): void {
     if (this.hidden === hidden) return
     this.hidden = hidden
+    if (hidden) this.vinyl.stop()
     this.syncMasterGain(hidden ? .12 : .4)
     if (!hidden && this.active && this.ctx && this.ctx.state !== 'running') {
       void this.ctx.resume().then(() => this.handleStateChange()).catch(() => {})
@@ -321,7 +405,20 @@ export class MenuMusic implements TavernJukebox {
     if (this.inTavern && this.recordPaused) return
     if (this.current?.track === track) {
       // The weather track may itself be the first requested disc.
-      this.current.src.loop = !this.inTavern
+      const duration = this.current.src.buffer?.duration
+      if (this.inTavern && this.current.src.loop && duration && this.ctx) {
+        const now = Math.max(this.current.startedAt, this.ctx.currentTime)
+        const pos = (this.current.offset + now - this.current.startedAt) % duration
+        fadeRecordTail(this.current, now, duration - pos)
+      }
+      const loop = !this.inTavern
+      if (this.current.src.loop !== loop && this.master && this.recordBus) {
+        // When the opening and the first disc share a recording, move
+        // the existing voice to the deck without restarting its playhead.
+        this.current.gain.disconnect()
+        this.current.gain.connect(loop ? this.master : this.recordBus)
+      }
+      this.current.src.loop = loop
       if (this.inTavern) this.loadedRecordId = track
     }
 
@@ -349,25 +446,40 @@ export class MenuMusic implements TavernJukebox {
     }
   }
 
+  private stopNode(node:ActiveNode):void {
+    try { node.src.stop(this.ctx?.currentTime) } catch { /* already stopped */ }
+    node.src.disconnect()
+    node.gain.disconnect()
+  }
+
   private fadeOutCurrent(fadeSec = .7): void {
+    this.vinyl.stop()
+    // A loading screen or battle can arrive between ejection and drop.
+    // Stop the outgoing disc too, before the context can be suspended.
+    if (fadeSec === 0) {
+      for (const node of this.fading) this.stopNode(node)
+      this.fading.clear()
+    }
     const prev = this.current
     if (!prev) return
     this.current = undefined
     const c = this.ctx
     if (!c || c.state === 'closed') return
-    try {
-      if (c.state !== 'running' || fadeSec === 0) {
-        prev.src.stop(c.currentTime)
-        prev.src.disconnect()
-        prev.gain.disconnect()
-        return
-      }
-      const t = c.currentTime
-      prev.gain.gain.cancelScheduledValues(t)
-      prev.gain.gain.setValueAtTime(prev.gain.gain.value, t)
-      prev.gain.gain.linearRampToValueAtTime(.0001, t + fadeSec)
-      prev.src.stop(t + fadeSec + .04)
-    } catch { /* already stopped */ }
+    const t = c.currentTime
+    const end = Math.min(t + fadeSec, prev.endsAt)
+    if (c.state !== 'running' || end <= t || (prev.changing && t <= prev.startedAt)) {
+      this.stopNode(prev)
+      return
+    }
+    const level = prev.gain.gain
+    const value = level.value
+    if (typeof level.cancelAndHoldAtTime === 'function') level.cancelAndHoldAtTime(t)
+    else level.cancelScheduledValues(t)
+    // Anchor the ramp at this instant even on a long, constant plateau.
+    level.setValueAtTime(value,t)
+    level.linearRampToValueAtTime(0,end)
+    this.fading.add(prev)
+    prev.src.stop(end)
   }
 
   private loadRawBytes(track: MenuTrackId): Promise<Uint8Array | undefined> {
@@ -441,8 +553,8 @@ export class MenuMusic implements TavernJukebox {
   }
 
   private startDesiredOnRunningCtx(): void {
-    const c = this.ctx, master = this.master
-    if (!c || !master || c.state !== 'running' || !this.active || this.loading || this.disposed) return
+    const c = this.ctx, master = this.master, recordBus = this.recordBus
+    if (!c || !master || !recordBus || c.state !== 'running' || !this.active || this.loading || this.disposed) return
 
     if (this.inTavern && this.recordPaused) return
     const track = this.desiredTrack
@@ -472,7 +584,10 @@ export class MenuMusic implements TavernJukebox {
 
       const hadPrev = !!this.current
       const lifting = track === 'tavern' && this.loadedRecordId !== track && this.liftStartAt > 0
-      this.fadeOutCurrent(lifting ? 2.6 : .75)
+      // A natural end has already cleared current. The committed label
+      // still identifies a disc change, unlike pause/resume and first entry.
+      const changing = this.inTavern && !lifting && !!this.loadedRecordId && this.loadedRecordId !== track
+      this.fadeOutCurrent(lifting ? 2.6 : changing ? discFadeOut : .75)
 
       const info = tracks[track]
       const gain = c.createGain()
@@ -481,12 +596,23 @@ export class MenuMusic implements TavernJukebox {
       src.loop = !this.inTavern
 
       const t = c.currentTime
-      gain.gain.setValueAtTime(.0001, t)
-      gain.gain.linearRampToValueAtTime(info.gain, t + (hadPrev ? .9 : .75))
+      const dropAt = t + (changing && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+        ? discFadeOut : needleDrop)
+      const when = lifting ? Math.max(t + .004, this.liftStartAt) : changing ? dropAt + grooveLeadIn : t + .004
+      const offset = (this.inTavern ? this.resumeAt : undefined) ??
+        (track === 'tavern' && this.loadedRecordId === track ? tavernIntroEnd : 0)
+      const remaining = (track === 'tavern' ? tavernEnd : buffer.duration) - offset
+      const node:ActiveNode = {track,src,gain,startedAt:when,offset,changing,endsAt:Infinity}
+      const fadeStart = changing ? when : t
+      const fadeIn = !changing && hadPrev ? .9 : discFadeIn
+      gain.gain.setValueAtTime(0,fadeStart)
+      gain.gain.linearRampToValueAtTime(info.gain,fadeStart + Math.min(fadeIn, remaining * .45))
+      if (!src.loop) fadeRecordTail(node,when,remaining)
 
       src.connect(gain)
-      gain.connect(master)
+      gain.connect(this.inTavern ? recordBus : master)
       src.onended = () => {
+        this.fading.delete(node)
         src.disconnect()
         gain.disconnect()
         // stop() also dispatches ended. A pause, skip, loading screen or
@@ -498,18 +624,13 @@ export class MenuMusic implements TavernJukebox {
           this.advanceRecord()
         }
       }
-      let offset = this.inTavern ? this.resumeAt : undefined
-      const when = lifting ? Math.max(t + .004, this.liftStartAt) : t + .004
-      if (track === 'tavern') {
-        // New picks include the intro. Returning to this same disc after
-        // a match skips it, and resuming a pause preserves the playhead.
-        offset ??= this.loadedRecordId === track ? tavernIntroEnd : 0
-        src.start(when, offset, tavernEnd - offset)
-      } else src.start(when, offset ?? 0)
-      this.current = {track, src, gain, startedAt: when, offset: offset ?? 0}
+      if (track === 'tavern') src.start(when, offset, remaining)
+      else src.start(when, offset)
+      this.current = node
       if (this.inTavern) {
         this.resumeAt = undefined
         this.loadedRecordId = track
+        if (changing && !this.jukeboxMuted && !this.muted && !this.hidden) this.vinyl.play(c,recordBus,t,dropAt)
       }
       this.setLocked(false)
     })
@@ -522,16 +643,7 @@ export class MenuMusic implements TavernJukebox {
     this.startingTrack = undefined
     this.setLocked(false)
     this.token++
-    const prev = this.current
-    this.current = undefined
-    if (prev) {
-      try {
-        prev.src.onended = null
-        prev.src.stop()
-      } catch { /* already stopped */ }
-      try { prev.src.disconnect() } catch { /* ignore */ }
-      try { prev.gain.disconnect() } catch { /* ignore */ }
-    }
+    this.fadeOutCurrent(0)
     this.rawBytes.clear()
     this.rawInflight.clear()
     this.buffers.clear()
@@ -547,7 +659,7 @@ export class MenuMusic implements TavernJukebox {
     this.active = false
     this.startingTrack = undefined
     this.token++
-    this.fadeOutCurrent(.04)
+    this.fadeOutCurrent(0)
     if (this.ctx && this.ctx.state !== 'closed') {
       void this.ctx.close().catch(() => {})
     }

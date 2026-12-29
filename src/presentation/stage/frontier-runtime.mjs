@@ -232,7 +232,7 @@ export async function startFrontier({
   const stage = await Stage.create(arena, labels, chunkLoader)
   stage.ensureEnvironment()
   if (stage.environmentReady) await stage.environmentReady
-  stage.configureEnvironment({scene: 'terrain', weather: 'clear', creep: false, fogVisible: false, weatherVisible: true})
+  stage.configureEnvironment({scene: 'terrain', daytime: 'day', weather: 'clear', creep: false, fogVisible: false, weatherVisible: true})
   stage.accept(emptyStageFrame(0, map), performance.now())
 
   const root = new T.Group()

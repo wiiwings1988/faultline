@@ -1,6 +1,7 @@
 // Table projectors. XZ unit disk, Y up. The host positions and scales the whole
 // projector and supplies the clock, so opening a menu can pause all three stories.
 import * as T from 'three'
+import {mapLayout,mapSize} from '../../../../../domain/shared.ts'
 
 const {sin, cos, PI, sqrt, abs, max, exp} = Math
 const TAU = PI * 2
@@ -512,4 +513,68 @@ export function buildDiorama(root,kind) {
   const update=t=>{animate(t);flicker(t)}
   update(0)
   return update
+}
+
+// The waiting grid and the miniature are independent. An unselected map
+// never borrows another room's terrain or the last local import.
+export function buildTableLens(root,kind){
+  const standby=new T.Group()
+  root.add(standby)
+  const {model,flicker}=projector(standby,kind)
+  model.finish(standby)
+  let source,miniature,skirmish,animate
+  return (t,map,playing)=>{
+    if(source!==map){
+      if(miniature){
+        miniature.removeFromParent()
+        miniature.geometry.dispose()
+        miniature=undefined
+      }
+      source=map
+      if(map)miniature=mapModel(standby,map)
+    }
+    // A battle vignette denotes a running match. No combat state, unit
+    // locations or player vision are sent to the public lobby.
+    if(playing&&!skirmish){
+      skirmish=new T.Group()
+      root.add(skirmish)
+      animate=buildDiorama(skirmish,kind==='duel'?'duel':'siege')
+    }
+    if(skirmish)skirmish.visible=playing
+    standby.visible=!playing
+    if(playing)animate(t)
+    else flicker(t)
+  }
+}
+
+function mapModel(root,map){
+  const builtin=typeof map==='string'
+  const layout=builtin?mapLayout(map):map.layout
+  const {width,height}=builtin?mapSize(map):map.size
+  const scale=1.55/Math.hypot(width,height)
+  const project=p=>[(p.x-width/2)*scale,(p.y-height/2)*scale]
+  const m=new Casting()
+  const w=width*scale,h=height*scale
+  for(const side of [-1,1]){
+    m.box(cyan,side*w/2,.068,0,.009,.008,h,null,1.5)
+    m.box(cyan,0,.068,side*h/2,w,.008,.009,null,1.5)
+  }
+  const starts=layout.starts.length?layout.starts:layout.homes
+  const size=starts.length<=2 ? .63 : starts.length<=4 ? .49 : .35
+  for(const [i,p] of starts.slice(0,12).entries()){
+    const [x,z]=project(p)
+    const side=Number.isInteger(p.team)?p.team%2:i%2
+    if(side)reactor(m,x,z,size)
+    else homestead(m,x,z,size)
+  }
+  for(const rock of layout.rocks.slice(0,64)){
+    const [x,z]=project(rock)
+    const r=T.MathUtils.clamp(rock.r*scale,.018,.075)
+    m.column(0x578999,x,.069+r*.5,z,r*.65,r,r,6)
+  }
+  for(const p of layout.ores.slice(0,96)){
+    const [x,z]=project(p)
+    m.gem(0x46deff,x,.102,z,.025,.048,.024,2.4)
+  }
+  return m.finish(root)
 }

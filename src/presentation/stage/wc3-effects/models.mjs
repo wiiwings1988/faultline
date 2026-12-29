@@ -43,6 +43,25 @@ export class CombatModels {
       for(const id of armaments[raw]??[])this.load('wcfx_s'+id)
     }
   }
+  // compileAsync projects the holder against the actual field camera.
+  // Pack origins may be outside it and some geosets only appear on Birth.
+  // Match render()'s culling flags without ever attaching the shared GLTF
+  // source, starting a mixer or spending a projectile slot.
+  prepareShaders(holder) {
+    const prepared=[]
+    for(const entry of this.loaded.values()){
+      if(entry.warmed)continue
+      entry.gltf.scene.traverse(n=>{
+        if(!n.isMesh)return
+        const mesh=n.clone(false)
+        mesh.frustumCulled=false
+        mesh.visible=true
+        holder.add(mesh)
+      })
+      prepared.push(entry)
+    }
+    return prepared
+  }
   begin(){
     for(const {pool} of this.loaded.values())for(const inst of pool){
       inst.idle=inst.root.visible?0:inst.idle+1

@@ -35,6 +35,9 @@ export type Wc3UgcUnitSpec = {
   readonly speed?: number
   readonly scale?: number
   readonly sight?: number
+  readonly goldCost?: number
+  readonly lumberCost?: number
+  readonly foodCost?: number
   readonly bountyBase?: number
   readonly bountyDice?: number
   readonly bountySides?: number
@@ -110,6 +113,9 @@ export type Wc3UgcAbilitySpec = {
   readonly dataA?: number
   readonly dataB?: number
   readonly dataC?: number
+  readonly spellList?: readonly string[]
+  readonly summonUnit?: string
+  readonly upgradeMap?: Readonly<Record<string, string>>
 }
 
 export type Wc3UgcPlacedUnit = {

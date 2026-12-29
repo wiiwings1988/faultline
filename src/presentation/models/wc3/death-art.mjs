@@ -59,6 +59,35 @@ export function deathArtProfile(spec,reason,air,hasDeath=true) {
 
 const noFall = new Set(['timeout','salvage','remove','eat','disintegrate'])
 const retreat = new Set(['timeout','salvage','eat','remove'])
+const _rigidShardGeo = new BoxGeometry(1,1,1)
+const _organicShardGeo = new IcosahedronGeometry(.7,0)
+const _accentMatPool = [[],[]]
+const _groundProbe = new Vector3()
+
+function acquireAccentMaterial(color,luminous) {
+  const bucket=_accentMatPool[luminous?1:0]
+  const mat=bucket.pop()
+  if (mat) {
+    mat.color.setHex(color)
+    mat.emissive.setHex(luminous?color:0x000000)
+    mat.emissiveIntensity=luminous?.9:0
+    mat.opacity=1
+    return mat
+  }
+  return new MeshStandardMaterial({color,roughness:.85,transparent:true,depthWrite:false,
+    emissive:luminous?color:0x000000,emissiveIntensity:luminous?.9:0})
+}
+
+function releaseAccentMaterial(mat,luminous) {
+  if (!mat) return
+  const bucket=_accentMatPool[luminous?1:0]
+  if (bucket.length<12) {
+    mat.opacity=1
+    if (!bucket.includes(mat)) bucket.push(mat)
+    return
+  }
+  mat.dispose()
+}
 
 /** The secondary pose is relative to the model's original rig transform.
  * It never writes to the entity, root heading or any shared geometry. */
@@ -134,9 +163,9 @@ export class DeathAccent {
     // geometry and material. Fragments are visual and cannot become corpses.
     const {kind,color,count}=this.plan
     const luminous=['embers','erosion','ascend'].includes(kind)
-    this.geometry=profile.rigid && !luminous ? new BoxGeometry(1,1,1) : new IcosahedronGeometry(.7,0)
-    this.material=new MeshStandardMaterial({color,roughness:.85,transparent:true,depthWrite:false,
-      emissive:luminous?color:0x000000,emissiveIntensity:luminous?.9:0})
+    this.luminous=luminous
+    this.geometry=profile.rigid && !luminous ? _rigidShardGeo : _organicShardGeo
+    this.material=acquireAccentMaterial(color,luminous)
     this.mesh=new InstancedMesh(this.geometry,this.material,count)
     this.mesh.instanceMatrix.setUsage(DynamicDrawUsage)
     this.mesh.renderOrder=luminous?RENDER_ORDER.VFX_GLOW:RENDER_ORDER.MODEL_TRANSPARENT
@@ -210,7 +239,7 @@ export class DeathAccent {
     if (!fit) return 0
     // Query the same terrain as the actor. Convert the sampled ground point
     // back through its own tilt and heading so elevation is applied once.
-    const world=this.body.root.localToWorld(new Vector3(x,0,z))
+    const world=this.body.root.localToWorld(_groundProbe.set(x,0,z))
     world.y=fit[4](world.x,world.z)
     return this.body.root.worldToLocal(world).y+this.body.root.position.y
   }
@@ -220,7 +249,7 @@ export class DeathAccent {
     this.disposed=true
     this.group.removeFromParent()
     this.mesh.dispose()
-    this.geometry.dispose()
-    this.material.dispose()
+    releaseAccentMaterial(this.material,this.luminous)
+    this.material=null
   }
 }

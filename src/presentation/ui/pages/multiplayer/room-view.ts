@@ -668,7 +668,7 @@ export class MultiplayerRoomView {
     if (mySeat.race === 'terran' || mySeat.race === 'random') {
       const curRoster: RosterMode = mySeat.rosterMode ?? room.rosterMode
       const rosterGroup = el('div', 'mp-loadout-group')
-      const rosterLabel = mySeat.race === 'random' ? '抽到人类时使用' : '我的人族编制'
+      const rosterLabel = mySeat.race === 'random' ? `抽到${RACE_TITLE.terran}时使用` : '我的人族编制'
       rosterGroup.append(el('span', 'mp-loadout-label', mySeat.rosterMode ? rosterLabel : '旧版房间服仅支持统一编制'))
       const rBtns = el('div', 'mp-loadout-pills')
       for (const mode of ['sc2', 'custom'] as const) {

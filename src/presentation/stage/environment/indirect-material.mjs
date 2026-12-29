@@ -1,5 +1,11 @@
 import {DataTexture,LinearFilter,Vector2,Vector3,Vector4} from 'three'
-import {If,abs,clamp,cross,dFdx,dFdy,dot,float,length,max,min,mix,smoothstep,sRGBTransferEOTF,sRGBTransferOETF,texture,uniform,vec2,vec3} from 'three/tsl'
+import {If,abs,clamp,cross,dFdx,dFdy,dot,float,length,max,min,mix,sign,smoothstep,sRGBTransferEOTF,sRGBTransferOETF,texture,uniform,vec2,vec3} from 'three/tsl'
+
+import {elevation as cameraPitch} from '../camera.mjs'
+
+// Cross products have opposite orientation on the two rendering backends.
+// The battlefield camera is orthographic with a fixed azimuth and pitch.
+const eye=vec3(0,Math.sin(cameraPitch),Math.cos(cameraPitch))
 
 // Both textures are linear, world aligned and sampled at texel centres.
 // Placeholder ownership stays with the compositor, scene textures with the map.
@@ -11,6 +17,7 @@ export function createIndirectUniforms(){
   return {
     enabled:uniform(0),baked:sampler(),local:sampler(),invSize:uniform(new Vector2(1,1)),edge:uniform(new Vector2(.5,.5)),
     window:uniform(new Vector4(0,0,1,1)),illumination:uniform(new Vector3(1,1,1)),
+    lightDelta:uniform(new Vector3()),horizon:uniform(new Vector4(0,0,0,0)),
     strength:uniform(0),dynamic:uniform(0),empty,dispose:()=>empty.dispose(),
   }
 }
@@ -25,6 +32,10 @@ export function syncIndirectUniforms(u,field){
   u.edge.value.set(.5/field.baked.image.width,1/field.baked.image.height)
   u.window.value.copy(field.window)
   u.illumination.value.copy(field.illumination)
+  if(field.lightDelta)u.lightDelta.value.copy(field.lightDelta)
+  else u.lightDelta.value.set(0,0,0)
+  if(field.horizon)u.horizon.value.copy(field.horizon)
+  else u.horizon.value.set(0,0,0,0)
   u.strength.value=field.strength
   u.dynamic.value=field.dynamic
 }
@@ -58,7 +69,8 @@ export function applyIndirectLighting(u,color,world,raw,h=float(0)){
       // This pass operates on a display-referred colour. Return to linear
       // light for incident energy and visibility, then re-encode just once.
       const base=sRGBTransferEOTF(max(color,vec3(0)))
-      const side=float(1).sub(abs(areaNormal.y).div(max(.00001,length(areaNormal))))
+      const normal=areaNormal.div(max(.00001,length(areaNormal)))
+      const side=float(1).sub(abs(normal.y))
       const altitude=world.y.sub(rising.a.mul(320).sub(64))
       const elevation=smoothstep(1.5,26,altitude)
       const wall=side.mul(.78).add(elevation.mul(.22))
@@ -67,8 +79,23 @@ export function applyIndirectLighting(u,color,world,raw,h=float(0)){
       // The sky fills an open shadow from above. Recesses lose this cool
       // component first and keep the warmer, short-range reflected light.
       const direct=base.mul(vec3(1).sub(vec3(1.03,1,.89).mul(skyLoss)))
+      // First-order change of incidence relative to the baked sun. Keep
+      // both static lobes, AO and nearby lamps independent of one another.
+      const facing=dot(normal,u.lightDelta).mul(sign(dot(normal,eye)))
+      const transfer=clamp(facing.add(1),.45,1.5).toVar()
+      // No horizon fetch on open ground, beyond the local grid or at the
+      // baked angle. Only probe receivers with a wall or shelter nearby.
+      If(u.horizon.w.greaterThan(.005).and(near.greaterThan(.01)).and(max(wall,sheltered).greaterThan(.01)),()=>{
+        const probe=nearUV.add(u.horizon.xy)
+        const border=min(probe,probe.oneMinus())
+        const valid=smoothstep(.005,.045,min(border.x,border.y)).mul(near)
+        const crest=u.local.sample(probe).level(0).a.mul(320).sub(64)
+        const rise=crest.sub(max(height,world.y)).sub(u.horizon.z)
+        const shadow=smoothstep(1.5,24,rise).mul(valid).mul(u.horizon.w)
+        transfer.mulAssign(shadow.oneMinus())
+      })
       const irradiance=baked.rgb.mul(1/3).add(rising.rgb.mul(.85).mul(wall))
-        .mul(u.illumination).mul(u.strength)
+        .mul(u.illumination).mul(u.strength).mul(transfer)
         .add(local.rgb.mul(near).mul(u.dynamic).mul(1.48))
       // Estimate diffuse response from the visible receiver, attenuating
       // specular glints, illuminated markers and high-saturation team paint.

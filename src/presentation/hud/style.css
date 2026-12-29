@@ -10,12 +10,26 @@ html[data-edge-scroll="1"], html[data-edge-scroll="1"] * {
 #environment-controls, #gm-panel {
   cursor:var(--sc-cursor-arrow,default);
 }
+html[data-cursor-pressed="1"] #environment-controls,
+html[data-cursor-pressed="1"] #gm-panel {
+  cursor:var(--sc-cursor-arrow-click,default);
+}
 #environment-controls :is(button:not(:disabled),select,summary,label),
 #gm-panel :is(button:not(:disabled),select,summary,label,input[type="range"],input[type="checkbox"]) {
   cursor:var(--sc-cursor-hand,pointer)!important;
 }
+#environment-controls :is(button:not(:disabled),select,summary,label):active,
+html[data-cursor-pressed="1"] #environment-controls :is(button:not(:disabled),select,summary,label):hover,
+#gm-panel :is(button:not(:disabled),select,summary,label,input[type="range"],input[type="checkbox"]):active,
+html[data-cursor-pressed="1"] #gm-panel :is(button:not(:disabled),select,summary,label,input[type="range"],input[type="checkbox"]):hover {
+  cursor:var(--sc-cursor-hand-click,grabbing)!important;
+}
 #environment-controls button:disabled, #gm-panel button:disabled {
   cursor:var(--sc-cursor-arrow,default)!important;
+}
+html[data-cursor-pressed="1"] #environment-controls button:disabled,
+html[data-cursor-pressed="1"] #gm-panel button:disabled {
+  cursor:var(--sc-cursor-arrow-click,default)!important;
 }
 #hud {
   --gold:#ebc586;
@@ -31,6 +45,9 @@ html[data-edge-scroll="1"], html[data-edge-scroll="1"] * {
   font-variant-numeric:tabular-nums;color:var(--chalk);text-shadow:0 1px 2px #000;
   cursor:var(--sc-cursor-arrow,default);
 }
+html[data-cursor-pressed="1"] #hud {
+  cursor:var(--sc-cursor-arrow-click,default);
+}
 #hud *, #hud *::before, #hud *::after {box-sizing:border-box}
 #hud [hidden] {display:none!important}
 #hud button {
@@ -44,8 +61,10 @@ html[data-edge-scroll="1"], html[data-edge-scroll="1"] * {
   filter:brightness(1.24);outline:1px solid #d5ae74;outline-offset:-2px;color:#ffe3b3;
 }
 #hud button.active {box-shadow:inset 0 0 25px #be732845,inset 0 -3px 0 #b68444,0 2px #060705;color:var(--gold)}
-#hud button:active:not(:disabled) {transform:translateY(2px);box-shadow:inset 0 2px 8px #000}
+#hud button:active:not(:disabled) {transform:translateY(2px);box-shadow:inset 0 2px 8px #000;cursor:var(--sc-cursor-hand-click,grabbing)}
+html[data-cursor-pressed="1"] #hud button:hover:not(:disabled) {cursor:var(--sc-cursor-hand-click,grabbing)}
 #hud button:disabled {cursor:var(--sc-cursor-arrow,default);color:#878575}
+html[data-cursor-pressed="1"] #hud button:disabled {cursor:var(--sc-cursor-arrow-click,default)}
 #hud .stamp {
   width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.75;
   stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 1px 1px #000c);pointer-events:none;
@@ -106,6 +125,32 @@ html[data-edge-scroll="1"], html[data-edge-scroll="1"] * {
 #hud .hud-top .telemetry .stamp {
   width:clamp(17px,1.45vw,24px);height:clamp(17px,1.45vw,24px);color:var(--ink,var(--gold));
 }
+#hud #hud-clock-box {
+  position:relative;flex:none;white-space:nowrap;min-height:24px;
+  color:#ffe4ab;cursor:help;
+}
+#hud #hud-clock-box .stamp, #hud #hud-day-phase {color:inherit}
+#hud #hud-day-phase {
+  font:700 clamp(12px,1.08vw,17px)/1.1 sans-serif;letter-spacing:.04em;
+  text-shadow:0 1px 3px #000;
+}
+#hud #hud-clock-box:focus-visible {outline:1px solid currentColor;outline-offset:2px}
+#hud #hud-clock-tip {
+  position:absolute;top:calc(100% + 9px);left:50%;transform:translateX(-50%);z-index:41;
+  display:grid;grid-template-columns:auto auto;align-items:baseline;gap:5px 18px;
+  padding:9px 13px;background:#0c1119f5;border:1px solid #56606b;
+  border-top:2px solid currentColor;border-radius:4px;box-shadow:0 4px 14px #0008;
+  opacity:0;pointer-events:none;transition:opacity .12s ease-out;
+  font:500 13px/1.35 sans-serif;letter-spacing:0;
+}
+#hud #hud-clock-tip span {color:#d9dee5}
+#hud #hud-clock-tip time {
+  font:700 14px/1.35 var(--mono);font-variant-numeric:tabular-nums;
+  text-align:right;color:#ffefd4;
+}
+#hud #hud-clock-tip small {grid-column:1/-1;font-size:12px}
+#hud #hud-clock-tip .clock-sight {border-top:1px solid #ffffff26;padding-top:5px}
+#hud #hud-clock-box:is(:hover,:focus-visible) #hud-clock-tip {opacity:1}
 #hud[data-relief="terran"] .hud-top .telemetry .stamp {width:clamp(16px,1.3vw,20px);height:auto;aspect-ratio:1}
 #hud[data-relief="terran"] .hud-top .hud-port button {height:23px}
 #hud[data-relief="terran"] .hud-top .hud-port button[data-action="battle-menu"]::after {
@@ -1159,6 +1204,9 @@ html[data-edge-scroll="1"], html[data-edge-scroll="1"] * {
   font:700 12.5px/1 "PingFang SC","Microsoft YaHei",sans-serif;
   cursor:var(--sc-cursor-hand,pointer);
 }
+#hud .chat-log-scope:active {
+  cursor:var(--sc-cursor-hand-click,grabbing);
+}
 #hud .chat-log-input {
   flex:1 1 auto;
   min-width:0;
@@ -1200,7 +1248,8 @@ html[data-edge-scroll="1"], html[data-edge-scroll="1"] * {
 #hud .hud-tip {z-index:41}
 #hud .hud-modal {z-index:30}
 #hud .hud-modal section {background:var(--case) center/100% 100%}
-#hud .hud-message {z-index:32}
+#hud .hud-message {z-index:56}
+#hud:has(.camp-boss-bar:not([hidden])) .hud-message {top:148px}
 /* Full-bleed WebGL diorama canvas while the SC2 front-end shell is open */
 html.shell-active {
   --top:0px;
@@ -2244,8 +2293,9 @@ html.shell-active #labels {
   letter-spacing: 0.06em;
   padding: 6px 14px;
   border-radius: 3px;
-  cursor: pointer;
+  cursor: var(--sc-cursor-hand, pointer);
 }
+.camp-skip-btn:active { cursor: var(--sc-cursor-hand-click, grabbing); }
 .camp-skip-btn:hover { background: rgba(245, 158, 11, 0.22); }
 .camp-objectives {
   position: fixed;
@@ -2517,8 +2567,9 @@ html.shell-active #labels {
   color: #f8fafc;
   font-size: 13px;
   font-weight: 600;
-  cursor: pointer;
+  cursor: var(--sc-cursor-hand, pointer);
 }
+.camp-out-btn:active { cursor: var(--sc-cursor-hand-click, grabbing); }
 .camp-out-btn.primary {
   background: linear-gradient(180deg, #d97706, #b45309);
   border-color: #fbbf24;
@@ -2552,8 +2603,9 @@ html.shell-active #labels {
   background: rgba(9, 16, 28, 0.86);
   border: 1px solid rgba(100, 116, 139, 0.55);
   border-radius: 3px;
-  cursor: pointer;
+  cursor: var(--sc-cursor-hand, pointer);
 }
+.camp-cp-btn:active { cursor: var(--sc-cursor-hand-click, grabbing); }
 .camp-cp-btn:hover {
   border-color: #38bdf8;
   color: #e0f2fe;
@@ -2620,10 +2672,11 @@ html.shell-active #labels {
   border-radius: 3px;
   color: #fef3c7;
   font-size: 12px;
-  cursor: pointer;
+  cursor: var(--sc-cursor-hand, pointer);
 }
+.camp-merc-btn:active:not(:disabled) { cursor: var(--sc-cursor-hand-click, grabbing); }
 .camp-merc-btn span { font-size: 11px; color: #fde68a; }
-.camp-merc-btn:disabled { opacity: 0.45; cursor: not-allowed; filter: grayscale(0.4); }
+.camp-merc-btn:disabled { opacity: 0.45; cursor: var(--sc-cursor-arrow, not-allowed); filter: grayscale(0.4); }
 .camp-merc-btn:hover:not(:disabled) { filter: brightness(1.16); }
 .camp-text-tags {
   position: fixed;
@@ -2777,10 +2830,10 @@ html.shell-active #labels {
   border:4px double var(--edge);border-image:none;border-radius:14px;box-shadow:inset 0 0 20px #000b;
 }
 #hud[data-race^="wc_"] .hud-modal .score-crown {
-  margin:-52px auto 8px;width:72px;height:72px;background:var(--paint);
+  margin:-52px auto 8px;width:72px;height:72px;padding:7px;background:var(--paint);
   border:2px solid var(--edge);border-radius:var(--curve);overflow:hidden;
 }
-#hud[data-race^="wc_"] .hud-modal .score-crown .v19-crest-img {object-fit:contain;width:100%;height:100%}
+#hud[data-race^="wc_"] .hud-modal .score-crown .v19-crest-img {object-fit:contain;width:100%;height:100%;filter:brightness(1.42) drop-shadow(0 2px 5px #000f)}
 #hud[data-rules="warcraft"] .hud-top .telemetry {justify-content:space-evenly;gap:3px}
 #hud[data-rules="warcraft"] .hud-top .telemetry span {gap:3px}
 #hud[data-rules="warcraft"] .hud-top .telemetry b {font-size:clamp(12px,1vw,16px)}
@@ -2789,7 +2842,6 @@ html.shell-active #labels {
 #hud #hud-upkeep[data-income="7"] {color:#ffc579}
 #hud #hud-upkeep[data-income="4"] {color:#ff977b}
 @media(max-width:1140px) {
-  #hud[data-rules="warcraft"] .hud-bank #hud-clock-box .stamp {display:none}
   #hud[data-rules="warcraft"] .hud-top .telemetry {gap:1px}
   #hud[data-rules="warcraft"] .hud-top .telemetry span {gap:2px}
   #hud #hud-upkeep {font-size:10px}
@@ -2882,8 +2934,11 @@ html.shell-active #labels {
   color: #fef3c7;
   font-size: 13.5px;
   font-weight: 600;
-  cursor: pointer;
+  cursor: var(--sc-cursor-hand, pointer);
   text-align: center;
+}
+.camp-ugc-dialog-btn:active {
+  cursor: var(--sc-cursor-hand-click, grabbing);
 }
 .camp-ugc-dialog-btn:hover {
   border-color: #fbbf24;

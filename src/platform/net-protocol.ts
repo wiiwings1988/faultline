@@ -1,3 +1,4 @@
+import type {TavernAction,TavernEvent} from '../application/contracts.ts'
 import type {
   AiProfile,
   Command,
@@ -103,6 +104,7 @@ export type NetFramePatch =
     }
 
 export type ClientMessage =
+  | ({type:'tavern'} & TavernAction)
   | {type: 'hello'; name: string; token?: string}
   | {type: 'set_name'; name: string}
   | {type: 'list_rooms'}
@@ -177,6 +179,7 @@ export type ClientMessage =
   | {type: 'ping'; ts: number}
 
 export type ServerMessage =
+  | ({type:'tavern'} & TavernEvent)
   | {type: 'welcome'; playerId: string; token: string; name: string; serverVersion: string}
   | {type: 'room_list'; rooms: readonly RoomSummary[]}
   | {type: 'mm_state'; matchmaking: MatchmakingStateSnapshot}

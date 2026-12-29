@@ -1,23 +1,11 @@
-import {wc3Icons,wc3ModelPacks} from '../../../models/wc3/assets.ts'
+import {wc3ModelPacks} from '../../../models/wc3/assets.ts'
 import {renderTopBar} from '../../shared/top-bar.ts'
-import {v19UiArt} from '../../shared/v19-art.ts'
+export {raceCrests as badges} from '../../shared/race-crests.ts'
 import type {UIPageContext} from '../../types.ts'
 import {RACES, RACE_TITLE, ROSTER_HINT, ROSTER_TITLE} from './lineup.ts'
 
 export const hasWcAssets = Boolean(wc3ModelPacks.wc3_hpea)
 export const availableRaces = RACES.filter(id => hasWcAssets || !id.startsWith('wc_'))
-export const badges = {
-  wc_human:wc3Icons.Hpal, wc_orc:wc3Icons.Obla, wc_undead:wc3Icons.Udea, wc_nightelf:wc3Icons.Edem,
-  terran:v19UiArt.crestTerran, zerg:v19UiArt.crestZerg, protoss:v19UiArt.crestProtoss,
-}
-const units = {
-  wc_human:'圣骑士', wc_orc:'剑圣', wc_undead:'死亡骑士', wc_nightelf:'恶魔猎手',
-  terran:'火蝠', zerg:'刺蛇', protoss:'狂热者',
-}
-const places = {
-  wc_human:'联盟整备', wc_orc:'部落整备', wc_undead:'亡灵整备', wc_nightelf:'暗夜整备',
-  terran:'战舰整备舱', zerg:'母巢孵化室', protoss:'星舰圣殿',
-}
 
 function tool(cmd:string,title:string,path:string) {
   return `<button type="button" class="v19-btn vs-tool" data-vs="${cmd}" title="${title}" aria-label="${title}">
@@ -32,7 +20,7 @@ export function renderVersusLobbyView(ctx:UIPageContext):string {
     <main class="vs-hall shell-stage-versus">
       <div class="vs-shadow"></div>
       <section class="versus-hero-viewport" aria-label="阵营整备场景，拖动可旋转单位">
-        <div class="vs-identity" aria-live="polite" aria-atomic="true"><small></small><h2></h2><span></span></div>
+        <div class="vs-identity" aria-live="polite" aria-atomic="true"><h2></h2></div>
         <div class="vs-stage-note" role="status">正在载入整备场景…</div>
         <nav class="vs-race-switch" aria-label="切换出战阵营">
           <button type="button" class="v19-btn" data-vs="race-prev" aria-keyshortcuts="ArrowLeft" aria-label="上一个阵营">
@@ -112,9 +100,8 @@ export function addRoomTools(room:HTMLElement) {
 export function syncControls(root:HTMLElement,ctx:UIPageContext) {
   const {playerRace:race,rosterMode,settingsOpen,hotkeyPreset,busy}=ctx.state
   const find=(selector:string)=>root.querySelector<HTMLElement>(selector)!
-  find('.vs-identity small').textContent=places[race]
   find('.vs-identity h2').textContent=RACE_TITLE[race]
-  find('.vs-identity span').textContent=race==='terran'?units[race]+' · '+ROSTER_TITLE[rosterMode]:units[race]
+  find('.versus-hero-viewport').dataset.faction=race
   find('.vs-personal-roster').hidden=race!=='terran'
   root.querySelectorAll<HTMLButtonElement>('[data-lobby-roster]').forEach(b=>{
     const selected=b.dataset.lobbyRoster===rosterMode
@@ -125,7 +112,7 @@ export function syncControls(root:HTMLElement,ctx:UIPageContext) {
   for(const [action,delta,arrow] of [['prev',-1,'←'],['next',1,'→']] as const){
     const target=availableRaces[(index+delta+availableRaces.length)%availableRaces.length]
     const key=find('[data-vs="race-'+action+'"]')
-    key.title=arrow+' '+RACE_TITLE[target]+' · 数字键 '+(RACES.indexOf(target)+1)
+    key.title=arrow+' '+RACE_TITLE[target]+' · 数字键 '+(availableRaces.indexOf(target)+1)
     key.setAttribute('aria-label','切换至'+RACE_TITLE[target])
   }
   find('.vs-race-switch').inert=busy

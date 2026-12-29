@@ -1,5 +1,7 @@
 # 四族团战性能专项
 
+后续实测见[首次阵亡与固定高画质团战](WC-SC-Teamfight-First-Loss.md)。本页保留合入新版主干前的历史数据。
+
 2026-12-28 · [整合版入口](../../StarCraft3.html) · [上轮声画专项](WC-SC-Teamfight-Review.md) · [构建记录](../../.work/wc-perf-1228/loss-build.log)
 
 ## 空闲负载下的实测

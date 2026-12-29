@@ -390,7 +390,11 @@ export class Session {
         const ugcStarter = !bats.length && !fallback.length && frame.campaign
           ? this.allies.filter(e => !e.unselectable && !D[e.kind].building)
           : []
-        const openingUnits = bats.length ? bats : fallback.length ? fallback : ugcStarter
+        const openingUnits = bats.length
+          ? bats
+          : fallback.length
+            ? fallback
+            : (frame.campaign?.missionId.startsWith('wc3_ugc:') && ugcStarter.length > 1 ? [ugcStarter[0]] : ugcStarter)
         this.choose(openingUnits)
         if (this.opening && (frame.viewerTeam !== undefined || openingUnits[0])) {
           const home = openingUnits[0] ?? this.allies[0]
@@ -1475,7 +1479,12 @@ export class Session {
     }
     if (id.startsWith('focus:')) {
       this.feedback.play('uiSubselect')
-      return this.choose(this.frame.entities.filter(e => e.id === Number(id.slice(6))))
+      const targetId = Number(id.slice(6))
+      const found = this.frame.entities.filter(e => e.id === targetId)
+      if (found[0] && this.chosen.length === 1 && this.chosen[0].id === targetId) {
+        this.camera.look(found[0])
+      }
+      return this.choose(found)
     }
     if (id === 'send') {
       this.quick('army')
@@ -1724,15 +1733,36 @@ export class Session {
       const caster = this.abilityCaster(abilityId,append)
       const spec = SC2_ABILITIES[abilityId] ?? caster?.heroView?.actions.find(a=>a.id===abilityId)
       if (!spec) return
-      if (spec.targeting === 'unit' && !hit) {
+      let resolvedHit = hit
+      if (spec.targeting === 'unit' && abilityId.startsWith('ugc:cast:')) {
+        const wantAlly = 'aim' in spec && spec.aim === 'ally'
+        const validUgcUnitTarget = (cand?: Entity) => {
+          if (!cand || cand.hp <= 0 || cand.resource || cand.invulnerable || cand.unselectable) return false
+          const isFriendly = cand.team === selfTeam || Boolean(this.frame.allyTeams?.includes(cand.team))
+          return wantAlly ? isFriendly : (!isFriendly && cand.team !== NEUTRAL_TEAM)
+        }
+        if (!validUgcUnitTarget(resolvedHit)) {
+          resolvedHit = undefined
+          let bestDist = 140
+          for (const cand of this.frame.entities) {
+            if (!validUgcUnitTarget(cand)) continue
+            const d = Math.hypot(cand.x - p.x, cand.y - p.y)
+            if (d < bestDist) {
+              bestDist = d
+              resolvedHit = cand
+            }
+          }
+        }
+      }
+      if (spec.targeting === 'unit' && !resolvedHit) {
         this.feedback.play('error')
         return this.say('请左键点选目标单位')
       }
       if (caster) {
-        const tree = hit?.resource?.appearance === 'tree' &&
+        const tree = resolvedHit?.resource?.appearance === 'tree' &&
           ['hero:cast:Aeat','hero:cast:Agra','hero:cast:Aesn','hero:cast:AEfn'].includes(abilityId)
-        const point = tree ? {x:hit.x,y:hit.y} : p
-        this.issue({action:'ability',ability:abilityId,...point,target:hit?.id,append},[caster])
+        const point = tree && resolvedHit ? {x:resolvedHit.x,y:resolvedHit.y} : p
+        this.issue({action:'ability',ability:abilityId,...point,target:resolvedHit?.id,append},[caster])
       } else if (abilityId === 'repair_target' && hit) {
         this.issue({action: 'repair', target: hit.id, append})
       } else if (abilityId === 'ghost_deploy') {

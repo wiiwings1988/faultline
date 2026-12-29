@@ -306,12 +306,13 @@ function resolveCreepCode(code: string, tableCode: string, randomLevel: number):
   return RANDOM_CREEP_BY_LEVEL[Math.max(0, Math.min(RANDOM_CREEP_BY_LEVEL.length - 1, lvl))]
 }
 
-function objects(
+function objectsPass(
   bytes: Uint8Array,
   terrain: ReturnType<typeof readTerrain>,
   source: CrosscraftMapSource,
   units: boolean,
   treeCodes: ReadonlySet<string>,
+  assumeSub11Skin: boolean,
   placedOut?: Wc3UgcPlacedUnit[],
 ) {
   const reader = new Reader(bytes, 'W3do')
@@ -329,9 +330,8 @@ function objects(
     reader.take(4) // z
     const wcAngle = reader.coord()
     reader.take(12) // scale x, y, z
-    // Subversion 11+ always embeds a 4-byte skin ID (which may be \0\0\0\0).
-    // Hybrid 1.32 maps on subversion 9 also insert an ASCII skin ID before flags(0..3).
-    if (subversion >= 11 || hasInlineAsciiSkin(reader)) reader.take(4)
+    // Reforged 1.32+ subversion 11 embeds a 4-byte skin ID, whereas classic TFT 1.07–1.31 W3do v8.11 omits it.
+    if ((assumeSub11Skin && subversion >= 11) || hasInlineAsciiSkin(reader)) reader.take(4)
     const flags = reader.u8()
     const inBounds = x >= 0 && y >= 0 && x < terrain.columns * 16 && y < terrain.rows * 16
     if (!units) {
@@ -351,7 +351,7 @@ function objects(
     const player = reader.u32()
     if (player >= 24 && player <= 27) extendedSlots = true
     reader.take(10)
-    if (subversion >= 11) reader.take(4)
+    if (assumeSub11Skin && subversion >= 11) reader.take(4)
     const loot = drops(reader)
     const gold = reader.u32()
     reader.take(4)
@@ -421,6 +421,32 @@ function objects(
   return uniqueStarts
 }
 
+function objects(
+  bytes: Uint8Array,
+  terrain: ReturnType<typeof readTerrain>,
+  source: CrosscraftMapSource,
+  units: boolean,
+  treeCodes: ReadonlySet<string>,
+  placedOut?: Wc3UgcPlacedUnit[],
+) {
+  const prevTrees = source.trees.length
+  const prevMines = source.goldMines.length
+  const prevNeutrals = source.neutrals.length
+  const prevPlaced = placedOut?.length ?? 0
+  try {
+    return objectsPass(bytes, terrain, source, units, treeCodes, true, placedOut)
+  } catch (firstErr) {
+    if (bytes.byteLength >= 12 && new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(8, true) >= 11) {
+      source.trees.length = prevTrees
+      source.goldMines.length = prevMines
+      source.neutrals.length = prevNeutrals
+      if (placedOut) placedOut.length = prevPlaced
+      return objectsPass(bytes, terrain, source, units, treeCodes, false, placedOut)
+    }
+    throw firstErr
+  }
+}
+
 export function parseWarcraftSections(
   land: Uint8Array,
   path: Uint8Array,
@@ -449,6 +475,13 @@ export function parseWarcraftSections(
 export function isPackedWarcraftBlob(bytes: Uint8Array): boolean {
   return bytes.byteLength >= 20 &&
     bytes[0] === 0x57 && bytes[1] === 0x43 && bytes[2] === 0x33 && bytes[3] === 0x4c
+}
+
+export function isWarcraftArchiveBlob(bytes: Uint8Array): boolean {
+  if (bytes.byteLength < 32) return false
+  const isHm3w = bytes[0] === 0x48 && bytes[1] === 0x4d && bytes[2] === 0x33 && bytes[3] === 0x57
+  const isMpq = bytes[0] === 0x4d && bytes[1] === 0x50 && bytes[2] === 0x51 && bytes[3] === 0x1a
+  return isHm3w || isMpq
 }
 
 export function parsePackedWarcraftBlob(bytes: Uint8Array): LocalData {

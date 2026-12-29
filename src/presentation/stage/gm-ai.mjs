@@ -1,15 +1,10 @@
 import {HZ} from '../../domain/shared.ts'
+import {FACTIONS} from '../../units/sc2-terran.ts'
 
 const WAVE_LABELS={
   gather:'集结蓄力',
   attack:'全军进攻',
   retreat:'战术撤退',
-}
-
-const RACE_LABELS={
-  terran:'人类',
-  zerg:'异虫',
-  protoss:'星灵',
 }
 
 const PROFILE_BADGES={
@@ -61,7 +56,7 @@ export class AiDebugControl {
 <div class="gm-ai-assign">
   <label for="gm-ai-faction">敌方阵营</label>
   <select id="gm-ai-faction">
-    <option value="terran">人类 Terran</option>
+    <option value="terran">${FACTIONS.terran} Terran</option>
     <option value="zerg">异虫 Zerg</option>
     <option value="protoss">星灵 Protoss</option>
   </select>
@@ -112,7 +107,7 @@ export class AiDebugControl {
 
     const refreshAssignButton=()=>{
       const chosenRace=this.factionSelect.value||'terran'
-      const raceLabel=RACE_LABELS[chosenRace]||'人类'
+      const raceLabel=FACTIONS[chosenRace]||FACTIONS.terran
       if(!this.liveActive){
         this.assignBtn.dataset.active='false'
         this.assignBtn.textContent=`▶ 指派并启动「${raceLabel}」电脑 AI`
@@ -220,7 +215,7 @@ export class AiDebugControl {
     this.tacticalBox.checked=info.tacticalEnabled
     this.macroBox.checked=info.macroEnabled
     this.badge.dataset.idle=String(!info.aiActive)
-    const raceTitle=RACE_LABELS[activeRace]||'人类'
+    const raceTitle=FACTIONS[activeRace]||FACTIONS.terran
     this.badge.textContent=info.aiActive
       ?`${raceTitle} · ${PROFILE_BADGES[activeProfile]||'运转中'}`
       :PROFILE_BADGES.none

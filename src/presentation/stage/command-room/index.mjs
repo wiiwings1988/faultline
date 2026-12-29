@@ -7,12 +7,11 @@ import {RoomDissolve} from './dissolve.mjs'
 import {createRooms} from './scene.mjs'
 import {createRoomPrewarm} from './prewarm.mjs'
 import {createCommanders} from './wc3.mjs'
-import {presentationRace} from '../../../units/sc2-terran.ts'
 
 const {lerp,clamp,smoothstep}=T.MathUtils
 
 function projection(camera) {
-  let centerX,centerY,span,x=0,y=0,turn=0,attention=0
+  let centerX,centerY,width,height,span,x=0,y=0,turn=0,attention=0
   return (args,buffer,dt,t,order,changed)=>{
     const {room,yaw=0,pointerX=0,pointerY=0}=args
     const ratio=buffer.width/buffer.height
@@ -25,18 +24,22 @@ function projection(camera) {
     const glide=1-Math.exp(-dt*4.8)
     centerX=lerp(centerX??midX,midX,glide)
     centerY=lerp(centerY??midY,midY,glide)
+    width=lerp(width??rw,rw,glide)
+    height=lerp(height??rh,rh,glide)
     span=lerp(span??roomSpan,roomSpan,glide)
     x=lerp(x,clamp(pointerX,-1,1),glide)
     y=lerp(y,clamp(pointerY,-1,1),glide)
     turn=lerp(changed?0:turn,clamp(yaw,-1.6,1.6),1-Math.exp(-dt*12))
     attention=lerp(attention,Math.abs(yaw)>.04 ? .86 : Math.max(0,.57-Math.abs(pointerX)*.42),glide)
     const cx=lerp(centerX,.5,order*.78),cy=lerp(centerY,.5,order*.78)
+    // One projection for all seven factions. The WC paintings follow the
+    // projected deck; actors never move the optical centre or change the lens.
     camera.position.set(x*3.1+.5*Math.sin(t*.42),17.25+y*1.12-order*2.8,82-10*order)
     camera.lookAt(0,11.15+order*2.03,0)
     camera.fov=2*Math.atan(lerp(span,42,order)/164)*180/Math.PI
     camera.setViewOffset(buffer.width,buffer.height,(.5-cx)*buffer.width,(.5-cy)*buffer.height,buffer.width,buffer.height)
 
-    return {turn,attention}
+    return {turn,attention,x,y,cx,cy,w:lerp(width,1,order*.78),h:height}
   }
 }
 
@@ -46,7 +49,7 @@ function createDrawing(resources,optics,library,art,loader) {
   const camera=new T.PerspectiveCamera(26,1,10,232)
   const project=projection(camera)
   const update=createRooms(scene,library,art,resources,optics)
-  const commanderFor=createCommanders(loader,resources,optics)
+  const commanderFor=createCommanders(loader,resources)
   const composite=new optics.LobbyHangarComposite()
   const dissolve=new RoomDissolve()
   resources.owned.add(composite)
@@ -59,11 +62,9 @@ function createDrawing(resources,optics,library,art,loader) {
     if(resources.disposed||!args.room)return
     renderer.getDrawingBufferSize(size)
     if(!size.width||!size.height)return
-    const {room,playerRace,now}=args
-    const next=presentationRace(playerRace)
-    const commander=commanderFor(playerRace)
-    const ready=prewarm(renderer,next,race)
-    if(commander&&!commander.update)return false
+    const {room,playerRace:next,now}=args
+    const requested=commanderFor(next)
+    const ready=requested ? !!requested.room : prewarm(renderer,next,race)
     if(!race&&!ready)return false
     const changed=ready&&race!==undefined&&race!==next
     const dt=previous===undefined ? .016 : clamp((now-previous)*.001,0,.067)
@@ -72,33 +73,41 @@ function createDrawing(resources,optics,library,art,loader) {
     launchTime=room.launch?Math.min(1.2,launchTime+dt):0
     const order=smoothstep(launchTime,0,.86)
     race??=next
-    const {turn,attention}=project(args,size,dt,clock,order,changed)
+    // Capture the actual outgoing room, even on WC -> WC. Its private rig
+    // stays alive until both the incoming painting and skeleton are ready.
+    const commander=commanderFor(race)?.room
+    const view=project(args,size,dt,clock,order,changed)
+    const active=commander?.scene??scene
     // Three r170 submits shadows before updating the light counts. Prime the
     // active room's lights after a switch or an offscreen prewarm draw.
-    if(update(race,clock,attention,order,turn,camera,race===next?commander:null)&&!renderer.isWebGPURenderer){
+    if(commander){
+      commander.update(renderer,camera,view,clock,order)
+    }else if(update(race,clock,view.attention,order,view.turn,camera)&&!renderer.isWebGPURenderer){
       renderer.compile(lightsOnly,camera,scene)
     }
 
     // Cross-fade two finished views. Switching never resets the room clock
     // or runs an actor reveal, and the outgoing side is a single GPU image.
-    const edge=room.cinema||room.launch?1.05:room.x+room.width+.065
+    const edge=commander ? 0 : room.cinema||room.launch?1.05:room.x+room.width+.065
     if(changed){
       const cap=dissolve.prepareCapture(size.width,size.height)
       const prevRt=renderer.getRenderTarget()
       try{
         renderer.setRenderTarget(cap)
-        composite.render(renderer,scene,camera,edge,race==='terran')
+        composite.render(renderer,active,camera,edge,race==='terran')
       }finally{
         renderer.setRenderTarget(prevRt)
       }
       dissolve.finishCapture(renderer,clock)
       race=next
     }else{
-      composite.render(renderer,scene,camera,edge,race==='terran')
+      composite.render(renderer,active,camera,edge,race==='terran')
       dissolve.paint(renderer,size.width,size.height,clock)
     }
     pumpHdTextureSwaps(renderer,dt*1000,2)
-    return true
+    // The last complete view stays animated while the requested room loads.
+    // Only dismiss its loading notice once we paint the new one.
+    return ready&&!changed
   }
 }
 

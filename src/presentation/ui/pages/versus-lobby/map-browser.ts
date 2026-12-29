@@ -57,14 +57,17 @@ export function resolveActiveLobbyMapSpec(state: Readonly<UISharedState>): Activ
     const vents = lm.vents ?? catEntry?.vents ?? 0
     const era = lm.era ?? catEntry?.era ?? '风暴地貌'
     const isWc3 = lm.region.crosscraft?.source === 'warcraft' || catEntry?.game === 'wc3'
+    const isScripted = Boolean(catEntry?.isScriptedUgc || lm.region.crosscraft?.mode === 'ugc_scripted')
     const trackLabel = catEntry
-      ? (getMapTrack(catEntry) === 'competitive' ? '对战赛事' : '用户 UGC')
+      ? (catEntry.isScriptedUgc ? '内置 UGC' : getMapTrack(catEntry) === 'competitive' ? '对战赛事' : '用户 UGC')
       : '本地 UGC'
     return {
       title: lm.catalogId ? lm.name : '本地 · ' + lm.name.replace(/\.(scm|scx|w3m|w3x|json)$/i, ''),
       sizeLabel,
-      startsLabel: `${starts} 出生点`,
-      resourceLabel: isWc3 ? `树木 ${minerals} · 金矿 ${vents}` : `${minerals}矿 · ${vents}气`,
+      startsLabel: isScripted ? '5v5 蜀魏对抗' : `${starts} 出生点`,
+      resourceLabel: isScripted
+        ? (catEntry?.isScriptedUgc ? `武将 ${vents} · 树木 ${minerals}` : `树木 ${minerals} · 脚本场景`)
+        : (isWc3 ? `树木 ${minerals} · 金矿 ${vents}` : `${minerals}矿 · ${vents}气`),
       terrainLabel: `${isWc3 ? '魔兽' : '星际'} · ${trackLabel} · ${era}`,
     }
   }
@@ -114,6 +117,7 @@ function synthesizeLocalUgcEntry(local: LocalMapSummary): CatalogMapEntry {
     layout12: 'local-import',
     featured: true,
     isObserver: false,
+    isScriptedUgc: local.region.crosscraft?.mode === 'ugc_scripted',
     searchKey: `${cleanTitle} ${local.name} ${era} 本地 ugc 自定义`.toLowerCase(),
   }
 }
@@ -302,11 +306,12 @@ export class VersusMapVaultController {
       if (q && !m.searchKey.includes(q)) return false
       return true
     })
-    // Keep imported local UGC, official maps, featured pre-bundled classics, and ready maps at the top
+    // Keep imported local UGC, built-in scripted UGC works, official maps, featured pre-bundled classics, and ready maps at the top
     return list.slice().sort((a, b) => {
       if (a.id === LOCAL_UGC_ROW_ID || b.id === LOCAL_UGC_ROW_ID) {
         return Number(b.id === LOCAL_UGC_ROW_ID) - Number(a.id === LOCAL_UGC_ROW_ID)
       }
+      if (a.isScriptedUgc !== b.isScriptedUgc) return Number(b.isScriptedUgc) - Number(a.isScriptedUgc)
       if (a.kind !== b.kind) return Number(b.kind === 'official') - Number(a.kind === 'official')
       const readyDiff = Number(isMapReadyLocal(b)) - Number(isMapReadyLocal(a))
       if (readyDiff !== 0) return readyDiff
@@ -647,7 +652,7 @@ export class VersusMapVaultController {
     const searchInput = root.querySelector<HTMLInputElement>('.vault-search-input')
     if (searchInput) {
       searchInput.placeholder = this.domain === 'warcraft'
-        ? '搜索魔兽地图名或地貌（如 回音群岛 / Echo Isles / 扭曲牧场 / Turtle Rock / ATR）…'
+        ? '搜索魔兽地图名或玩法（如 真三国无双 / 回音群岛 / Echo Isles / 扭曲牧场 / Turtle Rock）…'
         : '搜索星际地图名或玩法（如 灰烬之地 / Fighting Spirit / 失落神庙 / 富矿 / 岛战）…'
     }
 
@@ -772,14 +777,16 @@ export class VersusMapVaultController {
         ? '<em class="map-tag current">当前出战</em>'
         : isLocalUgc
           ? '<em class="map-tag official">本机 UGC</em>'
-          : m.kind === 'official'
-            ? '<em class="map-tag official">官方内置</em>'
+          : m.kind === 'official' || m.isScriptedUgc
+            ? `<em class="map-tag official">${m.isScriptedUgc ? '随端内置' : '官方内置'}</em>`
             : ready
               ? '<em class="map-tag ready">✓ 已就绪</em>'
               : '<em class="map-tag ready">按需直连</em>'
-      const resLine = m.game === 'wc3'
-        ? `树木 ${m.minerals} / 金矿 ${m.vents}`
-        : `${m.minerals}矿 / ${m.vents}气`
+      const resLine = m.isScriptedUgc
+        ? `5v5 蜀魏三路 · ${m.vents} 武将 / 树木 ${m.minerals}`
+        : m.game === 'wc3'
+          ? `树木 ${m.minerals} / 金矿 ${m.vents}`
+          : `${m.minerals}矿 / ${m.vents}气`
       const trackBadge = getMapTrack(m) === 'ugc' || isLocalUgc ? `UGC · ${m.subtagLabel}` : m.subtagLabel
       return `<button type="button" class="vault-map-row${isFocused ? ' active' : ''}"
         data-vault-map="${m.id}" title="单击预览地图参数 · 双击直接选定出战">
@@ -864,14 +871,15 @@ export class VersusMapVaultController {
       : ''
 
     const isWc3 = entry.game === 'wc3'
+    const isScripted = entry.isScriptedUgc
     const domainName = isWc3 ? '魔兽地图' : '星际地图'
-    const trackName = isLocalUgc || getMapTrack(entry) === 'ugc' ? '用户 UGC' : '对战赛事'
+    const trackName = isScripted ? '随端内置 UGC' : (isLocalUgc || getMapTrack(entry) === 'ugc' ? '用户 UGC' : '对战赛事')
     const primaryDotLabel = isWc3 ? '林木林带' : '晶矿簇'
-    const secondaryDotLabel = isWc3 ? '黄金矿洞' : '瓦斯井'
-    const primarySpecDt = isWc3 ? '林木储量' : '晶矿储量'
+    const secondaryDotLabel = isScripted ? '酒馆与据点' : (isWc3 ? '黄金矿洞' : '瓦斯井')
+    const primarySpecDt = isWc3 ? '林木规模' : '晶矿储量'
     const primarySpecDd = isWc3 ? `${entry.minerals} 棵林木` : `${entry.minerals} 簇晶矿`
-    const secondarySpecDt = isWc3 ? '黄金矿洞' : '高能瓦斯'
-    const secondarySpecDd = isWc3 ? `${entry.vents} 座金矿` : `${entry.vents} 座气井`
+    const secondarySpecDt = isScripted ? '登场武将' : (isWc3 ? '黄金矿洞' : '高能瓦斯')
+    const secondarySpecDd = isScripted ? `${entry.vents} 位三国名将` : (isWc3 ? `${entry.vents} 座金矿` : `${entry.vents} 座气井`)
 
     return `
       <div class="dossier-radar-frame v19-crt">
@@ -903,20 +911,25 @@ export class VersusMapVaultController {
       <div class="dossier-cta-row">${ctaHtml}</div>`
   }
 
+  // The independent multiplayer browser still follows the player's faction.
+  private get radarAccent() {
+    return this.ctx?.pageId === 'versus' ? undefined : this.ctx?.state.playerRace
+  }
+
   private async paintDossierRadar(rightEl: HTMLElement, entry: CatalogMapEntry): Promise<void> {
     const canvas = rightEl.querySelector<HTMLCanvasElement>('.vault-preview-canvas')
     if (!canvas) return
     if (entry.id === LOCAL_UGC_ROW_ID && this.ctx?.state.localMap?.region) {
-      drawRadar(canvas, {entry, region: this.ctx.state.localMap.region}, [], this.ctx.state.playerRace)
+      drawRadar(canvas, {entry, region: this.ctx.state.localMap.region}, [], this.radarAccent)
       return
     }
     if (entry.kind === 'official' && entry.officialMapId) {
-      drawRadar(canvas, {entry}, [], this.ctx?.state.playerRace)
+      drawRadar(canvas, {entry}, [], this.radarAccent)
       return
     }
     const cached = getCachedClassicPreview(entry.id)
     if (cached) {
-      drawRadar(canvas, {entry, region: cached}, [], this.ctx?.state.playerRace)
+      drawRadar(canvas, {entry, region: cached}, [], this.radarAccent)
       return
     }
     drawLockedPackRadarPlaceholder(canvas, entry, getMapPackById(entry.packId))
@@ -927,7 +940,7 @@ export class VersusMapVaultController {
       const region = await loadClassicPreviewRegion(this.ctx.services, entry)
       if (!this.open || token !== this.renderToken || this.focusedMapId !== entry.id) return
       const liveCanvas = this.hostEl?.querySelector<HTMLCanvasElement>('.vault-preview-canvas')
-      if (liveCanvas) drawRadar(liveCanvas, {entry, region}, [], this.ctx?.state.playerRace)
+      if (liveCanvas) drawRadar(liveCanvas, {entry, region}, [], this.radarAccent)
       if (!wasReady && isMapReadyLocal(entry)) {
         const rowTag = this.hostEl?.querySelector<HTMLElement>(`[data-vault-map="${entry.id}"] .map-tag`)
         if (rowTag && rowTag.textContent === '按需直连') rowTag.textContent = '✓ 已就绪'

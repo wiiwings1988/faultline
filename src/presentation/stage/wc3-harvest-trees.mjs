@@ -50,7 +50,7 @@ function material(map,normalMap,orm) {
     metalness:1,roughness:1,aoMapIntensity:.8,alphaTest:.48,vertexColors:true,
     side:T.DoubleSide,shadowSide:T.DoubleSide,
   })
-  return attachBattleWeatherCoat(base,{snowWeight:.45,wetWeight:.65,groundDust:.08})
+  return attachBattleWeatherCoat(base,{scenery:true,snowWeight:.45,wetWeight:.65,groundDust:.08})
 }
 
 export async function loadTreeKit(pack,kinds) {

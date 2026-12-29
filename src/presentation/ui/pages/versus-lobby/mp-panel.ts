@@ -5,17 +5,10 @@ import type {
   RoomSeatView,
   RoomStateSnapshot,
 } from '../../../../application/contracts.ts'
-import {wc3Icons} from '../../../models/wc3/assets.ts'
-import {v19UiArt} from '../../shared/v19-art.ts'
 import type {RaceId, UIMultiplayerService} from '../../types.ts'
 import {BRAINS, RACE_TITLE, ROSTER_TITLE, raceLabel, type Seat} from './lineup.ts'
+import {badges as crests, hasWcAssets} from './view.ts'
 
-const crests: Record<RaceId, string> = {
-  wc_human:wc3Icons.Hpal,wc_orc:wc3Icons.Obla,wc_undead:wc3Icons.Udea,wc_nightelf:wc3Icons.Edem,
-  terran: v19UiArt.crestTerran,
-  zerg: v19UiArt.crestZerg,
-  protoss: v19UiArt.crestProtoss,
-}
 const SIDES = ['我方阵营', '敌方阵营'] as const
 
 function el(tag: string, cls: string, text = ''): HTMLElement {
@@ -34,7 +27,11 @@ function btn(label: string, cls = 'v19-btn'): HTMLButtonElement {
 }
 
 function raceBadge(race: RaceId | 'random'): HTMLElement {
-  if (race === 'random') return el('i', 'vs-unknown', '?')
+  if (race === 'random') {
+    const mark = el('i', 'vs-unknown', '?')
+    mark.setAttribute('aria-hidden', 'true')
+    return mark
+  }
   const img = document.createElement('img')
   img.src = crests[race]
   img.alt = ''
@@ -480,8 +477,10 @@ export class OnlineRoomPanel {
       grp.setAttribute('aria-label', label)
       sec.append(el('h4', '', label), grp)
       for (const k of Object.keys(map) as T[]) {
-        const b = btn(map[k]!)
-        if (badges) b.prepend(raceBadge(k as RaceId | 'random'))
+        if (badges && !hasWcAssets && k.startsWith('wc_')) continue
+        const b = btn('')
+        if (badges) b.append(raceBadge(k as RaceId | 'random'))
+        b.append(el('span', 'vs-radio-label', map[k]!))
         b.classList.toggle('amber', k === selected)
         b.setAttribute('aria-pressed', String(k === selected))
         b.onclick = () => {
@@ -506,7 +505,7 @@ export class OnlineRoomPanel {
       const sync = () => {
         raceRow.hidden = !isMe && draftRole !== 'cpu'
         rosterRow.hidden = raceRow.hidden || (draftRace !== 'terran' && draftRace !== 'random')
-        rosterRow.querySelector('h4')!.textContent = draftRace === 'random' ? '抽到人类时使用' : '人族编制'
+        rosterRow.querySelector('h4')!.textContent = draftRace === 'random' ? `抽到${RACE_TITLE.terran}时使用` : '人族编制'
       }
       sync()
       return sync

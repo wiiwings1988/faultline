@@ -17,6 +17,8 @@ export class HangarView {
   private finish!: () => void
   readonly ready = new Promise<void>(resolve=>{this.finish=resolve})
   private toastTimer = 0
+  private requestedRace?: string
+  private loadTimer = 0
   private room = {x:0,y:0,width:.42,height:1}
 
   constructor(private readonly root:HTMLElement, private readonly signal:AbortSignal) {
@@ -57,15 +59,17 @@ export class HangarView {
     signal.addEventListener('abort',()=>{
       observer.disconnect()
       window.clearTimeout(this.toastTimer)
+      window.clearTimeout(this.loadTimer)
       this.finish()
     },{once:true})
   }
 
   private loaded=(error?:unknown)=>{
     if(this.signal.aborted)return
+    window.clearTimeout(this.loadTimer)
     this.failed=!!error
     if(error){
-      console.error('三族整备场景载入失败',error)
+      console.error('对战整备场景载入失败',error)
       this.loading.textContent='整备场景未载入，已切回双单位机库'
     }
     this.loading.hidden=!error
@@ -114,6 +118,13 @@ export class HangarView {
     this.yaw=this.turn
     const {playerRace,skinMode,scenario}=ctx.state
     const legacy=this.kind==='classic'||this.failed
+    if(this.requestedRace!==playerRace){
+      window.clearTimeout(this.loadTimer)
+      if(this.requestedRace&&!legacy){
+        this.loadTimer=window.setTimeout(()=>{this.loading.hidden=false},200)
+      }
+      this.requestedRace=playerRace
+    }
     if(!ctx.services.drawLobbyHangar){this.loaded(new Error('缺少机库渲染接口'));return}
     ctx.services.drawLobbyHangar({
       playerRace,skinMode,scenario,now,yaw:this.yaw,pointerX:this.x,pointerY:this.y,

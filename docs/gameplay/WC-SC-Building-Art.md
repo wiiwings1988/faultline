@@ -21,6 +21,10 @@
 
 后续规则接入见[四族建筑占地、寻路与出兵](WC-SC-Building-Footprints.md)。下节记录首次视觉调整时的状态。
 
+## 2026-12-29 · 建造卡顿
+
+[四族建造专项](WC-SC-Building-Performance.md)更新了普通施工的资源生命周期。完工时恢复原材质并卸下该建筑的工架，保留模型工厂管理的施工材质、可复用预览和离屏预热的工架样本。动作、显露形状、队色、接地与工期不变。
+
 ## 七族建筑尺寸对照
 
 2026-12-27 · [调整前](../../.work/wc-scale/before.png) · [调整后](../../.work/wc-scale/after.png) · [模型表现倍率](../../src/presentation/models/wc3/scale.mjs)

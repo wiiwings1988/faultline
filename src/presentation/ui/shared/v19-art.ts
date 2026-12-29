@@ -5,6 +5,10 @@ import campaignProtoss from '../../../../assets/ui/v19/campaign-protoss.webp'
 import crestTerran from '../../../../assets/ui/v19/crest-terran.webp'
 import crestZerg from '../../../../assets/ui/v19/crest-zerg.webp'
 import crestProtoss from '../../../../assets/ui/v19/crest-protoss.webp'
+import crestWcHuman from '../../../../assets/ui/v19/crest-wc-human.webp'
+import crestWcOrc from '../../../../assets/ui/v19/crest-wc-orc.webp'
+import crestWcUndead from '../../../../assets/ui/v19/crest-wc-undead.webp'
+import crestWcNightelf from '../../../../assets/ui/v19/crest-wc-nightelf.webp'
 import victoryCrest from '../../../../assets/ui/v19/victory-crest.webp'
 import loadingMain from '../../../../assets/ui/v19/loading-main.webp'
 import loadingHangar from '../../../../assets/ui/v19/loading-hangar.webp'
@@ -20,6 +24,10 @@ export const v19UiArt = {
   crestTerran,
   crestZerg,
   crestProtoss,
+  crestWcHuman,
+  crestWcOrc,
+  crestWcUndead,
+  crestWcNightelf,
   victoryCrest,
   ...v19MenuArt,
   loadingMain,

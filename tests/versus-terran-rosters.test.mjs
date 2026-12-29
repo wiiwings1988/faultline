@@ -9,7 +9,14 @@ import {teamIdForSlot} from '../src/domain/shared.ts'
 import {Sim} from '../src/domain/sim.ts'
 import {World} from '../src/domain/world.ts'
 import {skinForRoster} from '../src/presentation/roster.ts'
-import {Lineup} from '../src/presentation/ui/pages/versus-lobby/lineup.ts'
+import {Lineup,RACES,RACE_TITLE} from '../src/presentation/ui/pages/versus-lobby/lineup.ts'
+
+test('versus and seat pickers alternate worlds, with contiguous shortcuts for SC-only installs', () => {
+  const order = ['wc_human','terran','wc_orc','zerg','wc_undead','protoss','wc_nightelf']
+  assert.deepEqual(RACES, order)
+  assert.deepEqual(Object.keys(RACE_TITLE), [...order,'random'])
+  assert.deepEqual(RACES.filter(id=>!id.startsWith('wc_')), ['terran','zerg','protoss'])
+})
 
 function duel(player, opponent) {
   const lineup = new Lineup()

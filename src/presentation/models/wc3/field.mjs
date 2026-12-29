@@ -10,6 +10,8 @@ import {applyCastGesture,Wc3PoseOffsets} from './pose-offsets.mjs'
 import {Wc3Sockets} from './sockets.mjs'
 import {LossWarmup} from './loss-warmup.mjs'
 import {compactBodyPalettes} from './compact-palette.mjs'
+import {createWc3ClipMixer} from './clip-playback.mjs'
+import {WcCrowdBatches} from './crowd-batches.mjs'
 import {attachWc3BodyBatch,canonicalWc3MaterialKey} from './field-batching.mjs'
 import {GlaiveTrail,hasGlaiveRig} from './glaive-trail.mjs'
 import {createWeaponTrail} from './weapon-trails.mjs'
@@ -22,7 +24,7 @@ import {WC3_UNIT_SPECS, isWc3Kind, isWispBuilding} from '../../../units/wc3-cata
 import {wc3ModelPacks} from './assets.ts'
 import {wc3UgcAssets} from '../../wc3-ugc/asset-pool.ts'
 import {RENDER_ORDER} from '../../render-order.mjs'
-import {consumeBaseColor, ensureNodeMaterial, getBaseEmissive} from '../tsl-node-material.mjs'
+import {consumeBaseColor, ensureNodeMaterial, getBaseEmissive, setTslMeta} from '../tsl-node-material.mjs'
 import {attachBattleWeatherCoat} from '../weather-coat.mjs'
 import {normalizeSkinnedRigs, enablePaddedCulling} from '../sc2/index.mjs'
 
@@ -60,6 +62,7 @@ function materialFor(source, team, building, stock = false) {
     const base = consumeBaseColor(mat)
     const dye = uniform(colors[team] ?? colors[2])
     const tint = share ? materialReference('metalnessMap','texture') : texture(orm)
+    setTslMeta(mat, {teamMaskNode: tint.a})
     mat.colorNode = Fn((_, builder) => {
       if (builder.material?.isShadowPassMaterial) return vec4(1, 1, 1, base.a)
       const light = max(.14, dot(base.rgb, vec3(.32, .52, .16)).mul(1.72))
@@ -88,11 +91,20 @@ export class Wc3ModelFactory {
   jobs = new Map()
   materials = new Map()
   splats = new Map()
+  siteMaterials = new Map()
+  siteProbes = new Map()
+  placementPool = new Map()
+  warmSites = new Set()
+  siteLayouts = new Map()
   bounds = new Map()
   liveBodies = new Set()
   orcTransients = new Set()
   recentOrcUpgrades = new Map()
   lossWarmup = new LossWarmup()
+  get crowdBatches() {
+    if (this.liveBodies.size < 2) return null
+    return this.packets ??= new WcCrowdBatches()
+  }
 
   prepareLosses(holder) {
     return this.lossWarmup.stage(this.liveBodies,holder)
@@ -211,6 +223,11 @@ export class Wc3ModelFactory {
   }
 
   createPlacementHologram(kind, onReady) {
+    const cached = this.placementPool.get(kind)
+    if (cached) {
+      this.placementPool.delete(kind)
+      return cached
+    }
     const gltf = this.rigs.get(wc3ModelPacks[kind])
     if (!gltf) {
       if (!this.jobs.has(wc3ModelPacks[kind])) {
@@ -243,6 +260,7 @@ export class Wc3ModelFactory {
       node.renderOrder = RENDER_ORDER.HOLO_SHELL
       node.castShadow = node.receiveShadow = false
     })
+    const factory = this
     return {
       root,
       update({invalid,scaleRatio=1,opacity}) {
@@ -254,6 +272,10 @@ export class Wc3ModelFactory {
       },
       dispose() {
         root.removeFromParent()
+        if (!factory.disposed && !factory.placementPool.has(kind)) {
+          factory.placementPool.set(kind,this)
+          return
+        }
         mixer.stopAllAction()
         mixer.uncacheRoot(root)
         for (const mat of materials.values()) mat.dispose()
@@ -267,7 +289,18 @@ export class Wc3ModelFactory {
     this.clearOrcTransients()
     this.recentOrcUpgrades.clear()
     this.liveBodies.clear()
+    this.packets?.dispose()
     this.lossWarmup.dispose()
+    for (const preview of this.placementPool.values()) preview.dispose()
+    this.placementPool.clear()
+    for (const group of this.siteMaterials.values()) {
+      for (const material of group.values()) material.dispose()
+    }
+    this.siteMaterials.clear()
+    this.siteProbes.clear()
+    this.warmSites.clear()
+    for (const layout of this.siteLayouts.values()) layout.dispose()
+    this.siteLayouts.clear()
     this.orcAssets?.dispose()
     this.orcAssets = null
     for (const gltf of this.rigs.values()) disposeRig(gltf)
@@ -465,6 +498,11 @@ class Wc3Body {
     const customRig = !!entity?.ugcModel && wc3UgcAssets.hasModel(entity.ugcModel)
     this.batchEligible = !customRig && !this.spec.building && kind!=='wc3_Edem'
     this.isOrcSite = isOrcBuildingSpec(this.spec) && !customRig
+    if (!customRig && this.spec.building && !this.spec.neutral) {
+      if (!factory.siteProbes.has(kind)) factory.siteProbes.set(kind,new Map())
+      this.birthProbes = factory.siteProbes.get(kind)
+      this.siteMaterials = factory.siteMaterials
+    }
     this.prevStarted = entity?.started
     this.prevBuild = entity?.build ?? 1
     this.prevMorphTarget = entity?.morphTarget ?? ''
@@ -482,7 +520,7 @@ class Wc3Body {
     factory.liveBodies.add(this)
     const rigBoundKey = customRig ? 'ugc:' + kind + ':' + entity.ugcModel : kind
     const modelScale = fieldModelScale(this.spec, customRig)
-    factory.load(kind, entity?.ugcModel).then(gltf => {
+    this.ready = factory.load(kind, entity?.ugcModel).then(gltf => {
       if (!gltf || this.disposed) return
       // Replace the early survey pegs with the final measured footprint.
       if(this.orcSite && !this.rig)this.#clearOrcSite()
@@ -512,7 +550,7 @@ class Wc3Body {
         this.rig.traverse(bindPart)
       }
       this.root.add(this.rig)
-      this.mixer = new T.AnimationMixer(this.rig)
+      this.mixer = this.batchEligible ? createWc3ClipMixer(this.rig,gltf) : new T.AnimationMixer(this.rig)
       for (const clip of gltf.animations) this.clips.set(clip.name.toLowerCase().replace(/\s+/g, ' '), clip)
       // Ground contacts and mouse bounds must come from the finished form,
       // including buildings whose birth pose has all final geosets hidden.
@@ -534,6 +572,11 @@ class Wc3Body {
       }
       if(!this.dead && this.batchEligible)this.batch=attachWc3BodyBatch(this,gltf)
       if(!customRig)this.compactPalettes=compactBodyPalettes(this)
+      // Mark the exact stock material, including same-rig geoset proxies.
+      // Phase, death and per-object replacement materials cannot opt in.
+      if(this.batchEligible && !this.dead){
+        for(const mesh of this.meshes)mesh.wcCrowdPackable=mesh.material
+      }
       if (this.dead) this.loss.attach()
       else {
         if (kind==='wc3_Edem' && !customRig && hasGlaiveRig(this.rig)) {
@@ -679,9 +722,9 @@ class Wc3Body {
     if (!clip) return true
     // A native Death may fairly lose pieces in its final frames. Birth
     // should maintain a grounded visible form throughout its middle stages.
-    this.probes ??= new Map()
-    if (!this.probes.has(clip)) {
-      const birth = /birth/i.test(clip.name)
+    const birth = /birth/i.test(clip.name)
+    const probes = birth && this.birthProbes || (this.probes ??= new Map())
+    if (!probes.has(clip)) {
       const samples = birth ? [.18,.45,.76] : [.23,.45]
       const anim = this.pose(clip,true)
       const hidden = samples.some(time => {
@@ -695,9 +738,9 @@ class Wc3Body {
         const raised = size.minY-this.bounds.minY > height*.32 && h < height*.28
         return raised && (birth || size.radius < this.bounds.radius*.24)
       })
-      this.probes.set(clip,hidden)
+      probes.set(clip,hidden)
     }
-    return this.probes.get(clip)
+    return probes.get(clip)
   }
 
   #ensureOrcSite() {
@@ -764,6 +807,8 @@ class Wc3Body {
       this.section = new ConstructionSection(this,spec,bounds,ruin,{
         baseMeshes,
         suppressDetails: Boolean(this.isOrcSite && !ruin),
+        // Only ordinary stock builds have invariant, cached standing bounds.
+        shared: !ruin && !e.morphTarget ? this.siteMaterials : null,
       })
       this.sectionSpec = spec
     }
@@ -814,7 +859,7 @@ class Wc3Body {
     this.wisp?.update(e,time)
     this.mine?.update(e,time)
     if (!this.rig) {
-      if(this.isOrcSite && inView && !this.dead && build<1){
+      if(this.isOrcSite && inView && !this.dead && build<1 && !this.factory.warmSites.has(this.kind)){
         this.root.visible=true
         this.#ensureOrcSite()?.updateSurvey(time)
       }
@@ -1046,6 +1091,7 @@ class Wc3Body {
     this.releaseBatch()
     this.dead = true
     this.factory.liveBodies.delete(this)
+    for(const mesh of this.meshes)mesh.wcCrowdPackable=false
     if (this.entity?.id != null) this.factory.recentOrcUpgrades.delete(this.entity.id)
     this.glaive?.dispose()
     this.glaive=undefined

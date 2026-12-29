@@ -12,7 +12,7 @@ const undead=['uske','ugho','uabo','uskm','unp1','uzg1']
 const local=new Set(['Obla','hfoo','ogru','earc','hrif','opeo','edry','esen','Npbm','Nbrn','ntav',...undead])
 const defenders=['command_center','bunker','scv','firebat','Marine','medic']
 const opening=['Obla','Marine','sm_marine03','ntav','nexus','hatchery','mineral_field','mutalisk','phoenix']
-const guests=['hfoo','Npbm','Nbrn','Marauder','Zealot','smx1_hydralisk']
+const hallFigures=['smx1_hydralisk']
 // Player IDs and voice keys stay stable. Never swap the field rigs in
 // 'files': the tabletop and the hall can show the same unit simultaneously.
 function personKey(id){
@@ -66,7 +66,7 @@ export function createLibrary(loader,check){
       check()
       // The bar keeper and the standing guests use the same streamed HD
       // textures as the player. Keep distant exhibits on their preview maps.
-      const character=guests.includes(id)||id==='sm_marine03'||id==='smx1_hydralisk'||id==='zergling'||id==='high_templar'
+      const character=id==='Zealot'||id==='sm_marine03'||id==='smx1_hydralisk'||id==='zergling'||id==='high_templar'
       model=await parseSc2Gltf(bytes,defenders.includes(id)||character?loader:null)
     }
     try{check()}catch(error){
@@ -88,7 +88,6 @@ export function createLibrary(loader,check){
   return {
     files,
     people:{has:id=>files.has(personKey(id)), get:id=>files.get(personKey(id))},
-    hasLocal,
     async keeper(){
       await load('smx1_hydralisk')
       return files.get('smx1_hydralisk')
@@ -100,8 +99,8 @@ export function createLibrary(loader,check){
       ])
       return field?.createMenuBaseMeshes??field?.default?.createMenuBaseMeshes
     },
-    opening:()=>group([...opening,...(hasLocal('Obla')?[]:['Zealot'])]),
-    hall:id=>group([...guests,...exhibits,personKey(storedAppearance(id)?.model)]),
+    opening:()=>group(opening),
+    hall:id=>group([...hallFigures,...exhibits,personKey(storedAppearance(id)?.model)]),
     // The picker uses static art. Only a confirmed choice needs a hall rig.
     avatar(model){
       if(!pendingAvatars.has(model)){

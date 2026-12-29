@@ -20,10 +20,10 @@ const broodSac=tissue(face(3,3084,1),ember,9,7,94,2.25)
 const broodTwin=tissue(face(3,2185,1),0xff8349,7,6)
 
 export const swarmCrystalSites={
-  // Protoss. The four large sources keep the existing crystal light budgets.
-  // Select an exposed facet rather than the pivot buried inside the crystal.
-  sc2_nexus:protoss(3.9,
-    crystal(face(4,13,2),0x17a7ff,9,18,193.8,3.1),
+  // Crystal_1 is the floating crystal's joint. A single rotating facet
+  // spends part of the cycle on the far side and buries a surface halo.
+  sc2_nexus:protoss(5.6,
+    {mode:'crown',anchor:[4],color:0x52d1ff,width:11,height:38,range:158,power:6.5},
     rune(face(1,1897,0),ice,6,4),rune(face(1,1991,1),ice,6,4)),
   sc2_pylon:protoss(3.25,
     crystal(face(1,10,0),0x87d1ff,12,21,102,3.1),

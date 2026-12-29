@@ -276,9 +276,9 @@ export function parseWc3MdxRig(
         ? getProceduralHeroGlowTexture()
         : (texDef?.path ? resolveTexture(texDef.path) : undefined)
 
-      // Skip untextured transparent / additive FX planes (e.g. built-in war3.mpq particle ribbons)
-      // so they never render as solid white rectangles under custom heroes!
-      if (!map && !isHeroGlow && repId !== 1 && (fMode >= 1 || repId > 2)) {
+      // Skip untextured blend / additive FX planes (e.g. built-in war3.mpq particle ribbons)
+      // while preserving solid and 1-bit cutout (`fMode === 1`) 3D body geosets.
+      if (!map && !isHeroGlow && repId !== 1 && (fMode >= 2 || repId > 2)) {
         geo.dispose()
         gp = gEnd
         continue

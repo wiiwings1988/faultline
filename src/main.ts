@@ -233,7 +233,7 @@ async function boot() {
   let activeCampaignMissionId = ''
   let activeCampaignDifficulty: CampaignDifficulty = 'normal'
   let lastCampaignLaunch: {missionId: string, difficulty: CampaignDifficulty} | null = null
-  const directKeys = ['map', 'scene', 'weather', 'creep', 'fog', 'maps', 'overview', 'direct', 'scenario', 'race', 'ai', 'quick', 'campaign']
+  const directKeys = ['map', 'scene', 'daytime', 'weather', 'creep', 'fog', 'maps', 'overview', 'direct', 'scenario', 'race', 'ai', 'quick', 'campaign']
   if (!manual && visual.get('menu') !== '1' && visual.get('overview') !== '1') {
     if (visual.get('medic') === '1') previewDrop = 'medic'
     else if (visual.get('ghost') === '1' && curScenario === 'sc2' && curPlayerRace === 'terran') previewDrop = 'sc2_ghost'
@@ -472,6 +472,7 @@ async function boot() {
             'presentation/ui/pages/main-menu/style.css',
             'presentation/ui/pages/main-menu/tavern-page.css',
             'presentation/ui/pages/main-menu/tavern-ui.css',
+            'presentation/ui/pages/main-menu/tavern-social.css',
             ...(visual.has('legacyMenu') ? [
               'presentation/ui/pages/main-menu/scene/packs/faultline-03-diorama.js',
               'presentation/stage/main-menu-defense.js',
@@ -783,7 +784,7 @@ async function boot() {
           {BattlefieldInput},
           {Hud},
           {sc2AttackActorForWeapon, sc2DataActorForKind},
-          {D, HZ, mapLayout, mapSize, hasRelief, viewerTeamOf},
+          {D, HZ, mapLayout, mapSize, hasRelief, viewerTeamOf, isDaytimePreset},
         ] = await Promise.all([
           import('./application/production.ts'),
           import('./presentation/console.ts'),
@@ -823,8 +824,11 @@ async function boot() {
         await stage.load({authoredKeys, races, sc2ModelKeys, whitebox, rosterMode:curRoster})
         const requestedWeather = visual.get('weather') ?? ''
         const previewWeather = ['clear', 'rain', 'snow', 'sand', 'wind'].includes(requestedWeather) ? requestedWeather : undefined
+        const requestedDaytime = visual.get('daytime') ?? ''
+        const previewDaytime = isDaytimePreset(requestedDaytime) ? requestedDaytime : undefined
         stage.configureEnvironment({
           scene: whitebox ? 'whitebox' : 'terrain',
+          daytime: previewDaytime,
           weather: previewWeather,
           creep: visual.get('creep') === '1',
           fogVisible: visual.get('fog') !== '0',
@@ -899,7 +903,7 @@ async function boot() {
             const focusFoundry = foundryArrival && frame.map === 'storm' && !match.isRemote
             foundryArrival = false
             if (focusFoundry) previewView = new NightPreview(stage, true)
-            stage.beginMapAppearance(startsWhitebox(frame.map ?? 'training'), focusFoundry ? 'road' : requestedStyle, previewWeather, focusFoundry)
+            stage.beginMapAppearance(startsWhitebox(frame.map ?? 'training'), focusFoundry ? 'road' : requestedStyle, previewWeather, focusFoundry, previewDaytime)
             if (frame.campaign?.camera) {
               lastCampaignCamSeq = frame.campaign.camera.seq
               stage.camera.look(frame.campaign.camera)
@@ -1277,6 +1281,7 @@ async function boot() {
           },
           {loader: chunkLoader, speakingOwner: () => sound.voice.speakingOwner},
           (x: number, y: number, h = 0) => stage.camera.project(x, y, h),
+          stage.clockLighting,
         )
         hudHost.hidden = desk.shelled
         desk.onOpenCheatBar = (forcedScope?: ChatChannelScope) => hud.openCheatBar(forcedScope)
@@ -2410,6 +2415,7 @@ async function boot() {
     initialMap,
     initialScenario: curScenario,
     initialRace: curPlayerRace,
+    firstLobbyRace: openMenu && hasCrosscraftPacks && !reqRace && !pendingInviteRoom ? 'wc_human' : undefined,
     initialAiRace: curAiRace,
     initialSkin: curSkin,
     initialRoster: curRoster,
@@ -2420,6 +2426,7 @@ async function boot() {
     services: {
       chunkLoader,
       multiplayer: {
+        tavern: mpClient.tavern,
         getState: () => mpClient.snapshot,
         subscribe: listener => mpClient.onState(listener),
         connect: serverUrl => mpClient.connect(serverUrl),

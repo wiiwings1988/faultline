@@ -40,6 +40,111 @@ export function nightWeight(tick:number):number {
   const twilight = 10 * HZ
   return Math.max(0, Math.min(1, (time - DAY_TICKS + twilight/2) / twilight, (DAY_CYCLE_TICKS - time) / twilight))
 }
+export type DayPhase = 'morning' | 'day' | 'dusk' | 'night'
+export type DayCycleState = {
+  readonly phase: DayPhase
+  readonly label: '清晨' | '白昼' | '黄昏' | '夜晚'
+  readonly shortLabel: '晨' | '昼' | '昏' | '夜'
+  readonly hour: number
+  readonly minute: number
+  readonly clock24: string
+  readonly sunArc: number
+  readonly moonArc: number
+  readonly morning: number
+  readonly day: number
+  readonly dusk: number
+  readonly night: number
+}
+function cycleSmooth(lo: number, hi: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - lo) / (hi - lo)))
+  return t * t * (3 - 2 * t)
+}
+// A caller may reuse its own sample. Snapshots and GM presets stay immutable.
+type DayCycleSample = {-readonly [K in keyof DayCycleState]: DayCycleState[K]}
+export function dayCycleAt(tick: number, moonUntil = 0, out?: DayCycleSample): DayCycleState {
+  const moonlit = moonUntil > 0 && moonUntil > tick
+  const cycleTick = ((tick % DAY_CYCLE_TICKS) + DAY_CYCLE_TICKS) % DAY_CYCLE_TICKS
+  const sec = cycleTick / HZ
+  // Use the fractional render tick. The arcs reset on the hidden half of
+  // each orbit so minute changes in the display cannot step the shadows.
+  const sunArc = sec <= 150 ? (sec - 75) / 75 : sec < 195 ? 1 : -1
+  const moonArc = moonlit ? 0 : Math.max(-1, Math.min(1, (sec - 195) / 45))
+  const totalMin = cycleTick < DAY_TICKS
+    ? 360 + Math.floor((cycleTick * 720) / DAY_TICKS)
+    : (1080 + Math.floor(((cycleTick - DAY_TICKS) * 720) / (DAY_CYCLE_TICKS - DAY_TICKS))) % 1440
+  const hour = Math.floor(totalMin / 60)
+  const minute = totalMin % 60
+  const clock24 = out && out.hour === hour && out.minute === minute
+    ? out.clock24
+    : String(hour).padStart(2, '0') + ':' + String(minute).padStart(2, '0')
+  // Moonstone forces night lighting and sight while the match clock keeps running.
+  const morning = moonlit ? 0 : sec < 34
+    ? 0.76 * (1 - cycleSmooth(0, 34, sec))
+    : sec >= 220
+    ? 0.76 * cycleSmooth(220, 240, sec)
+    : 0
+  const dusk = moonlit ? 0 : sec >= 114 && sec < 144
+    ? cycleSmooth(114, 144, sec)
+    : sec >= 144 && sec <= 151
+    ? 1
+    : sec > 151 && sec < 168
+    ? 1 - cycleSmooth(151, 168, sec)
+    : 0
+  const night = moonlit ? 1 : sec >= 146 && sec < 168
+    ? cycleSmooth(146, 168, sec)
+    : sec >= 168 && sec <= 220
+    ? 1
+    : sec > 220
+    ? 1 - cycleSmooth(220, 240, sec)
+    : 0
+  const day = Math.max(0, 1 - Math.min(1, morning + Math.max(dusk, night)))
+  const phase: DayPhase = night >= 0.52 && night >= dusk
+    ? 'night'
+    : dusk >= 0.24
+    ? 'dusk'
+    : morning >= 0.22
+    ? 'morning'
+    : 'day'
+  const label = phase === 'night' ? '夜晚' : phase === 'dusk' ? '黄昏' : phase === 'morning' ? '清晨' : '白昼'
+  const shortLabel = phase === 'night' ? '夜' : phase === 'dusk' ? '昏' : phase === 'morning' ? '晨' : '昼'
+  if (!out) return {phase, label, shortLabel, hour, minute, clock24, sunArc, moonArc, morning, day, dusk, night}
+  out.phase = phase
+  out.label = label
+  out.shortLabel = shortLabel
+  out.hour = hour
+  out.minute = minute
+  out.clock24 = clock24
+  out.sunArc = sunArc
+  out.moonArc = moonArc
+  out.morning = morning
+  out.day = day
+  out.dusk = dusk
+  out.night = night
+  return out
+}
+
+// Invert the clock above. Fractional ticks match the renderer's interpolated
+// time, including 17:45, which falls halfway between two simulation ticks.
+function dayPreset(hour: number, minute: number): DayCycleState {
+  const fromDawn = ((hour + 18) % 24) * 60 + minute
+  const tick = fromDawn < 720
+    ? fromDawn * DAY_TICKS / 720
+    : DAY_TICKS + (fromDawn - 720) * (DAY_CYCLE_TICKS - DAY_TICKS) / 720
+  return Object.freeze(dayCycleAt(tick))
+}
+// Six selectable instants share the same four continuous lighting weights.
+export const DAY_PHASE_PRESETS = Object.freeze({
+  dawn: dayPreset(5, 0),
+  morning: dayPreset(6, 30),
+  day: dayPreset(12, 0),
+  dusk: dayPreset(17, 45),
+  nightfall: dayPreset(19, 30),
+  night: dayPreset(0, 0),
+})
+export type DaytimePreset = keyof typeof DAY_PHASE_PRESETS
+export function isDaytimePreset(value: string): value is DaytimePreset {
+  return Object.hasOwn(DAY_PHASE_PRESETS, value)
+}
 export const NEUTRAL_TEAM = 2
 export const CAMP_TEAM = 9
 export const MAX_TEAM_SLOTS = 16 // 0..9 melee/camps (2 passive, 9 guards camps); 10..15 extended campaign/UGC script slots
