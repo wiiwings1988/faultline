@@ -68,7 +68,7 @@ function compileVisible(renderer,scene,camera,job,owned) {
 // One step per UI tick. While a requested room is compiling we keep the current
 // one live. Polling here also stops immediately on unmount, unlike compileAsync
 // which keeps querying disposed material properties from its own timer in r170.
-export function createRoomPrewarm(scene,camera,update,resources,passes,grain) {
+export function createRoomPrewarm(scene,camera,update,resources,passes) {
   let target=null
   const ensureLegacyTarget=()=>{
     if(!target){
@@ -91,7 +91,6 @@ export function createRoomPrewarm(scene,camera,update,resources,passes,grain) {
         }
         queue(scene.background)
         queue(scene.environment)
-        if(job.id==='terran')queue(grain)
         scene.traverse(node=>{
           if(!node.material)return
           for(const key of ['map','roughnessMap','metalnessMap','normalMap','emissiveMap','envMap','aoMap']){
@@ -139,7 +138,6 @@ export function createRoomPrewarm(scene,camera,update,resources,passes,grain) {
       update(job.id,0,0,0,0,camera)
       if(!job.programs){
         job.programs=compileVisible(renderer,scene,camera,job,resources.owned)
-        if(job.id==='terran')job.uploads.add(grain)
         if(!active){
           // Postprocessing uses the screen's output colour space, not the
           // room's linear offscreen target. Prelink both screen passes here.

@@ -12,7 +12,7 @@ const {lerp,clamp,smoothstep}=T.MathUtils
 
 function projection(camera) {
   let centerX,centerY,width,height,span,x=0,y=0,turn=0,attention=0
-  return (args,buffer,dt,t,order,changed)=>{
+  return (args,buffer,dt,t,order,changed,race)=>{
     const {room,yaw=0,pointerX=0,pointerY=0}=args
     const ratio=buffer.width/buffer.height
     // Only the optical centre moves when the console shifts. Use a single
@@ -32,10 +32,10 @@ function projection(camera) {
     turn=lerp(changed?0:turn,clamp(yaw,-1.6,1.6),1-Math.exp(-dt*12))
     attention=lerp(attention,Math.abs(yaw)>.04 ? .86 : Math.max(0,.57-Math.abs(pointerX)*.42),glide)
     const cx=lerp(centerX,.5,order*.78),cy=lerp(centerY,.5,order*.78)
-    // One projection for all seven factions. The WC paintings follow the
-    // projected deck; actors never move the optical centre or change the lens.
-    camera.position.set(x*3.1+.5*Math.sin(t*.42),17.25+y*1.12-order*2.8,82-10*order)
-    camera.lookAt(0,11.15+order*2.03,0)
+    // Preserve the shared lens and optical centre. Only the seated Terran view is higher.
+    const seated=race==='terran'
+    camera.position.set(x*3.1+.5*Math.sin(t*.42),(seated?32.2:17.25)+y*1.12-order*2.8,82-10*order)
+    camera.lookAt(0,(seated?15:11.15)+order*2.03,0)
     camera.fov=2*Math.atan(lerp(span,42,order)/164)*180/Math.PI
     camera.setViewOffset(buffer.width,buffer.height,(.5-cx)*buffer.width,(.5-cy)*buffer.height,buffer.width,buffer.height)
 
@@ -54,7 +54,7 @@ function createDrawing(resources,optics,library,art,loader) {
   const dissolve=new RoomDissolve()
   resources.owned.add(composite)
   resources.owned.add(dissolve)
-  const prewarm=createRoomPrewarm(scene,camera,update,resources,[composite,dissolve],library.finish.grain)
+  const prewarm=createRoomPrewarm(scene,camera,update,resources,[composite,dissolve])
   const size=new T.Vector2()
   const lightsOnly=new T.Group()
   let race,previous,clock=0,launchTime=0
@@ -76,7 +76,7 @@ function createDrawing(resources,optics,library,art,loader) {
     // Capture the actual outgoing room, even on WC -> WC. Its private rig
     // stays alive until both the incoming painting and skeleton are ready.
     const commander=commanderFor(race)?.room
-    const view=project(args,size,dt,clock,order,changed)
+    const view=project(args,size,dt,clock,order,changed,race)
     const active=commander?.scene??scene
     // Three r170 submits shadows before updating the light counts. Prime the
     // active room's lights after a switch or an offscreen prewarm draw.

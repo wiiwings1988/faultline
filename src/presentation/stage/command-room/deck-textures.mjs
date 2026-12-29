@@ -1,14 +1,9 @@
 // Baked by tools/art/lobby-deck/bake.mjs. Keep all image imports inside
 // this lazy command-room module so neither boot nor the classic bay pays for it.
 import * as T from 'three'
-import turntable from '../../../../assets/ui/lobby-deck/turntable-map.webp'
-import turntableNormal from '../../../../assets/ui/lobby-deck/turntable-normalMap.webp'
-import turntableRough from '../../../../assets/ui/lobby-deck/turntable-roughnessMap.webp'
-import turntableGlow from '../../../../assets/ui/lobby-deck/turntable-emissiveMap.webp'
 import apron from '../../../../assets/ui/lobby-deck/apron-map.webp'
 import apronNormal from '../../../../assets/ui/lobby-deck/apron-normalMap.webp'
 import apronRough from '../../../../assets/ui/lobby-deck/apron-roughnessMap.webp'
-import smoke from '../../../../assets/ui/lobby-deck/smoke-map.webp'
 import zerg from '../../../../assets/ui/lobby-deck/zerg-map.webp'
 import zergNormal from '../../../../assets/ui/lobby-deck/zerg-normalMap.webp'
 import zergRough from '../../../../assets/ui/lobby-deck/zerg-roughnessMap.webp'
@@ -17,9 +12,7 @@ import protossNormal from '../../../../assets/ui/lobby-deck/protoss-normalMap.we
 import protossRough from '../../../../assets/ui/lobby-deck/protoss-roughnessMap.webp'
 
 const sources = {
-  turntable: {map: turntable, normalMap: turntableNormal, roughnessMap: turntableRough, emissiveMap: turntableGlow},
   apron: {map: apron, normalMap: apronNormal, roughnessMap: apronRough},
-  smoke: {map: smoke},
   zerg: {map: zerg, normalMap: zergNormal, roughnessMap: zergRough},
   protoss: {map: protoss, normalMap: protossNormal, roughnessMap: protossRough},
 }
@@ -57,11 +50,6 @@ async function decode() {
     return result
   }
   return {
-    deck: anisotropy => ({
-      turntablePBR: maps('turntable', anisotropy),
-      apronPBR: maps('apron', anisotropy),
-      smokeTex: maps('smoke', 1).map,
-    }),
     base: race => maps(race, 4),
   }
 }
