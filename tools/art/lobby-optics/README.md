@@ -10,4 +10,4 @@
 | `hive-cubeuv.bin` | 沿用人族图集的 PMREM 参数、编码和采样方式，解压后 6 MiB。按六个最高分辨率面的立体角加权，线性亮度均值约为 0.251，人族整备舱约为 0.376。该值仅描述环境图，不包含场景灯光、表面材质与后处理。 |
 | `enamel-grain.webp` | 1024 × 1024 的三通道细纹和划痕，无损 WebP。保留画布行序与各通道数值，无颜色转换，重复平铺，使用 mipmap 和 4 倍各向异性过滤。 |
 
-[loadBayOptics()](../../../src/presentation/stage/command-room/bay-optics.mjs) 异步解压和解码，两张图均不翻转 Y。首次使用后保留可复用的像素源，每次调用返回新的 `envMap` 和 `grain`。调用方需在退出场景或取消加载时分别释放纹理。运行时依赖浏览器原生 gzip 解压和 WebP 解码。更新 Three.js 后需核对 CubeUV 布局再重新生成。
+[loadBayOptics()](../../../src/presentation/stage/command-room/bay-optics.mjs) 异步解压和解码，两张图均不翻转 Y。首次使用后保留可复用的像素源，每次调用返回新的 `envMap`、`hive` 与刺蛇遮蔽纹理。调用方需在退出场景或取消加载时分别释放纹理。运行时依赖浏览器原生 gzip 解压和 WebP 解码。更新 Three.js 后需核对 CubeUV 布局再重新生成。

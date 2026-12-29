@@ -89,8 +89,7 @@ export class RoomResources {
       else this.owned.add(tex)
       return [id,tex]
     }))
-    // Textures belong to this room, including the grain uniform injected by
-    // the Firebat shader. The cached CPU images survive a return to the lobby.
+    // Textures belong to this room. Cached CPU images survive a return.
     const coating = loadBayOptics().then(textures => {
       for (const tex of Object.values(textures)) {
         if (this.disposed) tex.dispose()
@@ -99,7 +98,7 @@ export class RoomResources {
       return textures
     })
     const [files,human,hydra,templar,kits,finish] = await Promise.all([
-      walls, this.loadModel(loader,'sm_firebat'), this.loadModel(loader,'smx1_hydralisk'),
+      walls, this.loadModel(loader,'sm_raynormarine'), this.loadModel(loader,'smx1_hydralisk'),
       this.loadModel(loader,'smx2_zealot'),
       loadTextureKits(), coating,
     ])

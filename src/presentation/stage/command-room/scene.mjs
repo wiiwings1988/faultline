@@ -1,13 +1,11 @@
 import * as T from 'three'
-import {LobbyHangarDeck} from '../lobby-hangar-deck.mjs'
 import {createUnit,factions} from './units.mjs'
-import {createPad} from './pad.mjs'
 import {createBases} from './bases.mjs'
 import {furnish} from './interior.mjs'
 
 const {sin,cos,PI}=Math
 const palettes={
-  terran:{hemisphere:0xa5bdcf,floor:0x645245,back:0xffb570,rim:0x84caff,key:0xc3deff,mist:0x172025,glint:0xff9b4a},
+  terran:{hemisphere:0xa5bdcf,floor:0x334c68,back:0xffbd7c,rim:0x84ceff,key:0xceebff,mist:0x101b2d,glint:0xffbb84},
   zerg:{hemisphere:0xb0a1d4,floor:0x882433,back:0xff7439,rim:0xb6cbff,key:0xffdec5,mist:0x280e23,glint:0xff5425},
   protoss:{hemisphere:0xb8dbff,floor:0x5d6f92,back:0x88dcff,rim:0xffca62,key:0xffebcd,mist:0x192b4e,glint:0x5cdbff}
 }
@@ -49,29 +47,30 @@ function lights(scene){
     const hive=race==='zerg'
     lamp.visible=bay||hive
     lamp.color.setHex(hive?0xe7edff:0xffebd5)
-    lamp.intensity=hive?1.73:1.12
-    sky.intensity=bay?.63:hive?.54:1.04
-    rear.intensity=bay?3.65:hive?3.8:3.02
-    rim.intensity=bay?3.1:hive?2.47:2.16
-    key.intensity=bay?.69:hive?1.23:1.56
+    lamp.intensity=hive?1.73:bay?2.35:1.12
+    sky.intensity=bay?.68:hive?.54:1.04
+    rear.intensity=bay?4.9:hive?3.8:3.02
+    rim.intensity=bay?4:hive?2.47:2.16
+    key.intensity=bay?1.38:hive?1.23:1.56
     if(hive){
       lamp.position.set(-28+sin(.46*t)*4,32,16)
       key.position.set(27,28,28)
       rim.position.set(27,22,-16)
     }else{
-      lamp.position.set(-22+sin(.55*t)*3,37,24)
-      key.position.set(bay?26:16,bay?20:32,bay?43:48)
-      rim.position.set(bay?25:24,bay?18:32,bay?-24:-22)
+      lamp.position.set((bay?-17:-22)+sin(.55*t)*3,bay?39:37,bay?31:24)
+      key.position.set(bay?24:16,bay?26:32,bay?40:48)
+      rim.position.set(24,bay?25:32,bay?-19:-22)
     }
     scene.fog.density=bay?.0038:.0024
     sky.color.setHex(pal.hemisphere);sky.groundColor.setHex(pal.floor)
     rear.color.setHex(pal.back);rim.color.setHex(pal.rim);key.color.setHex(pal.key)
     scene.fog.color.setHex(pal.mist)
     bounce.color.setHex(pal.glint)
-    bounce.intensity=hive?62+12*sin(t*1.8):107+23*sin(t*2.1)+2.8*cos(t*12)
-    ignition.position.set(3,19,7)
+    bounce.intensity=hive?62+12*sin(t*1.8):bay?26:107+23*sin(t*2.1)+2.8*cos(t*12)
+    if(bay)ignition.position.set(.6,26.1,2.5)
+    else ignition.position.set(3,19,7)
     ignition.color.setHex(pal.glint)
-    ignition.intensity=24+125*order
+    ignition.intensity=bay?16+6*order:24+125*order
   }
 }
 
@@ -118,19 +117,11 @@ function contact(){
 }
 
 function bay(scene,library,race,art,resources,optics){
+  const createRoom=factions[race].createRoom
+  if(createRoom)return createRoom(scene,library,art,resources.textureKits,resources.mixers)
   const base=createBases(scene,race,resources.textureKits)
   const {root}=base
   const room=furnish(root,race,art)
-  let hangar
-  if(race==='terran'){
-    const deck=new LobbyHangarDeck()
-    deck.ensureBuilt(4,resources.textureKits)
-    root.add(deck.stationaryRoot,deck.rotaryRoot)
-    const pad=createPad(root,0,deck.turntableMat)
-    hangar=(t,camera)=>{
-      deck.update(t,camera.position);pad.update(race,1,t)
-    }
-  }
   const unit=createUnit(library,race,optics.computeLiveSkinnedBounds,resources.mixers)
   const support=new T.Group()
   support.position.y=.88
@@ -144,7 +135,6 @@ function bay(scene,library,race,art,resources,optics){
   return {root,update(t,attention,order,turn,camera){
     // The fixtures stay in their deployed position, with ambient movement.
     room(t,1,order)
-    hangar?.(t,camera)
     base.update(t,1)
     unit.update(t,attention,order,turn)
   }}

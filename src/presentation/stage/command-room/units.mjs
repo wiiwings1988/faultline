@@ -1,11 +1,11 @@
 // PLACEHOLDER_SC2. All three actors are private to the command room.
 import * as T from 'three'
-import {firebat} from './firebat.mjs'
+import {createArmory} from './raynor.mjs'
 import {hydralisk} from './hydralisk.mjs'
 import {zealot} from './zealot.mjs'
 
 export const factions={
-  terran:  {unit:'火蝠',height:24.1,yaw:-.26,create:firebat},
+  terran:  {unit:'吉姆·雷诺',createRoom:createArmory},
   zerg:    {unit:'刺蛇',height:23.9,yaw:.58,create:hydralisk},
   protoss: {unit:'狂热者',height:23.2,yaw:-.39,create:zealot},
 }
@@ -30,13 +30,13 @@ export function createUnit(library,race,computeLiveSkinnedBounds,mixers){
   mount.scale.setScalar(scale)
   mount.position.set(-center.x*scale,-box.min.y*scale,-center.z*scale*(race==='zerg'?.58:1))
   function update(t,attention,attack,turn){
-    actor.pose(race==='terran'?t:t*.97,attention,attack)
+    actor.pose(t*.97,attention,attack)
     group.rotation.y=spec.yaw+turn+attack*.22
     if(race==='protoss'){
       group.position.x=-.65
     }else{
       group.rotation.z=-(.034*attack+.013*attention)
-      group.position.x=.28*attention+1.28*attack-(race==='zerg'?.94:0)
+      group.position.x=.28*attention+1.28*attack-.94
     }
   }
   return {group,update}
