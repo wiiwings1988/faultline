@@ -37,6 +37,10 @@
 .vs-identity small::before{content:"";width:1.7em;height:2px;background:var(--vs-glow);box-shadow:0 0 6px var(--vs-glow)}
 .vs-identity h2{font-size:clamp(34px,min(3.05vw,5.72vh),79px);letter-spacing:.085em;color:#fff5e1;line-height:1.2;margin:.09em 0}
 .vs-identity span{font-size:1.05em;letter-spacing:.18em;color:#f7efde}
+/* Keep the title clear of the hero silhouettes. */
+.vs-room:is([data-race="zerg"],[data-race="protoss"]) .vs-identity{top:3%;left:4%;grid-template-columns:auto auto;column-gap:1em;align-items:center}
+.vs-room:is([data-race="zerg"],[data-race="protoss"]) .vs-identity h2{grid-area:1/1/3/2;font-size:clamp(28px,min(2.45vw,4.32vh),56px)}
+.vs-room:is([data-race="zerg"],[data-race="protoss"]) .vs-identity span{font-size:.9em;letter-spacing:.1em}
 .vs-unit-dock{position:absolute;bottom:3.35%;left:50%;transform:translateX(-50%);width:min(88%,55vh);cursor:var(--v19-cursor,default);filter:drop-shadow(0 6px 14px #000a);transition:opacity .22s}
 .vs-personal-roster{
   display:grid;grid-template-columns:1fr 1fr;gap:4px;

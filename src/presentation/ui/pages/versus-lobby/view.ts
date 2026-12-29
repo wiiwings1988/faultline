@@ -4,8 +4,8 @@ import type {UIPageContext} from '../../types.ts'
 import {RACES, RACE_TITLE, ROSTER_HINT, ROSTER_TITLE} from './lineup.ts'
 
 const badges = {terran:v19UiArt.crestTerran,zerg:v19UiArt.crestZerg,protoss:v19UiArt.crestProtoss}
-const units = {terran:'吉姆·雷诺',zerg:'刺蛇',protoss:'大主教 · 阿塔尼斯'}
-const places = {terran:'战舰军械库',zerg:'母巢孵化室',protoss:'艾尔战场'}
+const units = {terran:'吉姆·雷诺',zerg:'刀锋女王 · 凯瑞甘',protoss:'大主教 · 阿塔尼斯'}
+const places = {terran:'战舰军械库',zerg:'虫群之心',protoss:'艾尔战场'}
 
 function tool(cmd:string,title:string,path:string) {
   return `<button type="button" class="v19-btn vs-tool" data-vs="${cmd}" title="${title}" aria-label="${title}">
