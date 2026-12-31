@@ -125,33 +125,75 @@ try{
     const player=stage.actors.wcEffects.heroArt.pkb
     const {wcPortraitProvider,portraitPack}=require('presentation/models/wc3/portrait.js')
     const keys=['action-rifleimpact','damage-largebuildingfire1','prop-AObr_0','casualty-humanlargedeathexplode']
-    const portrait=await wcPortraitProvider.load(player.library.loader,portraitPack('wc3_Hamg'))
-    const actor=wcPortraitProvider.create(portrait,{texture:new T.Texture()})
-    await player.prepare([portrait.pkbKey,...keys])
+    const {BattlefieldIBL}=require('presentation/stage/ibl.js')
+    const ibl=new BattlefieldIBL()
+    await player.prepare(keys)
     const holder=new T.Group()
     player.warm(keys,holder,t=>stage.renderer.initTexture(t))
     await stage.renderer.compileAsync(holder,stage.camera.camera,stage.scene)
     holder.clear()
-    const rt=new T.RenderTarget(256,256),previous=stage.renderer.getRenderTarget()
-    stage.renderer.setRenderTarget(rt)
-    let portraitQuads=0
-    const render=stage.renderer
+    // The real radio always owns a WebGL context and a separate IBL,
+    // including when the field uses the WebGPU backend.
+    const render=new T.WebGLRenderer({alpha:true,antialias:true})
+    render.setSize(192,240,false)
+    render.toneMapping=T.ACESFilmicToneMapping
+    render.toneMappingExposure=1.14
+    const rt=new T.WebGLRenderTarget(192,240)
+    render.setRenderTarget(rt)
+    const portraits={}
+    let portraitQuads=0,portraitPixels=0,inView=0
+    const corner=new T.Vector3(),box=new T.Box3()
+    const clipSpace=new T.Box3(new T.Vector3(-1,-1,-1),new T.Vector3(1,1,1))
+    const a=new Uint8Array(192*240*4),b=new Uint8Array(a.length)
     const paint=render.render
     render.render=function(scene,camera,...rest){
       for(const mesh of scene.children)if(mesh.visible && mesh.name.startsWith('WC3 PKB ')){
         portraitQuads=Math.max(portraitQuads,mesh.geometry.drawRange.count/6)
       }
+      const live=scene.children.filter(n=>n.visible && n.name.startsWith('WC3 PKB '))
+      if(live.length && !portraitPixels){
+        paint.call(this,scene,camera,...rest)
+        render.readRenderTargetPixels(rt,0,0,192,240,a)
+        for(const mesh of live){
+          const {drawRange,attributes,index}=mesh.geometry
+          for(let i=drawRange.start;i<drawRange.start+drawRange.count;i+=6){
+            box.makeEmpty()
+            for(let j=0;j<6;j++){
+              corner.fromBufferAttribute(attributes.position,index.getX(i+j)).project(camera)
+              box.expandByPoint(corner)
+            }
+            if(box.intersectsBox(clipSpace))inView++
+          }
+        }
+        for(const n of live)n.visible=false
+        paint.call(this,scene,camera,...rest)
+        render.readRenderTargetPixels(rt,0,0,192,240,b)
+        for(const n of live)n.visible=true
+        for(let i=0;i<a.length;i+=4)if(a[i]!==b[i]||a[i+1]!==b[i+1]||a[i+2]!==b[i+2])portraitPixels++
+      }
       return paint.call(this,scene,camera,...rest)
     }
     try{
-      for(let step=0;step<36;step++){
-        actor.paint(render,step/30,7,0,step>20,false,step/30,{kind:'wc3_Hamg',race:'wc_human',form:''})
+      for(const kind of ['wc3_Hamg','wc3_ngir','wc3_ugol','wc3_obea','wc3_ewsp']){
+        const portrait=await wcPortraitProvider.load(player.library.loader,portraitPack(kind))
+        const actor=wcPortraitProvider.create(portrait,ibl)
+        await player.prepare([portrait.pkbKey])
+        portraitQuads=portraitPixels=inView=0
+        try{
+          for(let step=0;step<90;step++){
+            const t=step/15
+            actor.paint(render,t,7,0,step>30 && step<70,false,t,
+              {kind,race:kind==='wc3_ewsp'?'wc_nightelf':'wc_human',form:''})
+          }
+          portraits[kind]={portraitQuads,portraitPixels,inView}
+        }finally{actor.dispose()}
       }
     }finally{
       render.render=paint
-      actor.dispose()
-      render.setRenderTarget(previous)
+      render.setRenderTarget(null)
+      ibl.dispose()
       rt.dispose()
+      render.dispose()
     }
     const times=[],point=new T.Vector3(),dir=new T.Vector3(1,0,0),issued=new Set()
     const jobs=player.library.jobs.size
@@ -174,7 +216,7 @@ try{
     }
     const first=times.shift()
     times.sort((a,b)=>a-b)
-    return {portraitQuads,first,p95:times[114],peak,batches,invalid,dropped,issued:[...issued],
+    return {portraits,portraitQuads,portraitPixels,first,p95:times[114],peak,batches,invalid,dropped,issued:[...issued],
       loadsDuringDraw:player.library.jobs.size-jobs}
   })
   console.log('additional bindings',extra)
@@ -255,7 +297,10 @@ try{
   assert.equal(timings.invalid+timings.dropped,0)
   assert.equal(timings.keys.length,4)
   assert.equal(extra.invalid+extra.dropped+extra.loadsDuringDraw,0)
-  assert.ok(extra.portraitQuads>0 && extra.peak>0 && extra.issued.length===4)
+  assert.deepEqual(warnings.filter(text=>/GPUValidationError|Invalid (TextureView|CommandBuffer|BindGroup)|GL_INVALID/.test(text)),[])
+  assert.ok(extra.portraits.wc3_Hamg.portraitQuads>0)
+  for(const sample of Object.values(extra.portraits))if(sample.inView)assert.ok(sample.portraitPixels>0)
+  assert.ok(extra.portraitPixels>0 && extra.portraitQuads>0 && extra.peak>0 && extra.issued.length===4)
   if(full)assert.ok(summary.replay.length===823 && summary.replay.every(r=>r.peak && r.lit && !r.invalid && !r.dropped))
   assert.deepEqual(errors,[])
 }finally{

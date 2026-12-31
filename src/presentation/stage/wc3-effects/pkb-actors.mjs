@@ -146,7 +146,10 @@ function playNode(player,actor,node,owner,clip,ms,time,slot,loss) {
     } else owner.links[slot]=undefined
   } else {
     const stopped=e.halted && /^(Human|Orc)BuildingBirth(?:_|$)/.test(node.name)
-    const working=!workNodes.has(node.name) || !!e.work && !e.moving
+    // The close-up Wisp1 node has the same name as a field work node,
+    // but its own Portrait clip is continuously active.
+    const worker=body.kind==='wc3_ewsp' || body.kind==='wc3_uaco'
+    const working=!worker || !workNodes.has(node.name) || !!e.work && !e.moving
     const covered=loss && bloodNames.has(node.name) &&
       (loss.motion?.splatter || loss.motion?.reason!=='normal' && otherBlood.has(loss.motion?.artProfile?.accent?.kind))
     open=!stopped && working && !covered && (!spin || body.action==='spin') &&
