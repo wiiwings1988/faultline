@@ -5,17 +5,17 @@ import {pumpHdTextureSwaps} from '../../sc2/shared-textures.ts'
 import {RoomResources} from './resources.mjs'
 import {RoomDissolve} from './dissolve.mjs'
 import {createRooms} from './scene.mjs'
+import {projectArtanis} from './artanis.mjs'
+import {projectArmory} from './raynor.mjs'
 import {createRoomPrewarm} from './prewarm.mjs'
 
 const {lerp,clamp,smoothstep}=T.MathUtils
 
 function projection(camera) {
-  let centerX,centerY,span,x=0,y=0,turn=0,attention=0
-  return (args,buffer,dt,t,order,changed)=>{
+  let centerX,centerY,width,height,span,queenSpan,queenAim,aiurGate,x=0,y=0,turn=0,attention=0
+  return (args,buffer,dt,t,order,changed,race)=>{
     const {room,yaw=0,pointerX=0,pointerY=0}=args
     const ratio=buffer.width/buffer.height
-    // Only the optical centre moves when the console shifts. Use a single
-    // vertical scale for both axes, with a 32-unit allowance for the props.
     const rw=Math.max(.01,room.width),rh=Math.max(.01,room.height)
     const midX=room.cinema ? .5 : room.x+rw/2
     const midY=room.cinema ? .5 : room.y+rh/2
@@ -23,18 +23,43 @@ function projection(camera) {
     const glide=1-Math.exp(-dt*4.8)
     centerX=lerp(centerX??midX,midX,glide)
     centerY=lerp(centerY??midY,midY,glide)
+    width=lerp(width??rw,rw,glide)
+    height=lerp(height??rh,rh,glide)
     span=lerp(span??roomSpan,roomSpan,glide)
     x=lerp(x,clamp(pointerX,-1,1),glide)
     y=lerp(y,clamp(pointerY,-1,1),glide)
     turn=lerp(changed?0:turn,clamp(yaw,-1.6,1.6),1-Math.exp(-dt*12))
     attention=lerp(attention,Math.abs(yaw)>.04 ? .86 : Math.max(0,.57-Math.abs(pointerX)*.42),glide)
     const cx=lerp(centerX,.5,order*.78),cy=lerp(centerY,.5,order*.78)
-    camera.position.set(x*3.1+.5*Math.sin(t*.42),17.25+y*1.12-order*2.8,82-10*order)
-    camera.lookAt(0,11.15+order*2.03,0)
-    camera.fov=2*Math.atan(lerp(span,42,order)/164)*180/Math.PI
+    if(race!=='protoss')aiurGate=undefined
+    if(race==='protoss'){
+      queenSpan=queenAim=undefined
+      aiurGate=projectArtanis(camera,ratio,rw,rh,room.cinema,order,aiurGate,glide,turn)
+    }else if(race==='zerg'){
+      // Leave room below the extended toes in the full-body lobby view.
+      // H keeps the tighter landscape framing at the same viewing angle.
+      const queenHeight=room.cinema?21.3:clamp(22.35*rh/(ratio*rw),26.8,29.6)/rh
+      const aim=room.cinema?14.22:13.15
+      queenSpan=lerp(queenSpan??queenHeight,queenHeight,glide)
+      queenAim=lerp(queenAim??aim,aim,glide)
+      const rest=T.MathUtils.degToRad(21.5)
+      const azimuth=rest*(1-smoothstep(Math.abs(turn),0,1.6))-turn*.47
+      const radius=68-4*order
+      camera.position.set(radius*Math.sin(azimuth)+x*.7,4.8+y*.72,radius*Math.cos(azimuth))
+      camera.lookAt(0,queenAim+1.02*order,0)
+      camera.fov=2*Math.atan(lerp(queenSpan,22,order)/136)*180/Math.PI
+    }else if(race==='terran'){
+      queenSpan=queenAim=undefined
+      projectArmory(camera,turn,x,y,t,order,span)
+    }else{
+      queenSpan=queenAim=undefined
+      camera.position.set(x*3.1+.5*Math.sin(t*.42),17.25+y*1.12-order*2.8,82-10*order)
+      camera.lookAt(0,11.15+order*2.03,0)
+      camera.fov=2*Math.atan(lerp(span,42,order)/164)*180/Math.PI
+    }
     camera.setViewOffset(buffer.width,buffer.height,(.5-cx)*buffer.width,(.5-cy)*buffer.height,buffer.width,buffer.height)
 
-    return {turn,attention}
+    return {turn,attention,x,y,cx,cy,w:lerp(width,1,order*.78),h:height}
   }
 }
 
@@ -48,7 +73,7 @@ function createDrawing(resources,optics,library,art) {
   const dissolve=new RoomDissolve()
   resources.owned.add(composite)
   resources.owned.add(dissolve)
-  const prewarm=createRoomPrewarm(scene,camera,update,resources,[composite,dissolve],library.finish.grain)
+  const prewarm=createRoomPrewarm(scene,camera,update,resources,[composite,dissolve])
   const size=new T.Vector2()
   const lightsOnly=new T.Group()
   let race,previous,clock=0,launchTime=0
@@ -56,8 +81,7 @@ function createDrawing(resources,optics,library,art) {
     if(resources.disposed||!args.room)return
     renderer.getDrawingBufferSize(size)
     if(!size.width||!size.height)return
-    const {room,playerRace,now}=args
-    const next=playerRace==='zerg'||playerRace==='protoss'?playerRace:'terran'
+    const {room,playerRace:next,now}=args
     const ready=prewarm(renderer,next,race)
     if(!race&&!ready)return false
     const changed=ready&&race!==undefined&&race!==next
@@ -67,16 +91,12 @@ function createDrawing(resources,optics,library,art) {
     launchTime=room.launch?Math.min(1.2,launchTime+dt):0
     const order=smoothstep(launchTime,0,.86)
     race??=next
-    const {turn,attention}=project(args,size,dt,clock,order,changed)
-    // Three r170 submits shadows before updating the light counts. Prime the
-    // active room's lights after a switch or an offscreen prewarm draw.
-    if(update(race,clock,attention,order,turn,camera)&&!renderer.isWebGPURenderer){
+    const view=project(args,size,dt,clock,order,changed,race)
+    if(update(race,clock,view.attention,order,view.turn,camera)&&!renderer.isWebGPURenderer){
       renderer.compile(lightsOnly,camera,scene)
     }
 
-    // Cross-fade two finished views. Switching never resets the room clock
-    // or runs an actor reveal, and the outgoing side is a single GPU image.
-    const edge=room.cinema||room.launch?1.05:room.x+room.width+.065
+    const edge=race!=='terran' ? 0 : room.cinema||room.launch?1.05:room.x+room.width+.065
     if(changed){
       const cap=dissolve.prepareCapture(size.width,size.height)
       const prevRt=renderer.getRenderTarget()
@@ -93,7 +113,7 @@ function createDrawing(resources,optics,library,art) {
       dissolve.paint(renderer,size.width,size.height,clock)
     }
     pumpHdTextureSwaps(renderer,dt*1000,2)
-    return true
+    return ready&&!changed
   }
 }
 

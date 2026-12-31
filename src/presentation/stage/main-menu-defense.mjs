@@ -2,6 +2,8 @@ import * as T from 'three'
 import {WebGPURenderer} from 'three/webgpu'
 import {D, HZ} from '../../domain/shared.ts'
 import {ActorLayer} from './actors.mjs'
+import {loadCreepImages} from './environment/index.mjs'
+export {loadCreepImages}
 import {BattlefieldIBL} from './ibl.mjs'
 import {Effects} from './feedback.mjs'
 import {BattlefieldLightPool} from '../effects/battle-lights.mjs'
@@ -425,6 +427,7 @@ export async function createMainMenuDefenseDirector({
   const entitiesScratch = []
   const fxScratch = []
   const prevFirebatModes = new Map()
+  const preparedFlames = new WeakSet()
   const hurtAnnouncedIds = new Set()
   const announcedBanelingIds = new Set()
   let commRoundRobin = 0
@@ -481,6 +484,26 @@ export async function createMainMenuDefenseDirector({
 
     actors.respond(fx, tickTime, undefined, false)
     actors.sync(entities, rawFrame.upgrades, tickTime)
+
+    // The two nozzles carry per-suit node uniforms. Prepare each new
+    // pair as its owner leaves the base, before several suits ignite
+    // together. A detached proxy never changes the actor's visible pose.
+    if (threeTarget && !paused) {
+      for (const e of entities) {
+        if (e.kind !== 'firebat') continue
+        const body = actors.actors.get(e.id)?.body
+        if (!body || preparedFlames.has(body)) continue
+        preparedFlames.add(body)
+        const pair = new T.Group()
+        body.root.traverse(mesh => {
+          if (!mesh.isMesh || !mesh.name.startsWith('Plume_')) return
+          const proxy = new T.Mesh(mesh.geometry, mesh.material)
+          proxy.frustumCulled = false
+          pair.add(proxy)
+        })
+        if (pair.children.length) void safeCompile(renderer, pair, camera, scene, threeTarget)
+      }
+    }
 
     for (const f of fx) {
       if (f.type === 'mirror') {
@@ -773,11 +796,14 @@ export async function createMainMenuDefenseDirector({
     // Emit 1 sample Gauss ribbon + CrispCombatVfx detonation + SC2 explosion into `scene` for the
     // behind-the-curtain warmup render so combat VFX & instanced spark/wave shaders compile upfront!
     effects.add({type: 'shot', team: 0, style: 'gauss', x: 600, y: 0, tx: 720, ty: 0}, 0)
+    // Exercise the live muzzle, textured tracer and brass casing path as
+    // well as the generic gauss ribbon. No audio callback is active here.
+    effects.add({type: 'shot', team: 0, weaponEffect: 'GuassRifle', x: 600, y: 0, tx: 720, ty: 0}, .05)
     effects.draw(0.02)
     crispVfx.emitDetonation(625, 2, 0, 1.0, 'orange', 1, 0.05)
     crispVfx.draw(0.10)
     actors.sc2.vfx.emitHeroExplosion(scene, 625, 4, 0, 1.0, 'orange', 1, 0.05)
-    actors.sc2.vfx.update?.(0.10)
+    actors.sc2.vfx.draw(0.10)
 
     gl.bindVertexArray(null)
     renderer.resetState()
@@ -831,7 +857,9 @@ export async function createMainMenuDefenseDirector({
 
     effects.reset()
     crispVfx.reset()
-    actors.sc2.vfx.update?.(99)
+    battleLights.reset()
+    // Retire the offscreen explosion before the first peaceful mining frame.
+    actors.sc2.vfx.reset()
     for (const dr of warmDeathRoots) holder.remove(dr)
     scene.remove(holder)
     holder.clear()

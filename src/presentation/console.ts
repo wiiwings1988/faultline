@@ -180,6 +180,6 @@ export class ConsoleInput {
     if (['army', 'army_focus', 'firebat', 'workers', 'idle_worker', 'all_idle_workers', 'bay', 'hq', 'send'].includes(id) || id.startsWith('focus:')) {
       this.close()
     }
-    this.port.use(id)
+    this.port.use(id, shift)
   }
 }

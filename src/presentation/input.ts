@@ -1,4 +1,7 @@
-import {D, type Entity, type Pos, type Sc2Race} from '../domain/shared.ts'
+import {D, HZ, viewerTeamOf, type Entity, type Pos, type Sc2Race} from '../domain/shared.ts'
+import {isSc2ProtossKind, isSc2ZergKind, SC2_ABILITIES} from '../units/sc2-terran.ts'
+import {sc2AbilityCaster, sc2CastState} from './models/sc2-cast/preview.ts'
+import {castPointer} from './models/sc2-cast/art.ts'
 import type {GroupAction} from '../application/contracts.ts'
 import type {ConsoleInput} from './console.ts'
 import type {FieldCamera} from './stage/camera.mjs'
@@ -6,6 +9,7 @@ import {
   getCursorAtlasRevision,
   getCursorCss,
   installHdCursors,
+  isTargetingMode,
   resolveBattlefieldCursorKey,
   setEdgeScrollCursor,
   syncBattleCursorTheme,
@@ -44,7 +48,10 @@ export class BattlefieldInput {
   private hoverHit?: Entity
   private hoverTick = -1
   private lastCursorKey?: CursorKey
+  private lastCastPointer?: string
   private lastCursorRev = -1
+  private pressingButton = -1
+  private clickPulseUntil = 0
   private drag?: Pos
   private pan?: Pos
   private lastKey = ''
@@ -115,6 +122,8 @@ export class BattlefieldInput {
     window.addEventListener('keydown', e => this.key(e), options)
     window.addEventListener('keyup', e => {
       const key = e.key.toLowerCase()
+      if (key === 'shift' && e.shiftKey) return
+      if (key === 'shift') this.port.releaseQueuedTarget?.()
       this.held.delete(key)
       if (this.port.scenario === 'sc2' ? isBackquoteKey(e) : key === 'b') this.desk.releaseProduction(e.timeStamp)
     }, options)
@@ -124,10 +133,40 @@ export class BattlefieldInput {
     }, options)
   }
   private get activeRace(): Sc2Race {
-    return this.port.scenario === 'sc2' ? (this.port.frame?.playerRace ?? 'terran') : 'terran'
+    if (this.port.scenario !== 'sc2') return 'terran'
+    const frame = this.port.frame
+    if (frame?.playerRace) return frame.playerRace
+    if (this.port.playerRace) return this.port.playerRace
+    if (frame?.entities) {
+      const selfTeam = viewerTeamOf(frame)
+      const allies = frame.entities.filter(e => e.team === selfTeam)
+      if (allies.some(e => isSc2ZergKind(e.kind))) return 'zerg'
+      if (allies.some(e => isSc2ProtossKind(e.kind))) return 'protoss'
+    }
+    return 'terran'
   }
   get hoverId(): number | undefined {
     return !this.pan && !this.drag ? this.hoverHit?.id : undefined
+  }
+  get showOrderQueue(): boolean {
+    return this.held.has('shift') && !this.desk.open && this.port.scenario === 'sc2' && this.port.ready &&
+      !this.desk.shelled && !this.port.modal && this.port.frame.winner == null
+  }
+  private commandCaster(id: string) {
+    const group = this.port.activeCastGroup
+    const units = this.port.chosen
+    return sc2AbilityCaster(group ? units.filter(e => e.kind === group) : units, id, this.port.frame)
+  }
+  abilityPreview(hovered?: string) {
+    if (this.desk.shelled || !this.port.ready || this.port.modal || this.pan) return
+    const mode = this.port.mode
+    const hover = !isTargetingMode(mode)
+    const actionId = hover ? hovered : mode.startsWith('ability:') ? mode.slice(8) : undefined
+    if (!actionId) return
+    if (Object.hasOwn(SC2_ABILITIES, actionId)) {
+      const caster = this.commandCaster(actionId)
+      if (caster) return {casterId: caster.id, actionId, hover}
+    }
   }
   private cursorCacheKey = ''
   private cursorCacheVal: Pos | null = null
@@ -148,6 +187,7 @@ export class BattlefieldInput {
     this.abort.abort()
   }
   clear() {
+    this.port.releaseQueuedTarget?.()
     this.desk.releaseProduction()
     this.held.clear()
     this.pointer = null
@@ -158,6 +198,8 @@ export class BattlefieldInput {
     this.overBlockedUi = false
     this.overTopBarButton = false
     this.hoverHit = undefined
+    this.pressingButton = -1
+    this.clickPulseUntil = 0
     this.pan = this.drag = undefined
     this.marquee.hidden = true
     setEdgeScrollCursor(this.activeRace, 0, 0)
@@ -186,7 +228,7 @@ export class BattlefieldInput {
       this.edgePointer = null
       return
     }
-    if (blockedUi || el?.closest('.hud-left-rail')) {
+    if (blockedUi || el?.closest('.hud-left-rail,.radar-rail')) {
       this.edgePointer = null
       return
     }
@@ -278,10 +320,15 @@ export class BattlefieldInput {
       this.hoverHit = undefined
     }
 
+    const pressed =
+      this.pressingButton === 0 ||
+      this.pressingButton === 2 ||
+      performance.now() < this.clickPulseUntil
     const cursorKey = resolveBattlefieldCursorKey({
       race,
       panning: !!this.pan,
       draggingBox,
+      pressed,
       edgeDx: dx,
       edgeDy: dy,
       mode: this.port.mode,
@@ -290,16 +337,26 @@ export class BattlefieldInput {
       chosen: this.port.chosen,
       frame: this.port.frame,
     })
-    this.applyArenaCursor(cursorKey)
+    this.applyArenaCursor(cursorKey, this.spellPointer(cursorKey))
 
     if (!this.drag && !this.pan && (dx || dy)) this.camera.pan(dx * dt * 680, dy * dt * 550)
   }
-  private applyArenaCursor(key: CursorKey) {
+  private spellPointer(key: CursorKey) {
+    if (!key.startsWith('target-') || !this.port.mode.startsWith('ability:')) return
+    const actionId = this.port.mode.slice(8)
+    if (Object.hasOwn(SC2_ABILITIES, actionId)) {
+      const caster = this.commandCaster(actionId)
+      const state = caster && sc2CastState(caster, actionId, this.port.frame, this.cursor, this.hoverHit)
+      if (state) return castPointer(state.race, state.invalid, state.locked, this.port.frame.tick * 1000 / HZ, state.friendly)
+    }
+  }
+  private applyArenaCursor(key: CursorKey, pointer?: string) {
     const rev = getCursorAtlasRevision()
-    if (key === this.lastCursorKey && rev === this.lastCursorRev) return
+    if (key === this.lastCursorKey && rev === this.lastCursorRev && pointer === this.lastCastPointer) return
+    this.lastCastPointer = pointer
     this.lastCursorKey = key
     this.lastCursorRev = rev
-    this.arena.style.cursor = getCursorCss(key)
+    this.arena.style.cursor = pointer ?? getCursorCss(key)
   }
   private twice(key: string) {
     const now = performance.now(), repeat = key === this.lastKey && now - this.lastTime < 380
@@ -320,7 +377,13 @@ export class BattlefieldInput {
     const p = this.pointer = point(e)
     this.pointerDirty = true
     this.arena.setPointerCapture(e.pointerId)
-    if (e.button === 1) { e.preventDefault(); this.pan = p; return }
+    if (e.button === 1) { e.preventDefault(); this.pan = p; this.applyArenaCursor(`grip-closed-${this.activeRace}`); return }
+    if (e.button === 0 || e.button === 2) {
+      const wasTargeting = isTargetingMode(this.port.mode)
+      this.pressingButton = e.button
+      this.clickPulseUntil = performance.now() + 115
+      if (!wasTargeting) this.applyArenaCursor(`arrow-click-${this.activeRace}`)
+    }
     if (e.altKey && e.button === 2 && !this.port.mode) {
       e.preventDefault()
       this.desk.sendTacticalPing(this.camera.ground(p), 'attack', this.pick(p))
@@ -328,6 +391,7 @@ export class BattlefieldInput {
     }
     if (e.button === 2 || this.port.mode) {
       this.port.target(this.camera.ground(p), e.button === 2, e.shiftKey, this.pick(p))
+      if (!isTargetingMode(this.port.mode)) this.applyArenaCursor(`arrow-click-${this.activeRace}`)
       return
     }
     this.drag = p
@@ -346,6 +410,7 @@ export class BattlefieldInput {
     }
   }
   private up(e: PointerEvent) {
+    if ((e.buttons & 5) === 0) this.pressingButton = -1
     this.pan = undefined
     this.marquee.hidden = true
     const start = this.drag, end = point(e)
@@ -377,6 +442,7 @@ export class BattlefieldInput {
     const target = e.target as Element | null
     if (target?.matches?.('input,select,textarea')) return
     if (target?.closest?.('.hud-guard-host:not([hidden])') || document.querySelector('.hud-guard-host:not([hidden])')) return
+    if (e.key === 'Shift') this.held.add('shift')
     if (target?.closest?.('.match-tutorial button') && ['Enter', ' ', 'Tab'].includes(e.key)) return
     if (this.port.scenario === 'sc2') {
       this.sc2Key(e)
@@ -392,7 +458,6 @@ export class BattlefieldInput {
       return
     }
     if (e.altKey && key === 'g') {
-
       e.preventDefault()
       if (!e.repeat && !this.port.modal && this.cursor) {
         this.desk.sendTacticalPing(this.cursor, 'alert', this.hoverHit)
@@ -401,7 +466,7 @@ export class BattlefieldInput {
     }
     if (legacyBindings[key] || key.startsWith('arrow') || digit || key === 'escape' || key === 'f11') e.preventDefault()
     if (e.repeat) return
-    const use = (id: string) => this.desk.use(id)
+    const use = (id: string) => this.desk.use(id, e.shiftKey)
     if (this.port.modal === 'end') {
       if (key === 'enter') use('restart')
       else if (key === 'f11') use('chat-log')
@@ -450,7 +515,6 @@ export class BattlefieldInput {
       return
     }
     if (e.altKey && key === 'g') {
-
       e.preventDefault()
       if (!e.repeat && !this.port.modal && this.cursor) {
         this.desk.sendTacticalPing(this.cursor, 'alert', this.hoverHit)
@@ -462,7 +526,7 @@ export class BattlefieldInput {
       e.preventDefault()
     }
     if (e.repeat) return
-    const use = (id: string) => this.desk.use(id)
+    const use = (id: string) => this.desk.use(id, e.shiftKey)
 
     if (this.port.modal === 'end') {
       if (key === 'enter') use('restart')

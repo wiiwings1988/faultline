@@ -1,6 +1,7 @@
 import {D, HZ, MEDIC, type CheatSnapshot, type Kind, type Entity, type HotkeyPreset, type RosterMode, type Scenario} from '../domain/shared.ts'
 import {GHOST} from '../units/ghost.ts'
 import {MISSILE_PODS} from '../units/missile-pods.ts'
+import {CARRIER_HANGAR, isSc2AutocastId, sc2AutocastEnabled, supportsSc2Autocast} from '../units/sc2-autocast.ts'
 import {
   SC2_SCALE, SC2_TERRAN_STATS, SC2_UPGRADES, isSc2Kind, isSc2WorkerKind, sc2BuildList, sc2RaceForKind, sc2ResearchList, sc2TrainList, sc2UnitAbilities,
   type Sc2AbilitySpec, type Sc2UpgradeSpec,
@@ -32,6 +33,32 @@ const orders: Control[] = [
   {key: 'S', id: 'stop', label: '停止', tip: '停止移动，保留正在进行的定向平推'},
   {key: 'D', id: 'hold', label: '坚守', tip: '原地迎敌，不追击'},
 ]
+
+function withAutocast(control: Control, enabled: boolean, command: string): Control {
+  return {
+    ...control,
+    autocast: enabled,
+    autocastCommand: command,
+    autocastFamily: 'starcraft',
+    tip: control.tip + (enabled ? ' · 自动施法已开启，右键关闭' : ' · 自动施法已关闭，右键开启'),
+  }
+}
+
+function starcraftAutocastCard(base: Control[], lead: Entity, selection: readonly Entity[], upgrades: readonly string[]): Control[] {
+  return base.map(control => {
+    if (control.id !== 'heal' && !control.id.startsWith('ability:')) return control
+    const id = control.id === 'heal' ? 'heal' : control.id.slice('ability:'.length)
+    if (!isSc2AutocastId(id)) return control
+    const caster = selection.find(e => e.kind === lead.kind && supportsSc2Autocast(e, id, upgrades.includes('charge')))
+    if (!caster) return control
+    const action = withAutocast(control, sc2AutocastEnabled(caster, id), 'sc2:auto:' + id)
+    if (id === 'build_interceptors') {
+      action.badge = caster.interceptors ?? CARRIER_HANGAR.initial
+      action.tip += ' · 每架 ' + CARRIER_HANGAR.minerals + ' 晶矿'
+    }
+    return action
+  })
+}
 const sc2CombatOrders: Control[] = [
   ...orders,
   {key: 'G', id: 'patrol', label: '巡逻', tip: '在起点与目标点往返巡逻，遇敌交战', iconKey: 'patrol'},
@@ -317,8 +344,12 @@ function controlsForPreset(
       const ovSpeedKey = allocateUniqueKey(preset === 'standard' ? 'P' : 'A', usedKeys, FALLBACK_KEYS)
       out.push({...researchControl(ovSpeedKey, SC2_UPGRADES.pneumatized_carapace), slot: 5})
     }
+    if (!completedSet.has('Burrow') && SC2_UPGRADES.Burrow) {
+      const burrowKey = allocateUniqueKey(preset === 'standard' ? 'B' : 'S', usedKeys, FALLBACK_KEYS)
+      out.push({...researchControl(burrowKey, SC2_UPGRADES.Burrow), slot: 6})
+    }
 
-    const takenSlots = new Set<number>([0, 1, 5])
+    const takenSlots = new Set<number>([0, 1, 5, 6])
     for (const ab of sc2UnitAbilities(
       first.kind, false, false, false, 0, abilityUpgradeSet, {hasLair},
     )) {
@@ -552,20 +583,24 @@ export function controls(
 
   // Modern Dual-Preset SC2 Command Card (`'grid'` = 方案 A 默认 / `'standard'` = 方案 B 星际 II 标准)
   if (preset || (rosterMode === 'custom' && selection.every(e => e.kind === 'sc2_ghost'))) {
-    return controlsForPreset(selection, rosterMode, mode, allEntities, upgrades, preset ?? 'grid', activeSubgroup, cheats, campaignEnabledTech, viewerTeam)
+    const focus = activeSubgroup && selection.some(e => e.kind === activeSubgroup)
+      ? selection.find(e => e.kind === activeSubgroup)! : first
+    const card = controlsForPreset(selection, rosterMode, mode, allEntities, upgrades, preset ?? 'grid', activeSubgroup, cheats, campaignEnabledTech, viewerTeam)
+    return starcraftAutocastCard(card, focus, selection, upgrades)
   }
 
   // Headless unit-test fallback when no preset was configured on Session
+  const wrapFallback = (list: Control[]) => starcraftAutocastCard(list, first, selection, upgrades)
   const support = selection.some(e => e.kind === 'medic' || e.kind === 'sc2_camp_medic') ? [heal] : []
   if (selection.every(e => e.kind === 'medic' || e.kind === 'sc2_camp_medic')) {
-    return [
+    return wrapFallback([
       heal,
       {key: 'A', id: 'advance', label: '推进', tip: '向指定地点推进，沿途停下救治伤员'},
       {key: 'M', id: 'move', label: '移动', tip: '移动到指定位置'},
       {key: 'S', id: 'stop', label: '停止', tip: '停止移动，清除优先目标，恢复自动治疗'},
       {key: 'D', id: 'hold', label: '坚守', tip: '留在原地，自动治疗范围内的友军'},
       {key: 'G', id: 'patrol', label: '巡逻', tip: '在起点与目标点之间往返救治'},
-    ]
+    ])
   }
 
   const completedSet = new Set(upgrades)
@@ -591,7 +626,7 @@ export function controls(
     const advIcon = race === 'zerg' ? 'spire' : race === 'protoss' ? 'robotics_facility' : 'factory'
     const hasCargo = selection.some(e => (e.cargo ?? 0) > 0 || (e.gasCargo ?? 0) > 0)
     const isWeldingBuild = first.kind === 'sc2_scv' && selection.some(e => e.order === 'build')
-    return [
+    return wrapFallback([
       {key: 'Q', id: 'menu:basic', label: race === 'zerg' ? '变异基础建筑' : race === 'protoss' ? '折跃基础建筑' : '建造基础建筑', tip: '展开基础经济、补给与兵营/传送门/分裂池建造页', iconKey: basicIcon},
       {key: 'W', id: 'menu:advanced', label: race === 'zerg' ? '变异高级建筑' : race === 'protoss' ? '折跃高级建筑' : '建造高级建筑', tip: '展开高阶科技与重型单位生产建筑页', iconKey: advIcon},
       ...(first.kind === 'sc2_scv'
@@ -606,7 +641,7 @@ export function controls(
         : []),
       ...support,
       ...orders.slice(1),
-    ]
+    ])
   }
 
   if (first.kind === 'sc2_larva') {
@@ -703,7 +738,7 @@ export function controls(
   for (const [ab, casters] of abilities) abilityButtons.push(abilityControl(ab, usedKeys, casters))
 
   if (selection.some(e => e.order === 'morph')) {
-    return [...abilityButtons, cancel]
+    return wrapFallback([...abilityButtons, cancel])
   }
-  return [...abilityButtons, ...sc2CombatOrders]
+  return wrapFallback([...abilityButtons, ...sc2CombatOrders])
 }

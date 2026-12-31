@@ -482,7 +482,7 @@ export class TacticalFieldVfx {
         if(lamp&&battleLights)battleLights.pulseFrame(hz.x,gy+lamp.height,hz.y,lamp.color,lamp.peak,hz.r*lamp.scale,'hazard',hz)
         const phase = ((Math.round(hz.x * 0.13 + hz.y * 0.17) & 255) / 255) * 6.28
         if (hz.kind === 'psi_storm') {
-          pushDisc(hz.x, gy, hz.y, hz.r * 1.06, 1.0, hz.progress, hz.team, phase)
+          pushDisc(hz.x, gy, hz.y, hz.r, 1.0, hz.progress, hz.team, phase)
           pushPillar(hz.x, gy, hz.y, hz.r * 0.88, hz.r * 1.65, 2.0, hz.progress, 0, phase)
 
         } else if (hz.kind === 'purification_nova') {
@@ -492,8 +492,8 @@ export class TacticalFieldVfx {
         } else if (hz.kind === 'corrosive_bile') {
           pushDisc(hz.x, gy, hz.y, hz.r, 5.0, hz.progress, hz.team, phase)
         } else if (hz.kind === 'blinding_cloud') {
-          pushDisc(hz.x, gy, hz.y, hz.r * 1.05, 6.0, hz.progress, hz.team, phase)
-          pushDome(hz.x, gy, hz.y, hz.r * 1.02, hz.r * 0.58, 3.0, hz.progress, hz.team, phase)
+          pushDisc(hz.x, gy, hz.y, hz.r, 6.0, hz.progress, hz.team, phase)
+          pushDome(hz.x, gy, hz.y, hz.r, hz.r * 0.58, 3.0, hz.progress, hz.team, phase)
         }
       }
     }
@@ -502,9 +502,9 @@ export class TacticalFieldVfx {
     if (frame?.sweeps) {
       for (let i = 0; i < frame.sweeps.length; i++) {
         const s = frame.sweeps[i]
-        if (s.team === 0) {
+        if (!s.spellId && s.team === (frame.viewerTeam??0)) {
           const gy = this.#surfaceHeightAt(s.x, s.y)
-          pushDisc(s.x, gy, s.y, s.r, 7.0, 0.5, 0, i * 1.1)
+          pushDisc(s.x, gy, s.y, s.r, 7.0, 0.5, s.team, i * 1.1)
         }
       }
     }

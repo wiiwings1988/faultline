@@ -1,6 +1,7 @@
 import {D, HZ, NEUTRAL_TEAM, colorForTeam, isAllyOfViewer, isEnemyOfViewer, mapSize, mapLayout, coastalWalkable, stormRegion,hasRelief,sightRadius, type Pos, type MapId,type MapLayout, type ReliefMapId, type Sc2Race} from '../../domain/shared.ts'
 import type {HudView} from '../../application/contracts.ts'
 import {friendlyGhost, ghostCoverage, ghostMarkers, ghostPreview} from './ghost-radar.ts'
+import {QueueRadar} from './queue-radar.ts'
 import {getAllyColorMode, minimapAllyColorsActive, minimapAllyHexForTeam} from '../team-palette.ts'
 import {getCursorAtlasRevision, getCursorCss, resolveMinimapCursorKey, type CursorKey} from '../ui/shared/cursors.ts'
 
@@ -45,15 +46,17 @@ function ridgeChart(map:ReliefMapId) {
   for(let z=0;z<canvas.height;z++){
     let west=0
     for(let x=0;x<canvas.width;x++){
-      const p=fieldAt(x*step,z*step)
-      const light=Math.max(-16,Math.min(18,(p.bed*2-west-north[x])*.55))
+      const p=fieldAt((x+.5)*step,(z+.5)*step)
+      const slope=(x ? p.bed-west : 0)+(z ? p.bed-north[x] : 0)
+      const light=Math.max(-16,Math.min(18,slope*.55))
       west=north[x]=p.bed
       const k=(z*canvas.width+x)*4
-      const colour=p.bed<=p.water ? [9,51,71]
-        : !p.walk ? [29,34,40]
+      const flooded=(p as {flooded?: boolean}).flooded ?? (p.bed<=p.water)
+      const colour=flooded ? [19,54,78]
+        : !p.walk ? [40,45,53]
         : p.ramp ? [144,112,63]
-        : p.bed>44 ? [86,106,101]
-        : [49-12*p.grass,64+5*p.grass,56-6*p.grass]
+        : p.bed>44 ? [104,118,100]
+        : [83-23*p.grass,94+6*p.grass,74-9*p.grass]
       image.data[k]=colour[0]+light
       image.data[k+1]=colour[1]+light
       image.data[k+2]=colour[2]+light
@@ -66,6 +69,7 @@ function ridgeChart(map:ReliefMapId) {
 
 /** A chart of the snapshot, not another simulation. It never retains enemy actors. */
 export class Radar {
+  private readonly queue = new QueueRadar()
   private canvas: HTMLCanvasElement
   private host: HTMLElement
   private ink: CanvasRenderingContext2D
@@ -84,6 +88,8 @@ export class Radar {
   private last = ''
   private showTerrainLayer = true
   private dragging = false
+  private pressing = false
+  private clickPulseTimer = 0
   private deployCursor?: Pos
   private lastRace: Sc2Race = 'terran'
   private lastMode = ''
@@ -136,12 +142,21 @@ export class Radar {
       const p = mapPoint(e)
       if (p) input(p, e.button === 2, e.shiftKey, e.altKey)
     }
+    const armClickPulse = () => {
+      this.pressing = true
+      if (this.clickPulseTimer) window.clearTimeout(this.clickPulseTimer)
+      this.clickPulseTimer = window.setTimeout(() => {
+        this.clickPulseTimer = 0
+        if (!this.pressing) this.syncCursor()
+      }, 115)
+    }
     host.onpointerdown = e => {
       if (e.button !== 0 && e.button !== 2) return
       // The new glass extends past the playable plot. Never issue an order
       // from a decorative edge. Captured drags still clamp at the map limits.
       if (e.target !== canvas && this.host.closest('[data-relief]')) return
       e.preventDefault()
+      armClickPulse()
       if (e.altKey) {
         this.dragging = false
         this.syncCursor()
@@ -165,12 +180,18 @@ export class Radar {
     host.onpointerleave = () => { this.deployCursor = undefined }
     host.onlostpointercapture = host.onpointerup = host.onpointercancel = () => {
       this.dragging = false
+      this.pressing = false
       this.syncCursor()
     }
   }
 
   private syncCursor(): void {
-    const key = resolveMinimapCursorKey(this.lastRace, this.lastMode, this.dragging)
+    const key = resolveMinimapCursorKey(
+      this.lastRace,
+      this.lastMode,
+      this.dragging,
+      this.pressing || this.clickPulseTimer !== 0,
+    )
     const rev = getCursorAtlasRevision()
     if (key === this.lastCursorKey && rev === this.lastCursorRev) return
     this.lastCursorKey = key
@@ -207,7 +228,7 @@ export class Radar {
     this.last = ''
   }
 
-  render({frame, view, selection, alarm, ambush, mode, cursor, scenario, playerRace, tacticalPings}: HudView): void {
+  render({frame, view, selection, alarm, ambush, mode, cursor, scenario, playerRace, tacticalPings, showOrderQueue}: HudView): void {
     this.lastRace = scenario === 'sc2' ? (frame.playerRace ?? playerRace ?? 'terran') : 'terran'
     this.lastMode = mode
     this.syncCursor()
@@ -223,7 +244,8 @@ export class Radar {
     const aim = mode === 'ability:ghost_deploy' ? this.deployCursor ?? cursor : null
     const aimKey = aim ? `${aim.x},${aim.y}` : ''
     const allyMode = getAllyColorMode()
-    const key = `${map}|${frame.tick}|${mapRevealed?1:0}|${this.showTerrainLayer?1:0}|${allyMode}|${view.x}|${view.y}|${view.w}|${view.h}|${alarm?.x??''},${alarm?.y??''}|${ambushKey}|${pingKey}|${selKey}|${aimKey}`
+    const queueVisible = !!showOrderQueue && scenario === 'sc2'
+    const key = `${map}|${frame.tick}|${mapRevealed?1:0}|${this.showTerrainLayer?1:0}|${allyMode}|${view.x}|${view.y}|${view.w}|${view.h}|${alarm?.x??''},${alarm?.y??''}|${ambushKey}|${pingKey}|${selKey}|${aimKey}|${queueVisible}`
     if (this.last === key && this.layout === layout) return
     this.last = key
     const mapChanged = this.map !== map || this.layout !== layout
@@ -318,18 +340,14 @@ export class Radar {
       if (!mapRevealed) {
         fog.globalCompositeOperation = 'source-over'
         fog.clearRect(0, 0, W, H)
-        fog.fillStyle = 'rgba(5, 10, 20, 0.85)'
+        // Public terrain stays readable under unexplored and explored fog.
+        fog.fillStyle = 'rgba(5, 10, 20, 0.60)'
         fog.fillRect(0, 0, W, H)
         fog.globalCompositeOperation = 'destination-out'
         fog.globalAlpha = 0.44
         fog.drawImage(this.history, 0, 0, W, H)
         fog.globalAlpha = 1
-        // Nocturnal indigo-teal moonlight cast across explored territory
-        fog.globalCompositeOperation = 'source-atop'
-        fog.fillStyle = 'rgba(18, 40, 68, 0.28)'
-        fog.drawImage(this.history, 0, 0, W, H)
-        // Punch out active live vision with wide LoL-style gradient feather
-        fog.globalCompositeOperation = 'destination-out'
+        // Clear fog where the player currently has vision.
         for (const e of frame.entities) {
           if (!isAllyOfViewer(e.team, frame)) continue
           stampBrush(fog, e.x, e.y, sightRadius(e), 1.04, brushes.visionBrush)
@@ -446,6 +464,8 @@ export class Radar {
 
     // 4. Per-frame dynamic overlay (blit cached tactical layer + alarm + viewport frame + ambush)
     c.drawImage(this.tactical, 0, 0, W, H)
+    if (queueVisible) this.queue.draw(c, frame, selection, this.lastRace, W, H)
+    else this.queue.reset()
     if (aim) {
       const clientW = this.cachedClientW || (this.cachedClientW = this.canvas.clientWidth || this.canvas.width)
       ghostPreview(c, selection, aim, W / clientW, frame.viewerTeam)

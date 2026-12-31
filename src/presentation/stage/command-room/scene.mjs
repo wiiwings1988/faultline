@@ -1,15 +1,12 @@
 import * as T from 'three'
-import {LobbyHangarDeck} from '../lobby-hangar-deck.mjs'
-import {createUnit,factions} from './units.mjs'
-import {createPad} from './pad.mjs'
-import {createBases} from './bases.mjs'
-import {furnish} from './interior.mjs'
+import {factions} from './units.mjs'
+import {artanisOrigin} from './artanis.mjs'
 
-const {sin,cos,PI}=Math
+const {sin,cos}=Math
 const palettes={
-  terran:{hemisphere:0xa5bdcf,floor:0x645245,back:0xffb570,rim:0x84caff,key:0xc3deff,mist:0x172025,glint:0xff9b4a},
-  zerg:{hemisphere:0xb0a1d4,floor:0x882433,back:0xff7439,rim:0xb6cbff,key:0xffdec5,mist:0x280e23,glint:0xff5425},
-  protoss:{hemisphere:0xb8dbff,floor:0x5d6f92,back:0x88dcff,rim:0xffca62,key:0xffebcd,mist:0x192b4e,glint:0x5cdbff}
+  terran:{hemisphere:0xa5bdcf,floor:0x334c68,back:0xffbd7c,rim:0x84ceff,key:0xceebff,mist:0x101b2d,glint:0xffbb84},
+  zerg:{hemisphere:0xafbff9,floor:0x653755,back:0xd9f3ff,rim:0x9eb9ff,key:0xc7c0ff,mist:0x161529,glint:0xffae4c},
+  protoss:{hemisphere:0xb0c5ef,floor:0x57474c,back:0xffcc94,rim:0x89bcff,key:0xa3bbf6,mist:0x182234,glint:0x5cafff}
 }
 
 function lights(scene){
@@ -47,31 +44,39 @@ function lights(scene){
     const pal=palettes[race]
     const bay=race==='terran'
     const hive=race==='zerg'
-    lamp.visible=bay||hive
+    rear.position.set(-28,46,-28)
     lamp.color.setHex(hive?0xe7edff:0xffebd5)
-    lamp.intensity=hive?1.73:1.12
-    sky.intensity=bay?.63:hive?.54:1.04
-    rear.intensity=bay?3.65:hive?3.8:3.02
-    rim.intensity=bay?3.1:hive?2.47:2.16
-    key.intensity=bay?.69:hive?1.23:1.56
-    if(hive){
-      lamp.position.set(-28+sin(.46*t)*4,32,16)
-      key.position.set(27,28,28)
-      rim.position.set(27,22,-16)
+    lamp.intensity=hive?.28:bay?2.35:2.48
+    sky.intensity=bay?.68:hive?.21:.42
+    rear.intensity=bay?4.9:hive?3.35:3.17
+    rim.intensity=bay?4:hive?2.13:1.7
+    key.intensity=bay?1.38:hive?.61:.56
+    if(race==='protoss'){
+      // Warm opening on the right. Cool reflected sky on the braced arm.
+      rear.position.set(36,36,-22)
+      lamp.position.set(34,39,18)
+      rim.position.set(-31,37,-13)
+      key.position.set(-13,13,32)
+    }else if(hive){
+      lamp.position.set(-32+sin(.46*t)*4,24,9)
+      key.position.set(-6,31,38)
+      rim.position.set(21,28,-30)
     }else{
-      lamp.position.set(-22+sin(.55*t)*3,37,24)
-      key.position.set(bay?26:16,bay?20:32,bay?43:48)
-      rim.position.set(bay?25:24,bay?18:32,bay?-24:-22)
+      lamp.position.set(-17+sin(.55*t)*3,39,31)
+      key.position.set(24,26,40)
+      rim.position.set(24,25,-19)
     }
     scene.fog.density=bay?.0038:.0024
     sky.color.setHex(pal.hemisphere);sky.groundColor.setHex(pal.floor)
     rear.color.setHex(pal.back);rim.color.setHex(pal.rim);key.color.setHex(pal.key)
     scene.fog.color.setHex(pal.mist)
     bounce.color.setHex(pal.glint)
-    bounce.intensity=hive?62+12*sin(t*1.8):107+23*sin(t*2.1)+2.8*cos(t*12)
-    ignition.position.set(3,19,7)
+    bounce.intensity=hive?3:bay?26:7+1.8*sin(t*1.47)
+    if(hive)ignition.position.set(0,4,-13)
+    else if(bay)ignition.position.set(.6,26.1,2.5)
+    else ignition.position.set(-3,15.3,9.7).add(artanisOrigin)
     ignition.color.setHex(pal.glint)
-    ignition.intensity=24+125*order
+    ignition.intensity=bay?16+6*order:hive?84+8*sin(t*2.6)+3*sin(t*5.9)+95*order:.25+.09*sin(1.47*t)+.3*order
   }
 }
 
@@ -79,23 +84,18 @@ function dust(scene,makeSparkTexture,owned){
   const n=120,coords=new T.BufferAttribute(new Float32Array(n*3),3)
   const data=Array.from({length:n},()=>[(Math.random()-.5)*60,Math.random()*36,Math.random()*40-31,Math.random()*3.3+1])
   const texture=makeSparkTexture()
-  const neutral=document.createElement('canvas')
-  neutral.width=neutral.height=48
-  const c=neutral.getContext('2d'),r=c.createRadialGradient(24,24,0,24,24,24)
-  r.addColorStop(0,'white');r.addColorStop(.2,'#ffffffcb');r.addColorStop(.46,'#ffffff33');r.addColorStop(1,'#ffffff00')
-  c.fillStyle=r;c.fillRect(0,0,48,48)
-  const pearl=new T.CanvasTexture(neutral)
-  owned.add(texture);owned.add(pearl)
+  owned.add(texture)
   const geo=new T.BufferGeometry()
   geo.setAttribute('position',coords)
   const m=new T.PointsMaterial({map:texture,color:0xffad5e,size:.31,opacity:.79,transparent:true,depthWrite:false,blending:T.AdditiveBlending})
   const sparks=new T.Points(geo,m)
   sparks.frustumCulled=false;scene.add(sparks)
   return (race,t)=>{
-    m.map=race==='protoss'?pearl:texture
+    sparks.visible=race!=='protoss'
+    if(!sparks.visible)return
     m.color.setHex(palettes[race].glint)
     m.size=race==='zerg'?.54:.35
-    const speed=race==='terran'?1:race==='zerg'?.48:.23
+    const speed=race==='terran'?1:.48
     for(let i=0;i<n;i++){
       const [x,y,z,v]=data[i]
       coords.setXYZ(i,x+sin(i+t*.9)*1.6,(y+t*v*speed)%36-1,z+.73*sin(t+i))
@@ -104,59 +104,13 @@ function dust(scene,makeSparkTexture,owned){
   }
 }
 
-function contact(){
-  const c=document.createElement('canvas')
-  c.width=c.height=128
-  const g=c.getContext('2d')
-  const m=g.createRadialGradient(64,64,4,64,64,64)
-  m.addColorStop(0,'#010305fa');m.addColorStop(.44,'#020406ab');m.addColorStop(1,'#02030600')
-  g.fillStyle=m;g.fillRect(0,0,128,128)
-  const mesh=new T.Mesh(new T.PlaneGeometry(1,1),new T.MeshBasicMaterial({
-    map:new T.CanvasTexture(c),transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1}))
-  mesh.rotation.x=-PI/2;mesh.position.y=.949
-  return mesh
-}
-
-function bay(scene,library,race,art,resources,optics){
-  const base=createBases(scene,race,resources.textureKits)
-  const {root}=base
-  const room=furnish(root,race,art)
-  let hangar
-  if(race==='terran'){
-    const deck=new LobbyHangarDeck()
-    deck.ensureBuilt(4,resources.textureKits)
-    root.add(deck.stationaryRoot,deck.rotaryRoot)
-    const pad=createPad(root,0,deck.turntableMat)
-    hangar=(t,camera)=>{
-      deck.update(t,camera.position);pad.update(race,1,t)
-    }
-  }
-  const unit=createUnit(library,race,optics.computeLiveSkinnedBounds,resources.mixers)
-  const support=new T.Group()
-  support.position.y=.88
-  support.add(unit.group)
-  root.add(support)
-  const ao=contact()
-  root.add(ao)
-  ao.scale.set(race==='zerg'?20:17,race==='zerg'?16:13,1)
-  ao.material.opacity=.76
-  root.visible=false
-  return {root,update(t,attention,order,turn,camera){
-    // The fixtures stay in their deployed position, with ambient movement.
-    room(t,1,order)
-    hangar?.(t,camera)
-    base.update(t,1)
-    unit.update(t,attention,order,turn)
-  }}
-}
-
 export function createRooms(scene,library,art,resources,optics){
   const spaces={}
   scene.fog=new T.FogExp2(0x24262b,.0024)
   scene.environment=optics.environment
   scene.background=new T.Color(0x090a0c)
   for(const race of Object.keys(factions)) {
-    spaces[race]=bay(scene,library,race,art[race],resources,optics)
+    spaces[race]=factions[race].createRoom(scene,library,art[race],resources.textureKits,resources.mixers)
   }
   const lamp=lights(scene),motes=dust(scene,optics.makeSparkTexture,resources.owned)
   let active

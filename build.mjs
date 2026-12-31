@@ -7,9 +7,17 @@ import {publish} from './scripts/publish-build.mjs'
 import {checkVoiceDelivery, printVoiceReport} from './scripts/check-voices.mjs'
 import {voiceReport} from './scripts/voice-report.mjs'
 import {checkVoiceOutput} from './scripts/voice-pack.mjs'
+import {appendSc2RallyPacks} from './scripts/sc2-rally-packs.mjs'
+import {appendOrderWaypoints} from './scripts/order-waypoint-packs.mjs'
+import {appendOrderClicks} from './scripts/order-click-packs.mjs'
+import {appendSc2WorkerEffects} from './scripts/sc2-worker-effects.mjs'
+import {appendSc2BuildingSplats} from './scripts/sc2-building-splats.mjs'
+import {appendSc2AbilityArt} from './scripts/sc2-ability-art.mjs'
+import {appendSc2CastPacks} from './scripts/sc2-cast-packs.mjs'
 
 const WEB_BINARY = process.env.FAULTLINE_WEB_BINARY === '1'
-const common={bundle:true,write:false,minify:true,charset:'utf8',target:'es2022',metafile:true}
+const LOCAL_MEDIA = process.env.FAULTLINE_LOCAL_MEDIA === '1' || (!WEB_BINARY && !process.env.FAULTLINE_OUT_DIR)
+const common={bundle:true,preserveSymlinks:true,write:false,minify:true,charset:'utf8',target:'es2022',metafile:true}
 const loader={'.glb':'binary','.bin':'binary','.webp':'dataurl','.png':'dataurl','.jpg':'dataurl',
   '.wav':'dataurl','.mp3':'dataurl','.ogg':'dataurl'}
 const read=path=>readFile(path,'utf8')
@@ -444,7 +452,7 @@ async function compile(){
   // PLACEHOLDER_SC2: the producer selected the one-pulse 01 audition for
   // local play. The reference library is excluded from source exports.
   const localWeatherAlert={name:'local-weather-alert',setup(api){
-    if(WEB_BINARY || process.env.FAULTLINE_OUT_DIR)return
+    if(!LOCAL_MEDIA)return
     api.onLoad({filter:/weather-alert[\\/]01[\\/]radar\.wav$/},async ({path})=>{
       if(path!==resolve('assets/environment/weather-alert/01/radar.wav'))return
       try{
@@ -593,6 +601,14 @@ async function compile(){
   for(const cssFile of uiStyles){
     output.set(relative('src',cssFile).split(sep).join('/'),await read(cssFile))
   }
+
+  await appendSc2CastPacks(output, LOCAL_MEDIA)
+  if(LOCAL_MEDIA)await appendSc2RallyPacks(output)
+  if(LOCAL_MEDIA)await appendOrderWaypoints(output)
+  if(LOCAL_MEDIA)await appendOrderClicks(output)
+  if(LOCAL_MEDIA)await appendSc2WorkerEffects(output)
+  if(LOCAL_MEDIA)await appendSc2BuildingSplats(output)
+  if(LOCAL_MEDIA)await appendSc2AbilityArt(output)
 
   const bytesOf=val=>Buffer.isBuffer(val)?val:Buffer.from(val,'utf8')
   const hashOf=file=>createHash('sha256').update(bytesOf(output.get(file))).digest('hex').slice(0,16)

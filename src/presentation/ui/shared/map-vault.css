@@ -97,7 +97,10 @@
   background:linear-gradient(180deg, #212523, #131615);
   border:1px solid #44473e;
   color:#cfcbb9;
-  cursor:pointer;
+  cursor:var(--v19-cursor-hi,pointer);
+}
+#game-shell .vault-cat-tab:active {
+  cursor:var(--v19-cursor-hi-click,grabbing);
 }
 #game-shell .vault-cat-tab:hover:not(.active) {
   border-color:#7c7256;
@@ -144,8 +147,11 @@
   border:1px solid #3f443c;
   color:#c4c2b2;
   font-size:11.5px;
-  cursor:pointer;
+  cursor:var(--v19-cursor-hi,pointer);
   flex-shrink:0;
+}
+#game-shell .vault-pill-btn:active {
+  cursor:var(--v19-cursor-hi-click,grabbing);
 }
 #game-shell .vault-pill-btn:hover {
   border-color:#7a7257;
@@ -284,7 +290,10 @@
   background:linear-gradient(180deg, #1a1e1c, #121514);
   border:1px solid #313630;
   color:#e2dfd0;
-  cursor:pointer;
+  cursor:var(--v19-cursor-hi,pointer);
+}
+#game-shell .vault-map-row:active {
+  cursor:var(--v19-cursor-hi-click,grabbing);
 }
 #game-shell .vault-map-row:hover:not(.active) {
   background:linear-gradient(180deg, #232825, #171b19);

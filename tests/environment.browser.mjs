@@ -197,7 +197,7 @@ try{
   await browser.close()
   const failureBrowser=await chromium.launch({args:['--single-process','--use-angle=swiftshader-webgl','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']})
   const failurePage=await failureBrowser.newPage({viewport:{width:1280,height:800}})
-  const atlasPrefix='data:image/png;base64,'+(await readFile(new URL('../assets/environment/creep/01/field.png',import.meta.url))).toString('base64').slice(0,180)
+  const creepNoisePrefix='data:image/png;base64,'+(await readFile(new URL('../assets/environment/creep/02/noise.png',import.meta.url))).toString('base64').slice(0,180)
   await failurePage.addInitScript(prefix=>{
     const descriptor=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,'src')
     window.__environmentAssetFailures=0
@@ -205,7 +205,7 @@ try{
       if(String(value).startsWith(prefix)){window.__environmentAssetFailures++;queueMicrotask(()=>this.dispatchEvent(new Event('error')));return}
       descriptor.set.call(this,value)
     }})
-  },atlasPrefix)
+  },creepNoisePrefix)
   const failureRun=new EnvironmentPage(failurePage)
   try{
     await failureRun.open(true,'scene=terrain')

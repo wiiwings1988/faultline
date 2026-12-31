@@ -4,8 +4,8 @@ import type {UIPageContext} from '../../types.ts'
 import {RACES, RACE_TITLE, ROSTER_HINT, ROSTER_TITLE} from './lineup.ts'
 
 const badges = {terran:v19UiArt.crestTerran,zerg:v19UiArt.crestZerg,protoss:v19UiArt.crestProtoss}
-const units = {terran:'火蝠',zerg:'刺蛇',protoss:'狂热者'}
-const places = {terran:'战舰整备舱',zerg:'母巢孵化室',protoss:'星舰圣殿'}
+const units = {terran:'吉姆·雷诺',zerg:'刀锋女王 · 凯瑞甘',protoss:'大主教 · 阿塔尼斯'}
+const places = {terran:'战舰军械库',zerg:'虫群之心',protoss:'艾尔战场'}
 
 function tool(cmd:string,title:string,path:string) {
   return `<button type="button" class="v19-btn vs-tool" data-vs="${cmd}" title="${title}" aria-label="${title}">
@@ -17,7 +17,7 @@ export function renderVersusLobbyView(ctx:UIPageContext):string {
   return `${renderTopBar(ctx)}
     <main class="vs-hall shell-stage-versus">
       <div class="vs-shadow"></div>
-      <section class="versus-hero-viewport" aria-label="三族整备场景，拖动可旋转单位">
+      <section class="versus-hero-viewport" aria-label="三族整备场景，拖动可旋转查看">
         <div class="vs-identity"><small></small><h2></h2><span></span></div>
         <div class="vs-stage-note" role="status">正在载入整备场景…</div>
         <div class="vs-unit-dock">

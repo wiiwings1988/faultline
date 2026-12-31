@@ -1,6 +1,7 @@
 // PLACEHOLDER_SC2: Universal SC2 CValidator, CEffect (Damage, Set, Switch, Persistent, EnumArea, LaunchMissile),
 // 20 Hz deterministic projectile flight queue, timed multi-shot salvo scheduler, and CAbilEffectInstant executor.
 import { detAtan2, detCos, detSin } from '../../units/det-math.ts'
+import { sc2AutocastEnabled } from '../../units/sc2-autocast.ts'
 import type { Actor } from '../actor.ts'
 import { ANVIL } from '../../units/anvil.ts'
 import { medicArmor } from '../medic.ts'
@@ -107,6 +108,20 @@ export function effectiveTargetArmor(
   const base = lifeArmor(target,world,teamCatalogs)
   if (phase === 'damage' && target.shields > 0) return base
   return base - mirrorPenalty(target,world.tick,phase)
+}
+
+export function tryStartImmortalBarrier(world: WorldRef, immortal: Actor): boolean {
+  if (immortal.kind !== 'sc2_immortal' || immortal.hp <= 0 || !immortal.ready || immortal.barrierTicks > 0) return false
+  const freeCast = immortal.team === 0 && Boolean(world.cheats?.freeCast)
+  const cd = immortal.abilityCds.get('immortal_barrier') ?? immortal.abilityCds.get('barrier') ?? 0
+  if (!freeCast && cd > 0) return false
+  immortal.barrierTicks = Math.round(2.0 * HZ)
+  immortal.barrierHp = 100
+  if (!freeCast) {
+    immortal.abilityCds.set('immortal_barrier', 32 * HZ)
+    immortal.abilityCds.set('barrier', 32 * HZ)
+  }
+  return true
 }
 
 export function matchesTargetFilters(
@@ -610,7 +625,7 @@ export class Sc2EffectExecutor {
       } else if (abil.engineKey === 'prismatic_alignment') {
         caster.prismaticTicks = Math.round((20 / SC2_FASTER) * HZ)
       }
-      this.world.emit('ready', caster, undefined, 'impact', abil.engineKey)
+      this.world.emit('ready', caster, undefined, 'impact', abil.engineKey, undefined, undefined, undefined, {scAbility: abil.engineKey})
       fired = true
     }
 
@@ -685,11 +700,9 @@ export class Sc2EffectExecutor {
         if (guarded) finalDmg = Math.max(0.5, finalDmg - 2)
       }
 
-      // Protoss Immortal passive Barrier (triggers on first hit when off cooldown, absorbs up to 100 damage for 2s)
-      if (victim.kind === 'sc2_immortal' && victim.barrierTicks <= 0 && (victim.abilityCds.get('barrier') ?? 0) <= 0) {
-        victim.barrierTicks = Math.round(2.0 * HZ)
-        victim.barrierHp = 100
-        victim.abilityCds.set('barrier', 32 * HZ)
+      // Protoss Immortal passive Barrier (triggers on first hit when off cooldown and autocast enabled, absorbs up to 100 damage for 2s)
+      if (victim.kind === 'sc2_immortal' && sc2AutocastEnabled(victim, 'immortal_barrier')) {
+        tryStartImmortalBarrier(this.world, victim)
       }
 
       const prevDmg = victim.damage

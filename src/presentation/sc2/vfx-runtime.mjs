@@ -2,6 +2,8 @@
 // Consumes 135 parsed M3 PAR_/RIB_ emitter groups, 120 official CASC DDS->PNG sprite atlases, and 20+ 3D .m3->.glb projectiles.
 // Never uses untextured primitive spheres, cones, cylinders, or icosahedrons for SC2 effects.
 import {prepareBeamFaces} from './ordered-beams.mjs'
+import {Sc2AbilityArt} from './ability-art.mjs'
+import {confirmedRound,lurkerWave,visibleContact,weaponBeams,weaponTravel} from './weapon-art.mjs'
 import * as T from 'three'
 import {SpriteNodeMaterial} from 'three/webgpu'
 import {
@@ -24,7 +26,7 @@ import {
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js'
 import {D} from '../../domain/shared.ts'
 import {SC2_SCALE, SC2_TERRAN_STATS, isSc2Kind, isSc2ProtossKind, isSc2ZergKind} from '../../units/sc2-terran.ts'
-import {sc2AttackActorForWeapon, sc2DataActorForKind, sc2DataUnitForKind} from '../../units/sc2-gamedata.generated.ts'
+import {SC2_GAMEDATA, sc2AttackActorForWeapon, sc2DataActorForKind, sc2DataUnitForKind} from '../../units/sc2-gamedata.generated.ts'
 import {RENDER_ORDER} from '../render-order.mjs'
 import {MARINE_BURST_PULSES, MARINE_CLIP_FASTER} from '../models/marine/flash.mjs'
 import {SC2_MODEL_PACKS} from './manifest.ts'
@@ -330,7 +332,7 @@ const WEAPON_MISSILE_SPECS = {
   PunisherGrenadesLaunchSet: {glb: 'missile_marauder', scale: 1.5, speed: 460, arc: 14, impact: 'impact:PunisherGrenadesLaunchSet', trail: 'smokelit', wakeHex: 0xff8c24, wakeLen: 26},
   BacklashRockets: {glb: 'missile_banshee', scale: 2.2, speed: 520, arc: 8, impact: 'impact:BacklashRockets', trail: 'smokelit', wakeHex: 0xff6e1a, wakeLen: 30},
   LanzerTorpedoes: {glb: 'missile_viking', scale: 1.9, speed: 540, arc: 6, impact: 'impact:LanzerTorpedoes', trail: 'smoke2', wakeHex: 0xff9d2e, wakeLen: 28},
-  LongboltMissile: {glb: 'missile_thor_aa', scale: 2.2, speed: 600, arc: 10, impact: 'impact:LongboltMissile', trail: 'smoke4', wakeHex: 0xff821c, wakeLen: 30},
+  LongboltMissile: {glb: 'LongboltMissileWeapon', scale: 2.2, speed: 600, arc: 10, impact: 'impact:LongboltMissile', trail: 'smoke4', wakeHex: 0xff821c, wakeLen: 30},
   JavelinMissileLaunchersPersistent: {glb: 'missile_thor_aa', scale: 2.1, speed: 560, arc: 16, impact: 'impact:JavelinMissileLaunchersPersistent', trail: 'smokelit', wakeHex: 0xff8a24, wakeLen: 28},
   CycloneAttackWeaponLaunchMissileSwitch: {glb: 'missile_cyclone', scale: 2.1, speed: 560, arc: 10, impact: 'impact:CycloneAttackWeaponLaunchMissileSwitch', trail: 'smoke4', wakeHex: 0xff7b1c, wakeLen: 28},
   LiberatorMissileBurstPersistent: {glb: 'missile_liberator', scale: 1.9, speed: 560, arc: 8, impact: 'impact:LiberatorMissileBurstPersistent', trail: 'smoketile4', wakeHex: 0xff9c38, wakeLen: 26},
@@ -353,7 +355,7 @@ const WEAPON_MISSILE_SPECS = {
   ATSLaserBatteryLM: {boltTex: 'firestreak7', boltHex: 0xff4e18, coreHex: 0xffe9b0, width: 14, len: 44, speed: 700, impact: 'impact:ATSLaserBatteryLM'},
   AcidSalivaLM: {boltTex: 'newgoosculpted_diffuse', boltHex: 0x76db18, coreHex: 0xd8ff6e, additive: false, width: 15, len: 28, speed: 510, arc: 8, impact: 'impact:AcidSalivaLM'},
   SporeCrawler: {boltTex: 'gooball_1_yellow', boltHex: 0x86e61c, coreHex: 0xe6ff7a, additive: false, width: 16, len: 26, speed: 530, arc: 10, impact: 'impact:SporeCrawler'},
-  BroodlingEscortDamage: {boltTex: 'smokelit', boltHex: 0x7a5c3c, additive: false, width: 14, len: 24, speed: 520, impact: 'impact:BroodlingEscortDamage'},
+  BroodlingEscortDamage: {glb:'BroodLordWeapon', scale:1, boltTex: 'smokelit', boltHex: 0x7a5c3c, additive: false, width: 14, len: 24, speed: 520, impact: 'impact:BroodlingEscortDamage'},
 }
 
 const STYLE_MISSILE_SPECS = {
@@ -410,6 +412,7 @@ function releaseMissile(m, missilePools = null) {
 
 export class Sc2VfxRuntime {
   #loader
+  #abilityArt
   #disposed = false
   #modelFactory
   #crispVfx = null
@@ -463,6 +466,31 @@ export class Sc2VfxRuntime {
   constructor(chunkLoader, modelFactory = null) {
     this.#loader = chunkLoader
     this.#modelFactory = modelFactory
+    this.#abilityArt = new Sc2AbilityArt(chunkLoader)
+  }
+
+  prepareAbilities(scene) { return this.#abilityArt.prepare(scene) }
+  prepareWeapon(weapon) {
+    const key=WEAPON_MISSILE_SPECS[SC2_GAMEDATA.weapons[weapon]?.effect]?.glb
+    if(key && this.#modelFactory && SC2_MODEL_PACKS[key]){
+      void this.#modelFactory.loadGltf(key,'live').catch(error=>console.warn('武器弹体预载失败',key,error))
+    }
+  }
+  prewarmAbilities(renderer, camera, scene, fieldTarget) {
+    return this.#abilityArt.warm(renderer, camera, scene, fieldTarget)
+  }
+  syncAbilities(scene, frame, time, actors, heightAt) {
+    this.#abilityArt.sync(scene, frame, time, actors, heightAt)
+  }
+  emitAbilityArt(scene, id, start, end, time, options = {}) {
+    if (id === 'emp_round' || id === 'yamato_cannon') {
+      if (!this.#ready) { this.ensureLoaded(); return false }
+      const style = id === 'emp_round' ? 'emp' : 'yamato'
+      const event = {...options, type:'shot', style, x:start.x, y:start.z, tx:end.x, ty:end.z}
+      return this.#spawnTravellingMissile(scene, STYLE_MISSILE_SPECS[style], start, end,
+        (options.shooterId ?? 1) ^ Math.round(end.x * 7 + end.z * 13), time, false, null, event)
+    }
+    return this.#abilityArt.cast(scene,id,start,end,time,options)
   }
 
   setCrispVfx(crispVfx) {
@@ -642,7 +670,7 @@ export class Sc2VfxRuntime {
               if (!directBmp && !url) continue
               const installHdTex = tex => {
                 if (this.#disposed) {
-                  tex.image?.close?.()
+                  if (!tex.userData?.sharedBitmap) tex.image?.close?.()
                   tex.dispose()
                   return
                 }
@@ -679,6 +707,7 @@ export class Sc2VfxRuntime {
               }
               if (directBmp) {
                 const tex = new T.Texture(directBmp)
+                tex.userData.sharedBitmap = true
                 tex.flipY = false
                 tex.needsUpdate = true
                 installHdTex(tex)
@@ -703,11 +732,11 @@ export class Sc2VfxRuntime {
     }
 
     if (this.#modelFactory) {
-      for (const mk of [
-        'missile_marauder', 'missile_banshee', 'missile_viking', 'missile_thor_aa', 'missile_cyclone',
-        'missile_hydralisk', 'missile_mutalisk', 'missile_ravager', 'missile_adept',
-        'marine_attack_launch', 'tank_attack_launch',
-      ]) {
+      const shotModels=new Set(['marine_attack_launch','tank_attack_launch'])
+      for(const table of [WEAPON_MISSILE_SPECS,STYLE_MISSILE_SPECS]){
+        for(const spec of Object.values(table))if(spec.glb)shotModels.add(spec.glb)
+      }
+      for (const mk of shotModels) {
         if (SC2_MODEL_PACKS[mk]) this.#modelFactory.loadGltf(mk, 'idle').catch(() => null)
       }
     }
@@ -728,13 +757,11 @@ export class Sc2VfxRuntime {
       const texDecodes = []
       for (const [key, val] of batch) {
         if (this.#hdOverrideKeys.has(key) || this.#textures[key]) {
-          if (isBitmapLike(val)) {
-            try { val.close() } catch { /* ignore */ }
-          }
           continue
         }
         if (isBitmapLike(val)) {
           const tex = new T.Texture(val)
+          tex.userData.sharedBitmap = true
           tex.flipY = false
           tex.colorSpace = T.SRGBColorSpace
           configureVfxBillboardTexture(tex)
@@ -1220,6 +1247,7 @@ export class Sc2VfxRuntime {
     b.group.removeFromParent()
     b.group.visible = false
     b.flightLight = null
+    b.sourceOwner = b.sourceSocket = null
     const pool = b.isCone ? this.#conePool : this.#beamPool
     if (pool.length < 48) {
       pool.push(b)
@@ -1306,7 +1334,7 @@ export class Sc2VfxRuntime {
   }
 
   #spawnTexturedBeam(scene, startVec, endVec, texKey, colorHex, width, life, time, additive = true, coreHex = 0xffffff, event = null, shooter = null) {
-    const tex = this.#textures[texKey] ?? this.#textures.lazerbeam1_blue1_blend7b ?? this.#textures.lazerbolt1_blue_lines1 ?? this.#textures.glow_yellow1
+    const tex = texKey?.isTexture ? texKey : this.#textures[texKey] ?? this.#textures.lazerbeam1_blue1_blend7b ?? this.#textures.lazerbolt1_blue_lines1 ?? this.#textures.glow_yellow1
     if (!tex) return false
     const delta = _vfxTmpNxt.subVectors(endVec, startVec)
     const len = delta.length()
@@ -1378,6 +1406,12 @@ export class Sc2VfxRuntime {
     b.width = width
     b.len = len
     b.flightLight = this.#flightLight(event, shooter, 'beam')
+    b.targetId = confirmedRound(event) ? event.targetId : undefined
+    if (b.targetId!=null) {
+      (b.origin??=new T.Vector3()).copy(startVec)
+      b.sourceOwner=shooter
+      b.sourceSocket=shooter?.body?.releaseWeapon
+    }
 
     scene.add(b.group)
     this.#beams.push(b)
@@ -1498,7 +1532,7 @@ export class Sc2VfxRuntime {
   #spawnTravellingMissile(scene, spec, startVec, endVec, seed, time, impactByEvent = false, pod = null, event = null, shooter = null) {
     const dist = Math.max(8, startVec.distanceTo(endVec))
     const speed = spec.speed ?? 520
-    const life = pod?.duration ?? Math.max(0.11, Math.min(0.90, dist / speed))
+    const life = pod?.duration ?? weaponTravel(event) ?? Math.max(0.11, Math.min(0.90, dist / speed))
 
     let root = null
     let pooledModel = null
@@ -1507,7 +1541,7 @@ export class Sc2VfxRuntime {
     let pooledBolt = null
     const matsToDispose = []
     if (spec.glb && this.#modelFactory) {
-      const gltf = this.#modelFactory.getResolvedGltf(spec.glb)
+      const gltf = this.#abilityArt.art?.projectile(spec.glb) ?? this.#modelFactory.getResolvedGltf(spec.glb)
       if (gltf) {
         root = new T.Group()
         const sVal = spec.scale ?? 1.5
@@ -1634,7 +1668,8 @@ export class Sc2VfxRuntime {
       spinY: spec.spinY ?? 0,
       trail: spec.trail ?? null,
       nextTrailAt: time + 0.03,
-      impact: impactByEvent ? null : spec.impact ?? null,
+      targetId: !pod && (confirmedRound(event) || event?.scAbility==='yamato_cannon') ? event.targetId : undefined,
+      impact: impactByEvent || confirmedRound(event) ? null : spec.impact ?? null,
       seed,
       born: time,
       life,
@@ -1956,6 +1991,15 @@ export class Sc2VfxRuntime {
   /** Unified stage entry point for ALL SC2 field events (`shot`, `mine`, `ready`). */
   emitFieldEvent(scene, f, startVec, endVec, time, groundHeightAt, shooter = null) {
     this.ensureLoaded()
+    // Style is also used by the audio mixer. The explicit command separates
+    // Feedback from Storm, Transfusion from healing, and three kinds of acid.
+    // EMP and Yamato retain the existing native flying models and light hooks.
+    const id = f.scAbility ?? (f.type === 'ready' && (
+      f.style === 'archon_warp' || f.style === 'guardian_shield' || f.style === 'warp_in' ||
+      f.style === 'prismatic_alignment' || f.style === 'stimpack'
+    ) ? f.style : null)
+    if (id && id !== 'emp_round' && id !== 'yamato_cannon' &&
+        this.#abilityArt.cast(scene,id,startVec,endVec,time,f)) return true
     const seed = (f.shooterId || 1) ^ Math.round((f.tx ?? f.x) * 7 + (f.ty ?? f.y) * 13)
     if (f.type === 'shot' && f.podSide && f.podFlight > 0 && f.tx !== undefined && f.ty !== undefined) {
       return this.#launchPodMissile(scene, f, startVec, endVec, seed, time, groundHeightAt)
@@ -1967,6 +2011,35 @@ export class Sc2VfxRuntime {
     const style = f.style || ''
     const floor = groundHeightAt ? groundHeightAt(f.x, f.y) : 0
     const endFloor = f.tx !== undefined && groundHeightAt ? groundHeightAt(f.tx, f.ty) : floor
+
+    // Resolve a specific basic weapon before interpreting shared legacy
+    // sound keys such as psionic_shock, acid_burst, spine and void_beam.
+    if(f.type==='shot' && f.weaponEffect && f.tx!=null){
+      const key=f.weaponEffect
+      if(style==='melee' || key==='FusionCutter' || key==='VolatileBurst'){
+        // The existing bite, drill or self-destruction animation and the
+        // confirmed damage reaction own the contact. No bullet or bile.
+        return true
+      }
+      if(key==='ImpalerTentacleLM'){
+        shooter?.body?.extendTentacle?.(endVec,time)
+        return true
+      }
+      if(key==='LurkerMP' && this.#abilityArt.art){
+        return lurkerWave(f,(x,z,delay,yaw)=>{
+          const p=_vfxTmpCur.set(x,0,z)
+          this.#abilityArt.cast(scene,'lurker_spike',p,p,time,{delay,yaw})
+        })
+      }
+      const beam=weaponBeams[key]
+      if(beam){
+        const [model,tint,width,duration]=beam
+        const fallback=key==='ThermalLances'?'lazerbolt1_orange_lines1':'lazerbeam1_blue1_blend7b'
+        const ribbon=this.#abilityArt.art?.ribbons.get(model)??fallback
+        return this.#spawnTexturedBeam(scene,startVec,endVec,ribbon,tint,width,duration,time,true,
+          key==='ThermalLances'||key==='LiberatorAGMissileLMSet'?0xffefc6:0xe5f7ff,f,shooter)
+      }
+    }
 
     // 1. Worker mining & SCV construction/repair welding
     if (f.type === 'mine') {
@@ -2422,6 +2495,7 @@ export class Sc2VfxRuntime {
       this.emitM3Group(scene, `launch:${wKey}`, startVec.x, startVec.y, startVec.z, seed, time, isSiege ? 1.2 : 1.0)
       this.#crispVfx?.emitMuzzleFlashLight(startVec.x, startVec.y + 4, startVec.z, 0xff8e24, isSiege ? 8.8 : 5.6, isSiege ? 118 : 86, time, 0.11)
       this.#spawnTexturedBeam(scene, startVec, endVec, 'firestreak7', 0xff8e20, isSiege ? 13.0 : 9.5, 0.13, time, true, 0xfff3c4)
+      if (confirmedRound(f)) return true
       this.emitM3Group(scene, `impact:${wKey}`, endVec.x, endFloor + 8, endVec.z, seed + 11, time, isSiege ? 1.45 : 1.15)
       this.#crispVfx?.emitDetonation(endVec.x, endFloor + 12, endVec.z, isSiege ? 1.45 : 0.95, 'orange', seed + 11, time)
       // High-visibility 512px Mantaflow ExplosionA1_Orange fireball for Siege Tank / Thor / Planetary shells
@@ -2451,19 +2525,11 @@ export class Sc2VfxRuntime {
 
     // 7. 3D `.m3 -> .glb` Travelling Missiles & CASC Energy Bolts (driven by weaponEffect OR style!)
     if (f.tx !== undefined) {
-      if (f.weaponEffect === 'PsionicShockwaveDamage') {
-        this.#spawnTexturedBeam(scene, startVec, endVec, 'lazerbeam1_blue1_blend7b', 0x38b8ff, 18, 0.24, time, true, 0xf0fcff)
-        this.emitM3Group(scene, 'impact:PsionicShockwaveDamage', endVec.x, endVec.y, endVec.z, seed, time, 1.35)
-        return true
-      }
-      if (f.weaponEffect === 'DisruptionBeam' || f.weaponEffect === 'OracleWeaponCreatePersistent') {
-        this.#spawnTexturedBeam(scene, startVec, endVec, 'lazerbeam1_blue1_blend7b', 0x26c4ff, 13.5, 0.24, time, true, 0xe8fbff)
-        return true
-      }
       if (f.weaponEffect && WEAPON_MISSILE_SPECS[f.weaponEffect]) {
         const mSpec = WEAPON_MISSILE_SPECS[f.weaponEffect]
         const dir = endVec.clone().sub(startVec)
-        if (dir.lengthSq() > 1) {
+        // Reserve a combustion muzzle flash for actual rocket weapons.
+        if (dir.lengthSq() > 1 && (style==='missile' || style==='grenade')) {
           dir.normalize()
           this.#spawnDirectionalMuzzleCone(scene, startVec, dir, mSpec.wakeHex ?? 0xff9428, 14, 22, 0.11, time)
         }
@@ -2525,8 +2591,9 @@ export class Sc2VfxRuntime {
       shooterId: f.shooterId,
       targetId: f.targetId,
       hadFieldShooter: Boolean(f.hadFieldShooter && !f.isMultiShooterContainer),
+      fixedPort: Boolean(f.isMultiShooterContainer),
       victimKind: f.victimKind ?? null,
-      impactByEvent: f.mirrorTargetId !== undefined,
+      impactByEvent: f.mirrorTargetId !== undefined || confirmedRound(f),
       emitFirstImpact: Boolean(f.emitFirstImpact),
       fallbackStart: startVec.clone(),
       fallbackEnd: endVec.clone(),
@@ -2637,10 +2704,9 @@ export class Sc2VfxRuntime {
         ? Math.PI * 0.5 + (next() - 0.5) * Math.PI * 0.85
         : Math.atan2(startVec.z - targetPt.z, startVec.x - targetPt.x) + (next() - 0.5) * 1.15
       const reach = isLarge ? radius * 0.72 : radius * 0.45
-      const endGround = groundHeightAt ? groundHeightAt(targetPt.x, targetPt.z) : 0
       const hx = targetPt.x + Math.cos(hitAng) * reach
       const hz = targetPt.z + Math.sin(hitAng) * reach
-      const hy = endGround + (isLarge ? Math.max(20, radius * 0.70) : Math.max(11, radius * 0.85)) + (next() - 0.5) * 5
+      const hy = targetPt.y + (next() - 0.5) * 5
       if (isFlesh) {
         this.emitBloodSquirt(scene, hx, hy, hz, roundSeed, impactAt, 3)
       } else {
@@ -2700,20 +2766,16 @@ export class Sc2VfxRuntime {
 
       while (b.nextPulse < MARINE_BURST_PULSES.length && b.clipAge >= MARINE_BURST_PULSES[b.nextPulse]) {
         const pulseIdx = b.nextPulse++
-        if (shooter && shooter.modelTag !== 'native:marine' && pulseIdx > 0) {
+        if (!b.fixedPort && shooter && shooter.modelTag !== 'native:marine' && pulseIdx > 0) {
           shooter.body.pulseMuzzle?.()
         }
-        const m = shooter?.body.muzzleWorld?.()
+        const m = b.fixedPort ? null : shooter?.body.muzzleWorld?.()
         if (m) liveStart.set(m.x, m.y, m.z)
         else liveStart.copy(b.fallbackStart)
 
         const victim = b.targetId !== undefined ? getActor?.(b.targetId) : null
         let vKind = b.victimKind
-        if (victim) {
-          const vx = victim.base.position.x
-          const vz = victim.base.position.z
-          const vf = b.groundHeightAt ? b.groundHeightAt(vx, vz) : victim.base.position.y
-          liveEnd.set(vx, vf + 16, vz)
+        if (visibleContact(victim,liveEnd)) {
           b.fallbackEnd.copy(liveEnd)
           vKind = victim.e.kind
           b.victimKind = vKind
@@ -2799,7 +2861,7 @@ export class Sc2VfxRuntime {
   }
 
   /** Emit CActorAction ImpactMap[None] (parsed M3 PAR_ flipbooks/sparks) and ImpactMap[Flesh] (BloodSquirtRandom_R1). */
-  emitImpact(scene, f, time, groundY = 0) {
+  emitImpact(scene, f, time, groundY = 0, surface = null, actor = null) {
     this.ensureLoaded()
     if (!this.#ready || !f.subject) return false
     const weaponEffect = f.weaponEffect
@@ -2807,7 +2869,8 @@ export class Sc2VfxRuntime {
 
     const victimKind = f.subject.kind
     const radius = D[victimKind]?.r ?? 14
-    const isFlesh = isBiologicalKind(victimKind) && (!act || !!act.fleshModelKey || f.cause === 'impact')
+    const isFlesh = (surface ? surface==='blood' : isBiologicalKind(victimKind)) &&
+      (!act || !!act.fleshModelKey || f.cause === 'impact')
 
     const next = makeRng(f.subject.id || 1, time)
     const isLargeHull = Boolean(D[victimKind]?.building) || radius >= 30
@@ -2817,15 +2880,22 @@ export class Sc2VfxRuntime {
       ? Math.PI * 0.5 + (next() - 0.5) * Math.PI * 0.85
       : (next() - 0.5) * Math.PI * 1.4
     const shellReach = isLargeHull ? radius * 0.72 : radius * 0.45
-    const hitX = f.x + Math.cos(hitAngle) * shellReach
-    const hitZ = f.y + Math.sin(hitAngle) * shellReach
-    const hitY = groundY + (isLargeHull ? Math.max(22, radius * 0.74) : Math.max(11, radius * 0.85)) + (next() - 0.5) * 6
+    // A socket is already in field coordinates, including flight. Use the
+    // hull estimate only for legacy models without an authored attachment.
+    const socket = actor?.body?.impactWorld?.(_vfxTmpCur)
+    const hitX = socket?.x ?? f.x + Math.cos(hitAngle) * shellReach
+    const hitZ = socket?.z ?? f.y + Math.sin(hitAngle) * shellReach
+    const hitY = socket?.y ?? groundY + (isLargeHull ? Math.max(22, radius * 0.74) : Math.max(11, radius * 0.85)) + (next() - 0.5) * 6
 
     let handled = false
-    if (weaponEffect) {
+    if (weaponEffect==='LurkerMP') {
+      const at=_vfxTmpNxt.set(hitX,hitY,hitZ)
+      handled=this.#abilityArt.cast(scene,'lurker_contact',at,at,time)
+    } else if (weaponEffect) {
       handled = this.emitM3Group(
         scene,
-        act?.impactModelKey || `impact:${weaponEffect}`,
+        weaponEffect==='ThermalLances' ? 'colossus_beam_impact' :
+          act?.impactModelKey || `impact:${weaponEffect}`,
         hitX,
         hitY,
         hitZ,
@@ -2835,22 +2905,12 @@ export class Sc2VfxRuntime {
       )
     }
 
-    if (!handled) {
-      handled = this.emitM3Group(
-        scene,
-        f.cause === 'explosive' ? 'impact:SiegeTankAttack' : 'marine_attack_impact',
-        hitX,
-        hitY,
-        hitZ,
-        f.subject.id,
-        time,
-        f.cause === 'explosive' ? 0.9 : 0.85,
-      )
-    }
-
-    if (f.cause === 'explosive') {
+    // Ability and zone contacts carry no weaponEffect. Their original
+    // release/impact art is already in flight. Keep only the surface response.
+    if (weaponEffect && weaponEffect!=='VolatileBurst' && f.cause === 'explosive') {
       this.#crispVfx?.emitDetonation(hitX, hitY, hitZ, isLargeHull ? 1.15 : 0.82, isSc2ProtossKind(victimKind) ? 'blue' : 'orange', f.subject.id, time)
     }
+    if (surface && surface!=='blood' && surface!=='metal') return false
     if (isFlesh && f.cause !== 'fire') {
       this.emitBloodSquirt(scene, hitX, hitY, hitZ, f.subject.id, time, 5)
     } else if (f.cause !== 'fire') {
@@ -2886,7 +2946,7 @@ export class Sc2VfxRuntime {
         }
       }
     }
-    return handled || isFlesh
+    return handled || isFlesh || f.cause !== 'fire'
   }
 
   /** Continuous dynamic cyan PointLight + `Star2Part01lightningzaps` psionic arcs for warping-in Protoss buildings. */
@@ -3978,6 +4038,10 @@ export class Sc2VfxRuntime {
         pod.curve.getPoint(u, tmpCur)
         pod.dart?.eject(u, tmpCur.distanceTo(m.start))
       } else {
+        if (m.targetId!=null && getActor && !visibleContact(getActor(m.targetId),m.end)) {
+          // Losing vision never redirects a missile to the current order.
+          m.targetId=undefined
+        }
         tmpCur.lerpVectors(m.start, m.end, u)
         if (m.arc > 0) tmpCur.y += Math.sin(u * Math.PI) * m.arc
       }
@@ -4037,6 +4101,17 @@ export class Sc2VfxRuntime {
         continue
       }
       const pulse = 1 - u * u
+      if(b.targetId!=null && getActor){
+        if(visibleContact(getActor(b.targetId),tmpNxt)){
+          if (b.sourceSocket && getActor(b.sourceOwner?.e?.id)===b.sourceOwner) {
+            b.sourceSocket.getWorldPosition(b.origin)
+          }
+          tmpCur.subVectors(tmpNxt,b.origin)
+          b.len=Math.max(.01,tmpCur.length())
+          b.group.position.copy(b.origin).lerp(tmpNxt,.5)
+          b.group.quaternion.setFromUnitVectors(AXIS_Z,tmpCur.normalize())
+        }else b.targetId=undefined
+      }
       if (b.flightLight) this.#offerFlight(b, b.group.position, getActor, pulse)
       for (const mt of b.mats ?? []) mt.opacity = pulse * 0.96
       const w = b.width * (b.isCone ? (1.05 - 0.35 * u) : (0.82 + 0.32 * Math.sin(u * Math.PI)))
@@ -4201,6 +4276,7 @@ export class Sc2VfxRuntime {
   }
 
   reset() {
+    this.#abilityArt.reset()
     this.#batches.reset()
     this.#litShots = new WeakSet()
     for (const m of this.#missiles) this.#releaseMissileItem(m)
@@ -4224,6 +4300,7 @@ export class Sc2VfxRuntime {
     this.#disposed = true
     this.#batches.dispose()
     this.reset()
+    this.#abilityArt.dispose()
     for (const pool of Object.values(this.#spritePools)) {
       for (const item of pool) item.mat.dispose()
       pool.length = 0
@@ -4259,9 +4336,11 @@ export class Sc2VfxRuntime {
     this.#axialForwardGeo.dispose()
     for (const tex of Object.values(this.#textures)) {
       if (!tex) continue
-      const img = tex.source?.data ?? tex.image
-      if (img && typeof img.close === 'function') {
-        try { img.close() } catch { /* ignore */ }
+      if (!tex.userData?.sharedBitmap) {
+        const img = tex.source?.data ?? tex.image
+        if (img && typeof img.close === 'function') {
+          try { img.close() } catch { /* ignore */ }
+        }
       }
       tex.dispose()
     }

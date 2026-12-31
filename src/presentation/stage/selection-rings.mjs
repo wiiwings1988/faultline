@@ -492,6 +492,10 @@ export class SelectionRingKit {
     return (D[entityKind]?.r ?? 18) * (1.22 / RING_R_UV)
   }
 
+  selectionRadius(entity) {
+    return (D[entity.kind]?.r || 18) * 1.22
+  }
+
   createMesh(entity, relief) {
     // Invisible rings can share an unmodified plane until the first
     // terrain fit. Keep the original subdivision even across a morph.
@@ -549,10 +553,20 @@ export class SelectionRingKit {
 
     ring.visible = true
     const r = D[entity.kind]?.r ?? 18
-    const baseScale = this.ringScaleFor(entity.kind)
+    const radius = r * 1.22
+    const style = this.fieldStyle?.pick(radius, !isSelected)
+    const baseScale = radius / (style?.fraction ?? RING_R_UV)
+    if (style) {
+      ring.fieldRingRadius = radius
+      ring.fieldRingTime = this.#nowSec
+    }
+    if (baseScale !== actor.ringScale) {
+      actor.ringScale = baseScale
+      if (actor.relief) actor.ringDirty = true
+    }
 
     if (isSelected) {
-      const solidMat = this.getSolidMaterial(r, visualTeam)
+      const solidMat = style?.materials[visualTeam] ?? this.getSolidMaterial(r, visualTeam)
       if (ring.material !== solidMat) ring.material = solidMat
       if (!actor.relief) ring.rotation.y = 0
 
@@ -570,10 +584,10 @@ export class SelectionRingKit {
       // Keep Y scale = 1 so terrain relief Y vertex offsets never distort during snap-pop!
       ring.scale.set(baseScale * mult, 1, baseScale * mult)
     } else {
-      const hoverMat = this.getHoverMaterial(r, visualTeam)
+      const hoverMat = style?.materials[visualTeam] ?? this.getHoverMaterial(r, visualTeam)
       if (ring.material !== hoverMat) ring.material = hoverMat
       // Only spin around Y on flat ground; on relief meshes vertices carry world-aligned heights
-      ring.rotation.y = actor.relief ? 0 : this.#nowSec * 0.58
+      ring.rotation.y = style || actor.relief ? 0 : this.#nowSec * 0.58
       ring.scale.set(baseScale, 1, baseScale)
     }
   }
@@ -997,6 +1011,17 @@ export class OrderFeedbackRig {
   }
 
   #prewarmed = false
+
+  // The short click confirmation remains independent of the Shift queue.
+  // Prepare all three local card textures, not just the first Move click.
+  prepareOrderTextures(race, upload) {
+    for (const kind of ['move', 'attack', 'patrol']) {
+      upload(this.#getOrderTex(race, kind))
+      upload(this.#getRippleTex(kind))
+      upload(this.#getBladeTex(kind))
+    }
+    if (!this.#pingPoolRelief.length) this.#pingPoolRelief.push(this.#acquirePingRig(true))
+  }
 
   /** Pre-compile move/attack/rally/AoE tactical decals & blade pipelines behind the loading screen. */
   async prewarm(renderer, camera, scene, fieldTarget = null, safeCompileFn = null, race = 'terran') {

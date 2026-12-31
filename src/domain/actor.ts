@@ -1,6 +1,8 @@
 import { FirebatCycle } from './firebat-cycle.ts'
 import type { GhostPost, GhostSite } from '../units/ghost.ts'
 import type { CliffJump, Sc2ActorRuntimeState } from './sc2-data/state.ts'
+import { appendPatrol, patrolArrival, startPatrol, type PatrolLeg } from './order-path.ts'
+import type { Sc2AutocastOverrides } from '../units/sc2-autocast.ts'
 import { SC2_TERRAN_STATS, isSc2Kind } from '../units/sc2-terran.ts'
 import {
   D, HZ, MEDIC, defaultDeathTypeForCause, isGasExtractorKind,
@@ -10,6 +12,8 @@ import {
 export type Order = {
   action: Extract<Action, 'move' | 'advance' | 'attack' | 'hold' | 'harvest' | 'return_cargo' | 'build' | 'patrol' | 'repair' | 'heal' | 'load' | 'ability'>
   x?: number, y?: number, target?: number, originX?: number, originY?: number, ability?: string, buildKind?: Kind
+  commandPoint?: Pos
+  patrol?: PatrolLeg
   formation?: {center: Pos, radius: number, members: readonly number[]}
 }
 
@@ -192,10 +196,13 @@ export class Actor {
   ghostSite?: GhostSite
   fieldCloakTicks = 0
   burrowed = false
+  sc2Autocast?: Sc2AutocastOverrides
   stimTicks = 0
   afterburnerTicks = 0
   slowTicks = 0
+  fungalUntil = 0
   armorDebuffTicks = 0
+  antiArmorUntil = 0
   /** One exposure shared by all 04A shooters. All times use world ticks. */
   mirrorErosion?: {peak: number, lastHit: number, effectiveFrom: number}
   mirrorHitSeq = 0
@@ -209,6 +216,8 @@ export class Actor {
   injectTicks = 0
   eggTarget?: Kind
   eggCount = 1
+  interceptorStock?: number
+  interceptorBuildTicks = 0
   readonly interceptorIds: number[] = []
   outOfCombatTicks = 200
   timedLifeTicks = 0
@@ -375,15 +384,32 @@ export class Actor {
     }
   }
 
+  private beginOrder(action: Order['action'], target?: number): void {
+    this.healingTarget = undefined
+    // A repeated focus-fire order replaces the queue but keeps the same
+    // lock. Only an actual redirection cancels the unfired second round.
+    const pods = this.sc2Data?.pods
+    if (pods && (action !== 'attack' || target !== pods.targetId)) pods.interrupt()
+  }
+
   enqueue(order: Order): void {
-    if (!this.commands.length) {
-      this.healingTarget = undefined
-      // A repeated focus-fire order replaces the queue but keeps the same
-      // lock. Only an actual redirection cancels the unfired second round.
-      const pods = this.sc2Data?.pods
-      if (pods && (order.action !== 'attack' || order.target !== pods.targetId)) pods.interrupt()
+    if (this.busy) return
+    if (!this.order) {
+      this.beginOrder(order.action, order.target)
+      if (order.patrol?.pending) startPatrol(order, this)
     }
-    if (!this.busy) this.commands.push(order)
+    this.commands.push(order)
+  }
+
+  enqueuePatrol(destination: Pos, click: Pos, center?: Pos): void {
+    if (this.busy) return
+    if (!this.order) this.beginOrder('patrol')
+    appendPatrol(this.commands, this, destination, click, center)
+  }
+
+  reachPatrolPoint(resetRoute = true): void {
+    if (!patrolArrival(this.commands, this)) this.finish()
+    else if (resetRoute) this.route.reset()
   }
 
   /** A passenger keeps the bunker/transport rules until its normal unload. */
@@ -397,12 +423,16 @@ export class Actor {
     for (let i = this.commands.length - 1; i >= 0; i--) {
       if (this.commands[i].action === 'load') this.commands.splice(i, 1)
     }
+    if (this.order?.patrol?.pending) startPatrol(this.order, this)
   }
 
   /** Complete one order or replace the entire queue. Aim and heat stay independent. */
   finish(all = false): void {
     if (all) this.commands.length = 0
-    else this.commands.shift()
+    else {
+      this.commands.shift()
+      if (this.order?.patrol?.pending) startPatrol(this.order, this)
+    }
     this.route.reset()
     this.focus = undefined
     this.healingTarget = undefined

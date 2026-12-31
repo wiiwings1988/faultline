@@ -1,7 +1,9 @@
 import type { Actor } from './actor.ts'
 import { snapshotCheats } from './cheats.ts'
 import { mirrorCoverage, mirrorPenalty } from './mirror-erosion.ts'
+import { OrderPathProjection } from './order-path.ts'
 import { anvilSwing } from './sc2-data/anvil.ts'
+import { CARRIER_HANGAR } from '../units/sc2-autocast.ts'
 import { SC2_TERRAN_STATS, isSc2Kind, isSc2ProtossKind, isSc2WorkerKind, sc2RaceForKind } from '../units/sc2-terran.ts'
 import { D, hasRelief, stormRegion, isGasExtractorKind, isInSc2PowerMatrix, type Entity, type Frame } from './shared.ts'
 import { point, type World } from './world.ts'
@@ -152,7 +154,16 @@ export class Observer {
       if (e.guardianShieldTicks > 0) view.guardianShield = true
       if (e.chronoTicks > 0) view.chronoBoosted = true
       if (e.prismaticTicks > 0) view.prismatic = true
-      if (e.slowTicks > 0 && !D[kind].building) view.fungalSlowed = true
+      if (e.slowTicks > 0 && (e.fungalUntil > world.tick || e.fungalUntil === 0) && !D[kind].building) view.fungalSlowed = true
+      if (e.armorDebuffTicks > 0 && (e.antiArmorUntil > world.tick || e.antiArmorUntil === 0)) view.armorDebuffed = true
+      if (e.lockTicks > 0 && e.lockTargetId != null) view.lockTargetId = e.lockTargetId
+      if (e.afterburnerTicks > 0) view.afterburning = true
+      if (e.injectTicks > 0) view.injecting = true
+      if (e.extraSupply) view.extraSupply = true
+      if (kind === 'sc2_immortal' && e.barrierTicks > 0 && e.barrierHp > 0) view.barrierActive = true
+      if (e.castTicks > 0 && (e.castAbility === 'yamato_cannon' || e.castAbility === 'tactical_jump')) {
+        view.abilityCharge = e.castAbility
+      }
       if (e.invulnerable) view.invulnerable = true
       if (e.unselectable) view.unselectable = true
       if (e.hero) view.hero = true
@@ -165,12 +176,18 @@ export class Observer {
       view.firing = e.firebat.firing
     }
     if (view.armor === undefined && (coverage || kind === 'medic')) view.armor = world.sc2Data.armorOf(e)
-    if (kind === 'medic') {
-      if (e.healingTarget !== undefined) view.healingTarget = e.healingTarget
-      if (e.team === team && e.order?.action === 'heal') view.medicTarget = e.order.target
+    if ((kind === 'medic' || kind === 'sc2_medivac') && e.healingTarget !== undefined) {
+      view.healingTarget = e.healingTarget
+    }
+    if (kind === 'medic' && e.team === team && e.order?.action === 'heal') {
+      view.medicTarget = e.order.target
     }
     if (e.team === team) {
       if (!e.started) view.started = false
+      if (e.sc2Autocast) view.sc2Autocast = {...e.sc2Autocast}
+      if (e.kind === 'sc2_carrier') {
+        view.interceptors = (e.interceptorStock ?? CARRIER_HANGAR.initial) + e.interceptorIds.filter(id => world.find(id)).length
+      }
       view.order = e.morphTarget ? 'morph' : (e.researchJob ? 'research' : (e.order?.action || 'idle'))
       view.target = e.focus ?? e.order?.target
       if (e.abilityCds.size > 0) {
@@ -289,18 +306,29 @@ export class Observer {
       entities.push(this.describe(e, team, world, index))
     }
     // Distance-based vision alone is insufficient for cloaked, loaded or lost patients.
-    const visible = new Set(entities.map(e => e.id))
+    const visible = new Map<number, Entity>(entities.map(e => [e.id, e]))
+    const paths = isSc2 ? new OrderPathProjection(visible) : undefined
     for (const e of entities) {
+      if (paths && e.team === team && (e.build ?? 1) >= 1) {
+        const actor = world.findAny(e.id)
+        const orderPath = actor ? paths.read(actor.orders) : undefined
+        if (orderPath?.length) e.orderPath = orderPath
+      }
       if (e.podOpen !== undefined) {
         if (e.podTargetId !== undefined && !visible.has(e.podTargetId)) delete e.podTargetId
         if (e.target !== undefined && !visible.has(e.target)) delete e.target
       }
+      if (e.lockTargetId !== undefined && !visible.has(e.lockTargetId)) delete e.lockTargetId
       if (e.healingTarget !== undefined && !visible.has(e.healingTarget)) delete e.healingTarget
-      if (e.target !== undefined && !visible.has(e.target) && world.isCustomGhost(world.findAny(e.target))) delete e.target
+      if (e.target !== undefined && !visible.has(e.target) && (e.order === 'attack' || world.isCustomGhost(world.findAny(e.target)))) delete e.target
       if (e.medicTarget !== undefined && !visible.has(e.medicTarget)) {
         delete e.medicTarget
         delete e.target
       }
+    }
+    const lethal = new Set<number>()
+    for (const ev of world.events) {
+      if (ev.type === 'blast' && ev.subject) lethal.add(ev.subject.id)
     }
     // Both versions of the launcher may hit after losing sight. Hit events
     // identify the victim, not the shooter. Blast visibility is independent.
@@ -311,7 +339,7 @@ export class Observer {
       (f.type !== 'mirror' || (f.subject !== undefined && visible.has(f.subject.id))) &&
       (f.readyUnitId === undefined || visible.has(f.readyUnitId)) &&
       (f.healTargetId === undefined || (visible.has(f.shooterId!) && visible.has(f.healTargetId))) &&
-      ((f.type === 'ready' || f.type === 'hurt')
+      (((f.type === 'ready' && !f.scAbility) || f.type === 'hurt')
         ? f.team === team
         : (f.team === team || world.sharesVision(team, f.team) || world.sees(team, f))) &&
       (f.tx === undefined || world.sees(team, {x: f.tx, y: f.ty!})))
@@ -319,11 +347,24 @@ export class Observer {
       const f = fx[i]
       const hidePod = f.podTargetId !== undefined && !visible.has(f.podTargetId)
       const hideMirror = f.mirrorTargetId !== undefined && !visible.has(f.mirrorTargetId)
-      if (!hidePod && !hideMirror) continue
+      const hideFrom = f.fromId !== undefined && !visible.has(f.fromId)
+      const hideTarget = f.targetId !== undefined && !visible.has(f.targetId) && !lethal.has(f.targetId)
+      const hideSource = f.shooterId !== undefined && !visible.has(f.shooterId) && !lethal.has(f.shooterId)
+      if (!hidePod && !hideMirror && !hideFrom && !hideTarget && !hideSource) continue
       // Other viewers may still see this target when the server projects their own frame.
       const projected = fx[i] = {...f}
       if (hidePod) delete projected.podTargetId
       if (hideMirror) delete projected.mirrorTargetId
+      if (hideFrom) delete projected.fromId
+      if (hideTarget) {
+        delete projected.targetId
+        delete projected.targetAir
+      }
+      if (hideSource) {
+        delete projected.shooterId
+        delete projected.sourceKind
+        if (projected.scAbility && projected.scPhase !== 'depart') delete projected.scAbility
+      }
     }
     const note = world.noteFor(team)
     if (!opts?.preserveEvents) {

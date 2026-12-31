@@ -441,7 +441,13 @@ export class World {
     return { pop: Math.ceil(pop), cap }
   }
 
+  private effectSequence = 0
+
   private queueEffect(event: FX): void {
+    if (event.sourceKind) {
+      event.id = ++this.effectSequence
+      event.tick = this.tick
+    }
     // Keep a confirmed sniper warning through a burst of ordinary weapon effects.
     // In a frame without warnings this is the usual bounded FIFO.
     if (this.events.length >= 150) {
@@ -472,6 +478,36 @@ export class World {
     if (hidden) this.concealedFrom.set(event, hidden)
   }
 
+  emitAbility(
+    scAbility: string,
+    type: FX['type'],
+    actor: Actor,
+    target?: Pos,
+    cause: DamageKind = 'impact',
+    style?: string,
+    radius?: number,
+    scPhase?: FX['scPhase'],
+  ): void {
+    this.emit(type, actor, target, cause, style, radius, undefined, undefined, {scAbility, scPhase})
+  }
+
+  emitAbilityImpact(
+    scAbility: string,
+    area: {x: number, y: number, r: number, team: number},
+    style?: string,
+  ): void {
+    this.queueEffect({
+      type: 'hit',
+      team: area.team,
+      x: area.x,
+      y: area.y,
+      radius: area.r,
+      ...(style ? {style} : {}),
+      scAbility,
+      scPhase: 'impact',
+    })
+  }
+
   emit(
     type: FX['type'],
     e: Actor,
@@ -481,9 +517,32 @@ export class World {
     radius?: number,
     weaponEffect?: string,
     pod?: PodCue,
+    ability?: Pick<FX, 'scAbility' | 'scPhase'>,
   ): void {
+    if (type === 'shot' && !ability && e.garrisonId !== undefined) {
+      const host = this.find(e.garrisonId)
+      if (host && host.kind === 'sc2_bunker') e = host
+    }
     const event: FX = {type, team: e.team, ...point(e)}
     if (type === 'shot' || type === 'mine') event.shooterId = e.id
+    if (ability) {
+      event.scAbility = ability.scAbility
+      if (ability.scPhase) event.scPhase = ability.scPhase
+      event.shooterId = e.id
+      event.sourceKind = e.kind
+      if (target instanceof Actor) {
+        event.targetId = target.id
+        if (target.flying) event.targetAir = true
+        if (target.concealed || target.burrowed) this.concealGhostEvent(event, target)
+      }
+      if (e.concealed || e.burrowed) this.concealGhostEvent(event, e)
+    } else if (type === 'shot' && target instanceof Actor && (weaponEffect || e.kind.startsWith('sc2_'))) {
+      event.sourceKind = e.kind
+      event.targetId = target.id
+      if (target.flying) event.targetAir = true
+      if (e.concealed || e.burrowed) this.concealGhostEvent(event, e)
+      if (target.concealed || target.burrowed) this.concealGhostEvent(event, target)
+    }
     if (type === 'shot' && pod && 'podSide' in pod) Object.assign(event, pod)
     if (type === 'hit' && pod?.podAdjacency) event.podAdjacency = true
     // Observer discards the hit when its victim is removed on this tick.
@@ -497,8 +556,8 @@ export class World {
     }
     if (type === 'shot' && target instanceof Actor && target.flying &&
         (e.kind === 'sc2_reaper' || target.kind === 'sc2_reaper' || e.ghost)) event.targetAir = true
-    if (type === 'ready' && !style && !D[e.kind].building) event.readyUnitId = e.id
-    if (style === 'heal' && e.kind === 'medic' && target instanceof Actor) event.healTargetId = target.id
+    if (type === 'ready' && (!style || style === 'zerg_morph_finish') && !D[e.kind].building) event.readyUnitId = e.id
+    if (style === 'heal' && (e.kind === 'medic' || e.kind === 'sc2_medivac') && target instanceof Actor) event.healTargetId = target.id
     if (style) event.style = style
     if (radius) event.radius = radius
     if (weaponEffect) event.weaponEffect = weaponEffect
@@ -513,13 +572,14 @@ export class World {
         kind: e.kind,
         angle: e.angle,
         ...(e.sc2Data?.anvil ? {anvil: true} : {}),
-        ...(e.kind === 'sc2_reaper' && e.flying ? {flying: true} : {}),
+        ...(e.flying ? {flying: true} : {}),
         ...(type === 'blast' && this.hasMirrorArmor(e) ? {mirrorArmor: true} : {}),
         ...(shielded !== undefined ? {shielded} : {}),
         ...(e.build < 1 ? {build: e.build} : {}),
       }
       event.cause = type === 'blast' ? e.fatalCause : cause
       if (type === 'blast') event.deathType = e.fatalDeathType
+      if (e.concealed || e.burrowed) this.concealGhostEvent(event, e)
     }
     if (event.subject) {
       const roster = this.terranRosterOf(e)

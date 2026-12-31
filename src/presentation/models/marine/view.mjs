@@ -1,6 +1,7 @@
 import * as T from 'three'
 import {HZ} from '../../../domain/shared.ts'
 import {RENDER_ORDER} from '../../render-order.mjs'
+import {poseSampleDue} from '../field-pose.mjs'
 import {MARINE_BURST_PULSES,MARINE_CLIP_FASTER,RIFLE_PULSES,marineRecoilPoseAge} from './flash.mjs'
 export const MARINE_SCALE=14
 const {smoothstep,clamp}=T.MathUtils
@@ -152,9 +153,8 @@ export class MarineView {
       const attack=active?
         T.MathUtils.lerp(this.raiseFrom,1,smoothstep(time-this.lastShot,-1/HZ,.012))*(1-smoothstep(this.clipAge,holdWindow,holdWindow+.26)):
         this.lowerFrom*(1-smoothstep(time-this.lowerAt,0,.18))
-      const boneCadence=!inView?0.085:(!e.moving&&!active&&this.walking<0.01&&attack<0.01?0.032:0.0155)
       const freshShot=active&&Math.abs(time-this.lastShot)<0.004
-      if(freshShot||time<this.#lastBoneSample||time-this.#lastBoneSample>=boneCadence){
+      if(freshShot||poseSampleDue(time,this.#lastBoneSample,inView,.085)){
         this.#lastBoneSample=time
         this.sample(time+e.id*.319,attack,active?poseAge:this.actions.Basic.time)
       }
@@ -166,8 +166,7 @@ export class MarineView {
     const attack=this.raised?smoothstep(1.12-age,0,.24):
       smoothstep(age,0,.045)*(1-smoothstep(age,.88,1.12))
     this.raised=attack===1
-    const boneCadence=!inView?0.085:(!e.moving&&attack<0.01&&this.walking<0.01?0.032:0.0155)
-    if(time<this.#lastBoneSample||time-this.#lastBoneSample>=boneCadence){
+    if(poseSampleDue(time,this.#lastBoneSample,inView,.085)){
       this.#lastBoneSample=time
       this.sample(time+e.id*.319,attack,age)
     }

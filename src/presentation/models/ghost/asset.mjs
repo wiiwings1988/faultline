@@ -6,8 +6,10 @@ import {
   getBaseEmissive,
   getBaseMetalness,
   getBaseRoughness,
+  setTslMeta,
 } from '../tsl-node-material.mjs'
 import {attachBattleWeatherCoat} from '../weather-coat.mjs'
+import {closeUnsharedBitmap} from '../../sc2/shared-textures.ts'
 import {ghostLong,standingShot,collapse} from './takes.mjs'
 import {releaseOldMantle} from './cape.mjs'
 import {createGhostFabric,disposeGhostFabric} from './fabric.mjs'
@@ -34,6 +36,7 @@ function palette(source,team,hidden) {
   const baseEmis=getBaseEmissive(m)
   const isGlass=vCoat.z.greaterThan(1.5)
   const isEnamel=vCoat.z.greaterThan(0.5).and(isGlass.not())
+  setTslMeta(m,{teamMaskNode:select(isEnamel,1,0)})
   m.colorNode=Fn(()=>{
     const enamelRgb=suitTint.mul(clamp(baseColor.b.mul(2.32),0.24,1.0))
     return vec4(select(isEnamel,enamelRgb,baseColor.rgb),baseColor.a)
@@ -117,7 +120,7 @@ export class GhostAsset {
     const {map,normalMap,roughnessMap,metalnessMap}=this.paints[0][0]
     for(const m of this.paints.flat())m.dispose()
     for(const t of new Set([map,normalMap,roughnessMap,metalnessMap])){
-      t?.dispose();t?.image?.close?.()
+      t?.dispose();closeUnsharedBitmap(t?.source?.data ?? t?.image)
     }
     this.geometry.dispose()
     this.bind.dispose()

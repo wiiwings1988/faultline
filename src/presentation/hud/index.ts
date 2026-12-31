@@ -7,7 +7,7 @@ import {
 } from '../../domain/shared.ts'
 import type {ChatChannelScope} from '../../application/contracts.ts'
 import {
-  isSc2Kind, isSc2ProtossKind, isSc2WorkerKind, isSc2ZergKind, SC2_SCALE,
+  isSc2Kind, isSc2ProtossKind, isSc2WorkerKind, isSc2ZergKind, SC2_ABILITIES, SC2_SCALE,
 } from '../../units/sc2-terran.ts'
 import {sc2DataUnitForKind} from '../../units/sc2-gamedata.generated.ts'
 import {MISSILE_PODS} from '../../units/missile-pods.ts'
@@ -745,6 +745,12 @@ export class Hud {
   private cheatHistoryIdx = -1
   private uiSound?: (cue: string) => void
   private activeTip?: HTMLElement
+  get hoveredAbility(): string | undefined {
+    const el = this.activeTip
+    if (!el?.isConnected || el.hidden) return
+    const action = el.closest<HTMLElement>('[data-action]')?.dataset.action
+    if (action?.startsWith('ability:') && Object.hasOwn(SC2_ABILITIES, action.slice(8))) return action.slice(8)
+  }
   private hoverButton?: HTMLButtonElement
   private currentMode = ''
   private head = ''
@@ -1191,7 +1197,15 @@ export class Hud {
         document.activeElement.blur()
       }
     }
-    host.oncontextmenu = e => e.preventDefault()
+    host.oncontextmenu = e => {
+      e.preventDefault()
+      const tileBtn = (e.target as Element).closest<HTMLButtonElement>('.hud-actions button[data-action]')
+      const act = tileBtn?.dataset.action
+      if (act && this.lastHudView?.actions.some(a => a.id === act && a.autocastCommand)) {
+        this.tooltip()
+        use('autocast:' + act)
+      }
+    }
     host.onpointerover = e => {
       const target = e.target as Element
       const btn = target.closest<HTMLButtonElement>('button:not(:disabled)')

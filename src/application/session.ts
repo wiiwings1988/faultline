@@ -1,5 +1,5 @@
 import {
-  D, HZ, NEUTRAL_TEAM, canMedicHeal, colorForTeam, didViewerWin, footprintTouchesSc2Creep, isAllyOfViewer, isDeployableUnitKind, isEnemyOfViewer, isGasExtractorKind, isInSc2PowerMatrix, isOnSc2Creep, isOwnedByViewer, mapLayout, military, parseGmSceneCommand, parseGmTechCommand, parseStarCraftCheat, sideOfTeam, siteAllowed, viewerTeamOf, ALL_DEATH_TYPES, labSiteAt,
+  D, HZ, NEUTRAL_TEAM, canMedicHeal, canRepairKind, colorForTeam, didViewerWin, footprintTouchesSc2Creep, isAllyOfViewer, isDeployableUnitKind, isEnemyOfViewer, isGasExtractorKind, isInSc2PowerMatrix, isOnSc2Creep, isOwnedByViewer, mapLayout, military, parseGmSceneCommand, parseGmTechCommand, parseStarCraftCheat, sideOfTeam, siteAllowed, viewerTeamOf, ALL_DEATH_TYPES, labSiteAt,
   type AiDebugAction, type AiProfile, type Command, type DamageKind, type DeathType, type Entity, type Frame, type GmSceneCommand, type HotkeyPreset, type Kind, type Pos,
   type Scenario, type MapId, type MatchSeatSpec, type RosterMode, type SkinMode, type VoiceLang, type Sc2Race,
 } from '../domain/shared.ts'
@@ -8,6 +8,7 @@ import {
   sc2PrereqMet, sc2TrainList,
 } from '../units/sc2-terran.ts'
 import {controls} from './actions.ts'
+import {isSc2AutocastId, supportsSc2Autocast} from '../units/sc2-autocast.ts'
 import {ANVIL} from '../units/anvil.ts'
 import {MISSILE_PODS} from '../units/missile-pods.ts'
 import {ghostDirection} from '../units/ghost.ts'
@@ -102,6 +103,15 @@ function buildingSelectCue(e: Entity, entities: readonly Entity[], selfTeam = 0)
   return BUILDING_SELECT_CUE[e.kind]
 }
 
+// Local feedback only. A unit clicked during Move or Patrol does not turn
+// the simulation's point command into a persistent tracking order.
+export type OrderClick = Pos & {
+  seq: number
+  kind: 'move' | 'attack' | 'patrol'
+  air: boolean
+  targetId?: number
+}
+
 /** UI state only. Ownership, resources, order validity and damage belong to the simulation. */
 export class Session {
   frame!: Frame
@@ -130,6 +140,7 @@ export class Session {
   speed = 1
   muted = false
   mode = ''
+  private queuedTarget = ''
   surrendered = false
   private ended = false
   private peaks: Partial<Record<Kind, number>> = {}
@@ -164,6 +175,7 @@ export class Session {
     kind?: 'move' | 'attack' | 'patrol' | 'rally' | 'harvest' | 'ally'
     targetId?: number
     targetRadius?: number
+    orderClicks?: readonly OrderClick[]
   }
 
   private readonly match: MatchPort
@@ -187,6 +199,7 @@ export class Session {
   get running() { return this.playing && !this.modal && this.frame?.winner === null }
   get ready() { return !!this.frame }
   get chosen() { return this.selection.current(this.frame.entities) }
+  get activeCastGroup() { return this.selection.activeSubgroup(this.frame.entities) }
   get viewerTeam() { return viewerTeamOf(this.frame) }
   get isRemote() { return Boolean(this.match.isRemote) }
   private get allies() {
@@ -1204,7 +1217,30 @@ export class Session {
     return ''
   }
 
-  use(id: string) {
+  private toggleAutocast(id: string) {
+    const control = this.activeControls().find(a => a.id === id)
+    const ability = control?.autocastCommand
+    if (control?.autocast === undefined || !ability) return
+    const group = this.selection.activeSubgroup(this.frame.entities)
+    const chosen = this.chosen.filter(e => !group || e.kind === group)
+    let casters = chosen
+    if (ability.startsWith('sc2:auto:')) {
+      const key = ability.slice('sc2:auto:'.length)
+      if (!isSc2AutocastId(key)) return
+      const hasCharge = this.frame.upgrades?.includes('charge') ?? false
+      casters = chosen.filter(e => supportsSc2Autocast(e, key, hasCharge))
+    }
+    const enabled = !control.autocast
+    this.feedback.play('uiAction')
+    this.issue({action: 'ability', ability, autocast: enabled}, casters)
+  }
+
+  use(id: string, append = false) {
+    // Repeating the same hotkey between waypoints must not toggle off an
+    // already armed Shift cursor. Other command cards retain their modes.
+    if (append && id === this.queuedTarget && this.mode === id) return
+    this.queuedTarget = ''
+    if (id.startsWith('autocast:')) return this.toggleAutocast(id.slice('autocast:'.length))
     if (id.startsWith('cheat:')) {
       this.debugCheat(id.slice(6))
       return
@@ -1411,7 +1447,12 @@ export class Session {
     }
     if (id.startsWith('focus:')) {
       this.feedback.play('uiSubselect')
-      return this.choose(this.frame.entities.filter(e => e.id === Number(id.slice(6))))
+      const targetId = Number(id.slice(6))
+      const found = this.frame.entities.filter(e => e.id === targetId)
+      if (found[0] && this.chosen.length === 1 && this.chosen[0].id === targetId) {
+        this.camera.look(found[0])
+      }
+      return this.choose(found)
     }
     if (id === 'send') {
       this.quick('army')
@@ -1521,7 +1562,13 @@ export class Session {
     }
   }
 
+  releaseQueuedTarget() {
+    if (this.queuedTarget && this.mode === this.queuedTarget) this.mode = ''
+    this.queuedTarget = ''
+  }
+
   target(p: Pos, right: boolean, append: boolean, hit?: Entity) {
+    if (this.queuedTarget && (right || !append)) this.releaseQueuedTarget()
     if (this.mode === 'tactical_ping') {
       this.mode = ''
       if (right) { this.feedback.play('uiClose'); return }
@@ -1531,6 +1578,8 @@ export class Session {
     if (right && this.mode) { this.mode = ''; this.feedback.play('uiClose'); return }
     const selfTeam = this.viewerTeam
     const selected = this.chosen, first = selected[0]
+    let castTarget: Entity | undefined
+    let friendlyCast = false
     if (!first || first.team !== selfTeam || this.modal || this.frame.winner !== null) return
     let mode = this.mode
     if (mode.startsWith('menu:')) mode = ''
@@ -1550,7 +1599,7 @@ export class Session {
         (SC2_TERRAN_STATS[first.kind].weapons.length > 0 || (first.kind === 'sc2_bunker' && (first.cargoCount ?? 0) > 0))
       if (armedBuilding && attackableHit(hit)) {
         mode = 'attack'
-      } else if (D[first.kind].building && !first.flying) {
+      } else if (D[first.kind].building && !first.flying && !first.uprooted) {
         const canRally = first.kind === 'hq' || first.kind === 'bay' || sc2TrainList(first.kind, this.rosterMode).length > 0
         if (!canRally) return
         mode = 'rally'
@@ -1586,8 +1635,7 @@ export class Session {
         mode = 'harvest' // SCV resumes building unfinished friendly Terran structure
       } else if (
         hit && isAllyOfViewer(hit.team, this.frame) && (hit.build ?? 1) >= 1 && hit.maxHp && hit.hp < hit.maxHp &&
-        isSc2Kind(hit.kind) && SC2_TERRAN_STATS[hit.kind].attributes.includes('Mechanical') &&
-        selected.some(e => e.kind === 'sc2_scv' || e.kind === 'sc2_mule')
+        selected.some(e => canRepairKind(e.kind, hit.kind))
       ) {
         mode = 'repair'
       } else if (
@@ -1641,6 +1689,8 @@ export class Session {
         this.feedback.play('error')
         return this.say('请左键点选目标单位')
       }
+      const mineral = abilityId === 'calldown_mule' && (hit?.kind === 'ore' || hit?.kind === 'sc2_mineral')
+      if (spec.targeting === 'unit' || mineral) castTarget = hit
       if (abilityId === 'repair_target' && hit) {
         this.issue({action: 'repair', target: hit.id, append})
       } else if (abilityId === 'ghost_deploy') {
@@ -1682,12 +1732,15 @@ export class Session {
         this.feedback.play('error')
         return this.say('医疗兵无法攻击，请指定友军或选择地面推进')
       }
+      const repeat = append && !right && this.scenario === 'sc2' &&
+        (this.mode === 'move' || this.mode === 'advance' || this.mode === 'patrol') ? this.mode : ''
       this.issue({
         action: mode as Command['action'],
         ...p,
         append,
-        target: mode === 'attack' || mode === 'harvest' || mode === 'repair' || mode === 'load' ? hit?.id : undefined,
+        target: mode === 'attack' || mode === 'harvest' || mode === 'repair' || mode === 'load' || mode === 'return_cargo' ? hit?.id : undefined,
       })
+      if (repeat && !this.mode) this.mode = this.queuedTarget = repeat
       this.feedback.play(
         mode === 'attack' || mode === 'advance' || mode === 'push'
           ? 'attack'
@@ -1702,23 +1755,24 @@ export class Session {
 
     if (mode.startsWith('build:')) {
       pingKind = 'ally'
+      if (hit?.kind === 'sc2_geyser' && isGasExtractorKind(mode.slice(6) as Kind)) {
+        targetId = hit.id
+        targetRadius = D[hit.kind].r
+      }
     } else if (mode.startsWith('ability:')) {
       const abilityId = mode.slice(8)
-      const spec = SC2_ABILITIES[abilityId]
       const utilityPoint = new Set([
         'scanner_sweep', 'calldown_mule', 'blink', 'tactical_jump', 'ghost_deploy',
-        'build_creep_tumor', 'land_building', 'psionic_transfer',
+        'build_creep_tumor', 'spread_creep_tumor', 'land_building', 'psionic_transfer', 'root_crawler', 'auto_turret',
       ])
-      if (abilityId === 'calldown_mule' && hit && (hit.kind === 'ore' || hit.kind === 'sc2_mineral')) {
-        pingKind = 'harvest'
-        targetId = hit.id
-        targetRadius = D[hit.kind].r
-      } else if (spec?.targeting === 'unit' && hit) {
-        pingKind = isEnemyOfViewer(hit.team, this.frame) ? 'attack' : 'ally'
-        targetId = hit.id
-        targetRadius = D[hit.kind].r
+      if (castTarget) {
+        pingKind = castTarget.kind === 'ore' || castTarget.kind === 'sc2_mineral' || castTarget.kind === 'sc2_geyser'
+          ? 'harvest'
+          : isEnemyOfViewer(castTarget.team, this.frame) ? 'attack' : 'ally'
+        targetId = castTarget.id
+        targetRadius = D[castTarget.kind].r
       } else {
-        pingKind = utilityPoint.has(abilityId) ? 'patrol' : 'attack'
+        pingKind = friendlyCast || utilityPoint.has(abilityId) ? 'ally' : 'attack'
       }
     } else if (mode === 'attack' || mode === 'advance' || mode === 'push') {
       pingKind = 'attack'
@@ -1744,12 +1798,42 @@ export class Session {
       }
     }
 
+    const seq = ++this.pingSeq
+    // Only local confirmations use the native click pool. Keep queued paths,
+    // rally markers, tactical pings and Push on their independent timelines.
+    let orderClicks = this.ping?.age === 0 ? this.ping.orderClicks : undefined
+    if (
+      !append && this.scenario === 'sc2' &&
+      (mode === 'move' || mode === 'patrol' || mode === 'attack' || mode === 'advance' ||
+       mode === 'harvest' || mode === 'return_cargo' || mode === 'repair' || mode === 'load' || mode === 'heal' ||
+       mode.startsWith('build:') || mode.startsWith('ability:'))
+    ) {
+      if (
+        (mode === 'move' || mode === 'patrol') && hit && hit.hp > 0 && !hit.unselectable &&
+        hit.kind !== 'ore' && hit.kind !== 'sc2_mineral' && hit.kind !== 'sc2_geyser'
+      ) {
+        targetId = hit.id
+        targetRadius = D[hit.kind].r
+      }
+      const subgroup = this.selection.activeSubgroup(this.frame.entities)
+      const source = subgroup ? selected.find(e => e.kind === subgroup) ?? first : first
+      const click: OrderClick = {
+        x: p.x,
+        y: p.y,
+        seq,
+        kind: pingKind === 'attack' ? 'attack' : mode === 'patrol' ? 'patrol' : 'move',
+        air: !!source.flying,
+        ...(targetId !== undefined ? {targetId} : {}),
+      }
+      orderClicks = orderClicks ? [...orderClicks.slice(-11), click] : [click]
+    }
     this.ping = {
       ...p,
       age: 0,
       bad: pingKind === 'attack',
-      seq: ++this.pingSeq,
+      seq,
       kind: pingKind,
+      ...(orderClicks ? {orderClicks} : {}),
       ...(targetId !== undefined ? {targetId, targetRadius} : {}),
     }
   }

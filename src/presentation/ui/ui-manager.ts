@@ -9,7 +9,7 @@ import {DEFAULT_UI_PAGES} from './registry.ts'
 import {GraphicsGuardOverlay} from './shared/graphics-guard.ts'
 import {renderGuideModal} from './shared/guide-modal.ts'
 import {SETTINGS_HELP_MAP, renderInspectorContent, renderSettingsModal} from './shared/settings-modal.ts'
-import {installV19Foundry} from './shared/v19-foundry.ts'
+import {installV19Foundry, syncV19CursorTheme} from './shared/v19-foundry.ts'
 import type {
   AssetLoadPolicy, LocalMapSummary, MainMenuWeather, RaceId, SettingsTabId, UIPage, UIPageContext, UIPageDescriptor, UIPageId, UIPageModule, UIServices, UISharedState,
 } from './types.ts'
@@ -214,6 +214,7 @@ export class UIManager {
     this.shellRoot.hidden = !descriptor.outOfGame
     this.shellRoot.dataset.uiPage = pageId
     document.documentElement.classList.toggle('shell-active', descriptor.outOfGame)
+    this.syncPageCursorTheme()
     this.services.onPageChange?.(pageId, descriptor.outOfGame)
     this.services.syncMenuMusic?.(this.state.mainMenuWeather, descriptor.outOfGame, pageId === 'main-menu')
 
@@ -298,6 +299,7 @@ export class UIManager {
     const prevWeather = this.state.mainMenuWeather
     const prevWarmKey = `${this.state.selectedMap}|${this.state.scenario}|${this.state.rosterMode}|${this.state.playerRace}|${this.state.aiRace}|${this.state.skinMode}|${this.state.voiceLang}`
     Object.assign(this.state, patch)
+    this.syncPageCursorTheme()
     if (this.state.mainMenuWeather !== prevWeather && this.currentDescriptor) {
       this.services.syncMenuMusic?.(this.state.mainMenuWeather, this.isOutOfGame, this.currentId === 'main-menu')
     }
@@ -357,6 +359,16 @@ export class UIManager {
     document.documentElement.classList.remove('shell-active')
     this.abort.abort()
     this.shellRoot.remove()
+  }
+
+  private syncPageCursorTheme(): void {
+    if (this.currentId === 'versus' || this.currentId === 'multiplayer') {
+      syncV19CursorTheme(this.state.playerRace)
+    } else if (this.currentId === 'campaign') {
+      syncV19CursorTheme(this.state.campaignRace)
+    } else if (this.currentId === 'main-menu') {
+      syncV19CursorTheme('lobby')
+    }
   }
 
   private createContext(pageId: UIPageId): UIPageContext {

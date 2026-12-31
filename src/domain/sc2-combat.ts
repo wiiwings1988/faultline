@@ -3,7 +3,9 @@ import type { Actor } from './actor.ts'
 import { absorbedByMirror, directSpecAttack } from './mirror-armor.ts'
 import type { Movement } from './movement.ts'
 import { distance } from './path.ts'
+import { SC2_LOCK_TETHER, SC2_MINE_TRIGGER } from './sc2-targeting.ts'
 import { D, HZ, REAPER_AIR_RANGE, inTerranHealingLayer, isCombatTeam, military, type DamageKind, type DeathType, type Pos } from './shared.ts'
+import { sc2AutocastEnabled } from '../units/sc2-autocast.ts'
 import {
   SC2_SCALE, SC2_TERRAN_STATS, isSc2Kind, isSc2ZergKind, type Sc2Attribute, type Sc2WeaponSpec,
 } from '../units/sc2-terran.ts'
@@ -28,6 +30,25 @@ const civilianMolotovWeapon: Sc2WeaponSpec = {
   splash: [{radius: 26, fraction: 1}],
 }
 
+function targetAttributes(target: Actor): readonly Sc2Attribute[] {
+  if (isSc2Kind(target.kind)) return SC2_TERRAN_STATS[target.kind].attributes
+  if (target.kind === 'firebat') return ['Armored', 'Biological']
+  if (target.kind === 'medic') return ['Light', 'Biological']
+  return D[target.kind].building ? ['Armored', 'Mechanical', 'Structure'] : ['Armored', 'Mechanical']
+}
+
+export function canMedivacHealTarget(
+  world: Pick<World, 'isAlly' | 'sees'>,
+  medivac: Actor,
+  target: Actor,
+): boolean {
+  return target.team === medivac.team && target !== medivac && target.ready &&
+    !target.hidden && !target.invulnerable && target.garrisonId === undefined &&
+    target.hp < target.maxHp && target.damage < target.hp + target.shields &&
+    !D[target.kind].building && inTerranHealingLayer(target) &&
+    targetAttributes(target).includes('Biological') && world.sees(medivac.team, target)
+}
+
 export class Sc2Combat {
   private readonly world: World
   private readonly movement: Movement
@@ -48,10 +69,7 @@ export class Sc2Combat {
   }
 
   private targetAttributes(target: Actor): readonly Sc2Attribute[] {
-    if (isSc2Kind(target.kind)) return SC2_TERRAN_STATS[target.kind].attributes
-    if (target.kind === 'firebat') return ['Armored', 'Biological']
-    if (target.kind === 'medic') return ['Light', 'Biological']
-    return D[target.kind].building ? ['Armored', 'Mechanical', 'Structure'] : ['Armored', 'Mechanical']
+    return targetAttributes(target)
   }
 
   private weaponLevel(team: number, group: Sc2WeaponSpec['upgradeGroup']): number {
@@ -358,69 +376,27 @@ export class Sc2Combat {
       e.hp = Math.min(e.maxHp, e.hp + 20 / HZ)
     }
 
-    // 2. Medivac automatic biological healing beam
-    if (e.kind === 'sc2_medivac' && e.energy >= 1 && e.order?.action !== 'move') {
-      let patient: Actor | undefined
-      let lowestRatio = 1
-      for (const ally of this.world.actors) {
-        if (ally.team !== e.team || ally.hp <= 0 || ally.hp >= ally.maxHp || ally.garrisonId !== undefined || !inTerranHealingLayer(ally)) continue
-        const attrs = this.targetAttributes(ally)
-        if (!attrs.includes('Biological') || D[ally.kind].building) continue
-        if (distance(e, ally) > 4.5 * SC2_SCALE) continue
-        const ratio = ally.hp / ally.maxHp
-        if (ratio < lowestRatio) { lowestRatio = ratio; patient = ally }
-      }
-      if (patient) {
-        const heal = Math.min(patient.maxHp - patient.hp, 12.6 / HZ)
-        patient.hp += heal
-        e.energy = Math.max(0, e.energy - heal / 3)
-        e.angle = detAtan2(patient.y - e.y, patient.x - e.x)
-        if (this.world.tick % 4 === 0) this.world.emit('shot', e, patient, 'impact', 'heal')
-      }
+    // 2. Medivac biological healing beam (manual target or autocast)
+    if (e.kind === 'sc2_medivac') {
+      this.stepMedivacHeal(e)
     }
 
-    // 3. Widow Mine burrowed Sentinel Missile
+    // 3. Widow Mine burrowed Sentinel Missile (manual target or autocast)
     if (e.kind === 'sc2_widow_mine' && e.burrowed) {
-      const cdLeft = e.abilityCds.get('sentinel_missile') ?? 0
-      if (cdLeft <= 0) {
-        let victim: Actor | undefined
-        let bestD = 5 * SC2_SCALE
-        for (const foe of this.world.actors) {
-          if (!this.world.isEnemy(e.team, foe.team) || foe.hp <= 0 || foe.garrisonId !== undefined || D[foe.kind].building) continue
-          const edge = distance(e, foe) - D[foe.kind].r
-          if (edge > bestD) continue
-          if (!this.world.canTarget(e.team, foe)) continue
-          bestD = edge; victim = foe
-        }
-        if (victim) {
-          e.abilityCds.set('sentinel_missile', 29 * HZ)
-          e.empRevealTicks = Math.max(e.empRevealTicks, 3 * HZ) // revealed while reloading if seen? In LotV Widow Mine reveals until Armory Drilling Claws!
-          this.world.emit('shot', e, victim, 'explosive', 'missile', 1.75 * SC2_SCALE)
-          victim.accumulateDamage(125, 'explosive', 'blast')
-          this.world.emit('hit', victim, undefined, 'explosive')
-          this.notifyHurt(victim)
-          for (const other of this.world.actors) {
-            if (other === victim || other.team === 2 || other.hp <= 0 || D[other.kind].building || other.garrisonId !== undefined) continue
-            if (distance(victim, other) - D[other.kind].r <= 1.75 * SC2_SCALE) {
-              other.accumulateDamage(40, 'explosive', 'blast')
-              this.notifyHurt(other)
-            }
-          }
-        }
-      }
+      this.stepSentinelMissile(e)
     }
 
     // 4. Cyclone Lock-On tracking missile stream while moving!
     if (e.kind === 'sc2_cyclone' && e.lockTicks > 0 && e.lockTargetId !== undefined) {
       const locked = this.world.find(e.lockTargetId)
-      if (!locked || distance(e, locked) > 14 * SC2_SCALE || !this.world.canTarget(e.team, locked)) {
+      if (!locked || distance(e, locked) - D[e.kind].r - D[locked.kind].r > SC2_LOCK_TETHER || !this.world.canTarget(e.team, locked)) {
         e.lockTicks = 0
         e.lockTargetId = undefined
       } else {
         e.lockTicks--
         e.angle = detAtan2(locked.y - e.y, locked.x - e.x)
         if (this.world.tick % 10 === 0) {
-          this.world.emit('shot', e, locked, 'explosive', 'missile')
+          this.world.emitAbility('lock_on', 'shot', e, locked, 'explosive', 'missile')
           locked.accumulateDamage(14, 'explosive', 'blast')
           this.notifyHurt(locked)
         }
@@ -452,6 +428,7 @@ export class Sc2Combat {
           if (dmg > 0 && nearFoe) {
             nearFoe.accumulateDamage(dmg, 'fire')
             e.flash = 4
+            if ((this.world.tick + soldier.id) % 4 === 0) this.world.emit('shot', e, nearFoe, 'fire', 'flame')
             this.notifyHurt(nearFoe)
           }
           continue
@@ -464,6 +441,94 @@ export class Sc2Combat {
         soldier.cooldown = Math.max(1, Math.round(picked.weapon.cd * cdFactor * HZ))
         e.flash = 4
         this.dealWeaponHit(soldier, e, picked.weapon, target)
+      }
+    }
+  }
+
+  private stepMedivacHeal(e: Actor): void {
+    const order = e.order
+    const manual = order?.action === 'heal'
+    let patient: Actor | undefined
+    if (manual) {
+      patient = this.world.find(order.target)
+      if (!patient || !canMedivacHealTarget(this.world, e, patient)) {
+        e.healingTarget = undefined
+        e.finish()
+        return
+      }
+      const reach = 4.5 * SC2_SCALE + D[e.kind].r + D[patient.kind].r
+      if (distance(e, patient) > reach) {
+        e.healingTarget = undefined
+        if (e.sc2Data) this.world.sc2Data.physics.stepMoveTo(e, patient, Math.max(16, reach - 8))
+        else this.movement.go(e, patient, Math.max(16, reach - 8), this.speedFactor(e))
+        return
+      }
+    } else if (e.energy >= 1 && order?.action !== 'move' && sc2AutocastEnabled(e, 'medivac_heal')) {
+      let lowestRatio = 1.01
+      for (const ally of this.world.actors) {
+        if (!canMedivacHealTarget(this.world, e, ally)) continue
+        if (distance(e, ally) > 4.5 * SC2_SCALE + D[e.kind].r + D[ally.kind].r) continue
+        if (ally.id === e.healingTarget) { patient = ally; break }
+        const ratio = ally.hp / ally.maxHp
+        if (ratio < lowestRatio) { lowestRatio = ratio; patient = ally }
+      }
+    }
+
+    const previous = e.healingTarget
+    e.healingTarget = undefined
+    if (!patient || e.energy < 1) return
+    e.route.reset()
+    const heal = Math.min(patient.maxHp - patient.hp, 12.6 / HZ)
+    patient.hp += heal
+    e.energy = Math.max(0, e.energy - heal / 3)
+    e.healingTarget = patient.id
+    e.angle = detAtan2(patient.y - e.y, patient.x - e.x)
+    if (previous !== patient.id || this.world.tick % 4 === 0) {
+      this.world.emitAbility('medivac_heal', 'shot', e, patient, 'impact', 'heal')
+    }
+    if (manual && patient.hp >= patient.maxHp) e.finish()
+  }
+
+  private sentinelTarget(mine: Actor, target: Actor | undefined): target is Actor {
+    return !!target && this.world.isEnemy(mine.team, target.team) && target.hp > 0 &&
+      target.garrisonId === undefined && !D[target.kind].building &&
+      distance(mine, target) - D[target.kind].r <= SC2_MINE_TRIGGER &&
+      this.world.canTarget(mine.team, target)
+  }
+
+  private stepSentinelMissile(e: Actor): void {
+    const manual = e.order?.action === 'ability' && e.order.ability === 'sentinel_missile'
+    const freeCast = e.team === 0 && this.world.cheats.freeCast
+    if (!freeCast && (e.abilityCds.get('sentinel_missile') ?? 0) > 0) return
+    let victim: Actor | undefined
+    if (manual) {
+      const requested = this.world.find(e.order?.target)
+      if (!this.sentinelTarget(e, requested)) {
+        e.finish()
+        return
+      }
+      victim = requested
+      e.finish()
+    } else if (sc2AutocastEnabled(e, 'sentinel_missile')) {
+      let bestD = SC2_MINE_TRIGGER
+      for (const foe of this.world.actors) {
+        if (!this.sentinelTarget(e, foe)) continue
+        const edge = distance(e, foe) - D[foe.kind].r
+        if (edge <= bestD) { bestD = edge; victim = foe }
+      }
+    }
+    if (!victim) return
+    if (!freeCast) e.abilityCds.set('sentinel_missile', 29 * HZ)
+    e.empRevealTicks = Math.max(e.empRevealTicks, 3 * HZ)
+    this.world.emitAbility('sentinel_missile', 'shot', e, victim, 'explosive', 'missile', 1.75 * SC2_SCALE)
+    victim.accumulateDamage(125, 'explosive', 'blast')
+    this.world.emit('hit', victim, undefined, 'explosive')
+    this.notifyHurt(victim)
+    for (const other of this.world.actors) {
+      if (other === victim || other.team === 2 || other.hp <= 0 || D[other.kind].building || other.garrisonId !== undefined) continue
+      if (distance(victim, other) - D[other.kind].r <= 1.75 * SC2_SCALE) {
+        other.accumulateDamage(40, 'explosive', 'blast')
+        this.notifyHurt(other)
       }
     }
   }
@@ -497,12 +562,7 @@ export class Sc2Combat {
         this.movement.moveToOrder(e, this.speedFactor(e))
       } else if (patrolling && order.x !== undefined && order.y !== undefined) {
         if (this.movement.go(e, {x: order.x, y: order.y}, 14, this.speedFactor(e))) {
-          const ox = order.originX ?? e.x, oy = order.originY ?? e.y
-          order.originX = order.x
-          order.originY = order.y
-          order.x = ox
-          order.y = oy
-          e.route.reset()
+          e.reachPatrolPoint()
         }
       }
       return
@@ -577,9 +637,7 @@ export class Sc2Combat {
         this.movement.moveToOrder(e, speed)
       } else if (order?.action === 'patrol' && (!near || state.mode !== 'idle') && order.x !== undefined && order.y !== undefined) {
         if (this.movement.go(e, {x: order.x, y: order.y}, 14, speed)) {
-          const ox = order.originX ?? e.x, oy = order.originY ?? e.y
-          order.originX = order.x; order.originY = order.y
-          order.x = ox; order.y = oy
+          e.reachPatrolPoint(false)
         }
       } else if (target && order?.action !== 'hold' && (pushing || !near)) {
         this.movement.go(e, target, D[target.kind].r + (pushing ? 26 : D.firebat.range - 3), speed)

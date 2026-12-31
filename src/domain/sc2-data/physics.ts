@@ -1,5 +1,6 @@
 // PLACEHOLDER_SC2: SC2 CUnit kinematics (Speed, Acceleration, TurningRate) & PushPriority soft separation.
 import { detAtan2, detCos, detHypot, detSin } from '../../units/det-math.ts'
+import { sc2AutocastEnabled } from '../../units/sc2-autocast.ts'
 import type { Actor } from '../actor.ts'
 import { ANVIL } from '../../units/anvil.ts'
 import { GHOST } from '../../units/ghost.ts'
@@ -347,29 +348,44 @@ export class Sc2Physics {
       gameSpeed *= unit.speedMultiplierCreep
     }
     // Protoss Zealot Charge sprint when closing on an enemy with Charge researched
-    if (unit.id === 'Zealot' && e.focus !== undefined && isCombatTeam(e.team)) {
+    if (unit.id === 'Zealot' && isCombatTeam(e.team)) {
       if (e.spellAnim === 'Charge' && e.spellTicks > 0) {
         gameSpeed = Math.max(gameSpeed * 2.1, 4.725)
       } else if (
         allowChargeTrigger &&
-        this.teamCatalogs[e.team].hasXmlUpgrade('Charge') &&
-        (e.abilityCds.get('charge') ?? 0) <= 0
+        e.focus !== undefined &&
+        e.order?.action !== 'hold' &&
+        e.order?.action !== 'move' &&
+        sc2AutocastEnabled(e, 'charge_target')
       ) {
         const foe = this.world.find(e.focus)
-        if (foe && !foe.flying) {
-          const d = distance(e, foe)
-          if (d >= 26 && d <= gridToWorld(4.5)) {
-            e.spellAnim = 'Charge'
-            e.spellTicks = Math.round(1.6 * HZ)
-            e.abilityCds.set('charge', 7 * HZ)
-            gameSpeed = Math.max(gameSpeed * 2.1, 4.725)
-          }
+        if (foe && this.startZealotCharge(e, foe)) {
+          gameSpeed = Math.max(gameSpeed * 2.1, 4.725)
         }
       }
     }
     if (e.prismaticTicks > 0) gameSpeed *= 0.75
     const externalSlow = e.slowTicks > 0 ? 0.5 : 1
     return gameSpeedToWorld(gameSpeed) * externalSlow
+  }
+
+  startZealotCharge(zealot: Actor, target: Actor): boolean {
+    if (zealot.kind !== 'sc2_zealot' || !isCombatTeam(zealot.team) || target.flying) return false
+    const freeTech = zealot.team === 0 && Boolean(this.world.cheats?.freeTech)
+    if (!freeTech && !this.teamCatalogs[zealot.team].hasXmlUpgrade('Charge')) return false
+    const freeCast = zealot.team === 0 && Boolean(this.world.cheats?.freeCast)
+    const cd = zealot.abilityCds.get('charge_target') ?? zealot.abilityCds.get('charge') ?? 0
+    if (!freeCast && cd > 0) return false
+    if (!this.world.isEnemy(zealot.team, target.team) || !this.world.canTarget(zealot.team, target)) return false
+    const d = distance(zealot, target)
+    if (d < 26 || d > gridToWorld(4.5)) return false
+    zealot.spellAnim = 'Charge'
+    zealot.spellTicks = Math.round(1.6 * HZ)
+    if (!freeCast) {
+      zealot.abilityCds.set('charge_target', 7 * HZ)
+      zealot.abilityCds.set('charge', 7 * HZ)
+    }
+    return true
   }
 
   // A slowed heavy can legitimately advance less than .25 per tick. Use

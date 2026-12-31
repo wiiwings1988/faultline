@@ -1,6 +1,6 @@
 # 大厅火蝠 · PLACEHOLDER_SC2
 
-人族对战大厅使用本地《星际争霸 II》自由之翼军械库的 `SM_Firebat`。该资产仅限开发期临时占位，退场规则见[参考资产手册](../../../docs/Classic-Reference-Assets.md)。本工具独立更新大厅展示素材，保留战场火蝠及其他角色。
+2026-12-29 主线出战展示改用[军械库雷诺](../lobby-raynor/README.md)。本页保留旧版做法。原人族对战大厅使用本地《星际争霸 II》自由之翼军械库的 `SM_Firebat`。该资产仅限开发期临时占位，退场规则见[参考资产手册](../../../docs/Classic-Reference-Assets.md)。本工具独立更新大厅展示素材，保留战场火蝠及其他角色。
 
 ## 重建
 
@@ -21,4 +21,4 @@ python3 -B tools/art/lobby-firebat/export.py
 - [展示模型](../../../assets/placeholder-sc2/terran/models/sm_firebat.glb)和[懒加载入口](../../../src/presentation/sc2/packs/model-sm_firebat.ts)对应同一套骨骼、材质和动作。
 - [顶点可见度](../../../assets/placeholder-sc2/lobby/firebat-ao.bin)与[部件表](../../../assets/placeholder-sc2/lobby/firebat-parts.json)按蒙皮网格的遍历顺序排列，每段记录材质名、起始字节和顶点数。多个部件共用材质名。替换模型时需一起重建，以免绑定错位。
 
-独立样片的初始包包含 12,140 个三角面、9,378 个顶点、5 段可见度数据。游戏构建使用上述四个产物，运行时无需本地参考库或 Blender。
+独立样片的初始包包含 12,140 个三角面、9,378 个顶点、5 段可见度数据。旧版火蝠展示使用上述四个产物，运行时无需本地参考库或 Blender。

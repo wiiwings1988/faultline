@@ -877,6 +877,7 @@ async function boot() {
           }
           sound.syncRifleShooters(frame.entities, session.running && !session.muted)
           for (const event of frame.fx) {
+            if (event.type === 'delivery') continue
             if (event.type === 'ambush') continue
             if (event.type === 'hurt') {
               if (event.cause === 'fire') playAt('sc2:firebat_attack_impact', event)
@@ -1176,6 +1177,7 @@ async function boot() {
               if (session.mapId === 'local' && activeLayout) {
                 await match.prepareLocal(activeLayout, scenario, rosterMode, playerRace, nextAiRace, nextAiProfile)
               }
+              await hud.prepareRace(playerRace)
               stage.setSkinMode(nextSkin)
               session.setSkinMode(nextSkin)
               uiManager?.syncPrefs(nextSkin, session.voiceLang, scenario, rosterMode, playerRace, nextAiRace)
@@ -1241,6 +1243,8 @@ async function boot() {
 
         const state = () => {
           const view = desk.view(input.cursor)
+          view.abilityPreview = input.abilityPreview(hud.hoveredAbility)
+          view.showOrderQueue = input.showOrderQueue
           if (previewView?.clean) view.tutorial = undefined
           view.tutorialBase = hud.prepareTutorial(view)
           if (match.isRemote) {
@@ -1262,6 +1266,24 @@ async function boot() {
             project: (x: number, y: number, h = 0) => stage.camera.project(x, y, h),
             environment: () => stage.environmentSnapshot(),
             step: (ticks: number) => match.step(ticks),
+            select: (ids: number[]) => {
+              if (!session.ready || match.isRemote) return
+              const own: Entity[] = session.frame.entities.filter((e: Entity) => e.team === session.viewerTeam && !e.unselectable)
+              session.choose(ids.map(id => own.find(e => e.id === id)).filter((e): e is Entity => !!e))
+            },
+            focus: (p: Pos) => {
+              if (!match.isRemote && Number.isFinite(p.x) && Number.isFinite(p.y)) session.map(p, false, false)
+            },
+            action: (id: string, shift = false) => {
+              if (match.isRemote || !session.ready || !desk.view(input.cursor).actions.some((c: {id: string}) => c.id === id)) return false
+              desk.use(id, shift)
+              return true
+            },
+            target: (p: Pos, id?: number, right = false, append = false) => {
+              if (match.isRemote || !session.ready || !Number.isFinite(p.x) || !Number.isFinite(p.y)) return
+              const hit = session.frame.entities.find((e: Entity) => e.id === id)
+              if (id === undefined || hit) session.target(p, right, append, hit)
+            },
           }})
         }
 

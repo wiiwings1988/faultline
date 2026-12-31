@@ -36,11 +36,26 @@ import captain from '../../../assets/hud/19/icons/captain.png'
 import cancel from '../../../assets/hud/19/icons/cancel.png'
 import rally from '../../../assets/hud/19/icons/rally.png'
 import harvest from '../../../assets/hud/19/icons/harvest.png'
+import medivacHeal from '../../../assets/hud/autocast/sc2-buttons/medivac_heal.png'
+import sentinelMissile from '../../../assets/hud/autocast/sc2-buttons/sentinel_missile.png'
+import immortalBarrier from '../../../assets/hud/autocast/sc2-buttons/immortal_barrier.png'
+import sapStructure from '../../../assets/hud/autocast/sc2-buttons/sap_structure.png'
+import burrowDown from '../../../assets/hud/autocast/sc2-buttons/burrow_down.png'
+import burrowUp from '../../../assets/hud/autocast/sc2-buttons/burrow_up.png'
 import {D, type Entity, type Kind, type RosterMode, type SkinMode} from '../../domain/shared.ts'
 import {MISSILE_PODS} from '../../units/missile-pods.ts'
 import {SC2_TERRAN_STATS, isSc2Kind} from '../../units/sc2-terran.ts'
 // PLACEHOLDER_SC2: SC2 Terran icon & wireframe table
 import {sc2Icons, sc2Wireframes} from '../sc2/icons.ts'
+
+const autocastIcons: Readonly<Record<string, string>> = {
+  medivac_heal: medivacHeal,
+  sentinel_missile: sentinelMissile,
+  immortal_barrier: immortalBarrier,
+  sap_structure: sapStructure,
+  burrow_down: burrowDown,
+  burrow_up: burrowUp,
+}
 
 // The inner gap in the fan is deliberate: deployment has a close blind zone.
 function ghostAction(pack: boolean): string {
@@ -122,6 +137,7 @@ export function resolveIconUrl(id: string, skinMode: SkinMode = 'custom', roster
   const custom = customUnitArt(key, skinMode, roster)
   if (custom) return custom.icon
   if (Object.hasOwn(images, key)) return images[key]
+  if (Object.hasOwn(autocastIcons, key)) return autocastIcons[key]
   return Object.hasOwn(sc2Icons, key) ? sc2Icons[key] : undefined
 }
 

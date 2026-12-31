@@ -7,6 +7,9 @@ import type {TutorialView} from './tutorial.ts'
 export type Control = {
   id: string, key: string, label: string, tip: string, kind?: Kind, iconKey?: string,
   cooldownSeconds?: number, energyShortfall?: boolean,
+  autocast?: boolean,
+  autocastCommand?: string,
+  autocastFamily?: 'starcraft',
   slot?: number, badge?: number, disabledReason?: string,
 }
 export type GroupAction = boolean | 'select' | 'save' | 'append' | 'steal'
@@ -57,6 +60,8 @@ export type HudView = {
   muted: boolean
   view: Rect
   cursor: Pos | null
+  abilityPreview?: {casterId: number, actionId: string, hover: boolean}
+  showOrderQueue?: boolean
   actions: Control[]
   alarm?: Pos
   ambush?: AmbushView
@@ -332,13 +337,16 @@ export interface InputPort {
   readonly frame: Frame
   readonly scenario: Scenario
   readonly rosterMode: RosterMode
+  readonly playerRace?: Sc2Race
   readonly hotkeyPreset?: HotkeyPreset
   readonly mode: string
   readonly modal: Modal
   readonly playing?: boolean
   readonly ready: boolean
   readonly chosen: Entity[]
-  use(id: string): void
+  readonly activeCastGroup?: Kind
+  abilityCaster?(id: string, append?: boolean): Entity | undefined
+  use(id: string, append?: boolean): void
   debugCheat?(code: string): void
   sendChat?(text: string, scope: ChatChannelScope, targetTeam?: number): void
   sendTacticalPing?(pos: Pos, kind?: TacticalPingKind, hit?: Entity): void
@@ -348,6 +356,7 @@ export interface InputPort {
   cycleSubgroup?(reverse?: boolean): boolean | void
   box(items: Entity[], append: boolean, workers: boolean): void
   target(p: Pos, right: boolean, append: boolean, hit?: Entity): void
+  releaseQueuedTarget?(): void
   view(cursor: Pos | null): HudView
   pause(): void
   selectMap(map: MapId): void

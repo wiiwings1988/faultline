@@ -7,6 +7,12 @@ import {safeCompile} from '../stage/renderer.mjs'
 
 const up=new Vector3(0,1,0)
 const styles={
+  wood:    {count: 6,colour:0xd5a661,end:0x674026},
+  bone:    {count: 5,colour:0xe8dfc0,end:0x918774},
+  stone:   {count: 6,colour:0xb9b4a3,end:0x535557},
+  spirit:  {count: 6,colour:0xcaeaff,end:0x7a91ee,light:true},
+  electric:{count: 8,colour:0xf1ffff,end:0x477bf4,light:true},
+  shield:  {count: 8,colour:0xccffff,end:0x228aff,light:true},
   sparks:  {count:10,colour:0xfff9d0,end:0xff4a08},
   singe:   {count: 6,colour:0xffbd33,end:0xca3309},
   blood:   {count: 8,colour:0xc31317,end:0x59080a},
@@ -45,7 +51,7 @@ class Batch {
     const spec=styles[style]
     const burst=style==='rupture'||style==='shatter', ember=style==='singe'
     // No hidden attacker coordinates. Use a point on the visible shell.
-    const yaw=(next()-.5)*2.55
+    const yaw=point.hitAngle == null ? (next()-.5)*2.55 : Math.PI/2-point.hitAngle
     const reach=burst ? 0 : .81*radius
     const x=point.x+Math.sin(yaw)*reach, z=point.y+Math.cos(yaw)*reach
     for(let i=0;i<spec.count;i++) {
@@ -151,7 +157,7 @@ export class Impacts {
     const scale=MathUtils.clamp(radius/20,.78,1.5)
     let state=(Math.imul(seed,2654435761)^Math.round(time*1000))>>>0
     const next=()=>((state=(Math.imul(state,1664525)+1013904223)>>>0)/4294967296)
-    const batch=style==='sparks'||style==='singe' ? this.hot : this.droplets
+    const batch=style==='sparks'||style==='singe'||styles[style].light ? this.hot : this.droplets
     batch.emit(style,point,radius,height,scale,time,next,ground)
     if(style==='rupture'||style==='shatter') this.parts.emit(style,point,scale,height,time,next,ground)
   }

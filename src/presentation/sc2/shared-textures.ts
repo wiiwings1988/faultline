@@ -102,6 +102,12 @@ function closeBitmapLike(bmp: unknown): void {
   }
 }
 
+// A model owns its preview image. Decoded HD images can outlive the scene
+// and are still needed by the lobby when returning from the campaign page.
+export function closeUnsharedBitmap(bmp: unknown): void {
+  if (bmp && typeof bmp === 'object' && !sharedBitmaps.has(bmp)) closeBitmapLike(bmp)
+}
+
 export function purgeHdTextureCache(): void {
   cacheGeneration++
   for (const bmp of hdBitmapCache.values()) {
@@ -377,6 +383,15 @@ export function upgradeHumanEnamelMaps(
 ): void {
   const loadModule = chunkLoader?.loadModule
   if (!maps || !loadModule || !chunkLoader) return
+  if (
+    humanEnamelResolved &&
+    Object.values(humanEnamelResolved).some(
+      bmp => bmp && typeof bmp === 'object' && 'width' in bmp && (bmp as {width: number}).width === 0,
+    )
+  ) {
+    humanEnamelResolved = null
+    humanEnamelJob = null
+  }
   if (deferHdPackLoads && !humanEnamelResolved && !humanEnamelJob) {
     deferredHumanEnamelArgs.push({maps, chunkLoader, onUpgraded})
     return
@@ -458,9 +473,7 @@ export function pumpHdTextureSwaps(
     tex.needsUpdate = true
     try { renderer.initTexture?.(tex) } catch {}
 
-    if (prevData && prevData !== (bitmap as unknown) && !sharedBitmaps.has(prevData as object) && typeof prevData.close === 'function') {
-      try { prevData.close() } catch {}
-    }
+    if (prevData !== bitmap) closeUnsharedBitmap(prevData)
     onDone?.()
     uploaded++
   }

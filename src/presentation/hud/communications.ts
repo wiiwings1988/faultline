@@ -82,7 +82,7 @@ export class Communications {
   private last = ''
   private signal = ''
   private lastRace: Sc2Race = 'terran'
-  private lastRacialTick = -1
+  private lastRacialTime = -1
   private ctx: CanvasRenderingContext2D
 
   private readoutEl: HTMLElement | null
@@ -102,20 +102,21 @@ export class Communications {
     if (race === 'zerg') {
       if (!this.zergAtlas) {
         this.zergAtlas = new Image()
-        this.zergAtlas.onload = () => { this.lastRacialTick = -1 }
+        this.zergAtlas.onload = () => { this.lastRacialTime = -1 }
         this.zergAtlas.src = zergAdvisorUrl
       }
       return this.zergAtlas
     }
     if (!this.protossAtlas) {
       this.protossAtlas = new Image()
-      this.protossAtlas.onload = () => { this.lastRacialTick = -1 }
+      this.protossAtlas.onload = () => { this.lastRacialTime = -1 }
       this.protossAtlas.src = protossAdvisorUrl
     }
     return this.protossAtlas
   }
 
   render(v: HudView, frameSeconds?: number): void {
+    const newSnapshot = v.frame.tick !== this.previousTick
     if (v.scenario === 'sc2' && this.radio) {
       // The HUD gets every display frame, including frames that share a
       // snapshot. Keep spoken replies at playback speed even in fast games.
@@ -129,28 +130,29 @@ export class Communications {
       }
       this.previousTick = tick
       this.renderSelection(v, this.radio)
+      if (newSnapshot && (tick === 0 || tick % 5 === 0)) this.prepareTraining(v, this.radio)
       return
     }
+    this.previousTick = -1
     if (this.ctx.canvas.hidden) {
-      this.previousTick = -1
       this.portraits?.render(undefined)
       this.ctx.canvas.hidden = false
       this.ctx.canvas.parentElement!.style.removeProperty('background-image')
-      this.index = this.lastRacialTick = -1
+      this.index = this.lastRacialTime = -1
     }
     const {frame, selection} = v
     const race = resolveHudRace(v)
     if (race !== this.lastRace) {
       this.lastRace = race
       this.index = -1
-      this.lastRacialTick = -1
+      this.lastRacialTime = -1
     }
     const label = ADVISOR_LABELS[race]
     if (this.readoutEl && this.readoutEl.textContent !== label) {
       this.readoutEl.textContent = label
     }
 
-    const tick = frame.tick
+    const tick = v.scenario === 'sc2' && frameSeconds !== undefined ? this.poseTime * HZ : frame.tick
     const ids = selection.map(e => e.id).join(',')
     const signal = selection.some(e => !e.team && (e.firebat?.mode === 'push' || e.stimmed || e.order === 'attack'))
       ? 'cast'
@@ -161,7 +163,7 @@ export class Communications {
       ? 'select'
       : signal !== this.signal && signal
         ? signal
-        : frame.fx.some(event => !event.team && event.type === 'ready')
+        : newSnapshot && frame.fx.some(event => !event.team && event.type === 'ready')
           ? 'ready'
           : undefined
 
@@ -171,6 +173,7 @@ export class Communications {
     } else if (clip && (clip !== 'ready' || tick - this.since >= HZ)) {
       this.clip = clip
       this.since = tick
+      this.lastRacialTime = -1
     }
     this.last = ids
     this.signal = signal
@@ -195,6 +198,25 @@ export class Communications {
     this.ctx.drawImage(this.terranAtlas, i % cols * S + 1, Math.floor(i / cols) * S + 1, S - 2, S - 2, 0, 0, S, S)
   }
 
+  private prepareTraining(v: HudView, radio: RadioOptions): void {
+    const frame = v.frame
+    const race = frame.playerRace ?? v.playerRace
+    if (!race) return
+    const host = this.ctx.canvas.parentElement!
+    const screen = this.portraits ??= new RadioPortraits(host, radio.loader, new RadioSignal(host))
+    screen.prepare(radioModel('', true, race), race)
+    const worker = race === 'terran' ? 'sc2_scv' : race === 'zerg' ? 'sc2_drone' : 'sc2_probe'
+    screen.prepare(radioModel(worker, false, race), race)
+    for (const entity of frame.entities) {
+      if (entity.team !== (frame.viewerTeam ?? 0) || (!entity.queue?.length && !entity.reactorJob)) continue
+      for (const kind of [entity.queue?.[0], entity.reactorJob]) {
+        if (!kind?.startsWith('sc2_')) continue
+        const faction = sc2RaceForKind(kind)
+        screen.prepare(radioModel(kind, false, faction), faction)
+      }
+    }
+  }
+
   private renderSelection(v: HudView, radio: RadioOptions): void {
     const canvas = this.ctx.canvas
     if (!canvas.hidden) {
@@ -213,7 +235,7 @@ export class Communications {
     }
     // Only a visible, selected member of the active type can drive the mouth.
     const owner = radio.speakingOwner()
-    const speaking = owner !== undefined && e.team === (v.frame.viewerTeam ?? 0) &&
+    const speaking = owner !== undefined && e.team === (v.frame.viewerTeam ?? 0) && !v.muted &&
       (e.id === owner || v.selection.some(u => u.id === owner && u.kind === e.kind && u.team === e.team))
     const host = canvas.parentElement!
     const screen = this.portraits ??= new RadioPortraits(host, radio.loader, new RadioSignal(host))
@@ -234,8 +256,8 @@ export class Communications {
       this.since = tick
       age = 0
     }
-    if (tick === this.lastRacialTick) return
-    this.lastRacialTick = tick
+    if (tick === this.lastRacialTime) return
+    this.lastRacialTime = tick
 
     const localT = this.clip === 'idle' ? age % RACIAL_DURATIONS.idle : age
     const schedule = RACIAL_KEYS[this.clip]

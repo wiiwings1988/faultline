@@ -2,6 +2,7 @@ import cursorAtlasUrl from '../../../../assets/ui/v19/cursors-hd-atlas.png'
 import {
   D,
   canMedicHeal,
+  canRepairKind,
   isGasExtractorKind,
   siteAllowed,
   type Entity,
@@ -18,12 +19,14 @@ import {
 } from '../../../units/sc2-terran.ts'
 
 export type ScrollDir = 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w' | 'nw'
+export type ShellCursorTheme = 'lobby' | Sc2Race
 
 export type CursorKey =
-  | 'arrow-lobby'
-  | 'arrow-terran'
-  | 'arrow-zerg'
-  | 'arrow-protoss'
+  | `arrow-${ShellCursorTheme}`
+  | `arrow-click-${ShellCursorTheme}`
+  | `hyperlink-${ShellCursorTheme}`
+  | `grip-open-${ShellCursorTheme}`
+  | `grip-closed-${ShellCursorTheme}`
   | 'context-lobby'
   | 'select-allied'
   | 'select-neutral'
@@ -33,16 +36,6 @@ export type CursorKey =
   | 'target-enemy'
   | 'target-invalid'
   | 'target-invalid-void'
-  | 'hyperlink-lobby'
-  | 'grip-open-lobby'
-  | 'grip-closed-lobby'
-  | 'hyperlink-terran'
-  | 'grip-open-terran'
-  | 'grip-closed-terran'
-  | 'hyperlink-zerg'
-  | 'grip-closed-zerg'
-  | 'hyperlink-protoss'
-  | 'grip-closed-protoss'
   | 'ibeam'
   | `scroll-${ScrollDir}-${Sc2Race}`
 
@@ -67,7 +60,7 @@ const SCROLL_DIRS: readonly {readonly dir: ScrollDir, readonly hx: number, reado
 
 const SLOTS: Record<CursorKey, CursorSlot> = (() => {
   const base: Partial<Record<CursorKey, CursorSlot>> = {
-    // Row 0: 4 Main Pointers + Context Pointer + 3 Hover Select Brackets
+    // Row 0: 4 Main Normal Pointers + Context Pointer + 3 Hover Select Brackets
     'arrow-lobby': {col: 0, row: 0, hx: 2, hy: 2, fallback: 'default'},
     'arrow-terran': {col: 1, row: 0, hx: 2, hy: 2, fallback: 'default'},
     'arrow-zerg': {col: 2, row: 0, hx: 2, hy: 2, fallback: 'default'},
@@ -87,21 +80,29 @@ const SLOTS: Record<CursorKey, CursorSlot> = (() => {
     'grip-open-lobby': {col: 6, row: 1, hx: 16, hy: 16, fallback: 'grab'},
     'grip-closed-lobby': {col: 7, row: 1, hx: 16, hy: 16, fallback: 'grabbing'},
 
-    // Row 2: Racial Hands & Grips + Tactical I-Beam
-    'hyperlink-terran': {col: 0, row: 2, hx: 14, hy: 2, fallback: 'pointer'},
-    'grip-open-terran': {col: 1, row: 2, hx: 16, hy: 16, fallback: 'grab'},
-    'grip-closed-terran': {col: 2, row: 2, hx: 16, hy: 16, fallback: 'grabbing'},
-    'hyperlink-zerg': {col: 3, row: 2, hx: 14, hy: 2, fallback: 'pointer'},
-    'grip-closed-zerg': {col: 4, row: 2, hx: 16, hy: 16, fallback: 'grabbing'},
-    'hyperlink-protoss': {col: 5, row: 2, hx: 14, hy: 2, fallback: 'pointer'},
-    'grip-closed-protoss': {col: 6, row: 2, hx: 16, hy: 16, fallback: 'grabbing'},
+    // Row 2: 4 Clicked Primary Pointers + 3 Racial Open Grips + Tactical I-Beam
+    'arrow-click-lobby': {col: 0, row: 2, hx: 2, hy: 2, fallback: 'default'},
+    'arrow-click-terran': {col: 1, row: 2, hx: 2, hy: 2, fallback: 'default'},
+    'arrow-click-zerg': {col: 2, row: 2, hx: 2, hy: 2, fallback: 'default'},
+    'arrow-click-protoss': {col: 3, row: 2, hx: 2, hy: 2, fallback: 'default'},
+    'grip-open-terran': {col: 4, row: 2, hx: 16, hy: 16, fallback: 'grab'},
+    'grip-open-zerg': {col: 5, row: 2, hx: 16, hy: 16, fallback: 'grab'},
+    'grip-open-protoss': {col: 6, row: 2, hx: 16, hy: 16, fallback: 'grab'},
     'ibeam': {col: 7, row: 2, hx: 16, hy: 16, fallback: 'text'},
+
+    // Row 3: Bespoke Racial Pointing & Clicked Clenched Hands
+    'hyperlink-terran': {col: 0, row: 3, hx: 14, hy: 2, fallback: 'pointer'},
+    'grip-closed-terran': {col: 1, row: 3, hx: 16, hy: 16, fallback: 'grabbing'},
+    'hyperlink-zerg': {col: 2, row: 3, hx: 14, hy: 2, fallback: 'pointer'},
+    'grip-closed-zerg': {col: 3, row: 3, hx: 16, hy: 16, fallback: 'grabbing'},
+    'hyperlink-protoss': {col: 4, row: 3, hx: 14, hy: 2, fallback: 'pointer'},
+    'grip-closed-protoss': {col: 5, row: 3, hx: 16, hy: 16, fallback: 'grabbing'},
   }
 
   const races: readonly {readonly race: Sc2Race, readonly row: number}[] = [
-    {race: 'terran', row: 3},
-    {race: 'zerg', row: 4},
-    {race: 'protoss', row: 5},
+    {race: 'terran', row: 4},
+    {race: 'zerg', row: 5},
+    {race: 'protoss', row: 6},
   ]
   for (const {race, row} of races) {
     SCROLL_DIRS.forEach((s, col) => {
@@ -111,10 +112,15 @@ const SLOTS: Record<CursorKey, CursorSlot> = (() => {
   return base as Record<CursorKey, CursorSlot>
 })()
 
+const CLICK_PULSE_MS = 115
 const cursorCssMap = new Map<CursorKey, string>()
 let installed = false
+let pressHooksInstalled = false
+let globalPointerDown = false
+let pressReleaseTimer = 0
 let cursorReadyPromise: Promise<void> | null = null
 let atlasRevision = 0
+let currentShellTheme: ShellCursorTheme = 'lobby'
 let currentThemeRace: Sc2Race = 'terran'
 let lastEdgeScrollSig = ''
 
@@ -138,34 +144,78 @@ function formatCursorCss(url1x: string, url2x: string, hx: number, hy: number, f
   return `url("${url1x}") ${hx} ${hy}, ${fallback}`
 }
 
-function publishRootVars(): void {
+function applyShellRootVars(theme: ShellCursorTheme): void {
   if (typeof document === 'undefined') return
   const rootStyle = document.documentElement.style
-  rootStyle.setProperty('--v19-cursor', getCursorCss('arrow-lobby'))
-  rootStyle.setProperty('--v19-cursor-hi', getCursorCss('hyperlink-lobby'))
+  rootStyle.setProperty('--v19-cursor', getCursorCss(`arrow-${theme}`))
+  rootStyle.setProperty('--v19-cursor-click', getCursorCss(`arrow-click-${theme}`))
+  rootStyle.setProperty('--v19-cursor-hi', getCursorCss(`hyperlink-${theme}`))
+  rootStyle.setProperty('--v19-cursor-hi-click', getCursorCss(`grip-closed-${theme}`))
   rootStyle.setProperty('--v19-cursor-context', getCursorCss('context-lobby'))
-  rootStyle.setProperty('--v19-cursor-grip-open', getCursorCss('grip-open-lobby'))
-  rootStyle.setProperty('--v19-cursor-grip-closed', getCursorCss('grip-closed-lobby'))
+  rootStyle.setProperty('--v19-cursor-grip-open', getCursorCss(`grip-open-${theme}`))
+  rootStyle.setProperty('--v19-cursor-grip-closed', getCursorCss(`grip-closed-${theme}`))
   rootStyle.setProperty('--v19-cursor-ibeam', getCursorCss('ibeam'))
-  applyRaceRootVars(currentThemeRace)
 }
 
 function applyRaceRootVars(race: Sc2Race): void {
   if (typeof document === 'undefined') return
   const rootStyle = document.documentElement.style
   rootStyle.setProperty('--sc-cursor-arrow', getCursorCss(`arrow-${race}`))
+  rootStyle.setProperty('--sc-cursor-arrow-click', getCursorCss(`arrow-click-${race}`))
   rootStyle.setProperty('--sc-cursor-hand', getCursorCss(`hyperlink-${race}`))
-  rootStyle.setProperty('--sc-cursor-grip-open', getCursorCss('grip-open-terran'))
+  rootStyle.setProperty('--sc-cursor-hand-click', getCursorCss(`grip-closed-${race}`))
+  rootStyle.setProperty('--sc-cursor-grip-open', getCursorCss(`grip-open-${race}`))
   rootStyle.setProperty('--sc-cursor-grip-closed', getCursorCss(`grip-closed-${race}`))
   rootStyle.setProperty('--sc-cursor-target-neutral', getCursorCss('target-neutral'))
   rootStyle.setProperty('--sc-cursor-target-enemy', getCursorCss('target-enemy'))
   rootStyle.setProperty('--sc-cursor-ibeam', getCursorCss('ibeam'))
 }
 
+function publishRootVars(): void {
+  applyShellRootVars(currentShellTheme)
+  applyRaceRootVars(currentThemeRace)
+}
+
+function installGlobalCursorPressHooks(): void {
+  if (pressHooksInstalled || typeof window === 'undefined' || typeof document === 'undefined') return
+  pressHooksInstalled = true
+  const html = document.documentElement
+  const clearPressed = () => {
+    globalPointerDown = false
+    if (pressReleaseTimer) {
+      window.clearTimeout(pressReleaseTimer)
+      pressReleaseTimer = 0
+    }
+    delete html.dataset.cursorPressed
+  }
+  window.addEventListener('pointerdown', e => {
+    if (e.button !== 0 && e.button !== 2) return
+    globalPointerDown = true
+    html.dataset.cursorPressed = '1'
+    if (pressReleaseTimer) window.clearTimeout(pressReleaseTimer)
+    pressReleaseTimer = window.setTimeout(() => {
+      pressReleaseTimer = 0
+      if (!globalPointerDown) delete html.dataset.cursorPressed
+    }, CLICK_PULSE_MS)
+  }, {capture: true, passive: true})
+  const onRelease = (e: PointerEvent) => {
+    if ((e.buttons & 5) !== 0) return
+    globalPointerDown = false
+    if (!pressReleaseTimer) delete html.dataset.cursorPressed
+  }
+  window.addEventListener('pointerup', onRelease, {capture: true, passive: true})
+  window.addEventListener('pointercancel', clearPressed, {capture: true, passive: true})
+  window.addEventListener('blur', clearPressed)
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) clearPressed()
+  })
+}
+
 /** Decode `assets/ui/v19/cursors-hd-atlas.png` once and publish Retina 1x/2x hardware cursors. */
 export function installHdCursors(): void {
   if (installed || typeof document === 'undefined') return
   installed = true
+  installGlobalCursorPressHooks()
   publishRootVars()
 
   const img = new Image()
@@ -219,7 +269,15 @@ export function getCursorCss(key: CursorKey): string {
   return cursorCssMap.get(key) ?? SLOTS[key].fallback
 }
 
+export function syncShellCursorTheme(theme: ShellCursorTheme): void {
+  installHdCursors()
+  if (theme === currentShellTheme && atlasRevision > 0) return
+  currentShellTheme = theme
+  applyShellRootVars(theme)
+}
+
 export function syncBattleCursorTheme(race: Sc2Race): void {
+  installHdCursors()
   if (race === currentThemeRace && atlasRevision > 0) return
   currentThemeRace = race
   applyRaceRootVars(race)
@@ -258,20 +316,21 @@ export function isTargetingMode(mode: string): boolean {
   return !!mode && !mode.startsWith('menu:')
 }
 
-export function resolveMinimapCursorKey(race: Sc2Race, mode: string, dragging: boolean): CursorKey {
+export function resolveMinimapCursorKey(race: Sc2Race, mode: string, dragging: boolean, pressed = false): CursorKey {
   if (dragging) return `grip-closed-${race}`
   if (isTargetingMode(mode)) {
     if (mode.startsWith('build:') || mode === 'heal') return 'target-invalid-void'
     if (mode === 'attack' || mode === 'advance' || mode === 'push') return 'target-enemy'
     return 'target-neutral'
   }
-  return `arrow-${race}`
+  return pressed ? `arrow-click-${race}` : `arrow-${race}`
 }
 
 export interface BattlefieldCursorState {
   readonly race: Sc2Race
   readonly panning: boolean
   readonly draggingBox: boolean
+  readonly pressed?: boolean
   readonly edgeDx: number
   readonly edgeDy: number
   readonly mode: string
@@ -319,7 +378,7 @@ function resolveAbilityCursor(
     if (FRIENDLY_ONLY_UNIT_ABILITIES.has(abilityId)) {
       if (!isAlly) return 'target-invalid-void'
       if (abilityId === 'repair_target') {
-        const mech = isSc2Kind(hit.kind) && SC2_TERRAN_STATS[hit.kind].attributes.includes('Mechanical')
+        const mech = chosen.some(worker => canRepairKind(worker.kind, hit.kind))
         return mech && (hit.build ?? 1) >= 1 && hit.maxHp && hit.hp < hit.maxHp ? 'target-allied' : 'target-invalid-void'
       }
       if (abilityId === 'spawn_larva') {
@@ -332,13 +391,11 @@ function resolveAbilityCursor(
     if (OFFENSIVE_UNIT_ABILITIES.has(abilityId)) {
       return isEnemy ? 'target-enemy' : 'target-invalid-void'
     }
-    // Dual friendly/enemy unit abilities (e.g. Viper Abduct)
     if (isAlly) return 'target-allied'
     if (isEnemy) return 'target-enemy'
     return 'target-invalid-void'
   }
 
-  // Point / AoE abilities
   if (abilityId === 'calldown_mule') {
     if (hit?.kind === 'ore' || hit?.kind === 'sc2_mineral') return 'target-allied'
   }
@@ -349,9 +406,9 @@ function resolveAbilityCursor(
   return 'target-neutral'
 }
 
-/** Full StarCraft II 6-priority battlefield mouse cursor state resolver. */
+/** Full StarCraft II racial battlefield mouse cursor state resolver (with normal & clicked states). */
 export function resolveBattlefieldCursorKey(state: BattlefieldCursorState): CursorKey {
-  const {race, panning, draggingBox, edgeDx, edgeDy, mode, ground, hit, chosen, frame} = state
+  const {race, panning, draggingBox, pressed, edgeDx, edgeDy, mode, ground, hit, chosen, frame} = state
   const selfTeam = frame.viewerTeam ?? 0
   const hitOwn = Boolean(hit && hit.team === selfTeam)
   const hitAlly = Boolean(hit && (hit.team === selfTeam || frame.allyTeams?.includes(hit.team)))
@@ -364,8 +421,8 @@ export function resolveBattlefieldCursorKey(state: BattlefieldCursorState): Curs
   const scrollDir = scrollDirFromDelta(edgeDx, edgeDy)
   if (scrollDir && !draggingBox) return `scroll-${scrollDir}-${race}`
 
-  // 3. Left-mouse marquee selection box dragging keeps steady racial arrow
-  if (draggingBox) return `arrow-${race}`
+  // 3. Left-mouse marquee selection box dragging engages racial clicked pointer
+  if (draggingBox) return `arrow-click-${race}`
 
   // 4. Active command / placement / ability targeting mode
   if (isTargetingMode(mode)) {
@@ -409,22 +466,23 @@ export function resolveBattlefieldCursorKey(state: BattlefieldCursorState): Curs
       return 'target-neutral'
     }
 
-    // move, patrol, rally, etc.
     if (hitEnemy) return 'target-enemy'
     if (hitAlly) return 'target-allied'
     return 'target-neutral'
   }
 
-  // 5. Idle hover over selectable battlefield entity (friendly / neutral mineral-geyser / enemy)
+  // 5. Active mouse click / press on battlefield (left select or right order)
+  if (pressed) return `arrow-click-${race}`
+
+  // 6. Idle hover over selectable battlefield entity (friendly / neutral mineral-geyser / enemy)
   if (hit && hit.hp > 0) {
     if (hitAlly) return 'select-allied'
     if (hitEnemy) return 'select-enemy'
     return 'select-neutral'
   }
 
-  // Auto-hint when worker hovers raw open geyser while selected? Keep standard select-neutral bracket
   void isSc2WorkerKind
 
-  // 6. Default racial tactical pointer
+  // 7. Default racial tactical pointer
   return `arrow-${race}`
 }

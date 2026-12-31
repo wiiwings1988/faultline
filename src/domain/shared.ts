@@ -191,19 +191,32 @@ export type Action = 'move' | 'attack' | 'advance' | 'harvest' | 'return_cargo' 
   'patrol' | 'research' | 'ability' | 'repair' | 'heal' | 'load'
 export type Command = {
   ids: number[], action: Action, x?: number, y?: number, target?: number,
-  kind?: Kind, append?: boolean, ability?: string, upgrade?: string
+  kind?: Kind, append?: boolean, ability?: string, upgrade?: string, autocast?: boolean
+}
+/** Public command destinations, not a navigation mesh or a formation slot. */
+export type OrderPathPoint = Pos & {
+  action: 'move' | 'attack' | 'advance' | 'patrol'
+  target?: number
+  returning?: true
+  breakBefore?: true
+  patrolStart?: Pos
 }
 // Detached snapshot. Build and progress are 0..1. Angle in radians from +x toward +y.
 export type Entity = Pos & {
   id: number, kind: Kind, team: number, hp: number, maxHp?: number, angle: number, hullAngle?: number, moving?: boolean,
   /** Terran units with the same kind may use different rules and models on opposing seats. */
   rosterMode?: RosterMode,
+  sc2Autocast?: import('../units/sc2-autocast.ts').Sc2AutocastOverrides,
+  interceptors?: number,
+  orderPath?: readonly OrderPathPoint[],
   cargo?: number, gasCargo?: number, reserve?: number, activeGas?: boolean, halted?: boolean, gathering?: boolean,
   firing?: boolean, order?: string, target?: number, build?: number,
   queue?: Kind[], progress?: number, reactorJob?: Kind, reactorProgress?: number, rally?: Pos, firebat?: FirebatState, started?: boolean,
   energy?: number, maxEnergy?: number, shields?: number, maxShields?: number, powered?: boolean, armor?: number, flying?: boolean,
-  healingTarget?: number, medicTarget?: number,
-  cloaked?: boolean, detected?: boolean, burrowed?: boolean, stimmed?: boolean,
+  healingTarget?: number, medicTarget?: number, lockTargetId?: number,
+  cloaked?: boolean, detected?: boolean, burrowed?: boolean, stimmed?: boolean, afterburning?: true, armorDebuffed?: true,
+  injecting?: true, extraSupply?: true, barrierActive?: true,
+  abilityCharge?: 'yamato_cannon' | 'tactical_jump',
   combatReady?: boolean, aimAir?: boolean, shielded?: boolean, mirrorArmor?: boolean, wireframeKey?: string,
   moveRate?: number, attackRate?: number, marauderWalkRate?: number,
   /** 04A rack fraction, including closed (0). Guide IDs are visibility-filtered. */
@@ -220,7 +233,8 @@ export type Entity = Pos & {
   cliffJumpTicks?: number,
   cliffProgress?: number,
   cliffHeights?: readonly [number, number] | readonly [number, number, number],
-  workers?: number, workersMax?: number,
+  workers?: number, workersMax?: number, activeWorkers?: number, sight?: number,
+  work?: {action: 'harvest' | 'build' | 'repair', target?: number, resource?: 'mineral' | 'gas', inside?: boolean},
   tumorSpent?: boolean, generatingCreep?: boolean, uprooted?: boolean,
   guardianShield?: boolean, chronoBoosted?: boolean, prismatic?: boolean, fungalSlowed?: boolean,
   invulnerable?: boolean, unselectable?: boolean, hero?: boolean, customName?: string, scale?: number, scriptAnim?: string
@@ -234,12 +248,50 @@ export function inTerranHealingLayer(target: Pick<Entity, 'kind' | 'flying'>): b
 }
 
 /** Shared snapshot/command eligibility. A full-health ally may still be approached. */
-export function canMedicHeal(healer: MedicParticipant, target: MedicParticipant): boolean {
+export function canMedicHeal(healer: MedicParticipant, target: MedicParticipant, allied = false): boolean {
   if ((healer.kind !== 'medic' && healer.kind !== 'sc2_camp_medic') || healer.hp <= 0 || healer.id === target.id ||
-      healer.team !== target.team || target.hp <= 0 || !inTerranHealingLayer(target) || D[target.kind].building) return false
+      (!allied && healer.team !== target.team) || target.hp <= 0 || !inTerranHealingLayer(target) || D[target.kind].building) return false
   if (!isSc2Kind(target.kind)) return target.kind === 'marine' || target.kind === 'firebat' || target.kind === 'medic'
   const attrs = SC2_TERRAN_STATS[target.kind].attributes
   return attrs.includes('Biological') && !attrs.includes('Mechanical')
+}
+
+export function wallRadius(kind: Kind): number {
+  return D[kind].r
+}
+
+export function canRepairKind(worker: Kind, target: Kind): boolean {
+  if (worker !== 'sc2_scv' && worker !== 'sc2_mule') return false
+  return isSc2Kind(target) && target !== 'sc2_geyser' && target !== 'sc2_mineral' &&
+    SC2_TERRAN_STATS[target].attributes.includes('Mechanical')
+}
+
+export function matchesAbilityProfile(
+  caster: Pick<Entity, 'id' | 'kind' | 'team'>,
+  target: Pick<Entity, 'id' | 'kind' | 'team' | 'hp' | 'invulnerable' | 'flying' | 'maxEnergy'>,
+  id: string,
+  ally: boolean,
+): boolean {
+  if (target.hp <= 0 || target.team === NEUTRAL_TEAM) return false
+  const building = D[target.kind].building
+  const organic = !isSc2Kind(target.kind)
+    ? (target.kind === 'marine' || target.kind === 'firebat' || target.kind === 'medic')
+    : SC2_TERRAN_STATS[target.kind].attributes.includes('Biological')
+  switch (id) {
+    case 'transfusion': return ally && (organic || isSc2ZergKind(target.kind))
+    case 'snipe': return !ally && !target.invulnerable && !building && organic
+    case 'feedback': return !ally && !target.invulnerable && !building && (target.maxEnergy ?? 0) > 0
+    case 'lock_on':
+    case 'anti_armor_missile':
+    case 'yamato_cannon': return !ally && !target.invulnerable
+    case 'abduct': return !target.invulnerable && !building && target.id !== caster.id
+    case 'spawn_larva': return caster.team === target.team &&
+      (target.kind === 'sc2_hatchery' || target.kind === 'sc2_lair' || target.kind === 'sc2_hive')
+    case 'extra_supplies': return caster.team === target.team &&
+      (target.kind === 'sc2_supply_depot' || target.kind === 'sc2_supply_depot_lowered')
+    case 'chrono_boost': return caster.team === target.team && building
+    default: return true
+  }
 }
 
 export type DamageKind = 'impact' | 'fire' | 'explosive'
@@ -273,10 +325,14 @@ export function defaultDeathTypeForCause(cause: DamageKind): DeathType {
 // frozen visual cue, never the attacker's identity or launch coordinates.
 export type PodCue = (PodLaunch & {podAdjacency?: true}) | {podAdjacency: true}
 export type FX = Pos & {
-  type: 'shot' | 'hit' | 'mirror' | 'blast' | 'mine' | 'ready' | 'hurt' | 'ambush', tx?: number, ty?: number, team: number
+  id?: number, tick?: number
+  type: 'shot' | 'hit' | 'mirror' | 'blast' | 'mine' | 'ready' | 'hurt' | 'ambush' | 'delivery', tx?: number, ty?: number, team: number
   /** Ambush is addressed exclusively to the victim's team. No attacker identity or exact origin. */
   bearing?: number, level?: 1 | 2 | 3, search?: Pos & {r: number}
-  shooterId?: number, healTargetId?: number, readyUnitId?: number, style?: string, radius?: number, weaponEffect?: string
+  shooterId?: number, sourceKind?: Kind, fromId?: number, targetId?: number,
+  travelSeconds?: number, weaponSlot?: 1 | 2, trackedMissile?: true,
+  scAbility?: string, scPhase?: 'depart' | 'arrive' | 'impact',
+  healTargetId?: number, readyUnitId?: number, style?: string, radius?: number, weaponEffect?: string
   // Hit and loss snapshots identify only the victim. A blast reports a
   // confirmed loss independently of the damage that caused it.
   subject?: Pick<Entity,'id'|'kind'|'angle'|'rosterMode'|'shielded'|'build'|'flying'|'mirrorArmor'|'anvil'|'podOpen'|'ghostKit'|'ghost'>

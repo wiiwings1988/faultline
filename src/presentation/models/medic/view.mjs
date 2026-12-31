@@ -24,6 +24,7 @@ import {attachBattleWeatherCoat} from '../weather-coat.mjs'
 import {setTslMeta, suitReliefFactor} from '../tsl-node-material.mjs'
 import {MedicFall} from './fall.mjs'
 import {RescueBeam} from './beam.mjs'
+import {poseSampleDue} from '../field-pose.mjs'
 
 const metres = 14
 const {clamp, smoothstep} = T.MathUtils
@@ -214,7 +215,7 @@ export class MedicView {
     }
     this.mixer.update(0); this.rig.updateMatrixWorld(true)
   }
-  update(e, time) {
+  update(e, time, _wind, _hasShield, inView = true) {
     const delta = Math.max(0, time - (this.last ?? time))
     this.last = time
     this.walking += clamp((e.moving ? 1 : 0) - this.walking, -delta * 9, delta * 9)
@@ -226,8 +227,8 @@ export class MedicView {
     this.casting += clamp((active ? 1 : 0) - this.casting, -delta * 8, delta * 8)
     this.armour.material = active ? this.activePaint : this.idlePaint
     if (!active && this.beam) this.beam.mesh.visible = false
-    const cadence = e.moving || active || this.walking > 0.01 ? 0.016 : 0.032
-    if (stateChanged || time < this.#lastPoseSample || time - this.#lastPoseSample >= cadence) {
+    const offscreen = e.moving || active || this.walking > 0.01 ? 0.016 : 0.032
+    if (stateChanged || poseSampleDue(time, this.#lastPoseSample, inView, offscreen)) {
       this.#lastPoseSample = time
       this.blend(time + e.id * 0.31, this.gait, smoothstep(this.walking, 0, 1),
         smoothstep(this.casting, 0, 1), time - (this.castStart ?? time))

@@ -6,9 +6,16 @@ import type {Control, HudView} from '../../application/contracts.ts'
 import {icon} from './icons.ts'
 import {glyph} from './glyphs.ts'
 import {secondsToFull} from '../firebat-heat.ts'
+import scAutocast from '../../../assets/hud/autocast/sc2.webp'
+
+function escapeHtmlAttr(s: string): string {
+  return s.replace(/[&<>"']/g, ch =>
+    ch === '&' ? '&amp;' : ch === '<' ? '&lt;' : ch === '>' ? '&gt;' : ch === '"' ? '&quot;' : '&#39;')
+}
 
 export function key(id: string, name: string, tip: string, content: string, style = '', disabled = false): string {
-  return '<button data-action="' + id + '" aria-label="' + name + '" data-tip="' + tip + '" class="' + style + '"' +
+  return '<button data-action="' + escapeHtmlAttr(id) + '" aria-label="' + escapeHtmlAttr(name) +
+    '" data-tip="' + escapeHtmlAttr(tip) + '" class="' + style + '"' +
     (disabled ? ' disabled' : '') + '>' + content + '</button>'
 }
 
@@ -105,10 +112,13 @@ function priceLabel(a: Control, isSc2: boolean): string {
   }
   if (a.id.startsWith('research:')) {
     const up = SC2_UPGRADES[a.id.slice(9)]
-    if (up) return `<small>${up.cost}/${up.gas}</small>`
+    if (up) return up.gas > 0 ? `<small>${up.cost}/${up.gas}</small>` : `<small>${up.cost}</small>`
   }
   if (a.id === 'ability:morph_orbital') return '<small>150</small>'
   if (a.id === 'ability:morph_planetary') return '<small>150/150</small>'
+  if (a.id === 'ability:morph_lair') return '<small>150/100</small>'
+  if (a.id === 'ability:morph_hive') return '<small>200/150</small>'
+  if (a.id === 'ability:morph_greater_spire') return '<small>100/150</small>'
   if (a.id === 'ability:build_tech_lab') return '<small>50/25</small>'
   if (a.id === 'ability:build_reactor') return '<small>50/50</small>'
   return ''
@@ -128,12 +138,18 @@ export function tile(
   const cdBadge = cdSec ? `<em class="cd-tag">${cdSec}s</em>` : extraBadge
   const price = priceLabel(a, frame.gas !== undefined)
   const picKey = a.kind ?? a.iconKey ?? a.id
-  const picture = a.id === 'heal' ? glyph('heal') : icon(picKey, skinMode, frame.rosterMode) || glyph(a.kind ?? a.id)
+  const picture = a.id === 'heal'
+    ? (a.autocastFamily === 'starcraft' ? icon('medivac_heal', skinMode, frame.rosterMode) : glyph('heal'))
+    : icon(picKey, skinMode, frame.rosterMode) || glyph(a.kind ?? a.id)
+  const status = a.autocast === undefined ? '' : a.autocast ? '，自动施法已开启' : '，自动施法已关闭'
+  const autoArt = a.autocast && a.autocastFamily === 'starcraft'
+    ? '<img class="autocast-art starcraft" alt="" aria-hidden="true" src="' + scAutocast + '">'
+    : ''
   return key(
     a.id,
-    a.label,
+    a.label + status,
     title,
-    '<i>' + picture + '<kbd>' + a.key.replace('Shift+', '⇧') + '</kbd>' + price + cdBadge + '</i><span>' + a.label + '</span>',
+    '<i>' + picture + autoArt + '<kbd>' + a.key.replace('Shift+', '⇧') + '</kbd>' + price + cdBadge + '</i><span>' + escapeHtmlAttr(a.label) + '</span>',
     'tile' + (lock ? ' locked' : '') + (active ? ' active' : ''),
   )
 }
@@ -206,7 +222,7 @@ export class CommandDeck {
     const vent = !!bats.length && bats.every(e => e.firebat?.mode === 'vent')
     const next = [
       race, isSc2, preset, activeSubgroup, subgroupCount, mode, vent, status, skinMode, frame.rosterMode,
-      ...actions.map(a => [a.id, a.key, a.label, a.slot, a.badge, a.cooldownSeconds, reason(a, frame, selection)]),
+      ...actions.map(a => [a.id, a.key, a.label, a.slot, a.badge, a.cooldownSeconds, a.autocast, reason(a, frame, selection)]),
     ].join()
     if (next === this.signature) return this.showTime(bats)
     this.signature = next

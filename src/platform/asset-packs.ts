@@ -554,6 +554,16 @@ export function resolveSilentBackgroundQueue(input: SilentPrefetchInput): readon
     if (ordered.has(file)) continue
     if (file.startsWith(wrongVoicePrefix) || file.startsWith(wrongAdvisorPrefix)) continue
     if (isOptionalMapOrLabPack(file)) continue
+    if (
+      file === 'presentation/sc2/packs/worker-effects.js' ||
+      file === 'presentation/sc2/packs/ability-art.js' ||
+      file.startsWith('presentation/sc2/packs/order-clicks-') ||
+      file.startsWith('presentation/sc2/packs/waypoint-') ||
+      file.startsWith('presentation/sc2/packs/rally-') ||
+      file.startsWith('presentation/sc2/packs/cast-')
+    ) {
+      continue
+    }
     if (file.startsWith('presentation/sc2/packs/shared-tex-')) {
       ordered.add(file)
     } else {

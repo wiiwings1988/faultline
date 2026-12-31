@@ -19,6 +19,7 @@ import {
 } from 'three/tsl'
 import {attachBattleWeatherCoat} from '../weather-coat.mjs'
 import {setTslMeta, suitReliefFactor} from '../tsl-node-material.mjs'
+import {closeUnsharedBitmap} from '../../sc2/shared-textures.ts'
 
 // Rigid shell batches share a single draw and texture set. The one transparent
 // draw uses the same joint indices, even when the cab separates on death.
@@ -166,7 +167,7 @@ export class ScvAsset {
     for (const m of [...this.shells, this.glass]) m.dispose()
     for (const t of new Set(Object.values(this.maps))) {
       t?.dispose()
-      t?.image?.close?.()
+      closeUnsharedBitmap(t?.source?.data ?? t?.image)
     }
   }
 }

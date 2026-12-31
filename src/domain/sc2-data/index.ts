@@ -1,6 +1,6 @@
 // PLACEHOLDER_SC2: Unified runtime coordinator for SC2 XML data-driven units (physics, weapons, effects, buffs, upgrades).
 import type { Actor } from '../actor.ts'
-import { MAX_TEAM_SLOTS, REAPER_VAULT_SPEED_SCALE, isCombatTeam, type Pos } from '../shared.ts'
+import { MAX_TEAM_SLOTS, REAPER_VAULT_SPEED_SCALE, isCombatTeam, type Kind, type Pos } from '../shared.ts'
 import { SC2_TERRAN_STATS, isSc2Kind } from '../../units/sc2-terran.ts'
 import {
   SC2_GAMEDATA, sc2DataUnitForKind,
@@ -70,6 +70,12 @@ export class Sc2DataRuntime {
     if (isSc2Kind(actor.kind) && SC2_TERRAN_STATS[actor.kind].permanentCloak) {
       actor.cloaked = true
     }
+  }
+
+  /** Morph actor kind and rebind compiled CUnit / CWeapon / CTurret state. */
+  morph(actor: Actor, next: Kind): void {
+    actor.morphKind(next)
+    this.rebindMorphedActor(actor)
   }
 
   /** Rebind actor's compiled CUnit / CWeapon / CTurret state after a morph (Siege, Viking, Hellbat, Liberator, Orbital, Planetary, Depot). */
@@ -184,10 +190,8 @@ export class Sc2DataRuntime {
       if (ord?.action === 'ability' && ord.ability === 'root_crawler') return false
       if ((ord?.action === 'move' || ord?.action === 'advance' || ord?.action === 'patrol') && ord.x !== undefined && ord.y !== undefined) {
         if (this.physics.stepMoveTo(e, {x: ord.x, y: ord.y})) {
-          if (ord.action === 'patrol' && ord.originX !== undefined && ord.originY !== undefined) {
-            const ox = ord.originX, oy = ord.originY
-            ord.originX = ord.x; ord.originY = ord.y
-            ord.x = ox; ord.y = oy
+          if (ord.action === 'patrol') {
+            e.reachPatrolPoint(false)
           } else {
             e.finish()
           }

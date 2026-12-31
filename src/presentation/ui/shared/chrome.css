@@ -159,6 +159,9 @@
   user-select:none;
   cursor:var(--v19-cursor,default);
 }
+html[data-cursor-pressed="1"] #game-shell {
+  cursor:var(--v19-cursor-click,default);
+}
 #game-shell[hidden], #game-shell [hidden] {display:none!important}
 #game-shell *, #game-shell *::before, #game-shell *::after {box-sizing:border-box}
 #game-shell .v19-stamps-defs {
@@ -207,10 +210,17 @@
 }
 #game-shell button:active:not(:disabled) {
   transform:translateY(1.5px);
+  cursor:var(--v19-cursor-hi-click,grabbing);
+}
+html[data-cursor-pressed="1"] #game-shell button:hover:not(:disabled) {
+  cursor:var(--v19-cursor-hi-click,grabbing);
 }
 #game-shell button:disabled {
   cursor:var(--v19-cursor,not-allowed);
   color:#79776a;
+}
+html[data-cursor-pressed="1"] #game-shell button:disabled {
+  cursor:var(--v19-cursor-click,not-allowed);
 }
 #game-shell input[type="text"],
 #game-shell input[type="search"] {
@@ -800,6 +810,9 @@
   outline:none;
   transition:border-color .12s,color .12s;
 }
+#game-shell select.sg-select:active {
+  cursor:var(--v19-cursor-hi-click,grabbing);
+}
 #game-shell select.sg-select:hover,
 #game-shell select.sg-select:focus-visible {
   border-color:#e4b25c;
@@ -1203,6 +1216,9 @@ button.gfx-guard-btn {
   letter-spacing:1px;
   cursor:var(--sc-cursor-hand,var(--v19-cursor-hi,pointer));
   transition:background-color .12s,border-color .12s,color .12s;
+}
+button.gfx-guard-btn:active {
+  cursor:var(--sc-cursor-hand-click,var(--v19-cursor-hi-click,grabbing));
 }
 button.gfx-guard-btn:hover {
   color:#fff6db;

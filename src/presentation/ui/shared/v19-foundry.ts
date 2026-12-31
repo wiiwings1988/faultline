@@ -1,17 +1,29 @@
+import type {ShellCursorTheme} from './cursors.ts'
+
 let installed = false
 let foundryReadyPromise: Promise<void> | null = null
 let cursorsReadyPromise: Promise<void> | null = null
+let desiredShellTheme: ShellCursorTheme = 'lobby'
 
 function ensureCursorsInstalled(): Promise<void> {
   if (!cursorsReadyPromise) {
     cursorsReadyPromise = import('./cursors.ts')
       .then(mod => {
         mod.installHdCursors()
+        mod.syncShellCursorTheme(desiredShellTheme)
         return mod.whenHdCursorsReady()
       })
       .catch(() => {})
   }
   return cursorsReadyPromise
+}
+
+export function syncV19CursorTheme(theme: ShellCursorTheme): void {
+  desiredShellTheme = theme
+  if (!cursorsReadyPromise) return
+  void import('./cursors.ts')
+    .then(mod => mod.syncShellCursorTheme(desiredShellTheme))
+    .catch(() => {})
 }
 
 function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {

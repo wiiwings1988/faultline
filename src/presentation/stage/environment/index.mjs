@@ -14,7 +14,7 @@ import {PuddleState,setFilmDrift,filmUniforms} from './wet-film.mjs'
 import {WindField} from './weather/wind-field.mjs'
 import {Weather} from './weather/index.mjs'
 import {Vegetation} from './vegetation/index.mjs'
-import {Creep} from './creep/index.mjs'
+import {loadCreepImages} from './creep/sc2-material.mjs'
 import {LiveCreep} from './creep/live-creep.mjs'
 import {CoastalTerrain} from './coastal/index.mjs'
 import {StormTerrain} from './storm/index.mjs'
@@ -39,7 +39,7 @@ export {aftermathItems} from './aftermath-items.mjs'
 export {stormSurfaceSampling} from './storm/ground.mjs'
 export {createWetSurfaceSamplingTsl} from './wet-surface-tsl.mjs'
 export {STAGE_LIGHT_UNIFORMS} from './tsl-material.mjs'
-export {EnvironmentState,WindField,LiveCreep,WeatherBlend}
+export {EnvironmentState,WindField,LiveCreep,WeatherBlend,loadCreepImages}
 
 const EMPTY_POSES=[]
 
@@ -63,7 +63,6 @@ export class Environment {
   localWeather=null
   weather=null
   vegetation=null
-  creep=null
   storm=null
   qualityProfile=null
   #userVegetationOverride=false
@@ -115,8 +114,6 @@ export class Environment {
       this.terrain=new Terrain(this.root,{width:W,height:H,rocks})
       this.vegetation=new Vegetation(this.root,this.wind,{width:W,height:H,rocks})
       this.liveCreep.coverFoliage(this.vegetation.material,{rootAttr:'anchor',kindAttr:'vegetationKind'})
-      this.creep=new Creep(this.root,this.terrain)
-      void this.creep.load().catch(()=>{})
       this.#syncBanners()
     }
     this.#ensureLocalWeather()
@@ -150,7 +147,7 @@ export class Environment {
     }
     if(this.terrain)jobs.push(this.terrain.ready)
     if(this.coastal)jobs.push(this.coastal.ready)
-    if(this.creep)jobs.push(this.creep.load())
+    jobs.push(this.liveCreep.load().then(()=>{this.liveRevision++}))
     await Promise.all(jobs)
   }
   async prepareTerrainLab(loader){
@@ -285,7 +282,6 @@ export class Environment {
     }
     if(this.weather)this.weather.root.visible=formal&&settings.weatherVisible
     if(this.vegetation)this.vegetation.root.visible=formal&&training&&plants
-    if(this.creep)this.creep.root.visible=formal&&training&&settings.creep&&!this.liveCreep.hasData
     this.liveCreep.root.visible=this.liveCreep.hasData&&this.liveCreepVisible
   }
   configure(patch,applyingStyle=false,immediate=false){
@@ -318,9 +314,7 @@ export class Environment {
       const blend=this.weatherBlend.update(this.time,settings,this.matchConditions)
       this.wind.configure({windStrength:blend.windStrength,windDirection:blend.windDirection})
     }
-    if(this.lastFrame&&this.isSc2Match){
-      this.liveCreep.accept(this.lastFrame,settings.creep)
-    }
+    if(this.lastFrame)this.#syncCreep(this.lastFrame,settings)
     this.indirect.invalidateLocal()
     this.select();return settings
   }
@@ -336,12 +330,16 @@ export class Environment {
       }
     }
   }
+  #syncCreep(frame,settings){
+    const preview=settings.creep&&(this.isSc2Match||(this.map==='training'&&settings.scene==='terrain'))
+    this.liveCreep.accept(frame,preview)
+  }
   accept(frame,time){
     if(frame.tick===0)this.reset()
     this.lastFrame=frame
     this.isSc2Match=frame.rosterMode!==undefined
     this.#syncBanners(frame)
-    this.liveCreep.accept(frame,this.state.snapshot().creep)
+    this.#syncCreep(frame,this.state.snapshot())
     this.select()
     if(this.state.snapshot().scene==='terrain'){
       this.weather?.accept(frame,time)
@@ -401,7 +399,6 @@ export class Environment {
       if(uniforms&&(water>0||blend.surfaceWet>.001))setFilmDrift(uniforms,blendedSettings,this.wind.sample(time).travel)
       if(this.map==='training'){
         this.vegetation?.update(time,blendedSettings)
-        if(this.creep&&!this.liveCreep.hasData)this.creep.update(time,surfaceSettings,poses)
       }
     }
   }
@@ -439,11 +436,10 @@ export class Environment {
     const permanent=this.themes?.active?.snowBed?.45:0
     return Math.max(fresh,permanent)
   }
-  get creepActive(){return (this.liveCreep.root.visible&&this.liveCreep.hasData)||(this.root.visible&&Boolean(this.creep?.root.visible))}
+  get creepActive(){return this.liveCreep.root.visible&&this.liveCreep.hasData&&this.liveCreep.material.visible}
   snowTop(x,z,radius){
     const height=this.snowActive?(this.surface?.snow?.state.selectionHeight?.(x,z,radius)??0):0
-    const liveClear=this.liveCreep.ringClearance(x,z,radius)
-    return height+Math.max(liveClear,this.map==='training'&&this.creep&&!this.liveCreep.hasData?this.creep.ringClearance(x,z,radius):0)
+    return height+this.liveCreep.ringClearance(x,z,radius)
   }
   surfaceHeightAt(x,z){
     if(this.root.visible&&this.themes?.active?.relief?.heightAt)return this.themes.active.relief.heightAt(x,z)
@@ -556,11 +552,8 @@ export class Environment {
         }
       }
       if(this.liveCreep?.buildPrewarmMesh){
-        // Bake & upload deterministic vascular rosette atlases behind the loading screen so first
-        // Zerg creep reveal never triggers a ~350 ms synchronous CPU bake + 132 KB shader compile.
-        this.liveCreep.ensureRosette?.()
-        if(this.liveCreep.rosetteTexture)uploadTexture(this.liveCreep.rosetteTexture)
-        if(this.liveCreep.rosetteFlowTexture)uploadTexture(this.liveCreep.rosetteFlowTexture)
+        await this.liveCreep.load()
+        for(const map of this.liveCreep.maps)uploadTexture(map)
         creepPrewarmMesh=this.liveCreep.buildPrewarmMesh()
         await compile(creepPrewarmMesh)
       }
@@ -577,7 +570,7 @@ export class Environment {
       this.root.visible=prevRootVis
     }
   }
-  reset(){this.weatherBlend.reset();this.matchConditions=undefined;this.matchSnow=undefined;this.snowpack.reset();this.puddles.reset();this.wind.reset();this.weather?.reset();this.terrain?.reset();this.coastal?.reset();this.storm?.reset();this.creep?.reset();this.liveCreep.reset();this.liveCreepVisible=true;this.lastFrame=null;this.time=0}
+  reset(){this.weatherBlend.reset();this.matchConditions=undefined;this.matchSnow=undefined;this.snowpack.reset();this.puddles.reset();this.wind.reset();this.weather?.reset();this.terrain?.reset();this.coastal?.reset();this.storm?.reset();this.liveCreep.reset();this.liveCreepVisible=true;this.lastFrame=null;this.time=0}
   frameSettings(){
     const s=this.state.snapshot()
     const blend=this.weatherBlend.update(this.time,s,this.matchConditions)
@@ -605,10 +598,10 @@ export class Environment {
       standingWater:this.puddles.level,industrialMarks:this.storm?.ground?.marks?.count,
       indirect:this.indirect.stats(),aftermath:this.aftermath?.items.length??0,
       weather:this.weather?.stats(),vegetation:hasRelief(this.map)?this.storm?.stats():this.vegetation?.stats(),
-      creep:this.creep?.diagnostics()??{active:false,lazy:true},liveCreep:this.liveCreep.hasServerData,liveCreepVisible:this.liveCreepVisible,sc2CreepCapable:this.isSc2Match,
+      creep:{enabled:this.creepActive,preview:!this.liveCreep.hasServerData&&this.creepActive,loaded:this.liveCreep.material.visible},liveCreep:this.liveCreep.hasServerData,liveCreepVisible:this.liveCreepVisible,sc2CreepCapable:this.isSc2Match,
       coastal:this.map==='coastal'?this.coastal?.stats():undefined,
       visibility:{terrain:this.root.visible&&Boolean(this.surface?.root.visible),weather:this.root.visible&&Boolean(this.weather?.root.visible),
-        vegetation:this.root.visible&&Boolean(vegetation?.visible)&&(this.map!=='lab'||Boolean(this.lab?.settings.labDecor)),creep:this.root.visible&&Boolean(this.creep?.root.visible)}
+        vegetation:this.root.visible&&Boolean(vegetation?.visible)&&(this.map!=='lab'||Boolean(this.lab?.settings.labDecor)),creep:this.root.visible&&this.creepActive}
     }}
   }
   dispose(){
@@ -617,6 +610,6 @@ export class Environment {
     this.aftermath?.dispose()
     this.themes?.dispose()
     this.lab?.dispose()
-    this.storm?.dispose();this.terrain?.dispose();this.coastal?.dispose();this.localWeather?.dispose();this.vegetation?.dispose();this.creep?.dispose();this.liveCreep.dispose();this.sharedCoastalMaps?.dispose();this.root.removeFromParent()
+    this.storm?.dispose();this.terrain?.dispose();this.coastal?.dispose();this.localWeather?.dispose();this.vegetation?.dispose();this.liveCreep.dispose();this.sharedCoastalMaps?.dispose();this.root.removeFromParent()
   }
 }

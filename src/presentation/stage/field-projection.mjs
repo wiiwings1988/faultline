@@ -40,7 +40,10 @@ export class FieldProjection {
         if(shadow&&!n.castShadow&&n.children.length===0&&!n.isLight&&!n.isLOD&&!n.isBundleGroup)continue
         project.call(this,n,camera,self.orders[i],list,clip)
       }
-      if(shadow||!scene.overrideMaterial)self.batches?.compact(list,shadow?1:0)
+      if(shadow||!scene.overrideMaterial){
+        self.batches?.compact(list,shadow?1:0)
+        self.extraBatches?.compact(list,shadow?1:0)
+      }
       if(!shadow&&self.batches&&!scene.overrideMaterial&&list.transparent?.length&&
           !renderer.getRenderObjectFunction?.())projectBeamFaces(list.transparent)
     }
@@ -67,8 +70,20 @@ export class FieldProjection {
     this.roots.length=this.orders.length=0
     return this
   }
-  begin(){this.drawing=true;if(this.batches)this.batches.frame++}
-  end(){this.mask=null;this.drawing=false;this.roots.length=this.orders.length=0}
+  // Optional actor-owned packets consume the same already culled lists.
+  // There is still just one projection hook, restored by dispose().
+  begin(extraBatches=null){
+    this.drawing=true
+    if(this.batches){
+      this.batches.frame++
+      this.extraBatches=extraBatches
+      this.extraBatches?.begin()
+    }
+  }
+  end(){
+    this.extraBatches=null
+    this.mask=null;this.drawing=false;this.roots.length=this.orders.length=0
+  }
   dispose(){
     this.end()
     this.releaseShadows?.()

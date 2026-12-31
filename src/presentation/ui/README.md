@@ -11,7 +11,8 @@ src/presentation/ui/
 ├── registry.ts                     # 页面注册表（main-menu / campaign / versus / battle）
 ├── ui-manager.ts                   # UIManager 核心（按需加载页面 JS + 独立 CSS、挂载/卸载互斥、全局导航与弹窗）
 ├── shared/                         # 跨页面复用 V19 重工铸铁模具与公共原语
-│   ├── v19-foundry.ts              # 按需载入 `terran-plate.ts` 实时冲压铸铁框、按键与警示斜纹，并在首屏揭示后异步挂载高清战术光标
+│   ├── cursors.ts                  # 三族与大厅专属 1x/2x 高清硬件光标（普通指针/按下点击指针、可点击种族手爪/按下握拳、八向滚屏箭头，由 `tools/ui/build_hd_cursors.py` 烘焙至 `assets/ui/v19/cursors-hd-atlas.png`）
+│   ├── v19-foundry.ts              # 按需载入 `terran-plate.ts` 实时冲压铸铁框、按键与警示斜纹，并在首屏揭示后异步挂载与同步种族高清战术光标
 │   ├── v19-menu-art.ts             # 主菜单首屏轻量专属立绘子集（Logo + 4 张模式卡，约 135 KB WebP），与大厅/战役/加载巨幅底板解耦
 │   ├── v19-art.ts                  # 原创 V19 机库远景、战役立绘、加载底图与阵营/胜利铸铁浮雕徽章（`assets/ui/v19/`）
 │   ├── chrome.css                  # V19 铸铁九宫格机壳、Die-3 冲压机械键、八角磷光绿 CRT 屏与顶部液压导轨样式
@@ -72,13 +73,15 @@ src/presentation/ui/
 
 **多人联机。** 从顶栏「联机」或对战页「联机大厅」进入房间。自己的席位设置和个人快捷选择同步，房主另外可以设置电脑。其他真人各自决定自己的种族和编制。见[联机说明](../../../docs/Multiplayer-Guide.md)。
 
-[三族指挥空间](../stage/command-room/index.mjs)沿用机库与战场交接的渲染器，按实际展示区域计算投影。展示角色使用 SC2 剧情版火蝠 `sm_firebat`、剧情版刺蛇 `smx1_hydralisk` 和剧情版狂热者 `smx2_zealot`，背景使用[室内绘景](../../../assets/ui/versus/05/)。人族舱门在待机和出战预演时均保持关闭，大厅不再加载舱外景和运输机。临时模型与动作沿用 `PLACEHOLDER_SC2` 标记。大厅展示与实际参战编制、战役头像和双单位机库独立。
+[三族指挥空间](../stage/command-room/index.mjs)沿用机库与战场交接的渲染器，按实际展示区域计算投影。展示角色使用 SC2 剧情版吉姆·雷诺 `sm_raynormarine`、刀锋女王凯瑞甘 `smx1_kerrigan` 和大主教阿塔尼斯 `smx2_artanis`，背景见[大厅绘景](../../../assets/ui/versus/05/)。人族整备舱向外敞开，能看到远处的炮击、拦截火线和烟柱。临时模型与动作沿用 `PLACEHOLDER_SC2` 标记。大厅展示与实际参战编制、战役头像和双单位机库独立。
 
-人族采用制作人选定的火蝠 PBR 样片。模型保留原有骨骼，混合 `Stand` 与 `Stand_01`，保留拖动旋转。见[模型、顶点遮蔽与导出](../../../tools/art/lobby-firebat/README.md)、[机舱反射与装甲细纹](../../../tools/art/lobby-optics/README.md)及[火蝠材质](../stage/command-room/firebat.mjs)。人族机舱保留工作灯与钢板反射。独立样片的并排对照、选人和镜头工具不进入游戏。
+2026-12-29 人族出战页采用制作人确认的[雷诺军械库坐姿](../../../tools/art/lobby-raynor/README.md)。按制作人截图设置默认侧向取景，雷诺稍转头看向玩家，右腿屈膝收回，小腿接近竖直，右脚平踩矮箱，步枪横在膝前。[香烟与烟雾](../stage/command-room/raynor-smoke.mjs)跟随嘴角和呼吸，吸气时烟头变亮。烟头冒出一缕缓慢升起的细烟。2026-12-30 增加舱外交火与动力甲六处间歇漏电，雷诺的吸烟节奏不变。选族和 H 纯画面中，拖动可绕雷诺环视整座基地，远近箱组、甲板和舱外炮火都随观察角度变化。保留[旧大厅火蝠](../../../tools/art/lobby-firebat/README.md)和战场火蝠。主线构建通过，未做实机及性能验收。
 
-2026-12-22 三族直接显示待机姿势。换族仅保留 180 毫秒画面淡化和短提示音，移除出生动作、重播按钮和快捷键。点选当前种族可以复位拖动。三族共用景深并按空间位置压暗远景、地台和两侧装置，地图和席位保持原亮度。
+2026-12-22 三族直接显示待机姿势。换族仅保留 180 毫秒画面淡化和短提示音，移除出生动作、重播按钮和快捷键。点选当前种族可以复位拖动。人族使用机库景深并按空间位置压暗远景、地台和两侧装置，地图和席位保持原亮度。
 
-[刺蛇](../stage/command-room/hydralisk.mjs)的躯干使用原模型第四组贴图坐标，附肢和眼睛沿用第一组。见[坐标与遮蔽图导出](../../../tools/art/lobby-hydralisk/README.md)。母巢使用专属环境反射、起伏的湿膜与血管，骨刺和软组织分开调节粗糙度。[狂热者](../stage/command-room/zealot.mjs)使用 `Stand Work Superior` 站姿。高清加载器按 GLB 图片元数据补查第二组坐标对应的发光图，预览纹理期间关闭装甲发光，保留武器能量。
+2026-12-29 制作人指定虫族出战展示改用[凯瑞甘](../stage/command-room/kerrigan.mjs)，以高清全图和表情手部特写对齐。05 重做[面部与唇齿](../stage/command-room/kerrigan-face.mjs)，左右拖动时相机绕整个场景移动，松手回正。近处的[前伸骨刺和黏液](../stage/command-room/kerrigan-talons.mjs)跟随骨翼，后方[虫群](../stage/command-room/kerrigan-swarm.mjs)使用战场跳虫、刺蛇和飞龙模型与待机动作。仅远方云天和火光使用天空绘景。按 H 查看完整构图。重建、历史稿和 Chrome 画面对照见[大厅凯瑞甘](../../../tools/art/lobby-kerrigan/README.md)。双单位机库仍显示刺蛇与蟑螂。下方 12 月 22 日采样对应换角前版本。
+
+2026-12-29 制作人选定[阿塔尼斯看样 01](../../../tools/art/lobby-artanis/README.md)作为星灵出战画面依据。[实时角色](../stage/command-room/artanis.mjs)保持低机位和单膝撑地姿势，胸肩呼吸、发辫和左臂刃随骨骼运动。[艾尔战场](../stage/command-room/aiur.mjs)保留分层流云、放电、尘雾与余烬，另接入[三层实体景物](../stage/command-room/aiur-ruins.mjs)，包括断裂雕像、发光水晶、倒塌石柱、残旗、航母残骸和凤凰战机编队。拖动时围绕阿塔尼斯旋转查看整片战场，松手回正。按 H 查看完整构图。原狂热者仍保留在双单位机库和战场。
 
 大厅使用[预制的三族控件](../../../tools/art/lobby-skins/README.md)和[预制地板贴图](../../../tools/art/lobby-deck/README.md)，保留等比边框与固定底纹。进入后按实际灯光、投影与材质设置[分帧准备程序和大贴图](../stage/command-room/prewarm.mjs)。五秒内连续换族复用一张转场画面，尺寸变化或离开页面时释放。对战页仍预取对局资源包，重型战场装配和 HUD 制作留给主菜单和正式开局加载。
 

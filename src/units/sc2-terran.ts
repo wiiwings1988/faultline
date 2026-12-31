@@ -4,44 +4,18 @@
 // Temporal conversion: Faster real seconds * 20 Hz fixed simulation ticks.
 import type { MarauderKit } from './missile-pods.ts'
 import { GHOST, type GhostPhase } from './ghost.ts'
+import { sc2HasAmbushBurrow } from './sc2-autocast.ts'
+import type { Sc2Attribute, Sc2SplashRing, Sc2TargetLayer, Sc2WeaponSpec } from './weapon-spec.ts'
 import {
   SC2_FASTER, SC2_GAMEDATA, SC2_GRID_SCALE,
   type Sc2EffectData, type Sc2UnitData,
 } from './sc2-gamedata.generated.ts'
 import { SC2_CAMPAIGN_KINDS, SC2_CAMPAIGN_STATS } from './sc2-campaign-units.ts'
 
+export type { Sc2Attribute, Sc2SplashRing, Sc2TargetLayer, Sc2WeaponSpec }
 export const SC2_SCALE = SC2_GRID_SCALE
 
 export type Sc2Race = 'terran' | 'zerg' | 'protoss'
-
-export type Sc2Attribute =
-  | 'Light' | 'Armored' | 'Biological' | 'Mechanical' | 'Psionic' | 'Massive' | 'Structure' | 'Heroic' | 'Summoned'
-
-export type Sc2TargetLayer = 'ground' | 'air' | 'both'
-
-export interface Sc2SplashRing {
-  readonly radius: number // world units
-  readonly fraction: number
-}
-
-export interface Sc2WeaponSpec {
-  readonly id: string
-  readonly name: string
-  readonly damage: number
-  readonly attacks: number
-  readonly range: number // world units (edge-to-edge or center-to-edge)
-  readonly minRange?: number
-  readonly cd: number // Faster real seconds
-  readonly target: Sc2TargetLayer
-  readonly bonus?: Partial<Record<Sc2Attribute, number>>
-  readonly upgradeGroup: 'infantry' | 'vehicle' | 'ship' | 'none'
-  readonly upgradePerLevel?: number
-  readonly splash?: readonly Sc2SplashRing[]
-  readonly lineSplashWidth?: number
-  readonly coneSplashAngle?: number
-  readonly fireWhileMoving?: boolean
-  readonly slows?: boolean
-}
 
 export interface Sc2UnitSpec {
   readonly id: Sc2TerranKind
@@ -950,6 +924,7 @@ export const SC2_UPGRADES: Record<string, Sc2UpgradeSpec> = {
   grooved_spines: {id: 'grooved_spines', name: '沟槽脊刺（刺蛇射程）', icon: 'grooved_spines', key: 'Q', cost: 100, gas: 100, time: 50},
   muscular_augments: {id: 'muscular_augments', name: '肌肉强化（刺蛇移速）', icon: 'muscular_augments', key: 'W', cost: 100, gas: 100, time: 64},
   pneumatized_carapace: {id: 'pneumatized_carapace', name: '气动甲壳（王虫移速）', icon: 'pneumatized_carapace', key: 'T', cost: 100, gas: 100, time: 43},
+  Burrow: {id: 'Burrow', name: '遁地（异虫地面潜地）', icon: 'burrow_down', key: 'B', cost: 100, gas: 100, time: Math.round(100 / SC2_FASTER)},
   chitinous_plating: {id: 'chitinous_plating', name: '几丁质甲壳（雷兽护甲+2）', icon: 'chitinous_plating', key: 'Q', cost: 150, gas: 150, time: 79},
   zerg_melee_1: {id: 'zerg_melee_1', name: '异虫近战攻击 Lv.1', icon: 'zerg_melee_1', key: 'Q', cost: 100, gas: 100, time: 114},
   zerg_melee_2: {id: 'zerg_melee_2', name: '异虫近战攻击 Lv.2', icon: 'zerg_melee_2', key: 'Q', cost: 150, gas: 150, time: 136, prereqBuilding: 'sc2_lair', prereqUpgrade: 'zerg_melee_1'},
@@ -1012,7 +987,7 @@ export interface Sc2AbilitySpec {
 export const SC2_ABILITIES: Record<string, Sc2AbilitySpec> = {
   // Terran
   stimpack: {id: 'stimpack', name: '注射兴奋剂', icon: 'stimpack', key: 'T', targeting: 'instant', reqUpgrade: 'stimpack'},
-  kd8_charge: {id: 'kd8_charge', name: 'KD8 爆破炸药', icon: 'attack', key: 'E', targeting: 'point', cd: 14, range: G(5), radius: 52},
+  kd8_charge: {id: 'kd8_charge', name: 'KD8 爆破炸药', icon: 'attack', key: 'E', targeting: 'point', cd: 14, range: G(5), radius: 56},
   snipe: {id: 'snipe', name: '精准狙击（170生物伤害）', icon: 'snipe', key: 'R', targeting: 'unit', energy: 50, range: G(10)},
   ghost_deploy: {id: 'ghost_deploy', name: '部署狙击阵位', icon: 'ghost_deploy', key: 'V', targeting: 'point', range: GHOST.range},
   ghost_pack: {id: 'ghost_pack', name: '收起狙击阵位', icon: 'ghost_pack', key: 'V', targeting: 'instant'},
@@ -1022,9 +997,17 @@ export const SC2_ABILITIES: Record<string, Sc2AbilitySpec> = {
   morph_hellion: {id: 'morph_hellion', name: '变形为恶火', icon: 'hellion', key: 'E', targeting: 'instant'},
   burrow_mine: {id: 'burrow_mine', name: '潜地激活诡雷', icon: 'activate_mine', key: 'E', targeting: 'instant'},
   unburrow_mine: {id: 'unburrow_mine', name: '钻出解除诡雷', icon: 'deactivate_mine', key: 'E', targeting: 'instant'},
+  sentinel_missile: {id: 'sentinel_missile', name: '哨兵导弹', icon: 'sentinel_missile', key: 'T', targeting: 'unit', cd: 29, range: G(5)},
+  medivac_heal: {id: 'medivac_heal', name: '治疗', icon: 'medivac_heal', key: 'E', targeting: 'unit', range: G(4.5)},
   siege_mode: {id: 'siege_mode', name: '攻城模式', icon: 'siege_mode', key: 'E', targeting: 'instant'},
   tank_mode: {id: 'tank_mode', name: '坦克模式', icon: 'tank_mode', key: 'E', targeting: 'instant'},
   lock_on: {id: 'lock_on', name: '目标锁定', icon: 'lock_on', key: 'E', targeting: 'unit', cd: 6, range: G(7)},
+  sap_structure: {id: 'sap_structure', name: '攻击建筑', icon: 'sap_structure', key: 'G', targeting: 'unit', range: G(5)},
+  burrow_down: {id: 'burrow_down', name: '潜地', icon: 'burrow_down', key: 'R', targeting: 'instant', reqUpgrade: 'Burrow'},
+  burrow_up: {id: 'burrow_up', name: '钻出地面', icon: 'burrow_up', key: 'R', targeting: 'instant'},
+  charge_target: {id: 'charge_target', name: '冲锋', icon: 'charge', key: 'C', targeting: 'unit', cd: 7, range: G(4.5), reqUpgrade: 'charge'},
+  immortal_barrier: {id: 'immortal_barrier', name: '屏障', icon: 'immortal_barrier', key: 'B', targeting: 'instant', cd: 32},
+  build_interceptors: {id: 'build_interceptors', name: '生产拦截机', icon: 'interceptor', key: 'I', targeting: 'instant'},
   assault_mode: {id: 'assault_mode', name: '降落突击模式', icon: 'assault_mode', key: 'E', targeting: 'instant'},
   fighter_mode: {id: 'fighter_mode', name: '起飞空战模式', icon: 'fighter_mode', key: 'E', targeting: 'instant'},
   afterburners: {id: 'afterburners', name: '点燃推进器', icon: 'medivac', key: 'T', targeting: 'instant', cd: 14},
@@ -1378,6 +1361,7 @@ export function sc2ResearchList(
     }
   } else if (buildingKind === 'sc2_hatchery' || buildingKind === 'sc2_lair' || buildingKind === 'sc2_hive') {
     pushIfNew(out, 'pneumatized_carapace')
+    pushIfNew(out, 'Burrow')
   } else if (buildingKind === 'sc2_spawning_pool') {
     pushIfNew(out, 'metabolic_boost')
     pushIfNew(out, 'adrenal_glands')
@@ -1439,9 +1423,12 @@ export function sc2UnitAbilities(
   opts?: {tumorSpent?: boolean; generatingCreep?: boolean; uprooted?: boolean; hasLair?: boolean;
     rosterMode?: 'custom' | 'sc2'; ghost?: {phase: GhostPhase}},
 ): readonly Sc2AbilitySpec[] {
+  if (burrowed && sc2HasAmbushBurrow(kind)) return [SC2_ABILITIES.burrow_up]
+  const burrow = sc2HasAmbushBurrow(kind) && completedUpgrades.has('Burrow') ? [SC2_ABILITIES.burrow_down] : []
   switch (kind) {
     // Terran
     case 'sc2_scv':
+    case 'sc2_mule':
       return [SC2_ABILITIES.repair_target]
     case 'sc2_marine':
     case 'sc2_firebat':
@@ -1463,7 +1450,7 @@ export function sc2UnitAbilities(
     case 'sc2_hellbat':
       return [SC2_ABILITIES.morph_hellion]
     case 'sc2_widow_mine':
-      return [burrowed ? SC2_ABILITIES.unburrow_mine : SC2_ABILITIES.burrow_mine]
+      return burrowed ? [SC2_ABILITIES.unburrow_mine, SC2_ABILITIES.sentinel_missile] : [SC2_ABILITIES.burrow_mine]
     case 'sc2_siege_tank':
       return [SC2_ABILITIES.siege_mode]
     case 'sc2_siege_tank_sieged':
@@ -1475,7 +1462,9 @@ export function sc2UnitAbilities(
     case 'sc2_viking_assault':
       return [SC2_ABILITIES.fighter_mode]
     case 'sc2_medivac':
-      return cargoCount > 0 ? [SC2_ABILITIES.afterburners, SC2_ABILITIES.unload_all] : [SC2_ABILITIES.afterburners]
+      return cargoCount > 0
+        ? [SC2_ABILITIES.medivac_heal, SC2_ABILITIES.afterburners, SC2_ABILITIES.unload_all]
+        : [SC2_ABILITIES.medivac_heal, SC2_ABILITIES.afterburners]
     case 'sc2_liberator':
       return [SC2_ABILITIES.liberator_ag_mode]
     case 'sc2_liberator_ag':
@@ -1510,13 +1499,15 @@ export function sc2UnitAbilities(
 
     // Zerg
     case 'sc2_zergling':
-      return [SC2_ABILITIES.morph_baneling]
+      return [SC2_ABILITIES.morph_baneling, ...burrow]
+    case 'sc2_baneling':
+      return [SC2_ABILITIES.sap_structure, ...burrow]
     case 'sc2_roach':
-      return [SC2_ABILITIES.morph_ravager]
+      return [SC2_ABILITIES.morph_ravager, ...burrow]
     case 'sc2_ravager':
-      return [SC2_ABILITIES.corrosive_bile]
+      return [SC2_ABILITIES.corrosive_bile, ...burrow]
     case 'sc2_hydralisk':
-      return [SC2_ABILITIES.morph_lurker]
+      return [SC2_ABILITIES.morph_lurker, ...burrow]
     case 'sc2_lurker':
       return [SC2_ABILITIES.burrow_lurker]
     case 'sc2_lurker_burrowed':
@@ -1535,7 +1526,7 @@ export function sc2UnitAbilities(
     case 'sc2_corruptor':
       return [SC2_ABILITIES.morph_brood_lord]
     case 'sc2_queen':
-      return [SC2_ABILITIES.spawn_larva, SC2_ABILITIES.transfusion, SC2_ABILITIES.build_creep_tumor]
+      return [SC2_ABILITIES.spawn_larva, SC2_ABILITIES.transfusion, SC2_ABILITIES.build_creep_tumor, ...burrow]
     case 'sc2_creep_tumor':
       return opts?.tumorSpent ? [] : [SC2_ABILITIES.spread_creep_tumor]
     case 'sc2_spine_crawler':
@@ -1589,7 +1580,7 @@ export function sc2UnitAbilities(
       return [SC2_ABILITIES.prismatic_alignment]
 
     default:
-      return []
+      return burrow
   }
 }
 

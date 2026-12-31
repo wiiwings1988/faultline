@@ -1,4 +1,5 @@
 import { detAtan2 } from '../units/det-math.ts'
+import { sc2AutocastEnabled } from '../units/sc2-autocast.ts'
 import type { Actor } from './actor.ts'
 import { distance } from './path.ts'
 import { HZ, MEDIC, canMedicHeal, type Pos } from './shared.ts'
@@ -63,7 +64,7 @@ export function stepMedic(e: Actor, world: MedicWorld, movement: MedicMovement):
       e.finish()
       return
     }
-  } else if (e.energy >= 1) {
+  } else if (e.energy >= 1 && sc2AutocastEnabled(e, 'heal')) {
     patient = nearbyPatient(e, world)
   }
 
@@ -86,12 +87,7 @@ export function stepMedic(e: Actor, world: MedicWorld, movement: MedicMovement):
     movement.moveToOrder(e, speed)
   } else if (order?.action === 'patrol' && order.x !== undefined && order.y !== undefined) {
     if (movement.go(e, {x: order.x, y: order.y}, 14, speed)) {
-      const x = order.x, y = order.y
-      order.x = order.originX ?? e.x
-      order.y = order.originY ?? e.y
-      order.originX = x
-      order.originY = y
-      e.route.reset()
+      e.reachPatrolPoint()
     }
   }
 }

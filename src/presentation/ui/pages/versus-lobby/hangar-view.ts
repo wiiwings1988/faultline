@@ -17,6 +17,8 @@ export class HangarView {
   private finish!: () => void
   readonly ready = new Promise<void>(resolve=>{this.finish=resolve})
   private toastTimer = 0
+  private requestedRace?: string
+  private loadTimer = 0
   private room = {x:0,y:0,width:.42,height:1}
 
   constructor(private readonly root:HTMLElement, private readonly signal:AbortSignal) {
@@ -57,12 +59,14 @@ export class HangarView {
     signal.addEventListener('abort',()=>{
       observer.disconnect()
       window.clearTimeout(this.toastTimer)
+      window.clearTimeout(this.loadTimer)
       this.finish()
     },{once:true})
   }
 
   private loaded=(error?:unknown)=>{
     if(this.signal.aborted)return
+    window.clearTimeout(this.loadTimer)
     this.failed=!!error
     if(error){
       console.error('三族整备场景载入失败',error)
@@ -77,7 +81,7 @@ export class HangarView {
     this.turn=this.yaw=0
     this.root.classList.toggle('vs-fullview',this.expanded)
     this.root.classList.toggle('vs-classic-mode',kind==='classic')
-    this.root.querySelectorAll<HTMLElement>('.shell-header,.vs-unit-dock,.vs-instruments').forEach(el=>{
+    this.root.querySelectorAll<HTMLElement>('.shell-header,.vs-unit-dock,.vs-race-switch,.vs-instruments').forEach(el=>{
       el.inert=this.expanded
     })
     this.tip.hidden=!this.expanded
@@ -114,6 +118,13 @@ export class HangarView {
     this.yaw=this.turn
     const {playerRace,skinMode,scenario}=ctx.state
     const legacy=this.kind==='classic'||this.failed
+    if(this.requestedRace!==playerRace){
+      window.clearTimeout(this.loadTimer)
+      if(this.requestedRace&&!legacy){
+        this.loadTimer=window.setTimeout(()=>{this.loading.hidden=false},200)
+      }
+      this.requestedRace=playerRace
+    }
     if(!ctx.services.drawLobbyHangar){this.loaded(new Error('缺少机库渲染接口'));return}
     ctx.services.drawLobbyHangar({
       playerRace,skinMode,scenario,now,yaw:this.yaw,pointerX:this.x,pointerY:this.y,

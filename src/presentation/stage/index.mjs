@@ -3,6 +3,7 @@ import {HZ,hasRelief,mapLayout,stormRegion,terrainLab,labSiteAt} from '../../dom
 import {SC2_SCALE} from '../../units/sc2-terran.ts'
 import {RENDER_ORDER} from '../render-order.mjs'
 import {interpolatePunch} from '../models/marauder/anvil-pose.mjs'
+import {progressPose} from './pose-progress.mjs'
 import {ActorLayer} from './actors.mjs'
 import {hasBlastWave} from '../effects/responses.mjs'
 import {Vitals,buildingEllipse} from './vitals.mjs'
@@ -100,7 +101,7 @@ export class Stage {
       this.crispVfx,
     )
     this.snowTop=(x,z,r)=>this.environment?this.environment.snowTop(x,z,r):(this.fallbackCreep?.ringClearance?.(x,z,r)??0)
-    this.guides=new Guides(this.scene,this.actors.sc2)
+    this.guides=new Guides(this.scene,this.actors.sc2,chunkLoader,this.actors.rings)
     this.effects=new Effects(
       this.scene,
       this.groundHeightAt,
@@ -140,6 +141,20 @@ export class Stage {
   }
   get creepActive(){
     return Boolean(this.environment?.creepActive||(this.fallbackCreep?.root.visible&&this.fallbackCreep?.hasData))
+  }
+  #ensureFallbackCreep(map){
+    if(this.fallbackCreep)return this.fallbackCreep
+    const creep=this.fallbackCreep=new LiveCreep(this.scene)
+    creep.setMap(map)
+    void creep.load().then(()=>{
+      if(this.fallbackCreep===creep)this.previousDraw=null
+    }).catch(error=>{
+      if(this.fallbackCreep!==creep)return
+      this.environmentError=String(error)
+      this.previousDraw=null
+      console.error('白盒菌毯加载失败',error)
+    })
+    return creep
   }
   #vegetationRequested=false
   ensureEnvironment(){
@@ -232,6 +247,11 @@ export class Stage {
   }
   async settleBattlefieldBeforeReveal(view,ping,onProgress){
     this.actors.sc2?.setDeferPrewarm?.(true)
+    this.guides.cast.prepare(view.frame,view.playerRace)
+    const scRace=view.scenario==='sc2' ? view.frame.playerRace ?? view.playerRace ?? 'terran' : undefined
+    this.guides.scRally.prepare(scRace)
+    this.guides.orders.prepare(scRace)
+    this.guides.clicks.prepare(scRace)
     const software=this.isSoftwareRenderer()
     onProgress?.('正在解析开局建筑与参战驻军模型…',0.08)
     if(!software){
@@ -283,6 +303,7 @@ export class Stage {
       const settleEnv=this.environmentFrameSettings()
       while(this.ibl.prewarmNextWeather(this.renderer,settleEnv)){}
       await this.actors.prewarmVolume?.(this.renderer,this.camera.camera,this.composite.target)
+      await this.actors.prewarmWorkers?.(this.renderer,this.camera.camera,this.composite.target)
       if(this.environment?.prewarmPipelines){
         await this.environment.prewarmPipelines(this.#environmentPreparation())
       }
@@ -290,6 +311,10 @@ export class Stage {
     this.tacticalFields.prewarm(this.renderer,this.camera.camera,this.scene,this.composite.target)
     this.crispVfx.prewarm(this.renderer,this.camera.camera,this.scene,this.composite.target)
     this.actors.impacts.prewarm(this.renderer,this.camera.camera,this.scene,this.composite.target)
+    await this.guides.cast.prewarm(this.renderer,this.camera.camera,this.scene,this.composite.target)
+    if(scRace)await this.guides.scRally.prewarm(this.renderer,this.camera.camera,this.scene,this.composite.target,scRace)
+    if(scRace)await this.guides.orders.prewarm(this.renderer,this.camera.camera,this.scene,this.composite.target,scRace)
+    if(scRace)await this.guides.clicks.prewarm(this.renderer,this.camera.camera,this.scene,this.composite.target,scRace)
     if(!software){
       await this.guides.prewarm(this.renderer,this.camera.camera,this.scene,this.composite.target,view?.frame?.playerRace??'terran')
       await this.actors.sc2?.prewarmHologramPipelines?.(this.renderer,this.camera.camera,this.scene,this.composite.target)
@@ -418,9 +443,7 @@ export class Stage {
     }
     if(!this.environment&&this.lastAcceptedFrame&&this.fallbackIsSc2Match){
       if(fallbackSettings.creep||(this.lastAcceptedFrame.creep?.runs?.length>0)){
-        this.fallbackCreep??=new LiveCreep(this.scene)
-        this.fallbackCreep.setMap(this.map??'training')
-        this.fallbackCreep.accept(this.lastAcceptedFrame,fallbackSettings.creep)
+        this.#ensureFallbackCreep(this.map??'training').accept(this.lastAcceptedFrame,fallbackSettings.creep)
       }
       if(this.fallbackCreep){
         this.fallbackCreep.root.visible=this.fallbackCreep.hasData&&this.fallbackLiveCreepVisible
@@ -628,6 +651,12 @@ export class Stage {
       this.controls?.refresh()
     }
     if(frame.tick===0) {
+      this.guides.cast.prepare(frame)
+      this.guides.scRally.prepare(frame.playerRace)
+      this.guides.orders.reset()
+      this.guides.clicks.reset()
+      this.guides.orders.prepare(frame.playerRace)
+      this.guides.clicks.prepare(frame.playerRace)
       graphicsQuality.resetWatchdog()
       this.pendingPreview=null
       this.controls?.reaper?.close()
@@ -650,6 +679,7 @@ export class Stage {
     this.actors.sync(frame.entities,frame.upgrades,time,frame)
     this.actorLights.sync(this.actors.actors,frame)
     for(const f of frame.fx) {
+      if(f.type==='delivery')continue
       // A passenger or a unit entering vision can absorb on its first visible tick.
       if(f.type==='mirror') {
         if(f.subject)this.actors.absorb(f.subject.id,time,f.style)
@@ -718,9 +748,7 @@ export class Stage {
     }else{
       const wantCreep=Boolean(frame.creep?.runs?.length>0||(this.fallbackEnvState.snapshot().creep&&this.fallbackIsSc2Match))
       if(wantCreep||this.fallbackCreep){
-        this.fallbackCreep??=new LiveCreep(this.scene)
-        this.fallbackCreep.setMap(map)
-        this.fallbackCreep.accept(frame,this.fallbackEnvState.snapshot().creep)
+        this.#ensureFallbackCreep(map).accept(frame,this.fallbackEnvState.snapshot().creep)
         this.fallbackCreep.root.visible=this.fallbackCreep.hasData&&this.fallbackLiveCreepVisible
       }
     }
@@ -816,7 +844,7 @@ export class Stage {
       }
     }
     const preview=this.controls?.opened&&this.reaperDesk?.advance(view,nowSec)
-    const activeFeedback=preview||Boolean(ping)||this.guides.hasActivePings()||this.actors.hasActiveSelectionPulses(nowSec)||(hoverId!==undefined)
+    const activeFeedback=preview||Boolean(ping)||view.abilityPreview||view.showOrderQueue||this.guides.hasActivePings()||this.actors.hasActiveSelectionPulses(nowSec)||(hoverId!==undefined)
     const mapRevealed=Boolean(view.frame.cheats?.mapRevealed)
     this.controls?.render(view.modal==='end',view)
     if(this.controls?.opened)this.terrainCatalog?.tick(now)
@@ -843,8 +871,10 @@ export class Stage {
     const poses=this.#posesScratch
     poses.length=this.current.length
     for(let i=0;i<this.current.length;i++){
-      const e=this.current[i]
-      const prev=this.previous.get(e.id)
+      const current=this.current[i]
+      const prev=this.previous.get(current.id)
+      const e=current.build<1 || current.morphProgress!=null || current.research || current.firebat?.mode==='vent'
+        ? progressPose(prev,current,t) : current
       if(e.ghost && prev?.ghost?.phase===e.ghost.phase && t<1){
         const from=prev.ghost, to=e.ghost, yaw=to.aim-from.aim
         // Preserve the impact frame and any cancelled aim. Between snapshots
@@ -935,7 +965,7 @@ export class Stage {
     const onPad=base&&!this.whitebox.root.visible&&mapLayout(view.frame.map).starts.some(
       p=>Math.abs(p.x-base.x)<.5&&Math.abs(p.y-base.y)<.5)
     this.guides.showBaseGuide(onPad?base:null,this.groundHeightAt,needSurfaceLift?this.snowTop:undefined)
-    this.guides.draw(view,ping,this.surfaceHeightAt,time,nowSec,poses)
+    this.guides.draw(view,ping,this.surfaceHeightAt,time,nowSec,poses,hoverId)
     this.effects.draw(time)
     this.crispVfx.draw(time)
     this.tacticalFields.update(view.frame,time,poses,this.battleLights)

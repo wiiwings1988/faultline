@@ -1,4 +1,5 @@
 import { hashMix, hashStr, quantizeNetNumber } from '../units/det-math.ts'
+import { CARRIER_HANGAR, sc2HasAmbushBurrow } from '../units/sc2-autocast.ts'
 import {
   W, H, HZ, D, MEDIC, DEATH_VISION_TICKS, homes, bays, ores, ALL_DEATH_TYPES, gmAllowsUpgrade, isCombatTeam, isDeployableUnitKind, military, parseGmTechCommand, parseStarCraftCheat, terrainLab,
   type AiDebugAction, type AiProfile, type Command, type DamageKind, type DeathType, type GmTechCommand, type Pos, type Kind, type Frame, type Scenario, type MapId, type MatchSeatSpec, type RosterMode, type Sc2Race,
@@ -202,6 +203,30 @@ export class Sim {
       h = hashMix(h, Math.round(a.build * 1000))
       h = hashMix(h, Math.round(a.angle * 1000))
       h = hashMix(h, a.focus ?? -1)
+      if (a.sc2Autocast) {
+        for (const [key, enabled] of Object.entries(a.sc2Autocast).sort(([k1], [k2]) => k1.localeCompare(k2))) {
+          if (enabled !== undefined) {
+            h = hashStr(h, key)
+            h = hashMix(h, enabled ? 1 : 0)
+          }
+        }
+      }
+      if (a.kind === 'sc2_carrier') {
+        h = hashMix(h, a.interceptorStock ?? CARRIER_HANGAR.initial)
+        h = hashMix(h, a.interceptorBuildTicks)
+        h = hashMix(h, a.interceptorIds.length)
+      }
+      if (sc2HasAmbushBurrow(a.kind) || a.kind === 'sc2_widow_mine') {
+        h = hashMix(h, a.burrowed ? 1 : 0)
+      }
+      if (a.kind === 'sc2_cyclone') {
+        h = hashMix(h, a.lockTargetId ?? -1)
+        h = hashMix(h, a.lockTicks)
+      }
+      if (a.kind === 'sc2_immortal') {
+        h = hashMix(h, a.barrierTicks)
+        h = hashMix(h, Math.round(a.barrierHp * 16))
+      }
     }
     return h >>> 0
   }

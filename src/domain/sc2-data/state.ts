@@ -43,6 +43,7 @@ export interface Sc2WorldHost<TActor = unknown> {
     radius?: number,
     weaponEffect?: string,
     pod?: PodCue,
+    ability?: Pick<FX, 'scAbility' | 'scPhase'>,
   ): void
 }
 

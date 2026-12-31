@@ -1,6 +1,7 @@
 // PLACEHOLDER_SC2: Authentic SC2 CWeaponLegacy & CTurret state machine
 // (TurnToArc -> DamagePoint -> Effect / LaunchMissile / Persistent -> Cancellable Backswing).
 import { detAtan2, detCos, detSin } from '../../units/det-math.ts'
+import { CARRIER_HANGAR, sc2AutocastEnabled } from '../../units/sc2-autocast.ts'
 import type { Actor } from '../actor.ts'
 import { distance } from '../path.ts'
 import { D, HZ, REAPER_AIR_RANGE, isCombatTeam, military, type DamageKind, type Pos } from '../shared.ts'
@@ -373,13 +374,7 @@ export class Sc2WeaponRuntime {
       } else if (patrolling && order.x !== undefined && order.y !== undefined) {
         state.cancelWeaponSwing()
         if (this.physics.stepMoveTo(e, {x: order.x, y: order.y}, 14)) {
-          const ox = order.originX ?? e.x
-          const oy = order.originY ?? e.y
-          order.originX = order.x
-          order.originY = order.y
-          order.x = ox
-          order.y = oy
-          e.route.reset()
+          e.reachPatrolPoint()
         }
       } else if (unit.deceleration <= 0) {
         state.currentSpeed = 0
@@ -528,7 +523,7 @@ export class Sc2WeaponRuntime {
 
   private fireWeapon(
     attacker: Actor,
-    origin: Pos,
+    origin: Actor,
     weapon: Sc2WeaponData,
     slot: Sc2WeaponSlotState,
     target: Actor,
@@ -548,7 +543,8 @@ export class Sc2WeaponRuntime {
       for (let i = attacker.interceptorIds.length - 1; i >= 0; i--) {
         if (!this.world.find(attacker.interceptorIds[i])) attacker.interceptorIds.splice(i, 1)
       }
-      if (attacker.interceptorIds.length < 8) {
+      const stock = attacker.interceptorStock ?? CARRIER_HANGAR.initial
+      if (stock > 0 && attacker.interceptorIds.length < CARRIER_HANGAR.capacity) {
         const ang = (attacker.interceptorIds.length * Math.PI) / 4
         const ic = this.world.add('sc2_interceptor', attacker.team, {
           x: attacker.x + detCos(ang) * 26,
@@ -556,6 +552,7 @@ export class Sc2WeaponRuntime {
         })
         ic.parentId = attacker.id
         attacker.interceptorIds.push(ic.id)
+        attacker.interceptorStock = stock - 1
       }
       for (const iid of attacker.interceptorIds) {
         const ic = this.world.find(iid)
@@ -572,8 +569,7 @@ export class Sc2WeaponRuntime {
     const {style, cause} = shotStyleForWeapon(weapon.id, hasBlueFlame)
     const splashWorld = estimateSplashWorld(weapon)
     const visualEffect = weapon === wingCannon ? REAPER_WING_EFFECT : weapon.effect
-    this.world.emit('shot', attacker, target, cause, style, splashWorld, visualEffect)
-    void origin
+    this.world.emit('shot', origin, target, cause, style, splashWorld, visualEffect)
 
     // Brood Lord magazine weapon: spawns 2 timed-life Broodlings alongside BroodlingStrike impact!
     if (weapon.id === 'BroodlingStrike') {
@@ -703,16 +699,20 @@ export class Sc2WeaponRuntime {
       const picked = this.pickWeaponSlot(attacker, foe, edge, bonusRangeGrids, true)
       if (!picked) continue
       const {weapon} = picked
+      const banelingStructure = unit.id === 'Baneling' && D[foe.kind].building
+      if (banelingStructure && !sc2AutocastEnabled(attacker, 'sap_structure')) continue
       const rangeGrids = effectiveRange(weapon, cat) + bonusRangeGrids
       const rangeWorld = gridToWorld(rangeGrids)
       const minRangeWorld = gridToWorld(weapon.minRange)
       const scanGrids = Math.max(rangeGrids, weapon.minScanRange)
       const helpingOnFoe = !pinned && attacker.helpTicks > 0 && attacker.helpTargetId === foe.id
-      const scanWorld = pinned
-        ? rangeWorld
-        : (advancing || helpingOnFoe)
-          ? Math.max(gridToWorld(scanGrids), sightWorld * 0.92)
-          : ((unit.id === 'SCV' || unit.id === 'Drone' || unit.id === 'Probe') ? gridToWorld(1.8) : gridToWorld(scanGrids))
+      const scanWorld = banelingStructure
+        ? gridToWorld(5)
+        : pinned
+          ? rangeWorld
+          : (advancing || helpingOnFoe)
+            ? Math.max(gridToWorld(scanGrids), sightWorld * 0.92)
+            : ((unit.id === 'SCV' || unit.id === 'Drone' || unit.id === 'Probe') ? gridToWorld(1.8) : gridToWorld(scanGrids))
 
       if (minRangeWorld > 0 && edge < minRangeWorld) continue
       if (centerDist > Math.max(sightWorld, rangeWorld + 40) || edge > scanWorld) continue
@@ -721,8 +721,8 @@ export class Sc2WeaponRuntime {
         ? (SC2_GAMEDATA.units[foe.sc2Data.unitId]?.attackTargetPriority ?? 20)
         : (military(foe) || D[foe.kind].damage > 0 ? 20 : !D[foe.kind].building ? 14 : 11)
       let priority = Math.max(0, (20 - foeAttackPrio) * 14)
-      if (unit.id === 'Baneling' && D[foe.kind].building && foeAttackPrio < 19) {
-        priority += 240
+      if (banelingStructure) {
+        priority -= gridToWorld(5)
       }
       const stickyBonus = attacker.focus === foe.id ? 24 : (helpingOnFoe ? 16 : 0)
       const score = edge - stickyBonus + priority
