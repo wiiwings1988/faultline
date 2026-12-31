@@ -1,16 +1,18 @@
 import {isWc3Kind,isWc3Race,WC3_ROSTERS,WC3_UNIT_SPECS} from '../../units/wc3-catalog.ts'
 import {isFactionBase} from '../../domain/shared.ts'
 import {BattleClock, battleClockMarkup, timer, type ClockLighting} from './battle-clock.ts'
-import {raceTitle} from '../roster.ts'
-import {crosscraftHelp, factionHud, heroRail, updateGroupHealth, updateHeroRail, wcPortrait} from './warcraft.ts'
+import {skinForRoster, raceTitle} from '../roster.ts'
+import {allyColorModeTip, getAllyColorMode, syncTeamPaletteFrame} from '../team-palette.ts'
+import {crosscraftHelp, factionHud, heroRail, renderBagSlots, updateGroupHealth, updateHeroRail, wcPortrait} from './warcraft.ts'
 import type {ConsoleView as HudView} from '../console.ts'
 import {
   D, HZ, didViewerWin, isEnemyOfViewer, isOwnedByViewer, military, viewerTeamOf,
-  type HotkeyPreset, type Kind, type RosterMode, type Sc2Race,
+  type HotkeyPreset, type Kind, type MatchRules, type RosterMode, type Sc2Race,
 } from '../../domain/shared.ts'
-import type {ChatChannelScope} from '../../application/contracts.ts'
+import type {ChatChannelScope, UiAudioSettings} from '../../application/contracts.ts'
+import {isUiHover, isUiLevel, uiSoundLevels} from '../ui/shared/audio.ts'
 import {
-  isSc2Kind, isSc2ProtossKind, isSc2WorkerKind, isSc2ZergKind, SC2_SCALE,
+  isSc2Kind, isSc2ProtossKind, isSc2WorkerKind, isSc2ZergKind, SC2_SCALE, SC2_ABILITIES,
 } from '../../units/sc2-terran.ts'
 import {sc2DataUnitForKind} from '../../units/sc2-gamedata.generated.ts'
 import {MISSILE_PODS} from '../../units/missile-pods.ts'
@@ -23,7 +25,7 @@ import {icon, unitName} from './icons.ts'
 import {ProductionPanel} from './production.ts'
 import {dispatchStatus} from './dispatch.ts'
 import {glyph, stamps} from './glyphs.ts'
-import {Inspector} from './inspector.ts'
+import {Inspector, selectedHudEntity} from './inspector.ts'
 import {Radar, type MapInput} from './radar.ts'
 import {AmbushEdges} from './ambush.ts'
 import {WeatherReadout} from './weather.ts'
@@ -94,12 +96,27 @@ const shell = `${stamps}
   <canvas class="housing" aria-hidden="true"></canvas>
   <canvas class="housing-fg" aria-hidden="true"></canvas>
   <div class="radar glass"><canvas id="minimap" aria-label="战术小地图" data-tip="左键定位镜头　右键下令"></canvas></div>
+  <div class="radar-rail" aria-label="小地图战术控件">
+    <button type="button" class="radar-rail-btn" data-slot="ping" data-action="radar:ping" aria-label="战术信号"
+      data-tip="战术信号（Alt+G / Alt+点击）· 点击后左键点选小地图或战场发送信号，右键或 Esc 取消">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4M4.8 4.8a10.2 10.2 0 0 0 0 14.4M19.2 4.8a10.2 10.2 0 0 1 0 14.4"/></svg>
+    </button>
+    <button type="button" class="radar-rail-btn active" data-slot="terrain" data-action="radar:terrain" aria-label="地形显示"
+      data-tip="切换小地图地形与林木图层显隐（当前：显示地形）">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18.5 9.5 7.5l4.2 7.2 2.3-3.7 5 7.5Z"/></svg>
+    </button>
+    <button type="button" class="radar-rail-btn" data-slot="allies" data-ally-mode="0" data-action="radar:allies" aria-label="敌我颜色"
+      data-tip="切换敌我高对比颜色（Alt+A / Alt+F）· 当前：标准玩家队色">
+      <svg viewBox="0 0 24 24" aria-hidden="true" class="allies-dots"><circle cx="12" cy="6.8" r="3.1" class="dot-ally"/><circle cx="7.2" cy="15.8" r="3.1" class="dot-self"/><circle cx="16.8" cy="15.8" r="3.1" class="dot-foe"/></svg>
+    </button>
+  </div>
   <nav class="hud-groups"></nav>
   <div class="inspector"></div>
   <div class="radio">
     <div class="glass"><canvas aria-label="前线通讯员"></canvas></div>
     <span class="pilot-light"></span><div class="readout">前线通讯</div>
   </div>
+  <div class="hud-inventory" aria-label="随身物品栏" data-covered="1" hidden></div>
   <div class="hud-actions"></div>
   <div class="quick-queue"></div>
   <div class="factory-dock"></div>
@@ -126,14 +143,14 @@ const legacyHelp = [
 
 function buildSc2Help(race: Sc2Race, preset: HotkeyPreset, roster: RosterMode): string {
   const isStd = preset === 'standard'
-  const stance = isStd ? 'V' : 'R'
-  const mixedPack = isStd ? 'Z' : 'Shift+R'
+  const stance = isStd ? 'V' : 'B'
+  const mixedPack = isStd ? 'Z' : 'Shift+B'
   const heavy = unitName('sc2_marauder', roster)
   const presetName = isStd ? '方案 B · 星际 II 标准' : '方案 A · 左手分区（默认）'
   const presetHint = `${presetName}。按 F10 在暂停终端切换方案。混编按 Tab 切换兵种，键位看当前指令卡。`
   const orders = isStd
     ? 'A 攻击移动 / M 移动 / S 停止 / H 坚守 / P 巡逻。'
-    : 'A 攻击移动 / S 停止 / D 坚守 / F 巡逻 / G 移动。战斗技能固定在 Q W E R，未解锁的技能留空。'
+    : 'Q 移动 / W 停止 / E 坚守 / R 巡逻 / T 攻击移动。指令卡自上而下为 Q W E R T、A S D F G、Z C V B N，X 取消。'
   const mixedHint = '混选时若正反操作同键，按 Shift 加原键执行反向操作。'
   if (race === 'zerg') {
     return [
@@ -142,16 +159,16 @@ function buildSc2Help(race: Sc2Race, preset: HotkeyPreset, roster: RosterMode): 
       ['胜负目标', '铺展菌毯并孵化虫群吞噬矿脉，摧毁敌方全部建筑即可获胜。'],
       ['工蜂变异', isStd
         ? '工蜂支持自动续采（建造完毕或停步后自动回矿/补气）。B 基础建筑（H 孵化场 / E 萃取场 / S 分裂池 / V 进化腔 / R 蟑螂巢 / B 毒爆巢 / C 脊针 / A 孢子），V 高级建筑。'
-        : '工蜂支持自动续采（建造完毕或停步后自动回矿/补气）。Q 基础建筑、W 高级建筑，子菜单用 Q W E R / A S D F，E 采集，X 返回。'],
+        : '工蜂支持自动续采（建造完毕或停步后自动回矿/补气）。Z 基础建筑、C 高级建筑，A 采集，X 返回。'],
       ['主巢孵化', isStd
         ? '选中孵化场后，S 选幼虫，Q 产虫后，P 王虫提速，L 升虫穴或虫巢。幼虫变异用 D 工蜂 / V 王虫 / Z 跳虫 / R 蟑螂 / H 刺蛇 / T 飞龙 / C 腐化 / A 百生兽 / F 感染 / E 飞蛇 / U 雷兽。'
-        : '选中孵化场后，Q 选幼虫，W 产虫后，A 王虫提速，Z 升虫穴或虫巢。幼虫按 Q W E R T / A S D F G / Z 变异。~ 调度台「孵化场」页沿用幼虫键位，C 产虫后。'],
+        : '选中孵化场后，Q 选幼虫，W 产虫后，A 王虫提速，Z 升虫穴或虫巢。幼虫按指令卡键位变异。~ 调度台「孵化场」页同时列出幼虫变异和虫后生产。'],
       ['虫后与技能', isStd
         ? '虫后 V 注卵 / C 铺菌毯瘤 / T 输血。跳虫和刺蛇 E 变异，蟑螂 V 变破坏者，破坏者 C 胆汁，感染者 F 真菌，飞蛇 D 绑架 / B 毒云。'
-        : '虫后 Q 注卵 / W 铺菌毯瘤 / E 输血。破坏者 Q 胆汁，感染者 Q 真菌，飞蛇 Q 绑架 / W 毒云。'],
+        : '虫后 C 注卵 / Z 铺菌毯瘤 / V 输血。破坏者 Z 胆汁，感染者 C 真菌，飞蛇 C 绑架 / V 毒云。'],
       ['王虫与眼虫', isStd
         ? '王虫 V 变眼虫，D 卸载。王虫和眼虫均按 B 开始或停止铺毯。'
-        : '王虫 Q 变眼虫，W 开始或停止铺毯，R 卸载。变成眼虫后按 Q 开始或停止铺毯。'],
+        : '王虫 Z 变眼虫，C 开始或停止铺毯，B 卸载。'],
       ['左侧编队与空格', '左侧上方是生产调度和基地，下方只显示已编组的部队。Ctrl + 数字保存编队，点击头像选组，再点定位。空格回看交战位置与盟友战术信号。'],
       ['玩家对话与信号', 'Enter 打开聊天（Shift+Enter 所有人 / Ctrl+Enter 盟友 / Tab 切频道与私聊），F11 打开消息记录与玩家屏蔽，Alt + 点击地面或小地图向盟友发脉冲信号。'],
       ['星际秘籍', '单机在 Enter 聊天框输入「显示GM面板」或 show me the money、black sheep wall、operation cwal、power overwhelming 等经典秘籍即可生效。'],
@@ -164,14 +181,14 @@ function buildSc2Help(race: Sc2Race, preset: HotkeyPreset, roster: RosterMode): 
       ['胜负目标', '构筑水晶塔灵能矩阵折跃星灵大军，摧毁敌方全部建筑即可获胜。'],
       ['探机折跃', isStd
         ? '探机放下折跃信标后自动回矿续采：B 基础建筑（N 枢纽 / E 水晶塔 / A 同化炉 / G 传送门 / F 锻炉 / Y 控制核心 / C 光子炮台），V 高级建筑。'
-        : '探机放下折跃信标后自动回矿续采：Q 基础建筑、W 高级建筑，子菜单按格子顺序 Q W E R / A S D F 折跃，E 采集。'],
+        : '探机放下折跃信标后自动回矿续采：Z 基础建筑、C 高级建筑，A 采集，X 返回。'],
       ['折跃与星舰', isStd
         ? '传送门：Z 狂热者 / S 追猎者 / E 哨兵 / H 使徒 / T 高阶圣堂 / D 暗影圣堂（G/M 切换折跃门）；星灵枢纽 C 星空加速。'
-        : '传送门/机械台/星门统一按格子顺序 Q W E R T A 生产（Z 切换折跃门）；星灵枢纽 E 星空加速。'],
+        : '按各生产建筑的格位训练部队。传送门 Z 切换折跃门，星灵枢纽 Z 星空加速。'],
       ['灵能施法', isStd
         ? '追猎者 B 闪烁，哨兵 G 守护盾，干扰者 V 净化新星。高阶圣堂 T 灵能风暴 / F 反馈。高阶和暗影圣堂均按 C 合体。'
-        : '追猎者 Q 闪烁，哨兵 Q 守护盾，干扰者 Q 净化新星。高阶圣堂 Q 灵能风暴 / W 反馈。风暴未研发时 Q 留空，反馈仍用 W。高阶和暗影圣堂均按 E 合体。'],
-      ['折跃棱镜', isStd ? 'E 切换运输与相位模式，两种模式均按 D 卸载。' : 'Q 切换运输与相位模式，两种模式均按 R 卸载。'],
+        : '追猎者 Z 闪烁，哨兵 C 守护盾，干扰者 Z 净化新星。高阶圣堂 C 灵能风暴 / Z 反馈。高阶和暗影圣堂均按 B 合体。'],
+      ['折跃棱镜', isStd ? 'E 切换运输与相位模式，两种模式均按 D 卸载。' : 'Z 展开相位模式，C 切回运输模式，B 卸载。'],
       ['左侧编队与空格', '左侧上方是生产调度和基地，下方只显示已编组的部队。Ctrl + 数字保存编队，点击头像选组，再点定位。空格回看交战位置与盟友战术信号。'],
       ['玩家对话与信号', 'Enter 打开聊天（Shift+Enter 所有人 / Ctrl+Enter 盟友 / Tab 切频道与私聊），F11 打开消息记录与玩家屏蔽，Alt + 点击地面或小地图向盟友发脉冲信号。'],
       ['星际秘籍', '单机在 Enter 聊天框输入「显示GM面板」或 show me the money、black sheep wall、operation cwal、power overwhelming 等经典秘籍即可生效。'],
@@ -183,10 +200,10 @@ function buildSc2Help(race: Sc2Race, preset: HotkeyPreset, roster: RosterMode): 
     ['胜负目标', '采集晶矿与高能瓦斯扩张基地，摧毁敌方全部建筑即可获胜。'],
     ['SCV 基建', isStd
       ? 'SCV 建造与维修完毕后自动回矿/补气：B 基础建筑（C 基地 / S 补给站 / R 精炼厂 / B 兵营 / E 工程站 / U 地堡 / T 防空塔），V 高级建筑，R 维修，G 采集。'
-      : 'SCV 建造与维修完毕后自动回矿/补气：Q 基础建筑、W 高级建筑，子菜单按格子顺序 Q W E R / A S D F 建造，E 采集，R 维修，T 暂停施工。'],
+      : 'SCV 建造与维修完毕后自动回矿/补气：Z 基础建筑、C 高级建筑，A 采集，V 维修，N 暂停施工。'],
     ['产兵与挂件', isStd
       ? `兵营 A 枪兵 / F 火蝠 / R 死神 / D ${heavy} / G 幽灵` + (roster === 'custom' ? ' / E 医护' : '') + '。底排 Z 加挂科技实验室、C 反应堆、L 起飞降落。基地 B 升星轨、P 升行星要塞。要塞 S 造 SCV，Shift+S 停止。'
-      : `兵营/重工/星港上两排按 Q W E R T / A 产兵，兵营 R 训练${heavy}。底排固定 Z 科技实验室、C 反应堆、V 起飞降落。基地 W 升星轨、E 升要塞。星轨 W 扫描、E 矿骡、R 补给。`],
+      : `兵营、重工、星港按卡片键位产兵。底排 Z 科技实验室、C 反应堆、B 起飞降落。基地 R 升星轨、T 升要塞。星轨 V 扫描、Z 矿骡、C 补给。`],
     ['兵营实验室', (isStd
       ? roster === 'custom' ? '点选挂件研发 T 兴奋剂、S 战斗护盾。J 飞羽系统需星港。' : '点选挂件研发 T 兴奋剂、S 战斗护盾、V 震撼弹。'
       : '点选科技实验室，Q 兴奋剂、W 战斗护盾、E ' + (roster === 'custom' ? '飞羽系统（需星港）。' : '震撼弹。') + '研究完成后，其他项目键位不变。')],
@@ -194,10 +211,10 @@ function buildSc2Help(race: Sc2Race, preset: HotkeyPreset, roster: RosterMode): 
     ...(roster === 'custom' ? [['幽灵 01A', `按 ${stance} 后左键定向，卧倒后自动狙击可见生物。再次按 ${stance} 或移动可收架。站卧混选时 ${stance} 部署、${mixedPack} 收架。小地图菱形标出己方幽灵，虚线扇形表示预览或部署中，实线表示已警戒。遇袭方前两枪看屏边橙色箭头，第三枪起箭头变红，小地图红色虚线圈提示大致范围。`]] : []),
     ['战术技能', isStd
       ? `${roster === 'custom' ? '火蝠 Q 平推，医护 E 治疗。' : '火蝠、'}枪兵和${heavy} T 兴奋剂。幽灵 R 狙击 / E EMP / C 隐形。`
-      : `${roster === 'custom' ? '火蝠 Q 平推，医护 Q 治疗。' : '火蝠、'}枪兵和${heavy} Q 兴奋剂。幽灵 Q 狙击 / W EMP / E 隐形。`],
+      : `${roster === 'custom' ? '火蝠 Z 平推，医护 Z 治疗。' : '火蝠、'}枪兵和${heavy} Z 兴奋剂。幽灵 Z 狙击 / C EMP / V 隐形。`],
     ['机械与空军', isStd
       ? '坦克和解放者 E 部署 / D 收起，寡妇雷 E 潜地 / D 起身，维京 D 降落 / E 起飞，运输机 B 推进 / D 卸载。'
-      : '坦克、维京和解放者 Q 变形。寡妇雷 Q 潜地或起身，地上地下混选时 Q 潜地、Shift+Q 起身。运输机 Q 推进 / R 卸载。'],
+      : '坦克、维京和解放者用 Z 或 C 切换形态。寡妇雷 C 潜地、V 起身。运输机 C 推进 / B 卸载。'],
     ['左侧编队与空格', '左侧上方是生产调度和基地，下方只显示已编组的部队。Ctrl + 数字保存编队，点击头像选组，再点定位。空格回看交战位置与盟友战术信号。'],
     ['玩家对话与信号', 'Enter 打开聊天（Shift+Enter 所有人 / Ctrl+Enter 盟友 / Tab 切频道与私聊），F11 打开消息记录与玩家屏蔽，Alt + 点击地面或小地图向盟友发脉冲信号。'],
     ['星际秘籍', '单机在 Enter 聊天框输入「显示GM面板」或 show me the money、black sheep wall、operation cwal、power overwhelming 等经典秘籍即可生效。'],
@@ -244,13 +261,16 @@ class Dialog {
   private pauseTab: PauseTabId = 'controls'
   private chatFilter: ChatLogFilter = 'all'
   private lastView?: HudView
+  private readonly uiAudio?: UiAudioSettings
   private readonly onInlineChat: (text: string, scope: ChatChannelScope, targetTeam?: number) => void
   constructor(
     root: HTMLElement,
     onInlineChat: (text: string, scope: ChatChannelScope, targetTeam?: number) => void,
+    uiAudio?: UiAudioSettings,
   ) {
     this.root = root
     this.onInlineChat = onInlineChat
+    this.uiAudio = uiAudio
   }
   get currentView(): HudView | undefined { return this.lastView }
   setTab(next: 'summary' | 'units'): void {
@@ -271,7 +291,7 @@ class Dialog {
     this.current = ''
     if (this.lastView) this.render(this.lastView)
   }
-  refreshQuality(): void {
+  refreshSettings(): void {
     this.current = ''
     if (this.lastView) this.render(this.lastView)
   }
@@ -297,6 +317,7 @@ class Dialog {
     const qSig = qSnap
       ? [
           this.pauseTab,
+          this.uiAudio?.level,
           qSnap.mode,
           qSnap.effectiveTier,
           qSnap.hasOverrides ? 1 : 0,
@@ -321,7 +342,7 @@ class Dialog {
         ].join('#')
       : ''
     const sig = modal ? [
-      modal, this.tab, qSig, chatLogSig, activeRace, roster, preset, v.voiceLang, v.muted, v.speed,
+      modal, this.tab, qSig, chatLogSig, activeRace, frame.rules, roster, preset, v.voiceLang, v.muted, v.speed,
       frame.winner, modal === 'end' ? frame.tick : '', scenario, skinMode, !!v.surrendered, v.mapName,
       v.syncMode ?? '', v.transport ?? '', !!v.canSwitchSyncMode, !!v.syncSwitching, v.desyncWarning ?? '',
       frame.gas !== undefined ? 'g' : '',
@@ -338,8 +359,9 @@ class Dialog {
     const swap = scenario === 'training' ? '切换至标准开局' : scenario === 'classic' ? '切换至星际 II 人族' : '切换至训练场 01'
     if (modal === 'help') {
       const manualHtml = scenario === 'sc2'
-        ? (isWc3Race(activeRace) || frame.rules==='warcraft' ? crosscraftHelp(activeRace,frame.rules==='warcraft') : '') +
-          (isWc3Race(activeRace) ? '' : buildSc2Help(activeRace,preset,roster))
+        ? (isWc3Race(activeRace) || frame.rules==='warcraft'
+          ? crosscraftHelp(activeRace, frame.rules==='warcraft', preset)
+          : buildSc2Help(activeRace, preset, roster))
         : legacyHelp
       const manualTitle = isWc3Race(activeRace) ? raceTitle(activeRace,roster)+'战术手册' : activeRace === 'zerg' ? '虫群进化与战术手册' : activeRace === 'protoss' ? '卡拉星灵战术法典' : '战地指挥手册'
       this.root.innerHTML = `<section role="dialog" aria-modal="true" class="pause-dialog v19-boiler-hazard" data-race="${activeRace}" aria-label="指挥手册">
@@ -396,6 +418,13 @@ class Dialog {
               ${segBtn('pause-set-mute:false', '开启', '开启全局音效、配乐与单位语音', !v.muted)}
             </div>
           </div>
+          ${this.uiAudio ? `<div class="pause-sg-row">
+            <div class="pause-sg-label"><b>界面音效</b></div>
+            <div class="pause-sg-seg">
+              ${uiSoundLevels.map(({id, label}) =>
+                segBtn('pause-ui-volume:' + id, label, '界面音效 · ' + label, this.uiAudio?.level === id)).join('')}
+            </div>
+          </div>` : ''}
           ${scenario === 'sc2' ? `<div class="pause-sg-row">
             <div class="pause-sg-label"><b>单位语音语言</b></div>
             <div class="pause-sg-seg">
@@ -459,7 +488,7 @@ class Dialog {
         )
       const pauseTabsHtml = `<nav class="pause-tabs" aria-label="暂停设置分类">
         ${pauseTabBtn('controls', '操作', '快捷键方案、指挥手册与消息记录')}
-        ${pauseTabBtn('audio', '音频', '全局音效开关与单位语音语言')}
+        ${pauseTabBtn('audio', '音频', '全局声音、界面音效与单位语音语言')}
         ${pauseTabBtn('graphics', '图像', '画质档位、分辨率、阴影与性能开关')}
       </nav>`
 
@@ -704,6 +733,9 @@ export class Hud {
   private readonly onGuardKeyDown: (e: KeyboardEvent) => void
   private root: HTMLElement
   private leftRail: HTMLElement
+  private radarRail: HTMLElement
+  private inventoryWell: HTMLElement
+  private inventoryKey = ''
   private leftRailKey = ''
   private leftRailFastKey = ''
   private groups: HTMLElement
@@ -734,7 +766,18 @@ export class Hud {
   private cheatHistoryIdx = -1
   private uiSound?: (cue: string) => void
   private activeTip?: HTMLElement
-  private hoverButton?: HTMLButtonElement
+  get hoveredHeroAbility():string|undefined {
+    const el=this.activeTip
+    if (!el?.isConnected || el.hidden) return
+    const passive=el.closest<HTMLElement>('[data-passive]')?.dataset.passive
+    if (passive) return 'hero:passive:'+passive
+    const action=el.closest<HTMLElement>('[data-action]')?.dataset.action
+    if (action?.startsWith('ability:hero:cast:') || action?.startsWith('ability:hero:reveal:') || action?.startsWith('ability:hero:learn:')) return action.slice(8)
+    if (action?.startsWith('ability:hero:auto:')) return 'hero:cast:'+action.slice('ability:hero:auto:'.length)
+    if (action==='ability:battle_stations') return 'hero:cast:Abtl'
+    if (action==='ability:back_to_work') return 'hero:cast:Amic'
+    if (action?.startsWith('ability:') && Object.hasOwn(SC2_ABILITIES,action.slice(8))) return action.slice(8)
+  }
   private currentMode = ''
   private head = ''
 
@@ -747,6 +790,7 @@ export class Hud {
     radio?: RadioOptions,
     projectWorld?: (x: number, y: number, h?: number) => {x: number, y: number, visible?: boolean} | null,
     clockLighting?: ClockLighting,
+    uiAudio?: UiAudioSettings,
   ) {
     installV19Foundry()
     this.root = host
@@ -765,21 +809,24 @@ export class Hud {
       const teamPart = scope === 'whisper' && targetTeam !== undefined ? String(targetTeam) : ''
       use(`chat-send:${scope}:${teamPart}:${text}`)
     }
-    this.dialog = new Dialog(host.querySelector('.hud-modal')!, dispatchChat)
+    this.dialog = new Dialog(host.querySelector('.hud-modal')!, dispatchChat, uiAudio)
     this.graphicsGuard = new GraphicsGuardOverlay({
       container: host.querySelector<HTMLElement>('.hud-guard-host')!,
-      playSound: cue => uiSound?.(cue === 'popup' ? 'uiPopup' : 'click'),
-      onRefresh: () => this.dialog.refreshQuality(),
+      playSound: cue => uiSound?.(({popup: 'uiPopup', close: 'uiClose', confirm: 'uiAction', click: 'click'})[cue]),
+      onRefresh: () => this.dialog.refreshSettings(),
     })
     this.onGuardKeyDown = (e: KeyboardEvent) => {
       if (!this.graphicsGuard.active || e.key !== 'Escape') return
       e.preventDefault()
       e.stopImmediatePropagation()
       this.graphicsGuard.cancelAndRevertIfActive()
-      uiSound?.('click')
+      uiSound?.('uiClose')
     }
     window.addEventListener('keydown', this.onGuardKeyDown, {capture: true})
     this.leftRail = host.querySelector('.hud-left-rail')!
+    this.radarRail = host.querySelector('.radar-rail')!
+    this.inventoryWell = host.querySelector('.hud-inventory')!
+    this.radarRail.addEventListener('pointerdown', e => e.stopPropagation())
     this.ambush = new AmbushEdges(host)
     this.battleClock = new BattleClock(host.querySelector<HTMLElement>('#hud-clock-box')!, clockLighting)
     this.weather = new WeatherReadout(host.querySelector('.hud-weather')!)
@@ -1105,6 +1152,15 @@ export class Hud {
         this.dialog.setPauseTab(nextTab)
         return
       }
+      if (id.startsWith('pause-ui-volume:')) {
+        const level = id.slice('pause-ui-volume:'.length)
+        if (uiAudio && isUiLevel(level)) {
+          uiAudio.setLevel(level)
+          uiSound?.('click')
+          this.dialog.refreshSettings()
+        }
+        return
+      }
       if (id.startsWith('pause-set-mute:')) {
         const wantMuted = id.slice(15) === 'true'
         if (wantMuted !== Boolean(this.dialog.currentView?.muted)) use('mute')
@@ -1135,6 +1191,31 @@ export class Hud {
         }
         return
       }
+      if (id === 'radar:ping') {
+        use('tactical_ping')
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+        return
+      }
+      if (id === 'radar:terrain') {
+        const on = this.radar.toggleTerrain()
+        button?.classList.toggle('active', on)
+        if (button) button.dataset.tip = `切换小地图地形与林木图层显隐（当前：${on ? '显示地形' : '纯黑底图'}）`
+        uiSound?.('click')
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+        return
+      }
+      if (id === 'radar:allies') {
+        use('radar:allies')
+        this.radar.invalidateColors()
+        const mode = getAllyColorMode()
+        if (button) {
+          button.classList.toggle('active', mode !== 0)
+          button.dataset.allyMode = String(mode)
+          button.dataset.tip = allyColorModeTip(mode)
+        }
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+        return
+      }
       if (id.startsWith('stack:')) {
         const stackKind = id.slice(6)
         if (e.shiftKey) use('stack-drop:' + stackKind)
@@ -1156,21 +1237,28 @@ export class Hud {
         document.activeElement.blur()
       }
     }
-    host.oncontextmenu = e => e.preventDefault()
+    host.oncontextmenu = e => {
+      e.preventDefault()
+      const targetEl = e.target as Element
+      const bagSlot = targetEl.closest<HTMLElement>('.wc-inventory [data-bag-slot]')
+      if (bagSlot?.dataset.bagSlot !== undefined) {
+        this.tooltip()
+        use('bag:carry:' + bagSlot.dataset.bagSlot)
+        return
+      }
+      const tileBtn = targetEl.closest<HTMLButtonElement>('.hud-actions button[data-action]')
+      const act = tileBtn?.dataset.action
+      if (act && this.lastHudView?.actions.some(a => a.id === act && a.autocastCommand)) {
+        this.tooltip()
+        use('autocast:' + act)
+      }
+    }
     host.onpointerover = e => {
       const target = e.target as Element
-      const btn = target.closest<HTMLButtonElement>('button:not(:disabled)')
-      if (btn && btn !== this.hoverButton) {
-        this.hoverButton = btn
-        uiSound?.('uiHover')
-      }
+      if (isUiHover(e)) uiSound?.('uiHover')
       this.tooltip(target.closest<HTMLElement>('[data-tip]') ?? undefined)
     }
     host.onpointerout = e => {
-      const btn = (e.target as Element).closest<HTMLButtonElement>('button')
-      if (btn && btn === this.hoverButton && (!e.relatedTarget || !btn.contains(e.relatedTarget as Node))) {
-        this.hoverButton = undefined
-      }
       if (!e.relatedTarget || !host.contains(e.relatedTarget as Node)) this.tooltip()
     }
   }
@@ -1437,7 +1525,7 @@ export class Hud {
       return
     }
     const subSig = v.groupSubgroups ? [...v.groupSubgroups.entries()].map(([k, val]) => `${k}:${val}`).join(',') : ''
-    const fastKey = `${v.frame.tick}|${race}|${roster??''}|${v.skinMode}|${v.production?1:0}|${v.activeSubgroup??''}|${selSig}|${groupsSig}|${subSig}`
+    const fastKey = `${v.frame.tick}|${v.frame.rules}|${race}|${roster??''}|${v.skinMode}|${v.production?1:0}|${v.activeSubgroup??''}|${selSig}|${groupsSig}|${subSig}`
     if (fastKey === this.leftRailFastKey) return
     this.leftRailFastKey = fastKey
     const selfTeam = viewerTeamOf(v.frame)
@@ -1500,7 +1588,7 @@ export class Hud {
 
     const heroes = v.frame.rules === 'warcraft' ? allies.filter(a=>a.heroView?.level).sort((a,b)=>a.id-b.id) : []
     const sig = [
-      race, roster, v.skinMode, hqCount, prodOpen,
+      race, v.frame.rules, roster, v.skinMode, hqCount, prodOpen,
       ...heroes.map(h=>[h.id,h.kind,h.heroView!.level,h.heroView!.points,selectedIds.has(h.id)].join('/')),
       activeGroups.map(g => `${g.digit}:${g.iconId}:${g.total}:${g.active ? 1 : 0}:${g.summary}`).join('|'),
     ].join(':')
@@ -1572,8 +1660,8 @@ export class Hud {
     updateVitals()
   }
 
-  prepareRace(race: Sc2Race): Promise<void> {
-    return this.housing.prepareRace(race)
+  prepareRace(race: Sc2Race, rules: MatchRules = 'starcraft'): Promise<void> {
+    return this.housing.prepareRace(race, rules)
   }
 
   revealWeather(frame: HudView['frame']): void {
@@ -1585,7 +1673,6 @@ export class Hud {
     this.graphicsGuard.dispose()
     this.closeCheatBar()
     this.tooltip()
-    this.hoverButton = undefined
     const host = this.root
     host.onpointercancel?.(new PointerEvent('pointercancel'))
     host.onpointerdown = null
@@ -1604,6 +1691,32 @@ export class Hud {
     this.campaignHud.dispose()
     this.housing.dispose()
     host.replaceChildren()
+  }
+
+  private renderInventoryWell(v: HudView, race: Sc2Race, showWell: boolean): void {
+    if (this.inventoryWell.hidden !== !showWell) {
+      this.inventoryWell.hidden = !showWell
+    }
+    if (!showWell) {
+      if (this.inventoryKey) {
+        this.inventoryKey = ''
+        this.inventoryWell.replaceChildren()
+        this.inventoryWell.dataset.covered = '1'
+      }
+      return
+    }
+    const lead = selectedHudEntity(v)
+    const viewerRoster = v.frame.rosterMode ?? v.rosterMode
+    const skin = skinForRoster(lead?.rosterMode, viewerRoster, v.skinMode)
+    const slotsHtml = renderBagSlots(lead, v.frame, skin, v.mode)
+    const covered = !slotsHtml
+    const nextKey = covered ? `cov:${race}` : `bag:${race}:${v.mode}:${slotsHtml}`
+    if (nextKey === this.inventoryKey) return
+    this.inventoryKey = nextKey
+    this.inventoryWell.dataset.covered = covered ? '1' : '0'
+    this.inventoryWell.innerHTML = covered
+      ? ''
+      : '<div class="wc-inventory wc-hole-inventory" aria-label="背包">' + slotsHtml + '</div>'
   }
 
   prepareTutorial(v: HudView) {
@@ -1662,13 +1775,29 @@ export class Hud {
       if (ids.length) groupsSig += `${k}:${ids.join(',')};`
     }
     const pulse = Math.max(0, 1 - (tick - this.pulseAt) / (HZ * .55)) ** 2
-    this.housing.render(!!v.production, v.production?.quick, activeRace, this.reliefTime, pulse)
+    const rules = v.frame.rules ?? 'starcraft'
+    this.housing.render(!!v.production, v.production?.quick, activeRace, this.reliefTime, pulse, rules)
     this.header(v, activeRace)
     this.weather.render(v.frame)
     this.renderLeftRail(v, activeRace, selSig, groupsSig)
     this.ambush.render(v)
+    syncTeamPaletteFrame(v.frame)
     this.radar.render(v)
-    this.inspector.render(v, isWc3Race(activeRace))
+    const pingBtn = this.radarRail.querySelector<HTMLButtonElement>('[data-action="radar:ping"]')
+    if (pingBtn) pingBtn.classList.toggle('active', v.mode === 'tactical_ping')
+    const alliesBtn = this.radarRail.querySelector<HTMLButtonElement>('[data-action="radar:allies"]')
+    if (alliesBtn) {
+      const allyMode = getAllyColorMode()
+      const modeStr = String(allyMode)
+      if (alliesBtn.dataset.allyMode !== modeStr) {
+        alliesBtn.dataset.allyMode = modeStr
+        alliesBtn.classList.toggle('active', allyMode !== 0)
+        alliesBtn.dataset.tip = allyColorModeTip(allyMode)
+      }
+    }
+    const externalBag = rules === 'warcraft' && !v.production && this.root.dataset.relief === activeRace
+    this.inspector.render(v, isWc3Race(activeRace), externalBag)
+    this.renderInventoryWell(v, activeRace, externalBag)
     this.production.render(v)
     if (!v.production) {
       this.commands.render(v, dispatchStatus(v.plan, v.frame))
@@ -1684,7 +1813,8 @@ export class Hud {
       ? v.selection.find(e => !v.activeSubgroup || e.kind === v.activeSubgroup)?.heroView?.actions.find(a=>'ability:'+a.id===v.mode)
       : undefined
     const label = heroAim?.name ?? (aim ? aim.label : v.mode.startsWith('build:') ? D[v.mode.slice(6) as Kind]?.name : '')
-    const line = v.message || (v.mode === 'ability:ghost_deploy' ? `左键定向 · 最远 ${GHOST.range/SC2_SCALE} 格 · 近 ${GHOST.minRange/SC2_SCALE} 格盲区 · 斜纹需补视野 · 右键取消`
+    const line = v.message || (v.mode === 'tactical_ping' ? '战术信号　左键点选小地图或战场位置 · 右键或 Esc 取消'
+      : v.mode === 'ability:ghost_deploy' ? `左键定向 · 最远 ${GHOST.range/SC2_SCALE} 格 · 近 ${GHOST.minRange/SC2_SCALE} 格盲区 · 斜纹需补视野 · 右键取消`
       : v.mode === 'heal' ? '优先治疗　左键指定友方地面生物或飞行死神 · 右键取消'
       : label ? label + (heroAim?.targeting==='unit' ? '　左键选择目标单位 · 右键取消' : '　左键指定位置 · 右键取消') : '')
     if (this.messageEl.textContent !== line) this.messageEl.textContent = line

@@ -24,7 +24,7 @@ function turnMilitia(w:HeroHost, worker:Actor, armed:boolean) {
   w.updateSight(worker)
   worker.militiaTicks = armed ? militiaDuration : 0
   if (!armed) resumeGathering(w,worker)
-  w.emit('ready',worker,undefined,'impact','stimpack')
+  w.emit('ready',worker,undefined,'impact',armed?'wc_militia':'wc_worker_return')
 }
 
 function resumeGathering(w:HeroHost, worker:Actor) {

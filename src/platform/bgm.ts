@@ -430,7 +430,7 @@ export class MenuMusic implements TavernJukebox {
 
     // Warm the hall during the live battle without starting an audio source.
     if (tavern === 'intro' && this.hallTrack) void this.decodeTrack(this.hallTrack, c)
-    // The band enters at 3.32 s in the master, at the end of the 3.6 s lift.
+    // Preserve the full intro, starting just after the camera lifts.
     this.liftStartAt = tavern === 'lifting' ? c.currentTime + .28 : 0
     if (this.loading) return
     this.syncMasterGain(wasActive ? .45 : .15)
@@ -587,7 +587,7 @@ export class MenuMusic implements TavernJukebox {
       // A natural end has already cleared current. The committed label
       // still identifies a disc change, unlike pause/resume and first entry.
       const changing = this.inTavern && !lifting && !!this.loadedRecordId && this.loadedRecordId !== track
-      this.fadeOutCurrent(lifting ? 2.6 : changing ? discFadeOut : .75)
+      this.fadeOutCurrent(lifting ? 1.25 : changing ? discFadeOut : .75)
 
       const info = tracks[track]
       const gain = c.createGain()

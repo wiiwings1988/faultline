@@ -202,9 +202,12 @@ export function createHallVisitors(library,floors,spawn){
       line=state?.line
       for(const room of state?.tables??[]){
         const table=physicalTable(room.slot)
-        if(!Number.isInteger(table)||!room.seats.length)continue
+        if(!Number.isInteger(table)||(!room.seats.length&&!room.proposalId))continue
         const seats=room.seats.slice(0,8)
-        occupied.set(table,seats)
+        occupied.set(table,room)
+        // A proposal lights the selected map even before anyone is admitted.
+        // Only confirmed seats may move an actual character to the table.
+        if(room.proposalId)displays.set(table,room)
         seats.forEach((person,seat)=>{
           if(person.id===self||seated.has(person.id))return
           // The room outlives its members' visit to the actual hall. A

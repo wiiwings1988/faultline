@@ -1,11 +1,13 @@
-// Baked by tools/art/lobby-deck/bake.mjs. Keep all image imports inside
-// this lazy command-room module so neither boot nor the classic bay pays for it.
+// The apron is baked by tools/art/lobby-deck/bake.mjs. The gate reuses
+// the unmarked steel texture. Both load with the command room.
 import * as T from 'three'
 import apron from '../../../../assets/ui/lobby-deck/apron-map.webp'
 import apronNormal from '../../../../assets/ui/lobby-deck/apron-normalMap.webp'
 import apronRough from '../../../../assets/ui/lobby-deck/apron-roughnessMap.webp'
+import gateSteel from '../../../../assets/ui/tavern/entry/steel.webp'
 
 const sources = {
+  gate: {map: gateSteel},
   apron: {map: apron, normalMap: apronNormal, roughnessMap: apronRough},
 }
 

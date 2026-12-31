@@ -1,4 +1,21 @@
-import {WC3_ABILITIES} from '../../../units/wc3-catalog.ts'
+import {WC3_ABILITIES,WC3_UNIT_SPECS} from '../../../units/wc3-catalog.ts'
+
+// Stand and Work already use the display clock. Birth, upgrade and ancient
+// rooting clips seek to a fraction instead, including on stationary buildings.
+// Keep discrete state changes on their real tick and interpolate only the pose.
+export function buildingPose(prev,e,t) {
+  if (t>=1 || !prev || e.kind!==prev.kind || e.ugcModel || prev.ugcModel ||
+      e.started===false || prev.started===false || e.morphTarget!==prev.morphTarget ||
+      e.uprooted!==prev.uprooted || !WC3_UNIT_SPECS[e.kind]?.building) return e
+  if (e.morphProgress!=null && prev.morphProgress!=null && e.morphProgress>prev.morphProgress &&
+      e.morphProgress<1 && (e.morphTarget || e.spell===prev.spell)) {
+    return {...e,morphProgress:prev.morphProgress+(e.morphProgress-prev.morphProgress)*t}
+  }
+  if (e.build<1 && prev.build!=null && e.build>prev.build) {
+    return {...e,build:prev.build+(e.build-prev.build)*t}
+  }
+  return e
+}
 
 // Shared by the battle and the status-art baker. These units are switched
 // by abilities, with no Animprops in the original unit function table.
@@ -96,6 +113,11 @@ export function clipRate(spec, entity, action, clipName) {
 export function selectWc3Clip(clips, spec, action, entity, cycle = 0) {
   const key = spec.rawcode, view = entity.heroView
   const {tier,alt} = animationForm(spec,entity)
+  // Lumber variants include the actual bundle mesh. Keep the looping chop
+  // action but use the unladen swing until the first timber is collected.
+  if (action==='attack lumber' && !entity.cargo && !entity.gasCargo && clips.has('attack 1')) {
+    return clips.get('attack 1')
+  }
   if (action === 'morph') {
     // MDX names the form the actor leaves. Only the ancient still has
     // its old form in the snapshot while its timed transition is running.
@@ -153,8 +175,9 @@ export function selectWc3Clip(clips, spec, action, entity, cycle = 0) {
     }
   }
   if (key === 'egol' && action === 'stand work') {
-    const amount = Math.min(5,entity.workers ?? 0)
+    const amount = Math.min(5,entity.activeWorkers ?? entity.workers ?? 0)
     if (amount) return clips.get('stand work ' + slots[amount]) ?? clips.get('stand 1')
+    return clips.get('stand 1')
   }
   const form = formClip(clips, action, tier, alt)
   if (form) return form
@@ -281,25 +304,33 @@ export function fieldAction(spec, entity, firing, gatheringTree) {
   if (entity.attackWindup>0 && !entity.moving) return 'attack'
   // ActorLayer keeps the shot flash alive after an attack. Do not let it
   // lock a moving unit in an attack pose while the simulation walks away.
-  if (spec.worker || spec.rawcode === 'ugho') {
-    if (entity.moving && (entity.cargo || entity.gasCargo)) {
-      return (entity.rules === 'warcraft' ? entity.gasCargo : entity.cargo) ? 'walk lumber' : 'walk gold'
-    }
-    if (entity.moving) return 'walk'
-    if (entity.order === 'build' || entity.order === 'repair') return 'stand work'
-    if (entity.gathering) {
-      if (spec.rawcode === 'ewsp') return 'stand work'
+  const worker=spec.worker || spec.rawcode === 'ugho' || spec.rawcode==='hmil'
+  if (worker) {
+    const carries=spec.rawcode==='hpea' || spec.rawcode==='opeo' || spec.rawcode==='ugho'
+    const loaded=carries && (entity.cargo || entity.gasCargo)
+    const lumber=entity.rules === 'warcraft' ? entity.gasCargo : entity.cargo
+    const cargo=loaded ? (lumber ? ' lumber' : ' gold') : ''
+    if (entity.moving) return 'walk'+cargo
+    // Field snapshots include a visible endpoint only during active work.
+    // Pose previews without a world or entity identity may specify an order.
+    const work=entity.work?.target!=null ? entity.work.action :
+      !entity.rules && entity.id==null ? entity.order : undefined
+    if (work==='build' || work==='repair') return 'stand work'+cargo
+    if (work==='harvest') {
+      const tree=gatheringTree || entity.work?.resource==='lumber'
+      if (spec.rawcode === 'ewsp') return tree ? 'stand lumber' : 'stand work'
       if (spec.rawcode === 'uaco') return 'stand work gold'
-      return gatheringTree || spec.rawcode === 'ugho' ? 'attack lumber' : 'stand work gold'
+      return tree || spec.rawcode === 'ugho' ? 'attack lumber' : 'stand work'+cargo
     }
-    if (!entity.spell && !firing && (entity.cargo || entity.gasCargo)) {
-      return (entity.rules === 'warcraft' ? entity.gasCargo : entity.cargo) ? 'stand lumber' : 'stand gold'
-    }
+    // The work sound can finish after the order, including on a fully
+    // restored structure. It must never replay a spell or a hammer stroke.
+    if (!firing && (!entity.spell || entity.spell==='Work')) return 'stand'+cargo
   }
   if (entity.moving) return 'walk'
-  if (entity.spell && !stanceSpells.has(id)) return 'spell'
+  if (entity.spell && !(worker && entity.spell==='Work') && !stanceSpells.has(id)) return 'spell'
   if (firing) return 'attack'
-  if (entity.research || entity.queue?.length || entity.workers || entity.order === 'repair' || entity.order === 'build') {
+  if (entity.research || entity.queue?.length || (entity.activeWorkers ?? entity.workers) || entity.sacrificing ||
+      (!worker && (entity.order === 'repair' || entity.order === 'build'))) {
     return 'stand work'
   }
   return 'stand'

@@ -174,7 +174,9 @@ export class MainMenuPage implements UIPage {
       }
       if (btn.dataset.action === 'frontier') {
         const url = new URL(location.href)
+        this.ctx.services.playSound('nav')
         url.search = '?mode=frontier-defense'
+        if (this.ctx.services.isMuted()) url.searchParams.set('muted','1')
         location.href = url.href
         return
       }

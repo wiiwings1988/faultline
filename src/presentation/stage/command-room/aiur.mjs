@@ -2,16 +2,17 @@
 // layers for cloud banks, psionic discharges, airborne ash and foreground rock.
 import * as T from 'three'
 import {MeshBasicNodeMaterial} from 'three/webgpu'
-import {abs,clamp,mix,smoothstep as fade,texture,uniform,uv,vec2,vec3} from 'three/tsl'
+import {abs,mix,smoothstep as fade,texture,uniform,uv,vec2,vec3} from 'three/tsl'
 import {softLight} from './artanis-blade.mjs'
 import {aiurRuins} from './aiur-ruins.mjs'
+import {lightning} from './aiur-storm.mjs'
+import {aiurFlights} from './aiur-air.mjs'
 
 const {sin,cos,PI}=Math
 const {lerp,smoothstep}=T.MathUtils
 
 // Stable per visit; sampling the room clock is enough to resume any layer.
-function generator(){
-  let state=6137
+function generator(state){
   return ()=>((state=Math.imul(state,1664525)+1013904223>>>0)/4294967296)
 }
 
@@ -35,13 +36,20 @@ function vaporMap(random){
     pixels.data.set([255,255,255,Math.round(255*a)],4*i)
   }
   ctx.putImageData(pixels,0,0)
-  return new T.CanvasTexture(c)
+  // The same octave field without the radial falloff supplies the cloud
+  // ceiling. Mirrored wrapping keeps both axes continuous above the painting.
+  const bytes=Uint8Array.from(field,v=>Math.round(255*smoothstep(v,-.83,.83)))
+  const noise=new T.DataTexture(bytes,256,256,T.RedFormat)
+  noise.wrapS=noise.wrapT=T.MirroredRepeatWrapping
+  noise.magFilter=noise.minFilter=T.LinearFilter
+  noise.needsUpdate=true
+  return {cloud:new T.CanvasTexture(c),noise}
 }
 
-function sky(root,map){
+function sky(root,map,noise){
   // Leave the approved 16:10 gate flat. Curve only the outer wings around
   // the orbit, keeping the horizon level as they turn toward the camera.
-  const plane=new T.PlaneGeometry(5,3,160,60)
+  const plane=new T.PlaneGeometry(5,5,160,100)
   const {position,uv:coords}=plane.attributes
   for(let i=0;i<position.count;i++){
     const x=position.getX(i),y=position.getY(i)
@@ -50,23 +58,30 @@ function sky(root,map){
     if(arc>0)position.setXYZ(i,Math.sign(x)*(.5+.64*sin(arc)),y+depth*.0035,depth)
     coords.setXY(i,x+.5,y+.5)
   }
-  // Beyond the painted edges sample only the unoccupied storm band. Repeating
-  // the full picture would duplicate the hovering figures during a drag.
+  // Crossfade on all four sides *inside* the original image. In a tall
+  // viewport an edge texel must never be projected across the uncovered sky.
   const m=new MeshBasicNodeMaterial({map,fog:false,depthWrite:false})
-  const at=uv(),side=abs(at.x.sub(.5))
-  const art=texture(map,clamp(at,.002,.998)).rgb
-  const clouds=texture(map,vec2(at.x.mul(.18).add(.41),clamp(at.y.mul(.35).add(.66),.69,.997))).rgb
+  m.addEventListener('dispose',()=>noise.dispose())
+  const at=uv(),side=abs(at.x.sub(.5)),drift=uniform(0)
+  const art=texture(map,at).rgb
+  const skyUV=at.mul(vec2(1.6,1))
+  const broad=texture(noise,skyUV.mul(1.45).add(vec2(drift,.19))).r
+  const billow=texture(noise,skyUV.mul(3.8).add(vec2(.48,drift.mul(-.6)))).r
+  const density=fade(.19,.84,broad.mul(.72).add(billow.mul(.28)))
+  const clouds=mix(vec3(.008,.016,.033),vec3(.091,.15,.228),density)
   const haze=fade(-.13,.21,at.y).mul(fade(.2,.61,at.y).oneMinus())
   const horizon=mix(vec3(.135,.15,.18),vec3(.33,.22,.135),fade(.15,.85,at.x))
   const extension=mix(clouds,horizon,haze.mul(.77))
-  const exposure=fade(.49,.94,abs(at.y.sub(.5))).oneMinus()
-  m.colorNode=mix(art,extension,fade(.49,.61,side)).mul(exposure)
+  const ceiling=fade(.81,.993,at.y)
+  const inside=fade(.46,.498,side).oneMinus().mul(ceiling.oneMinus()).mul(fade(.005,.075,at.y))
+  const exposure=fade(1.04,1.98,at.y).mul(.67).oneMinus().mul(fade(-.48,.14,at.y))
+  m.colorNode=mix(extension,art,inside).mul(exposure)
     .mul(vec3(.85,.87,.91)).mul(uniform(m.color))
   const plate=new T.Mesh(plane,m)
   plate.renderOrder=-20
   plate.frustumCulled=false
   root.add(plate)
-  return plate
+  return {plate,drift}
 }
 
 function vapor(root,map,color,x,y,z,width,height,angle,opacity,phase,wind){
@@ -83,50 +98,18 @@ function vapor(root,map,color,x,y,z,width,height,angle,opacity,phase,wind){
   }
 }
 
-function lightning(root,glow,random){
-  // A forked discharge under the left floating caster, in the sky's plane.
-  const points=[]
-  function branch(x,y,dx,dy,n){
-    for(let i=0;i<n;i++){
-      const nx=x+dx+(random()-.5)*.021,ny=y+dy+(random()-.5)*.014
-      points.push(x,y,0,nx,ny,0)
-      x=nx;y=ny
-      if(i===4&&n>8)branch(x,y,-.004,-.014,7)
-    }
-  }
-  branch(0,0,.002,-.015,18)
-  branch(.003,0,.009,.004,6)
-  const g=new T.BufferGeometry()
-  g.setAttribute('position',new T.Float32BufferAttribute(points,3))
-  const m=new T.LineBasicMaterial({color:0xa5ddff,transparent:true,depthWrite:false,
-    blending:T.AdditiveBlending,fog:false})
-  const bolt=new T.LineSegments(g,m)
-  bolt.renderOrder=2
-  root.add(bolt)
-  const corona=softLight(root,glow,0x60baff,1,1,0,2)
-  return (t,w,h)=>{
-    const phase=(t+4.8)%8.7
-    const flash=Math.exp(-9*phase)+.62*Math.exp(-11*Math.abs(phase-.31))
-    bolt.position.set(-.357*w,.086*h,1)
-    bolt.scale.set(w,h,1)
-    bolt.visible=flash>.016
-    m.opacity=flash*.87
-    corona.position.copy(bolt.position)
-    corona.scale.set(w*.26,h*.36,1)
-    corona.material.opacity=.12+.05*sin(t*2.7)+flash*.68
-    return flash
-  }
-}
-
-function landscape(root,map,glow,vaporTex,random,eye,restView){
+function landscape(root,map,glow,vaporTex,noise,eye,restView){
   const distant=new T.Group()
   // The storm, sun and discharge keep their world bearings throughout a
-  // drag. Only panel resizing changes the height of the original painting.
+  // drag. The image aspect remains fixed, including during panel resizing.
   distant.quaternion.copy(restView)
   distant.position.set(0,0,-94).applyQuaternion(restView).add(eye)
   root.add(distant)
-  const plate=sky(distant,map)
-  const discharge=lightning(distant,glow,random)
+  const {plate,drift}=sky(distant,map,noise)
+  const discharge=lightning(distant,glow)
+  const width=94*36/32.9
+  const height=width*map.image.height/map.image.width
+  plate.scale.set(width,height,1)
   const banks=[
     vapor(distant,vaporTex,0x112338,-22,20,4,79,24,-.16,.62,1.4,14),
     vapor(distant,vaporTex,0x506680,23,15,8,63,19,.32,.38,.1,-12),
@@ -135,12 +118,9 @@ function landscape(root,map,glow,vaporTex,random,eye,restView){
     vapor(distant,vaporTex,0x797886,-27,-17,19,44,8,-.06,.48,4,6),
   ]
   const sun=softLight(distant,glow,0xffb667,34,19,.12,2)
-  return (t,camera)=>{
-    const gate=2*Math.tan(T.MathUtils.degToRad(camera.fov)*.5)
-    const width=94*36/32.9
-    const height=Math.max(width/1.6,Math.min(width*.85,94*gate))
-    plate.scale.set(width,height,1)
-    const flash=discharge(t,width,height)
+  return (t,gate)=>{
+    drift.value=t*.008
+    const flash=discharge(t,width,height,94*gate)
     plate.material.color.setRGB(.84+flash*.20,.87+flash*.34,.93+flash*.52)
     for(const bank of banks)bank(t,flash)
     sun.position.set(.36*width,-.133*height,3)
@@ -210,10 +190,13 @@ function cinders(root,random){
   }
 }
 
-export function aiurBattlefield(root,wall,glow,asset,ribbon,mixers,eye,restView){
-  const random=generator(),cloud=vaporMap(random)
-  const far=landscape(root,wall,glow,cloud,random,eye,restView)
-  const ruins=aiurRuins(root,asset,ribbon,mixers,glow,cloud)
+export function aiurBattlefield(root,wall,glow,library,mixers,eye,restView){
+  const {cloud,noise}=vaporMap(generator(6137))
+  // Keep the original ridge layout independent of future sky edits.
+  const random=generator(3185135457)
+  const far=landscape(root,wall,glow,cloud,noise,eye,restView)
+  const ruins=aiurRuins(root,library.ruins,library.ribbon,mixers,glow,cloud)
+  const flights=aiurFlights(root,library,mixers,glow,eye,restView)
   brokenRidge(root,random)
   const embers=cinders(root,random)
   const smoke=[
@@ -223,7 +206,9 @@ export function aiurBattlefield(root,wall,glow,asset,ribbon,mixers,eye,restView)
     vapor(root,cloud,0x7a7682,6,1.8,15,15,2.6,.16,.5,6.5,-1.6),
   ]
   return (t,order,camera)=>{
-    far(t,camera)
+    const gate=2*Math.tan(T.MathUtils.degToRad(camera.fov)*.5)
+    far(t,gate)
+    flights(t,gate,camera)
     ruins(t)
     embers(t)
     for(const drift of smoke)drift(t,order)

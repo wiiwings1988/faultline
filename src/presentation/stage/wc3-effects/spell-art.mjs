@@ -133,7 +133,7 @@ function shockwave(b,s,p,t,f) {
   // Rank-independent reach/width in the supplied ability table (C, area
   // and D, converted at .375); the clicked point supplies direction.
   const length=s.wave?.reach ?? 300, dir=Math.atan2(dz,dx)
-  const u=sat(t/.65), fade=f*sat((1-u)*4)
+  const u=sat(t/(s.waveSeconds ?? .65)), fade=f*sat((1-u)*4)
   const crest=b.floor(polar(start,length*u,dir),2)
   const width=s.wave ? s.wave.near+(s.wave.far-s.wave.near)*u : 46.875, teeth=s.reduced?5:9, mid=(teeth-1)/2
   for(let i=0;i<teeth;i++) {
@@ -208,7 +208,7 @@ function carrionSwarm(b,s,p,t,f) {
   const distance=s.wave?.reach ?? 300, count=s.reduced?8:18
   const near=s.wave?.near ?? 37.5, far=s.wave?.far ?? 112.5
   for(let i=0;i<count;i++) {
-    const u=sat((t-i*.015)/.64)
+    const u=sat((t-i*.015)/(s.waveSeconds ?? .64))
     if(u===0 && i>0)continue
     const width=(near+(far-near)*u)*(hash(i+s.seed)*2-1)
     const q=polar(start,distance*u,dir,0)

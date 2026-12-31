@@ -266,6 +266,7 @@ export function buildProtossWarpRig(rig, clips) {
 
   return {
     holder: rig,
+    get phaseAction(){return phaseAct},
     mixer,
     ownedMats,
     // Keep the exact compiled meshes, bindings and independent uniforms.

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {crosscraftMapPlan} from '../src/domain/crosscraft/map-rules.ts'
 import {makeLocalRegion} from '../src/domain/field-layout.ts'
-import {BASE_DEPOSIT_MIN_DIST, BASE_MINERAL_MIN_DIST, NEUTRAL_TEAM, installLocalRegion, siteAllowed} from '../src/domain/shared.ts'
+import {BASE_DEPOSIT_MIN_DIST, BASE_MINERAL_MIN_DIST, BASE_TREE_MIN_DIST, NEUTRAL_TEAM, installLocalRegion, siteAllowed} from '../src/domain/shared.ts'
 import {World} from '../src/domain/world.ts'
 import {parseWarcraftSections} from '../src/platform/wc3-map.ts'
 
@@ -226,17 +226,21 @@ test('live trees block same-tier ground line of sight, exempt flyers and Sentine
   assert.ok(archer.hp > 0)
 })
 
-test('Town Hall resource exclusion rings (3A) block >=272 deposit and >=192 crystal hugging across all faction bases', () => {
+test('Town Hall resource exclusion rings (3A) block >=272 deposit and >=192 crystal/tree hugging across all faction bases', () => {
+  assert.equal(BASE_TREE_MIN_DIST, 192)
   const deposit = {kind: 'sc2_geyser', team: 2, x: 1000, y: 800, hp: 1000, build: 1, resource: {id: 1, x: 1000, y: 800, shape: 'deposit', role: 'primary', appearance: 'goldMine', capacity: 12500, radius: 44}}
   const crystal = {kind: 'sc2_mineral', team: 2, x: 1000, y: 800, hp: 1800, build: 1, resource: {id: 2, x: 1000, y: 800, shape: 'scatter', role: 'primary', appearance: 'mineral', capacity: 1800, radius: 20}}
   const tree = {kind: 'sc2_mineral', team: 2, x: 1000, y: 800, hp: 100, build: 1, resource: {id: 3, x: 1000, y: 800, shape: 'scatter', role: 'none', appearance: 'tree', capacity: 100, radius: 12}}
+  const tightTree = {kind: 'sc2_mineral', team: 2, x: 1000, y: 800, hp: 100, build: 1, resource: {...tree.resource, id: 4, tightSite: true}}
 
   for (const baseKind of ['sc2_command_center', 'sc2_nexus', 'sc2_hatchery', 'wc3_htow', 'wc3_etol', 'wc3_unpl']) {
     assert.equal(siteAllowed(baseKind, {x: 1000 + BASE_DEPOSIT_MIN_DIST - 2, y: 800}, [deposit], 0, 'training', undefined, true), false, `${baseKind} blocked inside 272 deposit ring`)
     assert.equal(siteAllowed(baseKind, {x: 1000 + BASE_DEPOSIT_MIN_DIST + 2, y: 800}, [deposit], 0, 'training', undefined, true), true, `${baseKind} allowed outside 272 deposit ring`)
     assert.equal(siteAllowed(baseKind, {x: 1000 + BASE_MINERAL_MIN_DIST - 2, y: 800}, [crystal], 0, 'training', undefined, true), false, `${baseKind} blocked inside 192 crystal ring`)
     assert.equal(siteAllowed(baseKind, {x: 1000 + BASE_MINERAL_MIN_DIST + 2, y: 800}, [crystal], 0, 'training', undefined, true), true, `${baseKind} allowed outside 192 crystal ring`)
+    assert.equal(siteAllowed(baseKind, {x: 1000 + BASE_TREE_MIN_DIST - 2, y: 800}, [tree], 0, 'training', undefined, true), false, `${baseKind} blocked inside 192 tree ring`)
+    assert.equal(siteAllowed(baseKind, {x: 1000 + BASE_TREE_MIN_DIST + 2, y: 800}, [tree], 0, 'training', undefined, true), true, `${baseKind} allowed outside 192 tree ring`)
   }
-  // Trees do NOT impose the 192 exclusion ring, only physical collision (80 + 12 + 12 = 104)
-  assert.equal(siteAllowed('sc2_command_center', {x: 1000 + 115, y: 800}, [tree], 0, 'training', undefined, true), true)
+  // Tight-site authored WC3 pocket trees still allow Town Hall landing outside physical collision
+  assert.equal(siteAllowed('sc2_command_center', {x: 1000 + 132, y: 800}, [tightTree], 0, 'training', undefined, true), true)
 })

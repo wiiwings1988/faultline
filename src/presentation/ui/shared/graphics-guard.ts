@@ -14,7 +14,7 @@ function escapeHtml(text: string): string {
 
 export type GraphicsGuardHostOptions = {
   readonly container: HTMLElement
-  readonly playSound?: (cue: 'click' | 'popup') => void
+  readonly playSound?: (cue: 'click' | 'popup' | 'close' | 'confirm') => void
   readonly onRefresh?: () => void
 }
 
@@ -30,7 +30,7 @@ type GuardPhase =
  */
 export class GraphicsGuardOverlay {
   private readonly container: HTMLElement
-  private readonly playSound?: (cue: 'click' | 'popup') => void
+  private readonly playSound?: (cue: 'click' | 'popup' | 'close' | 'confirm') => void
   private readonly onRefresh?: () => void
   private phase: GuardPhase | null = null
   private timerId = 0
@@ -101,7 +101,7 @@ export class GraphicsGuardOverlay {
     e.stopPropagation()
     const cmd = btn.dataset.guardCmd
     if (cmd === 'cancel' && this.phase.kind === 'warning') {
-      this.playSound?.('click')
+      this.playSound?.('close')
       this.phase = null
       this.render()
       this.onRefresh?.()
@@ -140,7 +140,7 @@ export class GraphicsGuardOverlay {
       this.phase = null
       graphicsQuality.commitCurrent()
       graphicsQuality.armBootGuard()
-      this.playSound?.('click')
+      this.playSound?.('confirm')
       this.render()
       this.onRefresh?.()
       return
@@ -150,7 +150,7 @@ export class GraphicsGuardOverlay {
       this.clearTimer()
       this.phase = null
       graphicsQuality.restoreState(prevToRestore, true)
-      this.playSound?.('click')
+      this.playSound?.('close')
       this.render()
       this.onRefresh?.()
     }

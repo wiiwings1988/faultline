@@ -24,11 +24,25 @@ function pitch(points) {
 
 for (const race of ['terran','zerg','protoss','wc_human','wc_orc','wc_undead','wc_nightelf']) {
   test(race+' HUD has equal X/Y pitch and continuous spans in all three layouts',()=>{
-    const die=dies[race], fit=instruments(race)
-    for (const box of [fit.radar,fit.radio]) near(box.width/box.height,(box.r-box.l)/(box.b-box.t))
+    const die=dies[race], fit=instruments(race), isWc=race.startsWith('wc_')
+    const combatBoxes=[fit.radar,fit.radio,fit.commands,...(fit.inventory?[fit.inventory]:[]),...Object.values(fit.railSlots)]
+    for (const box of [fit.radar,fit.radio,fit.commands,...(fit.inventory?[fit.inventory]:[])]) {
+      near(box.width/box.height,(box.r-box.l)/(box.b-box.t))
+    }
     assert.ok(fit.cutoff-fit.top>=153)
-    assert.ok((die.skills[2]-die.skills[0])*die.pitch>=251)
-    assert.ok((die.orders[1]-die.orders[0])*die.pitch>=153)
+    assert.ok((die.commandGrid[2]-die.commandGrid[0])*die.pitch>=(isWc ? 200 : 251))
+    assert.ok((die.commandGrid[3]-die.commandGrid[1])*die.pitch>=153)
+    if (isWc) {
+      assert.ok(die.inventory && die.inventoryGrid)
+      assert.ok(fit.radio.x>=0,'Warcraft portrait must be left-anchored next to radar')
+      assert.ok((die.inventoryGrid[2]-die.inventoryGrid[0])*die.pitch>=98)
+      assert.ok((die.inventoryGrid[3]-die.inventoryGrid[1])*die.pitch>=153)
+      assert.ok((die.inspector[2]-die.inspector[0])*die.pitch>=450)
+    } else {
+      assert.equal(die.inventory,undefined)
+      assert.ok(fit.radio.x<0,'StarCraft portrait must be right-anchored next to commands')
+      assert.ok((die.inspector[2]-die.inspector[0])*die.pitch>=560)
+    }
     for (const [screenW,screenH] of sizes) {
       const vp={screenW,screenH,...headerLayout(race,screenW)}
       const scale=Math.min(1.35,screenW/1280,screenH/800)
@@ -46,7 +60,7 @@ for (const race of ['terran','zerg','protoss','wc_human','wc_orc','wc_undead','w
         coverage(head.filter(p=>p.columns[0][1]<vp.port),0,vp.port)
         coverage(head.filter(p=>p.columns[0][1]>=vp.port),screenW-vp.bank,screenW)
         // Locate the actual source windows on the mesh, independent of the CSS offsets.
-        for (const box of mode==='combat'?[fit.radar,fit.radio]:[fit.radar]) {
+        for (const box of mode==='combat'?combatBoxes:[fit.radar,...Object.values(fit.railSlots)]) {
           const strip=deck.find(p=>p.columns[0][0]<=box.l && p.columns.at(-1)[0]>=box.r)
           assert.ok(strip,'window crosses a material seam')
           const [source,start]=strip.columns[0]
@@ -56,7 +70,8 @@ for (const race of ['terran','zerg','protoss','wc_human','wc_orc','wc_undead','w
     }
   })
   test(race+' projected mesh uses real elevation and only brood sacs have pulse weights',()=>{
-    const field=readFileSync(new URL('../assets/hud/20/'+race+'.bin',import.meta.url))
+    const assetName=race.startsWith('wc_') ? race : race+'-radar'
+    const field=readFileSync(new URL('../assets/hud/20/'+assetName+'.bin',import.meta.url))
     const vp={screenW:1728,screenH:942,...headerLayout(race,1728)}
     const mesh=makeRelief(race,field,vp,1728,1,false)
     try {

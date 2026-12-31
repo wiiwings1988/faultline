@@ -11,6 +11,8 @@ export type FieldInput = Readonly<{
   build?: Uint8Array
   blocksView?: Uint8Array
   heights?: Float32Array
+  /** Optional water surface per survey vertex for stepped pools and falls. */
+  waterLevels?: Float32Array
 }>
 type Point = {x:number, y:number}
 const step=16
@@ -68,6 +70,7 @@ export class FieldSurvey {
   private readonly ramps:Uint8Array
   private readonly levels:Uint8Array
   private readonly bed:Float32Array
+  private readonly waterLevels?:Float32Array
   private readonly grass:Float32Array
   private readonly rock:Float32Array
   private readonly direction:Float32Array
@@ -75,7 +78,7 @@ export class FieldSurvey {
   constructor(data:FieldInput){
     const {columns=512,rows=512}=data
     for(const n of [columns,rows]){
-      if(!Number.isInteger(n)||n<128||n>1024||n%4!==0)throw Error('地图宽高需要各为 32 至 256 格')
+      if(!Number.isInteger(n)||n<96||n>1536||n%4!==0)throw Error('地图宽高需要各为 24 至 384 格')
     }
     const layers=[data.walk,data.ramps,data.water,data.elevation]
     if(data.build!==undefined)layers.push(data.build)
@@ -88,6 +91,11 @@ export class FieldSurvey {
     this.rows=rows
     this.size=Object.freeze({width:columns*step,height:rows*step})
     const stride=columns+1,vertices=stride*(rows+1)
+    if(data.waterLevels){
+      if(!(data.waterLevels instanceof Float32Array)||data.waterLevels.length!==vertices)
+        throw Error('地图水位与地形顶点数量不一致')
+      this.waterLevels=data.waterLevels.slice()
+    }
     this.bed=new Float32Array(vertices)
     this.grass=new Float32Array(vertices)
     this.rock=new Float32Array(vertices)
@@ -157,7 +165,10 @@ export class FieldSurvey {
     }
     // Bend the surface current parallel to the banks. A common downstream
     // vector keeps opposite banks flowing in the same general direction.
-    const depth=(i:number,j:number)=>Math.max(0,water-this.bed[clamp(j,0,rows)*stride+clamp(i,0,columns)])
+    const depth=(i:number,j:number)=>{
+      const k=clamp(j,0,rows)*stride+clamp(i,0,columns)
+      return Math.max(0,(this.waterLevels?.[k]??water)-this.bed[k])
+    }
     for(let z=0;z<=rows;z++)for(let x=0;x<=columns;x++){
       const i=z*stride+x
       const dx=depth(x+3,z)-depth(x-3,z),dz=depth(x,z+3)-depth(x,z-3)
@@ -175,11 +186,12 @@ export class FieldSurvey {
     return layer[k+stride+1]*(a+b-1)+layer[k+1]*(1-b)+layer[k+stride]*(1-a)
   }
 
-  heightAt(x:number,z:number){return Math.max(water,this.sample(this.bed,x,z))}
+  private waterAt(x:number,z:number){return this.waterLevels?this.sample(this.waterLevels,x,z):water}
+  heightAt(x:number,z:number){return Math.max(this.waterAt(x,z),this.sample(this.bed,x,z))}
 
   fieldAt(x:number,z:number){
     const i=cell(z,this.rows)*this.columns+cell(x,this.columns),a=this.sample(this.direction,x,z)
-    return {bed:this.sample(this.bed,x,z),water,flooded:!!this.flooded[i],flowX:detCos(a),flowZ:detSin(a),
+    return {bed:this.sample(this.bed,x,z),water:this.waterAt(x,z),flooded:!!this.flooded[i],flowX:detCos(a),flowZ:detSin(a),
       rock:this.sample(this.rock,x,z),grass:this.sample(this.grass,x,z),
       walk:!!this.walk[i],ramp:!!this.ramps[i]}
   }

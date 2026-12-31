@@ -5,9 +5,11 @@ import {HZ,hasRelief,mapLayout,stormRegion,terrainLab,labSiteAt} from '../../dom
 import {SC2_SCALE} from '../../units/sc2-terran.ts'
 import {RENDER_ORDER} from '../render-order.mjs'
 import {interpolatePunch} from '../models/marauder/anvil-pose.mjs'
+import {progressPose} from './pose-progress.mjs'
 import {ActorLayer} from './actors.mjs'
 import {hasBlastWave} from '../effects/responses.mjs'
 import {Vitals,buildingEllipse} from './vitals.mjs'
+import {HeroRecognition} from './hero-recognition/index.mjs'
 import {updateFieldMatrices} from './field-matrices.mjs'
 import {FieldProjection} from './field-projection.mjs'
 import {FieldCamera} from './camera.mjs'
@@ -112,7 +114,7 @@ export class Stage {
       this.crispVfx,
     )
     this.snowTop=(x,z,r)=>this.environment?this.environment.snowTop(x,z,r):(this.fallbackCreep?.ringClearance?.(x,z,r)??0)
-    this.guides=new Guides(this.scene,this.actors.sc2)
+    this.guides=new Guides(this.scene,this.actors.sc2,chunkLoader,this.actors.wc3,this.actors.rings)
     this.effects=new Effects(
       this.scene,
       this.groundHeightAt,
@@ -120,9 +122,23 @@ export class Stage {
       (x,y,z,scale,t)=>this.actors.sc2.vfx.emitHeroExplosion(this.scene,x,y,z,scale,'orange',Math.round(x*7+z*13),t),
     )
     this.labels=new Vitals(labels)
+    this.heroRecognition=new HeroRecognition(this.scene)
+    this.actors.rings.heroRadius=(e,selected)=>this.heroRecognition.ringRadius(e,selected)
+    const preview=new URLSearchParams(globalThis.location?.search??'').get('heroRecognition')
+    if(preview!==null && /^[0-3]$/.test(preview))this.setHeroRecognitionPreview(Number(preview))
     graphicsQuality.detectDevice({renderer:this.renderer})
     this.#unsubQuality=graphicsQuality.subscribe(snap=>this.applyQuality(snap))
     this.applyQuality(graphicsQuality.snapshot())
+  }
+  // The review tool can pin one tier. With no override, each actor follows
+  // the current selection, including multi-select and control groups.
+  setHeroRecognitionPreview(level=null){
+    const tier=Number.isInteger(level)&&level>=0&&level<=3?level:null
+    if(this.heroRecognition.override===tier)return
+    if(tier===0)this.heroRecognition.clear()
+    this.heroRecognition.override=tier
+    this.labels.lastPaintSig=''
+    this.previousDraw=null
   }
   setBattleLightsEnabled(enabled){
     this.battleLightsEnabled=!!enabled
@@ -155,6 +171,20 @@ export class Stage {
   }
   get creepActive(){
     return Boolean(this.environment?.creepActive||(this.fallbackCreep?.root.visible&&this.fallbackCreep?.hasData))
+  }
+  #ensureFallbackCreep(map){
+    if(this.fallbackCreep)return this.fallbackCreep
+    const creep=this.fallbackCreep=new LiveCreep(this.scene)
+    creep.setMap(map)
+    void creep.load().then(()=>{
+      if(this.fallbackCreep===creep)this.previousDraw=null
+    }).catch(error=>{
+      if(this.fallbackCreep!==creep)return
+      this.environmentError=String(error)
+      this.previousDraw=null
+      console.error('白盒菌毯加载失败',error)
+    })
+    return creep
   }
   #vegetationRequested=false
   ensureEnvironment(){
@@ -249,6 +279,13 @@ export class Stage {
   }
   async settleBattlefieldBeforeReveal(view,ping,onProgress){
     this.actors.sc2?.setDeferPrewarm?.(true)
+    this.guides.cast.prepare(view.frame,view.playerRace)
+    this.guides.rally.prepare(view.frame.playerRace ?? view.playerRace)
+    const scRace=view.scenario==='sc2' ? view.frame.playerRace ?? view.playerRace ?? 'terran' : undefined
+    this.guides.scRally.prepare(scRace)
+    const orderRace=view.frame.campaign?.missionId?.startsWith('wc3_ugc:') ? undefined : scRace
+    this.guides.orders.prepare(orderRace)
+    this.guides.clicks.prepare(orderRace)
     const software=this.isSoftwareRenderer()
     onProgress?.('正在解析开局建筑与参战驻军模型…',0.08)
     if(!software){
@@ -263,6 +300,7 @@ export class Stage {
       new Promise(resolve=>setTimeout(resolve,software?60:160)),
     ])
     pumpHdTextureSwaps(this.renderer,0,256)
+    await this.actors.prewarmBuildingGround?.(this.renderer,this.camera.camera,this.composite.target)
     onProgress?.('正在编译战场光照、阴影与迷雾管线…',0.64)
     this.previousDraw=null
     this.draw(view,ping,performance.now(),false,undefined,undefined)
@@ -300,6 +338,7 @@ export class Stage {
       const settleEnv=this.environmentFrameSettings()
       while(this.ibl.prewarmNextWeather(this.renderer,settleEnv)){}
       await this.actors.prewarmVolume?.(this.renderer,this.camera.camera,this.composite.target)
+      await this.actors.prewarmWorkers?.(this.renderer,this.camera.camera,this.composite.target)
       await this.actors.prewarmWarcraft?.(this.renderer,this.camera.camera,this.composite.target,this.lighting.key.shadow)
       await this.actors.prewarmBuildingSites?.(this.renderer,this.camera.camera,this.composite.target,this.lighting.key.shadow)
       if(this.environment?.prewarmPipelines){
@@ -309,6 +348,12 @@ export class Stage {
     this.tacticalFields.prewarm(this.renderer,this.camera.camera,this.scene,this.composite.target)
     this.crispVfx.prewarm(this.renderer,this.camera.camera,this.scene,this.composite.target)
     this.actors.impacts.prewarm(this.renderer,this.camera.camera,this.scene,this.composite.target)
+    await this.guides.cast.prewarm(this.renderer,this.camera.camera,this.scene,this.composite.target)
+    if (scRace) await this.guides.scRally.prewarm(this.renderer,this.camera.camera,this.scene,this.composite.target,scRace)
+    if (orderRace) await this.guides.orders.prewarm(this.renderer,this.camera.camera,this.scene,this.composite.target,orderRace)
+    if (orderRace) await this.guides.clicks.prewarm(this.renderer,this.camera.camera,this.scene,this.composite.target,orderRace)
+    if(!software) await this.guides.rally.prewarm(this.renderer,this.camera.camera,this.scene,this.composite.target,
+      view.frame.playerRace ?? view.playerRace)
     if(!software){
       await this.guides.prewarm(this.renderer,this.camera.camera,this.scene,this.composite.target,view?.frame?.playerRace??'terran')
       await this.actors.sc2?.prewarmHologramPipelines?.(this.renderer,this.camera.camera,this.scene,this.composite.target)
@@ -442,9 +487,7 @@ export class Stage {
     }
     if(!this.environment&&this.lastAcceptedFrame&&this.fallbackIsSc2Match){
       if(fallbackSettings.creep||(this.lastAcceptedFrame.creep?.runs?.length>0)){
-        this.fallbackCreep??=new LiveCreep(this.scene)
-        this.fallbackCreep.setMap(this.map??'training')
-        this.fallbackCreep.accept(this.lastAcceptedFrame,fallbackSettings.creep)
+        this.#ensureFallbackCreep(this.map??'training').accept(this.lastAcceptedFrame,fallbackSettings.creep)
       }
       if(this.fallbackCreep){
         this.fallbackCreep.root.visible=this.fallbackCreep.hasData&&this.fallbackLiveCreepVisible
@@ -637,7 +680,8 @@ export class Stage {
       this.visibility.mesh.visible=this.returnView.fog
       this.returnView=null
     }
-    if(map!==this.map||region!==this.region){
+    const mapChanged=map!==this.map||region!==this.region
+    if(mapChanged){
       // Suppress only the terrain veil in the drill, never the worker's
       // visibility filter on actors. Restore the previous setting on exit.
       if(map==='lab'){
@@ -655,6 +699,15 @@ export class Stage {
       this.controls?.refresh()
     }
     if(frame.tick===0) {
+      this.guides.cast.prepare(frame)
+      this.guides.rally.prepare(frame.playerRace)
+      this.guides.scRally.prepare(frame.playerRace)
+      this.guides.orders.reset()
+      this.guides.clicks.reset()
+      if (!frame.campaign?.missionId?.startsWith('wc3_ugc:')) {
+        this.guides.orders.prepare(frame.playerRace)
+        this.guides.clicks.prepare(frame.playerRace)
+      }
       this.#resetDaytime()
       graphicsQuality.resetWatchdog()
       this.pendingPreview=null
@@ -664,6 +717,7 @@ export class Stage {
       this.crispVfx.reset()
       this.tacticalFields.reset()
       this.battleLights.reset();this.actorLights.reset()
+      this.heroRecognition?.clear()
       this.actors.reset()
       this.fallbackWeatherBlend.reset()
       this.fallbackWind.reset()
@@ -672,13 +726,16 @@ export class Stage {
       this.fallbackLiveCreepVisible=true
       this.current=[]
     }
+    if (!frame.tick || mapChanged) this.actors.wc3?.beginGround?.(frame,getWarcraftScenery(region)?.tileset)
     this.previousDraw=null
     const time=frame.tick/HZ
     // Transfer an existing pose before sync releases units removed by the snapshot.
+    this.labels.income?.accept(frame)
     this.actors.respond(frame.fx,time,playAt,frame.winner!=null)
     this.actors.sync(frame.entities,frame.upgrades,time,frame)
     this.actorLights.sync(this.actors.actors,frame)
     for(const f of frame.fx) {
+      if (f.type==='delivery') continue
       if(f.type==='spell'){this.actors.emitSpell(f,time);continue}
       // Warcraft site and harvesting effects follow their visible model.
       // Never create a SCV welding torch or warp-in from a work sound.
@@ -755,9 +812,7 @@ export class Stage {
       }
       const wantCreep=Boolean(frame.creep?.runs?.length>0||(this.fallbackEnvState.snapshot().creep&&this.fallbackIsSc2Match))
       if(wantCreep||this.fallbackCreep){
-        this.fallbackCreep??=new LiveCreep(this.scene)
-        this.fallbackCreep.setMap(map)
-        this.fallbackCreep.accept(frame,this.fallbackEnvState.snapshot().creep)
+        this.#ensureFallbackCreep(map).accept(frame,this.fallbackEnvState.snapshot().creep)
         this.fallbackCreep.root.visible=this.fallbackCreep.hasData&&this.fallbackLiveCreepVisible
       }
     }
@@ -807,6 +862,7 @@ export class Stage {
     this.campaignVisuals.clearDoodads()
     this.campaignVisuals.resetEffects()
     this.campaignCameraAnim=null
+    this.heroRecognition?.clear()
     this.actors.reset()
     this.actors.sc2?.pruneCacheIfOverLimit?.(116)
     this.previous.clear()
@@ -854,7 +910,7 @@ export class Stage {
       }
     }
     const preview=this.controls?.opened&&this.reaperDesk?.advance(view,nowSec)
-    const activeFeedback=this.#daytime.interactive||preview||Boolean(ping)||this.guides.hasActivePings()||this.actors.hasActiveSelectionPulses(nowSec)||(hoverId!==undefined)
+    const activeFeedback=this.#daytime.interactive||preview||Boolean(ping)||view.heroPreview||view.showOrderQueue||this.guides.hasActivePings()||this.actors.hasActiveSelectionPulses(nowSec)||(hoverId!==undefined)
     const mapRevealed=Boolean(view.frame.cheats?.mapRevealed)
     this.controls?.render(view.modal==='end',view)
     if(this.controls?.opened)this.terrainCatalog?.tick(now)
@@ -881,8 +937,10 @@ export class Stage {
     const poses=this.#posesScratch
     poses.length=this.current.length
     for(let i=0;i<this.current.length;i++){
-      const e=this.current[i]
-      const prev=this.previous.get(e.id)
+      const current=this.current[i]
+      const prev=this.previous.get(current.id)
+      const e=current.build<1 || current.morphProgress!=null || current.research || current.firebat?.mode==='vent'
+        ? progressPose(prev,current,t) : current
       if(e.ghost && prev?.ghost?.phase===e.ghost.phase && t<1){
         const from=prev.ghost, to=e.ghost, yaw=to.aim-from.aim
         // Preserve the impact frame and any cancelled aim. Between snapshots
@@ -984,12 +1042,13 @@ export class Stage {
     this.skybox.update(this.camera,envSettings,time,flash)
     const needSurfaceLift=snow||this.creepActive
     this.actors.finish(time,playAt,view.frame.winner!=null,needSurfaceLift?this.snowTop:undefined,view.speed)
+    this.heroRecognition.update(this.actors,view.frame,selected,this.surfaceHeightAt,needSurfaceLift?this.snowTop:undefined)
     this.onCombatFrame?.(time)
     const base=view.tutorialBase
     const onPad=base&&!this.whitebox.root.visible&&mapLayout(view.frame.map).starts.some(
       p=>Math.abs(p.x-base.x)<.5&&Math.abs(p.y-base.y)<.5)
     this.guides.showBaseGuide(onPad?base:null,this.groundHeightAt,needSurfaceLift?this.snowTop:undefined)
-    this.guides.draw(view,ping,this.surfaceHeightAt,time,nowSec,poses)
+    this.guides.draw(view,ping,this.surfaceHeightAt,time,nowSec,poses,hoverId)
     this.effects.draw(time)
     this.crispVfx.draw(time)
     this.tacticalFields.update(view.frame,time,poses,this.battleLights)
@@ -1018,6 +1077,7 @@ export class Stage {
     }
     // Update scene world matrices ONCE per frame across depth prepass, puddle reflection, and main pass.
     updateFieldMatrices(this.scene,this.fieldProjection)
+    this.heroRecognition.syncPose()
     const prevAutoMatrix=this.scene.matrixWorldAutoUpdate
     this.scene.matrixWorldAutoUpdate=false
     try{
@@ -1034,7 +1094,7 @@ export class Stage {
       this.fieldProjection.end()
       this.scene.matrixWorldAutoUpdate=prevAutoMatrix
     }
-    this.labels.draw(this.camera,this.actors,selected,view.frame)
+    this.labels.draw(this.camera,this.actors,selected,view.frame,this.heroRecognition,time)
     const dtMs=this.lastGpuPumpAt?Math.max(0,now-this.lastGpuPumpAt):16
     this.lastGpuPumpAt=now
     graphicsQuality.recordFrame(dtMs,live&&!this.disposed)
@@ -1070,6 +1130,7 @@ export class Stage {
     this.fieldProjection.dispose()
     this.ports.dispose()
     this.battleLights.dispose()
+    this.heroRecognition.dispose()
     this.actors.dispose()
     this.guides.dispose()
     this.fallbackCreep?.dispose()

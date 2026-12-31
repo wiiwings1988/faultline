@@ -18,6 +18,8 @@ export class FieldCamera {
   size=mapSize()
   relief=false
   fit=false
+  pitch=elevation
+  yaw=0
   #lookTarget=new Vector3()
   #cachedBounds={x:0,y:0,w:0,h:0}
   #boundsDirty=true
@@ -44,14 +46,16 @@ export class FieldCamera {
   }
   bounds() {
     if(this.#boundsDirty){
-      const w=this.rect.width/this.scale,h=this.rect.height/(sin*this.scale)
+      const pSin=Math.sin(this.pitch)
+      const w=this.rect.width/this.scale,h=this.rect.height/(pSin*this.scale)
       this.#cachedBounds={x:this.center.x-w/2,y:this.center.y-h/2,w,h}
       this.#boundsDirty=false
     }
     return this.#cachedBounds
   }
   look(p) {
-    const w=this.rect.width/this.scale,h=this.rect.height/(sin*this.scale)
+    const pSin=Math.sin(this.pitch), pCos=Math.cos(this.pitch)
+    const w=this.rect.width/this.scale,h=this.rect.height/(pSin*this.scale)
     const {width:W,height:H}=this.size
     const x=w>W+2*this.margin?W/2:clamp(p.x,w/2-this.margin,W-w/2+this.margin)
     const y=h>H+2*this.margin?H/2:clamp(p.y,h/2-this.margin,H-h/2+this.margin)
@@ -59,19 +63,54 @@ export class FieldCamera {
     this.#cachedBounds={x:x-w/2,y:y-h/2,w,h}
     this.#boundsDirty=false
     const d=this.relief?10000:3800
-    this.camera.position.set(x,sin*d,y+cos*d)
+    const horiz=pCos*d
+    const ex=x-Math.sin(this.yaw)*horiz
+    const ez=y+Math.cos(this.yaw)*horiz
+    this.camera.position.set(ex,pSin*d,ez)
+    this.camera.up.set(Math.sin(this.yaw)*pSin,pCos,-Math.cos(this.yaw)*pSin)
     this.camera.lookAt(this.#lookTarget.set(x,0,y))
     this.camera.updateMatrixWorld()
+  }
+  applyDirective(dir) {
+    if(!dir)return
+    if(dir.reset){
+      this.pitch=elevation
+      this.yaw=0
+      this.camera.up.set(0,1,0)
+      this.reset()
+      if(Number.isFinite(dir.x)&&Number.isFinite(dir.y))this.look(dir)
+      return
+    }
+    let needsResize=false
+    if(Number.isFinite(dir.pitchDeg)){
+      this.pitch=clamp((dir.pitchDeg*Math.PI)/180,0.28,1.35)
+      needsResize=true
+    }
+    if(Number.isFinite(dir.yawDeg)){
+      // WC3 standard camera rotation is 90 deg (facing North = -Z); yaw=0 in FieldCamera is North-up
+      this.yaw=((90-dir.yawDeg)*Math.PI)/180
+      needsResize=true
+    }
+    if(Number.isFinite(dir.zoomFactor)){
+      this.fit=false
+      this.factor=clamp(dir.zoomFactor,0.65,2.4)
+      needsResize=true
+    }
+    if(needsResize)this.resize()
+    if(Number.isFinite(dir.x)&&Number.isFinite(dir.y))this.look(dir)
   }
   setMap(map){
     this.size=mapSize(map)
     this.relief=hasRelief(map)
-    this.heightAt=this.relief?stormRegion(map).heightAt:undefined
+    const region=this.relief?stormRegion(map):null
+    this.heightAt=region?.heightAt
+    this.minY=region?.verticalRange?.minY??-36
+    this.maxY=region?.verticalRange?.maxY??210
     this.margin=map==='coastal'?160:0
     this.camera.far=this.relief?22000:7400
     this.reset()
   }
-  reset() { this.fit=false;this.factor=1; this.resize() }
+  reset() { this.fit=false;this.factor=1;this.pitch=elevation;this.yaw=0;this.camera.up.set(0,1,0); this.resize() }
   setCloseView(close,minDepth=0) {
     this.fit=false
     this.factor=close?MAX_ZOOM_FACTOR:MIN_ZOOM_FACTOR
@@ -106,16 +145,20 @@ export class FieldCamera {
   }
   ground(p) {
     const {left,top,width,height}=this.rect
-    const x=this.center.x+(p.x-left-width/2)/this.scale
-    const flat=this.center.y+(p.y-top-height/2)/(sin*this.scale)
+    const pSin=Math.sin(this.pitch), pCos=Math.cos(this.pitch)
+    const sx=(p.x-left-width/2)/this.scale
+    const sy=(p.y-top-height/2)/(pSin*this.scale)
+    const cY=Math.cos(this.yaw), sY=Math.sin(this.yaw)
+    const x=this.center.x+sx*cY-sy*sY
+    const flat=this.center.y+sx*sY+sy*cY
     if(!this.relief)return {x,y:flat}
-    const slope=sin/cos
+    const slope=pSin/pCos
     // Traverse from the eye to the water plane. Between a row and its
     // diagonal the bed is linear, so the first zero gives the visible face.
     const atX=clamp(x,0,this.size.width), step=16
     const cross=step-atX%step
-    let z=Math.min(this.size.height,flat+210/slope)
-    const end=Math.max(0,flat-36/slope)
+    let z=Math.min(this.size.height,flat+this.maxY/slope)
+    const end=Math.max(0,flat+this.minY/slope)
     const gap=v=>(v-flat)*slope-this.heightAt(atX,v)
     if(gap(z)<=0)return {x:atX,y:clamp(z,0,this.size.height)}
     while(z>end){
@@ -139,6 +182,14 @@ export class FieldCamera {
   project(x,y,h=0) {
     if(this.relief)h+=this.heightAt(x,y)
     const {left,top,width,height}=this.rect
-    return {x:left+width/2+(x-this.center.x)*this.scale,y:top+height/2+((y-this.center.y)*sin-h*cos)*this.scale}
+    if(this.yaw===0&&this.pitch===elevation){
+      return {x:left+width/2+(x-this.center.x)*this.scale,y:top+height/2+((y-this.center.y)*sin-h*cos)*this.scale}
+    }
+    const pSin=Math.sin(this.pitch), pCos=Math.cos(this.pitch)
+    const dx=x-this.center.x, dy=y-this.center.y
+    const cY=Math.cos(this.yaw), sY=Math.sin(this.yaw)
+    const rx=dx*cY+dy*sY
+    const ry=-dx*sY+dy*cY
+    return {x:left+width/2+rx*this.scale,y:top+height/2+(ry*pSin-h*pCos)*this.scale}
   }
 }

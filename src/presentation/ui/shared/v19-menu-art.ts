@@ -1,12 +1,14 @@
-import starcraftLogo from '../../../../assets/ui/tavern/craft-chronicles-05b.webp'
+import openingLogo from '../../../../assets/ui/tavern/craftvs-opening.webp'
+import compactLogo from '../../../../assets/ui/tavern/craftvs-compact.webp'
 import menuCardVersus from '../../../../assets/ui/v19/menu-card-versus.webp'
 import menuCardQuick from '../../../../assets/ui/v19/menu-card-quick.webp'
 import menuCardCampaign from '../../../../assets/ui/v19/menu-card-campaign.webp'
 import menuCardManual from '../../../../assets/ui/v19/menu-card-manual.webp'
 
-/** Main Menu subset of V19 artwork and the selected Craft Chronicles logo so cold Main Menu boot never downloads Lobby/Campaign/Victory backdrops. */
+/** Keep the Craft Versus title and menu independent of the heavier lobby and campaign backdrops. */
 export const v19MenuArt = {
-  starcraftLogo,
+  openingLogo,
+  compactLogo,
   menuCardVersus,
   menuCardQuick,
   menuCardCampaign,

@@ -456,7 +456,7 @@ export class Wc3BodyBatch {
 
 /**
  * Attaches intra-body submesh batching to a live `Wc3Body`.
- * Call after `visibleBounds` / `baseSplat` measurement on `body.rig`.
+ * Call after `visibleBounds` measurement on `body.rig`.
  * Buildings and LightSockets rigs skip submesh proxy creation to preserve per-geoset construction/socket indexing,
  */
 export function attachWc3BodyBatch(body, gltf) {

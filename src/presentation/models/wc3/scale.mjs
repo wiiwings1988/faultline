@@ -23,3 +23,29 @@ export function fieldModelScale(spec, customRig = false) {
   if (!spec.building || spec.neutral || customRig) return spec.modelScale
   return spec.modelScale * (buildingScale[spec.rawcode] ?? 1)
 }
+
+// PLACEHOLDER_WC3. Relative to each stock model's authored size. Judge a
+// hero among its own troops, without the ground insignia, at battle pitch.
+const heroAndSummonScale = {
+  Hamg:1.22, Hpal:1.47, Hmkg:1.50, Hblm:1.50,
+  Ofar:1.17, Obla:1.12, Otch:1.04, Oshd:1.14,
+  Udea:1.22, Ulic:1.10, Udre:1.32, Ucrl:1.18,
+  Ekee:1.20, Edem:1.45, Emoo:1.18, Ewar:1.50,
+
+  // Metamorphosis replaces the body. Avatar keeps the Mountain King rig.
+  Edmm:1.30, ninf:1.40, hphx:1.65, hpxe:1.16, espv:1.40, even:1.06,
+
+  // The original elemental, wolf and beetle ranks already grow in size.
+  // Compress that spread so a pack still leaves its caster visible.
+  hwat:.78, hwt2:.62, hwt3:.53, efon:.73,
+  osw1:.90, osw2:.72, osw3:.63,
+  osp1:.59, osp2:.65, osp3:.69, osp4:.74,
+  nowl:.74, now2:.76, now3:.78,
+  ucs1:1.18, ucs2:1.05, ucsB:1.05, ucs3:.96, ucsC:.96,
+}
+
+export function battleRigScale(spec, customRig = false, avatar = false) {
+  if (customRig || spec.building) return fieldModelScale(spec, customRig)
+  const factor = avatar && spec.rawcode === 'Hmkg' ? 2.25 : heroAndSummonScale[spec.rawcode] ?? 1
+  return spec.modelScale * factor
+}

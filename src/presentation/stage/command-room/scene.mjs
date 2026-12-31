@@ -1,5 +1,6 @@
 import * as T from 'three'
 import {factions} from './units.mjs'
+import {artanisOrigin} from './artanis.mjs'
 
 const {sin,cos}=Math
 const palettes={
@@ -73,7 +74,7 @@ function lights(scene){
     bounce.intensity=hive?3:bay?26:7+1.8*sin(t*1.47)
     if(hive)ignition.position.set(0,4,-13)
     else if(bay)ignition.position.set(.6,26.1,2.5)
-    else ignition.position.set(-3,15.3,9.7)
+    else ignition.position.set(-3,15.3,9.7).add(artanisOrigin)
     ignition.color.setHex(pal.glint)
     ignition.intensity=bay?16+6*order:hive?84+8*sin(t*2.6)+3*sin(t*5.9)+95*order:.25+.09*sin(1.47*t)+.3*order
   }

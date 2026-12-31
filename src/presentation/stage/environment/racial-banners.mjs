@@ -1,6 +1,7 @@
 import * as T from 'three'
 import {Fn, abs, clamp, float, floor, mix, select, sin, smoothstep, vec2, vec3} from 'three/tsl'
 import emblemsAtlasUrl from '../../../../assets/environment/banners/01/emblems.webp'
+import {displayColorForTeam, fieldAllyColorsActive, getAllyColorMode} from '../../team-palette.ts'
 import {mutableEnvTexture} from './tsl-material.mjs'
 
 const CELL = 256
@@ -209,15 +210,24 @@ export function resolveBannerAssignments(flagSites, {layout, frame} = {}) {
 
   const teamRace = new Map([[viewerTeam, playerRace]])
   const teamColor = new Map()
+  const allyPaletteOn = fieldAllyColorsActive()
+  const allyMode = getAllyColorMode()
   if (Array.isArray(frame?.players)) {
     for (const pl of frame.players) {
       if (pl && typeof pl.team === 'number') {
         teamRace.set(pl.team, normalizeRace(pl.race))
-        if (typeof pl.color === 'string' && pl.color.startsWith('#')) {
+        if (allyPaletteOn) {
+          teamColor.set(pl.team, displayColorForTeam(pl.team, frame))
+        } else if (typeof pl.color === 'string' && pl.color.startsWith('#')) {
           teamColor.set(pl.team, pl.color)
         }
       }
     }
+  }
+  if (allyPaletteOn) {
+    teamColor.set(viewerTeam, displayColorForTeam(viewerTeam, frame))
+    const oppTeam = viewerTeam === 0 ? 1 : 0
+    if (!teamColor.has(oppTeam)) teamColor.set(oppTeam, displayColorForTeam(oppTeam, frame))
   }
   const raceForTeam = team => teamRace.get(team) ?? (allySet.has(team) ? playerRace : aiRace)
 
@@ -308,9 +318,9 @@ export function resolveBannerAssignments(flagSites, {layout, frame} = {}) {
     const ally = pick ? pick.ally : i % 2 === 0
     const race = pick ? pick.race : (ally ? playerRace : aiRace)
     const raceIdx = RACE_TO_BANNER_INDEX[race] ?? 0
-    const color = pick?.color || ''
+    const color = pick?.color || (allyPaletteOn ? displayColorForTeam(ally ? viewerTeam : (viewerTeam === 0 ? 1 : 0), frame) : '')
     list.push({ally, race, raceIdx, color})
-    sig += `${i ? '|' : ''}${ally ? 1 : 0}:${raceIdx}:${color}`
+    sig += `${i ? '|' : ''}${allyMode}:${ally ? 1 : 0}:${raceIdx}:${color}`
   }
 
   return {sig, list}

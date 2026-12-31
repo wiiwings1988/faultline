@@ -825,6 +825,8 @@ html[data-cursor-pressed="1"] #hud .hud-guard-host {
     linear-gradient(90deg,var(--key-base),var(--pane) 48%,var(--key-base));
   box-shadow:0 25px 62px 12px #000d,0 0 0 2px var(--edge),inset 0 0 40px 9px #000c;
 }
+/* The active plate supplies --council-crown-x on #hud. For the same skin
+   the crown sits on opposite sides under the two battle rules. */
 #hud .wc-council[data-race="wc_orc"] {
   --cut:polygon(0 0,calc(100% - 12px) 0,100% 11px,100% 100%,10px 100%,0 calc(100% - 9px));
 }
@@ -844,17 +846,20 @@ html[data-cursor-pressed="1"] #hud .hud-guard-host {
   background-image:var(--council-atlas,none);background-repeat:no-repeat;
   background-size:calc(2172 * var(--unit)) calc(852 * var(--unit));
 }
-/* Centre the crown above the heading and the matching gem below the actions. */
+/* Centre the crown above the heading and the matching gem below the actions.
+   Clip horizontally around the portrait crown so the adjacent radar crest never intrudes. */
 #hud .council-rim::before,#hud .council-rim::after {
-  left:0;right:0;background-position-x:calc(50% - 116 * var(--unit));
+  left:50%;right:auto;width:calc(336 * var(--unit));transform:translateX(-50%);
+  background-position-x:calc(50% - var(--council-crown-x, 0) * var(--unit));
+  mask-composite:intersect;
 }
 #hud .council-rim::before {
   top:calc(-232 * var(--unit));height:calc(282 * var(--unit));background-position-y:calc(-200 * var(--unit));
-  mask-image:linear-gradient(black 93%,transparent);
+  mask-image:linear-gradient(90deg,transparent,black 15% 85%,transparent),linear-gradient(black 93%,transparent);
 }
 #hud .council-rim::after {
   bottom:calc(-51 * var(--unit));height:calc(141 * var(--unit));background-position-y:calc(-708 * var(--unit));
-  mask-image:linear-gradient(transparent,black 28%);
+  mask-image:linear-gradient(90deg,transparent,black 15% 85%,transparent),linear-gradient(transparent,black 28%);
 }
 #hud .council-rim i {
   position:absolute;top:0;bottom:0;width:calc(36 * var(--unit));

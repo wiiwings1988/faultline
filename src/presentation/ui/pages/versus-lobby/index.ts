@@ -1,13 +1,17 @@
-import {applyClassicCatalogMap,clearClassicMapPreviewCache,getCatalogMapById,getCatalogMaps,isMapReadyLocal} from '../../../maps/map-library.ts'
-import type {RaceId, UIPage, UIPageContext} from '../../types.ts'
+import type {RoomStateSnapshot,MultiplayerStateSnapshot} from '../../../../application/contracts.ts'
+import type {MatchRules} from '../../../../domain/shared.ts'
+import {updateDeskLineup} from '../../shared/preparation.ts'
+import {resolveMapRef} from '../multiplayer/helpers.ts'
+import {RuleSwitch} from './rule-switch.ts'
+import {TableControls} from './table-controls.ts'
+import {clearClassicMapPreviewCache,getCatalogMapById} from '../../../maps/map-library.ts'
+import type {RaceId, UIPage, UIPageContext, UISharedState} from '../../types.ts'
 import {VersusMapVaultController} from './map-browser.ts'
 import {createMapConsole} from './map-console.mjs'
 import {LobbySkin} from './foundry.mjs'
-import {createSound} from './sound.mjs'
 import {HangarView} from './hangar-view.ts'
 import {Lineup,raceForLaunch,type Seat} from './lineup.ts'
 import {SeatPanel} from './seats.ts'
-import {requestOnlineStart} from './online-start.ts'
 import {addRoomTools,availableRaces,hasWcAssets,renderVersusLobbyView,syncControls} from './view.ts'
 
 const aiCycleOrder: readonly (RaceId | 'random')[] = [...availableRaces, 'random']
@@ -17,34 +21,43 @@ type FullDocument=Document & {webkitFullscreenEnabled?:boolean,webkitFullscreenE
 export class VersusLobbyPage implements UIPage {
   readonly id = 'versus' as const
   private readonly mapVault = new VersusMapVaultController()
-  private readonly offline = new Lineup()
-  private readonly online = new Lineup('open')
-  private mode: 'solo'|'room'|'match' = 'solo'
-  private get lineup(){return this.mode==='solo'?this.offline:this.online}
-  private submitting = false
-  private readonly bySize = new Map<number,string>()
+  private readonly lineup = new Lineup()
+  private lastMap=''
+  private previousSnapshot?:RoomStateSnapshot
+  private previousConnection=''
+  private lastNetworkError=''
+  private selectedRules?:MatchRules|'training'
+  private rules?:RuleSwitch
+  private table?:TableControls
+  private lastCountdown=0
+  private publicCountdown=false
+  private waitingForMap=false
+  private get room(){
+    const room=this.ctx?.services.multiplayer?.getState().room
+    return room?.mapBased?room:undefined
+  }
+  private get canChangeMap(){
+    const state=this.ctx?.services.multiplayer?.getState()
+    return !state?.room || !!state.room.mapBased && state.room.hostPlayerId===state.playerId &&
+      state.status==='connected' && state.room.status==='lobby' && !state.room.countdownEndsAt
+  }
   private root?: HTMLElement
   private ctx?: UIPageContext
   private maps?: ReturnType<typeof createMapConsole>
   private readonly skin = new LobbySkin()
-  private sound?: ReturnType<typeof createSound>
   private seats?: SeatPanel
   private scene?: HangarView
   private fileInput?: HTMLInputElement
   private abort?: AbortController
-  private preview?: HTMLDialogElement
-  private launchAt?:number
   private casting:Promise<void>=Promise.resolve()
   private hintTimer=0
 
   mount(container:HTMLElement,ctx:UIPageContext) {
     this.unmount()
     this.ctx=ctx
-    this.mode=ctx.state.tavernLaunch??'solo'
     const controller=this.abort=new AbortController()
     const root=this.root=document.createElement('div')
     root.className='vs-room versus-lobby-stage-wrap'
-    root.dataset.launch=this.mode
     root.innerHTML=renderVersusLobbyView(ctx)
     addRoomTools(root)
     const vault=document.createElement('div')
@@ -56,26 +69,34 @@ export class VersusLobbyPage implements UIPage {
     input.hidden=true
     root.append(input,vault)
     container.replaceChildren(root)
-    this.mapVault.attach(vault,ctx,()=>input.click())
-    this.preview=root.querySelector<HTMLDialogElement>('.vs-plan')!
+    this.mapVault.attach(vault,this.vaultContext(ctx),()=>input.click())
     this.casting=this.skin.mount(root).catch(error=>{
       if(this.root!==root)return
       console.error('对战面板材质载入失败',error)
       this.notice('对战面板加载失败，保留当前外壳。')
     })
-    this.sound=createSound()
-    this.scene=new HangarView(root,controller.signal)
+    this.scene=new HangarView(root,controller.signal,ctx.services.playSound)
     this.maps=createMapConsole(root.querySelector('.vs-map')!,()=>this.openVault())
-    this.seats=new SeatPanel(root,this.lineup,kind=>this.edited(kind),this.mode)
-    if (!ctx.services.multiplayer) {
-      const mpNav = root.querySelector<HTMLElement>('.vs-net-tabs [data-ui-nav="multiplayer"]')
-      if (mpNav) mpNav.hidden = true
-    }
-    root.querySelector<HTMLSelectElement>('[data-match-rules]')!.onchange = () => this.onStateChange(ctx)
-    if(this.mode!=='solo' && ctx.services.multiplayer){
-      // A server acknowledgement may still arrive after a network timeout.
-      const stop=ctx.services.multiplayer.subscribe(()=>this.updateLaunch())
-      controller.signal.addEventListener('abort',stop,{once:true})
+    const mp=ctx.services.multiplayer
+    if(hasWcAssets)this.rules=new RuleSwitch(root,controller.signal,value=>{
+      if(ctx.state.busy || !this.canChangeMap)return
+      ctx.services.playSound('tab')
+      if(this.room){
+        if(value!=='training')mp?.updateRoom({rules:value})
+      } else {
+        this.selectedRules=value
+        this.onStateChange(ctx)
+      }
+    },ctx.services.playSound)
+    this.table=new TableControls(root,ctx,this.lineup,controller.signal,()=>this.preset(),(msg,err)=>this.notice(msg,err))
+    this.seats=new SeatPanel(root,this.lineup,kind=>this.edited(kind),ctx.services.playSound,{
+      invite:(side,team)=>this.table?.invite(side,team),
+      updateSeat:patch=>mp?.updateSeat(patch),
+    })
+    if(mp){
+      const off=mp.subscribe(st=>this.network(st))
+      controller.signal.addEventListener('abort',off,{once:true})
+      this.network(mp.getState())
     }
     this.bindEvents(root,controller.signal)
     this.onStateChange(ctx)
@@ -91,35 +112,137 @@ export class VersusLobbyPage implements UIPage {
 
   async whenSceneReady(){await this.scene?.ready}
 
+  private preset():MatchRules|undefined{
+    // A room can outlive this page. Never launch with a stale local slider.
+    const room=this.room
+    if(room)return room.rules
+    return !hasWcAssets || this.isScriptedUgc || this.selectedRules==='training' ? undefined : this.selectedRules
+  }
+
+  private network(st:MultiplayerStateSnapshot){
+    const ctx=this.ctx
+    if(!ctx || !this.root)return
+    if(st.error && st.error!==this.lastNetworkError)this.notice(st.error,true)
+    this.lastNetworkError=st.error
+    const room=st.room
+    if(room?.mapBased && room===this.previousSnapshot && st.status===this.previousConnection)return
+    this.previousSnapshot=room??undefined
+    this.previousConnection=st.status
+    if(!room?.mapBased){
+      if(this.lastMap){
+        this.lastMap=''
+        this.publicCountdown=false
+        this.waitingForMap=false
+        ctx.patchState({tavernLaunch:'solo'})
+      }else if(this.lineup.self.name!==st.playerName){
+        this.onStateChange(ctx)
+        return
+      }else this.updateLaunch()
+      this.table?.sync(st,this.isScriptedUgc)
+      return
+    }
+    const mine=room.seats.find(s=>s.role==='human' && s.playerId===st.playerId)
+    const race=mine?.race && mine.race!=='random'?mine.race:ctx.state.playerRace
+    const roster=mine?.rosterMode??ctx.state.rosterMode
+    const sig=room.code+'@'+room.mapRevision
+    const changed=sig!==this.lastMap
+    this.lastMap=sig
+    const patch:Partial<UISharedState>={}
+    if(ctx.state.tavernLaunch!=='room')patch.tavernLaunch='room'
+    if(race!==ctx.state.playerRace)patch.playerRace=race
+    if(roster!==ctx.state.rosterMode || roster!==ctx.state.skinMode)patch.rosterMode=patch.skinMode=roster
+    if(room.countdownEndsAt && !room.isPrivate && !this.publicCountdown){
+      this.publicCountdown=true
+      this.rules?.hide()
+      if(this.table?.open)this.table.close()
+    }
+    if(!room.countdownEndsAt)this.publicCountdown=false
+    if(changed){
+      this.rules?.hide()
+      if(this.mapVault.isOpen)this.mapVault.closeModal()
+      this.waitingForMap=room.map.mapId==='local'
+      if(!this.waitingForMap)patch.selectedMap=room.map.mapId
+      else void this.syncRoomMap(sig,room)
+    }
+    if(!this.canChangeMap && this.mapVault.isOpen)this.mapVault.closeModal()
+    if(Object.keys(patch).length)ctx.patchState(patch)
+    else this.onStateChange(ctx)
+  }
+
+  private async syncRoomMap(sig:string,room:RoomStateSnapshot){
+    const ctx=this.ctx!, signal=this.abort!.signal
+    try{
+      const loaded=await ctx.services.multiplayer?.applyRoomCustomLayout?.()
+      if(signal.aborted || this.lastMap!==sig)return
+      if(!loaded)throw Error('未收到地图布局，请等待房主同步。')
+      this.waitingForMap=false
+      ctx.patchState({selectedMap:'local',localMap:{...loaded,catalogId:room.map.catalogId},lobbyError:false})
+    }catch(error){
+      if(!signal.aborted && this.lastMap===sig)this.notice(error instanceof Error?error.message:String(error),true)
+    }
+  }
+
+  private vaultContext(ctx:UIPageContext):UIPageContext {
+    return {...ctx,patchState:patch=>this.selectMap(ctx,patch)}
+  }
+  private selectMap(ctx:UIPageContext,patch:Partial<UISharedState>){
+    const room=this.room
+    if(!this.ctx || !this.canChangeMap){
+      if(this.ctx && ctx.state.busy)ctx.patchState({busy:false})
+      return
+    }
+    if(!room||!patch.selectedMap){ctx.patchState(patch);return}
+    const local=patch.localMap??ctx.state.localMap
+    const map=resolveMapRef(patch.selectedMap,local)
+    const counts=[0,0]
+    for(const seat of room.seats)if(seat.role==='human')counts[seat.side]++
+    const error=map.mapId==='local'&&local?.region.crosscraft?.mode==='ugc_scripted'
+      ?'脚本地图只支持单人游玩，请先离桌。'
+      :counts[0]>Math.ceil(map.starts/2)||counts[1]>Math.floor(map.starts/2)
+      ?'新地图容不下当前两队的真人，请先换位或选择更大的地图。':''
+    if(ctx.state.busy)ctx.patchState({busy:false})
+    if(error){
+      if(room.map.mapId==='local')void this.syncRoomMap(this.lastMap,room)
+      this.notice(error,true)
+      return
+    }
+    ctx.services.multiplayer?.updateRoom({map,syncLocalLayout:map.mapId==='local'})
+  }
+
   onStateChange(ctx:UIPageContext){
     const root=this.root
     if(!root)return
     this.ctx=ctx
-    this.mapVault.updateContext(ctx)
+    this.mapVault.updateContext(this.vaultContext(ctx))
     const {playerRace,scenario,lobbyError,lobbyNotice,busy}=ctx.state
-    this.lineup.sync(ctx.state)
-    const rules = root.querySelector<HTMLSelectElement>('[data-match-rules]')!
-    const cross = this.lineup.current.some(s => (s.role === 'self' || s.role === 'cpu') && s.race.startsWith('wc_')) ||
-      (ctx.state.selectedMap === 'local' && !!ctx.state.localMap?.region.crosscraft)
-    rules.options[0].disabled = cross || (hasWcAssets && this.mode!=='solo')
-    if (hasWcAssets && rules.options[0].disabled && !rules.value) {
-      // Only choose a default while leaving the three-race training setup.
-      // A deliberate preset takes priority, including when changing factions.
-      rules.value = this.mode==='solo' && playerRace.startsWith('wc_') ? 'warcraft' : 'starcraft'
+    const st=ctx.services.multiplayer?.getState(),room=this.room
+    const scripted=!room && this.isScriptedUgc
+    if(room && st)this.lineup.loadRoom(room,st.playerId)
+    else {
+      this.lineup.setCapacity(this.starts)
+      this.lineup.sync(ctx.state,st?.playerName)
     }
-    rules.disabled = busy || this.mode==='match'
-    if(this.mode!=='match' && !busy && !lobbyError && this.starts>=2*this.lineup.size){
-      const key=ctx.state.selectedMap==='local'?ctx.state.localMap?.catalogId??'local':ctx.state.selectedMap
-      this.bySize.set(this.lineup.size,key)
+    const cross=this.lineup.current.some(s=>(s.role==='self'||s.role==='cpu')&&s.race.startsWith('wc_')) ||
+      (ctx.state.selectedMap==='local'&&!!ctx.state.localMap?.region.crosscraft)
+    if(!room && hasWcAssets && !scripted && (!this.selectedRules || (cross && this.selectedRules==='training'))){
+      this.selectedRules=playerRace.startsWith('wc_')?'warcraft':'starcraft'
     }
-    this.sound?.enable(!ctx.services.isMuted())
+    this.rules?.sync(this.preset(),busy||!this.canChangeMap,scripted,!cross&&!room)
+    if(busy||ctx.state.guideOpen||ctx.state.settingsOpen)this.rules?.hide()
     syncControls(root,ctx)
-    this.seats?.render(scenario==='sc2'||playerRace!=='terran')
-    this.maps?.sync(ctx, this.lineup.config)
+    this.seats?.render(scenario==='sc2'||playerRace!=='terran',room,st?.playerId,scripted)
+    this.maps?.sync(ctx,this.lineup.previewConfig(this.preset()))
+    root.querySelector<HTMLElement>('.vs-teams')!.inert=!!room&&st?.status!=='connected'
+    root.querySelectorAll<HTMLButtonElement>('[data-lobby-cmd="open-map-vault"],[data-vm="vault"]').forEach(b=>{
+      b.disabled=busy||!this.canChangeMap
+      b.title=room&&!this.canChangeMap?'由房主选择地图':'切换地图'
+    })
+    if(this.table){
+      this.table.sync(st,scripted)
+      if(!busy && !this.waitingForMap)updateDeskLineup(ctx,this.preset(),this.lineup.setupSeats())
+    }
     this.updateLaunch()
     if(lobbyError||busy)this.notice(lobbyNotice,lobbyError)
-    else if(root.querySelector('.vs-lobby-notice')?.classList.contains('error'))this.notice('')
-    if(this.mapVault.isOpen)this.mapVault.refreshBody()
   }
 
   private notice(message:string,error=false){
@@ -128,12 +251,13 @@ export class VersusLobbyPage implements UIPage {
     window.clearTimeout(this.hintTimer)
     box.hidden=!message
     box.textContent=message
+    box.title=message
     box.classList.toggle('error',error)
     if(message)this.hintTimer=window.setTimeout(()=>{box.hidden=true},error?6800:3400)
   }
   private get starts(){
     const state=this.ctx!.state
-    if(state.selectedMap==='local')return state.localMap?.starts??state.localMap?.region.layout.starts.length??0
+    if(state.selectedMap==='local')return state.localMap?.region.layout.starts.length??state.localMap?.starts??0
     return getCatalogMapById(state.selectedMap)?.starts??2
   }
   private get isScriptedUgc(){
@@ -146,36 +270,53 @@ export class VersusLobbyPage implements UIPage {
     const panel=this.root.querySelector<HTMLElement>('.vs-offline-body')!
     const text=panel.querySelector<HTMLElement>('[data-vs-status]')!
     const play=panel.querySelector<HTMLButtonElement>('[data-lobby-cmd="launch-match"]')!
-    const preview=panel.querySelector<HTMLButtonElement>('[data-vs="preview"]')!
+    const label=play.querySelector<HTMLElement>('.vs-inscription b')!
     const {busy}=this.ctx.state
-    const scriptedUgc=this.isScriptedUgc
-    const missing=!scriptedUgc && this.mode!=='match' && this.starts<this.lineup.size*2
-    if(this.mode!=='solo' && !(scriptedUgc && this.mode==='room')){
-      const mp=this.ctx.services.multiplayer
-      const current=mp?.getState()
-      const active=current?.room?'返回房间':(current?.matchmaking.ticket||current?.matchmaking.proposal)?'查看匹配':''
-      const size=this.lineup.size
-      play.disabled=busy||!mp||(!active&&missing)
-      play.textContent=busy?'请稍候…':active||(this.mode==='match'?'开始匹配':'创建房间')
-      preview.disabled=busy
-      preview.textContent='返回桌边'
-      text.textContent=!mp?'本版本未启用联机':active?'已有房间或匹配，继续原进度':missing?'需要 '+size*2+' 个出生点，请换图':
-        size+'V'+size+(this.mode==='match'?' · 尚未加入队列':' · 公开房间，建房后可邀请或补电脑')
+    const mp=this.ctx.services.multiplayer,st=mp?.getState(),room=this.room
+    const active=st?.room?'返回房间':st?.matchmaking.ticket||st?.matchmaking.proposal?'查看匹配':''
+    if(!room && active){
+      play.disabled=busy||!mp
+      label.textContent=active
+      text.textContent='已有房间或匹配，继续原进度'
       return
     }
-    const live=scriptedUgc||this.lineup.canPlay
-    const vacant=!scriptedUgc&&this.lineup.current.some(s=>s.role==='empty')
-    play.parentElement!.hidden=!live
-    play.disabled=busy||missing||!live
-    play.textContent=busy?'部署中…':'开始游戏'
-    preview.classList.toggle('amber',!live)
-    preview.disabled=busy
-    preview.textContent=missing?'匹配地图':vacant?'填补空位':this.mode!=='solo'?'返回桌边':'出战预演'
-    panel.classList.toggle('vs-planning',!live)
-    text.textContent=scriptedUgc?'RPG 脚本地图 · 角色与敌军由脚本接管，种族仅作控制台外观':
-      missing?'需要 '+this.lineup.size*2+' 个出生点':live?(this.lineup.size>1?this.lineup.size+'V'+this.lineup.size+' 离线对抗电脑':''):'含本地占位玩家 · 请前往联机大厅'
-    text.title=scriptedUgc?'脚本型 UGC 地图不生成常规对战基地与农民，所选种族仅决定底部控制台边框风格。':
-      live?'':'离线模式支持 1V1～4V4 对抗电脑；真人联机请点击上方「联机大厅 ↗」或顶部导航「联机」。'
+    if(room && st){
+      const host=room.hostPlayerId===st.playerId
+      const mine=room.seats.find(s=>s.role==='human' && s.playerId===st.playerId)
+      const live=room.seats.filter(s=>s.role==='human'||s.role==='cpu')
+      const balanced=live.some(s=>s.side===0)&&live.some(s=>s.side===1)
+      const wait=live.filter(s=>s.role==='human'&&s.playerId!==room.hostPlayerId&&(!s.ready||!s.connected))
+      const countdown=room.countdownEndsAt
+      const loading=room.status!=='lobby'||this.waitingForMap
+      const connected=st.status==='connected'
+      if(!room.isPrivate){
+        const required=room.seats.filter(s=>s.role!=='empty' && !(s.role==='cpu' && s.fixedCpu)).length
+        const missing=required-room.seats.filter(s=>s.role==='human'&&s.connected).length
+        const pending=room.pendingTeams?.length??0
+        play.disabled=true
+        label.textContent=loading?'同步中…':countdown?'即将开战':pending?'等待确认':'公开招募中'
+        text.textContent=!connected?'正在恢复连接':loading?'同步地图与席位…':countdown?
+          '开战倒计时 '+Math.max(0,Math.ceil((countdown-(mp?.serverNow?.()??Date.now()))/1000))+' 秒':
+          required<2?'请开放至少 2 个真人席位':!balanced&&!missing?'双方都需要参战者':
+          '还差 '+missing+' 人'+(pending?' · '+pending+' 人确认中':' · 人齐自动开战')
+        text.title=text.textContent
+        return
+      }
+      play.disabled=busy||loading||!connected||!mine||host&&!countdown&&(!balanced||!!wait.length)
+      label.textContent=loading?'同步中…':host?countdown?'取消倒计时':'开始游戏':mine?.ready?'取消准备':'准备出战'
+      text.textContent=!connected?'正在恢复连接':loading?'同步地图与席位…':countdown?
+        '开战倒计时 '+Math.max(0,Math.ceil((countdown-(mp?.serverNow?.()??Date.now()))/1000))+' 秒':
+        !balanced?'双方至少各需一名玩家或电脑':wait.length?'等待准备 · '+wait.map(s=>s.name).join('、'):'全员就绪'
+      text.title=text.textContent
+      return
+    }
+    const scripted=this.isScriptedUgc
+    const invalid=!scripted && (this.starts<2 || this.starts>8)
+    play.disabled=busy||invalid||(!scripted&&!this.lineup.canPlay)
+    label.textContent=busy?'部署中…':'开始游戏'
+    text.textContent=scripted?'阵容由地图脚本决定':invalid?'请选择 2 至 8 个出生点的地图':
+      !this.lineup.canPlay?'请为'+this.lineup.sideLabel(1)+'添加电脑或邀请玩家':this.lineup.capacity+' 席 · '+this.lineup.current.filter(s=>s.role==='cpu').length+' 台电脑'
+    text.title=text.textContent
   }
 
   resize(){
@@ -184,44 +325,42 @@ export class VersusLobbyPage implements UIPage {
     if(this.mapVault.isOpen)this.mapVault.refreshBody()
   }
   tick(now:number) {
-    if(!this.ctx||!this.scene||this.preview?.open||this.mapVault.isOpen||this.maps?.active)return
-    this.scene.draw(this.ctx,now,this.launchAt!==undefined)
-    if(this.launchAt!==undefined && now-this.launchAt>=1150 && this.preview){
-      this.launchAt=undefined
-      this.preview.showModal()
-      this.maps?.drawPlan(this.preview.querySelector('canvas')!)
-    }
+    if(this.previousSnapshot?.countdownEndsAt && now-this.lastCountdown>=250){this.lastCountdown=now;this.updateLaunch()}
+    if(!this.ctx||!this.scene||this.mapVault.isOpen||this.maps?.active)return
+    this.scene.draw(this.ctx,now,false)
   }
   unmount(){
     this.abort?.abort()
     this.abort=undefined
-    this.submitting=false
+    this.rules=undefined
+    this.table=undefined
+    this.previousSnapshot=undefined
+    this.publicCountdown=false
+    this.lastMap=''
+    this.waitingForMap=false
+    this.lastNetworkError=''
     window.clearTimeout(this.hintTimer)
     this.mapVault.closeModal()
     this.seats?.dispose()
     this.maps?.dispose()
     this.skin.unmount()
-    this.sound?.dispose()
-    this.preview?.close()
     this.root?.remove()
     this.seats=undefined
     this.maps=undefined
-    this.sound=undefined
     this.scene=undefined
-    this.preview=undefined
     this.ctx=undefined
     this.root=undefined
     this.fileInput=undefined
-    this.launchAt=undefined
   }
   dispose(){this.unmount();this.skin.dispose();clearClassicMapPreviewCache()}
 
   private openVault(){
-    if(!this.ctx||this.ctx.state.busy||this.mapVault.isOpen||this.mode==='match')return
+    if(!this.ctx||this.ctx.state.busy||this.mapVault.isOpen||!this.canChangeMap)return
+    this.rules?.hide()
     this.ctx.services.playSound('popup')
     this.mapVault.openModal()
   }
-  private edited(kind:'self'|'mode'|'seats'){
+  private edited(kind:'self'|'seats'){
     const ctx=this.ctx
     if(!ctx||ctx.state.busy)return
     const foe=this.lineup.opponent
@@ -230,19 +369,9 @@ export class VersusLobbyPage implements UIPage {
       if(race!=='random')this.chooseRace(race,rosterMode)
       return
     }
-    ctx.services.playSound('click')
-    const saved=kind==='mode'?this.bySize.get(this.lineup.size):undefined
+    ctx.services.playSound('confirm')
     if(foe.role==='cpu'&&foe.race!==ctx.state.aiRace)ctx.patchState({aiRace:foe.race})
     else this.onStateChange(ctx)
-    if(kind==='mode'&&this.mode!=='match'){
-      const selected=ctx.state.selectedMap==='local'?ctx.state.localMap?.catalogId??'local':ctx.state.selectedMap
-      if(saved===selected)return
-      if(saved==='local' && ctx.state.localMap && !ctx.state.localMap.catalogId){
-        ctx.patchState({selectedMap:'local',lobbyError:false})
-      }else if(saved || this.starts<2*this.lineup.size){
-        void this.matchMap(saved,true)
-      }
-    }
   }
   private stepRace(delta:number){
     if(!this.ctx || this.scene?.expanded)return
@@ -255,78 +384,17 @@ export class VersusLobbyPage implements UIPage {
     const nextRoster=rosterMode??ctx.state.rosterMode
     if(ctx.state.playerRace!==race){
       this.scene?.resetSelection()
-      this.sound?.play('switch',race)
-    }else if(nextRoster!==ctx.state.rosterMode)ctx.services.playSound('click')
-    else if(!rosterMode)this.scene?.resetSelection()
-    ctx.patchState({playerRace:race,scenario:'sc2',rosterMode:nextRoster,skinMode:nextRoster})
-  }
-  private async matchMap(preferred?:string,automatic=false){
-    const ctx=this.ctx
-    if(!ctx||ctx.state.busy)return
-    if(this.isScriptedUgc||(automatic&&ctx.state.selectedMap==='local'&&ctx.state.localMap&&!ctx.state.localMap.catalogId))return
-    const count=this.lineup.size*2
-    const options=getCatalogMaps().filter(entry=>entry.starts>=count&&!entry.isObserver&&!entry.isScriptedUgc&&isMapReadyLocal(entry))
-    const remembered=options.find(e=>e.id===preferred)
-    if(!remembered&&this.starts>=count)return
-    let candidate=remembered??options.find(e=>e.starts===count)??options[0]
-    if(!candidate){if(!automatic)this.openVault();return}
-    if(candidate.officialMapId){
-      ctx.patchState({selectedMap:candidate.officialMapId,lobbyError:false})
-    }else{
-      // Do not replace a user-imported pending layout without a specific choice.
-      if(ctx.state.localMap&&!ctx.state.localMap.catalogId){
-        if(!automatic)this.openVault()
-        return
-      }
-      ctx.patchState({busy:true,lobbyNotice:'正在匹配地图…',lobbyError:false})
-      // Still honour the game's base-footprint checks. Only retry other ready,
-      // featured layouts for automatic matches, never a manual selection.
-      const choices=[candidate,...options.filter(e=>e!==candidate&&e.kind==='classic'&&e.featured)]
-      let result
-      for(const entry of choices){
-        try{
-          result=await applyClassicCatalogMap(ctx.services,entry)
-          candidate=entry
-          break
-        }catch(error){
-          console.warn('无法使用推荐地图',entry.title,error)
-        }
-      }
-      if(!result){
-        ctx.patchState({busy:false,lobbyError:true,lobbyNotice:'推荐地图未能载入，请到地图库手动选图。'})
-        return
-      }
-      ctx.patchState({busy:false,localMap:result,selectedMap:'local',lobbyError:false})
-    }
-    this.notice((candidate===remembered?'已恢复 ':'已匹配 ')+candidate.title+' · '+candidate.starts+' 个出生点')
-  }
-  private previewMatch(){
-    const ctx=this.ctx
-    if(!ctx||!this.root||!this.preview||ctx.state.busy||this.launchAt!==undefined)return
-    if(this.mode!=='solo')return
-    if(this.starts<2*this.lineup.size){void this.matchMap();return}
-    const vacant=this.lineup.current.filter(s=>s.role==='empty')
-    if(vacant.length){
-      for(const s of vacant)s.role='cpu'
-      this.edited('seats')
+      ctx.services.playSound('faction',race)
+    }else if(nextRoster!==ctx.state.rosterMode)ctx.services.playSound('tab')
+    else if(rosterMode)ctx.services.playSound('confirm')
+    else this.scene?.resetSelection()
+    if(this.room){
+      const mp=ctx.services.multiplayer!
+      const mine=this.room.seats.find(s=>s.role==='human'&&s.playerId===mp.getState().playerId)
+      if(mine && mp.getState().status==='connected' && !this.room.countdownEndsAt)mp.updateSeat({team:mine.team,race,rosterMode:nextRoster})
       return
     }
-    const name=ctx.state.selectedMap==='local'?ctx.state.localMap?.name:getCatalogMapById(ctx.state.selectedMap)?.title
-    this.preview.querySelector('h2')!.textContent=this.lineup.size+'V'+this.lineup.size+' · '+(name??'训练场')+' · 出战预演'
-    this.seats?.summary(this.preview)
-    this.launchAt=performance.now()
-    this.sound?.play('launch')
-    this.hidePanel(true)
-  }
-  private hidePanel(hidden:boolean){
-    this.root?.classList.toggle('vs-deploy',hidden)
-    this.root?.querySelectorAll<HTMLElement>('.vs-instruments,.shell-header,.vs-unit-dock,.vs-race-switch').forEach(el=>{el.inert=hidden})
-  }
-  private closePreview(){
-    this.launchAt=undefined
-    this.preview?.close()
-    this.hidePanel(false)
-    this.root?.querySelector<HTMLButtonElement>('[data-vs="preview"]')?.focus({preventScroll:true})
+    ctx.patchState({playerRace:race,scenario:'sc2',rosterMode:nextRoster,skinMode:nextRoster})
   }
   private async fullscreen(){
     const doc=document as FullDocument
@@ -334,15 +402,14 @@ export class VersusLobbyPage implements UIPage {
     try{
       if(doc.fullscreenElement||doc.webkitFullscreenElement)await (doc.exitFullscreen||doc.webkitExitFullscreen)!.call(doc)
       else await (element.requestFullscreen||element.webkitRequestFullscreen)!.call(element)
-    }catch{this.notice('当前窗口未允许全屏。')}
+      this.ctx?.services.playSound('click')
+    }catch{this.ctx?.services.playSound('error');this.notice('当前窗口未允许全屏。')}
   }
 
   private bindEvents(root:HTMLElement,signal:AbortSignal) {
     const opts={signal}
     const full=root.querySelector<HTMLButtonElement>('[data-vs="fullscreen"]')!
     full.hidden=!(document.fullscreenEnabled||(document as FullDocument).webkitFullscreenEnabled)
-    this.preview!.addEventListener('cancel',e=>{e.preventDefault();this.closePreview()},opts)
-    this.preview!.addEventListener('click',e=>{if(e.target===this.preview)this.closePreview()},opts)
     this.fileInput!.addEventListener('change',()=>void this.handleFileSelect(),opts)
     window.addEventListener('keydown',e=>{
       const ctx=this.ctx
@@ -350,13 +417,16 @@ export class VersusLobbyPage implements UIPage {
       const key=e.key.toLowerCase()
       const escape=()=>{
         e.preventDefault();e.stopImmediatePropagation()
-        if(!e.repeat)ctx.services.playSound('click')
       }
+      if(key==='escape'&&this.rules?.open){escape();this.rules.hide(true);return}
+      if(this.table?.open){if(key==='escape'){escape();this.table.close()}return}
       if(this.maps?.active)return
-      if(this.mapVault.isOpen){if(key==='escape'){escape();this.mapVault.closeModal()}return}
-      if(this.seats?.editing){if(key==='escape'){escape();this.seats.close()}return}
-      if(this.preview?.open||this.launchAt!==undefined){if(key==='escape'){escape();this.closePreview()}return}
-      if((e.target as Element)?.closest?.('select,input,textarea,[contenteditable=true]')||e.repeat)return
+      if(this.mapVault.isOpen){if(key==='escape'){escape();ctx.services.playSound('close');this.mapVault.closeModal()}return}
+      if(this.seats?.editing){if(key==='escape'){escape();ctx.services.playSound('close');this.seats.close()}return}
+      const target=e.target as Element
+      if(target?.closest?.('select,textarea,[contenteditable=true],input:not([data-match-rules])')||e.repeat)return
+      if(target?.matches?.('[data-match-rules]') && key.startsWith('arrow'))return
+      if(key==='h')this.rules?.hide()
       if(key==='escape'&&this.scene?.expanded){escape();this.scene.setView('normal');return}
       if((key==='arrowleft'||key==='arrowright')&&!this.scene?.expanded){
         this.stepRace(key==='arrowleft'?-1:1)
@@ -367,7 +437,6 @@ export class VersusLobbyPage implements UIPage {
       else if(key==='m')root.querySelector<HTMLButtonElement>('[data-vs="mute"]')?.click()
       else if(key==='g'&&!this.scene?.expanded)this.openVault()
       else if(/^[1-7]$/.test(key)&&Number(key)<=availableRaces.length)this.chooseRace(availableRaces[Number(key)-1])
-      else if(key===' '&&!this.scene?.expanded&&!(e.target as Element)?.closest?.('button'))this.previewMatch()
       else return
       e.preventDefault()
     },{signal,capture:true})
@@ -378,16 +447,16 @@ export class VersusLobbyPage implements UIPage {
       const ctx=this.ctx
       if(!btn||!ctx||ctx.state.busy)return
       const {services,state}=ctx
+      if(btn.dataset.vsRace){
+        const next=availableRaces.find(r=>r===btn.dataset.vsRace)
+        if(next)this.chooseRace(next)
+        return
+      }
       const roster=btn.dataset.lobbyRoster
       if(roster==='sc2'||roster==='custom'){this.chooseRace(state.playerRace,roster);return}
       switch(btn.dataset.vs){
-        case 'return': this.closePreview();return
         case 'race-prev': this.stepRace(-1);return
         case 'race-next': this.stepRace(1);return
-        case 'preview':
-          if(this.mode==='solo')this.previewMatch()
-          else {services.playSound('nav');void ctx.navigate('main-menu')}
-          return
         case 'cinema': this.scene?.setView('cinema');return
         case 'classic': this.scene?.setView('classic');return
         case 'fullscreen': void this.fullscreen();return
@@ -395,12 +464,13 @@ export class VersusLobbyPage implements UIPage {
       switch(btn.dataset.lobbyCmd){
         case 'cycle-ai': {
           const next=aiCycleOrder[(aiCycleOrder.indexOf(state.aiRace)+1)%aiCycleOrder.length]
-          services.playSound('click')
-          ctx.patchState({aiRace:next})
+          if(next==='random')services.playSound('tab')
+          else services.playSound('faction',next)
+          if(!this.room)ctx.patchState({aiRace:next})
           return
         }
         case 'open-map-vault': this.openVault();return
-        case 'load-map': this.fileInput?.click();return
+        case 'load-map': services.playSound('popup');this.fileInput?.click();return
         case 'launch-match': void this.handleLaunch();return
       }
     },opts)
@@ -414,7 +484,7 @@ export class VersusLobbyPage implements UIPage {
     try{
       if (!hasWcAssets && /\.w3[xm]$/i.test(file.name)) throw Error('此版本缺少魔兽本地开发资源包')
       const loaded=await ctx.services.loadLocalMap(file)
-      ctx.services.playSound('click')
+      ctx.services.playSound('confirm')
       this.mapVault.closeModal()
       ctx.patchState({busy:false,localMap:loaded,selectedMap:'local',lobbyNotice:loaded.summary,lobbyError:false})
       this.notice(loaded.summary)
@@ -426,43 +496,34 @@ export class VersusLobbyPage implements UIPage {
 
   private async handleLaunch(){
     const ctx=this.ctx
-    const scriptedUgc=this.isScriptedUgc
-    const forceSoloUgc=scriptedUgc&&this.mode==='room'
-    if(!ctx||ctx.state.busy||this.submitting||((this.mode==='solo'||forceSoloUgc)&&!scriptedUgc&&!this.lineup.canPlay))return
+    if(!ctx||ctx.state.busy)return
     const {state,services}=ctx
-    if(this.mode!=='match'&&state.selectedMap==='local'&&!state.localMap){
+    const mp=services.multiplayer,st=mp?.getState(),room=this.room
+    if(room && mp && st){
+      if(!room.isPrivate||st.status!=='connected'||this.waitingForMap||room.status!=='lobby')return
+      if(room.hostPlayerId===st.playerId){
+        services.playSound(room.countdownEndsAt?'close':'play')
+        if(room.countdownEndsAt)mp.cancelCountdown()
+        else mp.startMatch()
+      }else{
+        const mine=room.seats.find(s=>s.role==='human' && s.playerId===st.playerId)
+        if(mine){
+          services.playSound(mine.ready?'close':'ready')
+          mp.updateSeat({team:mine.team,ready:!mine.ready})
+        }
+      }
+      return
+    }
+    if(st?.room||st?.matchmaking.ticket||st?.matchmaking.proposal){await ctx.navigate('multiplayer');return}
+    if(!this.isScriptedUgc&&!this.lineup.canPlay)return
+    if(state.selectedMap==='local'&&!state.localMap){
       services.playSound('error')
       ctx.patchState({lobbyError:true,lobbyNotice:'请先导入一张有效的 SCM / SCX / W3M / W3X / JSON 地图'})
       return
     }
-    const rules=this.root?.querySelector<HTMLSelectElement>('[data-match-rules]')?.value
-    if (!hasWcAssets && rules) {this.notice('此版本缺少魔兽本地开发资源包',true);return}
-    const preset=rules==='starcraft'||rules==='warcraft'?rules:undefined
-    if(this.mode!=='solo'&&!forceSoloUgc){
-      const mp=services.multiplayer,signal=this.abort?.signal
-      if(!mp||!signal)return
-      this.submitting=true
-      services.playSound('play')
-      ctx.patchState({busy:true,lobbyError:false,lobbyNotice:mp.getState().status!=='connected'?
-        '正在连接联机服务器…':this.mode==='room'?'正在确认房间…':'正在确认匹配队列…'})
-      try{
-        await requestOnlineStart(mp,this.mode,state,this.lineup.size,preset,signal)
-        if(!signal.aborted){
-          ctx.patchState({lobbyNotice:'',lobbyError:false})
-          await ctx.navigate('multiplayer')
-        }
-      }catch(error){
-        if(!signal.aborted){
-          services.playSound('error')
-          ctx.patchState({busy:false,lobbyError:true,lobbyNotice:error instanceof Error?error.message:String(error)})
-        }
-      }finally{
-        if(!signal.aborted)this.submitting=false
-      }
-      return
-    }
-    const seats=this.lineup.toOfflineSeats(preset)
-    const scenario=(seats||state.playerRace!=='terran')?'sc2':state.scenario
+    const preset=this.preset()
+    const seats=this.isScriptedUgc?undefined:this.lineup.toOfflineSeats(preset)
+    const scenario=(this.isScriptedUgc||seats||state.playerRace!=='terran')?'sc2':state.scenario
     const foe=seats?.find(s=>s.side===1)
     const aiRace=foe?.race??raceForLaunch(this.lineup.opponent)
     services.playSound('play')

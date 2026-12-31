@@ -1,17 +1,18 @@
 import type {Actor} from '../actor.ts'
-import {D, HZ, NEUTRAL_TEAM, isFactionBase, type Kind, type Pos} from '../shared.ts'
+import {D, HZ, NEUTRAL_TEAM, isFactionBase, type Kind, type Pos, type HeroArtCue, type SpellVisualDetails} from '../shared.ts'
 import {distance} from '../path.ts'
 import type {Sc2WorldHost} from '../sc2-data/state.ts'
 import {SC2_TERRAN_STATS, isSc2Kind} from '../../units/sc2-terran.ts'
 import {WC3_ABILITIES, WC3_ITEMS, WC3_UNIT_SPECS, WC3_DEPENDENCIES, isWc3Kind} from '../../units/wc3-catalog.ts'
-import {isScFacilityKind, isScHeroKind, SC_HERO_FACILITIES} from '../../units/sc-hero-catalog.ts'
+import {isScFacilityKind, isScHeroKind, SC_HERO_SPECS, SC_HERO_FACILITIES} from '../../units/sc-hero-catalog.ts'
 import {detCos, detSin} from '../../units/det-math.ts'
 import {buildingExit} from './building-exit.ts'
 
 export interface HeroHost extends Sc2WorldHost<Actor> {
   dispelBlight(at:Pos,radius:number):void
   emitSpell(caster:Actor,id:string,at:Pos,seconds:number,radius:number,target?:Actor,
-    phase?:'cast'|'hit'|'end',origin?:Pos,missileIndex?:number,travelSeconds?:number,interrupted?:boolean):void
+    phase?:'cast'|'hit'|'end',origin?:Pos,missileIndex?:number,travelSeconds?:number,interrupted?:boolean,
+    details?:SpellVisualDetails):void
   spellLanded(target:Actor,id:string,supported?:boolean):void
   moonUntil: number
   readonly blightZones: (Pos & {r:number, until:number})[]
@@ -20,7 +21,7 @@ export interface HeroHost extends Sc2WorldHost<Actor> {
   readonly money: number[]
   readonly gas: number[]
   readonly visionRemnants: (Pos & {team:number, r:number, ticksLeft:number})[]
-  readonly sweeps: (Pos & {team: number, r: number, ticksLeft: number})[]
+  readonly sweeps: (Pos & {team: number, r: number, ticksLeft: number, spellId?:string})[]
   readonly defeatedTeams: ReadonlySet<number>
   actorsForTeam(team: number): readonly Actor[]
   population(team: number): {pop: number, cap: number}
@@ -30,6 +31,13 @@ export interface HeroHost extends Sc2WorldHost<Actor> {
   invalidateIndex(): void
   updateSight(actor: Actor): void
   refresh(): void
+}
+
+// The simulation owns the identity of each actual recipient. The observer
+// applies the regular visibility and concealment checks before presentation.
+export function heroCue(w:HeroHost,source:Actor,id:string,target:Actor,spellArt:HeroArtCue,
+    seconds=1,origin:Pos=target,index?:number) {
+  w.emitSpell(source,id,target,seconds,0,target,'hit',origin,index,undefined,false,{spellArt})
 }
 
 export const experienceSteps = [0, 200, 500, 900, 1400, 2000, 2700, 3500, 4400, 5400]
@@ -64,7 +72,13 @@ export function isAltar(kind: string): boolean {
   return kind === 'wc3_uaod' || kind === 'wc3_halt' || kind === 'wc3_oalt' || kind === 'wc3_eate'
 }
 
+export function heroStats(kind:Kind) {
+  return isWc3Kind(kind) ? WC3_UNIT_SPECS[kind].heroAttributes :
+    isScHeroKind(kind) ? SC_HERO_SPECS[kind].heroAttributes : undefined
+}
+
 export function isBiological(a: Actor) {
+  if (a.scForm==='odin' || a.scForm==='dragoon') return false
   if (isSc2Kind(a.kind)) return SC2_TERRAN_STATS[a.kind].attributes.includes('Biological')
   return a.kind === 'medic' || a.kind === 'firebat' || a.kind === 'marine'
 }
@@ -78,6 +92,7 @@ export function hasAbility(a: Actor, id: string) {
 }
 
 export function isMassive(a: Actor) {
+  if (a.scForm==='brutalisk'||a.scForm==='leviathan') return true
   return isSc2Kind(a.kind) && SC2_TERRAN_STATS[a.kind].attributes.includes('Massive')
 }
 
@@ -119,7 +134,7 @@ export function spawnPoint(w: HeroHost, kind: Kind, center: Pos, jumper?:Actor):
   }
 }
 
-export function squadTeleport(w: HeroHost, caster: Actor, to: Pos, radius: number, limit: number): boolean {
+export function squadTeleport(w: HeroHost, caster: Actor, to: Pos, radius: number, limit: number, spell?:string): boolean {
   const nearby = w.actorsForTeam(caster.team).filter(a => a !== caster && isPresent(a) &&
     a.mobile && !D[a.kind].building && a.ready && !a.burrowed && !a.morphTarget && !a.paused && !a.uncommandable && a.order?.action !== 'build' && distance(caster,a) <= radius).slice(0, limit - 1)
   for (const unit of [caster, ...nearby]) {
@@ -132,6 +147,7 @@ export function squadTeleport(w: HeroHost, caster: Actor, to: Pos, radius: numbe
     unit.x = at.x
     unit.y = at.y
     w.emit('ready', unit, undefined, 'impact', 'jump')
+    if (spell==='AHmt') heroCue(w,caster,spell,unit,'spawn',1.2)
   }
   return true
 }
@@ -155,7 +171,7 @@ export function newHero(a: Actor): HeroState {
 // Item and level bonuses recompute from an immutable baseline, so selling items,
 // morphing and reviving never recursively award an attribute gain.
 export function refreshHero(a: Actor, h: HeroState) {
-  const growth = isWc3Kind(a.kind) ? WC3_UNIT_SPECS[a.kind].heroAttributes : null
+  const growth = heroStats(a.kind)
   const tank = D[a.kind].hp >= 700
   let strength = Math.floor((h.level - 1) * (growth?.strPlus ?? (tank ? 3.5 : 2))) + h.strength
   let intellect = Math.floor((h.level - 1) * (growth?.intPlus ?? (tank ? 1.6 : 3))) + h.intellect
@@ -174,7 +190,13 @@ export function refreshHero(a: Actor, h: HeroState) {
     }
   }
   h.bonuses = {str:strength,agi:agility,int:intellect}
-  hp += strength * 25
+  const baseShield = isScHeroKind(a.kind) ? SC_HERO_SPECS[a.kind].shields : 0
+  if (baseShield) {
+    const capacity = baseShield + strength * 5
+    a.shields = Math.min(capacity, capacity * a.shields / Math.max(1,a.maxShields))
+    a.maxShields = capacity
+  }
+  hp += strength * (baseShield ? 20 : 25)
   mana += intellect * 15
   a.hp = Math.min(hp, Math.max(1, hp * a.hp / Math.max(1,a.maxHp)))
   a.energy = Math.min(mana, Math.max(0,mana * a.energy / Math.max(1,a.maxEnergy)))

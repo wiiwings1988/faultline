@@ -14,22 +14,29 @@ import type { MatchRules } from '../units/sc2-terran.ts'
 import type { HeroLoot, HeroView } from '../units/sc-hero-catalog.ts'
 import type { CrosscraftMapSource, MapResource, CampState } from '../units/crosscraft-map-types.ts'
 export type {
+  Wc3UgcAbilityLevelSpec,
   Wc3UgcAbilitySpec,
   Wc3UgcAssetMap,
   Wc3UgcBoardCellView,
   Wc3UgcBoardView,
+  Wc3UgcBuffSpec,
   Wc3UgcCoordTransform,
+  Wc3UgcDestructableSpec,
   Wc3UgcDialogButtonView,
   Wc3UgcDialogView,
   Wc3UgcItemSpec,
   Wc3UgcPayload,
+  Wc3UgcPlacedDestructable,
   Wc3UgcPlacedUnit,
   Wc3UgcPlayerSlot,
+  Wc3UgcSavedGameCache,
+  Wc3UgcTerrainGrid,
   Wc3UgcUnitSpec,
+  Wc3UgcUpgradeSpec,
 } from '../units/wc3-ugc-types.ts'
 import type { Wc3UgcBoardView, Wc3UgcDialogView } from '../units/wc3-ugc-types.ts'
 import { WC3_FOOTPRINTS } from '../units/wc3-footprints.ts'
-import { isWc3Kind, WC3_UNIT_SPECS, WC3_DEPENDENCIES, WC3_ABILITIES } from '../units/wc3-catalog.ts'
+import { isWc3Kind, WC3_UNIT_SPECS, WC3_DEPENDENCIES, WC3_ABILITIES, type Wc3AbilityLevel } from '../units/wc3-catalog.ts'
 
 export const W = 2560, H = 1664, HZ = 20, CREEP_CELL = 32
 export const DAY_TICKS = 150 * HZ
@@ -255,6 +262,71 @@ export type Sc2AiDebugSnapshot = {
   lastCastTick?: number
 }
 export type Pos = { x: number, y: number }
+
+// The same world-space measurements drive the command preview and the hit test.
+// Unit spells reach the near edge of the target. Point spells use its centre.
+export function heroCastReach(range:number,target?:{kind:Kind},id?:string) {
+  const reach=range+(target ? D[target.kind].r : 0)
+  return id==='Aco2' || id==='Aco3' ? Math.min(CAST_EXTENTS.rider.limit,reach) : reach
+}
+
+// Distances outside the normal talent range / radius fields, in world units.
+export const CAST_EXTENTS = {
+  Aent:{gold:336,gas:704,snap:76}, tree:{snap:56}, rider:{limit:110},
+  Asps:{transfer:263}, Arai:{corpse:170}, Amfl:{trigger:282}, Ahwd:{heal:185},
+  scx_bastion_q:{inner:36}, scx_shade_r:{inner:60}, scx_thorn_r:{inner:80},
+  scx_thorn_q:{acquire:38}, scx_mind_w:{trigger:38}, scx_flicker_w:{isolation:95},
+  scx_mind_q:{attack:165},
+} as const
+export function entangleReach(rules?:MatchRules,gold=false) {
+  return rules==='warcraft' || gold ? CAST_EXTENTS.Aent.gold : CAST_EXTENTS.Aent.gas
+}
+export function hyperionPath(a:Pos,p:Pos,length:number,width:number,height:number) {
+  const span=Math.max(1,detHypot(p.x-a.x,p.y-a.y)), dx=(p.x-a.x)/span, dy=(p.y-a.y)/span
+  const end=(d:number)=>({x:Math.max(32,Math.min(width-32,p.x+dx*d/2)),y:Math.max(32,Math.min(height-32,p.y+dy*d/2))})
+  return {start:end(-length),to:end(length)}
+}
+
+export function creepTumorRings(radius:number) {
+  return Math.max(1,Math.round(radius/CREEP_CELL))
+}
+
+export const WC_HERO_AURA_RADIUS = 337.5
+export const WC_HERO_AURAS:readonly string[] = ['AHad','AUau','AUav','AOae','AEar','AEah','AHab']
+export const WC_WAVE_MIN_DISTANCE = .01
+export const WC_POINT_WAVES:readonly string[] = ['AOsh','AUim','AUcs','ANbf']
+// Blink uses Ebl1/Ebl2 (maximum/minimum), not the all-map Rng sentinel.
+export function wcBlinkMinimum(row:Wc3AbilityLevel=WC3_ABILITIES.AEbl.levelStats[0]) {
+  return Number(row.data.B)*.375
+}
+export function wcChannelReach(row:Wc3AbilityLevel) {
+  return row.area * .375
+}
+
+export function wcWaveProfile(id:string,row:Wc3AbilityLevel) {
+  // AUim.Area is the full width. The other wave rows give a radius.
+  const near = row.area * .375 * (id==='AUim' ? .5 : 1)
+  return {
+    reach:Number(id==='AUim' ? row.data.A : row.data.C)*.375,
+    near, far:id==='AUim' ? near : Number(row.data.D)*.375,
+  }
+}
+
+export function impaleTravelTicks(row:Wc3AbilityLevel) {
+  return Math.max(1,Math.round(Number(row.data.B)*HZ))
+}
+
+// PLACEHOLDER_WC3. MissileSpeed in the supplied race ability functions.
+// Impale uses a travel time instead. Forked Lightning resolves immediately.
+export function wcWaveTicks(id:string,row:Wc3AbilityLevel) {
+  if(id==='AUim')return impaleTravelTicks(row)
+  const speed=id==='AUcs'?1100:id==='AOsh'||id==='ANbf'?1050:0
+  return speed ? Math.max(1,Math.ceil(Number(row.data.C)*HZ/speed)) : 0
+}
+
+export function wcWaveHalfWidth(profile:ReturnType<typeof wcWaveProfile>,along:number) {
+  return profile.near + (profile.far-profile.near)*Math.min(1,along/profile.reach)
+}
 export type Rock = Pos & { r: number }
 export const rocks: Rock[] = [
   [220,560,100], [345,540,80], [433,476,55], [729,514,84], [838,515,59],
@@ -348,8 +420,17 @@ export type Action = 'move' | 'attack' | 'advance' | 'harvest' | 'return_cargo' 
   'patrol' | 'research' | 'ability' | 'repair' | 'heal' | 'load'
 export type Command = {
   ids: number[], action: Action, x?: number, y?: number, target?: number,
-  kind?: Kind, append?: boolean, ability?: string, upgrade?: string
+  kind?: Kind, append?: boolean, ability?: string, upgrade?: string, autocast?: boolean
 }
+/** Public command destinations, not a navigation mesh or a formation slot. */
+export type OrderPathPoint = Pos & {
+  action: 'move' | 'attack' | 'advance' | 'patrol'
+  target?: number
+  returning?: true
+  breakBefore?: true
+  patrolStart?: Pos
+}
+export type WorkerResource = 'gold' | 'lumber' | 'mineral' | 'gas'
 // Detached snapshot. Build and progress are 0..1. Angle in radians from +x toward +y.
 export type Entity = Pos & {
   resource?: MapResource
@@ -358,11 +439,16 @@ export type Entity = Pos & {
   camp?: CampState
   heroView?: HeroView
   canTargetTrees?: boolean
+  tunnelExitReady?: boolean
   firstHeroFree?: boolean
   unavailableHeroes?: Kind[]
   factionJob?: string
+  sacrificing?: true
+  work?: {action:'harvest'|'build'|'repair',target:number,resource?:WorkerResource}
   militiaSeconds?: number
   autoRepair?: boolean
+  sc2Autocast?: import('../units/sc2-autocast.ts').Sc2AutocastOverrides
+  interceptors?: number
   preferAir?: boolean
   rules?: MatchRules
   sight?: number
@@ -372,6 +458,9 @@ export type Entity = Pos & {
   customName?: string
   scriptAnim?: string
   scale?: number
+  flyHeight?: number
+  vertexAlpha?: number
+  vertexTint?: readonly [number, number, number]
   invulnerable?: boolean
   unselectable?: boolean
   hero?: boolean
@@ -380,6 +469,7 @@ export type Entity = Pos & {
   rosterMode?: RosterMode,
   cargo?: number, gasCargo?: number, reserve?: number, activeGas?: boolean, halted?: boolean, gathering?: boolean,
   firing?: boolean, order?: string, target?: number, build?: number,
+  orderPath?: readonly OrderPathPoint[]
   queue?: Kind[], progress?: number, reactorJob?: Kind, reactorProgress?: number, rally?: Pos, firebat?: FirebatState, started?: boolean,
   energy?: number, maxEnergy?: number, shields?: number, maxShields?: number, powered?: boolean, armor?: number, flying?: boolean,
   healingTarget?: number, medicTarget?: number,
@@ -400,12 +490,19 @@ export type Entity = Pos & {
   cliffJumpTicks?: number,
   cliffProgress?: number,
   cliffHeights?: readonly [number, number] | readonly [number, number, number],
-  workers?: number, workersMax?: number,
+  workers?: number, workersMax?: number, activeWorkers?: number,
   tumorSpent?: boolean, generatingCreep?: boolean, uprooted?: boolean,
   guardianShield?: boolean, chronoBoosted?: boolean, prismatic?: boolean, fungalSlowed?: boolean,
+  lockTargetId?:number, afterburning?:true, armorDebuffed?:true, injecting?:true, extraSupply?:true,
+  abilityCharge?:'yamato_cannon'|'tactical_jump', barrierActive?:true,
 }
 
-type MedicParticipant = Pick<Entity, 'id' | 'kind' | 'team' | 'hp' | 'flying'>
+type FormParticipant = {scForm?:HeroView['scForm'],heroView?:HeroView}
+type MedicParticipant = Pick<Entity, 'id' | 'kind' | 'team' | 'hp' | 'flying'> & FormParticipant
+function vehicleForm(target:FormParticipant){
+  const form=target.scForm??target.heroView?.scForm
+  return form==='odin'||form==='dragoon'
+}
 
 /** Flight research changes movement and targeting, not the Reaper pilot's eligibility for care. */
 export function inTerranHealingLayer(target: Pick<Entity, 'kind' | 'flying'>): boolean {
@@ -416,19 +513,20 @@ export function inTerranHealingLayer(target: Pick<Entity, 'kind' | 'flying'>): b
 export function canMedicHeal(healer: MedicParticipant, target: MedicParticipant, allied = false): boolean {
   if ((healer.kind !== 'medic' && healer.kind !== 'sc2_camp_medic') || healer.hp <= 0 || healer.id === target.id ||
       (!allied && healer.team !== target.team) || target.hp <= 0 || !inTerranHealingLayer(target) || D[target.kind].building) return false
+  if (vehicleForm(target)) return false
   if (!isSc2Kind(target.kind)) return target.kind === 'marine' || target.kind === 'firebat' || target.kind === 'medic'
   const attrs = SC2_TERRAN_STATS[target.kind].attributes
   return attrs.includes('Biological') && !attrs.includes('Mechanical')
 }
 
-type SpellUnit = Pick<Entity,'id'|'team'|'kind'|'hero'|'flying'|'invulnerable'>
+type SpellUnit = Pick<Entity,'id'|'team'|'kind'|'hero'|'flying'|'invulnerable'> & FormParticipant
 
 /** Shared by simulated actors and visible cursor targets. Do not infer
  * unreported statuses, mana or exact health from a rounded player frame. */
 export function matchesAbilityProfile(caster:SpellUnit,target:SpellUnit,id:string,ally:boolean,rank=1):boolean {
   const kind = target.kind
   const building = D[kind].building
-  const organic = isSc2Kind(kind) ? SC2_TERRAN_STATS[kind].attributes.includes('Biological') :
+  const organic = isSc2Kind(kind) ? !vehicleForm(target)&&SC2_TERRAN_STATS[kind].attributes.includes('Biological') :
     kind==='marine' || kind==='medic' || kind==='firebat'
   const wc = isWc3Kind(kind) ? WC3_UNIT_SPECS[kind] : undefined
   const undead = !!wc?.undead
@@ -454,7 +552,15 @@ export function matchesAbilityProfile(caster:SpellUnit,target:SpellUnit,id:strin
     case 'Aco3': return kind==='wc3_earc' && caster.team===target.team
     case 'Asac': return kind==='wc3_uaco'
     case 'Alam': return kind==='wc3_usap'
-    case 'fieldKit': case 'mend': return ally && organic && !building
+    case 'scx_shade_q':return !ally&&!building&&!vehicleForm(target)&&!(isSc2Kind(kind)&&SC2_TERRAN_STATS[kind].attributes.includes('Mechanical'))
+    case 'scx_shade_w':return !ally&&!building&&!target.hero&&D[kind].pop>0&&D[kind].pop<=rank+1
+    case 'scx_ram_q':case 'scx_flicker_w':case 'scx_weaver_q':return !ally&&!target.flying&&!building
+    case 'scx_matron_w':return caster.id!==target.id&&ally&&organic&&!undead&&(!building||caster.team===target.team)
+    case 'scx_matron_r':return caster.team===target.team&&(kind==='scx_tumor'||building&&isSc2ZergKind(kind)&&kind!=='sc2_creep_tumor')
+    case 'scx_mind_r':return !target.hero&&!building&&isSc2ZergKind(kind)&&caster.team===target.team
+    case 'scx_oracle_w':return !target.hero&&ally&&!building
+    case 'scx_mind_q':return ally&&!building
+    case 'scx_oracle_e':case 'scx_weaver_dq':case 'scx_weaver_dw':return !ally&&!building
     case 'transfusion': return ally && (isSc2ZergKind(kind) || organic && !building)
     case 'snipe': return !ally && organic && !building
     case 'feedback': case 'lock_on': case 'anti_armor_missile': case 'yamato_cannon': return !ally
@@ -494,17 +600,24 @@ export function defaultDeathTypeForCause(cause: DamageKind): DeathType {
 // A launch includes the physical cell. Impact events carry only the
 // frozen visual cue, never the attacker's identity or launch coordinates.
 export type PodCue = (PodLaunch & {podAdjacency?: true}) | {podAdjacency: true}
+export type HeroArtCue = 'recipient'|'spawn'|'expire'|'pulse'
+export type SpellVisualDetails = {replenishLife:number,replenishMana:number} | {impaleYaw:number} | {spellArt:HeroArtCue} | {spellLevel:number}
+
 export type FX = Pos & {
   id?: number, tick?: number, sourceKind?: Kind, fromId?: number, targetId?: number, travelSeconds?: number, weaponSlot?: 1|2
   /** Presentation only. No item id, inventory or emitter position on contacts. */
   wcRace?: import('../units/wc3-types.ts').Wc3Race, siteId?: number
   trackedMissile?: true, releaseOnly?: true, interrupted?: true, supported?: true
   orb?: 'fire'|'frost'|'lightning'|'venom'|'corruption'
-  wcContact?: {shot?: number, weapon?: string, spell?: string, orb?: FX['orb']}
+  wcContact?: {shot?: number, weapon?: string, spell?: string, attackSpellId?:string, orb?: FX['orb']}
   hitDamage?: number, hitAngle?: number, corpseUntil?: number
   hitElement?: 'frost'|'poison'|'death'|'holy'
   spellId?: string, seconds?: number, missileIndex?: number, phase?: 'cast'|'hit'|'end'|'land'
-  type: 'shot' | 'hit' | 'mirror' | 'blast' | 'mine' | 'ready' | 'hurt' | 'ambush' | 'spell', tx?: number, ty?: number, team: number
+  resource?: WorkerResource, amount?: number, inPlace?: true
+  replenishLife?: number, replenishMana?: number, impaleYaw?: number
+  spellArt?: HeroArtCue, attackSpellId?: string, spellLevel?: number
+  scAbility?:string, scPhase?:'depart'|'arrive'|'impact'
+  type: 'shot' | 'hit' | 'mirror' | 'blast' | 'mine' | 'delivery' | 'ready' | 'hurt' | 'ambush' | 'spell', tx?: number, ty?: number, team: number
   /** Ambush is addressed exclusively to the victim's team. No attacker identity or exact origin. */
   bearing?: number, level?: 1 | 2 | 3, search?: Pos & {r: number}
   shooterId?: number, healTargetId?: number, readyUnitId?: number, style?: string, radius?: number, weaponEffect?: string
@@ -520,7 +633,7 @@ export type FX = Pos & {
   cause?: DamageKind
   deathType?: DeathType
 }
-export type ScannerZone = { x: number, y: number, r: number, team: number }
+export type ScannerZone = { x: number, y: number, r: number, team: number, spellId?:string }
 export type HazardZoneSnapshot = {
   kind: 'psi_storm' | 'corrosive_bile' | 'purification_nova' | 'blinding_cloud'
   x: number
@@ -1017,6 +1130,10 @@ export type CampaignCameraDirective = {
   y: number
   durationSec: number
   zoomFactor?: number
+  lockUnitId?: number | null
+  yawDeg?: number
+  pitchDeg?: number
+  reset?: boolean
 }
 export type CampaignRevealZone = {
   id: number
@@ -1029,6 +1146,9 @@ export type CampaignFadeView = {
   seq: number
   alpha: number
   durationSec: number
+  color?: string
+  startAlpha?: number
+  startColor?: string
 }
 export type CampaignReticleView = {
   id: number
@@ -1046,6 +1166,8 @@ export type CampaignSfxEvent = {
   key: string
   x?: number
   y?: number
+  volume?: number
+  pitch?: number
 }
 export type CampaignStatLine = {
   label: string
@@ -1115,6 +1237,18 @@ export type CampaignFrame = {
   hasCheckpoint?: boolean
   dialog?: Wc3UgcDialogView
   board?: Wc3UgcBoardView
+  gameCacheSnapshot?: Readonly<Record<string, {
+    ints: Record<string, number>
+    reals: Record<string, number>
+    bools: Record<string, boolean>
+    strings: Record<string, string>
+  }>>
+  preloadSaveFile?: {
+    seq: number
+    filename: string
+    content: string
+    loadCode?: string
+  }
 }
 export type CampaignTerrainPayload = {
   sc2Width: number
@@ -1240,8 +1374,9 @@ export function isDeployableUnitKind(kind: unknown): kind is Kind {
 }
 
 export function canRepairKind(worker:Kind,target:Kind):boolean {
+  if (target.startsWith('scx_hero_')) return false
   const restoring = worker === 'wc3_ewsp'
-  if (!restoring && worker !== 'wc3_uaco' && worker !== 'wc3_hpea' && worker !== 'wc3_opeo' &&
+  if (!restoring && worker !== 'wc3_uaco' && worker !== 'wc3_hpea' && worker !== 'wc3_hmil' && worker !== 'wc3_opeo' &&
       worker !== 'sc2_scv' && worker !== 'sc2_mule') return false
   if (!isSc2Kind(target) || target === 'sc2_geyser' || target === 'sc2_mineral') return false
   if (restoring && D[target].building) return true
@@ -1376,13 +1511,16 @@ export function isLifeTree(kind:Kind):boolean {
 
 // The supplied ANst data emits two beasts/sec at 500 Warcraft units/sec.
 // Alternating lanes span the selected circle in the direction of the cast.
+export function stampedeLane(radius:number,index:number) {
+  const side=(((index*3+3)%7)-3)*radius*.23
+  return {side,half:Math.sqrt(Math.max(0,radius*radius-side*side))}
+}
 export function stampedeAt(x:number,y:number,tx:number,ty:number,radius:number,seconds:number,index:number) {
   const age=seconds-index*.5
   if (age<0) return
   const span=detHypot(tx-x,ty-y)
   const dx=span?(tx-x)/span:1, dy=span?(ty-y)/span:0
-  const side=(((index*3+3)%7)-3)*radius*.23
-  const half=Math.sqrt(Math.max(0,radius*radius-side*side))
+  const {side,half}=stampedeLane(radius,index)
   const along=age*187.5-half
   if (along>half) return
   return {x:tx+dx*along-dy*side,y:ty+dy*along+dx*side,yaw:detAtan2(dy,dx)}
@@ -1435,6 +1573,7 @@ export const TREE_SIGHT_CELL = 16
 const TREE_SIGHT_EMPTY = -32768
 export const BASE_DEPOSIT_MIN_DIST = 272
 export const BASE_MINERAL_MIN_DIST = 192
+export const BASE_TREE_MIN_DIST = 192
 
 export type TreeSightField = {
   readonly cols: number
@@ -1736,13 +1875,15 @@ export function siteAllowed(
   ) {
     return false
   }
-  // Enforce Town Hall resource exclusion rings (3A: >=272 from deposits, >=192 from crystals)
-  // so expansions, lifted Command Centers, and uprooted Ancients cannot zero out mining walk time.
+  // Enforce Town Hall resource exclusion rings (>=272 from deposits, >=192 from crystals and trees)
+  // so expansions, lifted Command Centers, and uprooted Ancients cannot zero out harvesting walk time.
   if (isFactionBase(kind)) {
     for (let i = 0; i < entities.length; i++) {
       const e = entities[i]
-      if (e.hp <= 0 || e.resource?.tightSite || e.resource?.appearance === 'tree') continue
-      if (e.kind === 'sc2_geyser' || isGasExtractorKind(e.kind)) {
+      if (e.hp <= 0 || e.resource?.tightSite) continue
+      if (e.resource?.appearance === 'tree') {
+        if ((e.x - p.x) ** 2 + (e.y - p.y) ** 2 < BASE_TREE_MIN_DIST ** 2) return false
+      } else if (e.kind === 'sc2_geyser' || isGasExtractorKind(e.kind)) {
         if ((e.x - p.x) ** 2 + (e.y - p.y) ** 2 < BASE_DEPOSIT_MIN_DIST ** 2) return false
       } else if (e.kind === 'sc2_mineral' || e.kind === 'ore') {
         if ((e.x - p.x) ** 2 + (e.y - p.y) ** 2 < BASE_MINERAL_MIN_DIST ** 2) return false
@@ -1948,6 +2089,7 @@ export function fieldBiome(art?:FieldArt):FieldBiome|undefined{
   return [...votes].sort((a,b)=>b[1]-a[1])[0]?.[0]??(available?'badlands':undefined)
 }
 export type TerrainRegion=Readonly<{
+  verticalRange?:Readonly<{minY:number,maxY:number}>,
   crosscraft?: CrosscraftMapSource,
   art?:FieldArt,
   weatherTerrain?:WeatherTerrain,

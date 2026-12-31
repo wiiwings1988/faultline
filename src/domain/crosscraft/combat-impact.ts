@@ -23,8 +23,12 @@ spells('Asds Auco Aroc Agyb ANcs ANst ANvc AUin AOeq AOsh AHtc barrage shockRoun
 spells('AOws Awar Awrs ACtc seismic stampede crush','impact','squish')
 spells('AOcr AOww ANca ANdb AUim AEfk quills lunge sunblade','impact','eviscerate')
 spells('ANtm Adtn Advm Adis Adcn collapse nullWave','explosive','disintegrate')
-spells('railShot','impact','silentkill')
+spells('railShot scx_shade_q','impact','silentkill')
 
+spells('scx_bastion_q scx_bastion_oq scx_shade_r scx_cinder_w scx_thorn_r scx_oracle_r','explosive','blast')
+spells('scx_mind_w scx_mind_q','impact','normal','poison')
+spells('scx_vow_q scx_oracle_q scx_oracle_e scx_thorn_w scx_weaver_dq scx_weaver_dw','impact','electrocute')
+spells('scx_flicker_w scx_weaver_w scx_thorn_q','impact','eviscerate')
 // Only actual cast damage enters the spell column. Critical strikes,
 // reflection, transferred damage and the equipment payloads are not recast.
 const castDamage=new Set([
@@ -62,7 +66,7 @@ export function recordImpact(w:Host, source:Origin, target:Actor, before:number,
 
 export function spellImpact(w:Host, source:Actor, target:Actor, amount:number, id:string, fire=false):boolean {
   if (amount<=0 || target.hp<=0 || target.damage>=target.hp+target.shields) return false
-  if (w.rules && castDamage.has(id)) {
+  if (w.rules && (castDamage.has(id)||id.startsWith('scx_'))) {
     if (!weaponAllowed(target,'spells',w.heroes)) return false
     amount=spellDamage(target,amount,w.rules)
   }

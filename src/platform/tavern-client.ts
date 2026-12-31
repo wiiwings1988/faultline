@@ -22,6 +22,8 @@ export class TavernClient implements TavernService {
   private readonly tickets=new Map<string,string>()
   private lastEndpoint=''
   private queuedProfile?:Pick<TavernIdentity,'name'|'avatar'>
+  private preparation?:Extract<TavernAction,{action:'prepare'}>
+  private inspecting?:string
   private timer?:number
 
   constructor(link:Link){ this.link=link }
@@ -41,7 +43,8 @@ export class TavernClient implements TavernService {
   }
   private offline(message:string,error=false){
     window.clearTimeout(this.timer)
-    this.publish({status:'offline',state:null,chat:[],notice:message,error})
+    this.inspecting=undefined
+    this.publish({status:'offline',state:null,card:undefined,chat:[],notice:message,error})
   }
   onDisconnect(){
     if(this.visit && this.view.status!=='offline')this.offline('联机暂不可用，可继续单机游玩')
@@ -56,11 +59,14 @@ export class TavernClient implements TavernService {
     if(!visit || !this.link.ready())return
     const endpoint=this.link.endpoint()
     if(endpoint!==this.lastEndpoint){
-      if(this.lastEndpoint)this.queuedProfile=undefined
+      if(this.lastEndpoint){
+        this.queuedProfile=undefined
+        this.preparation=undefined
+      }
       this.lastEndpoint=endpoint
     }
     const ticket=this.ticket()
-    this.publish({status:'connecting',notice:'',error:false,state:null,chat:[]})
+    this.publish({status:'connecting',notice:'',error:false,state:null,card:undefined,chat:[]})
     if(!this.link.push({action:'enter',...visit,ticket})){
       this.onDisconnect()
       return
@@ -88,12 +94,21 @@ export class TavernClient implements TavernService {
       case 'leave':
         if(this.visit && this.link.ready())this.link.push(action)
         this.visit=undefined
+        this.preparation=undefined
         this.offline('')
         return
+      case 'prepare':
+        this.preparation=action
+        break
+      case 'end_prepare':
+        this.preparation=undefined
+        break
       case 'profile':
         this.visit={name:action.name,avatar:action.avatar}
         if(!this.view.state){this.queuedProfile=this.visit;return}
         break
+      case 'card': this.inspecting=action.id;break
+      case 'signature': this.inspecting=this.view.state?.self.id;break
     }
     if(!this.visit || !this.view.state || !this.link.ready())return
     if(!this.link.push(action) && action.action!=='move')this.onDisconnect()
@@ -123,11 +138,29 @@ export class TavernClient implements TavernService {
         const state=msg.state
         this.visit={name:state.self.name,avatar:state.self.avatar}
         this.link.identify(state.self.name)
+        const own=state.tables.find(t=>t.seats.some(s=>s.id===state.self.id))
+        if(own?.code)this.preparation=undefined
+        // Only replay the most recent draft after the account has rejoined
+        // its line. Never queue invitations or replay them after a disconnect.
+        if(!old && this.preparation && !this.link.push(this.preparation)){
+          this.onDisconnect()
+          return
+        }
+        // Preserve miniature identity across unrelated lobby traffic: the
+        // lens rebuilds its geometry only if the map object actually changes.
+        if(old)for(const table of state.tables){
+          if(!table.preview)continue
+          const prev=old.tables.find(t=>t.slot===table.slot)?.preview
+          if(prev && JSON.stringify(prev)===JSON.stringify(table.preview))table.preview=prev
+        }
         const chat=this.view.chat.filter(entry=>entry.scope==='line' ? old?.line===state.line :
           !!state.party && old?.party?.leader===state.party.leader)
         this.publish({state,status:'online',chat})
         return
       }
+      case 'card':
+        if(this.view.state && msg.card.id===this.inspecting)this.publish({card:msg.card})
+        return
       case 'positions': {
         const state=this.view.state
         if(!state || state.line!==msg.line)return

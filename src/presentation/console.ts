@@ -1,4 +1,5 @@
 import {isFactionBase} from '../domain/shared.ts'
+import {allyColorModeNotice, cycleAllyColorMode} from './team-palette.ts'
 import {scHeroBuildingsFor} from '../units/sc-hero-catalog.ts'
 import {isWc3Race,WC3_ROSTERS} from '../units/wc3-catalog.ts'
 import type {ChatChannelScope, Control, GroupAction, HudView, InputPort, TacticalPingKind} from '../application/contracts.ts'
@@ -152,6 +153,12 @@ export class ConsoleInput {
     this.port.group(n, save, twice)
   }
   use(id: string, shift = false): void {
+    if (id === 'radar:allies') {
+      const mode = cycleAllyColorMode()
+      this.playSound?.('click')
+      this.port.use('hud-toast:' + allyColorModeNotice(mode))
+      return
+    }
     if (id === 'menu') { this.playSound?.('uiNav'); this.leave(); this.navigate?.('home'); return }
     if (id === 'lobby') { this.playSound?.('uiNav'); this.leave(); this.navigate?.('versus'); return }
     if (id === 'restart' || id === 'scenario') { this.close(); this.opening = true }

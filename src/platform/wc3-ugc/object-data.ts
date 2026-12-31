@@ -7,7 +7,15 @@ import {
   isKnownWc3ItemCode,
   listBaseWc3ItemCodes,
 } from '../../domain/wc3-ugc/catalog-ref.ts'
-import type {Wc3UgcAbilitySpec, Wc3UgcItemSpec, Wc3UgcUnitSpec} from '../../domain/shared.ts'
+import type {
+  Wc3UgcAbilityLevelSpec,
+  Wc3UgcAbilitySpec,
+  Wc3UgcBuffSpec,
+  Wc3UgcDestructableSpec,
+  Wc3UgcItemSpec,
+  Wc3UgcUnitSpec,
+  Wc3UgcUpgradeSpec,
+} from '../../domain/shared.ts'
 import {decodeWc3Text, resolveTrigStr, stripWc3Colors} from './wts.ts'
 
 const utf8 = new TextDecoder('utf-8', {fatal: false})
@@ -18,8 +26,22 @@ type MutableUnit = {
 type MutableItem = {
   -readonly [K in keyof Wc3UgcItemSpec]: Wc3UgcItemSpec[K]
 }
-type MutableAbility = {
+type MutableAbilityLevel = {
+  -readonly [K in keyof Wc3UgcAbilityLevelSpec]: Wc3UgcAbilityLevelSpec[K]
+}
+type MutableAbility = Omit<{
   -readonly [K in keyof Wc3UgcAbilitySpec]: Wc3UgcAbilitySpec[K]
+}, 'levelData'> & {
+  levelData?: Record<number, MutableAbilityLevel>
+}
+type MutableBuff = {
+  -readonly [K in keyof Wc3UgcBuffSpec]: Wc3UgcBuffSpec[K]
+}
+type MutableUpgrade = {
+  -readonly [K in keyof Wc3UgcUpgradeSpec]: Wc3UgcUpgradeSpec[K]
+}
+type MutableDestructable = {
+  -readonly [K in keyof Wc3UgcDestructableSpec]: Wc3UgcDestructableSpec[K]
 }
 
 /** Parse standard SYLK (`.slk`) spreadsheet text into row records keyed by column 1 ID. */
@@ -205,12 +227,12 @@ class W3oReader {
 type W3oEntry = {
   rawcode: string
   baseRawcode: string
-  mods: {id: string, level: number, value: number | string}[]
+  mods: {id: string, level: number, column: number, value: number | string}[]
 }
 
 /**
- * Parse binary Warcraft III Object Editor file (`w3u`, `w3t`, `w3a`), versions 1..3.
- * `hasLevelAndColumn` is false for `w3u` / `w3t` and true for `w3a` / `w3d` / `w3h` / `w3q`.
+ * Parse binary Warcraft III Object Editor file (`w3u`, `w3t`, `w3a`, `w3b`, `w3h`, `w3q`), versions 1..3.
+ * `hasLevelAndColumn` is false for `w3u` / `w3t` / `w3b` / `w3h` and true for `w3a` / `w3d` / `w3q`.
  */
 export function parseW3oBinary(
   bytes: Uint8Array | undefined,
@@ -241,14 +263,14 @@ export function parseW3oBinary(
             const modId = r.id()
             const vtype = r.u32()
             const level = hasLevelAndColumn ? r.i32() : 0
-            if (hasLevelAndColumn) r.i32() // data pointer / column
+            const column = hasLevelAndColumn ? r.i32() : 0
             let value: number | string = 0
             if (vtype === 0) value = r.i32()
             else if (vtype === 1 || vtype === 2) value = r.f32()
             else if (vtype === 3) value = resolveTrigStr(r.cstring(), wts)
             else return out
             r.take(4) // trailing end marker (0 or object ID)
-            mods.push({id: modId, level, value})
+            mods.push({id: modId, level, column, value})
           }
         }
         if (rawcode.length === 4) {
@@ -273,9 +295,19 @@ export type SlkObjectInputs = {
   itemTexts: readonly (Uint8Array | undefined)[]
   abilityData?: Uint8Array
   abilityTexts: readonly (Uint8Array | undefined)[]
+  destructableData?: Uint8Array
   w3u?: Uint8Array
+  w3uSkin?: Uint8Array
   w3t?: Uint8Array
+  w3tSkin?: Uint8Array
   w3a?: Uint8Array
+  w3aSkin?: Uint8Array
+  w3h?: Uint8Array
+  w3hSkin?: Uint8Array
+  w3q?: Uint8Array
+  w3qSkin?: Uint8Array
+  w3b?: Uint8Array
+  w3bSkin?: Uint8Array
 }
 
 export function buildMatchObjectCatalog(
@@ -285,11 +317,17 @@ export function buildMatchObjectCatalog(
   units: Record<string, Wc3UgcUnitSpec>
   items: Record<string, Wc3UgcItemSpec>
   abilities: Record<string, Wc3UgcAbilitySpec>
+  buffs: Record<string, Wc3UgcBuffSpec>
+  upgrades: Record<string, Wc3UgcUpgradeSpec>
+  destructables: Record<string, Wc3UgcDestructableSpec>
   assetPaths: Set<string>
 } {
   const units = new Map<string, MutableUnit>()
   const items = new Map<string, MutableItem>()
   const abilities = new Map<string, MutableAbility>()
+  const buffs = new Map<string, MutableBuff>()
+  const upgrades = new Map<string, MutableUpgrade>()
+  const destructables = new Map<string, MutableDestructable>()
   const assetPaths = new Set<string>()
   const cleanText = (s?: string) => s ? stripWc3Colors(resolveTrigStr(s, wts)) : undefined
   const trackAsset = (p?: string) => {
@@ -354,6 +392,7 @@ export function buildMatchObjectCatalog(
       goldCost: numOrUndef(b.goldcost),
       lumberCost: numOrUndef(b.lumbercost),
       foodCost: numOrUndef(b.fused),
+      buildTime: numOrUndef(b.bldtm),
       bountyBase: numOrUndef(b.bountyplus),
       bountyDice: numOrUndef(b.bountydice),
       bountySides: numOrUndef(b.bountysides),
@@ -372,8 +411,17 @@ export function buildMatchObjectCatalog(
       intPlus: numOrUndef(b.INTplus),
       abilities: abilList,
       heroAbilities: heroAbilList,
+      buildUnits: splitCodeList(ini.builds || ab.builds),
+      trainUnits: splitCodeList(ini.trains || ab.trains),
+      upgradeUnits: splitCodeList(ini.upgrade || b.upgrades),
+      researches: splitCodeList(ini.researches || ab.researches),
+      requirements: splitCodeList(ini.requires || b.requires),
       sellItems: [...new Set([...splitCodeList(ini.sellitems || ab.sellitems), ...splitCodeList(ini.makeitems || ab.makeitems)])],
       sellUnits: splitCodeList(ini.sellunits || ab.sellunits),
+      tip: cleanText(ini.tip),
+      uberTip: cleanText(ini.ubertip),
+      moveType: d.movetp,
+      attacksEnabled: numOrUndef(w.weapsOn),
       pointValue: numOrUndef(d.points),
       level: numOrUndef(b.level),
       isHero,
@@ -413,6 +461,10 @@ export function buildMatchObjectCatalog(
 
   const aData = parseSlkTable(inputs.abilityData)
   const aIni = parseIniSections(inputs.abilityTexts)
+  const ensureLv = (cur: MutableAbility, lv: number): MutableAbilityLevel => {
+    cur.levelData ??= {}
+    return (cur.levelData[lv] ??= {})
+  }
   for (const id of new Set<string>([...aData.keys(), ...aIni.keys()])) {
     const d = aData.get(id) ?? {}
     const ini = aIni.get(id) ?? {}
@@ -420,7 +472,8 @@ export function buildMatchObjectCatalog(
     trackAsset(iconPath)
     const tipText = cleanText(ini.tip || ini.researchtip)
     const rawName = cleanText(ini.name || d.comments)
-    abilities.set(id, {
+    const maxLv = Math.min(20, Math.max(1, numOrUndef(d.levels) ?? 1))
+    const cur: MutableAbility = {
       rawcode: id,
       baseRawcode: d.code && isKnownWc3AbilityCode(d.code) ? d.code : (d.code?.length === 4 ? d.code : (isKnownWc3AbilityCode(id) ? id : 'AHhb')),
       name: rawName || deriveAbilityNameFromTip(tipText),
@@ -436,17 +489,92 @@ export function buildMatchObjectCatalog(
       cooldownSec: numOrUndef(d.Cool1),
       castRange: numOrUndef(d.Rng1),
       area: numOrUndef(d.Area1),
+      durationSec: numOrUndef(d.Dur1),
+      heroDurationSec: numOrUndef(d.HeroDur1),
+      unTip: cleanText(ini.untip)?.split(',')[0]?.trim(),
+      buffId: d.BuffID1 ? splitCodeList(d.BuffID1)[0] : undefined,
       dataA: numOrUndef(d.DataA1),
       dataB: numOrUndef(d.DataB1),
       dataC: numOrUndef(d.DataC1),
+      dataD: numOrUndef(d.DataD1),
+      dataE: numOrUndef(d.DataE1),
+      dataF: numOrUndef(d.DataF1),
       spellList: d.code === 'Aspb' && d.DataA1 ? splitCodeList(d.DataA1) : undefined,
       summonUnit: d.UnitID1 ? splitCodeList(d.UnitID1)[0] : undefined,
+      morphUnit: d.UnitID1 && /^(AEme|Abrf|Arav|Amrf|Arob|ANcr|Aloc|Asph)$/.test(d.code ?? id)
+        ? splitCodeList(d.UnitID1)[0]
+        : undefined,
+    }
+    for (let lv = 1; lv <= maxLv; lv++) {
+      const cost = numOrUndef(d[`Cost${lv}`])
+      const cool = numOrUndef(d[`Cool${lv}`])
+      const rng = numOrUndef(d[`Rng${lv}`])
+      const area = numOrUndef(d[`Area${lv}`])
+      const dur = numOrUndef(d[`Dur${lv}`])
+      const hdur = numOrUndef(d[`HeroDur${lv}`])
+      const da = numOrUndef(d[`DataA${lv}`])
+      const db = numOrUndef(d[`DataB${lv}`])
+      const dc = numOrUndef(d[`DataC${lv}`])
+      const dd = numOrUndef(d[`DataD${lv}`])
+      const de = numOrUndef(d[`DataE${lv}`])
+      const df = numOrUndef(d[`DataF${lv}`])
+      const bf = d[`BuffID${lv}`] ? splitCodeList(d[`BuffID${lv}`])[0] : undefined
+      const sum = d[`UnitID${lv}`] ? splitCodeList(d[`UnitID${lv}`])[0] : undefined
+      if (
+        cost !== undefined || cool !== undefined || rng !== undefined || area !== undefined ||
+        dur !== undefined || hdur !== undefined || da !== undefined || db !== undefined ||
+        dc !== undefined || dd !== undefined || de !== undefined || df !== undefined ||
+        bf !== undefined || sum !== undefined
+      ) {
+        const slot = ensureLv(cur, lv)
+        if (cost !== undefined) slot.manaCost = cost
+        if (cool !== undefined) slot.cooldownSec = cool
+        if (rng !== undefined) slot.castRange = rng
+        if (area !== undefined) slot.area = area
+        if (dur !== undefined) slot.durationSec = dur
+        if (hdur !== undefined) slot.heroDurationSec = hdur
+        if (da !== undefined) slot.dataA = da
+        if (db !== undefined) slot.dataB = db
+        if (dc !== undefined) slot.dataC = dc
+        if (dd !== undefined) slot.dataD = dd
+        if (de !== undefined) slot.dataE = de
+        if (df !== undefined) slot.dataF = df
+        if (bf) slot.buffId = bf
+        if (sum) {
+          slot.summonUnit = sum
+          if (/^(AEme|Abrf|Arav|Amrf|Arob|ANcr|Aloc|Asph)$/.test(d.code ?? id)) slot.morphUnit = sum
+        }
+      }
+    }
+    abilities.set(id, cur)
+  }
+
+  for (const [id, d] of parseSlkTable(inputs.destructableData)) {
+    const modelPath = d.file
+    trackAsset(modelPath)
+    destructables.set(id, {
+      rawcode: id,
+      baseRawcode: id,
+      name: cleanText(d.Name),
+      modelPath,
+      hp: numOrUndef(d.HP),
+      isTree: (d.targType ?? '').toLowerCase().includes('tree'),
+      walkable: d.walkable === '1',
     })
   }
 
-  // 2. Overlay W3O binary modifications (e.g. 守卫剑阁·纵横天下 2.5 and V1.2A8 war3map.w3a)
-  for (const entry of parseW3oBinary(inputs.w3u, false, wts)) {
+  const STOCK_TOWER_UPGRADES: Readonly<Record<string, readonly string[]>> = {
+    net1: ['net2'],
+    nbt1: ['nbt2'],
+    nft1: ['nft2'],
+    ndt1: ['ndt2'],
+    ntt1: ['ntx2'],
+  }
+
+  // 2. Overlay W3O binary modifications (including Reforged 1.32+ war3mapSkin.w3* presentation tables!)
+  for (const entry of [...parseW3oBinary(inputs.w3u, false, wts), ...parseW3oBinary(inputs.w3uSkin, false, wts)]) {
     const baseFlags = getBaseWc3UnitFlags(entry.baseRawcode)
+    const stockUpg = STOCK_TOWER_UPGRADES[entry.baseRawcode] ?? STOCK_TOWER_UPGRADES[entry.rawcode]
     const cur: MutableUnit = units.get(entry.rawcode) ?? {
       rawcode: entry.rawcode,
       baseRawcode: inferWc3BaseUnitRawcode(
@@ -458,7 +586,17 @@ export function buildMatchObjectCatalog(
       ),
       isHero: baseFlags?.hero ?? (entry.rawcode[0] >= 'A' && entry.rawcode[0] <= 'Z'),
       isBuilding: baseFlags?.building ?? false,
+      ...(stockUpg ? {upgradeUnits: [...stockUpg]} : {}),
     }
+    let clrR = cur.vertexColor?.[0] ?? 255
+    let clrG = cur.vertexColor?.[1] ?? 255
+    let clrB = cur.vertexColor?.[2] ?? 255
+    let hasTint = Boolean(cur.vertexColor)
+    let w2Base: number | undefined
+    let w2Dice: number | undefined
+    let w2Sides: number | undefined
+    let w2Range: number | undefined
+    let w2Cool: number | undefined
     for (const mod of entry.mods) {
       const s = typeof mod.value === 'string' ? mod.value : undefined
       const n = typeof mod.value === 'number' ? mod.value : Number(mod.value)
@@ -473,6 +611,8 @@ export function buildMatchObjectCatalog(
           if (p) { cur.properName = p; if (cur.isHero) cur.name = p }
           break
         }
+        case 'utip': if (s) cur.tip = cleanText(s) || cur.tip; break
+        case 'utub': if (s) cur.uberTip = cleanText(s) || cur.uberTip; break
         case 'umdl': if (s) { cur.modelPath = s; trackAsset(s) } break
         case 'uico': if (s) { cur.iconPath = s; trackAsset(s) } break
         case 'uhpm': if (Number.isFinite(n) && n > 0) cur.hp = n; break
@@ -483,18 +623,26 @@ export function buildMatchObjectCatalog(
         case 'ugol': if (Number.isFinite(n)) cur.goldCost = n; break
         case 'ulum': if (Number.isFinite(n)) cur.lumberCost = n; break
         case 'ufoo': if (Number.isFinite(n)) cur.foodCost = n; break
+        case 'ubld': if (Number.isFinite(n) && n >= 0) cur.buildTime = n; break
         case 'ubba': if (Number.isFinite(n)) cur.bountyBase = n; break
         case 'ubdi': if (Number.isFinite(n)) cur.bountyDice = n; break
         case 'ubsi': if (Number.isFinite(n)) cur.bountySides = n; break
         case 'ulba': if (Number.isFinite(n)) cur.lumberBounty = n; break
         case 'umvs': if (Number.isFinite(n)) cur.speed = n; break
+        case 'umvt': if (s !== undefined) cur.moveType = s.trim(); break
         case 'usca': if (Number.isFinite(n) && n > 0) cur.scale = n; break
         case 'usid': if (Number.isFinite(n) && n > 0) cur.sight = n; break
+        case 'uaen': if (Number.isFinite(n)) cur.attacksEnabled = n; break
         case 'ua1b': if (Number.isFinite(n)) cur.attackBase = n; break
         case 'ua1d': if (Number.isFinite(n)) cur.attackDice = n; break
         case 'ua1s': if (Number.isFinite(n)) cur.attackSides = n; break
         case 'ua1r': if (Number.isFinite(n)) cur.attackRange = n; break
         case 'ua1c': if (Number.isFinite(n) && n > 0) cur.attackCooldown = n; break
+        case 'ua2b': if (Number.isFinite(n)) w2Base = n; break
+        case 'ua2d': if (Number.isFinite(n)) w2Dice = n; break
+        case 'ua2s': if (Number.isFinite(n)) w2Sides = n; break
+        case 'ua2r': if (Number.isFinite(n)) w2Range = n; break
+        case 'ua2c': if (Number.isFinite(n) && n > 0) w2Cool = n; break
         case 'upra': if (s && /^(STR|AGI|INT)$/i.test(s)) cur.primaryAttr = s.toUpperCase() as 'STR' | 'AGI' | 'INT'; break
         case 'ustr': if (Number.isFinite(n)) cur.str = n; break
         case 'uagi': if (Number.isFinite(n)) cur.agi = n; break
@@ -502,6 +650,9 @@ export function buildMatchObjectCatalog(
         case 'ustp': if (Number.isFinite(n)) cur.strPlus = n; break
         case 'uagp': if (Number.isFinite(n)) cur.agiPlus = n; break
         case 'uinp': if (Number.isFinite(n)) cur.intPlus = n; break
+        case 'uclr': if (Number.isFinite(n)) { clrR = Math.max(0, Math.min(255, Math.round(n))); hasTint = true } break
+        case 'uclg': if (Number.isFinite(n)) { clrG = Math.max(0, Math.min(255, Math.round(n))); hasTint = true } break
+        case 'uclb': if (Number.isFinite(n)) { clrB = Math.max(0, Math.min(255, Math.round(n))); hasTint = true } break
         case 'uabi': if (s !== undefined) {
           const list = splitCodeList(s)
           cur.abilities = list
@@ -509,6 +660,11 @@ export function buildMatchObjectCatalog(
           cur.locust = list.includes('Aloc')
         } break
         case 'uhab': if (s !== undefined) cur.heroAbilities = splitCodeList(s); break
+        case 'ubui': if (s !== undefined) cur.buildUnits = splitCodeList(s); break
+        case 'utra': if (s !== undefined) cur.trainUnits = splitCodeList(s); break
+        case 'uupt': if (s !== undefined) cur.upgradeUnits = splitCodeList(s); break
+        case 'ures': if (s !== undefined) cur.researches = splitCodeList(s); break
+        case 'ureq': if (s !== undefined) cur.requirements = splitCodeList(s); break
         case 'umki':
         case 'usei': if (s !== undefined) {
           cur.sellItems = [...new Set([...(cur.sellItems ?? []), ...splitCodeList(s)])]
@@ -517,7 +673,18 @@ export function buildMatchObjectCatalog(
         case 'upoi': if (Number.isFinite(n)) cur.pointValue = n; break
         case 'ulev': if (Number.isFinite(n)) cur.level = n; break
         case 'ubdg': cur.isBuilding = Boolean(n); break
+        case 'upat': if (s && s !== '_' && s.toLowerCase().includes('pathtextures')) cur.isBuilding = true; break
       }
+    }
+    if (cur.attacksEnabled === 2 || cur.attackBase === undefined) {
+      if (w2Base !== undefined) cur.attackBase = w2Base
+      if (w2Dice !== undefined) cur.attackDice = w2Dice
+      if (w2Sides !== undefined) cur.attackSides = w2Sides
+      if (w2Range !== undefined) cur.attackRange = w2Range
+      if (w2Cool !== undefined) cur.attackCooldown = w2Cool
+    }
+    if (hasTint && (clrR < 255 || clrG < 255 || clrB < 255)) {
+      cur.vertexColor = [clrR, clrG, clrB]
     }
     cur.baseRawcode = inferWc3BaseUnitRawcode(
       cur.rawcode,
@@ -531,7 +698,7 @@ export function buildMatchObjectCatalog(
     units.set(entry.rawcode, cur)
   }
 
-  for (const entry of parseW3oBinary(inputs.w3t, false, wts)) {
+  for (const entry of [...parseW3oBinary(inputs.w3t, false, wts), ...parseW3oBinary(inputs.w3tSkin, false, wts)]) {
     const baseMeta = getBaseWc3ItemMeta(entry.baseRawcode) ?? getBaseWc3ItemMeta(entry.rawcode)
     const cur: MutableItem = items.get(entry.rawcode) ?? {
       rawcode: entry.rawcode,
@@ -588,7 +755,7 @@ export function buildMatchObjectCatalog(
     })
   }
 
-  for (const entry of parseW3oBinary(inputs.w3a, true, wts)) {
+  for (const entry of [...parseW3oBinary(inputs.w3a, true, wts), ...parseW3oBinary(inputs.w3aSkin, true, wts)]) {
     const cur: MutableAbility = abilities.get(entry.rawcode) ?? {
       rawcode: entry.rawcode,
       baseRawcode: isKnownWc3AbilityCode(entry.baseRawcode) ? entry.baseRawcode : 'AHhb',
@@ -596,58 +763,122 @@ export function buildMatchObjectCatalog(
     for (const mod of entry.mods) {
       const s = typeof mod.value === 'string' ? mod.value : undefined
       const n = typeof mod.value === 'number' ? mod.value : Number(mod.value)
+      const lv = mod.level >= 1 && mod.level <= 30 ? mod.level : 0
       switch (mod.id) {
         case 'anam': cur.name = cleanText(s) || cur.name; break
         case 'atp1':
-        case 'aret': if (mod.level <= 1 && s) cur.tip = cleanText(s) || cur.tip; break
+        case 'aret': {
+          const t = cleanText(s)
+          if (t) {
+            if (lv <= 1) cur.tip = t
+            if (lv >= 1) ensureLv(cur, lv).tip = t
+          }
+          break
+        }
         case 'aub1':
-        case 'arut': if (mod.level <= 1 && s) cur.uberTip = cleanText(s) || cur.uberTip; break
+        case 'arut': {
+          const t = cleanText(s)
+          if (t) {
+            if (lv <= 1) cur.uberTip = t
+            if (lv >= 1) ensureLv(cur, lv).uberTip = t
+          }
+          break
+        }
+        case 'aut1': {
+          const t = cleanText(s)
+          if (t) {
+            if (lv <= 1) cur.unTip = t
+            if (lv >= 1) ensureLv(cur, lv).unTip = t
+          }
+          break
+        }
         case 'aart':
-        case 'arar': if (s) { cur.iconPath = s; trackAsset(s) } break
+        case 'arar':
+        case 'acat':
+        case 'atat':
+        case 'aeat':
+          if (s) {
+            if (mod.id === 'aart' || mod.id === 'arar') cur.iconPath = s
+            for (const p of s.split(',')) trackAsset(p)
+          }
+          break
         case 'ahky':
         case 'arhk': if (s) cur.hotkey = s; break
         case 'aher': cur.hero = Boolean(n); break
         case 'aite': cur.item = Boolean(n); break
         case 'alev': if (Number.isFinite(n)) cur.levels = n; break
         case 'arlv': if (Number.isFinite(n)) cur.reqLevel = n; break
-        case 'amcs': if (mod.level <= 1 && Number.isFinite(n)) cur.manaCost = n; break
-        case 'acdn': if (mod.level <= 1 && Number.isFinite(n)) cur.cooldownSec = n; break
-        case 'aran': if (mod.level <= 1 && Number.isFinite(n)) cur.castRange = n; break
-        case 'aare': if (mod.level <= 1 && Number.isFinite(n)) cur.area = n; break
-        case 'Iatt':
-        case 'Idef':
-        case 'Ilif':
-        case 'Iman':
-        case 'Iagi':
-        case 'Ocr1':
-        case 'Rel1':
-        case 'Ocl1':
-        case 'Htb1':
-        case 'Ctb1':
-        case 'Udc1':
-        case 'Ufn1':
-        case 'Ucs1':
-        case 'Osh1':
-        case 'Uim1':
-        case 'Wrs1':
-        case 'Htc1':
-        case 'Hhb1':
-        case 'Ohw1':
-        case 'Efk1':
-        case 'Hfs1':
-        case 'Hbz2':
-          if (mod.level <= 1 && Number.isFinite(n)) cur.dataA = n
+        case 'amcs':
+          if (Number.isFinite(n)) {
+            if (lv <= 1) cur.manaCost = n
+            if (lv >= 1) ensureLv(cur, lv).manaCost = n
+          }
           break
+        case 'acdn':
+          if (Number.isFinite(n)) {
+            if (lv <= 1) cur.cooldownSec = n
+            if (lv >= 1) ensureLv(cur, lv).cooldownSec = n
+          }
+          break
+        case 'aran':
+          if (Number.isFinite(n)) {
+            if (lv <= 1) cur.castRange = n
+            if (lv >= 1) ensureLv(cur, lv).castRange = n
+          }
+          break
+        case 'aare':
+          if (Number.isFinite(n)) {
+            if (lv <= 1) cur.area = n
+            if (lv >= 1) ensureLv(cur, lv).area = n
+          }
+          break
+        case 'adur':
+          if (Number.isFinite(n)) {
+            if (lv <= 1) cur.durationSec = n
+            if (lv >= 1) ensureLv(cur, lv).durationSec = n
+          }
+          break
+        case 'ahdu':
+          if (Number.isFinite(n)) {
+            if (lv <= 1) cur.heroDurationSec = n
+            if (lv >= 1) ensureLv(cur, lv).heroDurationSec = n
+          }
+          break
+        case 'abuf': {
+          const bf = s ? splitCodeList(s)[0] : undefined
+          if (bf) {
+            if (lv <= 1) cur.buffId = bf
+            if (lv >= 1) ensureLv(cur, lv).buffId = bf
+          }
+          break
+        }
         case 'spb1':
-          if (mod.level <= 1 && s) cur.spellList = splitCodeList(s)
+          if (lv <= 1 && s) cur.spellList = splitCodeList(s)
           break
+        case 'Emeu':
+        case 'Raiu':
+        case 'Rob1': {
+          const alt = s ? splitCodeList(s)[0] : undefined
+          if (alt) {
+            if (lv <= 1) cur.morphUnit = alt
+            if (lv >= 1) ensureLv(cur, lv).morphUnit = alt
+          }
+          break
+        }
         case 'Unit':
         case 'Swu1':
         case 'Hwe1':
         case 'Sfu1':
         case 'hwdu':
-          if (mod.level <= 1 && s) cur.summonUnit = splitCodeList(s)[0]
+        case 'Ndp1':
+        case 'Spa1': {
+          const sum = s ? splitCodeList(s)[0] : undefined
+          if (sum) {
+            if (lv <= 1) cur.summonUnit = sum
+            if (lv >= 1) ensureLv(cur, lv).summonUnit = sum
+          }
           break
+        }
         case 'Neg3':
         case 'Neg4':
         case 'Neg5':
@@ -662,17 +893,151 @@ export function buildMatchObjectCatalog(
           }
           break
         }
-        case 'Iint':
-        case 'Ocr2':
-          if (mod.level <= 1 && Number.isFinite(n)) cur.dataB = n
+        default: {
+          // Generic AbilityMetaData column mapping (`column 1..3 -> DataA/B/C`) + legacy fallback IDs
+          if (Number.isFinite(n) && typeof mod.value === 'number') {
+            if (mod.column === 1 || /^(Iatt|Idef|Ilif|Iman|Iagi|Ocr1|Rel1|Ocl1|Htb1|Ctb1|Udc1|Ufn1|Ucs1|Osh1|Uim1|Wrs1|Htc1|Hhb1|Ohw1|Efk1|Hfs1|Hbz2|Ihpg|Impg|Ihp2|Idam|Ifz1|Ida1|Idb1)$/.test(mod.id)) {
+              if (lv <= 1) cur.dataA = n
+              if (lv >= 1) ensureLv(cur, lv).dataA = n
+            } else if (mod.column === 2 || mod.id === 'Iint' || mod.id === 'Ocr2') {
+              if (lv <= 1) cur.dataB = n
+              if (lv >= 1) ensureLv(cur, lv).dataB = n
+            } else if (mod.column === 3 || mod.id === 'Istr' || mod.id === 'Hav3') {
+              if (lv <= 1) cur.dataC = n
+              if (lv >= 1) ensureLv(cur, lv).dataC = n
+            } else if (mod.column === 4 || mod.id === 'Hav4') {
+              if (lv <= 1) cur.dataD = n
+              if (lv >= 1) ensureLv(cur, lv).dataD = n
+            } else if (mod.column === 5 || mod.id === 'Eme5' || mod.id === 'Ncr5') {
+              if (lv <= 1) cur.dataE = n
+              if (lv >= 1) ensureLv(cur, lv).dataE = n
+            } else if (mod.column === 6 || mod.id === 'Ncr6') {
+              if (lv <= 1) cur.dataF = n
+              if (lv >= 1) ensureLv(cur, lv).dataF = n
+            }
+          }
           break
-        case 'Istr':
-          if (mod.level <= 1 && Number.isFinite(n)) cur.dataC = n
-          break
+        }
       }
     }
     if (!cur.name && cur.tip) cur.name = deriveAbilityNameFromTip(cur.tip)
     abilities.set(entry.rawcode, cur)
+  }
+
+  // Parse war3map.w3h + war3mapSkin.w3h (Buffs / Effects, hasLevelAndColumn = false)
+  for (const entry of [...parseW3oBinary(inputs.w3h, false, wts), ...parseW3oBinary(inputs.w3hSkin, false, wts)]) {
+    const cur: MutableBuff = buffs.get(entry.rawcode) ?? {
+      rawcode: entry.rawcode,
+      baseRawcode: entry.baseRawcode,
+    }
+    for (const mod of entry.mods) {
+      const s = typeof mod.value === 'string' ? mod.value : undefined
+      switch (mod.id) {
+        case 'fnam': cur.name = cleanText(s) || cur.name; break
+        case 'ftip': cur.tip = cleanText(s) || cur.tip; break
+        case 'fart': if (s) { cur.iconPath = s; trackAsset(s) } break
+        case 'ftat':
+        case 'feat':
+          if (s) {
+            cur.effectPath = s.split(',')[0]?.trim() || cur.effectPath
+            for (const p of s.split(',')) trackAsset(p)
+          }
+          break
+      }
+    }
+    if (!cur.name && cur.tip) cur.name = cur.tip
+    buffs.set(entry.rawcode, cur)
+  }
+
+  // Parse war3map.w3q + war3mapSkin.w3q (Tech / Upgrades, hasLevelAndColumn = true)
+  for (const entry of [...parseW3oBinary(inputs.w3q, true, wts), ...parseW3oBinary(inputs.w3qSkin, true, wts)]) {
+    const cur: MutableUpgrade = upgrades.get(entry.rawcode) ?? {
+      rawcode: entry.rawcode,
+      baseRawcode: entry.baseRawcode,
+      maxLevel: 1,
+    }
+    for (const mod of entry.mods) {
+      const s = typeof mod.value === 'string' ? mod.value : undefined
+      const n = typeof mod.value === 'number' ? mod.value : Number(mod.value)
+      if (mod.id === 'gnam' && s && mod.level <= 1) cur.name = cleanText(s) || cur.name
+      else if (mod.id === 'gtp1' && s && mod.level <= 1) cur.tip = cleanText(s) || cur.tip
+      else if (mod.id === 'gub1' && s && mod.level <= 1) cur.uberTip = cleanText(s) || cur.uberTip
+      else if (mod.id === 'glvl' && Number.isFinite(n) && n > 0) cur.maxLevel = Math.trunc(n)
+      else if (mod.id === 'gglb' && Number.isFinite(n)) cur.goldBase = n
+      else if (mod.id === 'gglm' && Number.isFinite(n)) cur.goldInc = n
+      else if (mod.id === 'glmb' && Number.isFinite(n)) cur.lumberBase = n
+      else if (mod.id === 'glmm' && Number.isFinite(n)) cur.lumberInc = n
+      else if (mod.id === 'gtib' && Number.isFinite(n) && n >= 0) cur.timeBase = n
+      else if (mod.id === 'gtim' && Number.isFinite(n) && n >= 0) cur.timeInc = n
+      else if (mod.id === 'greq' && s !== undefined && mod.level <= 1) cur.requirements = splitCodeList(s)
+      else if (mod.id === 'gar1' && s) {
+        if (mod.level <= 1 || !cur.iconPath) cur.iconPath = s
+        trackAsset(s)
+      }
+    }
+    if (!cur.name && cur.tip) cur.name = cur.tip
+    upgrades.set(entry.rawcode, cur)
+  }
+
+  // Parse war3map.w3b + war3mapSkin.w3b (Destructables, hasLevelAndColumn = false)
+  for (const entry of [...parseW3oBinary(inputs.w3b, false, wts), ...parseW3oBinary(inputs.w3bSkin, false, wts)]) {
+    const base = destructables.get(entry.baseRawcode)
+    const cur: MutableDestructable = destructables.get(entry.rawcode) ?? {
+      rawcode: entry.rawcode,
+      baseRawcode: entry.baseRawcode,
+      hp: base?.hp ?? 50,
+      isTree: base?.isTree ?? false,
+      walkable: base?.walkable,
+    }
+    for (const mod of entry.mods) {
+      const s = typeof mod.value === 'string' ? mod.value : undefined
+      const n = typeof mod.value === 'number' ? mod.value : Number(mod.value)
+      switch (mod.id) {
+        case 'bnam': if (s) cur.name = cleanText(s) || cur.name; break
+        case 'bfil': if (s) { cur.modelPath = s; trackAsset(s) } break
+        case 'bhpm': if (Number.isFinite(n) && n > 0) cur.hp = n; break
+        case 'btar': if (s !== undefined) cur.isTree = s.toLowerCase().includes('tree'); break
+        case 'bwal': cur.walkable = Boolean(n); break
+      }
+    }
+    destructables.set(entry.rawcode, cur)
+  }
+
+  // Resolve WC3 `<Rawcode,DataA2,%>` / `<Rawcode,Dur1>` dynamic placeholders inside ability tooltips
+  const resolveTooltipRefs = (text?: string): string | undefined => {
+    if (!text || !text.includes('<')) return text
+    return text.replace(/<([A-Za-z0-9]{4}),([A-Za-z]+)(\d*)(?:,(%))?>/g, (full, code: string, field: string, lvStr: string, pct?: string) => {
+      const ab = abilities.get(code)
+      if (!ab) return full
+      const lv = Number(lvStr) || 1
+      const lvRec = ab.levelData?.[lv]
+      const fl = field.toLowerCase()
+      let val: number | undefined
+      if (fl === 'dataa') val = lvRec?.dataA ?? ab.dataA
+      else if (fl === 'datab') val = lvRec?.dataB ?? ab.dataB
+      else if (fl === 'datac') val = lvRec?.dataC ?? ab.dataC
+      else if (fl === 'datad') val = lvRec?.dataD ?? ab.dataD
+      else if (fl === 'datae') val = lvRec?.dataE ?? ab.dataE
+      else if (fl === 'dataf') val = lvRec?.dataF ?? ab.dataF
+      else if (fl === 'herodur') val = lvRec?.heroDurationSec ?? ab.heroDurationSec ?? lvRec?.durationSec ?? ab.durationSec
+      else if (fl === 'dur') val = lvRec?.durationSec ?? ab.durationSec
+      else if (fl === 'herodur') val = lvRec?.heroDurationSec ?? lvRec?.durationSec ?? ab.durationSec
+      else if (fl === 'area') val = lvRec?.area ?? ab.area
+      else if (fl === 'rng') val = lvRec?.castRange ?? ab.castRange
+      else if (fl === 'cool') val = lvRec?.cooldownSec ?? ab.cooldownSec
+      else if (fl === 'cost') val = lvRec?.manaCost ?? ab.manaCost
+      if (val === undefined || !Number.isFinite(val)) return full
+      const scaled = pct === '%' ? val * 100 : val
+      return String(Math.round(scaled * 10) / 10)
+    })
+  }
+  for (const ab of abilities.values()) {
+    ab.uberTip = resolveTooltipRefs(ab.uberTip)
+    if (ab.levelData) {
+      for (const lvRec of Object.values(ab.levelData)) {
+        if (lvRec.uberTip) lvRec.uberTip = resolveTooltipRefs(lvRec.uberTip)
+      }
+    }
   }
 
   // 3. Synthesize authentic item combat bonuses from each item's ability list (`AIat`, `AIde`, `AIml`, `AImm`, `AIab`, `Arel`, `AOcr`)
@@ -710,6 +1075,9 @@ export function buildMatchObjectCatalog(
     units: Object.fromEntries(units),
     items: Object.fromEntries(items),
     abilities: Object.fromEntries(abilities),
+    buffs: Object.fromEntries(buffs),
+    upgrades: Object.fromEntries(upgrades),
+    destructables: Object.fromEntries(destructables),
     assetPaths,
   }
 }

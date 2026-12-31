@@ -5,7 +5,9 @@ import orcWatcher from '../../../../../assets/ui/tavern/opening/orc-play.webp'
 import marineWatcher from '../../../../../assets/ui/tavern/opening/marine-play.webp'
 import hallArt from '../../../../../assets/ui/tavern/hall.webp'
 import {v19MenuArt} from '../../shared/v19-menu-art.ts'
-import type {UIPage, UIPageContext} from '../../types.ts'
+import type {UIPage, UIPageContext, UIPageId} from '../../types.ts'
+import {currentDesk} from '../../shared/preparation.ts'
+import {TavernDeparture} from './tavern-departure.ts'
 import {TavernUI, currentAvatar, needsWelcome} from './tavern-ui.ts'
 import type {TavernSnapshot,TavernPose} from '../../../../application/contracts.ts'
 import {TavernPresence} from './tavern-presence.ts'
@@ -81,7 +83,7 @@ export class TavernMainMenuPage implements UIPage {
       </div>
       ${seen ? '' : renderMainMenuBootGate(ctx.state.mainMenuWeather)}
       <section class="craft-home-welcome" role="button" tabindex="0" data-craft-enter aria-label="点击进入酒馆大厅">
-        <img class="craft-home-logo craft-corner-logo" src="${v19MenuArt.starcraftLogo}" alt="Craft Chronicles" draggable="false">
+        <img class="craft-home-logo craft-corner-logo" src="${v19MenuArt.compactLogo}" alt="Craft Versus" draggable="false">
         ${seen ? '' : `
         <div class="craft-watcher craft-orc" aria-hidden="true"><canvas hidden></canvas><img src="${orcWatcher}" alt="" draggable="false"></div>
         <div class="craft-watcher craft-marine" aria-hidden="true"><canvas hidden></canvas><img src="${marineWatcher}" alt="" draggable="false"></div>`}
@@ -235,11 +237,13 @@ export class TavernMainMenuPage implements UIPage {
     this.scene?.tick(now)
     if (this.phase === 'lifting' && this.scene && this.root) {
       // Drive the dock from the lens, not a separate wall-clock animation.
-      const u = Math.max(0, Math.min(1, (this.scene.liftProgress - .68) / .22))
+      const progress=this.scene.liftProgress
+      this.ctx?.services.syncTavernRift?.(progress,this.scene.liftDuration)
+      const u = Math.max(0, Math.min(1, (progress - .87) / .12))
       this.root.style.setProperty('--dock-reveal', String(u * u * (3 - 2 * u)))
     }
     if (this.phase === 'hall' && this.scene && this.ui) {
-      this.ui.updateAnchors(target => this.scene?.getAnchor(target),hover)
+      this.ui.updateAnchors(target => this.scene?.getAnchor(target),this.hoverSlot)
       const plates=this.scene.getNameplates()
       if(!this.lastTavern){
         const p=this.scene.getAnchor('player')
@@ -267,9 +271,10 @@ export class TavernMainMenuPage implements UIPage {
         this.nextMoveAt=0
       }
     }
-    if(!state || !service || state.self.id==='local')return
+    if(!state || !service || state.self.id==='local'||this.root?.parentElement?.inert)return
     const room=this.ctx?.services.multiplayer?.getState().room
-    const roaming=room&&(this.tableFocus===null||this.tableFocus===14)?room.code:''
+    const ownTable=room && state.tables.find(t=>t.code===room.code)
+    const roaming=room && ownTable && this.tableFocus!==ownTable.slot?room.code:''
     if(this.walkingFrom!==roaming){
       this.walkingFrom=roaming
       if(room)service.send({action:'roam',active:!!roaming})
@@ -291,6 +296,22 @@ export class TavernMainMenuPage implements UIPage {
   }
 
   resize() { this.scene?.resize(); this.players?.resize() }
+
+  beginTransition(target: UIPageId, host: HTMLElement) {
+    const {root,ctx,scene}=this
+    if(target!=='versus'||!ctx||!root||this.phase!=='hall'||document.hidden||
+       matchMedia('(prefers-reduced-motion: reduce)').matches||typeof root.animate!=='function')return
+    const room=ctx.services.multiplayer?.getState().room
+    if(room && (room.status!=='lobby'||room.countdownEndsAt))return
+    const slot=room ? ctx.services.multiplayer?.tavern?.snapshot().state?.tables.find(t=>t.code===room.code)?.slot :
+      currentDesk(ctx.services)?.slot
+    const visible=slot!=null && slot>=0 && !!scene?.getAnchor(slot)?.visible
+    this.stopWalking()
+    this.pointerDown=undefined
+    const transition=new TavernDeparture(host,root,visible,()=>ctx.services.playSound('door'))
+    if(visible)scene?.approachTable(slot,transition.progress)
+    return transition
+  }
 
   unmount() {
     this.stopWalking()
@@ -345,6 +366,7 @@ export class TavernMainMenuPage implements UIPage {
       this.ensureCurrent(root, controller.signal)
       const scene = await createTavernScene(canvas, ctx.services, {
         signal: controller.signal,
+        entering: () => this.phase==='preparing',
         avatar: this.avatar,
         onMove: () => {
           if (this.ctx && this.canWalk()) void this.voice.move(this.ctx, this.avatar)
@@ -444,12 +466,17 @@ export class TavernMainMenuPage implements UIPage {
             const flight = scene.liftFromTable(host.element, (scale, pitch, center) => {
               if (root.dataset.battlefieldFailed) return false
               host.tick({...this.battleFrame(performance.now()),
-                panYaw: (468 - 710) * center / 165, tableView: {scale, pitch}})
+                // The miniature raises the landing pad and the command
+                // centre. Frame 22 units south of its (710, 256) origin.
+                panYaw: (468 - 710) * center / 165, pointerY: (290 - 278) * center / 10,
+                tableView: {scale, pitch}})
               return true
             })
             this.setPhase('lifting')
             root.dataset.scene = 'ready'
-            await flight
+            const services=this.ctx?.services
+            try { await flight }
+            finally { services?.syncTavernRift?.(null,scene.liftDuration) }
             this.ensureCurrent(root, signal)
           }
         }
@@ -525,6 +552,7 @@ export class TavernMainMenuPage implements UIPage {
     const container = this.root.querySelector<HTMLElement>('.craft-home-interface')!
     this.ui = new TavernUI(container, {
       context: () => this.ctx!,
+      onPerson:id=>this.social?.openPerson(id),
       onTableFocus: index => {
         if (this.tableFocus === 14) this.notice('')
         this.tableFocus = index
@@ -557,7 +585,7 @@ export class TavernMainMenuPage implements UIPage {
       this.social=new TavernSocial(this.ui.socialMount,{
         tavern:this.presence,
         context:()=>this.ctx!,
-        blocked:()=>this.phase!=='hall'||!this.ui?.registered||!!this.ui?.modalOpen||
+        blocked:()=>this.phase!=='hall'||!!this.root?.parentElement?.inert||!this.ui?.registered||!!this.ui?.modalOpen||
           !!this.ctx?.state.settingsOpen||!!this.ctx?.state.guideOpen||!!this.ctx?.state.busy,
         stopWalking:()=>this.stopWalking(),
         joinRoom:code=>this.ui?.openPublicRoom(code),
@@ -574,7 +602,7 @@ export class TavernMainMenuPage implements UIPage {
   }
 
   private canWalk() {
-    return this.phase === 'hall' && !!this.scene && this.tableFocus === null &&
+    return this.phase === 'hall' && !this.root?.parentElement?.inert && !!this.scene && this.tableFocus === null &&
       !this.ui?.modalOpen && !this.social?.modalOpen && !this.ctx?.state.settingsOpen && !this.ctx?.state.guideOpen &&
       !this.ctx?.state.busy && !document.hidden
   }
@@ -611,7 +639,9 @@ export class TavernMainMenuPage implements UIPage {
     try {
       if (document.fullscreenElement) await document.exitFullscreen()
       else await document.documentElement.requestFullscreen()
+      this.ctx?.services.playSound('click')
     } catch {
+      this.ctx?.services.playSound('error')
       this.notice('当前窗口未允许全屏。')
     }
   }
@@ -632,7 +662,7 @@ export class TavernMainMenuPage implements UIPage {
       const target=e.target as Element
       if(!this.canWalk())return highlight()
       const hit=target===this.canvas?this.scene?.hitTest(e.clientX,e.clientY):null
-      const pin=target.closest<HTMLElement>('.tv-pin[data-tavern^="empty:"]')
+      const pin=target.closest<HTMLElement>('.tv-pin[data-slot]')
       highlight(hit?.kind??(target.closest('.tv-bookshelf')?'bookshelf':target.closest('.tv-record-pin')?'gramophone':undefined),
         hit?.kind==='table'?hit.index:pin?Number(pin.dataset.slot):null)
     }, {signal})
@@ -665,6 +695,7 @@ export class TavernMainMenuPage implements UIPage {
       if (button.dataset.action === 'start') void this.quickStart(ctx)
       if (button.dataset.action === 'frontier') {
         const url = new URL(location.href)
+        ctx.services.playSound('nav')
         url.search = '?mode=frontier-defense'
         if (ctx.services.isMuted()) url.searchParams.set('muted','1')
         location.href = url.href
@@ -732,6 +763,8 @@ export class TavernMainMenuPage implements UIPage {
       else if (hit?.kind === 'host') this.ui?.openWorkshop()
       else if (hit?.kind === 'table') {
         if (hit.index === 14) {
+          this.ctx?.services.playSound('popup')
+          this.ui?.clearInspection()
           this.tableFocus = 14
           this.scene?.focusTable(14)
           const foe = this.defense?.faction === 'undead' ? '亡灵' : '虫群'
@@ -748,6 +781,7 @@ export class TavernMainMenuPage implements UIPage {
       await ctx.services.quickStart()
       await ctx.navigate('battle')
     } catch (error) {
+      ctx.services.playSound('error')
       this.notice('快速训练未能开始：' + (error instanceof Error ? error.message : String(error)))
     } finally {
       ctx.patchState({busy: false})

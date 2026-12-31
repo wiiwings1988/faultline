@@ -1,5 +1,6 @@
 import cursorAtlasUrl from '../../../../assets/ui/v19/cursors-hd-atlas.png'
 import {
+  CAST_EXTENTS,
   D,
   canMedicHeal,
   canRepairKind,
@@ -404,7 +405,10 @@ function resolveAbilityCursor(
     const action = caster?.heroView?.actions.find(a => a.id === abilityId)
     if (!action) return 'target-neutral'
     if (['hero:cast:Aeat', 'hero:cast:Agra', 'hero:cast:Aesn'].includes(abilityId)) {
-      return hit?.resource?.appearance === 'tree' ? 'target-allied' : 'target-invalid-void'
+      const hasTree = (hit?.resource?.appearance === 'tree' && hit.hp > 0) ||
+        Boolean(ground && frame.entities.some(e => e.resource?.appearance === 'tree' && e.hp > 0 &&
+          Math.hypot(e.x - ground.x, e.y - ground.y) < CAST_EXTENTS.tree.snap))
+      return hasTree ? 'target-allied' : 'target-invalid-void'
     }
     if (abilityId === 'hero:cast:Aent') return hit?.kind === 'sc2_geyser' ? 'target-allied' : 'target-invalid-void'
     if (action.targeting !== 'unit') return ground ? 'target-neutral' : 'target-invalid-void'

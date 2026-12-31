@@ -3,7 +3,7 @@ import {hashMix} from '../../units/det-math.ts'
 import type {Actor} from '../actor.ts'
 import {distance} from '../path.ts'
 import {D,HZ,type Kind} from '../shared.ts'
-import {isPresent,temporaryUnit,spawnPoint,type HeroHost} from './hero-state.ts'
+import {heroCue,isPresent,temporaryUnit,spawnPoint,type HeroHost} from './hero-state.ts'
 import {ruleAbilityScale} from './battle.ts'
 
 interface Split {
@@ -50,6 +50,7 @@ export class HeroSummons {
       }
       spirits.push(spirit)
     }
+    spirits.forEach((unit,i)=>heroCue(this.w,hero,'ANef',unit,'spawn',.75,hero,i))
     hero.finish(true)
     hero.hidden = true
     hero.invulnerable = true

@@ -70,7 +70,7 @@ def library(files, parts, skins):
     return combined
 
 
-def main(parts=parts, name="terrace", skins=None):
+def main(parts=parts, name="terrace", skins=None, dye=(.13,.32,.78), size=1024):
     resolver = source['field']['PrivateResolver']()
     files = resolver.ensure_extracted([root+path+'.mdx' for path in parts.values()])
     mdx.parse_mdx = lambda _: library(files,parts,skins or {})
@@ -81,8 +81,8 @@ def main(parts=parts, name="terrace", skins=None):
     with TemporaryDirectory(dir=dest) as temp:
         glb=Path(temp)/(name+'.glb')
         mdx.convert_mdx_to_glb(files[root+next(iter(parts.values()))+'.mdx'],name,glb,
-                               resolver,True,np.array([.13,.32,.78],dtype=np.float32),
-                               unit_scale=1,target_lod=0,include_animations=False,max_tex_size=1024)
+                               resolver,True,np.array(dye,dtype=np.float32),
+                               unit_scale=1,target_lod=0,include_animations=False,max_tex_size=size)
         packed=glb.with_suffix('.gz')
         packed.write_bytes(gzip.compress(glb.read_bytes(),compresslevel=3,mtime=0))
         packed.replace(dest/(name+'.glb.gz'))

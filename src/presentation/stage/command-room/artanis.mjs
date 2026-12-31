@@ -6,6 +6,8 @@ import {aiurBattlefield} from './aiur.mjs'
 
 const {sin}=Math
 const scale=40
+// World-space placement, independent of the lens and the battlefield.
+export const artanisOrigin=new T.Vector3(0,0,-3)
 const forward=new T.Vector3(0,0,1),right=new T.Vector3(1,0,0),up=new T.Vector3(0,1,0)
 const eye=new T.Vector3(-.004,.128,.809).multiplyScalar(scale)
 const aim=new T.Vector3(.010,.293,.140).multiplyScalar(scale)
@@ -14,10 +16,9 @@ const restView=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().lookAt(e
 // Preserve the 36 mm film gate, 32.9 mm focal length and low eyeline of
 // Artanis-01. On the narrow console fit the blade between the two panels.
 export function projectArtanis(camera,ratio,width,height,cinema,order,previous,glide,turn){
-  // The inverse of the old hero turn, applied to the view instead. Orbit
-  // around the same origin so the braced arm and every prop stay registered.
+  // Keep the straight-on camera fixed and orbit around the shifted actor.
   camera.quaternion.setFromAxisAngle(up,-turn*.54)
-  camera.position.copy(eye).applyQuaternion(camera.quaternion)
+  camera.position.copy(eye).sub(artanisOrigin).applyQuaternion(camera.quaternion).add(artanisOrigin)
   camera.quaternion.multiply(restView)
   const full=Math.max(1/1.6,1/ratio)
   const target=cinema?full:Math.max(1/(1.6*height),.96/(ratio*width))
@@ -129,6 +130,7 @@ export function createArtanisRoom(scene,library,wall,_kits,mixers){
   const rig=library.protoss.scene
   const light=coat(rig)
   rig.scale.setScalar(scale)
+  rig.position.copy(artanisOrigin)
   root.add(rig)
   root.updateMatrixWorld(true)
   function bone(name){
@@ -146,7 +148,7 @@ export function createArtanisRoom(scene,library,wall,_kits,mixers){
     return {halo,flare}
   })
   const blade=armBlade(bone('BladeEmitter'),glow)
-  const background=aiurBattlefield(root,wall,glow,library.ruins,library.ribbon,mixers,eye,restView)
+  const background=aiurBattlefield(root,wall,glow,library,mixers,eye,restView)
   return {root,update(t,_attention,order,_turn,camera){
     const wave=animate(t,order)
     light(wave,order)

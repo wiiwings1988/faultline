@@ -1,5 +1,6 @@
 import type { CampaignFrame, VoiceLang } from '../../domain/shared.ts'
 import type { ChunkLoaderPort } from '../../application/contracts.ts'
+import { wc3UgcAssets } from '../wc3-ugc/asset-pool.ts'
 
 export type WorldProjector = (x: number, y: number, h?: number) => {x: number, y: number, visible?: boolean} | null
 
@@ -63,6 +64,7 @@ export class CampaignHud {
 
   private audioEl: HTMLAudioElement | null = null
   private musicEl: HTMLAudioElement | null = null
+  private synthCtx: AudioContext | null = null
   private musicAllowed = false
   private musicTarget = .115
   private lastMusicAt = 0
@@ -236,15 +238,59 @@ export class CampaignHud {
     } catch { /* audio autoplay guard */ }
   }
 
-  private playEventSfx(key: string): void {
+  private playEventSfx(key: string, volume = 1, pitch = 1): void {
     if (this.muted || !key) return
-    const url = this.sfxBank[key] ?? this.voiceBank[key]
-    if (!url) return
+    const ugcUrl = wc3UgcAssets.resolveAudioUrl(key)
+    const url = ugcUrl ?? this.sfxBank[key] ?? this.voiceBank[key]
+    if (url) {
+      try {
+        const el = new Audio(url)
+        el.volume = Math.max(0.05, Math.min(1, 0.68 * volume))
+        if (Number.isFinite(pitch) && pitch > 0.25 && pitch < 4 && Math.abs(pitch - 1) > 0.01) {
+          el.playbackRate = pitch
+        }
+        void el.play().catch(() => {})
+      } catch { /* autoplay guard */ }
+      return
+    }
+    this.playStandardWc3InterfaceCue(key, volume)
+  }
+
+  private playStandardWc3InterfaceCue(key: string, volume = 1): void {
+    if (typeof AudioContext === 'undefined') return
+    const lower = key.toLowerCase()
+    let notes: readonly number[] | undefined
+    if (lower.includes('questcompleted') || lower.includes('goodjob') || lower.includes('rescue')) {
+      notes = [523.25, 659.25, 783.99]
+    } else if (lower.includes('questnew') || lower.includes('questdiscovered') || lower.includes('questlog')) {
+      notes = [440, 554.37]
+    } else if (lower.includes('questfailed') || lower.includes('warning') || lower.includes('error')) {
+      notes = [311.13, 233.08]
+    } else if (lower.includes('hint') || lower.includes('secret') || lower.includes('itemreceived')) {
+      notes = [587.33, 880]
+    }
+    if (!notes) return
     try {
-      const el = new Audio(url)
-      el.volume = 0.65
-      void el.play().catch(() => {})
-    } catch { /* autoplay guard */ }
+      this.synthCtx ??= new AudioContext()
+      const ctx = this.synthCtx
+      if (ctx.state === 'suspended') void ctx.resume().catch(() => {})
+      if (ctx.state !== 'running') return
+      const t0 = ctx.currentTime
+      const peak = Math.max(0.02, Math.min(0.16, 0.11 * volume))
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator()
+        const gain = ctx.createGain()
+        osc.type = 'triangle'
+        osc.frequency.setValueAtTime(freq, t0 + idx * 0.085)
+        gain.gain.setValueAtTime(0.0001, t0 + idx * 0.085)
+        gain.gain.exponentialRampToValueAtTime(peak, t0 + idx * 0.085 + 0.015)
+        gain.gain.exponentialRampToValueAtTime(0.0001, t0 + idx * 0.085 + 0.24)
+        osc.connect(gain)
+        gain.connect(ctx.destination)
+        osc.start(t0 + idx * 0.085)
+        osc.stop(t0 + idx * 0.085 + 0.25)
+      })
+    } catch { /* ignore headless/locked WebAudio */ }
   }
 
   private startMusicTrack(track: string): void {
@@ -252,12 +298,13 @@ export class CampaignHud {
       this.musicEl.pause()
       this.musicEl = null
     }
-    if (!track || this.muted || !this.musicAllowed) return
-    const url = this.musicBank[track]
+    if (!track || track === '__stop__' || this.muted || !this.musicAllowed) return
+    const ugcUrl = wc3UgcAssets.resolveAudioUrl(track)
+    const url = ugcUrl ?? this.musicBank[track]
     if (!url) return
     try {
       const el = new Audio(url)
-      el.loop = track === 'terran_main'
+      el.loop = Boolean(ugcUrl) || track === 'terran_main'
       el.volume = 0
       this.musicEl = el
       void el.play().catch(() => {
@@ -344,9 +391,17 @@ export class CampaignHud {
     if (this.root.hidden) this.root.hidden = false
     const now = performance.now()
 
-    // 0. Full-screen CinematicFade curtain
+    // 0. Full-screen CinematicFade / WC3 CineFilter curtain
     if (camp.fade && camp.fade.seq !== this.lastFadeSeq) {
       this.lastFadeSeq = camp.fade.seq
+      const targetColor = camp.fade.color || '#000000'
+      if (camp.fade.startAlpha !== undefined) {
+        this.fadeEl.style.transitionDuration = '0s'
+        this.fadeEl.style.backgroundColor = camp.fade.startColor || targetColor
+        this.fadeEl.style.opacity = String(Math.max(0, Math.min(1, camp.fade.startAlpha)))
+        void this.fadeEl.offsetHeight
+      }
+      this.fadeEl.style.backgroundColor = targetColor
       this.fadeEl.style.transitionDuration = `${Math.max(0, camp.fade.durationSec).toFixed(2)}s`
       this.fadeEl.style.opacity = String(Math.max(0, Math.min(1, camp.fade.alpha)))
     }
@@ -543,11 +598,11 @@ export class CampaignHud {
       for (const s of camp.sfx) {
         if (s.seq > this.seenSfxSeq) {
           this.seenSfxSeq = s.seq
-          this.playEventSfx(s.key)
+          this.playEventSfx(s.key, s.volume, s.pitch)
         }
       }
     }
-    if (camp.soundtrack && camp.soundtrack !== this.currentTrack) {
+    if (camp.soundtrack !== undefined && camp.soundtrack !== this.currentTrack) {
       this.currentTrack = camp.soundtrack
       this.startMusicTrack(camp.soundtrack)
     }

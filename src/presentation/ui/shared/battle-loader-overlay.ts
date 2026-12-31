@@ -57,7 +57,7 @@ function fmtSpeed(bps: number): string {
 }
 
 /**
- * Full-screen Craft Chronicles loading screen and V19 progress dock.
+ * Full-screen Craft Versus loading screen and V19 progress dock.
  * Covers all three scene gates (`boot` -> Main Menu, `hangar` -> Versus Lobby, `battle` -> Match)
  * so every screen reveals 100% complete on Frame 1 with zero black-canvas pop-in.
  */
@@ -535,14 +535,14 @@ export class BattleLoaderOverlay {
     root.dataset.kind = 'boot'
     root.dataset.race = 'terran'
     root.setAttribute('role', 'dialog')
-    root.setAttribute('aria-label', 'Craft Chronicles 场景装载画面')
+    root.setAttribute('aria-label', 'Craft Versus 场景装载画面')
     root.innerHTML = `
       <img class="blo-backdrop" src="${v19UiArt.loadingMain}" alt="" aria-hidden="true">
       <div class="blo-vignette" aria-hidden="true"></div>
 
       <header class="blo-upper">
         <div class="blo-logo-wrap">
-          <img class="blo-brand-logo" src="${v19UiArt.starcraftLogo}" alt="Craft Chronicles">
+          <img class="blo-brand-logo" src="${v19UiArt.compactLogo}" alt="Craft Versus">
         </div>
         <div class="blo-map-plaque" hidden>
           <h2 class="blo-title">灰烬之地 · 战术训练场</h2>

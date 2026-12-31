@@ -468,6 +468,9 @@ EXTRA_SOUND_SPECS: dict[str, list[tuple[str, float]]] = {
     "impale": [
         ("war3.w3mod:_hd.w3mod:abilities/spells/undead/impale/impalelaunch1.flac", 0.82),
     ],
+    "impaleHit": [
+        ("war3.w3mod:_hd.w3mod:abilities/spells/undead/impale/impalehit.flac", 1.4),
+    ],
     "thornsReflect": [
         ("war3.w3mod:_hd.w3mod:abilities/spells/orc/spikebarrier/spikebarrieron.flac", 0.66),
     ],
@@ -549,8 +552,38 @@ EXTRA_SOUND_SPECS: dict[str, list[tuple[str, float]]] = {
     "tranquility": [
         ("war3.w3mod:_hd.w3mod:abilities/spells/nightelf/tranquility/tranquility.flac", 0.88),
     ],
+    # Authored MDX events from ui/soundinfo/animsounds.slk. Keep attack
+    # replacements separate from equipment and ordinary weapon surfaces.
+    "blackArrowHit": [
+        ("war3.w3mod:abilities/spells/other/blackarrow/theblackarrow.flac", 0.88),
+    ],
+    "frostArrowLaunch": [
+        ("war3.w3mod:abilities/spells/other/frostarrows/frostarrowlaunch1.flac", 0.62),
+    ],
+    "frostArrowHit": [
+        ("war3.w3mod:_hd.w3mod:abilities/spells/other/frostarrows/frostarrowhit1.flac", 0.82),
+    ],
+    "incinerateHit": [
+        ("war3.w3mod:abilities/weapons/lordofflamemissile/firelordmissiledeath1.flac", 0.80),
+    ],
+    "annihilationHit": [
+        ("war3.w3mod:_hd.w3mod:abilities/weapons/keepergrovemissile/keeperofthegrovemissilehit1.flac", 0.76),
+    ],
+    "acidBombHit": [
+        ("war3.w3mod:abilities/spells/other/acidbomb/alchemistacidburnmissiledeath1.flac", 0.86),
+    ],
+    "freezeHit": [
+        ("war3.w3mod:abilities/spells/undead/freezingbreath/freezingbreathtarget1.flac", 0.91),
+    ],
     "searingArrow": [
         ("war3.w3mod:_hd.w3mod:abilities/weapons/searingarrow/searingarrowmissilelaunch1.flac", 0.60),
+        ("war3.w3mod:_hd.w3mod:abilities/weapons/searingarrow/searingarrowmissilelaunch2.flac", 0.60),
+        ("war3.w3mod:_hd.w3mod:abilities/weapons/searingarrow/searingarrowmissilelaunch3.flac", 0.60),
+    ],
+    "searingArrowHit": [
+        ("war3.w3mod:_hd.w3mod:abilities/weapons/searingarrow/searingarrowtarget1.flac", 0.90),
+        ("war3.w3mod:_hd.w3mod:abilities/weapons/searingarrow/searingarrowtarget2.flac", 0.90),
+        ("war3.w3mod:_hd.w3mod:abilities/weapons/searingarrow/searingarrowtarget3.flac", 0.90),
     ],
     "owlScout": [
         ("war3.w3mod:units/nightelf/owl/scoutlaunchbirth1.flac", 0.80),
@@ -835,7 +868,7 @@ WEAPON_ROUTES: dict[str, dict[str, str]] = {
     "ndr2:1": {"launch": "blade1"},
     "ndr3:1": {"launch": "blade2"},
     "nfsh:1": {"launch": "fireballLaunch", "impact": "fireballHit"},
-    "nfsp:1": {"launch": "priestCast"},
+    "nfsp:1": {"launch": "fireballLaunch", "impact": "fireballHit"},
     "nftb:1": {"launch": "axe"},
     "nftk:1": {"launch": "axe"},
     "nftr:1": {"launch": "axe"},
@@ -848,7 +881,7 @@ WEAPON_ROUTES: dict[str, dict[str, str]] = {
     "ngnb:1": {"launch": "hammerSwing"},
     "ngno:1": {"launch": "hammerSwing"},
     "ngnv:1": {"launch": "hammerSwing"},
-    "ngnw:1": {"launch": "bowArrow"},
+    "ngnw:1": {"launch": "farseerLaunch"},
     "ngrk:1": {"launch": "ancientSwing"},
     "ngst:1": {"launch": "ancientSwing"},
     "ngst:2": {"launch": "boulderLaunch", "impact": "boulderHit"},
@@ -963,7 +996,7 @@ SPELL_ROUTES: dict[str, dict[str, str]] = {
     "AUdr": {"cast": "darkRitual"},
     "AUfn": {"cast": "frostNova"},
     "AUfu": {"cast": "frostArmor"},
-    "AUim": {"cast": "impale"},
+    "AUim": {"cast": "impale", "hit": "impaleHit"},
     "AUin": {"cast": "infernal"},
     "AUls": {"cast": "locustSwarm"},
     "AUsl": {"cast": "sleep"},
@@ -979,7 +1012,10 @@ SPELL_ROUTES: dict[str, dict[str, str]] = {
     "Acri": {"cast": "cripple"},
     "Acrs": {"cast": "curse"},
     "Advm": {"cast": "devourMagic"},
-    "Afak": {"cast": "arcaneBolt"},
+    "Afak": {"cast": "arcaneBolt", "hit": "annihilationHit"},
+    "Afrz": {"cast": "frostBreath", "hit": "freezeHit"},
+    "Acor": {"cast": "acidLaunch", "hit": "acid"},
+    "Alit": {"cast": "farseerLaunch", "hit": "lightning"},
     "Alam": {"cast": "darkRitual"},
     "Amed": {"cast": "loadUnload"},
     "Amel": {"cast": "loadUnload"},
@@ -1009,7 +1045,7 @@ SPELL_ROUTES: dict[str, dict[str, str]] = {
     "AEst": {"cast": "owlScout"},
     "AEsv": {"cast": "feralSpirit"},
     "AEtq": {"cast": "tranquility"},
-    "AHfa": {"cast": "searingArrow"},
+    "AHfa": {"cast": "searingArrow", "hit": "searingArrowHit"},
     "Aadm": {"cast": "dispelMagic"},
     "Abrf": {"cast": "barkSkin"},
     "Aco2": {"cast": "tameHippogryph"},
@@ -1052,8 +1088,8 @@ SPELL_ROUTES: dict[str, dict[str, str]] = {
     "ACsw": {"cast": "slow"},
     "ACtb": {"cast": "boulderLaunch", "hit": "boulderHit"},
     "ACtc": {"cast": "thunderClap"},
-    "ANab": {"cast": "bottleThrow", "hit": "acid"},
-    "ANba": {"cast": "orbCorruptHit"},
+    "ANab": {"cast": "bottleThrow", "hit": "acidBombHit"},
+    "ANba": {"cast": "bowArrow", "hit": "blackArrowHit"},
     "ANbf": {"cast": "breathOfFire"},
     "ANca": {"hit": "axe"},
     "ANch": {"cast": "controlMagic"},
@@ -1065,11 +1101,11 @@ SPELL_ROUTES: dict[str, dict[str, str]] = {
     "ANdr": {"cast": "siphonMana"},
     "ANef": {"cast": "pandaUlt", "end": "hexPoof"},
     "ANeg": {"hit": "tinkerMorph"},
-    "ANfa": {"cast": "bowArrow", "hit": "frostHit"},
+    "ANfa": {"cast": "frostArrowLaunch", "hit": "frostArrowHit"},
     "ANfl": {"cast": "lightning", "hit": "lightning"},
     "ANhs": {"cast": "rejuvenation"},
     "ANht": {"cast": "howlOfTerror"},
-    "ANia": {"cast": "fireballLaunch", "hit": "fireballHit"},
+    "ANia": {"cast": "fireballLaunch", "hit": "incinerateHit"},
     "ANlm": {"cast": "fireballHit", "hit": "fireballHit"},
     "ANms": {"cast": "manaShield", "end": "manaShield"},
     "ANrf": {"cast": "rainOfFireHit", "hit": "rainOfFireHit"},

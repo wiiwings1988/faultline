@@ -4,6 +4,7 @@ import {isWc3Kind} from '../../../units/wc3-catalog.ts'
 import {selectWc3Clip} from './animation.mjs'
 import {SpiritTrail} from './channel.mjs'
 import {BuildingDebris} from './building-site.mjs'
+import {groundOpacity} from './foundations.mjs'
 import {siteProfile} from './construction.mjs'
 import {DeathAccent, deathArtPose, deathArtProfile, wcDeathMaterial} from './death-art.mjs'
 
@@ -186,10 +187,14 @@ export class Wc3Loss {
     this.ruin = keepWreck && this.collapse && b.spec.deathFlags===2
     this.decay = keepWreck && !this.collapse && debris && !b.needsSection(debris) ? debris : null
     if (this.ruin || this.decay) this.keepLighting = false
-    this.contactOpacity = unfinished ? MathUtils.smoothstep(this.build,.08,.9) : 1
     if (b.contact) {
-      b.contact.visible = !this.air && this.contactOpacity>0
-      b.contact.material.opacity = this.contactOpacity
+      // Preserve the last grounded state. A dying, uprooted ancient must
+      // never stamp a new foundation. Materials are shared across sites.
+      this.contactOpacity = Math.min(b.contact.wcFade ?? 1,groundOpacity(b.contact.wcForm,this.build,b.spec.time))
+      b.contact.wcFade=this.contactOpacity
+      this.contactDecay = b.contact.wcForm?.decay ?? .9
+      b.contact.visible = !this.air && view.started!==false && this.contactOpacity>0
+      if (view.uprooted) b.contact.wcRooted=0
     }
     this.buildingProfile = siteProfile(b.spec.race)
     if (this.collapse) {
@@ -311,11 +316,11 @@ export class Wc3Loss {
         b.rig.scale.y=this.baseScaleY*Math.max(.001,1-t)
       }
       this.buildingDebris?.update(age,this.fallTime,this.duration,this.ruin)
-      if (!this.ruin && t===1) b.rig.visible=false
-      if (b.contact) {
-        const remaining = this.ruin ? .76 : 1-t
-        b.contact.material.opacity = this.contactOpacity*remaining*(1-MathUtils.smoothstep(age,this.duration-.9,this.duration))
+      if (t===1 && b.birth?.code) {
+        b.birth.clear()
+        b.rig.visible=false
       }
+      if (!this.ruin && t===1) b.rig.visible=false
     } else if (spirit && age>=this.fallTime) {
       this.resetDeathPose()
       const t = Math.min(1,(age-this.fallTime)/dissipateSeconds)
@@ -336,7 +341,12 @@ export class Wc3Loss {
     } else if (!quick.has(this.reason)) {
       this.play(death,age*this.speed)
     }
-    if (!this.collapse && b.contact) b.contact.material.opacity = this.contactOpacity*(1-MathUtils.smoothstep(age,this.duration-.9,this.duration))
+    if (b.contact) {
+      const end=Math.min(this.duration,this.contactDecay)
+      const remaining=this.collapse && !this.ruin ? 1-MathUtils.smoothstep(age,.04,this.fallTime) : 1
+      b.contact.wcFade=this.contactOpacity*remaining*(1-MathUtils.smoothstep(age,0,end))
+      if (b.contact.wcFade<=0) b.contact.visible=false
+    }
     if (b.spec.building) {
       if (this.air) b.root.position.y=Math.max(0,this.lift-85*age*age)
       return

@@ -1,12 +1,19 @@
-# Craft Chronicles
+# Craft Versus
 
-制作人选定 Craft Chronicles 为当前游戏名称，日常简称 Craft，域名候选 ccraft.gg。暂缓申请和注册。
+正式名称为 **Craft Versus**，简称 **craftvs**。两版均去掉 A 上的红蓝挂旗，保留星门和 VERSUS 横幅。
+
+| 使用位置 | [共享资源](../../../src/presentation/ui/shared/v19-menu-art.ts) |
+| --- | --- |
+| 首次点击前的标题画面 | [带七族建筑的开场版](../../../assets/ui/tavern/craftvs-opening.webp) |
+| 战场角标、酒馆大厅、导航、战役和加载画面 | [无建筑的小标](../../../assets/ui/tavern/craftvs-compact.webp) |
+
+以下记录保留旧名 Craft Chronicles 及当时的设计稿。旧简称为 Craft，旧域名候选为 ccraft.gg。
 
 ## Logo 05 · 人族屋檐与副标题
 
 制作人更喜欢 03A，指定在 C 右上平边增加魔兽人族屋檐，并将 CHRONICLES 稍微放大。[05A](logo-05/Craft-Chronicles-05A.png) 采用外挑的蓝瓦金边和木椽，副标题更粗。[05B](logo-05/Craft-Chronicles-05B.png) 让蓝瓦贴合 C 的金属斜面，保留尖角，副标题字高比原稿增加约 20%。
 
-制作人选用 **05B**。WC3 工作树已将 [05B 透明 WebP](../../../assets/ui/tavern/craft-chronicles-05b.webp) 接入 [UI 共享资源](../../../src/presentation/ui/shared/v19-menu-art.ts)，标题、战场角标及大厅复用同一份图。保留原 PNG 和历版素材。
+制作人曾选用 **05B**。标题、战场角标及大厅当时复用 [05B 透明 WebP](../../../assets/ui/tavern/craft-chronicles-05b.webp)。保留原 PNG 和历版素材。
 
 [终端实机](../frontier-tavern/opening-16/title.webp) · [大厅实机](../frontier-tavern/opening-16/wide.webp) · [与 03A 同宽对照](logo-05/comparison.png) · [图形参考和提示词](logo-05/prompts.md)
 

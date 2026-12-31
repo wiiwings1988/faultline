@@ -161,7 +161,7 @@ try{
  record('正常页可用新局按钮退出海岸地图',true)
  // Match the original environment regression's real image-error path. Failure
  // must release the visual environment without replacing the logical map.
- const atlasPrefix='data:image/png;base64,'+(await readFile(new URL('../assets/environment/creep/01/field.png',import.meta.url))).toString('base64').slice(0,180)
+ const creepNoisePrefix='data:image/png;base64,'+(await readFile(new URL('../assets/environment/creep/02/noise.png',import.meta.url))).toString('base64').slice(0,180)
  await page.addInitScript(prefix=>{
   const descriptor=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,'src')
   window.__environmentAssetFailures=0
@@ -169,7 +169,7 @@ try{
    if(String(value).startsWith(prefix)){window.__environmentAssetFailures++;queueMicrotask(()=>this.dispatchEvent(new Event('error')));return}
    descriptor.set.call(this,value)
   }})
- },atlasPrefix)
+ },creepNoisePrefix)
  await page.goto(entry.href+'?test=1&map=coastal')
  await page.waitForFunction(()=>window.trainingProbe?.view()?.frame?.map==='coastal'&&document.getElementById('loading').hidden);await paint(page)
  const fallback=await environment(),fallbackStart=await view()

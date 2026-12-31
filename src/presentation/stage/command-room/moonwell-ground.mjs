@@ -15,8 +15,7 @@ export function groundHeight(x,z){
   return -.18+ramp*(.16*sin(.53*x+.29*z)+.12*cos(.93*x-.62*z)+.055*sin(1.75*z+1.17*x))
 }
 
-export async function loadGround(loader,resources){
-  const codes=['Arck','Agrd','Alvd']
+export async function loadGround(loader,resources,codes=['Arck','Agrd','Alvd']){
   if(codes.some(code=>!landscapeAssets.brushes?.[code]))return null
   const images=new T.TextureLoader()
   async function channel(src,srgb){

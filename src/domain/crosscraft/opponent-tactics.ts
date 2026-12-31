@@ -5,7 +5,8 @@ import type {Actor} from '../actor.ts'
 import type {Sc2Engine} from '../sc2-economy.ts'
 import type {World} from '../world.ts'
 import {heroAbilities,talent,type Talent} from './abilities.ts'
-import type {HeroAction} from '../../units/sc-hero-catalog.ts'
+import {isScHeroKind,type HeroAction} from '../../units/sc-hero-catalog.ts'
+import {campaignLearnRank,campaignPriority,campaignTarget} from './opponent-heroes.ts'
 import {deathPactTarget,undeadSupport} from './opponent-undead.ts'
 
 // Choose among actions which are already legal for this level. An opening
@@ -16,6 +17,7 @@ export function learnChoice(unit:Actor,actions:HeroAction[]){
   const roster=heroAbilities(unit.kind)
   const rank=(a:HeroAction)=>{
     const id=a.id.slice('hero:learn:'.length)
+    if(isScHeroKind(unit.kind))return campaignLearnRank(unit.kind,id,a.level??1)
     const t=talent(id,a.level)
     // Coil first. A healthy knight gets the recovery aura at level two
     // and Pact at four. An injured knight can take the rescue spell earlier.
@@ -34,6 +36,7 @@ export function learnChoice(unit:Actor,actions:HeroAction[]){
 
 export function spellPriority(unit:Actor,a:HeroAction){
   const id=a.id.slice('hero:cast:'.length)
+  if(id.startsWith('scx_'))return campaignPriority(unit,id)
   const t=talent(id,a.level)
   if(!t)return 0
   if(id==='AUdp')return unit.hp<=unit.maxHp*.38?10:0
@@ -48,6 +51,7 @@ export function spellPriority(unit:Actor,a:HeroAction){
 // Holy Light / Death Coil. Never issue a unit spell against an unseen actor.
 export function heroTarget(w:World,a:Actor,id:string,t:Talent,friends:Actor[],enemies:Actor[],
   eligibleDonors:readonly Actor[]=friends){
+  if(id.startsWith('scx_'))return campaignTarget(w,a,id,t,friends,enemies)
   if(id==='AUdp')return deathPactTarget(w,a,t,eligibleDonors,enemies)
   if(t.effect==='sacrifice')return
   const healing=['heal','holy','coil','renew','recover'].includes(t.effect)

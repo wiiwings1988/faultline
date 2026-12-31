@@ -11,6 +11,7 @@ import zergKitUrl from '../../../assets/hud/19/zerg-kit.webp'
 import {makeWallMaps} from './housing-maps.mjs'
 import {Relief} from './relief/index.mjs'
 import {fantasyFrames} from './relief/fantasy.mjs'
+import {hudScale} from './relief/projection.mjs'
 
 const ZERG_OVER = 68
 
@@ -748,12 +749,12 @@ export class Housing {
     return entry
   }
 
-  async prepareRace(race = 'terran') {
+  async prepareRace(race = 'terran', rules = 'starcraft') {
     // Only the V19 fallback and its stock button casts are limited to three dies.
     const normRace = race === 'zerg' || race === 'protoss' ? race : 'terran'
     const faction = Object.hasOwn(fantasyFrames,race) ? race : normRace
     const theme = this.#ensureTheme(normRace)
-    const jobs = [theme.ready ? Promise.resolve() : theme.readyPromise, this.relief.prepare(faction)]
+    const jobs = [theme.ready ? Promise.resolve() : theme.readyPromise, this.relief.prepare(faction,rules)]
     if (normRace === 'zerg') {
       const zergOrg = this.#ensureZergOrganic()
       if (!zergOrg.ready) jobs.push(zergOrg.readyPromise)
@@ -769,11 +770,12 @@ export class Housing {
     }
   }
 
-  render(open, quick = false, race = 'terran', seconds = 0, pulse = 0) {
+  render(open, quick = false, race = 'terran', seconds = 0, pulse = 0, rules = 'starcraft') {
+    if(!innerWidth || !innerHeight)return
     // Only the V19 fallback and its stock button casts are limited to three dies.
     const normRace = race === 'zerg' || race === 'protoss' ? race : 'terran'
     const faction = Object.hasOwn(fantasyFrames,race) ? race : normRace
-    this.lastArgs = [open, quick, faction, seconds, pulse]
+    this.lastArgs = [open, quick, faction, seconds, pulse, rules]
     if (this.race !== normRace) {
       this.race = normRace
       this.signature = ''
@@ -789,11 +791,11 @@ export class Housing {
     if (theme.ready) this.#applyVars(normRace, theme.vars)
     else if (useZergOrg && zergOrg.kitVars) this.#applyVars('zerg-kit', zergOrg.kitVars)
 
-    const scale=min(1.35,innerWidth/1280,innerHeight/800)
+    const scale=hudScale(innerWidth,innerHeight)
     const dpr=min(2,devicePixelRatio)
     const width=innerWidth/scale-(open&&!quick?424:0)
-    this.relief.render(faction,width,scale,open,seconds,pulse)
-    const key=[normRace,theme.ready,useZergOrg,width,innerHeight,scale,dpr,open,quick,!!activeTheme?.walls].join()
+    this.relief.render(faction,width,scale,open,seconds,pulse,rules)
+    const key=[faction,rules,theme.ready,useZergOrg,width,innerHeight,scale,dpr,open,quick,!!activeTheme?.walls].join()
     if(this.signature===key)return
     this.signature=key
     const style=this.host.style

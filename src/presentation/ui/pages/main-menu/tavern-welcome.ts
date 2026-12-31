@@ -2,6 +2,8 @@
 // a voiced line later without changing the hall input or avatar lifecycle.
 import {avatarCard,storedAppearance,type TavernAvatar as Avatar} from './tavern-avatars.ts'
 
+type WelcomeSound = (cue:'click'|'tab'|'confirm'|'error')=>void
+
 export const keeperTitle='刺蛇老板'
 export const welcomeKey = 'wc-sc.tavern.welcome.v1'
 
@@ -14,7 +16,7 @@ export type KeeperCue = {
 
 const lines = [
   {text:'欢迎来两界酒馆！我是这儿的老板，小刺刺。\n刀枪带着，火气留在门口。有恩怨，咱们上桌解决。',reply:'怎么开局？'},
-  {text:'中间的沙盘只供观战。点空桌开房，找空位入座。\n赶时间的话，点「快速开局」，我帮你找对手。',reply:'能玩自己的地图吗？'},
+  {text:'点空桌备战，点有人的桌子看看谁在玩。\n想找对手就点「快速匹配」，也能开桌公开招募。',reply:'能玩自己的地图吗？'},
   {text:'当然！点我头上的「创作工坊」，就能选本地地图。\n想重温经典战役？点吧台旁边的书架，挑一章吧。',reply:'明白了'},
 ]
 const prompt='最后，在名册上签个名吧。你想让我怎么称呼你？'
@@ -30,18 +32,18 @@ export class TavernWelcome {
   private readonly cue:(cue:KeeperCue|null)=>void
   private readonly name:HTMLInputElement
   private readonly confirm:(id:string,name:string)=>void
-  private readonly clickSound:()=>void
+  private readonly playSound:WelcomeSound
   private beat=0
   private selected:string
   private readonly events=new AbortController()
 
   constructor(container:HTMLElement,avatars:Avatar[],current:string,cue:(cue:KeeperCue|null)=>void,
-    confirm:(id:string,name:string)=>void,clickSound:()=>void,initialName:string,skipToRegister=false){
+    confirm:(id:string,name:string)=>void,playSound:WelcomeSound,initialName:string,skipToRegister=false){
     this.avatars=avatars
     this.selected=storedAppearance(current)?.id??avatars[0].id
     this.cue=cue
     this.confirm=confirm
-    this.clickSound=clickSound
+    this.playSound=playSound
     const root=this.dialog
     root.className='keeper-welcome'
     root.setAttribute('aria-labelledby','keeper-name')
@@ -85,7 +87,8 @@ export class TavernWelcome {
       e.stopPropagation()
       const target=(e.target as Element).closest<HTMLButtonElement>('[data-keeper]')
       if(!target||!this.open)return
-      this.clickSound()
+      if(target.dataset.keeper!=='next' || this.beat!==lines.length)
+        this.playSound(target.dataset.keeper==='character'?'click':'tab')
       switch(target.dataset.keeper){
         case 'prev':this.showBeat(this.beat-1);break
         case 'next':
@@ -98,7 +101,7 @@ export class TavernWelcome {
     },{signal})
     root.addEventListener('cancel',e=>{
       e.preventDefault()
-      if(this.beat!==lines.length)this.showBeat(lines.length)
+      if(this.beat!==lines.length){this.playSound('tab');this.showBeat(lines.length)}
     },{signal})
     root.addEventListener('keydown',e=>{
       e.stopPropagation()
@@ -110,6 +113,7 @@ export class TavernWelcome {
       if(e.repeat&&(e.key==='Enter'||e.code==='Space')){e.preventDefault();return}
       if(e.key!=='ArrowLeft'&&e.key!=='ArrowRight')return
       e.preventDefault()
+      this.playSound(this.beat===lines.length?'click':'tab')
       const step=e.key==='ArrowLeft'?-1:1
       if(this.beat===lines.length){
         const i=this.avatars.findIndex(a=>a.id===this.selected)
@@ -127,11 +131,13 @@ export class TavernWelcome {
   private finish(){
     const name=this.name.value.trim().replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,'').trim()
     if(!name){
+      this.playSound('error')
       this.name.setCustomValidity('请先写下你的名字')
       this.name.reportValidity()
       this.name.focus()
       return
     }
+    this.playSound('confirm')
     this.confirm(this.selected,name)
   }
   private focusNext(){

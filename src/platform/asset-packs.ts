@@ -11,6 +11,8 @@ export type AssetLoadMode = 'stream' | 'full'
 export type AuthoredUnitKey = 'firebat' | 'marine' | 'scv' | 'medic' | 'reaper' | 'ghost'
 
 const LOAD_MODE_STORAGE_KEY = 'sc3.assetLoadMode.v4'
+// PLACEHOLDER_SC2 · local two-seat terrain study
+export const BELSHIR_PACK = 'presentation/maps/packs/belshir-01.js'
 
 export function readStoredAssetLoadMode(urlOverride?: string | null): AssetLoadMode {
   if (urlOverride === 'stream' || urlOverride === 'full') return urlOverride
@@ -118,9 +120,13 @@ function isUnusedCustomTerranPack(file: string, skinMode: SkinMode, rosterMode: 
   return false
 }
 
+// Hero packets have no ordinary Terran / Zerg / Protoss technology unlock.
+// The queue fetches the purchased unit; the comms inset fetches its own rig.
+const OFFICER_PACK = /^presentation\/sc2\/packs\/(?:voice-(?:zh|en)|model|radio)-scx_/
+
 function classifyPackRace(file: string): Sc2Race | 'common' | 'ignore' {
   if (
-    STORYMODE_HERO_PATTERN.test(file) ||
+    STORYMODE_HERO_PATTERN.test(file) || OFFICER_PACK.test(file) ||
     file.includes('faultline-03-diorama') ||
     file === 'presentation/sc2/packs/sfx-ambience.js' ||
     file.startsWith('presentation/sc2/packs/music-') ||
@@ -450,6 +456,7 @@ export type SilentPrefetchInput = {
 
 function isOptionalMapOrLabPack(file: string): boolean {
   return (
+    file === BELSHIR_PACK ||
     file.startsWith('presentation/maps/packs/pack-comm-') ||
     file.startsWith('presentation/maps/packs/pack-competitive-') ||
     file.startsWith('presentation/maps/packs/terrain-lab-')
@@ -552,8 +559,23 @@ export function resolveSilentBackgroundQueue(input: SilentPrefetchInput): readon
   const restCore: string[] = []
   for (const file of allLazyFiles) {
     if (ordered.has(file)) continue
-    // Dedicated local close-ups are pulled by the selection, not the idle prefetch wave.
-    if (file.startsWith('presentation/models/wc3/packs/portrait-')) continue
+    // Local close-ups, rally flags and cast art load with their selection or faction.
+    if (file.startsWith('presentation/models/wc3/packs/portrait-') ||
+        file==='presentation/models/wc3/packs/order-clicks.js' ||
+        file.startsWith('presentation/models/wc3/packs/foundation-') ||
+        file==='presentation/models/wc3/packs/foundations.js' ||
+        file==='presentation/models/wc3/packs/worker-fx.js' ||
+        file==='presentation/models/wc3/packs/moon-well.js' ||
+        file==='presentation/models/wc3/packs/impale.js' ||
+        file.startsWith('presentation/models/wc3/packs/hero-art-') ||
+        file==='presentation/sc2/packs/worker-effects.js' ||
+        file==='presentation/sc2/packs/ability-art.js' ||
+        file.startsWith('presentation/sc2/packs/order-clicks-') ||
+        file.startsWith('presentation/models/wc3/packs/waypoint-') ||
+        file.startsWith('presentation/sc2/packs/waypoint-') ||
+        file.startsWith('presentation/sc2/packs/rally-') ||
+        file.startsWith('presentation/models/wc3/packs/rally-') ||
+        file.startsWith('presentation/models/wc3/packs/cast-') || OFFICER_PACK.test(file)) continue
     if (file.startsWith(wrongVoicePrefix) || file.startsWith(wrongAdvisorPrefix)) continue
     if (isOptionalMapOrLabPack(file)) continue
     if (file.startsWith('presentation/sc2/packs/shared-tex-')) {
@@ -578,6 +600,7 @@ export function resolveFullClientTargets(voiceLang: VoiceLang): readonly string[
   targets.add('presentation/models/human-enamel-hd.js')
   const tailOptional: string[] = []
   for (const file of allLazyFiles) {
+    if (file === BELSHIR_PACK) continue
     if (file.startsWith(wrongVoicePrefix) || file.startsWith(wrongAdvisorPrefix)) continue
     if (isOptionalMapOrLabPack(file)) {
       tailOptional.push(file)

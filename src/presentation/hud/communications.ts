@@ -1,6 +1,9 @@
+import {isScHeroKind} from '../../units/sc-hero-catalog.ts'
+import {heroPortraits} from './sc-hero-art.generated.ts'
 import {isWc3Kind,isWc3Race,WC3_UNIT_SPECS} from '../../units/wc3-catalog.ts'
 import {portraitForm, portraitPack, wcPortraitProvider} from '../models/wc3/portrait.mjs'
-import {resolveIconUrl, resolveWireframeUrl} from './icons.ts'
+import {resolveIconUrl, resolveWireframeUrl, treePortraitUrl} from './icons.ts'
+import {xenoTreeSpecies} from '../models/wc3/wire-state.ts'
 import {defaultWcIcon, factionHud} from './warcraft.ts'
 import {presentationRace, type NativeRace} from '../../units/sc2-terran.ts'
 import captain from '../../../assets/hud/19/advisor-terran.webp'
@@ -87,7 +90,7 @@ export class Communications {
   private last = ''
   private signal = ''
   private lastRace: Sc2Race = 'terran'
-  private lastRacialTick = -1
+  private lastRacialTime = -1
   private ctx: CanvasRenderingContext2D
 
   private readoutEl: HTMLElement | null
@@ -108,28 +111,22 @@ export class Communications {
     if (race === 'zerg') {
       if (!this.zergAtlas) {
         this.zergAtlas = new Image()
-        this.zergAtlas.onload = () => { this.lastRacialTick = -1 }
+        this.zergAtlas.onload = () => { this.lastRacialTime = -1 }
         this.zergAtlas.src = zergAdvisorUrl
       }
       return this.zergAtlas
     }
     if (!this.protossAtlas) {
       this.protossAtlas = new Image()
-      this.protossAtlas.onload = () => { this.lastRacialTick = -1 }
+      this.protossAtlas.onload = () => { this.lastRacialTime = -1 }
       this.protossAtlas.src = protossAdvisorUrl
     }
     return this.protossAtlas
   }
 
   render(v: HudView, frameSeconds?: number): void {
-    if (v.scenario === 'sc2' && !this.radio) {
-      const unit = selectedHudEntity(v)
-      if (unit ? isWc3Kind(unit.kind) : defaultWcIcon(v.frame.playerRace ?? v.playerRace ?? 'terran')) {
-        this.renderSelection(v)
-        return
-      }
-    }
-    if (v.scenario === 'sc2' && this.radio) {
+    const newSnapshot = v.frame.tick !== this.previousTick
+    if (v.scenario === 'sc2') {
       // The HUD gets every display frame, including frames that share a
       // snapshot. Keep spoken replies at playback speed even in fast games.
       const tick = v.frame.tick
@@ -141,32 +138,41 @@ export class Communications {
         this.poseTime += frameSeconds * v.speed
       }
       this.previousTick = tick
-      this.renderSelection(v, this.radio)
-      return
-    }
+      if (this.radio) {
+        this.renderSelection(v, this.radio)
+        if (newSnapshot && (tick===0 || tick%5===0)) this.prepareTraining(v,this.radio)
+        return
+      }
+      const unit = selectedHudEntity(v)
+      if (unit ? isWc3Kind(unit.kind) || isScHeroKind(unit.kind) : defaultWcIcon(v.frame.playerRace ?? v.playerRace ?? 'terran')) {
+        this.renderSelection(v)
+        return
+      }
+    } else this.previousTick = -1
     if (this.ctx.canvas.hidden) {
       this.insetArt = ''
       delete this.ctx.canvas.parentElement!.dataset.fantasyPortrait
       if (this.readoutEl) delete this.readoutEl.dataset.tip
-      this.previousTick = -1
       this.portraits?.render(undefined)
       this.ctx.canvas.hidden = false
       this.ctx.canvas.parentElement!.style.removeProperty('background-image')
-      this.index = this.lastRacialTick = -1
+      this.index = this.lastRacialTime = -1
     }
     const {frame, selection} = v
     const race = resolveHudRace(v)
     if (race !== this.lastRace) {
       this.lastRace = race
       this.index = -1
-      this.lastRacialTick = -1
+      this.lastRacialTime = -1
     }
     const label = ADVISOR_LABELS[race]
     if (this.readoutEl && this.readoutEl.textContent !== label) {
       this.readoutEl.textContent = label
     }
 
-    const tick = frame.tick
+    // In the atlas fallback, advance breathing and lens response between
+    // snapshots. Keep authored cel holds and the training timeline intact.
+    const tick = v.scenario === 'sc2' && frameSeconds !== undefined ? this.poseTime * HZ : frame.tick
     const ids = selection.map(e => e.id).join(',')
     const signal = selection.some(e => !e.team && (e.firebat?.mode === 'push' || e.stimmed || e.order === 'attack'))
       ? 'cast'
@@ -177,7 +183,7 @@ export class Communications {
       ? 'select'
       : signal !== this.signal && signal
         ? signal
-        : frame.fx.some(event => !event.team && event.type === 'ready')
+        : newSnapshot && frame.fx.some(event => !event.team && event.type === 'ready')
           ? 'ready'
           : undefined
 
@@ -187,6 +193,7 @@ export class Communications {
     } else if (clip && (clip !== 'ready' || tick - this.since >= HZ)) {
       this.clip = clip
       this.since = tick
+      this.lastRacialTime = -1
     }
     this.last = ids
     this.signal = signal
@@ -211,6 +218,25 @@ export class Communications {
     this.ctx.drawImage(this.terranAtlas, i % cols * S + 1, Math.floor(i / cols) * S + 1, S - 2, S - 2, 0, 0, S, S)
   }
 
+  private prepareTraining(v: HudView,radio: RadioOptions) {
+    const frame=v.frame
+    const race=frame.playerRace ?? v.playerRace
+    if (!race || isWc3Race(race) || frame.campaign?.missionId?.startsWith('wc3_ugc:')) return
+    const host=this.ctx.canvas.parentElement!
+    const screen=this.portraits ??= new RadioPortraits(host,radio.loader,new RadioSignal(host))
+    screen.prepare(radioModel('',true,race),race)
+    const worker=race==='terran'?'sc2_scv':race==='zerg'?'sc2_drone':'sc2_probe'
+    screen.prepare(radioModel(worker,false,race),race)
+    for (const entity of frame.entities) {
+      if (entity.team!==(frame.viewerTeam ?? 0) || entity.ugcModel || (!entity.queue?.length && !entity.reactorJob)) continue
+      for (const kind of [entity.queue?.[0],entity.reactorJob]) {
+        if (!kind?.startsWith('sc2_')) continue
+        const faction=sc2RaceForKind(kind)
+        screen.prepare(radioModel(kind,false,faction),faction)
+      }
+    }
+  }
+
   private renderSelection(v: HudView, radio?: RadioOptions): void {
     const canvas = this.ctx.canvas
     const host = canvas.parentElement!
@@ -222,7 +248,8 @@ export class Communications {
     const wc = kind && isWc3Kind(kind) ? kind : undefined
     const race = wc ? WC3_UNIT_SPECS[wc].race ?? (isWc3Race(faction) ? faction : 'wc_human')
       : e ? sc2RaceForKind(e.kind) : faction
-    const key = wc ? portraitPack(wc) : e && radioModel(e.kind, D[e.kind].building, race)
+    const officer = kind && isScHeroKind(kind) ? kind : undefined
+    const key = wc ? portraitPack(wc) : officer ?? (e && radioModel(e.kind, D[e.kind].building, race))
     const roster = v.frame.rosterMode ?? v.rosterMode
     const label = e ? selectedName(e, roster) : factionHud(faction)?.hall ?? ''
     if (this.readoutEl && this.readoutEl.textContent !== label) {
@@ -232,13 +259,17 @@ export class Communications {
     }
     // Retain the correct unit's art during asynchronous loading or if local
     // media is absent. The live receiver completely covers it on first paint.
-    const identity = wc ?? 'standby'
+    const treeArt = treePortraitUrl(e)
+    const treeIdentity = treeArt && e
+      ? `tree:${e.resource?.treeStyle ?? 'classic'}:${xenoTreeSpecies(e, 3)}`
+      : undefined
+    const identity = treeIdentity ?? wc ?? officer ?? 'standby'
     if (!canvas.hidden || this.insetArt !== identity) {
       canvas.hidden = true
       this.insetArt = identity
-      const art = wc ? resolveIconUrl(wc) ?? resolveWireframeUrl(wc) : radioStandby
+      const art = treeArt ?? (wc ? resolveIconUrl(wc) ?? resolveWireframeUrl(wc) : officer ? heroPortraits[officer] : radioStandby)
       host.style.backgroundImage = art ? 'url(' + art + ')' : 'none'
-      host.toggleAttribute('data-fantasy-portrait', !!wc)
+      host.toggleAttribute('data-fantasy-portrait', !!(wc || treeArt))
     }
     if (!radio || !key) {
       this.portraits?.render(undefined)
@@ -251,6 +282,7 @@ export class Communications {
     screen.render({
       key, race, label, id: e?.id ?? -1, team: e?.team ?? viewer, speaking,
       time: this.displayTime, poseTime: this.poseTime,
+      followDisplay:!wc || (!!e && WC3_UNIT_SPECS[wc].building),
       kind: wc, form: wc ? portraitForm(wc,e) : undefined, provider: wc ? wcPortraitProvider : undefined,
       visor: e?.kind === 'sc2_viking_fighter' || e?.kind === 'sc2_hellbat' ||
         e?.kind === 'sc2_liberator_ag' || (e?.kind === 'sc2_banshee' && e.cloaked),
@@ -267,8 +299,8 @@ export class Communications {
       this.since = tick
       age = 0
     }
-    if (tick === this.lastRacialTick) return
-    this.lastRacialTick = tick
+    if (tick === this.lastRacialTime) return
+    this.lastRacialTime = tick
 
     const localT = this.clip === 'idle' ? age % RACIAL_DURATIONS.idle : age
     const schedule = RACIAL_KEYS[this.clip]

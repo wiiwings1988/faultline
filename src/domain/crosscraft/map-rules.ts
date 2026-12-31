@@ -165,7 +165,7 @@ export function crosscraftMapPlan(
         const a = toMid + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 12)
         const pad = {x: Math.round(depositPos.x + r * detCos(a)), y: Math.round(depositPos.y + r * detSin(a))}
         if (!buildable(pad, 84) || !sameTerrace(pad, depositPos)) continue
-        if (resources.some(res => res.appearance === 'tree' && distanceSq(pad, res) < (80 + res.radius + 12) ** 2)) continue
+        if (resources.some(res => res.appearance === 'tree' && !res.tightSite && distanceSq(pad, res) < 192 ** 2)) continue
         return true
       }
     }
@@ -178,8 +178,46 @@ export function crosscraftMapPlan(
 
   if (native && heroGame) {
     // 1) Warcraft map under Warcraft rules: keep authored trees & gold mines
-    for (const tree of data.trees) addResource(tree, 'tree', tree.capacity, tree.radius)
+    const nativeTrees: MapResource[] = []
+    for (const tree of data.trees) nativeTrees.push(addResource(tree, 'tree', tree.capacity, tree.radius))
     for (const mine of data.goldMines) addResource(mine, 'goldMine', mine.capacity, 44)
+
+    // Preserve 100% of authored WC3 trees while tagging pocket-rim trunks on the ~5%
+    // narrow authored WC3 starts/expansions whose sole landing pad sits at 128..191.
+    for (const s of starts) {
+      for (const t of nativeTrees) {
+        if (distanceSq(s, t) < 192 ** 2) t.tightSite = true
+      }
+    }
+    for (const mine of deposits) {
+      if (starts.some(s => distanceSq(s, mine) <= 380 ** 2)) continue
+      if (hasHallLandingOutsideRing(mine)) continue
+      const toMid = detAtan2(halfY - mine.y, halfX - mine.x)
+      let bestPad: Pos | undefined
+      let bestMinTreeSq = 0
+      for (let r = 276; r <= 334; r += 14) {
+        for (let k = 0; k < 24; k++) {
+          const a = toMid + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 12)
+          const pad = {x: Math.round(mine.x + r * detCos(a)), y: Math.round(mine.y + r * detSin(a))}
+          if (!buildable(pad, 84) || !sameTerrace(pad, mine)) continue
+          let minSq = Infinity
+          for (const t of nativeTrees) {
+            const dSq = distanceSq(pad, t)
+            if (dSq < minSq) minSq = dSq
+          }
+          // Skip intentionally tree-sealed secret mines (e.g. Adrenaline d=69 < 126)
+          if (minSq >= 126 ** 2 && minSq > bestMinTreeSq) {
+            bestMinTreeSq = minSq
+            bestPad = pad
+          }
+        }
+      }
+      if (bestPad) {
+        for (const t of nativeTrees) {
+          if (distanceSq(bestPad, t) < 192 ** 2) t.tightSite = true
+        }
+      }
+    }
 
     const startsByChoice = occupied.map((home, index) => ({
       home,

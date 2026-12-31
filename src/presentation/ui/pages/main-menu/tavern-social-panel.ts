@@ -1,11 +1,13 @@
-import type {RoomSummary,TavernConnection,TavernContact,TavernSnapshot} from '../../../../application/contracts.ts'
+import {regularCards,regularCardExamples,type RoomSummary,type TavernConnection,type TavernContact,type TavernSnapshot} from '../../../../application/contracts.ts'
 import {escapeHtml as esc} from '../../shared/top-bar.ts'
 import {storedAppearance} from './tavern-avatars.ts'
+import {renderTavernCard} from './tavern-card.ts'
 
 export type SocialPanel = 'lines'|'friends'|'party'|'board'|'person'
 export type SocialView = {
-  panel:SocialPanel; person:string; connection:TavernConnection; playerName:string
+  panel:Exclude<SocialPanel,'friends'>; person:string; connection:TavernConnection; playerName:string
   rooms:readonly RoomSummary[]; occupied:boolean; confirming:boolean
+  size:number; editing:boolean; cardFailed:boolean; previewRegular:boolean
 }
 
 const action = (cmd:string,label:string,value='',primary=false,disabled=false) =>
@@ -49,71 +51,90 @@ function invites(s:TavernSnapshot,p:TavernContact) {
   if (s.invites.some(a=>a.id===p.id)) {
     return action('join_party','入队',p.id,true,!!s.party)+action('decline_party','拒绝',p.id)
   }
-  if (!p.online || s.party?.members.some(a=>a.id===p.id) || (s.party && s.party.leader!==s.self.id)) return ''
-  return action('invite','邀组队',p.id)
+  if (!p.online || s.party?.members.some(a=>a.id===p.id) || (s.party && (s.party.leader!==s.self.id || s.party.members.length>=8))) return ''
+  return action('invite','邀请组队',p.id,true)
 }
 function request(id:string) {
-  return action('accept','同意',id,true)+action('decline','拒绝',id)
+  return action('accept','通过申请',id,true)+action('decline','拒绝申请',id)
 }
 function roomButton(view:SocialView,code:string|undefined,label:string) {
   if (!code || !view.rooms.some(r=>r.code===code)) return ''
   return action('join',label,code,true,view.occupied)
 }
+export {member,follow,invites,request,action}
 function person(view:SocialView,s:TavernSnapshot) {
-  const {person:id} = view
-  const friend = s.friends.find(p=>p.id===id)
-  const projection = s.tables.flatMap(t=>t.seats).find(p=>p.id===id)
-  const p:TavernContact|undefined = friend ?? s.party?.members.find(p=>p.id===id) ??
+  const {person:id, connection, editing, size, cardFailed:failed} = view
+  const online=connection.status==='online'
+  const self=s.self.id===id
+  const regular=regularCards.get(id)
+  const card=regular ?? (connection.card?.id===id ? connection.card : undefined)
+  const friend=s.friends.find(p=>p.id===id)
+  const projection=s.tables.flatMap(t=>t.seats).find(p=>p.id===id) ??
+    s.tables.flatMap(t=>t.lineup??[]).find(row=>row.identity?.id===id)?.identity
+  const sender=connection.chat.slice().reverse().find(m=>m.from===id)
+  const other=s.duel?.peer.id===id ? s.duel.peer : s.seatInvite?.from.id===id ? s.seatInvite.from : undefined
+  // The sender can leave before someone clicks the message. Keep its
+  // identity as a fallback, but never infer current presence from chat.
+  const snapshot=card ?? (sender && {id,name:sender.name,avatar:sender.avatar??''})
+  const p:TavernContact|undefined=friend ?? s.party?.members.find(p=>p.id===id) ??
     [...s.incoming,...s.outgoing,...s.invites,...sameLine(s)].find(p=>p.id===id) ??
-    (projection && {...projection,online:true,line:null})
+    (projection && {...projection,online:true,line:null}) ??
+    (other && {...other,online:true,line:null}) ??
+    (snapshot && {...snapshot,online:false,line:null})
   if (!p) return hint('这位客人已离开本线。')
-  const incoming = !p.simulated && s.incoming.some(f=>f.id===id)
-  const outgoing = !p.simulated && s.outgoing.some(f=>f.id===id)
-  const friendAction = friend
-    ? view.confirming ? action('remove','确认删除好友',id)+action('keep','取消') : action('confirm-remove','删除好友',id)
-    : incoming ? request(id) : outgoing ? action('remove','撤回申请',id) : action('friend','加好友',id,true)
-  const room = p.simulated ? '' : roomButton(view,p.roomCode,'加入公开桌')
-  const status = p.simulated ? visiting(p,s) : where(p,s)
-  return `<div class="tv-social-person">${face(p)}<span><b>${name(p)}</b>
-      <small>${esc([friend?'好友':'',status,appearance(p)?.title].filter(Boolean).join(' · '))}</small></span></div>
-    ${p.simulated ? hint(view.connection.status==='online' ? '模拟酒客可以加为好友，不能聊天或组队。' : localFriends)
-      : '<p class="tv-social-id">酒馆 ID　'+esc(p.id)+'</p>'}
-    ${incoming ? hint('对方向你发来了好友申请。') : ''}
-    <div class="tv-social-actions">${friendAction}${invites(s,p)}${follow(s,p)}${room}</div>
-    ${room && view.occupied ? hint('先离开当前房间或取消匹配，再加入另一桌。') : ''}`
-}
-function self(view:SocialView) {
-  const {connection,playerName} = view
-  const s = connection.status==='online' ? connection.state : null
-  return `<p class="tv-social-id">${s ? '酒馆 ID　'+esc(s.self.id) : '本机形象 · 连接后显示酒馆 ID'}</p>
-    <div class="tv-social-rename"><label for="tv-social-name">${s?'昵称':'本机昵称'}</label>
-      <input type="text" maxlength="18" id="tv-social-name" autocomplete="off" value="${esc(playerName)}">
-      ${action('rename','保存','',true)}</div>`
+  let actions=''
+  if(self){
+    actions=editing ? action('rename','保存','',true)+action('cancel-edit','取消')
+      : action('edit','编辑资料','',true,online&&!card)+action('friends','好友管理')
+  }else if(view.previewRegular && regular){
+    // A preview must not register as an arrival or expose friendship actions.
+    const index=regularCardExamples.indexOf(regular)
+    const count=regularCardExamples.length
+    const adjacent=(delta:number)=>regularCardExamples[(index+delta+count)%count].id
+    actions=action('preview-regular','‹ 上一族',adjacent(-1))+action('preview-regular','下一族 ›',adjacent(1),true)
+  }else if(friend&&view.confirming){
+    actions=action('remove','确认删除好友',id)+action('keep','取消')
+  }else if(p.simulated){
+    if(friend)actions=action('confirm-remove','删除好友',id)
+    else if(s.people.some(guest=>guest.id===id))actions=action('friend','加好友',id,true)
+  }else{
+    const incoming=s.incoming.some(f=>f.id===id)
+    const outgoing=s.outgoing.some(f=>f.id===id)
+    actions=friend ? action('confirm-remove','删除好友',id)
+      : incoming ? request(id) : outgoing ? action('remove','撤回申请',id)
+      : action('friend','加好友',id)
+    if(online){
+      actions+=invites(s,p)
+      if(other && s.duel){
+        actions+=s.duel.incoming ? action('accept_duel','接受约战',s.duel.code,true,view.occupied)+action('decline_duel','拒绝',s.duel.code)
+          : action('cancel_duel','撤回约战',s.duel.code)
+      }else if(p.online&&!p.roomCode && !projection && !s.seatInvite && (p.line===s.line||friend||s.party?.members.some(m=>m.id===id))){
+        actions+=action('challenge','邀请对战',id,false,view.occupied||!!s.duel)
+      }
+      actions+=follow(s,p)+roomButton(view,p.roomCode,'加入公开桌')
+    }
+  }
+  if(failed&&!card&&online&&!p.simulated)actions+=action('card-retry','重新读取',id)
+  return renderTavernCard({person:p,card,self,online,friend:!!friend,size,actions,editing,localName:view.playerName,failed})
 }
 
-const localFriends = '离线添加的模拟好友仅保存在本机。'
-function simulatedList(s:TavernSnapshot,friends=false) {
-  const people = (friends ? s.friends : sameLine(s)).filter(p=>p.simulated)
-  if (!people.length) return ''
-  return section((friends?'模拟好友':'模拟酒客')+' · '+people.length)+people.map(p=>member(s,p)).join('')
+function simulatedList(s:TavernSnapshot) {
+  const people = sameLine(s).filter(p=>p.simulated)
+  return people.length ? section('模拟酒客 · '+people.length)+people.map(p=>member(s,p)).join('') : ''
 }
 
 export function panelContents(view:SocialView) {
   const {connection,rooms,occupied} = view
   const {state:s,status} = connection
-  if (view.panel==='person' && (view.person==='local'||view.person===s?.self.id)) return self(view)
+  if (view.panel==='person') return s ? person(view,s) : hint('正在连接酒馆…')
   if (status!=='online' || !s) {
-    if (s && view.panel==='person') return person(view,s)
-    if (s && view.panel==='friends') return hint(localFriends)+
-      (simulatedList(s,true) || hint('点击模拟酒客或头顶的昵称，加为好友。'))
     const connecting = status==='connecting'
     const note = connecting ? '正在连接酒馆…' : connection.notice || '酒馆离线，仍可单机游玩。'
     return hint(note)+'<div class="tv-social-actions">'+
       action('reconnect',connecting?'连接中':'重新连接','',true,connecting)+
-      action('me','我的昵称')+'</div>'+(s ? simulatedList(s) : '')
+      action('me','我的名片')+'</div>'+(s ? simulatedList(s) : '')
   }
   switch (view.panel) {
-    case 'person': return person(view,s)
     case 'lines':
       return '<div class="tv-social-lines">'+s.lines.map(l=>{
         const here = l.id===s.line, full = l.count>=l.capacity
@@ -123,15 +144,6 @@ export function panelContents(view:SocialView) {
         return action('line',l.id+' 线　'+l.count+'/'+l.capacity+(mark?' · '+mark:''),String(l.id),here,here||full||reserved)
       }).join('')+'</div>'+(s.lines.some(l=>l.count>=l.openLimit)?hint('预留座位供好友和队友汇合。招募榜可跨线入桌。'):'')+
         section('本线玩家')+sameLine(s).filter(p=>!p.simulated).map(p=>member(s,p)).join('')+simulatedList(s)
-    case 'friends': {
-      const players = s.friends.filter(p=>!p.simulated)
-      return (s.incoming.length ? section('好友申请 · '+s.incoming.length)+s.incoming.map(p=>member(s,p,request(p.id))).join('') : '')+
-        section('玩家好友 · '+players.filter(p=>p.online).length+'/'+players.length+' 在线')+
-        (players.sort((a,b)=>Number(b.online)-Number(a.online)).map(p=>
-          member(s,p,follow(s,p)+invites(s,p))).join('') || hint('点击玩家或头顶的昵称，发送好友申请。'))+
-        (s.outgoing.length ? section('等待对方确认')+s.outgoing.map(p=>member(s,p,action('remove','撤回',p.id))).join('') : '')+
-        simulatedList(s,true)
-    }
     case 'party': {
       const {party} = s
       const incoming = s.invites.length ? section('组队邀请 · '+s.invites.length)+
@@ -156,7 +168,7 @@ export function panelContents(view:SocialView) {
       return '<div class="tv-social-row"><b>全服公开桌 · '+rooms.length+'</b>'+action('refresh','刷新')+'</div>'+
         (occupied ? hint('先离开当前房间或取消匹配，再加入另一桌。') : '')+
         (rooms.map(r=>`<div class="tv-social-row"><span><b>${esc(r.name)}</b>
-          <small>${r.rules==='warcraft'?'魔兽':'星际'} · ${r.teamSize}v${r.teamSize} · ${esc(r.mapTitle)}</small>
+          <small>${r.rules==='warcraft'?'魔兽':'星际'} · ${r.mapBased?(r.starts??r.maxHumans)+' 人图':r.teamSize+'v'+r.teamSize} · ${esc(r.mapTitle)}</small>
           <small>房主 ${esc(r.hostName)} · #${esc(r.code)}</small></span>
           ${action('join',r.humanCount+'/'+r.maxHumans+(r.hasPassword?' · 需密码':' · 入座'),r.code,true,occupied)}</div>`).join('') || hint('还没有招募中的公开桌。'))
   }

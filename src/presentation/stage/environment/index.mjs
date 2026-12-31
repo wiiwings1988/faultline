@@ -14,11 +14,12 @@ import {PuddleState,setFilmDrift,filmUniforms} from './wet-film.mjs'
 import {WindField} from './weather/wind-field.mjs'
 import {Weather} from './weather/index.mjs'
 import {Vegetation} from './vegetation/index.mjs'
-import {Creep} from './creep/index.mjs'
+import {loadCreepImages} from './creep/sc2-material.mjs'
 import {LiveCreep} from './creep/live-creep.mjs'
 import {Blight} from './blight.mjs'
 import {CoastalTerrain} from './coastal/index.mjs'
 import {StormTerrain} from './storm/index.mjs'
+import {BelShirSurface} from './belshir/index.mjs'
 import {TerrainLab} from './terrain-lab.mjs'
 import {AtlasAssets} from './atlas-assets.mjs'
 import {MapThemes} from './map-themes.mjs'
@@ -40,7 +41,7 @@ export {aftermathItems} from './aftermath-items.mjs'
 export {stormSurfaceSampling} from './storm/ground.mjs'
 export {createWetSurfaceSamplingTsl} from './wet-surface-tsl.mjs'
 export {STAGE_LIGHT_UNIFORMS} from './tsl-material.mjs'
-export {EnvironmentState,WindField,LiveCreep,WeatherBlend,Blight}
+export {EnvironmentState,WindField,LiveCreep,WeatherBlend,Blight,loadCreepImages}
 export {getWarcraftScenery,prepareWarcraftScenery} from './warcraft-scenery.mjs'
 
 const EMPTY_POSES=[]
@@ -65,8 +66,8 @@ export class Environment {
   localWeather=null
   weather=null
   vegetation=null
-  creep=null
   storm=null
+  belShir=null
   qualityProfile=null
   #userVegetationOverride=false
   constructor(root,{scene=root,map='training',schedule}={}){
@@ -119,8 +120,6 @@ export class Environment {
       this.vegetation=new Vegetation(this.root,this.wind,{width:W,height:H,rocks})
       this.liveCreep.coverFoliage(this.vegetation.material,{rootAttr:'anchor',kindAttr:'vegetationKind'})
       this.blight.coverFoliage(this.vegetation.material,{rootAttr:'anchor',kindAttr:'vegetationKind'})
-      this.creep=new Creep(this.root,this.terrain)
-      void this.creep.load().catch(()=>{})
       this.#syncBanners()
     }
     this.#ensureLocalWeather()
@@ -155,7 +154,7 @@ export class Environment {
     }
     if(this.terrain)jobs.push(this.terrain.ready)
     if(this.coastal)jobs.push(this.coastal.ready)
-    if(this.creep)jobs.push(this.creep.load())
+    jobs.push(this.liveCreep.load().then(()=>{this.liveRevision++}))
     await Promise.all(jobs)
   }
   async prepareTerrainLab(loader){
@@ -169,6 +168,14 @@ export class Environment {
     const style=follow?this.original.style:choice==='terrain'?null:choice
     if(this.map==='lab'||(!follow&&!isAtlasStyle(choice)&&!['road','tree','terrain'].includes(choice)))throw Error('请选择当前地图支持的风貌。')
     const request=++this.styleRequest
+    if(follow&&this.belShir){
+      this.themes?.set(null)
+      this.aftermath?.clear()
+      this.following=true
+      this.liveRevision++
+      this.configure({scene:'terrain'},true)
+      return
+    }
     const themes=style||preparation?(this.themes??=new MapThemes(this)):this.themes
     let prepared
     try{
@@ -224,7 +231,9 @@ export class Environment {
     if(this.map===map&&(!region||this.storm?.ground.region===region))return
     this.styleRequest++
     this.indirect.clear()
-    this.original=originalInfo(map,region)
+    this.original=region?.belShir?{name:'贝尔石 · 丛林欢迎你'}:originalInfo(map,region)
+    this.belShir?.dispose()
+    this.belShir=null
     this.aftermath?.clear()
     this.following=false
     this.themes?.dispose()
@@ -254,6 +263,10 @@ export class Environment {
     }
     if(this.weather)this.weather.root.visible=false
     this.map=map
+    if(region?.belShir){
+      this.belShir=new BelShirSurface(this.root,region.belShir,this.storm.ground)
+      this.following=true
+    }
     this.liveCreep.setMap(map)
     this.weather=region?this.storm.weather:this.#ensureLocalWeather()
     if(this.qualityProfile)this.weather?.setQualityProfile?.(this.qualityProfile)
@@ -278,8 +291,15 @@ export class Environment {
       this.coastal.root.visible=formal&&this.map==='coastal'
       this.coastal.vegetationRoot.visible=plants
     }
+    const native=!!this.belShir&&this.following
+    if(this.belShir){
+      this.belShir.root.visible=formal&&native
+      this.belShir.plants.visible=vegAllowed
+      const shore=native?this.belShir.charts.shore:this.storm.ground.shoreMask
+      if(this.weather.relief!==shore)this.weather.setRelief(shore,this.storm.seaLevel,native)
+    }
     if(this.storm){
-      this.storm.root.visible=formal&&hasRelief(this.map)
+      this.storm.root.visible=formal&&hasRelief(this.map)&&!native
       this.storm.selectSiteLights(this.map==='storm',formal)
       // In roster matches the actor layer owns both open and occupied vents.
       // Keep the survey markers only in scenarios without resource actors.
@@ -292,7 +312,6 @@ export class Environment {
     }
     if(this.weather)this.weather.root.visible=formal&&settings.weatherVisible
     if(this.vegetation)this.vegetation.root.visible=formal&&training&&plants
-    if(this.creep)this.creep.root.visible=formal&&training&&settings.creep&&!this.liveCreep.hasData
     this.liveCreep.root.visible=this.liveCreep.hasData&&this.liveCreepVisible
   }
   configure(patch,applyingStyle=false,immediate=false){
@@ -325,9 +344,7 @@ export class Environment {
       const blend=this.weatherBlend.update(this.time,settings,this.matchConditions)
       this.wind.configure({windStrength:blend.windStrength,windDirection:blend.windDirection})
     }
-    if(this.lastFrame&&this.isSc2Match){
-      this.liveCreep.accept(this.lastFrame,settings.creep)
-    }
+    if(this.lastFrame)this.#syncCreep(this.lastFrame,settings)
     this.indirect.invalidateLocal()
     this.select();return settings
   }
@@ -343,12 +360,16 @@ export class Environment {
       }
     }
   }
+  #syncCreep(frame,settings){
+    const preview=settings.creep&&(this.isSc2Match||(this.map==='training'&&settings.scene==='terrain'))
+    this.liveCreep.accept(frame,preview)
+  }
   accept(frame,time){
     if(frame.tick===0)this.reset()
     this.lastFrame=frame
     this.isSc2Match=frame.rosterMode!==undefined
     this.#syncBanners(frame)
-    this.liveCreep.accept(frame,this.state.snapshot().creep)
+    this.#syncCreep(frame,this.state.snapshot())
     this.blight.accept(frame,this.map,hasRelief(this.map)?this.storm:this.coastal,this.root.visible?this.themes?.active?.relief?.heightAt:undefined)
     this.select()
     if(this.state.snapshot().scene==='terrain'){
@@ -403,17 +424,25 @@ export class Environment {
         }
       }
       const trackPoses=this.qualityProfile?.snowTracks===false?EMPTY_POSES:poses
-      this.aftermath?.arrange(this)
-      surface.update(time,surfaceSettings,trackPoses,camera)
+      const native=this.belShir&&this.following
+      if(native){
+        // Share snow tracks, wetness, gusts and weather time. Only draw
+        // the study meshes, with no procedural props or generic wrecks.
+        surface.ground.update(time,surfaceSettings,trackPoses,camera)
+      }else{
+        this.aftermath?.arrange(this)
+        surface.update(time,surfaceSettings,trackPoses,camera)
+      }
       surface.snow?.flushUploads(renderer)
-      this.themes?.update(time,surfaceSettings,camera,this.qualityProfile,poses)
-      this.aftermath?.update(this,time,surfaceSettings,poses,camera)
+      if(!native){
+        this.themes?.update(time,surfaceSettings,camera,this.qualityProfile,poses)
+        this.aftermath?.update(this,time,surfaceSettings,poses,camera)
+      }
       this.weather.update(time,{...blendedSettings,industrial:this.map==='storm'&&style==='road'},camera)
       if(this.map==='lab')this.lab?.update(time,this.flash,this.qualityProfile?.shadows!==false,poses)
       if(uniforms&&(water>0||blend.surfaceWet>.001))setFilmDrift(uniforms,blendedSettings,this.wind.sample(time).travel)
       if(this.map==='training'){
         this.vegetation?.update(time,blendedSettings)
-        if(this.creep&&!this.liveCreep.hasData)this.creep.update(time,surfaceSettings,poses)
       }
     }
   }
@@ -451,11 +480,10 @@ export class Environment {
     const permanent=this.themes?.active?.snowBed?.45:0
     return Math.max(fresh,permanent)
   }
-  get creepActive(){return (this.liveCreep.root.visible&&this.liveCreep.hasData)||(this.root.visible&&Boolean(this.creep?.root.visible))}
+  get creepActive(){return this.liveCreep.root.visible&&this.liveCreep.hasData&&this.liveCreep.material.visible}
   snowTop(x,z,radius){
     const height=this.snowActive?(this.surface?.snow?.state.selectionHeight?.(x,z,radius)??0):0
-    const liveClear=this.liveCreep.ringClearance(x,z,radius)
-    return height+Math.max(liveClear,this.map==='training'&&this.creep&&!this.liveCreep.hasData?this.creep.ringClearance(x,z,radius):0)
+    return height+this.liveCreep.ringClearance(x,z,radius)
   }
   surfaceHeightAt(x,z){
     if(this.root.visible&&this.themes?.active?.relief?.heightAt)return this.themes.active.relief.heightAt(x,z)
@@ -568,11 +596,8 @@ export class Environment {
         }
       }
       if(this.liveCreep?.buildPrewarmMesh){
-        // Bake & upload deterministic vascular rosette atlases behind the loading screen so first
-        // Zerg creep reveal never triggers a ~350 ms synchronous CPU bake + 132 KB shader compile.
-        this.liveCreep.ensureRosette?.()
-        if(this.liveCreep.rosetteTexture)uploadTexture(this.liveCreep.rosetteTexture)
-        if(this.liveCreep.rosetteFlowTexture)uploadTexture(this.liveCreep.rosetteFlowTexture)
+        await this.liveCreep.load()
+        for(const map of this.liveCreep.maps)uploadTexture(map)
         creepPrewarmMesh=this.liveCreep.buildPrewarmMesh()
         await compile(creepPrewarmMesh)
       }
@@ -589,9 +614,10 @@ export class Environment {
       this.root.visible=prevRootVis
     }
   }
-  reset(){this.weatherBlend.reset();this.matchConditions=undefined;this.matchSnow=undefined;this.snowpack.reset();this.puddles.reset();this.wind.reset();this.weather?.reset();this.terrain?.reset();this.coastal?.reset();this.storm?.reset();this.creep?.reset();this.liveCreep.reset();this.blight.reset();this.liveCreepVisible=true;this.lastFrame=null;this.time=0}
+  reset(){this.weatherBlend.reset();this.matchConditions=undefined;this.matchSnow=undefined;this.snowpack.reset();this.puddles.reset();this.wind.reset();this.weather?.reset();this.terrain?.reset();this.coastal?.reset();this.storm?.reset();this.liveCreep.reset();this.blight.reset();this.liveCreepVisible=true;this.lastFrame=null;this.time=0}
   frameSettings(){
     const s=this.state.snapshot()
+    const style=this.belShir&&this.following?'jungle':this.themes?.style??null
     const blend=this.weatherBlend.update(this.time,s,this.matchConditions)
     return {
       ...s,
@@ -599,8 +625,8 @@ export class Environment {
       windDirection:blend.windDirection,
       weatherBlend:blend,
       ...(this.map==='lab'&&this.lab?{labLight:this.lab.settings.labLight,labDecor:this.lab.settings.labDecor,labFlash:this.flash}:{}),
-      style:this.themes?.style??null,
-      daylight:daylightDirection(this.themes?.style),
+      style,
+      daylight:daylightDirection(style),
       map:this.map,
     }
   }
@@ -618,19 +644,20 @@ export class Environment {
       indirect:this.indirect.stats(),aftermath:this.aftermath?.items.length??0,
       blight:{tiles:this.blight.tiles.size,revision:this.blight.mask?.revision},
       weather:this.weather?.stats(),vegetation:hasRelief(this.map)?this.storm?.stats():this.vegetation?.stats(),
-      creep:this.creep?.diagnostics()??{active:false,lazy:true},liveCreep:this.liveCreep.hasServerData,liveCreepVisible:this.liveCreepVisible,sc2CreepCapable:this.isSc2Match,
+      creep:{enabled:this.creepActive,preview:!this.liveCreep.hasServerData&&this.creepActive,loaded:this.liveCreep.material.visible},liveCreep:this.liveCreep.hasServerData,liveCreepVisible:this.liveCreepVisible,sc2CreepCapable:this.isSc2Match,
       coastal:this.map==='coastal'?this.coastal?.stats():undefined,
       visibility:{terrain:this.root.visible&&Boolean(this.surface?.root.visible),weather:this.root.visible&&Boolean(this.weather?.root.visible),
-        vegetation:this.root.visible&&Boolean(vegetation?.visible)&&(this.map!=='lab'||Boolean(this.lab?.settings.labDecor)),creep:this.root.visible&&Boolean(this.creep?.root.visible)}
+        vegetation:this.root.visible&&Boolean(vegetation?.visible)&&(this.map!=='lab'||Boolean(this.lab?.settings.labDecor)),creep:this.root.visible&&this.creepActive}
     }}
   }
   dispose(){
     if(this.disposed)return;this.disposed=true
     this.indirect.clear()
     this.aftermath?.dispose()
+    this.belShir?.dispose()
     this.blight.dispose()
     this.themes?.dispose()
     this.lab?.dispose()
-    this.storm?.dispose();this.terrain?.dispose();this.coastal?.dispose();this.localWeather?.dispose();this.vegetation?.dispose();this.creep?.dispose();this.liveCreep.dispose();this.sharedCoastalMaps?.dispose();this.root.removeFromParent()
+    this.storm?.dispose();this.terrain?.dispose();this.coastal?.dispose();this.localWeather?.dispose();this.vegetation?.dispose();this.liveCreep.dispose();this.sharedCoastalMaps?.dispose();this.root.removeFromParent()
   }
 }

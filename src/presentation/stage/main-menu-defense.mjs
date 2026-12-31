@@ -2,6 +2,8 @@ import * as T from 'three'
 import {WebGPURenderer} from 'three/webgpu'
 import {D, HZ} from '../../domain/shared.ts'
 import {ActorLayer} from './actors.mjs'
+import {loadCreepImages} from './environment/index.mjs'
+export {loadCreepImages}
 import {BattlefieldIBL} from './ibl.mjs'
 import {Effects} from './feedback.mjs'
 import {BattlefieldLightPool} from '../effects/battle-lights.mjs'

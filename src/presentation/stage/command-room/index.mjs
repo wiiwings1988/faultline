@@ -6,6 +6,7 @@ import {RoomResources} from './resources.mjs'
 import {RoomDissolve} from './dissolve.mjs'
 import {createRooms} from './scene.mjs'
 import {projectArtanis} from './artanis.mjs'
+import {projectArmory} from './raynor.mjs'
 import {createRoomPrewarm} from './prewarm.mjs'
 import {createCommanders} from './wc3.mjs'
 
@@ -38,23 +39,27 @@ function projection(camera) {
       queenSpan=queenAim=undefined
       aiurGate=projectArtanis(camera,ratio,rw,rh,room.cinema,order,aiurGate,glide,turn)
     }else if(race==='zerg'){
-      // Frame the head and palms, letting the backswept wing joints extend
-      // beyond the top. The wide H view follows the supplied landscape crop.
-      const queenHeight=room.cinema?21.3:clamp(22.35*rh/(ratio*rw),23.9,29.6)/rh
-      const aim=room.cinema?14.22:13.65
+      // Leave room below the extended toes in the full-body lobby view.
+      // H keeps the tighter landscape framing at the same viewing angle.
+      const queenHeight=room.cinema?21.3:clamp(22.35*rh/(ratio*rw),26.8,29.6)/rh
+      const aim=room.cinema?14.22:13.15
       queenSpan=lerp(queenSpan??queenHeight,queenHeight,glide)
       queenAim=lerp(queenAim??aim,aim,glide)
-      // Orbit the whole set. The palms, gates and wing joints share a
-      // fixed stage, with the near blades and the troop ranks at real depth.
-      const azimuth=-turn*.47, radius=68-4*order
+      // Rest on the right oblique view in the supplied lobby shot. Ease
+      // out the offset on drag to retain both original orbit limits.
+      const rest=T.MathUtils.degToRad(21.5)
+      const azimuth=rest*(1-smoothstep(Math.abs(turn),0,1.6))-turn*.47
+      const radius=68-4*order
       camera.position.set(radius*Math.sin(azimuth)+x*.7,4.8+y*.72,radius*Math.cos(azimuth))
       camera.lookAt(0,queenAim+1.02*order,0)
       camera.fov=2*Math.atan(lerp(queenSpan,22,order)/136)*180/Math.PI
+    }else if(race==='terran'){
+      queenSpan=queenAim=undefined
+      projectArmory(camera,turn,x,y,t,order,span)
     }else{
       queenSpan=queenAim=undefined
-      const seated=race==='terran'
-      camera.position.set(x*3.1+.5*Math.sin(t*.42),(seated?32.2:17.25)+y*1.12-order*2.8,82-10*order)
-      camera.lookAt(0,(seated?15:11.15)+order*2.03,0)
+      camera.position.set(x*3.1+.5*Math.sin(t*.42),17.25+y*1.12-order*2.8,82-10*order)
+      camera.lookAt(0,11.15+order*2.03,0)
       camera.fov=2*Math.atan(lerp(span,42,order)/164)*180/Math.PI
     }
     camera.setViewOffset(buffer.width,buffer.height,(.5-cx)*buffer.width,(.5-cy)*buffer.height,buffer.width,buffer.height)

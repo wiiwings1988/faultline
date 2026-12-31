@@ -24,7 +24,7 @@ export function renderMainMenuBootGate(weather: MainMenuWeather): string {
   const bgm = weatherBgmMeta[weather]
   return `<div class="home-boot-gate" role="button" tabindex="0" aria-label="点击任意处或按任意键接入指挥终端">
     <div class="home-boot-center">
-      <img class="home-boot-logo" src="${v19UiArt.starcraftLogo}" alt="Craft Chronicles">
+      <img class="home-boot-logo" src="${v19UiArt.openingLogo}" alt="Craft Versus">
       <div class="home-boot-plate v19-plate-box">
         <div class="home-boot-crt v19-crt">
           <span class="boot-telemetry">气象·${weatherLabels[weather]}　／　♪ ${bgm.title}</span>
@@ -47,7 +47,7 @@ export function renderMainMenuView(ctx: UIPageContext): string {
     <section class="home-stage-viewport" aria-label="实时三维半岛两军交火舞台"></section>
 
     <div class="home-left-stack">
-      <img class="home-brand-logo" src="${v19UiArt.starcraftLogo}" alt="Craft Chronicles">
+      <img class="home-brand-logo" src="${v19UiArt.compactLogo}" alt="Craft Versus">
 
       <aside class="home-command-mount v19-boiler-box" aria-label="主菜单指令台">
         <div class="v19-hazard-collar">

@@ -29,7 +29,7 @@
   gap:var(--tv-gap); overflow:auto; scrollbar-width:thin; scrollbar-color:#82653c #161513;
   box-shadow:0 10px 24px #07050499;
 }
-#game-shell .tavern-ui .tv-shortcuts {display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-bottom:3px}
+#game-shell .tavern-ui .tv-shortcuts {display:grid;grid-template-columns:1fr;gap:7px;margin-bottom:3px}
 #game-shell .tavern-ui .tv-shortcuts button {
   min-height:clamp(53px,8.5vh,86px); padding:0;
   flex-direction:column;gap:3px;white-space:nowrap;
@@ -91,8 +91,6 @@ html[data-cursor-pressed="1"] #game-shell .craft-home[data-shelf-hover] .craft-h
 #game-shell .tavern-ui .tv-dialog small {color:#c2beaf;font-size:.92em}
 #game-shell .tavern-ui .tv-dialog button {min-height:44px;font-size:inherit;letter-spacing:.7px}
 #game-shell .tavern-ui .tv-dialog input {width:55%;height:40px;padding:8px;background:#101613;color:#eddec8;border:1px solid #997742}
-#game-shell .tavern-ui .tv-options {display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
-#game-shell .tavern-ui .tv-options button {min-height:clamp(48px,6.8vh,68px);font-weight:700;font-size:clamp(15px,1.25vw,21px);padding:0 8px}
 #game-shell .tavern-ui .tv-actions {display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:23px}
 #game-shell .tavern-ui .tv-actions button {padding:0 24px;min-height:49px}
 #game-shell .tavern-ui .tv-players {display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
@@ -103,9 +101,6 @@ html[data-cursor-pressed="1"] #game-shell .craft-home[data-shelf-hover] .craft-h
 #game-shell .tavern-ui .tv-dialog:has(.tv-avatars) {width:min(96vw,1200px)}
 #game-shell .tavern-ui .tv-avatars small {font-size:12px;color:#d5b988}
 #game-shell .tavern-ui .tv-players span {min-width:100px;max-width:46%}
-#game-shell .tavern-ui .tv-public {border-top:1px solid #685a43;padding-top:12px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
-#game-shell .tavern-ui .tv-public strong {margin-right:auto;color:#ebc586}
-#game-shell .tavern-ui .tv-public button {min-height:38px;font-size:14px}
 #game-shell .tavern-ui .tv-list {max-height:21vh;overflow:auto;margin-top:7px;color:#d7e6c7;scrollbar-width:thin}
 #game-shell .tavern-ui .tv-list button {display:grid;width:100%;grid-template-columns:1fr 1.3fr auto;text-align:left;gap:8px;background:#0c1512;border-bottom:1px solid #494432;padding:4px 10px;font-size:.9em}
 #game-shell .tavern-ui .tv-list em {color:#93ebc2;font-style:normal}
@@ -568,3 +563,11 @@ html[data-cursor-pressed="1"] #game-shell .craft-home[data-record-hover] .craft-
   #game-shell .tv-vinyl[data-out] {display:none}
   #game-shell .tv-tonearm {transition:none}
 }
+
+#game-shell .tavern-ui .tv-start-clock {
+  position:absolute;z-index:3;left:50%;bottom:12vh;transform:translateX(-50%);
+  padding:16px 30px;white-space:nowrap;color:#ffdf9b;font-size:clamp(16px,1.5vw,24px);
+  font-weight:780;letter-spacing:.08em;font-variant-numeric:tabular-nums;text-shadow:0 2px 4px #000
+}
+#game-shell .tavern-ui:has(.tv-table-inspector:not([hidden]) time) .tv-start-clock {display:none}
+#game-shell .tavern-ui .tv-pin[data-tavern^="inspect:"] {min-height:36px;font-size:clamp(12px,1.04vw,17px)}

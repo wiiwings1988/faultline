@@ -1,10 +1,11 @@
 import {Vector3} from 'three'
 import {isAlternateClip,nodePositionInRoot,rootPointToWorld} from './pose-cache.mjs'
-import {bindWeaponSockets,weaponMuzzleWorld} from './weapon-sockets.mjs'
+import {bindWeaponSockets,weaponImpactLocal,weaponMuzzleWorld} from './weapon-sockets.mjs'
 
 // Exported attachment names contain spaces. GLTFLoader converts them to
 // underscores, and some models only provide the underlying rider bones.
 const refs = {
+  overhead_ref:'overhead', overhead_alternate_ref:'altOverhead', eattree_ref:'eatTree',
   chest_ref:'chest', head_ref:'head', hand_left_ref:'left', hand_right_ref:'right',
   weapon_ref:'weapon', weapon_right_ref:'rightWeapon', weapon_left_ref:'leftWeapon',
   weapon_r_ref:'rightWeapon', weapon_l_ref:'leftWeapon',
@@ -16,7 +17,7 @@ const refs = {
   chest_ref_alternate:'altChest', head_ref_alternate:'altHead', weapon_ref_alternate:'altWeapon',
   chest_aternate_ref:'altChest', head_aternate_ref:'altHead',
   hand_left_aternate_ref:'altLeft', hand_right_aternate_ref:'altRight',
-  head_mount_ref:'mountHead', chest_mount_ref:'mountChest',
+  head_mount_ref:'mountHead', chest_mount_ref:'mountChest', chest_mount_alternate_ref:'altMountChest',
 }
 const fallback = {bone_chest:'chest', bone_head:'head', bone_hand_left:'left', bone_hand_right:'right',
   bone_chest_alternate:'altChest', bone_head_alternate:'altHead',
@@ -47,6 +48,7 @@ export class Wc3Sockets {
   // Reforged sometimes collapses a hidden mesh or attachment to the origin.
   local(body,node,out,minY=1) {
     if (!node) return
+    if (node.scale && Math.abs(node.scale.x*node.scale.y*node.scale.z)<1e-9) return
     if (body.root) nodePositionInRoot(body.root,node,out)
     else node.getWorldPosition(out)
     const extent=Math.max(40,body.bounds?.maxY ?? 0,(body.spec?.r ?? 12)*2)
@@ -75,18 +77,42 @@ export class Wc3Sockets {
     )
   }
 
+  // AbilitySkin attachment names on the current pose, including alternate
+  // forms. A missing overhead reference falls back to the visible bounds.
+  effect(body,role,out) {
+    const alt=this.alternate(body)
+    let node
+    switch(role){
+      case 'overhead':node=alt&&this.altOverhead||this.overhead;break
+      case 'head':node=alt&&this.altHead||this.head||this.mountHead;break
+      case 'chest':node=alt&&this.altChest||this.chest||this.mountChest;break
+      case 'chest,mount':node=alt&&this.altMountChest||this.mountChest||this.chest;break
+      case 'hand,left':node=alt&&this.altLeft||this.left;break
+      case 'hand,right':node=alt&&this.altRight||this.right;break
+      case 'weapon,left':node=this.leftWeapon||this.left;break
+      case 'weapon,right':node=this.rightWeapon||this.weapon||this.right;break
+      case 'eattree':node=this.eatTree||this.head;break
+      default:return
+    }
+    if (this.local(body,node,out))return body.root?rootPointToWorld(body.root,out):out
+  }
+
   world(body,role,slot,out=new Vector3()) {
     if (role==='weapon') return weaponMuzzleWorld(body,this,slot,out)
     const alt=this.alternate(body)
     const chest=alt ? this.altChest ?? this.chest : this.chest
     let found=false
     if (role==='impact') {
-      found=this.#pickLocal(body,out,chest,this.mountChest)
+      found=this.#pickLocal(body,out,chest,alt && this.altMountChest,this.mountChest,alt && this.chest) ||
+        !!weaponImpactLocal(body,out)
     } else {
       const right=alt ? this.altRight ?? this.right : this.right
       const left=alt ? this.altLeft ?? this.left : this.left
-      const weapon=(alt ? this.altWeapon : this.weapon) ?? this.rightWeapon ?? this.leftWeapon ?? this.grip
+      const weapon=(alt ? this.altWeapon : null) ?? this.weapon ?? this.rightWeapon ?? this.leftWeapon ?? this.grip
       const spell=extractSpellCode(body.entity?.spell) ?? extractSpellCode(body.casting?.spell)
+      // An attack modifier uses the same grip as the ordinary arrow, even
+      // when ordered from the spell button instead of the autocast queue.
+      if (spell==='AHfa' || spell==='ANfa' || spell==='ANba') return weaponMuzzleWorld(body,this,1,out)
       // A hidden alternate's attachment can collapse to zero. Try the rest
       // of the current form's chain before using the visible body bounds.
       found=spell==='Adev'

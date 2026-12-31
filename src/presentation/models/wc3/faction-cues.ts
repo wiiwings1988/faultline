@@ -23,14 +23,8 @@ export function workCue(f:FX,unit?:string){
   if(unit && f.readyUnitId!=null && !wc3VoicePacks[unit])return factionCue(race,'ready')
 }
 
-// Keep generic menus and SC-controlled units on their original buses.
-// The faction sound is chosen from the object when possible. The player
-// race is used only for alerts and interface feedback with no emitter.
-const uiRole:Readonly<Record<string,string>>={
-  error:'error',uiCmd:'click',uiAction:'click',uiClose:'uiCancel',uiChat:'chat',
-  uiMinimap:'ping',tacticalPing:'ping',uiGroup:'select',uiIdleWorker:'select',
-  click:'click',start:'click',
-}
+// World cues keep their faction identity. Local HUD input always uses the
+// shared UI sound, including commands, chat, groups and rejected actions.
 export function withFactionFeedback(sound:Feedback,race:()=>Sc2Race):Feedback{
   return {
     play(name,pan){
@@ -40,9 +34,7 @@ export function withFactionFeedback(sound:Feedback,race:()=>Sc2Race):Feedback{
         if(cue)sound.play(cue,pan)
         return
       }
-      const faction=race()
-      const role=uiRole[name]
-      const mapped=role && faction.startsWith('wc_') ? factionCue(faction,role) : undefined
+      const mapped=name==='tacticalPing' ? factionCue(race(),'ping') : undefined
       sound.play(mapped??name,pan)
     },
     mute(value){sound.mute(value)},

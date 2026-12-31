@@ -1,5 +1,6 @@
 import type {
   ChunkLoaderPort,
+  UiAudioSettings,
   MenuBattleAudioFrame,
   MenuBattleCueKind,
   MenuDefenseSessionHandlers,
@@ -8,6 +9,7 @@ import type {
   RawVoiceClip,
   RoomMapRef,
   RoomSeatRole,
+  RoomSetupSeat,
   SyncMode,
   TavernJukebox,
   TavernMusicPhase,
@@ -21,7 +23,9 @@ import type {ConsoleView} from '../console.ts'
 export type UIPageId = 'main-menu' | 'campaign' | 'versus' | 'multiplayer' | 'battle'
 export type RaceId = import('../../domain/shared.ts').Sc2Race
 export type MainMenuWeather = 'clear' | 'rain' | 'snow' | 'wind' | 'sand'
-export type UISoundCue = 'click' | 'error' | 'hover' | 'nav' | 'play' | 'popup'
+export type UISoundCue =
+  | 'click' | 'error' | 'hover' | 'nav' | 'play' | 'popup' | 'close' | 'tab'
+  | 'confirm' | 'ready' | 'chat' | 'faction' | 'door' | 'preview'
 export type AssetLoadPolicy = 'full' | 'stream'
 export type SettingsTabId = 'graphics' | 'controls' | 'audio' | 'storage'
 
@@ -88,6 +92,7 @@ export type UILaunchConfig = {
 }
 
 export type UIMultiplayerService = {
+  serverNow?():number
   readonly tavern?: TavernService
   getState(): MultiplayerStateSnapshot
   subscribe(listener: (state: MultiplayerStateSnapshot) => void): () => void
@@ -97,6 +102,8 @@ export type UIMultiplayerService = {
   setPlayerName(name: string): void
   refreshRooms(): void
   createRoom(opts?: {
+    mapBased?: boolean
+    setupSeats?: readonly RoomSetupSeat[]
     name?: string
     teamSize?: 1 | 2 | 3 | 4
     map?: RoomMapRef
@@ -110,7 +117,7 @@ export type UIMultiplayerService = {
     fillCpu?: boolean
     syncMode?: SyncMode
   }): void
-  joinRoom(code: string, race?: RaceId, rosterMode?: RosterMode, password?: string): void
+  joinRoom(code: string, race?: RaceId, rosterMode?: RosterMode, password?: string, invitation?: string, team?: number): void
   leaveRoom(): void
   updateRoom(patch: {
     name?: string
@@ -127,6 +134,7 @@ export type UIMultiplayerService = {
   updateSeat(patch: {
     team: number
     role?: RoomSeatRole
+    fixedCpu?: boolean
     race?: RaceId | 'random'
     rosterMode?: RosterMode
     aiProfile?: Exclude<AiProfile, 'none'>
@@ -141,6 +149,7 @@ export type UIMultiplayerService = {
   shuffleTeams(): void
   quickJoin(opts?: {teamSize?: 1 | 2 | 3 | 4; race?: RaceId; rosterMode?: RosterMode}): void
   joinMatchmaking(opts: {
+    rules?: MatchRules
     teamSize: 1 | 2 | 3 | 4
     race?: RaceId | 'random'
     rosterMode?: RosterMode
@@ -223,7 +232,8 @@ export type UIServices = {
     play(clip: RawVoiceClip): boolean
     stop(): void
   }
-  playSound(cue: UISoundCue): void
+  readonly uiAudio: UiAudioSettings
+  playSound(cue: UISoundCue, race?: RaceId): void
   renderBattleHud(view: ConsoleView, frameSeconds: number): void
   setBattleHudVisible(visible: boolean): void
   drawLobbyHangar?(args: {
@@ -247,6 +257,8 @@ export type UIServices = {
   readonly jukebox?: TavernJukebox
   syncMenuMusic?(weather: MainMenuWeather, outOfGame: boolean, onMainMenu: boolean, tavern?: TavernMusicPhase): void
   syncMenuBattleAudio?(frame: MenuBattleAudioFrame | null): void
+  /** Live lift fraction and duration in seconds. Null ends or cancels the lift. */
+  syncTavernRift?(progress: number | null, duration: number): void
   emitMenuBattleCue?(kind: MenuBattleCueKind, pan: number): void
 }
 
@@ -260,10 +272,18 @@ export interface UIPageContext {
   toggleSettings(force?: boolean): void
 }
 
+/** A visual handoff can outlive the outgoing page, but never its navigation. */
+export interface UIPageTransition {
+  readonly covered: Promise<void>
+  reveal(next: UIPage): Promise<void>
+  dispose(): void
+}
+
 export interface UIPage {
   readonly id: UIPageId
   /** The page owns the current cue. Skip automatic page and weather changes. */
   readonly deferMenuMusic?: boolean
+  beginTransition?(target: UIPageId, host: HTMLElement): UIPageTransition | undefined
   mount(container: HTMLElement, ctx: UIPageContext): void | Promise<void>
   whenReady?(): Promise<void>
   whenSceneReady?(): Promise<void>

@@ -1,4 +1,5 @@
 import {FACTIONS} from '../units/sc2-terran.ts'
+import {CARRIER_HANGAR,sc2HasAmbushBurrow} from '../units/sc2-autocast.ts'
 import {stepCamp} from './crosscraft/map-setup.ts'
 import {stepCrossAi} from './crosscraft/opponent.ts'
 import { hashMix, hashStr, quantizeNetNumber } from '../units/det-math.ts'
@@ -206,6 +207,18 @@ export class Sim {
       h = hashMix(h, Math.round(a.build * 1000))
       h = hashMix(h, Math.round(a.angle * 1000))
       h = hashMix(h, a.focus ?? -1)
+      if (a.sc2Autocast) {
+        for (const [id,enabled] of Object.entries(a.sc2Autocast).sort(([left],[right]) => left < right ? -1 : left > right ? 1 : 0)) {
+          h = hashMix(hashStr(h,id),Number(enabled))
+        }
+      }
+      if (a.kind === 'sc2_carrier') {
+        h = hashMix(hashMix(h,a.interceptorStock ?? CARRIER_HANGAR.initial),a.interceptorBuildTicks)
+        for (const id of a.interceptorIds) h = hashMix(h,id)
+      }
+      if (sc2HasAmbushBurrow(a.kind) || a.kind === 'sc2_widow_mine') h = hashMix(h,Number(a.burrowed))
+      if (a.kind === 'sc2_cyclone') h = hashMix(hashMix(h,a.lockTargetId ?? -1),a.lockTicks)
+      if (a.kind === 'sc2_immortal') h = hashMix(hashMix(h,a.barrierTicks),Math.round(a.barrierHp * 16))
       if (w.rules && (a.kind==='sc2_hatchery' || a.kind==='sc2_lair' || a.kind==='sc2_hive')) {
         h=hashMix(hashMix(h,a.larvaTicks),a.injectTicks)
       }
@@ -822,7 +835,7 @@ export class Sim {
     for (const e of w.actors) {
       if (settled?.has(e)) continue
       if (e.damage > 0) {
-        const dealt = e.damage
+        const dealt = e.damage, shieldBefore = e.shields
         if (e.shields > 0) {
           const absorbed = Math.min(e.shields, e.damage)
           e.shields -= absorbed
@@ -830,6 +843,7 @@ export class Sim {
         }
         e.hp -= e.damage
         e.damage = 0
+        if (w.rules && e.hero) w.heroes.settledDamage(e,shieldBefore)
         // Commands issued between steps accumulate immediately. Their final
         // hit must remain the lethal cue when the next step resolves them.
         if (w.rules && e.hp<=0 && e.lastHitTick===w.tick-1 && e.lastHitType===e.fatalDeathType) {

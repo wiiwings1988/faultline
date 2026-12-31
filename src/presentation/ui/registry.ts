@@ -2,15 +2,22 @@ import type {UIPageDescriptor} from './types.ts'
 
 const SHARED_CHROME = 'presentation/ui/shared/chrome.css'
 const SHARED_MAP_VAULT = 'presentation/ui/shared/map-vault.css'
+const TAVERN_DEPARTURE = 'presentation/ui/pages/main-menu/tavern-departure.css'
 const VERSUS_STYLES = [
   SHARED_CHROME,
+  TAVERN_DEPARTURE,
   SHARED_MAP_VAULT,
   'presentation/ui/pages/versus-lobby/foundry.css',
   'presentation/ui/pages/versus-lobby/style.css',
   'presentation/ui/pages/versus-lobby/map-console.css',
   'presentation/ui/pages/versus-lobby/seats.css',
+  'presentation/ui/pages/versus-lobby/medals.css',
+  'presentation/ui/pages/versus-lobby/rule-switch.css',
+  'presentation/ui/pages/versus-lobby/table-dialog.css',
 ]
+const TAVERN_MATCH = 'presentation/ui/pages/main-menu/tavern-match.css'
 const MULTIPLAYER_STYLES = [
+  TAVERN_MATCH,
   SHARED_CHROME,
   SHARED_MAP_VAULT,
   'presentation/ui/pages/multiplayer/style.css',
@@ -34,12 +41,13 @@ export const MULTIPLAYER_TARGETS = [
 export const DEFAULT_UI_PAGES: readonly UIPageDescriptor[] = [
   {
     id: 'main-menu',
-    title: 'Craft Chronicles · 酒馆',
+    title: 'Craft Versus · 酒馆',
     outOfGame: true,
     modulePath: 'presentation/ui/pages/main-menu/index.js',
-    styles: [SHARED_CHROME, 'presentation/ui/pages/main-menu/style.css',
+    styles: [SHARED_CHROME, TAVERN_DEPARTURE, 'presentation/ui/pages/main-menu/style.css',
       'presentation/ui/pages/main-menu/tavern-page.css', 'presentation/ui/pages/main-menu/tavern-ui.css',
-      'presentation/ui/pages/main-menu/tavern-social.css'],
+      'presentation/ui/pages/main-menu/tavern-social.css', 'presentation/ui/pages/main-menu/tavern-card.css',
+      'presentation/ui/pages/main-menu/tavern-friends.css', TAVERN_MATCH],
     keepAlive: true,
   },
   {

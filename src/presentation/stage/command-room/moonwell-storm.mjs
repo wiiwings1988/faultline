@@ -4,6 +4,7 @@ import * as T from 'three'
 import {MeshBasicNodeMaterial} from 'three/webgpu'
 import {float,length,mix,positionLocal,smoothstep,texture,uniform,vec2,vec3} from 'three/tsl'
 import {radiance} from './moonwell-fire.mjs'
+import {moonGust,windTravel} from './moonwell-wind.mjs'
 
 const {sin,cos,floor,PI}=Math
 const rand=i=>T.MathUtils.euclideanModulo(3452.135*sin(i*189.7+13),1)
@@ -145,8 +146,8 @@ export function moonStorm(scene,resources){
   const particles=windfall(scene)
   return {noise,time,update(t){
     // Integrate the changing speed so moving particles never snap back.
-    const wind=t-.33*cos(1.07*t)-.21*cos(.53*t)
-    const gust=.55+.31*sin(1.07*t)+.14*sin(.53*t)
+    const wind=windTravel(t)
+    const gust=moonGust(t)
     time.value=wind
     const cycle=floor(t/8.7),age=t-cycle*8.7-2.6-3*rand(cycle)
     const bright=Math.exp(-((age/.085)**2))+.52*Math.exp(-(((age-.19)/.13)**2))

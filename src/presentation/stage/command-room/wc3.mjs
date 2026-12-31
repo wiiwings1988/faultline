@@ -10,6 +10,7 @@ import {blizzard,wind} from './icecrown-air.mjs'
 import {dressKnight} from './throne-knight.mjs'
 import {createHaven,loadHaven} from './haven.mjs'
 import {loadMoonwell,createMoonwell} from './moonwell.mjs'
+import {loadWarsong,createWarsong} from './warsong.mjs'
 import stoneURL from '../../../../assets/ui/tavern/entry/rock.webp'
 
 function prepareRig(gltf,resources,hd,stance) {
@@ -122,7 +123,8 @@ async function loadRoom(race,loader,resources,stoneMap) {
   const {code,fieldFallback=code} = commanders[race]
   const pack = wc3CommandPacks[code]
   const grove=pack && location.hunter && wc3CommandPacks.moonwell
-  const variant=pack && (location.throne ?? location.mage ?? (grove && location.hunter))
+  const canyon=pack && location.chief && wc3CommandPacks.warsong
+  const variant=pack && (location.throne ?? location.mage ?? (grove ? location.hunter : canyon && location.chief))
   const p = variant ? {...location,...variant} : location
   const seated=p.idle==='Throne Idle'
   const frozen=seated && wc3CommandPacks.icecrown
@@ -130,10 +132,11 @@ async function loadRoom(race,loader,resources,stoneMap) {
   const scene = new T.Scene()
   resources.roots.add(scene)
   const [plate,base,gltf] = await Promise.all([
-    frozen || haven || grove ? null : loadSurface(p.art,resources),
+    frozen || haven || grove || canyon ? null : loadSurface(p.art,resources),
     frozen ? loadIcecrown(loader,frozen,resources,loadSurface)
       : haven ? loadHaven(loader,haven,resources,loadSurface)
-      : grove ? loadMoonwell(loader,grove,resources,stoneMap) : stoneMap(),
+      : grove ? loadMoonwell(loader,grove,resources,stoneMap)
+      : canyon ? loadWarsong(loader,canyon,resources,stoneMap) : stoneMap(),
     (pack ? loadWc3Pack(loader,pack) : loadWc3Rig(loader,'wc3_'+fieldFallback)).then(model => {
       if (resources.disposed) disposeRig(model)
       else scene.add(model.scene)
@@ -144,15 +147,24 @@ async function loadRoom(race,loader,resources,stoneMap) {
   const rig = prepareRig(gltf,resources,!!pack,p.idle)
   const pad = frozen ? createIcecrown(scene,base)
     : haven ? createHaven(scene,base,rig)
-    : grove ? createMoonwell(scene,base,rig,gltf) : createCommanderPad(scene,race,base)
-  // The hunter has planted feet on a fixed ledge and drives its own pose.
-  if(!grove)placeRig(rig,p,pad.rotor)
+    : grove ? createMoonwell(scene,base,rig,gltf)
+    : canyon ? createWarsong(scene,base,rig) : createCommanderPad(scene,race,base)
+  // Both rock ledges have fixed foot contacts and drive their own poses.
+  const planted=grove || canyon
+  if(!planted)placeRig(rig,p,pad.rotor)
   const furnish = furnishCommander(scene,plate,p,resources,haven ? base.sky : null)
   const animate=seated ? dressKnight(rig) : null
   const weather=frozen ? blizzard(scene,rig) : null
   return {scene,update(renderer,camera,view,t,order) {
     pad.beforePose?.()
-    if(!grove)rig.pose(t)
+    if(!planted)rig.pose(t)
+    if(seated){
+      // The spire sets the rig height. Enlarge the seated figure in frame
+      // without outgrowing the ice disc or moving any contact points.
+      // The shared projection resets the lens and position each frame.
+      camera.setFocalLength(camera.getFocalLength()*1.2)
+      camera.translateY(2.2-1.1*order) // The launch camera already tilts up.
+    }
     pad.orbit?.(camera,view.turn)
     pad.update(t,view.turn+order*.22)
     animate?.(t,pad.rotor.rotation.y+p.yaw,wind)

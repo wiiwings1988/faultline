@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import {withMenuCreep} from './menu-creep.mjs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import {fileURLToPath} from 'node:url'
@@ -26,42 +27,9 @@ if (snapSha !== '5c1f8d49d97372fe0d8e3d6466ac3a92c5b94ba138a54ad9bb8de2df2f4f578
   throw new Error('Unexpected Faultline-Environment-03.html SHA-256: ' + snapSha)
 }
 
-// 1. Ensure Zerg Creep hypha field binary & compact 4-quadrant full-luma WebP exist in assets/ui/main-menu/scene/
-const bioMatch = /const bioEncoded="([A-Za-z0-9+/=]+)";/.exec(snapshot)
-if (!bioMatch) throw new Error('Missing bioEncoded in work/scene.html')
-const bioRawBytes = Buffer.from(bioMatch[1], 'base64')
-fs.writeFileSync(path.join(outAssetDir, 'bio.bin'), bioRawBytes)
-
-{
-  const W = 1024, H = 896
-  const field = new Uint8Array(W * H * 4)
-  for (let i = 0; i < field.length; i += 4) field[i] = 255
-  for (let z = 0, j = 0; z < H; z++) {
-    const x = bioRawBytes[j] + 256 * bioRawBytes[j + 1]
-    const last = x + bioRawBytes[j + 2] + 256 * bioRawBytes[j + 3]
-    j += 4
-    for (let at = (z * W + x) * 4, end = (z * W + last) * 4; at < end; at++) field[at] = bioRawBytes[j++]
-  }
-  const bioCanvas = createCanvas(W * 2, H * 2)
-  const bioCtx = bioCanvas.getContext('2d')
-  const bioImgData = bioCtx.createImageData(W * 2, H * 2)
-  const offsets = [[0, 0], [W, 0], [0, H], [W, H]]
-  for (let z = 0; z < H; z++) {
-    for (let x = 0; x < W; x++) {
-      const src = (z * W + x) * 4
-      for (let ch = 0; ch < 4; ch++) {
-        const v = field[src + ch]
-        const dst = ((z + offsets[ch][1]) * (W * 2) + (x + offsets[ch][0])) * 4
-        bioImgData.data[dst] = v
-        bioImgData.data[dst + 1] = v
-        bioImgData.data[dst + 2] = v
-        bioImgData.data[dst + 3] = 255
-      }
-    }
-  }
-  bioCtx.putImageData(bioImgData, 0, 0)
-  fs.writeFileSync(path.join(outAssetDir, 'bio-luma4.webp'), bioCanvas.toBuffer('image/webp', 86))
-
+// The dedicated creep build preserves the current pack's weather and staging.
+const creepOnly = process.argv.includes('--creep-only')
+if (!creepOnly) {
   const landPngPath = path.join(worktreeRoot, 'assets/environment/coastal/02/land-source.png')
   const landImg = await loadCanvasImage(landPngPath)
   const landCanvas = createCanvas(landImg.width, landImg.height)
@@ -88,20 +56,6 @@ core = core.replace(/const bioEncoded="[A-Za-z0-9+/=]+";/, '')
 core = core.replace(/,raw:\{"hero":"[\s\S]*?"\}\}/, '}')
 patch('window.battle3=', 'battle3=')
 core = core.replaceAll("typeof window!=='undefined'&&window.battle3&&window.battle3.", 'battle3&&battle3.')
-
-// Upload pre-unpacked 1024x896 RGBA8 Creep hypha field decoded from 4-quadrant Luma WebP
-patch(
-  `     const bytes=atob(bioEncoded)
-     const field=new Uint8Array(1024*896*4)
-     for(let i=0;i<field.length;i+=4)field[i]=255
-     for(let z=0,j=0;z<896;z++){
-        let x=bytes.charCodeAt(j)+256*bytes.charCodeAt(j+1)
-        const last=x+bytes.charCodeAt(j+2)+256*bytes.charCodeAt(j+3)
-        j+=4
-        for(let at=(z*1024+x)*4,end=(z*1024+last)*4;at<end;at++)field[at]=bytes.charCodeAt(j++)
-     }`,
-  `     const field=bioField||new Uint8Array(1024*896*4)`,
-)
 
 // 3. Add GLSL ramp floor & terrain elevation helper to shared shader header so ground/cliff
 //    classification, basalt UVs, snow cover, sandstorm & Zerg Creep follow the right-side uphill ramp
@@ -378,99 +332,6 @@ patch(
   ` vec2 p=world.xz,stepP=1./vec2(1408.,512.),uv=(p+vec2(.5,256.5))*stepP;`,
 )
 
-const hyphaRampSamplerGLSL = `vec4 sampleHyphaRamp(sampler2D hypha,vec2 p){
- vec2 px=1./vec2(1024.,896.);
- if(p.x<=1024.){
-  vec2 uv=((p-vec2(640.,-240.))*2.+.5)*px;
-  return textureLod(hypha,clamp(uv,vec2(.001),vec2(.999)),0.);
- }
- float rc=rampCenterGL(p.x),rw=rampHalfWGL(p.x);
- float foldX=1024.-abs(mod(p.x-1024.,336.)-168.);
- float localZ=clamp((p.y-rc)*(84./max(40.,rw))-14.,-232.,198.);
- vec2 uv=((vec2(foldX,localZ)-vec2(640.,-240.))*2.+.5)*px;
- vec4 q=textureLod(hypha,clamp(uv,vec2(.002),vec2(.998)),0.);
- float wallClimb=max(0.,elevAt(p)-rampFloorGL(p));
- float edge=max(abs(p.y-rc)/(rw+14.),wallClimb/9.5);
- float coreR=min(q.r,.16+.28*smoothstep(.35,.95,edge));
- q.r=mix(coreR,1.,smoothstep(.82,1.12,edge));
- return q;
-}
-`
-
-patch(
-  `const bioVert=header+"// Weather-03 material slice. Atlas and GPU interface are inherited from Weather-02.\\n// R: arrival, G: relief, B: feeding strands, A: vesicles. No gameplay attributes.\\nuniform mat4 projection;\\nuniform sampler2D hypha, heightmap;\\nuniform float colonized, time, vigor;\\nuniform int climate;\\nout vec3 world;\\n\\nfloat tissueHeightB(vec4 q){\\n float body=smoothstep(.003,.071,colonized-q.r);\\n float breath=.048*sin(1.47*time-15.*q.r)*vigor;\\n // The continuous bed carries the vessels; vessels are not separate ropes.\\n return .10+body*(2.04+.92*q.g+.46*q.a+breath);\\n}\\nfloat snowSupportB(vec2 p){\\n vec2 uv=(p+vec2(.5,256.5))/vec2(1152.,512.);\\n vec2 dx=vec2(3./1152.,0.),dz=vec2(0.,3./512.);\\n float s=textureLod(heightmap,uv,0.).r;\\n // Bridge the smallest cuts rather than sinking the new membrane into footprints.\\n s=max(s,textureLod(heightmap,uv+dx,0.).r);\\n s=max(s,textureLod(heightmap,uv-dx,0.).r);\\n s=max(s,textureLod(heightmap,uv+dz,0.).r);\\n s=max(s,textureLod(heightmap,uv-dz,0.).r);\\n return max(0.,s*15.9375-.26);\\n}\\nvoid main(){\\n vec2 ij=vec2(float(gl_VertexID/2),float(gl_InstanceID+(gl_VertexID%2)));\\n vec2 p=vec2(640.,-240.)+ij*2.;\\n vec4 q=textureLod(hypha,(ij*4.+.5)/vec2(1024.,896.),0.);\\n float height=tissueHeightB(q);\\n if(climate==3)height+=snowSupportB(p);\\n world=vec3(p.x,height,p.y);\\n gl_Position=projection*vec4(world,1.);\\n}\\n"`,
-  `const bioVert=header+${JSON.stringify(
-    elevHelperGLSL +
-    hyphaRampSamplerGLSL +
-    `uniform mat4 projection;
-uniform sampler2D hypha, heightmap;
-uniform float colonized, time, vigor;
-uniform int climate;
-out vec3 world;
-float tissueHeightB(vec4 q){
- float body=smoothstep(.003,.071,colonized-q.r);
- float breath=.048*sin(1.47*time-15.*q.r)*vigor;
- return .10+body*(2.04+.92*q.g+.46*q.a+breath);
-}
-float snowSupportB(vec2 p){
- vec2 uv=(p+vec2(.5,256.5))/vec2(1408.,512.);
- vec2 dx=vec2(3./1408.,0.),dz=vec2(0.,3./512.);
- float s=textureLod(heightmap,uv,0.).r;
- s=max(s,textureLod(heightmap,uv+dx,0.).r);
- s=max(s,textureLod(heightmap,uv-dx,0.).r);
- s=max(s,textureLod(heightmap,uv+dz,0.).r);
- s=max(s,textureLod(heightmap,uv-dz,0.).r);
- return max(0.,s*15.9375-.26);
-}
-void main(){
- vec2 ij=vec2(float(gl_VertexID/2),float(gl_InstanceID+(gl_VertexID%2)));
- vec2 p=vec2(640.,-240.)+ij*4.;
- vec4 q=sampleHyphaRamp(hypha,p);
- float ground=max(-.17,elevAt(p))+.17;
- float height=ground+tissueHeightB(q);
- if(climate==3)height+=snowSupportB(p);
- world=vec3(p.x,height,p.y);
- gl_Position=projection*vec4(world,1.);
-}
-`)}`,
-)
-
-const esc = s => JSON.stringify(s).slice(1, -1)
-
-patch(
-  `uniform highp sampler2D hypha, heightmap, shadows, noiseMap;`,
-  esc(elevHelperGLSL + hyphaRampSamplerGLSL) + `uniform highp sampler2D hypha, heightmap, shadows, noiseMap;`,
-)
-
-patch(
-  esc(` vec2 p=world.xz,px=1./vec2(1024.,896.);
- vec2 uv=((p-vec2(640.,-240.))*2.+.5)*px;
- vec4 q=textureLod(hypha,uv,0.);
- float d=colonized-q.r,small=noiseB(.77*p);
- float front=d+(small-.5)*.007;
- if(front<=-.008||q.r>.978)discard;
- vec2 dx=vec2(px.x,0.),dz=vec2(0.,px.y);
- vec4 qL=textureLod(hypha,uv-dx,0.),qR=textureLod(hypha,uv+dx,0.);
- vec4 qU=textureLod(hypha,uv-dz,0.),qD=textureLod(hypha,uv+dz,0.);
- float a=textureLod(hypha,uv-4.*dx,0.).g,b=textureLod(hypha,uv+4.*dx,0.).g;
- float c=textureLod(hypha,uv-4.*dz,0.).g,e=textureLod(hypha,uv+4.*dz,0.).g;`),
-  esc(` vec2 p=world.xz;
- vec4 q=sampleHyphaRamp(hypha,p);
- float d=colonized-q.r,small=noiseB(.77*p);
- float front=d+(small-.5)*.007;
- if(front<=-.008||q.r>.978)discard;
- vec2 stepW=vec2(.5,0.),stepZ=vec2(0.,.5);
- vec4 qL=sampleHyphaRamp(hypha,p-stepW),qR=sampleHyphaRamp(hypha,p+stepW);
- vec4 qU=sampleHyphaRamp(hypha,p-stepZ),qD=sampleHyphaRamp(hypha,p+stepZ);
- float a=sampleHyphaRamp(hypha,p-4.*stepW).g,b=sampleHyphaRamp(hypha,p+4.*stepW).g;
- float c=sampleHyphaRamp(hypha,p-4.*stepZ).g,e=sampleHyphaRamp(hypha,p+4.*stepZ).g;`),
-)
-
-patch(
-  `   vec4 groundSnow=textureLod(heightmap,(p+vec2(.5,256.5))/vec2(1152.,512.),0.);`,
-  `   vec4 groundSnow=textureLod(heightmap,(p+vec2(.5,256.5))/vec2(1408.,512.),0.);`,
-)
-
 // Expand powderShelf & snowLayer & colonyLayer draw widths to cover x in [0..1408]
 // + skip redundant 2.88 MB snow texture uploads when powderShelf hasn't changed, halve strip mesh density,
 //   dithered 12-slab haboob raymarching, throttled static terrain shadowFbo, and pooled spark uniform buffers.
@@ -491,10 +352,6 @@ patch(
 patch(
   `   g.drawArraysInstanced(g.TRIANGLE_STRIP,0,1154,256)`,
   `   g.drawArraysInstanced(g.TRIANGLE_STRIP,0,706,128)`,
-)
-patch(
-  `   bind(q,'heightmap',4,v.powder?cover:matAtlas);bind(q,'hypha',5,matAtlas)`,
-  `   bind(q,'heightmap',4,v.powder?cover:matAtlas);bind(q,'hypha',5,matAtlas);bind(q,'elevMap',6,elevTex)`,
 )
 patch(
   `   g.drawArraysInstanced(g.TRIANGLE_STRIP,0,514,224)`,
@@ -1219,14 +1076,12 @@ const ASSETS_ROOT = '../../../../../../../assets'
 
 const moduleCode = `// Auto-generated by tools/ui/build_main_menu_scene.mjs from experiments/environment-03/review/r3/Faultline-Environment-03.html (03.3)
 // Dedicated Main Menu background scene pack: Environment-03.3 basalt peninsula + carved right-side
-// uphill Zerg ramp entrance, pulsing 3D Zerg Creep, 3D snow tracks, 5 live weather presets, and
+// uphill Zerg ramp entrance, PLACEHOLDER_SC2 Zerg creep, 3D snow tracks, 5 live weather presets, and
 // single-context Linear-HDR compositing bridge for formal Terran defenders vs endless Zerg waves.
 import landUrl from '${ASSETS_ROOT}/ui/main-menu/scene/land-source.webp'
 import apronUrl from '${ASSETS_ROOT}/environment/coastal/02/apron-source.jpg'
-import bioAtlasUrl from '${ASSETS_ROOT}/ui/main-menu/scene/bio-luma4.webp'
 
 let battle3 = null
-let bioField = null
 
 ${core}
 
@@ -1275,34 +1130,6 @@ function loadImage(src) {
   })
 }
 
-function unpackBioLuma4(img) {
-  const W = 1024, H = 896
-  const c = document.createElement('canvas')
-  c.width = W * 2
-  c.height = H * 2
-  const ctx = c.getContext('2d', {willReadFrequently: true})
-  ctx.drawImage(img, 0, 0)
-  const src = ctx.getImageData(0, 0, W * 2, H * 2).data
-  c.width = c.height = 1
-  const out = new Uint8Array(W * H * 4)
-  const stride = W * 2 * 4
-  for (let z = 0; z < H; z++) {
-    const r0 = z * stride
-    const r1 = (z + H) * stride
-    const dstRow = z * W * 4
-    for (let x = 0; x < W; x++) {
-      const x4 = x * 4
-      const xRight4 = (x + W) * 4
-      const d = dstRow + x4
-      out[d] = src[r0 + x4]
-      out[d + 1] = src[r0 + xRight4]
-      out[d + 2] = src[r1 + x4]
-      out[d + 3] = src[r1 + xRight4]
-    }
-  }
-  return out
-}
-
 export async function createMainMenuBattlefieldScene(glCanvas, fxCanvas, options = {}) {
   const gl = glCanvas.getContext('webgl2', {
     alpha: false, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: false,
@@ -1310,14 +1137,12 @@ export async function createMainMenuBattlefieldScene(glCanvas, fxCanvas, options
   const fx = fxCanvas.getContext('2d')
   if (!gl || !fx) throw new Error('WebGL 2 unavailable for main menu scene')
 
-  const [land, apron, bioAtlas] = await Promise.all([
+  const [land, apron, creepImages] = await Promise.all([
     loadImage(landUrl),
     loadImage(apronUrl),
-    loadImage(bioAtlasUrl),
+    options.loadCreepImages?.(),
   ])
-  bioField = unpackBioLuma4(bioAtlas)
-
-  const world = battle3.makeWorld(gl, land, apron)
+  const world = battle3.makeWorld(gl, land, apron, creepImages)
   let currentWeather = LOOKS[options.initialWeather] ? options.initialWeather : 'rain'
   battle3.configureWind({events: []})
   applyWeatherPreset(currentWeather)
@@ -1508,5 +1333,6 @@ export async function createMainMenuBattlefieldScene(glCanvas, fxCanvas, options
 export default {createMainMenuBattlefieldScene, createMenuBaseMeshes}
 `
 
-fs.writeFileSync(outPackFile, moduleCode)
-console.log('Generated', path.relative(worktreeRoot, outPackFile), Math.round(Buffer.byteLength(moduleCode) / 1024) + ' KB')
+const output = withMenuCreep(creepOnly ? fs.readFileSync(outPackFile, 'utf8') : moduleCode, elevHelperGLSL, snapshot)
+fs.writeFileSync(outPackFile, output)
+console.log('Generated', path.relative(worktreeRoot, outPackFile), Math.round(Buffer.byteLength(output) / 1024) + ' KB')

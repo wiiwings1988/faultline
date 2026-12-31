@@ -25,10 +25,10 @@ export class Weather {
   this.flight.seaLevel.value=seaLevel
   this.flight.coastalSurface.value=mask?1:0
  }
- setRelief(mask,seaLevel){
+ setRelief(mask,seaLevel,steppedPools=false){
   this.relief=mask
   this.setSurface(mask,seaLevel)
-  this.flight.coastalSurface.value=2
+  this.flight.coastalSurface.value=steppedPools?3:2
   this.flight.reliefSize.value.set(this.width,this.height)
   this.volume.mesh.scale.y=700/440
   this.volume.mesh.position.y=300

@@ -1,0 +1,164 @@
+{
+  "id": "scx_hero_ram",
+  "name": "德哈卡",
+  "runtime": {
+    "kind": "scx_hero_ram"
+  },
+  "voice": {
+    "kinds": [
+      "scx_hero_ram"
+    ],
+    "key": "scx_hero_ram",
+    "source": "PLACEHOLDER_SC2",
+    "locales": {
+      "zh": "zhTW",
+      "en": "enUS"
+    },
+    "events": {
+      "ready": 1,
+      "select": 4,
+      "move": 4,
+      "attack": 4,
+      "repeat": 4,
+      "hurt": 1,
+      "death": 2,
+      "harvest": {
+        "notApplicable": "英雄不采集。"
+      },
+      "build": {
+        "notApplicable": "英雄不接收工人施工命令。"
+      },
+      "enterBunker": {
+        "notApplicable": "没有地堡驻防语音轮换。"
+      },
+      "exitBunker": {
+        "notApplicable": "没有地堡驻防语音轮换。"
+      },
+      "skillExhausted": {
+        "notApplicable": "没有过热强制冷却阶段。"
+      },
+      "skillReady": {
+        "notApplicable": "普通冷却结束不触发自动播报。"
+      },
+      "skillCancel": {
+        "notApplicable": "技能取消不播报。"
+      },
+      "skillPeak": {
+        "notApplicable": "此角色不在技能完成后追加播报。"
+      },
+      "hold": {
+        "reuse": "select"
+      },
+      "stop": {
+        "reuse": "select"
+      },
+      "skillStart": {
+        "reuse": "attack"
+      },
+      "burnt": {
+        "fallback": "death"
+      },
+      "exploded": {
+        "fallback": "death"
+      }
+    }
+  },
+  "recordings": {
+    "zh": {
+      "ready": [
+        "campaigns/swarm.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_001.ogg"
+      ],
+      "select": [
+        "campaigns/swarm.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_016.ogg",
+        "campaigns/swarm.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_004.ogg",
+        "campaigns/swarm.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_005.ogg",
+        "campaigns/swarm.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_006.ogg"
+      ],
+      "move": [
+        "campaigns/swarm.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_031.ogg",
+        "campaigns/swarm.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_010.ogg",
+        "campaigns/swarm.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_017.ogg",
+        "campaigns/swarm.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_025.ogg"
+      ],
+      "attack": [
+        "campaigns/swarm.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_035.ogg",
+        "campaigns/swarm.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_007.ogg",
+        "campaigns/swarm.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_008.ogg",
+        "campaigns/swarm.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_014.ogg"
+      ],
+      "repeat": [
+        "campaigns/swarm.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_013.ogg",
+        "campaigns/swarm.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_026.ogg",
+        "campaigns/swarm.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_027.ogg",
+        "campaigns/swarm.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_012.ogg"
+      ],
+      "death": [
+        "campaigns/swarm.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_038.ogg",
+        "campaigns/swarm.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_002.ogg"
+      ],
+      "hurt": [
+        "campaigns/swarm.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_009.ogg"
+      ],
+      "stop": [
+        "campaigns/swarm.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_016.ogg",
+        "campaigns/swarm.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_004.ogg"
+      ],
+      "hold": [
+        "campaigns/swarm.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_016.ogg",
+        "campaigns/swarm.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_004.ogg"
+      ],
+      "skillStart": [
+        "campaigns/swarm.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_035.ogg",
+        "campaigns/swarm.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_007.ogg"
+      ]
+    },
+    "en": {
+      "ready": [
+        "campaigns/swarm.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_001.ogg"
+      ],
+      "select": [
+        "campaigns/swarm.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_016.ogg",
+        "campaigns/swarm.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_004.ogg",
+        "campaigns/swarm.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_005.ogg",
+        "campaigns/swarm.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_006.ogg"
+      ],
+      "move": [
+        "campaigns/swarm.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_031.ogg",
+        "campaigns/swarm.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_010.ogg",
+        "campaigns/swarm.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_017.ogg",
+        "campaigns/swarm.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_025.ogg"
+      ],
+      "attack": [
+        "campaigns/swarm.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_035.ogg",
+        "campaigns/swarm.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_007.ogg",
+        "campaigns/swarm.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_008.ogg",
+        "campaigns/swarm.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_014.ogg"
+      ],
+      "repeat": [
+        "campaigns/swarm.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_013.ogg",
+        "campaigns/swarm.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_026.ogg",
+        "campaigns/swarm.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_027.ogg",
+        "campaigns/swarm.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_012.ogg"
+      ],
+      "death": [
+        "campaigns/swarm.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_038.ogg",
+        "campaigns/swarm.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_002.ogg"
+      ],
+      "hurt": [
+        "campaigns/swarm.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_009.ogg"
+      ],
+      "stop": [
+        "campaigns/swarm.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_016.ogg",
+        "campaigns/swarm.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_004.ogg"
+      ],
+      "hold": [
+        "campaigns/swarm.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_016.ogg",
+        "campaigns/swarm.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_004.ogg"
+      ],
+      "skillStart": [
+        "campaigns/swarm.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_035.ogg",
+        "campaigns/swarm.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zunit_herodehaka_primalzergadvisor_007.ogg"
+      ]
+    }
+  }
+}

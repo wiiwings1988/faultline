@@ -1,7 +1,7 @@
 import {WC3_ABILITIES, WC3_UNIT_SPECS, isWc3Kind} from '../../units/wc3-catalog.ts'
 import {distance} from '../path.ts'
 import type {Actor} from '../actor.ts'
-import {D,matchesAbilityProfile,type Pos} from '../shared.ts'
+import {D,matchesAbilityProfile,wcWaveProfile,wcWaveHalfWidth,WC_WAVE_MIN_DISTANCE,type Pos} from '../shared.ts'
 import {isBiological,isPresent,type HeroHost} from './hero-state.ts'
 import type {Talent} from './abilities.ts'
 
@@ -12,14 +12,8 @@ type SpellWorld = Pick<HeroHost,'rules'|'isEnemy'|'isAlly'|'sees'|'canTarget'> &
 }
 const enemyUnit = new Set(['snipe','lock_on','anti_armor_missile','yamato_cannon','abduct','feedback'])
 const spellDamage = new Set(['psi_storm','feedback','abduct','fungal_growth','blinding_cloud'])
-const aimed = new Set([...enemyUnit,'transfusion','kd8_charge','emp_round','corrosive_bile',
-  'fungal_growth','blinding_cloud','psi_storm','purification_nova'])
 
-export function inAbilityReach(a:Actor,id:string,range:number|undefined,point?:Pos,unit?:Actor) {
-  if (!range || !aimed.has(id)) return true
-  const target = unit ?? point
-  return !!target && distance(a,target) <= range + D[a.kind].r + (unit ? D[unit.kind].r : 0)
-}
+export {sc2WithinCastRange as inAbilityReach} from '../sc2-targeting.ts'
 
 export function scSpellTarget(w:SpellWorld,caster:Actor,id:string,b:Actor|undefined):boolean {
   const team = caster.team
@@ -84,20 +78,27 @@ export function abilityValue(id:string, rank:number, field:string): number {
 
 /** Return targets in travel order. Blade width is in map units. A widening
  * wave uses the near and far width from the selected ability level. */
-export function waveTargets(caster:Actor, at:Pos, enemies:Actor[], t:Talent, id:string) {
+export function waveTargets(caster:Pos, at:Pos, enemies:Actor[], t:Talent, id:string,
+    from=0, to=Infinity) {
   const length = distance(caster,at)
-  if (!length || !t.record) return []
+  if (length<WC_WAVE_MIN_DISTANCE || !t.record) return []
   const dx = (at.x - caster.x) / length
   const dy = (at.y - caster.y) / length
-  const field = t.record.data
-  const reach = Number(id === 'AUim' ? field.A : field.C) * .375
-  const near = t.record.area * .375
-  const far = id === 'AUim' ? near : Number(field.D) * .375
+  const wave = wcWaveProfile(id,t.record)
   const along = (p:Pos) => (p.x-caster.x) * dx + (p.y-caster.y) * dy
   return enemies.filter(unit => {
     const d = along(unit)
-    if (d < 0 || d > reach + D[unit.kind].r) return false
-    const width = near + (far - near) * Math.min(1,d / reach)
-    return Math.abs((unit.x-caster.x)*dy - (unit.y-caster.y)*dx) <= width + D[unit.kind].r
+    const r=D[unit.kind].r
+    if (d < 0 || d > wave.reach+r) return false
+    // A widening front cannot use the final width of a point still ahead
+    // of this tick's travel. Forked Lightning has no moving front.
+    const width = wcWaveHalfWidth(wave,Math.max(from,Math.min(to,d)))
+    const lateral=Math.abs((unit.x-caster.x)*dy - (unit.y-caster.y)*dx)
+    // Moving waves supply the current swept interval. Instant forks use
+    // their full length. At the end cap a body gets its radius only once, even
+    // when both coordinates are beyond the same corner.
+    const past=Math.max(0,from-d,d-Math.min(to,wave.reach))
+    const side=Math.max(0,lateral-width)
+    return past*past+side*side<=r*r
   }).sort((a,b) => along(a) - along(b) || a.id - b.id)
 }

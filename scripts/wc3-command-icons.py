@@ -40,6 +40,16 @@ COMMANDS = {
     "return-cargo": "btnreturngoods",
     "unload": "btnunload",
     "pages": "btnspellbookbls",
+    "move": "btnmove",
+    "stop": "btnstop",
+    "hold": "btnholdposition",
+    "patrol": "btnpatrol",
+    "advance": "btnattack",
+    "cancel": "btncancel",
+    "rally-wc_human": "btnrallypoint",
+    "rally-wc_orc": "btnorcrallypoint",
+    "rally-wc_nightelf": "btnrallypointnightelf",
+    "rally-wc_undead": "btnrallypointundead",
 }
 
 

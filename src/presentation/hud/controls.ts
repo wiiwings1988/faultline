@@ -1,4 +1,5 @@
-import {D, trainingCost, trainingFood, type Entity, type Frame, type Kind, type Sc2Race, type SkinMode} from '../../domain/shared.ts'
+import {D, isFactionBase, trainingCost, trainingFood, trainingGas, type Entity, type Frame, type Kind, type Sc2Race, type SkinMode} from '../../domain/shared.ts'
+import {isWc3Kind, isWc3Race, WC3_UNIT_SPECS} from '../../units/wc3-catalog.ts'
 import {
   missingResearch, wcEvolutionCost, SC2_ABILITIES, SC2_TERRAN_STATS, SC2_UPGRADES, isSc2Kind, isSc2ProtossKind, isSc2ZergKind, sc2PrereqMet,
 } from '../../units/sc2-terran.ts'
@@ -7,6 +8,8 @@ import {icon} from './icons.ts'
 import {glyph} from './glyphs.ts'
 import {commandMark, commandPictureKey, itemSlot} from './wc-command-art.ts'
 import {secondsToFull} from '../firebat-heat.ts'
+import wcAutocast from '../../../assets/hud/autocast/wc3.webp'
+import scAutocast from '../../../assets/hud/autocast/sc2.webp'
 
 function escapeHtmlAttr(s: string): string {
   return s.replace(/[&<>"']/g, ch =>
@@ -20,7 +23,7 @@ export function key(id: string, name: string, tip: string, content: string, styl
 }
 
 type FrameControlIndex = {
-  owned: Set<Kind>
+  owned: Set<string>
   ups: Set<string>
   byId: Map<number, Entity>
 }
@@ -29,7 +32,8 @@ const frameControlCache = new WeakMap<Frame, FrameControlIndex>()
 function controlIndexFor(frame: Frame): FrameControlIndex {
   let cached = frameControlCache.get(frame)
   if (cached) return cached
-  const owned = new Set<Kind>()
+  const owned = new Set<string>()
+  if (frame.rules) owned.add('rule:' + frame.rules)
   const byId = new Map<number, Entity>()
   for (let i = 0; i < frame.entities.length; i++) {
     const e = frame.entities[i]
@@ -68,9 +72,7 @@ export function reason(a: Control, frame: Frame, selection: readonly Entity[] = 
     if (!price || !isSc2Kind(next)) return '无法升级'
     if (from.research || from.queue?.length || from.morphTarget) return '建筑正忙'
     const required = SC2_TERRAN_STATS[next].prereq ?? []
-    const have = new Set<string>(owned)
-    if (frame.rules) have.add('rule:' + frame.rules)
-    const missing = required.filter(k=>!sc2PrereqMet([k],have))
+    const missing = required.filter(k=>!sc2PrereqMet([k],owned))
     if (missing.length) return '需要' + missing.map(k=>D[k].name).join('、')
     if (price.cost > frame.money) return primary
     if (price.gas > (frame.gas ?? 0)) return secondary
@@ -111,13 +113,12 @@ export function reason(a: Control, frame: Frame, selection: readonly Entity[] = 
     if (!ignoreSupply && frame.pop + trainingFood(a.kind) > frame.cap && d.pop) return frame.rules === 'warcraft' ? '食物不足' : '补给不足'
     if (frame.rules === 'warcraft' && (a.id.startsWith('train:') || a.id.startsWith('production:train:')) && selection[0]?.firstHeroFree) return ''
     if (trainingCost(a.kind,frame.rules) > frame.money) return primary
-    if (spec.gas > (frame.gas ?? 0)) return secondary
+    if (trainingGas(a.kind,frame.rules) > (frame.gas ?? 0)) return secondary
     return ''
   }
-  if (a.kind === 'firebat' && frame.gas !== undefined && 25 > frame.gas) return secondary
-  if ((d.gas ?? 0) > (frame.gas ?? 0)) return secondary
-  if (!ignoreSupply && frame.pop + d.pop > frame.cap && d.pop) return '人口不足'
-  return d.cost > frame.money ? (frame.gas !== undefined ? primary : '辉晶不足') : ''
+  if (frame.gas !== undefined && trainingGas(a.kind,frame.rules) > frame.gas) return secondary
+  if (!ignoreSupply && frame.pop + d.pop > frame.cap && d.pop) return frame.rules === 'warcraft' ? '食物不足' : '人口不足'
+  return trainingCost(a.kind,frame.rules) > frame.money ? (frame.gas !== undefined ? primary : '辉晶不足') : ''
 }
 
 const heroLabels: Record<string,string> = {
@@ -125,7 +126,7 @@ const heroLabels: Record<string,string> = {
   revive:'复活', awaken:'酒馆复活', auto:'自动',
 }
 
-function priceLabel(a: Control, frame: Frame): string {
+function priceLabel(a: Control, frame: Frame, selection: readonly Entity[] = []): string {
   const isSc2 = frame.gas !== undefined
   if (a.id.startsWith('ability:hero:')) {
     const operation = a.id.split(':')[2]
@@ -136,17 +137,25 @@ function priceLabel(a: Control, frame: Frame): string {
   if (a.badge !== undefined) {
     return `<small class="count-tag">${a.badge}</small>`
   }
+  if (a.id.startsWith('ability:evolve:') && selection.length) {
+    const next = a.id.slice('ability:evolve:'.length)
+    const price = wcEvolutionCost(selection[0].kind, next, frame.rules)
+    if (price) return price.gas > 0 ? `<small>${price.cost}/${price.gas}</small>` : `<small>${price.cost}</small>`
+  }
   if (a.kind) {
     const m = trainingCost(a.kind,frame.rules)
-    const g = isSc2Kind(a.kind) ? SC2_TERRAN_STATS[a.kind].gas : (isSc2 && a.kind === 'firebat' ? 25 : D[a.kind].gas ?? 0)
+    const g = isSc2 ? trainingGas(a.kind,frame.rules) : D[a.kind].gas ?? 0
     return g > 0 ? `<small>${m}/${g}</small>` : `<small>${m}</small>`
   }
   if (a.id.startsWith('research:')) {
     const up = SC2_UPGRADES[a.id.slice(9)]
-    if (up) return `<small>${up.cost}/${up.gas}</small>`
+    if (up) return up.gas > 0 ? `<small>${up.cost}/${up.gas}</small>` : `<small>${up.cost}</small>`
   }
   if (a.id === 'ability:morph_orbital') return '<small>150</small>'
   if (a.id === 'ability:morph_planetary') return '<small>150/150</small>'
+  if (a.id === 'ability:morph_lair') return '<small>150/100</small>'
+  if (a.id === 'ability:morph_hive') return '<small>200/150</small>'
+  if (a.id === 'ability:morph_greater_spire') return '<small>100/150</small>'
   if (a.id === 'ability:build_tech_lab') return '<small>50/25</small>'
   if (a.id === 'ability:build_reactor') return '<small>50/50</small>'
   return ''
@@ -165,15 +174,21 @@ export function tile(
   const title = a.key + '　' + a.label + (slot ? '（背包 ' + slot + '）' : '') + '　' + a.tip + (lock ? '　[' + lock + ']' : '')
   const cdSec = a.cooldownSeconds
   const cdBadge = cdSec ? `<em class="cd-tag">${cdSec}s</em>` : extraBadge
-  const price = priceLabel(a, frame)
+  const price = priceLabel(a, frame, selection)
   const picKey = commandPictureKey(a,frame)
   const fallback = a.id.startsWith('ability:hero:loot:') ? 'satchel' : a.kind ?? a.id
-  const picture = a.id === 'heal' ? glyph('heal') : icon(picKey, skinMode, frame.rosterMode) || glyph(fallback)
+  const picture = a.id === 'heal'
+    ? (a.autocastFamily === 'starcraft' ? icon('medivac_heal',skinMode,frame.rosterMode) : glyph('heal'))
+    : icon(picKey, skinMode, frame.rosterMode) || glyph(fallback)
+  const status = a.autocast === undefined ? '' : a.autocast ? '，自动施法已开启' : '，自动施法已关闭'
+  const autoArt = a.autocast && a.autocastFamily
+    ? '<img class="autocast-art ' + a.autocastFamily + '" alt="" aria-hidden="true" src="' +
+      (a.autocastFamily === 'warcraft' ? wcAutocast : scAutocast) + '">' : ''
   return key(
     a.id,
-    a.label,
+    a.label + status,
     title,
-    '<i>' + picture + '<kbd>' + a.key.replace('Shift+', '⇧') + '</kbd>' + price + cdBadge + commandMark(a) + '</i><span>' + escapeHtmlAttr(a.label) + '</span>',
+    '<i>' + picture + autoArt + '<kbd>' + a.key.replace('Shift+', '⇧') + '</kbd>' + price + cdBadge + commandMark(a) + '</i><span>' + escapeHtmlAttr(a.label) + '</span>',
     'tile' + (lock ? ' locked' : '') + (active ? ' active' : ''),
   )
 }
@@ -185,6 +200,24 @@ const legacyOrders = [
 ] as const
 
 const SC2_TACTICAL_ORDER_IDS = new Set(['move', 'stop', 'hold', 'patrol', 'advance', 'rally', 'cancel', 'clear'])
+
+// Session publishes the controls for exactly one page, already projected to
+// this match's grid. The legacy unpositioned cards can fill vacant cells.
+function cardGrid(actions: readonly Control[], cols: 4 | 5) {
+  const cells = new Array<Control | undefined>(cols * 3).fill(undefined)
+  const unplaced: Control[] = []
+  for (const action of actions) {
+    const slot = action.slot ?? ((action.id === 'clear' || action.id === 'cancel') ? cells.length - 1 : -1)
+    if (slot >= 0 && slot < cells.length && !cells[slot]) cells[slot] = action
+    else unplaced.push(action)
+  }
+  for (const action of unplaced) {
+    const slot = cells.indexOf(undefined)
+    if (slot < 0) throw Error('Unpaged command card')
+    cells[slot] = action
+  }
+  return cells
+}
 
 export class CommandDeck {
   private signature = ''
@@ -207,100 +240,89 @@ export class CommandDeck {
   }
 
   render({
-    actions, mode, frame, selection, skinMode, scenario, playerRace, hotkeyPreset, activeSubgroup, subgroupCount,
+    actions, mode, frame, selection, skinMode, scenario, playerRace, hotkeyPreset, activeSubgroup, subgroupCount, commandCard,
   }: HudView, status: string): void {
     const isSc2 = scenario === 'sc2'
     const preset = hotkeyPreset ?? 'grid'
     const selfTeam = frame.viewerTeam ?? 0
+    const allies = isSc2 ? frame.entities.filter(e => e.team === selfTeam) : []
+    const baseHall = allies.find(e => isFactionBase(e.kind))
+    const hallWcRace = baseHall && isWc3Kind(baseHall.kind) ? WC3_UNIT_SPECS[baseHall.kind].race : undefined
     const race: Sc2Race = isSc2
-      ? (frame.playerRace ?? playerRace ?? (frame.entities.some(e => e.team === selfTeam && isSc2ZergKind(e.kind)) ? 'zerg' : frame.entities.some(e => e.team === selfTeam && isSc2ProtossKind(e.kind)) ? 'protoss' : 'terran'))
+      ? (frame.playerRace ?? playerRace ?? hallWcRace ?? (allies.some(e => isSc2ZergKind(e.kind)) ? 'zerg' : allies.some(e => isSc2ProtossKind(e.kind)) ? 'protoss' : 'terran'))
       : 'terran'
+    const wcRace = isWc3Race(race) ? race : undefined
     const bats = selection.filter(e => e.firebat)
     const vent = !!bats.length && bats.every(e => e.firebat?.mode === 'vent')
+    const lead = selection.find(e => e.kind === activeSubgroup) ?? selection[0]
+    const leadPassives = lead?.heroView?.passives
     const next = [
       race, frame.rules, isSc2, preset, activeSubgroup, subgroupCount, mode, vent, status, skinMode, frame.rosterMode,
-      ...actions.map(a => [a.id, a.key, a.label, a.slot, a.badge, commandPictureKey(a,frame), a.cooldownSeconds, reason(a, frame, selection)]),
+      lead?.kind, lead?.team, lead?.ugcRawcode,
+      ...(leadPassives?.map(p => `${p.id}:${p.level}`) ?? []),
+      ...actions.map(a => [a.id, a.key, a.label, a.slot, a.badge, commandPictureKey(a,frame), a.cooldownSeconds, a.autocast, reason(a, frame, selection)]),
     ].join()
     if (next === this.signature) return this.showTime(bats)
     this.signature = next
 
-    // Pure StarCraft II 5x3 Command Matrix + Clean 3x3 Tactical Orders (no bottom macro/readout clutter!)
+    // Unified single Command Card at the bottom-right corner (4x3=12 for Warcraft, 5x3=15 for StarCraft)
     if (isSc2) {
-      const cardChoices = actions.filter(a => !SC2_TACTICAL_ORDER_IDS.has(a.id))
-      const grid: Array<Control | undefined> = new Array(15).fill(undefined)
-      const unplaced: Control[] = []
-      for (const item of cardChoices) {
-        if (item.slot !== undefined && item.slot >= 0 && item.slot < 15 && !grid[item.slot]) {
-          grid[item.slot] = item
-        } else {
-          unplaced.push(item)
+      const cols = commandCard?.columns ?? (frame.rules === 'warcraft' ? 4 : 5)
+      const grid = cardGrid(actions, cols)
+      const passiveBySlot = new Map<number, NonNullable<typeof leadPassives>[number]>()
+      if (!mode && leadPassives?.length && lead?.team===selfTeam && !lead.ugcRawcode) {
+        // Respect the fixed command slots first. Learned passives with no
+        // native Buttonpos can use remaining cells, never active orders.
+        const spare:NonNullable<typeof leadPassives>=[]
+        for (const [i,p] of leadPassives.entries()) {
+          const slot=commandCard?.passiveSlots?.[i] ?? -1
+          if (slot>=0 && slot<grid.length && !grid[slot] && !passiveBySlot.has(slot))
+            passiveBySlot.set(slot,p)
+          else spare.push(p)
         }
-      }
-      for (const item of unplaced) {
-        const freeIdx = grid.findIndex(cell => cell === undefined)
-        if (freeIdx >= 0) grid[freeIdx] = item
+        for(let i=0;i<grid.length && spare.length;i++)
+          if(!grid[i] && !passiveBySlot.has(i))passiveBySlot.set(i,spare.shift()!)
       }
       const pushingFirebat = bats.some(e => e.firebat?.mode === 'push')
-      const gridHtml = grid.map(cell => {
-        if (!cell) return '<span class="card-slot-empty" aria-hidden="true"></span>'
+      const gridHtml = grid.map((cell, slotIdx) => {
+        if (!cell) {
+          const pas = passiveBySlot.get(slotIdx)
+          if (pas) {
+            const pPic = icon(pas.icon ?? pas.id, skinMode, frame.rosterMode) || glyph('champion')
+            const pTip = pas.level>0 ? `${pas.name}（等级 ${pas.level} · 被动）　${pas.description}` :
+              `${pas.name}（被动）　${pas.description}`
+            return '<span class="tile passive-tile" data-passive="' + escapeHtmlAttr(pas.id) + '" data-tip="' + escapeHtmlAttr(pTip) +
+              '" aria-label="' + escapeHtmlAttr(pas.name) + '"><i>' + pPic +
+              '<small class="count-tag">被动</small></i><span>' + escapeHtmlAttr(pas.name) + '</span></span>'
+          }
+          return '<span class="card-slot-empty" aria-hidden="true"></span>'
+        }
+        if (SC2_TACTICAL_ORDER_IDS.has(cell.id)) {
+          const baseAction = cell.id === 'clear' ? 'cancel' : cell.id
+          const wcIconId = wcRace
+            ? (baseAction === 'rally' ? `wc_action:rally-${wcRace}` : `wc_action:${baseAction}`)
+            : undefined
+          const fallbackIconId = cell.iconKey ?? baseAction
+          const picture = (wcIconId && icon(wcIconId, skinMode, frame.rosterMode)) ||
+            icon(fallbackIconId, skinMode, frame.rosterMode) ||
+            glyph(baseAction)
+          const tip = cell.key + '　' + cell.label + (cell.tip ? '　' + cell.tip : '')
+          return key(
+            cell.id,
+            cell.label,
+            tip,
+            '<i>' + picture + '<kbd>' + cell.key.replace('Shift+', '⇧') + '</kbd></i><span>' + escapeHtmlAttr(cell.label) + '</span>',
+            'tile' + (cell.id === mode ? ' active' : ''),
+          )
+        }
         const heatBadge = cell.id === 'push' && pushingFirebat ? '<em class="cd-tag" data-heat-clock></em>' : ''
         return tile(cell, frame, mode === cell.id, skinMode, selection, heatBadge)
       }).join('')
 
-      // Right 3x3 Tactical Card: ONLY renders capabilities belonging to the active selection (unused slots are clean empty sockets)
-      const tacticalIds: ReadonlyArray<string | null> = preset === 'standard'
-        ? ['move', 'stop', 'hold', 'patrol', 'advance', 'rally', null, null, 'cancel_or_clear']
-        : ['advance', 'stop', 'hold', 'patrol', 'move', 'rally', null, null, 'cancel_or_clear']
-
-      const ordersHtml = tacticalIds.map(slotId => {
-        if (!slotId) return '<span class="order-slot-empty" aria-hidden="true"></span>'
-        if (slotId === 'cancel_or_clear') {
-          const explicitClear = actions.find(item => item.id === 'clear')
-          if (explicitClear) {
-            return key(
-              explicitClear.id,
-              explicitClear.label,
-              explicitClear.key + '　' + explicitClear.label + '　' + explicitClear.tip,
-              '<i>' + (icon(explicitClear.iconKey ?? 'cancel', skinMode) || glyph('cancel')) + '</i><kbd>' + explicitClear.key + '</kbd>',
-              'order',
-            )
-          }
-          if (mode) {
-            const cancelKey = preset === 'standard' ? 'Esc' : 'X'
-            return key(
-              'clear',
-              '取消指令',
-              cancelKey + '　取消当前瞄准或放置（亦可右键取消）',
-              '<i>' + (icon('cancel', skinMode) || glyph('cancel')) + '</i><kbd>' + cancelKey + '</kbd>',
-              'order',
-            )
-          }
-          const cancelAct = actions.find(item => item.id === 'cancel')
-          if (cancelAct) {
-            return key(
-              cancelAct.id,
-              cancelAct.label,
-              cancelAct.key + '　' + cancelAct.label + '　' + cancelAct.tip,
-              '<i>' + (icon(cancelAct.iconKey ?? 'cancel', skinMode) || glyph('cancel')) + '</i><kbd>' + cancelAct.key + '</kbd>',
-              'order',
-            )
-          }
-          return '<span class="order-slot-empty" aria-hidden="true"></span>'
-        }
-        const a = actions.find(item => item.id === slotId)
-        if (!a) return '<span class="order-slot-empty" aria-hidden="true"></span>'
-        const iconId = a.iconKey ?? a.id
-        return key(
-          a.id,
-          a.label,
-          a.key + '　' + a.label + '　' + a.tip,
-          '<i>' + (icon(iconId, skinMode) || glyph(a.id)) + '</i><kbd>' + a.key.replace('Shift+', '⇧') + '</kbd>',
-          'order' + (a.id === mode ? ' active' : ''),
-        )
-      }).join('')
-
-      this.root.innerHTML = '<div class="functions sc2-functions"><div class="sc2-card-grid">' +
-        gridHtml + '</div></div><div class="orders sc2-orders">' + ordersHtml + '</div>'
+      const fnCls = cols === 4 ? 'functions sc2-functions wc3-functions' : 'functions sc2-functions'
+      const gridCls = cols === 4 ? 'sc2-card-grid wc3-card-grid' : 'sc2-card-grid'
+      this.root.innerHTML = '<div class="' + fnCls + '"><div class="' + gridCls + '">' +
+        gridHtml + '</div></div>'
       this.heatClock = this.root.querySelector<HTMLElement>('[data-heat-clock]')
       this.showTime(bats)
       return

@@ -21,7 +21,8 @@ export class HangarView {
   private loadTimer = 0
   private room = {x:0,y:0,width:.42,height:1}
 
-  constructor(private readonly root:HTMLElement, private readonly signal:AbortSignal) {
+  constructor(private readonly root:HTMLElement, private readonly signal:AbortSignal,
+              private readonly playSound: UIPageContext['services']['playSound']) {
     this.viewport=root.querySelector<HTMLElement>('.versus-hero-viewport')!
     this.tip=root.querySelector<HTMLElement>('.vs-photo-tip')!
     this.loading=root.querySelector<HTMLElement>('.vs-stage-note')!
@@ -77,6 +78,7 @@ export class HangarView {
   }
   get expanded(){return this.kind!=='normal'}
   setView(kind:'normal'|'cinema'|'classic'){
+    if (this.kind !== kind) this.playSound(kind === 'normal' ? 'close' : 'popup')
     this.kind=kind
     this.turn=this.yaw=0
     this.root.classList.toggle('vs-fullview',this.expanded)

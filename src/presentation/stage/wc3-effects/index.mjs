@@ -1,5 +1,9 @@
 import {drawAuras,drawProc,procStyle} from './auras.mjs'
-import {HZ} from '../../../domain/shared.ts'
+import {HZ,impaleTravelTicks,wcWaveProfile,wcWaveTicks,WC_POINT_WAVES} from '../../../domain/shared.ts'
+import {searingAfterglow} from './searing-arrow.mjs'
+import {wc3ProjectileArt} from '../../models/wc3/assets.ts'
+import {ImpaleArt} from './impale-art.mjs'
+import {HeroRelease,heroLife} from './hero-release.mjs'
 import {WC3_UNIT_SPECS,WC3_ABILITIES} from '../../../units/wc3-catalog.ts'
 import {attackWeapon} from '../../models/wc3/animation.mjs'
 import {wcDeathMaterial} from '../../models/wc3/death-art.mjs'
@@ -11,6 +15,8 @@ import {field} from './fields.mjs'
 import {contact,projectile,spark} from './flight.mjs'
 import {nativeAccents,groundResidue} from './emitters.mjs'
 import {drawBladeTrack} from './weapon-art.mjs'
+import {queueCampaignSpell,drawCampaignSpell} from './sc-spells.mjs'
+export {hasCampaignStatus} from './sc-spells.mjs'
 
 const meleeShapes=new Set(['slash','cleave','claw','twin'])
 const instantShapes=new Set([...meleeShapes,'pierce','cannon','bullet','orb_ray'])
@@ -41,6 +47,7 @@ function shotModelKey(f,plan){
 function priority(s,time){
   const age=time-s.born
   if(age>=s.life)return -1
+  if(s.plan.warning && s.phase!=='hit')return 4
   if(s.plan.mode==='residue')return 0
   if(s.flight)return age<=s.travel+.085 ? 4 : 1
   if(s.plan.mode==='contact'||s.plan.mode==='proc')return age<.10?3:1
@@ -49,6 +56,12 @@ function priority(s,time){
 }
 
 const moving=new Set(['hammer','coil','bolt'])
+// Attack replacements keep the same socket, geometry and hit clock
+// regardless of manual orders or autocast. Never infer one from item orbs.
+const replacements=new Set(['AHfa','ANba','ANfa','ANia','Afak'])
+const tails={AHfa:searingAfterglow,ANba:.70,ANfa:.67,ANia:.50,Afak:.90,
+  ANab:1.5,AHtb:.65,ACtb:.65,AUdc:.67,Acor:.84,Aroc:.95,Abof:1.37,
+  Afra:.90,Afr2:.90,Afrz:.55,Alit:.65}
 const snares=new Set(['Aens','Aweb','ACen'])
 const elementTones={death:'plague',holy:'sun',poison:'grove',frost:'ice'}
 const fatalTones={squish:'earth',silentkill:'iron'}
@@ -61,6 +74,7 @@ function fatalTone(f){
 }
 const effectiveRadius=(n,mode)=>n>0?Math.min(mode==='field'||mode==='aura'?1024:360,n):mode==='field'||mode==='aura'?75:32
 const followMarks={
+  scx_bastion_w:'haste',
   Afrz:'stun',
   AUsl:'sleep',Aivs:'conceal',AOwk:'conceal',ANwk:'conceal',Ashm:'conceal',
   Aply:'polymorph',AOhx:'polymorph',AEer:'stun',Acyc:'cyclone',ACcy:'cyclone',
@@ -79,17 +93,16 @@ function lostVisibleMark(s,actor){
 
 // Same rank-invariant horizontal extent as waveTargets. A close click
 // selects an azimuth, not a shorter wave. Never steer it from a moving hand.
-const waves=new Set(['AUim','AOsh','AUcs','ANbf'])
-function alignWave(id,start,p,b){
-  const row=WC3_ABILITIES[id]?.levelStats[0]
+function alignWave(id,start,p,b,level=1){
+  const row=WC3_ABILITIES[id]?.levelStats[level-1] ?? WC3_ABILITIES[id]?.levelStats[0]
   const dx=p.x-start.x,dz=p.z-start.z,d=Math.hypot(dx,dz)
   if(!row || !d)return
-  const reach=Number(id==='AUim'?row.data.A:row.data.C)*.375
-  const near=row.area*.375,far=id==='AUim'?near:Number(row.data.D)*.375
+  const wave=wcWaveProfile(id,row)
+  const {reach}=wave
   p.x=start.x+reach*dx/d
   p.z=start.z+reach*dz/d
   b.floor(p,1)
-  return {reach,near,far}
+  return wave
 }
 function follows(plan,f){
   if(plan.mode==='aura')return f.shooterId
@@ -105,6 +118,12 @@ export class WarcraftEffects {
   fatals=new Map()
   confirmed=new Set()
   renderedHits=new Set()
+  spellContacts=new Set()
+  hasContact(f){
+    const ref=f.wcContact
+    return this.renderedHits.has(ref?.shot) || !!(ref?.spell && f.subject &&
+      this.spellContacts.has(ref.spell+':'+f.subject.id+':'+f.tick))
+  }
   visible=[]
   contacts=new Map()
   // respond() precedes shot() for the same frame. Match both an existing
@@ -112,7 +131,12 @@ export class WarcraftEffects {
   receiveHits(events){
     this.confirmed.clear()
     this.renderedHits.clear()
+    this.spellContacts.clear()
     for(const f of events){
+      if(f.type==='spell' && f.targetId!=null && f.spellId &&
+          (f.phase==='land'||f.spellArt==='recipient'||f.spellArt==='pulse'||
+          f.spellId.startsWith('scx_') && f.phase!=='end'))
+        this.spellContacts.add(f.spellId+':'+f.targetId+':'+f.tick)
       if(f.type==='hit' && f.hitDamage>0 && f.wcContact?.shot!=null)this.confirmed.add(f.wcContact.shot)
     }
     if(!this.confirmed.size)return
@@ -129,7 +153,17 @@ export class WarcraftEffects {
   bladeTracks=new Map()
   constructor(scene,height,light,loader,actors){
     this.b=new Brush(scene,height,light)
+    this.impale=new ImpaleArt(scene,loader)
     this.models=new CombatModels(scene,loader)
+    this.heroArt=new HeroRelease(scene,loader,actors,this.b,this.models)
+    this.models.heroParticles=this.heroArt.particles
+    // The same offscreen curtain waits on pending before initialising the
+    // atlas texture. Include its image decode, even for procedural spells.
+    if (this.b.loading) {
+      const loading=this.b.loading
+      this.models.pending.add(loading)
+      loading.finally(()=>this.models.pending.delete(loading))
+    }
     this.actors=actors
     this.frameCache=new FrameEffectsCache()
   }
@@ -155,8 +189,42 @@ export class WarcraftEffects {
     const hit=this.fatals.get(id)
     if(hit && (tick==null || hit.tick===tick))return hit.point
   }
-  prepare(entities){
+  prepare(entities,frame){
+    this.map=frame?.map
+    this.heroArt?.observe(frame)
     ;(this.frameCache ??= new FrameEffectsCache()).prepareEntities(this.models,entities)
+    if (!this.impaleRequested && frame?.rules!=='starcraft' && (
+      frame?.playerRace==='wc_undead' || frame?.aiRace==='wc_undead' ||
+      frame?.players?.some(p=>p.race==='wc_undead') ||
+      entities?.some(e=>e.heroView?.actions?.some(a=>a.indicatorId==='AUim' || a.id==='hero:cast:AUim')))) {
+      this.impaleRequested=true
+      this.impale?.prepare()
+    }
+  }
+  impaleWave(start,end,wave,born) {
+    // One MissTarget already contains five individually animated spines.
+    // Centre each cluster on its piece of the cast, independent of cursor distance.
+    const ticks=impaleTravelTicks(WC3_ABILITIES.AUim.levelStats[0])
+    const angle=Math.atan2(end.z-start.z,end.x-start.x)
+    const groups=Math.max(1,Math.round(wave.reach/45))
+    for (let i=0;i<groups;i++){
+      const u=(i+.5)/groups
+      this.impale.miss(start.x+(end.x-start.x)*u,start.z+(end.z-start.z)*u,angle,born+u*ticks/HZ,this.b.height)
+    }
+  }
+  impaleHeight(actor,time) {
+    const lift=actor.impaleLift
+    if (!lift)return 0
+    const age=time-lift.born
+    if (age<0)return 0
+    if (age>=lift.duration || actor.e.flying || actor.e.hp<=0 ||
+        (actor.e.heroView && !actor.e.heroView.effectMarks?.includes('stun'))) {
+      actor.impaleLift=undefined
+      return 0
+    }
+    // Sprite First returns to the ground at 1067 ms. Time-fit this track
+    // to the successful control interval, independent of locomotion.
+    return this.impale.ready ? this.impale.lift(1.067*age/lift.duration) : 0
   }
   seen(f,time){
     if(f.id==null)return false
@@ -200,11 +268,13 @@ export class WarcraftEffects {
     if(s.hand && caster?.base) {
       const {x,z}=caster.base.position
       if(Math.hypot(x-s.start.x,z-s.start.z)<30) {
-        const hand=cache?.inDraw ? cache.castPoint(s.source,this.actors) : caster.body?.castWorld?.()
+        const hand=replacements.has(s.id)
+          ? (cache?.inDraw ? cache.muzzlePoint(s.source,this.actors) : caster.body?.muzzleWorld?.())
+          : (cache?.inDraw ? cache.castPoint(s.source,this.actors) : caster.body?.castWorld?.())
         if(hand)s.start.copy(hand)
       }
     }
-    if(time-s.born<.24)this.b.pool?.emitMuzzleFlashLight(s.start.x,s.start.y,s.start.z,s.pal[0],5,94,s.born,.24)
+    if(!replacements.has(s.id) && time-s.born<.24)this.b.pool?.emitMuzzleFlashLight(s.start.x,s.start.y,s.start.z,s.pal[0],5,94,s.born,.24)
     s.launch=false
   }
   // respond() runs before ActorLayer transfers the dying pose. Save the
@@ -253,6 +323,19 @@ export class WarcraftEffects {
   spell(f,time){
     if(this.seen(f,time))return
     const id=f.spellId
+    if (f.spellArt && !id?.startsWith('scx_')) {this.heroArt?.cue(f,time);return}
+    this.heroArt?.request(id)
+    if (f.phase==='hit' && f.seconds>0 && (id==='AHbh'||id==='ANbh'||id==='ACbh'||id==='AUim')) {
+      this.heroArt?.cue({...f,spellArt:'recipient',seconds:id==='AUim'?4:f.seconds},time)
+    }
+    if (id==='AUim' && f.phase==='hit') {
+      const born=f.tick==null?time:f.tick/HZ
+      const x=f.tx??f.x,z=f.ty??f.y
+      this.impale.hit(x,z,f.impaleYaw ?? Math.atan2(z-f.y,x-f.x),born,this.b.height)
+      const actor=this.actors.get(f.targetId)
+      if (actor && f.seconds>0) actor.impaleLift={born,duration:f.seconds}
+      return
+    }
     if(f.phase==='land'){
       if(f.targetId==null)return
       for(const s of this.active){
@@ -269,6 +352,10 @@ export class WarcraftEffects {
     }
     const end=f.phase==='end'
     let plan=spellStyle(id)??{shape:'burst',tone:'sky',mode:'flash'}
+    if(plan.sc){
+      queueCampaignSpell(this,f,time,plan,palette[plan.tone])
+      return
+    }
     // ANto summons a mobile, controllable actor with its own wind column.
     // Only leave the short arrival flash at the original cast point.
     if (id==='ANto') plan={shape:'summon',tone:'storm',mode:'flash'}
@@ -278,6 +365,8 @@ export class WarcraftEffects {
         const s=this.active[i]
         let keep=true
         if(s.id===id && !s.flight && s.plan.mode!=='residue'){
+          if (end && id==='ANvc' && f.shooterId!=null && s.source===f.shooterId)
+            this.heroArt?.cue({...f,spellArt:'expire',tx:s.p.x,ty:s.p.z,seconds:1.2},time)
           // Two anonymous casts need not have the same caster. Do not clear
           // unrelated fields when projection strips the source.
           if(f.shooterId==null)keep=f.targetId==null || s.target!==f.targetId
@@ -325,7 +414,8 @@ export class WarcraftEffects {
     const {shape,mode,tone}=plan
     const shooter=this.actors.get(f.shooterId)
     const p=this.b.floor(point(f.tx??f.x,0,f.ty??f.y),f.targetAir?62:1)
-    const start=this.b.floor(point(f.x,0,f.y),21+(shooter?.flyLift??0))
+    const prior=f.fromId==null?undefined:this.fatalAt(f.fromId,f.tick)??this.impactPoint(f.fromId)
+    const start=prior?.clone()??this.b.floor(point(f.x,0,f.y),21+(f.fromId==null?shooter?.flyLift??0:0))
     if (shape==='rail') {
       // A finisher replaces the previous instant tracer. Do not leave
       // the preceding red beam hanging at the rifle's old idle position.
@@ -338,32 +428,43 @@ export class WarcraftEffects {
       const socket=shooter?.body?.muzzleWorld?.()
       if (socket) start.copy(socket)
     }
-    const wave=waves.has(id) && f.phase!=='hit' ? alignWave(id,start,p,this.b) : undefined
+    const wave=WC_POINT_WAVES.includes(id) && f.phase!=='hit' ? alignWave(id,start,p,this.b,f.spellLevel) : undefined
     const pal=palette[tone], d=start.distanceTo(p)
     const launch=f.phase!=='hit'
     const legacy=moving.has(shape) && !f.sourceKind?.startsWith('wc3_')
     const travel=launch ? f.travelSeconds ?? (legacy?Math.max(.12,Math.min(.47,d/620)):0) : 0
-    const flight=travel>0 || moving.has(shape)
+    const flight=launch && (travel>0 || replacements.has(id) || moving.has(shape) && id!=='ANso' && id!=='ANdo')
     const seconds=f.seconds??0
-    const life=proc ? (['AOre','AIrc','Afrz'].includes(id) && seconds>0?seconds:.46) : flight ? travel+.35 :mode==='flash'||!seconds?
+    const baseLife=id==='AUim' ? 1.4+impaleTravelTicks(WC3_ABILITIES.AUim.levelStats[0])/HZ :
+      id==='Ambt' ? 1.833 : proc ? (['AOre','AIrc','Afrz'].includes(id) && seconds>0?seconds:.46) : flight ? travel+.35 :mode==='flash'||!seconds?
       (shape==='arc'||shape==='rail'?.32:shape==='burst'?.52:1.02):Math.min(120,Math.max(.25,seconds))
+    const life=flight ? travel+(tails[id]??.35) : heroLife(id,f,baseLife)
+    const projectileKey=flight ? wc3ProjectileArt[id] : undefined
     const born=f.tick==null?time:f.tick/HZ
+    if (id==='AUim' && wave) this.impaleWave(start,p,wave,born)
+    if(launch && id==='Ambt')shooter?.body?.moonWell?.replenish(born,f.replenishLife,f.replenishMana)
     if(launch)shooter?.body?.spellRelease?.(id,born,travel>0)
     const radius=effectiveRadius(f.radius,mode)
     const cache=(this.frameCache ??= new FrameEffectsCache())
-    const key=cache.spellKey(id)
-    cache.loadModel(this.models,key)
-    this.push({id,phase:f.phase,start,p,plan,pal,radius,life,travel,key,born,flight,launch,
+    const key=id==='AUim'||id==='AEsh'||replacements.has(id)?undefined:cache.spellKey(id)
+    if (key) cache.loadModel(this.models,key)
+    this.push({id,level:f.spellLevel,phase:f.phase,start,p,plan,pal,radius,life,travel,key,projectileKey,born,flight,launch:launch && id!=='Ambt' && id!=='AUim',
+      replenishLife:f.replenishLife,replenishMana:f.replenishMana,
       needsHit:f.trackedMissile===true,
-      wave,hand:launch && !wave && shape!=='gate' && shape!=='rail',seed:f.id??f.shooterId??1,
-      target:f.targetId,source:f.shooterId,track:id==='Afrz'?f.targetId:follows(plan,f),arch:Math.min(34,d*.16)})
+      wave,waveSeconds:wave ? wcWaveTicks(id,WC3_ABILITIES[id].levelStats[0])/HZ : undefined,
+      hand:launch && id!=='Ambt' && !wave && shape!=='gate' && shape!=='rail',seed:f.id??f.shooterId??1,
+      target:f.targetId,source:f.shooterId,track:id==='Ambt'||id==='Afrz'||id==='AHhb'||id==='ANch'?f.targetId:follows(plan,f),arch:replacements.has(id)?0:Math.min(34,d*.16)})
   }
   shot(f,start,end,time){
+    if(f.scAbility)return false
     const shooter=f.shooterId!=null ? this.actors.get(f.shooterId) : undefined
     if (f.type==='shot' && f.style==='snipe' && shooter?.e?.kind==='scx_hero_shade') {
-      const p=this.b.floor(end.clone(),f.targetAir?62:0)
+      const born=f.tick==null?time:f.tick/HZ
+      const active=this.scxSnipes?.get(f.shooterId)
+      if(active && active.target===f.targetId && Math.abs(active.born-born)<1e-6)return true
+      const p=this.impactPoint(f.targetId)?.clone()??this.b.floor(end.clone(),f.targetAir?62:16)
       this.push({id:'shade-rifle',start:start.clone(),p,plan:{shape:'rail',mode:'flash'},pal:palette.blood,
-        born:time,life:.18,travel:0,radius:12,source:f.shooterId,seed:f.id??f.shooterId})
+        born,life:.18,travel:0,radius:12,source:f.shooterId,target:f.targetId,seed:f.id??f.shooterId})
       return true
     }
     if(f.type!=='shot'||(!f.sourceKind?.startsWith('wc3_')&&!f.style?.startsWith('wc_')))return false
@@ -392,22 +493,25 @@ export class WarcraftEffects {
       : instantShapes.has(plan.shape) && !f.travelSeconds ? 0
       : f.travelSeconds ?? Math.min(.82,distance/360)
     const born=f.tick==null?time:f.tick/HZ
-    const arch=plan.shape==='bomb'||plan.shape==='orb_ray'?0:
+    const arch=replacements.has(f.attackSpellId)||plan.shape==='bomb'||plan.shape==='orb_ray'?0:
       plan.shape==='stone'?Math.min(100,distance*.39):
       plan.shape==='flask'||plan.shape==='axe'?Math.min(46,distance*.18):
       plan.shape==='arrow'||plan.shape==='spear'?Math.min(18,distance*.065):
       Math.min(26,distance*.09)
-    const key=shotModelKey(f,plan)
+    if (f.attackSpellId)this.heroArt?.request(f.attackSpellId)
+    const projectileKey=f.attackSpellId ? wc3ProjectileArt[f.attackSpellId] :
+      f.sourceKind && travel>0 ? wc3ProjectileArt[f.sourceKind.slice(4)+':'+(f.weaponSlot??1)] : undefined
+    const key=f.attackSpellId?undefined:shotModelKey(f,plan)
     if(key)(this.frameCache ??= new FrameEffectsCache()).loadModel(this.models,key)
-    const life=plan.shape==='pierce'?.26:plan.shape==='bounce'?.28:
+    const life=f.attackSpellId?travel+(tails[f.attackSpellId]??.35):plan.shape==='pierce'?.26:plan.shape==='bounce'?.28:
       meleeShapes.has(plan.shape)?.24:(plan.shape==='cannon'||plan.shape==='orb_ray')?.28:travel+.35
     const target=(artillery || fatal || (f.targetId!=null && !this.actors.has(f.targetId))) ? undefined : f.targetId
     const body=shooter?.body
     const liveBlade=meleeShapes.has(plan.shape) && f.shooterId!=null &&
       ((plan.shape==='twin' && !!body?.glaive) ||
        Math.abs(time-(this.bladeTracks.get(f.shooterId)?.drawnAt??-9))<.09)
-    this.push({start:origin,p,plan,pal,radius:f.radius??0,life,travel,key,born,flight:true,
-      weaponRaw:f.sourceKind?.slice(4),weaponSlot:f.weaponSlot,orb:f.orb,
+    this.push({start:origin,p,plan,pal,radius:f.radius??0,life,travel,key,projectileKey,born,flight:true,
+      weaponRaw:f.sourceKind?.slice(4),weaponSlot:f.weaponSlot,orb:f.orb,attackSpellId:f.attackSpellId,
       releaseId:f.id,confirmed:f.hitDamage>0||this.confirmed.has(f.id),
       needsHit:f.trackedMissile===true,
       landed:!!fatal,missed:f.releaseOnly||f.hitDamage===0,hop:f.missileIndex??0,boneRibbon:liveBlade,
@@ -419,6 +523,8 @@ export class WarcraftEffects {
     const cache=(this.frameCache ??= new FrameEffectsCache())
     b.reset()
     this.models.begin()
+    this.impale?.draw(time,bounds)
+    this.heroArt?.beginFrame(time,bounds)
     const visible=this.visible
     this.contacts.clear()
     visible.length=0
@@ -441,6 +547,9 @@ export class WarcraftEffects {
       for(const s of this.active) {
         let t=time-s.born
         if(t>=s.life)continue
+        // The dedicated art owns the native animation and particle batch.
+        // Use the procedural fallback only in builds without the local model.
+        if(s.id==='AUim' && s.wave && this.impale?.ready)continue
         if (s.plan.shape==='rail') {
           const socket=cache.muzzlePoint(s.source,this.actors)
           if (socket) s.start.copy(socket)
@@ -473,7 +582,7 @@ export class WarcraftEffects {
           else if(s.travel>0 || s.plan.shape==='net')continue
           s.landed=t>=s.travel
         }
-        if(s.plan.mode==='tether' || s.plan.shape==='rail'){
+        if(s.plan.mode==='tether' || s.plan.shape==='rail'||s.plan.shape==='arc'||s.plan.shape==='link'){
           const imp=cache.impactPoint(s.target,this.actors)
           s.center=imp ? (s._centerVec ??= point(0,0,0)).copy(imp) : undefined
         }
@@ -483,7 +592,7 @@ export class WarcraftEffects {
         }
         this.active[kept++]=s
         if(bounds){
-          const margin=s.radius+180+(s.flight||s.wave||s.plan.mode==='tether'?s.start.distanceTo(s.p):0)
+          const margin=s.radius+180+(s.flight||s.wave||s.plan.mode==='tether'||s.plan.sc?s.start.distanceTo(s.p):0)
           if(s.p.x<bounds.x-margin || s.p.x>bounds.x+bounds.w+margin ||
              s.p.z<bounds.y-margin || s.p.z>bounds.h+bounds.y+margin)continue
         }
@@ -508,10 +617,14 @@ export class WarcraftEffects {
         s.reduced=crowded || overlap>=3 || b.light.count>b.light.cap*.62
         b.reserve(visible.length-i-1)
         if(s.plan.mode==='residue'){
+          if(s.id==='Abof' && this.heroArt?.render('flamestrikeembers',s.p,null,t,s.life,s.radius/42,s.seed))continue
           groundResidue(b,s,t)
           continue
         }
-        if(s.plan.mode==='contact') {
+        if(!s.flight && s.id && this.heroArt?.cast(s,t))continue
+        if(s.plan.sc){
+          drawCampaignSpell(b,s,t)
+        }else if(s.plan.mode==='contact') {
           contact(b,s,t)
         }else if(s.plan.mode==='proc') {
           drawProc(b,s,s.p,t)
@@ -522,35 +635,42 @@ export class WarcraftEffects {
             const ribbon=this.bladeTracks.get(s.source)
             if(ribbon?.drawnAt===time && (ribbon.slot==null||ribbon.slot===s.weaponSlot))s.boneRibbon=true
           }
-          projectile(b,this.models,s,s.p,t)
+          projectile(b,this.models,s,s.p,t,this.heroArt)
         }else{
           const alpha=sat((s.life-t)*3.6)
           if(s.hand && s.plan.shape!=='net' && t<.36 && s.start.distanceTo(s.p)>30)spark(b,s.start,s.pal,t/.36,18,s.seed,5)
           field(b,this.models,s,s.p,t,alpha)
         }
-        if(!s.reduced && (s.id || s.weaponRaw))nativeAccents(b,s,t)
+        if(!s.reduced && !s.projectileKey && !s.attackSpellId && s.plan.shape!=='arrow' &&
+            (s.id || s.weaponRaw) && s.id!=='AHfa')nativeAccents(b,s,t)
       }
       b.reserve(0)
       b.exposure(1)
       const auraActors=cache.consumeAuraActors(this.actors)
-      if(auraActors?.values)drawAuras(b,auraActors,time,bounds,palette,this.models,crowded)
+      if(auraActors?.values)drawAuras(b,auraActors,time,bounds,palette,this.models,crowded,this.heroArt)
+      this.heroArt?.finish()
       b.finish()
     }finally{
       cache.endDraw()
     }
   }
   reset(){
+    this.impale?.reset()
+    this.heroArt?.reset()
+    this.impaleRequested=false
     this.active.length=0
     this.recent.clear()
+    this.scxSnipes?.clear()
     this.fatals.clear()
     this.visible.length=0
     this.confirmed.clear()
     this.contacts.clear()
     this.renderedHits.clear()
+    this.spellContacts.clear()
     this.bladeTracks.clear()
     this.frameCache?.reset()
     this.models.begin()
     this.b.reset()
   }
-  dispose(){this.reset();this.models.dispose();this.b.dispose()}
+  dispose(){this.reset();this.heroArt?.dispose();this.impale?.dispose();this.models.dispose();this.b.dispose()}
 }

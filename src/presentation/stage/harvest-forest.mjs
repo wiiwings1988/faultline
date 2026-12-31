@@ -265,7 +265,7 @@ export class HarvestForest {
     this.#highlights = marks
   }
 
-  pick(p, camera) {
+  pickWithScore(p, camera) {
     let chosen, best = Infinity
     const bounds = camera.bounds()
     for (const e of this.#trees.values()) {
@@ -277,16 +277,27 @@ export class HarvestForest {
         if (score < 1 && score < best) {chosen=e;best=score}
         continue
       }
+      const isXeno = e.resource?.treeStyle === 'xeno'
       const foot = camera.project(e.x, e.y, 1)
+      const base = Math.hypot(p.x - foot.x, p.y - foot.y) / Math.max(6, (e.resource?.radius ?? 12) * .85 * camera.scale)
+      if (base <= 1) {
+        const rootScore = base - 1
+        if (rootScore < best) {chosen = e; best = rootScore}
+        continue
+      }
       const s = size(e)
-      const crest = camera.project(e.x, e.y, s * 1.92)
-      const crown = Math.hypot((p.x-crest.x)/Math.max(10,s*1.29*camera.scale),
-        (p.y-crest.y)/Math.max(10,s*1.23*camera.scale))
-      const trunk = Math.hypot(p.x-foot.x,Math.max(0,crest.y-p.y,p.y-foot.y))/Math.max(6,s*.38*camera.scale)
+      const crest = camera.project(e.x, e.y, s * (isXeno ? 2.32 : 1.92))
+      const crown = Math.hypot((p.x-crest.x)/Math.max(10,s*(isXeno ? 1.34 : 1.29)*camera.scale),
+        (p.y-crest.y)/Math.max(10,s*(isXeno ? 1.52 : 1.23)*camera.scale))
+      const trunk = Math.hypot(p.x-foot.x,Math.max(0,crest.y-p.y,p.y-foot.y))/Math.max(7,s*(isXeno ? .54 : .38)*camera.scale)
       const score = Math.min(crown,trunk)
       if (score < 1 && score < best) {chosen = e; best = score}
     }
-    return chosen
+    return chosen ? {entity: chosen, score: best} : undefined
+  }
+
+  pick(p, camera) {
+    return this.pickWithScore(p, camera)?.entity
   }
 
   reset() {

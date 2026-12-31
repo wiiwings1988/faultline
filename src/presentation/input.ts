@@ -1,6 +1,9 @@
-import {isSc2ProtossKind, isSc2ZergKind} from '../units/sc2-terran.ts'
+import {isSc2ProtossKind, isSc2ZergKind, SC2_ABILITIES} from '../units/sc2-terran.ts'
+import {sc2AbilityCaster,sc2CastState} from './models/sc2-cast/preview.ts'
 import {WC3_UNIT_SPECS, isWc3Kind} from '../units/wc3-catalog.ts'
-import {D, isFactionBase, viewerTeamOf, type Entity, type Pos, type Sc2Race} from '../domain/shared.ts'
+import {D, HZ, isFactionBase, viewerTeamOf, type Entity, type Pos, type Sc2Race} from '../domain/shared.ts'
+import {castPointer} from './models/wc3/cast-art.ts'
+import {campaignSkillRace,castSkillId,pointTarget,previewSkill,usableSpellTarget} from './models/wc3/cast-preview.ts'
 import type {GroupAction} from '../application/contracts.ts'
 import type {ConsoleInput} from './console.ts'
 import type {FieldCamera} from './stage/camera.mjs'
@@ -32,6 +35,12 @@ const digitFromEvent = (e: KeyboardEvent): string => {
   const m = /^Digit(\d)$/.exec(e.code)
   return m ? m[1] : ''
 }
+const UGC_ARROW_EVENTS: Readonly<Record<string, readonly [number, number]>> = {
+  arrowleft: [261, 262],
+  arrowright: [263, 264],
+  arrowdown: [265, 266],
+  arrowup: [267, 268],
+}
 
 /** Turns device events into selections, camera gestures or typed orders. */
 export class BattlefieldInput {
@@ -47,6 +56,7 @@ export class BattlefieldInput {
   private hoverHit?: Entity
   private hoverTick = -1
   private lastCursorKey?: CursorKey
+  private lastCastPointer?: string
   private lastCursorRev = -1
   private pressingButton = -1
   private clickPulseUntil = 0
@@ -120,7 +130,12 @@ export class BattlefieldInput {
     window.addEventListener('keydown', e => this.key(e), options)
     window.addEventListener('keyup', e => {
       const key = e.key.toLowerCase()
-      this.held.delete(key)
+      if (key==='shift' && e.shiftKey) return
+      if (key==='shift') this.port.releaseQueuedTarget?.()
+      const wasHeld = this.held.delete(key)
+      if (wasHeld && Object.hasOwn(UGC_ARROW_EVENTS, key) && this.port.frame?.campaign?.missionId.startsWith('wc3_ugc:')) {
+        this.port.callMercenary?.('ugc:key:' + UGC_ARROW_EVENTS[key][1])
+      }
       if (this.port.scenario === 'sc2' ? isBackquoteKey(e) : key === 'b') this.desk.releaseProduction(e.timeStamp)
     }, options)
     window.addEventListener('blur', () => this.clear(), options)
@@ -149,6 +164,29 @@ export class BattlefieldInput {
   get hoverId(): number | undefined {
     return !this.pan && !this.drag ? this.hoverHit?.id : undefined
   }
+  get showOrderQueue(): boolean {
+    return this.held.has('shift') && !this.desk.open && this.port.scenario==='sc2' && this.port.ready &&
+      !this.desk.shelled && !this.port.modal && this.port.frame.winner==null
+  }
+  private commandCaster(id:string) {
+    const group=this.port.activeCastGroup
+    const units=this.port.chosen
+    return sc2AbilityCaster(group ? units.filter(e=>e.kind===group) : units,id,this.port.frame)
+  }
+  heroPreview(hovered?:string) {
+    if (this.desk.shelled || !this.port.ready || this.port.modal || this.pan) return
+    const mode=this.port.mode
+    const hover=!isTargetingMode(mode)
+    const actionId=hover ? hovered : mode.startsWith('ability:') ? mode.slice(8) : undefined
+    if (!actionId) return
+    if (Object.hasOwn(SC2_ABILITIES,actionId)) {
+      const caster=this.commandCaster(actionId)
+      if (caster)return {casterId:caster.id,actionId,hover}
+      return
+    }
+    const caster=this.port.abilityCaster?.(actionId,this.held.has('shift'))
+    if (caster && castSkillId(actionId)) return {casterId:caster.id,actionId,hover}
+  }
   private cursorCacheKey = ''
   private cursorCacheVal: Pos | null = null
 
@@ -168,7 +206,15 @@ export class BattlefieldInput {
     this.abort.abort()
   }
   clear() {
+    this.port.releaseQueuedTarget?.()
     this.desk.releaseProduction()
+    if (this.held.size && this.port.frame?.campaign?.missionId.startsWith('wc3_ugc:')) {
+      for (const k of this.held) {
+        if (Object.hasOwn(UGC_ARROW_EVENTS, k)) {
+          this.port.callMercenary?.('ugc:key:' + UGC_ARROW_EVENTS[k][1])
+        }
+      }
+    }
     this.held.clear()
     this.pointer = null
     this.cursorCacheKey = ''
@@ -208,7 +254,7 @@ export class BattlefieldInput {
       this.edgePointer = null
       return
     }
-    if (blockedUi || el?.closest('.hud-left-rail')) {
+    if (blockedUi || el?.closest('.hud-left-rail,.radar-rail')) {
       this.edgePointer = null
       return
     }
@@ -317,16 +363,40 @@ export class BattlefieldInput {
       chosen: this.port.chosen,
       frame: this.port.frame,
     })
-    this.applyArenaCursor(cursorKey)
+    this.applyArenaCursor(cursorKey,this.spellPointer(cursorKey,race))
 
     if (!this.drag && !this.pan && (dx || dy)) this.camera.pan(dx * dt * 680, dy * dt * 550)
   }
-  private applyArenaCursor(key: CursorKey) {
+  private spellPointer(key:CursorKey,race:Sc2Race) {
+    if (!key.startsWith('target-') || !this.port.mode.startsWith('ability:')) return
+    const actionId=this.port.mode.slice(8)
+    if (Object.hasOwn(SC2_ABILITIES,actionId)) {
+      const caster=this.commandCaster(actionId)
+      const state=caster && sc2CastState(caster,actionId,this.port.frame,this.cursor,this.hoverHit)
+      if (state)return castPointer(state.race,state.invalid,state.locked,this.port.frame.tick*1000/HZ,state.friendly)
+      return
+    }
+    if (!actionId.startsWith('hero:cast:') && !actionId.startsWith('hero:reveal:'))return
+    const caster=this.port.abilityCaster?.(actionId,this.held.has('shift'))
+    const skill=caster?.heroView?.actions.find(a=>a.id===actionId)
+    const frame=this.port.frame
+    const id=caster && skill && previewSkill(caster,skill,frame)
+    if (!caster || !skill || !id) return
+    const hit=this.hoverHit
+    const unit=skill.targeting==='unit'
+    const point=unit ? undefined : pointTarget(caster,id,this.cursor,frame,hit,skill.minRange)
+    const locked=unit ? usableSpellTarget(caster,skill,id,frame,hit) : !!point && 'resource' in point
+    const invalid=unit ? !!hit && !locked : !point
+    const friendly=!unit || !!hit && (hit.team===caster.team || !!frame.allyTeams?.includes(hit.team))
+    return castPointer(campaignSkillRace(id)??race,invalid,locked,frame.tick*1000/HZ,friendly)
+  }
+  private applyArenaCursor(key: CursorKey, pointer?:string) {
     const rev = getCursorAtlasRevision()
-    if (key === this.lastCursorKey && rev === this.lastCursorRev) return
+    if (key === this.lastCursorKey && rev === this.lastCursorRev && pointer===this.lastCastPointer) return
+    this.lastCastPointer=pointer
     this.lastCursorKey = key
     this.lastCursorRev = rev
-    this.arena.style.cursor = getCursorCss(key)
+    this.arena.style.cursor = pointer ?? getCursorCss(key)
   }
   private twice(key: string) {
     const now = performance.now(), repeat = key === this.lastKey && now - this.lastTime < 380
@@ -412,6 +482,7 @@ export class BattlefieldInput {
     const target = e.target as Element | null
     if (target?.matches?.('input,select,textarea')) return
     if (target?.closest?.('.hud-guard-host:not([hidden])') || document.querySelector('.hud-guard-host:not([hidden])')) return
+    if (e.key==='Shift') this.held.add('shift')
     if (target?.closest?.('.match-tutorial button') && ['Enter', ' ', 'Tab'].includes(e.key)) return
     if (this.port.scenario === 'sc2') {
       this.sc2Key(e)
@@ -419,6 +490,13 @@ export class BattlefieldInput {
     }
     const key = e.key.toLowerCase(), digit = digitFromEvent(e)
     if ((e.ctrlKey || e.metaKey) && !digit) return
+    if (e.altKey && (key === 'a' || key === 'f')) {
+      e.preventDefault()
+      if (!e.repeat && !this.port.modal) {
+        this.desk.use('radar:allies')
+      }
+      return
+    }
     if (e.altKey && key === 'g') {
       e.preventDefault()
       if (!e.repeat && !this.port.modal && this.cursor) {
@@ -454,7 +532,14 @@ export class BattlefieldInput {
       this.desk.group(digit, grpMode, focus)
       return
     }
-    if (key.startsWith('arrow')) { this.dropOutsideEdge(); this.held.add(key); return }
+    if (key.startsWith('arrow')) {
+      this.dropOutsideEdge()
+      if (!this.held.has(key) && Object.hasOwn(UGC_ARROW_EVENTS, key) && this.port.frame?.campaign?.missionId.startsWith('wc3_ugc:')) {
+        this.port.callMercenary?.('ugc:key:' + UGC_ARROW_EVENTS[key][0])
+      }
+      this.held.add(key)
+      return
+    }
     if (key === 'enter' && this.port.playing && !this.port.modal && this.port.frame.winner === null) {
       if (this.desk.openCheatBar()) return
     }
@@ -469,6 +554,13 @@ export class BattlefieldInput {
     const backquote = isBackquoteKey(e)
     const space = key === ' ' || e.code === 'Space'
     if (hasCtrl && !digit && key !== 'f1') return
+    if (e.altKey && (key === 'a' || key === 'f')) {
+      e.preventDefault()
+      if (!e.repeat && !this.port.modal) {
+        this.desk.use('radar:allies')
+      }
+      return
+    }
     if (e.altKey && key === 'g') {
       e.preventDefault()
       if (!e.repeat && !this.port.modal && this.cursor) {
@@ -517,7 +609,14 @@ export class BattlefieldInput {
       this.desk.group(digit, grpMode, focus)
       return
     }
-    if (key.startsWith('arrow')) { this.dropOutsideEdge(); this.held.add(key); return }
+    if (key.startsWith('arrow')) {
+      this.dropOutsideEdge()
+      if (!this.held.has(key) && Object.hasOwn(UGC_ARROW_EVENTS, key) && this.port.frame?.campaign?.missionId.startsWith('wc3_ugc:')) {
+        this.port.callMercenary?.('ugc:key:' + UGC_ARROW_EVENTS[key][0])
+      }
+      this.held.add(key)
+      return
+    }
     if (key === 'tab') { this.dropOutsideEdge(); this.desk.cycleTabOrSubgroup(e.shiftKey); return }
     if (key === 'f1') { this.dropOutsideEdge(); use(hasCtrl ? 'all_idle_workers' : 'idle_worker'); return }
     if (key === 'f2') {

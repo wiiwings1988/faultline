@@ -35,6 +35,8 @@ EXTRA = {
     'wispy': ('smoke/smoke_wispy_soft_2x2','AOeq'),
     'grit': ('misc/rockdebris_3x3','AOeq'),
     'volts': ('electricity/elecsparks_bw_2x2','AHtb'),
+    'healSimple': ('flare/flaresimple_bw','healTarget'),
+    'healFlare': ('flare/flare_bw','healTarget'),
 }
 
 def particle_layers(blob):
@@ -67,6 +69,39 @@ def particle_layers(blob):
                            brightness=[max(colors[i:i+3]) for i in (0,3,6)])
                 pos+=size
         pos=end
+
+
+def moon_well_heal(blob):
+    # Ambt.Specialart = HealTarget. Sample the native emitter windows and
+    # rate tracks offline. They use both constant and cubic interpolation.
+    def keys(tag, offset=0):
+        pos=blob.index(tag,offset)+4
+        count,mode,_=struct.unpack_from('<IIi',blob,pos)
+        fmt='<Ifff' if mode>1 else '<If'
+        return [struct.unpack_from(fmt,blob,pos+12+i*struct.calcsize(fmt)) for i in range(count)]
+    layers=list(particle_layers(blob))
+    start=blob.index(b'PRE2')+8
+    for layer in layers:
+        visibility=keys(b'KP2V',start)
+        on=next(ms for ms,active in visibility if active)
+        off=next(ms for ms,active in visibility if ms>on and not active)
+        a,b=keys(b'KP2E',start)
+        # Integrate to fixed birth times, rather than emitting per render frame.
+        born=[]
+        credit=1
+        for ms in range(on,off):
+            if credit>=1:
+                born.append(ms/1000)
+                credit-=1
+            rate=a[1]
+            if len(a)==4:
+                t=max(0,min(1,(ms-a[0])/(b[0]-a[0])))
+                u=1-t
+                rate=u**3*a[1]+3*t*u*u*a[3]+3*t*t*u*b[2]+t**3*b[1]
+            credit+=rate/1000
+        layer['born']=born
+        start+=struct.unpack_from('<I',blob,start)[0]
+    return dict(layers=layers,glow=[[ms/1000,value] for ms,value in keys(b'KMTA')])
 
 # One restrained accent layer per compatible projectile. These are fixed
 # numeric tracks of the supplied SD MDX. Sheet selection and caps are local
@@ -107,6 +142,7 @@ def main():
     prefix='war3.w3mod:'
     hd=prefix+'_hd.w3mod:'
     sources={k:('' if path.startswith('units/') else 'abilities/spells/')+path for k,(path,_) in LAYERS.items()}
+    sources['healTarget']='abilities/spells/human/heal/healtarget'
     textures={k:hd+'textures/fx/'+path+'.dds' for k,(path,_) in EXTRA.items()}
     files=[prefix+p+'.mdx' for p in sources.values()]+list(textures.values())
     files+=list({hd+sources[effect]+'.pkb' for _,effect in EXTRA.values()})
@@ -133,22 +169,24 @@ def main():
             if layer['life']<=0 or layer['rate']<=0 or max(layer['size'])<=0:
                 raise ValueError('Missing weapon emitter: '+binding)
             accents[binding]=[dict(**layer,sheet=sheet,limit=5)]
-        # Append one row to the existing atlas. Existing 16 cells retain
-        # their coordinates and resolution; there is still only one texture.
+        # Append pages to the existing atlas. Brush computes the row count
+        # from the keys. Existing cells keep their order and resolution.
         size=384
-        atlas=Image.new('RGBA',(size*4,size*5))
+        atlas=Image.new('RGBA',(size*4,size*math.ceil((len(keys)+len(EXTRA))/4)))
         with Image.open(CACHE/'effects.webp') as old:
             atlas.paste(old,(0,0))
-        for i,(key,(texture,effect)) in enumerate(EXTRA.items()):
+        for key,(texture,effect) in EXTRA.items():
             graph=(path/(hd+sources[effect]+'.pkb')).read_bytes().lower()
             if (texture+'.tif').encode() not in graph:
                 raise ValueError('Missing HD texture binding for '+key)
             with Image.open(path/textures[key]) as image:
-                atlas.paste(image.convert('RGBA').resize((size,size),Image.Resampling.LANCZOS),(i*size,size*4))
+                atlas.paste(image.convert('RGBA').resize((size,size),Image.Resampling.LANCZOS),
+                            (len(keys)%4*size,len(keys)//4*size))
             keys.append(key)
         data=io.BytesIO()
         atlas.save(data,'WEBP',quality=97)
         payload=dict(keys=keys,emitters=specs,weapons=accents,url='data:image/webp;base64,'+base64.b64encode(data.getvalue()).decode())
+        payload['moonWellHeal']=moon_well_heal((path/(prefix+sources['healTarget']+'.mdx')).read_bytes())
         pending=path/'particles.json'
         pending.write_text(json.dumps(payload,separators=(',',':'),allow_nan=False))
         pending.replace(CACHE/'particles-v1.json')

@@ -107,6 +107,7 @@ export function createCompany(kit,venue,library,renderer,guestPass) {
   }
   const visitors=createHallVisitors(library,floors,(id,projected)=>makeActor(0,id,null,true,true,projected))
   let presence={self:undefined,occupied:new Map(),displays:new Map(),count:0}
+  let projections=presence.displays
   function spawn(floor,id,clip,moving=false,controlled=false){
     const actor=makeActor(floor,id,clip,moving,controlled)
     mixers.push(actor.mixer)
@@ -146,14 +147,22 @@ export function createCompany(kit,venue,library,renderer,guestPass) {
   }
 
   function ownSeat(){
-    const seats=presence.occupied.get(tableIndex)
-    if(!seats?.length)return null
-    const index=seats.findIndex(p=>p.id===presence.self)
-    return index<0?seats.length:index
+    const seats=presence.occupied.get(tableIndex)?.seats
+    // A missing table permits a local draft. A known table without our
+    // account is only a camera inspection, including unconfirmed matches.
+    return seats ? seats.findIndex(p=>p.id===presence.self) : null
+  }
+  function syncProjection(){
+    // A visitor may inspect a table whose players are all roaming the hall.
+    // Illuminate its map for this camera only and release it on overview.
+    const lens=presence.occupied.get(tableIndex)
+    projections=lens && !presence.displays.has(tableIndex) ?
+      new Map(presence.displays).set(tableIndex,lens) : presence.displays
   }
   function setTavern(state){
     const seat=ownSeat()
     presence=visitors.set(state)
+    syncProjection()
     if(ownSeat()!==seat)positionAvatar()
   }
 
@@ -166,8 +175,8 @@ export function createCompany(kit,venue,library,renderer,guestPass) {
     const avatar=player.anchor
     const table=tables[tableIndex]
     const seat=ownSeat()
-    floors[table?.storey??0].add(avatar)
-    if(table&&seat!==null&&seat<8){
+    floors[seat===-1 ? 0 : table?.storey??0].add(avatar)
+    if(table&&seat!==null&&seat>=0&&seat<8){
       const at=tablePose(tableIndex,seat,id)
       avatar.position.set(at.x,0,at.z)
       avatar.rotation.y=at.yaw
@@ -187,7 +196,7 @@ export function createCompany(kit,venue,library,renderer,guestPass) {
   }
   return {
     fill,setTavern,
-    get occupiedTables(){return presence.displays},
+    get occupiedTables(){return projections},
     forEachPerson(fn){
       if(presence.self&&player)fn(presence.self,player,specs[this.playerModel].radius,false)
       visitors.forEachPerson(fn)
@@ -220,7 +229,7 @@ export function createCompany(kit,venue,library,renderer,guestPass) {
       player.anchor.rotation.y=yaw
       player.anchor.fresh=true
     },
-    focus(index){tableIndex=index;positionAvatar()},
+    focus(index){tableIndex=index;syncProjection();positionAvatar()},
     update(time,lifting=false,eye){
       if(eye&&(lifting||presence.count))frustum.setFromProjectionMatrix(matrix.multiplyMatrices(eye.projectionMatrix,eye.matrixWorldInverse))
       for(const step of actions)step(time,lifting,free)

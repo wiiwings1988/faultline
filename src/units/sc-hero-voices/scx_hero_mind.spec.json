@@ -1,0 +1,140 @@
+{
+  "id": "scx_hero_mind",
+  "name": "阿巴瑟",
+  "runtime": {
+    "kind": "scx_hero_mind"
+  },
+  "voice": {
+    "kinds": [
+      "scx_hero_mind"
+    ],
+    "key": "scx_hero_mind",
+    "source": "PLACEHOLDER_SC2",
+    "locales": {
+      "zh": "zhTW",
+      "en": "enUS"
+    },
+    "events": {
+      "ready": 1,
+      "select": 2,
+      "move": 3,
+      "attack": 2,
+      "repeat": 1,
+      "hurt": {
+        "missing": "相应英雄语种没有可独立使用的受击呼救。"
+      },
+      "death": {
+        "missing": "剧情对白缺少可用阵亡人声，退场保留战场音效。"
+      },
+      "harvest": {
+        "notApplicable": "英雄不采集。"
+      },
+      "build": {
+        "notApplicable": "英雄不接收工人施工命令。"
+      },
+      "enterBunker": {
+        "notApplicable": "没有地堡驻防语音轮换。"
+      },
+      "exitBunker": {
+        "notApplicable": "没有地堡驻防语音轮换。"
+      },
+      "skillExhausted": {
+        "notApplicable": "没有过热强制冷却阶段。"
+      },
+      "skillReady": {
+        "notApplicable": "普通冷却结束不触发自动播报。"
+      },
+      "skillCancel": {
+        "notApplicable": "技能取消不播报。"
+      },
+      "skillPeak": 2,
+      "hold": {
+        "reuse": "select"
+      },
+      "stop": {
+        "reuse": "select"
+      },
+      "skillStart": 1,
+      "burnt": {
+        "missing": "剧情对白缺少可用阵亡人声，退场保留战场音效。"
+      },
+      "exploded": {
+        "missing": "剧情对白缺少可用阵亡人声，退场保留战场音效。"
+      }
+    }
+  },
+  "recordings": {
+    "zh": {
+      "ready": [
+        "campaigns/swarmstory.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zevochoice_evolutionmaster_002.ogg"
+      ],
+      "select": [
+        "campaigns/swarmstory.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zevochoice_evolutionmaster_003.ogg",
+        "campaigns/swarmstory.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zmission_expedition02_evolutionmaster_038.ogg"
+      ],
+      "move": [
+        "campaigns/swarmstory.sc2campaign/base.sc2assets/assets/sounds/in_game_cutscenes/abathur_move_gesture_short_02.ogg",
+        "campaigns/swarmstory.sc2campaign/base.sc2assets/assets/sounds/in_game_cutscenes/abathur_move_gesture_short_03.ogg",
+        "campaigns/swarmstory.sc2campaign/base.sc2assets/assets/sounds/in_game_cutscenes/abathur_move_gesture_short_05.ogg"
+      ],
+      "attack": [
+        "campaigns/swarm.sc2campaign/base.sc2assets/assets/sounds/abathur_stab.wav",
+        "campaigns/swarm.sc2campaign/base.sc2assets/assets/sounds/abathur_bugstab.wav"
+      ],
+      "repeat": [
+        "campaigns/swarmstory.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zsmambient_evolutionmaster_evolutionmaster_048.ogg"
+      ],
+      "skillStart": [
+        "campaigns/swarmstory.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zsm_evolutionmaster_evolutionmaster_022.ogg"
+      ],
+      "skillPeak": [
+        "campaigns/swarmstory.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zsmambient_evolutionmaster_evolutionmaster_070.ogg",
+        "campaigns/swarmstory.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zsmambient_evolutionmaster_evolutionmaster_069.ogg"
+      ],
+      "stop": [
+        "campaigns/swarmstory.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zevochoice_evolutionmaster_003.ogg",
+        "campaigns/swarmstory.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zmission_expedition02_evolutionmaster_038.ogg"
+      ],
+      "hold": [
+        "campaigns/swarmstory.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zevochoice_evolutionmaster_003.ogg",
+        "campaigns/swarmstory.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zmission_expedition02_evolutionmaster_038.ogg"
+      ]
+    },
+    "en": {
+      "ready": [
+        "campaigns/swarmstory.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zevochoice_evolutionmaster_002.ogg"
+      ],
+      "select": [
+        "campaigns/swarmstory.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zevochoice_evolutionmaster_003.ogg",
+        "campaigns/swarmstory.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zmission_expedition02_evolutionmaster_038.ogg"
+      ],
+      "move": [
+        "campaigns/swarmstory.sc2campaign/base.sc2assets/assets/sounds/in_game_cutscenes/abathur_move_gesture_short_02.ogg",
+        "campaigns/swarmstory.sc2campaign/base.sc2assets/assets/sounds/in_game_cutscenes/abathur_move_gesture_short_03.ogg",
+        "campaigns/swarmstory.sc2campaign/base.sc2assets/assets/sounds/in_game_cutscenes/abathur_move_gesture_short_05.ogg"
+      ],
+      "attack": [
+        "campaigns/swarm.sc2campaign/base.sc2assets/assets/sounds/abathur_stab.wav",
+        "campaigns/swarm.sc2campaign/base.sc2assets/assets/sounds/abathur_bugstab.wav"
+      ],
+      "repeat": [
+        "campaigns/swarmstory.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zsmambient_evolutionmaster_evolutionmaster_048.ogg"
+      ],
+      "skillStart": [
+        "campaigns/swarmstory.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zsm_evolutionmaster_evolutionmaster_022.ogg"
+      ],
+      "skillPeak": [
+        "campaigns/swarmstory.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zsmambient_evolutionmaster_evolutionmaster_070.ogg",
+        "campaigns/swarmstory.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zsmambient_evolutionmaster_evolutionmaster_069.ogg"
+      ],
+      "stop": [
+        "campaigns/swarmstory.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zevochoice_evolutionmaster_003.ogg",
+        "campaigns/swarmstory.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zmission_expedition02_evolutionmaster_038.ogg"
+      ],
+      "hold": [
+        "campaigns/swarmstory.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zevochoice_evolutionmaster_003.ogg",
+        "campaigns/swarmstory.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zmission_expedition02_evolutionmaster_038.ogg"
+      ]
+    }
+  }
+}

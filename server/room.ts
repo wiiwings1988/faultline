@@ -21,11 +21,11 @@ import {
 import type {
   BattleTacticalPing,
   ChatChannelScope,
-  MatchmakingQueueCounts,
   MatchmakingStateSnapshot,
   MultiplayerMatchStart,
   RoomChatEntry,
   RoomMapRef,
+  RoomSetupSeat,
   RoomSeatView,
   RoomStateSnapshot,
   RoomSummary,
@@ -51,8 +51,10 @@ import {
   stepMultiplayerTick,
   type MultiplayerSimBundle,
 } from '../src/platform/sim-replay.ts'
-import {pickMatchmakingMap, type MatchmakingMapPick} from './match-maps.ts'
-import {Tavern} from './tavern.ts'
+import {QuickMatchPool} from './quick-match.ts'
+import {backupSlot, prepareRoomMap, recruitable, SeatInvitations, slotsOnSide} from './room-setup.ts'
+import {tavernMapPreview} from '../src/application/tavern.ts'
+import {Tavern, type DuelSeat} from './tavern.ts'
 import type {WsConnection} from './ws.ts'
 
 const SERVER_VERSION = '0.3.0-mp-lockstep'
@@ -60,36 +62,15 @@ const LEGACY_RACES: readonly Sc2Race[] = ['terran', 'zerg', 'protoss']
 const ROOM_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const TICK_MS = Math.round(1000 / HZ)
 const COUNTDOWN_MS = 3000
-const MM_PROPOSAL_MS = 10_000
-const MM_DEFAULT_TIMEOUT_SEC = 20
+const PUBLIC_COUNTDOWN_MS = 5000
 const READY_TIMEOUT_MS = 45_000
 const SWITCH_TIMEOUT_MS = 10_000
 const DISCONNECT_GRACE_MS = 90_000
 const MAX_CHAT_HISTORY = 60
 const BACKPRESSURE_LIMIT_BYTES = 1024 * 1024
 
-type MatchmakingEntry = {
-  readonly playerId: string
-  readonly teamSize: 1 | 2 | 3 | 4
-  readonly race: Sc2Race | 'random'
-  readonly rosterMode: RosterMode
-  readonly fillCpuOnTimeout: boolean
-  readonly timeoutSec: number
-  readonly startedAt: number
-}
-
-type MatchmakingProposal = {
-  readonly proposalId: string
-  readonly teamSize: 1 | 2 | 3 | 4
-  readonly entries: readonly MatchmakingEntry[]
-  readonly cpuFillCount: number
-  readonly mapPick: MatchmakingMapPick
-  readonly expiresAt: number
-  readonly accepted: Set<string>
-  timer: ReturnType<typeof setTimeout> | null
-}
-
-type ClientSession = {
+export type ClientSession = {
+  lastMatchmaking?:string
   readonly playerId: string
   readonly token: string
   name: string
@@ -154,6 +135,7 @@ function isValidSyncMode(mode: unknown): mode is SyncMode {
 
 function clearSeat(seat: RoomSeatView, role: 'open' | 'empty' = 'open'): void {
   seat.role = role
+  delete seat.fixedCpu
   seat.playerId = undefined
   seat.name = ''
   seat.race = 'random'
@@ -166,6 +148,20 @@ function clearSeat(seat: RoomSeatView, role: 'open' | 'empty' = 'open'): void {
 
 function isValidAiProfile(p: unknown): p is Exclude<AiProfile, 'none'> {
   return p === 'full' || p === 'aggressive' || p === 'macro' || p === 'tactical'
+}
+
+function configureSlot(seat: RoomSeatView, setup?: RoomSetupSeat): void {
+  clearSeat(seat)
+  if (setup?.role === 'empty' || setup?.role === 'open') {
+    seat.role = setup.role
+    return
+  }
+  seat.role = 'cpu'
+  seat.ready = true
+  if (setup?.fixedCpu === true) seat.fixedCpu = true
+  if (setup && isValidSeatRace(setup.race)) seat.race = setup.race
+  if (setup && isValidRosterMode(setup.rosterMode)) seat.rosterMode = setup.rosterMode
+  if (setup && isValidAiProfile(setup.aiProfile)) seat.aiProfile = setup.aiProfile
 }
 
 function isValidMapId(m: unknown): m is MapId {
@@ -190,6 +186,14 @@ function shuffleInPlace<T>(arr: T[]): T[] {
 
 export class GameRoom {
   readonly code: string
+  readonly mapBased: boolean
+  readonly pendingTeams = new Set<number>()
+  recruitingSince = 0
+  private get publicTable(): boolean { return this.mapBased && !this.isPrivate }
+  private get lockedForLaunch(): boolean { return this.publicTable && this.countdownEndsAt !== null }
+  private mapRevision = 1
+  private readonly invitations = new SeatInvitations()
+  private readonly displaced = new Map<number, RoomSetupSeat>()
   name: string
   hostPlayerId: string
   teamSize: 1 | 2 | 3 | 4 = 2
@@ -208,6 +212,9 @@ export class GameRoom {
   map: RoomMapRef
   customLayout: LocalData | null = null
   private localRegion: TerrainRegion | null = null
+  get tablePreview() {
+    return this.map.mapId === 'local' && this.localRegion ? tavernMapPreview(this.localRegion) : undefined
+  }
   isPrivate = false
   private passwordSalt = ''
   private passwordHash: string | null = null
@@ -237,6 +244,7 @@ export class GameRoom {
   private switchPending: PendingSyncSwitch | null = null
   private matchPlayers = new Map<string, MatchPlayerState>()
   private matchStarted = false
+  private recordVictory?: (winner:PlayerSide) => void
   private readyTimer: ReturnType<typeof setTimeout> | null = null
   private tickTimer: ReturnType<typeof setInterval> | null = null
   private resolvedSeats: MatchSeatSpec[] = []
@@ -247,6 +255,8 @@ export class GameRoom {
     code: string,
     host: ClientSession,
     opts?: {
+      mapBased?: boolean
+      setupSeats?: readonly RoomSetupSeat[]
       name?: string
       teamSize?: 1 | 2 | 3 | 4
       map?: RoomMapRef
@@ -263,15 +273,23 @@ export class GameRoom {
   ) {
     this.manager = manager
     this.code = code
+    this.mapBased = opts?.mapBased === true
     this.hostPlayerId = host.playerId
     this.teamSize = opts?.teamSize && opts.teamSize >= 1 && opts.teamSize <= 4 ? opts.teamSize : 2
     this.configuredRules = isMatchRules(opts?.rules) ? opts.rules : undefined
     this.scenario = opts?.scenario === 'classic' || opts?.scenario === 'training' ? opts.scenario : 'sc2'
     this.syncMode = isValidSyncMode(opts?.syncMode) ? opts.syncMode : 'state'
-    this.isPrivate = Boolean(opts?.isPrivate)
+    this.isPrivate = this.mapBased ? opts?.isPrivate !== false : Boolean(opts?.isPrivate)
+    if (this.publicTable) this.recruitingSince = Date.now()
     this.setPassword(opts?.password)
     this.map = opts?.map && isValidMapId(opts.map.mapId) ? {...opts.map} : defaultMapForSize(this.teamSize)
-    if (opts?.customLayout) {
+    if (this.mapBased) {
+      const prepared = prepareRoomMap(opts?.map ?? defaultMapForSize(1), opts?.customLayout)
+      this.map = prepared.map
+      this.localRegion = prepared.region
+      this.customLayout = prepared.customLayout
+      this.teamSize = slotsOnSide(this.map.starts, 0)
+    } else if (opts?.customLayout) {
       try {
         this.localRegion = makeLocalRegion(opts.customLayout)
         this.customLayout = opts.customLayout
@@ -286,6 +304,7 @@ export class GameRoom {
     const hostRace: Sc2Race = isValidRace(opts?.race) ? opts.race : 'terran'
 
     const fillCpu = Boolean(opts?.fillCpu)
+    const setup = Array.isArray(opts?.setupSeats) ? opts.setupSeats.slice(0, 8) : []
     for (const side of [0, 1] as const) {
       const teamIds = SIDE_TEAM_IDS[side]
       for (let i = 0; i < 4; i++) {
@@ -308,10 +327,14 @@ export class GameRoom {
           color: colorForTeam(team),
           isHost: isHostSeat,
         })
+        if (this.mapBased && !isHostSeat) {
+          configureSlot(this.seats[this.seats.length - 1], setup.find(s => s?.team === team))
+        }
       }
     }
+    const size = this.mapBased ? this.map.starts + ' 席' : this.teamSize + 'V' + this.teamSize
     this.addSystemChat(
-      `${host.name} 创建了房间（${this.teamSize}V${this.teamSize} · ${this.syncMode === 'lockstep' ? '帧同步' : '状态同步'}${this.isPrivate ? ' · 私密' : ''}${this.passwordHash ? ' · 已加密' : ''}）`,
+      `${host.name} 创建了房间（${size} · ${this.syncMode === 'lockstep' ? '帧同步' : '状态同步'}${this.isPrivate ? ' · 私密' : ''}${this.passwordHash ? ' · 已加密' : ''}）`,
     )
   }
 
@@ -336,7 +359,21 @@ export class GameRoom {
   }
 
   activeSeats(): RoomSeatView[] {
+    if (this.mapBased) return this.seats.filter(s => s.slotIndex <= slotsOnSide(this.map.starts, s.side))
     return this.seats.filter(s => s.slotIndex <= this.teamSize)
+  }
+
+  /** Availability within the current layout. Private invitations still require a valid token. */
+  canRecruit(seat: RoomSeatView): boolean {
+    return this.status === 'lobby' && !this.lockedForLaunch && !this.pendingTeams.has(seat.team) &&
+      seat.slotIndex <= (this.mapBased ? slotsOnSide(this.map.starts, seat.side) : this.teamSize) &&
+      recruitable(seat, this.mapBased)
+  }
+
+  inviteFor(team: number): string | undefined {
+    if (!this.mapBased || this.status !== 'lobby') return
+    const seat = this.activeSeats().find(s => s.team === team)
+    if (seat && this.canRecruit(seat)) return this.invitations.token(team)
   }
 
   humanSeats(): RoomSeatView[] {
@@ -348,26 +385,36 @@ export class GameRoom {
   }
 
   private movePlayer(source: RoomSeatView, dest: RoomSeatView): void {
+    const replacement = this.mapBased ? backupSlot(dest) : undefined
     const isHost = source.playerId === this.hostPlayerId
     dest.role = 'human'
+    delete dest.fixedCpu
     dest.playerId = source.playerId
     dest.name = source.name
     dest.race = source.race
     dest.rosterMode = source.rosterMode ?? 'custom'
     dest.connected = source.connected
     dest.isHost = isHost
-    dest.ready = isHost
-    clearSeat(source)
+    dest.ready = isHost || this.publicTable
+    if (replacement) {
+      this.invitations.revoke(dest.team)
+      this.invitations.revoke(source.team)
+      const previous = this.displaced.get(source.team)
+      this.displaced.delete(source.team)
+      if (previous) this.displaced.set(dest.team, previous)
+      configureSlot(source, replacement)
+    } else clearSeat(source)
   }
 
   private resetGuestReadiness(): void {
     for (const seat of this.humanSeats()) {
-      if (seat.playerId !== this.hostPlayerId) seat.ready = false
+      if (seat.playerId !== this.hostPlayerId) seat.ready = this.publicTable && seat.connected
     }
   }
 
   snapshot(): RoomStateSnapshot {
     return {
+      ...(this.mapBased ? {mapBased: true, mapRevision: this.mapRevision, pendingTeams: [...this.pendingTeams]} : {}),
       code: this.code,
       name: this.name,
       hostPlayerId: this.hostPlayerId,
@@ -392,9 +439,11 @@ export class GameRoom {
 
   summary(): RoomSummary {
     const humans = this.humanSeats()
-    const maxHumans = this.activeSeats().filter(s => s.role === 'human' || s.role === 'open').length
+    const maxHumans = this.activeSeats().filter(s => s.role === 'human' || this.canRecruit(s)).length
     const hostSeat = this.seatOfPlayer(this.hostPlayerId)
     return {
+      ...(this.mapBased ? {mapBased: true, starts: this.map.starts, pendingTeams: [...this.pendingTeams],
+        countdownEndsAt: this.countdownEndsAt} : {}),
       code: this.code,
       name: this.name,
       rules: this.rules,
@@ -538,15 +587,25 @@ export class GameRoom {
   }
 
   broadcast(msg: ServerMessage, includeCustomLayout = false): void {
-    const payload = encodeRoomMessage(
-      includeCustomLayout && msg.type === 'room_state'
-        ? {...msg, customLayout: this.customLayout}
-        : msg,
-    )
+    const message = includeCustomLayout && msg.type === 'room_state'
+      ? {...msg, customLayout: this.customLayout}
+      : msg
+    let payload: string | undefined
     for (const s of this.seats) {
       if (s.role !== 'human' || !s.playerId) continue
       const c = this.manager.getClient(s.playerId)
-      c?.ws?.sendText(payload)
+      if (!c?.ws) continue
+      // Never put invitation credentials into the shared snapshot.
+      if (this.mapBased && message.type === 'room_state' && s.playerId === this.hostPlayerId && this.status === 'lobby') {
+        const seatInvites: Record<number, string> = {}
+        for (const slot of message.room.seats) {
+          if (this.canRecruit(slot)) seatInvites[slot.team] = this.invitations.token(slot.team)
+        }
+        c.ws.sendText(encodeRoomMessage({...message, room: {...message.room, seatInvites}}))
+      } else {
+        payload ??= encodeRoomMessage(message)
+        c.ws.sendText(payload)
+      }
     }
   }
 
@@ -561,11 +620,61 @@ export class GameRoom {
     return fn()
   }
 
+  private occupySeat(
+    target: RoomSeatView,
+    client: ClientSession,
+    race: Sc2Race | 'random',
+    rosterMode: RosterMode,
+  ): void {
+    if (this.mapBased) {
+      this.displaced.set(target.team, backupSlot(target))
+      this.invitations.revoke(target.team)
+    }
+    target.role = 'human'
+    delete target.fixedCpu
+    target.playerId = client.playerId
+    target.name = client.name
+    target.race = race
+    target.rosterMode = rosterMode
+    target.ready = this.publicTable
+    target.connected = true
+    client.roomCode = this.code
+  }
+
+  /** Validate the entire accepted match before mutating any room or session. */
+  admitMatched(players: readonly {
+    client: ClientSession
+    team: number
+    race: Sc2Race | 'random'
+    rosterMode: RosterMode
+  }[]): boolean {
+    if (!this.publicTable || this.status !== 'lobby' || this.countdownEndsAt !== null || this.passwordHash || !players.length) return false
+    const active = this.activeSeats()
+    const ids = new Set(this.humanSeats().map(s => s.playerId))
+    const targets = new Map<number, RoomSeatView>()
+    for (const {client, team, race, rosterMode} of players) {
+      const target = active.find(s => s.team === team)
+      if (!target || !this.canRecruit(target) || targets.has(team) || ids.has(client.playerId) ||
+          client.roomCode || !client.ws?.isOpen || this.manager.getClient(client.playerId) !== client ||
+          !isValidSeatRace(race) || !isValidRosterMode(rosterMode)) return false
+      ids.add(client.playerId)
+      targets.set(team, target)
+    }
+    for (const {client, team, race, rosterMode} of players) {
+      this.occupySeat(targets.get(team)!, client, race, rosterMode)
+    }
+    this.addSystemChat(players.map(p => p.client.name).join('、') + ' 已确认匹配并入座')
+    this.broadcastState(true)
+    return true
+  }
+
   joinPlayer(
     client: ClientSession,
     preferredRace?: Sc2Race,
     rosterMode?: RosterMode,
     password?: string,
+    invitation?: string,
+    team?: number,
   ): {ok: true} | {ok: false; message: string; code?: string} {
     const existing = this.seatOfPlayer(client.playerId)
     if (existing) {
@@ -581,26 +690,29 @@ export class GameRoom {
     if (this.status === 'playing') {
       return {ok: false, message: '该房间已开战，无法中途加入新席位'}
     }
+    const available = this.activeSeats().filter(s => this.canRecruit(s))
+    let target: RoomSeatView | undefined
+    if (this.mapBased && invitation !== undefined) {
+      target = this.invitations.find(invitation, available)
+      if (!target) return {ok: false, message: '邀请已失效，请让房主重新邀请'}
+    } else if (team !== undefined) {
+      if (!this.publicTable) return {ok: false, message: '仅公开招募的备战桌可以指定席位'}
+      target = available.find(s => s.team === team)
+      if (!target) return {ok: false, message: '所选席位暂不可用，请重新选座'}
+    } else {
+      if (this.mapBased && this.isPrivate) return {ok: false, message: '该桌未开启公开招募，请先取得席位邀请'}
+      const side = this.manager.teammateSide(client.playerId, this)
+      target = available.find(s => s.side === side) ?? available.find(s => s.side === 1) ?? available[0]
+    }
     const pwCheck = this.verifyPassword(password)
     if (pwCheck.ok === false) return pwCheck
-    this.cancelCountdown('新玩家加入，开战倒计时已取消', false)
-    const active = this.activeSeats()
-    const side=this.manager.teammateSide(client.playerId,this)
-    const target =
-      active.find(s => s.side === side && s.role === 'open') ??
-      active.find(s => s.side === 1 && s.role === 'open') ??
-      active.find(s => s.role === 'open')
     if (!target) {
       return {ok: false, message: '房间席位已满'}
     }
-    target.role = 'human'
-    target.playerId = client.playerId
-    target.name = client.name
-    target.race = isValidRace(preferredRace) ? preferredRace : 'terran'
-    target.rosterMode = isValidRosterMode(rosterMode) ? rosterMode : 'custom'
-    target.ready = false
-    target.connected = true
-    client.roomCode = this.code
+    this.cancelCountdown('新玩家加入，开战倒计时已取消', false)
+    if (this.mapBased) this.resetGuestReadiness()
+    this.occupySeat(target, client, isValidRace(preferredRace) ? preferredRace : 'terran',
+      isValidRosterMode(rosterMode) ? rosterMode : 'custom')
     this.addSystemChat(`${client.name} 加入了房间（${target.side === 0 ? '我方' : '敌方'} ${target.slotIndex}号席）`)
     this.broadcastState(true)
     return {ok: true}
@@ -633,7 +745,11 @@ export class GameRoom {
       return false
     }
 
-    clearSeat(seat)
+    if (this.mapBased) {
+      configureSlot(seat, this.displaced.get(seat.team))
+      this.displaced.delete(seat.team)
+      this.resetGuestReadiness()
+    } else clearSeat(seat)
     this.cancelCountdown('有玩家离开，开战倒计时已取消', false)
 
     const remaining = this.humanSeats()
@@ -643,6 +759,7 @@ export class GameRoom {
     }
     if (this.hostPlayerId === playerId) {
       const nextHost = remaining[0]
+      this.invitations.reset()
       this.hostPlayerId = nextHost.playerId!
       nextHost.ready = true
       nextHost.isHost = true
@@ -665,6 +782,29 @@ export class GameRoom {
     return this.removePlayer(playerId, '断开了连接')
   }
 
+  private changeSetupMap(ref: RoomMapRef, layout?: LocalData | null): void {
+    const next = prepareRoomMap(ref, layout)
+    const moves: [RoomSeatView, RoomSeatView][] = []
+    // Plan both sides before changing the room. A failed shrink must not
+    // move anyone, discard a valid layout, or change a guest's readiness.
+    for (const side of [0, 1] as const) {
+      const limit = slotsOnSide(next.map.starts, side)
+      const group = this.seats.filter(s => s.side === side)
+      const overflow = group.filter(s => s.slotIndex > limit && s.role === 'human')
+      const free = group.filter(s => s.slotIndex <= limit && s.role !== 'human' && !s.fixedCpu && !this.pendingTeams.has(s.team))
+        .sort((a, b) => Number(a.role === 'cpu') - Number(b.role === 'cpu'))
+      if (overflow.length > free.length) throw Error('新地图无法容纳当前两队玩家，请先调整席位或换一张更大的地图')
+      overflow.forEach((seat, i) => moves.push([seat, free[i]]))
+    }
+    for (const [source, dest] of moves) this.movePlayer(source, dest)
+    this.map = next.map
+    this.customLayout = next.customLayout
+    this.localRegion = next.region
+    this.teamSize = slotsOnSide(this.map.starts, 0)
+    this.mapRevision++
+    this.invitations.reset()
+  }
+
   updateRoom(
     client: ClientSession,
     msg: Extract<ClientMessage, {type: 'update_room'}>,
@@ -677,6 +817,10 @@ export class GameRoom {
       this.sendError(client, '只有房主可以修改房间设置')
       return
     }
+    if (this.lockedForLaunch) {
+      this.sendError(client, '公开桌已进入开战倒计时，不能更改设置')
+      return
+    }
     if (msg.rosterMode !== undefined && !isValidRosterMode(msg.rosterMode)) {
       this.sendError(client, '无效的人族编制')
       return
@@ -685,19 +829,33 @@ export class GameRoom {
       this.sendError(client, '对战规则无效')
       return
     }
-    this.cancelCountdown('房间设置已更改，开战倒计时已取消', false)
     let layoutChanged = false
+    if (this.mapBased && (msg.map || msg.customLayout !== undefined)) {
+      try {
+        this.changeSetupMap(msg.map ?? this.map, msg.customLayout)
+        layoutChanged = true
+      } catch (err) {
+        this.sendError(client, err instanceof Error ? err.message : '地图校验失败')
+        return
+      }
+    }
+    this.cancelCountdown('房间设置已更改，开战倒计时已取消', false)
     if (msg.name !== undefined) {
       this.name = sanitizeName(msg.name, this.name)
     }
-    if (typeof msg.isPrivate === 'boolean') {
+    if (typeof msg.isPrivate === 'boolean' && msg.isPrivate !== this.isPrivate) {
       this.isPrivate = msg.isPrivate
+      if (this.mapBased) {
+        this.recruitingSince = this.publicTable ? Date.now() : 0
+        this.resetGuestReadiness()
+      }
     }
     if (msg.password !== undefined) {
+      this.invitations.reset()
       this.setPassword(msg.password)
       this.addSystemChat(this.passwordHash ? '房主已更新房间密码' : '房主已移除房间密码')
     }
-    if (msg.teamSize && msg.teamSize >= 1 && msg.teamSize <= 4 && msg.teamSize !== this.teamSize) {
+    if (!this.mapBased && msg.teamSize && msg.teamSize >= 1 && msg.teamSize <= 4 && msg.teamSize !== this.teamSize) {
       // Ensure no human is stranded beyond the new teamSize: move them into open slots first.
       const stranded = this.seats.filter(s => s.slotIndex > msg.teamSize! && s.role === 'human' && s.playerId)
       const destinations = this.seats.filter(d => d.slotIndex <= msg.teamSize! && d.role !== 'human')
@@ -722,7 +880,7 @@ export class GameRoom {
     // Legacy update_room requests may change the host's own choice only.
     const host = this.seatOfPlayer(client.playerId)
     if (msg.rosterMode && host) host.rosterMode = msg.rosterMode
-    if (msg.map && isValidMapId(msg.map.mapId)) {
+    if (!this.mapBased && msg.map && isValidMapId(msg.map.mapId)) {
       this.map = {
         mapId: msg.map.mapId,
         title: String(msg.map.title ?? msg.map.mapId).slice(0, 64),
@@ -737,7 +895,7 @@ export class GameRoom {
         layoutChanged = true
       }
     }
-    if (msg.customLayout !== undefined) {
+    if (!this.mapBased && msg.customLayout !== undefined) {
       if (msg.customLayout === null) {
         this.customLayout = null
         this.localRegion = null
@@ -762,7 +920,7 @@ export class GameRoom {
     }
     // Reset non-host ready flags when map or mode changes
     if (msg.rules !== undefined) this.configuredRules = msg.rules
-    if (msg.rules || msg.map || msg.teamSize || msg.rosterMode || msg.syncMode || msg.customLayout !== undefined) {
+    if (msg.rules || msg.map || (!this.mapBased && msg.teamSize) || msg.rosterMode || msg.syncMode || msg.customLayout !== undefined) {
       this.resetGuestReadiness()
     }
     this.broadcastState(layoutChanged)
@@ -774,6 +932,10 @@ export class GameRoom {
   ): void {
     if (this.status !== 'lobby') {
       this.sendError(client, '对局进行中无法修改席位')
+      return
+    }
+    if (this.lockedForLaunch) {
+      this.sendError(client, '公开桌已进入开战倒计时，不能更改席位')
       return
     }
     const target = this.activeSeats().find(s => s.team === msg.team)
@@ -792,15 +954,15 @@ export class GameRoom {
       this.cancelCountdown('席位或准备状态变动，开战倒计时已取消', false)
     }
 
-    // Move self into an open/empty seat
+    // A map-based room keeps unclaimed seats playable as computers.
     if (msg.takeSeat) {
       if (target === mySeat) return
-      if (target.role !== 'open' && target.role !== 'empty') {
+      if (this.mapBased ? !this.canRecruit(target) : target.role !== 'open' && target.role !== 'empty') {
         this.sendError(client, '目标席位已被占用')
         return
       }
       this.movePlayer(mySeat, target)
-      if (isHost) this.resetGuestReadiness()
+      if (isHost || this.mapBased) this.resetGuestReadiness()
       this.broadcastState()
       return
     }
@@ -829,9 +991,10 @@ export class GameRoom {
       }
       if (target.role !== 'human' || !target.playerId || target.playerId === this.hostPlayerId) return
       const prevHost = mySeat
+      this.invitations.reset()
       this.hostPlayerId = target.playerId
       prevHost.isHost = false
-      prevHost.ready = false
+      prevHost.ready = this.publicTable
       target.isHost = true
       target.ready = true
       this.addSystemChat(`${prevHost.name} 将房主权限移交给了 ${target.name}`)
@@ -847,8 +1010,8 @@ export class GameRoom {
         target.race = race
         target.rosterMode = rosterMode
         if (isHost) this.resetGuestReadiness()
-        else target.ready = false
-      } else if (typeof msg.ready === 'boolean') target.ready = isHost || msg.ready
+        else target.ready = this.publicTable
+      } else if (typeof msg.ready === 'boolean') target.ready = this.publicTable || isHost || msg.ready
       this.broadcastState()
       return
     }
@@ -862,17 +1025,28 @@ export class GameRoom {
       this.sendError(client, '无法直接覆盖已就座的玩家，可先移出')
       return
     }
+    if(this.pendingTeams.has(target.team)){
+      this.sendError(client,'席位正在等待匹配确认，暂时不能修改')
+      return
+    }
     const previousRole = target.role
     if (msg.role === 'empty' || msg.role === 'open') {
+      if (msg.role === 'empty') this.invitations.revoke(target.team)
       clearSeat(target, msg.role)
       if (previousRole === 'cpu') this.resetGuestReadiness()
     } else if (msg.role === 'cpu' || target.role === 'cpu') {
       const race = isValidSeatRace(msg.race) ? msg.race : target.race
       const rosterMode = msg.rosterMode ?? target.rosterMode ?? 'custom'
       const profile = isValidAiProfile(msg.aiProfile) ? msg.aiProfile : target.aiProfile
-      if (previousRole !== 'cpu' || target.race !== race || target.rosterMode !== rosterMode || target.aiProfile !== profile) {
+      const fixed = this.mapBased && (typeof msg.fixedCpu === 'boolean' ? msg.fixedCpu : !!target.fixedCpu)
+      if (previousRole !== 'cpu' || target.race !== race || target.rosterMode !== rosterMode ||
+          target.aiProfile !== profile || fixed !== !!target.fixedCpu) {
         this.resetGuestReadiness()
       }
+      if (fixed) {
+        this.invitations.revoke(target.team)
+        target.fixedCpu = true
+      } else delete target.fixedCpu
       target.role = 'cpu'
       target.ready = true
       target.race = race
@@ -895,6 +1069,10 @@ export class GameRoom {
 
   onCancelCountdown(client: ClientSession): void {
     if (this.status !== 'lobby' || this.countdownEndsAt === null) return
+    if (this.publicTable) {
+      this.sendError(client, '公开桌人齐后自动开战，离桌才会中断倒计时')
+      return
+    }
     if (client.playerId !== this.hostPlayerId) {
       this.sendError(client, '只有房主可以直接取消倒计时（取消准备也可中止）')
       return
@@ -911,7 +1089,11 @@ export class GameRoom {
       this.sendError(client, '只有房主可以随机打乱分队')
       return
     }
-    const active = this.activeSeats()
+    if (this.lockedForLaunch || this.pendingTeams.size) {
+      this.sendError(client, '匹配确认或开战倒计时中，不能重排分队')
+      return
+    }
+    const active = this.activeSeats().filter(s => !this.mapBased || (s.role !== 'empty' && !s.fixedCpu))
     const combatants = active
       .filter(s => s.role === 'human' || s.role === 'cpu')
       .map(s => ({...s}))
@@ -920,6 +1102,8 @@ export class GameRoom {
       return
     }
     this.cancelCountdown('房主重排分队，开战倒计时已取消', false)
+    this.invitations.reset()
+    this.displaced.clear()
     shuffleInPlace(combatants)
 
     for (const s of active) clearSeat(s, 'open')
@@ -940,58 +1124,10 @@ export class GameRoom {
       dst.aiProfile = src.aiProfile
       dst.connected = src.connected
       dst.isHost = src.role === 'human' && src.playerId === this.hostPlayerId
-      dst.ready = src.role === 'cpu' || dst.isHost
+      dst.ready = this.publicTable || src.role === 'cpu' || dst.isHost
     }
     this.addSystemChat('房主已随机打乱阵营分队')
     this.broadcastState()
-  }
-
-  populateMatchedPlayers(
-    participants: readonly {
-      client: ClientSession
-      race: Sc2Race | 'random'
-      rosterMode: RosterMode
-    }[],
-    cpuFillCount: number,
-  ): void {
-    const active = this.activeSeats()
-    for (const s of active) clearSeat(s, 'open')
-
-    type SlotSeed =
-      | {kind: 'human'; client: ClientSession; race: Sc2Race | 'random'; rosterMode: RosterMode}
-      | {kind: 'cpu'}
-    const seeds: SlotSeed[] = participants.map(p => ({kind: 'human', ...p}))
-    for (let i = 0; i < cpuFillCount; i++) seeds.push({kind: 'cpu'})
-    shuffleInPlace(seeds)
-
-    const side0Slots = active.filter(s => s.side === 0).sort((a, b) => a.slotIndex - b.slotIndex)
-    const side1Slots = active.filter(s => s.side === 1).sort((a, b) => a.slotIndex - b.slotIndex)
-    let i0 = 0
-    let i1 = 0
-    for (let k = 0; k < seeds.length; k++) {
-      const seed = seeds[k]
-      const pickSide0 = (k % 2 === 0 && i0 < side0Slots.length) || i1 >= side1Slots.length
-      const dst = pickSide0 ? side0Slots[i0++] : side1Slots[i1++]
-      if (!dst) continue
-      if (seed.kind === 'human') {
-        dst.role = 'human'
-        dst.playerId = seed.client.playerId
-        dst.name = seed.client.name
-        dst.race = seed.race
-        dst.rosterMode = seed.rosterMode
-        dst.connected = Boolean(seed.client.ws?.isOpen)
-        dst.isHost = seed.client.playerId === this.hostPlayerId
-        dst.ready = true
-        seed.client.roomCode = this.code
-      } else {
-        dst.role = 'cpu'
-        dst.race = 'random'
-        dst.rosterMode = 'custom'
-        dst.aiProfile = 'full'
-        dst.ready = true
-        dst.connected = false
-      }
-    }
   }
 
   private validateMatchReady(): {ok: true; combatants: RoomSeatView[]; side0: RoomSeatView[]; side1: RoomSeatView[]} | {ok: false; message: string} {
@@ -1002,9 +1138,19 @@ export class GameRoom {
     if (side0.length === 0 || side1.length === 0) {
       return {ok: false, message: '双方至少各需要 1 名玩家或电脑才能开战'}
     }
-    const unready = combatants.filter(s => s.role === 'human' && s.playerId !== this.hostPlayerId && !s.ready)
-    if (unready.length > 0) {
-      return {ok: false, message: `尚有玩家未准备：${unready.map(u => u.name).join('、')}`}
+    if (this.publicTable) {
+      if (this.pendingTeams.size || active.some(s => recruitable(s, true))) {
+        return {ok: false, message: '正在等待其他玩家入座'}
+      }
+      const humans = combatants.filter(s => s.role === 'human')
+      if (humans.length < 2 || humans.some(s => !s.connected || !s.playerId || !this.manager.getClient(s.playerId)?.ws?.isOpen)) {
+        return {ok: false, message: '公开桌至少需要两名真人，且所有人都要保持连接'}
+      }
+    } else {
+      const unready = combatants.filter(s => s.role === 'human' && s.playerId !== this.hostPlayerId && !s.ready)
+      if (unready.length > 0) {
+        return {ok: false, message: `尚有玩家未准备：${unready.map(u => u.name).join('、')}`}
+      }
     }
     if (this.map.mapId === 'local' && !this.customLayout) {
       return {ok: false, message: '请先由房主上传或选择有效的自定义地图'}
@@ -1021,9 +1167,44 @@ export class GameRoom {
     return {ok: true, combatants, side0, side1}
   }
 
+  /** Called while publishing the room list. Only the later timer may republish it. */
+  checkAutoStart(): void {
+    if (!this.publicTable || this.status !== 'lobby') return
+    if (!this.validateMatchReady().ok) {
+      if (this.countdownEndsAt !== null) this.cancelCountdown('有人离桌，继续招募玩家')
+      return
+    }
+    if (this.countdownEndsAt === null) this.beginCountdown()
+  }
+
+  private beginCountdown(): void {
+    const delay = this.publicTable ? PUBLIC_COUNTDOWN_MS : COUNTDOWN_MS
+    this.countdownEndsAt = Date.now() + delay
+    this.addSystemChat(this.publicTable ? '玩家已到齐，5 秒后自动开战。' : '战区点火倒计时：3 秒后正式部署（房主可随时取消）…')
+    this.broadcastState()
+    this.countdownTimer = setTimeout(() => {
+      this.countdownTimer = null
+      this.countdownEndsAt = null
+      if (this.status !== 'lobby') return
+      const recheck = this.validateMatchReady()
+      if (recheck.ok === false) {
+        this.addSystemChat('开战条件已变更，部署已取消：' + recheck.message)
+        this.broadcastState()
+      } else {
+        const host = this.manager.getClient(this.hostPlayerId)
+        this.launchAuthoritativeMatch(recheck.combatants, recheck.side0, recheck.side1, host)
+      }
+      this.manager.broadcastRoomList()
+    }, delay)
+  }
+
   startMatch(client: ClientSession, opts?: {immediate?: boolean}): void {
     if (this.status !== 'lobby') {
       this.sendError(client, '对局已经在进行中')
+      return
+    }
+    if (this.publicTable) {
+      this.sendError(client, '公开桌将在所有玩家入座后自动开战')
       return
     }
     if (!opts?.immediate && client.playerId !== this.hostPlayerId) {
@@ -1036,27 +1217,17 @@ export class GameRoom {
       return
     }
     if (!opts?.immediate) {
-      if (this.countdownEndsAt !== null) return
-      this.countdownEndsAt = Date.now() + COUNTDOWN_MS
-      this.addSystemChat('战区点火倒计时：3 秒后正式部署（房主可随时取消）…')
-      this.broadcastState()
-      this.countdownTimer = setTimeout(() => {
-        this.countdownTimer = null
-        this.countdownEndsAt = null
-        if (this.status !== 'lobby') return
-        const recheck = this.validateMatchReady()
-        if (recheck.ok === false) {
-          this.addSystemChat('开战条件已变更，部署已取消：' + recheck.message)
-          this.broadcastState()
-          return
-        }
-        const host = this.manager.getClient(this.hostPlayerId)
-        this.launchAuthoritativeMatch(recheck.combatants, recheck.side0, recheck.side1, host)
-        this.manager.broadcastRoomList()
-      }, COUNTDOWN_MS)
+      if (this.countdownEndsAt === null) this.beginCountdown()
       return
     }
     this.launchAuthoritativeMatch(check.combatants, check.side0, check.side1, client)
+  }
+
+  private closeRecruitment(): void {
+    if (!this.publicTable) return
+    this.isPrivate = true
+    this.recruitingSince = 0
+    this.resetGuestReadiness()
   }
 
   private recordStateAction(action: LockstepAction): void {
@@ -1125,6 +1296,9 @@ export class GameRoom {
         }
         this.sim = null
         this.simBundle = null
+        // A bad layout must not retry automatically every five seconds.
+        this.closeRecruitment()
+        this.broadcastState()
         return
       }
     } else {
@@ -1133,8 +1307,10 @@ export class GameRoom {
       this.simBundle = null
     }
 
+    this.invitations.reset()
     this.status = 'playing'
     this.matchStarted = false
+    this.recordVictory = this.scenario === 'training' ? undefined : this.manager.trackTavernMatch(seats,combatants)
     this.matchPlayers.clear()
 
     for (const s of combatants) {
@@ -1665,6 +1841,11 @@ export class GameRoom {
 
   private finishMatch(explicitWinnerSide?: PlayerSide | null): void {
     const winnerSide = explicitWinnerSide !== undefined ? explicitWinnerSide : (this.sim?.winnerSide ?? null)
+    // A relay can end on client reports. Only the authoritative simulator
+    // may award persistent results, including after a switch back to state.
+    if (this.matchStarted && this.syncMode === 'state' && this.sim && this.sim.winnerSide !== null) {
+      this.recordVictory?.(this.sim.winnerSide)
+    }
     this.stopMatch()
     this.broadcast({type: 'match_ended', winnerSide})
     // Reset seats back to lobby state for rematch
@@ -1699,6 +1880,9 @@ export class GameRoom {
       this.lockstepTimer = null
     }
     this.matchStarted = false
+    this.recordVictory = undefined
+    // Preserve the roster for a rematch without starting an endless loop.
+    if (this.status === 'playing') this.closeRecruitment()
     this.status = 'lobby'
     this.sim = null
     this.simBundle = null
@@ -1724,9 +1908,37 @@ export class RoomManager {
   private readonly clients = new Map<string, ClientSession>()
   private readonly tokens = new Map<string, string>() // token -> playerId
   private readonly rooms = new Map<string, GameRoom>()
-  private readonly tavern = new Tavern(this.rooms)
-  private readonly mmQueues: Record<1 | 2 | 3 | 4, MatchmakingEntry[]> = {1: [], 2: [], 3: [], 4: []}
-  private readonly mmProposals = new Map<string, MatchmakingProposal>()
+  private readonly tavern = new Tavern(this.rooms, {
+    available: id => !!this.freePlayer(id),
+    valid: (race,rosterMode) => isValidRace(race) && isValidRosterMode(rosterMode),
+    open: (host,guest) => this.openDuel(host,guest),
+  })
+  private readonly quick = new QuickMatchPool({
+    rooms:this.rooms,
+    client:id=>this.clients.get(id),
+    party:id=>this.tavern.matchParty(id),
+    publish:created=>this.broadcastRoomList(created),
+    notify:(id,message)=>this.clients.get(id)?.ws?.sendText(JSON.stringify({type:'error',message} satisfies ServerMessage)),
+    create:(map,rules,picks)=>{
+      const host=picks.find(e=>e.team===SIDE_TEAM_IDS[0][0])!
+      const first=this.clients.get(host.playerId)!
+      const code=makeRoomCode(new Set(this.rooms.keys()))
+      const room=new GameRoom(this,code,first,{
+        mapBased:true, isPrivate:false, name:'快速匹配 · '+picks.length+' 人桌',
+        map:map.map,customLayout:map.customLayout,rules,scenario:'sc2',rosterMode:host.rosterMode,
+        race:host.race==='random'?'terran':host.race,
+      })
+      room.seatOfPlayer(first.playerId)!.race=host.race
+      const guests=picks.filter(e=>e!==host).map(e=>({...e,client:this.clients.get(e.playerId)!}))
+      if(room.map.starts!==picks.length || !room.admitMatched(guests)){
+        room.dispose()
+        return
+      }
+      this.rooms.set(code,room)
+      first.roomCode=code
+      return room
+    },
+  })
   private mmSweepTimer: ReturnType<typeof setInterval> | null = null
   private playerSeq = 0
   private tickSamples = 0
@@ -1745,6 +1957,36 @@ export class RoomManager {
 
   teammateSide(playerId:string,room:GameRoom) {
     return this.tavern.teammateSide(playerId,room)
+  }
+
+  trackTavernMatch(seats:readonly MatchSeatSpec[], combatants:readonly RoomSeatView[]) {
+    return this.tavern.trackMatch(seats,combatants)
+  }
+
+  private freePlayer(playerId:string): ClientSession | undefined {
+    const client = this.clients.get(playerId)
+    if (!client?.ws?.isOpen || client.roomCode || this.quick.has(playerId)) return
+    return client
+  }
+
+  private openDuel(host:DuelSeat, guest:DuelSeat): GameRoom | undefined {
+    const first = this.freePlayer(host.playerId)
+    const second = this.freePlayer(guest.playerId)
+    if (!first || !second || first === second) return
+    const code = makeRoomCode(new Set(this.rooms.keys()))
+    const room = new GameRoom(this,code,first,{
+      name:'酒馆约战 · 1V1', teamSize:1, isPrivate:true, scenario:'sc2', rules:'starcraft',
+      syncMode:'state', race:host.race, rosterMode:host.rosterMode,
+    })
+    this.rooms.set(code,room)
+    first.roomCode = code
+    // Normal admission sends the complete room to both players and leaves
+    // the guest unready. A challenge never cancels matchmaking or starts play.
+    const joined = room.joinPlayer(second,guest.race,guest.rosterMode)
+    if (joined.ok) return room
+    first.roomCode = null
+    this.rooms.delete(code)
+    room.dispose()
   }
 
   pruneEmptyRoom(code: string): void {
@@ -1783,8 +2025,7 @@ export class RoomManager {
     for (const c of this.clients.values()) {
       if (c.ws?.isOpen) connectedPlayers++
     }
-    let queuedPlayers = 0
-    for (const sz of [1, 2, 3, 4] as const) queuedPlayers += this.mmQueues[sz].length
+    const queuedPlayers = this.quick.size
     const mem = process.memoryUsage()
     return {
       ok: true,
@@ -1809,13 +2050,16 @@ export class RoomManager {
   }
 
   broadcastRoomList(created?: GameRoom): void {
+    this.quick.refresh()
+    for (const room of this.rooms.values()) room.checkAutoStart()
     const payload = JSON.stringify({type: 'room_list', rooms: this.roomSummaries()} satisfies ServerMessage)
     for (const c of this.clients.values()) {
       if (c.ws?.isOpen && (!c.roomCode || this.tavern.present(c.playerId))) {
         c.ws.sendText(payload)
       }
     }
-    this.tavern.roomsChanged(created)
+    this.tavern.roomsChanged(created,this.quick.views())
+    this.broadcastMatchmakingState()
   }
 
   attachConnection(ws: WsConnection): void {
@@ -1845,6 +2089,7 @@ export class RoomManager {
             if (existing.ws && existing.ws !== ws) {
               // A room reconnect token never authorizes the new socket to act
               // as the previous tavern account, even if close is asynchronous.
+              this.quick.leave(existing.playerId)
               this.tavern.disconnect(existing.playerId)
               existing.ws.close(1000, 'replaced by new session')
             }
@@ -1862,23 +2107,24 @@ export class RoomManager {
             this.tokens.set(token, playerId)
           }
 
+          boundClient.lastMatchmaking=undefined
+          const restoring = boundClient.roomCode ? this.rooms.get(boundClient.roomCode) : undefined
           ws.sendText(JSON.stringify({
             type: 'welcome',
             playerId: boundClient.playerId,
             token: boundClient.token,
             name: boundClient.name,
             serverVersion: SERVER_VERSION,
+            supportsPreparation: true, supportsQuickMatch: true, serverNow:Date.now(),
+            restoringRoom: restoring?.code,
           } satisfies ServerMessage))
 
           // If player was in an active room/match, restore it immediately
-          if (boundClient.roomCode) {
-            const room = this.rooms.get(boundClient.roomCode)
-            if (room) {
-              room.joinPlayer(boundClient)
-              return
-            }
-            boundClient.roomCode = null
+          if (restoring) {
+            restoring.joinPlayer(boundClient)
+            return
           }
+          boundClient.roomCode = null
           ws.sendText(JSON.stringify({type: 'room_list', rooms: this.roomSummaries()} satisfies ServerMessage))
           ws.sendText(JSON.stringify({type: 'mm_state', matchmaking: this.matchmakingSnapshotFor(boundClient.playerId)} satisfies ServerMessage))
           return
@@ -1896,7 +2142,7 @@ export class RoomManager {
         boundClient.ws = null
         boundClient.disconnectedAt = Date.now()
         this.tavern.disconnect(boundClient.playerId)
-        this.removePlayerFromMatchmaking(boundClient.playerId, true)
+        this.quick.leave(boundClient.playerId)
         if (boundClient.roomCode) {
           const room = this.rooms.get(boundClient.roomCode)
           if (room) {
@@ -1916,6 +2162,7 @@ export class RoomManager {
         const previous = client.name
         if (msg.type === 'tavern') {
           this.tavern.handle(client, msg)
+          if (this.quick.active && ['enter','join_party','leave_party'].includes(msg.action)) this.broadcastRoomList()
           if (msg.action === 'enter' && client.roomCode && this.tavern.present(client.playerId)) {
             client.ws?.sendText(JSON.stringify({type: 'room_list', rooms: this.roomSummaries()} satisfies ServerMessage))
           }
@@ -1943,10 +2190,21 @@ export class RoomManager {
           client.ws?.sendText(JSON.stringify({type: 'error', message: '对战规则无效'} satisfies ServerMessage))
           return
         }
-        this.removePlayerFromMatchmaking(client.playerId, false)
+        if (msg.mapBased && !this.freePlayer(client.playerId)) {
+          client.ws?.sendText(JSON.stringify({type: 'error', message: '请先退出当前房间或匹配'} satisfies ServerMessage))
+          return
+        }
+        this.quick.leave(client.playerId)
         if (client.roomCode) this.leaveCurrentRoom(client)
         const code = makeRoomCode(new Set(this.rooms.keys()))
-        const room = new GameRoom(this, code, client, msg)
+        let room: GameRoom
+        try {
+          room = new GameRoom(this, code, client, msg)
+        } catch (err) {
+          const message = err instanceof Error ? err.message : '房间设置无效'
+          client.ws?.sendText(JSON.stringify({type: 'error', message} satisfies ServerMessage))
+          return
+        }
         this.rooms.set(code, room)
         client.roomCode = code
         room.broadcastState(true)
@@ -1960,9 +2218,19 @@ export class RoomManager {
           client.ws?.sendText(JSON.stringify({type: 'error', message: `未找到房间 ${code}`} satisfies ServerMessage))
           return
         }
+        if (room.mapBased && client.roomCode !== code && !this.freePlayer(client.playerId)) {
+          client.ws?.sendText(JSON.stringify({type: 'error', message: '请先退出当前房间或匹配'} satisfies ServerMessage))
+          return
+        }
+        if (msg.invitation !== undefined && (!room.mapBased || typeof msg.invitation !== 'string')) {
+          client.ws?.sendText(JSON.stringify({type: 'error', message: '邀请已失效'} satisfies ServerMessage))
+          return
+        }
         if (client.roomCode && client.roomCode !== code) this.leaveCurrentRoom(client)
-        this.removePlayerFromMatchmaking(client.playerId, false)
-        const res = room.joinPlayer(client, msg.race, msg.rosterMode, msg.password)
+        this.quick.leave(client.playerId)
+        const invitation = msg.invitation === undefined ? undefined
+          : this.tavern.resolveInvite(client.playerId, code, msg.invitation) ?? msg.invitation
+        const res = room.joinPlayer(client, msg.race, msg.rosterMode, msg.password, invitation, msg.team)
         if (res.ok === false) {
           client.ws?.sendText(JSON.stringify({
             type: 'error',
@@ -1971,6 +2239,7 @@ export class RoomManager {
           } satisfies ServerMessage))
           return
         }
+        if (msg.invitation) this.tavern.completeInvite(client.playerId,msg.invitation)
         this.broadcastRoomList()
         return
       }
@@ -2021,12 +2290,14 @@ export class RoomManager {
         const room = client.roomCode ? this.rooms.get(client.roomCode) : undefined
         if (!room) return
         room.onCancelCountdown(client)
+        this.broadcastRoomList()
         return
       }
       case 'shuffle_teams': {
         const room = client.roomCode ? this.rooms.get(client.roomCode) : undefined
         if (!room) return
         room.shuffleTeams(client)
+        this.broadcastRoomList()
         return
       }
       case 'quick_join': {
@@ -2038,15 +2309,15 @@ export class RoomManager {
         return
       }
       case 'mm_leave': {
-        this.removePlayerFromMatchmaking(client.playerId, false)
+        this.quick.leave(client.playerId)
         return
       }
       case 'mm_accept': {
-        this.acceptMatchmaking(client, msg.proposalId)
+        this.quick.accept(client.playerId, msg.proposalId)
         return
       }
       case 'mm_decline': {
-        this.declineMatchmaking(client, msg.proposalId, '你已拒绝本次匹配对局')
+        this.quick.decline(client.playerId, msg.proposalId)
         return
       }
       case 'match_ready': {
@@ -2097,83 +2368,30 @@ export class RoomManager {
     }
   }
 
-  private matchmakingCounts(): MatchmakingQueueCounts {
-    return {
-      '1': this.mmQueues[1].length,
-      '2': this.mmQueues[2].length,
-      '3': this.mmQueues[3].length,
-      '4': this.mmQueues[4].length,
-    }
+  matchmakingSnapshotFor(playerId:string):MatchmakingStateSnapshot {
+    return this.quick.snapshot(playerId)
   }
 
-  private findQueuedEntry(playerId: string): MatchmakingEntry | undefined {
-    for (const sz of [1, 2, 3, 4] as const) {
-      const hit = this.mmQueues[sz].find(e => e.playerId === playerId)
-      if (hit) return hit
-    }
-    return undefined
-  }
-
-  private findProposalForPlayer(playerId: string): MatchmakingProposal | undefined {
-    for (const p of this.mmProposals.values()) {
-      if (p.entries.some(e => e.playerId === playerId)) return p
-    }
-    return undefined
-  }
-
-  matchmakingSnapshotFor(playerId: string): MatchmakingStateSnapshot {
-    const counts = this.matchmakingCounts()
-    const entry = this.findQueuedEntry(playerId)
-    const prop = this.findProposalForPlayer(playerId)
-    return {
-      counts,
-      ticket: entry
-        ? {
-            teamSize: entry.teamSize,
-            race: entry.race,
-            rosterMode: entry.rosterMode,
-            fillCpuOnTimeout: entry.fillCpuOnTimeout,
-            timeoutSec: entry.timeoutSec,
-            startedAt: entry.startedAt,
-            queuedCount: this.mmQueues[entry.teamSize].length,
-            neededCount: entry.teamSize * 2,
-          }
-        : null,
-      proposal: prop
-        ? {
-            proposalId: prop.proposalId,
-            teamSize: prop.teamSize,
-            mapTitle: prop.mapPick.map.title,
-            expiresAt: prop.expiresAt,
-            acceptedCount: prop.accepted.size,
-            totalHumans: prop.entries.length,
-            acceptedByMe: prop.accepted.has(playerId),
-            cpuFillCount: prop.cpuFillCount,
-          }
-        : null,
-    }
-  }
-
-  private broadcastMatchmakingState(): void {
-    for (const c of this.clients.values()) {
-      if (!c.ws?.isOpen) continue
-      if (!c.roomCode || this.findQueuedEntry(c.playerId) || this.findProposalForPlayer(c.playerId)) {
-        c.ws.sendText(JSON.stringify({
-          type: 'mm_state',
-          matchmaking: this.matchmakingSnapshotFor(c.playerId),
-        } satisfies ServerMessage))
-      }
+  private broadcastMatchmakingState():void {
+    for(const client of this.clients.values()){
+      if(!client.ws?.isOpen || client.roomCode){client.lastMatchmaking=undefined;continue}
+      const payload=JSON.stringify({type:'mm_state',matchmaking:this.quick.snapshot(client.playerId)} satisfies ServerMessage)
+      if(payload===client.lastMatchmaking)continue
+      client.lastMatchmaking=payload
+      client.ws.sendText(payload)
     }
   }
 
   private quickJoinRoom(client: ClientSession, msg: Extract<ClientMessage, {type: 'quick_join'}>): void {
-    if (client.roomCode) this.leaveCurrentRoom(client)
-    this.removePlayerFromMatchmaking(client.playerId, false)
+    if(client.roomCode || this.quick.has(client.playerId)){
+      client.ws?.sendText(JSON.stringify({type:'error',message:'请先离开当前对局或取消匹配'} satisfies ServerMessage))
+      return
+    }
 
     const candidates = Array.from(this.rooms.values()).filter(r => {
       if (r.status !== 'lobby' || r.isPrivate || r.summary().hasPassword) return false
       if (msg.teamSize && r.teamSize !== msg.teamSize) return false
-      return r.activeSeats().some(s => s.role === 'open')
+      return r.activeSeats().some(s => r.canRecruit(s))
     })
 
     if (!candidates.length) {
@@ -2181,7 +2399,7 @@ export class RoomManager {
         type: 'error',
         code: 'NO_OPEN_ROOM',
         message: msg.teamSize
-          ? `当前暂无可加入的 ${msg.teamSize}V${msg.teamSize} 公开房间，可发起自动匹配或创建房间`
+          ? '当前筛选范围没有可加入的公开桌，请调整人数筛选。'
           : '当前暂无可加入的公开房间，可发起自动匹配或创建房间',
       } satisfies ServerMessage))
       return
@@ -2191,8 +2409,8 @@ export class RoomManager {
       const ha = a.humanSeats().length
       const hb = b.humanSeats().length
       if (hb !== ha) return hb - ha
-      const oa = a.activeSeats().filter(s => s.role === 'open').length
-      const ob = b.activeSeats().filter(s => s.role === 'open').length
+      const oa = a.activeSeats().filter(s => a.canRecruit(s)).length
+      const ob = b.activeSeats().filter(s => b.canRecruit(s)).length
       return oa - ob
     })
 
@@ -2209,195 +2427,19 @@ export class RoomManager {
     this.broadcastRoomList()
   }
 
-  private joinMatchmaking(client: ClientSession, msg: Extract<ClientMessage, {type: 'mm_join'}>): void {
-    if (client.roomCode) this.leaveCurrentRoom(client)
-    this.removePlayerFromMatchmaking(client.playerId, false)
-    const teamSize: 1 | 2 | 3 | 4 = msg.teamSize >= 1 && msg.teamSize <= 4 ? msg.teamSize : 1
-    const race: Sc2Race | 'random' = isValidSeatRace(msg.race) ? msg.race : 'terran'
-    const rosterMode: RosterMode = isValidRosterMode(msg.rosterMode) ? msg.rosterMode : 'custom'
-    const timeoutSec = Math.max(8, Math.min(90, Math.round(msg.timeoutSec ?? MM_DEFAULT_TIMEOUT_SEC)))
-    const entry: MatchmakingEntry = {
-      playerId: client.playerId,
-      teamSize,
-      race,
-      rosterMode,
-      fillCpuOnTimeout: msg.fillCpuOnTimeout !== false,
-      timeoutSec,
-      startedAt: Date.now(),
+  private joinMatchmaking(client:ClientSession,msg:Extract<ClientMessage,{type:'mm_join'}>):void {
+    if(client.roomCode || (msg.rules!==undefined && !isMatchRules(msg.rules))){
+      client.ws?.sendText(JSON.stringify({type:'error',message:client.roomCode?'请先离开当前桌位':'请选择有效的对战规则'} satisfies ServerMessage))
+      return
     }
-    this.mmQueues[teamSize].push(entry)
-    this.broadcastMatchmakingState()
-    this.tryFormMatch(teamSize)
-  }
-
-  private removePlayerFromMatchmaking(playerId: string, disconnected: boolean): void {
-    let changed = false
-    for (const sz of [1, 2, 3, 4] as const) {
-      const q = this.mmQueues[sz]
-      const idx = q.findIndex(e => e.playerId === playerId)
-      if (idx !== -1) {
-        q.splice(idx, 1)
-        changed = true
-      }
-    }
-    const prop = this.findProposalForPlayer(playerId)
-    if (prop) {
-      this.cancelProposal(prop, playerId, disconnected ? '有玩家断线，已重新放回匹配队列' : '有玩家取消了匹配，已重新放回匹配队列')
-      changed = true
-    }
-    if (changed) this.broadcastMatchmakingState()
-  }
-
-  private tryFormMatch(teamSize: 1 | 2 | 3 | 4, allowCpuFill = false): void {
-    const q = this.mmQueues[teamSize]
-    const needed = teamSize * 2
-    if (q.length === 0) return
-    if (q.length < needed && !allowCpuFill) return
-    const takeCount = Math.min(needed, q.length)
-    const picked = q.splice(0, takeCount)
-    const cpuFillCount = Math.max(0, needed - picked.length)
-    void this.createMatchProposal(teamSize, picked, cpuFillCount)
-  }
-
-  private async createMatchProposal(
-    teamSize: 1 | 2 | 3 | 4,
-    entries: readonly MatchmakingEntry[],
-    cpuFillCount: number,
-  ): Promise<void> {
-    const alive = entries.filter(e => {
-      const c = this.clients.get(e.playerId)
-      return Boolean(c?.ws?.isOpen && !c.roomCode)
+    this.quick.join({
+      playerId:client.playerId,rules:msg.rules??'starcraft',
+      teamSize:msg.teamSize===2||msg.teamSize===3||msg.teamSize===4?msg.teamSize:1,
+      race:isValidSeatRace(msg.race)?msg.race:'terran',
+      rosterMode:isValidRosterMode(msg.rosterMode)?msg.rosterMode:'custom',
+      startedAt:Date.now(),
     })
-    if (alive.length === 0) {
-      this.broadcastMatchmakingState()
-      return
-    }
-    if (alive.length < entries.length && cpuFillCount === 0) {
-      this.mmQueues[teamSize].unshift(...alive)
-      this.broadcastMatchmakingState()
-      return
-    }
-    const mapPick = await pickMatchmakingMap(teamSize)
-    const proposalId = 'mm_' + randomBytes(5).toString('hex')
-    const finalCpuFill = Math.max(0, teamSize * 2 - alive.length)
-    const proposal: MatchmakingProposal = {
-      proposalId,
-      teamSize,
-      entries: alive,
-      cpuFillCount: finalCpuFill,
-      mapPick,
-      expiresAt: Date.now() + MM_PROPOSAL_MS,
-      accepted: new Set<string>(),
-      timer: null,
-    }
-    proposal.timer = setTimeout(() => {
-      this.expireProposal(proposalId)
-    }, MM_PROPOSAL_MS)
-    this.mmProposals.set(proposalId, proposal)
-    this.broadcastMatchmakingState()
-  }
-
-  private acceptMatchmaking(client: ClientSession, proposalId: string): void {
-    const prop = this.mmProposals.get(proposalId)
-    if (!prop) return
-    if (!prop.entries.some(e => e.playerId === client.playerId)) return
-    prop.accepted.add(client.playerId)
-    if (prop.accepted.size >= prop.entries.length) {
-      this.finalizeProposal(prop)
-      return
-    }
-    this.broadcastMatchmakingState()
-  }
-
-  private declineMatchmaking(client: ClientSession, proposalId: string, selfReason: string): void {
-    const prop = this.mmProposals.get(proposalId)
-    if (!prop) return
-    if (!prop.entries.some(e => e.playerId === client.playerId)) return
-    this.cancelProposal(prop, client.playerId, '有玩家未接受匹配，已为您重新排入队首')
-    client.ws?.sendText(JSON.stringify({type: 'error', message: selfReason} satisfies ServerMessage))
-    this.broadcastMatchmakingState()
-  }
-
-  private expireProposal(proposalId: string): void {
-    const prop = this.mmProposals.get(proposalId)
-    if (!prop) return
-    this.mmProposals.delete(proposalId)
-    if (prop.timer) {
-      clearTimeout(prop.timer)
-      prop.timer = null
-    }
-    const requeued: MatchmakingEntry[] = []
-    for (const e of prop.entries) {
-      const c = this.clients.get(e.playerId)
-      if (!c?.ws?.isOpen || c.roomCode) continue
-      if (prop.accepted.has(e.playerId)) {
-        requeued.push({...e, startedAt: Date.now()})
-        c.ws.sendText(JSON.stringify({type: 'error', message: '对方超时未确认，已自动回到队列首位'} satisfies ServerMessage))
-      } else {
-        c.ws.sendText(JSON.stringify({type: 'error', message: '匹配确认超时，已退出排队'} satisfies ServerMessage))
-      }
-    }
-    if (requeued.length) {
-      this.mmQueues[prop.teamSize].unshift(...requeued)
-    }
-    this.broadcastMatchmakingState()
-  }
-
-  private cancelProposal(prop: MatchmakingProposal, offenderPlayerId: string, noticeForOthers: string): void {
-    this.mmProposals.delete(prop.proposalId)
-    if (prop.timer) {
-      clearTimeout(prop.timer)
-      prop.timer = null
-    }
-    const requeued: MatchmakingEntry[] = []
-    for (const e of prop.entries) {
-      if (e.playerId === offenderPlayerId) continue
-      const c = this.clients.get(e.playerId)
-      if (!c?.ws?.isOpen || c.roomCode) continue
-      requeued.push(e)
-      c.ws.sendText(JSON.stringify({type: 'error', message: noticeForOthers} satisfies ServerMessage))
-    }
-    if (requeued.length) {
-      this.mmQueues[prop.teamSize].unshift(...requeued)
-    }
-  }
-
-  private finalizeProposal(prop: MatchmakingProposal): void {
-    this.mmProposals.delete(prop.proposalId)
-    if (prop.timer) {
-      clearTimeout(prop.timer)
-      prop.timer = null
-    }
-    const participants: {client: ClientSession; race: Sc2Race | 'random'; rosterMode: RosterMode}[] = []
-    for (const e of prop.entries) {
-      const c = this.clients.get(e.playerId)
-      if (c?.ws?.isOpen && !c.roomCode) {
-        participants.push({client: c, race: e.race, rosterMode: e.rosterMode})
-      }
-    }
-    if (!participants.length) {
-      this.broadcastMatchmakingState()
-      return
-    }
-    const host = participants[0].client
-    const code = makeRoomCode(new Set(this.rooms.keys()))
-    const room = new GameRoom(this, code, host, {
-      name: `自动匹配 · ${prop.teamSize}V${prop.teamSize}`,
-      teamSize: prop.teamSize,
-      map: prop.mapPick.map,
-      customLayout: prop.mapPick.customLayout,
-      scenario: 'sc2',
-      rosterMode: participants[0].rosterMode,
-      race: participants[0].race === 'random' ? 'terran' : participants[0].race,
-      isPrivate: true,
-    })
-    const cpuCount = Math.max(0, prop.teamSize * 2 - participants.length)
-    room.populateMatchedPlayers(participants, cpuCount)
-    this.rooms.set(code, room)
-    room.broadcastState(true)
-    room.startMatch(host, {immediate: true})
-    this.broadcastRoomList()
-    this.broadcastMatchmakingState()
+    this.tavern.sweep(Date.now())
   }
 
   private sweepMatchmakingTimeouts(): void {
@@ -2412,23 +2454,8 @@ export class RoomManager {
       this.tokens.delete(client.token)
       this.clients.delete(id)
     }
-    for (const sz of [1, 2, 3, 4] as const) {
-      const q = this.mmQueues[sz]
-      if (!q.length) continue
-      for (let i = q.length - 1; i >= 0; i--) {
-        const c = this.clients.get(q[i].playerId)
-        if (!c?.ws?.isOpen || c.roomCode) q.splice(i, 1)
-      }
-      if (!q.length) continue
-      if (q.length >= sz * 2) {
-        this.tryFormMatch(sz, false)
-        continue
-      }
-      const timedOut = q.some(e => e.fillCpuOnTimeout && now - e.startedAt >= e.timeoutSec * 1000)
-      if (timedOut) {
-        this.tryFormMatch(sz, true)
-      }
-    }
+    // A party may have changed during the disconnect grace period.
+    if(this.quick.active)this.quick.sweep()
   }
 
   private leaveCurrentRoom(client: ClientSession): void {
@@ -2448,11 +2475,7 @@ export class RoomManager {
       clearInterval(this.mmSweepTimer)
       this.mmSweepTimer = null
     }
-    for (const p of this.mmProposals.values()) {
-      if (p.timer) clearTimeout(p.timer)
-    }
-    this.mmProposals.clear()
-    for (const sz of [1, 2, 3, 4] as const) this.mmQueues[sz].length = 0
+    this.quick.dispose()
     for (const r of this.rooms.values()) r.dispose()
     this.rooms.clear()
   }

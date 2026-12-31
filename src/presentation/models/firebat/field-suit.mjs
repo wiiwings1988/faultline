@@ -5,6 +5,7 @@ import profile from '../../../../assets/units/firebat/07/Firebat-07-Motion.json'
 import {Suit} from './suit.mjs'
 import {FirebatPose} from './retarget.mjs'
 import {FirebatForefeet} from './forefoot.mjs'
+import {poseSampleDue} from '../field-pose.mjs'
 
 const {clamp,smoothstep}=MathUtils
 
@@ -81,7 +82,7 @@ export class FieldSuit extends Suit {
     }
   }
 
-  update(entity,time){
+  update(entity,time,inView=true){
     const {mode}=entity.firebat
     const dt=Math.max(0,time-(this.previous??time))
     this.previous=time
@@ -99,8 +100,8 @@ export class FieldSuit extends Suit {
       if(modeChanged)this.since=time
       this.lastMode=mode
       age=Math.max(0,time-this.since)
-      const cadence=moving||driver==='basic'||this.changeAt!==undefined?0.016:0.032
-      if(driverChanged||modeChanged||time<this.#lastPoseSample||time-this.#lastPoseSample>=cadence){
+      const offscreen=moving||driver==='basic'||this.changeAt!==undefined ? .016 : .032
+      if(driverChanged||modeChanged||poseSampleDue(time,this.#lastPoseSample,inView,offscreen)){
         this.#lastPoseSample=time
         const breathing=(time+entity.id*.327)%stand.duration
         // Attack loops only on the source rig. Exhaust receives continuous
@@ -128,14 +129,14 @@ export class FieldSuit extends Suit {
     }
     // March.step only owns local X pitch. Clear the preceding source
     // yaw/roll, including any remaining crossfade, before each solve.
-    if(driverChanged||time<this.#lastPoseSample||time-this.#lastPoseSample>=0.016){
+    if(driverChanged||this.lastMode!==mode||poseSampleDue(time,this.#lastPoseSample,inView,.016)){
       this.#lastPoseSample=time
       for(const leg of this.march.legs)leg.boot.quaternion.identity()
       age=super.update(entity,time)
       this.settle(time)
       this.#lastPoseAge=age
     }else{
-      age=this.#lastPoseAge+dt
+      age=this.#lastPoseAge+(time-this.#lastPoseSample)
     }
     this.setFeet(false)
     return age

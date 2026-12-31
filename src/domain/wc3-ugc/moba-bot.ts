@@ -1,4 +1,4 @@
-import {detHypot} from '../../units/det-math.ts'
+import {detAtan2, detCos, detHypot, detSin} from '../../units/det-math.ts'
 import type {Actor} from '../actor.ts'
 import {D, HZ, NEUTRAL_TEAM, type Command, type Pos} from '../shared.ts'
 import {WC3_PLAYER_NEUTRAL_PASSIVE} from './constants.ts'
@@ -9,6 +9,7 @@ type BotSlotPlan = {
   readonly team: number
   readonly force: number
   readonly lane: 0 | 1 | 2 // 0 = Top/Left, 1 = Mid, 2 = Bot/Right
+  readonly mode: 'moba' | 'arena'
   readonly pickTick: number
   readonly preferredHeroes: readonly string[]
   pickedHero: boolean
@@ -47,14 +48,13 @@ export class Wc3UgcMobaBotDirector {
   private active = false
   private forceBases = new Map<number, Pos>()
 
-  /** Inspect player slots before `config()/main()` to activate 3v3 AI hero slots on 2-force MOBA maps. */
+  /** Inspect player slots before `config()/main()` to activate 3v3 AI hero slots on 2-force MOBA maps or autonomous PvP opponents on pure multi-team Arena/Frenzy maps. */
   prepareSlots(state: Wc3UgcRuntimeState): void {
     const players = state.payload.players
     const hasHeroTavern = Object.values(state.payload.units).some(u =>
       (u.sellUnits?.length ?? 0) >= 4 &&
       u.sellUnits!.some(code => state.payload.units[code]?.isHero),
     )
-    if (!hasHeroTavern) return
 
     const compByForce = new Map<number, number>()
     const usersByForce = new Map<number, number[]>()
@@ -69,28 +69,45 @@ export class Wc3UgcMobaBotDirector {
       }
     }
     const humanForce = state.playerForces.get(state.humanWcPlayer) ?? 0
-    const enemyForce = [...usersByForce.keys()].find(f => f !== humanForce)
-    if (enemyForce === undefined) return
-    if (!compByForce.get(humanForce) || !compByForce.get(enemyForce)) return
+    const otherForces = [...usersByForce.keys()].filter(f => f !== humanForce)
+    if (otherForces.length === 0) return
 
-    const allyUsers = (usersByForce.get(humanForce) ?? []).filter(id => id !== state.humanWcPlayer)
-    const enemyUsers = usersByForce.get(enemyForce) ?? []
-    if (enemyUsers.length === 0) return
+    // Branch A: 2-force Tavern + Computer Creep MOBA (e.g. 真·三国无双, DotA, 血色潮汐)
+    const enemyForce = otherForces[0]
+    if (hasHeroTavern && compByForce.get(humanForce) && compByForce.get(enemyForce)) {
+      const allyUsers = (usersByForce.get(humanForce) ?? []).filter(id => id !== state.humanWcPlayer)
+      const enemyUsers = usersByForce.get(enemyForce) ?? []
+      if (enemyUsers.length > 0) {
+        const chosenAllies = allyUsers.slice(0, 2)
+        const chosenEnemies = enemyUsers.slice(0, 3)
+        chosenAllies.forEach((wcP, idx) => {
+          const lane = (idx === 0 ? 0 : 2) as 0 | 1 | 2
+          this.registerBot(state, wcP, humanForce, lane, 'moba', 60 + idx * 25, SHU_PREFERRED[lane], `蜀将电脑${idx + 1}`)
+        })
+        chosenEnemies.forEach((wcP, idx) => {
+          const lane = (idx % 3) as 0 | 1 | 2
+          this.registerBot(state, wcP, enemyForce, lane, 'moba', 70 + idx * 25, WEI_PREFERRED[lane], `魏将电脑${idx + 1}`)
+        })
+        this.active = this.bots.length > 0
+        return
+      }
+    }
 
-    // Classic 3v3 three-lane general clash: Human + 2 Allied Generals vs 3 Enemy Generals
-    const chosenAllies = allyUsers.slice(0, 2)
-    const chosenEnemies = enemyUsers.slice(0, 3)
-
-    chosenAllies.forEach((wcP, idx) => {
-      const lane = (idx === 0 ? 0 : 2) as 0 | 1 | 2 // Human commonly takes Mid/free, allies cover Top & Bot
-      this.registerBot(state, wcP, humanForce, lane, 60 + idx * 25, SHU_PREFERRED[lane], `蜀将电脑${idx + 1}`)
-    })
-    chosenEnemies.forEach((wcP, idx) => {
-      const lane = (idx % 3) as 0 | 1 | 2 // Top, Mid, Bot
-      this.registerBot(state, wcP, enemyForce, lane, 70 + idx * 25, WEI_PREFERRED[lane], `魏将电脑${idx + 1}`)
-    })
-
-    this.active = this.bots.length > 0
+    // Branch B: Pure Multi-Team PvP Arena / Frenzy / Skillshot maps with NO built-in Computer wave players
+    // (e.g. Pudge Wars, Mirana Wars, Shadowraze Wars, Footmen Frenzy, Angel Arena, Archer Wars, Spellcraft)
+    if (compByForce.size === 0) {
+      const opposingSlots: {wcP: number, force: number}[] = []
+      for (const f of otherForces) {
+        for (const wcP of usersByForce.get(f) ?? []) {
+          opposingSlots.push({wcP, force: f})
+        }
+      }
+      opposingSlots.slice(0, 3).forEach((s, idx) => {
+        const lane = (idx % 3) as 0 | 1 | 2
+        this.registerBot(state, s.wcP, s.force, lane, 'arena', 40 + idx * 20, [], `对手电脑${idx + 1}`)
+      })
+      this.active = this.bots.length > 0
+    }
   }
 
   private registerBot(
@@ -98,6 +115,7 @@ export class Wc3UgcMobaBotDirector {
     wcPlayer: number,
     force: number,
     lane: 0 | 1 | 2,
+    mode: 'moba' | 'arena',
     pickTick: number,
     preferredHeroes: readonly string[],
     label: string,
@@ -110,6 +128,7 @@ export class Wc3UgcMobaBotDirector {
       team: state.wc3ToTeam(wcPlayer),
       force,
       lane,
+      mode,
       pickTick,
       preferredHeroes,
       pickedHero: false,
@@ -145,6 +164,10 @@ export class Wc3UgcMobaBotDirector {
     if (tick % HZ !== 0) return
 
     for (const bot of this.bots) {
+      if (bot.mode === 'arena') {
+        this.stepArenaBot(state, bot, tick, issueCommand)
+        continue
+      }
       if (!bot.pickedHero) {
         if (tick >= bot.pickTick) this.tryPickHero(state, bot)
         continue
@@ -337,5 +360,88 @@ export class Wc3UgcMobaBotDirector {
       return corner
     }
     return foeBase
+  }
+
+  /** Autonomous tactical & skillshot AI for pure multi-team Arena / Frenzy / Skillshot PvP maps. */
+  private stepArenaBot(
+    state: Wc3UgcRuntimeState,
+    bot: BotSlotPlan,
+    tick: number,
+    issueCommand: (cmd: Command, team: number) => void,
+  ): void {
+    const ownCombat = state.world.actorsForTeam(bot.team).filter(a =>
+      a.hp > 0 && !a.hidden && !a.resource && !D[a.kind].building && !a.paused &&
+      state.teamToWc3(a.team) === bot.wcPlayer &&
+      !(state.payload.units[a.ugcRawcode ?? '']?.buildUnits?.length),
+    )
+    if (!bot.pickedHero && ownCombat.filter(a => a.hero).length === 0 && tick >= bot.pickTick) {
+      this.tryPickHero(state, bot)
+      if (!bot.pickedHero) {
+        // Also support neutral showcase hero click-selection arenas (e.g. Angel Arena / Custom Hero Arena)
+        const neutralHero = state.world.actors.find(a =>
+          a.hp > 0 && !a.hidden && a.hero && state.teamToWc3(a.team) >= 12,
+        )
+        if (neutralHero) {
+          issueCommand({action: 'ability', ability: `ugc:pickhero:${neutralHero.id}`, ids: [neutralHero.id]}, bot.team)
+          bot.pickedHero = true
+        }
+      }
+    }
+    if (ownCombat.length === 0) return
+
+    for (const unit of ownCombat.slice(0, 12)) {
+      const ext = state.unitExtras.get(unit.id)
+      // 1. Auto-learn hero skills
+      if (unit.hero && ext && ext.skillPoints > 0 && ext.heroSkills.length > 0) {
+        for (const abCode of ext.heroSkills) {
+          const aSpec = state.payload.abilities[abCode]
+          const curRank = ext.abilities.get(abCode) ?? 0
+          const maxLv = aSpec?.levels ?? 4
+          const reqLv = (aSpec?.reqLevel ?? 1) + curRank * 2
+          if (curRank < maxLv && ext.level >= reqLv) {
+            issueCommand({action: 'ability', ability: 'ugc:learn:' + abCode, ids: [unit.id]}, bot.team)
+            break
+          }
+        }
+      }
+
+      const enemy = this.findNearestEnemy(state, unit, 2600)
+      if (!enemy) continue
+      const dist = detHypot(enemy.x - unit.x, enemy.y - unit.y)
+
+      // 2. Cast skillshots / offensive abilities toward enemy (Pudge Hook, Mirana Arrow, Storm Bolt, War Stomp)
+      if (ext && ext.abilities.size > 0) {
+        for (const [abCode, rank] of ext.abilities) {
+          if (rank <= 0 || abCode === 'Aamk' || abCode === 'Avul' || abCode === 'AInv') continue
+          const cdKey = 'ugc:cast:' + abCode
+          if ((unit.abilityCds.get(cdKey) ?? 0) > 0) continue
+          const aSpec = state.payload.abilities[abCode]
+          const mana = aSpec?.manaCost ?? 0
+          const castReach = Math.max(460, ((aSpec?.castRange ?? 800) * 3) / 8)
+          if (unit.energy >= mana && dist <= castReach && ((aSpec?.cooldownSec ?? 0) > 0 || mana > 0)) {
+            issueCommand({
+              action: 'ability',
+              ability: cdKey,
+              ids: [unit.id],
+              target: enemy.id,
+              x: enemy.x,
+              y: enemy.y,
+            }, bot.team)
+            break
+          }
+        }
+      }
+
+      // 3. Yield if the map's own JASS AI already issued orders; otherwise kite or advance to engage
+      if (unit.orders.length > 0 || unit.busy) continue
+      if (D[unit.kind].range > 110 && unit.hp < unit.maxHp * 0.45 && dist < 115) {
+        const away = detAtan2(unit.y - enemy.y, unit.x - enemy.x)
+        const kx = Math.max(48, Math.min(state.world.nav.width - 48, unit.x + detCos(away) * 150))
+        const ky = Math.max(48, Math.min(state.world.nav.height - 48, unit.y + detSin(away) * 150))
+        unit.enqueue({action: 'move', x: kx, y: ky})
+      } else {
+        unit.enqueue({action: 'advance', x: enemy.x, y: enemy.y})
+      }
+    }
   }
 }

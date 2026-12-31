@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {round7Spells} from './fixtures/crosscraft-round7-spells.mjs'
 import {World} from '../src/domain/world.ts'
 import {HZ} from '../src/domain/shared.ts'
 import {talent} from '../src/domain/crosscraft/abilities.ts'
@@ -19,7 +20,7 @@ function battle(){
     a.energy=a.maxEnergy
     return a
   }
-  const cast=(a,id,b=a)=>combat.cast(a,id,talent(id),{
+  const cast=(a,id,b=a)=>combat.cast(a,id,talent(id)??round7Spells[id],{
     ids:[a.id],action:'ability',ability:'hero:cast:'+id,target:b.id,x:b.x,y:b.y,
   })
   const step=n=>{
@@ -253,7 +254,12 @@ test('Chain Lightning, Healing Wave and Arc emit one hit per actual jump, with n
     const {w,add,cast,spells}=battle()
     const healer=id==='AOhw'
     const source=add(kind)
-    w.heroes.issue({ids:[source.id],action:'ability',ability:'hero:learn:'+id},0)
+    // Arc was retired with the former Oracle. Keep the historical
+    // four-target hit test isolated from the live Tassadar skill slots.
+    if(id==='arc'){
+      assert.equal(talent(id),undefined)
+      w.heroes.heroes.get(source.id).ranks.set(id,1)
+    }else w.heroes.issue({ids:[source.id],action:'ability',ability:'hero:learn:'+id},0)
     const line=Array.from({length:limit+2},(_,i)=>add('wc3_ogru',healer?0:1,462+i*43))
     for(const u of line)u.hp-=180
     const immune=add(healer?'sc2_siege_tank':'wc3_hspt',healer?0:1,467,441)

@@ -21,6 +21,9 @@ declare module 'three' {
     flipY: boolean
     wrapS: number
     wrapT: number
+    magFilter: number
+    minFilter: number
+    generateMipmaps: boolean
     userData: Record<string, any>
     needsUpdate: boolean
     dispose(): void
@@ -50,27 +53,63 @@ declare module 'three' {
   export class MeshStandardMaterial extends Material {
     constructor(params?: Record<string, any>)
   }
+  export class Matrix4 {
+    set(
+      n11: number, n12: number, n13: number, n14: number,
+      n21: number, n22: number, n23: number, n24: number,
+      n31: number, n32: number, n33: number, n34: number,
+      n41: number, n42: number, n43: number, n44: number,
+    ): this
+    makeTranslation(x: number, y: number, z: number): this
+    clone(): Matrix4
+  }
   export class Object3D {
     name: string
+    readonly position: {x: number, y: number, z: number, set(x: number, y: number, z: number): void}
+    readonly quaternion: {x: number, y: number, z: number, w: number, set(x: number, y: number, z: number, w: number): void}
+    readonly scale: {x: number, y: number, z: number, set(x: number, y: number, z: number): void, setScalar(s: number): void}
     add(...objects: Object3D[]): this
     traverse(callback: (object: Object3D) => void): void
     updateMatrixWorld(force?: boolean): void
   }
   export class Group extends Object3D {}
+  export class Bone extends Object3D {}
+  export class Skeleton {
+    bones: Bone[]
+    boneInverses: Matrix4[]
+    constructor(bones: Bone[], boneInverses?: Matrix4[])
+    dispose(): void
+  }
   export class Mesh extends Object3D {
     readonly isMesh?: boolean
     geometry: BufferGeometry
     material: Material | Material[]
     constructor(geometry?: BufferGeometry, material?: Material | Material[])
   }
+  export class SkinnedMesh extends Mesh {
+    readonly isSkinnedMesh?: boolean
+    skeleton: Skeleton
+    bind(skeleton: Skeleton, bindMatrix?: Matrix4): void
+  }
+  export class KeyframeTrack {
+    name: string
+    constructor(name: string, times: ArrayLike<number>, values: ArrayLike<number>, interpolation?: number)
+    setInterpolation(interpolation: number): this
+  }
+  export class VectorKeyframeTrack extends KeyframeTrack {}
+  export class QuaternionKeyframeTrack extends KeyframeTrack {}
   export class AnimationClip {
     name: string
     duration: number
-    constructor(name?: string, duration?: number, tracks?: unknown[])
+    constructor(name?: string, duration?: number, tracks?: KeyframeTrack[])
   }
   export const RGBAFormat: number
   export const SRGBColorSpace: string
   export const RepeatWrapping: number
+  export const LinearFilter: number
+  export const LinearMipmapLinearFilter: number
+  export const InterpolateDiscrete: number
+  export const InterpolateLinear: number
   export const FrontSide: number
   export const DoubleSide: number
   export const NormalBlending: number

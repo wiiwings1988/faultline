@@ -58,6 +58,7 @@ export interface Sc2WorldHost<TActor = unknown> {
     travelSeconds?: number,
     weaponSlot?: 1|2,
     wcContact?: FX['wcContact'],
+    ability?: Pick<FX,'scAbility'|'scPhase'>,
   ): void
 }
 

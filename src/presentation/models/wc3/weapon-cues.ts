@@ -28,7 +28,7 @@ const anonymousShots:Readonly<Record<string,string>>={
 export function warcraftCastCue(f:FX,routes=wc3SoundRoutes):string|undefined {
   // Only committed casts sound at the origin. A forced channel end must
   // never play a success cue. The call site locates pulses at the endpoint.
-  if(f.type!=='spell'||!f.spellId||!routes)return
+  if(f.type!=='spell'||f.spellArt||!f.spellId||!routes)return
   const row=routes.spells[f.spellId]
   if(f.phase==='cast' || f.phase==null)return row?.cast
   if(f.phase==='land' && f.supported)return row?.hit
@@ -36,12 +36,14 @@ export function warcraftCastCue(f:FX,routes=wc3SoundRoutes):string|undefined {
     return row?.end
   // A passive has no separate cast. Use its own event (e.g. evade, bash
   // or the onset of a disease cloud), never the target's damage sound.
-  if(f.phase==='hit' && (!row?.cast || ['AOhw','Aspl','AHdr','ANlm','ANsy','Amfl'].includes(f.spellId)))
+  if(f.phase==='hit' && (!row?.cast || ['AOhw','Aspl','AHdr','ANlm','ANsy','Amfl','AUim'].includes(f.spellId)))
     return row?.hit
 }
 
 export function warcraftShotCue(f:FX,clip?:string,routes:CombatSoundRoutes|undefined=wc3SoundRoutes):string|undefined {
   if (f.type!=='shot') return
+  const skill=f.attackSpellId && routes?.spells[f.attackSpellId]
+  if(skill && skill.cast)return skill.cast
   if(f.sourceKind?.startsWith('wc3_') && f.weaponSlot){
     if(f.sourceKind==='wc3_Edem' && f.weaponSlot===1)return clip==='Attack 2'?'blade2':'blade1'
     if(routes && f.orb && f.weaponSlot===2)return orbs[f.orb].launch
@@ -93,7 +95,9 @@ export function landingCues(events:readonly FX[],routes=wc3SoundRoutes):Map<numb
     if(f.type!=='hit'||!f.subject||!f.hitDamage||f.hitDamage<=0)continue
     damaged.add(f.subject.id)
     const ref=f.wcContact
-    const sound=f.style==='wc_impact_bomb'?'bomb':f.style==='wc_impact_acid'?'acid':
+    const skill=ref?.attackSpellId && routes?.spells[ref.attackSpellId]
+    const sound=skill && skill.hit ? skill.hit :
+      f.style==='wc_impact_bomb'?'bomb':f.style==='wc_impact_acid'?'acid':
       ref?.orb && routes?orbs[ref.orb].impact:
       ref?.weapon?routes?.weapons[ref.weapon]?.impact:ref?.spell?routes?.spells[ref.spell]?.hit:undefined
     // A projectile's base kind cannot certify a resource drain or the

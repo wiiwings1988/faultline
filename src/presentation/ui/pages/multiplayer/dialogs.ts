@@ -1,4 +1,4 @@
-import type {MatchmakingProposalState, RoomSeatRole, RoomSeatView, RoomStateSnapshot, SyncMode} from '../../../../application/contracts.ts'
+import type {RoomSeatRole, RoomSeatView, RoomStateSnapshot, SyncMode} from '../../../../application/contracts.ts'
 import type {AiProfile, MatchRules, RosterMode} from '../../../../domain/shared.ts'
 import {getCatalogMapById, getMapDomain, getMapTrack, type MapDomain, type MapTrack} from '../../../maps/map-library.ts'
 import type {LocalMapSummary, RaceId} from '../../types.ts'
@@ -54,6 +54,7 @@ function makeDialog(label: string, extraCls = ''): {
   const closeBtn = mkBtn('×', 'v19-btn mp-dialog-close', '关闭')
   closeBtn.setAttribute('aria-label', '关闭')
   const close = () => { if (dialog.open) dialog.close() }
+  closeBtn.dataset.mpDismiss = ''
   closeBtn.onclick = close
   header.append(title, closeBtn)
   const content = el('div', 'mp-dialog-content')
@@ -166,6 +167,7 @@ export class CreateRoomDialog {
     const raceGrp = el('div', 'mp-btn-group')
     for (const r of RACES) {
       const b = mkBtn(RACE_TITLE[r], 'v19-btn mp-seg-btn')
+      b.dataset.mpRace = r
       b.prepend(raceBadge(r))
       b.onclick = () => {
         this.draft.race = r
@@ -244,6 +246,7 @@ export class CreateRoomDialog {
     shell.content.append(nameRow, sizeRow, mapRow, ...(hasCrosscraftPacks ? [rulesRow] : []), raceRow, this.rosterSec, syncRow, optsRow, pwRow)
 
     const cancelBtn = mkBtn('取消', 'v19-btn')
+    cancelBtn.dataset.mpDismiss = ''
     cancelBtn.onclick = () => { this.close(); this.cb.onCancel?.() }
     this.submitBtn = mkBtn('确认创建并进入房间', 'v19-btn amber')
     this.submitBtn.onclick = () => this.submit()
@@ -438,6 +441,7 @@ export class RoomSettingsDialog {
     shell.content.append(nameRow, this.syncRow, privLbl, pwRow, this.clearPwRow)
 
     const cancel = mkBtn('取消', 'v19-btn')
+    cancel.dataset.mpDismiss = ''
     cancel.onclick = () => this.close()
     const save = mkBtn('保存设置', 'v19-btn amber')
     save.onclick = () => {
@@ -522,6 +526,7 @@ export class PasswordJoinDialog {
     shell.content.append(this.descEl, row, this.errEl)
 
     const cancel = mkBtn('取消', 'v19-btn')
+    cancel.dataset.mpDismiss = ''
     cancel.onclick = () => this.close()
     const ok = mkBtn('验证并加入', 'v19-btn amber')
     ok.onclick = () => this.submit()
@@ -610,7 +615,10 @@ export class SeatEditorDialog {
       for (const k of Object.keys(map) as T[]) {
         if (badges && !hasCrosscraftPacks && k.startsWith('wc_')) continue
         const b = mkBtn(map[k]!, 'v19-btn mp-seg-btn' + (k === selected ? ' amber' : ''))
-        if (badges) b.prepend(raceBadge(k as RaceId | 'random'))
+        if (badges) {
+          b.dataset.mpRace = k
+          b.prepend(raceBadge(k as RaceId | 'random'))
+        }
         b.onclick = () => {
           Array.from(grp.children).forEach(node => node.classList.remove('amber'))
           b.classList.add('amber')
@@ -624,6 +632,7 @@ export class SeatEditorDialog {
     }
 
     const cancel = mkBtn('取消', 'v19-btn')
+    cancel.dataset.mpDismiss = ''
     cancel.onclick = () => this.close()
 
     // Case 1: Editing own seat (race + roster)
@@ -726,104 +735,6 @@ export class SeatEditorDialog {
       this.footerEl.append(cancel, ok)
       this.dialog.showModal()
     }
-  }
-}
-
-export class MatchProposalDialog {
-  readonly dialog: HTMLDialogElement
-  private readonly closeFn: () => void
-  private readonly titleEl: HTMLElement
-  private readonly mapEl: HTMLElement
-  private readonly rosterEl: HTMLElement
-  private readonly progressFill: HTMLElement
-  private readonly timerEl: HTMLElement
-  private readonly acceptedEl: HTMLElement
-  private readonly acceptBtn: HTMLButtonElement
-  private readonly declineBtn: HTMLButtonElement
-  private current?: MatchmakingProposalState
-  private timerId = 0
-
-  constructor(private readonly cb: {
-    onAccept: (proposalId: string) => void
-    onDecline: (proposalId: string) => void
-  }) {
-    const shell = makeDialog('匹配成功 · 请确认出战', 'mp-proposal-dialog')
-    this.dialog = shell.dialog
-    this.closeFn = shell.close
-    this.titleEl = shell.title
-
-    const crt = el('div', 'mp-proposal-crt v19-crt')
-    this.mapEl = el('strong', 'mp-proposal-map', '')
-    this.rosterEl = el('div', 'mp-proposal-roster', '')
-    this.acceptedEl = el('div', 'mp-proposal-accepted', '')
-    crt.append(this.mapEl, this.rosterEl, this.acceptedEl)
-
-    const barWrap = el('div', 'mp-proposal-bar-wrap')
-    const barTrack = el('div', 'mp-proposal-bar')
-    this.progressFill = el('i', '')
-    barTrack.append(this.progressFill)
-    this.timerEl = el('span', 'mp-proposal-timer', '10 秒')
-    barWrap.append(barTrack, this.timerEl)
-
-    shell.content.append(crt, barWrap)
-
-    this.declineBtn = mkBtn('拒绝', 'v19-btn mp-danger-btn')
-    this.declineBtn.onclick = () => {
-      if (this.current) this.cb.onDecline(this.current.proposalId)
-    }
-    this.acceptBtn = mkBtn('接受出战', 'v19-btn amber mp-proposal-accept')
-    this.acceptBtn.onclick = () => {
-      if (this.current && !this.current.acceptedByMe) this.cb.onAccept(this.current.proposalId)
-    }
-    shell.footer.append(this.declineBtn, this.acceptBtn)
-  }
-
-  get open(): boolean { return this.dialog.open }
-
-  sync(proposal: MatchmakingProposalState | null): void {
-    this.current = proposal ?? undefined
-    if (!proposal) {
-      this.stopTimer()
-      this.closeFn()
-      return
-    }
-    this.titleEl.textContent = `匹配成功 · ${proposal.teamSize}V${proposal.teamSize}`
-    this.mapEl.textContent = `随机战区：${plainMapTitle(proposal.mapTitle)}`
-    this.rosterEl.textContent = proposal.cpuFillCount > 0
-      ? `阵容构成：${proposal.totalHumans} 名真人玩家 + ${proposal.cpuFillCount} 名电脑 AI 补位（阵营随机分配）`
-      : `阵容构成：${proposal.totalHumans} 名真人玩家全员匹配（阵营随机分配）`
-    this.acceptedEl.textContent = `确认进度：${proposal.acceptedCount} / ${proposal.totalHumans}`
-    this.acceptBtn.textContent = proposal.acceptedByMe ? '✓ 已确认，等待其他玩家…' : '接受出战'
-    this.acceptBtn.disabled = proposal.acceptedByMe
-    this.declineBtn.disabled = false
-
-    this.updateBar()
-    this.startTimer()
-    if (!this.dialog.open) this.dialog.showModal()
-  }
-
-  close(): void {
-    this.stopTimer()
-    this.closeFn()
-  }
-
-  private startTimer(): void {
-    if (this.timerId) return
-    this.timerId = window.setInterval(() => this.updateBar(), 120)
-  }
-
-  private stopTimer(): void {
-    if (!this.timerId) return
-    window.clearInterval(this.timerId)
-    this.timerId = 0
-  }
-
-  private updateBar(): void {
-    if (!this.current) return
-    const leftMs = Math.max(0, this.current.expiresAt - Date.now())
-    const pct = Math.min(100, Math.max(0, (leftMs / 10_000) * 100))
-    this.progressFill.style.width = `${pct.toFixed(1)}%`
-    this.timerEl.textContent = `${Math.ceil(leftMs / 1000)} 秒`
   }
 }
 
@@ -936,6 +847,7 @@ export class P2pHandshakeDialog {
 
     this.contentEl.append(intro, step1, step2, statusEl)
     const doneBtn = mkBtn('关闭', 'v19-btn')
+    doneBtn.dataset.mpDismiss = ''
     doneBtn.onclick = () => this.close()
     this.footerEl.append(doneBtn)
     if (!this.dialog.open) this.dialog.showModal()
@@ -1005,6 +917,7 @@ export class P2pHandshakeDialog {
 
     this.contentEl.append(intro, step1, step2, statusEl)
     const cancelBtn = mkBtn('关闭', 'v19-btn')
+    cancelBtn.dataset.mpDismiss = ''
     cancelBtn.onclick = () => this.close()
     this.footerEl.append(cancelBtn)
     if (!this.dialog.open) this.dialog.showModal()

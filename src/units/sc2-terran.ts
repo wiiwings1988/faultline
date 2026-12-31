@@ -11,6 +11,7 @@ import {
   type Sc2EffectData, type Sc2UnitData,
 } from './sc2-gamedata.generated.ts'
 import { SC2_CAMPAIGN_KINDS, SC2_CAMPAIGN_STATS } from './sc2-campaign-units.ts'
+import {sc2HasAmbushBurrow} from './sc2-autocast.ts'
 
 export const SC2_SCALE = SC2_GRID_SCALE
 
@@ -896,6 +897,7 @@ export interface Sc2UpgradeSpec {
 export const MIRROR_ARMOR_CHANCE = 0.2
 
 export const SC2_UPGRADES: Record<string, Sc2UpgradeSpec> = {
+  Burrow: {id:'Burrow',name:'遁地',icon:'burrow_down',key:'B',cost:100,gas:100,time:100 / SC2_FASTER},
   march: {id:'march',name:'不息行军',description:'荒芜之外也可脱战恢复生命并提升移动速度',icon:'AUau',key:'G',cost:125,gas:50,time:30},
   insight: {id:'insight',name:'奥术研习',description:'提高部队法力恢复',icon:'AHab',key:'G',cost:125,gas:50,time:30},
   devotion: {id:'devotion',name:'氏族战歌',description:'提升全军恢复速度',icon:'AOae',key:'G',cost:125,gas:50,time:30},
@@ -1006,7 +1008,7 @@ export interface Sc2AbilitySpec {
 export const SC2_ABILITIES: Record<string, Sc2AbilitySpec> = {
   // Terran
   stimpack: {id: 'stimpack', name: '注射兴奋剂', icon: 'stimpack', key: 'T', targeting: 'instant', reqUpgrade: 'stimpack'},
-  kd8_charge: {id: 'kd8_charge', name: 'KD8 爆破炸药', icon: 'attack', key: 'E', targeting: 'point', cd: 14, range: G(5), radius: 52},
+  kd8_charge: {id: 'kd8_charge', name: 'KD8 爆破炸药', icon: 'attack', key: 'E', targeting: 'point', cd: 14, range: G(5), radius: 56},
   snipe: {id: 'snipe', name: '精准狙击（170生物伤害）', icon: 'snipe', key: 'R', targeting: 'unit', energy: 50, range: G(10)},
   ghost_deploy: {id: 'ghost_deploy', name: '部署狙击阵位', icon: 'ghost_deploy', key: 'V', targeting: 'point', range: GHOST.range},
   ghost_pack: {id: 'ghost_pack', name: '收起狙击阵位', icon: 'ghost_pack', key: 'V', targeting: 'instant'},
@@ -1016,9 +1018,17 @@ export const SC2_ABILITIES: Record<string, Sc2AbilitySpec> = {
   morph_hellion: {id: 'morph_hellion', name: '变形为恶火', icon: 'hellion', key: 'E', targeting: 'instant'},
   burrow_mine: {id: 'burrow_mine', name: '潜地激活诡雷', icon: 'activate_mine', key: 'E', targeting: 'instant'},
   unburrow_mine: {id: 'unburrow_mine', name: '钻出解除诡雷', icon: 'deactivate_mine', key: 'E', targeting: 'instant'},
+  sentinel_missile: {id:'sentinel_missile',name:'哨兵导弹',icon:'sentinel_missile',key:'T',targeting:'unit',cd:29,range:G(5)},
+  medivac_heal: {id:'medivac_heal',name:'治疗',icon:'medivac_heal',key:'E',targeting:'unit',range:G(4.5)},
   siege_mode: {id: 'siege_mode', name: '攻城模式', icon: 'siege_mode', key: 'E', targeting: 'instant'},
   tank_mode: {id: 'tank_mode', name: '坦克模式', icon: 'tank_mode', key: 'E', targeting: 'instant'},
   lock_on: {id: 'lock_on', name: '目标锁定', icon: 'lock_on', key: 'E', targeting: 'unit', cd: 6, range: G(7)},
+  sap_structure: {id:'sap_structure',name:'攻击建筑',icon:'sap_structure',key:'G',targeting:'unit',range:G(5)},
+  burrow_down: {id:'burrow_down',name:'潜地',icon:'burrow_down',key:'R',targeting:'instant',reqUpgrade:'Burrow'},
+  burrow_up: {id:'burrow_up',name:'钻出地面',icon:'burrow_up',key:'R',targeting:'instant'},
+  charge_target: {id:'charge_target',name:'冲锋',icon:'charge',key:'C',targeting:'unit',cd:7,range:G(4.5),reqUpgrade:'charge'},
+  immortal_barrier: {id:'immortal_barrier',name:'屏障',icon:'immortal_barrier',key:'B',targeting:'instant',cd:32},
+  build_interceptors: {id:'build_interceptors',name:'生产拦截机',icon:'interceptor',key:'I',targeting:'instant'},
   assault_mode: {id: 'assault_mode', name: '降落突击模式', icon: 'assault_mode', key: 'E', targeting: 'instant'},
   fighter_mode: {id: 'fighter_mode', name: '起飞空战模式', icon: 'fighter_mode', key: 'E', targeting: 'instant'},
   afterburners: {id: 'afterburners', name: '点燃推进器', icon: 'medivac', key: 'T', targeting: 'instant', cd: 14},
@@ -1201,9 +1211,11 @@ export function sc2BuildList(
       rules === 'warcraft' || !WC3_ROSTERS[race].heroes.some(hero => WC3_DEPENDENCIES[kind].trains.includes(hero)))
     return (page === 'basic' ? buildings.slice(0, 7) : buildings.slice(7)).map((kind, i) => ({kind, key: keys[i]}))
   }
-  if (rules === 'warcraft' && page === 'advanced') {
+  if (rules === 'warcraft') {
+    // A first hero is opening tech. Keep the established advanced hotkeys as well.
     const original = sc2BuildList(page, race)
-    return [...original, ...scHeroBuildingsFor(race).map((kind,i) => ({kind,key: ['G','H'][i]}))]
+    const extras = scHeroBuildingsFor(race)
+    return [...original, ...(page === 'basic' ? extras.slice(0,1) : extras).map((kind,i) => ({kind,key: ['G','H'][i]}))]
   }
   if (race === 'zerg') {
     if (page === 'basic') {
@@ -1458,6 +1470,7 @@ export function sc2ResearchList(
     }
   } else if (buildingKind === 'sc2_hatchery' || buildingKind === 'sc2_lair' || buildingKind === 'sc2_hive') {
     pushIfNew(out, 'pneumatized_carapace')
+    pushIfNew(out, 'Burrow')
   } else if (buildingKind === 'sc2_spawning_pool') {
     pushIfNew(out, 'metabolic_boost')
     pushIfNew(out, 'adrenal_glands')
@@ -1519,11 +1532,14 @@ export function sc2UnitAbilities(
   opts?: {tumorSpent?: boolean; generatingCreep?: boolean; uprooted?: boolean; hasLair?: boolean;
     rosterMode?: 'custom' | 'sc2'; ghost?: {phase: GhostPhase}},
 ): readonly Sc2AbilitySpec[] {
+  if (burrowed && sc2HasAmbushBurrow(kind)) return [SC2_ABILITIES.burrow_up]
+  const burrow = sc2HasAmbushBurrow(kind) && completedUpgrades.has('Burrow') ? [SC2_ABILITIES.burrow_down] : []
   switch (kind) {
     case 'wc3_nzep':
       return cargoCount > 0 ? [SC2_ABILITIES.unload_all] : []
     // Terran
     case 'sc2_scv':
+    case 'sc2_mule':
       return [SC2_ABILITIES.repair_target]
     case 'sc2_marine':
     case 'sc2_firebat':
@@ -1545,7 +1561,7 @@ export function sc2UnitAbilities(
     case 'sc2_hellbat':
       return [SC2_ABILITIES.morph_hellion]
     case 'sc2_widow_mine':
-      return [burrowed ? SC2_ABILITIES.unburrow_mine : SC2_ABILITIES.burrow_mine]
+      return burrowed ? [SC2_ABILITIES.unburrow_mine,SC2_ABILITIES.sentinel_missile] : [SC2_ABILITIES.burrow_mine]
     case 'sc2_siege_tank':
       return [SC2_ABILITIES.siege_mode]
     case 'sc2_siege_tank_sieged':
@@ -1557,7 +1573,9 @@ export function sc2UnitAbilities(
     case 'sc2_viking_assault':
       return [SC2_ABILITIES.fighter_mode]
     case 'sc2_medivac':
-      return cargoCount > 0 ? [SC2_ABILITIES.afterburners, SC2_ABILITIES.unload_all] : [SC2_ABILITIES.afterburners]
+      return cargoCount > 0
+        ? [SC2_ABILITIES.medivac_heal,SC2_ABILITIES.afterburners,SC2_ABILITIES.unload_all]
+        : [SC2_ABILITIES.medivac_heal,SC2_ABILITIES.afterburners]
     case 'sc2_liberator':
       return [SC2_ABILITIES.liberator_ag_mode]
     case 'sc2_liberator_ag':
@@ -1592,13 +1610,15 @@ export function sc2UnitAbilities(
 
     // Zerg
     case 'sc2_zergling':
-      return [SC2_ABILITIES.morph_baneling]
+      return [SC2_ABILITIES.morph_baneling,...burrow]
+    case 'sc2_baneling':
+      return [SC2_ABILITIES.sap_structure,...burrow]
     case 'sc2_roach':
-      return [SC2_ABILITIES.morph_ravager]
+      return [SC2_ABILITIES.morph_ravager,...burrow]
     case 'sc2_ravager':
-      return [SC2_ABILITIES.corrosive_bile]
+      return [SC2_ABILITIES.corrosive_bile,...burrow]
     case 'sc2_hydralisk':
-      return [SC2_ABILITIES.morph_lurker]
+      return [SC2_ABILITIES.morph_lurker,...burrow]
     case 'sc2_lurker':
       return [SC2_ABILITIES.burrow_lurker]
     case 'sc2_lurker_burrowed':
@@ -1617,7 +1637,7 @@ export function sc2UnitAbilities(
     case 'sc2_corruptor':
       return [SC2_ABILITIES.morph_brood_lord]
     case 'sc2_queen':
-      return [SC2_ABILITIES.spawn_larva, SC2_ABILITIES.transfusion, SC2_ABILITIES.build_creep_tumor]
+      return [SC2_ABILITIES.spawn_larva, SC2_ABILITIES.transfusion, SC2_ABILITIES.build_creep_tumor,...burrow]
     case 'sc2_creep_tumor':
       return opts?.tumorSpent ? [] : [SC2_ABILITIES.spread_creep_tumor]
     case 'sc2_spine_crawler':
@@ -1639,6 +1659,12 @@ export function sc2UnitAbilities(
       return cargoCount > 0 ? [SC2_ABILITIES.unload_all] : []
 
     // Protoss
+    case 'sc2_zealot':
+      return completedUpgrades.has('charge') ? [SC2_ABILITIES.charge_target] : []
+    case 'sc2_immortal':
+      return [SC2_ABILITIES.immortal_barrier]
+    case 'sc2_carrier':
+      return [SC2_ABILITIES.build_interceptors]
     case 'sc2_nexus':
       return [SC2_ABILITIES.chrono_boost]
     case 'sc2_gateway':
@@ -1671,7 +1697,7 @@ export function sc2UnitAbilities(
       return [SC2_ABILITIES.prismatic_alignment]
 
     default:
-      return []
+      return burrow
   }
 }
 

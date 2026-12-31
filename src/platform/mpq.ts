@@ -76,25 +76,32 @@ function openMpqDirectory(input: Uint8Array): MpqDirectory {
   const start=archiveStart(input)
   const header=view(input.subarray(start))
   const version=header.getUint16(12,true),shift=header.getUint16(14,true)
-  const headerSize=header.getUint32(4,true),size=header.getUint32(8,true)
   if(version>1||shift>15)throw Error('暂不支持此地图包版本或扇区大小')
-  if(headerSize<(version===1?44:32)||size<headerSize)throw Error('地图包头长度异常')
-  // Protection tools sometimes pad or under-report header archive size; clamp safely to available input when needed.
-  const effectiveSize=Math.min(input.length-start,Math.max(size,headerSize))
-  const archive=range(input,start,effectiveSize)
+  const minHeaderSize=version===1?44:32
+  if(input.length-start<minHeaderSize)throw Error('地图包头长度异常')
+  // Vexorian WC3MapOptimizer / Spazzler stamps 'VxOP' (0x504f7856) or 0 into headerSize/archiveSize;
+  // Storm.dll uses the canonical v0/v1 header length and remaining file span.
+  const archive=range(input,start,input.length-start)
   if(version===1&&(header.getUint32(36,true)||header.getUint32(40,true)))
     throw Error('地图包的扩展偏移量超出文件范围')
   function directory(name:'HASH'|'BLOCK',pos:number){
     const offset=header.getUint32(pos,true),count=header.getUint32(pos+8,true)
-    if(offset<headerSize||!count||count>maxEntries)throw Error('地图包目录异常')
-    return view(decode(range(archive,offset,count*16),nameHash('('+name+' TABLE)',3)))
+    if(offset<minHeaderSize||offset>=archive.length||!count||count>maxEntries)throw Error('地图包目录异常')
+    const wanted=count*16
+    const avail=Math.min(wanted,archive.length-offset)
+    if(avail<16)throw Error('地图包目录异常')
+    const decrypted=decode(range(archive,offset,avail&~3),nameHash('('+name+' TABLE)',3))
+    if(decrypted.byteLength===wanted)return view(decrypted)
+    const padded=new Uint8Array(Math.floor(avail/16)*16)
+    padded.set(decrypted.subarray(0,padded.byteLength))
+    return view(padded)
   }
   return {
     archive,
     header,
     version,
     shift,
-    headerSize,
+    headerSize: minHeaderSize,
     hashes: directory('HASH',16),
     blocks: directory('BLOCK',20),
   }

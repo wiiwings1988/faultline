@@ -1,0 +1,94 @@
+/* Only the proposal is modal. The compact queue occupies the regular table dock. */
+#game-shell .tavern-ui.tv-match-active .tv-tables {display:none}
+#game-shell :is(.qm-panel,.qm-queue,.qm-setup)[hidden],#game-shell dialog.qm-proposal:not([open]) {display:none}
+#game-shell .tavern-ui .qm-panel {
+  position:absolute;right:2vw;bottom:3.4vh;z-index:4;
+  width:min(418px,96vw);max-height:92vh;overflow:auto;overscroll-behavior:contain;
+  box-shadow:0 6px 22px #0009;scrollbar-width:thin
+}
+#game-shell .tavern-ui.tv-clear-right:not(:has(.tv-table-inspector:not([hidden]))) .qm-panel:has(.qm-queue:not([hidden])) {top:23vh;bottom:auto}
+#game-shell .tavern-ui:has(.tv-table-inspector:not([hidden])) .qm-panel:has(.qm-queue:not([hidden])) {bottom:12px}
+#game-shell .tavern-ui:has(.tv-social-sheet:not([hidden])) .qm-panel {z-index:2}
+#game-shell :is(.qm-panel,.qm-proposal) {
+  pointer-events:auto;box-sizing:border-box;color:var(--v19-chalk);
+  text-shadow:0 2px 3px #000;letter-spacing:.03em;
+  font:600 14px/1.4 "PingFang SC","Microsoft YaHei",system-ui,sans-serif
+}
+#game-shell .qm-panel {padding:17px 20px 20px}
+#game-shell .qm-setup {display:grid;gap:10px}
+#game-shell .qm-setup header {display:flex;align-items:center;gap:8px}
+#game-shell .qm-setup h3 {flex:none;margin:0;color:#ffda97;font-size:18px;letter-spacing:.08em}
+#game-shell .qm-setup .qm-detail {margin-left:auto;color:#d2c6ad;font-size:12px}
+#game-shell .qm-close {padding:0;min-width:30px;min-height:30px;font-size:24px;color:#ebc887}
+#game-shell .qm-rules,#game-shell .qm-races {display:grid;gap:5px;grid-template-columns:repeat(2,minmax(0,1fr))}
+#game-shell .qm-races {grid-template-columns:repeat(4,minmax(0,1fr))}
+#game-shell .qm-panel .v19-btn {min-width:0;min-height:40px;font-size:14px;padding:4px 6px;letter-spacing:.04em;white-space:nowrap}
+#game-shell .qm-races .v19-btn {flex-direction:column;gap:3px;min-height:64px;padding:7px 3px;font-size:13px;letter-spacing:0}
+#game-shell :is(.qm-races,.qm-player) :is(.mp-race-crest,.mp-race-unknown) {
+  display:grid;place-items:center;flex:none;width:25px;height:25px;object-fit:contain;filter:brightness(1.4) drop-shadow(0 1px 2px black);
+  font:800 20px/1 var(--v19-mono);font-style:normal
+}
+#game-shell .qm-info {margin:0;color:#b3cebe;font-size:13px;line-height:1.5}
+#game-shell .qm-info.error {color:#ffba98}
+#game-shell .qm-panel .qm-start {min-height:44px;font-size:16px;letter-spacing:.16em}
+#game-shell .qm-queue {display:flex;align-items:center;gap:12px}
+#game-shell .qm-queue div {display:grid;gap:3px;flex:1;min-width:0}
+#game-shell .qm-queue b {color:#c4eec9}
+#game-shell .qm-queue span {color:#c5c6ba;font-size:12px}
+#game-shell .qm-queue time,#game-shell .qm-time time {
+  white-space:nowrap;color:#ffdc96;font:750 20px/1.25 var(--v19-mono);font-variant-numeric:tabular-nums
+}
+#game-shell .qm-queue .qm-cancel {flex:none;padding-inline:14px;color:#ffcaaf;font-size:13px}
+
+#game-shell dialog.qm-proposal {
+  margin:auto;inset:0;position:fixed;width:min(704px,96vw);max-height:94vh;
+  border:0;padding:35px 42px 42px;overflow:auto;overscroll-behavior:contain;background:none;
+  text-align:center;box-shadow:0 14px 70px #000b;scrollbar-width:thin
+}
+#game-shell .qm-proposal::backdrop {background:#030608be;backdrop-filter:blur(4px)}
+#game-shell .qm-proposal h2 {margin:0 0 5px;color:#ffdc9b;font-size:clamp(22px,2vw,31px);letter-spacing:.12em;outline:none}
+#game-shell .qm-map {display:block;color:#e7e1d0;font-size:16px;overflow-wrap:anywhere}
+#game-shell .qm-sides {display:grid;grid-template-columns:1fr 1fr;gap:11px;margin:18px 0 13px}
+#game-shell .qm-sides:empty {display:none}
+#game-shell .qm-team {--tone:#96dbff;min-width:0;border:1px solid #736149;text-align:left;background:#080e0ddd}
+#game-shell .qm-team+.qm-team {--tone:#ffb37f}
+#game-shell .qm-team h3 {
+  margin:0;padding:7px 12px;font-size:14px;letter-spacing:.12em;color:var(--tone);
+  background:linear-gradient(95deg,color-mix(in srgb,var(--tone) 17%,transparent),transparent 90%)
+}
+#game-shell .qm-player {
+  display:grid;grid-template-columns:26px minmax(0,1fr) auto;align-items:center;gap:8px;
+  padding:7px 10px;border-top:1px solid #72634a77
+}
+#game-shell .qm-player :is(b,small) {display:block;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+#game-shell .qm-player small {font-size:12px;color:#b5b4a6}
+#game-shell .qm-player span {color:#dfc29b;font-size:12px}
+#game-shell .qm-player[data-ready=true] span {color:#9be2ac}
+#game-shell .qm-confirmed {margin:10px 0 6px;color:#cde7bc}
+#game-shell .qm-time {display:flex;align-items:center;gap:14px}
+#game-shell .qm-time progress {flex:1;min-width:0;height:11px;accent-color:#efb553}
+#game-shell .qm-time time {min-width:3em;text-align:right}
+#game-shell .qm-proposal footer {display:flex;justify-content:center;gap:10px;margin-top:14px}
+#game-shell .qm-proposal footer .v19-btn {min-width:100px;min-height:45px;font-size:15px;padding-inline:20px}
+#game-shell .qm-proposal footer .amber {min-width:160px}
+
+@media(max-width:560px){
+  #game-shell dialog.qm-proposal {padding:25px 22px 28px}
+  #game-shell dialog.qm-proposal::after {border-width:19px}
+  #game-shell .qm-sides {gap:5px;margin-block:10px}
+  #game-shell .qm-player {grid-template-columns:minmax(0,1fr) auto;gap:3px;padding:6px}
+  #game-shell .qm-player :is(.mp-race-crest,.mp-race-unknown,i) {display:none}
+  #game-shell .qm-player b {font-size:13px}
+  #game-shell .qm-proposal footer .v19-btn {min-width:0;padding-inline:14px;font-size:14px}
+  #game-shell .qm-queue {gap:6px}
+  #game-shell .qm-queue .qm-cancel {padding-inline:10px}
+  #game-shell .qm-races .v19-btn {font-size:12px}
+  #game-shell .qm-panel {padding:15px}
+}
+@media(max-height:515px) and (min-width:561px){
+  #game-shell .qm-sides {margin-block:8px}
+  #game-shell .qm-player {padding:4px 8px}
+  #game-shell .qm-player :is(b,small) {display:inline;font-size:12px}
+  #game-shell .qm-player small {margin-left:6px}
+  #game-shell .qm-player div {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+}

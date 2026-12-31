@@ -1,0 +1,1170 @@
+{
+  "starcraft": {
+    "terran": {
+      "asset": "starcraft/terran",
+      "width": 2172,
+      "height": 724,
+      "pitch": 0.715,
+      "deck": [62, 2126, 252, 690],
+      "portraitShiftDx": 338,
+      "commandsInsert": [1837, 1937],
+      "radar": [105, 354, 335, 584],
+      "radarPlot": [108, 357, 332, 581],
+      "radarRadius": 9,
+      "radarRail": {
+        "slots": {
+          "ping": [361, 391, 401, 431],
+          "terrain": [361, 449, 401, 489],
+          "allies": [361, 507, 401, 547]
+        },
+        "iconSize": 24
+      },
+      "insert": [769, 1213],
+      "rail": {
+        "asset": "rails/terran",
+        "width": 484,
+        "height": 164,
+        "bands": [
+          {
+            "upper": true,
+            "y": 316,
+            "h": 72,
+            "edge": 15,
+            "join": 15,
+            "base": [0, 0, 130],
+            "ornaments": [
+              {
+                "kind": "repeat",
+                "step": 362,
+                "fade": 9,
+                "over": false,
+                "frames": [
+                  [132, 0, 105]
+                ]
+              }
+            ],
+            "lo": 796,
+            "hi": 1213
+          },
+          {
+            "upper": false,
+            "y": 604,
+            "h": 92,
+            "edge": 15,
+            "join": 15,
+            "base": [0, 72, 34],
+            "ornaments": [
+              {
+                "kind": "repeat",
+                "step": 336,
+                "fade": 14,
+                "over": false,
+                "frames": [
+                  [36, 72, 189],
+                  [228, 72, 242]
+                ]
+              }
+            ],
+            "lo": 769,
+            "hi": 1158
+          }
+        ]
+      },
+      "inspector": [411, 378, 1456, 610],
+      "radio": [1498, 356, 1671, 610],
+      "commands": [1712, 376, 2093, 610],
+      "commandCols": 5,
+      "cell": {
+        "side": 68.531469,
+        "gapX": 5.594406,
+        "gapY": 5.594406
+      },
+      "commandGrid": [1719.482517, 384.108392, 2084.517483, 600.891608]
+    },
+    "protoss": {
+      "asset": "starcraft/protoss",
+      "width": 2172,
+      "height": 724,
+      "pitch": 0.605,
+      "deck": [28, 2142, 171, 702],
+      "portraitShiftDx": 321,
+      "commandsInsert": [1827, 1913],
+      "radar": [73, 338, 343, 608],
+      "radarPlot": [76, 341, 340, 605],
+      "radarRadius": 9,
+      "radarRail": {
+        "slots": {
+          "ping": [360, 388, 406, 434],
+          "terrain": [360, 452, 406, 498],
+          "allies": [360, 516, 406, 562]
+        },
+        "iconSize": 28
+      },
+      "insert": [653, 1205],
+      "rail": {
+        "asset": "rails/protoss",
+        "width": 1000,
+        "height": 180,
+        "bands": [
+          {
+            "upper": true,
+            "y": 272,
+            "h": 84,
+            "edge": 32,
+            "join": 48,
+            "base": [0, 0, 608],
+            "ornaments": [
+              {
+                "kind": "centre",
+                "step": 0,
+                "fade": 38,
+                "over": false,
+                "frames": [
+                  [608, 0, 340]
+                ]
+              }
+            ],
+            "lo": 653,
+            "hi": 1031
+          },
+          {
+            "upper": false,
+            "y": 608,
+            "h": 96,
+            "edge": 34,
+            "join": 48,
+            "base": [0, 84, 704],
+            "ornaments": [
+              {
+                "kind": "centre",
+                "step": 0,
+                "fade": 36,
+                "over": false,
+                "frames": [
+                  [704, 84, 296]
+                ]
+              }
+            ],
+            "lo": 786,
+            "hi": 1205
+          }
+        ]
+      },
+      "inspector": [414, 351, 1402, 619],
+      "radio": [1439, 309, 1622, 579],
+      "commands": [1656, 351, 2117, 619],
+      "commandCols": 5,
+      "cell": {
+        "side": 80.991736,
+        "gapX": 6.61157,
+        "gapY": 6.61157
+      },
+      "commandGrid": [1673.297521, 356.400826, 2104.702479, 612.599174]
+    },
+    "zerg": {
+      "asset": "starcraft/zerg",
+      "width": 2172,
+      "height": 724,
+      "pitch": 0.615,
+      "deck": [52, 2125, 162, 697],
+      "portraitShiftDx": 305,
+      "commandsInsert": [1705, 1754],
+      "radar": [103, 350, 369, 616],
+      "radarPlot": [106, 353, 366, 613],
+      "radarRadius": 9,
+      "radarRail": {
+        "slots": {
+          "ping": [394, 401, 440, 447],
+          "terrain": [394, 461, 440, 507],
+          "allies": [394, 521, 440, 567]
+        },
+        "iconSize": 28
+      },
+      "insert": [665, 1067],
+      "rail": {
+        "asset": "rails/zerg",
+        "width": 844,
+        "height": 208,
+        "bands": [
+          {
+            "upper": true,
+            "y": 244,
+            "h": 124,
+            "edge": 10,
+            "join": 10,
+            "base": [0, 0, 581],
+            "ornaments": [
+              {
+                "kind": "centre",
+                "step": 0,
+                "fade": 9,
+                "over": true,
+                "frames": [
+                  [584, 0, 258]
+                ]
+              }
+            ],
+            "lo": 674,
+            "hi": 977
+          },
+          {
+            "upper": false,
+            "y": 620,
+            "h": 84,
+            "edge": 17,
+            "join": 17,
+            "base": [0, 124, 480],
+            "ornaments": [
+              {
+                "kind": "centre",
+                "step": 0,
+                "fade": 24,
+                "over": false,
+                "frames": [
+                  [480, 124, 315]
+                ]
+              }
+            ],
+            "lo": 665,
+            "hi": 1067
+          }
+        ]
+      },
+      "inspector": [449, 356, 1408, 630],
+      "radio": [1443, 323, 1610, 633],
+      "commands": [1649, 354, 2092, 630],
+      "commandCols": 5,
+      "cell": {
+        "side": 79.674797,
+        "gapX": 6.504065,
+        "gapY": 6.504065
+      },
+      "commandGrid": [1658.304878, 365.48374, 2082.695122, 617.51626]
+    },
+    "wc_human": {
+      "asset": "starcraft/wc_human",
+      "width": 2172,
+      "height": 852,
+      "pitch": 0.603,
+      "deck": [27, 2145, 256, 842],
+      "portraitShiftDx": 318,
+      "commandsInsert": [1740, 1808],
+      "radar": [71, 469, 343, 741],
+      "radarPlot": [74, 472, 340, 738],
+      "radarRadius": 9,
+      "radarRail": {
+        "slots": {
+          "ping": [361, 527, 407, 573],
+          "terrain": [361, 585, 407, 631],
+          "allies": [361, 643, 407, 689]
+        },
+        "iconSize": 28
+      },
+      "insert": [681, 1144],
+      "rail": {
+        "asset": "rails/wc_human",
+        "width": 576,
+        "height": 160,
+        "bands": [
+          {
+            "upper": true,
+            "y": 408,
+            "h": 76,
+            "edge": 7,
+            "join": 7,
+            "base": [0, 0, 328],
+            "ornaments": [
+              {
+                "kind": "course",
+                "step": 66,
+                "fade": 4,
+                "over": false,
+                "frames": [
+                  [328, 0, 56],
+                  [384, 0, 56],
+                  [440, 0, 56],
+                  [496, 0, 56]
+                ]
+              }
+            ],
+            "lo": 681,
+            "hi": 1131
+          },
+          {
+            "upper": false,
+            "y": 744,
+            "h": 84,
+            "edge": 16,
+            "join": 16,
+            "base": [0, 76, 292],
+            "ornaments": [],
+            "lo": 691,
+            "hi": 1144
+          }
+        ]
+      },
+      "inspector": [420, 478, 1395, 753],
+      "radio": [1433, 443, 1616, 716],
+      "commands": [1653, 478, 2107, 753],
+      "commandCols": 5,
+      "cell": {
+        "side": 81.260365,
+        "gapX": 6.633499,
+        "gapY": 6.633499
+      },
+      "commandGrid": [1666.08209, 486.475954, 2098.91791, 743.524046]
+    },
+    "wc_orc": {
+      "asset": "starcraft/wc_orc",
+      "width": 2172,
+      "height": 852,
+      "pitch": 0.608,
+      "deck": [35, 2137, 282, 845],
+      "portraitShiftDx": 307,
+      "commandsInsert": [1746, 1813],
+      "radar": [80, 476, 350, 746],
+      "radarPlot": [83, 479, 347, 743],
+      "radarRadius": 9,
+      "radarRail": {
+        "slots": {
+          "ping": [364, 527, 410, 573],
+          "terrain": [364, 582, 410, 628],
+          "allies": [364, 637, 410, 683]
+        },
+        "iconSize": 28
+      },
+      "insert": [676, 1173],
+      "rail": {
+        "asset": "rails/wc_orc",
+        "width": 496,
+        "height": 188,
+        "bands": [
+          {
+            "upper": true,
+            "y": 388,
+            "h": 96,
+            "edge": 18,
+            "join": 18,
+            "base": [0, 0, 108],
+            "ornaments": [
+              {
+                "kind": "repeat",
+                "step": 592,
+                "fade": 22,
+                "over": false,
+                "frames": [
+                  [108, 0, 176],
+                  [284, 0, 154]
+                ]
+              }
+            ],
+            "lo": 676,
+            "hi": 1022
+          },
+          {
+            "upper": false,
+            "y": 736,
+            "h": 92,
+            "edge": 22,
+            "join": 22,
+            "base": [0, 96, 110],
+            "ornaments": [
+              {
+                "kind": "repeat",
+                "step": 426,
+                "fade": 19,
+                "over": false,
+                "frames": [
+                  [112, 96, 143],
+                  [256, 96, 212]
+                ]
+              }
+            ],
+            "lo": 760,
+            "hi": 1173
+          }
+        ]
+      },
+      "inspector": [421, 470, 1379, 749],
+      "radio": [1420, 439, 1599, 713],
+      "commands": [1638, 473, 2088, 750],
+      "commandCols": 5,
+      "cell": {
+        "side": 80.592105,
+        "gapX": 6.578947,
+        "gapY": 6.578947
+      },
+      "commandGrid": [1650.361842, 487.032895, 2079.638158, 741.967105]
+    },
+    "wc_undead": {
+      "asset": "starcraft/wc_undead",
+      "width": 2172,
+      "height": 852,
+      "pitch": 0.61,
+      "deck": [37, 2135, 202, 848],
+      "portraitShiftDx": 296,
+      "commandsInsert": [1766, 1827],
+      "radar": [83, 467, 351, 735],
+      "radarPlot": [86, 470, 348, 732],
+      "radarRadius": 9,
+      "radarRail": {
+        "slots": {
+          "ping": [364, 517, 410, 563],
+          "terrain": [364, 577, 410, 623],
+          "allies": [364, 637, 410, 683]
+        },
+        "iconSize": 28
+      },
+      "insert": [589, 1077],
+      "rail": {
+        "asset": "rails/wc_undead",
+        "width": 236,
+        "height": 192,
+        "bands": [
+          {
+            "upper": true,
+            "y": 384,
+            "h": 100,
+            "edge": 12,
+            "join": 12,
+            "base": [0, 0, 21],
+            "ornaments": [
+              {
+                "kind": "course",
+                "step": 61,
+                "fade": 6,
+                "over": false,
+                "frames": [
+                  [24, 0, 50],
+                  [76, 0, 48],
+                  [124, 0, 50],
+                  [176, 0, 48]
+                ]
+              }
+            ],
+            "lo": 693,
+            "hi": 1077
+          },
+          {
+            "upper": false,
+            "y": 732,
+            "h": 92,
+            "edge": 14,
+            "join": 14,
+            "base": [0, 100, 21],
+            "ornaments": [
+              {
+                "kind": "course",
+                "step": 62,
+                "fade": 6,
+                "over": false,
+                "frames": [
+                  [24, 100, 52],
+                  [76, 100, 50],
+                  [128, 100, 52],
+                  [180, 100, 48]
+                ]
+              }
+            ],
+            "lo": 589,
+            "hi": 1062
+          }
+        ]
+      },
+      "inspector": [420, 478, 1350, 746],
+      "radio": [1411, 406, 1583, 717],
+      "commands": [1640, 478, 2089, 746],
+      "skullEyes": [
+        [1480, 366],
+        [1516, 366]
+      ],
+      "lanternWicks": [
+        [49.5, 572],
+        [1381.4, 582],
+        [1612, 582],
+        [2121.7, 575]
+      ],
+      "commandCols": 5,
+      "cell": {
+        "side": 80.327869,
+        "gapX": 6.557377,
+        "gapY": 6.557377
+      },
+      "commandGrid": [1650.065574, 481.45082, 2077.934426, 735.54918]
+    },
+    "wc_nightelf": {
+      "asset": "starcraft/wc_nightelf",
+      "width": 2172,
+      "height": 852,
+      "pitch": 0.605,
+      "deck": [29, 2143, 280, 831],
+      "portraitShiftDx": 327,
+      "commandsInsert": [1744, 1827],
+      "radar": [75, 466, 345, 736],
+      "radarPlot": [78, 469, 342, 733],
+      "radarRadius": 9,
+      "radarRail": {
+        "slots": {
+          "ping": [364, 512, 410, 558],
+          "terrain": [364, 572, 410, 618],
+          "allies": [364, 632, 410, 678]
+        },
+        "iconSize": 28
+      },
+      "insert": [663, 1169],
+      "rail": {
+        "asset": "rails/wc_nightelf",
+        "width": 536,
+        "height": 220,
+        "bands": [
+          {
+            "upper": true,
+            "y": 352,
+            "h": 132,
+            "edge": 20,
+            "join": 76,
+            "base": [0, 0, 288],
+            "ornaments": [
+              {
+                "kind": "repeat",
+                "step": 864,
+                "fade": 18,
+                "over": true,
+                "frames": [
+                  [288, 0, 212]
+                ]
+              }
+            ],
+            "lo": 663,
+            "hi": 983
+          },
+          {
+            "upper": false,
+            "y": 740,
+            "h": 88,
+            "edge": 22,
+            "join": 76,
+            "base": [0, 132, 266],
+            "ornaments": [
+              {
+                "kind": "repeat",
+                "step": 603,
+                "fade": 32,
+                "over": false,
+                "frames": [
+                  [268, 132, 177]
+                ]
+              }
+            ],
+            "lo": 676,
+            "hi": 1169
+          }
+        ]
+      },
+      "inspector": [421, 475, 1405, 750],
+      "radio": [1441, 435, 1627, 710],
+      "commands": [1656, 475, 2113, 750],
+      "commandCols": 5,
+      "cell": {
+        "side": 80.991736,
+        "gapX": 6.61157,
+        "gapY": 6.61157
+      },
+      "commandGrid": [1672.297521, 484.400826, 2103.702479, 740.599174]
+    }
+  },
+  "warcraft": {
+    "terran": {
+      "asset": "warcraft/terran",
+      "width": 2172,
+      "height": 724,
+      "pitch": 0.715,
+      "deck": [62, 2126, 252, 690],
+      "portraitShiftDx": -737,
+      "commandsInsert": [1826, 1931],
+      "radar": [105, 354, 335, 584],
+      "radarPlot": [108, 357, 332, 581],
+      "radarRadius": 9,
+      "radarRail": {
+        "slots": {
+          "ping": [361, 391, 401, 431],
+          "terrain": [361, 449, 401, 489],
+          "allies": [361, 507, 401, 547]
+        },
+        "iconSize": 24
+      },
+      "insert": [872, 1328],
+      "rail": {
+        "asset": "rails/terran",
+        "width": 484,
+        "height": 164,
+        "bands": [
+          {
+            "upper": true,
+            "y": 316,
+            "h": 72,
+            "edge": 15,
+            "join": 15,
+            "base": [0, 0, 130],
+            "ornaments": [
+              {
+                "kind": "repeat",
+                "step": 362,
+                "fade": 9,
+                "over": false,
+                "frames": [
+                  [132, 0, 105]
+                ]
+              }
+            ],
+            "lo": 872,
+            "hi": 1328
+          },
+          {
+            "upper": false,
+            "y": 604,
+            "h": 92,
+            "edge": 15,
+            "join": 15,
+            "base": [0, 72, 34],
+            "ornaments": [
+              {
+                "kind": "repeat",
+                "step": 336,
+                "fade": 14,
+                "over": false,
+                "frames": [
+                  [36, 72, 189],
+                  [228, 72, 242]
+                ]
+              }
+            ],
+            "lo": 877,
+            "hi": 1323
+          }
+        ]
+      },
+      "radio": [423, 356, 596, 610],
+      "inspector": [637, 379, 1550, 610],
+      "inventory": [1579, 376, 1742, 610],
+      "commands": [1786, 376, 2093, 610],
+      "commandCols": 4,
+      "cell": {
+        "side": 68.531469,
+        "gapX": 5.594406,
+        "gapY": 5.594406
+      },
+      "inventoryGrid": [1589.171329, 384.108392, 1731.828671, 600.891608],
+      "inventoryCover": [1579, 376, 1742, 610],
+      "commandGrid": [1794.045455, 384.108392, 2084.954545, 600.891608]
+    },
+    "protoss": {
+      "asset": "warcraft/protoss",
+      "width": 2172,
+      "height": 724,
+      "pitch": 0.605,
+      "deck": [28, 2142, 171, 702],
+      "portraitShiftDx": -670,
+      "commandsInsert": [1861, 1935],
+      "radar": [73, 338, 343, 608],
+      "radarPlot": [76, 341, 340, 605],
+      "radarRadius": 9,
+      "radarRail": {
+        "slots": {
+          "ping": [360, 388, 406, 434],
+          "terrain": [360, 452, 406, 498],
+          "allies": [360, 516, 406, 562]
+        },
+        "iconSize": 28
+      },
+      "insert": [828, 1416],
+      "rail": {
+        "asset": "rails/protoss",
+        "width": 1000,
+        "height": 180,
+        "bands": [
+          {
+            "upper": true,
+            "y": 272,
+            "h": 84,
+            "edge": 32,
+            "join": 48,
+            "base": [0, 0, 608],
+            "ornaments": [
+              {
+                "kind": "centre",
+                "step": 0,
+                "fade": 38,
+                "over": false,
+                "frames": [
+                  [608, 0, 340]
+                ]
+              }
+            ],
+            "lo": 828,
+            "hi": 1371
+          },
+          {
+            "upper": false,
+            "y": 608,
+            "h": 96,
+            "edge": 34,
+            "join": 48,
+            "base": [0, 84, 704],
+            "ornaments": [
+              {
+                "kind": "centre",
+                "step": 0,
+                "fade": 36,
+                "over": false,
+                "frames": [
+                  [704, 84, 296]
+                ]
+              }
+            ],
+            "lo": 941,
+            "hi": 1416
+          }
+        ]
+      },
+      "radio": [448, 309, 631, 579],
+      "inspector": [667, 351, 1529, 619],
+      "inventory": [1548, 351, 1735, 619],
+      "commands": [1755, 351, 2117, 619],
+      "commandCols": 4,
+      "cell": {
+        "side": 80.991736,
+        "gapX": 6.61157,
+        "gapY": 6.61157
+      },
+      "inventoryGrid": [1557.202479, 356.400826, 1725.797521, 612.599174],
+      "inventoryCover": [1548, 351, 1735, 619],
+      "commandGrid": [1763.099174, 356.400826, 2106.900826, 612.599174]
+    },
+    "zerg": {
+      "asset": "warcraft/zerg",
+      "width": 2172,
+      "height": 724,
+      "pitch": 0.615,
+      "deck": [52, 2125, 162, 697],
+      "portraitShiftDx": -671,
+      "commandsInsert": [1813, 1906],
+      "radar": [103, 350, 369, 616],
+      "radarPlot": [106, 353, 366, 613],
+      "radarRadius": 9,
+      "radarRail": {
+        "slots": {
+          "ping": [394, 401, 440, 447],
+          "terrain": [394, 461, 440, 507],
+          "allies": [394, 521, 440, 567]
+        },
+        "iconSize": 28
+      },
+      "insert": [847, 1330],
+      "rail": {
+        "asset": "rails/zerg",
+        "width": 844,
+        "height": 208,
+        "bands": [
+          {
+            "upper": true,
+            "y": 244,
+            "h": 124,
+            "edge": 10,
+            "join": 10,
+            "base": [0, 0, 581],
+            "ornaments": [
+              {
+                "kind": "centre",
+                "step": 0,
+                "fade": 9,
+                "over": true,
+                "frames": [
+                  [584, 0, 258]
+                ]
+              }
+            ],
+            "lo": 847,
+            "hi": 1215
+          },
+          {
+            "upper": false,
+            "y": 620,
+            "h": 84,
+            "edge": 17,
+            "join": 17,
+            "base": [0, 124, 480],
+            "ornaments": [
+              {
+                "kind": "centre",
+                "step": 0,
+                "fade": 24,
+                "over": false,
+                "frames": [
+                  [480, 124, 315]
+                ]
+              }
+            ],
+            "lo": 861,
+            "hi": 1330
+          }
+        ]
+      },
+      "radio": [467, 323, 634, 633],
+      "inspector": [673, 352, 1493, 630],
+      "inventory": [1523, 359, 1709, 630],
+      "commands": [1735, 354, 2092, 630],
+      "commandCols": 4,
+      "cell": {
+        "side": 79.674797,
+        "gapX": 6.504065,
+        "gapY": 6.504065
+      },
+      "inventoryGrid": [1533.073171, 368.48374, 1698.926829, 620.51626],
+      "inventoryCover": [1523, 359, 1709, 630],
+      "commandGrid": [1744.394309, 368.48374, 2082.605691, 620.51626]
+    },
+    "wc_human": {
+      "asset": "warcraft/wc_human",
+      "width": 2172,
+      "height": 852,
+      "pitch": 0.603,
+      "deck": [27, 2145, 256, 842],
+      "portraitShiftDx": -684,
+      "commandsInsert": [1795, 1851],
+      "radar": [71, 469, 343, 741],
+      "radarPlot": [74, 472, 340, 738],
+      "radarRadius": 9,
+      "radarRail": {
+        "slots": {
+          "ping": [361, 527, 407, 573],
+          "terrain": [361, 585, 407, 631],
+          "allies": [361, 643, 407, 689]
+        },
+        "iconSize": 28
+      },
+      "insert": [848, 1368],
+      "rail": {
+        "asset": "rails/wc_human",
+        "width": 576,
+        "height": 160,
+        "bands": [
+          {
+            "upper": true,
+            "y": 408,
+            "h": 76,
+            "edge": 7,
+            "join": 7,
+            "base": [0, 0, 328],
+            "ornaments": [
+              {
+                "kind": "course",
+                "step": 66,
+                "fade": 4,
+                "over": false,
+                "frames": [
+                  [328, 0, 56],
+                  [384, 0, 56],
+                  [440, 0, 56],
+                  [496, 0, 56]
+                ]
+              }
+            ],
+            "lo": 848,
+            "hi": 1355
+          },
+          {
+            "upper": false,
+            "y": 744,
+            "h": 84,
+            "edge": 16,
+            "join": 16,
+            "base": [0, 76, 292],
+            "ornaments": [],
+            "lo": 855,
+            "hi": 1368
+          }
+        ]
+      },
+      "radio": [431, 443, 614, 716],
+      "inspector": [653, 478, 1501, 753],
+      "inventory": [1528, 474, 1716, 752],
+      "commands": [1743, 478, 2107, 753],
+      "commandCols": 4,
+      "cell": {
+        "side": 81.260365,
+        "gapX": 6.633499,
+        "gapY": 6.633499
+      },
+      "inventoryGrid": [1537.422886, 486.475954, 1706.577114, 743.524046],
+      "inventoryCover": [1528, 474, 1716, 752],
+      "commandGrid": [1752.029022, 486.475954, 2096.970978, 743.524046]
+    },
+    "wc_orc": {
+      "asset": "warcraft/wc_orc",
+      "width": 2172,
+      "height": 852,
+      "pitch": 0.608,
+      "deck": [35, 2137, 282, 845],
+      "portraitShiftDx": -692,
+      "commandsInsert": [1771, 1833],
+      "radar": [80, 476, 350, 746],
+      "radarPlot": [83, 479, 347, 743],
+      "radarRadius": 9,
+      "radarRail": {
+        "slots": {
+          "ping": [364, 527, 410, 573],
+          "terrain": [364, 582, 410, 628],
+          "allies": [364, 637, 410, 683]
+        },
+        "iconSize": 28
+      },
+      "insert": [780, 1379],
+      "rail": {
+        "asset": "rails/wc_orc",
+        "width": 496,
+        "height": 188,
+        "bands": [
+          {
+            "upper": true,
+            "y": 388,
+            "h": 96,
+            "edge": 18,
+            "join": 18,
+            "base": [0, 0, 108],
+            "ornaments": [
+              {
+                "kind": "repeat",
+                "step": 592,
+                "fade": 22,
+                "over": false,
+                "frames": [
+                  [108, 0, 176],
+                  [284, 0, 154]
+                ]
+              }
+            ],
+            "lo": 780,
+            "hi": 1168
+          },
+          {
+            "upper": false,
+            "y": 736,
+            "h": 92,
+            "edge": 22,
+            "join": 22,
+            "base": [0, 96, 110],
+            "ornaments": [
+              {
+                "kind": "repeat",
+                "step": 426,
+                "fade": 19,
+                "over": false,
+                "frames": [
+                  [112, 96, 143],
+                  [256, 96, 212]
+                ]
+              }
+            ],
+            "lo": 827,
+            "hi": 1379
+          }
+        ]
+      },
+      "radio": [421, 439, 600, 713],
+      "inspector": [639, 474, 1486, 749],
+      "inventory": [1510, 468, 1696, 749],
+      "commands": [1727, 473, 2088, 750],
+      "commandCols": 4,
+      "cell": {
+        "side": 80.592105,
+        "gapX": 6.578947,
+        "gapY": 6.578947
+      },
+      "inventoryGrid": [1519.118421, 483.032895, 1686.881579, 737.967105],
+      "inventoryCover": [1510, 468, 1696, 749],
+      "commandGrid": [1736.447368, 483.032895, 2078.552632, 737.967105]
+    },
+    "wc_undead": {
+      "asset": "warcraft/wc_undead",
+      "width": 2172,
+      "height": 852,
+      "pitch": 0.61,
+      "deck": [37, 2135, 202, 848],
+      "portraitShiftDx": -694,
+      "commandsInsert": [1782, 1840],
+      "radar": [83, 467, 351, 735],
+      "radarPlot": [86, 470, 348, 732],
+      "radarRadius": 9,
+      "radarRail": {
+        "slots": {
+          "ping": [364, 517, 410, 563],
+          "terrain": [364, 577, 410, 623],
+          "allies": [364, 637, 410, 683]
+        },
+        "iconSize": 28
+      },
+      "insert": [883, 1387],
+      "rail": {
+        "asset": "rails/wc_undead",
+        "width": 236,
+        "height": 192,
+        "bands": [
+          {
+            "upper": true,
+            "y": 384,
+            "h": 100,
+            "edge": 12,
+            "join": 12,
+            "base": [0, 0, 21],
+            "ornaments": [
+              {
+                "kind": "course",
+                "step": 61,
+                "fade": 6,
+                "over": false,
+                "frames": [
+                  [24, 0, 50],
+                  [76, 0, 48],
+                  [124, 0, 50],
+                  [176, 0, 48]
+                ]
+              }
+            ],
+            "lo": 883,
+            "hi": 1362
+          },
+          {
+            "upper": false,
+            "y": 732,
+            "h": 92,
+            "edge": 14,
+            "join": 14,
+            "base": [0, 100, 21],
+            "ornaments": [
+              {
+                "kind": "course",
+                "step": 62,
+                "fade": 6,
+                "over": false,
+                "frames": [
+                  [24, 100, 52],
+                  [76, 100, 50],
+                  [128, 100, 52],
+                  [180, 100, 48]
+                ]
+              }
+            ],
+            "lo": 897,
+            "hi": 1387
+          }
+        ]
+      },
+      "radio": [421, 406, 593, 717],
+      "inspector": [650, 478, 1497, 746],
+      "inventory": [1520, 465, 1706, 746],
+      "commands": [1729, 465, 2089, 746],
+      "skullEyes": [
+        [490, 366],
+        [526, 366]
+      ],
+      "lanternWicks": [
+        [49.5, 572],
+        [622, 582],
+        [2121.7, 575]
+      ],
+      "commandCols": 4,
+      "cell": {
+        "side": 80.327869,
+        "gapX": 6.557377,
+        "gapY": 6.557377
+      },
+      "inventoryGrid": [1529.393443, 478.45082, 1696.606557, 732.54918],
+      "inventoryCover": [1520, 465, 1706, 746],
+      "commandGrid": [1738.008197, 478.45082, 2078.991803, 732.54918]
+    },
+    "wc_nightelf": {
+      "asset": "warcraft/wc_nightelf",
+      "width": 2172,
+      "height": 852,
+      "pitch": 0.605,
+      "deck": [29, 2143, 280, 831],
+      "portraitShiftDx": -690,
+      "commandsInsert": [1804, 1872],
+      "radar": [75, 466, 345, 736],
+      "radarPlot": [78, 469, 342, 733],
+      "radarRadius": 9,
+      "radarRail": {
+        "slots": {
+          "ping": [364, 512, 410, 558],
+          "terrain": [364, 572, 410, 618],
+          "allies": [364, 632, 410, 678]
+        },
+        "iconSize": 28
+      },
+      "insert": [763, 1417],
+      "rail": {
+        "asset": "rails/wc_nightelf",
+        "width": 536,
+        "height": 220,
+        "bands": [
+          {
+            "upper": true,
+            "y": 352,
+            "h": 132,
+            "edge": 20,
+            "join": 76,
+            "base": [0, 0, 288],
+            "ornaments": [
+              {
+                "kind": "repeat",
+                "step": 864,
+                "fade": 18,
+                "over": true,
+                "frames": [
+                  [288, 0, 212]
+                ]
+              }
+            ],
+            "lo": 962,
+            "hi": 1417
+          },
+          {
+            "upper": false,
+            "y": 740,
+            "h": 88,
+            "edge": 22,
+            "join": 76,
+            "base": [0, 132, 266],
+            "ornaments": [
+              {
+                "kind": "repeat",
+                "step": 603,
+                "fade": 32,
+                "over": false,
+                "frames": [
+                  [268, 132, 177]
+                ]
+              }
+            ],
+            "lo": 763,
+            "hi": 1361
+          }
+        ]
+      },
+      "radio": [424, 435, 610, 710],
+      "inspector": [646, 475, 1523, 750],
+      "inventory": [1544, 469, 1731, 750],
+      "commands": [1751, 475, 2113, 749],
+      "commandCols": 4,
+      "cell": {
+        "side": 80.991736,
+        "gapX": 6.61157,
+        "gapY": 6.61157
+      },
+      "inventoryGrid": [1553.202479, 483.400826, 1721.797521, 739.599174],
+      "inventoryCover": [1544, 469, 1731, 750],
+      "commandGrid": [1760.099174, 483.400826, 2103.900826, 739.599174]
+    }
+  }
+}

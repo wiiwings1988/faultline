@@ -3,6 +3,8 @@ import {diseaseCloud} from './emitters.mjs'
 import {castProgress} from '../../models/wc3/animation.mjs'
 import {WC3_ABILITIES,WC3_UNIT_SPECS} from '../../../units/wc3-catalog.ts'
 import {spellStyle} from './plans.mjs'
+import {drawRadarSignals,drawBroadcast} from './sc-terran.mjs'
+import {hasCampaignStatus,drawCampaignStatus} from './sc-spells.mjs'
 
 // Auras and inspector-visible statuses are continuous states. Reconstruct them
 // purely from the current player view even when first seeing a unit mid-fight,
@@ -24,7 +26,7 @@ const styles = {
 const TAU=2*Math.PI
 const bindings=new WeakMap()
 
-function drawNet(b,models,actor,id,time,palettes,reduced=false) {
+function drawNet(b,models,actor,id,time,palettes,reduced,heroArt) {
   let net=bindings.get(actor)
   if (net?.id!==id || time<net.since) {
     net={id,since:time}
@@ -38,8 +40,14 @@ function drawNet(b,models,actor,id,time,palettes,reduced=false) {
   const r=Math.max(12,Math.min(48,(body?.bounds?.radius ?? 16)*1.22))
   const [edge,hot]=palettes[id==='Aweb'?'moon':'net']
   const deployed=Math.min(1,t*6)
-  const model=models?.render('wcfx_s'+id,p,null,t,t+1,r/20)
-  const alpha=model ? .26 : .77
+  // A successful net already grounded the victim. Use the air variant
+  // only during a visible descent, never a second enclosure at the floor.
+  const high=(flyLift??0)>8
+  const key=id==='Aweb'?(high?'web_airtarget':'webtarget'):(high?'ensnare_airtarget':'ensnaretarget')
+  const drawn=heroArt?.render(key,p,null,t,Infinity,r/20,actor.e.id)
+  if(key==='ensnaretarget' && models?.render('wcfx_sAens',p,null,t,t+1,r/20))return
+  if(drawn)return
+  const alpha=.77
   const top=polar(p,0,0,h*(1.22-.22*deployed))
   const ribs=reduced?5:9, rings=reduced?2:4
   for(let i=0;i<ribs;i++) {
@@ -59,10 +67,13 @@ function drawNet(b,models,actor,id,time,palettes,reduced=false) {
 function prepareSpell(b,actor,time,palettes,reduced=false) {
   const {e,base,body,flyLift}=actor
   const spec=WC3_UNIT_SPECS[e.kind]
-  if (!spec || e.heroView?.polymorph || e.started===false) return
+  if (e.heroView?.polymorph || e.started===false) return
   const plan=spellStyle(e.spell.slice(6))
+  if (!spec && !plan?.sc) return
   const [color,hot]=palettes[plan?.tone ?? 'sky']
-  const t=castProgress(spec.castPointSec,body?.casting?.remaining || e.castWindup)
+  // The campaign uses per-skill wind-ups. Build the visible charge from the
+  // published remaining time instead of the old uniform 0.4 s cast point.
+  const t=plan?.sc ? 1/(1+5*e.castWindup) : castProgress(spec.castPointSec,body?.casting?.remaining || e.castWindup)
   const {x,y,z}=base.position
   const p=body?.castWorld?.() ?? point(x,y+(flyLift??0)+21,z)
   const r=10-7*t, a=time*8+(e.id??0)*2.4
@@ -127,17 +138,20 @@ function drawAuraMotif(b,p,r,a,phase,i,motif,color,hot,reduced) {
   }
 }
 
-export function drawAuras(b,actors,time,bounds,palettes,models,reduced=false) {
+export function drawAuras(b,actors,time,bounds,palettes,models,reduced=false,heroArt) {
   reduced=reduced || b.light.count>b.light.cap*.62
   for (const actor of actors.values()) {
     const {e,base}=actor
     const view=e?.heroView
+    // A ping may be inside the camera while its owner is outside it.
+    if(view?.scRadar?.length)drawRadarSignals(b,view.scRadar,time,bounds)
     const casting=e?.castWindup>0 && e.spell?.startsWith('Spell:')
     const channeling=!casting && e?.spell?.startsWith('Channel:')
     const plague=e?.kind==='wc3_uplg' || view?.auraIds?.includes('Aap1')
-    const status=view?.immolation || view?.manaShield || view?.netted ||
+    const status=view?.auraRecipient || view?.spikedCarapace || view?.immolation || view?.manaShield || view?.netted ||
       view?.defending || view?.avatar || view?.chemicalRage || view?.wieldingTree || view?.polymorph
-    const aura=plague || view?.auraIds?.length || status
+    const campaign=hasCampaignStatus(e)
+    const aura=plague || campaign || view?.auraIds?.length || status
     if(!view?.netted)bindings.delete(actor)
     if (!base || (!casting && !channeling && !aura)) continue
     const {x,y,z}=base.position
@@ -145,15 +159,23 @@ export function drawAuras(b,actors,time,bounds,palettes,models,reduced=false) {
     if (casting) prepareSpell(b,actor,time,palettes,reduced)
     if (channeling) channelSpell(b,actor,time,palettes,reduced)
     if (!aura) continue
-    if(view?.netted)drawNet(b,models,actor,view.netted,time,palettes,reduced)
+    if(view?.netted)drawNet(b,models,actor,view.netted,time,palettes,reduced,heroArt)
     const p=b.floor(point(x,0,z),1.6)
     const bodyBase=point(x,y+(actor.flyLift??0),z)
+    if(view?.auraRecipient && !view?.auraIds?.length)heroArt?.aura('recipient',actor,p,time)
+    if(view?.spikedCarapace)heroArt?.carapace(actor,time)
+    if(campaign)drawCampaignStatus(b,e,bodyBase,time,palettes,reduced)
     if(plague){
       const row=e.kind==='wc3_uplg'?'Aap2':'Aap1'
-      diseaseCloud(b,p,time+2,e.id,WC3_ABILITIES[row].levelStats[0].area*.375,row==='Aap1'?.74:1)
+      if(row!=='Aap1'||!heroArt?.has('plaguecloudcaster'))diseaseCloud(b,p,time+2,e.id,WC3_ABILITIES[row].levelStats[0].area*.375,row==='Aap1'?.74:1)
     }
     const phase=time*.74+(e.id??0)*2.4
     for (const id of view?.auraIds??[]) {
+      if(id==='scx_cinder_e'){
+        drawBroadcast(b,bodyBase,time,reduced)
+        continue
+      }
+      if(heroArt?.aura(id,actor,p,time))continue
       const style=styles[id]
       if(!style)continue
       const [tone,rune,n,motif]=style, [color,hot]=palettes[tone]
@@ -167,7 +189,7 @@ export function drawAuras(b,actors,time,bounds,palettes,models,reduced=false) {
         drawAuraMotif(b,p,r,a,phase,i,motif,color,hot,reduced)
       }
     }
-    if(view?.immolation) {
+    if(view?.immolation && !heroArt?.aura('AEim',actor,bodyBase,time)) {
       const flames=reduced?4:7
       b.arc(p,18,phase*2,phase*2+4.6,.7,0x74eb2c,.45,.6,true)
       for (let i=0;i<flames;i++) {
@@ -179,7 +201,7 @@ export function drawAuras(b,actors,time,bounds,palettes,models,reduced=false) {
         b.glow(c,8,0x78db23,.38)
       }
     }
-    if(view?.manaShield) {
+    if(view?.manaShield && !heroArt?.aura('ANms',actor,bodyBase,time)) {
       const arcs=reduced?2:3
       for(let i=0;i<arcs;i++) {
         const a=phase*3+i*TAU/arcs

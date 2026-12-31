@@ -2,13 +2,29 @@ import {D, isFactionBase, trainingCost, trainingGas, viewerTeamOf, type Entity, 
 import {isSc2WorkerKind, sc2BuildList, sc2RaceForKind} from '../units/sc2-terran.ts'
 import type {Control, InputPort, MatchPort} from './contracts.ts'
 import {controls} from './actions.ts'
-import {allocateUniqueKey} from './hotkeys.ts'
+import {allocateUniqueKey, SC2_GRID_POS_KEYS} from './hotkeys.ts'
 
 type DispatchPort = MatchPort & {
   plan(value: {enabled: boolean, targets: Partial<Record<Kind, number>>, priority: Kind[], reserve: number}): void
 }
 
 const hasQueue = (site: Entity) => (site.queue?.length ?? 0) > 0
+
+// The desk lists all products at once, even if a smaller battle card
+// puts some of them on the next page. The same traversal can stop on
+// the worker page which owns a requested placement.
+function visitPages(read: () => readonly Control[], advance: (id: string) => void,
+                    visit: (page: readonly Control[]) => boolean) {
+  const seen = new Set<string>()
+  for (;;) {
+    const page = read()
+    if (visit(page)) return true
+    const next = page.find(a => a.id.startsWith('menu:hero:'))?.id
+    if (!next || next.split(':')[2] === '0' || seen.has(next)) return false
+    seen.add(next)
+    advance(next)
+  }
+}
 
 /** The production desk targets owned sites independently of the field selection. */
 export class ProductionOrders {
@@ -39,20 +55,30 @@ export class ProductionOrders {
     const f = this.port.frame
     const ownedSites = this.sites(tab)
     const roster = f.rosterMode ?? this.port.rosterMode
-    const card = (sites: Entity[]) =>
-      controls(sites, this.port.scenario, roster, '', f.entities, f.upgrades ?? [], this.port.hotkeyPreset, undefined, f.cheats, f.campaign?.enabledTech, viewerTeamOf(f))
+    const card = (sites: Entity[], mode = '') =>
+      controls(sites, this.port.scenario, roster, mode, f.entities, f.upgrades ?? [], this.port.hotkeyPreset,
+        undefined, f.cheats, f.campaign?.enabledTech, viewerTeamOf(f), f.rules)
     const siteCard = card(ownedSites)
     const brood = this.port.scenario === 'sc2' && tab === 'sc2_hatchery' && ownedSites.length > 0
     // The combined hatchery tab borrows the larva layout even between spawns.
     // Only the extra queen command needs a different slot on the grid.
-    const trainCard = brood ? card([{...ownedSites[0], kind: 'sc2_larva'}]) : siteCard
-    const actions = trainCard.filter(a => a.id.startsWith('train:'))
-    const used = new Set(['X', ...actions.map(a => a.key)])
+    const producers: Entity[] = brood ? [{...ownedSites[0], kind: 'sc2_larva'}] : ownedSites
+    let trainCard = brood ? card(producers) : siteCard
+    const actions: Control[] = []
+    const used = new Set(['X'])
+    visitPages(() => trainCard, mode => { trainCard = card(producers, mode) }, page => {
+      for (const action of page) {
+        if (!action.id.startsWith('train:')) continue
+        const key = allocateUniqueKey(action.key, used, SC2_GRID_POS_KEYS)
+        actions.push(key === action.key ? action : {...action, key})
+      }
+      return false
+    })
     if (brood) {
       const queen = siteCard.find(a => a.id === 'train:sc2_queen')
       if (queen) {
-        const key = allocateUniqueKey(this.port.hotkeyPreset === 'standard' ? 'Q' : 'C', used, ['N', 'J'])
-        actions.push({...queen, key, slot: actions.length})
+        const key = allocateUniqueKey(this.port.hotkeyPreset === 'standard' ? 'Q' : 'V', used, ['C', 'N', 'J'])
+        actions.push({...queen, key, slot: 12})
       }
     }
     const cancel = siteCard.find(a => a.id === 'cancel')
@@ -75,7 +101,7 @@ export class ProductionOrders {
       }
     } else {
       const worker = f.entities.find(e => e.team === selfTeam && e.kind === 'worker')
-      const build = worker && controls([worker], this.port.scenario, roster, '', f.entities, f.upgrades ?? [], this.port.hotkeyPreset, undefined, f.cheats, undefined, selfTeam).find(a => a.kind === tab)
+      const build = worker && card([worker]).find(a => a.kind === tab)
       // The worker shortcut can coincide with a product key at a completed factory.
       if (build) actions.push({...build, key: actions.length ? 'G' : build.key, label: '建造' + D[tab].name})
     }
@@ -96,8 +122,10 @@ export class ProductionOrders {
       const basic = sc2BuildList('basic', sc2RaceForKind(tab), this.port.frame.rules).some(item => item.kind === tab)
       const menu = basic ? 'menu:basic' : 'menu:advanced'
       this.port.use(menu)
-      this.port.use(build)
-      if (this.port.mode === menu) this.port.use('clear')
+      const available = visitPages(() => this.port.view(null).actions, next => this.port.use(next),
+        page => page.some(action => action.id === build))
+      if (available) this.port.use(build)
+      if (this.port.mode.startsWith('menu:')) this.port.use('clear')
       return
     }
     const cancel = id === 'production:cancel'

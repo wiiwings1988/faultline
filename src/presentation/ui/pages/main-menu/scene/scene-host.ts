@@ -43,7 +43,10 @@ type DefenseDirectorFactory = (args: {
   isDisposed?: () => boolean
 }) => Promise<{releaseActorsSlice?(): boolean} | null>
 
+type CreepLoader = () => Promise<Record<string, HTMLImageElement>>
+
 type DefenseDirectorModule = {
+  loadCreepImages: CreepLoader
   createMainMenuDefenseDirector?: DefenseDirectorFactory
   default?: {
     createMainMenuDefenseDirector?: DefenseDirectorFactory
@@ -51,6 +54,7 @@ type DefenseDirectorModule = {
 }
 
 type ScenePackOptions = {
+  loadCreepImages?: CreepLoader
   createDefenseDirector?: DefenseDirectorFactory
   chunkLoader?: ChunkLoaderPort
   createMenuDefenseSession?: CreateMenuDefenseSession
@@ -157,6 +161,7 @@ export class MainMenuSceneHost {
           if (!factory || !createDefenseDirector) throw new Error('主菜单战场模块不可用')
           const {attackFaction} = options
           return factory(this.glCanvas, this.fxCanvas, {
+            loadCreepImages: attackFaction === 'undead' ? undefined : defMod.loadCreepImages,
             createDefenseDirector: args => createDefenseDirector({...args, attackFaction})
               .then(director => {
                 if (!this.disposed) this.releaseActors = director?.releaseActorsSlice?.bind(director)

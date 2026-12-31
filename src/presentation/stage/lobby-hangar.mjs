@@ -154,7 +154,13 @@ class LobbyHangarComposite {
       const centerZ = linearDepth(h)
       const occ = float(0.0).toVar()
       const bay = u.bayLens.z.greaterThan(0.0)
-      const distant = select(bay, smoothstep(6.0, 33.0, centerZ.sub(u.cameraPos.z)), float(0.0))
+      // The camera orbits the seated commander. Its world Z alone would
+      // pull the focus plane in front of his face during a side view.
+      const focusDistance = select(u.steelDeck.greaterThan(0.5), length(u.cameraPos.xz), u.cameraPos.z)
+      // Keep the open Terran horizon and its fast shell trails legible.
+      // Close cargo retains the old falloff; other rooms keep their lens.
+      const outside = select(u.steelDeck.greaterThan(0.5), smoothstep(27.0, 40.0, centerZ.sub(focusDistance)), float(0.0))
+      const distant = select(bay, smoothstep(6.0, 33.0, centerZ.sub(focusDistance)).mul(float(1.0).sub(outside.mul(0.82))), float(0.0))
       const surround = select(bay, float(1.0), float(0.0)).toVar()
 
       If(distant.greaterThan(0.001).and(screenUV.x.lessThan(u.bayLens.z)), () => {
@@ -166,7 +172,7 @@ class LobbyHangarComposite {
           const srad = Math.sqrt(j + 0.4) * 0.25
           const at = screenUV.add(vec2(Math.cos(angle) * srad, Math.sin(angle) * srad).mul(radius).mul(u.px))
           const depth = sampleDepth(at)
-          const k = smoothstep(3.0, 14.0, linearDepth(depth).sub(u.cameraPos.z))
+          const k = smoothstep(3.0, 14.0, linearDepth(depth).sub(focusDistance))
           sum.addAssign(filmAtDepth(at, depth).mul(k))
           weight.addAssign(k)
         }
@@ -216,7 +222,7 @@ class LobbyHangarComposite {
       const offset = screenUV.sub(select(bay, u.bayLens.xy, vec2(0.5)))
       c.mulAssign(float(1.0).sub(select(bay, float(0.91), float(0.46)).mul(dot(offset, offset))))
       If(bay, () => {
-        c.mulAssign(float(1.0).sub(surround.mul(0.39)).sub(distant.mul(0.13)))
+        c.mulAssign(float(1.0).sub(surround.mul(mix(0.39, 0.085, outside))).sub(distant.mul(0.13)))
         c.assign(mix(c, c.mul(vec3(0.93, 0.984, 1.055)), float(1.0).sub(smoothstep(0.09, 0.56, hFilmLum(c)))))
         c.assign(mix(c, c.mul(vec3(1.03, 1.006, 0.977)), smoothstep(0.49, 0.9, hFilmLum(c))))
       })

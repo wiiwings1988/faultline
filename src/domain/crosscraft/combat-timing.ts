@@ -6,6 +6,8 @@ import {D, HZ, type Pos} from '../shared.ts'
 import type {Sc2WorldHost} from '../sc2-data/state.ts'
 import {wcRoll, wcWeapon, availableTarget, canAttackTree} from './combat-weapons.ts'
 import {meleeWallReach,touchingWall,wcSingleMelee} from './melee-contact.ts'
+import type {AutocastStrike} from './hero-autocast.ts'
+import {spellMissileSpeed} from './hero-flight.ts'
 
 export interface Swing {
   a:Actor
@@ -18,6 +20,7 @@ export interface Strike extends Swing {
   from:Pos
   aim:Pos
   raw:number
+  autocast?:AutocastStrike
 }
 type WeaponHost = Sc2WorldHost<Actor> & {
   sees(team:number,target:Pos):boolean
@@ -28,6 +31,7 @@ type WeaponHost = Sc2WorldHost<Actor> & {
     hasAttackOrb(a:Actor):boolean
     rangeBonus(a:Actor):number
     attackBonus(a:Actor):number
+    releaseAutocastStrike(a:Actor,target:Actor):AutocastStrike|undefined
   }
 }
 
@@ -83,10 +87,12 @@ export class CombatTiming {
 
   private fire(swing:Swing,target:Actor,raw:number):void {
     const {a,weapon}=swing
+    const autocast = a.hero || a.kind === 'wc3_ubsp' ? this.world.heroes.releaseAutocastStrike(a,target) : undefined
     const missile=weapon.weaponType!=='normal' && weapon.weaponType!=='instant' && weapon.missileSpeed>0
-    const flight=missile?Math.ceil(distance(a,target)*HZ/weapon.missileSpeed):0
+    const velocity = (autocast ? spellMissileSpeed(autocast.id) : undefined) ?? weapon.missileSpeed
+    const flight=missile?Math.ceil(distance(a,target)*HZ/velocity):0
     const tick=this.world.tick
-    const shot:Strike={...swing,target,raw,released:tick,due:tick+flight,from:{x:a.x,y:a.y},aim:{x:target.x,y:target.y}}
+    const shot:Strike={...swing,target,raw,released:tick,due:tick+flight,from:{x:a.x,y:a.y},aim:{x:target.x,y:target.y},autocast}
     this.launch(shot)
     if (flight) this.flight.push(shot)
     else this.impact(shot)
@@ -106,10 +112,11 @@ export class CombatTiming {
       const selected = !cancelled && wcWeapon(a,target,w.upgrades[a.team],
         a.kind === 'wc3_emtg' && w.heroes.wieldingTree(a),target.flying && a.hero && w.heroes.hasAttackOrb(a))
       const edge = distance(a,target) - D[target.kind].r
-      const reach = meleeWallReach(a,target,wcSingleMelee(weapon))
-      const range = Math.max(weapon.range,D[a.kind].r+5)+w.heroes.rangeBonus(a)
+      const effRange = a.ugcRangeOverride !== undefined && a.ugcRangeOverride > 0 ? a.ugcRangeOverride : weapon.range
+      const reach = effRange >= 90 ? undefined : meleeWallReach(a,target,wcSingleMelee(weapon))
+      const range = Math.max(effRange,D[a.kind].r+5)+w.heroes.rangeBonus(a)
       const outOfRange = reach!==undefined && edge>range
-        ? !touchingWall(a,target,reach) : edge>weapon.range+w.heroes.rangeBonus(a)+Math.max(15,D[a.kind].r)
+        ? !touchingWall(a,target,reach) : edge>effRange+w.heroes.rangeBonus(a)+Math.max(15,D[a.kind].r)
       if (!selected || selected.id !== weapon.id || !(tree ? w.sees(a.team,target) : w.canTarget(a.team,target)) || outOfRange) {
         a.cooldown = 0
         continue
@@ -132,6 +139,11 @@ export class CombatTiming {
     for (const s of this.flight) {
       mix(s)
       h = hashMix(hashMix(h,s.released),Math.round(s.raw * 100))
+      if (s.autocast) {
+        const {id, spell, team, targetTeam} = s.autocast
+        h = hashMix(hashMix(hashStr(h,id),team),targetTeam)
+        h = hashMix(h,spell.record?.level ?? 1)
+      }
       for (const n of [s.aim.x,s.aim.y,s.from.x,s.from.y]) h = hashMix(h,Math.round(n * 64))
     }
     return h

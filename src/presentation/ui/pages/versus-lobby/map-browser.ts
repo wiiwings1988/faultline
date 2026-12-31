@@ -61,12 +61,19 @@ export function resolveActiveLobbyMapSpec(state: Readonly<UISharedState>): Activ
     const trackLabel = catEntry
       ? (catEntry.isScriptedUgc ? '内置 UGC' : getMapTrack(catEntry) === 'competitive' ? '对战赛事' : '用户 UGC')
       : '本地 UGC'
+    const isTd = catEntry?.id === 'wc3_ugc_blizzard_td' || /塔防|\bTD\b|\bTW\b/i.test(`${lm.name} ${era}`)
+    const is3k = catEntry?.id === 'wc3_ugc_zhensan_39d' || catEntry?.id === 'wc3_ugc_jiange_25' || /三国|蜀|魏/.test(`${lm.name} ${era}`)
+    const isJiange = catEntry?.id === 'wc3_ugc_jiange_25'
+    const isZhensan = catEntry?.id === 'wc3_ugc_zhensan_39d'
+    const isBlizzTd = catEntry?.id === 'wc3_ugc_blizzard_td'
     return {
       title: lm.catalogId ? lm.name : '本地 · ' + lm.name.replace(/\.(scm|scx|w3m|w3x|json)$/i, ''),
       sizeLabel,
-      startsLabel: isScripted ? '5v5 蜀魏对抗' : `${starts} 出生点`,
+      startsLabel: isScripted
+        ? (isBlizzTd ? '6P 迷宫塔防' : isJiange ? '蜀汉剑阁防守' : isZhensan ? '5v5 蜀魏对抗' : `${starts}P ${era}`)
+        : `${starts} 出生点`,
       resourceLabel: isScripted
-        ? (catEntry?.isScriptedUgc ? `武将 ${vents} · 树木 ${minerals}` : `树木 ${minerals} · 脚本场景`)
+        ? (catEntry?.isScriptedUgc ? `${isTd ? '箭塔' : is3k ? '武将' : '英雄'} ${vents} · 树木 ${minerals}` : `树木 ${minerals} · 脚本场景`)
         : (isWc3 ? `树木 ${minerals} · 金矿 ${vents}` : `${minerals}矿 · ${vents}气`),
       terrainLabel: `${isWc3 ? '魔兽' : '星际'} · ${trackLabel} · ${era}`,
     }
@@ -332,7 +339,7 @@ export class VersusMapVaultController {
     if (!this.hostEl) return
     this.hostEl.innerHTML = `
       <div class="v19-map-vault-backdrop" data-vault-backdrop="true">
-        <section class="v19-map-vault v19-boiler-box" role="dialog" aria-modal="true" aria-label="战略地图档案库与扩展包下载器">
+        <section class="v19-map-vault ${this.ctx?.pageId==='versus'?'vs-frame v19-plate-box':'v19-boiler-box'}" role="dialog" aria-modal="true" aria-label="战略地图档案库与扩展包下载器">
           <header class="vault-header">
             <div class="vault-title-group">
               <h2>战略地图档案库</h2>
@@ -393,7 +400,7 @@ export class VersusMapVaultController {
     root.onclick = e => {
       const target = e.target as HTMLElement
       if (target.dataset.vaultBackdrop === 'true') {
-        this.ctx?.services.playSound('click')
+        this.ctx?.services.playSound('close')
         this.closeModal()
         return
       }
@@ -402,7 +409,7 @@ export class VersusMapVaultController {
 
       const dom = btn.dataset.vaultDomain as MapDomain | undefined
       if (dom) {
-        this.ctx?.services.playSound('click')
+        this.ctx?.services.playSound('tab')
         if (this.domain !== dom) {
           this.domain = dom
           this.subFilter = 'all'
@@ -414,7 +421,7 @@ export class VersusMapVaultController {
 
       const trk = btn.dataset.vaultTrack as MapTrack | undefined
       if (trk) {
-        this.ctx?.services.playSound('click')
+        this.ctx?.services.playSound('tab')
         this.viewMode = 'maps'
         if (this.track !== trk) {
           this.track = trk
@@ -427,7 +434,7 @@ export class VersusMapVaultController {
 
       const sub = btn.dataset.vaultCompSub as MapSubFilter | undefined
       if (sub) {
-        this.ctx?.services.playSound('click')
+        this.ctx?.services.playSound('tab')
         this.viewMode = 'maps'
         this.subFilter = sub
         this.pageLimit = 100
@@ -437,7 +444,7 @@ export class VersusMapVaultController {
 
       const pf = btn.dataset.vaultPlayer as PlayerCountFilter | undefined
       if (pf) {
-        this.ctx?.services.playSound('click')
+        this.ctx?.services.playSound('tab')
         this.viewMode = 'maps'
         this.playerFilter = pf
         this.pageLimit = 100
@@ -447,13 +454,13 @@ export class VersusMapVaultController {
 
       const mapId = btn.dataset.vaultMap
       if (mapId) {
-        this.ctx?.services.playSound('click')
         const now = performance.now()
         const isDouble = this.lastRowClick?.id === mapId && now - this.lastRowClick.at < 420
         this.lastRowClick = {id: mapId, at: now}
         this.focusedMapId = mapId
         this.previewError = ''
         const entry = this.resolveEntryById(mapId)
+        this.ctx?.services.playSound(isDouble && entry ? 'confirm' : 'click')
         if (isDouble && entry) {
           void this.confirmMapSelection(entry)
           return
@@ -465,14 +472,14 @@ export class VersusMapVaultController {
       const dlPackId = btn.dataset.vaultDownloadPack
       if (dlPackId) {
         const autoApplyId = btn.dataset.vaultApplyAfter || undefined
-        this.ctx?.services.playSound('play')
+        this.ctx?.services.playSound('confirm')
         void this.triggerPackDownload(dlPackId, autoApplyId)
         return
       }
 
       const cmd = btn.dataset.vaultCmd
       if (cmd === 'close') {
-        this.ctx?.services.playSound('click')
+        this.ctx?.services.playSound('close')
         this.closeModal()
         return
       }
@@ -482,7 +489,7 @@ export class VersusMapVaultController {
         return
       }
       if (cmd === 'toggle-packs') {
-        this.ctx?.services.playSound('click')
+        this.ctx?.services.playSound('tab')
         this.viewMode = this.viewMode === 'packs' ? 'maps' : 'packs'
         this.refreshBody()
         return
@@ -503,7 +510,7 @@ export class VersusMapVaultController {
       if (cmd === 'apply-focused') {
         const entry = this.resolveEntryById(this.focusedMapId)
         if (entry) {
-          this.ctx?.services.playSound('play')
+          this.ctx?.services.playSound('confirm')
           void this.confirmMapSelection(entry)
         }
       }
@@ -783,7 +790,9 @@ export class VersusMapVaultController {
               ? '<em class="map-tag ready">✓ 已就绪</em>'
               : '<em class="map-tag ready">按需直连</em>'
       const resLine = m.isScriptedUgc
-        ? `5v5 蜀魏三路 · ${m.vents} 武将 / 树木 ${m.minerals}`
+        ? (m.id === 'wc3_ugc_blizzard_td'
+          ? `迷宫塔防 TD · ${m.vents} 箭塔 / 树木 ${m.minerals}`
+          : `${m.id === 'wc3_ugc_jiange_25' ? '剑阁防守' : '5v5 蜀魏三路'} · ${m.vents} 武将 / 树木 ${m.minerals}`)
         : m.game === 'wc3'
           ? `树木 ${m.minerals} / 金矿 ${m.vents}`
           : `${m.minerals}矿 / ${m.vents}气`
@@ -882,7 +891,7 @@ export class VersusMapVaultController {
     const secondarySpecDd = isScripted ? `${entry.vents} 位三国名将` : (isWc3 ? `${entry.vents} 座金矿` : `${entry.vents} 座气井`)
 
     return `
-      <div class="dossier-radar-frame v19-crt">
+      <div class="dossier-radar-frame${this.ctx?.pageId==='versus'?'':' v19-crt'}">
         <div class="dossier-radar-head">
           <strong>${escapeHtml(entry.title)}</strong>
           <span>${domainName} · ${trackName}</span>
@@ -913,7 +922,7 @@ export class VersusMapVaultController {
 
   // The independent multiplayer browser still follows the player's faction.
   private get radarAccent() {
-    return this.ctx?.pageId === 'versus' ? undefined : this.ctx?.state.playerRace
+    return this.ctx?.pageId === 'versus' ? 'chart' : this.ctx?.state.playerRace
   }
 
   private async paintDossierRadar(rightEl: HTMLElement, entry: CatalogMapEntry): Promise<void> {

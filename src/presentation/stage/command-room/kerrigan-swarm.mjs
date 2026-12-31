@@ -3,6 +3,7 @@
 import * as T from 'three'
 import {MeshBasicNodeMaterial} from 'three/webgpu'
 import {smoothstep as ramp,texture,uniform,uv,vec3} from 'three/tsl'
+import {createLightning} from './kerrigan-lightning.mjs'
 import {clone as cloneRig} from 'three/addons/utils/SkeletonUtils.js'
 
 const {sin,cos,PI,hypot}=Math
@@ -10,8 +11,7 @@ const {smoothstep}=T.MathUtils
 
 // The sole distant painting contains clouds and light only. The cylinder
 // surrounds the whole orbit; foreground silhouettes are all scene geometry.
-function horizon(root,sky){
-  const radius=101
+function horizon(root,sky,radius,radiance){
   const g=new T.PlaneGeometry(1,1,156,10),{position,uv:coords}=g.attributes
   for(let i=0;i<position.count;i++){
     const a=position.getX(i)*3.92,y=position.getY(i)
@@ -24,7 +24,8 @@ function horizon(root,sky){
   const light=uniform(1)
   const skyColor=texture(sky)
   const glow=ramp(.02,.42,uv().y).oneMinus().mul(light)
-  m.colorNode=skyColor.rgb.mul(.66).add(vec3(.92,.39,.076).mul(glow))
+  const silver=skyColor.rgb.mul(.85).add(vec3(.21,.31,.65)).mul(radiance)
+  m.colorNode=skyColor.rgb.mul(.66).add(vec3(.92,.39,.076).mul(glow)).add(silver)
   const wall=new T.Mesh(g,m)
   wall.renderOrder=-10
   root.add(wall)
@@ -190,13 +191,16 @@ function ash(root){
 }
 
 export function createSwarm(root,sky,library,mixers){
-  const fire=horizon(root,sky),embers=ash(root)
+  const radius=101
+  const storm=createLightning(root,ridgeHeight,radius)
+  const fire=horizon(root,sky,radius,storm.radiance),embers=ash(root)
   ridge(root,library.chitin)
   const animate=formation(root,library,mixers)
   const flare=new T.PointLight(0xffad52,440,45,1.6)
   flare.position.set(0,7,-29)
   root.add(flare)
-  return (t,order)=>{
+  return (t,order,camera)=>{
+    storm.update(t,camera)
     animate(t)
     fire(t)
     embers(t)

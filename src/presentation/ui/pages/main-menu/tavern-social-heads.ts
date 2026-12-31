@@ -9,7 +9,7 @@ type Box = {left:number; top:number; right:number; bottom:number}
 
 const obstacles = [
   '.tv-dock','.tv-tools','.tv-profile','.tv-tables','.tv-pin','.tv-owner','.tv-bookshelf','.tv-record-pin',
-  '.tv-social-nav','.tv-social-sheet','.tv-social-chat:is(.writing,.recent)',
+  '.tv-social-nav','.tv-social-duel','.tv-social-sheet','.tv-table-inspector','.tv-social-chat:is(.writing,.recent)',
   '.tv-social-chat [data-social=chat]','.tv-social-notice',
 ].map(selector => selector+':not([hidden])').join(',')
 

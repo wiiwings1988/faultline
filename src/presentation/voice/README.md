@@ -1,6 +1,16 @@
 # 兵种语音接入
 
+## wc-sc 战役英雄
+
+十二位英雄和奥丁、龙骑士两种形态通过 [sc-heroes.ts](sc-heroes.ts) 选择独立中英录音，施法确认见 [skills.ts](skills.ts)。一代与二代素材、缺项、按需包和 3D 通讯头像的构建方式均见[英雄媒体说明](../../../tools/art/sc-heroes/README.md)。
+
 所有可移动的己方兵种共用下表。语音为兵种必交项。按[工程契约](../../../docs/Soldier-Engineering.md#voice-contract)登记双语录音、复用、回退和例外。缺录音或不适用时，须明确填写对应语言、事件及原因。火蝠（`firebat` / `sc2_firebat`）已取消单独语音下拉项，与机枪兵及三族所有兵种统一跟随大厅及 GM 面板的**「全局配音（中文配音 / 英文原声）」**（`voiceLang`，按需加载 [voice-zh-firebat.ts](../sc2/packs/voice-zh-firebat.ts) 与 [voice-en-firebat.ts](../sc2/packs/voice-en-firebat.ts)，带 `PLACEHOLDER_SC2` 隔离标记）；[bank.ts](bank.ts) 仅保留自研原创录音覆盖槽位，正式发布前替换为自有原创录音并清零占位标记。
+
+## 训练、雇佣与施法语音
+
+[英雄预热](../../../docs/gameplay/WC-SC-Hero-Warmup.md)按本局公开种族读取祭坛英雄的本地语音包，只有本方提前解码 `ready`。英雄进入本方生产队列首位后，提前准备手动施法命令共用的 `attack` 应答。准备期间不播放声音，真实出场继续服从下表的事件约束和语音优先级。
+
+本方普通兵排到训练首位时准备出场和手动施法应答。酒馆英雄与模型使用同一份[首售时序](../wc3-recruitment.ts)，按可见的酒馆和本方征召设施分批准备，临近购买的选项提前处理。星际战役英雄随队列准备出场与技能语音，奥丁、龙骑士按当前可学的变形技能准备。预解码复用实际播放缓存，不改游戏事件。
 
 ## 酒馆里的移动回应
 
@@ -80,7 +90,7 @@ export const firebat = {skillStart:[push], skillExhausted:[vent]} satisfies Voic
 ## 火蝠喷火、界面、点击操作与建筑点选音效（与兵种语音分离）
 
 - **火蝠普攻与 `Q` 技能喷火原版音效**：自研火蝠 07 的单臂普攻（`basic`）与双臂定向平推 `Q` 技能（`push`）现统一由 [sound.ts](../../platform/sound.ts) 的 `updateFirebats()` 复用原版火蝠火焰喷射采样（`firebat_attack_launch` 双变体无缝叠接循环，随温升微调声压与音高，停火/进强制散热/暂停时 `0.15s` 干净收尾）、火焰灼烧命中采样（`firebat_attack_impact`）及阵亡油箱殉爆采样（`firebat_explode`）；[heat.mjs](../../platform/heat.mjs) 已关闭旧的白噪合成喷火声，仅保留满热 `2s` 背部强制排汽（`vent`）蒸汽泄压声。
-- 兵种语音（[index.ts](index.ts)）仅负责可移动己方作战/工程单位的无线电台词；**建筑点选音、点击操作准星音与局内 HUD 交互音效**统一走 [sound.ts](../../platform/sound.ts) 音频总线与懒加载包 [sfx-interaction.ts](../sc2/packs/sfx-interaction.ts)（`PLACEHOLDER_SC2`）：
+- [兵种语音](index.ts)负责单位无线电台词。建筑点选和战场准星反馈由 [sound.ts](../../platform/sound.ts) 加载 [sfx-interaction.ts](../sc2/packs/sfx-interaction.ts)（`PLACEHOLDER_SC2`）。七族的 HUD 操作和取消瞄准共用[界面音效](../ui/README.md#界面音效)。
   - **建筑点选（`bldg:*`）**：选中己方建筑（含《断层前线》`hq` / `bay` / `relay` / `turret` 与星际 II 人/虫/神三族全部 51 种设施）时，按镜头横坐标立体声声像播放对应建筑标志性点选音；建造/孵化/折跃中的未完工建筑播放对应种族施工点选音，脱离水晶塔灵能矩阵的星灵设施播放断电提示音。建筑点选走独立单通道，快速切换建筑或改选部队时自动以 35ms 平滑淡出上一座建筑余音，不叠音混浊。
-  - **战场与小地图点击操作**：左键点选/框选（`select`）、右键地面移动/采集/返航/修理/装载（`move`）、右键设置建筑集结点（`rally`）、攻击/A 地板/定向技能确认（`attack`）、右键或 `Esc` 取消瞄准/建造预览（`uiClose`）均已绑定独立采样与首帧合成兜底。
+  - **战场与小地图点击操作**：左键点选/框选（`select`）、右键地面移动/采集/返航/修理/装载（`move`）、右键设置建筑集结点（`rally`）、攻击/A 地板/定向技能确认（`attack`）均已绑定独立采样与首帧合成兜底。右键或 `Esc` 取消瞄准或建造预览时播放 `uiClose`。
   - **局内 UI 与指令卡**：HUD 顶栏与底部按钮悬停（`uiHover`）、指令卡下单/子菜单（`uiCmd`）、主动技能与科技研发（`uiAction`）、编队保存（`uiGroup`）、信息栏子单位焦点切换（`uiSubselect`）、空闲工人定位（`uiIdleWorker`）、小地图与警报/敌营跳转（`uiMinimap`）、生产调度台与战绩分页切换（`uiTab`）、弹窗/面板收起与撤销队列（`uiClose`）、资源/人口/前置/冷却不足拦截提示（`error`）及右上角 GM 面板交互均已接通。

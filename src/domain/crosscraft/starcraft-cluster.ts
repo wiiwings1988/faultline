@@ -489,7 +489,7 @@ export function spawnStarcraftResourcesOnWarcraftMap(ctx: WarcraftToStarcraftCon
         for (const ti of localTrees) {
           const t = authoredTrees[ti]
           let hit = false
-          if (isExpansion && distSq(t, hall) < 126 ** 2) hit = true
+          if (distSq(t, hall) < (tightSite ? 132 : 196) ** 2) hit = true
           else if (roadEntry && segDistSq(t, hall, roadEntry) < 62 ** 2) hit = true
           else if (mins.some(m => distSq(t, m) < 58 ** 2 || segDistSq(t, hall, m) < 42 ** 2)) hit = true
           else if (geysers.some(g => distSq(t, g) < 84 ** 2 || segDistSq(t, hall, g) < 56 ** 2)) hit = true
@@ -558,7 +558,7 @@ export function spawnStarcraftResourcesOnWarcraftMap(ctx: WarcraftToStarcraftCon
     for (const ti of localTrees) {
       const t = authoredTrees[ti]
       if (
-        (isExpansion && distSq(t, hall) < 126 ** 2) ||
+        (distSq(t, hall) < (tightSite ? 132 : 196) ** 2) ||
         (roadEntry && segDistSq(t, hall, roadEntry) < 62 ** 2) ||
         fallbackMins.some(m => distSq(t, m) < 56 ** 2 || segDistSq(t, hall, m) < 40 ** 2) ||
         fallbackGas.some(g => distSq(t, g) < 82 ** 2 || segDistSq(t, hall, g) < 54 ** 2)
@@ -636,7 +636,7 @@ export function spawnStarcraftResourcesOnWarcraftMap(ctx: WarcraftToStarcraftCon
           if (spawnedNodes.some(s => distSq(p, s) < (s.shape === 'deposit' ? 280 : 210) ** 2)) continue
 
           const rd = roadField.roadAt(p)
-          const treesOnPad = nearbyTreeIndices(p, 102).length
+          const treesOnPad = nearbyTreeIndices(p, isTight ? 128 : 196).length
           const score =
             (rd >= roadField.INF ? 250000 : rd * 16) +
             treesOnPad * 650 -

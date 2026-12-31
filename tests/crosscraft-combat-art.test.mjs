@@ -192,10 +192,26 @@ test('validated spell arrival consumes its exact flight and creates no second ca
   layer.dispose()
 })
 
+test('Impale emits native clusters along the cast and puts a separate hit rig at the contact',()=>{
+  const fx=effects(),clusters=[],hits=[]
+  fx.impale.miss=(...args)=>clusters.push(args)
+  fx.impale.hit=(...args)=>hits.push(args)
+  const event={type:'spell',spellId:'AUim',x:440,y:400,tx:450,ty:400,phase:'cast',shooterId:1,tick:20,id:33}
+  fx.spell(event,1)
+  fx.spell(event,1)
+  assert.deepEqual(clusters.map(c=>c[0]),[462.5,507.5,552.5,597.5,642.5])
+  assert.ok(clusters.every(([x,z,angle,born])=>z===400 && angle===0 && born>1 && born<1.3))
+  fx.spell({...event,id:34,phase:'hit',targetId:2,tx:520,ty:426,impaleYaw:0,seconds:1,tick:22},1.1)
+  assert.deepEqual(hits[0].slice(0,4),[520,426,0,1.1])
+  assert.equal(clusters.length,5)
+  assert.equal(fx.actors.get(2).impaleLift.duration,1)
+  fx.dispose()
+})
+
 test('waves use a planar bearing, tethers follow the source, and dispels and breaks retire the right effects',()=>{
   const fx=effects()
   const cast={type:'spell',x:440,y:400,tx:450,ty:400,phase:'cast',seconds:4,radius:20,shooterId:1,tick:20}
-  for(const [spellId,reach,near,far] of [['AUim',225,93.75,93.75],['ANbf',140.625,46.875,112.5],['AOsh',300,46.875,46.875],['AUcs',300,37.5,112.5]]){
+  for(const [spellId,reach,near,far] of [['AUim',225,46.875,46.875],['ANbf',140.625,46.875,112.5],['AOsh',300,46.875,46.875],['AUcs',300,37.5,112.5]]){
     fx.spell({...cast,spellId},1)
     assert.deepEqual(fx.active[0].wave,{reach,near,far})
     assert.equal(fx.active[0].p.x,440+reach)

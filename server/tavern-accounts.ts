@@ -5,6 +5,7 @@ import {DatabaseSync} from 'node:sqlite'
 import {fileURLToPath} from 'node:url'
 import type {TavernIdentity} from '../src/application/tavern.ts'
 import {regularProfiles} from '../src/application/tavern-regulars.ts'
+import {TavernStats} from './tavern-stats.ts'
 
 export type Friendship = TavernIdentity & {kind:'friends'|'incoming'|'outgoing'}
 export type FriendAction = 'friend'|'accept'|'decline'|'remove'
@@ -21,6 +22,7 @@ function digest(ticket: string): string {
 // session token cannot be used to recover an account or to edit friendships.
 export class TavernAccounts {
   private readonly db: DatabaseSync
+  readonly stats: TavernStats
 
   constructor() {
     const path = tavernFile()
@@ -51,6 +53,7 @@ export class TavernAccounts {
           PRIMARY KEY(owner,regular)
         ) STRICT;
       `)
+      this.stats = new TavernStats(this.db)
     } catch (err) {
       this.db.close()
       throw err

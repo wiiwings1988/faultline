@@ -102,7 +102,7 @@ export function queenFace(mesh,atlas,light){
   const lip=magnitude(positionGeometry.y.sub(.7045)).div(.0018).pow2()
     .add(positionGeometry.x.div(.0078).pow2()).negate().exp().mul(fade(.038,.043,positionGeometry.z))
   m.colorNode=vec4(mix(live,detail.mul(vec3(.6,.61,.55)),at.z.mul(.89)),skin.a)
-  m.emissiveNode=detail.mul(at.z.mul(.105)).add(vec3(.028,.004,.065).mul(attribute('queenOrbit','float')).mul(light))
+  m.emissiveNode=detail.mul(at.z.mul(.105)).add(vec3(.17,.003,.002).mul(attribute('queenOrbit','float')).mul(light))
     .add(vec3(.046,.03,.043).mul(lip))
   return m
 }

@@ -176,37 +176,6 @@ function wreck(hull,glow,cloud){
   }
 }
 
-function flyby(group,lead,glow){
-  finish(lead,.82)
-  lead.material.emissiveIntensity=1.75
-  const wing=[lead,lead.clone(),lead.clone()]
-  const offsets=[0,-1,1]
-  group.add(wing[1],wing[2])
-  for(const craft of wing){
-    for(const side of [-1,1]){
-      const light=softLight(craft,glow,0x48baff,.56,.42,.9,2)
-      light.position.set(side*.41,.18,-.55)
-    }
-  }
-  const direction=new T.Vector3()
-  return t=>{
-    // Offset wingmen in depth and time. Recycle far outside the crop.
-    const phase=(t+2.7)%16
-    for(let i=0;i<wing.length;i++){
-      const craft=wing[i],side=offsets[i]
-      const u=(phase-.47*i)/10.6
-      craft.visible=u>=0&&u<1
-      if(!craft.visible)continue
-      const a=PI*u
-      craft.position.set(67-135*u,25+14*u+4.2*sin(a)+side*2.3,-45+21*u+side*4.1)
-      direction.set(-135,14+4.2*PI*cos(a),21).add(craft.position)
-      craft.lookAt(direction)
-      craft.rotateZ(.47+.24*sin(a*2)+side*.065)
-      craft.scale.setScalar(i===0?2.24:1.91)
-    }
-  }
-}
-
 export function aiurRuins(root,asset,ribbonMap,mixers,glow,cloud){
   const group=asset.scene
   root.add(group)
@@ -218,11 +187,9 @@ export function aiurRuins(root,asset,ribbonMap,mixers,glow,cloud){
   const close=foreground(group,get,glow)
   const mid=temple(group,get,get('Banner'),asset,ribbonMap,mixers)
   const distant=wreck(get('Carrier'),glow,cloud)
-  const flight=flyby(group,get('Phoenix'),glow)
   return t=>{
     close(t)
     mid(t)
     distant(t)
-    flight(t)
   }
 }

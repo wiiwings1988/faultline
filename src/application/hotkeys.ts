@@ -2,12 +2,173 @@ import type {HotkeyPreset, Kind} from '../domain/shared.ts'
 import type {Sc2AbilitySpec} from '../units/sc2-terran.ts'
 import type {Control} from './contracts.ts'
 
+// Physical 5x3 StarCraft II Grid keys by slot (row * 5 + col).
+// Slot 14 (2,4) is reserved for Cancel/Clear ('X'); non-cancel commands at slot 14 (e.g. SCV Halt) use 'N'.
+export const SC2_GRID_POS_KEYS = [
+  'Q', 'W', 'E', 'R', 'T',
+  'A', 'S', 'D', 'F', 'G',
+  'Z', 'C', 'V', 'B', 'N',
+] as const
+
 const GRID_BUILD_SLOTS = ['Q', 'W', 'E', 'R', 'A', 'S', 'D', 'F'] as const
-const GRID_TRAIN_SLOTS = ['Q', 'W', 'E', 'R', 'T', 'A'] as const
-const GRID_ZERG_TRAIN_SLOTS = ['Q', 'W', 'E', 'R', 'T', 'A', 'S', 'D', 'F', 'G', 'Z', 'C'] as const
-const GRID_RESEARCH_STANDALONE = ['Q', 'W', 'E', 'R', 'T'] as const
-const GRID_RESEARCH_ATTACHED = ['Z', 'C', 'B', 'N'] as const
-const GRID_ABILITY_SLOTS = ['Q', 'W', 'E', 'R'] as const
+
+// Authentic StarCraft II: Legacy of the Void 3.1.4 `UnitData.xml` build submenu slots (row * 5 + col).
+export const SC2_BUILD_SLOTS: Partial<Record<Kind, number>> = {
+  // Terran Basic (TBl1)
+  sc2_command_center: 0,
+  sc2_refinery: 1,
+  sc2_supply_depot: 2,
+  sc2_barracks: 5,
+  sc2_engineering_bay: 6,
+  sc2_bunker: 10,
+  sc2_missile_turret: 11,
+  sc2_sensor_tower: 12,
+  // Terran Advanced (TBl2)
+  sc2_ghost_academy: 0,
+  sc2_factory: 5,
+  sc2_armory: 6,
+  sc2_starport: 10,
+  sc2_fusion_core: 11,
+  // Zerg Basic (ZBl1)
+  sc2_hatchery: 0,
+  sc2_extractor: 1,
+  sc2_spawning_pool: 5,
+  sc2_evolution_chamber: 6,
+  sc2_roach_warren: 7,
+  sc2_baneling_nest: 8,
+  sc2_spine_crawler: 10,
+  sc2_spore_crawler: 11,
+  // Zerg Advanced (ZBl2)
+  sc2_hydralisk_den: 0,
+  sc2_infestation_pit: 1,
+  sc2_lurker_den: 2,
+  sc2_spire: 5,
+  sc2_nydus_network: 6,
+  sc2_ultralisk_cavern: 10,
+  // Protoss Basic (PBl1)
+  sc2_nexus: 0,
+  sc2_assimilator: 1,
+  sc2_pylon: 2,
+  sc2_gateway: 5,
+  sc2_forge: 6,
+  sc2_cybernetics_core: 10,
+  sc2_photon_cannon: 11,
+  // Protoss Advanced (PBl2)
+  sc2_twilight_council: 0,
+  sc2_stargate: 1,
+  sc2_robotics_facility: 2,
+  sc2_templar_archive: 5,
+  sc2_fleet_beacon: 6,
+  sc2_robotics_bay: 7,
+  sc2_dark_shrine: 10,
+}
+
+// Authentic StarCraft II 3.1.4 `UnitData.xml` production/morph slots (row * 5 + col).
+export const SC2_TRAIN_SLOTS: Partial<Record<Kind, number>> = {
+  // Terran
+  sc2_scv: 0,
+  sc2_marine: 0,
+  sc2_reaper: 1,
+  sc2_marauder: 2,
+  sc2_ghost: 3,
+  firebat: 4,
+  sc2_firebat: 4,
+  medic: 5,
+  sc2_camp_medic: 5,
+  sc2_hellion: 0,
+  sc2_widow_mine: 1,
+  sc2_siege_tank: 2,
+  sc2_cyclone: 3,
+  sc2_hellbat: 5,
+  sc2_thor: 6,
+  sc2_viking_fighter: 0,
+  sc2_medivac: 1,
+  sc2_liberator: 2,
+  sc2_raven: 3,
+  sc2_banshee: 4,
+  sc2_battlecruiser: 5,
+  // Zerg Larva & Hatchery
+  sc2_drone: 0,
+  sc2_overlord: 1,
+  sc2_queen: 1,
+  sc2_zergling: 2,
+  sc2_roach: 3,
+  sc2_hydralisk: 5,
+  sc2_mutalisk: 6,
+  sc2_corruptor: 7,
+  sc2_infestor: 8,
+  sc2_swarm_host: 9,
+  sc2_viper: 10,
+  sc2_ultralisk: 11,
+  // Protoss
+  sc2_probe: 0,
+  sc2_mothership: 1,
+  sc2_zealot: 0,
+  sc2_sentry: 1,
+  sc2_stalker: 2,
+  sc2_adept: 3,
+  sc2_high_templar: 5,
+  sc2_dark_templar: 6,
+  sc2_observer: 0,
+  sc2_warp_prism: 1,
+  sc2_immortal: 2,
+  sc2_colossus: 3,
+  sc2_disruptor: 4,
+  sc2_phoenix: 0,
+  sc2_oracle: 1,
+  sc2_void_ray: 2,
+  sc2_tempest: 3,
+  sc2_carrier: 4,
+}
+
+// Authentic StarCraft II 3.1.4 `UnitData.xml` research slots (row * 5 + col) by upgrade family.
+export const SC2_RESEARCH_SLOTS: Readonly<Record<string, number>> = {
+  // Terran
+  combat_shield: 0,
+  stimpack: 1,
+  concussive_shells: 2,
+  reaper_flight: 3,
+  marauder_mirror_armor: 4,
+  infernal_preigniter: 0,
+  cloaking_field: 4,
+  personal_cloaking: 0,
+  weapon_refit: 0,
+  infantry_weapons_1: 0,
+  infantry_armor_1: 1,
+  hisec_autotracking: 5,
+  building_armor: 7,
+  vehicle_weapons_1: 0,
+  vehicle_plating_1: 1,
+  ship_weapons_1: 5,
+  // Zerg
+  pneumatized_carapace: 5,
+  metabolic_boost: 0,
+  adrenal_glands: 1,
+  CentrificalHooks: 0,
+  glial_reconstitution: 0,
+  grooved_spines: 0,
+  muscular_augments: 1,
+  chitinous_plating: 0,
+  zerg_melee_1: 0,
+  zerg_missile_1: 1,
+  zerg_carapace_1: 2,
+  zerg_flyer_attack_1: 0,
+  zerg_flyer_carapace_1: 1,
+  // Protoss
+  protoss_ground_weapons_1: 0,
+  protoss_ground_armor_1: 1,
+  protoss_shields_1: 2,
+  protoss_air_weapons_1: 0,
+  protoss_air_armor_1: 1,
+  warpgate_research: 10,
+  charge: 0,
+  blink_tech: 1,
+  resonating_glaives: 2,
+  psi_storm_tech: 0,
+  ObserverGraviticBooster: 0,
+  GraviticDrive: 1,
+  extended_thermal_lance: 2,
+}
 
 const STANDARD_BUILD_KEYS: Partial<Record<Kind, string>> = {
   // Terran Basic
@@ -189,28 +350,28 @@ const STANDARD_BUILDING_ABILITY_KEYS: Record<string, string> = {
 }
 
 const GRID_BUILDING_ABILITY_KEYS: Record<string, string> = {
-  morph_orbital: 'W',
-  morph_planetary: 'E',
-  calldown_mule: 'E',
-  extra_supplies: 'R',
-  scanner_sweep: 'W',
-  lower_depot: 'Q',
-  raise_depot: 'Q',
-  unload_all: 'R',
-  salvage_bunker: 'Z',
+  morph_orbital: 'R',
+  morph_planetary: 'T',
+  calldown_mule: 'Z',
+  extra_supplies: 'C',
+  scanner_sweep: 'V',
+  lower_depot: 'Z',
+  raise_depot: 'Z',
+  unload_all: 'V',
+  salvage_bunker: 'B',
   build_tech_lab: 'Z',
   build_reactor: 'C',
-  lift_off: 'V',
-  land_building: 'V',
+  lift_off: 'B',
+  land_building: 'B',
   morph_lair: 'Z',
   morph_hive: 'Z',
-  morph_greater_spire: 'V',
-  spread_creep_tumor: 'Q',
-  uproot_crawler: 'Q',
-  root_crawler: 'Q',
-  chrono_boost: 'E',
+  morph_greater_spire: 'Z',
+  spread_creep_tumor: 'Z',
+  uproot_crawler: 'Z',
+  root_crawler: 'Z',
+  chrono_boost: 'Z',
   morph_warpgate: 'Z',
-  morph_gateway: 'Z',
+  morph_gateway: 'C',
 }
 
 const STANDARD_UNIT_ABILITY_KEYS: Record<string, string> = {
@@ -224,6 +385,8 @@ const STANDARD_UNIT_ABILITY_KEYS: Record<string, string> = {
   morph_hellion: 'E',
   burrow_mine: 'E',
   unburrow_mine: 'D',
+  sentinel_missile: 'T',
+  medivac_heal: 'E',
   siege_mode: 'E',
   tank_mode: 'D',
   lock_on: 'C',
@@ -287,6 +450,17 @@ export function allocateUniqueKey(preferred: string, used: Set<string>, fallback
 }
 
 export function combatOrdersForPreset(preset: HotkeyPreset): Control[] {
+  const std = preset === 'standard'
+  return [
+    {key: std ? 'M' : 'Q', id: 'move', slot: 0, label: '移动', tip: '直接前往目的地（平时亦可直接右键移动）'},
+    {key: std ? 'S' : 'W', id: 'stop', slot: 1, label: '停止', tip: '停止移动与当前交火指令'},
+    {key: std ? 'H' : 'E', id: 'hold', slot: 2, label: '坚守', tip: '原地迎敌，不追击'},
+    {key: std ? 'P' : 'R', id: 'patrol', slot: 3, label: '巡逻', tip: '在起点与目标点往返巡逻，遇敌交战', iconKey: 'patrol'},
+    {key: std ? 'A' : 'T', id: 'advance', slot: 4, label: '攻击移动', tip: '向目标前进，沿途迎敌'},
+  ]
+}
+
+export function ugcCombatOrdersForPreset(preset: HotkeyPreset): Control[] {
   if (preset === 'standard') {
     return [
       {key: 'A', id: 'advance', label: '攻击移动', tip: '向目标前进，沿途迎敌'},
@@ -306,99 +480,76 @@ export function combatOrdersForPreset(preset: HotkeyPreset): Control[] {
 }
 
 export function workerOrdersForPreset(preset: HotkeyPreset): Control[] {
-  if (preset === 'standard') {
-    return [
-      {key: 'A', id: 'advance', label: '攻击', tip: '向目标移动或攻击'},
-      {key: 'M', id: 'move', label: '移动', tip: '直接前往目的地'},
-      {key: 'S', id: 'stop', label: '停止', tip: '停止采集或移动'},
-      {key: 'H', id: 'hold', label: '坚守', tip: '原地待命'},
-      {key: 'P', id: 'patrol', label: '巡逻', tip: '往返巡逻', iconKey: 'patrol'},
-    ]
-  }
+  const std = preset === 'standard'
   return [
-    {key: 'A', id: 'advance', label: '攻击', tip: '向目标移动或攻击'},
-    {key: 'S', id: 'stop', label: '停止', tip: '停止采集或移动'},
-    {key: 'D', id: 'hold', label: '坚守', tip: '原地待命'},
-    {key: 'F', id: 'patrol', label: '巡逻', tip: '往返巡逻', iconKey: 'patrol'},
-    {key: 'G', id: 'move', label: '移动', tip: '直接前往目的地'},
+    {key: std ? 'M' : 'Q', id: 'move', slot: 0, label: '移动', tip: '直接前往目的地'},
+    {key: std ? 'S' : 'W', id: 'stop', slot: 1, label: '停止', tip: '停止采集或移动'},
+    {key: std ? 'H' : 'E', id: 'hold', slot: 2, label: '坚守', tip: '原地待命'},
+    {key: std ? 'P' : 'R', id: 'patrol', slot: 3, label: '巡逻', tip: '往返巡逻', iconKey: 'patrol'},
+    {key: std ? 'A' : 'T', id: 'advance', slot: 4, label: '攻击', tip: '向目标移动或攻击'},
   ]
 }
 
 export function medicOrdersForPreset(preset: HotkeyPreset): Control[] {
-  if (preset === 'standard') {
-    return [
-      {key: 'A', id: 'advance', label: '推进', tip: '向指定地点推进，沿途停下救治伤员'},
-      {key: 'M', id: 'move', label: '移动', tip: '移动到指定位置'},
-      {key: 'S', id: 'stop', label: '停止', tip: '停止移动，清除优先目标，恢复自动治疗'},
-      {key: 'H', id: 'hold', label: '坚守', tip: '留在原地，自动治疗范围内的友军'},
-      {key: 'P', id: 'patrol', label: '巡逻', tip: '在起点与目标点之间往返救治', iconKey: 'patrol'},
-    ]
-  }
+  const std = preset === 'standard'
   return [
-    {key: 'A', id: 'advance', label: '推进', tip: '向指定地点推进，沿途停下救治伤员'},
-    {key: 'S', id: 'stop', label: '停止', tip: '停止移动，清除优先目标，恢复自动治疗'},
-    {key: 'D', id: 'hold', label: '坚守', tip: '留在原地，自动治疗范围内的友军'},
-    {key: 'F', id: 'patrol', label: '巡逻', tip: '在起点与目标点之间往返救治', iconKey: 'patrol'},
-    {key: 'G', id: 'move', label: '移动', tip: '移动到指定位置'},
+    {key: std ? 'M' : 'Q', id: 'move', slot: 0, label: '移动', tip: '移动到指定位置'},
+    {key: std ? 'S' : 'W', id: 'stop', slot: 1, label: '停止', tip: '停止移动，清除优先目标，恢复自动治疗'},
+    {key: std ? 'H' : 'E', id: 'hold', slot: 2, label: '坚守', tip: '留在原地，自动治疗范围内的友军'},
+    {key: std ? 'P' : 'R', id: 'patrol', slot: 3, label: '巡逻', tip: '在起点与目标点之间往返救治', iconKey: 'patrol'},
+    {key: std ? 'A' : 'T', id: 'advance', slot: 4, label: '推进', tip: '向指定地点推进，沿途停下救治伤员'},
   ]
 }
 
 export function medicHealKey(preset: HotkeyPreset): string {
-  return preset === 'standard' ? 'E' : 'Q'
+  return preset === 'standard' ? 'E' : 'Z'
 }
 
 export function workerRootKeys(preset: HotkeyPreset) {
   if (preset === 'standard') {
     return {basic: 'B', advanced: 'V', gather: 'G', repair: 'R', halt: 'T', cargo: 'C'} as const
   }
-  return {basic: 'Q', advanced: 'W', gather: 'E', repair: 'R', halt: 'T', cargo: 'C'} as const
+  return {basic: 'Z', advanced: 'C', gather: 'A', repair: 'V', halt: 'N', cargo: 'S'} as const
 }
 
-export function buildSubmenuKey(kind: Kind, index: number, preset: HotkeyPreset, fallback: string): string {
+export function buildSubmenuKey(kind: Kind, index: number, preset: HotkeyPreset, fallback: string, slot?: number): string {
   if (preset === 'standard') return STANDARD_BUILD_KEYS[kind] ?? fallback
+  if (slot !== undefined && slot >= 0 && slot < SC2_GRID_POS_KEYS.length) return SC2_GRID_POS_KEYS[slot]
   return GRID_BUILD_SLOTS[index] ?? fallback
 }
 
 export function trainSlotKey(
-  buildingKind: Kind,
+  _buildingKind: Kind,
   unitKind: Kind,
   index: number,
   preset: HotkeyPreset,
   fallback: string,
+  slot?: number,
 ): string {
   if (preset === 'standard') return STANDARD_TRAIN_KEYS[unitKind] ?? fallback
-  if (
-    buildingKind === 'sc2_larva' ||
-    buildingKind === 'sc2_hatchery' ||
-    buildingKind === 'sc2_lair' ||
-    buildingKind === 'sc2_hive'
-  ) {
-    return GRID_ZERG_TRAIN_SLOTS[index] ?? fallback
-  }
-  return GRID_TRAIN_SLOTS[index] ?? fallback
+  const resolvedSlot = slot ?? SC2_TRAIN_SLOTS[unitKind] ?? index
+  return SC2_GRID_POS_KEYS[resolvedSlot] ?? fallback
 }
 
-export function buildingAbilityKey(abilityId: string, preset: HotkeyPreset, fallback: string): string {
+export function buildingAbilityKey(abilityId: string, preset: HotkeyPreset, fallback: string, slot?: number): string {
   if (preset === 'standard') return STANDARD_BUILDING_ABILITY_KEYS[abilityId] ?? fallback
+  if (slot !== undefined && slot >= 0 && slot < SC2_GRID_POS_KEYS.length) return SC2_GRID_POS_KEYS[slot]
   return GRID_BUILDING_ABILITY_KEYS[abilityId] ?? fallback
 }
 
 export function researchSlotKey(
-  buildingKind: Kind,
+  _buildingKind: Kind,
   upgradeId: string,
   index: number,
-  attachedToProducer: boolean,
+  _attachedToProducer: boolean,
   preset: HotkeyPreset,
   fallback: string,
+  slot?: number,
 ): string {
   if (preset === 'standard') return STANDARD_UPGRADE_KEYS[upgradeId] ?? fallback
-  if (buildingKind === 'sc2_hatchery' || buildingKind === 'sc2_lair' || buildingKind === 'sc2_hive') {
-    return 'B'
-  }
-  if (attachedToProducer) {
-    return GRID_RESEARCH_ATTACHED[index] ?? fallback
-  }
-  return GRID_RESEARCH_STANDALONE[index] ?? fallback
+  const family = upgradeId.replace(/_[23]$/, '_1')
+  const resolvedSlot = slot ?? SC2_RESEARCH_SLOTS[family] ?? SC2_RESEARCH_SLOTS[upgradeId] ?? index
+  return SC2_GRID_POS_KEYS[resolvedSlot] ?? fallback
 }
 
 export function rallyKeyForPreset(preset: HotkeyPreset, usedKeys: Set<string>): string {
@@ -408,51 +559,79 @@ export function rallyKeyForPreset(preset: HotkeyPreset, usedKeys: Set<string>): 
   return allocateUniqueKey('G', usedKeys, ['C', 'N', 'Y'])
 }
 
-// Reserve the same physical slot through upgrades, cargo and stance changes.
-// Most combat units have one active skill and use the first slot.
-const SECONDARY_SLOTS: Readonly<Record<string, number>> = {
-  emp_round: 1, anti_armor_missile: 1, tactical_jump: 1, blinding_cloud: 1,
-  build_creep_tumor: 1, transfusion: 2, feedback: 1, archon_warp: 2,
-  unload_all: 3, ghost_deploy: 3, ghost_pack: 3,
+// Authentic StarCraft II 3.1.4 `UnitData.xml` Row 2 column (0..3 -> slot 10..13).
+const ABILITY_ROW2_COLUMNS: Readonly<Record<string, number>> = {
+  emp_round: 1,
+  morph_hellbat: 1,
+  burrow_mine: 1,
+  unburrow_mine: 2,
+  sentinel_missile: 0,
+  burrow_down: 3,
+  burrow_up: 3,
+  tank_mode: 1,
+  assault_mode: 1,
+  afterburners: 1,
+  liberator_aa_mode: 1,
+  anti_armor_missile: 2,
+  tactical_jump: 1,
+  burrow_lurker: 1,
+  unburrow_lurker: 2,
+  generate_creep: 1,
+  stop_generate_creep: 1,
+  morph_brood_lord: 1,
+  spawn_larva: 1,
+  transfusion: 2,
+  fungal_growth: 1,
+  abduct: 1,
+  blinding_cloud: 2,
+  guardian_shield: 1,
+  psi_storm: 1,
+  archon_warp: 3,
+  warp_prism_transport_mode: 1,
+  unload_all: 3,
+  ghost_deploy: 3,
+  ghost_pack: 3,
 }
 
 const REVERSE_OF: Readonly<Record<string, string>> = {
   ghost_pack: 'ghost_deploy',
   unburrow_mine: 'burrow_mine',
+  burrow_up: 'burrow_down',
   stop_generate_creep: 'generate_creep',
   root_crawler: 'uproot_crawler',
 }
 
 function abilityColumn(kind: Kind, id: string): number {
   if (id === 'cloak_toggle') return kind === 'sc2_ghost' ? 2 : 0
-  if (id === 'generate_creep' || id === 'stop_generate_creep') return kind === 'sc2_overlord' ? 1 : 0
-  return SECONDARY_SLOTS[id] ?? 0
+  return ABILITY_ROW2_COLUMNS[id] ?? 0
 }
 
 export function ghostStanceKey(preset: HotkeyPreset = 'grid', mixedPack = false): string {
   if (preset === 'standard') return mixedPack ? 'Z' : 'V'
-  return mixedPack ? 'Shift+R' : GRID_ABILITY_SLOTS[3]
+  return mixedPack ? 'Shift+B' : SC2_GRID_POS_KEYS[13]
 }
 
 /** A mixed same-kind selection can expose both directions of a toggle.
- * Keep the ordinary key for the forward action and place the inverse below it.
- * Standard mode retains distinct native keys where the two actions have them. */
+ * When both actions share the same Row 2 column (e.g. Ghost deploy/pack, Overlord creep, Crawler root),
+ * keep the primary action on Row 2 (`10 + col`) and place the inverse directly above it on Row 1 (`5 + col`).
+ * Actions that already occupy distinct native columns in SC2 (e.g. Widow Mine burrow (2,1) vs unburrow (2,2))
+ * stay in their native Row 2 slots with distinct keys. */
 export function unitAbilityBindings(
   kind: Kind, abilities: ReadonlyMap<string, Sc2AbilitySpec>, preset: HotkeyPreset,
 ) {
   return [...abilities.values()].map(ab => {
     const column = abilityColumn(kind, ab.id)
     const forward = REVERSE_OF[ab.id]
-    const mixed = !!forward && abilities.has(forward)
-    const slot = column + (mixed ? 5 : 0)
+    const sameColConflict = !!forward && abilities.has(forward) && abilityColumn(kind, forward) === column
+    const slot = (sameColConflict ? 5 : 10) + column
     let key: string
     if (ab.id === 'ghost_deploy' || ab.id === 'ghost_pack') {
-      key = ghostStanceKey(preset, mixed)
+      key = ghostStanceKey(preset, sameColConflict)
     } else if (preset === 'standard') {
       key = STANDARD_UNIT_ABILITY_KEYS[ab.id] ?? ab.key
-      if (mixed && STANDARD_UNIT_ABILITY_KEYS[forward] === key) key = 'Shift+' + key
+      if (sameColConflict && STANDARD_UNIT_ABILITY_KEYS[forward] === key) key = 'Shift+' + key
     } else {
-      key = (mixed ? 'Shift+' : '') + GRID_ABILITY_SLOTS[column]
+      key = (sameColConflict ? 'Shift+' : '') + SC2_GRID_POS_KEYS[10 + column]
     }
     return {ab, key, slot}
   }).sort((a, b) => a.slot - b.slot)

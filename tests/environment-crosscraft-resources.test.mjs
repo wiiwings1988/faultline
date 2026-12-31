@@ -30,8 +30,8 @@ function checkResources(map, rules) {
     assert.equal(mine.shape, 'deposit')
     assert.equal(mine.role, rules === 'warcraft' ? 'primary' : 'secondary')
     assert.ok(distance(start,mine) <= (rules === 'warcraft' ? 336 : 704))
-    assert.ok(trees.filter(tree => distance(start,tree) <= 185).length >= 2, map + ' needs trees in skill range')
-    assert.ok(trees.every(tree => distance(start,tree) >= 124))
+    assert.ok(trees.every(tree => distance(start,tree) >= 256), map + ' keeps 256 base courtyard clear of trees')
+    assert.ok(trees.some(tree => distance(start,tree) <= 576), map + ' keeps backwood trees around base pocket')
   }
   const points = plan.resources.filter(r => r.appearance !== 'tree')
   for (const tree of trees) {
@@ -65,7 +65,10 @@ test('on Ashes an ancient must uproot to eat a nearby real tree and recover over
   const sim = new Sim('sc2','ashes','sc2','wc_nightelf','zerg','none',undefined,seats,'legacy',7)
   const world = sim.world
   const ancient = world.actors.find(a => a.kind === 'wc3_etol')
-  const tree = world.actors.find(a => a.resource?.appearance === 'tree' && distance(a, ancient) <= 130)
+  const tree = world.actors
+    .filter(a => a.resource?.appearance === 'tree')
+    .sort((a, b) => distance(a, ancient) - distance(b, ancient))[0]
+  assert.ok(tree && distance(tree, ancient) >= 256)
   const minerals = () => world.actors.filter(a => a.resource?.appearance === 'mineral').map(a => [a.id,a.hp])
   const blocked = () => world.nav.obstacles.some(p => distance(p,tree) < 1 && p.r === tree.resource.radius)
   // Healing now takes 30 seconds. Keep the opposing workers from mining
@@ -87,14 +90,14 @@ test('on Ashes an ancient must uproot to eat a nearby real tree and recover over
   for(let i=0;i<50;i++) sim.step()
   assert.ok(ancient.uprooted)
   sim.command({action:'ability', ability:'hero:cast:Aeat', ids:[ancient.id], x:tree.x, y:tree.y},0)
-  assert.equal(world.heroes.windupRemaining(ancient),.5)
-  for(let i=1;i<10;i++) sim.step()
-  assert.ok(world.find(tree.id))
-  for(let i=0;i<5*20;i++) sim.step()
-  assert.ok(Math.abs(ancient.hp - (ancient.maxHp-300+500/6))<.001)
-  for(let i=0;i<25*20;i++) sim.step()
-  assert.equal(ancient.hp,ancient.maxHp)
+  for(let i=0;i<12*20 && world.find(tree.id) && ancient.eatTreeTicks===0;i++) sim.step()
+  assert.ok(ancient.eatTreeTicks > 0)
   assert.equal(world.find(tree.id),undefined)
   assert.equal(blocked(),false)
+  const hpAtDigestStart = ancient.hp
+  for(let i=0;i<5*20;i++) sim.step()
+  assert.ok(ancient.hp > hpAtDigestStart + 70)
+  for(let i=0;i<30*20;i++) sim.step()
+  assert.equal(ancient.hp,ancient.maxHp)
   assert.deepEqual(minerals(),initial)
 })

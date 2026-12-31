@@ -20,6 +20,7 @@ import {harvestApproach} from './economy.ts'
 import {talent} from './abilities.ts'
 import {localFleet,transport,type IslandFleet,type Expansion} from './opponent-ferry.ts'
 import {combatOrders,heroTarget,learnChoice,spellPriority} from './opponent-tactics.ts'
+import {campaignRecruit,type SpellTarget} from './opponent-heroes.ts'
 import {tendBrood} from './opponent-brood.ts'
 import {escortRecruit,lineFood,productionOrder} from './opponent-production.ts'
 import {FieldCommander} from './opponent-field.ts'
@@ -93,14 +94,15 @@ function nearest<T extends Pos>(list: readonly T[], p: Pos): T | undefined {
   return best
 }
 
-function heroOrders(w: World, engine: Sc2Engine, team:number, ready:Actor[], enemies:Actor[],combatants:Actor[]) {
+function heroOrders(w: World, engine: Sc2Engine, team:number, ready:Actor[], enemies:Actor[],combatants:Actor[],allies:Actor[]) {
+  let campaignFriends:Actor[]|undefined
   for (const unit of ready) {
     if (!unit.hero && !isAltar(unit.kind)) continue
-    if(unit.order?.action==='load' || w.heroes.casting(unit))continue
+    if(unit.scInTransit || unit.order?.action==='load' || w.heroes.casting(unit))continue
     const view=w.heroes.snapshot(unit,team)
     const actions = view?.actions.filter(a=>!a.disabled)
     if (!actions?.length) continue
-    const cast = (ability:string, target?:Actor) => engine.issue({
+    const cast = (ability:string, target?:SpellTarget) => engine.issue({
       ids:[unit.id], action:'ability', ability, target:target?.id, x:target?.x, y:target?.y,
     },team)
     const learn = actions.find(a=>a.id.startsWith('hero:revive:')) ?? learnChoice(unit,actions)
@@ -136,16 +138,22 @@ function heroOrders(w: World, engine: Sc2Engine, team:number, ready:Actor[], ene
       const supply = actions.find(a=>a.id.startsWith('hero:buy:') && a.id.endsWith(':phea'))
       if (supply && w.money[team] > 500 && !actions.some(a=>a.id.startsWith('hero:use:') && a.id.endsWith(':phea'))) cast(supply.id)
     }
-    if(unit.attackWindup && unit.hp>.38*unit.maxHp)continue
+    if((unit.attackWindup || unit.scShot) && unit.hp>.38*unit.maxHp)continue
+    if(unit.kind==='scx_hero_weaver' && view?.spinning)continue
     const spells=actions.filter(a=>a.id.startsWith('hero:cast:'))
       .sort((a,b)=>spellPriority(unit,b)-spellPriority(unit,a))
     for (const action of spells) {
-      const t = talent(action.id.slice('hero:cast:'.length),action.level)
-      if (!t || ['teleport','suicide','blink'].includes(t.effect) || (t.effect==='sacrifice' && action.id!=='hero:cast:AUdp')) continue
-      const target=heroTarget(w,unit,action.id.slice('hero:cast:'.length),t,ready,enemies,combatants)
+      const id=action.id.slice('hero:cast:'.length),campaign=id.startsWith('scx_')
+      const t=talent(id,action.level)
+      if(!t || (!campaign && ['teleport','suicide','blink'].includes(t.effect)) || (t.effect==='sacrifice' && id!=='AUdp'))continue
+      // Avoid repeatedly toggling off an active Overdrive or an escape cloak.
+      if(campaign && action.cost===0 && t.mana>0)continue
+      const friends=campaign?(campaignFriends??=ready.concat(allies.filter(b=>b.team!==team && b.ready &&
+        isPresent(b) && w.isAlly(team,b.team) && w.sees(team,b)))):ready
+      const target=heroTarget(w,unit,id,t,friends,enemies,combatants)
       if(!target)continue
       const energy=unit.energy
-      cast(action.id,target)
+      cast(action.id,campaign&&action.targeting==='point'?{x:target.x,y:target.y}:target)
       if(unit.abilityCds.has(action.id) || w.heroes.casting(unit) || unit.energy<energy)break
     }
   }
@@ -566,8 +574,8 @@ export function stepCrossAi(w:World,engine:Sc2Engine,team:number,profile:AiProfi
   fleet?.step(w,engine,team,bases,ready,army,state.known,known,enemies,state.expansion,profile==='macro')
   const free=(a:Actor)=>!fleet?.assigned.has(a.id)
   if (profile!=='macro') {
-    const combatants=army.filter(free)
-    heroOrders(w,engine,team,ready.filter(free),enemies,combatants)
+    const combatants=army.filter(a=>free(a)&&!a.scInTransit&&!a.scShot)
+    heroOrders(w,engine,team,ready.filter(free),enemies,combatants,allies)
     if(combatants.length)combatOrders(w,engine,team,combatants,enemies,ready)
     fieldOrders(w,engine,team,state,combatants,bases,enemies,deposits,profile)
   }
@@ -665,7 +673,9 @@ export function stepCrossAi(w:World,engine:Sc2Engine,team:number,profile:AiProfi
   const trainable=(k:Kind)=>unlocked(k) && affordable(budgetFor(k))
   const altar = wc ? plan.altar ?? scHeroBuildingsFor(race)[0] : undefined
   const firstHero = !!altar && !w.heroes.hasHero(team)
-  const recruit = altar && sc2TrainList(altar).find(t=>isHero(t.kind) && w.heroes.canTrain(team,t.kind))?.kind
+  const recruit = altar && (isWc3Kind(altar)
+    ? sc2TrainList(altar).find(t=>isHero(t.kind) && w.heroes.canTrain(team,t.kind))?.kind
+    : campaignRecruit(w,team,altar,profile,firstHero,army,enemies))
   const heroFood=firstHero && recruit ? D[recruit].pop : 0
   const pendingSupply=own.some(a=>a.kind===plan.supply && !a.ready || a.eggTarget===plan.supply)
   const safety=Math.max(5,trainingFood(plan.train[0])+3)

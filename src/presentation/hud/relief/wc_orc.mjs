@@ -1,3 +1,3 @@
-import color from '../../../../assets/hud/20/wc_orc.webp'
-import height from '../../../../assets/hud/20/wc_orc.bin'
-export const plate = [color,height]
+// Shared by both rule sets. Only load the current skin.
+export {default as rail} from '../../../../assets/hud/21/rails/wc_orc.webp'
+export {default as railField} from '../../../../assets/hud/21/rails/wc_orc.bin'

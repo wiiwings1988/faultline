@@ -124,26 +124,26 @@ test('the cross-faction sniper follows the current visible socket and retires it
   const fx=new WarcraftEffects(new T.Scene(),()=>0,null,null,new Map([[hero.id,actor]]))
   let shot,spell,loss,started
   for (let tick=1;tick<150;tick++) {
-    if (enemy.hp<130 && enemy.hp>0 && !started) {
+    if (enemy.hp<=125 && enemy.hp>0 && !started) {
       started=sim.tick
-      sim.command({action:'ability',ids:[hero.id],ability:'hero:learn:railShot'})
-      sim.command({action:'ability',ids:[hero.id],ability:'hero:cast:railShot',target:enemy.id})
+      sim.command({action:'ability',ids:[hero.id],ability:'hero:learn:scx_shade_q'})
+      sim.command({action:'ability',ids:[hero.id],ability:'hero:cast:scx_shade_q',target:enemy.id})
     }
     const frame=step()
     for (const f of frame.fx) {
       if (f.type==='shot' && f.shooterId===hero.id) shot=f
-      if (f.spellId==='railShot')spell=f
+      if (f.spellId==='scx_shade_q')spell=f
       if (f.type==='blast' && f.subject.id===enemy.id)loss=f
     }
     if (loss) break
   }
-  assert.equal(spell.tick-started,8)
+  assert.equal(spell.tick-started,16)
   assert.equal(loss.deathType,'silentkill')
   assert.equal(fx.shot(shot,socket,new T.Vector3(shot.tx,16,shot.ty),0),true)
   socket.y=41
   fx.draw(.01)
   assert.equal(fx.active[0].start.y,41)
   fx.spell(spell,.05)
-  assert.deepEqual(fx.active.map(s=>s.id),['railShot'])
+  assert.deepEqual(fx.active.map(s=>s.id),['scx_shade_q'])
   fx.dispose()
 })

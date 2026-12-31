@@ -3,7 +3,8 @@ import {readFileSync} from 'node:fs'
 import {resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import type {RoomMapRef} from '../src/application/contracts.ts'
-import type {LocalData} from '../src/domain/field-layout.ts'
+import {makeLocalRegion,type LocalData} from '../src/domain/field-layout.ts'
+import {tavernMapPreview,type TavernMapPreview} from '../src/application/tavern.ts'
 import {readPackedScenarioMap} from '../src/platform/local-map.ts'
 
 const ROOT_DIR = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -12,6 +13,7 @@ const FEATURED_CHUNK = 'presentation/maps/packs/pack-featured.js'
 export type MatchmakingMapPick = {
   readonly map: RoomMapRef
   readonly customLayout: LocalData | null
+  readonly preview?:TavernMapPreview
 }
 
 type PoolEntry =
@@ -74,10 +76,15 @@ const FEATURED_BGH: PoolEntry = {
   },
 }
 
+const featured = (id:string,title:string,blobKey:string,starts:number):PoolEntry=>({
+  kind:'featured',blobKey,
+  map:{mapId:'local',title,starts,catalogId:id,chunkFile:FEATURED_CHUNK,blobKey,hasCustomLayout:true},
+})
+// Unused spawn points must never turn into extra computer players.
 const POOLS: Record<1 | 2 | 3 | 4, readonly PoolEntry[]> = {
-  1: [OFFICIAL_ASHES, OFFICIAL_STORM, OFFICIAL_COASTAL, FEATURED_FS, FEATURED_LT],
-  2: [OFFICIAL_STORM, OFFICIAL_COASTAL, FEATURED_FS, FEATURED_LT, FEATURED_BGH],
-  3: [FEATURED_BGH],
+  1: [OFFICIAL_ASHES, featured('sc1_0006','Destination','2c6ff5cf4b56',2)],
+  2: [OFFICIAL_STORM, OFFICIAL_COASTAL, FEATURED_FS, FEATURED_LT],
+  3: [featured('wc3_0012','豺狼人森林','63468ebe59c8',6)],
   4: [FEATURED_BGH],
 }
 
@@ -114,11 +121,16 @@ export async function pickMatchmakingMap(teamSize: 1 | 2 | 3 | 4): Promise<Match
   }
   try {
     const layout = await decodeFeaturedLayout(picked.blobKey)
+    if (layout.starts.length !== teamSize*2) throw Error('地图容量与排队人数不符')
     return {
       map: {...picked.map, starts: layout.starts.length, hasCustomLayout: true},
       customLayout: layout,
+      // Use the same footprint/terrain validation as game-room admission
+      // before announcing a map, while the entries are still cancellable.
+      preview:tavernMapPreview(makeLocalRegion(layout)),
     }
   } catch (err) {
+    if(teamSize>2)throw err
     console.warn('[Faultline MP] Failed to decode featured matchmaking map, falling back:', picked.map.title, err)
     return {
       map: teamSize === 1 ? {...OFFICIAL_ASHES.map} : {...OFFICIAL_STORM.map},

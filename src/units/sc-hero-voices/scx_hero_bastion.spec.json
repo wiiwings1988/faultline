@@ -1,0 +1,164 @@
+{
+  "id": "scx_hero_bastion",
+  "name": "泰凯斯",
+  "runtime": {
+    "kind": "scx_hero_bastion"
+  },
+  "voice": {
+    "kinds": [
+      "scx_hero_bastion"
+    ],
+    "key": "scx_hero_bastion",
+    "source": "PLACEHOLDER_SC2",
+    "locales": {
+      "zh": "zhTW",
+      "en": "enUS"
+    },
+    "events": {
+      "ready": 1,
+      "select": 4,
+      "move": 4,
+      "attack": 4,
+      "repeat": 4,
+      "hurt": 1,
+      "death": 2,
+      "harvest": {
+        "notApplicable": "英雄不采集。"
+      },
+      "build": {
+        "notApplicable": "英雄不接收工人施工命令。"
+      },
+      "enterBunker": {
+        "notApplicable": "没有地堡驻防语音轮换。"
+      },
+      "exitBunker": {
+        "notApplicable": "没有地堡驻防语音轮换。"
+      },
+      "skillExhausted": {
+        "notApplicable": "没有过热强制冷却阶段。"
+      },
+      "skillReady": {
+        "notApplicable": "普通冷却结束不触发自动播报。"
+      },
+      "skillCancel": {
+        "notApplicable": "技能取消不播报。"
+      },
+      "skillPeak": {
+        "notApplicable": "此角色不在技能完成后追加播报。"
+      },
+      "hold": {
+        "reuse": "select"
+      },
+      "stop": {
+        "reuse": "select"
+      },
+      "skillStart": {
+        "reuse": "attack"
+      },
+      "burnt": {
+        "fallback": "death"
+      },
+      "exploded": {
+        "fallback": "death"
+      }
+    }
+  },
+  "recordings": {
+    "zh": {
+      "ready": [
+        "campaigns/liberty.sc2campaign/zhtw.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_ready00.ogg"
+      ],
+      "select": [
+        "campaigns/liberty.sc2campaign/zhtw.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_what00.ogg",
+        "campaigns/liberty.sc2campaign/zhtw.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_what01.ogg",
+        "campaigns/liberty.sc2campaign/zhtw.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_what02.ogg",
+        "campaigns/liberty.sc2campaign/zhtw.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_what03.ogg"
+      ],
+      "move": [
+        "campaigns/liberty.sc2campaign/zhtw.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_yes00.ogg",
+        "campaigns/liberty.sc2campaign/zhtw.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_yes01.ogg",
+        "campaigns/liberty.sc2campaign/zhtw.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_yes02.ogg",
+        "campaigns/liberty.sc2campaign/zhtw.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_yes03.ogg"
+      ],
+      "attack": [
+        "campaigns/liberty.sc2campaign/zhtw.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_attack00.ogg",
+        "campaigns/liberty.sc2campaign/zhtw.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_attack01.ogg",
+        "campaigns/liberty.sc2campaign/zhtw.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_attack02.ogg",
+        "campaigns/liberty.sc2campaign/zhtw.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_attack03.ogg"
+      ],
+      "repeat": [
+        "campaigns/liberty.sc2campaign/zhtw.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_pissed00.ogg",
+        "campaigns/liberty.sc2campaign/zhtw.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_pissed01.ogg",
+        "campaigns/liberty.sc2campaign/zhtw.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_pissed02.ogg",
+        "campaigns/liberty.sc2campaign/zhtw.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_pissed03.ogg"
+      ],
+      "hurt": [
+        "campaigns/liberty.sc2campaign/zhtw.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_help00.ogg"
+      ],
+      "death": [
+        "campaigns/liberty.sc2campaign/zhtw.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_death00.wav",
+        "campaigns/liberty.sc2campaign/zhtw.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_death01.wav"
+      ],
+      "stop": [
+        "campaigns/liberty.sc2campaign/zhtw.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_what00.ogg",
+        "campaigns/liberty.sc2campaign/zhtw.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_what01.ogg"
+      ],
+      "hold": [
+        "campaigns/liberty.sc2campaign/zhtw.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_what00.ogg",
+        "campaigns/liberty.sc2campaign/zhtw.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_what01.ogg"
+      ],
+      "skillStart": [
+        "campaigns/liberty.sc2campaign/zhtw.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_attack00.ogg",
+        "campaigns/liberty.sc2campaign/zhtw.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_attack01.ogg"
+      ]
+    },
+    "en": {
+      "ready": [
+        "campaigns/liberty.sc2campaign/enus.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_ready00.ogg"
+      ],
+      "select": [
+        "campaigns/liberty.sc2campaign/enus.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_what00.ogg",
+        "campaigns/liberty.sc2campaign/enus.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_what01.ogg",
+        "campaigns/liberty.sc2campaign/enus.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_what02.ogg",
+        "campaigns/liberty.sc2campaign/enus.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_what03.ogg"
+      ],
+      "move": [
+        "campaigns/liberty.sc2campaign/enus.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_yes00.ogg",
+        "campaigns/liberty.sc2campaign/enus.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_yes01.ogg",
+        "campaigns/liberty.sc2campaign/enus.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_yes02.ogg",
+        "campaigns/liberty.sc2campaign/enus.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_yes03.ogg"
+      ],
+      "attack": [
+        "campaigns/liberty.sc2campaign/enus.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_attack00.ogg",
+        "campaigns/liberty.sc2campaign/enus.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_attack01.ogg",
+        "campaigns/liberty.sc2campaign/enus.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_attack02.ogg",
+        "campaigns/liberty.sc2campaign/enus.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_attack03.ogg"
+      ],
+      "repeat": [
+        "campaigns/liberty.sc2campaign/enus.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_pissed00.ogg",
+        "campaigns/liberty.sc2campaign/enus.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_pissed01.ogg",
+        "campaigns/liberty.sc2campaign/enus.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_pissed02.ogg",
+        "campaigns/liberty.sc2campaign/enus.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_pissed03.ogg"
+      ],
+      "hurt": [
+        "campaigns/liberty.sc2campaign/enus.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_help00.ogg"
+      ],
+      "death": [
+        "campaigns/liberty.sc2campaign/enus.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_death00.wav",
+        "campaigns/liberty.sc2campaign/enus.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_death01.wav"
+      ],
+      "stop": [
+        "campaigns/liberty.sc2campaign/enus.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_what00.ogg",
+        "campaigns/liberty.sc2campaign/enus.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_what01.ogg"
+      ],
+      "hold": [
+        "campaigns/liberty.sc2campaign/enus.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_what00.ogg",
+        "campaigns/liberty.sc2campaign/enus.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_what01.ogg"
+      ],
+      "skillStart": [
+        "campaigns/liberty.sc2campaign/enus.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_attack00.ogg",
+        "campaigns/liberty.sc2campaign/enus.sc2assets/localizeddata/sounds/terranvo/campaignunits/tychus/tychus_attack01.ogg"
+      ]
+    }
+  }
+}

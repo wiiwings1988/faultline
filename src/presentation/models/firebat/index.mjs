@@ -42,9 +42,10 @@ class FirebatView {
   }
 
   /** @param {import('../../../domain/shared.ts').Entity} entity @param {number} timeSeconds
-   * @param {(x:number,z:number)=>{x:number,z:number,gust:number}|undefined} [windAt] */
-  update(entity,timeSeconds,windAt) {
-    const age = this.#suit.update(entity,timeSeconds)
+   * @param {(x:number,z:number)=>{x:number,z:number,gust:number}|undefined} [windAt]
+   * @param {boolean} [_hasShield] @param {boolean} [inView] */
+  update(entity,timeSeconds,windAt,_hasShield,inView=true) {
+    const age = this.#suit.update(entity,timeSeconds,inView)
     // Both outlets share one world-space gust. Only the smoke uses this
     // displacement in suit-local metres, with a soft cap for blast pulses.
     const sampling = entity.firebat.mode==='vent' || this.#exhaust.drifting

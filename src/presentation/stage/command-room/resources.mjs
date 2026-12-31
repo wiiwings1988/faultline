@@ -4,7 +4,10 @@ import * as T from 'three'
 import {parseSc2Gltf} from '../../sc2/shared-textures.ts'
 import {loadTextureKits} from './deck-textures.mjs'
 import {loadBayOptics} from './bay-optics.mjs'
-import terran from '../../../../assets/ui/versus/05/terran.webp'
+import terran from '../../../../assets/ui/versus/05/raynor-siege.webp'
+import bulkhead from '../../../../assets/ui/versus/05/terran.webp'
+import fireball from '../../../../assets/vfx/flipbooks/02/fireboom-orange-8x4-512.webp'
+import smoke from '../../../../assets/vfx/flipbooks/01/smokelit-1x1.webp'
 import zerg from '../../../../assets/ui/versus/05/kerrigan-sky-05.webp'
 import carapaceUrl from '../../../../assets/ui/versus/05/kerrigan-chitin-05.webp'
 import faceUrl from '../../../../assets/ui/versus/05/kerrigan-face-05.webp'
@@ -65,11 +68,11 @@ export class RoomResources {
   uploads = []
   disposed = false
 
-  async loadModel(loader, name) {
+  async loadModel(loader, name, priority='live') {
     const bytes = await loader.loadBinary('presentation/sc2/packs/model-' + name + '.js')
     if (this.disposed) return
     const uploads = watchUploads()
-    const gltf = await parseSc2Gltf(bytes, loader, uploads.afterSwap)
+    const gltf = await parseSc2Gltf(bytes, loader, uploads.afterSwap, priority)
     uploads.attach(gltf.scene)
     if (this.disposed) {
       uploads.retire()
@@ -85,7 +88,7 @@ export class RoomResources {
 
   async load(loader) {
     const images = new T.TextureLoader()
-    const walls = Promise.all(Object.entries({terran,zerg,protoss,chitin:carapaceUrl,portrait:faceUrl,aiurRibbon}).map(async ([id,url]) => {
+    const walls = Promise.all(Object.entries({terran,bulkhead,fireball,smoke,zerg,protoss,chitin:carapaceUrl,portrait:faceUrl,aiurRibbon}).map(async ([id,url]) => {
       const tex = await images.loadAsync(url)
       tex.colorSpace = T.SRGBColorSpace
       if (this.disposed) tex.dispose()
@@ -100,18 +103,19 @@ export class RoomResources {
       }
       return textures
     })
-    const [files,human,queen,artanis,ruins,kits,finish,brood] = await Promise.all([
+    const [files,human,queen,artanis,ruins,kits,finish,brood,mutalisk,tempest] = await Promise.all([
       walls, this.loadModel(loader,'sm_raynormarine'), this.loadModel(loader,'smx1_kerrigan'),
       this.loadModel(loader,'smx2_artanis'), this.loadModel(loader,'aiur_ruins'),
       loadTextureKits(), coating,
       Promise.all(['zergling','hydralisk','mutalisk'].map(async id=>[id,await this.loadModel(loader,id)])),
+      this.loadModel(loader,'mutalisk','idle'), this.loadModel(loader,'tempest','idle'),
     ])
     this.textureKits = kits
-    const {chitin,portrait,aiurRibbon:ribbon,...art}=Object.fromEntries(files)
+    const {chitin,portrait,aiurRibbon:ribbon,fireball:blast,smoke:plume,bulkhead:sidewall,...art}=Object.fromEntries(files)
     const swarm={...Object.fromEntries(brood),chitin,portrait}
     return {
       art,
-      library:{terran:human,zerg:queen,protoss:artanis,finish,swarm,ruins,ribbon},
+      library:{terran:human,siege:{blast,plume,sidewall},zerg:queen,protoss:artanis,finish,swarm,ruins,ribbon,air:{mutalisk,tempest}},
     }
   }
 

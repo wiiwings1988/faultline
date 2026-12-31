@@ -19,6 +19,7 @@ __pycache__/
 # Private local reference collection and installed games are never source assets.
 /map/
 /参考/
+/assets/environment/belshir/01/
 /0239星际争霸2 世纪珍藏整合中文版/
 # Local credentials (including voice tools) must never enter version control.
 .env

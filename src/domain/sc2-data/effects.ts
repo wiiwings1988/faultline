@@ -11,6 +11,7 @@ import { absorbedByMirror, directWeaponImpact } from '../mirror-armor.ts'
 import { distance } from '../path.ts'
 import { D, HZ, isCombatTeam, type DamageKind, type DeathType, type Pos } from '../shared.ts'
 import { SC2_TERRAN_STATS, isSc2Kind } from '../../units/sc2-terran.ts'
+import { sc2AutocastEnabled } from '../../units/sc2-autocast.ts'
 import {
   SC2_FASTER, SC2_GAMEDATA, sc2XmlAbilityIds,
   type Sc2EffectData, type Sc2TargetFilterSpec,
@@ -62,6 +63,8 @@ export interface ActiveSc2PersistentBurst {
 }
 
 export function actorAttributes(target: Actor): readonly string[] {
+  if(target.scForm==='odin'||target.scForm==='dragoon')return ['Mechanical','Armored','Heroic']
+  if(target.scForm==='brutalisk'||target.scForm==='leviathan')return ['Biological','Armored','Massive']
   if (target.sc2Data) {
     return crossAttributes(target.kind, SC2_GAMEDATA.units[target.sc2Data.unitId]?.attributes ?? [])
   }
@@ -123,7 +126,7 @@ export function weaponArmor(victim:Actor, world:WorldRef, catalogs:readonly Sc2T
   // already have emptied the shield even though Actor.shields is unchanged.
   if (victim.shields > (world.rules ? victim.damage : 0)) {
     if (victim.sc2Data && isCombatTeam(victim.team)) return catalogs[victim.team].unitShieldArmor(victim.sc2Data.unitId)
-    if (world.rules) return 0
+    if (world.rules && !victim.kind.startsWith('scx_hero_')) return 0
   }
   return effectiveTargetArmor(victim,world,catalogs,'damage',includeDebuff)
 }
@@ -135,7 +138,8 @@ export function ruleEffectiveArmor(
   phase:'damage'|'snapshot' = 'damage',
 ):number {
   const tech = world.upgrades[target.team]
-  const ownScale = ruleArmorScale(target.kind, world.rules, target.hero)
+  const formArmor=target.scForm==='brutalisk'?5:target.scForm==='leviathan'?3:undefined
+  const ownScale = formArmor!==undefined?1:ruleArmorScale(target.kind, world.rules, target.hero)
   const rawBase = phase === 'damage'
     ? weaponArmor(target, world, catalogs, false)
     : effectiveTargetArmor(target, world, catalogs, 'snapshot', false)
@@ -149,7 +153,7 @@ export function ruleEffectiveArmor(
       ? 3 * (world.rules === 'starcraft' ? .4 : 1)
       : 3 * (world.rules === 'warcraft' ? 2 : 1)
   }
-  return rawBase * ownScale + techBonus + heroBuff - debuff
+  return (formArmor??rawBase * ownScale + techBonus) + heroBuff - debuff
 }
 
 /** Both unit catalogs enter here once per real projectile or melee round.
@@ -177,14 +181,23 @@ export function defendWithShields(world:WorldRef, victim:Actor, isRanged:boolean
     }
   }
 
-  // Protoss Immortal passive Barrier (triggers on first hit when off cooldown, absorbs up to 100 damage for 2s)
-  if (victim.kind === 'sc2_immortal' && victim.barrierTicks <= 0 && (victim.abilityCds.get('barrier') ?? 0) <= 0) {
-    victim.barrierTicks = Math.round(2.0 * HZ)
-    victim.barrierHp = Math.round(100 * ruleAbilityScale(false, world.rules))
-    victim.abilityCds.set('barrier', 32 * HZ)
+  if (victim.kind === 'sc2_immortal' && sc2AutocastEnabled(victim, 'immortal_barrier')) {
+    tryStartImmortalBarrier(world, victim)
   }
 
   return finalDmg
+}
+
+export function tryStartImmortalBarrier(world: WorldRef, immortal: Actor): boolean {
+  if (immortal.kind !== 'sc2_immortal' || !immortal.ready || immortal.paused ||
+      immortal.hidden || immortal.garrisonId !== undefined || immortal.barrierTicks > 0) return false
+  if ((immortal.abilityCds.get('immortal_barrier') ?? immortal.abilityCds.get('barrier') ?? 0) > 0 &&
+      !(immortal.team === 0 && world.cheats?.freeCast)) return false
+
+  immortal.barrierTicks = 2 * HZ
+  immortal.barrierHp = Math.round(100 * ruleAbilityScale(false, world.rules))
+  immortal.abilityCds.set('immortal_barrier', 32 * HZ)
+  return true
 }
 
 export function matchesTargetFilters(
@@ -707,7 +720,8 @@ export class Sc2EffectExecutor {
       } else if (abil.engineKey === 'prismatic_alignment') {
         caster.prismaticTicks = Math.round((20 / SC2_FASTER) * HZ)
       }
-      this.world.emit('ready', caster, undefined, 'impact', abil.engineKey)
+      this.world.emit('ready', caster, undefined, 'impact', abil.engineKey,
+        undefined,undefined,undefined,undefined,undefined,undefined,{scAbility:abil.engineKey})
       fired = true
     }
 

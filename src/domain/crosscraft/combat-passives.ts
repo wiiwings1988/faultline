@@ -10,7 +10,7 @@ import {isBiological, isUndead, type HeroHost} from './hero-state.ts'
 import {availableTarget} from './combat-weapons.ts'
 
 type Disease = 'Bapl'
-type Poison = 'Aven' | 'Aspo'
+type Poison = 'Aven' | 'Aspo' | 'ACvs'
 type Burn = 'Aliq'
 type Affliction = {id:Disease|Poison|Burn, source:Actor, target:Actor, next:number, ends:number, amount:number}
 type GroundEffect = {id:'Abof'|'Apts', source:Actor, center:Pos, next:number, ends:number}
@@ -40,7 +40,7 @@ export class CombatPassives {
 
   strike(source:Actor,target:Actor) {
     const tech = this.world.upgrades[source.team]
-    const id = source.kind === 'wc3_owyv' && tech.has('Rovs') ? 'Aven' : source.kind === 'wc3_edry' ? 'Aspo'
+    const id = source.kind === 'wc3_nmrm' ? 'ACvs' : source.kind === 'wc3_owyv' && tech.has('Rovs') ? 'Aven' : source.kind === 'wc3_edry' ? 'Aspo'
       : source.kind === 'wc3_otbr' && tech.has('Rolf') ? 'Aliq' : undefined
     if (!id || (id === 'Aliq' ? !D[target.kind].building : !isBiological(target) || D[target.kind].building)) return
     const stats = WC3_ABILITIES[id].levelStats[0]
@@ -101,7 +101,9 @@ export class CombatPassives {
         const {area,data} = WC3_ABILITIES.Abof.levelStats[0]
         for (const t of w.actors) {
           if (!t.flying && availableTarget(t) && distance(t,f.center) <= area * .375) {
+            const before=t.damage
             this.damage(f.source,t,Number(data.A),true)
+            if(t.damage>before)w.emitSpell(f.source,'Abof',t,.72,0,t,'hit',t,undefined,undefined,false,{spellArt:'recipient'})
           }
         }
         f.next += Math.round(Number(data.B) * HZ)
@@ -110,7 +112,12 @@ export class CombatPassives {
     for (const [key,d] of this.effects) {
       if (d.target.hp <= 0 || d.ends < w.tick) { this.effects.delete(key); continue }
       if (d.next <= w.tick) {
+        const before=d.target.damage
         this.damage(d.source,d.target,d.amount,d.id === 'Aliq')
+        if(d.target.damage>before){
+          const id=d.id==='Bapl' ? (d.source.kind==='wc3_uabo'?'Aap1':'Aap2') : d.id
+          w.emitSpell(d.source,id,d.target,1,0,d.target,'hit',d.target,undefined,undefined,false,{spellArt:'recipient'})
+        }
         d.next += HZ
       }
     }

@@ -217,9 +217,7 @@ export class Sc2DataRuntime {
       if ((ord?.action === 'move' || ord?.action === 'advance' || ord?.action === 'patrol') && ord.x !== undefined && ord.y !== undefined) {
         if (this.physics.stepMoveTo(e, {x: ord.x, y: ord.y})) {
           if (ord.action === 'patrol' && ord.originX !== undefined && ord.originY !== undefined) {
-            const ox = ord.originX, oy = ord.originY
-            ord.originX = ord.x; ord.originY = ord.y
-            ord.x = ox; ord.y = oy
+            e.reachPatrolPoint(false)
           } else {
             e.finish()
           }

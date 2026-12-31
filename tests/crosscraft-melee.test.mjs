@@ -30,7 +30,10 @@ test('each faction opens with a productive base, economy and the correct constru
       return list
     })
     const altars = builds.filter(k=>sc2TrainList(k).some(t=>t.kind.startsWith('scx_hero_')||/^wc3_[A-Z]/.test(t.kind)))
-    assert.equal(altars.length,rules==='warcraft'?1:0,label)
+    // A shared SC altar now has two intentional entry points. Each page
+    // must expose it once, and both must lead to exactly the same building.
+    assert.equal(new Set(altars).size,rules==='warcraft'?1:0,label)
+    assert.equal(altars.length,rules==='warcraft'?(race.startsWith('wc_')?1:2):0,label)
     assert.equal(frame.entities.some(e=>e.kind==='wc3_ntav'),rules==='warcraft',label)
     assert.equal(frame.entities.some(e=>e.kind==='wc3_ngme'),rules==='warcraft',label)
     for(let tick=0;tick<HZ*20;tick++) sim.step()

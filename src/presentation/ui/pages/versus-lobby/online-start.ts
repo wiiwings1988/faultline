@@ -1,4 +1,4 @@
-import type {MultiplayerStateSnapshot} from '../../../../application/contracts.ts'
+import type {MultiplayerStateSnapshot,RoomSetupSeat,SyncMode} from '../../../../application/contracts.ts'
 import type {MatchRules} from '../../../../domain/shared.ts'
 import type {UIMultiplayerService, UISharedState} from '../../types.ts'
 import {resolveMapRef} from '../multiplayer/helpers.ts'
@@ -6,11 +6,12 @@ import {resolveMapRef} from '../multiplayer/helpers.ts'
 // Opening the network page must never create a second room/queue entry. Only
 // send after the server has had a chance to restore a prior session on hello.
 export function requestOnlineStart(
-  mp: UIMultiplayerService, mode: 'room'|'match', state: Readonly<UISharedState>,
+  mp: UIMultiplayerService, state: Readonly<UISharedState>,
   teamSize: 1|2|3|4, rules: MatchRules|undefined, signal: AbortSignal,
+  setup:{seats:readonly RoomSetupSeat[];recruit:boolean;name?:string;password?:string;syncMode?:SyncMode},
 ): Promise<void> {
   const player = {teamSize, race: state.playerRace, rosterMode: state.rosterMode}
-  const map = mode === 'room' ? resolveMapRef(state.selectedMap, state.localMap) : undefined
+  const map=resolveMapRef(state.selectedMap,state.localMap)
   const initial = mp.getState()
   if (signal.aborted) return Promise.reject(signal.reason)
   if (initial.transport !== 'server') {
@@ -22,8 +23,8 @@ export function requestOnlineStart(
     if (initial.status==='connected') return Promise.resolve()
     return Promise.reject(new Error('原房间或匹配状态尚未恢复，请到联机大厅检查连接。'))
   }
-  if (map && map.starts < teamSize*2) {
-    return Promise.reject(new Error('请在地图库选择至少 '+teamSize*2+' 个出生点的地图。'))
+  if (map.starts<2 || map.starts>8 || map.starts!==setup.seats.length+1) {
+    return Promise.reject(new Error('地图和席位数量不一致，请重新选图。'))
   }
   return new Promise((resolve,reject)=>{
     let ready = initial.status === 'connected'
@@ -69,13 +70,14 @@ export function requestOnlineStart(
           return
         }
         sent=true
-        if(map){
-          mp.createRoom({...player, map, syncLocalLayout:map.mapId==='local',
-            rules, scenario:'sc2', fillCpu:false, syncMode:'state'})
-        }else{
-          // The queue assigns its own battlefield and does not accept a rule override.
-          mp.joinMatchmaking({...player, fillCpuOnTimeout:true, timeoutSec:20})
+        if(!snapshot.supportsPreparation || (!snapshot.supportsQuickMatch &&
+           (setup.recruit||setup.seats.some(seat=>seat.fixedCpu)))){
+          finish(new Error('请连接支持真人匹配的新版房间服。你仍然可以与电脑对战。'))
+          return
         }
+        mp.createRoom({...player, map, syncLocalLayout:map.mapId==='local',rules,
+          scenario:'sc2',fillCpu:false,syncMode:setup.syncMode??'state',
+          name:setup.name,password:setup.password,mapBased:true,setupSeats:setup.seats,isPrivate:!setup.recruit})
       } catch(error) {finish(error)}
     }
     signal.addEventListener('abort',cancel,{once:true})

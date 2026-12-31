@@ -1,0 +1,167 @@
+{
+  "id": "scx_hero_weaver_dragoon",
+  "name": "菲尼克斯（龙骑士）",
+  "runtime": {
+    "kind": "scx_hero_weaver"
+  },
+  "voice": {
+    "kinds": [
+      "scx_hero_weaver"
+    ],
+    "key": "scx_hero_weaver_dragoon",
+    "source": "PLACEHOLDER_SC2",
+    "locales": {
+      "zh": "zhTW",
+      "en": "enUS"
+    },
+    "events": {
+      "ready": 1,
+      "select": 4,
+      "move": 4,
+      "attack": {
+        "zh": 4,
+        "en": {
+          "reuse": "move"
+        }
+      },
+      "repeat": 4,
+      "hurt": 1,
+      "death": 1,
+      "harvest": {
+        "notApplicable": "英雄不采集。"
+      },
+      "build": {
+        "notApplicable": "英雄不接收工人施工命令。"
+      },
+      "enterBunker": {
+        "notApplicable": "没有地堡驻防语音轮换。"
+      },
+      "exitBunker": {
+        "notApplicable": "没有地堡驻防语音轮换。"
+      },
+      "skillExhausted": {
+        "notApplicable": "没有过热强制冷却阶段。"
+      },
+      "skillReady": {
+        "notApplicable": "普通冷却结束不触发自动播报。"
+      },
+      "skillCancel": {
+        "notApplicable": "技能取消不播报。"
+      },
+      "skillPeak": {
+        "notApplicable": "此角色不在技能完成后追加播报。"
+      },
+      "hold": {
+        "reuse": "select"
+      },
+      "stop": {
+        "reuse": "select"
+      },
+      "skillStart": {
+        "reuse": "attack"
+      },
+      "burnt": {
+        "fallback": "death"
+      },
+      "exploded": {
+        "fallback": "death"
+      }
+    }
+  },
+  "recordings": {
+    "zh": {
+      "ready": [
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/protoss/fenix_ready00.ogg"
+      ],
+      "select": [
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/protoss/fenix_what00.ogg",
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/protoss/fenix_what01.ogg",
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/protoss/fenix_what02.ogg",
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/protoss/fenix_what03.ogg"
+      ],
+      "move": [
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/protoss/fenix_yes00.ogg",
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/protoss/fenix_yes01.ogg",
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/protoss/fenix_yes02.ogg",
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/protoss/fenix_yes03.ogg"
+      ],
+      "attack": [
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/protoss/fenix_attack00.ogg",
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/protoss/fenix_attack01.ogg",
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/protoss/fenix_attack02.ogg",
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/protoss/fenix_attack03.ogg"
+      ],
+      "repeat": [
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/protoss/fenix_pissed00.ogg",
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/protoss/fenix_pissed01.ogg",
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/protoss/fenix_pissed02.ogg",
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/protoss/fenix_pissed03.ogg"
+      ],
+      "hurt": [
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/protoss/fenix_help00.ogg"
+      ],
+      "death": [
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/protoss/fenix_death00.wav"
+      ],
+      "stop": [
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/protoss/fenix_what00.ogg",
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/protoss/fenix_what01.ogg"
+      ],
+      "hold": [
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/protoss/fenix_what00.ogg",
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/protoss/fenix_what01.ogg"
+      ],
+      "skillStart": [
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/protoss/fenix_attack00.ogg",
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/protoss/fenix_attack01.ogg"
+      ]
+    },
+    "en": {
+      "ready": [
+        "campaigns/void.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/protoss/fenix_ready00.ogg"
+      ],
+      "select": [
+        "sc1-placeholder/raw/sound/protoss/fenixd/ufdwht00.wav",
+        "sc1-placeholder/raw/sound/protoss/fenixd/ufdwht01.wav",
+        "sc1-placeholder/raw/sound/protoss/fenixd/ufdwht02.wav",
+        "sc1-placeholder/raw/sound/protoss/fenixd/ufdwht03.wav"
+      ],
+      "move": [
+        "sc1-placeholder/raw/sound/protoss/fenixd/ufdyes00.wav",
+        "sc1-placeholder/raw/sound/protoss/fenixd/ufdyes01.wav",
+        "sc1-placeholder/raw/sound/protoss/fenixd/ufdyes02.wav",
+        "sc1-placeholder/raw/sound/protoss/fenixd/ufdyes03.wav"
+      ],
+      "attack": [
+        "sc1-placeholder/raw/sound/protoss/fenixd/ufdyes00.wav",
+        "sc1-placeholder/raw/sound/protoss/fenixd/ufdyes01.wav",
+        "sc1-placeholder/raw/sound/protoss/fenixd/ufdyes02.wav",
+        "sc1-placeholder/raw/sound/protoss/fenixd/ufdyes03.wav"
+      ],
+      "repeat": [
+        "sc1-placeholder/raw/sound/protoss/fenixd/ufdpss00.wav",
+        "sc1-placeholder/raw/sound/protoss/fenixd/ufdpss01.wav",
+        "sc1-placeholder/raw/sound/protoss/fenixd/ufdpss02.wav",
+        "sc1-placeholder/raw/sound/protoss/fenixd/ufdpss03.wav"
+      ],
+      "hurt": [
+        "campaigns/void.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/protoss/fenix_help00.ogg"
+      ],
+      "death": [
+        "campaigns/void.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/protoss/fenix_death00.wav"
+      ],
+      "stop": [
+        "sc1-placeholder/raw/sound/protoss/fenixd/ufdwht00.wav",
+        "sc1-placeholder/raw/sound/protoss/fenixd/ufdwht01.wav"
+      ],
+      "hold": [
+        "sc1-placeholder/raw/sound/protoss/fenixd/ufdwht00.wav",
+        "sc1-placeholder/raw/sound/protoss/fenixd/ufdwht01.wav"
+      ],
+      "skillStart": [
+        "sc1-placeholder/raw/sound/protoss/fenixd/ufdyes00.wav",
+        "sc1-placeholder/raw/sound/protoss/fenixd/ufdyes01.wav"
+      ]
+    }
+  }
+}

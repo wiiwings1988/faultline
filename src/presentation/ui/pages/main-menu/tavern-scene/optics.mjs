@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import {randomStream} from './workshop.mjs'
+import {tableRift} from './table-rift.mjs'
 
 export function lightRoom(renderer,scene,{extent=16,practicals}={}){
   // A broad reflected strip on the metal separates brass, wood and steel even
@@ -171,6 +172,7 @@ float linearZ(vec2 uv) {
   return mix(clipAB.x,clipAB.y,z);
 }
 ${reflections}
+${tableRift}
 // Filter narrow stair edges and high-contrast glints along their tangent.
 // The labels use a separate DOM layer. Keep their text at native resolution.
 vec3 softenEdge(vec3 center){
@@ -191,10 +193,9 @@ vec3 softenEdge(vec3 center){
 float occ(float diff,float radius){
   return smoothstep(.012,.026+radius*.6,diff)*(1.-smoothstep(.22,.82,diff));
 }
-void main(){
+vec3 roomPixel(float seed){
   float z=linearZ(vUv);
   float unit=perspectiveView?pixelScale*z:pixelScale;
-  float seed=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.005837))));
   float angle=seed*3.14159;
   vec2 axis=vec2(cos(angle),sin(angle));
   float occlusion=0.;
@@ -232,6 +233,21 @@ void main(){
   c*=1.-smoothstep(.12,.55,dot(delta,delta))*.49;
   c=mix(c,vec3(dot(c,vec3(.22,.70,.08))),-.065);
   #endif
+  return c;
+}
+void main(){
+  float seed=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.005837))));
+  vec3 c;
+  if(rift.z>0. && rift.z<.82){
+    // Measure distance in the plane of the glass, including foreshortening.
+    vec2 axes=vec2(px.y/px.x,1./max(.01,viewToWorld[2].y));
+    vec2 offset=(vUv-rift.xy)*axes;
+    vec4 stream=rift.z<.68 ? crossRift(offset,axes) : vec4(0.);
+    c=stream.rgb;
+    if(stream.a<1.)c+=(1.-stream.a)*roomPixel(seed);
+    float rim=abs(length(offset)-rift.w);
+    if(rift.z>.51 && rim<.09)c+=glassPulse(offset,rim);
+  }else c=roomPixel(seed);
   gl_FragColor=vec4(max(c,vec3(0.)),1.);
   #include <tonemapping_fragment>
   if(welcomeShade>0.){
@@ -263,6 +279,7 @@ export function makeOptics(renderer,camera){
   const finish=new T.ShaderMaterial({depthTest:false,depthWrite:false,vertexShader:vertex,fragmentShader:composite,
     defines:{TAVERN_NIGHT:1},uniforms:{
     viewToWorld:{value:new T.Matrix4()},lensSlope:{value:new T.Vector2()},welcomeShade:{value:0},
+    rift:{value:new T.Vector4(0,0,0,0)},
     source:{value:target.texture},depthView:{value:target.depthTexture},soft:{value:small.texture},broad:{value:large.texture},
     perspectiveView:{value:false},clipAB:{value:new T.Vector2(camera.near,camera.far)},px:{value:new T.Vector2()},pixelScale:{value:1}
   }})
@@ -333,7 +350,17 @@ export function makeOptics(renderer,camera){
         program.getUniforms()
       }
     },
-    draw(scene,view=camera,shade=0){
+    drawRift(rift,view){
+      finish.uniforms.rift.value.copy(rift)
+      finish.uniforms.viewToWorld.value.copy(view.matrixWorld)
+      finish.uniforms.welcomeShade.value=0
+      square.material=finish
+      renderer.setRenderTarget(null)
+      renderer.render(quadScene,ortho)
+    },
+    draw(scene,view=camera,shade=0,rift){
+      if(rift)finish.uniforms.rift.value.copy(rift)
+      else finish.uniforms.rift.value.set(0,0,0,0)
       finish.uniforms.welcomeShade.value=shade
       renderer.setRenderTarget(target)
       renderer.render(scene,view)

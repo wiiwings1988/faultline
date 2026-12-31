@@ -1,0 +1,254 @@
+/* The public profile uses the same V19 shell and keys as the other social sheets.
+   All internal measurements follow the usable width inside the cast frame. */
+#game-shell .tv-social-sheet[data-panel=person] {
+  --card-top:calc(2.2vh + 49px);
+  --card-gold:#ffdc91;
+  --card-rule:linear-gradient(90deg,#865122,#f1c476 9%,#967040 36%,#ffe1a1 68%,#a57639 97%,#604022);
+  --card-swords:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M2 2l6 2 15 16-3 3L4 8zm28 0-6 2-7 8 3 3 8-7zM13 17l-5 4 3 3 5-5zM5 18l9 9-2 2-3-3-4 4-3-3 4-4-3-3zm22 0-9 9 2 2 3-3 4 4 3-3-4-4 3-3z'/%3E%3C/svg%3E");
+  top:var(--card-top);right:2vw;width:min(96vw,clamp(450px,65vh,660px));
+  padding:15px 16px 20px;max-height:calc(100vh - var(--card-top) - 12px);
+  max-height:calc(100dvh - var(--card-top) - 12px);
+  container-type:inline-size;color:#f5e7c9;
+  box-shadow:0 12px 40px #050300e6,0 2px 9px #080300e6;
+}
+#game-shell .tv-social-sheet[data-panel=person]::before {
+  background-image:linear-gradient(140deg,#0f161dc9,#080e14ad),var(--v19-gunmetal-tile);
+}
+#game-shell .tv-social-sheet[data-panel=person] header {
+  flex:none;padding:0 1cqi 0 3.3cqi;min-height:max(42px,8.6cqi);
+  border:0;background:var(--card-rule) bottom/100% 2px no-repeat;
+  box-shadow:inset 0 -4px 2px -2px #000;
+}
+#game-shell .tv-social-sheet[data-panel=person] h3 {
+  display:flex;align-items:center;gap:1.7cqi;letter-spacing:.1em;white-space:nowrap;
+  color:var(--card-gold);font-size:max(18px,4.5cqi);text-shadow:0 2px 2px #000,0 0 8px #140d05;
+}
+#game-shell .tv-social-sheet[data-panel=person] h3::before {
+  content:"";width:1.55em;aspect-ratio:1;filter:drop-shadow(0 2px 2px #000);
+  background:center/contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cdefs%3E%3ClinearGradient id='c'%3E%3Cstop stop-color='%2365300b'/%3E%3Cstop offset='.28' stop-color='%23ffcd77'/%3E%3Cstop offset='.5' stop-color='%23ab6118'/%3E%3Cstop offset='.82' stop-color='%23542309'/%3E%3Cstop offset='1' stop-color='%23efae4b'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M28 12Q39 8 37 19T26 29L26 25Q33 25 33 19T28 16Z' fill='url(%23c)' stroke='%23ffcc75'/%3E%3Cpath d='M7 9H28L27 33Q16 36 5 33Z' fill='url(%23c)' stroke='%23f3b955'/%3E%3Cpath d='M11 16L10 29M19 16V29M24 16V29' stroke='%2350280e' stroke-width='1.2'/%3E%3Cpath d='M7 9Q6 3 12 5Q17 -1 22 4Q29 3 28 9Q17 12 7 9' fill='%23fff6cb' stroke='%23d59a54'/%3E%3Cpath d='M6 9Q17 12 29 9V13Q17 16 6 13ZM4 31Q16 34 28 31L29 35Q16 39 3 35Z' fill='url(%23c)' stroke='%23ffc968'/%3E%3C/svg%3E");
+}
+#game-shell .tv-social-sheet[data-panel=person] [data-social=back] {
+  margin-left:auto;min-height:40px;padding-inline:1.6cqi;white-space:nowrap;
+  color:#e9cf9e;font-size:max(12px,2.85cqi);
+}
+#game-shell .tv-social-sheet[data-panel=person] [data-social=close] {
+  min-width:max(42px,8cqi);min-height:max(42px,8cqi);
+  font:500 max(31px,6.6cqi)/1 system-ui;color:var(--card-gold);
+}
+#game-shell .tv-social-sheet[data-panel=person] [data-social=close]:hover {color:#fff6cc}
+#game-shell .tv-card {
+  --pad:2.5cqi;
+  padding:0 var(--pad) 1.4cqi;line-height:1.32;font-size:max(14px,3.35cqi);
+  text-shadow:0 .08em .12em #000,0 0 .3em #000;
+}
+
+/* The right-aligned landscape never replaces the selected portrait. */
+#game-shell .tv-card-identity {
+  position:relative;isolation:isolate;display:flex;align-items:center;gap:3.3cqi;
+  min-height:34cqi;overflow:hidden;margin-inline:calc(-1 * var(--pad));padding:2.2cqi var(--pad);
+  background:linear-gradient(120deg,#0e0d0d32,#050f19a8 82%,#101012);
+}
+#game-shell .tv-card-art {
+  position:absolute;z-index:-1;pointer-events:none;right:0;top:50%;transform:translateY(-50%);
+  width:56%;aspect-ratio:1.6;mask-image:linear-gradient(90deg,transparent,#0004 28%,#000 64%);
+  /* A 2 × 4 sheet. Crop one percent off each edge to avoid sampling a neighbour. */
+  background:var(--tv-card-atlas) 99% 99.65% / 204% 408% no-repeat;
+}
+#game-shell .tv-card-art[data-race=wc_human] {background-position:1% .35%}
+#game-shell .tv-card-art[data-race=terran] {background-position:99% .35%}
+#game-shell .tv-card-art[data-race=wc_orc] {background-position:1% 33.45%}
+#game-shell .tv-card-art[data-race=zerg] {background-position:99% 33.45%}
+#game-shell .tv-card-art[data-race=wc_undead] {background-position:1% 66.55%}
+#game-shell .tv-card-art[data-race=protoss] {background-position:99% 66.55%}
+#game-shell .tv-card-art[data-race=wc_nightelf] {background-position:1% 99.65%}
+#game-shell .tv-card-art::after {
+  content:"";position:absolute;inset:0;
+  background:linear-gradient(90deg,#090d13c9,#0c111984 44%,transparent 72%),
+    linear-gradient(180deg,#05080746,transparent 18%,transparent 80%,#090f1566);
+}
+#game-shell .tv-card-photo {
+  flex:0 0 25cqi;aspect-ratio:1;display:grid;place-items:center;
+  filter:drop-shadow(0 .5cqi .6cqi #000);
+  background:linear-gradient(145deg,#fff0be,#704219 30%,#c99543 66%,#463321 92%,#efcf91);
+  clip-path:polygon(10% 0,90% 0,100% 10%,100% 90%,90% 100%,10% 100%,0 90%,0 10%);
+}
+#game-shell .tv-card-photo.v19-plaque-frame::after {
+  border-image-source:var(--v19-frame-plaque-lit);border-width:3.1cqi;filter:none;
+}
+#game-shell .tv-card-photo img, #game-shell .tv-card-photo>span {
+  position:absolute;inset:4%;width:92%;height:92%;display:grid;place-items:center;
+  object-fit:cover;border:1px solid #34200f;background:#12151a;color:var(--card-gold);font-size:10cqi;
+  clip-path:inherit;
+}
+#game-shell .tv-card-copy {flex:1;min-width:0}
+#game-shell .tv-card-name {
+  display:flex;align-items:baseline;gap:2cqi;color:#ffe8ad;font-weight:800;
+  font-size:max(21px,6.35cqi);line-height:1.2;letter-spacing:.045em;
+}
+#game-shell .tv-card-name.long {font-size:max(15px,4.4cqi);letter-spacing:.01em}
+#game-shell .tv-card-name bdi {min-width:0;overflow-wrap:anywhere;user-select:text}
+#game-shell .tv-card-name strong {
+  font:700 max(15px,4.25cqi)/1.2 Georgia,"Times New Roman",serif;
+  white-space:nowrap;letter-spacing:.01em;color:#ffd26c;
+}
+#game-shell .tv-card-presence {
+  display:flex;align-items:center;gap:.55em;flex-wrap:wrap;margin-top:1.7cqi;
+  color:#d4c7b5;font-weight:600;font-size:max(12px,3.1cqi);
+}
+#game-shell .tv-card-presence::before {
+  content:"";width:.69em;height:.69em;border-radius:50%;background:#998e84;
+  box-shadow:inset 0 1px 2px #fff9,0 0 0 1px #000;
+}
+#game-shell .tv-card-presence[data-state=online] {color:#9fe8e5}
+#game-shell .tv-card-presence[data-state=online]::before {
+  background:#26e454;box-shadow:inset 0 1px 2px #fff9,0 0 8px #2de860ab;
+}
+#game-shell .tv-card-presence[data-state=regular] {color:var(--card-gold)}
+#game-shell .tv-card-presence[data-state=regular]::before {background:#ce9a4f}
+#game-shell .tv-card-id {font:500 max(11px,2.65cqi)/1.2 var(--v19-mono);color:#d4cbbb;user-select:text}
+#game-shell .tv-card-signature {
+  margin-top:2.1cqi;font-weight:500;line-height:1.45;color:#fff0d6;max-width:95%;
+  overflow-wrap:anywhere;user-select:text;
+}
+
+/* A single brass rule leads into each part of the ledger. */
+#game-shell .tv-card-section,#game-shell .tv-card-editor {
+  position:relative;padding-top:3px;background:var(--card-rule) top/100% 2px no-repeat;
+  box-shadow:inset 0 4px 2px -2px #050300;
+}
+#game-shell .tv-card-section::before {
+  content:"";position:absolute;inset:0 0 auto;height:2px;
+  background:linear-gradient(90deg,#f8cf7c,#623a0a 1%,transparent 8% 92%,#623a0a 99%,#f8cf7c);
+}
+#game-shell .tv-card-title {
+  display:flex;align-items:center;justify-content:space-between;
+  min-height:max(38px,8cqi);padding-inline:1cqi;border-bottom:1px solid #a67d43;
+}
+#game-shell .tv-card-title h4 {margin:0;letter-spacing:.09em;font-size:max(15px,3.85cqi);color:var(--card-gold);font-weight:700}
+#game-shell .tv-card-title h4 small {
+  display:inline;margin:0 0 0 .9em;font-size:max(12px,2.6cqi);letter-spacing:.02em;font-weight:500;color:#c9bea9;
+}
+#game-shell .tv-card-modes {display:flex;align-self:stretch}
+#game-shell .tv-card-modes button {
+  min-width:max(42px,11.5cqi);min-height:36px;padding:0 .25em;
+  font:700 max(13px,3.2cqi)/1.15 var(--v19-mono);letter-spacing:.04em;color:#ccbfa7;
+}
+#game-shell .tv-card-modes button:hover {
+  color:#ffe3ae;background:#ffd6900d;
+}
+#game-shell .tv-card-modes button[aria-pressed=true] {
+  color:#ffda86;background:linear-gradient(transparent,#e79a3729);
+  box-shadow:inset 0 -2px #f6c570;
+}
+#game-shell .tv-card-stats,#game-shell .tv-card-races {
+  display:flex;align-items:stretch;margin:0;padding-block:2.6cqi 3.2cqi;
+}
+#game-shell .tv-card-stats>div,#game-shell .tv-card-races>div {
+  flex:1;min-width:0;display:flex;align-items:center;justify-content:center;text-align:center;
+}
+#game-shell .tv-card-stats>div+div,#game-shell .tv-card-races>div+div {
+  border-left:1px solid #966631;box-shadow:-1px 0 0 #000;
+}
+#game-shell .tv-card-stats>div {flex-direction:column-reverse;gap:.65cqi}
+#game-shell .tv-card-stats dd {
+  margin:0;font:700 7.65cqi/1 Georgia,"Times New Roman",serif;font-variant-numeric:lining-nums tabular-nums;
+  letter-spacing:-.03em;color:#ffe3a4;
+  background:linear-gradient(#fff7db,#ffe8a7 40%,#f0b655 92%);background-clip:text;
+  -webkit-text-fill-color:transparent;text-shadow:none;filter:drop-shadow(0 2px 1px #000);
+}
+#game-shell .tv-card-stats dd.long {font-size:5.5cqi}
+#game-shell .tv-card-stats dt {font-weight:600;letter-spacing:.06em}
+
+/* First three races keep their relative weights, including the grey remainder. */
+#game-shell .tv-card-rest {color:#c3c8ce;font-size:max(12px,2.75cqi)}
+#game-shell .tv-card-races {padding-block:2.8cqi}
+#game-shell .tv-card-races>div {gap:.7cqi}
+#game-shell .tv-card-races>div img,#game-shell .tv-card-quiet img {
+  width:15cqi;height:15cqi;object-fit:contain;background:none;border:0;filter:drop-shadow(0 2px 2px #000c);
+}
+#game-shell .tv-card-races>div>span {font-size:max(12px,3.15cqi);font-weight:600;white-space:nowrap}
+#game-shell .tv-card-races strong {display:block;margin-top:.5cqi;color:var(--tone);font:700 4.9cqi/1.1 Georgia,serif}
+#game-shell .tv-card-races>div:first-child,#game-shell .tv-card-bar i:first-child {--tone:#73e8fc}
+#game-shell .tv-card-races>div:nth-child(2),#game-shell .tv-card-bar i:nth-child(2) {--tone:#c7a0ff}
+#game-shell .tv-card-races>div:nth-child(3),#game-shell .tv-card-bar i:nth-child(3) {--tone:#73efbe}
+#game-shell .tv-card-bar {
+  display:flex;overflow:hidden;height:max(12px,3.5cqi);border:2px solid #2b231e;border-radius:10px;
+  box-shadow:0 0 0 1px #a49578,0 2px 4px #000;margin:0 .9cqi 3.7cqi;background:#060c10;
+}
+#game-shell .tv-card-bar i {
+  background:linear-gradient(#fffd,transparent 22%,#0002 70%,#fff6),var(--tone,#888c92);
+  box-shadow:inset 0 2px 4px #00204087,inset -1px 0 0 #080707;
+}
+#game-shell .tv-card-quiet {
+  display:grid;justify-items:center;gap:2cqi;padding:3.7cqi 1cqi 4.3cqi;
+  color:#d7cdbb;font-size:max(13px,3.1cqi);line-height:1.6;text-align:center;text-wrap:balance;
+}
+#game-shell .tv-card-quiet>div {display:flex;align-items:center;justify-content:center;gap:1.9cqi}
+#game-shell .tv-card-quiet img {width:10cqi;height:10cqi;opacity:.65;filter:grayscale(.4) drop-shadow(0 2px 2px #000)}
+
+/* Leather strip and small etched pictograms. Keep ::before on each key for V19. */
+#game-shell .tv-card-rivalry {
+  display:flex;justify-content:center;align-items:center;gap:2.5cqi;margin-block:1cqi 0;
+  min-height:max(42px,10cqi);padding:1.1cqi 5cqi;
+  color:#ffeac6;font-weight:650;font-size:max(14px,3.75cqi);text-align:center;letter-spacing:.04em;
+  border:1px solid #825831;box-shadow:inset 0 0 0 2px #140a05,inset 0 0 0 3px #9a6934a6,inset 0 0 14px #0a0604;
+  background:
+    radial-gradient(circle at 2.5% 50%,#ffdf8a 0,#97531e 2px,#170c05 3px,transparent 4px),
+    radial-gradient(circle at 97.5% 50%,#ffdf8a 0,#97531e 2px,#170c05 3px,transparent 4px),
+    linear-gradient(100deg,#2c1609e6,#482918bc 45%,#27150ce6),var(--v19-gunmetal-tile) center/190px;
+  clip-path:polygon(8px 0,calc(100% - 8px) 0,100% 8px,100% calc(100% - 8px),calc(100% - 8px) 100%,8px 100%,0 calc(100% - 8px),0 8px);
+}
+#game-shell .tv-card-rivalry strong {
+  color:#ffcc5e;font:700 1.38em/1 Georgia,serif;font-variant-numeric:lining-nums;
+}
+#game-shell .tv-card-actions {
+  display:flex;gap:max(5px,1.4cqi);flex-wrap:wrap;padding-top:3.1cqi;
+}
+#game-shell .tv-card-actions .v19-btn {
+  flex:1 1 29%;min-width:max-content;min-height:max(46px,12cqi);
+  padding:1cqi 2cqi;gap:1.4cqi;
+  font-size:max(13px,3.6cqi);font-weight:700;line-height:1.25;color:#fff0d4;
+}
+#game-shell .tv-card-actions:has(>button:nth-child(4):last-child) .v19-btn {flex-basis:45%}
+#game-shell .tv-card-actions .v19-btn:disabled {color:#b1a898}
+#game-shell .tv-card-actions .v19-btn:disabled::after {opacity:.5;filter:grayscale(1)}
+#game-shell .tv-card-actions .v19-btn[data-social=invite],
+#game-shell .tv-card-actions .v19-btn[data-social=friend] {
+  --card-person:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='11' cy='9' r='6'/%3E%3Cpath d='M1 28v-1a10 10 0 1 1 20 0v1Z M22 9h3.5v4.5H30V17h-4.5v4.5H22V17h-4.5v-3.5H22Z'/%3E%3C/svg%3E");
+  --card-pair:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='11' cy='9' r='6'/%3E%3Cpath d='M1 28v-1a10 10 0 1 1 20 0v1Z M18 5a6 6 0 1 1 0 9q3-4 0-9zm0 12q12-2 13 10h-8q0-6-5-10z'/%3E%3C/svg%3E");
+}
+#game-shell .tv-card-actions [data-social=invite] {--card-icon:var(--card-pair)}
+#game-shell .tv-card-actions [data-social=friend] {--card-icon:var(--card-person)}
+#game-shell .tv-card-actions [data-social=challenge],#game-shell .tv-card-rivalry {--card-icon:var(--card-swords)}
+#game-shell .tv-card-actions :is([data-social=friend],[data-social=invite],[data-social=challenge])::after,
+#game-shell .tv-card-rivalry::before {
+  content:"";order:-1;flex:none;width:1.35em;aspect-ratio:1;
+  background:linear-gradient(#fff8e0,#ffe2ac 49%,#b5793d 77%,#fff3cb);
+  mask:var(--card-icon) center/contain no-repeat;
+}
+#game-shell .tv-card-rivalry::before {width:1.7em}
+#game-shell .tv-card-editor {
+  display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;
+  gap:2cqi 3cqi;padding:4cqi 1cqi .5cqi;
+}
+#game-shell .tv-card-editor input {width:100%;font-size:max(16px,3.2cqi);height:max(42px,8.5cqi)}
+#game-shell .tv-card-editor .tv-social-id {grid-column:1/-1;margin:0;text-align:center}
+
+@media (max-width:780px) {
+  #game-shell .tv-social-sheet[data-panel=person] {--card-top:calc(2.2vh + 94px)}
+}
+@media (max-height:610px) {
+  #game-shell .tv-social-sheet[data-panel=person] {--card-top:8px}
+}
+@container (max-width:385px) {
+  #game-shell .tv-card {--pad:1.7cqi}
+  #game-shell .tv-card-presence {gap:.4em}
+  #game-shell .tv-card-modes button {min-width:13cqi;min-height:40px}
+  #game-shell .tv-card-races>div:not(:only-child) {flex-direction:column;gap:1cqi}
+  #game-shell .tv-card-races>div img {width:18cqi;height:18cqi}
+  #game-shell .tv-card-races strong {font-size:5.8cqi}
+  #game-shell .tv-card-actions .v19-btn {padding-inline:1cqi;gap:1cqi}
+}
+@container (max-width:300px) {
+  #game-shell .tv-card-actions .v19-btn {flex-direction:column;padding-block:10px}
+}

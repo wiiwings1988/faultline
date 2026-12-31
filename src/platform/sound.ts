@@ -1,3 +1,4 @@
+import {isUiCue, UiSound, type UiCue} from './ui-sound.ts'
 import {VoiceChannel} from './voice.ts'
 import {
   clipToArrayBufferCopy,
@@ -30,14 +31,11 @@ export type AdvisorAlertKey =
 
 // All times below are in AudioContext seconds. Audio never drives the simulation.
 const spacing: Record<string, number> = {
-  click: .045, select: .075, move: .075, rally: .075, attack: .09, build: .22,
-  ready: .38, error: .26, alarm: 3.4, mine: .48, shot: .067,
-  hit: .076, blast: .145, win: 2.5, loss: 2.5, start: 1,
+  select: .075, move: .075, rally: .075, attack: .09, build: .22,
+  ready: .38, alarm: 3.4, mine: .48, shot: .067,
+  hit: .076, blast: .145, win: 2.5, loss: 2.5,
   anvilHit: .08, firebatFail: .16, firebatFall: .19, burnout: .23,
-  uiHover: .045, uiNav: .07, uiPlay: .22, uiPopup: .10, uiScore: .25,
-  uiCmd: .04, uiAction: .045, uiGroup: .05, uiSubselect: .045,
-  uiIdleWorker: .06, uiMinimap: .06, uiTab: .05, uiClose: .05,
-  uiChat: .06, tacticalPing: .14,
+  tacticalPing: .14,
   'sc2:gauss': .036, 'sc2:grenade': .09, 'sc2:kd8': .14,
   'sc2:flame': .11, 'sc2:blue_flame': .11, 'sc2:cannon': .09,
   'sc2:firebat_attack_launch': .11, 'sc2:firebat_attack_impact': .42, 'sc2:firebat_explode': .14,
@@ -72,26 +70,10 @@ const spacing: Record<string, number> = {
 }
 
 const sc2SfxMap: Record<string, {clip: string, gain: number}> = {
-  click: {clip: 'ui_click', gain: .44},
-  error: {clip: 'ui_ingame_error', gain: .52},
   select: {clip: 'order_select', gain: .42},
   move: {clip: 'order_move', gain: .46},
   rally: {clip: 'order_rally', gain: .48},
   attack: {clip: 'order_attack', gain: .50},
-  uiHover: {clip: 'ui_hover', gain: .26},
-  uiNav: {clip: 'ui_nav', gain: .46},
-  uiPlay: {clip: 'ui_play', gain: .58},
-  start: {clip: 'ui_play', gain: .54},
-  uiPopup: {clip: 'ui_popup', gain: .46},
-  uiScore: {clip: 'ui_score', gain: .54},
-  uiCmd: {clip: 'ui_cmd', gain: .48},
-  uiAction: {clip: 'ui_action', gain: .50},
-  uiGroup: {clip: 'ui_group', gain: .46},
-  uiSubselect: {clip: 'ui_subselect', gain: .45},
-  uiIdleWorker: {clip: 'ui_idle_worker', gain: .48},
-  uiMinimap: {clip: 'ui_minimap', gain: .46},
-  uiTab: {clip: 'ui_tab', gain: .46},
-  uiClose: {clip: 'ui_close', gain: .46},
   'sc2:gauss': {clip: 'rifle', gain: .42},
   'sc2:bullet_impact': {clip: 'bullet_impact', gain: .34},
   'sc2:death_blood': {clip: 'death_blood', gain: .46},
@@ -251,6 +233,7 @@ type PackDecodeJob = {
 
 export class Sound {
   readonly voice = new VoiceChannel()
+  readonly ui = new UiSound()
   outcomeHandler?: (win: boolean) => boolean
   onAdvisorSpeak?: (seconds: number) => void
   private ctx?: AudioContext
@@ -444,6 +427,7 @@ export class Sound {
         if (ctx.state === 'running') {
           this.clearUnlockResuming()
           this.syncMasterGain()
+          this.ui.resumed()
         }
       })
 
@@ -452,6 +436,7 @@ export class Sound {
       this.bus = rolloff
       this.master = master
       this.silentPrimed = false
+      this.ui.bind(master, noise)
       this.voice.bind(ctx, master)
       this.last.clear()
       this.clearBattleVoices()
@@ -679,6 +664,8 @@ export class Sound {
 
       const allEntries: Array<readonly [string, string, readonly RawAudioClip[]]> = []
       for (const [rawKey, clips] of Object.entries(pack)) {
+        // Legacy packs also carry menu samples. Only two still serve field events.
+        if (!isWcPack && !keyPrefix && rawKey.startsWith('ui_') && rawKey !== 'ui_close' && rawKey !== 'ui_popup') continue
         if (Array.isArray(clips) && clips.length > 0) {
           allEntries.push([rawKey, toSampleKey(rawKey), clips] as const)
         }
@@ -788,7 +775,7 @@ export class Sound {
   }
 
   private ensureSc2Samples(includeBattle = false): Promise<void> {
-    // Load small tactical UI interaction pack first so initial menu clicks decode immediately
+    // Unit orders, buildings and field notifications still use the interaction pack.
     const jobs = [this.loadPack('presentation/sc2/packs/sfx-interaction.js')]
     if (includeBattle) {
       jobs.push(this.loadPack('presentation/sc2/packs/sfx-terran.js'))
@@ -856,9 +843,7 @@ export class Sound {
     this.pendingPacks.clear()
     this.prefetchedPacks.clear()
     this.packJobs.clear()
-    for (const key of [...this.samples.keys()]) {
-      if (!key.startsWith('ui_')) this.samples.delete(key)
-    }
+    this.samples.clear()
     this.loadedPacks.clear()
   }
 
@@ -990,7 +975,6 @@ export class Sound {
       } else {
         this.syncMasterGain()
       }
-      void this.ensureSc2Samples()
       this.flushPendingPacks()
     } catch { /* silent fallback */ }
   }
@@ -1178,6 +1162,7 @@ export class Sound {
     this.muted = muted
     this.voice.mute(muted)
     if (muted) {
+      this.ui.stop()
       this.stopActiveBldg()
       this.stopActiveAdvisor()
       this.stopFlames()
@@ -1305,13 +1290,24 @@ export class Sound {
     return slot
   }
 
+  playUi(cue: UiCue, race?: Sc2Race): void {
+    if (this.muted || !this.gestureUnlocked || globalThis.document?.hidden) return
+    if (this.ctx?.state !== 'running') this.tryAutoResume()
+    this.ui.play(cue, race)
+  }
+
   play(
     name: string,
     pan = 0,
     opts?: {rate?: number, delay?: number, offset?: number, ownerId?: number, fieldShooter?: boolean, maxDuration?: number},
   ): void {
-    const isWcWeapon = name.startsWith('wc3:')
     if (this.muted) return
+    const uiCue = name === 'start' ? 'uiPlay' : name
+    if (isUiCue(uiCue)) {
+      this.playUi(uiCue)
+      return
+    }
+    const isWcWeapon = name.startsWith('wc3:')
     const c = this.ctx ?? (this.gestureUnlocked ? this.ensureContext(false) : undefined)
     const bus = this.bus, buffer = this.noise
     if (!c || !bus || !buffer || !this.isContextAudible(c)) {
@@ -1362,8 +1358,7 @@ export class Sound {
       ?? (isWcWeapon ? {clip: wcSampleKey, gain: name.startsWith('wc3:edem') ? .19 : .40} : undefined)
       ?? (isBldg ? {clip: 'bldg_' + name.slice(5), gain: .52} : undefined)
       ?? (isSc2Battle ? {clip: name.slice(4), gain: .44} : undefined)
-    let pool = isWcWeapon ? wcPool : (sfxEntry ? this.samples.get(sfxEntry.clip) : undefined)
-    if (!pool?.length && name === 'error') pool = this.samples.get('ui_error')
+    const pool = isWcWeapon ? wcPool : (sfxEntry ? this.samples.get(sfxEntry.clip) : undefined)
     if (!pool?.length && !isWcWeapon && (isSc2Battle || isBldg || battle)) {
       this.ensureSc2Samples(true)
     }
@@ -1541,48 +1536,10 @@ export class Sound {
     }
 
     switch (name) {
-      case 'click':
-      case 'uiCmd':
-      case 'uiSubselect':
-      case 'uiMinimap':
-        air(2800, 1350, 0, .047, .14)
-        tone('triangle', 1010, 640, 0, .055, .065)
-        break
-      case 'uiHover':
-        tone('sine', 1420, 1680, 0, .028, .035, .002)
-        break
-      case 'uiAction':
-      case 'uiGroup':
-      case 'uiIdleWorker':
-        air(2600, 1200, 0, .052, .15)
-        tone('triangle', 740, 980, 0, .068, .085)
-        break
-      case 'uiNav':
-      case 'uiTab':
-        air(2100, 950, 0, .065, .13)
-        tone('sine', 520, 780, 0, .078, .075)
-        break
-      case 'uiPopup':
-        air(1750, 880, 0, .095, .14)
-        tone('triangle', 392, 587.33, 0, .11, .095)
-        break
-      case 'uiClose':
-        air(1900, 720, 0, .062, .13)
-        tone('triangle', 587.33, 370, 0, .075, .085)
-        break
-      case 'uiChat':
-        tone('sine', 660, 880, 0, .065, .075, .004)
-        tone('sine', 990, 1188, .048, .085, .058, .004)
-        break
       case 'tacticalPing':
         bell(1046.5, 0, .095, .24)
         bell(1318.5, .11, .088, .32)
         air(2400, 1600, 0, .07, .08, 3.2)
-        break
-      case 'uiPlay':
-      case 'uiScore':
-        bell(440, 0, .085, .28)
-        bell(659.25, .07, .095, .36)
         break
       case 'bldg':
         air(980, 320, 0, .24, .18, .9, true)
@@ -1615,9 +1572,6 @@ export class Sound {
         bell(440, 0, .08, .25)
         bell(659.25, .095)
         bell(880, .18, .06, .55)
-        break
-      case 'error':
-        for (const at of [0, .116]) tone('triangle', 230, 172, at, .125, .166)
         break
       case 'alarm':
         for (const at of [0, .23, .46]) {
@@ -1679,10 +1633,6 @@ export class Sound {
         tone('sine', 170, 36, 0, .55, .34)
         tone('triangle', 77, 39, .054, .76, .24)
         air(2270, 630, .132, .22, .125)
-        break
-      case 'start':
-        tone('triangle', 73.42, 146.83, 0, .95, .16, .075)
-        ;[293.66, 440, 587.33].forEach((hz, i) => bell(hz, .12 * i, .08, .73))
         break
       case 'win':
       case 'loss': {

@@ -4,6 +4,7 @@ import * as T from 'three'
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import {BattlefieldIBL} from '../stage/ibl.mjs'
 import {portraitSurface} from './radio-surface.mjs'
+import {needsRadioFrame} from './radio-timing.mjs'
 import roles from '../../../assets/placeholder-sc2/hud-portraits/roles.json' with {type: 'json'}
 export {default as radioStandby} from '../../../assets/placeholder-sc2/hud-portraits/static.png'
 
@@ -39,7 +40,16 @@ function light(scene, race, portrait) {
   key.position.set(-2, 3, 4)
   const rim = new T.DirectionalLight(race === 'zerg' ? 0xff8249 : 0x70beff, 2.7)
   rim.position.set(2, 1, -2)
-  const dark = /^(infestor|ravagerex2_|egg|hellionmorph|voidray|thor)portrait$/.test(portrait)
+  // Campaign conversations normally supply their own set lights. The dark
+  // chitin on these three isolated rigs needs fill under the HUD signal.
+  const chitin = /^scx_hero_(mind|matron|ram)$/.test(portrait)
+  const dark = chitin || /^(infestor|ravagerex2_|egg|hellionmorph|voidray|thor)portrait$/.test(portrait)
+  if (chitin) {
+    const facial = new T.DirectionalLight(portrait === 'scx_hero_mind' ? 0xd6ff96 : 0xffddb4,
+      portrait === 'scx_hero_mind' ? 4.5 : 1.5)
+    facial.position.set(0, -.25, 1)
+    scene.add(facial)
+  }
   scene.add(new T.HemisphereLight(0xe1efff, 0x967e88, dark ? 2.55 : 1.35), key, rim)
   const fill = new T.DirectionalLight(0xaad5ff, 0.85)
   fill.position.set(3, -1, 2)
@@ -107,10 +117,23 @@ export function createPortrait({scene: root, animations}, race, key, ibl) {
   // The source camera covers a square. Include a little extra vertical
   // space for the tall console, with the same projection on both axes.
   camera.aspect = .8
-  camera.zoom = .86
+  camera.zoom = key === 'scx_hero_mind' || key === 'scx_hero_ram' ? .76 : .86
   camera.updateProjectionMatrix()
   let last = -1, owner = -1, start = 0, talking = false, weight = 0
   return {
+    prepare(renderer) {
+      // Link the portrait shader without drawing over the current caller or
+      // advancing the visor, speech envelope or contact transition.
+      const textures=new Set()
+      root.traverse(node=>{
+        if (!node.isMesh) return
+        for (const mat of [node.material].flat()) {
+          for (const value of Object.values(mat)) if (value?.isTexture) textures.add(value)
+        }
+      })
+      for (const tex of textures) renderer.initTexture?.(tex)
+      return renderer.compileAsync?.(scene,camera)
+    },
     paint(renderer, time, id, team, speaking, deployed = false, poseTime = time) {
       if (owner !== id || time < last) {
         owner = id
@@ -164,6 +187,9 @@ export function createPortrait({scene: root, animations}, race, key, ibl) {
 /** One on-demand WebGL surface per console. Limit both decoded rigs and
  * in-flight work. A late load can never replace a newer selection. */
 export class RadioPortraits {
+  warmQueue=new Map()
+  warmSeen=new Set()
+  disposed=false
   constructor(host, loader, receiver) {
     this.loader = loader
     this.receiver = receiver
@@ -191,27 +217,68 @@ export class RadioPortraits {
     this.canvas.addEventListener('webglcontextrestored', this.restored)
   }
 
-  async request(key, race, provider) {
+  initRenderer() {
+    if (this.renderer) return
+    try {
+      this.renderer = new T.WebGLRenderer({canvas: this.canvas, alpha: true, antialias: true})
+      this.renderer.setSize(192, 240, false)
+      this.renderer.toneMapping = T.ACESFilmicToneMapping
+      this.renderer.toneMappingExposure = 1.14
+    } catch (error) {
+      this.unavailable = true
+      throw error
+    }
+  }
+
+  // Only public starting roles and our own training jobs enter this queue.
+  // Leave a second request slot available for a real selection at all times.
+  prepare(key,race) {
+    if (!key || this.disposed || this.unavailable || this.warmSeen.has(key)) return
+    this.warmSeen.add(key)
+    if (this.cache.has(key) || this.pending.has(key)) return
+    this.warmQueue.set(key,race)
+    this.warmNext()
+  }
+
+  warmNext() {
+    if (this.warming || this.disposed || this.unavailable || !this.warmQueue.size || this.pending.size) return
+    this.warming=true
+    const run=async()=>{
+      try {
+        if (this.disposed || this.unavailable || this.pending.size) return
+        const [key,race]=this.warmQueue.entries().next().value
+        this.warmQueue.delete(key)
+        if (!this.cache.has(key)) await this.request(key,race,undefined,true)
+      } finally {
+        this.warming=false
+        this.warmNext()
+      }
+    }
+    if (globalThis.requestIdleCallback) globalThis.requestIdleCallback(run,{timeout:400})
+    else setTimeout(run,16)
+  }
+
+  async request(key, race, provider, warm=false) {
     this.pending.add(key)
     try {
-      if (!this.renderer) {
-        this.renderer = new T.WebGLRenderer({canvas: this.canvas, alpha: true, antialias: true})
-        this.renderer.setSize(192, 240, false)
-        this.renderer.toneMapping = T.ACESFilmicToneMapping
-        this.renderer.toneMappingExposure = 1.14
-      }
       let asset
       if (provider) {
+        this.initRenderer()
         asset = await provider.load(this.loader,key)
       } else {
-        const bytes = await this.loader.loadBinary('presentation/sc2/packs/radio-' + key + '.js')
-        if (this.current?.key !== key) return
+        const path='presentation/sc2/packs/radio-' + key + '.js'
+        const bytes = await (warm && this.loader.loadLowPriorityBinary ?
+          this.loader.loadLowPriorityBinary(path) : this.loader.loadBinary(path))
+        if (this.disposed || !warm && this.current?.key !== key) return
+        // Avoid creating a second GL context synchronously on selection or
+        // for a stale request. Start it before decoding the first live rig.
+        this.initRenderer()
         const data = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
           ? bytes.buffer : bytes.slice().buffer
         asset = await new GLTFLoader().parseAsync(data, '')
       }
       const discard = () => provider ? provider.release(asset) : release(asset.scene)
-      if (this.current?.key !== key) {
+      if (this.disposed || !warm && this.current?.key !== key) {
         discard()
         return
       }
@@ -233,17 +300,24 @@ export class RadioPortraits {
         }
       }
       if (this.cache.size > 24) {
-        const oldest = this.cache.keys().next().value
+        const oldest = [...this.cache.keys()].find(id=>id!==this.current?.key)
         this.cache.get(oldest).dispose()
         this.cache.delete(oldest)
       }
+      if (warm && this.current?.key!==key) {
+        try {
+          await this.cache.get(key)?.prepare?.(this.renderer)
+        } catch (error) {
+          console.warn('通讯头像预热未完成，保留正常绘制',key,error)
+        }
+      }
     } catch (error) {
       console.warn('通讯头像载入失败，保留待机底图', key, error)
-      if (!this.renderer) this.unavailable = true
       if (this.current?.key === key) this.failed = key
     } finally {
       this.pending.delete(key)
       this.draw()
+      this.warmNext()
     }
   }
 
@@ -258,16 +332,10 @@ export class RadioPortraits {
       if (this.pending.size < 2 && !this.pending.has(key)) void this.request(key, race, state.provider)
       return
     }
-    // Portrait clips are authored at ~30 fps; throttling the secondary WebGL2 context to 30 Hz
-    // avoids 90 Hz dual-API compositor synchronization stalls while keeping talking heads fluid.
-    if (
-      this.lastFrame !== undefined &&
-      this.lastSpeaking === speaking &&
-      !this.receiver.dirty &&
-      Math.abs(time - this.lastFrame) < 0.032
-    ) return
-    this.lastFrame = time
-    this.lastSpeaking = speaking
+    // A completed request can call draw() twice within one display frame.
+    // Paused clocks likewise keep the last image until a real state change.
+    if (!needsRadioFrame(state, this.lastFrame, this.receiver.dirty)) return
+    this.lastFrame = state
     try {
       this.receiver.present(this.renderer, state, () =>
         actor.paint(this.renderer, time, id, team, speaking, state.visor, state.poseTime, state))
@@ -300,6 +368,8 @@ export class RadioPortraits {
   }
 
   dispose() {
+    this.disposed=true
+    this.warmQueue.clear()
     this.current = undefined
     this.canvas.removeEventListener('webglcontextlost', this.lost)
     this.canvas.removeEventListener('webglcontextrestored', this.restored)

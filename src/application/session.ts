@@ -7,7 +7,9 @@ import {
   missingResearch, FACTIONS, SC2_ABILITIES, SC2_TERRAN_STATS, SC2_UPGRADES, isSc2Kind, isSc2ProtossKind, isSc2WorkerKind, isSc2ZergKind,
   sc2PrereqMet, sc2TrainList, sc2RaceForKind,
 } from '../units/sc2-terran.ts'
-import {controls} from './actions.ts'
+import {controls, passivePositions} from './actions.ts'
+import {cardMenu, commandColumns} from './command-card.ts'
+import {isSc2AutocastId,supportsSc2Autocast} from '../units/sc2-autocast.ts'
 import {isWc3Kind, isWc3Race, WC3_UNIT_SPECS} from '../units/wc3-catalog.ts'
 import {ANVIL} from '../units/anvil.ts'
 import {MISSILE_PODS} from '../units/missile-pods.ts'
@@ -107,6 +109,15 @@ function buildingSelectCue(e: Entity, entities: readonly Entity[], selfTeam = 0)
   return BUILDING_SELECT_CUE[e.kind]
 }
 
+// Local feedback only. A unit clicked during Move or Patrol does not turn
+// the simulation's point command into a persistent tracking order.
+type OrderClick = Pos & {
+  seq: number
+  kind: 'move' | 'attack' | 'patrol'
+  air: boolean
+  targetId?: number
+}
+
 /** UI state only. Ownership, resources, order validity and damage belong to the simulation. */
 export class Session {
   frame!: Frame
@@ -135,6 +146,8 @@ export class Session {
   speed = 1
   muted = false
   mode = ''
+  private queuedTarget = ''
+  private bagTarget?: {owner:number, slot:number, item:string}
   surrendered = false
   private ended = false
   private peaks: Partial<Record<Kind, number>> = {}
@@ -169,6 +182,7 @@ export class Session {
     kind?: 'move' | 'attack' | 'patrol' | 'rally' | 'harvest' | 'ally'
     targetId?: number
     targetRadius?: number
+    orderClicks?: readonly OrderClick[]
   }
 
   private readonly match: MatchPort
@@ -192,6 +206,7 @@ export class Session {
   get running() { return this.playing && !this.modal && this.frame?.winner === null }
   get ready() { return !!this.frame }
   get chosen() { return this.selection.current(this.frame.entities) }
+  get activeCastGroup() { return this.selection.activeSubgroup(this.frame.entities) }
   get viewerTeam() { return viewerTeamOf(this.frame) }
   get isRemote() { return Boolean(this.match.isRemote) }
   private get allies() {
@@ -447,6 +462,13 @@ export class Session {
     this.voices?.accept(frame, this.running && !this.muted)
     this.selection.prune(frame.entities)
     if (!this.chosen.length || (this.mode === 'heal' && !this.chosen.some(e => e.kind === 'medic'))) this.mode = ''
+    if (this.bagTarget) {
+      const {owner,slot,item}=this.bagTarget
+      if (this.mode === 'bag:carry:'+slot || this.mode === 'ability:hero:use:'+slot+':'+item) {
+        const lead = this.bagOwner()
+        if (lead?.id !== owner || lead.heroView?.bag?.slots[slot]?.id !== item) this.mode=''
+      } else this.bagTarget=undefined
+    }
     if (this.mode === 'ability:ghost_deploy' && !this.chosen.some(e => e.ghostKit && !e.ghost)) this.mode = ''
     if (frame.note) {
       this.say(frame.note)
@@ -607,7 +629,7 @@ export class Session {
     const cheats = this.frame?.cheats
     const enabledTech = this.frame?.campaign?.enabledTech
     const techSig = enabledTech?.length ? enabledTech.join(',') : ''
-    const key = `${this.selection.revision}|${this.scenario}|${this.rosterMode}|${this.mode}|${this.hotkeyPreset}|${techSig}|${this.viewerTeam}`
+    const key = `${this.selection.revision}|${this.scenario}|${this.frame?.rules}|${this.rosterMode}|${this.mode}|${this.hotkeyPreset}|${techSig}|${this.viewerTeam}`
     if (
       this.controlsCacheEntities === entities &&
       this.controlsCacheUpgrades === upgrades &&
@@ -632,6 +654,7 @@ export class Session {
       cheats,
       enabledTech,
       this.viewerTeam,
+      this.frame?.rules,
     )
     return this.controlsCacheValue
   }
@@ -647,6 +670,7 @@ export class Session {
       groups: this.selection.groups,
       groupSubgroups: this.selection.groupSubgroups,
       actions: this.activeControls(),
+      commandCard: {columns:commandColumns(this.frame.rules),passiveSlots:passivePositions(selection[0],this.frame.rules)},
       scenario: this.scenario,
       rosterMode: this.rosterMode,
       playerRace: this.playerRace,
@@ -941,6 +965,7 @@ export class Session {
     this.modal = modal; this.mode = ''; this.sync()
   }
   pause() { if (this.running) this.show('pause') }
+  callMercenary(mercId: string) { this.match.callMercenary?.(mercId) }
   choose(es: Entity[], add = false) {
     if (es.length) this.selectSeq++
     this.selection.choose(es, this.frame.entities, add)
@@ -1206,7 +1231,8 @@ export class Session {
     const selfTeam = this.viewerTeam
     const primary = f.rules === 'warcraft' ? '黄金不足' : '晶矿不足'
     const secondary = f.rules === 'warcraft' ? '木材不足' : '高能瓦斯不足'
-    const owned = new Set(f.entities.filter(e => e.team === selfTeam && (e.build ?? 1) >= 1).map(e => e.kind))
+    const owned = new Set<string>(f.entities.filter(e => e.team === selfTeam && (e.build ?? 1) >= 1).map(e => e.kind))
+    if (f.rules) owned.add('rule:' + f.rules)
     const ups = new Set(f.upgrades ?? [])
     const freeTech = Boolean(f.cheats?.freeTech)
     const ignoreSupply = Boolean(f.cheats?.ignoreSupply)
@@ -1269,8 +1295,26 @@ export class Session {
     return ''
   }
 
-  private abilityCaster(id:string,append=false) {
+  // Selection.current puts the active subgroup first, just as the HUD does.
+  // A bag action belongs only to its visible owner, never to a second
+  // selected carrier which happens to hold an item of the same kind.
+  private bagOwner() {
+    const lead=this.chosen[0]
+    return this.frame.rules==='warcraft' && lead?.team===this.viewerTeam && lead.heroView?.bag ? lead : undefined
+  }
+
+  abilityCaster(id:string,append=false) {
+    if (/^hero:(?:use|give|drop|sell):/.test(id)) {
+      const lead=this.bagOwner()
+      return lead?.heroView?.actions.some(a=>a.id===id) ? lead : undefined
+    }
     const group=this.selection.activeSubgroup(this.frame.entities)
+    if (id.startsWith('hero:passive:')) {
+      const skill=id.slice('hero:passive:'.length)
+      return this.chosen.find(e=>(!group || e.kind===group) && e.heroView?.passives?.some(p=>p.id===skill))
+    }
+    // The direct battle-stations button belongs to the active subgroup.
+    if (id==='hero:cast:Abtl') return this.chosen.find(e=>!group || e.kind===group)
     const suitable=this.chosen.filter(e=>(!group || e.kind===group) && e.heroView?.actions.some(a=>a.id===id))
     const available=suitable.filter(e=>e.heroView?.actions.some(a=>a.id===id && !a.disabled))
     // A second manual spell should use an idle member of the active subgroup
@@ -1282,7 +1326,32 @@ export class Session {
     return available[0] ?? suitable[0]
   }
 
+  private toggleAutocast(id:string) {
+    const control = this.activeControls().find(a => a.id === id)
+    const ability = control?.autocastCommand
+    if (control?.autocast === undefined || !ability) return
+    const group = this.selection.activeSubgroup(this.frame.entities)
+    const chosen = this.chosen.filter(e => !group || e.kind === group)
+    let casters = chosen
+    if (ability.startsWith('sc2:auto:')) {
+      const key = ability.slice('sc2:auto:'.length)
+      if (!isSc2AutocastId(key)) return
+      const hasCharge = this.frame.upgrades?.includes('charge') ?? false
+      casters = chosen.filter(e => supportsSc2Autocast(e,key,hasCharge))
+    } else if (ability.startsWith('hero:auto:')) {
+      casters = chosen.filter(e => e.heroView?.actions.some(a => a.id === ability))
+    }
+    const enabled = !control.autocast
+    this.feedback.play('uiAction')
+    this.issue({action:'ability',ability,autocast:enabled},casters)
+  }
+
   use(id: string, append = false) {
+    // Repeating the same hotkey between waypoints must not toggle off an
+    // already armed Shift cursor. Other command cards retain their modes.
+    if (append && id===this.queuedTarget && this.mode===id) return
+    this.queuedTarget=''
+    if (id.startsWith('autocast:')) return this.toggleAutocast(id.slice('autocast:'.length))
     if (id.startsWith('cheat:')) {
       this.debugCheat(id.slice(6))
       return
@@ -1303,6 +1372,16 @@ export class Session {
     }
     if (id === 'chat-log') {
       return this.show(this.modal === 'chat-log' ? '' : 'chat-log')
+    }
+    if (id === 'tactical_ping') {
+      if (this.modal || this.frame.winner !== null) return
+      this.mode = this.mode === 'tactical_ping' ? '' : 'tactical_ping'
+      this.feedback.play(this.mode ? 'uiAction' : 'uiClose')
+      return
+    }
+    if (id.startsWith('hud-toast:')) {
+      this.say(id.slice(10))
+      return
     }
     if (id.startsWith('chat-ping:')) {
       const rest = id.slice(10)
@@ -1499,9 +1578,26 @@ export class Session {
       if (this.mode) { this.mode = ''; this.feedback.play('uiClose') }
       return
     }
-    if (id === 'menu:basic' || id === 'menu:advanced' || id.startsWith('menu:hero:')) {
-      this.mode = id
+    if (id === 'menu:basic' || id === 'menu:advanced' || id === 'menu:skill' || id.startsWith('menu:hero:')) {
+      this.mode = this.mode === id || id === 'menu:hero:0' ? '' : id
       this.feedback.play('uiCmd')
+      return
+    }
+    if (id.startsWith('bag:carry:')) {
+      const slotIdx = Number(id.slice('bag:carry:'.length))
+      const lead = this.bagOwner()
+      const bagItem = Number.isInteger(slotIdx) ? lead?.heroView?.bag?.slots[slotIdx] : undefined
+      if (!lead || !bagItem) return
+      if (this.mode === id) {
+        this.mode = ''
+        this.feedback.play('uiClose')
+        return
+      }
+      this.mode = id
+      this.bagTarget={owner:lead.id,slot:slotIdx,item:bagItem.id}
+      this.feedback.play('uiCmd')
+      const itemName = lead.heroView?.inventory?.[slotIdx] ?? bagItem.id
+      this.say(`已拿起 ${itemName}：左键点地面放下 · 点友军转交 · 点商店出售（右键或 Esc 取消）`)
       return
     }
     if (id === 'stop' || id === 'hold' || id === 'cancel' || id === 'return_cargo' || id === 'halt_build') {
@@ -1526,16 +1622,21 @@ export class Session {
         const action = caster?.heroView?.actions.find(a=>a.id===abilityId)
         // The six bag slots stay usable when a shop or spell occupies the
         // current command page. Only accept a live, owned item's exact action.
-        const fromBag = this.frame.rules === 'warcraft' && this.chosen.length === 1 &&
-          caster?.team === this.viewerTeam && caster.heroView?.level && action && abilityId.startsWith('hero:use:')
+        const item = /^hero:(?:use|give|drop|sell):(\d+):(.+)$/.exec(abilityId)
+        const fromBag = item && action && caster === this.bagOwner() &&
+          caster.heroView?.bag?.slots[Number(item[1])]?.id === item[2]
         if (!control && !fromBag) return
         const locked = control?.disabledReason || action?.disabled
         if (locked) return this.say(locked)
         if (action && action.targeting !== 'instant') {
           this.mode = this.mode === id ? '' : id
+          if (this.mode && item && fromBag) this.bagTarget={owner:caster.id,slot:Number(item[1]),item:item[2]}
           return
         }
         if (this.mode.startsWith('ability:')) this.mode = ''
+        if (abilityId.startsWith('hero:learn:') && cardMenu(this.mode) === 'menu:skill' && (caster?.heroView?.points ?? 1) <= 1) {
+          this.mode = ''
+        }
         const groupOrder = ['battle_stations','burrow_exit','back_to_work','auto_repair','prefer_air'].includes(abilityId)
         if (abilityId === 'hero:cast:Amil') {
           for (const unit of this.chosen) if (unit.kind === caster.kind) this.issue({action:'ability',ability:abilityId},[unit])
@@ -1593,7 +1694,8 @@ export class Session {
       }
       if (isSc2Kind(kind) && typeof this.frame.money === 'number' && !this.frame.cheats?.freeTech) {
         const selfTeam = this.viewerTeam
-        const owned = new Set(this.frame.entities.filter(e => e.team === selfTeam && (e.build ?? 1) >= 1).map(e => e.kind))
+        const owned = new Set<string>(this.frame.entities.filter(e => e.team === selfTeam && (e.build ?? 1) >= 1).map(e => e.kind))
+        if (this.frame.rules) owned.add('rule:' + this.frame.rules)
         if (!sc2PrereqMet(SC2_TERRAN_STATS[kind].prereq, owned)) {
           this.feedback.play('error')
           return this.say('缺少前置建筑')
@@ -1619,10 +1721,51 @@ export class Session {
     }
   }
 
+  releaseQueuedTarget() {
+    if (this.queuedTarget && this.mode===this.queuedTarget) this.mode=''
+    this.queuedTarget=''
+  }
+
   target(p: Pos, right: boolean, append: boolean, hit?: Entity) {
+    if (this.queuedTarget && (right || !append)) this.releaseQueuedTarget()
+    if (this.mode === 'tactical_ping') {
+      this.mode = ''
+      if (right) { this.feedback.play('uiClose'); return }
+      this.sendTacticalPing(p, 'alert', hit)
+      return
+    }
+    if (this.mode.startsWith('bag:carry:')) {
+      const slotIdx = Number(this.mode.slice('bag:carry:'.length))
+      this.mode = ''
+      if (right) { this.feedback.play('uiClose'); return }
+      const carrier = this.bagOwner()
+      const bagItem = Number.isInteger(slotIdx) ? carrier?.heroView?.bag?.slots[slotIdx] : undefined
+      if (!carrier || !bagItem || carrier.id!==this.bagTarget?.owner || bagItem.id!==this.bagTarget?.item) return
+      const hActions = carrier.heroView?.actions ?? []
+      const giveAct = hActions.find(a => a.id === `hero:give:${slotIdx}:${bagItem.id}`)
+      const sellAct = hActions.find(a => a.id === `hero:sell:${slotIdx}:${bagItem.id}`)
+      const dropAct = hActions.find(a => a.id === `hero:drop:${slotIdx}:${bagItem.id}`)
+      if (hit && hit.id !== carrier.id && isAllyOfViewer(hit.team, this.frame) && !D[hit.kind].building && giveAct) {
+        this.feedback.play('uiCmd')
+        this.issue({action: 'ability', ability: giveAct.id, target: hit.id, x: hit.x, y: hit.y, append}, [carrier])
+        return
+      }
+      if (hit && D[hit.kind].building && sellAct && !sellAct.disabled) {
+        this.feedback.play('uiAction')
+        this.issue({action: 'ability', ability: sellAct.id, target: hit.id, x: hit.x, y: hit.y, append}, [carrier])
+        return
+      }
+      if (dropAct) {
+        this.feedback.play('uiCmd')
+        this.issue({action: 'ability', ability: dropAct.id, x: p.x, y: p.y, append}, [carrier])
+      }
+      return
+    }
     if (right && this.mode) { this.mode = ''; this.feedback.play('uiClose'); return }
     const selfTeam = this.viewerTeam
     const selected = this.chosen, first = selected[0]
+    let castTarget: Entity | undefined, castSource: Entity | undefined
+    let friendlyCast=false
     if (!first || first.team !== selfTeam || this.modal || this.frame.winner !== null) return
     let mode = this.mode
     if (mode.startsWith('menu:')) mode = ''
@@ -1734,7 +1877,7 @@ export class Session {
       const spec = SC2_ABILITIES[abilityId] ?? caster?.heroView?.actions.find(a=>a.id===abilityId)
       if (!spec) return
       let resolvedHit = hit
-      if (spec.targeting === 'unit' && abilityId.startsWith('ugc:cast:')) {
+      if (spec.targeting === 'unit' && (abilityId.startsWith('ugc:cast:') || abilityId.startsWith('hero:use:'))) {
         const wantAlly = 'aim' in spec && spec.aim === 'ally'
         const validUgcUnitTarget = (cand?: Entity) => {
           if (!cand || cand.hp <= 0 || cand.resource || cand.invulnerable || cand.unselectable) return false
@@ -1758,9 +1901,30 @@ export class Session {
         this.feedback.play('error')
         return this.say('请左键点选目标单位')
       }
+      // Capture the recipient selected by the same resolution as the command.
+      // A point cast over a unit must not attach to that unit by accident.
+      castSource=caster
+      if (['hero:cast:Aeat','hero:cast:Agra','hero:cast:Aesn'].includes(abilityId) &&
+          resolvedHit?.resource?.appearance !== 'tree') {
+        let bestTree: Entity | undefined
+        let bestTreeDist = 56
+        for (const cand of this.frame.entities) {
+          if (cand.resource?.appearance !== 'tree' || cand.hp <= 0) continue
+          const d = Math.hypot(cand.x - p.x, cand.y - p.y)
+          if (d < bestTreeDist) {
+            bestTreeDist = d
+            bestTree = cand
+          }
+        }
+        if (bestTree) resolvedHit = bestTree
+      }
+      const tree = resolvedHit?.resource?.appearance === 'tree' &&
+        ['hero:cast:Aeat','hero:cast:Agra','hero:cast:Aesn','hero:cast:AEfn'].includes(abilityId)
+      const deposit=abilityId==='hero:cast:Aent' && resolvedHit?.kind==='sc2_geyser'
+      const mineral=abilityId==='calldown_mule' && (resolvedHit?.kind==='ore'||resolvedHit?.kind==='sc2_mineral')
+      if (spec.targeting==='unit' || tree || deposit || mineral) castTarget=resolvedHit
+      friendlyCast='aim' in spec && (spec.aim==='ally'||spec.aim==='self'||spec.aim==='point')
       if (caster) {
-        const tree = resolvedHit?.resource?.appearance === 'tree' &&
-          ['hero:cast:Aeat','hero:cast:Agra','hero:cast:Aesn','hero:cast:AEfn'].includes(abilityId)
         const point = tree && resolvedHit ? {x:resolvedHit.x,y:resolvedHit.y} : p
         this.issue({action:'ability',ability:abilityId,...point,target:resolvedHit?.id,append},[caster])
       } else if (abilityId === 'repair_target' && hit) {
@@ -1805,12 +1969,16 @@ export class Session {
         this.feedback.play('error')
         return this.say('医疗兵无法攻击，请指定友军或选择地面推进')
       }
+      const repeat=append && !right && this.scenario==='sc2' &&
+        !this.frame.campaign?.missionId?.startsWith('wc3_ugc:') &&
+        (this.mode==='move' || this.mode==='advance' || this.mode==='patrol') ? this.mode : ''
       this.issue({
         action: mode as Command['action'],
         ...p,
         append,
         target: mode === 'attack' || mode === 'harvest' || mode === 'repair' || mode === 'load' || mode === 'return_cargo' ? hit?.id : undefined,
       })
+      if (repeat && !this.mode) this.mode=this.queuedTarget=repeat
       if(!selected[0] || !isWc3Kind(selected[0].kind))this.feedback.play(
         mode === 'attack' || mode === 'advance' || mode === 'push'
           ? 'attack'
@@ -1825,23 +1993,23 @@ export class Session {
 
     if (mode.startsWith('build:')) {
       pingKind = 'ally'
+      if (hit?.kind==='sc2_geyser' && isGasExtractorKind(mode.slice(6) as Kind)) {
+        targetId=hit.id
+        targetRadius=D[hit.kind].r
+      }
     } else if (mode.startsWith('ability:')) {
       const abilityId = mode.slice(8)
-      const spec = SC2_ABILITIES[abilityId]
       const utilityPoint = new Set([
         'scanner_sweep', 'calldown_mule', 'blink', 'tactical_jump', 'ghost_deploy',
-        'build_creep_tumor', 'land_building', 'psionic_transfer',
+        'build_creep_tumor', 'spread_creep_tumor', 'land_building', 'psionic_transfer', 'root_crawler', 'auto_turret',
       ])
-      if (abilityId === 'calldown_mule' && hit && (hit.kind === 'ore' || hit.kind === 'sc2_mineral')) {
-        pingKind = 'harvest'
-        targetId = hit.id
-        targetRadius = D[hit.kind].r
-      } else if (spec?.targeting === 'unit' && hit) {
-        pingKind = isEnemyOfViewer(hit.team, this.frame) ? 'attack' : 'ally'
-        targetId = hit.id
-        targetRadius = D[hit.kind].r
+      if (castTarget) {
+        pingKind = castTarget.resource || castTarget.kind==='ore' || castTarget.kind==='sc2_mineral' ||
+          castTarget.kind==='sc2_geyser' ? 'harvest' : isEnemyOfViewer(castTarget.team,this.frame) ? 'attack' : 'ally'
+        targetId=castTarget.id
+        targetRadius=castTarget.resource?.radius ?? D[castTarget.kind].r
       } else {
-        pingKind = utilityPoint.has(abilityId) ? 'patrol' : 'attack'
+        pingKind = friendlyCast || utilityPoint.has(abilityId) ? 'ally' : 'attack'
       }
     } else if (mode === 'attack' || mode === 'advance' || mode === 'push') {
       pingKind = 'attack'
@@ -1867,12 +2035,32 @@ export class Session {
       }
     }
 
+    const seq=++this.pingSeq
+    // Only local confirmations use the native click pool. Keep queued paths,
+    // rally markers, tactical pings and Push on their independent timelines.
+    let orderClicks=this.ping?.age===0 ? this.ping.orderClicks : undefined
+    if (!append && this.scenario==='sc2' && !this.frame.campaign?.missionId?.startsWith('wc3_ugc:') &&
+        (mode==='move' || mode==='patrol' || mode==='attack' || mode==='advance' ||
+         mode==='harvest' || mode==='return_cargo' || mode==='repair' || mode==='load' || mode==='heal' ||
+         mode.startsWith('build:') || mode.startsWith('ability:'))) {
+      if ((mode==='move' || mode==='patrol') && hit && hit.hp>0 && !hit.unselectable &&
+          !hit.resource && hit.kind!=='ore' && hit.kind!=='sc2_mineral' && hit.kind!=='sc2_geyser') {
+        targetId=hit.id
+        targetRadius=D[hit.kind].r
+      }
+      const subgroup=this.selection.activeSubgroup(this.frame.entities)
+      const source=castSource ?? (subgroup ? selected.find(e=>e.kind===subgroup) ?? first : first)
+      const click:OrderClick={x:p.x,y:p.y,seq,kind:pingKind==='attack'?'attack':mode==='patrol'?'patrol':'move',air:!!source.flying,
+        ...(targetId!==undefined ? {targetId} : {})}
+      orderClicks=orderClicks ? [...orderClicks.slice(-11),click] : [click]
+    }
     this.ping = {
       ...p,
       age: 0,
       bad: pingKind === 'attack',
-      seq: ++this.pingSeq,
+      seq,
       kind: pingKind,
+      ...(orderClicks ? {orderClicks} : {}),
       ...(targetId !== undefined ? {targetId, targetRadius} : {}),
     }
   }

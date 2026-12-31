@@ -1,14 +1,136 @@
 import {WC3_ABILITIES, WC3_ITEMS, WC3_UNIT_SPECS, isWc3Kind} from '../../units/wc3-catalog.ts'
 
+// Official destructables with targType="tree" in war3.w3mod:units/destructabledata.slk.
+export const WC3_BASE_TREES: ReadonlySet<string> = new Set([
+  'ATtc', 'ATtr', 'BTtc', 'BTtw', 'CTtc', 'CTtr', 'DTsh', 'FTtw', 'GTsh', 'ITtc',
+  'ITtw', 'JTct', 'JTtw', 'KTtw', 'LTlt', 'NTiw', 'NTtc', 'NTtw', 'OTtw', 'VTlt',
+  'WTst', 'WTtw', 'YTct', 'YTft', 'YTst', 'YTwt', 'Yts1', 'Ytsc', 'ZTtc', 'ZTtw',
+])
+
 const KNOWN_BASE_RAWCODES: ReadonlySet<string> = new Set(
   Object.values(WC3_UNIT_SPECS).map(s => s.rawcode),
 )
 
-const MODEL_TO_BASE_RAWCODE = new Map<string, string>()
-for (const spec of Object.values(WC3_UNIT_SPECS)) {
-  if (spec.modelKey && !MODEL_TO_BASE_RAWCODE.has(spec.modelKey.toLowerCase())) {
-    MODEL_TO_BASE_RAWCODE.set(spec.modelKey.toLowerCase(), spec.rawcode)
+const MPQ_STEM_TO_WC3_RAWCODE: Readonly<Record<string, string>> = {
+  // Human heroes & units
+  heropaladin: 'Hpal', arthas: 'Hpal', arthaswithsword: 'Hpal', proudmoore: 'Hpal', uther: 'Hpal',
+  heroarchmage: 'Hamg', antonidas: 'Hamg', jaina: 'Hamg',
+  heromountainking: 'Hmkg', muradin: 'Hmkg',
+  herobloodelf: 'Hblm', kael: 'Hblm',
+  footman: 'hfoo', thecaptain: 'hfoo', militia: 'hmil',
+  knight: 'hkni', lordgarithos: 'hkni', chaoswarlord: 'hkni', banditlord: 'hkni',
+  rifleman: 'hrif', priest: 'hmpr', humanmage: 'hmpr', sorceress: 'hsor',
+  bloodelfspellthief: 'hspt', spellbreaker: 'hspt',
+  mortarteam: 'hmtm', flyingmachine: 'hgyr', gyrocopter: 'hgyr', gryphonrider: 'hgry',
+  dragonhawk: 'hdhw', siegetank: 'hmtt', steamtank: 'hmtt', peasant: 'hpea', highelfpeasant: 'hmil',
+  waterelemental: 'hwat', phoenix: 'hphx',
+  // Orc heroes & units
+  heroblademaster: 'Obla', chaosblademaster: 'Obla', gromhellscream: 'Obla',
+  herofarseer: 'Ofar', thrall: 'Ofar',
+  herotaurenchieftain: 'Otch', cairne: 'Otch',
+  heroshadowhunter: 'Oshd', rokhan: 'Oshd',
+  grunt: 'ogru', chaosgrunt: 'ogru',
+  headhunter: 'ohun', berserker: 'otbk',
+  shaman: 'oshm', witchdoctor: 'odoc', spiritwalker: 'ospw',
+  raider: 'orai', wolfrider: 'orai', chaoswolfrider: 'orai',
+  kodobeast: 'okod', kotobeast: 'okod', chaoskotobeast: 'okod',
+  windrider: 'owyv', wyvernrider: 'owyv', trollbatrider: 'otbr',
+  tauren: 'otau', catapult: 'ocat', demolisher: 'ocat', peon: 'opeo',
+  // Undead heroes & units
+  herodeathknight: 'Udea', evilSYLVANAS: 'Nbrn',
+  herolich: 'Ulic', kelthuzad: 'Ulic',
+  herodreadlord: 'Udre', tichondrius: 'Udre', malganis: 'Udre',
+  herocryptlord: 'Ucrl',
+  ghoul: 'ugho', cryptfiend: 'ucry', gargoyle: 'ugar', abomination: 'uabo',
+  meatwagon: 'umtw', necromancer: 'unec', banshee: 'uban', FrostWyrm: 'ufro', frostwyrm: 'ufro',
+  obsidianstatue: 'uobs', shade: 'ushd', skeletonwarrior: 'uske', skeletalarcher: 'uskm',
+  // Night Elf heroes & units
+  herodemonhunter: 'Edem', illidanevil: 'Edem', illidanmorphed: 'Edem',
+  herokeeperofthegrove: 'Ekee', herokeeperofthegroveghost: 'Ekee', furion: 'Ekee', malfurion: 'Ekee', malfurionnostag: 'Ekee',
+  heromoonpriestess: 'Emoo', heroarcher: 'Emoo', tyrande: 'Emoo', shandris: 'earc',
+  herowarden: 'Ewar', maiev: 'Ewar', assassin: 'Ewar', ninja: 'Ewar', vengeance: 'even',
+  wisp: 'ewsp', archer: 'earc', runner: 'earc', huntress: 'esen', dryad: 'edry',
+  druidoftheclaw: 'edoc', druidofthetalon: 'edot', mountaingiant: 'emtg',
+  hippogryph: 'ehip', chimaera: 'echm', faeriedragon: 'efdr', glaivethrower: 'ebal', treant: 'efon',
+  treeoflife: 'etol', ancientprotector: 'etrp',
+  // Neutral Tavern heroes, buildings & creeps in WC3_UNIT_SPECS
+  beastmaster: 'Nbst', rexxar: 'Nbst',
+  pandarenbrewmaster: 'Npbm', stormpandarenbrewmaster: 'npn2', earthpandarenbrewmaster: 'npn3', firepandarenbrewmaster: 'npn1',
+  darkranger: 'Nbrn', nagaseawitch: 'Nngs', heronagaseawitch: 'Nngs',
+  pitlord: 'Nplh', heropitlord: 'Nplh', mannoroth: 'Nplh', kiljaeden: 'Nplh', archimonde: 'Nplh',
+  firelord: 'Nfir', heroflamelord: 'Nfir', HeroTinker: 'Ntin', herotinker: 'Ntin',
+  goblinchemist: 'Nalc', herogoblinalchemist: 'Nalc',
+  darktrollshadowpriest: 'nfsp', foresttrollshadowpriest: 'nfsp', icetrollshadowpriest: 'nfsp', foresttroll: 'nftr',
+  ogre: 'nogr', ogremagi: 'nomg', ogrelord: 'nogm', infernal: 'ninf', tornado: 'ntor',
+  goblinzeppelin: 'nzep', goblinsapper: 'ngsp',
+  // Melee structures & workers referenced by custom units
+  workshop: 'harm', watchtower: 'owtw', voodoolounge: 'ovln', ziggurat: 'uzig',
+  acolyte: 'uaco', skeleton: 'uske', skeletonmage: 'uskm', battroll: 'otbr',
+}
+
+// Stems whose 3D model is an exact 1-to-1 match with a stock melee pack in wc3ModelPacks
+// (excluding Campaign/Creep/Doodad variants like Arthas, Proudmoore, Furion, Tent, etc.).
+const EXACT_MELEE_MODEL_STEMS: Readonly<Record<string, string>> = {
+  heropaladin: 'Hpal', heroarchmage: 'Hamg', heromountainking: 'Hmkg', herobloodelf: 'Hblm',
+  footman: 'hfoo', militia: 'hmil', knight: 'hkni', rifleman: 'hrif', priest: 'hmpr',
+  sorceress: 'hsor', bloodelfspellthief: 'hspt', spellbreaker: 'hspt', mortarteam: 'hmtm',
+  flyingmachine: 'hgyr', gyrocopter: 'hgyr', gryphonrider: 'hgry', dragonhawk: 'hdhw',
+  siegetank: 'hmtt', steamtank: 'hmtt', peasant: 'hpea', waterelemental: 'hwat', phoenix: 'hphx',
+  workshop: 'harm',
+  heroblademaster: 'Obla', herofarseer: 'Ofar', herotaurenchieftain: 'Otch', heroshadowhunter: 'Oshd',
+  grunt: 'ogru', headhunter: 'ohun', berserker: 'otbk', shaman: 'oshm', witchdoctor: 'odoc',
+  spiritwalker: 'ospw', raider: 'orai', wolfrider: 'orai', kodobeast: 'okod', kotobeast: 'okod',
+  windrider: 'owyv', wyvernrider: 'owyv', trollbatrider: 'otbr', battroll: 'otbr',
+  tauren: 'otau', catapult: 'ocat', demolisher: 'ocat', peon: 'opeo',
+  watchtower: 'owtw', voodoolounge: 'ovln',
+  herodeathknight: 'Udea', herolich: 'Ulic', herodreadlord: 'Udre', herocryptlord: 'Ucrl',
+  acolyte: 'uaco', ghoul: 'ugho', cryptfiend: 'ucry', gargoyle: 'ugar', abomination: 'uabo',
+  meatwagon: 'umtw', necromancer: 'unec', banshee: 'uban', frostwyrm: 'ufro',
+  obsidianstatue: 'uobs', shade: 'ushd', skeletonwarrior: 'uske', skeleton: 'uske',
+  skeletalarcher: 'uskm', skeletonmage: 'uskm', ziggurat: 'uzig',
+  herodemonhunter: 'Edem', herokeeperofthegrove: 'Ekee', heromoonpriestess: 'Emoo', herowarden: 'Ewar',
+  wisp: 'ewsp', archer: 'earc', huntress: 'esen', dryad: 'edry', druidoftheclaw: 'edoc',
+  druidofthetalon: 'edot', mountaingiant: 'emtg', hippogryph: 'ehip', chimaera: 'echm',
+  faeriedragon: 'efdr', glaivethrower: 'ebal', treant: 'efon', vengeance: 'even',
+  treeoflife: 'etol', ancientprotector: 'etrp',
+  beastmaster: 'Nbst', pandarenbrewmaster: 'Npbm', stormpandarenbrewmaster: 'npn2',
+  earthpandarenbrewmaster: 'npn3', firepandarenbrewmaster: 'npn1', darkranger: 'Nbrn',
+  nagaseawitch: 'Nngs', heronagaseawitch: 'Nngs', pitlord: 'Nplh', heropitlord: 'Nplh',
+  firelord: 'Nfir', heroflamelord: 'Nfir', herotinker: 'Ntin', goblinchemist: 'Nalc',
+  herogoblinalchemist: 'Nalc', darktrollshadowpriest: 'nfsp', foresttrollshadowpriest: 'nfsp',
+  infernal: 'ninf', tornado: 'ntor', goblinzeppelin: 'nzep', goblinsapper: 'ngsp',
+}
+
+function lookupStemTable(table: Readonly<Record<string, string>>, stem: string): string | undefined {
+  if (!stem) return undefined
+  if (Object.hasOwn(table, stem)) return table[stem]
+  const stripped = stem.replace(/_v\d+$/, '')
+  if (stripped !== stem && Object.hasOwn(table, stripped)) return table[stripped]
+  return undefined
+}
+
+export function resolveExactMeleeModelKind(modelPath: string | undefined): string | undefined {
+  const stem = normalizeModelStem(modelPath)
+  const hit = lookupStemTable(EXACT_MELEE_MODEL_STEMS, stem)
+  if (!hit || !KNOWN_BASE_RAWCODES.has(hit)) return undefined
+  return 'wc3_' + hit
+}
+
+export function resolveWc3RawcodeFromModelPath(
+  modelPath: string | undefined,
+  isBuilding?: boolean,
+  isHero?: boolean,
+): string | undefined {
+  const stem = normalizeModelStem(modelPath)
+  if (!stem) return undefined
+  const hit = lookupStemTable(MPQ_STEM_TO_WC3_RAWCODE, stem)
+  if (hit && KNOWN_BASE_RAWCODES.has(hit)) {
+    const spec = WC3_UNIT_SPECS[('wc3_' + hit) as keyof typeof WC3_UNIT_SPECS]
+    if (spec && Boolean(isBuilding) === spec.building && (!isHero || !spec.worker)) {
+      return hit
+    }
   }
+  return undefined
 }
 
 function normalizeModelStem(path?: string): string {
@@ -18,11 +140,22 @@ function normalizeModelStem(path?: string): string {
   return slash >= 0 ? norm.slice(slash + 1) : norm
 }
 
+const EXTRA_STOCK_BUILDINGS: ReadonlySet<string> = new Set([
+  'net1', 'net2', 'nbt1', 'nbt2', 'nft1', 'nft2', 'ndt1', 'ndt2', 'ntt1', 'ntx2',
+  'hctw', 'hgtw', 'hwtw', 'hatw', 'owtw', 'uzg1', 'uzg2', 'etrp',
+  'ngme', 'ntav', 'nmrk', 'nmer', 'nfoh', 'nmoo', 'nwgt', 'ngol', 'nshp', 'ngad',
+])
+
 export function getBaseWc3UnitFlags(rawcode: string): {hero: boolean, building: boolean} | undefined {
   const key = 'wc3_' + rawcode
-  if (!isWc3Kind(key)) return undefined
-  const spec = WC3_UNIT_SPECS[key]
-  return {hero: spec.hero, building: spec.building}
+  if (isWc3Kind(key)) {
+    const spec = WC3_UNIT_SPECS[key]
+    return {hero: spec.hero, building: spec.building}
+  }
+  if (EXTRA_STOCK_BUILDINGS.has(rawcode)) {
+    return {hero: false, building: true}
+  }
+  return undefined
 }
 
 export function isKnownWc3ItemCode(rawcode: string): boolean {
@@ -53,23 +186,8 @@ export function inferWc3BaseUnitRawcode(
     const rRanged = (rSpec?.weapons[0]?.range ?? 0) >= 80
     if (!attackRange || wantRanged === rRanged || isBuilding) return rawcode
   }
-  const stem = normalizeModelStem(modelPath)
-  if (stem) {
-    for (const [key, raw] of MODEL_TO_BASE_RAWCODE) {
-      if (key.endsWith(stem) || stem.includes(key)) {
-        const candidate = WC3_UNIT_SPECS[('wc3_' + raw) as keyof typeof WC3_UNIT_SPECS]
-        const cRanged = (candidate?.weapons[0]?.range ?? 0) >= 80
-        if (
-          candidate &&
-          Boolean(isHero) === candidate.hero &&
-          Boolean(isBuilding) === candidate.building &&
-          (!attackRange || wantRanged === cRanged || isBuilding)
-        ) {
-          return raw
-        }
-      }
-    }
-  }
+  const byModel = resolveWc3RawcodeFromModelPath(modelPath, isBuilding, isHero)
+  if (byModel) return byModel
   const lead = rawcode[0] ?? 'h'
   const hero = isHero ?? (lead >= 'A' && lead <= 'Z')
   const race = (raceHint ?? '').toLowerCase()

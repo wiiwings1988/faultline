@@ -1,5 +1,5 @@
 import * as T from 'three'
-import {Shell,shellFinish,spine} from './kerrigan-gate.mjs'
+import {Shell,shellFinish,spine} from './kerrigan-shell.mjs'
 
 const {sin,cos,PI}=Math
 const {smoothstep}=T.MathUtils

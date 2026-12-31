@@ -59,21 +59,24 @@ export function formatChatTime(ms: number): string {
   return `${hh}:${mm}`
 }
 
-export function buildInviteUrl(code: string): string {
+export function buildInviteUrl(code: string, invitation?:string): string {
   const url = new URL(location.href)
+  // The per-seat credential stays out of HTTP requests and server logs.
+  url.hash=invitation?new URLSearchParams({seat:invitation}).toString():''
   url.searchParams.set('room', code)
   url.searchParams.delete('map')
   url.searchParams.delete('test')
   url.searchParams.delete('menu')
   url.searchParams.delete('direct')
   url.searchParams.delete('campaign')
+  if (invitation) url.searchParams.set('menu','1')
   return url.toString()
 }
 
 export function resolveMapRef(selectedMap: string, localMap?: LocalMapSummary): RoomMapRef {
   if (selectedMap === 'local' && localMap) {
     const cat = localMap.catalogId ? getCatalogMapById(localMap.catalogId) : undefined
-    const starts = localMap.starts ?? localMap.region.layout.starts.length ?? cat?.starts ?? 2
+    const starts = localMap.region.layout.starts.length ?? localMap.starts ?? cat?.starts ?? 2
     return {
       mapId: 'local',
       title: localMap.name || cat?.title || '本地地图',

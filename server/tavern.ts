@@ -1,18 +1,24 @@
+import {randomBytes} from 'node:crypto'
 import type {
-  TavernAction, TavernContact, TavernEvent, TavernIdentity, TavernLine, TavernPose, TavernSnapshot,
+  TavernAction, TavernContact, TavernDraft, TavernEvent, TavernIdentity, TavernLine, TavernPose, TavernSeatInvite, TavernSnapshot,
 } from '../src/application/tavern.ts'
-import type {ServerMessage} from '../src/platform/net-protocol.ts'
+import {tavernMapPreview} from '../src/application/tavern.ts'
+import type {RoomSeatView} from '../src/application/contracts.ts'
+import type {MatchSeatSpec, RosterMode, Sc2Race} from '../src/domain/shared.ts'
+import {isMatchRules,ROOM_RACES,type ServerMessage} from '../src/platform/net-protocol.ts'
 import type {GameRoom} from './room.ts'
 import type {WsConnection} from './ws.ts'
-import {TavernAccounts, type Friendship} from './tavern-accounts.ts'
+import {TavernAccounts, type FriendAction, type Friendship} from './tavern-accounts.ts'
 import {TavernParties} from './tavern-parties.ts'
-import {TavernTables, TABLES} from './tavern-tables.ts'
+import {TavernTables, TABLES,publicIdentity,type TavernMatchView} from './tavern-tables.ts'
 import {TavernRegulars,regularProfiles} from '../src/application/tavern-regulars.ts'
 
 const SOFT_LIMIT = 16
 const HARD_LIMIT = 24
 const CHAT_LIMIT = 4
 const CHAT_WINDOW_MS = 5000
+const DUEL_MS = 60_000
+const SEAT_INVITE_MS = 60_000
 const MOVE_MS = 100
 const avatars = new Set([
   'hrif', 'opeo', 'ugho', 'esen', 'marine', 'zergling', 'reaver',
@@ -35,16 +41,43 @@ type Guest = {
   active: boolean
   pose: TavernPose
   preferred?: number
+  preparing?: Extract<TavernAction,{action:'prepare'}>
   walkingFrom?: string
   chatted: number[]
   actions: number[]
   lastState?: string
 }
 
+type DuelAction = Extract<TavernAction,{action:'challenge'|'accept_duel'|'decline_duel'|'cancel_duel'}>
+export type DuelSeat = {playerId:string; race:Sc2Race; rosterMode:RosterMode}
+type Duel = {code:string; from:Guest; to:Guest; host:DuelSeat; expiresAt:number}
+type SeatOffer = {host:Guest; ticket:TavernSeatInvite; credential:string}
+type DuelRooms = {
+  available:(playerId:string)=>boolean
+  valid:(race:unknown,rosterMode:unknown)=>boolean
+  open:(host:DuelSeat, guest:DuelSeat)=>GameRoom|undefined
+}
+
 function clean(raw: string, limit: number): string {
   if (typeof raw !== 'string') return ''
   const plain = raw.slice(0, limit*3).replace(/[\p{Cc}\p{Cs}\u202a-\u202e\u2066-\u2069]+/gu,' ').trim()
   return Array.from(plain).slice(0,limit).join('').trim()
+}
+
+// A draft may describe computers and open slots, never other people. All
+// names, team sides, admission rights and confirmations come from the server.
+function cleanDraft(draft?:TavernDraft):TavernDraft|undefined {
+  if(!draft || !ROOM_RACES.includes(draft.race) || !Array.isArray(draft.seats))return
+  const seats:TavernDraft['seats']=[]
+  for(const seat of draft.seats.slice(0,7)){
+    if(!seat || !Number.isInteger(seat.team) || seat.team<1 || seat.team>8 || seat.team===2 ||
+       seats.some(s=>s.team===seat.team) || !['cpu','open','empty'].includes(seat.role) ||
+       (seat.race!=='random' && !ROOM_RACES.includes(seat.race)))continue
+    seats.push({team:seat.team,role:seat.role,race:seat.race,
+      ...(seat.role==='cpu' && seat.fixedCpu===true?{fixedCpu:true}:{})})
+  }
+  return {title:clean(draft.title,64),rules:isMatchRules(draft.rules)?draft.rules:undefined,
+    race:draft.race,seats,...(draft.scripted===true?{scripted:true}:{})}
 }
 
 function within(times:number[], max:number, windowMs:number): boolean {
@@ -88,8 +121,8 @@ function spawn(members:Set<Guest>): TavernPose {
   return best
 }
 
-// The WS room owns admission, seats and match state. This service owns only
-// the authenticated lobby presence and the social view of those public rooms.
+// The WS room owns admission, seats and match state. The tavern owns
+// authenticated presence, invitations and the social view of public rooms.
 export class Tavern {
   private readonly rooms: ReadonlyMap<string,GameRoom>
   private readonly visitors = new Map<string,Guest>() // room playerId -> guest
@@ -97,7 +130,11 @@ export class Tavern {
   private readonly floors = new Map<number,Set<Guest>>() // physically present
   private readonly regulars = new Map<number,TavernRegulars>()
   private readonly parties = new TavernParties()
+  private readonly duelRooms: DuelRooms
+  private readonly duels = new Map<Guest,Duel>()
+  private readonly offers = new Map<Guest,SeatOffer>()
   private readonly tables = new TavernTables()
+  private proposals:readonly TavernMatchView[]=[]
   private readonly pendingMoves = new Map<Guest,TavernPose>()
   private moveTimer?: ReturnType<typeof setTimeout>
   private lastFlush = -Infinity
@@ -105,12 +142,40 @@ export class Tavern {
   private sentChat = 0
   private limitedChat = 0
 
-  constructor(rooms: ReadonlyMap<string,GameRoom>) {
+  constructor(rooms: ReadonlyMap<string,GameRoom>, duelRooms:DuelRooms) {
     this.rooms = rooms
+    this.duelRooms = duelRooms
   }
 
   present(playerId:string): boolean {
     return !!this.visitors.get(playerId)?.active
+  }
+
+  matchIdentity(playerId:string):TavernIdentity|undefined {
+    const guest=this.visitors.get(playerId)
+    return guest && publicIdentity(guest)
+  }
+
+  matchParty(playerId:string):string[] {
+    const me=this.visitors.get(playerId)
+    const party=me && this.parties.members(me.profile.id)
+    if(!party?.length)return [playerId]
+    const ids:string[]=[]
+    for(const member of party){
+      const client=this.online.get(member.id)?.client
+      // During reconnect grace the whole group waits, never just a subset.
+      if(!client?.ws?.isOpen)return []
+      ids.push(client.playerId)
+    }
+    return ids
+  }
+
+  trackMatch(seats:readonly MatchSeatSpec[], combatants:readonly RoomSeatView[]) {
+    // Leaving the floor for preparation hides a guest, but keeps the binding.
+    return this.accounts?.stats.track(seats,team => {
+      const playerId = combatants.find(s => s.team === team)?.playerId
+      return playerId ? this.visitors.get(playerId)?.profile.id : undefined
+    })
   }
 
   // A party can span multiple rooms. Prefer a free spot on the leader's
@@ -269,17 +334,24 @@ export class Tavern {
       // A room reservation can outlive a visit to the table. Mirror the
       // same seated/roaming distinction across lines, without floor poses.
       tables:this.tables.forLine(me.line).map(table=>{
-        const room=this.rooms.get(table.code)
         const seats=table.seats.map(seat=>{
           const guest=this.online.get(seat.id)
           return guest?.active && guest.walkingFrom===table.code ? {...seat,roaming:true} : seat
         })
-        return {...table,seats,mapId:room?.map.mapId,status:room?.status}
+        const code=table.locked && me.client.roomCode!==table.code ? '' : table.code
+        return {...table,seats,code}
       }),
       friends:[], incoming:[], outgoing:[], invites:[],
       party:members.length ? {leader:members[0].id,members,...(roomCode ? {roomCode} : {})} : null,
     }
     state.people.push(...(this.regulars.get(me.line)?.people ?? []))
+    const offer=this.offers.get(me)
+    if(offer)state.seatInvite=offer.ticket
+    const duel = this.duels.get(me)
+    if (duel) {
+      const incoming = duel.to === me
+      state.duel = {code:duel.code, peer:(incoming ? duel.from : duel.to).profile, incoming}
+    }
     for (const link of me.links) state[link.kind].push(contact(link,link.kind === 'friends'))
     for (const from of this.parties.invites(id)) {
       const inviter = this.online.get(from)
@@ -306,6 +378,8 @@ export class Tavern {
   }
 
   private notify(): void {
+    this.pruneDuels(Date.now())
+    this.pruneOffers(Date.now())
     this.syncRegulars(performance.now())
     const lines = this.lines()
     for (const me of this.online.values()) {
@@ -317,7 +391,8 @@ export class Tavern {
     }
   }
 
-  roomsChanged(created?:GameRoom): void {
+  roomsChanged(created?:GameRoom,proposals?:readonly TavernMatchView[]): void {
+    if(proposals)this.proposals=proposals
     if (!this.visitors.size && !this.tables.lines().next().value) {
       this.regulars.clear()
       return
@@ -325,7 +400,10 @@ export class Tavern {
     const host = created && this.visitors.get(created.hostPlayerId)
     const preference = created && host?.preferred !== undefined ? {code:created.code,slot:host.preferred} : undefined
     if (host) host.preferred = undefined
-    this.tables.reconcile(this.rooms,this.visitors,preference)
+    // A room owns its projection after admission. Leaving it must not
+    // resurrect a local draft abandoned on the way into someone else's room.
+    for (const guest of this.visitors.values()) if (guest.client.roomCode) guest.preparing=undefined
+    this.tables.reconcile(this.rooms,this.visitors,preference,this.proposals)
     this.notify()
   }
 
@@ -395,7 +473,7 @@ export class Tavern {
     }
     const time = Date.now()
     const id = time.toString(36)+'-'+(++this.sentChat).toString(36)
-    const payload = packet({event:'chat',entry:{id,scope,text,time,from:me.profile.id,name:me.profile.name}})
+    const payload = packet({event:'chat',entry:{id,scope,text,time,from:me.profile.id,name:me.profile.name,avatar:me.profile.avatar}})
     if (scope === 'party') {
       for (const member of members) this.online.get(member.id)?.client.ws?.sendText(payload)
     } else {
@@ -403,7 +481,177 @@ export class Tavern {
     }
   }
 
-  private social(me: Guest, request: Extract<TavernAction,{id:string}>): void {
+  private card(me:Guest, id:string): void {
+    // A previous chat sender or friend may be offline. Reply to the viewer
+    // alone because rivalry is relative to that viewer.
+    const card = typeof id === 'string' && /^[a-f0-9]{24}$/.test(id) &&
+      this.accounts!.stats.card(me.profile.id,id)
+    if (!card) return notice(me.client,'未找到这位客人的名片')
+    me.client.ws?.sendText(packet({event:'card',card}))
+  }
+
+  private canDuel(from:Guest, to:Guest): boolean {
+    return from !== to && from.active && to.active &&
+      !from.preparing && !to.preparing && !this.offers.has(from) && !this.offers.has(to) &&
+      (from.line === to.line || from.links.some(l => l.kind === 'friends' && l.id === to.profile.id) ||
+        this.parties.members(from.profile.id).some(p => p.id === to.profile.id)) &&
+      this.duelRooms.available(from.client.playerId) && this.duelRooms.available(to.client.playerId)
+  }
+
+  private prepare(me:Guest,msg:Extract<TavernAction,{action:'prepare'}>) {
+    if(!Number.isInteger(msg.slot) || msg.slot < -1 || msg.slot >= TABLES ||
+      !['ashes','storm','coastal','training','lab','local'].includes(msg.mapId))
+      return notice(me.client,'请选择有效的桌位和地图')
+    me.walkingFrom=undefined
+    if(me.client.roomCode){
+      // Never let a guest supply the map shown for an admitted room.
+      this.notify()
+      return
+    }
+    const preview=msg.mapId==='local' ? tavernMapPreview(msg.preview) : undefined
+    const newTable=me.preparing?.slot!==msg.slot
+    if(newTable && me.preparing)this.tables.moveDraft(me,msg.slot)
+    me.preparing={action:'prepare',slot:msg.slot,mapId:msg.mapId,preview,draft:cleanDraft(msg.draft)}
+    this.roomsChanged()
+    if(!newTable)return
+    const table=this.tables.forLine(me.line).find(t=>t.seats.some(s=>s.id===me.profile.id))
+    if(!table)me.client.ws?.sendText(packet({event:'notice',message:'本线桌位已满，仍可继续备战。'}))
+    else if(msg.slot!==-1 && table.slot!==msg.slot)
+      me.client.ws?.sendText(packet({event:'notice',message:'原桌已有人，已移至 '+(table.slot+1)+' 号桌。'}))
+  }
+
+  private canInvite(host:Guest,peer:Guest) {
+    return host!==peer && host.active && peer.active && !this.duels.has(peer) &&
+      (host.links.some(l=>l.kind==='friends' && l.id===peer.profile.id) ||
+        this.parties.members(host.profile.id).some(p=>p.id===peer.profile.id)) &&
+      this.duelRooms.available(peer.client.playerId)
+  }
+
+  private inviteSeat(host:Guest,id:string,team:number) {
+    const code=host.client.roomCode
+    const room=code && this.rooms.get(code)
+    if(!room || !room.mapBased || room.hostPlayerId!==host.client.playerId)
+      return notice(host.client,'只有备战房主可以邀请入座')
+    const peer=this.online.get(id)
+    if(!peer || !this.canInvite(host,peer))return notice(host.client,'请选择在线且空闲的好友或队友')
+    const seat=room.activeSeats().find(s=>s.team===team)
+    const credential=seat && room.inviteFor(team)
+    if(!seat || !credential)return notice(host.client,'这席暂时无法邀请，请重新选座')
+    const now=Date.now()
+    if(this.pruneOffers(now))this.notify()
+    if(this.offers.has(peer))return notice(host.client,'对方已有待处理的入座邀请')
+    for(const offer of this.offers.values()){
+      if(offer.host===host && offer.ticket.team===team)return notice(host.client,'这席已发出邀请，正在等待回应')
+    }
+    const ticket:TavernSeatInvite={
+      from:host.profile,code:room.code,team,side:seat.side,slotIndex:seat.slotIndex,
+      allied:seat.side===room.seatOfPlayer(host.client.playerId)?.side,
+      hasPassword:room.summary().hasPassword,mapTitle:room.map.title,invitation:randomBytes(18).toString('hex'),expiresAt:now+SEAT_INVITE_MS,
+    }
+    this.offers.set(peer,{host,ticket,credential})
+    this.notify()
+    host.client.ws?.sendText(packet({event:'notice',message:'已邀请 '+peer.profile.name+' 入座，60 秒内有效。'}))
+  }
+
+  private pruneOffers(now:number):boolean {
+    let changed=false
+    for(const [peer,{host,ticket,credential}] of this.offers){
+      const room=this.rooms.get(ticket.code)
+      if(now<ticket.expiresAt && host.client.roomCode===ticket.code && room?.hostPlayerId===host.client.playerId &&
+        ticket.allied===(ticket.side===room.seatOfPlayer(host.client.playerId)?.side) &&
+        this.canInvite(host,peer) && room.inviteFor(ticket.team)===credential)continue
+      this.offers.delete(peer)
+      if(host.active)host.client.ws?.sendText(packet({event:'notice',message:peer.profile.name+
+        (now>=ticket.expiresAt?' 的入座邀请已超时':' 的入座邀请已失效')}))
+      changed=true
+    }
+    return changed
+  }
+
+  // An in-app offer is bound to one visitor. Never send the shareable
+  // invitation-link credential to a recipient who might decline or forward it.
+  resolveInvite(playerId:string,code:string,invitation:string):string|undefined {
+    const peer=this.visitors.get(playerId)
+    if(!peer)return
+    if(this.pruneOffers(Date.now()))this.notify()
+    const offer=this.offers.get(peer)
+    if(!offer || offer.ticket.code!==code || offer.ticket.invitation!==invitation)return
+    return offer.credential
+  }
+
+  // Keep the invitation live if the player needs to retry a room password.
+  completeInvite(playerId:string,invitation:string) {
+    const peer=this.visitors.get(playerId)
+    if(peer && this.offers.get(peer)?.ticket.invitation===invitation)this.offers.delete(peer)
+  }
+
+  private declineSeat(peer:Guest,invitation:string) {
+    const offer=this.offers.get(peer)
+    if(!offer || offer.ticket.invitation!==invitation)return
+    this.offers.delete(peer)
+    this.notify()
+    offer.host.client.ws?.sendText(packet({event:'notice',message:peer.profile.name+' 婉拒了入座邀请。'}))
+  }
+
+  private clearDuel(duel:Duel): void {
+    this.duels.delete(duel.from)
+    this.duels.delete(duel.to)
+  }
+
+  private pruneDuels(now:number): boolean {
+    let changed = false
+    for (const [sender,duel] of this.duels) {
+      if (sender !== duel.from) continue
+      if (duel.expiresAt > now && this.canDuel(duel.from,duel.to)) continue
+      this.clearDuel(duel)
+      const message = duel.expiresAt <= now ? '对战邀请已超时' : '对战邀请已失效'
+      for (const g of [duel.from,duel.to]) {
+        if (g.active) g.client.ws?.sendText(packet({event:'notice',message}))
+      }
+      changed = true
+    }
+    return changed
+  }
+
+  private duel(me:Guest, msg:DuelAction): void {
+    // A reply may arrive after the deadline but before the next periodic sweep.
+    if (this.pruneDuels(Date.now())) this.notify()
+    if ((msg.action === 'challenge' || msg.action === 'accept_duel') &&
+        !this.duelRooms.valid(msg.race,msg.rosterMode)) return notice(me.client,'请选择有效的种族与编制')
+    if (msg.action === 'challenge') {
+      const peer = this.online.get(msg.id)
+      if (!peer || !this.canDuel(me,peer)) return notice(me.client,'仅可邀请酒馆中空闲的同线玩家、好友或队友')
+      if (this.duels.has(me) || this.duels.has(peer)) return notice(me.client,'已有待处理的对战邀请')
+      const duel:Duel = {
+        code:randomBytes(12).toString('hex'), from:me, to:peer, expiresAt:Date.now()+DUEL_MS,
+        host:{playerId:me.client.playerId,race:msg.race,rosterMode:msg.rosterMode},
+      }
+      this.duels.set(me,duel)
+      this.duels.set(peer,duel)
+      this.notify()
+      return
+    }
+    const duel = this.duels.get(me)
+    if (!duel || duel.code !== msg.code ||
+        (msg.action === 'cancel_duel' ? duel.from : duel.to) !== me) {
+      return notice(me.client,'对战邀请已失效或不可操作')
+    }
+    this.clearDuel(duel)
+    if (msg.action !== 'accept_duel') {
+      const peer = me === duel.to ? duel.from : duel.to
+      this.notify()
+      peer.client.ws?.sendText(packet({event:'notice',message:me === duel.to ? '对方已婉拒对战' : '对方已撤回对战邀请'}))
+      return
+    }
+    const room = this.duelRooms.open(duel.host,{playerId:me.client.playerId,race:msg.race,rosterMode:msg.rosterMode})
+    this.roomsChanged(room)
+    for (const g of [duel.from,duel.to]) {
+      if (!room) notice(g.client,'对战房间创建失败，请重新邀请')
+      else g.client.ws?.sendText(packet({event:'notice',message:'已创建私密 1V1 房间，点击「回原房间」进入整备'}))
+    }
+  }
+
+  private social(me: Guest, request: Extract<TavernAction,{action:FriendAction|'invite'|'join_party'|'decline_party'}>): void {
     const {id,action} = request
     const self = me.profile.id
     const regular=regularProfiles.get(id)
@@ -467,17 +715,35 @@ export class Tavern {
       if (!me) return notice(client,'请先进入酒馆')
       if (msg.action === 'leave') {
         if (me.active) {
+          me.preparing=undefined
           this.hide(me)
-          this.notify()
+          this.roomsChanged()
         }
         return
       }
-      if (!me.active && msg.action !== 'profile') return
+      if (!me.active && msg.action !== 'profile' && msg.action !== 'card' && msg.action !== 'signature') return
       if (msg.action === 'move') return this.queueMove(me,msg)
       if (msg.action === 'say') return this.say(me,msg)
+      if (msg.action === 'end_prepare') {
+        if(me.preparing){
+          me.preparing=undefined
+          this.roomsChanged()
+        }
+        return
+      }
       if (!within(me.actions,24,5000)) return notice(client,'操作过快，请稍后再试')
       switch (msg.action) {
+        case 'prepare': return this.prepare(me,msg)
+        case 'invite_seat': return this.inviteSeat(me,msg.id,msg.team)
+        case 'decline_seat': return this.declineSeat(me,msg.invitation)
         case 'profile': return this.profile(me,msg.name,msg.avatar)
+        case 'card': return this.card(me,msg.id)
+        case 'challenge': case 'accept_duel': case 'decline_duel': case 'cancel_duel':
+          return this.duel(me,msg)
+        case 'signature':
+          if (typeof msg.text !== 'string') return notice(client,'无效的个人签名')
+          this.accounts!.stats.setSignature(me.profile.id,clean(msg.text,32))
+          return this.card(me,me.profile.id)
         case 'line': return this.changeLine(me,msg.line)
         case 'roam':
           if(client.roomCode && typeof msg.active==='boolean'){
@@ -519,7 +785,8 @@ export class Tavern {
   }
 
   sweep(now:number): void {
-    if (this.parties.sweep(now)) this.notify()
+    const partiesChanged = this.parties.sweep(now)
+    if (this.pruneOffers(now) || this.pruneDuels(now) || partiesChanged) this.notify()
   }
 
   dispose(): void {
@@ -527,6 +794,9 @@ export class Tavern {
     this.moveTimer = undefined
     this.pendingMoves.clear()
     this.parties.clear()
+    this.duels.clear()
+    this.offers.clear()
+    this.proposals=[]
     this.tables.clear()
     this.regulars.clear()
     this.floors.clear()

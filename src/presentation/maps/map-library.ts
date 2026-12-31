@@ -4,8 +4,37 @@ import {
   hasRelief, mapLayout, mapSize, stormRegion,
   type MapId, type TerrainRegion,
 } from '../../domain/shared.ts'
-import {MAP_PRESETS} from '../ui/pages/versus-lobby/map-presets.ts'
 import type {LocalMapSummary, UIServices} from '../ui/types.ts'
+
+const MAP_PRESETS: readonly {
+  readonly id: Exclude<MapId, 'local'>
+  readonly name: string
+  readonly tag: string
+  readonly players: string
+  readonly brief: string
+}[] = [
+  {
+    id: 'ashes',
+    name: '训练场 · 灰烬之地',
+    tag: '64×64 双人雨林遗址战场',
+    players: '2 出生点（东南 vs 西北）',
+    brief: '默认装配丛林·雨林遗址风貌（石拱神庙祭坛、苔岩陡崖与密林湿地），双主矿连接中央高台、对称坡口与可越崖岩壁。可在 GM 中切换其他风貌、原图熔岩或坐标白盒。',
+  },
+  {
+    id: 'coastal',
+    name: '断潮矿湾',
+    tag: '双基地海岸演练',
+    players: '4 出生点（两队各合控双基地）',
+    brief: '中央潟湖阻断直线推进，围绕北侧陆廊、中路跨海桥与南侧海堤展开海陆空攻防。',
+  },
+  {
+    id: 'storm',
+    name: '风暴矿脊',
+    tag: '四高台立体战场',
+    players: '4 高台起点（高地单向视野遮挡）',
+    brief: '8192 × 8192 立体河谷高地，四座主矿高台经窄坡口连接低地矿带，具备完整高地视野遮挡。',
+  },
+]
 import {
   CLASSIC_MAP_ROWS,
   MAP_PACK_SPECS,
@@ -98,7 +127,7 @@ export function getSubFiltersFor(
   }
   return [
     {id: 'all', label: '全部用户 UGC'},
-    {id: 'wc3_ugc', label: '内置对抗与 RPG'},
+    {id: 'wc3_ugc', label: '内置对抗 · RPG · 塔防'},
     {id: 'wc3_ffa', label: '社区混战与 ATR 改装'},
   ]
 }
@@ -306,13 +335,27 @@ export function getCatalogMaps(): readonly CatalogMapEntry[] {
     const subtagLabel = SUBTAG_LABELS[subtag] ?? subtag
     const catName = CATEGORY_NAMES[category]
     const obsHint = isObserver ? '（附带裁判观战位）' : ''
+    const isTdUgc = id === 'wc3_ugc_blizzard_td' || /塔防|\bTD\b|\bTW\b/i.test(`${title} ${era}`)
+    const is3kUgc = id === 'wc3_ugc_zhensan_39d' || id === 'wc3_ugc_jiange_25' || /三国|蜀|魏/.test(`${title} ${era}`)
+    const ugcTagline = id === 'wc3_ugc_jiange_25'
+      ? '蜀汉剑阁协同防守 · 守护孔明'
+      : id === 'wc3_ugc_zhensan_39d'
+        ? '5v5 蜀魏三路推塔对抗'
+        : id === 'wc3_ugc_blizzard_td'
+          ? '6 人迷宫筑塔防守 · 50 波越狱怪物'
+          : `${era} · ${starts} 人自定义战局`
+    const unitNoun = isTdUgc
+      ? `${vents} 种自定义箭塔与科技建筑`
+      : is3kUgc
+        ? `${vents} 位名将`
+        : `${vents} 类自定义英雄与单位`
     const brief = isScriptedUgc
-      ? `随端内置魔兽 UGC 经典名作 [${subtagLabel}] · ${era}（${sizeLabel} 格），5v5 蜀魏三路推塔对抗（${starts} 个武将席位、${vents} 位三国名将、${minerals} 棵林木），内置完整 JASS 脚本与自定义武将/武具资产，无需导入本地地图。来源：${source}。`
+      ? `随端内置魔兽 UGC 经典名作 [${subtagLabel}] · ${era}（${sizeLabel} 格），${ugcTagline}（${starts} 个席位、${unitNoun}、${minerals} 处场景物），内置完整 JASS 脚本与自定义资产，无需导入本地地图。来源：${source}。`
       : isWc3
         ? `${catName} [${subtagLabel}] · 魔兽争霸Ⅲ ${era}地貌（${sizeLabel} 格），共 ${starts} 处起始基地点位、${minerals} 棵可采伐林木与 ${vents} 座黄金矿洞。来源：${source}。`
         : `${catName} [${subtagLabel}]${obsHint} · ${era}地貌（${sizeLabel} 格），共 ${starts} 处起始基地点位、${minerals} 簇晶矿与 ${vents} 座高能瓦斯井。来源：${source}。`
     const gameTokens = isScriptedUgc
-      ? '魔兽 wc3 warcraft w3x ugc moba 真三国无双 真三 三国 蜀魏 内置'
+      ? '魔兽 wc3 warcraft w3x w3m ugc moba aos rpg orpg td 塔防 防守 对抗 乱斗 竞技 生存 闯关 blizzard 真三国无双 真三 守卫剑阁 纵横天下 孔明 三国 蜀魏 暴雪官方塔防 内置'
       : isWc3 ? '魔兽 wc3 warcraft w3x w3m' : '星际 sc1 starcraft scm scx'
     return {
       id,
@@ -431,10 +474,24 @@ export function downloadMapPack(
 
 export function formatMapSummary(entry: CatalogMapEntry): string {
   if (entry.isScriptedUgc) {
+    const isTd = entry.id === 'wc3_ugc_blizzard_td' || /塔防|\bTD\b|\bTW\b/i.test(`${entry.title} ${entry.era}`)
+    const is3k = entry.id === 'wc3_ugc_zhensan_39d' || entry.id === 'wc3_ugc_jiange_25' || /三国|蜀|魏/.test(`${entry.title} ${entry.era}`)
+    const modeLabel = entry.id === 'wc3_ugc_jiange_25'
+      ? '蜀汉剑阁协同防守'
+      : entry.id === 'wc3_ugc_zhensan_39d'
+        ? '5v5 蜀魏三路对抗'
+        : entry.id === 'wc3_ugc_blizzard_td'
+          ? '50 波迷宫筑塔防守'
+          : entry.era
+    const unitLabel = isTd
+      ? `${entry.vents} 种箭塔建筑`
+      : is3k
+        ? `${entry.vents} 位三国武将`
+        : `${entry.vents} 类英雄单位`
     return [
       `${entry.sizeLabel}`,
-      `5v5 蜀魏三路对抗`,
-      `${entry.vents} 位三国武将`,
+      modeLabel,
+      unitLabel,
       `树木 ${entry.minerals}`,
       `随端内置 UGC`,
     ].join(' · ')

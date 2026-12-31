@@ -1,6 +1,6 @@
 # 《断层前线》地形、材质与天气要求
 
-更新于 2026-12-29。WC-SC 分支已将 WC3 的昼夜时刻概念引入全部星际与跨族地图（清晨渐亮、白昼标准日照、黄昏落日橙晖、夜晚冷月暗调与七族建筑增亮），详见[主工程环境组件说明](../src/presentation/stage/environment/README.md#2026-12-29--星际与魔兽地图统一昼夜时刻与黄昏橙晖)。主对战已接入[自动天气与机动](#battle-weather)。GM 支持[在当前地图切换风貌](../src/presentation/stage/environment/README.md#在当前地图切换风貌)与昼夜时刻预览，保留[双区地貌测试](../src/presentation/stage/environment/README.md#双区地貌测试)供完整拼装看样。[动态菌毯边缘](../src/presentation/stage/environment/README.md#动态菌毯边缘)维持原验收范围。地貌工作从[原画到拼接的制作流程](maps/terrain-art/production/README.md)进入，按[资产清单](maps/terrain-art/README.md)的组号和款号维护。分组、试行评分和[丛林断崖概念稿](maps/terrain-art/jungle-01/README.md)待制作人判断。
+更新于 2026-12-30。WC-SC 分支已将 WC3 的昼夜时刻概念引入全部星际与跨族地图（清晨渐亮、白昼标准日照、黄昏落日橙晖、夜晚冷月暗调与七族建筑增亮），详见[主工程环境组件说明](../src/presentation/stage/environment/README.md#2026-12-29--星际与魔兽地图统一昼夜时刻与黄昏橙晖)。主对战已接入[自动天气与机动](#battle-weather)。GM 支持[在当前地图切换风貌](../src/presentation/stage/environment/README.md#在当前地图切换风貌)与昼夜时刻预览，保留[双区地貌测试](../src/presentation/stage/environment/README.md#双区地貌测试)供完整拼装看样。[动态菌毯边缘](../src/presentation/stage/environment/README.md#动态菌毯边缘)维持原验收范围。地貌工作从[原画到拼接的制作流程](maps/terrain-art/production/README.md)进入，按[资产清单](maps/terrain-art/README.md)的组号和款号维护。分组、试行评分和[丛林断崖概念稿](maps/terrain-art/jungle-01/README.md)待制作人判断。
 
 2026-12-20 的工程记录保留如下。**相机已对齐《星际争霸》原版对战镜头设计：收紧水平 `XY` 平面地图边界钳制，并将垂直 `Z` 轴滚轮缩放锁定为 `1.00×–1.89×`（开局默认 `1.00×` 即实战最远视距，对应 SC2 `CameraData.xml` 的 `Distance 34.0 → 18.0` 五档比例与 SC1 约 `11.6` 格纵深，仅允许滚轮拉近特写、禁止拉远缩成微缩蚂蚁），同时保留纯着色器代码实现的零贴图兜底天空盒（`stage/skybox.mjs`）与白盒台地侧壁**；**训练场默认试玩地图已替换为 64×64 双人小地图地形 `ashes`（源自 `map/03-对战合集/2起点/BWMapDB/(2)Ashes to Ashes.scm`，4096×4096 世界单位，标注 `PLACEHOLDER_SC1`），保持三维坐标白盒呈现**；原 2560×1664 平地 `training` 基线保留供 `?test=1`、GM 切换与历史回放对账。本轮已构建，未跑测试。
 
@@ -10,7 +10,11 @@
 
 ## 1. 制作范围与工作方式
 
-**魔兽整备展示**　对战选族和纯画面共用星际三族的镜头。魔兽四族分别配置[场景、光照与转盘](../src/presentation/models/wc3/README.md#对战整备近景)。联盟人族在临海高塔露台展示吉安娜，原版三级水元素与主浪共用水体材质，近浪保持高水位，持续漫过整座转盘。两侧旗帜、头发、披风、裙摆、腰侧衣片、袖口垂布和杖尖冰雾共用海风，角色转动时水元素留在后方。暗夜精灵在[三维月井废墟](../src/presentation/models/wc3/README.md#伊利丹与月井废墟)展示恶魔形态的伊利丹。脚下岩台固定，拖动时镜头小幅环绕。前景铺设灰谷碎石路、蕨丛与落叶。战刃沿刃口使用黄绿、翠绿和青碧分段光晕。眼部光流、满月、风暴云层、远雷闪光和低雾随场景时钟更新。亡灵使用三维冰川与冰台，发束、披风、飘雪和雾共用阵风。仅改局外展示，战场地图、天气、局内镜头与灯光沿用原方案。
+**酒馆进入备战**　从可见的目标桌推近到投影，借人族金属舱门完成换页。[酒馆镜头](../src/presentation/ui/pages/main-menu/tavern-scene/README.md#从酒馆进入备战)只改变这次离场的取景，保留七族展示镜头和局内相机。
+
+**异虫整备展示**　制作人指定凯瑞甘扯开人族基地钢门，天空间歇落雷，照亮她和虫群。[局外场景 17](../tools/art/lobby-kerrigan/README.md#17-持续迎面风与多向阵风)默认斜侧仰视，双脚下垂，保留紫色甲壳与红眼。持续迎面风托起发束，间歇叠加强风、两侧斜风和上升气流。双手扣住门沿向外撑开，电弧和火星随裂口移动。落雷、角色受光和门上火花共用大厅时间，独立于战场天气与风力。
+
+**魔兽整备展示**　对战选族和纯画面共用星际三族的镜头。魔兽四族分别配置[场景、光照与转盘](../src/presentation/models/wc3/README.md#对战整备近景)。联盟人族在临海高塔露台展示吉安娜，原版三级水元素与主浪共用水体材质，近浪保持高水位，持续漫过整座转盘。两侧旗帜、头发、披风、裙摆、腰侧衣片、袖口垂布和杖尖冰雾共用海风，角色转动时水元素留在后方。兽族在[赤岩峡谷](../src/presentation/models/wc3/README.md#格罗姆与赤岩峡谷)展示格罗姆和恐狼。格罗姆右脚踏高坡，左手在胸口高度握加长旗杆，右臂伸直，斧头朝镜头前伸，斧刃朝下。恐狼从持斧侧探头咆哮，旗布在格罗姆身后、狼头前方随风展开。破旗、前发、马尾、两侧发辫、前后腰布、皮条和沙尘共用向左的阵风。脚下砂岩按两个靴底高度分层，用三个方向的投影衔接踏面与岩壁。暗夜精灵在[三维月井废墟](../src/presentation/models/wc3/README.md#伊利丹与月井废墟)展示恶魔形态的伊利丹。脚下岩台固定，拖动时镜头小幅环绕。前景铺设灰谷碎石路、蕨丛与落叶。战刃沿刃口使用黄绿、翠绿和青碧分段光晕。马尾、后发、前后衣摆与落叶共用向右的阵风。眼部光流、满月、风暴云层、远雷闪光和低雾随场景时钟更新。亡灵使用三维冰川与冰台，发束、披风、飘雪和雾共用阵风。阿尔萨斯坐姿采用 1.2 倍焦距，保留王座与人物的比例。仅改局外展示，战场地图、天气、局内镜头与灯光沿用原方案。
 
 **七族对战**　2026-12-27，制作人确认亡灵荒芜之地与异虫菌毯可独立生效。制作人反馈原先不易看出腐蚀领地。第二轮改用已知腐地格，统一地表、枯草、小地图、建造许可和站位恢复，见[荒芜之地](../src/presentation/stage/environment/README.md#荒芜之地)，恢复与建造规则见[七族对战设计](gameplay/WC-SC-Compatibility.md)。[第三轮整局](gameplay/WC-SC-Round-03.md)补齐闹鬼金矿靠主基地一侧的初始腐地。
 
@@ -23,7 +27,7 @@
 **七族本地地图。** [W3M 与 W3X 导入](Training-Architecture.md#local-layout)在现有地形、天气与战争迷雾流程中读取通行、出生点、可砍伐树木和金矿。参考资源仅本地开发使用。第五轮通过小精灵在三图的主路、浅滩、坡口、分矿与对侧基地之间来回移动，改用本地高清地表、原树变体和装饰记录。详见[三图走查](gameplay/WC-SC-Round-05.md)。[第六轮](gameplay/WC-SC-Round-06.md)核对冰冠冰川、贫瘠之地、沉没遗迹和地下城，修正误用深坑材质、原图水深与崖壁选层、石梯遮挡以及泉水、瀑布和烟雾。第四轮按制作人关于地块不连续的反馈，让魔兽原图的相邻画笔、草丛和碎石共享连续边界，见[实景对照](gameplay/WC-SC-Round-04.md#魔兽地表)。
 
 
-**酒馆入场**　WC3 工作树的[开场 18](gameplay/frontier-tavern/README.md)从静音标题开始。初次点击启用音频，前景两名玩家持手柄交替抢攻，天气战场从采矿、部署发展到交火。默认天气从雨雪中抽取。再次点击后镜头抬高，战场和天气画布一起收束到桌沿内，立体半岛上的星际人族和魔兽亡灵继续同一场战斗。点击中央桌近看，按 Esc 返回全景。正式对局环境、天气和镜头基线不变。
+**酒馆入场**　WC3 工作树的[大厅 53](gameplay/frontier-tavern/README.md)从静音标题开始。初次点击启用音频，前景两名玩家持手柄交替抢攻，天气战场从采矿、部署发展到交火。再次点击后，待酒馆资源就绪，战场随光带顺时针偏转 35°，中央桌沿露出时减速回正。左侧基地、右侧火线和下方海岸随镜头缩入桌面。光带从外围收进桌沿，桌上部队继续同一场战斗。桌沿亮起后镜头拉远至大厅。默认动画约 2.4 秒，选择减少动态效果时跳过穿梭。点击中央桌近看，按 Esc 返回全景。正式对局环境、天气和镜头基线不变。
 
 **酒馆大厅**　[大厅 41](gameplay/frontier-tavern/README.md)按 01G 试做室内暗调。升镜落稳时水平右绕 15°、放大 1.15 倍。左窗冷光沿遮挡渐隐，地面保留蓝色反射，楼梯转角及吧台保留暖光，中央大沙盘持续展示交战。外围桌只在有人落座时开启投影和补光。全尺寸星际宾客已切换高模，吧台唱机与点唱面板共用盘标。常驻 NPC 仅保留刺蛇老板，冷清时最多补三名有名字的模拟酒客，在一层自由走动。异线席位使用蓝色全息或紫金色魔法投影。此处只改 WC3 整合版酒馆，保留正式对局环境与镜头基线。
 
@@ -194,7 +198,7 @@
 | 菌毯原版机制 | 沿用《星际争霸Ⅱ》标准对战设定，不额外加回血 | 菌毯加速存在单位例外；敌方虫族也能受益；不给其他敌方单位新增踩毯减速、掉血或减攻 |
 | 菌毯与地图的归属 | 菌毯跟随虫族侧机制，经典地图重建不刻意预铺菌毯，不作为固定地貌的一部分 | 不表示每个虫族移动单位自动铺毯；现有GM固定覆盖仅为材质审阅，不能当作正式虫族系统已接入 |
 | 本作新增交互 | 菌毯覆盖积雪，取代雪地的地表效果，取消积雪减速 | 不等于虫族因此免疫所有雨、雪、沙、风的直接影响；具体适用范围的待定项见第 4 节 |
-| 菌毯外观 | 主体是一层连续、有厚度的活组织，边缘保留根须 | 在旧版生长、贴地、受光和退化能力上演进，不能退化为平铺紫色纹理 |
+| WC-SC 菌毯外观 | 制作人于 2026-12-30 要求恢复 SC2 菌毯美术，取消项目自制外观 | [当前适配](../src/presentation/stage/environment/README.md#动态菌毯边缘)采用《虚空之遗》默认材质，继续按玩家快照贴地生长与退化。历史血流、囊泡和外伸根须不再作为本分支的视觉要求 |
 | 天气与菌毯 | 雨雪必须在菌毯上有对应表现，不能只表现普通地面受雨雪、菌毯完全不响应 | 雪落上菌毯后逐渐化开是当前明确的讨论目标；具体过程、节奏和雪量仍需看效果判断 |
 | 天气统一参数 | 风向、风力共同影响雨、雪、沙尘以及植物、破旗等表现 | 玩家应从场景读出一致的风；不以独立、方向互相矛盾的摆动代替风场 |
 | 降水形态 | 保留主风向和个体变化。制作人认可 `flight01` 的雪花，认为同版雨丝稍显凌乱 | 雨丝相邻方向更一致，保留长短、粗细和疏密差异。修订幅度待看样 |
@@ -230,7 +234,7 @@
 | [`out/Basin-View.html`](../out/Basin-View.html) | 灰潮盆地 128×112 格；两侧高台、中央宽口、南北绕路；比较 32°、约 41.3°、55°，支持平移、缩放和全图 | 查看器按角度切换预渲染高度场图，不是实时三维地形；未接入该地图的通行、建造、视野与战斗判定 |
 | [`out/Faultline-Command-v19.html`](../out/Faultline-Command-v19.html) | 后续指挥与三维战场演练底座，含原有模型、场景、操作与对战演练 | 不能把其演练台地称为灰潮盆地双高台完整实战地图 |
 | [`out/Faultline-Weather-01.html`](../out/Faultline-Weather-01.html) | 在 V19 上叠加天气和积雪表现的前一版 | 不是当前最完整的天气与菌毯基线 |
-| [`out/Faultline-Weather-02.html`](../out/Faultline-Weather-02.html) | 当前实时天气与菌毯品质基线：V19 完整战场、厚雪和压痕回填、岸草破旗、雨、体积沙尘、菌毯生长/断源/回生 | 这些天气与菌毯仍只影响渲染；未接入本轮机动设计，也未证明新融雪和排水过程已实现 |
+| [`out/Faultline-Weather-02.html`](../out/Faultline-Weather-02.html) | 历史天气与菌毯演练，保留 V19 完整战场、厚雪和压痕回填、岸草破旗、雨、体积沙尘、菌毯生长/断源/回生 | 这些天气与菌毯仍只影响渲染；未接入本轮机动设计，也未证明新融雪和排水过程已实现 |
 | [`out/Faultline-Environment-03.html`](../out/Faultline-Environment-03.html)、[`配套视频`](../out/Faultline-Environment-03.mp4) | 本轮候选视觉样片：保留 Weather-02 原GLB、地形、相机与渲染管线，增加连续组织底层、稀疏不规则附着雪片/渐化/湿痕及雨滴法线微波/沟槽流光；同机位切换天气与菌毯，提供暂停、重置和巡览 | 未新增天气机动或菌毯加成；材质厚度、薄雪形态与节奏尚待制作人接受；程序化流光不等于体积流体模拟 |
 | [`out/Basin-Weather.mp4`](../out/Basin-Weather.mp4) | 早期 24 秒离线有声样片，含历史极光镜头 | 不能代表现有浏览器实现上限；极光不是当前要求 |
 | `experiments/environment-study-20261216/` | 本轮另起的简化材质/天气实验，已被制作人叫停 | 不是已接受的品质基线或交付；其功能自检通过不能证明视觉品质合格。film 目录初始化不等于视频已导出 |
@@ -321,7 +325,7 @@
 | 能力 | 主要源码 | 已有实现 |
 | --- | --- | --- |
 | 战争遗迹与地面液迹 | [布点](../src/presentation/stage/environment/aftermath-sites.mjs)、[姿态](../src/presentation/stage/environment/aftermath-models.mjs)、[接地](../src/presentation/stage/environment/aftermath-imprint.mjs)、[火烟](../src/presentation/stage/environment/aftermath-fx.mjs) | 按款选取阵亡片段及同名显隐轨，按相对方位和间距整组布点。低位轮廓生成积液、拖痕和飞溅，坠机沿来向保留两道擦痕。印迹贴合地表，受光照、雨湿和积雪影响。 |
-| 整局动态菌毯 | [live-creep.mjs](../src/presentation/stage/environment/creep/live-creep.mjs)、[bio-rosette.mjs](../src/presentation/stage/environment/creep/bio-rosette.mjs) | 按玩家快照生成距离场。连续膜边控制厚度与投影，菌源脉络在膜边接出渐细的短根须，补空纹理只在膜内生效 |
+| 整局动态菌毯 | [覆盖范围](../src/presentation/stage/environment/creep/live-creep.mjs)、[SC2 材质](../src/presentation/stage/environment/creep/sc2-material.mjs)和[转换流程](../tools/art/environment/creep/README.md) | 对局与 GM 共用贴地分块和场景光照。开场虫群攻坡使用相同的 PLACEHOLDER_SC2 贴图，由菜单的 WebGL2 着色器合成 |
 | 构建总入口 | [`weather.mjs`](../tmp/hud-sketch/operations2/weather.mjs) | 读取 `out/Faultline-Command-v19.html`，装入雪、岸草、沙、菌毯，生成 `out/Faultline-Weather-02.html`；断言不含极光 |
 | 地形 | [`lib/art/basin.js`](../tmp/hud-sketch/operations2/lib/art/basin.js) | 不规则台地、岩壁、前缘岸线和低位水体；不等于 Basin-View 的双高台地图 |
 | 整局履带历史 | [snow-state.ts](../src/presentation/stage/environment/terrain/snow-state.ts) | SCV 01B 从舞台接收履带接地带与朝向，按平移和转动弧长同步采样。风暴矿脊分块与常规雪面共用，详见[雪地接触](../src/presentation/stage/environment/README.md#雪地接触) |
@@ -369,13 +373,19 @@ node test/browser.mjs
 
 | 内容 | 实现状态 | 已有证据/本轮复查 | 尚未证明 |
 | --- | --- | --- | --- |
+| [融合版贝尔石](../src/presentation/stage/environment/README.md#belshir) | GM 以两席本地地图开启新局。原图地表、崖体、坡肩及静态装饰物使用融合版昼夜与动态天气。 | 离线构建通过，构建清单包含贝尔石场景包，GM 产物保留 W3M/W3X 提示和贝尔石选项。 | 未实机运行，画面、交互、阵营适配及性能待验。 |
+| 七族建筑与地表过渡 | [魔兽](gameplay/WC3-Building-Ground.md)随地图换地贴，[星际](gameplay/SC2-Building-Ground.md)恢复独立投影并减轻无独立贴图的边缘 | 本机整局构建 `a6f1f3959a25` 通过，保留实时投影 | 未运行测试。地形贴合、阴影对比和首次帧耗待实测 |
+| WC-SC 菌毯 | [材质 02](../assets/environment/creep/02/README.md)覆盖对局、白盒、GM 看样和主菜单的虫群攻坡 | 已按本地 Core 与 Void 的配置接入五张贴图。主工程 `npm run build` 通过，未运行测试 | 内部法线按高度图重建，光照使用本引擎。与原版同机位对照、动态边界、雨雪、停机坪遮挡和性能待验 |
+| 酒馆进入备战 | 可见桌位推进、舱门交接与跳过 | [相机](../src/presentation/ui/pages/main-menu/tavern-scene/camera.mjs)和[转场](../src/presentation/ui/pages/main-menu/tavern-departure.ts)已接入 | 实机节奏、不同桌位的遮挡、首次加载与联机表现 |
+| WCSC 凯瑞甘出战位 17 | [镜头](../src/presentation/stage/command-room/index.mjs)、[脚姿](../src/presentation/stage/command-room/kerrigan.mjs)、[散发](../src/presentation/stage/command-room/kerrigan-flyaways.mjs)、[发辫骨架](../src/presentation/stage/command-room/kerrigan-hair-rig.mjs)、[发束与阵风](../src/presentation/stage/command-room/kerrigan-hair-wind.mjs)、[握门动作](../src/presentation/stage/command-room/kerrigan-grip.mjs)、[钢板抓痕](../src/presentation/stage/command-room/kerrigan-claws.mjs)、[破口与翻边](../src/presentation/stage/command-room/kerrigan-fracture.mjs)、[钢门、信号与火花](../src/presentation/stage/command-room/kerrigan-gate.mjs)、[分叉落雷与受光](../src/presentation/stage/command-room/kerrigan-lightning.mjs) | [17 构建记录](../.work/queen-storm/17/build.log)，[14b 出战位画面对照](../tools/art/lobby-kerrigan/README.md#14-出战位对照) | 17 仅构建，未实机验收 |
 | WCSC 六档昼夜预览 | [时段、参数和过渡](../src/presentation/stage/environment/README.md#gm-six-periods)，[构建 `a697835b92c2`](../.work/gm-six-periods/build.log) | 黎明、清晨、白昼、黄昏、入夜、深夜统一调用自然光照曲线，切换时从当前画面渐变 1.2 秒。 | 未实测自然时刻画面对照、暂停与快速切换、帧耗。 |
 | WCSC 顶栏六个时段 | [时段和取色](../src/presentation/stage/environment/README.md#clock-periods)，[构建 `c57320fd5567`](../.work/hud-six-periods/build.log) | 显示黎明、清晨、白昼、黄昏、入夜或深夜。悬停显示双时钟，GM 预览单独标识。 | 按要求只构建。图标、颜色、悬停和窄屏排版未实测。 |
 | WCSC 黄昏和深夜 | [光向、时钟与调色](../src/presentation/stage/environment/README.md#dusk-moon)，[构建 `8cad3c70b964`](../.work/field-dusk-moon/build.log) | GM 直接采样自然时段，月亮石保留时刻推进。主光驱动天空和反射，既有反弹场按方向作空间修正。 | 仅构建。暗部可视性、昼夜切换、平均帧率和长帧尚未实测。 |
 | 魔兽四族建造与天空盒编译 | [建造专项](gameplay/WC-SC-Building-Performance.md)预热本方建筑、施工阴影与预览，修正天空盒昼夜节点运算 | 构建 `3aebfab49c19`，Antigravity 高画质 WebGPU 抽测 12 座，预览到完工同步渲染管线创建 110 → 0 次，完工峰值 53.0 → 21.5 毫秒 | 开局中位耗时增加 1.95 秒。未逐建筑、跨硬件或联机验收。 |
-| 暗夜精灵整备 | 伊利丹在固定岩台上低蹲换重心，双刃分落膝外，沿刀锋分段发光。前景保留碎石路与草叶，拖动时镜头小幅环绕 | [资源与重建](../src/presentation/models/wc3/README.md#伊利丹与月井废墟)，本地构建 `7988e153d63d` | 放大后的双刃取景、遮挡和动态间距待实机复核 |
+| 兽族整备 | 格罗姆右臂伸直，手腕顺着前臂，四指与拇指合握缠柄。维持斧头向前、刃口朝下。发辫与衣摆随升高的战旗向左扬起，旗布位于人物与恐狼之间。城门、岩柱和火盆采用三维布景，镜头环绕带碎石、凹缝和磨蚀边缘的固定砂岩台 | [资源与重建](../src/presentation/models/wc3/README.md#格罗姆与赤岩峡谷)，本地构建 `4e0b9d9a323f` | 制作人已认可斧头朝向。已在浏览器检查正面、两侧拖动、H 纯画面、窄屏及切回兽族，新握姿待制作人看样，未跑性能测试 |
+| 暗夜精灵整备 | 伊利丹在固定岩台上前后错步低蹲，近刀斜横膝前，远刀收至身后，沿刀锋分段发光。前景保留碎石路与草叶，拖动时镜头小幅环绕 | [资源与重建](../src/presentation/models/wc3/README.md#伊利丹与月井废墟)，本地构建 `e8fe521272ed` | 近刀与膝盖间距、远刀遮挡、脚掌比例与岩面贴合待实机复核 |
 | 联盟人族整备 | 吉安娜衣发随风，腰侧长衣片避让腿部，原版水元素与卷浪共用材质，近浪保持高水位，浪峰环绕靴子起伏 | [模型来源、场景和重建](../src/presentation/models/wc3/README.md#吉安娜与高塔露台)，本地构建 `203540936232` | 未验实机水位、肤色、甲缘贴合、标题间距和性能 |
-| 亡灵整备 | 校准王座左扶手与掌根的接触位置，补偿呼吸动作 | [角色、场景及重建](../src/presentation/models/wc3/README.md#死亡骑士与冰封王座)，本地构建 `67fc3fd2ed6f`，制作人认可亡灵外观 | 未专项验证全角度接触和性能 |
+| 亡灵整备 | 放大王座坐姿画面，保留左掌与扶手的接触及呼吸补偿 | [角色、场景及重建](../src/presentation/models/wc3/README.md#死亡骑士与冰封王座)，本地构建 `6fc16fbefa6f` | 新取景未实机验收 |
 | 魔兽四族整备 | 七族共用镜头，四族保留独立背景、环境反射和投影，替换展示英雄并增设转盘 | [场景源码](../src/presentation/stage/command-room/wc3-stage.mjs)与[转盘](../src/presentation/stage/command-room/wc3-pad.mjs)，已构建 | 未测实机取景、接地、切换与性能 |
 | WCSC 建筑与单位表面积雪 | [建筑局部厚雪和单位薄雪](../src/presentation/stage/environment/README.md#model-snow)，[构建 `0beaeaa7efad`](../.work/roof-snowbanks/build.log) | 在屋顶和平台分块堆雪，按雪堆高度改变法线和漫反射，保留现有几何轮廓。撤下[上一版薄冰](../.work/roof-frost/build.log)，保留地面和资源雪层。 | 未测实机厚度感、露底范围、队色与性能。 |
 | 星际与魔兽地图昼夜及黄昏橙晖 | [四段昼夜时钟与光照耦合](../src/presentation/stage/environment/README.md#2026-12-29--星际与魔兽地图统一昼夜时刻与黄昏橙晖)，构建 `3532ed361c30` | `dayCycleAt` 连续驱动清晨、白昼、黄昏暖橙斜阳与夜晚冷月照明，联动 IBL、地表间接光、远景大气、七族建筑灯、HUD 时刻图标及 GM「昼夜时刻」预览；补充[昼夜专项用例](../tests/environment-day-cycle.test.mjs) | 按约定未运行测试、未打开入口自测。不同风貌与雨雪沙尘叠加下的黄昏橙度、夜晚辨识度及性能待制作人实机验收 |
@@ -383,6 +393,11 @@ node test/browser.mjs
 | 七族整合版建筑照明 | 构建 `5e3dc0f9810e`，[七族整合版建筑照明](maps/terrain-art/Faction-Building-Lights.md) | 六族常规建筑及形态 89 项（含星灵 15 项、异虫 18 项 `9928571b1a6f`），另有四项星灵与异虫跨族设施复用原型。 | 未测实机、性能或回归。 |
 | 人族建筑照明推广 | 构建 `cd959c0bc58a`，[灯位与触发清单](maps/terrain-art/Terran-Ports.md) | 覆盖 18 项建筑和形态配置，保留三座样板与原有光源预算 | 未做本版实机、性能或回归测试，旧版三座样板数据不代表本版。 |
 | 晴天暗调与低频门灯 | 构建 `5fb54fcc1f52`，[实拍与视频](maps/terrain-art/Terran-Ports.md) | 三座样板同机位晴雨画面。晴天裸地中位亮度 118 → 76，大雨 61 → 61 | 待制作人判断暗度。未测性能、其他地图和全量回归。 |
+| 酒馆大厅 53 | 光带从四周收进桌沿，旋臂消失后镜头拉远 | [实机六帧](gameplay/frontier-tavern/hall-53/infall.jpg) · [专项记录](gameplay/frontier-tavern/README.md) | 本机预载后 2.44 秒，声音只核对触发 |
+| 酒馆大厅 52 | 战场顺时针偏转 35°，入桌前回正，保留 51 的桌沿显现和拉远节奏 | [实机六帧](gameplay/frontier-tavern/hall-52/bank.jpg) · [专项记录](gameplay/frontier-tavern/README.md) | 预载后 2.42 至 2.43 秒，最长帧间隔 50 毫秒，仍有波动 |
+| 酒馆大厅 51 | 保留螺旋，战场在中央桌沿内过渡为同场沙盘，停留后再拉远 | [实机六帧](gameplay/frontier-tavern/hall-51/table-return.jpg) · [专项记录](gameplay/frontier-tavern/README.md) | 本机预载后约 2.44 秒，立即点击含准备约 4.14 秒。仅核对音效触发，未试听 |
+| 酒馆大厅 50 | 战场旋入涡心，收口后展开沙盘与大厅，声音跟随镜头 | [实机六帧](gameplay/frontier-tavern/hall-50/vortex.jpg) · [专项记录](gameplay/frontier-tavern/README.md) | 本机预载后约 2.44 秒，立即点击含准备约 3.64 秒。核对声音触发，未试听 |
+| 酒馆大厅 49 | 镜头快速升起，光轨向中央桌收束，保留同场交火 | [实际四帧](gameplay/frontier-tavern/hall-49/entry.jpg) · [耗时记录](gameplay/frontier-tavern/README.md) | 1440 × 810 本机专项。资源已就绪时约 1.62 秒，立即点击含准备约 3.19 秒 |
 | 酒馆大厅 41 | 中央沙盘常亮，外围空桌撤除投影与投影补光 | [桌位表现](gameplay/frontier-tavern/README.md) | 制作人指定只构建，未实机验证 |
 | 酒馆大厅 40 | 有名字的模拟酒客自由走动，服务端与客户端共用通行布局 | [大厅](gameplay/frontier-tavern/hall-40/alone.png) · [好友](gameplay/frontier-tavern/hall-40/friends.png) | 通过本地酒客专项，未部署 |
 | 酒馆大厅 39 | 取消固定坐客和人群，模拟酒客按真人数量让位 | [历史设置](gameplay/frontier-tavern/README.md) | 未做本版实机和联机专项 |
@@ -469,7 +484,7 @@ node test/browser.mjs
 | [盘根抱石 03](maps/terrain-art/cards/D52-02/03.md) | 主根、偏冠、地被与左右崖段共同接入高台，枝冠使用舞台风场 | [战场版](../tools/art/environment/terrain-lab/tree/README.md) 13 个部件，85,686 个三角面 | 崖面接缝、树冠遮挡、风动、上坡与通行待验 |
 | [盘根抱石 D52-02 形体与材质 02](maps/terrain-art/cards/D52-02/02.md) | 调整主根弧度和低位分叉，细须单独制作，烘焙树皮、岩壁与细须贴图 | [同机位对照](maps/terrain-art/cards/D52-02/material-02/README.md)保留新旧独根、灰模、中性光材质和侧光干湿图。已导出 Blender 与 GLB | 本版只做离线看样，未定稿。未完成战场减面、相邻地表拼接、游戏天气联动与局内验收 |
 | [盘根抱石 D52-02 首件灰模](maps/terrain-art/cards/D52-02/gray-01/README.md) | Blender 独立岩壁和盘根，GLB 双物件，正交多视、同机位拆装、左右网格折剖 | 主分叉露出岩层，两支剖面保留上下空隙，短趾抬起。仅观察离线造型和局部接触 | 待制作人看样。未定型、减至战场预算、完成贴图或接入游戏。与相邻崖壁和实际通路尚未核对 |
-| [动态菌毯边缘](../StarCraft3.html) | 膜边渐薄贴地，收短外露根须，半透明边缘不投射实心阴影 | 据制作人白盒截图调整，主工程 `npm run build` 通过 | 未跑测试。白盒同机位的边缘观感、生长与退化时的连续性、多菌源交界和性能待实机验收 |
+| 旧版动态菌毯边缘（已替换） | 膜边渐薄贴地，收短外露根须，半透明边缘不投射实心阴影 | 据制作人白盒截图调整，主工程 `npm run build` 通过 | 未跑测试。白盒同机位的边缘观感、生长与退化时的连续性、多菌源交界和性能待实机验收 |
 | [盘根抱石 D52-02 原画拆分](maps/terrain-art/cards/D52-02/art-01/README.md) | 组合、分色、去根裸岩、独根、三视、侧剖、干湿材质，另补同尺度定位和底视 | [图册](maps/terrain-art/cards/D52-02/art-01/盘根抱石-原画拆分与建模交接.pdf)逐项说明判断。前后比例冲突按定位图提案解决，可供灰模放样 | 未定真实地块尺寸、接口和根脚接触深度。未建模、未试拼、未做实机验收 |
 | [地貌制作 v0.2](maps/terrain-art/production/README.md) | 94 组按 12 种建议做法建卡，按原画拆件、灰模、分层材质和两次试拼逐步评价 | [坡口分件与断面](maps/terrain-art/cards/E03-04/01.md)按风暴矿脊参数放样，[根抱石](maps/terrain-art/cards/D52-02/01.md)说明补图与装配 | 纸面提案。未补正式原画，未建模、试拼、入局或测试，名义切口宽度不等于通行净宽 |
 | [地貌排期与评审 v0.1](maps/terrain-art/production/Handoff.md) | 209 款候选目录、建卡脚本、[评审模板](maps/terrain-art/production/地貌生产与评审模板.xlsx)及[评分规则](maps/terrain-art/production/Review.md) | 已用建卡脚本整理[坡口纸面示例](maps/terrain-art/cards/E03-04/01.md)，表格已在副本核对计算和判定 | 评分参数未用实机样本校准，未在 Excel 客户端实测，未产生游戏验收结论 |
@@ -534,11 +549,45 @@ node test/browser.mjs
 
 | 日期 | 变更 | 依据与限制 |
 | --- | --- | --- |
+| 2026-12-31 | 制作人指定在 WC/SC 融合版查看贝尔石。主入口加入 GM 选图、地标定位及直达参数，接入分层水面降水落点与相机拾取。 | [本机包来源和重建方式](../src/presentation/stage/environment/README.md#belshir)。仅本机 PLACEHOLDER_SC2 看样，未加入联机地图库，未执行测试或视觉验收。 |
+| 2026-12-31 | [七族建筑接地](gameplay/WC-SC-Building-Art.md#七族建筑接地)移除多层深色底影，加入按地图和阵营预热 | 制作人反馈月亮井与长者祭坛脚下过黑。本机参考库提供 48 张建筑影和 18 种地貌的建筑过渡纹理。静态影权重针对实时光照调整，未做实机验收。 |
+| 2026-12-30 | [WC-SC 异虫菌毯](../src/presentation/stage/environment/README.md#动态菌毯边缘)改用《虚空之遗》开发期材质 | 制作人要求取消自制外观。已移除战场血管图集、红蓝血流和 GM 旧材质，菜单只重建菌毯部分。蔓延、视野、建造、机动和亡灵腐地规则未改。已构建，未测试或实机看样 |
+| 2026-12-30 | [酒馆到备战的转场](../src/presentation/ui/pages/main-menu/tavern-scene/README.md#从酒馆进入备战) | 制作人要求从酒馆进入备战时加入动画。仅这一方向启用，未实机验收。 |
+| 2026-12-30 | [凯瑞甘出战位 17](../tools/art/lobby-kerrigan/README.md#17-持续迎面风与多向阵风) | 制作人要求更强的持续风和多向阵风。两侧斜风和上升气流错开作用于粗辫、散发，仅限异虫出战展示。未实机验收。 |
+| 2026-12-30 | [凯瑞甘出战位 16](../tools/art/lobby-kerrigan/README.md#16-斜侧仰视与悬空脚姿) | 按制作人截图调整异虫出战机位和脚尖下垂角度，保留原有环绕范围。未实机验收。 |
+| 2026-12-30 | [凯瑞甘出战位 15](../tools/art/lobby-kerrigan/README.md#15-重力下垂与受风弯曲) | 制作人指出发梢自带弧度。取消长发末端预设上翘和主辫固定侧偏，发束按重力、风力和阻尼调整。未实机验收。 |
+| 2026-12-30 | [凯瑞甘出战位 14c](../tools/art/lobby-kerrigan/README.md#14c-迎面风微调) | 制作人要求进一步加强风力。仅将主辫、散发共用的迎面风强度增加 15%，未复测。 |
+| 2026-12-30 | [凯瑞甘出战位 14](../tools/art/lobby-kerrigan/README.md#14-加强迎面风与散发) | 制作人要求实机对比伊利丹、加强风力。重新分配粗辫受风和发梢回卷，增加独立散发。已构建并按要求复看两位角色，未做性能验收。 |
+| 2026-12-30 | [凯瑞甘出战位 13](../tools/art/lobby-kerrigan/README.md#13-参照魔兽高模加密发辫骨骼) | 制作人反馈发束僵硬。参照魔兽高模加密出战副本的发辫骨骼，沿发束长度分配受风延时，未实机验收。 |
+| 2026-12-30 | [凯瑞甘出战位 12](../tools/art/lobby-kerrigan/README.md#12-粗辫外摆与发梢回落) | 制作人反馈头发摆动不明显。核对发辫蒙皮后加强粗辫外摆，补充长发束改为七节，未实机验收。 |
+| 2026-12-30 | [凯瑞甘出战位 11](../tools/art/lobby-kerrigan/README.md#11-迎面微风与散开发束) | 制作人要求微风从屏幕向里吹散部分头发。粗辫和细发分段受风，仅限大厅角色，未实机验收。 |
+| 2026-12-30 | [凯瑞甘出战位 10](../tools/art/lobby-kerrigan/README.md#10-紫色甲壳与红眼握门) | 制作人澄清身体保留紫色，眼神呈现狂怒。腕部与爪尖按门扇定位，进场向外撑门，肩肘吸收呼吸位移。未实机验收。 |
+| 2026-12-30 | [凯瑞甘出战位 09](../tools/art/lobby-kerrigan/README.md#09-八字门沿与狂怒状态) | 按制作人要求调整八字门沿、指爪刻槽、电弧火花和凯瑞甘的狂怒表情与红色纹路。限大厅展示，未实机验收。 |
+| 2026-12-30 | [凯瑞甘出战位 08](../tools/art/lobby-kerrigan/README.md#08-从掌边撕开的钢门) | 制作人要求强化钢门被双手扯裂的受力感。按掌位重做门沿折痕、裂口和翻片，火花随断线定位。未实机验收。 |
+| 2026-12-30 | [凯瑞甘出战位 07](../tools/art/lobby-kerrigan/README.md#07-深色钢门与破损信号) | 制作人反馈 06 门扇标志过密。按原图改为大块深色钢板、局部蓝色信号和短路火花，保留原有落雷。仅构建，未实机验收。 |
+| 2026-12-30 | [异虫整备的基地闸门和落雷](../tools/art/lobby-kerrigan/README.md#06-人族基地闸门与落雷) | 制作人明确人族门扇归属并要求间歇闪电照亮凯瑞甘和虫群。WCSC 已构建，未测试，未改战场规则。 |
 | 2026-12-29 | [GM 六时段预览与渐变](../src/presentation/stage/environment/README.md#gm-six-periods) | 制作人要求 GM 与顶栏时段一致，预览复用自然昼夜光照。补齐黎明、入夜和恢复跟随的渐变，沿用当前天气。仅构建，未测试。 |
 | 2026-12-29 | [战场顶栏六时段](../src/presentation/stage/environment/README.md#clock-periods) | 制作人要求只常驻时段图标和名称，悬停查看战场时刻与对局用时。WCSC 已构建，未测试。 |
 | 2026-12-29 | [WCSC 黄昏、月光和局部暖灯](../src/presentation/stage/environment/README.md#dusk-moon) | 制作人要求加强黄昏环境色，夜间更暗并保留月色和可视性。复用投影灯、环境贴图和地表光照缓存，高档以上按需增加一次局部高度采样。按要求只构建，未测试。 |
 | 2026-12-29 | [WCSC 建筑局部厚雪](../src/presentation/stage/environment/README.md#model-snow) | 根据制作人对结冰效果的反馈，去掉冰边，建筑改为分散雪堆，单位保留薄雪。只构建，未测试。 |
 | 2026-12-29 | 制作人反馈 WCSC 魔兽建筑落点和完工卡顿。[四族专项记录](gameplay/WC-SC-Building-Performance.md)列出前后实测与加载成本。 | 同步修正 [天空盒](../src/presentation/stage/skybox.mjs)清晨、黄昏、夜间权重的四处无效着色器表达式，保持系数。建造对照均在修正后进行，未作昼夜美术验收。 |
+| 2026-12-29 | [阿尔萨斯坐姿取景](../src/presentation/stage/command-room/wc3.mjs)采用 1.2 倍焦距并上移镜头，选族和 H 纯画面同步。 | 制作人反馈阿尔萨斯相较格罗姆偏小。保留王座、人物与武器的相对位置，局内单位不变。已构建，未实机测试。 |
+| 2026-12-29 | [格罗姆握姿](../src/presentation/stage/command-room/warsong-chief.mjs)以制作人认可的 `da210c3a0ea3` 为斧头位置和朝向基准，分配上臂和前臂转角，重排拇指及护腕。左手在胸口执旗，保留旗高。兽族镜头绕持斧处转动，斧面增加补光。 | 制作人指出右腕扭曲。抽查九个待机时刻，战斧变换与基准一致。经 `StarCraft3.html` 检查选族、左右拖动、H 纯画面和窄屏切回，截图存于 `.work/orc-pose-review/`。护腕内侧与缠柄有少量重叠，正常视角未见明显穿出。未做整局回归。 |
+| 2026-12-29 | [格罗姆持斧](../src/presentation/stage/command-room/warsong-chief.mjs)伸直右肘，外移肩甲并抬高前缘，仅绕柄轴转动斧刃。头部恢复到 `f434267c4e9a` 的设定。 | 制作人截图标出肩臂穿模，并要求回滚上次头部调整、斧刃朝地、手肘伸直。已构建，未实机测试。 |
+| 2026-12-29 | [兽族整备](../src/presentation/models/wc3/README.md#格罗姆与赤岩峡谷)调换战斧前后朝向，斧头向观众伸出。肩甲外移，调整眉眼、下颌、鼻环及内外獠牙。 | 制作人反馈战斧拿反，并提供头像和当前画面对照。保留绿皮和其他布景，已构建，未实机测试。 |
+| 2026-12-29 | [兽族整备](../src/presentation/models/wc3/README.md#格罗姆与赤岩峡谷)调整右臂和战斧的相对位置，将握点移向斧颈。增加张口幅度，放大并提亮牙齿。 | 制作人提供正面执旗、持斧参考图，要求对齐右手握法和露齿表情。仅改局外展示，已构建，未实机测试。 |
+| 2026-12-29 | [格罗姆持斧](../src/presentation/stage/command-room/warsong-chief.mjs)恢复过场动作中斧柄与手指的完整相对变换，转动前臂带动手和斧。 | 制作人截图反馈单独翻斧后握法不自然。本轮优先保证握持关系，旗杆和场景不变。已构建，未测试。 |
+| 2026-12-29 | 格罗姆保持握姿，单独翻转斧子使刃口朝下。[旗杆](../src/presentation/stage/command-room/warsong-standard.mjs)加长约 14%，旗布整体上移。 | 制作人要求转动斧子本体并加长旗杆，允许旗面出画。镜头不变，已构建，未测试。 |
+| 2026-12-29 | [格罗姆](../src/presentation/stage/command-room/warsong-chief.mjs)反向转腕，按斧头在拳头上方看样。[阵风](../src/presentation/stage/command-room/warsong-wind.mjs)从鬓角带动两侧发辫，前后布片与侧边皮条抬高。 | 制作人指出转动方向错误、两侧辫子没有受风、下摆没有充分吹起。仅改兽族整备，已构建，未测试。 |
+| 2026-12-29 | [格罗姆持斧姿势](../src/presentation/stage/command-room/warsong-chief.mjs)继续转腕，保留伸臂方向和掌心握点。 | 制作人要求斧子尽量竖起。按正面视角调整，已构建，未测试。 |
+| 2026-12-29 | 兽族整备调整右腕持斧角度，补入额前发束的风动，重做[近景岩台](../src/presentation/stage/command-room/warsong-rock.mjs)的断口、碎石与材质投影。 | 制作人反馈战斧需更朝向观众、脚下土墩精度偏低，并要求风吹前发。保留之前的肩肘姿态和落脚高度，已构建，未测试。 |
+| 2026-12-29 | [右臂姿态](../src/presentation/stage/command-room/warsong-chief.mjs)从锁骨开始前送。[衣发](../src/presentation/stage/command-room/warsong-wind.mjs)按战旗的阵风调整，发梢与衣摆分段跟随。 | 制作人要求整条右臂指向屏幕，头发和衣服也要随风吹动。局外整备已构建，未测试。 |
+| 2026-12-29 | [兽族整备](../src/presentation/stage/command-room/warsong.mjs)调整肩肘、握斧与头颈，旗面解除狼头高度约束，以相机深度区分格罗姆、旗布和恐狼。 | 制作人截图指出右臂弯折、旗帜扭曲，要求持斧向外伸臂、微仰头并让旗面遮狼不遮人。已构建，未测试。 |
+| 2026-12-29 | 兽族整备调整右臂和斧柄朝向，右脚与[岩坡](../src/presentation/stage/command-room/warsong-ground.mjs)一起抬高。[战旗](../src/presentation/stage/command-room/warsong-standard.mjs)按恐狼当前头顶和双耳的位置抬升。 | 制作人要求斧子指向屏幕外、加高右脚山坡，并反馈旗子穿入狼头。仅改局外画面，已构建，未测试。 |
+| 2026-12-29 | [格罗姆](../src/presentation/stage/command-room/warsong-chief.mjs)调整肩胯朝向、握点高差与前后步。[恐狼](../src/presentation/stage/command-room/warsong-wolf.mjs)放大约四成，身体移到角色背后，头颈向前伸出并张口咆哮。 | 制作人要求人物贴近图 2、3，巨狼参考图 4。同步调整旗面与后方旗阵。仅改兽族整备，已构建，未测试。 |
+| 2026-12-29 | [赤岩峡谷](../src/presentation/stage/command-room/warsong.mjs)接入执旗持斧的格罗姆、独立待机的恐狼和风动战旗。 | 制作人提供四张参考，要求狼在身后。采用图 2 的握旗垂斧和图 4 的错步踏高。仅改本地对战整备，已构建，未测试。 |
+| 2026-12-29 | [伊利丹握刀与脚位](../src/presentation/stage/command-room/moonwell-hunter.mjs)改为前后错位，蹄部横向和纵深缩小 10%。[岩台](../src/presentation/stage/command-room/moonwell.mjs)按落点改为前低后高。 | 制作人要求对照手办调整双刃和双脚，反馈原蹄部过大。缩小比例为本轮看样选择。已构建，未实机验收。 |
+| 2026-12-29 | [月井阵风](../src/presentation/stage/command-room/moonwell-wind.mjs)带动马尾、后发、鬓发与腰部衣料向右扬起，发梢和布边分段响应。云雾和落叶同步加速。 | 制作人要求参照原图加强向右的风。仅改暗夜整备，已构建，未实机验收。 |
 | 2026-12-29 | [伊利丹双刃](../src/presentation/stage/command-room/moonwell-fire.mjs)刀身与光晕宽度放大至上一版的 1.3 倍，保留握点和护手尺寸。 | 按制作人指定倍率调整，仅改整备展示。已构建，未实机验收。 |
 | 2026-12-29 | [伊利丹双刃朝向](../src/presentation/stage/command-room/moonwell-hunter.mjs)增加双腕后收角度，两臂分向外转，让刀面更多朝向侧面。 | 制作人反馈刀面与屏幕过于平行。仅改整备握姿，已构建，未实机验收。 |
 | 2026-12-29 | [伊利丹握姿](../src/presentation/stage/command-room/moonwell-hunter.mjs)减小左右手腕上翻，按追加反馈继续下调约 15°，再向身后旋转 8°。保留低蹲、肘位和分段光晕。 | 依据制作人两轮截图反馈，仅改整备展示。已构建，未实机验收。 |
@@ -566,6 +615,11 @@ node test/browser.mjs
 | 2026-12-29 | [七族统一取景](../src/presentation/stage/command-room/index.mjs)，箭头回到两侧中间，魔兽四族增加随人物转动的实体内盘。 | 依据制作人对人类和暗夜精灵整备截图的反馈。亡灵指定死亡骑士，其他三族从候选中选用大法师、剑圣和恶魔猎手。已构建，未实机验收。 |
 | 2026-12-29 | [四族对战整备](../src/presentation/ui/README.md#对战大厅-05)新增四套独立布景，按身体和装备分别确定站位与取景，修正近景 PBR 贴图缩放。 | 制作人要求替换复用的星际场景并重选角色。仅本地整合版构建，未做实机验收。 |
 | 2026-12-29 | [建筑和单位积雪调整](../src/presentation/stage/environment/README.md#model-snow) | 制作人希望保留雪后变化并缓解星际人族泛白。WCSC 复用现有材质和两层噪声，按表面朝向、队色和发光强度调整雪与冰。已构建，未实机验收。 |
+| 2026-12-29 | [大厅 53](gameplay/frontier-tavern/README.md) 制作人希望漩涡收进中央桌。保留战场回正，光带末端收向玻璃内沿 | 整合版 `0b69570c47bc`。实机核对入场画面、耗时与低频触发，未做跨设备验证。 |
+| 2026-12-29 | [大厅 52](gameplay/frontier-tavern/README.md) 旋转加快，落桌前减速回正，帧间隔偏长时错开场景重绘 | 整合版 `dc397c01243c`。主入口实测最大 35°，桌面交接时 0°。未做跨设备验证。 |
+| 2026-12-29 | [大厅 51](gameplay/frontier-tavern/README.md) 桌沿提前露出，战场不再缩成光点。交接时错开两套场景的重绘 | 整合版 `802e1193c810`。1440 × 810 下，两次单独计时的穿梭段最长帧间隔均约 17 毫秒。未做跨设备验收。 |
+| 2026-12-29 | [大厅 50](gameplay/frontier-tavern/README.md) 延长旋转阶段，先形成漩涡再展开大厅，增加收口声 | 整合版 `f41d094c6299` 核对实机画面、耗时、音效与静音触发。未录制或试听。 |
+| 2026-12-29 | [大厅 49](gameplay/frontier-tavern/README.md) 以桌心为穿梭光轨消失点，镜头从 3.6 秒缩至 1.6 秒，调整预载次序和窗口转动时的取景余量 | WC3 整合版 `6bab1b3e45ba` 已核对入场画面与耗时。预载后最长间隔 67 ms，未测其他设备。 |
 | 2026-12-29 | [大厅 41](gameplay/frontier-tavern/README.md) 把外围投影与实际落座挂钩，取消固定桌面发光件 | 保留中央沙盘和原有镜头，外围空桌仅在悬停时亮边。待制作人体验。 |
 | 2026-12-29 | [大厅 40](gameplay/frontier-tavern/README.md) 用随机选取的常客替代固定沙盘观众和侧廊步兵 | 原灯光和镜头不变。本地核对七种形象的地板路径、同线同步和模拟好友。 |
 | 2026-12-29 | [大厅 39](gameplay/frontier-tavern/README.md) 按制作人要求精简常驻 NPC，撤除旧坐客占位 | 沿用原灯光和镜头，三人补位上限与退场时机为初版参数，待实机确认。 |

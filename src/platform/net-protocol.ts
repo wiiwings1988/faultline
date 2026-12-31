@@ -28,6 +28,7 @@ import type {
   RoomChatEntry,
   RoomMapRef,
   RoomSeatRole,
+  RoomSetupSeat,
   RoomStateSnapshot,
   RoomSummary,
   SyncMode,
@@ -110,6 +111,8 @@ export type ClientMessage =
   | {type: 'list_rooms'}
   | {
       type: 'create_room'
+      mapBased?: boolean
+      setupSeats?: readonly RoomSetupSeat[]
       name?: string
       teamSize?: 1 | 2 | 3 | 4
       map?: RoomMapRef
@@ -123,7 +126,7 @@ export type ClientMessage =
       fillCpu?: boolean
       syncMode?: SyncMode
     }
-  | {type: 'join_room'; code: string; race?: Sc2Race; rosterMode?: RosterMode; password?: string}
+  | {type: 'join_room'; code: string; race?: Sc2Race; rosterMode?: RosterMode; password?: string; invitation?: string; team?: number}
   | {type: 'leave_room'}
   | {
       type: 'update_room'
@@ -142,6 +145,7 @@ export type ClientMessage =
       type: 'update_seat'
       team: number
       role?: RoomSeatRole
+      fixedCpu?: boolean
       race?: Sc2Race | 'random'
       rosterMode?: RosterMode
       aiProfile?: Exclude<AiProfile, 'none'>
@@ -158,6 +162,7 @@ export type ClientMessage =
   | {type: 'quick_join'; teamSize?: 1 | 2 | 3 | 4; race?: Sc2Race; rosterMode?: RosterMode}
   | {
       type: 'mm_join'
+      rules?: MatchRules
       teamSize: 1 | 2 | 3 | 4
       race?: Sc2Race | 'random'
       rosterMode?: RosterMode
@@ -180,7 +185,8 @@ export type ClientMessage =
 
 export type ServerMessage =
   | ({type:'tavern'} & TavernEvent)
-  | {type: 'welcome'; playerId: string; token: string; name: string; serverVersion: string}
+  | {type: 'welcome'; playerId: string; token: string; name: string; serverVersion: string;
+      supportsPreparation?: boolean; supportsQuickMatch?: boolean; serverNow?:number; restoringRoom?: string}
   | {type: 'room_list'; rooms: readonly RoomSummary[]}
   | {type: 'mm_state'; matchmaking: MatchmakingStateSnapshot}
   | {type: 'room_state'; room: RoomStateSnapshot; customLayout?: LocalData | null}

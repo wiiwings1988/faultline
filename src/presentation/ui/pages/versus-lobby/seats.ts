@@ -1,7 +1,12 @@
-import {badges as crests,hasWcAssets} from './view.ts'
-import {BRAINS, LEVELS, Lineup, RACE_CHOICES, RACE_TITLE, ROSTER_TITLE, occupant, raceLabel, type Seat, type Side} from './lineup.ts'
+import type {RoomStateSnapshot} from '../../../../application/contracts.ts'
+import {colorForTeam,teamIdForSlot} from '../../../../domain/shared.ts'
+import type {UIMultiplayerService,UIServices} from '../../types.ts'
+import {factionSeal} from './tavern-art.ts'
+import {seatRaceChoices} from './view.ts'
+import {BRAINS, Lineup, RACES, ROSTER_TITLE, canInviteSeat, occupantNames, raceLabel, type Seat, type Side} from './lineup.ts'
 
-const sides = ['我方','敌方']
+const teamId = (seat:Seat) => teamIdForSlot(seat.team,seat.index)
+const canBatch = (seat:Seat) => !seat.pending && (seat.role==='cpu'||seat.role==='open')
 const button = (label:string, cls='v19-btn') => {
   const b = document.createElement('button')
   b.type = 'button'
@@ -21,15 +26,16 @@ function raceBadge(race: Seat['race']) {
     mark.setAttribute('aria-hidden','true')
     return mark
   }
-  const badge = document.createElement('img')
-  badge.src = crests[race]
-  badge.alt = ''
-  badge.draggable = false
-  return badge
+  return factionSeal(race)
 }
 
-type Change = 'seats' | 'mode' | 'self'
-type Batch = {task:'fill'|'set'|'clear', side:'both'|'ally'|'foe'}
+type Change = 'seats' | 'self'
+type Batch = {task:'fill'|'set'|'clear', side:'both'|'first'|'second'}
+type HostAction = 'transferHost'|'kick'
+type Callbacks = {
+  invite:(side:Side, team?:number)=>void
+  updateSeat:(patch:Parameters<UIMultiplayerService['updateSeat']>[0])=>void
+}
 
 /** Roster editing stays inside the panel. The native dialog traps focus;
  * select and key events from here are not lobby or battlefield commands. */
@@ -38,19 +44,24 @@ export class SeatPanel {
   private readonly form: HTMLElement
   private readonly options: HTMLElement
   private readonly title: HTMLElement
-  private readonly error: HTMLElement
   private readonly apply: HTMLButtonElement
   private readonly roster: HTMLElement
   private readonly panel: HTMLElement
   private readonly list: HTMLElement
+  private readonly batchButton: HTMLButtonElement
   private normalGame = true
+  private room?: RoomStateSnapshot
+  private host = true
+  private scripted = false
   private last = ''
+  private structure = ''
 
   constructor(
     private readonly root: HTMLElement,
     private readonly lineup: Lineup,
     private readonly change: (type:Change)=>void,
-    private readonly mode: 'solo'|'room'|'match' = 'solo',
+    private readonly playSound?: UIServices['playSound'],
+    private readonly callbacks?: Callbacks,
   ) {
     this.roster=root.querySelector<HTMLElement>('.vs-roster')!
     this.panel=root.querySelector<HTMLElement>('.vs-offline-body')!
@@ -58,38 +69,27 @@ export class SeatPanel {
     this.picker=document.createElement('dialog')
     this.picker.className='vs-seat-editor'
     this.picker.setAttribute('aria-label','席位配置')
-    this.form=el('section','vs-editor-body v19-boiler-box')
+    this.form=el('section','vs-editor-body vs-frame v19-plate-box')
     const header=el('header','vs-editor-title')
     this.title=el('h3','')
     const close=button('×','v19-btn vs-editor-close')
     close.setAttribute('aria-label','关闭')
     const cancel=button('取消')
-    close.onclick=cancel.onclick=()=>this.picker.close()
+    const dismiss=()=>{this.playSound?.('close');this.close()}
+    close.onclick=cancel.onclick=dismiss
     header.append(this.title,close)
     this.options=el('div','vs-options')
-    this.error=el('div','vs-editor-error')
-    this.error.setAttribute('role','alert')
     const actions=el('footer','')
     this.apply=button('确定','v19-btn amber')
+    // Local edits already sound through the parent page's change callback.
+    this.apply.addEventListener('click',()=>{if(this.room)this.playSound?.('confirm')})
     actions.append(cancel,this.apply)
-    this.form.append(header,this.options,this.error,actions)
+    this.form.append(header,this.options,actions)
     this.picker.append(this.form)
-    this.picker.onclick=e=>{if(e.target===this.picker)this.close()}
+    this.picker.onclick=e=>{if(e.target===this.picker)dismiss()}
     root.append(this.picker)
-    const modes=this.panel.querySelector<HTMLElement>('.vs-modes')!
-    for (let n=1;n<=4;n++){
-      const b=button(n+'V'+n)
-      b.dataset.teamSize=String(n)
-      b.onclick=()=>{
-        if(n===lineup.size)return
-        lineup.resize(n)
-        change('mode')
-      }
-      modes.append(b)
-    }
-    const batch=this.panel.querySelector<HTMLButtonElement>('[data-vs-batch]')!
-    batch.hidden=this.mode!=='solo'
-    batch.onclick=()=>this.batch()
+    this.batchButton=this.panel.querySelector<HTMLButtonElement>('[data-vs-batch]')!
+    this.batchButton.onclick=()=>this.batch()
   }
 
   get editing(){return this.picker.open}
@@ -98,12 +98,11 @@ export class SeatPanel {
 
   private field<T extends string>(label:string, values:Partial<Record<T,string>>, selected:T, update:(k:T)=>void, badges=false) {
     const section=el('section','vs-option-row')
-    const group=el('div','vs-radio')
+    const group=el('div',badges?'vs-radio vs-race-options':'vs-radio')
     group.setAttribute('role','group')
     group.setAttribute('aria-label',label)
     section.append(el('h4','',label),group)
     for(const key of Object.keys(values) as T[]){
-      if (badges && !hasWcAssets && key.startsWith('wc_')) continue
       const b=button('')
       if(badges)b.append(raceBadge(key as Seat['race']))
       b.append(el('span','vs-radio-label',values[key]!))
@@ -118,6 +117,9 @@ export class SeatPanel {
           peer.setAttribute('aria-pressed','false')
         }
         select(true)
+        const race=badges && RACES.find(id=>id===String(key))
+        if(race)this.playSound?.('faction',race)
+        else this.playSound?.('click')
         update(key)
       }
       group.append(b)
@@ -127,174 +129,264 @@ export class SeatPanel {
   }
 
   private start(title:string) {
+    this.playSound?.('popup')
     this.options.replaceChildren()
     this.title.textContent=title
-    this.error.textContent=''
     this.apply.textContent='确定'
   }
 
-  private edit(source:Seat,adding=false) {
-    const draft={...source}
-    const self=draft.role==='self',wasSize=this.lineup.size
-    const replacement=adding && source.index<=wasSize && source.role==='cpu'
-    this.start((adding?'新增玩家':'编辑席位')+' · '+sides[draft.team]+' '+draft.index)
-    if(adding){
-      draft.role='player'
-      draft.name=''
-      this.apply.textContent='添加'
+  private get locked(){ return !!this.room && (this.room.status!=='lobby'||!!this.room.countdownEndsAt) }
+  private get showStrategy(){ return !!this.room || this.normalGame || this.lineup.capacity>2 }
+
+  private save(draft:Seat) {
+    if(draft.pending)return
+    if(draft.role!=='cpu')draft.fixedCpu=false
+    if (!this.room) {
+      this.lineup.save(draft)
+      return
     }
-    const field=el('label','vs-name-field')
-    const input=document.createElement('input')
-    input.type='text'
-    input.autocomplete='off'
-    input.maxLength=14
-    input.placeholder='输入玩家名称'
-    input.value=draft.name
-    field.append(el('span','','玩家名称'),input)
+    const team=teamId(draft)
+    const {race,rosterMode,role,profile}=draft
+    if(role==='self')this.callbacks?.updateSeat({team,race,rosterMode})
+    else if(role==='cpu')this.callbacks?.updateSeat({team,role,race,rosterMode,aiProfile:profile,fixedCpu:!!draft.fixedCpu})
+    else if(role==='empty'||role==='open')this.callbacks?.updateSeat({team,role})
+  }
+
+  private invite(side:Side,seat?:Seat) {
+    this.close()
+    this.callbacks?.invite(side,seat ? teamId(seat) : undefined)
+  }
+
+  private move(source:Seat) {
+    this.start('换到'+this.lineup.campLabel(source))
+    const message=source.role==='cpu'?'该电脑将接替你原来的位置。':'你原来的位置将留空。'
+    this.options.append(el('p','vs-editor-note',message+'换位后请确认双方阵容。'))
+    this.apply.textContent='确认换位'
+    this.apply.onclick=()=>{
+      this.close()
+      this.callbacks?.updateSeat({team:teamId(source),takeSeat:true})
+    }
+    this.picker.showModal()
+  }
+
+  private manage(source:Seat) {
+    this.start('管理席位 · '+source.name)
+    let task:HostAction='transferHost'
+    const note=el('p','vs-editor-note')
     const update=()=>{
-      field.hidden=draft.role!=='player'
-      race.hidden=draft.role==='empty'
-      roster.hidden=race.hidden||draft.role==='open'||(draft.race!=='terran'&&draft.race!=='random')
-      roster.querySelector('h4')!.textContent=draft.race==='random'?`抽到${RACE_TITLE.terran}时使用`:'人族编制'
-      difficulty.hidden=draft.role!=='cpu' || !strategies && draft.index===1 && wasSize===1
-      this.error.textContent=''
-      const msg=draft.role==='player'?'玩家名称仅用于本地排阵，不发送邀请。':
-        draft.role==='open'?'为稍后加入的玩家保留此位置。':''
-      hint.textContent=(adding && draft.index>wasSize?'队伍将扩为 '+draft.index+'V'+draft.index+'。':
-        replacement?'确认后将替换本席电脑。':'')+msg
+      note.textContent=task==='kick'
+        ? '将「'+source.name+'」移出本局。'
+        : '「'+source.name+'」将接手地图、规则和其他席位的管理。'
+      this.apply.textContent=task==='kick'?'确认移出':'确认移交'
     }
-    if(!self)this.field<Seat['role']>('席位',{player:'玩家',cpu:'电脑',open:'预留',empty:'空位'},draft.role,k=>{
-      draft.role=k
+    this.field<HostAction>('房主操作',{transferHost:'移交房主',kick:'移出房间'},task,key=>{task=key;update()})
+    this.options.append(note)
+    update()
+    this.apply.onclick=()=>{
+      this.close()
+      this.callbacks?.updateSeat({team:teamId(source),[task]:true})
+    }
+    this.picker.showModal()
+  }
+
+  private edit(source:Seat) {
+    if(this.locked||source.pending)return
+    if(source.role==='player'){if(this.host)this.manage(source);return}
+    const draft={...source}
+    const self=draft.role==='self'
+    if(!self && !this.host){if(canInviteSeat(source))this.move(source);return}
+    this.start('编辑席位 · '+this.lineup.campLabel(source))
+    const tools=el('div','vs-seat-tools')
+    if(!self){
+      this.field<Seat['role']>('席位',{cpu:'电脑',open:'空位',empty:'关闭'},draft.role,k=>{
+        draft.role=k
+        update()
+      })
+      if(this.callbacks && canInviteSeat(source)){
+        const invite=button('邀请好友到此席')
+        invite.onclick=()=>this.invite(source.team,source)
+        tools.append(invite)
+        if(this.room){
+          const move=button('换到此席')
+          move.onclick=()=>{this.close();this.move(source)}
+          tools.append(move)
+        }
+      }
+    }
+    const fixed=this.field<'replace'|'fixed'>('电脑席位',{replace:'可替换',fixed:'固定电脑'},draft.fixedCpu?'fixed':'replace',k=>{
+      draft.fixedCpu=k==='fixed'
       update()
-      if(k==='player')input.focus()
     })
-    this.options.append(field)
-    const race=this.field<Seat['race']>('种族',self?RACE_CHOICES:RACE_TITLE,draft.race,k=>{
+    const race=this.field<Seat['race']>('种族',seatRaceChoices(!self),draft.race,k=>{
       draft.race=k
       update()
     },true)
     const roster=this.field<Seat['rosterMode']>('人族编制',ROSTER_TITLE,draft.rosterMode,k=>draft.rosterMode=k)
-    const strategies=wasSize===1 && source.index===1 && this.normalGame
-    const difficulty=strategies
-      ?this.field('电脑策略',BRAINS,draft.profile,k=>draft.profile=k)
-      :this.field('预演难度',LEVELS,draft.level,k=>draft.level=k)
+    const strategies=this.field<Seat['profile']>('电脑策略',BRAINS,draft.profile,k=>draft.profile=k)
     const hint=el('p','vs-editor-note')
-    this.options.append(hint)
+    this.options.append(tools,hint)
+    const update=()=>{
+      fixed.hidden=draft.role!=='cpu'
+      race.hidden=draft.role!=='cpu'&&!self
+      roster.hidden=race.hidden || (draft.race!=='terran'&&draft.race!=='random')
+      roster.querySelector('h4')!.textContent=draft.race==='random'?'抽到泰伦帝国时使用':'人族编制'
+      strategies.hidden=draft.role!=='cpu' || !this.showStrategy
+      tools.hidden=!tools.childElementCount || draft.role!==source.role || !!draft.fixedCpu
+      hint.textContent=draft.role==='empty'?'关闭后无人参战，也不允许玩家加入此席。':
+        draft.role==='open'?'该席不安排电脑，可邀请玩家加入。':
+        draft.role==='cpu'?draft.fixedCpu?'固定电脑保留到开战，不接受邀请或匹配。':
+          '真人入席后电脑让位。公开招募时会等待真人入席。':''
+    }
     update()
     this.apply.onclick=()=>{
-      draft.name=input.value.trim()
-      const err=this.lineup.checkName(draft)
-      if(err){this.error.textContent=err;input.focus();return}
       this.close()
-      this.lineup.save(draft)
-      this.change(self?'self':wasSize!==this.lineup.size?'mode':'seats')
+      this.save(draft)
+      if(!this.room)this.change(self?'self':'seats')
       this.list.querySelector<HTMLElement>('[data-slot="'+draft.team+'-'+draft.index+'"]')?.focus({preventScroll:true})
     }
-    input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();this.apply.click()}}
     this.picker.showModal()
-    if(!field.hidden)input.focus()
   }
 
   private batch(){
+    if(!this.host || this.scripted || this.locked)return
     this.start('批量设置电脑')
     const state:Batch={task:'fill',side:'both'}
-    let profile:Seat['profile']='full', level:Seat['level']='normal'
+    let profile:Seat['profile']='full'
     let rosterMode:Seat['rosterMode']|'keep'='keep'
-    this.field<Batch['side']>('队伍',{both:'双方',ally:'我方',foe:'敌方'},state.side,key=>state.side=key)
+    let lock:'keep'|'replace'|'fixed'='keep'
+    this.field<Batch['side']>('队伍',{both:'全部',first:this.lineup.sideLabel(0),second:this.lineup.sideLabel(1)},state.side,key=>state.side=key)
     this.field<Batch['task']>('操作',{fill:'填补空位',set:'统一设置',clear:'移除电脑'},state.task,key=>{
       state.task=key
-      settings.hidden=key==='clear'||(this.lineup.size===1&&!this.normalGame)
-      roster.hidden=key==='clear'
+      settings.hidden=key==='clear'||!this.showStrategy
+      roster.hidden=fixed.hidden=key==='clear'
     })
+    const fixed=this.field<'keep'|'replace'|'fixed'>('电脑席位',{keep:'保持各自',replace:'可替换',fixed:'固定电脑'},lock,k=>lock=k)
     const roster=this.field<Seat['rosterMode']|'keep'>('人族编制',{keep:'保持各自',...ROSTER_TITLE},rosterMode,k=>rosterMode=k)
-    const settings=this.lineup.size===1
-      ?this.field<Seat['profile']>('电脑策略',BRAINS,profile,k=>profile=k)
-      :this.field<Seat['level']>('预演难度',LEVELS,level,k=>level=k)
-    settings.hidden=this.lineup.size===1&&!this.normalGame
-    this.options.append(el('p','vs-editor-note','保留已命名的玩家。填补空位时，预留席也将改为电脑。'))
+    const settings=this.field<Seat['profile']>('电脑策略',BRAINS,profile,k=>profile=k)
+    settings.hidden=!this.showStrategy
+    this.options.append(el('p','vs-editor-note','仅修改电脑和空位。真人、关闭和等待匹配确认的席位保持不变。'))
     this.apply.onclick=()=>{
-      for(const s of this.lineup.current){
-        if(s.role==='self'||s.role==='player'||(state.side==='ally'&&s.team!==0)||(state.side==='foe'&&s.team!==1))continue
-        if(state.task==='clear'){if(s.role==='cpu')s.role='empty';continue}
-        if(state.task==='fill' && s.role==='cpu' || state.task==='set' && s.role!=='cpu')continue
-        s.role='cpu'
-        if(rosterMode!=='keep'&&(s.race==='terran'||s.race==='random'))s.rosterMode=rosterMode
-        if(this.lineup.size===1)s.profile=profile
-        else s.level=level
-      }
       this.close()
-      this.change('seats')
+      for(const seat of this.lineup.current){
+        if(!canBatch(seat) || (state.side==='first'&&seat.team!==0) || (state.side==='second'&&seat.team!==1))continue
+        if(state.task==='fill' ? seat.role!=='open' : seat.role!=='cpu')continue
+        const draft={...seat}
+        draft.role=state.task==='clear'?'open':'cpu'
+        if(lock!=='keep')draft.fixedCpu=lock==='fixed'
+        if(rosterMode!=='keep'&&(seat.race==='terran'||seat.race==='random'))draft.rosterMode=rosterMode
+        draft.profile=profile
+        this.save(draft)
+      }
+      if(!this.room)this.change('seats')
     }
     this.picker.showModal()
   }
 
-  private row(s:Seat,summary=false) {
+  private status(s:Seat) {
+    if(s.pending)return '待确认'
+    if(this.scripted)return '本人'
+    if(s.role==='cpu')return this.showStrategy?BRAINS[s.profile]:'默认'
+    if(s.role==='open')return this.room && !this.room.isPrivate?'招募中':'待邀请'
+    if(s.role==='empty')return '—'
+    if(!this.room)return '—'
+    return !s.connected?'断线':s.isHost?'房主':s.ready?'已准备':'未准备'
+  }
+
+  private row(s:Seat,name:string) {
     const row=el('div','vs-slot '+s.role)
-    const waiting=this.mode!=='solo' && s.role!=='self'
-    const empty=s.role==='empty'||waiting
-    const id=s.team+'-'+s.index
+    const empty=s.role==='empty'||s.role==='open'||s.pending
     const who=el('span','vs-who')
-    who.append(el('i','vs-slot-number',String(s.index)),el('b','vs-player-name',waiting?(this.mode==='match'?'待匹配':'空位'):occupant(s)))
+    const seatType=s.role==='cpu'&&!s.pending?(s.fixedCpu?'固定电脑':'可替换电脑'):''
+    const text=el('b','vs-player-name',name)
+    text.title=seatType?name+' · '+seatType:name
+    const badge=el('i','vs-slot-number',String(this.lineup.campNumber(s)))
+    badge.style.setProperty('--shield',colorForTeam(teamId(s)))
+    who.append(badge,text)
     const species=el('span','vs-species')
-    const label=raceLabel(s.race,s.rosterMode)
-    if(!empty)species.append(raceBadge(s.race),el('span','',raceLabel(s.race,s.rosterMode,true)))
-    else species.textContent='—'
-    if(!empty)species.title=label
-    const brain=this.mode!=='solo'?(waiting?(this.mode==='match'?'自动':'开放'):(this.mode==='match'?'自己':'房主')):s.role!=='cpu'?'—':this.lineup.size>1?LEVELS[s.level]:this.normalGame?BRAINS[s.profile]:'默认'
-    const level=el('span','vs-brain',brain)
-    row.append(who,species,level)
-    if(summary||waiting)return row
+    if(!empty){
+      species.append(raceBadge(s.race),el('span','',raceLabel(s.race,s.rosterMode,true)))
+      species.title=raceLabel(s.race,s.rosterMode)
+    }else species.textContent='—'
+    const status=this.status(s)
+    const label=el('span','vs-brain',status==='—'?'':status)
+    if(s.pending){
+      row.classList.add('vs-pending')
+      row.title='匹配玩家正在确认，此席暂不可调整'
+    }else if(s.role==='cpu' && s.fixedCpu)row.classList.add('vs-fixed')
+    if(this.room && (s.role==='player'||s.role==='self')){
+      label.dataset.state=!s.connected?'offline':s.isHost?'host':s.ready?'ready':'waiting'
+    }
+    row.append(who,species,label)
+    if(this.locked||s.pending)return row
+    if(!this.host && s.role!=='self' && !canInviteSeat(s))return row
     const key=button('','vs-edit-slot')
-    key.dataset.slot=id
+    key.dataset.slot=s.team+'-'+s.index
     key.setAttribute('aria-haspopup','dialog')
-    key.setAttribute('aria-label',[sides[s.team]+s.index+'号席',occupant(s),empty?'':label,brain,'编辑'].join('，'))
-    key.title='编辑 '+occupant(s)+' · '+sides[s.team]+s.index+'号席'+(empty?'':' · '+label)
-    key.onclick=()=>this.edit(s,empty)
+    const action=s.role==='player'?'管理玩家':
+      canInviteSeat(s)?(this.host?'编辑或邀请好友':'换到此席'):'编辑'
+    key.title=[this.lineup.campLabel(s),name,seatType,species.title,status,action].filter(Boolean).join('，')
+    key.setAttribute('aria-label',key.title)
+    key.onclick=()=>this.edit(s)
     row.append(key)
-    if(s===this.lineup.opponent && s.role==='cpu'){
+    if(!this.room && s===this.lineup.opponent && s.role==='cpu'){
       const cycle=button('','vs-cycle-race')
       cycle.dataset.lobbyCmd='cycle-ai'
-      cycle.title='点击图标快速换族，点击席位选择编制 · '+label
+      cycle.title='点击图标快速换族，点击席位选择编制 · '+species.title
       cycle.setAttribute('aria-label',cycle.title)
       species.append(cycle)
     }
     return row
   }
 
-  render(normalGame:boolean) {
-    this.normalGame=normalGame
-    const sig=JSON.stringify([normalGame,this.lineup.current])
-    if(this.last===sig)return
-    this.last=sig
-    if (!this.panel.hidden) this.roster.dataset.size=String(this.lineup.size)
-    this.panel.querySelectorAll<HTMLButtonElement>('[data-team-size]').forEach(b=>{
-      const selected=Number(b.dataset.teamSize)===this.lineup.size
-      b.setAttribute('aria-pressed',String(selected))
-      b.classList.toggle('amber',selected)
-    })
-    this.list.replaceChildren(...([0,1] as Side[]).map(side=>{
-      const tray=el('section','vs-team '+(side?'vs-enemy':'vs-ally'))
-      const header=el('header','vs-team-header')
+  private tray(side:Side,names:ReadonlyMap<Seat,string>) {
+    const name=this.lineup.sideLabel(side)
+    const group=this.lineup.group(side)
+    const tray=el('section','vs-team '+(side===0?'vs-ally':'vs-enemy'))
+    const header=el('header','vs-team-header')
+    header.append(el('h3','',name))
+    if(this.host && this.callbacks){
+      const add=button('＋ 邀请','vs-key vs-add v19-btn')
+      add.dataset.inviteSide=String(side)
       const candidate=this.lineup.candidate(side)
-      const add=button('＋ 新增玩家','v19-btn vs-add')
-      add.dataset.addPlayer=String(side)
-      add.disabled=!candidate
-      add.title=candidate?'在'+sides[side]+'新增玩家':'队伍已满'
+      add.disabled=this.locked || !candidate
+      add.title=add.disabled?(group.some(s=>s.role==='empty')?'可先开启已关闭的席位':name+'暂无可邀请的席位'):'邀请好友加入'+name
       add.setAttribute('aria-label',add.title)
-      add.onclick=()=>{if(candidate)this.edit(candidate,true)}
-      header.append(el('h3','',sides[side]))
-      if(this.mode==='solo')header.append(add)
-      const labels=el('div','vs-columns')
-      for(const label of ['席位','种族 / 编制',this.mode!=='solo'?'状态':this.lineup.size===1?'策略':'难度'])labels.append(el('span','',label))
-      tray.append(header,labels,...this.lineup.group(side).map(s=>this.row(s)))
-      return tray
-    }))
+      add.onclick=()=>this.invite(side,candidate)
+      header.append(add)
+    }
+    const labels=el('div','vs-columns')
+    for(const label of ['席位','种族 / 编制',this.room?'状态':'策略'])labels.append(el('span','',label))
+    tray.append(header,labels,...group.map(s=>this.row(s,names.get(s)!)))
+    return tray
   }
 
-  summary(scope: HTMLElement){
-    for(const side of [0,1] as Side[]){
-      const rows=this.lineup.group(side).map(s=>this.row(s,true))
-      scope.querySelector('[data-team="'+side+'"]')!.replaceChildren(...rows)
+  render(normalGame:boolean,room?:RoomStateSnapshot|null,playerId?:string,scripted=false) {
+    this.normalGame=normalGame
+    this.room=room??undefined
+    this.host=!room || room.hostPlayerId===playerId
+    this.scripted=scripted
+    const current=this.lineup.current
+    const structure=JSON.stringify([room?.code,room?.hostPlayerId,room?.mapRevision,room&&playerId,this.locked,scripted,
+      current.map(s=>[s.team,s.index,s.role,s.playerId,s.pending,s.fixedCpu])])
+    // Never send an open edit to a replacement player after an incoming join, swap or map change.
+    if(this.structure!==structure){
+      this.close()
+      this.structure=structure
     }
+    const sig=JSON.stringify([structure,normalGame,room?.isPrivate,current])
+    if(this.last===sig)return
+    this.last=sig
+    const names=occupantNames(current)
+    this.roster.dataset.size=String(this.lineup.size)
+    this.list.style.setProperty('--vs-slot-count',String(this.lineup.capacity))
+    this.batchButton.hidden=!this.host||scripted
+    this.batchButton.disabled=this.locked||!current.some(canBatch)
+    if(scripted){
+      const tray=el('section','vs-team vs-ally')
+      const header=el('header','vs-team-header')
+      header.append(el('h3','','我的阵营'))
+      tray.append(header,this.row(this.lineup.self,names.get(this.lineup.self)!))
+      this.list.replaceChildren(tray)
+    }else this.list.replaceChildren(this.tray(0,names),this.tray(1,names))
   }
 }

@@ -1,0 +1,91 @@
+/* Keep the native range on top of the two visible stops. */
+.vs-rules{
+  display:flex;align-items:center;gap:1.2em;position:relative;z-index:4;
+  height:calc(89 * var(--v));min-width:0;padding-top:calc(9 * var(--v))
+}
+.vs-rules>label{flex:none;white-space:nowrap;letter-spacing:.055em}
+.vs-rule-rail{
+  --rim:clamp(5px,calc(8 * var(--v)),15px);
+  position:relative;min-width:0;flex:1;height:max(31px,calc(44 * var(--v)));
+  background:#101112;border:1px solid #665e4e;border-radius:3px;
+  box-shadow:0 1px 2px #000
+}
+.vs-rule-track{
+  position:absolute;inset:0;display:flex;
+  background:linear-gradient(#08090985,#080909b5),#161514 var(--v19-gunmetal-tile,none);
+  box-shadow:inset 0 0 5px 2px #000
+}
+.vs-rule-thumb{
+  position:absolute;left:0;inset-block:0;width:50%;border:1px solid #ce8f39;
+  background:linear-gradient(#ce781c,#6b3209);
+  border-image:var(--v19-key-amber,none) 44 fill / var(--rim) stretch;
+  transition:transform .18s ease
+}
+.vs-rules[data-rule=starcraft] .vs-rule-thumb{transform:translateX(100%)}
+.vs-rule-track span{
+  position:relative;display:flex;align-items:center;justify-content:center;width:50%;
+  letter-spacing:.11em;color:#ebddbf;text-shadow:0 1px 2px #140600
+}
+[data-rule=warcraft] .vs-rule-track span:first-of-type,
+[data-rule=starcraft] .vs-rule-track span:last-of-type{color:#ffefc8}
+#vs-preset{position:absolute;inset:0;width:100%;height:100%;appearance:none;opacity:0;touch-action:none;cursor:ew-resize;margin:0}
+#vs-preset:disabled{cursor:default}
+.vs-rule-rail:has(:disabled){filter:saturate(.69)}
+.vs-rule-rail:hover,.vs-rule-rail:focus-within{filter:brightness(1.25)}
+.vs-rule-rail:focus-within .vs-rule-track{box-shadow:inset 0 0 0 2px var(--vs-accent)}
+#game-shell .vs-rules .vs-rule-help{
+  flex:none;padding:0;width:max(29px,calc(36 * var(--v)));aspect-ratio:1;border-radius:50%;
+  border:2px solid #ae8a59;background:linear-gradient(#393631,#171718);color:#ffe3ae;
+  box-shadow:inset 0 0 2px 2px #070708,0 2px 4px #000;
+  font:600 max(18px,calc(25 * var(--v)))/1 Georgia,serif
+}
+#game-shell .vs-rules .vs-rule-help:is(:hover,[aria-expanded=true]){color:#fff6d3;border-color:#f2c47d}
+#game-shell .vs-rules .vs-special-rule{padding:0;flex:1;font-size:.92em;color:var(--vs-accent)}
+#vs-rule-card{
+  position:absolute;top:100%;inset-inline:-.35em;padding-top:.36em;outline:none;
+  font-size:clamp(13px,calc(17 * var(--v)),20px);color:var(--vs-ink)
+}
+#game-shell .vs-room .vs-rule-sheet{
+  --vs-frame:15px;--vs-key-rim:6px;padding:1.24em;filter:drop-shadow(0 8px 12px #000c)
+}
+#vs-rule-card header{display:flex;align-items:center;gap:.7em;text-shadow:0 1px 3px #000;margin-bottom:.52em;padding-bottom:.54em;border-bottom:1px solid var(--vs-line)}
+#vs-rule-card h3{margin:0;font-size:1.24em;letter-spacing:.05em;color:var(--vs-ink);white-space:nowrap}
+#vs-rule-card header span{font-size:.88em;color:var(--vs-muted)}
+#vs-rule-card header button{padding:0;margin-left:auto;min-height:0;height:30px;width:30px;flex:none;font:20px/1 Georgia;color:var(--vs-ink)}
+#vs-rule-card table{width:100%;border-collapse:collapse;text-align:center;table-layout:fixed;line-height:1.2}
+#vs-rule-card :is(th,td){height:1.95em;border-bottom:1px solid var(--vs-line);font-weight:600;text-shadow:0 1px 1px #090400}
+#vs-rule-card th:first-child{width:34%;padding-left:.36em;text-align:left;color:var(--vs-muted)}
+#vs-rule-card thead{background:#07050563}
+#vs-rule-card thead th{letter-spacing:.06em;font-weight:800}
+[data-rule=warcraft] #vs-rule-card tr>:nth-child(2),
+[data-rule=starcraft] #vs-rule-card tr>:nth-child(3){background:#be73211c;color:var(--vs-accent)}
+[data-rule=warcraft] #vs-rule-card thead tr>:nth-child(2),
+[data-rule=starcraft] #vs-rule-card thead tr>:nth-child(3){
+  background:linear-gradient(#965415,#603611);box-shadow:inset 0 -2px #f7bd60;color:#fff3ca
+}
+[data-rule=warcraft] #vs-rule-card thead th:nth-child(2)::before,
+[data-rule=starcraft] #vs-rule-card thead th:nth-child(3)::before{content:"✓";font:700 .85em sans-serif;margin-right:.35em}
+.vs-upkeep{padding:.6em .16em 0}
+.vs-upkeep h4,.vs-upkeep p{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:.24em;margin:0}
+.vs-upkeep h4{color:#f5ddad;font-size:.95em}
+.vs-upkeep h4 small{font-size:.91em;color:#bfaa8b}
+.vs-upkeep p{margin-top:.36em;font-size:.87em;white-space:nowrap}
+.vs-upkeep b{color:#f5c376;font:700 1.1em Georgia;margin-left:.35em}
+#game-shell #vs-rule-card .vs-training{width:100%;padding:.52em 0 0;margin-top:.58em;border-top:1px solid var(--vs-line);font-size:.9em;color:#f8d796}
+@media(max-width:1180px){
+  .vs-rules{gap:.45em;padding-inline:.15em}
+  #game-shell .vs-room .vs-rule-sheet{padding:15px}
+  .vs-upkeep b{margin-left:.08em}
+}
+@media(max-width:960px),(max-aspect-ratio:6/5){
+  .vs-rules{height:56px;padding-top:0}
+  #vs-rule-card{font-size:clamp(13px,2.3vw,17px)}
+}
+@media(max-width:400px){
+  .vs-rule-track span{gap:.14em;letter-spacing:.02em}
+  .vs-upkeep p span{display:grid;gap:.2em;text-align:center}
+}
+@media(max-height:510px){
+  #vs-rule-card{max-height:50vh;overflow:auto;overscroll-behavior:contain}
+}
+@media(prefers-reduced-motion:reduce){.vs-rule-thumb{transition:none}}

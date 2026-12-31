@@ -1,14 +1,20 @@
 import * as T from 'three'
-import {D, MEDIC, placementRadius, findOpenGeyser, isGasExtractorKind, isOnSc2Creep, siteAllowed, hasRelief} from '../../domain/shared.ts'
-import {SC2_ABILITIES, isSc2ProtossKind, isSc2ZergKind} from '../../units/sc2-terran.ts'
+import {D, MEDIC, placementRadius, findOpenGeyser, isGasExtractorKind, siteAllowed, hasRelief} from '../../domain/shared.ts'
+import {sc2CastPreview} from '../models/sc2-cast/preview.ts'
+import {SC2_PLACEMENT_MODELS} from '../sc2/manifest.ts'
+import {isSc2ProtossKind} from '../../units/sc2-terran.ts'
+import {isWc3Kind} from '../../units/wc3-catalog.ts'
 import {RENDER_ORDER} from '../render-order.mjs'
 import {PushGuide} from './push-guide.mjs'
 import {GhostGuide} from './ghost-guide.mjs'
+import {WcCastGuide} from './wc3-cast-guide.mjs'
+import {WcRallyFlags} from './wc3-rally.mjs'
+import {Sc2RallyPoints} from './sc2-rally.mjs'
+import {OrderQueueGuide} from './order-queue.mjs'
+import {OrderClickLayer} from './order-clicks.mjs'
 import {OrderFeedbackRig, applyTacticalGroundDepthBias} from './selection-rings.mjs'
-import {safeCompile} from './renderer.mjs'
+import {safeCompile,safeInitTexture} from './renderer.mjs'
 import {elevation} from './camera.mjs'
-
-const UTILITY_AOE_ABILITIES = new Set(['scanner_sweep', 'blinding_cloud', 'guardian_shield'])
 
 // Match makePad's outer strip (43 + 94) and its Z compression. The front
 // access ramp is separate from the elliptical deck.
@@ -167,10 +173,16 @@ export class Guides {
   #previewHolo = null
   #lastPreviewTime = null
   #discFitKey = ''
+  #abilityPlacements=new Set()
 
-  constructor(scene, sc2Factory = null) {
+  constructor(scene, sc2Factory = null, loader = null, wcFactory = null, rings = null) {
     this.scene = scene
     this.sc2 = sc2Factory
+    this.cast = new WcCastGuide(scene,loader)
+    this.rally = new WcRallyFlags(scene,loader,wcFactory)
+    this.scRally = new Sc2RallyPoints(scene,loader)
+    this.orders = new OrderQueueGuide(scene,loader,wcFactory)
+    this.clicks = new OrderClickLayer(scene,loader,rings)
     this.push = new PushGuide(scene)
     this.ghost = new GhostGuide(scene)
     this.orderRig = new OrderFeedbackRig(scene)
@@ -234,6 +246,14 @@ export class Guides {
     }
     this.#previewKind = ''
     this.#lastPreviewTime = null
+  }
+
+  #prepareAbilityPlacement(kind) {
+    if (!kind || this.#abilityPlacements.has(kind) || !this.sc2?.hasPlacementModel?.(kind)) return
+    const key=SC2_PLACEMENT_MODELS[kind]?.modelKey
+    if (!key) return
+    this.#abilityPlacements.add(kind)
+    return this.sc2.preloadModels?.([key])
   }
 
   #syncHoloPreview(kind, pos, allowed, time) {
@@ -316,7 +336,7 @@ export class Guides {
     this.line(Array.from({length: n + 1}, (_, i) => [p.x + r * Math.cos(i * 2 * Math.PI / n), p.y + r * Math.sin(i * 2 * Math.PI / n)]), color)
   }
   hasActivePings() {
-    return this.orderRig.hasActivePings() || this.#activeTacticalCount > 0
+    return this.clicks.active.length>0 || this.orderRig.hasActivePings() || this.#activeTacticalCount > 0
   }
 
   #ensureTacticalBeacon(index) {
@@ -423,7 +443,8 @@ export class Guides {
       this.#tacticalBeacons[i].root.visible = false
     }
   }
-  draw({mode, cursor, selection, frame, scenario, playerRace, tacticalPings}, ping, heightAt, time, nowSec = time, poses = null) {
+  draw(view, ping, heightAt, time, nowSec = time, poses = null, hoverId = undefined) {
+    const {mode, cursor, selection, frame, scenario, playerRace, tacticalPings}=view
     this.heightAt = heightAt
     this.relief = hasRelief(frame.map)
     this.n = 0
@@ -433,12 +454,32 @@ export class Guides {
     const race = scenario === 'sc2' ? (frame.playerRace ?? playerRace ?? 'terran') : 'terran'
     const rallyPoints = []
     let aoe = null
-    for (const e of selection) if (e.rally) {
-      const dx = e.rally.x - e.x, dz = e.rally.y - e.y
-      const n = this.relief ? Math.max(1, Math.ceil(Math.hypot(dx, dz) / 8)) : 1
-      this.line(Array.from({length: n + 1}, (_, i) => [e.x + dx * i / n, e.y + dz * i / n]), 0x3aa8e8)
-      rallyPoints.push(e.rally)
+    const sc2Plan=sc2CastPreview(view,poses ?? frame.entities,hoverId)
+    const casting=this.cast.draw(view,poses ?? frame.entities,hoverId,heightAt,time,this,sc2Plan)
+    // Captured or scripted units may need an additional projection rig.
+    for (const e of selection) {
+      if (e.team!==(frame.viewerTeam??0)) continue
+      if (e.kind==='sc2_raven') this.#prepareAbilityPlacement('sc2_auto_turret')
+      if (e.kind==='sc2_queen' || e.kind==='sc2_creep_tumor') this.#prepareAbilityPlacement('sc2_creep_tumor')
     }
+    let hasRallyModel=false
+    this.rally.begin()
+    this.scRally.begin()
+    for (const e of selection) if (e.rally) {
+      // Reforged marks the destination with a flag alone. SC2 owns its
+      // textured route. Keep the generic line only in the legacy scenario.
+      if (scenario!=='sc2' && !isWc3Kind(e.kind)) {
+        const dx=e.rally.x-e.x, dz=e.rally.y-e.y
+        const n=this.relief ? Math.max(1,Math.ceil(Math.hypot(dx,dz)/8)) : 1
+        this.line(Array.from({length:n+1},(_,i)=>[e.x+dx*i/n,e.y+dz*i/n]),0x3aa8e8)
+      }
+      if (this.rally.place(e,time,heightAt,view.playing && !view.modal && frame.winner==null) ||
+          scenario==='sc2' && this.scRally.place(e,race,time,this.relief ? heightAt : null)) hasRallyModel=true
+      else rallyPoints.push(e.rally)
+    }
+    this.rally.end()
+    this.scRally.end()
+    this.orders.draw(view,poses ?? frame.entities,time,this.relief ? heightAt : null,race)
     // Active Liberator Defender Zones & Orbital Scanner Sweeps are rendered in 3D shader space by `TacticalFieldVfx`.
     if (cursor && mode.startsWith('build:')) {
       const kind = mode.slice(6), r = placementRadius(kind)
@@ -486,44 +527,28 @@ export class Guides {
       for (const e of selection) {
         if (e.kind === 'medic' && e.team === selfTeam) this.circle(e, MEDIC.range, 0x76e4da)
       }
-    } else if (cursor && mode.startsWith('ability:')) {
+    } else if (sc2Plan?.placement) {
+      const {kind,center,allowed}=sc2Plan.placement
+      usedHoloPreview=this.#syncHoloPreview(kind,center,allowed,time)
+      if (!usedHoloPreview) this.circle(center,D[kind].r,allowed ? 0x098758 : 0xcf2a19)
+    } else if (!casting && cursor && mode.startsWith('ability:')) {
       const abilityId = mode.slice(8)
       const caster = selection.find(e=>e.heroView?.actions.some(a=>a.id===abilityId))
       const skill = caster?.heroView.actions.find(a=>a.id===abilityId)
-      const ab = SC2_ABILITIES[abilityId]
       if (caster && skill?.range && skill.range < 1200) this.circle(caster,skill.range,0x93cbeb)
       if (skill?.radius) {
         aoe = {pos:cursor,radius:skill.radius,offensive:skill.aim!=='ally'}
       } else if (abilityId==='hero:cast:Aent') {
         const free = findOpenGeyser(cursor,frame.entities)
         this.circle(free ?? cursor,free?.resource?.radius ?? 38,free ? 0x47d582 : 0xcf2a19)
-      } else if (ab?.radius) {
-        aoe = {pos: cursor, radius: ab.radius, offensive: !UTILITY_AOE_ABILITIES.has(ab.id)}
-      } else if ((mode === 'ability:land_building' || mode === 'ability:root_crawler') && selection[0]) {
-        const kind = selection[0].kind, r = D[kind].r
-        const others = frame.entities.filter(a => a.id !== selection[0].id)
-        const ok = siteAllowed(kind, cursor, others, frame.viewerTeam ?? 0, frame.map, frame.creep, Boolean(frame.cheats?.mapRevealed), frame.lingeringSight, frame.allyTeams, frame.blightZones, frame.blight) &&
-          (mode !== 'ability:root_crawler' || isOnSc2Creep(cursor, others, frame.creep))
-        usedHoloPreview = this.#syncHoloPreview(kind, cursor, ok, time)
-        if (!usedHoloPreview) {
-          this.circle(cursor, r, ok ? 0x098758 : 0xcf2a19)
-        }
-      } else if ((mode === 'ability:build_creep_tumor' || mode === 'ability:spread_creep_tumor') && selection[0]) {
-        const range = ab?.range ?? 320
-        this.circle(selection[0], range, 0x9b5cf6)
-        const ok = isOnSc2Creep(cursor, frame.entities, frame.creep) &&
-          (mode !== 'ability:spread_creep_tumor' || Math.hypot(cursor.x - selection[0].x, cursor.y - selection[0].y) <= range + 20)
-        usedHoloPreview = this.#syncHoloPreview('sc2_creep_tumor', cursor, ok, time)
-        if (!usedHoloPreview) {
-          this.circle(cursor, D.sc2_creep_tumor.r, ok ? 0x098758 : 0xcf2a19)
-        }
       }
     }
     if (!usedHoloPreview && this.#previewKind) {
       this.#clearHoloPreview()
     }
+    const nativeClick=this.clicks.draw(view,ping,poses ?? frame.entities,race,nowSec,heightAt)
     this.orderRig.update({
-      ping,
+      ping:nativeClick || (hasRallyModel && ping?.kind==='rally') ? null : ping,
       race,
       nowSec,
       time,
@@ -543,7 +568,11 @@ export class Guides {
 
   /** Pre-compile placement grid lines, gridPad, disc, baseGuide, and OrderFeedbackRig behind the loading screen. */
   async prewarm(renderer, camera, scene, fieldTarget = null, race = 'terran') {
-    if (this.#prewarmed || !renderer || !camera || !scene) return
+    if (!renderer || !camera || !scene) return
+    this.orderRig.prepareOrderTextures(race,tex=>safeInitTexture(renderer,tex))
+    if (race==='terran') await this.#prepareAbilityPlacement('sc2_auto_turret')
+    if (race==='zerg') await this.#prepareAbilityPlacement('sc2_creep_tumor')
+    if (this.#prewarmed) return
     this.#prewarmed = true
     this.n = 0
     this.line([[0, 0], [10, 0]], 0x16df84)
@@ -578,6 +607,11 @@ export class Guides {
     this.#clearHoloPreview()
     this.push.dispose()
     this.ghost.dispose()
+    this.cast.dispose()
+    this.rally.dispose()
+    this.scRally.dispose()
+    this.orders.dispose()
+    this.clicks.dispose()
     this.orderRig.dispose()
     for (const b of this.#tacticalBeacons) release(b.root)
     this.#tacticalBeacons.length = 0

@@ -2,9 +2,9 @@ import {detCos,detSin,hashMix,hashStr} from '../../units/det-math.ts'
 import {isWc3Kind,WC3_ABILITIES,WC3_UNIT_SPECS} from '../../units/wc3-catalog.ts'
 import type {Actor} from '../actor.ts'
 import {distance} from '../path.ts'
-import {D,HZ,NEUTRAL_TEAM,type Kind,type Pos} from '../shared.ts'
+import {CAST_EXTENTS,D,HZ,NEUTRAL_TEAM,type Kind,type Pos} from '../shared.ts'
 import type {Talent} from './abilities.ts'
-import {isBiological,isSummoned,spawnPoint,temporaryUnit,type HeroHost} from './hero-state.ts'
+import {heroCue,isBiological,isSummoned,spawnPoint,temporaryUnit,type HeroHost} from './hero-state.ts'
 
 type Corpse = Pos & {id:number,kind:Kind,team:number,created:number,until:number,angle?:number,artificial?:boolean}
 // miscdata.txt: DecayTime followed by BoneDecayTime.
@@ -20,6 +20,7 @@ const bodyPeriod = WC3_ABILITIES.Aexh.levelStats[0].durationSec * HZ
 export class Corpses {
   private readonly w: HeroHost
   private readonly bodies: Corpse[] = []
+  private readonly animated=new WeakSet<Actor>()
   private nextArtificialId = -1
   private readonly stores = new Map<number,Corpse[]>()
   private readonly nextBody = new Map<number,number>()
@@ -38,6 +39,7 @@ export class Corpses {
   }
 
   onDeath(a:Actor) {
+    if(this.animated.delete(a))heroCue(this.w,a,'AUan',a,'expire',1)
     this.nextBody.delete(a.id)
     for (const spirit of this.vengeance.get(a.id) ?? []) {
       if (spirit.hp <= 0) continue
@@ -119,21 +121,32 @@ export class Corpses {
   }
 
   raiseSkeletons(a:Actor, at:Pos):boolean {
-    const body = this.nearest(a,at,170)
+    const body = this.nearest(a,at,CAST_EXTENTS.Arai.corpse)
     const tech = this.w.upgrades[a.team]
     const seconds = 45 + (tech.has('Rusl') || tech.has('Rusm') ? 20 : 0)
-    if (!body || !temporaryUnit(this.w,'wc3_uske',a.team,body,seconds)) return false
+    if (!body) return false
+    const unit=temporaryUnit(this.w,'wc3_uske',a.team,body,seconds)
+    if (!unit) return false
+    heroCue(this.w,a,'Arai',unit,'spawn',1.4)
     this.take(body)
     temporaryUnit(this.w,tech.has('Rusm') ? 'wc3_uskm' : 'wc3_uske',a.team,body,seconds)
     return true
+  }
+
+  beetleCapacity(a:Actor,t:Talent) {
+    const count = this.w.actorsForTeam(a.team).filter(b => b.kind.startsWith('wc3_ucs') && b.hp > 0).length
+    return Math.min(t.power,Number(t.record?.data.E ?? 6)-count)
+  }
+
+  hasVengeanceSlot(a:Actor,t:Talent):boolean {
+    return (this.vengeance.get(a.id)?.filter(spirit=>spirit.hp>0).length ?? 0) < Number(t.record?.data.E)
   }
 
   private beetles(a:Actor,at:Pos,t:Talent) {
     const body = this.nearest(a,at,t.radius)
     const kind = 'wc3_' + t.summon
     if (!body || !isWc3Kind(kind)) return false
-    const count = this.w.actorsForTeam(a.team).filter(b => b.kind.startsWith('wc3_ucs') && b.hp > 0).length
-    const max = Math.min(t.power,Number(t.record?.data.E ?? 6)-count)
+    const max = this.beetleCapacity(a,t)
     if (max < 1) return false
     for (let i=0;i<max;i++) {
       const p = spawnPoint(this.w,kind,body)
@@ -163,10 +176,16 @@ export class Corpses {
         if (!p) break
         const unit = this.w.add(kind,body.team,p)
         this.w.emit('ready',unit)
+        if (id==='AHre'||id==='Aast') heroCue(this.w,a,id,unit,'spawn',1.6)
       } else {
         const unit = temporaryUnit(this.w,kind,a.team,body,t.seconds)
         if (!unit) break
         if (id === 'AUan' || id === 'Avng') unit.invulnerable = true
+        if (id==='Avng') heroCue(this.w,a,id,unit,'spawn',1.2)
+        if (id==='AUan') {
+          this.animated.add(unit)
+          heroCue(this.w,a,id,unit,'spawn',2.34)
+        }
         if (id === 'Avng') this.vengeance.set(a.id,[...spirits,unit])
       }
       count++

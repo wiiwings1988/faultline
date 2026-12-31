@@ -167,9 +167,12 @@ export function tokenizeJass(src: string): Tok[] {
 }
 
 class Parser {
+  private readonly toks: readonly Tok[]
   private pos = 0
 
-  constructor(private readonly toks: readonly Tok[]) {}
+  constructor(toks: readonly Tok[]) {
+    this.toks = toks
+  }
 
   private peek(): Tok { return this.toks[this.pos] }
 

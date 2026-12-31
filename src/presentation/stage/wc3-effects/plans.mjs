@@ -43,7 +43,7 @@ group('veil','sky','Aivs','follow')
 group('dispel','sun','Adis Asps Acmg')
 group('cloud','ice','Aclf','field')
 group('net','sun','Amls','tether')
-group('flare','sun','Afla AHta')
+group('flare','sun','Afla AHta Andt')
 group('bomb','ember','Agyb')
 group('rockets','iron','Aroc')
 group('warcry','sun','Amil Amic')
@@ -106,7 +106,7 @@ group('renew','grove','AEtq','aura')
 group('bolt','ember','AHfa')
 group('flare','moon','AEst Aesn')
 group('shower','moon','AEsf','aura')
-group('gate','night','AEbl')
+group('gate','night','AEbl ANbl')
 group('fan','moon','AEfk')
 group('bolt','plague','AEsh')
 group('summon','night','AEsv Avng')
@@ -142,7 +142,64 @@ group('summon','iron','ANsy')
 group('barrage','iron','ANcs')
 group('hammer','earth','ACtb')
 group('holy','grove','Anh1 Anh2')
-// Crosscraft heroes
+// Campaign heroes in Warcraft matches. Only a target-bound status follows
+// the actor. Area warnings and attack directions remain at the cast point.
+function campaign(shape,tone,id,mode='flash',life=.64,warning=false) {
+  plans.set('scx_'+id,{shape,tone,mode,life,warning,sc:true})
+}
+campaign('penetrator','iron','marshal_q','flash',.36)
+campaign('timeRift','tide','marshal_w','field',4)
+campaign('radar','iron','marshal_e')
+campaign('hyperion','ice','marshal_r','field',2,true)
+campaign('frag','iron','bastion_q','field',.45)
+campaign('overdrive','ember','bastion_w','aura',5)
+campaign('lead','iron','bastion_e','flash',.23)
+campaign('odin','iron','bastion_r','flash',1.05)
+campaign('salvo','ember','bastion_oq','field',2.4,true)
+campaign('snipe','blood','shade_q','flash',.34)
+campaign('dominate','sky','shade_w','follow',5)
+campaign('cloak','ice','shade_e')
+campaign('nuclear','blood','shade_r','field',4,true)
+campaign('muster','iron','cinder_q')
+campaign('artillery','iron','cinder_w','field',2,true)
+campaign('broadcast','iron','cinder_e')
+campaign('emitter','blood','cinder_r','follow',18)
+campaign('leap','decay','thorn_q','flash',.35)
+campaign('grip','chaos','thorn_w','field',1.5)
+campaign('fury','blood','thorn_e','flash',.35)
+campaign('apocalypse','chaos','thorn_r','field',1.5,true)
+campaign('hatch','earth','matron_q')
+campaign('transfusion','blood','matron_w')
+campaign('tumour','decay','matron_e')
+campaign('tunnel','grove','matron_r','field',3,true)
+campaign('symbiote','plague','mind_q','follow',8)
+campaign('nest','plague','mind_w')
+campaign('biomass','grove','mind_e')
+campaign('evolve','plague','mind_r','flash',1.1)
+campaign('tongue','blood','ram_q','flash',.35)
+campaign('restore','soul','ram_w','aura',4)
+campaign('cliff','earth','ram_e')
+campaign('brood','plague','ram_r')
+campaign('dash','sun','vow_q','flash',.35)
+campaign('wind','moon','vow_w','flash',.9)
+campaign('will','ice','vow_e')
+campaign('resurge','sun','vow_r','aura',2)
+campaign('blink','night','flicker_q','flash',.42)
+campaign('sever','soul','flicker_w','flash',.39)
+campaign('cloak','soul','flicker_e')
+campaign('prison','night','flicker_r','field',6)
+campaign('storm','storm','oracle_q','field',3)
+campaign('mirage','sky','oracle_w')
+campaign('feedback','decay','oracle_e')
+campaign('carrier','sky','oracle_r','field',2.5,true)
+campaign('charge','moon','weaver_q','flash',.35)
+campaign('whirl','moon','weaver_w','aura',3)
+campaign('capacitor','ice','weaver_e')
+campaign('dragoon','ice','weaver_r','flash',1)
+campaign('phaseGun','moon','weaver_dq','flash',.42)
+campaign('scatter','sky','weaver_dw')
+
+// Original Crosscraft skill ids remain valid for previously recorded events.
 group('bolt','iron','burst shockRound')
 group('rail','sun','railShot')
 group('warcry','iron','rally')
@@ -199,15 +256,14 @@ const heroDefaultTone = {
   Nalc:'plague', Nbrn:'night', Nbst:'earth', Nfir:'ember', Nngs:'tide',
   Npbm:'earth', Nplh:'ember', Nrob:'iron', Ntin:'iron',
 }
-const spearUnits = new Set(['ohun','otbk','otrb','owyv','edry','nqb1','nqb2','nqb3','ngna','ngnw'])
+const spearUnits = new Set(['ohun','otbk','otrb','owyv','edry','nqb1','nqb2','nqb3'])
 const axeUnits = new Set(['okod','nftr','nftb','nftt','nftk'])
 const waterUnits = new Set(['hwat','hwt2','hwt3'])
 const boltTones = {
   hmpr:'sun', hsor:'sky', hatw:'sky', hdhw:'sun',
   odoc:'decay', osp1:'ember', osp2:'ember', osp3:'ember', osp4:'ember', ospw:'soul',
-  unec:'blood', ubsp:'decay', uobs:'sky', uskm:'ember', ugar:'earth', uzg1:'soul',
+  unec:'blood', ubsp:'decay', uskm:'ember', ugar:'earth', uzg1:'soul',
   Ekee:'grove', edot:'storm', edtm:'storm', efdr:'moon',
-  nfsh:'sun', nfsp:'decay',
 }
 
 function meleeTone(k, st, slot, orbTone) {
@@ -243,7 +299,9 @@ export function weaponStyle(f) {
   if (st === 'wc_locust' || k === 'uloc') return {shape:'locust',tone:'plague'}
 
   const ancientMelee = (k === 'etrp' || k === 'ngst' || k === 'nggr') && slot === 1
-  if (ancientMelee || st === 'melee' || st === 'wc_slash' || st === 'wc_slash_soul') {
+  // A tree club is a normal weapon even though its 93.75 reach and siege
+  // damage class qualify for the generic siege event's wc_lob style.
+  if (k === 'emtg' || ancientMelee || st === 'melee' || st === 'wc_slash' || st === 'wc_slash_soul') {
     const tone = meleeTone(k, st, slot, orbTone)
     if (k === 'Edem') return {shape:'twin',tone}
     if (heavyMelee.has(k)) return {shape:'cleave',tone}
@@ -291,7 +349,7 @@ export function weaponStyle(f) {
     return {shape:'frost',tone:orbTone ?? 'ice'}
   }
   if (st === 'wc_arc' || k === 'echm' || k === 'Ofar' || k === 'oshm' || k === 'hgry' ||
-      k === 'npn2' || k === 'nwzg' || k === 'nwe2' || k === 'nwe3') {
+      k === 'npn2' || k === 'nwzg' || k === 'ngnw' || k === 'uobs' || k === 'nwe2' || k === 'nwe3') {
     return {shape:'arc',tone:orbTone ?? 'storm'}
   }
   if (st === 'wc_plague_lob' || st === 'wc_plague_stone' || k === 'umtw') return {shape:'stone',tone:'plague'}
@@ -302,7 +360,7 @@ export function weaponStyle(f) {
     return {shape:'stone',tone:'ember'}
   }
   if (st === 'wc_flame' || k === 'hphx' || k === 'Hamg' || k === 'Hblm' ||
-      k === 'Nfir' || k === 'nrdk' || k === 'nkog' || k?.startsWith('nlv')) {
+      k === 'Nfir' || k === 'nrdk' || k === 'nkog' || k === 'nfsh' || k === 'nfsp' || k?.startsWith('nlv')) {
     return {shape:'flame',tone:orbTone ?? (k === 'Hblm' ? 'sun' : 'ember')}
   }
   if (st === 'wc_arrow_grove') return {shape:'arrow',tone:'grove'}
@@ -311,7 +369,7 @@ export function weaponStyle(f) {
   if (k === 'Nbrn') return {shape:'arrow',tone:orbTone ?? 'night'}
   if (k === 'Nngs') return {shape:'arrow',tone:orbTone ?? 'tide'}
   if (k === 'owtw') return {shape:'arrow',tone:'earth'}
-  if (k === 'hgtw') return {shape:'arrow',tone:'iron'}
+  if (k === 'hgtw' || k === 'ngna') return {shape:'arrow',tone:'iron'}
 
   if (k && Object.hasOwn(boltTones, k)) return {shape:'bolt',tone:orbTone ?? boltTones[k]}
   if (st === 'wc_blight') return {shape:'blight',tone:'plague'}

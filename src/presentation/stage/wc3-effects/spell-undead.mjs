@@ -495,11 +495,7 @@ export function drawUndeadSpellLanding(b,s,p,age) {
     return true
   }
   if(s.id==='Afak') {
-    // Destroyer Orb of Annihilation: obsidian-violet ray + 72-radius void shockwave!
-    const r=Math.max(46,s.radius||72)
-    if(age<.16 && safeSpan(s.start,p)>8) {
-      b.line(s.start,p,2.6,0xb842ff,(1-age/.16)*.72,1.1)
-    }
+    const r=s.radius
     const foot=b.floor(p.clone(),2)
     b.arc(foot,r*sat(u*2.1),0,TAU,2,0xc84eff,fade,0,true)
     b.ink.glow(p,22*(1-.3*u),0x1c0d2e,fade*.78)
@@ -512,11 +508,6 @@ export function drawUndeadSpellLanding(b,s,p,age) {
     return true
   }
   if(s.id==='ANba') {
-    // Dark Ranger Black Arrow: dark necrotic fletching streak + skeleton-curse brand.
-    if(age<.15 && safeSpan(s.start,p)>8) {
-      b.ink.link(s.start,p,1.6,0x221033,1-age/.15)
-      b.line(s.start,p,.85,0xd268ff,1-age/.15)
-    }
     b.ink.glow(p,16,0x1d0e2b,fade*.75)
     b.arc(p,15*sat(u*3),0,TAU,1.05,0xc852ff,fade)
     for(let i=0;i<lod(s,5,3);i++) {

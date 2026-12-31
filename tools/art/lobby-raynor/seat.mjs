@@ -143,16 +143,20 @@ function footrest(stack){
   const first=1401,end=1982
   const section=i=>i>=3&&i<191?1:i>=191&&i<632?2:i>=first&&i<end?3:0
   const box=new T.BufferGeometry()
-  const indices=[],triangles=stack.index.array
+  const indices=[],lowerTier=[],triangles=stack.index.array
   for(let j=0;j<triangles.length;j+=3){
     const a=triangles[j],b=triangles[j+1],c=triangles[j+2]
     if(section(a)!==section(b)||section(a)!==section(c))throw Error('Armory case boundaries changed')
     if(section(a)===3)indices.push(a-first,b-first,c-first)
+    // Keep all the supporting cases. Unload the three upper cases to open
+    // the view over the parapet without changing the seat or footrest.
+    if(a<2375||a>=4118)lowerTier.push(a,b,c)
   }
   for(const [key,attr] of Object.entries(stack.attributes)){
     const n=attr.itemSize
     box.setAttribute(key,new T.BufferAttribute(attr.array.slice(first*n,end*n),n,attr.normalized))
   }
+  stack.setIndex(lowerTier)
   box.setIndex(indices)
   fitCase(box,0,end-first,30.5,8,v(7.1,caseHeight,9.4),-5.72,6.34)
   // Set the seat back enough to clear the tucked shin and heel.
@@ -165,6 +169,9 @@ function freezeProps(parent,source,include=()=>true) {
   source.updateMatrixWorld(true)
   source.traverse(mesh=>{
     if(!mesh.isMesh||!include(mesh.material.name))return
+    // The upright spare leaned against the removed tier. The two rifles
+    // inside the open box stay with the front of the set.
+    if(mesh.material.name==='crates_Gun'&&mesh.geometry.attributes.position.count===1278)return
     const g=mesh.geometry.clone()
     const {normal,position}=g.attributes
     if(mesh.isSkinnedMesh){
@@ -210,7 +217,7 @@ freezeProps(scene,stack,name=>['crates_Standard_6','crates_Gun'].includes(name))
 const far=new T.Group()
 far.name='Stores'
 scene.add(far)
-for(const [name,x,z,size,turn] of [['right',23,-29,31,-36],['left',-34,-22,32,-22]]){
+for(const [name,x,z,size,turn] of [['right',32,-16,23,-36],['left',-40,-15,24,-22]]){
   const {scene:props}=await load(name)
   props.rotation.y=turn*deg
   props.scale.setScalar(size)

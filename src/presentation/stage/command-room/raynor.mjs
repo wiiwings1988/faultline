@@ -1,7 +1,9 @@
 // PLACEHOLDER_SC2. Raynor, the C-14 and the open case share a seated origin.
-// The extra stores and the deck stay behind when the player turns the seat.
+// Actor and scenery share the same fixed stage. Dragging orbits the camera.
 import * as T from 'three'
 import {cigarette,puff} from './raynor-smoke.mjs'
+import {armorDamage} from './raynor-damage.mjs'
+import {battlefront} from './raynor-front.mjs'
 
 const {sin,cos}=Math
 const vec=(x=0,y=0,z=0)=>new T.Vector3(x,y,z)
@@ -36,19 +38,18 @@ function surfaces(root,envMap){
   })
 }
 
-function fittings(root,wall,kits){
+function fittings(root,kits){
   const apronPBR=kits.base('apron')
-  for(const map of Object.values(apronPBR))map.repeat.set(4,4)
-  const floor=new T.Mesh(new T.PlaneGeometry(240,240),new T.MeshStandardMaterial({
+  for(const map of Object.values(apronPBR))map.repeat.set(4,2.3)
+  const floor=new T.Mesh(new T.PlaneGeometry(240,138),new T.MeshStandardMaterial({
     ...apronPBR,color:0x75899e,metalness:.68,roughness:.74,normalScale:new T.Vector2(.3,.3),
   }))
   floor.rotation.x=-Math.PI/2
   floor.position.y=.02
   floor.receiveShadow=true
-  wall.wrapS=wall.wrapT=T.MirroredRepeatWrapping
-  const back=new T.Mesh(new T.PlaneGeometry(168,115),new T.MeshBasicMaterial({map:wall,color:0x535e78}))
-  back.position.set(1,21,-48)
-  root.add(floor,back)
+  // End the deck at the lip of the open bay.
+  floor.position.z=51
+  root.add(floor)
   const blue=new T.PointLight(0x92c8ff,155,25,1.85)
   blue.position.set(16,15,-2)
   const amber=new T.PointLight(0xff9342,46,16,1.85)
@@ -94,7 +95,7 @@ function idle(room,seat){
     const phase=t%11.8
     // Head starts inside the collar at +16 degrees. Share the remaining
     // turn with the eyes, with stops so a drag cannot twist the neck around.
-    const bearing=Math.atan2(camera.position.x-.48,camera.position.z)-seat.rotation.y-.286
+    const bearing=Math.atan2(camera.position.x-pivotX,camera.position.z)-seat.rotation.y-.286
     const attend=T.MathUtils.smoothstep(t-settle,.1,1.32)
     const gaze=T.MathUtils.clamp(bearing*.76,-.23,.235)*(.24+.76*attend)+.012*sin(.82*t)
     const focus=T.MathUtils.clamp(bearing-gaze,-.14,.14)
@@ -109,6 +110,18 @@ function idle(room,seat){
   }
 }
 
+// Orbit around the seat pivot. Rotate the pointer offset with the camera so
+// the original three-quarter view, drag direction and launch move are retained.
+const pivotX=.48
+export function projectArmory(camera,turn,x,y,t,order,span){
+  const azimuth=-(turn<0?.23:.65)*turn+.025*order
+  const c=cos(azimuth),s=sin(azimuth),radius=82-10*order
+  const offset=x*3.1+.5*sin(t*.42)-pivotX
+  camera.position.set(pivotX+c*offset+s*radius,32.2+y*1.12-order*2.8,c*radius-s*offset)
+  camera.lookAt(pivotX*(1-c),15+order*2.03,pivotX*s)
+  camera.fov=2*Math.atan(T.MathUtils.lerp(span,42,order)/164)*180/Math.PI
+}
+
 export function createArmory(scene,library,wall,kits){
   const root=new T.Group()
   root.name='Raynor armory'
@@ -116,17 +129,20 @@ export function createArmory(scene,library,wall,kits){
   scene.add(root)
   const seat=library.terran.scene
   surfaces(seat,library.finish.envMap)
-  fittings(root,wall,kits)
+  fittings(root,kits)
+  const outside=battlefront(root,wall,library.siege)
   const stores=seat.getObjectByName('Stores')
   root.add(stores,seat)
   const animate=idle(root,seat)
-  // Keep the viewer's orbit clear of the tall cases behind the shoulders.
+  const damage=armorDamage(root,seat)
+  // Register the seated rig once, after resolving its attachment points.
   root.scale.setScalar(1.24)
-  root.position.set(.48,0,-4.96)
-  return {root,update(t,attention,order,turn,camera){
-    // The illustrated three-quarter view is the neutral drag position.
-    seat.rotation.y=-.565+(turn<0?.23:.65)*turn-.025*order
-    seat.position.set(-4*sin(seat.rotation.y),0,4-4*cos(seat.rotation.y))
+  root.position.set(pivotX,0,-4.96)
+  seat.rotation.y=-.565
+  seat.position.set(-4*sin(seat.rotation.y),0,4-4*cos(seat.rotation.y))
+  return {root,update(t,_attention,order,_turn,camera){
     animate(t,camera,order)
+    damage(t,camera)
+    outside(t,camera)
   }}
 }

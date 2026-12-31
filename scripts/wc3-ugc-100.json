@@ -1,0 +1,810 @@
+[
+  {
+    "explicitId": "wc3_ugc_001_warchasers",
+    "relPath": "ugc/rpg-verify/01_WarChasers.w3m",
+    "title": "战魂猎手（WarChasers）",
+    "era": "暴雪地牢闯关 RPG",
+    "source": "Blizzard Entertainment (RoC 官方地牢 RPG)",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_002_rexxar_orpg",
+    "relPath": "ugc/rpg-verify/02_FoundingOfDurotar_RexxarORPG.w3x",
+    "title": "杜隆塔尔的建立·雷克萨传奇",
+    "era": "开放世界剧情 ORPG",
+    "source": "Blizzard / 社区联机版 ORPG",
+    "starts": 4
+  },
+  {
+    "explicitId": "wc3_ugc_003_xian_zhi_xia_dao",
+    "relPath": "ugc/rpg-verify/03_XianZhiXiaDao.w3x",
+    "title": "仙之侠道 1.6 经典版",
+    "era": "国风武侠防守 RPG",
+    "source": "白鸟 (仙之侠道经典版)",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_004_tian_di_jie",
+    "relPath": "ugc/rpg-verify/04_TianDiJie.w3x",
+    "title": "天地劫·幽城幻剑录",
+    "era": "奇幻武侠防守 RPG",
+    "source": "天地劫经典防守版",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_005_shen_zhi_mu_di",
+    "relPath": "ugc/rpg-verify/05_ShenZhiMuDi.w3x",
+    "title": "神之墓地 2.6d",
+    "era": "暗黑修仙防守 RPG",
+    "source": "神死魔灭 (2.6d 经典版)",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_006_xi_fang_jie_nan",
+    "relPath": "ugc/rpg-verify/06_XiFangShiJieDeJieNan.w3x",
+    "title": "西方世界的劫难 II",
+    "era": "长篇史诗剧情 RPG",
+    "source": "漆黑之牙 (西方世界的劫难 II)",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_007_cheng_hai_3c",
+    "relPath": "ugc/rpg-verify/07_ChengHai3C.w3x",
+    "title": "澄海 3C 5.56 正式版",
+    "era": "多英雄三路对抗 3C",
+    "source": "无极之魄 (澄海 3C 5.56)",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_008_x_hero_siege",
+    "relPath": "ugc/rpg-verify/08_XHeroSiege.w3x",
+    "title": "X 英雄围城（X Hero Siege 3.26）",
+    "era": "多路英雄守城 RPG",
+    "source": "Sogat (X Hero Siege 3.26)",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_009_enfos_survival",
+    "relPath": "ugc/rpg-verify/09_EnfosTeamSurvival.w3x",
+    "title": "双队竞速生存（Enfo's TS）",
+    "era": "双队竞速生存 RPG",
+    "source": "Enfo / 社区经典版",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_010_dota_allstars",
+    "relPath": "ugc/rpg-verify/10_DotAAllstars.w3x",
+    "title": "远古遗迹守卫（DotA Allstars 6.74c）",
+    "era": "5v5 三路对抗 MOBA",
+    "source": "IceFrog (v6.74c 经典版)",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_011_twilights_eve",
+    "relPath": "ugc/rpg-verify/11_TwilightsEveORPG.w3x",
+    "title": "暮光前夕（Twilight's Eve ORPG）",
+    "era": "多阶转职大型 ORPG",
+    "source": "Final Edition ORPG",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_012_huo_ying_luan_dou",
+    "relPath": "ugc/rpg-verify/13_HuoYingLuanDou.w3x",
+    "title": "火影忍者乱斗 V5.0",
+    "era": "忍术英雄乱斗 Arena",
+    "source": "火影乱斗 V5.0 正式版",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_013_extreme_candy_war",
+    "relPath": "ugc/rpg-verify/14_ExtremeCandyWar2005.w3x",
+    "title": "糖果大战 2005（Extreme Candy War）",
+    "era": "暴雪精选三路推塔 AoS",
+    "source": "Blizzard Entertainment (2005 官方精选)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_014_monolith",
+    "relPath": "ugc/rpg-verify/15_Monolith.w3x",
+    "title": "远古巨石碑（Monolith）",
+    "era": "暴雪进化策略 RPG",
+    "source": "Blizzard Entertainment (TFT 官方策略 RPG)",
+    "starts": 5
+  },
+  {
+    "explicitId": "wc3_ugc_015_death_sheep",
+    "relPath": "90-暂不兼容/(1)thedeathsheep.w3m",
+    "title": "死亡绵羊挑战（The Death Sheep）",
+    "era": "暴雪极限微操生存",
+    "source": "Blizzard Entertainment (RoC 官方微操挑战)",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_016_bomber_command",
+    "relPath": "90-暂不兼容/(6)bombercommand.w3x",
+    "title": "轰炸机指令（Bomber Command）",
+    "era": "暴雪街机爆破乱斗",
+    "source": "Blizzard Entertainment (TFT 官方街机地图)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_017_azeroth_grand_prix",
+    "relPath": "90-暂不兼容/(8)azerothgrandprix.w3x",
+    "title": "艾泽拉斯大奖赛（Azeroth Grand Prix）",
+    "era": "暴雪卡丁车道具竞速",
+    "source": "Blizzard Entertainment (TFT 官方赛车 RPG)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_018_azure_td",
+    "relPath": "90-暂不兼容/(8)azuretowerdefense.w3x",
+    "title": "碧蓝塔防（Azure Tower Defense）",
+    "era": "暴雪多路线策略塔防",
+    "source": "Blizzard Entertainment (TFT 官方策略 TD)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_019_funny_bunnies",
+    "relPath": "90-暂不兼容/(8)funnybunnysegghunt.w3x",
+    "title": "疯狂兔子寻蛋记（Egg Hunt）",
+    "era": "暴雪复活节派对 RPG",
+    "source": "Blizzard Entertainment (TFT 官方派对 RPG)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_020_skibis_castle_td",
+    "relPath": "90-暂不兼容/(10)skibi'scastletd.w3x",
+    "title": "斯基比城堡塔防（Skibi's Castle TD）",
+    "era": "暴雪塔防与小游戏合集",
+    "source": "Blizzard Entertainment (TFT 官方塔防派对)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_021_worm_war",
+    "relPath": "90-暂不兼容/(12)wormwar.w3x",
+    "title": "贪吃虫大作战（Worm War）",
+    "era": "暴雪多人贪吃蛇竞技",
+    "source": "Blizzard Entertainment (TFT 官方贪吃蛇)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_022_element_td",
+    "relPath": "ugc/pack100/001_element_td.w3x",
+    "title": "元素塔防（Element TD）",
+    "era": "元素合成塔防",
+    "source": "MrChak/Karawasa Element TD (Element TD Survivor 3.0)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_023_gem_td",
+    "relPath": "ugc/pack100/002_gem_td.w3x",
+    "title": "宝石迷宫塔防（Gem TD）",
+    "era": "宝石迷宫塔防",
+    "source": "Bryan K (Bryvx UsWest) [BK's] Gem Tower Defense ([BK's] Gem TD v3.1)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_024_green_td",
+    "relPath": "ugc/pack100/004_green_td.w3x",
+    "title": "绿色循环圈（Green TD）",
+    "era": "环形协同塔防",
+    "source": "T3mpe5t[HyE] GREEN TD V.0 (Green TD ZeRo V.0)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_025_green_circle_td",
+    "relPath": "ugc/pack100/005_green_circle_td.w3x",
+    "title": "绿色圆环塔防（Green Circle TD）",
+    "era": "高密环形塔防",
+    "source": "basability Green Circle TD (Green Circle TD v9.9)",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_026_wintermaul_td",
+    "relPath": "ugc/pack100/006_wintermaul_td.w3x",
+    "title": "凛冬迷宫塔防（Wintermaul）",
+    "era": "冰原筑墙塔防",
+    "source": "LightningZLaser Wintermaul One 9.0.6 (Wintermaul One 9.0.6)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_027_wintermaul_wars",
+    "relPath": "ugc/pack100/007_wintermaul_wars.w3m",
+    "title": "凛冬塔防大战（Wintermaul Wars）",
+    "era": "双阵营发兵塔防",
+    "source": "ziutekl Wintermaul Wars (Wintermaul Wars XII)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_028_line_tower_wars",
+    "relPath": "ugc/pack100/008_line_tower_wars.w3m",
+    "title": "线性塔防大战（Line Tower Wars）",
+    "era": "多线发兵对抗",
+    "source": "Not me. =) line tower wars 7 (Line Tower Wars 7)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_029_burbenog_td",
+    "relPath": "ugc/pack100/009_burbenog_td.w3x",
+    "title": "布尔本诺格塔防（Burbenog TD）",
+    "era": "四方汇流塔防",
+    "source": "Shvegait (Burbenog TD v2.28+)",
+    "starts": 5
+  },
+  {
+    "explicitId": "wc3_ugc_030_mafa_td",
+    "relPath": "ugc/pack100/011_mafa_td.w3x",
+    "title": "玛法女王塔防（Mafa TD）",
+    "era": "长波次迷宫塔防",
+    "source": "WarQueen Mafa TD Queen v4.5 (Mafa TD Queen v4.5 (UH))",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_031_poker_td",
+    "relPath": "ugc/pack100/012_poker_td.w3m",
+    "title": "德州扑克塔防（Poker TD）",
+    "era": "牌型合成塔防",
+    "source": "Buckyball Poker TD 2.0 (Poker TD 2.0 Final)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_032_shopping_maul",
+    "relPath": "ugc/pack100/013_shopping_maul.w3x",
+    "title": "商业街迷宫塔防（Shopping Maul）",
+    "era": "主题迷宫塔防",
+    "source": "las_vegas Shopping Maul USA 4.38 Gold (Shopping Maul USA 4.38 Gold)",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_033_sprout_td",
+    "relPath": "ugc/pack100/014_sprout_td.w3x",
+    "title": "自然萌芽塔防（Sprout TD）",
+    "era": "自然协同塔防",
+    "source": "Zoator Sprout TD (Sprout TD 1.2)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_034_spiral_td",
+    "relPath": "ugc/pack100/016_spiral_td.w3m",
+    "title": "螺旋回廊塔防（Spiral TD）",
+    "era": "螺旋迷宫塔防",
+    "source": "none (Spiral Survivor TD v.BETA)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_035_cube_defense",
+    "relPath": "ugc/pack100/017_cube_defense.w3m",
+    "title": "几何魔方塔防（Cube Defense）",
+    "era": "矩阵迷宫塔防",
+    "source": "Mattstir (Cube Defense 5.0)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_036_power_towers",
+    "relPath": "ugc/pack100/018_power_towers.w3x",
+    "title": "能量管网塔防（Power Towers）",
+    "era": "电网规划塔防",
+    "source": "Strilanc Power Towers (Power Towers v1.24)",
+    "starts": 3
+  },
+  {
+    "explicitId": "wc3_ugc_037_stronghold_tw",
+    "relPath": "ugc/pack100/019_stronghold_tw.w3x",
+    "title": "要塞攻防战（Stronghold）",
+    "era": "三路筑防对抗",
+    "source": "KubriK, (Stronghold v3.1 Pure)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_038_zoator_td",
+    "relPath": "ugc/pack100/021_zoator_td.w3x",
+    "title": "佐托尔生存塔防（Zoator TD）",
+    "era": "单人迷宫塔防",
+    "source": "Zoator (Zoator Survivor TD Final)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_039_pokemon_defense",
+    "relPath": "ugc/pack100/022_pokemon_defense.w3x",
+    "title": "精灵进化塔防（Pokemon TD）",
+    "era": "精灵收集塔防",
+    "source": "Phew (Pokemon Defense 3.0)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_040_water_td",
+    "relPath": "ugc/pack100/024_water_td.w3x",
+    "title": "深海激流塔防（Water TD）",
+    "era": "水系潮汐塔防",
+    "source": "varaX (Water TD v1.4)",
+    "starts": 6
+  },
+  {
+    "explicitId": "wc3_ugc_041_random_farm_td",
+    "relPath": "ugc/pack100/025_random_farm_td.w3x",
+    "title": "随机农场塔防（Random Farm TD）",
+    "era": "随机抽卡塔防",
+    "source": "moosnn (Random Farm TD 0.57 EN)",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_042_defend_athena",
+    "relPath": "ugc/pack100/026_defend_athena.w3x",
+    "title": "守卫雅典娜（Athena Defense）",
+    "era": "神殿英雄防守",
+    "source": "VDH (Protect Athena Statue V1.0)",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_043_moo_moo",
+    "relPath": "ugc/pack100/027_moo_moo.w3x",
+    "title": "牛头人部落防守（Moo Moo）",
+    "era": "双线英雄防守",
+    "source": "none (Moo Moo v1.6)",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_044_seven_blademasters",
+    "relPath": "ugc/pack100/028_seven_blademasters.w3x",
+    "title": "七剑圣传奇（7 Blademasters）",
+    "era": "剑圣协作闯关",
+    "source": "Keeper24 (7 Blademasters(Fixed))",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_045_eight_hero_siege",
+    "relPath": "ugc/pack100/029_eight_hero_siege.w3x",
+    "title": "八英雄围城（8 Hero Siege）",
+    "era": "八路专职守城",
+    "source": "Mardes (8 Hero Siege v 1.0)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_046_impossible_bosses",
+    "relPath": "ugc/pack100/031_impossible_bosses.w3x",
+    "title": "不可能的强敌（Impossible Bosses）",
+    "era": "高难团队副本",
+    "source": "Psyris (Impossible Bosses BetaV2E^)",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_047_spartans_300",
+    "relPath": "ugc/pack100/032_spartans_300.w3m",
+    "title": "斯巴达三百勇士（300 Spartans）",
+    "era": "温泉关死守",
+    "source": "Boroz (300 Spartans - Ultimate Version)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_048_helms_deep",
+    "relPath": "ugc/pack100/033_helms_deep.w3m",
+    "title": "圣盔谷保卫战（Helm's Deep）",
+    "era": "中土史诗攻城",
+    "source": "LiLpHiL29 (Helms Deep VP1.0)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_049_minas_tirith",
+    "relPath": "ugc/pack100/034_minas_tirith.w3x",
+    "title": "白城保卫战（Minas Tirith）",
+    "era": "多层城防战役",
+    "source": "LiLPhiL29 (Defence for Minas Tirith)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_050_custom_hero_survival",
+    "relPath": "ugc/pack100/035_custom_hero_survival.w3x",
+    "title": "自创英雄生存（Custom Hero Survival）",
+    "era": "自由技能生存",
+    "source": "hoihoi8, (hoihoi8s Custom Hero Survival v1.21)",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_051_custom_hero_line_wars",
+    "relPath": "ugc/pack100/036_custom_hero_line_wars.w3x",
+    "title": "自创英雄兵线战（CHLW）",
+    "era": "自组技能兵线",
+    "source": "Gm_skiller&13lade\\fixed (Custom Hero Line Wars  AQUA)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_052_hero_line_wars",
+    "relPath": "ugc/pack100/037_hero_line_wars.w3x",
+    "title": "英雄兵线大战（Hero Line Wars）",
+    "era": "双道极限守线",
+    "source": "Rubberneck,Surray&Sargentpeepers (Hero line Wars 9.3)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_053_fortress_survival",
+    "relPath": "ugc/pack100/038_fortress_survival.w3x",
+    "title": "堡垒末日求生（Fortress Survival）",
+    "era": "筑墙抵御巨兽",
+    "source": "Maddawg101 (Fortress Survival Alpha 4.30)",
+    "starts": 3
+  },
+  {
+    "explicitId": "wc3_ugc_054_dawn_of_the_dead",
+    "relPath": "ugc/pack100/039_dawn_of_the_dead.w3x",
+    "title": "活死人黎明（Dawn of the Dead）",
+    "era": "丧尸围城求生",
+    "source": "UN-Aquarius (Dawn Of The Dead 4.96B)",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_055_night_of_the_dead",
+    "relPath": "ugc/pack100/040_night_of_the_dead.w3x",
+    "title": "亡灵暗夜求生（Night of the Dead）",
+    "era": "战术小队求生",
+    "source": "FM_Bilouxi & (Night of the Dead II Final)",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_056_swat_aftermath",
+    "relPath": "ugc/pack100/041_swat_aftermath.w3x",
+    "title": "特警废土余生（SWAT Aftermath）",
+    "era": "辐射战术协作",
+    "source": "Red (SWAT: Aftermath)",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_057_jurassic_park",
+    "relPath": "ugc/pack100/042_jurassic_park.w3x",
+    "title": "侏罗纪荒岛求生（Jurassic Park）",
+    "era": "恐龙荒岛建造",
+    "source": "PerfectlyInsane (Jurassic Park Survival Silver FINAL)",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_058_resident_evil",
+    "relPath": "ugc/pack100/043_resident_evil.w3x",
+    "title": "生化危机求生（Resident Evil）",
+    "era": "病毒危城求生",
+    "source": "PC_master78 (Resident evil ONE)",
+    "starts": 3
+  },
+  {
+    "explicitId": "wc3_ugc_059_illidans_seven",
+    "relPath": "ugc/pack100/044_illidans_seven.w3x",
+    "title": "伊利丹七勇士（Illidan's Seven）",
+    "era": "外域恶魔防守",
+    "source": "BOESERTEDDY (Ragos ORPG: Illidan's Last Bastion)",
+    "starts": 6
+  },
+  {
+    "explicitId": "wc3_ugc_060_castle_defense",
+    "relPath": "ugc/pack100/045_castle_defense.w3m",
+    "title": "王城铁壁防线（Castle Defense）",
+    "era": "王城波次保卫",
+    "source": "AoF-Arrow (Castle Defense v 7.5)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_061_the_black_road",
+    "relPath": "ugc/pack100/048_the_black_road.w3x",
+    "title": "黑暗之路神话（The Black Road）",
+    "era": "古希腊开放 ORPG",
+    "source": "WaterMolecule (The Black Road v1.2)",
+    "starts": 5
+  },
+  {
+    "explicitId": "wc3_ugc_062_defiance_orpg",
+    "relPath": "ugc/pack100/049_defiance_orpg.w3x",
+    "title": "逆天传说（Defiance ORPG）",
+    "era": "多职业副本 ORPG",
+    "source": "Defiance (Defiance's ORPG \"GOR\" -2a-)",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_063_diablo_rpg",
+    "relPath": "ugc/pack100/050_diablo_rpg.w3m",
+    "title": "暗黑破坏神·圣休亚瑞（Diablo）",
+    "era": "暗黑刷宝 RPG",
+    "source": "Sun @ (Diablo II - Tristram RPG v1.03)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_064_molten_core",
+    "relPath": "ugc/pack100/051_molten_core.w3x",
+    "title": "熔火之心团本（Molten Core）",
+    "era": "经典团队副本 RPG",
+    "source": "none (W.O.W. Molten Core)",
+    "starts": 5
+  },
+  {
+    "explicitId": "wc3_ugc_065_dbz_tribute",
+    "relPath": "ugc/pack100/052_dbz_tribute.w3x",
+    "title": "龙珠赛亚人传说（DBZ Tribute）",
+    "era": "变身成长对战 RPG",
+    "source": "Womplord / (DBZ Tribute Tournament 4.1)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_066_fairy_tail",
+    "relPath": "ugc/pack100/054_fairy_tail.w3x",
+    "title": "妖精的尾巴魔导战（Fairy Tail）",
+    "era": "魔导公会竞技",
+    "source": "Blinker & (Fairy Tail Battle Royale Version 1.0)",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_067_pokemon_world",
+    "relPath": "ugc/pack100/055_pokemon_world.w3m",
+    "title": "精灵训练师世界（Pokemon World）",
+    "era": "精灵捕捉冒险 RPG",
+    "source": "Coke888 & (Pokemon World 6.0)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_068_loap",
+    "relPath": "ugc/pack100/056_loap.w3x",
+    "title": "农夫城镇人生（LOAP）",
+    "era": "城镇角色扮演 RPG",
+    "source": "Soliloquy (Life of a Peasant 2 GOLD)",
+    "starts": 6
+  },
+  {
+    "explicitId": "wc3_ugc_069_village_builder",
+    "relPath": "ugc/pack100/058_village_builder.w3x",
+    "title": "沙盒村庄领主（Village Builder）",
+    "era": "自由经济建造 RPG",
+    "source": "hunter_101 (Village Builder Gold)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_070_tomb_of_jarahcon",
+    "relPath": "ugc/pack100/059_tomb_of_jarahcon.w3x",
+    "title": "贾拉孔古墓探秘（Tomb of Jarahcon）",
+    "era": "机关地下城探险",
+    "source": "Xenoche; (Tomb of Jarahcon v1.17c)",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_071_monster_master",
+    "relPath": "ugc/pack100/060_monster_master.w3x",
+    "title": "魔物驯兽大师（Monster Master）",
+    "era": "召唤兽养成 RPG",
+    "source": "Robbepop (Monster Master RPG v0.38b)",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_072_heaven_vs_hell",
+    "relPath": "ugc/pack100/061_heaven_vs_hell.w3x",
+    "title": "天堂与地狱之战（Heaven vs Hell）",
+    "era": "神魔养成对抗 RPG",
+    "source": "none (HELL VS HEAVEN)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_073_final_fantasy_rpg",
+    "relPath": "ugc/pack100/062_final_fantasy_rpg.w3m",
+    "title": "最终幻想水晶冒险（FF RPG）",
+    "era": "水晶世界探索 ORPG",
+    "source": "Turpitudel ((9)Final Fantasy 3.X-2)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_074_dungeon_crawl",
+    "relPath": "ugc/pack100/063_dungeon_crawl.w3x",
+    "title": "深渊地下城探险（Dungeon Crawl）",
+    "era": "迷宫寻宝冒险 RPG",
+    "source": "Nillo (Dungeon RPG)",
+    "starts": 3
+  },
+  {
+    "explicitId": "wc3_ugc_075_gladiator_rpg",
+    "relPath": "ugc/pack100/064_gladiator_rpg.w3x",
+    "title": "帝国角斗士传奇（Gladiator）",
+    "era": "角斗养成生存 RPG",
+    "source": "edited (Gladiator RPG v8)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_076_battleships",
+    "relPath": "ugc/pack100/066_battleships.w3x",
+    "title": "怒海战舰交锋（Battleships）",
+    "era": "自动火炮海战 AoS",
+    "source": "Jurii (BattleShips<>Allstars 2.90F)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_077_battle_tanks",
+    "relPath": "ugc/pack100/067_battle_tanks.w3x",
+    "title": "钢铁坦克大战（Battle Tanks）",
+    "era": "装甲改装推塔 AoS",
+    "source": "N-a-z-g-u-l (Battle Tanks 6.0)",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_078_tides_of_blood",
+    "relPath": "ugc/pack100/068_tides_of_blood.w3x",
+    "title": "血色潮汐（Tides of Blood）",
+    "era": "殿堂三路推塔 AoS",
+    "source": "none (Tides of Blood v.99n Final *BETA*)",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_079_aeon_of_strife",
+    "relPath": "ugc/pack100/069_aeon_of_strife.w3x",
+    "title": "永恒之争（Aeon of Strife）",
+    "era": "经典三路阵营 AoS",
+    "source": "Super-sheep (Aeon of Strife)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_080_desert_of_exile",
+    "relPath": "ugc/pack100/070_desert_of_exile.w3x",
+    "title": "流放荒漠战场（Desert of Exile）",
+    "era": "兵种协同三路 AoS",
+    "source": "Rising_Dusk (Desert of Exile v1.05b)",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_081_dday_judgement",
+    "relPath": "ugc/pack100/071_dday_judgement.w3x",
+    "title": "审判日决战（DDay: Judgement）",
+    "era": "双阵营狂暴推塔 AoS",
+    "source": "DDayteam (Dday: Judgement 20.0b)",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_082_hosk",
+    "relPath": "ugc/pack100/073_hosk.w3x",
+    "title": "三国群英战场（Heroes of 3K）",
+    "era": "三国英雄战场 AoS",
+    "source": "Seangchantra (The Three Kingdoms of Battle v.2.4+AI)",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_083_ring_wars",
+    "relPath": "ugc/pack100/074_ring_wars.w3x",
+    "title": "魔戒护戒之战（War of the Ring）",
+    "era": "中土多势力战略",
+    "source": "Emperor_Jackal (Lotr Lord of the Rings Castle Wars)",
+    "starts": 3
+  },
+  {
+    "explicitId": "wc3_ugc_084_azeroth_wars",
+    "relPath": "ugc/pack100/075_azeroth_wars.w3x",
+    "title": "艾泽拉斯全面战争（Azeroth Wars）",
+    "era": "魔兽编年史战略",
+    "source": "h4xx0r, (Wars of Azeroth ORPG Remix)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_085_age_of_myths",
+    "relPath": "ugc/pack100/076_age_of_myths.w3x",
+    "title": "诸神神话纪元（Age of Myths）",
+    "era": "连招英雄三路 AoS",
+    "source": "vile (Age of Myths 2.63)",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_086_angel_arena",
+    "relPath": "ugc/pack100/078_angel_arena.w3x",
+    "title": "天使竞技场（Angel Arena）",
+    "era": "刷怪成神擂台 Arena",
+    "source": "Piantes (Angel Arena Devil VS Angel  v3.3)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_087_footmen_frenzy",
+    "relPath": "ugc/pack100/079_footmen_frenzy.w3x",
+    "title": "步兵大乱斗（Footmen Frenzy）",
+    "era": "四角爆兵英雄混战",
+    "source": "HatoDOWN (FOOTMEN FRENZY  4.4)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_088_footmen_vs_grunts",
+    "relPath": "ugc/pack100/080_footmen_vs_grunts.w3x",
+    "title": "步兵决战兽族（Footmen vs Grunts）",
+    "era": "人兽前线拉锯混战",
+    "source": "newbie-w3 (Footmen vs Grunts 4.35)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_089_pudge_wars",
+    "relPath": "ugc/pack100/081_pudge_wars.w3x",
+    "title": "屠夫钩肥大战（Pudge Wars）",
+    "era": "河道肉钩竞技 Arena",
+    "source": "azur3wrath (Pudge Wars!)",
+    "starts": 6
+  },
+  {
+    "explicitId": "wc3_ugc_090_custom_hero_arena",
+    "relPath": "ugc/pack100/083_custom_hero_arena.w3x",
+    "title": "自选技能竞技场（Custom Hero Arena）",
+    "era": "自由配招英雄擂台",
+    "source": "Labmonkey123 (Custom Hero Arena 5.4)",
+    "starts": 7
+  },
+  {
+    "explicitId": "wc3_ugc_091_mirana_wars",
+    "relPath": "ugc/pack100/084_mirana_wars.w3x",
+    "title": "月骑神箭大战（Mirana Wars）",
+    "era": "穿云箭预判竞技",
+    "source": "Bugers (Alkar Mirana Wars v3.6 + AI)",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_092_nevermore_wars",
+    "relPath": "ugc/pack100/085_nevermore_wars.w3x",
+    "title": "影魔魂之挽歌乱斗（SF Wars）",
+    "era": "影压极限微操擂台",
+    "source": "RogueWolf (Shadowraze Wars 1.1 AI)",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_093_archer_wars",
+    "relPath": "ugc/pack100/086_archer_wars.w3x",
+    "title": "神射手风筝决斗（Archer Wars）",
+    "era": "远程风筝射击竞技",
+    "source": "cleeezzz (Archer Wars: Legacy 1.3e)",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_094_snipers_arena",
+    "relPath": "ugc/pack100/087_snipers_arena.w3x",
+    "title": "战术狙击锦标赛（Snipers）",
+    "era": "视野掩体射击竞技",
+    "source": "DragonBlade[3D] & (Snipers Final Remix 1.45)",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_095_spellcraft",
+    "relPath": "ugc/pack100/088_spellcraft.w3x",
+    "title": "符文法术合成擂台（Spellcraft）",
+    "era": "多元素搓招竞技",
+    "source": "TheZizz,Mech1000,Elven-Marksman (Spellcraft 0.63a Beta)",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_096_blood_tournament",
+    "relPath": "ugc/pack100/089_blood_tournament.w3x",
+    "title": "鲜血回合锦标赛（Blood Tournament）",
+    "era": "随机阵容擂台对抗",
+    "source": "Karukef (Blood Tournament  Beta16)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_097_micro_wars",
+    "relPath": "ugc/pack100/090_micro_wars.w3x",
+    "title": "极限微操擂台（Micro Arena）",
+    "era": "兵种相克多线微操",
+    "source": "Maelstrom_ (Micro Battle Arena v1.0)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_098_castle_fight",
+    "relPath": "ugc/pack100/091_castle_fight.w3x",
+    "title": "城堡出兵对抗战（Castle Fight）",
+    "era": "双边自动兵种克制",
+    "source": "gekko (Castle Fight v1.12)",
+    "starts": 2
+  },
+  {
+    "explicitId": "wc3_ugc_099_tree_tag",
+    "relPath": "ugc/pack100/094_tree_tag.w3x",
+    "title": "树人躲猫猫（Tree Tag）",
+    "era": "树人地狱火追逃",
+    "source": "40k_ralle89 (Tree Tag, Final v5.13)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_100_sheep_tag",
+    "relPath": "ugc/pack100/095_sheep_tag.w3m",
+    "title": "绵羊迷宫躲猫猫（Sheep Tag）",
+    "era": "围栏走位救援追逃",
+    "source": "MD (Sheep Tag v 8.0)",
+    "starts": 8
+  },
+  {
+    "explicitId": "wc3_ugc_101_huali_td",
+    "relPath": "ugc/pack100/121_huali_td.w3x",
+    "title": "华理小偷 TD（华东理工经典版）",
+    "era": "高校小偷掠夺筑塔",
+    "source": "ECUST 华东理工经典原版 (强化不卡版)",
+    "starts": 4
+  }
+]

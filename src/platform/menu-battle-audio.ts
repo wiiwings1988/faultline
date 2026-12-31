@@ -18,6 +18,7 @@ import {
   writeCachedPackAudioBuffers,
   type RawAudioClip,
 } from './pcm-cache.ts'
+import {createTavernRiftSound} from './tavern-rift-sound.ts'
 
 const MENU_COMBAT_PACK_ID = 'presentation/sc2/packs/sfx-menu-battle.js'
 const AMBIENCE_PACK_ID = 'presentation/sc2/packs/sfx-ambience.js'
@@ -91,6 +92,8 @@ export class MenuBattleAudio {
   private voiceLowpass?: BiquadFilterNode
   private steamGain?: GainNode
   private steamSrc?: AudioBufferSourceNode
+  // Undefined is armed. Null keeps an interrupted lift silent until its end.
+  private rift?: ReturnType<typeof createTavernRiftSound> | null
 
   private muted = false
   private hidden = false
@@ -260,6 +263,7 @@ export class MenuBattleAudio {
     if (this.muted === nextMuted) return
     this.muted = nextMuted
     if (nextMuted) {
+      if (this.rift) this.stopTavernRift()
       window.clearTimeout(this.replyTimer)
       this.replyTimer = 0
       this.stopActiveVoice()
@@ -271,10 +275,35 @@ export class MenuBattleAudio {
     if (this.hidden === nextHidden) return
     this.hidden = nextHidden
     if (nextHidden) {
+      if (this.rift) this.stopTavernRift()
       window.clearTimeout(this.replyTimer)
       this.replyTimer = 0
     }
     this.syncMasterGain(0.16)
+  }
+
+  private stopTavernRift(rearm = false): void {
+    this.rift?.stop()
+    this.rift = rearm ? undefined : null
+  }
+
+  syncTavernRift(progress: number | null, duration = 2.4): void {
+    if (this.disposed) return
+    if (progress === null) return this.stopTavernRift(true)
+    if (this.rift === null) return
+    const ctx = this.ctx, master = this.master, noise = this.steamSrc?.buffer
+    if (!this.active || this.muted || this.hidden || !Number.isFinite(progress) ||
+        progress < 0 || progress >= 1 || !Number.isFinite(duration) || duration <= 0 ||
+        ctx?.state !== 'running' || !master || !noise) {
+      return this.stopTavernRift()
+    }
+    try {
+      this.rift ??= createTavernRiftSound(ctx, master, noise)
+      this.rift.sync(progress, duration)
+    } catch (error) {
+      this.stopTavernRift()
+      console.warn('酒馆穿梭音效已停用', error)
+    }
   }
 
   private stopActiveVoice(): void {
@@ -446,6 +475,7 @@ export class MenuBattleAudio {
   sync(frame: MenuBattleAudioFrame | null): void {
     if (this.disposed) return
     if (!frame) {
+      this.stopTavernRift(true)
       if (!this.active) return
       this.active = false
       this.prevFlash = 0
@@ -673,6 +703,7 @@ export class MenuBattleAudio {
     if (this.disposed) return
     this.disposed = true
     this.active = false
+    this.stopTavernRift()
     this.stopAllLoopsImmediate()
     try { this.steamSrc?.stop(); this.steamSrc?.disconnect() } catch { /* ignore */ }
     const c = this.ctx

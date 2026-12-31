@@ -2,6 +2,22 @@
 
 2026-12-27 · `wc3_Edem` · [直接看攻击 1](../../../UnitShowcase.html#demon-hunter) · [从重制版出手点进入](../../../UnitShowcase.html?clip=attack&motion=reforged&poseFrame=18#demon-hunter) · [两次挥刀的离线姿势图](../../../.work/edem-motion/attack-sheet.png)
 
+## 2026-12-31 英雄脚下标记
+
+2026-12-31 [七族英雄辨识](../../gameplay/WC-SC-Heroes.md#七族英雄辨识)常态与恶魔形态均改用所属玩家队色柔光，选中时叠加绿色细圈。构建通过，未测试。
+
+## 2026-12-31 战场动作
+
+[七族动作专项](../../gameplay/WC-SC-Heroes.md#七族英雄移动与战斗动作)中，常态和恶魔形态分别按实测步幅跟随位移。直行接地滑移中位数分别从 50.28、23.62 降至 2.23、9.33 战场单位每秒，蹬地瞬间仍有偏差。构建 `1a10b7514554` 复核了两种形态的转向、急停和普攻接移动，未复测变身触发过程。
+
+## 2026-12-30 战场体型看样
+
+2026-12-30 [七族英雄辨识](../../gameplay/WC-SC-Heroes.md#七族英雄辨识)改用浅金细圈、两侧金标和淡轮廓光。选中时切换为普通部队的队伍色圈，保留金标和专属等级血条。构建通过，未测试。
+
+2026-12-30 [英雄辨识度样板](../../gameplay/WC-SC-Heroes.md#英雄辨识度样板)采用青绿色月刃纹，与轮廓光、独立等级血条同档切换。[恶魔猎手与本族部队的原版及三档比较](../../../.work/campaign-heroes/recognition/恶魔猎手四档对照.png)为早期静态排兵图，使用旧版光环。
+
+常态与恶魔形态分别采用原战场骨架的 1.45 和 1.30 倍，姿势和武器握点不变。相同视距下常态投影高度从 104 增至 149 像素，女猎手为 110 像素。[同机位前后对照](../../../.work/campaign-heroes/army-scale-compare/恶魔猎手与女猎手.png) · [恶魔变身与天神下凡](../../../.work/campaign-heroes/army-scale-v2/after/warcraft-forms.png) · [构建与静态排兵范围](../../gameplay/WC-SC-Heroes.md#七族英雄战场尺寸)。本轮未重测连续挥刀与变身过程。
+
 ## 2026-12-28 双刃与战斗音效 P0
 
 [展示入口](../../../UnitShowcase.html?clip=attack2&motion=reforged&pose=swing#demon-hunter) · [动作、部位与声音时序](../../gameplay/WC-SC-Weapon-Art-P0.md) · [刀光开关对照](../../../.work/wc-p0-1228/blade-plate.png)

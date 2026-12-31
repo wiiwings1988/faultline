@@ -2,6 +2,7 @@
 // Neither the battlefield nor its actor mixers are used as the camera subject.
 import * as T from 'three'
 import {colorForTeam} from '../../../domain/shared.ts'
+import {displayColorForTeam} from '../../team-palette.ts'
 import {WC3_UNIT_SPECS} from '../../../units/wc3-catalog.ts'
 import {wc3ModelPacks, wc3PortraitPacks} from './assets.ts'
 import {disposeRig, loadWc3Pack} from './load.mjs'
@@ -184,7 +185,7 @@ export function createWcPortrait(asset,ibl) {
       if (state.kind==='wc3_ntor') root.rotation.y=t*2.4
       rim.color.setHex(rims[state.race]??0x99bbff)
       rim.intensity=2.2+.22*Math.sin(t*1.23)+.38*weight
-      tint.value.set(colorForTeam(team))
+      tint.value.set(displayColorForTeam(team, colorForTeam(team)))
       scene.environment=ibl.texture ?? ibl.update(renderer,{style:'facility',weather:'clear'})
       renderer.render(scene,camera)
     },

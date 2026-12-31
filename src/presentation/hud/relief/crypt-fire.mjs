@@ -1,26 +1,28 @@
 import {DataTexture, LinearFilter, RGFormat} from 'three'
-import {dies} from './layout.mjs'
 
 // The relief lattice has elevation in R and tissue weight in G. Keep it at
 // its baked resolution. The extra sampler only exists on the undead material.
-export function bindCryptField(material,atlas,field) {
-  const map=new DataTexture(field,atlas.image.width/4,atlas.image.height/4,RGFormat)
+export function bindCryptField(material,field,die) {
+  const map=new DataTexture(field,die.width/4,die.height/4,RGFormat)
   map.minFilter=map.magFilter=LinearFilter
   map.needsUpdate=true
   material.uniforms.uCryptHeight={value:map}
-  material.uniforms.uCryptDepth={value:12/dies.wc_undead.pitch}
+  material.uniforms.uCryptDepth={value:12/die.pitch}
+  material.uniforms.uSkullEyes={value:new Float32Array(die.skullEyes.flat())}
+  material.uniforms.uLanternWicks={value:new Float32Array(die.lanternWicks.flat())}
+  material.defines.CRYPT_WICK_COUNT=die.lanternWicks.length
   material.addEventListener('dispose',()=>map.dispose())
 }
 
 export const cryptFire = /* glsl */`
   uniform sampler2D uCryptHeight;
   uniform float uCryptDepth;
-  // Source texels, y down. The crest and each column are rigid parts of the
-  // die, so these coordinates also follow zoom and cropped/mirrored rails.
-  const vec2 cryptSize = vec2(2172.,852.);
+  // Coordinates include the separation gap and the portrait translation.
+  uniform vec2 uSkullEyes[2];
+  uniform vec2 uLanternWicks[CRYPT_WICK_COUNT];
 
   float cryptZ(vec2 p) {
-    return texture2D(uCryptHeight,p/cryptSize).r*uCryptDepth;
+    return texture2D(uCryptHeight,p/uPlateSize).r*uCryptDepth;
   }
 
   // Trace each receiver towards a moving flame through the relief. Short
@@ -106,23 +108,27 @@ export const cryptFire = /* glsl */`
   }
 
   vec3 illuminateCrypt(vec3 col, vec3 paint, vec3 n, float raised) {
-    vec2 p=vAtlas*cryptSize;
+    vec2 p=vAtlas*uPlateSize;
+    vec2 skull=(uSkullEyes[0]+uSkullEyes[1])*.5;
+    vec2 offset=p-skull;
     float cyan=smoothstep(.06,.37,min(paint.g,paint.b)-paint.r);
     // Extinguish the printed flame tips before adding the moving cores.
     // Preserve the bone highlights and the openings onto the live portrait.
     vec3 unlit=vec3(.016,.034,.045)+.23*paint.r;
-    if (abs(p.x-1202.)<126. && p.y>238. && p.y<462.) {
-      float printed=cyan*(1.-smoothstep(369.,376.,p.y))*(1.-smoothstep(34.,48.,abs(p.x-1202.)));
+    if (abs(offset.x)<126. && offset.y> -128. && offset.y<96.) {
+      float printed=cyan*(1.-smoothstep(3.,10.,offset.y))*(1.-smoothstep(34.,48.,abs(offset.x)));
       col=mix(col,unlit,printed);
       float solid=raised*(1.-printed);
-      vec3 fire=burn(p,vec2(1184.,366.),-1.,.7,n,solid)
-               +burn(p,vec2(1220.,366.), 1.,4.3,n,solid);
+      vec3 fire=burn(p,uSkullEyes[0],-1.,.7,n,solid)
+               +burn(p,uSkullEyes[1], 1.,4.3,n,solid);
       col=emitFire(col,fire);
     } else if (p.y>489. && p.y<657.) {
-      vec2 wick=p.x<210. ? vec2(49.5,572.) : p.x<700. ? vec2(377.7,580.) :
-                p.x<1201. ? vec2(1085.4,582.) : p.x<1700. ? vec2(1316.,582.) : vec2(2121.7,575.);
-      vec2 d=p-wick;
-      if (abs(d.x)<77.) {
+      // A plate may have one or two columns flanking the portrait.
+      // The minimap button post never receives a synthetic flame.
+      for (int i=0; i<CRYPT_WICK_COUNT; ++i) {
+        vec2 wick=uLanternWicks[i];
+        vec2 d=p-wick;
+        if (abs(d.x)>=77.) continue;
         float seed=wick.x*.073;
         float glass=cyan*(1.-smoothstep(6.,10.,abs(d.x)));
         float printed=glass*(1.-smoothstep(-2.,3.,d.y));
@@ -131,6 +137,7 @@ export const cryptFire = /* glsl */`
         float flicker=eddy(vec2(seed,uTime*3.01-.012*d.y));
         col*=1.-glass*(.22-.10*flicker);
         col=emitFire(col,burn(p,wick,0.,seed,n,raised*(1.-printed)));
+        break;
       }
     }
     return col;

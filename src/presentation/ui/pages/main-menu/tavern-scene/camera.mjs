@@ -15,7 +15,7 @@ const openingZoom=1.15,openingYaw=Math.PI/12
 
 export function createView(canvas,camera,venue,player,company) {
   const targets=slots.map(i=>tables[i]).map(({x,z,r,storey})=>({
-    x,z:z+storey*venue.galleryOffset,y:level*storey+1.04,r:r+.53
+    x,z:z+storey*venue.galleryOffset,y:level*storey+1.04,r:r+.53,topRadius:r
   }))
   targets.push({...festival,y:1.21})
   const ray=new T.Raycaster(),plane=new T.Plane(new T.Vector3(0,1,0))
@@ -27,6 +27,7 @@ export function createView(canvas,camera,venue,player,company) {
     new T.Vector3(deck.x,deck.height/2,deck.z),new T.Vector3(deck.width,deck.height,deck.depth))
   const point=new T.Vector3()
   let width=1,height=1,focus=null,blend=1,start,pose
+  let approach
   const distance=camera.userData.focusDistance=41
   let zoom=openingZoom,targetZoom=openingZoom,followX=player.state.x,followZ=player.state.z
   const {clamp,lerp,smoothstep}=T.MathUtils
@@ -74,6 +75,23 @@ export function createView(canvas,camera,venue,player,company) {
     return framing(followX,y,followZ,pitch,span,true)
   }
   function move(){start=pose;blend=0}
+  // Use the rendered pose at the click, even mid-orbit or halfway through
+  // inspecting another table. Leave the normal follow/zoom state intact.
+  function departurePose(){
+    if(!approach)return pose
+    const {origin,table,progress}=approach
+    const t=progress()
+    if(t===null){approach=undefined;return pose}
+    const aim=smoothstep(t,0,.86)
+    const zoomIn=smoothstep(t,.08,1)
+    const span=table.topRadius*1.9/Math.min(1,width/height)
+    return {
+      x:lerp(origin.x,table.x,aim),z:lerp(origin.z,table.z,aim),
+      y:lerp(origin.y,table.y+.18,aim),
+      pitch:lerp(origin.pitch,1.16,zoomIn),yaw:lerp(origin.yaw,0,aim),
+      span:origin.span*Math.pow(Math.min(.8,span/origin.span),zoomIn)
+    }
+  }
   function update(dt) {
     const ease=1-Math.exp(-9*dt)
     zoom=lerp(zoom,targetZoom,ease)
@@ -86,7 +104,7 @@ export function createView(canvas,camera,venue,player,company) {
       pose={}
       for(const k in to)pose[k]=T.MathUtils.lerp(start[k],to[k],a)
     }else pose=to
-    const {x,y,z,pitch,yaw,span:h}=pose
+    const {x,y,z,pitch,yaw,span:h}=departurePose()
     player.setViewYaw(yaw)
     const w=h*width/height
     camera.left=-w/2;camera.right=w/2
@@ -189,6 +207,9 @@ export function createView(canvas,camera,venue,player,company) {
   }
   return {
     update,hitTest,getNameplates,getAnchor:anchor,
+    approachTable(index,progress){
+      if(pose&&targets[index]&&index!==display)approach={origin:pose,table:targets[index],progress}
+    },
     zoomBy(delta){if(focus===null)targetZoom=clamp(targetZoom*Math.exp(-delta*.0012),1,2.22)},
     resize(w,h){width=w;height=h;update(0)},
     focusTable(index){

@@ -2,7 +2,7 @@ import {detAtan2, detCos, detSin} from '../../units/det-math.ts'
 import {WC3_ABILITIES} from '../../units/wc3-catalog.ts'
 import type {Actor} from '../actor.ts'
 import {distance} from '../path.ts'
-import {D, HZ, NEUTRAL_TEAM, depositSlots, findOpenGeyser, isLifeTree, mineCoverFits, wallRadius, type Pos} from '../shared.ts'
+import {D, HZ, NEUTRAL_TEAM, CAST_EXTENTS, entangleReach, depositSlots, findOpenGeyser, isLifeTree, mineCoverFits, wallRadius, type Pos} from '../shared.ts'
 import type {World} from '../world.ts'
 
 const entangle = WC3_ABILITIES.Aent.levelStats[0]
@@ -26,7 +26,7 @@ function eligible(w: World, tree: Actor, deposit: Actor): boolean {
   if (deposit.kind !== 'sc2_geyser' || deposit.geyserReserve <= 0 || deposit.hp <= 0) return false
   // Warcraft rules spawn Gold Mines at standard ~290 distance on both map families.
   // Authored SC Vespene Geysers under StarCraft rules may sit across a wider arc.
-  const radius = w.rules === 'warcraft' || deposit.resource?.appearance === 'goldMine' ? 336 : 704
+  const radius = entangleReach(w.rules,deposit.resource?.appearance === 'goldMine')
   return distance(tree,deposit) <= radius && findOpenGeyser(deposit,w.actors,1) === deposit
 }
 
@@ -34,7 +34,7 @@ function eligible(w: World, tree: Actor, deposit: Actor): boolean {
 export function entangleMine(w: World, tree: Actor, p?: Pos, opening = false): Actor | undefined {
   if (!w.rules || !tree.ready || !isLifeTree(tree.kind) || tree.uprooted || tree.morphTarget || linkedMine(w,tree)) return
   let deposit: Actor | undefined
-  let nearest = p ? 76 : Infinity
+  let nearest = p ? CAST_EXTENTS.Aent.snap : Infinity
   for (const a of w.actorsForTeam(NEUTRAL_TEAM)) {
     if (a.kind !== 'sc2_geyser') continue
     const d = distance(a,p ?? tree)
@@ -169,7 +169,7 @@ export function gatherWisp(w:World, unit:Actor, target:Actor, move:(p:Pos,reach:
     amount = Math.min(amount,target.hp)
     target.hp -= amount
   }
-  w.collect(unit.team,primary ? amount : 0,primary ? 0 : amount)
+  w.collect(unit.team,primary ? amount : 0,primary ? 0 : amount,unit,target,true)
   if(amount>0)w.emit('mine',mine?target:unit,target,'impact',mine?'wc_gold':'wc_wood')
   if (mine && target.geyserReserve === 0) {
     severRoots(w,target)

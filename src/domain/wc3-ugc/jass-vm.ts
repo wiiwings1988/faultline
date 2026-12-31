@@ -10,15 +10,26 @@ import {
 
 export type JassEventContext = {
   readonly triggerId?: number
+  readonly eventId?: number
   readonly triggerUnitId?: number
   readonly dyingUnitId?: number
+  readonly dyingDestructableId?: number
   readonly killingUnitId?: number
   readonly attackerUnitId?: number
   readonly attackedUnitId?: number
+  readonly eventDamage?: number
+  readonly damageSourceId?: number
   readonly spellUnitId?: number
   readonly spellAbilityId?: number
   readonly spellTargetUnitId?: number
+  readonly spellTargetItemId?: number
+  readonly spellTargetDestructableId?: number
   readonly spellTargetLoc?: {readonly x: number, readonly y: number}
+  readonly issuedOrderId?: number
+  readonly orderPoint?: {readonly x: number, readonly y: number}
+  readonly orderTargetUnitId?: number
+  readonly orderTargetItemId?: number
+  readonly orderTargetDestructableId?: number
   readonly manipulatedItemId?: number
   readonly soldUnitId?: number
   readonly soldItemId?: number
@@ -28,16 +39,29 @@ export type JassEventContext = {
   readonly summonedUnitId?: number
   readonly summoningUnitId?: number
   readonly learnedSkillId?: number
+  readonly researchedTechId?: number
+  readonly constructedUnitId?: number
+  readonly trainedUnitId?: number
+  readonly trainedUnitTypeId?: number
+  readonly buyingUnitId?: number
+  readonly orderedUnitId?: number
+  readonly transportUnitId?: number
+  readonly loadedUnitId?: number
+  readonly eventTargetUnitId?: number
   readonly expiredTimerId?: number
   readonly clickedButtonId?: number
   readonly clickedDialogId?: number
   readonly chatPlayerId?: number
   readonly chatString?: string
+  readonly chatMatched?: string
   readonly triggerPlayerId?: number
 }
 
 export class JassSleepSignal {
-  constructor(readonly delayTicks: number) {}
+  readonly delayTicks: number
+  constructor(delayTicks: number) {
+    this.delayTicks = delayTicks
+  }
 }
 
 export type JassNativeFn = (args: readonly JassValue[], vm: JassVm) => JassValue
@@ -89,6 +113,34 @@ function asBool(v: JassValue): boolean {
 const MAX_OPS_PER_TICK = 450_000
 const MAX_CALL_DEPTH = 96
 
+const REAL_RETURN_NATIVES = new Set([
+  'I2R', 'S2R', 'Deg2Rad', 'Rad2Deg',
+  'Sin', 'Cos', 'Tan', 'Asin', 'Acos', 'Atan', 'Atan2',
+  'SinBJ', 'CosBJ', 'TanBJ', 'AsinBJ', 'AcosBJ', 'AtanBJ', 'Atan2BJ',
+  'SquareRoot', 'Pow', 'RAbsBJ', 'RMinBJ', 'RMaxBJ', 'RSignBJ', 'ModuloReal',
+  'GetRandomReal', 'GetRandomDirectionDeg', 'GetRandomPercentageBJ',
+  'DistanceBetweenPoints', 'AngleBetweenPoints',
+  'GetUnitX', 'GetUnitY', 'GetUnitFacing', 'GetUnitMoveSpeed', 'GetUnitDefaultMoveSpeed',
+  'GetUnitAcquireRange', 'GetUnitDefaultAcquireRange', 'GetUnitTurnSpeed', 'GetUnitDefaultTurnSpeed',
+  'GetUnitPropWindow', 'GetUnitDefaultPropWindow', 'GetUnitDefaultPropWindowBJ',
+  'GetUnitFlyHeight', 'GetUnitDefaultFlyHeight', 'GetUnitState', 'GetUnitStateSwap',
+  'GetUnitStatePercent', 'GetUnitLifePercent', 'GetUnitManaPercent',
+  'GetWidgetLife', 'GetWidgetX', 'GetWidgetY',
+  'GetItemX', 'GetItemY', 'GetItemLifeBJ',
+  'GetDestructableLife', 'GetDestructableMaxLife', 'GetDestructableX', 'GetDestructableY',
+  'GetLocationX', 'GetLocationY', 'GetLocationZ',
+  'GetRectCenterX', 'GetRectCenterY', 'GetRectMinX', 'GetRectMinY', 'GetRectMaxX', 'GetRectMaxY',
+  'TimerGetElapsed', 'TimerGetRemaining', 'TimerGetTimeout',
+  'GetEventDamage', 'GetTimeOfDay', 'GetFloatGameState', 'GetTimeOfDayScale', 'GetTimeOfDayScalePercentBJ',
+  'LoadReal', 'LoadRealBJ', 'GetStoredReal',
+  'WaygateGetDestinationX', 'WaygateGetDestinationY',
+  'GetCameraField', 'GetCameraTargetPositionX', 'GetCameraTargetPositionY', 'GetCameraTargetPositionZ',
+  'GetCameraEyePositionX', 'GetCameraEyePositionY', 'GetCameraEyePositionZ',
+  'CameraSetupGetField', 'CameraSetupGetFieldSwap', 'CameraSetupGetDestPositionX', 'CameraSetupGetDestPositionY',
+  'GetPlayerHandicap', 'GetPlayerHandicapBJ', 'GetPlayerHandicapXP', 'GetPlayerHandicapXPBJ',
+  'TextTagSize2Height', 'GetSoundDurationBJ',
+])
+
 /**
  * Deterministic 20Hz JASS Virtual Machine.
  * Supports TriggerSleepAction coroutine suspension/resumption across ticks
@@ -101,6 +153,13 @@ export class JassVm {
   readonly globalArrayTypes = new Map<string, string>()
   readonly functions = new Map<string, JassFuncDecl>()
   readonly natives = new Map<string, JassNativeFn>()
+  readonly runtimeErrors: string[] = []
+
+  private recordRuntimeError(where: string, err: unknown): void {
+    if (this.runtimeErrors.length >= 32) return
+    const msg = err instanceof Error ? err.message : String(err)
+    this.runtimeErrors.push(`${where}: ${msg}`)
+  }
 
   private readonly sleeping: JassCoroutine[] = []
   private readonly contextStack: JassEventContext[] = [{}]
@@ -110,6 +169,8 @@ export class JassVm {
   readonly enumDestructableStack: (number | undefined)[] = []
   readonly filterUnitStack: (number | undefined)[] = []
   readonly filterPlayerStack: (number | undefined)[] = []
+  readonly filterDestructableStack: (number | undefined)[] = []
+  readonly filterItemStack: (number | undefined)[] = []
 
   private opsRemaining = MAX_OPS_PER_TICK
   private allowSleep = false
@@ -120,6 +181,11 @@ export class JassVm {
 
   resetOpBudget(limit = MAX_OPS_PER_TICK): void {
     this.opsRemaining = limit
+  }
+
+  consumeOps(cost: number): boolean {
+    this.opsRemaining -= Math.max(0, cost)
+    return this.opsRemaining > 0
   }
 
   registerNative(name: string, fn: JassNativeFn): void {
@@ -182,7 +248,8 @@ export class JassVm {
     try {
       const res = this.callSync(fnName, [])
       return asBool(res)
-    } catch {
+    } catch (err) {
+      if (!(err instanceof JassSleepSignal)) this.recordRuntimeError(`cond:${fnName}`, err)
       return false
     } finally {
       if (ctx) this.contextStack.pop()
@@ -197,7 +264,8 @@ export class JassVm {
     if (ctx) this.contextStack.push(ctx)
     try {
       return this.callSync(fnName, args)
-    } catch {
+    } catch (err) {
+      if (!(err instanceof JassSleepSignal)) this.recordRuntimeError(`sync:${fnName}`, err)
       return null
     } finally {
       if (ctx) this.contextStack.pop()
@@ -283,7 +351,8 @@ export class JassVm {
               return
             }
           } else {
-            // Fault isolation: log/drop broken trigger thread without crashing the match.
+            // Fault isolation: record and drop broken trigger thread without crashing the match.
+            this.recordRuntimeError(`co:${top.func.name}`, sig)
             return
           }
         }
@@ -391,7 +460,11 @@ export class JassVm {
       try {
         return native(args, this)
       } catch (sig) {
-        if (sig instanceof JassSleepSignal && this.allowSleep) throw sig
+        if (sig instanceof JassSleepSignal) {
+          if (this.allowSleep) throw sig
+          return null
+        }
+        this.recordRuntimeError(`native:${name}`, sig)
         return null
       }
     }
@@ -456,6 +529,7 @@ export class JassVm {
         }
         case 'loop': {
           while (this.opsRemaining > 0) {
+            if (--this.opsRemaining <= 0) return {kind: 'return', value: null}
             const r = this.runBlockSync(stmt.body, frame, depth)
             if (r.kind === 'exit') break
             if (r.kind === 'return') return r
@@ -515,6 +589,26 @@ export class JassVm {
     this.setGlobalArray(name, index, coerced)
   }
 
+  private isRealExpr(expr: JassExpr, frame?: CallFrame): boolean {
+    switch (expr.op) {
+      case 'lit': return Boolean(expr.isReal)
+      case 'var': return (frame?.localTypes.get(expr.name) ?? this.globalTypes.get(expr.name)) === 'real'
+      case 'index': return (frame?.arrayTypes.get(expr.name) ?? this.globalArrayTypes.get(expr.name)) === 'real'
+      case 'code': return false
+      case 'unary': return expr.operator !== 'not' && this.isRealExpr(expr.arg, frame)
+      case 'call': {
+        const fn = this.functions.get(expr.name)
+        if (fn) return fn.returnType === 'real'
+        return REAL_RETURN_NATIVES.has(expr.name)
+      }
+      case 'binary':
+        if (expr.operator === '+' || expr.operator === '-' || expr.operator === '*' || expr.operator === '/') {
+          return this.isRealExpr(expr.left, frame) || this.isRealExpr(expr.right, frame)
+        }
+        return false
+    }
+  }
+
   private evalExpr(expr: JassExpr, frame?: CallFrame, depth = 0): JassValue {
     switch (expr.op) {
       case 'lit': return expr.value
@@ -560,7 +654,12 @@ export class JassVm {
           case '*': return asNum(l) * asNum(r)
           case '/': {
             const denom = asNum(r)
-            return denom === 0 ? 0 : asNum(l) / denom
+            if (denom === 0) return 0
+            const q = asNum(l) / denom
+            // In WC3 JASS, integer / integer performs truncating integer division (`x - (x / n) * n` modulo idiom).
+            return !this.isRealExpr(expr.left, frame) && !this.isRealExpr(expr.right, frame)
+              ? Math.trunc(q)
+              : q
           }
         }
       }

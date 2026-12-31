@@ -17,7 +17,7 @@ import type { HeroView } from '../units/sc-hero-catalog.ts'
 import type { CrosscraftMapSource } from '../units/crosscraft-map-types.ts'
 import {
   D, wallRadius, MAX_TEAM_SLOTS, NEUTRAL_TEAM, buildTreeSightField, colorForTeam, isCombatTeam, isGasExtractorKind, mapSize, hasRelief, sideOfTeam, stormRegion, mapLayout, coastalWalkable, visibleTo,
-  type CampaignRevealZone, type Command, type DamageKind, type DiplomacyStance, type Kind, type Pos, type FX, type MapId, type MatchPlayerInfo, type MatchSeatSpec, type PlayerSide, type PodCue, type Scenario,
+  type CampaignRevealZone, type Command, type DamageKind, type DiplomacyStance, type Kind, type Pos, type FX, type SpellVisualDetails, type MapId, type MatchPlayerInfo, type MatchSeatSpec, type PlayerSide, type PodCue, type Scenario,
   type MatchRules, type RosterMode, type ScannerZone, type Sc2Race, type TreeSightField, type VisionZone,
 } from './shared.ts'
 import { Navigation, distance } from './path.ts'
@@ -28,7 +28,7 @@ export function point(p: Pos): Pos { return { x: p.x, y: p.y } }
 // and channel → end. Do not let extra splash cues erase a principal shot.
 function eventPriority(f:FX):number {
   if(f.type==='ambush')return 5
-  if(f.style==='wc_build_loop')return 0
+  if(f.type==='delivery'||f.spellArt||f.style==='wc_build_loop')return 0
   if(f.type==='blast'||f.type==='ready'||f.phase==='end')return 4
   if(f.type==='spell')return f.phase==='hit'?1:3
   if(f.type==='shot')return f.fromId==null?3:1
@@ -65,7 +65,8 @@ export class World {
     return population > 80 ? 4 : population > 50 ? 7 : 10
   }
 
-  collect(team:number, primary:number, secondary:number):void {
+  collect(team:number, primary:number, secondary:number, worker?:Actor, site?:Actor, inPlace=false):void {
+    const first = primary>0
     if (this.rules === 'warcraft' && primary > 0) {
       const tenths = primary * this.goldIncomeTenths(team) + this.upkeepRemainder[team]
       this.upkeepRemainder[team] = tenths % 10
@@ -73,6 +74,17 @@ export class World {
     }
     this.money[team] += primary
     this.gas[team] += secondary
+    // Emit once on actual credit, after upkeep. No income on pickup or approach.
+    if (!worker || !site || primary+secondary<=0) return
+    const wc = this.rules==='warcraft'
+    const resource = wc ? (first?'gold':'lumber') : (first?'mineral':'gas')
+    const style = isWc3Kind(worker.kind) ? (resource==='gold'||resource==='gas'?'wc_drop_gold':'wc_drop_wood') :
+      first?'sc2_drop_mineral':'sc2_drop_gas'
+    const event:FX={type:'delivery', tick:this.tick, team, resource, amount:primary+secondary,
+      sourceKind:worker.kind, shooterId:worker.id, targetId:site.id, style, ...point(worker)}
+    if (inPlace) event.inPlace=true
+    if (worker.concealed || worker.burrowed) this.concealGhostEvent(event,worker)
+    this.queueEffect(event)
   }
 
   updateSight(actor: Actor):void {
@@ -80,7 +92,7 @@ export class World {
     const spec = isWc3Kind(actor.kind) ? WC3_UNIT_SPECS[actor.kind] : undefined
     const improved = isWc3Kind(actor.kind) && spec?.upgrades.includes('Reuv') && this.upgrades[actor.team]?.has('Reuv')
     const night = this.isNight() && !improved
-    actor.sight = night ? (spec?.sightNight || Math.round(D[actor.kind].sight * .62)) : D[actor.kind].sight
+    actor.sight = night ? actor.kind.startsWith('scx_hero_') ? 300 : (spec?.sightNight || Math.round(D[actor.kind].sight * .62)) : D[actor.kind].sight
   }
   readonly marauderKit: MarauderKit
   rosterMode: RosterMode = 'custom'
@@ -410,7 +422,8 @@ export class World {
       .filter(
         e => !e.mobile && e.hp > 0 && e.started &&
           !coveredGeyserIds.has(e.id) &&
-          e.kind !== 'sc2_supply_depot_lowered' && e.kind !== 'sc2_creep_tumor',
+          e.kind !== 'sc2_supply_depot_lowered' && e.kind !== 'sc2_creep_tumor' &&
+          e.kind !== 'scx_tumor' && e.kind!=='scx_mine' && e.kind!=='scx_pod',
       )
       .map(e => ({ ...point(e), r: e.resource?.radius ?? wallRadius(e.kind) }))
     const relief = hasRelief(this.map) ? stormRegion(this.map) : undefined
@@ -440,6 +453,7 @@ export class World {
       for (let i = 0; i < list.length; i++) {
         const e = list[i]
         if (e.team !== t || e.hp <= 0 || !e.ready || e.garrisonId !== undefined) continue
+        if (e.scSilenceDetection > this.tick) continue
         if (target.ghost?.phase === 'prone' && e.mobile && distance(e, target) <= GHOST.minRange) return true
         if (isSc2Kind(e.kind) && (SC2_TERRAN_STATS[e.kind].detector || e.kind === 'wc3_nowl' || e.kind === 'wc3_now2' || e.kind === 'wc3_now3')) {
           const detector = isWc3Kind(e.kind) ? WC3_UNIT_SPECS[e.kind] : undefined
@@ -530,7 +544,14 @@ export class World {
   population(team: number, includeQueued = true): { pop: number, cap: number } {
     let pop = 0, cap = 0
     for (const e of this.actors) {
-      if (e.team !== team || e.hp <= 0) continue
+      if (e.hp <= 0) continue
+      // Temporary domination transfers control only. Keep the original supply
+      // reservation until the unit returns or actually dies.
+      if(e.scControlOwner!==undefined){
+        if(e.scControlOwner===team)pop+=D[e.kind].pop
+        continue
+      }
+      if(e.team!==team)continue
       if (!this.rules || !e.timedLifeTicks && !e.timedLifeMax) pop += D[e.kind].pop
       // Morph work reserves only the increase; the source still pays upkeep.
       // Eggs reserve the whole brood below (two zerglings per egg).
@@ -540,7 +561,7 @@ export class World {
       if (includeQueued && e.kind === 'sc2_egg' && e.eggTarget) {
         pop += D[e.eggTarget].pop * e.eggCount
       }
-      if (e.ready) {
+      if (e.ready && !e.scIllusion) {
         cap += D[e.kind].cap + (e.extraSupply ? 8 : 0)
       }
       if (includeQueued && e.revival) pop += D[e.revival.kind].pop
@@ -563,11 +584,20 @@ export class World {
   }
 
   emitSpell(caster:Actor, id:string, at:Pos, seconds:number, radius:number, target?:Actor,
-      phase:'cast'|'hit'|'end'='cast', origin:Pos=caster, missileIndex?:number, travelSeconds?:number, interrupted=false):void {
+      phase:'cast'|'hit'|'end'='cast', origin:Pos=caster, missileIndex?:number, travelSeconds?:number, interrupted=false,
+      details?:SpellVisualDetails):void {
     if (!this.rules) return
     const event:FX = {type:'spell', spellId:id, phase, seconds, radius, team:caster.team,
       shooterId:caster.id,sourceKind:caster.kind, ...point(origin), tx:at.x, ty:at.y}
     if (missileIndex !== undefined) event.missileIndex = missileIndex
+    if (details) Object.assign(event,details)
+    // A secondary projectile originates at its primary victim or host.
+    // Only expose this socket to observers who can see that unit.
+    if (phase==='hit' && origin instanceof Actor && (origin!==caster || id==='scx_mind_q') && origin!==target &&
+        (id==='scx_weaver_dw'||id==='scx_bastion_e'||id==='scx_mind_q'||id==='AOcl'||id==='AOhw'||id==='Aspl')) {
+      event.fromId=origin.id
+      if (origin.concealed || origin.burrowed)this.concealGhostEvent(event,origin)
+    }
     if (interrupted && phase==='end') event.interrupted=true
     if (travelSeconds !== undefined) {
       event.travelSeconds = travelSeconds
@@ -594,7 +624,14 @@ export class World {
   }
 
   private queueEffect(event: FX): void {
-    if (event.sourceKind || (this.rules && (event.type==='blast' || event.type==='hit' || event.phase==='land' || event.fromId!==undefined))) {
+    if (event.spellArt) {
+      // Recipient art is expendable. Leave room for casts and attacks and
+      // keep the sequence of gameplay and missile IDs unchanged.
+      if (this.events.length>=112) return
+      event.tick=this.tick
+    } else if (event.type==='delivery') {
+      if (this.events.length>=150) return
+    } else if (event.sourceKind || (this.rules && (event.type==='blast' || event.type==='hit' || event.phase==='land' || event.fromId!==undefined))) {
       event.id = ++this.effectSequence
       event.tick = this.tick
     }
@@ -612,7 +649,8 @@ export class World {
         if(index<0)return
         this.events.splice(index,1)
       }else{
-        const index=this.events.findIndex(f=>f.type!=='ambush')
+        const credit=this.events.findIndex(f=>f.type==='delivery')
+        const index=credit<0?this.events.findIndex(f=>f.type!=='ambush'):credit
         if(index<0 && event.type!=='ambush')return
         this.events.splice(Math.max(0,index),1)
       }
@@ -656,6 +694,18 @@ export class World {
     if (hidden) this.concealedFrom.set(event, hidden)
   }
 
+  emitAbility(scAbility:string,type:'shot'|'ready',actor:Actor,target:Pos|undefined,
+      cause:DamageKind,style:string,radius?:number,scPhase?:FX['scPhase']) {
+    this.emit(type,actor,target,cause,style,radius,undefined,undefined,undefined,undefined,undefined,{scAbility,scPhase})
+  }
+
+  // Fields may outlive their source. Never borrow an unrelated unit's
+  // position to emit an impact at the visible centre of an area.
+  emitAbilityImpact(scAbility:string,area:Pos & {team:number,r:number},style:string) {
+    this.queueEffect({type:'ready',...point(area),tx:area.x,ty:area.y,team:area.team,tick:this.tick,
+      scAbility,scPhase:'impact',style,radius:area.r})
+  }
+
   emit(
     type: FX['type'],
     e: Actor,
@@ -668,11 +718,30 @@ export class World {
     travelSeconds?: number,
     weaponSlot?: 1|2,
     wcContact?: FX['wcContact'],
+    ability?:Pick<FX,'scAbility'|'scPhase'>,
   ): void {
+    // Both the initial round and delayed salvos leave the bunker. Only
+    // rebind the visual origin here; damage still belongs to the passenger.
+    if(type==='shot' && !ability && e.garrisonId!=null){
+      const host=this.find(e.garrisonId)
+      if(host?.kind==='sc2_bunker' && host.team===e.team && host.cargoIds.includes(e.id))e=host
+    }
     const event: FX = {type, team: e.team, ...point(e)}
+    if (ability) {
+      event.scAbility=ability.scAbility
+      if (ability.scPhase)event.scPhase=ability.scPhase
+      event.shooterId=e.id
+      event.sourceKind=e.kind
+      if (e.concealed||e.burrowed)this.concealGhostEvent(event,e)
+      if (target instanceof Actor) {
+        event.targetId=target.id
+        if(target.flying)event.targetAir=true
+        if(target.concealed||target.burrowed)this.concealGhostEvent(event,target)
+      }
+    }
     // A mixed army may contain both production systems. Route the emitting
     // object, never the player's chosen rules or the target resource.
-    if(this.rules && (type==='mine'||type==='ready'||type==='blast'||type==='hurt') && isWc3Kind(e.kind)){
+    if(!ability && this.rules && (type==='mine'||type==='ready'||type==='blast'||type==='hurt') && isWc3Kind(e.kind)){
       const race=WC3_UNIT_SPECS[e.kind]?.race
       if(race)event.wcRace=race
       if(type==='ready' && style?.startsWith('wc_') && D[e.kind].building){
@@ -680,9 +749,12 @@ export class World {
         event.tick=this.tick
       }
     }
-    if (type === 'shot' && travelSeconds !== undefined) {
+    // A split salvo can outlive a target change. Bind the shot, including
+    // beams and instant weapon effects, to the actual victim at launch.
+    if (type === 'shot' && (travelSeconds !== undefined || !ability && target instanceof Actor &&
+        (weaponEffect || e.kind.startsWith('sc2_') || e.kind.startsWith('scx_')))) {
       event.sourceKind = e.kind
-      event.travelSeconds = travelSeconds
+      if (travelSeconds!==undefined)event.travelSeconds = travelSeconds
       if (weaponSlot !== undefined) event.weaponSlot = weaponSlot
       if (e.hero && weaponSlot!==undefined) {
         const orb=this.heroes.attackOrb(e)
@@ -690,13 +762,22 @@ export class World {
       }
       if (target instanceof Actor) {
         event.targetId = target.id
-        if(travelSeconds>0 && weaponSlot!==undefined)event.trackedMissile=true
+        if((travelSeconds??0)>0 && weaponSlot!==undefined)event.trackedMissile=true
         if (target.flying) event.targetAir = true
         if (target.concealed || target.burrowed) this.concealGhostEvent(event,target)
       }
       if (e.concealed || e.burrowed) this.concealGhostEvent(event,e)
     }
     if (type === 'shot' || type === 'mine') event.shooterId = e.id
+    if (type==='mine') {
+      event.tick=this.tick
+      if (target instanceof Actor) event.targetId=target.id
+      if (e.concealed || e.burrowed) this.concealGhostEvent(event,e)
+    }
+    if (type==='ready' && (style==='wc_militia'||style==='wc_worker_return')) {
+      event.readyUnitId=e.id
+      event.tick=this.tick
+    }
     if (type === 'shot' && pod && 'podSide' in pod) Object.assign(event, pod)
     if (type === 'hit' && pod?.podAdjacency) event.podAdjacency = true
     // Observer discards the hit when its victim is removed on this tick.
@@ -710,7 +791,7 @@ export class World {
     }
     if (type === 'shot' && target instanceof Actor && target.flying &&
         (e.kind === 'sc2_reaper' || target.kind === 'sc2_reaper' || e.ghost)) event.targetAir = true
-    if (type === 'ready' && !style && !D[e.kind].building) event.readyUnitId = e.id
+    if (type === 'ready' && (!style || style==='zerg_morph_finish') && !D[e.kind].building) event.readyUnitId = e.id
     if (style === 'heal' && e.kind === 'medic' && target instanceof Actor) event.healTargetId = target.id
     if (style) event.style = style
     if (radius) event.radius = radius
@@ -726,7 +807,7 @@ export class World {
         kind: e.kind,
         angle: e.angle,
         ...(e.sc2Data?.anvil ? {anvil: true} : {}),
-        ...((this.rules || e.kind === 'sc2_reaper') && e.flying ? {flying:true} : {}),
+        ...(e.flying ? {flying:true} : {}),
         ...(type === 'blast' && this.hasMirrorArmor(e) ? {mirrorArmor: true} : {}),
         ...(shielded !== undefined ? {shielded} : {}),
         ...(e.build < 1 ? {build: e.build} : {}),

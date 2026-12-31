@@ -1,19 +1,19 @@
 import type {MultiplayerStateSnapshot, RoomSeatView, RoomStateSnapshot, RoomSummary} from '../../../../application/contracts.ts'
 import {applyClassicCatalogMap, getCatalogMapById, isMapReadyLocal} from '../../../maps/map-library.ts'
+import {TavernMatch} from '../main-menu/tavern-match.ts'
+import {releaseDesk} from '../../shared/preparation.ts'
 import {renderTopBar} from '../../shared/top-bar.ts'
 import {v19UiArt} from '../../shared/v19-art.ts'
-import type {LocalMapSummary, UIPage, UIPageContext} from '../../types.ts'
-import {VersusMapVaultController, type MapVaultOpenOptions} from '../versus-lobby/map-browser.ts'
+import type {UIPage, UIPageContext} from '../../types.ts'
+import {VersusMapVaultController} from '../versus-lobby/map-browser.ts'
 import {MultiplayerBrowserView} from './browser-view.ts'
 import {
-  CreateRoomDialog,
-  MatchProposalDialog,
   P2pHandshakeDialog,
   PasswordJoinDialog,
   RoomSettingsDialog,
   SeatEditorDialog,
 } from './dialogs.ts'
-import {buildInviteUrl, hasCrosscraftPacks, resolveMapRef} from './helpers.ts'
+import {buildInviteUrl, hasCrosscraftPacks, RACES, resolveMapRef} from './helpers.ts'
 import {MultiplayerRoomView} from './room-view.ts'
 
 export class MultiplayerPage implements UIPage {
@@ -26,8 +26,8 @@ export class MultiplayerPage implements UIPage {
   private roomView?: MultiplayerRoomView
   private toastEl?: HTMLElement
   private toastTimer = 0
-  private createDialog?: CreateRoomDialog
-  private proposalDialog?: MatchProposalDialog
+  private quickMatch?: TavernMatch
+  private recentProposal = false
   private p2pDialog?: P2pHandshakeDialog
   private settingsDialog?: RoomSettingsDialog
   private pwDialog?: PasswordJoinDialog
@@ -35,10 +35,9 @@ export class MultiplayerPage implements UIPage {
   private readonly mapVault = new VersusMapVaultController()
   private vaultHost?: HTMLElement
   private fileInput?: HTMLInputElement
-  private mapPickTarget: 'create' | 'room' = 'room'
-  private draftLocalMap?: LocalMapSummary
-  private draftSelectedMap = 'storm'
   private lastJoinCode = ''
+  private seatInvitation?:string
+  private enteringTable=false
   private lastRoomMapSig = ''
 
   mount(container: HTMLElement, ctx: UIPageContext): void {
@@ -89,22 +88,12 @@ export class MultiplayerPage implements UIPage {
         mp.refreshRooms()
       },
       onOpenCreate: () => {
-        ctx.services.playSound('popup')
-        const curState = this.ctx?.state ?? ctx.state
-        this.draftSelectedMap = curState.selectedMap === 'lab' || curState.selectedMap === 'training'
-          ? 'ashes'
-          : curState.selectedMap
-        this.draftLocalMap = curState.localMap
-        this.createDialog?.show({
-          playerName: mp.getState().playerName,
-          selectedMap: this.draftSelectedMap,
-          localMap: this.draftLocalMap,
-          playerRace: curState.playerRace,
-          rosterMode: curState.rosterMode,
-        })
+        ctx.services.playSound('nav')
+        ctx.patchState({tavernLaunch:'solo'})
+        void ctx.navigate('versus')
       },
       onCreateP2p: () => {
-        ctx.services.playSound('play')
+        ctx.services.playSound('confirm')
         const curState = this.ctx?.state ?? ctx.state
         const mapId = curState.selectedMap === 'lab' || curState.selectedMap === 'training'
           ? 'storm'
@@ -129,27 +118,14 @@ export class MultiplayerPage implements UIPage {
         this.p2pDialog?.showGuest()
       },
       onQuickJoin: teamSize => {
-        ctx.services.playSound('play')
+        ctx.services.playSound('confirm')
         const st = this.ctx?.state ?? ctx.state
         mp.quickJoin({teamSize, race: st.playerRace, rosterMode: st.rosterMode})
-      },
-      onJoinMatchmaking: opts => {
-        ctx.services.playSound('play')
-        if (opts.race !== 'random') {
-          this.ctx?.patchState({playerRace: opts.race, rosterMode: opts.rosterMode, skinMode: opts.rosterMode})
-        } else {
-          this.ctx?.patchState({rosterMode: opts.rosterMode, skinMode: opts.rosterMode})
-        }
-        mp.joinMatchmaking(opts)
-      },
-      onLeaveMatchmaking: () => {
-        ctx.services.playSound('click')
-        mp.leaveMatchmaking()
       },
       onJoinByCode: code => this.attemptJoin(code),
       onJoinRoom: room => this.handleJoinFromList(room),
       onFilterChange: () => {},
-    }, {race: ctx.state.playerRace, rosterMode: ctx.state.rosterMode})
+    })
 
     this.roomView = new MultiplayerRoomView({
       onCopyInvite: room => {
@@ -166,7 +142,7 @@ export class MultiplayerPage implements UIPage {
         this.p2pDialog?.showHost(p2p?.connectedPeers ?? 0, p2p?.localCode ?? '')
       },
       onSetRules: rules => {
-        ctx.services.playSound('click')
+        ctx.services.playSound('tab')
         mp.updateRoom({rules})
       },
       onToggleSyncMode: nextMode => {
@@ -176,6 +152,7 @@ export class MultiplayerPage implements UIPage {
       onOpenSettings: room => {
         ctx.services.playSound('popup')
         this.settingsDialog?.show(room, patch => {
+          ctx.services.playSound('confirm')
           mp.updateRoom(patch)
           this.toast('房间设置已更新')
         })
@@ -185,18 +162,18 @@ export class MultiplayerPage implements UIPage {
         mp.shuffleTeams()
       },
       onLeave: () => {
-        ctx.services.playSound('click')
+        ctx.services.playSound('close')
         mp.leaveRoom()
       },
       onChangeTeamSize: size => {
         const room = mp.getState().room
         if (!room || room.teamSize === size) return
-        ctx.services.playSound('click')
+        ctx.services.playSound('tab')
         mp.updateRoom({teamSize: size})
       },
-      onOpenMapVault: () => this.openMapVault('room'),
+      onOpenMapVault: () => this.openMapVault(),
       onImportLocalMap: () => {
-        this.mapPickTarget = 'room'
+        ctx.services.playSound('popup')
         this.fileInput?.click()
       },
       onFillSideCpu: side => {
@@ -229,21 +206,22 @@ export class MultiplayerPage implements UIPage {
         ctx.services.playSound('popup')
         const isHost = st.room.hostPlayerId === st.playerId
         this.seatDialog?.show(seat, st.room, isMe, isHost, {
-          onUpdate: patch => mp.updateSeat(patch),
+          onUpdate: patch => { ctx.services.playSound('confirm'); mp.updateSeat(patch) },
         })
       },
       onPickMyRace: (seat, race) => {
         if (seat.race === race) return
-        ctx.services.playSound('click')
+        if (race === 'random') ctx.services.playSound('tab')
+        else ctx.services.playSound('faction', race)
         mp.updateSeat({team: seat.team, race})
       },
       onPickMyRoster: (seat, rosterMode) => {
         if (seat.rosterMode === rosterMode) return
-        ctx.services.playSound('click')
+        ctx.services.playSound('tab')
         mp.updateSeat({team: seat.team, rosterMode})
       },
       onToggleReady: seat => {
-        ctx.services.playSound('click')
+        ctx.services.playSound(seat.ready ? 'close' : 'confirm')
         mp.updateSeat({team: seat.team, ready: !seat.ready})
       },
       onStartMatch: () => {
@@ -251,59 +229,16 @@ export class MultiplayerPage implements UIPage {
         mp.startMatch()
       },
       onCancelCountdown: () => {
-        ctx.services.playSound('click')
+        ctx.services.playSound('close')
         mp.cancelCountdown()
       },
-      onSendChat: text => mp.sendChat(text),
+      onSendChat: text => { ctx.services.playSound('chat'); mp.sendChat(text) },
     })
 
-    this.createDialog = new CreateRoomDialog({
-      onOpenMapVault: opts => this.openMapVault('create', opts),
-      onImportLocalMap: () => {
-        this.mapPickTarget = 'create'
-        this.fileInput?.click()
-      },
-      onConfirm: draft => {
-        ctx.services.playSound('play')
-        const mapRef = resolveMapRef(draft.selectedMap, draft.localMap)
-        this.ctx?.patchState({
-          selectedMap: draft.selectedMap === 'local' ? 'local' : mapRef.mapId,
-          ...(draft.localMap && draft.selectedMap === 'local' ? {localMap: draft.localMap} : {}),
-          playerRace: draft.race,
-          rosterMode: draft.rosterMode,
-          skinMode: draft.rosterMode,
-        })
-        mp.createRoom({
-          name: draft.name || undefined,
-          teamSize: draft.teamSize,
-          map: mapRef,
-          syncLocalLayout: mapRef.mapId === 'local',
-          scenario: 'sc2',
-          rosterMode: draft.rosterMode,
-          race: draft.race,
-          rules: hasCrosscraftPacks ? draft.rules : undefined,
-          syncMode: draft.syncMode,
-          fillCpu: draft.fillCpu,
-          isPrivate: draft.isPrivate,
-          ...(draft.password ? {password: draft.password} : {}),
-        })
-      },
-    })
-
-    this.proposalDialog = new MatchProposalDialog({
-      onAccept: id => {
-        ctx.services.playSound('play')
-        mp.acceptMatchmaking(id)
-      },
-      onDecline: id => {
-        ctx.services.playSound('click')
-        mp.declineMatchmaking(id)
-      },
-    })
     this.p2pDialog = new P2pHandshakeDialog({
-      onCreateOffer: () => mp.createP2pInviteOffer(),
-      onAcceptAnswer: code => mp.acceptP2pGuestAnswer(code),
-      onJoinOffer: code => mp.joinP2pOffer(code),
+      onCreateOffer: () => { ctx.services.playSound('click'); return mp.createP2pInviteOffer() },
+      onAcceptAnswer: code => { ctx.services.playSound('confirm'); return mp.acceptP2pGuestAnswer(code) },
+      onJoinOffer: code => { ctx.services.playSound('confirm'); return mp.joinP2pOffer(code) },
       onCopy: (text, label) => {
         ctx.services.playSound('click')
         navigator.clipboard?.writeText(text).then(
@@ -334,8 +269,6 @@ export class MultiplayerPage implements UIPage {
     shell.append(this.browser.root, this.roomView.root)
     root.append(
       shell,
-      this.createDialog.dialog,
-      this.proposalDialog.dialog,
       this.p2pDialog.dialog,
       this.settingsDialog.dialog,
       this.pwDialog.dialog,
@@ -345,8 +278,32 @@ export class MultiplayerPage implements UIPage {
       this.toastEl,
     )
     container.replaceChildren(root)
+    this.quickMatch = new TavernMatch(this.browser.matchmaking,()=>this.ctx!,()=>releaseDesk(ctx.services),()=>{
+      this.pwDialog?.close()
+      this.p2pDialog?.close()
+      this.settingsDialog?.close()
+      if(ctx.state.settingsOpen || ctx.state.guideOpen)ctx.patchState({settingsOpen:false,guideOpen:false})
+    },true)
 
     this.mapVault.attach(this.vaultHost, this.makeVaultProxyContext(ctx), () => this.fileInput?.click())
+
+    // Draft controls change local form state without calling the room callbacks.
+    root.addEventListener('click', e => {
+      const target = e.target as Element
+      if (target.matches('dialog.mp-dialog')) {
+        ctx.services.playSound('close')
+        return
+      }
+      const btn = target.closest<HTMLButtonElement>('button:enabled')
+      if (!btn) return
+      const race = RACES.find(id => id === btn.dataset.mpRace)
+      if (race) ctx.services.playSound('faction', race)
+      else if (btn.hasAttribute('data-mp-dismiss')) ctx.services.playSound('close')
+      else if (btn.matches('.mp-dialog .mp-seg-btn, .mp-pill')) ctx.services.playSound('tab')
+    }, {signal: controller.signal})
+    root.addEventListener('change', e => {
+      if ((e.target as Element).matches('input[type=checkbox], select')) ctx.services.playSound('click')
+    }, {signal: controller.signal})
 
     this.unbindMp = mp.subscribe(st => this.onMpState(st))
 
@@ -354,7 +311,14 @@ export class MultiplayerPage implements UIPage {
     const pendingInvite = mp.getPendingInviteRoom()
     if (pendingInvite) {
       mp.clearPendingInviteRoom()
-      this.attemptJoin(pendingInvite)
+      const invitation=new URLSearchParams(location.hash.slice(1)).get('seat') || undefined
+      if (invitation) {
+        const clean=new URL(location.href)
+        clean.hash=''
+        clean.searchParams.delete('room')
+        try {history.replaceState(history.state,'',clean.href)} catch { /* file URLs */ }
+      }
+      this.attemptJoin(pendingInvite,undefined,invitation)
     } else if (mp.getState().status === 'disconnected') {
       mp.connect()
     } else if (mp.getState().status === 'connected' && !mp.getState().room) {
@@ -380,7 +344,7 @@ export class MultiplayerPage implements UIPage {
     }
     this.mapVault.updateContext(this.makeVaultProxyContext(ctx))
     const mpState = ctx.services.multiplayer?.getState()
-    if (mpState?.room) {
+    if (mpState?.room && !mpState.room.mapBased) {
       this.roomView?.update(mpState, mpState.room, ctx.state.localMap)
     }
   }
@@ -391,6 +355,8 @@ export class MultiplayerPage implements UIPage {
   }
 
   unmount(): void {
+    this.enteringTable=false
+    this.seatInvitation=undefined
     this.abort?.abort()
     this.abort = undefined
     window.clearTimeout(this.toastTimer)
@@ -400,10 +366,10 @@ export class MultiplayerPage implements UIPage {
     this.unbindMp = undefined
     this.roomView?.dispose()
     this.roomView = undefined
-    this.browser?.dispose()
+    this.quickMatch?.dispose()
+    this.quickMatch = undefined
+    this.recentProposal = false
     this.browser = undefined
-    this.createDialog?.close()
-    this.proposalDialog?.close()
     this.p2pDialog?.close()
     this.settingsDialog?.close()
     this.pwDialog?.close()
@@ -424,13 +390,20 @@ export class MultiplayerPage implements UIPage {
   private onMpState(state: MultiplayerStateSnapshot): void {
     if (!this.browser || !this.roomView || !this.ctx) return
 
+    if (state.matchmaking.proposal) this.recentProposal = true
+    else if (!state.room) this.recentProposal = false
+    if (state.room?.mapBased) {
+      if (this.enteringTable) return
+      this.enteringTable=true
+      if (this.ctx.state.tavernLaunch!=='room') this.ctx.patchState({tavernLaunch:'room'})
+      void this.ctx.navigate(this.recentProposal ? 'main-menu' : 'versus')
+      return
+    }
     if (state.room) {
       this.browser.root.hidden = true
       this.roomView.root.hidden = false
-      if (this.createDialog?.open) this.createDialog.close()
       if (this.pwDialog?.open) this.pwDialog.close()
       if (this.p2pDialog?.open && state.p2p?.role === 'guest') this.p2pDialog.close()
-      this.proposalDialog?.sync(null)
       // Both editors, seat moves and reconnects use the server-confirmed pick.
       // The race rolled for an individual match must not overwrite a preference.
       const mine = state.room.seats.find(s => s.role === 'human' && s.playerId === state.playerId)
@@ -452,30 +425,31 @@ export class MultiplayerPage implements UIPage {
     this.browser.root.hidden = false
     this.lastRoomMapSig = ''
     this.browser.update(state)
-    this.proposalDialog?.sync(state.matchmaking.proposal)
-
     // Auto-open password prompt if server reports password required / wrong password
     if (
+      !state.matchmaking.ticket && !state.matchmaking.proposal &&
       (state.errorCode === 'PASSWORD_REQUIRED' || state.errorCode === 'WRONG_PASSWORD') &&
       this.lastJoinCode &&
       !this.pwDialog?.open
     ) {
       const code = this.lastJoinCode
       const roomMeta = state.rooms.find(r => r.code === code)
+      this.ctx.services.playSound(state.errorCode === 'WRONG_PASSWORD' ? 'error' : 'popup')
       this.pwDialog?.show(code, roomMeta?.name ?? '加密房间', state.error, (targetCode, pw) => {
-        this.attemptJoin(targetCode, pw)
+        this.attemptJoin(targetCode, pw, this.seatInvitation)
       })
     }
   }
 
   private handleJoinFromList(room: RoomSummary): void {
-    this.ctx?.services.playSound('click')
     if (room.rules && !hasCrosscraftPacks) {
       this.toast('当前版本缺少 WC3 本地资源包，无法加入七族对战房间', true)
       return
     }
     if (room.hasPassword) {
+      this.ctx?.services.playSound('popup')
       this.lastJoinCode = room.code
+      this.seatInvitation=undefined
       this.pwDialog?.show(room.code, room.name, '', (code, pw) => {
         this.attemptJoin(code, pw)
       })
@@ -484,13 +458,15 @@ export class MultiplayerPage implements UIPage {
     this.attemptJoin(room.code)
   }
 
-  private attemptJoin(code: string, password?: string): void {
+  private attemptJoin(code: string, password?: string, invitation?:string): void {
     const mp = this.ctx?.services.multiplayer
     if (!mp || !this.ctx) return
     const clean = code.trim().toUpperCase()
     if (!clean) return
+    this.ctx.services.playSound('confirm')
     this.lastJoinCode = clean
-    mp.joinRoom(clean, this.ctx.state.playerRace, this.ctx.state.rosterMode, password)
+    this.seatInvitation=invitation
+    mp.joinRoom(clean, this.ctx.state.playerRace, this.ctx.state.rosterMode, password, invitation)
   }
 
   private makeVaultProxyContext(base: UIPageContext): UIPageContext {
@@ -504,13 +480,6 @@ export class MultiplayerPage implements UIPage {
         }
         const nextMap = patch.selectedMap ?? base.state.selectedMap
         const nextLocal = patch.localMap ?? base.state.localMap
-        if (this.mapPickTarget === 'create') {
-          this.draftSelectedMap = nextMap
-          if (patch.localMap) this.draftLocalMap = patch.localMap
-          this.createDialog?.applyPickedMap(nextMap, patch.localMap)
-          this.toast('已为新房间选定地图')
-          return
-        }
         // In-room host map switch -> propagate to room immediately
         base.patchState(patch)
         const mp = base.services.multiplayer
@@ -524,12 +493,11 @@ export class MultiplayerPage implements UIPage {
     }
   }
 
-  private openMapVault(target: 'create' | 'room', opts?: MapVaultOpenOptions): void {
+  private openMapVault(): void {
     if (!this.ctx) return
-    this.mapPickTarget = target
     this.ctx.services.playSound('popup')
     this.mapVault.updateContext(this.makeVaultProxyContext(this.ctx))
-    this.mapVault.openModal(opts)
+    this.mapVault.openModal()
   }
 
   private async handleFileSelect(): Promise<void> {
@@ -540,25 +508,17 @@ export class MultiplayerPage implements UIPage {
     try {
       this.toast(`正在解析本地地图 ${file.name}…`)
       const loaded = await ctx.services.loadLocalMap(file)
-      ctx.services.playSound('click')
+      ctx.services.playSound('confirm')
       this.mapVault.closeModal()
-      if (this.mapPickTarget === 'create') {
-        this.draftSelectedMap = 'local'
-        this.draftLocalMap = loaded
-        this.createDialog?.applyPickedMap('local', loaded)
-        this.toast(`已载入本地地图：${loaded.name}`)
-      } else {
-        ctx.patchState({localMap: loaded, selectedMap: 'local', lobbyError: false})
-        const mp = ctx.services.multiplayer
-        const st = mp?.getState()
-        if (mp && st?.room && st.room.hostPlayerId === st.playerId) {
-          const ref = resolveMapRef('local', loaded)
-          mp.updateRoom({map: ref, syncLocalLayout: true})
-          this.toast(`已同步本地地图「${loaded.name}」到房间`)
-        }
+      ctx.patchState({localMap: loaded, selectedMap: 'local', lobbyError: false})
+      const mp = ctx.services.multiplayer
+      const st = mp?.getState()
+      if (mp && st?.room && st.room.hostPlayerId === st.playerId) {
+        const ref = resolveMapRef('local', loaded)
+        mp.updateRoom({map: ref, syncLocalLayout: true})
+        this.toast(`已同步本地地图「${loaded.name}」到房间`)
       }
     } catch (err) {
-      ctx.services.playSound('error')
       this.toast('本地地图载入失败：' + (err instanceof Error ? err.message : String(err)), true)
     }
   }
@@ -598,21 +558,21 @@ export class MultiplayerPage implements UIPage {
       const stop = () => {
         e.preventDefault()
         e.stopImmediatePropagation()
-        this.ctx?.services.playSound('click')
+        if (!e.repeat && !this.quickMatch?.modalOpen) this.ctx?.services.playSound('close')
       }
       if (this.mapVault.isOpen) { stop(); this.mapVault.closeModal(); return }
-      if (this.proposalDialog?.open) { stop(); return }
+      if (this.quickMatch?.modalOpen) { stop(); return }
       if (this.pwDialog?.open) { stop(); this.pwDialog.close(); return }
       if (this.p2pDialog?.open) { stop(); this.p2pDialog.close(); return }
       if (this.seatDialog?.open) { stop(); this.seatDialog.close(); return }
       if (this.settingsDialog?.open) { stop(); this.settingsDialog.close(); return }
-      if (this.createDialog?.open) { stop(); this.createDialog.close(); return }
     }, {signal, capture: true})
   }
 
   private toast(msg: string, isError = false): void {
     const el = this.toastEl
     if (!el) return
+    if (msg && isError) this.ctx?.services.playSound('error')
     window.clearTimeout(this.toastTimer)
     el.hidden = !msg
     el.textContent = msg

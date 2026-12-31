@@ -3,7 +3,8 @@ import {isScHeroKind,SC_HERO_SPECS} from '../../units/sc-hero-catalog.ts'
 import {isWc3Kind,WC3_UNIT_SPECS} from '../../units/wc3-catalog.ts'
 import type {Actor,Order} from '../actor.ts'
 import {distance} from '../path.ts'
-import {D,HZ,type Command,type Kind} from '../shared.ts'
+import {HZ,heroCastReach,type Command,type Kind} from '../shared.ts'
+import {slotId,formId} from './sc-hero-skills.ts'
 import type {Talent} from './abilities.ts'
 import type {HeroCombat} from './hero-combat.ts'
 import {isPresent,type HeroHost} from './hero-state.ts'
@@ -18,7 +19,7 @@ export function castPointTicks(kind:Kind):number {
   return spec ? Math.round(spec.castPointSec*HZ) : 0
 }
 
-function pose(kind:Kind,id:string) { return isScHeroKind(kind) ? 'Spell' : 'Spell:'+id }
+function pose(id:string) { return 'Spell:'+id }
 
 interface Windup {
   actor:Actor
@@ -53,12 +54,12 @@ export class CastWindups {
 
   begin(a:Actor,id:string,t:Talent,cmd:Command,automatic=false):boolean {
     if (immediate.has(id) || t.effect==='form') return false
-    const ticks=castPointTicks(a.kind)
+    const ticks=t.wind===undefined ? castPointTicks(a.kind) : Math.round(t.wind*HZ)
     if (!ticks || a.order?.action==='build') return false
     const unit=t.aim==='ally' || t.aim==='enemy' || t.aim==='either'
     const target=unit ? this.w.find(cmd.target) : undefined
     const point=t.aim==='point' ? {x:cmd.x!,y:cmd.y!} : target
-    if ((unit && !target) || (point && distance(a,point)>t.range+(target ? D[target.kind].r : 0))) return false
+    if ((unit && !target) || (point && distance(a,point)>heroCastReach(t.range,target,id))) return false
     // Repeating the exact same target before release must not restart
     // the clock forever. A new destination or a new spell still replaces it.
     const old=this.active.get(a.id)
@@ -72,10 +73,12 @@ export class CastWindups {
       x:t.aim==='point'?cmd.x:undefined,y:t.aim==='point'?cmd.y:undefined}
     a.finish(true)
     a.sc2Data?.cancelWeaponSwing()
+    if(a.scShot){a.scShot=undefined;a.attackWindup=undefined}
     a.enqueue(order)
     for (const old of resume) a.enqueue(old)
     a.moving=false
-    a.spellAnim=pose(a.kind,id)
+    if (id.startsWith('scx_') && id!=='scx_shade_e') this.combat.campaign.breakStealth(a,id)
+    a.spellAnim=pose(id)
     a.spellTicks=ticks+1
     if (point && (point.x!==a.x || point.y!==a.y)) a.angle=detAtan2(point.y-a.y,point.x-a.x)
     this.active.set(a.id,{actor:a,team:a.team,kind:a.kind,targetTeam:target?.team,
@@ -88,13 +91,18 @@ export class CastWindups {
     if (!c) return
     this.active.delete(a.id)
     if (c.order===a.order) a.finish()
-    if (a.spellAnim===pose(c.kind,c.id)) {
+    if (a.spellAnim===pose(c.id)) {
       a.spellAnim=undefined
       a.spellTicks=0
     }
   }
 
-  step(released:(a:Actor,id:string,t:Talent,cmd:Command,automatic:boolean)=>void) {
+  cancelAutomatic(a:Actor,id:string) {
+    const cast = this.active.get(a.id)
+    if (cast?.automatic && cast.id === id) this.cancel(a)
+  }
+
+  step(released:(a:Actor,automatic:boolean)=>void) {
     const w=this.w
     for (const c of this.active.values()) {
       const {actor:a,id,order,spell:t,team}=c
@@ -104,9 +112,9 @@ export class CastWindups {
       if (a.order!==order || !isPresent(a) || a.team!==team || a.kind!==c.kind || !a.ready ||
           a.paused || a.rootTicks || a.unsummoning || w.defeatedTeams.has(team) ||
           this.combat.stunned(a) || this.combat.castBlock(a,id) ||
-          (!free && (a.energy<t.mana || a.abilityCds.has(cmd.ability!))) ||
+          (!free && (a.energy<t.mana || t.cooldown>0 && a.abilityCds.has('hero:cast:'+slotId(id)))) ||
           (t.requires && !w.upgrades[team].has(t.requires) && !(team===0 && w.cheats?.freeTech)) ||
-          target?.team!==c.targetTeam || !this.combat.validTarget(a,id,t,cmd)) {
+          formId(slotId(id),a.scForm)!==id || target?.team!==c.targetTeam || !this.combat.validTarget(a,id,t,cmd)) {
         this.cancel(a)
         continue
       }
@@ -117,7 +125,7 @@ export class CastWindups {
       // player appended after this cast, never the old movement it replaced.
       const tail=a.orders.slice()
       if (tail.length) a.finish(true)
-      if (this.combat.cast(a,id,t,cmd)) released(a,id,t,cmd,c.automatic)
+      if (this.combat.cast(a,id,t,cmd)) released(a,c.automatic)
       else if (!c.automatic) w.setNote(team,'施法目标已离开范围或条件不再满足')
       if (a.team===team && isPresent(a)) for (const next of tail) a.enqueue(next)
     }

@@ -28,9 +28,12 @@ test('all four workers distinguish construction, recovery and resource operation
     assert.equal(commandOperation(manual),undefined)
     assert.equal(commandOperation(autoOff),'auto-off')
     assert.equal(commandOperation(autoOn),'auto-on')
-    assert.notEqual(commandMark(autoOff),commandMark(autoOn))
+    assert.equal(commandMark(autoOff),'')
+    assert.equal(commandMark(autoOn),'')
     assert.notEqual(autoOff.iconKey,autoOn.iconKey)
     assert.equal(autoOff.key,autoOn.key)
+    assert.equal(manual.autocastCommand,'auto_repair')
+    assert.equal(manual.autocastFamily,'warcraft')
     assert.notEqual(get(off,'menu:basic').iconKey,get(off,'menu:advanced').iconKey)
     assert.notEqual(get(off,'harvest').iconKey,get(off,'return_cargo').iconKey)
   }
@@ -47,6 +50,8 @@ test('autocast, manual cast and hero learning share identity with different cont
   assert.equal(manual.cooldownSeconds,2)
   assert.equal(auto.iconKey,'wc_action:reverse:Ahea')
   assert.equal(commandOperation(auto),'auto-on')
+  assert.equal(commandOperation(manual),'auto-on')
+  assert.equal(manual.autocastCommand,'hero:auto:Ahea')
   const mage=card('wc3_Hamg',{},[
     action('hero:cast:AHbz','暴风雪',{level:1,targeting:'point'}),
     action('hero:learn:AHbz','学习 暴风雪',{level:2}),
@@ -120,7 +125,9 @@ test('local supplementary artwork includes passive hero learning and actual reve
     for (const code of ['AEev','AEah','AEar','AHab','AHbh','AHad','ANdb','ANca',
       'AOcr','AOae','AOre','AUts','AUau','AUav','wc_action:reverse:Ahea',
       'wc_action:reverse:Aro1','wc_action:reverse:Adef','wc_action:reverse:Abur',
-      'wc_action:reverse:AEim','wc_action:reverse:ANms','wc_action:return-cargo']) {
+      'wc_action:reverse:AEim','wc_action:reverse:ANms','wc_action:return-cargo',
+      'wc_action:move','wc_action:stop','wc_action:hold','wc_action:patrol',
+      'wc_action:advance','wc_action:cancel','wc_action:rally-wc_nightelf']) {
       assert.match(icons[code],/^data:image\/webp;base64,/)
     }
   })

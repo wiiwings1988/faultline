@@ -1,4 +1,4 @@
-import {instruments} from './layout.mjs'
+import {dieFor, instruments} from './layout.mjs'
 
 // The masters have black instrument cutouts. Only the connected interior is
 // glass: excluded shadows in the shell must never turn into extra pinholes.
@@ -33,32 +33,59 @@ function glassMask(image, box) {
   rgba.fill(0)
   for (let j=0;j<tail;j++) rgba[4*queue[j]+3]=255
   ctx.putImageData(pixels,0,0)
-  // Maximum centred unobstructed square. A bone tooth can overhang the
-  // surround, never the playable map. Work in source pixels at native aspect.
-  let half=Math.min(w,h)/2
-  for (let y=0;y<h;y++) for(let x=0;x<w;x++) {
-    if (!rgba[4*(y*w+x)+3]) {
-      half=Math.min(half,Math.max(Math.abs(x+.5-w/2),Math.abs(y+.5-h/2)))
-    }
-  }
-  return {mask:'url('+canvas.toDataURL('image/png')+')', side:Math.floor((2*half-2)*box.width/w)}
+  return 'url('+canvas.toDataURL('image/png')+')'
 }
 
-export function windowStyles(race,image) {
-  const {radar,radio,unit,selection,selectionEnd,skills,orders,top,cutoff}=instruments(race)
+export function windowStyles(race,image,cover,rules) {
+  const {
+    radar,radarPlot,radio,inventory,railSlots,radarIconSize,side,gapX,gapY,
+    inspectorLeft,inspectorRight,inspectorTop,inspectorBottom,
+    selection,selectionEnd,invRight,invTop,invBottom,invWidth,invHeight,
+    cardRight,cardTop,cardBottom,cardWidth,cardHeight,top,cutoff,
+  }=instruments(race,rules)
   const vars={}
   // Reuse the decoded die for the council's crowns, rails and posts.
-  if (race.startsWith('wc_')) vars['--council-atlas']='url("'+image.src+'")'
-  for (const [name,box] of Object.entries({radar,radio})) {
+  if (race.startsWith('wc_')) {
+    vars['--council-atlas']='url("'+image.src+'")'
+    vars['--council-crown-x']=String(116+(dieFor(race,rules).portraitShiftDx??0))
+  }
+  for (const [name,box] of Object.entries({radar,radio,...(inventory?{inventory}:{})})) {
     const prefix='--well-'+name+'-'
-    const {mask,side}=glassMask(image,box)
-    vars[prefix+'mask']=mask
+    vars[prefix+'mask']=glassMask(image,box)
     if (name==='radar') {
-      vars[prefix+'inset']=(box.height-side)/2+'px '+(box.width-side)/2+'px'
+      vars[prefix+'inset']=(radarPlot.y-radar.y)+'px '+(radarPlot.x-radar.x)+'px'
     }
     for (const key of ['x','y','width','height']) vars[prefix+key]=box[key]+'px'
   }
-  for (const [name,v] of Object.entries({unit,selection,selectionEnd,skills,orders,top,cutoff})) {
+  if (radio.x>=0) {
+    vars['--well-radio-left']=radio.x+'px'
+    vars['--well-radio-right']='auto'
+  } else {
+    vars['--well-radio-left']='auto'
+    vars['--well-radio-right']=(-radio.x-radio.width)+'px'
+  }
+  if (inventory) {
+    vars['--well-inventory-right']=(-inventory.x-inventory.width)+'px'
+    vars['--well-inventory-cover']=cover ? 'url("'+cover+'")' : 'none'
+  } else {
+    vars['--well-inventory-right']='auto'
+    vars['--well-inventory-cover']='none'
+  }
+  vars['--rail-icon-size']=radarIconSize+'px'
+  for (const [slotName,box] of Object.entries(railSlots)) {
+    const p='--rail-'+slotName+'-'
+    vars[p+'x']=box.x+'px'
+    vars[p+'y']=box.y+'px'
+    vars[p+'w']=box.width+'px'
+    vars[p+'h']=box.height+'px'
+  }
+  for (const [name,v] of Object.entries({
+    side,gapX,gapY,
+    inspectorLeft,inspectorRight,inspectorTop,inspectorBottom,
+    selection,selectionEnd,
+    ...(invRight!==undefined ? {invRight,invTop,invBottom,invWidth,invHeight} : {}),
+    cardRight,cardTop,cardBottom,cardWidth,cardHeight,top,cutoff,
+  })) {
     vars['--socket-'+name]=v+'px'
   }
   return vars

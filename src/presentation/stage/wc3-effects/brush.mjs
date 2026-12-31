@@ -182,7 +182,15 @@ export class Brush {
     this.pool=light
     this.batches=[this.light,this.ink]
     if (battlePages.url) {
-      this.texture=new T.TextureLoader().load(battlePages.url,()=>{this.ready=true})
+      let finish
+      this.loading=new Promise(resolve=>{finish=resolve})
+      this.texture=new T.TextureLoader().load(battlePages.url,()=>{
+        this.ready=true
+        finish()
+      },undefined,error=>{
+        console.warn('战场特效图集加载失败，保留几何特效',error)
+        finish()
+      })
       this.texture.minFilter=T.LinearFilter
       this.texture.generateMipmaps=false
       this.pigment=new TextureBatch(scene,false,this.texture)

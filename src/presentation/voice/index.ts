@@ -5,14 +5,19 @@ import {SC2_VOICE_PACKS} from '../sc2/manifest.ts'
 import {wc3VoicePacks} from '../models/wc3/assets.ts'
 import {priority, type VoiceBank, type VoiceClip, type VoiceCue, type VoiceSet} from './bank.ts'
 import {bunkerSpeakers, silentDeaths, voiceFallback} from './events.ts'
-import {skillTransitions} from './skills.ts'
+import {heroSpellCues, skillTransitions} from './skills.ts'
+import {recruitsHeroes,tavernOffer,tavernSchedule} from '../wc3-recruitment.ts'
+import {formVoiceKey, heroVoiceForms, heroVoicePack, type HeroSpeaker} from './sc-heroes.ts'
+import {isScHeroKind} from '../../units/sc-hero-catalog.ts'
+import {isWc3Race, isWc3Kind, WC3_ROSTERS, WC3_UNIT_SPECS, type Wc3Race} from '../../units/wc3-catalog.ts'
 
-type Speaker = Pick<Entity, 'id' | 'kind'>
+type Speaker = HeroSpeaker
 type Loading = Promise<VoiceSet | undefined>
 type Line = {owner: Speaker, cue: VoiceCue} & ({clips: readonly VoiceClip[]} | {loading: Loading})
 type Channel = {
   play(owner: number, source: VoiceClip, priority: number): boolean
   stop(owner?: number): void
+  prepare?(clips: readonly VoiceClip[]): void
 }
 const orders: Partial<Record<Command['action'], VoiceCue>> = {
   move: 'move', attack: 'attack', advance: 'attack', patrol: 'move',
@@ -38,6 +43,7 @@ export class UnitVoices implements UnitVoicePort {
   private readonly producedScratch = new Set<number>()
   private readonly pulsesScratch = new Map<number, number>()
   private readonly ensuredPacks = new Set<string>()
+  private readonly heroRosters = new Map<Wc3Race, boolean>()
   private pending?: Line
   private lastSpeaker?: number
   private variants = new Map<readonly VoiceClip[], number>()
@@ -66,6 +72,7 @@ export class UnitVoices implements UnitVoicePort {
     if (lang !== 'zh' && lang !== 'en') return
     if (this.lang === lang) return
     this.lang = lang
+    this.heroRosters.clear()
     this.silence()
     this.last.clear()
     this.ensuredPacks.clear()
@@ -75,6 +82,7 @@ export class UnitVoices implements UnitVoicePort {
     if (this.bank===bank) return
     this.silence()
     this.bank=bank
+    this.heroRosters.clear()
     this.last.clear()
     this.variants.clear()
     this.ensuredPacks.clear()
@@ -99,6 +107,7 @@ export class UnitVoices implements UnitVoicePort {
     this.depleted.clear()
     this.producedScratch.clear()
     this.pulsesScratch.clear()
+    this.heroRosters.clear()
     this.ensuredPacks.clear()
     this.last.clear()
     this.variants.clear()
@@ -108,7 +117,7 @@ export class UnitVoices implements UnitVoicePort {
   private ensurePack(vkey: string, lang = this.lang): VoiceSet | Loading | undefined {
     const cached = this.lazyCache[lang].get(vkey)
     if (cached) return cached
-    const packId = wc3VoicePacks[vkey] ?? SC2_VOICE_PACKS[lang]?.[vkey]
+    const packId = wc3VoicePacks[vkey] ?? heroVoicePack(vkey,lang) ?? SC2_VOICE_PACKS[lang]?.[vkey]
     if (!packId || !this.loader) return undefined
     const key = lang + ':' + vkey
     const pending = this.loading.get(key)
@@ -130,10 +139,11 @@ export class UnitVoices implements UnitVoicePort {
     return !!set && Object.values(set).some(clips => clips && clips.length > 0)
   }
 
-  private resolveSet(kind: Entity['kind']): VoiceSet | Loading | undefined {
+  private resolveSet(owner: Speaker): VoiceSet | Loading | undefined {
+    const {kind} = owner
     if (wc3VoicePacks[kind] && this.loader) return this.ensurePack(kind,this.lang)
     if (this.lang === 'zh' && this.hasAuthoredClips(kind)) return this.bank[kind]
-    const vkey = sc2VoiceKeyForKind(kind)
+    const vkey = formVoiceKey(owner) ?? sc2VoiceKeyForKind(kind)
     if (vkey && this.loader) return this.ensurePack(vkey, this.lang)
     return this.hasAuthoredClips(kind) ? this.bank[kind] : undefined
   }
@@ -154,7 +164,7 @@ export class UnitVoices implements UnitVoicePort {
     const key = this.cueKey(owner, cue)
     const interval = key === 'medic.skillStart' ? 5 : key === 'medic.skillExhausted' ? 10 : gap[cue] ?? .32
     if (this.tick - (this.last.get(key) ?? -Infinity) < HZ * interval) return undefined
-    const set = this.resolveSet(owner.kind)
+    const set = this.resolveSet(owner)
     if (set instanceof Promise) return {owner, cue, loading: set}
     const clips = this.pickClips(set, cue)
     return clips?.length ? {owner, cue, clips} : undefined
@@ -205,11 +215,64 @@ export class UnitVoices implements UnitVoicePort {
       // A remote order starts with movement. In range, wait for actual healing.
       if (action === 'heal' && (unit.kind !== 'medic' || !patient ||
           Math.hypot(unit.x - patient.x, unit.y - patient.y) <= MEDIC.range)) continue
+      // Level-up buttons, target previews and cancelled orders never speak.
+      if (action === 'ability' && isScHeroKind(unit.kind)) continue
       if (unit.kind === 'medic' && (action === 'attack' || action === 'ability')) continue
       if ((cue === 'harvest' || cue === 'build') && unit.kind !== 'worker' && unit.kind!=='wc3_ugho' && !isSc2WorkerKind(unit.kind)) continue
       const line = this.candidate(unit, cue)
       if (line) return this.say(line)
     }
+  }
+
+  // Visible enemies can also trigger a full bank load on first sight. Use
+  // only public seat races, and only predecode our own recruitment lines.
+  private prepareHeroes(race: Frame['playerRace'], local: boolean) {
+    if (!race || !this.loader || !isWc3Race(race)) return
+    const previous=this.heroRosters.get(race)
+    if (previous===true || (previous===false && !local)) return
+    this.heroRosters.set(race,local)
+    void this.readHeroVoices(race,local)
+  }
+
+  // Read one bank per roster at a time. If the first order arrives while
+  // warming, ensurePack hands both requests the same in-flight promise.
+  private async readHeroVoices(race:Wc3Race, local:boolean) {
+    const lang=this.lang
+    for (const kind of WC3_ROSTERS[race].heroes) {
+      if (lang!==this.lang || this.heroRosters.get(race)!==local) return
+      if (!wc3VoicePacks[kind]) continue
+      this.ensuredPacks.add(kind)
+      const set=await this.ensurePack(kind,lang)
+      if (lang!==this.lang || this.heroRosters.get(race)!==local) return
+      if (!set) this.ensuredPacks.delete(kind)
+      else if (local && set.ready?.length) this.channel.prepare?.(set.ready)
+    }
+  }
+
+  // No playback or FX events during preparation. Normal WC orders use the
+  // attack bank, while SCX skill cues are dispatched on actual release.
+  private prepareOrders(kind:Entity['kind'],form?:string) {
+    if (!this.channel.prepare || !this.loader) return
+    const sc=isScHeroKind(kind)
+    if (!sc && (!wc3VoicePacks[kind] || !isWc3Kind(kind))) return
+    const vkey=form ? kind+'_'+form : kind
+    const key='orders:'+vkey
+    if (this.ensuredPacks.has(key)) return
+    this.ensuredPacks.add(key)
+    const lang=this.lang
+    void Promise.resolve(this.ensurePack(vkey,lang)).then(set=>{
+      if (lang!==this.lang || !this.ensuredPacks.has(key)) return
+      if (!set) {this.ensuredPacks.delete(key);return}
+      const clips=new Set<readonly VoiceClip[]>()
+      const cues:VoiceCue[]=sc ? ['ready','skillStart','skillPeak'] : ['attack']
+      // Altar ready lines already come from readHeroVoices.
+      if (isWc3Kind(kind) && (!WC3_UNIT_SPECS[kind].hero || WC3_UNIT_SPECS[kind].neutral)) cues.push('ready')
+      for (const cue of cues) {
+        const group=this.pickClips(set,cue)
+        if (group) clips.add(group)
+      }
+      for (const group of clips) this.channel.prepare?.(group)
+    })
   }
 
   accept(frame: Frame, audible: boolean) {
@@ -230,14 +293,45 @@ export class UnitVoices implements UnitVoicePort {
     bunkers.clear()
     const selfTeam = frame.viewerTeam ?? 0
     this.selfTeam = selfTeam
+    const melee=!frame.campaign?.missionId?.startsWith('wc3_ugc:')
+    const heroes=melee && frame.rules!=='starcraft'
+    let tavern=false,altar=false
+    if (heroes) {
+      this.prepareHeroes(frame.playerRace,true)
+      if (frame.players?.length) {
+        for (const player of frame.players) this.prepareHeroes(player.race,false)
+      } else this.prepareHeroes(frame.aiRace,false)
+    }
     for (const e of frame.entities) {
       if (isOwnedUnit(e, selfTeam)) current.set(e.id, e)
+      if (heroes && e.kind==='wc3_ntav') tavern=true
+      if (melee && e.team===selfTeam && !e.ugcModel && e.hp>0) {
+        if (e.queue?.length) this.prepareOrders(e.queue[0])
+        if (heroes && recruitsHeroes(e.kind)) altar=true
+        if (heroes && e.heroView) {
+          for (const a of e.heroView.actions ?? []) {
+            const kind=tavernOffer(a.id,a.cd)
+            if (kind) this.prepareOrders(kind)
+            if ((a.id==='hero:learn:scx_bastion_r' || a.id==='hero:learn:scx_weaver_r') && !a.disabled) {
+              this.prepareOrders(e.kind,heroVoiceForms[e.kind])
+            }
+          }
+        }
+      }
       if (e.team === selfTeam && e.kind === 'sc2_bunker' && e.hp > 0) bunkers.set(e.id, e.passengerIds ?? EMPTY_IDS)
       if (e.hp > 0 && !D[e.kind].building) {
-        const vk = wc3VoicePacks[e.kind] ? e.kind : sc2VoiceKeyForKind(e.kind)
+        const vk = wc3VoicePacks[e.kind] ? e.kind : formVoiceKey(e) ?? sc2VoiceKeyForKind(e.kind)
         if (vk && !this.ensuredPacks.has(vk)) {
           this.ensuredPacks.add(vk)
           this.ensurePack(vk, this.lang)
+        }
+      }
+    }
+    if (tavern && altar) {
+      for (const {kind,tick} of tavernSchedule) {
+        if (frame.tick>=tick && !this.ensuredPacks.has('orders:'+kind)) {
+          this.prepareOrders(kind)
+          if (wc3VoicePacks[kind] && this.channel.prepare && this.loader) break
         }
       }
     }
@@ -296,6 +390,12 @@ export class UnitVoices implements UnitVoicePort {
     pulses.clear()
     let legacyReady = false
     for (const f of frame.fx) {
+      if (f.type === 'spell' && f.team === selfTeam && f.phase === 'cast' &&
+          f.spellId?.startsWith('scx_') && f.shooterId !== undefined) {
+        const speaker = current.get(f.shooterId)
+        const cue = heroSpellCues[f.spellId]
+        if (cue && speaker && isScHeroKind(speaker.kind) && this.inView(speaker)) offer(speaker, cue)
+      }
       if (f.type === 'ready' && f.team === selfTeam) {
         if (f.readyUnitId !== undefined) produced.add(f.readyUnitId)
         else if (!f.style) legacyReady = true
@@ -315,7 +415,7 @@ export class UnitVoices implements UnitVoicePort {
           : (dt === 'blast' || f.cause === 'explosive')
             ? 'exploded'
             : 'death'
-        offer(f.subject, cue)
+        offer(before.get(f.subject.id) ?? f.subject, cue)
       }
     }
     for (const e of current.values()) {
@@ -332,6 +432,7 @@ export class UnitVoices implements UnitVoicePort {
         }
         continue
       }
+      if (e.heroView?.scForm !== prior.heroView?.scForm && e.heroView?.scForm === 'odin') offer(e, 'ready')
       // A one-tick top-up can finish and clear the command before snapshot.
       const pulse = e.kind === 'medic' && e.healingTarget === undefined ? pulses.get(e.id) : undefined
       const cue = skillTransitions[e.kind]?.(prior, pulse === undefined ? e : {...e, healingTarget: pulse})
@@ -339,7 +440,8 @@ export class UnitVoices implements UnitVoicePort {
         if (e.kind === 'medic' && cue === 'skillExhausted') this.depleted.add(e.id)
         offer(e, cue)
       }
-      if (e.hp < prior.hp && this.inView(e)) offer(e, 'hurt')
+      if (e.hp < prior.hp && this.inView(e) &&
+          (!isScHeroKind(e.kind) || e.hp <= (e.maxHp ?? D[e.kind].hp) * .35)) offer(e, 'hurt')
     }
     if (best) this.say(best)
   }

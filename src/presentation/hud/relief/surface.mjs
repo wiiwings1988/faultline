@@ -11,8 +11,11 @@ const vertexShader = /* glsl */`
   uniform float uScale;
   attribute float tissue;
   attribute vec2 seam;
+  attribute vec2 railUv;
   varying vec2 vSeam;
   varying vec2 vAtlas;
+  varying vec2 vRail;
+  flat out int vUseRail;
   varying vec3 vPosition;
   varying vec3 vNormal;
   varying float vPulse;
@@ -28,6 +31,10 @@ const vertexShader = /* glsl */`
     p += vec3(normal.xy*.45,1.) * (vPulse*uScale*4.5);
     vPosition = p;
     vAtlas = uv;
+    vRail = railUv;
+    // The rail and caps have separate vertices. Decide once per triangle:
+    // helper fragments outside its top/left edge can have negative UVs.
+    vUseRail = railUv.x < 0. ? 0 : 1;
     vSeam = seam;
     vNormal = normal;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(p,1.);
@@ -36,11 +43,15 @@ const vertexShader = /* glsl */`
 
 const fragmentShader = (lighting) => /* glsl */`
   uniform sampler2D uPlate;
+  uniform sampler2D uRail;
+  uniform vec2 uPlateSize;
   uniform float uTime;
   uniform float uPulse;
   uniform vec3 uGlass;
   varying vec2 vSeam;
   varying vec2 vAtlas;
+  varying vec2 vRail;
+  flat in int vUseRail;
   varying vec3 vPosition;
   varying vec3 vNormal;
   varying float vPulse;
@@ -55,9 +66,15 @@ const fragmentShader = (lighting) => /* glsl */`
   }
 
   void main() {
-    vec4 texel = texture2D(uPlate, vAtlas);
-    if (vSeam.y>0.) {
-      vec4 neighbor=texture2D(uPlate,vAtlas+vec2(vSeam.x,0.));
+    // Compute derivatives before branching so edge pixels never sample
+    // a coarse mip that bleeds the opaque well into the transparent trim.
+    vec2 atlasDx = dFdx(vAtlas), atlasDy = dFdy(vAtlas);
+    vec2 railDx = dFdx(vRail), railDy = dFdy(vRail);
+    bool rail = vUseRail != 0;
+    vec4 texel = rail ? textureGrad(uRail, vRail, railDx, railDy)
+                      : textureGrad(uPlate, vAtlas, atlasDx, atlasDy);
+    if (!rail && vSeam.y>0.) {
+      vec4 neighbor=textureGrad(uPlate,vAtlas+vec2(vSeam.x,0.),atlasDx,atlasDy);
       float a=mix(texel.a,neighbor.a,vSeam.y);
       texel=vec4(mix(texel.rgb*texel.a,neighbor.rgb*neighbor.a,vSeam.y)/max(a,.001),a);
     }
@@ -93,7 +110,7 @@ const fragmentShader = (lighting) => /* glsl */`
       float drift=.47+.23*sin(2.4*uTime+23.*y+10.*x);
       col+=vec3(.045,.52,.69)*soul*(drift+.7*uPulse);
       col+=vec3(.02,.048,.074)*raised*spec;
-      col=illuminateCrypt(col,paint,n,raised);
+      if (!rail) col=illuminateCrypt(col,paint,n,raised);
     #elif defined(GROVE)
       float spirit=smoothstep(.13,.46,paint.b-paint.g)*smoothstep(.45,.88,paint.b);
       float tide=.36+.18*cos(1.45*uTime-13.*x);
@@ -121,18 +138,20 @@ const fragmentShader = (lighting) => /* glsl */`
       col += vec3(.34,.54,.72)*spec*raised*.08;
     #endif
     #if defined(CITADEL) || defined(WARBAND) || defined(GROVE)
-      vec2 p=vAtlas*vec2(2172.,852.);
-      #if defined(GROVE)
-        if (p.x>170. && p.x<280. && p.y>378. && p.y<408.) col=owlEye(col,p);
-      #endif
-      col=polishJewels(col,paint,p);
+      if (!rail) {
+        vec2 p=vAtlas*uPlateSize;
+        #if defined(GROVE)
+          if (p.x>170. && p.x<280. && p.y>378. && p.y<408.) col=owlEye(col,p);
+        #endif
+        col=polishJewels(col,paint,p);
+      }
     #endif
     // The photographic colour atlas and UI palette are both display-referred.
     gl_FragColor = vec4(col,texel.a);
   }
 `
 
-export function surface(race, atlas, field) {
+export function surface(race, atlas, field, die) {
   const [feature,glass]=({
     terran:['STEEL',[.055,.074,.075]], zerg:['BROOD',[.093,.047,.066]],
     protoss:['PSIONIC',[.027,.077,.122]],
@@ -144,11 +163,14 @@ export function surface(race, atlas, field) {
     vertexShader,fragmentShader:fragmentShader(lighting[feature] ?? ''),
     defines:{[feature]:1},
     uniforms:{
-      uPlate:{value:atlas},uTime:{value:0},uPulse:{value:0},uScale:{value:1},
+      uPlate:{value:atlas},uRail:{value:atlas},uPlateSize:{value:[die.width,die.height]},
+      uPortraitShiftDx:{value:die.portraitShiftDx},
+      uTime:{value:0},uPulse:{value:0},uScale:{value:1},
       uGlass:{value:glass},
     },
     transparent:true,
   })
-  if (feature==='CRYPT') bindCryptField(material,atlas,field)
+  material.defaultAttributeValues.railUv=[-1,-1]
+  if (feature==='CRYPT') bindCryptField(material,field,die)
   return material
 }

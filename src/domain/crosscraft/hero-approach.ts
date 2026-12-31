@@ -1,9 +1,10 @@
 import {hashMix, hashStr} from '../../units/det-math.ts'
+import {campaignSpell} from './sc-hero-skills.ts'
 import {castPointTicks} from './hero-windup.ts'
 import type {HeroAction} from '../../units/sc-hero-catalog.ts'
 import type {Actor,Order} from '../actor.ts'
 import {distance} from '../path.ts'
-import {D,HZ,type Command,type Pos} from '../shared.ts'
+import {D,HZ,heroCastReach,type Command,type Pos} from '../shared.ts'
 import {isPresent,type HeroHost} from './hero-state.ts'
 
 interface PendingCast {
@@ -36,7 +37,7 @@ export class CastApproach {
       if ((action.aim === 'ally' && !ally) || (action.aim === 'enemy' && ally)) return
       if (!ally && (!this.w.isEnemy(team,target.team) || !this.w.canTarget(team,target))) return
       if (ally && !this.w.sees(team,target)) return
-      return {x:target.x,y:target.y,reach:reach + D[target.kind].r}
+      return {x:target.x,y:target.y,reach:heroCastReach(reach,target,action.id.split(':')[2])}
     }
     if (action.targeting !== 'point' || !Number.isFinite(cmd.x) || !Number.isFinite(cmd.y)) return
     const point = {x:cmd.x!,y:cmd.y!,reach}
@@ -105,7 +106,8 @@ export class CastApproach {
     // Don't start at the very edge while pursuing a receding target. Use its
     // observed displacement only, never the destination of a hidden order.
     const retreat=distance(cast.actor,p)-distance(cast.actor,{x:cast.order.x!,y:cast.order.y!})
-    const ticks=castPointTicks(cast.actor.kind)
+    const spell=campaignSpell(cast.action.id.slice('hero:cast:'.length),cast.action.level)
+    const ticks=spell?Math.round(spell.wind*HZ):castPointTicks(cast.actor.kind)
     return p.reach-Math.min(p.reach*.3,Math.max(0,retreat)*ticks)
   }
 

@@ -223,31 +223,30 @@ function scree(outcrop,part){
   }
 }
 
-// A single ledge runs from the braced rear toes up to the planted front
-// hoof. In section, the top projects past the fractured wall and the
-// underside cuts back towards the root, leaving air beneath the tip.
+// A low forward lip under the right foot rises to a higher shelf under
+// the trailing left foot. Span the foundation between both contacts.
 function ledge(outcrop,mat,feet){
-  const rear=feet.trail.getCenter(new T.Vector3())
-  const front=feet.lead.getCenter(new T.Vector3())
-  const run=front.clone().sub(rear).setY(0)
+  const front=feet.front.getCenter(new T.Vector3())
+  const rear=feet.rear.getCenter(new T.Vector3())
+  const run=rear.clone().sub(front).setY(0)
   const span=run.length()
   run.normalize()
   const across=new T.Vector3(run.z,0,-run.x)
-  const low=feet.trail.min.y+.105,high=feet.lead.min.y+.105
-  const point=(u,y,v)=>rear.clone().setY(y).addScaledVector(run,u).addScaledVector(across,v)
-  // Each row gives distance along the ledge, contact height, left and
-  // right edge, and the much shorter run of the buried foundation.
+  const low=feet.front.min.y+.105,high=feet.rear.min.y+.105
+  const point=(u,y,v)=>front.clone().setY(y).addScaledVector(run,u).addScaledVector(across,v)
+  // Leave a short bevel beyond the toes and a longer undercut on the
+  // forward face. The two contact patches stay level as the weight shifts.
   const profile=[
-    [-2.92,low-.28,-.94,1.14,-2.78],
-    [-1.68,low,-2.12,2.21,-1.8],
-    [.42,low,-2.44,2.36,-.94],
-    [.29*span,low,-2.52,2.16,-.26],
-    [.48*span,low+.6*(high-low),-2.23,2.82,.45],
-    [.64*span,high,-2.88,2.46,1.24],
-    [span-.37,high,-2.55,2.77,2.08],
-    [span+1.65,high,-2.4,2.12,2.53],
-    [span+2.56,high-.07,-1.54,1.46,2.94],
-    [span+3.39,high-.31,-.82,.29,3.18],
+    [-3.26,low-.26,-1.24,1.31,-.96],
+    [-2.12,low,-2.36,2.31,-.39],
+    [.32,low,-2.56,2.47,.06*span],
+    [.32*span,low,-2.68,2.28,.24*span],
+    [.49*span,low+.53*(high-low),-2.41,2.89,.47*span],
+    [.69*span,high,-2.94,2.56,.61*span],
+    [span-.37,high,-2.82,2.83,.79*span],
+    [span+1.93,high,-2.41,2.33,.93*span],
+    [span+2.53,high-.07,-1.54,1.46,span+.29],
+    [span+3.05,high-.31,-.82,.29,span+.81],
   ]
   const positions=[],uv=[]
   const ab=new T.Vector3(),ac=new T.Vector3()
@@ -300,7 +299,7 @@ function ledge(outcrop,mat,feet){
   stone.castShadow=stone.receiveShadow=true
   outcrop.add(stone)
   const shade=new T.MeshBasicMaterial({color:0x04040b,map:radiance(),transparent:true,opacity:.96,depthWrite:false})
-  for(const [box,p,y] of [[feet.trail,rear,low],[feet.lead,front,high]]){
+  for(const [box,p,y] of [[feet.front,front,low],[feet.rear,rear,high]]){
     const size=box.getSize(new T.Vector3())
     const shadow=new T.Mesh(new T.PlaneGeometry(size.x*1.38,size.z*1.32).rotateX(-PI/2),shade)
     shadow.position.set(p.x,y+.012,p.z)

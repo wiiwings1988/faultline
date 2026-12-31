@@ -146,7 +146,8 @@ test('a Memory Spire needs power to start and advance a paid revival, keeping le
   const altar=add('scx_memory_spire')
   add('sc2_nexus',780)
   const hero=add('scx_hero_oracle',535)
-  ability(hero,'learn:arc')
+  ability(hero,'learn:scx_oracle_q')
+  assert.equal(view(hero).points,0)
   for(let i=0;i<11;i++)kill(hero,'sc2_marine')
   const before=view(hero)
   assert.equal(before.level,2)
@@ -176,7 +177,7 @@ test('a Memory Spire needs power to start and advance a paid revival, keeping le
   assert.equal(back.maxEnergy,hero.maxEnergy)
   assert.equal(view(back).xp,before.xp)
   assert.equal(view(back).points,before.points)
-  assert.ok(view(back).actions.some(action=>action.id==='hero:cast:arc'))
+  assert.ok(view(back).actions.some(action=>action.id==='hero:cast:scx_oracle_q'&&action.level===1))
   assert.equal(w.money[0],300)
 })
 
@@ -199,24 +200,26 @@ test('an immediate tavern awakening charges the same level-one budget to Warcraf
   }
 })
 
-test('all twelve original StarCraft heroes expose the eight-tick cast point and retain their model pose',()=>{
+test('all twelve campaign heroes release on the approved per-hero tick with their own model pose',()=>{
+  const firstWindups={marshal:11,bastion:7,shade:16,cinder:10,thorn:5,matron:8,mind:7,ram:9,vow:6,flicker:3,oracle:10,weaver:6}
   for(const kind of SC_HERO_UNIT_KINDS){
     const spec=SC_HERO_SPECS[kind]
     const {w,add,view,ability}=setup(spec.race)
     const a=add(kind)
     const id=spec.abilities[0]
     const t=talent(id)
-    const b=add('wc3_ogru',536,350,t.aim==='ally'?0:1)
+    const b=add('wc3_ogru',kind==='scx_hero_cinder'?468:536,350,t.aim==='ally'?0:1)
     b.hp-=160
     w.refresh()
     assert.equal(a.energy,100)
     ability(a,'learn:'+id)
     ability(a,'cast:'+id,b)
-    assert.equal(view(a).castWindup,.4,kind)
-    assert.equal(a.spellAnim,'Spell')
+    const ticks=firstWindups[kind.slice('scx_hero_'.length)]
+    assert.equal(view(a).castWindup,ticks/HZ,kind)
+    assert.equal(a.spellAnim,'Spell:'+id)
     assert.equal(w.heroes.disarmed(a),true)
     advanceRelease(w,a,id)
-    assert.equal(w.tick,8,kind)
+    assert.equal(w.tick,ticks,kind)
     assert.equal(a.energy,100-t.mana,kind)
     assert.ok(a.abilityCds.has('hero:cast:'+id))
     assert.equal(w.heroes.preparing(a),false)
@@ -230,9 +233,9 @@ test('StarCraft manual cast can be stopped then repeated without starving releas
   const enemy=w.add('wc3_ogru',1,{x:530,y:610})
   w.refresh()
   sim.command({action:'hold',ids:[enemy.id]},1)
-  const key='hero:cast:burst'
-  const order=()=>sim.command({action:'ability',ability:key,ids:[a.id],target:enemy.id})
-  sim.command({action:'ability',ability:'hero:learn:burst',ids:[a.id]})
+  const key='hero:cast:scx_marshal_q'
+  const order=()=>sim.command({action:'ability',ability:key,ids:[a.id],x:530,y:610})
+  sim.command({action:'ability',ability:'hero:learn:scx_marshal_q',ids:[a.id]})
   order()
   for(let i=0;i<4;i++)sim.step()
   sim.command({action:'stop',ids:[a.id]})
@@ -240,17 +243,17 @@ test('StarCraft manual cast can be stopped then repeated without starving releas
   assert.equal(a.abilityCds.has(key),false)
   order()
   sim.command({action:'move',ids:[a.id],x:290,y:730,append:true})
-  for(let i=0;i<7;i++){order();sim.step()}
+  for(let i=0;i<10;i++){order();sim.step()}
   const waiting=sim.frame(0,{preserveEvents:true}).entities.find(u=>u.id===a.id)
-  assert.equal(waiting.spell,'Spell')
+  assert.equal(waiting.spell,'Spell:scx_marshal_q')
   assert.equal(waiting.castWindup,1/HZ)
   assert.equal(waiting.heroView.castWindup,1/HZ)
   assert.equal(a.energy,100)
   sim.step()
-  assert.equal(a.energy,45)
+  assert.equal(a.energy,25)
   assert.equal(a.order.action,'move')
-  assert.equal(w.events.filter(e=>e.spellId==='burst' && e.phase==='cast').length,1)
-  for(let i=0;i<8;i++)sim.step()
+  assert.equal(w.events.filter(e=>e.spellId==='scx_marshal_q' && e.phase==='cast').length,1)
+  for(let i=0;i<5;i++)sim.step()
   assert.equal(w.tick,HZ)
-  assert.ok(Math.abs(a.energy-46.15)<1e-6)
+  assert.ok(Math.abs(a.energy-25.81)<1e-6)
 })

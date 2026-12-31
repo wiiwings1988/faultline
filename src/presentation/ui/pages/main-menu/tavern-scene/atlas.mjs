@@ -5,6 +5,7 @@ import {buildMiniBattle} from './mini-battle.mjs'
 
 const {PI,sin,cos}=Math
 const TAU=2*PI
+export const glassRadius=2.648
 function at(parent,x=0,y=0,z=0) {
   const o=new T.Group()
   o.position.set(x,y,z)
@@ -39,7 +40,7 @@ function orrery(kit,g) {
   for (const [m,r,y,t] of [[bronze,3.032,.045,.021],[bright,2.98,.177,.022],
     [amber,2.871,.22,.016],[bronze,2.836,.493,.052],[iceLine,3.057,.81,.019],
     [bright,3.049,.908,.019],[bronze,2.697,.963,.026],[bright,2.993,.955,.021],
-    [iceLine,2.648,.964,.024]]) hoop(staticBase,m,r,t,y)
+    [iceLine,glassRadius,.964,.024]]) hoop(staticBase,m,r,t,y)
   for(let i=0;i<12;i++) {
     // Recessed panes behind the rotating teeth and their fixed brackets.
     const arc=new T.CylinderGeometry(2.878,2.878,.14,12,1,true,i*TAU/12+.074,TAU/12-.148)

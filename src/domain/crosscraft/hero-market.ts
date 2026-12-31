@@ -4,7 +4,7 @@ import {WC3_ABILITIES, WC3_DEPENDENCIES, WC3_ITEMS, WC3_UNIT_SPECS, isWc3Kind, t
 import type {Actor} from '../actor.ts'
 import {distance} from '../path.ts'
 import {D, HZ, NEUTRAL_TEAM, wallRadius, type Command, type Kind, type Pos} from '../shared.ts'
-import {isPresent, hasAbility, isAltar, isHero, hasSpace, recruitPoint, grantExperience, refreshHero,
+import {heroCue, isPresent, hasAbility, isAltar, isHero, hasSpace, recruitPoint, grantExperience, refreshHero,
   temporaryUnit, type HeroState, type HeroHost} from './hero-state.ts'
 import {ItemEffects,itemCooldown,useTargets} from './hero-items.ts'
 import type {HeroCombat} from './hero-combat.ts'
@@ -218,6 +218,13 @@ export class HeroMarket {
           }
         }
         for (const kind of stockUnits(v.kind)) this.offerUnit(a,v,kind,add)
+        if (v.team===NEUTRAL_TEAM && hasAbility(v,'Andt')) {
+          const row=WC3_ABILITIES.Andt.levelStats[0]
+          const gold=Number(row.data.A),radius=row.area*.375
+          out.push({id:'hero:reveal:'+v.id+':Andt',indicatorId:'Andt',name:WC3_ABILITIES.Andt.name,
+            description:price(gold,0)+' · 侦察指定区域 '+row.durationSec+' 秒，揭露隐形目标',
+            cd:0,cost:0,targeting:'point',aim:'point',radius,disabled:w.money[a.team]<gold?'资源不足':undefined})
+        }
       }
     }
   }
@@ -274,6 +281,18 @@ export class HeroMarket {
       const lab = w.find(index)
       if (action !== 'buy' || id !== 'wc3_nzep' || lab?.kind !== 'wc3_ngad' || lab.team !== NEUTRAL_TEAM) return false
     }
+    if (action==='reveal' && id==='Andt') {
+      const vendor=w.find(index)
+      const row=WC3_ABILITIES.Andt.levelStats[0],gold=Number(row.data.A)
+      if (!vendor || vendor.team!==NEUTRAL_TEAM || !hasAbility(vendor,id) || !canUseVendor(a,vendor,w) ||
+          w.money[a.team]<gold || !Number.isFinite(cmd.x) || !Number.isFinite(cmd.y) ||
+          cmd.x!<0 || cmd.y!<0 || cmd.x!>w.nav.width || cmd.y!>w.nav.height) return false
+      w.money[a.team]-=gold
+      const at={x:cmd.x!,y:cmd.y!},r=row.area*.375
+      w.sweeps.push({...at,team:a.team,r,ticksLeft:row.durationSec*HZ,spellId:id})
+      w.emitSpell(a,id,at,row.durationSec,r,undefined,'cast',at)
+      return true
+    }
     if (action === 'buy') {
       const vendor = w.find(index)
       if (!vendor || !canUseVendor(a,vendor,w) || this.stockWait(index,id)) return false
@@ -298,6 +317,8 @@ export class HeroMarket {
       }
       w.money[a.team] -= cost
       w.gas[a.team] -= gas
+      const selector=['Aneu','Ane2','Aall'].find(key=>hasAbility(vendor,key))
+      if(selector)heroCue(w,vendor,selector,a,'recipient',.9,vendor)
       // Tavern heroes have no stock regeneration. Their per-player one-copy
       // constraint is already held by canTrain, including fallen heroes.
       if (seconds > 0) {
@@ -367,7 +388,7 @@ export class HeroMarket {
       case 'pdiv': case 'pdi2': case 'pnvl': case 'pnvu': this.combat.immunity(a,id === 'pnvl' ? 5 : 10); break
       case 'mcri': return !!temporaryUnit(w,'sc2_observer',a.team,a,40)
       case 'rnec': return this.combat.raiseSkeletons(a,a)
-      case 'dust': w.sweeps.push({team:a.team,x:a.x,y:a.y,r:315,ticksLeft:15 * HZ}); break
+      case 'dust': w.sweeps.push({team:a.team,x:a.x,y:a.y,r:315,ticksLeft:15 * HZ,spellId:'dust'}); break
       default: return false
     }
     w.emit('ready',a,undefined,'impact','heal')

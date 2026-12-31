@@ -233,7 +233,7 @@ class TrainingPortrait {
     if (!comms && e) {
       if (pose) wfUrl = podPortrait(e.team, pose)
       else if (e.anvil) wfUrl = anvilPortrait(e.team, e.mirrorArmor)
-      else wfUrl = resolveWireframeUrl(e.kind, skinMode, e.wireframeKey, frame.rosterMode)
+      else wfUrl = resolveWireframeUrl(e.kind, skinMode, e.wireframeKey, frame.rosterMode, e)
     }
     const identity = comms && !e
       ? `signal-loss:${skinMode}`
@@ -298,6 +298,10 @@ function unitDescription(e: Entity): string {
   if (e.anvil && e.mirrorArmor) return '镜面装甲 · 重甲 · 生物 · 护甲 ' + (e.armor ?? 0)
   if (e.anvil) return '近战对地 · 重甲 · 生物 · 护甲 ' + (e.armor ?? 0)
   if (descriptions[e.kind]) return descriptions[e.kind]
+  if (e.resource?.appearance === 'tree') {
+    const label = e.resource.treeStyle === 'xeno' ? '异星林木' : '自然林木'
+    return e.armor !== undefined ? `${label}　护甲 ${e.armor}` : label
+  }
   if (!isSc2Kind(e.kind)) return ''
   const spec = SC2_TERRAN_STATS[e.kind]
   const tags: string[] = []
@@ -386,45 +390,78 @@ function detail(e: Entity, skinMode: SkinMode, frame: HudView['frame'], actions:
     const deploy = actions.find(a => a.id === 'ability:ghost_deploy')
     return `<strong>站姿　能量 ${e.energy ?? 0}/${e.maxEnergy}</strong><small>${deploy ? deploy.key + ' 定向部署' : '切换到幽灵子组'} · 站姿可用 EMP</small>`
   }
+  const roster = e.rosterMode ?? frame.rosterMode
+  const rackCard = (picHtml: string, heading: string, pctText: string, barsHtml: string, subHtml = '', slotTag = '') =>
+    '<div class="queue-rack">' +
+      '<div class="queue-active">' + picHtml + (slotTag ? '<b>' + slotTag + '</b>' : '') + '</div>' +
+      '<div class="queue-main">' +
+        '<div class="queue-head"><strong>' + heading + '</strong><em>' + pctText + '</em></div>' +
+        barsHtml + subHtml +
+      '</div>' +
+    '</div>'
   if (pct < 1) {
-    const label = e.started === false
+    const heading = e.started === false
       ? '等待工人就位'
       : e.halted
-        ? '施工已暂停 ' + percent(pct) + (e.kind.startsWith('wc3_') ? ' · 派农夫右键继续' : ' · 派 SCV 右键继续')
-        : (isSc2ProtossKind(e.kind) ? '正在折跃 ' : isSc2ZergKind(e.kind) ? '正在变异 ' : '正在施工 ') + percent(pct)
-    return '<div class="build-label">' + label +
-      '</div><div class="meter heat"><i style="width:' + percent(pct) + '"></i></div>'
+        ? '施工已暂停'
+        : (isSc2ProtossKind(e.kind) ? '正在折跃 · ' : isSc2ZergKind(e.kind) ? '正在变异 · ' : '正在施工 · ') + selectedName(e, roster)
+    const sub = e.halted
+      ? '<small>' + (e.kind.startsWith('wc3_') ? '派工人右键继续施工' : '派 SCV 右键继续施工') + '</small>'
+      : ''
+    const pic = icon(e.kind, skinMode, roster) || glyph(e.kind)
+    return rackCard(pic, heading, percent(pct), '<div class="meter heat"><i style="width:' + percent(pct) + '"></i></div>', sub)
   }
   if (e.factionJob) {
     const val = e.progress ?? 0
-    return '<div class="build-label">' + e.factionJob + ' ' + percent(val) +
-      '</div><div class="meter heat"><i style="width:' + percent(val) + '"></i></div>'
+    const pic = icon(e.morphTarget ?? e.kind, skinMode, roster) || glyph(e.kind)
+    return rackCard(pic, e.factionJob, percent(val), '<div class="meter heat"><i style="width:' + percent(val) + '"></i></div>')
   }
   if (e.order === 'morph' && (e.progress ?? 0) > 0) {
     const val = e.progress ?? 0
-    return '<div class="build-label">变形改造中 ' + percent(val) +
-      '</div><div class="meter heat"><i style="width:' + percent(val) + '"></i></div>'
+    const targetName = e.morphTarget ? unitName(e.morphTarget, roster) : '变形改造中'
+    const pic = icon(e.morphTarget ?? e.kind, skinMode, roster) || glyph(e.kind)
+    return rackCard(pic, (e.morphTarget ? '升级 · ' : '') + targetName, percent(val), '<div class="meter heat"><i style="width:' + percent(val) + '"></i></div>')
   }
   if (e.research) {
     const val = e.progress ?? 0
-    const upName = SC2_UPGRADES[e.research]?.name ?? e.research
-    return '<div class="build-label">研发 ' + upName + ' ' + percent(val) +
-      '</div><div class="meter heat"><i style="width:' + percent(val) + '"></i></div>'
+    const up = SC2_UPGRADES[e.research]
+    const upName = up?.name ?? e.research
+    const pic = icon(up?.icon ?? e.research, skinMode, roster) || glyph(e.kind)
+    return rackCard(pic, '研发 · ' + upName, percent(val), '<div class="meter heat"><i style="width:' + percent(val) + '"></i></div>')
   }
   if (queue.length) {
     const value = e.progress ?? 0
-    const first = unitName(queue[0], e.rosterMode ?? frame.rosterMode)
-    const icons = queue.map(k => icon(k, skinMode, e.rosterMode ?? frame.rosterMode)).join('')
+    const first = unitName(queue[0], roster)
+    const firstPic = icon(queue[0], skinMode, roster) || glyph(queue[0])
+    const totalSlots = Math.max(5, Math.min(8, queue.length + (e.reactorJob ? 1 : 0)))
     if (e.reactorJob) {
       const rVal = e.reactorProgress ?? 0
-      return '<div class="build-label">双槽 ' + first + ' ' + percent(value) + ' · ' + percent(rVal) +
-        '<span>' + icons + '</span></div>' +
-        '<div class="reactor-dual"><div class="meter heat"><i style="width:' + percent(value) + '"></i></div>' +
+      const secondName = unitName(e.reactorJob, roster)
+      const heading = first === secondName ? `双槽训练 · ${first}` : `${first} / ${secondName}`
+      const waiting = Array.from({length: totalSlots - 1}, (_, idx) => {
+        const slotNum = idx + 2
+        const kind = idx === 0 ? e.reactorJob! : queue[idx]
+        if (kind) {
+          return '<span class="q-slot filled" aria-label="队列 ' + slotNum + '">' +
+            (icon(kind, skinMode, roster) || glyph(kind)) + '<i>' + slotNum + '</i></span>'
+        }
+        return '<span class="q-slot" aria-hidden="true"><i>' + slotNum + '</i></span>'
+      }).join('')
+      const bars = '<div class="reactor-dual"><div class="meter heat"><i style="width:' + percent(value) + '"></i></div>' +
         '<div class="meter heat"><i style="width:' + percent(rVal) + '"></i></div></div>'
+      return rackCard(firstPic, heading, `${percent(value)} · ${percent(rVal)}`, bars, '<div class="queue-slots">' + waiting + '</div>', '1')
     }
-    const label = first + '　×' + queue.length
-    return '<div class="build-label">' + label + '<span>' + icons + '</span>' + percent(value) +
-      '</div><div class="meter heat"><i style="width:' + percent(value) + '"></i></div>'
+    const waiting = Array.from({length: totalSlots - 1}, (_, idx) => {
+      const slotNum = idx + 2
+      const kind = queue[idx + 1]
+      if (kind) {
+        return '<span class="q-slot filled" aria-label="队列 ' + slotNum + '">' +
+          (icon(kind, skinMode, roster) || glyph(kind)) + '<i>' + slotNum + '</i></span>'
+      }
+      return '<span class="q-slot" aria-hidden="true"><i>' + slotNum + '</i></span>'
+    }).join('')
+    const verb = isSc2ZergKind(e.kind) ? '孵化 · ' : isSc2ProtossKind(e.kind) ? '折跃 · ' : '训练 · '
+    return rackCard(firstPic, verb + first, percent(value), '<div class="meter heat"><i style="width:' + percent(value) + '"></i></div>', '<div class="queue-slots">' + waiting + '</div>', '1')
   }
   if (e.passengers?.length) {
     const pIcons = e.passengers.map(k => icon(k, skinMode, e.rosterMode ?? frame.rosterMode)).join('')
@@ -476,9 +513,10 @@ function stackButton(members: readonly Entity[], roster: RosterMode, subgroupAct
     `<em class="stack-count">×${count}</em><i class="shield" hidden></i><i class="life"></i><i class="temp" hidden></i></button>`
 }
 
-const STACK_THRESHOLD = 14
+const STACK_THRESHOLD = 24
 
 export class Inspector {
+  private readonly host: HTMLElement
   private screen: HTMLElement
   private portrait?: TrainingPortrait
   private unitWire?: SelectionWireframe
@@ -497,6 +535,7 @@ export class Inspector {
   private lastRenderSkin?: HudView['skinMode']
   private lastRenderScenario?: HudView['scenario']
   private lastRenderWcPortraits = false
+  private lastExternalBag = false
   private lastRenderRoster?: HudView['rosterMode']
   private lastRenderCount = -1
   private lastShieldW = ''
@@ -511,6 +550,7 @@ export class Inspector {
   private healthFill: HTMLElement
 
   constructor(host: HTMLElement) {
+    this.host = host
     host.innerHTML = '<div class="portrait-name"></div><div class="console-screen glass"><canvas width="128" height="128"></canvas><i></i></div>' +
       '<section><div class="hud-title"><b></b><em class="erosion" hidden></em><span></span></div><div class="totals"><label></label>' +
       '<div class="meter shield-meter" hidden><i></i></div><div class="meter hull-meter"><i></i></div></div><div class="inspector-body"></div></section>'
@@ -527,7 +567,7 @@ export class Inspector {
     this.healthFill = this.bars.querySelector('.hull-meter i')!
   }
 
-  render(view: HudView, wcPortraits = false): void {
+  render(view: HudView, wcPortraits = false, externalBag = false): void {
     const {selection, frame, scenario, rosterMode, activeSubgroup, subgroupCount} = view
     const e = selectedHudEntity(view)
     const viewerRoster = frame.rosterMode ?? rosterMode
@@ -540,6 +580,7 @@ export class Inspector {
       skinMode === this.lastRenderSkin &&
       scenario === this.lastRenderScenario &&
       wcPortraits === this.lastRenderWcPortraits &&
+      externalBag === this.lastExternalBag &&
       rosterMode === this.lastRenderRoster &&
       selection.length === this.lastRenderCount
     ) {
@@ -552,6 +593,7 @@ export class Inspector {
     this.lastRenderSkin = skinMode
     this.lastRenderScenario = scenario
     this.lastRenderWcPortraits = wcPortraits
+    this.lastExternalBag = externalBag
     this.lastRenderRoster = rosterMode
     this.lastRenderCount = selection.length
     const roster = e?.rosterMode ?? viewerRoster
@@ -600,11 +642,12 @@ export class Inspector {
       this.lastSelection = signature
       this.lastDetail = ''
       const squad = selection.length > 1
+      const detailed = !stacked && squad && selection.length <= 3 && selection.every(u => u.firebat)
+      this.host.dataset.inspect = !e ? 'empty' : (squad && !detailed ? 'squad' : 'single')
       this.stats.classList.toggle('squad', squad)
       this.stats.classList.toggle('wc-cards', squad && wcPortraits)
       this.stats.classList.toggle('stacked', stacked)
-      this.stats.classList.toggle('dense-stacks', stacked && orderedStackKinds.length > 14)
-      const detailed = !stacked && squad && selection.length <= 3 && selection.every(u => u.firebat)
+      this.stats.classList.toggle('dense-stacks', stacked && orderedStackKinds.length > 18)
       this.stats.classList.toggle('fireteam', detailed)
       const cardArt = (kind: Kind) => {
         if (wcPortraits) return wcPortrait(kind, skinMode, roster)
@@ -774,7 +817,7 @@ export class Inspector {
     const emptyHint = scenario === 'sc2'
       ? '<strong>左键点选或框选部队</strong><small>F12 查看指挥手册 · F10 快捷键设置</small>'
       : '<strong>左键点选或框选部队</strong><small>H　查看指挥手册</small>'
-    const profile = e?.heroView ? heroDetails(e,frame,skinMode,view.mode,readout(e)) : undefined
+    const profile = e?.heroView ? heroDetails(e,frame,skinMode,view.mode,readout(e),externalBag) : undefined
     const info = profile ?? (e ? detail(e, skinMode, frame, view.actions) : emptyHint)
     if (info !== this.lastDetail) {
       this.lastDetail = info

@@ -180,12 +180,17 @@ test('the WC spell column applies to heroes from either game, independently of n
 })
 
 test('an enlarged melee hero can connect at physical contact and its projectile sibling respects the barrier',()=>{
-  const {add,attack}=arena()
+  const {add,attack,advance}=arena()
   const hero=add('scx_hero_ram'), foe=add('wc3_hfoo',1,320+D.scx_hero_ram.r+D.wc3_hfoo.r+1)
   attack(hero,foe)
+  assert.equal(foe.damage,0)
+  assert.equal(hero.attackWindup.due,7)
+  advance(7)
   assert.ok(foe.damage>0)
   const shooter=add('scx_hero_marshal'), immortal=add('sc2_immortal',1,446)
   attack(shooter,immortal)
+  assert.equal(shooter.attackWindup.due,12)
+  advance(5)
   assert.equal(immortal.damage,0)
   assert.ok(immortal.barrierHp>0 && immortal.barrierHp<230)
 })

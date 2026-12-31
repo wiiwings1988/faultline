@@ -1,5 +1,6 @@
 import {build} from 'esbuild'
 import {createHash} from 'node:crypto'
+import {existsSync} from 'node:fs'
 import {readdir,readFile} from 'node:fs/promises'
 import {join,relative,resolve,sep} from 'node:path'
 import ts from 'typescript'
@@ -8,6 +9,12 @@ import {checkVoiceDelivery, printVoiceReport} from './scripts/check-voices.mjs'
 import {voiceReport} from './scripts/voice-report.mjs'
 import {checkVoiceOutput} from './scripts/voice-pack.mjs'
 import {appendWc3Packs, localWc3Media, prepareWc3Packs} from './scripts/wc3-packs.mjs'
+import {appendSc2RallyPacks} from './scripts/sc2-rally-packs.mjs'
+import {appendOrderWaypoints} from './scripts/order-waypoint-packs.mjs'
+import {appendOrderClicks} from './scripts/order-click-packs.mjs'
+import {appendSc2WorkerEffects} from './scripts/sc2-worker-effects.mjs'
+import {appendSc2BuildingSplats} from './scripts/sc2-building-splats.mjs'
+import {appendSc2AbilityArt} from './scripts/sc2-ability-art.mjs'
 import {appendLocalWc3Scores} from './scripts/wc3-match-music.mjs'
 import {localRecords} from './src/platform/tavern-records.mjs'
 
@@ -50,7 +57,10 @@ async function discoverPacks(){
   const vfxPacks=await listDirFiles('src/presentation/effects/packs',(_full,name)=>/\.(ts|mjs|js)$/.test(name))
   const sc2Packs=await listDirFiles('src/presentation/sc2/packs',(full,name)=>/\.(ts|mjs|js)$/.test(name)&&!full.includes('/ui/'))
   const scenePacks=await listDirFiles('src/presentation/ui/pages/main-menu/scene/packs',(_full,name)=>/\.(ts|mjs|js)$/.test(name))
-  const mapPacks=await listDirFiles('src/presentation/maps/packs',(_full,name)=>/\.(ts|mjs|js)$/.test(name))
+  // PLACEHOLDER_SC2. The private study is optional, and only belongs to this local build.
+  const belShir=!WEB_BINARY&&!process.env.FAULTLINE_OUT_DIR&&existsSync('assets/environment/belshir/01/scene.bin')
+  const mapPacks=await listDirFiles('src/presentation/maps/packs',(_full,name)=>
+    /\.(ts|mjs|js)$/.test(name)&&(name!=='belshir-01.mjs'||belShir))
   const extraPacks=['src/presentation/models/human-enamel-hd.ts']
   return [...modelPacks,...vfxPacks,...sc2Packs,...scenePacks,...mapPacks,...extraPacks]
 }
@@ -601,6 +611,12 @@ async function compile(){
   }
 
   await appendWc3Packs(output, voices, wc3Media)
+  if(LOCAL_MEDIA && !WEB_BINARY)await appendSc2RallyPacks(output)
+  if(LOCAL_MEDIA && !WEB_BINARY)await appendOrderWaypoints(output)
+  if(LOCAL_MEDIA && !WEB_BINARY)await appendOrderClicks(output)
+  if(LOCAL_MEDIA && !WEB_BINARY)await appendSc2WorkerEffects(output)
+  if(LOCAL_MEDIA && !WEB_BINARY)await appendSc2BuildingSplats(output)
+  if(LOCAL_MEDIA && !WEB_BINARY)await appendSc2AbilityArt(output)
   if(wc3Media)await appendLocalWc3Scores(output)
   // PLACEHOLDER_SC2 / PLACEHOLDER_WC3: independent local jukebox recordings.
   // Source exports and web builds retain the weather track in the hall.

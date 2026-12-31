@@ -9,8 +9,14 @@ import {isPresent,type HeroHost} from './hero-state.ts'
 // Convert distance once, using the same 48:128 scale as the cast ranges.
 const speed = new Map([
   ['AHtb',1000],['ACtb',1000],['AUdc',1100],['AEsh',1200],
-  ['ANfa',1500],['ANab',700],['Aens',1500],['Aweb',1500],
+  ['AHfa',1500],['ANba',1050],['ANia',1000],['Apxf',900],
+  ['ANfa',1500],['ANab',700],['Aens',1500],['ACen',1500],['Aweb',1500],['Afak',1500],
 ])
+
+export function spellMissileSpeed(id:string):number | undefined {
+  const authored = speed.get(id)
+  return authored === undefined ? undefined : authored * .375
+}
 
 interface Missile {
   source:Actor
@@ -28,9 +34,9 @@ interface Missile {
 export class SpellFlights {
   private shots:Missile[]=[]
   launch(w:HeroHost,source:Actor,target:Actor,id:string,spell:Talent) {
-    const velocity=speed.get(id)
+    const velocity=spellMissileSpeed(id)
     if (!velocity) return
-    const ticks=Math.max(1,Math.ceil(distance(source,target)*HZ/(velocity*.375)))
+    const ticks=Math.max(1,Math.ceil(distance(source,target)*HZ/velocity))
     this.shots.push({source,target,team:source.team,targetTeam:target.team,id,spell,
       friendly:w.isAlly(source.team,target.team),due:w.tick+ticks})
     return ticks/HZ

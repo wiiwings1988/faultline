@@ -1,10 +1,13 @@
 import * as T from 'three'
 import {poseTracks,trackSpec} from './tracks.mjs'
 import {ScvFall} from './fall.mjs'
+import {poseSampleDue} from '../field-pose.mjs'
 
 export const SCV_SCALE=12.6
 const {clamp,smoothstep}=T.MathUtils
 const up=new T.Vector3(0,1,0)
+const cargoMatrix=new T.Matrix4()
+const cargoOrientation=new T.Quaternion()
 
 function selectableTracks(rig,clips){
   // Each action modifies the same upper-body channels. Rigid tread links
@@ -120,14 +123,14 @@ export class ScvView {
     }
     this.x=e.x;this.z=e.y;this.yaw=yaw
   }
-  update(e,time){
+  update(e,time,_wind,_hasShield,inView=true){
     const dt=Math.max(0,time-(this.previous??time))
     this.previous=time
     this.roll(e,dt)
     const payload=e.cargo>0?'mineral':e.gasCargo>0?'gas':''
     // A queued build/repair order can wait for a free position. The
-    // producer sets gathering only when the tools are actually engaged.
-    const working=!!e.gathering
+    // snapshot marks work only while the tools are actually engaged.
+    const working=!!(e.work||e.gathering)
     const attacking=time-this.lastShot<.98||e.firing
     const name=e.moving?(payload?'Walk Gather':'Walk'):attacking?'Attack':working?'Work':
       payload?'Stand Gather':'Stand'
@@ -147,24 +150,35 @@ export class ScvView {
     }
     if(name==='Attack'&&time-this.lastShot<.98)seconds=time-this.lastShot
     const blend=this.transition===undefined?1:smoothstep(time-this.transition,0,name==='Attack'?.07:.15)
-    const cadence=e.moving||working||attacking?0.016:0.032
-    if(stateChanged||time<this.#lastPoseSample||time-this.#lastPoseSample>=cadence){
+    const offscreen=e.moving||working||attacking ? .016 : .032
+    if(stateChanged||poseSampleDue(time,this.#lastPoseSample,inView,offscreen)){
       this.#lastPoseSample=time
       this.pose(clip,seconds%this.actions.get(clip).duration,payload,blend,e.moving||name.startsWith('Stand')?this.lag:0)
     }
-    this.welding=working&&(e.order==='build'||e.order==='repair')&&!e.moving
+    const action=e.work?.action??e.order
+    this.welding=working&&(action==='build'||action==='repair')&&!e.moving
   }
   fire(time){this.lastShot=time}
-  outlet(joint){
-    const p=new T.Vector3().setFromMatrixPosition(joint.matrixWorld)
-    return this.local.localToWorld(p)
+  outlet(joint,out=new T.Vector3()){
+    return this.local.localToWorld(out.setFromMatrixPosition(joint.matrixWorld))
   }
   muzzleWorld(){return this.outlet(this.tip)}
   workLightPoint(name){
     const joint=name==='WeldTip'?this.welder:name==='DrillTip'?this.tip:null
     return joint?this.outlet(joint):null
   }
-  workToolWorld(){return this.outlet(this.welding?this.welder:this.tip)}
+  workToolWorld(out){return this.outlet(this.welding?this.welder:this.tip,out)}
+  workerWorkPhase(time){
+    if(this.state!=='Work')return null
+    const duration=this.actions.get('Work').duration
+    return ((time-this.since)%duration)/duration
+  }
+  workerCargoPoint(out,rotation){
+    const joint=this.gas.scale.x>.5?this.gas:this.mine
+    if(rotation)rotation.setFromRotationMatrix(cargoMatrix.extractRotation(joint.matrixWorld))
+      .premultiply(this.local.getWorldQuaternion(cargoOrientation))
+    return this.outlet(joint,out)
+  }
   fall(event,start,style){return new ScvFall(this,event,style)}
   dispose(){
     this.skin.dispose()

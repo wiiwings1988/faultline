@@ -1,25 +1,58 @@
 import {Mesh, OrthographicCamera, Scene, Texture, WebGLRenderer} from 'three'
-import {makeRelief} from './geometry.mjs'
+import {makeRelief,reliefPieces} from './geometry.mjs'
 import {surface} from './surface.mjs'
-import {headerLayout} from './layout.mjs'
+import {dieFor,headerLayout} from './layout.mjs'
+import {layout as project} from './projection.mjs'
+import {composeDeck} from './compose.mjs'
 import {windowStyles} from './windows.mjs'
-import terran from '../../../../assets/hud/20/terran.webp'
-import protoss from '../../../../assets/hud/20/protoss.webp'
-import zerg from '../../../../assets/hud/20/zerg.webp'
-import terranField from '../../../../assets/hud/20/terran.bin'
-import protossField from '../../../../assets/hud/20/protoss.bin'
-import zergField from '../../../../assets/hud/20/zerg.bin'
+import {loadPlate} from './plates.mjs'
 
-const plates = {
-  terran: [terran,terranField], protoss:[protoss,protossField], zerg:[zerg,zergField],
+async function decode(url) {
+  const image=new Image()
+  image.src=url
+  await image.decode()
+  return image
 }
 
-// Loading a classic match must not force four other material packs to decode.
-const fantasy = {
-  wc_human:()=>import('./wc_human.mjs'),
-  wc_orc:()=>import('./wc_orc.mjs'),
-  wc_undead:()=>import('./wc_undead.mjs'),
-  wc_nightelf:()=>import('./wc_nightelf.mjs'),
+function pixels(image,die,field) {
+  if(image.width!==die.width || image.height!==die.height || field.length!==die.width*die.height/8){
+    throw Error('HUD 21 asset size mismatch: '+die.asset)
+  }
+  const canvas=document.createElement('canvas')
+  canvas.width=image.width
+  canvas.height=image.height
+  const ctx=canvas.getContext('2d')
+  ctx.drawImage(image,0,0)
+  const data=ctx.getImageData(0,0,canvas.width,canvas.height)
+  canvas.width=canvas.height=0
+  return new Uint32Array(data.data.buffer,data.data.byteOffset,data.data.length/4)
+}
+
+function texture(image) {
+  const atlas=new Texture(image)
+  atlas.flipY=false
+  atlas.needsUpdate=true
+  return atlas
+}
+
+// Rasterize just the changing part, once for a viewport / panel mode.
+// The GPU keeps the original UVs of the left and right sculptures.
+function buildStrip(theme,fit,limit) {
+  const [west,east]=fit.runs
+  const width=Math.min(limit,Math.ceil(east[0]+fit.extra-west[1]))
+  const data=composeDeck(theme.pixels,theme.rail,theme.die,fit,width,true)
+  const canvas=document.createElement('canvas')
+  canvas.width=width
+  canvas.height=data.height
+  const bytes=new Uint8ClampedArray(data.pixels.buffer)
+  canvas.getContext('2d').putImageData(new ImageData(bytes,width,data.height),0,0)
+  return {canvas,field:data.field,width}
+}
+
+function disposeTheme(theme) {
+  if(!theme.material)return
+  theme.material.uniforms.uPlate.value.dispose()
+  theme.material.dispose()
 }
 
 function viewport(host,race) {
@@ -51,24 +84,25 @@ export class Relief {
     host.prepend(this.canvas)
   }
 
-  prepare(race) {
-    if (this.themes.has(race)) return this.themes.get(race).ready
-    const theme={}
-    this.themes.set(race,theme)
+  prepare(race,rules='starcraft') {
+    const die=dieFor(race,rules)
+    const key=die.asset
+    if (this.themes.has(key)) return this.themes.get(key).ready
+    const theme={die}
+    this.themes.set(key,theme)
     theme.ready=(async()=>{
-      const [url,field]=plates[race] ?? (await fantasy[race]()).plate
-      const image=new Image()
-      image.src=url
-      await image.decode()
-      if (this.themes.get(race)!==theme) return
+      const {color,field,cover,rail,railField}=await loadPlate[key]()
+      if(this.disposed)return
+      const [image,trim]=await Promise.all([decode(color),decode(rail),cover && decode(cover)])
+      if(this.themes.get(key)!==theme)return
+      theme.image=image
       theme.field=field
-      theme.windows=windowStyles(race,image)
-      const atlas=new Texture(image)
-      atlas.flipY=false
-      atlas.needsUpdate=true
-      theme.material=surface(race,atlas,field)
+      theme.pixels=pixels(image,die,field)
+      theme.rail={width:trim.width,pixels:pixels(trim,die.rail,railField),field:railField,plateField:field}
+      theme.windows=windowStyles(race,image,cover,rules)
+      theme.material=surface(race,texture(image),field,die)
     })().catch(error=>{
-      console.warn('HUD 外壳载入失败，保留旧版',race,error)
+      console.warn('HUD 21 外壳载入失败，保留备用面板',key,error)
     })
     return theme.ready
   }
@@ -88,7 +122,7 @@ export class Relief {
     this.camera.position.z=160
     canvas.addEventListener('webglcontextlost',()=>{
       this.lost=true
-      this.hide()
+      this.layout=''
     })
     canvas.addEventListener('webglcontextrestored',()=>{
       this.lost=false
@@ -101,22 +135,24 @@ export class Relief {
   }
 
   clearShapes() {
-    for (const shape of this.shapes.values()) shape.dispose()
+    for (const shape of this.shapes.values()) {
+      if(!shape)continue
+      shape.geometry?.dispose()
+      shape.texture.dispose()
+    }
     this.shapes.clear()
   }
 
   dispose() {
-    this.lost = true
+    this.disposed = this.lost = true
+    this.flat?.remove()
     this.hide()
     if (this.mesh && this.scene) {
       this.scene.remove(this.mesh)
       this.mesh = null
     }
     this.clearShapes()
-    for (const theme of this.themes.values()) {
-      theme.material?.uniforms?.uPlate?.value?.dispose?.()
-      theme.material?.dispose?.()
-    }
+    for (const theme of this.themes.values()) disposeTheme(theme)
     this.themes.clear()
     if (this.renderer) {
       this.renderer.dispose()
@@ -135,62 +171,124 @@ export class Relief {
     this.camera = null
   }
 
-  render(race, width, scale, open, seconds, pulse) {
-    if (this.failed || this.lost) return
-    const theme=this.themes.get(race)
-    if (!theme) this.prepare(race)
-    if (!theme?.material) {
+  // If WebGL is unavailable, use the same split locations, masks and
+  // input rectangles. Losing the relief must never move a hotkey target.
+  drawFlat(theme,shape,width,scale,open) {
+    if(!this.flat){
+      this.flat=document.createElement('canvas')
+      this.flat.className='hud-relief'
+      this.flat.setAttribute('aria-hidden','true')
+      this.host.prepend(this.flat)
+    }
+    const {screenW,screenH}=this.viewport
+    this.flat.width=screenW
+    this.flat.height=screenH
+    const ctx=this.flat.getContext('2d')
+    for(const {columns,rows,centre} of reliefPieces(this.race,this.viewport,width,scale,open,theme.die.rules,shape.fit)){
+      const [a,x]=columns[0],[b,right]=columns.at(-1),[t,y]=rows[0],[bottom,end]=rows.at(-1)
+      ctx.save()
+      ctx.translate(a>b ? right:x,y)
+      if(a>b)ctx.scale(-1,1)
+      if(centre)ctx.drawImage(shape.texture.image,0,0,right-x,end-y)
+      else ctx.drawImage(theme.image,Math.min(a,b),t,Math.abs(b-a),bottom-t,0,0,right-x,end-y)
+      ctx.restore()
+    }
+    this.canvas.style.display='none'
+    this.flat.style.display=''
+  }
+
+  render(race, width, scale, open, seconds, pulse, rules='starcraft') {
+    if(this.disposed)return
+    const die=dieFor(race,rules)
+    const key=die.asset,theme=this.themes.get(key)
+    if(!theme)this.prepare(race,rules)
+    if(!theme?.material){
       this.hide()
       this.signature=''
       return
     }
-    try {
-      if (!this.renderer) this.init()
-      const signature=[race,innerWidth,innerHeight,devicePixelRatio,scale].join()
-      const layout=open ? (width*scale < innerWidth-1 ? 'drawer' : 'quick') : 'combat'
-      if (signature!==this.signature) {
-        this.clearShapes()
-        this.viewport=viewport(this.host,race)
-        const ratio=Math.min(devicePixelRatio,1.25,Math.sqrt(2000000/(innerWidth*innerHeight)))
-        const w=Math.round(innerWidth*ratio), h=Math.round(innerHeight*ratio)
-        if (this.canvas.width!==w || this.canvas.height!==h) this.renderer.setSize(w,h,false)
-        this.camera.right=innerWidth
-        this.camera.bottom=-innerHeight
-        this.camera.updateProjectionMatrix()
-        this.signature=signature
-        this.layout=''
-      }
-      if (layout!==this.layout) {
-        let shape=this.shapes.get(layout)
-        if (!shape) {
-          shape=makeRelief(race,theme.field,this.viewport,width,scale,open)
-          this.shapes.set(layout,shape)
-        }
-        if (this.mesh) {
-          this.mesh.geometry=shape
-          this.mesh.material=theme.material
-        } else {
-          this.mesh=new Mesh(shape,theme.material)
-          this.scene.add(this.mesh)
-        }
-        this.layout=layout
-      } else if (seconds===this.lastTime && pulse===this.lastPulse) return
-      else if (this.lastTime>=0 && Math.abs(seconds-this.lastTime)<(fantasy[race] ? .031 : .066) && Math.abs(pulse-this.lastPulse)<.015) return
-      const {uTime,uScale,uPulse}=theme.material.uniforms
-      uScale.value=scale
-      uTime.value=this.lastTime=seconds
-      uPulse.value=this.lastPulse=pulse
-      this.renderer.render(this.scene,this.camera)
-      if (this.host.dataset.relief!==race) {
-        for (const [name,value] of Object.entries(theme.windows)) this.host.style.setProperty(name,value)
-        this.host.dataset.relief=race
-      }
-    } catch (error) {
-      this.failed=true
-      this.hide()
+    const signature=[key,innerWidth,innerHeight,devicePixelRatio,scale].join()
+    const mode=open ? (width*scale < innerWidth-1 ? 'drawer' : 'quick') : 'combat'
+    if(signature!==this.signature) {
       this.clearShapes()
-      this.renderer?.dispose()
-      console.warn('HUD 三维层未能启用，保留旧版',error)
+      this.race=race
+      this.viewport=viewport(this.host,race)
+      this.signature=signature
+      this.layout=''
+      // Keep the active pair and at most one other decoded theme. A
+      // pending load replacing an old one cannot mutate the active DOM.
+      this.themes.delete(key)
+      this.themes.set(key,theme)
+      for(const [id,old] of this.themes){
+        if(this.themes.size<=2)break
+        if(id===key || !old.material)continue
+        disposeTheme(old)
+        this.themes.delete(id)
+      }
     }
+    const changed=mode!==this.layout
+    if(!changed && (this.failed || this.lost))return
+    if(!changed && this.lastTime>=0 && Math.abs(seconds-this.lastTime)<(race.startsWith('wc_')?.031:.066) &&
+      Math.abs(pulse-this.lastPulse)<.015)return
+    let shape=this.shapes.get(mode)
+    if(shape===undefined){
+      try {
+        const fit=project(die,width*scale,innerHeight,scale,open)
+        const strip=buildStrip(theme,fit,4096)
+        shape={fit,strip,texture:texture(strip.canvas)}
+      }catch(error){
+        // Avoid retrying a failed canvas allocation on each frame.
+        // A resize or skin change clears the entry and allows a retry.
+        console.warn('HUD 中段合成失败，暂用备用面板',key,mode,error)
+        shape=null
+      }
+      this.shapes.set(mode,shape)
+    }
+    if(!shape){
+      this.hide()
+      this.layout=''
+      return
+    }
+    if(!this.failed && !this.lost){
+      try {
+        if(!this.renderer)this.init()
+        if(changed){
+          const ratio=Math.min(devicePixelRatio,1.25,Math.sqrt(2000000/(innerWidth*innerHeight)))
+          const w=Math.round(innerWidth*ratio),h=Math.round(innerHeight*ratio)
+          if(this.canvas.width!==w||this.canvas.height!==h)this.renderer.setSize(w,h,false)
+          this.camera.right=innerWidth
+          this.camera.bottom=-innerHeight
+          this.camera.updateProjectionMatrix()
+          shape.geometry??=makeRelief(race,theme.field,this.viewport,width,scale,open,rules,shape.fit,shape.strip)
+          if(this.mesh){
+            this.mesh.geometry=shape.geometry
+            this.mesh.material=theme.material
+          }else{
+            this.mesh=new Mesh(shape.geometry,theme.material)
+            this.scene.add(this.mesh)
+          }
+          theme.material.uniforms.uRail.value=shape.texture
+          this.canvas.style.display=''
+          if(this.flat)this.flat.style.display='none'
+        }
+        const {uTime,uScale,uPulse}=theme.material.uniforms
+        uScale.value=scale
+        uTime.value=this.lastTime=seconds
+        uPulse.value=this.lastPulse=pulse
+        this.renderer.render(this.scene,this.camera)
+      }catch(error){
+        this.failed=true
+        this.renderer?.dispose()
+        this.renderer=null
+        console.warn('HUD 三维层未能启用，使用同版二维外壳',error)
+      }
+    }
+    if(this.failed || this.lost)this.drawFlat(theme,shape,width,scale,open)
+    if(this.windowKey!==key || this.host.dataset.relief!==race){
+      for(const [name,value] of Object.entries(theme.windows))this.host.style.setProperty(name,value)
+      this.host.dataset.relief=race
+      this.windowKey=key
+    }
+    this.layout=mode
   }
 }

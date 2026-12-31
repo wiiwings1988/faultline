@@ -1,6 +1,7 @@
 // PLACEHOLDER_WC3. Local-only offline adapters for the supplied model and audio archives.
 import assert from 'node:assert/strict'
 import {appendFactionAudio} from './wc3-faction-audio.mjs'
+import {prepareHeroArt,appendHeroArt} from './wc3-hero-art-packs.mjs'
 import {localCombatSounds} from './wc3-weapon-audio.mjs'
 import {execFileSync} from 'node:child_process'
 import {existsSync, readFileSync, statSync} from 'node:fs'
@@ -10,7 +11,7 @@ import {fileURLToPath} from 'node:url'
 import {resolve} from 'node:path'
 import {WC3_KINDS, WC3_UNIT_SPECS} from '../src/units/wc3-catalog.ts'
 import {commanders} from '../src/presentation/models/wc3/commanders.ts'
-import {SC_HERO_SPECS} from '../src/units/sc-hero-catalog.ts'
+import {checkHeroVoices} from './sc-hero-voices.mjs'
 import {sc2VoiceKeyForKind} from '../src/units/sc2-terran.ts'
 import {priority} from '../src/presentation/voice/events.ts'
 
@@ -23,6 +24,7 @@ const soundId = kind => 'presentation/models/wc3/packs/voice-' + kind + '.js'
 const portraitId = code => 'presentation/models/wc3/packs/portrait-' + code + '.js'
 const meshId = code => 'presentation/models/wc3/packs/model-' + code + '.js'
 const emitter = 'wc3_uplg'
+const birthRaces = ['wc_human','wc_orc','wc_nightelf','wc_undead']
 
 export function prepareWc3Packs() {
   if (!localBuild || !existsSync(resolve(root, '参考/wc3-placeholder/data/catalog.json'))) return
@@ -43,9 +45,69 @@ export function prepareWc3Packs() {
     if (existsSync(resolve(base, target + '.json')) && (!version||json(target+'.json').version===version)) continue
     execFileSync('python3', ['-B', 'scripts/wc3-' + target + '.py'], {cwd: root, stdio:'inherit'})
   }
+  if (existsSync(resolve(root,'参考/wc3-casc')) && process.env.FAULTLINE_WEB_BINARY!=='1') {
+    for (const name of ['birth','birth-fx','faction-birth-fx','birth-packs','cast-art','rally','worker-fx','moon-well','foundations','impale']) {
+      const folder = name==='birth-packs' ? 'birth/packs' : name
+      const script = resolve(root,'scripts/wc3-'+name+'.py')
+      const index = resolve(base,folder,'index.json')
+      const deps = [script]
+      if (name==='worker-fx') {
+        const tool=resolve(root,'参考/tools/casc_tool')
+        if (!existsSync(tool)) continue
+        deps.push(tool,resolve(root,'参考/wc3-placeholder/data/catalog.json'))
+      }
+      if (name==='foundations') deps.push(...['scripts/wc3-models.py','scripts/wc3-catalog.py',
+        '参考/wc3-placeholder/data/catalog.json','参考/wc3-placeholder/data/casc_all_files.txt',
+        '参考/wc3-placeholder/raw/war3.w3mod:units/unitskin.txt',
+        '参考/wc3-placeholder/raw/war3.w3mod:ui/miscdata.txt',
+        '参考/wc3-placeholder/raw/war3.w3mod:splats/ubersplatdata.slk'].map(path=>resolve(root,path)))
+      if (name==='impale') deps.push(...['scripts/wc3-models.py','参考/tools/mdx_to_glb.py',
+        '参考/wc3-placeholder/raw/war3.w3mod:units/abilityskin.txt'].map(path=>resolve(root,path)))
+      if (name==='moon-well') deps.push(...['scripts/wc3-models.py','scripts/wc3-emitters.py',
+        '参考/tools/mdx_to_glb.py','参考/wc3-placeholder/raw/war3.w3mod:units/abilityskin.txt',
+        'src/units/wc3-data.generated.ts'].map(path=>resolve(root,path)))
+      if (name==='rally') deps.push(resolve(root,'scripts/wc3-models.py'),resolve(root,'参考/tools/mdx_to_glb.py'),
+        resolve(root,'参考/wc3-placeholder/raw/war3.w3mod:ui/war3skins.txt'))
+      if (name==='birth-packs') deps.push(resolve(base,'birth/index.json'),resolve(base,'models.json'))
+      if (name==='faction-birth-fx') deps.push(resolve(root,'scripts/wc3-birth-fx.py'),resolve(root,'scripts/wc3-birth.py'))
+      const stale = !existsSync(index) || deps.some(d=>statSync(d).mtimeMs>statSync(index).mtimeMs)
+      let missing = name==='rally' && birthRaces.some(race=>!existsSync(resolve(base,'rally',race+'.glb.gz')))
+      if (!stale && name==='foundations') {
+        const info=json('foundations/index.json')
+        missing=info.version!==1 || Object.values(info.tiles).some(t=>Object.values(t).some(
+          id=>!existsSync(resolve(base,'foundations',id+'.json'))))
+      }
+      if (!stale && (name==='birth' || name==='birth-packs')) {
+        const info = json(folder+'/index.json')
+        const keys = name==='birth' ? Object.keys(info.rigs) : [...birthRaces,...Object.values(info).flat()]
+        missing = keys.some(k=>!existsSync(resolve(base,folder,k+'.glb.gz'))) ||
+          (name==='birth' ? info.version!==2 : birthRaces.some(k=>!existsSync(resolve(base,folder,k+'.json'))))
+      }
+      if (stale || missing) execFileSync('python3',['-B',script],{cwd:root,stdio:'inherit'})
+    }
+  }
+  const scxScript=resolve(root,'scripts/scx-cast-art.py')
+  const scxIndex=resolve(base,'scx-cast-art/index.json')
+  if (process.env.FAULTLINE_WEB_BINARY!=='1' && existsSync(resolve(root,'参考/sc2-casc/SC2Data')) &&
+      existsSync(resolve(root,'参考/sc2-placeholder/data/casc_all_files.txt')) &&
+      (!existsSync(scxIndex) || statSync(scxScript).mtimeMs>statSync(scxIndex).mtimeMs)) {
+    execFileSync('python3',['-B',scxScript],{cwd:root,stdio:'inherit'})
+  }
+  if (process.env.FAULTLINE_WEB_BINARY!=='1' && existsSync(resolve(root,'参考/sc2-casc/SC2Data'))) {
+    const script=resolve(root,'scripts/sc2-ability-guide.py')
+    const sources=[script,scxScript,resolve(root,'参考/sc2-placeholder/data/casc_all_files.txt'),
+      resolve(root,'参考/tools/m3_to_glb.py'),resolve(root,'参考/tools/m3lib/structures.xml'),
+      ...['liberty','swarm','void'].flatMap(mod=>['actordata','modeldata'].map(name=>
+        resolve(root,'参考/sc2-placeholder/raw/mods/'+mod+'.sc2mod/base.sc2data/gamedata/'+name+'.xml')))]
+    if (sources.every(f=>existsSync(f)) && ['terran','zerg','protoss'].some(race=>{
+      const path=resolve(root,'.work/sc2-ability-guide/'+race+'.json')
+      return !existsSync(path)||sources.some(src=>statSync(src).mtimeMs>statSync(path).mtimeMs)
+    })) execFileSync('python3',['-B',script],{cwd:root,stdio:'inherit'})
+  }
   if ((!existsSync(resolve(vfxBase, 'models.json')) || !existsSync(resolve(vfxBase,'sheets.json'))) && existsSync(resolve(root,'参考/wc3-casc'))) {
     execFileSync('python3', ['-B', 'scripts/wc3-vfx.py'], {cwd: root, stdio:'inherit'})
   }
+  if (process.env.FAULTLINE_WEB_BINARY!=='1') prepareHeroArt()
   const particles=resolve(vfxBase,'particles-v1.json')
   if (existsSync(resolve(root,'参考/wc3-casc')) && (!existsSync(particles) ||
       statSync(particles).mtimeMs<statSync(resolve(root,'scripts/wc3-emitters.py')).mtimeMs)) {
@@ -55,11 +117,23 @@ export function prepareWc3Packs() {
       (!existsSync(resolve(base,'portraits.json')) || json('portraits.json').version !== 2)) {
     execFileSync('python3', ['-B','scripts/wc3-portraits.py'], {cwd:root,stdio:'inherit'})
   }
-  if (!existsSync(resolve(base,'command-icons.json')) || json('command-icons.json').version!==1) {
+  if (!existsSync(resolve(base,'command-icons.json')) || json('command-icons.json').version!==1 ||
+      statSync(resolve(root,'scripts/wc3-command-icons.py')).mtimeMs>statSync(resolve(base,'command-icons.json')).mtimeMs) {
     execFileSync('python3',['-B','scripts/wc3-command-icons.py'],{cwd:root,stdio:'inherit'})
   }
   if (!existsSync(resolve(base,'wires-v2.json')) || json('wires-v2.json').version!==2) {
     execFileSync(process.execPath, ['--experimental-strip-types','scripts/wc3-wires.mjs'], {cwd: root, stdio:'inherit'})
+  }
+  const ugcBaseScript = resolve(root, 'scripts/wc3-ugc-base.py')
+  const ugcPacksTs = resolve(root, 'src/presentation/maps/packs/pack-wc3-ugc.ts')
+  const ugcBaseIndex = resolve(base, 'ugc-base/index.json')
+  if (process.env.FAULTLINE_WEB_BINARY !== '1' && existsSync(resolve(root, '参考/wc3-casc')) &&
+      existsSync(ugcBaseScript) && existsSync(ugcPacksTs)) {
+    const newestUgcDep = Math.max(statSync(ugcBaseScript).mtimeMs, statSync(ugcPacksTs).mtimeMs)
+    if (!existsSync(ugcBaseIndex) || json('ugc-base/index.json').version !== 2 ||
+        statSync(ugcBaseIndex).mtimeMs < newestUgcDep) {
+      execFileSync('python3', ['-B', ugcBaseScript], {cwd: root, stdio: 'inherit'})
+    }
   }
 }
 
@@ -113,15 +187,7 @@ function voiceEntry(unit, sources) {
 // Reuse the shipping event validator and checkVoiceOutput byte check. Detected
 // audio must be usable and declared, even for the secondary state of a unit.
 export function checkCrosscraftVoices({media, covered, packs, report, checkVoiceSpec, verifyVoicePack}) {
-  for (const hero of Object.values(SC_HERO_SPECS)) {
-    assert(covered.has(hero.prototype), '英雄原型语音未登记 ' + hero.prototype)
-    assert.equal(sc2VoiceKeyForKind(hero.id), sc2VoiceKeyForKind(hero.prototype), '英雄语音复用与原型不符 ' + hero.id)
-    assert(!covered.has(hero.id), '英雄语音重复登记 ' + hero.id)
-    covered.add(hero.id)
-    report(hero.id, '沿用 ' + hero.prototype + ' 的双语录音，独立英雄技能缺少专属录音。')
-  }
-
-  const cards = []
+  const cards = checkHeroVoices({covered,packs,report,checkVoiceSpec,verifyVoicePack})
   for (const kind of WC3_KINDS) {
     const unit = WC3_UNIT_SPECS[kind]
     if (unit.building) continue
@@ -162,12 +228,83 @@ function payload(data) {
   return 'document.currentScript.factory=module=>{module.exports={default:' + JSON.stringify(data) + '}}\n'
 }
 
+async function appendFoundations(output) {
+  if (!localBuild || process.env.FAULTLINE_WEB_BINARY==='1' || !existsSync(resolve(base,'foundations/index.json'))) return
+  const info=json('foundations/index.json')
+  const {forms,tiles,atlas}=info
+  const kinds=WC3_KINDS.filter(k=>WC3_UNIT_SPECS[k].building)
+  const sheets=new Set()
+  for (const kind of kinds) {
+    const form=forms[kind]
+    assert(form && atlas.rects[form.shadow]?.origin && form.radius>0 && (!form.mobile || atlas.rects.Shadow),
+      '建筑原始阴影缺失 '+kind)
+    sheets.add(form.sheet)
+  }
+  assert(tiles.L && Buffer.from(atlas.alpha,'base64').length===atlas.size**2,'建筑阴影图集无效')
+  const loaded=new Map()
+  for (const [tile,row] of Object.entries(tiles)) {
+    for (const sheet of sheets) {
+      const id=row[sheet]
+      assert(/^[a-f0-9]{20}$/.test(id),'地貌建筑贴图缺失 '+tile+' '+sheet)
+      if (!loaded.has(id)) {
+        const pack='presentation/models/wc3/packs/foundation-'+id+'.js'
+        const material=JSON.parse(await readFile(resolve(base,'foundations',id+'.json'),'utf8'))
+        for (const channel of ['diffuse','normal','orm'])
+          assert(material[channel]?.startsWith('data:image/webp;base64,'),'建筑地贴缺失 '+id+' '+channel)
+        output.set(pack,payload(material))
+        loaded.set(id,pack)
+      }
+      row[sheet]=loaded.get(id)
+    }
+  }
+  const pack='presentation/models/wc3/packs/foundations.js'
+  output.set(pack,payload(info))
+  console.log('建筑接地 · PLACEHOLDER_WC3 ·',kinds.filter(k=>!WC3_UNIT_SPECS[k].neutral).length,
+    '个四族形态，',kinds.filter(k=>WC3_UNIT_SPECS[k].neutral).length,'个中立建筑，',
+    Object.keys(atlas.rects).length-1,'张建筑影，',sheets.size,'种地贴，',Object.keys(tiles).length,'种地貌')
+  return pack
+}
+
+async function appendBuildingBirth(output) {
+  if (!localBuild || process.env.FAULTLINE_WEB_BINARY==='1' || !existsSync(resolve(base,'birth/packs/index.json'))) return
+  const forms={}, rigs={}, packs={}, sheets={}, fx={}
+  for (const race of birthRaces) {
+    const data=json('birth/packs/'+race+'.json')
+    Object.assign(forms,data.forms)
+    Object.assign(rigs,data.rigs)
+    const effect=race==='wc_undead' ? 'birth-fx' : 'faction-birth-fx'
+    fx[race]=meshId(effect)
+    if (!output.has(fx[race])) output.set(fx[race],payload(json(effect+'/index.json')))
+    for (const key of [race,...Object.keys(data.rigs)]) {
+      assert(/^[a-z_0-9]+$/.test(key),'施工资源标识损坏 '+key)
+      const bytes=await readFile(resolve(base,'birth/packs',key+'.glb.gz'))
+      assert(bytes.readUInt16LE(0)===0x8b1f,'施工模型损坏 '+key)
+      const pack=meshId('birth-'+key)
+      if (key===race) sheets[race]=pack
+      else packs[key]=pack
+      output.set(pack,payload(bytes.toString('base64')))
+    }
+  }
+  for (const spec of Object.values(WC3_UNIT_SPECS)) {
+    if (!spec.building || !birthRaces.includes(spec.race) || spec.neutral) continue
+    const form=forms[spec.rawcode]
+    assert(form?.clip && (packs[form.model] || ['uzg1','uzg2'].includes(spec.rawcode)), '建筑施工轨缺失 '+spec.rawcode)
+  }
+  const index=meshId('faction-birth')
+  output.set(index,payload({forms,rigs,packs,sheets,fx}))
+  console.log('四族建筑 · PLACEHOLDER_WC3 ·',Object.keys(forms).length,'个施工与升级形态，',Object.keys(rigs).length,'套独立动画模型')
+  return index
+}
+
 // Independent lazy packs. Leave field, tavern and radio texture caches alone.
 async function appendCommanders(output) {
   const packs = {}
   if (!localBuild || process.env.FAULTLINE_WEB_BINARY === '1') return packs
   const script = resolve(root, 'scripts/wc3-commanders.py')
-  const entries = Object.values(commanders).map(({code,dye}) => {
+  const cast = Object.values(commanders)
+  // Keep the companion's full resolution fur and ORM out of the field cache.
+  if (commanders.wc_orc.code==='Ogrh') cast.push({code:'osw2',dye:commanders.wc_orc.dye})
+  const entries = cast.map(({code,dye}) => {
     const key = code + '-' + dye + (code==='Udea' ? '-throne' : '')
     return {code, key, path:resolve(base,'commanders',key+'.glb.gz')}
   })
@@ -176,6 +313,7 @@ async function appendCommanders(output) {
     {id:'icecrown',code:'Udea'},
     {id:'terrace',code:'Hjai'},
     {id:'moonwell',code:'Edem'},
+    {id:'warsong',code:'Ogrh'},
   ].map(entry=>({...entry,path:resolve(base,'commanders',entry.id+'.glb.gz')}))
   if (existsSync(converter) && existsSync(resolve(root,'参考/wc3-casc')) &&
       existsSync(resolve(root,'参考/wc3-placeholder/data/catalog.json'))) {
@@ -364,7 +502,93 @@ export async function appendWc3Packs(output, delivery, media) {
     const samples=Object.fromEntries(Object.entries(effectsAudio.sounds).map(([key,v])=>['wc3_'+key,v]))
     output.set(wc3WeaponPack,payload(samples))
   }
-  const registry = {wc3CommandPacks,wc3WeaponPack,wc3FactionCues,wc3SoundRoutes:effectsAudio?.routes,wc3ModelPacks:{...models,...effectMeshes}, wc3PortraitPacks, wc3VoicePacks:voices, wc3Icons, wc3TavernPortraits, wc3Wires,tavernReaver,tavernRigs}
+  const wc3BirthPack = await appendBuildingBirth(output)
+  const wc3FoundationPack = await appendFoundations(output)
+  function fieldPack(name) {
+    const index=name+'/index.json'
+    if (!localBuild || process.env.FAULTLINE_WEB_BINARY==='1' || !existsSync(resolve(base,index))) return
+    const file='presentation/models/wc3/packs/'+name+'.js'
+    const data=json(index)
+    if (name==='impale') {
+      assert(data.version===1 && data.miss?.joints?.length===5 && data.hit?.joints?.length===1 &&
+        data.hit.lift?.length>1 && data.particles?.url && data.hit.material?.textures?.emissive,
+        '穿刺的沿途地刺、命中长刺或受击轨道缺失')
+      console.log('穿刺 · PLACEHOLDER_WC3 · ImpaleMissTarget / ImpaleHitTarget 与受击抬升轨道')
+    }
+    output.set(file,payload(data))
+    return file
+  }
+  const wc3WorkerFxPack=fieldPack('worker-fx')
+  const wc3MoonWellPack=fieldPack('moon-well')
+  const wc3ImpalePack=fieldPack('impale')
+  const wc3RallyPacks = {}
+  if (localBuild && process.env.FAULTLINE_WEB_BINARY!=='1' && existsSync(resolve(base,'rally/index.json'))) {
+    const {icons}=json('rally/index.json')
+    for (const race of birthRaces) {
+      const bytes=await readFile(resolve(base,'rally',race+'.glb.gz'))
+      assert(bytes.length>20 && bytes.readUInt16LE(0)===0x8b1f && icons[race]?.startsWith('data:image/png;base64,'),'集结旗资源缺失 '+race)
+      const pack='presentation/models/wc3/packs/rally-'+race+'.js'
+      output.set(pack,payload(bytes.toString('base64')))
+      wc3RallyPacks[race]=pack
+      wc3Icons['wc_action:rally:'+race]=icons[race]
+    }
+    console.log('四族集结点 · PLACEHOLDER_WC3 · 4 套集结旗、升旗与待机动作和指令图标')
+  }
+  const wc3CastPacks = {}
+  for (const [folder,races] of [['cast-art',birthRaces],['scx-cast-art',['terran','zerg','protoss']]]) {
+    if (!localBuild || process.env.FAULTLINE_WEB_BINARY==='1' || !existsSync(resolve(base,folder,'index.json'))) continue
+    const skins=json(folder+'/index.json')
+    for (const race of races) {
+      const skin=skins[race]
+      const guide=resolve(root,'.work/sc2-ability-guide/'+race+'.json')
+      if(folder==='scx-cast-art' && existsSync(guide)){
+        const extra=JSON.parse(await readFile(guide,'utf8'))
+        skin.sc2Motion=extra.sc2Motion
+        for(const [id,map] of Object.entries(extra.maps)) {
+          assert(map.startsWith('data:image/') && extra.calibration[id], '星际专用施法图缺少校准 '+id)
+          skin.maps[id]=map
+          skin.calibration[id]=extra.calibration[id]
+        }
+      }
+      for (const name of ['range','hover','area','line','rectangle','cone']) {
+        assert(skin?.maps[name]?.startsWith('data:image/png;base64,') && skin.calibration[name], '施法指示图缺失 '+race+' '+name)
+      }
+      assert(skin.cursors.target.url && skin.cursors.invalid.url && (folder==='cast-art' ?
+        skin.cursors.select.frames.length : skin.cursors.select.url && skin.cursors.enemy.url && skin.cursors.allied.url), '施法光标缺失 '+race)
+      const pack='presentation/models/wc3/packs/cast-'+race+'.js'
+      wc3CastPacks[race]=pack
+      output.set(pack,payload(skin))
+    }
+    console.log((folder==='cast-art'?'PLACEHOLDER_WC3':'PLACEHOLDER_SC2')+' · '+races.length+' 套瞄准光标与范围指示图，分族加载')
+  }
+  const wc3UgcBaseModels = {}
+  let wc3UgcBaseIcons = {}
+  let wc3UgcBaseTexturesPack
+  if (localBuild && process.env.FAULTLINE_WEB_BINARY !== '1' && existsSync(resolve(base, 'ugc-base/index.json'))) {
+    const ugcIndex = json('ugc-base/index.json')
+    for (const slug of ugcIndex.slugs ?? []) {
+      assert(/^[a-z0-9_]+$/.test(slug), 'WC3 UGC 模型标识损坏 ' + slug)
+      const pack = meshId('ugc-' + slug)
+      if (!output.has(pack)) {
+        const bytes = await readFile(resolve(base, 'ugc-base/models', slug + '.glb.gz'))
+        assert(bytes.length > 20 && bytes.readUInt16LE(0) === 0x8b1f, 'WC3 UGC 模型包损坏 ' + slug)
+        output.set(pack, payload(bytes.toString('base64')))
+      }
+    }
+    for (const [route, slug] of Object.entries(ugcIndex.routes ?? {})) {
+      wc3UgcBaseModels[route] = meshId('ugc-' + slug)
+    }
+    if (existsSync(resolve(base, 'ugc-base/icons.json'))) {
+      wc3UgcBaseIcons = json('ugc-base/icons.json')
+    }
+    if (existsSync(resolve(base, 'ugc-base/textures.json'))) {
+      wc3UgcBaseTexturesPack = 'presentation/models/wc3/packs/ugc-base-textures.js'
+      output.set(wc3UgcBaseTexturesPack, payload(json('ugc-base/textures.json')))
+    }
+    console.log('PLACEHOLDER_WC3 · UGC 战役/中立按需包 ·', (ugcIndex.slugs ?? []).length, '套经典模型，', Object.keys(wc3UgcBaseIcons).length, '枚图标')
+  }
+  const heroArt=localBuild && process.env.FAULTLINE_WEB_BINARY!=='1' ? await appendHeroArt(output,effectMeshes) : {}
+  const registry = {wc3HeroMeshPacks:{},wc3HeroParticlePacks:{},wc3HeroArt:{},wc3ProjectileArt:{},wc3SpellAnchors:{},...heroArt,wc3CommandPacks,wc3BirthPack,wc3FoundationPack,wc3WorkerFxPack,wc3MoonWellPack,wc3ImpalePack,wc3CastPacks,wc3RallyPacks,wc3WeaponPack,wc3FactionCues,wc3SoundRoutes:effectsAudio?.routes,wc3ModelPacks:{...models,...effectMeshes}, wc3PortraitPacks, wc3VoicePacks:voices, wc3Icons, wc3TavernPortraits, wc3Wires,tavernReaver,tavernRigs,wc3UgcBaseModels,wc3UgcBaseIcons,wc3UgcBaseTexturesPack}
   output.set(assetModule, 'document.currentScript.factory=module=>{module.exports=' + JSON.stringify(registry) + '}\n')
   const treeModule='presentation/stage/wc3-tree-pack.js'
   if(existsSync(resolve(base,'trees.json'))){

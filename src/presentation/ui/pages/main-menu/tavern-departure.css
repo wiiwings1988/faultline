@@ -1,0 +1,59 @@
+/* Both pages keep this sheet mounted while the two renderers trade places. */
+#game-shell .ui-page-mount[inert] .craft-home :is(.craft-home-interface,.craft-home-notice){
+  animation:tv-leave-table .18s ease-out both
+}
+@keyframes tv-leave-table{to{opacity:0}}
+#game-shell .tv-departure{
+  --rail:clamp(28px,5.4vmin,86px);
+  --steel:var(--v19-gunmetal-tile,none);
+  position:absolute;inset:0;overflow:hidden;z-index:95;pointer-events:auto;
+  isolation:isolate;touch-action:none;cursor:progress
+}
+.tv-departure .tv-door{
+  position:absolute;left:0;right:0;height:calc(50% + 1px);overflow:hidden;
+  background:#141618;will-change:transform
+}
+.tv-departure .upper{top:0}
+.tv-departure .lower{bottom:0}
+.tv-departure .lower i{transform:rotate(180deg)}
+.tv-departure .tv-door i{
+  display:block;position:absolute;inset:0;
+  background:
+    radial-gradient(ellipse at 50% 105%,#efbb6924,transparent 61%),
+    linear-gradient(#020509c9,#15191b29 78%,#020203a8),
+    repeating-linear-gradient(90deg,#07090be0 0 3px,#726d5c66 3px 5px,transparent 5px 100%)
+      center / 24% 100% repeat-x,
+    #252526 var(--steel) center / 290px repeat;
+  box-shadow:inset 0 0 0 2px #070809,inset 0 0 44px #010203
+}
+/* A recessed hydraulic rail, short amber guides and a central double latch. */
+.tv-departure .tv-door i::before{
+  content:"";position:absolute;inset:auto 0 0;height:var(--rail);
+  border-block:2px solid #070809;
+  background:
+    linear-gradient(90deg,transparent 8%,#fbad48 24%,#ffe2a0 50%,#fbad48 76%,transparent 92%)
+      center bottom / 84% 2px no-repeat,
+    linear-gradient(#080a0b44,#0b0a0799),
+    #292927 var(--v19-rail-top,none) center / auto 100% repeat-x;
+  box-shadow:0 -3px 2px #92837455,0 -9px 17px #0009,inset 0 1px 2px #b5a98c66
+}
+.tv-departure .tv-door i::after{
+  content:"";position:absolute;bottom:0;left:50%;transform:translateX(-50%);
+  width:calc(6 * var(--rail));height:calc(1.48 * var(--rail));
+  clip-path:polygon(0 100%,0 70%,16% 0,84% 0,100% 70%,100% 100%);
+  background:
+    linear-gradient(90deg,#d08524,#ffe3a1,#d08524) center 68% / 31% 5% no-repeat,
+    linear-gradient(#030304,#0b0b0b) center 70% / 35% 15% no-repeat,
+    linear-gradient(112deg,#0c0a09 10%,#605b50 11%,#282729 13%,transparent 17%),
+    linear-gradient(-112deg,#0c0a09 10%,#605b50 11%,#282729 13%,transparent 17%),
+    linear-gradient(#70695acc,#171817aa 16%,#03050666 76%,#050505),
+    #252524 var(--steel) center/200px repeat;
+  box-shadow:inset 0 2px #827565,inset 0 -2px 0 #070607
+}
+.tv-departure.sealed .tv-door i::after{animation:tv-latch-light .75s ease-in-out infinite alternate}
+@keyframes tv-latch-light{from{filter:brightness(1.48)}to{filter:brightness(.88)}}
+.tv-departure.opening .tv-door i::before{box-shadow:0 -2px #95887877,inset 0 -2px 7px #ffc25466}
+@media(prefers-reduced-motion:reduce){
+  #game-shell .tv-departure{display:none}
+  #game-shell .ui-page-mount[inert] .craft-home :is(.craft-home-interface,.craft-home-notice){animation:none}
+}

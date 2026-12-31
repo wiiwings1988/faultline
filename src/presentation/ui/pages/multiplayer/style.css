@@ -194,174 +194,40 @@
   white-space:nowrap;
 }
 
-/* Quick Matchmaking Console */
-#game-shell .mp-mm-panel {
-  flex:none;
-  display:flex;
-  flex-direction:column;
-  gap:10px;
-  padding:14px 20px 16px;
+/* Same picker and confirmation card as the tavern, laid out horizontally. */
+#game-shell .mp-mm-panel {flex:none;min-width:0}
+#game-shell .qm-inline .qm-setup {
+  grid-template-columns:minmax(165px,1fr) minmax(0,3.4fr) minmax(115px,.8fr);
+  grid-template-areas:'heading races start' 'rules races start' 'hint hint hint';
+  align-items:center;gap:6px 15px
 }
-#game-shell .mp-mm-top {
-  display:flex;
-  align-items:center;
-  justify-content:space-between;
-  flex-wrap:wrap;
-  gap:8px 16px;
+#game-shell .qm-inline .qm-setup header {grid-area:heading}
+#game-shell .qm-inline .qm-setup h3 {font-size:15px}
+#game-shell .qm-inline .qm-rules {grid-area:rules}
+#game-shell .qm-inline .qm-rules button {font-size:13px;min-height:34px}
+#game-shell .qm-inline .qm-races {grid-area:races;grid-template-columns:repeat(auto-fit,minmax(77px,1fr))}
+#game-shell .qm-inline .qm-start {grid-area:start}
+#game-shell .qm-inline .qm-info {grid-area:hint;font-size:12px}
+@media(max-width:1120px){
+  #game-shell .qm-inline .qm-races {grid-template-columns:repeat(4,minmax(0,1fr))}
+  #game-shell .qm-inline .qm-races .v19-btn {min-height:33px;flex-direction:row;padding:2px;gap:4px}
+  #game-shell .qm-inline .qm-races :is(.mp-race-crest,.mp-race-unknown){width:18px;height:18px;font-size:15px}
 }
-#game-shell .mp-mm-heading {
-  display:flex;
-  align-items:baseline;
-  flex-wrap:wrap;
-  gap:4px 12px;
+@media(max-width:780px){
+  #game-shell .qm-inline .qm-setup {
+    grid-template-columns:1fr 1fr;
+    grid-template-areas:'heading rules' 'races races' 'hint start'
+  }
+  #game-shell .qm-inline .qm-setup header {flex-wrap:wrap;gap:2px}
+  #game-shell .qm-inline .qm-races .v19-btn {font-size:12px}
+  #game-shell .qm-inline .qm-races :is(.mp-race-crest,.mp-race-unknown){display:none}
 }
-#game-shell .mp-mm-heading h3 {
-  margin:0;
-  font-size:16px;
-  letter-spacing:2.4px;
-  color:var(--v19-gold);
+@media(max-width:510px){
+  #game-shell .qm-inline .qm-setup {grid-template-columns:1fr;grid-template-areas:'heading' 'rules' 'races' 'hint' 'start'}
 }
-#game-shell .mp-mm-heading small {
-  font-size:12px;
-  color:#a8b89f;
-}
-#game-shell .mp-mm-sizes {
-  display:flex;
-  gap:6px;
-}
-#game-shell .mp-mm-sz-btn {
-  min-height:34px;
-  padding:0 12px;
-  gap:6px;
-}
-#game-shell .mp-mm-sz-btn b {
-  font:800 13px/1 var(--v19-mono);
-  letter-spacing:.8px;
-}
-#game-shell .mp-mm-count {
-  font-style:normal;
-  font:700 11px/1 var(--v19-mono);
-  padding:2px 6px;
-  background:rgba(8, 12, 10, 0.72);
-  border:1px solid #444d44;
-  color:#a9b3a3;
-}
-#game-shell .mp-mm-count.hot {
-  color:#86efac;
-  border-color:#3a7a51;
-}
-
-#game-shell .mp-mm-config {
-  display:flex;
-  align-items:center;
-  flex-wrap:wrap;
-  gap:10px 16px;
-}
-#game-shell .mp-mm-group {
-  display:flex;
-  align-items:center;
-  gap:7px;
-}
-#game-shell .mp-mm-lbl {
-  font-size:12px;
-  color:var(--v19-steel);
-  white-space:nowrap;
-}
-#game-shell .mp-mm-pills {
-  display:flex;
-  flex-wrap:wrap;
-  gap:5px;
-}
-#game-shell .mp-mm-pill-btn {
-  min-height:34px;
-  padding:0 10px;
-  font-size:12.5px;
-  gap:5px;
-}
-#game-shell .mp-mm-backfill {
-  display:inline-flex;
-  align-items:center;
-  gap:7px;
-  padding:5px 10px;
-  background:#0a120e;
-  border:1px solid #3f473e;
-  font-size:12px;
-  color:#d9d7c5;
-  cursor:pointer;
-}
-#game-shell .mp-mm-backfill input[type="checkbox"] {
-  accent-color:#e39b38;
-  width:15px;
-  height:15px;
-}
-#game-shell .mp-mm-select {
-  height:26px;
-  padding:0 6px;
-  background:#0e1712;
-  border:1px solid #59604f;
-  color:var(--v19-green-hi);
-  font:700 12px/1 var(--v19-mono);
-}
-#game-shell .mp-mm-collar {
-  margin-left:auto;
-}
-#game-shell .mp-mm-start-btn {
-  min-height:40px;
-  padding:0 24px;
-  font-size:14.5px;
-  letter-spacing:2px;
-}
-
-#game-shell .mp-mm-searching {
-  display:flex;
-  align-items:center;
-  gap:14px;
-  padding:11px 18px;
-}
-#game-shell .mp-mm-pulse {
-  width:12px;
-  height:12px;
-  border-radius:50%;
-  flex:none;
-  background:#4ade80;
-  box-shadow:0 0 12px #4ade80;
-  animation:mp-pulse-glow 1.3s ease-in-out infinite;
-}
-@keyframes mp-pulse-glow {
-  0%, 100% { opacity:1; transform:scale(1); }
-  50% { opacity:.42; transform:scale(.82); }
-}
-#game-shell .mp-mm-search-copy {
-  flex:1;
-  min-width:0;
-  display:flex;
-  flex-direction:column;
-  gap:3px;
-  position:relative;
-  z-index:3;
-}
-#game-shell .mp-mm-search-copy strong {
-  font-size:14px;
-  color:var(--v19-green-hi);
-  letter-spacing:1px;
-}
-#game-shell .mp-mm-search-copy span {
-  font-size:12px;
-  color:var(--v19-green);
-}
-#game-shell .mp-mm-timer {
-  position:relative;
-  z-index:3;
-  font:800 20px/1 var(--v19-mono);
-  letter-spacing:1.6px;
-  color:#ffe6aa;
-}
-#game-shell .mp-mm-cancel-btn {
-  position:relative;
-  z-index:3;
-  min-height:36px;
-  padding:0 16px;
-  color:#ffbaa2;
+@media(max-width:960px),(max-height:710px){
+  #game-shell .mp-browser {overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+  #game-shell .mp-browser .mp-hall-panel {min-height:310px}
 }
 
 #game-shell .mp-action-bar {
@@ -1218,59 +1084,9 @@
   backdrop-filter:blur(6px);
 }
 #game-shell .mp-create-dialog { width:min(620px, 95vw); }
-#game-shell .mp-proposal-dialog { width:min(520px, 95vw); }
 #game-shell .mp-settings-dialog { width:min(500px, 95vw); }
 #game-shell .mp-pw-dialog { width:min(440px, 95vw); }
 #game-shell .mp-seat-dialog { width:min(520px, 95vw); }
-
-#game-shell .mp-proposal-crt {
-  padding:16px 20px;
-  display:flex;
-  flex-direction:column;
-  gap:7px;
-}
-#game-shell .mp-proposal-map {
-  position:relative;
-  z-index:3;
-  font-size:16px;
-  color:#ffe7b0;
-  letter-spacing:1px;
-}
-#game-shell .mp-proposal-roster,
-#game-shell .mp-proposal-accepted {
-  position:relative;
-  z-index:3;
-  font-size:13px;
-  color:var(--v19-green-hi);
-}
-#game-shell .mp-proposal-bar-wrap {
-  display:flex;
-  align-items:center;
-  gap:10px;
-}
-#game-shell .mp-proposal-bar {
-  flex:1;
-  height:10px;
-  background:#090d0b;
-  border:1px solid #6b5a38;
-  overflow:hidden;
-}
-#game-shell .mp-proposal-bar i {
-  display:block;
-  height:100%;
-  background:linear-gradient(90deg, #c6862a, #ffe08a);
-  box-shadow:0 0 10px rgba(248, 204, 102, 0.55);
-  transition:width .1s linear;
-}
-#game-shell .mp-proposal-timer {
-  min-width:48px;
-  text-align:right;
-  font:800 14px/1 var(--v19-mono);
-  color:#ffe4a0;
-}
-#game-shell .mp-proposal-accept {
-  min-width:148px;
-}
 
 #game-shell .mp-dialog-body {
   display:flex;

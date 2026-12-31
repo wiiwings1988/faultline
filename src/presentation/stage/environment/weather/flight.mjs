@@ -72,8 +72,9 @@ export function createFlightTsl(u, {flake = false} = {}) {
       clamp(p.div(u.extent), vec2(0.0), vec2(1.0)),
     )
     const shore = u.surfaceMask.sample(sampleUv).level(0)
-    const waterH = u.seaLevel.add(oceanWaveHeightTsl(p, envWind, t))
     const landH = select(isRelief, shore.b.mul(320.0).sub(64.0), float(0.0))
+    // Stepped pools use the local plane stored in the relief chart.
+    const waterH = select(u.coastalSurface.greaterThan(2.5), landH, u.seaLevel.add(oceanWaveHeightTsl(p, envWind, t)))
     const isWater = shore.r.lessThan(0.5)
     const coastalInfo = select(isWater, vec2(waterH, 1.0), vec2(landH, 0.0))
     return select(u.coastalSurface.lessThan(0.5), vec2(0.0, 0.0), coastalInfo)

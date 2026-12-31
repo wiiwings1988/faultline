@@ -6,7 +6,8 @@ import {buildMiniCommand} from './mini-command.mjs'
 
 // All orders, targets, waves and casualties come from the existing defense
 // simulation. These are drawing sizes only, in the orrery's local metres.
-const scaleX=.00318,scaleZ=.0059
+export const scaleX=.00318
+const scaleZ=.0059
 const {sin,cos,atan2,PI}=Math
 const pieces={
   sc2_command_center:['command_center',.95,'Stand Work'],

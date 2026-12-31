@@ -1,3 +1,4 @@
+import {releaseDesk} from './shared/preparation.ts'
 import type {StyleHandle} from '../../application/contracts.ts'
 import type {
   HotkeyPreset, MapId, RosterMode, Scenario, SkinMode, VoiceLang,
@@ -6,12 +7,13 @@ import type {ConsoleView} from '../console.ts'
 import {stamps} from '../hud/glyphs.ts'
 import {graphicsQuality, isGraphicsQualityMode, parseResolutionId} from '../quality.ts'
 import {DEFAULT_UI_PAGES} from './registry.ts'
+import {isUiHover, isUiLevel} from './shared/audio.ts'
 import {GraphicsGuardOverlay} from './shared/graphics-guard.ts'
 import {renderGuideModal} from './shared/guide-modal.ts'
 import {SETTINGS_HELP_MAP, renderInspectorContent, renderSettingsModal} from './shared/settings-modal.ts'
 import {installV19Foundry, syncV19CursorTheme} from './shared/v19-foundry.ts'
 import type {
-  AssetLoadPolicy, LocalMapSummary, MainMenuWeather, RaceId, SettingsTabId, UIPage, UIPageContext, UIPageDescriptor, UIPageId, UIPageModule, UIServices, UISharedState,
+  AssetLoadPolicy, LocalMapSummary, MainMenuWeather, RaceId, SettingsTabId, UIPage, UIPageContext, UIPageDescriptor, UIPageId, UIPageModule, UIPageTransition, UIServices, UISharedState,
 } from './types.ts'
 
 // Automatic Main Menu entry & return-to-menu strictly default to storm rain & blizzard snow;
@@ -71,9 +73,9 @@ export class UIManager {
   private currentId?: UIPageId
   private currentPage?: UIPage
   private currentDescriptor?: UIPageDescriptor
-  private hoverButton?: HTMLButtonElement
   private activeHelpKey = ''
   private navToken = 0
+  private transition?: UIPageTransition
   private firstLobbyRace?: RaceId
   private readonly lockedMenuWeather?: MainMenuWeather
   private readonly unsubQuality: () => void
@@ -114,7 +116,7 @@ export class UIManager {
     this.shellRoot.id = 'game-shell'
     this.shellRoot.hidden = true
     this.shellRoot.setAttribute('role', 'region')
-    this.shellRoot.setAttribute('aria-label', 'Craft Chronicles 界面系统')
+    this.shellRoot.setAttribute('aria-label', 'Craft Versus 界面系统')
 
     const stampsDefs = document.createElement('div')
     stampsDefs.className = 'v19-stamps-defs'
@@ -169,6 +171,10 @@ export class UIManager {
     pageId: UIPageId,
     sync?: {scenario?: Scenario, map?: MapId},
   ): Promise<void> {
+    if (pageId==='multiplayer' && this.services.multiplayer?.getState().room?.mapBased) {
+      if(this.currentId==='versus')return
+      pageId='versus'
+    }
     const descriptor = this.descriptors.get(pageId)
     if (!descriptor) throw new Error('未注册的 UI 页面：' + pageId)
 
@@ -187,15 +193,37 @@ export class UIManager {
     this.state.guideOpen = false
     this.state.settingsOpen = false
     this.state.busy = false
-    this.hoverButton = undefined
 
-    const token = ++this.navToken
-    const [page] = await Promise.all([
-      this.ensurePageInstance(descriptor),
-      this.activatePageStyles(descriptor.styles),
-    ])
-    if (token !== this.navToken) return
+    const token = this.interruptNavigation()
+    const transition = this.transition = this.currentPage?.beginTransition?.(pageId, this.shellRoot)
+    try {
+      // Fetch the next page while the live outgoing scene is still visible.
+      const [page] = await Promise.all([
+        this.ensurePageInstance(descriptor),
+        this.loadPageStyles(descriptor.styles),
+        transition?.covered,
+      ])
+      if (token !== this.navToken) return
+      for (const [path, link] of this.loadedStyles) link.disabled = !descriptor.styles.includes(path)
+      await this.mountPage(descriptor, page)
+      if (transition && token === this.navToken) await transition.reveal(page)
+    } finally {
+      if (transition && this.transition === transition) {
+        transition.dispose()
+        this.transition = undefined
+      }
+    }
+  }
 
+  private interruptNavigation(): number {
+    this.transition?.dispose()
+    this.transition = undefined
+    return ++this.navToken
+  }
+
+  private async mountPage(descriptor: UIPageDescriptor, page: UIPage) {
+    const pageId = descriptor.id
+    if (pageId!=='main-menu' && (pageId!=='versus' || this.state.tavernLaunch==='match')) releaseDesk(this.services,true)
     // Unmount previous active page before mounting the next one
     if (this.currentPage) {
       const prevPage = this.currentPage
@@ -249,12 +277,12 @@ export class UIManager {
 
   /** Pauses and detaches active Out-of-Game page DOM & 3D scenes without disposing cached page instances. */
   suspendOutOfGamePages(): void {
-    this.navToken++
+    releaseDesk(this.services,true)
+    this.interruptNavigation()
     this.graphicsGuard.cancelAndRevertIfActive()
     this.state.guideOpen = false
     this.state.settingsOpen = false
     this.state.busy = false
-    this.hoverButton = undefined
     if (this.currentPage && this.currentDescriptor?.outOfGame) {
       this.currentPage.unmount()
       this.currentPage = undefined
@@ -268,12 +296,12 @@ export class UIManager {
 
   /** Completely disposes and unregisters all Out-of-Game page instances & scenes before entering In-Game Battle. */
   unloadOutOfGamePages(): void {
-    this.navToken++
+    releaseDesk(this.services,true)
+    this.interruptNavigation()
     this.graphicsGuard.cancelAndRevertIfActive()
     this.state.guideOpen = false
     this.state.settingsOpen = false
     this.state.busy = false
-    this.hoverButton = undefined
     if (this.currentPage && this.currentDescriptor?.outOfGame) {
       this.currentPage.unmount()
       this.currentPage = undefined
@@ -294,7 +322,7 @@ export class UIManager {
 
   /** Completely disposes and unregisters all In-Game page instances before returning to Out-of-Game. */
   unloadInGamePages(): void {
-    this.navToken++
+    this.interruptNavigation()
     if (this.currentPage && !this.currentDescriptor?.outOfGame) {
       this.currentPage.unmount()
       this.currentPage = undefined
@@ -365,7 +393,8 @@ export class UIManager {
   }
 
   dispose(): void {
-    this.navToken++
+    releaseDesk(this.services,true)
+    this.interruptNavigation()
     this.unsubQuality()
     this.graphicsGuard.dispose()
     this.currentPage?.unmount()
@@ -397,12 +426,12 @@ export class UIManager {
       patchState: patch => this.patchState(patch),
       toggleGuide: force => {
         const next = force ?? !this.state.guideOpen
-        this.services.playSound(next ? 'popup' : 'click')
+        this.services.playSound(next ? 'popup' : 'close')
         this.patchState({guideOpen: next, ...(next ? {settingsOpen: false} : {})})
       },
       toggleSettings: force => {
         const next = force ?? !this.state.settingsOpen
-        this.services.playSound(next ? 'popup' : 'click')
+        this.services.playSound(next ? 'popup' : 'close')
         this.patchState({settingsOpen: next, ...(next ? {guideOpen: false} : {})})
       },
     }
@@ -421,18 +450,14 @@ export class UIManager {
     return instance
   }
 
-  private async activatePageStyles(wantedStyles: readonly string[]): Promise<void> {
+  private async loadPageStyles(wantedStyles: readonly string[]): Promise<void> {
     const loader = this.services.chunkLoader.loadStyle
     if (!loader) return
-    const wantedSet = new Set(wantedStyles)
     await Promise.all(wantedStyles.map(async stylePath => {
       if (this.loadedStyles.has(stylePath)) return
       const link = await loader(stylePath)
       this.loadedStyles.set(stylePath, link)
     }))
-    for (const [stylePath, link] of this.loadedStyles) {
-      link.disabled = !wantedSet.has(stylePath)
-    }
   }
 
   private updateSettingsInspector(helpKey?: string): void {
@@ -463,6 +488,7 @@ export class UIManager {
         this.state.settingsOpen ? this.services.getCacheStatus?.() : undefined,
         this.state.settingsOpen ? graphicsQuality.snapshot() : undefined,
         this.state.settingsTab,
+        this.services.uiAudio?.level,
       ) +
       renderGuideModal(this.state.guideOpen, this.state.hotkeyPreset, this.state.rosterMode)
     if (this.state.settingsOpen) this.restoreSettingsInspector()
@@ -475,23 +501,12 @@ export class UIManager {
       const target = e.target as Element
       const helpRow = target.closest<HTMLElement>('[data-setting-help]')
       if (helpRow) this.updateSettingsInspector(helpRow.dataset.settingHelp)
-      const btn = target.closest<HTMLButtonElement>('button:not(:disabled)')
-      if (btn && btn !== this.hoverButton) {
-        this.hoverButton = btn
-        this.services.playSound('hover')
-      }
+      if (!this.state.busy && isUiHover(e)) this.services.playSound('hover')
     }, opts)
 
     this.shellRoot.addEventListener('focusin', e => {
       const helpRow = (e.target as Element).closest<HTMLElement>('[data-setting-help]')
       if (helpRow) this.updateSettingsInspector(helpRow.dataset.settingHelp)
-    }, opts)
-
-    this.shellRoot.addEventListener('pointerout', e => {
-      const btn = (e.target as Element).closest<HTMLButtonElement>('button')
-      if (btn && btn === this.hoverButton && (!e.relatedTarget || !btn.contains(e.relatedTarget as Node))) {
-        this.hoverButton = undefined
-      }
     }, opts)
 
     this.shellRoot.addEventListener('change', e => {
@@ -513,7 +528,7 @@ export class UIManager {
       if (target.closest('.ui-guard-mount')) return
       if (target.classList.contains('shell-guide-backdrop') && !this.state.busy) {
         this.graphicsGuard.cancelAndRevertIfActive()
-        this.services.playSound('click')
+        this.services.playSound('close')
         this.patchState({guideOpen: false, settingsOpen: false})
         return
       }
@@ -523,6 +538,15 @@ export class UIManager {
       const navTarget = btn.dataset.uiNav as UIPageId | undefined
       if (navTarget && this.descriptors.has(navTarget)) {
         if (navTarget !== this.currentId) {
+          const st=this.services.multiplayer?.getState()
+          // Both these pages own an acceptance card. Don't strand a live
+          // queue on a campaign or preparation page without a response path.
+          if ((st?.matchmaking.ticket || st?.matchmaking.proposal) && navTarget!=='main-menu' && navTarget!=='multiplayer') {
+            this.services.playSound('nav')
+            void this.open('main-menu')
+            return
+          }
+          if (navTarget==='versus') this.state.tavernLaunch=st?.room?'room':'solo'
           this.services.playSound('nav')
           void this.open(navTarget)
         }
@@ -532,14 +556,14 @@ export class UIManager {
       const cmd = btn.dataset.uiCmd
       if (cmd === 'toggle-guide') {
         const next = !this.state.guideOpen
-        this.services.playSound(next ? 'popup' : 'click')
+        this.services.playSound(next ? 'popup' : 'close')
         this.patchState({guideOpen: next, ...(next ? {settingsOpen: false} : {})})
         return
       }
       if (cmd === 'toggle-settings') {
         const next = !this.state.settingsOpen
         if (!next) this.graphicsGuard.cancelAndRevertIfActive()
-        this.services.playSound(next ? 'popup' : 'click')
+        this.services.playSound(next ? 'popup' : 'close')
         this.patchState({settingsOpen: next, ...(next ? {guideOpen: false} : {})})
         return
       }
@@ -549,7 +573,7 @@ export class UIManager {
           raw === 'controls' || raw === 'audio' || raw === 'storage' ? raw : 'graphics'
         if (nextTab !== this.state.settingsTab) {
           this.activeHelpKey = ''
-          this.services.playSound('click')
+          this.services.playSound('tab')
           this.patchState({settingsTab: nextTab})
         }
         return
@@ -571,6 +595,14 @@ export class UIManager {
       }
       if (cmd === 'reset-graphics-default' || cmd === 'reset-graphics-overrides') {
         this.graphicsGuard.requestChange({kind: 'mode', mode: 'auto'})
+        return
+      }
+      if (cmd === 'set-ui-volume') {
+        const level = btn.dataset.level
+        if (!isUiLevel(level)) return
+        this.services.uiAudio.setLevel(level)
+        this.services.playSound('click')
+        this.renderOverlays()
         return
       }
       if (cmd === 'set-mute') {
@@ -638,12 +670,12 @@ export class UIManager {
       if (e.key === 'Escape') {
         if (this.graphicsGuard.cancelAndRevertIfActive()) {
           e.preventDefault()
-          this.services.playSound('click')
+          this.services.playSound('close')
           return
         }
         if (this.state.settingsOpen || this.state.guideOpen) {
           e.preventDefault()
-          this.services.playSound('click')
+          this.services.playSound('close')
           this.patchState({guideOpen: false, settingsOpen: false})
         } else if (this.currentId && this.currentId !== 'main-menu' && !this.state.busy) {
           e.preventDefault()

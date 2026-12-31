@@ -38,12 +38,24 @@
 #game-shell .craft-home-stage { pointer-events: none }
 #game-shell .craft-home[data-phase="hall"] .craft-home-stage { pointer-events: auto }
 #game-shell .craft-home[data-phase="lifting"] .craft-home-canvas { transition: none }
+/* During a cold load, answer the click with a soft rim of light while
+   the live view stays visible. A warm entry bypasses this build-up. */
+@media (prefers-reduced-motion:no-preference) {
+  #game-shell .craft-home:is([data-phase="intro"],[data-phase="preparing"],[data-phase="lifting"])::after {
+    content:"";position:absolute;inset:0;z-index:2;pointer-events:none;
+    background:radial-gradient(ellipse farthest-corner,transparent 51%,#1e65b539 74%,#4fcbff80 93%,#e4fdffb0);
+    opacity:0;transition:opacity .23s ease-out
+  }
+  #game-shell .craft-home[data-phase="preparing"]::after {opacity:1;transition-duration:.58s}
+}
 /* The battle canvases share one transform above the room. Both remain on
    the compositor without a round trip through a second graphics context. */
 #game-shell[data-ui-page="main-menu"] .craft-home[data-phase="lifting"] .main-menu-scene-stage {
   z-index: 1;
   transform-origin: 50% 50%;
-  will-change: transform, clip-path;
+  will-change: transform, clip-path, opacity;
+  mask-image: radial-gradient(ellipse var(--lens, 100% 100%), black 62%, rgb(0 0 0 / var(--seam, 1)) 100%);
+  transition: none;
 }
 #game-shell[data-ui-page="main-menu"] .craft-home[data-phase="lifting"] .main-menu-scene-stage::before {
   content: "";
@@ -51,15 +63,15 @@
   inset: 0;
   z-index: 1;
   background: radial-gradient(ellipse var(--lens, 100% 100%),
-    transparent 85%, #35c6ff18 93%, #40d7ff4d 98%, #90f5ffde 100%);
+    transparent 62%, #5538d42b 83%, #2577ff69 94%, #4bdeffa6 98%, #b2fdffed 100%);
   opacity: var(--rim, 0);
 }
 #game-shell .craft-home:is([data-phase="preparing"], [data-phase="lifting"]) .craft-home-welcome {
   opacity: 0;
-  transition: opacity .42s ease;
+  transition: opacity .22s ease;
   pointer-events: none;
 }
-#game-shell .craft-home[data-phase="lifting"] .craft-watcher { transform: translateY(12%); transition: transform .45s ease }
+#game-shell .craft-home[data-phase="lifting"] .craft-watcher { transform: translateY(12%); transition: transform .24s ease }
 #game-shell .craft-home[data-phase="lifting"] :is(.craft-home-logo, .craft-home-enter) { opacity: 0 }
 #game-shell .craft-home[data-phase="lifting"] .craft-home-interface {
   opacity: var(--dock-reveal, 0);

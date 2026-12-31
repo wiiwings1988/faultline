@@ -9,6 +9,7 @@
 //      * `comm_rush`   — 快攻竞技（64格袖珍快攻、独木桥狭路对抗、预设部队微操/特殊对抗）
 //      * `comm_macro`  — 常规团战（社区均衡运营对战与 5–8 人大型团战混战）
 import {createHash} from 'node:crypto'
+import {existsSync} from 'node:fs'
 import {mkdir, readdir, readFile, rm, writeFile} from 'node:fs/promises'
 import {registerHooks} from 'node:module'
 import {join} from 'node:path'
@@ -80,7 +81,7 @@ const WC3_FEATURED = [
 ]
 
 // Built-in Warcraft III scripted UGC masterpieces shipped directly in the build (`pack-wc3-ugc`, builtin: true)
-const WC3_UGC_BUILTIN = [
+const WC3_UGC_FLAGSHIP = [
   {
     explicitId: 'wc3_ugc_zhensan_39d',
     relPath: 'ugc/真三国无双-V3.9d经典版.w3x',
@@ -88,8 +89,33 @@ const WC3_UGC_BUILTIN = [
     era: '三国古战场',
     source: 'Lovemoon03 (V3.9d 经典原版)',
     starts: 10,
+    flagshipShard0: true,
+  },
+  {
+    explicitId: 'wc3_ugc_jiange_25',
+    relPath: 'ugc/守卫剑阁-纵横天下2.5.w3x',
+    title: '守卫剑阁·纵横天下 2.5',
+    era: '蜀汉剑阁关',
+    source: '纵横天下 2.5 经典防守版',
+    starts: 8,
+    flagshipShard0: true,
+  },
+  {
+    explicitId: 'wc3_ugc_blizzard_td',
+    relPath: '90-暂不兼容/(6)blizzardtd.w3x',
+    title: '暴雪官方塔防（Blizzard TD）',
+    era: '星际监狱迷宫',
+    source: 'Blizzard Entertainment (TFT 官方经典塔防)',
+    starts: 6,
+    flagshipShard0: true,
   },
 ]
+const WC3_UGC_EXTRA_PATH = 'scripts/wc3-ugc-100.json'
+const WC3_UGC_EXTRA = existsSync(WC3_UGC_EXTRA_PATH)
+  ? JSON.parse(await readFile(WC3_UGC_EXTRA_PATH, 'utf8'))
+  : []
+const WC3_UGC_BUILTIN = [...WC3_UGC_FLAGSHIP, ...WC3_UGC_EXTRA]
+const WC3_UGC_SHARD_TEXT_BYTES = 4_800_000
 
 const PACK_META = [
   {
@@ -101,9 +127,9 @@ const PACK_META = [
   },
   {
     id: 'pack-wc3-ugc',
-    name: '魔兽争霸Ⅲ · 经典 UGC 对抗名作（随端内置）',
+    name: '魔兽争霸Ⅲ · 经典 UGC 百图名作合集（随端内置）',
     category: 'comm_macro',
-    desc: '随端直接内置《真·三国无双 V3.9d》（Lovemoon03 经典 5v5 蜀魏三路推塔对抗）完整地形、物编、JASS 脚本与自定义三国武将/武具资产，无需加载本地地图即可开局。',
+    desc: '随端直接内置《真·三国无双》《守卫剑阁》《暴雪官方塔防》《澄海 3C》《DotA》《仙之侠道》《天地劫》《神之墓地》《元素塔防》《宝石塔防》《军团战争》等百余张经典魔兽 UGC 名作，按需分片即点即玩。',
     builtin: true,
   },
   {
@@ -733,8 +759,13 @@ async function main() {
       width,
       height,
       starts: spec.starts,
-      minerals: parsed.minerals.length,
-      vents: Object.keys(parsed.crosscraft.ugc.units).filter(k => parsed.crosscraft.ugc.units[k].isHero).length,
+      minerals: parsed.minerals.length || (parsed.crosscraft.ugc.scriptJ.match(/CreateDestructable/g)?.length ?? 0),
+      vents: (() => {
+        const uList = Object.values(parsed.crosscraft.ugc.units)
+        const heroes = uList.filter(u => u.isHero).length
+        const towers = uList.filter(u => u.isBuilding).length
+        return heroes >= 10 ? heroes : (towers || heroes)
+      })(),
       era: spec.era,
       art: null,
       isObs: false,
@@ -742,6 +773,7 @@ async function main() {
       sha12: shaFull.slice(0, 12),
       layout12: layoutKey,
       featured: true,
+      flagshipShard0: Boolean(spec.flagshipShard0),
       packId: 'pack-wc3-ugc',
       blobKey: layoutKey,
       layoutKey,
@@ -799,7 +831,7 @@ async function main() {
     return a.category.localeCompare(b.category) || a.starts - b.starts
   })
   for (const [pid, list] of packBuckets) {
-    if (pid === 'pack-featured') continue
+    if (pid === 'pack-featured' || pid === 'pack-wc3-ugc') continue
     list.sort((a, b) =>
       (subtagRank[a.subtag] ?? 9) - (subtagRank[b.subtag] ?? 9) ||
       a.starts - b.starts ||
@@ -825,12 +857,21 @@ async function main() {
       curBytes = 0
     }
 
-    const shardBudget = meta.builtin ? Infinity : LAYOUT_SHARD_TEXT_BYTES
+    const isUgcPack = meta.id === 'pack-wc3-ugc'
+    const shardBudget = isUgcPack
+      ? WC3_UGC_SHARD_TEXT_BYTES
+      : (meta.builtin ? Infinity : LAYOUT_SHARD_TEXT_BYTES)
     const layoutShardIdx = new Map()
+    let flushedFlagship = false
     for (const item of items) {
+      if (isUgcPack && !item.flagshipShard0 && !flushedFlagship) {
+        flushShard()
+        flushedFlagship = true
+      }
       let si = layoutShardIdx.get(item.layoutKey)
       if (si === undefined) {
-        if (curBytes + item.layoutBytes > shardBudget) flushShard()
+        const activeBudget = (isUgcPack && item.flagshipShard0) ? Infinity : shardBudget
+        if (curBytes + item.layoutBytes > activeBudget) flushShard()
         si = shards.length
         layoutShardIdx.set(item.layoutKey, si)
         curBytes += item.layoutBytes
@@ -846,12 +887,17 @@ async function main() {
     flushShard()
 
     const chunkFiles = []
+    const expectedTsFiles = new Set()
     let packBytes = 0
     for (let si = 0; si < shards.length; si++) {
       const shardMap = shards[si]
-      const suffix = shards.length === 1 ? '' : `-${String(si + 1).padStart(2, '0')}`
+      const suffix = (shards.length === 1 || (isUgcPack && si === 0))
+        ? ''
+        : `-${String(si + 1).padStart(2, '0')}`
       const fileBase = `${meta.id}${suffix}`
-      const tsPath = join(PACKS_DIR, `${fileBase}.ts`)
+      const tsName = `${fileBase}.ts`
+      expectedTsFiles.add(tsName)
+      const tsPath = join(PACKS_DIR, tsName)
       const runtimeChunk = `presentation/maps/packs/${fileBase}.js`
       const isWc3Pack = meta.id.startsWith('pack-wc3-')
       const linesOut = [
@@ -865,9 +911,19 @@ async function main() {
       }
       linesOut.push('}', 'export default blobs', '')
       const content = linesOut.join('\n')
-      await writeFile(tsPath, content, 'utf8')
+      const prevContent = existsSync(tsPath) ? await readFile(tsPath, 'utf8') : null
+      if (prevContent !== content) {
+        await writeFile(tsPath, content, 'utf8')
+      }
       chunkFiles.push(runtimeChunk)
       packBytes += Buffer.byteLength(content, 'utf8')
+    }
+    if (existsSync(PACKS_DIR)) {
+      for (const f of await readdir(PACKS_DIR)) {
+        if ((f === `${meta.id}.ts` || f.startsWith(`${meta.id}-`)) && f.endsWith('.ts') && !expectedTsFiles.has(f)) {
+          await rm(join(PACKS_DIR, f), {force: true})
+        }
+      }
     }
     totalShardBytes += packBytes
 

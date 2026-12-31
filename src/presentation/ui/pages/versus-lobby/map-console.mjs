@@ -1,11 +1,19 @@
 import {hasRelief,mapLayout,mapSize,stormRegion} from '../../../../domain/shared.ts'
+import {glyph} from '../../../hud/glyphs.ts'
 import {getCatalogMapById} from '../../../maps/map-library.ts'
-import {drawRadar} from './tactical.mjs'
+import {chartSeats,drawRadar} from './tactical.mjs'
 
 const plain = title=>title.replace(/^训练场\s*·\s*/,'').replace(/\.(scm|scx|w3m|w3x|json)$/i,'')
 const clamp = (v,lo,hi)=>Math.min(hi,Math.max(lo,v))
 const arrow = path=>'<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+path+'"/></svg>'
-const legend = '<span>我方</span><span>敌方</span><span>晶矿 <b data-vm-ores></b></span><span>瓦斯 <b data-vm-vents></b></span>'
+const legend = `<div class="vm-legend">
+  <div class="vm-camps"></div>
+  <div class="vm-resources">
+    <span class="vm-unassigned" hidden></span>
+    <span class="vm-ore"></span>
+    <span class="vm-vent"></span>
+  </div>
+</div>`
 
 // Local summaries and the currently staged layout belong to the lobby. A
 // preview never selects a pack, installs geometry or starts a simulation.
@@ -30,7 +38,7 @@ function currentMap({selectedMap:id,localMap:local}){
     category:saved?.category ?? 'comm_macro',
     isScriptedUgc:Boolean(saved?.isScriptedUgc||region.crosscraft?.mode==='ugc_scripted'),
     title:local.name,
-    starts:local.starts ?? region.layout.starts.length,
+    starts:region.layout.starts.length ?? local.starts,
     minerals:local.minerals ?? region.layout.ores.length,
     vents:local.vents ?? region.vents.length,
     era:local.era ?? saved?.era ?? '本地布局',
@@ -83,48 +91,48 @@ function magnifier(dialog,signal){
   },{signal})
   canvas.addEventListener('lostpointercapture',()=>{drag=null;apply()},{signal})
   return {
-    paint(model,seats){area=drawRadar(canvas,model,seats,undefined,true);apply()},
+    paint(model,seats){area=drawRadar(canvas,model,seats,'chart',true);apply()},
     step(delta){zoom(scale+delta)},
     reset(){drag=null;zoom(1)}
   }
 }
 
 export function createMapConsole(root, openVault){
-  const matching=root.closest('.vs-room')?.dataset.launch==='match'
   const controller=new AbortController(),{signal}=controller
   root.setAttribute('aria-label','地图选择与战术雷达')
   root.innerHTML=`
     <div class="vm-station">
       <div class="vm-heading">
-        <button type="button" data-vm="expand" aria-haspopup="dialog"><b data-vm-title></b></button>
+        <button type="button" data-vm="expand" aria-haspopup="dialog" title="放大预览">
+          <b data-vm-title></b>
+          <span class="vm-expand" aria-label="放大预览">${arrow('M5 19L19 5M6 5H19V18M5 12V19H12')}</span>
+        </button>
       </div>
-      <div class="vm-meta"><span data-vm-info></span>
-        <button type="button" data-vm="expand" aria-haspopup="dialog">放大预览 ${arrow('M5 19L19 5M6 5H19V18')}</button>
-      </div>
-      <button type="button" class="vm-display v19-hydraulic-box" aria-haspopup="dialog" data-vm="expand">
+      <div class="vm-meta"><span data-vm-info></span></div>
+      <button type="button" class="vm-display" aria-haspopup="dialog" data-vm="expand">
         <span class="vm-glass"><canvas class="shell-map-canvas"></canvas><span data-vm-empty hidden>请先导入本地地图</span></span>
       </button>
-      <div class="vm-legend">${legend}</div>
+      ${legend}
       <div class="vm-actions">
-        <button type="button" class="v19-btn" data-lobby-cmd="open-map-vault" aria-haspopup="dialog">切换地图</button>
+        <button type="button" class="vs-key v19-btn" data-lobby-cmd="open-map-vault" aria-haspopup="dialog">切换地图</button>
       </div>
     </div>
     <dialog class="vm-preview" aria-label="战术地图放大预览">
-      <div class="vm-chart v19-plate-box">
+      <div class="vm-chart vs-frame v19-plate-box">
         <div class="vm-bar">
           <strong data-vm-title></strong>
           <span data-vm-info></span>
-          <button type="button" class="v19-btn" data-vm="vault">切换地图</button>
-          <button type="button" class="v19-btn" data-vm="close" title="关闭 (Esc)" aria-label="关闭地图预览" autofocus>关闭</button>
+          <button type="button" class="vm-change vs-key v19-btn" data-vm="vault">切换地图</button>
+          <button type="button" class="vs-key v19-btn" data-vm="close" title="关闭 (Esc)" aria-label="关闭地图预览" autofocus>关闭</button>
         </div>
         <div class="vm-window"><canvas aria-label="点击或滚轮缩放，拖动查看地图"></canvas></div>
         <div class="vm-foot">
-          <div class="vm-legend">${legend}<span>空位</span></div>
+          ${legend}
           <span class="vm-tip">滚轮缩放 · 拖动查看</span>
           <div class="vm-keys">
-            <button type="button" class="v19-btn" data-vm="minus" aria-label="缩小">−</button>
-            <button type="button" class="v19-btn" data-vm="reset" title="恢复原始倍率">1× 复位</button>
-            <button type="button" class="v19-btn" data-vm="plus" aria-label="放大">+</button>
+            <button type="button" class="vs-key v19-btn" data-vm="minus" aria-label="缩小">−</button>
+            <button type="button" class="vs-key v19-btn" data-vm="reset" title="恢复原始倍率">1× 复位</button>
+            <button type="button" class="vs-key v19-btn" data-vm="plus" aria-label="放大">+</button>
           </div>
         </div>
       </div>
@@ -134,21 +142,35 @@ export function createMapConsole(root, openVault){
   const dialog=find('dialog'),mini=find('.shell-map-canvas')
   const view=magnifier(dialog,signal)
 
-  if(matching){
-    // Matchmaking has no map parameter. Never change the player's saved layout here.
-    for(const el of all('.vm-actions,[data-vm="vault"]'))el.hidden=true
-    const note=document.createElement('p')
-    note.className='vs-match-info'
-    note.textContent='雷达仅作示意，配对后由服务器从匹配地图池选图。'
-    find('.vm-station').append(note)
+  let lastLegend=''
+  function syncLegend(seats,starts,native,scripted){
+    const key=JSON.stringify([starts,native,scripted,seats.map(s=>[s.camp,s.color])])
+    if(key===lastLegend)return
+    lastLegend=key
+    const ore=native ? glyph('lumber')+'林木' : glyph('mineralCluster')+'晶矿'
+    const vent=scripted ? glyph('champion')+'武将' : native ? glyph('goldCoins')+'金矿' : glyph('gasCells')+'瓦斯'
+    for(const item of all('.vm-ore'))item.innerHTML=ore+' <b data-vm-ores></b>'
+    for(const item of all('.vm-vent'))item.innerHTML=vent+' <b data-vm-vents></b>'
+    for(const list of all('.vm-camps')){
+      list.replaceChildren(...seats.map(seat=>{
+        const mark=document.createElement('span')
+        mark.style.setProperty('--dot',seat.color)
+        mark.textContent='阵营 '+seat.camp
+        return mark
+      }))
+    }
+    for(const open of all('.vm-unassigned')){
+      open.hidden=starts<=seats.length
+      open.textContent=scripted?'出生点':'空位'
+    }
   }
-  let ctx,model,plan,config,escapeHeld=false
+
+  let ctx,model,seats=[],escapeHeld=false
   const sound=cue=>ctx?.services.playSound(cue)
   function resize(){
     if(!model||signal.aborted)return
-    drawRadar(mini,model,config.seats)
-    if(dialog.open)view.paint(model,config.seats)
-    if(plan?.isConnected)drawRadar(plan,model,config.seats,undefined,true)
+    drawRadar(mini,model,seats,'chart')
+    if(dialog.open)view.paint(model,seats)
   }
   const observer=new ResizeObserver(resize)
   observer.observe(mini)
@@ -159,7 +181,7 @@ export function createMapConsole(root, openVault){
     sound('popup')
     dialog.showModal()
     view.reset()
-    view.paint(model,config.seats)
+    view.paint(model,seats)
   }
   function close(){
     if(!dialog.open)return
@@ -167,27 +189,31 @@ export function createMapConsole(root, openVault){
     view.reset()
   }
 
+  function dismiss(){
+    sound('close')
+    close()
+  }
   root.addEventListener('click',e=>{
-    if(e.target===dialog){close();return}
+    if(e.target===dialog){dismiss();return}
     const btn=e.target.closest('button[data-vm]:enabled')
     if(!btn||!ctx||ctx.state.busy)return
     e.stopPropagation()
     switch(btn.dataset.vm){
       case 'expand': expand(); break
-      case 'minus': view.step(-.5); break
-      case 'plus': view.step(.5); break
-      case 'reset': view.reset(); break
+      case 'minus': sound('click'); view.step(-.5); break
+      case 'plus': sound('click'); view.step(.5); break
+      case 'reset': sound('click'); view.reset(); break
       case 'vault': close(); openVault(); break
-      case 'close': sound('click');close();break
+      case 'close': dismiss();break
     }
   },{signal})
-  dialog.addEventListener('cancel',e=>{e.preventDefault();close()},{signal})
+  dialog.addEventListener('cancel',e=>{e.preventDefault();dismiss()},{signal})
   dialog.addEventListener('keydown',e=>e.stopPropagation(),{signal})
   window.addEventListener('keydown',e=>{
     if(e.isComposing||e.key!=='Escape'||(!dialog.open&&!(escapeHeld&&e.repeat)))return
     e.preventDefault();e.stopImmediatePropagation()
     escapeHeld=true
-    if(dialog.open){sound('click');close()}
+    if(dialog.open)dismiss()
   },{signal,capture:true})
   window.addEventListener('keyup',e=>{
     if(e.key!=='Escape'||!escapeHeld)return
@@ -195,38 +221,38 @@ export function createMapConsole(root, openVault){
   },{signal,capture:true})
 
   function sync(context,options){
-    ctx=context;config=options
+    ctx=context
     const {busy,settingsOpen,guideOpen}=ctx.state
-    const next=currentMap(matching?{selectedMap:'storm'}:ctx.state)
+    const next=currentMap(ctx.state)
     if(!next||busy||settingsOpen||guideOpen)close()
     if(dialog.open&&model&&(next.entry.id!==model.entry.id||next.region!==model.region))view.reset()
     model=next
     for(const key of all('.vm-station button'))key.disabled=busy||(!model&&key.dataset.vm==='expand')
     const entry=model?.entry
-    const required=matching?0:options.mode*2
+    const size=model?.region?.size ?? (entry?.officialMapId && mapSize(entry.officialMapId))
+    if(size)dialog.style.setProperty('--vm-ratio',String(size.width/size.height))
+    const required=options.capacity??options.mode*2
     const short=entry && entry.starts<required
-    const name=matching?'匹配示意 · 风暴矿脊':entry?plain(entry.title):'本地地图'
-    const slots=short?entry.starts+'/'+required+' 出生点':entry?.starts+' 出生点'
+    const name=entry?plain(entry.title):'本地地图'
+    const scripted=Boolean(entry?.isScriptedUgc||model?.region?.crosscraft?.mode==='ugc_scripted')
+    const native=model?.region?.crosscraft?.source==='warcraft'||entry?.game==='wc3'
+    const starts=entry?.starts??0
+    seats=scripted?[]:chartSeats(options.seats,starts)
+    syncLegend(seats,starts,native,scripted)
+    const slots=(short?entry.starts+'/'+required:entry?.starts)+' 个出生点'
     const tierTag=entry
       ? `${entry.game==='wc3'?'魔兽':'星际'} · ${entry.kind==='local'||(entry.category!=='official'&&entry.category!=='competitive')?'UGC':'对战赛事'}`
       : ''
     const info=entry?[tierTag,entry.era,entry.sizeLabel,slots].filter(Boolean).join(' · '):'尚未载入'
     for(const text of all('[data-vm-title]')){text.textContent=name;text.title=entry?.title??name}
     for(const text of all('[data-vm-info]')){
-      text.textContent=info
+      text.textContent=entry&&text.closest('.vm-meta')?[scripted?'UGC':entry.era,slots].filter(Boolean).join(' · '):info
       text.title=short?info+' · 请在地图库中选择至少 '+required+' 个出生点的地图':info
       text.classList.toggle('vm-short',!!short)
     }
-    const native=model?.region?.crosscraft?.source==='warcraft'||entry?.game==='wc3'
-    const scripted=Boolean(entry?.isScriptedUgc||model?.region?.crosscraft?.mode==='ugc_scripted')
-    for(const text of all('[data-vm-ores]')){
-      text.previousSibling.textContent=native?'林木 ':'晶矿 '
-      text.textContent=entry?.minerals??'—'
-    }
-    for(const text of all('[data-vm-vents]')){
-      text.previousSibling.textContent=scripted?'武将 ':native?'金矿 ':'瓦斯 '
-      text.textContent=entry?.vents??'—'
-    }
+    find('.vm-heading button').title=info+' · 放大预览'
+    for(const text of all('[data-vm-ores]'))text.textContent=entry?.minerals??'—'
+    for(const text of all('[data-vm-vents]'))text.textContent=entry?.vents??'—'
     find('[data-vm-empty]').hidden=!!model
     mini.hidden=!model
     mini.setAttribute('aria-label',name+'地形与出生点')
@@ -236,20 +262,13 @@ export function createMapConsole(root, openVault){
   return {
     sync,resize,expand,close,
     get active(){return dialog.open},
-    drawPlan(canvas){
-      if(!canvas||!model)return
-      if(plan!==canvas){
-        if(plan)observer.unobserve(plan)
-        plan=canvas;observer.observe(plan)
-      }
-      drawRadar(plan,model,config.seats,undefined,true)
-    },
     dispose(){
       observer.disconnect()
       controller.abort()
       close()
       root.replaceChildren()
-      ctx=model=plan=config=null
+      ctx=model=null
+      seats=[]
     }
   }
 }

@@ -35,9 +35,19 @@ export class Navigation {
   private readonly terrain?:TerrainClearance
   private readonly useSmallClearance:boolean
   private readonly smallGrids = new Map<number,Uint8Array>()
+  private readonly dynamicCells = new Map<number,boolean>()
   // Pads above 30 belong to walking ancients. Cache terrain clearance by
   // trunk size, independently of the building grid that changes every build.
   private readonly wideTerrain = new Map<number,Uint8Array>()
+  private isPointWalkable(p:Point,pad:number):boolean {
+    if(this.dynamicCells.size>0){
+      const gx=clamp(Math.round(p.x/STEP),1,this.nx-1)
+      const gy=clamp(Math.round(p.y/STEP),1,this.ny-1)
+      const ov=this.dynamicCells.get(gy*this.nx+gx)
+      if(ov!==undefined)return ov
+    }
+    return !this.terrain || this.terrain(p,pad)
+  }
   private wideGrid(pad:number) {
     let cells=this.wideTerrain.get(pad)
     if (!cells) {
@@ -46,7 +56,7 @@ export class Navigation {
         if (!cells[i]) continue
         const p=this.point(i)
         if (p.x<pad || p.y<pad || p.x>this.width-pad || p.y>this.height-pad ||
-            (this.terrain && !this.terrain(p,pad))) cells[i]=0
+            !this.isPointWalkable(p,pad)) cells[i]=0
       }
       this.wideTerrain.set(pad,cells)
     }
@@ -77,6 +87,28 @@ export class Navigation {
     this.free.set(this.terrainFree)
     this.block(this.free,blockers,BORDER)
   }
+  /** Mutate ground walkability at runtime (e.g. WC3 `SetTerrainPathable` / `ChangeElevatorWalls`). */
+  setDynamicWalkable(worldX:number,worldY:number,radiusWorld:number,walkable:boolean):void {
+    const r=Math.max(STEP*0.6,radiusWorld)
+    const val=walkable?1:0
+    let changed=false
+    for(let y=Math.max(1,Math.floor((worldY-r)/STEP));y<=Math.min(this.ny-1,Math.ceil((worldY+r)/STEP));y++){
+      for(let x=Math.max(1,Math.floor((worldX-r)/STEP));x<=Math.min(this.nx-1,Math.ceil((worldX+r)/STEP));x++){
+        if((x*STEP-worldX)**2+(y*STEP-worldY)**2<=r*r){
+          const idx=y*this.nx+x
+          this.dynamicCells.set(idx,walkable)
+          if(this.terrainFree[idx]!==val){
+            this.terrainFree[idx]=val
+            changed=true
+          }
+        }
+      }
+    }
+    if(changed){
+      this.wideTerrain.clear()
+      this.reset(this.obstacles)
+    }
+  }
   private block(grid:Uint8Array,disks:readonly Disk[],padding:number):void {
     for(const b of disks){
       const r=b.r+padding+2
@@ -95,15 +127,16 @@ export class Navigation {
     const edgePad=Math.max(BORDER,pad)
     a.x=clamp(a.x,edgePad,this.width-edgePad)
     a.y=clamp(a.y,edgePad,this.height-edgePad)
-    if(this.terrain&&!this.terrain(a,pad>30?pad:BORDER)){
+    if(!this.isPointWalkable(a,pad>30?pad:BORDER)){
       const node=this.node(a,pad>30 ? this.wideGrid(pad) : this.free)
       if(node>=0)Object.assign(a,this.point(node))
     }
   }
   clear(a:Point,b:Point,occupied:readonly Disk[]=[],pad=BORDER) {
-    if(this.terrain){
+    if(this.terrain || this.dynamicCells.size>0){
       const steps=Math.max(1,Math.ceil(distance(a,b)/8))
-      for(let i=0;i<=steps;i++){const q=i/steps;if(!this.terrain({x:a.x+(b.x-a.x)*q,y:a.y+(b.y-a.y)*q},pad>30?pad:BORDER))return false}
+      const pCheck=pad>30?pad:BORDER
+      for(let i=0;i<=steps;i++){const q=i/steps;if(!this.isPointWalkable({x:a.x+(b.x-a.x)*q,y:a.y+(b.y-a.y)*q},pCheck))return false}
     }
     return clearOf(a,b,this.obstacles,pad) && clearOf(a,b,occupied)
   }

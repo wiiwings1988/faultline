@@ -37,7 +37,7 @@ export function drawAcid(b,s,to,age) {
     if (!s.reduced) b.pulse(p, pal[0], 2.4, 96)
     return
   }
-  if (impact < 0) return
+  if (impact < 0 || isWhiff(s)) return
   const u = sat(impact / .35), fade = (1 - u) ** 2
   b.arc(to, 8 + 20 * u, 0, TAU, 1.45, pal[0], fade * .78)
   b.sprite('whisp', to, 42, 44, u * 56, pal[0], fade * .9)
@@ -92,7 +92,7 @@ export function drawLocust(b,s,to,age) {
     b.glow(p, 8.5, pal[0], .92)
     return
   }
-  if (impact < 0) return
+  if (impact < 0 || isWhiff(s)) return
   const u = sat(impact / .22), fade = (1 - u) ** 2
   b.glow(to, 12 * (1 - u * .3), pal[0], fade)
   const count = s.reduced ? 3 : 5
@@ -133,7 +133,7 @@ export function drawArcWeapon(b,models,s,to,age,spark,bolt) {
   const {start,pal,seed,key} = s
   const raw = rawOf(s)
   const shamanFork = raw === 'oshm'
-  const farSeerOrb = raw === 'Ofar' || raw === 'npn2' || raw === 'nwzg'
+  const farSeerOrb = raw === 'Ofar' || raw === 'npn2' || raw === 'nwzg' || raw === 'ngnw' || raw === 'uobs'
   const gryphonHammer = raw === 'hgry' || key === 'wcfx_uhgry'
   const chimaeraBreath = raw === 'echm' || raw === 'nwe2' || raw === 'nwe3' || (!raw && s.radius > 0)
   const dir0 = safeDir(start, to)
@@ -222,7 +222,7 @@ export function drawArcWeapon(b,models,s,to,age,spark,bolt) {
     return
   }
 
-  if (impact >= 0) {
+  if (impact >= 0 && !isWhiff(s)) {
     const u = sat(impact / .32), fade = (1 - u) ** 2
     b.sprite('sparks', to, 36, 36, seed + Math.floor(u * 8), pal[1], .92 * fade)
     if (shamanFork || chimaeraBreath) {
@@ -323,7 +323,7 @@ export function drawFrostWeapon(b,s,to,age,spark,bolt) {
     return
   }
 
-  if (impact >= 0) {
+  if (impact >= 0 && !isWhiff(s)) {
     const u = sat(impact / .36), fade = (1 - u) ** 1.85
     if (wyrmBreath) {
       const splashR = Math.max(24, s.radius || 34) * sat(u * 1.35)
@@ -486,7 +486,7 @@ export function drawFlameWeapon(b,models,s,to,age,spark,bolt) {
     return
   }
 
-  if (impact >= 0) {
+  if (impact >= 0 && !isWhiff(s)) {
     const u = sat(impact / .32), fade = (1 - u) ** 1.9
     if (rocket) {
       // Anti-air flak burst cloud + hot shrapnel sparks.
@@ -544,7 +544,7 @@ export function drawWater(b,s,to,age,spark) {
     b.glow(p, 13 * scale, pal[0], .94)
     return
   }
-  if (impact >= 0) {
+  if (impact >= 0 && !isWhiff(s)) {
     const u = sat(impact / .3), fade = (1 - u) ** 1.85
     b.arc(to, (6 + 17 * u) * scale, 0, TAU, 1.15, pal[1], .82 * fade)
     const drops = s.reduced ? 4 : 7
@@ -582,7 +582,7 @@ export function drawShriek(b,s,to,age,spark) {
     b.sprite('whisp', p, 26, 26, age * 46, 0xb87dff, .72)
     return
   }
-  if (impact >= 0) {
+  if (impact >= 0 && !isWhiff(s)) {
     const u = sat(impact / .3), fade = (1 - u) ** 1.9
     b.arc(to, 6 + 18 * u, 0, TAU, 1.1, pal[1], .84 * fade)
     b.arc(to, 4 + 13 * u, 0, TAU, .8, 0xc57aff, .74 * fade, 4)
@@ -629,7 +629,7 @@ export function drawChaos(b,s,to,age,spark,bolt) {
     drawOrbFlightAccent(b, p, dir, age, s, bolt)
     return
   }
-  if (impact >= 0) {
+  if (impact >= 0 && !isWhiff(s)) {
     const u = sat(impact / .35), fade = (1 - u) ** 1.9
     const r = Math.max(22, s.radius || 28) * sat(u * 1.35)
     b.ink.glow(to, 15 * (1 - u * .2), 0x14061f, .86 * fade)
@@ -740,7 +740,7 @@ export function drawMagicBolt(b,models,s,to,age,spark,bolt) {
     return
   }
 
-  if (impact >= 0) {
+  if (impact >= 0 && !isWhiff(s)) {
     const u = sat(impact / .32), fade = (1 - u) ** 1.9
     if (destroyer) {
       const r = Math.max(20, s.radius || 26) * sat(u * 1.35)
@@ -831,7 +831,7 @@ export function drawHeroOrb(b,s,to,age,spark,bolt) {
     return
   }
 
-  if (impact >= 0) {
+  if (impact >= 0 && !isWhiff(s)) {
     const u = sat(impact / .32)
     spark(b, to, pal, u, 19, seed, s.reduced ? 4 : 7)
     drawOrbContactAccent(b, to, u, s, bolt)

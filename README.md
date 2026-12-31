@@ -180,7 +180,7 @@
 
 ## 实时三维战场：四季体积天气、双层风场与活体地表
 
-主对战按[地图地貌随机生成天气](docs/Faultline-Terrain-Weather.md#battle-weather)，每场的强度和持续时间也会变化。右上角资源栏下显示地面与空军移速修正，悬停查看具体条件。变天前 10 秒预报，三族在开局及变天时共用[短提示音](assets/environment/weather-alert/01/README.md)。大雨、沙尘和积雪会拖慢地面部队，活体菌毯能免除积雪减速。场景中的雨雪、沙墙、草旗同时响应全局风与爆炸产生的局部气流。
+主对战按[地图地貌随机生成天气](docs/Faultline-Terrain-Weather.md#battle-weather)，每场的强度和持续时间也会变化。右上角资源栏下显示地面与空军移速修正，悬停查看具体条件。变天前 10 秒预报，三族在开局及变天时共用[短提示音](assets/environment/weather-alert/01/README.md)。大雨、沙尘和积雪会拖慢地面部队，[异虫菌毯](src/presentation/stage/environment/README.md#动态菌毯边缘)能免除积雪减速。场景中的雨雪、沙墙、草旗同时响应全局风与爆炸产生的局部气流。
 
 <table>
   <tr>
@@ -190,7 +190,7 @@
     </td>
     <td width="50%">
       <img src="docs/readme/weather-snow-creep.jpg" alt="暴雪车辙与活体菌毯消融" />
-      <p align="center"><b>暴雪与菌毯 · 实时行军雪迹回填与紫色活体菌毯覆雪消融</b></p>
+      <p align="center"><b>历史画面 · 暴雪行军雪迹回填与旧版菌毯覆雪消融</b></p>
     </td>
   </tr>
   <tr>
@@ -246,7 +246,9 @@
 
 本地整合工作树的[魔兽战场美术](docs/gameplay/WC-SC-Art-P0.md)收录场景连续性、四族建筑和技能特效的重建入口。[第八轮平衡与换边记录](docs/gameplay/WC-SC-Round-08.md)覆盖七族和两套规则。[七族战斗与跨图运输](docs/gameplay/WC-SC-Round-07.md)记录施法时序、对战覆盖及第七轮首发英雄时间。魔兽地图使用独立的显示资源包。原版地表、树木与装饰的构建方法、走查记录及未验项见[第五轮三图走查](docs/gameplay/WC-SC-Round-05.md)和[第六轮雪地、沙漠、海岛、地下城](docs/gameplay/WC-SC-Round-06.md)。
 
-本地[对战大厅](src/presentation/ui/README.md#对战大厅-05)支持 1V1 至 4V4 对电脑。左侧种族栏和右侧「自己」可切换 SC2 经典人族与原创新人类。点右侧电脑席位逐个选择，两种编制可以同场对战。[联机房间](docs/Multiplayer-Guide.md)内每人选择自己的编制，电脑由房主设置。
+[界面音效](src/presentation/ui/README.md#界面音效)在酒馆、战役、整备、联机和战场共用。可在设置或暂停菜单里单独调成标准、轻声或关闭。
+
+本地[对战大厅](src/presentation/ui/README.md#对战大厅-07)使用七族实时整备场景、选族铜章和对战规则滑块，支持 1V1 至 4V4 对电脑。左侧种族栏和右侧「自己」可切换 SC2 经典人族与原创新人类。点右侧电脑席位逐个选择，两种编制可以同场对战。[联机房间](docs/Multiplayer-Guide.md)内每人选择自己的编制，电脑由房主设置。
 
 环境要求：**Node.js >= 24**。构建完成后可直接双击根目录 [StarCraft3.html](StarCraft3.html) 离线运行（仓库工程目录代号为 `faultline`，移动构建产物时须同时保留 `out/Faultline-Training-01.html` 与 `out/runtime/`）：
 
@@ -338,6 +340,8 @@ npm run pack:source # 导出无远端信息的可移植 Git 源码快照包
 - **开发期临时占位与第三方商标隔离**：仓库内标记 `PLACEHOLDER_SC1` / `PLACEHOLDER_SC2` 的早期开发临时占位目录（`assets/placeholder-sc1/`、`assets/placeholder-sc2/`、`src/presentation/sc2/packs/`）**排除在开源与二创授权之外**，《星际争霸》(StarCraft) 相关注册商标及经典参考资产权利归 Blizzard Entertainment, Inc. 所有；运行时依赖 Three.js 遵循 [MIT 协议](assets/THREE-LICENSE.txt)。
 
 <!-- LOCAL REFERENCES -->
+
+- [WC/SC 融合版 · 贝尔石神殿水庭](StarCraft3.html?map=belshir&view=temple&ai=none) 也可从 GM → 地图演练 → 贝尔石 · SC2 丛林欢迎你开启新局。限本机两席看样，资源装配见[环境组件说明](src/presentation/stage/environment/README.md#belshir)。
 
 <details>
 <summary><b>本地完整工作区归档与历史审片入口（离线研发专用）</b></summary>

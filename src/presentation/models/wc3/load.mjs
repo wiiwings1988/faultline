@@ -17,11 +17,21 @@ export async function loadWc3Rig(loader, kind) {
 
 // Portrait and field GLBs use the same local-only compression and loader.
 // Always decode into a private scene: a radio pose cannot alter a field pose.
-export async function loadWc3Pack(loader, pack) {
+export async function loadWc3Pack(loader, pack, textureSources) {
   const {default: encoded} = await loader.loadModule(pack)
   const binary = Uint8Array.fromBase64 ? Uint8Array.fromBase64(encoded) : decodeBytes(encoded)
   const stream = new Blob([binary]).stream().pipeThrough(new DecompressionStream('gzip'))
-  const gltf = await new GLTFLoader().parseAsync(await new Response(stream).arrayBuffer(), '')
+  const reader = new GLTFLoader()
+  // Only the local BirthLink packs use these references. The owner GLB
+  // parser caches the actual texture, including concurrent requests.
+  if (textureSources) reader.register(parser=>({
+    name:'WcBirthTextures',
+    loadTexture(index) {
+      const {pool,slot}=parser.json.images[parser.json.textures[index].source].extras
+      return textureSources[pool].parser.getDependency('texture',slot)
+    },
+  }))
+  const gltf = await reader.parseAsync(await new Response(stream).arrayBuffer(), '')
   gltf.scene.updateMatrixWorld(true)
   return gltf
 }
@@ -33,7 +43,7 @@ function decodeBytes(encoded) {
   return bytes
 }
 
-export function disposeRig(gltf) {
+export function disposeRig(gltf, released = new Set()) {
   const assets = new Set()
   gltf.scene.traverse(n => {
     if (!n.isMesh) return
@@ -45,6 +55,8 @@ export function disposeRig(gltf) {
     }
   })
   for (const item of assets) {
+    if (released.has(item)) continue
+    released.add(item)
     item.dispose()
     item.image?.close?.()
   }

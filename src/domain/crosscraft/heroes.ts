@@ -1,22 +1,32 @@
 import { hashMix, hashStr } from '../../units/det-math.ts'
 import { WC3_ABILITIES, WC3_ITEMS, WC3_UPGRADES, isWc3Kind, WC3_UNIT_SPECS } from '../../units/wc3-catalog.ts'
+import {formId,slotId} from './sc-hero-skills.ts'
+import {heroCue,heroStats} from './hero-state.ts'
 import { isScHeroKind, SC_HERO_SPECS, type HeroView, type HeroAction, type HeroLoot } from '../../units/sc-hero-catalog.ts'
 import type { Actor, Order } from '../actor.ts'
 import { distance } from '../path.ts'
-import { D, HZ, NEUTRAL_TEAM, isCombatTeam, isInSc2PowerMatrix, trainingCount, trainingCost, trainingGas, type Command, type FX, type Kind, type Pos } from '../shared.ts'
+import { CAMP_TEAM, CAST_EXTENTS, D, HZ, NEUTRAL_TEAM, isCombatTeam, isInSc2PowerMatrix, trainingCount, trainingCost, trainingGas, wcBlinkMinimum, type Command, type FX, type Kind, type Pos } from '../shared.ts'
 import { deterministicUnitFloat } from '../sc2-data/state.ts'
-import { heroAbilities, talent, unitAbilities } from './abilities.ts'
+import { heroAbilities, talent, unitAbilities, type Talent } from './abilities.ts'
+import {unitPassives} from './unit-ranges.ts'
 import { rangeBonus, syncTraining } from './hero-upgrades.ts'
 import { canRingBell } from './faction-orders.ts'
 import { CastWindups } from './hero-windup.ts'
 import { CastApproach } from './hero-approach.ts'
-import { HeroAutocast } from './hero-autocast.ts'
+import { HeroAutocast, type AutocastStrike } from './hero-autocast.ts'
 import { HeroCombat } from './hero-combat.ts'
 import { canUseVendor, HeroMarket } from './hero-market.ts'
 import {
   experienceSteps, grantExperience, splitKillExperience, XP_UNITS, hasItem, hasSpace, isAltar, isHero, isPresent, isSummoned,
   newHero, recruitPoint, refreshHero, spawnPoint, type HeroHost, type HeroState,
 } from './hero-state.ts'
+
+function skillMeasures(id:string,t:Talent) {
+  const radius=id==='Arai' ? CAST_EXTENTS.Arai.corpse : id==='Amfl' ? CAST_EXTENTS.Amfl.trigger : t.radius
+  return {aim:t.aim,range:t.range,radius,
+    ...(id==='scx_marshal_r' ? {pathLength:t.power} : {}),
+    ...(t.effect==='blink' ? {minRange:wcBlinkMinimum(t.record)} : id==='scx_flicker_q' ? {minRange:t.power} : {})}
+}
 
 const orbColors = new Map<string,NonNullable<FX['orb']>>([
   ['ofr2','fire'],['ofir','fire'],['ofro','frost'],['oli2','lightning'],['oven','venom'],['ocor','corruption'],
@@ -107,6 +117,10 @@ export class HeroRuntime {
   casting(a:Actor):boolean { return this.preparing(a) || this.approach.has(a) || this.combat.channeling(a) || !!queuedSpell(a.order) }
   lootFor(team: number): HeroLoot[] { return this.market.lootFor(team) }
 
+  settledDamage(a:Actor,shieldBefore:number):void {this.combat.campaign.settledDamage(a,shieldBefore)}
+  heroSplash(a:Actor){return this.combat.campaign.splash(a)}
+  breakStealth(a:Actor) { this.combat.campaign.breakStealth(a) }
+
   actorAdded(actor: Actor): void {
     if (this.w.rules) {
       syncTraining(this.w,actor)
@@ -183,6 +197,10 @@ export class HeroRuntime {
   creditHit(source:Actor,target:Actor):void { this.combat.creditHit(source,target) }
   onHit(attacker: Actor, victim: Actor, damage: number, attackType?:string, melee?:boolean): void {
     this.combat.onHit(attacker, victim, damage, attackType, melee)
+  }
+  releaseAutocastStrike(a:Actor,target:Actor) { return this.autocast.releaseStrike(a,target) }
+  impactAutocastStrike(a:Actor,target:Actor,strike:AutocastStrike) {
+    this.autocast.impactStrike(a,target,strike)
   }
 
   onDeath(actor: Actor): void {
@@ -278,6 +296,9 @@ export class HeroRuntime {
     const a = w.add(f.kind,f.team,p)
     this.heroes.set(a.id,f.state)
     refreshHero(a,f.state)
+    // An altar completes in heroes.step before the unit loop of this tick.
+    // The restored timers already account for all elapsed ticks, including this one.
+    if(isScHeroKind(f.kind))a.scRevivedAt=w.tick
     for (const [id,until] of f.cooldowns) if (until > w.tick) a.abilityCds.set(id,until - w.tick)
     a.hp = a.maxHp
     // refreshHero preserves resource ratios during ordinary stat changes.
@@ -286,7 +307,9 @@ export class HeroRuntime {
       isScHeroKind(f.kind) ? SC_HERO_SPECS[f.kind].energyStart : a.energy
     a.energy = f.auto ? a.maxEnergy / 2 : Math.min(a.maxEnergy,initial)
     if (at.kind === 'wc3_ntav') {
+      heroCue(w,a,'Aawa',a,'spawn',1.6)
       a.hp = Math.max(1,Math.floor(a.maxHp*.5))
+      if (isScHeroKind(a.kind)) a.shields=Math.floor(a.maxShields*.5)
       a.energy = 0
     }
     if (f.auto === 'AIrc') {
@@ -308,18 +331,21 @@ export class HeroRuntime {
     const actions: HeroAction[] = []
     const w = this.w
     const skillIds = h ? heroAbilities(this.combat.baseForm(actor.kind)) : []
-    const learned = [...h?.ranks.keys() ?? [], ...unitAbilities(actor.kind)]
+    if (actor.scIllusion || actor.scForm==='leviathan' || actor.scForm==='brutalisk' || actor.scControlOwner!==undefined) return []
+    const learned = h && isScHeroKind(actor.kind)
+      ? skillIds.filter(key=>h.ranks.has(key)).map(key=>formId(key,actor.scForm))
+      : [...h?.ranks.keys() ?? [], ...unitAbilities(actor.kind)]
     if (canRingBell(actor) && !learned.includes('Amic')) learned.push('Amic')
     const toggles: HeroAction[] = []
     for (const id of learned) {
-      const rank = h?.ranks.get(id) ?? 1
+      const rank = h?.ranks.get(slotId(id)) ?? 1
       const ability = this.combat.forCaster(actor,id,rank)
       if (!ability || ability.aim === 'passive') continue
       const toggle = this.autocast.action(actor,id,ability)
       if (toggle) toggles.push(toggle)
       const key = 'hero:cast:' + id
       const freeCast = actor.team === 0 && w.cheats?.freeCast
-      const ticks = freeCast ? 0 : actor.abilityCds.get(key) ?? 0
+      const ticks = freeCast || ability.cooldown===0 ? 0 : actor.abilityCds.get('hero:cast:'+slotId(id)) ?? 0
       const requires = ability.requires
       const tech = requires?.split('_')
       const disabled = requires && tech && !w.upgrades[actor.team].has(requires) && !(actor.team === 0 && w.cheats?.freeTech)
@@ -329,7 +355,7 @@ export class HeroRuntime {
           : this.stunned(actor) ? '受到控制，暂时无法施法' : this.combat.castBlock(actor,id)
       actions.push({
         id:key, name:ability.name, description:ability.description, level:rank, cost:ability.mana,
-        cd:ticks / HZ, disabled, aim:ability.aim, radius:ability.radius, range:ability.range,
+        cd:ticks / HZ, disabled, ...skillMeasures(id,ability),
         targeting:ability.aim === 'self' ? 'instant' : ability.aim === 'point' ? 'point' : 'unit',
       })
     }
@@ -340,7 +366,10 @@ export class HeroRuntime {
         const ability = talent(id, rank + 1)
         if (!ability) continue
         if (rank >= (WC3_ABILITIES[id]?.reqLevel === 6 || (!WC3_ABILITIES[id] && index === 3) ? 1 : 3)) continue
+        const currentId=formId(id,actor.scForm)
+        const preview=this.combat.forCaster(actor,currentId,rank+1) ?? ability
         actions.push({id:'hero:learn:' + id, name:'学习 ' + ability.name, description:ability.description,
+          ...skillMeasures(currentId,preview),...(currentId!==id ? {indicatorId:currentId} : {}),
           targeting:'instant',cost:0,cd:0,level:rank + 1,disabled:canLearn(h,id,index)})
       }
     }
@@ -380,18 +409,42 @@ export class HeroRuntime {
   }
 
   snapshot(actor: Actor, viewerTeam: number): HeroView | undefined {
-    if (!this.w.rules || !actor.ready || actor.harvester?.inEntangledMine || !isCombatTeam(actor.team) || actor.timedLifeMax > 0 && actor.hero) return
+    if (!this.w.rules || !actor.ready || actor.harvester?.inEntangledMine || actor.timedLifeMax > 0 && actor.hero) return
+    if (!isCombatTeam(actor.team)) {
+      if (actor.team!==CAMP_TEAM) return
+      // Only the visible camp member's own aura or receiving mark. Never
+      // disclose another camp member, its position, commands or inventory.
+      const view=this.combat.visibleForm(actor)
+      if (view?.auraIds?.length || view?.auraRecipient) {
+        return {actions:[],auraIds:view.auraIds,auraRecipient:view.auraRecipient}
+      }
+      return
+    }
     const h = this.heroes.get(actor.id)
     const form = this.combat.visibleForm(actor)
     const remaining = this.windupRemaining(actor)
     if (actor.team !== viewerTeam) return h || form ? {level:h?.level,actions:[],...form} : undefined
     const actions = this.actions(actor,h)
     const bag = this.market.bagView(actor,h)
-    if (!h) return actions.length || form || bag ? {...form,actions,inventory:this.market.inventory(actor),...(bag && {bag})} : undefined
-    const base = isWc3Kind(actor.kind) ? WC3_UNIT_SPECS[actor.kind].heroAttributes : undefined
-    return {...form,...(remaining && remaining>0 ? {castWindup:remaining} : {}),
+    if (!h) {
+      const passives=actor.ugcModel || actor.ugcRawcode || actor.scIllusion || actor.scForm || actor.scControlOwner!==undefined
+        ? undefined : unitPassives(actor.kind,this.w.upgrades[actor.team])
+      return actions.length || form || bag || passives ? {...form,actions,inventory:this.market.inventory(actor),
+        ...(bag && {bag}),...(passives && {passives})} : undefined
+    }
+    const passives: NonNullable<HeroView['passives']> = []
+    for (const [rawId, rank] of h.ranks) {
+      const curId = formId(rawId, actor.scForm)
+      const ab = this.combat.forCaster(actor, curId, rank)
+      if (ab && ab.aim === 'passive') {
+        passives.push({id: curId, name: ab.name, description: ab.description, level: rank})
+      }
+    }
+    const base = heroStats(actor.kind)
+    return {...form,scRadar:this.combat.campaign.radar(actor),...(remaining && remaining>0 ? {castWindup:remaining} : {}),
       level:h.level,xp:h.xp,nextXp:experienceSteps[h.level],points:h.points,
       levelStartXp:experienceSteps[h.level-1] ?? 0,bag,
+      ...(passives.length ? {passives} : {}),
       attributes:base ? {strength:base.str+h.bonuses.str,agility:base.agi+h.bonuses.agi,intellect:base.int+h.bonuses.int} : undefined,
       inventory:h.items.map(item => WC3_ITEMS[item.id].name + (item.charges > 1 ? ' ×' + item.charges : '')),actions}
   }
@@ -399,9 +452,21 @@ export class HeroRuntime {
   issue(cmd: Command, team: number): boolean {
     if (cmd.action !== 'ability' || !cmd.ability?.startsWith('hero:')) return false
     if (!this.w.rules || !isCombatTeam(team) || this.w.defeatedTeams.has(team)) return true
+    if (cmd.ability.startsWith('hero:auto:')) {
+      const id = cmd.ability.slice('hero:auto:'.length)
+      const ids = cmd.autocast === undefined ? cmd.ids.slice(0,1) : cmd.ids
+      for (const actorId of ids) {
+        const caster = this.w.find(actorId)
+        if (!caster?.ready || caster.team !== team || caster.paused || caster.unsummoning ||
+            caster.uncommandable || !isPresent(caster)) continue
+        if (!this.actions(caster,this.heroes.get(caster.id)).some(action=>action.id === cmd.ability && !action.disabled)) continue
+        this.autocast.toggle(caster,id,cmd.autocast)
+      }
+      return true
+    }
     const a = this.w.find(cmd.ids[0])
     if (!a?.ready || a.rootTicks || a.unsummoning || !isPresent(a) || a.team !== team || a.paused || a.hidden || a.uncommandable) return true
-    if (this.stunned(a) && !cmd.ability.startsWith('hero:learn:') && !cmd.ability.startsWith('hero:auto:')) {
+    if (this.stunned(a) && !cmd.ability.startsWith('hero:learn:')) {
       this.w.setNote(team,'受到控制，暂时无法执行该操作')
       return true
     }
@@ -412,15 +477,13 @@ export class HeroRuntime {
       return true
     }
     const [,op,id,product] = cmd.ability.split(':')
-    if (op === 'auto') {
-      this.autocast.toggle(a,id)
-    } else if (op === 'learn' && h) {
+    if (op === 'learn' && h) {
       h.ranks.set(id,1 + (h.ranks.get(id) ?? 0))
       h.points--
       if (id==='ANeg') this.w.emitSpell(a,id,a,.7,36,a,'hit')
       this.w.setNote(team,action.name)
     } else if (op === 'cast' || op === 'use') {
-      const ability = op === 'cast' ? this.combat.forCaster(a,id,h?.ranks.get(id) ?? 1) : undefined
+      const ability = op === 'cast' ? this.combat.forCaster(a,id,h?.ranks.get(slotId(id)) ?? 1) : undefined
       if (op === 'cast' && (!ability || !this.combat.validTarget(a,id,ability,cmd))) {
         this.w.setNote(team,'该技能不能作用于所选目标')
         return true
@@ -455,8 +518,7 @@ export class HeroRuntime {
             previous[0].ability?.startsWith('hero:') || previous.length > 1 && previous[0].action !== 'build')) a.finish(true)
       } else {
         const treeSkill = ['Aeat','Agra','Aesn','AEfn'].includes(id)
-        this.w.setNote(team,treeSkill ? (id === 'Aeat' && a.hp === a.maxHp ? '古树生命已满' :
-          '请在施法范围内选择可见的树木') : '目标、距离或施放条件不符合要求')
+        this.w.setNote(team,treeSkill ? '请在施法范围内选择可见的树木' : '目标、距离或施放条件不符合要求')
       }
     } else if (op === 'awaken') {
       const fallen = this.fallen.find(f=>f.team===team && f.kind===id && !f.auto && f.altar===undefined)
@@ -502,9 +564,8 @@ export class HeroRuntime {
   step(): void {
     if (!this.w.rules) return
     this.combat.step()
-    this.windups.step((a,id,t,cmd,automatic)=>{
-      if (automatic) this.autocast.committed(id,t,cmd)
-      else this.autocast.reserveManual(a)
+    this.windups.step((a,automatic)=>{
+      if (!automatic) this.autocast.reserveManual(a)
     })
     for (const a of this.w.actors) {
       const order = a.order

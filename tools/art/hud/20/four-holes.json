@@ -1,0 +1,170 @@
+{
+  "terran": {
+    "pitch": 0.715,
+    "portraitShiftDx": 315,
+    "portraitSrc": [1020, 1424],
+    "insert": [696, 1064],
+    "commandsInsert": [1820, 1928],
+    "radar": [89, 334, 351, 605],
+    "inspector": [411, 378, 1433, 610],
+    "radio": [1475, 356, 1648, 610],
+    "commands": [1689, 376, 2093, 610],
+    "radarRail": {
+      "asset": "terran-radar",
+      "slots": {
+        "ping": [361, 391, 401, 431],
+        "terrain": [361, 449, 401, 489],
+        "allies": [361, 507, 401, 547]
+      },
+      "iconSize": 24,
+      "inspector": [411, 378, 1433, 610]
+    }
+  },
+  "protoss": {
+    "pitch": 0.605,
+    "portraitShiftDx": 304,
+    "portraitSrc": [930, 1415],
+    "insert": [698, 1032],
+    "commandsInsert": [1816, 1906],
+    "radar": [64, 330, 352, 616],
+    "inspector": [402, 351, 1385, 619],
+    "radio": [1422, 309, 1605, 579],
+    "commands": [1641, 351, 2117, 619],
+    "radarRail": {
+      "asset": "protoss-radar",
+      "slots": {
+        "ping": [360, 388, 406, 434],
+        "terrain": [360, 452, 406, 498],
+        "allies": [360, 516, 406, 562]
+      },
+      "iconSize": 28,
+      "inspector": [414, 351, 1385, 619]
+    }
+  },
+  "zerg": {
+    "pitch": 0.615,
+    "portraitShiftDx": 300,
+    "portraitSrc": [1008, 1392],
+    "insert": [644, 974],
+    "commandsInsert": [1700, 1750],
+    "radar": [87, 331, 386, 637],
+    "inspector": [421, 356, 1403, 630],
+    "radio": [1438, 323, 1605, 633],
+    "commands": [1644, 354, 2092, 630],
+    "radarRail": {
+      "asset": "zerg-radar",
+      "slots": {
+        "ping": [394, 401, 440, 447],
+        "terrain": [394, 461, 440, 507],
+        "allies": [394, 521, 440, 567]
+      },
+      "iconSize": 28,
+      "inspector": [449, 356, 1403, 630]
+    }
+  },
+  "wc_human": {
+    "pitch": 0.603,
+    "portraitShiftDx": -684,
+    "portraitSrc": [1083, 1465],
+    "insert": [857, 1160],
+    "commandsInsert": [1717, 1790],
+    "radar": [63, 451, 351, 753],
+    "radio": [431, 443, 614, 716],
+    "inspector": [653, 478, 1409, 753],
+    "inventory": [1436, 474, 1638, 752],
+    "commands": [1665, 478, 2107, 753],
+    "inventoryGrid": [1444, 487, 1630, 743],
+    "inventoryCover": [1436, 474, 1638, 752],
+    "commandGrid": [1676, 487, 2089, 746],
+    "radarRail": {
+      "asset": "wc_human",
+      "slots": {
+        "ping": [361, 527, 407, 573],
+        "terrain": [361, 585, 407, 631],
+        "allies": [361, 643, 407, 689]
+      },
+      "iconSize": 28
+    }
+  },
+  "wc_orc": {
+    "pitch": 0.608,
+    "portraitShiftDx": -692,
+    "portraitSrc": [1080, 1416],
+    "insert": [780, 1080],
+    "commandsInsert": [1718, 1792],
+    "radar": [77, 469, 354, 749],
+    "radio": [421, 439, 600, 713],
+    "inspector": [639, 474, 1401, 749],
+    "inventory": [1425, 468, 1643, 749],
+    "commands": [1674, 473, 2088, 750],
+    "inventoryGrid": [1435, 481, 1633, 737],
+    "inventoryCover": [1425, 468, 1643, 749],
+    "commandGrid": [1689, 483, 2069, 740],
+    "radarRail": {
+      "asset": "wc_orc",
+      "slots": {
+        "ping": [364, 527, 410, 573],
+        "terrain": [364, 582, 410, 628],
+        "allies": [364, 637, 410, 683]
+      },
+      "iconSize": 28
+    }
+  },
+  "wc_undead": {
+    "pitch": 0.61,
+    "portraitShiftDx": -694,
+    "portraitSrc": [1068, 1416],
+    "insert": [855, 1132],
+    "commandsInsert": [1726, 1796],
+    "radar": [82, 459, 351, 742],
+    "radio": [421, 406, 593, 717],
+    "inspector": [650, 478, 1403, 746],
+    "inventory": [1426, 465, 1649, 746],
+    "commands": [1672, 465, 2089, 746],
+    "inventoryGrid": [1433, 479, 1643, 733],
+    "inventoryCover": [1426, 465, 1649, 746],
+    "commandGrid": [1685, 472, 2069, 728],
+    "lanternWicks": [
+      [49.5, 572],
+      [622, 582],
+      [2121.7, 575]
+    ],
+    "skullEyes": [
+      [490, 366],
+      [526, 366]
+    ],
+    "radarRail": {
+      "asset": "wc_undead",
+      "slots": {
+        "ping": [364, 517, 410, 563],
+        "terrain": [364, 577, 410, 623],
+        "allies": [364, 637, 410, 683]
+      },
+      "iconSize": 28
+    }
+  },
+  "wc_nightelf": {
+    "pitch": 0.605,
+    "portraitShiftDx": -690,
+    "portraitSrc": [1089, 1410],
+    "insert": [780, 1072],
+    "commandsInsert": [1714, 1805],
+    "radar": [68, 455, 353, 744],
+    "radio": [424, 435, 610, 710],
+    "inspector": [646, 475, 1410, 750],
+    "inventory": [1431, 469, 1640, 750],
+    "commands": [1660, 475, 2113, 749],
+    "inventoryGrid": [1439, 483, 1633, 738],
+    "inventoryCover": [1431, 469, 1640, 750],
+    "commandGrid": [1673, 482, 2090, 742],
+    "radarRail": {
+      "asset": "wc_nightelf",
+      "slots": {
+        "ping": [364, 512, 410, 558],
+        "terrain": [364, 572, 410, 618],
+        "allies": [364, 632, 410, 678]
+      },
+      "iconSize": 28
+    }
+  }
+}

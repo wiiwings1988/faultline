@@ -2,7 +2,7 @@ import { detHypot } from '../units/det-math.ts'
 import type { Actor } from './actor.ts'
 import { isSc2Kind, SC2_TERRAN_STATS } from '../units/sc2-terran.ts'
 import {
-  CREEP_CELL, D, HZ, coastalWalkable, hasRelief, mapLayout, mapSize, sightRadius, stormRegion,
+  CREEP_CELL, creepTumorRings, D, HZ, coastalWalkable, hasRelief, mapLayout, mapSize, sightRadius, stormRegion,
   type CreepSnapshot, type MapId, type Pos, type ScannerZone, type VisionZone,
 } from './shared.ts'
 
@@ -328,6 +328,10 @@ export class CreepGrid {
     if (a.kind === 'sc2_hatchery' || a.kind === 'sc2_lair' || a.kind === 'sc2_hive') {
       if (!a.ready) return {maxRings: 3, startRings: 3, period: GROW_TICKS_STRUCTURE}
       return {maxRings: 13, startRings: 4, period: GROW_TICKS_STRUCTURE}
+    }
+    if (a.kind === 'scx_tumor' && a.scCreepRadius > 0) {
+      const rings=creepTumorRings(a.scCreepRadius)
+      return {maxRings:rings,startRings:rings,period:GROW_TICKS_STRUCTURE}
     }
     if (a.kind === 'sc2_creep_tumor') {
       if (!a.ready) return {maxRings: 2, startRings: 2, period: GROW_TICKS_STRUCTURE}

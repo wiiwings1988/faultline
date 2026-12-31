@@ -29,12 +29,12 @@ export function renderGuideModal(open: boolean, preset: HotkeyPreset = 'grid', r
   ]
   const rows = guideItems.map(([dt, dd]) => `<div class="guide-row"><dt>${dt}</dt><dd>${dd}</dd></div>`).join('')
   return `<div class="shell-guide-backdrop" role="dialog" aria-modal="true" aria-label="指挥手册">
-    <section class="shell-guide-dialog v19-boiler-hazard">
+    <section class="shell-guide-dialog v19-plate-box">
       <header class="shell-guide-head">
         <h2>战地指挥手册</h2>
         <button type="button" class="v19-btn" data-ui-cmd="toggle-guide">关闭 · Esc</button>
       </header>
-      <div class="shell-guide-crt v19-crt">
+      <div class="shell-guide-content">
         <dl>${rows}</dl>
       </div>
     </section>

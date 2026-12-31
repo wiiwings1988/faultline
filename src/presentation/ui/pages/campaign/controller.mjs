@@ -31,7 +31,6 @@ import {whenV19FoundryReady} from '../../shared/v19-foundry.ts'
 import {buildFacade, prepareLeaf, paintGate, sat, lerp, ease} from './scene/doors.mjs'
 import {paintAir} from './scene/ambience.mjs'
 import {createWallpaper} from './scene/actors.mjs'
-import {createDoorSound} from './sound.mjs'
 
 // A failed GPU or pack load must not block the briefings or the return route.
 function drawPortraitFallback(ctx, image) {
@@ -57,7 +56,6 @@ function drawPortraitFallback(ctx, image) {
 export function attachCampaign(root,ui){
   const lifetime=new AbortController()
   const {signal}=lifetime
-  const audioFX=createDoorSound()
   const stills=[]
   const byId=id=>root.querySelector('#campaign-'+id);
   const stage=byId('stage'),deck=byId('deck'),notice=byId('notice');
@@ -292,7 +290,7 @@ export function attachCampaign(root,ui){
     deck.querySelector('nav').hidden=value;
     text('page-title',value?'任务简报':'战役选择');
     if(!play)return;
-    audioFX.play(value?'enter':'back',active);
+    ui.services.playSound(value?'popup':'close');
     const c=chapters[active];
     notice.textContent=value?c.mission+'。'+c.goal:c.race+'战役，'+c.title;
     byId(value?'back':'enter').focus({preventScroll:true});
@@ -314,6 +312,7 @@ export function attachCampaign(root,ui){
     }
     if(wallpaper){
       live=active=i;
+      ui.services.playSound('faction',chapters[active].id);
       rememberRace();
       weights=chapters.map((_,index)=>+(index===active));
       setContent();draw();reveal();
@@ -324,7 +323,7 @@ export function attachCampaign(root,ui){
     if(briefing)showBrief(false,false);
     active=i;
     rememberRace();
-    audioFX.play('open',active);
+    ui.services.playSound('door',chapters[active].id);
     stage.classList.add('moving');
     deck.inert=true;
     deck.style.opacity='0';
@@ -503,6 +502,7 @@ export function attachCampaign(root,ui){
   function toggleWallpaper(){
     if(!ready||transition)return;
     wallpaper=!wallpaper;
+    ui.services.playSound(wallpaper?'popup':'close');
     hover=-1;
     stage.classList.toggle('wall',wallpaper);
     root.classList.toggle('cinema',wallpaper);
@@ -526,12 +526,14 @@ export function attachCampaign(root,ui){
   picker?.addEventListener('click',e=>{
     const btn=e.target.closest?.('[data-mission]');
     if(!btn)return;
+    ui.services.playSound('click');
     selectedMissionId=btn.dataset.mission;
     renderMissionBrief();
   });
   hyperionBar?.addEventListener('click',e=>{
     const tab=e.target.closest?.('[data-hub-tab]');
     if(!tab)return;
+    ui.services.playSound('tab');
     activeHubTab=tab.dataset.hubTab||'bridge';
     renderMissionBrief();
   });
@@ -542,6 +544,7 @@ export function attachCampaign(root,ui){
     const cost=Number(btn.dataset.buyCost||0);
     if(upgId){
       buyCampaignUpgrade(upgId,cost);
+      ui.services.playSound('confirm');
       renderMissionBrief();
     }
   });
@@ -551,6 +554,7 @@ export function attachCampaign(root,ui){
     const cmd=btn.dataset.dlcCmd;
     const m=wolMissions.find(x=>x.id===selectedMissionId);
     if(cmd==='download'&&m?.dlcPacks?.length&&ui.services.downloadCampaignDlc){
+      ui.services.playSound('confirm');
       dlcBusy=true;
       dlcBar.className='camp-dlc-bar';
       try{
@@ -561,12 +565,14 @@ export function attachCampaign(root,ui){
             `<div class="camp-dlc-progress"><i style="width:${prog.progressPct}%"></i></div></div>`;
         });
       }catch(err){
+        if(!signal.aborted)ui.services.playSound('error');
         notice.textContent='扩展包下载失败：'+String(err?.message||err);
       }finally{
         dlcBusy=false;
         void refreshDlcBar(m);
       }
     }else if(cmd==='clear'&&ui.services.clearCampaignDlc){
+      ui.services.playSound('confirm');
       dlcBusy=true;
       try{
         await ui.services.clearCampaignDlc();
@@ -580,6 +586,7 @@ export function attachCampaign(root,ui){
   diffGroup?.addEventListener('click',e=>{
     const btn=e.target.closest?.('[data-diff]');
     if(!btn)return;
+    ui.services.playSound('click');
     selectedDifficulty=btn.dataset.diff;
     diffGroup.querySelectorAll('.camp-diff-btn').forEach(b=>b.classList.toggle('active',b===btn));
   });
@@ -587,11 +594,13 @@ export function attachCampaign(root,ui){
     if(launching||!ui.services.launchCampaignMission)return;
     const m=wolMissions.find(x=>x.id===selectedMissionId);
     if(!m?.playable)return;
+    ui.services.playSound('play');
     launching=true;
     renderMissionBrief();
     try{
       await ui.services.launchCampaignMission({missionId:m.id,difficulty:selectedDifficulty});
     }catch(err){
+      if(!signal.aborted)ui.services.playSound('error');
       notice.textContent='战役启动失败：'+String(err?.message||err);
     }finally{
       launching=false;
@@ -608,6 +617,7 @@ export function attachCampaign(root,ui){
   }
   full.onclick=async()=>{
     if(full.hidden)return;
+    ui.services.playSound('click');
     const element=document.documentElement;
     try{
       if(fullView())await (document.exitFullscreen||document.webkitExitFullscreen).call(document);
@@ -663,7 +673,6 @@ export function attachCampaign(root,ui){
   function sync(next){
     ui=next
     const audible=!ui.services.isMuted()
-    audioFX.enable(audible)
     sound.setAttribute('aria-pressed',String(audible))
     sound.title=(audible?'关闭':'开启')+'声音 (M)'
     byId('settings').setAttribute('aria-expanded',String(ui.state.settingsOpen))
@@ -706,7 +715,6 @@ export function attachCampaign(root,ui){
       lifetime.abort()
       releaseFrames()
       screenState.facades.length=0
-      audioFX.dispose()
       canvas.width=canvas.height=0
       root.remove()
     }

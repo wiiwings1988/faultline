@@ -1,3 +1,5 @@
+import type {UiSoundLevel} from '../../../application/contracts.ts'
+import {uiSoundLevels} from './audio.ts'
 import type {HotkeyPreset, VoiceLang} from '../../../domain/shared.ts'
 import {
   getSupportedDisplayResolutions,
@@ -43,7 +45,7 @@ export const SETTINGS_HELP_MAP: Readonly<Record<string, SettingHelpSpec>> = {
   },
   'tab:audio': {
     title: '音频与语音',
-    desc: '控制全局配乐、战斗音效与三族单位语音语言，所有修改立即生效并自动保存。',
+    desc: '控制全局声音、界面音效和单位语音语言。',
     timing: 'instant',
     timingText: '实时生效',
   },
@@ -101,6 +103,12 @@ export const SETTINGS_HELP_MAP: Readonly<Record<string, SettingHelpSpec>> = {
     timing: 'instant',
     timingText: '实时生效',
   },
+  'audio:ui': {
+    title: '界面音效',
+    desc: '调整菜单、选族、战场指令面板和聊天提示的音量。音乐、单位语音和战斗声保持原有音量。全局静音时所有声音都关闭。',
+    timing: 'instant',
+    timingText: '本机保存',
+  },
   'audio:voiceLang': {
     title: '单位语音语言',
     desc: '切换三族单位与指挥官应答语音为英文原声或中文配音，覆盖出兵、指令、受击与阵亡语音。',
@@ -153,6 +161,7 @@ export function renderSettingsModal(
   cacheStatus?: AssetCacheStatus,
   qualitySnap: GraphicsQualitySnapshot = graphicsQuality.snapshot(),
   activeTab: SettingsTabId = 'graphics',
+  uiLevel: UiSoundLevel = 'normal',
 ): string {
   if (!open) return ''
   const isGrid = preset === 'grid'
@@ -289,6 +298,14 @@ export function renderSettingsModal(
         </div>
       </div>
 
+      <div class="sg-row" data-setting-help="audio:ui" tabindex="0">
+        <div class="sg-row-label"><b>界面音效</b></div>
+        <div class="sg-seg" role="radiogroup" aria-label="界面音效">
+          ${uiSoundLevels.map(({id, label}) =>
+            `<button type="button" role="radio" aria-checked="${uiLevel === id}" class="sg-seg-btn${uiLevel === id ? ' active' : ''}" data-ui-cmd="set-ui-volume" data-level="${id}">${label}</button>`).join('')}
+        </div>
+      </div>
+
       <div class="sg-row" data-setting-help="audio:voiceLang" tabindex="0">
         <div class="sg-row-label">
           <b>单位语音语言</b>
@@ -336,7 +353,7 @@ export function renderSettingsModal(
           <span>${escapeHtml(cacheHint)}</span>
           ${cacheStatus && cacheStatus.totalBytes > 0 && cacheStatus.persistent ? `<button
             type="button"
-            class="sg-ghost-btn${cacheStatus.fullCaching ? ' active' : ''}"
+            class="sg-ghost-btn v19-btn${cacheStatus.fullCaching ? ' active' : ''}"
             data-ui-cmd="cache-full-client"
             ${cacheStatus.fullCaching || cacheComplete ? 'disabled' : ''}
           >${
@@ -366,7 +383,7 @@ export function renderSettingsModal(
   const canResetGraphics = activeTab === 'graphics' && (qMode !== 'auto' || qualitySnap.hasOverrides || qualitySnap.autoDowngraded)
 
   return `<div class="shell-guide-backdrop shell-settings-backdrop" role="dialog" aria-modal="true" aria-label="游戏设置">
-    <section class="shell-guide-dialog shell-settings-dialog v19-boiler-hazard">
+    <section class="shell-guide-dialog shell-settings-dialog v19-plate-box">
       <header class="sg-header">
         <div class="sg-title-group">
           <h2>游戏设置</h2>
@@ -374,11 +391,11 @@ export function renderSettingsModal(
         </div>
         <div class="sg-header-right">
           <span class="sg-hw-pill"><i></i>${backendBadge} · ${escapeHtml(p.label)}</span>
-          <button type="button" class="sg-close-btn" data-ui-cmd="toggle-settings" aria-label="关闭游戏设置" title="关闭 (Esc)">✕</button>
+          <button type="button" class="sg-close-btn v19-btn" data-ui-cmd="toggle-settings" aria-label="关闭游戏设置" title="关闭 (Esc)">✕</button>
         </div>
       </header>
 
-      <div class="settings-workspace v19-crt">
+      <div class="settings-workspace">
         <nav class="sg-nav" role="tablist" aria-orientation="vertical" aria-label="设置分类">
           ${navItem('graphics', '画面与性能', graphicsBadge)}
           ${navItem('controls', '按键与操控', isStd ? '星际标准' : '左手分区')}
@@ -405,13 +422,13 @@ export function renderSettingsModal(
               ? '检测到上次高配置启动异常，已自动恢复本机推荐画质'
               : qualitySnap.hasOverrides
                 ? '已启用自定义画面微调 · 修改已自动保存'
-                : '默认按本机硬件自动选优 · 修改已自动保存'
+                : qMode === 'auto' ? '按本机硬件自动选优 · 修改已自动保存' : '修改已自动保存'
           }</span>
         </div>
         <div class="sg-footer-actions">
           ${activeTab === 'graphics' ? `<button
             type="button"
-            class="sg-ghost-btn"
+            class="sg-ghost-btn v19-btn"
             data-ui-cmd="reset-graphics-default"
             ${canResetGraphics ? '' : 'disabled'}
           >恢复自动推荐</button>` : ''}

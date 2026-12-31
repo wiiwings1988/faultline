@@ -1,7 +1,7 @@
 import {hashMix, hashStr} from '../../units/det-math.ts'
 import type {Actor,Order} from '../actor.ts'
 import {distance} from '../path.ts'
-import {HZ} from '../shared.ts'
+import {HZ,type Pos} from '../shared.ts'
 import {isPresent,type HeroHost} from './hero-state.ts'
 
 interface Channel {
@@ -20,6 +20,7 @@ interface Channel {
   pulse?:(tick:number) => boolean | void
   finish?:(complete:boolean) => void
   signature?:()=>number
+  signal?:Pos
 }
 
 /** One channel per caster. Ordinary move/stop orders, silence, death and
@@ -34,7 +35,7 @@ export class SpellChannels {
     return !!current && (id === undefined || current.id === id)
   }
 
-  begin(a:Actor,id:string,seconds:number,options:Partial<Pick<Channel,'target'|'tether'|'pulse'|'finish'|'interval'|'signature'|'valid'>>) {
+  begin(a:Actor,id:string,seconds:number,options:Partial<Pick<Channel,'target'|'tether'|'pulse'|'finish'|'interval'|'signature'|'valid'|'signal'>>) {
     this.end(a,false)
     // Keep the channel at the head of the same queue that owns movement.
     // Shift orders wait behind it. A replacement (including an external
@@ -60,7 +61,7 @@ export class SpellChannels {
     const t = channel.target
     const visible = t && isPresent(t) && (this.w.isAlly(a.team,t.team) ?
       this.w.sees(a.team,t) : this.w.canTarget(a.team,t)) ? t : undefined
-    this.w.emitSpell(a,channel.id,visible ?? a,0,0,visible,'end',a,undefined,undefined,!complete)
+    this.w.emitSpell(a,channel.id,channel.signal ?? visible ?? a,0,0,visible,'end',channel.signal ?? a,undefined,undefined,!complete)
     a.spellTicks = 0
     a.spellAnim = undefined
   }
@@ -88,7 +89,7 @@ export class SpellChannels {
         this.end(a,false)
         continue
       }
-      a.spellAnim = a.kind.startsWith('wc3_') ? 'Channel:' + c.id : 'Spell'
+      a.spellAnim = a.kind.startsWith('wc3_') || c.id.startsWith('scx_') ? 'Channel:' + c.id : 'Spell'
       a.spellTicks = 2
       if (w.tick >= c.next) {
         c.next += c.interval

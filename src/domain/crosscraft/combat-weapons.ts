@@ -137,7 +137,7 @@ export function wcLine(world:Host, a:Actor, primary:Actor, weapon:Wc3Weapon, fro
 
 /** Secondary effects have their own target filters and fixed damage bands.
  * Do not recursively proc the caster's normal attack passives on each victim. */
-export function wcAreaProc(world:Host, a:Actor, primary:Actor, center:Pos, tick:number, hit:Hit):void {
+export function wcAreaProc(world:Host, a:Actor, primary:Actor, center:Pos, tick:number, hit:Hit,contact?:(id:string,t:Actor)=>void):void {
   const tech = world.upgrades[a.team]
   const pulverize = a.kind === 'wc3_otau'
   const key = pulverize ? 'Awar' : a.kind === 'wc3_hmtm' && tech.has('Rhfs') && !D[primary.kind].building ? 'Afsh'
@@ -156,7 +156,9 @@ export function wcAreaProc(world:Host, a:Actor, primary:Actor, center:Pos, tick:
     if (pulverize) hit(t,Number(data.B) * procScale * (range <= Number(data.C) ? 1 : .5),'spells')
     else {
       const amount = range <= area ? data.C : range <= Number(data.A) ? data.D : data.E
+      const before=t.damage
       hit(t,Number(amount) * procScale,'spells')
+      if(t.damage>before)contact?.(key,t)
     }
   }
 }

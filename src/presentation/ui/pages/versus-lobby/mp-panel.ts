@@ -7,7 +7,7 @@ import type {
 } from '../../../../application/contracts.ts'
 import type {RaceId, UIMultiplayerService} from '../../types.ts'
 import {BRAINS, RACE_TITLE, ROSTER_TITLE, raceLabel, type Seat} from './lineup.ts'
-import {badges as crests, hasWcAssets} from './view.ts'
+import {badges as crests, seatRaceChoices} from './view.ts'
 
 const SIDES = ['我方阵营', '敌方阵营'] as const
 
@@ -67,7 +67,7 @@ export class OnlineRoomPanel {
     this.editor = document.createElement('dialog')
     this.editor.className = 'vs-seat-editor'
     this.editor.setAttribute('aria-label', '联机席位配置')
-    this.editorBody = el('section', 'vs-editor-body v19-boiler-box')
+    this.editorBody = el('section', 'vs-editor-body vs-frame v19-plate-box')
     const header = el('header', 'vs-editor-title')
     this.editorTitle = el('h3', '')
     const close = btn('×', 'v19-btn vs-editor-close')
@@ -472,12 +472,11 @@ export class OnlineRoomPanel {
       badges = false,
     ) => {
       const sec = el('section', 'vs-option-row')
-      const grp = el('div', 'vs-radio')
+      const grp = el('div', badges ? 'vs-radio vs-race-options' : 'vs-radio')
       grp.setAttribute('role', 'group')
       grp.setAttribute('aria-label', label)
       sec.append(el('h4', '', label), grp)
       for (const k of Object.keys(map) as T[]) {
-        if (badges && !hasWcAssets && k.startsWith('wc_')) continue
         const b = btn('')
         if (badges) b.append(raceBadge(k as RaceId | 'random'))
         b.append(el('span', 'vs-radio-label', map[k]!))
@@ -497,7 +496,7 @@ export class OnlineRoomPanel {
     }
 
     const addRaceAndRoster = (label: string) => {
-      const raceRow = addGroup<RaceId | 'random'>(label, RACE_TITLE, draftRace, k => {
+      const raceRow = addGroup<RaceId | 'random'>(label, seatRaceChoices(true), draftRace, k => {
         draftRace = k
         sync()
       }, true)

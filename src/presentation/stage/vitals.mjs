@@ -1,9 +1,12 @@
 import {AdditiveBlending, DetachedBindMode, Matrix4, Vector3} from 'three'
 import {D, isEnemyOfViewer, isOwnedByViewer} from '../../domain/shared.ts'
 import {healthColor} from '../health.ts'
+import {paintHeroBar} from './hero-recognition/bar.mjs'
+import {heroSignature} from './hero-recognition/signatures.mjs'
 import {heatBar, isRedHot} from '../firebat-heat.ts'
 import {RENDER_ORDER} from '../render-order.mjs'
 import {elevation} from './camera.mjs'
+import {ResourceIncome} from './resource-income.mjs'
 
 const point = new Vector3(), view = new Matrix4()
 const profiles = new WeakMap()
@@ -320,12 +323,31 @@ export function overhead(camera, root) {
   return {x: width / 2 + center * camera.scale, y: height / 2 - top * camera.scale}
 }
 
+// The actor's placement includes interpolated travel, ground and flight
+// height. Animated joints, weapons and local jump poses are below this root.
+function heroOverhead(camera, body, e) {
+  const {width, height} = camera.rect
+  const origin = point.setFromMatrixPosition(body.root.matrixWorld).applyMatrix4(camera.camera.matrixWorldInverse)
+  const profile = !e.ugcModel && !e.heroView?.polymorph ? heroSignature(e.kind, e.heroView) : null
+  // Tavern and custom heroes use the rig's stored standing bounds, never
+  // a sample from whichever animation happened to be playing on first sight.
+  const bounds = body.bounds
+  const rise = profile?.barRise ?? (bounds
+    ? bounds.maxY * Math.cos(elevation) + (bounds.radius ?? 0) * Math.sin(elevation)
+    : 24)
+  return {
+    x: width / 2 + origin.x * camera.scale,
+    y: height / 2 - (origin.y + rise * (e.scale ?? 1)) * camera.scale,
+  }
+}
+
 function fillRect(g, color, x, y, w, h) {
   g.fillStyle = color
   g.fillRect(x, y, w, h)
 }
 
 export class Vitals {
+  income=new ResourceIncome()
   constructor(canvas) {
     this.canvas = canvas
     this.g = canvas.getContext('2d')
@@ -344,7 +366,7 @@ export class Vitals {
     this.hadContent = true
     this.lastPaintSig = ''
   }
-  draw(camera, actors, selection, frame = undefined) {
+  draw(camera, actors, selection, frame = undefined, heroRecognition = null, time=0) {
     const {width, height} = this.canvas
     const sx = width / camera.rect.width, sy = height / camera.rect.height
     const px = Math.max(1, Math.round(sx))
@@ -370,8 +392,23 @@ export class Vitals {
       const fullShields = e.maxShields ?? 0
       const shieldsDamaged = fullShields > 0 && (e.shields ?? fullShields) < fullShields
       if (!selected && !e.heroView?.level && owned && e.hp >= fullHp && !shieldsDamaged && !e.firing && !e.queue?.length && !e.research && e.firebat?.mode !== 'vent') continue
-      const p = overhead(camera, body.root)
+      const p = e.hero || e.heroView?.level ? heroOverhead(camera, body, e) : overhead(camera, body.root)
       if (pill) pill.anchor = p
+      const recognition = e.heroView?.level && heroRecognition?.live.get(e.id)
+      if (recognition) {
+        const {tier} = recognition
+        const w = Math.round(sx*tier.bar), badge = Math.round(sy*tier.badge)
+        const h = badge + 4*px
+        const x = Math.round(p.x*sx-(w-badge)/2), y = Math.round(p.y*sy)-gap-h
+        if (y+h<=0 || y>=height || x+w<=0 || x-badge>=width) continue
+        // The new frame already includes the badge height. Do not reserve
+        // another full badge and knock neighbouring health bars off screen.
+        marks.push({x,y,w,h,rank:e.heroView.level,badge,padY:0,e,recognition,hostile:recognition.hostile,
+          life:Math.max(0,Math.min(1,e.hp/Math.max(1,fullHp))),
+          shieldFrac:fullShields>0?(e.shields??fullShields)/fullShields:0,
+          value:e.maxEnergy?(e.energy??0)/e.maxEnergy:0,priority:4+Number(selected)+Number(owned)*.5})
+        continue
+      }
       const w = Math.round(sx * Math.min(96, Math.max(24, stat.r * 1.45 * camera.scale)))
       const shieldH = fullShields > 0 ? Math.max(2 * px, Math.round(bar * 0.72)) + px : 0
       const shieldFrac = fullShields > 0 ? Math.max(0, Math.min(1, (e.shields ?? 0) / fullShields)) : 0
@@ -391,10 +428,11 @@ export class Vitals {
       const hostile = frame ? isEnemyOfViewer(e.team, frame) : Boolean(e.team)
       const rank = e.camp ? e.camp.tier * 2 - 1 : e.heroView?.level
       const badge = rank ? Math.round(15 * sy) : 0
-      marks.push({x, y, w, h, life, shieldH, shieldFrac, cells, value, isEnergy, isTimedLife, hostile, e, rank, badge,
+      marks.push({x, y, w, h, life, shieldH, shieldFrac, cells, value, isEnergy, isTimedLife, hostile, e, rank, badge, padY:badge*.5,
         priority: (selected ? 2 : 0) + (rank ? .5 : 0) + 1 - life * 0.7 - (fullShields > 0 ? shieldFrac * 0.3 : 0.3)})
     }
-    if (!marks.length && !pills.length) {
+    const income=this.income.layout(camera,time)
+    if (!marks.length && !pills.length && !income) {
       if (this.hadContent) {
         this.g.clearRect(0, 0, width, height)
         this.hadContent = false
@@ -412,13 +450,14 @@ export class Vitals {
       for (let j = 0; j < placed.length; j++) {
         const b = placed[j]
         if (m.x - m.badge < b.x + b.w + px && b.x - b.badge < m.x + m.w + px &&
-          m.y - m.badge * .5 < b.y + b.h + px + b.badge * .5 && b.y - b.badge * .5 < m.y + m.h + px + m.badge * .5) {
+          m.y - m.padY < b.y + b.h + px + b.padY && b.y - b.padY < m.y + m.h + px + m.padY) {
           overlaps = true
           break
         }
       }
       if (overlaps) continue
       placed.push(m)
+      if (m.recognition) sig += '@hero'+m.e.kind+'/'+m.recognition.tier.level
       if (m.rank) sig += '@' + m.rank + '/' + (m.e.camp?.tier ?? 0)
       sig += `|${m.x},${m.y},${m.w},${m.h},${Math.round(m.life * 100)},${Math.round(m.shieldFrac * 100)},${Math.round(m.value * 100)},${m.hostile ? 1 : 0}`
     }
@@ -435,12 +474,13 @@ export class Vitals {
         sig += `^${cx},${cy},${e.workers}/${e.workersMax}`
       }
     }
-    if (sig === this.lastPaintSig) return
-    this.lastPaintSig = sig
+    if (!income && sig === this.lastPaintSig) return
+    this.lastPaintSig = income ? '' : sig
     this.g.clearRect(0, 0, width, height)
     this.hadContent = true
     for (let i = 0; i < placed.length; i++) {
-      this.paint(placed[i], px, bar)
+      if (placed[i].recognition) paintHeroBar(this.g,placed[i])
+      else this.paint(placed[i], px, bar)
     }
     if (pillCoords?.length) {
       const font = `700 ${Math.max(10, Math.round(11 * sy))}px "DIN Alternate",system-ui,sans-serif`
@@ -472,6 +512,7 @@ export class Vitals {
         g.fillText(label, cx, cy - th / 2)
       }
     }
+    if (income) this.income.paint(this.g,sx,sy)
   }
   paint({x, y, w, h, life, shieldH, shieldFrac, cells, value, isEnergy, isTimedLife, hostile, e, rank, badge}, px, bar) {
     const g = this.g

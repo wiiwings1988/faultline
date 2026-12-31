@@ -1,7 +1,7 @@
 import type {Actor} from '../actor.ts'
 import type {Pos} from '../shared.ts'
 import {distance} from '../path.ts'
-import {HZ} from '../shared.ts'
+import {CAST_EXTENTS,HZ} from '../shared.ts'
 import {WC3_ABILITIES} from '../../units/wc3-catalog.ts'
 import {hashMix} from '../../units/det-math.ts'
 import {temporaryUnit, type HeroHost} from './hero-state.ts'
@@ -20,7 +20,9 @@ export class TreeSpells {
   }
 
   private nearest(a:Actor, at:Pos, range:number) {
-    return this.livingTrees(at,32).filter(tree => distance(a,tree) <= range + (tree.resource?.radius ?? 0) &&
+    const maxDist = range + CAST_EXTENTS.tree.snap
+    return this.livingTrees(at,CAST_EXTENTS.tree.snap).filter(tree =>
+      distance(a,tree) <= maxDist + (tree.resource?.radius ?? 0) &&
       this.w.sees(a.team,tree)).sort((l,r) => distance(l,at) - distance(r,at) || l.id-r.id)[0]
   }
 

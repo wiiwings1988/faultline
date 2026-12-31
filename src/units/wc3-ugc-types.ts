@@ -38,6 +38,7 @@ export type Wc3UgcUnitSpec = {
   readonly goldCost?: number
   readonly lumberCost?: number
   readonly foodCost?: number
+  readonly buildTime?: number
   readonly bountyBase?: number
   readonly bountyDice?: number
   readonly bountySides?: number
@@ -56,8 +57,18 @@ export type Wc3UgcUnitSpec = {
   readonly intPlus?: number
   readonly abilities?: readonly string[]
   readonly heroAbilities?: readonly string[]
+  readonly buildUnits?: readonly string[]
+  readonly trainUnits?: readonly string[]
+  readonly upgradeUnits?: readonly string[]
+  readonly researches?: readonly string[]
+  readonly requirements?: readonly string[]
   readonly sellItems?: readonly string[]
   readonly sellUnits?: readonly string[]
+  readonly tip?: string
+  readonly uberTip?: string
+  readonly moveType?: string
+  readonly attacksEnabled?: number
+  readonly vertexColor?: readonly [number, number, number]
   readonly pointValue?: number
   readonly level?: number
   readonly isHero?: boolean
@@ -94,11 +105,33 @@ export type Wc3UgcItemSpec = {
   readonly critMult?: number
 }
 
+export type Wc3UgcAbilityLevelSpec = {
+  readonly tip?: string
+  readonly unTip?: string
+  readonly uberTip?: string
+  readonly manaCost?: number
+  readonly cooldownSec?: number
+  readonly castRange?: number
+  readonly area?: number
+  readonly durationSec?: number
+  readonly heroDurationSec?: number
+  readonly dataA?: number
+  readonly dataB?: number
+  readonly dataC?: number
+  readonly dataD?: number
+  readonly dataE?: number
+  readonly dataF?: number
+  readonly buffId?: string
+  readonly summonUnit?: string
+  readonly morphUnit?: string
+}
+
 export type Wc3UgcAbilitySpec = {
   readonly rawcode: string
   readonly baseRawcode: string
   readonly name?: string
   readonly tip?: string
+  readonly unTip?: string
   readonly uberTip?: string
   readonly iconPath?: string
   readonly hotkey?: string
@@ -110,12 +143,56 @@ export type Wc3UgcAbilitySpec = {
   readonly cooldownSec?: number
   readonly castRange?: number
   readonly area?: number
+  readonly durationSec?: number
+  readonly heroDurationSec?: number
+  readonly buffId?: string
   readonly dataA?: number
   readonly dataB?: number
   readonly dataC?: number
+  readonly dataD?: number
+  readonly dataE?: number
+  readonly dataF?: number
   readonly spellList?: readonly string[]
   readonly summonUnit?: string
+  readonly morphUnit?: string
   readonly upgradeMap?: Readonly<Record<string, string>>
+  readonly levelData?: Readonly<Record<number, Wc3UgcAbilityLevelSpec>>
+}
+
+export type Wc3UgcBuffSpec = {
+  readonly rawcode: string
+  readonly baseRawcode: string
+  readonly name?: string
+  readonly tip?: string
+  readonly iconPath?: string
+  readonly effectPath?: string
+}
+
+export type Wc3UgcUpgradeSpec = {
+  readonly rawcode: string
+  readonly baseRawcode: string
+  readonly name?: string
+  readonly tip?: string
+  readonly uberTip?: string
+  readonly iconPath?: string
+  readonly maxLevel?: number
+  readonly goldBase?: number
+  readonly goldInc?: number
+  readonly lumberBase?: number
+  readonly lumberInc?: number
+  readonly timeBase?: number
+  readonly timeInc?: number
+  readonly requirements?: readonly string[]
+}
+
+export type Wc3UgcDestructableSpec = {
+  readonly rawcode: string
+  readonly baseRawcode: string
+  readonly name?: string
+  readonly modelPath?: string
+  readonly hp?: number
+  readonly isTree?: boolean
+  readonly walkable?: boolean
 }
 
 export type Wc3UgcPlacedUnit = {
@@ -125,6 +202,17 @@ export type Wc3UgcPlacedUnit = {
   readonly y: number
   readonly angleRad: number
   readonly creationNumber?: number
+  readonly waygateRectIndex?: number
+}
+
+export type Wc3UgcPlacedDestructable = {
+  readonly rawcode: string
+  readonly x: number
+  readonly y: number
+  readonly angleRad: number
+  readonly lifePct: number
+  readonly creationNumber?: number
+  readonly isTree?: boolean
 }
 
 export type Wc3UgcAssetMap = Readonly<Record<string, Uint8Array>>
@@ -140,11 +228,26 @@ export type Wc3UgcCoordTransform = {
   readonly rows: number
 }
 
+export type Wc3UgcTerrainGrid = {
+  readonly pointCols: number
+  readonly pointRows: number
+  readonly palette: readonly string[]
+  readonly tiles: Uint8Array
+}
+
+export type Wc3UgcSavedGameCache = {
+  readonly ints: Readonly<Record<string, number>>
+  readonly reals: Readonly<Record<string, number>>
+  readonly bools: Readonly<Record<string, boolean>>
+  readonly strings: Readonly<Record<string, string>>
+}
+
 export type Wc3UgcPayload = {
   readonly mapName: string
   readonly mapDescription: string
   readonly author: string
   readonly transform: Wc3UgcCoordTransform
+  readonly terrainGrid?: Wc3UgcTerrainGrid
   readonly players: readonly Wc3UgcPlayerSlot[]
   readonly maxHeroLevel: number
   /** Official common.j + blizzard.j prelude source (deterministic JASS). */
@@ -153,11 +256,18 @@ export type Wc3UgcPayload = {
   readonly scriptJ: string
   /** Preplaced units from war3mapUnits.doo when present (empty on Widgetized maps). */
   readonly preplacedUnits: readonly Wc3UgcPlacedUnit[]
+  /** Preplaced destructables from war3map.doo when present. */
+  readonly preplacedDestructables?: readonly Wc3UgcPlacedDestructable[]
   readonly units: Readonly<Record<string, Wc3UgcUnitSpec>>
   readonly items: Readonly<Record<string, Wc3UgcItemSpec>>
   readonly abilities: Readonly<Record<string, Wc3UgcAbilitySpec>>
+  readonly buffs?: Readonly<Record<string, Wc3UgcBuffSpec>>
+  readonly upgrades?: Readonly<Record<string, Wc3UgcUpgradeSpec>>
+  readonly destructables?: Readonly<Record<string, Wc3UgcDestructableSpec>>
   /** Main-thread only embedded custom assets (.blp / .mdx), stripped before Worker transfer. */
   readonly assets?: Wc3UgcAssetMap
+  readonly savedGameCaches?: Readonly<Record<string, Wc3UgcSavedGameCache>>
+  readonly savedPreloadFiles?: Readonly<Record<string, string>>
 }
 
 export type Wc3UgcDialogButtonView = {

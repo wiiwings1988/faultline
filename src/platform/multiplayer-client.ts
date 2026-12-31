@@ -14,6 +14,7 @@ import type {
   RoomChatEntry,
   RoomMapRef,
   RoomSeatRole,
+  RoomSetupSeat,
   RoomStateSnapshot,
   RoomSummary,
   SyncMode,
@@ -136,6 +137,12 @@ export class MultiplayerClient {
   private desyncTick: number | null = null
   private p2pState: P2pHandshakeState | null = null
   private status: MultiplayerConnStatus = 'disconnected'
+  private supportsPreparation = false
+  private supportsQuickMatch = false
+  private serverEpoch?:number
+  serverNow():number {
+    return this.transport==='server' && this.serverEpoch!==undefined ? this.serverEpoch+performance.now() : Date.now()
+  }
   private serverUrl = defaultMultiplayerServerUrl()
   private playerId = ''
   private playerName = readStoredName()
@@ -159,6 +166,7 @@ export class MultiplayerClient {
     connect:()=>this.connect(),
     push:action=>{
       if(this.transport!=='server')return false
+      if(!this.supportsPreparation && (action.action==='prepare'||action.action==='end_prepare'))return true
       if(action.action==='move' && (this.ws?.bufferedAmount??0)>65536)return true
       return this.send({type:'tavern',...action})
     },
@@ -185,6 +193,8 @@ export class MultiplayerClient {
   get snapshot(): MultiplayerStateSnapshot {
     return {
       status: this.status,
+      supportsPreparation: this.supportsPreparation,
+      supportsQuickMatch: this.supportsQuickMatch,
       transport: this.transport,
       activeSyncMode: this.activeSyncMode,
       syncSwitching: this.syncSwitching,
@@ -303,6 +313,8 @@ export class MultiplayerClient {
     }
     this.error = ''
     this.errorCode = ''
+    this.supportsQuickMatch = false
+    this.supportsPreparation = false
     this.status = this.reconnectAttempt > 0 ? 'reconnecting' : 'connecting'
     this.emitState()
 
@@ -347,6 +359,10 @@ export class MultiplayerClient {
     socket.onclose = event => {
       if (this.ws !== socket) return
       this.ws = null
+      this.supportsQuickMatch = false
+      this.matchmaking=emptyMatchmaking()
+      this.supportsPreparation = false
+      if (this.room?.seatInvites) this.room = {...this.room, seatInvites: undefined}
       this.stopPingLoop()
       this.tavern.onDisconnect()
       if(event.code===1000 && event.reason==='replaced by new session'){
@@ -371,6 +387,8 @@ export class MultiplayerClient {
   }
 
   disconnect(): void {
+    this.supportsQuickMatch = false
+    this.supportsPreparation = false
     this.tavern.onDisconnect()
     this.teardownP2p(false)
     this.wantConnected = false
@@ -430,6 +448,9 @@ export class MultiplayerClient {
     fillCpu?: boolean
   }): void {
     // Pause any WS session while hosting a serverless P2P room
+    this.supportsQuickMatch = false
+    this.supportsPreparation = false
+    this.pendingJoin = null
     this.wantConnected = false
     window.clearTimeout(this.reconnectTimer)
     this.reconnectTimer = 0
@@ -509,6 +530,9 @@ export class MultiplayerClient {
 
   /** Joins a Host's serverless P2P room using their Offer code; returns Answer code to copy back. */
   async joinP2pOffer(offerCode: string): Promise<string> {
+    this.supportsQuickMatch = false
+    this.supportsPreparation = false
+    this.pendingJoin = null
     this.wantConnected = false
     window.clearTimeout(this.reconnectTimer)
     this.reconnectTimer = 0
@@ -596,6 +620,15 @@ export class MultiplayerClient {
   }
 
   private send(msg: ClientMessage): boolean {
+    // Older servers ignore mapBased and accept plain room numbers even
+    // for hidden rooms. Never downgrade a private table or send its key.
+    if (!this.supportsPreparation && ((msg.type === 'create_room' && msg.mapBased) ||
+        (msg.type === 'join_room' && msg.invitation !== undefined))) {
+      this.error = '当前房间服不支持备战邀请，请连接新版房间服'
+      this.errorCode = 'PREPARATION_UNSUPPORTED'
+      this.emitState()
+      return false
+    }
     if (this.transport === 'p2p') {
       if (this.p2pHost) {
         this.p2pHost.receiveHostMessage(msg)
@@ -636,6 +669,18 @@ export class MultiplayerClient {
       }
       case 'welcome': {
         this.status = 'connected'
+        this.serverEpoch=msg.serverNow===undefined?undefined:msg.serverNow-performance.now()
+        this.supportsQuickMatch = this.transport==='server' && msg.supportsQuickMatch===true
+        this.supportsPreparation = this.transport === 'server' && msg.supportsPreparation === true
+        // Unstarted rooms release disconnected seats. A new handshake must
+        // not present that old room as confirmed or resurrect invitations.
+        if (this.room?.mapBased && this.room.code !== msg.restoringRoom) {
+          this.room = null
+          this.roomCustomLayout = null
+          this.inMatch = false
+          this.syncSwitching = false
+          this.desyncTick = null
+        }
         this.playerId = msg.playerId
         if(this.transport==='server'&&this.ws)writeSessionToken(this.ws.url,msg.token)
         this.playerName = msg.name
@@ -643,13 +688,18 @@ export class MultiplayerClient {
         this.tavern.onConnected()
         this.emitState()
         if (this.pendingJoin) {
-          this.send(this.pendingJoin)
+          const pending = this.pendingJoin
           this.pendingJoin = null
+          this.send(pending)
         }
         return
       }
       case 'pong': {
-        this.rttMs = Math.max(1, Math.round(performance.now() - msg.ts))
+        const now=performance.now()
+        this.rttMs = Math.max(1, Math.round(now - msg.ts))
+        // Ignore long suspension samples. Offer and battle clocks share the room server epoch.
+        if (this.transport==='server' && this.rttMs<1500 && Number.isFinite(msg.serverNow))
+          this.serverEpoch=msg.serverNow+this.rttMs/2-now
         this.emitState()
         return
       }
@@ -785,6 +835,8 @@ export class MultiplayerClient {
   }
 
   createRoom(opts?: {
+    mapBased?: boolean
+    setupSeats?: readonly RoomSetupSeat[]
     name?: string
     teamSize?: 1 | 2 | 3 | 4
     map?: RoomMapRef
@@ -806,11 +858,11 @@ export class MultiplayerClient {
     }
     this.error = ''
     this.errorCode = ''
-    if (opts?.customLayout !== undefined) this.roomCustomLayout = opts.customLayout
+    if (!opts?.mapBased && opts?.customLayout !== undefined) this.roomCustomLayout = opts.customLayout
     this.send({type: 'create_room', ...opts})
   }
 
-  joinRoom(code: string, race?: Sc2Race, rosterMode?: RosterMode, password?: string): void {
+  joinRoom(code: string, race?: Sc2Race, rosterMode?: RosterMode, password?: string, invitation?: string, team?: number): void {
     const clean = code.trim().toUpperCase()
     if (!clean) return
     this.error = ''
@@ -821,6 +873,8 @@ export class MultiplayerClient {
       race,
       rosterMode,
       ...(password !== undefined ? {password} : {}),
+      ...(invitation !== undefined ? {invitation} : {}),
+      ...(team !== undefined ? {team} : {}),
     } as const
     if (this.status !== 'connected') {
       this.pendingJoin = msg
@@ -859,13 +913,16 @@ export class MultiplayerClient {
     isPrivate?: boolean
     syncMode?: SyncMode
   }): void {
-    if (patch.customLayout !== undefined) this.roomCustomLayout = patch.customLayout
+    // Map-based rooms can reject a smaller map with occupied slots. Keep
+    // the last accepted layout until the server confirms its replacement.
+    if (!this.room?.mapBased && patch.customLayout !== undefined) this.roomCustomLayout = patch.customLayout
     this.send({type: 'update_room', ...patch})
   }
 
   updateSeat(patch: {
     team: number
     role?: RoomSeatRole
+    fixedCpu?: boolean
     race?: Sc2Race | 'random'
     rosterMode?: RosterMode
     aiProfile?: Exclude<AiProfile, 'none'>
@@ -935,6 +992,7 @@ export class MultiplayerClient {
   }
 
   joinMatchmaking(opts: {
+    rules?: MatchRules
     teamSize: 1 | 2 | 3 | 4
     race?: Sc2Race | 'random'
     rosterMode?: RosterMode
@@ -949,7 +1007,12 @@ export class MultiplayerClient {
     }
     this.error = ''
     this.errorCode = ''
-    this.send({type: 'mm_join', ...opts})
+    if(!this.supportsQuickMatch){
+      this.error='当前房间服不支持真人快速匹配，请连接新版房间服'
+      this.emitState()
+      return
+    }
+    this.send({type: 'mm_join', ...opts, fillCpuOnTimeout:false,timeoutSec:0})
   }
 
   leaveMatchmaking(): void {

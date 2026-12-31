@@ -3,6 +3,7 @@ import {advanceRelease} from '../scripts/wc3-release.mjs'
 import test from 'node:test'
 import {World} from '../src/domain/world.ts'
 import {Sc2Engine} from '../src/domain/sc2-economy.ts'
+import {Sc2Combat} from '../src/domain/sc2-combat.ts'
 import {Movement} from '../src/domain/movement.ts'
 import {D, HZ, CAMP_TEAM, NEUTRAL_TEAM} from '../src/domain/shared.ts'
 import {sc2BuildList, sc2TrainList} from '../src/units/sc2-terran.ts'
@@ -27,13 +28,17 @@ function arena(race = 'terran', rules = 'warcraft') {
   return {world,engine,cast,view}
 }
 
-test('SC heroes are recruited from their own facilities, never produced by larvae, and have distinct prototypes',() => {
-  assert.equal(new Set(SC_HERO_UNIT_KINDS.map(k => SC_HERO_ALL_SPECS[k].prototype)).size,12)
+test('SC heroes are recruited from their own facilities, never produced by larvae, and have distinct campaign rigs',() => {
+  assert.equal(new Set(SC_HERO_UNIT_KINDS.map(k => SC_HERO_ALL_SPECS[k].modelKey)).size,12)
   for (const race of ['terran','zerg','protoss']) {
     const {world,engine,view} = arena(race)
     const [altar,shop] = scHeroBuildingsFor(race)
     const list = sc2BuildList('advanced',race,'warcraft').map(a=>a.kind)
     assert.ok(list.includes(altar) && list.includes(shop))
+    assert.ok(sc2BuildList('basic',race,'warcraft').some(item=>item.kind===altar))
+    assert.ok(!sc2BuildList('basic',race,'starcraft').some(item=>item.kind===altar))
+    assert.ok(D[altar].name.includes('祭坛'))
+    assert.equal(SC_HERO_ALL_SPECS[altar].modelKey,altar)
     assert.ok(!sc2BuildList('advanced',race,'starcraft').some(a=>a.kind===altar || a.kind===shop))
     const train = sc2TrainList(altar)
     assert.equal(train.length,4)
@@ -64,19 +69,23 @@ test('all 36 heroes have four complete learnable skill definitions and enforce s
   }
   const hero = world.add('scx_hero_marshal',0,{x:420,y:280})
   const enemy = world.add('wc3_ugho',1,{x:535,y:280})
-  cast(hero,'hero:learn:barrage')
+  cast(hero,'hero:learn:scx_marshal_r')
   assert.equal(view(hero).points,1)
-  cast(hero,'hero:learn:burst')
+  cast(hero,'hero:learn:scx_marshal_q')
   assert.equal(view(hero).points,0)
   const mana = hero.energy
-  cast(hero,'hero:cast:burst',{target:hero.id})
-  cast(hero,'hero:cast:shockRound',{target:enemy.id})
+  cast(hero,'hero:cast:scx_marshal_q',{x:hero.x,y:hero.y})
+  cast(hero,'hero:cast:scx_bastion_q',{x:enemy.x,y:enemy.y})
   assert.equal(hero.energy,mana)
-  cast(hero,'hero:cast:burst',{target:enemy.id})
-  assert.ok(enemy.damage>0 && enemy.slowTicks>0)
-  assert.equal(hero.energy,mana-55)
-  cast(hero,'hero:cast:burst',{target:enemy.id})
-  assert.equal(hero.energy,mana-55)
+  const back=world.add('wc3_ugho',1,{x:630,y:280})
+  const fire=()=>cast(hero,'hero:cast:scx_marshal_q',{x:enemy.x,y:enemy.y})
+  fire()
+  assert.equal(enemy.damage,100)
+  assert.equal(back.damage,78)
+  assert.equal(hero.energy,mana-75)
+  fire()
+  assert.equal(hero.energy,mana-75)
+  assert.equal(enemy.damage,100)
   assert.deepEqual(world.heroes.snapshot(hero,1),{level:1,actions:[]})
 })
 
@@ -107,14 +116,15 @@ test('camp credit, inventory transactions, revival and retained level are determ
   world.setDiplomacy(0,CAMP_TEAM,'enemy')
   for(let i=0;i<2;i++){
     const enemy=world.add('sc2_ultralisk',CAMP_TEAM,{x:500,y:395})
-    enemy.camp={campId:i,tier:3,alertUntil:0,returning:false,home:{x:500,y:395},drops:[{itemId:'pman',chance:100}]}
+    enemy.camp={campId:i,tier:3,alertUntil:0,returning:false,home:{x:500,y:395},drops:[{itemId:i===0?'rde1':'pman',chance:100}]}
     world.heroes.onHit(hero,enemy,1000)
     enemy.hp=0
     world.heroes.onDeath(enemy)
   }
   assert.equal(view(hero).level,2)
   assert.equal(view(hero).inventory.length,3)
-  cast(hero,'hero:learn:hull')
+  cast(hero,'hero:learn:scx_bastion_e')
+  assert.equal(world.heroes.heroSplash(hero).fraction,.18)
   assert.ok(world.heroes.armorBonus(hero)>=2)
   const hp=hero.maxHp
   cast(hero,'hero:buy:'+shop.id+':prvt')
@@ -140,6 +150,7 @@ test('camp credit, inventory transactions, revival and retained level are determ
   assert.equal(revived.maxHp,hp+150)
   assert.deepEqual(view(revived).inventory,inventory)
   assert.ok(world.heroes.armorBonus(revived)>=2)
+  assert.equal(world.heroes.heroSplash(revived).fraction,.18)
 })
 
 test('neutral recruitment checks proximity and a completed altar',() => {
@@ -282,6 +293,62 @@ test('ordinary autocast can be paused and resumed without cancelling movement or
   world.upgrades[0].add('Rhpt').add('Rhpt_2')
   run()
   assert.equal(world.heroes.armorBonus(ally),5)
+})
+
+test('Searing Arrows autocast spends mana at weapon release and follows the shot to impact',() => {
+  const {world,engine,cast,view} = arena('wc_nightelf')
+  const priestess = world.add('wc3_Emoo',0,{x:420,y:280})
+  const target = world.add('wc3_ogru',1,{x:570,y:280})
+  const combat = new Sc2Combat(world,new Movement(world))
+  const auto = 'hero:auto:AHfa'
+  const toggle = () => view(priestess).actions.find(action=>action.id===auto)
+  const tick = () => { world.tick++; combat.stepWeapons() }
+  const release = () => {
+    priestess.cooldown = 0
+    combat.engage(priestess)
+    while (priestess.attackWindup) tick()
+    const shot = world.events.findLast(event=>event.type==='shot' && event.shooterId===priestess.id)
+    assert.ok(shot?.travelSeconds > 0)
+    return shot
+  }
+  const land = shot => {
+    const due = shot.tick + Math.round(shot.travelSeconds * HZ)
+    while (world.tick < due) tick()
+  }
+  const arrowHits = () => world.events.filter(event=>event.wcContact?.spell==='AHfa').length
+
+  cast(priestess,auto)
+  assert.equal(toggle(),undefined)
+  cast(priestess,'hero:learn:AHfa')
+  assert.match(toggle().name,/^自动/)
+  engine.issue({action:'attack',ids:[priestess.id],target:target.id},0)
+  const attack = priestess.order
+  const mana = priestess.energy
+  land(release())
+  assert.equal(priestess.energy,mana)
+  assert.equal(arrowHits(),0)
+
+  cast(priestess,auto)
+  assert.match(toggle().name,/^关闭自动/)
+  assert.equal(priestess.order,attack)
+  const arrow = release()
+  assert.equal(arrow.orb,'fire')
+  assert.equal(priestess.energy,mana - talent('AHfa').mana)
+  assert.equal(arrowHits(),0)
+  cast(priestess,auto)
+  land(arrow)
+  assert.equal(arrowHits(),1)
+  land(release())
+  assert.equal(arrowHits(),1)
+
+  priestess.energy = 0
+  cast(priestess,auto)
+  const normal = release()
+  assert.equal(normal.orb,undefined)
+  land(normal)
+  assert.equal(arrowHits(),1)
+  assert.equal(priestess.energy,0)
+  assert.equal(priestess.order,attack)
 })
 
 function grove(w, x, y, appearance = 'tree') {

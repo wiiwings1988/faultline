@@ -2,6 +2,7 @@ import * as T from 'three'
 import {Stage} from './index.mjs'
 import {FrontierPlaceholderFactory} from '../models/frontier-placeholder.mjs'
 import {frontierGuide} from '../ui/frontier-guide.mjs'
+import {isUiHover} from '../ui/shared/audio.ts'
 
 const SAVE_KEY = 'sc3.frontier.save.v1'
 const TABS = [
@@ -203,7 +204,7 @@ function createPanel(host) {
  */
 export async function startFrontier({
   arena, labels, host, loading, chunkLoader, defs,
-  music, muted = false,
+  music, uiAudio, muted = false,
   previewPlacement, snapBuildPoint, wallLinePoints,
   map, origin, mapWidth = 2400, mapHeight = 1800, createMatch,
 }) {
@@ -714,6 +715,7 @@ export async function startFrontier({
   }
 
   function notify(message, error = false) {
+    if (error) uiAudio.play('error')
     eventText.textContent = message
     eventText.dataset.error = String(error)
   }
@@ -1116,6 +1118,7 @@ export async function startFrontier({
 
   function choose(kind) {
     chosen = chosen === kind ? null : kind
+    uiAudio.play(chosen ? 'uiCmd' : 'uiClose')
     wallDragStart = null
     if (chosen) { inspecting = null; squadSelected = false }
     renderBuildDeck(); renderRightPanel(); updateGhost()
@@ -1179,6 +1182,7 @@ export async function startFrontier({
   function onContext(e) {
     e.preventDefault()
     if (chosen) {
+      uiAudio.play('uiClose')
       chosen = null; wallDragStart = null
       renderBuildDeck(); updateGhost(); return
     }
@@ -1199,22 +1203,29 @@ export async function startFrontier({
     if (e.code === 'KeyM' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && music) {
       muted = !muted
       music.mute(muted)
-      notify(muted ? '配乐已静音' : '配乐已开启')
+      uiAudio.mute(muted)
+      if (!muted) uiAudio.play('click')
+      notify(muted ? '声音已关闭' : '声音已开启')
       return
     }
-    if (e.code === 'Escape') { chosen = null; wallDragStart = null; updateGhost(); renderBuildDeck(); e.preventDefault(); return }
+    if (e.code === 'Escape') {
+      if (chosen) uiAudio.play('uiClose')
+      chosen = null; wallDragStart = null; updateGhost(); renderBuildDeck(); e.preventDefault(); return
+    }
     if (e.code === 'F1') {
+      if (!e.repeat) uiAudio.play('uiGroup')
       squadSelected = true; inspecting = null; chosen = null; lastRightSig = ''
       if (frame?.squad?.center) stage.camera.look(world(frame.squad.center))
       renderBuildDeck(); renderRightPanel(); updateGhost(); e.preventDefault(); return
     }
-    if (e.code === 'KeyQ' && frame) { match?.squadSkill(); e.preventDefault(); return }
-    if (e.code === 'KeyR' && frame) { match?.squadRecall(); e.preventDefault(); return }
+    if (e.code === 'KeyQ' && frame) { if (!e.repeat) uiAudio.play('uiCmd'); match?.squadSkill(); e.preventDefault(); return }
+    if (e.code === 'KeyR' && frame) { if (!e.repeat) uiAudio.play('uiCmd'); match?.squadRecall(); e.preventDefault(); return }
     if (e.code === 'Space' && frame) {
       const target = squadSelected ? frame.squad.center : {x: 960, y: 1140}
       stage.camera.look(world(target)); e.preventDefault(); return
     }
     if (e.code === 'Tab') {
+      uiAudio.play('uiTab')
       const idx = TABS.findIndex(t => t.id === activeTab)
       activeTab = TABS[(idx + 1) % TABS.length].id
       renderBuildDeck(); e.preventDefault(); return
@@ -1231,13 +1242,17 @@ export async function startFrontier({
   }
 
   const onKeyUp = e => keyPressed.delete(e.code)
-  const onBlur = () => { keyPressed.clear(); panDrag = null; wallDragStart = null }
+  const onBlur = () => { uiAudio.stop(); keyPressed.clear(); panDrag = null; wallDragStart = null }
   const onResize = () => stage.resize()
-  const unlockMusic = () => music?.unlock()
-  const syncVisibility = () => music?.setHidden(document.hidden)
+  const unlockAudio = () => { uiAudio.unlock(); music?.unlock() }
+  const syncVisibility = () => {
+    if (document.hidden) uiAudio.stop()
+    music?.setHidden(document.hidden)
+  }
   syncVisibility()
   const listeners = [
-    [window, 'pointerdown', unlockMusic, true], [window, 'keydown', unlockMusic, true],
+    [window, 'pointerdown', unlockAudio, true], [window, 'keydown', unlockAudio, true], [window, 'click', unlockAudio, true],
+    [panel, 'pointerover', e => { if (isUiHover(e)) uiAudio.play('uiHover') }],
     [document, 'visibilitychange', syncVisibility],
     [arena, 'pointermove', onMove], [arena, 'pointerdown', onDown],
     [window, 'pointerup', onUp], [arena, 'contextmenu', onContext],
@@ -1249,8 +1264,9 @@ export async function startFrontier({
   panel.addEventListener('click', e => {
     const btn = e.target.closest('button')
     if (!btn) return
-    if (btn.dataset.tab) { activeTab = btn.dataset.tab; renderBuildDeck(); return }
+    if (btn.dataset.tab) { uiAudio.play('uiTab'); activeTab = btn.dataset.tab; renderBuildDeck(); return }
     if (btn.dataset.build) { choose(btn.dataset.build); return }
+    if (!btn.dataset.action) uiAudio.play(btn.dataset.perk || btn.dataset.choice ? 'uiAction' : 'uiCmd')
     if (btn.dataset.perk) { match?.choosePerk(btn.dataset.perk); return }
     if (btn.dataset.poi && btn.dataset.choice) { match?.resolvePoi(btn.dataset.poi, btn.dataset.choice); return }
     if (btn.dataset.gotoPoi && frame) {
@@ -1274,7 +1290,21 @@ export async function startFrontier({
     }
     const act = btn.dataset.action
     if (!act) return
-    if (act === 'home') { const url = new URL(location.href); url.search = '?menu=1'; location.href = url.href; return }
+    if (act === 'home') {
+      uiAudio.play('uiNav')
+      const url = new URL(location.href)
+      url.search = '?menu=1'
+      if (muted) url.searchParams.set('muted', '1')
+      location.href = url.href
+      return
+    }
+    if (act === 'mode-toggle') uiAudio.play('uiTab')
+    else if (act === 'pause') uiAudio.play(paused ? 'uiClose' : 'uiPopup')
+    else if (act === 'guide-toggle') uiAudio.play(guideHidden ? 'uiPopup' : 'uiClose')
+    else if (act === 'dismiss-modal' || act === 'clear-inspect') uiAudio.play('uiClose')
+    else if (act === 'select-squad') uiAudio.play('uiGroup')
+    else if (['start-wave', 'early-wave', 'advance-chapter', 'retry-checkpoint', 'reset'].includes(act)) uiAudio.play('uiPlay')
+    else if (act !== 'load') uiAudio.play('uiCmd')
     if (act === 'reset') { chosen = null; inspecting = null; squadSelected = false; updateGhost(); match?.reset(frame?.mode); return }
     if (act === 'mode-toggle' && frame) { match?.setMode(frame.mode === 'campaign' ? 'endless' : 'campaign'); return }
     if (act === 'pause') { match?.pause(!paused); return }
@@ -1283,6 +1313,7 @@ export async function startFrontier({
       try {
         const raw = localStorage.getItem(SAVE_KEY)
         if (!raw) { notify('尚未找到本机存档。', true); return }
+        uiAudio.play('uiAction')
         match?.importSave(raw)
       } catch { notify('浏览器存储不可用，无法读档。', true) }
       return
@@ -1341,6 +1372,7 @@ export async function startFrontier({
   panel.addEventListener('change', e => {
     const sel = e.target.closest('select')
     if (!sel) return
+    uiAudio.play('click')
     const type = sel.dataset.select
     if (type === 'priority') match?.setArrivalPriority(sel.value)
     else if (type === 'gate-policy' && inspecting) match?.setGatePolicy(inspecting, sel.value)
@@ -1348,11 +1380,13 @@ export async function startFrontier({
   })
 
   mapCanvas.addEventListener('click', e => {
+    uiAudio.play('uiMinimap')
     const rect = mapCanvas.getBoundingClientRect()
     const p = {x: (e.clientX - rect.left) / rect.width * mapWidth, y: (e.clientY - rect.top) / rect.height * mapHeight}
     stage.camera.look(world(p))
   })
   mapCanvas.addEventListener('contextmenu', e => {
+    uiAudio.play('uiMinimap')
     e.preventDefault()
     const rect = mapCanvas.getBoundingClientRect()
     const p = {x: (e.clientX - rect.left) / rect.width * mapWidth, y: (e.clientY - rect.top) / rect.height * mapHeight}
@@ -1395,6 +1429,7 @@ export async function startFrontier({
     if (disposed) return
     disposed = true
     cancelAnimationFrame(raf)
+    uiAudio.stop()
     music?.dispose()
     match?.dispose()
     for (const [target, type, handler, opts] of listeners) target.removeEventListener(type, handler, opts)

@@ -1,6 +1,10 @@
 import {point,polar,sat,hash} from './brush.mjs'
 import {drawSpellLanding,drawSpellTravel} from './spell-art.mjs'
+import {searingFlight} from './searing-arrow.mjs'
 import {drawWeaponProjectile} from './weapon-art.mjs'
+import {drawOrbFlightAccent,drawOrbContactAccent} from './weapon-shared.mjs'
+import {Vector3} from 'three'
+const head=new Vector3(),tangent=new Vector3()
 
 const TAU=Math.PI*2
 // WC elemental contacts may land on a SC actor. Use the hit supplied by
@@ -99,7 +103,40 @@ function arcPoint(s,t,to){
   return p
 }
 
-export function projectile(b,models,s,to,age) {
+export function projectile(b,models,s,to,age,heroArt) {
+  if((s.attackSpellId??s.id)==='AHfa')return searingFlight(b,s,to,age,heroArt)
+  if(s.attackSpellId || s.projectileKey){
+    const impact=age-s.travel
+    if(impact>=0 && s.missed)return
+    const u=s.travel>0?sat(age/s.travel):1
+    head.lerpVectors(s.start,to,u)
+    head.y+=4*s.arch*u*(1-u)
+    tangent.subVectors(to,s.start)
+    tangent.y+=4*s.arch*(1-2*u)
+    tangent.normalize()
+    if(s.projectileKey && heroArt?.enabled &&
+        heroArt.particles.render(s.projectileKey,head,tangent,age,impact<0?Infinity:Math.max(.0001,s.travel),1,s.seed)){
+      // A real equipment orb can supplement a physical arrow. The colour
+      // marker for an autocast attack is not a second equipment payload.
+      if(!s.id && !s.attackSpellId && s.orb){
+        if(impact<0)drawOrbFlightAccent(b,head,tangent,age,s,bolt)
+        else drawOrbContactAccent(b,to,impact/.28,s,bolt)
+      }
+      if(impact>=0 && (s.id||s.attackSpellId))heroArt.landing(s,to,impact)
+      return
+    }
+    if(s.attackSpellId){
+      if(impact<0 && heroArt?.travel(s,head,tangent,age))return
+      if(impact>=0 && heroArt?.landing(s,to,impact))return
+      // Cold pack or no optional artwork. Keep one compact projectile
+      // rather than re-entering the base weapon's trail and impact.
+      if(impact<0){
+        b.glow(head,8,s.pal[0],.74)
+        b.shard(tangent.multiplyScalar(-10).add(head),head,2,s.pal,1)
+      }else if(impact<.25)spark(b,to,s.pal,impact/.25,12,s.seed,s.reduced?3:5)
+      return
+    }
+  }
   if(drawWeaponProjectile(b,models,s,to,age,spark,bolt))return
   const {start,plan:{shape},pal,travel,seed,key}=s
   const t=sat(age/Math.max(.01,travel)), impact=age-travel
@@ -114,6 +151,7 @@ export function projectile(b,models,s,to,age) {
   if(t<1 && travel>0){
     const p=arcPoint(s,t,to), prev=arcPoint(s,t-.01,to)
     const dir=p.clone().sub(prev).normalize()
+    if(s.id && heroArt?.travel(s,p,dir,age))return
     // The installed ensnare model is a stationary enclosure. Throw the
     // bundled net in flight and unfold the model only after attachment.
     const skin=shape!=='net' && key && models.render(key,p,dir,age,travel,1)
@@ -153,10 +191,11 @@ export function projectile(b,models,s,to,age) {
     if(!skin)b.glow(p,size*.76,pal[1],1)
     if(large)b.pulse(p,pal[0],2.6)
   }
-  if(impact>=0) {
+  if(impact>=0 && !s.missed) {
     // Instant spell damage has already landed. Leave a short trace
     // instead of scheduling an invented second impact after the hit.
-    if(s.id && travel===0 && impact<.14)b.line(start,to,1.2,pal[1],1-impact/.14,.35)
+    if(s.id && !s.missed && travel===0 && impact<.14 && !s.projectileKey)b.glow(to,9,pal[1],1-impact/.14)
+    if(!s.attackSpellId && heroArt?.landing(s,to,impact))return
     if(drawSpellLanding(b,s,to,impact))return
     spark(b,to,pal,impact/.34,large?38:shape==='bullet'?12:19,seed,large?15:7)
     if(large && s.radius>0)b.arc(to,s.radius*sat(impact/.29),0,TAU,1.8,pal[0],sat(1-impact/.34),0,true)

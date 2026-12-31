@@ -1,36 +1,37 @@
-// Artwork coordinates on each 2172 x 724 master. A pixel on either axis
-// has the same size. The only variable spans are cuts between fixed fittings.
+import plates from '../../../../assets/hud/21/plates.json' with {type:'json'}
 import {fantasyFrames} from './fantasy.mjs'
 
-export const atlasWidth = 2172
-export const atlasHeight = 724
-export const dies = {
+export const atlasWidth=2172
+export const atlasHeight=724
+const headers={
   ...fantasyFrames,
-  zerg: {
-    header: [44,125,804,1040,30,65,108,154], rail: [357,686], gauge:.42,
-    deck: [52,2125,162,697], pitch:.615, insert:[708,1026],
-    joins:[[552,1690],[718,1723]],
-    radar:[86,333,387,638], unit:[422,607], squad:[638,1102],
-    radio:[1140,329,1305,635], skills:[1345,359,1773,630], orders:[1800,2091],
-  },
-  protoss: {
-    header: [26,183,848,1037,30,63,123,149], rail:[270,730], gauge:.39,
-    deck: [28,2142,171,702], pitch:.605, insert:[643,886],
-    joins:[[538,1764],[725,1725]],
-    radar:[63,329,353,617], unit:[402,587], squad:[607,1080],
-    radio:[1116,307,1302,580], skills:[1338,351,1800,619], orders:[1821,2116],
-  },
-  terran: {
-    header: [55,140,970,1049,43,102,170,207], rail:[380,640], gauge:.33,
-    deck: [62,2126,252,690], pitch:.715, insert:[675,970],
-    joins:[[534,1755],[670,1752]],
-    radar:[87,342,343,606], unit:[416,563], squad:[602,1117],
-    radio:[1164,360,1335,611], skills:[1379,382,1777,610], orders:[1827,2092],
-  },
+  zerg:{header:[44,125,804,1040,30,65,108,154], headerRail:[357,686], gauge:.42},
+  protoss:{header:[26,183,848,1037,30,63,123,149], headerRail:[270,730], gauge:.39},
+  terran:{header:[55,140,970,1049,43,102,170,207], headerRail:[380,640], gauge:.33},
+}
+
+// Grid extents cover all touched texels, just as in the baker's glass
+// check. Layout below uses the exact logical cell size about this centre.
+const bounds=([l,t,r,b])=>[Math.floor(l),Math.floor(t),Math.ceil(r),Math.ceil(b)]
+function makeDies(rules) {
+  return Object.fromEntries(Object.entries(plates[rules]).map(([race,d])=>[race,{
+    ...headers[race],...d,rules,
+    commandGrid:bounds(d.commandGrid),
+    ...(d.inventoryGrid ? {inventoryGrid:bounds(d.inventoryGrid)} : {}),
+  }]))
+}
+const byRule={starcraft:makeDies('starcraft'),warcraft:makeDies('warcraft')}
+
+// The one-argument interface is retained for isolated artwork tools.
+export const dies=Object.fromEntries(Object.keys(headers).map(race=>[
+  race, (fantasyFrames[race] ? byRule.warcraft : byRule.starcraft)[race],
+]))
+export function dieFor(race,rules) {
+  return rules ? byRule[rules][race] : dies[race]
 }
 
 export function headerLayout(race,screenW) {
-  const {header:[l,a,b,r,t,c,d],rail,gauge:nominal}=dies[race]
+  const {header:[l,a,b,r,t,c,d],headerRail:rail,gauge:nominal}=headers[race]
   const port=Math.min(342,Math.max(284,screenW*.21),screenW*.36)
   const bank=Math.min(528,Math.max(386,screenW*.325),screenW*.63)
   const caps=rail[0]-l+r-rail[1]
@@ -41,20 +42,59 @@ export function headerLayout(race,screenW) {
   }
 }
 
-export function instruments(race) {
-  const {deck:[l,r,,bottom],pitch,radar,radio,skills,orders,unit,squad}=dies[race]
+export function instruments(race,rules) {
+  const die=dieFor(race,rules)
+  const {deck:[l,r,,bottom],pitch,insert,radar,inspector,radio,inventory,inventoryGrid,commands,commandGrid,radarRail}=die
   const y0=234-bottom*pitch
   const inset=([x,t,right,b],anchor)=>({
     l:x,t,r:right,b,x:(x-anchor)*pitch,y:y0+t*pitch,
     width:(right-x)*pitch,height:(b-t)*pitch,
   })
-  const left=([a,b])=>((a+b)/2-l)*pitch
   const right=(a,b)=>(r-(a+b)/2)*pitch
+  const side=Math.round(die.cell.side*pitch)
+  const gapX=Math.round(die.cell.gapX*pitch),gapY=Math.round(die.cell.gapY*pitch)
+  const gridWidth=cols=>cols*side+(cols-1)*gapX
+  const gridHeight=3*side+2*gapY
+  const gridY=rect=>y0+(rect[1]+rect[3])*pitch/2
+  const inspectorLeft=(inspector[0]-l)*pitch+6
+  const inspectorRight=(r-inspector[2])*pitch+6
+  // Warcraft places the portrait left of the variable central rail; StarCraft places it right.
+  const radioAnchor=radio[2]<=insert[0] ? l : r
+  const railSlots={}
+  if (radarRail?.slots) {
+    for (const [k,slot] of Object.entries(radarRail.slots)) {
+      railSlots[k]=inset(slot,l)
+    }
+  }
   return {
-    y0,radar:inset(radar,l), radio:inset(radio,r),
-    unit:left(unit),selection:(squad[0]-l)*pitch+6, selectionEnd:(r-squad[1])*pitch+6,
-    skills:right(skills[0],skills[2]), orders:right(...orders),
-    top:y0+skills[1]*pitch,cutoff:y0+skills[3]*pitch,
+    y0,
+    side,gapX,gapY,
+    commandCols:die.commandCols,
+    radar:inset(radar,l),
+    radarPlot:inset(die.radarPlot,l),
+    radio:inset(radio,radioAnchor),
+    inventory:inventory ? inset(inventory,r) : undefined,
+    commands:inset(commands,r),
+    railSlots,
+    radarIconSize:(radarRail?.iconSize ?? 28)*pitch,
+    inspectorLeft,
+    inspectorRight,
+    inspectorTop:y0+inspector[1]*pitch,
+    inspectorBottom:y0+inspector[3]*pitch,
+    selection:inspectorLeft,
+    selectionEnd:inspectorRight,
+    invRight:inventoryGrid ? right(inventoryGrid[0],inventoryGrid[2]) : undefined,
+    invTop:inventoryGrid ? gridY(inventoryGrid)-gridHeight/2 : undefined,
+    invBottom:inventoryGrid ? gridY(inventoryGrid)+gridHeight/2 : undefined,
+    invWidth:inventoryGrid ? gridWidth(2) : undefined,
+    invHeight:inventoryGrid ? gridHeight : undefined,
+    cardRight:right(commandGrid[0],commandGrid[2]),
+    cardTop:gridY(commandGrid)-gridHeight/2,
+    cardBottom:gridY(commandGrid)+gridHeight/2,
+    cardWidth:gridWidth(die.commandCols),
+    cardHeight:gridHeight,
+    top:y0+commands[1]*pitch,
+    cutoff:y0+commands[3]*pitch,
   }
 }
 

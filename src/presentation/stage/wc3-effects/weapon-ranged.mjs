@@ -170,7 +170,7 @@ export function drawBomb(b,models,s,to,age,spark) {
     b.glow(p, 9.5, pal[0], .68)
     return
   }
-  if (impact < 0) return
+  if (impact < 0 || isWhiff(s)) return
   const u = sat(impact / .34), fade = (1 - u) ** 2
   const ringR = (10 + Math.max(22, s.radius) * .88) * sat(u * 1.35)
   b.arc(to, ringR, 0, TAU, 1.8, pal[0], fade * .82, .6, true)
@@ -300,7 +300,7 @@ export function drawGlaive(b,models,s,to,age,spark,bolt) {
     return
   }
 
-  if (impact >= 0) {
+  if (impact >= 0 && !isWhiff(s)) {
     const u = sat(impact / .32), fade = (1 - u) ** 2
     const dir = safeDir(s.start, to)
     if (siegeBlade) {
@@ -315,99 +315,61 @@ export function drawGlaive(b,models,s,to,age,spark,bolt) {
   }
 }
 
-/** Ashenvale bowstring snap-to-arrow release, Elune starlight arrows, and
- * Human/Orc tower heavy ballista bolts. */
-export function drawArrow(b,models,s,to,age,spark,bolt) {
-  const travel = Math.max(.01, s.travel), impact = age - s.travel
-  const {start,pal,seed,key} = s
-  const raw = rawOf(s)
-  const towerBolt = raw === 'hgtw' || raw === 'owtw' || key === 'wcfx_uhgtw' || key === 'wcfx_uowtw'
-  const starArrow = raw === 'Emoo'
-  const darkArrow = raw === 'Nbrn'
-  const seaArrow = raw === 'Nngs' || key === 'wcfx_uNngs'
-  const dir0 = safeDir(start, to)
-  const side0 = perpSide(dir0)
-
-  // Bowstring snap-to-arrow handoff during initial 0.078s (bow units only).
-  if (!towerBolt && age >= 0 && age < .078) {
-    const u = age / .078, fade = (1 - u) ** 1.35
-    const limbSpan = 10.5
-    const limbBack = start.clone().addScaledVector(dir0, -2.2)
-    const topLimb = limbBack.clone().addScaledVector(side0, limbSpan * .62).add(point(0, limbSpan * .78, 0))
-    const botLimb = limbBack.clone().addScaledVector(side0, -limbSpan * .62).add(point(0, -limbSpan * .78, 0))
-    const snapFwd = -5.5 * (1 - sat(u * 1.65)) + Math.sin(u * Math.PI * 5) * 1.4 * (1 - u)
-    const nock = start.clone().addScaledVector(dir0, snapFwd)
-    b.line(topLimb, nock, .52 * fade + .12, pal[1], .88 * fade)
-    b.line(botLimb, nock, .52 * fade + .12, pal[1], .88 * fade)
-    b.glow(nock, starArrow ? 12 : 7.5, pal[1], .82 * fade)
-  } else if (towerBolt && age >= 0 && age < .09) {
-    // Tower embrasure firing flash & timber dust puff.
-    drawReleaseFlash(b, start, dir0, pal, age, 13, .09)
-    if (!s.reduced) {
-      const puff = start.clone().addScaledVector(dir0, 7)
-      b.sprite('dust', puff, 16, 14, age * 36, 0xa89279, .45 * (1 - age / .09), seed, true)
-    }
+// ArrowMissile and MoonPriestessMissile are CORN-only HD assets. The
+// attack rig already animates the string. Never add a second shaft, a
+// glowing nock or fletching over an available native missile.
+function physicalArrow(b, tip, dir, tower, dark) {
+  const length=tower?28:22
+  const side=perpSide(dir),up=orthoUp(dir,side)
+  const tail=tip.clone().addScaledVector(dir,-length)
+  const neck=tip.clone().addScaledVector(dir,tower?-6:-4.5)
+  const fletch=tail.clone().addScaledVector(dir,5)
+  b.ink.link(tail,neck,tower?1.25:.82,dark?0x59412f:0xa17845,1)
+  // Crossed steel planes stay legible on both horizontal and aerial shots.
+  for (const plane of [side,up]) {
+    const width=tower?1.85:1.3
+    const a=neck.clone().addScaledVector(plane,width)
+    const c=neck.clone().addScaledVector(plane,-width)
+    b.ink.tri(a,tip,c,0xa9adb1,1)
+    const vane=tail.clone().addScaledVector(plane,tower?2.25:1.55)
+    b.ink.tri(tail,fletch,vane,dark?0x594566:0xd3b887,.94)
   }
+}
 
-  if (age < s.travel && s.travel > 0) {
-    const u = sat(age / travel)
-    const arch = towerBolt ? Math.min(12, s.arch * .5) : Math.min(20, s.arch * .8)
-    s.emitterArch = arch
-    const p = parabola(start, to, arch, u)
-    const prev = parabola(start, to, arch, Math.max(0, u - .02))
-    const dir = safeDir(prev, p)
-    const side = perpSide(dir)
-    const skin = key && models.render(key, p, dir, age, travel, towerBolt ? 1.08 : 1)
-    const tail = Math.min(u, (towerBolt ? .11 : .095) / travel)
-    const steps = trailSteps(s, 6, 3)
-    let last = p
-    for (let j = 1; j <= steps; j++) {
-      const q = parabola(start, to, arch, Math.max(0, u - tail * j / steps))
-      const k = 1 - j / (steps + 1)
-      if (darkArrow) b.ink.link(last, q, 2.6 * k, 0x180a2c, .68 * k)
-      b.line(last, q, (towerBolt ? 3.2 : 2.3) * k, pal[0], .38 * k)
-      b.line(last, q, (towerBolt ? .95 : .68) * k, pal[1], .94 * k)
-      if (starArrow && !s.reduced && j % 2 === 0) {
-        b.glow(q, 4.2 * k, 0xffffff, .75 * k)
-      }
-      last = q
+export function drawArrow(b,models,s,to,age,spark,bolt) {
+  const {start,seed,key,travel}=s
+  const raw=rawOf(s)
+  const tower=raw==='hgtw' || raw==='owtw'
+  if (age<travel && travel>0) {
+    const u=sat(age/travel)
+    const arch=tower?Math.min(12,s.arch*.5):Math.min(20,s.arch*.8)
+    s.emitterArch=arch
+    const p=parabola(start,to,arch,u)
+    // Exact tangent at release as well as in flight. A zero-length first
+    // segment would orient every arrow along +X for its first frame.
+    const dir=to.clone().sub(start)
+    dir.y+=4*arch*(1-2*u)
+    if (dir.lengthSq()<1e-8) return
+    dir.normalize()
+    if (!key || !models.render(key,p,dir,age,travel,tower?1.08:1)) {
+      physicalArrow(b,p,dir,tower,raw==='Nbrn')
     }
-
-    const shaftLen = Math.min(towerBolt ? 28 : 22, Math.max(9, start.distanceTo(p) + 6))
-    const back = p.clone().addScaledVector(dir, -shaftLen)
-    if (!skin) {
-      const woodHex = raw === 'owtw' ? 0x4f311b : towerBolt ? 0x6b492a : darkArrow ? 0x261538 : 0x69573f
-      b.ink.link(back, p, towerBolt ? 1.35 : .88, woodHex, .96)
-      b.line(back, p, towerBolt ? .56 : .38, pal[1], .95)
-      b.shard(p.clone().addScaledVector(dir, towerBolt ? -8 : -6), p, towerBolt ? 2.9 : 2.1, pal, 1)
-    }
-    // Clear tail fletching vanes so arrows & tower bolts read crisply at 40° camera.
-    const vaneRoot = p.clone().addScaledVector(dir, -shaftLen + 5.5)
-    for (const sign of [-1, 1]) {
-      const vaneTip = back.clone().addScaledVector(side, sign * (towerBolt ? 3.8 : 2.9)).add(point(0, 1.1, 0))
-      b.light.tri(vaneRoot, back, vaneTip, pal[1], .85, .7, .92)
-    }
-    if (seaArrow && bolt && !s.reduced) {
-      bolt(b, back, p, pal, seed + Math.floor(age * 30), .78, .7)
-    }
-    drawOrbFlightAccent(b, p, dir, age, s, bolt)
-    b.glow(p, towerBolt ? 11 : starArrow ? 13 : 8.5, pal[0], skin ? .58 : .96)
-    if (starArrow) {
-      b.line(lift(p, -6), lift(p, 6), .8, 0xffffff, .92)
-      b.line(p.clone().addScaledVector(side, -6), p.clone().addScaledVector(side, 6), .8, 0xffffff, .92)
-    }
+    drawOrbFlightAccent(b,p,dir,age,s,bolt)
     return
   }
-
-  if (impact >= 0) {
-    const u = sat(impact / .28), fade = (1 - u) ** 2
-    if (starArrow) {
-      b.sprite('flash', to, 34, 34, 0, 0xffffff, .88 * fade)
-      b.line(lift(to, -11 * (1 - u * .3)), lift(to, 11 * (1 - u * .3)), 1.1 * fade, 0xffffff, .92 * fade)
+  if (isWhiff(s)) return
+  const u=sat((age-travel)/.16)
+  if (u<1) {
+    const fade=(1-u)**2
+    const count=s.reduced?2:3
+    for (let i=0;i<count;i++) {
+      const a=seed+i*TAU/count
+      const chip=polar(to,2+6*u,a,4*u-7*u*u)
+      const end=polar(to,1+4*u,a,1.5+4*u-7*u*u)
+      b.ink.link(chip,end,.75,0xb59567,.8*fade,.18)
     }
-    spark(b, to, pal, u, towerBolt ? 18 : 14, seed, s.reduced ? 3 : 6)
-    drawOrbContactAccent(b, to, u, s, bolt)
   }
+  drawOrbContactAccent(b,to,sat((age-travel)/.28),s,bolt)
 }
 
 /** Headhunter / Berserker / Orc Burrow spears (hardwood shaft + splayed tail
@@ -444,20 +406,19 @@ export function drawSpear(b,models,s,to,age,spark,bolt) {
     const side = perpSide(dir)
     const skin = key && models.render(key, p, dir, age, travel, 1.06)
 
-    // Always draw crisp spear shaft & splayed tail feathers so long spears read cleanly in battle.
+    // Native spears already include the shaft and vanes.
     const fullLen = quill ? 19 : raw === 'edry' ? 27 : 31
     const len = Math.min(fullLen, Math.max(11, start.distanceTo(p) + 8))
     const butt = p.clone().addScaledVector(dir, -len)
     const neck = p.clone().addScaledVector(dir, -7.5)
     const shaftHex = raw === 'edry' ? 0x4c5e28 : quill ? 0x3b2d22 : 0x5c381c
-    b.ink.link(butt, neck, skin ? .95 : 1.45, shaftHex, skin ? .78 : .96)
-    b.line(butt, neck, .42, berserk ? 0xffb37a : pal[1], .76)
     if (!skin) {
+      b.ink.link(butt, neck, 1.45, shaftHex, .96)
       b.shard(neck, p, quill ? 2.2 : 2.9, poisoned ? pal : [0xc8d2dc, 0xffffff, 0x46505a], .98)
     }
 
     // Distinct splayed tail feathers (尾羽) near the rear of the spear shaft.
-    if (!quill) {
+    if (!skin && !quill) {
       const fRoot = butt.clone().addScaledVector(dir, 7.5)
       const fMid = butt.clone().addScaledVector(dir, 2.5)
       const featherHue = poisoned ? 0x57e84b : berserk ? 0xf2293a : 0xe85a24
@@ -492,7 +453,7 @@ export function drawSpear(b,models,s,to,age,spark,bolt) {
     return
   }
 
-  if (impact >= 0) {
+  if (impact >= 0 && !isWhiff(s)) {
     const u = sat(impact / .28), fade = (1 - u) ** 1.9
     const dir = safeDir(start, to)
     // Brief impaled-shaft flash along arrival vector.
@@ -570,7 +531,7 @@ export function drawAxe(b,models,s,to,age,spark,bolt) {
     return
   }
 
-  if (impact >= 0) {
+  if (impact >= 0 && !isWhiff(s)) {
     const u = sat(impact / .28), fade = (1 - u) ** 1.9
     b.line(lift(to, 10 * (1 - u * .4)), lift(to, -5), 2.0 * fade, 0xffffff, .92 * fade)
     spark(b, to, pal, u, 17, seed, s.reduced ? 4 : 7)
@@ -632,7 +593,7 @@ export function drawWeb(b,models,s,to,age,spark) {
     return
   }
 
-  if (impact >= 0) {
+  if (impact >= 0 && !isWhiff(s)) {
     const u = sat(impact / .34), fade = (1 - u) ** 1.8
     const spokes = s.reduced ? 4 : 7
     let prevRim
@@ -702,7 +663,7 @@ export function drawFlask(b,models,s,to,age,spark,bolt) {
     return
   }
 
-  if (impact >= 0) {
+  if (impact >= 0 && !isWhiff(s)) {
     const u = sat(impact / .35), fade = (1 - u) ** 1.85
     b.arc(to, 7 + 19 * u, 0, TAU, 1.4, pal[0], .82 * fade, 0, !s.target)
     b.sprite(potion ? 'whisp' : 'blast', lift(to, 4), 34, 34, u * 48, pal[1], .88 * fade)
@@ -820,7 +781,7 @@ export function drawStone(b,models,s,to,age,spark) {
     return
   }
 
-  if (impact >= 0) {
+  if (impact >= 0 && !isWhiff(s)) {
     const u = sat(impact / .35), fade = (1 - u) ** 1.9
     const groundLocked = s.target == null
     const ringR = Math.max(20, s.radius || 28) * sat(u * 1.35)

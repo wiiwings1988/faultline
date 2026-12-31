@@ -197,6 +197,10 @@ export function canMine(w:World, worker:Actor, target:Actor):boolean {
     !w.actors.some(b=>b.hostGeyserId === target.id && b.hp > 0)
 }
 
+export function miningStyle(kind:Kind) {
+  return kind==='sc2_drone'?'drone_mine':kind==='sc2_probe'?'probe_mine':kind==='sc2_mule'?'mule_mine':'scv_mine'
+}
+
 /** Deposit shape controls slots. The selected rules control which wallet receives a delivery. */
 export function gatherCrossResource(w:World, actor:Actor, target:Actor, move:(p:Pos,reach:number)=>boolean):void {
   const h = actor.harvester!
@@ -273,7 +277,7 @@ export function gatherCrossResource(w:World, actor:Actor, target:Actor, move:(p:
       target.geyserReserve -= paid
       const host = w.findAny(target.hostGeyserId)
       if (host) host.geyserReserve = target.geyserReserve
-      w.collect(actor.team,wc ? paid : 0,wc ? 0 : paid)
+      w.collect(actor.team,wc ? paid : 0,wc ? 0 : paid,actor,target,true)
       if(paid>0)w.emit('mine',actor,target,'impact','wc_gold')
     }
     return
@@ -303,7 +307,7 @@ export function gatherCrossResource(w:World, actor:Actor, target:Actor, move:(p:
       const cut = Math.min(Number(data.data.A),capacity-h.gasCargo,target.hp)
       target.hp -= cut
       h.gasCargo += cut
-      w.emit('mine',actor,target,'impact',isWc3Kind(actor.kind)?'wc_wood':'scv_mine')
+      w.emit('mine',actor,target,'impact',isWc3Kind(actor.kind)?'wc_wood':miningStyle(actor.kind))
       if (target.hp <= 0 || h.gasCargo >= capacity) {
         h.reset()
         actor.route.reset()
@@ -321,7 +325,7 @@ export function gatherCrossResource(w:World, actor:Actor, target:Actor, move:(p:
     h.cargo = Math.min(Number(WC3_ABILITIES.Ahar.levelStats[0].data.C),target.geyserReserve)
     target.geyserReserve -= h.cargo
     source.geyserReserve = target.geyserReserve
-    if(isWc3Kind(actor.kind) && h.cargo>0)w.emit('mine',actor,target,'impact','wc_gold')
+    if(h.cargo>0)w.emit('mine',actor,target,'impact',isWc3Kind(actor.kind)?'wc_gold':miningStyle(actor.kind))
     actor.route.reset()
     return
   }
@@ -331,7 +335,7 @@ export function gatherCrossResource(w:World, actor:Actor, target:Actor, move:(p:
   const quantity = !scatter ? 4 : actor.kind === 'sc2_mule' ? (wc ? 12 : 25) :
     wc ? 5 : actor.kind==='wc3_ugho' ? 9 : (actor.kind==='wc3_hpea' || actor.kind==='wc3_opeo') ? 7 : 6
   if (h.extract(target,quantity,wc ? 1.65 : 1.45)) w.emit('mine',actor,target,'impact',
-    isWc3Kind(actor.kind)?(scatter?'wc_wood':'wc_gold'):scatter?'scv_mine':'probe_mine')
+    isWc3Kind(actor.kind)?(scatter?'wc_wood':'wc_gold'):miningStyle(actor.kind))
   const amount = h.cargo || h.gasCargo
   if (amount) {
     h.cargo = primary ? amount : 0

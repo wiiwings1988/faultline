@@ -266,7 +266,7 @@ function projector(k,table,i){
       edge.visible=hover&&!node.visible
       if(edge.visible)edge.material.opacity=.65+.15*sin(4*t)
       if(!node.visible)return
-      const map=room.mapId==='local'?room.region:room.mapId
+      const map=room.mapId==='local'?(room.region??room.preview):room.mapId
       tick(t+i*1.46,map,room.status==='playing')
       glow.material.opacity=.066+.017*sin(2.67*t+i)
     }
@@ -366,7 +366,8 @@ export async function buildVenue(kit,renderer,terrace=false,yieldIfBusy=async()=
     hasProjection(index){return !!desks[index]?.node.visible},
     updateDesks(time,hover,occupied,local){
       for(let i=0;i<desks.length;i++){
-        const room=i===local?.index&&local.mapId ? local : occupied.get(i)??(i===local?.index?local:null)
+        const own=i===local?.index ? local : null
+        const room=own?.mapId && (own.mapId!=='local'||own.region) ? own : occupied.get(i)??own
         desks[i].update(time,i===hover,room)
       }
     },

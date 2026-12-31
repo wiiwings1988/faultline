@@ -1,0 +1,59 @@
+/* The two display sizes share the live V19 image, tint and optical bounds. */
+#game-shell .vs-room{--desk-grain:url("data:image/svg+xml,%3Csvg viewBox='0 0 165 115' xmlns='http://www.w3.org/2000/svg' width='165' height='115'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.31 .75' numOctaves='4' stitchTiles='stitch' seed='15'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)' opacity='.55'/%3E%3C/svg%3E")}
+.vs-seal{
+  --light:1.52;--shape:.90;--tint:188;--sat:56%;
+  box-sizing:border-box;position:relative;display:inline-grid;place-items:center;
+  flex-shrink:0;width:var(--dia);height:var(--dia);border-radius:50%;
+  background:conic-gradient(from 13deg,#f2bf6b,#875023 9%,#361d0b 18%,#fae1a9 27%,#92592e 36%,#2c1307 49%,#d79038 63%,#ffecb5 75%,#63371d 82%,#fff3cf 94%,#efbf6e);
+  box-shadow:0 2px 3px #030200c9;
+  isolation:isolate;
+}
+.vs-seal::before,.vs-seal::after{content:"";position:absolute;border-radius:50%;pointer-events:none;box-sizing:border-box}
+.vs-seal::before{
+  inset:1.35px;z-index:-2;border:1px solid #180e05;
+  background:radial-gradient(ellipse at 42% 120%,hsla(var(--tint),80%,62%,.30),transparent 54%),
+    radial-gradient(ellipse at 60% -12%,hsla(var(--tint),80%,79%,.16),transparent 50%),
+    var(--desk-grain),linear-gradient(125deg,hsl(var(--tint),var(--sat),26%),hsl(var(--tint),var(--sat),11%) 42%,hsl(var(--tint),var(--sat),6%) 72%,hsl(var(--tint),var(--sat),18%));
+  background-blend-mode:normal,normal,soft-light,normal;
+  box-shadow:inset 0 -1px 1px #fac48677,inset 0 3px 5px #020301ae,inset 0 0 12px #040302a3
+}
+.vs-seal::after{z-index:-1;inset:5%;border:1px solid #f1ddba35}
+.vs-seal img{
+  width:calc(100% * var(--shape));height:calc(100% * var(--shape));position:absolute;inset:0;margin:auto;
+  object-fit:contain;pointer-events:none;user-select:none;
+  filter:brightness(var(--light)) contrast(1.1) saturate(.84) drop-shadow(0px 1.4px 1px #090400) drop-shadow(0 -.55px .34px #ffe9ae99);
+}
+.vs-seal[data-race=wc_nightelf]{--tint:166;--sat:76%;--light:1.56;--shape:.922}
+.vs-seal[data-race=terran]{--tint:213;--sat:39%;--light:1.41;--shape:.779}
+.vs-seal[data-race=wc_orc]{--tint:7;--sat:80%;--light:1.69;--shape:.911}
+.vs-seal[data-race=zerg]{--tint:278;--sat:60%;--light:1.945;--shape:.895}
+.vs-seal[data-race=wc_undead]{--tint:200;--sat:58%;--light:1.53;--shape:.83}
+.vs-seal[data-race=protoss]{--tint:219;--sat:86%;--light:1.855;--shape:.90}
+.vs-seal[data-race=wc_human]{--tint:32;--sat:92%;--light:1.35;--shape:.893}
+.vs-crests{display:flex;justify-content:center;align-items:center;width:100%}
+/* Keep the entire cell interactive, even around a smaller inactive seal. */
+#game-shell .vs-room .vs-crests .vs-crest{
+  flex:0 0 calc(100% / 7);aspect-ratio:1;padding:0;border-radius:50%;--dia:73%
+}
+.vs-crest .vs-seal{height:auto;aspect-ratio:1;box-shadow:0 2px 5px #030305;transition:transform .15s,box-shadow .15s}
+.vs-crest[aria-pressed=true] .vs-seal{
+  transform:scale(1.12);
+  box-shadow:0 0 0 1px #251707,0 0 0 2.5px #ffda89,0 0 9px 3px #d4822bb3
+}
+.vs-crest[aria-pressed=true] .vs-seal::before{
+  box-shadow:inset 0 -1px 2px #ffcd89a8,inset 0 0 15px hsla(var(--tint),90%,70%,.52)
+}
+#game-shell .vs-room .vs-crest:is(:hover,:focus-visible) .vs-seal{filter:brightness(1.2)}
+#game-shell .vs-room .vs-crest:is(:hover,:focus-visible)::after{
+  position:absolute;content:attr(aria-label);bottom:100%;left:50%;transform:translateX(-50%);
+  pointer-events:none;padding:.38em .75em;font-size:max(13px,var(--vs-size));font-weight:600;
+  color:var(--vs-ink);background:var(--vs-panel);border:1px solid var(--vs-bevel);box-shadow:0 4px 10px #000a
+}
+#game-shell .vs-room .vs-crest:first-child::after{left:0;transform:none}
+#game-shell .vs-room .vs-crest:last-child::after{left:auto;right:0;transform:none}
+.vs-slot .vs-seal::before,.vs-radio .vs-seal::before{inset:1px;box-shadow:inset 0 2px 3px #100703bc}
+.vs-slot .vs-seal::after,.vs-radio .vs-seal::after{border:none}
+.vs-slot .vs-seal img,.vs-radio .vs-seal img{
+  filter:brightness(calc(var(--light) + .12)) contrast(1.18) saturate(.82) drop-shadow(0 1.2px .65px #0b0502)
+}
+.vs-radio .vs-seal{--dia:24px}

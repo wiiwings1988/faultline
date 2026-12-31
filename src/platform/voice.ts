@@ -5,6 +5,12 @@ type Playback = {owner:number, priority:number, node?:AudioBufferSourceNode}
 const embedded = /^data:(?:audio\/[\w.+-]+|application\/(?:octet-stream|ogg));base64,/i
 const inactive = () => globalThis.document?.hidden || globalThis.document?.hasFocus?.() === false
 
+function audioOffset(source:string | Uint8Array):number {
+  if (source instanceof Uint8Array) return source.byteLength ? 0 : -1
+  const header=embedded.exec(source)
+  return header && source.length>header[0].length ? header[0].length : -1
+}
+
 /** One squad radio channel, sharing the game's unlocked audio device. */
 export class VoiceChannel {
   private ctx?: AudioContext
@@ -12,6 +18,7 @@ export class VoiceChannel {
   private current?: Playback
   private muted = false
   private clips?: Map<string | Uint8Array, AudioBuffer>
+  private readonly decoding = new Map<string | Uint8Array, Promise<AudioBuffer>>()
 
   /** A queued decode has no speaker until its audio source actually starts. */
   get speakingOwner(): number | undefined {
@@ -33,14 +40,8 @@ export class VoiceChannel {
     const ctx = this.ctx, output = this.output
     if (!ctx || !output || ctx.state !== 'running' || this.muted || inactive()) return false
     if (this.current && this.current.priority >= priority) return false
-    let offset = 0
-    if (source instanceof Uint8Array) {
-      if (source.byteLength === 0) return false
-    } else {
-      const header = embedded.exec(source)
-      if (!header || source.length === header[0].length) return false
-      offset = header[0].length
-    }
+    const offset=audioOffset(source)
+    if (offset<0) return false
     this.stop()
     const clip = {owner, priority}
     this.current = clip
@@ -48,25 +49,50 @@ export class VoiceChannel {
     return true
   }
 
+  // Reuse the already unlocked device. No source, speaker or playback
+  // priority exists until play() receives a real, audible game event.
+  prepare(clips:readonly (string | Uint8Array)[]):void {
+    const ctx=this.ctx
+    if (!ctx || ctx.state!=='running' || this.muted || inactive()) return
+    for (const source of clips) {
+      const offset=audioOffset(source)
+      if (offset<0 || this.clips?.has(source) || this.decoding.has(source)) continue
+      void this.decode(ctx,source,offset).catch(error=>console.warn('单位语音预解码失败，保留按需播放',error))
+    }
+  }
+
+  private decode(ctx:AudioContext, source:string | Uint8Array, offset:number):Promise<AudioBuffer> {
+    const pending=this.decoding.get(source)
+    if (pending) return pending
+    const job:Promise<AudioBuffer> = this.readClip(ctx,source,offset).then(buffer=>{
+      if (this.decoding.get(source)===job) {
+        const clips = this.clips ??= new Map<string | Uint8Array, AudioBuffer>()
+        if (clips.size >= 192) clips.delete(clips.keys().next().value!)
+        clips.set(source,buffer)
+      }
+      return buffer
+    }).finally(()=>{
+      if (this.decoding.get(source)===job) this.decoding.delete(source)
+    })
+    this.decoding.set(source,job)
+    return job
+  }
+
+  private async readClip(ctx:AudioContext, source:string | Uint8Array, offset:number) {
+    if (source instanceof Uint8Array) return ctx.decodeAudioData(new Uint8Array(source).buffer)
+    const binary = atob(source.slice(offset))
+    const bytes = new Uint8Array(binary.length)
+    for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i)
+    return ctx.decodeAudioData(bytes.buffer)
+  }
+
   private async start(clip:Playback, ctx:AudioContext, output:GainNode, source:string | Uint8Array, offset:number) {
     try {
       let buffer = this.clips?.get(source)
       if (!buffer) {
-        let bytes: Uint8Array
-        if (source instanceof Uint8Array) {
-          bytes = new Uint8Array(source.byteLength)
-          bytes.set(source)
-        } else {
-          const binary = atob(source.slice(offset))
-          bytes = new Uint8Array(binary.length)
-          for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i)
-        }
-        buffer = await ctx.decodeAudioData(bytes.buffer as ArrayBuffer)
-        // A stop or a higher priority line also cancels a pending decode.
+        buffer = await this.decode(ctx,source,offset)
+        // A stop or higher priority line cancels playback even on a shared decode.
         if (this.current !== clip) return
-        const clips = this.clips ??= new Map<string | Uint8Array, AudioBuffer>()
-        if (clips.size >= 192) clips.delete(clips.keys().next().value!)
-        clips.set(source, buffer)
       }
       if (ctx.state !== 'running' || inactive()) return this.stop()
       const node = ctx.createBufferSource()
@@ -98,11 +124,12 @@ export class VoiceChannel {
 
   clearClips():void {
     this.stop()
+    this.decoding.clear()
     this.clips?.clear()
   }
 
   dispose():void {
-    this.stop()
+    this.clearClips()
     this.clips = undefined
     this.ctx = undefined
     this.output = undefined

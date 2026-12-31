@@ -1,7 +1,8 @@
 // PLACEHOLDER_SC2. Inspect currently seen non-WC3 actors/entities in a mixed
 // match and derive the normal-death assets each seen variant will need.
 import {D, isEnemyOfViewer} from '../../../domain/shared.ts'
-import {sc2DataActorForKind} from '../../../units/sc2-gamedata.generated.ts'
+import {fieldActorData} from '../sc2/hero-rigs.mjs'
+import {HERO_RIGS} from '../../sc2/hero-rigs.generated.ts'
 import {isSc2Kind} from '../../../units/sc2-terran.ts'
 import {isWc3Kind} from '../../../units/wc3-catalog.ts'
 import {SC2_MODEL_PACKS as BASE_SC2_MODEL_PACKS} from '../../sc2/manifest.ts'
@@ -10,7 +11,7 @@ import {suitVersion} from '../marauder/rig.mjs'
 import {remainsKey} from './cross-remains.mjs'
 import {fieldKind} from './field.mjs'
 
-const SC2_PACKS = {...BASE_SC2_MODEL_PACKS, ...SC2_CAMPAIGN_MODEL_PACKS}
+const SC2_PACKS = {...BASE_SC2_MODEL_PACKS, ...SC2_CAMPAIGN_MODEL_PACKS, ...HERO_RIGS}
 export const AUTHORED_GUARD_KEYS = new Set(['firebat', 'marine', 'scv', 'medic', 'reaper', 'ghost'])
 
 const LOW_BACK = 'sc2:marauder:02d'
@@ -34,8 +35,8 @@ export function suitVersionForTag(tag, entity) {
   return tag?.startsWith('sc2:marauder:') ? suitVersion(entity) : null
 }
 
-export function normalDeathModelKeysForKind(kind) {
-  const actorData = sc2DataActorForKind(kind)
+export function normalDeathModelKeysForKind(kind,modelKey=kind) {
+  const actorData = fieldActorData(kind,modelKey)
   const normal = actorData?.deaths?.Normal
   const raw = normal?.variationModelKeys?.length
     ? normal.variationModelKeys
@@ -94,7 +95,7 @@ export function collectGuardLossTargets(actors, wantedTag) {
     if (tag.startsWith('sc2:')) {
       const suitVer = suitVersionForTag(tag, entity)
       const mirrorArmor = kind === 'sc2_marauder' && suitVer !== '04A' && Boolean(entity.mirrorArmor)
-      const deathKeys = normalDeathModelKeysForKind(kind)
+      const deathKeys = normalDeathModelKeysForKind(kind,tag.slice(4))
       if (deathKeys.length > 0) {
         for (const modelKey of deathKeys) {
           const variantKey = suitVer

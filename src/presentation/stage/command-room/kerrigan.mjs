@@ -21,10 +21,19 @@ function surface(base,veinLight,eyeLight){
     const eyes=new MeshStandardNodeMaterial({name:base.name,map:base.map,
       normalMap:base.normalMap,roughness:.27,metalness:0,envMapIntensity:.23})
     const p=positionGeometry
-    const iris=abs(p.x).sub(.014).div(.0034).pow2().add(p.y.sub(.737).div(.0038).pow2())
-      .negate().exp()
-    const glint=texture(base.emissiveMap).rgb.mul(vec3(3,4,7))
-    eyes.emissiveNode=vec3(.018,.009,.059).add(iris.mul(vec3(.135,.16,.73))).add(glint).mul(eyeLight)
+    // Focus both irises just inside the centre of the orbital opening. A
+    // dark pupil and a hard scarlet rim stay distinct under the sky flashes.
+    const x=abs(p.x).sub(.01335).div(.0036),y=p.y.sub(.7365).div(.0034)
+    const radius=x.pow2().add(y.pow2())
+    const iris=smoothstep(.59,1.28,radius).oneMinus()
+    const ring=smoothstep(.04,.28,abs(radius.sub(.41))).oneMinus()
+    const pupil=smoothstep(.06,.19,x.pow2().mul(2.25).add(y.pow2()))
+    const glint=dot(texture(base.emissiveMap).rgb,vec3(.27,.41,.32))
+    const spark=x.add(.29).pow2().add(y.sub(.26).pow2()).mul(-29).exp()
+    eyes.color.setRGB(.51,.105,.15)
+    eyes.emissiveNode=vec3(.19,.001,.002).add(iris.mul(vec3(1.62,.011,.006)))
+      .add(ring.mul(vec3(1.24,.054,.009))).add(glint.mul(vec3(2.17,.043,.012)))
+      .mul(pupil.mul(.92).add(.08)).add(spark.mul(vec3(1.86,.61,.28))).mul(eyeLight)
     return eyes
   }
   if(base.name==='sm_ki_matHair'){
@@ -74,76 +83,6 @@ function surface(base,veinLight,eyeLight){
   return m
 }
 
-// The hand in the painting is seen nearly edge on, with the wrist below
-// the knuckles. Derive the two mirrored palm frames from the actual bind pose.
-function brace(get,s,wrist){
-  const fingers=['Index','Middle','Ring','Pinky'].map(name=>
-    ['02','03','04'].map(n=>get('hand'+name+'_'+n)))
-  const thumb=get('handThumb_01')
-  const offset=joint=>wrist.worldToLocal(joint.getWorldPosition(new T.Vector3()))
-  const frame=(length,width)=>{
-    length.normalize()
-    width.addScaledVector(length,-width.dot(length)).normalize()
-    const normal=new T.Vector3().crossVectors(length,width)
-    return new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(length,width,normal))
-  }
-  const across=offset(fingers[0][0]).sub(offset(fingers[3][0]))
-  const along=offset(fingers[1][0]).add(offset(fingers[2][0]))
-  const rest=frame(along,across)
-  const normal=new T.Vector3().crossVectors(along,across)
-  // In the close-up her higher right hand shows its back and the thumb.
-  // Her lower left hand is closer to edge-on, fingertips around the lip.
-  const high=s<0
-  const upright=high
-    ?frame(new T.Vector3(-.44,-.32,-.9),new T.Vector3(-1,.4,.26))
-    :frame(new T.Vector3(.34,-.36,-.91),new T.Vector3(.39,.94,.21))
-  const palm=upright.multiply(rest.invert())
-  const curl=new T.Quaternion()
-  get('handThumb_02').quaternion.setFromAxisAngle(across,s*(high?.66:.33))
-  get('handThumb_03').quaternion.setFromAxisAngle(across,s*(high?.28:.22))
-  return (forearm,load)=>{
-    // Compensate for the forearm tilt so the palm bears against the jamb
-    // even while the shoulder breathes. Let the last two fingers close first.
-    wrist.quaternion.copy(forearm).invert().multiply(palm)
-    thumb.quaternion.setFromAxisAngle(normal,(high?.52:-.21)-.07*load)
-    thumb.quaternion.multiply(curl.setFromAxisAngle(across,(high?.67:.53)*s))
-    fingers.forEach(([base,mid,tip],i)=>{
-      base.quaternion.setFromAxisAngle(normal,(high?-.14-.076*i:-.21+.088*i)-.048*load)
-      base.quaternion.multiply(curl.setFromAxisAngle(across,s*((high?.08:.16)-.018*i-.07*load)))
-      mid.quaternion.setFromAxisAngle(across,s*((high?.36:.58)-.028*i-.045*load))
-      tip.quaternion.setFromAxisAngle(across,-s*(.12+.04*i+.048*load))
-    })
-  }
-}
-
-// The T1 root already rotates its children by +90° about X. In the bones'
-// parent space +Y points toward the camera and -Z points up. The upper arm
-// and forearm are not collinear, so roll each around its own rest segment.
-function arm(get,s){
-  const clavicle=get('clavicle_01'), shoulder=get('arm_shoulder'), elbow=get('arm_elbow')
-  const wrist=get('arm_wrist'), twist=get('arm_wristTwist')
-  const upperAxis=elbow.position.clone().normalize()
-  const foreAxis=wrist.position.clone().normalize()
-  const upperRoll=new T.Quaternion().setFromAxisAngle(upperAxis,-.19*s)
-  const foreRoll=new T.Quaternion().setFromAxisAngle(foreAxis,-.14*s)
-  const absolute=new T.Quaternion()
-  const press=brace(get,s,wrist)
-  const reach=s<0?.963:1.048
-  shoulder.scale.setScalar(reach)
-  wrist.scale.setScalar((s<0?.87:.94)/reach)
-  twist.quaternion.setFromAxisAngle(foreAxis,.064*s)
-  return (t,breath,power)=>{
-    const drift=sin(t*1.06+.84*s)
-    clavicle.rotation.y=s*(.023+.011*breath+.016*power)
-    // Her right hand (screen left) reaches higher than the left.
-    const raise=.458-.1*s+.009*drift+.026*power
-    shoulder.quaternion.setFromAxisAngle(liftAxis,s*raise).multiply(upperRoll)
-    absolute.setFromAxisAngle(liftAxis,s*(.729+.072*s-.017*drift-.032*breath+.035*power)).multiply(foreRoll)
-    elbow.quaternion.copy(shoulder.quaternion).invert().multiply(absolute)
-    press(absolute,.32+.23*breath+.13*drift+.52*power)
-  }
-}
-
 function wing(get,s){
   const base=get('wing_01'), spar=get('wing_02'), knuckle=get('wing_03')
   // Turn the paired struts edge-on without changing where the wing ends.
@@ -167,28 +106,21 @@ function wing(get,s){
 
 function sidePose(bone,side,s){
   const get=name=>bone(name,side)
-  const reach=arm(get,s), spread=wing(get,s)
-  const hip=get('leg_hip'), knee=get('leg_knee'), ankle=get('leg_ankle')
+  const spread=wing(get,s)
+  const hip=get('leg_hip'), knee=get('leg_knee')
+  const ankle=get('leg_ankle'), ball=get('leg_ball')
   hip.scale.set(1.21,1.05,1.07)
   hip.rotation.y=s*.005
   knee.rotation.y=-s*.016
-  const braids=['braidM','braid'+side].map(name=>['01','02','03'].map(n=>get(name+'_'+n)))
-  for(const [,mid,tip] of braids){
-    mid.scale.z=1.4
-    tip.scale.z=1.18
-  }
-  return (t,breath,power)=>{
-    reach(t,breath,power)
-    spread(t,breath,power)
+  return (t,breath,power,clench)=>{
+    spread(t,breath,power+.42*clench)
     // Point the feet, keeping the legs close with the left knee slightly ahead.
     hip.rotation.x=-.084-.068*s+.019*sin(t*1.15+.7*s)
     knee.rotation.x=.122+.041*s+.027*cos(t*1.15+.7*s)
-    ankle.rotation.x=.148+.015*breath
-    braids.forEach((chain,j)=>chain.forEach((joint,i)=>{
-      const phase=t*1.48-i*.68+j*.46+s*.8
-      const bend=i===0?.4:1
-      joint.rotation.set(.028+.032*sin(phase),bend*(s*(.1+.025*j+.04*cos(phase))-.135),0)
-    }))
+    // T1's long instep is already steep, but the toes are planted flat.
+    // Share plantar flexion across both joints and let the toes trail the lift.
+    ankle.rotation.x=.43+.017*s+.012*breath+.026*power
+    ball.rotation.x=.57+.019*s+.016*sin(1.26*t-.96+.19*s)
   }
 }
 
@@ -202,7 +134,7 @@ function effort(bone,mixer){
     tracks.push(new T.VectorKeyframeTrack(joint.name+'.position',[0],[x,y,z]))
   }
   const jaw=bone('jaw_01')
-  const open=new T.Quaternion().setFromAxisAngle(new T.Vector3(1,0,0),.095)
+  const open=new T.Quaternion().setFromAxisAngle(new T.Vector3(1,0,0),.081)
   tracks.push(new T.QuaternionKeyframeTrack(jaw.name+'.quaternion',[0],open.toArray()))
   move('faceMid_mouthTop','M',0,.001,-.0027)
   move('faceLower_mouthBtm','M',0,.001,.001)
@@ -212,10 +144,11 @@ function effort(bone,mixer){
     move('faceMid_mouthTop01',side,.0015*s,0,-.0043)
     move('faceMid_mouthTop02',side,.0018*s,0,-.001)
     move('faceMid_mouthBtm02',side,.0018*s,0,-.0016)
-    move('face_snarl',side,0,.001,-.003)
+    move('face_snarl',side,0,.0013,-.0037)
     move('face_underEye',side,0,.001,-.002)
-    move('face_eyeBrow01',side,-.003*s,.003,.008)
-    move('face_eyeBrow02',side,-.003*s,.001,.002)
+    move('face_eyeBrow01',side,-.0038*s,.003,.0091)
+    move('face_eyeBrow02',side,-.003*s,.001,.0016)
+    move('face_eyeBrow03',side,.0008*s,.001,-.0019)
   }
   return mixer.clipAction(new T.AnimationClip('Brace',1,tracks,T.AdditiveAnimationBlendMode)).play()
 }
@@ -230,6 +163,8 @@ function kerrigan(asset,mixers){
   }
   const chest=bone('spine_04'), neck=bone('neck_01'), head=bone('head_01')
   const hair=bone('hair_parent')
+  // Fixed scalp attachment for the raised chin. Free hair follows the air.
+  hair.rotation.set(.194,-.048,0)
   const waist=bone('spine_02')
   const left=sidePose(bone,'L',1),right=sidePose(bone,'R',-1)
   const gaze=mixer.clipAction(T.AnimationClip.findByName(asset.animations,'SeriousEyes')).play()
@@ -237,42 +172,48 @@ function kerrigan(asset,mixers){
   const blink=mixer.clipAction(T.AnimationClip.findByName(asset.animations,'Eye Blink')).play()
   const tension=effort(bone,mixer)
   const eyeLight=uniform(1),veinLight=uniform(.77)
-  function pose(t,attention,power){
+  function pose(t,attention,power,heave,calm){
     // Absolute room time also drives offscreen warm-up and re-entry.
     const breath=sin(t*1.26), swell=.5+.5*sin(t*1.26-.47)
-    const cycle=(t+2.16)%10.7
-    const phase=cycle<5?cycle:cycle-5.9
-    const blinkTime=phase/blink.getClip().duration
-    const close=T.MathUtils.smoothstep(blinkTime,0,.44)*(1-T.MathUtils.smoothstep(blinkTime,.51,1))
-    const strain=.74+.09*breath+.16*power
+    const phase=(t+2.16)%8.6
+    const blinkTime=phase/(blink.getClip().duration*.79)
+    const close=T.MathUtils.smoothstep(blinkTime,0,.44)*(1-T.MathUtils.smoothstep(blinkTime,.51,1))*(1-heave)
+    // Hold an unbroken stare through the heave, then open the lids
+    // further against the lowered inner brows as the irises brighten.
+    const surge=calm ? .32 : Math.max(heave,swell**5)
+    const tremor=calm ? 0 : surge*sin(29*t)
+    const clench=surge+.16*tremor
+    const strain=Math.min(1,.965+.035*surge+.04*power)
     gaze.time=gaze.getClip().duration
     frown.time=frown.getClip().duration
     gaze.setEffectiveWeight(1-strain)
     frown.setEffectiveWeight(strain)
     // Eye Blink contains only lid tracks. Hold the apex with a partial mix
     // to squint, then close fully without dropping the brows or mouth.
-    const lid=T.MathUtils.lerp(.176+.026*breath-.052*power,.998,close)
-    eyeLight.value=(.83+.19*swell+.31*power)*(1-.72*close)
+    const lid=T.MathUtils.lerp(.096-.068*surge-.02*power,.998,close)
+    eyeLight.value=(1.08+.46*surge+.29*power)*(1-.97*close)
     veinLight.value=.59+.14*swell+.31*power
     blink.time=.46*blink.getClip().duration
     blink.setEffectiveWeight(lid/(1-lid))
-    tension.setEffectiveWeight(.8+.13*breath+.22*power)
+    tension.setEffectiveWeight(.91+.15*surge+.095*power)
     mixer.update(0)
     waist.rotation.set(.018,.19,-.078)
-    chest.rotation.set(-.031-.023*breath-.028*power,-.303,-.16)
-    neck.rotation.x=-.118-.013*breath
+    chest.rotation.set(-.031-.023*breath-.028*power-.034*heave,-.303,-.16)
+    neck.rotation.x=-.118-.013*breath-.024*surge+.006*tremor
     head.rotation.set(-.212+.014*attention-.038*power+.014*cos(.83*t),.084+.012*sin(.73*t),.302-.014*sin(.55*t))
-    hair.rotation.set(.194+.03*sin(1.26*t-.44),-.048+.025*cos(1.23*t),0)
-    left(t,breath,power)
-    right(t,breath,power)
-    return 2.08+.145*sin(1.26*t-.66)+.024*sin(2.52*t)+.68*power
+    left(t,breath,power,clench)
+    right(t,breath,power,clench)
+    // Most of the breath is in the chest. Let the floating body settle
+    // against the fixed hands at peak load, retaining the launch lift.
+    const float=(.072*sin(1.26*t-.66)+.011*sin(2.52*t))*(1-.78*heave)
+    return 2.08+float+.68*power
   }
-  return {root,head,pose,eyeLight,coat:mesh=>surface(mesh.material,veinLight,eyeLight)}
+  return {root,head,hair,pose,eyeLight,coat:mesh=>surface(mesh.material,veinLight,eyeLight)}
 }
 
 // The opening and the horizon have their own framing. Neither the old
 // incubation floor nor the egg racks are present in the reference.
-export function createQueenRoom(scene,library,sky,_kits,mixers){
+export function createQueenRoom(scene,library,sky,kits,mixers){
   const root=new T.Group()
   root.name='Queen of Blades'
   root.visible=false
@@ -282,7 +223,6 @@ export function createQueenRoom(scene,library,sky,_kits,mixers){
   chitin.anisotropy=4
   chitin.needsUpdate=true
   const march=createSwarm(root,sky,library.swarm,mixers)
-  const gate=createGate(root,chitin)
   const fill=new T.PointLight(0xe1deff,14.8,5.4,1.7)
   fill.position.set(-.06,21.9,3.36)
   const skylight=new T.DirectionalLight(0xfff5ef,1.15)
@@ -294,28 +234,37 @@ export function createQueenRoom(scene,library,sky,_kits,mixers){
   rig.scale.set(29.45,27.5,27.5)
   rig.position.x=.32
   root.add(rig)
-  function pose(t,attention,order){
-    rig.rotation.y=.06+.004*sin(t*.56)
-    rig.position.y=queen.pose(t,attention,order)
+  const reduced=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')
+  rig.rotation.y=.06
+  function pose(t,attention,order,heave=0){
+    rig.position.y=queen.pose(t,attention,order,heave,reduced?.matches)
   }
   pose(0,.57,0)
   // SkinnedMesh refreshes bindMatrixInverse in updateMatrixWorld. Do this
   // before fitting the facial UVs, not after its first draw.
   rig.updateMatrixWorld(true)
+  const gate=createGate(root,rig,kits.base('gate'))
+  let hairMesh
   rig.traverse(mesh=>{
     if(!mesh.isMesh)return
+    if(mesh.material.name==='sm_ki_matHair')hairMesh=mesh
     const m=mesh.material=mesh.material.name==='sm_ki_matHead'?queenFace(mesh,portrait,queen.eyeLight):queen.coat(mesh)
     for(const map of [m.map,m.normalMap,m.roughnessMap,m.aoMap])if(map)map.anisotropy=4
     mesh.frustumCulled=false
     mesh.castShadow=mesh.receiveShadow=true
   })
-  const drift=createTendrils(queen.head)
+  const drift=createTendrils(root,queen.head,queen.hair,hairMesh)
   const blades=createTalons(root,rig,chitin)
-  return {root,update(t,attention,order){
-    pose(t,attention,order)
-    march(t,order)
-    drift(t,order)
-    gate(t,order)
+  let entered,previous
+  return {root,update(t,attention,order,_turn,camera){
+    if(previous===undefined||t<previous||t-previous>.5)entered=t
+    previous=t
+    const age=t-entered
+    const heave=reduced?.matches ? 0 : T.MathUtils.smoothstep(age,.14,.83)*(1-T.MathUtils.smoothstep(age,1.05,1.64))
+    pose(t,attention,order,heave)
+    gate(t,age,heave+.45*order,reduced?.matches)
+    march(t,order,camera)
+    drift(t,camera,order,reduced?.matches)
     blades(t,order)
   }}
 }

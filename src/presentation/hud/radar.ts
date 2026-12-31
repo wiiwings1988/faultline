@@ -1,6 +1,8 @@
-import {D, HZ, BLIGHT_CELL, NEUTRAL_TEAM, colorForTeam, isFactionBase, isAllyOfViewer, isEnemyOfViewer, mapSize, mapLayout, coastalWalkable, stormRegion,hasRelief,sightRadius, type Pos, type MapId,type MapLayout, type ReliefMapId, type Sc2Race} from '../../domain/shared.ts'
+import {D, HZ, BLIGHT_CELL, NEUTRAL_TEAM, colorForTeam, isFactionBase, isAllyOfViewer, isEnemyOfViewer, mapSize, mapLayout, coastalWalkable, stormRegion,hasRelief,sightRadius, sideOfTeam, type Pos, type MapId,type MapLayout, type ReliefMapId, type Sc2Race} from '../../domain/shared.ts'
+import {getAllyColorMode, minimapAllyColorsActive, minimapAllyHexForTeam} from '../team-palette.ts'
 import type {HudView} from '../../application/contracts.ts'
 import {friendlyGhost, ghostCoverage, ghostMarkers, ghostPreview} from './ghost-radar.ts'
+import {QueueRadar} from './queue-radar.ts'
 import {getCursorAtlasRevision, getCursorCss, resolveMinimapCursorKey, type CursorKey} from '../ui/shared/cursors.ts'
 
 export type MapInput = (position: Pos, right: boolean, append: boolean, alt?: boolean) => void
@@ -44,15 +46,17 @@ function ridgeChart(map:ReliefMapId) {
   for(let z=0;z<canvas.height;z++){
     let west=0
     for(let x=0;x<canvas.width;x++){
-      const p=fieldAt(x*step,z*step)
-      const light=Math.max(-16,Math.min(18,(p.bed*2-west-north[x])*.55))
+      const p=fieldAt((x+.5)*step,(z+.5)*step)
+      const slope=(x ? p.bed-west : 0)+(z ? p.bed-north[x] : 0)
+      const light=Math.max(-16,Math.min(18,slope*.55))
       west=north[x]=p.bed
       const k=(z*canvas.width+x)*4
-      const colour=p.bed<=p.water ? [9,51,71]
-        : !p.walk ? [29,34,40]
+      const flooded=p.flooded ?? (p.bed<=p.water)
+      const colour=flooded ? [19,54,78]
+        : !p.walk ? [40,45,53]
         : p.ramp ? [144,112,63]
-        : p.bed>44 ? [86,106,101]
-        : [49-12*p.grass,64+5*p.grass,56-6*p.grass]
+        : p.bed>44 ? [104,118,100]
+        : [83-23*p.grass,94+6*p.grass,74-9*p.grass]
       image.data[k]=colour[0]+light
       image.data[k+1]=colour[1]+light
       image.data[k+2]=colour[2]+light
@@ -65,10 +69,10 @@ function ridgeChart(map:ReliefMapId) {
 
 /** A chart of the snapshot, not another simulation. It never retains enemy actors. */
 export class Radar {
+  private readonly queue=new QueueRadar()
   private canvas: HTMLCanvasElement
   private host: HTMLElement
   private ink: CanvasRenderingContext2D
-  private surround: CanvasRenderingContext2D
   private history = document.createElement('canvas')
   private fog = document.createElement('canvas')
   private baseChart = document.createElement('canvas')
@@ -89,6 +93,7 @@ export class Radar {
   private lastMode = ''
   private lastCursorKey?: CursorKey
   private lastCursorRev = -1
+  private showTerrainLayer = true
   private map:MapId='training'
   private water?:HTMLCanvasElement
   private ridge?:HTMLCanvasElement
@@ -106,14 +111,6 @@ export class Radar {
       })
       this.resizeObs.observe(canvas)
     }
-    // A low-resolution continuation of the terrain under the cutout edge.
-    // Sample before markers, so a contact or camera rectangle never doubles.
-    const underlay = document.createElement('canvas')
-    underlay.className = 'radar-surround'
-    underlay.setAttribute('aria-hidden', 'true')
-    underlay.width = underlay.height = 64
-    this.host.append(underlay)
-    this.surround = underlay.getContext('2d')!
     const {width:W,height:H}=mapSize()
     this.tactical.width = this.baseChart.width = this.fog.width = this.history.width = canvas.width = W / 5
     this.tactical.height = this.baseChart.height = this.fog.height = this.history.height = canvas.height = Math.round(H / 5)
@@ -194,7 +191,8 @@ export class Radar {
   }
 
   private syncAspect(W: number, H: number): void {
-    // V20 has a square plot; preserve the legacy 162 × 164 fallback as well.
+    // V21 has a square plot. Fit rectangular terrain within that square
+    // and use the actual drawn canvas rectangle for camera and orders.
     const wide = W / Math.max(1, H) >= 162 / 164
     this.canvas.style.aspectRatio = `${W} / ${H}`
     this.host.style.setProperty('--map-width', 100 * W / Math.max(W,H) + '%')
@@ -210,7 +208,19 @@ export class Radar {
     return c
   }
 
-  render({frame, view, selection, alarm, ambush, mode, cursor, scenario, playerRace, tacticalPings}: HudView): void {
+  get terrainVisible(): boolean { return this.showTerrainLayer }
+  toggleTerrain(): boolean {
+    this.showTerrainLayer = !this.showTerrainLayer
+    this.tacticalKey = ''
+    this.last = ''
+    return this.showTerrainLayer
+  }
+  invalidateColors(): void {
+    this.tacticalKey = ''
+    this.last = ''
+  }
+
+  render({frame, view, selection, alarm, ambush, mode, cursor, scenario, playerRace, tacticalPings, showOrderQueue}: HudView): void {
     this.lastRace = scenario === 'sc2' ? (frame.playerRace ?? playerRace ?? 'terran') : 'terran'
     this.lastMode = mode
     this.syncCursor()
@@ -225,7 +235,9 @@ export class Radar {
     if (mode !== 'ability:ghost_deploy' || this.layout !== layout) this.deployCursor = undefined
     const aim = mode === 'ability:ghost_deploy' ? this.deployCursor ?? cursor : null
     const aimKey = aim ? `${aim.x},${aim.y}` : ''
-    const key = `${map}|${frame.tick}|${mapRevealed?1:0}|${view.x}|${view.y}|${view.w}|${view.h}|${alarm?.x??''},${alarm?.y??''}|${ambushKey}|${pingKey}|${selKey}|${aimKey}`
+    const allyMode = getAllyColorMode()
+    const queueVisible=!!showOrderQueue && scenario==='sc2' && !frame.campaign?.missionId?.startsWith('wc3_ugc:')
+    const key = `${map}|${frame.tick}|${mapRevealed?1:0}|${this.showTerrainLayer?1:0}|${allyMode}|${view.x}|${view.y}|${view.w}|${view.h}|${alarm?.x??''},${alarm?.y??''}|${ambushKey}|${pingKey}|${selKey}|${aimKey}|${queueVisible}`
     if (this.last === key && this.layout === layout) return
     this.last = key
     const mapChanged = this.map !== map || this.layout !== layout
@@ -320,18 +332,14 @@ export class Radar {
       if (!mapRevealed) {
         fog.globalCompositeOperation = 'source-over'
         fog.clearRect(0, 0, W, H)
-        fog.fillStyle = 'rgba(5, 10, 20, 0.85)'
+        // Public terrain stays readable under unexplored and explored fog.
+        fog.fillStyle = 'rgba(5, 10, 20, 0.60)'
         fog.fillRect(0, 0, W, H)
         fog.globalCompositeOperation = 'destination-out'
         fog.globalAlpha = 0.44
         fog.drawImage(this.history, 0, 0, W, H)
         fog.globalAlpha = 1
-        // Nocturnal indigo-teal moonlight cast across explored territory
-        fog.globalCompositeOperation = 'source-atop'
-        fog.fillStyle = 'rgba(18, 40, 68, 0.28)'
-        fog.drawImage(this.history, 0, 0, W, H)
-        // Punch out active live vision with wide LoL-style gradient feather
-        fog.globalCompositeOperation = 'destination-out'
+        // Clear fog where the player currently has vision.
         for (const e of frame.entities) {
           if (!isAllyOfViewer(e.team, frame)) continue
           stampBrush(fog, e.x, e.y, sightRadius(e), 1.04, brushes.visionBrush)
@@ -374,22 +382,31 @@ export class Radar {
     }
 
     // 3. Cached tactical composite (terrain + fog + units + sweeps + starts) — skips full redraw on pure camera pan
-    const tKey = `${map}|${frame.tick}|${mapRevealed?1:0}|${selKey}`
+    const allyColors = minimapAllyColorsActive()
+    const tKey = `${map}|${frame.tick}|${mapRevealed?1:0}|${this.showTerrainLayer?1:0}|${allyColors?1:0}|${selKey}`
     const marker = storm ? 2.3 : 1
     if (this.tacticalKey !== tKey) {
       this.tacticalKey = tKey
       const t = this.tacticalCtx
-      t.drawImage(this.baseChart, 0, 0, W, H)
-      if (frame.blight) {
-        const {cols,runs}=frame.blight
-        t.fillStyle='rgba(74,137,82,.75)'
-        for (let i=0;i<runs.length;i+=2) {
-          const row=Math.floor(runs[i]/cols),col=runs[i]%cols
-          t.fillRect(col*BLIGHT_CELL,row*BLIGHT_CELL,runs[i+1]*BLIGHT_CELL,BLIGHT_CELL+1)
+      if (this.showTerrainLayer) {
+        t.drawImage(this.baseChart, 0, 0, W, H)
+        if (frame.blight) {
+          const {cols,runs}=frame.blight
+          t.fillStyle='rgba(74,137,82,.75)'
+          for (let i=0;i<runs.length;i+=2) {
+            const row=Math.floor(runs[i]/cols),col=runs[i]%cols
+            t.fillRect(col*BLIGHT_CELL,row*BLIGHT_CELL,runs[i+1]*BLIGHT_CELL,BLIGHT_CELL+1)
+          }
         }
+        t.fillStyle = '#54804b'
+        for (const e of frame.entities) {
+          if (e.resource?.appearance === 'tree') t.fillRect(e.x - 11, e.y - 11, 22, 22)
+        }
+      } else {
+        t.fillStyle = '#070d14'
+        t.fillRect(0, 0, W, H)
       }
       if (!mapRevealed) t.drawImage(this.fog, 0, 0, W, H)
-      if (this.surround.canvas.isConnected) this.surround.drawImage(this.tactical, 0, 0, 64, 64)
       const selectedSet = selection.length ? new Set(selection.map(s => s.id)) : null
       const selfTeam = frame.viewerTeam ?? 0
       const ghosts = frame.entities.filter(e => friendlyGhost(e, selfTeam))
@@ -397,23 +414,29 @@ export class Radar {
       const px = ghosts.length ? W / clientW : 1
       ghostCoverage(t, ghosts, px)
       for (const e of frame.entities) {
-        if (friendlyGhost(e, selfTeam)) continue
+        if (e.resource?.appearance === 'tree' || friendlyGhost(e, selfTeam)) continue
         const isTown = e.kind === 'hq' || isFactionBase(e.kind)
         const isRes = e.kind === 'ore' || e.kind === 'sc2_mineral' || e.kind === 'sc2_geyser'
-        const size = e.resource?.appearance === 'tree' ? 22 : (isTown ? 86 : D[e.kind].building ? 52 : 36) * (storm ? (isRes ? 1.6 : 2.6) : 1)
+        const size = (isTown ? 86 : D[e.kind].building ? 52 : 36) * (storm ? (isRes ? 1.6 : 2.6) : 1)
         const multi = Boolean(frame.players?.length)
-        t.fillStyle = e.resource?.appearance === 'tree' ? '#58834f'
-          : e.resource?.appearance === 'goldMine' ? '#f6ce66'
+        const isSel = Boolean(selectedSet?.has(e.id))
+        t.fillStyle = e.resource?.appearance === 'goldMine' ? '#f6ce66'
           : e.camp ? ['#a1da68', '#ffbf50', '#ff835f'][e.camp.tier-1]
           : e.kind === 'sc2_geyser' ? '#48e582'
           : e.kind === 'sc2_camp_holoboard' ? '#fb923c'
           : e.team === NEUTRAL_TEAM ? '#52d9f7'
-          : selectedSet?.has(e.id) ? '#fff9d4'
+          : allyColors ? minimapAllyHexForTeam(e.team, frame)
+          : isSel ? '#fff9d4'
           : multi ? colorForTeam(e.team)
           : isEnemyOfViewer(e.team, frame) ? '#ff5f4c'
           : e.team >= 3 ? '#facc15'
           : '#87acff'
         t.fillRect(e.x - size / 2, e.y - size / 2, size, size)
+        if (allyColors && isSel) {
+          t.strokeStyle = '#fff9d4'
+          t.lineWidth = Math.max(8, 10 * marker)
+          t.strokeRect(e.x - size / 2, e.y - size / 2, size, size)
+        }
       }
       if (frame.sweeps) {
         t.strokeStyle = '#52f2c4'
@@ -428,21 +451,48 @@ export class Radar {
       if (!frame.campaign) {
         t.lineWidth = 16 * marker
         const starts = layout.starts.length ? layout.starts : layout.homes.map((home, team) => ({...home, team}))
-        const mySide = frame.viewerSide ?? 0
+        const mySide = frame.viewerSide ?? sideOfTeam(selfTeam)
         starts.forEach(home => {
           t.save()
           t.translate(home.x, home.y)
           t.rotate(Math.PI / 4)
-          t.strokeStyle = home.team === mySide ? '#84aef7' : '#f27162'
+          t.strokeStyle = allyColors
+            ? (home.team === mySide ? '#10e8b2' : '#ff3b30')
+            : (home.team === mySide ? '#84aef7' : '#f27162')
           t.strokeRect(-71 * marker, -71 * marker, 142 * marker, 142 * marker)
           t.restore()
         })
       }
       ghostMarkers(t, ghosts, selectedSet, px)
+      // Radar reports approximate points only. Keep them out of the actual
+      // entity list, exploration buffer and all sweep/vision calculations.
+      for (const e of frame.entities) {
+        const signals = e.heroView?.scRadar
+        if (!signals?.length || !isAllyOfViewer(e.team, frame)) continue
+        const unit = W / clientW
+        const phase = (frame.tick % HZ) / HZ
+        t.save()
+        t.strokeStyle = '#ffbf58'
+        t.lineWidth = unit * 1.3
+        for (const pos of signals) {
+          if (pos.x < 0 || pos.y < 0 || pos.x > W || pos.y > H) continue
+          t.globalAlpha = 1 - phase
+          t.beginPath()
+          t.arc(pos.x, pos.y, unit * (3 + phase * 6), 0, Math.PI * 2)
+          t.stroke()
+          t.globalAlpha = 1
+          t.beginPath()
+          t.arc(pos.x, pos.y, unit * 2.2, 0, Math.PI * 2)
+          t.stroke()
+        }
+        t.restore()
+      }
     }
 
     // 4. Per-frame dynamic overlay (blit cached tactical layer + alarm + viewport frame + ambush)
     c.drawImage(this.tactical, 0, 0, W, H)
+    if (queueVisible) this.queue.draw(c,frame,selection,this.lastRace,W,H)
+    else this.queue.reset()
     if (aim) {
       const clientW = this.cachedClientW || (this.cachedClientW = this.canvas.clientWidth || this.canvas.width)
       ghostPreview(c, selection, aim, W / clientW, frame.viewerTeam)

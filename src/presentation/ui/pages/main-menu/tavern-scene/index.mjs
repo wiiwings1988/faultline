@@ -13,7 +13,7 @@ import {dressInn} from './inn-light.mjs'
 import {addInsignia} from './insignia.mjs'
 import {createView,physicalTable} from './camera.mjs'
 import {createLibrary,releaseGraphs} from './library.mjs'
-import {createTableLift} from './table-lift.mjs'
+import {createTableLift,liftDuration} from './table-lift.mjs'
 import {createHallPlayer} from './hall-player.mjs'
 import {prepareKeeper} from './keeper-scene.mjs'
 import {storedAppearance} from '../tavern-avatars.ts'
@@ -21,7 +21,7 @@ import {storedAppearance} from '../tavern-avatars.ts'
 /**
  * @param {HTMLCanvasElement} canvas
  * @param {{chunkLoader: import('../../../../../application/contracts.ts').ChunkLoaderPort}} services
- * @param {{signal?:AbortSignal,avatar?:string,undead?:boolean,firstVisit?:boolean,onMove?:()=>void}} [options]
+ * @param {{signal?:AbortSignal,avatar?:string,undead?:boolean,firstVisit?:boolean,onMove?:()=>void,entering?:()=>boolean}} [options]
  */
 export async function createTavernScene(canvas,services,options={}) {
   const {signal}=options
@@ -32,7 +32,7 @@ export async function createTavernScene(canvas,services,options={}) {
   let slice=performance.now()
   async function yieldIfBusy(){
     check()
-    if(performance.now()-slice<5)return
+    if(performance.now()-slice<(options.entering?.()?9:5))return
     // Let the active menu present its frame before the next preparation batch.
     await new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)))
     check()
@@ -84,6 +84,7 @@ export async function createTavernScene(canvas,services,options={}) {
     width=w;height=h;pixelRatio=ratio
     renderer.setSize(Math.ceil(w*ratio),Math.ceil(h*ratio),false)
     film.resize(canvas.width,canvas.height)
+    if(journey)journey.roomTime=undefined
     view.resize(w,h)
   }
   function paint(dt) {
@@ -91,7 +92,17 @@ export async function createTavernScene(canvas,services,options={}) {
     view.update(dt)
     const active=journey
     const eye=active?active.path.frame(dt,width,height,camera):camera
-    if(active?.path.covered&&dt>0)return
+    if(active?.path.covered)return
+    if(active){
+      // Stagger the two 3D passes during the short overlap. On a field
+      // frame we can reuse fresh room buffers, never the previous spiral.
+      const reuse=active.path.drewField && active.roomTime!=null && time-active.roomTime<.040
+      if(active.path.progress<.26||reuse){
+        film.drawRift(active.path.rift,eye)
+        return
+      }
+      active.roomTime=time
+    }
     kit.collection.update(time)
     venue.updateDesks(time,hoverTable,company.occupiedTables,localTable)
     venue.update(time,eye,false,false)
@@ -107,7 +118,7 @@ export async function createTavernScene(canvas,services,options={}) {
     pumpHdTextureSwaps(renderer,dt*1000,1)
     const dim=cue?1:0
     shade=dim===shade?dim:T.MathUtils.clamp(shade+(dim?1:-1)*dt*4,0,1)
-    film.draw(scene,eye,shade)
+    film.draw(scene,eye,shade,active?.path.rift)
     if(cue)keeper?.draw(renderer,dt)
     if(active?.path.finished && active===journey){
       journey=undefined
@@ -200,7 +211,12 @@ export async function createTavernScene(canvas,services,options={}) {
     kit.collection=makeCollection(library.files)
     kit.undead=options.undead
     windows=kit.ports=linkPorts(kit,renderer,scene)
-    venue=await buildVenue(kit,renderer,true,yieldIfBusy)
+    // Decode the independent hall figures during the furniture batches.
+    const [room]=await Promise.all([
+      buildVenue(kit,renderer,true,yieldIfBusy),
+      library.hall(options.avatar),
+    ])
+    venue=room
     probe=lightRoom(renderer,scene,{extent:33,practicals:[]})
     dust.push(motes(group(stage,-9.45,0,2)),motes(group(stage,9.45,0,2)),
       motes(group(stage,0,4.8,-8+venue.galleryOffset)))
@@ -222,7 +238,6 @@ export async function createTavernScene(canvas,services,options={}) {
     canvas.addEventListener('webglcontextlost',contextLost)
     canvas.addEventListener('webglcontextrestored',restore)
     await setupRoom()
-    await library.hall(options.avatar)
     check()
     if(options.firstVisit)await loadKeeper()
     check()
@@ -252,7 +267,7 @@ export async function createTavernScene(canvas,services,options={}) {
     await yieldIfBusy()
     check()
     return {
-      tick,resize,liftFromTable,dispose,welcome,
+      tick,resize,liftFromTable,liftDuration,dispose,welcome,
       acceptBattleFrame(frame){if(!disposed)venue.atlas.accept(frame)},
       get liftProgress(){return journey?.path.progress??1},
       setAvatar,
@@ -280,6 +295,10 @@ export async function createTavernScene(canvas,services,options={}) {
       },
       /** @param {number|null} slot */
       highlightTable(slot){hoverTable=physicalTable(slot)},
+      /** @param {number} slot @param {()=>number|null} progress */
+      approachTable(slot,progress){
+        if(!disposed&&!journey)view.approachTable(slot,progress)
+      },
       focusTable(index){
         if(disposed||journey||!view)return
         view.focusTable(index)

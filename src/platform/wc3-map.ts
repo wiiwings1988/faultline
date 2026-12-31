@@ -1,21 +1,18 @@
 // PLACEHOLDER_WC3. Local melee layout only. Read four data members, never the
 // source map's script, imports, player definitions or executable object data.
 import type {CrosscraftMapSource, LocalData} from '../domain/field-layout.ts'
-import type {FieldBiome, Pos, Wc3UgcPlacedUnit} from '../domain/shared.ts'
+import type {FieldBiome, Pos, Wc3UgcPlacedDestructable, Wc3UgcPlacedUnit} from '../domain/shared.ts'
+import {WC3_BASE_TREES} from '../domain/wc3-ugc/catalog-ref.ts'
 import {MpqArchiveReader, readLayoutMember} from './mpq.ts'
 import {extractWarcraftUgcPayload} from './wc3-ugc/archive.ts'
+import {parseSlkTable} from './wc3-ugc/object-data.ts'
+
+export {WC3_BASE_TREES}
 
 const WORLD_SCALE = 3 / 8
 const TILE = 128 * WORLD_SCALE
 const CELLS = TILE / 16
 const SERVICES = new Set(['ngme', 'ntav', 'nmer', 'ngad', 'nmoo', 'nfoh'])
-// Official destructables with targType="tree" in war3.w3mod:units/destructabledata.slk.
-// Avoid matching `code[1] === 'T'`, which falsely captures 232 bridges, gates, rocks and pathing blockers.
-export const WC3_BASE_TREES: ReadonlySet<string> = new Set([
-  'ATtc', 'ATtr', 'BTtc', 'BTtw', 'CTtc', 'CTtr', 'DTsh', 'FTtw', 'GTsh', 'ITtc',
-  'ITtw', 'JTct', 'JTtw', 'KTtw', 'LTlt', 'NTiw', 'NTtc', 'NTtw', 'OTtw', 'VTlt',
-  'WTst', 'WTtw', 'YTct', 'YTft', 'YTst', 'YTwt', 'Yts1', 'Ytsc', 'ZTtc', 'ZTtw',
-])
 const RANDOM_CREEP_BY_LEVEL = ['nkob', 'nkob', 'ngno', 'nftr', 'nogr', 'nogr', 'ngst'] as const
 const PACKED_MAGIC = 'WC3L'
 const MAX_TREES = 16384
@@ -68,14 +65,19 @@ class Reader {
   id() { return String.fromCharCode(this.u8(), this.u8(), this.u8(), this.u8()) }
 }
 
-/** Extract custom destructable rawcodes inheriting from base trees in optional war3map.w3b (v1–v3). */
-export function readWarcraftCustomTrees(w3b?: Uint8Array): ReadonlySet<string> {
-  if (!w3b || w3b.byteLength < 12) return WC3_BASE_TREES
+/** Extract custom destructable rawcodes inheriting from base trees in optional war3map.w3b (v1–v3) or Widgetized DestructableData.slk. */
+export function readWarcraftCustomTrees(w3b?: Uint8Array, destructableSlk?: Uint8Array): ReadonlySet<string> {
+  const trees = new Set(WC3_BASE_TREES)
+  if (destructableSlk && destructableSlk.byteLength > 0) {
+    for (const [id, rec] of parseSlkTable(destructableSlk)) {
+      if ((rec.targType ?? '').toLowerCase().includes('tree')) trees.add(id)
+    }
+  }
+  if (!w3b || w3b.byteLength < 12) return trees
   try {
     const reader = new Reader(w3b)
     const version = reader.u32()
-    if (version < 1 || version > 3) return WC3_BASE_TREES
-    const trees = new Set(WC3_BASE_TREES)
+    if (version < 1 || version > 3) return trees
     for (let table = 0; table < 2; table++) {
       if (reader.offset + 4 > w3b.byteLength) break
       const objects = reader.count(4096)
@@ -104,7 +106,7 @@ export function readWarcraftCustomTrees(w3b?: Uint8Array): ReadonlySet<string> {
     }
     return trees
   } catch {
-    return WC3_BASE_TREES
+    return trees
   }
 }
 
@@ -122,7 +124,7 @@ function readTerrain(w3e: Uint8Array, wpm: Uint8Array) {
   const width = land.u32() - 1, height = land.u32() - 1
   const ox = land.coord(), oy = land.coord()
   const columns = width * CELLS, rows = height * CELLS
-  if ([columns, rows].some(n => n < 128 || n > 1024 || n % 4)) throw Error('魔兽地图需要 48 至 336 格宽高')
+  if ([columns, rows].some(n => n < 96 || n > 1536 || n % 4)) throw Error('魔兽地图需要 32 至 512 格宽高')
   const path = new Reader(wpm, 'MP3W')
   if (path.u32() !== 0 || path.u32() !== width * 4 || path.u32() !== height * 4) {
     throw Error('魔兽地图通行层与地形尺寸不匹配')
@@ -306,6 +308,13 @@ function resolveCreepCode(code: string, tableCode: string, randomLevel: number):
   return RANDOM_CREEP_BY_LEVEL[Math.max(0, Math.min(RANDOM_CREEP_BY_LEVEL.length - 1, lvl))]
 }
 
+function isDestructableCandidateCode(code: string, treeCodes: ReadonlySet<string>): boolean {
+  if (treeCodes.has(code)) return true
+  // Custom destructables ('B000'..'B999') & standard WC3 destructables (gates, rocks, barrels, bridges: *T*, LTg*, DTg*, ATg*, ITg*, ZTg*)
+  if (/^B[0-9A-Z]{3}$/.test(code)) return true
+  return /^[ABDFGIJKLNOVWYZ]T[a-z0-9]{2}$/.test(code)
+}
+
 function objectsPass(
   bytes: Uint8Array,
   terrain: ReturnType<typeof readTerrain>,
@@ -314,6 +323,7 @@ function objectsPass(
   treeCodes: ReadonlySet<string>,
   assumeSub11Skin: boolean,
   placedOut?: Wc3UgcPlacedUnit[],
+  destructablesOut?: Wc3UgcPlacedDestructable[],
 ) {
   const reader = new Reader(bytes, 'W3do')
   const version = reader.u32(), subversion = reader.u32()
@@ -340,10 +350,25 @@ function objectsPass(
         reader.take(4)
         drops(reader)
       }
-      reader.take(4)
-      if (inBounds && flags && life && treeCodes.has(code)) {
-        if (source.trees.length >= MAX_TREES) throw Error('魔兽地图树木过多')
-        source.trees.push({x, y, kindId: code, capacity: 100, radius: 12})
+      const creationNumber = reader.i32()
+      const isTree = treeCodes.has(code)
+      if (inBounds && flags && life && isTree) {
+        if (source.trees.length < MAX_TREES) {
+          source.trees.push({x, y, kindId: code, capacity: 100, radius: 12})
+        } else if (!destructablesOut) {
+          throw Error('魔兽地图树木过多')
+        }
+      }
+      if (destructablesOut && inBounds && /^[a-zA-Z0-9_]{4}$/.test(code) && isDestructableCandidateCode(code, treeCodes)) {
+        destructablesOut.push({
+          rawcode: code,
+          x,
+          y,
+          angleRad: -wcAngle,
+          lifePct: life,
+          creationNumber,
+          isTree,
+        })
       }
       continue
     }
@@ -380,20 +405,24 @@ function objectsPass(
         }
       }
     }
-    reader.take(8) // custom color + waygate
+    reader.take(4) // custom color
+    const waygateRect = reader.i32()
     const creationNumber = reader.i32()
 
     if (!inBounds) continue
     if (placedOut && code !== 'sloc' && code !== 'iDNR' && code !== 'bDNR' && !/^YYI[0-9]$/.test(code)) {
       const unitCode = resolveCreepCode(code, tableCode, randomLevel)
       if (/^[a-zA-Z0-9_]{4}$/.test(unitCode)) {
+        // Normalize Reforged 1.32+ 24-slot neutral indices (24..27 -> 12..15) so preplaced Hostile creeps (24->12) stay enemies!
+        const normPlayer = player >= 24 && player <= 27 ? player - 12 : player
         placedOut.push({
           rawcode: unitCode,
-          player,
+          player: normPlayer,
           x,
           y,
           angleRad: -wcAngle,
           creationNumber,
+          ...(waygateRect >= 0 ? {waygateRectIndex: waygateRect} : {}),
         })
       }
     }
@@ -405,7 +434,10 @@ function objectsPass(
       if (code === 'iDNR' || code === 'bDNR' || /^YYI[0-9]$/.test(code)) continue
       const unitCode = resolveCreepCode(code, tableCode, randomLevel)
       if (!/^[a-zA-Z0-9_]{4}$/.test(unitCode)) continue
-      if (source.neutrals.length + legacyGuards.length >= MAX_NEUTRALS) throw Error('魔兽地图中立单位过多')
+      if (source.neutrals.length + legacyGuards.length >= MAX_NEUTRALS) {
+        if (placedOut) continue
+        throw Error('魔兽地图中立单位过多')
+      }
       const isService = SERVICES.has(unitCode)
       const recipients = player === 12 && !isService ? legacyGuards : source.neutrals
       recipients.push({x, y, kindId: 'wc3_' + unitCode, role: isService ? 'service' : 'creep',
@@ -428,20 +460,23 @@ function objects(
   units: boolean,
   treeCodes: ReadonlySet<string>,
   placedOut?: Wc3UgcPlacedUnit[],
+  destructablesOut?: Wc3UgcPlacedDestructable[],
 ) {
   const prevTrees = source.trees.length
   const prevMines = source.goldMines.length
   const prevNeutrals = source.neutrals.length
   const prevPlaced = placedOut?.length ?? 0
+  const prevDest = destructablesOut?.length ?? 0
   try {
-    return objectsPass(bytes, terrain, source, units, treeCodes, true, placedOut)
+    return objectsPass(bytes, terrain, source, units, treeCodes, true, placedOut, destructablesOut)
   } catch (firstErr) {
     if (bytes.byteLength >= 12 && new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(8, true) >= 11) {
       source.trees.length = prevTrees
       source.goldMines.length = prevMines
       source.neutrals.length = prevNeutrals
       if (placedOut) placedOut.length = prevPlaced
-      return objectsPass(bytes, terrain, source, units, treeCodes, false, placedOut)
+      if (destructablesOut) destructablesOut.length = prevDest
+      return objectsPass(bytes, terrain, source, units, treeCodes, false, placedOut, destructablesOut)
     }
     throw firstErr
   }
@@ -498,17 +533,18 @@ export function parsePackedWarcraftBlob(bytes: Uint8Array): LocalData {
 
 export async function readWarcraftLayout(bytes: Uint8Array): Promise<LocalData> {
   const mpq = new MpqArchiveReader(bytes)
-  const [land, path, doodads, units, w3b, rawScript] = await Promise.all([
+  const [land, path, doodads, units, w3b, destructableSlk, rawScript] = await Promise.all([
     readLayoutMember(bytes, 'WAR3MAP.W3E'),
     readLayoutMember(bytes, 'WAR3MAP.WPM'),
     mpq.tryRead('WAR3MAP.DOO'),
     mpq.tryRead('WAR3MAPUNITS.DOO'),
     mpq.tryRead('WAR3MAP.W3B'),
+    mpq.tryRead('Units\\DestructableData.slk'),
     mpq.tryRead('scripts\\war3map.j').then(b => b ?? mpq.tryRead('war3map.j')),
   ])
 
   const scriptText = rawScript ? new TextDecoder('utf-8', {fatal: false}).decode(rawScript) : ''
-  const looksStandardMelee = !scriptText || /MeleeInitVictoryDefeat|MeleeStartingUnits/.test(scriptText)
+  const looksStandardMelee = !scriptText || (scriptText.length < 32_768 && /\b(MeleeInitVictoryDefeat|MeleeStartingUnits)\b/.test(scriptText))
 
   if (doodads && units && looksStandardMelee) {
     try {
@@ -519,7 +555,7 @@ export async function readWarcraftLayout(bytes: Uint8Array): Promise<LocalData> 
   }
 
   const terrain = readTerrain(land, path)
-  const treeCodes = readWarcraftCustomTrees(w3b)
+  const treeCodes = readWarcraftCustomTrees(w3b, destructableSlk)
   const crosscraft: CrosscraftMapSource = {
     source: 'warcraft',
     mode: 'ugc_scripted',
@@ -528,8 +564,9 @@ export async function readWarcraftLayout(bytes: Uint8Array): Promise<LocalData> 
     neutrals: [],
     ground: terrain.ground,
   }
+  const preplacedDestructables: Wc3UgcPlacedDestructable[] = []
   if (doodads) {
-    try { objects(doodads, terrain, crosscraft, false, treeCodes) } catch { /* tolerate stripped doodad tables */ }
+    try { objects(doodads, terrain, crosscraft, false, treeCodes, undefined, preplacedDestructables) } catch { /* tolerate stripped doodad tables */ }
   }
   const preplacedUnits: Wc3UgcPlacedUnit[] = []
   let starts: Pos[] = []
@@ -541,6 +578,7 @@ export async function readWarcraftLayout(bytes: Uint8Array): Promise<LocalData> 
     bytes,
     {ox: terrain.ox, oy: terrain.oy, columns: terrain.columns, rows: terrain.rows},
     preplacedUnits,
+    preplacedDestructables,
   )
   crosscraft.ugc = ugc
 

@@ -36,14 +36,47 @@ import captain from '../../../assets/hud/19/icons/captain.png'
 import cancel from '../../../assets/hud/19/icons/cancel.png'
 import rally from '../../../assets/hud/19/icons/rally.png'
 import harvest from '../../../assets/hud/19/icons/harvest.png'
+import xenoTree0Wire from '../../../assets/environment/xeno-trees/01/XT-01-Wire-140.png'
+import xenoTree1Wire from '../../../assets/environment/xeno-trees/01/XT-02-Wire-140.png'
+import xenoTree2Wire from '../../../assets/environment/xeno-trees/01/XT-03-Wire-140.png'
+import classicTreeWire from '../../../assets/environment/xeno-trees/01/Classic-Tree-Wire-140.png'
+import xenoTree0Icon from '../../../assets/environment/xeno-trees/01/XT-01-Icon-128.png'
+import xenoTree1Icon from '../../../assets/environment/xeno-trees/01/XT-02-Icon-128.png'
+import xenoTree2Icon from '../../../assets/environment/xeno-trees/01/XT-03-Icon-128.png'
+import medivacHeal from '../../../assets/hud/autocast/sc2-buttons/medivac_heal.png'
+import sentinelMissile from '../../../assets/hud/autocast/sc2-buttons/sentinel_missile.png'
+import immortalBarrier from '../../../assets/hud/autocast/sc2-buttons/immortal_barrier.png'
+import sapStructure from '../../../assets/hud/autocast/sc2-buttons/sap_structure.png'
+import burrowDown from '../../../assets/hud/autocast/sc2-buttons/burrow_down.png'
+import burrowUp from '../../../assets/hud/autocast/sc2-buttons/burrow_up.png'
 import {D, type Kind, type RosterMode, type SkinMode} from '../../domain/shared.ts'
 import {MISSILE_PODS} from '../../units/missile-pods.ts'
 import {SC2_TERRAN_STATS, isSc2Kind} from '../../units/sc2-terran.ts'
 // PLACEHOLDER_SC2: SC2 Terran icon & wireframe table
 import {sc2Icons, sc2Wireframes} from '../sc2/icons.ts'
-import {wc3Icons, wc3Wires} from '../models/wc3/assets.ts'
-import {wcWireKey,type WireState} from '../models/wc3/wire-state.ts'
+import {heroTiles, heroWires} from './sc-hero-art.generated.ts'
+import {wc3Icons, wc3UgcBaseIcons, wc3Wires} from '../models/wc3/assets.ts'
+import {wcWireKey,xenoTreeSpecies,type WireState} from '../models/wc3/wire-state.ts'
 import {wc3UgcAssets} from '../wc3-ugc/asset-pool.ts'
+
+const xenoTreeWires = [xenoTree0Wire, xenoTree1Wire, xenoTree2Wire] as const
+const xenoTreeIcons = [xenoTree0Icon, xenoTree1Icon, xenoTree2Icon] as const
+const autocastIcons: Readonly<Record<string,string>> = {
+  medivac_heal:medivacHeal,sentinel_missile:sentinelMissile,immortal_barrier:immortalBarrier,
+  sap_structure:sapStructure,burrow_down:burrowDown,burrow_up:burrowUp,
+}
+
+export function treeWireframeUrl(state?: WireState): string | undefined {
+  if (state?.resource?.appearance !== 'tree') return undefined
+  if (state.resource.treeStyle === 'xeno') return xenoTreeWires[xenoTreeSpecies(state, xenoTreeWires.length)]
+  return classicTreeWire
+}
+
+export function treePortraitUrl(state?: WireState): string | undefined {
+  if (state?.resource?.appearance !== 'tree') return undefined
+  if (state.resource.treeStyle === 'xeno') return xenoTreeIcons[xenoTreeSpecies(state, xenoTreeIcons.length)]
+  return wc3Icons.AEfn ?? classicTreeWire
+}
 
 // The inner gap in the fan is deliberate: deployment has a close blind zone.
 function ghostAction(pack: boolean): string {
@@ -100,22 +133,6 @@ const CAMPAIGN_ICON_FALLBACK: Record<string, string> = {
   camp_beacon: 'sensor_tower',
 }
 
-// PLACEHOLDER_SC2. Associate the mixed-rule hero skills with their field icons.
-const officerSkills: Record<string,string> = {
-  burst:'stimpack', rally:'rally', fieldKit:'heal', barrage:'siege_mode',
-  shockRound:'concussive_shells', bunkerShield:'bunker', hull:'building_armor', seismic:'thor',
-  railShot:'snipe', shroud:'cloak', recon:'scanner_sweep', blackout:'emp',
-  fireline:'infernal_preigniter', cleanBurn:'deactivate_mine', thermal:'medivac', flashover:'hellbat',
-  charge:'charge', carapace:'chitinous_plating', crush:'zerg_melee_3', stampede:'ultralisk',
-  acid:'corrosive_bile', pin:'abduct', barbs:'grooved_spines', quills:'lurker',
-  mend:'transfusion', nest:'spawn_larva', nurture:'build_creep_tumor', hatchWave:'broodling',
-  spores:'fungal_growth', leech:'viper', scoutSpore:'overseer', hiveMind:'infestor',
-  lunge:'charge', oath:'protoss_ground_armor_1', riposte:'protoss_ground_weapons_2', sunblade:'zealot',
-  phaseStep:'blink', phaseLance:'feedback', overcharge:'guardian_shield', collapse:'purification_nova',
-  arc:'archon_warp', nullWave:'disruptor', insight:'templar_archive', tempest:'psi_storm',
-  prism:'guardian_shield', mirrorHost:'psionic_transfer', refraction:'protoss_shields_2', recall:'warp_prism_phasing',
-}
-
 // Command cards can supply a model key, selected entities supply a simulation kind.
 function modelKey(id: string): string {
   const raw = isSc2Kind(id) ? SC2_TERRAN_STATS[id].modelKey : id
@@ -136,6 +153,25 @@ export function unitName(kind: Kind, roster?: RosterMode): string {
   return roster === 'custom' && kind === 'sc2_marauder' ? MISSILE_PODS.name : D[kind].name
 }
 
+const WC_SKILL_PLUS_DATA_URI = 'data:image/svg+xml;utf8,' + encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">' +
+  '<defs>' +
+  '<radialGradient id="bg" cx="50%" cy="44%" r="65%">' +
+  '<stop offset="0%" stop-color="#2a151c"/><stop offset="65%" stop-color="#110b14"/><stop offset="100%" stop-color="#050408"/>' +
+  '</radialGradient>' +
+  '<linearGradient id="cr" x1="18%" y1="12%" x2="82%" y2="88%">' +
+  '<stop offset="0%" stop-color="#ff5440"/><stop offset="48%" stop-color="#d61812"/><stop offset="100%" stop-color="#7c0606"/>' +
+  '</linearGradient>' +
+  '</defs>' +
+  '<rect width="64" height="64" rx="4" fill="url(#bg)"/>' +
+  '<rect x="1.5" y="1.5" width="61" height="61" rx="3" fill="none" stroke="#5b4958" stroke-opacity=".55" stroke-width="1.5"/>' +
+  '<path d="M25 11h14v14h14v14H39v14H25V39H11V25h14z" fill="#000" fill-opacity=".68" transform="translate(1.5,2.2)"/>' +
+  '<path d="M24 10h16v14h14v16H40v14H24V40H10V24h14z" fill="url(#cr)" stroke="#530404" stroke-width="1.6" stroke-linejoin="round"/>' +
+  '<path d="M25.5 11.5h13v14h14v4.5h-15.5v-15.5h-11.5zM11.5 25.5h14v3h-12.5v10h-1.5z" fill="#ff9f8e" fill-opacity=".46"/>' +
+  '<path d="M25.5 11.5h13v14h14v13h-14v14h-13v-14h-14v-13h14z" fill="none" stroke="#ffd2c2" stroke-opacity=".34" stroke-width="1"/>' +
+  '</svg>',
+)
+
 // Local command supplements share the WC3 icon registry. With a partial local
 // package the semantic operation keeps its existing base art and HUD mark.
 const wcCommandFallback: Record<string,string> = {
@@ -145,6 +181,16 @@ const wcCommandFallback: Record<string,string> = {
   'wc_action:return-cargo':'return_cargo',
   'wc_action:unload':'Amed',
   'wc_action:pages':'rally',
+  'wc_action:move':'move',
+  'wc_action:stop':'stop',
+  'wc_action:hold':'hold',
+  'wc_action:patrol':'patrol',
+  'wc_action:advance':'advance',
+  'wc_action:cancel':'cancel',
+  'wc_action:rally-wc_human':'rally',
+  'wc_action:rally-wc_orc':'rally',
+  'wc_action:rally-wc_nightelf':'rally',
+  'wc_action:rally-wc_undead':'rally',
 }
 
 const wcBtnStemFallback: Record<string, string> = {
@@ -220,19 +266,25 @@ const wcBtnStemFallback: Record<string, string> = {
 }
 
 export function resolveIconUrl(id: string, skinMode: SkinMode = 'custom', roster?: RosterMode): string | undefined {
+  if (Object.hasOwn(autocastIcons,id)) return autocastIcons[id]
+  if (id === 'wc_action:skill') return WC_SKILL_PLUS_DATA_URI
   if (id.includes('|')) {
     const [primary, fallback] = id.split('|', 2)
     return resolveIconUrl(primary, skinMode, roster) ?? (fallback ? resolveIconUrl(fallback, skinMode, roster) : undefined)
   }
+  if (id.startsWith('scx_') && Object.hasOwn(heroTiles,id)) return heroTiles[id]
   const ugcUrl = wc3UgcAssets.resolveIconUrl(id)
   if (ugcUrl) return ugcUrl
   if (id.includes('\\') || id.includes('/') || /\.(blp|tga)$/i.test(id)) {
     const stem = id.replace(/\//g, '\\').split('\\').pop()?.replace(/\.(blp|tga)$/i, '').toLowerCase() ?? ''
+    if (stem && Object.hasOwn(wc3UgcBaseIcons, stem)) return wc3UgcBaseIcons[stem]
     const mapped = wcBtnStemFallback[stem]
     if (mapped && Object.hasOwn(wc3Icons, mapped)) return wc3Icons[mapped]
   }
   const raw = id.startsWith('wc3_') ? id.slice(4) : id
   if (Object.hasOwn(wc3Icons, raw)) return wc3Icons[raw]
+  const rawLower = raw.toLowerCase()
+  if (Object.hasOwn(wc3UgcBaseIcons, rawLower)) return wc3UgcBaseIcons[rawLower]
   if (id.startsWith('wc_action:reverse:')) {
     return resolveIconUrl(id.slice('wc_action:reverse:'.length),skinMode,roster)
   }
@@ -243,7 +295,6 @@ export function resolveIconUrl(id: string, skinMode: SkinMode = 'custom', roster
   const custom = customUnitArt(key, skinMode, roster)
   if (custom) return custom.icon
   if (Object.hasOwn(images, key)) return images[key]
-  if (Object.hasOwn(officerSkills, key) && !Object.hasOwn(sc2Icons, key)) return sc2Icons[officerSkills[key]]
   return Object.hasOwn(sc2Icons, key) ? sc2Icons[key] : undefined
 }
 
@@ -252,7 +303,11 @@ export function resolveWireframeUrl(
   skinMode: SkinMode = 'custom',
   wireframeKey?: string,
   roster?: RosterMode,
+  state?: WireState,
 ): string | undefined {
+  const treeWire = treeWireframeUrl(state)
+  if (treeWire) return treeWire
+  if (kind.startsWith('scx_') && Object.hasOwn(heroWires,kind)) return heroWires[kind]
   // In the training console these units have a dedicated portrait or reel.
   if (kind === 'medic') return medicStatus
   if (skinMode === 'custom' && kind === 'sc2_scv') return scvStatus
@@ -272,8 +327,13 @@ export function statusWireframe(
   kind: string, skinMode: SkinMode, wireframeKey?: string, roster?: RosterMode,
   state?: WireState,
 ): string | undefined {
+  const treeWire = treeWireframeUrl(state)
+  if (treeWire) return treeWire
   const wire=wcWireKey(kind,state)
   if(wire && wc3Wires[wire])return wc3Wires[wire]
+  const form = state?.heroView?.scForm
+  if (form && heroWires['scx_' + form]) return heroWires['scx_' + form]
+  if (kind.startsWith('scx_') && Object.hasOwn(heroWires,kind)) return heroWires[kind]
   const key = modelKey(kind)
   const art = customUnitArt(key, skinMode, roster)
   if (!art) return originalWireframe(key, wireframeKey)

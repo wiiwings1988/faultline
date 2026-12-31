@@ -1,36 +1,43 @@
-import {hashMix, hashStr} from '../../units/det-math.ts'
+import {detHypot,hashMix, hashStr} from '../../units/det-math.ts'
 import {isSc2Kind} from '../../units/sc2-terran.ts'
 import {isWc3Kind, WC3_UNIT_SPECS, WC3_ABILITIES} from '../../units/wc3-catalog.ts'
+import {CampaignHeroes} from './sc-hero-runtime.ts'
+import {campaignSpell,slotId,type CampaignSpell} from './sc-hero-skills.ts'
+import {SC_HERO_SPECS,isScHeroKind} from '../../units/sc-hero-catalog.ts'
 import type {HeroView} from '../../units/sc-hero-catalog.ts'
 import type {Actor} from '../actor.ts'
 import {distance} from '../path.ts'
-import {D, HZ, matchesAbilityProfile, stampedeAt, NEUTRAL_TEAM, isCombatTeam, type Command, type Kind, type Pos} from '../shared.ts'
+import {D, HZ, matchesAbilityProfile, stampedeAt, NEUTRAL_TEAM, isCombatTeam, type Command, type Kind, type Pos,
+  CAST_EXTENTS, heroCastReach, wcBlinkMinimum, wcChannelReach, wcWaveProfile,
+  WC_HERO_AURA_RADIUS, WC_HERO_AURAS, WC_POINT_WAVES, WC_WAVE_MIN_DISTANCE} from '../shared.ts'
 import {deterministicUnitFloat} from '../sc2-data/state.ts'
 import {TreeSpells} from './hero-trees.ts'
 import {attackUpgrade, attackSpeedUpgrade, moveUpgrade, syncTraining} from './hero-upgrades.ts'
 import {adjustVitals, durability, ruleAbilityScale, ruleArmorScale, ruleAttackSpeedScale, upgradeLevel} from './battle.ts'
 import {talent, type Talent} from './abilities.ts'
+import {unitAttackAura} from './unit-ranges.ts'
 import {HeroSummons} from './hero-summons.ts'
 import {Corpses} from './hero-corpses.ts'
 import {recordImpact,spellImpact} from './combat-impact.ts'
 import {SpellFlights} from './hero-flight.ts'
+import {SpellWaves} from './impale.ts'
 import {SpellChannels} from './hero-channels.ts'
 import {Devour} from './hero-devour.ts'
 import {abilityValue,lifeLost,matchesSpell,spellDuration,waveTargets} from './hero-targets.ts'
 import {castFactionOrder} from './faction-orders.ts'
-import {refreshHero, hasAbility, hasItem, isBiological, isMassive, isPresent, isSummoned, spawnPoint,
+import {heroCue,heroStats,refreshHero, hasAbility, hasItem, isBiological, isMassive, isPresent, isSummoned, spawnPoint,
   squadTeleport, temporaryUnit, type HeroHost, type HeroState} from './hero-state.ts'
 
 type Mark = 'stun' | 'sleep' | 'net' | 'resist' | 'curse' | 'immune' | 'silence' | 'armor' | 'boost' |
-  'frost' | 'wind' | 'link' | 'rage' | 'defend' | 'conceal' | 'haste' | 'weaken' | 'slowAttack' | 'windSpeed' | 'banish' | 'club' | 'miss' | 'root' | 'armorBreak' | 'fury' | 'immolation' | 'possession' | 'rageSpeed' | 'manaFlare' | 'cyclone' | 'blood' | 'hex' | 'shield' | 'antiMagic' | 'polymorph' | 'avatar' | 'spin' | 'manaShield' | 'robot' | 'alcohol'
+  'frost' | 'wind' | 'link' | 'rage' | 'defend' | 'conceal' | 'haste' | 'weaken' | 'slowAttack' | 'windSpeed' | 'banish' | 'club' | 'miss' | 'root' | 'armorBreak' | 'fury' | 'immolation' | 'possession' | 'rageSpeed' | 'manaFlare' | 'cyclone' | 'blood' | 'hex' | 'shield' | 'antiMagic' | 'polymorph' | 'avatar' | 'spin' | 'manaShield' | 'robot' | 'alcohol' | 'innerFire'
 const visualMarks = new Set<Mark>([
   'stun','sleep','immune','armor','frost','conceal','haste','weaken','banish',
-  'miss','armorBreak','cyclone','blood','hex','shield','boost',
+  'miss','armorBreak','cyclone','blood','hex','shield','boost','link',
 ])
 type Status = {until: number, power: number, net?:HeroView['netted']}
 type Field = {id:string, source:Actor, center:Pos, spell:Talent, pulse:number, end:number, follows?:Actor,period?:number}
 type ActiveField = Field & {team:number,targetTeam?:number}
-type Aura = {armor:number,attack:number,rate:number,leech:number,reflect:number,speed:number,hp:number,energy:number}
+type Aura = {wcRecipient?:boolean,armor:number,attack:number,rate:number,leech:number,reflect:number,speed:number,hp:number,energy:number}
 
 const FIXED_WC_UNIT_POWER = new Set([
   'hit','stun','slow','burn','heal','renew','shield','dispel','suicide','field','consume','coil','holy','chain','drain','frost','jump',
@@ -43,7 +50,16 @@ const forms = {
 const attackValues: Record<string,number> = {rat3:3,rat6:4,rat9:8,ratc:12,ratf:15,
   ofr2:5,ocor:5,oli2:5,oven:5,cnob:2,ckng:5}
 const defenseValues: Record<string,number> = {rde0:1,rde1:2,rde2:3,rde3:4,rde4:5,belv:2,rag1:1,ckng:2}
-const auraKeys = ['AHad','AUau','AUav','AOae','AEar','AEah','AHab','nurture','insight','refraction','thermal']
+const auraKeys = [...WC_HERO_AURAS,'nurture','insight','refraction','thermal']
+// Phoenix Fire has a separate targeting range and homing projectile.
+// Keep the mixed-match damage budget of 10 per second on one target.
+const phoenixRow=WC3_ABILITIES.Apxf.levelStats[0]
+const phoenixPeriod=Math.max(1,Math.round(phoenixRow.cooldownSec*HZ))
+const phoenixFire:Talent={
+  name:WC3_ABILITIES.Apxf.name,description:'',aim:'passive',effect:'hit',record:phoenixRow,
+  mana:0,cooldown:phoenixRow.cooldownSec,seconds:0,power:10*phoenixPeriod/HZ,
+  range:phoenixRow.area*.375,radius:0,
+}
 function ordinaryTarget(a: Actor) {
   return !a.hero && !a.camp && !isMassive(a) && !a.harvester && !a.cargoIds.length &&
     !a.interceptorIds.length && !a.morphTarget && !a.factory && !D[a.kind].building && a.ready
@@ -55,10 +71,13 @@ function heal(a: Actor, amount: number) {
 
 /** Target checks, spell timers and combat hooks share the same tick clock as regular weapons. */
 export class HeroCombat {
+  readonly campaign:CampaignHeroes
   private readonly w: HeroHost
   private readonly states: Map<number, HeroState>
   private readonly trees: TreeSpells
   private readonly flights = new SpellFlights()
+  private readonly waves = new SpellWaves()
+  private readonly infernals:{source:Actor,team:number,at:Pos,spell:Talent,due:number}[]=[]
   private readonly channels: SpellChannels
   private readonly devour: Devour
   private readonly effects = new Map<number,Map<Mark,Status>>()
@@ -82,9 +101,20 @@ export class HeroCombat {
     this.channels = new SpellChannels(w)
     this.devour = new Devour(w)
     this.states = states
+    this.campaign=new CampaignHeroes(w,states,{
+      channels:this.channels,magic:u=>this.magicAllowed(u),damage:(a,b,n,id)=>this.damage(a,b,n,id),
+      stun:(u,time)=>this.disable(u,'stun',time),heal,immune:(u,d)=>this.immunity(u,d),
+      blocked:u=>this.stunned(u)||this.silenced(u),shield:(u,n,d)=>this.protect(u,n,d),
+      cleanse:u=>this.clearOwnershipEffects(u),
+      slow:(u,s,m,r)=>{
+        this.mark(u,'weaken',s,1-m)
+        if(r)this.mark(u,'slowAttack',s,r)
+        u.speedBonus=this.movementRate(u)
+      },
+    })
   }
 
-  private rank(a: Actor,id: string) { return this.states.get(a.id)?.ranks.get(id) ?? 0 }
+  rank(a: Actor,id: string) { return this.states.get(a.id)?.ranks.get(id) ?? 0 }
   private status(a: Actor,id: Mark) { return this.effects.get(a.id)?.get(id)?.power ?? 0 }
   private mark(a: Actor,id: Mark,seconds: number,power = 1) {
     const states = this.effects.get(a.id) ?? new Map<Mark,Status>()
@@ -105,6 +135,8 @@ export class HeroCombat {
       return {polymorph:a.flying ? (hex ? 'wc3_nalb' : 'wc3_nshf') : hex ? 'wc3_npig' : 'wc3_nshe'}
     }
     const active:Partial<HeroView> = {}
+    this.campaign.view(a,active)
+    if (this.auras.get(a.id)?.wcRecipient) active.auraRecipient=true
     const states=this.effects.get(a.id)
     if(states)for(const key of states.keys()){
       if(visualMarks.has(key))(active.effectMarks??=[]).push(key)
@@ -121,9 +153,24 @@ export class HeroCombat {
     const state=this.states.get(a.id)
     if (state && isWc3Kind(a.kind)) {
       const auraIds=auraKeys.filter(key=>state.ranks.has(key))
+      if (state.ranks.has('AUts')) active.spikedCarapace=true
       if (auraIds.length) active.auraIds=auraIds
-    } else if (hasAbility(a,'Aakb')) active.auraIds=['Aakb']
-    else if (a.kind==='wc3_uabo' && this.w.upgrades[a.team]?.has('Rupc')) active.auraIds=['Aap1']
+    } else if (!a.scIllusion) {
+      const id=unitAttackAura(a.kind)
+      if (id) active.auraIds=[id]
+      else if (a.kind==='wc3_uabo' && this.w.upgrades[a.team]?.has('Rupc')) active.auraIds=['Aap1']
+    }
+    if(a.ready && !a.scIllusion && isWc3Kind(a.kind)){
+      const tech=this.w.upgrades[a.team]
+      if(hasAbility(a,'ANth'))(active.auraIds??=[]).push('ANth')
+      if(hasAbility(a,'Asp1'))(active.auraIds??=[]).push('Asp1')
+      if(hasAbility(a,'Asph'))(active.auraIds??=[]).push('Asph')
+      if(a.morphTarget && hasAbility(a,'Atol'))(active.auraIds??=[]).push('Atol')
+      if(hasAbility(a,'Apig'))(active.auraIds??=[]).push('Apig')
+      if(tech?.has('Rhse') && hasAbility(a,'Adts'))(active.auraIds??=[]).push('Adts')
+      if(tech?.has('Rosp') && hasAbility(a,'Aspi'))(active.auraIds??=[]).push('Aspi')
+      if(tech?.has('Rorb') && hasAbility(a,'Arbr'))(active.auraIds??=[]).push('Arbr')
+    }
     if (Object.keys(active).length) return active
   }
   wieldingTree(a:Actor) { return !!this.status(a,'club') }
@@ -133,7 +180,9 @@ export class HeroCombat {
     if (a.kind === 'wc3_otot' || a.kind === 'wc3_oeye') a.cloaked = true
   }
 
-  forCaster(a:Actor,id:string,rank:number) {
+  forCaster(a:Actor,id:string,rank:number):Talent|undefined {
+    const sc=campaignSpell(id,rank)
+    if(sc)return this.campaign.action(a,id,sc)
     let t = talent(id,rank)
     if (!t) return
     if (this.w.rules === 'starcraft' && isWc3Kind(a.kind) && !a.hero && id !== 'AUdd' && t.power > 0 && FIXED_WC_UNIT_POWER.has(t.effect)) {
@@ -144,9 +193,11 @@ export class HeroCombat {
       const count = this.corpses.stored(a)
       return {...t,name:t.name + ' ' + count + '/8'}
     }
-    if (id === 'ANcs' && this.rank(a,'ANeg')) {
-      const row = WC3_ABILITIES['ANc' + this.rank(a,'ANeg')].levelStats[rank-1]
-      return {...t,record:row,radius:row.area*.375}
+    if ((id==='ANcs' || id==='ANsy') && this.rank(a,'ANeg')) {
+      // Engineering changes the ability row, not the learned slot or rank.
+      const prefix=id==='ANcs' ? 'ANc' : 'ANs'
+      const row = WC3_ABILITIES[prefix + this.rank(a,'ANeg')].levelStats[rank-1]
+      return {...t,record:row,range:row.castRange*.375,radius:row.area*.375}
     }
     if (id === 'ANrg' && a.kind === 'wc3_Nrob') return {...t,mana:0,name:'解除机械地精',description:'恢复普通形态'}
     if (id === 'AEim' && this.status(a,'immolation') || id === 'Adef' && this.status(a,'defend') ||
@@ -159,36 +210,39 @@ export class HeroCombat {
   interrupt(a:Actor) { this.channels.end(a,false) }
   channeling(a:Actor) { return this.channels.has(a) }
   disarmed(a:Actor) {
-    return this.stunned(a) || this.channeling(a) || !!this.status(a,'banish')
+    return this.campaign.disarmed(a) || this.stunned(a) || this.channeling(a) || !!this.status(a,'banish')
   }
 
   attackRate(a:Actor) {
-    let rate = 1 + attackSpeedUpgrade(a,this.w.upgrades[a.team]) + (this.auras.get(a.id)?.rate ?? 0)
+    let rate = 1 + attackSpeedUpgrade(a,this.w.upgrades[a.team]) + this.campaign.rate(a,this.auras.get(a.id)?.rate ?? 0)
     const h = this.states.get(a.id)
-    if (h && isWc3Kind(a.kind)) {
-      const attrs = WC3_UNIT_SPECS[a.kind].heroAttributes
+    if (h) {
+      const attrs = heroStats(a.kind)
       if (attrs) rate += .02 * (attrs.agi + h.bonuses.agi)
     }
     if (hasItem(h,'gcel')) rate += .15
     rate += this.status(a,'haste') - this.status(a,'slowAttack')
     const base = Math.max(.2,rate) / (a.stimTicks && this.status(a,'haste') ? 1.5 : 1)
+    if(a.scForm==='brutalisk'||a.scForm==='leviathan')return Math.max(.2,base)
     return Math.max(.2, base * ruleAttackSpeedScale(a.kind, this.w.rules, a.hero))
   }
 
   private movementRate(a:Actor) {
     const aura = this.auras.get(a.id)
-    const speed = (aura?.speed ?? 0) + abilityValue('ANeg',this.rank(a,'ANeg'),'A') + (hasItem(this.states.get(a.id),'bspd') ? .16 : 0)
+    const speed = this.campaign.move(a,aura?.speed ?? 0) + abilityValue('ANeg',this.rank(a,'ANeg'),'A') + (hasItem(this.states.get(a.id),'bspd') ? .16 : 0)
     const boost = this.status(a,'rageSpeed') + this.status(a,'windSpeed') + (this.status(a,'boost') && !this.status(a,'haste') ? .15 : 0)
     const move = this.status(a,'weaken') || 1
     const legacy = (a.stimTicks && this.status(a,'haste') ? 1.5 : 1) * (a.slowTicks > 0 && move !== 1 ? .5 : 1)
     const defend = this.status(a,'defend') ? .7 : 1
     const rate = Math.max(.1,1 + speed + boost + moveUpgrade(a,this.w.upgrades[a.team]))
-    return this.status(a,'root') ? 0 : rate * defend * move / legacy
+    return this.status(a,'root') ? 0 : rate * defend * move / legacy * this.campaign.speed(a)
   }
 
   silenced(a: Actor) { return !!this.status(a,'silence') || this.deathSpawn.get(a.id)?.kind === 'wc3_nba2' }
   stunned(a: Actor) { return !!(this.status(a,'possession') || this.status(a,'stun') || this.status(a,'sleep') || this.status(a,'cyclone')) }
   castBlock(a: Actor,id: string) {
+    const reason=this.campaign.blocked(a,id)
+    if(reason)return reason
     if (this.silenced(a)) return '被沉默'
     if (a.harvester?.inEntangledMine) return '小精灵正在矿内采集'
     if (id === 'Aeat' && !a.uprooted) return '需先拔根'
@@ -258,7 +312,7 @@ export class HeroCombat {
     let bonus = (this.wieldingTree(a) ? 1 : 0) + this.status(a,'boost') + this.status(a,'rage') + (this.auras.get(a.id)?.attack ?? 0)
     bonus -= D[a.kind].damage * this.status(a,'curse')
     if (h) {
-      const primary = isWc3Kind(a.kind) && WC3_UNIT_SPECS[a.kind].heroAttributes?.primary
+      const primary = heroStats(a.kind)?.primary
       bonus += primary ? (primary === 'STR' ? h.bonuses.str : primary === 'AGI' ? h.bonuses.agi : h.bonuses.int) :
         (h.level - 1) * 3 + h.agility
       bonus += this.rank(a,'barbs') * 4 + abilityValue('ANeg',this.rank(a,'ANeg'),'B')
@@ -280,13 +334,14 @@ export class HeroCombat {
     let bonus = (this.status(a,'armor') + (this.auras.get(a.id)?.armor ?? 0)) * buffScale
     if (this.status(a,'rage')) bonus += 5 * buffScale
     if (h) {
-      const wc = isWc3Kind(a.kind)
+      const wc = Boolean(heroStats(a.kind))
       bonus += wc ? .3 * h.bonuses.agi : Math.floor(((h.level - 1) * 2 + h.agility) / 3)
       bonus += this.rank(a,'hull') * 2 + abilityValue('AUts',this.rank(a,'AUts'),'C')
       for (const {id} of h.items) {
         if (!wc || id.startsWith('rde')) bonus += defenseValues[id] ?? 0
       }
     }
+    if(a.scForm==='odin')bonus+=campaignSpell('scx_bastion_r')!.power
     return bonus + (this.status(a,'robot') + this.status(a,'manaFlare') - this.status(a,'armorBreak')) * buffScale
   }
 
@@ -379,6 +434,7 @@ export class HeroCombat {
     const club = this.effects.get(a.id)?.get('club')
     if (club && --club.power <= 0) this.effects.get(a.id)?.delete('club')
     this.summons.lavaStrike(a)
+    if (a.hero) this.campaign.onStrike(a,victim)
     let landed = damage
     this.attackers.set(victim.id,{team:a.team,until:tick + 10 * HZ})
     this.effects.get(victim.id)?.delete('sleep')
@@ -402,11 +458,12 @@ export class HeroCombat {
     }
     if (this.status(victim,'fury')) this.damage(a,victim,damage * this.status(victim,'fury'))
     if (melee) {
-      const reflect = abilityValue('AUts',this.rank(victim,'AUts'),'A') + this.rank(victim,'riposte') * .15 +
+      const shell=hasAbility(victim,'ANth')
+      const reflect = (shell ? abilityValue('ANth',1,'A') : abilityValue('AUts',this.rank(victim,'AUts'),'A')) + this.rank(victim,'riposte') * .15 +
         (this.auras.get(victim.id)?.reflect ?? 0)
       if (reflect) {
         this.damage(victim,a,damage * reflect)
-        this.w.emitSpell(victim,this.rank(victim,'AUts')?'AUts':'AEah',a,.35,0,a,'hit')
+        this.w.emitSpell(victim,shell?'ANth':this.rank(victim,'AUts')?'AUts':'AEah',a,.35,0,a,'hit')
       }
       const leech = this.auras.get(a.id)?.leech
       const taken = leech && lifeLost(victim,before,before+landed)
@@ -418,6 +475,7 @@ export class HeroCombat {
         const length = this.status(victim,'frost')
         a.slowTicks = length * HZ
         this.mark(a,'slowAttack',length,.25)
+        heroCue(this.w,victim,'AUfu',a,'recipient',.7)
       }
     }
     const upgrades = this.w.upgrades[a.team]
@@ -450,6 +508,7 @@ export class HeroCombat {
     }
     if (hasAbility(a,'Ahsb') && isWc3Kind(victim.kind) && WC3_UNIT_SPECS[victim.kind].armorType === 'medium') {
       this.damage(a,victim,damage * .1)
+      heroCue(this.w,a,'Ahsb',a,'recipient',.5)
     }
     const bash = this.rank(a,'AHbh') || (hasAbility(a,'ACbh') || hasAbility(a,'ANbh') ? 1 : 0)
     const critical = this.rank(a,'AOcr') + this.rank(a,'ANdb') + (hasAbility(a,'ACct') ? 1 : 0)
@@ -457,8 +516,9 @@ export class HeroCombat {
     if (bash && roll < abilityValue('AHbh',bash,'A') / 100 && !D[victim.kind].building) {
       this.damage(a,victim,abilityValue('AHbh',bash,'C'))
       const level = WC3_ABILITIES.AHbh.levelStats[bash-1]
-      this.disable(victim,'stun',victim.hero ? level.heroDurationSec : level.durationSec)
-      this.w.emitSpell(a,'AHbh',victim,level.durationSec,0,victim,'hit')
+      const stun=this.disable(victim,'stun',victim.hero ? level.heroDurationSec : level.durationSec)
+      const skill=this.rank(a,'AHbh')?'AHbh':hasAbility(a,'ACbh')?'ACbh':'ANbh'
+      this.w.emitSpell(a,skill,victim,stun,0,victim,'hit')
     }
     if (critical) {
       const skill = this.rank(a,'ANdb') ? 'ANdb' : 'AOcr'
@@ -481,6 +541,8 @@ export class HeroCombat {
     const hero = this.states.get(a.id)
     if (this.rank(a,'barbs') || hasAbility(a,'Afrc') || hasAbility(a,'Afra') || hasAbility(a,'Afr2') ||
         hasItem(hero,'oli2')) victim.slowTicks = Math.max(victim.slowTicks,2 * HZ)
+    const frost=hasAbility(a,'Afrc')?'Afrc':hasAbility(a,'Afra')?'Afra':hasAbility(a,'Afr2')?'Afr2':undefined
+    if(frost)heroCue(this.w,a,frost,victim,'recipient',.7)
     if (hasItem(hero,'ocor')) victim.armorDebuffTicks = Math.max(victim.armorDebuffTicks,5 * HZ)
     if (hasAbility(a,'Aspo') && isBiological(victim)) {
       const seconds = victim.hero ? 1 : 5
@@ -502,6 +564,7 @@ export class HeroCombat {
   onDeath(a: Actor): number | undefined {
     this.interrupt(a)
     this.toggledFire.delete(a.id)
+    if(this.echoes.has(a.id)) heroCue(this.w,a,'AOmi',a,'expire',.7)
     this.echoes.delete(a.id)
     this.faerieFire.delete(a.id)
     this.devour.release(a)
@@ -510,9 +573,14 @@ export class HeroCombat {
     this.effects.delete(a.id)
     this.auras.delete(a.id)
     const spawn = this.deathSpawn.get(a.id)
+    this.campaign.onDeath(a,a.lastHitTick===this.w.tick?a.lastHitTeam:source&&source.until>=this.w.tick?source.team:undefined)
     const killed = !a.noKillCredit && !['remove','salvage','timeout'].includes(a.fatalDeathType)
     const died = killed && a.fatalDeathType !== 'eat'
-    if (died && spawn && spawn.until >= this.w.tick && this.w.isEnemy(spawn.team,a.team)) temporaryUnit(this.w,spawn.kind,spawn.team,a,spawn.lifetime)
+    if (died && spawn && spawn.until >= this.w.tick && this.w.isEnemy(spawn.team,a.team)) {
+      const servant=temporaryUnit(this.w,spawn.kind,spawn.team,a,spawn.lifetime)
+      if (servant && spawn.kind==='wc3_'+WC3_ABILITIES.ANdo.levelStats[0].unitId)
+        heroCue(this.w,servant,'ANdo',servant,'expire',1.4)
+    }
     const ignition = this.ignited.get(a.id)
     if (died && ignition && ignition.until>=this.w.tick && this.w.isEnemy(ignition.source.team,a.team)) {
       const data = ignition.spell.record!.data
@@ -539,7 +607,11 @@ export class HeroCombat {
 
   corpsesFor(team:number) { return this.corpses.snapshot(team) }
 
-  corpseTarget(a:Actor,range:number) { return this.corpses.nearest(a,a,range) }
+  corpseTarget(a:Actor,id:string,t:Talent) {
+    if (id === 'AUcb' && this.corpses.beetleCapacity(a,t) <= 0) return
+    if (id === 'Avng' && !this.corpses.hasVengeanceSlot(a,t)) return
+    return this.corpses.nearest(a,a,id === 'Amel' ? t.radius : t.range)
+  }
 
   private morph(a: Actor,kind: Kind) {
     a.finish(true)
@@ -573,6 +645,7 @@ export class HeroCombat {
     const marks = this.effects.get(b.id)
     const friendly = this.w.isAlly(a.team,b.team)
     this.channels.endOnTarget(b,friendly ? 'harmful' : 'beneficial')
+    this.campaign.dispel(b,friendly)
     if (friendly) {
       const resist = marks?.get('resist')
       if (resist && (marks?.has('stun') || marks?.has('net') || marks?.has('sleep') || marks?.has('silence'))) {
@@ -580,7 +653,7 @@ export class HeroCombat {
         // lifetime of the removed debuff (Polymorph can last a minute).
         resist.until = Math.min(resist.until,this.w.tick+HZ)
       }
-      const enemy = steal ? this.enemies(a,b,263).find(other=>other.mobile) : undefined
+      const enemy = steal ? this.enemies(a,b,CAST_EXTENTS.Asps.transfer).find(other=>other.mobile) : undefined
       for (const key of ['stun','sleep','silence','curse','miss','slowAttack','weaken','banish','root','armorBreak','polymorph','alcohol'] as const) {
         const debuff = marks?.get(key)
         if (debuff && enemy) {
@@ -596,6 +669,8 @@ export class HeroCombat {
         b.invulnerable = marks.has('immune')
       }
       b.armorDebuffTicks = 0
+      b.antiArmorUntil = 0
+      b.fungalUntil = 0
       b.empRevealTicks = 0
       this.faerieFire.delete(b.id)
       if (this.deathSpawn.get(b.id)?.kind !== 'wc3_nba2') this.deathSpawn.delete(b.id)
@@ -603,7 +678,7 @@ export class HeroCombat {
       b.slowTicks = 0
     } else {
       if (marks?.has('haste')) b.stimTicks = 0
-      for (const key of ['armor','boost','link','frost','blood','windSpeed','haste','hex'] as const) {
+      for (const key of ['armor','boost','link','frost','blood','windSpeed','haste','hex','innerFire'] as const) {
         const buff = marks?.get(key)
         if (buff && steal) this.mark(a,key,(buff.until - this.w.tick) / HZ,buff.power)
         marks?.delete(key)
@@ -613,7 +688,6 @@ export class HeroCombat {
         if (steal && b.barrierTicks>0 && b.barrierHp>0) this.protect(a,b.barrierHp,b.barrierTicks/HZ)
         b.barrierHp = b.barrierTicks = 0
       }
-      for (const buff of ['Ainf','Ablo','Auhf']) b.abilityCds.delete('auto.buff:'+buff)
       if (isSummoned(b)) this.damage(a,b,power)
     }
     b.speedBonus = this.movementRate(b)
@@ -626,8 +700,14 @@ export class HeroCombat {
     }
   }
 
+  hasFrostArmor(a:Actor):boolean { return !!this.status(a,'frost') }
+  hasRejuvenation(a:Actor):boolean { return this.fields.some(f=>f.id==='Arej' && f.follows===a) }
+  hasAutoBuff(a:Actor,id:string):boolean {
+    return !!this.status(a,id === 'Ainf' || id === 'ACif' ? 'innerFire' : id === 'Auhf' ? 'blood' : 'haste')
+  }
+
   hasBeneficial(a:Actor):boolean {
-    return !!(this.status(a,'armor') || this.status(a,'boost') || this.status(a,'haste') ||
+    return !!(a.scControlOwner!==undefined || this.status(a,'armor') || this.status(a,'boost') || this.status(a,'haste') ||
       this.status(a,'hex') || this.status(a,'shield') || this.status(a,'link') ||
       this.status(a,'conceal') || this.fields.some(f=>f.follows===a && f.spell.effect==='renew'))
   }
@@ -663,8 +743,9 @@ export class HeroCombat {
     return !a.invulnerable && !this.status(a,'antiMagic') && !hasAbility(a,'ACmi') && !hasAbility(a,'Amim') && !this.status(a,'rage')
   }
 
-  private enemies(a: Actor,p: Pos,radius: number) {
-    return this.w.actors.filter(b => isPresent(b) && this.w.isEnemy(a.team,b.team) && distance(p,b) <= radius &&
+  private enemies(a: Actor,p: Pos,radius: number,includeBody=false) {
+    return this.w.actors.filter(b => isPresent(b) && this.w.isEnemy(a.team,b.team) &&
+      distance(p,b) <= radius+(includeBody ? D[b.kind].r : 0) &&
       this.magicAllowed(b) && this.w.canTarget(a.team,b))
   }
 
@@ -677,14 +758,26 @@ export class HeroCombat {
   validTarget(a:Actor,id:string,t:Talent,cmd:Command):boolean {
     const w = this.w
     if (!isPresent(a) || a.morphTarget || a.uncommandable || this.stunned(a) || this.silenced(a)) return false
-    if (['Adtn','Auco','Asds','Aps2'].includes(id) && (a.invulnerable || a.godMode)) return false
+    if (a.scControlOwner!==undefined||a.scIllusion||a.scForm==='leviathan'||a.scForm==='brutalisk')return false
+    if(id.startsWith('scx_'))return this.campaign.valid(a,id,t,cmd)
+    if ((['Adtn','Auco','Aps2'].includes(id) || WC3_ABILITIES[id]?.code === 'Asds') &&
+        (a.invulnerable || a.godMode)) return false
     if (a.timedLifeMax && ['unsummon','shade','rider','dismount','wood'].includes(t.effect)) return false
-    if (t.aim === 'point') return Number.isFinite(cmd.x) && Number.isFinite(cmd.y) &&
-      cmd.x! >= 0 && cmd.y! >= 0 && cmd.x! <= w.nav.width && cmd.y! <= w.nav.height
+    if (t.aim === 'point') {
+      if (!Number.isFinite(cmd.x) || !Number.isFinite(cmd.y) ||
+          cmd.x!<0 || cmd.y!<0 || cmd.x!>w.nav.width || cmd.y!>w.nav.height) return false
+      // A queued point may be measured from a different position when
+      // resumed. Recheck it at wind-up and again at committed release.
+      if (cmd.append && a.mobile && a.order && a.order.action!=='hold') return true
+      const min=t.effect==='blink' ? wcBlinkMinimum(t.record) : WC_POINT_WAVES.includes(id) ? WC_WAVE_MIN_DISTANCE : 0
+      return !min || distance(a,{x:cmd.x!,y:cmd.y!})>=min
+    }
     if (t.aim === 'self') return true
     const b = w.find(cmd.target)
     if (!b || !isPresent(b)) return false
     const ally = w.isAlly(a.team,b.team)
+    if ((b.scControlOwner!==undefined||b.scIllusion||b.scForm||b.kind.startsWith('scx_')&&b.timedLifeMax) &&
+        ['sacrifice','convert','transmute','consume','rider','store','dismount'].includes(t.effect)) return false
     if (!matchesAbilityProfile(a,b,id,ally,t.record?.level)) return false
     if (ally ? !w.sees(a.team,b) : !w.isEnemy(a.team,b.team) || !w.canTarget(a.team,b) || !this.magicAllowed(b)) return false
     if ((t.aim === 'ally' && !ally) || (t.aim === 'enemy' && ally)) return false
@@ -713,8 +806,7 @@ export class HeroCombat {
     const b = unitCast ? w.find(cmd.target)! : a
     const origin = {x:a.x,y:a.y}
     const at = t.aim === 'point' ? {x:cmd.x!, y:cmd.y!} : {x:b.x, y:b.y}
-    if (distance(a,at) > t.range + (unitCast ? D[b.kind].r : 0)) return false
-    if (['AUim','AOsh','AUcs','ANbf'].includes(id) && distance(a,at)<.01) return false
+    if (distance(a,at) > heroCastReach(t.range,unitCast ? b : undefined,id)) return false
     const ally = w.isAlly(a.team,b.team)
     const targets = (friendly: boolean) => {
       if (t.radius <= 0) return [b]
@@ -726,12 +818,17 @@ export class HeroCombat {
     const seconds = (unitCast && id !== 'AUfu' ? spellDuration(t,b) : t.seconds) || 6
     if (id === 'Adev' && this.devour.active(a)) return false
     let mana = t.mana
+    let replenished:{replenishLife:number,replenishMana:number} | undefined
     if (id === 'Acmg') {
       mana = Math.max(mana,Math.ceil(b.hp * Number(data?.B)))
       if (mana > a.energy && !(a.team===0 && w.cheats?.freeCast)) return false
     }
-    const flight=unitCast ? this.flights.launch(w,a,b,id,t) : undefined
-    if (flight) {
+    const campaign=id.startsWith('scx_')
+    const flight=unitCast && !campaign ? this.flights.launch(w,a,b,id,t) : undefined
+    if(campaign){
+      if(!this.campaign.cast(a,id,t as CampaignSpell,b,at))return false
+      a.speedBonus=this.movementRate(a)
+    }else if (flight) {
       // Release commits mana and cooldown below. Target effects belong to arrival.
     } else if (id === 'Adef') {
       if (this.status(a,'defend')) this.effects.get(a.id)?.delete('defend')
@@ -756,8 +853,10 @@ export class HeroCombat {
       const lifeSpent = Math.min(available,(b.maxHp-b.hp)/hpRate)
       const energySpent = Math.min(available-lifeSpent,(b.maxEnergy-b.energy)/manaRate)
       if (lifeSpent + energySpent <= 0) return false
+      const hp=b.hp, energy=b.energy
       heal(b,lifeSpent*hpRate)
       b.energy += energySpent * manaRate
+      replenished={replenishLife:b.hp-hp,replenishMana:b.energy-energy}
       mana = lifeSpent + energySpent
     } else if (id === 'AHbn') {
       this.mark(b,'banish',seconds)
@@ -785,11 +884,6 @@ export class HeroCombat {
     } else if (id === 'ANms') {
       if (this.status(a,'manaShield')) this.effects.get(a.id)?.delete('manaShield')
       else this.mark(a,'manaShield',Number.MAX_SAFE_INTEGER/HZ,power)
-    } else if (id === 'ANia') {
-      const old=this.ignited.get(b.id)
-      const stacks=old && old.until>=w.tick && old.source===a ? old.stacks + 1 : 1
-      this.ignited.set(b.id,{source:a,spell:t,until:w.tick + seconds*HZ,stacks})
-      this.damage(a,b,power*stacks,id)
     } else if (id === 'ANcs') {
       const interval = Math.round(Number(data?.B) * HZ)
       this.channels.begin(a,id,Number(data?.F),{interval,pulse:()=>{
@@ -798,13 +892,14 @@ export class HeroCombat {
           if (budget<=0) break
           const amount = Math.min(budget,Number(data?.A))
           this.damage(a,unit,amount,id)
-          this.disable(unit,'stun',spellDuration(t,unit))
+          const stun=this.disable(unit,'stun',spellDuration(t,unit))
+          if(stun)heroCue(w,a,id,unit,'recipient',stun)
           budget -= amount
         }
       }})
     } else if (id === 'ANdr') {
       const arrowRank = this.rank(a,'ANba')
-      this.channels.begin(a,id,seconds,{target:b,tether:t.record!.area*.375,valid:()=>matchesSpell(a,b,t),pulse:()=>{
+      this.channels.begin(a,id,seconds,{target:b,tether:wcChannelReach(t.record!),valid:()=>matchesSpell(a,b,t),pulse:()=>{
         const taken = this.drain(a,b,power,id)
         if (arrowRank && taken>0) {
           const arrow = WC3_ABILITIES.ANba.levelStats[arrowRank-1]
@@ -813,7 +908,9 @@ export class HeroCombat {
         }
       }})
     } else if (id === 'ANfl') {
-      const enemies = this.enemies(a,a,400).filter(unit=>matchesSpell(a,unit,t) && unit!==b)
+      const wave=wcWaveProfile(id,t.record!)
+      const enemies = this.enemies(a,a,detHypot(wave.reach,wave.far),true)
+        .filter(unit=>matchesSpell(a,unit,t) && unit!==b)
       const victims = waveTargets(a,at,enemies,t,id).slice(0,Number(data?.B)-1)
       this.damage(a,b,power,id)
       for (const victim of victims) {
@@ -830,31 +927,22 @@ export class HeroCombat {
       const units = targets(true).sort((l,r)=>distance(l,b)-distance(r,b) || l.id-r.id)
       for (const member of units.slice(0,Number(data?.B))) {
         this.mark(member,'link',seconds,group)
+        heroCue(w,a,id,member,'recipient',seconds)
         if (member!==a && member!==b) w.emitSpell(a,id,member,1,0,member,'hit',b)
       }
     } else if (id === 'AOhw' || id === 'AOcl') {
       this.chain(a,b,id,t)
-    } else if (['AUim','AOsh','AUcs','ANbf'].includes(id)) {
-      const possible = this.enemies(a,a,400).filter(unit=>matchesSpell(a,unit,t))
-      const victims = waveTargets(a,at,possible,t,id)
-      let budget = id === 'AUim' ? Infinity : Number(data?.B)
-      for (const victim of victims) {
-        if (budget <= 0) break
-        const amount = Math.min(power,budget)
-        this.damage(a,victim,amount,id)
-        if (id === 'AUim') this.disable(victim,'stun',spellDuration(t,victim))
-        if (id === 'ANbf' && this.status(victim,'alcohol')) {
-          this.addField({id,source:a,spell:{...t,power:Number(data?.E)},center:at,pulse:w.tick+HZ,
-            end:w.tick + (seconds+1)*HZ,follows:victim})
-        }
-        budget -= amount
-      }
+    } else if (WC_POINT_WAVES.includes(id)) {
+      this.waves.launch(a,at,t,w.tick,id)
+    } else if (id==='AUin') {
+      if (!spawnPoint(w,'wc3_ninf',at))return false
+      this.infernals.push({source:a,team:a.team,at,spell:t,due:w.tick+Math.round(Number(data?.C)*HZ)})
     } else if (id === 'AHdr') {
       const from = ally ? a : b
       const to = ally ? b : a
       const transfer = Number(ally ? data?.E : data?.B)
       if (from.energy <= 0 || to.energy >= to.maxEnergy) return false
-      this.channels.begin(a,id,seconds,{target:b,tether:t.record!.area*.375,valid:()=>matchesSpell(a,b,t),pulse:()=>{
+      this.channels.begin(a,id,seconds,{target:b,tether:wcChannelReach(t.record!),valid:()=>matchesSpell(a,b,t),pulse:()=>{
         const amount = Math.min(transfer,from.energy,to.maxEnergy-to.energy)
         if (amount <= 0) return false
         from.energy -= amount
@@ -895,7 +983,6 @@ export class HeroCombat {
         if (!castFactionOrder(w,a,b,id)) return false
         break
       case 'wood': {
-        if (id === 'Aeat' && a.hp >= a.maxHp) return false
         if (!this.trees.fell(a,at,t.range)) return false
         if (id === 'Agra') this.mark(a,'club',Number.MAX_SAFE_INTEGER / HZ,15)
         else a.eatTreeTicks = Math.round(seconds * HZ)
@@ -914,16 +1001,19 @@ export class HeroCombat {
         }
         break
       }
-      case 'teleport': if (!squadTeleport(w,a,at,t.radius,power)) return false; break
+      case 'teleport': if (!squadTeleport(w,a,at,t.radius,power,id)) return false; break
       case 'reveal':
         if (id === 'Aesn') {
           if (!this.trees.perch(a,at,t.range)) return false
-        } else w.sweeps.push({team:a.team,...at,r:t.radius,ticksLeft:seconds * HZ})
+        } else w.sweeps.push({team:a.team,...at,r:t.radius,ticksLeft:seconds * HZ,spellId:id})
         break
       case 'invulnerable': this.immunity(a,seconds); break
       case 'shelter': {
         const pulse = () => {
-          for (const friend of this.allies(a,a,t.radius)) if (friend !== a) this.immunity(friend, .3)
+          for (const friend of this.allies(a,a,t.radius)) if (friend !== a) {
+            this.immunity(friend,.3)
+            if (w.tick%HZ<5) heroCue(w,a,id,friend,'recipient',1)
+          }
         }
         pulse()
         this.channels.begin(a,id,seconds,{interval:5,pulse})
@@ -931,7 +1021,7 @@ export class HeroCombat {
       }
       case 'form': if (!this.form(a,id,seconds)) return false; break
       case 'rider': {
-        if (a.team !== b.team || b.timedLifeMax || a.burrowed || b.burrowed || distance(a,b) > 110 || !((a.kind === 'wc3_earc' && b.kind === 'wc3_ehip') ||
+        if (a.team !== b.team || b.timedLifeMax || a.burrowed || b.burrowed || distance(a,b) > CAST_EXTENTS.rider.limit || !((a.kind === 'wc3_earc' && b.kind === 'wc3_ehip') ||
           (a.kind === 'wc3_ehip' && b.kind === 'wc3_earc'))) return false
         const healthRatio = Math.min(1,(a.hp + b.hp - a.damage - b.damage) / (a.maxHp + b.maxHp))
         this.consume(a,b,'remove')
@@ -977,6 +1067,8 @@ export class HeroCombat {
             break
           }
           if (id === 'ANsy') this.summons.addFactory(unit,this.rank(a,id),this.rank(a,'ANeg'))
+          if (['AOsf','ANsg','ANsq','ANsw','ANlm','ANsy','AHpx','AEst','AOmi','AEsv'].includes(id))
+            heroCue(w,a,id,unit,'spawn',1.2,origin,i)
           if (t.effect === 'echo') {
             this.echoes.set(unit.id,a.id)
             this.states.delete(unit.id)
@@ -986,10 +1078,6 @@ export class HeroCombat {
             unit.energy = unit.maxEnergy = 0
             unit.customName = D[a.kind].name + ' · 镜像'
           }
-        }
-        if (id === 'AUin') for (const enemy of targets(false)) {
-          this.damage(a,enemy,75,id)
-          this.disable(enemy,'stun',3)
         }
         break
       }
@@ -1048,17 +1136,30 @@ export class HeroCombat {
         break
       }
       case 'suicide':
+        // Clockwerk Goblins already own their native detonation in
+        // HeroSummons.onDeath. Manual and automatic orders only trigger it.
+        if (id !== 'Asds' && WC3_ABILITIES[id]?.code === 'Asds') {
+          this.consume(a,a,'blast')
+          break
+        }
         if (id === 'Adtn') {
           w.dispelBlight(at,t.radius)
           this.trees.dispel(a,at,t.radius)
-          for (const friend of targets(true)) if (friend !== a) this.dispel(a,friend,power)
+          for (const friend of targets(true)) if (friend !== a) {
+            if (this.hasHarmful(friend)) heroCue(w,a,id,friend,'recipient',.8)
+            this.dispel(a,friend,power)
+          }
         }
         if (id === 'Asds') this.trees.destroyArea(at,t.radius)
         for (const enemy of targets(false)) {
           if (id === 'Adtn') {
+            if (this.hasBeneficial(enemy) || isSummoned(enemy) || enemy.energy>0) heroCue(w,a,id,enemy,'recipient',.8)
             this.dispel(a,enemy,power)
             enemy.energy = Math.max(0,enemy.energy - 40)
-          } else if (id === 'Asds' && !enemy.flying) this.damage(a,enemy,D[enemy.kind].building ? power * 3 : power,id)
+          } else if (id === 'Asds' && !enemy.flying) {
+            const falloff=distance(at,enemy)<=Number(data?.A)*.375 ? 1 : Number(data?.D)/Number(data?.B)
+            this.damage(a,enemy,power*falloff*(D[enemy.kind].building ? Number(data?.E) : 1),id)
+          }
           else if (enemy.flying && id !== 'Asds') this.damage(a,enemy,enemy === b ? power : power * .4,id)
         }
         this.consume(a,a,'blast')
@@ -1081,6 +1182,9 @@ export class HeroCombat {
           if (id === 'Advm' && (friendly ? harmful : beneficial || isSummoned(other))) {
             heal(a,50 * ruleAbilityScale(true, w.rules))
             a.energy = Math.min(a.maxEnergy,a.energy + 75)
+          }
+          if (t.radius>0 && (friendly ? harmful : beneficial || isSummoned(other))) {
+            heroCue(w,a,id,other,'recipient',.85,id==='Advm'?a:other)
           }
           this.dispel(a,other,power,id === 'Asps')
         }
@@ -1138,9 +1242,11 @@ export class HeroCombat {
       case 'rage':
       case 'cloak':
         for (const unit of targets(true)) {
+          const hp=unit.hp, energy=unit.energy
           switch (t.effect) {
             case 'boost':
               if (id === 'Ainf' || id === 'ACif') {
+                this.mark(unit,'innerFire',seconds)
                 this.mark(unit,'armor',seconds,5)
                 this.mark(unit,'boost',seconds,D[unit.kind].damage * .1)
               } else if (id === 'Aroa' || id === 'Ara2') this.mark(unit,'boost',seconds,D[unit.kind].damage * .25)
@@ -1203,6 +1309,8 @@ export class HeroCombat {
               }
               break
           }
+          if (id==='Aroa' || id==='Ara2') heroCue(w,a,id,unit,'recipient',seconds)
+          if (id==='Arpl' && unit.hp>hp || id==='Arpm' && unit.energy>energy) heroCue(w,a,id,unit,'recipient',1)
         }
         break
       default:
@@ -1211,27 +1319,62 @@ export class HeroCombat {
     // Only a committed cast may interrupt the previous channel. Starting a
     // new channel already did so in SpellChannels.begin.
     if (!this.channels.has(a,id)) this.interrupt(a)
-    if (!(a.team === 0 && w.cheats?.freeCast)) {
-      a.energy = Math.max(0,a.energy - mana)
-      a.abilityCds.set('hero:cast:' + id,Math.max(1,Math.round(t.cooldown * HZ)))
-    }
-    if (mana > 0) {
-      for (const dragon of w.actors) {
-        if (!this.channels.has(dragon,'Amfl') || !isPresent(dragon) || !w.isEnemy(dragon.team,a.team) ||
-            distance(dragon,a)>282 || !w.canTarget(dragon.team,a)) continue
-        const flareScale = ruleAbilityScale(true, w.rules)
-        this.damage(dragon,a,Math.min(a.hero ? 50 : 80,mana * 4) * flareScale,'Amfl')
-        w.emitSpell(dragon,'Amfl',a,.4,0,a,'hit')
-      }
-    }
-    a.spellAnim = a.kind.startsWith('wc3_') ? 'Spell:' + id : 'Spell'
+    this.commitSpellCost(a,id,mana,t.cooldown)
+    a.spellAnim = a.kind.startsWith('wc3_') || campaign ? 'Spell:' + id : 'Spell'
     a.spellTicks = 14
-    const duration = this.channels.has(a,id) || t.record?.durationSec || !t.record ||
+    const duration = id==='ANcs' ? Number(t.record?.data.F) :
+      this.channels.has(a,id) || t.record?.durationSec || !t.record ||
       ['field','renew','summon','swarm','echo','raise','armor','shield','rage','reveal'].includes(t.effect)
       ? seconds : 0
     const switchedOff = id === 'ANms' && !this.status(a,'manaShield') || id === 'Adef' && !this.status(a,'defend') || id === 'AEim' && !this.status(a,'immolation')
-    w.emitSpell(a,id,at,duration,t.radius,unitCast ? b : undefined,switchedOff ? 'end' : 'cast',origin,undefined,flight)
+    const remote=id==='scx_shade_r'||id==='scx_matron_r'
+    // A full-length wave can cross the screen edge into fog. Only shorten
+    // its visible ray, never the range or the delayed impact captured by the cast.
+    let endpoint=t.effect==='blink'||id==='scx_flicker_q' ? {x:a.x,y:a.y} : at
+    if((id==='scx_marshal_q'||id==='scx_oracle_r')&&!w.sees(a.team,at))endpoint={x:cmd.x!,y:cmd.y!}
+    w.emitSpell(a,id,endpoint,campaign ? t.seconds : duration,t.radius,unitCast ? b : undefined,
+      switchedOff || campaign && t.name.startsWith('关闭') ? 'end' : 'cast',remote?at:origin,undefined,flight,false,
+      replenished ?? (t.record && WC3_ABILITIES[id]?.isHeroAbility ? {spellLevel:t.record.level} : undefined))
     return true
+  }
+
+  commitSpellCost(a:Actor,id:string,mana:number,cooldown:number) {
+    const w = this.w
+    if (!(a.team === 0 && w.cheats?.freeCast)) {
+      a.energy = Math.max(0,a.energy - mana)
+      if (cooldown > 0 && id !== 'scx_shade_e') {
+        a.abilityCds.set('hero:cast:' + slotId(id),Math.max(1,Math.round(cooldown * HZ)))
+      }
+    }
+    if (mana <= 0) return
+    for (const dragon of w.actors) {
+      if (!this.channels.has(dragon,'Amfl') || !isPresent(dragon) || !w.isEnemy(dragon.team,a.team) ||
+          distance(dragon,a)>CAST_EXTENTS.Amfl.trigger || !w.canTarget(dragon.team,a)) continue
+      const flareScale = ruleAbilityScale(true,w.rules)
+      this.damage(dragon,a,Math.min(a.hero ? 50 : 80,mana * 4) * flareScale,'Amfl')
+      w.emitSpell(dragon,'Amfl',a,.4,0,a,'hit')
+    }
+  }
+
+  private incinerate(a:Actor,b:Actor,t:Talent,seconds:number) {
+    const old = this.ignited.get(b.id)
+    const stacks = old && old.until >= this.w.tick && old.source === a ? old.stacks + 1 : 1
+    this.ignited.set(b.id,{source:a,spell:t,until:this.w.tick + seconds * HZ,stacks})
+    this.damage(a,b,t.power * stacks,'ANia')
+    heroCue(this.w,a,'ANia',b,'recipient',seconds)
+  }
+
+  applyAttackSpell(a:Actor,b:Actor,id:string,t:Talent) {
+    if (!this.magicAllowed(b) || !matchesAbilityProfile(a,b,id,false,t.record?.level)) return
+    const seconds = spellDuration(t,b) || 6
+    if (id === 'ANia') this.incinerate(a,b,t,seconds)
+    else if (id === 'Afak') {
+      // The primary was validated at release. Keep the splash centred on
+      // its impact even if the ordinary hit already dealt lethal damage.
+      const others=this.enemies(a,b,t.radius).filter(enemy=>enemy!==b && matchesSpell(a,enemy,t))
+      this.applyOffense(a,b,id,t,b,seconds,[b,...others])
+    }
+    else this.applyOffense(a,b,id,t,b,seconds,[b])
   }
 
   private applyOffense(a:Actor,b:Actor,id:string,t:Talent,at:Pos,seconds:number,targets:Actor[]) {
@@ -1244,6 +1387,7 @@ export class HeroCombat {
       }
       if (t.effect === 'stun') {
         const applied = this.disable(enemy,id === 'AUsl' ? 'sleep' : 'stun',duration)
+        if (applied && (id==='AOws' || id==='AHtb' || id==='Awrs' || id==='ACtb'))heroCue(w,a,id,enemy,'recipient',applied)
         if ((id === 'AOhx' || id === 'Aply') && applied > 0) {
           this.mark(enemy,'polymorph',applied,id === 'AOhx' ? 1 : 2)
         }
@@ -1295,25 +1439,76 @@ export class HeroCombat {
         if (isWc3Kind(kind)) this.deathSpawn.set(enemy.id,{kind,team:a.team,lifetime:Number(data?.C),
           until:id === 'ANdo' ? Number.MAX_SAFE_INTEGER : w.tick + duration * HZ})
       }
-      const percent = t.effect === 'emp' && id !== 'AEmb' ? .35 : t.effect === 'frost' && enemy !== b ? .5 : 1
+      const percent = id==='Afak' ? (enemy===b || distance(at,enemy)<=Number(data?.D)*.375 ? 1 :
+        distance(at,enemy)<=Number(data?.E)*.375 ? Number(data?.B) : Number(data?.C)) :
+        t.effect === 'emp' && id !== 'AEmb' ? .35 : t.effect === 'frost' && enemy !== b ? .5 : 1
+      if (['AHtc','ACtc','ANdh','ANht','AUfn','ANsi','ANso','ANdo','ANab','ANfa','AEsh'].includes(id))
+        heroCue(w,a,id,enemy,'recipient',duration)
       if (id === 'AUfn') this.damage(a,enemy,power + (enemy === b ? Number(data?.B) : 0),id)
       else if (t.effect !== 'curse' && !['AEer','ANab','ANso','ANdo'].includes(id)) this.damage(a,enemy,power * percent,id,t.effect === 'burn')
     }
   }
 
   private resolveFlights() {
+    const w=this.w
+    for (let i=0;i<this.infernals.length;) {
+      const {due,source,team,at,spell}=this.infernals[i]
+      if (due>w.tick) {i++;continue}
+      this.infernals.splice(i,1)
+      if (source.team!==team || w.defeatedTeams.has(team))continue
+      // Uin3 delays impact. Re-check occupancy at landing, keeping the
+      // damage centre at the commanded point even when the summon shifts.
+      temporaryUnit(w,'wc3_ninf',team,at,spell.seconds)
+      for (const b of this.enemies(source,at,spell.radius)) {
+        if (!matchesSpell(source,b,spell))continue
+        this.damage(source,b,75,'AUin')
+        const stun=this.disable(b,'stun',3)
+        if(stun)heroCue(w,source,'AUin',b,'recipient',stun)
+      }
+    }
+    if (this.waves.active) this.waves.step(w.tick,
+      ({source,origin,spell,bounds})=>this.enemies(source,origin,bounds,true).filter(b=>matchesSpell(source,b,spell)),
+      ({id,source,yaw,spell,aim},victim,amount)=>{
+        this.damage(source,victim,amount,id)
+        if (id!=='AUim') {
+          if (id==='AUcs') heroCue(w,source,id,victim,'recipient',.8)
+          if (id==='ANbf' && this.status(victim,'alcohol')) {
+            this.addField({id,source,spell:{...spell,power:Number(spell.record!.data.E)},center:aim,
+              pulse:w.tick+HZ,end:w.tick+(spell.seconds+1)*HZ,follows:victim})
+            heroCue(w,source,id,victim,'recipient',spell.seconds)
+          }
+          return
+        }
+        const stun=this.disable(victim,'stun',spellDuration(spell,victim))
+        // A resisted disable can still take damage, but cannot throw a
+        // moving body into the air. Air time is visual, not a flight flag.
+        const lift=Math.min(stun,Number(spell.record!.data.D))
+        this.w.emitSpell(source,'AUim',victim,lift,spell.radius,victim,'hit',victim,
+          undefined,undefined,false,{impaleYaw:yaw})
+      })
     this.flights.step(this.w,({source:a,target:b,id,spell:t,friendly})=>{
       if (!friendly && !this.magicAllowed(b)) return
+      if (id==='Apxf') {
+        const before=b.damage
+        this.damage(a,b,t.power*ruleAbilityScale(true,this.w.rules),id)
+        if (b.damage>before) heroCue(this.w,a,id,b,'recipient',.45)
+        return
+      }
       if (id==='AUdc') {
         this.w.spellLanded(b,id,friendly)
         if (friendly) heal(b,t.power)
         else this.damage(a,b,t.power/2,id)
         return
       }
+      if (id==='AHfa' || id==='ANba' || id==='ANia') {
+        this.applyAttackSpell(a,b,id,t)
+        this.w.spellLanded(b,id)
+        return
+      }
       const at={x:b.x,y:b.y}
       const targets=t.radius>0 ? this.enemies(a,at,t.radius).filter(u=>matchesSpell(a,u,t)) : [b]
       this.applyOffense(a,b,id,t,at,spellDuration(t,b)||6,targets)
-      const snared=(id==='Aens'||id==='Aweb') && !!this.status(b,'net')
+      const snared=(id==='Aens'||id==='ACen'||id==='Aweb') && !!this.status(b,'net')
       this.w.spellLanded(b,id,snared)
     })
   }
@@ -1356,7 +1551,9 @@ export class HeroCombat {
     },pulse:tick=>{
       const seconds=(tick-start)/HZ
       const last=Math.floor(seconds*Number(row.A))
-      const candidates=this.enemies(a,origin,radius+impactRadius).filter(b=>matchesSpell(a,b,t))
+      // The final contact tests include the victim's collision radius.
+      // Do not discard a body touching the edge during the broad phase.
+      const candidates=this.enemies(a,origin,radius+impactRadius,true).filter(b=>matchesSpell(a,b,t))
       if(!candidates.length)return
       for(let i=Math.max(0,last-9);i<=last;i++){
         if(hit.has(i))continue
@@ -1376,7 +1573,11 @@ export class HeroCombat {
     const p = follows ?? center
     if (t.effect === 'renew') {
       for (const unit of follows && !t.radius ? [follows] : this.allies(a,p,t.radius)) {
-        if (isBiological(unit)) heal(unit,t.power)
+        if (isBiological(unit)) {
+          const before=unit.hp
+          heal(unit,t.power)
+          if (unit.hp>before && (id==='ANhs'||id==='AEtq')) heroCue(this.w,a,id,unit,'recipient')
+        }
       }
       return
     }
@@ -1388,22 +1589,42 @@ export class HeroCombat {
     for (const b of this.enemies(a,p,t.radius)) {
       if (!matchesSpell(a,b,t)) continue
       if (id === 'AOeq' || id === 'ANto') b.slowTicks = 2 * HZ
-      if (id === 'AOeq' && b.mobile) continue
-      if (id === 'ANvc' && b.mobile) this.disable(b,'stun',b.hero ? t.record?.heroDurationSec ?? 1 : t.record?.durationSec ?? 2)
+      if (id === 'AOeq' && b.mobile) {
+        heroCue(this.w,a,id,b,'pulse',1)
+        continue
+      }
+      if (id === 'ANvc' && b.mobile) {
+        const stun=this.disable(b,'stun',b.hero ? t.record?.heroDurationSec ?? 1 : t.record?.durationSec ?? 2)
+        if (stun) heroCue(this.w,a,id,b,'recipient',stun)
+      }
       let amount = id === 'AUdd' ? b.maxHp * t.power / 100 : t.power
       if (id === 'ANvc' && !b.mobile) amount *= Number(t.record?.data.D)
       if (id === 'AHfs' && field.end - this.w.tick <= 6 * HZ) amount = Number(t.record?.data.C)
       amount = Math.min(amount,remaining)
       remaining -= amount
+      if (amount>0 && ['AEsf','AHbz','AHfs','ANrf','ACrf','AUdd','AUls','Alsh','ACls'].includes(id))
+        heroCue(this.w,a,id,b,'pulse',1.15,id==='AUls'?a:b)
       if (id === 'AUls') this.drain(a,b,amount,id,.25)
       else this.damage(a,b,amount,id)
+    }
+  }
+
+  private phoenixShots() {
+    for (const source of this.w.actors) {
+      if (source.kind!=='wc3_hphx' || !source.ready || source.paused || source.scIllusion ||
+          !isCombatTeam(source.team) || !isPresent(source)) continue
+      const target=this.enemies(source,source,phoenixFire.range).filter(b=>matchesSpell(source,b,phoenixFire))
+        .sort((l,r)=>distance(source,l)-distance(source,r)||l.id-r.id)[0]
+      if (!target) continue
+      const travel=this.flights.launch(this.w,source,target,'Apxf',phoenixFire)
+      if (travel) heroCue(this.w,source,'Apxf',target,'pulse',travel,source)
     }
   }
 
   private updateAuras() {
     this.auras.clear()
     for (const source of this.w.actors) {
-      if (!source.ready || source.hidden || source.garrisonId !== undefined) continue
+      if (!source.ready || source.hidden || source.scIllusion || source.garrisonId !== undefined) continue
       if (isWc3Kind(source.kind) && isCombatTeam(source.team)) {
         syncTraining(this.w,source)
         if (source.kind === 'wc3_hpxe' && !source.abilityCds.has('phoenix_hatch')) this.morph(source,'wc3_hphx')
@@ -1420,6 +1641,7 @@ export class HeroCombat {
             } else if (d <= slow.area*.375) {
               this.mark(target,'weaken',1.1,1+Number(slow.data.A))
               target.slowTicks = HZ
+              heroCue(this.w,source,'Aasl',target,'recipient',1.1)
               if (target.flying || isMassive(target) || d > spin.area * .375 || spins >= Number(spin.data.B)) continue
               if (deterministicUnitFloat(this.w.tick,source.id,target.id) * 100 >= Number(spin.data.A)) continue
               this.interrupt(target)
@@ -1427,34 +1649,48 @@ export class HeroCombat {
               const duration = target.hero ? Math.min(4,spin.heroDurationSec) : spin.durationSec
               this.mark(target,'cyclone',duration)
               target.invulnerable = true
+              heroCue(this.w,source,'Atsp',target,'recipient',duration)
               spins++
             }
           }
         }
-        if (source.kind === 'wc3_ninf' || source.kind === 'wc3_hphx' || source.kind === 'wc3_npn1') {
-          const burnDmg = 10 * ruleAbilityScale(true, this.w.rules)
-          for (const target of this.enemies(source,source,83)) {
-            this.damage(source,target,burnDmg)
+        if (source.kind === 'wc3_ninf' || source.kind === 'wc3_npn1') {
+          const id=source.kind==='wc3_ninf' ? 'ANpi' : 'Apig'
+          const row=WC3_ABILITIES[id].levelStats[0]
+          const burnDmg = Number(row.data.A) * ruleAbilityScale(true, this.w.rules)
+          for (const target of this.enemies(source,source,row.area*.375)) {
+            if (target.flying || D[target.kind].building || !isBiological(target)) continue
+            const before=target.damage
+            this.damage(source,target,burnDmg,id)
+            if (target.damage>before) heroCue(this.w,source,id,target,'recipient',.6)
           }
         }
       }
       if (source.kind === 'wc3_nfoh' || source.kind === 'wc3_nmoo') {
+        const row=WC3_ABILITIES[source.kind==='wc3_nfoh' ? 'ACnr' : 'ANre'].levelStats[0]
         for (const unit of this.w.actors) {
-          if (!isPresent(unit) || !unit.mobile || distance(source,unit) > 184) continue
+          if (!isPresent(unit) || !unit.mobile || distance(source,unit) > row.area*.375) continue
           if (source.kind === 'wc3_nfoh') heal(unit,unit.maxHp * .01)
           else unit.energy = Math.min(unit.maxEnergy,unit.energy + unit.maxEnergy * .01)
         }
         continue
       }
       if (source.kind === 'wc3_ohwd') {
-        for (const ally of this.allies(source,source,185)) if (isBiological(ally)) heal(ally,ally.maxHp * .025)
+        for (const ally of this.allies(source,source,CAST_EXTENTS.Ahwd.heal)) if (isBiological(ally)) {
+          const hp=ally.hp
+          heal(ally,ally.maxHp * .025)
+          if(ally.hp>hp)heroCue(this.w,source,'Aoar',ally,'recipient',1)
+        }
         continue
       }
       if (source.kind === 'wc3_otot') {
         const trap = WC3_ABILITIES.Asta.levelStats[0].data
         const enemies = this.enemies(source,source,Number(trap.C)*.375).filter(e=>e.mobile && !e.flying)
         if (enemies.some(e => distance(e,source) <= Number(trap.B) * .375)) {
-          enemies.forEach(enemy => this.disable(enemy,'stun',enemy.hero ? 2.5 : Number(trap.D)))
+          for(const enemy of enemies) {
+            const stun=this.disable(enemy,'stun',enemy.hero ? 2.5 : Number(trap.D))
+            if(stun)heroCue(this.w,source,'Asta',enemy,'recipient',stun)
+          }
           for (const ward of this.w.actors) {
             if (ward.kind !== 'wc3_otot' || distance(source,ward) > Number(trap.C)*.375) continue
             ward.noKillCredit = true
@@ -1465,25 +1701,32 @@ export class HeroCombat {
       }
       const state = this.states.get(source.id)
       if (state) {
-        const attrs = isWc3Kind(source.kind) ? WC3_UNIT_SPECS[source.kind].heroAttributes : undefined
+        const attrs = heroStats(source.kind)
+        const sc = isScHeroKind(source.kind)?SC_HERO_SPECS[source.kind]:undefined
         const base = attrs ? (attrs.int + state.bonuses.int) * .05 : 1 + state.level * .15
         const regen = base * (hasItem(state,'rwiz') ? 1.5 : 1)
-        if (attrs) heal(source,(attrs.str + state.bonuses.str) * .05)
-        source.energy = Math.min(source.maxEnergy,source.energy + regen)
+        if (attrs) heal(source,(attrs.str + state.bonuses.str) * .05+(sc?.regen??0))
+        source.energy = Math.min(source.maxEnergy,source.energy + regen + (sc ? .01 : 0))
         if (hasItem(state,'rlif')) heal(source,abilityValue('Arel',1,'A'))
       }
-      if (!hasAbility(source,'Aakb') && (!state || !auraKeys.some(key => state.ranks.has(key)))) continue
-      for (const ally of this.allies(source,source,337.5)) {
-        const aura = this.auras.get(ally.id) ?? {armor:0,attack:0,rate:0,leech:0,reflect:0,speed:0,hp:0,energy:0}
+      const passive=unitAttackAura(source.kind)
+      if (!passive && (!state || !auraKeys.some(key => state.ranks.has(key)))) continue
+      const row=passive && WC3_ABILITIES[passive].levelStats[0]
+      const strength=row ? (passive==='Aakb' && this.w.upgrades[source.team]?.has('Rwdm') ? .2 : Number(row.data.A)) : 0
+      for (const ally of this.allies(source,source,row ? row.area*.375 : WC_HERO_AURA_RADIUS)) {
+        const aura:Aura = this.auras.get(ally.id) ?? {armor:0,attack:0,rate:0,leech:0,reflect:0,speed:0,hp:0,energy:0}
+        const ranged=D[ally.kind].range>85
+        const bonus=row && Number(ranged ? row.data.C : row.data.B) ? strength : 0
+        if (ally!==source && (bonus || state && WC_HERO_AURAS.some(id=>state.ranks.has(id) &&
+            (id!=='AEar'||ranged)))) aura.wcRecipient=true
         const rank = (key:string) => this.rank(source,key)
         aura.armor = Math.max(aura.armor,abilityValue('AHad',rank('AHad'),'A'),rank('refraction') * 2)
         aura.leech = Math.max(aura.leech,abilityValue('AUav',rank('AUav'),'A'))
         aura.reflect = Math.max(aura.reflect,abilityValue('AEah',rank('AEah'),'A'))
         aura.speed = Math.max(aura.speed,abilityValue('AUau',rank('AUau'),'A'),abilityValue('AOae',rank('AOae'),'A'))
         aura.rate = Math.max(aura.rate,abilityValue('AOae',rank('AOae'),'B'))
-        const archery = D[ally.kind].range > 85 ? abilityValue('AEar',rank('AEar'),'A') : 0
-        const drums = hasAbility(source,'Aakb') ? (this.w.upgrades[source.team].has('Rwdm') ? .2 : .1) : 0
-        aura.attack = Math.max(aura.attack,D[ally.kind].damage * Math.max(archery,drums))
+        const archery = ranged ? abilityValue('AEar',rank('AEar'),'A') : 0
+        aura.attack = Math.max(aura.attack,D[ally.kind].damage * Math.max(archery,bonus))
         aura.hp = Math.max(aura.hp,rank('nurture') * 3,rank('thermal') * 4,abilityValue('AUau',rank('AUau'),'B'))
         aura.energy = Math.max(aura.energy,rank('nurture') * .6,rank('insight'),abilityValue('AHab',rank('AHab'),'A'))
         this.auras.set(ally.id,aura)
@@ -1503,6 +1746,11 @@ export class HeroCombat {
 
   step() {
     this.resolveFlights()
+    this.campaign.step()
+    for(const id of this.states.keys()){
+      const a=this.w.find(id)
+      if(a&&isScHeroKind(a.kind))a.speedBonus=this.movementRate(a)
+    }
     this.trees.step()
     for (const [id,team] of this.faerieFire) {
       const a = this.w.findAny(id)
@@ -1521,7 +1769,10 @@ export class HeroCombat {
       a.energy -= cost
       fire.next += HZ / 2
       for (const b of this.enemies(a,a,fire.spell.radius)) {
-        if (matchesSpell(a,b,fire.spell)) this.damage(a,b,fire.spell.power,'AEim')
+        if (matchesSpell(a,b,fire.spell)) {
+          this.damage(a,b,fire.spell.power,'AEim')
+          heroCue(this.w,a,'AEim',b,'pulse',.5)
+        }
       }
     }
     this.summons.step()
@@ -1570,16 +1821,23 @@ export class HeroCombat {
         f.pulse += f.period ?? HZ
       }
     }
+    if (tick%phoenixPeriod===0) this.phoenixShots()
     if (tick % HZ !== 0) return
     this.updateAuras()
   }
 
   stateHash(h: number) {
+    h=this.campaign.stateHash(h)
     for (const [id,fire] of this.toggledFire) h = hashMix(hashMix(h,id),fire.next)
     for (const [id,team] of this.faerieFire) h = hashMix(hashMix(h,id),team)
     for (const [id,owner] of this.echoes) h = hashMix(hashMix(h,id),owner)
     h = hashMix(h,this.nextLink)
     h = this.flights.stateHash(this.summons.stateHash(this.corpses.stateHash(h)))
+    h = this.waves.stateHash(h)
+    for (const f of this.infernals) {
+      h=hashMix(hashMix(hashMix(h,f.source.id),f.team),f.due)
+      h=hashMix(hashMix(h,Math.round(f.at.x*256)),Math.round(f.at.y*256))
+    }
     h = this.channels.stateHash(this.devour.stateHash(this.trees.stateHash(h)))
     for (const [id,marks] of this.effects) {
       h = hashMix(h,id)

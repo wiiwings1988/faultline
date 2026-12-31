@@ -1,4 +1,5 @@
 import { FirebatCycle } from './firebat-cycle.ts'
+import {appendPatrol, patrolArrival, startPatrol, type PatrolLeg} from './order-path.ts'
 import type { GhostPost, GhostSite } from '../units/ghost.ts'
 import type { CliffJump, Sc2ActorRuntimeState } from './sc2-data/state.ts'
 import { SC2_TERRAN_STATS, isSc2Kind, isSc2WorkerKind, sc2TrainList } from '../units/sc2-terran.ts'
@@ -11,6 +12,8 @@ export type Order = {
   action: Extract<Action, 'move' | 'advance' | 'attack' | 'hold' | 'harvest' | 'return_cargo' | 'build' | 'patrol' | 'repair' | 'heal' | 'load' | 'ability'>
   x?: number, y?: number, target?: number, originX?: number, originY?: number, ability?: string, buildKind?: Kind
   formation?: {center: Pos, radius: number, members: readonly number[]}
+  commandPoint?: Pos
+  patrol?: PatrolLeg
 }
 
 export class Route {
@@ -185,6 +188,7 @@ export class Actor {
   eatTreeTicks = 0
   rootTicks = 0
   autoRepair = false
+  sc2Autocast?: import('../units/sc2-autocast.ts').Sc2AutocastOverrides
   preferAir = false
   shadowHold = false
   shadowTicks = 0
@@ -193,6 +197,17 @@ export class Actor {
   started = true
   moving = false
   moveRate = 1
+  // Temporary campaign hero effects belong to this match, never to the shared catalogue.
+  scForm?: 'odin'|'dragoon'|'brutalisk'|'leviathan'|'hyperion'
+  scWeapon?: import('../units/weapon-spec.ts').Sc2WeaponSpec
+  scShot?: {target:number, due:number, form?:Actor['scForm']}
+  scDamageScale = 1
+  scIllusion = false
+  scControlOwner?: number
+  scSilenceDetection = 0
+  scCreepRadius = 0
+  scInTransit = false
+  scRevivedAt = -1
   damage = 0
   lastHitDamage = 0
   lastHitAngle?: number
@@ -224,6 +239,15 @@ export class Actor {
   ugcIcon?: string
   ugcAttackDelta = 0
   ugcArmorDelta = 0
+  ugcRangeOverride?: number
+  ugcCooldownOverride?: number
+  ugcFlyHeight = 0
+  ugcAlpha = 255
+  ugcTint?: readonly [number, number, number]
+  ugcTimeScale = 1
+  ugcAcquireRange = 600
+  ugcLastOrderId = 0
+  ugcTask?: {name: string, progress: number}
   scriptAnim?: string
   speedBonus = 1
   molotovEnabled = false
@@ -253,6 +277,9 @@ export class Actor {
   afterburnerTicks = 0
   slowTicks = 0
   armorDebuffTicks = 0
+  // Unrelated abilities share the numerical slow and armor modifiers.
+  fungalUntil = 0
+  antiArmorUntil = 0
   /** One exposure shared by all 04A shooters. All times use world ticks. */
   mirrorErosion?: {peak: number, lastHit: number, effectiveFrom: number}
   mirrorHitSeq = 0
@@ -267,6 +294,8 @@ export class Actor {
   eggTarget?: Kind
   eggCount = 1
   readonly interceptorIds: number[] = []
+  interceptorStock?: number
+  interceptorBuildTicks = 0
   outOfCombatTicks = 200
   timedLifeTicks = 0
   timedLifeMax = 0
@@ -414,7 +443,7 @@ export class Actor {
     if ((this.godMode || this.invulnerable) && !bypassGodMode && deathType !== 'remove' && deathType !== 'timeout' && deathType !== 'salvage') {
       return
     }
-    let remaining = amount
+    let remaining = amount * this.scDamageScale
     if (this.barrierTicks > 0 && this.barrierHp > 0) {
       const blocked = Math.min(this.barrierHp, remaining)
       this.barrierHp -= blocked
@@ -434,15 +463,32 @@ export class Actor {
     }
   }
 
+  private beginOrder(action: Order['action'], target?: number): void {
+    this.healingTarget = undefined
+    // A repeated focus-fire order replaces the queue but keeps the same
+    // lock. Only an actual redirection cancels the unfired second round.
+    const pods = this.sc2Data?.pods
+    if (pods && (action !== 'attack' || target !== pods.targetId)) pods.interrupt()
+  }
+
   enqueue(order: Order): void {
-    if (!this.commands.length) {
-      this.healingTarget = undefined
-      // A repeated focus-fire order replaces the queue but keeps the same
-      // lock. Only an actual redirection cancels the unfired second round.
-      const pods = this.sc2Data?.pods
-      if (pods && (order.action !== 'attack' || order.target !== pods.targetId)) pods.interrupt()
+    if (this.busy) return
+    if (!this.order) {
+      this.beginOrder(order.action,order.target)
+      if (order.patrol?.pending) startPatrol(order,this)
     }
-    if (!this.busy) this.commands.push(order)
+    this.commands.push(order)
+  }
+
+  enqueuePatrol(destination: Pos, click: Pos, center?: Pos): void {
+    if (this.busy) return
+    if (!this.order) this.beginOrder('patrol')
+    appendPatrol(this.commands,this,destination,click,center)
+  }
+
+  reachPatrolPoint(resetRoute=true): void {
+    if (!patrolArrival(this.commands,this)) this.finish()
+    else if (resetRoute) this.route.reset()
   }
 
   /** A passenger keeps the bunker/transport rules until its normal unload. */
@@ -456,12 +502,16 @@ export class Actor {
     for (let i = this.commands.length - 1; i >= 0; i--) {
       if (this.commands[i].action === 'load') this.commands.splice(i, 1)
     }
+    if (this.order?.patrol?.pending) startPatrol(this.order,this)
   }
 
   /** Complete one order or replace the entire queue. Aim and heat stay independent. */
   finish(all = false): void {
     if (all) this.commands.length = 0
-    else this.commands.shift()
+    else {
+      this.commands.shift()
+      if (this.order?.patrol?.pending) startPatrol(this.order,this)
+    }
     this.route.reset()
     this.focus = undefined
     this.healingTarget = undefined

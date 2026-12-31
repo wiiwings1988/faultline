@@ -1,4 +1,4 @@
-/* Shared V19 iron palette for every faction in the versus room. */
+/* Page-local Terran dies shared by the desk, seats and room dialogs. */
 #game-shell .vs-room {
   --vs-ink:#f0e9d9;
   --vs-muted:#c1bfb2;
@@ -109,7 +109,7 @@
 }
 
 /* Rail and collar keep the original tile aspect even if the bar height changes. */
-#game-shell .vs-room :is(.shell-header,.vs-rail) {
+#game-shell .vs-room .vs-rail {
   background:linear-gradient(180deg,transparent,color-mix(in srgb,var(--vs-metal) 27%,transparent)),
     var(--vs-metal) var(--v19-rail-top) center / auto 100% repeat-x;
   box-shadow:0 4px 18px #000d,inset 0 -1px var(--vs-bevel);

@@ -1,9 +1,10 @@
 // PLACEHOLDER_WC3: bespoke Night Elf & Neutral Tavern hero/unit spell compositions.
 // Keeps the 4 Night Elf P0 signatures (AEer, AEsf, AEmb, AEfk) in spell-art.mjs
 // while fixing Immolation & Rejuvenation occlusion, Blink silhouette, Tranquility
-// rain, Wisp Detonate supernova, Mana Flare channel+lash, Moon Well arc, Shadow
+// rain, Wisp Detonate supernova, Mana Flare channel+lash, Moon Well healing, Shadow
 // Strike flight, and the eight Neutral Tavern heroes' signature abilities.
 import {polar,sat,hash} from './brush.mjs'
+import {moonWellReplenish} from './moon-well-replenish.mjs'
 import {
   TAU,cycle,lift,lod,floorSpread,safeDir,safeSpan,
   waveRibbon,flowBeads,crownHalo,columnShaft,lightPulse,
@@ -370,19 +371,6 @@ function manaFlareLash(b,s,center,t,f) {
   }
 }
 
-// Ambt — Moon Well Replenish: silvery moonwater arc from Moon Well `s.start` to recipient `p`.
-function moonWellReplenish(b,s,p,center,t,f) {
-  const u=sat(t/Math.max(.1,s.life)), fade=f*(1-u*.5)
-  if(safeSpan(s.start,center)>8) {
-    waveRibbon(b,s.start,center,t,[0x42fff2,0xf0ffff],fade,{
-      strands:lod(s,2,1),steps:lod(s,12,6),amp:4,arc:24,width:1.35,speed:7,
-    })
-    flowBeads(b,s.start,center,u,[0x48f8ec,0xffffff],fade,lod(s,3,1),24,1.3,6.5)
-  }
-  b.arc(p,20*sat(t*4.5),0,TAU,1.15,0x64fff4,fade*.84,2,true)
-  b.glow(center,17,0x46f4e8,fade*.76)
-}
-
 // --- Neutral Tavern Heroes & Creeps ---
 function healingSpray(b,s,p,t,f) {
   const r=Math.max(48,s.radius||96), drops=lod(s,14,6)
@@ -412,7 +400,7 @@ function breathOfFire(b,s,p,t,f) {
   const near=s.wave?.near ?? 18, far=s.wave?.far ?? 72
   const puffs=lod(s,14,6)
   for(let i=0;i<puffs;i++) {
-    const v=(i+.4)/puffs, k=sat(t*3.1-v)*sat((1-u)*3.6)
+    const v=(i+.4)/puffs, k=sat((t-v*(s.waveSeconds??.32))*8)*sat((1-u)*3.6)
     if(k<=0) continue
     const halfW=near+(far-near)*v
     const spread=halfW*.85*(hash(i+s.seed)*2-1)
@@ -734,20 +722,6 @@ export function drawNightElfSpellLanding(b,s,p,age) {
       b.line(p,q,1.45,i%2?0x84f842:0xc65eff,fade,.2,0)
       b.glow(q,4.2,0xc8ff82,fade*.82)
     }
-    return true
-  }
-  if(s.id==='AHfa') {
-    // PotM Searing Arrows: blazing solar-moonlight arrow streak + fiery star burst!
-    if(age<.15 && safeSpan(s.start,p)>8) {
-      b.line(s.start,p,2.1,0xff681a,(1-age/.15)*.78,.7)
-      b.line(s.start,p,.7,0xfff2b0,1-age/.15)
-    }
-    b.glow(p,17,0xff6e1c,fade)
-    for(let i=0;i<lod(s,5,3);i++) {
-      const a=i*TAU/5+s.seed, q=polar(p,5+17*u,a,4+8*u)
-      b.line(p,q,1.2,0xffe48e,fade,.2,0)
-    }
-    if(!s.reduced) b.sprite('flame',p,22,26,u*4,0xff8e2c,fade*.9)
     return true
   }
   if(s.id==='ANab') {

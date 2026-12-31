@@ -1,0 +1,166 @@
+{
+  "id": "scx_hero_matron",
+  "name": "扎加拉",
+  "runtime": {
+    "kind": "scx_hero_matron"
+  },
+  "voice": {
+    "kinds": [
+      "scx_hero_matron"
+    ],
+    "key": "scx_hero_matron",
+    "source": "PLACEHOLDER_SC2",
+    "locales": {
+      "zh": "zhTW",
+      "en": "enUS"
+    },
+    "events": {
+      "ready": 2,
+      "select": 4,
+      "move": 4,
+      "attack": 4,
+      "repeat": 4,
+      "hurt": 1,
+      "death": 2,
+      "harvest": {
+        "notApplicable": "英雄不采集。"
+      },
+      "build": {
+        "notApplicable": "英雄不接收工人施工命令。"
+      },
+      "enterBunker": {
+        "notApplicable": "没有地堡驻防语音轮换。"
+      },
+      "exitBunker": {
+        "notApplicable": "没有地堡驻防语音轮换。"
+      },
+      "skillExhausted": {
+        "notApplicable": "没有过热强制冷却阶段。"
+      },
+      "skillReady": {
+        "notApplicable": "普通冷却结束不触发自动播报。"
+      },
+      "skillCancel": {
+        "notApplicable": "技能取消不播报。"
+      },
+      "skillPeak": {
+        "notApplicable": "此角色不在技能完成后追加播报。"
+      },
+      "hold": {
+        "reuse": "select"
+      },
+      "stop": {
+        "reuse": "select"
+      },
+      "skillStart": {
+        "reuse": "attack"
+      },
+      "burnt": {
+        "fallback": "death"
+      },
+      "exploded": {
+        "fallback": "death"
+      }
+    }
+  },
+  "recordings": {
+    "zh": {
+      "ready": [
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_ready00.ogg",
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_ready01.ogg"
+      ],
+      "select": [
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_what00.ogg",
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_what01.ogg",
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_what02.ogg",
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_what03.ogg"
+      ],
+      "move": [
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_yes00.ogg",
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_yes01.ogg",
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_yes02.ogg",
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_yes03.ogg"
+      ],
+      "attack": [
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_attack00.ogg",
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_attack01.ogg",
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_attack02.ogg",
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_attack03.ogg"
+      ],
+      "repeat": [
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_pissed00.ogg",
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_pissed01.ogg",
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_pissed02.ogg",
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_pissed03.ogg"
+      ],
+      "hurt": [
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_help00.ogg"
+      ],
+      "death": [
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_death00.wav",
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_death01.wav"
+      ],
+      "stop": [
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_what00.ogg",
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_what01.ogg"
+      ],
+      "hold": [
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_what00.ogg",
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_what01.ogg"
+      ],
+      "skillStart": [
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_attack00.ogg",
+        "campaigns/void.sc2campaign/zhtw.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_attack01.ogg"
+      ]
+    },
+    "en": {
+      "ready": [
+        "campaigns/void.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_ready00.ogg",
+        "campaigns/void.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_ready01.ogg"
+      ],
+      "select": [
+        "campaigns/void.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_what00.ogg",
+        "campaigns/void.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_what01.ogg",
+        "campaigns/void.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_what02.ogg",
+        "campaigns/void.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_what03.ogg"
+      ],
+      "move": [
+        "campaigns/void.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_yes00.ogg",
+        "campaigns/void.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_yes01.ogg",
+        "campaigns/void.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_yes02.ogg",
+        "campaigns/void.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_yes03.ogg"
+      ],
+      "attack": [
+        "campaigns/void.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_attack00.ogg",
+        "campaigns/void.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_attack01.ogg",
+        "campaigns/void.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_attack02.ogg",
+        "campaigns/void.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_attack03.ogg"
+      ],
+      "repeat": [
+        "campaigns/void.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_pissed00.ogg",
+        "campaigns/void.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_pissed01.ogg",
+        "campaigns/void.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_pissed02.ogg",
+        "campaigns/void.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_pissed03.ogg"
+      ],
+      "hurt": [
+        "campaigns/void.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_help00.ogg"
+      ],
+      "death": [
+        "campaigns/void.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_death00.wav",
+        "campaigns/void.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_death01.wav"
+      ],
+      "stop": [
+        "campaigns/void.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_what00.ogg",
+        "campaigns/void.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_what01.ogg"
+      ],
+      "hold": [
+        "campaigns/void.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_what00.ogg",
+        "campaigns/void.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_what01.ogg"
+      ],
+      "skillStart": [
+        "campaigns/void.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_attack00.ogg",
+        "campaigns/void.sc2campaign/enus.sc2assets/localizeddata/sounds/vo/zerg/zagarahero_attack01.ogg"
+      ]
+    }
+  }
+}

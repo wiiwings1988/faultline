@@ -6,11 +6,16 @@ import type {TutorialView} from './tutorial.ts'
 
 export * as tavernFloor from './tavern-floor.mjs'
 export {TavernRegulars, regularProfiles, hallGaits} from './tavern-regulars.ts'
+export {regularCards, regularCardExamples} from './tavern-regular-cards.ts'
 export type * from './tavern.ts'
+export {tavernMapPreview} from './tavern.ts'
 
 export type Control = {
   id: string, key: string, label: string, tip: string, kind?: Kind, iconKey?: string,
   cooldownSeconds?: number, energyShortfall?: boolean,
+  autocast?: boolean,
+  autocastCommand?: string,
+  autocastFamily?: 'warcraft'|'starcraft',
   slot?: number, badge?: number, disabledReason?: string,
 }
 export type GroupAction = boolean | 'select' | 'save' | 'append' | 'steal'
@@ -61,7 +66,11 @@ export type HudView = {
   muted: boolean
   view: Rect
   cursor: Pos | null
+  heroPreview?: {casterId:number, actionId:string, hover:boolean}
+  showOrderQueue?: boolean
   actions: Control[]
+  /** Same projection as the actions, with optional preferred passive slots. */
+  commandCard?: {columns:4|5, passiveSlots?:readonly number[]}
   alarm?: Pos
   ambush?: AmbushView
   tutorial?: TutorialView
@@ -111,7 +120,17 @@ export interface MatchPort {
 
 export type MultiplayerConnStatus = 'disconnected' | 'connecting' | 'connected' | 'reconnecting'
 export type RoomSeatRole = 'human' | 'cpu' | 'open' | 'empty'
+/** Non-human slots copied from the local roster when its host starts recruiting. */
+export type RoomSetupSeat = {
+  readonly fixedCpu?: boolean
+  readonly team: number
+  readonly role: 'cpu' | 'open' | 'empty'
+  readonly race: Sc2Race | 'random'
+  readonly rosterMode: RosterMode
+  readonly aiProfile: Exclude<AiProfile, 'none'>
+}
 export type RoomSeatView = {
+  fixedCpu?: boolean
   readonly team: number
   readonly side: PlayerSide
   readonly slotIndex: number
@@ -137,6 +156,10 @@ export type RoomMapRef = {
   readonly hasCustomLayout?: boolean
 }
 export type RoomSummary = {
+  readonly countdownEndsAt?: number|null
+  readonly pendingTeams?: readonly number[]
+  readonly mapBased?: boolean
+  readonly starts?: number
   readonly rules?: MatchRules
   readonly code: string
   readonly name: string
@@ -173,6 +196,9 @@ export type MatchmakingQueueCounts = {
   readonly '4': number
 }
 export type MatchmakingTicketState = {
+  readonly rules?: MatchRules
+  readonly partySize?: number
+  readonly waitingForParty?: number
   readonly teamSize: 1 | 2 | 3 | 4
   readonly race: Sc2Race | 'random'
   readonly rosterMode: RosterMode
@@ -183,6 +209,16 @@ export type MatchmakingTicketState = {
   readonly neededCount: number
 }
 export type MatchmakingProposalState = {
+  readonly rules?: MatchRules
+  readonly fromPublic?: boolean
+  readonly lineup?: readonly {
+    side:PlayerSide
+    name:string
+    race:Sc2Race|'random'
+    role:'human'|'cpu'|'open'
+    accepted:boolean
+    fixedCpu?:boolean
+  }[]
   readonly proposalId: string
   readonly teamSize: 1 | 2 | 3 | 4
   readonly mapTitle: string
@@ -198,6 +234,13 @@ export type MatchmakingStateSnapshot = {
   readonly proposal: MatchmakingProposalState | null
 }
 export type RoomStateSnapshot = {
+  readonly pendingTeams?: readonly number[]
+  /** Map starts determine the slot count, including odd capacities. */
+  readonly mapBased?: boolean
+  /** Changes even when the updated custom map has the same title and starts. */
+  readonly mapRevision?: number
+  /** One-use seat invitations. Only present in the host's private snapshot. */
+  readonly seatInvites?: Readonly<Record<number, string>>
   readonly rules?: MatchRules
   readonly code: string
   readonly name: string
@@ -239,6 +282,9 @@ export type MultiplayerMatchStart = {
 }
 export type MultiplayerStateSnapshot = {
   readonly status: MultiplayerConnStatus
+  /** Only the current server handshake may enable private table admission. */
+  readonly supportsPreparation?: boolean
+  readonly supportsQuickMatch?: boolean
   readonly transport: MultiplayerTransportMode
   readonly activeSyncMode: SyncMode
   readonly syncSwitching?: boolean
@@ -265,6 +311,11 @@ export interface ChunkLoaderPort {
   loadStyle?(styleId: string): Promise<StyleHandle>
   decodeTextures?(record: Record<string, unknown>): Promise<Record<string, TexImageSource>>
   isLocalOrCached?(packId: string): boolean
+}
+export type UiSoundLevel = 'off' | 'soft' | 'normal'
+export interface UiAudioSettings {
+  readonly level: UiSoundLevel
+  setLevel(level: UiSoundLevel): void
 }
 export interface Feedback {
   play(name: string, pan?: number): void
@@ -366,7 +417,10 @@ export interface InputPort {
   readonly playing?: boolean
   readonly ready: boolean
   readonly chosen: Entity[]
+  readonly activeCastGroup?: Kind
+  abilityCaster?(id:string,append?:boolean): Entity | undefined
   use(id: string, append?: boolean): void
+  callMercenary?(mercId: string): void
   debugCheat?(code: string): void
   sendChat?(text: string, scope: ChatChannelScope, targetTeam?: number): void
   sendTacticalPing?(pos: Pos, kind?: TacticalPingKind, hit?: Entity): void
@@ -376,6 +430,7 @@ export interface InputPort {
   cycleSubgroup?(reverse?: boolean): boolean | void
   box(items: Entity[], append: boolean, workers: boolean): void
   target(p: Pos, right: boolean, append: boolean, hit?: Entity): void
+  releaseQueuedTarget?(): void
   view(cursor: Pos | null): HudView
   pause(): void
   selectMap(map: MapId): void

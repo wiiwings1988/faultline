@@ -233,6 +233,7 @@ export class EnvironmentControls {
       }
     },options)
     const initialMap=snapshot().map??'training'
+    if(gmUnits?.belShirAvailable)menu.add(new Option('贝尔石 · SC2 丛林欢迎你','belshir'))
     this.pendingMap=initialMap==='lab'?menu.options[0].value:initialMap
     const info=mapControl('-info')
     if(!wc3ModelPacks.wc3_hpea){
@@ -241,9 +242,10 @@ export class EnvironmentControls {
     }
     const hint=info.textContent
     const tell=(message,error=false)=>{info.textContent=message;info.dataset.error=String(error)}
+    const belShirSummary='贝尔石 · 144 × 168 格 · 2 个出生点 · 原图地表、山崖和装饰物 · 本机研究用'
     menu.addEventListener('change',()=>{
       this.pendingMap=menu.value
-      tell(menu.value==='local'?this.localSummary:hint)
+      tell(menu.value==='local'?this.localSummary:menu.value==='belshir'?belShirSummary:hint)
       this.refresh()
     },options)
     load.addEventListener('click',()=>file.click(),options)
@@ -331,9 +333,11 @@ export class EnvironmentControls {
       const map=this.pendingMap
       setBusy(true)
       if(map==='local')tell('正在读取地形并安排出生区…')
+      if(map==='belshir')tell('正在装配贝尔石地貌与原图装饰物…')
       try{
         await selectMap(map)
         if(map==='local')tell(this.localSummary)
+        if(map==='belshir')tell(belShirSummary)
       }catch(error){
         tell(error.message||'地图无法打开，请选择其他文件',true)
       }finally{
@@ -477,11 +481,16 @@ export class EnvironmentControls {
     const lab=map==='lab'
     this.lab?.refresh(s)
     // The lab has its own entry. Keep the map picker on the previous layout.
-    if(this.lastMap!==map){
+    const belShir=map==='local'&&!!stormRegion(map).belShir
+    if(this.lastMap!==map||this.lastBelShir!==belShir){
       q('scene-status').hidden=true
       q('scene-status').textContent=''
-      if(!lab)this.pendingMap=map
+      if(!lab)this.pendingMap=belShir?'belshir':map
       this.lastMap=map
+      this.lastBelShir=belShir
+      const names=belShir?{base:'主矿',pass:'坡道',river:'神殿水庭',ford:'林中瀑布'}:
+        {base:'主矿',pass:'坡口',river:'河湾',ford:'中路'}
+      for(const button of q('storm-views').querySelectorAll('button'))button.textContent=names[button.dataset.focus]
     }
     q('map').value=this.pendingMap
     q('map-status').textContent=map==='ashes'?'灰烬之地 · 双人训练场。默认装配丛林·雨林遗址风貌，可随时切换原图熔岩或其他地貌。':map==='storm'?'风暴矿脊 · 双方各两座基地。下方定位会关闭地形迷雾，敌军仍需侦察。':map==='coastal'?'当前：断潮矿湾。两队各合控两座基地；巨兽/营地/泵站仅作场景标记。':'当前：原训练矿区。风貌切换不重开；地图演练按钮会开启新局。'
@@ -568,6 +577,7 @@ export class EnvironmentControls {
       s.scene==='whitebox'?'白盒里可调风力和风向观察排烟。切换地表可查看天气、植被与菌毯。':
       follow&&stats?'原图直接匹配 '+stats.mapped+' / '+stats.tiles+' 格，装饰 '+stats.props+' 处。'+
         (stats.unknown?'未识别 '+stats.unknown+' 处。':'')+(stats.restricted?'已略过铺装与通道件 '+stats.restricted+' 处。':''):
+      follow&&belShir?'贝尔石原图 · 地表、山崖和装饰物随昼夜光照与天气变化。':
       follow&&map==='local'?'该布局未提供原始地貌数据，沿用布局基础地表。':
       '场景显示即时生效。雷暴仅在降雨时呈现。'
   }

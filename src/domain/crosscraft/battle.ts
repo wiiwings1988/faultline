@@ -44,7 +44,7 @@ export function ruleAttackSpeedScale(kind:Kind, rules?:MatchRules, isHero = fals
 }
 
 export function ruleWeaponDamageScale(attacker:Actor, rules?:MatchRules, suicide = false):number {
-  if (!rules || attacker.hero || attacker.kind.startsWith('scx_')) return 1
+  if (!rules || attacker.hero || attacker.scForm || attacker.kind.startsWith('scx_')) return 1
   if (isWc3Kind(attacker.kind)) return rules === 'starcraft' && suicide ? .35 : 1
   if (rules !== 'warcraft') return 1
   return suicide || attacker.kind === 'sc2_baneling' ? 2.3 : .9
@@ -132,7 +132,9 @@ export function canFragment(target:Actor):boolean {
 export function combatCategory(attacker:Actor):string {
   const kind = attacker.kind
   if (isWc3Kind(kind)) return WC3_UNIT_SPECS[kind].weapons[0]?.attackType ?? 'normal'
-  if (attacker.hero) return 'hero'
+  if (attacker.hero||attacker.kind==='scx_hyperion'||attacker.kind==='scx_hero_ram') return 'hero'
+  if(attacker.scForm==='brutalisk')return 'normal'
+  if(attacker.scForm==='leviathan')return 'magic'
   if (SC_MAGIC_ATTACKERS.has(kind)) return 'magic'
   if (SC_SIEGE_ATTACKERS.has(kind)) return 'siege'
   if (SC_NORMAL_CANNONS.has(kind)) return 'normal'

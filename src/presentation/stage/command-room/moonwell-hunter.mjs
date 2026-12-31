@@ -1,6 +1,7 @@
 // PLACEHOLDER_WC3. Pose only the private Edem rig. Its demon body and the
 // two normal-form weapons are separate skins on the same bind skeleton.
 import * as T from 'three'
+import {hunterWind} from './moonwell-wind.mjs'
 import {bladeScale,lightGlaive,eyeFire} from './moonwell-fire.mjs'
 
 const {sin,cos}=Math
@@ -66,8 +67,10 @@ function leg(bone,pelvis,side,hock,guide,yaw,pitch){
   const links=twoLink(knee.position.length(),calf.position.length())
   const thighAxis=knee.position.clone().normalize(),shinAxis=calf.position.clone().normalize()
   const hip=vec(),high=quat(),low=quat()
+  // Narrow the whole distal assembly, including the heel and ankle
+  // trim. The hock pivot, leg lengths and vertical scale stay unchanged.
+  calf.scale.set(.9,1,.9)
   hoof.rotation.set(pitch,yaw,0,'YXZ')
-  bone(side+'skirt_A_01').rotation.x=side==='L_'?-.78:-.51
   return {hoof,plant(){
     hip.copy(thigh.position).applyQuaternion(pelvis.quaternion).add(pelvis.position)
     links.solve(hip,hock,guide)
@@ -162,23 +165,16 @@ function arm(bone,side,{hand,weapon},meshes){
     : humerus+forearm-.01
   const shaft=vec(0,0,1).applyQuaternion(weapon.quaternion).applyQuaternion(hand.quaternion)
   shaft.addScaledVector(rollAxis,-shaft.dot(rollAxis)).normalize()
-  // Let the closed fists fall past neutral. The two authored grips
-  // start at different angles, so the lower hand needs more flexion.
+  // In this three-quarter pose the left hand presents the engraved
+  // guard low in front. The right hand holds the other blade edge-on
+  // behind the opposite thigh. Both use the original grip transforms.
   const hinge=vec().crossVectors(rollAxis,shaft).normalize()
-  hand.quaternion.premultiply(quat().setFromAxisAngle(shaft,left ? -.065 : -.057))
-    .premultiply(quat().setFromAxisAngle(hinge,left ? .08 : .155))
-  // Mirror the turn about the figure's vertical axis, with a little
-  // more on the low side to account for the oblique stance. The outer
-  // ends sweep back while the inner hooks turn away from the shins.
-  const outward=T.MathUtils.degToRad(left ? 40 : -48)
-  const sweep=quat().setFromEuler(new T.Euler(T.MathUtils.degToRad(14),outward,0,'YXZ'))
-  // Compensate part of the forearm roll at the grip to keep the fists
-  // hanging down rather than lifting the inner tips across the torso.
-  const relaxedGrip=quat().setFromAxisAngle(rollAxis,outward*.62).multiply(hand.quaternion)
+  hand.quaternion.premultiply(quat().setFromAxisAngle(shaft,left ? -.349 : -.284))
+    .premultiply(quat().setFromAxisAngle(hinge,left ? -.528 : .172))
   const links=twoLink(humerus,forearm,maxReach)
   const {axis,pole,upper:bend,lower}=links
   const socket=vec(),target=vec()
-  const guide=left?vec(.073,.387,-.919):vec(-.254,-.26,-.932)
+  const guide=left?vec(.995,.095,.014):vec(.42,.344,-.84)
   const upperQ=quat(),world=quat(),inverse=quat(),roll=quat()
   const desired=vec(),across=vec()
   let angle=0
@@ -186,13 +182,15 @@ function arm(bone,side,{hand,weapon},meshes){
     shoulder.getWorldPosition(socket).applyMatrix4(rootInverse)
     const delay=t-(left ? .21 : .34)
     const settle=coil(delay),lift=breath(delay),swing=sin(delay*1.04+(left?0:1.1))
-    // Roll the inner hooks slightly forward to clear the legs as the fists drop.
+    // Shoulder-relative reaches and shaft directions are fitted to
+    // the two tip chords at the current 1.3x blade size. Keep the near
+    // blade in front of the knees and below the line of sight.
     if(left){
-      target.set(10.97+.24*settle,-6.64-.21*lift+.14*swing,-1.92-.42*settle)
-      desired.set(.063+.034*swing,-.956,.43+.044*lift)
+      target.set(1.01+.21*swing,-11.58+.15*lift+.24*settle,6.92+.18*settle)
+      desired.set(-.992,.021*swing,-.129+.022*lift)
     }else{
-      target.set(-8.58-.19*settle,-8.49-.17*lift+.16*swing,4.71+.28*swing)
-      desired.set(.071-.043*swing,-.944,.555+.038*lift)
+      target.set(-8.76-.17*swing,-7.28-.19*lift,-7.36-.28*settle)
+      desired.set(.211,-.192+.028*lift,.958+.022*swing)
     }
     links.solve(socket,target.add(socket),guide)
     if(flex)flex(upperQ,bend,lower,pole,axis)
@@ -212,13 +210,8 @@ function arm(bone,side,{hand,weapon},meshes){
     // Preserve the left elbow hinge while the lowered blade rolls.
     const elbowRoll=left?0:angle*.30
     if(!left)elbow.quaternion.multiply(roll.setFromAxisAngle(rollAxis,elbowRoll))
-    twist.quaternion.setFromAxisAngle(rollAxis,(angle-elbowRoll-outward)*.5)
+    twist.quaternion.setFromAxisAngle(rollAxis,(angle-elbowRoll)*.5)
     end.quaternion.copy(twist.quaternion)
-
-    // Express the rig-space sweep in the moving wrist frame. The weapon
-    // stays attached to the original closed grip throughout the idle.
-    end.getWorldQuaternion(world).premultiply(unturn)
-    hand.quaternion.copy(world).invert().multiply(sweep).multiply(world).multiply(relaxedGrip)
   }}
 }
 
@@ -244,25 +237,6 @@ function wing(bone,side,s){
       joint.rotation.y=s*.052*sin(lag*1.08)
       joint.rotation.z=s*(.174-.064*i+.029*coil(lag))
     })
-  }
-}
-
-function windblown(bone){
-  const tail=Array.from({length:7},(_,i)=>bone('ponytail_0'+(i+1)))
-  const hair=Array.from({length:4},(_,i)=>bone('B_hair_0'+(i+1)))
-  const cloth=Array.from({length:4},(_,i)=>bone('B_loincloth_A_0'+(i+1)))
-  const temple=['L_','R_'].flatMap(side=>['A','B','C'].map(k=>bone(side+'hair_'+k+'_01')))
-  return (t,gust,facing)=>{
-    const angle=-1.14-facing
-    tail[0].rotation.set(-.22,angle+.13*sin(t*1.24),0,'YXZ')
-    for(let i=1;i<tail.length;i++){
-      tail[i].rotation.x=(i===2?.72:0)+.15*sin(2.7*t-i*.86)+.046*gust
-      tail[i].rotation.y=.074*sin(t*1.64-i*.64)
-    }
-    hair[0].rotation.set(.09,angle+.1*sin(t),0,'YXZ')
-    for(let i=1;i<hair.length;i++)hair[i].rotation.x=.19+.11*sin(2.3*t-i*.65)
-    temple.forEach((joint,i)=>{joint.rotation.z=.39+.14*gust+.09*sin(2.6*t+i)})
-    cloth.forEach((joint,i)=>{joint.rotation.z=.15+.16*sin(2*t-i*.77)*gust})
   }
 }
 
@@ -356,12 +330,13 @@ export function perchHunter(rig,gltf,outcrop,resources){
   }
   const arms=[arm(bone,'L_',left,meshes),arm(bone,'R_',right,meshes)]
   const wings=[wing(bone,'L_',1),wing(bone,'R_',-1)]
-  const hair=windblown(bone)
+  const wind=hunterWind(outcrop.parent,bone)
   const pelvis=bone('pelvis'),torso=bone('bone_turret'),spine=bone('spine_02')
   const chest=bone('bone_chest'),neck=bone('neck'),head=bone('hd_anim')
-  const lead=leg(bone,pelvis,'L_',vec(3.6,8.69,2.38),vec(.62,.035,1.04),.26,0)
-  const trail=leg(bone,pelvis,'R_',vec(-3.42,6.48,-3.15),vec(-.65,.49,.984),-.42,.24)
-  const tabard=bone('M_loincloth_01'),hem=bone('M_loincloth_02')
+  // The forward shoulder and planted front leg are on opposite sides.
+  // Place the right foot downstage and keep the higher left foot back.
+  const front=leg(bone,pelvis,'R_',vec(-5.43,7.18,3.52),vec(-.82,.21,.95),-.16,0)
+  const rear=leg(bone,pelvis,'L_',vec(5.91,8.83,-5.89),vec(.8,.32,.71),.91,.075)
   const expression=snarl(bone)
   const inverse=new T.Matrix4(),chestQ=quat(),unturn=quat()
   const facing=new T.Group()
@@ -374,24 +349,24 @@ export function perchHunter(rig,gltf,outcrop,resources){
   function update(t,gust){
     const shift=.74*sin(t*.67)+.26*sin(t*.91+.43)
     const brace=coil(t),inhale=breath(t-.10)
-    pelvis.position.set(.45*shift-.25*brace,15.9+.26*breath(t)-.72*brace,-2.35+.56*brace+.13*shift)
-    pelvis.rotation.set(.035,-.12+.036*shift,.145-.039*shift,'YXZ')
-    lead.plant()
-    trail.plant()
+    pelvis.position.set(.34*shift-.24*brace,16.18+.25*breath(t)-.56*brace,-1.35+.47*brace+.12*shift)
+    pelvis.rotation.set(.03,.23+.032*shift,.08-.037*shift,'YXZ')
+    front.plant()
+    rear.plant()
     torso.position.copy(pelvis.position)
     const load=coil(t-.12)
-    torso.rotation.set(.449-.021*inhale+.044*load,-.058-.052*shift,.048+.026*shift,'YXZ')
-    spine.rotation.set(.29-.024*inhale+.043*load,.041,.018,'YXZ')
-    chest.rotation.set(.226-.018*breath(t-.22),.091+.047*shift,.026+.018*inhale,'YXZ')
+    // Turn through the whole spine, dropping the nearer shoulder rather
+    // than forcing the low reach through the wrist.
+    torso.rotation.set(.46-.021*inhale+.035*load,-.16-.04*shift,-.04+.02*shift,'YXZ')
+    spine.rotation.set(.33-.023*inhale+.034*load,-.27,-.12,'YXZ')
+    chest.rotation.set(.245-.018*breath(t-.22),-.29+.035*shift,-.20+.016*inhale,'YXZ')
     chestQ.copy(torso.quaternion).multiply(spine.quaternion).multiply(chest.quaternion)
-    neck.rotation.set(-.40-.036*load,-.08,-.09,'YXZ')
+    neck.rotation.set(-.43-.036*load,.23,.21,'YXZ')
     look.setFromEuler(gaze.set(.155+.025*sin(.81*t)-.069*coil(t-.31),
       .07+.085*sin(.55*t)-.054*brace,-.055+.027*inhale,'YXZ'))
-    tabard.rotation.set(-.61+.048*inhale,.09,.13+.13*gust)
-    hem.rotation.set(.17+.069*breath(t-.31),0,.052*sin(2.02*t))
     head.quaternion.copy(chestQ).multiply(neck.quaternion).invert().multiply(look)
     for(const beat of wings)beat(t,gust,chestQ)
-    hair(t,gust,facing.rotation.y)
+    wind(t,gust)
     root.getWorldQuaternion(unturn).invert()
     inverse.copy(root.matrixWorld).invert()
     for(const action of arms)action.update(t,inverse,unturn)
@@ -422,5 +397,5 @@ export function perchHunter(rig,gltf,outcrop,resources){
     const floor=Math.min(...points.map(p=>p.y))
     return new T.Box3().setFromPoints(points.filter(p=>p.y<floor+.52))
   }
-  return {feet:{lead:sole(lead.hoof),trail:sole(trail.hoof)},update}
+  return {feet:{front:sole(front.hoof),rear:sole(rear.hoof)},update}
 }

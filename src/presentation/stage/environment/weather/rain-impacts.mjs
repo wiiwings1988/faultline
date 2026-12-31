@@ -131,7 +131,8 @@ export class RainImpacts {
           const p = centre.xz.add(spot)
           const h = select(
             water.greaterThan(0.5),
-            uniforms.seaLevel.add(oceanWaveHeightTsl(p, uniforms.envWind, uniforms.envTime)),
+            select(uniforms.coastalSurface.greaterThan(2.5), centre.y,
+              uniforms.seaLevel.add(oceanWaveHeightTsl(p, uniforms.envWind, uniforms.envTime))),
             select(
               uniforms.coastalSurface.greaterThan(1.5),
               centre.y.add(clamp(landingSurface(p, uniforms.envTime).sub(centre.y), -1.5, 1.5)),

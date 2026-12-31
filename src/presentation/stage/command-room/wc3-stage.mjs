@@ -1,4 +1,4 @@
-// The harbour, moonwell and Icecrown use local PLACEHOLDER_WC3 scenery.
+// The canyon, harbour, moonwell and Icecrown use local PLACEHOLDER_WC3 scenery.
 import * as T from 'three'
 import {createPMREMGenerator} from '../renderer.mjs'
 import {PAD_TOP} from './pad.mjs'
@@ -13,7 +13,9 @@ export const locations = {
     mage:{idle:'Cinematic Standard One',yaw:.115,height:23.1,
       side:1,sky:0x9dbfdd,ground:0x65799a,sun:0xd9ebff,edge:0x72e6ff}},
   wc_orc: {art:orc, side:1, sky:0xb3c1de, ground:0xa6694a, sun:0xffbb76, edge:0xff793c,
-    mote:0xff8a38, drift:1.7, yaw:.09, height:22},
+    mote:0xff8a38, drift:1.7, yaw:.09, height:22,
+    chief:{idle:'Cinematic Standard One',warsong:true,
+      sky:0xa5b6d5,ground:0x93523a,sun:0xff944a,edge:0xb1d6ff}},
   wc_undead: {art:undead, side:1, sky:0xa4cce8, ground:0x597689, sun:0xc6f4ff, edge:0x60ffbb,
     mote:0x86ffda, drift:.64, yaw:-.58, height:24,
     throne:{idle:'Throne Idle',yaw:-.14,height:28.2,
@@ -39,7 +41,11 @@ function lightProbe(renderer,plate,p) {
     bake.add(face)
   }
   if (plate) panel(48,32,0,0,-14,0xffffff,2.1,plate)
-  else if(p.moonlit){
+  else if(p.warsong){
+    panel(32,18,0,2,-17,0xbf5233,1.42)
+    panel(11,7,9,3,-13,0xffad56,3.85)
+    panel(4,21,-12,5,5,0xc4dbff,2.41)
+  }else if(p.moonlit){
     panel(24,21,0,6,-16,0x6861a2,1.35)
     panel(9,12,-3,11,-15,0xb5deff,3.15)
     panel(6,15,9,-4,9,0x93e870,1.24)
@@ -78,7 +84,27 @@ function lighting(scene,p,ice,harbour) {
   sun.position.set(p.side*28,30,-25)
   const rim = new T.DirectionalLight(p.edge,1.35)
   rim.position.set(-p.side*31,16,-28)
-  scene.add(key,key.target,sun,rim,new T.HemisphereLight(p.sky,p.ground,.36))
+  const ambient=new T.HemisphereLight(p.sky,p.ground,.36)
+  scene.add(key,key.target,sun,rim,ambient)
+  if(p.warsong){
+    key.position.set(-26,39,33)
+    key.color.setHex(0xc6dcff)
+    key.intensity=2.38
+    sun.position.set(18,17,-36)
+    sun.color.setHex(0xffba80)
+    sun.intensity=3.15
+    rim.position.set(-26,20,-29)
+    rim.color.setHex(0x9cc9ff)
+    rim.intensity=3.15
+    ambient.color.setHex(0xa6bad7)
+    ambient.groundColor.setHex(0x794938)
+    ambient.intensity=.49
+    // A short throw separates the steel skull and fingers from the fire.
+    const glint=new T.PointLight(0xb8ddff,124,24,1.74)
+    glint.position.set(-9,16,28)
+    scene.add(glint)
+    return
+  }
   if(p.moonlit){
     key.position.set(-21,33,34)
     key.color.setHex(0xe3dbff)
@@ -153,7 +179,7 @@ export function furnishCommander(scene,plate,p,resources,sky=null) {
     scene.background = plate
     scene.backgroundIntensity = .8
   }
-  lighting(scene,p,!plate&&!sky&&!p.moonlit,!!sky)
+  lighting(scene,p,!plate&&!sky&&!p.moonlit&&!p.warsong,!!sky)
   const drift = plate && motes(scene,p)
   const anchor = new T.Vector3()
   return (renderer,t,view,camera) => {
@@ -161,7 +187,7 @@ export function furnishCommander(scene,plate,p,resources,sky=null) {
       const probe = lightProbe(renderer,sky??plate,p)
       resources.owned.add(probe)
       scene.environment = probe.texture
-      scene.environmentIntensity = .78
+      scene.environmentIntensity = p.warsong ? .83 : .78
     }
     if (!plate) return
     // Scale against the left pane, not the entire canvas. Match the lit

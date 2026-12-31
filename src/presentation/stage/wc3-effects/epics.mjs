@@ -36,6 +36,7 @@ export function stampede(b,models,s,p,t,f) {
     const size=(.65+.13*hash(i+5))*fade
     const phase=age+i*.13
     const rig=models.render('wcfx_sANst',foot,dir,phase,life,size)
+    models.heroParticles?.render('stampedemissile',foot,dir,age,Infinity,size,s.seed*1024+i)
     const crest=lift(foot,19*size)
     const head=crest.clone().addScaledVector(dir,34*size)
     if(!rig) {
@@ -81,6 +82,7 @@ function stone(b,models,s,vent,p,t,i,f) {
     return q
   }
   const tip=path(u), dir=tip.clone().sub(path(u-.01)).normalize()
+  models.heroParticles?.render('volcanomissile',tip,dir,u*seconds,Infinity,.72+hash(n)*.43,n)
   if(!models.render('wcfx_sANvm',tip,dir,u*seconds,seconds,.72+hash(n)*.43))
     b.shard(path(u-.055),tip,6,s.pal,f)
   const trail=path(Math.max(0,u-.11))

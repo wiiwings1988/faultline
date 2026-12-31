@@ -3,7 +3,7 @@
 import {Vector3} from 'three'
 import {attackWeapon} from './animation.mjs'
 import {rigPointToRoot as cachedRigPointToRoot,rootPointToWorld} from './pose-cache.mjs'
-import {fieldModelScale} from './scale.mjs'
+import {battleRigScale} from './scale.mjs'
 
 const tmpB = new Vector3()
 
@@ -31,8 +31,10 @@ const WEAPON_JOINT_MAP = Object.freeze({
   weapon_tassel_c_01_bind_jnt: 'weaponTassel',
   goblin_weapon_bind_jnt: 'goblinWeapon',
   goblin_r_hand_bind_jnt: 'goblinRightHand',
+  bow_bind_jnt: 'bowJoint',
   bowstring_bind_jnt: 'bowstringJoint',
   bow_upr_limb_bind_jnt: 'bowLimbJoint',
+  weapon_ref_1: 'secondWeaponRef',
 })
 
 const BARE_HAND_ANCIENTS = new Set([
@@ -42,6 +44,19 @@ const BARE_HAND_ANCIENTS = new Set([
 const SERPENT_WARDS = new Set([
   'wc3_osp1', 'wc3_osp2', 'wc3_osp3', 'wc3_osp4',
 ])
+
+// unitweaponsskin.txt ImpactZ / ImpactZ:hd for the armed rigs that have
+// no chest socket. Convert to the same .375 local units as their skeletons.
+const IMPACT_HEIGHT = {
+  hatw:120,hctw:120,hgtw:120,otrb:120,owtw:120,uzg1:120,uzg2:120,
+  unp1:260,unp2:260,uloc:0,
+}
+
+export function weaponImpactLocal(body,out) {
+  const code=body.spec?.rawcode ?? body.kind?.slice(4)
+  if (body.entity?.ugcModel || !Object.hasOwn(IMPACT_HEIGHT,code)) return
+  return rigPointToRoot(body,0,IMPACT_HEIGHT[code]*.375,0,out)
+}
 
 export function bindWeaponSockets(sockets, node, normalizedName) {
   if (Object.hasOwn(WEAPON_JOINT_MAP, normalizedName)) {
@@ -68,7 +83,7 @@ function rigPointToRoot(body, x, y, z, out) {
     body.rig.updateWorldMatrix(true, false)
     return body.rig.localToWorld(out)
   }
-  const s = body.spec ? fieldModelScale(body.spec) : 1
+  const s = body.spec ? battleRigScale(body.spec, !!(body.entity?.ugcModel || body.entity?.camp), body.entity?.heroView?.avatar) : 1
   return out.set(x * s, y * s + (body.spec?.hoverHeight ?? 0), z * s)
 }
 
@@ -159,7 +174,7 @@ export function weaponLocal(body, sockets, slot, out = new Vector3()) {
     // --- Gyrocopter: Slot 1 nose machine gun vs Slot 2 belly bomb bay ---
     case 'wc3_hgyr': {
       if (resolvedSlot === 2) return rigPointToRoot(body, 0, -10.2, -1.5, out)
-      if (sockets.local(body, sockets.weaponJoint ?? sockets.weapon, out)) {
+      if (pickFirst(body,sockets,out,sockets.weaponJoint,sockets.weapon)) {
         out.z += 8
         return out
       }
@@ -168,7 +183,7 @@ export function weaponLocal(body, sockets, slot, out = new Vector3()) {
 
     // --- Bows (riser -> arrow tip, avoiding upper bow-limb Weapon_Ref) ---
     case 'wc3_Emoo':
-      if (sockets.local(body, sockets.weaponJoint ?? sockets.right, out)) {
+      if (pickFirst(body,sockets,out,sockets.weaponJoint,sockets.right)) {
         out.x += 0.8
         out.y += 0.5
         out.z += 3.1
@@ -177,7 +192,7 @@ export function weaponLocal(body, sockets, slot, out = new Vector3()) {
       break
 
     case 'wc3_earc':
-      if (sockets.local(body, sockets.weaponJoint ?? sockets.weapon ?? sockets.left, out)) {
+      if (pickFirst(body,sockets,out,sockets.weaponJoint,sockets.weapon,sockets.left)) {
         out.y += 0.5
         out.z += 3
         return out
@@ -185,7 +200,7 @@ export function weaponLocal(body, sockets, slot, out = new Vector3()) {
       break
 
     case 'wc3_ehpr':
-      if (sockets.local(body, sockets.weaponJoint ?? sockets.weapon ?? sockets.left, out)) {
+      if (pickFirst(body,sockets,out,sockets.weaponJoint,sockets.left,sockets.weapon)) {
         out.y += 0.4
         out.z += 2.6
         return out
@@ -193,7 +208,7 @@ export function weaponLocal(body, sockets, slot, out = new Vector3()) {
       break
 
     case 'wc3_Nbrn':
-      if (sockets.local(body, sockets.weaponJoint ?? sockets.left, out)) {
+      if (pickFirst(body,sockets,out,sockets.weaponJoint,sockets.left)) {
         out.y += 0.5
         out.z += 3.2
         return out
@@ -201,11 +216,23 @@ export function weaponLocal(body, sockets, slot, out = new Vector3()) {
       break
 
     case 'wc3_Nngs':
-      if (sockets.local(body, sockets.weaponJoint ?? sockets.left, out)) {
+      if (pickFirst(body,sockets,out,sockets.weaponJoint,sockets.left)) {
         out.y += 0.6
         out.z += 3.5
         return out
       }
+      break
+
+    case 'wc3_ngna':
+      // The Gnoll Poacher's bow hangs below spear_01. There is no
+      // Weapon Ref, and Bow Tip is a limb rather than the central grip.
+      if (pickFirst(body,sockets,out,sockets.bowJoint,sockets.left)) return out
+      break
+
+    case 'wc3_nwe3':
+      // The rank-three hawk's first weapon ref belongs to its right hand.
+      // Its second ref belongs to the head, as on the rank-two jaw rig.
+      if (pickFirst(body,sockets,out,sockets.secondWeaponRef,sockets.jaw,sockets.head)) return out
       break
 
     // --- Towers, Citadels & Orc Burrow ---
@@ -262,7 +289,7 @@ export function weaponLocal(body, sockets, slot, out = new Vector3()) {
 
     // --- Catapults & Siege Throwers ---
     case 'wc3_umtw':
-      if (sockets.local(body, sockets.corpseHead, out)) return out
+      if (pickFirst(body,sockets,out,sockets.corpseHead,sockets.weapon)) return out
       return rigPointToRoot(body, 0, 56, 24, out)
 
     case 'wc3_ocat':
@@ -467,7 +494,7 @@ export function weaponLocal(body, sockets, slot, out = new Vector3()) {
   const right = alt ? sockets.altRight ?? sockets.right : sockets.right
   const left = alt ? sockets.altLeft ?? sockets.left : sockets.left
   const chest = alt ? sockets.altChest ?? sockets.chest : sockets.chest
-  const weapon = (alt ? sockets.altWeapon : sockets.weapon) ?? sockets.rightWeapon ?? sockets.leftWeapon ?? sockets.grip
+  const weapon = (alt ? sockets.altWeapon : null) ?? sockets.weapon ?? sockets.rightWeapon ?? sockets.leftWeapon ?? sockets.grip
 
   // Melee heroes discharging conditional Slot 2 anti-air Orb missiles/rays:
   // pick the most forward elevated hand/weapon socket and keep it clear of ground or backswing.
