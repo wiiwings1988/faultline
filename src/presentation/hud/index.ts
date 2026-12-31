@@ -1,4 +1,5 @@
 import {raceTitle} from '../roster.ts'
+import {allyColorModeTip, getAllyColorMode, syncTeamPaletteFrame} from '../team-palette.ts'
 import type {ConsoleView as HudView} from '../console.ts'
 import {
   D, HZ, didViewerWin, isEnemyOfViewer, isOwnedByViewer, military, viewerTeamOf,
@@ -93,6 +94,20 @@ const shell = `${stamps}
   <canvas class="housing" aria-hidden="true"></canvas>
   <canvas class="housing-fg" aria-hidden="true"></canvas>
   <div class="radar glass"><canvas id="minimap" aria-label="战术小地图" data-tip="左键定位镜头　右键下令"></canvas></div>
+  <div class="radar-rail" aria-label="小地图战术控件">
+    <button type="button" class="radar-rail-btn" data-slot="ping" data-action="radar:ping" aria-label="战术信号"
+      data-tip="战术信号（Alt+G / Alt+点击）· 点击后左键点选小地图或战场发送信号，右键或 Esc 取消">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4M4.8 4.8a10.2 10.2 0 0 0 0 14.4M19.2 4.8a10.2 10.2 0 0 1 0 14.4"/></svg>
+    </button>
+    <button type="button" class="radar-rail-btn active" data-slot="terrain" data-action="radar:terrain" aria-label="地形显示"
+      data-tip="切换小地图地形与林木图层显隐（当前：显示地形）">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18.5 9.5 7.5l4.2 7.2 2.3-3.7 5 7.5Z"/></svg>
+    </button>
+    <button type="button" class="radar-rail-btn" data-slot="allies" data-ally-mode="0" data-action="radar:allies" aria-label="敌我颜色"
+      data-tip="切换敌我高对比颜色（Alt+A / Alt+F）· 当前：标准玩家队色">
+      <svg viewBox="0 0 24 24" aria-hidden="true" class="allies-dots"><circle cx="12" cy="6.8" r="3.1" class="dot-ally"/><circle cx="7.2" cy="15.8" r="3.1" class="dot-self"/><circle cx="16.8" cy="15.8" r="3.1" class="dot-foe"/></svg>
+    </button>
+  </div>
   <nav class="hud-groups"></nav>
   <div class="inspector"></div>
   <div class="radio">
@@ -125,34 +140,34 @@ const legacyHelp = [
 
 function buildSc2Help(race: Sc2Race, preset: HotkeyPreset, roster: RosterMode): string {
   const isStd = preset === 'standard'
-  const stance = isStd ? 'V' : 'R'
-  const mixedPack = isStd ? 'Z' : 'Shift+R'
+  const stance = isStd ? 'V' : 'B'
+  const mixedPack = isStd ? 'Z' : 'Shift+B'
   const heavy = unitName('sc2_marauder', roster)
-  const presetName = isStd ? '方案 B · 星际 II 标准' : '方案 A · 左手分区（默认）'
-  const presetHint = `${presetName}。按 F10 在暂停终端切换方案。混编按 Tab 切换兵种，键位看当前指令卡。`
+  const presetName = isStd ? '方案 B · 星际 II 标准' : '方案 A · 网格键位（默认）'
+  const presetHint = `${presetName}。5×3 物理图标槽位对齐《星际争霸Ⅱ》原版；按 F10 在暂停终端切换键位方案。混编按 Tab 切换兵种。`
   const orders = isStd
-    ? 'A 攻击移动 / M 移动 / S 停止 / H 坚守 / P 巡逻。'
-    : 'A 攻击移动 / S 停止 / D 坚守 / F 巡逻 / G 移动。战斗技能固定在 Q W E R，未解锁的技能留空。'
-  const mixedHint = '混选时若正反操作同键，按 Shift 加原键执行反向操作。'
+    ? 'M 移动 / S 停止 / H 坚守 / P 巡逻 / A 攻击移动（顶行 0..4）。'
+    : 'Q 移动 / W 停止 / E 坚守 / R 巡逻 / T 攻击移动（顶行 0..4）。战斗技能固定在底行 Z C V B，未解锁的技能保留空位。'
+  const mixedHint = '混选时若正反操作同列，按 Shift 加原键执行反向操作。'
   if (race === 'zerg') {
     return [
       ['当前键位', presetHint],
       ['战斗指令', orders + mixedHint],
       ['胜负目标', '铺展菌毯并孵化虫群吞噬矿脉，摧毁敌方全部建筑即可获胜。'],
       ['工蜂变异', isStd
-        ? '工蜂支持自动续采（建造完毕或停步后自动回矿/补气）。B 基础建筑（H 孵化场 / E 萃取场 / S 分裂池 / V 进化腔 / R 蟑螂巢 / B 毒爆巢 / C 脊针 / A 孢子），V 高级建筑。'
-        : '工蜂支持自动续采（建造完毕或停步后自动回矿/补气）。Q 基础建筑、W 高级建筑，子菜单用 Q W E R / A S D F，E 采集，X 返回。'],
+        ? '工蜂支持自动续采（建造完毕或停步后自动回矿/补气）。B 基础建筑（H 孵化场 / E 萃取场 / S 分裂池 / V 进化腔 / R 蟑螂巢 / B 毒爆巢 / C 脊针 / A 孢子），V 高级建筑，G 采集。'
+        : '工蜂支持自动续采（建造完毕或停步后自动回矿/补气）。Z 基础建筑、C 高级建筑，子菜单按原版三行坐标对应网格键，A 采集、S 送回资源，X 返回。'],
       ['主巢孵化', isStd
-        ? '选中孵化场后，S 选幼虫，Q 产虫后，P 王虫提速，L 升虫穴或虫巢。幼虫变异用 D 工蜂 / V 王虫 / Z 跳虫 / R 蟑螂 / H 刺蛇 / T 飞龙 / C 腐化 / A 百生兽 / F 感染 / E 飞蛇 / U 雷兽。'
-        : '选中孵化场后，Q 选幼虫，W 产虫后，A 王虫提速，Z 升虫穴或虫巢。幼虫按 Q W E R T / A S D F G / Z 变异。~ 调度台「孵化场」页沿用幼虫键位，C 产虫后。'],
+        ? '选中孵化场后，S 选幼虫，Q 产虫后，P 王虫提速，L 升虫穴或虫巢，Y 集结点。幼虫变异用 D 工蜂 / V 王虫 / Z 跳虫 / R 蟑螂 / H 刺蛇 / T 飞龙 / C 腐化 / A 百生兽 / F 感染 / E 飞蛇 / U 雷兽。'
+        : '选中孵化场后，Q 选幼虫，W 产虫后，A 王虫提速，Z 升虫穴或虫巢，G 集结点。幼虫按原版三行网格键变异。~ 调度台「孵化场」页沿用幼虫键位，V 产虫后。'],
       ['虫后与技能', isStd
-        ? '虫后 V 注卵 / C 铺菌毯瘤 / T 输血。跳虫和刺蛇 E 变异，蟑螂 V 变破坏者，破坏者 C 胆汁，感染者 F 真菌，飞蛇 D 绑架 / B 毒云。'
-        : '虫后 Q 注卵 / W 铺菌毯瘤 / E 输血。破坏者 Q 胆汁，感染者 Q 真菌，飞蛇 Q 绑架 / W 毒云。'],
+        ? '虫后 C 铺菌毯瘤 / V 注卵 / T 输血。跳虫和刺蛇 E 变异，蟑螂 V 变破坏者，破坏者 C 胆汁，感染者 F 真菌，飞蛇 D 绑架 / B 毒云。'
+        : '虫后 Z 铺菌毯瘤 / C 注卵 / V 输血。破坏者 Z 胆汁，感染者 C 真菌，飞蛇 C 绑架 / V 毒云。'],
       ['王虫与眼虫', isStd
         ? '王虫 V 变眼虫，D 卸载。王虫和眼虫均按 B 开始或停止铺毯。'
-        : '王虫 Q 变眼虫，W 开始或停止铺毯，R 卸载。变成眼虫后按 Q 开始或停止铺毯。'],
+        : '王虫 Z 变眼虫，C 开始或停止铺毯，B 卸载。变成眼虫后按 C 开始或停止铺毯。'],
       ['左侧编队与空格', '左侧上方是生产调度和基地，下方只显示已编组的部队。Ctrl + 数字保存编队，点击头像选组，再点定位。空格回看交战位置与盟友战术信号。'],
-      ['玩家对话与信号', 'Enter 打开聊天（Shift+Enter 所有人 / Ctrl+Enter 盟友 / Tab 切频道与私聊），F11 打开消息记录与玩家屏蔽，Alt + 点击地面或小地图向盟友发脉冲信号。'],
+      ['玩家对话与信号', 'Enter 打开聊天（Shift+Enter 所有人 / Ctrl+Enter 盟友 / Tab 切频道与私聊），F11 打开消息记录与玩家屏蔽，Alt + 点击地面或小地图向盟友发脉冲信号，Alt+A / Alt+F 切换敌我颜色。'],
       ['星际秘籍', '单机在 Enter 聊天框输入「显示GM面板」或 show me the money、black sheep wall、operation cwal、power overwhelming 等经典秘籍即可生效。'],
     ].map(([title, text]) => '<dt>' + title + '</dt><dd>' + text + '</dd>').join('')
   }
@@ -162,17 +177,17 @@ function buildSc2Help(race: Sc2Race, preset: HotkeyPreset, roster: RosterMode): 
       ['战斗指令', orders + mixedHint],
       ['胜负目标', '构筑水晶塔灵能矩阵折跃星灵大军，摧毁敌方全部建筑即可获胜。'],
       ['探机折跃', isStd
-        ? '探机放下折跃信标后自动回矿续采：B 基础建筑（N 枢纽 / E 水晶塔 / A 同化炉 / G 传送门 / F 锻炉 / Y 控制核心 / C 光子炮台），V 高级建筑。'
-        : '探机放下折跃信标后自动回矿续采：Q 基础建筑、W 高级建筑，子菜单按格子顺序 Q W E R / A S D F 折跃，E 采集。'],
+        ? '探机放下折跃信标后自动回矿续采：B 基础建筑（N 枢纽 / A 同化炉 / E 水晶塔 / G 传送门 / F 锻炉 / Y 控制核心 / C 光子炮台），V 高级建筑，G 采集。'
+        : '探机放下折跃信标后自动回矿续采：Z 基础建筑、C 高级建筑，子菜单按原版三行坐标对应网格键折跃，A 采集、S 送回资源。'],
       ['折跃与星舰', isStd
-        ? '传送门：Z 狂热者 / S 追猎者 / E 哨兵 / H 使徒 / T 高阶圣堂 / D 暗影圣堂（G/M 切换折跃门）；星灵枢纽 C 星空加速。'
-        : '传送门/机械台/星门统一按格子顺序 Q W E R T A 生产（Z 切换折跃门）；星灵枢纽 E 星空加速。'],
+        ? '传送门：Z 狂热者 / E 哨兵 / S 追猎者 / H 使徒 / T 高阶圣堂 / D 暗影圣堂（G/M 切换折跃门）；星灵枢纽 C 星空加速。'
+        : '传送门/机械台/星门按原版三行网格键生产（Z/C 切换折跃门，G 集结点）；星灵枢纽 Z 星空加速。'],
       ['灵能施法', isStd
-        ? '追猎者 B 闪烁，哨兵 G 守护盾，干扰者 V 净化新星。高阶圣堂 T 灵能风暴 / F 反馈。高阶和暗影圣堂均按 C 合体。'
-        : '追猎者 Q 闪烁，哨兵 Q 守护盾，干扰者 Q 净化新星。高阶圣堂 Q 灵能风暴 / W 反馈。风暴未研发时 Q 留空，反馈仍用 W。高阶和暗影圣堂均按 E 合体。'],
-      ['折跃棱镜', isStd ? 'E 切换运输与相位模式，两种模式均按 D 卸载。' : 'Q 切换运输与相位模式，两种模式均按 R 卸载。'],
+        ? '追猎者 B 闪烁，哨兵 G 守护盾，干扰者 V 净化新星。高阶圣堂 F 反馈 / T 灵能风暴。高阶和暗影圣堂均按 C 合体。'
+        : '追猎者 Z 闪烁，哨兵 C 守护盾，干扰者 Z 净化新星。高阶圣堂 Z 反馈 / C 灵能风暴（风暴未研发时 C 留空）。高阶和暗影圣堂均按 B 合体。'],
+      ['折跃棱镜', isStd ? 'E 切换相位与运输模式，两种模式均按 D 卸载。' : 'Z 展开相位模式 / C 恢复运输模式，两种模式均按 B 卸载。'],
       ['左侧编队与空格', '左侧上方是生产调度和基地，下方只显示已编组的部队。Ctrl + 数字保存编队，点击头像选组，再点定位。空格回看交战位置与盟友战术信号。'],
-      ['玩家对话与信号', 'Enter 打开聊天（Shift+Enter 所有人 / Ctrl+Enter 盟友 / Tab 切频道与私聊），F11 打开消息记录与玩家屏蔽，Alt + 点击地面或小地图向盟友发脉冲信号。'],
+      ['玩家对话与信号', 'Enter 打开聊天（Shift+Enter 所有人 / Ctrl+Enter 盟友 / Tab 切频道与私聊），F11 打开消息记录与玩家屏蔽，Alt + 点击地面或小地图向盟友发脉冲信号，Alt+A / Alt+F 切换敌我颜色。'],
       ['星际秘籍', '单机在 Enter 聊天框输入「显示GM面板」或 show me the money、black sheep wall、operation cwal、power overwhelming 等经典秘籍即可生效。'],
     ].map(([title, text]) => '<dt>' + title + '</dt><dd>' + text + '</dd>').join('')
   }
@@ -181,24 +196,24 @@ function buildSc2Help(race: Sc2Race, preset: HotkeyPreset, roster: RosterMode): 
     ['战斗指令', orders + mixedHint],
     ['胜负目标', '采集晶矿与高能瓦斯扩张基地，摧毁敌方全部建筑即可获胜。'],
     ['SCV 基建', isStd
-      ? 'SCV 建造与维修完毕后自动回矿/补气：B 基础建筑（C 基地 / S 补给站 / R 精炼厂 / B 兵营 / E 工程站 / U 地堡 / T 防空塔），V 高级建筑，R 维修，G 采集。'
-      : 'SCV 建造与维修完毕后自动回矿/补气：Q 基础建筑、W 高级建筑，子菜单按格子顺序 Q W E R / A S D F 建造，E 采集，R 维修，T 暂停施工。'],
+      ? 'SCV 建造与维修完毕后自动回矿/补气：B 基础建筑（C 基地 / R 精炼厂 / S 补给站 / B 兵营 / E 工程站 / U 地堡 / T 防空塔），V 高级建筑，R 维修，G 采集。'
+      : 'SCV 建造与维修完毕后自动回矿/补气：Z 基础建筑、C 高级建筑，子菜单按原版三行坐标对应网格键建造，A 采集、S 送回、V 维修、N 暂停施工。'],
     ['产兵与挂件', isStd
-      ? `兵营 A 枪兵 / F 火蝠 / R 死神 / D ${heavy} / G 幽灵` + (roster === 'custom' ? ' / E 医护' : '') + '。底排 Z 加挂科技实验室、C 反应堆、L 起飞降落。基地 B 升星轨、P 升行星要塞。要塞 S 造 SCV，Shift+S 停止。'
-      : `兵营/重工/星港上两排按 Q W E R T / A 产兵，兵营 R 训练${heavy}。底排固定 Z 科技实验室、C 反应堆、V 起飞降落。基地 W 升星轨、E 升要塞。星轨 W 扫描、E 矿骡、R 补给。`],
+      ? `兵营 A 枪兵 / R 死神 / D ${heavy} / G 幽灵 / F 火蝠` + (roster === 'custom' ? ' / E 医护' : '') + '。底排 Z 加挂科技实验室、C 反应堆、L 起飞降落。基地 B 升星轨、P 升行星要塞。要塞 S 造 SCV，Shift+S 停止。'
+      : `兵营/重工/星港按原版三行网格键产兵，兵营 E 训练${heavy}，G 集结点。底排固定 Z 科技实验室、C 反应堆、B 起飞降落。基地 R 升星轨、T 升要塞。星轨 Z 矿骡、C 补给、V 扫描。`],
     ['兵营实验室', (isStd
-      ? roster === 'custom' ? '点选挂件研发 T 兴奋剂、S 战斗护盾。J 飞羽系统需星港。' : '点选挂件研发 T 兴奋剂、S 战斗护盾、V 震撼弹。'
-      : '点选科技实验室，Q 兴奋剂、W 战斗护盾、E ' + (roster === 'custom' ? '飞羽系统（需星港）。' : '震撼弹。') + '研究完成后，其他项目键位不变。')],
+      ? roster === 'custom' ? '点选挂件研发 S 战斗护盾、T 兴奋剂。J 飞羽系统需星港。' : '点选挂件研发 S 战斗护盾、T 兴奋剂、V 震撼弹。'
+      : '点选科技实验室，Q 战斗护盾、W 兴奋剂、E 震撼弹' + (roster === 'custom' ? '、R 飞羽系统（需星港）。' : '。') + '研究完成后，其他项目键位不变。')],
     ...(roster === 'custom' ? [[`${MISSILE_PODS.name} 04A`, `在兵营加挂科技实验室后训练。${MISSILE_PODS.erosionTip}停步锁定地面目标，双舱用 ${MISSILE_PODS.open} 秒展开，左右各发一枚反甲导弹。中途移动会取消尚未发射的导弹。脱战后保持展开 ${MISSILE_PODS.hold} 秒，便于短距离换位。`]] : []),
     ...(roster === 'custom' ? [['幽灵 01A', `按 ${stance} 后左键定向，卧倒后自动狙击可见生物。再次按 ${stance} 或移动可收架。站卧混选时 ${stance} 部署、${mixedPack} 收架。小地图菱形标出己方幽灵，虚线扇形表示预览或部署中，实线表示已警戒。遇袭方前两枪看屏边橙色箭头，第三枪起箭头变红，小地图红色虚线圈提示大致范围。`]] : []),
     ['战术技能', isStd
       ? `${roster === 'custom' ? '火蝠 Q 平推，医护 E 治疗。' : '火蝠、'}枪兵和${heavy} T 兴奋剂。幽灵 R 狙击 / E EMP / C 隐形。`
-      : `${roster === 'custom' ? '火蝠 Q 平推，医护 Q 治疗。' : '火蝠、'}枪兵和${heavy} Q 兴奋剂。幽灵 Q 狙击 / W EMP / E 隐形。`],
+      : `${roster === 'custom' ? '火蝠 Z 平推，医护 Z 治疗。' : '火蝠、'}枪兵和${heavy} Z 兴奋剂。幽灵 Z 狙击 / C EMP / V 隐形。`],
     ['机械与空军', isStd
       ? '坦克和解放者 E 部署 / D 收起，寡妇雷 E 潜地 / D 起身，维京 D 降落 / E 起飞，运输机 B 推进 / D 卸载。'
-      : '坦克、维京和解放者 Q 变形。寡妇雷 Q 潜地或起身，地上地下混选时 Q 潜地、Shift+Q 起身。运输机 Q 推进 / R 卸载。'],
+      : '坦克与解放者 Z 部署 / C 收起，恶火与维京 C 变形 / Z 还原，寡妇雷 C 潜地 / V 起身，运输机 C 推进 / B 卸载。'],
     ['左侧编队与空格', '左侧上方是生产调度和基地，下方只显示已编组的部队。Ctrl + 数字保存编队，点击头像选组，再点定位。空格回看交战位置与盟友战术信号。'],
-    ['玩家对话与信号', 'Enter 打开聊天（Shift+Enter 所有人 / Ctrl+Enter 盟友 / Tab 切频道与私聊），F11 打开消息记录与玩家屏蔽，Alt + 点击地面或小地图向盟友发脉冲信号。'],
+    ['玩家对话与信号', 'Enter 打开聊天（Shift+Enter 所有人 / Ctrl+Enter 盟友 / Tab 切频道与私聊），F11 打开消息记录与玩家屏蔽，Alt + 点击地面或小地图向盟友发脉冲信号，Alt+A / Alt+F 切换敌我颜色。'],
     ['星际秘籍', '单机在 Enter 聊天框输入「显示GM面板」或 show me the money、black sheep wall、operation cwal、power overwhelming 等经典秘籍即可生效。'],
   ].map(([title, text]) => '<dt>' + title + '</dt><dd>' + text + '</dd>').join('')
 }
@@ -690,6 +705,7 @@ export class Hud {
   private production: ProductionPanel
   private inspector: Inspector
   private radar: Radar
+  private radarRail: HTMLElement
   private ambush: AmbushEdges
   private weather: WeatherReadout
   private tutorial: TutorialPanel
@@ -753,6 +769,7 @@ export class Hud {
         uiSound?.('uiMinimap')
       }
     })
+    this.radarRail = host.querySelector<HTMLElement>('.radar-rail')!
     this.inspector = new Inspector(host.querySelector('.inspector')!)
     this.commands = new CommandDeck(host.querySelector('.hud-actions')!)
     const dispatchChat = (text: string, scope: ChatChannelScope, targetTeam?: number) => {
@@ -1126,6 +1143,31 @@ export class Hud {
         } else if (keyName === 'postDetail') {
           this.graphicsGuard.requestChange({kind: 'override', key: 'postDetail', value: rawVal === '0' ? 0 : 1})
         }
+        return
+      }
+      if (id === 'radar:ping') {
+        use('tactical_ping')
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+        return
+      }
+      if (id === 'radar:terrain') {
+        const on = this.radar.toggleTerrain()
+        button?.classList.toggle('active', on)
+        if (button) button.dataset.tip = `切换小地图地形与林木图层显隐（当前：${on ? '显示地形' : '纯黑底图'}）`
+        uiSound?.('click')
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+        return
+      }
+      if (id === 'radar:allies') {
+        use('radar:allies')
+        this.radar.invalidateColors()
+        const mode = getAllyColorMode()
+        if (button) {
+          button.classList.toggle('active', mode !== 0)
+          button.dataset.allyMode = String(mode)
+          button.dataset.tip = allyColorModeTip(mode)
+        }
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
         return
       }
       if (id.startsWith('stack:')) {
@@ -1619,7 +1661,20 @@ export class Hud {
     this.weather.render(v.frame)
     this.renderLeftRail(v, activeRace, selSig, groupsSig)
     this.ambush.render(v)
+    syncTeamPaletteFrame(v.frame)
     this.radar.render(v)
+    const pingBtn = this.radarRail.querySelector<HTMLButtonElement>('[data-action="radar:ping"]')
+    if (pingBtn) pingBtn.classList.toggle('active', v.mode === 'tactical_ping')
+    const alliesBtn = this.radarRail.querySelector<HTMLButtonElement>('[data-action="radar:allies"]')
+    if (alliesBtn) {
+      const allyMode = getAllyColorMode()
+      const modeStr = String(allyMode)
+      if (alliesBtn.dataset.allyMode !== modeStr) {
+        alliesBtn.dataset.allyMode = modeStr
+        alliesBtn.classList.toggle('active', allyMode !== 0)
+        alliesBtn.dataset.tip = allyColorModeTip(allyMode)
+      }
+    }
     this.inspector.render(v)
     this.production.render(v)
     if (!v.production) {

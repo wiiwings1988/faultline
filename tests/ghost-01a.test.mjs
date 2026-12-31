@@ -50,7 +50,7 @@ test('01A keeps the 1.68 m step and 160 steps/min without changing the original 
   }
 })
 
-test('01A left-hand layout keeps the stance button on R before and after research and deployment',()=>{
+test('01A authentic SC2 Row-2 layout keeps the stance button on slot 13 (B/V) before and after research and deployment',()=>{
   const standing=scene().view()
   const prone={...standing,id:standing.id+1,ghost:{phase:'prone'}}
   function card(selection,upgrades=[],preset='grid'){
@@ -58,15 +58,15 @@ test('01A left-hand layout keeps the stance button on R before and after researc
     return items.filter(a=>a.id.startsWith('ability:')).map(a=>[a.id.slice(8),a.key,a.slot])
   }
   const tech=['personal_cloaking']
-  const base=[['snipe','Q',0],['emp_round','W',1]]
-  const deploy=['ghost_deploy','R',3]
-  const all=[...base,['cloak_toggle','E',2],deploy]
+  const base=[['snipe','Z',10],['emp_round','C',11]]
+  const deploy=['ghost_deploy','B',13]
+  const all=[...base,['cloak_toggle','V',12],deploy]
   assert.deepEqual(card([standing]),[...base,deploy])
   assert.deepEqual(card([standing],tech),all)
-  assert.deepEqual(card([prone],tech),[['ghost_pack','R',3]])
+  assert.deepEqual(card([prone],tech),[['ghost_pack','B',13]])
   for(const selection of [[standing,prone],[prone,standing]]){
-    assert.deepEqual(card(selection,tech),[...all,['ghost_pack','Shift+R',8]])
-    assert.deepEqual(card(selection,tech,'standard').map(a=>a[1]),['R','E','C','V','Z'])
+    assert.deepEqual(card(selection,tech),[['ghost_pack','Shift+B',8],...all])
+    assert.deepEqual(card(selection,tech,'standard').map(a=>a[1]),['Z','R','E','C','V'])
   }
 })
 

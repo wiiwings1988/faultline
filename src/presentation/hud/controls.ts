@@ -146,6 +146,33 @@ const legacyOrders = [
 
 const SC2_TACTICAL_ORDER_IDS = new Set(['move', 'stop', 'hold', 'patrol', 'advance', 'rally', 'cancel', 'clear'])
 
+// Place commands onto the unified 5x3 StarCraft II matrix (15 physical cells).
+function cardGrid(actions: readonly Control[], mode: string, preset: 'grid' | 'standard') {
+  const cells = new Array<Control | undefined>(15).fill(undefined)
+  const unplaced: Control[] = []
+  for (const action of actions) {
+    const slot = action.slot ?? ((action.id === 'clear' || action.id === 'cancel') ? 14 : -1)
+    if (slot >= 0 && slot < cells.length && !cells[slot]) cells[slot] = action
+    else unplaced.push(action)
+  }
+  for (const action of unplaced) {
+    const slot = cells.indexOf(undefined)
+    if (slot >= 0) cells[slot] = action
+  }
+  if (mode && !mode.startsWith('menu:') && !actions.some(a => a.id === 'clear')) {
+    const cancelKey = preset === 'standard' ? 'Esc' : 'X'
+    cells[14] = {
+      key: cancelKey,
+      id: 'clear',
+      slot: 14,
+      label: '取消指令',
+      tip: '取消当前瞄准或放置（亦可右键取消）',
+      iconKey: 'cancel',
+    }
+  }
+  return cells
+}
+
 export class CommandDeck {
   private signature = ''
   private root: HTMLElement
@@ -179,88 +206,36 @@ export class CommandDeck {
     const vent = !!bats.length && bats.every(e => e.firebat?.mode === 'vent')
     const next = [
       race, isSc2, preset, activeSubgroup, subgroupCount, mode, vent, status, skinMode, frame.rosterMode,
-      ...actions.map(a => [a.id, a.key, a.label, a.slot, a.badge, reason(a, frame, selection)]),
+      ...actions.map(a => [a.id, a.key, a.label, a.slot, a.badge, a.cooldownSeconds, reason(a, frame, selection)]),
     ].join()
     if (next === this.signature) return this.showTime(bats)
     this.signature = next
 
-    // Pure StarCraft II 5x3 Command Matrix + Clean 3x3 Tactical Orders (no bottom macro/readout clutter!)
+    // Unified single StarCraft II 5x3 Command Card at the bottom-right corner
     if (isSc2) {
-      const cardChoices = actions.filter(a => !SC2_TACTICAL_ORDER_IDS.has(a.id))
-      const grid: Array<Control | undefined> = new Array(15).fill(undefined)
-      const unplaced: Control[] = []
-      for (const item of cardChoices) {
-        if (item.slot !== undefined && item.slot >= 0 && item.slot < 15 && !grid[item.slot]) {
-          grid[item.slot] = item
-        } else {
-          unplaced.push(item)
-        }
-      }
-      for (const item of unplaced) {
-        const freeIdx = grid.findIndex(cell => cell === undefined)
-        if (freeIdx >= 0) grid[freeIdx] = item
-      }
+      const grid = cardGrid(actions, mode, preset)
       const pushingFirebat = bats.some(e => e.firebat?.mode === 'push')
       const gridHtml = grid.map(cell => {
         if (!cell) return '<span class="card-slot-empty" aria-hidden="true"></span>'
+        if (SC2_TACTICAL_ORDER_IDS.has(cell.id)) {
+          const baseAction = cell.id === 'clear' ? 'cancel' : cell.id
+          const fallbackIconId = cell.iconKey ?? baseAction
+          const picture = icon(fallbackIconId, skinMode, frame.rosterMode) || glyph(baseAction)
+          const tip = cell.key + '　' + cell.label + (cell.tip ? '　' + cell.tip : '')
+          return key(
+            cell.id,
+            cell.label,
+            tip,
+            '<i>' + picture + '<kbd>' + cell.key.replace('Shift+', '⇧') + '</kbd></i><span>' + cell.label + '</span>',
+            'tile' + (cell.id === mode ? ' active' : ''),
+          )
+        }
         const heatBadge = cell.id === 'push' && pushingFirebat ? '<em class="cd-tag" data-heat-clock></em>' : ''
         return tile(cell, frame, mode === cell.id, skinMode, selection, heatBadge)
       }).join('')
 
-      // Right 3x3 Tactical Card: ONLY renders capabilities belonging to the active selection (unused slots are clean empty sockets)
-      const tacticalIds: ReadonlyArray<string | null> = preset === 'standard'
-        ? ['move', 'stop', 'hold', 'patrol', 'advance', 'rally', null, null, 'cancel_or_clear']
-        : ['advance', 'stop', 'hold', 'patrol', 'move', 'rally', null, null, 'cancel_or_clear']
-
-      const ordersHtml = tacticalIds.map(slotId => {
-        if (!slotId) return '<span class="order-slot-empty" aria-hidden="true"></span>'
-        if (slotId === 'cancel_or_clear') {
-          const explicitClear = actions.find(item => item.id === 'clear')
-          if (explicitClear) {
-            return key(
-              explicitClear.id,
-              explicitClear.label,
-              explicitClear.key + '　' + explicitClear.label + '　' + explicitClear.tip,
-              '<i>' + (icon(explicitClear.iconKey ?? 'cancel', skinMode) || glyph('cancel')) + '</i><kbd>' + explicitClear.key + '</kbd>',
-              'order',
-            )
-          }
-          if (mode) {
-            const cancelKey = preset === 'standard' ? 'Esc' : 'X'
-            return key(
-              'clear',
-              '取消指令',
-              cancelKey + '　取消当前瞄准或放置（亦可右键取消）',
-              '<i>' + (icon('cancel', skinMode) || glyph('cancel')) + '</i><kbd>' + cancelKey + '</kbd>',
-              'order',
-            )
-          }
-          const cancelAct = actions.find(item => item.id === 'cancel')
-          if (cancelAct) {
-            return key(
-              cancelAct.id,
-              cancelAct.label,
-              cancelAct.key + '　' + cancelAct.label + '　' + cancelAct.tip,
-              '<i>' + (icon(cancelAct.iconKey ?? 'cancel', skinMode) || glyph('cancel')) + '</i><kbd>' + cancelAct.key + '</kbd>',
-              'order',
-            )
-          }
-          return '<span class="order-slot-empty" aria-hidden="true"></span>'
-        }
-        const a = actions.find(item => item.id === slotId)
-        if (!a) return '<span class="order-slot-empty" aria-hidden="true"></span>'
-        const iconId = a.iconKey ?? a.id
-        return key(
-          a.id,
-          a.label,
-          a.key + '　' + a.label + '　' + a.tip,
-          '<i>' + (icon(iconId, skinMode) || glyph(a.id)) + '</i><kbd>' + a.key.replace('Shift+', '⇧') + '</kbd>',
-          'order' + (a.id === mode ? ' active' : ''),
-        )
-      }).join('')
-
       this.root.innerHTML = '<div class="functions sc2-functions"><div class="sc2-card-grid">' +
-        gridHtml + '</div></div><div class="orders sc2-orders">' + ordersHtml + '</div>'
+        gridHtml + '</div></div>'
       this.heatClock = this.root.querySelector<HTMLElement>('[data-heat-clock]')
       this.showTime(bats)
       return

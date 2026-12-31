@@ -35,8 +35,6 @@ const podTitle = `${MISSILE_PODS.name} 04A · 原生二代`
 const podTip = `${MISSILE_PODS.weapon} · 对地 ${MISSILE_PODS.range} 格。每轮左右各一枚，间隔 ${MISSILE_PODS.interval} 秒。每枚基础伤害 ${MISSILE_PODS.damage}，对重甲 +${MISSILE_PODS.armoredBonus}。展开用时 ${MISSILE_PODS.open} 秒，完全展开后脱离目标可保持 ${MISSILE_PODS.hold} 秒。`
 const podDetails = podTip + MISSILE_PODS.erosionTip
 
-// Coverage arrives as whole thousandths. Keep the tenths digit so 399
-// never reads as 40%. Only the simulation can confirm a live armour loss.
 function erosionReading(units: readonly Entity[]) {
   let affected = 0, broken = 0, peak = 0
   for (const u of units) {
@@ -67,8 +65,6 @@ function erosionReading(units: readonly Entity[]) {
   }
 }
 
-// This marker sits above the life / shields / heat bars on every skin.
-// Update it independently of HP so receding pools clear during repairs.
 function markErosion(button: HTMLButtonElement, units: readonly Entity[]): string {
   const reading = erosionReading(units)
   const state = reading ? (reading.broken ? 'broken' : 'wet') : undefined
@@ -79,8 +75,6 @@ function markErosion(button: HTMLButtonElement, units: readonly Entity[]): strin
   return reading?.tip ?? ''
 }
 
-// The target ID is omitted if visibility is lost. The view never acquires a
-// target or advances its own timers while the match is paused.
 function podStatus(e: Entity): string {
   const open = e.podOpen ?? 0
   if (e.podTargetId != null) return open >= 1 ? '引导中' : '展开中'
@@ -173,8 +167,6 @@ class SelectionWireframe {
   }
 
   render(e: Entity, skin: SkinMode, roster: RosterMode, health: number): void {
-    // Both kits share the Marauder kind. Keep the full unit visible throughout
-    // deployment; the status and armour readouts report the live equipment state.
     const id = e.podOpen != null ? 'missile-pods' : e.anvil ? 'anvil' : e.kind
     const url = statusWireframe(id, skin, e.wireframeKey, roster, e) ?? resolveIconUrl(id, skin, roster)
     if (this.url !== url) {
@@ -186,7 +178,7 @@ class SelectionWireframe {
     if (this.color === color) return
     this.color = color
     this.host.style.setProperty('--life', color)
-    this.host.style.setProperty('--wire-hue', health <= 1/3 ? '-42deg' : health <= 2/3 ? '9deg' : '68deg')
+    this.host.style.setProperty('--wire-hue', health <= 1 / 3 ? '-42deg' : health <= 2 / 3 ? '9deg' : '68deg')
   }
 }
 
@@ -336,7 +328,7 @@ function detail(e: Entity, skinMode: SkinMode, frame: HudView['frame'], actions:
   const queue = e.queue ?? []
   const selfTeam = frame.viewerTeam ?? 0
   if (e.ghost && e.team === selfTeam) {
-    const {phase,progress,focus,shots} = e.ghost
+    const {phase, progress, focus, shots} = e.ghost
     const range = `${GHOST.minRange / SC2_SCALE}–${GHOST.range / SC2_SCALE} 格`
     const warning = shots >= 3 ? '敌方已获范围提示' : `本阵位已开 ${shots} 枪`
     if (phase === 'prone' && !focus) {
@@ -349,40 +341,71 @@ function detail(e: Entity, skinMode: SkinMode, frame: HudView['frame'], actions:
     const deploy = actions.find(a => a.id === 'ability:ghost_deploy')
     return `<strong>站姿　能量 ${e.energy ?? 0}/${e.maxEnergy}</strong><small>${deploy ? deploy.key + ' 定向部署' : '切换到幽灵子组'} · 站姿可用 EMP</small>`
   }
+  const roster = e.rosterMode ?? frame.rosterMode
+  const rackCard = (picHtml: string, heading: string, pctText: string, barsHtml: string, subHtml = '', slotTag = '') =>
+    '<div class="queue-rack">' +
+      '<div class="queue-active">' + picHtml + (slotTag ? '<b>' + slotTag + '</b>' : '') + '</div>' +
+      '<div class="queue-main">' +
+        '<div class="queue-head"><strong>' + heading + '</strong><em>' + pctText + '</em></div>' +
+        barsHtml + subHtml +
+      '</div>' +
+    '</div>'
   if (pct < 1) {
-    const label = e.started === false
+    const heading = e.started === false
       ? '等待工人就位'
       : e.halted
-        ? '施工已暂停 ' + percent(pct) + ' · 派 SCV 右键继续'
-        : (isSc2ProtossKind(e.kind) ? '正在折跃 ' : isSc2ZergKind(e.kind) ? '正在变异 ' : '正在施工 ') + percent(pct)
-    return '<div class="build-label">' + label +
-      '</div><div class="meter heat"><i style="width:' + percent(pct) + '"></i></div>'
+        ? '施工已暂停'
+        : (isSc2ProtossKind(e.kind) ? '正在折跃 · ' : isSc2ZergKind(e.kind) ? '正在变异 · ' : '正在施工 · ') + selectedName(e, roster)
+    const sub = e.halted ? '<small>派 SCV 右键继续施工</small>' : ''
+    const pic = icon(e.kind, skinMode, roster) || glyph(e.kind)
+    return rackCard(pic, heading, percent(pct), '<div class="meter heat"><i style="width:' + percent(pct) + '"></i></div>', sub)
   }
   if (e.order === 'morph' && (e.progress ?? 0) > 0) {
     const val = e.progress ?? 0
-    return '<div class="build-label">变形改造中 ' + percent(val) +
-      '</div><div class="meter heat"><i style="width:' + percent(val) + '"></i></div>'
+    const targetName = e.morphTarget ? unitName(e.morphTarget, roster) : '变形改造中'
+    const pic = icon(e.morphTarget ?? e.kind, skinMode, roster) || glyph(e.kind)
+    return rackCard(pic, (e.morphTarget ? '升级 · ' : '') + targetName, percent(val), '<div class="meter heat"><i style="width:' + percent(val) + '"></i></div>')
   }
   if (e.research) {
     const val = e.progress ?? 0
-    const upName = SC2_UPGRADES[e.research]?.name ?? e.research
-    return '<div class="build-label">研发 ' + upName + ' ' + percent(val) +
-      '</div><div class="meter heat"><i style="width:' + percent(val) + '"></i></div>'
+    const up = SC2_UPGRADES[e.research]
+    const upName = up?.name ?? e.research
+    const pic = icon(up?.icon ?? e.research, skinMode, roster) || glyph(e.kind)
+    return rackCard(pic, '研发 · ' + upName, percent(val), '<div class="meter heat"><i style="width:' + percent(val) + '"></i></div>')
   }
   if (queue.length) {
     const value = e.progress ?? 0
-    const first = unitName(queue[0], e.rosterMode ?? frame.rosterMode)
-    const icons = queue.map(k => icon(k, skinMode, e.rosterMode ?? frame.rosterMode)).join('')
+    const first = unitName(queue[0], roster)
+    const firstPic = icon(queue[0], skinMode, roster) || glyph(queue[0])
+    const totalSlots = Math.max(5, Math.min(8, queue.length + (e.reactorJob ? 1 : 0)))
     if (e.reactorJob) {
       const rVal = e.reactorProgress ?? 0
-      return '<div class="build-label">双槽 ' + first + ' ' + percent(value) + ' · ' + percent(rVal) +
-        '<span>' + icons + '</span></div>' +
-        '<div class="reactor-dual"><div class="meter heat"><i style="width:' + percent(value) + '"></i></div>' +
+      const secondName = unitName(e.reactorJob, roster)
+      const heading = first === secondName ? `双槽训练 · ${first}` : `${first} / ${secondName}`
+      const waiting = Array.from({length: totalSlots - 1}, (_, idx) => {
+        const slotNum = idx + 2
+        const kind = idx === 0 ? e.reactorJob! : queue[idx]
+        if (kind) {
+          return '<span class="q-slot filled" aria-label="队列 ' + slotNum + '">' +
+            (icon(kind, skinMode, roster) || glyph(kind)) + '<i>' + slotNum + '</i></span>'
+        }
+        return '<span class="q-slot" aria-hidden="true"><i>' + slotNum + '</i></span>'
+      }).join('')
+      const bars = '<div class="reactor-dual"><div class="meter heat"><i style="width:' + percent(value) + '"></i></div>' +
         '<div class="meter heat"><i style="width:' + percent(rVal) + '"></i></div></div>'
+      return rackCard(firstPic, heading, `${percent(value)} · ${percent(rVal)}`, bars, '<div class="queue-slots">' + waiting + '</div>', '1')
     }
-    const label = first + '　×' + queue.length
-    return '<div class="build-label">' + label + '<span>' + icons + '</span>' + percent(value) +
-      '</div><div class="meter heat"><i style="width:' + percent(value) + '"></i></div>'
+    const waiting = Array.from({length: totalSlots - 1}, (_, idx) => {
+      const slotNum = idx + 2
+      const kind = queue[idx + 1]
+      if (kind) {
+        return '<span class="q-slot filled" aria-label="队列 ' + slotNum + '">' +
+          (icon(kind, skinMode, roster) || glyph(kind)) + '<i>' + slotNum + '</i></span>'
+      }
+      return '<span class="q-slot" aria-hidden="true"><i>' + slotNum + '</i></span>'
+    }).join('')
+    const verb = isSc2ZergKind(e.kind) ? '孵化 · ' : isSc2ProtossKind(e.kind) ? '折跃 · ' : '训练 · '
+    return rackCard(firstPic, verb + first, percent(value), '<div class="meter heat"><i style="width:' + percent(value) + '"></i></div>', '<div class="queue-slots">' + waiting + '</div>', '1')
   }
   if (e.passengers?.length) {
     const pIcons = e.passengers.map(k => icon(k, skinMode, e.rosterMode ?? frame.rosterMode)).join('')
@@ -437,6 +460,7 @@ function stackButton(members: readonly Entity[], roster: RosterMode, subgroupAct
 const STACK_THRESHOLD = 14
 
 export class Inspector {
+  private host: HTMLElement
   private screen: HTMLElement
   private portrait?: TrainingPortrait
   private unitWire?: SelectionWireframe
@@ -448,6 +472,7 @@ export class Inspector {
   private stats: HTMLElement
   private lastSelection = ''
   private lastDetail = ''
+  private lastInspectMode = ''
   private lastRenderFrame?: HudView['frame']
   private lastRenderSeq = -1
   private lastRenderSubgroup?: Kind
@@ -467,6 +492,7 @@ export class Inspector {
   private healthFill: HTMLElement
 
   constructor(host: HTMLElement) {
+    this.host = host
     host.innerHTML = '<div class="portrait-name"></div><div class="console-screen glass"><canvas width="128" height="128"></canvas><i></i></div>' +
       '<section><div class="hud-title"><b></b><em class="erosion" hidden></em><span></span></div><div class="totals"><label></label>' +
       '<div class="meter shield-meter" hidden><i></i></div><div class="meter hull-meter"><i></i></div></div><div class="inspector-body"></div></section>'
@@ -489,6 +515,7 @@ export class Inspector {
     const viewerRoster = frame.rosterMode ?? rosterMode
     const skinMode = skinForRoster(e?.rosterMode, viewerRoster, view.skinMode)
     if (
+      view.mode === this.lastInspectMode &&
       frame === this.lastRenderFrame &&
       view.selectSeq === this.lastRenderSeq &&
       activeSubgroup === this.lastRenderSubgroup &&
@@ -499,6 +526,7 @@ export class Inspector {
     ) {
       return
     }
+    this.lastInspectMode = view.mode
     this.lastRenderFrame = frame
     this.lastRenderSeq = view.selectSeq ?? 0
     this.lastRenderSubgroup = activeSubgroup
@@ -540,7 +568,6 @@ export class Inspector {
         if (arr) arr.push(u)
         else byKind.set(u.kind, [u])
       }
-      // Keep canonical priority order so clicking a stack button highlights it in place without jumping under the cursor
       orderedStackKinds = [...byKind.keys()].sort((a, b) => stableKindRank(b) - stableKindRank(a) || a.localeCompare(b))
     }
 
@@ -552,10 +579,11 @@ export class Inspector {
       this.lastSelection = signature
       this.lastDetail = ''
       const squad = selection.length > 1
+      const detailed = !stacked && squad && selection.length <= 3 && selection.every(u => u.firebat)
+      this.host.dataset.inspect = !e ? 'empty' : (squad && !detailed ? 'squad' : 'single')
       this.stats.classList.toggle('squad', squad)
       this.stats.classList.toggle('stacked', stacked)
-      this.stats.classList.toggle('dense-stacks', stacked && orderedStackKinds.length > 14)
-      const detailed = !stacked && squad && selection.length <= 3 && selection.every(u => u.firebat)
+      this.stats.classList.toggle('dense-stacks', stacked && orderedStackKinds.length > 18)
       this.stats.classList.toggle('fireteam', detailed)
       this.stats.innerHTML = !squad
         ? ''
@@ -579,8 +607,6 @@ export class Inspector {
     }
     const next = !e ? '' : mixed && scenario === 'sc2' ? 'Tab 切兵种' : selection.length > 1 && selection.some(s => status(s, frame) !== status(e, frame)) ? '编队' : status(e, frame)
     if (this.state.textContent !== next) this.state.textContent = next
-    // Keep this outside detail(): construction, queues, medic assignments
-    // and transport passengers all have dedicated readouts.
     const reading = erosionReading(selection)
     if (reading) {
       if (this.erosion.hidden) this.erosion.hidden = false
@@ -667,7 +693,6 @@ export class Inspector {
           button.style.setProperty('--heat', meter)
         }
       })
-      // Keep the stack cards mounted when the active subgroup changes.
       return
     } else if (this.buttons.length) {
       this.buttons.forEach((button, i) => {

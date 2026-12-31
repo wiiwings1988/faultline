@@ -1,6 +1,7 @@
 import * as T from 'three'
 import {Fn, abs, clamp, float, floor, mix, select, sin, smoothstep, vec2, vec3} from 'three/tsl'
 import emblemsAtlasUrl from '../../../../assets/environment/banners/01/emblems.webp'
+import {displayColorForTeam, fieldAllyColorsActive} from '../../team-palette.ts'
 import {mutableEnvTexture} from './tsl-material.mjs'
 
 const CELL = 256
@@ -220,6 +221,9 @@ export function resolveBannerAssignments(flagSites, {layout, frame} = {}) {
     }
   }
   const raceForTeam = team => teamRace.get(team) ?? (allySet.has(team) ? playerRace : aiRace)
+  const bannerColorForTeam = team => fieldAllyColorsActive()
+    ? displayColorForTeam(team)
+    : (teamColor.get(team) || '')
 
   const visibleHalls = []
   let hasVisibleAlliedHall = false
@@ -234,7 +238,7 @@ export function resolveBannerAssignments(flagSites, {layout, frame} = {}) {
           team: e.team,
           ally,
           race: raceForTeam(e.team),
-          color: teamColor.get(e.team) || '',
+          color: bannerColorForTeam(e.team),
         })
       }
     }
@@ -269,7 +273,7 @@ export function resolveBannerAssignments(flagSites, {layout, frame} = {}) {
         team: viewerTeam === 0 ? 1 : 0,
         ally: false,
         race: aiRace,
-        color: '',
+        color: fieldAllyColorsActive() ? displayColorForTeam(viewerTeam === 0 ? 1 : 0) : '',
       })
     } else {
       const fallbackTeam = typeof s.team === 'number' ? s.team : 0
@@ -280,7 +284,7 @@ export function resolveBannerAssignments(flagSites, {layout, frame} = {}) {
         team: fallbackTeam,
         ally,
         race: raceForTeam(fallbackTeam),
-        color: teamColor.get(fallbackTeam) || '',
+        color: bannerColorForTeam(fallbackTeam),
       })
     }
   }

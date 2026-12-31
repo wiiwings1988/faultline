@@ -66,7 +66,7 @@ for (const preset of ['grid', 'standard']) {
     assert.equal(new Set(card().map(a => a.key)).size, card().length)
     for (const a of morphs) assert.equal(keyFor('production:' + a.id), a.key, a.id)
     press(preset === 'grid' ? 'W' : 'V')
-    press(preset === 'grid' ? 'C' : 'Q')
+    press(preset === 'grid' ? 'V' : 'Q')
     assert.deepEqual(sent, [
       {action: 'train', kind: 'sc2_overlord', ids: [2, 3]},
       {action: 'train', kind: 'sc2_queen', ids: [2, 3]},

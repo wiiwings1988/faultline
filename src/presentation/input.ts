@@ -384,7 +384,15 @@ export class BattlefieldInput {
     }
     const key = e.key.toLowerCase(), digit = digitFromEvent(e)
     if ((e.ctrlKey || e.metaKey) && !digit) return
+    if (e.altKey && (key === 'a' || key === 'f')) {
+      e.preventDefault()
+      if (!e.repeat && !this.port.modal) {
+        this.desk.use('radar:allies')
+      }
+      return
+    }
     if (e.altKey && key === 'g') {
+
       e.preventDefault()
       if (!e.repeat && !this.port.modal && this.cursor) {
         this.desk.sendTacticalPing(this.cursor, 'alert', this.hoverHit)
@@ -434,7 +442,15 @@ export class BattlefieldInput {
     const backquote = isBackquoteKey(e)
     const space = key === ' ' || e.code === 'Space'
     if (hasCtrl && !digit && key !== 'f1') return
+    if (e.altKey && (key === 'a' || key === 'f')) {
+      e.preventDefault()
+      if (!e.repeat && !this.port.modal) {
+        this.desk.use('radar:allies')
+      }
+      return
+    }
     if (e.altKey && key === 'g') {
+
       e.preventDefault()
       if (!e.repeat && !this.port.modal && this.cursor) {
         this.desk.sendTacticalPing(this.cursor, 'alert', this.hoverHit)

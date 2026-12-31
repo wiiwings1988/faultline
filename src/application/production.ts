@@ -2,7 +2,7 @@ import {D, viewerTeamOf, type Entity, type Kind} from '../domain/shared.ts'
 import {isSc2WorkerKind, sc2BuildList, sc2RaceForKind} from '../units/sc2-terran.ts'
 import type {Control, InputPort, MatchPort} from './contracts.ts'
 import {controls} from './actions.ts'
-import {allocateUniqueKey} from './hotkeys.ts'
+import {allocateUniqueKey, SC2_GRID_POS_KEYS} from './hotkeys.ts'
 
 type DispatchPort = MatchPort & {
   plan(value: {enabled: boolean, targets: Partial<Record<Kind, number>>, priority: Kind[], reserve: number}): void
@@ -46,13 +46,18 @@ export class ProductionOrders {
     // The combined hatchery tab borrows the larva layout even between spawns.
     // Only the extra queen command needs a different slot on the grid.
     const trainCard = brood ? card([{...ownedSites[0], kind: 'sc2_larva'}]) : siteCard
-    const actions = trainCard.filter(a => a.id.startsWith('train:'))
-    const used = new Set(['X', ...actions.map(a => a.key)])
+    const actions: Control[] = []
+    const used = new Set(['X'])
+    for (const action of trainCard) {
+      if (!action.id.startsWith('train:')) continue
+      const key = allocateUniqueKey(action.key, used, SC2_GRID_POS_KEYS)
+      actions.push(key === action.key ? action : {...action, key})
+    }
     if (brood) {
       const queen = siteCard.find(a => a.id === 'train:sc2_queen')
       if (queen) {
-        const key = allocateUniqueKey(this.port.hotkeyPreset === 'standard' ? 'Q' : 'C', used, ['N', 'J'])
-        actions.push({...queen, key, slot: actions.length})
+        const key = allocateUniqueKey(this.port.hotkeyPreset === 'standard' ? 'Q' : 'V', used, ['C', 'N', 'J'])
+        actions.push({...queen, key, slot: 12})
       }
     }
     const cancel = siteCard.find(a => a.id === 'cancel')

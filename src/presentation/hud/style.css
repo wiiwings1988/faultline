@@ -223,6 +223,9 @@ html[data-edge-scroll="1"], html[data-edge-scroll="1"] * {
   #hud .hud-port .stamp {width:11px}
 }
 #hud .hud-deck {
+  /* The whole deck scales once. All 15 cells of the 5x3 StarCraft card share one square pitch. */
+  --hud-cell:47px;
+  --hud-grid-gap:6px 4px;
   position:absolute;bottom:0;left:0;height:234px;width:var(--span);transform:scale(var(--scale));
   transform-origin:left bottom;isolation:isolate;
 }
@@ -409,6 +412,39 @@ html[data-edge-scroll="1"], html[data-edge-scroll="1"] * {
 #hud .build-label {display:flex;align-items:center;justify-content:space-between;gap:7px;color:var(--gold)}
 #hud .build-label span {display:flex;overflow:hidden;min-width:0;flex:1;gap:2px}
 #hud .build-label img {height:31px;width:31px}
+#hud .queue-rack {
+  display:grid;grid-template-columns:48px minmax(0,1fr);gap:10px;align-items:center;
+  width:min(100%,304px);
+}
+#hud .queue-active {
+  position:relative;width:48px;height:48px;padding:3px;display:grid;place-items:center;
+  background:linear-gradient(155deg,var(--key-top,#202822),var(--key-base,#0a0f0c) 85%);
+  border:1px solid var(--edge,#586050);border-radius:var(--curve,4px);
+  box-shadow:inset 0 1px #ffffff24,inset 0 -3px 5px #0008,0 1px 3px #000b;overflow:hidden;
+}
+#hud .queue-active img,#hud .queue-slots .q-slot img {width:100%;height:100%;object-fit:contain;border-radius:inherit}
+#hud .queue-active b,#hud .queue-slots .q-slot i {
+  position:absolute;bottom:1px;right:2px;font:700 10px/1 var(--mono);font-style:normal;
+  color:var(--digits,#e8efe0);text-shadow:0 1px 2px #000;pointer-events:none;
+}
+#hud .queue-main {display:grid;gap:5px;min-width:0}
+#hud .queue-head {display:flex;align-items:baseline;justify-content:space-between;gap:8px;min-width:0}
+#hud .queue-head strong {font-size:13px;color:var(--ink,var(--gold));overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#hud .queue-head em {font:700 12px/1 var(--mono);font-style:normal;color:var(--digits,#dce6d2);flex:none}
+#hud .queue-main .meter {height:7px;border-radius:2px;overflow:hidden}
+#hud .queue-slots {display:flex;gap:4px;margin-top:1px}
+#hud .queue-slots .q-slot {
+  position:relative;width:28px;height:28px;padding:2px;display:grid;place-items:center;
+  background:rgba(4,7,10,0.46);border:1px solid var(--rim,#47494166);border-radius:var(--curve,3px);
+  box-shadow:inset 0 1px 4px #0009;overflow:hidden;
+}
+#hud .queue-slots .q-slot:not(.filled) i {
+  position:static;font-size:10px;opacity:.38;color:var(--steel);
+}
+#hud .queue-slots .q-slot.filled {
+  background:linear-gradient(155deg,var(--key-top,#1d2520),var(--key-base,#090d0b));
+  border-color:var(--edge,#68705e);
+}
 #hud .inspector-body.squad {display:flex;align-items:start;align-content:flex-start;overflow:auto;flex-wrap:wrap;gap:3px 6px;padding:1px 4px;scrollbar-width:thin}
 #hud .squad button {width:41px;height:41px;flex:none;background:#0d1511;border:1px solid #424936;box-shadow:none;padding:0}
 #hud .squad button img {height:100%;width:100%;opacity:.92}
@@ -493,30 +529,37 @@ html[data-edge-scroll="1"], html[data-edge-scroll="1"] * {
 #hud .order.active i {border-color:var(--gold)}
 #hud .functions {width:251px;display:grid;grid-template-rows:81px 32px 30px;gap:5px}
 #hud .functions.sc2-functions {
-  width:251px;
-  height:153px;
+  width:max-content;
+  height:max-content;
   display:block;
 }
 #hud .sc2-card-grid {
-  width:251px;
-  height:153px;
+  --curve:3px;
   display:grid;
-  grid-template-columns:repeat(5,47px);
-  grid-template-rows:repeat(3,47px);
-  gap:6px 4px;
+  grid-template-columns:repeat(5,var(--hud-cell));
+  grid-template-rows:repeat(3,var(--hud-cell));
+  gap:var(--hud-grid-gap);
+}
+#hud .sc2-card-grid > :is(.tile,.card-slot-empty) {
+  width:var(--hud-cell);
+  height:var(--hud-cell);
+  aspect-ratio:1;
+  min-width:0;
+  min-height:0;
 }
 #hud .sc2-card-grid button.tile {
   display:flex;
   padding:0;
-  width:47px;
-  height:47px;
   background:none;
   box-shadow:none;
 }
 #hud .sc2-card-grid .tile span {display:none}
 #hud .sc2-card-grid .tile i {
-  width:47px;
-  height:47px;
+  width:100%;
+  height:100%;
+  min-width:0;
+  min-height:0;
+  grid-template:100% / 100%;
   padding:4px;
 }
 #hud .sc2-card-grid .tile kbd {
@@ -1833,7 +1876,7 @@ html.shell-active #labels {
 
 
 
-/* V20. The WebGL layer occupies only the visual plane behind the controls.
+/* V21. The WebGL layer occupies only the visual plane behind the controls.
    Keeping the V19 canvases mounted gives immediate coverage on context loss. */
 #hud .hud-relief {display:none;position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 #hud[data-relief] .hud-relief {display:block}
@@ -1884,6 +1927,57 @@ html.shell-active #labels {
     repeating-linear-gradient(#0001 0 1px,transparent 1px 4px);
   box-shadow:inset 0 3px 10px #000b;
 }
+#hud .radar-rail {display:none}
+#hud[data-relief] .hud-deck .radar-rail {
+  display:block;position:absolute;inset:0;pointer-events:none;z-index:4;
+}
+#hud[data-relief] .radar-rail button.radar-rail-btn {
+  position:absolute;padding:0;min-height:0;min-width:0;pointer-events:auto;
+  display:grid;place-items:center;background:transparent;border:0;box-shadow:none;outline:none;
+  border-radius:6px;color:var(--steel,#a9b8c2);
+  transition:color .12s ease,filter .12s ease,transform .08s ease;
+}
+#hud[data-relief] .radar-rail .radar-rail-btn[data-slot="ping"] {
+  left:var(--rail-ping-x);top:var(--rail-ping-y);width:var(--rail-ping-w);height:var(--rail-ping-h);
+}
+#hud[data-relief] .radar-rail .radar-rail-btn[data-slot="terrain"] {
+  left:var(--rail-terrain-x);top:var(--rail-terrain-y);width:var(--rail-terrain-w);height:var(--rail-terrain-h);
+}
+#hud[data-relief] .radar-rail .radar-rail-btn[data-slot="allies"] {
+  left:var(--rail-allies-x);top:var(--rail-allies-y);width:var(--rail-allies-w);height:var(--rail-allies-h);
+}
+#hud[data-relief] .radar-rail .radar-rail-btn svg {
+  width:var(--rail-icon-size,16px);height:var(--rail-icon-size,16px);
+  fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;
+  filter:drop-shadow(0 1px 2px #000e);
+}
+#hud[data-relief] .radar-rail .radar-rail-btn svg.allies-dots circle {stroke:none}
+#hud[data-relief] .radar-rail .radar-rail-btn .dot-ally {fill:#9bb0bd}
+#hud[data-relief] .radar-rail .radar-rail-btn .dot-self {fill:#7da2be}
+#hud[data-relief] .radar-rail .radar-rail-btn .dot-foe {fill:#b87e78}
+#hud[data-relief] .radar-rail .radar-rail-btn.active .dot-ally {fill:#facc15}
+#hud[data-relief] .radar-rail .radar-rail-btn.active .dot-self {fill:#10e8b2}
+#hud[data-relief] .radar-rail .radar-rail-btn.active .dot-foe {fill:#ff3b30}
+#hud[data-relief] .radar-rail .radar-rail-btn.active {
+  color:var(--ink,#ffe9b5);
+  filter:brightness(1.15) drop-shadow(0 0 4px var(--edge,#6f8799));
+}
+#hud[data-relief] .radar-rail .radar-rail-btn[data-slot="allies"][data-ally-mode="1"] {
+  box-shadow:inset 0 0 0 1px #22e3b0aa,0 0 6px #10e8b255;
+}
+#hud[data-relief] .radar-rail .radar-rail-btn[data-slot="allies"][data-ally-mode="2"] {
+  box-shadow:inset 0 0 0 1px #facc1588;
+}
+#hud[data-relief] .radar-rail .radar-rail-btn[data-slot="ping"].active {
+  color:#ffd166;
+  box-shadow:inset 0 0 0 1px var(--light,#ffd166),0 0 6px #ffae3466;
+}
+#hud[data-relief] .radar-rail .radar-rail-btn:hover:not(:disabled) {
+  color:#fff;filter:brightness(1.26) drop-shadow(0 0 5px var(--light,#ffd166));
+}
+#hud[data-relief] .radar-rail .radar-rail-btn:active:not(:disabled) {
+  transform:translateY(1px);
+}
 #hud[data-relief] .hud-deck .radar {
   left:var(--well-radar-x);top:var(--well-radar-y);
   width:var(--well-radar-width);height:var(--well-radar-height);
@@ -1907,24 +2001,53 @@ html.shell-active #labels {
   box-shadow:inset 0 2px 7px #000b;
 }
 /* Place controls from their physical sockets in logical HUD units. */
+#hud[data-relief] .hud-deck {
+  --hud-cell:var(--socket-side);
+  --hud-grid-gap:var(--socket-gapY) var(--socket-gapX);
+}
 #hud[data-relief] .hud-deck .hud-groups {
-  left:calc(var(--socket-unit) - 50px);right:var(--socket-selectionEnd);top:calc(var(--socket-top) + 5px);
+  left:var(--socket-inspectorLeft);right:var(--socket-inspectorRight);top:calc(var(--socket-inspectorTop) + 5px);
 }
-#hud[data-relief] .hud-deck .inspector {left:calc(var(--socket-unit) - 50px)}
+#hud[data-relief] .hud-deck .inspector {
+  left:var(--socket-inspectorLeft);right:var(--socket-inspectorRight);
+}
 #hud[data-relief][data-panel="combat"] .inspector {
-  top:calc(var(--socket-top) + 5px);right:var(--socket-selectionEnd);height:calc(var(--socket-cutoff) - var(--socket-top) - 9px);
+  top:calc(var(--socket-inspectorTop) + 5px);height:calc(var(--socket-inspectorBottom) - var(--socket-inspectorTop) - 9px);
 }
-#hud[data-relief][data-panel="production"] .inspector {top:calc(var(--socket-top) + 10px)}
+#hud[data-relief][data-panel="production"] .inspector {top:calc(var(--socket-inspectorTop) + 10px)}
 #hud[data-relief][data-panel="production"] .inspector .glass {
   top:20px;left:3px;width:94px;height:94px;
 }
-#hud[data-relief] .hud-deck .quick-queue {left:var(--socket-selection);top:calc(var(--socket-top) + 8px)}
+#hud[data-relief] .hud-deck .quick-queue {
+  left:calc(var(--socket-inspectorLeft) + 108px);top:calc(var(--socket-inspectorTop) + 8px);
+}
 #hud[data-relief] .hud-deck .hud-actions {
-  inset:var(--socket-top) 0 auto auto;width:calc(var(--socket-skills) + 126px);
+  inset:var(--socket-top) 0 auto auto;width:calc(var(--socket-cardRight) + 132px);
   height:calc(var(--socket-cutoff) - var(--socket-top));padding:0;align-items:center;
 }
-#hud[data-relief] .hud-actions .functions {position:absolute;right:calc(var(--socket-skills) - 125.5px)}
-#hud[data-relief] .hud-actions .orders {position:absolute;right:calc(var(--socket-orders) - 76.5px)}
+#hud[data-relief][data-scenario="sc2"] .hud-deck .hud-actions {
+  top:var(--socket-cardTop);
+  right:calc(var(--socket-cardRight) - var(--socket-cardWidth) / 2);
+  width:var(--socket-cardWidth);
+  height:var(--socket-cardHeight);
+}
+#hud[data-relief] .hud-deck .hud-actions .sc2-card-grid .tile i {
+  padding:1.5px;
+}
+#hud[data-relief]:not([data-scenario="sc2"]) .hud-deck .hud-actions {
+  display:flex;flex-direction:column;justify-content:center;gap:4px;
+}
+#hud[data-relief]:not([data-scenario="sc2"]) .hud-actions .functions {
+  position:static;width:251px;height:auto;display:grid;grid-template-columns:1fr auto;grid-template-rows:42px;gap:4px;align-items:center;
+}
+#hud[data-relief]:not([data-scenario="sc2"]) .hud-actions .functions :is(.hud-guide,.readout,.special .tile span) {display:none}
+#hud[data-relief]:not([data-scenario="sc2"]) .hud-actions .special button.tile {width:40px;gap:0}
+#hud[data-relief]:not([data-scenario="sc2"]) .hud-actions .special .tile i {width:38px;height:38px;padding:3px}
+#hud[data-relief]:not([data-scenario="sc2"]) .hud-actions .functions nav {grid-template-columns:1fr;gap:2px}
+#hud[data-relief]:not([data-scenario="sc2"]) .hud-actions .functions nav button {min-height:19px;height:19px;padding:0 5px;font-size:11px}
+#hud[data-relief]:not([data-scenario="sc2"]) .hud-actions .orders {
+  position:static;width:251px;grid-template-columns:repeat(5,47px);grid-auto-rows:45px;gap:4px;
+}
 #hud[data-relief] :is(.squad,.console-screen,.factory-panel,.factory-dock,.hud-actions) img {object-fit:contain}
 #hud[data-relief] .console-screen canvas {object-fit:contain}
 #hud[data-relief] .hud-top .telemetry .stamp {
@@ -1933,20 +2056,20 @@ html.shell-active #labels {
 #hud[data-relief] .hud-top .hud-port button {height:var(--helm-clearance)}
 #hud[data-relief] .hud-port button[data-action="battle-menu"]::after {height:100%}
 #hud[data-relief][data-panel="combat"] .inspector section {
-  top:33px;left:calc(var(--socket-selection) - var(--socket-unit) + 50px);bottom:0;background:none;box-shadow:none;
-  padding:2px 6px;border-radius:0;container-type:inline-size;
+  top:33px;left:114px;right:0;bottom:0;background:none;box-shadow:none;
+  padding:2px 8px;border-radius:0;border-left:1px solid var(--rim);container-type:inline-size;
 }
 #hud[data-relief][data-panel="combat"][data-scenario="sc2"] .inspector section {top:0}
 #hud[data-relief][data-panel="combat"] .console-screen {
-  top:33px;left:5px;width:90px;height:90px;background:transparent;
+  top:33px;left:6px;width:90px;height:90px;background:transparent;
   border-radius:var(--curve);box-shadow:none;clip-path:none;
 }
 #hud[data-relief][data-panel="combat"][data-scenario="sc2"] .console-screen {
-  width:96px;height:96px;top:22px;left:2px;
+  width:96px;height:96px;top:22px;left:6px;
 }
 #hud .portrait-name {display:none}
 #hud[data-relief][data-scenario="sc2"][data-panel="combat"] .portrait-name {
-  display:block;position:absolute;top:0;left:0;width:100px;
+  display:block;position:absolute;top:0;left:4px;width:100px;
   text-align:center;overflow:hidden;text-overflow:ellipsis;
   color:var(--ink);font-size:13px;letter-spacing:.6px;line-height:20px;
 }
@@ -1956,8 +2079,15 @@ html.shell-active #labels {
   filter:grayscale(1) brightness(.83) sepia(1) hue-rotate(var(--wire-hue,68deg)) saturate(3.2) drop-shadow(0 0 1px var(--life));
 }
 #hud[data-relief] .hud-deck .totals {
-  left:calc(var(--socket-unit) - var(--socket-selection) - 50px);bottom:3px;width:100px;background:none;color:var(--digits);
+  left:-110px;bottom:3px;width:102px;background:none;color:var(--digits);
   font:700 13px/1 var(--mono);padding:0 3px;
+}
+#hud[data-relief][data-scenario="sc2"][data-panel="combat"] .inspector[data-inspect="empty"] :is(.portrait-name,.console-screen,.totals),
+#hud[data-relief][data-scenario="sc2"][data-panel="combat"] .inspector[data-inspect="squad"] :is(.portrait-name,.console-screen,.totals) {
+  display:none;
+}
+#hud[data-relief][data-scenario="sc2"][data-panel="combat"] .inspector:is([data-inspect="empty"],[data-inspect="squad"]) section {
+  left:0;border-left:0;
 }
 #hud[data-relief] .hud-deck .totals .meter {border-radius:2px}
 #hud[data-relief] .hud-deck .totals[data-shield] {
@@ -1970,6 +2100,9 @@ html.shell-active #labels {
 #hud[data-relief] .hud-deck .totals[data-shield] .meter {height:6px;margin:0}
 #hud[data-relief] .hud-deck .hud-title {
   color:var(--ink);border-color:var(--rim);padding-inline:3px;gap:5px;flex:none;
+}
+#hud[data-relief][data-scenario="sc2"][data-panel="combat"] .inspector[data-inspect="single"] section > :is(.hud-title,.inspector-body) {
+  width:min(100%,336px);align-self:center;
 }
 #hud[data-relief] .hud-title b {min-width:0;overflow:hidden;text-overflow:ellipsis}
 #hud[data-relief] .hud-title span {font-size:12px}
@@ -1997,7 +2130,8 @@ html.shell-active #labels {
   #hud[data-relief] .hud-title :is(b,span) {font-size:11px;letter-spacing:0}
 }
 #hud[data-relief] .hud-deck .radio {
-  right:calc(-1 * var(--well-radio-x) - var(--well-radio-width));
+  left:var(--well-radio-left,auto);
+  right:var(--well-radio-right,auto);
   top:var(--well-radio-y);width:var(--well-radio-width);height:var(--well-radio-height);
   mask:var(--well-radio-mask) center/100% 100% no-repeat;
   background:var(--pane);
@@ -2052,10 +2186,17 @@ html.shell-active #labels {
   width:100%;height:100%;min-height:0;min-width:0;object-fit:contain;
   border-radius:4px;filter:drop-shadow(0 1px 1px #000b);
 }
-#hud[data-relief] .hud-deck .hud-actions :is(.card-slot-empty,.order-slot-empty) {
-  background:linear-gradient(145deg,#ffffff04,#0001);
-  box-shadow:inset 0 2px 7px #0007;border:1px solid var(--rim);
-  opacity:.52;border-radius:var(--curve);
+#hud[data-relief] .hud-deck .sc2-card-grid .tile i img {border-radius:2px}
+#hud[data-relief] .hud-deck .hud-actions .order-slot-empty {
+  background:none;box-shadow:none;border:0;opacity:0;pointer-events:none;
+}
+#hud[data-relief] .hud-deck .hud-actions .sc2-card-grid .card-slot-empty {
+  opacity:1;
+  pointer-events:none;
+  background:rgba(3,7,13,.46);
+  border:1px solid color-mix(in srgb,var(--rim) 58%,transparent);
+  border-radius:var(--curve);
+  box-shadow:inset 0 2px 5px rgba(0,0,0,.78),inset 0 1px rgba(255,255,255,.025);
 }
 #hud[data-relief] .hud-deck .hud-actions :is(.sc2-card-grid .tile,.order) kbd {
   top:1px;left:1px;min-width:13px;padding:0 2px;

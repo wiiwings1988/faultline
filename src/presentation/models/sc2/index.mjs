@@ -50,6 +50,7 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js'
 import {ANVIL} from '../../../units/anvil.ts'
 import {D, isGasExtractorKind} from '../../../domain/shared.ts'
+import {fieldAllyColorsActive, relationForTeam} from '../../team-palette.ts'
 import {
   SC2_SCALE, SC2_TERRAN_STATS, isSc2Kind, isSc2ProtossKind, isSc2WorkerKind, isSc2ZergKind,
 } from '../../../units/sc2-terran.ts'
@@ -775,17 +776,28 @@ const _sc2DissolveParamsRef = uniform(new T.Vector3(0, 1, 0.015)).onObjectUpdate
   else self.value.set(0, 1, 0.015)
 })
 
+const _sc2AllySelfColor = new T.Color().setRGB(0.014, 0.56, 0.34, T.LinearSRGBColorSpace)
+const _sc2AllyFriendColor = new T.Color(0xeab308)
+const _sc2AllyFoeColor = new T.Color().setRGB(0.78, 0.032, 0.015, T.LinearSRGBColorSpace)
+
 function resolveSc2TeamColor(object, material) {
-  if (material?.sc2TeamColor) return material.sc2TeamColor
-  const objMat = object?.material
-  if (Array.isArray(objMat)) {
-    for (let i = 0; i < objMat.length; i++) {
-      if (objMat[i]?.sc2TeamColor) return objMat[i].sc2TeamColor
+  let mat = material?.sc2TeamColor ? material : null
+  if (!mat) {
+    const objMat = object?.material
+    if (Array.isArray(objMat)) {
+      for (let i = 0; i < objMat.length; i++) {
+        if (objMat[i]?.sc2TeamColor) { mat = objMat[i]; break }
+      }
+    } else if (objMat?.sc2TeamColor) {
+      mat = objMat
     }
-  } else if (objMat?.sc2TeamColor) {
-    return objMat.sc2TeamColor
   }
-  return null
+  if (!mat) return null
+  if (fieldAllyColorsActive() && typeof mat.sc2TeamIdx === 'number' && mat.sc2TeamIdx !== 2) {
+    const rel = relationForTeam(mat.sc2TeamIdx)
+    return rel === 'self' ? _sc2AllySelfColor : rel === 'ally' ? _sc2AllyFriendColor : _sc2AllyFoeColor
+  }
+  return mat.sc2TeamColor
 }
 
 const _sc2TeamColorRef = uniform(new T.Color(0x041585)).onObjectUpdate(({object, material}, self) => {
@@ -868,6 +880,7 @@ function compileTeamMaterial(sourceMat, team, cloaked = false, kind = '', unique
       recycled.opacity = cloaked ? 0.36 : (sourceMat.opacity ?? 1)
       const tint = TEAM_COLORS[team] ?? TEAM_COLORS[0]
       recycled.sc2TeamColor = tint
+      recycled.sc2TeamIdx = team
       if (sourceMat.userData?.sc2TeamEmissive && recycled.emissiveMap && recycled.emissive) {
         recycled.emissive.copy(tint).lerp(_teamWhiteScratch, 0.16)
       }
@@ -918,6 +931,7 @@ function compileTeamMaterial(sourceMat, team, cloaked = false, kind = '', unique
     mat = upgradeZergToPhysicalMaterial(mat)
   }
   mat.sc2TeamColor = tint
+  mat.sc2TeamIdx = team
   const evioLayer = isCrystal ? rawEvioLayer : null
   const isTeamEmissive = Boolean(sourceMat.userData?.sc2TeamEmissive)
   const decalKind = sourceMat.userData?.sc2Decal ?? ''

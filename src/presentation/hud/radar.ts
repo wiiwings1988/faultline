@@ -1,6 +1,7 @@
 import {D, HZ, NEUTRAL_TEAM, colorForTeam, isAllyOfViewer, isEnemyOfViewer, mapSize, mapLayout, coastalWalkable, stormRegion,hasRelief,sightRadius, type Pos, type MapId,type MapLayout, type ReliefMapId, type Sc2Race} from '../../domain/shared.ts'
 import type {HudView} from '../../application/contracts.ts'
 import {friendlyGhost, ghostCoverage, ghostMarkers, ghostPreview} from './ghost-radar.ts'
+import {getAllyColorMode, minimapAllyColorsActive, minimapAllyHexForTeam} from '../team-palette.ts'
 import {getCursorAtlasRevision, getCursorCss, resolveMinimapCursorKey, type CursorKey} from '../ui/shared/cursors.ts'
 
 export type MapInput = (position: Pos, right: boolean, append: boolean, alt?: boolean) => void
@@ -81,6 +82,7 @@ export class Radar {
   private fogTick = -1
   private tacticalKey = ''
   private last = ''
+  private showTerrainLayer = true
   private dragging = false
   private deployCursor?: Pos
   private lastRace: Sc2Race = 'terran'
@@ -193,6 +195,18 @@ export class Radar {
     return c
   }
 
+  get terrainVisible(): boolean { return this.showTerrainLayer }
+  toggleTerrain(): boolean {
+    this.showTerrainLayer = !this.showTerrainLayer
+    this.tacticalKey = ''
+    this.last = ''
+    return this.showTerrainLayer
+  }
+  invalidateColors(): void {
+    this.tacticalKey = ''
+    this.last = ''
+  }
+
   render({frame, view, selection, alarm, ambush, mode, cursor, scenario, playerRace, tacticalPings}: HudView): void {
     this.lastRace = scenario === 'sc2' ? (frame.playerRace ?? playerRace ?? 'terran') : 'terran'
     this.lastMode = mode
@@ -208,7 +222,8 @@ export class Radar {
     if (mode !== 'ability:ghost_deploy' || this.layout !== layout) this.deployCursor = undefined
     const aim = mode === 'ability:ghost_deploy' ? this.deployCursor ?? cursor : null
     const aimKey = aim ? `${aim.x},${aim.y}` : ''
-    const key = `${map}|${frame.tick}|${mapRevealed?1:0}|${view.x}|${view.y}|${view.w}|${view.h}|${alarm?.x??''},${alarm?.y??''}|${ambushKey}|${pingKey}|${selKey}|${aimKey}`
+    const allyMode = getAllyColorMode()
+    const key = `${map}|${frame.tick}|${mapRevealed?1:0}|${this.showTerrainLayer?1:0}|${allyMode}|${view.x}|${view.y}|${view.w}|${view.h}|${alarm?.x??''},${alarm?.y??''}|${ambushKey}|${pingKey}|${selKey}|${aimKey}`
     if (this.last === key && this.layout === layout) return
     this.last = key
     const mapChanged = this.map !== map || this.layout !== layout
@@ -357,12 +372,18 @@ export class Radar {
     }
 
     // 3. Cached tactical composite (terrain + fog + units + sweeps + starts) — skips full redraw on pure camera pan
-    const tKey = `${map}|${frame.tick}|${mapRevealed?1:0}|${selKey}`
+    const allyColors = minimapAllyColorsActive()
+    const tKey = `${map}|${frame.tick}|${mapRevealed?1:0}|${this.showTerrainLayer?1:0}|${allyColors?1:0}|${selKey}`
     const marker = storm ? 2.3 : 1
     if (this.tacticalKey !== tKey) {
       this.tacticalKey = tKey
       const t = this.tacticalCtx
-      t.drawImage(this.baseChart, 0, 0, W, H)
+      if (this.showTerrainLayer) {
+        t.drawImage(this.baseChart, 0, 0, W, H)
+      } else {
+        t.fillStyle = '#070d14'
+        t.fillRect(0, 0, W, H)
+      }
       if (!mapRevealed) t.drawImage(this.fog, 0, 0, W, H)
       if (this.surround.canvas.isConnected) this.surround.drawImage(this.tactical, 0, 0, 64, 64)
       const selectedSet = selection.length ? new Set(selection.map(s => s.id)) : null
@@ -378,15 +399,22 @@ export class Radar {
         const isRes = e.kind === 'ore' || e.kind === 'sc2_mineral' || e.kind === 'sc2_geyser'
         const size = (isTown ? 86 : D[e.kind].building ? 52 : 36) * (storm ? (isRes ? 1.6 : 2.6) : 1)
         const multi = Boolean(frame.players?.length)
+        const isSel = Boolean(selectedSet?.has(e.id))
         t.fillStyle = e.kind === 'sc2_geyser' ? '#48e582'
           : e.kind === 'sc2_camp_holoboard' ? '#fb923c'
           : e.team === NEUTRAL_TEAM ? '#52d9f7'
-          : selectedSet?.has(e.id) ? '#fff9d4'
+          : allyColors ? minimapAllyHexForTeam(e.team, frame)
+          : isSel ? '#fff9d4'
           : multi ? colorForTeam(e.team)
           : isEnemyOfViewer(e.team, frame) ? '#ff5f4c'
           : e.team >= 3 ? '#facc15'
           : '#87acff'
         t.fillRect(e.x - size / 2, e.y - size / 2, size, size)
+        if (allyColors && isSel) {
+          t.strokeStyle = '#fff9d4'
+          t.lineWidth = Math.max(8, 10 * marker)
+          t.strokeRect(e.x - size / 2, e.y - size / 2, size, size)
+        }
       }
       if (frame.sweeps) {
         t.strokeStyle = '#52f2c4'
@@ -406,7 +434,9 @@ export class Radar {
           t.save()
           t.translate(home.x, home.y)
           t.rotate(Math.PI / 4)
-          t.strokeStyle = home.team === mySide ? '#84aef7' : '#f27162'
+          t.strokeStyle = allyColors
+            ? (home.team === mySide ? '#10e8b2' : '#ff3b30')
+            : (home.team === mySide ? '#84aef7' : '#f27162')
           t.strokeRect(-71 * marker, -71 * marker, 142 * marker, 142 * marker)
           t.restore()
         })

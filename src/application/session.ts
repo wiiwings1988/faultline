@@ -1226,6 +1226,16 @@ export class Session {
     if (id === 'chat-log') {
       return this.show(this.modal === 'chat-log' ? '' : 'chat-log')
     }
+    if (id === 'tactical_ping') {
+      if (this.modal || this.frame.winner !== null) return
+      this.mode = this.mode === 'tactical_ping' ? '' : 'tactical_ping'
+      this.feedback.play(this.mode ? 'uiAction' : 'uiClose')
+      return
+    }
+    if (id.startsWith('hud-toast:')) {
+      this.say(id.slice(10))
+      return
+    }
     if (id.startsWith('chat-ping:')) {
       const rest = id.slice(10)
       const sep = rest.indexOf(':')
@@ -1512,6 +1522,12 @@ export class Session {
   }
 
   target(p: Pos, right: boolean, append: boolean, hit?: Entity) {
+    if (this.mode === 'tactical_ping') {
+      this.mode = ''
+      if (right) { this.feedback.play('uiClose'); return }
+      if (!this.modal && this.frame.winner === null) this.sendTacticalPing(p, 'alert', hit)
+      return
+    }
     if (right && this.mode) { this.mode = ''; this.feedback.play('uiClose'); return }
     const selfTeam = this.viewerTeam
     const selected = this.chosen, first = selected[0]

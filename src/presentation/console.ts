@@ -1,3 +1,4 @@
+import {allyColorModeNotice, cycleAllyColorMode} from './team-palette.ts'
 import type {ChatChannelScope, Control, GroupAction, HudView, InputPort, TacticalPingKind} from '../application/contracts.ts'
 import type {AiProfile, Kind, Entity, Pos, Frame, MapId, MatchSeatSpec, Scenario, RosterMode, Sc2Race} from '../domain/shared.ts'
 import {ProductionSettings, type Plan, type PlanView} from './production-settings.ts'
@@ -138,6 +139,12 @@ export class ConsoleInput {
     this.port.group(n, save, twice)
   }
   use(id: string, shift = false): void {
+    if (id === 'radar:allies') {
+      const mode = cycleAllyColorMode()
+      this.playSound?.('click')
+      this.port.use('hud-toast:' + allyColorModeNotice(mode))
+      return
+    }
     if (id === 'menu') { this.playSound?.('uiNav'); this.leave(); this.navigate?.('home'); return }
     if (id === 'lobby') { this.playSound?.('uiNav'); this.leave(); this.navigate?.('versus'); return }
     if (id === 'restart' || id === 'scenario') { this.close(); this.opening = true }

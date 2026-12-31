@@ -7,6 +7,10 @@ import {
 } from '../units/sc2-terran.ts'
 import type {Control} from './contracts.ts'
 import {
+  SC2_BUILD_SLOTS,
+  SC2_GRID_POS_KEYS,
+  SC2_RESEARCH_SLOTS,
+  SC2_TRAIN_SLOTS,
   allocateUniqueKey,
   buildSubmenuKey,
   buildingAbilityKey,
@@ -139,30 +143,37 @@ const FREE_TECH_ABILITY_UPGRADES = [
 function assignBuildingAbilitySlot(abilityId: string, taken: Set<number>): number {
   const claim = (preferred: number, rowStart = 10): number => {
     if (!taken.has(preferred)) { taken.add(preferred); return preferred }
-    for (let s = rowStart; s < 15; s++) {
+    for (let s = rowStart; s < 14; s++) {
       if (!taken.has(s)) { taken.add(s); return s }
     }
-    for (let s = 0; s < 15; s++) {
+    for (let s = 0; s < 14; s++) {
       if (!taken.has(s)) { taken.add(s); return s }
     }
     return preferred
   }
-  if (abilityId === 'uproot_crawler' || abilityId === 'root_crawler' ||
-      abilityId === 'lower_depot' || abilityId === 'raise_depot') return claim(0, 0)
-  if (abilityId === 'unload_all' || abilityId === 'extra_supplies') return claim(3, 0)
-  if (abilityId === 'scanner_sweep' || abilityId === 'morph_orbital') return claim(1, 0)
-  if (abilityId === 'calldown_mule' || abilityId === 'chrono_boost' || abilityId === 'morph_planetary') return claim(2, 0)
-  if (abilityId === 'lift_off' || abilityId === 'land_building') return claim(14, 10)
-  if (abilityId === 'build_tech_lab') return claim(10, 10)
-  if (abilityId === 'build_reactor') return claim(11, 10)
+  // Authentic StarCraft II 3.1.4 `UnitData.xml` structure command coordinates (row * 5 + col):
+  if (abilityId === 'morph_orbital') return claim(3, 0)
+  if (abilityId === 'morph_planetary') return claim(4, 0)
   if (
-    abilityId === 'morph_lair' || abilityId === 'morph_hive' || abilityId === 'morph_greater_spire' ||
-    abilityId === 'morph_warpgate' || abilityId === 'morph_gateway' ||
-    abilityId === 'salvage_bunker'
+    abilityId === 'calldown_mule' || abilityId === 'chrono_boost' ||
+    abilityId === 'lower_depot' || abilityId === 'raise_depot' ||
+    abilityId === 'uproot_crawler' || abilityId === 'root_crawler' ||
+    abilityId === 'spread_creep_tumor' || abilityId === 'build_tech_lab' ||
+    abilityId === 'morph_lair' || abilityId === 'morph_hive' ||
+    abilityId === 'morph_greater_spire' || abilityId === 'morph_warpgate'
   ) {
     return claim(10, 10)
   }
-  return claim(0, 0)
+  if (abilityId === 'extra_supplies' || abilityId === 'build_reactor' || abilityId === 'morph_gateway') {
+    return claim(11, 10)
+  }
+  if (abilityId === 'scanner_sweep' || abilityId === 'unload_all') {
+    return claim(12, 10)
+  }
+  if (abilityId === 'lift_off' || abilityId === 'land_building' || abilityId === 'salvage_bunker') {
+    return claim(13, 10)
+  }
+  return claim(10, 10)
 }
 
 function controlsForPreset(
@@ -179,11 +190,11 @@ function controlsForPreset(
 ): Control[] {
   const first = selection[0]
   if (!first || first.team !== viewerTeam) return []
-  if ((first.build ?? 1) < 1) return [cancel]
+  if ((first.build ?? 1) < 1) return [{...cancel, slot: 14}]
 
   if (selection.every(e => e.kind === 'medic' || e.kind === 'sc2_camp_medic')) {
     return [
-      {...heal, key: medicHealKey(preset), slot: 0},
+      {...heal, key: medicHealKey(preset), slot: 10},
       ...medicOrdersForPreset(preset),
     ]
   }
@@ -209,14 +220,23 @@ function controlsForPreset(
           ? '探机折跃召唤星灵建筑（放下信标即可离开）'
           : 'SCV 前往选定地点施工焊接'
       const used = new Set<string>(['X'])
+      const takenBuildSlots = new Set<number>([14])
+      const fallbackBuildSlots = [3, 7, 12, 8, 13, 4, 9, 0, 1, 2, 5, 6, 10, 11]
       return [
         ...list.map((item, idx) => {
-          const k = allocateUniqueKey(buildSubmenuKey(item.kind, idx, preset, item.key), used, FALLBACK_KEYS)
-          // Row 1 holds idx 0..3 (Q W E R in Grid), Row 2 holds idx 4..7 (A S D F in Grid)
-          const slot = idx < 4 ? idx : 5 + (idx - 4)
+          const nativeSlot = SC2_BUILD_SLOTS[item.kind]
+          const slot = nativeSlot !== undefined && !takenBuildSlots.has(nativeSlot)
+            ? nativeSlot
+            : (fallbackBuildSlots.find(s => !takenBuildSlots.has(s)) ?? Math.min(13, idx))
+          takenBuildSlots.add(slot)
+          const k = allocateUniqueKey(
+            buildSubmenuKey(item.kind, idx, preset, item.key, slot),
+            used,
+            FALLBACK_KEYS,
+          )
           return {...product(k, item.kind, buildDesc), slot}
         }),
-        {key: 'X', id: 'clear', label: '返回上级', tip: '退出建造子菜单（亦可按 Esc）', iconKey: 'cancel'},
+        {key: 'X', id: 'clear', slot: 14, label: '返回上级', tip: '退出建造子菜单（亦可按 Esc）', iconKey: 'cancel'},
       ]
     }
     const wk = workerRootKeys(preset)
@@ -224,20 +244,24 @@ function controlsForPreset(
     const advIcon = race === 'zerg' ? 'spire' : race === 'protoss' ? 'robotics_facility' : 'factory'
     const hasCargo = selection.some(e => (e.cargo ?? 0) > 0 || (e.gasCargo ?? 0) > 0)
     const isWeldingBuild = first.kind === 'sc2_scv' && selection.some(e => e.order === 'build')
+    // Authentic StarCraft II 3.1.4 Worker Root Card:
+    // Row 0: Move(0), Stop(1), Hold(2), Patrol(3), Attack(4)
+    // Row 1: Gather(5), Return Cargo(6)
+    // Row 2: Build Basic(10), Build Advanced(11), Repair(12, SCV), Halt(14, SCV building)
     return [
-      {key: wk.basic, id: 'menu:basic', slot: 0, label: race === 'zerg' ? '变异基础建筑' : race === 'protoss' ? '折跃基础建筑' : '建造基础建筑', tip: '展开基础经济、补给与兵营/传送门/分裂池建造页', iconKey: basicIcon},
-      {key: wk.advanced, id: 'menu:advanced', slot: 1, label: race === 'zerg' ? '变异高级建筑' : race === 'protoss' ? '折跃高级建筑' : '建造高级建筑', tip: '展开高阶科技与重型单位生产建筑页', iconKey: advIcon},
-      {key: wk.gather, id: 'harvest', slot: 2, label: '采集晶矿/瓦斯', tip: '左键指定晶矿簇或已建成的瓦斯采集建筑', iconKey: 'gather'},
+      ...workerOrdersForPreset(preset),
+      {key: wk.gather, id: 'harvest', slot: 5, label: '采集晶矿/瓦斯', tip: '左键指定晶矿簇或已建成的瓦斯采集建筑', iconKey: 'gather'},
+      ...(hasCargo
+        ? [{key: wk.cargo, id: 'return_cargo', slot: 6, label: '送回资源', tip: '立即将携带的晶矿或高能瓦斯送回最近主基地', iconKey: 'return_cargo'} satisfies Control]
+        : []),
+      {key: wk.basic, id: 'menu:basic', slot: 10, label: race === 'zerg' ? '变异基础建筑' : race === 'protoss' ? '折跃基础建筑' : '建造基础建筑', tip: '展开基础经济、补给与兵营/传送门/分裂池建造页', iconKey: basicIcon},
+      {key: wk.advanced, id: 'menu:advanced', slot: 11, label: race === 'zerg' ? '变异高级建筑' : race === 'protoss' ? '折跃高级建筑' : '建造高级建筑', tip: '展开高阶科技与重型单位生产建筑页', iconKey: advIcon},
       ...(first.kind === 'sc2_scv'
-        ? [{key: wk.repair, id: 'ability:repair_target', slot: 3, label: '维修', tip: '左键指定受损机械单位或己方建筑进行维修', iconKey: 'repair'} satisfies Control]
+        ? [{key: wk.repair, id: 'ability:repair_target', slot: 12, label: '维修', tip: '左键指定受损机械单位或己方建筑进行维修', iconKey: 'repair'} satisfies Control]
         : []),
       ...(isWeldingBuild
-        ? [{key: wk.halt, id: 'halt_build', slot: 4, label: '暂停施工', tip: '让 SCV 脱离当前建筑脚手架，后续可派任意 SCV 右键继续建造', iconKey: 'halt_build'} satisfies Control]
+        ? [{key: wk.halt, id: 'halt_build', slot: 14, label: '暂停施工', tip: '让 SCV 脱离当前建筑脚手架，后续可派任意 SCV 右键继续建造', iconKey: 'halt_build'} satisfies Control]
         : []),
-      ...(hasCargo
-        ? [{key: wk.cargo, id: 'return_cargo', slot: 5, label: '送回资源', tip: '立即将携带的晶矿或高能瓦斯送回最近主基地', iconKey: 'return_cargo'} satisfies Control]
-        : []),
-      ...workerOrdersForPreset(preset),
     ]
   }
 
@@ -245,14 +269,18 @@ function controlsForPreset(
   const hasLarvaInGroup = selection.some(e => e.kind === 'sc2_larva')
   if (first.kind === 'sc2_larva' || (first.kind === 'sc2_egg' && hasLarvaInGroup && activeSubgroup !== 'sc2_egg')) {
     const used = new Set<string>(['X'])
+    const takenMorph = new Set<number>([14])
     const morphCards = sc2TrainList('sc2_larva', rosterMode).map((item, idx) => {
-      const k = allocateUniqueKey(trainSlotKey('sc2_larva', item.kind, idx, preset, item.key), used, FALLBACK_KEYS)
-      return {...sc2TrainControl(k, item.kind, rosterMode, preset), slot: idx}
+      let slot = SC2_TRAIN_SLOTS[item.kind] ?? idx
+      while (takenMorph.has(slot) && slot < 14) slot++
+      takenMorph.add(slot)
+      const k = allocateUniqueKey(trainSlotKey('sc2_larva', item.kind, idx, preset, item.key, slot), used, FALLBACK_KEYS)
+      return {...sc2TrainControl(k, item.kind, rosterMode, preset), slot}
     })
-    return selection.some(e => e.kind === 'sc2_egg') ? [...morphCards, cancel] : morphCards
+    return selection.some(e => e.kind === 'sc2_egg') ? [...morphCards, {...cancel, slot: 14}] : morphCards
   }
   if (first.kind === 'sc2_egg') {
-    return [cancel]
+    return [{...cancel, slot: 14}]
   }
 
   // Authentic StarCraft II Zerg Hatchery / Lair / Hive Command Card (`方向甲`: Select Larva -> Morph Units)
@@ -294,15 +322,15 @@ function controlsForPreset(
     for (const ab of sc2UnitAbilities(
       first.kind, false, false, false, 0, abilityUpgradeSet, {hasLair},
     )) {
-      const pref = buildingAbilityKey(ab.id, preset, ab.key)
       const slot = assignBuildingAbilitySlot(ab.id, takenSlots)
+      const pref = buildingAbilityKey(ab.id, preset, ab.key, slot)
       out.push({...abilityControl(ab, usedKeys, selectedHatches, pref, freeCast), slot})
     }
 
     const rk = rallyKeyForPreset(preset, usedKeys)
-    out.push({...rally, key: rk})
+    out.push({...rally, key: rk, slot: 9})
     const hasActiveWork = selection.some(e => (e.queue?.length ?? 0) > 0 || !!e.research || e.order === 'morph')
-    if (hasActiveWork) out.push(cancel)
+    if (hasActiveWork) out.push({...cancel, slot: 14})
     return out
   }
 
@@ -316,9 +344,10 @@ function controlsForPreset(
 
     const trainItems = sc2TrainList(first.kind, rosterMode, campaignEnabledTech)
     trainItems.forEach((item, idx) => {
-      const k = allocateUniqueKey(trainSlotKey(first.kind, item.kind, idx, preset, item.key), usedKeys, FALLBACK_KEYS)
-      const slot = Math.min(9, idx)
+      let slot = SC2_TRAIN_SLOTS[item.kind] ?? Math.min(9, idx)
+      while (takenSlots.has(slot) && slot < 14) slot++
       takenSlots.add(slot)
+      const k = allocateUniqueKey(trainSlotKey(first.kind, item.kind, idx, preset, item.key, slot), usedKeys, FALLBACK_KEYS)
       out.push({...sc2TrainControl(k, item.kind, rosterMode, preset), slot})
     })
 
@@ -340,11 +369,11 @@ function controlsForPreset(
       const family = up.id.replace(/_[23]$/, '_1')
       const index = families.findIndex(item => item.id === family)
       const idx = index < 0 ? visibleIndex : index
-      const pref = researchSlotKey(first.kind, up.id, idx, false, preset, up.key)
-      const rk = allocateUniqueKey(pref, usedKeys, FALLBACK_KEYS)
-      let slot = idx
-      while (takenSlots.has(slot) && slot < 10) slot++
+      let slot = SC2_RESEARCH_SLOTS[family] ?? SC2_RESEARCH_SLOTS[up.id] ?? idx
+      while (takenSlots.has(slot) && slot < 14) slot++
       takenSlots.add(slot)
+      const pref = researchSlotKey(first.kind, up.id, idx, false, preset, up.key, slot)
+      const rk = allocateUniqueKey(pref, usedKeys, FALLBACK_KEYS)
       out.push({...researchControl(rk, up), slot})
     })
 
@@ -352,41 +381,54 @@ function controlsForPreset(
       first.kind, !!first.flying, !!first.burrowed, !!addon, first.cargoCount ?? 0, abilityUpgradeSet,
       {tumorSpent: first.tumorSpent, generatingCreep: first.generatingCreep, uprooted: first.uprooted, hasLair},
     )) {
-      const pref = buildingAbilityKey(ab.id, preset, ab.key)
       const slot = assignBuildingAbilitySlot(ab.id, takenSlots)
+      const pref = buildingAbilityKey(ab.id, preset, ab.key, slot)
       out.push({...abilityControl(ab, usedKeys, selection.filter(u => u.kind === first.kind && !u.flying), pref, freeCast), slot})
     }
 
     if (trainItems.length > 0) {
-      const rk = rallyKeyForPreset(preset, usedKeys)
-      out.push({...rally, key: rk})
+      const rallySlot = !takenSlots.has(9) ? 9 : !takenSlots.has(4) ? 4 : 13
+      takenSlots.add(rallySlot)
+      const rk = preset === 'grid'
+        ? allocateUniqueKey(SC2_GRID_POS_KEYS[rallySlot] ?? 'G', usedKeys, FALLBACK_KEYS)
+        : rallyKeyForPreset(preset, usedKeys)
+      out.push({...rally, key: rk, slot: rallySlot})
     }
     const armedStructure = isSc2Kind(first.kind) &&
       (SC2_TERRAN_STATS[first.kind].weapons.length > 0 || (first.kind === 'sc2_bunker' && (first.cargoCount ?? 0) > 0))
     if (armedStructure) {
-      const ak = allocateUniqueKey('A', usedKeys, FALLBACK_KEYS)
+      // SC2 Planetary Fortress uses (0,3) Stop + (0,4) Attack (since (0,0) is SCV); other turrets/bunkers use (0,1) Stop + (0,4) Attack.
+      const stopPref = first.kind === 'sc2_planetary_fortress' ? 3 : 1
+      const stopSlot = !takenSlots.has(stopPref) ? stopPref : !takenSlots.has(3) ? 3 : !takenSlots.has(1) ? 1 : 8
+      takenSlots.add(stopSlot)
+      const atkSlot = !takenSlots.has(4) ? 4 : !takenSlots.has(2) ? 2 : 12
+      takenSlots.add(atkSlot)
+      const ak = allocateUniqueKey(preset === 'grid' ? (SC2_GRID_POS_KEYS[atkSlot] ?? 'T') : 'A', usedKeys, FALLBACK_KEYS)
       // Standard planetary fortresses already train SCVs with S. Keep
       // production stable and show the related chord on the order panel.
-      const sk = allocateUniqueKey('S', usedKeys, ['Shift+S', ...FALLBACK_KEYS])
+      const sk = allocateUniqueKey(preset === 'grid' ? (SC2_GRID_POS_KEYS[stopSlot] ?? 'W') : 'S', usedKeys, ['Shift+S', ...FALLBACK_KEYS])
       out.push(
-        {key: ak, id: 'advance', label: '攻击', tip: '指定集火目标（亦可强行攻击己方单位或建筑）', iconKey: 'advance'},
-        {key: sk, id: 'stop', label: '停止', tip: '停止当前指定目标，恢复自动迎敌', iconKey: 'stop'},
+        {key: ak, id: 'advance', label: '攻击', tip: '指定集火目标（亦可强行攻击己方单位或建筑）', iconKey: 'advance', slot: atkSlot},
+        {key: sk, id: 'stop', label: '停止', tip: '停止当前指定目标，恢复自动迎敌', iconKey: 'stop', slot: stopSlot},
       )
     }
     const hasActiveWork = selection.some(
       e => (e.queue?.length ?? 0) > 0 || !!e.research || e.order === 'morph' ||
         (addon && (addon.build ?? 1) < 1),
     )
-    if (hasActiveWork) out.push(cancel)
+    if (hasActiveWork) out.push({...cancel, slot: 14})
     return out
   }
 
-  // Lifted-off flying Terran building
+  // Lifted-off flying Terran building (UnitData.xml: Move (0,0), Stop (0,1), Land (2,3))
   if (D[first.kind].building && first.flying) {
-    const moveKey = preset === 'standard' ? 'M' : 'G'
-    const landKey = buildingAbilityKey('land_building', preset, 'L')
-    const usedKeys = new Set<string>([moveKey, 'S'])
+    const moveKey = preset === 'standard' ? 'M' : 'Q'
+    const stopKey = preset === 'standard' ? 'S' : 'W'
+    const landKey = buildingAbilityKey('land_building', preset, 'L', 13)
+    const usedKeys = new Set<string>([moveKey, stopKey, 'X'])
     return [
+      {key: moveKey, id: 'move', slot: 0, label: '飞行移动', tip: '飞往指定空域或空闲挂件旁'},
+      {key: stopKey, id: 'stop', slot: 1, label: '悬停', tip: '在当前位置悬停'},
       {
         ...abilityControl(
           {id: 'land_building', name: '建筑降落', icon: 'land', key: landKey, targeting: 'point'},
@@ -394,10 +436,8 @@ function controlsForPreset(
           [first],
           landKey,
         ),
-        slot: 14,
+        slot: 13,
       },
-      {key: moveKey, id: 'move', label: '飞行移动', tip: '飞往指定空域或空闲挂件旁'},
-      {key: 'S', id: 'stop', label: '悬停', tip: '在当前位置悬停'},
     ]
   }
 
@@ -410,17 +450,17 @@ function controlsForPreset(
 
   if (focusKind === 'firebat' && focusUnits.some(e => e.firebat)) {
     const active = focusUnits.some(e => e.firebat?.mode === 'push')
-    const pk = allocateUniqueKey('Q', usedKeys, FALLBACK_KEYS)
+    const pk = allocateUniqueKey(preset === 'standard' ? 'Q' : 'Z', usedKeys, FALLBACK_KEYS)
     abilityButtons.push({
       key: pk,
       id: 'push',
-      slot: 0,
+      slot: 10,
       label: active ? '停火' : '定向平推',
       tip: active ? '提前停火，避免过热' : '火蝠 07 自研技能：左键锁定方向推进，满热强制散热',
     })
   } else if (focusKind === 'medic' || focusKind === 'sc2_camp_medic') {
     const hk = allocateUniqueKey(medicHealKey(preset), usedKeys, FALLBACK_KEYS)
-    abilityButtons.push({...heal, key: hk, slot: 0})
+    abilityButtons.push({...heal, key: hk, slot: 10})
   } else {
     // Collect distinct abilities belonging to the active subgroup, while allowing all co-selected
     // units that share that ability (e.g. Marine + Marauder sharing Stimpack) to count as casters.
@@ -446,9 +486,9 @@ function controlsForPreset(
   }
 
   if (selection.some(e => e.order === 'morph')) {
-    return [...abilityButtons, cancel]
+    return [...abilityButtons, {...cancel, slot: 14}]
   }
-  return [...abilityButtons, ...combatOrders]
+  return [...combatOrders, ...abilityButtons]
 }
 
 // Both keyboard and HUD consume the same action list.

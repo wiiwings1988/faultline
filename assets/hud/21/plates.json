@@ -1,0 +1,245 @@
+{
+  "starcraft": {
+    "terran": {
+      "asset": "starcraft/terran",
+      "width": 2172,
+      "height": 724,
+      "pitch": 0.715,
+      "deck": [62, 2126, 252, 690],
+      "portraitShiftDx": 338,
+      "commandsInsert": [1837, 1937],
+      "radar": [105, 354, 335, 584],
+      "radarPlot": [108, 357, 332, 581],
+      "radarRadius": 9,
+      "radarRail": {
+        "slots": {
+          "ping": [361, 391, 401, 431],
+          "terrain": [361, 449, 401, 489],
+          "allies": [361, 507, 401, 547]
+        },
+        "iconSize": 24
+      },
+      "insert": [769, 1213],
+      "rail": {
+        "asset": "rails/terran",
+        "width": 484,
+        "height": 164,
+        "bands": [
+          {
+            "upper": true,
+            "y": 316,
+            "h": 72,
+            "edge": 15,
+            "join": 15,
+            "base": [0, 0, 130],
+            "ornaments": [
+              {
+                "kind": "repeat",
+                "step": 362,
+                "fade": 9,
+                "over": false,
+                "frames": [
+                  [132, 0, 105]
+                ]
+              }
+            ],
+            "lo": 796,
+            "hi": 1213
+          },
+          {
+            "upper": false,
+            "y": 604,
+            "h": 92,
+            "edge": 15,
+            "join": 15,
+            "base": [0, 72, 34],
+            "ornaments": [
+              {
+                "kind": "repeat",
+                "step": 336,
+                "fade": 14,
+                "over": false,
+                "frames": [
+                  [36, 72, 189],
+                  [228, 72, 242]
+                ]
+              }
+            ],
+            "lo": 769,
+            "hi": 1158
+          }
+        ]
+      },
+      "inspector": [411, 378, 1456, 610],
+      "radio": [1498, 356, 1671, 610],
+      "commands": [1712, 376, 2093, 610],
+      "commandCols": 5,
+      "cell": {
+        "side": 68.531469,
+        "gapX": 5.594406,
+        "gapY": 5.594406
+      },
+      "commandGrid": [1719.482517, 384.108392, 2084.517483, 600.891608]
+    },
+    "protoss": {
+      "asset": "starcraft/protoss",
+      "width": 2172,
+      "height": 724,
+      "pitch": 0.605,
+      "deck": [28, 2142, 171, 702],
+      "portraitShiftDx": 321,
+      "commandsInsert": [1827, 1913],
+      "radar": [73, 338, 343, 608],
+      "radarPlot": [76, 341, 340, 605],
+      "radarRadius": 9,
+      "radarRail": {
+        "slots": {
+          "ping": [360, 388, 406, 434],
+          "terrain": [360, 452, 406, 498],
+          "allies": [360, 516, 406, 562]
+        },
+        "iconSize": 28
+      },
+      "insert": [653, 1205],
+      "rail": {
+        "asset": "rails/protoss",
+        "width": 1000,
+        "height": 180,
+        "bands": [
+          {
+            "upper": true,
+            "y": 272,
+            "h": 84,
+            "edge": 32,
+            "join": 48,
+            "base": [0, 0, 608],
+            "ornaments": [
+              {
+                "kind": "centre",
+                "step": 0,
+                "fade": 38,
+                "over": false,
+                "frames": [
+                  [608, 0, 340]
+                ]
+              }
+            ],
+            "lo": 653,
+            "hi": 1031
+          },
+          {
+            "upper": false,
+            "y": 608,
+            "h": 96,
+            "edge": 34,
+            "join": 48,
+            "base": [0, 84, 704],
+            "ornaments": [
+              {
+                "kind": "centre",
+                "step": 0,
+                "fade": 36,
+                "over": false,
+                "frames": [
+                  [704, 84, 296]
+                ]
+              }
+            ],
+            "lo": 786,
+            "hi": 1205
+          }
+        ]
+      },
+      "inspector": [414, 351, 1402, 619],
+      "radio": [1439, 309, 1622, 579],
+      "commands": [1656, 351, 2117, 619],
+      "commandCols": 5,
+      "cell": {
+        "side": 80.991736,
+        "gapX": 6.61157,
+        "gapY": 6.61157
+      },
+      "commandGrid": [1673.297521, 356.400826, 2104.702479, 612.599174]
+    },
+    "zerg": {
+      "asset": "starcraft/zerg",
+      "width": 2172,
+      "height": 724,
+      "pitch": 0.615,
+      "deck": [52, 2125, 162, 697],
+      "portraitShiftDx": 305,
+      "commandsInsert": [1705, 1754],
+      "radar": [103, 350, 369, 616],
+      "radarPlot": [106, 353, 366, 613],
+      "radarRadius": 9,
+      "radarRail": {
+        "slots": {
+          "ping": [394, 401, 440, 447],
+          "terrain": [394, 461, 440, 507],
+          "allies": [394, 521, 440, 567]
+        },
+        "iconSize": 28
+      },
+      "insert": [665, 1067],
+      "rail": {
+        "asset": "rails/zerg",
+        "width": 844,
+        "height": 208,
+        "bands": [
+          {
+            "upper": true,
+            "y": 244,
+            "h": 124,
+            "edge": 10,
+            "join": 10,
+            "base": [0, 0, 581],
+            "ornaments": [
+              {
+                "kind": "centre",
+                "step": 0,
+                "fade": 9,
+                "over": true,
+                "frames": [
+                  [584, 0, 258]
+                ]
+              }
+            ],
+            "lo": 674,
+            "hi": 977
+          },
+          {
+            "upper": false,
+            "y": 620,
+            "h": 84,
+            "edge": 17,
+            "join": 17,
+            "base": [0, 124, 480],
+            "ornaments": [
+              {
+                "kind": "centre",
+                "step": 0,
+                "fade": 24,
+                "over": false,
+                "frames": [
+                  [480, 124, 315]
+                ]
+              }
+            ],
+            "lo": 665,
+            "hi": 1067
+          }
+        ]
+      },
+      "inspector": [449, 356, 1408, 630],
+      "radio": [1443, 323, 1610, 633],
+      "commands": [1649, 354, 2092, 630],
+      "commandCols": 5,
+      "cell": {
+        "side": 79.674797,
+        "gapX": 6.504065,
+        "gapY": 6.504065
+      },
+      "commandGrid": [1658.304878, 365.48374, 2082.695122, 617.51626]
+    }
+  }
+}

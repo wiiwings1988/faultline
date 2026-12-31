@@ -19,7 +19,7 @@ function entity(kind, state = {}) {
   }
 }
 
-// Both panels share a keyboard. Only the left-hand card consumes the 5 x 3 grid.
+// Every button on the unified 5x3 StarCraft II command card owns an explicit, non-colliding physical slot (0..14).
 function checkCard(items, label) {
   const keys = new Map(), slots = new Map()
   const ids = new Set()
@@ -31,7 +31,7 @@ function checkCard(items, label) {
     const chord = key.toUpperCase()
     assert.ok(!keys.has(chord), `${label} ${key} shared by ${keys.get(chord)} and ${id}`)
     keys.set(chord, id)
-    if (tactical.has(id)) continue
+    if (tactical.has(id) && slot === undefined) continue
     count++
     assert.ok(Number.isInteger(slot) && slot >= 0 && slot < 15, `${label} ${id} in slot ${slot}`)
     assert.ok(!slots.has(slot), `${label} slot ${slot} shared by ${slots.get(slot)} and ${id}`)
@@ -40,40 +40,40 @@ function checkCard(items, label) {
   assert.ok(count <= 15, `${label} overflows the card`)
 }
 
-// Each pair is [left-hand, standard]. These expectations are independent of
-// the runtime key allocator and of the order in which units get selected.
+// Each pair is [grid (authentic SC2 5x3 physical Row 2: Z C V B), standard].
+// These expectations are independent of the runtime key allocator and of selection order.
 const base = {
-  sc2_marine: {stimpack:['Q','T']},
-  sc2_firebat: {stimpack:['Q','T']},
-  sc2_marauder: {stimpack:['Q','T']},
-  sc2_reaper: {kd8_charge:['Q','E']},
-  sc2_hellion: {morph_hellbat:['Q','E']},
-  sc2_hellbat: {morph_hellion:['Q','E']},
-  sc2_siege_tank: {siege_mode:['Q','E']},
-  sc2_siege_tank_sieged: {tank_mode:['Q','D']},
-  sc2_cyclone: {lock_on:['Q','C']},
-  sc2_viking_fighter: {assault_mode:['Q','D']},
-  sc2_viking_assault: {fighter_mode:['Q','E']},
-  sc2_liberator: {liberator_ag_mode:['Q','E']},
-  sc2_liberator_ag: {liberator_aa_mode:['Q','D']},
-  sc2_raven: {auto_turret:['Q','T'], anti_armor_missile:['W','R']},
-  sc2_battlecruiser: {yamato_cannon:['Q','Y'], tactical_jump:['W','J']},
-  sc2_zergling: {morph_baneling:['Q','E']},
-  sc2_roach: {morph_ravager:['Q','V']},
-  sc2_ravager: {corrosive_bile:['Q','C']},
-  sc2_hydralisk: {morph_lurker:['Q','E']},
-  sc2_lurker: {burrow_lurker:['Q','R']},
-  sc2_lurker_burrowed: {unburrow_lurker:['Q','D']},
-  sc2_corruptor: {morph_brood_lord:['Q','B']},
-  sc2_queen: {spawn_larva:['Q','V'], build_creep_tumor:['W','C'], transfusion:['E','T']},
-  sc2_swarm_host: {spawn_locusts:['Q','C']},
-  sc2_infestor: {fungal_growth:['Q','F']},
-  sc2_viper: {abduct:['Q','D'], blinding_cloud:['W','B']},
-  sc2_sentry: {guardian_shield:['Q','G']},
-  sc2_adept: {psionic_transfer:['Q','F']},
-  sc2_dark_templar: {archon_warp:['E','C']},
-  sc2_disruptor: {purification_nova:['Q','V']},
-  sc2_void_ray: {prismatic_alignment:['Q','E']},
+  sc2_marine: {stimpack:['Z','T']},
+  sc2_firebat: {stimpack:['Z','T']},
+  sc2_marauder: {stimpack:['Z','T']},
+  sc2_reaper: {kd8_charge:['Z','E']},
+  sc2_hellion: {morph_hellbat:['C','E']},
+  sc2_hellbat: {morph_hellion:['Z','E']},
+  sc2_siege_tank: {siege_mode:['Z','E']},
+  sc2_siege_tank_sieged: {tank_mode:['C','D']},
+  sc2_cyclone: {lock_on:['Z','C']},
+  sc2_viking_fighter: {assault_mode:['C','D']},
+  sc2_viking_assault: {fighter_mode:['Z','E']},
+  sc2_liberator: {liberator_ag_mode:['Z','E']},
+  sc2_liberator_ag: {liberator_aa_mode:['C','D']},
+  sc2_raven: {auto_turret:['Z','T'], anti_armor_missile:['V','R']},
+  sc2_battlecruiser: {yamato_cannon:['Z','Y'], tactical_jump:['C','J']},
+  sc2_zergling: {morph_baneling:['Z','E']},
+  sc2_roach: {morph_ravager:['Z','V']},
+  sc2_ravager: {corrosive_bile:['Z','C']},
+  sc2_hydralisk: {morph_lurker:['Z','E']},
+  sc2_lurker: {burrow_lurker:['C','R']},
+  sc2_lurker_burrowed: {unburrow_lurker:['V','D']},
+  sc2_corruptor: {morph_brood_lord:['C','B']},
+  sc2_queen: {build_creep_tumor:['Z','C'], spawn_larva:['C','V'], transfusion:['V','T']},
+  sc2_swarm_host: {spawn_locusts:['Z','C']},
+  sc2_infestor: {fungal_growth:['C','F']},
+  sc2_viper: {abduct:['C','D'], blinding_cloud:['V','B']},
+  sc2_sentry: {guardian_shield:['C','G']},
+  sc2_adept: {psionic_transfer:['Z','F']},
+  sc2_dark_templar: {archon_warp:['B','C']},
+  sc2_disruptor: {purification_nova:['Z','V']},
+  sc2_void_ray: {prismatic_alignment:['Z','E']},
 }
 
 for (const roster of ['sc2','custom']) for (const preset of ['grid','standard']) {
@@ -95,9 +95,9 @@ for (const roster of ['sc2','custom']) for (const preset of ['grid','standard'])
       const [left,classic] = expected[item.id.replace(/^ability:/,'')]
       assert.equal(item.key, grid ? left : classic, `${label} ${item.id}`)
       if (grid) {
-        const col = 'QWER'.indexOf(left.at(-1))
+        const col = 'ZCVB'.indexOf(left.at(-1))
         assert.ok(col >= 0, label)
-        assert.equal(item.slot, col + (left.startsWith('Shift+') ? 5 : 0), `${label} ${item.id}`)
+        assert.equal(item.slot, (left.startsWith('Shift+') ? 5 : 10) + col, `${label} ${item.id}`)
       }
     }
   }
@@ -113,7 +113,7 @@ for (const roster of ['sc2','custom']) for (const preset of ['grid','standard'])
       card(kind, {upgrades:fullTech})
     }
     const orders = grid
-      ? {advance:'A', stop:'S', hold:'D', patrol:'F', move:'G'}
+      ? {move:'Q', stop:'W', hold:'E', patrol:'R', advance:'T'}
       : {advance:'A', stop:'S', hold:'H', patrol:'P', move:'M'}
     for (const [kind,skills] of Object.entries(base)) {
       checkSkills(kind, skills)
@@ -128,8 +128,8 @@ for (const roster of ['sc2','custom']) for (const preset of ['grid','standard'])
       assert.ok(transforming.some(a=>a.id==='cancel'), kind)
     }
     if (roster === 'custom') {
-      for (const mode of ['idle','push']) checkSkills([entity('firebat',{firebat:{mode}})], {push:['Q','Q']})
-      checkSkills('medic', {heal:['Q','E']})
+      for (const mode of ['idle','push']) checkSkills([entity('firebat',{firebat:{mode}})], {push:['Z','Q']})
+      checkSkills('medic', {heal:['Z','E']})
     }
     const mixed = [entity('sc2_marine'),entity('sc2_raven',{id:2})]
     for (const {kind} of mixed) bothOrders(...mixed, base[kind], {focus:kind})
@@ -137,9 +137,9 @@ for (const roster of ['sc2','custom']) for (const preset of ['grid','standard'])
 
   test(`${name} · research, deployment, and standing plus prone Ghosts`, () => {
     const idle = entity('sc2_ghost', {ghostKit:roster==='custom'})
-    const available = {snipe:['Q','R'],emp_round:['W','E']}
-    if (roster==='custom') available.ghost_deploy = ['R','V']
-    const trained = {...available,cloak_toggle:['E','C']}
+    const available = {snipe:['Z','R'],emp_round:['C','E']}
+    if (roster==='custom') available.ghost_deploy = ['B','V']
+    const trained = {...available,cloak_toggle:['V','C']}
     const researched = {upgrades:['personal_cloaking']}
     checkSkills([idle], available)
     checkSkills([idle], trained, researched)
@@ -147,20 +147,20 @@ for (const roster of ['sc2','custom']) for (const preset of ['grid','standard'])
     if (roster==='custom') {
       for (const phase of ['deploy','prone']) {
         const post = entity('sc2_ghost', {id:2,ghostKit:true,ghost:{phase}})
-        checkSkills([post], {ghost_pack:['R','V']})
-        bothOrders(idle,post,{...available,ghost_pack:['Shift+R','Z']})
-        bothOrders(idle,post,{...trained,ghost_pack:['Shift+R','Z']},researched)
+        checkSkills([post], {ghost_pack:['B','V']})
+        bothOrders(idle,post,{...available,ghost_pack:['Shift+B','Z']})
+        bothOrders(idle,post,{...trained,ghost_pack:['Shift+B','Z']},researched)
       }
       const packing = entity('sc2_ghost', {id:2,ghostKit:true,ghost:{phase:'pack'}})
       checkSkills([packing], {})
       bothOrders(idle,packing,available)
     }
     for (const [kind,tech,locked,unlocked] of [
-      ['sc2_stalker','blink_tech',{}, {blink:['Q','B']}],
-      ['sc2_banshee','cloaking_field',{}, {cloak_toggle:['Q','C']}],
+      ['sc2_stalker','blink_tech',{}, {blink:['Z','B']}],
+      ['sc2_banshee','cloaking_field',{}, {cloak_toggle:['Z','C']}],
       ['sc2_high_templar','psi_storm_tech',
-        {feedback:['W','F'],archon_warp:['E','C']},
-        {psi_storm:['Q','T'],feedback:['W','F'],archon_warp:['E','C']}],
+        {feedback:['Z','F'],archon_warp:['B','C']},
+        {feedback:['Z','F'],psi_storm:['C','T'],archon_warp:['B','C']}],
     ]) {
       checkSkills(kind,locked)
       checkSkills(kind,unlocked,{upgrades:[tech]})
@@ -169,38 +169,44 @@ for (const roster of ['sc2','custom']) for (const preset of ['grid','standard'])
   })
 
   test(`${name} · mixed forms, cargo, and creep generation keep stable bindings`, () => {
+    // Widow Mine burrow (2,1) and unburrow (2,2) occupy distinct SC2 slots in both solo and mixed selections.
+    {
+      const off=entity('sc2_widow_mine'), on=entity('sc2_widow_mine',{id:2,burrowed:true})
+      checkSkills([off],{burrow_mine:['C','E']})
+      checkSkills([on],{unburrow_mine:['V','D']})
+      bothOrders(off,on,{burrow_mine:['C','E'],unburrow_mine:['V','D']})
+    }
     for (const [kind,state,forward,reverse,primary,classic,classicReverse,mixed] of [
-      ['sc2_widow_mine','burrowed','burrow_mine','unburrow_mine','Q','E','D','D'],
-      ['sc2_overseer','generatingCreep','generate_creep','stop_generate_creep','Q','B','B','Shift+B'],
-      ['sc2_spine_crawler','uprooted','uproot_crawler','root_crawler','Q','R','R','Shift+R'],
-      ['sc2_spore_crawler','uprooted','uproot_crawler','root_crawler','Q','R','R','Shift+R'],
+      ['sc2_overseer','generatingCreep','generate_creep','stop_generate_creep','C','B','B','Shift+B'],
+      ['sc2_spine_crawler','uprooted','uproot_crawler','root_crawler','Z','R','R','Shift+R'],
+      ['sc2_spore_crawler','uprooted','uproot_crawler','root_crawler','Z','R','R','Shift+R'],
     ]) {
       const off=entity(kind), on=entity(kind,{id:2,[state]:true})
       checkSkills([off],{[forward]:[primary,classic]})
       checkSkills([on],{[reverse]:[primary,classicReverse]})
       bothOrders(off,on,{[forward]:[primary,classic],[reverse]:['Shift+'+primary,mixed]})
     }
-    const unload_all=['R','D']
-    for (const [kind,skill,standard] of [
-      ['sc2_medivac','afterburners','B'],
-      ['sc2_warp_prism','warp_prism_phasing_mode','E'],
-      ['sc2_warp_prism_phasing','warp_prism_transport_mode','E'],
+    const unload_all=['B','D']
+    for (const [kind,skill,gridKey,standard] of [
+      ['sc2_medivac','afterburners','C','B'],
+      ['sc2_warp_prism','warp_prism_phasing_mode','Z','E'],
+      ['sc2_warp_prism_phasing','warp_prism_transport_mode','C','E'],
     ]) {
       const empty=entity(kind), loaded=entity(kind,{id:2,cargoCount:2})
-      const basic={[skill]:['Q',standard]}
+      const basic={[skill]:[gridKey,standard]}
       checkSkills([empty],basic)
       checkSkills([loaded],{...basic,unload_all})
       bothOrders(empty,loaded,{...basic,unload_all})
     }
     const off=entity('sc2_overlord'), on=entity('sc2_overlord',{id:2,generatingCreep:true,cargoCount:1})
-    const morph={morph_overseer:['Q','V']}
+    const morph={morph_overseer:['Z','V']}
     checkSkills([off],morph)
     checkSkills([{...off,cargoCount:1}],{...morph,unload_all})
     for (const extra of [[entity('sc2_lair',{id:3})],[entity('sc2_hive',{id:3})]]) {
-      const basic={...morph,generate_creep:['W','B']}
+      const basic={...morph,generate_creep:['C','B']}
       checkSkills([off],basic,{extra})
-      checkSkills([on],{...morph,stop_generate_creep:['W','B'],unload_all},{extra})
-      bothOrders(off,on,{...basic,stop_generate_creep:['Shift+W','Shift+B'],unload_all},{extra})
+      checkSkills([on],{...morph,stop_generate_creep:['C','B'],unload_all},{extra})
+      bothOrders(off,on,{...basic,stop_generate_creep:['Shift+C','Shift+B'],unload_all},{extra})
     }
   })
 
@@ -230,8 +236,6 @@ for (const roster of ['sc2','custom']) for (const preset of ['grid','standard'])
           card([entity(kind,{addonId:2})],{extra:[entity(addon,{id:2,parentId:1})]})
         }
       }
-      // Walk every reachable combination, including one branch finishing
-      // before its neighbours. Read expected IDs from the production data.
       for (const parent of kind==='sc2_tech_lab' ? producers : [undefined]) {
         const selected=[entity(kind,parent ? {parentId:2} : {})]
         const extra=parent ? [entity(parent,{id:2,addonId:1})] : []

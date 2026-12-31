@@ -8,8 +8,11 @@ const vertexShader = /* glsl */`
   uniform float uScale;
   attribute float tissue;
   attribute vec2 seam;
+  attribute vec2 railUv;
   varying vec2 vSeam;
   varying vec2 vAtlas;
+  varying vec2 vRail;
+  flat out int vUseRail;
   varying vec3 vPosition;
   varying vec3 vNormal;
   varying float vPulse;
@@ -25,6 +28,10 @@ const vertexShader = /* glsl */`
     p += vec3(normal.xy*.45,1.) * (vPulse*uScale*4.5);
     vPosition = p;
     vAtlas = uv;
+    vRail = railUv;
+    // The rail and caps have separate vertices. Decide once per triangle:
+    // helper fragments outside its top/left edge can have negative UVs.
+    vUseRail = railUv.x < 0. ? 0 : 1;
     vSeam = seam;
     vNormal = normal;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(p,1.);
@@ -33,11 +40,14 @@ const vertexShader = /* glsl */`
 
 const fragmentShader = /* glsl */`
   uniform sampler2D uPlate;
+  uniform sampler2D uRail;
   uniform float uTime;
   uniform float uPulse;
   uniform vec3 uGlass;
   varying vec2 vSeam;
   varying vec2 vAtlas;
+  varying vec2 vRail;
+  flat in int vUseRail;
   varying vec3 vPosition;
   varying vec3 vNormal;
   varying float vPulse;
@@ -50,9 +60,15 @@ const fragmentShader = /* glsl */`
   }
 
   void main() {
-    vec4 texel = texture2D(uPlate, vAtlas);
-    if (vSeam.y>0.) {
-      vec4 neighbor=texture2D(uPlate,vAtlas+vec2(vSeam.x,0.));
+    // Compute derivatives before branching so edge pixels never sample
+    // a coarse mip that bleeds the opaque well into the transparent trim.
+    vec2 atlasDx = dFdx(vAtlas), atlasDy = dFdy(vAtlas);
+    vec2 railDx = dFdx(vRail), railDy = dFdy(vRail);
+    bool rail = vUseRail != 0;
+    vec4 texel = rail ? textureGrad(uRail, vRail, railDx, railDy)
+                      : textureGrad(uPlate, vAtlas, atlasDx, atlasDy);
+    if (!rail && vSeam.y>0.) {
+      vec4 neighbor=textureGrad(uPlate,vAtlas+vec2(vSeam.x,0.),atlasDx,atlasDy);
       float a=mix(texel.a,neighbor.a,vSeam.y);
       texel=vec4(mix(texel.rgb*texel.a,neighbor.rgb*neighbor.a,vSeam.y)/max(a,.001),a);
     }
@@ -73,7 +89,7 @@ const fragmentShader = /* glsl */`
     vec3 col = mix(tint,paint * (.87+.18*diffuse),raised);
     col += vec3(1.,.91,.81)*spec*raised*.07;
 
-    #ifdef PSIONIC
+    #if defined(PSIONIC)
       float gold = smoothstep(.035,.24,paint.r-paint.b) * smoothstep(.26,.78,paint.r);
       float porcelain = smoothstep(.48,.85, min(paint.g,paint.r));
       float metal = max(gold,porcelain*.28);
@@ -100,14 +116,25 @@ const fragmentShader = /* glsl */`
 `
 
 export function surface(race, atlas) {
-  const psionic = race==='protoss', brood = race==='zerg'
-  return new ShaderMaterial({
-    vertexShader,fragmentShader,
-    defines: psionic ? {PSIONIC:1} : brood ? {BROOD:1} : {},
-    uniforms:{
-      uPlate:{value:atlas},uTime:{value:0},uPulse:{value:0},uScale:{value:1},
-      uGlass:{value:psionic ? [.027,.077,.122] : brood ? [.093,.047,.066] : [.055,.074,.075]},
+  const [feature, glass] = ({
+    terran: ['STEEL', [.055, .074, .075]],
+    zerg: ['BROOD', [.093, .047, .066]],
+    protoss: ['PSIONIC', [.027, .077, .122]],
+  })[race] ?? ['STEEL', [.055, .074, .075]]
+  const material = new ShaderMaterial({
+    vertexShader,
+    fragmentShader,
+    defines: {[feature]: 1},
+    uniforms: {
+      uPlate: {value: atlas},
+      uRail: {value: atlas},
+      uTime: {value: 0},
+      uPulse: {value: 0},
+      uScale: {value: 1},
+      uGlass: {value: glass},
     },
-    transparent:true,
+    transparent: true,
   })
+  material.defaultAttributeValues.railUv = [-1, -1]
+  return material
 }
