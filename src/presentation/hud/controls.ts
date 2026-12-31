@@ -1,4 +1,5 @@
 import {D, isFactionBase, trainingCost, trainingFood, trainingGas, type Entity, type Frame, type Kind, type Sc2Race, type SkinMode} from '../../domain/shared.ts'
+import {wc3PkbButton} from '../models/wc3/assets.ts'
 import {isWc3Kind, isWc3Race, WC3_UNIT_SPECS} from '../../units/wc3-catalog.ts'
 import {
   missingResearch, wcEvolutionCost, SC2_ABILITIES, SC2_TERRAN_STATS, SC2_UPGRADES, isSc2Kind, isSc2ProtossKind, isSc2ZergKind, sc2PrereqMet,
@@ -223,7 +224,22 @@ export class CommandDeck {
   private signature = ''
   private root: HTMLElement
   private heatClock: HTMLElement | null = null
-  constructor(root: HTMLElement) { this.root = root }
+  constructor(root: HTMLElement) {
+    this.root = root
+    const art=wc3PkbButton
+    if (!art || root.ownerDocument.getElementById('wc-pkb-command')) return
+    const style=root.ownerDocument.createElement('style')
+    style.id='wc-pkb-command'
+    const keys=art.opacity.map((alpha,i)=>`${100*i/art.opacity.length}%{opacity:${alpha}}`).join('')
+    style.textContent=`@keyframes wc-pkb-pulse{${keys}100%{opacity:0}}
+      #hud .wc3-card-grid .tile.active:not(.locked) > i::after {
+        content:"";position:absolute;inset:0;pointer-events:none;
+        background:center/100% 100% no-repeat url("data:image/png;base64,${art.png}");
+        animation:wc-pkb-pulse ${art.opacity.length/art.fps}s linear infinite;
+        mix-blend-mode:screen;filter:brightness(${art.brightness});
+      }`
+    root.ownerDocument.head.appendChild(style)
+  }
 
   private showTime(bats: HudView['selection']): void {
     if (!this.heatClock) return

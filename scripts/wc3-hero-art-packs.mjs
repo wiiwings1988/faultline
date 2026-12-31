@@ -1,6 +1,7 @@
 // PLACEHOLDER_WC3. Only local desktop builds have the source library.
 // Keep the per-spell key lists tiny, and all texture/model bytes lazy.
 import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
 import {execFileSync} from 'node:child_process'
 import {existsSync,readFileSync,statSync} from 'node:fs'
 import {readFile} from 'node:fs/promises'
@@ -34,6 +35,43 @@ export function prepareHeroArt() {
     info=>Object.keys(info.packs).some(k=>!existsSync(resolve(base,'hero-particles',k+'.json'))))
   convert('projectiles','hero-particles/projectiles.json',[source,'scripts/wc3-hero-particles.py',
     'scripts/wc3-birth-fx.py','scripts/wc3-catalog.py',units+'unitweaponsskin.txt'])
+}
+
+// The local converter owns the private catalogue. Unbound tracks stay
+// addressable for inspection, never imported by the boot module graph.
+async function appendPkb(output) {
+  if(process.env.FAULTLINE_WEB_BINARY==='1')return
+  const dir=resolve(root,'.work/pkfx-all/packed')
+  if(!existsSync(resolve(dir,'index.json')))return
+  const data=read(resolve(dir,'index.json'))
+  assert(data.version===1 && data.stats.total===833 && data.stats.packed===Object.keys(data.tracks).length)
+  for(let i=0;i<data.stats.atlasCount;i++){
+    const bytes=await readFile(resolve(dir,'a'+i+'.png'))
+    output.set(pack('pkb-a'+i),Buffer.from(payload('data:image/png;base64,'+bytes.toString('base64'))))
+  }
+  const chunks=new Map()
+  for(const [id,track] of Object.entries(data.tracks)){
+    assert(/^\d+$/.test(id) && track.renderers.length && track.frames.length)
+    const bytes=await readFile(resolve(dir,'t'+id+'.gz'))
+    assert(bytes.length===track.bytes && bytes.readUInt16LE(0)===0x8b1f,'PKB 轨迹不完整 '+id)
+    const digest=createHash('sha256').update(bytes).digest('hex')
+    // Share identical motion bytes while keeping each source's own
+    // renderer list and event identity (including regional variants).
+    if(chunks.has(digest)){track.parts=chunks.get(digest);continue}
+    track.parts=[]
+    chunks.set(digest,track.parts)
+    for(let start=0;start<bytes.length;start+=393216){
+      const path=pack('pkb-t'+id+'-'+track.parts.length)
+      output.set(path,Buffer.from(payload(bytes.subarray(start,start+393216).toString('base64'))))
+      track.parts.push(path)
+    }
+  }
+  data.atlases=Array.from({length:data.stats.atlasCount},(_,i)=>pack('pkb-a'+i))
+  const manifest=pack('pkb-index')
+  output.set(manifest,payload(data))
+  console.log('魔兽 PKB · PLACEHOLDER_WC3 ·',data.stats.packed,'项有轨迹，',data.stats.linked,'项有来源绑定')
+  const wc3PkbButton=read(resolve(dir,'button.json'))
+  return {wc3PkbIndex:manifest,wc3PkbButton}
 }
 
 export async function appendHeroArt(output,existing) {
@@ -102,5 +140,6 @@ export async function appendHeroArt(output,existing) {
     output.set(file,payload({models,atlas}))
     console.log('魔兽弹道 · PLACEHOLDER_WC3 ·',Object.keys(models).length,'种原始发射器，',Object.keys(bindings).length,'条武器和技能绑定')
   }
-  return {wc3HeroMeshPacks,wc3HeroParticlePacks,wc3HeroArt,wc3HeroBeams,wc3ProjectileArt,wc3SpellAnchors}
+  const particles=await appendPkb(output)
+  return {wc3HeroMeshPacks,wc3HeroParticlePacks,wc3HeroArt,wc3HeroBeams,wc3ProjectileArt,wc3SpellAnchors,...particles}
 }

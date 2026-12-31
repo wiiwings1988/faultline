@@ -507,6 +507,7 @@ class Wc3Body {
     this.kind = kind
     this.entity = entity
     this.team = team
+    this.pkbTint=colors[team] ?? colors[2]
     this.factory = factory
     this.root.name = kind
     if (kind === 'wc3_ewsp') this.wisp = new WispLight(this.root, colors[team])
@@ -514,6 +515,11 @@ class Wc3Body {
     if (kind === 'wc3_uplg') return
     const ugcOverride = resolveUgcOverride(kind, entity?.ugcModel)
     const customRig = Boolean(ugcOverride)
+    if(ugcOverride?.type==='pack'){
+      const route=entity.ugcModel.trim().replace(/\//g,'\\').replace(/^\\+/,'').toLowerCase().replace(/\.(mdx|mdl)$/,'')
+      if(wc3UgcBaseModels[route]===ugcOverride.pack)this.pkbHost='ugc:'+route
+      else if(ugcOverride.meleeKind)this.pkbHost=ugcOverride.meleeKind
+    }
     this.batchEligible = !customRig && !this.spec.building && kind!=='wc3_Edem'
     this.isOrcSite = isOrcBuildingSpec(this.spec) && !customRig
     if (!customRig && this.spec.building && !this.spec.neutral) {

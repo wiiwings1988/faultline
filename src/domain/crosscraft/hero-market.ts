@@ -138,6 +138,10 @@ export class HeroMarket {
       if (h.items.length >= 6 || !Object.hasOwn(WC3_ITEMS,id)) return false
       h.items.push({id,charges})
     }
+    if (pickups.has(id)) {
+      const ability=WC3_ITEMS[id].abilities[0]
+      if (ability) heroCue(this.w,a,ability,a,'recipient',1.3)
+    }
     refreshHero(a,h)
     this.w.setNote(a.team,'获得 ' + itemLabel(id))
     return true
@@ -357,6 +361,11 @@ export class HeroMarket {
     }
     if (!h || action !== 'use' || !consumables.has(id) || a.abilityCds.has('item:' + id)) return false
     if (!this.use(a,h,id,cmd)) return false
+    // Emit the catalogue ability only on successful use. The normal
+    // visibility filter owns both endpoints, including for targeted items.
+    const ability=WC3_ITEMS[id].abilities[0]
+    const recipient=useTargets[id]?.targeting==='unit' && id!=='stel' ? w.find(cmd.target) : a
+    if (ability && recipient && id!=='skul') heroCue(w,a,ability,recipient,id==='ritd'?'expire':'recipient',1.5)
     if (slot.charges > 0 && --slot.charges === 0) h.items.splice(index,1)
     a.abilityCds.set('item:' + id, HZ * itemCooldown(id))
     return true

@@ -57,6 +57,7 @@ export class HeroBeams {
     else view.set(0,.643,.766)
   }
   beam(key,start,end,age,life,seed) {
+    if(this.pkb?.beam(key,start,end,age,seed))return true
     const row=this.roles?.[key]
     if (!row)return false
     const length=axis.subVectors(end,start).length()

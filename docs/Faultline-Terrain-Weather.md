@@ -1,5 +1,9 @@
 # 《断层前线》地形、材质与天气要求
 
+### 2026-12-31 · 本地魔兽地图摆件粒子
+
+按地图中已有的摆件编号和变体读取原模型的待机发射器。场景切换会清空上张地图的索引。相同位置已有替代火焰时，由已就绪的原始图接管。保留地貌、天气、寻路、风场与队伍可见性规则。具体覆盖和专项回读见[粒子库记录](../tools/wc3/pkfx/README.md)。逐图实战观感待制作人确认。
+
 更新于 2026-12-30。WC-SC 分支已将 WC3 的昼夜时刻概念引入全部星际与跨族地图（清晨渐亮、白昼标准日照、黄昏落日橙晖、夜晚冷月暗调与七族建筑增亮），详见[主工程环境组件说明](../src/presentation/stage/environment/README.md#2026-12-29--星际与魔兽地图统一昼夜时刻与黄昏橙晖)。主对战已接入[自动天气与机动](#battle-weather)。GM 支持[在当前地图切换风貌](../src/presentation/stage/environment/README.md#在当前地图切换风貌)与昼夜时刻预览，保留[双区地貌测试](../src/presentation/stage/environment/README.md#双区地貌测试)供完整拼装看样。[动态菌毯边缘](../src/presentation/stage/environment/README.md#动态菌毯边缘)维持原验收范围。地貌工作从[原画到拼接的制作流程](maps/terrain-art/production/README.md)进入，按[资产清单](maps/terrain-art/README.md)的组号和款号维护。分组、试行评分和[丛林断崖概念稿](maps/terrain-art/jungle-01/README.md)待制作人判断。
 
 2026-12-20 的工程记录保留如下。**相机已对齐《星际争霸》原版对战镜头设计：收紧水平 `XY` 平面地图边界钳制，并将垂直 `Z` 轴滚轮缩放锁定为 `1.00×–1.89×`（开局默认 `1.00×` 即实战最远视距，对应 SC2 `CameraData.xml` 的 `Distance 34.0 → 18.0` 五档比例与 SC1 约 `11.6` 格纵深，仅允许滚轮拉近特写、禁止拉远缩成微缩蚂蚁），同时保留纯着色器代码实现的零贴图兜底天空盒（`stage/skybox.mjs`）与白盒台地侧壁**；**训练场默认试玩地图已替换为 64×64 双人小地图地形 `ashes`（源自 `map/03-对战合集/2起点/BWMapDB/(2)Ashes to Ashes.scm`，4096×4096 世界单位，标注 `PLACEHOLDER_SC1`），保持三维坐标白盒呈现**；原 2560×1664 平地 `training` 基线保留供 `?test=1`、GM 切换与历史回放对账。本轮已构建，未跑测试。

@@ -252,14 +252,15 @@ export class HeroParticles {
     }
   }
 
-  has(key){return !!this.packs.get(wc3HeroParticlePacks[key])?.models.has(key)}
+  has(key){return this.pkb?.ready(key) || !!this.packs.get(wc3HeroParticlePacks[key])?.models.has(key)}
 
   begin(camera){
     this.frame++
     for(const pack of this.packs.values())pack.begin(camera)
   }
 
-  render(key,point,dir,age,life,scale=1,seed=1) {
+  render(key,point,dir,age,life,scale=1,seed=1,tint) {
+    if(this.pkb?.render(key,point,dir,age,life,scale,seed,tint))return true
     const file=wc3HeroParticlePacks[key]
     if(!file || this.disposed)return false
     const layers=this.packs.get(file)?.models.get(key)

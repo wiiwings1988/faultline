@@ -42,7 +42,7 @@ export function orbPalette(orb,fallback) {
 export function isWhiff(s) {
   // A tracked missile can reach its timer with no damage confirmation.
   // Untracked artillery still lands at the committed ground point.
-  return Boolean((s.missed || s.needsHit) && !s.confirmed)
+  return Boolean(s.pkbImpact || (s.missed || s.needsHit) && !s.confirmed)
 }
 
 export function trailSteps(s,full,reduced=Math.max(2,Math.ceil(full*.5))) {

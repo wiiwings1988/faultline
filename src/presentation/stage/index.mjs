@@ -691,6 +691,7 @@ export class Stage {
       this.map=map
       this.region=region
       this.actors.treePlacements=getWarcraftScenery(region)?.trees
+      this.actors.wcEffects.heroArt.pkb.world.setMap(getWarcraftScenery(region),this.surfaceHeightAt)
       this.camera.setMap(map)
       this.actors.groundHeightAt=region?this.groundHeightAt:undefined
       this.whitebox.setMap(map)
@@ -988,6 +989,7 @@ export class Stage {
     // against the updated surface, all at the same interpolated match time.
     const snow=this.environment?.snowContacts
     this.battleLights.setView(this.camera.bounds())
+    this.actors.wcEffects.heroArt.pkb.world.feedback(view,ping,time)
     const surfacePoses=this.actors.animate(poses,time,selected,snow,nowSec,hoverId,view.selectSeq??0,this.camera.bounds(),frameDt)
     if(this.environment){
       this.environment.update(time,surfacePoses,this.camera,selected,this.renderer)

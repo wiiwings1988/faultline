@@ -3,7 +3,8 @@
 // different clocks. They must never start one another by proximity.
 import * as T from 'three'
 import {HZ,wcWaveTicks,wcWaveHalfWidth} from '../../../domain/shared.ts'
-import {WC3_ABILITIES} from '../../../units/wc3-catalog.ts'
+import {eventArt,revivals} from './pkb-cues.mjs'
+import {WC3_ABILITIES,WC3_UNIT_SPECS} from '../../../units/wc3-catalog.ts'
 import {wc3HeroArt,wc3SpellAnchors} from '../../models/wc3/assets.ts'
 import {HeroResources} from './hero-resources.mjs'
 import {getObjectWorldMatrix} from '../../models/wc3/pose-cache.mjs'
@@ -108,7 +109,7 @@ export class HeroRelease extends HeroResources {
   // from a visible, already resolved recipient or a successful spawn.
   cue(f,time) {
     const id=f.spellId
-    if(!this.enabled || !wc3HeroArt[id])return
+    if(!this.enabled || (!wc3HeroArt[id] && !eventArt[id] && id!=='Arev'))return
     this.request(id)
     const start=this.brush.floor(new T.Vector3(f.x,0,f.y),1)
     const p=this.brush.floor(new T.Vector3(f.tx??f.x,0,f.ty??f.y),f.targetAir?62:1)
@@ -129,7 +130,7 @@ export class HeroRelease extends HeroResources {
   }
 
   beginFrame(time,bounds){
-    this.begin()
+    this.begin(time,bounds)
     let keep=0
     for(const c of this.cues) {
       const t=time-c.born
@@ -143,6 +144,11 @@ export class HeroRelease extends HeroResources {
       this.cues[keep++]=c
       if(t<0 || offscreen(c.p,bounds))continue
       const {id,p,seed,life}=c
+      if(id==='Arev' || eventArt[id]){
+        const key=id==='Arev'?revivals[WC3_UNIT_SPECS[actor?.e?.kind]?.race]:eventArt[id]
+        if(key)this.pkb.render(key,p,null,t,life,1,seed,actor?.body?.pkbTint)
+        continue
+      }
       if(id==='Aneu'||id==='Ane2'||id==='Aall'){
         this.render('aneucaster',this.anchor(id,'aneucaster',c.source,point.copy(c.start).setY(c.start.y+72)),null,t,life,1,seed)
         this.render('aneutarget',this.anchor(id,'aneutarget',c.target,point.copy(p).setY(p.y+(actor?.body?.bounds?.maxY??32)+5)),null,t,life,1,seed)
@@ -323,6 +329,10 @@ export class HeroRelease extends HeroResources {
   // the old composition available for uninstalled or emitter-only cases.
   cast(s,t) {
     const {id,start,p,life,seed,phase}=s
+    if(id==='AOww' && this.pkb.activeActors.has(s.source))return true
+    if(id==='Ambt' || (id==='AIrc' && phase!=='hit')){
+      if(this.pkb.render(eventArt[id],p,null,t,life,1,seed))return true
+    }
     if(!this.enabled || !wc3HeroArt[id] || s.plan.shape==='interrupt')return false
     const hit=phase==='hit'
     const show=(key,at=p,scale=1)=>{

@@ -116,6 +116,7 @@ export async function loadPlumes(root,sites,loader,relief){
     const bounds=camera.bounds()
     for(const {x,z,p,id,base,surface,seed} of emitters){
       if(x<bounds.x-190||x>bounds.x+bounds.w+190||z<bounds.y-160||z>bounds.y+bounds.h+320)continue
+      if(p.pkbOwned)continue
       const k=p.scale,t=time+seed
       const flow=wind?.sample(time,[x,z])
       const vx=(flow?.x??0)*(flow?.gust??0),vz=(flow?.z??0)*(flow?.gust??0)

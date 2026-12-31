@@ -1,3 +1,4 @@
+import {playPkbAction} from './pkb-actions.mjs'
 import {drawAuras,drawProc,procStyle} from './auras.mjs'
 import {HZ,impaleTravelTicks,wcWaveProfile,wcWaveTicks,WC_POINT_WAVES} from '../../../domain/shared.ts'
 import {searingAfterglow} from './searing-arrow.mjs'
@@ -157,6 +158,7 @@ export class WarcraftEffects {
     this.models=new CombatModels(scene,loader)
     this.heroArt=new HeroRelease(scene,loader,actors,this.b,this.models)
     this.models.heroParticles=this.heroArt.particles
+    this.impale.pkb=this.heroArt.pkb
     // The same offscreen curtain waits on pending before initialising the
     // atlas texture. Include its image decode, even for procedural spells.
     if (this.b.loading) {
@@ -511,7 +513,8 @@ export class WarcraftEffects {
       ((plan.shape==='twin' && !!body?.glaive) ||
        Math.abs(time-(this.bladeTracks.get(f.shooterId)?.drawnAt??-9))<.09)
     this.push({start:origin,p,plan,pal,radius:f.radius??0,life,travel,key,projectileKey,born,flight:true,
-      weaponRaw:f.sourceKind?.slice(4),weaponSlot:f.weaponSlot,orb:f.orb,attackSpellId:f.attackSpellId,
+      ugcRawcode:shooter?.e?.ugcRawcode,ugcModel:shooter?.e?.ugcModel,
+      pkbTint:body?.pkbTint,weaponRaw:f.sourceKind?.slice(4),weaponSlot:f.weaponSlot,orb:f.orb,attackSpellId:f.attackSpellId,
       releaseId:f.id,confirmed:f.hitDamage>0||this.confirmed.has(f.id),
       needsHit:f.trackedMissile===true,
       landed:!!fatal,missed:f.releaseOnly||f.hitDamage===0,hop:f.missileIndex??0,boneRibbon:liveBlade,
@@ -523,8 +526,8 @@ export class WarcraftEffects {
     const cache=(this.frameCache ??= new FrameEffectsCache())
     b.reset()
     this.models.begin()
-    this.impale?.draw(time,bounds)
     this.heroArt?.beginFrame(time,bounds)
+    this.impale?.draw(time,bounds)
     const visible=this.visible
     this.contacts.clear()
     visible.length=0
@@ -608,7 +611,10 @@ export class WarcraftEffects {
       // A dense 56-unit fight peaked below the old 48-effect threshold.
       // Preserve cast silhouettes and projectile cores, shed side particles.
       const crowded=visible.length>=28
-      if(crowded)cache.sortVisible(visible,time,priority)
+      if(crowded){
+        cache.sortVisible(visible,time,priority)
+        if(this.heroArt?.pkb)this.heroArt.pkb.limit=Math.min(this.heroArt.pkb.limit,Math.max(80,Math.floor(8500/visible.length)))
+      }
       for(let i=0;i<visible.length;i++){
         const s=visible[i],t=time-s.born
         const overlap=s.target!=null && (s.plan.mode==='contact'||s.flight && t>=s.travel)
@@ -621,6 +627,7 @@ export class WarcraftEffects {
           groundResidue(b,s,t)
           continue
         }
+        if(playPkbAction(this.heroArt?.pkb,s,s.p,null,t,s.life,s.seed))continue
         if(!s.flight && s.id && this.heroArt?.cast(s,t))continue
         if(s.plan.sc){
           drawCampaignSpell(b,s,t)
@@ -641,7 +648,7 @@ export class WarcraftEffects {
           if(s.hand && s.plan.shape!=='net' && t<.36 && s.start.distanceTo(s.p)>30)spark(b,s.start,s.pal,t/.36,18,s.seed,5)
           field(b,this.models,s,s.p,t,alpha)
         }
-        if(!s.reduced && !s.projectileKey && !s.attackSpellId && s.plan.shape!=='arrow' &&
+        if(!s.reduced && !s.pkbPlayed && !s.projectileKey && !s.attackSpellId && s.plan.shape!=='arrow' &&
             (s.id || s.weaponRaw) && s.id!=='AHfa')nativeAccents(b,s,t)
       }
       b.reserve(0)

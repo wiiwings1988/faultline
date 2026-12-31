@@ -4,11 +4,20 @@ import * as T from 'three'
 import {colorForTeam} from '../../../domain/shared.ts'
 import {displayColorForTeam} from '../../team-palette.ts'
 import {WC3_UNIT_SPECS} from '../../../units/wc3-catalog.ts'
-import {wc3ModelPacks, wc3PortraitPacks} from './assets.ts'
+import {PkbPlayer} from '../../stage/wc3-effects/pkb-player.mjs'
+import {wc3PkbIndex,wc3ModelPacks, wc3PortraitPacks} from './assets.ts'
 import {disposeRig, loadWc3Pack} from './load.mjs'
 
 export const wcPortraitProvider = {
-  load: loadWc3Pack, create: createWcPortrait, release: disposeRig, limit: 6,
+  async load(loader,file){
+    const asset=await loadWc3Pack(loader,file)
+    if(wc3PkbIndex && file.includes('/portrait-')){
+      asset.pkbLoader=loader
+      asset.pkbKey=file.slice(file.lastIndexOf('/')+1,-3)
+    }
+    return asset
+  },
+  create:createWcPortrait, release:disposeRig, limit:6,
 }
 
 export function portraitPack(kind) {
@@ -129,6 +138,17 @@ export function createWcPortrait(asset,ibl) {
   const target=new T.Vector3(), tint={value:new T.Color()}
   const rim=studio(root,scene,tint)
   const mixer=new T.AnimationMixer(root)
+  let player,subject,actors
+  if(asset.pkbKey){
+    player=new PkbPlayer(scene,asset.pkbLoader,true)
+    const body={kind:asset.pkbKey,root,rig:root,pkbTint:tint.value}
+    root.traverse(node=>{if(!body.skeleton && node.skeleton)body.skeleton=node.skeleton})
+    subject={body,e:{id:0,hp:1},base:root}
+    actors=new Map([[0,subject]])
+    // Skin loading need not wait for the particles. The radio renderer
+    // is independent of the field so each owns its own draw buffers.
+    void player.prepare([asset.pkbKey])
+  }
   let last=-1, owner, form, idle=[], talk=[], reply, replyStart=0, previousSpeaking=false, weight=0, count=0
   const bind=clip=>({action:mixer.clipAction(clip).play(),duration:clip.duration,start:meta?.starts[clip.name]??0})
   function layer(track,t,amount) {
@@ -187,10 +207,19 @@ export function createWcPortrait(asset,ibl) {
       rim.intensity=2.2+.22*Math.sin(t*1.23)+.38*weight
       tint.value.set(displayColorForTeam(team, colorForTeam(team)))
       scene.environment=ibl.texture ?? ibl.update(renderer,{style:'facility',weather:'clear'})
+      if(player?.batch){
+        const active=weight>.5?reply:blend>.5?accent:idle[0]
+        subject.body.anim=active?.action
+        subject.body.active=active?.action.getClip()
+        camera.updateMatrixWorld(true)
+        player.begin(camera,actors,time,null,true)
+        player.finish()
+      }
       renderer.render(scene,camera)
     },
     dispose() {
       mixer.stopAllAction()
+      player?.dispose()
       mixer.uncacheRoot(root)
       disposeRig(asset)
     },

@@ -290,6 +290,8 @@ npm run build
 
 ## 工程架构与开发者文档
 
+[魔兽本地 PKB 粒子转换、绑定与验证](tools/wc3/pkfx/README.md)
+
 - **玩法设计入口**：[双模式与设计进展](docs/gameplay/README.md) · [Frontier Defense（边境防线）](docs/gameplay/frontier-defense/README.md)（新模式，设计讨论阶段）。
 - **双线程确定性架构**：`src/domain/` 以 **20 Hz 固定时间步**在独立 Web Worker 内推进寻路、采集、建造、视野迷雾与伤害结算；`src/presentation/` 仅消费只读玩家快照渲染 WebGL 2 舞台与 HUD，严禁表现层反向污染模拟状态（详见[《三维训练场架构规范》](docs/Training-Architecture.md)）。
 - **渐进流式资产管线**：构建器在内存期为高模贴图注入 `64px ~ 128px` 微缩 WebP 底图，配合 `AssetDecodeWorker` 子线程零拷贝 `ImageBitmap` 解码、每帧微预算 `initTexture` 显存热替换、`KHR_parallel_shader_compile` 异步着色器预热及 `TechTreeStreamDirector` 科技树三级预测加载。

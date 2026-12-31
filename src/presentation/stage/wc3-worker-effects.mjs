@@ -153,16 +153,19 @@ export class Wc3WorkerEffects {
     const fx=this.data.points.uaco, light=this.glow
     const k=.67+.13*Math.sin(phase*6)+pulse*.33
     for (const key of ['Acolyte_Cast1','Acolyte_Cast']) {
+      if (body.pkbActive?.has(key)) continue
       const p=pivot(body,fx[key])
       if (p) light.sprite('hand',p,28,28,0x6effa2,k)
     }
     const p=pivot(body,fx.Acolyte_CastRune)
     if (!p) return
     const [width,,depth]=this.data.circle
-    light.ground('rune',p,34,34,0x5ae9a9,.52,phase*.4,heightAt)
+    // Abgm.Effectart is a distinct ground mesh, not a CORN particle.
     if (e.work.action==='harvest' && e.boundSlot!=null) {
       light.ground('mine',base.position,width,depth,0x90ffcf,.74,0,heightAt)
     }
+    if (body.pkbActive?.has('Acolyte_CastRune')) return
+    light.ground('rune',p,34,34,0x5ae9a9,.52,phase*.4,heightAt)
     tip.copy(p).addScaledVector(up,37)
     light.strip('beam',tip,p,38,0x64f9a4,k*.55)
   }
@@ -172,10 +175,12 @@ export class Wc3WorkerEffects {
     const p=pivot(body,tree ? fx.Wisp_Working : fx.Wisp1)
     if (!p) return
     // The base wisp already owns an aura. Add only the work emitters.
-    if (tree) p.y+=body.wisp.root.position.y
-    const size=23+(phase%1)*23
-    this.glow.sprite(tree?'spiral':'ring',p,size,size,0x81ffb8,1-phase%1,phase*2)
-    this.glow.sprite(tree?'glow':'lit',p,25,25,0x91ffbe,.63+pulse*.45)
+    if (!body.pkbActive?.has(tree?'Wisp_Working':'Wisp1')) {
+      if (tree) p.y+=body.wisp.root.position.y
+      const size=23+(phase%1)*23
+      this.glow.sprite(tree?'spiral':'ring',p,size,size,0x81ffb8,1-phase%1,phase*2)
+      this.glow.sprite(tree?'glow':'lit',p,25,25,0x91ffbe,.63+pulse*.45)
+    }
     if (!tree) return
     const y=heightAt?.(tree.x,tree.y)??0
     const angle=time*1.94+e.id*2.39996
@@ -245,20 +250,20 @@ export class Wc3WorkerEffects {
     const light=this.glow,fx=this.data.points
     const k=.63+.13*Math.sin(phase*5)+pulse*.32
     if (body.kind==='wc3_ngol' && (e.activeWorkers ?? e.workers)) {
-      const mouth=pivot(body,fx.ngol.GM_Working)
+      const mouth=!body.pkbActive?.has('GM_Working') && pivot(body,fx.ngol.GM_Working)
       if (mouth) {
         light.sprite('lit',mouth,38,38,0xffc053,k)
         light.strip('beam',tip.copy(mouth).addScaledVector(up,30),mouth,40,0xffb34e,k)
       }
-      const book=pivot(body,fx.ngol.ItemBookGlow)
+      const book=!body.pkbActive?.has('ItemBookGlow') && pivot(body,fx.ngol.ItemBookGlow)
       if (book) {
         light.sprite('hand',book,22,22,0xffd45a,k)
         light.sprite('cross',book,34,34,0xffe9a5,k,phase*.65)
       }
     } else if (body.kind==='wc3_ugol' && (e.activeWorkers ?? e.workers)) {
-      const crystal=pivot(body,fx.ugol.HauntedMine_Glow)
+      const crystal=!body.pkbActive?.has('HauntedMine_Glow') && pivot(body,fx.ugol.HauntedMine_Glow)
       if (crystal) light.sprite('glow',crystal,54,54,0x58ffb0,k)
-      const crypt=pivot(body,fx.ugol.CryptStand)
+      const crypt=!body.pkbActive?.has('CryptStand') && pivot(body,fx.ugol.CryptStand)
       if (crypt) light.sprite('ember',crypt,52,62,0x55ffa1,.64,0,Math.floor(phase*12)%8)
     } else if (body.mine) {
       // Replace each existing procedural satellite position, never stack
@@ -269,7 +274,7 @@ export class Wc3WorkerEffects {
         if (node) channelWisp(light,body.mine,node,this.data.wispOffset,phase+i*.36)
       }
     } else if (body.kind==='wc3_usap' && e.sacrificing) {
-      const pool=pivot(body,fx.usap.SacrificialPit_Working)
+      const pool=!body.pkbActive?.has('SacrificialPit_Working') && pivot(body,fx.usap.SacrificialPit_Working)
       if (!pool) return
       light.sprite('lit',pool,50,50,0x87ffc5,k)
       light.strip('beam',tip.copy(pool).addScaledVector(up,59),pool,38,0x60ffb1,k)
@@ -279,7 +284,7 @@ export class Wc3WorkerEffects {
         light.sprite('ghost',mote,19,35,0x85ffbe,Math.sin(t*Math.PI)*.7,Math.sin(a)*.3)
       }
     } else if (body.kind==='wc3_hlum' && body.action==='stand work') {
-      const saw=pivot(body,fx.hlum.Lumber_Saw)
+      const saw=!body.pkbActive?.has('Lumber_Saw') && pivot(body,fx.hlum.Lumber_Saw)
       if (saw) this.chips(saw,phase%.36,true,0xffce7b,e.id)
     }
   }

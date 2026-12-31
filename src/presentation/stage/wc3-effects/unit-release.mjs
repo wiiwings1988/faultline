@@ -60,7 +60,7 @@ export function drawUnitSpell(art,s,t,origin) {
     }
     case 'Aply': {
       const fall=art.models.render('wcfx_sAply',p,null,t,1.1)
-      draw('polymorphtarget',p,1,.9)
+      if(!art.pkb?.render('polymorphfallingsheepart',p,null,t,1.1,1,seed))draw('polymorphtarget',p,1,.9)
       return draw('polymorphdoneground',p,1,1.25)||fall
     }
     case 'ACsw':case 'Aslo':

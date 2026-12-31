@@ -363,6 +363,7 @@ export class Observer {
         const blocked = sc2TrainList(kind).filter(item=>!world.heroes.canTrain(team,item.kind))
         if (blocked.length) view.unavailableHeroes = blocked.map(item=>item.kind)
       }
+      if (e.unsummoning) view.unsummoning = true
       const job = world.rules && factionJob(e)
       if (e.rootTicks) {
         view.factionJob = e.uprooted ? '扎根' : '拔根'

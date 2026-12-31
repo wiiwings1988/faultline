@@ -2,6 +2,10 @@
 
 2026-12-27 · 仅用于本机开发看样。输入是制作人提供的 Warcraft III Reforged 1.36.1.21015 本地数据，引用统一标为 `PLACEHOLDER_WC3`。整局入口为 [StarCraft3.html](../../../../StarCraft3.html)。玩法规则见[七族对战](../../../../docs/gameplay/WC-SC-Compatibility.md)。
 
+## 2026-12-31 · 重制版 PKB
+
+有原始节点和对应场景事件时优先回放真实粒子轨迹，原始网格与非粒子动画保留。武器槽、技能、角色骨骼、头像和地图分别解析，缺少本地资源时保留既有表现。[生成、适配和专项记录](../../../../tools/wc3/pkfx/README.md)。
+
 ## 祭坛及酒馆英雄技能
 
 [逐英雄核对表](../../../../docs/gameplay/WC3-Hero-Release.md)列出 96 项技能、目标与落点、弹道、光束、原生模型和粒子来源。构建由 [wc3-hero-art-packs.mjs](../../../../scripts/wc3-hero-art-packs.mjs) 管理本机资源转换，按需加载，模型与贴图不进模拟或联机命令。

@@ -1,5 +1,6 @@
 import {point,polar,sat,hash} from './brush.mjs'
 import {drawSpellLanding,drawSpellTravel} from './spell-art.mjs'
+import {orbArt} from './pkb-cues.mjs'
 import {searingFlight} from './searing-arrow.mjs'
 import {drawWeaponProjectile} from './weapon-art.mjs'
 import {drawOrbFlightAccent,drawOrbContactAccent} from './weapon-shared.mjs'
@@ -105,7 +106,8 @@ function arcPoint(s,t,to){
 
 export function projectile(b,models,s,to,age,heroArt) {
   if((s.attackSpellId??s.id)==='AHfa')return searingFlight(b,s,to,age,heroArt)
-  if(s.attackSpellId || s.projectileKey){
+  const original=s.key && s.travel>0 && heroArt?.pkb?.ready(s.key)
+  if(s.attackSpellId || s.projectileKey || original){
     const impact=age-s.travel
     if(impact>=0 && s.missed)return
     const u=s.travel>0?sat(age/s.travel):1
@@ -114,13 +116,21 @@ export function projectile(b,models,s,to,age,heroArt) {
     tangent.subVectors(to,s.start)
     tangent.y+=4*s.arch*(1-2*u)
     tangent.normalize()
-    if(s.projectileKey && heroArt?.enabled &&
-        heroArt.particles.render(s.projectileKey,head,tangent,age,impact<0?Infinity:Math.max(.0001,s.travel),1,s.seed)){
+    const nativeKey=s.projectileKey || (original?s.key:null)
+    if(nativeKey && heroArt?.enabled &&
+        heroArt.particles.render(nativeKey,head,tangent,age,impact<0?Infinity:Math.max(.0001,s.travel),1,s.seed,s.pkbTint)){
+      if(!s.projectileKey && original){
+        s.pkbPlayed=true
+        if(impact<0)models.render(s.key,head,tangent,age,s.travel,1)
+      }
       // A real equipment orb can supplement a physical arrow. The colour
       // marker for an autocast attack is not a second equipment payload.
       if(!s.id && !s.attackSpellId && s.orb){
-        if(impact<0)drawOrbFlightAccent(b,head,tangent,age,s,bolt)
-        else drawOrbContactAccent(b,to,impact/.28,s,bolt)
+        const key=orbArt[s.orb]?.[impact<0?0:1]
+        if(!key || !heroArt.pkb?.render(key,head,tangent,impact<0?age:impact,impact<0?Infinity:.35,1,s.seed)){
+          if(impact<0)drawOrbFlightAccent(b,head,tangent,age,s,bolt)
+          else drawOrbContactAccent(b,to,impact/.28,s,bolt)
+        }
       }
       if(impact>=0 && (s.id||s.attackSpellId))heroArt.landing(s,to,impact)
       return

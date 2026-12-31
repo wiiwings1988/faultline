@@ -442,6 +442,7 @@ export type Entity = Pos & {
   tunnelExitReady?: boolean
   firstHeroFree?: boolean
   unavailableHeroes?: Kind[]
+  unsummoning?: true
   factionJob?: string
   sacrificing?: true
   work?: {action:'harvest'|'build'|'repair',target:number,resource?:WorkerResource}

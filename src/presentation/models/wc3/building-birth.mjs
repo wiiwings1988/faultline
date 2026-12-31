@@ -85,6 +85,7 @@ class BirthLink {
   parts=[]
   constructor(library,model,team) {
     const gltf=library.models.get(model)
+    this.model=model
     this.key=model+':'+team
     this.rig=cloneRig(gltf.scene)
     this.root.add(this.rig)
@@ -276,9 +277,15 @@ export class BuildingBirth {
     this.link=library.take(form.model,body.team)
     const anchor=body.rig.getObjectByName(T.PropertyBinding.sanitizeNodeName(form.anchor)) ?? body.rig
     anchor.add(this.link.root)
-    if (!body.dead) this.fx=spec.race==='wc_undead'
-      ? createUndeadBirthFx(this.link.root,this.code,library.undeadFx,this.teamColor)
-      : createFactionBirthFx(body.rig,this.code,library.factionFx,this.teamColor,body)
+    if (body.dead) return
+    const undead=spec.race==='wc_undead'
+    const parent=undead ? this.link.root : body.rig
+    const start=parent.children.length
+    this.fx=undead ? createUndeadBirthFx(parent,this.code,library.undeadFx,this.teamColor)
+      : createFactionBirthFx(parent,this.code,library.factionFx,this.teamColor,body)
+    // Capture only this attachment's optional particle cards. Keep the
+    // birth shell, portals, animated material layers and team meshes intact.
+    this.fallbackCards=parent.children.slice(start)
   }
 
   update(spec,progress,time) {
@@ -289,11 +296,20 @@ export class BuildingBirth {
     }
     for (const {mesh,layer} of this.parts) animateLayer(mesh,layer,progress*60000)
     for (const mesh of this.hidden) mesh.visible=false
+    this.progress=progress
+    this.clock=time
     this.link?.sample(progress,this.body.flash)
     if (this.body.dead) {
       this.fx?.dispose()
       this.fx=null
-    } else this.fx?.update(progress,time)
+    } else if(!this.pkbOwned)this.fx?.update(progress,time)
+  }
+
+  usePkb(active) {
+    if (!this.fx || this.pkbOwned===active) return
+    this.pkbOwned=active
+    if (active) for(const mesh of this.fallbackCards)mesh.visible=false
+    else this.fx.update(this.progress,this.clock)
   }
 
   warmup(holder) {
@@ -313,6 +329,8 @@ export class BuildingBirth {
     if (this.body.spec.ancient && !this.body.dead) this.body.rig.scale.setScalar(fieldModelScale(this.body.spec))
     this.fx?.dispose()
     this.fx=null
+    this.fallbackCards=undefined
+    this.pkbOwned=false
     if (this.link) this.library.release(this.link)
     this.link=null
     for (const mesh of this.hidden) mesh.visible=mesh.scale.x>.001

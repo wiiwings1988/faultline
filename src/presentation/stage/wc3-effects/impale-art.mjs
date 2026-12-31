@@ -3,6 +3,7 @@
 import * as T from 'three'
 import {wc3ImpalePack} from '../../models/wc3/assets.ts'
 import {ImpaleParticles} from './impale-particles.mjs'
+const axis=new T.Vector3()
 
 const up=new T.Vector3(0,1,0), unitScale=new T.Vector3(1,1,1)
 const slots={miss:80,hit:160}
@@ -212,7 +213,11 @@ export class ImpaleArt {
       joint.mesh.setMatrixAt(index,matrix.compose(position,rotation,unitScale))
       joint.mesh.count=index+1
     }
-    this.particles.emit(event,rig.emitter,t,rig===this.hitRig)
+    const key=rig===this.hitRig?'impalehittarget':'impalemisstarget'
+    if(!this.pkb?.render(key,position.set(event.x,event.ground,event.z),axis.set(0,0,1).applyQuaternion(event.heading),
+        t,rig.duration,1,event.born+'@'+event.x+','+event.z)){
+      this.particles.emit(event,rig.emitter,t,rig===this.hitRig)
+    }
   }
 
   finish(){
@@ -232,7 +237,7 @@ export class ImpaleArt {
     if(this.warming && this.root.parent===this.warming)return
     if(!this.active.length && !this.root.visible)return
     if(this.root.parent!==this.scene)this.scene.add(this.root)
-    if(!this.changed && this.time===time && bounds?.x===this.x && bounds?.y===this.z &&
+    if(!this.pkb?.enabled && !this.changed && this.time===time && bounds?.x===this.x && bounds?.y===this.z &&
        bounds?.w===this.w && bounds?.h===this.h)return
     this.time=time
     this.x=bounds?.x

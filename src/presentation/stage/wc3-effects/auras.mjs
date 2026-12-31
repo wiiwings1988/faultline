@@ -167,7 +167,8 @@ export function drawAuras(b,actors,time,bounds,palettes,models,reduced=false,her
     if(campaign)drawCampaignStatus(b,e,bodyBase,time,palettes,reduced)
     if(plague){
       const row=e.kind==='wc3_uplg'?'Aap2':'Aap1'
-      if(row!=='Aap1'||!heroArt?.has('plaguecloudcaster'))diseaseCloud(b,p,time+2,e.id,WC3_ABILITIES[row].levelStats[0].area*.375,row==='Aap1'?.74:1)
+      const native=row==='Aap2' ? heroArt?.pkb?.render('plaguecloud',p,null,time,Infinity,1,e.id) : heroArt?.has('plaguecloudcaster')
+      if(!native)diseaseCloud(b,p,time+2,e.id,WC3_ABILITIES[row].levelStats[0].area*.375,row==='Aap1'?.74:1)
     }
     const phase=time*.74+(e.id??0)*2.4
     for (const id of view?.auraIds??[]) {

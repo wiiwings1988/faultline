@@ -122,6 +122,7 @@ export class MoonWell {
     this.assets=assets
     this.ready=assets.prepare()
     this.releases=[]
+    this.serial=0
   }
 
   mount(rig) {
@@ -152,7 +153,7 @@ export class MoonWell {
     // alone must never play the caster or the recipient effect.
     const events=this.releases
     if(events.length===4)events.shift()
-    events.push({time,life,mana,level:this.fill??0})
+    events.push({time,life,mana,level:this.fill??0,serial:++this.serial})
     this.lastDraw=undefined
   }
 
@@ -196,8 +197,20 @@ export class MoonWell {
     this.assets.sample(time)
     this.water.visible=this.rim.visible=level>0
     this.water.position.y=this.rim.position.y=level*height
-    this.particles.draw(time,level,height,id,releases)
+    if(!this.pkbOwned)this.particles.draw(time,level,height,id,releases)
   }
+
+  // The water level, KMTF animation and rim are independent of the two
+  // particle graphs. Missing graphs retain their own fallback cards only.
+  usePkb(time,id,pond,burst) {
+    if(!this.group || !(pond || burst || this.pkbOwned))return
+    this.pkbOwned=pond || burst
+    const level=pond?0:this.fill??0
+    if(!level && (burst || !this.releases.length))this.particles.mesh.visible=false
+    else this.particles.draw(time,level,height,id,burst?[]:this.releases)
+  }
+
+  get lift(){return height}
 
   warmup() {
     if(!this.group)return

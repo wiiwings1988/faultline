@@ -318,6 +318,7 @@ export class HeroRuntime {
       a.energy = Math.min(a.maxEnergy,Number(data.C)<0 ? f.manaAtDeath : Number(data.C))
     }
     if (f.auto) w.emitSpell(a,f.auto,a,1,48,a)
+    else if (f.altar !== undefined && isWc3Kind(a.kind)) heroCue(w,a,'Arev',a,'spawn',1.8)
     this.fallen.splice(this.fallen.indexOf(f),1)
     w.emit('ready',a)
     return true

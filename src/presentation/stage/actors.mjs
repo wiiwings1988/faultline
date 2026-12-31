@@ -1,5 +1,6 @@
 import * as T from 'three'
 import {Sc2WorkerEffects} from './sc2-worker-effects.mjs'
+import {queuePkbCancel,ownsPkbCasualty} from './wc3-effects/pkb-casualties.mjs'
 import {Wc3WorkerEffects} from './wc3-worker-effects.mjs'
 import {skinForRoster} from '../roster.ts'
 import {suitVersion} from '../models/marauder/rig.mjs'
@@ -152,6 +153,7 @@ export class ActorLayer {
     this.authored = []
     this.wc3 = new Wc3ModelFactory(chunkLoader)
     this.wcEffects = new WarcraftEffects(scene,surfaceHeightAt,crispVfx,chunkLoader,this.actors)
+    this.wcEffects.heroArt.pkb.fallen=this.fallen
     this.wc3.setBladeSweep((id,tracks,time,tone,meta)=>this.wcEffects.bladeSweep(id,tracks,time,tone,meta))
     this.sc2 = new Sc2ModelFactory(chunkLoader, surfaceHeightAt, this.wc3)
     this.wcEffects.campaignArt=(id,start,end,time,options)=>
@@ -705,6 +707,8 @@ export class ActorLayer {
       }
       if (f.type === 'blast' && f.subject) lethal.add(f.subject.id)
       else if (f.type === 'hit' && f.subject && f.hitDamage > 0) hasDamagingHit = true
+      if(f.style==='wc_build_cancel' && f.siteId!=null &&
+          queuePkbCancel(this.wcEffects.heroArt.pkb,f,this.actors.get(f.siteId),time))continue
       if(f.wcRace!=='wc_orc'||f.siteId==null)continue
       const body=this.actors.get(f.siteId)?.body
       if(!body)continue
@@ -764,7 +768,8 @@ export class ActorLayer {
         (f.subject.flying ? FLY_ELEVATION : 0)
       if (loss && style !== 'rupture' && style !== 'shatter') {
         const dt = f.deathType ?? (f.cause === 'fire' ? 'fire' : f.cause === 'explosive' ? 'blast' : 'normal')
-        if (wc && !wc.building && !wc.attributes.includes('Mechanical') &&
+        const nativeLoss=wc && ownsPkbCasualty(this.wcEffects.heroArt.pkb,f,actor)
+        if (wc && !nativeLoss && !wc.building && !wc.attributes.includes('Mechanical') &&
             ['normal','blast','squish','eviscerate'].includes(dt)) {
           this.impacts.emit(contactStyle(hitSurface,f),f,wc.r,height,id,time,groundY)
         } else if (!wc && !mechanicalForm && isBiologicalKind(kind)) {
@@ -783,7 +788,7 @@ export class ActorLayer {
           const burstDelay = isBuilding ? 0 : this.sc2.getUnitDeathBurstDelay(kind,id,dt,actor?.modelTag?.slice(4))
           const fxKind = mechanicalForm ? (actor.modelTag === 'sc2:scx_odin' ? 'sc2_thor' : 'sc2_stalker') : kind
           this.sc2.vfx.emitUnitDeathExplosion(this.scene, fxKind, f.x, groundY, f.y, id, time + burstDelay, dt, heading(f.subject))
-        } else if (!isSc2Kind(kind) && style === 'explode') {
+        } else if (!nativeLoss && !isSc2Kind(kind) && style === 'explode') {
           this.sc2.vfx.emitHeroExplosion(
             this.scene,
             f.x,
