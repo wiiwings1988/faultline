@@ -1,0 +1,99 @@
+[
+  {
+    "view": "ridge",
+    "name": "ridge",
+    "center": [
+      60,
+      38
+    ],
+    "pan": [
+      3.6,
+      1
+    ],
+    "seconds": 6
+  },
+  {
+    "view": "frost",
+    "name": "frost",
+    "center": [
+      27,
+      95
+    ],
+    "pan": [
+      3,
+      0
+    ],
+    "seconds": 6
+  },
+  {
+    "view": "outpost",
+    "name": "outpost",
+    "center": [
+      97,
+      45
+    ],
+    "pan": [
+      3.5,
+      -1
+    ],
+    "seconds": 6
+  },
+  {
+    "view": "wall",
+    "name": "wall",
+    "center": [
+      101.5,
+      111
+    ],
+    "pan": [
+      1,
+      3
+    ],
+    "seconds": 6
+  },
+  {
+    "view": "ford",
+    "name": "ford",
+    "center": [
+      48,
+      61
+    ],
+    "pan": [
+      1.5,
+      2
+    ],
+    "seconds": 6
+  },
+  {
+    "view": "ridge",
+    "name": "snow-ridge",
+    "center": [
+      60,
+      38
+    ],
+    "pan": [
+      3.6,
+      1
+    ],
+    "seconds": 6,
+    "weather": "snow",
+    "intensity": 0.88,
+    "waitCover": 1
+  },
+  {
+    "view": "frost",
+    "name": "snow-frost",
+    "center": [
+      27,
+      95
+    ],
+    "pan": [
+      3,
+      0
+    ],
+    "seconds": 6,
+    "weather": "snow",
+    "intensity": 0.88,
+    "waitCover": 1
+  }
+]

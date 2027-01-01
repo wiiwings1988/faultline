@@ -1,0 +1,116 @@
+[
+  {
+    "name": "camp-basic",
+    "view": "center",
+    "center": [
+      91.6,
+      139.17,
+      8.6
+    ],
+    "pan": [
+      3,
+      1
+    ],
+    "settle": 1550,
+    "seconds": 6.2,
+    "mode": "basic"
+  },
+  {
+    "name": "camp",
+    "view": "center",
+    "center": [
+      91.6,
+      139.17,
+      8.6
+    ],
+    "pan": [
+      3,
+      1
+    ],
+    "settle": 1550,
+    "seconds": 6.2,
+    "mode": "production"
+  },
+  {
+    "name": "arch-basic",
+    "view": "center",
+    "center": [
+      73,
+      103,
+      8
+    ],
+    "pan": [
+      3,
+      1
+    ],
+    "settle": 1550,
+    "seconds": 6.2,
+    "mode": "basic"
+  },
+  {
+    "name": "arch",
+    "view": "center",
+    "center": [
+      73,
+      103,
+      8
+    ],
+    "pan": [
+      3,
+      1
+    ],
+    "settle": 1550,
+    "seconds": 6.2,
+    "mode": "production"
+  },
+  {
+    "name": "rim-basic",
+    "view": "center",
+    "center": [
+      119,
+      67.3,
+      6.4
+    ],
+    "pan": [
+      2,
+      -2
+    ],
+    "settle": 1550,
+    "seconds": 6.2,
+    "mode": "basic"
+  },
+  {
+    "name": "rim",
+    "view": "center",
+    "center": [
+      119,
+      67.3,
+      6.4
+    ],
+    "pan": [
+      2,
+      -2
+    ],
+    "settle": 1550,
+    "seconds": 6.2,
+    "mode": "production"
+  },
+  {
+    "name": "rain",
+    "view": "center",
+    "center": [
+      91.6,
+      139.17,
+      8.6
+    ],
+    "pan": [
+      3,
+      1
+    ],
+    "settle": 4150,
+    "seconds": 6.2,
+    "mode": "production",
+    "weather": "rain",
+    "intensity": 0.84
+  }
+]

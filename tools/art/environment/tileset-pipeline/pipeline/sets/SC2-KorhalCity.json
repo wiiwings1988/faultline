@@ -1,0 +1,12 @@
+{
+  "game": "SC2",
+  "tileset": "KorhalCity",
+  "biome": "badlands",
+  "scatterScale": [
+    0.75,
+    1
+  ],
+  "seed": 20270103,
+  "siteEffects": true,
+  "roleOverrides": {}
+}

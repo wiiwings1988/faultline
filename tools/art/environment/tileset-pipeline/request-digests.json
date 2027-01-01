@@ -1,0 +1,10 @@
+{
+  "sc2.txt": {
+    "sha256": "19afaf80aafd46d37f888aefa5069c8f17dc311510ec224c88519ea5b569f2e6",
+    "paths": 1574
+  },
+  "wc3.txt": {
+    "sha256": "1b519391e7ced9bdc7657f7b7775e4513e72ba2a459057eb41fd1bed18228074",
+    "paths": 293
+  }
+}

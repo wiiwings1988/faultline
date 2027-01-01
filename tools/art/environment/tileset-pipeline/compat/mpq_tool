@@ -1,0 +1,36 @@
+#!/bin/sh
+export NODE_DISABLE_COMPILE_CACHE=1
+exec node --input-type=module - "$0" "$@" <<'NODE'
+import { readFile, realpath, writeFile } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const [script, action, map, requestedMember, output, ...extra] = process.argv.slice(2);
+const members = new Map([
+  ['W3E', 'WAR3MAP.W3E'],
+  ['WPM', 'WAR3MAP.WPM'],
+  ['DOO', 'WAR3MAP.DOO'],
+]);
+
+try {
+  if (action !== 'extract' || !map || !requestedMember || !output || extra.length) {
+    throw new Error('usage: mpq_tool extract MAP MEMBER OUT');
+  }
+
+  const name = requestedMember.toUpperCase();
+  const member = members.get(name.startsWith('WAR3MAP.') ? name.slice(8) : name);
+  if (!member) throw new Error('supported members: WAR3MAP.W3E, WAR3MAP.WPM, WAR3MAP.DOO');
+
+  const tools = dirname(await realpath(script));
+  const moduleUrl = pathToFileURL(resolve(tools, '../../src/platform/mpq.ts'));
+  const { readLayoutMember } = await import(moduleUrl.href);
+  const bytes = await readLayoutMember(await readFile(map), member);
+  if (!(bytes instanceof Uint8Array)) {
+    throw new Error(`member ${member} is missing or did not return bytes`);
+  }
+  await writeFile(output, bytes);
+} catch (error) {
+  console.error(`mpq_tool: ${error.message ?? error}`);
+  process.exitCode = 1;
+}
+NODE

@@ -1,0 +1,50 @@
+[
+  {
+    "name": "station",
+    "view": "center",
+    "center": [
+      146,
+      81,
+      8
+    ],
+    "pan": [
+      3,
+      -1
+    ],
+    "settle": 1550,
+    "seconds": 6.2,
+    "mode": "production"
+  },
+  {
+    "name": "lion",
+    "view": "center",
+    "center": [
+      114,
+      111,
+      9.33
+    ],
+    "pan": [
+      3,
+      1
+    ],
+    "settle": 1550,
+    "seconds": 6.2,
+    "mode": "production"
+  },
+  {
+    "name": "city",
+    "view": "center",
+    "center": [
+      178,
+      52.5,
+      8
+    ],
+    "pan": [
+      2,
+      -1
+    ],
+    "settle": 1550,
+    "seconds": 6.2,
+    "mode": "production"
+  }
+]

@@ -1,0 +1,16 @@
+{
+  "game": "SC2",
+  "tileset": "Haven",
+  "biome": "jungle",
+  "scatterScale": [
+    0.75,
+    1
+  ],
+  "seed": 20270103,
+  "siteEffects": true,
+  "roleOverrides": {
+    "HavenGrass": "grass",
+    "HavenGrassDark": "grass",
+    "HavenGrassLight": "grass"
+  }
+}

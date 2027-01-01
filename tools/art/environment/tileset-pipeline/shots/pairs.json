@@ -1,0 +1,146 @@
+[
+  [
+    "斜路与轨道",
+    "zkorhal03/before/station",
+    "zkorhal03/native/station",
+    "修复前 · 只读物件朝向",
+    "修复后 · 叠加模型投影变换",
+    "路口的斜向标线应在同一处汇合。右侧使用同一份原图和城市配置。",
+    29
+  ],
+  [
+    "营火与瀑布",
+    "thanson03b/native/camp-basic",
+    "thanson03b/native/camp",
+    "基础光照",
+    "融合版光照与后期",
+    "对比河面高光与前景树冠。亮部收敛了，树下的废墟也更暗。",
+    2
+  ],
+  [
+    "广场徽记",
+    "zkorhal03/native/emblem-basic",
+    "zkorhal03/native/emblem",
+    "基础光照",
+    "融合版光照与后期",
+    "徽记和红毯来自原图物件。留意金色边框与石材的明暗分离。",
+    45
+  ],
+  [
+    "原版北岸",
+    "echoisles/old/shore",
+    "echoisles/native/shore",
+    "旧地表 · 融合版光照",
+    "原图笔刷混合 · 融合版光照",
+    "观察浅滩向草地过渡的土色和岩层。两侧使用同一份装饰布局。",
+    2
+  ],
+  [
+    "天梯版南岸",
+    "echoisles22/old/southern",
+    "echoisles22/native/southern",
+    "旧地表 · 融合版光照",
+    "原图笔刷混合 · 融合版光照",
+    "看沉船旁的沙地、碎石与浅水。地形笔刷取自本图，沿用洛丹伦夏季配置。",
+    2
+  ],
+  [
+    "南岸版本差异",
+    "echoisles/native/southern",
+    "echoisles22/native/southern",
+    "经典原图 · 洛丹伦夏季",
+    "天梯 v2.2 · 同一份配置",
+    "以南岸为共同地标，镜头随图向北平移 12 格。沉船与植被差异来自源图。",
+    2
+  ],
+  [
+    "林间降雨",
+    "thanson03b/native/camp",
+    "thanson03b/native/rain",
+    "晴天 · 融合版光照",
+    "动态雨景 · 融合版光照",
+    "这是项目天气的响应。局部雨雾和虫群仍需单独复核。",
+    21
+  ],
+  [
+    "城门徽记",
+    "zkorhal03/before/lion",
+    "zkorhal03/native/lion",
+    "修复前 · 只读物件朝向",
+    "修复后 · 叠加模型投影变换",
+    "对照雕塑周围的斜向街道与墙根。",
+    30
+  ],
+  [
+    "宣传牌",
+    "zkorhal03/before/city",
+    "zkorhal03/native/city",
+    "投影修复前",
+    "投影修复后",
+    "两侧都使用已找回的原宣传牌贴图。观察左侧路缘是否延续。",
+    29
+  ],
+  [
+    "天梯版北岸",
+    "echoisles22/native/shore-basic",
+    "echoisles22/native/shore",
+    "基础光照",
+    "融合版光照与后期",
+    "同一片浅滩与树丛，只切换基础光和融合版渲染。",
+    2
+  ],
+  [
+    "原版南岸",
+    "echoisles/native/southern-basic",
+    "echoisles/native/southern",
+    "基础光照",
+    "融合版光照与后期",
+    "比较水线、草地与林下阴影，天气均为晴天。",
+    2
+  ],
+  [
+    "林中石拱",
+    "thanson03b/native/arch-basic",
+    "thanson03b/native/arch",
+    "基础光照",
+    "融合版光照与后期",
+    "比较拱顶的亮边、地表草丛和树冠下的可读性。",
+    21
+  ],
+  [
+    "石壁与跌水",
+    "thanson03b/native/rim-basic",
+    "thanson03b/native/rim",
+    "基础光照",
+    "融合版光照与后期",
+    "同一条水道，比较陡坎的暗部与水面高光。",
+    2
+  ],
+  [
+    "城市降雨",
+    "zkorhal03/native/station",
+    "zkorhal03/native/rain",
+    "晴天 · 融合版光照",
+    "动态雨景 · 融合版光照",
+    "检查雨幕下的路标、金属护栏与道路连续性。",
+    30
+  ],
+  [
+    "天梯版降雨",
+    "echoisles22/native/shore",
+    "echoisles22/native/rain",
+    "晴天 · 融合版光照",
+    "动态雨景 · 融合版光照",
+    "对照湖面与沙地在降雨时的受光差异。",
+    2
+  ],
+  [
+    "原版降雨",
+    "echoisles/native/shore",
+    "echoisles/native/rain",
+    "晴天 · 融合版光照",
+    "动态雨景 · 融合版光照",
+    "对照岸边沙土与水面的亮度。",
+    2
+  ]
+]

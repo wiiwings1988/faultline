@@ -1,0 +1,148 @@
+[
+  {
+    "name": "station-basic",
+    "view": "center",
+    "center": [
+      146,
+      81,
+      8
+    ],
+    "pan": [
+      3,
+      -1
+    ],
+    "settle": 1550,
+    "seconds": 6.2,
+    "mode": "basic"
+  },
+  {
+    "name": "station",
+    "view": "center",
+    "center": [
+      146,
+      81,
+      8
+    ],
+    "pan": [
+      3,
+      -1
+    ],
+    "settle": 1550,
+    "seconds": 6.2,
+    "mode": "production"
+  },
+  {
+    "name": "emblem-basic",
+    "view": "center",
+    "center": [
+      151.87,
+      145.08,
+      10
+    ],
+    "pan": [
+      3,
+      1
+    ],
+    "settle": 1550,
+    "seconds": 6.2,
+    "mode": "basic"
+  },
+  {
+    "name": "emblem",
+    "view": "center",
+    "center": [
+      151.87,
+      145.08,
+      10
+    ],
+    "pan": [
+      3,
+      1
+    ],
+    "settle": 1550,
+    "seconds": 6.2,
+    "mode": "production"
+  },
+  {
+    "name": "lion-basic",
+    "view": "center",
+    "center": [
+      114,
+      111,
+      9.33
+    ],
+    "pan": [
+      3,
+      1
+    ],
+    "settle": 1550,
+    "seconds": 6.2,
+    "mode": "basic"
+  },
+  {
+    "name": "lion",
+    "view": "center",
+    "center": [
+      114,
+      111,
+      9.33
+    ],
+    "pan": [
+      3,
+      1
+    ],
+    "settle": 1550,
+    "seconds": 6.2,
+    "mode": "production"
+  },
+  {
+    "name": "city-basic",
+    "view": "center",
+    "center": [
+      178,
+      52.5,
+      8
+    ],
+    "pan": [
+      2,
+      -1
+    ],
+    "settle": 1550,
+    "seconds": 6.2,
+    "mode": "basic"
+  },
+  {
+    "name": "city",
+    "view": "center",
+    "center": [
+      178,
+      52.5,
+      8
+    ],
+    "pan": [
+      2,
+      -1
+    ],
+    "settle": 1550,
+    "seconds": 6.2,
+    "mode": "production"
+  },
+  {
+    "name": "rain",
+    "view": "center",
+    "center": [
+      146,
+      81,
+      8
+    ],
+    "pan": [
+      3,
+      -1
+    ],
+    "settle": 4150,
+    "seconds": 6.2,
+    "mode": "production",
+    "weather": "rain",
+    "intensity": 0.84
+  }
+]

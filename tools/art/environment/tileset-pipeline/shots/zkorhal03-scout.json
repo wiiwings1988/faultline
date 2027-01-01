@@ -1,0 +1,86 @@
+[
+  {
+    "name": "lion",
+    "view": "center",
+    "center": [
+      114,
+      111,
+      9.33
+    ],
+    "pan": [
+      3,
+      1
+    ],
+    "settle": 720
+  },
+  {
+    "name": "emblem",
+    "view": "center",
+    "center": [
+      151.87,
+      145.08,
+      10
+    ],
+    "pan": [
+      3,
+      1
+    ],
+    "settle": 720
+  },
+  {
+    "name": "station",
+    "view": "center",
+    "center": [
+      146,
+      81,
+      8
+    ],
+    "pan": [
+      3,
+      -1
+    ],
+    "settle": 720
+  },
+  {
+    "name": "city",
+    "view": "center",
+    "center": [
+      178,
+      52.5,
+      8
+    ],
+    "pan": [
+      2,
+      -1
+    ],
+    "settle": 720
+  },
+  {
+    "name": "steps",
+    "view": "center",
+    "center": [
+      141,
+      128,
+      9.35
+    ],
+    "pan": [
+      2,
+      2
+    ],
+    "settle": 720
+  },
+  {
+    "name": "track",
+    "view": "center",
+    "center": [
+      43,
+      55,
+      8
+    ],
+    "pan": [
+      3,
+      1
+    ],
+    "settle": 720
+  }
+]

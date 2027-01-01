@@ -1,0 +1,79 @@
+[
+  {
+    "name": "shore-basic",
+    "view": "center",
+    "center": [
+      36,
+      95
+    ],
+    "pan": [
+      3,
+      1
+    ],
+    "seconds": 6.2,
+    "mode": "basic",
+    "settle": 1450
+  },
+  {
+    "name": "southern-basic",
+    "view": "center",
+    "center": [
+      62,
+      24
+    ],
+    "pan": [
+      2,
+      1
+    ],
+    "seconds": 6.2,
+    "mode": "basic",
+    "settle": 1450
+  },
+  {
+    "name": "shore",
+    "view": "center",
+    "center": [
+      36,
+      95
+    ],
+    "pan": [
+      3,
+      1
+    ],
+    "seconds": 6.2,
+    "mode": "production",
+    "settle": 1450
+  },
+  {
+    "name": "southern",
+    "view": "center",
+    "center": [
+      62,
+      24
+    ],
+    "pan": [
+      2,
+      1
+    ],
+    "seconds": 6.2,
+    "mode": "production",
+    "settle": 1450
+  },
+  {
+    "name": "rain",
+    "view": "center",
+    "center": [
+      36,
+      95
+    ],
+    "pan": [
+      3,
+      1
+    ],
+    "seconds": 6.2,
+    "mode": "production",
+    "weather": "rain",
+    "settle": 4100,
+    "intensity": 0.84
+  }
+]

@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""Extract verified, explicitly requested originals from an offline source bundle."""
+
+from contextlib import contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import sys
+import tarfile
+import tempfile
+
+
+DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+READ_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+CHUNK_SIZE = 1024 * 1024
+
+
+@contextmanager
+def directory(parts, start_fd=None, *, create=False):
+    """Walk one component at a time without following directory symlinks."""
+    fd = os.dup(start_fd) if start_fd is not None else os.open(".", DIRECTORY_FLAGS)
+    try:
+        for part in parts:
+            if create and part not in ("/", ".."):
+                try:
+                    os.mkdir(part, mode=0o700, dir_fd=fd)
+                except FileExistsError:
+                    pass
+            child = os.open(part, DIRECTORY_FLAGS, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        yield fd
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def regular_file(path, dir_fd, encoding=None):
+    fd = os.open(path, READ_FLAGS, dir_fd=dir_fd)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError(f"expected a regular file: {path}")
+        mode = "r" if encoding else "rb"
+        with os.fdopen(fd, mode, encoding=encoding, closefd=False) as stream:
+            yield stream
+    finally:
+        os.close(fd)
+
+
+def relative_parts(path):
+    parts = path.split("/")
+    if any(part in ("", ".", "..") for part in parts) or any(
+        character in path for character in ("\\", "\x00", "\r", "\n")
+    ):
+        raise ValueError(f"unsafe relative path: {path!r}")
+    return parts
+
+
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate manifest key: {key!r}")
+        result[key] = value
+    return result
+
+
+def requested_paths(request_path, store_fd):
+    request = Path(request_path)
+    with directory(request.parent.parts) as request_fd:
+        with regular_file(request.name, request_fd, "utf-8") as stream:
+            paths = dict.fromkeys(line.removesuffix("\n") for line in stream)
+    with regular_file("files.json", store_fd, "utf-8") as stream:
+        manifest = json.load(stream, object_pairs_hook=unique_object)
+    if not isinstance(manifest, dict):
+        raise ValueError("files.json must be a JSON object")
+
+    requested = {}
+    for path in paths:
+        parts = relative_parts(path)
+        if any("/".join(parts[:i]) in paths for i in range(1, len(parts))):
+            raise ValueError(f"requested file is also a parent directory: {path!r}")
+        digest = manifest.get(path)
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", digest):
+            raise ValueError(f"missing or invalid SHA256 for {path!r}")
+        requested[path] = (parts, digest.lower())
+    return requested
+
+
+def stage_originals(store_fd, stage_fd, requested):
+    staged = {}
+    with regular_file("source.tar", store_fd) as stream:
+        with tarfile.open(fileobj=stream, mode="r:") as archive:
+            for member in archive:
+                path = member.name
+                if path not in requested:
+                    continue
+                if path in staged:
+                    raise ValueError(f"duplicate tar member: {path!r}")
+                if member.type not in (tarfile.REGTYPE, tarfile.AREGTYPE) or member.issparse():
+                    raise ValueError(f"tar member is not a standard regular file: {path!r}")
+
+                name = str(len(staged))
+                digest = hashlib.sha256()
+                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+                with archive.extractfile(member) as source:
+                    with os.fdopen(os.open(name, flags, 0o600, dir_fd=stage_fd), "wb") as output:
+                        for chunk in iter(lambda: source.read(CHUNK_SIZE), b""):
+                            digest.update(chunk)
+                            output.write(chunk)
+                if digest.hexdigest() != requested[path][1]:
+                    raise ValueError(f"SHA256 mismatch: {path!r}")
+                staged[path] = name
+    missing = [path for path in requested if path not in staged]
+    if missing:
+        raise ValueError(f"requested tar member missing: {missing[0]!r}")
+    return staged
+
+
+def check_target(fd, name, path):
+    try:
+        mode = os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode
+    except FileNotFoundError:
+        return
+    if not stat.S_ISREG(mode):
+        raise ValueError(f"destination is not a regular file: {path!r}")
+
+
+def batch(store_path, request_path, destination):
+    dest = Path(destination)
+    with directory(Path(store_path).parts) as store_fd:
+        requested = requested_paths(request_path, store_fd)
+        with directory(dest.parent.parts) as parent_fd:
+            with directory([dest.name] if dest.name else [], parent_fd, create=True) as dest_fd:
+                info = os.fstat(dest_fd)
+                if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o077:
+                    raise ValueError("DEST must be owned by the current user and private")
+
+                # Anchor staging to the open directory even if its pathname is renamed.
+                with tempfile.TemporaryDirectory(prefix=".casc-", dir=f"/proc/self/fd/{dest_fd}") as stage:
+                    with directory([Path(stage).name], dest_fd) as stage_fd:
+                        staged = stage_originals(store_fd, stage_fd, requested)
+                        for path, (parts, _) in requested.items():
+                            with directory(parts[:-1], dest_fd, create=True) as target_fd:
+                                check_target(target_fd, parts[-1], path)
+                        for path, (parts, _) in requested.items():
+                            with directory(parts[:-1], dest_fd) as target_fd:
+                                check_target(target_fd, parts[-1], path)
+                                os.replace(staged[path], parts[-1], src_dir_fd=stage_fd, dst_dir_fd=target_fd)
+
+
+def main():
+    if len(sys.argv) != 5 or sys.argv[1] != "batch":
+        print("usage: casc_tool batch STORE REQUEST DEST", file=sys.stderr)
+        return 2
+    try:
+        batch(*sys.argv[2:])
+    except (OSError, ValueError, tarfile.TarError) as error:
+        print(f"casc_tool: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

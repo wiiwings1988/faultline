@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "groundByName": {
+    "Sand": "sand",
+    "Dirt": "soil",
+    "Grass": "grass",
+    "Rock": "rock",
+    "Cracked Dirt": "darkSoil",
+    "Small Bricks": "paving",
+    "Large Bricks": "slab",
+    "Dark Grass": "brush",
+    "Ice": "ice",
+    "Snow": "looseSnow",
+    "Rough Dirt": "darkSoil"
+  },
+  "editorPattern": "(?:Footprint|(?:Pathing|Creep|LoS)Blocker)",
+  "resourceFamilies": {
+    "gas": [
+      "Extractor",
+      "Refinery",
+      "Geyser"
+    ],
+    "minerals": [
+      "MineralField"
+    ]
+  },
+  "effects": [
+    "FireMedium",
+    "FogBlue",
+    "FogMistSnow",
+    "FogStormDeep"
+  ],
+  "effectPrefixes": [
+    "LightOmni"
+  ]
+}

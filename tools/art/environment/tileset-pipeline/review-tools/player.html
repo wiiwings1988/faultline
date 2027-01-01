@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>四图实机对照 · 断层前线</title>
+<style>
+*{box-sizing:border-box}html{color-scheme:dark;background:#101619;color:#e9efef;font:15px/1.65 system-ui,"PingFang SC",sans-serif;scrollbar-gutter:stable}body{max-width:1660px;margin:auto;padding:30px 4vw 55px}button,a,select{font:inherit;cursor:pointer}a{color:#9de4c9;text-decoration:none}a:hover{color:white;text-decoration:underline}small,.muted{font-size:14px;color:#aabbbf}.eyebrow{font:600 12px/1.5 ui-monospace,monospace;letter-spacing:2px;color:#91dabb}h1,h2,p{margin:0}h1{font-size:clamp(24px,3vw,36px);letter-spacing:.03em}h2{font-size:20px}header,.row,.nav,aside,.links{display:flex;align-items:center;gap:14px;flex-wrap:wrap}header,.row{justify-content:space-between}header{padding-bottom:20px;border-bottom:1px solid #314046}.cta{padding:9px 16px;background:#b0efcf;color:#14251d;border-radius:6px;font-weight:600}.cta:hover{background:#cefada;color:#14251d;text-decoration:none}
+.nav{margin:18px 0;gap:8px}select,button{border-radius:6px;border:1px solid #405058;padding:9px 15px;background:#192227;color:inherit;font-size:15px}button:hover{background:#28403b}select{width:min(420px,100%);min-width:0;overflow:hidden;text-overflow:ellipsis}
+#title{margin-right:auto}.nav small{margin-left:auto}
+video{display:block;background:#000;width:100%;aspect-ratio:2560/808;border-radius:8px;border:1px solid #314046}
+.links{gap:18px;font-size:14px}section{margin:18px 0}#brief{font-size:16px;margin-top:5px}#camera{margin-top:6px}
+#rail{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:15px 0 25px}
+#rail button{text-align:left;display:flex;align-items:center;gap:9px;padding:9px 12px;min-width:0}
+#rail b{font:500 12px ui-monospace;color:#93aeb8}#rail span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#rail button[aria-current=true]{border-color:#8bdcb9;color:#b0efcf;background:#19362b}
+details{border-top:1px solid #364249;padding:13px 0}summary{cursor:pointer;font-size:16px;font-weight:600}
+aside{align-items:start;margin:16px 0}aside img{width:min(280px,100%);height:184px;object-fit:contain;background:#080e10;border-radius:6px}aside div{flex:1;min-width:min(240px,100%)}aside p{margin:.4em 0}ul{padding:0 0 0 1.2em}li{margin:8px 0}
+footer{padding-top:16px;border-top:1px solid #364249}
+@media(max-width:850px){#rail{grid-template-columns:repeat(2,minmax(0,1fr))}.nav small{display:none}.nav select{flex:1}body{padding:20px 3vw}.links{gap:12px}}
+@media(max-width:460px){button,select,#rail button{padding:7px 8px;font-size:14px}.links{font-size:13px}.nav{gap:6px}aside a{max-width:100%}header{gap:8px}.cta{padding:6px 12px}}
+</style>
+<header><div><div class="eyebrow">断层前线　 /　TILESET　01</div><h1>四图实机对照</h1><p class="muted">隔离构建　·　4 张地图　/　3 份配置　/　16 组镜头</p></div><div class="links"><a href="README.md">复用与人工复核</a><a class="cta" href="review.mp4">▶　连看精选　43 秒</a></div></header>
+<div class="nav"><button id="prev" aria-label="上一组">←</button><select aria-label="选择镜头" id="shots"></select><button id="next" aria-label="下一组">→</button><small>原始录制 1920 × 1080　·　无声</small></div>
+<video id="pair" playsinline controls loop muted preload="metadata" aria-label="A 与 B 同步实录"></video>
+<section><div class="row"><h2 id="title"></h2><div class="links"><a id="aw">A 原片</a><a id="bw">B 原片</a><a id="as">A 原帧</a><a id="bs">B 原帧</a></div></div>
+<p id="brief"></p><p class="muted" id="camera"></p></section>
+<div id="rail"></div>
+<details id="reference"><summary>UP 主参考帧　·　跨图美术参考</summary><aside><a id="still"><img id="up" alt="本地留存的完整参考帧"></a><div><h2 id="upTitle"></h2><p id="upText"></p><a id="credit"></a><p class="muted">仅对照画面层次与地标可读性。参考帧来自其他地图，不能衡量本图的还原误差。</p></div></aside></details>
+<details><summary>读图说明与遗留问题</summary>
+<ul><li>两侧都是融合版隔离构建的实机录屏。基础光照使用项目的基础灯光与简化后期。原版地图名称指源文件版本。没有使用暴雪客户端录像。</li>
+<li>同图固定相机中心、俯角、焦距、移动与时长。第 06 组按地图地标配对。不同次录制的水波、火焰和雨滴相位有差异。</li>
+<li>海文星的局部雾、虫群和局部雨点仍需处理。城市有七处烟柱和一处视频广告材质待补。WC3 仍需复核装饰高度、皮肤与岸边遮挡。</li>
+<li>已核对本地数据和镜头，尚未开展战役脚本、实战平衡、全图逐物件与云端冷启动验收。</li></ul></details>
+<footer class="links"><a href="replay-02/run.json">最终批次</a><a href="audit/media.json">视频记录</a><a href="pipeline/README.md">转换流程</a><a href="cloud/README.md">云端准备</a></footer>
+<script>
+const pairs=__PAIRS__,refs=__REFS__,el=id=>document.getElementById(id),video=el('pair')
+let ix=0
+const label=item=>item.id+'　'+item.title+' · '+item.name
+for(const [i,p] of pairs.entries()){
+ el('shots').add(new Option(label(p),i))
+ const btn=document.createElement('button'),n=document.createElement('b'),s=document.createElement('span')
+ n.textContent=p.id;s.textContent=p.name;btn.title=label(p);btn.append(n,s);btn.onclick=()=>show(i);el('rail').appendChild(btn)
+}
+function show(n,initial=false){
+ const play=!video.paused
+ ix=(n+pairs.length)%pairs.length
+ const p=pairs[ix],ref=refs[p.reference]
+ el('shots').value=String(ix)
+ Array.from(el('rail').children).forEach((b,i)=>b.setAttribute('aria-current',String(i===ix)))
+ video.poster='compare/'+p.id+'.jpg';video.src='compare/'+p.id+'.mp4';video.load()
+ if(play)video.play().catch(()=>{})
+ el('title').textContent=p.title+'　/　'+p.name; el('brief').textContent=p.note
+ el('camera').textContent=(p.camera.sameMap?'同机位':'同地标')+'　·　俯角 '+(p.camera.pitch*180/Math.PI).toFixed(1)+'°　·　'+p.camera.seconds+' 秒　·　A '+p.left+'　/　B '+p.right
+ for(const side of ['a','b']){
+  el(side+'w').href='raw/'+p[side]+'.webm';el(side+'s').href='raw/'+p[side]+'.png'
+ }
+ el('up').src=el('still').href=ref.asset
+ el('upTitle').textContent=ref.label;el('upText').textContent=ref.comment
+ el('credit').textContent='前往 B 站 · '+ref.source+'　'+ref.when+' ↗';el('credit').href=ref.link
+ if(!initial)history.replaceState(null,'','#'+p.id)
+}
+el('prev').onclick=()=>show(ix-1);el('next').onclick=()=>show(ix+1);el('shots').onchange=e=>show(Number(e.target.value))
+show(Math.max(0,pairs.findIndex(p=>p.id===location.hash.slice(1))),true)
+</script></html>

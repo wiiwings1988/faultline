@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "ground": {
+    "looseSnow": 0.82, "packedSnow": 0.67, "shadowSnow": 0.41, "brokenSnow": 0.74,
+    "fracturedIce": 0.57, "ice": 0.28, "darkIce": 0.21,
+    "soil": 0.64, "darkSoil": 0.54, "grass": 0.76, "brush": 0.81,
+    "sand": 0.62, "rock": 0.48, "paving": 0.40, "slab": 0.35,
+    "lightMetal": 0.29, "heavyMetal": 0.23
+  },
+  "physics": {
+    "Dirt": "soil", "Rock": "rock", "Sand": "sand", "Ice": "ice", "Snow": "packedSnow",
+    "MetalLight": "lightMetal", "MetalHeavy": "heavyMetal"
+  },
+  "tiles": {
+    "IceWorld1":"packedSnow", "IceWorld2":"fracturedIce", "IceWorld3":"packedSnow", "IceWorld4":"looseSnow",
+    "IceWorld5":"ice", "IceWorld6":"darkIce", "IceWorld7":"shadowSnow", "IceWorld8":"brokenSnow",
+    "BelShirDirtDark":"darkSoil", "BelShirDirtLight":"soil", "BelShirGrassLight":"grass", "BelShirGrassDark":"grass",
+    "BelShirBrush":"brush", "BelShirSmallTiles":"slab", "BelShirBricksSmall":"paving", "BelShirBricksLarge":"slab"
+  },
+  "objects": {
+    "rock": 0.84, "plant": 0.57, "metal": 0.32, "inlay": 0.32, "stone": 0.64,
+    "exclude": 0
+  },
+  "prefixes": {
+    "protoss":"metal", "spaceplatform":"metal", "xelnaga":"metal",
+    "temple":"stone", "terrazineshrine":"stone", "shakurasarchonstatue":"stone",
+    "belshircanopytree":"plant"
+  }
+}

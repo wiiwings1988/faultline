@@ -1,0 +1,86 @@
+[
+  {
+    "name": "falls",
+    "view": "center",
+    "center": [
+      45,
+      97,
+      6.14
+    ],
+    "pan": [
+      3,
+      1
+    ],
+    "settle": 720
+  },
+  {
+    "name": "arch",
+    "view": "center",
+    "center": [
+      73,
+      103,
+      8
+    ],
+    "pan": [
+      3,
+      1
+    ],
+    "settle": 720
+  },
+  {
+    "name": "camp",
+    "view": "center",
+    "center": [
+      91.6,
+      139.17,
+      8.6
+    ],
+    "pan": [
+      3,
+      1
+    ],
+    "settle": 720
+  },
+  {
+    "name": "rim",
+    "view": "center",
+    "center": [
+      119,
+      67.3,
+      6.4
+    ],
+    "pan": [
+      2,
+      -2
+    ],
+    "settle": 720
+  },
+  {
+    "name": "ravine",
+    "view": "center",
+    "center": [
+      51.7,
+      104,
+      6.35
+    ],
+    "pan": [
+      3,
+      1
+    ],
+    "settle": 720
+  },
+  {
+    "name": "village",
+    "view": "center",
+    "center": [
+      89,
+      64.6,
+      10
+    ],
+    "pan": [
+      -3,
+      1
+    ],
+    "settle": 720
+  }
+]

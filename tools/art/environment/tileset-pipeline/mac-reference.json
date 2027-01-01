@@ -1,0 +1,79 @@
+{
+  "sources": {
+    "bind.py": "d6017f9d5a22b675beb737324389232854a61416f9c7800cec69f9b06cfb31d1",
+    "capture.py": "8187dfc4efe430f4ccdf78557dae6ebc07c461462386b030a524a6067d01c874",
+    "check_sc.py": "fcf149257d0448ced13bd72ef4b571786649836bd9cbdb4977ca18c918fc1c1d",
+    "check_wc.py": "1cd5327bf96ef1925f1f71285ae5fb8ac10f534109daab8a160f5201d13097d8",
+    "defaults.json": "37494b01e734cac8600264927643547e51e18cc750cb33ef82fb316fb8dcbdfd",
+    "preflight.py": "c511f1c6fac8fe9d7b2cbe2ce7ab6091203048d7d0b5871cbba8cb35815511bb",
+    "run.py": "ffd6872200c519377ff5e67618cec16d8b899ad4a8b3e25e2e4ed5e9f7316d2f",
+    "sets/SC2-Haven.json": "eaf8415dec3abb548227c02c12eb94582e5409c4901d440f1ab23dc58a6cb4ba",
+    "sets/SC2-KorhalCity.json": "d073e1033817d59dc5abb23a45c3b9834fe8f312b2485a3e0a6ef71afe137d56",
+    "sets/WC3-L.json": "135afd8fc62fd41af187d28e5737eddd29d7e3a6345173484a861f206fb95498",
+    "plan": "3072bab3089376ecafef19218c8d4f121395fe387d575d59eac6b50143b151c3",
+    "tools/art/environment/sc2maps/arcade_site.py": "cfda6c8cf915078520b88e013ca408f46e7f4dd2949fab11013be10fc851a1a1",
+    "tools/art/environment/sc2maps/benchmark_audit.py": "82fca9ef89d917f30820772d641ce52110465425f28a3302c987830230622abb",
+    "tools/art/environment/sc2maps/benchmarks.py": "6ca2b216f407320500920f85d0ba2672e9461a7706f36aa515f429ad03ef4be1",
+    "tools/art/environment/sc2maps/convert.py": "f0783cd42fb1e4e0397ba4231efb1cf50c011f255710050c8dd6537b25a7afc0",
+    "tools/art/environment/sc2maps/effect_inventory.py": "13a5d60e522bc75c850379df6ae1faf3714daaf82c5378c037ce1f88f2daf627",
+    "tools/art/environment/sc2maps/endion_site.py": "666a1832dff20ca3ee343e3f4fa99c760d8585809b64a4d24d10e6149cbf14a9",
+    "tools/art/environment/sc2maps/extended_layers.py": "d433b7abdc7da472b84b575332d4516f9d65babe99845ae0cb532806707c5983",
+    "tools/art/environment/sc2maps/extended_sites.py": "d859786f007f59653ab36e812d4daca5578b65d6cf043d70a932900fadcceef2",
+    "tools/art/environment/sc2maps/finishes.py": "306fd3d1ad91641a63018940bfed010d1e2c98324a4ab2be12f286b92a7e0018",
+    "tools/art/environment/sc2maps/hardtiles.py": "f4485f3d2aa8e8387730082228dabe09f81adddcdfd80cfc56d53c43f3f2eab0",
+    "tools/art/environment/sc2maps/inventory.py": "32c49cad9f1ca32475df4640768604a175476ee9ae7156f5fc7f145ee3fe7698",
+    "tools/art/environment/sc2maps/lava_catalog.py": "a8ea10cba8a5e8cb1e2ea7ac7075f7871b34ed210babc6bdc6e66de9bb32a724",
+    "tools/art/environment/sc2maps/layout-check.mjs": "cb6c69201b40ebb3bcf9e0b2b1fbbc5857d7f7d174a21611ee8415bdc7c68418",
+    "tools/art/environment/sc2maps/m3_visibility.py": "9f2bb538c097ba9c95f785676b3a69b48f75d409a85265b8e61ce4aa0ff2e207",
+    "tools/art/environment/sc2maps/observation.py": "e41a60163377f23ccb779b1de60d584c55122ec3161603c8232c0420c9e991a1",
+    "tools/art/environment/sc2maps/pair.mjs": "d90a9acd2a39e21f1c630219e6cd73e2bac461f54804f0592967d307b96700d2",
+    "tools/art/environment/sc2maps/record.mjs": "17708404d9b3b8a117d3d1e92380c63440aaa7c5b0328fddb9f31da874653f40",
+    "tools/art/environment/sc2maps/reel.mjs": "156ef1f51206ff20a4a3cd2a730b27048224fbdb380b839708f5c8401764db5d",
+    "tools/art/environment/sc2maps/review.py": "dac1bfc3c0d7d84943c792accdbc83842299483c7ad75474955a46a44b0135ed",
+    "tools/art/environment/sc2maps/scenery.py": "5e628b6e8a34bd1b21c2efb503a90e179eebcbc3ee1d11a8e1efa8a3025d4132",
+    "tools/art/environment/sc2maps/site_effects.py": "2d89b062078f7b91185a0be94037a3baa7fdbf102cc7d3c1e30e4fef465a014e",
+    "tools/art/environment/sc2maps/snow-materials.json": "d434a82dace75a78211363ed442b5ed59a1bd61ff0a38a497d0daa8874da2295",
+    "tools/art/environment/sc2maps/source_io.py": "ea8fc17e8b1275d23704a2f5fba9fcfcfd7b413eba72a1ea858051e4db3a4a12",
+    "tools/art/environment/sc2maps/survey.py": "9e4ca2a1a1703bfdbb57660cccbbed425e8dd9e829793710785293dd2eb197dc",
+    "tools/art/environment/sc2maps/wet_scene.py": "388009a9f2eb38caa7aa1fe226e28af3561efa05a547666106116d37361a9c23",
+    "tools/art/environment/wc3maps/glacial-shots.json": "70ec76ced6e3a117bf7b574178ccf65890be0335d518172f225770c3133d5773",
+    "tools/art/environment/wc3maps/glacial.edit.json": "61ac08266d702225a447244a7f01cd9d45f594757a8ced5223ea65af1cae834d",
+    "tools/art/environment/wc3maps/glacial.json": "af8d52ba7672dcd2b9993c236af03476bdfbaa09397c6a0060feb08020419005",
+    "tools/art/environment/wc3maps/pack.py": "90456bb8be452a7291f1af56f60c625d7a93bfe374c364522f6da4de10325560",
+    "tools/art/environment/wc3maps/register.mjs": "456befff46cc6c90ea77cd6758d3b3df00d2c3451cbf610509d3f762f3a0d05b",
+    "tools/art/environment/wc3maps/traverse.mjs": "3543e0ea56e88bbd4bfe07296d5f598fece002776cd31911c3580f87ffc2071f",
+    "tools/art/environment/belshir/native_terrain.py": "c6ecfb8b8dc654662c0ecf6bb1178f5fa8f9fa6f559b40af5a5e718158657a76",
+    "tools/art/environment/belshir/native_water.py": "b39a66c0e38bf90bd47dcfed813be6875b02a65accfb00db60c0ef659e8be1cc",
+    "tools/art/environment/belshir/pack.py": "69e60a2ee7ba7c0e1fd015945b10c9338a827ecd66db443873cb68446c1c4409"
+  },
+  "maps": [
+    {
+      "id": "thanson03b",
+      "config": "SC2-Haven.json",
+      "configSHA256": "eaf8415dec3abb548227c02c12eb94582e5409c4901d440f1ab23dc58a6cb4ba",
+      "pack": "assets/environment/sc2-maps/thanson03b/01/scene.bin",
+      "sha256": "f85547e11f47de15f86eae563fa0941b68e7600a91dd010b291d03f23f5acad5"
+    },
+    {
+      "id": "zkorhal03",
+      "config": "SC2-KorhalCity.json",
+      "configSHA256": "d073e1033817d59dc5abb23a45c3b9834fe8f312b2485a3e0a6ef71afe137d56",
+      "pack": "assets/environment/sc2-maps/zkorhal03/01/scene.bin",
+      "sha256": "da90173158b58e6097d12c240146343bc70235870d63336baa09b26b218adb68"
+    },
+    {
+      "id": "echoisles",
+      "config": "WC3-L.json",
+      "configSHA256": "135afd8fc62fd41af187d28e5737eddd29d7e3a6345173484a861f206fb95498",
+      "pack": "assets/environment/wc3-maps/echoisles/01/terrain.bin",
+      "sha256": "5b8e267535f909160b5d792a72a863fa26468aded85d160c6b83267c1e6ed76a"
+    },
+    {
+      "id": "echoisles22",
+      "config": "WC3-L.json",
+      "configSHA256": "135afd8fc62fd41af187d28e5737eddd29d7e3a6345173484a861f206fb95498",
+      "pack": "assets/environment/wc3-maps/echoisles22/01/terrain.bin",
+      "sha256": "5a6935bda19e33960e8fa6eb9e0f0bb89de7d5ef1039c1f7f8dddef1ae582b1c"
+    }
+  ]
+}

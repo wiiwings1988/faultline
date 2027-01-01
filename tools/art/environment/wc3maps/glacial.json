@@ -1,0 +1,74 @@
+{
+  "id": "glacial",
+  "map": "02-冰封王座官方/(2)glacialthaw.w3x",
+  "revision": "01",
+  "tileset": "I",
+  "cliffCaps": [
+    "Isnw",
+    "Irbk"
+  ],
+  "cliffSkins": [
+    1,
+    0
+  ],
+  "ground": {
+    "Idrt": "darkSoil",
+    "Idtr": "soil",
+    "Idki": "darkIce",
+    "Ibkb": "paving",
+    "Irbk": "slab",
+    "Itbk": "paving",
+    "Iice": "fracturedIce",
+    "Ibsq": "slab",
+    "Isnw": "looseSnow"
+  },
+  "views": [
+    [
+      "base",
+      "主矿"
+    ],
+    [
+      "frost",
+      "西北矿点",
+      28.7,
+      95
+    ],
+    [
+      "ridge",
+      "南侧坡肩",
+      62.3,
+      38.6
+    ],
+    [
+      "ford",
+      "冰柱浅滩",
+      49,
+      62.75
+    ],
+    [
+      "outpost",
+      "营地崖口",
+      98.8,
+      44.7
+    ],
+    [
+      "tavern",
+      "中部酒馆",
+      65,
+      58
+    ],
+    [
+      "lagoon",
+      "冰谷",
+      67,
+      84
+    ],
+    [
+      "wall",
+      "石砌台阶",
+      101,
+      111
+    ]
+  ],
+  "title": "冰川融冻 · 地表验证"
+}

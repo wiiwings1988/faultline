@@ -1,0 +1,13 @@
+{
+  "game": "WC3",
+  "tileset": "L",
+  "roles": {
+    "Ldrt": "soil",
+    "Ldro": "darkSoil",
+    "Ldrg": "darkSoil",
+    "Lrok": "rock",
+    "Lgrs": "grass",
+    "Lgrd": "brush"
+  },
+  "allowCatalogMaterials": true
+}
